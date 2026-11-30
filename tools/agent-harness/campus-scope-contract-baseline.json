@@ -1,5 +1,4 @@
 {
-  "GET /api/workbench/today": "舊端點：#2493 盤點範圍 OK，缺契約認領",
   "POST /api/class-logs/:id/publish": "舊端點：#2493 盤點範圍 OK，缺契約認領",
   "POST /api/login-links": "舊端點：#2493 盤點範圍 OK，缺契約認領",
   "PUT /api/class-logs": "舊端點：#2493 盤點範圍 OK，缺契約認領"
