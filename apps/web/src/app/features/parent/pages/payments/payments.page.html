@@ -28,7 +28,7 @@
         {{ childName() }} 的帳單<br />都繳清了。
       }
     } @else {
-      {{ page().label }}
+      繳費
     }
   </ng-container>
   <ng-container openSub>
@@ -116,7 +116,7 @@
         } @else if (kind === 'paid') {
           <app-status-dot [tone]="invoice.status === 'overrefunded' ? 'inactive' : 'done'">{{
             invoice.status === 'overrefunded'
-              ? '多退 ' + (-invoice.netPaid | number) + ' 元'
+              ? '多收 ' + (-invoice.netPaid | number) + ' 元，將退還'
               : '已繳清'
           }}</app-status-dot>
           @if (latestPaymentDate(invoice); as paidAt) {
@@ -169,11 +169,51 @@
       } @else if (invoices().length === 0) {
         <app-empty-state
           icon="pi pi-wallet"
-          title="目前沒有帳單紀錄"
-          description=""
+          [title]="childName() + '目前沒有要繳的帳單'"
+          description="補習班開單後會出現在這裡"
           [headingLevel]="2"
         />
+        <app-sibling-dues />
       } @else {
+        <app-sibling-dues />
+        @if (counts().pending > 0) {
+          <!-- 「怎麼繳」常駐（C-21）：不必先開抽屜；帳戶資訊是行政填的自由文字，原樣顯示與複製 -->
+          <section class="payments__how mt-10 wide:mt-12" aria-labelledby="payments-how">
+            <h2
+              id="payments-how"
+              class="m-0 border-b border-surface-border pb-3 text-2xl leading-tight font-bold tracking-[-0.025em] wide:text-3xl"
+            >
+              怎麼繳
+            </h2>
+            @if (paymentInfo().length === 0) {
+              <p class="payments__how-fallback m-0 mt-4 text-zinc-700">請洽補習班櫃檯。</p>
+            } @else {
+              @for (info of paymentInfo(); track info.text) {
+                <div class="payments__account mt-4">
+                  @if (info.campusName) {
+                    <p class="payments__account-campus m-0 text-md font-semibold text-zinc-900">
+                      {{ info.campusName }}
+                    </p>
+                  }
+                  <!-- white-space: pre-line：不能讓 prettier 折出前後換行 -->
+                  <!-- prettier-ignore -->
+                  <p class="payments__account-text m-0 mt-1 text-md text-zinc-700 [overflow-wrap:anywhere] whitespace-pre-line">{{ info.text }}</p>
+                  <button
+                    type="button"
+                    class="payments__copy mt-2 min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900"
+                    (click)="copyAccount(info.text)"
+                  >
+                    {{ copiedText() === info.text ? '已複製' : '複製帳戶資訊' }}
+                  </button>
+                </div>
+              }
+            }
+            <p class="m-0 mt-4 text-md text-zinc-700">繳完請告訴補習班櫃檯，確認後這裡會更新。</p>
+            <span class="sr-only" role="status" aria-live="polite">{{
+              copiedText() ? '已複製帳戶資訊' : ''
+            }}</span>
+          </section>
+        }
         <!-- A6 .sec：標題列（h2＋張數）在上、帳單列在下，不是 .chap 的左欄章頭 -->
         @for (chapter of chapters(); track chapter.kind) {
           <section class="payments__section mt-10 wide:mt-12">
@@ -260,8 +300,14 @@
         <div class="payments__detail flex flex-col gap-3 p-4 pb-0">
           <!-- 抽屜是例外形狀（永遠貼底），只把標題升成 h2（#2290 分批表） -->
           <h2 class="payments__detail-title m-0 text-lg font-semibold">
-            帳單 #{{ invoice.invoiceNo ?? invoice.id.slice(0, 8) }}
+            {{ title(invoice) }}
           </h2>
+          <p class="payments__detail-sub m-0 text-sm text-zinc-700">
+            {{ periodLabel(invoice) }}
+            @if (invoice.invoiceNo) {
+              · #{{ invoice.invoiceNo }}
+            }
+          </p>
           <!-- #2396 C：帳單狀態是內容本體，用內容段落的字（不是副標的灰小字） -->
           <p class="payments__detail-status m-0 text-base text-zinc-700">
             {{ statusLabels[invoice.status] }}
@@ -292,7 +338,7 @@
             應繳 {{ invoice.total | number }} 元
           </p>
           @if (invoice.dueDate) {
-            <p class="payments__detail-due m-0 text-sm text-zinc-500">
+            <p class="payments__detail-due m-0 text-sm text-zinc-700">
               繳費期限 {{ monthDay(invoice.dueDate) }}
             </p>
           }
@@ -305,36 +351,9 @@
             </div>
           } @else if (invoice.status === 'unpaid' || invoice.status === 'partial') {
             <div class="payments__detail-notice rounded-lg bg-zinc-50 p-3">
-              @if (paymentInfo().length === 0) {
-                <p class="m-0 text-sm text-zinc-600 [p+&]:mt-1">
-                  付款方式：現金或轉帳，帳戶資訊請洽補習班行政人員。
-                </p>
-              } @else {
-                <!-- #1073：孩子在籍分校的帳戶資訊；跨分校帳戶不同時每筆標分校名 -->
-                @for (info of paymentInfo(); track info.text) {
-                  <div class="payments__account [&+&]:mt-2">
-                    @if (info.campusName) {
-                      <p
-                        class="payments__account-campus m-0 text-sm font-semibold text-zinc-700 [p+&]:mt-1"
-                      >
-                        {{ info.campusName }}
-                      </p>
-                    }
-                    <!-- white-space: pre-line：不能讓 prettier 折出前後換行 -->
-                    <!-- prettier-ignore -->
-                    <p class="payments__account-text m-0 text-sm text-zinc-600 [p+&]:mt-1 [overflow-wrap:anywhere] whitespace-pre-line">{{ info.text }}</p>
-                    <!-- 整段原樣複製（帳戶資訊是行政填的自由文字，不拆欄位） -->
-                    <button
-                      type="button"
-                      class="payments__copy mt-2 min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900"
-                      (click)="copyAccount(info.text)"
-                    >
-                      {{ copiedText() === info.text ? '已複製' : '複製帳戶資訊' }}
-                    </button>
-                  </div>
-                }
-              }
-              <p class="m-0 text-sm text-zinc-600 [p+&]:mt-1">完成付款後請通知補習班確認。</p>
+              <p class="m-0 text-sm text-zinc-700">
+                繳費方式在頁面上的「怎麼繳」。繳完請告訴補習班櫃檯，確認後這裡會更新。
+              </p>
             </div>
           } @else {
             <div class="payments__detail-payments flex flex-col gap-1">

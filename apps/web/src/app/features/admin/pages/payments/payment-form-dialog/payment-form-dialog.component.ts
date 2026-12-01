@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { format } from 'date-fns';
 
@@ -22,23 +22,35 @@ import {
 } from '@core/invoices.service';
 
 import { invoicePeriodLabel, outstanding } from '../payments.util';
+import { PRINT_BLOCKED_TOAST } from '../print-doc';
+import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 
 /**
- * 記收款後的 toast 內文（#1778）：金額，加上這次收款的連帶結果（有才寫）——
- * 第一筆收款就把待付款的報名轉正式、繳清時完成家長的報名申請（伺服器同一個交易做的）
+ * 這次收款的連帶結果（#1778，有才寫）：第一筆收款就把待付款的報名轉正式、
+ * 繳清時完成家長的報名申請（伺服器同一個交易做的）
  */
-export function paymentToastDetail(
-  amount: number,
-  refund: boolean,
+export function paymentFollowUps(
   res: Pick<RecordPaymentResult, 'activatedEnrollments' | 'completedRequests'>,
-): string {
-  const parts = [`${refund ? '退費' : '收款'} ${amount.toLocaleString('zh-TW')} 元`];
+): string[] {
+  const parts: string[] = [];
   const activated = res.activatedEnrollments ?? [];
   if (activated.length > 0) {
     parts.push(`${activated.map((e) => `${e.studentName}（${e.className}）`).join('、')}轉為正式`);
   }
   if ((res.completedRequests ?? []).length > 0) parts.push('報名申請已完成');
-  return parts.join(' · ');
+  return parts;
+}
+
+/** 記退費後的 toast 內文：金額，加上連帶結果 */
+export function paymentToastDetail(
+  amount: number,
+  refund: boolean,
+  res: Pick<RecordPaymentResult, 'activatedEnrollments' | 'completedRequests'>,
+): string {
+  return [
+    `${refund ? '退費' : '收款'} ${amount.toLocaleString('zh-TW')} 元`,
+    ...paymentFollowUps(res),
+  ].join(' · ');
 }
 
 /**
@@ -49,6 +61,10 @@ export function paymentToastDetail(
  *
  * 部分收款是常態（billing-rules）—— 金額小於應繳**不需要任何額外確認**，
  * 帳單狀態自己會變成「部分繳」。新生定金就是這條路徑，備註寫「定金」。
+ *
+ * **收款成功後換成結果畫面**（#2621 C-46）：「已收 N 元」＋〔列印收據〕〔完成〕——收完最常見的
+ * 下一步就是印收據，原本要關掉、再開帳單詳情、再開 ⋯。退費照舊 toast 後關掉。
+ * 結果畫面怎麼關（完成、×、Esc）都回傳更新後的帳單：錢已經記了，呼叫端要重抓。
  */
 @Component({
   selector: 'app-payment-form-dialog',
@@ -61,6 +77,7 @@ export function paymentToastDetail(
     InputTextModule,
     SelectModule,
     DialogFrameComponent,
+    ReceiptPrintComponent,
   ],
   templateUrl: './payment-form-dialog.component.html',
 })
@@ -74,13 +91,20 @@ export class PaymentFormDialogComponent {
   protected readonly kind = signal<PaymentKind>(this.config.data.kind ?? 'payment');
   protected readonly isRefund = computed(() => this.kind() === 'refund');
   protected readonly saving = signal(false);
+  /** 收款成功後的結果畫面；null＝還在填表 */
+  protected readonly result = signal<{ invoice: Invoice; amount: number; notes: string[] } | null>(
+    null,
+  );
+  private readonly receiptPrint = viewChild(ReceiptPrintComponent);
 
   protected readonly outstandingAmount = computed(() => outstanding(this.invoice()));
   /** 收的是哪一期（#2316）；帳單在開窗後不會換 */
   private readonly period = invoicePeriodLabel(this.config.data.invoice);
-  protected readonly title = computed(
-    () => (this.isRefund() ? '記錄退費' : '記錄收款') + (this.period ? ` · ${this.period}` : ''),
-  );
+  protected readonly title = computed(() => {
+    const done = this.result();
+    if (done) return `已收 ${done.amount.toLocaleString('zh-TW')} 元`;
+    return (this.isRefund() ? '記錄退費' : '記錄收款') + (this.period ? ` · ${this.period}` : '');
+  });
   /** 學生 · 應繳／已收／尚欠 · 到期（#2316：到期日放在金額旁） */
   protected readonly context = computed(() => {
     const inv = this.invoice();
@@ -150,12 +174,25 @@ export class PaymentFormDialogComponent {
       })
       .subscribe({
         next: (res) => {
+          // 回傳整張帳單 —— 狀態已由後端重新推導，呼叫端直接換掉手上那份
+          if (!this.isRefund()) {
+            const left = outstanding(res.data);
+            this.result.set({
+              invoice: res.data,
+              amount,
+              notes: [
+                ...(left > 0 ? [`這張還差 ${left.toLocaleString('zh-TW')} 元`] : []),
+                ...paymentFollowUps(res),
+              ],
+            });
+            this.saving.set(false);
+            return;
+          }
           this.messageService.add({
             severity: 'success',
-            summary: this.isRefund() ? '已記錄退費' : '已記錄收款',
-            detail: paymentToastDetail(amount, this.isRefund(), res),
+            summary: '已記錄退費',
+            detail: paymentToastDetail(amount, true, res),
           });
-          // 回傳整張帳單 —— 狀態已由後端重新推導，呼叫端直接換掉手上那份
           this.ref.close(res.data);
         },
         error: (err) => {
@@ -169,7 +206,13 @@ export class PaymentFormDialogComponent {
       });
   }
 
+  /** 填表時＝不收；結果畫面時＝完成（帶回更新後的帳單） */
   protected cancel(): void {
-    this.ref.close();
+    this.ref.close(this.result()?.invoice);
+  }
+
+  /** 同一個點擊裡開列印視窗（晚一個 tick 會被擋） */
+  protected printReceipt(): void {
+    if (!this.receiptPrint()?.print()) this.messageService.add(PRINT_BLOCKED_TOAST);
   }
 }

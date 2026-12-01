@@ -70,22 +70,52 @@ describe('ScheduleListComponent —— 手機長按（#1174 G3）', () => {
     expect(row.classList.contains('wide:grid-cols-[auto_minmax(0,1fr)_auto]')).toBe(true);
   });
 
-  // #1923：A6 schedule.css:50–51 —— 不在快速選取模式時沒有勾選框（已勾的那堂例外，看得到自己的勾）
-  describe('勾選框只在快速選取或已勾時出現（#1923）', () => {
+  // #2621 C-26：桌機勾選框一直在、平常淡淡的（原 #1923 不在模式就沒有）
+  describe('桌機勾選框平常淡、勾選課堂或已勾才實（#2621 C-26）', () => {
     const pickCell = (el: HTMLElement) =>
       el.querySelector('input[type="checkbox"]')!.closest('label')!;
-    it('平常：桌機也兩欄、勾選框不出現', () => {
+    it('平常：桌機三欄、勾選框在但淡', () => {
       const { main, el } = setup();
       expect(
         main.parentElement!.classList.contains('wide:grid-cols-[auto_minmax(0,1fr)_auto]'),
-      ).toBe(false);
-      expect(pickCell(el).classList.contains('wide:grid')).toBe(false);
+      ).toBe(true);
+      expect(pickCell(el).classList).toContain('wide:grid');
+      expect(pickCell(el).classList).toContain('opacity-40');
     });
-    it('快速選取模式：勾選框出現', () => {
-      expect(pickCell(setup({ picking: true }).el).classList.contains('wide:grid')).toBe(true);
+    it('勾選課堂模式、或這堂已勾：不淡', () => {
+      expect(pickCell(setup({ picking: true }).el).classList).not.toContain('opacity-40');
+      expect(pickCell(setup({ selected: true }).el).classList).not.toContain('opacity-40');
     });
-    it('不在快速選取、但這堂已勾：勾選框照樣出現', () => {
-      expect(pickCell(setup({ selected: true }).el).classList.contains('wide:grid')).toBe(true);
+  });
+
+  describe('課塊上露出動作（#2621 C-26）', () => {
+    function mount(over: Partial<Session>, compact = false) {
+      const fixture = TestBed.createComponent(ScheduleListComponent);
+      fixture.componentRef.setInput('groups', [{ start: '17:00', sessions: [{ ...s, ...over }] }]);
+      fixture.componentRef.setInput('now', new Date(2026, 9, 7, 17, 30));
+      fixture.componentRef.setInput('compact', compact);
+      fixture.detectChanges();
+      const act = vi.fn();
+      fixture.componentInstance.act.subscribe(act);
+      const btn = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+        '[data-testid="block-action"]',
+      );
+      return { btn, act };
+    }
+    it.each([
+      [{ status: 'cancelled' }, '加開補課', 'makeup'],
+      [{ eventId: 'e1' }, '點名', 'attendance'],
+      [{ assignmentStatus: 'unassigned', startTime: '18:00' }, '指派', 'assign'],
+    ] as const)('%o → 露「%s」，點了發 %s', (over, label, key) => {
+      for (const compact of [false, true]) {
+        const { btn, act } = mount(over as Partial<Session>, compact);
+        expect(btn!.textContent!.trim()).toBe(label);
+        btn!.click();
+        expect(act).toHaveBeenCalledWith(expect.objectContaining({ key }));
+      }
+    });
+    it('沒有該做的事（點過名、有老師）：不露', () => {
+      expect(mount({ eventId: 'e1', attendanceTakenAt: '2026-10-07T09:00:00Z' }).btn).toBeNull();
     });
   });
 

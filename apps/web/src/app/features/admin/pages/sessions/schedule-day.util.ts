@@ -117,6 +117,25 @@ export function isLive(s: Session, now: Date): boolean {
   return toMin(s.startTime) <= m && m < toMin(s.endTime);
 }
 
+export type BlockActionKey = 'makeup' | 'attendance' | 'assign';
+
+/**
+ * 課塊上直接露出的那一個動作（#2621 C-26）：原本都要開 ⋯ 才找得到。
+ * 停課（還沒補）→ 加開補課；已開始還沒點名 → 點名；沒有老師 → 指派。一塊只露一個，其餘照舊在 ⋯。
+ * 「已開始」看時間不看 status（上課中仍是 scheduled，同 `isLive`）；沒有出勤事件的點不了名。
+ */
+export function blockAction(s: Session, now: Date): { key: BlockActionKey; label: string } | null {
+  if (s.status === 'cancelled') return s.madeUpBy ? null : { key: 'makeup', label: '加開補課' };
+  if (s.status !== 'scheduled') return null;
+  const today = ymd(now);
+  const started =
+    s.sessionDate < today ||
+    (s.sessionDate === today && toMin(s.startTime) <= now.getHours() * 60 + now.getMinutes());
+  if (started && s.eventId && !s.attendanceTakenAt) return { key: 'attendance', label: '點名' };
+  if (s.assignmentStatus === 'unassigned') return { key: 'assign', label: '指派' };
+  return null;
+}
+
 export interface StartGroup {
   readonly start: string;
   readonly sessions: readonly Session[];

@@ -7,22 +7,22 @@
     </div>
     @for (s of g.sessions; track s.id) {
       <!--
-        勾選框只在「快速選取」模式或這堂已勾時出現（A6 schedule.css:50–51，#1923）；手機一律沒有（A6）。
-        週視圖的窄欄（compact）：⋯ 疊在右上角（A6 `.wc .li__more`），班名讓出 ⋯ 的寬度
+        桌機勾選框一直在：平常淡淡的，「勾選課堂」模式、已勾、滑過才實（#2621 C-26；原本不在模式就沒有，#1923）。
+        手機一律沒有（A6）。週視圖的窄欄（compact）：⋯ 疊在右上角（A6 `.wc .li__more`），班名讓出 ⋯ 的寬度
       -->
       @let pickable = picking() || selectedIds().has(s.id);
+      @let action = blockAction(s);
       <div
-        class="relative grid grid-cols-[minmax(0,1fr)_auto] items-start border-b border-surface-border"
+        class="group/li relative grid grid-cols-[minmax(0,1fr)_auto] items-start border-b border-surface-border wide:grid-cols-[auto_minmax(0,1fr)_auto]"
         [class.py-2]="compact()"
-        [class]="pickable ? 'wide:grid-cols-[auto_minmax(0,1fr)_auto]' : ''"
         [class.bg-zinc-100]="selectedIds().has(s.id)"
       >
-        <!-- 手機沒有原地勾選框（A6）：勾課走「快速選取」面板，或長按一堂 -->
+        <!-- 手機沒有原地勾選框（A6）：勾課走「勾選課堂」面板，或長按一堂 -->
         <label
           [pickClick]="s.id"
           (picked)="pickToggle.emit($event)"
-          class="hidden h-11 cursor-pointer place-items-center"
-          [class]="pickable ? 'wide:grid' : ''"
+          class="hidden h-11 cursor-pointer place-items-center wide:grid"
+          [class]="pickable ? '' : 'opacity-40 group-hover/li:opacity-100 focus-within:opacity-100'"
           [class.w-11]="!compact()"
           [class.w-7]="compact()"
         >
@@ -80,6 +80,18 @@
             [clash]="clashIds().has(s.id)"
           />
         </button>
+        <!-- #2621 C-26：這堂最該做的那件事直接露在課塊上（其餘照舊在 ⋯） -->
+        @if (action && compact()) {
+          <button
+            type="button"
+            class="col-start-1 inline-flex min-h-11 cursor-pointer items-center justify-self-start border-0 bg-transparent p-0 text-sm font-semibold text-zinc-900 underline underline-offset-4 wide:col-start-2"
+            data-testid="block-action"
+            [attr.aria-label]="action.label + '：' + s.className + ' ' + s.startTime"
+            (click)="act.emit({ key: action.key, session: s })"
+          >
+            {{ action.label }}
+          </button>
+        }
         @if (compact()) {
           <button
             type="button"
@@ -91,15 +103,28 @@
             <i class="pi pi-ellipsis-h text-sm" aria-hidden="true"></i>
           </button>
         } @else {
-          <button
-            type="button"
-            class="inline-flex size-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-zinc-900 hover:bg-zinc-200"
-            [attr.aria-label]="s.className + ' 的操作'"
-            [attr.data-session-menu]="s.id"
-            (click)="menu.emit({ event: $event, session: s })"
-          >
-            <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
-          </button>
+          <div class="flex items-center">
+            @if (action) {
+              <button
+                type="button"
+                class="inline-flex min-h-11 cursor-pointer items-center rounded-md border-0 bg-transparent px-2 text-sm font-semibold whitespace-nowrap text-zinc-900 underline underline-offset-4 hover:bg-zinc-200"
+                data-testid="block-action"
+                [attr.aria-label]="action.label + '：' + s.className + ' ' + s.startTime"
+                (click)="act.emit({ key: action.key, session: s })"
+              >
+                {{ action.label }}
+              </button>
+            }
+            <button
+              type="button"
+              class="inline-flex size-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-zinc-900 hover:bg-zinc-200"
+              [attr.aria-label]="s.className + ' 的操作'"
+              [attr.data-session-menu]="s.id"
+              (click)="menu.emit({ event: $event, session: s })"
+            >
+              <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
+            </button>
+          </div>
         }
       </div>
     }
