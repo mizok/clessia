@@ -5,6 +5,7 @@ import { providePrimeNG } from 'primeng/config';
 import { vi } from 'vitest';
 
 import { ChildScopeService } from '@core/child-scope.service';
+import { FamilyDueService } from '@core/family-due.service';
 import { ChildSwitcherComponent } from './child-switcher.component';
 
 const CHILDREN = [
@@ -28,6 +29,7 @@ describe('ChildSwitcherComponent', () => {
     children: typeof CHILDREN,
     activeId: string | null,
     status: 'unloaded' | 'ready' | 'failed' = 'ready',
+    dues: Array<{ id: string; totalDue: number }> = [],
   ) {
     const childrenSignal = signal(children);
     const activeIdSignal = signal(activeId);
@@ -48,6 +50,7 @@ describe('ChildSwitcherComponent', () => {
         provideAnimationsAsync(),
         providePrimeNG({}),
         { provide: ChildScopeService, useValue: childScopeMock },
+        { provide: FamilyDueService, useValue: { dues: () => dues } },
       ],
     });
 
@@ -116,6 +119,14 @@ describe('ChildSwitcherComponent', () => {
     await fixture.whenStable();
 
     expect(listItems().map((b) => b.textContent?.replace(/\s+/g, ''))).toEqual(['王小美小六']);
+  });
+
+  it('清單裡有待繳的孩子後面寫金額，沒欠的不寫（#2621 C-19）', async () => {
+    await createComponent(CHILDREN, 'c1', 'ready', [{ id: 'c2', totalDue: 12000 }]);
+    badge(fixture)?.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(listItems()[0]?.textContent).toContain('待繳 12,000 元');
   });
 
   it('點清單裡的孩子會呼叫 setActiveChild', async () => {

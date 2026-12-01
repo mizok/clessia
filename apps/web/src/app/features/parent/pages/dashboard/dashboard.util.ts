@@ -193,7 +193,8 @@ export function latestLogs(logs: readonly ParentClassLog[]): ParentClassLog[] {
  * 同 A6 p-dashboard 的 `recs.length ? recs : 其他沒報的`；同年級只有 1 班就只給 1 班，不補別的年級（#1837 二讀確認）
  */
 export function recommendations(catalog: readonly ParentCatalogClass[]): ParentCatalogClass[] {
-  const open = catalog.filter((c) => !c.enrolled);
+  // 沒有上課時段（排不出課）或已額滿的班不推薦：價格是整張卡最大的字，推一個去不了的班只會誤導（#2621 C-42）
+  const open = catalog.filter((c) => !c.enrolled && c.slots.length > 0 && c.remainingSeats > 0);
   const fit = open.filter((c) => c.matchesGrade);
   return (fit.length ? fit : open).slice(0, 3);
 }
