@@ -62,6 +62,7 @@ import {
   canWriteContactBook,
   changeItems,
   daySummary,
+  dayPreview,
   isDailyCheckin,
   nextSession,
   openerLine,
@@ -228,6 +229,7 @@ export class SchedulePage implements OnInit {
       isToday: day.dateStr === this.todayStr,
       isSelected: day.dateStr === this.selectedDate(),
       ...daySummary(byDay.get(day.dateStr) ?? [], this.now, teacherLed),
+      preview: dayPreview(byDay.get(day.dateStr) ?? []),
     }));
   });
 
