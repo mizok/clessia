@@ -8,7 +8,7 @@ colors:
   rule: '#ebe7e4'
   rule-strong: '#ddd8d4'
   ink-faint: '#a89f99'
-  ink-muted: '#786f69'
+  ink-muted: '#756c66'
   ink-soft: '#57504b'
   ink-2: '#3d3733'
   ink-deep: '#2a2523'
@@ -199,7 +199,7 @@ components:
 - **暖紙 paper-warm / paper-tint** (#faf9f8 / #f5f3f1, `--zinc-50` / `--zinc-100`): 頁面底色與「灰面」——摘要列、收合區、工具列、次要資訊區、表單區塊的底。灰上的字用 ink-soft 以上。
 - **細線 rule / rule-strong** (#ebe7e4 / #ddd8d4, `--zinc-200` / `--zinc-300`): 分隔線、輸入框與 chip 的邊框。
 - **淡墨 ink-faint** (#a89f99, `--zinc-400`): 只當邊框 hover 與小圖示；**對白 2.6:1，不能當文字**（已知債，117 處待清）。
-- **弱墨 ink-muted** (#786f69, `--zinc-500`, `--text-muted`): 次要文字、placeholder、計數。
+- **弱墨 ink-muted** (#756c66, `--zinc-500`, `--text-muted`): 次要文字、placeholder、計數。
 - **軟墨 ink-soft / ink-2** (#57504b / #3d3733, `--zinc-600` / `--zinc-700`): 灰面上的正文、章節副行、品牌 mark 的側面。
 - **墨黑 ink** (#1a1614, `--zinc-900`): 主文字、黑面（頁首）的底、橘面上的字。不是純黑。
 

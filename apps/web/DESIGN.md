@@ -8,7 +8,7 @@ colors:
   rule: '#ebe7e4'
   rule-strong: '#ddd8d4'
   ink-faint: '#a89f99'
-  ink-muted: '#786f69'
+  ink-muted: '#756c66'
   ink-soft: '#57504b'
   ink-2: '#3d3733'
   ink-deep: '#2a2523'
