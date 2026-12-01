@@ -26,6 +26,8 @@ import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-n
 
 import { PaymentFormDialogComponent } from '../payment-form-dialog/payment-form-dialog.component';
 import { isOverdue, outstanding, overRefunded, receiptNoOf } from '../payments.util';
+import { PRINT_BLOCKED_TOAST, printDoc } from '../print-doc';
+import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 import {
   StatusDotComponent,
   type StatusTone,
@@ -56,6 +58,7 @@ import { RtRowDirective } from '@shared/components/responsive-table/rt-row.direc
   standalone: true,
   imports: [
     DialogFrameComponent,
+    ReceiptPrintComponent,
     ResponsiveTableComponent,
     RtColDefDirective,
     RtColCellDirective,
@@ -158,8 +161,7 @@ export class InvoiceDetailDialogComponent {
   // ── 列印 ──────────────────────────────────────────────────────────────
   private readonly invoicePrintArea =
     viewChild.required<ElementRef<HTMLElement>>('invoicePrintArea');
-  private readonly receiptPrintArea =
-    viewChild.required<ElementRef<HTMLElement>>('receiptPrintArea');
+  private readonly receiptPrint = viewChild.required(ReceiptPrintComponent);
 
   constructor() {
     this.loadContacts();
@@ -276,66 +278,18 @@ export class InvoiceDetailDialogComponent {
   }
 
   protected printInvoice(): void {
-    this.printNode(this.invoicePrintArea().nativeElement, '收費單');
+    const ok = printDoc(
+      this.invoicePrintArea().nativeElement,
+      `收費單 — ${this.invoice().studentName ?? ''}`,
+    );
+    if (!ok) this.messageService.add(PRINT_BLOCKED_TOAST);
   }
 
   protected printReceipt(): void {
-    this.printNode(this.receiptPrintArea().nativeElement, '收據');
-  }
-
-  /**
-   * 開一個乾淨的視窗印，**不用 `@media print` 藏東西**。
-   *
-   * dialog 是 modal，`window.print()` 會連同背後的遮罩與列表一起印出去；要壓掉它們
-   * 得寫全域規則（`styles.css` 不是這一席的邊界）。搬一份節點到空白視窗換來的是
-   * 「印出來就是紙上該有的樣子」，而且列印版面本來就跟螢幕版面不同 ——
-   * 那段樣式不是重複，是專門為紙寫的。
-   *
-   * 節點用 `importNode` 搬，不拼 HTML 字串 —— 學生姓名與備註是使用者輸入。
-   */
-  private printNode(node: HTMLElement, title: string): void {
-    const win = window.open('', '_blank', 'width=820,height=1000');
-    if (!win) {
-      this.messageService.add({
-        severity: 'warn',
-        summary: '無法開啟列印視窗',
-        detail: '瀏覽器擋掉了彈出視窗，請允許本站的彈出視窗後再試',
-      });
-      return;
-    }
-
-    win.document.title = `${title} — ${this.invoice().studentName ?? ''}`;
-    const style = win.document.createElement('style');
-    style.textContent = PRINT_STYLES;
-    win.document.head.appendChild(style);
-    win.document.body.appendChild(win.document.importNode(node, true));
-
-    // 有些瀏覽器要等一個 tick 才量得到版面
-    win.setTimeout(() => {
-      win.focus();
-      win.print();
-      win.close();
-    }, 0);
+    if (!this.receiptPrint().print()) this.messageService.add(PRINT_BLOCKED_TOAST);
   }
 
   protected close(): void {
     this.ref.close(this.dirty() ? this.invoice() : undefined);
   }
 }
-
-/** 紙上的版面。螢幕的 design token 在新視窗裡不存在，所以這裡是自足的絕對值 */
-const PRINT_STYLES = `
-  body { font-family: "Noto Sans TC", system-ui, sans-serif; color: #18181b; margin: 32px; }
-  .print-doc__title { font-size: 20px; font-weight: 700; margin: 0 0 4px; }
-  .print-doc__subtitle { font-size: 12px; color: #71717a; margin: 0 0 20px; }
-  .print-doc__meta { font-size: 13px; line-height: 1.9; margin-bottom: 20px; }
-  .print-doc__meta dt { display: inline; font-weight: 600; }
-  .print-doc__meta dd { display: inline; margin: 0 16px 0 4px; }
-  .print-doc__table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  .print-doc__table th, .print-doc__table td { border-bottom: 1px solid #e4e4e7; padding: 8px 4px; text-align: left; }
-  .print-doc__table th { font-weight: 600; }
-  .print-doc__amount { text-align: right; font-variant-numeric: tabular-nums; }
-  .print-doc__total { font-size: 15px; font-weight: 700; text-align: right; margin-top: 16px; }
-  .print-doc__note { font-size: 12px; color: #71717a; margin-top: 24px; }
-  .print-doc__sign { margin-top: 48px; font-size: 13px; display: flex; justify-content: space-between; }
-`;
