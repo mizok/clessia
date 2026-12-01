@@ -113,8 +113,8 @@ tags: [architecture, attendance, authorization, kiosk, migration]
   短碼沒有消費端（沒帶卡走「找櫃台登記」）。
 - 信用卡尺寸 85.6×54mm、A4 直式 2×5＝一頁 10 張、虛線裁切；QR 用 `qrcode.toDataURL`（M 級容錯）產生 `<img>` ——
   canvas 的內容不會跟著 `importNode` 搬過去。
-- 入口：學生列表的列選單「列印到班卡」（一位）＋頁首「列印本頁到班卡」（畫面上這一頁）。**不做勾選**：
-  開學一次發一個年級的做法是篩年級、拉大每頁筆數再印。門檻 `manage_students`。
+- 入口：學生列表的列選單「列印到班卡」（一位）＋工具列「到班卡」鈕（**符合篩選的全部**，#2621 C-10：原本是「本頁」，
+  每頁固定 20 位，一個年級幾十人時只印前 20 位而畫面不說）。**不做勾選**：開學一次發一個年級的做法是篩年級再印。門檻 `manage_students`。
 - 印法照收費單：**開乾淨的新視窗印**、名字只進 `textContent`；**視窗在點擊同一個 tick 開**（QR 非同步產生，等完再開會被擋彈出視窗），
   所以補習班名在頁面 `ngOnInit` 預載。
 - `qrcode` 沒附型別：`apps/web/src/qrcode.d.ts` 只宣告用到的 `create`／`toDataURL`。
@@ -150,12 +150,13 @@ tags: [architecture, attendance, authorization, kiosk, migration]
   學生詳情頁「⋯」有補發（填理由 → 補發 → 直接印新卡；視窗被擋就不呼叫 API，卡不會換掉）與作廢。
   「基本資料」顯示現況（`basic_operations` 或 `manage_students`）：末四碼＋發卡日／已作廢尚未補發／尚未發卡。
 - **批次發卡（#2053）**：學生列表篩選「卡片：還沒換新卡」（`withoutCard=true`，沒有有效卡＝舊卡、從沒發過、作廢沒補發），
-  拉大每頁筆數，按「⋯ → 本頁發卡並列印（N 位新卡）」。要新開時先確認（幾位新開、幾位重印）；只有 `basic_operations`
+  按「顯示 N 位」那行的「為這 N 位發卡並列印」（或工具列「到班卡」）。確認框先開、邊抓名單（同一組篩選、每頁 100 抓齊）邊寫
+  「正在整理名單…」，抓齊前就能取消；抓齊後寫幾位新開、幾位重印，超過 200 張建議先縮小篩選（#2621 C-10／C-11）。只有 `basic_operations`
   的人略過沒卡的、只重印有卡的。篩選是 embed 反連接，條件全在 DB；PostgREST 聚合不吃 embed 過濾，所以這個篩選開著時
   年級章節改成每級一支 HEAD count（+12 subrequest，最壞情況 26，`students-subrequest-budget.spec.ts` 守 ≤45）。
 - **發了沒印成**（#2267）：發卡交易 COMMIT 後才開列印視窗；被關掉或印失敗時，篩「卡片：今天發的卡」
   （`cardIssuedToday=true`：`active_card` 限台北今天發、且非空，跟「還沒換新卡」同一個 embed、同一份章節計數條件），
-  再按「⋯ → 列印本頁到班卡」重印（重印不換碼，`basic_operations` 也可以）。不做「一次發全部」：上線第一天才遇到，逐頁按可接受。
+  再按「到班卡」重印（重印不換碼，`basic_operations` 也可以）。範圍是符合篩選的全部（#2621 C-10 取代原本「逐頁按可接受」）。
 
 ## 拒絕的替代方案
 

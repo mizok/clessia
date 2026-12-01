@@ -22,7 +22,7 @@ import {
   skip,
   switchMap,
 } from 'rxjs';
-import { CommonModule } from '@angular/common';
+import { CommonModule, DOCUMENT } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 
@@ -73,6 +73,13 @@ import { StudentFormDialogComponent } from './student-form-dialog.component';
 import { printCheckinCards, printFailureMessage } from './checkin-cards';
 import { CheckinCardsService } from '@core/checkin-cards.service';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
+import {
+  PrintCardsDialogComponent,
+  type PrintCardsDialogData,
+} from './print-cards-dialog/print-cards-dialog.component';
+
+/** 抓齊名單時每頁幾位：`GET /api/students` 的 pageSize 上限 */
+const FETCH_ALL_PAGE_SIZE = 100;
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import { FilterToggleComponent } from '@shared/components/filter-toggle/filter-toggle.component';
@@ -152,6 +159,7 @@ export class StudentsPage implements OnInit {
   private readonly loadRequests = new Subject<void>();
   private readonly messageService = inject(MessageService);
   private readonly dialogService = inject(DialogService);
+  private readonly document = inject(DOCUMENT);
   private readonly overlayContainerService = inject(OverlayContainerService);
   private readonly router = inject(Router);
   private readonly auth = inject(AuthService);
@@ -181,7 +189,7 @@ export class StudentsPage implements OnInit {
     return v ? this.cardFilterOptions().find((o) => o.value === v)!.label : '';
   }
   /** 新開卡（含批次發卡，#2053）：`manage_students` */
-  private readonly canIssueCards = this.auth.hasPermission('manage_students');
+  protected readonly canIssueCards = this.auth.hasPermission('manage_students');
 
   protected get overlayContainer(): HTMLElement | null {
     return this.overlayContainerService.getContainer();
@@ -371,24 +379,49 @@ export class StudentsPage implements OnInit {
   }
 
   /**
-   * 頁面層級的「⋯」（A6 沒畫、現況有的收進這裡，計畫席 10-10 裁定）：列印本頁到班卡。
-   * 批次發卡（#2053）也是這一顆：篩「還沒換新卡」、拉大每頁筆數，再按它 —— 本頁有沒卡的就標出人數
+   * 到班卡（#2621 C-10／C-11）：範圍是**符合篩選的全部**，不是這一頁。原本收在只有一項的「⋯」，
+   * 改成有字的鈕。缺卡人數要抓齊才知道，字只看「有沒有人要發新卡」的跡象（本頁有缺卡、或篩的就是沒卡的）
    */
-  protected readonly pageMenuItems = computed<MenuItem[]>(() => {
-    const students = this.students();
-    if (!this.canPrintCards || students.length === 0) return [];
-    const lacking = students.filter((s) => s.hasActiveCard === false).length;
-    return [
-      {
-        label:
-          lacking > 0 && this.canIssueCards
-            ? `本頁發卡並列印（${lacking} 位新卡）`
-            : '列印本頁到班卡',
-        icon: 'pi pi-qrcode',
-        command: () => this.requestPrintCards(students),
-      },
-    ];
+  protected readonly cardAction = computed(() => {
+    if (!this.canPrintCards || this.students().length === 0) return null;
+    const scope = this.narrowed() ? `符合篩選的 ${this.total()} 位` : `全部 ${this.total()} 位`;
+    const issuing =
+      this.canIssueCards &&
+      (this.cardFilter() === 'without' || this.students().some((s) => s.hasActiveCard === false));
+    return { label: `${issuing ? '發卡並列印' : '列印到班卡'}（${scope}）` };
   });
+
+  protected requestPrintFiltered(): void {
+    const ref = this.dialogService.open(PrintCardsDialogComponent, {
+      width: 'var(--dlg-w-md)',
+      modal: true,
+      showHeader: false,
+      appendTo: this.overlayContainer || 'body',
+      data: {
+        load: () => this.fetchAllFiltered(),
+        canIssue: this.canIssueCards,
+      } satisfies PrintCardsDialogData,
+    });
+    // 主鈕的 close 是同步發的：列印視窗跟點擊同一個 tick 開
+    ref?.onClose.subscribe((students?: readonly Student[]) => {
+      if (students?.length) this.printCards(students);
+    });
+  }
+
+  /** 撥號只是 tel: 連結，**不記任何「已聯絡」**（計畫席 12-01；儀表板 C-04 的教訓） */
+  protected dial(phone: string): void {
+    this.document.location.href = `tel:${phone}`;
+  }
+
+  /** 搜尋或篩選時名字下的副行（#2621 C-13）：學校 · 家長；搜的是數字再帶主要家長電話 */
+  protected subLine(student: Student): string {
+    const parts = [
+      student.school?.shortName ?? student.school?.name,
+      student.parentNames.join('、'),
+      /\d/.test(this.searchQuery()) ? student.primaryParentPhone : null,
+    ];
+    return parts.filter(Boolean).join(' · ');
+  }
 
   // Action menu
   protected readonly actionMenu = viewChild.required<PopupMenuComponent>('actionMenu');
@@ -396,7 +429,12 @@ export class StudentsPage implements OnInit {
   protected readonly actionMenuItems = computed<MenuItem[]>(() => {
     const student = this.selectedStudent();
     if (!student) return [];
+    const phone = student.primaryParentPhone;
     return [
+      // #2621 C-12：手機上聯絡家長的入口；只撥號，不寫紀錄
+      ...(phone
+        ? [{ label: `打給家長 ${phone}`, icon: 'pi pi-phone', command: () => this.dial(phone) }]
+        : []),
       {
         label: '學生詳情',
         icon: 'pi pi-arrow-right',
@@ -506,23 +544,40 @@ export class StudentsPage implements OnInit {
     this.loadRequests.next();
   }
 
+  /** 列表與「發到班卡」抓齊名單共用同一組篩選 —— 兩邊各寫一份，篩選一加就對不上 */
+  private listParams(page: number, pageSize: number) {
+    return {
+      search: this.searchQuery() || undefined,
+      grade: this.selectedGrade() ?? undefined,
+      page,
+      pageSize,
+      isActive: STATUS_TO_IS_ACTIVE[this.statusFilter()],
+      today: this.todayFilter() ?? undefined,
+      schoolMismatch: this.schoolMismatch() || undefined,
+      withoutCard: this.cardFilter() === 'without' || undefined,
+      cardIssuedToday: this.cardFilter() === 'today' || undefined,
+      campusId: this.campusCtx.id() ?? undefined,
+    };
+  }
+
+  /** 符合目前篩選的全部學生（#2621 C-10）：每頁 100（API 上限）抓到齊 */
+  private async fetchAllFiltered(): Promise<Student[]> {
+    const all: Student[] = [];
+    for (let page = 1; ; page++) {
+      const res = await firstValueFrom(
+        this.studentsService.list(this.listParams(page, FETCH_ALL_PAGE_SIZE)),
+      );
+      all.push(...res.data);
+      if (res.data.length < FETCH_ALL_PAGE_SIZE || all.length >= res.meta.total) return all;
+    }
+  }
+
   private setupLoadPipeline(): void {
     this.loadRequests
       .pipe(
         switchMap(() =>
           this.studentsService
-            .list({
-              search: this.searchQuery() || undefined,
-              grade: this.selectedGrade() ?? undefined,
-              page: this.currentPage(),
-              pageSize: this.PAGE_SIZE,
-              isActive: STATUS_TO_IS_ACTIVE[this.statusFilter()],
-              today: this.todayFilter() ?? undefined,
-              schoolMismatch: this.schoolMismatch() || undefined,
-              withoutCard: this.cardFilter() === 'without' || undefined,
-              cardIssuedToday: this.cardFilter() === 'today' || undefined,
-              campusId: this.campusCtx.id() ?? undefined,
-            })
+            .list(this.listParams(this.currentPage(), this.PAGE_SIZE))
             // **`catchError` 必須在內層，不能掛在外層 `pipe` 上。**
             // 所有取數收進單一管線之後，內層的 error 會終止外層 ——
             // **一次網路錯誤就讓這一頁再也載入不了任何東西**，而畫面上只有一則

@@ -20,6 +20,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 
 import { FilterPanelComponent } from '@shared/components/filter-panel/filter-panel.component';
 import { StudentsPage } from './students.page';
+import { PrintCardsDialogComponent } from './print-cards-dialog/print-cards-dialog.component';
 
 /** 到班卡（#1100 #42）：basic_operations 或 manage_students 任一；既有測試不看這個，預設給 */
 let permissions = ['manage_students'];
@@ -419,6 +420,23 @@ describe('StudentsPage', () => {
       expect(items.find((i) => i.label === '刪除學生')?.danger).toBe(true);
     });
 
+    it('列 ⋯ 第一項打給家長：只撥號、不寫任何聯絡紀錄；沒電話不出現（#2621 C-12）', () => {
+      const dial = vi.spyOn(component as any, 'dial').mockImplementation(() => {});
+      (component as any).selectedStudent.set({
+        ...(student as object),
+        primaryParentPhone: '0912345678',
+      });
+      const items = (component as any).actionMenuItems() as Array<{
+        label?: string;
+        command?: () => void;
+      }>;
+      expect(items[0].label).toBe('打給家長 0912345678');
+      items[0].command!();
+      expect(dial).toHaveBeenCalledWith('0912345678');
+      expect(studentsServiceMock.update).not.toHaveBeenCalled();
+      expect(menuLabels(component).some((l) => l?.startsWith('打給家長'))).toBe(false);
+    });
+
     it('有 manage_students：選單有「列印到班卡」', () => {
       expect(menuLabels(component)).toContain('列印到班卡');
     });
@@ -540,12 +558,54 @@ describe('StudentsPage', () => {
         );
       });
 
-      it('本頁選單標出要發幾張新卡（只有 manage_students 才這樣標）', () => {
+      it('到班卡鈕的範圍是符合篩選的全部，看得出要不要發新卡（#2621 C-10）', () => {
         (component as any).students.set([has, lack]);
-        expect((component as any).pageMenuItems()[0].label).toBe('本頁發卡並列印（1 位新卡）');
+        (component as any).total.set(32);
+        expect((component as any).cardAction().label).toBe('發卡並列印（全部 32 位）');
+        (component as any).searchQuery.set('王');
+        expect((component as any).cardAction().label).toBe('發卡並列印（符合篩選的 32 位）');
+        (component as any).students.set([has]);
+        expect((component as any).cardAction().label).toBe('列印到班卡（符合篩選的 32 位）');
         const other = createWith(['basic_operations']) as any;
         other.students.set([has, lack]);
-        expect(other.pageMenuItems()[0].label).toBe('列印本頁到班卡');
+        other.total.set(2);
+        expect(other.cardAction().label).toBe('列印到班卡（全部 2 位）');
+      });
+
+      it('抓齊名單：同一組篩選、每頁 100 一頁一頁抓到 total（#2621 C-10）', async () => {
+        (component as any).searchQuery.set('王');
+        pending.length = 0;
+        const done = (component as any).fetchAllFiltered() as Promise<unknown[]>;
+        const page = (n: number, count: number) =>
+          Array.from({ length: count }, (_, i) => ({ id: `p${n}-${i}` }));
+        await vi.waitFor(() => expect(pending).toHaveLength(1));
+        expect(pending[0].params).toEqual(
+          expect.objectContaining({ search: '王', page: 1, pageSize: 100 }),
+        );
+        pending[0].subject.next({ data: page(1, 100), meta: { total: 125 } } as never);
+        pending[0].subject.complete();
+        await vi.waitFor(() => expect(pending).toHaveLength(2));
+        expect(pending[1].params).toEqual(expect.objectContaining({ page: 2 }));
+        pending[1].subject.next({ data: page(2, 25), meta: { total: 125 } } as never);
+        pending[1].subject.complete();
+        expect(await done).toHaveLength(125);
+      });
+
+      it('確認框回傳名單才印；按取消不印（#2621 C-10）', () => {
+        const print = printSpy();
+        const close = new Subject<unknown>();
+        const open = vi
+          .spyOn((component as any).dialogService, 'open')
+          .mockReturnValue({ onClose: close } as never);
+        (component as any).requestPrintFiltered();
+        expect(open).toHaveBeenCalledWith(
+          PrintCardsDialogComponent,
+          expect.objectContaining({ data: expect.objectContaining({ canIssue: true }) }),
+        );
+        close.next(undefined);
+        expect(print).not.toHaveBeenCalled();
+        close.next([has, lack]);
+        expect(print).toHaveBeenCalledWith([has, lack]);
       });
     });
   });
@@ -894,12 +954,41 @@ describe('StudentsPage', () => {
       ).toBe(true);
     });
 
-    it('「⋯」選單：列印本頁到班卡（有權限、有列才出現）', () => {
-      expect((component as any).pageMenuItems()).toEqual([]);
+    it('到班卡鈕：有權限、有列才出現；篩「還沒換新卡」時那行多「為這 N 位發卡並列印」（#2621 C-11）', () => {
+      expect(root().querySelector('[data-testid="card-action"]')).toBeNull();
       respond([row('a', '王一', 'J3')]);
-      expect((component as any).pageMenuItems().map((i: { label: string }) => i.label)).toEqual([
-        '列印本頁到班卡',
-      ]);
+      expect(root().querySelector('[data-testid="card-action"]')?.textContent).toContain('到班卡');
+      expect(root().querySelector('[data-testid="issue-filtered"]')).toBeNull();
+
+      (component as any).onCardFilterChange('without');
+      respond([row('a', '王一', 'J3', { hasActiveCard: false })]);
+      expect(root().querySelector('[data-testid="issue-filtered"]')?.textContent?.trim()).toBe(
+        '為這 1 位發卡並列印',
+      );
+    });
+
+    it('搜尋或篩選時名字下寫學校與家長，搜數字再帶電話；沒搜尋不寫（#2621 C-13）', () => {
+      const extra = {
+        school: { id: 'x', name: '臺北市立建國國民中學', shortName: '建國國中' },
+        parentNames: ['陳媽媽', '陳爸爸'],
+        primaryParentPhone: '0912345678',
+      };
+      respond([row('a', '王一', 'J3', extra)]);
+      expect(root().querySelector('[data-testid="student-sub"]')).toBeNull();
+
+      type('王');
+      vi.advanceTimersByTime(300);
+      respond([row('a', '王一', 'J3', extra)]);
+      expect(root().querySelector('[data-testid="student-sub"]')?.textContent?.trim()).toBe(
+        '建國國中 · 陳媽媽、陳爸爸',
+      );
+
+      type('0912');
+      vi.advanceTimersByTime(300);
+      respond([row('a', '王一', 'J3', extra)]);
+      expect(root().querySelector('[data-testid="student-sub"]')?.textContent?.trim()).toBe(
+        '建國國中 · 陳媽媽、陳爸爸 · 0912345678',
+      );
     });
   });
 
