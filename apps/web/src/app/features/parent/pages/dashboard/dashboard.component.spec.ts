@@ -59,7 +59,8 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       /** 帳單 meta 各孩子的待繳（多孩子時其他孩子的提示，#2621 C-19） */
       dueByChild?: Record<string, number>;
       kids?: Array<{ id: string; name: string }>;
-      exams?: boolean;
+      /** 近 7 天的成績列（只有考試那一節有東西時用） */
+      scores?: unknown[];
     } = {},
   ) {
     load = vi.fn();
@@ -158,7 +159,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
           useValue: {
             list: () =>
               of({
-                data: [],
+                data: opts.scores ?? [],
                 meta: { total: 0, page: 1, pageSize: 50, recentCount: 0, periods: [] },
               }),
           },
@@ -457,6 +458,44 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(quiet.querySelectorAll('a').length).toBe(2);
       expect(el().textContent).not.toContain('0 堂');
       expect(el().textContent).not.toContain('0 場');
+    });
+
+    it('只有課那一節空（考試有一場）→ 兩節照舊，「接下來兩週沒有課。」在、不印「0 堂」、考試印「1 場」', () => {
+      create({
+        sessions: () => of({ data: [] }),
+        catalog: [{ classId: 'c1', enrolled: true, slots: [], remainingSeats: 3 }],
+        scores: [
+          {
+            id: 's1',
+            type: 'school_exam',
+            examName: '第三次小考',
+            examDate: '2026-10-20',
+            subjectName: null,
+            className: '國三數學',
+            createdAt: '2026-10-20T08:00:00Z',
+            score: 80,
+            totalScore: 100,
+            status: 'scored',
+            description: null,
+            teacherName: null,
+            recordedByName: null,
+          },
+        ],
+      });
+      expect(el().querySelector('.dashboard__quiet')).toBeNull();
+      expect(el().textContent).toContain('接下來兩週沒有課。');
+      expect(el().textContent).not.toContain('0 堂');
+      expect(el().textContent).toContain('前後 7 天 · 1 場');
+    });
+
+    it('只有考試那一節空（今天有課、沒考試）→ 「前後 7 天沒有考試。」在、不印「0 場」，課照列', () => {
+      create({
+        sessions: () => of({ data: [ses(TODAY)] }),
+      });
+      expect(el().querySelector('.dashboard__quiet')).toBeNull();
+      expect(el().textContent).toContain('前後 7 天沒有考試。');
+      expect(el().textContent).not.toContain('0 場');
+      expect(el().textContent).toContain('1 堂');
     });
   });
 });
