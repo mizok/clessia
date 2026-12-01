@@ -257,6 +257,26 @@ describe('ClassLogSheetComponent', () => {
     const type = (v: string) =>
       (component as never as { homework: { set(x: string): void } }).homework.set(v);
 
+    it('只改教學紀錄（作業沒動）：關閉也要問', async () => {
+      await render([log()]);
+      (component as never as { teachingRecord: { set(x: string): void } }).teachingRecord.set(
+        '第四章',
+      );
+      fixture.detectChanges();
+      click('取消');
+      fixture.detectChanges();
+      expect(closeMock).not.toHaveBeenCalled();
+      expect(host().querySelector('.schedule-log__discard')).not.toBeNull();
+    });
+
+    it('既有日誌有內容、沒改字：直接關，不問', async () => {
+      await render([log()]);
+      expect(read<string>('teachingRecord')).toBe('第三章 配方法');
+      click('取消');
+      expect(closeMock).toHaveBeenCalledWith(false);
+      expect(host().querySelector('.schedule-log__discard')).toBeNull();
+    });
+
     it('沒改字：取消直接關，不問', async () => {
       await render();
       click('取消');
