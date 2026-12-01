@@ -30,7 +30,7 @@ const QUIET_MS = 30 * 24 * 60 * 60 * 1000;
     @if (visible()) {
       <aside
         class="mx-4 mt-3 flex items-start gap-3 rounded-lg border border-accent-200 bg-accent-50 p-4"
-        aria-label="繳費提醒"
+        [attr.aria-label]="label()"
         data-testid="push-prompt"
       >
         <i class="pi pi-bell mt-0.5 text-lg text-accent-600" aria-hidden="true"></i>
@@ -70,6 +70,11 @@ export class PushPromptComponent implements OnInit {
   protected readonly visible = computed(
     () =>
       !this.dismissed() && (this.push.state() === 'default' || this.push.state() === 'installable'),
+  );
+
+  /** 地標名跟內容一致：可安裝版講的是加入主畫面，不是繳費提醒（#2621 觀察項） */
+  protected readonly label = computed(() =>
+    this.push.state() === 'installable' ? '加入主畫面提示' : '繳費提醒',
   );
 
   ngOnInit(): void {
