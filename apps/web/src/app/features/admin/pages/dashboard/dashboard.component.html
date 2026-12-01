@@ -311,19 +311,33 @@
                     data-testid="contacted"
                     >已聯絡 {{ at }}</span
                   >
-                } @else if (row.parent?.phone; as phone) {
-                  <!-- 撥號交給 tel: 連結；點下去同時記一筆聯絡（D2）。記不成功列不會變，並出現提示 -->
-                  <a
-                    class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-accent-vivid px-4 text-base font-semibold whitespace-nowrap text-zinc-900 no-underline hover:bg-accent-vivid-2 wide:h-9 wide:text-md"
-                    data-testid="call-action"
-                    [href]="'tel:' + phone"
-                    [attr.aria-disabled]="boardBusy() !== null"
+                } @else {
+                  <!--
+                    #2621 C-04：撥號跟「記下已聯絡」分開。撥出去不等於聯絡到（沒接、轉語音），
+                    原本一點撥號就寫聯絡紀錄；現在撥號只撥，聯絡到了才按「記下已聯絡」
+                  -->
+                  @if (row.parent?.phone; as phone) {
+                    <a
+                      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-accent-vivid px-4 text-base font-semibold whitespace-nowrap text-zinc-900 no-underline hover:bg-accent-vivid-2 wide:h-9 wide:text-md"
+                      data-testid="call-action"
+                      [href]="'tel:' + phone"
+                    >
+                      <i class="pi pi-phone text-lg" aria-hidden="true"></i>
+                      <span class="hidden wide:inline">打電話</span>
+                      <span class="wide:hidden tabular-nums"
+                        >打給{{ parentLabel(row.parent) }} {{ phone }}</span
+                      >
+                    </a>
+                  }
+                  <button
+                    type="button"
+                    class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 wide:text-md"
+                    data-testid="record-contact"
+                    [disabled]="boardBusy() !== null"
                     (click)="recordCall(row.student)"
                   >
-                    <i class="pi pi-phone text-lg" aria-hidden="true"></i>
-                    <span class="hidden wide:inline">打電話</span>
-                    <span class="wide:hidden">打給{{ parentLabel(row.parent) }}</span>
-                  </a>
+                    <i class="pi pi-check text-lg" aria-hidden="true"></i>記下已聯絡
+                  </button>
                 }
                 <button
                   type="button"

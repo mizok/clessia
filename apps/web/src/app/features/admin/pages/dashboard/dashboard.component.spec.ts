@@ -764,7 +764,22 @@ describe('DashboardComponent（管理端）', () => {
       expect(q('call-action')).toBeNull();
     });
 
-    it('按「打電話」記一筆 phone 聯絡，成功後該列換成「已聯絡」', async () => {
+    // #2621 C-04：撥號只撥（撥出去不等於聯絡到），聯絡到了才按「記下已聯絡」
+    it('按「打電話」只撥號，不寫聯絡紀錄；手機字帶號碼', async () => {
+      contactMock.mockReset();
+      await board({ workbenchExpected: [expectedStudent()] });
+      const link = q('call-action')!;
+      expect(link.getAttribute('href')).toMatch(/^tel:/);
+      expect(link.textContent!.replace(/\s+/g, ' ')).toMatch(/打給.+ \d/);
+      link.addEventListener('click', (e) => e.preventDefault());
+      link.click();
+      fixture.detectChanges();
+
+      expect(contactMock).not.toHaveBeenCalled();
+      expect(q('contacted')).toBeNull();
+    });
+
+    it('按「記下已聯絡」才記一筆 phone 聯絡，成功後該列換成「已聯絡 HH:mm」', async () => {
       contactMock.mockReset();
       await board({ workbenchExpected: [expectedStudent()] });
       contactMock.mockReturnValue(
@@ -773,31 +788,27 @@ describe('DashboardComponent（管理端）', () => {
         }),
       );
 
-      // 不讓 jsdom 真的導向 tel:
-      const link = q('call-action')!;
-      link.addEventListener('click', (e) => e.preventDefault());
-      link.click();
+      q('record-contact')!.click();
       fixture.detectChanges();
 
       expect(contactMock).toHaveBeenCalledWith({ studentId: 'stu-1', channel: 'phone' });
       expect(q('contacted')!.textContent).toContain('已聯絡 10:05');
-      expect(q('call-action')).toBeNull();
+      expect(q('record-contact')).toBeNull();
     });
 
     // 連按防護：POST 還沒回來時再按不能再送一筆（聯絡紀錄只增不改不刪，重複的刪不掉）
-    it('記錄中再按「打電話」不重送；回來後那一列才換成已聯絡', async () => {
+    it('記錄中再按「記下已聯絡」不重送；回來後那一列才換成已聯絡', async () => {
       await board({ workbenchExpected: [expectedStudent()] });
       const reply = new Subject<{
         data: { id: string; studentId: string; channel: string; createdAt: string };
       }>();
       contactMock.mockReturnValue(reply);
 
-      const link = q('call-action')!;
-      link.addEventListener('click', (e) => e.preventDefault());
-      link.click();
-      link.click();
-      link.click();
+      const button = q('record-contact') as HTMLButtonElement;
+      button.click();
       fixture.detectChanges();
+      expect(button.disabled).toBe(true);
+      (component as unknown as { recordCall: (s: unknown) => void }).recordCall(expectedStudent());
 
       expect(contactMock).toHaveBeenCalledTimes(1);
 
@@ -815,13 +826,11 @@ describe('DashboardComponent（管理端）', () => {
       await board({ workbenchExpected: [expectedStudent()] });
       contactMock.mockReturnValue(throwError(() => new Error('boom')));
 
-      const link = q('call-action')!;
-      link.addEventListener('click', (e) => e.preventDefault());
-      link.click();
+      q('record-contact')!.click();
       fixture.detectChanges();
 
       expect(q('contacted')).toBeNull();
-      expect(q('call-action')).not.toBeNull();
+      expect(q('record-contact')).not.toBeNull();
       expect(q('board-error')!.textContent).toContain('林小明');
     });
 
