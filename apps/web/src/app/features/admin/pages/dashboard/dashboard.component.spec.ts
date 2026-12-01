@@ -1032,6 +1032,29 @@ describe('DashboardComponent（管理端）', () => {
       expect(q('call-row')).not.toBeNull();
     });
 
+    // #2636 二讀：應到不含請假的人
+    it('名冊摘要的「應到」不算請假的人（#2621 C-03）', async () => {
+      await board({
+        workbenchExpected: [
+          expectedStudent({ studentId: 'a', studentName: '甲' }),
+          expectedStudent({ studentId: 'b', studentName: '乙' }),
+          expectedStudent({ studentId: 'off', studentName: '請假者' }),
+        ],
+        workbenchArrived: [{ studentId: 'a', checkedInAt: `${TODAY}T01:00:00Z`, checkinId: 'k1' }],
+        workbenchOnLeave: [
+          {
+            studentId: 'off',
+            studentName: '請假者',
+            startDate: TODAY,
+            endDate: TODAY,
+            submittedByRole: 'parent',
+          },
+        ],
+      });
+
+      expect(q('coll-roster')!.textContent).toContain('應到 2 位，已到 1 位');
+    });
+
     it('到班名冊依最早一堂分章，現在線在第一個還沒開始的章前面', async () => {
       await board({
         workbenchExpected: [
