@@ -36,7 +36,7 @@ function full(res: Fixture): ParentInvoiceListResponse {
 }
 
 const PAGE = {
-  label: '繳費',
+  label: '繳費紀錄', // 路由表的真值；色面不能直接印它（C-39）
   relativePath: '',
   absolutePath: '',
   role: undefined,
@@ -472,6 +472,30 @@ describe('PaymentsPage', () => {
     expect(el.querySelector('.payments__how')).toBeNull();
   });
 
+  it('這個孩子有帳單、其他孩子也有待繳：待繳列在「怎麼繳」之前，點了切過去', () => {
+    const setActiveChild = vi.fn();
+    TestBed.overrideProvider(FamilyDueService, {
+      useValue: {
+        refresh: vi.fn(),
+        dues: () => [
+          { id: 'child-2', name: '張宇軒', totalDue: 12000, pending: 2, overdueSince: null },
+          { id: 'child-3', name: '張小妹', totalDue: 0, pending: 0, overdueSince: null },
+        ],
+      },
+    });
+    const how = openHow([{ campusName: null, text: '台銀 004' }]);
+    const el = fixture.nativeElement as HTMLElement;
+    const rows = el.querySelectorAll('.sibling-dues__row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain('張宇軒');
+    expect(rows[0].textContent).toContain('還有 2 張待繳 · 12,000 元');
+    expect(rows[0].textContent).not.toContain('逾期');
+    expect(
+      rows[0].compareDocumentPosition(how as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(el.querySelector('.payments__row')).not.toBeNull();
+  });
+
   it('多收的帳單：列表與抽屜都寫「多收 N 元，將退還」，不用「多退」', () => {
     createComponent({
       data: [invoice({ status: 'overrefunded', netPaid: -300 })],
@@ -555,6 +579,9 @@ describe('PaymentsPage', () => {
     expect(empty.textContent).toContain('孩子目前沒有要繳的帳單');
     expect(empty.textContent).toContain('補習班開單後會出現在這裡');
     expect(empty.textContent).not.toContain('帳單紀錄');
+    // 色面頁名與頂欄同一個詞「繳費」，不是路由表的「繳費紀錄」（C-39）
+    expect(empty.textContent).not.toContain('繳費紀錄');
+    expect(empty.textContent).toContain('繳費');
   });
 
   it('載入失敗顯示失敗狀態', () => {
