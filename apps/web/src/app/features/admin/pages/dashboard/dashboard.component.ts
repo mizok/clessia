@@ -16,7 +16,7 @@ import {
 } from '@angular/core';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
+import { DecimalPipe } from '@angular/common';
 import { MessageService } from 'primeng/api';
 import { Router, RouterLink } from '@angular/router';
 import { format } from 'date-fns';
@@ -32,6 +32,7 @@ import { LeaveService, type LeaveRequest } from '@core/leave.service';
 import { OrgSettingsService, type AttendanceMode } from '@core/org-settings.service';
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
 
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { PageActionsComponent } from '@shared/components/page-actions/page-actions.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 
@@ -127,7 +128,7 @@ import { HeightFollowDirective } from '@shared/directives/height-follow.directiv
     CheckinDeskComponent,
     PageActionsComponent,
     PageOpenComponent,
-    NgTemplateOutlet,
+    LoadFailedComponent,
     DecimalPipe,
   ],
   templateUrl: './dashboard.component.html',
@@ -466,9 +467,20 @@ export class DashboardComponent {
 
   protected readonly rosterSummary = computed(() => {
     const people = this.rosterPeople();
+    // #2621 C-03：完整短句；請假另有一列，這裡不再寫「請假 0」
     const arrived = people.filter((p) => p.state === 'arrived').length;
-    const onLeave = people.filter((p) => p.state === 'on_leave').length;
-    return `到 ${arrived}／${people.length} · 請假 ${onLeave}`;
+    const expected = people.filter((p) => p.state !== 'on_leave').length;
+    return `應到 ${expected} 位，已到 ${arrived} 位`;
+  });
+
+  /** 請假摺疊列的摘要（#2621 C-03）：寫是誰，不寫「N 筆 · 已登記」 */
+  protected readonly leaveSummary = computed(() => {
+    const leaves = this.todayLeaveList();
+    if (leaves === null) return null;
+    if (leaves.length === 0) return '沒有人請假';
+    const names = [...new Set(leaves.map((l) => l.studentName))];
+    if (names.length > 1) return `${names[0]} 等 ${names.length} 位`;
+    return `${leaves.length} 筆 · ${names[0]}`;
   });
 
   protected readonly boardBusy = signal<string | null>(null);
@@ -777,6 +789,18 @@ export class DashboardComponent {
       });
     }
 
+    // #2621 C-02：逾期原本埋在第三個摺疊列；有逾期就上待處理（0 或讀不到不畫，摺疊列照舊）
+    const overdue = this.overdueSummary();
+    if (this.canSeeOverdue() && overdue && overdue !== FAILED && overdue.count > 0) {
+      cards.push({
+        label: '逾期帳單',
+        value: overdue.count,
+        sub: `NT$ ${overdue.amount.toLocaleString('en-US')}`,
+        routerLink: this.overdueRoute,
+        queryParams: { due: 'overdue' },
+      });
+    }
+
     return cards;
   });
 
@@ -788,9 +812,16 @@ export class DashboardComponent {
     const sessions = this.todaySessions();
     if (board === null || sessions === null || sessions === FAILED) return null;
 
+    // #2621 C-02：沒有要來的人時講原因，不寫「已經到了 0 位」
+    const allCancelled = sessions.length > 0 && sessions.every((s) => s.status === 'cancelled');
     if (board.mode === 'daily_checkin') {
+      if (board.expected.length === 0) {
+        if (sessions.length === 0) return '今天沒有排課。';
+        return allCancelled ? '今天的課都停了。' : '今天沒有要來的學生。';
+      }
       return `今天 ${board.expected.length} 人要來，已經到了 ${board.arrived.length} 位。`;
     }
+    if (allCancelled) return '今天的課都停了。';
 
     // **停課的不算未點名**（#686）—— 它永遠不會被點，算進去等於宣稱有一件
     // 做不完的事。`total` 刻意**不**排除停課：總數少一堂的話這句話會跟下面的清單對不上。
@@ -856,6 +887,7 @@ export class DashboardComponent {
       (campusId) =>
         this.attendanceService.sessions({ ...this.untakenQuery(), pageSize: 1, campusId }),
       (res) => this.untakenCount.set(res === FAILED ? FAILED : res.meta.total),
+      this.todoRefresh,
     );
 
     if (this.auth.hasPermission('manage_finance')) {
@@ -863,6 +895,7 @@ export class DashboardComponent {
         () => this.unbilledPeriods.set(null),
         (campusId) => this.billingPeriodsService.upcomingUnbilled({ campusId }),
         (res) => this.unbilledPeriods.set(res === FAILED ? FAILED : res.data),
+        this.todoRefresh,
       );
 
       // 逾期帳單（D6）：張數與金額由伺服器加總，列表只取前幾筆
@@ -876,19 +909,19 @@ export class DashboardComponent {
           this.overdueSummary.set(
             res === FAILED ? FAILED : { count: res.overdue.count, amount: res.overdue.outstanding },
           );
-          // 失敗清成 null。⚠️ 目前**沒有路徑能在不換分校的情況下重打 summary**（這條 bind 沒有 refresh，
-          // 換分校又會先 reset），所以「失敗不動值」的突變在現況等價；給摘要加重新整理／輪詢時，
-          // 要補「同分校 N>0 → 失敗 → 那一行消失」的 spec（#1585 二讀）
+          // 失敗清成 null：摘要可以重試了（#2621 C-29，overdueRefresh），同分校 N>0 → 失敗 → 那一行消失（#1585 二讀）
           this.crossCampusOverdue.set(
             res === FAILED ? null : (res.crossCampusOverdue?.count ?? null),
           );
         },
+        this.overdueRefresh,
       );
       this.bind(
         () => this.overdueList.set([]),
         (campusId) =>
           this.invoicesService.list({ overdue: true, pageSize: OVERDUE_PREVIEW, campusId }),
         (res) => this.overdueList.set(res === FAILED ? [] : res.data),
+        this.overdueRefresh,
       );
     }
 
@@ -902,6 +935,17 @@ export class DashboardComponent {
 
   /** 每次 +1 就重抓「今日」那兩支（作業台、今日請假） */
   private readonly todayRefresh = signal(0);
+  /** 讀取失敗的重試（#2621 C-29）：待處理的數字、逾期摘要＋列表 */
+  private readonly todoRefresh = signal(0);
+  private readonly overdueRefresh = signal(0);
+
+  protected retryTodo(): void {
+    this.todoRefresh.update((n) => n + 1);
+  }
+
+  protected retryOverdue(): void {
+    this.overdueRefresh.update((n) => n + 1);
+  }
 
   /**
    * 重抓「今日」—— 接到電話請假送出後叫（#964）：讓剛登記的假也出現在底下的看板上
