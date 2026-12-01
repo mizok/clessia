@@ -22,7 +22,7 @@ export const INVOICE_STATUS_LABELS: Record<ParentInvoiceStatus, string> = {
   partial: '部分繳',
   paid: '已繳清',
   void: '已作廢',
-  overrefunded: '多收，將退還',
+  overrefunded: '多退',
 };
 
 export interface InvoiceGroups {

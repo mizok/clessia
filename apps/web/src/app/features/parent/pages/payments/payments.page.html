@@ -116,7 +116,7 @@
         } @else if (kind === 'paid') {
           <app-status-dot [tone]="invoice.status === 'overrefunded' ? 'inactive' : 'done'">{{
             invoice.status === 'overrefunded'
-              ? '多收 ' + (-invoice.netPaid | number) + ' 元，將退還'
+              ? '多退 ' + (-invoice.netPaid | number) + ' 元'
               : '已繳清'
           }}</app-status-dot>
           @if (latestPaymentDate(invoice); as paidAt) {
