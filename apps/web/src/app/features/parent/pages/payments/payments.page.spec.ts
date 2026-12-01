@@ -497,8 +497,7 @@ describe('PaymentsPage', () => {
     expect(el.querySelector('.payments__how')).toBeNull();
   });
 
-  it('這個孩子有帳單、其他孩子也有待繳：待繳列在「怎麼繳」之前，點了切過去', () => {
-    const setActiveChild = vi.fn();
+  it('這個孩子有帳單、其他孩子也有待繳：待繳列在「怎麼繳」之前', () => {
     TestBed.overrideProvider(FamilyDueService, {
       useValue: {
         refresh: vi.fn(),
