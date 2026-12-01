@@ -28,8 +28,8 @@
 
 - **Matcher**：`Edit|Write|MultiEdit`；`.claude/hooks/format.sh`（timeout 30s）
 - **做什麼**：對剛寫入的檔案跑 `npx prettier --write`。**永遠 exit 0** —— 格式化失敗不該擋編輯。
-- 專案沒有 eslint，所以這層只有 prettier。若日後導入 eslint，順序是 eslint 先（自動修）、
-  prettier 最後（格式最終權威）。
+- 這層只有 prettier。eslint（#2542）在 CI 的 lint step 跑，不進 hook：規則只抓真 bug、
+  沒有要自動修的東西，格式最終權威仍是 prettier。
 - 另一支既有的 PostToolUse hook（`code-review-graph update --skip-flows`）保持不動。
 
 ### UserPromptSubmit — doc router
