@@ -17,12 +17,12 @@
       }
     }
     <!-- 錯誤態也不印 —— 「本週 0 堂」跟真的沒課一模一樣（#800） -->
-    @if (!loading() && !loadError()) {
-      <!-- A6 `.open__stats`：橘面上的小統計列（數字在上、說明在下），不是整頁錨點 -->
+    @if (!loading() && !loadError() && showStats()) {
+      <!-- A6 `.open__stats`：橘面上的小統計列（數字在上、說明在下）。只放可行動的數字，0 的不印（#2621 C-35） -->
       <dl
         class="schedule-page__stats m-0 mt-3 flex w-full max-w-[760px] flex-wrap gap-x-6 gap-y-4 border-t border-band-rule pt-4 wide:mt-8 wide:gap-x-12 wide:pt-5"
       >
-        @if (isTeacherLed()) {
+        @if (isTeacherLed() && anchor().overdue > 0) {
           <div class="m-0 flex flex-col">
             <dt class="order-2 mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md">
               {{ hasDaily() ? '堂待點名（隨堂）' : '堂待點名' }}
@@ -33,30 +33,27 @@
               {{ anchor().overdue }}
             </dd>
           </div>
-        } @else {
-          <!-- 行政負責點名：老師沒有點名入口，把「待點名」當統計是在問責他做不到的事 -->
-          <div class="m-0 flex flex-col">
-            <dt class="order-2 mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md">
-              本週的課
-            </dt>
-            <dd
-              class="m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
-            >
-              {{ anchor().total }}<small class="ml-0.5 text-md wide:text-lg">堂</small>
-            </dd>
-          </div>
         }
-        <!-- 週徽章（missingOn）不分模式都印，這顆跟它同一份資料；查失敗不印 0 -->
-        @if (!missingFailed()) {
-          <div class="m-0 flex flex-col">
-            <dt class="order-2 mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md">
-              則聯絡簿還沒寫
-            </dt>
-            <dd
-              class="m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
+        <!-- 週徽章（missingOn）不分模式都印，這顆跟它同一份資料；查失敗不印 0。點了去最早有未寫的那天（#2621 C-16） -->
+        @if (missingTotal() > 0 && firstMissingDate(); as first) {
+          <div class="m-0">
+            <button
+              type="button"
+              data-goto-missing
+              class="m-0 flex min-h-11 cursor-pointer flex-col border-0 bg-transparent p-0 text-left text-inherit"
+              (click)="goToDay(first)"
             >
-              {{ missingTotal() }}
-            </dd>
+              <dt
+                class="order-2 mt-1 text-sm font-medium text-band-ink-muted underline underline-offset-4 wide:mt-2 wide:text-md"
+              >
+                則聯絡簿還沒寫
+              </dt>
+              <dd
+                class="m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
+              >
+                {{ missingTotal() }}
+              </dd>
+            </button>
           </div>
         }
       </dl>
@@ -147,6 +144,11 @@
                     <app-status-dot [tone]="tone">{{ day.count }} 堂</app-status-dot>
                   } @else {
                     <span class="schedule-page__weekbar-empty text-[0.75rem] text-zinc-300">—</span>
+                  }
+                  @if (missingOn(day.dateStr); as missing) {
+                    <span class="text-xs font-medium text-accent-600 tabular-nums"
+                      >{{ missing }} 未寫</span
+                    >
                   }
                 </button>
               </li>
@@ -300,12 +302,8 @@
                 @if (session.campusName) {
                   <span>{{ session.campusName }}</span>
                 }
-                <!-- 稿的「N 位學生」是連到學生頁的底線連結；它跟下面的「看名單」不同件事（那是看到假缺） -->
-                <a
-                  class="schedule-page__students -my-2 inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
-                  [routerLink]="studentsPath"
-                  >{{ session.enrolledCount }} 位學生</a
-                >
+                <!-- 稿的「N 位學生」是連到學生頁的底線連結；學生頁沒有班級篩選，連過去是全體學生，所以只留計數（#2621 C-34） -->
+                <span class="schedule-page__students">{{ session.enrolledCount }} 位學生</span>
               </p>
 
               <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-md text-zinc-700">
@@ -393,8 +391,8 @@
                   看名單
                 </button>
               }
-              @if (isTeacherLed() && canWriteClassLog(session)) {
-                <!-- 教務日誌。v1a 只有撰寫，**沒有發布** —— 發布不可逆，而家長端讀取與 LINE 推播都還不存在 -->
+              @if (canWriteClassLog(session)) {
+                <!-- 不看 isTeacherLed()：日誌是老師的主任務，誰點名跟誰寫日誌無關，API 本來就沒擋（#2621 C-18，比照 #2315）。教務日誌。v1a 只有撰寫，**沒有發布** —— 發布不可逆，而家長端讀取與 LINE 推播都還不存在 -->
                 <button
                   type="button"
                   class="min-h-11"

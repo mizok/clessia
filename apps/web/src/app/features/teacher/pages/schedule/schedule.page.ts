@@ -12,7 +12,6 @@ import {
   signal,
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
 import {
   startOfWeek,
   endOfWeek,
@@ -24,7 +23,7 @@ import {
   differenceInDays,
 } from 'date-fns';
 import { DialogService, DynamicDialogModule } from 'primeng/dynamicdialog';
-import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
+import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import { AttendanceService, type EventSessionSummary } from '@core/attendance.service';
 import { SessionsService } from '@core/sessions.service';
 import { ContactBookService } from '@core/contact-book.service';
@@ -93,7 +92,6 @@ function defaultDay(weekStart: Date, todayStr: string): string {
   imports: [
     TextSwapDirective,
     DatePipe,
-    RouterLink,
     DynamicDialogModule,
     PageOpenComponent,
     StatusDotComponent,
@@ -111,7 +109,6 @@ export class SchedulePage implements OnInit {
   readonly date = input<string>();
 
   /** 「N 位學生」連結的目標（A6：連到學生頁） */
-  protected readonly studentsPath = RoutesCatalog.TEACHER_STUDENTS.absolutePath;
 
   /** 動作鈕（A6 `.btn`）：白底框；手機各佔一格全寬橫排、桌機直排。字級／高度 A27 要求手機 ≥44px */
   protected readonly BTN =
@@ -272,16 +269,34 @@ export class SchedulePage implements OnInit {
       )
         ? active
         : null;
-    const counted = (list: readonly EventSessionSummary[]) =>
-      list.filter((s) => s.status !== 'cancelled').length;
+    // 今天還沒上完、沒停課的堂數（「本週 N 堂」是統計，不是接下來的事，#2621 C-35）
+    const left = today.filter(
+      (s) =>
+        s.status !== 'cancelled' &&
+        !hasSessionEnded(
+          { date: s.eventDate, startTime: s.startTime, endTime: s.endTime },
+          this.now,
+        ),
+    ).length;
     const liveText = live
       ? `現在：${live.className}${live.campusName ? `（${live.campusName}）` : ''}上課中 · `
       : '';
     return {
       title: openerLine(today, this.now, today.length === 0 ? this.upcoming() : undefined),
-      sub: `${liveText}今天 ${counted(today)} 堂 · 本週 ${counted(this.sessions())} 堂`,
+      sub: `${liveText}${left > 0 ? `今天還有 ${left} 堂` : ''}`,
     };
   });
+
+  /** 最早有聯絡簿沒寫的那天：橘帶的數字點了去那天（#2621 C-16） */
+  protected readonly firstMissingDate = computed(() => {
+    const days = [...this.missingByDate()].filter(([, n]) => n > 0).map(([d]) => d);
+    return days.sort()[0] ?? null;
+  });
+
+  /** 橘帶統計只放可行動的數字：0 的不印；兩顆都沒有整條不渲染（#2621 C-35） */
+  protected readonly showStats = computed(
+    () => (this.isTeacherLed() && this.anchor().overdue > 0) || this.missingTotal() > 0,
+  );
 
   /** 聯絡簿還沒寫的則數（整週）。查失敗不印 0 —— 見 `missingFailed` */
   protected readonly missingTotal = computed(() => {
@@ -543,7 +558,12 @@ export class SchedulePage implements OnInit {
 
   /** 狀態字（上課中／還有 N 分開始／已上完／已停課），見 `sessionStateText` */
   protected stateText(session: EventSessionSummary): string | null {
-    return sessionStateText(session, this.now);
+    // 「接下來那堂」的倒數色面已經在講，卡上只留狀態（#2621 C-33）
+    return sessionStateText(
+      session,
+      this.now,
+      session === this.next() && session.eventDate === this.todayStr,
+    );
   }
 
   protected canTakeAttendance(session: EventSessionSummary): boolean {
