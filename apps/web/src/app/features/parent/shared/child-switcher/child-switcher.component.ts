@@ -1,6 +1,8 @@
+import { DecimalPipe } from '@angular/common';
 import { Component, computed, inject } from '@angular/core';
 import { Popover } from 'primeng/popover';
 import { ChildScopeService } from '@core/child-scope.service';
+import { FamilyDueService } from '@core/family-due.service';
 import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 
 /**
@@ -12,11 +14,17 @@ import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 @Component({
   selector: 'app-child-switcher',
   standalone: true,
-  imports: [Popover],
+  imports: [Popover, DecimalPipe],
   templateUrl: './child-switcher.component.html',
 })
 export class ChildSwitcherComponent {
   protected readonly childScope = inject(ChildScopeService);
+  private readonly family = inject(FamilyDueService);
+
+  /** 其他孩子待繳的金額（#2621 C-19）：沒資料或沒欠 → 0，清單不多印字 */
+  protected dueOf(id: string): number {
+    return this.family.dues().find((d) => d.id === id)?.totalDue ?? 0;
+  }
 
   /** 徽章上點得到的選項 —— 目前這個孩子不列，點自己沒有意義 */
   protected readonly otherChildren = computed(() =>

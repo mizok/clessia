@@ -140,7 +140,7 @@
                   @if (day.tone; as tone) {
                     <app-status-dot [tone]="tone">{{ day.count }} 堂</app-status-dot>
                   } @else {
-                    <span class="schedule-page__weekbar-empty text-[0.75rem] text-zinc-300">—</span>
+                    <span class="schedule-page__weekbar-empty text-[0.75rem] text-zinc-500">—</span>
                   }
                   @if (missingOn(day.dateStr); as missing) {
                     <span class="text-xs font-medium text-zinc-900 tabular-nums"

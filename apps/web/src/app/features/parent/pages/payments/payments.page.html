@@ -164,9 +164,15 @@
           icon="pi pi-exclamation-circle"
           title="載入失敗"
           description="沒有讀到繳費紀錄，可能是連線問題"
+          [headingLevel]="2"
         />
       } @else if (invoices().length === 0) {
-        <app-empty-state icon="pi pi-wallet" title="目前沒有帳單紀錄" description="" />
+        <app-empty-state
+          icon="pi pi-wallet"
+          title="目前沒有帳單紀錄"
+          description=""
+          [headingLevel]="2"
+        />
       } @else {
         <!-- A6 .sec：標題列（h2＋張數）在上、帳單列在下，不是 .chap 的左欄章頭 -->
         @for (chapter of chapters(); track chapter.kind) {
