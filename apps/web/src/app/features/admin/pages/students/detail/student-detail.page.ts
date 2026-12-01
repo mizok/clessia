@@ -150,8 +150,8 @@ export class StudentDetailPage implements OnInit {
     if (c.active) {
       return `末四碼 ${c.active.last4} · ${c.active.issuedAt.slice(0, 10).replaceAll('-', '/')} 發卡`;
     }
-    // 印過新卡、現在沒有有效卡＝被作廢了；從沒印過＝還在用舊版卡（過渡期）
-    return c.hasAnyCard ? '已作廢，尚未補發' : '尚未發新卡（舊版卡過渡中）';
+    // 印過新卡、現在沒有有效卡＝被作廢了；從沒印過＝尚未發卡（舊版卡已停用，#2053）
+    return c.hasAnyCard ? '已作廢，尚未補發' : '尚未發卡';
   });
 
   /** 帳單章持有帳單與待收金額；工具列的「收款」與紀錄時間軸讀它，不重打 API */

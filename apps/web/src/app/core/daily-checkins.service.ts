@@ -44,7 +44,7 @@ export class DailyCheckinsService {
   private readonly base = `${environment.apiUrl}/api/daily-checkins`;
 
   checkIn(input: {
-    /** 跟 `cardCode` 二擇一：名單上選人、或舊版卡（QR＝學生 id） */
+    /** 跟 `cardCode` 二擇一：只給名單上選人（manual）；掃碼帶它後端回 LEGACY_CARD（#2053） */
     studentId?: string;
     /** 到班卡代碼（#1100 #42，`CK1-` 開頭；分組、大小寫後端都收） */
     cardCode?: string;

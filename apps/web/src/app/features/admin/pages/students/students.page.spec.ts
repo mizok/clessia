@@ -500,14 +500,15 @@ describe('StudentsPage', () => {
         return { seen, spy };
       };
 
-      it('有 manage_students：先確認（說明舊卡失效、新卡幾位），按確定才印全部', () => {
+      it('有 manage_students：先確認（新卡幾位），按確定才印全部', () => {
         const print = printSpy();
         const { seen } = confirm(component, true);
 
         (component as any).requestPrintCards([has, lack]);
 
         expect(seen[0]!.message).toContain('1 位會發新卡');
-        expect(seen[0]!.message).toContain('舊卡');
+        // 舊卡（QR＝學生 id）早已停用（#2053），發新卡不再「讓舊卡失效」，不講這句
+        expect(seen[0]!.message).not.toContain('舊卡');
         expect(print).toHaveBeenCalledWith([has, lack]);
       });
 

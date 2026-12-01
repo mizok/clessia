@@ -48,7 +48,10 @@ const CheckinConfirmationSchema = DailyCheckinSchema.extend({
 
 const CreateDailyCheckinSchema = z
   .object({
-    /** 跟 `cardCode` 二擇一：行政在名單上選人、或舊版卡（QR＝學生 id） */
+    /**
+     * 跟 `cardCode` 二擇一：**只給行政在名單上選人（manual）**。掃碼（機台或 `source=scan`）帶它
+     * 一律 409 `LEGACY_CARD` —— 那是舊版卡（QR＝學生 id），過渡期已結束（#2053）
+     */
     studentId: DbUuidSchema.optional(),
     /**
      * 到班卡代碼（#1100 #42）：`CK1-`＋16 碼，分組的連字號、大小寫都收（卡面可手打）。
@@ -102,7 +105,7 @@ app.openapi(
       },
       400: { description: 'studentId 與 cardCode 要剛好給一個' },
       404: { description: '學生不存在／認不得這張卡（CARD_NOT_FOUND）' },
-      409: { description: '卡已作廢（CARD_REVOKED）／舊版卡已被新卡取代（LEGACY_CARD）' },
+      409: { description: '卡已作廢（CARD_REVOKED）／舊版卡（QR＝學生 id）已停用（LEGACY_CARD）' },
       500: { description: '伺服器錯誤' },
     },
   }),
@@ -116,10 +119,16 @@ app.openapi(
     }
     const scanned = isKioskOnly(c.get('roles')) || rest.source === 'scan';
 
+    // 舊版卡（QR＝學生 id）停用（#2053：#2055 上線 30 天過渡期已過）。同一句話給兩條路：
+    // 掃碼帶 studentId（還沒重載的舊頁面）、以及舊 QR 被當成代碼送進來（UUID）
+    const legacyCard = () =>
+      c.json({ error: '舊版卡片已停用，請找櫃台發新卡', code: 'LEGACY_CARD' }, 409);
+
     let studentId: string;
     if (cardCode !== undefined) {
       // 到班卡（#1100 #42）：代碼查卡 → 學生，接回下面同一條流程（分校、日期、寫入都一樣）
       const code = normalizeCardCode(cardCode);
+      if (!code && DbUuidSchema.safeParse(cardCode.trim()).success) return legacyCard();
       const { data: card, error } = code
         ? await supabase
             .from('checkin_cards')
@@ -136,22 +145,9 @@ app.openapi(
       }
       studentId = row.student_id;
     } else {
+      // studentId 只給行政在名單上選人（manual）—— 掃碼帶學生 id 就是舊版卡
+      if (scanned) return legacyCard();
       studentId = givenStudentId!;
-      // 舊版卡的 QR 就是學生 id（過渡期，計畫席 10-23：上線後 30 天另開 PR 關掉）。
-      // **該生一印過新卡，舊卡就失效** —— 否則補發作廢不了拍照、遺失的舊卡。
-      // 只管掃碼：行政在名單上選人（manual）不是拿卡，照舊
-      if (scanned) {
-        const { data: cards, error } = await supabase
-          .from('checkin_cards')
-          .select('id')
-          .eq('org_id', orgId)
-          .eq('student_id', studentId)
-          .limit(1);
-        if (error) return c.json({ error: '讀取到班卡失敗', message: error.message }, 500);
-        if ((cards ?? []).length > 0) {
-          return c.json({ error: '舊版卡片已停用，請用新的到班卡', code: 'LEGACY_CARD' }, 409);
-        }
-      }
     }
     const body = { ...rest, studentId };
 

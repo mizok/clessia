@@ -648,7 +648,7 @@ describe('StudentDetailPage', () => {
 
     it.each([
       [{ active: null, hasAnyCard: true }, '已作廢，尚未補發'],
-      [{ active: null, hasAnyCard: false }, '尚未發新卡（舊版卡過渡中）'],
+      [{ active: null, hasAnyCard: false }, '尚未發卡'],
     ])('沒有有效卡：分得出作廢過與還沒發（%o）', async (res, text) => {
       checkinCardsMock.get.mockReturnValueOnce(of(res) as never);
       const other = TestBed.createComponent(StudentDetailPage);

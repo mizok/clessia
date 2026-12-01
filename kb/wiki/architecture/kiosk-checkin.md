@@ -3,7 +3,7 @@ title: 到班掃碼機台：登入後的掃碼頁＋機台身分（kiosk 角色�
 summary: 使用者裁 #1127：掃碼頁搬到登入後、不做免登入端點。機台身分用新角色 kiosk（user_roles 列舉加值），不用「零權限 admin」—— ADMIN_ONLY 的掛載多半只擋寫，零權限 admin 讀得到學生／家長名冊，機台放在門口等於公開名冊。kiosk 綁單一分校（staff_campuses），只掛得進 POST /api/daily-checkins 與掃碼頁要的那幾支窄讀；分校強制取帳號的、不吃 body。帳號由有 manage_staff 的管理員在人員頁建立，用既有的一次性登入連結 QR 在平板上登入。行政人員也可從管理端開同一頁。公開入口拿掉、/qr-checkin 轉登入。
 category: architecture
 status: draft
-updated: 2026-11-04
+updated: 2026-12-01
 tags: [architecture, attendance, authorization, kiosk, migration]
 ---
 
@@ -138,17 +138,19 @@ tags: [architecture, attendance, authorization, kiosk, migration]
 - **一人一張有效卡**：部分唯一索引＋交易裡 `FOR UPDATE` 鎖學生列（同一位的印卡／補發／作廢排隊）。
   **卡片 org＝學生 org 沒有 DB 約束**，由 `lockStudents` 的 `org_id = $1` 守（契約測試 `checkin-cards.contract.ts`）。
 - **打卡**：`POST /api/daily-checkins` 的 `cardCode` 與 `studentId` 二擇一。代碼查不到 404 `CARD_NOT_FOUND`、
-  作廢 409 `CARD_REVOKED`，查到後接回原本的流程（分校、日期、寫入同一條）。
-- **舊卡過渡**（計畫席 10-23：上線起 30 天）：掃碼（機台或 `source=scan`）帶 `studentId` 時，該生在 `checkin_cards`
-  **有任何一列**（含已作廢）就 409 `LEGACY_CARD` —— 一印新卡舊卡即失效。行政在名單上選人（`manual`）不是拿卡，照舊。
-  30 天後另開小 PR 拿掉 UUID 掃碼路徑（不用 migration）。
-- **web**：`checkin-station` 依 `CK1-` 前綴分流（`cardCode`／`studentId`），`CARD_REVOKED`／`LEGACY_CARD` 各有文案。
+  作廢 409 `CARD_REVOKED`，查到後接回原本的流程（分校、日期、寫入同一條）。**`studentId` 只給行政在名單上選人（`manual`）**
+  —— 儀表板「勾到班」走這條，所以 schema 不能拿掉它。
+- **舊卡（QR＝學生 id）已停用**（#2053，12-01；10-28 上線起 30 天過渡期已過）：掃碼（機台或 `source=scan`）帶 `studentId`、
+  或 `cardCode` 給的是 UUID（舊 QR 被當代碼送進來），一律 409 `LEGACY_CARD`「舊版卡片已停用，請找櫃台發新卡」。
+  後者不回 404，是因為過渡期剛結束時拿舊卡的學生最多，他們要看到「去換卡」而不是「認不得」。**舊卡判斷只在 API 一處**，
+  web 不做本地分流。
+- **web**：`checkin-station` 掃到什麼都送 `cardCode`，`CARD_REVOKED`／`LEGACY_CARD` 各有文案。
   印卡（`students/checkin-cards.ts`）收「之後才會有的卡」：**先在點擊的 tick 開視窗，再等 API 發碼**，失敗就關掉空視窗。
   卡面多印分組代碼。學生列表的印卡入口 `basic_operations` 或 `manage_students` 任一可見（新開由後端擋）；
   學生詳情頁「⋯」有補發（填理由 → 補發 → 直接印新卡；視窗被擋就不呼叫 API，卡不會換掉）與作廢。
-  「基本資料」顯示現況（`basic_operations` 或 `manage_students`）：末四碼＋發卡日／已作廢尚未補發／尚未發新卡。
+  「基本資料」顯示現況（`basic_operations` 或 `manage_students`）：末四碼＋發卡日／已作廢尚未補發／尚未發卡。
 - **批次發卡（#2053）**：學生列表篩選「卡片：還沒換新卡」（`withoutCard=true`，沒有有效卡＝舊卡、從沒發過、作廢沒補發），
-  拉大每頁筆數，按「⋯ → 本頁發卡並列印（N 位新卡）」。要新開時先確認（舊卡從此失效）；只有 `basic_operations`
+  拉大每頁筆數，按「⋯ → 本頁發卡並列印（N 位新卡）」。要新開時先確認（幾位新開、幾位重印）；只有 `basic_operations`
   的人略過沒卡的、只重印有卡的。篩選是 embed 反連接，條件全在 DB；PostgREST 聚合不吃 embed 過濾，所以這個篩選開著時
   年級章節改成每級一支 HEAD count（+12 subrequest，最壞情況 26，`students-subrequest-budget.spec.ts` 守 ≤45）。
 - **發了沒印成**（#2267）：發卡交易 COMMIT 後才開列印視窗；被關掉或印失敗時，篩「卡片：今天發的卡」

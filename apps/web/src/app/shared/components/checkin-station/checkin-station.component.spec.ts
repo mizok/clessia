@@ -79,7 +79,7 @@ describe('CheckinStationComponent（#1127）', () => {
 
     // 掃碼站一律帶 source: 'scan'（#1100 #52）
     expect(checkIn).toHaveBeenCalledWith({
-      studentId: 'stu-1',
+      cardCode: 'stu-1',
       checkinDate: '2026-10-03',
       source: 'scan',
     });
@@ -88,7 +88,7 @@ describe('CheckinStationComponent（#1127）', () => {
     expect((q('checkin-code') as HTMLInputElement).value).toBe('');
   });
 
-  it('新卡（CK1- 開頭，大小寫都算）送 cardCode，不送 studentId（#1100 #42）', async () => {
+  it('掃到什麼都送 cardCode、不送 studentId —— 舊卡（UUID）由後端回 LEGACY_CARD（#2053）', async () => {
     const checkIn = vi.fn(() => of(confirmation));
     const { type } = await setup(checkIn);
 
@@ -130,7 +130,7 @@ describe('CheckinStationComponent（#1127）', () => {
 
     click('checkin-retry');
     expect(checkIn).toHaveBeenLastCalledWith({
-      studentId: 'stu-1',
+      cardCode: 'stu-1',
       checkinDate: '2026-10-03',
       source: 'scan',
     });
@@ -283,7 +283,7 @@ describe('CheckinStationComponent —— 相機', () => {
     await scan();
     // 掃碼站一律帶 source: 'scan'（#1100 #52）
     expect(checkIn).toHaveBeenCalledWith({
-      studentId: 'stu-1',
+      cardCode: 'stu-1',
       checkinDate: '2026-10-03',
       source: 'scan',
     });
