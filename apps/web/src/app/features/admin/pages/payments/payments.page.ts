@@ -202,6 +202,14 @@ export class PaymentsPage implements OnInit {
   protected readonly invoices = signal<Invoice[]>([]);
   /** 這張收的是哪一期（#2316）：同一位學生好幾張帳單要分得出來 */
   protected readonly periodLabel = invoicePeriodLabel;
+  /**
+   * 章列的期別（#2621 C-15）：沒有月份時補到期日 —— 但右邊 `dueText` 已經寫「M/D 到期」（未到期章）時不補，
+   * 同一列不印兩次到期日（#2625 二讀）
+   */
+  protected chapterPeriod(invoice: Invoice): string {
+    const dueShown = /^\d+\/\d+ 到期$/.test(this.dueText(invoice));
+    return invoicePeriodLabel(dueShown ? { items: invoice.items } : invoice);
+  }
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
 
@@ -407,15 +415,28 @@ export class PaymentsPage implements OnInit {
     if (!month || month.billed <= 0) return null;
     return Math.round((month.received / month.billed) * 100);
   });
-  /** 色面那句話。`line2` 只在本月有開單時才有（billed=0 不報百分比） */
+  /**
+   * 色面那句話講**現在待收**（#2621 C-01）：本月應收在月初（還沒開單）會是 0，拿它當頭條會把
+   * 有十幾萬逾期的頁面說成沒事。待收與逾期都是後端加總，這裡只排字。
+   */
   protected readonly bandTitle = computed(() => {
-    const month = this.summary()?.month;
-    if (!month) return null;
-    const pct = this.receivedPct();
+    const s = this.summary();
+    if (!s) return null;
+    if (s.outstanding <= 0) return { line1: '目前沒有待收的帳單。', line2: '' };
+    const total = `待收 NT$ ${s.outstanding.toLocaleString('en-US')}`;
+    if (s.overdue.outstanding <= 0) return { line1: `${total}。`, line2: '' };
     return {
-      line1: `${this.monthLabel()}應收 NT$ ${month.billed.toLocaleString('en-US')}${pct === null ? '。' : '，'}`,
-      line2: pct === null ? '' : `已收 ${pct}%。`,
+      line1: `${total}，`,
+      line2: `其中逾期 NT$ ${s.overdue.outstanding.toLocaleString('en-US')}。`,
     };
+  });
+  /** 本月那一行（色面副行，桌機手機都有）。billed=0 是「還沒開」，不是「應收 0」 */
+  protected readonly monthLine = computed(() => {
+    const month = this.summary()?.month;
+    if (!month) return '';
+    if (month.billed <= 0) return `${this.monthLabel()}還沒開帳單`;
+    const money = (n: number) => `NT$ ${n.toLocaleString('en-US')}`;
+    return `${this.monthLabel()}應收 ${money(month.billed)}，已收 ${money(month.received)}，還差 ${money(this.stillOwed())}`;
   });
   /** 還差多少。**唯一的前端減法**；已收超過應收時夾成 0（不顯示「還差負的」） */
   protected readonly stillOwed = computed(() => {
