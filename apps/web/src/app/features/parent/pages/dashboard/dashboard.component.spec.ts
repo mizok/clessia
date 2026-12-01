@@ -232,6 +232,26 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
     expect(el().querySelector('.dashboard__pay')).toBeTruthy();
   });
 
+  it('課表讀不到：按重試只重打課表，成功後那一節換成課，其他節不被清掉（C-29）', () => {
+    let calls = 0;
+    create({
+      sessions: () =>
+        ++calls === 1
+          ? throwError(() => new Error('boom'))
+          : of({ data: [ses(TODAY, { className: '國三數學' })] }),
+    });
+    expect(el().textContent).toContain('沒有讀到課表');
+    const retry = Array.from(el().querySelectorAll('app-load-failed button')).find((b) =>
+      b.textContent?.includes('重試'),
+    ) as HTMLButtonElement;
+    retry.click();
+    fixture.detectChanges();
+    expect(calls).toBe(2);
+    expect(el().textContent).not.toContain('沒有讀到課表');
+    expect(el().querySelector('.dashboard__lesson')?.textContent).toContain('國三數學');
+    expect(el().querySelector('.dashboard__pay')).toBeTruthy();
+  });
+
   // ── #1837 二讀 ──
 
   it('換孩子：上一個孩子的回應晚到，不能蓋掉新孩子的內容', () => {

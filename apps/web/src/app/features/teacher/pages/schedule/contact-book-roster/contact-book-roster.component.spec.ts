@@ -248,6 +248,6 @@ describe('ContactBookRosterComponent', () => {
     fixture.detectChanges();
 
     expect(openMock).not.toHaveBeenCalled();
-    expect(fixture.nativeElement.textContent).toContain('讀取失敗');
+    expect(fixture.nativeElement.textContent).toContain('沒有讀到聯絡簿名單');
   });
 });

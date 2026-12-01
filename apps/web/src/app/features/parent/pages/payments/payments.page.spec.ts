@@ -3,6 +3,7 @@ import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
+import { MessageService } from 'primeng/api';
 
 import { ChildScopeService } from '@core/child-scope.service';
 import {
@@ -96,6 +97,7 @@ describe('PaymentsPage', () => {
       imports: [PaymentsPage],
       providers: [
         provideRouter([]),
+        MessageService,
         {
           provide: ChildScopeService,
           useValue: {
@@ -418,6 +420,31 @@ describe('PaymentsPage', () => {
     expect(btn.textContent).toContain('已複製');
   });
 
+  it('複製失敗（權限被拒）時給提示，不是靜默（C-29）', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    createComponent({
+      data: [invoice()],
+      meta: {
+        total: 1,
+        page: 1,
+        pageSize: 20,
+        totalDue: 5000,
+        paymentInfo: [{ campusName: null, text: '台銀 004\n帳號 111' }],
+      },
+    });
+    const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+    activeChildId.set('child-1');
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.payments__row') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (document.body.querySelector('.payments__copy') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: '無法自動複製，請長按文字複製' }),
+    );
+  });
+
   it('沒有任何帳戶資訊時照舊請家長洽行政人員', () => {
     createComponent({
       data: [invoice()],
@@ -532,6 +559,7 @@ describe('PaymentsPage #2446 張數用全量、列上有期別', () => {
       imports: [PaymentsPage],
       providers: [
         provideRouter([]),
+        MessageService,
         {
           provide: ChildScopeService,
           useValue: {

@@ -25,7 +25,8 @@
       ></span>
     </div>
   } @else if (loadError()) {
-    <p class="m-0 text-error-600">讀取失敗，請關閉重開。現在存檔會覆蓋掉本來就有的內容。</p>
+    <!-- 讀不到就不能存：存檔會覆蓋掉本來就有的內容，所以失敗時整個表單不出現，只剩重試 -->
+    <app-load-failed compact description="沒有讀到教學紀錄，可能是連線問題" (retry)="load()" />
   } @else {
     <label class="flex flex-col gap-2">
       <span class="flex items-baseline gap-2 text-[0.875rem] font-medium">

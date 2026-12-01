@@ -45,9 +45,11 @@ export interface ContactBookRosterRow {
  * - 「修改」只給**自己寫的、當天的**那一則（伺服器同一條，PUT 403 `CONTACT_BOOK_NOT_EDITABLE`）；
  *   其餘已寫的唯讀，寫明是誰寫的
  */
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
+
 @Component({
   selector: 'app-contact-book-roster',
-  imports: [DialogFrameComponent, SkeletonComponent, ButtonModule],
+  imports: [DialogFrameComponent, SkeletonComponent, ButtonModule, LoadFailedComponent],
   templateUrl: './contact-book-roster.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   // **刻意不在這裡 provide DialogService** —— 這支自己是被 DialogService 開出來的，
@@ -87,7 +89,9 @@ export class ContactBookRosterComponent {
     this.load();
   }
 
-  private load(): void {
+  protected load(): void {
+    this.loadError.set(false);
+    this.loading.set(true);
     const date = this.input.entryDate;
     forkJoin([this.contactBook.missing(date), this.contactBook.list({ from: date, to: date })])
       .pipe(takeUntilDestroyed(this.destroyRef))

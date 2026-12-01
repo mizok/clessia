@@ -81,6 +81,8 @@ interface Loaded {
  * 最新聯絡簿 → 可以加選的課。節的順序照「需要家長做事」排（稿的說明）。
  * 稿的「續課預告」條這次不做：沒有自動開單日，算不出 T-5～T-0 的出現窗口（計畫席 10-22 裁定）。
  */
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
+
 @Component({
   selector: 'app-dashboard',
   standalone: true,
@@ -92,6 +94,7 @@ interface Loaded {
     NgTemplateOutlet,
     RouterLink,
     PushPromptComponent,
+    LoadFailedComponent,
     PageOpenComponent,
     ChildSwitcherComponent,
     SiblingDuesComponent,
@@ -282,6 +285,39 @@ export class DashboardComponent implements OnInit {
 
   protected closeDetail(): void {
     this.detailDialog()?.nativeElement.close();
+  }
+
+  /** 課表那一節讀失敗時只重打課表這支，其他節不動（C-29） */
+  protected retrySessions(): void {
+    const childId = this.childScope.activeChildId();
+    if (!childId) return;
+    const today = this.today;
+    this.sessionsService
+      .list(childId, today, addDaysToDateString(today, 14))
+      .pipe(catchError(() => of(null)))
+      .subscribe((r) => this.patchData(childId, { sessions: r?.data ?? null }));
+  }
+
+  /** 成績那一節同上 */
+  protected retryScores(): void {
+    const childId = this.childScope.activeChildId();
+    if (!childId) return;
+    const today = this.today;
+    this.gradesService
+      .list({
+        childId,
+        dateFrom: addDaysToDateString(today, -7),
+        dateTo: today,
+        pageSize: 50,
+      })
+      .pipe(catchError(() => of(null)))
+      .subscribe((r) => this.patchData(childId, { scores: r?.data ?? null }));
+  }
+
+  private patchData(childId: string, patch: Partial<Loaded>): void {
+    // 換孩子很快時，舊孩子的回應不能蓋掉新的
+    if (this.childScope.activeChildId() !== childId) return;
+    this.data.update((d) => (d ? { ...d, ...patch } : d));
   }
 
   private load(childId: string): void {

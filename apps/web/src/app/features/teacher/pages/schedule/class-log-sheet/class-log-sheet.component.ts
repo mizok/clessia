@@ -32,9 +32,11 @@ export interface ClassLogSheetInput {
  * **確認文案只說現在為真的事**：家長看得到、收不回。
  * **不提 LINE 推播** —— 規則把它排在 P4，而全 repo 至今沒有任何 LINE Messaging 實作。
  */
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
+
 @Component({
   selector: 'app-class-log-sheet',
-  imports: [DialogFrameComponent, FormsModule, ButtonModule],
+  imports: [DialogFrameComponent, FormsModule, ButtonModule, LoadFailedComponent],
   templateUrl: './class-log-sheet.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -72,7 +74,9 @@ export class ClassLogSheetComponent {
     this.load();
   }
 
-  private load(): void {
+  protected load(): void {
+    this.loadError.set(false);
+    this.loading.set(true);
     this.classLogs
       .list({ classId: this.input.classId, from: this.input.logDate, to: this.input.logDate })
       .pipe(takeUntilDestroyed(this.destroyRef))
