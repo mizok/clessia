@@ -66,3 +66,10 @@ Tags: `rules`, `teaching-log`, `homework`, `notifications`
 
 Links to: [[summaries/interview-insider-2026-08-29]], [[rules/contact-book-rules]], [[rules/contact-book-rules]]
 
+## [[rules/ui-wording|介面用語對照]]
+
+全站介面用語的單一真相：同一件事只用一個說法（現況→定案），每列帶設計審查出處（#2621 C-xx）、已在哪張 PR 套用、還沒套的留給哪一席。新增文案前先查這張，不要自己發明第二種叫法。
+
+Tags: `rules`, `ui-wording`, `copy`, `i18n`
+
+Links to: [[architecture/a6-adoption-rules]]
