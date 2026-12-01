@@ -1,0 +1,47 @@
+<!-- 外框與鈕同共用 confirm-dialog（#2290）；多的是「整理中」與「讀取失敗」兩個狀態 -->
+<app-dialog-frame title="發到班卡" (closed)="dismiss()">
+  <p
+    class="m-0 text-base leading-[1.6] whitespace-pre-line text-zinc-700"
+    data-part="dialog-lead"
+    data-testid="print-cards-message"
+    aria-live="polite"
+  >
+    @if (failed()) {
+      沒有讀到名單，可能是連線問題。
+      <button
+        type="button"
+        class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base font-semibold text-zinc-900 underline underline-offset-4"
+        (click)="fetch()"
+      >
+        再試一次
+      </button>
+    } @else if (students() === null) {
+      正在整理名單…
+    } @else {
+      {{ message() }}
+    }
+  </p>
+  <ng-container dialogFoot>
+    <button
+      type="button"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+      data-testid="print-cards-cancel"
+      (click)="dismiss()"
+    >
+      取消
+    </button>
+    <button
+      type="button"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:h-9"
+      data-testid="print-cards-accept"
+      [attr.aria-disabled]="printable().length === 0"
+      (click)="accept()"
+    >
+      @if (students() === null) {
+        發卡並列印
+      } @else {
+        {{ acceptLabel() }}
+      }
+    </button>
+  </ng-container>
+</app-dialog-frame>

@@ -59,16 +59,18 @@
           [always]="true"
           controls="students-filters"
         />
-        @if (pageMenuItems().length > 0) {
-          <app-popup-menu #pageMenu [model]="pageMenuItems()" />
-          <!-- 手機不放：搜尋框要那個寬度，而且手機上印到班卡不是日常（每列的「⋯」還在） -->
-          <p-button
-            class="hidden wide:block"
-            icon="pi pi-ellipsis-h"
-            severity="secondary"
-            ariaLabel="更多動作"
-            (onClick)="pageMenu.toggle($event)"
-          />
+        @if (cardAction(); as action) {
+          <!-- #2621 C-11：原本是只有一項的「⋯」；改有字的鈕，範圍是符合篩選的全部（C-10）。手機不放：每列「⋯」還有單張 -->
+          <button
+            type="button"
+            class="tbar-control hidden cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex"
+            data-testid="card-action"
+            [attr.aria-label]="action.label"
+            [title]="action.label"
+            (click)="requestPrintFiltered()"
+          >
+            <i class="pi pi-qrcode" aria-hidden="true"></i>到班卡
+          </button>
         }
       </app-page-actions>
     </div>
@@ -242,6 +244,17 @@
           >
             清除篩選
           </button>
+          @if (cardFilter() === 'without' && canIssueCards) {
+            <!-- #2621 C-11：篩了「還沒換新卡」，下一步就是發卡 -->
+            <button
+              type="button"
+              class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-4"
+              data-testid="issue-filtered"
+              (click)="requestPrintFiltered()"
+            >
+              為這 {{ total() }} 位發卡並列印
+            </button>
+          }
         </p>
       }
 
@@ -271,32 +284,42 @@
                     [routerLink]="['/admin/students', student.id]"
                     class="flex min-h-12 min-w-0 flex-1 items-center justify-between gap-3 py-1 no-underline wide:block wide:min-h-11 wide:py-2"
                   >
-                    <span
-                      class="flex min-w-0 items-center gap-2 text-lg font-semibold tracking-[0.01em] underline-offset-4 group-hover/row:underline"
-                      [class.text-zinc-900]="!isQuiet(student)"
-                      [class.text-zinc-600]="isQuiet(student)"
-                      [class.font-medium]="isQuiet(student)"
-                    >
-                      {{ student.name }}
-                      @if (!student.isActive) {
+                    <span class="block min-w-0">
+                      <span
+                        class="flex min-w-0 items-center gap-2 text-lg font-semibold tracking-[0.01em] underline-offset-4 group-hover/row:underline"
+                        [class.text-zinc-900]="!isQuiet(student)"
+                        [class.text-zinc-600]="isQuiet(student)"
+                        [class.font-medium]="isQuiet(student)"
+                      >
+                        {{ student.name }}
+                        @if (!student.isActive) {
+                          <span
+                            class="flex-none rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap bg-zinc-100 text-zinc-700"
+                            >已停用</span
+                          >
+                        } @else if (student.enrollmentState === 'pending_payment') {
+                          <span
+                            class="flex-none rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap bg-warning-50 text-warning-800 shadow-[inset_0_0_0_1px_var(--warning-200)]"
+                            >{{ flagLabels.pending_payment }}</span
+                          >
+                        } @else if (student.enrollmentState === 'suspended') {
+                          <span
+                            class="flex-none rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap bg-zinc-100 text-zinc-700"
+                            >{{ flagLabels.suspended }}</span
+                          >
+                        } @else if (student.enrollmentState === 'withdrawal') {
+                          <span
+                            class="flex-none rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap text-zinc-700 shadow-[inset_0_0_0_1px_var(--zinc-300)]"
+                            >{{ flagLabels.withdrawal }}</span
+                          >
+                        }
+                      </span>
+                      <!-- #2621 C-13：搜尋或篩選時才有，同名的分得開、看得出是哪一欄命中 -->
+                      @if (narrowed() && subLine(student); as sub) {
                         <span
-                          class="flex-none rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap bg-zinc-100 text-zinc-700"
-                          >已停用</span
-                        >
-                      } @else if (student.enrollmentState === 'pending_payment') {
-                        <span
-                          class="flex-none rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap bg-warning-50 text-warning-800 shadow-[inset_0_0_0_1px_var(--warning-200)]"
-                          >{{ flagLabels.pending_payment }}</span
-                        >
-                      } @else if (student.enrollmentState === 'suspended') {
-                        <span
-                          class="flex-none rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap bg-zinc-100 text-zinc-700"
-                          >{{ flagLabels.suspended }}</span
-                        >
-                      } @else if (student.enrollmentState === 'withdrawal') {
-                        <span
-                          class="flex-none rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap text-zinc-700 shadow-[inset_0_0_0_1px_var(--zinc-300)]"
-                          >{{ flagLabels.withdrawal }}</span
+                          class="block truncate text-sm font-normal text-zinc-600"
+                          data-testid="student-sub"
+                          >{{ sub }}</span
                         >
                       }
                     </span>

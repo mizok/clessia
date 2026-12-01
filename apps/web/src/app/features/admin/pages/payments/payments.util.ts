@@ -130,8 +130,11 @@ export function invoiceExportRow(invoice: Invoice, today: string): Record<string
  * 這張帳單收的是哪一期（#2316）：同一位學生好幾張帳單長得一樣、收錯張的根源就是看不出期別。
  * 月結的明細帶 `periodMonth` → 「11 月學費」；其他用類型＋備註（「學費（展示用）」）。
  * 多筆明細去重後用「、」接，超過兩種寫「等 N 項」—— 列上只有一行的空間。
+ * 沒有任何明細帶月份時補到期日（#2621 C-15）：「學費（展示用）· 7/15 到期」，同字的幾張才分得開。
  */
-export function invoicePeriodLabel(invoice: Pick<Invoice, 'items'>): string {
+export function invoicePeriodLabel(
+  invoice: Pick<Invoice, 'items'> & { dueDate?: string | null },
+): string {
   const labels = [
     ...new Set(
       invoice.items.map((item) => {
@@ -141,6 +144,8 @@ export function invoicePeriodLabel(invoice: Pick<Invoice, 'items'>): string {
       }),
     ),
   ];
-  if (labels.length <= 2) return labels.join('、');
-  return `${labels[0]} 等 ${labels.length} 項`;
+  const label = labels.length <= 2 ? labels.join('、') : `${labels[0]} 等 ${labels.length} 項`;
+  const due = invoice.dueDate;
+  if (!due || invoice.items.some((item) => item.periodMonth)) return label;
+  return `${label} · ${Number(due.slice(5, 7))}/${Number(due.slice(8, 10))} 到期`;
 }
