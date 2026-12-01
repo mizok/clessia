@@ -103,7 +103,7 @@ export class SessionDetailDialogComponent implements OnInit {
       cancellation: '停課',
       substitute: '代課',
       reschedule: '調課',
-      uncancel: '取消停課',
+      uncancel: '恢復上課',
       time_change: '改時間',
       makeup: '補課',
     };

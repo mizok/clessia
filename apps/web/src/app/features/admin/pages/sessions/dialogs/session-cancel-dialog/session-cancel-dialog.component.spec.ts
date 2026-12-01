@@ -17,14 +17,14 @@ const session = {
 
 /** 共用殼（#2290）：停課的 h2、底部鈕、✕ —— 四支課堂動作對話框同一個形狀，這支代表 */
 describe('SessionCancelDialogComponent', () => {
-  function setup() {
+  function setup(data: Session = session) {
     const close = vi.fn();
     const cancel = vi.fn(() => of({}));
     TestBed.configureTestingModule({
       imports: [SessionCancelDialogComponent],
       providers: [
         { provide: DynamicDialogRef, useValue: { close } },
-        { provide: DynamicDialogConfig, useValue: { data: { session } } },
+        { provide: DynamicDialogConfig, useValue: { data: { session: data } } },
         { provide: SessionsService, useValue: { cancel } },
       ],
     });
@@ -65,5 +65,20 @@ describe('SessionCancelDialogComponent', () => {
     el.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
     expect(close).toHaveBeenCalledWith();
     expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it('#2621 C-08：左鈕是「不停課」；說明指到「恢復上課」；沒有老師時不寫「的  老師」', () => {
+    const { el } = setup();
+    const text = el.textContent!.replace(/\s+/g, ' ');
+    expect(text).toContain('數學A 的 王老師 老師停課嗎？');
+    expect(text).toContain('之後可以在這堂的 ⋯ 選「恢復上課」');
+    expect(text).not.toContain('批次恢復');
+    expect([...el.querySelectorAll('button')].some((b) => b.textContent!.trim() === '不停課')).toBe(
+      true,
+    );
+    TestBed.resetTestingModule();
+    const noTeacher = setup({ ...session, teacherName: null } as unknown as Session).el;
+    expect(noTeacher.textContent!.replace(/\s+/g, ' ')).toContain('要停 數學A 這堂課嗎？');
+    expect(noTeacher.textContent).not.toContain('老師停課');
   });
 });

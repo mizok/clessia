@@ -22,6 +22,7 @@ import { AttendanceRosterPanelComponent } from '@shared/components/attendance-ro
 import { SessionDetailDialogComponent } from './dialogs/session-detail-dialog/session-detail-dialog.component';
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { SessionAddMakeupDialogComponent } from './dialogs/session-add-makeup-dialog/session-add-makeup-dialog.component';
+import { ConfirmDialogComponent } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { SessionMakeupDialogComponent } from './dialogs/session-makeup-dialog/session-makeup-dialog.component';
 import { SessionAdvancedFiltersDialogComponent } from '@shared/components/session-advanced-filters-dialog/session-advanced-filters-dialog.component';
 
@@ -1137,6 +1138,103 @@ describe('SessionsPage', () => {
     expect(labels).not.toContain('改指定補課');
   });
 
+  it('單堂選單三組：看｜改排課｜停課（紅字）用分隔線隔開（#2621 C-09）', () => {
+    const items = menuFor(makeSession({ assignmentStatus: 'assigned' })) as Array<{
+      label?: string;
+      separator?: boolean;
+      danger?: boolean;
+    }>;
+    const shape = items.map((i) => (i.separator ? '|' : i.label));
+    expect(shape).toEqual([
+      '查看異動紀錄',
+      '管理出勤狀況',
+      '|',
+      '調課',
+      '代課',
+      '指定為補課',
+      '|',
+      '停課',
+    ]);
+    expect(items.at(-1)!.danger).toBe(true);
+  });
+
+  describe('恢復上課（#2621 C-07／C-08）', () => {
+    const cancelled = () =>
+      makeSession({
+        status: 'cancelled',
+        className: '國二英文 B 班',
+        sessionDate: '2026-12-01',
+        startTime: '19:00',
+      });
+    const open = (result: unknown) =>
+      vi
+        .spyOn(
+          (component as unknown as { dialogService: { open: (...args: unknown[]) => unknown } })
+            .dialogService,
+          'open',
+        )
+        .mockReturnValue({ onClose: of(result) });
+    const actions = () =>
+      (
+        component as unknown as {
+          sessionsActionsService: { uncancelSingle: (id: string) => unknown };
+        }
+      ).sessionsActionsService;
+
+    it('停課那堂的選單叫「恢復上課」（紅字、最後一組），不是「取消停課」', () => {
+      const items = menuFor(cancelled()) as Array<{
+        label?: string;
+        danger?: boolean;
+        separator?: boolean;
+      }>;
+      expect(items.map((i) => i.label)).not.toContain('取消停課');
+      expect(items.at(-1)).toEqual(expect.objectContaining({ label: '恢復上課', danger: true }));
+      expect(items.at(-2)?.separator).toBe(true);
+    });
+
+    it('先問；按「不恢復」不送 API', () => {
+      const spy = open(false);
+      const send = vi.spyOn(actions(), 'uncancelSingle');
+      menuFor(cancelled()).find((i) => i.label === '恢復上課')!.command!();
+      expect(spy).toHaveBeenCalledWith(
+        ConfirmDialogComponent,
+        expect.objectContaining({
+          data: expect.objectContaining({
+            message: '恢復 國二英文 B 班 12/1 19:00 上課？家長會收到恢復通知。',
+            acceptLabel: '恢復上課',
+            rejectLabel: '不恢復',
+          }),
+        }),
+      );
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('停課成功的 toast 指向「加開一堂補課」（C-08）', () => {
+      open('refresh');
+      vi.spyOn(
+        component as unknown as { loadSessions: () => void },
+        'loadSessions',
+      ).mockImplementation(() => undefined);
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+      menuFor(makeSession()).find((i) => i.label === '停課')!.command!();
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          summary: '已停課。',
+          detail: '要補這一堂，到停課那堂的 ⋯ 選「加開一堂補課」。',
+        }),
+      );
+    });
+
+    it('按「恢復上課」才送，成功 toast「已恢復上課」', () => {
+      open(true);
+      const send = vi.spyOn(actions(), 'uncancelSingle').mockReturnValue(of({}) as never);
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+      menuFor(cancelled()).find((i) => i.label === '恢復上課')!.command!();
+      expect(send).toHaveBeenCalledWith(cancelled().id);
+      expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已恢復上課' }));
+    });
+  });
+
   // #1314 S7：停課那堂「加開一堂補課」—— 已經有補課的不再出現；關窗結果決定提示
   describe('加開一堂補課（#1314 S7）', () => {
     const openSpy = (result: unknown) =>
@@ -1935,35 +2033,48 @@ describe('SessionsPage', () => {
       expect(open).toHaveBeenCalled();
     });
 
-    it('門檻 1：未指派 1／未點名 0 與 未指派 0／未點名 1 各自出現；數字是兩者合計', () => {
+    it('待辦帶字放在課表上方，0 不畫；⋯ 沒有徽章、沒有待辦項（#2621 C-05）', () => {
+      const root = () => fixture.nativeElement as HTMLElement;
+      const text = (id: string) =>
+        root().querySelector(`[data-testid="${id}"]`)?.textContent?.replace(/\s+/g, ' ').trim();
       c().monthUnassignedCount.set(1);
       c().todayPendingAttendanceCount.set(0);
       fixture.detectChanges();
-      expect(labels()).toContain('本月未指派 1 堂');
-      expect(labels().some((l) => l?.includes('未點名'))).toBe(false);
-      expect(badge()?.textContent?.trim()).toBe('1');
+      expect(text('todo-unassigned')).toBe('本月未指派 1 堂');
+      expect(root().querySelector('[data-testid="todo-untaken"]')).toBeNull();
 
       c().monthUnassignedCount.set(0);
-      c().todayPendingAttendanceCount.set(1);
+      c().todayPendingAttendanceCount.set(3);
       fixture.detectChanges();
-      expect(labels().some((l) => l?.includes('未指派'))).toBe(false);
-      expect(labels()).toContain('今日未點名 1 堂');
-      expect(badge()?.textContent?.trim()).toBe('1');
+      expect(text('todo-untaken')).toBe('今日未點名 3 堂');
+      expect(root().querySelector('[data-testid="todo-unassigned"]')).toBeNull();
+
+      c().todayPendingAttendanceCount.set(0);
+      fixture.detectChanges();
+      expect(root().querySelector('[data-testid="todo-links"]')).toBeNull();
 
       c().monthUnassignedCount.set(3);
       c().todayPendingAttendanceCount.set(2);
       fixture.detectChanges();
-      expect(badge()?.textContent?.trim()).toBe('5');
-      expect(trigger().getAttribute('aria-label')).toBe('更多，5 堂待處理');
+      expect(badge()).toBeNull();
+      expect(trigger().getAttribute('aria-label')).toBe('更多');
+      expect(labels().some((l) => l?.includes('未指派') || l?.includes('未點名'))).toBe(false);
+      expect(c().moreMenuItems()[0]?.separator).toBeUndefined();
     });
 
-    it('有待辦時待辦項與固定項之間有分隔線，沒有待辦時沒有（不以分隔線開頭）', () => {
-      c().monthUnassignedCount.set(1);
+    it('點待辦走既有的篩選（未點名 → 今日未點名篩選）', () => {
+      const run = vi
+        .spyOn(
+          component as unknown as { onFilterPendingAttendance: () => void },
+          'onFilterPendingAttendance',
+        )
+        .mockImplementation(() => undefined);
+      c().todayPendingAttendanceCount.set(2);
       fixture.detectChanges();
-      expect(c().moreMenuItems()[1]?.separator).toBe(true);
-      c().monthUnassignedCount.set(0);
-      fixture.detectChanges();
-      expect(c().moreMenuItems()[0]?.separator).toBeUndefined();
+      (fixture.nativeElement as HTMLElement)
+        .querySelector<HTMLButtonElement>('[data-testid="todo-untaken"]')!
+        .click();
+      expect(run).toHaveBeenCalled();
     });
 
     it('已隱藏 N 堂停課：色面外有揭露鈕（#640），⋯ 不再提供「隱藏停課」', () => {
@@ -1991,15 +2102,17 @@ describe('SessionsPage', () => {
     });
 
     it('選了頂欄分校：待辦項寫「此分校」；沒選就不寫', () => {
+      const todo = () =>
+        (component as unknown as { todoLinks: () => { label: string }[] })
+          .todoLinks()
+          .map((l) => l.label);
       c().monthUnassignedCount.set(2);
       c().todayPendingAttendanceCount.set(3);
-      expect(labels()).toContain('本月未指派 2 堂');
-      expect(labels()).toContain('今日未點名 3 堂');
+      expect(todo()).toEqual(['今日未點名 3 堂', '本月未指派 2 堂']);
 
       refDataMock.campuses.set([{ id: 'campus-1', name: '文山旗艦校' }]);
       TestBed.inject(CampusContextService).select('campus-1');
-      expect(labels()).toContain('此分校本月未指派 2 堂');
-      expect(labels()).toContain('此分校今日未點名 3 堂');
+      expect(todo()).toEqual(['此分校今日未點名 3 堂', '此分校本月未指派 2 堂']);
     });
 
     it('結果模式（篩選中）不提供「隱藏停課」；日／週才有', () => {

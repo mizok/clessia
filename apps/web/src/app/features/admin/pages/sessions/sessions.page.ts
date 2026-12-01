@@ -90,6 +90,10 @@ import {
 } from './components/session-filters/session-filters.component';
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import {
+  ConfirmDialogComponent,
+  type ConfirmDialogData,
+} from '@shared/components/confirm-dialog/confirm-dialog.component';
+import {
   SessionBatchComponent,
   type BatchMode,
 } from './components/session-batch/session-batch.component';
@@ -470,28 +474,30 @@ export class SessionsPage implements OnInit {
   });
 
   // ── 「⋯」選單（A6 工具列只畫日／週、日期條、快速選取；其餘動作收在這） ─────────────
-  /** ⋯ 上的數字：本月未指派＋今日未點名的堂數（兩個都是「等人處理」的待辦） */
-  protected readonly moreMenuBadge = computed(
-    () => this.monthUnassignedCount() + this.todayPendingAttendanceCount(),
-  );
-  protected readonly moreMenuItems = computed<MenuItem[]>(() => {
+  /**
+   * 待辦（#2621 C-05）：原本只在「⋯」裡、外面一顆沒字的黑底數字。拿出來放在課表上方，帶字、0 不畫
+   */
+  protected readonly todoLinks = computed(() => {
     const scope = this.selectedCampusName() ? '此分校' : '';
-    const items: MenuItem[] = [];
-    if (this.monthUnassignedCount() > 0) {
-      items.push({
-        label: `${scope}本月未指派 ${this.monthUnassignedCount()} 堂`,
-        icon: 'pi pi-user-plus',
-        command: () => this.onFilterUnassigned(),
-      });
-    }
+    const links: { label: string; testid: string; run: () => void }[] = [];
     if (this.todayPendingAttendanceCount() > 0) {
-      items.push({
+      links.push({
         label: `${scope}今日未點名 ${this.todayPendingAttendanceCount()} 堂`,
-        icon: 'pi pi-check-circle',
-        command: () => this.onFilterPendingAttendance(),
+        testid: 'todo-untaken',
+        run: () => this.onFilterPendingAttendance(),
       });
     }
-    if (items.length) items.push({ separator: true });
+    if (this.monthUnassignedCount() > 0) {
+      links.push({
+        label: `${scope}本月未指派 ${this.monthUnassignedCount()} 堂`,
+        testid: 'todo-unassigned',
+        run: () => this.onFilterUnassigned(),
+      });
+    }
+    return links;
+  });
+  protected readonly moreMenuItems = computed<MenuItem[]>(() => {
+    const items: MenuItem[] = [];
     items.push({
       label: '全部異動',
       icon: 'pi pi-list',
@@ -519,6 +525,7 @@ export class SessionsPage implements OnInit {
   protected readonly contextMenuItems = computed<MenuItem[]>(() => {
     const s = this.contextSession();
     if (!s) return [];
+    // #2621 C-09：三組＋分隔線——看｜改排課｜停課／恢復（紅字），停課不再跟日常平排
     const items: MenuItem[] = [
       { label: '查看異動紀錄', icon: 'pi pi-eye', command: () => this.openDetail(s) },
       {
@@ -530,14 +537,15 @@ export class SessionsPage implements OnInit {
         command: () => this.openAttendance(s),
       },
     ];
+    const edits: MenuItem[] = [];
     if (s.status === 'scheduled') {
-      items.push({ label: '調課', icon: 'pi pi-arrows-h', command: () => this.openReschedule(s) });
+      edits.push({ label: '調課', icon: 'pi pi-arrows-h', command: () => this.openReschedule(s) });
     }
     if (s.status === 'scheduled' && s.assignmentStatus === 'assigned') {
-      items.push({ label: '代課', icon: 'pi pi-user-edit', command: () => this.openSubstitute(s) });
+      edits.push({ label: '代課', icon: 'pi pi-user-edit', command: () => this.openSubstitute(s) });
     }
     if (s.assignmentStatus === 'unassigned' && s.status === 'scheduled') {
-      items.push({
+      edits.push({
         label: '指派老師',
         icon: 'pi pi-user-plus',
         command: () => this.openAssignSingle(s),
@@ -546,27 +554,37 @@ export class SessionsPage implements OnInit {
     if (s.status === 'scheduled') {
       // **這是「指定」不是「新增」**（#592）：把這堂已排定的課，指定成某堂停課的補課。
       // 停課的那一堂是**被補的一方**，所以它不出現這個選項。
-      items.push({
+      edits.push({
         label: s.makeupFor ? '改指定補課' : '指定為補課',
         icon: 'pi pi-link',
         command: () => this.openMakeup(s),
       });
-      items.push({ label: '停課', icon: 'pi pi-ban', command: () => this.openCancelDialog(s) });
     }
     // #1314 S7（A6 schedule ⋯）：停課那堂另外排一個時間補，已經有補課的就不再出現
     if (s.status === 'cancelled' && !s.madeUpBy) {
-      items.push({
+      edits.push({
         label: '加開一堂補課',
         icon: 'pi pi-calendar-plus',
         command: () => this.openAddMakeup(s),
       });
     }
+    if (edits.length) items.push({ separator: true }, ...edits);
+    if (s.status === 'scheduled') {
+      items.push(
+        { separator: true },
+        { label: '停課', icon: 'pi pi-ban', danger: true, command: () => this.openCancelDialog(s) },
+      );
+    }
     if (s.status === 'cancelled') {
-      items.push({
-        label: '取消停課',
-        icon: 'pi pi-replay',
-        command: () => this.uncancelSingle(s),
-      });
+      items.push(
+        { separator: true },
+        {
+          label: '恢復上課',
+          icon: 'pi pi-replay',
+          danger: true,
+          command: () => this.confirmUncancel(s),
+        },
+      );
     }
     return items;
   });
@@ -746,7 +764,7 @@ export class SessionsPage implements OnInit {
         this.loadSessions();
         const modeLabel: Record<string, string> = {
           cancel: '停課',
-          uncancel: '取消停課',
+          uncancel: '恢復上課',
           assign: '指派老師',
           time: '調整時間',
           move: '改到別天',
@@ -755,7 +773,7 @@ export class SessionsPage implements OnInit {
         const label = modeLabel[result.mode] ?? '更新';
         const skipReasonMap: Record<string, string> = {
           cancel: '已停課的課堂無法重複操作',
-          uncancel: '僅停課中的課堂可取消停課',
+          uncancel: '僅停課中的課堂可恢復上課',
           assign: '已指派老師的課堂已略過',
           time: '已停課的課堂無法調整時間',
           move: '已停課、撞堂或日期沒變的課堂已略過',
@@ -918,13 +936,31 @@ export class SessionsPage implements OnInit {
         this.loadSessions();
         this.messageService.add({
           severity: 'success',
-          summary: '已停課',
-          // 用詞受 #592 裁定約束：只能說系統真的做得到的事。這個功能是
-          // **指定既有課堂**，不是新增 —— 系統沒有 `POST /sessions`。
-          detail: '要補這一堂，請到補課的那堂課上「指定為補課」',
+          summary: '已停課。',
+          // #2621 C-08：#1314 S7 之後停課那堂的 ⋯ 有「加開一堂補課」，原本指向「指定為補課」的路已經不是最短的
+          detail: '要補這一堂，到停課那堂的 ⋯ 選「加開一堂補課」。',
           life: 6000,
         });
       }
+    });
+  }
+
+  /** #2621 C-07：恢復上課會再通知家長，跟停課一樣先問（原本一點即送） */
+  protected confirmUncancel(session: Session): void {
+    const ref = this.dialogService.open(ConfirmDialogComponent, {
+      header: '恢復上課',
+      width: 'var(--dlg-w-md)',
+      modal: true,
+      showHeader: false,
+      appendTo: this.overlayContainer ?? 'body',
+      data: {
+        message: `恢復 ${session.className} ${monthDay(session.sessionDate)} ${session.startTime} 上課？家長會收到恢復通知。`,
+        acceptLabel: '恢復上課',
+        rejectLabel: '不恢復',
+      } satisfies ConfirmDialogData,
+    });
+    ref?.onClose.subscribe((ok) => {
+      if (ok) this.uncancelSingle(session);
     });
   }
 
@@ -934,12 +970,16 @@ export class SessionsPage implements OnInit {
         this.loadSessions();
         this.messageService.add({
           severity: 'success',
-          summary: '已取消停課',
-          detail: `${session.className} ${session.sessionDate}`,
+          summary: '已恢復上課',
+          detail: `${session.className} ${monthDay(session.sessionDate)} ${session.startTime}`,
         });
       },
       error: () => {
-        this.messageService.add({ severity: 'error', summary: '操作失敗', detail: '無法取消停課' });
+        this.messageService.add({
+          severity: 'error',
+          summary: '沒能恢復上課',
+          detail: '請稍後再試',
+        });
       },
     });
   }
@@ -1730,4 +1770,9 @@ function isDateWithinRange(date: string, start: string, end: string | null): boo
 
 function isAttendanceStudentEnrollmentStatus(status: Enrollment['status']): boolean {
   return status === 'active' || status === 'suspended' || status === 'withdrawal';
+}
+
+/** `yyyy-MM-dd` → `M/d`（確認框與 toast 用，同停課對話框以外的全站寫法） */
+function monthDay(date: string): string {
+  return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 }

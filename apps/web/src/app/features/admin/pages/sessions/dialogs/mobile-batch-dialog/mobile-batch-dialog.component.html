@@ -50,7 +50,7 @@
             (click)="selectAction('uncancel')"
           >
             <i class="pi pi-replay text-lg text-accent-600 group-hover:text-accent-500"></i>
-            <span>取消停課</span>
+            <span>恢復上課</span>
           </button>
         }
       </div>
@@ -196,7 +196,7 @@
           />
         }
         @case ('uncancel') {
-          <h4 class="m-0 text-md font-semibold text-zinc-800">取消停課 {{ selectedCount() }} 堂</h4>
+          <h4 class="m-0 text-md font-semibold text-zinc-800">恢復上課 {{ selectedCount() }} 堂</h4>
         }
       }
 

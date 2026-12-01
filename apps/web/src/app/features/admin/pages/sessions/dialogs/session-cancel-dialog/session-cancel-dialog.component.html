@@ -6,12 +6,16 @@
     >
       <i class="pi pi-exclamation-triangle"></i>
       <p>
-        確定要為 {{ session()?.className }} 的
-        <strong>{{ session()?.teacherName }}</strong> 老師停課嗎？
+        <!-- #2621 C-08：沒有老師時不寫「的  老師」 -->
+        @if (session()?.teacherName; as teacher) {
+          確定要為 {{ session()?.className }} 的 <strong>{{ teacher }}</strong> 老師停課嗎？
+        } @else {
+          要停 {{ session()?.className }} 這堂課嗎？
+        }
         <br />
         （時間：{{ session()?.sessionDate }} {{ session()?.startTime }}–{{ session()?.endTime }}）
         <br />
-        停課後可在課堂列表中批次恢復，學生與家長將在系統中看到停課通知。
+        學生與家長會看到停課通知。之後可以在這堂的 ⋯ 選「恢復上課」。
       </p>
     </div>
     <div class="session-op-form__field">
@@ -32,7 +36,7 @@
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-4 text-md leading-normal font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
       (click)="closeDialog()"
     >
-      取消
+      不停課
     </button>
     <button
       type="submit"

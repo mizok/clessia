@@ -3,15 +3,11 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
-  type ElementRef,
-  afterNextRender,
   computed,
   effect,
-  Injector,
   inject,
   output,
   signal,
-  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
@@ -27,8 +23,8 @@ import {
   groupChanges,
 } from '@shared/components/change-log-list/change-log.util';
 
-/** 跑馬燈速度（A6）：每秒 32px */
-const PX_PER_SECOND = 32;
+/** 桌機灰條上放幾則（#2621 C-06）：其餘在「全部異動」抽屜 */
+const RECENT = 3;
 /** 今天起幾天內的異動 */
 const WINDOW_DAYS = 7;
 
@@ -64,11 +60,11 @@ interface TickerItem {
 }
 
 /**
- * 課表的異動跑馬燈（A6，#1314 S3）：灰底一條，左「異動 · 今天起 N 則」、中間今天起 7 天內的異動
- * 慢慢往左捲、右「全部異動」。單堂點了切到那天並打開它的選單；同一批的收成一則，點了開抽屜並展開。
+ * 課表的異動條（A6，#1314 S3）：灰底一條，左「異動 · 今天起 N 則」、中間最近 3 則、右「全部異動」。
+ * 單堂點了切到那天並打開它的選單；同一批的收成一則，點了開抽屜並展開。
  *
- * **會動的東西要能停**：`prefers-reduced-motion` 時不動、改成可橫捲；hover／鍵盤 focus 時暫停
- * （WCAG 2.2.2）。資料只有這一條查詢（`GET /sessions/changes`，今天起 7 天，含 `batchId`）。
+ * **不捲動**（#2621 C-06，使用者 12-01 翻掉 10-02 的跑馬燈）：行政一天開幾十次，每次都在動、
+ * 一次只露半顆。手機只剩一行直通抽屜。資料只有這一條查詢（`GET /sessions/changes`，今天起 7 天，含 `batchId`）。
  */
 @Component({
   selector: 'app-schedule-changes-ticker',
@@ -86,15 +82,8 @@ export class ScheduleChangesTickerComponent {
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
 
-  /** 暫停鈕（A6 `.tk__pause`）：按下去停住，再按繼續；hover／focus 的暫停另外保留 */
-  protected readonly paused = signal(false);
-
-  private readonly track = viewChild<ElementRef<HTMLElement>>('track');
-
   private readonly entries = signal<ChangeLogEntry[]>([]);
   protected readonly total = signal(0);
-  /** 動畫時長（秒）：（容器寬＋內容寬）÷ 速度，量過才寫 */
-  protected readonly duration = signal<number | null>(null);
   private inFlight: Subscription | null = null;
 
   /** 今天起 N 則：整數加總的是「則」（批次算一則），跟畫面上看到的項目數一致 */
@@ -137,27 +126,14 @@ export class ScheduleChangesTickerComponent {
     );
   });
 
+  protected readonly recent = computed(() => this.items().slice(0, RECENT));
+
   constructor() {
     // 初次載入與頂欄換分校都走這裡（effect 追 `campusCtx.id`）
     effect(() => {
       const campusId = this.campusCtx.id();
       this.load(campusId);
     });
-    // 內容換了就重量時長：擺到下一次 render 之後才量得到寬度
-    effect(() => {
-      this.items();
-      afterNextRender(() => this.measure(), { injector: this.injector });
-    });
-  }
-
-  private readonly injector = inject(Injector);
-
-  private measure(): void {
-    const el = this.track()?.nativeElement;
-    const box = el?.parentElement;
-    if (!el || !box) return;
-    // 軌道前面有一整個容器寬的空白（讓字從右邊進來），所以走完 = 軌道自己的寬度
-    this.duration.set(Math.max(8, Math.round(el.scrollWidth / PX_PER_SECOND)));
   }
 
   private load(campusId: string | null): void {
