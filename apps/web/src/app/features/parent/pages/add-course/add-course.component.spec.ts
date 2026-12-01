@@ -311,6 +311,27 @@ describe('AddCourseComponent（家長端加選課程）', () => {
       expect(cards()).toContain('c-math');
     });
 
+    it('帶的班孩子已經報名（enrolled）：不開詳情', async () => {
+      await setup({ classes: [cls({ enrolled: true })], query: { classId: 'c-math' } });
+      await Promise.resolve();
+      fixture.detectChanges();
+      expect(dialog().open).toBeFalsy();
+    });
+
+    it('只開一次：關掉後換孩子重載目錄，不會再自動開', async () => {
+      await setup({ classes: [cls()], query: { classId: 'c-math' } });
+      await Promise.resolve();
+      fixture.detectChanges();
+      expect(dialog().open).toBe(true);
+      dialog().close();
+      fixture.detectChanges();
+      activeId.set(KID2.id);
+      fixture.detectChanges();
+      await Promise.resolve();
+      expect(api.catalog).toHaveBeenLastCalledWith(KID2.id);
+      expect(dialog().open).toBeFalsy();
+    });
+
     it('沒帶：不自動開', async () => {
       await setup();
       await Promise.resolve();
