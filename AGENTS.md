@@ -277,6 +277,11 @@ PostToolUse hook 會在每次編輯後自動跑，不用手動格式化。
   test-first → gate → 同步文件 → PR 的完整迴圈
 - **開工前先讀 [`kb/wiki/roadmap.md`](kb/wiki/roadmap.md) 的結構現況表** —— 它會告訴你這個功能區
   目前是已接通、空殼、還是未開始
+- **先看上線狀態** `tools/agent-harness/launch-status.json`（唯一的機械式旗標，使用者 12-01）：
+  `launched: false` ＝ 還沒上線、沒有真實使用者與既有資料 —— **不寫過渡期／相容／legacy 路徑**、不替
+  「既有資料」做保護性 backfill，直接改成對的樣子；正式站的資料是 demo，可由使用者重置。翻成 `true`
+  只有專案擁有者本人改那個檔，agent 不得動。理由與上線那天要翻查的清單見
+  [`kb/wiki/architecture/launch-status.md`](kb/wiki/architecture/launch-status.md)
 - **先用 graph 再開檔**：本 repo 裝了 `code-review-graph`，探索程式碼優先用 MCP 工具而非大範圍掃檔
 - 薄垂直切片：實作 → 測試 → 驗證 → 擴張
 - 加法優先：先加新路徑，再移除舊的

@@ -11,12 +11,15 @@
 import { readHookPayload } from '../lib/hook-io.mjs';
 import { routeHints } from '../lib/rules.mjs';
 import rulesDocument from '../rules/doc-router.rules.json' with { type: 'json' };
+import launchStatus from '../launch-status.json' with { type: 'json' };
 
 const MAX_HINTS = 8;
 
 let hints = [];
 try {
-  hints = routeHints(String(readHookPayload().prompt ?? ''), rulesDocument.rules ?? []);
+  hints = routeHints(String(readHookPayload().prompt ?? ''), rulesDocument.rules ?? [], {
+    launched: launchStatus.launched === true,
+  });
 } catch {
   process.exit(0);
 }

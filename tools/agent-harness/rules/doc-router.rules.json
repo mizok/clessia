@@ -2,6 +2,15 @@
   "$comment": "Prompt keyword → existing kb/ pointers. Advisory only: never blocks, silent when nothing matches. Points at kb/, the project's only documentation tree — no parallel doc/ or docs/ (clause c9).",
   "rules": [
     {
+      "when": {
+        "launched": false
+      },
+      "match": "過渡|相容|compat|legacy|舊版|舊卡|舊資料|既有(資料|使用者|帳號)|backfill|回填|deprecat|遷移|migrat|上線|launch|正式(站|環境|資料)",
+      "hints": [
+        "**產品還沒上線**（tools/agent-harness/launch-status.json launched=false）：沒有真實使用者、沒有要保護的既有資料。不寫過渡期／相容／legacy 路徑，不替「既有資料」做保護性 backfill，直接改成對的樣子；正式站的資料是 demo，可由使用者重置。細節 kb/wiki/architecture/launch-status.md"
+      ]
+    },
+    {
       "match": "migration|schema|資料表|欄位|supabase|sql",
       "hints": [
         "kb/wiki/architecture/constitution.md → c3（已提交的 migration 不可修改）、c2（ba_* 表）",

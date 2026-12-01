@@ -1,0 +1,5 @@
+{
+  "$comment": "產品有沒有上線的唯一機械式旗標（使用者 12-01）。launched=false：沒有真實使用者與既有資料，不寫過渡／相容／legacy 路徑。翻成 true 只有專案擁有者本人改這個檔，agent 不得動；翻的時候 launchedAt 填 YYYY-MM-DD。doc-router 與 harness 都讀它。",
+  "launched": false,
+  "launchedAt": null
+}

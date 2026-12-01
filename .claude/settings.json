@@ -118,7 +118,11 @@
       "Bash(npm run db:reset*)",
       "Bash(rtk npm run db:reset*)",
       "Edit(kb/wiki/architecture/constitution.md)",
-      "Edit(.worktrees/**/kb/wiki/architecture/constitution.md)"
+      "Edit(.worktrees/**/kb/wiki/architecture/constitution.md)",
+      "Edit(tools/agent-harness/launch-status.json)",
+      "Edit(.worktrees/**/tools/agent-harness/launch-status.json)",
+      "Write(tools/agent-harness/launch-status.json)",
+      "Write(.worktrees/**/tools/agent-harness/launch-status.json)"
     ]
   }
 }
