@@ -54,13 +54,8 @@ describe('paymentToastDetail（#1778）', () => {
   });
 });
 
-describe('PaymentFormDialogComponent：記收款 toast 接伺服器回應（#1778）', () => {
-  it('回應帶一筆轉正式、一筆完成申請：toast 寫出學生、班名與申請完成', async () => {
-    const res = {
-      data: { id: 'inv-1' },
-      activatedEnrollments: [row('林小華', '國二數學 B')],
-      completedRequests: [row('林小華', '國二數學 B')],
-    };
+describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-46）', () => {
+  async function mountSaved(res: object, kind: 'payment' | 'refund' = 'payment') {
     const recordPayment = vi.fn().mockReturnValue(of(res));
     const add = vi.fn();
     const close = vi.fn();
@@ -74,6 +69,7 @@ describe('PaymentFormDialogComponent：記收款 toast 接伺服器回應（#177
           provide: DynamicDialogConfig,
           useValue: {
             data: {
+              kind,
               invoice: { id: 'inv-1', status: 'unpaid', total: 3600, netPaid: 0, items: [] },
             },
           },
@@ -82,15 +78,110 @@ describe('PaymentFormDialogComponent：記收款 toast 接伺服器回應（#177
     }).compileComponents();
     const fixture = TestBed.createComponent(PaymentFormDialogComponent);
     fixture.detectChanges();
+    const c = fixture.componentInstance as unknown as {
+      save(): void;
+      update(k: string, v: unknown): void;
+    };
+    if (kind === 'refund') {
+      c.update('amount', 500);
+      c.update('note', '退班');
+      c.update('method', 'transfer');
+    }
+    c.save();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const button = (label: string) =>
+      [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
+    return { add, close, el, button, fixture, recordPayment };
+  }
 
-    (fixture.componentInstance as unknown as { save(): void }).save();
+  const paid = (netPaid: number) => ({
+    id: 'inv-1',
+    studentName: '林小華',
+    status: netPaid >= 3600 ? 'paid' : 'partial',
+    total: 3600,
+    netPaid,
+    issuedAt: '2026-11-01',
+    items: [],
+    payments: [
+      { id: 'p1', kind: 'payment', amount: netPaid, method: 'cash', paidAt: '2026-11-20' },
+    ],
+  });
 
-    expect(recordPayment).toHaveBeenCalledOnce();
+  // #2633 二讀：送出的參數要守住（金額、方式、日期、種類、備註）
+  const today = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  it('收款送出 recordPayment(帳單 id, { kind: payment, 金額=尚欠, 現金, 今天, 沒備註 })', async () => {
+    const { recordPayment } = await mountSaved({ data: paid(3600) });
+    expect(recordPayment).toHaveBeenCalledExactlyOnceWith('inv-1', {
+      kind: 'payment',
+      amount: 3600,
+      method: 'cash',
+      paidAt: today(),
+      note: undefined,
+    });
+  });
+
+  it('退費送出 recordPayment(帳單 id, { kind: refund, 填的金額, 選的方式, 今天, 原因 })', async () => {
+    const { recordPayment } = await mountSaved({ data: paid(3100) }, 'refund');
+    expect(recordPayment).toHaveBeenCalledExactlyOnceWith('inv-1', {
+      kind: 'refund',
+      amount: 500,
+      method: 'transfer',
+      paidAt: today(),
+      note: '退班',
+    });
+  });
+
+  it('收完：標題「已收 N 元」，連帶結果寫在內文，有〔列印收據〕〔完成〕；不跳 toast、還不關', async () => {
+    const res = {
+      data: paid(3600),
+      activatedEnrollments: [row('林小華', '國二數學 B')],
+      completedRequests: [row('林小華', '國二數學 B')],
+    };
+    const { add, close, el, button } = await mountSaved(res);
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('已收 3,600 元');
+    expect(el.querySelector('[data-testid="payment-result"]')?.textContent?.trim()).toBe(
+      '林小華（國二數學 B）轉為正式 · 報名申請已完成',
+    );
+    expect(button('列印收據')).toBeTruthy();
+    expect(button('取消')).toBeUndefined();
+    expect(add).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('部分收款：內文寫這張還差多少', async () => {
+    const { el } = await mountSaved({ data: paid(1800) });
+    expect(el.querySelector('[data-testid="payment-result"]')?.textContent?.trim()).toBe(
+      '這張還差 1,800 元',
+    );
+  });
+
+  it('按完成：帶回更新後的帳單（呼叫端重抓）', async () => {
+    const res = { data: paid(3600) };
+    const { close, button } = await mountSaved(res);
+    button('完成')!.click();
+    expect(close).toHaveBeenCalledWith(res.data);
+  });
+
+  it('列印收據：同一個點擊開列印視窗；被擋時說怎麼辦', async () => {
+    const res = { data: paid(3600) };
+    const { add, button } = await mountSaved(res);
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    button('列印收據')!.click();
+    expect(open).toHaveBeenCalledOnce();
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '無法開啟列印視窗' }));
+    open.mockRestore();
+  });
+
+  it('退費照舊：toast 後直接關', async () => {
+    const res = { data: paid(3100) };
+    const { add, close } = await mountSaved(res, 'refund');
     expect(add).toHaveBeenCalledWith(
-      expect.objectContaining({
-        severity: 'success',
-        detail: '收款 3,600 元 · 林小華（國二數學 B）轉為正式 · 報名申請已完成',
-      }),
+      expect.objectContaining({ summary: '已記錄退費', detail: '退費 500 元' }),
     );
     expect(close).toHaveBeenCalledWith(res.data);
   });

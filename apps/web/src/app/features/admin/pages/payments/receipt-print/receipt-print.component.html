@@ -1,0 +1,47 @@
+<div #area class="print-doc">
+  <h1 class="print-doc__title">收據</h1>
+  <p class="print-doc__subtitle">收據編號 {{ receiptNo() ?? '—' }}</p>
+
+  <dl class="print-doc__meta">
+    <dt>學生</dt>
+    <dd>{{ invoice().studentName ?? '—' }}</dd>
+    <dt>開立日期</dt>
+    <dd>{{ invoice().issuedAt }}</dd>
+  </dl>
+
+  <table class="print-doc__table">
+    <thead>
+      <tr>
+        <th>日期</th>
+        <th>方式</th>
+        <th>備註</th>
+        <th class="print-doc__amount">金額</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (payment of invoice().payments; track payment.id) {
+        <tr>
+          <td>{{ payment.paidAt }}</td>
+          <td>
+            {{ PAYMENT_METHOD_LABELS[payment.method]
+            }}{{ payment.kind === 'refund' ? '（退費）' : '' }}
+          </td>
+          <td>{{ payment.note ?? '' }}</td>
+          <td class="print-doc__amount">
+            {{ payment.kind === 'refund' ? '−' : '' }}{{ payment.amount | number }}
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+
+  <p class="print-doc__total">實收合計 {{ invoice().netPaid | number }} 元</p>
+  @if (outstandingAmount() > 0) {
+    <p class="print-doc__note">本張帳單尚欠 {{ outstandingAmount() | number }} 元。</p>
+  }
+
+  <div class="print-doc__sign">
+    <span>經手人：＿＿＿＿＿＿＿＿＿</span>
+    <span>日期：{{ today() }}</span>
+  </div>
+</div>
