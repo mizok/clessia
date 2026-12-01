@@ -209,14 +209,18 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
       netPaid: 1000,
       status: 'partial',
     });
-    const printNode = vi
-      .spyOn(fixture.componentInstance as unknown as { printNode: () => void }, 'printNode')
-      .mockImplementation(() => undefined);
+    // 列印視窗換成空白文件：看搬過去的是哪一份
+    const docs: Document[] = [];
+    const open = vi.spyOn(window, 'open').mockImplementation(() => {
+      const document = window.document.implementation.createHTMLDocument('');
+      docs.push(document);
+      return { document, setTimeout: () => 0 } as unknown as Window;
+    });
     item('列印收費單')!.click();
-    expect(printNode).toHaveBeenLastCalledWith(expect.anything(), '收費單');
     item('列印收據')!.click();
-    expect(printNode).toHaveBeenLastCalledWith(expect.anything(), '收據');
-    expect(printNode).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(docs.map((d) => d.querySelector('h1')?.textContent)).toEqual(['繳費通知單', '收據']);
+    open.mockRestore();
   });
 
   it('已作廢：底部列只剩「關閉」，選單沒有退費與作廢', () => {
