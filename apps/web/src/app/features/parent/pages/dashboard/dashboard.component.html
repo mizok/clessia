@@ -17,7 +17,7 @@
   </ng-container>
   <ng-container openSub>{{ sub() }}</ng-container>
 </app-page-open>
-<!-- 換孩子時各節換字，讀屏要被告知現在看的是誰（#2621 觀察項）；首次載入不會被唸 -->
+<!-- 換孩子時各節換字，讀屏要被告知現在看的是誰（#2621 觀察項）；孩子名稱一到位就填字，首次載入也會唸一次，無害 -->
 <p class="dashboard__announce sr-only" role="status">
   @if (childName(); as name) {
     現在看的是{{ name }}
