@@ -5,11 +5,7 @@
       <p-progressSpinner strokeWidth="4" />
     </div>
   } @else if (failed()) {
-    <app-inline-notice
-      severity="error"
-      detail="待開帳清單載入失敗，請稍後再試。"
-      [dismissible]="false"
-    />
+    <app-load-failed compact description="沒有讀到待開帳清單，可能是連線問題" (retry)="load()" />
   } @else if (rows().length === 0) {
     <p class="px-4 py-8 text-center text-sm text-zinc-500">每一筆生效中的報名都開過帳了。</p>
   } @else {

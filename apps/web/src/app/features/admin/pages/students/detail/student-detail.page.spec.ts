@@ -336,6 +336,25 @@ describe('StudentDetailPage', () => {
       expect(el.querySelectorAll('[role="listitem"]').length).toBe(3);
     });
 
+    it('到班資料讀失敗：說沒有讀到、按重試只重打到班這一支，成功後畫出到班格（C-29）', async () => {
+      studentsServiceMock['attendanceDays'].mockReturnValueOnce(throwError(() => new Error('x')));
+      const el = await renderWithEnrollment();
+      expect(el.textContent).toContain('沒有讀到到班資料，可能是連線問題');
+
+      const calls = studentsServiceMock['attendanceDays'].mock.calls.length;
+      const enrollmentCalls = enrollmentsServiceMock.list.mock.calls.length;
+      const retry = Array.from(el.querySelectorAll('app-load-failed button')).find((b) =>
+        b.textContent?.includes('重試'),
+      ) as HTMLButtonElement;
+      retry.click();
+      fixture.detectChanges();
+
+      expect(studentsServiceMock['attendanceDays'].mock.calls.length).toBe(calls + 1);
+      expect(enrollmentsServiceMock.list.mock.calls.length).toBe(enrollmentCalls); // 只重打到班，報名不重查
+      expect(el.textContent).not.toContain('沒有讀到到班資料');
+      expect(el.querySelectorAll('[role="listitem"]').length).toBe(3);
+    });
+
     it('沒有報名 → 不打到班 API', async () => {
       studentsServiceMock['attendanceDays'].mockClear();
       enrollmentsServiceMock.list.mockReturnValue(

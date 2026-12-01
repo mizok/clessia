@@ -30,6 +30,7 @@ import {
   InlineNoticeComponent,
   type InlineNoticeSeverity,
 } from '@shared/components/inline-notice/inline-notice.component';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 interface InlineNoticeState {
   readonly severity: InlineNoticeSeverity;
@@ -47,6 +48,7 @@ interface ConflictPrompt {
   selector: 'app-parent-detail-dialog',
   standalone: true,
   imports: [
+    LoadFailedComponent,
     AutoCompleteModule,
     FormsModule,
     ButtonModule,
@@ -148,7 +150,8 @@ export class ParentDetailDialogComponent implements OnInit {
   }
 
   /** `animate`：綁定學生之後的重查，新的那一列淡入（#1641 項 5）；開啟對話框的第一次不動 */
-  private loadParent(animate = false): void {
+  protected loadParent(animate = false): void {
+    this.loading.set(true);
     const parentId = (this.config.data?.parentId as string | undefined) ?? this.parent()?.id;
     if (!parentId) {
       this.loading.set(false);
