@@ -8,7 +8,7 @@ describe('BrandMarkComponent', () => {
     const svg = el.querySelector('svg')!;
     expect(svg.getAttribute('aria-hidden')).toBe('true');
     expect(svg.querySelectorAll('polygon').length).toBe(3);
-    expect(svg.innerHTML).toContain('var(--mark-cream');
-    expect(svg.innerHTML).toContain('var(--mark-orange');
+    expect(svg.innerHTML).toContain('var(--mark-side, #3d3733)');
+    expect(svg.innerHTML).toContain('var(--mark-base, #ff6a3d)');
   });
 });
