@@ -10,6 +10,8 @@ describe('oauthErrorFor', () => {
     const result = oauthErrorFor('signup_disabled');
 
     expect(result?.message).toContain('還沒有被登記');
+    // 聯絡對象是「補習班櫃檯」（C-22），不是籠統的「補習班」
+    expect(result?.message).toContain('請向補習班櫃檯索取專屬連結');
     expect(result?.showRegisterHint).toBe(true);
   });
 
@@ -21,6 +23,9 @@ describe('oauthErrorFor', () => {
       '改按「使用 Google 登入」',
     );
     expect(oauthErrorFor('signup_disabled', 'line', ['line'])?.message).not.toContain('改按');
+    // 兩家都啟用時，「另一家」提示在前、櫃檯在後，且櫃檯字樣不因多一句而掉
+    const msg = both?.message ?? '';
+    expect(msg.indexOf('改按')).toBeLessThan(msg.indexOf('補習班櫃檯'));
   });
 
   it('沒有 error 參數時不顯示任何東西', () => {

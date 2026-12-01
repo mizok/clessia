@@ -374,20 +374,23 @@ describe('LoginComponent × 登入方式清單', () => {
   });
 
   it('Google 失敗回來（?provider=google）：訊息寫 Google', () => {
-    const { text } = render(
+    const { el } = render(
       ['line', 'google'],
       [
         ['error', 'signup_disabled'],
         ['provider', 'google'],
       ],
     );
-    expect(text()).toContain('這個 Google 帳號還沒有被登記');
-    // 聯絡對象統一補習班櫃檯（C-22）：訊息本身與下面的登記提示都不能退回「補習班」或「系統管理員」
-    expect(text()).toContain('請向補習班櫃檯索取專屬連結');
-    expect(text()).toContain('請洽補習班櫃檯登記');
+    // 斷言範圍限在「錯誤訊息那格」與「登記提示」：整頁文字下方「第一次使用？請向補習班櫃檯…」會讓它們變成假綠
+    const notice = el.querySelector('app-inline-notice')?.textContent ?? '';
+    const hint = el.querySelector('.login__register-hint')?.textContent ?? '';
+    expect(notice).toContain('這個 Google 帳號還沒有被登記');
+    // 聯絡對象統一補習班櫃檯（C-22）：訊息本身與登記提示都不能退回「補習班」或「系統管理員」
+    expect(notice).toContain('請向補習班櫃檯索取專屬連結');
+    expect(hint).toContain('請洽補習班櫃檯登記');
     // 兩家都有：提醒他可能綁在另一家，而且放在「請向補習班櫃檯索取」之前
-    expect(text()).toContain('如果你之前是用 LINE 綁定的，請改按「使用 LINE 登入」');
-    expect(text().indexOf('改按')).toBeLessThan(text().indexOf('索取專屬連結'));
+    expect(notice).toContain('如果你之前是用 LINE 綁定的，請改按「使用 LINE 登入」');
+    expect(notice.indexOf('改按')).toBeLessThan(notice.indexOf('索取專屬連結'));
   });
 
   it('只有一家時，未登記訊息不提「另一家」', () => {
