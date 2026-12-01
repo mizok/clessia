@@ -69,152 +69,188 @@
             ></a>
           </div>
         }
+        <!-- 其他孩子的待繳（#2621 C-19）：待繳條只算目前這個孩子，沒出現不等於全家沒欠款 -->
+        <div [class.mt-5]="!pay()"><app-sibling-dues /></div>
       </div>
 
-      <!-- 今天／接下來的課 -->
-      <section class="mt-12" aria-labelledby="dash-today">
-        <div
-          class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3"
+      @if (quietEmpty()) {
+        <!-- 課與考試都空：一行安靜摘要，不各佔一整套標題列（#2621 C-36、C-41） -->
+        <p
+          class="dashboard__quiet mt-12 mb-0 flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-surface-border pb-3 text-md text-zinc-700"
         >
-          <h2
-            appTextSwap
-            id="dash-today"
-            class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] wide:text-3xl"
-          >
-            {{ lessonsTitle() }}
-          </h2>
-          <span appTextSwap class="text-md text-zinc-600 tabular-nums">
-            @if (lessons(); as l) {
-              {{ l.rows.length }} 堂
-            }
-          </span>
-          <a
-            routerLink="/parent/schedule"
-            class="ml-auto inline-flex items-center gap-1 text-md font-medium text-zinc-900 no-underline -my-3 min-h-11 wide:my-0 wide:min-h-0 hover:underline hover:underline-offset-[3px]"
-            >看課表<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
-          ></a>
-        </div>
-        @if (data() === null) {
-          <app-skeleton class="mt-4" label="首頁載入中" [count]="3" />
-        } @else if (lessons(); as l) {
-          <ul class="m-0 list-none p-0">
-            @for (s of l.rows; track s.sessionId) {
-              <li>
-                <button
-                  type="button"
-                  class="dashboard__lesson group grid leading-[1.5] min-h-14 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 border-0 border-b border-surface-border bg-transparent py-3 text-left text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
-                  (click)="open({ kind: 'session', session: s })"
-                >
-                  <span class="col-span-full text-base font-semibold tabular-nums"
-                    >{{ s.date === today ? hhmm(s.startTime) : dayLabel(s.date)
-                    }}<small class="ml-1.5 text-sm font-medium text-zinc-600">{{
-                      s.date === today ? '到 ' + hhmm(s.endTime) : hhmm(s.startTime)
-                    }}</small></span
-                  >
-                  <span class="min-w-0">
-                    <span
-                      class="text-lg font-bold group-hover:underline group-hover:underline-offset-[3px]"
-                      [class.text-zinc-600]="phase(s) === 'off'"
-                      [class.line-through]="phase(s) === 'off'"
-                      >{{ s.className }}</span
-                    >
-                    <span class="mt-0.5 block text-md text-zinc-700">{{ sessionMeta(s) }}</span>
-                  </span>
-                  <span class="flex flex-wrap justify-end gap-2">
-                    @for (tag of sessionTags(s); track tag.label) {
-                      <ng-container
-                        [ngTemplateOutlet]="tagTpl"
-                        [ngTemplateOutletContext]="{ $implicit: tag }"
-                      />
-                    }
-                  </span>
-                </button>
-              </li>
-            } @empty {
-              <li class="py-6 text-zinc-700">接下來兩週沒有課。</li>
-            }
-          </ul>
-        } @else {
-          <p class="m-0 py-6 text-zinc-700">沒有讀到課表，可能是連線問題。</p>
-        }
-      </section>
-
-      @if (data() !== null) {
-        <!-- 考試與成績：前後 7 天 -->
-        <section class="mt-12" aria-labelledby="dash-exam">
+          @if (notEnrolled()) {
+            <span>想幫{{ childName() }}報名？</span>
+            <a
+              routerLink="/parent/add-course"
+              class="inline-flex min-h-11 items-center gap-1 font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
+              >看課程<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+            ></a>
+          } @else {
+            <span>接下來兩週沒有課，前後 7 天也沒有考試。</span>
+            <a
+              routerLink="/parent/schedule"
+              class="inline-flex min-h-11 items-center gap-1 font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
+              >看課表<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+            ></a>
+            <a
+              routerLink="/parent/grades"
+              class="inline-flex min-h-11 items-center gap-1 font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
+              >看全部成績<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+            ></a>
+          }
+        </p>
+      } @else {
+        <!-- 今天／接下來的課 -->
+        <section class="mt-12" aria-labelledby="dash-today">
           <div
             class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3"
           >
             <h2
-              id="dash-exam"
+              appTextSwap
+              id="dash-today"
               class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] wide:text-3xl"
             >
-              考試與成績
+              {{ lessonsTitle() }}
             </h2>
-            @if (exams(); as rows) {
-              <span class="text-md text-zinc-600 tabular-nums"
-                >前後 7 天 · {{ rows.length }} 場</span
-              >
-            }
+            <span appTextSwap class="text-md text-zinc-600 tabular-nums">
+              @if (lessons(); as l) {
+                @if (l.rows.length > 0) {
+                  {{ l.rows.length }} 堂
+                }
+              }
+            </span>
             <a
-              routerLink="/parent/grades"
+              routerLink="/parent/schedule"
               class="ml-auto inline-flex items-center gap-1 text-md font-medium text-zinc-900 no-underline -my-3 min-h-11 wide:my-0 wide:min-h-0 hover:underline hover:underline-offset-[3px]"
-              >看全部成績<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+              >看課表<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
             ></a>
           </div>
-          @if (exams(); as rows) {
+          @if (data() === null) {
+            <app-skeleton class="mt-4" label="首頁載入中" [count]="3" />
+          } @else if (lessons(); as l) {
             <ul class="m-0 list-none p-0">
-              @for (x of rows; track x.key) {
+              @for (s of l.rows; track s.sessionId) {
                 <li>
-                  <a
-                    routerLink="/parent/grades"
-                    class="dashboard__exam group grid min-h-14 w-full grid-cols-[64px_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 border-b border-surface-border py-3 text-inherit no-underline wide:grid-cols-[88px_minmax(0,1fr)_auto]"
+                  <button
+                    type="button"
+                    class="dashboard__lesson group grid leading-[1.5] min-h-14 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 border-0 border-b border-surface-border bg-transparent py-3 text-left text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+                    (click)="open({ kind: 'session', session: s })"
                   >
-                    <span class="text-base font-semibold tabular-nums"
-                      >{{ monthDay(x.date)
-                      }}<small class="block text-sm font-medium text-zinc-600"
-                        >（{{ weekdayChar(x.date) }}）</small
-                      ></span
+                    <span class="col-span-full text-base font-semibold tabular-nums"
+                      >{{ s.date === today ? hhmm(s.startTime) : dayLabel(s.date)
+                      }}<small class="ml-1.5 text-sm font-medium text-zinc-600">{{
+                        s.date === today ? '到 ' + hhmm(s.endTime) : hhmm(s.startTime)
+                      }}</small></span
                     >
                     <span class="min-w-0">
                       <span
                         class="text-lg font-bold group-hover:underline group-hover:underline-offset-[3px]"
-                        >{{ x.title }}</span
+                        [class.text-zinc-600]="phase(s) === 'off'"
+                        [class.line-through]="phase(s) === 'off'"
+                        >{{ s.className }}</span
                       >
-                      <span class="mt-0.5 block text-md text-zinc-700"
-                        >{{ x.meta }}
-                        @if (x.cheer) {
-                          <span class="mt-0.5 block">{{ x.cheer }}</span>
-                        }
-                      </span>
+                      <span class="mt-0.5 block text-md text-zinc-700">{{ sessionMeta(s) }}</span>
                     </span>
-                    <!-- 稿的 .pd-row__tags 不設 align-items：標籤撐滿分數那一行的高（33px），不是貼基線 -->
-                    <span
-                      class="col-start-2 flex flex-wrap gap-2 wide:col-start-auto wide:justify-end"
-                    >
-                      @if (x.score !== null) {
-                        <span class="text-2xl font-bold tracking-[-0.02em] tabular-nums"
-                          >{{ x.score
-                          }}<small class="text-md font-medium text-zinc-600"> 分</small></span
-                        >
-                      }
-                      @for (tag of x.tags; track tag.label) {
+                    <span class="flex flex-wrap justify-end gap-2">
+                      @for (tag of sessionTags(s); track tag.label) {
                         <ng-container
                           [ngTemplateOutlet]="tagTpl"
                           [ngTemplateOutletContext]="{ $implicit: tag }"
                         />
                       }
                     </span>
-                  </a>
+                  </button>
                 </li>
               } @empty {
-                <li class="py-6 text-zinc-700">前後 7 天沒有考試。</li>
+                <li class="py-6 text-zinc-700">接下來兩週沒有課。</li>
               }
             </ul>
           } @else {
-            <p class="m-0 py-6 text-zinc-700">沒有讀到成績，可能是連線問題。</p>
+            <p class="m-0 py-6 text-zinc-700">沒有讀到課表，可能是連線問題。</p>
           }
         </section>
+      }
+
+      @if (data() !== null) {
+        @if (!quietEmpty()) {
+          <!-- 考試與成績：前後 7 天 -->
+          <section class="mt-12" aria-labelledby="dash-exam">
+            <div
+              class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3"
+            >
+              <h2
+                id="dash-exam"
+                class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] wide:text-3xl"
+              >
+                考試與成績
+              </h2>
+              @if (exams(); as rows) {
+                @if (rows.length > 0) {
+                  <span class="text-md text-zinc-600 tabular-nums"
+                    >前後 7 天 · {{ rows.length }} 場</span
+                  >
+                }
+              }
+              <a
+                routerLink="/parent/grades"
+                class="ml-auto inline-flex items-center gap-1 text-md font-medium text-zinc-900 no-underline -my-3 min-h-11 wide:my-0 wide:min-h-0 hover:underline hover:underline-offset-[3px]"
+                >看全部成績<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+              ></a>
+            </div>
+            @if (exams(); as rows) {
+              <ul class="m-0 list-none p-0">
+                @for (x of rows; track x.key) {
+                  <li>
+                    <a
+                      routerLink="/parent/grades"
+                      class="dashboard__exam group grid min-h-14 w-full grid-cols-[64px_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 border-b border-surface-border py-3 text-inherit no-underline wide:grid-cols-[88px_minmax(0,1fr)_auto]"
+                    >
+                      <span class="text-base font-semibold tabular-nums"
+                        >{{ monthDay(x.date)
+                        }}<small class="block text-sm font-medium text-zinc-600"
+                          >（{{ weekdayChar(x.date) }}）</small
+                        ></span
+                      >
+                      <span class="min-w-0">
+                        <span
+                          class="text-lg font-bold group-hover:underline group-hover:underline-offset-[3px]"
+                          >{{ x.title }}</span
+                        >
+                        <span class="mt-0.5 block text-md text-zinc-700"
+                          >{{ x.meta }}
+                          @if (x.cheer) {
+                            <span class="mt-0.5 block">{{ x.cheer }}</span>
+                          }
+                        </span>
+                      </span>
+                      <!-- 稿的 .pd-row__tags 不設 align-items：標籤撐滿分數那一行的高（33px），不是貼基線 -->
+                      <span
+                        class="col-start-2 flex flex-wrap gap-2 wide:col-start-auto wide:justify-end"
+                      >
+                        @if (x.score !== null) {
+                          <span class="text-2xl font-bold tracking-[-0.02em] tabular-nums"
+                            >{{ x.score
+                            }}<small class="text-md font-medium text-zinc-600"> 分</small></span
+                          >
+                        }
+                        @for (tag of x.tags; track tag.label) {
+                          <ng-container
+                            [ngTemplateOutlet]="tagTpl"
+                            [ngTemplateOutletContext]="{ $implicit: tag }"
+                          />
+                        }
+                      </span>
+                    </a>
+                  </li>
+                } @empty {
+                  <li class="py-6 text-zinc-700">前後 7 天沒有考試。</li>
+                }
+              </ul>
+            } @else {
+              <p class="m-0 py-6 text-zinc-700">沒有讀到成績，可能是連線問題。</p>
+            }
+          </section>
+        }
 
         <!-- 最新聯絡簿：橫向捲動、不自動播。API 只回已發布的作業，不回老師名 -->
         @if (logs(); as list) {
@@ -288,7 +324,7 @@
                       }
                     </span>
                     @if (c.fee) {
-                      <span class="mt-2 text-lg font-bold tabular-nums"
+                      <span class="mt-2 text-md font-semibold tabular-nums"
                         >{{ c.fee.amount | number }} 元<small
                           class="text-md font-medium text-zinc-600"
                         >

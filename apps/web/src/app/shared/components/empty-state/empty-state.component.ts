@@ -11,6 +11,8 @@ export class EmptyStateComponent {
   readonly icon = input<string>('pi pi-inbox');
   readonly title = input.required<string>();
   readonly description = input<string>();
+  /** 標題的 heading 層級；預設 3，頁面 h1 後直接接空狀態的頁傳 2（C-40） */
+  readonly headingLevel = input<2 | 3>(3);
   /** 這個空狀態的範圍受頂欄分校影響（#1138）：選了分校時多一句「目前只看 X」 */
   readonly campusScoped = input(false, { transform: booleanAttribute });
 }

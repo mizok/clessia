@@ -53,6 +53,9 @@
             @if (gradeLabel(child.grade); as g) {
               <span class="font-medium text-zinc-600">{{ g }}</span>
             }
+            @if (dueOf(child.id); as due) {
+              <span class="ml-auto font-semibold tabular-nums">待繳 {{ due | number }} 元</span>
+            }
           </button>
         }
       </div>
