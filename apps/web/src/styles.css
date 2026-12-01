@@ -12,7 +12,7 @@
   --zinc-200: #ebe7e4;
   --zinc-300: #ddd8d4;
   --zinc-400: #a89f99;
-  --zinc-500: #786f69;
+  --zinc-500: #756c66;
   --zinc-600: #57504b;
   --zinc-700: #3d3733;
   --zinc-800: #2a2523;
@@ -99,7 +99,7 @@
   --band-seam: 28px;
   /* 語意層。這幾個名字全站有 40 幾處引用、而且**大多沒有 fallback** ——
      也就是那些規則一直沒有生效。它們指向中性階，換色系時自動跟著走。 */
-  --text-muted: #786f69; /* = zinc-500 */
+  --text-muted: #756c66; /* = zinc-500 */
   --surface-border: #ebe7e4; /* = zinc-200 */
   --surface-card: #ffffff;
   --font-normal: 400;

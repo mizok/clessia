@@ -48,7 +48,7 @@
           "#2a2523",
           "#3d3733",
           "#57504b",
-          "#786f69",
+          "#756c66",
           "#a89f99",
           "#ddd8d4",
           "#ebe7e4",
@@ -63,7 +63,7 @@
         "tonalRamp": [
           "#1a1614",
           "#3d3733",
-          "#786f69",
+          "#756c66",
           "#a89f99",
           "#ddd8d4",
           "#ebe7e4",
@@ -241,7 +241,7 @@
       "refersTo": "button-secondary",
       "description": "白底、細邊、墨黑字；次要動作。",
       "html": "<button class=\"ds-btn-secondary\" type=\"button\">取消</button>",
-      "css": ".ds-btn-secondary{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border:1px solid var(--zinc-300,#ddd8d4);border-radius:var(--radius-md,6px);background:#fff;color:var(--zinc-900,#1a1614);font:500 14px/1.5 Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;cursor:pointer;transition:border-color .12s ease}.ds-btn-secondary:hover{border-color:var(--zinc-500,#786f69)}.ds-btn-secondary:focus-visible{outline:2px solid var(--accent-500,#c93f14);outline-offset:2px}"
+      "css": ".ds-btn-secondary{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border:1px solid var(--zinc-300,#ddd8d4);border-radius:var(--radius-md,6px);background:#fff;color:var(--zinc-900,#1a1614);font:500 14px/1.5 Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;cursor:pointer;transition:border-color .12s ease}.ds-btn-secondary:hover{border-color:var(--zinc-500,#756c66)}.ds-btn-secondary:focus-visible{outline:2px solid var(--accent-500,#c93f14);outline-offset:2px}"
     },
     {
       "name": "Ghost Button",
@@ -257,7 +257,7 @@
       "refersTo": "input-text",
       "description": "白底 1px 邊、6px 圓角、44px 高；focus 邊框轉墨黑，無光暈。",
       "html": "<label class=\"ds-field\"><span class=\"ds-field__label\">學生姓名</span><input class=\"ds-input\" type=\"text\" placeholder=\"輸入姓名\"></label>",
-      "css": ".ds-field{display:flex;flex-direction:column;gap:4px;font-family:Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif}.ds-field__label{font-size:12px;font-weight:600;color:var(--zinc-700,#3d3733)}.ds-input{height:44px;padding:0 14px;border:1px solid var(--zinc-300,#ddd8d4);border-radius:var(--radius-md,6px);background:#fff;color:var(--zinc-900,#1a1614);font:500 14px/1.5 inherit;outline:none}.ds-input::placeholder{color:var(--zinc-500,#786f69)}.ds-input:hover{border-color:var(--zinc-500,#786f69)}.ds-input:focus{border-color:var(--zinc-900,#1a1614)}"
+      "css": ".ds-field{display:flex;flex-direction:column;gap:4px;font-family:Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif}.ds-field__label{font-size:12px;font-weight:600;color:var(--zinc-700,#3d3733)}.ds-input{height:44px;padding:0 14px;border:1px solid var(--zinc-300,#ddd8d4);border-radius:var(--radius-md,6px);background:#fff;color:var(--zinc-900,#1a1614);font:500 14px/1.5 inherit;outline:none}.ds-input::placeholder{color:var(--zinc-500,#756c66)}.ds-input:hover{border-color:var(--zinc-500,#756c66)}.ds-input:focus{border-color:var(--zinc-900,#1a1614)}"
     },
     {
       "name": "Filter Chip",
@@ -265,7 +265,7 @@
       "refersTo": "filter-chip",
       "description": "全圓、白底細邊、13px/600；選中時邊與字轉墨黑。",
       "html": "<span class=\"ds-chip\">年級 ▾</span> <span class=\"ds-chip ds-chip--on\">國三 ✕</span>",
-      "css": ".ds-chip{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border:1px solid var(--zinc-300,#ddd8d4);border-radius:9999px;background:#fff;color:var(--zinc-800,#2a2523);font:600 13px/1.5 Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;white-space:nowrap;cursor:pointer}.ds-chip:hover{border-color:var(--zinc-500,#786f69)}.ds-chip--on{border-color:var(--zinc-900,#1a1614);color:var(--zinc-900,#1a1614)}.ds-chip:focus-visible{outline:2px solid var(--accent-500,#c93f14);outline-offset:2px}"
+      "css": ".ds-chip{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border:1px solid var(--zinc-300,#ddd8d4);border-radius:9999px;background:#fff;color:var(--zinc-800,#2a2523);font:600 13px/1.5 Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;white-space:nowrap;cursor:pointer}.ds-chip:hover{border-color:var(--zinc-500,#756c66)}.ds-chip--on{border-color:var(--zinc-900,#1a1614);color:var(--zinc-900,#1a1614)}.ds-chip:focus-visible{outline:2px solid var(--accent-500,#c93f14);outline-offset:2px}"
     },
     {
       "name": "Top Nav",

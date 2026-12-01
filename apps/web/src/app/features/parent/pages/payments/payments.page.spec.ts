@@ -495,6 +495,9 @@ describe('PaymentsPage', () => {
     const empty = fixture.nativeElement as HTMLElement;
     expect(empty.querySelector('[data-testid="band-skeleton"]')).toBeNull();
     expect(empty.querySelector('.payments__stats')).toBeNull();
+    // 空狀態標題接在 h1 後面是 h2，不跳到 h3（C-40）
+    expect(empty.querySelector('h3')).toBeNull();
+    expect(empty.textContent).toContain('目前沒有帳單紀錄');
   });
 
   it('載入失敗顯示失敗狀態', () => {
