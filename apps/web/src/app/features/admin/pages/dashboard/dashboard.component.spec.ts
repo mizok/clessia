@@ -982,7 +982,16 @@ describe('DashboardComponent（管理端）', () => {
       });
 
       it('停用理由依狀態（#2621 C-25）：今天沒課／沒有要來的／都到了／都請假了', async () => {
-        const reason = () => q('checkin-disabled-reason')?.textContent?.trim();
+        // 工具列那一行、桌機鈕的 title、手機托盤的 disabledReason 三處同一句
+        const reason = () => {
+          const line = q('checkin-disabled-reason')?.textContent?.trim();
+          const said = line?.replace(/，不用代刷$/, '');
+          expect((q('desktop-checkin') as HTMLButtonElement).title).toBe(said);
+          expect(component['leaveSecondary']()).toEqual(
+            expect.objectContaining({ disabled: true, disabledReason: said }),
+          );
+          return line;
+        };
         await board({ todaySessions: [] });
         expect(reason()).toBe('今天沒有課，不用代刷');
         TestBed.resetTestingModule();
