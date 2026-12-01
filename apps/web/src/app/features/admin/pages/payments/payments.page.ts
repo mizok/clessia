@@ -202,6 +202,14 @@ export class PaymentsPage implements OnInit {
   protected readonly invoices = signal<Invoice[]>([]);
   /** 這張收的是哪一期（#2316）：同一位學生好幾張帳單要分得出來 */
   protected readonly periodLabel = invoicePeriodLabel;
+  /**
+   * 章列的期別（#2621 C-15）：沒有月份時補到期日 —— 但右邊 `dueText` 已經寫「M/D 到期」（未到期章）時不補，
+   * 同一列不印兩次到期日（#2625 二讀）
+   */
+  protected chapterPeriod(invoice: Invoice): string {
+    const dueShown = /^\d+\/\d+ 到期$/.test(this.dueText(invoice));
+    return invoicePeriodLabel(dueShown ? { items: invoice.items } : invoice);
+  }
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
 

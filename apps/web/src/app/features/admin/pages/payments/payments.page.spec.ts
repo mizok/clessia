@@ -470,6 +470,45 @@ describe('PaymentsPage', () => {
       expect([...periods].map((p) => p.textContent?.trim())).toEqual(['10 月學費', '10 月學費']);
     });
 
+    it('同一列的到期日只出現一次（#2625 二讀）：右邊已寫「M/D 到期」就不補，逾期列才補', async () => {
+      const item = { type: 'tuition', periodMonth: null, note: '展示用' } as never;
+      invoices.list.mockReturnValue(
+        of(
+          listResponse([
+            invoice({ id: 'late', dueDate: '2020-07-15', items: [item] }),
+            invoice({ id: 'later', dueDate: '2099-07-15', items: [item] }),
+          ]),
+        ),
+      );
+      component['load']();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const rows = [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll('section[aria-label="逾期"] li'),
+      ].map((li) => li.textContent!.replace(/\s+/g, ' '));
+      expect(rows[0]).toContain('學費（展示用） · 7/15 到期');
+      expect(rows[0].match(/7\/15 到期/g)).toHaveLength(1);
+      expect(rows[1].match(/7\/15 到期/g)).toHaveLength(1);
+    });
+
+    it('篩選後表格的手機副行不補（後面已有「到期 YYYY-MM-DD」）', async () => {
+      const item = { type: 'tuition', periodMonth: null, note: null } as never;
+      component['searchQuery'].set('陳');
+      invoices.list.mockReturnValue(
+        of(listResponse([invoice({ dueDate: '2026-07-15', items: [item] })])),
+      );
+      component['load']();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const sub = (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="invoice-period-m"]')!
+        .textContent!.replace(/\s+/g, ' ');
+      expect(sub).not.toContain('7/15 到期');
+      expect(sub.match(/到期/g)).toHaveLength(1);
+    });
+
     it('逾期列點期別打開那張帳單的詳情（#2621 C-14：聯絡家長在詳情）', async () => {
       invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'od-1' })])));
       component['load']();

@@ -376,11 +376,14 @@
               class="block min-h-11 cursor-pointer border-0 bg-transparent p-0 text-left text-sm text-zinc-600 underline decoration-zinc-300 underline-offset-4 hover:text-zinc-900 hover:decoration-current focus-visible:outline-2 focus-visible:outline-accent-500 wide:min-h-0"
               data-testid="invoice-period"
               [attr.aria-label]="
-                periodLabel(invoice) + '，看 ' + (invoice.studentName ?? '未知學生') + ' 的帳單、聯絡家長'
+                chapterPeriod(invoice) +
+                '，看 ' +
+                (invoice.studentName ?? '未知學生') +
+                ' 的帳單、聯絡家長'
               "
               (click)="openDetail(invoice)"
             >
-              {{ periodLabel(invoice) }}
+              {{ chapterPeriod(invoice) }}
             </button>
             <span
               class="inline-flex items-center gap-1 text-md tabular-nums"
@@ -591,8 +594,8 @@
               <span
                 class="block text-sm text-zinc-600 tabular-nums wide:hidden"
                 data-testid="invoice-period-m"
-                >{{ periodLabel(invoice) }} · 尚欠 {{ outstanding(invoice) | number }} · 到期
-                {{ invoice.dueDate ?? '未設定' }}</span
+                >{{ periodLabel({ items: invoice.items }) }} · 尚欠
+                {{ outstanding(invoice) | number }} · 到期 {{ invoice.dueDate ?? '未設定' }}</span
               >
               @if (streakDays().get(invoice.studentId); as days) {
                 <a
