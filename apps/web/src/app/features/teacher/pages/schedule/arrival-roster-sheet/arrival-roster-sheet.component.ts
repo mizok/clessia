@@ -14,6 +14,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { AttendanceService, type RosterStudent } from '@core/attendance.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 /** 開到班名單需要的資料 —— 課堂卡上都有 */
 export interface ArrivalRosterInput {
@@ -36,7 +37,7 @@ export interface ArrivalRosterInput {
  */
 @Component({
   selector: 'app-arrival-roster-sheet',
-  imports: [DialogFrameComponent, SkeletonComponent, ButtonModule, DatePipe],
+  imports: [DialogFrameComponent, SkeletonComponent, ButtonModule, DatePipe, LoadFailedComponent],
   templateUrl: './arrival-roster-sheet.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -74,6 +75,12 @@ export class ArrivalRosterSheetComponent {
   });
 
   constructor() {
+    this.load();
+  }
+
+  protected load(): void {
+    this.loadError.set(false);
+    this.loading.set(true);
     this.attendance
       .roster(this.input.eventId)
       .pipe(takeUntilDestroyed(this.destroyRef))

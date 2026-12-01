@@ -41,6 +41,7 @@ import {
 } from './payments.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import type { Subscription } from 'rxjs';
+import { MessageService } from 'primeng/api';
 
 const PAGE_SIZE = 20;
 
@@ -66,6 +67,7 @@ export class PaymentsPage implements OnInit {
   readonly page = input.required<RouteObj>();
 
   private readonly childScope = inject(ChildScopeService);
+  private readonly messageService = inject(MessageService);
   private readonly billingService = inject(ParentBillingService);
   protected readonly today = inject(SystemClockService).todayTaipei;
 
@@ -158,7 +160,12 @@ export class PaymentsPage implements OnInit {
     navigator.clipboard
       .writeText(text)
       .then(() => this.copiedText.set(text))
-      .catch(() => undefined); // 權限被拒時帳戶資訊本來就選得到，不跳錯
+      .catch(() =>
+        this.messageService.add({
+          severity: 'warn',
+          summary: '無法自動複製，請長按文字複製',
+        }),
+      );
   }
 
   protected latestPaymentDate(invoice: ParentInvoice): string | null {

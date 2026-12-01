@@ -1,4 +1,4 @@
-import { Component, input, output } from '@angular/core';
+import { Component, booleanAttribute, input, output } from '@angular/core';
 import { ButtonModule } from 'primeng/button';
 
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
@@ -26,5 +26,7 @@ import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.
 export class LoadFailedComponent {
   /** 例：`沒有讀到學生資料，可能是連線問題` */
   readonly description = input.required<string>();
+  /** 小塊用（sheet、頁內一節）：一行說明＋重試；預設是整頁主體的空狀態版 */
+  readonly compact = input(false, { transform: booleanAttribute });
   readonly retry = output<void>();
 }

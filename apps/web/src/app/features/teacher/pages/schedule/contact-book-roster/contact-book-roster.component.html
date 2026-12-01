@@ -5,7 +5,7 @@
   @if (loading()) {
     <app-skeleton label="聯絡簿名單載入中" [count]="3" />
   } @else if (loadError()) {
-    <p class="m-0 text-error-600">讀取失敗，請關閉重開。</p>
+    <app-load-failed compact description="沒有讀到聯絡簿名單，可能是連線問題" (retry)="load()" />
   } @else {
     @if (empty()) {
       <!-- 全寫完跟「這班沒人」在畫面上要分得出來，但兩者都不是錯誤 -->

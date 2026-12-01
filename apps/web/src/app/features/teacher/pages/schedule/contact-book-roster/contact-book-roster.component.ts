@@ -18,6 +18,7 @@ import { SystemClockService } from '@core/system-clock.service';
 import { ContactBookEntryDialogComponent } from '@shared/components/contact-book-entry-dialog/contact-book-entry-dialog.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 /** 開這份名單需要的最小資料 —— 課堂卡上都有 */
 export interface ContactBookRosterInput {
@@ -47,7 +48,7 @@ export interface ContactBookRosterRow {
  */
 @Component({
   selector: 'app-contact-book-roster',
-  imports: [DialogFrameComponent, SkeletonComponent, ButtonModule],
+  imports: [DialogFrameComponent, SkeletonComponent, ButtonModule, LoadFailedComponent],
   templateUrl: './contact-book-roster.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   // **刻意不在這裡 provide DialogService** —— 這支自己是被 DialogService 開出來的，
@@ -87,7 +88,9 @@ export class ContactBookRosterComponent {
     this.load();
   }
 
-  private load(): void {
+  protected load(): void {
+    this.loadError.set(false);
+    this.loading.set(true);
     const date = this.input.entryDate;
     forkJoin([this.contactBook.missing(date), this.contactBook.list({ from: date, to: date })])
       .pipe(takeUntilDestroyed(this.destroyRef))

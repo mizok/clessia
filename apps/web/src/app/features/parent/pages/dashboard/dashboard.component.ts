@@ -60,6 +60,7 @@ import { PushPromptComponent } from './push-prompt/push-prompt.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 type Detail =
   | { kind: 'session'; session: ParentSession }
@@ -92,6 +93,7 @@ interface Loaded {
     NgTemplateOutlet,
     RouterLink,
     PushPromptComponent,
+    LoadFailedComponent,
     PageOpenComponent,
     ChildSwitcherComponent,
     SiblingDuesComponent,
@@ -282,6 +284,39 @@ export class DashboardComponent implements OnInit {
 
   protected closeDetail(): void {
     this.detailDialog()?.nativeElement.close();
+  }
+
+  /** 課表那一節讀失敗時只重打課表這支，其他節不動（C-29） */
+  protected retrySessions(): void {
+    const childId = this.childScope.activeChildId();
+    if (!childId) return;
+    const today = this.today;
+    this.sessionsService
+      .list(childId, today, addDaysToDateString(today, 14))
+      .pipe(catchError(() => of(null)))
+      .subscribe((r) => this.patchData(childId, { sessions: r?.data ?? null }));
+  }
+
+  /** 成績那一節同上 */
+  protected retryScores(): void {
+    const childId = this.childScope.activeChildId();
+    if (!childId) return;
+    const today = this.today;
+    this.gradesService
+      .list({
+        childId,
+        dateFrom: addDaysToDateString(today, -7),
+        dateTo: today,
+        pageSize: 50,
+      })
+      .pipe(catchError(() => of(null)))
+      .subscribe((r) => this.patchData(childId, { scores: r?.data ?? null }));
+  }
+
+  private patchData(childId: string, patch: Partial<Loaded>): void {
+    // 換孩子很快時，舊孩子的回應不能蓋掉新的
+    if (this.childScope.activeChildId() !== childId) return;
+    this.data.update((d) => (d ? { ...d, ...patch } : d));
   }
 
   private load(childId: string): void {
