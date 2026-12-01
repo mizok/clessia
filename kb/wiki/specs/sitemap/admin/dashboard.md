@@ -166,11 +166,11 @@ updated: 2026-11-05
 
 ### 未驗到的
 
-| 項目                                             | 原因                                                         |
-| ------------------------------------------------ | ------------------------------------------------------------ |
-| 「收合時間軸」按下後的文字與版面                 | 忘了在關掉對話框後補按一次，下一輪補                         |
-| 今日課表的空狀態                                 | 本機今天有課，沒有不改資料就能製造空狀態的手段               |
-| 錯誤狀態（API 失敗）                             | 需要攔截或關掉 API，會影響其他席正在用的 8787                |
+| 項目                                             | 原因                                                                                                                                                                                                      |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 「收合時間軸」按下後的文字與版面                 | 忘了在關掉對話框後補按一次，下一輪補                                                                                                                                                                      |
+| 今日課表的空狀態                                 | 本機今天有課，沒有不改資料就能製造空狀態的手段                                                                                                                                                            |
+| 錯誤狀態（API 失敗）                             | 需要攔截或關掉 API，會影響其他席正在用的 8787                                                                                                                                                             |
 | 日到班模式（`mode !== 'per_session'`）下的課表列 | 本機組織是 `per_session`；切換模式是寫入操作，不在本工單範圍。⚠️ #976（2026-10-01）起 `organizations.attendance_mode` 的預設值是 `daily_checkin`，`db:reset` 之後本機 demo 是日到班，這一列下次可以直接量 |
 
 ## 390px
@@ -248,9 +248,9 @@ updated: 2026-11-05
 
 ### 載入中（3 秒延遲）
 
-| skeleton | spinner | `<main>` 互動元素 | 判定 |
-| --- | --- | --- | --- |
-| **12**（`span.dashboard__band-skeleton 267×22 op=0.45` + `span.dashboard__value-skeleton.p-skeleton 30×22`） | 0 | 7 → 8 | ✅ 誠實（而且最完整） |
+| skeleton                                                                                                     | spinner | `<main>` 互動元素 | 判定                  |
+| ------------------------------------------------------------------------------------------------------------ | ------- | ----------------- | --------------------- |
+| **12**（`span.dashboard__band-skeleton 267×22 op=0.45` + `span.dashboard__value-skeleton.p-skeleton 30×22`） | 0       | 7 → 8             | ✅ 誠實（而且最完整） |
 
 延遲期間**四張數字卡與待處理帶各自逐字寫著「載入中」**，不是 `0` —— 跟錯誤態寫「讀取失敗」是同一套設計。
 **全站唯一一頁把載入中做到文字層級的。**
@@ -259,18 +259,18 @@ updated: 2026-11-05
 
 ### 錯誤（所有 API 都失敗）
 
-| 判定 | 重試鈕 | toast | 攔到的請求數 |
-| --- | --- | --- | --- |
-| ✅ 誠實 | 否 | 0 | 7 |
+| 判定    | 重試鈕 | toast | 攔到的請求數 |
+| ------- | ------ | ----- | ------------ |
+| ✅ 誠實 | 否     | 0     | 7            |
 
 主體逐字「今日課表**讀取失敗**。」，四張卡片各自顯示「讀取失敗」而不是 `0`。
 
 ### 未驗與原因
 
-| 項目 | 原因 |
-| --- | --- |
+| 項目                      | 原因                                                                |
+| ------------------------- | ------------------------------------------------------------------- |
 | **`Escape` / 真滑鼠重試** | 需要前景分頁（方法頁坑 12）。**「重試鈕按了會不會真的重打」沒有驗** |
-| 其他寬度 | 錯誤態與寬度無關（是狀態不是版面），只量 390 |
+| 其他寬度                  | 錯誤態與寬度無關（是狀態不是版面），只量 390                        |
 
 ## 第 8＋9 輪的「預期」欄（⚠️ 推的，不是看到的；2026-09-30）
 
@@ -284,12 +284,12 @@ updated: 2026-11-05
 （`subject-manager` / `announcement-inbox` / `attendance-roster-panel` /
 `contact-book-entry-dialog` 四頁都沒有「寫入實按」節；`parent-form-dialog` 連頁都還沒有）。
 
-| 輪 | 顆數 | 內容 |
-| --- | --- | --- |
-| 8 | 3 | `daily-checkins` ×2（儀表板）、`announcements.create`（通知中心） |
-| 9 | 2 | `class-logs` ×2（老師端課堂日誌） |
-| 9（共用） | **10** | 上述四個元件 + `parent-form-dialog` |
-| **合計** | **15** | |
+| 輪        | 顆數   | 內容                                                              |
+| --------- | ------ | ----------------------------------------------------------------- |
+| 8         | 3      | `daily-checkins` ×2（儀表板）、`announcements.create`（通知中心） |
+| 9         | 2      | `class-logs` ×2（老師端課堂日誌）                                 |
+| 9（共用） | **10** | 上述四個元件 + `parent-form-dialog`                               |
+| **合計**  | **15** |                                                                   |
 
 > ⚠️ **`parent-form-dialog` 不等於第 5 輪按過的那兩個**：第 5 輪按的是
 > `parent-detail-dialog`（`parents.update`）與 `parent-import-dialog`（批次）。
@@ -297,23 +297,23 @@ updated: 2026-11-05
 
 ### 逐顆預期
 
-| # | 鈕 | 端點（推） | 寫哪張表（推） | `audit_logs`（推） | 反向動作（推） |
-| --- | --- | --- | --- | --- | --- |
-| 1 | 儀表板 `到班打卡` | `POST /api/daily-checkins` | `daily_checkins` + `attendance_records` | 有（`daily-checkins.ts` 2 處 `logAudit`） | ✅ 第 2 顆 |
-| 2 | 儀表板 `取消打卡` | `DELETE /api/daily-checkins/{id}` | 同上 | 有 | ✅ 互為反向 |
-| 3 | 通知中心 `發佈公告` | `POST /api/announcements` | `announcements` | **零** —— `announcements.ts` 全檔沒有 `logAudit` | 🔴 **無**（service 零 delete，API 只有 3 個 POST） |
-| 4 | 公告收件匣 `標記已讀` | `POST /api/announcements/{id}/read` | `announcement_reads` | **零** | 🔴 無 |
-| 5 | 公告收件匣 `全部標記已讀` | `POST /api/announcements/read-all` | `announcement_reads` | **零** | 🔴 無 |
-| 6 | 老師端日誌 `儲存` | `PUT /api/class-logs` | `class_logs` | 有（3 處） | 🔴 **無 DELETE 端點** |
-| 7 | 老師端日誌 `發布` | `POST /api/class-logs/{id}/publish` | `class_logs.published_at` | 有 | 🔴 **不可逆**，見下 |
-| 8 | 聯絡簿 `儲存` | `PUT /api/contact-book` | `contact_book_entries` | 有（2 處） | 🔴 無 DELETE |
-| 9 | 點名 `儲存出缺席` | `PATCH /api/attendance` | `attendance_records` + `events` | 有（`attendance.ts` 8 處） | ✅ **來回**（改既有列，不新增） |
-| 10 | 點名 `取消請假` | `POST /api/attendance/cancel-leave` | `attendance_records` + `leave_requests` | 有 | ⚠️ 反向是**跨頁**的 `leaves.create`（第 5 輪驗過） |
-| 11 | 新增家長 → 送出 | `POST /api/parents` | `ba_user` + `parents` | 有 | 🔴 **無**（第 5 輪已證：家長 UI 零刪除入口） |
-| 12 | 編輯家長 → 送出 | `PUT /api/parents/{id}` | 同上 | 有 | ✅ 來回 |
-| 13 | 科目 `新增` | `POST /api/subjects` | `subjects` | 有 | ✅ 第 15 顆 |
-| 14 | 科目 `改名` | `PUT /api/subjects/{id}` | `subjects` | 有 | ✅ 來回 |
-| 15 | 科目 `刪除` | `DELETE /api/subjects/{id}` | `subjects` | 有 | ✅ 反向本身（seed 備了「示範可刪科目」） |
+| #   | 鈕                        | 端點（推）                          | 寫哪張表（推）                          | `audit_logs`（推）                               | 反向動作（推）                                     |
+| --- | ------------------------- | ----------------------------------- | --------------------------------------- | ------------------------------------------------ | -------------------------------------------------- |
+| 1   | 儀表板 `到班打卡`         | `POST /api/daily-checkins`          | `daily_checkins` + `attendance_records` | 有（`daily-checkins.ts` 2 處 `logAudit`）        | ✅ 第 2 顆                                         |
+| 2   | 儀表板 `取消打卡`         | `DELETE /api/daily-checkins/{id}`   | 同上                                    | 有                                               | ✅ 互為反向                                        |
+| 3   | 通知中心 `發佈公告`       | `POST /api/announcements`           | `announcements`                         | **零** —— `announcements.ts` 全檔沒有 `logAudit` | 🔴 **無**（service 零 delete，API 只有 3 個 POST） |
+| 4   | 公告收件匣 `標記已讀`     | `POST /api/announcements/{id}/read` | `announcement_reads`                    | **零**                                           | 🔴 無                                              |
+| 5   | 公告收件匣 `全部標記已讀` | `POST /api/announcements/read-all`  | `announcement_reads`                    | **零**                                           | 🔴 無                                              |
+| 6   | 老師端日誌 `儲存`         | `PUT /api/class-logs`               | `class_logs`                            | 有（3 處）                                       | 🔴 **無 DELETE 端點**                              |
+| 7   | 老師端日誌 `發布`         | `POST /api/class-logs/{id}/publish` | `class_logs.published_at`               | 有                                               | 🔴 **不可逆**，見下                                |
+| 8   | 聯絡簿 `儲存`             | `PUT /api/contact-book`             | `contact_book_entries`                  | 有（2 處）                                       | 🔴 無 DELETE                                       |
+| 9   | 點名 `儲存出缺席`         | `PATCH /api/attendance`             | `attendance_records` + `events`         | 有（`attendance.ts` 8 處）                       | ✅ **來回**（改既有列，不新增）                    |
+| 10  | 點名 `取消請假`           | `POST /api/attendance/cancel-leave` | `attendance_records` + `leave_requests` | 有                                               | ⚠️ 反向是**跨頁**的 `leaves.create`（第 5 輪驗過） |
+| 11  | 新增家長 → 送出           | `POST /api/parents`                 | `ba_user` + `parents`                   | 有                                               | 🔴 **無**（第 5 輪已證：家長 UI 零刪除入口）       |
+| 12  | 編輯家長 → 送出           | `PUT /api/parents/{id}`             | 同上                                    | 有                                               | ✅ 來回                                            |
+| 13  | 科目 `新增`               | `POST /api/subjects`                | `subjects`                              | 有                                               | ✅ 第 15 顆                                        |
+| 14  | 科目 `改名`               | `PUT /api/subjects/{id}`            | `subjects`                              | 有                                               | ✅ 來回                                            |
+| 15  | 科目 `刪除`               | `DELETE /api/subjects/{id}`         | `subjects`                              | 有                                               | ✅ 反向本身（seed 備了「示範可刪科目」）           |
 
 ### `class-logs.publish` 是這 15 顆裡唯一「不可逆」的
 
@@ -339,11 +339,11 @@ const publishedAt = (existing['published_at'] as string | null) ?? new Date().to
 
 ### reset 判定：**要**
 
-| 堆 | 顆數 | 顆 |
-| --- | --- | --- |
-| 可回收 | 7 | 1, 2, 9, 12, 13, 14, 15 |
-| ⚠️ 跨頁回收 | 1 | 10（反向在請假頁） |
-| **單向** | **7** | 3, 4, 5, 6, 7, 8, 11 |
+| 堆          | 顆數  | 顆                      |
+| ----------- | ----- | ----------------------- |
+| 可回收      | 7     | 1, 2, 9, 12, 13, 14, 15 |
+| ⚠️ 跨頁回收 | 1     | 10（反向在請假頁）      |
+| **單向**    | **7** | 3, 4, 5, 6, 7, 8, 11    |
 
 第 8 輪單獨看只有第 3 顆是單向；**第 9 輪那 12 顆有 6 顆單向**。
 兩輪合起來一次 reset 收尾是對的。
@@ -357,19 +357,19 @@ const publishedAt = (existing['published_at'] as string | null) ?? new Date().to
 
 ### 按到的 11 顆
 
-| # | 鈕 | 結果 | 對預期 |
-| --- | --- | --- | --- |
-| 1 | 儀表板 `勾到班` | ✅ `daily_checkins` +1、`attendance_records` +1 | 🔴 **稽核不符**，見下 |
-| 2 | 儀表板 `取消` | ✅ 兩張表都回基線；audit `attendance` / `cancel_checkin`，`details` 含 `attendanceRecordsRemoved: 1` | ✅ |
-| 3 | 通知中心 `發布` | ✅ `announcements` 0→1；**零稽核** | ✅ |
-| 4 | 科目 `新增` | ✅ `subjects` +1；audit `subject` / `create`；**無 toast** | ✅ |
-| 5 | 科目改名（鉛筆 → 打勾） | ✅ audit `update`；**無 toast** | ✅ |
-| 6 | 科目 `刪除` → `刪除` | ✅ 回基線 9；audit `delete`；**無 toast** | ✅ |
-| 7 | 家長頁 `新增家長` → `建立家長` | ✅ `parents` +1，**接著自動開登入連結 QR 對話框**；audit `parent` / `create` | ✅ 並解掉兩件，見下 |
-| 8 | 聯絡簿 `補寫` → `寫入` | ✅ `contact_book_entries` 6→7；audit `contact_book_entry` / `upsert` | ✅ |
-| 9 | 點名面板 `儲存點名` | ✅ 改 `absent` 再改回 `present` 的**完整來回**；audit `batch_update_attendance`，`details` 有 `{presentCount, absentCount, onLeaveCount, updatedCount, inferredLeaveCount}` | ✅ |
-| 10 | 點名面板 `他來了`（銷假） | 🔴 **「銷假失敗：這個學生當天沒有請假」**，見下 | 🔴 |
-| 11 | 老師端通知 → 點公告（標記已讀） | ✅ `announcement_reads` 0→1；**零稽核** | ✅ |
+| #   | 鈕                              | 結果                                                                                                                                                                        | 對預期                |
+| --- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| 1   | 儀表板 `勾到班`                 | ✅ `daily_checkins` +1、`attendance_records` +1                                                                                                                             | 🔴 **稽核不符**，見下 |
+| 2   | 儀表板 `取消`                   | ✅ 兩張表都回基線；audit `attendance` / `cancel_checkin`，`details` 含 `attendanceRecordsRemoved: 1`                                                                        | ✅                    |
+| 3   | 通知中心 `發布`                 | ✅ `announcements` 0→1；**零稽核**                                                                                                                                          | ✅                    |
+| 4   | 科目 `新增`                     | ✅ `subjects` +1；audit `subject` / `create`；**無 toast**                                                                                                                  | ✅                    |
+| 5   | 科目改名（鉛筆 → 打勾）         | ✅ audit `update`；**無 toast**                                                                                                                                             | ✅                    |
+| 6   | 科目 `刪除` → `刪除`            | ✅ 回基線 9；audit `delete`；**無 toast**                                                                                                                                   | ✅                    |
+| 7   | 家長頁 `新增家長` → `建立家長`  | ✅ `parents` +1，**接著自動開登入連結 QR 對話框**；audit `parent` / `create`                                                                                                | ✅ 並解掉兩件，見下   |
+| 8   | 聯絡簿 `補寫` → `寫入`          | ✅ `contact_book_entries` 6→7；audit `contact_book_entry` / `upsert`                                                                                                        | ✅                    |
+| 9   | 點名面板 `儲存點名`             | ✅ 改 `absent` 再改回 `present` 的**完整來回**；audit `batch_update_attendance`，`details` 有 `{presentCount, absentCount, onLeaveCount, updatedCount, inferredLeaveCount}` | ✅                    |
+| 10  | 點名面板 `他來了`（銷假）       | 🔴 **「銷假失敗：這個學生當天沒有請假」**，見下                                                                                                                             | 🔴                    |
+| 11  | 老師端通知 → 點公告（標記已讀） | ✅ `announcement_reads` 0→1；**零稽核**                                                                                                                                     | ✅                    |
 
 ### 🔴 第 1 顆的稽核：我的預期表推錯了
 
@@ -408,16 +408,17 @@ leave_requests:     許雅雯 → 只有 09-10 一筆
 **✅ 2026-09-30 已修（#922）並在畫面上實按確認** —— 而且是**同一組**（許雅雯 / 2026-09-01 /
 國二英文 B 班），修法前後對照得上：
 
-| | 修法前（第 8 輪） | 修法後（RESET #10，`48b40b42`） |
-| --- | --- | --- |
-| 面板訊息 | 🔴 `銷假失敗：這個學生當天沒有請假` | ✅ **`已銷假，可以標記出席了`** |
-| 那一列 | 「請假」標記 + `他來了` | **變成 `出席` / `缺席` 兩顆**，跟其他人一樣 |
-| 底部計數 | `已標記 7 人・1 人請假` | `還有 1 人未標記` |
-| DB | 沒有任何變化 | `leave_requests` 84→83、`on_leave` 78→77、**那一列出勤紀錄被移除** |
-| `audit_logs` | — | `leave` / `cancel_leave`，`details` 有 `removedLeaves` 的完整快照 |
+|              | 修法前（第 8 輪）                   | 修法後（RESET #10，`48b40b42`）                                    |
+| ------------ | ----------------------------------- | ------------------------------------------------------------------ |
+| 面板訊息     | 🔴 `銷假失敗：這個學生當天沒有請假` | ✅ **`已銷假，可以標記出席了`**                                    |
+| 那一列       | 「請假」標記 + `他來了`             | **變成 `出席` / `缺席` 兩顆**，跟其他人一樣                        |
+| 底部計數     | `已標記 7 人・1 人請假`             | `還有 1 人未標記`                                                  |
+| DB           | 沒有任何變化                        | `leave_requests` 84→83、`on_leave` 78→77、**那一列出勤紀錄被移除** |
+| `audit_logs` | —                                   | `leave` / `cancel_leave`，`details` 有 `removedLeaves` 的完整快照  |
 
 出勤列是**移除**不是改成 `absent` —— 跟 `attendance-rules.md` 第 6 節
 「沒有紀錄 ≠ 缺席，假的缺席會流進扣課與月結」一致。
+
 > 已開 issue：**#916**（seed 的請假示範資料應該從 `leave_requests` 產生，讓出勤列跟著走）。
 
 ### ✅ 第 7 顆順手確認了兩件
@@ -430,12 +431,12 @@ leave_requests:     許雅雯 → 只有 09-10 一筆
 
 ### 未驗的 4 顆（全部是入口不存在或條件不滿足）
 
-| 顆 | 原因 |
-| --- | --- |
-| `class-logs.upsert`（`寫日誌`） | **`attendance_responsible = 'admin'`**（seed 預設）⇒ `isTeacherLed()` 為 false ⇒ **老師端的動作鈕整層不渲染**（點名、寫日誌；寫聯絡簿 #2315 起已解綁、只看班有沒有開聯絡簿）。而 **`attendanceResponsible` 在 admin 設定頁沒有 UI 入口**（`grep` 只在 `settings.page.spec.ts` 命中），所以連「先改設定再按」都做不到 |
-| `class-logs.publish` | 同上，**而且它在 UI 上本來就沒有入口** —— `schedule.page.html:238` 的註解逐字寫「v1a 只有撰寫，**沒有發布** —— 發布不可逆，而家長端讀取與 LINE 推播都還不存在」 |
-| `announcement-inbox.markAllRead` | `全部標為已讀` 只在**有未讀時**渲染。本輪唯一那則公告已被第 11 顆讀掉，按鈕就消失了 |
-| `parent-form-dialog.update` | **第 5 輪已按過**（同元件的編輯模式），不是漏按 |
+| 顆                               | 原因                                                                                                                                                                                                                                                                                                             |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `class-logs.upsert`（`寫日誌`）  | **`attendance_responsible = 'admin'`**（seed 預設）⇒ `isTeacherLed()` 為 false ⇒ 老師端的**點名**鈕不渲染；寫聯絡簿（#2315）與寫日誌（#2621 C-18）都已解綁、不看這個設定。而 **`attendanceResponsible` 在 admin 設定頁沒有 UI 入口**（`grep` 只在 `settings.page.spec.ts` 命中），所以連「先改設定再按」都做不到 |
+| `class-logs.publish`             | 同上，**而且它在 UI 上本來就沒有入口** —— `schedule.page.html:238` 的註解逐字寫「v1a 只有撰寫，**沒有發布** —— 發布不可逆，而家長端讀取與 LINE 推播都還不存在」                                                                                                                                                  |
+| `announcement-inbox.markAllRead` | `全部標為已讀` 只在**有未讀時**渲染。本輪唯一那則公告已被第 11 顆讀掉，按鈕就消失了                                                                                                                                                                                                                              |
+| `parent-form-dialog.update`      | **第 5 輪已按過**（同元件的編輯模式），不是漏按                                                                                                                                                                                                                                                                  |
 
 > **`class-logs` 那兩顆的處境值得單獨記**：老師端**整個動作層**被一個
 > **沒有 UI 入口的組織設定**關著。這比「按鈕有條件」嚴重一級 ——

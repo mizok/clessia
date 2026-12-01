@@ -469,6 +469,68 @@ describe('PaymentsPage', () => {
       );
       expect([...periods].map((p) => p.textContent?.trim())).toEqual(['10 月學費', '10 月學費']);
     });
+
+    it('同一列的到期日只出現一次（#2625 二讀）：右邊已寫「M/D 到期」就不補，逾期列才補', async () => {
+      const item = { type: 'tuition', periodMonth: null, note: '展示用' } as never;
+      invoices.list.mockReturnValue(
+        of(
+          listResponse([
+            invoice({ id: 'late', dueDate: '2020-07-15', items: [item] }),
+            invoice({ id: 'later', dueDate: '2099-07-15', items: [item] }),
+          ]),
+        ),
+      );
+      component['load']();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const rows = [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll('section[aria-label="逾期"] li'),
+      ].map((li) => li.textContent!.replace(/\s+/g, ' '));
+      expect(rows[0]).toContain('學費（展示用） · 7/15 到期');
+      expect(rows[0].match(/7\/15 到期/g)).toHaveLength(1);
+      expect(rows[1].match(/7\/15 到期/g)).toHaveLength(1);
+    });
+
+    it('篩選後表格的手機副行不補（後面已有「到期 YYYY-MM-DD」）', async () => {
+      const item = { type: 'tuition', periodMonth: null, note: null } as never;
+      component['searchQuery'].set('陳');
+      invoices.list.mockReturnValue(
+        of(listResponse([invoice({ dueDate: '2026-07-15', items: [item] })])),
+      );
+      component['load']();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const sub = (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="invoice-period-m"]')!
+        .textContent!.replace(/\s+/g, ' ');
+      expect(sub).not.toContain('7/15 到期');
+      expect(sub.match(/到期/g)).toHaveLength(1);
+    });
+
+    it('逾期列點期別打開那張帳單的詳情（#2621 C-14：聯絡家長在詳情）', async () => {
+      invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'od-1' })])));
+      component['load']();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const dialogService = (component as unknown as { dialogService: { open: unknown } })
+        .dialogService as { open: (c: unknown, cfg: { data?: unknown }) => unknown };
+      const opened: unknown[] = [];
+      const originalOpen = dialogService.open.bind(dialogService);
+      dialogService.open = (_c: unknown, cfg: { data?: unknown }) => {
+        opened.push(cfg?.data);
+        return { onClose: of(undefined) };
+      };
+      const period = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+        'section[aria-label="逾期"] [data-testid="invoice-period"]',
+      )!;
+      expect(period.getAttribute('aria-label')).toContain('的帳單、聯絡家長');
+      period.click();
+      expect((opened[0] as { invoice: Invoice }).invoice.id).toBe('od-1');
+      dialogService.open = originalOpen;
+    });
   });
 
   describe('#1314 P1／P2 逾期章、已繳清章與色面', () => {
@@ -480,17 +542,37 @@ describe('PaymentsPage', () => {
       fixture.detectChanges();
     };
 
-    it('色面：本月應收與已收幾成（billed=0 不除）', async () => {
+    it('色面頭條講待收與其中逾期，本月降到副行（#2621 C-01）', async () => {
       await render();
-      expect(text()).toContain('10 月應收 NT$ 200,000');
-      expect(text()).toContain('已收 75%');
-      expect(component['stillOwed']()).toBe(50000);
+      expect(text()).toContain('待收 NT$ 26,000， 其中逾期 NT$ 15,000。');
+      expect(text()).toContain('10 月應收 NT$ 200,000，已收 NT$ 150,000，還差 NT$ 50,000');
+      expect(text()).not.toContain('10 月應收 NT$ 200,000，已收 75%');
+    });
+
+    it('色面：沒有逾期只講待收；待收 0 說沒有待收', async () => {
+      invoices.summary.mockReturnValue(of(summary({ overdue: { count: 0, outstanding: 0 } })));
+      component['loadSummary']();
+      await render();
+      expect(text()).toContain('待收 NT$ 26,000。');
+      expect(text()).not.toContain('其中逾期');
 
       invoices.summary.mockReturnValue(
-        of(summary({ month: { month: '2026-10', billed: 0, received: 0 } })),
+        of(summary({ outstanding: 0, overdue: { count: 0, outstanding: 0 } })),
       );
       component['loadSummary']();
       await render();
+      expect(text()).toContain('目前沒有待收的帳單。');
+    });
+
+    it('本月還沒開單（billed=0）：副行寫「還沒開帳單」，不寫應收 NT$ 0、不除', async () => {
+      invoices.summary.mockReturnValue(
+        of(summary({ month: { month: '2026-12', billed: 0, received: 0 } })),
+      );
+      component['loadSummary']();
+      await render();
+      expect(text()).toContain('12 月還沒開帳單');
+      expect(text()).not.toContain('應收 NT$ 0');
+      expect(text()).toContain('其中逾期 NT$ 15,000。');
       expect(component['receivedPct']()).toBeNull();
       expect(text()).not.toContain('NaN');
     });

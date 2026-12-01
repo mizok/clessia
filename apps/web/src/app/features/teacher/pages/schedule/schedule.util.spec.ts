@@ -5,6 +5,7 @@ import type { ChangeLogEntry } from '@core/sessions.service';
 import {
   ATTENDANCE_TONE_LABELS,
   arrivalLine,
+  formatMinutes,
   attendanceDisplay,
   attendanceTone,
   canTakeAttendance,
@@ -426,7 +427,7 @@ describe('openerLine（#1314 TS2 開場句）', () => {
   });
 
   it('上課中 → 寫下課倒數，不是跳到下一堂', () => {
-    expect(openerLine([a, b], at('16:00'))).toBe('國三數學 上課中，還有 60 分下課。');
+    expect(openerLine([a, b], at('16:00'))).toBe('國三數學 上課中，還有 1 小時下課。');
   });
 
   it('全上完 → 都上完了', () => {
@@ -515,16 +516,21 @@ describe('taipeiWallClock（與瀏覽器時區無關；TZ=UTC／洛杉磯各跑�
 describe('sessionStateText（#1314 TS-B 狀態字）', () => {
   const cls = session({ eventDate: '2027-03-05', startTime: '17:00', endTime: '18:30' });
 
-  it('開始前：還有 N 分開始（分鐘進位，最後半分鐘不寫 0）', () => {
-    expect(sessionStateText(cls, at('16:40'))).toBe('還有 20 分開始');
-    expect(sessionStateText(cls, at('16:59', '2027-03-05'))).toBe('還有 1 分開始');
-    expect(sessionStateText(cls, at('16:59:30'))).toBe('還有 1 分開始');
-    expect(sessionStateText(cls, at('16:59:59'))).toBe('還有 1 分開始');
+  it('開始前：N 分後開始（分鐘進位，最後半分鐘不寫 0）', () => {
+    expect(sessionStateText(cls, at('16:40'))).toBe('20 分後開始');
+    expect(sessionStateText(cls, at('16:59', '2027-03-05'))).toBe('1 分後開始');
+    expect(sessionStateText(cls, at('16:59:30'))).toBe('1 分後開始');
+    expect(sessionStateText(cls, at('16:59:59'))).toBe('1 分後開始');
+    // 60 分以上改寫小時（#2621 C-33）；色面已在倒數的那堂卡上不再重複
+    expect(sessionStateText(cls, at('15:21'))).toBe('1 小時 39 分後開始');
+    expect(sessionStateText(cls, at('16:00'))).toBe('1 小時後開始');
+    expect(sessionStateText(cls, at('16:40'), true)).toBe('還沒開始');
+    expect(sessionStateText(cls, at('17:10'), true)).toBe('上課中');
   });
 
   it('剛好開始那一刻算上課中（門檻 ±1 秒）', () => {
-    expect(sessionStateText(cls, at('17:00'))).toBe('上課中 · 還有 90 分下課');
-    expect(sessionStateText(cls, at('17:00:01'))).toBe('上課中 · 還有 90 分下課');
+    expect(sessionStateText(cls, at('17:00'))).toBe('上課中 · 還有 1 小時 30 分下課');
+    expect(sessionStateText(cls, at('17:00:01'))).toBe('上課中 · 還有 1 小時 30 分下課');
   });
 
   it('上課中：還有 N 分下課；剛好下課那一刻就是已上完（門檻 ±1 秒）', () => {
@@ -554,7 +560,7 @@ describe('sessionStateText（#1314 TS-B 狀態字）', () => {
     expect(sessionStateText(cls, at('23:59'))).toBe('已上完');
     expect(sessionStateText({ ...cls, eventDate: '2027-03-06' }, at('23:59'))).toBe('還沒開始');
     expect(sessionStateText({ ...cls, eventDate: '2027-03-06' }, at('00:00', '2027-03-06'))).toBe(
-      '還有 1020 分開始',
+      '17 小時後開始',
     );
   });
 });
@@ -586,14 +592,27 @@ describe('日到班的課（#1314 TS3）', () => {
     expect(isDailyCheckin(session({}))).toBe(false);
   });
 
-  it('arrivalLine：今天「到 a／n · 還沒到 x · 請假 y」，過去只有到班數，未來只說模式', () => {
+  it('arrivalLine：今天沒人到「還沒有人掃碼到班」，有人到寫已到與還沒到；過去只有到班數；不印模式名（#2621 C-33）', () => {
     const s = daily({ enrolledCount: 26, checkedInCount: 21, onLeaveCount: 1 });
-    expect(arrivalLine(s, '2026-08-31')).toBe('日到班 · 掃碼 到 21／26 · 還沒到 4 · 請假 1');
-    expect(arrivalLine(s, '2026-09-01')).toBe('日到班 · 掃碼 到 21／26');
-    expect(arrivalLine(s, '2026-08-30')).toBe('日到班 · 掃碼就算到');
+    expect(arrivalLine(s, '2026-08-31')).toBe('已掃碼到班 21／26 · 還沒到 4 · 請假 1');
+    expect(arrivalLine(s, '2026-09-01')).toBe('到班 21／26');
+    expect(arrivalLine(s, '2026-08-30')).toBe('掃碼就算到');
+    expect(arrivalLine(daily({ enrolledCount: 8, checkedInCount: 0 }), '2026-08-31')).toBe(
+      '還沒有人掃碼到班（0／8）',
+    );
     // 沒人請假就不印「請假 0」
     expect(arrivalLine(daily({ enrolledCount: 3, checkedInCount: 1 }), '2026-08-31')).toBe(
-      '日到班 · 掃碼 到 1／3 · 還沒到 2',
+      '已掃碼到班 1／3 · 還沒到 2',
     );
+  });
+
+  it('formatMinutes：59 分仍寫分、60 起寫小時、整點不拖「0 分」', () => {
+    expect([1, 59, 60, 99, 120].map(formatMinutes)).toEqual([
+      '1 分',
+      '59 分',
+      '1 小時',
+      '1 小時 39 分',
+      '2 小時',
+    ]);
   });
 });
