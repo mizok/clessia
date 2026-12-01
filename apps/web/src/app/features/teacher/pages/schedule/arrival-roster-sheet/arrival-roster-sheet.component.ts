@@ -14,6 +14,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { AttendanceService, type RosterStudent } from '@core/attendance.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 /** 開到班名單需要的資料 —— 課堂卡上都有 */
 export interface ArrivalRosterInput {
@@ -34,8 +35,6 @@ export interface ArrivalRosterInput {
  * **不是點名面板的一個模式** —— 兩型是兩條資料：這裡讀到班打卡（`checkedInAt`），點名面板寫
  * 逐堂紀錄。日到班沒有逐堂點名，掃碼就算當天的課都到了；老師能做的只有替沒掃碼的人記到班。
  */
-import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
-
 @Component({
   selector: 'app-arrival-roster-sheet',
   imports: [DialogFrameComponent, SkeletonComponent, ButtonModule, DatePipe, LoadFailedComponent],

@@ -18,6 +18,7 @@ import { SystemClockService } from '@core/system-clock.service';
 import { ContactBookEntryDialogComponent } from '@shared/components/contact-book-entry-dialog/contact-book-entry-dialog.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 /** 開這份名單需要的最小資料 —— 課堂卡上都有 */
 export interface ContactBookRosterInput {
@@ -45,8 +46,6 @@ export interface ContactBookRosterRow {
  * - 「修改」只給**自己寫的、當天的**那一則（伺服器同一條，PUT 403 `CONTACT_BOOK_NOT_EDITABLE`）；
  *   其餘已寫的唯讀，寫明是誰寫的
  */
-import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
-
 @Component({
   selector: 'app-contact-book-roster',
   imports: [DialogFrameComponent, SkeletonComponent, ButtonModule, LoadFailedComponent],

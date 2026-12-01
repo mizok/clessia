@@ -60,6 +60,7 @@ import { PushPromptComponent } from './push-prompt/push-prompt.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 type Detail =
   | { kind: 'session'; session: ParentSession }
@@ -81,8 +82,6 @@ interface Loaded {
  * 最新聯絡簿 → 可以加選的課。節的順序照「需要家長做事」排（稿的說明）。
  * 稿的「續課預告」條這次不做：沒有自動開單日，算不出 T-5～T-0 的出現窗口（計畫席 10-22 裁定）。
  */
-import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
-
 @Component({
   selector: 'app-dashboard',
   standalone: true,

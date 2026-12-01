@@ -41,9 +41,9 @@ import {
 } from './payments.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import type { Subscription } from 'rxjs';
+import { MessageService } from 'primeng/api';
 
 const PAGE_SIZE = 20;
-import { MessageService } from 'primeng/api';
 
 @Component({
   selector: 'app-payments',

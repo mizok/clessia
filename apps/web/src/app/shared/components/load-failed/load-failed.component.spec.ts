@@ -4,10 +4,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { LoadFailedComponent } from './load-failed.component';
 
 describe('LoadFailedComponent', () => {
-  function render(compact: boolean) {
+  function render(compact?: boolean) {
     const fixture = TestBed.createComponent(LoadFailedComponent);
     fixture.componentRef.setInput('description', '沒有讀到課表，可能是連線問題');
-    fixture.componentRef.setInput('compact', compact);
+    if (compact !== undefined) {
+      fixture.componentRef.setInput('compact', compact);
+    }
     const retry = vi.fn();
     fixture.componentInstance.retry.subscribe(retry);
     fixture.detectChanges();
@@ -19,7 +21,7 @@ describe('LoadFailedComponent', () => {
   }
 
   it('預設是整塊空狀態：標題「載入失敗」＋說明＋重試', () => {
-    const { el, btn } = render(false);
+    const { el, btn } = render(); // 不傳 compact：守預設值
     expect(el.textContent).toContain('載入失敗');
     expect(el.textContent).toContain('沒有讀到課表，可能是連線問題');
     expect(btn).toBeTruthy();

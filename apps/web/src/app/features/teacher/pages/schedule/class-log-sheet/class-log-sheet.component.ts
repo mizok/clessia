@@ -14,6 +14,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { ClassLogsService, type ClassLog } from '@core/class-logs.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 /** 開啟這個面板需要的最小資料 —— 課堂卡上都有 */
 export interface ClassLogSheetInput {
@@ -32,8 +33,6 @@ export interface ClassLogSheetInput {
  * **確認文案只說現在為真的事**：家長看得到、收不回。
  * **不提 LINE 推播** —— 規則把它排在 P4，而全 repo 至今沒有任何 LINE Messaging 實作。
  */
-import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
-
 @Component({
   selector: 'app-class-log-sheet',
   imports: [DialogFrameComponent, FormsModule, ButtonModule, LoadFailedComponent],
