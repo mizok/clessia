@@ -13,6 +13,16 @@ describe('oauthErrorFor', () => {
     expect(result?.showRegisterHint).toBe(true);
   });
 
+  it('兩家都啟用：未登記訊息多一句「是不是綁在另一家」，單家時沒有', () => {
+    const both = oauthErrorFor('signup_disabled', 'google', ['line', 'google']);
+    expect(both?.message).toContain('如果你之前是用 LINE 綁定的，請改按「使用 LINE 登入」');
+    expect(both?.showRegisterHint).toBe(true);
+    expect(oauthErrorFor('signup_disabled', 'line', ['line', 'google'])?.message).toContain(
+      '改按「使用 Google 登入」',
+    );
+    expect(oauthErrorFor('signup_disabled', 'line', ['line'])?.message).not.toContain('改按');
+  });
+
   it('沒有 error 參數時不顯示任何東西', () => {
     expect(oauthErrorFor(null)).toBeNull();
     expect(oauthErrorFor('')).toBeNull();
@@ -50,7 +60,7 @@ describe('oauthErrorFor 依 provider 換名稱', () => {
 
   it('已經綁給別人的帳號：說清楚，不叫人重試', () => {
     expect(oauthErrorFor('account_already_linked_to_different_user', 'google')?.message).toBe(
-      '這個 Google 帳號已經綁定在別的帳號上了。請改用另一個 Google 帳號，或聯絡補習班。',
+      '這個 Google 帳號已經綁定在別的帳號上了。請改用另一個 Google 帳號，或洽補習班櫃檯。',
     );
   });
 });

@@ -1,4 +1,4 @@
-import { PROVIDER_NAMES, isProviderId } from '@core/auth-providers.service';
+import { PROVIDER_NAMES, isProviderId, type ProviderId } from '@core/auth-providers.service';
 
 export interface OauthError {
   readonly message: string;
@@ -20,19 +20,29 @@ export interface OauthError {
 export function oauthErrorFor(
   code: string | null | undefined,
   provider?: string | null,
+  /** 這個部署掛了哪些：兩家都有時，「還沒登記」要多提醒一句「你是不是綁在另一家」 */
+  enabled: readonly ProviderId[] = [],
 ): OauthError | null {
   if (!code) {
     return null;
   }
   // 回跳網址帶 `?provider=`（#1842）；舊網址沒帶就是 LINE
-  const name = PROVIDER_NAMES[isProviderId(provider) ? provider : 'line'];
+  const id: ProviderId = isProviderId(provider) ? provider : 'line';
+  const name = PROVIDER_NAMES[id];
+  const other = enabled.find((p) => p !== id);
 
   switch (code) {
     // disableSignUp 擋下來的：這個帳號不在系統裡。看到招生宣傳連過來的人會撞到。
     // **他不是「稍後再試」就會成功**，他根本還不是客戶 —— 訊息要指向報名，不是重試。
     case 'signup_disabled':
       return {
-        message: `這個 ${name} 帳號還沒有被登記。如果你已經報名，請向補習班索取專屬連結。`,
+        // 按錯家（綁 LINE 卻按了 Google）會走到這裡：先說可能是綁在另一家，再說沒報名的怎麼辦（#2621 login-prod-A P2）
+        message:
+          `這個 ${name} 帳號還沒有被登記。` +
+          (other
+            ? `如果你之前是用 ${PROVIDER_NAMES[other]} 綁定的，請改按「使用 ${PROVIDER_NAMES[other]} 登入」。`
+            : '') +
+          '如果你已經報名，請向補習班櫃檯索取專屬連結。',
         showRegisterHint: true,
       };
 
@@ -43,7 +53,7 @@ export function oauthErrorFor(
     // 綁定時：這個帳號已經綁在別人身上（better-auth 的 link-social callback）。重試不會好
     case 'account_already_linked_to_different_user':
       return {
-        message: `這個 ${name} 帳號已經綁定在別的帳號上了。請改用另一個 ${name} 帳號，或聯絡補習班。`,
+        message: `這個 ${name} 帳號已經綁定在別的帳號上了。請改用另一個 ${name} 帳號，或洽補習班櫃檯。`,
         showRegisterHint: false,
       };
 

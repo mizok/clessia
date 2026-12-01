@@ -1,11 +1,5 @@
 <div class="w-full max-w-[380px] max-[860px]:px-6 max-[860px]:py-8">
   <h1 class="m-0 text-2xl font-bold tracking-[-0.02em] text-zinc-900">登入</h1>
-  <!-- 「用 LINE 登入，不需要記密碼。」拿掉（使用者 11-03，R5）；清單是空的時仍要說清楚找誰，不留空白的登入頁（#1842） -->
-  @if (!providerNames()) {
-    <p class="mx-0 mb-0 mt-2 text-md leading-[1.75] text-zinc-600">
-      這個部署還沒有設定登入方式，請聯絡系統管理員。
-    </p>
-  }
 
   @if (error()) {
     <app-inline-notice severity="error" [detail]="error()" (dismissed)="error.set(null)" />
@@ -20,152 +14,27 @@
     }
   }
 
-  <div class="mt-6">
-    <ng-container
-      [ngTemplateOutlet]="providerButtons"
-      [ngTemplateOutletContext]="{ gap: 'mt-3' }"
-    />
-  </div>
+  <app-login-buttons class="mt-6 text-zinc-900" />
 
   <!--
     **不放連到 `/enrollment` 的連結**（#694）：那一頁是純佔位殼（`<main>` 內零互動元素），
     **被擋在門外的人唯一的出路會是一扇畫在牆上的門**。使用者裁定改成一句話。
-
-    它補的是既有錯誤訊息缺的那一半 —— 那句講的是「**已經**報名」該怎麼辦
-    （向補習班索取專屬連結），這句講的是「**還沒**報名」該怎麼辦。
+    全頁聯絡對象統一「補習班櫃檯」（#2621 C-22）。
   -->
   @if (showRegisterHint()) {
     <p class="login__register-hint mt-3 block text-center text-sm text-zinc-600">
-      請聯絡補習班登記
+      請洽補習班櫃檯登記
     </p>
   }
 
-  <div class="mt-6 border-t border-zinc-200 pt-4">
-    <p class="m-0 text-sm leading-relaxed text-zinc-600">
-      第一次使用？請向補習班索取專屬連結，點開後即可綁定 {{ providerNames() || '登入方式' }}。
-    </p>
-    <p class="mx-0 mb-0 mt-2 text-xs text-zinc-600">還沒有帳號？請聯絡櫃檯開通。</p>
-  </div>
-</div>
-
-<!--
-  手機登入的彈窗：品牌面的「登入」用 popovertarget 開它，LINE 鍵在裡面。
-  **置中彈窗，不是 A6 的底部面板**（#2031，使用者 10-23：「希望手機版登入可以跳 popup」；a6-adoption-rules R5）。
-  原生 popover 預設就置中（inset 0＋margin auto）；寬度用 % 不用 --window-width —— 它搬到 <body> 之後讀不到
-  根元素上的變數，fixed 的 % 相對可視區（c6：不是 viewport 單位）。進場同全站對話框的 scale(0.97)。
-  按下去走同一個 signInWithLine（同一份送出中狀態），面板不收 —— 「前往 LINE...」與失敗訊息
-  都要留在使用者眼前，收掉的話失敗會發生在看不見的表單面上。
-  桌機沒有入口會開它。渲染後搬到 <body>（見 LoginComponent 建構子：模板位置在 inert 的 main 底下）。進出場曲線由全站彈出物動態負責（#1634 的 overlay-motion）。
--->
-<div
-  #sheet
-  id="login-sheet"
-  popover
-  aria-labelledby="login-sheet-title"
-  class="m-auto max-h-[calc(100%-48px)] w-[calc(100%-32px)] max-w-[400px] overflow-y-auto rounded-xl border-0 bg-zinc-200 p-0 text-zinc-900 [--pop-from:scale(0.97)] backdrop:bg-[rgb(26_22_20/40%)]"
->
-  <div class="flex items-center gap-2 pt-4 pr-3 pb-2 pl-5">
-    <h2 id="login-sheet-title" class="m-0 text-lg font-bold">登入</h2>
-    <button
-      type="button"
-      class="ml-auto grid h-11 w-9 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-900 hover:bg-zinc-100"
-      popovertarget="login-sheet"
-      popovertargetaction="hide"
-      aria-label="關閉"
-    >
-      <i class="pi pi-times" aria-hidden="true"></i>
-    </button>
-  </div>
-  <div class="grid gap-4 px-5 pt-2 pb-8">
-    @if (!providerNames()) {
-      <p class="m-0 text-base text-zinc-700">這個部署還沒有設定登入方式，請聯絡系統管理員。</p>
-    }
-    @if (error()) {
-      <app-inline-notice severity="error" [detail]="error()" (dismissed)="error.set(null)" />
-    }
-    <ng-container [ngTemplateOutlet]="providerButtons" [ngTemplateOutletContext]="{ gap: '' }" />
-  </div>
-</div>
-
-<!--
-  依 /api/auth-providers 畫（#1842）：只設 LINE 時只有 LINE 鍵，畫面跟以前一樣；兩個都有時 LINE 在上（家長以 LINE 為主）。
-  gap：表單面是一般排版，第二顆起要自己留距；彈窗本身是 grid gap-4，不用再加。
--->
-<ng-template #providerButtons let-gap="gap">
-  @for (provider of providers(); track provider) {
-    @if (provider === 'line') {
-      <ng-container
-        [ngTemplateOutlet]="lineButton"
-        [ngTemplateOutletContext]="{ gap: $first ? '' : gap }"
-      />
-    } @else if (provider === 'google') {
-      @if (inLineApp) {
-        <!-- Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent）：不畫會失敗的鍵，說怎麼辦（使用者 11-02） -->
-        <p
-          class="login__google-in-line m-0 text-sm leading-relaxed text-zinc-600"
-          [class]="$first ? '' : gap"
-        >
-          要用 Google 登入，請用 Safari 或 Chrome 打開這個網頁。
-        </p>
-      } @else {
-        <ng-container
-          [ngTemplateOutlet]="googleButton"
-          [ngTemplateOutletContext]="{ gap: $first ? '' : gap }"
-        />
-      }
-    }
+  @if (providers().length > 0) {
+    <div class="login__first-time mt-6 border-t border-zinc-200 pt-4">
+      <p class="m-0 text-sm leading-relaxed text-zinc-600">
+        第一次使用？請向補習班櫃檯索取專屬連結，點開後即可綁定 {{ providerNames() }}。
+      </p>
+      <p class="login__staff-hint mx-0 mb-0 mt-2 text-sm leading-relaxed text-zinc-600">
+        老師、行政第一次登入，請向管理者索取專屬連結。
+      </p>
+    </div>
   }
-</ng-template>
-
-<ng-template #lineButton let-gap="gap">
-  <button
-    type="button"
-    [class]="gap"
-    class="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#06c755] bg-white px-4 text-base leading-normal font-semibold text-[#06c755] transition-[color,background,border-color,translate] duration-[120ms] ease-[ease] motion-reduce:duration-[0.01ms] enabled:hover:-translate-y-px enabled:hover:border-[#05b34c] enabled:hover:bg-[rgb(6_199_85/8%)] enabled:hover:text-[#05b34c] enabled:active:translate-y-0 disabled:cursor-progress"
-    [disabled]="submitting() !== null"
-    (click)="signIn('line')"
-  >
-    @if (submitting() === 'line') {
-      <i class="pi pi-spinner pi-spin" aria-hidden="true"></i>
-      前往 LINE...
-    } @else {
-      <!-- 綠底 chip + 官方白色 icon，重現 LINE app 圖示的長相 —— 那才是家長認得的。
-           純裝飾：右邊的文字已經說了「LINE」，讓螢幕閱讀器再念一次反而吵。 -->
-      <span
-        class="flex size-[26px] shrink-0 items-center justify-center rounded-md bg-[#06c755]"
-        aria-hidden="true"
-      >
-        <img class="block size-[18px]" src="assets/brand/line-logo.png" alt="" />
-      </span>
-      使用 LINE 登入
-    }
-  </button>
-</ng-template>
-
-<!--
-  Google 品牌規範（Sign in with Google branding guidelines）：白底、#747775 灰框、#1f1f1f 字、官方四色 G、
-  「使用 Google 帳戶登入」。尺寸與圓角跟 LINE 鍵一致，兩顆並排時才是同一組。
--->
-<ng-template #googleButton let-gap="gap">
-  <button
-    type="button"
-    [class]="gap"
-    class="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#747775] bg-white px-4 text-base leading-normal font-semibold text-[#1f1f1f] transition-[background,translate] duration-[120ms] ease-[ease] motion-reduce:duration-[0.01ms] enabled:hover:-translate-y-px enabled:hover:bg-[rgb(31_31_31/4%)] enabled:active:translate-y-0 disabled:cursor-progress"
-    [disabled]="submitting() !== null"
-    (click)="signIn('google')"
-  >
-    @if (submitting() === 'google') {
-      <i class="pi pi-spinner pi-spin" aria-hidden="true"></i>
-      前往 Google...
-    } @else {
-      <!-- 純裝飾：文字已經說了 Google -->
-      <img
-        class="block size-[18px] shrink-0"
-        src="assets/brand/google-g.svg"
-        alt=""
-        aria-hidden="true"
-      />
-      使用 Google 帳戶登入
-    }
-  </button>
-</ng-template>
+</div>

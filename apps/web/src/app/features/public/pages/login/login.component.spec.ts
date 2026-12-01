@@ -8,6 +8,7 @@ import { AuthProvidersService } from '@core/auth-providers.service';
 import { AppVersionService } from '@core/app-version.service';
 
 import { LoginComponent } from './login.component';
+import { LoginButtonsComponent } from './login-buttons.component';
 
 function setupWithQueryParams(params: [string, string][]) {
   TestBed.configureTestingModule({
@@ -61,7 +62,7 @@ function setup(signInResult: string | null | Error) {
   };
 
   TestBed.configureTestingModule({
-    imports: [LoginComponent],
+    imports: [LoginButtonsComponent],
     providers: [
       provideRouter([]),
       provideHttpClient(),
@@ -70,11 +71,12 @@ function setup(signInResult: string | null | Error) {
     ],
   });
 
-  const fixture: ComponentFixture<LoginComponent> = TestBed.createComponent(LoginComponent);
+  const fixture: ComponentFixture<LoginButtonsComponent> =
+    TestBed.createComponent(LoginButtonsComponent);
   return { fixture, auth, c: fixture.componentInstance as unknown as Harness };
 }
 
-describe('LoginComponent', () => {
+describe('LoginButtonsComponent（登入鍵組）', () => {
   it('should create', () => {
     const { fixture } = setup(null);
     expect(fixture.componentInstance).toBeTruthy();
@@ -169,19 +171,19 @@ describe('LoginComponent 讀網址上的 OAuth 錯誤', () => {
    * **而 `/enrollment` 是純佔位殼**（模板 9 行、`<main>` 內零互動元素，
    * PR #692 逐頁量過）—— 被擋在門外的家長，唯一的出路是一扇畫在牆上的門。
    *
-   * 使用者裁定：**連結拿掉，換成一句「請聯絡補習班登記」。**
+   * 使用者裁定：**連結拿掉，換成一句「請洽補習班櫃檯登記」。**
    *
    * 這不是冗贅：既有的錯誤訊息覆蓋的是「**已經**報名」那半
    * （「如果你已經報名，請向補習班索取專屬連結」），
    * **而被拿掉的連結服務的是「還沒報名」那半** —— 新句子補的正是那一半。
    */
-  it('未登記的帳號會顯示訊息，並改用「請聯絡補習班登記」而不是連到空殼頁', () => {
+  it('未登記的帳號會顯示訊息，並改用「請洽補習班櫃檯登記」而不是連到空殼頁', () => {
     const { c, enrollLink, registerHint } = setupWithQueryError('signup_disabled');
 
     expect(c.error()).toContain('還沒有被登記');
     // 連結必須消失 —— 它指向的那一頁什麼都做不了
     expect(enrollLink()).toBeNull();
-    expect(registerHint()?.textContent).toContain('請聯絡補習班登記');
+    expect(registerHint()?.textContent).toContain('請洽補習班櫃檯登記');
   });
 
   /**
@@ -219,84 +221,13 @@ describe('LoginComponent 讀網址上的連線異常標記', () => {
   });
 });
 
-/**
- * 手機底部面板的 LINE 鍵（#1639 二讀擋點）：殼在停留品牌面時把 `<main>` 設成 inert，
- * 而面板在模板裡住在 main 底下 —— 看得見、點不到。這裡模擬那個 inert 祖先。
- */
-describe('LoginComponent 底部面板', () => {
-  afterEach(() => document.getElementById('login-sheet')?.remove());
-
-  async function setupInsideInertMain() {
-    const signInWith = vi.fn(() => Promise.resolve(null));
-    TestBed.configureTestingModule({
-      imports: [LoginComponent],
-      providers: [
-        provideRouter([]),
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        { provide: AuthService, useValue: { signInWith } },
-        { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: new Map() } } },
-      ],
-    });
-    const fixture = TestBed.createComponent(LoginComponent);
-    // 殼的 <main [inert]>：寫屬性不寫 .inert（jsdom 的 inert property 不會反映成屬性）
-    (fixture.nativeElement as HTMLElement).setAttribute('inert', '');
-    await fixture.whenStable();
-    const sheet = document.getElementById('login-sheet')!;
-    const lineBtn = [...sheet.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('使用 LINE 登入'),
-    )!;
-    return { fixture, sheet, lineBtn, signInWith };
-  }
-
-  it('面板不在任何 inert 祖先底下', async () => {
-    const { sheet } = await setupInsideInertMain();
-
-    expect(sheet.closest('[inert]')).toBeNull();
-  });
-
-  it('面板裡的 LINE 鍵走同一個 signIn', async () => {
-    const { lineBtn, signInWith } = await setupInsideInertMain();
-
-    lineBtn.click();
-
-    expect(signInWith).toHaveBeenCalledExactlyOnceWith('line');
-  });
-
-  // #2031（使用者 10-23，a6-adoption-rules R5）：手機登入是置中彈窗，不是 A6 的底部面板
-  it('面板是置中彈窗：不貼底、置中（m-auto）、四角圓、寬度用 % 不用 viewport 單位', async () => {
-    await setupInsideInertMain();
-    const sheet = document.getElementById('login-sheet')!;
-    for (const c of [
-      'bottom-0',
-      'top-auto',
-      'inset-x-0',
-      'rounded-t-xl',
-      'overlay-motion--from-bottom',
-    ]) {
-      expect(sheet.classList.contains(c), c).toBe(false);
-    }
-    for (const c of ['m-auto', 'rounded-xl', 'w-[calc(100%-32px)]', 'max-w-[400px]']) {
-      expect(sheet.classList.contains(c), c).toBe(true);
-    }
-  });
-
-  it('離開登入頁時面板跟著移除（它被搬出 host，Angular 不會替它收）', async () => {
-    const { fixture } = await setupInsideInertMain();
-
-    fixture.destroy();
-
-    expect(document.getElementById('login-sheet')).toBeNull();
-  });
-});
-
 /** #2027 iOS 主畫面 PWA：進頁、回前景都去換交接；還在等就提示回 Safari 完成；失效就請他重按 */
 /**
  * #2063（使用者 10-28 iPhone 實測後裁定）：iOS 主畫面 App 的 LINE 登入整段留在 App 裡
  * （`signInWithLineInline`：不跳 LINE App，發起與回呼同一個視窗）。其他平台照舊。
  * 原本的號碼交接（#2027）前端整段拿掉了。
  */
-describe('LoginComponent × iOS 主畫面 App', () => {
+describe('LoginButtonsComponent × iOS 主畫面 App', () => {
   afterEach(() => {
     delete (navigator as unknown as Record<string, unknown>)['standalone'];
   });
@@ -307,16 +238,15 @@ describe('LoginComponent × iOS 主畫面 App', () => {
     const signInWith = vi.fn(async () => null);
     const signInWithLineInline = vi.fn(async () => null);
     TestBed.configureTestingModule({
-      imports: [LoginComponent],
+      imports: [LoginButtonsComponent],
       providers: [
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: AuthService, useValue: { signInWith, signInWithLineInline } },
-        { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: new Map() } } },
       ],
     });
-    const fixture = TestBed.createComponent(LoginComponent);
+    const fixture = TestBed.createComponent(LoginButtonsComponent);
     fixture.detectChanges();
     await (fixture.componentInstance as unknown as { signIn: (p: string) => Promise<void> }).signIn(
       provider,
@@ -360,7 +290,6 @@ describe('LoginComponent × iOS 主畫面 App', () => {
 /** #1842：要畫哪幾顆由 /api/auth-providers 決定；這裡直接給清單 */
 describe('LoginComponent × 登入方式清單', () => {
   afterEach(() => {
-    document.getElementById('login-sheet')?.remove();
     vi.unstubAllGlobals();
   });
 
@@ -391,6 +320,8 @@ describe('LoginComponent × 登入方式清單', () => {
     // 「用 LINE 登入，不需要記密碼。」拿掉（使用者 11-03，R5）
     expect(text()).not.toContain('不需要記密碼');
     expect(text()).toContain('點開後即可綁定 LINE。');
+    // 只有一顆時不用提醒「哪一個」
+    expect(text()).not.toContain('請用你當初綁定的那一個登入');
     expect(text()).not.toContain('Google');
   });
 
@@ -404,18 +335,27 @@ describe('LoginComponent × 登入方式清單', () => {
     expect(signInWith).toHaveBeenCalledWith('google');
   });
 
-  it('手機彈窗裡也是兩顆', () => {
-    render(['line', 'google']);
-    const sheet = document.getElementById('login-sheet')!;
-    const labels = [...sheet.querySelectorAll('button')].map((b) => b.textContent?.trim());
-    expect(labels).toContain('使用 Google 帳戶登入');
-    expect(labels).toContain('使用 LINE 登入');
+  it('兩顆時多一行「請用你當初綁定的那一個登入」；講的是「用哪一個」，不是登入說明（C-22 後續）', () => {
+    const { text } = render(['line', 'google']);
+    expect(text()).toContain('請用你當初綁定的那一個登入');
+    expect(text()).toContain('老師、行政第一次登入，請向管理者索取專屬連結');
+  });
+
+  it('不再有手機彈窗（A6 稿沒畫）：頁面裡沒有 popover、沒有 #login-sheet', () => {
+    const { el } = render(['line', 'google']);
+    expect(el.querySelector('[popover]')).toBeNull();
+    expect(document.getElementById('login-sheet')).toBeNull();
   });
 
   it('清單是空的：沒有登入鍵，說清楚找誰', () => {
     const { buttons, text } = render([]);
     expect(buttons().filter((b) => b?.includes('登入') && b !== '登入')).toEqual([]);
-    expect(text()).toContain('這個部署還沒有設定登入方式，請聯絡系統管理員。');
+    expect(text()).toContain('登入還沒開放，請洽補習班櫃檯。');
+    // 工程用語不外洩，空清單也不再叫人「綁定 登入方式」
+    expect(text()).not.toContain('部署');
+    expect(text()).not.toContain('系統管理員');
+    expect(text()).not.toContain('綁定');
+    expect(text()).not.toContain('第一次使用');
   });
 
   // Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent）—— 使用者 11-02：不畫按鈕，改一行提示
@@ -440,5 +380,14 @@ describe('LoginComponent × 登入方式清單', () => {
       ],
     );
     expect(text()).toContain('這個 Google 帳號還沒有被登記');
+    // 兩家都有：提醒他可能綁在另一家，而且放在「請向補習班櫃檯索取」之前
+    expect(text()).toContain('如果你之前是用 LINE 綁定的，請改按「使用 LINE 登入」');
+    expect(text().indexOf('改按')).toBeLessThan(text().indexOf('索取專屬連結'));
+  });
+
+  it('只有一家時，未登記訊息不提「另一家」', () => {
+    const { text } = render(['line'], [['error', 'signup_disabled']]);
+    expect(text()).toContain('這個 LINE 帳號還沒有被登記');
+    expect(text()).not.toContain('改按');
   });
 });
