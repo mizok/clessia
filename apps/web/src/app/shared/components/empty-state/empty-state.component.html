@@ -4,8 +4,14 @@
   >
     <i [class]="icon()"></i>
   </div>
-  <!-- prettier-ignore -->
-  <h3 class="empty-state__title mx-0 mt-0 mb-2 text-lg font-semibold text-zinc-900">{{ title() }}</h3>
+  <!-- 頁面只有 h1 時（例：家長繳費）標題要是 h2，不跳級 -->
+  @if (headingLevel() === 2) {
+    <!-- prettier-ignore -->
+    <h2 class="empty-state__title mx-0 mt-0 mb-2 text-lg font-semibold text-zinc-900">{{ title() }}</h2>
+  } @else {
+    <!-- prettier-ignore -->
+    <h3 class="empty-state__title mx-0 mt-0 mb-2 text-lg font-semibold text-zinc-900">{{ title() }}</h3>
+  }
   @if (description()) {
     <!-- prettier-ignore -->
     <p class="empty-state__description mx-0 mt-0 mb-6 max-w-[280px] text-md leading-relaxed text-zinc-500">{{ description() }}</p>
