@@ -3,7 +3,7 @@ title: Clessia 路線圖
 summary: 功能區現況（自動生成、由 gate 盯著）與接下來的優先順序。取代先前手畫的 BACKLOG 依賴圖。
 category: guide
 status: active
-updated: 2026-08-29
+updated: 2026-12-01
 tags: [roadmap]
 ---
 
@@ -26,7 +26,7 @@ tags: [roadmap]
 | 家長       | ✅     | —      | —      | 1          | 1    | ✅ 已接通 |
 | 人員       | ✅     | —      | —      | 1          | 1    | ✅ 已接通 |
 | 分校       | ✅     | —      | —      | 1          | 2    | ✅ 已接通 |
-| 學校       | ✅     | —      | —      | 1          | 0    | ✅ 已接通 |
+| 學校       | ✅     | —      | —      | 1          | 1    | ✅ 已接通 |
 | 科目       | ✅     | —      | —      | 1          | 0    | ✅ 已接通 |
 | 課程與班級 | ✅     | —      | —      | 2          | 2    | ✅ 已接通 |
 | 課表與課堂 | ✅     | ✅     | ✅     | 1          | 4    | ✅ 已接通 |
@@ -285,13 +285,15 @@ schema，以及對應的 API 與角色宣告。業務規則已由訪談定案 �
 
 ### 已知技術債
 
-| 項目                                                        | 影響                                                 |
-| ----------------------------------------------------------- | ---------------------------------------------------- |
-| 沒有 eslint                                                 | 憲法 c5「feature 之間不得互相 import」完全沒有機器守 |
-| `packages/shared-types` 是死的                              | 沒有任何 app import，型別已與現實不符                |
-| `apps/web` 沒有 typecheck target                            | 型別只在 build 時檢查                                |
-| 一批檔案不合 prettier（跑 `npx prettier --check .` 看現況） | `--check` 尚未進 CI                                  |
-| ~~`nx.json` 的 `defaultBase` 是不存在的 `dev`~~ 已修        | 2026-09-03 改成 `main`，`nx affected` 直接跑         |
+| 項目                                                        | 影響                                                                                                                  |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `packages/shared-types` 是死的                              | 沒有任何 app import（只剩一處註解提到），型別已與現實不符；要嘛接回去、要嘛砍掉                                       |
+| 一批檔案不合 prettier（跑 `npx prettier --check .` 看現況） | `--check` 尚未進 CI；agent 編輯有 PostToolUse hook 代跑 `--write`，人手改的檔沒有                                     |
+| c5「feature 之間不得互相 import」只守了一半                 | harness A18 守路徑層面的直接 import 與分層方向（#2542 起）；**經由 `core/`／`shared/` 的間接耦合看不到**，仍靠 review |
+
+已還清（留著是為了讓後人知道曾經是債）：~~沒有 eslint~~（#2542 導入，只開會抓真 bug 的規則、存量走 ratchet）、
+~~`apps/web` 沒有 typecheck target~~（已有，CI 跑 `nx run-many -t typecheck`）、
+~~`nx.json` 的 `defaultBase` 是不存在的 `dev`~~（2026-09-03 改成 `main`）。
 
 ## 3. 這張表不證明什麼
 
