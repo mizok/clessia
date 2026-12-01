@@ -154,7 +154,7 @@ export const DEVIATIONS = [
     status: '位置',
     widths: [360],
     // #2495 B6 起標題是補習班名稱、字標已對齊稿，剩下的下移量是 11 左右
-    a6: 'landmark:complementary\\[\\]>(heading:h2\\[[^\\]]*\\]|text:p\\[讓學習旅程更輕鬆\\])$',
+    a6: 'landmark:complementary\\[\\]>(heading:h2\\[[^\\]]*\\]|text:p\\[出缺席、聯絡簿、成績，都在這裡看\\])$',
     detail: '^相對「complementary」 Δx 0、Δy \\+(1[0-9]|2[0-9]|3[0-2])（',
     reason: '連帶：入口列少 QR 那一行，品牌面中段置中，下移一半',
     source: `${rule('R5')}「公開頁入口 QR 到班打卡」2026-10-16；#1636`,
@@ -1063,19 +1063,7 @@ export const PAGES = {
     a6: 'pub-login.html',
     app: '/login',
     state: path.join(cache, 'state-guest.json'),
-    // 手機登入的底部面板：稿用 JS showPopover（<a data-ps-sheet>，不是 popovertarget），app 是原生 popover login-sheet
-    a6Open: { 'ps-sheet': { click: '[data-ps-sheet]', root: '#ps-sheet' } },
-    popovers: { 'ps-sheet': 'login-sheet' },
     deviations: [
-      {
-        // 手機點「登入」打開底部面板（popover），不是導航：角色照行為用 button（稿是 <a>）
-        status: '角色',
-        widths: [360],
-        a6: 'landmark:navigation\\[公開頁\\]>control:link\\[登入\\]$',
-        detail: '^control:link → control:button$',
-        reason: 'ARIA 角色依元件行為：手機「登入」打開底部面板，是按鈕',
-        source: `${rule('R7')}；#1639`,
-      },
       // 標題下的「用 LINE 登入，不需要記密碼。」拿掉（表單與手機彈窗兩處）
       {
         status: '缺',

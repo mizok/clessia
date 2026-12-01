@@ -1,4 +1,5 @@
-import { Component } from '@angular/core';
+import { Component, signal } from '@angular/core';
+import { AuthProvidersService } from '@core/auth-providers.service';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -14,7 +15,7 @@ class BlankComponent {}
  * 手機橫向兩面（#1636）：哪一面在畫面上完全由網址決定 ——
  * `#form` 片段、登入錯誤的查詢參數、選擇身分頁。重新整理與瀏覽器返回鍵因此跟著同一個狀態走。
  */
-async function setup(mobile: boolean) {
+async function setup(mobile: boolean, providers: ('line' | 'google')[] = ['line']) {
   vi.stubGlobal(
     'matchMedia',
     vi.fn(() => ({ matches: mobile, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
@@ -30,6 +31,7 @@ async function setup(mobile: boolean) {
       provideHttpClient(),
       provideHttpClientTesting(),
       provideNoopAnimations(),
+      { provide: AuthProvidersService, useValue: { providers: signal(providers) } },
     ],
   });
   const fixture = TestBed.createComponent(PublicShellComponent);
@@ -87,6 +89,66 @@ describe('PublicShellComponent', () => {
     expect(hasBackBar()).toBe(false);
   });
   // #1858：品牌面主標＝補習班名稱（GET /api/public/org）；讀不到就收著，不擋入口
+  describe('登入頁（#2621 C-49／C-51／C-52／C-53）', () => {
+    const aside = (f: { fixture: { nativeElement: unknown } }) =>
+      (f.fixture.nativeElement as HTMLElement).querySelector('aside')!;
+    const navLabels = (el: HTMLElement) =>
+      [...el.querySelectorAll('nav a')].map((a) => a.textContent?.trim());
+
+    it('手機首屏的品牌面就有「使用 LINE 登入」，沒有彈窗，nav 裡沒有「登入」', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      const el = aside(h);
+      expect(el.textContent).toContain('使用 LINE 登入');
+      expect(el.querySelector('[popover]')).toBeNull();
+      expect(navLabels(el)).not.toContain('登入');
+      expect(navLabels(el)).toContain('試聽申請');
+      expect(el.textContent).toContain('第一次使用？請向補習班櫃檯索取專屬連結。');
+    });
+
+    it('沒有任何登入方式：品牌面只有「登入還沒開放」，不印「第一次使用」', async () => {
+      const h = await setup(true, []);
+      await h.go('/login');
+      expect(aside(h).textContent).toContain('登入還沒開放，請洽補習班櫃檯。');
+      expect(aside(h).textContent).not.toContain('第一次使用');
+    });
+
+    it('桌機登入頁的左下 nav 也不放「登入」；品牌面的登入鍵只給手機', async () => {
+      const h = await setup(false);
+      await h.go('/login');
+      const el = aside(h);
+      expect(navLabels(el)).not.toContain('登入');
+      expect(el.querySelector('app-login-buttons')!.parentElement!.className).toContain(
+        'min-[1025px]:hidden',
+      );
+    });
+
+    it('其他公開頁：nav 照舊有「登入」，品牌面沒有登入鍵', async () => {
+      const h = await setup(true);
+      await h.go('/trial');
+      const el = aside(h);
+      expect(navLabels(el)).toContain('登入');
+      expect(el.querySelector('app-login-buttons')).toBeNull();
+    });
+
+    it('tagline 寫家長關心的事；版權行是「© 今年 補習班名」，名稱沒到就印 Clessia', async () => {
+      const h = await setup(false);
+      await h.go('/login');
+      const year = new Date().getFullYear();
+      expect(aside(h).textContent).toContain('出缺席、聯絡簿、成績，都在這裡看');
+      expect(aside(h).textContent).not.toContain('讓學習旅程更輕鬆');
+      expect(aside(h).textContent).toContain(`© ${year} Clessia`);
+      expect(aside(h).textContent).not.toContain('Clessia Academy');
+
+      TestBed.inject(HttpTestingController)
+        .expectOne((r) => r.url.endsWith('/api/public/org'))
+        .flush({ name: 'Demo 補習班' });
+      await Promise.resolve();
+      h.fixture.detectChanges();
+      expect(aside(h).textContent).toContain(`© ${year} Demo 補習班`);
+    });
+  });
+
   describe('補習班名稱', () => {
     const orgReq = () =>
       TestBed.inject(HttpTestingController).expectOne((r) => r.url.endsWith('/api/public/org'));

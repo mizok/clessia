@@ -47,9 +47,22 @@
       <p
         class="m-0 mb-8 text-md font-medium opacity-78 max-[1024px]:mb-auto max-[1024px]:text-lg max-[1024px]:opacity-85"
       >
-        讓學習旅程更輕鬆
+        出缺席、聯絡簿、成績，都在這裡看
       </p>
     </div>
+
+    <!-- 手機登入頁：LINE 主鍵在首屏（品牌面），不用點「登入」再開彈窗（#2621 C-49／C-53；A6 稿沒畫彈窗）。
+         桌機的鍵在右側白面，這裡不顯示 -->
+    @if (isLogin()) {
+      <div class="relative z-1 mt-5 min-[1025px]:hidden">
+        <app-login-buttons class="text-zinc-900" />
+        @if (hasProviders()) {
+          <p class="mx-0 mb-0 mt-3 text-sm leading-relaxed opacity-80">
+            第一次使用？請向補習班櫃檯索取專屬連結。
+          </p>
+        }
+      </div>
+    }
 
     <!-- 公開頁的入口是一排輕量連結，不是一份選單清單（四個項目撐不起側邊選單）。
          手機上點別頁直接落在那頁的表單面（#form）；點本頁就是移到表單面；
@@ -59,37 +72,28 @@
       class="relative z-1 mt-auto mb-5 flex flex-wrap gap-x-5 gap-y-2 max-[1024px]:mx-0 max-[1024px]:mt-5 max-[1024px]:mb-0 max-[1024px]:gap-x-6 max-[1024px]:gap-y-3"
     >
       @for (item of navItems(); track item.absolutePath) {
-        @if (isMobile() && isLogin() && item.absolutePath === loginPath) {
-          <button
-            type="button"
-            class="inline-flex min-h-11 items-center border-0 border-b-2 border-solid border-transparent p-0 text-lg leading-normal font-semibold text-zinc-900 no-underline transition-[opacity,border-color] duration-150 hover:border-[rgb(26_22_20/40%)] hover:opacity-100 min-[1025px]:block min-[1025px]:min-h-0 min-[1025px]:border-b-[1.5px] min-[1025px]:pb-0.5 min-[1025px]:text-md min-[1025px]:font-medium min-[1025px]:opacity-72 min-[1025px]:pointer-coarse:py-3 cursor-pointer border-zinc-900! bg-transparent font-[inherit] min-[1025px]:font-semibold! min-[1025px]:opacity-100!"
-            popovertarget="login-sheet"
-            aria-current="page"
-          >
-            {{ item.label }}
-          </button>
-        } @else {
-          <a
-            class="inline-flex min-h-11 items-center border-0 border-b-2 border-solid border-transparent p-0 text-lg leading-normal font-semibold text-zinc-900 no-underline transition-[opacity,border-color] duration-150 hover:border-[rgb(26_22_20/40%)] hover:opacity-100 min-[1025px]:block min-[1025px]:min-h-0 min-[1025px]:border-b-[1.5px] min-[1025px]:pb-0.5 min-[1025px]:text-md min-[1025px]:font-medium min-[1025px]:opacity-72 min-[1025px]:pointer-coarse:py-3"
-            [routerLink]="item.absolutePath"
-            [fragment]="isMobile() ? formFragment : undefined"
-            [state]="isMobile() ? pushedState : undefined"
-            routerLinkActive="border-zinc-900! min-[1025px]:font-semibold! min-[1025px]:opacity-100!"
-            ariaCurrentWhenActive="page"
-            [routerLinkActiveOptions]="{
-              paths: 'exact',
-              queryParams: 'ignored',
-              fragment: 'ignored',
-              matrixParams: 'ignored',
-            }"
-            >{{ item.label }}</a
-          >
-        }
+        <a
+          class="inline-flex min-h-11 items-center border-0 border-b-2 border-solid border-transparent p-0 text-lg leading-normal font-semibold text-zinc-900 no-underline transition-[opacity,border-color] duration-150 hover:border-[rgb(26_22_20/40%)] hover:opacity-100 min-[1025px]:block min-[1025px]:min-h-0 min-[1025px]:border-b-[1.5px] min-[1025px]:pb-0.5 min-[1025px]:text-md min-[1025px]:font-medium min-[1025px]:opacity-80 min-[1025px]:pointer-coarse:py-3"
+          [routerLink]="item.absolutePath"
+          [fragment]="isMobile() ? formFragment : undefined"
+          [state]="isMobile() ? pushedState : undefined"
+          routerLinkActive="border-zinc-900! min-[1025px]:font-semibold! min-[1025px]:opacity-100!"
+          ariaCurrentWhenActive="page"
+          [routerLinkActiveOptions]="{
+            paths: 'exact',
+            queryParams: 'ignored',
+            fragment: 'ignored',
+            matrixParams: 'ignored',
+          }"
+          >{{ item.label }}</a
+        >
       }
     </nav>
 
     <!-- 手機也放（使用者 10-22，#1858）；品牌面的 padding-bottom 已含 safe-area -->
-    <p class="relative z-1 m-0 text-sm opacity-62 max-[1024px]:mt-4">&copy; 2025 Clessia Academy</p>
+    <p class="relative z-1 m-0 text-sm opacity-80 max-[1024px]:mt-4">
+      &copy; {{ year }} {{ orgName() ?? 'Clessia' }}
+    </p>
   </aside>
 
   <!-- 白面：承載表單。手機是右面，頂端一列「← 返回＋頁名」 -->
