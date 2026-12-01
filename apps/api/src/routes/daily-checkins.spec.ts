@@ -168,14 +168,20 @@ describe('daily-checkins —— 掃碼機台（kiosk，#1127）', () => {
   const CAMPUS = '00000000-0000-4000-8000-0000000000c1';
   const OTHER = '00000000-0000-4000-8000-0000000000c2';
   const STUDENT = '00000000-0000-4000-8000-0000000000b1';
+  const CODE = 'CK1-0123456789ABCDEF';
+  // 機台只收到班卡代碼（#2053 關掉舊 QR 路徑）
   const kiosk = (campusScope: readonly string[] = [CAMPUS]) =>
-    createCheckinApp({ roles: ['kiosk'], campusScope });
+    createCheckinApp({
+      roles: ['kiosk'],
+      campusScope,
+      cards: [{ code: CODE, student_id: STUDENT, revoked_at: null }],
+    });
   const post = (app: ReturnType<typeof kiosk>['app'], body: object) =>
     app.request('/api/daily-checkins', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        studentId: STUDENT,
+        cardCode: CODE,
         checkinDate: getCurrentTaipeiDateString(),
         ...body,
       }),
@@ -241,14 +247,18 @@ describe('POST /api/daily-checkins —— 到班來源（#1100 #52）', () => {
       .source;
   }
 
+  // 掃碼只收到班卡代碼（#2053）：studentId 換成 cardCode
+  const cards = [{ code: 'CK1-0123456789ABCDEF', student_id: STUDENT, revoked_at: null }];
+  const byCard = { studentId: undefined, cardCode: 'CK1-0123456789ABCDEF' };
+
   it('機台：一律 scan —— 帶 manual 也照樣寫 scan（不信前端）', async () => {
-    const kiosk = { roles: ['kiosk'], campusScope: [CAMPUS] };
-    expect(await sourceWritten(kiosk, {})).toBe('scan');
-    expect(await sourceWritten(kiosk, { source: 'manual' })).toBe('scan');
+    const kiosk = { roles: ['kiosk'], campusScope: [CAMPUS], cards };
+    expect(await sourceWritten(kiosk, byCard)).toBe('scan');
+    expect(await sourceWritten(kiosk, { ...byCard, source: 'manual' })).toBe('scan');
   });
 
   it('行政的掃碼站帶 scan → scan', async () => {
-    expect(await sourceWritten({}, { source: 'scan' })).toBe('scan');
+    expect(await sourceWritten({ cards }, { ...byCard, source: 'scan' })).toBe('scan');
   });
 
   it('行政沒帶 → manual（儀表板手動標記走這條）', async () => {
@@ -829,19 +839,24 @@ describe('POST /api/daily-checkins —— 到班卡代碼（#1100 #42）', () =>
     expect((await post(kiosk, { studentId: STUDENT, cardCode: CODE })).status).toBe(400);
   });
 
-  it('舊卡（QR＝學生 id）：該生印過新卡（含已作廢的）就 409 LEGACY_CARD', async () => {
-    const cards = [{ code: CODE, student_id: STUDENT, revoked_at: '2026-10-01T00:00:00Z' }];
-    const out = await post({ ...kiosk, cards }, { studentId: STUDENT });
+  it('舊卡（QR＝學生 id，#2053 關閉）：掃碼帶 studentId 一律 409 LEGACY_CARD，有沒有新卡都一樣', async () => {
+    for (const cards of [[], [{ code: CODE, student_id: STUDENT, revoked_at: null }]]) {
+      const out = await post({ ...kiosk, cards }, { studentId: STUDENT });
+      expect(out.status).toBe(409);
+      expect(out.body.code).toBe('LEGACY_CARD');
+      expect(out.written).toBeUndefined();
+      // 行政的掃碼站（source=scan）也一樣
+      const station = await post({ cards }, { studentId: STUDENT, source: 'scan' });
+      expect(station.status).toBe(409);
+      expect(station.written).toBeUndefined();
+    }
+  });
+
+  it('舊卡的 QR 當代碼送進來（UUID）：409 LEGACY_CARD 而不是 404 —— 學生要知道去找櫃台換卡', async () => {
+    const out = await post(kiosk, { cardCode: ` ${STUDENT} ` });
     expect(out.status).toBe(409);
     expect(out.body.code).toBe('LEGACY_CARD');
     expect(out.written).toBeUndefined();
-    // 行政的掃碼站（source=scan）也一樣
-    expect((await post({ cards }, { studentId: STUDENT, source: 'scan' })).status).toBe(409);
-  });
-
-  it('舊卡過渡期：該生還沒有任何新卡就照舊放行', async () => {
-    const other = [{ code: CODE, student_id: 'someone-else', revoked_at: null }];
-    expect((await post({ ...kiosk, cards: other }, { studentId: STUDENT })).status).toBe(201);
   });
 
   it('行政在名單上選人（manual）不是拿卡：有新卡也照舊打得進', async () => {

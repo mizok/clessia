@@ -640,7 +640,7 @@ export class StudentsPage implements OnInit {
    */
   /**
    * 印卡入口（#2053 批次發卡）：有卡的重印同一張；沒卡的要新開 —— 新開＝發身分憑證，
-   * 要 `manage_students`，而且**先確認**（他們的舊卡會從這一刻起失效）。
+   * 要 `manage_students`，而且**先確認**（幾位新開、幾位重印）。
    * 只有重印權限的人：略過沒卡的、照印有卡的，並說明略過了誰（後端也會擋，這裡是不讓人按到必然失敗的鈕）。
    * 確認框的「確定」是一次點擊，`printCards` 在它的同一個 tick 開視窗（同學生詳情的補發）。
    */
@@ -667,7 +667,7 @@ export class StudentsPage implements OnInit {
       '發到班卡',
       {
         message:
-          `${lacking.length} 位會發新卡，他們手上的舊卡從現在起不能再打卡` +
+          `${lacking.length} 位會發新卡` +
           (reprint > 0 ? `；另外 ${reprint} 位重印原本那張。` : '。'),
         acceptLabel: `發卡並列印（${students.length} 張）`,
       },

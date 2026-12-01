@@ -175,8 +175,9 @@ export class CheckinStationComponent {
   protected submit(code = this.code()): void {
     const raw = code.trim();
     if (!raw || this.submitting()) return;
-    // 新卡是 `CK1-` 代碼（#1100 #42），舊卡的 QR 是學生 id —— 過渡期兩種都收，後端判舊卡還能不能用
-    const card = /^ck1/i.test(raw) ? { cardCode: raw } : { studentId: raw };
+    // 一律當到班卡代碼送（#2053）。舊卡的 QR 是學生 id，後端認得出來並回 LEGACY_CARD（請找櫃台發新卡）——
+    // 舊卡判斷只在 API 一處，這裡不分流
+    const card = { cardCode: raw };
 
     this.lastCode = raw;
     this.stopTimer();
