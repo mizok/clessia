@@ -282,6 +282,15 @@ describe('invoicePeriodLabel（#2316）', () => {
     expect(invoicePeriodLabel({ items: [item({ note: '展示用' })] })).toBe('學費（展示用）');
     expect(invoicePeriodLabel({ items: [item({ type: 'session_pack' })] })).toBe('堂數包');
   });
+  it('沒有月份時補到期日（#2621 C-15）；有月份或沒到期日就不補', () => {
+    expect(invoicePeriodLabel({ items: [item({ note: '展示用' })], dueDate: '2026-07-15' })).toBe(
+      '學費（展示用） · 7/15 到期',
+    );
+    expect(
+      invoicePeriodLabel({ items: [item({ periodMonth: '2026-11-01' })], dueDate: '2026-11-10' }),
+    ).toBe('11 月學費');
+    expect(invoicePeriodLabel({ items: [item({})], dueDate: null })).toBe('學費');
+  });
   it('多筆：去重後兩種以內用「、」接，超過寫等 N 項', () => {
     const nov = item({ periodMonth: '2026-11-01' });
     const meal = item({ type: 'meal', periodMonth: '2026-11-01' });
