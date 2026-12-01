@@ -14,9 +14,10 @@ import { createServiceClientFromEnv } from '../lib/supabase';
  *
  * 判準（#1394）：學生任一報名（不分狀態）的班在範圍內才算範圍內；沒有任何報名的學生推不出分校，
  * 對受限者是範圍外。範圍外＝404、不改、不刪。
- * （GET /students 列表的範圍斷言在 students-scope-1928.contract.ts）
+ * （GET /students 列表的範圍斷言在 students-scope-1928.contract.ts；這裡只補「還沒換新卡」篩選那一條，#2053）
  *
  * fixture：C1、C2；學生 sA（只在 C1）、sX（只在 C2）、sBoth（C1＋C2）、sNone（沒有報名）。管理員只被指派 C1。
+ * sBoth 有一張有效到班卡（#2053「還沒換新卡」篩選用），其他人沒有。
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -118,12 +119,17 @@ run('#2493 學生單筆讀寫看分校範圍', () => {
     await enroll(fx.sX, klass['c2']!);
     await enroll(fx.sBoth, klass['c1']!);
     await enroll(fx.sBoth, klass['c2']!);
+    await q(
+      "insert into checkin_cards (org_id, student_id, code) values ($1, $2, 'CK1-0000000000002053')",
+      [ctx.orgId, fx.sBoth],
+    );
     app = (await import('../index')).default as never;
   }, 120_000);
 
   afterAll(async () => {
     if (!ctx.orgId) return;
     for (const sql of [
+      'delete from checkin_cards where org_id = $1',
       'delete from enrollments where org_id = $1',
       'delete from students where org_id = $1',
       'delete from classes where org_id = $1',
@@ -183,6 +189,35 @@ run('#2493 學生單筆讀寫看分校範圍', () => {
     expect(await notes(fx.sA)).toBe('範圍內');
     expect((await call('all', 'PUT', `/${fx.sX}`, { notes: '全校區' })).status).toBe(200);
     expect(await notes(fx.sX)).toBe('全校區');
+  });
+
+  // #2053：第一次全校發卡用「還沒換新卡」找人。條件在 SQL（反連接），範圍也在同一支 SQL ——
+  // 受限管理員不能因為開了卡片篩選就看到別校的學生（放在 DELETE 之前：那條會刪掉 sNone）
+  it('GET /?withoutCard=true：受限 C1 只列 C1 沒卡的（sA）；C2、沒報名的、有卡的都不出現；不受限列全部沒卡的', async () => {
+    const list = async (scope: Scope) => {
+      const res = await call(scope, 'GET', '?withoutCard=true&pageSize=100');
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        data: Array<{ id: string; hasActiveCard: boolean }>;
+        summary: { total: number; byGrade: Array<{ count: number }> };
+      };
+      return {
+        ids: body.data.map((s) => s.id).sort(),
+        total: body.summary.total,
+        chapters: body.summary.byGrade.reduce((n, g) => n + g.count, 0),
+        anyCard: body.data.some((s) => s.hasActiveCard),
+      };
+    };
+    const c1 = await list('c1');
+    expect(c1.ids).toEqual([fx.sA]);
+    expect(c1.total).toBe(1);
+    expect(c1.chapters).toBe(1);
+    expect(await list('none')).toMatchObject({ ids: [], total: 0, chapters: 0 });
+    const all = await list('all');
+    expect(all.ids).toEqual([fx.sA, fx.sX, fx.sNone].sort());
+    expect(all.total).toBe(3);
+    expect(all.chapters).toBe(3);
+    expect(all.anyCard).toBe(false);
   });
 
   it('DELETE /:id：受限 C1 對 C2、沒報名的 → 404 且沒被刪；C1 學生有報名 → 409；不受限刪得掉沒報名的', async () => {
