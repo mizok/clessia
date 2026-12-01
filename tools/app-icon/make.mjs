@@ -72,11 +72,23 @@ await Promise.all([
   png(180, 'apple-touch-icon.png'),
 ]);
 
-// favicon.ico：把 16／32／48 的 PNG 包進 ICO（ICO 允許 PNG 內嵌）
+// favicon.ico：把 16／32／48 的 PNG 包進 ICO（ICO 允許 PNG 內嵌）。
+// 四角切圓（半徑＝邊長 22%，跟 iOS 圖示差不多），圓角外透明（使用者 12-01）；
+// 只有 favicon 這樣做：apple-touch-icon 由 iOS 自己切、maskable 要滿版，給透明會出事。
 const sizes = [16, 32, 48];
-const blobs = await Promise.all(
-  sizes.map((s) => sharp(src).resize(s, s).png({ compressionLevel: 9, palette: true }).toBuffer()),
-);
+const rounded = async (s) => {
+  const r = Math.round(s * 0.22);
+  const mask = Buffer.from(
+    `<svg width="${s}" height="${s}" xmlns="http://www.w3.org/2000/svg"><rect width="${s}" height="${s}" rx="${r}" ry="${r}" fill="#fff"/></svg>`,
+  );
+  return sharp(src)
+    .resize(s, s)
+    .ensureAlpha()
+    .composite([{ input: mask, blend: 'dest-in' }])
+    .png({ compressionLevel: 9 })
+    .toBuffer();
+};
+const blobs = await Promise.all(sizes.map(rounded));
 const header = Buffer.alloc(6);
 header.writeUInt16LE(0, 0);
 header.writeUInt16LE(1, 2);
@@ -97,4 +109,6 @@ blobs.forEach((b, i) => {
   offset += b.length;
 });
 await writeFile(join(out, 'favicon.ico'), Buffer.concat([header, dir, ...blobs]));
-console.log('寫出：icon-192/512、maskable 192/512、apple-touch-icon 180、favicon.ico(16/32/48)');
+console.log(
+  '寫出：icon-192/512、maskable 192/512、apple-touch-icon 180、favicon.ico(16/32/48，圓角)',
+);
