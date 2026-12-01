@@ -347,8 +347,7 @@ describe('SchedulePage', () => {
         expect(labelsOf('日到班')).toEqual(['到班名單', '寫日誌']);
         expect(labelsOf('隨堂班')).toEqual(['開始點名', '寫日誌']);
         const text = fixture.nativeElement.textContent as string;
-        expect(text).toContain('日到班 · 掃碼 到 21／26 · 還沒到 4 · 請假 1');
-        expect(text).toContain('堂待點名（隨堂）');
+        expect(text).toContain('已掃碼到班 21／26 · 還沒到 4 · 請假 1');
       });
 
       it('上課中的到班名單是主要動作（亮橘）', async () => {
@@ -362,7 +361,8 @@ describe('SchedulePage', () => {
 
       it('行政負責點名：日到班仍是到班名單（唯讀開），不出現「看名單」', async () => {
         await setup({ attendanceResponsible: 'admin', sessions: DAILY_LIVE.slice(0, 1) });
-        expect(labelsOf('日到班')).toEqual(['到班名單']);
+        // 日誌不綁點名負責人（#2621 C-18）
+        expect(labelsOf('日到班')).toEqual(['到班名單', '寫日誌']);
         const dialog = fixture.debugElement.injector.get(DialogService);
         const open = vi.spyOn(dialog, 'open').mockReturnValue(null as never);
         const btn = fixture.nativeElement.querySelector(
@@ -569,11 +569,12 @@ describe('SchedulePage', () => {
     });
 
     // #1314 TS2：橘面標題是開場句，副行是今天的摘要，週區間搬到週條旁
-    it('開場句與副行：下一堂倒數、今天幾堂、本週幾堂', async () => {
+    it('開場句與副行：下一堂倒數、今天還有幾堂（不印本週）', async () => {
       await setup({ sessions: sessions() });
       const open = fixture.nativeElement.querySelector('app-page-open').textContent;
-      expect(open).toContain('下一堂 16:00 傍晚班，還有 240 分。');
-      expect(open).toContain('今天 3 堂 · 本週 3 堂');
+      expect(open).toContain('下一堂 16:00 傍晚班，還有 4 小時。');
+      expect(open).toContain('今天還有 2 堂');
+      expect(open).not.toContain('本週');
       expect(open).not.toContain('現在：');
     });
 
@@ -606,6 +607,37 @@ describe('SchedulePage', () => {
       await setup({ attendanceResponsible: 'teacher', missingSummaryFails: true });
       expect(fixture.nativeElement.querySelector('app-page-open').textContent).not.toContain(
         '聯絡簿還沒寫',
+      );
+    });
+
+    it('聯絡簿統計是按鈕：點了去最早有未寫的那天；週條那天多一行「N 未寫」（#2621 C-16）', async () => {
+      await setup({ attendanceResponsible: 'teacher' });
+      (component as unknown as { missingByDate: { set: (m: Map<string, number>) => void } })[
+        'missingByDate'
+      ].set(
+        new Map([
+          ['2027-03-06', 2],
+          ['2027-03-07', 1],
+        ]),
+      );
+      fixture.detectChanges();
+      const btn = fixture.nativeElement.querySelector('[data-goto-missing]') as HTMLButtonElement;
+      expect(btn.textContent).toContain('3');
+      expect(fixture.nativeElement.textContent).toContain('2 未寫');
+      btn.click();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('h2').textContent).toContain('3/6');
+    });
+
+    it('統計只放可行動的數字：沒有未寫也沒有待點名 → 整條不渲染；行政負責不印「本週的課」（#2621 C-35）', async () => {
+      await setup({ attendanceResponsible: 'admin' });
+      (component as unknown as { missingByDate: { set: (m: Map<string, number>) => void } })[
+        'missingByDate'
+      ].set(new Map());
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.schedule-page__stats')).toBeNull();
+      expect(fixture.nativeElement.querySelector('app-page-open').textContent).not.toContain(
+        '本週的課',
       );
     });
 
@@ -710,7 +742,7 @@ describe('SchedulePage', () => {
         [...el.querySelectorAll('.schedule-page__actions button')] as HTMLButtonElement[];
       const labels = (el: HTMLElement) => buttons(el).map((b) => b.textContent?.trim());
 
-      it('狀態字：已上完／上課中／還有 N 分開始／已停課（12:00 的假現在）', async () => {
+      it('狀態字：已上完／上課中（接下來那堂不重複倒數）／N 分後開始／已停課（12:00 的假現在）', async () => {
         await setup({
           sessions: [
             row({ sessionId: '1', className: '早班', startTime: '09:00', endTime: '10:00' }),
@@ -721,8 +753,8 @@ describe('SchedulePage', () => {
         });
         const state = (n: string) => rowEl(n).querySelector('.schedule-page__state')?.textContent;
         expect(state('早班')).toBe('已上完');
-        expect(state('上課中班')).toBe('上課中 · 還有 30 分下課');
-        expect(state('晚班')).toBe('還有 420 分開始');
+        expect(state('上課中班')).toBe('上課中');
+        expect(state('晚班')).toBe('7 小時後開始');
         expect(state('停課班')).toBe('已停課');
       });
 
@@ -746,13 +778,12 @@ describe('SchedulePage', () => {
         expect(rowEl('停課班').querySelector('div > div')?.className).toContain('line-through');
       });
 
-      it('「N 位學生」是連到學生頁的連結（不是「N 人」純文字）', async () => {
+      it('「N 位學生」只是計數：學生頁沒有班級篩選，不畫成連結（#2621 C-34）', async () => {
         await setup({ sessions: [row({ sessionId: '1', className: '甲班', enrolledCount: 25 })] });
-        const link = rowEl('甲班').querySelector('a.schedule-page__students') as HTMLAnchorElement;
-        expect(link.textContent?.trim()).toBe('25 位學生');
-        expect(link.getAttribute('href')).toBe('/teacher/students');
-        expect(link.className).toContain('min-h-11');
-        expect(rowEl('甲班').textContent).not.toContain('25 人');
+        const count = rowEl('甲班').querySelector('.schedule-page__students') as HTMLElement;
+        expect(count.textContent?.trim()).toBe('25 位學生');
+        expect(count.tagName).toBe('SPAN');
+        expect(rowEl('甲班').querySelector('a')).toBeNull();
       });
 
       it('老師負責點名：沒點＝橘底「開始點名」、點過＝白框「修改點名」（主／次，手機全寬、桌機直排）', async () => {
@@ -794,7 +825,8 @@ describe('SchedulePage', () => {
             row({ sessionId: '2', className: '停課班', status: 'cancelled', eventId: null }),
           ],
         });
-        expect(labels(rowEl('甲班'))).toEqual(['看名單']);
+        // 日誌照給（#2621 C-18）；停課沒有任何動作
+        expect(labels(rowEl('甲班'))).toEqual(['看名單', '寫日誌']);
         expect(labels(rowEl('停課班'))).toEqual([]);
       });
 
@@ -831,7 +863,7 @@ describe('SchedulePage', () => {
           ],
         });
         expect(labels(rowEl('簿班'))).toEqual(['看名單', '寫聯絡簿']);
-        expect(labels(rowEl('日誌班'))).toEqual(['看名單']);
+        expect(labels(rowEl('日誌班'))).toEqual(['看名單', '寫日誌']);
       });
 
       it('今天的定義看假時鐘、不看瀏覽器：台北 23:59 仍是 3/5，00:00 翻成 3/6（日界線）', async () => {
@@ -864,7 +896,7 @@ describe('SchedulePage', () => {
         const band = fixture.nativeElement.querySelector('.schedule-page__band') as HTMLElement;
         expect(band.querySelector('button[aria-label="上一週"]')).not.toBeNull();
         expect(band.querySelector('button[aria-label="下一週"]')).not.toBeNull();
-        expect(fixture.nativeElement.querySelector('app-page-open button')).toBeNull();
+        expect(fixture.nativeElement.querySelector('app-page-open button[aria-label]')).toBeNull();
         // 灰帶在 page-wrap 之外（滿版），不是欄寬內的一塊
         expect(band.closest('.page-wrap')).toBeNull();
       });

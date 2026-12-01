@@ -44,9 +44,11 @@ export function isDailyCheckin(session: Pick<EventSessionSummary, 'attendanceMod
 /**
  * 日到班的課卡狀態句（A6 `t-schedule.html` 的 `.card__att`）。
  *
- * - 未來的課：只說模式 —— 還沒有任何人該到
- * - 今天：「日到班 · 掃碼 到 a／n · 還沒到 x · 請假 y」
- * - 過去：「日到班 · 掃碼 到 a／n」（過去的「還沒到」就是沒來，那不是這一行要講的）
+ * 不印「日到班 · 掃碼」這個模式名（系統用語，#2621 C-33），直接說發生了什麼：
+ * - 未來的課：「掃碼就算到」—— 還沒有任何人該到
+ * - 今天沒人到：「還沒有人掃碼到班（0／8）」
+ * - 今天有人到：「已掃碼到班 3／8 · 還沒到 5 · 請假 1」
+ * - 過去：「到班 5／8」（過去的「還沒到」就是沒來，那不是這一行要講的）
  *
  * 到的人數讀 `checkedInCount`（打卡紀錄），不讀 `presentCount`，理由見它的型別註解。
  */
@@ -57,12 +59,14 @@ export function arrivalLine(
   >,
   todayStr: string,
 ): string {
-  if (session.eventDate > todayStr) return '日到班 · 掃碼就算到';
+  if (session.eventDate > todayStr) return '掃碼就算到';
   const arrived = session.checkedInCount ?? 0;
-  const base = `日到班 · 掃碼 到 ${arrived}／${session.enrolledCount}`;
-  if (session.eventDate < todayStr) return base;
+  const ratio = `${arrived}／${session.enrolledCount}`;
+  if (session.eventDate < todayStr) return `到班 ${ratio}`;
+  const leave = session.onLeaveCount > 0 ? ` · 請假 ${session.onLeaveCount}` : '';
+  if (arrived === 0) return `還沒有人掃碼到班（${ratio}）${leave}`;
   const notYet = Math.max(0, session.enrolledCount - arrived - session.onLeaveCount);
-  return `${base} · 還沒到 ${notYet}${session.onLeaveCount > 0 ? ` · 請假 ${session.onLeaveCount}` : ''}`;
+  return `已掃碼到班 ${ratio} · 還沒到 ${notYet}${leave}`;
 }
 
 /**
@@ -239,17 +243,29 @@ function minutesUntil(date: string, hhmm: string, now: Date): number {
   return Math.ceil((t.getTime() - now.getTime()) / 60000);
 }
 
+/** 60 分以上改寫小時：「99 分」→「1 小時 39 分」，整點不拖「0 分」（#2621 C-33） */
+export function formatMinutes(n: number): string {
+  if (n < 60) return `${n} 分`;
+  const m = n % 60;
+  return `${Math.floor(n / 60)} 小時${m ? ` ${m} 分` : ''}`;
+}
+
 /** 搬到 core（家長出缺席也要用，feature 之間不得互相 import —— c5）；這裡轉出，既有呼叫端不用改 */
 export { taipeiWallClock } from '@core/system-clock.service';
 
 /**
- * 課堂列上的狀態字（A6 `.card__state`）：「上課中 · 還有 50 分下課」「還有 80 分開始」「已上完」。
+ * 課堂列上的狀態字（A6 `.card__state`）：「上課中 · 還有 50 分下課」「1 小時 20 分後開始」「已上完」。
  *
  * 邊界（每一個都有 fixture）：剛好開始那一分算上課中；剛好結束算已上完；分鐘數進位
  * （最後半分鐘寫「還有 1 分」不寫 0）。別天的課沒有倒數，只說「還沒開始」／「已上完」。
  * 停課說「已停課」。沒有起訖時間的課只能說「已上完」（日期已過）或不說（回 `null`）。
  */
-export function sessionStateText(session: EventSessionSummary, now: Date): string | null {
+export function sessionStateText(
+  session: EventSessionSummary,
+  now: Date,
+  /** 色面已經在倒數的那一堂：卡上不再重複一次（#2621 C-33） */
+  hideCountdown = false,
+): string | null {
   if (session.status === 'cancelled') return '已停課';
   const time = {
     date: session.eventDate,
@@ -260,10 +276,12 @@ export function sessionStateText(session: EventSessionSummary, now: Date): strin
   if (ended) return '已上完';
   if (!session.startTime || !session.endTime) return null;
   if (hasSessionStarted(time, now)) {
-    return `上課中 · 還有 ${minutesUntil(session.eventDate, session.endTime, now)} 分下課`;
+    return hideCountdown
+      ? '上課中'
+      : `上課中 · 還有 ${formatMinutes(minutesUntil(session.eventDate, session.endTime, now))}下課`;
   }
-  return session.eventDate === format(now, 'yyyy-MM-dd')
-    ? `還有 ${minutesUntil(session.eventDate, session.startTime, now)} 分開始`
+  return session.eventDate === format(now, 'yyyy-MM-dd') && !hideCountdown
+    ? `${formatMinutes(minutesUntil(session.eventDate, session.startTime, now))}後開始`
     : '還沒開始';
 }
 
@@ -300,9 +318,9 @@ export function openerLine(
       now,
     )
   ) {
-    return `${next.className} 上課中，還有 ${minutesUntil(next.eventDate, next.endTime, now)} 分下課。`;
+    return `${next.className} 上課中，還有 ${formatMinutes(minutesUntil(next.eventDate, next.endTime, now))}下課。`;
   }
-  return `下一堂 ${next.startTime} ${next.className}，還有 ${minutesUntil(next.eventDate, next.startTime, now)} 分。`;
+  return `下一堂 ${next.startTime} ${next.className}，還有 ${formatMinutes(minutesUntil(next.eventDate, next.startTime, now))}。`;
 }
 
 const CHANGE_LABELS: Record<ScheduleChangeType, string> = {
