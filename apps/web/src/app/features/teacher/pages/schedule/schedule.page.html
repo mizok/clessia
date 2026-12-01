@@ -36,24 +36,21 @@
         }
         <!-- 週徽章（missingOn）不分模式都印，這顆跟它同一份資料；查失敗不印 0。點了去最早有未寫的那天（#2621 C-16） -->
         @if (missingTotal() > 0 && firstMissingDate(); as first) {
-          <div class="m-0">
-            <button
-              type="button"
-              data-goto-missing
-              class="m-0 flex min-h-11 cursor-pointer flex-col border-0 bg-transparent p-0 text-left text-inherit"
-              (click)="goToDay(first)"
-            >
-              <dt
-                class="order-2 mt-1 text-sm font-medium text-band-ink-muted underline underline-offset-4 wide:mt-2 wide:text-md"
-              >
-                則聯絡簿還沒寫
-              </dt>
-              <dd
-                class="m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
+          <div class="m-0 flex flex-col">
+            <dt class="order-2 mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md">
+              則聯絡簿還沒寫
+            </dt>
+            <dd class="m-0">
+              <!-- dl 的子層只能是 div＞dt／dd：按鈕放在 dd 裡（#2628 二讀），點了去最早有未寫的那天（#2621 C-16） -->
+              <button
+                type="button"
+                data-goto-missing
+                class="m-0 min-h-11 cursor-pointer border-0 bg-transparent p-0 text-left text-[28px] leading-none font-bold tracking-[-0.04em] text-inherit tabular-nums underline decoration-1 underline-offset-8 wide:text-[40px]"
+                (click)="goToDay(first)"
               >
                 {{ missingTotal() }}
-              </dd>
-            </button>
+              </button>
+            </dd>
           </div>
         }
       </dl>
@@ -146,7 +143,7 @@
                     <span class="schedule-page__weekbar-empty text-[0.75rem] text-zinc-300">—</span>
                   }
                   @if (missingOn(day.dateStr); as missing) {
-                    <span class="text-xs font-medium text-accent-600 tabular-nums"
+                    <span class="text-xs font-medium text-zinc-900 tabular-nums"
                       >{{ missing }} 未寫</span
                     >
                   }
