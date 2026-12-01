@@ -10,6 +10,7 @@ import {
   viewChild,
   type ElementRef,
 } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { type Subscription, catchError, forkJoin, map, of } from 'rxjs';
 import { format, parseISO } from 'date-fns';
@@ -191,7 +192,18 @@ export class AttendancePage implements OnInit {
       if (!childId) return;
       untracked(() => this.load(childId));
     });
+    if (this.wantLeave) {
+      effect(() => {
+        if (this.leaveAutoOpened || !this.activeChild()) return;
+        this.leaveAutoOpened = true;
+        untracked(() => this.openLeave());
+      });
+    }
   }
+
+  /** `?leave=1`（首頁今天課堂的「幫他請假」，#2621 C-43）：孩子選定後開頁就開請假表單，只開一次 */
+  private readonly wantLeave = inject(ActivatedRoute).snapshot.queryParamMap.get('leave') === '1';
+  private leaveAutoOpened = false;
 
   ngOnInit(): void {
     this.childScope.load();
