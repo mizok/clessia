@@ -18,11 +18,11 @@ export const PAYMENT_METHOD_LABELS: Record<ParentPaymentMethod, string> = {
 };
 
 export const INVOICE_STATUS_LABELS: Record<ParentInvoiceStatus, string> = {
-  unpaid: '待付款',
+  unpaid: '待繳',
   partial: '部分繳',
-  paid: '已付款',
+  paid: '已繳清',
   void: '已作廢',
-  overrefunded: '多退',
+  overrefunded: '多收，將退還',
 };
 
 export interface InvoiceGroups {
