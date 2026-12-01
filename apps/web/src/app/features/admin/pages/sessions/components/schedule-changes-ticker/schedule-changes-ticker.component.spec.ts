@@ -168,22 +168,29 @@ describe('ScheduleChangesTickerComponent', () => {
     expect((await setup([], true)).querySelector('section')).toBeNull();
   });
 
-  /**
-   * 會動的東西要能停（WCAG 2.2.2）：動畫只在 `motion-safe`，hover／focus 暫停，reduced-motion 時可橫捲。
-   * jsdom 量不到動畫，**能斷言的是這幾個 class 都在**（拿掉任一個這條就紅）。
-   */
-  it('動畫只在 motion-safe、hover 與 focus 暫停、reduced-motion 可橫捲，每一則 ≥44px', async () => {
-    const el = await setup();
-    const track = el.querySelector('ul')!;
-    expect(track.className).toContain('motion-safe:animate-ticker');
-    expect(track.className).toContain('motion-safe:hover:[animation-play-state:paused]');
-    expect(track.className).toContain('motion-safe:focus-within:[animation-play-state:paused]');
-    expect(track.className).toContain('motion-reduce:pl-0');
-    expect(track.parentElement!.className).toContain('motion-reduce:overflow-x-auto');
-    for (const button of el.querySelectorAll('ul button')) {
-      expect(button.className).toContain('h-11'); // 基底 44（A27），桌機 wide:h-9
+  it('不捲動（#2621 C-06）：沒有動畫 class、沒有暫停鈕；桌機最多 3 則，每一則 ≥44px', async () => {
+    const el = await setup(
+      Array.from({ length: 5 }, (_, i) => entry({ id: `e${i}`, sessionId: `s${i}` })),
+    );
+    expect(el.innerHTML).not.toContain('animate-ticker');
+    expect(el.querySelector('button[aria-label="暫停捲動"]')).toBeNull();
+    const chips = el.querySelectorAll('section ul button');
+    expect(chips).toHaveLength(3);
+    for (const button of chips) {
+      expect(button.className).toContain('h-11');
       expect(button.className).toContain('wide:h-9');
     }
+  });
+
+  it('手機一行「異動 今天起 N 則」，點了直接開抽屜（#2621 C-06）', async () => {
+    const el = await setup(
+      Array.from({ length: 5 }, (_, i) => entry({ id: `e${i}`, sessionId: `s${i}` })),
+    );
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const row = el.querySelector<HTMLButtonElement>('[data-testid="ticker-mobile"]')!;
+    expect(row.textContent!.replace(/\s+/g, '').trim()).toBe('異動今天起5則');
+    row.click();
+    expect(navigate).toHaveBeenCalledWith([], expect.objectContaining({ fragment: 'changes' }));
   });
 
   it('右邊「全部異動」是按鈕（A6），點了把 fragment 設成 changes', async () => {
@@ -199,34 +206,5 @@ describe('ScheduleChangesTickerComponent', () => {
       [],
       expect.objectContaining({ fragment: 'changes', queryParamsHandling: 'preserve' }),
     );
-  });
-
-  describe('暫停鈕（A6 .tk__pause）', () => {
-    const pauseBtn = (el: HTMLElement) =>
-      el.querySelector('button[aria-label="暫停捲動"]') as HTMLButtonElement;
-
-    it('按一下停住軌道（aria-pressed、animation-play-state:paused），再按繼續', async () => {
-      const el = await setup();
-      const track = el.querySelector('ul')!;
-      expect(pauseBtn(el).getAttribute('aria-pressed')).toBe('false');
-      expect(track.className).not.toContain('motion-safe:[animation-play-state:paused]');
-
-      pauseBtn(el).click();
-      fixture.detectChanges();
-      expect(pauseBtn(el).getAttribute('aria-pressed')).toBe('true');
-      expect(track.classList.contains('motion-safe:[animation-play-state:paused]')).toBe(true);
-
-      pauseBtn(el).click();
-      fixture.detectChanges();
-      expect(pauseBtn(el).getAttribute('aria-pressed')).toBe('false');
-      expect(track.classList.contains('motion-safe:[animation-play-state:paused]')).toBe(false);
-    });
-
-    it('reduced-motion 時不顯示（軌道本來就不動）；基底 44、桌機 32', async () => {
-      const el = await setup();
-      expect(pauseBtn(el).className).toContain('motion-reduce:hidden');
-      expect(pauseBtn(el).className).toContain('size-11');
-      expect(pauseBtn(el).className).toContain('wide:size-8');
-    });
   });
 });

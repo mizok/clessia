@@ -172,16 +172,10 @@
         type="button"
         class="tbar-control-square more-menu-trigger relative inline-flex cursor-pointer items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
         aria-haspopup="menu"
-        [attr.aria-label]="moreMenuBadge() ? '更多，' + moreMenuBadge() + ' 堂待處理' : '更多'"
+        aria-label="更多"
         (click)="moreMenu.toggle($event)"
       >
         <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
-        @if (moreMenuBadge() > 0) {
-          <span
-            class="more-menu-badge absolute -top-1.5 -right-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-zinc-900 px-1 text-xs font-bold text-white tabular-nums"
-            >{{ moreMenuBadge() }}</span
-          >
-        }
       </button>
     </div>
   </div>
@@ -236,7 +230,22 @@
 </div>
 
 <div class="page-wrap pt-4 pb-28 wide:pb-32">
-  <!-- 異動跑馬燈（A6）：灰條；沒有異動時整條不畫 -->
+  <!-- #2621 C-05：待辦帶字放在課表上方（原本藏在 ⋯ 的黑底數字）；0 不畫 -->
+  @if (todoLinks().length > 0) {
+    <p class="m-0 mb-3 flex flex-wrap items-center gap-x-5 gap-y-1" data-testid="todo-links">
+      @for (link of todoLinks(); track link.testid) {
+        <button
+          type="button"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-base font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current wide:min-h-0"
+          [attr.data-testid]="link.testid"
+          (click)="link.run()"
+        >
+          {{ link.label }} <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+        </button>
+      }
+    </p>
+  }
+  <!-- 異動條（A6；#2621 C-06 不再捲動）：沒有異動時整條不畫 -->
   @if (mode() !== 'results') {
     <div class="mb-4">
       <app-schedule-changes-ticker
