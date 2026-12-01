@@ -10,6 +10,7 @@ import {
   type ParentInvoice,
   type ParentInvoiceListResponse,
 } from '@core/parent-billing.service';
+import { FamilyDueService } from '@core/family-due.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { PaymentsPage } from './payments.page';
 import { groupInvoices } from './payments.util';
@@ -112,7 +113,10 @@ describe('PaymentsPage', () => {
           },
         },
         { provide: ParentBillingService, useValue: { list: listMock } },
-        { provide: SystemClockService, useValue: { todayTaipei: () => '2026-08-10' } },
+        {
+          provide: SystemClockService,
+          useValue: { todayTaipei: () => '2026-08-10', nowEpochMs: () => Date.UTC(2026, 7, 10, 4) },
+        },
       ],
     });
 
@@ -363,74 +367,125 @@ describe('PaymentsPage', () => {
     expect(detail?.textContent).not.toContain('recordedBy');
   });
 
-  // #1073：待付款列補習班帳戶資訊（孩子在籍分校的生效值）；全都沒設定才退回「請洽行政人員」
-  it('待付款詳情列帳戶資訊；跨分校多筆時標分校名', () => {
+  // C-21：「怎麼繳」常駐在頁面上（有待繳時），不必開抽屜
+  function openHow(paymentInfo: Meta['paymentInfo']) {
     createComponent({
       data: [invoice()],
-      meta: {
-        total: 1,
-        page: 1,
-        pageSize: 20,
-        totalDue: 5000,
-        paymentInfo: [
-          { campusName: '中正', text: '台銀 004\n帳號 111' },
-          { campusName: '信義', text: '郵局 700' },
-        ],
-      },
+      meta: { total: 1, page: 1, pageSize: 20, totalDue: 5000, paymentInfo },
     });
     activeChildId.set('child-1');
     fixture.detectChanges();
-    (fixture.nativeElement.querySelector('.payments__row') as HTMLButtonElement).click();
-    fixture.detectChanges();
+    return fixture.nativeElement.querySelector('.payments__how') as HTMLElement | null;
+  }
 
-    const detail = document.body.querySelector('.payments__detail');
-    expect(detail?.textContent).toContain('台銀 004');
-    expect(detail?.textContent).toContain('中正');
-    expect(detail?.textContent).toContain('郵局 700');
-    expect(detail?.textContent).not.toContain('帳戶資訊請洽補習班行政人員');
+  it('有待繳時頁面常駐「怎麼繳」：帳戶資訊、跨分校標分校名、通知櫃檯', () => {
+    const how = openHow([
+      { campusName: '中正', text: '台銀 004\n帳號 111' },
+      { campusName: '信義', text: '郵局 700' },
+    ]);
+    expect(how?.querySelector('h2')?.textContent).toContain('怎麼繳');
+    expect(how?.textContent).toContain('台銀 004');
+    expect(how?.textContent).toContain('中正');
+    expect(how?.textContent).toContain('郵局 700');
+    expect(how?.textContent).toContain('繳完請告訴補習班櫃檯，確認後這裡會更新');
+    expect(how?.querySelectorAll('.payments__copy')).toHaveLength(2);
   });
 
-  // PP3
-  it('帳戶資訊有複製鈕，整段原樣進剪貼簿', async () => {
-    const writeText = vi.fn(() => Promise.resolve());
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  it('沒有待繳（只有已繳清）時不畫「怎麼繳」', () => {
     createComponent({
-      data: [invoice()],
+      data: [invoice({ status: 'paid', netPaid: 5000 })],
       meta: {
         total: 1,
         page: 1,
         pageSize: 20,
-        totalDue: 5000,
-        paymentInfo: [{ campusName: null, text: '台銀 004\n帳號 111' }],
+        totalDue: 0,
+        paymentInfo: [{ campusName: null, text: '台銀 004' }],
       },
     });
     activeChildId.set('child-1');
     fixture.detectChanges();
-    (fixture.nativeElement.querySelector('.payments__row') as HTMLButtonElement).click();
-    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.payments__how')).toBeNull();
+  });
 
-    const btn = document.body.querySelector('.payments__copy') as HTMLButtonElement;
+  it('帳戶資訊有複製鈕，整段原樣進剪貼簿，並以 status 區域通知', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const how = openHow([{ campusName: null, text: '台銀 004\n帳號 111' }]);
+
+    const btn = how?.querySelector('.payments__copy') as HTMLButtonElement;
+    expect(how?.querySelector('[role="status"]')?.textContent?.trim()).toBe('');
     btn.click();
     await fixture.whenStable();
     fixture.detectChanges();
 
     expect(writeText).toHaveBeenCalledWith('台銀 004\n帳號 111');
     expect(btn.textContent).toContain('已複製');
+    expect(how?.querySelector('[role="status"]')?.textContent).toContain('已複製帳戶資訊');
   });
 
-  it('沒有任何帳戶資訊時照舊請家長洽行政人員', () => {
+  it('沒有任何帳戶資訊時寫「請洽補習班櫃檯」，沒有複製鈕', () => {
+    const how = openHow([]);
+    expect(how?.textContent).toContain('請洽補習班櫃檯');
+    expect(how?.querySelector('.payments__copy')).toBeNull();
+    expect(how?.textContent).not.toContain('行政人員');
+  });
+
+  it('抽屜只留明細：標題是班名、單號降成副行，不露 UUID；狀態字與列表一致', () => {
     createComponent({
-      data: [invoice()],
+      data: [invoice({ invoiceNo: null })],
       meta: { total: 1, page: 1, pageSize: 20, totalDue: 5000, paymentInfo: [] },
     });
     activeChildId.set('child-1');
     fixture.detectChanges();
     (fixture.nativeElement.querySelector('.payments__row') as HTMLButtonElement).click();
     fixture.detectChanges();
+    const detail = document.body.querySelector('.payments__detail') as HTMLElement;
+    expect(detail.querySelector('.payments__detail-title')?.textContent?.trim()).toBe('國三數學');
+    expect(detail.textContent).not.toContain('invoice-');
+    expect(detail.querySelector('.payments__detail-status')?.textContent?.trim()).toBe('待繳');
+    expect(detail.querySelector('.payments__copy')).toBeNull();
+  });
 
-    expect(document.body.querySelector('.payments__detail')?.textContent).toContain(
-      '帳戶資訊請洽補習班行政人員',
-    );
+  it('沒帳單的孩子：空狀態講結論，並列出其他孩子的待繳（C-20），點了切過去', () => {
+    TestBed.overrideProvider(FamilyDueService, {
+      useValue: {
+        refresh: vi.fn(),
+        dues: () => [
+          {
+            id: 'child-2',
+            name: '張宇軒',
+            totalDue: 12000,
+            pending: 2,
+            overdueSince: '2026-08-01',
+          },
+        ],
+      },
+    });
+    createComponent();
+    activeChildId.set('child-1');
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const row = el.querySelector('.sibling-dues__row') as HTMLButtonElement;
+    expect(row.textContent).toContain('張宇軒');
+    expect(row.textContent).toContain('還有 2 張待繳 · 12,000 元');
+    expect(row.textContent).toContain('逾期 9 天');
+    expect(el.querySelector('.payments__how')).toBeNull();
+  });
+
+  it('多收的帳單：列表與抽屜都寫「多收 N 元，將退還」，不用「多退」', () => {
+    createComponent({
+      data: [invoice({ status: 'overrefunded', netPaid: -300 })],
+      meta: { total: 1, page: 1, pageSize: 20, totalDue: 0, paymentInfo: [] },
+    });
+    activeChildId.set('child-1');
+    fixture.detectChanges();
+    const row = fixture.nativeElement.querySelector('.payments__row') as HTMLButtonElement;
+    expect(row.textContent).toContain('多收 300 元，將退還');
+    row.click();
+    fixture.detectChanges();
+    const detail = document.body.querySelector('.payments__detail') as HTMLElement;
+    expect(detail.querySelector('.payments__detail-status')?.textContent).toContain('多收，將退還');
+    expect(`${row.textContent}${detail.textContent}`).not.toContain('多退');
   });
 
   it('已付款的帳單顯示付款記錄而不是確認人', () => {
@@ -497,7 +552,9 @@ describe('PaymentsPage', () => {
     expect(empty.querySelector('.payments__stats')).toBeNull();
     // 空狀態標題接在 h1 後面是 h2，不跳到 h3（C-40）
     expect(empty.querySelector('h3')).toBeNull();
-    expect(empty.textContent).toContain('目前沒有帳單紀錄');
+    expect(empty.textContent).toContain('孩子目前沒有要繳的帳單');
+    expect(empty.textContent).toContain('補習班開單後會出現在這裡');
+    expect(empty.textContent).not.toContain('帳單紀錄');
   });
 
   it('載入失敗顯示失敗狀態', () => {
@@ -563,7 +620,10 @@ describe('PaymentsPage #2446 張數用全量、列上有期別', () => {
               ),
           },
         },
-        { provide: SystemClockService, useValue: { todayTaipei: () => '2026-08-10' } },
+        {
+          provide: SystemClockService,
+          useValue: { todayTaipei: () => '2026-08-10', nowEpochMs: () => Date.UTC(2026, 7, 10, 4) },
+        },
       ],
     });
     const f = TestBed.createComponent(PaymentsPage);
