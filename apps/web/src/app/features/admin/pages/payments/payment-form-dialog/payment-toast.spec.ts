@@ -85,13 +85,14 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     if (kind === 'refund') {
       c.update('amount', 500);
       c.update('note', '退班');
+      c.update('method', 'transfer');
     }
     c.save();
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
     const button = (label: string) =>
       [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
-    return { add, close, el, button, fixture };
+    return { add, close, el, button, fixture, recordPayment };
   }
 
   const paid = (netPaid: number) => ({
@@ -105,6 +106,34 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     payments: [
       { id: 'p1', kind: 'payment', amount: netPaid, method: 'cash', paidAt: '2026-11-20' },
     ],
+  });
+
+  // #2633 二讀：送出的參數要守住（金額、方式、日期、種類、備註）
+  const today = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  it('收款送出 recordPayment(帳單 id, { kind: payment, 金額=尚欠, 現金, 今天, 沒備註 })', async () => {
+    const { recordPayment } = await mountSaved({ data: paid(3600) });
+    expect(recordPayment).toHaveBeenCalledExactlyOnceWith('inv-1', {
+      kind: 'payment',
+      amount: 3600,
+      method: 'cash',
+      paidAt: today(),
+      note: undefined,
+    });
+  });
+
+  it('退費送出 recordPayment(帳單 id, { kind: refund, 填的金額, 選的方式, 今天, 原因 })', async () => {
+    const { recordPayment } = await mountSaved({ data: paid(3100) }, 'refund');
+    expect(recordPayment).toHaveBeenCalledExactlyOnceWith('inv-1', {
+      kind: 'refund',
+      amount: 500,
+      method: 'transfer',
+      paidAt: today(),
+      note: '退班',
+    });
   });
 
   it('收完：標題「已收 N 元」，連帶結果寫在內文，有〔列印收據〕〔完成〕；不跳 toast、還不關', async () => {
