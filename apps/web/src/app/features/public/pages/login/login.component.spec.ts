@@ -364,11 +364,13 @@ describe('LoginComponent × 登入方式清單', () => {
       ...navigator,
       userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 Safari Line/14.17.0',
     });
-    const { buttons, el } = render(['line', 'google']);
+    const { buttons, el, text } = render(['line', 'google']);
     expect(buttons()).toEqual(['使用 LINE 登入']);
     expect(el.querySelector('.login__google-in-line')?.textContent).toContain(
       '要用 Google 登入，請用 Safari 或 Chrome 打開這個網頁。',
     );
+    // 只剩一顆鍵可按：「用你當初綁定的那一個」沒有東西可選，不能出現
+    expect(text()).not.toContain('請用你當初綁定的那一個登入');
   });
 
   it('Google 失敗回來（?provider=google）：訊息寫 Google', () => {
@@ -380,6 +382,9 @@ describe('LoginComponent × 登入方式清單', () => {
       ],
     );
     expect(text()).toContain('這個 Google 帳號還沒有被登記');
+    // 聯絡對象統一補習班櫃檯（C-22）：訊息本身與下面的登記提示都不能退回「補習班」或「系統管理員」
+    expect(text()).toContain('請向補習班櫃檯索取專屬連結');
+    expect(text()).toContain('請洽補習班櫃檯登記');
     // 兩家都有：提醒他可能綁在另一家，而且放在「請向補習班櫃檯索取」之前
     expect(text()).toContain('如果你之前是用 LINE 綁定的，請改按「使用 LINE 登入」');
     expect(text().indexOf('改按')).toBeLessThan(text().indexOf('索取專屬連結'));
