@@ -16,7 +16,7 @@
       @if (today.any > 0) {
         <!-- 中文句子不能讓排版器斷行（斷行會變成字間空白） -->
         <!-- prettier-ignore -->
-        <span>{{ summary().total }} 位學生，<br />今天 {{ today.any }} 位有課@if (today.missing > 0) {，<button type="button" class="cursor-pointer border-0 bg-transparent p-0 text-left [font:inherit] text-inherit underline decoration-2 underline-offset-[0.15em]" data-testid="band-missing" (click)="onTodayChange('missing')">{{ today.missing }} 位該到沒到</button>}。</span>
+        <span>{{ summary().total }} 位學生，<br />今天 {{ today.any }} 位有課@if (today.missing > 0) {，<button type="button" class="inline-block min-h-11 cursor-pointer border-0 bg-transparent p-0 text-left align-baseline [font:inherit] text-inherit underline decoration-2 underline-offset-[0.15em]" data-testid="band-missing" (click)="onTodayChange('missing')">{{ today.missing }} 位該到沒到</button>}。</span>
       } @else {
         {{ summary().total }} 位學生。
       }
