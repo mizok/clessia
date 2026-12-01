@@ -88,6 +88,7 @@
 @source './app/features/parent/pages/schedule';
 @source './app/features/parent/pages/enrollment';
 @source './app/features/parent/shared/request-row';
+@source './app/features/parent/shared/sibling-dues';
 @source './app/features/parent/pages/trial';
 @source './app/features/parent/pages/add-course';
 @source './app/features/parent/pages/renewal';

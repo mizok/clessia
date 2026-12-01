@@ -321,7 +321,13 @@ describe('dashboard.util 邊界（#1837 二讀）', () => {
 
   it('推薦：同年級只有 1 班就只給 1 班，不補別的年級（同 A6）；一班都沒有才給別的', () => {
     const c = (id: string, matchesGrade: boolean) =>
-      ({ classId: id, matchesGrade, enrolled: false }) as ParentCatalogClass;
+      ({
+        classId: id,
+        matchesGrade,
+        enrolled: false,
+        slots: [{}],
+        remainingSeats: 2,
+      }) as unknown as ParentCatalogClass;
     expect(
       recommendations([c('a', true), c('x', false), c('y', false)]).map((r) => r.classId),
     ).toEqual(['a']);
@@ -329,5 +335,21 @@ describe('dashboard.util 邊界（#1837 二讀）', () => {
       'x',
       'y',
     ]);
+  });
+
+  it('推薦：沒有上課時段或額滿的班不推（#2621 C-42）', () => {
+    const c = (id: string, slots: unknown[], remainingSeats: number) =>
+      ({
+        classId: id,
+        matchesGrade: true,
+        enrolled: false,
+        slots,
+        remainingSeats,
+      }) as unknown as ParentCatalogClass;
+    expect(
+      recommendations([c('empty', [], 5), c('full', [{}], 0), c('ok', [{}], 1)]).map(
+        (r) => r.classId,
+      ),
+    ).toEqual(['ok']);
   });
 });
