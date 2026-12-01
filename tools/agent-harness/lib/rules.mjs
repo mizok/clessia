@@ -28,10 +28,14 @@ export function matchWriteRules(writes, rules) {
   return hits;
 }
 
-/** Prompt keywords → doc pointers, de-duplicated in rule order. */
-export function routeHints(prompt, rules) {
+/**
+ * Prompt keywords → doc pointers, de-duplicated in rule order.
+ * rule.when（選填）— { key: value } 全部等於 ctx 裡的值時規則才生效（例：{ launched: false } 只在未上線時提示）。
+ */
+export function routeHints(prompt, rules, ctx = {}) {
   const hints = new Set();
   for (const rule of rules) {
+    if (rule.when && Object.entries(rule.when).some(([k, v]) => ctx[k] !== v)) continue;
     if (!new RegExp(rule.match, 'i').test(prompt)) continue;
     for (const hint of rule.hints) hints.add(hint);
   }

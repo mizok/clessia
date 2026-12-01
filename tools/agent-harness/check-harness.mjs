@@ -2712,6 +2712,31 @@ if (process.argv.includes('--scope')) {
   process.exit(0);
 }
 
+// 上線旗標（使用者 12-01）：唯一的機械式「有沒有上線」。格式壞掉就紅——doc-router 靠它決定要不要提醒。
+{
+  const file = join(ROOT, 'tools/agent-harness/launch-status.json');
+  let status;
+  try {
+    status = JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    failures.push('launch-status.json 讀不到或不是 JSON');
+  }
+  if (status) {
+    if (typeof status.launched !== 'boolean')
+      failures.push('launch-status.json 的 launched 要是 boolean');
+    else if (status.launched && !/^\d{4}-\d{2}-\d{2}$/.test(String(status.launchedAt)))
+      failures.push('launch-status.json launched=true 時 launchedAt 要填 YYYY-MM-DD');
+    else if (!status.launched && status.launchedAt !== null)
+      failures.push('launch-status.json launched=false 時 launchedAt 要是 null');
+    else
+      console.log(
+        status.launched
+          ? `ℹ 上線狀態：已上線（${status.launchedAt}）—— 既有資料與使用者要用過渡／相容路徑保護`
+          : 'ℹ 上線狀態：未上線 —— 沒有真實使用者與既有資料，不寫過渡／相容／legacy 路徑（launch-status.json）',
+      );
+  }
+}
+
 if (warnings.length > 0) {
   console.warn(`⚠ harness 有 ${warnings.length} 項提醒（不擋，exit code 不受影響）：`);
   for (const message of warnings) console.warn(`  - ${message}`);

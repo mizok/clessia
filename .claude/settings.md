@@ -75,6 +75,8 @@
 - **deny**：force push、delete push、`rm -rf`、`db:reset`（會清掉本機資料與 seed），
   以及 `Edit(kb/wiki/architecture/constitution.md)` —— **修法是人類的行為**，任何 agent session
   都不得直接改法條，不論 allow 怎麼寫。
+  同一個道理擋 `tools/agent-harness/launch-status.json`（Edit／Write）：**上線了沒是擁有者說了算**，
+  agent 不得翻旗標（使用者 12-01，見 `kb/wiki/architecture/launch-status.md`）。
 
 ⚠️ **`deny` 是字面比對**：`rtk git push --force` 這種前綴包裝會直接繞過去。本專案的全域規則
 要求高輸出指令用 `rtk` 包，所以每條 deny 都補了 `rtk ` 與 `rtk proxy ` 變體。**新增 deny 時
