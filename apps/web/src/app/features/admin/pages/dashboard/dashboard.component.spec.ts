@@ -968,6 +968,10 @@ describe('DashboardComponent（管理端）', () => {
         const btn = q('desktop-checkin') as HTMLButtonElement;
         expect(btn.disabled).toBe(true);
         expect(btn.title).toBe('今天要來的都到了或請假了');
+        // #2621 C-25：理由寫在工具列上，不只在 title
+        expect(q('checkin-disabled-reason')!.textContent!.trim()).toBe(
+          '今天要來的都到了或請假了，不用代刷',
+        );
         // 手機托盤同一份（page-actions 的 secondary）
         expect(component['leaveSecondary']()).toEqual(
           expect.objectContaining({ disabled: true, disabledReason: '今天要來的都到了或請假了' }),
@@ -977,11 +981,43 @@ describe('DashboardComponent（管理端）', () => {
         expect(desk()).toBeNull();
       });
 
+      it('停用理由依狀態（#2621 C-25）：今天沒課／沒有要來的／都到了／都請假了', async () => {
+        const reason = () => q('checkin-disabled-reason')?.textContent?.trim();
+        await board({ todaySessions: [] });
+        expect(reason()).toBe('今天沒有課，不用代刷');
+        TestBed.resetTestingModule();
+        await board();
+        expect(reason()).toBe('今天沒有要來的學生，不用代刷');
+        TestBed.resetTestingModule();
+        await board({
+          workbenchExpected: [expectedStudent()],
+          workbenchArrived: [
+            { studentId: 'stu-1', checkedInAt: `${TODAY}T01:00:00Z`, checkinId: 'k1' },
+          ],
+        });
+        expect(reason()).toBe('今天要來的都到了，不用代刷');
+        TestBed.resetTestingModule();
+        await board({
+          workbenchExpected: [expectedStudent()],
+          workbenchOnLeave: [
+            {
+              studentId: 'stu-1',
+              studentName: '林小明',
+              startDate: TODAY,
+              endDate: TODAY,
+              submittedByRole: 'parent',
+            },
+          ],
+        });
+        expect(reason()).toBe('今天要來的都請假了，不用代刷');
+      });
+
       it('有人可代刷：鈕可以按、沒有停用說明（#2387）', async () => {
         await openDesk();
         const btn = q('desktop-checkin') as HTMLButtonElement;
         expect(btn.disabled).toBe(false);
         expect(btn.getAttribute('title')).toBeNull();
+        expect(q('checkin-disabled-reason')).toBeNull();
         expect(desk()).not.toBeNull();
       });
 
@@ -1027,9 +1063,35 @@ describe('DashboardComponent（管理端）', () => {
       cancelMock.mockReturnValue(of(undefined));
       q('cancel-arrival')!.click();
       fixture.detectChanges();
+      // #2621 C-24：先問，還沒刪
+      expect(cancelMock).not.toHaveBeenCalled();
+      q('cancel-arrival-yes')!.click();
+      fixture.detectChanges();
 
       expect(cancelMock).toHaveBeenCalledWith('k1');
       expect(q('call-row')).not.toBeNull();
+    });
+
+    it('取消到班先在列上問（#2621 C-24）：寫是誰、幾點、紀錄會刪；按「不要」什麼都不刪', async () => {
+      await board({
+        workbenchExpected: [expectedStudent()],
+        workbenchArrived: [
+          { studentId: 'stu-1', checkedInAt: `${TODAY}T01:00:00Z`, checkinId: 'k1' },
+        ],
+      });
+      const cancel = q('cancel-arrival')!;
+      expect(cancel.textContent!.trim()).toBe('取消到班');
+      expect(cancel.getAttribute('aria-label')).toBe('取消 林小明 的到班');
+      cancel.click();
+      fixture.detectChanges();
+      expect(q('cancel-arrival-confirm')!.textContent!.replace(/\s+/g, ' ')).toContain(
+        `取消 林小明 ${component['clock'](`${TODAY}T01:00:00Z`)} 的到班？出勤紀錄會一起刪掉。`,
+      );
+      q('cancel-arrival-no')!.click();
+      fixture.detectChanges();
+      expect(cancelMock).not.toHaveBeenCalled();
+      expect(q('cancel-arrival-confirm')).toBeNull();
+      expect(q('arrived-at')).not.toBeNull();
     });
 
     // #2636 二讀：應到不含請假的人

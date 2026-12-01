@@ -279,13 +279,25 @@ export class DashboardComponent {
     () =>
       this.isDailyCheckin() && this.workbench() !== null && this.checkinCandidates().length === 0,
   );
-  protected readonly checkinDisabledReason = '今天要來的都到了或請假了';
+  /**
+   * 代刷停用的原因依狀態寫（#2621 C-25）：原本固定寫「都到了或請假了」，今天 0 人要來時不成立。
+   * 只在停用時讀
+   */
+  protected readonly checkinDisabledReason = computed(() => {
+    const people = this.rosterPeople();
+    if (people.length === 0) {
+      return (this.workbench()?.sessions.length ?? 0) === 0 ? '今天沒有課' : '今天沒有要來的學生';
+    }
+    if (people.every((p) => p.state === 'arrived')) return '今天要來的都到了';
+    if (people.every((p) => p.state === 'on_leave')) return '今天要來的都請假了';
+    return '今天要來的都到了或請假了';
+  });
   protected readonly leaveSecondary = computed(() => ({
     label: '櫃台代刷到班',
     mobileLabel: '櫃台代刷',
     icon: 'pi pi-check',
     disabled: this.checkinDisabled(),
-    disabledReason: this.checkinDisabledReason,
+    disabledReason: this.checkinDisabledReason(),
   }));
 
   /** 登記請假的彈窗（#2037）：原生 <dialog>，從工具列或「該到沒到」的列打開 */
@@ -590,8 +602,15 @@ export class DashboardComponent {
       });
   }
 
+  /**
+   * 名冊「取消到班」先在列上問一句（#2621 C-24）：取消會連同出勤紀錄一起刪，重刷會換掉原本的到班時間，
+   * 所以不做復原 toast，改成先確認。正在問的是哪一筆
+   */
+  protected readonly confirmingArrival = signal<string | null>(null);
+
   /** 勾錯了。取消會連同它寫出來的出勤紀錄一起刪（不是改成缺席）。 */
   protected cancelArrival(checkinId: string): void {
+    this.confirmingArrival.set(null);
     if (this.boardBusy() !== null) return;
     this.boardBusy.set(checkinId);
 
