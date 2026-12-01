@@ -1,0 +1,362 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T03:45:21Z",
+  "title": "Design System: Clessia",
+  "extensions": {
+    "colorMeta": {
+      "sunrise": {
+        "role": "primary",
+        "displayName": "朝陽橘",
+        "canonical": "#ff6a3d",
+        "tonalRamp": [
+          "#3d1204",
+          "#571a06",
+          "#8c2a0b",
+          "#a8340f",
+          "#c93f14",
+          "#ff6a3d",
+          "#ff8557",
+          "#ffc9b3",
+          "#ffdcce",
+          "#fff0ea"
+        ]
+      },
+      "brick": {
+        "role": "primary",
+        "displayName": "磚橘（白面上的橘字）",
+        "canonical": "#c93f14",
+        "tonalRamp": [
+          "#3d1204",
+          "#571a06",
+          "#6f2108",
+          "#8c2a0b",
+          "#a8340f",
+          "#c93f14",
+          "#e85a2a",
+          "#ffa585",
+          "#ffc9b3",
+          "#ffdcce"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "墨黑（暖灰十階的最深）",
+        "canonical": "#1a1614",
+        "tonalRamp": [
+          "#0f0d0c",
+          "#1a1614",
+          "#2a2523",
+          "#3d3733",
+          "#57504b",
+          "#786f69",
+          "#a89f99",
+          "#ddd8d4",
+          "#ebe7e4",
+          "#f5f3f1",
+          "#faf9f8"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "紙白",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#1a1614",
+          "#3d3733",
+          "#786f69",
+          "#a89f99",
+          "#ddd8d4",
+          "#ebe7e4",
+          "#f5f3f1",
+          "#faf9f8",
+          "#ffffff"
+        ]
+      },
+      "leaf": {
+        "role": "semantic",
+        "displayName": "草綠",
+        "canonical": "#15803d",
+        "tonalRamp": [
+          "#14532d",
+          "#166534",
+          "#15803d",
+          "#16a34a",
+          "#22c55e",
+          "#4ade80",
+          "#86efac",
+          "#bbf7d0",
+          "#dcfce7"
+        ]
+      },
+      "amber": {
+        "role": "semantic",
+        "displayName": "琥珀（警示，不借橘）",
+        "canonical": "#b45309",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#92400e",
+          "#b45309",
+          "#d97706",
+          "#f59e0b",
+          "#fcd34d",
+          "#fde68a",
+          "#fef3c7",
+          "#fffbeb"
+        ]
+      },
+      "vermilion": {
+        "role": "semantic",
+        "displayName": "硃紅",
+        "canonical": "#dc2626",
+        "tonalRamp": [
+          "#7f1d1d",
+          "#991b1b",
+          "#b91c1c",
+          "#dc2626",
+          "#ef4444",
+          "#f87171",
+          "#fca5a5",
+          "#fecaca",
+          "#fee2e2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "開場橘帶那句話；人名／班名版本 72px。只在橘帶上出現。"
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "白面的區段標題。"
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "對話框 h2、字標。"
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "表格、表單、正文 14px；密度高的列表用 body-dense 13px。"
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "欄位標籤與小標 12px/600。"
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-sm",
+        "value": "0 1px 2px rgba(0, 0, 0, 0.04)",
+        "purpose": "幾乎看不見的貼合感；靜止表面原則上不用。"
+      },
+      {
+        "name": "shadow-md",
+        "value": "0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03)",
+        "purpose": "浮層與選單。"
+      },
+      {
+        "name": "dock",
+        "value": "0 10px 28px -8px rgb(26 22 20 / 28%)",
+        "purpose": "手機右下角的頁面動作 dock。"
+      },
+      {
+        "name": "header-scrolled",
+        "value": "0 6px 16px -6px rgb(26 22 20 / 28%)",
+        "purpose": "內容捲離頂端時頁首的下陰影。"
+      }
+    ],
+    "motion": [
+      {
+        "name": "arrive",
+        "value": "cubic-bezier(0.23, 1, 0.32, 1)",
+        "purpose": "所有進場（彈出物、換頁內容區、新列）。"
+      },
+      {
+        "name": "leave",
+        "value": "cubic-bezier(0.4, 0, 1, 1)",
+        "purpose": "所有出場；出場永遠比進場短。"
+      },
+      {
+        "name": "motion-enter",
+        "value": "0.2s",
+        "purpose": "置中對話框／浮層／側面板進場。"
+      },
+      {
+        "name": "motion-exit",
+        "value": "0.14s",
+        "purpose": "同上出場。"
+      },
+      {
+        "name": "motion-sheet-enter",
+        "value": "0.24s",
+        "purpose": "手機貼底抽屜進場。"
+      },
+      {
+        "name": "motion-sheet-exit",
+        "value": "0.16s",
+        "purpose": "貼底抽屜出場。"
+      },
+      {
+        "name": "transition-fast",
+        "value": "0.12s ease",
+        "purpose": "hover 顏色與邊框。"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "wide",
+        "value": "861px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "白面上唯一的橘面：朝陽橘底、墨黑字；hover 晨光橘；焦點磚橘外框。",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">儲存</button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:8px 16px;border:1px solid var(--accent-vivid,#ff6a3d);border-radius:var(--radius-md,6px);background:var(--accent-vivid,#ff6a3d);color:var(--zinc-900,#1a1614);font:500 14px/1.5 Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;cursor:pointer;transition:background .12s ease,border-color .12s ease}.ds-btn-primary:hover{background:var(--accent-vivid-2,#ff8557);border-color:var(--accent-vivid-2,#ff8557)}.ds-btn-primary:focus-visible{outline:2px solid var(--accent-500,#c93f14);outline-offset:2px}.ds-btn-primary:disabled{background:var(--zinc-200,#ebe7e4);border-color:var(--zinc-200,#ebe7e4);color:var(--zinc-600,#57504b);cursor:not-allowed}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "白底、細邊、墨黑字；次要動作。",
+      "html": "<button class=\"ds-btn-secondary\" type=\"button\">取消</button>",
+      "css": ".ds-btn-secondary{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border:1px solid var(--zinc-300,#ddd8d4);border-radius:var(--radius-md,6px);background:#fff;color:var(--zinc-900,#1a1614);font:500 14px/1.5 Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;cursor:pointer;transition:border-color .12s ease}.ds-btn-secondary:hover{border-color:var(--zinc-500,#786f69)}.ds-btn-secondary:focus-visible{outline:2px solid var(--accent-500,#c93f14);outline-offset:2px}"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "透明底、hover 灰面；分頁鈕、列尾「⋯」。",
+      "html": "<button class=\"ds-btn-ghost\" type=\"button\" aria-label=\"更多\">⋯</button>",
+      "css": ".ds-btn-ghost{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:8px;border:1px solid transparent;border-radius:var(--radius-md,6px);background:transparent;color:var(--zinc-900,#1a1614);font:500 14px/1.5 Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;cursor:pointer}.ds-btn-ghost:hover{background:var(--zinc-100,#f5f3f1)}.ds-btn-ghost:focus-visible{outline:2px solid var(--accent-500,#c93f14);outline-offset:-2px}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input-text",
+      "description": "白底 1px 邊、6px 圓角、44px 高；focus 邊框轉墨黑，無光暈。",
+      "html": "<label class=\"ds-field\"><span class=\"ds-field__label\">學生姓名</span><input class=\"ds-input\" type=\"text\" placeholder=\"輸入姓名\"></label>",
+      "css": ".ds-field{display:flex;flex-direction:column;gap:4px;font-family:Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif}.ds-field__label{font-size:12px;font-weight:600;color:var(--zinc-700,#3d3733)}.ds-input{height:44px;padding:0 14px;border:1px solid var(--zinc-300,#ddd8d4);border-radius:var(--radius-md,6px);background:#fff;color:var(--zinc-900,#1a1614);font:500 14px/1.5 inherit;outline:none}.ds-input::placeholder{color:var(--zinc-500,#786f69)}.ds-input:hover{border-color:var(--zinc-500,#786f69)}.ds-input:focus{border-color:var(--zinc-900,#1a1614)}"
+    },
+    {
+      "name": "Filter Chip",
+      "kind": "chip",
+      "refersTo": "filter-chip",
+      "description": "全圓、白底細邊、13px/600；選中時邊與字轉墨黑。",
+      "html": "<span class=\"ds-chip\">年級 ▾</span> <span class=\"ds-chip ds-chip--on\">國三 ✕</span>",
+      "css": ".ds-chip{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border:1px solid var(--zinc-300,#ddd8d4);border-radius:9999px;background:#fff;color:var(--zinc-800,#2a2523);font:600 13px/1.5 Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;white-space:nowrap;cursor:pointer}.ds-chip:hover{border-color:var(--zinc-500,#786f69)}.ds-chip--on{border-color:var(--zinc-900,#1a1614);color:var(--zinc-900,#1a1614)}.ds-chip:focus-visible{outline:2px solid var(--accent-500,#c93f14);outline-offset:2px}"
+    },
+    {
+      "name": "Top Nav",
+      "kind": "nav",
+      "refersTo": "nav-link",
+      "description": "墨黑頂欄上的文字連結：灰字、hover 淡底線、目前頁白字白底線。",
+      "html": "<nav class=\"ds-top\"><span class=\"ds-top__mark\">Clessia</span><a class=\"ds-tlink ds-tlink--current\" href=\"#\">課表</a><a class=\"ds-tlink\" href=\"#\">學生</a><a class=\"ds-tlink\" href=\"#\">帳務</a></nav>",
+      "css": ".ds-top{display:flex;align-items:center;gap:32px;height:56px;padding:0 24px;background:var(--zinc-900,#1a1614);font-family:Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif}.ds-top__mark{color:#fff;font-size:24px;font-weight:700;letter-spacing:-.04em;line-height:1}.ds-tlink{display:inline-flex;align-items:center;min-height:44px;padding:2px 0;border-bottom:1.5px solid transparent;color:var(--zinc-300,#ddd8d4);font-size:14px;font-weight:500;text-decoration:none;white-space:nowrap;transition:color .12s ease,border-color .12s ease}.ds-tlink:hover{color:#fff;border-bottom-color:var(--zinc-400,#a89f99)}.ds-tlink--current{color:#fff;font-weight:600;border-bottom-color:#fff}.ds-tlink:focus-visible{outline:2px solid #fff;outline-offset:-2px}"
+    },
+    {
+      "name": "Page Band",
+      "kind": "custom",
+      "refersTo": "page-band",
+      "description": "每頁開場的橘帶：三段式漸層、近黑字、Display 那句話與一排 tabular 大數字。",
+      "html": "<section class=\"ds-band\"><p class=\"ds-band__title\">今天 12 堂課，3 堂還沒點名</p><p class=\"ds-band__sub\">文山校區 · 週三</p><dl class=\"ds-band__stats\"><div><dd>128</dd><dt>學生</dt></div><div><dd>9</dd><dt>老師</dt></div></dl></section>",
+      "css": ".ds-band{padding:32px;border-radius:var(--radius-xl,10px);background:linear-gradient(140deg,var(--accent-vivid,#ff6a3d) 0%,var(--accent-vivid,#ff6a3d) 46%,var(--accent-vivid-2,#ff8557) 100%);color:var(--zinc-900,#1a1614);font-family:Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif}.ds-band__title{margin:0;max-width:18em;font-size:40px;font-weight:700;line-height:1.14;letter-spacing:-.035em;text-wrap:balance}.ds-band__sub{margin:12px 0 0;font-size:16px;font-weight:500;color:rgb(26 22 20 / 80%)}.ds-band__stats{display:flex;gap:20px 48px;margin:32px 0 0;padding-top:20px;border-top:1px solid rgb(26 22 20 / 60%)}.ds-band__stats div{display:flex;flex-direction:column}.ds-band__stats dd{margin:0;font-size:40px;font-weight:700;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.ds-band__stats dt{margin-top:8px;font-size:13px;font-weight:500;color:rgb(26 22 20 / 80%)}"
+    },
+    {
+      "name": "Gray Section",
+      "kind": "card",
+      "refersTo": "card-section",
+      "description": "次要分區用灰面而不是框線：摘要列、表單區塊、收起來的東西。",
+      "html": "<section class=\"ds-sec\"><h3 class=\"ds-sec__t\">家長聯絡</h3><p class=\"ds-sec__p\">林爸爸 · 0912-345-678</p></section>",
+      "css": ".ds-sec{padding:16px 20px;border-radius:var(--radius-lg,8px);background:var(--zinc-100,#f5f3f1);color:var(--zinc-900,#1a1614);font-family:Inter, 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif}.ds-sec__t{margin:0 0 4px;font-size:12px;font-weight:600;color:var(--zinc-600,#57504b)}.ds-sec__p{margin:0;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums}"
+    }
+  ],
+  "narrative": {
+    "northStar": "朝氣的編輯台",
+    "overview": "把補習班每天的名冊、課表、帳本當成一份正在排版的刊物：白紙是工作面，資料是版面，章名用大字與負字距壓住頁邊，數字一律等寬對齊。版面本身不喧嘩，喧嘩的只有刊頭——每一頁開場的那一道暖橘色帶，亮橘配近黑字，像運動品牌的海報那樣明快，而不是像警示牌。\n\n氣質是明快、溫暖。明快來自亮橘與近黑的高對比、短句、少裝飾、少細線；溫暖來自整組偏暖的灰階（不是冷灰）、Noto Sans TC 的筆畫，以及灰底分區取代框線的柔和。密度刻意高：這是行政每天盯著看的工具，一屏要放得下一班的名單，手機優先但桌機不劣化。",
+    "keyCharacteristics": [
+      "四種面各司其職：橘＝品牌與位置、黑＝全站導覽與暫時出現的操作、白＝內容、灰＝次要分區與收起來的東西",
+      "橘面上一律近黑字（6.32:1），白字壓亮橘只有 2.85:1 所以禁用",
+      "語意色（草綠、琥珀、硃紅）只活在白面，不上橘也不上黑",
+      "編輯排版手法：章名大字、負字距、tabular 數字、以留白與灰底分區取代框線",
+      "手機優先：可點元素基底 44px，桌機用 wide:（≥861px）縮小，coarse pointer 一律 44",
+      "扁平：幾乎沒有陰影，層次靠字重、灰階與一條近黑細線"
+    ],
+    "rules": [
+      {
+        "name": "The One Band Rule",
+        "body": "橘在內部頁只出現一次：開場那一道帶。橫線以下回到白與灰，主要按鈕以外不再有橘面。",
+        "section": "colors"
+      },
+      {
+        "name": "The Ink-on-Orange Rule",
+        "body": "橘面上只有近黑字：主要文字實色 --band-ink、次要字 --band-ink-muted（不透明度地板 0.78，取 0.80）、非文字描邊 --band-rule（0.60）。不用透明度做更多層次，層次交給字級與字重。",
+        "section": "colors"
+      },
+      {
+        "name": "The Orange-Is-Not-Status Rule（O1）",
+        "body": "橘代表品牌與「你現在在哪」，不代表任何狀態；狀態用草綠、琥珀、硃紅，而且不上橘、不上黑。",
+        "section": "colors"
+      },
+      {
+        "name": "The Tight-Big Rule",
+        "body": "任何 ≥20px 的字都帶負字距；它裡面的小字用 tracking-normal 重設回來。",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "會對齊、會變動的數字一律 tabular-nums。",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-At-Rest Rule",
+        "body": "靜止的表面沒有陰影；陰影是「這東西浮在上面」的訊號，不是裝飾。",
+        "section": "elevation"
+      },
+      {
+        "name": "The Gray-Is-Not-Disabled Rule",
+        "body": "灰面代表次要與收起來，停用的控制項另有 disabled 樣式，不要讓灰底區塊看起來像不能用。",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do 每頁一道橘帶開場，橫線以下回到白與灰；主要按鈕是白面上唯一的橘面。",
+      "Do 橘面上用 --band-ink / --band-ink-muted / --band-rule 三個 token，不自己調透明度。",
+      "Do 用灰面（paper-tint）分出次要區塊，減少細線。",
+      "Do 大字收字距、數字 tabular、章名壓頁邊。",
+      "Do 可點元素基底 44px；桌機才用 wide: 縮小。",
+      "Do 白面上要橘字用 brick（#c93f14）或 brick-deep，不用 sunrise。",
+      "Do 停用一律灰階＋not-allowed；焦點一律看得見（R6）。"
+    ],
+    "donts": [
+      "Don't 白字壓亮橘（2.85:1）；Don't 語意色上橘或上黑。",
+      "Don't 用橘表示狀態、完成、警示；Don't 用 ink-faint（zinc-400）當文字。",
+      "Don't 黑色塊當結構：黑只給頂欄與暫時出現的操作列。",
+      "Don't 給靜止的卡片陰影或立體感；Don't 在元件裡自寫進出場動畫。",
+      "Don't 用 viewport 單位（c6）、*ngIf（c7）、裝飾器 API（c8）。",
+      "Don't 加「說明按鈕」或要使用者點了才懂的提示；用字沿用行政熟悉的說法。",
+      "Don't 回到冷灰＋天藍，也不要把橘散成小色點。"
+    ]
+  }
+}
