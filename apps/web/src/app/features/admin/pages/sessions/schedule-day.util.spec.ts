@@ -1,5 +1,6 @@
 import type { Session } from '@core/sessions.service';
 import {
+  blockAction,
   groupByDate,
   groupByStart,
   isLive,
@@ -109,6 +110,30 @@ describe('isLive', () => {
     expect(isLive(s({ id: 'a', startTime: '18:00' }), now)).toBe(false);
     expect(isLive(s({ id: 'a', endTime: '17:40' }), now)).toBe(false);
     expect(isLive(s({ id: 'a', sessionDate: '2026-10-02' }), now)).toBe(false);
+  });
+});
+
+describe('blockAction（#2621 C-26）', () => {
+  const now = new Date(2026, 9, 1, 17, 40);
+  const label = (over: Partial<Session>) =>
+    blockAction(s({ id: 'a', ...over }), now)?.label ?? null;
+  it('停課還沒補：加開補課；已經補了就沒有', () => {
+    expect(label({ status: 'cancelled' })).toBe('加開補課');
+    expect(label({ status: 'cancelled', madeUpBy: { id: 'm' } as never })).toBeNull();
+  });
+  it('已開始、有出勤事件、還沒點名：點名（沒開始、點過、沒事件都不露）', () => {
+    expect(label({ eventId: 'e' })).toBe('點名');
+    expect(label({ eventId: 'e', sessionDate: '2026-09-30', startTime: '20:00' })).toBe('點名');
+    expect(label({ eventId: 'e', startTime: '18:00' })).toBeNull();
+    expect(label({ eventId: 'e', attendanceTakenAt: '2026-10-01T09:00:00Z' })).toBeNull();
+    expect(label({ eventId: null })).toBeNull();
+  });
+  it('沒有老師：指派；已開始沒點名的先點名', () => {
+    expect(label({ assignmentStatus: 'unassigned', startTime: '18:00' })).toBe('指派');
+    expect(label({ assignmentStatus: 'unassigned', eventId: 'e' })).toBe('點名');
+  });
+  it('上完了（completed）不露', () => {
+    expect(label({ status: 'completed', eventId: 'e' })).toBeNull();
   });
 });
 

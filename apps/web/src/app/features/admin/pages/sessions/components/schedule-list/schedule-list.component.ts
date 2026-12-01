@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { CampusContextService } from '@core/campus-context.service';
 import type { Session } from '@core/sessions.service';
-import { isLive, type StartGroup } from '../../schedule-day.util';
+import { blockAction, isLive, type BlockActionKey, type StartGroup } from '../../schedule-day.util';
 import { PickClickDirective, type SchedulePickRequest } from '../pick-click.directive';
 import type { ScheduleMenuRequest } from '../schedule-gantt/schedule-gantt.component';
 import { SessionTagsComponent } from '../session-tags/session-tags.component';
@@ -22,7 +22,7 @@ export class ScheduleListComponent {
   readonly now = input.required<Date>();
   /** 週視圖的窄欄：只寫結束時間與老師（A6 `list(ss, true)`） */
   readonly compact = input(false);
-  /** 快速選取模式：勾選框只在這時（或那堂已勾）出現（A6 schedule.css:50–51） */
+  /** 勾選課堂模式：勾選框實起來（平常淡淡的，#2621 C-26） */
   readonly picking = input(false);
 
   /** 頂欄只看某一分校時，每列寫分校名是重複的（A6 沒畫）；看全部分校才需要區分 */
@@ -31,7 +31,9 @@ export class ScheduleListComponent {
 
   readonly pickToggle = output<SchedulePickRequest>();
   readonly menu = output<ScheduleMenuRequest>();
-  /** 手機長按一堂（A6）：頁面勾起它並打開快速選取面板 */
+  /** 課塊上露出的動作（#2621 C-26） */
+  readonly act = output<{ key: BlockActionKey; session: Session }>();
+  /** 手機長按一堂（A6）：頁面勾起它並打開勾選課堂面板 */
   readonly longPress = output<string>();
 
   /** 長按已觸發：接下來那一下 click 不再開選單 */
@@ -66,6 +68,10 @@ export class ScheduleListComponent {
       return;
     }
     this.menu.emit({ event, session: s });
+  }
+
+  protected blockAction(s: Session) {
+    return blockAction(s, this.now());
   }
 
   protected live(s: Session): boolean {
