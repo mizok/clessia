@@ -298,7 +298,7 @@ describe('ClassLogSheetComponent', () => {
    * 讀取失敗時**不能讓人若無其事地存檔** —— 表單是空的，
    * 但庫裡可能有內容，存下去就是覆蓋。
    */
-  it('讀取失敗時警告存檔會覆蓋既有內容', async () => {
+  it('讀取失敗時不給存檔（會覆蓋既有內容），只給重試', async () => {
     listMock.mockReturnValue(throwError(() => new Error('boom')));
     await TestBed.configureTestingModule({
       imports: [ClassLogSheetComponent],
@@ -316,6 +316,20 @@ describe('ClassLogSheetComponent', () => {
     await f.whenStable();
     f.detectChanges();
 
-    expect(f.nativeElement.textContent).toContain('會覆蓋');
+    // 表單不出現（存檔會覆蓋既有內容），只剩說明與重試
+    expect(f.nativeElement.textContent).toContain('沒有讀到教學紀錄');
+    expect(f.nativeElement.querySelector('textarea')).toBeNull();
+
+    // 重試重打一次，成功後表單才出現
+    const before = listMock.mock.calls.length;
+    listMock.mockReturnValue(of({ data: [] }));
+    const retry = Array.from(
+      (f.nativeElement as HTMLElement).querySelectorAll('app-load-failed button'),
+    ).find((b) => b.textContent?.includes('重試')) as HTMLButtonElement;
+    retry.click();
+    f.detectChanges();
+    expect(listMock.mock.calls.length).toBe(before + 1);
+    expect(f.nativeElement.textContent).not.toContain('沒有讀到教學紀錄');
+    expect(f.nativeElement.querySelector('textarea')).not.toBeNull();
   });
 });

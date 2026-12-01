@@ -1,3 +1,17 @@
-<app-empty-state icon="pi pi-exclamation-circle" title="載入失敗" [description]="description()">
-  <p-button label="重試" icon="pi pi-refresh" (onClick)="retry.emit()" />
-</app-empty-state>
+@if (compact()) {
+  <!-- 小塊／sheet／摺疊列用：一行說明＋重試，不佔整個空狀態版面（#2621 C-29） -->
+  <div class="load-failed--compact flex flex-wrap items-center gap-x-3 gap-y-2 py-3" role="alert">
+    <p class="m-0 text-base text-zinc-700">{{ description() }}</p>
+    <p-button
+      label="重試"
+      icon="pi pi-refresh"
+      size="small"
+      [outlined]="true"
+      (onClick)="retry.emit()"
+    />
+  </div>
+} @else {
+  <app-empty-state icon="pi pi-exclamation-circle" title="載入失敗" [description]="description()">
+    <p-button label="重試" icon="pi pi-refresh" (onClick)="retry.emit()" />
+  </app-empty-state>
+}

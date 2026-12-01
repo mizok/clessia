@@ -225,7 +225,36 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     }).compileComponents();
     fixture = TestBed.createComponent(ArrivalRosterSheetComponent);
     fixture.detectChanges();
-    expect(text()).toContain('讀取失敗');
+    expect(text()).toContain('沒有讀到到班名單');
     expect(text()).not.toContain('到 0／0');
+  });
+
+  it('名單讀取失敗 → 按重試重打一次，成功後畫出名單（C-29）', async () => {
+    let calls = 0;
+    await TestBed.configureTestingModule({
+      imports: [ArrivalRosterSheetComponent],
+      providers: [
+        { provide: DynamicDialogConfig, useValue: { data: INPUT } },
+        { provide: DynamicDialogRef, useValue: { close: closeMock } },
+        {
+          provide: AttendanceService,
+          useValue: {
+            roster: () =>
+              ++calls === 1 ? throwError(() => new Error('boom')) : of({ students: [] }),
+            checkIn: checkInMock,
+          },
+        },
+      ],
+    }).compileComponents();
+    fixture = TestBed.createComponent(ArrivalRosterSheetComponent);
+    fixture.detectChanges();
+    const retry = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('app-load-failed button'),
+    ).find((b) => b.textContent?.includes('重試')) as HTMLButtonElement;
+    retry.click();
+    fixture.detectChanges();
+    expect(calls).toBe(2);
+    expect(text()).not.toContain('沒有讀到');
+    expect(text()).toContain('到 0／0');
   });
 });

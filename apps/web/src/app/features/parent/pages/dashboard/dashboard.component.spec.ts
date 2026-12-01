@@ -46,6 +46,8 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
   let load: ReturnType<typeof vi.fn>;
   let setActiveChild: ReturnType<typeof vi.fn>;
   let activeChildId: ReturnType<typeof signal<string | null>>;
+  /** 各 API 被打了幾次：重試只能重打那一節，其他節的次數不能增加 */
+  let calls: Record<string, number>;
 
   function create(
     opts: {
@@ -61,6 +63,8 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       kids?: Array<{ id: string; name: string }>;
       /** 近 7 天的成績列（只有考試那一節有東西時用） */
       scores?: unknown[];
+      /** 換掉成績回應（讓它先失敗再成功時用） */
+      scoresResponse?: () => Observable<unknown>;
     } = {},
   ) {
     load = vi.fn();
@@ -158,10 +162,12 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
           provide: ParentGradesService,
           useValue: {
             list: () =>
-              of({
-                data: opts.scores ?? [],
-                meta: { total: 0, page: 1, pageSize: 50, recentCount: 0, periods: [] },
-              }),
+              opts.scoresResponse
+                ? opts.scoresResponse()
+                : of({
+                    data: opts.scores ?? [],
+                    meta: { total: 0, page: 1, pageSize: 50, recentCount: 0, periods: [] },
+                  }),
           },
         },
         {
@@ -171,6 +177,21 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       ],
     });
     fixture = TestBed.createComponent(DashboardComponent);
+    calls = { sessions: 0, checkins: 0, invoices: 0, scores: 0, logs: 0, catalog: 0 };
+    const count = (token: unknown, method: string, name: string) => {
+      const svc = TestBed.inject(token as never) as Record<string, (...a: unknown[]) => unknown>;
+      const orig = svc[method]!;
+      svc[method] = (...a: unknown[]) => {
+        calls[name]!++;
+        return orig(...a);
+      };
+    };
+    count(ParentSessionsService, 'list', 'sessions');
+    count(ParentSessionsService, 'homework', 'logs');
+    count(ParentAttendanceService, 'checkins', 'checkins');
+    count(ParentBillingService, 'list', 'invoices');
+    count(ParentGradesService, 'list', 'scores');
+    count(ParentApplicationsService, 'catalog', 'catalog');
     fixture.componentRef.setInput('page', {
       label: '首頁',
       relativePath: '',
@@ -229,6 +250,80 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
   it('課表讀不到：那一節說讀不到，其他節照常', () => {
     create({ sessionsFail: true });
     expect(el().textContent).toContain('沒有讀到課表');
+    expect(el().querySelector('.dashboard__pay')).toBeTruthy();
+  });
+
+  const clickRetry = () => {
+    const retry = Array.from(el().querySelectorAll('app-load-failed button')).find((b) =>
+      b.textContent?.includes('重試'),
+    ) as HTMLButtonElement;
+    retry.click();
+    fixture.detectChanges();
+  };
+
+  it('課表讀不到：按重試只重打課表，成功後那一節換成課，其他節不被清掉（C-29）', () => {
+    let n = 0;
+    create({
+      sessions: () =>
+        ++n === 1
+          ? throwError(() => new Error('boom'))
+          : of({ data: [ses(TODAY, { className: '國三數學' })] }),
+    });
+    expect(el().textContent).toContain('沒有讀到課表');
+    clickRetry();
+    // 只重打課表：其他五支各自仍只被打過一次，整頁沒有重載
+    expect(calls).toEqual({
+      sessions: 2,
+      checkins: 1,
+      invoices: 1,
+      scores: 1,
+      logs: 1,
+      catalog: 1,
+    });
+    expect(el().textContent).not.toContain('沒有讀到課表');
+    expect(el().querySelector('.dashboard__lesson')?.textContent).toContain('國三數學');
+    expect(el().querySelector('.dashboard__pay')).toBeTruthy();
+  });
+
+  it('成績讀不到：按重試只重打成績，成功後考試那一節出現，其他節不動（C-29）', () => {
+    let n = 0;
+    create({
+      scoresResponse: () =>
+        ++n === 1
+          ? throwError(() => new Error('boom'))
+          : of({
+              data: [
+                {
+                  id: 's1',
+                  type: 'school_exam',
+                  examName: '第三次小考',
+                  examDate: '2026-10-20',
+                  subjectName: null,
+                  className: '國三數學',
+                  createdAt: '2026-10-20T08:00:00Z',
+                  score: 80,
+                  totalScore: 100,
+                  status: 'scored',
+                  description: null,
+                  teacherName: null,
+                  recordedByName: null,
+                },
+              ],
+              meta: { total: 1, page: 1, pageSize: 50, recentCount: 1, periods: [] },
+            }),
+    });
+    expect(el().textContent).toContain('沒有讀到成績');
+    clickRetry();
+    expect(calls).toEqual({
+      sessions: 1,
+      checkins: 1,
+      invoices: 1,
+      scores: 2,
+      logs: 1,
+      catalog: 1,
+    });
+    expect(el().textContent).not.toContain('沒有讀到成績');
+    expect(el().textContent).toContain('第三次小考');
     expect(el().querySelector('.dashboard__pay')).toBeTruthy();
   });
 
