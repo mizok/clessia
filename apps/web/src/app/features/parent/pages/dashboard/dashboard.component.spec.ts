@@ -44,6 +44,7 @@ const ses = (date: string, over: Partial<ParentSession> = {}): ParentSession => 
 describe('DashboardComponent（A6 p-dashboard）', () => {
   let fixture: ComponentFixture<DashboardComponent>;
   let load: ReturnType<typeof vi.fn>;
+  let setActiveChild: ReturnType<typeof vi.fn>;
   let activeChildId: ReturnType<typeof signal<string | null>>;
 
   function create(
@@ -53,9 +54,16 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       totalDue?: number;
       /** 換掉課表回應（換孩子、指定課堂時用） */
       sessions?: (childId: string) => Observable<{ data: ParentSession[] }>;
+      /** 目錄（加選推薦）；預設空 */
+      catalog?: unknown[];
+      /** 帳單 meta 各孩子的待繳（多孩子時其他孩子的提示，#2621 C-19） */
+      dueByChild?: Record<string, number>;
+      kids?: Array<{ id: string; name: string }>;
+      exams?: boolean;
     } = {},
   ) {
     load = vi.fn();
+    setActiveChild = vi.fn();
     activeChildId = signal<string | null>(null);
     TestBed.configureTestingModule({
       imports: [DashboardComponent],
@@ -66,12 +74,12 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
           useValue: {
             load,
             // 不能留 `[]`：「0 個孩子卻有 activeChildId」是不存在的狀態（#749 的 gate 會擋掉）
-            children: () => [{ id: 'child-1', name: '林子晴' }],
+            children: () => opts.kids ?? [{ id: 'child-1', name: '林子晴' }],
             activeChildId: activeChildId.asReadonly(),
             activeChild: () => ({ id: 'child-1', name: '林子晴' }),
             status: () => 'ready' as const,
-            canSwitch: () => false,
-            setActiveChild: vi.fn(),
+            canSwitch: () => (opts.kids?.length ?? 1) > 1,
+            setActiveChild,
           },
         },
         { provide: SystemClockService, useValue: { nowEpochMs: () => NOW } },
@@ -116,7 +124,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
         {
           provide: ParentBillingService,
           useValue: {
-            list: () =>
+            list: (q: { childId: string }) =>
               of({
                 data: [
                   {
@@ -137,7 +145,9 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
                   total: 1,
                   page: 1,
                   pageSize: 50,
-                  totalDue: opts.totalDue ?? 4800,
+                  totalDue: opts.dueByChild?.[q.childId] ?? opts.totalDue ?? 4800,
+                  counts: { pending: 2, paid: 0, voided: 0 },
+                  overdueSince: opts.dueByChild ? '2026-10-10' : null,
                   paymentInfo: [],
                 },
               }),
@@ -153,7 +163,10 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
               }),
           },
         },
-        { provide: ParentApplicationsService, useValue: { catalog: () => of({ data: [] }) } },
+        {
+          provide: ParentApplicationsService,
+          useValue: { catalog: () => of({ data: opts.catalog ?? [] }) },
+        },
       ],
     });
     fixture = TestBed.createComponent(DashboardComponent);
@@ -394,6 +407,56 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(animated).toContain(h2);
       expect(count.textContent?.trim()).toBe('2 堂');
       expect(animated).toContain(count);
+    });
+  });
+
+  // ── #2621 設計審查 ──
+
+  describe('多孩子（C-19）', () => {
+    const KIDS = [
+      { id: 'child-1', name: '林子晴' },
+      { id: 'child-2', name: '林子豪' },
+    ];
+
+    it('其他孩子有待繳 → 待繳條下一列寫他的名字、張數、金額、逾期；點了切過去', () => {
+      create({ kids: KIDS, dueByChild: { 'child-1': 0, 'child-2': 12000 } });
+      const row = el().querySelector<HTMLButtonElement>('.sibling-dues__row')!;
+      expect(row.textContent).toContain('林子豪');
+      expect(row.textContent).toContain('還有 2 張待繳 · 12,000 元');
+      expect(row.textContent).toContain('逾期 12 天');
+      row.click();
+      expect(setActiveChild).toHaveBeenCalledWith('child-2');
+    });
+
+    it('其他孩子都沒有待繳、或只有一個孩子 → 不出現那一列', () => {
+      create({ kids: KIDS, dueByChild: { 'child-1': 4800, 'child-2': 0 } });
+      expect(el().querySelector('.sibling-dues')).toBeNull();
+      TestBed.resetTestingModule();
+      create();
+      expect(el().querySelector('.sibling-dues')).toBeNull();
+    });
+  });
+
+  describe('沒課的孩子（C-36、C-41）', () => {
+    it('兩週沒課、沒報名 → 色面寫「目前沒有報名的課」，兩個空節收成一行「想幫 X 報名？」', () => {
+      create({ sessions: () => of({ data: [] }) });
+      expect(el().querySelector('h1')?.textContent).toContain('目前沒有報名的課。');
+      expect(el().querySelector('.dashboard__quiet')?.textContent).toContain('想幫林子晴報名？');
+      expect(el().querySelector('#dash-today')).toBeNull();
+      expect(el().querySelector('#dash-exam')).toBeNull();
+    });
+
+    it('有報名只是兩週沒課 → 照舊寫今天沒有課，空節合成一行並附兩個連結', () => {
+      create({
+        sessions: () => of({ data: [] }),
+        catalog: [{ classId: 'c1', enrolled: true, slots: [], remainingSeats: 3 }],
+      });
+      expect(el().querySelector('h1')?.textContent).toContain('今天沒有課。');
+      const quiet = el().querySelector('.dashboard__quiet')!;
+      expect(quiet.textContent).toContain('接下來兩週沒有課，前後 7 天也沒有考試。');
+      expect(quiet.querySelectorAll('a').length).toBe(2);
+      expect(el().textContent).not.toContain('0 堂');
+      expect(el().textContent).not.toContain('0 場');
     });
   });
 });
