@@ -12,23 +12,31 @@
     } @else if (narrowed()) {
       符合篩選的 {{ total() }} 位學生。
     } @else if (todayCounts(); as today) {
-      {{ summary().total }} 位學生，<br />今天有 {{ today.any }} 位有課。
+      <!-- #2621 C-27：今天 0 位有課就退回只講總數；該到沒到是點得到的（套那個篩選） -->
+      @if (today.any > 0) {
+        <!-- 中文句子不能讓排版器斷行（斷行會變成字間空白） -->
+        <!-- prettier-ignore -->
+        <span>{{ summary().total }} 位學生，<br />今天 {{ today.any }} 位有課@if (today.missing > 0) {，<button type="button" class="cursor-pointer border-0 bg-transparent p-0 text-left [font:inherit] text-inherit underline decoration-2 underline-offset-[0.15em]" data-testid="band-missing" (click)="onTodayChange('missing')">{{ today.missing }} 位該到沒到</button>}。</span>
+      } @else {
+        {{ summary().total }} 位學生。
+      }
     } @else {
       {{ summary().total }} 位學生。
     }
   </ng-container>
 </app-page-open>
 
-<div class="bg-zinc-100">
+<!-- #2621 C-48：手機捲下去搜尋與篩選還在（吸頂）；頂欄在殼層捲動區外，top-0 就是視窗頂 -->
+<div class="bg-zinc-100 max-wide:sticky max-wide:top-0 max-wide:z-10">
   <div
     class="page-wrap clessia-filter-bar flex flex-col items-start gap-3 py-3 wide:min-h-16 wide:flex-row wide:flex-wrap wide:items-center wide:gap-4"
     role="search"
     aria-label="篩選學生"
   >
-    <!-- 手機：搜尋框滿寬一列，下一行右靠「篩選」；桌機 contents 攤平，「篩選」在右群組（A6） -->
-    <div class="flex w-full flex-wrap items-center gap-2 wide:contents">
+    <!-- 手機：搜尋框＋「篩選」同一列（#2621 C-27）；桌機 contents 攤平，「篩選」在右群組（A6） -->
+    <div class="flex w-full items-center gap-2 wide:contents">
       <div
-        class="clessia-filter-search min-w-full wide:min-w-0 wide:w-[25rem] wide:max-w-[25rem] wide:flex-none"
+        class="clessia-filter-search min-w-0 flex-1 wide:w-[25rem] wide:max-w-[25rem] wide:flex-none"
       >
         <p-iconfield iconPosition="left">
           <p-inputicon styleClass="pi pi-search" />
@@ -43,10 +51,8 @@
           />
         </p-iconfield>
       </div>
-      <!-- 手機：強制換行，「篩選」落到搜尋列下一行（A6） -->
-      <div class="order-1 h-0 w-full wide:hidden" aria-hidden="true"></div>
       <app-page-actions
-        class="order-2 ml-auto wide:order-2"
+        class="flex-none wide:ml-auto"
         [primary]="primaryAction"
         (primaryClick)="openCreateDialog()"
       >
@@ -259,18 +265,24 @@
       }
 
       <div>
-        @for (chapter of chapters(); track chapter.grade + chapter.rows[0].id) {
+        @for (chapter of chapters(); track chapter.grade + chapter.rows[0].id; let i = $index) {
+          @let tally = chapterTally(chapter.grade);
           <section
             class="grid grid-cols-1 gap-3 border-b border-zinc-200 py-6 wide:grid-cols-[13rem_minmax(0,1fr)] wide:gap-8 wide:py-8"
             [attr.aria-label]="gradeLabels[chapter.grade]"
             [attr.data-chapter]="chapter.grade"
           >
+            <!-- #2621 C-28：章被分頁切斷時寫本頁有幾位，章尾說剩下的在下一頁 -->
             <app-chapter-head
               class="block"
               [name]="gradeLabels[chapter.grade]"
-              [count]="chapterTally(chapter.grade)"
+              [count]="tally"
               unit="位"
-            />
+            >
+              @if (tally !== null && chapter.rows.length < tally) {
+                · 本頁 {{ chapter.rows.length }} 位
+              }
+            </app-chapter-head>
             <ul
               class="m-0 grid list-none grid-cols-1 gap-0 p-0 wide:grid-cols-[repeat(auto-fill,minmax(150px,1fr))] wide:gap-x-6 wide:gap-y-1"
             >
@@ -349,6 +361,16 @@
                 </li>
               }
             </ul>
+            @if (restOnNextPage(chapter, i); as rest) {
+              <button
+                type="button"
+                class="inline-flex min-h-11 cursor-pointer items-center justify-self-start border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-4 wide:col-start-2"
+                data-testid="chapter-rest"
+                (click)="onPage(currentPage() + 1)"
+              >
+                另外 {{ rest }} 位在下一頁 →
+              </button>
+            }
           </section>
         }
       </div>

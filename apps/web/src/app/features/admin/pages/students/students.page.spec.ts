@@ -621,11 +621,11 @@ describe('StudentsPage', () => {
       parentNames: [],
       ...extra,
     });
-    const respond = (data: Row[], summary: Row = {}, page = 1) => {
+    const respond = (data: Row[], summary: Row = {}, page = 1, total = data.length) => {
       const subject = pending.at(-1)!.subject;
       subject.next({
         data,
-        meta: { total: data.length, page, pageSize: 20, totalPages: 1 },
+        meta: { total, page, pageSize: 20, totalPages: Math.ceil(total / 20) },
         summary: {
           total: data.length,
           activeCount: 120,
@@ -644,17 +644,20 @@ describe('StudentsPage', () => {
     const lastCall = () =>
       studentsServiceMock.list.mock.calls.at(-1)![0] as Record<string, unknown>;
 
-    it('工具列（A6）：「篩選」在右群組（page-actions 裡）；搜尋滿寬一列並有手機斷行', () => {
+    it('工具列：「篩選」在右群組（page-actions 裡）；手機搜尋框＋篩選同一列、整條吸頂（#2621 C-27／C-48）', () => {
       respond([row('a', '王一', 'J3')]);
       expect(root().querySelector('app-page-actions app-filter-toggle')).not.toBeNull();
 
       const search = root().querySelector('.clessia-filter-search') as HTMLElement;
-      expect(search.classList.contains('min-w-full')).toBe(true);
+      expect(search.classList).toContain('flex-1');
+      expect(search.classList).not.toContain('min-w-full');
       expect(search.classList.contains('wide:w-[25rem]')).toBe(true);
-      // 手機斷行 div：讓「篩選」落到搜尋列下一行
       const wrap = search.parentElement as HTMLElement;
-      expect(wrap.classList.contains('flex-wrap')).toBe(true);
-      expect(wrap.querySelector(':scope > div.order-1.w-full.h-0')).not.toBeNull();
+      expect(wrap.classList.contains('flex-wrap')).toBe(false);
+      expect(wrap.querySelector(':scope > div.order-1.w-full.h-0')).toBeNull();
+      const bar = root().querySelector('[role="search"]')!.parentElement!;
+      expect(bar.classList).toContain('max-wide:sticky');
+      expect(bar.classList).toContain('max-wide:top-0');
     });
 
     it('篩選面板是浮層（Popover）：沒打開時不在 DOM，打開後在 body 上、不在頁面內', () => {
@@ -729,15 +732,78 @@ describe('StudentsPage', () => {
       expect(items[2].textContent).toContain('退班');
     });
 
-    it('色面標題：有算今天就寫「今天有 M 位有課」；搜尋中改「符合篩選的 N 位」', () => {
-      respond([row('a', '王一', 'J3')]);
-      const title = () => root().querySelector('app-page-open')!.textContent!.replace(/\s+/g, '');
-      expect(title()).toContain('1位學生，今天有3位有課。');
+    describe('色面標題（#2621 C-27）', () => {
+      // 不刪空白：中文句子中間不能冒出排版斷行造成的空格
+      const title = () =>
+        root().querySelector('app-page-open h1')!.textContent!.replace(/\s+/g, ' ').trim();
+      const missing = () => root().querySelector<HTMLButtonElement>('[data-testid="band-missing"]');
 
-      type('王');
-      vi.advanceTimersByTime(300);
-      respond([row('a', '王一', 'J3')]);
-      expect(title()).toContain('符合篩選的1位學生。');
+      it('今天有課：「今天 M 位有課，K 位該到沒到。」，該到沒到點了套那個篩選', () => {
+        respond([row('a', '王一', 'J3')]);
+        expect(title()).toBe('1 位學生，今天 3 位有課，1 位該到沒到。');
+
+        missing()!.click();
+        expect(lastCall()['today']).toBe('missing');
+      });
+
+      it('沒有人該到沒到：只寫幾位有課，沒有那顆鈕', () => {
+        respond([row('a', '王一', 'J3')], {
+          today: { any: 3, arrived: 3, not_yet: 0, missing: 0, on_leave: 0 },
+        });
+        expect(title()).toBe('1 位學生，今天 3 位有課。');
+        expect(missing()).toBeNull();
+      });
+
+      it('今天 0 位有課：退回只講總數', () => {
+        respond([row('a', '王一', 'J3')], {
+          today: { any: 0, arrived: 0, not_yet: 0, missing: 0, on_leave: 0 },
+        });
+        expect(title()).toBe('1 位學生。');
+      });
+
+      it('搜尋中改「符合篩選的 N 位」', () => {
+        respond([row('a', '王一', 'J3')]);
+        type('王');
+        vi.advanceTimersByTime(300);
+        respond([row('a', '王一', 'J3')]);
+        expect(title()).toBe('符合篩選的 1 位學生。');
+      });
+    });
+
+    describe('章被分頁切斷（#2621 C-28）', () => {
+      const j3 = (n: number, from = 0) =>
+        Array.from({ length: n }, (_, i) => row(`j${from + i}`, `學生${from + i}`, 'J3'));
+      const chapter = () => root().querySelector('[data-chapter="J3"]')!;
+      const rest = () => chapter().querySelector<HTMLButtonElement>('[data-testid="chapter-rest"]');
+
+      it('最後一章接到下一頁：章頭寫「48 位 · 本頁 N 位」，章尾「另外 M 位在下一頁 →」點了翻頁', () => {
+        respond([row('p', '王一', 'P5'), ...j3(19)], {}, 1, 49);
+        expect(
+          chapter().querySelector('app-chapter-head')!.textContent!.replace(/\s+/g, ' '),
+        ).toContain('48 位 · 本頁 19 位');
+        expect(rest()!.textContent!.trim()).toBe('另外 29 位在下一頁 →');
+
+        rest()!.click();
+        expect(lastCall()['page']).toBe(2);
+      });
+
+      it('整章都在本頁：章頭不寫本頁、沒有章尾', () => {
+        respond([row('p', '王一', 'P5'), ...j3(2)], {
+          byGrade: [
+            { grade: 'P5', count: 1 },
+            { grade: 'J3', count: 2 },
+          ],
+        });
+        expect(chapter().textContent).not.toContain('本頁');
+        expect(rest()).toBeNull();
+      });
+
+      it('第 2 頁開頭接上一頁的章：前面頁有幾位不知道，不寫章尾數字（章頭照寫本頁）', () => {
+        (component as any).onPage(2);
+        respond(j3(20, 20), {}, 2, 70);
+        expect(chapter().textContent).toContain('本頁 20 位');
+        expect(rest()).toBeNull();
+      });
     });
 
     it('按「該到沒到」帶 today=missing 重查，篩選鈕寫出目前條件', () => {
