@@ -241,6 +241,41 @@ describe('ContactBookRosterComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('都寫完了');
   });
 
+  it('名單讀取失敗：說沒讀到、按重試重打兩支查詢，成功後出現名單（C-29）', async () => {
+    missingMock.mockReset();
+    listMock.mockReset();
+    missingMock
+      .mockReturnValueOnce(throwError(() => new Error('boom')))
+      .mockReturnValue(of({ data: [missing('s1', '王小明')], meta: { total: 1 } }));
+    listMock.mockReturnValue(of({ data: [], meta: { total: 0 } }));
+
+    await TestBed.configureTestingModule({
+      imports: [ContactBookRosterComponent],
+      providers: [
+        { provide: DynamicDialogConfig, useValue: { data: INPUT } },
+        { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        { provide: ContactBookService, useValue: { missing: missingMock, list: listMock } },
+        { provide: DialogService, useValue: { open: openMock } },
+        ...PROVIDERS,
+      ],
+    }).compileComponents();
+    const f = TestBed.createComponent(ContactBookRosterComponent);
+    f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('沒有讀到聯絡簿名單');
+    expect(f.nativeElement.textContent).not.toContain('王小明');
+
+    const retry = Array.from((f.nativeElement as HTMLElement).querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('重試'),
+    ) as HTMLButtonElement;
+    retry.click();
+    f.detectChanges();
+
+    expect(missingMock).toHaveBeenCalledTimes(2);
+    expect(listMock).toHaveBeenCalledTimes(2);
+    expect(f.nativeElement.textContent).not.toContain('沒有讀到');
+    expect(f.nativeElement.textContent).toContain('王小明');
+  });
+
   it('查詢失敗不開對話框，並說出錯誤', async () => {
     await render();
     listMock.mockReturnValue(throwError(() => new Error('boom')));
@@ -248,6 +283,6 @@ describe('ContactBookRosterComponent', () => {
     fixture.detectChanges();
 
     expect(openMock).not.toHaveBeenCalled();
-    expect(fixture.nativeElement.textContent).toContain('讀取失敗');
+    expect(fixture.nativeElement.textContent).toContain('沒有讀到聯絡簿名單');
   });
 });

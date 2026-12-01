@@ -26,6 +26,7 @@ import { StatusDotComponent } from '@shared/components/status/status-dot/status-
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switcher.component';
+import { SiblingDuesComponent } from '../../shared/sibling-dues/sibling-dues.component';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import {
   INVOICE_ITEM_TYPE_LABELS,
@@ -41,6 +42,7 @@ import {
 } from './payments.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import type { Subscription } from 'rxjs';
+import { MessageService } from 'primeng/api';
 
 const PAGE_SIZE = 20;
 
@@ -59,6 +61,7 @@ const PAGE_SIZE = 20;
     ChildSwitcherComponent,
     ChildScopeGateComponent,
     EmptyStateComponent,
+    SiblingDuesComponent,
   ],
   templateUrl: './payments.page.html',
 })
@@ -66,6 +69,7 @@ export class PaymentsPage implements OnInit {
   readonly page = input.required<RouteObj>();
 
   private readonly childScope = inject(ChildScopeService);
+  private readonly messageService = inject(MessageService);
   private readonly billingService = inject(ParentBillingService);
   protected readonly today = inject(SystemClockService).todayTaipei;
 
@@ -158,7 +162,12 @@ export class PaymentsPage implements OnInit {
     navigator.clipboard
       .writeText(text)
       .then(() => this.copiedText.set(text))
-      .catch(() => undefined); // 權限被拒時帳戶資訊本來就選得到，不跳錯
+      .catch(() =>
+        this.messageService.add({
+          severity: 'warn',
+          summary: '無法自動複製，請長按文字複製',
+        }),
+      );
   }
 
   protected latestPaymentDate(invoice: ParentInvoice): string | null {

@@ -166,7 +166,11 @@
               }
             </ul>
           } @else {
-            <p class="m-0 py-6 text-zinc-700">沒有讀到課表，可能是連線問題。</p>
+            <app-load-failed
+              compact
+              description="沒有讀到課表，可能是連線問題"
+              (retry)="retrySessions()"
+            />
           }
         </section>
       }
@@ -247,7 +251,11 @@
                 }
               </ul>
             } @else {
-              <p class="m-0 py-6 text-zinc-700">沒有讀到成績，可能是連線問題。</p>
+              <app-load-failed
+                compact
+                description="沒有讀到成績，可能是連線問題"
+                (retry)="retryScores()"
+              />
             }
           </section>
         }

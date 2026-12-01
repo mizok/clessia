@@ -14,6 +14,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { ClassLogsService, type ClassLog } from '@core/class-logs.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 /** 開啟這個面板需要的最小資料 —— 課堂卡上都有 */
 export interface ClassLogSheetInput {
@@ -34,7 +35,7 @@ export interface ClassLogSheetInput {
  */
 @Component({
   selector: 'app-class-log-sheet',
-  imports: [DialogFrameComponent, FormsModule, ButtonModule],
+  imports: [DialogFrameComponent, FormsModule, ButtonModule, LoadFailedComponent],
   templateUrl: './class-log-sheet.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -72,7 +73,9 @@ export class ClassLogSheetComponent {
     this.load();
   }
 
-  private load(): void {
+  protected load(): void {
+    this.loadError.set(false);
+    this.loading.set(true);
     this.classLogs
       .list({ classId: this.input.classId, from: this.input.logDate, to: this.input.logDate })
       .pipe(takeUntilDestroyed(this.destroyRef))
