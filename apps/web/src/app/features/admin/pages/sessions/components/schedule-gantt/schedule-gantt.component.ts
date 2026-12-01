@@ -1,6 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import type { Session } from '@core/sessions.service';
-import { isLive, toMin, type GanttLayout } from '../../schedule-day.util';
+import {
+  blockAction,
+  isLive,
+  toMin,
+  type BlockActionKey,
+  type GanttLayout,
+} from '../../schedule-day.util';
 import { PickClickDirective, type SchedulePickRequest } from '../pick-click.directive';
 import { SessionTagsComponent } from '../session-tags/session-tags.component';
 
@@ -31,11 +37,13 @@ export class ScheduleGanttComponent {
   /** 「現在」：只在今天才畫線，由頁面在載入時給 */
   readonly now = input.required<Date>();
   readonly isToday = input(false);
-  /** 快速選取模式（桌機）：每塊的勾選框都露出來，不用滑過 */
+  /** 勾選課堂模式（桌機）：每塊的勾選框都實起來（平常淡淡的，#2621 C-26） */
   readonly picking = input(false);
 
   readonly pickToggle = output<SchedulePickRequest>();
   readonly menu = output<ScheduleMenuRequest>();
+  /** 課塊上露出的動作（#2621 C-26） */
+  readonly act = output<{ key: BlockActionKey; session: Session }>();
 
   protected readonly lab = LAB;
   protected readonly hours = computed(() => this.layout().endHour - this.layout().startHour);
@@ -80,6 +88,10 @@ export class ScheduleGanttComponent {
     if (s.status === 'cancelled') return 'cancelled';
     if (s.status === 'completed') return 'done';
     return isLive(s, this.now()) ? 'live' : 'next';
+  }
+
+  protected blockAction(s: Session) {
+    return blockAction(s, this.now());
   }
 
   protected selected(s: Session): boolean {
