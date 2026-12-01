@@ -9,7 +9,7 @@ import { firstValueFrom } from 'rxjs';
 import { type Session, SessionsService } from '@core/sessions.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
-import { extractErrorMessage } from '@shared/utils/api-error.util';
+import { operationErrorMessage } from '@shared/utils/api-error.util';
 
 /**
  * 關窗時回給課表的結果。`linked: false`＝課加開了、但沒連上補課（第二支失敗），課表要提醒去補指定。
@@ -99,7 +99,7 @@ export class SessionAddMakeupDialogComponent {
         )
       ).data;
     } catch (err) {
-      this.submitError.set(extractErrorMessage(err, '加開失敗，請稍後再試'));
+      this.submitError.set(operationErrorMessage(err, '加開補課'));
       this.isSubmitting.set(false);
       return;
     }

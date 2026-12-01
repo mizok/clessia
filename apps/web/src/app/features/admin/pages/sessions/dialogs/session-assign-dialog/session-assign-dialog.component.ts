@@ -15,6 +15,7 @@ interface SessionAssignDialogData {
 }
 
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { operationErrorMessage } from '@shared/utils/api-error.util';
 @Component({
   selector: 'app-session-assign-dialog',
   imports: [DialogFrameComponent, ReactiveFormsModule, SelectModule, InlineNoticeComponent],
@@ -101,8 +102,8 @@ export class SessionAssignDialogComponent implements OnInit {
           this.submitError.set(conflictMessage);
           this.isSubmitting.set(false);
         },
-        error: (err: { error?: { error?: string; message?: string } }) => {
-          this.submitError.set(err.error?.error ?? err.error?.message ?? '指派失敗，請稍後再試');
+        error: (err: unknown) => {
+          this.submitError.set(operationErrorMessage(err, '指派老師'));
           this.isSubmitting.set(false);
         },
       });

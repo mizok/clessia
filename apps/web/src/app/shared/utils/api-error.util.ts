@@ -38,3 +38,22 @@ export function extractErrorMessage(err: unknown, fallback = '請稍後再試'):
 
   return fallback;
 }
+
+/**
+ * 操作失敗的說明（#2621 C-29 後半，rules/ui-wording「操作失敗」）：帶原因與下一步，**網路與權限分開講**。
+ * 連不上（status 0）與沒權限（403）用固定句；其餘用伺服器的那句（業務錯誤本來就寫好了原因），
+ * 都沒有才退回「〇〇沒有完成，請再試一次。」。`what` 是動作名，例：「調課」。
+ * 不要求 `HttpErrorResponse` 實例：呼叫端拿到的常是 `{ status, error }` 形狀的物件
+ */
+export function operationErrorMessage(err: unknown, what: string): string {
+  const e = (err ?? {}) as { status?: number; error?: unknown };
+  if (e.status === 0) return `連不上伺服器，${what}沒有完成。檢查網路後再試一次。`;
+  if (e.status === 403) return `你沒有${what}的權限，請找有權限的管理員。`;
+  const body = e.error as { error?: unknown; message?: unknown } | string | undefined;
+  if (typeof body === 'string' && body.trim()) return body;
+  if (body && typeof body === 'object') {
+    if (typeof body.error === 'string' && body.error.trim()) return body.error;
+    if (typeof body.message === 'string' && body.message.trim()) return body.message;
+  }
+  return extractErrorMessage(err, `${what}沒有完成，請再試一次。`);
+}

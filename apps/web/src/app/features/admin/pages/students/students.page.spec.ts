@@ -892,12 +892,12 @@ describe('StudentsPage', () => {
       expect(lastCall()).toMatchObject({ search: '王', grade: undefined, isActive: true });
     });
 
-    it('學制跟年級不合（#1820）：送 schoolMismatch、寫進篩選摘要，清除篩選一併清', () => {
+    it('年級跟學制對不上（#1820）：送 schoolMismatch、寫進篩選摘要，清除篩選一併清', () => {
       respond([row('a', '王一', 'J3')]);
 
       (component as any).onSchoolMismatchChange(true);
       expect(lastCall()['schoolMismatch']).toBe(true);
-      expect((component as any).filterSummary()).toContain('學制跟年級不合');
+      expect((component as any).filterSummary()).toContain('年級跟學制對不上');
       expect((component as any).hasFilter()).toBe(true);
       respond([row('a', '王一', 'J3')]);
 
