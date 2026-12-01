@@ -64,6 +64,17 @@ export class ClassLogSheetComponent {
    */
   protected readonly existing = signal<ClassLog | null>(null);
 
+  /** 載入（或存過）當下的兩欄內容 —— 判斷「有沒有還沒存的變更」的基準 */
+  private readonly baseline = signal({ teachingRecord: '', homework: '' });
+
+  /** 兩欄跟載入當下不同 —— 此時關掉會丟字（#2621 C-32） */
+  protected readonly dirty = computed(
+    () =>
+      this.teachingRecord() !== this.baseline().teachingRecord ||
+      this.homework() !== this.baseline().homework,
+  );
+  protected readonly confirmingDiscard = signal(false);
+
   /** 兩欄都空、而且本來也沒有日誌 —— 沒有東西可存 */
   protected readonly nothingToSave = computed(
     () => !this.existing() && !this.teachingRecord().trim() && !this.homework().trim(),
@@ -86,6 +97,10 @@ export class ClassLogSheetComponent {
           this.existing.set(log);
           this.teachingRecord.set(log?.teachingRecord ?? '');
           this.homework.set(log?.homework ?? '');
+          this.baseline.set({
+            teachingRecord: this.teachingRecord(),
+            homework: this.homework(),
+          });
           this.loading.set(false);
         },
         error: () => {
@@ -131,6 +146,7 @@ export class ClassLogSheetComponent {
   protected readonly confirmingPublish = signal(false);
 
   protected askPublish(): void {
+    this.confirmingDiscard.set(false);
     this.confirmingPublish.set(true);
   }
 
@@ -169,7 +185,21 @@ export class ClassLogSheetComponent {
       });
   }
 
+  /** ✕、Esc、取消都走這裡：有未存的變更先在框內問，不直接丟（C-32） */
   protected close(): void {
+    if (this.dirty() && !this.saving()) {
+      this.confirmingPublish.set(false);
+      this.confirmingDiscard.set(true);
+      return;
+    }
+    this.ref.close(false);
+  }
+
+  protected keepWriting(): void {
+    this.confirmingDiscard.set(false);
+  }
+
+  protected discard(): void {
     this.ref.close(false);
   }
 }

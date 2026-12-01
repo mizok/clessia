@@ -159,6 +159,24 @@ export function daySummary(
   return { count: sessions.length, tone };
 }
 
+export interface DayPreview {
+  /** 最多兩堂：時間＋班名，依開始時間排；停課不列（它不用備課） */
+  readonly lines: readonly { readonly time: string; readonly name: string }[];
+  /** 超過兩堂的部分 */
+  readonly more: number;
+}
+
+/** 桌機週條每格的預覽（#2621 C-17）：備課要看的是哪個班幾點，不用點七次才拼出一週 */
+export function dayPreview(sessions: readonly EventSessionSummary[]): DayPreview {
+  const live = sortByStart(sessions.filter((s) => s.status !== 'cancelled'));
+  return {
+    lines: live
+      .slice(0, 2)
+      .map((s) => ({ time: s.startTime?.slice(0, 5) ?? '', name: s.className })),
+    more: Math.max(0, live.length - 2),
+  };
+}
+
 export interface WeekAnchor {
   readonly total: number;
   /** 上完了卻還沒點名的堂數 */

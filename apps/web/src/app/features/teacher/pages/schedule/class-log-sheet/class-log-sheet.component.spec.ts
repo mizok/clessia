@@ -247,6 +247,61 @@ describe('ClassLogSheetComponent', () => {
     });
   });
 
+  // C-32：未存變更的離開保護（✕／Esc／取消同一條路）
+  describe('未存變更的離開保護', () => {
+    const host = () => fixture.nativeElement as HTMLElement;
+    const click = (label: string) =>
+      [...host().querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent?.trim() === label)!
+        .click();
+    const type = (v: string) =>
+      (component as never as { homework: { set(x: string): void } }).homework.set(v);
+
+    it('沒改字：取消直接關，不問', async () => {
+      await render();
+      click('取消');
+      expect(closeMock).toHaveBeenCalledWith(false);
+      expect(host().querySelector('.schedule-log__discard')).toBeNull();
+    });
+
+    it('改了字：✕／取消先出「還沒存檔，要丟掉嗎？」，不關', async () => {
+      await render();
+      type('p.10');
+      host().querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
+      fixture.detectChanges();
+      expect(closeMock).not.toHaveBeenCalled();
+      expect(host().querySelector('.schedule-log__discard')?.textContent).toContain(
+        '還沒存檔，要丟掉嗎？',
+      );
+      click('取消');
+      expect(closeMock).not.toHaveBeenCalled();
+    });
+
+    it('繼續寫：收起提示、不關、字還在；丟掉：才關（回報沒存）', async () => {
+      await render();
+      type('p.10');
+      click('取消');
+      fixture.detectChanges();
+      click('繼續寫');
+      fixture.detectChanges();
+      expect(host().querySelector('.schedule-log__discard')).toBeNull();
+      expect(closeMock).not.toHaveBeenCalled();
+      expect(read<string>('homework')).toBe('p.10');
+      click('取消');
+      fixture.detectChanges();
+      click('丟掉');
+      expect(closeMock).toHaveBeenCalledWith(false);
+    });
+
+    it('改回原樣＝沒有變更，直接關', async () => {
+      await render();
+      type('x');
+      type('');
+      click('取消');
+      expect(closeMock).toHaveBeenCalledWith(false);
+    });
+  });
+
   it('成功後關閉面板並回報有存過', async () => {
     await render();
     (component as never as { homework: { set(v: string): void } }).homework.set('p.10');
