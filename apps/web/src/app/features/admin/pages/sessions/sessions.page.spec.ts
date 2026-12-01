@@ -1233,6 +1233,24 @@ describe('SessionsPage', () => {
       expect(send).toHaveBeenCalledWith(cancelled().id);
       expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已恢復上課' }));
     });
+
+    // #2646 二讀：失敗要帶原因（ui-wording「操作失敗」）
+    it.each([
+      [{ status: 0, error: null }, '連不上伺服器，恢復上課沒有完成。檢查網路後再試一次。'],
+      [
+        { status: 403, error: { error: 'Forbidden' } },
+        '你沒有恢復上課的權限，請找有權限的管理員。',
+      ],
+      [{ status: 409, error: { error: '這堂已經恢復了' } }, '這堂已經恢復了'],
+    ])('恢復失敗（%o）：toast 寫原因與下一步', (err, detail) => {
+      open(true);
+      vi.spyOn(actions(), 'uncancelSingle').mockReturnValue(throwError(() => err) as never);
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+      menuFor(cancelled()).find((i) => i.label === '恢復上課')!.command!();
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'error', summary: '沒能恢復上課', detail }),
+      );
+    });
   });
 
   // #1314 S7：停課那堂「加開一堂補課」—— 已經有補課的不再出現；關窗結果決定提示
@@ -1262,9 +1280,9 @@ describe('SessionsPage', () => {
     });
 
     it.each([
-      [true, 'success', '已加開補課'],
-      [false, 'warn', '已加開 10/9 的課，但沒標成補課'],
-    ])('點了開加開對話框；回 linked: %s → %s 提示', (linked, severity, summary) => {
+      [true, 'success', '已加開補課', '10/9 補這堂停課'],
+      [false, 'warn', '已加開 10/9 的課，但沒標成補課', '到 10/9 那堂的 ⋯ 選「指定為補課」補上。'],
+    ])('點了開加開對話框；回 linked: %s → %s 提示', (linked, severity, summary, detail) => {
       const spy = openSpy({ date: '2026-10-09', linked });
       const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
       const session = makeSession({ status: 'cancelled' });
@@ -1273,7 +1291,7 @@ describe('SessionsPage', () => {
         SessionAddMakeupDialogComponent,
         expect.objectContaining({ data: expect.objectContaining({ session }) }),
       );
-      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity, summary }));
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity, summary, detail }));
     });
   });
 

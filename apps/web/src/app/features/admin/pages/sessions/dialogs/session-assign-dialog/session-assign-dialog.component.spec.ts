@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { MessageService } from 'primeng/api';
@@ -177,5 +177,22 @@ describe('SessionAssignDialogComponent', () => {
 
     expect(staffListSpy).not.toHaveBeenCalled();
     expect(courseGetSpy).not.toHaveBeenCalled();
+  });
+
+  // #2646 二讀：指派失敗寫原因（沒權限講找誰）
+  it('指派送出 403：表單上方寫「你沒有指派老師的權限，請找有權限的管理員。」', () => {
+    const sessions = TestBed.inject(SessionsService) as unknown as {
+      batchAssignTeacher: ReturnType<typeof vi.fn>;
+    };
+    sessions.batchAssignTeacher.mockReturnValue(
+      throwError(() => ({ status: 403, error: { error: 'Forbidden' } })),
+    );
+    component['form'].patchValue({ teacherId: 'teacher-1' });
+    (component as unknown as { submit: () => void }).submit();
+    fixture.detectChanges();
+    expect(component['submitError']()).toBe('你沒有指派老師的權限，請找有權限的管理員。');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      '你沒有指派老師的權限，請找有權限的管理員。',
+    );
   });
 });
