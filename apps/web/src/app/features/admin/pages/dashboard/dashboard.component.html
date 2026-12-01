@@ -137,43 +137,52 @@
           <ul class="m-0 list-none border-t border-zinc-900 p-0">
             @for (card of todoCards(); track card.label) {
               <li>
-                <a
-                  class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4 text-zinc-900 no-underline hover:[&_[data-label]]:underline hover:[&_[data-label]]:underline-offset-4"
-                  data-testid="todo-row"
-                  [routerLink]="card.routerLink"
-                  [queryParams]="card.queryParams ?? {}"
-                >
-                  <span
-                    class="min-w-[2ch] text-3xl leading-none font-bold tracking-[-0.03em] tabular-nums"
-                    [class.text-zinc-500]="card.value === 0"
-                    data-testid="todo-value"
+                @if (card.value === 'error') {
+                  <!-- #2621 C-29：讀不到的那一格說是哪個數字、給重試（連結裡放不了按鈕，整列換掉） -->
+                  <div class="border-b border-surface-border" data-testid="todo-failed">
+                    <app-load-failed
+                      compact
+                      [description]="'沒有讀到「' + card.label + '」的數字，可能是連線問題'"
+                      (retry)="retryTodo()"
+                    />
+                  </div>
+                } @else {
+                  <a
+                    class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4 text-zinc-900 no-underline hover:[&_[data-label]]:underline hover:[&_[data-label]]:underline-offset-4"
+                    data-testid="todo-row"
+                    [routerLink]="card.routerLink"
+                    [queryParams]="card.queryParams ?? {}"
                   >
-                    @if (card.value === null) {
-                      <span
-                        class="p-skeleton inline-block h-[1em] w-[2ch] rounded-sm align-middle"
-                        data-testid="value-skeleton"
-                        aria-hidden="true"
-                      ></span>
-                      <span class="sr-only">載入中</span>
-                    } @else if (card.value === 'error') {
-                      <ng-container [ngTemplateOutlet]="valueError" />
-                    } @else {
-                      <!-- 數字換了就從下方淡入（#1641 項 6）；從載入中變成有值不算 -->
-                      <span [appValueArrive]="card.value">{{ card.value }}</span>
-                    }
-                  </span>
-                  <span class="min-w-0">
-                    <span class="block text-lg font-semibold" data-label>{{ card.label }}</span>
-                    @if (card.sub) {
-                      <span class="block text-md text-zinc-600">{{ card.sub }}</span>
-                    }
-                  </span>
-                  <span
-                    class="ml-auto flex items-center gap-1.5 text-md font-semibold whitespace-nowrap"
-                  >
-                    前往 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
-                  </span>
-                </a>
+                    <span
+                      class="min-w-[2ch] text-3xl leading-none font-bold tracking-[-0.03em] tabular-nums"
+                      [class.text-zinc-500]="card.value === 0"
+                      data-testid="todo-value"
+                    >
+                      @if (card.value === null) {
+                        <span
+                          class="p-skeleton inline-block h-[1em] w-[2ch] rounded-sm align-middle"
+                          data-testid="value-skeleton"
+                          aria-hidden="true"
+                        ></span>
+                        <span class="sr-only">載入中</span>
+                      } @else {
+                        <!-- 數字換了就從下方淡入（#1641 項 6）；從載入中變成有值不算 -->
+                        <span [appValueArrive]="card.value">{{ card.value }}</span>
+                      }
+                    </span>
+                    <span class="min-w-0">
+                      <span class="block text-lg font-semibold" data-label>{{ card.label }}</span>
+                      @if (card.sub) {
+                        <span class="block text-md text-zinc-600">{{ card.sub }}</span>
+                      }
+                    </span>
+                    <span
+                      class="ml-auto flex items-center gap-1.5 text-md font-semibold whitespace-nowrap"
+                    >
+                      前往 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+                    </span>
+                  </a>
+                }
               </li>
             }
           </ul>
@@ -198,17 +207,23 @@
     -->
         <section aria-labelledby="dashboard-main-title">
           <div class="border-b border-surface-border pb-3">
+            <!-- #2621 C-02：沒人該到沒到時不佔主位，標題降成一行灰字（h2 留給讀屏的段落清單） -->
             <h2
               appTextSwap
               id="dashboard-main-title"
-              class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] text-zinc-900 wide:text-3xl"
+              class="m-0"
+              [class]="
+                missingRows().length > 0
+                  ? 'text-2xl leading-tight font-bold tracking-[-0.025em] text-zinc-900 wide:text-3xl'
+                  : 'text-base font-normal text-zinc-600'
+              "
             >
               @if (unsettledCount() > 0) {
                 該到沒到的 {{ unsettledCount() }} 位，先打給家長
               } @else if (missingRows().length > 0) {
                 該到沒到的都處理好了
               } @else {
-                現在沒有該到沒到的人
+                現在沒有該到沒到的人。課開始後還沒掃碼的學生會出現在這裡。
               }
             </h2>
           </div>
@@ -220,12 +235,6 @@
               data-testid="board-error"
             >
               {{ message }}
-            </p>
-          }
-
-          @if (missingRows().length === 0) {
-            <p class="m-0 py-5 text-base text-zinc-700">
-              課開始後還沒掃碼的學生會出現在這裡，附家長電話。
             </p>
           }
 
@@ -302,19 +311,33 @@
                     data-testid="contacted"
                     >已聯絡 {{ at }}</span
                   >
-                } @else if (row.parent?.phone; as phone) {
-                  <!-- 撥號交給 tel: 連結；點下去同時記一筆聯絡（D2）。記不成功列不會變，並出現提示 -->
-                  <a
-                    class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-accent-vivid px-4 text-base font-semibold whitespace-nowrap text-zinc-900 no-underline hover:bg-accent-vivid-2 wide:h-9 wide:text-md"
-                    data-testid="call-action"
-                    [href]="'tel:' + phone"
-                    [attr.aria-disabled]="boardBusy() !== null"
+                } @else {
+                  <!--
+                    #2621 C-04：撥號跟「記下已聯絡」分開。撥出去不等於聯絡到（沒接、轉語音），
+                    原本一點撥號就寫聯絡紀錄；現在撥號只撥，聯絡到了才按「記下已聯絡」
+                  -->
+                  @if (row.parent?.phone; as phone) {
+                    <a
+                      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-accent-vivid px-4 text-base font-semibold whitespace-nowrap text-zinc-900 no-underline hover:bg-accent-vivid-2 wide:h-9 wide:text-md"
+                      data-testid="call-action"
+                      [href]="'tel:' + phone"
+                    >
+                      <i class="pi pi-phone text-lg" aria-hidden="true"></i>
+                      <span class="hidden wide:inline">打電話</span>
+                      <span class="wide:hidden tabular-nums"
+                        >打給{{ parentLabel(row.parent) }} {{ phone }}</span
+                      >
+                    </a>
+                  }
+                  <button
+                    type="button"
+                    class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 wide:text-md"
+                    data-testid="record-contact"
+                    [disabled]="boardBusy() !== null"
                     (click)="recordCall(row.student)"
                   >
-                    <i class="pi pi-phone text-lg" aria-hidden="true"></i>
-                    <span class="hidden wide:inline">打電話</span>
-                    <span class="wide:hidden">打給{{ parentLabel(row.parent) }}</span>
-                  </a>
+                    <i class="pi pi-check text-lg" aria-hidden="true"></i>記下已聯絡
+                  </button>
                 }
                 <button
                   type="button"
@@ -358,7 +381,11 @@
           </div>
 
           @if (sessionsFailed()) {
-            <p class="m-0 py-6 text-base text-zinc-700">今日課表讀取失敗</p>
+            <app-load-failed
+              compact
+              description="沒有讀到今天的課表，可能是連線問題"
+              (retry)="loadToday()"
+            />
           } @else if (todaySessionList(); as sessions) {
             @if (sessions.length === 0) {
               <p class="m-0 py-6 text-base text-zinc-700">今日尚無排課</p>
@@ -533,16 +560,18 @@
         <span appTextSwap class="coll__m">
           @if (leavesFailed()) {
             讀取失敗
-          } @else if (todayLeaveList(); as leaves) {
-            {{ leaves.length }} 筆 · 已登記
           } @else {
-            載入中
+            {{ leaveSummary() ?? '載入中' }}
           }
         </span>
       </summary>
       <div class="coll__body">
         @if (leavesFailed()) {
-          <p class="m-0 py-4 text-md text-zinc-700">今日請假讀取失敗</p>
+          <app-load-failed
+            compact
+            description="沒有讀到今天的請假，可能是連線問題"
+            (retry)="loadToday()"
+          />
         } @else if (todayLeaveList(); as leaves) {
           @if (leaves.length === 0) {
             <p class="m-0 py-4 text-md text-zinc-700">今天沒有人請假</p>
@@ -597,7 +626,14 @@
           </span>
         </summary>
         <div class="coll__body">
-          @if (overdueList().length === 0) {
+          @if (overdueSummary() === 'error') {
+            <!-- 原本讀不到時寫「沒有逾期的帳單」——那是謊 -->
+            <app-load-failed
+              compact
+              description="沒有讀到逾期帳單，可能是連線問題"
+              (retry)="retryOverdue()"
+            />
+          } @else if (overdueList().length === 0) {
             <p class="m-0 py-4 text-md text-zinc-700">沒有逾期的帳單</p>
           } @else {
             <ul class="m-0 list-none p-0">
@@ -608,7 +644,9 @@
                 >
                   <a
                     class="inline-flex min-h-11 items-center font-semibold text-zinc-900 no-underline hover:underline hover:underline-offset-4"
-                    [routerLink]="[overdueRoute]"
+                    [routerLink]="[studentRoute.replace(':id', invoice.studentId)]"
+                    fragment="billing"
+                    data-testid="overdue-student"
                     >{{ invoice.studentName }}</a
                   >
                   <span class="ml-auto flex items-baseline gap-3 tabular-nums">
@@ -641,13 +679,3 @@
     }
   </div>
 </div>
-
-<ng-template #valueError>
-  <span
-    class="inline-flex items-center gap-1 text-sm font-medium text-error-700"
-    data-testid="value-error"
-  >
-    <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
-    讀取失敗
-  </span>
-</ng-template>
