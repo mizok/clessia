@@ -1,0 +1,25 @@
+@if (rows().length > 0) {
+  <ul class="sibling-dues m-0 mt-3 flex list-none flex-col gap-2 p-0" aria-label="其他孩子的待繳">
+    @for (r of rows(); track r.id) {
+      <li>
+        <button
+          type="button"
+          class="sibling-dues__row flex min-h-11 w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-solid border-zinc-300 bg-white px-4 py-2 text-left text-md text-zinc-900 hover:border-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+          (click)="select(r.id)"
+        >
+          <span class="font-semibold">{{ r.name }}</span>
+          <span class="tabular-nums"
+            >還有 {{ r.pending }} 張待繳 · {{ r.totalDue | number }} 元</span
+          >
+          @if (r.overdueDays !== null && r.overdueDays > 0) {
+            <span class="font-semibold text-error-700 tabular-nums"
+              ><i class="pi pi-exclamation-circle mr-1 text-[13px]" aria-hidden="true"></i>逾期
+              {{ r.overdueDays }} 天</span
+            >
+          }
+          <i class="pi pi-arrow-right ml-auto text-[14px]" aria-hidden="true"></i>
+        </button>
+      </li>
+    }
+  </ul>
+}

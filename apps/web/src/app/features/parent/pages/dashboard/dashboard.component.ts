@@ -39,6 +39,7 @@ import {
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switcher.component';
+import { SiblingDuesComponent } from '../../shared/sibling-dues/sibling-dues.component';
 import { changeLabels, sessionPhase, taipeiMinutes } from '../schedule/schedule.util';
 import {
   type Tag,
@@ -93,6 +94,7 @@ interface Loaded {
     PushPromptComponent,
     PageOpenComponent,
     ChildSwitcherComponent,
+    SiblingDuesComponent,
     ChildScopeGateComponent,
     HeightFollowDirective,
     TextSwapDirective,
@@ -126,9 +128,25 @@ export class DashboardComponent implements OnInit {
     return grade ? (GRADE_LEVEL_LABELS[grade as GradeLevel] ?? null) : null;
   });
 
+  /**
+   * 兩週沒有課、目錄裡也沒有一班報了名 → 這孩子**沒報名**（#2621 C-41）。
+   * 跟「今天剛好沒課」是兩件事：前者家長要做事（報名），後者什麼都不用做。
+   */
+  protected readonly notEnrolled = computed(() => {
+    const d = this.data();
+    return (
+      !!d?.sessions && d.sessions.length === 0 && !!d.catalog && !d.catalog.some((c) => c.enrolled)
+    );
+  });
+  /** 課與考試兩節都是空的 → 合成一行安靜摘要（#2621 C-36）；任一節讀失敗（null）不算空 */
+  protected readonly quietEmpty = computed(
+    () => this.lessons()?.rows.length === 0 && this.exams()?.length === 0,
+  );
+
   protected readonly arrival = computed(() => {
     const d = this.data();
     if (!d?.sessions || !this.childName()) return null;
+    if (this.notEnrolled()) return '目前沒有報名的課。';
     const todays = d.sessions.filter((s) => s.date === this.today);
     return arrivalLine(
       todays,
