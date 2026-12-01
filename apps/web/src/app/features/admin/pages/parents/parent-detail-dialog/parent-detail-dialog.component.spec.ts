@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { ParentsService, type ParentDetail } from '@core/parents.service';
 import { StudentsService } from '@core/students.service';
@@ -312,6 +312,19 @@ describe('ParentDetailDialogComponent', () => {
       const sent = parentsServiceMock.update.mock.calls[0][1];
       expect(sent.studentIds).toContain('student-1');
       expect(sent.studentIds).not.toEqual(['student-2']);
+    });
+
+    it('綁定成功後的重查不閃骨架：重查期間畫面仍是家長資料（#1641 項 5）', () => {
+      // 重查還沒回來：畫面必須維持原樣
+      parentsServiceMock.get.mockReturnValueOnce(NEVER as never);
+      bind({ id: 'student-2', name: '王小華' });
+      fixture.detectChanges();
+
+      expect((fixture.componentInstance as unknown as { loading: () => boolean }).loading()).toBe(
+        false,
+      );
+      expect(fixture.nativeElement.querySelector('p-skeleton')).toBeNull();
+      expect(fixture.nativeElement.textContent).toContain('王小明');
     });
 
     it('已經綁過的不重送，避免無謂的全量替換', () => {

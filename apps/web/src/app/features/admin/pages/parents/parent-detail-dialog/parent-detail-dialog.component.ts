@@ -150,8 +150,13 @@ export class ParentDetailDialogComponent implements OnInit {
   }
 
   /** `animate`：綁定學生之後的重查，新的那一列淡入（#1641 項 5）；開啟對話框的第一次不動 */
-  protected loadParent(animate = false): void {
+  /** 讀失敗後的「重試」：回到骨架再重打。綁定後的重查（animate）不走這裡 —— 要留著畫面淡入新的一列（#1641 項 5） */
+  protected retryLoad(): void {
     this.loading.set(true);
+    this.loadParent();
+  }
+
+  private loadParent(animate = false): void {
     const parentId = (this.config.data?.parentId as string | undefined) ?? this.parent()?.id;
     if (!parentId) {
       this.loading.set(false);
