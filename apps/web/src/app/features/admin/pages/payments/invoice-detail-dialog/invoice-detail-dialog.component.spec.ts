@@ -204,7 +204,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
 
   // #2419 二讀 V2／V3／V5：兩種列印各自印對的那一份（收費單、收據不互換）
   it('「⋯」的列印收費單印收費單、列印收據印收據', () => {
-    const { fixture, item } = mount({
+    const { item } = mount({
       payments: [payment] as never,
       netPaid: 1000,
       status: 'partial',
