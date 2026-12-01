@@ -12,34 +12,34 @@
     <span
       class="inline-flex min-w-0 items-center gap-[3px] rounded-[2px] px-1.5 py-px text-xs leading-normal font-semibold whitespace-nowrap text-zinc-800 shadow-[inset_0_0_0_1px_var(--zinc-500)]"
       [attr.title]="cancelLabel()"
-      ><i class="pi pi-times text-[10px]" aria-hidden="true"></i
+      ><i class="pi pi-times text-xs" aria-hidden="true"></i
       ><span class="truncate">{{ cancelLabel() }}</span></span
     >
   }
   @if (session().makeupFor) {
     <span
       class="inline-flex items-center gap-[3px] rounded-sm bg-zinc-100 px-1.5 py-px text-xs leading-normal font-semibold whitespace-nowrap text-zinc-800"
-      ><i class="pi pi-link text-[10px]" aria-hidden="true"></i>補課</span
+      ><i class="pi pi-link text-xs" aria-hidden="true"></i>補課</span
     >
   }
   @if (changeLabel(); as label) {
     <span
       class="inline-flex min-w-0 items-center gap-[3px] rounded-sm bg-zinc-100 px-1.5 py-px text-xs leading-normal font-semibold whitespace-nowrap text-zinc-800"
       [attr.title]="label"
-      ><i class="pi pi-arrow-right-arrow-left text-[10px]" aria-hidden="true"></i
+      ><i class="pi pi-arrow-right-arrow-left text-xs" aria-hidden="true"></i
       ><span class="truncate">{{ label }}</span></span
     >
   }
   @if (session().assignmentStatus === 'unassigned' && session().status !== 'cancelled') {
     <span
       class="inline-flex items-center gap-[3px] rounded-sm bg-warning-50 px-1.5 py-px text-xs leading-normal font-semibold whitespace-nowrap text-warning-800 shadow-[inset_0_0_0_1px_var(--warning-200)]"
-      ><i class="pi pi-exclamation-triangle text-[10px]" aria-hidden="true"></i>未指派老師</span
+      ><i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i>未指派老師</span
     >
   }
   @if (clash()) {
     <span
       class="inline-flex items-center gap-[3px] rounded-sm bg-error-100 px-1.5 py-px text-xs leading-normal font-semibold whitespace-nowrap text-error-700"
-      ><i class="pi pi-exclamation-triangle text-[10px]" aria-hidden="true"></i>撞堂</span
+      ><i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i>撞堂</span
     >
   }
 </span>
