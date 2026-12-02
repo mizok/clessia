@@ -1,4 +1,12 @@
-import { Component, computed, inject, signal, viewChild, type ElementRef } from '@angular/core';
+import {
+  Component,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+  viewChild,
+  type ElementRef,
+} from '@angular/core';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { DecimalPipe, SlicePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -8,6 +16,7 @@ import { TextareaModule } from 'primeng/textarea';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
+import { ContactLogsService, type ContactChannel } from '@core/contact-logs.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { SystemClockService } from '@core/system-clock.service';
 import {
@@ -158,6 +167,47 @@ export class InvoiceDetailDialogComponent {
       this.message(),
     );
 
+  // ── 記下已聯絡（#2651 N-10）──────────────────────────────────────────
+  // 撥號／簡訊只是連結，撥出去不等於聯絡到（沒接、轉語音）—— 聯絡到了才按「記下已聯絡」（同儀表板 #2621 C-04）。
+  // 管道跟著最後點的連結：電話記 phone，簡訊／email 記 other（contact_channel 沒有這兩種）
+  private readonly contactLogs = inject(ContactLogsService);
+  private readonly contactSection = viewChild<ElementRef<HTMLElement>>('contactSection');
+  private lastChannel: ContactChannel = 'phone';
+  protected readonly recording = signal(false);
+  protected readonly recordedAt = signal<string | null>(null);
+  protected readonly recordFailed = signal(false);
+
+  protected pickChannel(channel: ContactChannel): void {
+    this.lastChannel = channel;
+  }
+
+  protected recordContact(): void {
+    if (this.recording()) return;
+    this.recording.set(true);
+    this.recordFailed.set(false);
+    this.contactLogs
+      .create({ studentId: this.invoice().studentId, channel: this.lastChannel })
+      .subscribe({
+        next: ({ data }) => {
+          this.recordedAt.set(
+            new Intl.DateTimeFormat('zh-TW', {
+              timeZone: 'Asia/Taipei',
+              hour: '2-digit',
+              minute: '2-digit',
+              hourCycle: 'h23',
+            }).format(new Date(data.createdAt)),
+          );
+          // 關掉時讓列表重抓，列上的「還沒聯絡」才會變「今天聯絡過」
+          this.dirty.set(true);
+          this.recording.set(false);
+        },
+        error: () => {
+          this.recordFailed.set(true);
+          this.recording.set(false);
+        },
+      });
+  }
+
   // ── 列印 ──────────────────────────────────────────────────────────────
   private readonly invoicePrintArea =
     viewChild.required<ElementRef<HTMLElement>>('invoicePrintArea');
@@ -165,6 +215,10 @@ export class InvoiceDetailDialogComponent {
 
   constructor() {
     this.loadContacts();
+    // 從列上「聯絡家長」進來（#2651 N-10）：焦點直接落在聯絡區，瀏覽器會把它捲進視野
+    if (this.config.data.focusContacts) {
+      afterNextRender(() => this.contactSection()?.nativeElement.focus());
+    }
   }
 
   private get overlayContainer(): HTMLElement | null {

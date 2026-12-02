@@ -539,8 +539,9 @@ describe('PaymentsPage', () => {
       expect(text()).toContain('4 張 · 待收 NT$ 15,000');
       expect(text()).toContain('7 天內到期');
       expect(text()).toContain('2 張 · 待收 NT$ 6,000');
-      expect(text()).toContain('未到期');
-      expect(text()).not.toContain('還沒到期');
+      // #2651：原本叫「未到期」，跟「7 天內到期」語意重疊（7 天內也是未到期）
+      expect(text()).toContain('7 天後到期');
+      expect(text()).not.toContain('未到期');
       expect(text()).toContain('1 張 · 待收 NT$ 5,000');
       const paid = component['chapterList']().find((c) => c.key === 'paid');
       expect(paid?.count).toBe(17);
@@ -1088,10 +1089,11 @@ describe('PaymentsPage', () => {
       const due = el().querySelector('li .text-error-700.font-semibold');
       expect(due?.textContent).toContain('逾期');
       expect(el().querySelector('li .text-lg.font-semibold')?.textContent).toContain('4,500');
+      // #2651 N-10：逾期列在主要鈕前多一顆無框的「聯絡家長」（次要，手機短字「聯絡」）
       const buttons = Array.from(el().querySelectorAll('li app-invoice-actions button')).map((b) =>
-        b.textContent?.trim(),
+        b.getAttribute('aria-label'),
       );
-      expect(buttons).toEqual(['收款']);
+      expect(buttons).toEqual(['聯絡 陳小明 的家長', '記錄 陳小明 的收款']);
     });
 
     it('年級不認得就不顯示原始代碼', async () => {
@@ -1373,7 +1375,7 @@ describe('PaymentsPage', () => {
 
     it('列上動作鈕：手機 44px／14px、桌機 30px／12px 粗', async () => {
       await render();
-      const b = el().querySelector('li app-invoice-actions button')!;
+      const b = el().querySelector('li app-invoice-actions button[aria-label^="記錄"]')!;
       has(
         b,
         'h-11',
@@ -1463,5 +1465,99 @@ describe('PaymentsPage', () => {
     ).map((el) => el.style.getPropertyValue('view-transition-name'));
     expect(names.length).toBeGreaterThan(1);
     expect(new Set(names).size).toBe(names.length);
+  });
+
+  describe('#2651 N-10／N-11／H10：聯絡家長、上次聯絡、章摘要與口徑', () => {
+    const host = () => fixture.nativeElement as HTMLElement;
+    const render = async () => {
+      component['load']();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    const overdueRows = () => [...host().querySelectorAll('section[aria-label="逾期"] li')];
+
+    it('逾期列寫上次聯絡：沒聯絡過「還沒聯絡」、今天「今天聯絡過」、之前「N 天前聯絡」', async () => {
+      invoices.list.mockReturnValue(
+        of(
+          listResponse([
+            invoice({ id: 'a', studentId: 's-a', lastContactAt: null }),
+            invoice({ id: 'b', studentId: 's-b', lastContactAt: daysAgo(0) }),
+            invoice({ id: 'c', studentId: 's-c', lastContactAt: daysAgo(3) }),
+          ]),
+        ),
+      );
+      await render();
+      const lines = overdueRows().map(
+        (li) => li.querySelector('[data-testid="last-contact"]')?.textContent?.trim() ?? null,
+      );
+      expect(lines).toEqual(['還沒聯絡', '今天聯絡過', '3 天前聯絡']);
+    });
+
+    it('「N 天前」用台北日期數（測試機是 UTC）：台北 3/11 00:30 聯絡＝UTC 3/10 16:30，今天 3/11 算「今天聯絡過」', () => {
+      (component as unknown as { today: () => string }).today = () => '2026-03-11';
+      const line = (at: string) => component['contactLine'](invoice({ lastContactAt: at }));
+      // 跨台北午夜：UTC 日期是 3/10，台北已是 3/11
+      expect(line('2026-03-10T16:30:00Z')).toBe('今天聯絡過');
+      // 台北 3/10 23:59 —— 前一天
+      expect(line('2026-03-10T15:59:00Z')).toBe('1 天前聯絡');
+      // 台北 3/8 00:10（UTC 3/7 16:10）—— 3 天前，不是 4 天
+      expect(line('2026-03-07T16:10:00Z')).toBe('3 天前聯絡');
+    });
+
+    it('逾期列上看得到「聯絡家長」，點了開那張帳單詳情並直接落在聯絡區', async () => {
+      invoices.list.mockReturnValue(
+        of(listResponse([invoice({ id: 'od-1', lastContactAt: null })])),
+      );
+      await render();
+      const dialogService = (component as unknown as { dialogService: { open: unknown } })
+        .dialogService as { open: (c: unknown, cfg: { data?: unknown }) => unknown };
+      const opened: unknown[] = [];
+      const originalOpen = dialogService.open.bind(dialogService);
+      dialogService.open = (_c: unknown, cfg: { data?: unknown }) => {
+        opened.push(cfg?.data);
+        return { onClose: of(undefined) };
+      };
+      const btn = overdueRows()[0].querySelector<HTMLButtonElement>(
+        'button[aria-label="聯絡 陳小明 的家長"]',
+      )!;
+      expect(btn.textContent).toContain('聯絡');
+      btn.click();
+      expect(opened[0]).toEqual(
+        expect.objectContaining({
+          focusContacts: true,
+          invoice: expect.objectContaining({ id: 'od-1' }),
+        }),
+      );
+      dialogService.open = originalOpen;
+    });
+
+    it('沒逾期的列不放聯絡家長、不寫上次聯絡', async () => {
+      component['setFilter']('outstanding');
+      invoices.list.mockReturnValue(
+        of(listResponse([invoice({ id: 'later', dueDate: '2099-07-15', lastContactAt: null })])),
+      );
+      await render();
+      const row = host().querySelector('[data-testid="filtered-list"] li')!;
+      expect(row.querySelector('button[aria-label$="的家長"]')).toBeNull();
+      expect(row.querySelector('[data-testid="last-contact"]')).toBeNull();
+    });
+
+    it('灰工具列一行講口徑：待收含還沒到期的、N 天內到期含今天（H10）', async () => {
+      await render();
+      const hint = host().querySelector('[role="search"] [data-testid="ledger-hint"]')!;
+      expect(hint.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+        '待收含還沒到期的帳單；7 天內到期含今天。',
+      );
+    });
+
+    it('手機：其他三章的摘要排在逾期章前面（N-11；桌機照 A6 排在後面）', async () => {
+      invoices.list.mockReturnValue(of(listResponse([invoice()])));
+      await render();
+      const colls = host().querySelector('.colls')!;
+      expect(colls.classList).toContain('max-wide:order-first');
+      expect(colls.classList).not.toContain('order-first');
+    });
   });
 });

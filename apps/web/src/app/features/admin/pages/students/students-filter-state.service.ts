@@ -13,5 +13,4 @@ export class StudentsFilterStateService {
   todayFilter: StudentTodayFilter | null = null;
   schoolMismatch = false;
   cardFilter: 'without' | 'today' | null = null;
-  currentPage = 1;
 }
