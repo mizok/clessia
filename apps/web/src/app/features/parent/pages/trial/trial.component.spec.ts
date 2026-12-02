@@ -35,6 +35,7 @@ const cls = (over: Partial<ParentCatalogClass> = {}): ParentCatalogClass => ({
   courseName: '國三數學',
   subject: '數學',
   courseDescription: null,
+  coverUrl: null,
   campusName: '本校',
   slots: [{ weekday: 2, startTime: '18:00', endTime: '20:00' }],
   maxStudents: 20,
@@ -196,6 +197,22 @@ describe('TrialComponent（家長端試聽申請）', () => {
       fixture.detectChanges();
       expect(q('catalog-skeleton')).toBeNull();
       expect(text()).toContain('目前沒有開放試聽的課程');
+    });
+
+    it('#2695 有封面的課程勾選列多一張圖；沒封面的列沒有 img', async () => {
+      await setup({
+        classes: [
+          cls({ coverUrl: 'http://sb/storage/v1/object/public/media/o/courses/k/a.png' }),
+          cls({ classId: 'c-eng', courseId: 'co-eng', courseName: '國三英文', subject: '英文' }),
+        ],
+      });
+      const img = el().querySelector('[data-course="co-math"] img[data-part=cover]');
+      expect(img?.getAttribute('src')).toBe(
+        'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
+      );
+      expect(img?.getAttribute('loading')).toBe('lazy');
+      expect([img?.getAttribute('width'), img?.getAttribute('height')]).toEqual(['48', '48']);
+      expect(el().querySelector('[data-course="co-eng"] img')).toBeNull();
     });
 
     it('一門課一列：同課程的班合成一列；推薦的一組在最前；孩子已在上的課整門不出現', async () => {

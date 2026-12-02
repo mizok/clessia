@@ -100,8 +100,29 @@
               }
             </span>
           }
-          <span class="text-md font-semibold text-zinc-600">{{ c.subject ?? c.courseName }}</span>
-          <span class="text-xl font-bold tracking-[-0.01em]">{{ c.className }}</span>
+          <!-- #2695：有封面才多一張 64px 方圖在科目＋班名左邊；沒封面照原樣，不留框 -->
+          @if (c.coverUrl) {
+            <span class="flex items-center gap-3">
+              <img
+                class="size-16 flex-none rounded-md border border-solid border-zinc-200 object-cover"
+                [src]="c.coverUrl"
+                alt=""
+                loading="lazy"
+                width="64"
+                height="64"
+                data-part="cover"
+              />
+              <span class="grid min-w-0 gap-2">
+                <span class="text-md font-semibold text-zinc-600">{{
+                  c.subject ?? c.courseName
+                }}</span>
+                <span class="text-xl font-bold tracking-[-0.01em]">{{ c.className }}</span>
+              </span>
+            </span>
+          } @else {
+            <span class="text-md font-semibold text-zinc-600">{{ c.subject ?? c.courseName }}</span>
+            <span class="text-xl font-bold tracking-[-0.01em]">{{ c.className }}</span>
+          }
           <span class="text-md text-zinc-700 tabular-nums">{{ metaText(c) }}</span>
           @if (c.conflictsWith) {
             <span class="flex items-center gap-1 text-md font-semibold text-warning-800"
