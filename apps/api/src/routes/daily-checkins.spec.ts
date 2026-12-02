@@ -36,6 +36,8 @@ function createCheckinApp(
     records?: Array<{ event_id: string; status: string }>;
     /** #1100 #42：`checkin_cards` 的列（代碼查卡、舊卡判斷都讀它） */
     cards?: Array<{ code: string; student_id: string; revoked_at: string | null }>;
+    /** #2706：學生已停用（`students.is_active = false`） */
+    studentInactive?: boolean;
   } = {},
 ) {
   const upsertCalls: Array<{ table: string; rows: unknown; options: unknown }> = [];
@@ -110,7 +112,10 @@ function createCheckinApp(
                   : table === 'campuses'
                     ? { data: { attendance_mode: fixture.campusMode ?? null }, error: null }
                     : {
-                        data: table === 'students' ? { id: 'stu-1', name: '王小明' } : null,
+                        data:
+                          table === 'students'
+                            ? { id: 'stu-1', name: '王小明', is_active: !fixture.studentInactive }
+                            : null,
                         error: null,
                       },
           ),
@@ -862,5 +867,41 @@ describe('POST /api/daily-checkins —— 到班卡代碼（#1100 #42）', () =>
   it('行政在名單上選人（manual）不是拿卡：有新卡也照舊打得進', async () => {
     const cards = [{ code: CODE, student_id: STUDENT, revoked_at: null }];
     expect((await post({ cards }, { studentId: STUDENT })).status).toBe(201);
+  });
+});
+
+// #2706：停用學生不打卡、不寫出席 —— 卡與名單選人兩條路一樣
+describe('POST /api/daily-checkins —— 停用學生（#2706）', () => {
+  const CARD = 'CK1-0123456789ABCDEF';
+  const cards = [{ code: CARD, student_id: 'stu-1', revoked_at: null }];
+  const post = (app: Hono, body: object) =>
+    app.request('/api/daily-checkins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ checkinDate: '2026-04-01', ...body }),
+    });
+
+  it('掃卡：409 STUDENT_INACTIVE，一筆都沒寫', async () => {
+    const { app, upsertCalls } = createCheckinApp({ studentInactive: true, cards });
+    const res = await post(app, { cardCode: CARD });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'STUDENT_INACTIVE' });
+    expect(upsertCalls).toHaveLength(0);
+  });
+
+  it('行政在名單上選人（studentId）：一樣 409，沒寫', async () => {
+    const { app, upsertCalls } = createCheckinApp({ studentInactive: true });
+    const res = await post(app, {
+      studentId: '00000000-0000-4000-8000-0000000000b1',
+    });
+    expect(res.status).toBe(409);
+    expect(upsertCalls).toHaveLength(0);
+  });
+
+  it('啟用的學生照常打卡（對照）', async () => {
+    const { app, upsertCalls } = createCheckinApp({});
+    const res = await post(app, { studentId: '00000000-0000-4000-8000-0000000000b1' });
+    expect(res.status).toBe(201);
+    expect(upsertCalls.length).toBeGreaterThan(0);
   });
 });

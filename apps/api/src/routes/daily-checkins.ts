@@ -105,7 +105,10 @@ app.openapi(
       },
       400: { description: 'studentId 與 cardCode 要剛好給一個' },
       404: { description: '學生不存在／認不得這張卡（CARD_NOT_FOUND）' },
-      409: { description: '卡已作廢（CARD_REVOKED）／舊版卡（QR＝學生 id）已停用（LEGACY_CARD）' },
+      409: {
+        description:
+          '學生已停用（STUDENT_INACTIVE）／卡已作廢（CARD_REVOKED）／舊版卡（QR＝學生 id）已停用（LEGACY_CARD）',
+      },
       500: { description: '伺服器錯誤' },
     },
   }),
@@ -150,6 +153,19 @@ app.openapi(
       studentId = givenStudentId!;
     }
     const body = { ...rest, studentId };
+
+    // 停用學生（#2706）：卡或名單選人都一樣不打卡、不寫出席。在任何寫入之前擋；
+    // 不存在的學生放行給下面的範圍檢查回 404。
+    const { data: studentRow, error: studentError } = await supabase
+      .from('students')
+      .select('is_active')
+      .eq('org_id', orgId)
+      .eq('id', studentId)
+      .maybeSingle();
+    if (studentError) return c.json({ error: '讀取學生失敗', message: studentError.message }, 500);
+    if (studentRow && !(studentRow as { is_active: boolean }).is_active) {
+      return c.json({ error: '這位學生已停用，請找櫃台', code: 'STUDENT_INACTIVE' }, 409);
+    }
 
     // #1127：機台的分校是帳號綁的那一個、日期是台北今天。body 給別的就拒絕 ——
     // 默默改掉會讓「機台設定錯了」看起來像打卡成功。

@@ -132,6 +132,14 @@ export function checkinFailure(err: unknown): CheckinFailure {
       retry: false,
     };
   }
+  // 停用學生（#2706）：卡是對的、人已停用 —— 不是「讀不到」，也不給「再掃一次」
+  if (status === 409 && code === 'STUDENT_INACTIVE') {
+    return {
+      title: '這位學生已停用',
+      note: '請找櫃台確認，櫃台可以先幫你處理。',
+      retry: false,
+    };
+  }
   if (status === 409 && code === 'LEGACY_CARD') {
     return {
       title: '這是舊版的卡',

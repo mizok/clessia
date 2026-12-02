@@ -149,6 +149,29 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     expect(cards[1]).toMatchObject({ revoked_at: null, code: out.ok && out.code });
   });
 
+  it('停用學生（#2706）：批次略過他們照印其他人；全是停用才失敗；補發擋、作廢仍可', async () => {
+    const a = await org();
+    const live = await a.student('在學');
+    const gone = await a.student('停用');
+    await printCards(pool, a.actor, [gone], true); // 停用前先有一張卡
+    await q(`UPDATE students SET is_active = false WHERE id = $1`, [gone]);
+
+    const batch = await printCards(pool, a.actor, [gone, live], true);
+    expect(batch).toMatchObject({ ok: true, skipped: [{ studentId: gone }] });
+    expect(batch.ok && batch.cards.map((c) => c.studentId)).toEqual([live]);
+
+    expect(await printCards(pool, a.actor, [gone], true)).toMatchObject({
+      ok: false,
+      reason: 'INACTIVE',
+    });
+    expect(await reissueCard(pool, a.actor, gone, '遺失')).toMatchObject({
+      ok: false,
+      reason: 'INACTIVE',
+    });
+    expect((await cardsOf(gone)).filter((c) => !c.revoked_at)).toHaveLength(1);
+    expect(await revokeCard(pool, a.actor, gone, '退班')).toMatchObject({ ok: true });
+  });
+
   it('並行補發：只留一張有效卡（學生列鎖＋部分唯一索引）', async () => {
     const a = await org();
     const s = await a.student();

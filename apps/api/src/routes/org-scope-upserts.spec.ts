@@ -37,9 +37,9 @@ const DATE = '2026-04-01';
 function seed() {
   return createMultiOrgDb({
     students: [
-      { id: STUDENT_A1, org_id: ORG_A, name: '甲' },
-      { id: STUDENT_A2, org_id: ORG_A, name: '乙' },
-      { id: STUDENT_B, org_id: ORG_B, name: '丙' },
+      { id: STUDENT_A1, org_id: ORG_A, name: '甲', is_active: true },
+      { id: STUDENT_A2, org_id: ORG_A, name: '乙', is_active: true },
+      { id: STUDENT_B, org_id: ORG_B, name: '丙', is_active: true },
     ],
     classes: [
       { id: CLASS_A1, org_id: ORG_A, campus_id: CAMPUS_A1, name: 'A1 班' },

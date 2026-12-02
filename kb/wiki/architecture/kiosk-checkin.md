@@ -158,6 +158,14 @@ tags: [architecture, attendance, authorization, kiosk, migration]
   （`cardIssuedToday=true`：`active_card` 限台北今天發、且非空，跟「還沒換新卡」同一個 embed、同一份章節計數條件），
   再按「到班卡」重印（重印不換碼，`basic_operations` 也可以）。範圍是符合篩選的全部（#2621 C-10 取代原本「逐頁按可接受」）。
 
+## 停用學生（#2706）
+
+`students.is_active=false` 的學生：**不打卡、不發卡**。
+- `POST /api/daily-checkins`：查到學生後、任何寫入之前讀 `is_active`，停用 → 409 `STUDENT_INACTIVE`（掃卡與行政在名單上選人兩條路一樣）。機台文案「這位學生已停用 / 請找櫃台確認」，不給「再掃一次」。
+- `POST /api/checkin-cards/print`：批次**略過**停用學生、其他人照印，回應多 `skipped`（誰被略過，web 用一則 toast 說出名字）；要印的人**全是**停用 → 409 `STUDENT_INACTIVE`（單人印卡就是這一種）。補發同樣 409。
+- **作廢不受限**：停用學生的卡要收得回來。
+- 今日應到名冊（`lib/today-attendance.ts`，儀表板、學生名冊共用）不列停用學生。
+
 ## 拒絕的替代方案
 
 - **零權限 admin 當機台**：見 1，讀端點 fail-open。

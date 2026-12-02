@@ -100,7 +100,7 @@ select json_build_object(
       'students', json_build_object('name', st.name, 'grade', st.grade)
     ) order by en.id)
     from public.enrollments en
-    join public.students st on st.id = en.student_id and st.org_id = $1
+    join public.students st on st.id = en.student_id and st.org_id = $1 and st.is_active
     join public.classes c on c.id = en.class_id and c.org_id = $1
     where en.org_id = $1
       and en.status = 'active'

@@ -30,6 +30,7 @@ vi.mock('../lib/campus-write-guard', () => ({
 const { default: route } = await import('./checkin-cards');
 
 const STUDENT = '00000000-0000-4000-8000-0000000000b1';
+const OTHER = '00000000-0000-4000-8000-0000000000b2';
 
 function createApp(permissions: string[], pool: unknown = {}, supabase: unknown = {}) {
   const app = new Hono();
@@ -74,7 +75,7 @@ describe('POST /print —— 重印 basic_operations、新開要 manage_students
   });
 
   it('有 manage_students（或 *）：可以新開', async () => {
-    lib.printCards.mockResolvedValue({ ok: true, cards: [] });
+    lib.printCards.mockResolvedValue({ ok: true, cards: [], skipped: [] });
     await post(createApp(['manage_students']), '/print', { studentIds: [STUDENT] });
     await post(createApp(['*']), '/print', { studentIds: [STUDENT] });
     expect(lib.printCards.mock.calls.map((call) => call[3])).toEqual([true, true]);
@@ -87,10 +88,47 @@ describe('POST /print —— 重印 basic_operations、新開要 manage_students
         { studentId: STUDENT, studentName: '甲', code: 'CK1-X', issued: true },
         { studentId: 'b2', studentName: '乙', code: 'CK1-Y', issued: false },
       ],
+      skipped: [],
     });
     const res = await post(createApp(['manage_students']), '/print', { studentIds: [STUDENT] });
     expect(res.status).toBe(200);
     expect(audits.map((a) => a.action)).toEqual(['issue_checkin_card', 'reprint_checkin_card']);
+  });
+
+  // #2706：停用學生不發卡不印卡；批次略過、要印的人全是停用才 409
+  it('停用學生：lib 說全是停用 → 409 STUDENT_INACTIVE 並列出是誰', async () => {
+    lib.printCards.mockResolvedValue({ ok: false, reason: 'INACTIVE', studentIds: [STUDENT] });
+    const res = await post(createApp(['*']), '/print', { studentIds: [STUDENT] });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'STUDENT_INACTIVE', studentIds: [STUDENT] });
+    expect(audits).toHaveLength(0);
+  });
+
+  it('批次裡有停用的：200，略過的人列在 skipped、不寫稽核', async () => {
+    lib.printCards.mockResolvedValue({
+      ok: true,
+      cards: [{ studentId: OTHER, studentName: '乙', code: 'CK1-Y', issued: false }],
+      skipped: [{ studentId: STUDENT, studentName: '甲' }],
+    });
+    const res = await post(createApp(['*']), '/print', {
+      studentIds: [STUDENT, OTHER],
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      data: [{ studentId: OTHER }],
+      skipped: [{ studentId: STUDENT, studentName: '甲' }],
+    });
+    expect(audits.map((a) => a.action)).toEqual(['reprint_checkin_card']);
+  });
+
+  it('補發停用學生：409 STUDENT_INACTIVE，沒有稽核', async () => {
+    lib.reissueCard.mockResolvedValue({ ok: false, reason: 'INACTIVE' });
+    const res = await post(createApp(['manage_students']), `/${STUDENT}/reissue`, {
+      reason: '遺失',
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'STUDENT_INACTIVE' });
+    expect(audits).toHaveLength(0);
   });
 
   it('有人不在 org／分校範圍：404', async () => {

@@ -28,8 +28,15 @@ export class CheckinCardsService {
   private readonly base = `${environment.apiUrl}/api/checkin-cards`;
 
   /** 有有效卡就回那張（重印不換碼），沒有就開新卡。有人沒卡而沒有 manage_students → 403 */
-  print(studentIds: readonly string[]): Observable<{ data: PrintedCheckinCard[] }> {
-    return this.http.post<{ data: PrintedCheckinCard[] }>(`${this.base}/print`, { studentIds });
+  print(studentIds: readonly string[]): Observable<{
+    data: PrintedCheckinCard[];
+    /** 這批裡已停用、沒有印的人（#2706） */
+    skipped: Array<{ studentId: string; studentName: string }>;
+  }> {
+    return this.http.post<{
+      data: PrintedCheckinCard[];
+      skipped: Array<{ studentId: string; studentName: string }>;
+    }>(`${this.base}/print`, { studentIds });
   }
 
   get(studentId: string): Observable<StudentCheckinCard> {
