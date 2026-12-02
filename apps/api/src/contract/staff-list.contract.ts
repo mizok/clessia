@@ -273,12 +273,9 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
     }
     expect(cases).toHaveLength(156);
     expect(diffs).toEqual([]);
-    // 多分校範圍＋角色篩選：章節 head count 要同時帶 ~88 個 staff id 與兩份 ~87 個 user id，URL 超過上限，
-    // PostgREST 回 414、supabase-js 給空訊息 → 500（#1928 同一類）。SQL 這條沒有 URL，上面已逐題確認回 200。
-    // **builder 只在沒有池時跑**（單元測試；正式站 SQL 失敗直接 500，#2230 ③）—— 它撞上限不是線上風險。
-    // 撞到哪幾題隨 DB 裡的人數而變：乾淨 seed 只有這一題，共用 DB 留著別支契約的資料時會多（#2554），
-    // 所以只釘「乾淨 seed 一定撞到的那題」，不釘整張清單
-    expect(builderBroken).toContain('many|none|role=teacher');
+    // builder 撞 URL 上限（414 → 500）的那幾題上面已逐題確認 SQL 回 200（#1928、#2230 ③）。
+    // 以前這裡釘「乾淨 seed 一定撞到 many|none|role=teacher」—— 那靠 seed.sql 的 88 位老師；
+    // #2673 起 seed-demo 把 demo 機構收成 9 位人員，撞不到了，所以不再釘題目
   });
 
   // #2554：把 #2230 ③ 的裁定釘住 —— 池的 query 丟錯時回 500，不退回 builder（builder 在大 org 會 414，
@@ -369,7 +366,8 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
 
   it('有資料可比（不是兩邊都空）：不受限時有人、有分校、有科目、章節分得開', async () => {
     const { body } = await hit('/api/staff?pageSize=0', true);
-    expect(body.data.length).toBeGreaterThan(10);
+    // #2673 起 demo 機構是 9 位人員（六位老師、櫃台、離職老師、掃碼機台）
+    expect(body.data.length).toBeGreaterThan(5);
     expect(body.data.some((s) => (s['campusIds'] as unknown[]).length > 0)).toBe(true);
     expect(body.data.some((s) => (s['subjectNames'] as unknown[]).length > 0)).toBe(true);
     const byRole = body.summary['byRole'] as Record<string, number>;

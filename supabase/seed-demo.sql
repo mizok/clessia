@@ -1,1538 +1,1057 @@
 -- ============================================================================
--- seed-demo.sql —— 展示用資料（一學期、像真的補習班）
+-- seed-demo.sql —— 展示資料 v2（#2673）：晨曦文理補習班，一學期、相對今天
 --
--- **跟 `seed.sql` 並存，不取代它。** `seed.sql` 是冒煙測試用的（每張表 1–6 筆），
--- 而測試依賴它 —— 動它會動到 `test-baseline.json` 的基線。這一支只做**加法**。
+-- **資料故事與逐頁狀態表在 `kb/wiki/architecture/demo-data.md`** —— 那張表是驗收清單，
+-- 改這支檔案的人要同時改那張表。
 --
--- ## 怎麼套用
+-- ## 跟 `seed.sql` 的關係
 --
---     set -a; . ./apps/api/.dev.vars; set +a
---     psql "$DATABASE_URL" -f supabase/seed-demo.sql
+-- `seed.sql` 先跑（`config.toml` 的 `sql_paths` 有序），它建帳號（`ba_*`）與冒煙資料。
+-- 這支**沿用那些帳號、不建使用者**（c2），並且**先清掉 demo 機構裡的業務資料再重建**：
+-- `seed.sql` 的 11 間示範分校、121 門課、88 位老師跟展示資料混在一起，不清就做不到
+-- 「兩個分校、六位老師」（計畫席 12-02 裁）。清的只有業務表，`ba_*` 一列都不碰。
 --
--- **不需要 `db:reset`** —— 它只 INSERT／UPDATE 自己造的列，不 TRUNCATE、不刪既有資料。
--- 所以別席正在跑的操作不會被沖掉。驗證方式也因此是**套用前後各查一次差值**，
--- 而不是「reset 之後查總數」——**後者靠的是一張乾淨的桌子，證不出加法真的加進去了。**
+-- **清場讓這支可以重跑**：對已經套過的庫再跑一次，結果一樣（驗收項目之一）。
 --
--- ## 它不建立使用者，這是刻意的（憲法 c2）
+-- ## 絕對不能 RAISE（#838）
 --
--- `ba_*` 由 Better Auth 管，**SQL 不得寫入**（`seed.sql` 的既有寫入是永久豁免，新增的不行；
--- pre-guard 會擋）。所以老師與家長**一律沿用 `seed.sql` 已經建好的帳號**。
+-- `db:reset` 把所有 seed 包在同一批；這支任何一行拋錯，整批 rollback、本機變空庫。
+-- 所以清場只用 `delete … where org_id = demo 機構`，整支檔案**沒有任何 RAISE 或會拋錯的守衛**。
+-- 「資料到底在不在」由 `supabase/seed-sentinels.sql`（CI）與 `apps/api/src/contract/demo-data.contract.ts` 查。
 --
--- **而那反而修掉了一個既有缺陷**：`seed.sql` 造出兩群不相交的人 ——
--- 15 位家長都有孩子，但**只有 3 位的孩子有報名**（issue #518 的殘餘）。
--- 這支把新造的學生掛到既有家長身上，於是**那 15 位家長在 demo 時全部都有東西可看**。
--- 這不是為了讓資料好看而扭曲關聯：現實上一個家長本來就可能有多個孩子。
+-- ## `ba_*` 欄位走 `npm run db:demo`
 --
--- ## 時間錨定
+-- 家長與老師的電話、`ba_user.name`、以及帳號不夠的 7 個家庭的家長，由 `db:demo`
+-- （TypeScript，經 Better Auth admin API）在這支之後補上。這支把每位學生主要家長的
+-- 姓名與電話寫在 `students.emergency_contact_*`，`db:demo` 從那裡讀。
 --
--- **全部相對 `current_date` 推算，沒有寫死日期。** 寫死的話過兩週 demo 就變成
--- 「全都是過去的課」。學期是 `今天 -10 週 ~ 今天 +6 週`，所以任何時候套用都同時有
--- 「已經上完、可以看點名與成績」與「還沒上、可以排課調課」的課堂。
+-- ## 時間
 --
--- ## 重複套用
---
--- 頭一段偵測自己是否已套過（找展示分校）。已套過就跳出，不會產生第二份。
+-- 全部相對**台北的今天**（不是 DB 的 `current_date` —— DB 在 UTC，台北清晨會差一天）。
+-- 學期是 今天 −10 週 ～ +6 週。今天的 5 堂課以套用當下的時刻錨定（見 anchor 區塊）。
+-- 學校行事曆例外：照學年公告的固定日期。
 -- ============================================================================
 
 DO $$
 DECLARE
-  v_org           uuid := '11111111-1111-1111-1111-111111111111';
-  v_campus        uuid;
-  v_school_a      uuid;
-  v_school_b      uuid;
-  v_subj          uuid[];
+  v_org        uuid := '11111111-1111-1111-1111-111111111111';
+  v_admin      text := '22222222-2222-2222-2222-222222222222';
+  v_desk       text := '30000000-0000-0000-0000-000000000001';  -- admin01：櫃台
+  v_now_local  timestamp := now() AT TIME ZONE 'Asia/Taipei';
+  v_today      date := (now() AT TIME ZONE 'Asia/Taipei')::date;
+  v_term_start date := (now() AT TIME ZONE 'Asia/Taipei')::date - 70;
+  v_term_end   date := (now() AT TIME ZONE 'Asia/Taipei')::date + 42;
+  v_month      date := date_trunc('month', (now() AT TIME ZONE 'Asia/Taipei')::date)::date;
+  v_anchor     timestamp;
+  v_dow        int := extract(isodow FROM (now() AT TIME ZONE 'Asia/Taipei')::date)::int;
 
-  v_course        uuid;
-  v_class         uuid;
-  v_schedule      uuid;
-  v_session       uuid;
-  v_event         uuid;
-  v_student       uuid;
-  v_enrollment    uuid;
-  v_invoice       uuid;
-  v_exam          uuid;
-  v_cancelled     uuid;
-
-  v_term_start    date := (current_date - interval '10 weeks')::date;
-  v_term_end      date := (current_date + interval '6 weeks')::date;
-  v_status        text;
-  -- 所有 `created_by` / `recorded_by` / `submitted_by` 都有 FK 指向 `ba_user`，
-  -- 所以不能塞任意字串。沿用既有的 demo 管理員（c2：不建立新使用者）。
-  v_actor         text;
-
-  v_teacher_ids   uuid[];   -- 沿用既有 staff（有 teacher 角色的）
-  v_parent_ids    uuid[];   -- 沿用既有 parents
-  v_student_ids   uuid[] := ARRAY[]::uuid[];
-  v_class_ids     uuid[] := ARRAY[]::uuid[];
-
-  v_class_names   text[] := ARRAY['國三數學 A 班','國二英文 B 班','國三國文 A 班',
-                                  '國二自然 A 班','國小六年級數學班','國小五年級英文班'];
-  v_course_names  text[] := ARRAY['國中數學','國中英文','國中國文','國中自然','國小數學','國小英文'];
-  -- 課程簡介（#2534）：一兩行，像真的補習班招生單會寫的 —— 年級、內容、節奏。順序同 v_course_names
-  v_course_descs  text[] := ARRAY[
-    '國一至國三數學，從代數、幾何到會考題型；每週一堂 90 分鐘，隨堂小考、錯題訂正。',
-    '國一至國三英文，文法、閱讀與聽力並重；每週一堂 90 分鐘，單字每週抽考。',
-    '國一至國三國文，字詞、閱讀理解與作文；每週一堂 90 分鐘，每兩週一篇作文批改。',
-    '國一至國三自然，理化與生物觀念整理加實驗題；每週一堂 90 分鐘，段考前加強複習。',
-    '國小五、六年級數學，銜接國中的分數、比例與應用題；每週一堂 90 分鐘，口算與解題並進。',
-    '國小五、六年級英文，自然發音、常用字彙與簡單會話；每週一堂 90 分鐘，以遊戲帶動開口。'
-  ];
-  v_starts        time[] := ARRAY['17:00','19:00','17:00','19:00','15:00','15:00']::time[];
-  v_ends          time[] := ARRAY['18:30','20:30','18:30','20:30','16:30','16:30']::time[];
-
-  v_names         text[] := ARRAY[
-    '王柏翰','李思妤','張宇軒','陳映彤','林子晴','黃冠廷','吳承翰','劉宜蓁','蔡孟儒','鄭涵予',
-    '謝秉勳','許雅雯','洪家瑋','曾郁婷','彭立宇','廖偉誠','賴思穎','徐子豪','高詠晴','潘俊傑',
-    '盧安琪','施柏宇','范芷寧','馬士豪','唐允中','石佳穎','溫柏勛','葉宸希','董語彤','鍾昀達',
-    '傅千惠','阮柏睿','龔亦萱','嚴皓天','詹佩君','章立群','邱宥安','孟妍希','顧廷瑋','夏晨曦'
-  ];
-  v_grades        text[] := ARRAY['P5','P6','J1','J2','J3'];
-
-  i               integer;
-  j               integer;
-  k               integer;
-  d               date;
-  v_day           integer;
+  v_wenshan    uuid;
+  v_jingmei    uuid;
+  v_period_now uuid;
+  v_t          uuid[];   -- 六位老師的 staff.id，順序同 kb 頁
+  v_cls        uuid[] := ARRAY[]::uuid[];
+  v_room       uuid;
+  v_id         uuid;
+  v_id2        uuid;
+  v_inv        uuid;
+  v_item       uuid;
+  v_sched      uuid;
+  v_d          date;
+  v_m          date;
+  v_amt        numeric;
+  v_paid       numeric;
+  v_k          int;
+  r            record;
+  s            record;
 BEGIN
-  SELECT u.id INTO v_actor FROM public.ba_user u
-  JOIN public.user_roles ur ON ur.user_id = u.id AND ur.role = 'admin'
-  ORDER BY u."createdAt" LIMIT 1;
-  IF v_actor IS NULL THEN
-    RAISE EXCEPTION '找不到既有的管理員帳號 —— 先套用 seed.sql';
-  END IF;
-
-  IF EXISTS (SELECT 1 FROM public.campuses WHERE org_id = v_org AND name = '文山旗艦校') THEN
-    RAISE NOTICE 'seed-demo 已經套用過（找到「文山旗艦校」），這次不做任何事。';
-    RETURN;
-  END IF;
-
-  -- ── 沿用既有的人（不建立任何 ba_user，見檔頭 c2 那段）────────────────────
-  SELECT array_agg(s.id) INTO v_teacher_ids FROM (
-    SELECT s.id FROM public.staff s
-    JOIN public.user_roles ur ON ur.user_id = s.user_id AND ur.role = 'teacher'
-    WHERE s.org_id = v_org AND s.status = 'active'
-    ORDER BY s.display_name LIMIT 6
-  ) s;
-
-  SELECT array_agg(p.id) INTO v_parent_ids FROM (
-    SELECT p.id FROM public.parents p
-    JOIN public.user_roles ur ON ur.user_id = p.user_id AND ur.role = 'parent'
-    WHERE p.org_id = v_org AND p.status = 'active'
-    ORDER BY p.created_at LIMIT 15
-  ) p;
-
-  IF v_teacher_ids IS NULL OR array_length(v_teacher_ids, 1) < 3 THEN
-    RAISE EXCEPTION '找不到足夠的既有老師 —— 先套用 seed.sql';
-  END IF;
-  IF v_parent_ids IS NULL OR array_length(v_parent_ids, 1) < 5 THEN
-    RAISE EXCEPTION '找不到足夠的既有家長 —— 先套用 seed.sql';
-  END IF;
-
-  -- ── 參照資料 ────────────────────────────────────────────────────────────
-  INSERT INTO public.campuses (org_id, name, address, phone)
-  VALUES (v_org, '文山旗艦校', '台北市文山區羅斯福路六段 142 號 3 樓', '02-2930-5678')
-  RETURNING id INTO v_campus;
-
-  INSERT INTO public.schools (org_id, name, short_name)
-  VALUES (v_org, '臺北市立景美國民中學', '景美國中') RETURNING id INTO v_school_a;
-  INSERT INTO public.schools (org_id, name, short_name)
-  VALUES (v_org, '臺北市文山區興隆國民小學', '興隆國小') RETURNING id INTO v_school_b;
-
-  -- 學校行事曆（#1160）：115 學年兩所學校的開學、休業式、寒假、補課、停課。
-  -- 固定日期（不跟 current_date 走）：行事曆本來就是照學年公告填的，showcase 落在這一學年內
-  INSERT INTO public.school_calendar_events (org_id, school_id, kind, start_date, end_date, note)
-  VALUES
-    (v_org, v_school_a, 'semester_start', '2026-08-31', '2026-08-31', NULL),
-    (v_org, v_school_a, 'no_class',       '2026-10-09', '2026-10-09', '國慶連假彈性放假'),
-    (v_org, v_school_a, 'makeup_day',     '2026-09-26', '2026-09-26', '補 10/9 的課'),
-    (v_org, v_school_a, 'semester_end',   '2027-01-20', '2027-01-20', NULL),
-    (v_org, v_school_a, 'winter_break',   '2027-01-21', '2027-02-10', NULL),
-    (v_org, v_school_a, 'semester_start', '2027-02-11', '2027-02-11', NULL),
-    (v_org, v_school_a, 'semester_end',   '2027-06-30', '2027-06-30', NULL),
-    (v_org, v_school_a, 'summer_break',   '2027-07-01', '2027-08-29', NULL),
-    (v_org, v_school_b, 'semester_start', '2026-08-31', '2026-08-31', NULL),
-    (v_org, v_school_b, 'semester_end',   '2027-01-20', '2027-01-20', NULL),
-    (v_org, v_school_b, 'winter_break',   '2027-01-21', '2027-02-10', NULL),
-    (v_org, v_school_b, 'semester_start', '2027-02-11', '2027-02-11', NULL),
-    (v_org, v_school_b, 'other',          '2027-04-10', '2027-04-10', '校慶運動會（週六）');
-
-  -- 科目沿用 seed.sql 已建好的（順序：數學/英文/國文/自然，對應下面六個課程）
-  SELECT ARRAY[
-    (SELECT id FROM public.subjects WHERE org_id = v_org AND name = '數學'),
-    (SELECT id FROM public.subjects WHERE org_id = v_org AND name = '英文'),
-    (SELECT id FROM public.subjects WHERE org_id = v_org AND name = '國文'),
-    (SELECT id FROM public.subjects WHERE org_id = v_org AND name = '自然')
-  ] INTO v_subj;
-
-  -- ── 學生 40 位 ──────────────────────────────────────────────────────────
-  FOR i IN 1 .. array_length(v_names, 1) LOOP
-    INSERT INTO public.students (org_id, name, grade, birthday, gender, phone, school_id, is_active)
-    VALUES (
-      v_org, v_names[i],
-      (v_grades[1 + (i % 5)])::grade_level,
-      current_date - ((11 + (i % 5)) * 365 + (i * 7)),
-      (ARRAY['male','female','female','male'])[1 + (i % 4)]::student_gender,
-      '09' || lpad(((i * 137137) % 100000000)::text, 8, '0'),
-      CASE WHEN v_grades[1 + (i % 5)] LIKE 'P%' THEN v_school_b ELSE v_school_a END,
-      true
-    ) RETURNING id INTO v_student;
-    v_student_ids := array_append(v_student_ids, v_student);
-  END LOOP;
-
-  -- ── 把新學生掛到既有家長身上（修掉 #518 的「兩群不相交」）─────────────────
-  -- 15 位家長各拿 1–2 個孩子，而這些孩子下面都會有課、有出勤、有成績、有帳單。
-  FOR i IN 1 .. array_length(v_parent_ids, 1) LOOP
-    INSERT INTO public.parent_student_relations (parent_id, student_id, relation, is_primary)
-    VALUES (v_parent_ids[i], v_student_ids[i],
-            CASE WHEN i % 2 = 0 THEN '母' ELSE '父' END, true)
-    ON CONFLICT DO NOTHING;
-
-    -- 前五位家長有第二個孩子 —— demo 時可以展示「切換孩子」
-    IF i <= 5 THEN
-      INSERT INTO public.parent_student_relations (parent_id, student_id, relation, is_primary)
-      VALUES (v_parent_ids[i], v_student_ids[i + 20],
-              CASE WHEN i % 2 = 0 THEN '母' ELSE '父' END, false)
-      ON CONFLICT DO NOTHING;
-    END IF;
-  END LOOP;
-
-  -- ── 課程 / 班級 / 時段 / 一學期的課堂 ────────────────────────────────────
-  FOR i IN 1 .. 6 LOOP
-    INSERT INTO public.courses (org_id, campus_id, name, description, subject_id, grade_levels, is_active)
-    VALUES (v_org, v_campus, v_course_names[i], v_course_descs[i],
-      v_subj[1 + ((i - 1) % 4)],
-      CASE WHEN i <= 4 THEN ARRAY['J1','J2','J3']::grade_level[]
-           ELSE ARRAY['P5','P6']::grade_level[] END,
-      true)
-    RETURNING id INTO v_course;
-
-    INSERT INTO public.classes (org_id, campus_id, course_id, name, max_students,
-                                grade_levels, is_active, start_date, end_date,
-                                uses_contact_book, leave_deducts_session)
-    VALUES (v_org, v_campus, v_course, v_class_names[i], 18,
-      CASE WHEN i <= 4 THEN ARRAY['J1','J2','J3']::grade_level[]
-           ELSE ARRAY['P5','P6']::grade_level[] END,
-      true, v_term_start, v_term_end,
-      -- 聯絡簿是國小模式：國小班（i=5,6）開、國中班關（contact-book-rules）
-      (i >= 5), (i = 1))
-    RETURNING id INTO v_class;
-    v_class_ids := array_append(v_class_ids, v_class);
-
-    v_day := i;  -- 週一~週六各一班
-    INSERT INTO public.schedules (class_id, weekday, start_time, end_time, teacher_id, effective_from)
-    VALUES (v_class, v_day, v_starts[i], v_ends[i],
-            v_teacher_ids[1 + (i % array_length(v_teacher_ids, 1))], v_term_start)
-    RETURNING id INTO v_schedule;
-
-    d := v_term_start;
-    WHILE EXTRACT(ISODOW FROM d)::int <> v_day LOOP d := d + 1; END LOOP;
-
-    WHILE d <= v_term_end LOOP
-      v_status := CASE WHEN d < current_date THEN 'completed' ELSE 'scheduled' END;
-
-      INSERT INTO public.sessions (org_id, class_id, schedule_id, session_date,
-                                   start_time, end_time, teacher_id, status,
-                                   assignment_status, created_by)
-      VALUES (v_org, v_class, v_schedule, d, v_starts[i], v_ends[i],
-              v_teacher_ids[1 + (i % array_length(v_teacher_ids, 1))],
-              v_status, 'assigned', v_actor)
-      RETURNING id INTO v_session;
-
-      -- 過去的課補建 event 並標記已點名 —— 出勤紀錄掛在 event 上
-      IF d < current_date THEN
-        INSERT INTO public.events (org_id, event_type, title, campus_id, event_date,
-                                   start_time, end_time, attendance_taken_at)
-        VALUES (v_org, 'session', v_class_names[i], v_campus, d,
-                v_starts[i], v_ends[i], d + interval '19 hours')
-        RETURNING id INTO v_event;
-        UPDATE public.sessions SET event_id = v_event WHERE id = v_session;
-      END IF;
-
-      d := d + 7;
-    END LOOP;
-  END LOOP;
-
-  -- ── 報名：每班 10 人，狀態有分布 ─────────────────────────────────────────
-  FOR i IN 1 .. 6 LOOP
-    FOR j IN 1 .. 10 LOOP
-      k := 1 + (((i - 1) * 6 + j - 1) % array_length(v_student_ids, 1));
-      INSERT INTO public.enrollments (org_id, class_id, student_id, status,
-                                      effective_from, billing_mode, agreed_amount, created_by)
-      VALUES (v_org, v_class_ids[i], v_student_ids[k],
-              CASE WHEN j = 9  THEN 'pending_payment'::enrollment_status
-                   WHEN j = 10 THEN 'suspended'::enrollment_status
-                   ELSE 'active'::enrollment_status END,
-              v_term_start,
-              CASE WHEN i = 1 THEN 'session_pack'::billing_mode ELSE 'monthly'::billing_mode END,
-              CASE WHEN i <= 4 THEN 4800 ELSE 3600 END,
-              v_actor)
-      ON CONFLICT DO NOTHING;
-    END LOOP;
-  END LOOP;
-
-  -- ── 出勤：present / absent / on_leave 三種都要有 ─────────────────────────
-  FOR v_session, v_event, v_class, d IN
-    SELECT s.id, s.event_id, s.class_id, s.session_date
-    FROM public.sessions s
-    JOIN public.classes c ON c.id = s.class_id
-    WHERE c.campus_id = v_campus AND s.event_id IS NOT NULL
-  LOOP
-    k := 0;
-    FOR v_student IN
-      SELECT e.student_id FROM public.enrollments e
-      WHERE e.class_id = v_class AND e.status = 'active'
-    LOOP
-      k := k + 1;
-      -- ⚠️ 這裡寫的 `on_leave` **沒有**同時建請假單 —— 補齊在檔尾那一段（#916）。
-      -- 理由寫在那裡：面板讀出勤列、銷假 API 找請假單，是兩個真相來源。
-      INSERT INTO public.attendance_records (org_id, event_id, student_id, status,
-                                             recorded_by, recorded_by_role)
-      VALUES (v_org, v_event, v_student,
-              CASE WHEN (k + EXTRACT(DAY FROM d)::int) % 11 = 0 THEN 'absent'::attendance_status
-                   WHEN (k + EXTRACT(DAY FROM d)::int) % 7  = 0 THEN 'on_leave'::attendance_status
-                   ELSE 'present'::attendance_status END,
-              v_actor, 'teacher');
-    END LOOP;
-  END LOOP;
-
-  -- ── 請假單 ──────────────────────────────────────────────────────────────
-  FOR i IN 1 .. 6 LOOP
-    INSERT INTO public.leave_requests (org_id, student_id, start_date, end_date,
-                                       reason, submitted_by, submitted_by_role)
-    VALUES (v_org, v_student_ids[i * 3], current_date - (i * 5), current_date - (i * 5),
-            (ARRAY['發燒請假','家中有事','參加校內比賽','看牙醫','家族旅遊','身體不適'])[i],
-            v_actor, 'parent');
-  END LOOP;
-
-  -- ── 課務異動：停課 / 補課 / 調課 / 代課 ───────────────────────────────────
-  FOR i IN 1 .. 6 LOOP
-    -- 停課（挑一堂未來的）
-    SELECT id INTO v_cancelled FROM public.sessions
-    WHERE class_id = v_class_ids[i] AND session_date > current_date AND status = 'scheduled'
-    ORDER BY session_date LIMIT 1;
-
-    IF v_cancelled IS NOT NULL THEN
-      UPDATE public.sessions SET status = 'cancelled' WHERE id = v_cancelled;
-
-      INSERT INTO public.schedule_changes (org_id, session_id, change_type, reason,
-                                           created_by_name, operation_source, original_session_date)
-      SELECT v_org, v_cancelled, 'cancellation',
-             (ARRAY['颱風停課','老師臨時有事','教室整修','國定假日','校外教學','設備維護'])[i],
-             '行政櫃台', 'admin', session_date
-      FROM public.sessions WHERE id = v_cancelled;
-
-      -- 補課：`sessions_makeup_for_unique` 是 partial unique index ——
-      -- 一堂停課最多配一堂**未取消**的補課。前三班各配一堂。
-      IF i <= 3 THEN
-        INSERT INTO public.sessions (org_id, class_id, session_date, start_time, end_time,
-                                     teacher_id, status, assignment_status, created_by,
-                                     makeup_for_session_id)
-        SELECT v_org, class_id, session_date + 3, start_time, end_time,
-               teacher_id, 'scheduled', 'assigned', v_actor, v_cancelled
-        FROM public.sessions WHERE id = v_cancelled
-        RETURNING id INTO v_session;
-
-        INSERT INTO public.schedule_changes (org_id, session_id, change_type, reason,
-                                             created_by_name, operation_source)
-        VALUES (v_org, v_session, 'makeup', '停課補課', '行政櫃台', 'admin');
-      END IF;
-    END IF;
-
-    -- 調課
-    IF i <= 4 THEN
-      SELECT id INTO v_session FROM public.sessions
-      WHERE class_id = v_class_ids[i] AND session_date > current_date + 7
-        AND status = 'scheduled' AND makeup_for_session_id IS NULL
-      ORDER BY session_date LIMIT 1;
-
-      IF v_session IS NOT NULL THEN
-        INSERT INTO public.schedule_changes (org_id, session_id, change_type, new_session_date,
-                                             reason, created_by_name, operation_source,
-                                             original_session_date)
-        SELECT v_org, v_session, 'reschedule', session_date + 1, '配合學校段考調整',
-               '行政櫃台', 'admin', session_date
-        FROM public.sessions WHERE id = v_session;
-
-        UPDATE public.sessions SET session_date = session_date + 1 WHERE id = v_session;
-      END IF;
-    END IF;
-
-    -- 代課
-    IF i <= 3 THEN
-      SELECT id INTO v_session FROM public.sessions
-      WHERE class_id = v_class_ids[i] AND session_date > current_date + 14 AND status = 'scheduled'
-      ORDER BY session_date LIMIT 1;
-
-      IF v_session IS NOT NULL THEN
-        INSERT INTO public.schedule_changes (org_id, session_id, change_type, substitute_teacher_id,
-                                             reason, created_by_name, operation_source,
-                                             original_teacher_id)
-        SELECT v_org, v_session, 'substitute',
-               v_teacher_ids[array_length(v_teacher_ids, 1)], '原老師研習',
-               '行政櫃台', 'admin', teacher_id
-        FROM public.sessions WHERE id = v_session;
-      END IF;
-    END IF;
-  END LOOP;
-
-  -- ── 校內考：分數要有分布，不要全部 90 ────────────────────────────────────
-  FOR i IN 1 .. 4 LOOP
-    INSERT INTO public.academy_exams (org_id, campus_id, name, exam_type, subject_id,
-                                      exam_date, total_score, pass_score, status, created_by)
-    VALUES (v_org, v_campus,
-            (ARRAY['第一次數學小考','英文單字週考','國文複習考','自然模擬考'])[i],
-            (ARRAY['quiz','quiz','quiz','mock_exam'])[i]::academy_exam_type,
-            v_subj[i], current_date - (i * 12), 100, 60,
-            CASE WHEN i = 4 THEN 'active' ELSE 'closed' END::academy_exam_status,
-            v_actor)
-    RETURNING id INTO v_exam;
-
-    -- **考試一定要綁班，否則它在「班級視角」是隱形的。**
-    --
-    -- 這個不變量由 `POST /api/academy-exams` 的 zod 守（`classIds` 是
-    -- `z.array(...).min(1)`，`routes/academy-exams.ts:117`），**而 DB 沒有任何約束** ——
-    -- 所以走 SQL 就繞得過。第一版忘了寫這一段，造出 4 場「有成績、沒有班」的考試：
-    -- 考試管理看得到（8/8 已登錄），班級視角每一班都說「尚未建立考試」，
-    -- 因為 `GET /api/academy-exams?classId=` 是嚴格走這張表取交集的
-    -- （`routes/academy-exams.ts:531-535`）。**兩個畫面都沒錯，是資料違反了不變量。**
-    INSERT INTO public.academy_exam_classes (exam_id, class_id)
-    VALUES (v_exam, v_class_ids[i])
-    ON CONFLICT DO NOTHING;
-
-    k := 0;
-    FOR v_student IN
-      SELECT DISTINCT e.student_id FROM public.enrollments e
-      WHERE e.class_id = v_class_ids[i] AND e.status = 'active'
-    LOOP
-      k := k + 1;
-      -- 38 ~ 98 的分布 + 少數缺考
-      INSERT INTO public.academy_scores (exam_id, student_id, score, status, created_by)
-      VALUES (v_exam, v_student,
-              CASE WHEN k % 13 = 0 THEN NULL ELSE 38 + ((k * 17 + i * 29) % 61) END,
-              CASE WHEN k % 13 = 0 THEN 'absent' ELSE 'scored' END::score_status,
-              v_actor)
-      ON CONFLICT DO NOTHING;
-    END LOOP;
-  END LOOP;
-
-  -- ── 學校段考 ────────────────────────────────────────────────────────────
-  FOR i IN 1 .. 2 LOOP
-    INSERT INTO public.school_exams (org_id, academic_year, semester, exam_type, name, label,
-                                     exam_date, status, school_id, subject_id)
-    VALUES (v_org, 114, 1, 'term_exam',
-            (ARRAY['第一次段考','第二次段考'])[i],
-            (ARRAY['114 上 第一次段考','114 上 第二次段考'])[i],
-            -- `school_exams_subject_only_when_other`：段考的 subject_id 必須是 NULL，
-            -- 科目住在 `school_scores` 那一層（一次段考有很多科）
-            current_date - (i * 25), 'closed'::school_exam_status, v_school_a, NULL)
-    RETURNING id INTO v_exam;
-
-    k := 0;
-    FOR v_student IN
-      SELECT id FROM public.students
-      WHERE org_id = v_org AND school_id = v_school_a ORDER BY name LIMIT 20
-    LOOP
-      k := k + 1;
-      INSERT INTO public.school_scores (school_exam_id, student_id, subject_id, score,
-                                        status, created_by)
-      VALUES (v_exam, v_student, v_subj[1], 42 + ((k * 23 + i * 13) % 57),
-              'scored'::score_status, v_actor)
-      ON CONFLICT DO NOTHING;
-    END LOOP;
-  END LOOP;
-
-  -- ── 繳費：未繳 / 已繳 / 逾期 ─────────────────────────────────────────────
-  -- **`invoices` 沒有 status 欄位** —— 狀態是推導的（`due_date` 與 `payment_records`
-  -- 的關係）。所以「逾期」是靠「due_date 已過 + 沒有付款紀錄」造出來的，
-  -- 不是塞一個字串。驗收查詢也要照這個推導寫（見下方註解）。
-  k := 0;
-  FOREACH v_student IN ARRAY v_student_ids[1:24] LOOP
-    k := k + 1;
-    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, note, created_by)
-    VALUES (v_org, v_student, current_date - 40,
-            CASE WHEN k % 3 = 0 THEN current_date - 12    -- 已過期
-                 WHEN k % 3 = 1 THEN current_date + 5     -- 快到期
-                 ELSE current_date + 20 END,              -- 還早
-            '本期學費', v_actor)
-    RETURNING id INTO v_invoice;
-
-    INSERT INTO public.invoice_items (invoice_id, type, amount, period_month, note)
-    VALUES (v_invoice, 'tuition', CASE WHEN k % 2 = 0 THEN 4800 ELSE 3600 END,
-            date_trunc('month', current_date)::date, '月費');
-
-    -- 一部分已繳；`k % 3 = 0`（已過期那批）刻意不繳 → 那就是逾期
-    IF k % 2 = 0 AND k % 3 <> 0 THEN
-      -- `receipt_no` 由 trigger 指派，這裡不給（跟 `seed.sql` 同一個做法）。
-      -- ⚠️ 自己算號碼會**繞過** `assign_receipt_no()` 的
-      -- 「明確指定就不覆寫」分支，於是 `receipt_counters` 完全不前進 ——
-      -- 結果是本機 demo 上從 UI 按「記錄收款」必然撞 unique（#907）。
-      INSERT INTO public.payment_records (org_id, invoice_id, kind, amount, method,
-                                          paid_at, recorded_by)
-      VALUES (v_org, v_invoice, 'payment',
-              CASE WHEN k % 2 = 0 THEN 4800 ELSE 3600 END,
-              CASE WHEN k % 4 = 0 THEN 'transfer' ELSE 'cash' END::payment_method,
-              current_date - 8, v_actor);
-    END IF;
-  END LOOP;
-
-  -- ── 堂數包：剩很多 / 快用完 / 已用完 ─────────────────────────────────────
-  -- 第 1 班是 session_pack 模式，已上約 10 堂，所以 24 / 12 / 8 分別對應三種畫面。
-  k := 0;
-  FOR v_enrollment IN
-    SELECT id FROM public.enrollments
-    WHERE org_id = v_org AND billing_mode = 'session_pack'
-      AND class_id = ANY(v_class_ids)
-  LOOP
-    k := k + 1;
-    INSERT INTO public.session_packs (org_id, enrollment_id, purchased_count,
-                                      purchased_at, note, created_by)
-    VALUES (v_org, v_enrollment, (ARRAY[24, 12, 8])[1 + (k % 3)],
-            v_term_start, (ARRAY['購買 24 堂','購買 12 堂','購買 8 堂'])[1 + (k % 3)],
-            v_actor);
-  END LOOP;
-
-  -- ── 讓「代課」與「批次指派老師」按得下去（#849）──────────────────────────
-  --
-  -- **問題**：這一支建了文山旗艦校與它的課堂、指派了任課老師，
-  -- 卻沒有把那些老師登記進 `staff_campuses` —— 而代課／批次指派的候選讀的正是它
-  -- （前端 `session-assign-dialog`、後端 `sessions.ts` 的 `substitute` 與
-  -- `batch-assign-teacher` **三處一致**，後兩者會回 409 / skip）。
-  --
-  -- 於是本機 101 堂課（84%）所在的分校**一位被指派的老師都沒有**，
-  -- 兩個動作在任何一堂課上都按不下去（#849 量到的）。
-  --
-  -- **修法是補資料不是放寬產品**：`staff_campuses` 是產品明確且在 API 層強制的判準，
-  -- 放寬前端候選只會變成「選得到但送不出去」。
-  --
-  -- 兩件都要做，少一件代課仍然沒有候選：
-  --   1. 有課堂的分校 → 它的任課老師要有該校的 `staff_campuses` 列
-  --   2. 每個（分校, 科目）**至少 2 位**老師 —— 代課清單會排除原任課老師，
-  --      只有 1 位的話扣掉他就是空的（#849 在示範分校01 量到的正是這個）
-  --
-  -- 資料驅動、`ON CONFLICT DO NOTHING`，所以重跑會自我修復（同本檔其餘部分）。
-
-  -- 1. 任課老師 → 他實際在教的那個分校
-  INSERT INTO public.staff_campuses (staff_id, campus_id)
-  SELECT DISTINCT sch.teacher_id, cl.campus_id
-    FROM public.schedules sch
-    JOIN public.classes cl ON cl.id = sch.class_id
-   WHERE cl.org_id = v_org AND sch.teacher_id IS NOT NULL
-  ON CONFLICT DO NOTHING;
-
-  -- 2. 任課老師 → 他實際在教的那個科目
-  INSERT INTO public.staff_subjects (staff_id, subject_id)
-  SELECT DISTINCT sch.teacher_id, co.subject_id
-    FROM public.schedules sch
-    JOIN public.classes cl ON cl.id = sch.class_id
-    JOIN public.courses co ON co.id = cl.course_id
-   WHERE cl.org_id = v_org AND sch.teacher_id IS NOT NULL AND co.subject_id IS NOT NULL
-  ON CONFLICT DO NOTHING;
-
-  -- 3. 每個（分校, 科目）補到至少 2 位 —— 把本檔用到的那批老師（`v_teacher_ids`）
-  --    交叉指派到「有課堂的分校 × 那些課堂的科目」。
-  --    **只補這 6 位、只補有課堂的分校**：不動其他分校的指派，
-  --    也不讓全機構每個老師都變成能教所有科目。
-  INSERT INTO public.staff_campuses (staff_id, campus_id)
-  SELECT DISTINCT t.staff_id, x.campus_id
-    FROM unnest(v_teacher_ids) AS t(staff_id)
-    CROSS JOIN (
-      SELECT DISTINCT cl.campus_id
-        FROM public.classes cl
-        JOIN public.schedules sch ON sch.class_id = cl.id
-       WHERE cl.org_id = v_org
-    ) AS x
-  ON CONFLICT DO NOTHING;
-
-  INSERT INTO public.staff_subjects (staff_id, subject_id)
-  SELECT DISTINCT t.staff_id, x.subject_id
-    FROM unnest(v_teacher_ids) AS t(staff_id)
-    CROSS JOIN (
-      SELECT DISTINCT co.subject_id
-        FROM public.classes cl
-        JOIN public.schedules sch ON sch.class_id = cl.id
-        JOIN public.courses co ON co.id = cl.course_id
-       WHERE cl.org_id = v_org AND co.subject_id IS NOT NULL
-    ) AS x
-  ON CONFLICT DO NOTHING;
-
-  RAISE NOTICE 'seed-demo 套用完成。';
-END $$;
-
--- ============================================================================
--- 回填：把「有成績卻沒綁班」的考試補上關聯
---
--- **這一段在早退守衛之外，所以已經套過 seed-demo 的環境再跑一次這支檔就會被修好。**
---
--- 為什麼需要它：第一版漏寫 `academy_exam_classes`，而上面那個「已套用就跳出」的守衛
--- 會讓修好的版本對已經套過的環境**完全無效** —— 檔案改對了，而受害的那些環境永遠拿不到。
--- **一個只對新環境生效的修法，跟沒修一樣**（本機與 usability-admin 用的就是舊的那份）。
---
--- 判斷「該綁哪一班」不靠順序，靠資料本身：**成績上的那些學生，在哪一班有生效中的報名。**
--- 只有唯一解時才補，避免猜錯 —— 補不了的會被下面的驗收查詢照出來。
--- ============================================================================
-INSERT INTO public.academy_exam_classes (exam_id, class_id)
-SELECT orphan.exam_id, orphan.class_id
-FROM (
-  SELECT s.exam_id, e.class_id, count(*) AS n
-  FROM public.academy_scores s
-  JOIN public.enrollments e
-    ON e.student_id = s.student_id AND e.status = 'active'
-  WHERE NOT EXISTS (
-    SELECT 1 FROM public.academy_exam_classes aec WHERE aec.exam_id = s.exam_id
-  )
-  GROUP BY s.exam_id, e.class_id
-) orphan
--- 一場考試的成績可能橫跨多班（學生同時在數學 A 班與進階班），
--- 那種情況下「唯一解」不成立 —— 取覆蓋最多學生的那一班，平手就都不補。
-WHERE orphan.n = (
-  SELECT max(o2.n) FROM (
-    SELECT e2.class_id, count(*) AS n
-    FROM public.academy_scores s2
-    JOIN public.enrollments e2 ON e2.student_id = s2.student_id AND e2.status = 'active'
-    WHERE s2.exam_id = orphan.exam_id
-    GROUP BY e2.class_id
-  ) o2
-)
-ON CONFLICT DO NOTHING;
-
--- ============================================================================
--- 驗收查詢（套用前後各跑一次，比差值）
---
--- ⚠️ **不要用 `invoices.status`** —— 那個欄位不存在。逾期要照推導寫：
---    `due_date < current_date` 且沒有足額付款。
---
---   select
---     (select count(*) from public.sessions)                                        as 課堂,
---     (select count(*) from public.sessions where status = 'cancelled')             as 停課,
---     (select count(*) from public.sessions where makeup_for_session_id is not null) as 補課,
---     (select count(*) from public.students)                                        as 學生,
---     (select count(*) from public.academy_exams ae where not exists (
---        select 1 from public.academy_exam_classes aec where aec.exam_id = ae.id))    as 孤兒考試,  -- 必須是 0
---     (select count(*) from public.invoices i
---        where i.due_date < current_date
---          and coalesce((select sum(pr.amount) from public.payment_records pr
---                        where pr.invoice_id = i.id and pr.kind = 'payment'), 0)
---              < coalesce((select sum(ii.amount) from public.invoice_items ii
---                          where ii.invoice_id = i.id), 0))                          as 逾期發票;
--- ============================================================================
-
--- =============================================================================
--- ===== 以下整段從 `seed.sql` 搬過來（#838）=====
--- =============================================================================
---
--- **為什麼搬**：這一段（#685）指名依賴 `張宇軒` / `范芷寧` / `文山旗艦校` /
--- `國三數學 A 班`，而**那四樣是這個檔案造的，不是 `seed.sql` 造的**
--- （`grep` 在 `seed.sql` 裡只有 SELECT 與 guard，沒有任何 INSERT）。
--- 它原本寫在 `seed.sql` 裡，是因為當時本機已經手動套過這一支 ——
--- 而 `db:reset` 只跑 `seed.sql`（`config.toml` 的 `sql_paths`）。
---
--- 後果：**`db:reset` 一跑就在這個 guard 上 RAISE EXCEPTION，整批 rollback，
--- 本機變成空庫**（2026-09-13，#838）。
---
--- ⚠️ **只把 `seed-demo.sql` 加進 `sql_paths` 是不夠的**：`sql_paths` 是有序的，
--- 而 `seed-demo.sql` 依賴 `seed.sql` 的帳號（檔頭第 18 行），所以 `seed.sql` 必須先跑。
--- 這一段留在 `seed.sql` 裡就仍然跑在本檔之前 —— **搬過來是必要的，不是整理。**
---
--- 歸屬上也對：它做的事逐字是「展示狀態補齊」，而這一支就是展示資料。
--- =============================================================================
-
--- =============================================================================
--- ===== 展示狀態補齊 —— 讓 UI 地圖的「未驗」驗得到（#685 Phase 1 後續）=====
--- =============================================================================
---
--- 53 頁地圖驗完之後盤點剩下的「未驗」：**只有約三分之一是漏做，其餘是展示資料
--- 只有一種狀態** —— 學生全在籍、家長與人員全 active、分校全啟用、沒有任何多重
--- 角色的帳號。於是「停用列的選單」「啟用帳號」「角色選擇彈窗」這些分支
--- **繫結存在、畫面上摸不到**（那是「未驗」不是「不會發生」）。
---
--- ⚠️ **零 `ba_*` 寫入（c2）。** 這一段**不建任何新帳號** ——
---   `supabase/seed.sql` 對 c2 有 9 筆永久豁免，那個數字是上限不是額度。
---   需要 `user_id` 的東西（家長、人員、角色）**一律掛到既有的 demo 帳號上**，
---   只寫 `user_roles` / `parents` / `staff` 這些業務表。
---
--- ⚠️ **關於「加法優先」的一個修正**：初版堅持「既有資料一列都不動」，
---   但零新帳號之後，「停用家長／停用人員」只能改既有列的 status。
---   **真正的規則不是「不准翻面」，是「不要翻掉某個狀態的最後一個實例」** ——
---   翻 2 位家長（共 16）、2 位人員（共 101）之後，active 那一邊還有 14 與 99 個實例，
---   兩種狀態同時存在；而如果只有一筆資料還把它翻掉，就是用新狀態換掉舊狀態。
---   （這條是 labor-5 擋下「把 >100 筆成績塞給王柏翰」時提出的，那裡翻掉的
---   是那個孩子**唯一**的「正常清單」狀態，所以不行；這裡不是。）
---
--- ⚠️ **刻意不做的兩件**（做了會翻掉最後一個實例，淨損）：
---   1. 讓某個家長收不到公告 —— 全庫只有一則家長公告且是全 org，
---      要做出「目前沒有公告」只能刪掉它，而「有公告」是已驗狀態
---   2. `organizations.attendance_retroactive_days` 0 → N —— 會讓老師課表上
---      所有舊課堂變成「點名已截止」，把「開始點名／修改點名」整批換掉
---
--- 挑中的既有帳號都是**沒有任何課堂的老師**（動它們不影響課表與點名）。
-
-DO $$
-DECLARE
-  demo_org_id UUID := '11111111-1111-1111-1111-111111111111';
-  v_uid TEXT;
-  v_parent_id UUID;
-  v_student_id UUID;
-BEGIN
-  -- ── 1. 停用的學生（students 沒有 user_id，可以純新增）──────────────────
-  -- admin/students 的「停用列選單」與「・停用 M」錨點；students/:id 的
-  -- 「加入班級」在停用學生上會消失
-  INSERT INTO public.students (org_id, name, grade, is_active, notes)
-  SELECT demo_org_id, '離校示範生', 'J2'::public.grade_level, FALSE, '展示用：停用狀態'
-  WHERE NOT EXISTS (SELECT 1 FROM public.students WHERE org_id = demo_org_id AND name = '離校示範生');
-
-  -- ── 2. 非 active 的家長（16 位裡翻 2 位，active 還有 14 位）──────────────
-  UPDATE public.parents p SET status = 'inactive', notes = '展示用：停用狀態'
-  FROM public.ba_user u
-  WHERE u.id = p.user_id AND u.email = 'parent14@demo.clessia.app' AND p.status = 'active';
-
-  UPDATE public.parents p SET status = 'archived', notes = '展示用：封存狀態'
-  FROM public.ba_user u
-  WHERE u.id = p.user_id AND u.email = 'parent15@demo.clessia.app' AND p.status = 'active';
-
-  -- ── 3. 非 active 的人員（101 位裡翻 2 位，active 還有 99 位）─────────────
-  -- 挑的是**沒有帶任何課堂**的老師，停用它們不會讓課表少一個人
-  UPDATE public.staff s SET status = 'inactive', notes = '展示用：停用狀態'
-  FROM public.ba_user u
-  WHERE u.id = s.user_id AND u.email = 'teacher0007@demo.clessia.app' AND s.status = 'active';
-
-  UPDATE public.staff s SET status = 'archived', notes = '展示用：封存狀態'
-  FROM public.ba_user u
-  WHERE u.id = s.user_id AND u.email = 'teacher0009@demo.clessia.app' AND s.status = 'active';
-
-  -- ── 4. 多重角色 + 只有 view_reports 的管理員（同一個帳號，一石二鳥）─────
-  -- 全庫本來 0 個多重角色帳號，於是 /select-role 的角色選擇彈窗
-  -- **任何帳號都開不出來**，shell-layout 的角色切換入口同理。
-  -- 這裡給一位沒帶課的老師加上 admin 角色，權限給 view_reports＋send_announcements
-  -- （後者是 #1686 權限矩陣的帳號，seed.sql 權限矩陣段有同一個值，兩邊要一致）：
-  --   * 兩個角色 → 登入後進 /select-role 的彈窗
-  --   * 選 admin 進去 → /admin/reports 進得去，
-  --     而 fee-templates / meals / payments 被 permissionGuard 導回 /admin
-  SELECT id INTO v_uid FROM public.ba_user WHERE email = 'teacher0001@demo.clessia.app';
-  IF v_uid IS NOT NULL THEN
-    INSERT INTO public.user_roles (user_id, role, permissions)
-    VALUES (v_uid, 'admin', '["view_reports", "send_announcements"]'::jsonb)
-    ON CONFLICT (user_id, role) DO UPDATE SET permissions = EXCLUDED.permissions;
-  END IF;
-
-  -- ── 5. 單一孩子的家長 / 沒有孩子的家長（parent-child-switcher 兩種形態）──
-  -- ⚠️ 全庫本來就有一位只綁 1 個孩子的家長（陳美惠），**但她的帳號沒有 parent
-  --    角色**，roleGuard 會把她擋在 /parent/** 外面 —— 照名字挑她會做出一個
-  --    看起來合理、實際上驗不到東西的東西。所以這裡另外指定，角色一起給。
-  --    `parents.user_id` 沒有唯一約束，所以既有的老師帳號可以同時是家長
-  --    （現實上教職員的小孩在自家補習班上課本來就會這樣）。
-  --
-  -- ⚠️ **已知的取捨：這兩個帳號同時也是「多重角色」帳號。**
-  --    要驗「單孩的靜態徽章」或「0 孩不渲染」，得先被 /select-role 的角色選擇
-  --    彈窗攔一次、選家長才進得去 —— **一個帳號背兩個測試狀態，其中一個壞掉
-  --    會擋住另一個**（labor-5 提出，判斷成立）。
-  --
-  --    **沒有更好的做法，原因是硬的**：要一個「只有 parent 角色」的帳號就得有
-  --    一個沒有其他角色的 `ba_user`，而 seed 造的每一個帳號都已經是
-  --    admin / teacher / parent 其中之一；新建帳號會撞 c2 的豁免上限。
-  --    其餘替代方案（拔掉既有 parent 的關聯做出「只剩 1 個孩子」、
-  --    或拿掉老師的 teacher 角色）都是改既有資料，會產生更難解釋的殘骸
-  --    （沒有角色的 staff 列、失去家長的學生）。
-  --
-  --    所以**留著這個耦合並寫在這裡**，讓驗的人知道那一步不是缺陷。
-  SELECT id INTO v_uid FROM public.ba_user WHERE email = 'teacher0005@demo.clessia.app';
-  IF v_uid IS NOT NULL THEN
-    INSERT INTO public.user_roles (user_id, role, permissions)
-    VALUES (v_uid, 'parent', '[]'::jsonb) ON CONFLICT (user_id, role) DO NOTHING;
-
-    INSERT INTO public.parents (org_id, user_id, name, status, notes)
-    SELECT demo_org_id, v_uid, '陳靖雯', 'active', '展示用：只綁 1 個孩子'
-    WHERE NOT EXISTS (SELECT 1 FROM public.parents WHERE user_id = v_uid);
-    SELECT id INTO v_parent_id FROM public.parents WHERE user_id = v_uid LIMIT 1;
-
-    SELECT id INTO v_student_id FROM public.students
-     WHERE org_id = demo_org_id AND name = '范芷寧' LIMIT 1;
-    IF v_parent_id IS NOT NULL AND v_student_id IS NOT NULL THEN
-      INSERT INTO public.parent_student_relations (parent_id, student_id, relation, is_primary)
-      VALUES (v_parent_id, v_student_id, 'parent', FALSE)
-      ON CONFLICT (parent_id, student_id) DO NOTHING;
-    END IF;
-  END IF;
-
-  SELECT id INTO v_uid FROM public.ba_user WHERE email = 'teacher0006@demo.clessia.app';
-  IF v_uid IS NOT NULL THEN
-    INSERT INTO public.user_roles (user_id, role, permissions)
-    VALUES (v_uid, 'parent', '[]'::jsonb) ON CONFLICT (user_id, role) DO NOTHING;
-
-    -- **刻意不插 parent_student_relations** —— 這一位就是「0 個孩子」的那個形態
-    INSERT INTO public.parents (org_id, user_id, name, status, notes)
-    SELECT demo_org_id, v_uid, '楊柏睿', 'active', '展示用：一個孩子都沒綁'
-    WHERE NOT EXISTS (SELECT 1 FROM public.parents WHERE user_id = v_uid);
-  END IF;
-END $$;
-
-DO $$
-DECLARE
-  demo_org_id UUID := '11111111-1111-1111-1111-111111111111';
-  v_campus_id UUID;
-  v_course_id UUID;
-  v_class_id UUID;
-  v_side_student UUID;
-BEGIN
-  SELECT id INTO v_campus_id FROM public.campuses WHERE org_id = demo_org_id AND name = '文山旗艦校' LIMIT 1;
-  SELECT id INTO v_side_student FROM public.students WHERE org_id = demo_org_id AND name = '范芷寧' LIMIT 1;
-
-  -- ── 4. 停用的分校（settings/campuses 的「顯示停用分校」與「啟用分校」）──
+  -- ==========================================================================
+  -- 0. 清場：demo 機構的業務資料（依 FK 順序；不碰 ba_*）
+  -- ==========================================================================
+  DELETE FROM public.invoices            WHERE org_id = v_org;  -- 明細、收款、提醒一起走
+  DELETE FROM public.academy_exams       WHERE org_id = v_org;
+  DELETE FROM public.school_exams        WHERE org_id = v_org;
+  DELETE FROM public.enrollment_requests WHERE org_id = v_org;
+  DELETE FROM public.renewal_requests    WHERE org_id = v_org;
+  DELETE FROM public.enrollments         WHERE org_id = v_org;  -- 堂數包一起走
+  DELETE FROM public.trial_requests      WHERE org_id = v_org;
+  DELETE FROM public.public_applications WHERE org_id = v_org;
+  DELETE FROM public.leave_requests      WHERE org_id = v_org;
+  DELETE FROM public.classes             WHERE org_id = v_org;  -- 課堂、時段、異動、日誌
+  DELETE FROM public.events              WHERE org_id = v_org;  -- 出勤紀錄
+  DELETE FROM public.courses             WHERE org_id = v_org;
+  DELETE FROM public.students            WHERE org_id = v_org;  -- 聯絡簿、到班、餐、卡片、關聯
+  DELETE FROM public.parents             WHERE org_id = v_org;
+  DELETE FROM public.schools             WHERE org_id = v_org;
+  DELETE FROM public.fee_templates       WHERE org_id = v_org;
+  DELETE FROM public.billing_periods     WHERE org_id = v_org;
+  DELETE FROM public.notifications       WHERE org_id = v_org;
+  DELETE FROM public.announcements       WHERE org_id = v_org;
+  DELETE FROM public.grade_promotions    WHERE org_id = v_org;
+  DELETE FROM public.campuses            WHERE org_id = v_org;  -- 教室、人員分校
+  -- 人員只留展示要用的：六位老師、離職老師、掃碼機台、櫃台。
+  -- 管理員的 user_roles 一列都不動（seed.sql 的權限矩陣；哨兵數 13 列、admin10 空權限）。
+  -- 多出來的老師拿掉 staff 與 teacher 角色；契約測試借的 teacher0001／0002 在保留名單裡。
+  DELETE FROM public.staff
+   WHERE org_id = v_org
+     AND user_id NOT IN (
+       '40000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002',
+       '40000000-0000-0000-0000-000000000003', '40000000-0000-0000-0000-000000000004',
+       '40000000-0000-0000-0000-000000000005', '40000000-0000-0000-0000-000000000006',
+       '40000000-0000-0000-0000-000000000007', '40000000-0000-0000-0000-000000000088',
+       v_desk);
+  DELETE FROM public.user_roles
+   WHERE role = 'teacher' AND user_id LIKE '40000000-0000-0000-0000-%'
+     AND user_id NOT IN (SELECT user_id FROM public.staff WHERE org_id = v_org);
+  DELETE FROM public.staff_subjects
+   WHERE staff_id IN (SELECT id FROM public.staff WHERE org_id = v_org);
+  -- teacher0006 以前被當成「0 個孩子的家長」（#685）；v2 不需要那個形態
+  DELETE FROM public.user_roles
+   WHERE role = 'parent' AND user_id = '40000000-0000-0000-0000-000000000006';
+
+  -- ==========================================================================
+  -- 1. 機構與分校
+  -- ==========================================================================
+  UPDATE public.organizations
+     SET name = '晨曦文理補習班', attendance_mode = 'daily_checkin', meal_default_price = 75,
+         invoice_due_days = 14,
+         payment_info = '現金請到櫃台繳；匯款請寫學生姓名，帳戶見各分校。'
+   WHERE id = v_org;
+
+  INSERT INTO public.campuses (org_id, name, address, phone, attendance_mode, payment_info)
+  VALUES (v_org, '文山旗艦校', '台北市文山區羅斯福路六段 142 號 3 樓', '02-2930-5678', 'daily_checkin',
+          '台灣銀行 景美分行（004）帳號 0123-4567-8901，戶名 晨曦文理補習班')
+  RETURNING id INTO v_wenshan;
+  INSERT INTO public.campuses (org_id, name, address, phone, attendance_mode, payment_info)
+  VALUES (v_org, '景美分校', '台北市文山區景興路 88 號 2 樓', '02-2931-2468', 'per_session',
+          '第一銀行 景美分行（007）帳號 2345-6789-0123，戶名 晨曦文理補習班景美分校')
+  RETURNING id INTO v_jingmei;
   INSERT INTO public.campuses (org_id, name, address, phone, is_active)
-  SELECT demo_org_id, '已停辦示範校', '台北市示範區停辦路 1 號', '02-2899-0000', FALSE
-  WHERE NOT EXISTS (SELECT 1 FROM public.campuses WHERE org_id = demo_org_id AND name = '已停辦示範校');
+  VALUES (v_org, '木柵分校（已停辦）', '台北市文山區木柵路三段 20 號', '02-2939-1100', false);
 
-  -- ── 5. 停用的價目表（fee-templates 列選單的「啟用」）────────────────────
-  INSERT INTO public.fee_templates (org_id, name, billing_mode, amount, is_active)
-  SELECT demo_org_id, '舊制月繳（已停用）', 'monthly'::public.billing_mode, 4000, FALSE
-  WHERE NOT EXISTS (SELECT 1 FROM public.fee_templates WHERE org_id = demo_org_id AND name = '舊制月繳（已停用）');
+  INSERT INTO public.classrooms (org_id, campus_id, name, capacity)
+  SELECT v_org, c.id, rm.name, rm.cap
+    FROM (VALUES (v_wenshan), (v_jingmei)) AS c(id)
+    CROSS JOIN (VALUES ('A 教室', 30), ('B 教室', 24), ('小教室', 12)) AS rm(name, cap);
 
-  -- ── 6. 學校：0 名學生的（刪得掉）與停用的 ───────────────────────────────
-  INSERT INTO public.schools (org_id, name, short_name, is_active)
-  SELECT demo_org_id, '示範可刪除國中', '可刪除國中', TRUE
-  WHERE NOT EXISTS (SELECT 1 FROM public.schools WHERE org_id = demo_org_id AND name = '示範可刪除國中');
-  INSERT INTO public.schools (org_id, name, short_name, is_active)
-  SELECT demo_org_id, '示範已停用高中', '已停用高中', FALSE
-  WHERE NOT EXISTS (SELECT 1 FROM public.schools WHERE org_id = demo_org_id AND name = '示範已停用高中');
-
-  -- ── 7. 沒被任何課程引用的科目（subject-manager 的 🗑 才按得下去）────────
-  INSERT INTO public.subjects (org_id, name, sort_order)
-  SELECT demo_org_id, '示範可刪科目', 99
-  WHERE NOT EXISTS (SELECT 1 FROM public.subjects WHERE org_id = demo_org_id AND name = '示範可刪科目');
-
-  -- ── 8. 沒有任何課堂的班級（admin/courses 的「刪除班級」才啟用）──────────
-  -- 課程要挑同一個分校的：班的分校跟課程一致（API 建班沿用課程分校，classes.ts）；
-  -- 原本挑 org 的第一門課，造出「班在 A 校、課程在 B 校」的班，課程頁數得到、列不出來（#2234）
-  SELECT id INTO v_course_id FROM public.courses
-  WHERE org_id = demo_org_id AND campus_id = v_campus_id ORDER BY created_at LIMIT 1;
-  IF v_course_id IS NOT NULL AND v_campus_id IS NOT NULL THEN
-    INSERT INTO public.classes (org_id, campus_id, course_id, name, max_students, is_active, start_date)
-    SELECT demo_org_id, v_campus_id, v_course_id, '示範空班（無課堂）', 10, TRUE, CURRENT_DATE + 30
-    WHERE NOT EXISTS (SELECT 1 FROM public.classes WHERE org_id = demo_org_id AND name = '示範空班（無課堂）');
-  END IF;
-
-  -- ── 9. 未指派老師的課堂（admin/sessions 列選單的「指派老師」）────────────
-  SELECT id INTO v_class_id FROM public.classes WHERE org_id = demo_org_id AND name = '國三數學 A 班' LIMIT 1;
-  IF v_class_id IS NOT NULL THEN
-    INSERT INTO public.sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, teacher_id)
-    SELECT demo_org_id, v_class_id, CURRENT_DATE + 3, '19:00', '21:00', 'scheduled', 'unassigned'::public.session_assignment_status, NULL
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.sessions
-      WHERE class_id = v_class_id AND session_date = CURRENT_DATE + 3 AND start_time = '19:00'
-    );
-  END IF;
-
-  -- ── 10. 進行中的請假（admin/leave 的 active 取消文案；既有只有 past 與 future）──
-  IF v_side_student IS NOT NULL THEN
-    INSERT INTO public.leave_requests (org_id, student_id, start_date, end_date, reason, submitted_by, submitted_by_role)
-    SELECT demo_org_id, v_side_student, CURRENT_DATE - 1, CURRENT_DATE + 2,
-           '展示用：跨越今天的請假（進行中）', '22222222-2222-2222-2222-222222222222', 'admin'
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.leave_requests
-      WHERE student_id = v_side_student AND start_date = CURRENT_DATE - 1 AND end_date = CURRENT_DATE + 2
-    );
-  END IF;
-END $$;
-
-DO $$
-DECLARE
-  demo_org_id UUID := '11111111-1111-1111-1111-111111111111';
-  v_campus_id UUID;
-  v_campus2_id UUID;
-  v_heavy_student UUID;
-  v_side_student UUID;
-  v_class_id UUID;
-  v_class2_id UUID;
-  v_enrollment_id UUID;
-  v_enrollment2_id UUID;
-  v_event_id UUID;
-  v_session_id UUID;
-  v_invoice_id UUID;
-  v_exam_id UUID;
-  v_subject_id UUID;
-  v_teacher_id UUID;
-  v_i INT;
-  v_d DATE;
-BEGIN
-  SELECT id INTO v_campus_id  FROM public.campuses WHERE org_id = demo_org_id AND name = '文山旗艦校' LIMIT 1;
-  SELECT id INTO v_campus2_id FROM public.campuses WHERE org_id = demo_org_id AND name = '示範分校01' LIMIT 1;
-  SELECT id INTO v_heavy_student FROM public.students WHERE org_id = demo_org_id AND name = '張宇軒' LIMIT 1;
-  SELECT id INTO v_side_student  FROM public.students WHERE org_id = demo_org_id AND name = '范芷寧' LIMIT 1;
-  SELECT class_id INTO v_class_id FROM public.enrollments WHERE student_id = v_heavy_student LIMIT 1;
-
-  -- ── 11. 已結算的餐記錄（admin/meals 的 `已結算` 狀態、tooltip 與鎖住）────
-  -- 既有 18 筆餐記錄的 invoice_item_id 全是 null，所以「已結算」摸不到。
-  -- 這裡補一天，並把它掛到一張真的帳單明細上（月結會做的事，這裡直接做結果）。
-  IF v_heavy_student IS NOT NULL THEN
-    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, note)
-    SELECT demo_org_id, v_heavy_student, CURRENT_DATE - 20, CURRENT_DATE - 6, '展示用：含已結算餐費'
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.invoices WHERE student_id = v_heavy_student AND note = '展示用：含已結算餐費'
-    )
-    RETURNING id INTO v_invoice_id;
-
-    IF v_invoice_id IS NULL THEN
-      SELECT id INTO v_invoice_id FROM public.invoices
-      WHERE student_id = v_heavy_student AND note = '展示用：含已結算餐費' LIMIT 1;
-    END IF;
-
-    INSERT INTO public.invoice_items (invoice_id, type, amount, note)
-    SELECT v_invoice_id, 'meal'::public.invoice_item_type, 390, '展示用：6 天餐費'
-    WHERE NOT EXISTS (SELECT 1 FROM public.invoice_items WHERE invoice_id = v_invoice_id);
-
-    FOR v_i IN 0..5 LOOP
-      v_d := CURRENT_DATE - 26 + v_i;
-      INSERT INTO public.meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id, note, created_by)
-      SELECT demo_org_id, v_heavy_student, v_d, TRUE, TRUE, 65,
-             (SELECT id FROM public.invoice_items WHERE invoice_id = v_invoice_id LIMIT 1),
-             '展示用：已結算', '22222222-2222-2222-2222-222222222222'
-      WHERE NOT EXISTS (
-        SELECT 1 FROM public.meal_records WHERE student_id = v_heavy_student AND meal_date = v_d
-      );
-    END LOOP;
-  END IF;
-
-  -- ── 12. 跨分校的帳單（admin/reports 的模糊桶 `（跨分校）`）──────────────
-  -- 一張帳單的兩筆明細指向**不同分校**的班級 → 後端不做比例拆分，自成一組。
-  SELECT id INTO v_class2_id FROM public.classes
-   WHERE org_id = demo_org_id AND campus_id = v_campus2_id AND id <> COALESCE(v_class_id, id) LIMIT 1;
-  SELECT id INTO v_enrollment_id  FROM public.enrollments WHERE student_id = v_heavy_student LIMIT 1;
-
-  IF v_heavy_student IS NOT NULL AND v_class2_id IS NOT NULL THEN
-    -- 讓他在另一個分校的班也有一筆報名（跨分校的前提）
-    INSERT INTO public.enrollments (org_id, class_id, student_id, status, effective_from, billing_mode, agreed_amount, notes)
-    SELECT demo_org_id, v_class2_id, v_heavy_student, 'active'::public.enrollment_status, CURRENT_DATE - 60,
-           'monthly'::public.billing_mode, 3000, '展示用：跨分校帳單的第二個分校'
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.enrollments WHERE student_id = v_heavy_student AND class_id = v_class2_id
-    );
-    SELECT id INTO v_enrollment2_id FROM public.enrollments
-     WHERE student_id = v_heavy_student AND class_id = v_class2_id LIMIT 1;
-
-    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, note)
-    SELECT demo_org_id, v_heavy_student, CURRENT_DATE - 5, CURRENT_DATE + 9, '展示用：跨分校帳單'
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.invoices WHERE student_id = v_heavy_student AND note = '展示用：跨分校帳單'
-    );
-    SELECT id INTO v_invoice_id FROM public.invoices
-     WHERE student_id = v_heavy_student AND note = '展示用：跨分校帳單' LIMIT 1;
-
-    INSERT INTO public.invoice_items (invoice_id, type, enrollment_id, amount, note)
-    SELECT v_invoice_id, 'tuition'::public.invoice_item_type, v_enrollment_id, 4800, '文山旗艦校的班'
-    WHERE NOT EXISTS (SELECT 1 FROM public.invoice_items WHERE invoice_id = v_invoice_id AND enrollment_id = v_enrollment_id);
-    INSERT INTO public.invoice_items (invoice_id, type, enrollment_id, amount, note)
-    SELECT v_invoice_id, 'tuition'::public.invoice_item_type, v_enrollment2_id, 3000, '示範分校01 的班'
-    WHERE NOT EXISTS (SELECT 1 FROM public.invoice_items WHERE invoice_id = v_invoice_id AND enrollment_id = v_enrollment2_id);
-  END IF;
-
-  -- ── 13. 同一天兩筆出勤 + 掛在停課課堂上的出勤（parent/attendance 兩個未驗）──
-  IF v_side_student IS NOT NULL AND v_campus_id IS NOT NULL THEN
-    -- 13a. 同一天兩筆 → 驗「一次只能展開一則 / 切換展開」
-    FOR v_i IN 1..2 LOOP
-      INSERT INTO public.events (org_id, event_type, title, campus_id, event_date, start_time, end_time, attendance_taken_at)
-      SELECT demo_org_id, 'session'::public.event_type,
-             '展示用：同日第 ' || v_i || ' 堂', v_campus_id, CURRENT_DATE - 4,
-             (ARRAY['10:00','14:00'])[v_i]::time, (ARRAY['12:00','16:00'])[v_i]::time, NOW()
-      WHERE NOT EXISTS (
-        SELECT 1 FROM public.events
-        WHERE org_id = demo_org_id AND event_date = CURRENT_DATE - 4
-          AND title = '展示用：同日第 ' || v_i || ' 堂'
-      );
-      SELECT id INTO v_event_id FROM public.events
-       WHERE org_id = demo_org_id AND event_date = CURRENT_DATE - 4
-         AND title = '展示用：同日第 ' || v_i || ' 堂' LIMIT 1;
-
-      -- **兩堂都 `on_leave` 是刻意的**：請假是「整天」的概念，同一天的兩堂本來就該一起請。
-      -- 它同時讓檔尾 #916 補齊的 `GROUP BY (學生, 日期)` 分支**真的被走到** ——
-      -- 在這之前本機的 `distinct(student, event_date)` 恰好等於 `on_leave` 總數，
-      -- 也就是那個分支從來沒有執行過，而**沒被執行過的去重邏輯不算被驗過**。
-      INSERT INTO public.attendance_records (org_id, event_id, student_id, status, note, recorded_by, recorded_by_role)
-      SELECT demo_org_id, v_event_id, v_side_student,
-             'on_leave'::public.attendance_status,
-             '展示用：同一天的第 ' || v_i || ' 筆', '22222222-2222-2222-2222-222222222222', 'admin'
-      WHERE NOT EXISTS (
-        SELECT 1 FROM public.attendance_records WHERE event_id = v_event_id AND student_id = v_side_student
-      );
-    END LOOP;
-
-    -- 13b. 停課課堂上的出勤 → 驗 `停課` chip（chip 只看 sessions.status='cancelled'）
-    INSERT INTO public.events (org_id, event_type, title, campus_id, event_date, start_time, end_time)
-    SELECT demo_org_id, 'session'::public.event_type, '展示用：停課那一堂', v_campus_id,
-           CURRENT_DATE - 7, '10:00', '12:00'
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.events WHERE org_id = demo_org_id AND title = '展示用：停課那一堂'
-    );
-    SELECT id INTO v_event_id FROM public.events
-     WHERE org_id = demo_org_id AND title = '展示用：停課那一堂' LIMIT 1;
-
-    SELECT class_id INTO v_class2_id FROM public.enrollments WHERE student_id = v_side_student LIMIT 1;
-    -- 這個班原本的老師 —— `sessions_assignment_consistent_chk` 要求
-    -- assigned 必須有 teacher_id、unassigned 必須沒有，兩者不能混
-    SELECT teacher_id INTO v_teacher_id FROM public.sessions
-     WHERE class_id = v_class2_id AND teacher_id IS NOT NULL LIMIT 1;
-    IF v_class2_id IS NOT NULL THEN
-      INSERT INTO public.sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, teacher_id, event_id)
-      SELECT demo_org_id, v_class2_id, CURRENT_DATE - 7, '10:00', '12:00', 'cancelled',
-             CASE WHEN v_teacher_id IS NULL THEN 'unassigned' ELSE 'assigned' END::public.session_assignment_status,
-             v_teacher_id, v_event_id
-      WHERE NOT EXISTS (
-        SELECT 1 FROM public.sessions WHERE event_id = v_event_id
-      );
-    END IF;
-
-    INSERT INTO public.attendance_records (org_id, event_id, student_id, status, note, recorded_by, recorded_by_role)
-    SELECT demo_org_id, v_event_id, v_side_student, 'on_leave'::public.attendance_status,
-           '展示用：這一堂停課了', '22222222-2222-2222-2222-222222222222', 'admin'
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.attendance_records WHERE event_id = v_event_id AND student_id = v_side_student
-    );
-  END IF;
-END $$;
-
--- ── 14. 三筆「量」的極端值，集中在**張宇軒**（parent03 的小孩）───────────
--- 刻意不放在 parent01 的三個孩子身上：那三個是「空 / 有資料但正常」的基準，
--- 而 >100 筆成績會讓**截斷警告永遠掛在那個孩子身上**（沒有分頁 UI），
--- 等於用一個新狀態換掉一個已驗狀態。三筆放同一個孩子，驗的時候登 parent03 一次就好。
-DO $$
-DECLARE
-  demo_org_id UUID := '11111111-1111-1111-1111-111111111111';
-  v_student UUID;
-  v_campus_id UUID;
-  v_subject_id UUID;
-  v_exam_id UUID;
-  v_event_id UUID;
-  v_invoice_id UUID;
-  v_enrollment_id UUID;
-  v_i INT;
-  v_d DATE;
-BEGIN
-  SELECT id INTO v_student   FROM public.students WHERE org_id = demo_org_id AND name = '張宇軒' LIMIT 1;
-  SELECT id INTO v_campus_id FROM public.campuses WHERE org_id = demo_org_id AND name = '文山旗艦校' LIMIT 1;
-  SELECT id INTO v_subject_id FROM public.subjects WHERE org_id = demo_org_id AND name = '數學' LIMIT 1;
-  SELECT id INTO v_enrollment_id FROM public.enrollments WHERE student_id = v_student LIMIT 1;
-
-  IF v_student IS NULL THEN RETURN; END IF;
-
-  -- 14a. 近 30 天 > 50 筆出勤 → parent/attendance 的「載入更多」（pageSize=50）
-  FOR v_i IN 1..56 LOOP
-    v_d := CURRENT_DATE - (v_i % 28) - 1;
-    INSERT INTO public.events (org_id, event_type, title, campus_id, event_date, start_time, end_time, attendance_taken_at)
-    SELECT demo_org_id, 'session'::public.event_type, '展示用：量測用課堂 #' || v_i,
-           v_campus_id, v_d, '18:00', '20:00', NOW()
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.events WHERE org_id = demo_org_id AND title = '展示用：量測用課堂 #' || v_i
-    );
-    SELECT id INTO v_event_id FROM public.events
-     WHERE org_id = demo_org_id AND title = '展示用：量測用課堂 #' || v_i LIMIT 1;
-
-    INSERT INTO public.attendance_records (org_id, event_id, student_id, status, recorded_by, recorded_by_role)
-    SELECT demo_org_id, v_event_id, v_student,
-           (ARRAY['present','present','present','absent','on_leave'])[(v_i % 5) + 1]::public.attendance_status,
-           '22222222-2222-2222-2222-222222222222', 'admin'
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.attendance_records WHERE event_id = v_event_id AND student_id = v_student
-    );
-  END LOOP;
-
-  -- 14b. > 100 筆成績 → parent/grades 的截斷警告（PAGE_SIZE=100，無分頁 UI）
-  FOR v_i IN 1..104 LOOP
-    INSERT INTO public.academy_exams (org_id, campus_id, name, exam_type, subject_id, exam_date, total_score, status, created_by, pass_score)
-    SELECT demo_org_id, v_campus_id, '展示用：小考 #' || v_i, 'quiz'::public.academy_exam_type,
-           v_subject_id, CURRENT_DATE - (v_i % 90) - 1, 100, 'closed', '22222222-2222-2222-2222-222222222222', 60
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.academy_exams WHERE org_id = demo_org_id AND name = '展示用：小考 #' || v_i
-    );
-    SELECT id INTO v_exam_id FROM public.academy_exams
-     WHERE org_id = demo_org_id AND name = '展示用：小考 #' || v_i LIMIT 1;
-
-    INSERT INTO public.academy_scores (exam_id, student_id, score, status, created_by)
-    SELECT v_exam_id, v_student, 40 + (v_i * 7 % 60), 'scored'::public.score_status, '22222222-2222-2222-2222-222222222222'
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.academy_scores WHERE exam_id = v_exam_id AND student_id = v_student
-    );
-  END LOOP;
-
-  -- 14c. > 20 張帳單 → parent/payments 的「載入更多」（pageSize=20）
-  FOR v_i IN 1..23 LOOP
-    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, note)
-    SELECT demo_org_id, v_student, CURRENT_DATE - (v_i * 7), CURRENT_DATE - (v_i * 7) + 14,
-           '展示用：量測用帳單 #' || v_i
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.invoices WHERE student_id = v_student AND note = '展示用：量測用帳單 #' || v_i
-    );
-    SELECT id INTO v_invoice_id FROM public.invoices
-     WHERE student_id = v_student AND note = '展示用：量測用帳單 #' || v_i LIMIT 1;
-
-    INSERT INTO public.invoice_items (invoice_id, type, enrollment_id, amount, note)
-    SELECT v_invoice_id, 'tuition'::public.invoice_item_type, v_enrollment_id, 3600, '展示用'
-    WHERE NOT EXISTS (SELECT 1 FROM public.invoice_items WHERE invoice_id = v_invoice_id);
-  END LOOP;
-END $$;
-
--- ── 15. 今天有課、但聯絡簿沒寫完（admin/contact-book 的缺漏名單與「補寫」）──
--- 缺漏名單問的是「今天有課的聯絡簿班級裡，誰還沒有 entry」。
--- 既有 seed 在「今天」把該寫的都寫完了，所以那一頁預設是空的。
--- 這裡**不刪任何已寫的**，改成幫今天的聯絡簿班級加一名新學生 —— 他自然就是缺漏的那一個。
-DO $$
-DECLARE
-  demo_org_id UUID := '11111111-1111-1111-1111-111111111111';
-  v_class_id UUID;
-  v_student_id UUID;
-BEGIN
-  SELECT c.id INTO v_class_id
-  FROM public.classes c
-  JOIN public.sessions s ON s.class_id = c.id AND s.session_date = CURRENT_DATE AND s.status <> 'cancelled'
-  WHERE c.org_id = demo_org_id AND c.uses_contact_book = TRUE
-  LIMIT 1;
-
-  IF v_class_id IS NULL THEN RETURN; END IF;
-
-  INSERT INTO public.students (org_id, name, grade, is_active, notes)
-  SELECT demo_org_id, '聯絡簿缺漏示範生', 'P5'::public.grade_level, TRUE, '展示用：今天有課但沒寫聯絡簿'
-  WHERE NOT EXISTS (SELECT 1 FROM public.students WHERE org_id = demo_org_id AND name = '聯絡簿缺漏示範生');
-  SELECT id INTO v_student_id FROM public.students
-   WHERE org_id = demo_org_id AND name = '聯絡簿缺漏示範生' LIMIT 1;
-
-  INSERT INTO public.enrollments (org_id, class_id, student_id, status, effective_from, billing_mode, agreed_amount, notes)
-  SELECT demo_org_id, v_class_id, v_student_id, 'active'::public.enrollment_status, CURRENT_DATE - 30,
-         'monthly'::public.billing_mode, 3600, '展示用：製造聯絡簿缺漏'
-  WHERE NOT EXISTS (
-    SELECT 1 FROM public.enrollments WHERE student_id = v_student_id AND class_id = v_class_id
-  );
-END $$;
-
--- ── 保險：這一段靠「名字／email」找既有資料，找不到會**靜默什麼都不做** ──────
--- 那是最糟的失敗模式：seed 跑完 exit 0，而該有的展示狀態一個都沒造出來，
--- 下一個人打開頁面看到的跟以前一模一樣，然後把「未驗」再抄一次。
--- 這裡把它變成大聲的失敗。**塞過陷阱驗它會紅。**
-DO $$
-DECLARE
-  demo_org_id UUID := '11111111-1111-1111-1111-111111111111';
-  v_missing TEXT := '';
-BEGIN
-  -- 依賴的既有資料
-  IF NOT EXISTS (SELECT 1 FROM public.students WHERE org_id = demo_org_id AND name = '張宇軒')
-    THEN v_missing := v_missing || ' 學生:張宇軒'; END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.students WHERE org_id = demo_org_id AND name = '范芷寧')
-    THEN v_missing := v_missing || ' 學生:范芷寧'; END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.campuses WHERE org_id = demo_org_id AND name = '文山旗艦校')
-    THEN v_missing := v_missing || ' 分校:文山旗艦校'; END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.classes WHERE org_id = demo_org_id AND name = '國三數學 A 班')
-    THEN v_missing := v_missing || ' 班級:國三數學 A 班'; END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.ba_user WHERE email = 'teacher0001@demo.clessia.app')
-    THEN v_missing := v_missing || ' 帳號:teacher0001'; END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.ba_user WHERE email = 'parent14@demo.clessia.app')
-    THEN v_missing := v_missing || ' 帳號:parent14'; END IF;
-
-  IF v_missing <> '' THEN
-    RAISE EXCEPTION '展示狀態補齊段找不到它依賴的既有資料：%。上游 seed 改過名字或帳號，這一段會靜默失效 —— 請更新這裡的指名。', v_missing;
-  END IF;
-
-  -- 產出點名：每一種狀態都要真的出現
-  IF (SELECT count(*) FROM public.students WHERE org_id = demo_org_id AND is_active = FALSE) = 0
-    THEN RAISE EXCEPTION '沒有造出停用學生'; END IF;
-  IF (SELECT count(*) FROM public.parents WHERE status <> 'active') < 2
-    THEN RAISE EXCEPTION '沒有造出 inactive/archived 家長'; END IF;
-  IF (SELECT count(*) FROM public.staff WHERE status <> 'active') < 2
-    THEN RAISE EXCEPTION '沒有造出 inactive/archived 人員'; END IF;
-  IF (SELECT count(*) FROM (SELECT user_id FROM public.user_roles GROUP BY user_id HAVING count(*) > 1) x) = 0
-    THEN RAISE EXCEPTION '沒有造出多重角色帳號 —— /select-role 的彈窗仍然沒有帳號開得出來'; END IF;
-  IF (SELECT count(*) FROM public.meal_records WHERE invoice_item_id IS NOT NULL) = 0
-    THEN RAISE EXCEPTION '沒有造出已結算的餐記錄'; END IF;
-  IF (SELECT count(*) FROM public.campuses WHERE org_id = demo_org_id AND is_active = FALSE) = 0
-    THEN RAISE EXCEPTION '沒有造出停用分校'; END IF;
-  IF (SELECT count(*) FROM public.sessions WHERE assignment_status = 'unassigned') = 0
-    THEN RAISE EXCEPTION '沒有造出未指派老師的課堂'; END IF;
-  IF (SELECT count(*) FROM public.leave_requests
-       WHERE start_date <= CURRENT_DATE AND end_date >= CURRENT_DATE) = 0
-    THEN RAISE EXCEPTION '沒有造出跨越今天的請假'; END IF;
-
-  -- ── 兜底：每一筆 `on_leave` 都要有一張對應的請假單（#916）────────────────
-  -- **所有**寫 `on_leave` 的地方都靠這一段補（主出勤迴圈、同日兩堂、量測用課堂）——
-  -- 收在一處是刻意的：分散在各段落補，下一個加 `on_leave` 的人會漏掉。
-  -- **這個不變量的理由**：點名面板的「請假」標記讀 `attendance_records.status`，
-  -- 而「他來了」（銷假）去找 `leave_requests` —— 兩個真相來源。
-  -- 少了請假單，demo 上每一顆銷假鈕都會回「這個學生當天沒有請假」。
-  -- `reason` 與 `submitted_by` 都**由資料決定、不用 random** —— reset 要可重現。
-  -- 理由：學生 UUID 首字元的碼 + 日期，同一人同一天永遠是同一個理由。
-  -- 申請人：**該學生自己的家長**（`is_primary` 優先）；沒有家長的學生才退回管理員，
-  -- `submitted_by_role` 跟著一起換 —— 一整頁都是同一個帳號送出的請假看起來就是假的。
-  INSERT INTO public.leave_requests (org_id, student_id, start_date, end_date,
-                                     reason, submitted_by, submitted_by_role)
-  SELECT ar.org_id, ar.student_id, e.event_date, e.event_date,
-         -- ⚠️ 取 **兩個** 字元不是一個：UUID 首字元只有 `0-9a-f` **16 種**，
-         -- 同一天不同學生撞同一個理由的機率高到看得出來 ——
-         -- 實際畫面上出現過「王柏翰／劉宜蓁 同日同為『看牙醫』」連續兩列。
-         -- 兩個字元是 256 種，散得開而且一樣可重現。
-         (ARRAY['生病','家庭因素','學校活動','看牙醫','家族旅遊','身體不適'])[
-           1 + ((EXTRACT(DAY FROM e.event_date)::int
-                 + ascii(substr(ar.student_id::text, 1, 1)) * 16
-                 + ascii(substr(ar.student_id::text, 2, 1))) % 6)],
-         COALESCE(
-           (SELECT p.user_id
-              FROM public.parent_student_relations psr
-              JOIN public.parents p ON p.id = psr.parent_id
-             WHERE psr.student_id = ar.student_id
-             ORDER BY psr.is_primary DESC
-             LIMIT 1),
-           '22222222-2222-2222-2222-222222222222'
-         ),
-         CASE WHEN EXISTS (
-                SELECT 1 FROM public.parent_student_relations psr
-                 WHERE psr.student_id = ar.student_id
-              ) THEN 'parent' ELSE 'admin' END
-    FROM public.attendance_records ar
-    JOIN public.events e ON e.id = ar.event_id
-   WHERE ar.status = 'on_leave'
-     AND NOT EXISTS (
-       SELECT 1 FROM public.leave_requests lr
-        WHERE lr.student_id = ar.student_id
-          AND e.event_date BETWEEN lr.start_date AND lr.end_date
-     )
-   GROUP BY ar.org_id, ar.student_id, e.event_date;   -- 同一人同一天多堂課只補一張
-
-  IF (SELECT count(*)
-        FROM public.attendance_records ar
-        JOIN public.events e ON e.id = ar.event_id
-       WHERE ar.status = 'on_leave'
-         AND NOT EXISTS (
-           SELECT 1 FROM public.leave_requests lr
-            WHERE lr.student_id = ar.student_id
-              AND e.event_date BETWEEN lr.start_date AND lr.end_date
-         )) > 0
-    THEN RAISE EXCEPTION '有 on_leave 出勤列沒有對應的請假單（#916）'; END IF;
-
-  RAISE NOTICE '展示狀態補齊完成（#685）；on_leave 與請假單一致（#916）';
-END $$;
-
--- ============================================================================
--- 展示狀態補齊（二）：掃碼機台、退班、重疊的收費期間（#1481）
---
--- 在早退守衛之外、全部可重跑。**位置在「今日打卡」之前**：那段必須是整支檔案的最後一段（#977）。
--- 其餘 #1481 要的狀態已由上面各段與最後一段涵蓋（停用學生、暫停／待繳費報名、請假中、
--- 今日已到／該到沒到、有成績的學生）。
---
--- ⚠️ **家長電話補不了**：家長電話存在 `ba_user.phone`，而 c2 禁止 SQL 寫 `ba_*`。
--- ⚠️ **今天是週日時沒有「已到／該到沒到」**：課表是週一～週六各一班（見上），週日今天沒課。
--- ============================================================================
-DO $$
-DECLARE
-  demo_org_id UUID := '11111111-1111-1111-1111-111111111111';
-  v_uid TEXT;
-  v_staff UUID;
-  v_campus UUID;
-  v_class UUID;
-  v_student UUID;
-BEGIN
-  -- ── 在職的掃碼機台（#1127）：只有 kiosk 角色、綁一個分校 ──────────────────
-  -- 不建帳號（c2），拿一位沒帶課的老師轉成機台（teacher 角色拿掉、改成 kiosk）。
-  SELECT id INTO v_uid FROM public.ba_user WHERE email = 'teacher0088@demo.clessia.app';
-  SELECT id INTO v_campus FROM public.campuses WHERE org_id = demo_org_id AND name = '文山旗艦校' LIMIT 1;
-  SELECT id INTO v_staff FROM public.staff WHERE user_id = v_uid AND org_id = demo_org_id;
-  IF v_uid IS NOT NULL AND v_staff IS NOT NULL AND v_campus IS NOT NULL THEN
-    DELETE FROM public.user_roles WHERE user_id = v_uid AND role <> 'kiosk';
-    INSERT INTO public.user_roles (user_id, role, permissions)
-    VALUES (v_uid, 'kiosk', '[]'::jsonb) ON CONFLICT (user_id, role) DO NOTHING;
-    UPDATE public.staff SET display_name = '門口掃碼機台', notes = '展示用：掃碼機台'
-     WHERE id = v_staff AND display_name <> '門口掃碼機台';
-    -- 機台剛好綁一個分校：先清掉原本的歸屬
-    DELETE FROM public.staff_campuses WHERE staff_id = v_staff AND campus_id <> v_campus;
-    INSERT INTO public.staff_campuses (staff_id, campus_id)
-    VALUES (v_staff, v_campus) ON CONFLICT DO NOTHING;
-  END IF;
-
-  -- ── 退班：停用的示範生曾在國三數學 A 班，兩週前退班 ──────────────────────
-  SELECT id INTO v_student FROM public.students WHERE org_id = demo_org_id AND name = '離校示範生' LIMIT 1;
-  SELECT id INTO v_class FROM public.classes WHERE org_id = demo_org_id AND name = '國三數學 A 班' LIMIT 1;
-  IF v_student IS NOT NULL AND v_class IS NOT NULL
-     AND NOT EXISTS (SELECT 1 FROM public.enrollments WHERE student_id = v_student AND class_id = v_class) THEN
-    INSERT INTO public.enrollments (org_id, class_id, student_id, status, effective_from, effective_to,
-                                    status_changed_at, status_reason)
-    VALUES (demo_org_id, v_class, v_student, 'withdrawal', current_date - 90, current_date - 14,
-            current_date - 14, '展示用：退班');
-  END IF;
-
-  -- ── 兩段重疊的收費期間（與「2026 下學期 + 寒假」重疊）──────────────────────
-  INSERT INTO public.billing_periods (org_id, name, start_date, end_date)
-  SELECT demo_org_id, '加強班專案期（與下學期重疊）', current_date - 20, current_date + 40
-  WHERE NOT EXISTS (SELECT 1 FROM public.billing_periods
-                     WHERE org_id = demo_org_id AND name = '加強班專案期（與下學期重疊）');
-END $$;
-
--- ============================================================================
--- 家長頁 A6 對齊需要的展示資料（#1965、#1966，計畫席 10-23）
---
--- conformance 量家長頁用多孩子的 parent03、切到張宇軒。A6 稿上有、seed 原本沒有的兩樣：
--- (a) 張宇軒**當月還沒結算**的餐記錄 —— 稿的餐費頁第一個月份是「還沒結算 · 月底併入帳單」；
---     原本他只有 §11 那 6 筆已結算的，當月一筆都沒有，那一列量不到（月結在月底，當月沒結算才是常態）
--- (b) demo 班的**預設價目**（`classes.default_fee_template_id`）—— 稿的「可以加選的課」卡片有「4,500 元 / 月」；
---     原本 demo 班一個都沒掛，卡片上沒價格可顯示
--- 只補缺的（NULL 才填、ON CONFLICT DO NOTHING），重跑無害。依賴前面造的班與學生，所以放在 seed-demo（#838）。
--- 放在打卡段之前：打卡段必須是最後一段（見下一段的說明）。
--- ============================================================================
-DO $$
-DECLARE
-  demo_org_id UUID := '11111111-1111-1111-1111-111111111111';
-  v_student UUID;
-  v_i INT;
-BEGIN
-  -- (b) 還在開課的班掛「國中主科月繳」當目錄參考價（議價照舊在報名上）
-  UPDATE public.classes c
-     SET default_fee_template_id = (SELECT id FROM public.fee_templates
-                                     WHERE org_id = demo_org_id AND name = '國中主科月繳' AND is_active)
-   WHERE c.org_id = demo_org_id AND c.is_active AND c.default_fee_template_id IS NULL;
-
-  -- (a) 張宇軒這個月到今天為止的平日，每天一份 65 元、未結算（invoice_item_id 留空）
-  SELECT id INTO v_student FROM public.students WHERE org_id = demo_org_id AND name = '張宇軒' LIMIT 1;
-  IF v_student IS NOT NULL THEN
-    INSERT INTO public.meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, note)
-    SELECT demo_org_id, v_student, d::date, TRUE, TRUE, 65, '展示用：當月未結算'
-      FROM generate_series(date_trunc('month', current_date)::date, current_date, interval '1 day') AS d
-     WHERE extract(isodow FROM d) < 6
-    ON CONFLICT (student_id, meal_date) DO NOTHING;
-
-    -- (c) 前兩個月各一張已結算的餐費（#1314 10-30）：稿的餐費頁是「這個月還沒結算」＋前幾個月「已併入帳單」，
-    --     原本張宇軒只有本月的，預設「近 3 個月」只剩一個月份區塊，量不到月份之間的版面
-    FOR v_i IN 1..2 LOOP
-      DECLARE
-        v_month DATE := (date_trunc('month', current_date) - make_interval(months => v_i))::date;
-        v_note TEXT := '展示用：' || extract(month FROM v_month) || ' 月餐費';
-        v_inv UUID;
-        v_item UUID;
-      BEGIN
-        INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, note)
-        SELECT demo_org_id, v_student, (v_month + interval '1 month')::date, (v_month + interval '1 month 14 days')::date, v_note
-        WHERE NOT EXISTS (SELECT 1 FROM public.invoices WHERE student_id = v_student AND note = v_note);
-        SELECT id INTO v_inv FROM public.invoices WHERE student_id = v_student AND note = v_note LIMIT 1;
-        INSERT INTO public.invoice_items (invoice_id, type, amount, note)
-        SELECT v_inv, 'meal'::public.invoice_item_type, 65 * 8, v_note
-        WHERE NOT EXISTS (SELECT 1 FROM public.invoice_items WHERE invoice_id = v_inv);
-        SELECT id INTO v_item FROM public.invoice_items WHERE invoice_id = v_inv LIMIT 1;
-        -- 那個月前 8 個平日
-        INSERT INTO public.meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price, invoice_item_id, note)
-        SELECT demo_org_id, v_student, d::date, TRUE, TRUE, 65, v_item, '展示用：已結算'
-          FROM generate_series(v_month, v_month + interval '20 days', interval '1 day') AS d
-         WHERE extract(isodow FROM d) < 6
-         ORDER BY d
-         LIMIT 8
-        ON CONFLICT (student_id, meal_date) DO NOTHING;
-      END;
-    END LOOP;
-  END IF;
-END $$;
-
--- ============================================================================
--- 收件匣與申請紀錄的展示資料（A6 收尾盤點，#1314 2026-10-30）
---
--- conformance 量這幾頁時，量測帳號一筆資料都沒有，稿上的分章與列整片報「缺」，量不到真正的版面差：
--- (a) 收件匣（通知＋公告）：parent03（家長）、teacher0001（老師）、admin（管理員）各幾則，
---     時間分散在「今天／昨天／這週／更早」，最新兩則未讀 —— 稿的通知頁按日分章、有「N 則未讀」
--- (b) 張宇軒（parent03 的孩子）的報名申請與試聽申請，各種狀態各一筆 —— 稿的「紀錄」分頁是一串申請
--- 通知不送推播（push_status = skipped）；申請只寫在 parent03 的孩子身上，不影響其他家長。
--- 重跑無害：通知靠 (user_id, dedupe_key) 唯一、公告靠標題、申請靠 note 標記。打卡段仍是最後一段。
--- ============================================================================
-DO $$
-DECLARE
-  demo_org_id UUID := '11111111-1111-1111-1111-111111111111';
-  v_admin TEXT := '22222222-2222-2222-2222-222222222222';
-  v_parent TEXT;
-  v_teacher TEXT;
-  v_student UUID;
-  v_class UUID;
-  v_course UUID;
-  v_enrollment UUID;
-  r RECORD;
-BEGIN
-  SELECT id INTO v_parent FROM public.ba_user WHERE email = 'parent03@demo.clessia.app';
-  SELECT id INTO v_teacher FROM public.ba_user WHERE email = 'teacher0001@demo.clessia.app';
-  -- 家長的通知都是張宇軒的事：連結帶 ?child=，點進去先切到他（#2497，同 API 產的通知）
-  SELECT id INTO v_student FROM public.students WHERE org_id = demo_org_id AND name = '張宇軒' LIMIT 1;
-
-  -- (a) 通知：(收件人, 角色, 種類, 幾分鐘前, 已讀?, 標題, 內文, 連結)
-  FOR r IN SELECT * FROM (VALUES
-    (v_parent,  'parent',  'invoice_due',          45,    FALSE, '繳費提醒：本月學費 3 天後到期', '張宇軒 本月學費 3,600 元，請在期限前繳費。', '/parent/payments'),
-    (v_parent,  'parent',  'schedule_change',      180,   FALSE, '課務異動：國三數學 A 班改到週五', '下週三的課改到週五 19:00，教室不變。', '/parent/schedule'),
-    (v_parent,  'parent',  'enrollment_approved',  1500,  TRUE,  '報名申請已核准：國二英文 B 班', '請在繳費期限前完成繳費，報名才算完成。', '/parent/enrollment'),
-    (v_parent,  'parent',  'invoice_overdue',      5800,  TRUE,  '帳單已逾期：九月餐費', '九月餐費 1,365 元已過繳費期限。', '/parent/payments'),
-    (v_parent,  'parent',  'enrollment_completed', 17000, TRUE,  '報名完成：數學班 A', '已收到款項，下一堂課見。', '/parent/enrollment'),
-    (v_teacher, 'teacher', 'leave_for_my_class',   60,    FALSE, '請假：國三數學 A 班 張宇軒', '家長幫張宇軒請了今天的假（身體不適）。', '/teacher/schedule'),
-    (v_teacher, 'teacher', 'schedule_change',      200,   FALSE, '課務異動：你下週三的課改到週五', '國三數學 A 班 下週三改到週五 19:00。', '/teacher/schedule'),
-    (v_teacher, 'teacher', 'contact_book_reminder', 1500, TRUE,  '聯絡簿還差 3 則', '昨天的國三數學 A 班還有 3 位學生的聯絡簿沒寫。', '/teacher/schedule'),
-    (v_teacher, 'teacher', 'leave_for_my_class',   7300,  TRUE,  '請假：國二英文 B 班 林品妤', '家長幫林品妤請了週二的假（家庭因素）。', '/teacher/schedule'),
-    (v_admin,   'admin',   'application_received', 30,    FALSE, '新的報名申請：張宇軒 → 國二自然 A 班', '家長 parent03 送出報名申請，等你審核。', '/admin/applications'),
-    (v_admin,   'admin',   'leave_received',       240,   FALSE, '新的請假：張宇軒（今天）', '家長登記了今天的請假，原因：身體不適。', '/admin/leave'),
-    (v_admin,   'admin',   'unbilled_reminder',    1500,  TRUE,  '還有 4 位學生本月沒開單', '本月的帳單還沒開完，記得在月底前開立。', '/admin/billing'),
-    (v_admin,   'admin',   'overdue_digest',       8700,  TRUE,  '逾期帳單摘要：12 張', '上週新增 3 張逾期帳單，合計 12 張未收。', '/admin/payments')
-  ) AS t(uid, role, kind, mins, is_read, title, body, url) LOOP
-    CONTINUE WHEN r.uid IS NULL;
-    INSERT INTO public.notifications (org_id, user_id, role, kind, dedupe_key, payload, created_at, push_status, read_at)
-    VALUES (demo_org_id, r.uid, r.role::public.user_role, r.kind::public.notification_kind,
-            'seed-demo:a6-inbox:' || r.kind || ':' || r.mins,
-            jsonb_build_object('title', r.title, 'body', r.body, 'url',
-              CASE WHEN r.role = 'parent' AND v_student IS NOT NULL THEN r.url || '?child=' || v_student ELSE r.url END),
-            now() - make_interval(mins => r.mins), 'skipped',
-            CASE WHEN r.is_read THEN now() - make_interval(mins => r.mins - 10) END)
-    ON CONFLICT (user_id, dedupe_key) DO NOTHING;
-  END LOOP;
-
-  -- (a) 公告（全機構）：家長、老師各兩則，一則今天、一則這週之前
-  INSERT INTO public.announcements (org_id, audience, title, body, published_at, created_by)
-  SELECT demo_org_id, a.audience::public.announcement_audience, a.title, a.body,
-         now() - make_interval(mins => a.mins), v_admin
+  -- ==========================================================================
+  -- 2. 人員：六位老師（A6 稿原名）、離職老師、櫃台、掃碼機台
+  -- ==========================================================================
+  UPDATE public.staff st SET display_name = x.name, status = 'active'
     FROM (VALUES
-      ('all_parents',  120,   '展示用：週六補習班停課一天', '本週六配合大樓消防檢查停課，補課時間另行通知。'),
-      ('all_parents',  14500, '展示用：期中考週加開自習室', '期中考前兩週，週一到週五 21:00 前自習室開放。'),
-      ('all_teachers', 150,   '展示用：本週五教學會議',     '週五 13:00 在文山旗艦校開教學會議，請準時出席。'),
-      -- 老師端做得到的事（#2501）：原本叫老師「三天內登成績」，但老師端沒有登分功能
-      ('all_teachers', 11600, '展示用：本週聯絡簿請在週五前寫完', '家長每天晚上會看聯絡簿，請在週五下課前把本週的聯絡簿寫完。')
-    ) AS a(audience, mins, title, body)
-   WHERE NOT EXISTS (SELECT 1 FROM public.announcements x WHERE x.org_id = demo_org_id AND x.title = a.title);
+      ('40000000-0000-0000-0000-000000000001', '周雅琳'),
+      ('40000000-0000-0000-0000-000000000002', '江承睿'),
+      ('40000000-0000-0000-0000-000000000003', '何靜宜'),
+      ('40000000-0000-0000-0000-000000000004', '蕭立恆'),
+      ('40000000-0000-0000-0000-000000000005', '游佩珊'),
+      ('40000000-0000-0000-0000-000000000006', '簡志明'),
+      ('30000000-0000-0000-0000-000000000001', '王怡君')
+    ) AS x(uid, name)
+   WHERE st.user_id = x.uid AND st.org_id = v_org;
+  UPDATE public.staff SET display_name = '羅子豪', status = 'inactive', notes = '已離職'
+   WHERE org_id = v_org AND user_id = '40000000-0000-0000-0000-000000000007';
 
-  -- (b) 張宇軒的報名申請：每種結束狀態一筆＋一筆等審核（申請中的同一班只能一筆，open_uniq）
-  SELECT id INTO v_student FROM public.students WHERE org_id = demo_org_id AND name = '張宇軒' LIMIT 1;
-  IF v_student IS NULL OR v_parent IS NULL THEN RETURN; END IF;
+  SELECT array_agg(id ORDER BY user_id) INTO v_t FROM public.staff
+   WHERE org_id = v_org AND user_id IN (
+     '40000000-0000-0000-0000-000000000001', '40000000-0000-0000-0000-000000000002',
+     '40000000-0000-0000-0000-000000000003', '40000000-0000-0000-0000-000000000004',
+     '40000000-0000-0000-0000-000000000005', '40000000-0000-0000-0000-000000000006');
 
-  FOR r IN SELECT * FROM (VALUES
-    ('國二自然 A 班',     'pending',          1440,  NULL::text),
-    ('國二英文 B 班',     'awaiting_payment', 4300,  NULL),
-    ('國小六年級數學班',  'rejected',         10000, '年級不符，建議改報國二的數學班'),
-    ('國三國文 A 班',     'cancelled',        20000, NULL),
-    ('國小五年級英文班',  'expired',          40000, NULL),
-    ('數學班 A',          'completed',        86000, NULL)
-  ) AS t(class_name, status, mins, reject_reason) LOOP
-    SELECT id INTO v_class FROM public.classes WHERE org_id = demo_org_id AND name = r.class_name LIMIT 1;
-    CONTINUE WHEN v_class IS NULL;
-    SELECT id INTO v_enrollment FROM public.enrollments WHERE student_id = v_student AND class_id = v_class LIMIT 1;
-    INSERT INTO public.enrollment_requests (org_id, student_id, class_id, status, preferred_start_date, note,
-                                            reject_reason, enrollment_id, requested_by, created_at, updated_at)
-    SELECT demo_org_id, v_student, v_class, r.status::public.enrollment_request_status,
-           (now() - make_interval(mins => r.mins))::date + 7, '展示用：A6 紀錄分頁', r.reject_reason,
-           CASE WHEN r.status = 'completed' THEN v_enrollment END, v_parent,
-           now() - make_interval(mins => r.mins), now() - make_interval(mins => r.mins)
-    WHERE NOT EXISTS (SELECT 1 FROM public.enrollment_requests
-                       WHERE student_id = v_student AND class_id = v_class AND note = '展示用：A6 紀錄分頁');
-  END LOOP;
+  -- 六位老師兩校都教；每科至少兩位（代課候選要扣掉原老師，#849、哨兵）
+  INSERT INTO public.staff_campuses (staff_id, campus_id)
+  SELECT t, c FROM unnest(v_t) t CROSS JOIN (VALUES (v_wenshan), (v_jingmei)) AS x(c);
+  INSERT INTO public.staff_subjects (staff_id, subject_id)
+  SELECT v_t[x.ti], sj.id
+    FROM (VALUES (1, '數學'), (2, '英文'), (3, '國文'), (4, '自然'),
+                 (5, '數學'), (5, '自然'), (6, '英文'), (6, '國文')) AS x(ti, subj)
+    JOIN public.subjects sj ON sj.org_id = v_org AND sj.name = x.subj;
+  INSERT INTO public.staff_campuses (staff_id, campus_id)
+  SELECT id, v_wenshan FROM public.staff
+   WHERE org_id = v_org AND user_id IN (v_desk, '40000000-0000-0000-0000-000000000007');
 
-  -- (b) 張宇軒的試聽申請：等安排、已安排、已取消、已完成各一筆（以課程為單位）
-  FOR r IN SELECT * FROM (VALUES
-    ('國二自然 A 班',    'pending',   1440,  '週三、週五晚上'),
-    ('國二英文 B 班',    'scheduled', 5000,  '平日晚上都可以'),
-    ('國三國文 A 班',    'cancelled', 26000, NULL::text),
-    ('國小五年級英文班', 'completed', 60000, NULL)
-  ) AS t(class_name, status, mins, preferred) LOOP
-    SELECT course_id INTO v_course FROM public.classes WHERE org_id = demo_org_id AND name = r.class_name LIMIT 1;
-    CONTINUE WHEN v_course IS NULL;
-    INSERT INTO public.trial_requests (org_id, student_id, course_id, status, preferred_times, note, requested_by,
-                                       created_at, updated_at, scheduled_date, scheduled_start_time, scheduled_end_time)
-    SELECT demo_org_id, v_student, v_course, r.status::public.trial_request_status, r.preferred,
-           '展示用：A6 紀錄分頁', v_parent, now() - make_interval(mins => r.mins), now() - make_interval(mins => r.mins),
-           CASE WHEN r.status = 'scheduled' THEN current_date + 1 END,
-           CASE WHEN r.status = 'scheduled' THEN '18:00'::time END,
-           CASE WHEN r.status = 'scheduled' THEN '19:30'::time END
-    WHERE NOT EXISTS (SELECT 1 FROM public.trial_requests
-                       WHERE student_id = v_student AND course_id = v_course AND note = '展示用：A6 紀錄分頁');
-  END LOOP;
-END $$;
+  -- 掃碼機台（#1127）：只有 kiosk 角色、綁文山
+  DELETE FROM public.user_roles
+   WHERE user_id = '40000000-0000-0000-0000-000000000088' AND role <> 'kiosk';
+  INSERT INTO public.user_roles (user_id, role, permissions)
+  VALUES ('40000000-0000-0000-0000-000000000088', 'kiosk', '[]'::jsonb)
+  ON CONFLICT (user_id, role) DO NOTHING;
+  UPDATE public.staff SET display_name = '門口掃碼機台', status = 'active'
+   WHERE org_id = v_org AND user_id = '40000000-0000-0000-0000-000000000088';
+  INSERT INTO public.staff_campuses (staff_id, campus_id)
+  SELECT id, v_wenshan FROM public.staff
+   WHERE org_id = v_org AND user_id = '40000000-0000-0000-0000-000000000088';
 
--- ============================================================================
--- 續課與續課異動的展示資料（#2498，#2494 第三輪走查）
---
--- 續課頁（#1121）只列「期繳、而且有下一期」的報名，「申請異動」（#1122）跟著它出現。原本走不到：
--- (1) 機構的期全部在今天以前開始 → 沒有「下一期」，誰都沒有續課項目；
--- (2) parent03 的四個孩子都是月繳／堂數。
--- 補：兩個未來的期（固定日期、名稱同 seed.sql 的寫法；兩期是為了過了 2027-02-01 仍有「下一期」），
--- 以及 parent03 的出勤測試學生01 期繳報名英文班 B（跟 seed.sql 英文班的期繳設定同一套範本）。
--- 重跑無害：期靠 (org_id, name) 唯一、報名靠 NOT EXISTS。
--- ============================================================================
-DO $$
-DECLARE
-  demo_org_id UUID := '11111111-1111-1111-1111-111111111111';
-  v_student UUID;
-  v_class UUID;
-BEGIN
+  -- ==========================================================================
+  -- 3. 學校與行事曆
+  -- ==========================================================================
+  INSERT INTO public.schools (org_id, name, short_name, level, is_active)
+  VALUES (v_org, '臺北市立景美國民中學', '景美國中', 'junior', true),
+         (v_org, '臺北市立木柵國民中學', '木柵國中', 'junior', true),
+         (v_org, '臺北市立實踐國民中學', '實踐國中', 'junior', true),
+         (v_org, '臺北市文山區興隆國民小學', '興隆國小', 'elementary', true),
+         (v_org, '臺北市文山區萬芳國民小學', '萬芳國小', 'elementary', true),
+         (v_org, '臺北市立北政國民中學', '北政國中', 'junior', true),      -- 0 名學生：刪得掉
+         (v_org, '臺北市文山區武功國民小學', '武功國小', 'elementary', false);
+
+  INSERT INTO public.school_calendar_events (org_id, school_id, kind, start_date, end_date, note)
+  SELECT v_org, sc.id, x.kind::public.school_calendar_kind, x.s::date, x.e::date, x.note
+    FROM (VALUES
+      ('景美國中', 'semester_start', '2026-08-31', '2026-08-31', NULL),
+      ('景美國中', 'no_class',       '2026-10-09', '2026-10-09', '國慶連假彈性放假'),
+      ('景美國中', 'makeup_day',     '2026-09-26', '2026-09-26', '補 10/9 的課'),
+      ('景美國中', 'semester_end',   '2027-01-20', '2027-01-20', NULL),
+      ('景美國中', 'winter_break',   '2027-01-21', '2027-02-10', NULL),
+      ('景美國中', 'semester_start', '2027-02-11', '2027-02-11', NULL),
+      ('景美國中', 'semester_end',   '2027-06-30', '2027-06-30', NULL),
+      ('景美國中', 'summer_break',   '2027-07-01', '2027-08-29', NULL),
+      ('興隆國小', 'semester_start', '2026-08-31', '2026-08-31', NULL),
+      ('興隆國小', 'semester_end',   '2027-01-20', '2027-01-20', NULL),
+      ('興隆國小', 'winter_break',   '2027-01-21', '2027-02-10', NULL),
+      ('興隆國小', 'semester_start', '2027-02-11', '2027-02-11', NULL),
+      ('興隆國小', 'other',          '2027-04-10', '2027-04-10', '校慶運動會（週六）')
+    ) AS x(school, kind, s, e, note)
+    JOIN public.schools sc ON sc.org_id = v_org AND sc.short_name = x.school;
+
+  -- ==========================================================================
+  -- 4. 學生 40 位、35 個家庭
+  -- ==========================================================================
+  -- 家庭：前 5 戶是展示帳號（kb 頁的人物），其後 23 戶依序拿 seed.sql 剩下的家長帳號，
+  -- 最後 7 戶沒有帳號 —— 由 db:demo 用 admin.createUser() 建（帳號只有 28 個）。
+  DROP TABLE IF EXISTS _demo_student;
+  CREATE TEMP TABLE _demo_student (
+    idx int PRIMARY KEY, name text, grade text, school text, fam int, id uuid
+  ) ON COMMIT DROP;
+  INSERT INTO _demo_student (idx, name, grade, school, fam) VALUES
+    ( 1, '陳映彤', 'J1', '景美國中',  1), ( 2, '陳宥安', 'P6', '興隆國小',  1),
+    ( 3, '林子晴', 'J3', '木柵國中',  2), ( 4, '林柏宇', 'J1', '木柵國中',  2),
+    ( 5, '張宇軒', 'J2', '景美國中',  3), ( 6, '張語晨', 'P6', '興隆國小',  3),
+    ( 7, '張允澤', 'P5', '興隆國小',  3), ( 8, '黃冠廷', 'J2', '實踐國中',  4),
+    ( 9, '黃詠晴', 'P5', '萬芳國小',  4), (10, '游千惠', 'J1', '景美國中',  5),
+    (11, '王柏翰', 'P5', '興隆國小',  6), (12, '李思妤', 'P5', '萬芳國小',  7),
+    (13, '吳承翰', 'P5', '興隆國小',  8), (14, '劉宜蓁', 'P6', '興隆國小',  9),
+    (15, '蔡孟儒', 'P6', '萬芳國小', 10), (16, '鄭涵予', 'P6', '興隆國小', 11),
+    (17, '謝秉勳', 'P6', '萬芳國小', 12), (18, '許雅雯', 'J1', '景美國中', 13),
+    (19, '洪家瑋', 'J1', '實踐國中', 14), (20, '曾郁婷', 'J1', '景美國中', 15),
+    (21, '彭立宇', 'J1', '木柵國中', 16), (22, '廖偉誠', 'J2', '景美國中', 17),
+    (23, '賴思穎', 'J2', '景美國中', 18), (24, '徐子豪', 'J2', '木柵國中', 19),
+    (25, '潘俊傑', 'J2', '實踐國中', 20), (26, '盧安琪', 'J2', '景美國中', 21),
+    (27, '范芷寧', 'J2', '木柵國中', 22), (28, '馬士豪', 'J2', '景美國中', 23),
+    (29, '唐允中', 'J2', '實踐國中', 24), (30, '石佳穎', 'J3', '景美國中', 25),
+    (31, '溫柏勛', 'J3', '木柵國中', 26), (32, '葉宸希', 'J3', '景美國中', 27),
+    (33, '董語彤', 'J3', '實踐國中', 28), (34, '鍾昀達', 'J3', '景美國中', 29),
+    (35, '阮柏睿', 'J3', '木柵國中', 30), (36, '龔亦萱', 'J3', '景美國中', 31),
+    (37, '詹佩君', 'J3', '實踐國中', 32), (38, '章立群', 'J3', '景美國中', 33),
+    (39, '顧廷瑋', 'J3', '木柵國中', 34), (40, '夏晨曦', 'J3', '景美國中', 35);
+
+  DROP TABLE IF EXISTS _demo_family;
+  CREATE TEMP TABLE _demo_family (
+    fam int PRIMARY KEY, email text, parent_name text, relation text, phone text, parent_id uuid
+  ) ON COMMIT DROP;
+  INSERT INTO _demo_family (fam, email, parent_name, relation) VALUES
+    (1, 'parent01@demo.clessia.app', '陳俊宏', '父'),
+    (2, 'parent02@demo.clessia.app', '林淑惠', '母'),
+    (3, 'parent03@demo.clessia.app', '張建國', '父'),
+    (4, 'parent04@demo.clessia.app', '黃美玲', '母'),
+    (5, 'teacher0005@demo.clessia.app', '游佩珊', '母');
+  INSERT INTO _demo_family (fam, email, parent_name, relation)
+  SELECT st.fam,
+         (ARRAY['parent05','parent06','parent07','parent08','parent09','parent10','parent11',
+                'parent12','parent13','parent14','parent15',
+                'attendance-parent-01','attendance-parent-02','attendance-parent-03',
+                'attendance-parent-04','attendance-parent-05','attendance-parent-06',
+                'attendance-parent-07','attendance-parent-08','attendance-parent-09',
+                'attendance-parent-10','attendance-parent-11','attendance-parent-12'])[st.fam - 5]
+           || '@demo.clessia.app',
+         left(st.name, 1) || (ARRAY['國峰','淑娟','志偉','美華','家銘','雅惠','秀琴','建宏','麗娟',
+           '文彬','佩玲','正雄','怡如','明哲','惠雯','振宇','玉珍','冠霖','靜怡','承志','碧霞',
+           '世豪','宜芳','耀文','素貞','信宏','欣怡','宗憲','曉君','德明'])[st.fam - 5],
+         CASE WHEN st.fam % 2 = 0 THEN '母' ELSE '父' END
+    FROM _demo_student st WHERE st.fam >= 6;
+  UPDATE _demo_family SET email = NULL WHERE fam > 28;  -- 7 戶由 db:demo 建帳號
+  UPDATE _demo_family SET phone = '09' || lpad(((fam * 7331 + 1234) * 97 % 100000000)::text, 8, '0');
+
+  -- 固定 id：tools/a6-conformance 用網址直接開學生頁（…-001＝張宇軒）與班級頁（見下），重套也不變
+  UPDATE _demo_student st
+     SET id = ('61000000-0000-0000-0000-' || lpad((CASE idx WHEN 5 THEN 1 WHEN 1 THEN 5 ELSE idx END)::text, 12, '0'))::uuid;
+  INSERT INTO public.students (id, org_id, name, grade, birthday, gender, phone, school_id,
+                               emergency_contact_name, emergency_contact_phone, is_active,
+                               meal_default, created_at)
+  SELECT st.id, v_org, st.name, st.grade::public.grade_level,
+         v_today - ((CASE left(st.grade, 1) WHEN 'P' THEN 6 ELSE 12 END
+                     + right(st.grade, 1)::int) * 365 + st.idx * 7),
+         (ARRAY['male','female','female','male'])[1 + st.idx % 4]::public.student_gender,
+         CASE WHEN st.grade LIKE 'J%' THEN '09' || lpad((st.idx * 13713713 % 100000000)::text, 8, '0') END,
+         sc.id, f.parent_name, f.phone,
+         st.name <> '夏晨曦',                                  -- 停用的學生
+         st.name IN ('王柏翰', '張允澤', '黃詠晴', '劉宜蓁'),   -- 訂午餐
+         v_term_start - (st.idx * 9)
+    FROM _demo_student st
+    JOIN _demo_family f ON f.fam = st.fam
+    JOIN public.schools sc ON sc.org_id = v_org AND sc.short_name = st.school;
+
+  -- 家長：有帳號的 28 戶建 parents 與關聯；停用 1、封存 1
+  INSERT INTO public.parents (org_id, user_id, name, status)
+  SELECT v_org, u.id, f.parent_name,
+         CASE f.fam WHEN 27 THEN 'inactive' WHEN 28 THEN 'archived' ELSE 'active' END::public.parent_status
+    FROM _demo_family f JOIN public.ba_user u ON u.email = f.email;
+  UPDATE _demo_family f SET parent_id = p.id
+    FROM public.parents p JOIN public.ba_user u ON u.id = p.user_id
+   WHERE p.org_id = v_org AND u.email = f.email;
+  INSERT INTO public.parent_student_relations (parent_id, student_id, relation, is_primary)
+  SELECT f.parent_id, st.id, f.relation, true
+    FROM _demo_student st JOIN _demo_family f ON f.fam = st.fam
+   WHERE f.parent_id IS NOT NULL;
+  -- 游佩珊（teacher0005）兼家長：補 parent 角色
+  INSERT INTO public.user_roles (user_id, role, permissions)
+  VALUES ('40000000-0000-0000-0000-000000000005', 'parent', '[]'::jsonb)
+  ON CONFLICT (user_id, role) DO NOTHING;
+
+  -- 到班卡：八成有卡、一張掛失停用
+  INSERT INTO public.checkin_cards (org_id, student_id, code, issued_at, issued_by, revoked_at, revoked_by, revoke_reason)
+  SELECT v_org, st.id, 'CK1-' || upper(substr(md5(st.name), 1, 16)),
+         (v_term_start - 20)::timestamp AT TIME ZONE 'Asia/Taipei', v_admin,
+         CASE WHEN st.idx = 15 THEN now() - interval '3 days' END,
+         CASE WHEN st.idx = 15 THEN v_desk END,
+         CASE WHEN st.idx = 15 THEN '卡片遺失' END
+    FROM _demo_student st WHERE st.idx % 5 <> 0 OR st.idx = 15;
+
+  -- ==========================================================================
+  -- 5. 收費範本、收費期間
+  -- ==========================================================================
+  INSERT INTO public.fee_templates (org_id, name, billing_mode, amount, is_active) VALUES
+    (v_org, '國中月繳',         'monthly',      4800,  true),
+    (v_org, '國一月繳',         'monthly',      4200,  true),
+    (v_org, '國小月繳',         'monthly',      3600,  true),
+    (v_org, '國二英文期繳',     'period',       18000, true),
+    (v_org, '國三數學 12 堂',   'session_pack', 6000,  true),
+    (v_org, '舊版國中月繳',     'monthly',      4500,  false);
+
   INSERT INTO public.billing_periods (org_id, name, start_date, end_date)
-  VALUES
-    (demo_org_id, '2027 上學期 + 暑假', DATE '2027-02-01', DATE '2027-08-31'),
-    (demo_org_id, '2027 下學期 + 寒假', DATE '2027-09-01', DATE '2028-01-31')
-  ON CONFLICT (org_id, name) DO NOTHING;
+  VALUES (v_org, to_char(v_term_start, 'YYYY') || ' 年 ' || to_char(v_term_start, 'FMMM') || '–'
+                 || to_char(v_term_end, 'FMMM') || ' 月期', v_term_start, v_term_end)
+  RETURNING id INTO v_period_now;
+  INSERT INTO public.billing_periods (org_id, name, start_date, end_date)
+  SELECT v_org, to_char(s0, 'YYYY') || ' 年 ' || to_char(s0, 'FMMM') || '–' || to_char(s0 + 111, 'FMMM') || ' 月期',
+         s0, s0 + 111
+    FROM (VALUES (v_term_end + 1), (v_term_end + 113)) AS x(s0);
 
-  SELECT s.id INTO v_student
-    FROM public.students s
-    JOIN public.parent_student_relations r ON r.student_id = s.id
-    JOIN public.parents p ON p.id = r.parent_id
-    JOIN public.ba_user u ON u.id = p.user_id
-   WHERE s.org_id = demo_org_id AND s.name = '出勤測試學生01' AND u.email = 'parent03@demo.clessia.app'
-   LIMIT 1;
-  SELECT id INTO v_class FROM public.classes WHERE org_id = demo_org_id AND name = '英文班 B' LIMIT 1;
-  IF v_student IS NULL OR v_class IS NULL THEN RETURN; END IF;
+  -- ==========================================================================
+  -- 6. 課程、班級、時段
+  -- ==========================================================================
+  -- anchor:start —— 今天 5 堂的基準時刻：取整到 :00／:30，夾在 15:00–18:00
+  -- （−2h 開第一堂、+2h 開最後一堂，每堂 90 分 → 全部落在營業窗 13:00–21:30）。
+  -- 早上套用時基準是 15:00，五堂全在下午、都還沒開始 —— 那就是補習班早上的樣子（計畫席 12-02）。
+  -- 契約測試 demo-data-anchor 讀這一行、代固定時刻驗；改寫法要保持單行。
+  v_anchor := least(greatest(date_trunc('hour', v_now_local) + CASE WHEN extract(minute FROM v_now_local) >= 30 THEN interval '30 minutes' ELSE interval '0' END, v_now_local::date + time '15:00'), v_now_local::date + time '18:00');
+  -- anchor:end
 
-  INSERT INTO public.enrollments (org_id, class_id, student_id, status, effective_from,
-                                  billing_mode, fee_template_id, notes)
-  SELECT demo_org_id, v_class, v_student, 'active'::public.enrollment_status, CURRENT_DATE - 30,
-         'period'::public.billing_mode,
-         (SELECT id FROM public.fee_templates WHERE org_id = demo_org_id AND name = '國中主科期繳'),
-         '展示用：期繳續課（#2498）'
-  WHERE NOT EXISTS (SELECT 1 FROM public.enrollments WHERE student_id = v_student AND class_id = v_class);
-END $$;
+  DROP TABLE IF EXISTS _demo_class;
+  CREATE TEMP TABLE _demo_class (
+    idx int PRIMARY KEY, name text, course text, subj text, grades text[], campus text,
+    teacher int, room text, fee int, mode text, contact_book bool, id uuid
+  ) ON COMMIT DROP;
+  INSERT INTO _demo_class VALUES
+    ( 1, '國三數學 A 班',     '國中數學',     '數學', '{J3}', '文山', 1, 'A 教室', 6000,  'session_pack', true,  NULL),
+    ( 2, '國二英文 B 班',     '國中英文',     '英文', '{J2}', '文山', 2, 'B 教室', 18000, 'period',       false, NULL),
+    ( 3, '國三國文 A 班',     '國中國文',     '國文', '{J3}', '景美', 3, 'A 教室', 4800,  'monthly',      false, NULL),
+    ( 4, '國二自然 A 班',     '國中自然',     '自然', '{J2}', '文山', 4, 'A 教室', 4800,  'monthly',      false, NULL),
+    ( 5, '國小六年級數學班',  '國小數學',     '數學', '{P6}', '景美', 5, 'B 教室', 3600,  'monthly',      false, NULL),
+    ( 6, '國小五年級英文班',  '國小英文',     '英文', '{P5}', '景美', 6, '小教室', 3600,  'monthly',      false, NULL),
+    ( 7, '國三數學 B 班',     '國中數學',     '數學', '{J3}', '景美', 5, 'B 教室', 4800,  'monthly',      false, NULL),
+    ( 8, '國一數學 A 班',     '國中數學',     '數學', '{J1}', '文山', 1, 'A 教室', 4200,  'monthly',      false, NULL),
+    ( 9, '國三英文 A 班',     '國中英文',     '英文', '{J3}', '文山', 6, 'B 教室', 4800,  'monthly',      false, NULL),
+    (10, '國一英文 A 班',     '國中英文',     '英文', '{J1}', '文山', 2, 'B 教室', 4200,  'monthly',      false, NULL),
+    (11, '國二數學 A 班',     '國中數學',     '數學', '{J2}', '文山', 1, 'A 教室', 4800,  'monthly',      false, NULL),
+    (12, '國三自然 B 班',     '國中自然',     '自然', '{J3}', '景美', 4, 'A 教室', 4800,  'monthly',      false, NULL),
+    (13, '國小六年級英文班',  '國小英文',     '英文', '{P6}', '景美', 6, '小教室', 3600,  'monthly',      true,  NULL),
+    (14, '國中會考衝刺班',    '國中數學',     '數學', '{J3}', '文山', 5, 'A 教室', 5200,  'monthly',      false, NULL);
 
--- ============================================================================
--- 日到班的展示資料：今天的到班打卡（#976）
---
--- #976 起組織預設是日到班，儀表板改看「今日到班」—— 而這支原本一筆 `daily_checkins`
--- 都沒有，於是 demo 一打開，今天有課的學生全部是「未到」，看不出這個模式長什麼樣。
---
--- 補法：今天有課（未停課）、在籍、當天沒請假的學生，**每三位打卡兩位**；剩下那位就是「未到」，
--- 請假的學生由既有的請假資料呈現。三種狀態同時都有。
---
--- ⚠️ **這段必須是整支檔案的最後一段。** 它的母體（今天有課、在籍、沒請假）依賴前面
--- 每一段造出來的課堂、報名、請假單 —— 第一版放在 #685 展示狀態補齊**之前**，那段後來才建的
--- 「跨越今天的請假」沒被排除，於是同一個學生今天既「已到班」又「請假中」（#977 驗收，
--- db-reset 席量出 11 筆 vs 期望 10）。跟 #838／#916 同一個形狀：依賴資料的段落寫在產生它的段落前面。
--- 緊接在下面的 guard 守這件事（跟 #916 同一套路：違反就 RAISE）。
---
--- **在早退守衛之外，而且相對 `current_date`**：哪一天重跑就補那一天的；
--- `UNIQUE (student_id, checkin_date)` 讓重跑無害。今天剛好沒課（例如週日）就一筆都不會補，那是對的。
---
--- **只寫 `daily_checkins`、不寫衍生的 `attendance_records`**：今天的課多半還沒有出勤事件
--- （懶生成），`POST /api/daily-checkins` 在那種情況下也只會寫打卡本身 —— 跟 API 的行為一致，
--- 不造出「API 不會產生」的資料形狀。`checked_in_by` 留空（c2：不碰 `ba_*`）。
--- ============================================================================
-WITH today_students AS (
-  SELECT DISTINCT ON (e.student_id) e.org_id, e.student_id, c.campus_id
-  FROM public.sessions s
-  JOIN public.classes c ON c.id = s.class_id
-  JOIN public.enrollments e
-    ON e.class_id = s.class_id
-   AND e.status = 'active'
-   AND e.effective_from <= current_date
-   AND (e.effective_to IS NULL OR e.effective_to >= current_date)
-  WHERE s.session_date = current_date
-    AND s.status <> 'cancelled'
-    AND NOT EXISTS (
-      SELECT 1 FROM public.leave_requests l
-      WHERE l.student_id = e.student_id
-        AND current_date BETWEEN l.start_date AND l.end_date
-    )
-  ORDER BY e.student_id, s.start_time
-),
-numbered AS (
-  SELECT today_students.*, row_number() OVER (ORDER BY student_id) AS n FROM today_students
-)
-INSERT INTO public.daily_checkins (org_id, campus_id, student_id, checkin_date)
-SELECT org_id, campus_id, student_id, current_date FROM numbered WHERE n % 3 <> 0
-ON CONFLICT (student_id, checkin_date) DO NOTHING;
+  INSERT INTO public.courses (org_id, campus_id, name, description, subject_id, grade_levels, is_active)
+  SELECT DISTINCT ON (c.campus, c.course) v_org,
+         CASE c.campus WHEN '文山' THEN v_wenshan ELSE v_jingmei END, c.course,
+         CASE c.course
+           WHEN '國中數學' THEN '國一至國三數學，從代數、幾何到會考題型；每週一堂 90 分鐘，隨堂小考、錯題訂正。'
+           WHEN '國中英文' THEN '國一至國三英文，文法、閱讀與聽力並重；每週一堂 90 分鐘，單字每週抽考。'
+           WHEN '國中國文' THEN '國一至國三國文，字詞、閱讀理解與作文；每週一堂 90 分鐘，每兩週一篇作文批改。'
+           WHEN '國中自然' THEN '國一至國三自然，理化與生物觀念整理加實驗題；每週一堂 90 分鐘，段考前加強複習。'
+           WHEN '國小數學' THEN '國小五、六年級數學，銜接國中的分數、比例與應用題；每週一堂 90 分鐘。'
+           ELSE '國小五、六年級英文，自然發音、常用字彙與簡單會話；每週一堂 90 分鐘，以遊戲帶動開口。'
+         END,
+         sj.id,
+         CASE WHEN c.course LIKE '國小%' THEN ARRAY['P5','P6'] ELSE ARRAY['J1','J2','J3'] END,
+         true
+    FROM _demo_class c JOIN public.subjects sj ON sj.org_id = v_org AND sj.name = c.subj;
 
--- 今天有打卡的學生，不得有涵蓋今天的請假單 —— 同一人同一天「已到班」又「請假中」，
--- 儀表板與請假頁會各自說自己是對的（#977）。紅了代表打卡段又被放到建請假單的段落前面了。
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1
-      FROM public.daily_checkins dc
-      JOIN public.leave_requests l
-        ON l.student_id = dc.student_id
-       AND dc.checkin_date BETWEEN l.start_date AND l.end_date
-     WHERE dc.checkin_date = current_date
-  ) THEN
-    RAISE EXCEPTION '今天有學生同時已打卡又請假中 —— 打卡段必須是 seed-demo 的最後一段（#977）';
-  END IF;
+  FOR r IN SELECT * FROM _demo_class ORDER BY idx LOOP
+    -- 固定 id：…-001＝國三數學 A 班（tools/a6-conformance 的班級頁網址）
+    INSERT INTO public.classes (id, org_id, campus_id, course_id, name, max_students, grade_levels,
+                                is_active, start_date, end_date, uses_contact_book,
+                                leave_deducts_session, default_fee_template_id)
+    SELECT ('62000000-0000-0000-0000-' || lpad(r.idx::text, 12, '0'))::uuid, v_org, co.campus_id, co.id, r.name,
+           CASE r.idx WHEN 1 THEN 6 WHEN 5 THEN 12 ELSE 20 END,   -- 國三數學 A 班額滿
+           r.grades, true,
+           CASE WHEN r.idx = 14 THEN v_term_start - 120 ELSE v_term_start END,
+           CASE WHEN r.idx = 14 THEN v_today - 14 ELSE v_term_end END,   -- 會考衝刺班已歸檔
+           r.contact_book, r.idx = 1,
+           (SELECT id FROM public.fee_templates WHERE org_id = v_org AND name =
+              CASE r.mode WHEN 'session_pack' THEN '國三數學 12 堂' WHEN 'period' THEN '國二英文期繳'
+                ELSE CASE r.fee WHEN 4200 THEN '國一月繳' WHEN 3600 THEN '國小月繳' ELSE '國中月繳' END END)
+      FROM public.courses co
+     WHERE co.org_id = v_org AND co.name = r.course
+       AND co.campus_id = CASE r.campus WHEN '文山' THEN v_wenshan ELSE v_jingmei END
+    RETURNING id INTO v_id;
+    UPDATE _demo_class SET id = v_id WHERE idx = r.idx;
+    v_cls := array_append(v_cls, v_id);
+  END LOOP;
+
+  -- 時段：off＝相對今天的星期（0＝今天）。今天固定 5 班，其他天各 2 班左右；
+  -- 今天那 5 班的時刻由 anchor 推（min＝相對 anchor 的分鐘），其餘寫死。會考衝刺班已歸檔、沒有課堂。
+  DROP TABLE IF EXISTS _demo_slot;
+  CREATE TEMP TABLE _demo_slot (cls int, off int, rel_min int, st time) ON COMMIT DROP;
+  INSERT INTO _demo_slot VALUES
+    (13, 0, -120, NULL), (12, 0, -120, NULL), (1, 0, -60, NULL), (2, 0, 60, NULL), (3, 0, 120, NULL),
+    (4, 1, NULL, '19:00'), (9, 1, NULL, '17:00'),
+    (5, 2, NULL, '15:00'), (11, 2, NULL, '19:00'),
+    (6, 3, NULL, '15:00'), (3, 3, NULL, '19:00'),
+    (7, 4, NULL, '17:00'), (12, 4, NULL, '19:00'),
+    (8, 5, NULL, '15:30'), (9, 5, NULL, '19:00'),
+    (10, 6, NULL, '17:00'), (6, 6, NULL, '19:00');
+  UPDATE _demo_slot SET st = (v_anchor + make_interval(mins => rel_min))::time WHERE rel_min IS NOT NULL;
+
+  FOR r IN
+    SELECT sl.*, c.id AS class_id, c.teacher, c.room, c.campus, c.name AS class_name,
+           1 + (v_dow - 1 + sl.off) % 7 AS weekday
+      FROM _demo_slot sl JOIN _demo_class c ON c.idx = sl.cls
+  LOOP
+    SELECT id INTO v_room FROM public.classrooms
+     WHERE campus_id = CASE r.campus WHEN '文山' THEN v_wenshan ELSE v_jingmei END AND name = r.room;
+    INSERT INTO public.schedules (class_id, weekday, start_time, end_time, teacher_id, classroom_id, effective_from)
+    VALUES (r.class_id, r.weekday, r.st, r.st + interval '90 minutes', v_t[r.teacher], v_room, v_term_start)
+    RETURNING id INTO v_sched;
+
+    v_d := v_term_start + ((r.weekday - extract(isodow FROM v_term_start)::int + 7) % 7);
+    WHILE v_d <= v_term_end LOOP
+      INSERT INTO public.sessions (org_id, class_id, schedule_id, session_date, start_time, end_time,
+                                   teacher_id, status, assignment_status, created_by)
+      VALUES (v_org, r.class_id, v_sched, v_d, r.st, r.st + interval '90 minutes', v_t[r.teacher],
+              CASE WHEN v_d < v_today THEN 'completed' ELSE 'scheduled' END, 'assigned', v_admin);
+      v_d := v_d + 7;
+    END LOOP;
+  END LOOP;
+
+  -- ==========================================================================
+  -- 7. 報名
+  -- ==========================================================================
+  -- 依年級：P5→6；P6→5、13；J1→8、10；J2→2、11（前 6 位加 4）；J3→數學 A(1)／B(7) 各半、
+  -- 英文 9（前 8 位）、國文 3（後 6 位）、自然 12（隔一位）
+  DROP TABLE IF EXISTS _demo_enr;
+  CREATE TEMP TABLE _demo_enr (sidx int, cls int, status text, eff date, eff_to date) ON COMMIT DROP;
+  INSERT INTO _demo_enr (sidx, cls)
+  SELECT st.idx, c.cls FROM (SELECT *, row_number() OVER (PARTITION BY grade ORDER BY idx) AS n FROM _demo_student) st
+  CROSS JOIN LATERAL (
+    SELECT unnest(CASE st.grade
+      WHEN 'P5' THEN ARRAY[6]
+      WHEN 'P6' THEN ARRAY[5, 13]
+      WHEN 'J1' THEN ARRAY[8, 10]
+      WHEN 'J2' THEN ARRAY[2, 11] || CASE WHEN st.n <= 6 THEN ARRAY[4] ELSE ARRAY[]::int[] END
+      ELSE ARRAY[CASE WHEN st.n <= 6 THEN 1 ELSE 7 END]
+           || CASE WHEN st.n <= 8 THEN ARRAY[9] ELSE ARRAY[]::int[] END
+           || CASE WHEN st.n >= 8 THEN ARRAY[3] ELSE ARRAY[]::int[] END
+           || CASE WHEN st.n % 2 = 1 THEN ARRAY[12] ELSE ARRAY[]::int[] END
+    END) AS cls
+  ) c;
+  UPDATE _demo_enr SET status = 'active', eff = v_term_start;
+  -- 張宇軒（J2，第 1 位）要在國二自然 A 班「待繳費」；張家以外的展示狀態：
+  UPDATE _demo_enr SET status = 'pending_payment', eff = v_today + 7 WHERE sidx = 5 AND cls = 4;
+  UPDATE _demo_enr SET status = 'suspended' WHERE sidx = 28 AND cls = 2;                   -- 馬士豪 暫停
+  UPDATE _demo_enr SET status = 'withdrawal', eff_to = v_today - 14 WHERE sidx = 29 AND cls = 11; -- 唐允中 退班
+  UPDATE _demo_enr SET status = 'withdrawal', eff_to = v_today - 30 WHERE sidx = 40;        -- 夏晨曦 停用
+  INSERT INTO _demo_enr VALUES
+    (26, 4,  'void',            v_term_start, NULL),   -- 盧安琪 建錯作廢
+    (37, 12, 'pending_payment', v_today + 3,  NULL),   -- 詹佩君 待繳費（重複列已在上面，改成另一班）
+    (21, 10, 'active',          v_month,      NULL),   -- 彭立宇 本月新報、還沒開單
+    (27, 4,  'active',          v_month,      NULL);   -- 范芷寧 本月新報、還沒開單
+  DELETE FROM _demo_enr a USING _demo_enr b
+   WHERE a.sidx = b.sidx AND a.cls = b.cls AND a.ctid < b.ctid;  -- 上面 INSERT 跟規則重疊的取後者
+  UPDATE _demo_enr SET status = 'pending_payment', eff = v_today + 3 WHERE sidx = 37 AND cls = 12;
+
+  INSERT INTO public.enrollments (org_id, class_id, student_id, status, effective_from, effective_to,
+                                  billing_mode, fee_template_id, agreed_amount, created_by,
+                                  status_changed_at, status_reason)
+  SELECT v_org, c.id, st.id, e.status::public.enrollment_status, e.eff, e.eff_to,
+         c.mode::public.billing_mode, cl.default_fee_template_id, c.fee, v_desk,
+         CASE e.status WHEN 'suspended' THEN v_today - 20 WHEN 'withdrawal' THEN e.eff_to
+                       WHEN 'void' THEN v_term_start + 2 END,
+         CASE e.status WHEN 'suspended' THEN '段考前暫停一個月' WHEN 'withdrawal' THEN
+                         CASE WHEN st.name = '夏晨曦' THEN '搬家轉學' ELSE '時間跟學校社團衝突' END
+                       WHEN 'void' THEN '建錯班，已改報國二數學 A 班' END
+    FROM _demo_enr e
+    JOIN _demo_student st ON st.idx = e.sidx
+    JOIN _demo_class c ON c.idx = e.cls
+    JOIN public.classes cl ON cl.id = c.id;
+
+  -- 堂數包：國三數學 A 班 12 堂為主，一位買 20 堂、一位只剩 0 堂
+  INSERT INTO public.session_packs (org_id, enrollment_id, purchased_count, purchased_at, note, created_by)
+  SELECT v_org, en.id,
+         CASE row_number() OVER (ORDER BY st.name) WHEN 1 THEN 20 WHEN 2 THEN 10 ELSE 12 END,
+         v_term_start, '學期初購買', v_desk
+    FROM public.enrollments en JOIN public.students st ON st.id = en.student_id
+   WHERE en.class_id = v_cls[1] AND en.status = 'active';
+
+  -- ==========================================================================
+  -- 8. 課務異動（今天：代課、停課＋補課；歷史與未來各一）
+  -- ==========================================================================
+  -- 今天國三數學 A 班：周雅琳 → 游佩珊 代課
+  SELECT id INTO v_id FROM public.sessions WHERE class_id = v_cls[1] AND session_date = v_today;
+  UPDATE public.sessions SET teacher_id = v_t[5] WHERE id = v_id;
+  INSERT INTO public.schedule_changes (org_id, session_id, change_type, substitute_teacher_id, reason,
+                                       created_by_name, original_teacher_id, original_teacher_name, created_at)
+  VALUES (v_org, v_id, 'substitute', v_t[5], '周老師帶學生參加校外競賽', '王怡君', v_t[1], '周雅琳',
+          now() - interval '1 day');
+  -- 上週國二自然 A 班也代過一次
+  SELECT id INTO v_id FROM public.sessions WHERE class_id = v_cls[4] AND session_date BETWEEN v_today - 13 AND v_today - 7;
+  UPDATE public.sessions SET teacher_id = v_t[5] WHERE id = v_id;
+  INSERT INTO public.schedule_changes (org_id, session_id, change_type, substitute_teacher_id, reason,
+                                       created_by_name, original_teacher_id, original_teacher_name, created_at)
+  VALUES (v_org, v_id, 'substitute', v_t[5], '蕭老師請病假', '王怡君', v_t[4], '蕭立恆', now() - interval '10 days');
+
+  -- 停課＋補課：今天國三國文 A 班停，補在 +5 天；三週前國小五年級英文班颱風停課、已補
+  FOR r IN SELECT * FROM (VALUES (3, 0, 5, '何老師臨時有事', 0),
+                                 (6, -21, 2, '颱風停課', 22),
+                                 (9, -35, NULL, '教室冷氣維修', 37)) AS x(cls, from_d, mk, reason, ago) LOOP
+    SELECT id INTO v_id FROM public.sessions
+     WHERE class_id = v_cls[r.cls] AND session_date BETWEEN v_today + r.from_d AND v_today + r.from_d + 6
+     ORDER BY session_date LIMIT 1;
+    UPDATE public.sessions SET status = 'cancelled' WHERE id = v_id;
+    INSERT INTO public.schedule_changes (org_id, session_id, change_type, reason, created_by_name,
+                                         original_session_date, created_at)
+    SELECT v_org, v_id, 'cancellation', r.reason, '王怡君', session_date,
+           now() - make_interval(days => r.ago, hours => 3)
+      FROM public.sessions WHERE id = v_id;
+    IF r.mk IS NOT NULL THEN
+      INSERT INTO public.sessions (org_id, class_id, session_date, start_time, end_time, teacher_id,
+                                   status, assignment_status, created_by, makeup_for_session_id)
+      SELECT v_org, class_id, session_date + r.mk, start_time, end_time, teacher_id,
+             CASE WHEN session_date + r.mk < v_today THEN 'completed' ELSE 'scheduled' END,
+             'assigned', v_admin, id
+        FROM public.sessions WHERE id = v_id
+      RETURNING id INTO v_id2;
+      INSERT INTO public.schedule_changes (org_id, session_id, change_type, reason, created_by_name, created_at)
+      VALUES (v_org, v_id2, 'makeup', '停課補課', '王怡君', now() - make_interval(days => r.ago, hours => 2));
+    END IF;
+  END LOOP;
+
+  -- 調課（下週國三數學 B 班延一天）、改時間（國一英文 A 班 17:00→18:00）、
+  -- 停課又取消停課（國二數學 A 班）、加開一堂（國三英文 A 班段考衝刺）
+  SELECT id INTO v_id FROM public.sessions WHERE class_id = v_cls[7] AND session_date BETWEEN v_today + 7 AND v_today + 13;
+  INSERT INTO public.schedule_changes (org_id, session_id, change_type, original_session_date, original_start_time,
+         original_end_time, new_session_date, new_start_time, new_end_time, reason, created_by_name, created_at)
+  SELECT v_org, id, 'reschedule', session_date, start_time, end_time, session_date + 1, start_time, end_time,
+         '配合學校段考調整', '王怡君', now() - interval '2 days' FROM public.sessions WHERE id = v_id;
+  UPDATE public.sessions SET session_date = session_date + 1 WHERE id = v_id;
+
+  SELECT id INTO v_id FROM public.sessions WHERE class_id = v_cls[10] AND session_date BETWEEN v_today + 14 AND v_today + 20;
+  INSERT INTO public.schedule_changes (org_id, session_id, change_type, original_session_date, original_start_time,
+         original_end_time, new_start_time, new_end_time, reason, created_by_name, operation_source, created_at)
+  SELECT v_org, id, 'time_change', session_date, start_time, end_time, time '18:00', time '19:30',
+         '學校第八節輔導課，延後一小時', '王怡君', 'batch', now() - interval '3 days' FROM public.sessions WHERE id = v_id;
+  UPDATE public.sessions SET start_time = '18:00', end_time = '19:30' WHERE id = v_id;
+
+  SELECT id INTO v_id FROM public.sessions WHERE class_id = v_cls[11] AND session_date BETWEEN v_today + 7 AND v_today + 13;
+  INSERT INTO public.schedule_changes (org_id, session_id, change_type, reason, created_by_name, original_session_date, created_at)
+  SELECT v_org, id, 'cancellation', '原以為颱風假', '王怡君', session_date, now() - interval '5 days'
+    FROM public.sessions WHERE id = v_id;
+  INSERT INTO public.schedule_changes (org_id, session_id, change_type, reason, created_by_name, created_at)
+  VALUES (v_org, v_id, 'uncancel', '颱風轉向，照常上課', '王怡君', now() - interval '4 days');
+
+  INSERT INTO public.sessions (org_id, class_id, session_date, start_time, end_time, teacher_id,
+                               status, assignment_status, created_by)
+  VALUES (v_org, v_cls[9], v_today + 9, '13:30', '15:00', v_t[6], 'scheduled', 'assigned', v_admin)
+  RETURNING id INTO v_id;
+  INSERT INTO public.schedule_changes (org_id, session_id, change_type, reason, created_by_name, created_at)
+  VALUES (v_org, v_id, 'creation', '段考前加開一堂總複習', '王怡君', now() - interval '1 day');
+
+  -- ==========================================================================
+  -- 9. 請假（今天 2、未來 2、跨日 1、連三週 1、過去 8）
+  -- ==========================================================================
+  DROP TABLE IF EXISTS _demo_leave;
+  CREATE TEMP TABLE _demo_leave (sidx int, s date, e date, reason text, by_admin bool, ago_h int) ON COMMIT DROP;
+  INSERT INTO _demo_leave VALUES
+    ( 6, v_today,      v_today,      '發燒，在家休息',       false, 9),    -- 張語晨（今天國小六年級英文班）
+    (22, v_today,      v_today,      '學校校隊集訓',         true,  5),    -- 廖偉誠（今天國二英文 B 班，櫃台代送）
+    (24, v_today + 2,  v_today + 4,  '家族旅遊',             false, 30),
+    (32, v_today + 6,  v_today + 6,  '看牙醫',               false, 20),
+    (33, v_today - 1,  v_today + 2,  '流感，醫生建議休息',   false, 26);
+  -- 賴思穎：國二英文 B 班連三週請假（連假提醒）
+  INSERT INTO _demo_leave
+  SELECT 23, se.session_date, se.session_date, '腳受傷復健', false, (v_today - se.session_date) * 24 + 20
+    FROM public.sessions se
+   WHERE se.class_id = v_cls[2] AND se.session_date BETWEEN v_today - 27 AND v_today - 7;
+  -- 過去零星的請假
+  INSERT INTO _demo_leave
+  SELECT x.sidx, se.session_date, se.session_date, x.reason, x.sidx % 3 = 0,
+         (v_today - se.session_date) * 24 + 30
+    FROM (VALUES (2, 13, 3, '家中有事'), (11, 6, 5, '感冒'), (19, 8, 2, '參加校內比賽'),
+                 (30, 1, 4, '看牙醫'), (35, 7, 6, '身體不適'), (8, 11, 3, '家族聚會'),
+                 (18, 10, 5, '學校活動'), (31, 9, 2, '頭痛')) AS x(sidx, cls, wk, reason)
+    JOIN public.sessions se ON se.class_id = v_cls[x.cls]
+     AND se.session_date BETWEEN v_today - x.wk * 7 AND v_today - x.wk * 7 + 6
+     AND se.status <> 'cancelled';
+
+  INSERT INTO public.leave_requests (org_id, student_id, start_date, end_date, reason, submitted_by,
+                                     submitted_by_role, created_at)
+  SELECT v_org, st.id, l.s, l.e, l.reason,
+         CASE WHEN l.by_admin THEN v_desk ELSE coalesce(u.id, v_desk) END,
+         CASE WHEN l.by_admin OR u.id IS NULL THEN 'admin' ELSE 'parent' END,
+         now() - make_interval(hours => l.ago_h)
+    FROM _demo_leave l
+    JOIN _demo_student st ON st.idx = l.sidx
+    JOIN _demo_family f ON f.fam = st.fam
+    LEFT JOIN public.ba_user u ON u.email = f.email;
+
+  -- ==========================================================================
+  -- 10. 點名事件與出勤
+  -- ==========================================================================
+  -- 今天以前與今天的每堂（停課除外）都有 event；過去的與今天第一堂（國小六年級英文班）已點名，
+  -- 國三自然 B 班已上完但老師沒點名（待處理）。出勤的 on_leave 只來自上面的請假單（#916）。
+  FOR r IN
+    SELECT se.id, se.session_date, se.start_time, se.end_time, se.class_id, cl.campus_id, cl.name
+      FROM public.sessions se JOIN public.classes cl ON cl.id = se.class_id
+     WHERE se.org_id = v_org AND se.session_date <= v_today AND se.status <> 'cancelled'
+  LOOP
+    INSERT INTO public.events (org_id, event_type, title, campus_id, event_date, start_time, end_time, attendance_taken_at)
+    VALUES (v_org, 'session', r.name, r.campus_id, r.session_date, r.start_time, r.end_time,
+            CASE WHEN r.session_date < v_today OR r.class_id = v_cls[13]
+                 THEN (r.session_date + r.end_time - interval '5 minutes') AT TIME ZONE 'Asia/Taipei' END)
+    RETURNING id INTO v_id;
+    UPDATE public.sessions SET event_id = v_id WHERE id = r.id;
+
+    CONTINUE WHEN r.session_date = v_today AND r.class_id <> v_cls[13];
+    v_k := 0;
+    FOR s IN
+      SELECT en.student_id FROM public.enrollments en JOIN public.students x ON x.id = en.student_id
+       WHERE en.class_id = r.class_id AND en.status IN ('active', 'suspended', 'withdrawal')
+         AND en.effective_from <= r.session_date
+         AND (en.effective_to IS NULL OR en.effective_to >= r.session_date)
+         AND NOT (en.status = 'suspended' AND r.session_date >= v_today - 20)
+       ORDER BY x.name
+    LOOP
+      v_k := v_k + 1;
+      INSERT INTO public.attendance_records (org_id, event_id, student_id, status, recorded_by, recorded_by_role, created_at)
+      VALUES (v_org, v_id, s.student_id,
+              CASE WHEN EXISTS (SELECT 1 FROM public.leave_requests lr
+                                 WHERE lr.student_id = s.student_id AND r.session_date BETWEEN lr.start_date AND lr.end_date)
+                     THEN 'on_leave'
+                   WHEN (v_k * 7 + extract(doy FROM r.session_date)::int) % 17 = 0
+                     OR (r.class_id = v_cls[13] AND r.session_date = v_today AND v_k = 1) THEN 'absent'
+                   ELSE 'present' END::public.attendance_status,
+              v_admin, 'teacher', (r.session_date + r.end_time) AT TIME ZONE 'Asia/Taipei');
+    END LOOP;
+  END LOOP;
+
+  -- 綁課堂的請假（leave_request_sessions）：每張單綁它期間內該生的課
+  INSERT INTO public.leave_request_sessions (leave_request_id, session_id, org_id)
+  SELECT DISTINCT lr.id, se.id, v_org
+    FROM public.leave_requests lr
+    JOIN public.enrollments en ON en.student_id = lr.student_id AND en.status = 'active'
+    JOIN public.sessions se ON se.class_id = en.class_id AND se.session_date BETWEEN lr.start_date AND lr.end_date
+   WHERE lr.org_id = v_org AND se.status <> 'cancelled';
+
+  -- ==========================================================================
+  -- 11. 聯絡簿（國三數學 A 班、國小六年級英文班）與教務日誌
+  -- ==========================================================================
+  -- 過去全寫完；今天國小六年級英文班寫完，國三數學 A 班（上課中）欠 2 則
+  INSERT INTO public.contact_book_entries (org_id, student_id, entry_date, content, last_edited_by,
+                                           signed_by, signed_at, created_at)
+  SELECT v_org, ar.student_id, ev.event_date,
+         (ARRAY['今天複習上週進度，小考表現穩定，回家請完成講義第 3 頁。',
+                '上課專心，練習題全對，繼續保持！',
+                '今天比較累，作業錯了幾題，已在課堂訂正。',
+                '單字抽考 18/20，回家再念一次錯的兩個字。',
+                '進度：新單元第一節。作業：習作 P.12–13。'])[1 + abs(hashtext(st.name || ev.event_date)) % 5],
+         v_admin,
+         CASE WHEN ev.event_date < v_today - 1 THEN u.id END,
+         CASE WHEN ev.event_date < v_today - 1 THEN (ev.event_date + time '21:30') AT TIME ZONE 'Asia/Taipei' END,
+         (ev.event_date + ev.end_time) AT TIME ZONE 'Asia/Taipei'
+    FROM public.attendance_records ar
+    JOIN public.events ev ON ev.id = ar.event_id
+    JOIN public.sessions se ON se.event_id = ev.id
+    JOIN _demo_student st ON st.id = ar.student_id
+    JOIN _demo_family f ON f.fam = st.fam
+    LEFT JOIN public.ba_user u ON u.email = f.email
+   WHERE se.class_id IN (v_cls[1], v_cls[13]) AND ar.status = 'present'
+  ON CONFLICT (student_id, entry_date) DO NOTHING;
+  INSERT INTO public.contact_book_entries (org_id, student_id, entry_date, content, last_edited_by, created_at)
+  SELECT v_org, en.student_id, v_today, '今天由游老師代課，進度照常：二次函數圖形。', v_admin, now() - interval '10 minutes'
+    FROM public.enrollments en
+   WHERE en.class_id = v_cls[1] AND en.status = 'active'
+     AND en.student_id NOT IN (SELECT ar.student_id FROM public.enrollments ar
+                                JOIN public.students x ON x.id = ar.student_id
+                                WHERE ar.class_id = v_cls[1] AND ar.status = 'active'
+                                ORDER BY x.name LIMIT 2)
+  ON CONFLICT (student_id, entry_date) DO NOTHING;
+
+  INSERT INTO public.class_logs (org_id, class_id, log_date, teaching_record, homework, last_edited_by, published_at)
+  SELECT v_org, se.class_id, se.session_date,
+         (ARRAY['講解新單元觀念，搭配例題練習。', '段考範圍總複習，訂正上次小考錯題。',
+                '小考＋檢討，補充課本沒有的題型。'])[1 + extract(doy FROM se.session_date)::int % 3],
+         (ARRAY['講義對應章節習題。', '錯題本訂正三題。', '預習下一節。'])[1 + extract(doy FROM se.session_date)::int % 3],
+         v_admin, (se.session_date + se.end_time) AT TIME ZONE 'Asia/Taipei'
+    FROM public.sessions se
+   WHERE se.class_id IN (v_cls[2], v_cls[3], v_cls[4], v_cls[7], v_cls[9], v_cls[11])
+     AND se.session_date < v_today AND se.status = 'completed'
+  ON CONFLICT (class_id, log_date) DO NOTHING;
+
+  -- ==========================================================================
+  -- 12. 到班（文山是日到班）：過去有出席的都刷過；今天每三位刷兩位，一位櫃台補登
+  -- ==========================================================================
+  INSERT INTO public.daily_checkins (org_id, campus_id, student_id, checkin_date, checked_in_at, source)
+  SELECT DISTINCT ON (ar.student_id, ev.event_date) v_org, v_wenshan, ar.student_id, ev.event_date,
+         (ev.event_date + ev.start_time - interval '12 minutes') AT TIME ZONE 'Asia/Taipei', 'scan'
+    FROM public.attendance_records ar JOIN public.events ev ON ev.id = ar.event_id
+   WHERE ev.campus_id = v_wenshan AND ar.status = 'present' AND ev.event_date < v_today
+   ORDER BY ar.student_id, ev.event_date, ev.start_time
+  ON CONFLICT (student_id, checkin_date) DO NOTHING;
+
+  v_k := 0;
+  FOR s IN
+    SELECT DISTINCT en.student_id, st.name FROM public.enrollments en
+      JOIN public.students st ON st.id = en.student_id
+     WHERE en.class_id IN (v_cls[1], v_cls[2]) AND en.status = 'active'
+       AND NOT EXISTS (SELECT 1 FROM public.leave_requests lr WHERE lr.student_id = en.student_id
+                        AND v_today BETWEEN lr.start_date AND lr.end_date)
+     ORDER BY st.name
+  LOOP
+    v_k := v_k + 1;
+    CONTINUE WHEN v_k % 3 = 0 AND s.name <> '張宇軒';
+    INSERT INTO public.daily_checkins (org_id, campus_id, student_id, checkin_date, checked_in_at,
+                                       checked_in_by, source)
+    VALUES (v_org, v_wenshan, s.student_id, v_today, now() - make_interval(mins => 5 + v_k * 3),
+            CASE WHEN v_k = 2 THEN v_desk END,
+            CASE WHEN v_k = 2 THEN 'manual' ELSE 'scan' END::public.daily_checkin_source)
+    ON CONFLICT (student_id, checkin_date) DO NOTHING;
+  END LOOP;
+
+  -- ==========================================================================
+  -- 13. 帳單（月繳每月一張；堂數包與期繳學期初一張；餐費併入當月）
+  -- ==========================================================================
+  -- 分布：過去的月份繳清；本月八成已繳。例外都點名寫在下面（kb 頁帳單那一列）。
+  FOR v_m IN SELECT generate_series(date_trunc('month', v_term_start)::timestamp, v_month::timestamp, interval '1 month')::date LOOP
+    FOR s IN
+      SELECT st.id AS student_id, st.name,
+             array_agg(en.id) AS enr, sum(en.agreed_amount) AS amt
+        FROM public.enrollments en JOIN public.students st ON st.id = en.student_id
+       WHERE en.org_id = v_org AND en.billing_mode = 'monthly' AND en.status IN ('active', 'withdrawal', 'suspended')
+         AND en.effective_from <= (v_m + interval '1 month - 1 day')::date
+         AND (en.effective_to IS NULL OR en.effective_to >= v_m)
+         AND NOT (v_m = v_month AND en.effective_from = v_month)       -- 本月新報的還沒開單
+       GROUP BY st.id, st.name
+    LOOP
+      INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, note, created_by)
+      VALUES (v_org, s.student_id, greatest(v_m, v_term_start),
+              CASE WHEN s.name = '林子晴' AND v_m = (v_month - interval '2 months')::date THEN v_today - 70
+                   WHEN v_m = v_month THEN greatest(v_m + 14, v_today + 5)
+                   ELSE greatest(v_m, v_term_start) + 14 END,
+              NULL, v_desk)
+      RETURNING id INTO v_inv;
+      IF s.name = '林子晴' AND v_m = (v_month - interval '2 months')::date THEN
+        UPDATE public.invoices SET issued_at = v_today - 84 WHERE id = v_inv;
+      END IF;
+      INSERT INTO public.invoice_items (invoice_id, type, enrollment_id, amount, period_month)
+      SELECT v_inv, 'tuition', en.id, en.agreed_amount, v_m
+        FROM public.enrollments en WHERE en.id = ANY(s.enr);
+      v_amt := s.amt;
+
+      -- 上個月的餐費併進本月帳單
+      IF v_m = v_month THEN
+        INSERT INTO public.invoice_items (invoice_id, type, amount, period_month, note)
+        SELECT v_inv, 'meal', 75 * count(*), (v_month - interval '1 month')::date, NULL
+          FROM generate_series((v_month - interval '1 month')::date, v_month - 1, interval '1 day') g(d)
+         WHERE extract(isodow FROM g.d) <= 5
+           AND EXISTS (SELECT 1 FROM public.students x WHERE x.id = s.student_id AND x.meal_default)
+        HAVING count(*) > 0
+        RETURNING id, amount INTO v_item, v_paid;
+        IF v_item IS NOT NULL THEN v_amt := v_amt + v_paid; END IF;
+        v_item := NULL;
+      END IF;
+
+      -- 收款：例外名單之外一律繳清
+      v_paid := CASE
+        WHEN s.name = '林子晴' AND v_m = (v_month - interval '2 months')::date THEN 0  -- 逾期約 70 天
+        WHEN s.name = '黃冠廷' AND v_m >= (v_month - interval '1 month')::date THEN 0  -- 欠兩期
+        WHEN v_m = v_month AND s.name IN ('王柏翰', '許雅雯', '石佳穎') THEN 0           -- 欠一期（未到期）
+        WHEN v_m = v_month AND s.name = '張宇軒' THEN 2000                              -- 部分繳
+        ELSE v_amt END;
+      IF v_paid > 0 THEN
+        INSERT INTO public.payment_records (org_id, invoice_id, kind, amount, method, paid_at, recorded_by, note)
+        VALUES (v_org, v_inv, 'payment', v_paid,
+                CASE WHEN abs(hashtext(s.name)) % 3 = 0 THEN 'transfer' ELSE 'cash' END::public.payment_method,
+                least(greatest(v_m, v_term_start) + 2 + abs(hashtext(s.name || v_m)) % 8, v_today), v_desk,
+                CASE WHEN v_paid < v_amt THEN '先繳一部分，月底前補齊' END);
+      END IF;
+    END LOOP;
+  END LOOP;
+
+  -- 退費：唐允中兩週前退國二數學 A 班，本月那一筆退半個月
+  SELECT ii.invoice_id INTO v_inv FROM public.invoice_items ii
+    JOIN public.enrollments en ON en.id = ii.enrollment_id
+    JOIN public.students st ON st.id = en.student_id
+   WHERE st.name = '唐允中' AND en.class_id = v_cls[11]
+   ORDER BY ii.period_month DESC LIMIT 1;
+  -- 退費要配一筆負數調整，帳單才是「已繳清」而不是「部分繳」（invoice-status.ts 的推導）
+  INSERT INTO public.invoice_items (invoice_id, type, amount, note)
+  SELECT v_inv, 'adjustment', -2400, '退班，退半個月' WHERE v_inv IS NOT NULL;
+  INSERT INTO public.payment_records (org_id, invoice_id, kind, amount, method, paid_at, recorded_by, note)
+  SELECT v_org, v_inv, 'refund', 2400, 'cash', v_today - 13, v_desk, '退班退費（半個月）' WHERE v_inv IS NOT NULL;
+
+  -- 作廢：鍾昀達上個月開錯金額，作廢後重開（重開的那張在上面迴圈已繳清）
+  SELECT id INTO v_id FROM public.students WHERE org_id = v_org AND name = '鍾昀達';
+  INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, created_by)
+  VALUES (v_org, v_id, (v_month - interval '1 month')::date, (v_month - interval '1 month')::date + 14, v_desk)
+  RETURNING id INTO v_inv;
+  INSERT INTO public.invoice_items (invoice_id, type, amount, period_month)
+  VALUES (v_inv, 'tuition', 5800, (v_month - interval '1 month')::date);
+  UPDATE public.invoices SET voided_at = now() - interval '25 days', voided_by = v_desk,
+         void_reason = '金額開錯（多算一班），已重開'
+   WHERE id = v_inv;
+
+  -- 堂數包與期繳：學期初一張、已繳
+  FOR s IN
+    SELECT en.id AS enr, en.student_id, en.billing_mode, en.agreed_amount, sp.id AS pack, sp.purchased_count
+      FROM public.enrollments en LEFT JOIN public.session_packs sp ON sp.enrollment_id = en.id
+     WHERE en.org_id = v_org AND en.billing_mode IN ('session_pack', 'period') AND en.status = 'active'
+  LOOP
+    v_amt := CASE WHEN s.billing_mode = 'period' THEN s.agreed_amount ELSE 500 * s.purchased_count END;
+    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, created_by)
+    VALUES (v_org, s.student_id, v_term_start, v_term_start + 14, v_desk) RETURNING id INTO v_inv;
+    INSERT INTO public.invoice_items (invoice_id, type, enrollment_id, amount, billing_period_id, note)
+    VALUES (v_inv, CASE WHEN s.billing_mode = 'period' THEN 'tuition' ELSE 'session_pack' END::public.invoice_item_type,
+            s.enr, v_amt, CASE WHEN s.billing_mode = 'period' THEN v_period_now END,
+            CASE WHEN s.billing_mode = 'session_pack' THEN s.purchased_count || ' 堂' END)
+    RETURNING id INTO v_item;
+    UPDATE public.session_packs SET invoice_item_id = v_item WHERE id = s.pack;
+    INSERT INTO public.payment_records (org_id, invoice_id, kind, amount, method, paid_at, recorded_by)
+    VALUES (v_org, v_inv, 'payment', v_amt, 'transfer', v_term_start + 5, v_desk);
+  END LOOP;
+
+  -- 催繳：林子晴那張逾期的聯絡過三次，上次 5 天前
+  SELECT ii.invoice_id INTO v_inv FROM public.invoice_items ii
+    JOIN public.invoices i ON i.id = ii.invoice_id JOIN public.students st ON st.id = i.student_id
+   WHERE st.name = '林子晴' AND ii.period_month = (v_month - interval '2 months')::date;
+  INSERT INTO public.payment_reminders (invoice_id, method, note, created_by, created_at)
+  SELECT v_inv, x.m::public.reminder_method, x.note, v_desk, now() - make_interval(days => x.ago)
+    FROM (VALUES ('line', '傳 LINE 提醒，已讀未回', 40), ('phone', '電話沒接', 19),
+                 ('phone', '媽媽說月底前會一起繳', 5)) AS x(m, note, ago)
+   WHERE v_inv IS NOT NULL;
+  INSERT INTO public.contact_logs (org_id, student_id, parent_id, channel, note, created_by, created_at)
+  SELECT v_org, st.id, f.parent_id, x.ch::public.contact_channel, x.note, v_desk, now() - make_interval(days => x.ago)
+    FROM (VALUES ('林子晴', 'line', '提醒學費逾期', 40), ('林子晴', 'phone', '媽媽說月底前會一起繳', 5),
+                 ('黃冠廷', 'phone', '提醒上個月學費還沒繳', 3),
+                 ('馬士豪', 'phone', '確認段考後回來上課', 18)) AS x(name, ch, note, ago)
+    JOIN _demo_student st ON st.name = x.name JOIN _demo_family f ON f.fam = st.fam;
+
+  -- ==========================================================================
+  -- 14. 餐費：上個月已併入本月帳單，本月的還沒結算
+  -- ==========================================================================
+  INSERT INTO public.meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price,
+                                   invoice_item_id, created_by)
+  SELECT v_org, st.id, g.d::date,
+         NOT (g.d::date = v_today AND st.name = '張語晨'), true, 75,
+         CASE WHEN g.d < v_month THEN
+           (SELECT ii.id FROM public.invoice_items ii JOIN public.invoices i ON i.id = ii.invoice_id
+             WHERE i.student_id = st.id AND ii.type = 'meal' LIMIT 1) END,
+         v_desk
+    FROM public.students st
+    CROSS JOIN generate_series((v_month - interval '1 month')::date, v_today, interval '1 day') g(d)
+   WHERE st.org_id = v_org AND st.meal_default AND extract(isodow FROM g.d) <= 5;
+
+  -- ==========================================================================
+  -- 15. 成績：校內考 12 場（1 場進行中、3 人未登）、學校段考
+  -- ==========================================================================
+  FOR r IN SELECT * FROM (VALUES
+      (1,  '第一次小考：一元二次方程式', 'quiz',           '數學', -56, ARRAY[1, 7],       'closed'),
+      (2,  '英文單字週考（一）',         'quiz',           '英文', -42, ARRAY[2],          'closed'),
+      (3,  '國一數學隨堂考',             'quiz',           '數學', -35, ARRAY[8],          'closed'),
+      (4,  '分數與比例小考',             'quiz',           '數學', -28, ARRAY[5],          'closed'),
+      (5,  '文言文閱讀小考',             'quiz',           '國文', -21, ARRAY[3],          'closed'),
+      (6,  '國三第一次模擬考',           'mock_exam',      '數學', -14, ARRAY[1, 7, 9],    'closed'),
+      (7,  '國二自然模擬考',             'mock_exam',      '自然', -6,  ARRAY[4],          'active'),
+      (8,  '新生分班測驗',               'placement_test', '英文', -63, ARRAY[10],         'closed'),
+      (9,  '國二數學小考：乘法公式',     'quiz',           '數學', -49, ARRAY[11],         'closed'),
+      (10, '國二數學小考：因式分解',     'quiz',           '數學', -20, ARRAY[11],         'closed'),
+      (11, '英文單字週考（二）',         'quiz',           '英文', -28, ARRAY[2],          'closed'),
+      (12, '英文文法小考',               'quiz',           '英文', -13, ARRAY[2],          'closed')
+    ) AS x(n, name, kind, subj, d, cls, status) LOOP
+    INSERT INTO public.academy_exams (org_id, campus_id, name, exam_type, subject_id, exam_date,
+                                      total_score, pass_score, status, created_by)
+    SELECT v_org, (SELECT campus_id FROM public.classes WHERE id = v_cls[r.cls[1]]), r.name,
+           r.kind::public.academy_exam_type, sj.id, v_today + r.d, 100, 60,
+           r.status::public.academy_exam_status, v_admin
+      FROM public.subjects sj WHERE sj.org_id = v_org AND sj.name = r.subj
+    RETURNING id INTO v_id;
+    INSERT INTO public.academy_exam_classes (exam_id, class_id)
+    SELECT v_id, v_cls[c] FROM unnest(r.cls) c;
+
+    v_k := 0;
+    FOR s IN
+      SELECT DISTINCT en.student_id, x.name FROM public.enrollments en JOIN public.students x ON x.id = en.student_id
+       WHERE en.class_id IN (SELECT v_cls[c] FROM unnest(r.cls) c) AND en.status = 'active'
+         AND en.effective_from <= v_today + r.d
+       ORDER BY x.name
+    LOOP
+      v_k := v_k + 1;
+      CONTINUE WHEN r.status = 'active' AND v_k > 3;    -- 進行中那場：前 3 人已登，其餘未登
+      INSERT INTO public.academy_scores (exam_id, student_id, score, status, notes, created_by)
+      VALUES (v_id, s.student_id,
+              CASE WHEN r.n = 6 AND v_k = 2 THEN NULL
+                   ELSE 30 + (abs(hashtext(s.name || r.n)) % 71) END,
+              CASE WHEN r.n = 6 AND v_k = 2 THEN 'absent'
+                   WHEN r.n = 2 AND v_k = 3 THEN 'makeup' ELSE 'scored' END::public.score_status,
+              CASE WHEN r.n = 6 AND v_k = 2 THEN '當天發燒請假' WHEN r.n = 2 AND v_k = 3 THEN '隔週補考' END,
+              v_admin);
+    END LOOP;
+  END LOOP;
+
+  -- 學校段考：學年與學期跟著今天走（8 月起是上學期）
+  FOR r IN SELECT * FROM (VALUES
+      ('景美國中', '第一次段考', -35, 'closed', ARRAY['國文','英文','數學','自然']),
+      ('景美國中', '第二次段考',  20, 'active', ARRAY[]::text[]),
+      ('興隆國小', '期中評量',   -30, 'closed', ARRAY['國文','英文','數學']),
+      ('興隆國小', '期末評量',    40, 'active', ARRAY[]::text[])
+    ) AS x(school, label, d, status, subjects) LOOP
+    INSERT INTO public.school_exams (org_id, school_id, academic_year, semester, exam_type, label, exam_date, status)
+    SELECT v_org, sc.id,
+           CASE WHEN extract(month FROM v_today) >= 8 THEN extract(year FROM v_today) - 1911
+                ELSE extract(year FROM v_today) - 1912 END,
+           CASE WHEN extract(month FROM v_today) >= 8 OR extract(month FROM v_today) = 1 THEN 1 ELSE 2 END,
+           'term_exam', r.label, v_today + r.d, r.status::public.school_exam_status
+      FROM public.schools sc WHERE sc.org_id = v_org AND sc.short_name = r.school
+    RETURNING id INTO v_id;
+    INSERT INTO public.school_scores (school_exam_id, student_id, subject_id, score, status, created_by)
+    SELECT v_id, st.id, sj.id,
+           CASE WHEN st.name = '溫柏勛' AND sj.name = '自然' THEN NULL
+                ELSE 35 + (abs(hashtext(st.name || sj.name)) % 66) END,
+           CASE WHEN st.name = '溫柏勛' AND sj.name = '自然' THEN 'absent' ELSE 'scored' END::public.score_status,
+           v_admin
+      FROM public.students st
+      JOIN public.schools sc ON sc.id = st.school_id AND sc.short_name = r.school
+      JOIN public.subjects sj ON sj.org_id = v_org AND sj.name = ANY(r.subjects)
+     WHERE st.org_id = v_org AND st.is_active;
+  END LOOP;
+
+  -- ==========================================================================
+  -- 16. 申請：家長端報名 7 種狀態、試聽 4 種、續課異動、公開申請 5 種
+  -- ==========================================================================
+  INSERT INTO public.enrollment_requests (org_id, student_id, class_id, status, preferred_start_date, note,
+                                          reject_reason, enrollment_id, requested_by, created_at, updated_at)
+  SELECT v_org, st.id, v_cls[x.cls], x.status::public.enrollment_request_status, v_today + 7, x.note,
+         x.reject, en.id, coalesce(u.id, v_admin),
+         now() - make_interval(hours => x.ago_h), now() - make_interval(hours => greatest(x.ago_h - 20, 1))
+    FROM (VALUES
+      ('唐允中', 4,  'pending',          '想改上自然，週一晚上可以', NULL, 20),
+      ('阮柏睿', 1,  'waitlist',         '想換到 A 班',           NULL, 70),
+      ('張宇軒', 4,  'awaiting_payment', NULL,                    NULL, 50),
+      ('張語晨', 5,  'completed',        NULL,                    NULL, 1500),
+      ('張允澤', 5,  'rejected',         NULL, '這班是小六的課，小五建議先上國小五年級英文班', 900),
+      ('張宇軒', 9,  'cancelled',        '選錯班了',              NULL, 1200),
+      ('黃冠廷', 4,  'expired',          NULL,                    NULL, 2000)
+    ) AS x(name, cls, status, note, reject, ago_h)
+    JOIN _demo_student st ON st.name = x.name
+    JOIN _demo_family f ON f.fam = st.fam
+    LEFT JOIN public.ba_user u ON u.email = f.email
+    LEFT JOIN public.enrollments en ON en.student_id = st.id AND en.class_id = v_cls[x.cls]
+     AND x.status IN ('awaiting_payment', 'completed');
+
+  INSERT INTO public.trial_requests (org_id, student_id, course_id, status, preferred_times, note, requested_by,
+                                     created_at, updated_at, scheduled_date, scheduled_start_time, scheduled_end_time)
+  SELECT v_org, st.id, cl.course_id, x.status::public.trial_request_status, x.pref, NULL, coalesce(u.id, v_admin),
+         now() - make_interval(hours => x.ago_h), now() - make_interval(hours => x.ago_h),
+         CASE WHEN x.status = 'scheduled' THEN v_today + 2 END,
+         CASE WHEN x.status = 'scheduled' THEN time '18:00' END,
+         CASE WHEN x.status = 'scheduled' THEN time '19:30' END
+    FROM (VALUES ('張允澤', 5,  'pending',   '平日下午', 18),
+                 ('潘俊傑', 3,  'scheduled', '週三晚上', 60),
+                 ('盧安琪', 12, 'completed', NULL, 600),
+                 ('顧廷瑋', 4,  'cancelled', NULL, 900)) AS x(name, cls, status, pref, ago_h)
+    JOIN _demo_student st ON st.name = x.name
+    JOIN _demo_family f ON f.fam = st.fam
+    LEFT JOIN public.ba_user u ON u.email = f.email
+    JOIN public.classes cl ON cl.id = v_cls[x.cls];
+
+  INSERT INTO public.renewal_requests (org_id, student_id, enrollment_id, kind, detail, status, requested_by,
+                                       resolved_by, resolved_at, resolution_note, created_at, updated_at)
+  SELECT v_org, st.id, en.id, x.kind::public.renewal_request_kind, x.detail, x.status::public.renewal_request_status,
+         coalesce(u.id, v_admin),
+         CASE WHEN x.status = 'resolved' THEN v_desk END,
+         CASE WHEN x.status = 'resolved' THEN now() - interval '2 days' END,
+         CASE WHEN x.status = 'resolved' THEN x.res END,
+         now() - make_interval(days => x.ago), now() - make_interval(days => greatest(x.ago - 1, 0))
+    FROM (VALUES ('張宇軒', 'transfer',     '下一期想換到週六的班', 'pending',   NULL, 1),
+                 ('徐子豪', 'billing_mode', '下一期想改成月繳',     'resolved',  '已改月繳，下一期起生效', 6),
+                 ('賴思穎', 'stop',         '下一期先停，腳傷好了再回來', 'withdrawn', NULL, 9)) AS x(name, kind, detail, status, res, ago)
+    JOIN _demo_student st ON st.name = x.name
+    JOIN _demo_family f ON f.fam = st.fam
+    LEFT JOIN public.ba_user u ON u.email = f.email
+    JOIN public.enrollments en ON en.student_id = st.id AND en.class_id = v_cls[2];
+
+  FOR r IN SELECT * FROM (VALUES
+      ('enrollment', 'new',       '江小姐', '0912-345-678', '母', '江品希', 'J1', '實踐國中', 8,    NULL::text, 3),
+      ('trial',      'new',       '謝先生', '0921-765-432', '父', '謝語辰', 'P6', '興隆國小', 5,    NULL, 30),
+      ('trial',      'contacted', '蔡太太', '0933-222-111', '母', '蔡亦安', 'J3', '景美國中', 12,   '已電話聯絡，週六來試聽', 70),
+      ('enrollment', 'converted', '彭國峰', '0955-888-777', '父', '彭立宇', 'J1', '木柵國中', 10,   '已建立報名', 200),
+      ('enrollment', 'rejected',  '吳小姐', '0966-101-202', '母', '吳品妤', 'J3', '景美國中', 1,    '名額已滿，已介紹候補', 260),
+      ('trial',      'spam',      'test',   'aaa@aaa.aa',   '其他', 'aaa',  'J1', 'aaa',      NULL, NULL, 400)
+    ) AS x(kind, status, pname, contact, rel, sname, grade, school, cls, staff_note, ago_h) LOOP
+    INSERT INTO public.public_applications (org_id, kind, status, parent_name, parent_email, parent_phone,
+                                            parent_relation, student_name, student_grade, student_school,
+                                            preferred_times, consented_at, created_at, updated_at, staff_note)
+    VALUES (v_org, r.kind::public.public_application_kind, r.status::public.public_application_status, r.pname,
+            CASE WHEN r.contact LIKE '%@%' THEN r.contact END, CASE WHEN r.contact NOT LIKE '%@%' THEN r.contact END,
+            r.rel, r.sname, r.grade::public.grade_level, r.school,
+            CASE WHEN r.kind = 'trial' THEN '平日晚上' END,
+            now() - make_interval(hours => r.ago_h), now() - make_interval(hours => r.ago_h),
+            now() - make_interval(hours => greatest(r.ago_h - 2, 0)), r.staff_note)
+    RETURNING id INTO v_id;
+    IF r.cls IS NOT NULL THEN
+      INSERT INTO public.public_application_targets (application_id, class_id, course_id, is_waitlist)
+      SELECT v_id, CASE WHEN r.kind = 'enrollment' THEN cl.id END, CASE WHEN r.kind = 'trial' THEN cl.course_id END,
+             r.cls = 1
+        FROM public.classes cl WHERE cl.id = v_cls[r.cls];
+    END IF;
+  END LOOP;
+
+  -- ==========================================================================
+  -- 17. 收件匣：通知（主任 8、周雅琳 4、張建國 5）與公告
+  -- ==========================================================================
+  SELECT id INTO v_id FROM public.students WHERE org_id = v_org AND name = '張宇軒';
+  INSERT INTO public.notifications (org_id, user_id, role, kind, dedupe_key, payload, created_at, push_status, read_at)
+  SELECT v_org, x.uid, x.role::public.user_role, x.kind::public.notification_kind,
+         'seed-demo:' || x.kind || ':' || x.mins,
+         jsonb_build_object('title', x.title, 'body', x.body,
+                            'url', CASE WHEN x.role = 'parent' THEN x.url || '?child=' || v_id ELSE x.url END),
+         now() - make_interval(mins => x.mins), 'skipped',
+         CASE WHEN x.is_read THEN now() - make_interval(mins => x.mins - 5) END
+    FROM (VALUES
+      (v_admin, 'admin', 'application_received', 180,  false, '新的報名申請：江品希（國一）', '家長從報名頁送出，想上國一數學 A 班。', '/admin/applications'),
+      (v_admin, 'admin', 'leave_received',       300,  false, '新的請假：廖偉誠（今天）', '櫃台幫廖偉誠登記今天的假：學校校隊集訓。', '/admin/leave'),
+      (v_admin, 'admin', 'overdue_digest',       1440, false, '逾期帳單：2 個家庭', '林子晴逾期最久，上次聯絡是 5 天前。', '/admin/payments'),
+      (v_admin, 'admin', 'unbilled_reminder',    2880, true,  '本月還有 2 筆報名沒開單', '彭立宇、范芷寧本月新報名，記得開帳單。', '/admin/payments'),
+      (v_admin, 'admin', 'leave_streak',         4320, true,  '連續請假：賴思穎', '賴思穎國二英文 B 班連續三週請假。', '/admin/leave'),
+      (v_admin, 'admin', 'application_overdue',  5760, true,  '申請放太久：謝語辰的試聽', '試聽申請超過 1 天還沒聯絡。', '/admin/applications'),
+      (v_admin, 'admin', 'trial_followup',       7200, true,  '試聽後追蹤：盧安琪', '盧安琪上週試聽了國中自然，記得問家長意願。', '/admin/applications'),
+      (v_admin, 'admin', 'renewal_request_received', 1500, true, '續課異動：張宇軒想換班', '下一期想換到週六的班。', '/admin/applications'),
+      ('40000000-0000-0000-0000-000000000001', 'teacher', 'schedule_change',       1440, false, '代課：今天國三數學 A 班由游佩珊老師代', '你今天的國三數學 A 班改由游佩珊老師上。', '/teacher/schedule'),
+      ('40000000-0000-0000-0000-000000000001', 'teacher', 'leave_for_my_class',    600,  false, '請假：國一數學 A 班 洪家瑋', '洪家瑋上週參加校內比賽請假。', '/teacher/schedule'),
+      ('40000000-0000-0000-0000-000000000001', 'teacher', 'contact_book_reminder', 2900, true,  '聯絡簿還差 1 則', '上週國三數學 A 班還有 1 位學生的聯絡簿沒寫。', '/teacher/schedule'),
+      ('40000000-0000-0000-0000-000000000001', 'teacher', 'schedule_change',       7300, true,  '課務異動：國二數學 A 班照常上課', '原本停課的那堂恢復上課。', '/teacher/schedule'),
+      ((SELECT id FROM public.ba_user WHERE email = 'parent03@demo.clessia.app'), 'parent', 'invoice_due',  120,   false, '張宇軒本月學費還差 2,800 元', '已收 2,000 元，剩下的請在期限前繳。', '/parent/payments'),
+      ((SELECT id FROM public.ba_user WHERE email = 'parent03@demo.clessia.app'), 'parent', 'enrollment_approved', 3000, false, '報名已核准：國二自然 A 班', '繳完費報名就完成了。', '/parent/enrollment'),
+      ((SELECT id FROM public.ba_user WHERE email = 'parent03@demo.clessia.app'), 'parent', 'schedule_change', 31000, true, '停課補課：國小五年級英文班', '颱風停課的那堂補在兩天後，時間不變。', '/parent/schedule'),
+      ((SELECT id FROM public.ba_user WHERE email = 'parent03@demo.clessia.app'), 'parent', 'enrollment_completed', 90000, true, '報名完成：國小六年級數學班', '已收到款項，下一堂課見。', '/parent/enrollment'),
+      ((SELECT id FROM public.ba_user WHERE email = 'parent03@demo.clessia.app'), 'parent', 'invoice_due',  50000, true,  '上個月學費提醒', '上個月的學費 3 天後到期。', '/parent/payments')
+    ) AS x(uid, role, kind, mins, is_read, title, body, url)
+   WHERE x.uid IS NOT NULL;
+
+  INSERT INTO public.announcements (org_id, audience, title, body, published_at, created_by) VALUES
+    (v_org, 'all_parents',  '寒假班開始報名', '寒假班 1/21 開課，舊生在續課頁就能報，額滿為止。', now() - interval '2 hours', v_admin),
+    (v_org, 'all_teachers', '本週五教學會議', '週五 13:00 在文山旗艦校開教學會議，請準時出席。', now() - interval '1 day', v_admin);
 END $$;
