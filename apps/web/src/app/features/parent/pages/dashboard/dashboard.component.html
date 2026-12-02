@@ -17,6 +17,12 @@
   </ng-container>
   <ng-container openSub>{{ sub() }}</ng-container>
 </app-page-open>
+<!-- 換孩子時各節換字，讀屏要被告知現在看的是誰（#2621 觀察項）；孩子名稱一到位就填字，首次載入也會唸一次，無害 -->
+<p class="dashboard__announce sr-only" role="status">
+  @if (childName(); as name) {
+    現在看的是{{ name }}
+  }
+</p>
 
 <!-- 一個標籤（A6 .tag）：色相只編碼嚴重度，逾期／不及格帶圖示，不只靠顏色 -->
 <ng-template #tagTpl let-tag>
@@ -280,20 +286,21 @@
                 role="list"
               >
                 @for (log of list; track log.id) {
-                  <button
-                    type="button"
-                    role="listitem"
-                    class="dashboard__log grid leading-[1.5] min-h-[148px] cursor-pointer snap-start content-start gap-2 rounded-lg border border-zinc-300 bg-white p-4 text-left text-inherit hover:border-zinc-900"
-                    (click)="open({ kind: 'log', log })"
-                  >
-                    <span class="text-base font-bold">{{ log.className }}</span>
-                    <span class="text-sm text-zinc-600 tabular-nums">{{
-                      dayLabel(log.logDate)
-                    }}</span>
-                    <span class="line-clamp-3 text-md leading-relaxed text-zinc-800">{{
-                      log.homework
-                    }}</span>
-                  </button>
+                  <div role="listitem" class="grid snap-start">
+                    <button
+                      type="button"
+                      class="dashboard__log grid leading-[1.5] min-h-[148px] w-full cursor-pointer content-start gap-2 rounded-lg border border-zinc-300 bg-white p-4 text-left text-inherit hover:border-zinc-900"
+                      (click)="open({ kind: 'log', log })"
+                    >
+                      <span class="text-base font-bold">{{ log.className }}</span>
+                      <span class="text-sm text-zinc-600 tabular-nums">{{
+                        dayLabel(log.logDate)
+                      }}</span>
+                      <span class="line-clamp-3 text-md leading-relaxed text-zinc-800">{{
+                        log.homework
+                      }}</span>
+                    </button>
+                  </div>
                 }
               </div>
             </section>

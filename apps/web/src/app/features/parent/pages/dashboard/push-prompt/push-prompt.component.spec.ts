@@ -38,6 +38,12 @@ describe('PushPromptComponent', () => {
     },
   );
 
+  it('地標名跟內容一致：尚未決定＝繳費提醒；可安裝（加入主畫面）＝加入主畫面提示', () => {
+    expect(setup('default').card()?.getAttribute('aria-label')).toBe('繳費提醒');
+    TestBed.resetTestingModule();
+    expect(setup('installable').card()?.getAttribute('aria-label')).toBe('加入主畫面提示');
+  });
+
   it('關掉：記下時間，30 天內不再出現', () => {
     const { fixture, card } = setup('default');
     (card()!.querySelector('button[aria-label^="關閉提示"]') as HTMLButtonElement).click();

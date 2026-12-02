@@ -46,6 +46,8 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
   let load: ReturnType<typeof vi.fn>;
   let setActiveChild: ReturnType<typeof vi.fn>;
   let activeChildId: ReturnType<typeof signal<string | null>>;
+  /** 目前選中孩子的名字；換孩子的 spec 改它 */
+  let activeName: ReturnType<typeof signal<string>>;
   /** 各 API 被打了幾次：重試只能重打那一節，其他節的次數不能增加 */
   let calls: Record<string, number>;
 
@@ -72,6 +74,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
     load = vi.fn();
     setActiveChild = vi.fn();
     activeChildId = signal<string | null>(null);
+    activeName = signal('林子晴');
     TestBed.configureTestingModule({
       imports: [DashboardComponent],
       providers: [
@@ -83,7 +86,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
             // 不能留 `[]`：「0 個孩子卻有 activeChildId」是不存在的狀態（#749 的 gate 會擋掉）
             children: () => opts.kids ?? [{ id: 'child-1', name: '林子晴' }],
             activeChildId: activeChildId.asReadonly(),
-            activeChild: () => ({ id: 'child-1', name: '林子晴' }),
+            activeChild: () => ({ id: 'child-1', name: activeName() }),
             status: () => 'ready' as const,
             canSwitch: () => (opts.kids?.length ?? 1) > 1,
             setActiveChild,
@@ -532,6 +535,32 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       TestBed.resetTestingModule();
       create();
       expect(el().querySelector('.sibling-dues')).toBeNull();
+    });
+  });
+
+  describe('讀屏（#2621 觀察項）', () => {
+    it('聯絡簿清單：listitem 是外層 div，裡面的按鈕沒有 role，仍可點開詳情', () => {
+      create();
+      const list = el().querySelector('[role="list"]')!;
+      const items = [...list.querySelectorAll('[role="listitem"]')];
+      expect(items.length).toBe(1);
+      expect(items[0].tagName).toBe('DIV');
+      const button = items[0].querySelector('button.dashboard__log') as HTMLButtonElement;
+      expect(button.hasAttribute('role')).toBe(false);
+      el().querySelector('dialog')!.showModal = vi.fn();
+      button.click();
+      fixture.detectChanges();
+      expect(el().querySelector('dialog')!.textContent).toContain('講義 p.34');
+      expect(el().querySelector('button[role="listitem"]')).toBeNull();
+    });
+
+    it('換孩子宣告區：role=status，孩子選定後有「現在看的是 X」，換孩子後換成另一個名字', () => {
+      create();
+      const live = () => el().querySelector('[role="status"].dashboard__announce')!;
+      expect(live().textContent?.trim()).toBe('現在看的是林子晴');
+      activeName.set('張宇軒');
+      fixture.detectChanges();
+      expect(live().textContent?.trim()).toBe('現在看的是張宇軒');
     });
   });
 
