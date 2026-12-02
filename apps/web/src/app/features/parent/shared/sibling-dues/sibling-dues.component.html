@@ -1,25 +1,37 @@
 @if (rows().length > 0) {
-  <ul class="sibling-dues m-0 mt-3 flex list-none flex-col gap-2 p-0" aria-label="其他孩子的待繳">
-    @for (r of rows(); track r.id) {
-      <li>
-        <button
-          type="button"
-          class="sibling-dues__row flex min-h-11 w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-solid border-zinc-300 bg-white px-4 py-2 text-left text-md text-zinc-900 hover:border-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
-          (click)="select(r.id)"
-        >
-          <span class="font-semibold">{{ r.name }}</span>
-          <span class="tabular-nums"
-            >還有 {{ r.pending }} 張待繳 · {{ r.totalDue | number }} 元</span
+  <!--
+    #2651 N-15：可見小標（原本只在 aria-label）；一列點了去那個孩子的帳單（?child= 由 child-scope 切），
+    不是只切孩子。兩行固定結構（名字｜金額／逾期｜看帳單），手機不折行；底色同首頁待繳條。
+  -->
+  <section class="sibling-dues mt-5" aria-labelledby="sibling-dues-title">
+    <h2 id="sibling-dues-title" class="m-0 text-md font-semibold text-zinc-900">其他孩子還要繳</h2>
+    <ul class="m-0 mt-2 flex max-w-[760px] list-none flex-col gap-2 p-0">
+      @for (r of rows(); track r.id) {
+        <li>
+          <a
+            routerLink="/parent/payments"
+            [queryParams]="{ child: r.id }"
+            class="sibling-dues__row grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 rounded-lg bg-zinc-100 px-5 py-3 text-zinc-900 no-underline hover:bg-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+            [attr.aria-label]="label(r)"
           >
-          @if (r.overdueDays !== null && r.overdueDays > 0) {
-            <span class="font-semibold text-error-700 tabular-nums"
-              ><i class="pi pi-exclamation-circle mr-1 text-[13px]" aria-hidden="true"></i>逾期
-              {{ r.overdueDays }} 天</span
+            <span class="font-semibold">{{ r.name }}</span>
+            <span class="text-right text-lg font-bold tabular-nums"
+              >{{ r.totalDue | number }}<small class="ml-1 text-md font-medium">元</small></span
             >
-          }
-          <i class="pi pi-arrow-right ml-auto text-[14px]" aria-hidden="true"></i>
-        </button>
-      </li>
-    }
-  </ul>
+            @if (r.overdueDays !== null && r.overdueDays > 0) {
+              <span class="text-md font-semibold text-error-700 tabular-nums"
+                ><i class="pi pi-exclamation-circle mr-1 text-sm" aria-hidden="true"></i>逾期
+                {{ r.overdueDays }} 天</span
+              >
+            } @else {
+              <span class="text-md text-zinc-700">還沒到期</span>
+            }
+            <span class="inline-flex items-center justify-end gap-1 text-md font-medium"
+              >看帳單<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i
+            ></span>
+          </a>
+        </li>
+      }
+    </ul>
+  </section>
 }

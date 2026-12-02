@@ -11,6 +11,8 @@ export interface ChildDue {
   readonly pending: number;
   /** 待繳裡最早、已過的期限；沒逾期 → null */
   readonly overdueSince: string | null;
+  /** 這個孩子在籍分校的帳戶資訊（#2651 N-17）：「怎麼繳」要看全家，不只目前孩子 */
+  readonly paymentInfo: ReadonlyArray<{ campusName: string | null; text: string }>;
 }
 
 /**
@@ -26,11 +28,15 @@ export class FamilyDueService {
   private readonly injector = inject(Injector);
   private readonly _dues = signal<ChildDue[]>([]);
   readonly dues = this._dues.asReadonly();
+  /** 每個孩子都讀到了 —— 全家合計只在這時才畫數字（#2651，計畫席裁 1） */
+  private readonly _complete = signal(false);
+  readonly complete = this._complete.asReadonly();
 
   refresh(): void {
     const kids = this.scope.children();
     if (kids.length < 2) {
       this._dues.set([]);
+      this._complete.set(false);
       return;
     }
     const billing = this.injector.get(ParentBillingService);
@@ -43,10 +49,15 @@ export class FamilyDueService {
             totalDue: r.meta.totalDue,
             pending: r.meta.counts.pending,
             overdueSince: r.meta.overdueSince,
+            paymentInfo: r.meta.paymentInfo,
           })),
           catchError(() => of(null)),
         ),
       ),
-    ).subscribe((rows) => this._dues.set(rows.filter((r): r is ChildDue => r !== null)));
+    ).subscribe((rows) => {
+      const ok = rows.filter((r): r is ChildDue => r !== null);
+      this._dues.set(ok);
+      this._complete.set(ok.length === rows.length);
+    });
   }
 }
