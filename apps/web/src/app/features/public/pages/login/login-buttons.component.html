@@ -33,9 +33,18 @@
     </button>
   } @else if (provider === 'google') {
     @if (inLineApp) {
-      <!-- Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent）：不畫會失敗的鍵，說怎麼辦（使用者 11-02） -->
-      <p class="login__google-in-line m-0 text-sm leading-relaxed opacity-80">
-        要用 Google 登入，請用 Safari 或 Chrome 打開這個網頁。
+      <!--
+        Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent）：不畫會失敗的鍵（使用者 11-02）。
+        #2651 N-18：給一個可按的出口（同 Google 次鍵的框），帶 openExternalBrowser=1 讓 LINE 改用預設瀏覽器開；
+        一行備援寫手動怎麼開。
+      -->
+      <a
+        class="login__google-in-line flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-zinc-500 bg-white px-4 text-base leading-normal font-semibold text-zinc-700 no-underline hover:bg-[rgb(31_31_31/4%)]"
+        [href]="externalUrl"
+        >用瀏覽器開啟，再用 Google 登入</a
+      >
+      <p class="login__google-in-line-hint m-0 text-sm leading-relaxed opacity-80">
+        沒有跳出去的話：點右上角 ⋯，選「用預設瀏覽器開啟」。
       </p>
     } @else {
       <!-- 次鍵：框與字都降一階（zinc-500 框對白 5.1:1）；圖示與「使用 Google 帳戶登入」字樣照 Google 品牌規範 -->
