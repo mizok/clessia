@@ -105,8 +105,8 @@ run('一次收多張的交易對真 Postgres（#2651 N-9）', () => {
       today: '2026-10-21',
     });
   const paymentsOf = (invoiceIds: string[]) =>
-    q<{ invoice_id: string; amount: string; receipt_no: number | null }>(
-      `SELECT invoice_id, amount::text, receipt_no FROM payment_records
+    q<{ id: string; invoice_id: string; amount: string; receipt_no: number | null }>(
+      `SELECT id, invoice_id, amount::text, receipt_no FROM payment_records
         WHERE invoice_id = ANY($1::uuid[]) ORDER BY receipt_no`,
       [invoiceIds],
     );
@@ -179,6 +179,11 @@ run('一次收多張的交易對真 Postgres（#2651 N-9）', () => {
     ]);
     expect(rows.every((p) => p.receipt_no !== null)).toBe(true);
     expect(new Set(rows.map((p) => p.receipt_no)).size).toBe(2);
+    // 每張各自那筆收款的 id（交易外的稽核、通知逐張帶它）：不能兩張回同一筆
+    expect(r.allocations.map((x) => [x.invoiceId, x.paymentId])).toEqual(
+      rows.map((p) => [p.invoice_id, p.id]),
+    );
+    expect(new Set(r.allocations.map((x) => x.paymentId)).size).toBe(2);
     // 兩張的報名都轉正式；繳清的那張申請完成，部分繳那張沒有申請可完成
     expect(
       r.allocations
