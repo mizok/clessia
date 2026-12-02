@@ -520,7 +520,7 @@ describe('PaymentsPage', () => {
     expect(el.querySelector('.payments__row')).not.toBeNull();
   });
 
-  it('多收的帳單：列表與抽屜都寫「多收 N 元，將退還」，不用「多退」', () => {
+  it('多退的帳單（退得比收的多，淨額 < 0，#1034）：列表寫「多退 N 元」、抽屜狀態寫「多退」，沒有「多收」', () => {
     createComponent({
       data: [invoice({ status: 'overrefunded', netPaid: -300 })],
       meta: { total: 1, page: 1, pageSize: 20, totalDue: 0, paymentInfo: [] },
@@ -528,12 +528,12 @@ describe('PaymentsPage', () => {
     activeChildId.set('child-1');
     fixture.detectChanges();
     const row = fixture.nativeElement.querySelector('.payments__row') as HTMLButtonElement;
-    expect(row.textContent).toContain('多收 300 元，將退還');
+    expect(row.textContent).toContain('多退 300 元');
     row.click();
     fixture.detectChanges();
     const detail = document.body.querySelector('.payments__detail') as HTMLElement;
-    expect(detail.querySelector('.payments__detail-status')?.textContent).toContain('多收，將退還');
-    expect(`${row.textContent}${detail.textContent}`).not.toContain('多退');
+    expect(detail.querySelector('.payments__detail-status')?.textContent).toContain('多退');
+    expect(`${row.textContent}${detail.textContent}`).not.toContain('多收');
   });
 
   it('已付款的帳單顯示付款記錄而不是確認人', () => {
