@@ -16,6 +16,8 @@ import { DrawerModule } from 'primeng/drawer';
 
 import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { ChildScopeService } from '@core/child-scope.service';
+import { FamilyDueService } from '@core/family-due.service';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import {
   ParentBillingService,
   type ParentInvoice,
@@ -23,7 +25,6 @@ import {
 } from '@core/parent-billing.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { StatusDotComponent } from '@shared/components/status/status-dot/status-dot.component';
-import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switcher.component';
 import { SiblingDuesComponent } from '../../shared/sibling-dues/sibling-dues.component';
@@ -34,6 +35,7 @@ import {
   PAYMENT_METHOD_LABELS,
   dueSummary,
   dueTag,
+  familyPaymentInfo,
   groupInvoices,
   invoicePeriodLabel,
   invoiceTitle,
@@ -60,7 +62,7 @@ const PAGE_SIZE = 20;
     PageOpenComponent,
     ChildSwitcherComponent,
     ChildScopeGateComponent,
-    EmptyStateComponent,
+    LoadFailedComponent,
     SiblingDuesComponent,
   ],
   templateUrl: './payments.page.html',
@@ -71,6 +73,7 @@ export class PaymentsPage implements OnInit {
   private readonly childScope = inject(ChildScopeService);
   private readonly messageService = inject(MessageService);
   private readonly billingService = inject(ParentBillingService);
+  private readonly family = inject(FamilyDueService);
   protected readonly today = inject(SystemClockService).todayTaipei;
 
   protected readonly invoices = signal<ParentInvoice[]>([]);
@@ -123,6 +126,27 @@ export class PaymentsPage implements OnInit {
       empty: '還沒有已繳清的帳單。',
     },
   ]);
+  /** 有待繳的其他孩子（#2651 N-15）：sibling-dues 列的就是這些 */
+  protected readonly siblingsDue = computed(() =>
+    this.family.dues().filter((d) => d.id !== this.childScope.activeChildId() && d.totalDue > 0),
+  );
+  /**
+   * 全家待繳（#2651，計畫席裁 1）：各孩子 API `meta.totalDue` 相加，不是前端加帳單列。
+   * 任一孩子摘要讀不到 → null，色面改寫「其他孩子還要繳」、數字列不畫這格。
+   */
+  protected readonly familyTotal = computed(() =>
+    this.family.complete() ? this.family.dues().reduce((sum, d) => sum + d.totalDue, 0) : null,
+  );
+  /** 「怎麼繳」看全家（#2651 N-17）：目前孩子或任一手足有待繳就常駐 */
+  protected readonly howInfo = computed(() => {
+    const kids = [
+      ...(this.counts().pending > 0
+        ? [{ name: this.childName(), paymentInfo: this.paymentInfo() }]
+        : []),
+      ...this.siblingsDue(),
+    ];
+    return kids.length === 0 ? null : familyPaymentInfo(kids);
+  });
   protected readonly hasMore = computed(() => this.invoices().length < this.total());
   protected readonly itemTypeLabels = INVOICE_ITEM_TYPE_LABELS;
   protected readonly paymentMethodLabels = PAYMENT_METHOD_LABELS;
@@ -186,6 +210,11 @@ export class PaymentsPage implements OnInit {
 
   protected onDrawerVisibleChange(visible: boolean): void {
     this.drawerVisible.set(visible);
+  }
+
+  protected retry(): void {
+    const childId = this.childScope.activeChildId();
+    if (childId) this.load(childId, 1);
   }
 
   protected loadMore(): void {

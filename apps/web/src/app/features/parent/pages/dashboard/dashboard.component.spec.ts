@@ -519,14 +519,15 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       { id: 'child-2', name: '林子豪' },
     ];
 
-    it('其他孩子有待繳 → 待繳條下一列寫他的名字、張數、金額、逾期；點了切過去', () => {
+    it('其他孩子有待繳 → 有可見小標，一列寫名字、金額、逾期；點了去他的帳單（#2651 N-15）', () => {
       create({ kids: KIDS, dueByChild: { 'child-1': 0, 'child-2': 12000 } });
-      const row = el().querySelector<HTMLButtonElement>('.sibling-dues__row')!;
+      expect(el().querySelector('#sibling-dues-title')?.textContent).toContain('其他孩子還要繳');
+      const row = el().querySelector<HTMLAnchorElement>('.sibling-dues__row')!;
       expect(row.textContent).toContain('林子豪');
-      expect(row.textContent).toContain('還有 2 張待繳 · 12,000 元');
+      expect(row.textContent).toContain('12,000');
       expect(row.textContent).toContain('逾期 12 天');
-      row.click();
-      expect(setActiveChild).toHaveBeenCalledWith('child-2');
+      expect(row.getAttribute('href')).toBe('/parent/payments?child=child-2');
+      expect(row.getAttribute('aria-label')).toBe('看林子豪的帳單，還要繳 12,000 元，逾期 12 天');
     });
 
     it('其他孩子都沒有待繳、或只有一個孩子 → 不出現那一列', () => {
