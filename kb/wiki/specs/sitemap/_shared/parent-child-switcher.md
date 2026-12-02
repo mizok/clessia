@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, parent]
 created: 2026-09-12
-updated: 2026-11-14
+updated: 2026-12-02
 ---
 
 # 孩子切換器（ChildSwitcher）
@@ -287,3 +287,13 @@ updated: 2026-11-14
 | --- | --- |
 | **真正的首次載入** | 攔截器裝不到 document 載入之前（見上面的證據等級） |
 | 「讀不到孩子資料」之後怎麼重試 | 沒有重試鈕；`load()` 失敗時 `loaded` 會被設回 `false`（`:54`），**所以下一頁的 `ngOnInit` 會再試一次** —— 那一半是讀原始碼得到的，沒有量 |
+
+## 開 app 的預設孩子（#2651 N-16）
+
+多孩子、網址沒帶 `?child=` 時，`ChildScopeService.load()` 先等全家摘要（`FamilyDueService.summarize`：
+每個孩子的帳單 `meta`＋今天的課）再選：**有逾期 ＞ 今天有課（沒停課）＞ 上次看的 ＞ 第一個**；同一層裡上次看的在就選它。
+
+- 只在開 app 時套；SPA 內家長自己切了就不再搶。自動選的**不寫回**「上次看的」（#2449 只記家長自己選的）。
+- 等摘要最多 1.5 秒（`DEFAULT_CHILD_WAIT_MS`）；超時就用上次看的直接畫，摘要晚到**不再切**
+  （切了會是版面跳動加焦點跑掉，計畫席裁 2）。等待期間切換器維持骨架。
+- 單一孩子不打摘要。
