@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 import { deriveInvoiceStatus, invoiceTotals, type PaymentRow } from './invoice-status';
 import { withTx } from './pg-tx';
@@ -70,96 +70,105 @@ export async function recordPayment(
   pool: Pool,
   input: RecordPaymentInput,
 ): Promise<RecordPaymentOutcome> {
-  return withTx(pool, async (db) => {
-    const { orgId, invoiceId } = input;
+  return withTx(pool, (db) => recordPaymentInTx(db, input));
+}
 
-    const inv = await db.query<{ voided_at: string | null }>(
-      `SELECT voided_at FROM invoices WHERE id = $1 AND org_id = $2 FOR UPDATE`,
-      [invoiceId, orgId],
-    );
-    if (inv.rows.length === 0) return { status: 'not-found' };
-    if (inv.rows[0]!.voided_at) return { status: 'voided' };
+/**
+ * `recordPayment` 的本體，跑在呼叫端給的交易裡（#2651 N-9：一次收多張要整批同一個交易）。
+ * 單張收款走 `recordPayment`，行為不變。
+ */
+export async function recordPaymentInTx(
+  db: PoolClient,
+  input: RecordPaymentInput,
+): Promise<RecordPaymentOutcome> {
+  const { orgId, invoiceId } = input;
 
-    // 帳單鎖住之後才數 —— 兩筆退費同時進來，第二筆會等第一筆 COMMIT 再讀到新淨額
-    const paid = await db.query<{ kind: 'payment' | 'refund'; amount: string }>(
-      `SELECT kind, amount FROM payment_records WHERE invoice_id = $1 AND org_id = $2`,
-      [invoiceId, orgId],
-    );
-    const payments: PaymentRow[] = paid.rows.map((r) => ({
-      kind: r.kind,
-      amount: Number(r.amount),
-    }));
-    if (input.kind === 'refund') {
-      const { net } = invoiceTotals([], payments);
-      if (input.amount > net) return { status: 'refund-exceeds-paid', net };
-    }
+  const inv = await db.query<{ voided_at: string | null }>(
+    `SELECT voided_at FROM invoices WHERE id = $1 AND org_id = $2 FOR UPDATE`,
+    [invoiceId, orgId],
+  );
+  if (inv.rows.length === 0) return { status: 'not-found' };
+  if (inv.rows[0]!.voided_at) return { status: 'voided' };
 
-    const ins = await db.query<{ id: string }>(
-      `INSERT INTO payment_records
+  // 帳單鎖住之後才數 —— 兩筆退費同時進來，第二筆會等第一筆 COMMIT 再讀到新淨額
+  const paid = await db.query<{ kind: 'payment' | 'refund'; amount: string }>(
+    `SELECT kind, amount FROM payment_records WHERE invoice_id = $1 AND org_id = $2`,
+    [invoiceId, orgId],
+  );
+  const payments: PaymentRow[] = paid.rows.map((r) => ({
+    kind: r.kind,
+    amount: Number(r.amount),
+  }));
+  if (input.kind === 'refund') {
+    const { net } = invoiceTotals([], payments);
+    if (input.amount > net) return { status: 'refund-exceeds-paid', net };
+  }
+
+  const ins = await db.query<{ id: string }>(
+    `INSERT INTO payment_records
          (org_id, invoice_id, kind, amount, method, paid_at, proof_path, note, recorded_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [
-        orgId,
-        invoiceId,
-        input.kind,
-        input.amount,
-        input.method,
-        input.paidAt,
-        input.proofPath,
-        input.note,
-        input.userId,
-      ],
-    );
-    const paymentId = ins.rows[0]!.id;
-    if (input.kind === 'refund') return { status: 'done', paymentId, activated: [], completed: [] };
+    [
+      orgId,
+      invoiceId,
+      input.kind,
+      input.amount,
+      input.method,
+      input.paidAt,
+      input.proofPath,
+      input.note,
+      input.userId,
+    ],
+  );
+  const paymentId = ins.rows[0]!.id;
+  if (input.kind === 'refund') return { status: 'done', paymentId, activated: [], completed: [] };
 
-    const activated = await db.query(
-      `WITH done AS (
+  const activated = await db.query(
+    `WITH done AS (
          UPDATE enrollments SET status = 'active', status_changed_at = $3
           WHERE org_id = $2 AND status = 'pending_payment' AND id IN (${INVOICE_ENROLLMENTS})
           RETURNING id, student_id, class_id, effective_from, effective_to)
        SELECT d.id, d.student_id, s.name AS student_name, c.name AS class_name, d.class_id,
               d.effective_from::text AS effective_from, d.effective_to::text AS effective_to
          FROM done d JOIN students s ON s.id = d.student_id JOIN classes c ON c.id = d.class_id`,
-      [invoiceId, orgId, input.today],
-    );
+    [invoiceId, orgId, input.today],
+  );
 
-    const items = await db.query<{ amount: string }>(
-      `SELECT amount FROM invoice_items WHERE invoice_id = $1`,
-      [invoiceId],
-    );
-    const status = deriveInvoiceStatus(
-      items.rows.map((r) => ({ amount: Number(r.amount) })),
-      [...payments, { kind: 'payment', amount: input.amount }],
-      false,
-    );
+  const items = await db.query<{ amount: string }>(
+    `SELECT amount FROM invoice_items WHERE invoice_id = $1`,
+    [invoiceId],
+  );
+  const status = deriveInvoiceStatus(
+    items.rows.map((r) => ({ amount: Number(r.amount) })),
+    [...payments, { kind: 'payment', amount: input.amount }],
+    false,
+  );
 
-    const completed =
-      status === 'paid'
-        ? await db.query(
-            `WITH done AS (
+  const completed =
+    status === 'paid'
+      ? await db.query(
+          `WITH done AS (
                UPDATE enrollment_requests SET status = 'completed'
                 WHERE org_id = $2 AND status = 'awaiting_payment'
                   AND enrollment_id IN (${INVOICE_ENROLLMENTS})
                 RETURNING id, student_id, class_id)
              SELECT d.id, d.student_id, s.name AS student_name, c.name AS class_name
                FROM done d JOIN students s ON s.id = d.student_id LEFT JOIN classes c ON c.id = d.class_id`,
-            [invoiceId, orgId],
-          )
-        : { rows: [] };
+          [invoiceId, orgId],
+        )
+      : { rows: [] };
 
-    return {
-      status: 'done',
-      paymentId,
-      activated: activated.rows.map((r) => ({
-        ...toChanged(r),
-        classId: r['class_id'] as string,
-        effectiveFrom: r['effective_from'] as string,
-        effectiveTo: (r['effective_to'] as string | null) ?? null,
-      })),
-      completed: completed.rows.map(toChanged),
-    };
-  });
+  return {
+    status: 'done',
+    paymentId,
+    activated: activated.rows.map((r) => ({
+      ...toChanged(r),
+      classId: r['class_id'] as string,
+      effectiveFrom: r['effective_from'] as string,
+      effectiveTo: (r['effective_to'] as string | null) ?? null,
+    })),
+    completed: completed.rows.map(toChanged),
+  };
 }
 
 /**
