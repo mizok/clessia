@@ -240,9 +240,12 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
       });
       const row = (id: string) =>
         el().querySelector(`input[name="cid"][value="${id}"]`)!.closest('label')!;
-      expect(row('c-on').querySelector('img[data-part=cover]')?.getAttribute('src')).toBe(
+      const img = row('c-on').querySelector('img[data-part=cover]');
+      expect(img?.getAttribute('src')).toBe(
         'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
       );
+      expect(img?.getAttribute('loading')).toBe('lazy');
+      expect([img?.getAttribute('width'), img?.getAttribute('height')]).toEqual(['48', '48']);
       expect(row('c-off').querySelector('img')).toBeNull();
     });
 

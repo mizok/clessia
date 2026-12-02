@@ -206,9 +206,12 @@ describe('TrialComponent（家長端試聽申請）', () => {
           cls({ classId: 'c-eng', courseId: 'co-eng', courseName: '國三英文', subject: '英文' }),
         ],
       });
-      expect(
-        el().querySelector('[data-course="co-math"] img[data-part=cover]')?.getAttribute('src'),
-      ).toBe('http://sb/storage/v1/object/public/media/o/courses/k/a.png');
+      const img = el().querySelector('[data-course="co-math"] img[data-part=cover]');
+      expect(img?.getAttribute('src')).toBe(
+        'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
+      );
+      expect(img?.getAttribute('loading')).toBe('lazy');
+      expect([img?.getAttribute('width'), img?.getAttribute('height')]).toEqual(['48', '48']);
       expect(el().querySelector('[data-course="co-eng"] img')).toBeNull();
     });
 

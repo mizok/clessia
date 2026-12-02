@@ -178,6 +178,8 @@ describe('AddCourseComponent（家長端加選課程）', () => {
         'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
       );
       expect(img?.getAttribute('alt')).toBe('');
+      expect(img?.getAttribute('loading')).toBe('lazy');
+      expect([img?.getAttribute('width'), img?.getAttribute('height')]).toEqual(['64', '64']);
       expect(el().querySelector('[data-class="c-off"] img')).toBeNull();
     });
 
