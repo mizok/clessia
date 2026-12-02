@@ -293,6 +293,24 @@ describe('AttendancePage', () => {
       expect(arrival()).toBe('16:42 到班');
     });
 
+    it('沒課的日子有打卡：那一列寫「今日無課 · HH:mm 到班」；沒打卡的空日仍只有「今日無課」（#2710）', () => {
+      createComponent({
+        data: [record({ eventDate: daysAgoIso(0) })],
+        meta: { monthlyAbsentCount: 0, monthlyOnLeaveCount: 0 },
+      });
+      checkinsMock.mockReturnValue(
+        of({ data: [{ date: daysAgoIso(3), time: '14:05' }], dailyCheckinCampusIds: ['daily'] }),
+      );
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+
+      const rows = [...el().querySelectorAll('.attendance__day--empty')].map((r) =>
+        r.textContent?.replace(/\s+/g, ' ').trim(),
+      );
+      expect(rows.filter((t) => t?.includes('今日無課 · 14:05 到班'))).toHaveLength(1);
+      expect(rows.filter((t) => t?.endsWith('今日無課'))).toHaveLength(8);
+    });
+
     it('隨堂點名分校的課沒有到班行；到班時間讀失敗也照樣列出紀錄', () => {
       createComponent({
         data: [record({ eventDate: daysAgoIso(1), campusId: 'per-session' })],
