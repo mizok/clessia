@@ -1208,7 +1208,10 @@ describe('PaymentsPage', () => {
 
     it('學生一列寫上次聯絡、有〔聯絡家長〕：開最早那張的帳單詳情並落在聯絡區（#2651 N-10）', async () => {
       await loadOverdue(
-        twoOfOne().map((i) => ({ ...i, lastContactAt: i.studentId === 'stu-1' ? null : undefined })),
+        twoOfOne().map((i) => ({
+          ...i,
+          lastContactAt: i.studentId === 'stu-1' ? null : undefined,
+        })),
       );
       const g = el().querySelector('[data-testid="student-group"]')!;
       // 組這一列自己的上次聯絡（不是展開裡各張的）
