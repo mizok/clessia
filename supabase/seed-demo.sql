@@ -35,6 +35,8 @@
 DO $$
 DECLARE
   v_org        uuid := '11111111-1111-1111-1111-111111111111';
+  v_tbl        text;
+  v_key        text;
   v_admin      text := '22222222-2222-2222-2222-222222222222';
   v_desk       text := '30000000-0000-0000-0000-000000000001';  -- admin01：櫃台
   v_now_local  timestamp := now() AT TIME ZONE 'Asia/Taipei';
@@ -1054,4 +1056,32 @@ BEGIN
   INSERT INTO public.announcements (org_id, audience, title, body, published_at, created_by) VALUES
     (v_org, 'all_parents',  '寒假班開始報名', '寒假班 1/21 開課，舊生在續課頁就能報，額滿為止。', now() - interval '2 hours', v_admin),
     (v_org, 'all_teachers', '本週五教學會議', '週五 13:00 在文山旗艦校開教學會議，請準時出席。', now() - interval '1 day', v_admin);
+  -- ═══ 18. created_at 排出先後 ═══
+  -- 整支 seed 在同一個交易裡，沒寫 created_at 的列全是同一個 now()。依自然順序從那個時間往回排、一列差一分鐘，
+  -- （基準是該表現有的最晚時間：重建的表＝now()；staff 是 seed.sql 建的，留在 seed.sql 的時間 ——
+  -- 改成 now() 會比別的機構晚，list-endpoints 挑「最早的管理員」就挑到別的機構；重套也不會一直往回推）
+  -- 像真的一樣有先後；也讓「挑最早建立的那列」的人（list-endpoints 契約的 first()）不是隨機挑。
+  -- 排序鍵只用重套不變的欄位（固定 id、名字、日期），重套結果一樣。
+  FOR v_tbl, v_key IN VALUES
+    -- staff 是 seed.sql 建的（同一交易、同一時間）：最早的排成 teacher0001 周雅琳（list-endpoints 的 {teacher}）
+    ('staff',         'CASE WHEN user_id LIKE ''40000000-%'' THEN 0 ELSE 1 END, status, user_id'),
+    ('campuses',      'name'),
+    ('schools',       'name'),
+    ('courses',       '(SELECT c.name FROM public.campuses c WHERE c.id = campus_id), name'),
+    ('classes',       'id'),
+    ('academy_exams', 'exam_date, name'),
+    ('school_exams',  'exam_date, label'),
+    ('events',        'event_date, start_time, title'),
+    ('sessions',      'session_date, start_time, class_id'),
+    ('enrollments',   'effective_from, class_id, student_id'),
+    -- 已作廢的帳單有守衛不能改（guard_invoice_void）：排在最後、不更新，留在 now()
+    ('invoices',      'voided_at IS NOT NULL, issued_at, student_id')
+  LOOP
+    EXECUTE format(
+      'UPDATE public.%1$I t SET created_at = x.base - make_interval(mins => (x.n - x.rn)::int)
+         FROM (SELECT id, row_number() OVER (ORDER BY %2$s, id) AS rn, count(*) OVER () AS n,
+                      max(created_at) OVER () AS base
+                 FROM public.%1$I WHERE org_id = $1) x
+        WHERE t.id = x.id AND x.rn < x.n', v_tbl, v_key) USING v_org;
+  END LOOP;
 END $$;

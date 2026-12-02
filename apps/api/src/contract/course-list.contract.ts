@@ -99,6 +99,9 @@ run('GET /api/courses：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', (
         'user_id',
         (roles ?? []).map((r) => r.user_id as string),
       )
+      // 挑最早建立的（#2333 同一條規則）：不排序就是實體順序，別支契約的暫存機構也可能被挑到
+      .order('created_at')
+      .order('id')
       .limit(1)
       .single();
     if (error || !admin) throw new Error(`seed 裡找不到 admin：${error?.message}`);
