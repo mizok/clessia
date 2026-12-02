@@ -9,9 +9,9 @@
     @if (orgName(); as name) {
       {{ name }}
       @if (campusName(); as campus) {
-        <!-- A6 `.open__branch`：手機另起一行 14px，桌機同行 18px、左距 12 -->
+        <!-- A6 `.open__branch`：桌機同行 18px、左距 12。手機不畫（#2651 N-1：頂欄已有分校名，色面同屏講兩次） -->
         <span
-          class="mt-1 block text-base font-semibold tracking-normal text-band-ink-muted wide:mt-0 wide:ml-3 wide:inline-block wide:text-xl"
+          class="mt-1 hidden text-base font-semibold tracking-normal text-band-ink-muted wide:mt-0 wide:ml-3 wide:inline-block wide:text-xl"
           >{{ campus }}</span
         >
       }
@@ -40,8 +40,9 @@
     <p class="m-0 text-md text-zinc-900 tabular-nums wide:text-base" data-testid="today-label">
       <strong class="font-semibold">{{ todayLabel() }}</strong>
     </p>
-    @if (canPhoneLeave() && checkinDisabled()) {
-      <!-- #2621 C-25：停用的代刷鈕為什麼不能按，寫出來（title 只有滑鼠看得到） -->
+    @if (canPhoneLeave() && checkinDisabled() && !nobodyExpected()) {
+      <!-- #2621 C-25：停用的代刷鈕為什麼不能按，寫出來（title 只有滑鼠看得到）。
+           #2651 N-2：今天沒人要來時帶上已講原因，這裡不再說一次 -->
       <p class="m-0 text-md text-zinc-600" data-testid="checkin-disabled-reason">
         {{ checkinDisabledReason() }}，不用代刷
       </p>
@@ -159,8 +160,9 @@
                     [routerLink]="card.routerLink"
                     [queryParams]="card.queryParams ?? {}"
                   >
+                    <!-- #2651 N-1：字級低於主段標題（2xl／3xl），首屏主角是今天的事，不是累積的數字 -->
                     <span
-                      class="min-w-[2ch] text-3xl leading-none font-bold tracking-[-0.03em] tabular-nums"
+                      class="min-w-[2ch] text-xl leading-none wide:text-2xl font-bold tracking-[-0.03em] tabular-nums"
                       [class.text-zinc-500]="card.value === 0"
                       data-testid="todo-value"
                     >
@@ -205,7 +207,45 @@
           </div>
           <app-skeleton label="今日作業載入中" [count]="3" />
         </section>
-      } @else if (isDailyCheckin()) {
+      } @else if (isDailyCheckin() && cancelledToday().length > 0 && nobodyExpected()) {
+        <!-- #2651 N-2：全部停課的日子，主段是「停了哪幾堂」（帶上那句是唯一說「沒事」的地方） -->
+        <section aria-labelledby="dashboard-main-title" data-testid="cancelled-today">
+          <div class="border-b border-surface-border pb-3">
+            <h2
+              id="dashboard-main-title"
+              class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] text-zinc-900 wide:text-3xl"
+            >
+              今天停的 {{ cancelledToday().length }} 堂
+            </h2>
+          </div>
+          <ul class="m-0 list-none p-0">
+            @for (session of cancelledToday(); track session.sessionId) {
+              <li
+                class="grid min-h-11 grid-cols-[52px_minmax(0,1fr)] items-center gap-4 border-b border-surface-border py-3"
+                data-testid="cancelled-row"
+              >
+                <span class="text-md font-bold text-zinc-900 tabular-nums">{{
+                  session.startTime
+                }}</span>
+                <span class="min-w-0">
+                  <span class="block text-base font-semibold text-zinc-900">{{
+                    session.className
+                  }}</span>
+                  <span class="mt-0.5 block text-sm text-zinc-600"
+                    >{{ session.courseName }} · {{ session.teacherName }}</span
+                  >
+                </span>
+              </li>
+            }
+          </ul>
+          <a
+            class="mt-3 inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
+            [routerLink]="[sessionsRoute]"
+          >
+            到課表看異動 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+          </a>
+        </section>
+      } @else if (isDailyCheckin() && !nobodyExpected()) {
         <!--
       **日到班的機構，主段是「該到沒到」而不是課表。** 晨間視角是「誰該到沒到、打給誰」。
       只列第一堂已經開始的人；還沒到上課時間的在下面的到班名冊裡。
@@ -228,8 +268,10 @@
                 該到沒到的 {{ unsettledCount() }} 位，先打給家長
               } @else if (missingRows().length > 0) {
                 該到沒到的都處理好了
-              } @else {
+              } @else if (someNotYet()) {
                 現在沒有該到沒到的人。課開始後還沒掃碼的學生會出現在這裡。
+              } @else {
+                現在沒有該到沒到的人。
               }
             </h2>
           </div>
@@ -367,7 +409,8 @@
             </article>
           }
         </section>
-      } @else {
+      } @else if (!isDailyCheckin()) {
+        <!-- 日到班、今天沒人要來（又不是全停課）走不到這裡：主段整段不畫，色面已講原因（#2651 N-2） -->
         <section aria-labelledby="dashboard-main-title">
           <div
             class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3"
@@ -464,7 +507,8 @@
 
   <!-- 灰摺疊列（A6 .colls，#1705 共用樣式）：背景脈絡收成一列，右邊是摘要，點了才開；同一組一次只開一個 -->
   <div class="colls">
-    @if (isDailyCheckin()) {
+    <!-- #2651 N-2：今天沒人要來時名冊是空列、沒東西可展開，不畫 -->
+    @if (isDailyCheckin() && !nobodyExpected()) {
       <details class="coll" name="dashboard-colls" data-testid="coll-roster">
         <summary class="coll__sum min-h-14 wide:min-h-16">
           <span class="coll__t shrink-0">今天的到班名冊</span>
@@ -651,66 +695,8 @@
       </div>
     </details>
 
+    <!-- #2651 N-1：逾期帳單只在待處理那一列（數字與金額、到帳單頁篩逾期），這裡不再畫摺疊列 -->
     @if (canSeeOverdue()) {
-      <details class="coll" name="dashboard-colls" data-testid="coll-overdue">
-        <summary class="coll__sum min-h-14 wide:min-h-16">
-          <span class="coll__t shrink-0">逾期帳單</span>
-          <span appTextSwap class="coll__m">
-            @if (overdueSummary(); as summary) {
-              @if (summary === 'error') {
-                讀取失敗
-              } @else {
-                {{ summary.count }} 張 · NT$ {{ summary.amount | number }}
-              }
-            } @else {
-              載入中
-            }
-          </span>
-        </summary>
-        <div class="coll__body">
-          @if (overdueSummary() === 'error') {
-            <!-- 原本讀不到時寫「沒有逾期的帳單」——那是謊 -->
-            <app-load-failed
-              compact
-              description="沒有讀到逾期帳單，可能是連線問題"
-              (retry)="retryOverdue()"
-            />
-          } @else if (overdueList().length === 0) {
-            <p class="m-0 py-4 text-md text-zinc-700">沒有逾期的帳單</p>
-          } @else {
-            <ul class="m-0 list-none p-0">
-              @for (invoice of overdueList(); track invoice.id) {
-                <li
-                  class="flex items-baseline gap-3 border-b border-surface-border py-3 text-base text-zinc-900 last:border-b-0"
-                  data-testid="overdue-item"
-                >
-                  <a
-                    class="inline-flex min-h-11 items-center font-semibold text-zinc-900 no-underline hover:underline hover:underline-offset-4"
-                    [routerLink]="[studentRoute.replace(':id', invoice.studentId)]"
-                    fragment="billing"
-                    data-testid="overdue-student"
-                    >{{ invoice.studentName }}</a
-                  >
-                  <span class="ml-auto flex items-baseline gap-3 tabular-nums">
-                    @if (invoice.dueDate) {
-                      <span class="text-md font-semibold text-error-700"
-                        >{{ invoice.dueDate }} 到期</span
-                      >
-                    }
-                    <span class="font-semibold">{{ balance(invoice) | number }}</span>
-                  </span>
-                </li>
-              }
-            </ul>
-          }
-          <a
-            class="mt-3 inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
-            [routerLink]="[overdueRoute]"
-          >
-            到帳單頁看全部 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
-          </a>
-        </div>
-      </details>
       <!-- 選了分校時：被判準排除的跨校逾期單（#1314 DB-campus）。N 由 API 給，前端不猜 -->
       @let crossCampus = crossCampusNote();
       @if (crossCampus !== null) {
