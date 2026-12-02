@@ -3,7 +3,7 @@ title: 公開試聽申請、我要報名表單照 A6（設計稿）
 summary: 公開試聽申請、我要報名表單照 A6，已全部實作上線（#1637；實作單 #1665 於 10-22 結案）：/trial、/enrollment 前端頁（#1677）、public_applications 與 /api/public/*、機器人驗證預設自架 ALTCHA 可切 Turnstile（#1669）、班級「開放公開報名」旗標與老師暱稱（#1672）、申請保存 6 個月由 pg_cron 刪除（#1670）、送出後通知管理員（#1711）、行政收件頁照 A6（#1894）。本頁保留裁定（Q1–Q6、Q5′、Q6′、Q4′）與 §7 明列不做的項目。
 category: spec
 status: active
-updated: 2026-11-05
+updated: 2026-12-03
 tags: [specs, public, trial, enrollment, a6, security, privacy, migration]
 ---
 
@@ -68,6 +68,8 @@ tags: [specs, public, trial, enrollment, a6, security, privacy, migration]
 > 兩份的真相都是 DB 的 `grade_level` enum；把 API 與 web 合併到 `packages/shared-types` 是跨模組的清理，不在這張單裡做（年級十二級多年不變，漂移風險低）。
 
 **A6 偏離（Q1，使用者指定）**：A6 的試聽稿沒有「與學生的關係」，這裡補上，版面照報名稿的同一欄。API／DB 本來就規定必填，後端不用改；行政頁本來就顯示關係（`applications.page.html:59`），也不用改。登記到 [[architecture/a6-adoption-rules]] R5。
+
+**課程封面（#2695）**：課程有封面時，試聽的課程卡與報名的開課班卡在勾選框右邊多一張 48px 方圖（`loading="lazy"`、`alt=""`，課名就在旁邊）；沒封面照原樣，不留空框。
 
 ### 試聽（`/trial`）多的
 

@@ -196,6 +196,7 @@ describe('dashboard.util', () => {
       courseName: null,
       subject: null,
       courseDescription: null,
+      coverUrl: null,
       campusName: null,
       slots: [{ weekday: 3, startTime: '18:00:00', endTime: '20:00:00' }],
       maxStudents: 20,

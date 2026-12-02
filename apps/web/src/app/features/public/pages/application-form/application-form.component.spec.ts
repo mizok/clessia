@@ -27,6 +27,7 @@ const CATALOG: PublicCatalog = {
       courseName: '國小數學',
       subject: '數學',
       campusName: '信義校',
+      coverUrl: null,
       slots: [{ weekday: 3, startTime: '18:30', endTime: '20:00' }],
       remainingSeats: 2,
       fee: { amount: 4800, billingMode: 'monthly' },
@@ -40,6 +41,7 @@ const CATALOG: PublicCatalog = {
       courseName: '國小數學',
       subject: '數學',
       campusName: '信義校',
+      coverUrl: null,
       slots: [{ weekday: 6, startTime: '09:00', endTime: '11:00' }],
       remainingSeats: 0,
       fee: null,
@@ -136,6 +138,33 @@ describe('ApplicationFormComponent', () => {
     ).toBe(
       2, // 一門課＋同意
     );
+  });
+
+  it('#2695 課程有封面：勾選卡多一張圖；沒封面的卡沒有 img（試聽與報名都是）', async () => {
+    const withCover = {
+      ...CATALOG,
+      data: CATALOG.data.map((c) =>
+        c.classId === 'c1'
+          ? { ...c, coverUrl: 'http://sb/storage/v1/object/public/media/o/courses/k/a.png' }
+          : c,
+      ),
+    };
+    for (const kind of ['trial', 'enrollment'] as const) {
+      TestBed.resetTestingModule();
+      const { fixture } = await setup(kind, { catalog: vi.fn().mockResolvedValue(withCover) });
+      const labels = [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll(
+          'label:has(input[type=checkbox])',
+        ),
+      ].filter((l) => !l.textContent!.includes('同意'));
+      const srcs = labels.map((l) => l.querySelector('img')?.getAttribute('src') ?? null);
+      // 試聽：c1、c2 同一門課合成一列（取第一個班的封面）；報名：c1 有圖、c2 沒有
+      expect(srcs).toEqual(
+        kind === 'trial'
+          ? ['http://sb/storage/v1/object/public/media/o/courses/k/a.png']
+          : ['http://sb/storage/v1/object/public/media/o/courses/k/a.png', null],
+      );
+    }
   });
 
   it('報名：每班一列；老師暱稱有才寫；額滿寫「已額滿 · 勾選即登記候補」', async () => {

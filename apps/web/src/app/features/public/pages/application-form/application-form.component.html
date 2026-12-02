@@ -312,6 +312,18 @@
                       [checked]="checked(o.id)"
                       (change)="toggleTarget(o.id, $any($event.target).checked)"
                     />
+                    <!-- #2695：有封面才多一張 48px 方圖；沒封面照原樣 -->
+                    @if (o.coverUrl) {
+                      <img
+                        class="size-12 flex-none rounded-md border border-solid border-zinc-200 object-cover"
+                        [src]="o.coverUrl"
+                        alt=""
+                        loading="lazy"
+                        width="48"
+                        height="48"
+                        data-part="cover"
+                      />
+                    }
                     <span>
                       <span class="text-base font-semibold">{{ o.name }}</span>
                       <!-- A6 `.pick__fitbox`：容器永遠在，符合年級才放徽章 -->
@@ -346,6 +358,18 @@
                       [checked]="checked(o.id)"
                       (change)="toggleTarget(o.id, $any($event.target).checked)"
                     />
+                    <!-- #2695：有封面才多一張 48px 方圖；沒封面照原樣 -->
+                    @if (o.coverUrl) {
+                      <img
+                        class="size-12 flex-none rounded-md border border-solid border-zinc-200 object-cover"
+                        [src]="o.coverUrl"
+                        alt=""
+                        loading="lazy"
+                        width="48"
+                        height="48"
+                        data-part="cover"
+                      />
+                    }
                     <span class="min-w-0 flex-1">
                       <span class="flex flex-wrap justify-between gap-x-3 gap-y-0.5">
                         <span>
