@@ -500,6 +500,13 @@ export class SessionsPage implements OnInit {
   });
   protected readonly moreMenuItems = computed<MenuItem[]>(() => {
     const items: MenuItem[] = [];
+    // #2651：手機的「勾選課堂」沒勾課時收在這裡第一項（工具列放不下；桌機工具列上有自己那顆）
+    items.push({
+      label: '勾選課堂',
+      icon: 'pi pi-check-square',
+      styleClass: 'wide:hidden',
+      command: () => this.sheetOpen.set(true),
+    });
     // #2651：「全部異動」只留異動條右邊那個入口（同一個抽屜，兩個入口兩種名字）
     const filterCount = this.activeFilterCount();
     items.push({
@@ -1214,6 +1221,15 @@ export class SessionsPage implements OnInit {
       this.mode.set(view);
       this.loadSessions();
     });
+  }
+
+  /**
+   * ‹ › 跟著檢視走（#2651）：日檢視前一天／後一天，週檢視上一週／下一週。原本日檢視下也是換週，
+   * 想看明天按 › 卻跳到下週同一天（審查 adm-sess M H4）。桌機手機同一個行為
+   */
+  protected step(dir: 1 | -1): void {
+    if (this.mode() === 'week') this.shiftWeek(dir);
+    else this.moveTo(addDays(this.day(), dir));
   }
 
   /** 上一週／下一週：留在目前的日／週檢視（A6 沒有換週，使用者 10-15 裁定保留，#1620） */
