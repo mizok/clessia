@@ -1,4 +1,5 @@
 import { DecimalPipe } from '@angular/common';
+import { RouterLink } from '@angular/router';
 import { Component, computed, effect, inject, untracked } from '@angular/core';
 import { ChildScopeService } from '@core/child-scope.service';
 import { FamilyDueService } from '@core/family-due.service';
@@ -9,12 +10,12 @@ const utc = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice
 
 /**
  * 「其他孩子還有待繳」（#2621 C-19／C-20）：首頁與繳費頁都只看目前這個孩子，
- * 沒出現不等於全家沒欠款。一個孩子一列，點了切過去；沒有其他孩子待繳就整塊不渲染。
+ * 沒出現不等於全家沒欠款。一個孩子一列，點了去那個孩子的帳單（#2651 N-15）；沒有其他孩子待繳就整塊不渲染。
  */
 @Component({
   selector: 'app-sibling-dues',
   standalone: true,
-  imports: [DecimalPipe],
+  imports: [DecimalPipe, RouterLink],
   templateUrl: './sibling-dues.component.html',
 })
 export class SiblingDuesComponent {
@@ -41,7 +42,8 @@ export class SiblingDuesComponent {
     });
   }
 
-  protected select(id: string): void {
-    this.scope.setActiveChild(id);
+  protected label(r: { name: string; totalDue: number; overdueDays: number | null }): string {
+    const overdue = r.overdueDays !== null && r.overdueDays > 0 ? `，逾期 ${r.overdueDays} 天` : '';
+    return `看${r.name}的帳單，還要繳 ${r.totalDue.toLocaleString('en-US')} 元${overdue}`;
   }
 }

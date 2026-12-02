@@ -1,7 +1,9 @@
 <!--
   A6 批次動作列（#991，schedule.css `.bar`）：勾了課才浮出來、固定在畫面底。
   桌機是墨色浮條（暫時出現的操作才用黑，A5）；手機是深一階的灰面＋頂端 2px 近黑線（10/02 手機黑色減量）。
-  動作直接攤開（#1174 G1，A6 bar()）：主動作「停課」橘，其餘描邊；各自開原本的批次 dialog（先預覽再套用）。
+  動作直接攤開（#1174 G1，A6 bar()）：一律描邊，各自開原本的批次 dialog（先預覽再套用）。
+  #2651 N-4：「停課」不再是唯一的橘色主鈕——它最重、會通知所有家長，不該是視覺預設；
+  排最後、前面一條分隔線、硃紅描邊（DESIGN.md：橘不表示警示，危險動作用硃紅）。
   「改到別天」（batch-reschedule）「批次代課」（batch-substitute）是 #1314 S7 接上的。
   手機不出這條（#1174 G3）：數字與動作都在「快速選取」底部面板裡（A6 第四次修正）。
 -->
@@ -76,9 +78,11 @@
               <i class="pi pi-undo text-sm" aria-hidden="true"></i>恢復課堂
             </button>
           }
+          <span class="mx-1 h-6 w-px bg-zinc-400 wide:bg-zinc-600" aria-hidden="true"></span>
           <button
             type="button"
-            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-accent-vivid px-5 text-md font-semibold whitespace-nowrap text-zinc-900 hover:bg-accent-vivid-2"
+            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-error-700 bg-white px-3 text-md leading-[1.5] font-semibold whitespace-nowrap text-error-700 hover:bg-error-100 wide:h-9 wide:border-error-200 wide:bg-transparent wide:text-error-200 wide:hover:bg-transparent wide:hover:text-white"
+            data-testid="batch-cancel"
             (click)="openBatchSheet.emit('cancel')"
           >
             <i class="pi pi-times text-sm" aria-hidden="true"></i>停課

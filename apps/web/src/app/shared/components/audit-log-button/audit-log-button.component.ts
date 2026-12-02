@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, output } from '@angular/core';
 
 /**
- * 全站「操作紀錄」的入口（#2006，使用者 10-23「開啟它們的按鈕也統一」）：工具列的時鐘圖示鈕，
- * 照 A6 `tbar__icon`（courses.html、fee-templates.html：`aria-label`＋`title`「操作紀錄」）。
+ * 全站「操作紀錄」的入口（#2006，使用者 10-23「開啟它們的按鈕也統一」）：工具列的時鐘鈕。
+ * A6 `tbar__icon` 是純圖示；#2651 H10 起帶字（桌機「操作紀錄」、手機「紀錄」，R5 有列）。
  * 手機也在（不收進「⋯」、不佔底部托盤）。彈窗一律 `audit-log-dialog`，各頁自己開：
  *
  * ```html
