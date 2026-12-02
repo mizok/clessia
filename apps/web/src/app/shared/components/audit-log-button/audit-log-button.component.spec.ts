@@ -20,6 +20,8 @@ describe('AuditLogButtonComponent（#2006）', () => {
     expect(btn.getAttribute('aria-label')).toBe('操作紀錄');
     expect(btn.getAttribute('title')).toBe('操作紀錄');
     expect(btn.querySelector('.pi-clock')).not.toBeNull();
+    // #2651 H10：不再只有圖示 —— 看得見的字說它是什麼（手機用短字，見模板）
+    expect(btn.textContent).toContain('紀錄');
     btn.click();
     expect(f.componentInstance.opened).toBe(1);
   });
