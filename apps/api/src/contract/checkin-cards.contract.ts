@@ -154,11 +154,20 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     const live = await a.student('在學');
     const gone = await a.student('停用');
     await printCards(pool, a.actor, [gone], true); // 停用前先有一張卡
-    await q(`UPDATE students SET is_active = false WHERE id = $1`, [gone]);
+    // 停用而且從沒有過卡：批次不能替他開新卡（開了就是替停用學生發有效憑證）
+    const goneNoCard = await a.student('停用沒卡');
+    await q(`UPDATE students SET is_active = false WHERE id = ANY($1::uuid[])`, [
+      [gone, goneNoCard],
+    ]);
 
-    const batch = await printCards(pool, a.actor, [gone, live], true);
-    expect(batch).toMatchObject({ ok: true, skipped: [{ studentId: gone }] });
+    const batch = await printCards(pool, a.actor, [gone, goneNoCard, live], true);
+    expect(batch).toMatchObject({ ok: true });
+    expect(batch.ok && batch.skipped.map((x) => x.studentId).sort()).toEqual(
+      [gone, goneNoCard].sort(),
+    );
     expect(batch.ok && batch.cards.map((c) => c.studentId)).toEqual([live]);
+    expect(await cardsOf(goneNoCard)).toHaveLength(0);
+    expect((await cardsOf(gone)).filter((c) => !c.revoked_at)).toHaveLength(1); // 原本那張沒被動
 
     expect(await printCards(pool, a.actor, [gone], true)).toMatchObject({
       ok: false,
