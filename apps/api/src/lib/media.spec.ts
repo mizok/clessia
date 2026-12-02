@@ -18,36 +18,52 @@ const THEIRS = '00000000-0000-0000-0000-0000000000c2';
 const FOREIGN = '00000000-0000-0000-0000-0000000000c3';
 const COURSE = '00000000-0000-0000-0000-0000000000d1';
 const COURSE_THEIRS = '00000000-0000-0000-0000-0000000000d2';
+/** 沒有課程的分校、沒有班的課程：刪得掉，用來守「刪掉時順手刪圖」 */
+const EMPTY_CAMPUS = '00000000-0000-0000-0000-0000000000c4';
+const BARE_COURSE = '00000000-0000-0000-0000-0000000000d3';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 1, 2, 3]); // %PDF
 
-function setup(opts: { uploadFails?: boolean; removeFails?: boolean } = {}) {
+function setup(opts: { uploadFails?: boolean; removeFails?: boolean; updateFails?: boolean } = {}) {
   const db = createMultiOrgDb({
     campuses: [
       { id: MINE, org_id: ORG, name: '文山', photo_path: 'old/photo.png' },
       { id: THEIRS, org_id: ORG, name: '景美', photo_path: null },
       { id: FOREIGN, org_id: OTHER_ORG, name: '別家', photo_path: null },
+      { id: EMPTY_CAMPUS, org_id: ORG, name: '木柵', photo_path: 'old/empty.png' },
     ],
     courses: [
       { id: COURSE, org_id: ORG, campus_id: MINE, name: '國中數學', cover_path: null },
       { id: COURSE_THEIRS, org_id: ORG, campus_id: THEIRS, name: '國中英文', cover_path: null },
+      {
+        id: BARE_COURSE,
+        org_id: ORG,
+        campus_id: MINE,
+        name: '國小作文',
+        cover_path: 'old/cover.png',
+      },
     ],
+    classes: [],
     audit_logs: [],
   });
   const objects = new Map<string, { contentType: string }>([
     ['old/photo.png', { contentType: 'image/png' }],
   ]);
   const removed: string[] = [];
+  /** Storage 呼叫的順序與參數 */
+  const ops: string[] = [];
   const storage = {
     from: () => ({
       upload: async (path: string, _b: unknown, o: { contentType: string }) => {
+        ops.push(`upload ${path}`);
         if (opts.uploadFails) return { data: null, error: { message: 'boom' } };
         objects.set(path, { contentType: o.contentType });
         return { data: { path }, error: null };
       },
       remove: async (paths: string[]) => {
+        ops.push(`remove ${paths.join(',')}`);
         if (opts.removeFails) return { data: null, error: { message: 'boom' } };
         paths.forEach((p) => {
           objects.delete(p);
@@ -58,7 +74,23 @@ function setup(opts: { uploadFails?: boolean; removeFails?: boolean } = {}) {
     }),
   };
   const dbClient = db.client as { from: (table: string) => unknown };
-  const client = { from: (table: string) => dbClient.from(table), storage };
+  // updateFails：分校／課程的 update 回錯（其餘照替身）—— 守「寫欄位失敗」那條路
+  const failingUpdate = () => {
+    const chain = {
+      eq: () => chain,
+      then: (ok: (v: unknown) => unknown) => ok({ error: { message: 'boom' } }),
+    };
+    return chain;
+  };
+  const client = {
+    from: (table: string) => {
+      const b = dbClient.from(table) as Record<string, unknown>;
+      return opts.updateFails && (table === 'campuses' || table === 'courses')
+        ? Object.assign(b, { update: failingUpdate })
+        : b;
+    },
+    storage,
+  };
 
   const app = (scope: readonly string[] | null) => {
     const a = new Hono();
@@ -87,7 +119,7 @@ function setup(opts: { uploadFails?: boolean; removeFails?: boolean } = {}) {
     );
   };
   const request = (path: string, init: RequestInit) => app(null).request(path, init, env);
-  return { db, objects, removed, send, request };
+  return { db, objects, removed, ops, send, request };
 }
 
 describe('sniffImage —— 看檔頭不看 Content-Type', () => {
@@ -188,5 +220,38 @@ describe('PUT /courses/:id/cover', () => {
     const t = setup();
     expect((await t.send(`/courses/${COURSE_THEIRS}/cover`, PNG, [MINE])).status).toBe(404);
     expect(t.db.rows('courses').find((r) => r['id'] === COURSE_THEIRS)?.['cover_path']).toBeNull();
+  });
+});
+
+describe('#2697 退件補：換圖與刪除時 Storage 的順序', () => {
+  it('寫欄位失敗 → 500；剛傳的新檔被刪、舊檔沒被刪（成功才刪舊）', async () => {
+    const t = setup({ updateFails: true });
+    expect((await t.send(`/campuses/${MINE}/photo`, PNG)).status).toBe(500);
+    expect(t.ops).toHaveLength(2);
+    const uploaded = t.ops[0]!.replace('upload ', '');
+    expect(t.ops[0]).toMatch(/^upload /);
+    expect(t.ops[1]).toBe(`remove ${uploaded}`);
+    expect(t.objects.has('old/photo.png')).toBe(true);
+  });
+
+  it('成功換圖：先 upload 新檔，最後才 remove 舊檔', async () => {
+    const t = setup();
+    expect((await t.send(`/campuses/${MINE}/photo`, PNG)).status).toBe(200);
+    expect(t.ops.map((o) => o.split(' ')[0])).toEqual(['upload', 'remove']);
+    expect(t.ops[1]).toBe('remove old/photo.png');
+  });
+
+  it('刪分校 → 順手刪門口照', async () => {
+    const t = setup();
+    const res = await t.request(`/campuses/${EMPTY_CAMPUS}`, { method: 'DELETE' });
+    expect(res.status).toBe(200);
+    expect(t.ops).toEqual(['remove old/empty.png']);
+  });
+
+  it('刪課程 → 順手刪封面', async () => {
+    const t = setup();
+    const res = await t.request(`/courses/${BARE_COURSE}`, { method: 'DELETE' });
+    expect(res.status).toBe(200);
+    expect(t.ops).toEqual(['remove old/cover.png']);
   });
 });
