@@ -418,6 +418,8 @@ app.openapi(
   }),
   async (c) => {
     const params = c.req.valid('query');
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
 
     const page = Math.max(1, Number(params.page ?? 1));
     const pageSize = Math.min(200, Math.max(1, Number(params.pageSize ?? 20)));
