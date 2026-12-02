@@ -81,6 +81,11 @@ const ListResponseSchema = z
        */
       paymentInfo: z.array(z.object({ campusName: z.string().nullable(), text: z.string() })),
       /**
+       * 在籍分校的電話（#2672）：「怎麼繳」沒帳戶資訊時退回「請洽櫃檯」帶得出撥號。
+       * 只列有電話的分校、以電話去重；不在籍 → `[]`。
+       */
+      contacts: z.array(z.object({ campusName: z.string(), phone: z.string() })),
+      /**
        * 本學期已繳（#1314 PP1）。本學期＝涵蓋台北今天的收費期間（重疊取開始日最晚）；沒有 → null。
        * `paid`＝**明細掛在這一期**的非作廢帳單之淨收（收款－退款）—— 不是收款日落在期內：
        * 開學前先繳的要算、期內補繳上一期欠款的不算。
@@ -137,7 +142,7 @@ function toParentInvoice(invoice: InvoiceResponse, classNames: ReadonlyMap<strin
 /** 在籍＝佔名額的那兩種狀態（跟 `enrollments/validation.ts` 的額滿判斷同一組） */
 const ENROLLED_STATUSES = new Set(['active', 'pending_payment']);
 
-/** 孩子在籍的班 → 分校 → 生效的帳戶資訊（#1073）。讀法全走 childDb，不碰原始 supabase */
+/** 孩子在籍的班 → 分校 → 生效的帳戶資訊（#1073）與分校電話（#2672）。讀法全走 childDb，不碰原始 supabase */
 async function readPaymentInfo(childDb: ChildDb, childId: string) {
   const enrollments = await childDb
     .from('enrollments', 'student_id')
@@ -165,7 +170,7 @@ async function readPaymentInfo(childDb: ChildDb, childId: string) {
   const [campuses, org] = await Promise.all([
     campusIds.length === 0
       ? Promise.resolve({ data: [], error: null })
-      : childDb.orgRef('campuses').select('id, name, payment_info').in('id', campusIds),
+      : childDb.orgRef('campuses').select('id, name, payment_info, phone').in('id', campusIds),
     childDb.orgPaymentInfo(),
   ]);
 
@@ -173,9 +178,16 @@ async function readPaymentInfo(childDb: ChildDb, childId: string) {
   const campusRows = (campuses.data ?? []) as unknown as Array<{
     name: string;
     payment_info: string | null;
+    phone: string | null;
   }>;
+  const contacts = new Map<string, string>();
+  for (const r of campusRows) {
+    const phone = r.phone?.trim();
+    if (phone && !contacts.has(phone)) contacts.set(phone, r.name);
+  }
   return {
     error,
+    contacts: [...contacts].map(([phone, campusName]) => ({ campusName, phone })),
     entries: paymentInfoEntries(
       campusRows.map((r) => ({ name: r.name, paymentInfo: r.payment_info })),
       org.paymentInfo,
@@ -318,6 +330,7 @@ app.openapi(
           pageSize,
           totalDue,
           paymentInfo: paymentInfo.entries,
+          contacts: paymentInfo.contacts,
           term,
         },
       },

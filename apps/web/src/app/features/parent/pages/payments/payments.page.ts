@@ -46,7 +46,11 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 import type { Subscription } from 'rxjs';
 import { MessageService } from 'primeng/api';
 
-const PAGE_SIZE = 20;
+/**
+ * 每頁 100（API 上限）。**待繳一次載完**（#2672）：推播指的那張可能排在第 21 張之後；
+ * 待繳排在最前，沒抓齊就接著抓。已繳清逐年累積，剩下的才用「看更早的已繳清」。
+ */
+const PAGE_SIZE = 100;
 
 @Component({
   selector: 'app-payments',
@@ -88,6 +92,7 @@ export class PaymentsPage implements OnInit {
   protected readonly copiedText = signal<string | null>(null);
   /** 補習班帳戶資訊（#1073），待付款詳情列出；空陣列退回「請洽行政人員」 */
   protected readonly paymentInfo = signal<ParentInvoiceListResponse['meta']['paymentInfo']>([]);
+  protected readonly contacts = signal<ParentInvoiceListResponse['meta']['contacts']>([]);
   protected readonly currentPage = signal(1);
   protected readonly loading = signal(false);
   protected readonly failed = signal(false);
@@ -148,6 +153,10 @@ export class PaymentsPage implements OnInit {
     return kids.length === 0 ? null : familyPaymentInfo(kids);
   });
   protected readonly hasMore = computed(() => this.invoices().length < this.total());
+  /** 還沒載的只剩作廢單時字不能寫「已繳清」 */
+  protected readonly moreLabel = computed(() =>
+    this.groups().paid.length < this.counts().paid ? '看更早的已繳清' : '看其餘作廢的帳單',
+  );
   protected readonly itemTypeLabels = INVOICE_ITEM_TYPE_LABELS;
   protected readonly paymentMethodLabels = PAYMENT_METHOD_LABELS;
   protected readonly statusLabels = INVOICE_STATUS_LABELS;
@@ -241,9 +250,14 @@ export class PaymentsPage implements OnInit {
         this.nextDue.set(res.meta.nextDue);
         this.termPaid.set(res.meta.term?.paid ?? null);
         this.paymentInfo.set(res.meta.paymentInfo);
+        this.contacts.set(res.meta.contacts);
         this.currentPage.set(page);
         this.loading.set(false);
         this.settled.set(true);
+        // 待繳排在最前：已載張數還沒蓋過待繳張數就接著抓（#2672）
+        if (this.invoices().length < res.meta.counts.pending && this.hasMore()) {
+          this.load(childId, page + 1, true);
+        }
       },
       error: () => {
         this.failed.set(true);

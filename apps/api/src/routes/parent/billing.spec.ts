@@ -319,8 +319,8 @@ describe('GET /api/me/billing —— meta.paymentInfo（#1073）', () => {
     });
     const childDb = createChildDb(db.client as never, [CHILD_ID], ORG);
     const res = await appWith(['parent'], [CHILD_ID], childDb).request(`/?childId=${CHILD_ID}`);
-    const body = (await res.json()) as { meta: { paymentInfo: unknown } };
-    return { status: res.status, paymentInfo: body.meta.paymentInfo };
+    const body = (await res.json()) as { meta: { paymentInfo: unknown; contacts: unknown } };
+    return { status: res.status, paymentInfo: body.meta.paymentInfo, contacts: body.meta.contacts };
   }
 
   it('在籍分校有覆寫 → 用分校的；退班的班與兄弟姊妹的班不算', async () => {
@@ -360,6 +360,33 @@ describe('GET /api/me/billing —— meta.paymentInfo（#1073）', () => {
     const result = await run({ enrollments: [], classes: [], campuses: [] });
 
     expect(result.paymentInfo).toEqual([{ campusName: null, text: '機構：台銀 004' }]);
+    expect(result.contacts).toEqual([]);
+  });
+
+  // #2672：「怎麼繳」沒帳戶資訊時退回請洽櫃檯，要帶得出撥號
+  it('contacts：只列在籍分校、有電話的，以電話去重', async () => {
+    const result = await run({
+      enrollments: [
+        { org_id: ORG, student_id: CHILD_ID, class_id: 'c-zz', status: 'active' },
+        { org_id: ORG, student_id: CHILD_ID, class_id: 'c-da', status: 'active' },
+        { org_id: ORG, student_id: CHILD_ID, class_id: 'c-nn', status: 'active' },
+        { org_id: ORG, student_id: CHILD_ID, class_id: 'c-xy', status: 'withdrawn' },
+      ],
+      classes: [
+        { id: 'c-zz', org_id: ORG, campus_id: 'cp-zz' },
+        { id: 'c-da', org_id: ORG, campus_id: 'cp-da' },
+        { id: 'c-nn', org_id: ORG, campus_id: 'cp-nn' },
+        { id: 'c-xy', org_id: ORG, campus_id: 'cp-xy' },
+      ],
+      campuses: [
+        { id: 'cp-zz', org_id: ORG, name: '中正', payment_info: null, phone: '02-2311-0000' },
+        { id: 'cp-da', org_id: ORG, name: '大安', payment_info: null, phone: ' 02-2311-0000 ' },
+        { id: 'cp-nn', org_id: ORG, name: '南港', payment_info: null, phone: null },
+        { id: 'cp-xy', org_id: ORG, name: '信義', payment_info: null, phone: '02-2720-0000' },
+      ],
+    });
+
+    expect(result.contacts).toEqual([{ campusName: '中正', phone: '02-2311-0000' }]);
   });
 });
 

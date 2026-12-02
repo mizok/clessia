@@ -206,7 +206,20 @@
               怎麼繳
             </h2>
             @if (how.length === 0) {
-              <p class="payments__how-fallback m-0 mt-4 text-zinc-700">請洽補習班櫃檯。</p>
+              <!-- 沒帳戶資訊：給得出撥號就給（#2672）；櫃台時間沒有資料來源，不寫 -->
+              <p class="payments__how-fallback m-0 mt-4 text-zinc-700">
+                {{ contacts().length ? '請洽補習班櫃檯：' : '請洽補習班櫃檯。' }}
+              </p>
+              @for (c of contacts(); track c.phone) {
+                <p class="m-0 text-md text-zinc-700" data-testid="how-contact">
+                  {{ c.campusName }}
+                  <a
+                    class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px]"
+                    [href]="'tel:' + c.phone"
+                    >{{ c.phone }}</a
+                  >
+                </p>
+              }
             } @else {
               @for (info of how; track info.text) {
                 <div class="payments__account mt-4">
@@ -254,6 +267,18 @@
               } @empty {
                 <p class="m-0 py-6 text-zinc-600">{{ chapter.empty }}</p>
               }
+              <!-- 待繳一次載完（#2672）；還沒載的只有更早的已繳清／作廢，入口放在已繳清章尾 -->
+              @if (chapter.kind === 'paid' && hasMore()) {
+                <button
+                  type="button"
+                  class="payments__load-more mt-4 min-h-11 cursor-pointer rounded-lg border border-zinc-200 bg-transparent p-3 text-accent-600 disabled:cursor-default disabled:opacity-60"
+                  data-testid="load-more"
+                  [disabled]="loading()"
+                  (click)="loadMore()"
+                >
+                  {{ loading() ? '載入中...' : moreLabel() }}
+                </button>
+              }
             </section>
           }
 
@@ -289,21 +314,6 @@
               >看餐費紀錄<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
             ></a>
           </p>
-
-          @if (hasMore()) {
-            <button
-              type="button"
-              class="payments__load-more mt-4 min-h-11 cursor-pointer rounded-lg border border-zinc-200 bg-transparent p-3 text-accent-600 disabled:cursor-default disabled:opacity-60"
-              [disabled]="loading()"
-              (click)="loadMore()"
-            >
-              @if (loading()) {
-                載入中...
-              } @else {
-                載入更多
-              }
-            </button>
-          }
         }
       }
     </div>
