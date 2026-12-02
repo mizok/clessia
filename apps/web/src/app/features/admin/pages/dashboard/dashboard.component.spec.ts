@@ -1777,6 +1777,25 @@ describe('DashboardComponent（管理端）', () => {
         expect(q('cancelled-today')).toBeNull();
         expect(el().querySelector('#dashboard-main-title')).toBeNull();
       });
+
+      it('只停了一部分、應到 0：不列停課清單（沒停的課不能被寫成停課）', async () => {
+        await setup({
+          mode: 'daily_checkin',
+          todaySessions: [
+            session({
+              status: 'cancelled',
+              eventId: null,
+              startTime: '16:00',
+              className: '國三數學 A',
+            }),
+            session({ sessionId: 's2', startTime: '18:30', className: '國二英文 B' }),
+          ],
+        });
+        expect(band()).toContain('今天沒有要來的學生。');
+        expect(q('cancelled-today')).toBeNull();
+        expect(qa('cancelled-row')).toHaveLength(0);
+        expect(el().textContent).not.toContain('國二英文 B');
+      });
     });
 
     it('#2651 N-1 逾期只在待處理一處：有權限且 >0 才有，連到帳單頁 ?due=overdue；沒有逾期摺疊列', async () => {
