@@ -64,11 +64,28 @@
   </div>
   <ng-container dialogFoot>
     <p-button label="取消" [text]="true" severity="secondary" (onClick)="cancel()" />
-    <p-button
-      [label]="isNew() ? '寫入' : '儲存'"
-      [disabled]="!dirty()"
-      [loading]="saving()"
-      (onClick)="save()"
-    />
+    @if (nextName) {
+      <!-- #2651 N-13：存了直接寫下一位；原本的寫入降為次要 -->
+      <p-button
+        [label]="isNew() ? '寫入' : '儲存'"
+        [outlined]="true"
+        [disabled]="!dirty() || saving()"
+        (onClick)="save()"
+      />
+      <p-button
+        data-save-next
+        [label]="(isNew() ? '寫入' : '儲存') + '，下一位：' + nextName"
+        [disabled]="!dirty()"
+        [loading]="saving()"
+        (onClick)="save(true)"
+      />
+    } @else {
+      <p-button
+        [label]="isNew() ? '寫入' : '儲存'"
+        [disabled]="!dirty()"
+        [loading]="saving()"
+        (onClick)="save()"
+      />
+    }
   </ng-container>
 </app-dialog-frame>

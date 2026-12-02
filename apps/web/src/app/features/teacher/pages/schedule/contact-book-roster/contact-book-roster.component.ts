@@ -15,7 +15,10 @@ import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dy
 import { AuthService } from '@core/auth.service';
 import { ContactBookService, type ContactBookEntry } from '@core/contact-book.service';
 import { SystemClockService } from '@core/system-clock.service';
-import { ContactBookEntryDialogComponent } from '@shared/components/contact-book-entry-dialog/contact-book-entry-dialog.component';
+import {
+  ContactBookEntryDialogComponent,
+  type EntrySavedNext,
+} from '@shared/components/contact-book-entry-dialog/contact-book-entry-dialog.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
@@ -141,7 +144,7 @@ export class ContactBookRosterComponent {
    *
    * 一則一次往返，發生在真的要開的那一刻 —— 換掉的是「靜靜吃掉別人寫的東西」。
    */
-  protected open(row: ContactBookRosterRow): void {
+  protected open(row: ContactBookRosterRow, chain?: ReadonlySet<string>): void {
     if (this.opening()) return;
     // 已寫的那列按「修改」：手上就是那一則
     if (row.entry) {
@@ -159,8 +162,11 @@ export class ContactBookRosterComponent {
           // 有既有的就用 entry 開（對話框會預載內容並顯示「最後由 X 編輯」），沒有才是真的新寫。
           // 既有的是別人寫的（或不是今天）就改不了 —— 不開，讓那列變成已寫、寫明是誰（#2499）
           const existing = res.data[0];
+          const done = new Set([...(chain ?? []), row.studentId]);
           if (existing && !this.canEdit(existing)) {
             this.setEntry(row.studentId, existing);
+            // 「寫入，下一位」接到的這位已經有人寫了：跳過他，接著下一位（#2651 N-13）
+            if (chain) this.openNext(done);
             return;
           }
           this.openDialog(
@@ -174,6 +180,7 @@ export class ContactBookRosterComponent {
                     entryDate: this.input.entryDate,
                   },
                 },
+            done,
           );
         },
         error: () => {
@@ -183,18 +190,35 @@ export class ContactBookRosterComponent {
       });
   }
 
-  private openDialog(studentId: string, data: unknown): void {
+  /** 名單上下一位還沒寫的人（#2651 N-13）：照 `ordered()`，跳過這一輪已經開過的 */
+  private nextUnwritten(skip: ReadonlySet<string>): ContactBookRosterRow | undefined {
+    return this.ordered().find((r) => !r.entry && !skip.has(r.studentId));
+  }
+
+  private openNext(skip: ReadonlySet<string>): void {
+    const row = this.nextUnwritten(skip);
+    if (row) this.open(row, skip);
+  }
+
+  /** `skip` 有給＝從還沒寫的那列開的，才有「寫入，下一位」；「修改」不接下一位 */
+  private openDialog(studentId: string, data: object, skip?: ReadonlySet<string>): void {
+    const next = skip ? this.nextUnwritten(skip) : undefined;
     const ref = this.dialogService.open(ContactBookEntryDialogComponent, {
       width: 'var(--dlg-w-md)',
       modal: true,
       showHeader: false,
       closable: false,
       styleClass: 'roster-sheet',
-      data,
+      data: next ? { ...data, nextName: next.studentName } : data,
     });
-    ref?.onClose.subscribe((saved?: ContactBookEntry) => {
+    ref?.onClose.subscribe((saved?: ContactBookEntry | EntrySavedNext) => {
       if (!saved) return;
       this.wroteAny.set(true);
+      if ('next' in saved) {
+        this.setEntry(studentId, saved.entry);
+        this.openNext(skip ?? new Set([studentId]));
+        return;
+      }
       this.setEntry(studentId, saved);
     });
   }

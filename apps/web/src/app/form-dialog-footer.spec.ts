@@ -26,3 +26,36 @@ describe('表單彈窗動作列貼底（#1772）', () => {
     expect(rule('.form-dialog__footer')).toMatch(/padding-bottom:\s*var\(--space-6\)/);
   });
 });
+
+/** #2666：手機長對話框的黏底動作列透明，捲動時鈕疊在欄位上 */
+describe('動作列有自己的底色（#2666）', () => {
+  /** 某個 @media 區塊內的規則（只看第一個寫了這條規則的 860 斷點區塊） */
+  const mobileRule = (sel: string) => {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (const m of css.matchAll(/@media \(max-width: 860px\) \{/g)) {
+      const body = css.slice(m.index!);
+      const hit = new RegExp(`\\n\\s*${esc}\\s*\\{([^}]*)\\}`).exec(body);
+      const end = body.indexOf('\n  }\n');
+      if (hit && hit.index < end) return hit[1];
+    }
+    return '';
+  };
+  const bg = (block: string) => /background:\s*([^;]+);/.exec(block)?.[1].trim();
+
+  it('沒有任何動作列規則的底色是 inherit 或 transparent', () => {
+    const blocks = [...css.matchAll(/([^{}]*form-dialog__footer[^{}]*)\{([^}]*)\}/g)];
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const [, sel, body] of blocks) {
+      expect(bg(body) ?? '', sel.trim()).not.toMatch(/inherit|transparent/);
+    }
+  });
+
+  it('桌機：基本規則是 --color-white', () => {
+    expect(bg(rule('.form-dialog__footer'))).toBe('var(--color-white)');
+  });
+
+  it('手機：動作列跟貼底抽屜讀同一個 --sheet-bg', () => {
+    expect(bg(mobileRule('.form-dialog--a6 .form-dialog__footer'))).toBe('var(--sheet-bg)');
+    expect(bg(mobileRule('.p-dialog:has(.form-dialog--a6)'))).toBe('var(--sheet-bg)');
+  });
+});
