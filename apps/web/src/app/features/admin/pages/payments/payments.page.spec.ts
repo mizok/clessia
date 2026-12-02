@@ -349,6 +349,20 @@ describe('PaymentsPage', () => {
     expect(src()).toBeUndefined();
   });
 
+  it('搜尋沒有結果 → 搜尋無結果的圖（#2701 h1）', async () => {
+    invoices.list.mockReturnValue(of(listResponse([])));
+    component['searchQuery'].set('不存在的人');
+    component['load']();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-results-256.png');
+  });
+
   it('重試會再打一次 API', async () => {
     invoices.list.mockReturnValue(throwError(() => new Error('boom')));
     component['load']();

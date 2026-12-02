@@ -18,6 +18,7 @@ describe('EmptyStateComponent 插圖（#2701）', () => {
     expect(img.getAttribute('src')).toBe('/illustrations/empty/no-scores-256.png');
     expect(img.getAttribute('srcset')).toBe('/illustrations/empty/no-scores-512.png 2x');
     expect(img.getAttribute('alt')).toBe('');
+    expect(img.getAttribute('decoding')).toBe('async');
     expect(el.querySelector('.empty-state__icon')).toBeNull();
   });
 
