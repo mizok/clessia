@@ -21,6 +21,7 @@ import {
 } from '@core/campuses.service';
 import { AuthService } from '@core/auth.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { ImageUploadFieldComponent } from '@shared/components/image-upload-field/image-upload-field.component';
 import {
   SelectFieldComponent,
   type SelectFieldOption,
@@ -44,7 +45,13 @@ type Mode = '' | 'per_session' | 'daily_checkin';
 @Component({
   selector: 'app-campus-form-dialog',
   standalone: true,
-  imports: [BackdropCloseDirective, DialogFrameComponent, FormsModule, SelectFieldComponent],
+  imports: [
+    BackdropCloseDirective,
+    DialogFrameComponent,
+    FormsModule,
+    ImageUploadFieldComponent,
+    SelectFieldComponent,
+  ],
   template: `
     <dialog
       #dialog
@@ -134,6 +141,23 @@ type Mode = '' | 'per_session' | 'daily_checkin';
                 class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] tabular-nums hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
                 [(ngModel)]="address"
               />
+            </div>
+            <!-- #2695：圖片是獨立端點，選了就傳；新增時還沒有 id，只留一行 -->
+            <div class="col-span-full min-w-0">
+              @if (campus(); as c) {
+                <app-image-upload-field
+                  label="門口照片"
+                  hint="家長報名完成時看得到，幫他們認門口"
+                  aspect="wide"
+                  [endpoint]="photoEndpoint(c.id)"
+                  [url]="c.photoUrl"
+                  (urlChange)="onPhotoChanged($event)"
+                />
+              } @else {
+                <p class="m-0 text-sm text-zinc-600" data-part="photo-later">
+                  建立之後就能上傳照片
+                </p>
+              }
             </div>
             @if (canEditAttendanceMode()) {
               <div class="col-span-full min-w-0">
@@ -234,6 +258,8 @@ export class CampusFormDialogComponent {
   protected address = '';
   protected paymentInfo = '';
   private saved: Campus | null = null;
+  /** 傳過／移除過照片：就算按取消也要把更新後的分校交出去，列表重讀（圖片不等表單送出） */
+  private photoChanged = false;
 
   /** 出勤模式：跟機構預設同一個門檻 */
   protected readonly canEditAttendanceMode = computed(() =>
@@ -255,6 +281,7 @@ export class CampusFormDialogComponent {
     this.error.set(null);
     this.loading.set(false);
     this.saved = null;
+    this.photoChanged = false;
     // 稿：桌機聚焦第一個欄位、手機不聚焦（不要一開就彈鍵盤）—— 交給 showModal 的 autofocus
     this.autofocus.set(matchMedia('(min-width: 861px)').matches);
     this.isOpen.set(true);
@@ -273,7 +300,16 @@ export class CampusFormDialogComponent {
    */
   protected onClosed(): void {
     this.isOpen.set(false);
-    this.closed.emit(this.saved);
+    this.closed.emit(this.saved ?? (this.photoChanged ? this.campus() : null));
+  }
+
+  protected photoEndpoint(id: string): string {
+    return this.campusesService.photoEndpoint(id);
+  }
+
+  protected onPhotoChanged(photoUrl: string | null): void {
+    this.campus.update((c) => (c ? { ...c, photoUrl } : c));
+    this.photoChanged = true;
   }
 
   protected save(): void {
