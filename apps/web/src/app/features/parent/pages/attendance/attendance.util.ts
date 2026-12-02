@@ -153,7 +153,12 @@ export function buildDays(
       weekday: WEEKDAYS[new Date(`${d}T00:00:00`).getDay()]!,
       isToday: d === today,
       records: list,
-      arrival: list.length ? arrivalLine(list, checkins.get(d), dailyCampusIds, d === today) : null,
+      arrival: list.length
+        ? arrivalLine(list, checkins.get(d), dailyCampusIds, d === today)
+        : // 沒課的日子有打卡（補課、自習）：照寫「今日無課 · HH:MM 到班」，不藏（#2710）
+          checkins.has(d)
+          ? { text: `${checkins.get(d)} 到班`, missing: false }
+          : null,
     });
   }
   return days;
@@ -169,7 +174,7 @@ export function heroLine(
   dailyCampusIds: ReadonlySet<string>,
   now: string,
 ): string | null {
-  if (sessions.length === 0) return '今天沒有課。';
+  if (sessions.length === 0) return time ? `今天沒有課 · ${time} 到班。` : '今天沒有課。';
   if (!sessions.some((s) => s.campusId !== null && dailyCampusIds.has(s.campusId))) return null;
   if (time) return `今天 ${time} 到班。`;
   if (sessions.every((s) => s.attendance?.status === 'on_leave')) return '今天請假。';

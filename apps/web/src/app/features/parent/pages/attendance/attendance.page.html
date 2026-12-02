@@ -107,7 +107,9 @@
                 >週{{ day.weekday }}{{ day.isToday ? '・今天' : '' }}</small
               ></span
             >
-            <span class="self-center text-md text-zinc-600">今日無課</span>
+            <span class="self-center text-md text-zinc-600"
+              >今日無課{{ day.arrival ? ' · ' + day.arrival.text : '' }}</span
+            >
           </section>
         } @else {
           <section

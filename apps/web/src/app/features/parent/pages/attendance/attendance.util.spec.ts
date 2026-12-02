@@ -89,6 +89,29 @@ describe('attendance.util', () => {
     });
   });
 
+  describe('沒課的日子有打卡（#2710）', () => {
+    it('無課日有打卡 → arrival 寫「HH:MM 到班」；沒打卡仍是 null；列數不變', () => {
+      const days = buildDays(
+        [],
+        new Map([['2026-10-21', '14:05']]),
+        DAILY,
+        '2026-10-20',
+        '2026-10-22',
+        '2026-10-22',
+      );
+      expect(days).toHaveLength(3);
+      expect(days.find((d) => d.date === '2026-10-21')?.arrival).toEqual({
+        text: '14:05 到班',
+        missing: false,
+      });
+      expect(days.find((d) => d.date === '2026-10-22')?.arrival).toBeNull();
+    });
+
+    it('色面句：今天沒課但有刷卡 → 今天沒有課 · HH:MM 到班。', () => {
+      expect(heroLine([], '14:05', DAILY, '15:00')).toBe('今天沒有課 · 14:05 到班。');
+    });
+  });
+
   describe('heroLine（色面句，設計稿 §3）', () => {
     const session = (o: Partial<ParentSession> = {}) =>
       ({ startTime: '17:00', campusId: 'daily', attendance: null, ...o }) as ParentSession;
