@@ -65,7 +65,11 @@ run('時段指定教室對真 PostgREST（#1796）', () => {
   };
 
   beforeAll(async () => {
-    userId = (await pool.query<{ id: string }>('SELECT id FROM ba_user LIMIT 1')).rows[0]!.id;
+    userId = (
+      await pool.query<{ id: string }>(
+        `SELECT id FROM ba_user WHERE email LIKE '%@demo.clessia.app' ORDER BY email LIMIT 1`,
+      )
+    ).rows[0]!.id;
     orgId = await one('INSERT INTO organizations (name) VALUES ($1)', [`c1796-${randomUUID()}`]);
     campusA = await one(`INSERT INTO campuses (org_id, name) VALUES ($1, 'A 校')`, [orgId]);
     campusB = await one(`INSERT INTO campuses (org_id, name) VALUES ($1, 'B 校')`, [orgId]);

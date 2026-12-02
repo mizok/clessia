@@ -133,9 +133,10 @@ run('排課衝突預檢：1200 個班的 org（#1928）', () => {
     );
     // 本 org 另一位老師、同一個時段：只有老師篩選擋得住它
     // staff 一人一 org 一筆：第二位老師用另一個既有帳號（只讀 ba_user，c2）
-    const [anotherUser] = await q<{ id: string }>('select id from ba_user where id <> $1 limit 1', [
-      ctx.userId,
-    ]);
+    const [anotherUser] = await q<{ id: string }>(
+      "select id from ba_user where id <> $1 and email LIKE '%@demo.clessia.app' order by email limit 1",
+      [ctx.userId],
+    );
     const [otherTeacher] = await q<{ id: string }>(
       "insert into staff (org_id, user_id, display_name) values ($1, $2, '李老師') returning id",
       [ctx.orgId, anotherUser!.id],

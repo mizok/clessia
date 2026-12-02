@@ -103,8 +103,9 @@ run('教職員設為家長的交易對真 Postgres（#1844）', () => {
   beforeAll(async () => {
     const rows = await q<{ id: string }>(
       `SELECT u.id FROM ba_user u
-        WHERE NOT EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.role = 'parent')
-        ORDER BY u.id LIMIT 3`,
+        WHERE u.email LIKE 'teacher000%@demo.clessia.app'
+          AND NOT EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.role = 'parent')
+        ORDER BY u.email LIMIT 3`,
     );
     expect(rows.length).toBeGreaterThanOrEqual(3);
     users = rows.map((r) => r.id);

@@ -100,7 +100,9 @@ run('家長改孩子的交易對真 Postgres（#1843）', () => {
     }) as unknown as Pool;
 
   beforeAll(async () => {
-    const users = await q<{ id: string }>('SELECT id FROM ba_user ORDER BY id LIMIT 1');
+    const users = await q<{ id: string }>(
+      `SELECT id FROM ba_user WHERE email LIKE '%@demo.clessia.app' ORDER BY email LIMIT 1`,
+    );
     expect(users).toHaveLength(1);
     userId = users[0]!.id;
   });

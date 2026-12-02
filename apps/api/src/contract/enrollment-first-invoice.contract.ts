@@ -126,7 +126,11 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
   }
 
   beforeAll(async () => {
-    userId = (await q<{ id: string }>('SELECT id FROM ba_user LIMIT 1'))[0]!.id;
+    userId = (
+      await q<{ id: string }>(
+        `SELECT id FROM ba_user WHERE email LIKE '%@demo.clessia.app' ORDER BY email LIMIT 1`,
+      )
+    )[0]!.id;
   });
   afterAll(async () => {
     if (orgs.length) {
