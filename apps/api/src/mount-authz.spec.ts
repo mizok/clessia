@@ -31,7 +31,8 @@ const ADMIN: readonly Role[] = ['admin'];
 const STAFF: readonly Role[] = ['admin', 'teacher'];
 
 const EXPECTED: Record<string, Expected> = {
-  '/api/me': { roles: ANY },
+  // #2705：機台讀自己的身分；route 內收窄成只有 GET /（見 me.spec.ts）
+  '/api/me': { roles: [...ANY, 'kiosk'] },
   '/api/courses': { roles: ADMIN, write: 'manage_courses' },
   '/api/campuses': { roles: ADMIN },
   '/api/schools': { roles: ADMIN, write: 'manage_courses' },
@@ -243,9 +244,11 @@ describe('mount() 的授權（#1730）', () => {
       for (const role of exp.roles) {
         const perms = role === 'admin' && needed ? [needed] : [];
         // 掃碼機台過了 mount 之後，daily-checkins 路由自己只放行「POST 到根」（#1127）——
-        // 那是路由的事，不是 mount 的：只打那一個（空物件 → 400，過了 mount）
+        // 那是路由的事，不是 mount 的：只打那一個（空物件 → 400，過了 mount）。
+        // `/api/me` 是例外：機台只放行 GET /（#2705）
         if (role === 'kiosk') {
-          expect(await probe(path, 'POST', [role], perms, ''), 'kiosk POST /').not.toBe(403);
+          const method = path === '/api/me' ? 'GET' : 'POST';
+          expect(await probe(path, method, [role], perms, ''), `kiosk ${method} /`).not.toBe(403);
           continue;
         }
         expect(await probe(path, 'GET', [role], perms), `${role} GET`).not.toBe(403);

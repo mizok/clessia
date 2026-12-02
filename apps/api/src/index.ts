@@ -368,6 +368,8 @@ app.use('/api/*', campusRequestGuard);
 
 const ANY_ROLE = ['admin', 'teacher', 'parent'];
 const ADMIN_ONLY = ['admin'];
+/** `/api/me`：機台要讀自己的身分才進得了掃碼頁（#2705）；route 內再收窄成只有 GET /。不放進 ANY_ROLE，免得其他掛載連帶放行 */
+const ME_ROLES = ['admin', 'teacher', 'parent', 'kiosk'];
 
 /**
  * 細部權限要擋到什麼程度 —— 兩種形狀，因為真的有兩種。
@@ -414,7 +416,7 @@ function mount(
   app.route(path, route);
 }
 
-mount('/api/me', meRoute, ANY_ROLE);
+mount('/api/me', meRoute, ME_ROLES);
 mount('/api/courses', coursesRoute, ADMIN_ONLY, { write: 'manage_courses' });
 mount('/api/campuses', campusesRoute, ADMIN_ONLY);
 mount('/api/schools', schoolsRoute, ADMIN_ONLY, { write: 'manage_courses' });
