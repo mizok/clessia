@@ -550,3 +550,80 @@ describe('POST /api/campuses —— 出勤模式與帳戶（#1314 SE3）', () =>
     expect((await post({ name: '新店' }, [])).status).toBe(201);
   });
 });
+
+/**
+ * #2677：分校營業時間（櫃台時間）。單行自由文字、上限 60、空白存 null；
+ * 跟電話一樣只要能改分校就能改（不另設權限，是對外聯絡資訊）。
+ */
+describe('分校營業時間（#2677）', () => {
+  const ORG = '00000000-0000-0000-0000-0000000000aa';
+  const ID = '00000000-0000-0000-0000-0000000000c1';
+
+  async function send(method: 'PUT' | 'POST', body: unknown) {
+    const db = createMultiOrgDb({
+      campuses: [
+        {
+          id: ID,
+          org_id: ORG,
+          name: '中正',
+          address: null,
+          phone: null,
+          business_hours: null,
+          is_active: true,
+          created_at: '2026-01-01',
+          updated_at: '2026-01-01',
+        },
+      ],
+    });
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', db.client);
+      set('orgId', ORG);
+      set('userId', 'user-1');
+      set('roles', ['admin']);
+      set('permissions', []);
+      set('campusScope', null);
+      await next();
+    });
+    app.route('/', campusesRoute.default as unknown as Hono);
+    const res = await app.request(method === 'PUT' ? `/${ID}` : '/', {
+      method,
+      body: JSON.stringify(body),
+      headers: { 'content-type': 'application/json' },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { status: res.status, body: (await res.json()) as any, rows: db.rows('campuses') };
+  }
+
+  it('修改：寫得進去、去空白，回應帶 businessHours', async () => {
+    const { status, body, rows } = await send('PUT', { businessHours: ' 週一至週五 14:00–21:00 ' });
+    expect(status).toBe(200);
+    expect(rows[0]?.['business_hours']).toBe('週一至週五 14:00–21:00');
+    expect(body.data.businessHours).toBe('週一至週五 14:00–21:00');
+  });
+
+  it('修改：清成空白存 null（整行不顯示，不是存一段空白）', async () => {
+    const { status, rows } = await send('PUT', { businessHours: '   ' });
+    expect(status).toBe(200);
+    expect(rows[0]?.['business_hours']).toBeNull();
+  });
+
+  it('修改：超過 60 字或含換行 → 400，沒寫', async () => {
+    for (const bad of ['長'.repeat(61), '週一\n週二']) {
+      const { status, rows } = await send('PUT', { businessHours: bad });
+      expect(status).toBe(400);
+      expect(rows[0]?.['business_hours']).toBeNull();
+    }
+  });
+
+  it('新增：帶營業時間存進去、稽核留痕；不帶則 null', async () => {
+    const withHours = await send('POST', { name: '新店', businessHours: '每天 9:00–18:00' });
+    expect(withHours.status).toBe(201);
+    expect(withHours.rows.find((r) => r['name'] === '新店')?.['business_hours']).toBe(
+      '每天 9:00–18:00',
+    );
+    const without = await send('POST', { name: '木柵' });
+    expect(without.rows.find((r) => r['name'] === '木柵')?.['business_hours']).toBeNull();
+  });
+});

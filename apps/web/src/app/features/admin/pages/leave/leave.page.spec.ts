@@ -156,9 +156,30 @@ describe('LeavePage', () => {
     TestBed.inject(CampusContextService).select('campus-1');
     fixture.detectChanges();
 
-    const calls = leaveServiceMock.list.mock.calls as unknown as [Record<string, unknown>][];
+    const calls = (leaveServiceMock.list.mock.calls as unknown as [Record<string, unknown>][])
+      .map(([q]) => q)
+      .filter((q) => q['page'] !== undefined);
     expect(calls).toHaveLength(1);
-    expect(calls[0][0]).toEqual(expect.objectContaining({ campusId: 'campus-1', page: 1 }));
+    expect(calls[0]).toEqual(expect.objectContaining({ campusId: 'campus-1', page: 1 }));
+  });
+
+  it('#2692 頂欄換分校：色面句的今天幾位跟清單同一個分校（不停在換之前的範圍）', () => {
+    const today = (campusId: unknown): LeaveRequest[] =>
+      (campusId === 'campus-1' ? ['s1', 's2'] : ['s1', 's2', 's3']).map(
+        (studentId) => ({ studentId }) as LeaveRequest,
+      );
+    vi.spyOn(leaveServiceMock, 'list').mockImplementation((params?: unknown) => {
+      const q = (params ?? {}) as Record<string, unknown>;
+      const data = q['coverDate'] ? today(q['campusId']) : [];
+      return of({ data, meta: { total: data.length, page: 1, pageSize: 20, totalPages: 1 } });
+    });
+    component.ngOnInit();
+    expect(component['headline']()?.today).toBe('今天 3 位請假，');
+
+    TestBed.inject(CampusContextService).select('campus-1');
+    fixture.detectChanges();
+
+    expect(component['headline']()?.today).toBe('今天 2 位請假，');
   });
 
   it('should create', () => {

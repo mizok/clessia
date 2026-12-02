@@ -42,6 +42,8 @@ interface SessionSeed {
 }
 
 /** 每個班的分校電話不同：電話跟著哪一堂課出現，就看得出它是不是孩子上課的分校（#1100 #44） */
+/** 營業時間（#2677）：只有 CLASS_A 的分校有填 */
+const CAMPUS_HOURS: Record<string, string> = { [CLASS_A]: ' 週一至週五 14:00–21:00 ' };
 const CAMPUS_PHONE: Record<string, string> = {
   [CLASS_A]: '02-2700-0101',
   [CLASS_B]: '02-2700-0102',
@@ -74,7 +76,11 @@ function session(seed: SessionSeed) {
       name: `班 ${seed.class_id.slice(-3)}`,
       campus_id: 'campus-xy',
       uses_contact_book: seed.uses_contact_book ?? false,
-      campuses: { name: '信義校', phone: CAMPUS_PHONE[seed.class_id] ?? null },
+      campuses: {
+        name: '信義校',
+        phone: CAMPUS_PHONE[seed.class_id] ?? null,
+        business_hours: CAMPUS_HOURS[seed.class_id] ?? null,
+      },
       courses: { name: '國中數學' },
     },
     schedule_changes: seed.schedule_changes ?? [],
@@ -237,13 +243,15 @@ describe('GET /api/me/sessions', () => {
     });
 
     // 替身不解析 select：嵌入裡漏了 phone 照樣綠（第二審核席 @b917e80b）。直接守 select 字串
-    it('sessions 的 select 有嵌入 campuses(name, phone)', async () => {
+    it('sessions 的 select 有嵌入 campuses(name, phone, business_hours)', async () => {
       const selects: Array<[string, string]> = [];
       await get(appWith(baseSeed(), { selects }));
       const sessionSelects = selects.filter(([t]) => t === 'sessions').map(([, cols]) => cols);
-      expect(sessionSelects.some((cols) => /campuses\(\s*name,\s*phone\s*\)/.test(cols))).toBe(
-        true,
-      );
+      expect(
+        sessionSelects.some((cols) =>
+          /campuses\(\s*name,\s*phone,\s*business_hours\s*\)/.test(cols),
+        ),
+      ).toBe(true);
     });
   });
 
@@ -263,6 +271,7 @@ describe('GET /api/me/sessions', () => {
         campusName: '信義校',
         usesContactBook: false,
         campusPhone: CAMPUS_PHONE[CLASS_A],
+        campusBusinessHours: '週一至週五 14:00–21:00',
         classroomName: null,
         teacherName: '王老師',
         isSubstitute: false,
@@ -487,6 +496,36 @@ describe('GET /api/me/sessions', () => {
         checkedInAt: '2026-10-05T09:50:00Z',
       });
       expect(body.data[1].attendance).toBeNull();
+    });
+
+    it('#2693 還沒點名但有假單蓋到 → on_leave（跟出缺席頁同判準）；停課不推；已有紀錄照紀錄；別的孩子的假不算', async () => {
+      const seed = baseSeed({
+        sessions: [
+          session({ id: id(331), class_id: CLASS_A, session_date: '2026-10-05', event_id: 'ev-1' }),
+          session({ id: id(332), class_id: CLASS_A, session_date: '2026-10-06' }),
+          session({
+            id: id(333),
+            class_id: CLASS_A,
+            session_date: '2026-10-07',
+            status: 'cancelled',
+          }),
+          session({ id: id(334), class_id: CLASS_A, session_date: '2026-10-08' }),
+          session({ id: id(335), class_id: CLASS_A, session_date: '2026-10-09' }),
+        ],
+        attendance_records: [{ student_id: CHILD, event_id: 'ev-1', status: 'present' }],
+        leave_requests: [
+          { student_id: CHILD, start_date: '2026-10-05', end_date: '2026-10-07' },
+          { student_id: SIBLING, start_date: '2026-10-08', end_date: '2026-10-08' },
+        ],
+      });
+      const { body } = await get(appWith(seed));
+      const byId = (n: number) =>
+        body.data.find((s: { sessionId: string }) => s.sessionId === id(n));
+      expect(byId(331).attendance.status).toBe('present');
+      expect(byId(332).attendance).toEqual({ status: 'on_leave', checkedInAt: null });
+      expect(byId(333).attendance).toBeNull();
+      expect(byId(334).attendance).toBeNull();
+      expect(byId(335).attendance).toBeNull();
     });
 
     it('依日期、開始時間排序', async () => {

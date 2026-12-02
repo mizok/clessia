@@ -64,13 +64,18 @@ export function invoiceInScope(row: Row, scope: CampusScope): boolean {
 }
 
 /**
- * 有班的明細有沒有任一筆在範圍內（#1314 儀表板「另有 N 張跨校帳單」）。**不是授權判準** ——
- * 只拿來在已被 `invoiceInScope` 排除的單裡，挑出「其實也有這個範圍的班」的跨校單。
+ * 使用者在下拉選了一校時，這張帳單要不要列（#2691）。**這是顯示篩選，不是授權** —— 授權永遠是
+ * `invoiceInScope(row, getCampusScope(c))`（受限者整張都不沾別校才給），選校只能在授權範圍內再縮小。
+ *
+ * 判準：有班的明細任一落在所選分校就列；沒有班的明細（純餐費、空帳單）則看學生在不在該校。
+ * 所以**跨校帳單在它沾到的每一校都列**，總額在每一校各算一次 —— 各校加總可能大於全部分校。
+ * （曾經沿用授權判準＝明細全在所選校才列，跨校單選任一校都消失，全站最逾期的一張找不到。）
  */
-export function invoiceTouchesScope(row: Row, scope: readonly string[]): boolean {
+export function invoiceInSelectedCampus(row: Row, campusId: string | undefined | null): boolean {
+  if (!campusId) return true;
   const items = (row['scope_items'] as Row[] | null) ?? [];
-  return items.some((item) => {
-    const campusId = campusOf(item['enrollments']);
-    return campusId !== null && scope.includes(campusId);
-  });
+  const campuses = items.map((item) => campusOf(item['enrollments'])).filter((id) => id !== null);
+  if (campuses.length > 0) return campuses.includes(campusId);
+  const student = row['scope_student'] as Row | null;
+  return studentInScope(student?.['enrollments'], [campusId]);
 }

@@ -19,12 +19,12 @@ import { attachParentContacts, type ParentRelationRow } from '../lib/student-par
 import { paymentInfoEntries } from '../lib/payment-info';
 import { isPlaceholderEmail } from './parents';
 import { findInOrg, inOrg, missingInOrg } from '../lib/org-scope';
-import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
+import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus-scope';
 import {
   enrollmentsInScope,
   INVOICE_SCOPE_EMBED,
   invoiceInScope,
-  invoiceTouchesScope,
+  invoiceInSelectedCampus,
   studentInScope,
 } from '../lib/invoice-campus-scope';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
@@ -159,9 +159,10 @@ const ErrorSchema = z
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
- * 指定分校（#1314 DB-campus）。**跟受限範圍取交集**（`campusFilterIds`）再餵 `invoiceInScope` ——
- * 不受限的人選 A 校，看到的就是 A 校受限管理員看到的那批，不另開一份判準。
- * 代價：跨校帳單（明細的班分屬兩校）在選任一校時都不出現，各校加總 < 全部分校（計畫席 10-10 裁）。
+ * 指定分校（#1314 DB-campus、#2691）。**授權與選校分開**：授權＝`invoiceInScope(row, getCampusScope(c))`
+ * （受限者整張都不沾別校才給，不變）；選校＝`invoiceInSelectedCampus`，只在授權範圍內再縮小。
+ * 跨校帳單（明細的班分屬兩校）在它沾到的每一校都列、總額各算一次，
+ * 所以各校加總可能大於全部分校（計畫席 12-03 裁，取代 10-10 的「選任一校都不出現」）。
  */
 const CampusIdQuerySchema = DbUuidSchema.optional().openapi({
   description: '只看這間分校的帳單（與受限範圍取交集；不帶＝範圍內全部）',
@@ -219,6 +220,20 @@ async function hasEnrollmentOutOfScope(
     .in('id', [...new Set(enrollmentIds)]);
   if (error) throw new Error(`hasEnrollmentOutOfScope failed: ${error.message}`);
   return !enrollmentsInScope(data ?? [], scope);
+}
+
+/**
+ * 列表與彙總共用的「這張列不列」：授權（受限範圍）與選校（顯示篩選）都要成立（#2691）。
+ * `campusScope` 是受限範圍 ∩ 指名分校；交集為空（受限者指名範圍外的校）一律不列，不會變寬。
+ */
+function rowVisible(
+  row: Record<string, unknown>,
+  baseScope: CampusScope,
+  campusScope: readonly string[] | null,
+  campusId: string | undefined,
+): boolean {
+  if (campusScope !== null && campusScope.length === 0) return false;
+  return invoiceInScope(row, baseScope) && invoiceInSelectedCampus(row, campusId);
 }
 
 const ListQuerySchema = z.object({
@@ -282,8 +297,10 @@ async function planInvoiceList(c: Context<AppEnv>, params: ListQuery) {
   const unpaidOnly =
     overdue || outstanding || dueWithinDays !== undefined || params.dueState !== undefined;
   // 分校範圍（#1381）在記憶體判（`lib/invoice-campus-scope.ts`），所以受限者也走推導路徑。
-  // 指定分校＝跟受限範圍取交集，餵同一個判準（#1314 DB-campus）
-  const campusScope = campusFilterIds(getCampusScope(c), params.campusId);
+  // 授權判準用受限範圍；指定分校另走顯示篩選（#2691），兩者都要成立。
+  // campusScope 只用來決定要不要撈判準欄位、要不要放棄 DB 分頁
+  const baseScope = getCampusScope(c);
+  const campusScope = campusFilterIds(baseScope, params.campusId);
   // 全都是推導條件 —— 帶了任一個就不能讓 DB 分頁，否則被篩掉的那些會在頁與頁之間留洞
   const derivedFilter = unpaidOnly || Boolean(params.status) || campusScope !== null;
 
@@ -351,7 +368,7 @@ async function planInvoiceList(c: Context<AppEnv>, params: ListQuery) {
 
   const finish = (fetched: Array<Record<string, unknown>>) => {
     let rows = fetched
-      .filter((row) => invoiceInScope(row, campusScope))
+      .filter((row) => rowVisible(row, baseScope, campusScope, params.campusId))
       .map((row) => toInvoiceResponse(row));
     // 作廢單不在母體裡（#898）—— 它的 total − netPaid 是全額，放進來就是叫行政去催一張
     // 不存在的帳單。所以是 isOpenInvoice，不是 `!== 'paid'`
@@ -632,10 +649,6 @@ app.openapi(
                 notDue: BucketSchema,
                 outstanding: z.number(),
                 month: z.object({ month: z.string(), billed: z.number(), received: z.number() }),
-                crossCampusOverdue: CountSchema.openapi({
-                  description:
-                    '被 campusId 篩選排除的跨校逾期帳單張數（儀表板「另有 N 張跨校帳單」）。不帶 campusId 恆 0',
-                }),
               })
               .openapi('InvoiceSummary'),
           },
@@ -661,26 +674,10 @@ app.openapi(
     });
     // 撈一半失敗就不回半套數字
     if (error) return c.json({ error: '查詢帳單彙總失敗', code: 'DB_ERROR' }, 500);
-    const rows = fetched.filter((row) => invoiceInScope(row, campusScope));
-    // 跨校帳單 N（#1314 儀表板）：授權範圍內看得到、被篩選排除、但有班的明細也落在篩選範圍內。
-    // 純餐費跨校單不會被排除（兩校都看得到），所以不在這裡。逾期判準借 summarizeInvoices
-    const crossCampus =
-      campusScope === null
-        ? []
-        : fetched.filter(
-            (row) =>
-              invoiceInScope(row, baseScope) &&
-              !invoiceInScope(row, campusScope) &&
-              invoiceTouchesScope(row, campusScope),
-          );
+    const rows = fetched.filter((row) => rowVisible(row, baseScope, campusScope, campusId));
+    const summary = summarizeInvoices(rows.map(toSummaryInvoice), getCurrentTaipeiDateString());
 
-    const today = getCurrentTaipeiDateString();
-    const summary = summarizeInvoices(rows.map(toSummaryInvoice), today);
-    const crossCampusOverdue = {
-      count: summarizeInvoices(crossCampus.map(toSummaryInvoice), today).overdue.count,
-    };
-
-    return c.json({ ...summary, crossCampusOverdue }, 200);
+    return c.json(summary, 200);
   },
 );
 

@@ -44,6 +44,8 @@ const CampusContactSchema = z
     name: z.string(),
     phone: z.string().nullable(),
     address: z.string().nullable(),
+    /** 營業時間（櫃台時間，#2677）；null = 沒填 */
+    businessHours: z.string().nullable(),
     /** 分校門口照（#2695）：成功畫面「到 X 找櫃台」幫家長認門口；null = 沒圖 */
     photoUrl: z.string().nullable(),
   })
@@ -96,7 +98,13 @@ app.openapi(
     c.header('Cache-Control', 'public, max-age=60');
     const campuses = new Map<
       string,
-      { name: string; phone: string | null; address: string | null; photoUrl: string | null }
+      {
+        name: string;
+        phone: string | null;
+        address: string | null;
+        businessHours: string | null;
+        photoUrl: string | null;
+      }
     >();
     for (const row of classes) {
       const campus = one(row['campuses']);
@@ -105,6 +113,7 @@ app.openapi(
           name: campus['name'],
           phone: campus['phone'] ?? null,
           address: campus['address'] ?? null,
+          businessHours: campus['business_hours']?.trim() || null,
           photoUrl: mediaUrl(supabaseUrlOf(c), campus['photo_path']),
         });
       }

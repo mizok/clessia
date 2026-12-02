@@ -233,7 +233,7 @@ run('從某日起改時段的交易對真 Postgres（#1100 #22）', () => {
     );
     const leaveId = await one(
       `INSERT INTO leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
-       VALUES ($1, $2, '2030-01-28', '2030-01-28', (SELECT id FROM ba_user LIMIT 1), 'admin')`,
+       VALUES ($1, $2, '2030-01-28', '2030-01-28', (SELECT id FROM ba_user WHERE email LIKE '%@demo.clessia.app' ORDER BY email LIMIT 1), 'admin')`,
       [p.orgId, studentId],
     );
     await q(

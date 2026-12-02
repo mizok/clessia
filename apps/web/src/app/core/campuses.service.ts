@@ -9,6 +9,8 @@ export interface Campus {
   name: string;
   address: string | null;
   phone: string | null;
+  /** 營業時間（櫃台時間），單行自由文字（#2677）。null = 沒填 */
+  businessHours: string | null;
   isActive: boolean;
   /** 帳戶資訊覆寫（#1073）。null = 沿用機構預設 */
   paymentInfo: string | null;
@@ -65,6 +67,7 @@ export interface CreateCampusInput {
   name: string;
   address?: string | null;
   phone?: string | null;
+  businessHours?: string | null;
   isActive?: boolean;
   /** 要 `manage_org_settings`，沒有的人不要送這個 key（同 UpdateCampusInput） */
   attendanceMode?: 'per_session' | 'daily_checkin' | null;
@@ -76,6 +79,7 @@ export interface UpdateCampusInput {
   name?: string;
   address?: string | null;
   phone?: string | null;
+  businessHours?: string | null;
   isActive?: boolean;
   /** null = 改回沿用機構預設。要 `manage_org_settings`，沒有的人不要送這個 key */
   attendanceMode?: 'per_session' | 'daily_checkin' | null;

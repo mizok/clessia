@@ -277,25 +277,24 @@ export class DashboardComponent {
       this.isDailyCheckin() && this.workbench() !== null && this.checkinCandidates().length === 0,
   );
   /**
-   * 代刷停用的原因依狀態寫（#2621 C-25）：原本固定寫「都到了或請假了」，今天 0 人要來時不成立。
-   * 只在停用時讀
+   * 代刷沒對象的原因依狀態寫（#2621 C-25），寫在灰帶那一行。只在有人要來、但都到了或請假了時讀 ——
+   * 今天沒人要來時色面已經講了原因（#2651 N-2），灰帶不再寫
    */
   protected readonly checkinDisabledReason = computed(() => {
     const people = this.rosterPeople();
-    if (people.length === 0) {
-      return (this.workbench()?.sessions.length ?? 0) === 0 ? '今天沒有課' : '今天沒有要來的學生';
-    }
     if (people.every((p) => p.state === 'arrived')) return '今天要來的都到了';
     if (people.every((p) => p.state === 'on_leave')) return '今天要來的都請假了';
     return '今天要來的都到了或請假了';
   });
-  protected readonly leaveSecondary = computed(() => ({
-    label: '櫃台代刷到班',
-    mobileLabel: '櫃台代刷',
-    icon: 'pi pi-check',
-    disabled: this.checkinDisabled(),
-    disabledReason: this.checkinDisabledReason(),
-  }));
+  /**
+   * 代刷沒對象時**不畫這顆**（#2680）：停用的鈕在托盤上看起來可按、原因只在 title（觸控與讀屏都拿不到）。
+   * 托盤縮成只有「登記請假」；原因由色面或灰帶那一行講。名單有人變回「還沒到」時鈕自動回來
+   */
+  protected readonly leaveSecondary = computed(() =>
+    this.checkinDisabled()
+      ? null
+      : { label: '櫃台代刷到班', mobileLabel: '櫃台代刷', icon: 'pi pi-check' },
+  );
 
   /** 登記請假的彈窗（#2037）：原生 <dialog>，從工具列或「該到沒到」的列打開 */
   private readonly phoneLeaveDialog = viewChild<ElementRef<HTMLDialogElement>>('phoneLeaveDialog');
@@ -490,11 +489,21 @@ export class DashboardComponent {
     return sessions.length > 0 && sessions.every((s) => s.status === 'cancelled') ? sessions : [];
   });
 
-  protected readonly rosterSummary = computed(() => {
+  /**
+   * 「要來」與「已到」只有這一份算法（#2707）：頁首那句與名冊摘要都吃它，永遠相等。
+   * 要來＝名冊上沒請假的人；已到＝名冊上已打卡的人 —— 不在應到名單的到班（沒課、他校）兩邊都不算。
+   */
+  private readonly rosterCounts = computed(() => {
     const people = this.rosterPeople();
+    return {
+      expected: people.filter((p) => p.state !== 'on_leave').length,
+      arrived: people.filter((p) => p.state === 'arrived').length,
+    };
+  });
+
+  protected readonly rosterSummary = computed(() => {
     // #2621 C-03：完整短句；請假另有一列，這裡不再寫「請假 0」
-    const arrived = people.filter((p) => p.state === 'arrived').length;
-    const expected = people.filter((p) => p.state !== 'on_leave').length;
+    const { expected, arrived } = this.rosterCounts();
     return `應到 ${expected} 位，已到 ${arrived} 位`;
   });
 
@@ -679,16 +688,6 @@ export class DashboardComponent {
   protected readonly overdueSummary = signal<
     { count: number; amount: number } | typeof FAILED | null
   >(null);
-  /** API 回的「跨校逾期帳單」張數；`null`＝還不知道／API 沒給／讀取失敗（都不畫那一行） */
-  private readonly crossCampusOverdue = signal<number | null>(null);
-  /**
-   * 財務卡下方「另有 N 張跨校帳單不在此分校統計內」的 N；**不該畫時是 `null`**：
-   * 還沒有分校可選（儀表板 #2259 起沒有「全部分校」，只剩這種 null）、欄位缺、N = 0。
-   */
-  protected readonly crossCampusNote = computed(() => {
-    const count = this.crossCampusOverdue();
-    return this.campusCtx.id() !== null && count !== null && count > 0 ? count : null;
-  });
   protected readonly canSeeOverdue = computed(() => this.auth.hasPermission('manage_finance'));
   protected readonly overdueRoute = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
   protected readonly studentRoute = RoutesCatalog.ADMIN_STUDENT_DETAIL.absolutePath;
@@ -842,11 +841,12 @@ export class DashboardComponent {
     // #2621 C-02：沒有要來的人時講原因，不寫「已經到了 0 位」
     const allCancelled = sessions.length > 0 && sessions.every((s) => s.status === 'cancelled');
     if (board.mode === 'daily_checkin') {
-      if (board.expected.length === 0) {
+      const { expected, arrived } = this.rosterCounts();
+      if (expected === 0) {
         if (sessions.length === 0) return '今天沒有排課。';
         return allCancelled ? '今天的課都停了。' : '今天沒有要來的學生。';
       }
-      return `今天 ${board.expected.length} 人要來，已經到了 ${board.arrived.length} 位。`;
+      return `今天 ${expected} 人要來，已經到了 ${arrived} 位。`;
     }
     if (allCancelled) return '今天的課都停了。';
 
@@ -927,18 +927,11 @@ export class DashboardComponent {
 
       // 逾期帳單（D6）：張數與金額由伺服器加總，列表只取前幾筆
       this.bind(
-        () => {
-          this.overdueSummary.set(null);
-          this.crossCampusOverdue.set(null);
-        },
+        () => this.overdueSummary.set(null),
         (campusId) => this.invoicesService.summary({ campusId }),
         (res) => {
           this.overdueSummary.set(
             res === FAILED ? FAILED : { count: res.overdue.count, amount: res.overdue.outstanding },
-          );
-          // 失敗清成 null：摘要可以重試了（#2621 C-29，待處理那一列的重試），同分校 N>0 → 失敗 → 那一行消失（#1585 二讀）
-          this.crossCampusOverdue.set(
-            res === FAILED ? null : (res.crossCampusOverdue?.count ?? null),
           );
         },
         this.todoRefresh,

@@ -30,6 +30,7 @@ const ses = (date: string, over: Partial<ParentSession> = {}): ParentSession => 
   campusName: '中正校',
   usesContactBook: false,
   campusPhone: null,
+  campusBusinessHours: null,
   classroomName: null,
   teacherName: '王',
   isSubstitute: false,
@@ -428,6 +429,28 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
     expect(el().querySelector('[data-part="campus-phone"]')).toBeNull();
   });
 
+  it('課堂詳情：分校填了營業時間 → 電話下一列寫出來；沒填 → 沒有那一列（#2677）', () => {
+    create();
+    const dialog = el().querySelector('dialog')! as HTMLDialogElement;
+    dialog.showModal = vi.fn();
+    const c = fixture.componentInstance as unknown as { open: (d: unknown) => void };
+    c.open({
+      kind: 'session',
+      session: ses(TODAY, {
+        campusPhone: '02-2930-1234',
+        campusBusinessHours: '週一至週五 14:00–21:00',
+      }),
+    });
+    fixture.detectChanges();
+    expect(el().querySelector('[data-part="campus-hours"]')?.textContent?.trim()).toBe(
+      '週一至週五 14:00–21:00',
+    );
+
+    c.open({ kind: 'session', session: ses(TODAY, { campusPhone: '02-2930-1234' }) });
+    fixture.detectChanges();
+    expect(el().querySelector('[data-part="campus-hours"]')).toBeNull();
+  });
+
   it('詳情對話框：共用殼的 h2 是可及名稱、副標是日期時段；動作在 sticky 底部（#2290）', () => {
     create();
     const dialog = el().querySelector('dialog')! as HTMLDialogElement;
@@ -546,6 +569,24 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(setActiveChild).toHaveBeenCalledWith('child-2');
     });
 
+    it('#2693 全家今天：其他孩子今天的課請假 → 寫「請假」，不寫幾點有課', () => {
+      create({
+        kids: KIDS,
+        dueByChild: { 'child-1': 0, 'child-2': 0 },
+        sessions: (id) =>
+          of({
+            data: [
+              ses(TODAY, {
+                startTime: '16:00:00',
+                attendance: id === 'child-2' ? { status: 'on_leave', checkedInAt: null } : null,
+              }),
+            ],
+          }),
+      });
+      const line = el().querySelector('.dashboard__family-today')!;
+      expect(line.textContent?.replace(/\s+/g, '')).toBe('其他孩子今天林子豪請假');
+    });
+
     it('#2651 N-16 全家今天：某個孩子的課讀不到 → 那位不畫（不能說成「沒有課」），讀得到的照常', () => {
       create({
         kids: [...KIDS, { id: 'child-3', name: '林子安' }],
@@ -575,6 +616,30 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(el().querySelector('.dashboard__pay-note')?.textContent?.trim()).toBe(
         '只算林子晴的帳單',
       );
+    });
+
+    it('#2677 多孩子待繳條：電話後面接營業時間一行；沒填就不接', () => {
+      create({
+        kids: KIDS,
+        sessions: () =>
+          of({
+            data: [
+              ses(TODAY, {
+                campusPhone: '02-2930-1234',
+                campusBusinessHours: '週一至週五 14:00–21:00',
+              }),
+            ],
+          }),
+      });
+      expect(
+        el().querySelector('.dashboard__pay-note')?.textContent?.replace(/\s+/g, ' ').trim(),
+      ).toBe('只算林子晴的帳單 · 有疑問打給中正校 02-2930-1234（週一至週五 14:00–21:00）');
+      TestBed.resetTestingModule();
+      create({
+        kids: KIDS,
+        sessions: () => of({ data: [ses(TODAY, { campusPhone: '02-2930-1234' })] }),
+      });
+      expect(el().querySelector('[data-testid="pay-note-hours"]')).toBeNull();
     });
 
     it('#2651 H10 單一孩子：待繳條不畫那一行', () => {

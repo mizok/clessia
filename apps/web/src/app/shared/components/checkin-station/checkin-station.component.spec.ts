@@ -119,6 +119,20 @@ describe('CheckinStationComponent（#1127）', () => {
     expect(q('checkin-result')?.querySelector('.pi-calendar-minus')).not.toBeNull();
   });
 
+  it('有結果（成功或失敗）時結果卡視覺置頂：order-first，不必捲過鏡頭與表單（#2709）', async () => {
+    const { q, type } = await setup(vi.fn(() => of(confirmation)));
+    await type('stu-1');
+    expect(q('checkin-result')?.className).toContain('order-first');
+  });
+
+  it('失敗卡也視覺置頂：order-first（#2709）', async () => {
+    const { q, type } = await setup(
+      vi.fn(() => throwError(() => new HttpErrorResponse({ status: 404 }))),
+    );
+    await type('stu-1');
+    expect(q('checkin-failure')?.className).toContain('order-first');
+  });
+
   it(`${RESULT_SECONDS} 秒後自動回到掃描；「下一位」立刻回去`, async () => {
     vi.useFakeTimers();
     const { q, type, click, fixture } = await setup(vi.fn(() => of(confirmation)));
@@ -263,12 +277,15 @@ describe('CheckinStationComponent —— 相機', () => {
     expect(el.querySelector('[data-testid="checkin-camera-open"]')).toBeNull();
   });
 
-  it('權限被拒：步驟說明＋「重新要求權限」，按了再要一次', async () => {
+  it('權限被拒：標題＋一句怎麼開＋「重試」，按了再要一次；沒有分步清單（#2709）', async () => {
     getUserMedia.mockRejectedValueOnce(new DOMException('no', 'NotAllowedError'));
-    const { el, click, fixture } = await setup(vi.fn(), { camera: 'auto' });
+    const { el, q, click, fixture } = await setup(vi.fn(), { camera: 'auto' });
     await settle(fixture);
 
     expect(el.textContent).toContain('鏡頭沒有開');
+    expect(el.textContent).toContain('到瀏覽器的網站設定把相機改成「允許」，再按重試。');
+    expect(q('checkin-camera-retry')?.textContent).toContain('重試');
+    expect(el.querySelector('[data-testid="checkin-camera-denied"] ol')).toBeNull();
     click('checkin-camera-retry');
     await settle(fixture);
 

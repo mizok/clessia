@@ -55,7 +55,9 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
       return id;
     };
     // userId 是 ba_user 的 FK；契約不建使用者（c2），所以用 null 不行 —— 借 seed 裡任一個
-    const [user] = await q<{ id: string }>(`SELECT id FROM ba_user LIMIT 1`);
+    const [user] = await q<{ id: string }>(
+      `SELECT id FROM ba_user WHERE email LIKE '%@demo.clessia.app' ORDER BY email LIMIT 1`,
+    );
     const actor = { orgId, userId: user!.id, scope: null as readonly string[] | null };
     return { orgId, campusId, student, actor };
   }

@@ -8,6 +8,7 @@ import {
   isLineInAppBrowser,
 } from '@core/auth-providers.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
+import { providerButtonLabel } from './provider-label';
 
 /**
  * 登入鍵組（LINE／Google）。**品牌面（手機第一屏）與表單面（桌機右側）共用同一份** ——
@@ -38,8 +39,11 @@ export class LoginButtonsComponent {
     return url.toString();
   })();
   protected readonly names = PROVIDER_NAMES;
-  /** 兩顆鍵都畫得出來時，才需要提醒「用你當初綁的那一個」 */
-  protected readonly showWhichHint = computed(() => this.providers().length > 1 && !this.inLineApp);
+  /** 兩家都有時提醒「用你當初綁的那一個」。LINE 內也要（#2679）：Google 那顆是外開連結，仍是一個選項 */
+  protected readonly showWhichHint = computed(() => this.providers().length > 1);
+  /** 鍵上的字：錯誤訊息也讀同一份（#2679） */
+  protected readonly lineLabel = providerButtonLabel('line', this.inLineApp);
+  protected readonly googleLabel = providerButtonLabel('google', this.inLineApp);
   /** 正在前往哪一家（按鈕上寫「前往 ○○...」）；null＝沒有在送出 */
   protected readonly submitting = signal<ProviderId | null>(null);
   protected readonly error = signal<string | null>(null);

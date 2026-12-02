@@ -41,7 +41,7 @@
       <strong class="font-semibold">{{ todayLabel() }}</strong>
     </p>
     @if (canPhoneLeave() && checkinDisabled() && !nobodyExpected()) {
-      <!-- #2621 C-25：停用的代刷鈕為什麼不能按，寫出來（title 只有滑鼠看得到）。
+      <!-- #2621 C-25／#2680：代刷鈕不畫時，為什麼不用代刷寫在這一行（讀屏讀得到）。
            #2651 N-2：今天沒人要來時帶上已講原因，這裡不再說一次 -->
       <p class="m-0 text-md text-zinc-600" data-testid="checkin-disabled-reason">
         {{ checkinDisabledReason() }}，不用代刷
@@ -62,16 +62,17 @@
         (primaryClick)="openPhoneLeave()"
         (secondaryClick)="openCheckinStation()"
       >
-        <button
-          type="button"
-          class="tbar-control hidden cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 min-[640.02px]:inline-flex disabled:cursor-not-allowed disabled:opacity-50"
-          data-testid="desktop-checkin"
-          [disabled]="checkinDisabled()"
-          [attr.title]="checkinDisabled() ? checkinDisabledReason() : null"
-          (click)="openCheckinStation()"
-        >
-          <i class="pi pi-check text-lg" aria-hidden="true"></i>櫃台代刷到班
-        </button>
+        <!-- #2680：沒對象時不畫（不留停用鈕），原因在色面或灰帶那一行 -->
+        @if (!checkinDisabled()) {
+          <button
+            type="button"
+            class="tbar-control hidden cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 min-[640.02px]:inline-flex"
+            data-testid="desktop-checkin"
+            (click)="openCheckinStation()"
+          >
+            <i class="pi pi-check text-lg" aria-hidden="true"></i>櫃台代刷到班
+          </button>
+        }
         <button
           type="button"
           class="tbar-control hidden cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 min-[640.02px]:inline-flex"
@@ -696,14 +697,5 @@
     </details>
 
     <!-- #2651 N-1：逾期帳單只在待處理那一列（數字與金額、到帳單頁篩逾期），這裡不再畫摺疊列 -->
-    @if (canSeeOverdue()) {
-      <!-- 選了分校時：被判準排除的跨校逾期單（#1314 DB-campus）。N 由 API 給，前端不猜 -->
-      @let crossCampus = crossCampusNote();
-      @if (crossCampus !== null) {
-        <p class="m-0 px-1 text-sm text-zinc-600" data-testid="cross-campus-note">
-          另有 {{ crossCampus }} 張跨校帳單不在此分校統計內
-        </p>
-      }
-    }
   </div>
 </div>

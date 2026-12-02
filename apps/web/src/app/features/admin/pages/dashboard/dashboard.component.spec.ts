@@ -515,6 +515,57 @@ describe('DashboardComponent（管理端）', () => {
       );
     });
 
+    it('頁首與名冊摘要同一個口徑：請假的不算要來、不在應到名單的到班不算已到（#2707）', async () => {
+      await setup({
+        mode: 'daily_checkin',
+        workbenchExpected: [
+          expectedStudent({ studentId: 'a' }),
+          expectedStudent({ studentId: 'b' }),
+          expectedStudent({ studentId: 'c' }),
+        ],
+        workbenchArrived: [
+          { studentId: 'a', checkedInAt: `${TODAY}T01:00:00Z`, checkinId: 'k1' },
+          // 沒課的人到班：不在應到名單
+          { studentId: 'outsider', checkedInAt: `${TODAY}T01:05:00Z`, checkinId: 'k2' },
+        ],
+        workbenchOnLeave: [
+          {
+            studentId: 'c',
+            studentName: '丙',
+            startDate: TODAY,
+            endDate: TODAY,
+            submittedByRole: 'parent',
+          },
+        ],
+      });
+
+      const text = el().textContent ?? '';
+      expect(text).toContain('今天 2 人要來，已經到了 1 位。');
+      expect(text).toContain('應到 2 位，已到 1 位');
+    });
+
+    it('要來的人全部請假 → 頁首走「今天沒有要來的學生。」，不寫「0 人要來」（#2707）', async () => {
+      await setup({
+        mode: 'daily_checkin',
+        todaySessions: [session()] as never,
+        workbenchExpected: [expectedStudent({ studentId: 'c' })],
+        workbenchOnLeave: [
+          {
+            studentId: 'c',
+            studentName: '丙',
+            startDate: TODAY,
+            endDate: TODAY,
+            submittedByRole: 'parent',
+          },
+        ],
+      });
+
+      const band = (el().querySelector('app-page-open') as HTMLElement).textContent!;
+      expect(band).toContain('今天沒有要來的學生。');
+      expect(band).not.toContain('人要來');
+      expect(band).not.toContain('已經到了');
+    });
+
     it('橘帶不等其他請求 —— 聚合端點一到就先渲染', async () => {
       await setup({ onlySessions: true, todaySessions: [session(), session({ eventId: 'e2' })] });
 
@@ -946,7 +997,7 @@ describe('DashboardComponent（管理端）', () => {
         expect(desk().nativeElement.querySelector('h2').textContent).toContain('櫃台代刷到班');
       });
 
-      it('沒有可代刷的人（都到了或請假了）：鈕直接停用、有說明，點了不開窗（#2387）', async () => {
+      it('#2680 沒有可代刷的人（都到了或請假了）：桌機與托盤都不畫代刷鈕，原因寫在灰帶，點不開窗', async () => {
         await board({
           workbenchExpected: [
             expectedStudent({ studentId: 'here', studentName: '已到生' }),
@@ -965,45 +1016,33 @@ describe('DashboardComponent（管理端）', () => {
             },
           ],
         });
-        const btn = q('desktop-checkin') as HTMLButtonElement;
-        expect(btn.disabled).toBe(true);
-        expect(btn.title).toBe('今天要來的都到了或請假了');
-        // #2621 C-25：理由寫在工具列上，不只在 title
+        expect(q('desktop-checkin')).toBeNull();
+        // 手機托盤只剩「登記請假」（page-actions 的 secondary 是 null）
+        expect(component['leaveSecondary']()).toBeNull();
+        // 理由寫在灰帶那一行（觸控、讀屏都拿得到）
         expect(q('checkin-disabled-reason')!.textContent!.trim()).toBe(
           '今天要來的都到了或請假了，不用代刷',
-        );
-        // 手機托盤同一份（page-actions 的 secondary）
-        expect(component['leaveSecondary']()).toEqual(
-          expect.objectContaining({ disabled: true, disabledReason: '今天要來的都到了或請假了' }),
         );
         component['openCheckinStation']();
         fixture.detectChanges();
         expect(desk()).toBeNull();
       });
 
-      it('停用理由依狀態（#2621 C-25）：今天沒課／沒有要來的／都到了／都請假了', async () => {
-        // 工具列那一行、桌機鈕的 title、手機托盤的 disabledReason 三處同一句
+      it('#2680 沒對象的三態：沒課／沒人要來 → 不畫鈕也不寫灰帶；都到了／都請假了 → 不畫鈕、灰帶寫原因', async () => {
+        const noButton = () => {
+          expect(q('desktop-checkin')).toBeNull();
+          expect(component['leaveSecondary']()).toBeNull();
+        };
         const reason = () => {
-          const line = q('checkin-disabled-reason')?.textContent?.trim();
-          const said = line?.replace(/，不用代刷$/, '');
-          expect((q('desktop-checkin') as HTMLButtonElement).title).toBe(said);
-          expect(component['leaveSecondary']()).toEqual(
-            expect.objectContaining({ disabled: true, disabledReason: said }),
-          );
-          return line;
+          noButton();
+          return q('checkin-disabled-reason')?.textContent?.trim();
         };
-        // #2651 N-2：今天沒人要來時帶上已講原因，工具列不再寫；鈕照舊停用、title 照舊
-        const titleOnly = () => {
-          expect(q('checkin-disabled-reason')).toBeNull();
-          const btn = q('desktop-checkin') as HTMLButtonElement;
-          expect(btn.disabled).toBe(true);
-          return btn.title;
-        };
+        // #2651 N-2：今天沒人要來時帶上已講原因，灰帶不再寫
         await board({ todaySessions: [] });
-        expect(titleOnly()).toBe('今天沒有課');
+        expect(reason()).toBeUndefined();
         TestBed.resetTestingModule();
         await board();
-        expect(titleOnly()).toBe('今天沒有要來的學生');
+        expect(reason()).toBeUndefined();
         TestBed.resetTestingModule();
         await board({
           workbenchExpected: [expectedStudent()],
@@ -1028,11 +1067,13 @@ describe('DashboardComponent（管理端）', () => {
         expect(reason()).toBe('今天要來的都請假了，不用代刷');
       });
 
-      it('有人可代刷：鈕可以按、沒有停用說明（#2387）', async () => {
+      it('有人可代刷：桌機鈕與托盤都在、可以按、沒有灰帶說明（#2387、#2680）', async () => {
         await openDesk();
         const btn = q('desktop-checkin') as HTMLButtonElement;
         expect(btn.disabled).toBe(false);
-        expect(btn.getAttribute('title')).toBeNull();
+        expect(component['leaveSecondary']()).toEqual(
+          expect.objectContaining({ mobileLabel: '櫃台代刷' }),
+        );
         expect(q('checkin-disabled-reason')).toBeNull();
         expect(desk()).not.toBeNull();
       });
@@ -1527,59 +1568,6 @@ describe('DashboardComponent（管理端）', () => {
       expect(workbenchMock).toHaveBeenCalledTimes(2);
       expect(component['todaySessions']()).not.toBeNull();
       expect(component['todayLeaves']()).not.toBeNull();
-    });
-
-    describe('跨校帳單一行（階段②）', () => {
-      const note = () => q('cross-campus-note');
-      /** 選分校＋讓 summary 回 `crossCampusOverdue` */
-      async function open(cross: { count: number } | undefined) {
-        await setup({ permissions: FIN, overdue: { count: 2, amount: 900 } });
-        summaryMock.mockReturnValue(
-          of({
-            overdue: { count: 2, outstanding: 900 },
-            ...(cross ? { crossCampusOverdue: cross } : {}),
-          }),
-        );
-        campusCtx().select('campus-1');
-        fixture.detectChanges();
-      }
-
-      for (const [count, text] of [
-        [0, null],
-        [1, '另有1張跨校帳單不在此分校統計內'],
-        [2, '另有2張跨校帳單不在此分校統計內'],
-      ] as const) {
-        it(`N = ${count}：${text ? '印出張數' : '不印'}`, async () => {
-          await open({ count });
-          expect(note()?.textContent?.replace(/\s+/g, '') ?? null).toBe(text);
-        });
-      }
-
-      it('API 沒給欄位（尚未部署）不畫，不是畫 0', async () => {
-        await open(undefined);
-        expect(note()).toBeNull();
-      });
-
-      it('換分校先清掉（不拿 A 校的 N 配 B 校）；摘要讀取失敗也不畫', async () => {
-        await open({ count: 2 });
-        expect(note()).not.toBeNull();
-        summaryMock.mockReturnValueOnce(NEVER);
-        campusCtx().select('campus-2');
-        fixture.detectChanges();
-        expect(note()).toBeNull();
-
-        summaryMock.mockReturnValueOnce(throwError(() => new Error('boom')));
-        campusCtx().select('campus-3');
-        fixture.detectChanges();
-        expect(note()).toBeNull();
-      });
-
-      it('沒有 manage_finance 的人看不到財務卡，也看不到這一行', async () => {
-        await setup({ permissions: ['view_reports'] });
-        campusCtx().select('campus-1');
-        fixture.detectChanges();
-        expect(note()).toBeNull();
-      });
     });
 
     it('頂欄選了分校：作業台小字直接寫那間的名字，不從今天的資料推', async () => {

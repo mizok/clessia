@@ -48,7 +48,14 @@ const CATALOG: PublicCatalog = {
       teacherNicknames: [],
     },
   ],
-  campuses: [{ name: '信義校', phone: '02-2345-6789', address: '台北市信義區松仁路 1 號' }],
+  campuses: [
+    {
+      name: '信義校',
+      phone: '02-2345-6789',
+      address: '台北市信義區松仁路 1 號',
+      businessHours: null,
+    },
+  ],
 };
 
 const FILLED: Partial<FormValues> = {
@@ -215,6 +222,37 @@ describe('ApplicationFormComponent', () => {
     expect(
       (fixture.nativeElement as HTMLElement).querySelectorAll('[data-invalid="true"]').length,
     ).toBeGreaterThan(3);
+  });
+
+  it('#2677 結果畫面：分校填了營業時間 → 電話下面寫一行；沒填 → 沒有那一行', async () => {
+    const withHours = {
+      ...CATALOG,
+      campuses: [{ ...CATALOG.campuses[0], businessHours: '週一至週五 14:00–21:00' }],
+    };
+    const first = await setup('trial', { catalog: vi.fn().mockResolvedValue(withHours) });
+    first.fill({ preferredTimes: '週六下午' });
+    first.c.toggleTarget('co1', true);
+    await first.c.submit();
+    await first.settle();
+    expect(first.text()).toContain('週一至週五 14:00–21:00');
+    expect(
+      (first.fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="campus-hours"]')
+        ?.textContent?.trim(),
+    ).toBe('週一至週五 14:00–21:00');
+    TestBed.resetTestingModule();
+
+    const second = await setup('trial');
+    second.fill({ preferredTimes: '週六下午' });
+    second.c.toggleTarget('co1', true);
+    await second.c.submit();
+    await second.settle();
+    expect(second.text()).toContain('02-2345-6789');
+    // 沒填：整行不畫（不是畫一個空的）
+    expect(
+      (second.fixture.nativeElement as HTMLElement).querySelector('[data-testid="campus-hours"]'),
+    ).toBeNull();
+    expect(second.text()).not.toContain('未提供');
   });
 
   it('填好送出：帶 ALTCHA 解答送出，換成結果畫面（摘要、電話、地址）', async () => {

@@ -238,10 +238,32 @@ describe('GET /api/public/catalog', () => {
         name: '信義校',
         phone: '02-2345-6789',
         address: '台北市信義區松仁路 1 號',
+        // #2677：沒填營業時間 → null（成功畫面整行不畫）
+        businessHours: null,
         // #2695：沒傳門口照 → null（成功畫面那區只顯示電話）
         photoUrl: null,
       },
     ]);
+  });
+
+  it('campuses：填了營業時間就帶出（去空白）', async () => {
+    const db = createMultiOrgDb({
+      organizations: [{ id: ORG, slug: 'demo' }],
+      classes: [
+        cls(id(11), {
+          fee_template: { amount: 4500, billing_mode: 'monthly', is_active: true },
+          campuses: {
+            name: '信義校',
+            phone: '02-2345-6789',
+            address: null,
+            business_hours: ' 週一至週五 14:00–21:00 ',
+          },
+        }),
+      ],
+    });
+    const json = (await (await call(db, 'demo')).json()) as any;
+
+    expect(json.campuses[0].businessHours).toBe('週一至週五 14:00–21:00');
   });
 
   it('可快取一分鐘', async () => {
