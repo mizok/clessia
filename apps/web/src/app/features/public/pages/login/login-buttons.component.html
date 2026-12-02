@@ -28,7 +28,7 @@
         >
           <img class="block size-[18px]" src="assets/brand/line-logo.png" alt="" />
         </span>
-        使用 LINE 登入
+        {{ lineLabel }}
       }
     </button>
   } @else if (provider === 'google') {
@@ -41,7 +41,7 @@
       <a
         class="login__google-in-line flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-zinc-500 bg-white px-4 text-base leading-normal font-semibold text-zinc-700 no-underline hover:bg-[rgb(31_31_31/4%)]"
         [href]="externalUrl"
-        >用瀏覽器開啟，再用 Google 登入</a
+        >{{ googleLabel }}</a
       >
       <p class="login__google-in-line-hint m-0 text-sm leading-relaxed opacity-80">
         沒有跳出去的話：點右上角 ⋯，選「用預設瀏覽器開啟」。
@@ -64,7 +64,7 @@
             alt=""
             aria-hidden="true"
           />
-          使用 Google 帳戶登入
+          {{ googleLabel }}
         }
       </button>
     }
