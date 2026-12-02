@@ -76,7 +76,7 @@
           </div>
         }
         <!-- 其他孩子的待繳（#2621 C-19）：待繳條只算目前這個孩子，沒出現不等於全家沒欠款 -->
-        <div [class.mt-5]="!pay()"><app-sibling-dues /></div>
+        <app-sibling-dues />
       </div>
 
       @if (quietEmpty()) {

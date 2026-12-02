@@ -1283,7 +1283,7 @@ describe('PaymentsPage', () => {
     });
 
     // #1903：工具列控制項全部同高（tbar-control：手機 44／桌機 40），不再各自寫 h-9／size-11
-    it('工具列：開立帳單＝橘底 13px 粗、高度 tbar-control；匯出／操作紀錄＝白底框 zinc-300、方鈕 tbar-control-square', () => {
+    it('工具列：開立帳單＝橘底 13px 粗、高度 tbar-control；匯出＝白底框 zinc-300、方鈕 tbar-control-square；操作紀錄＝同框、高 tbar-control、帶字（#2651 H10）', () => {
       const create = Array.from(el().querySelectorAll('button')).find((b) =>
         b.textContent?.includes('開立帳單'),
       )!;
@@ -1301,11 +1301,15 @@ describe('PaymentsPage', () => {
       );
       expect(create.className).not.toMatch(/(^|\s)hidden(\s|$)/);
       expect(create.querySelector('span')!.className).toContain('max-wide:sr-only');
-      for (const label of ['匯出', '操作紀錄']) {
+      for (const [label, height] of [
+        ['匯出', 'tbar-control-square'],
+        ['操作紀錄', 'tbar-control'],
+      ] as const) {
         const b = el().querySelector(`button[aria-label="${label}"]`)!;
-        has(b, 'border-zinc-300', 'bg-white', 'tbar-control-square');
+        has(b, 'border-zinc-300', 'bg-white', height);
         expect(b.className).not.toMatch(/\b(wide:)?(h|size)-\d/);
       }
+      expect(el().querySelector('button[aria-label="操作紀錄"]')!.textContent).toContain('紀錄');
       // #2006：操作紀錄改成共用的時鐘圖示鈕，原本只裝它的「⋯」拿掉
       expect(
         el().querySelector('app-audit-log-button button[aria-label="操作紀錄"]'),
