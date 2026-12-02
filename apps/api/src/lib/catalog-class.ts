@@ -2,6 +2,7 @@ import { z } from '@hono/zod-openapi';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { fetchAllPages } from './fetch-all-pages';
+import { mediaUrl } from './media';
 import { isScheduleCurrentOrUpcoming, scheduleRangeOf } from './schedule-effective';
 import { DbUuidSchema } from './validation';
 
@@ -16,8 +17,8 @@ import { DbUuidSchema } from './validation';
 /** 兩邊都要的欄位。老師名只有家長目錄要，所以 `schedules` 的 teacher 由呼叫端決定要不要接 */
 export const catalogClassSelect = (scheduleExtra = '') => `
   id, name, grade_levels, max_students, is_active, end_date, is_recommended,
-  courses(id, name, description, is_active, grade_levels, subjects(name)),
-  campuses(name, phone, address),
+  courses(id, name, description, is_active, grade_levels, cover_path, subjects(name)),
+  campuses(name, phone, address, photo_path),
   schedules(weekday, start_time, end_time, effective_from, effective_to${scheduleExtra}),
   fee_template:fee_templates!default_fee_template_id(amount, billing_mode, is_active)
 `;
@@ -31,6 +32,8 @@ export const CatalogClassSchema = z.object({
   /** 科目名（`courses.subject_id → subjects.name`） */
   subject: z.string().nullable(),
   courseDescription: z.string().nullable(),
+  /** 課程封面網址（#2695）；null = 沒圖 */
+  coverUrl: z.string().nullable(),
   campusName: z.string().nullable(),
   /** 今天有效與還沒生效的每週時段（1=週一 … 7=週日；已結束的舊段不列，#1100 #22） */
   slots: z.array(
@@ -78,7 +81,7 @@ export const isOpenClass = (row: Row, today: string): boolean =>
   // 課程停用＝正在收掉（不能再開新班、排未來課），目錄不推它底下的班（#1243）
   one(row['courses'])?.['is_active'] !== false;
 
-export function toCatalogClass(row: Row, takenSeats: number, today: string) {
+export function toCatalogClass(row: Row, takenSeats: number, today: string, supabaseUrl: string) {
   const course = one(row['courses']);
   const feeTemplate = one(row['fee_template']);
   const maxStudents = row['max_students'] as number;
@@ -90,6 +93,8 @@ export function toCatalogClass(row: Row, takenSeats: number, today: string) {
     courseName: (course?.['name'] as string | undefined) ?? null,
     subject: (one(course?.['subjects'])?.['name'] as string | undefined) ?? null,
     courseDescription: (course?.['description'] as string | null | undefined) ?? null,
+    /** 課程封面（#2695）；null = 沒圖，卡片照原樣 */
+    coverUrl: mediaUrl(supabaseUrl, course?.['cover_path']),
     campusName: (one(row['campuses'])?.['name'] as string | undefined) ?? null,
     slots: liveSchedules(row, today).map((s) => ({
       weekday: s['weekday'] as number,

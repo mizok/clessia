@@ -12,6 +12,7 @@ import {
   toCatalogClass,
   type Row,
 } from '../../lib/catalog-class';
+import { mediaUrl, supabaseUrlOf } from '../../lib/media';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 
 /**
@@ -39,7 +40,13 @@ const PublicCatalogClassSchema = CatalogClassSchema.extend({
 }).openapi('PublicCatalogClass');
 
 const CampusContactSchema = z
-  .object({ name: z.string(), phone: z.string().nullable(), address: z.string().nullable() })
+  .object({
+    name: z.string(),
+    phone: z.string().nullable(),
+    address: z.string().nullable(),
+    /** 分校門口照（#2695）：成功畫面「到 X 找櫃台」幫家長認門口；null = 沒圖 */
+    photoUrl: z.string().nullable(),
+  })
   .openapi('PublicCatalogCampus');
 
 const ListResponseSchema = z
@@ -89,7 +96,7 @@ app.openapi(
     c.header('Cache-Control', 'public, max-age=60');
     const campuses = new Map<
       string,
-      { name: string; phone: string | null; address: string | null }
+      { name: string; phone: string | null; address: string | null; photoUrl: string | null }
     >();
     for (const row of classes) {
       const campus = one(row['campuses']);
@@ -98,6 +105,7 @@ app.openapi(
           name: campus['name'],
           phone: campus['phone'] ?? null,
           address: campus['address'] ?? null,
+          photoUrl: mediaUrl(supabaseUrlOf(c), campus['photo_path']),
         });
       }
     }
@@ -106,7 +114,7 @@ app.openapi(
       {
         data: classes
           .map((row) => ({
-            ...toCatalogClass(row, taken.get(row['id']) ?? 0, today),
+            ...toCatalogClass(row, taken.get(row['id']) ?? 0, today, supabaseUrlOf(c)),
             teacherNicknames: [
               ...new Set(
                 liveSchedules(row, today)

@@ -234,7 +234,13 @@ describe('GET /api/public/catalog', () => {
     const json = (await (await call(seed(), 'demo')).json()) as any;
 
     expect(json.campuses).toEqual([
-      { name: '信義校', phone: '02-2345-6789', address: '台北市信義區松仁路 1 號' },
+      {
+        name: '信義校',
+        phone: '02-2345-6789',
+        address: '台北市信義區松仁路 1 號',
+        // #2695：沒傳門口照 → null（成功畫面那區只顯示電話）
+        photoUrl: null,
+      },
     ]);
   });
 

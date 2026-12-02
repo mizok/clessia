@@ -80,6 +80,7 @@ select json_build_object(
     select json_agg(json_build_object(
       'id', p.id, 'org_id', p.org_id, 'campus_id', p.campus_id, 'name', p.name,
       'description', p.description, 'is_active', p.is_active, 'grade_levels', p.grade_levels,
+      'cover_path', p.cover_path,
       'created_at', p.created_at, 'updated_at', p.updated_at, 'subject_id', p.subject_id,
       'campuses', case when p.cp_id is null then null else json_build_object('name', p.cp_name) end,
       'subjects', case when p.s_id is null then null
