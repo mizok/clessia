@@ -106,6 +106,11 @@ export interface Invoice {
   payments: PaymentRecord[];
   createdAt: string;
   updatedAt: string;
+  /**
+   * #2651 N-10：這位學生的家長最近一次被聯絡（contact_logs 最新一筆，不綁帳單）。
+   * **只有列表帶**；沒聯絡過是 null，單張與收款回應沒有這個欄位（undefined）
+   */
+  lastContactAt?: string | null;
 }
 
 /** 帳單學生的一位家長（#1625 快速聯絡）。沒有留電話／email 是 null，不是整列消失 */
