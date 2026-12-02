@@ -97,6 +97,19 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     expect(card!.org_id).toBe(a.orgId);
   });
 
+  it('不能新開卡：批次裡「停用沒卡」不算需要新開，略過他、照印在學有卡的（#2706）', async () => {
+    const a = await org();
+    const [live, goneNoCard] = [await a.student(), await a.student('停用沒卡')];
+    await printCards(pool, a.actor, [live], true);
+    await q(`UPDATE students SET is_active = false WHERE id = $1`, [goneNoCard]);
+
+    const out = await printCards(pool, a.actor, [goneNoCard, live], false);
+    expect(out).toMatchObject({ ok: true });
+    expect(out.ok && out.skipped.map((x) => x.studentId)).toEqual([goneNoCard]);
+    expect(out.ok && out.cards.map((c) => c.studentId)).toEqual([live]);
+    expect(await cardsOf(goneNoCard)).toHaveLength(0);
+  });
+
   it('不能新開而有人沒卡：整批不動（有卡的那位也不算印過）', async () => {
     const a = await org();
     const [has, none] = [await a.student(), await a.student()];
