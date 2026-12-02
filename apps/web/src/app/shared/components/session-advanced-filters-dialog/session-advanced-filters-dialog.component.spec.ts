@@ -244,6 +244,7 @@ function buildCampus(id: string, name: string): Campus {
     isActive: true,
     paymentInfo: null,
     attendanceMode: null,
+    photoUrl: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
   };
@@ -261,6 +262,7 @@ function buildCourse(overrides: Partial<Course>): Course {
     description: null,
     isActive: true,
     gradeLevels: [],
+    coverUrl: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     ...overrides,

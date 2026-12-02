@@ -118,6 +118,7 @@
 @source './app/shared/components/chapter-head';
 @source './app/shared/components/filter-toggle';
 @source './app/shared/components/inline-notice';
+@source './app/shared/components/image-upload-field';
 @source './app/shared/components/empty-state';
 @source './app/shared/components/day-timeline';
 @source './app/shared/components/announcement-inbox';

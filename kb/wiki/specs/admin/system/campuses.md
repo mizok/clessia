@@ -3,7 +3,7 @@ title: 分校設定
 summary: 管理分校資訊與教室。
 category: spec
 status: active
-updated: 2026-10-21
+updated: 2026-12-02
 tags: [specs, admin, system, campuses]
 ---
 
@@ -37,6 +37,13 @@ tags: [specs, admin, system, campuses]
 
 照 A6 `settings.html#campuses` 的 `campusForm`（#1314 SE3）。A6 把帳戶畫成「收款銀行＋帳號」兩欄，
 使用者 10-21 裁不拆（[[architecture/a6-adoption-rules]] R5）。
+
+### 門口照片（#2695）
+
+- 編輯對話框地址下一列「門口照片」，灰字一行「家長報名完成時看得到，幫他們認門口」；家長在公開報名／試聽的完成畫面「到 X 找櫃台」那區看到
+- 選了檔就上傳（PNG／JPG、5 MB 以內），不等表單送出；有圖可〔換一張〕〔移除〕。失敗一行紅字，舊圖留著
+- 新增時還沒有分校 id，不出現上傳框，只寫「建立之後就能上傳照片」
+- 傳過或移除過照片，就算按取消也重讀列表。Storage 的做法見 [[architecture/media-storage]]
 
 ### 出勤模式設定
 
