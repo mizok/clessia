@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { BatchPaymentDialogComponent } from './batch-payment-dialog.component';
+import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 
 /**
  * #2651 N-9：同一位學生的幾張一次收。勾哪幾張、金額預設勾選的尚欠合計、依到期日先後沖；
@@ -132,6 +133,58 @@ describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
     expect(el.querySelectorAll('app-receipt-print')).toHaveLength(2);
     button('完成')!.click();
     expect(close).toHaveBeenCalledWith(true);
+  });
+
+  it('勾 3 張收完：〔列印收據〕印 3 份、一張一份、各自的收據號；被瀏覽器擋就停下來提示', async () => {
+    const paid = (i: Invoice, receiptNo: number) =>
+      ({
+        ...i,
+        netPaid: i.total,
+        status: 'paid',
+        payments: [
+          {
+            id: `p-${i.id}`,
+            kind: 'payment',
+            method: 'cash',
+            amount: i.total - i.netPaid,
+            paidAt: '2026-10-21',
+            note: null,
+            receiptNo,
+          },
+        ],
+      }) as unknown as Invoice;
+    const batch = vi.fn().mockReturnValue(
+      of({
+        data: [paid(FIRST, 101), paid(SECOND, 102), paid(LATE, 103)],
+        allocations: [
+          { invoiceId: 'a', amount: 2000, paymentId: 'p-a' },
+          { invoiceId: 'b', amount: 3000, paymentId: 'p-b' },
+          { invoiceId: 'c', amount: 3000, paymentId: 'p-c' },
+        ],
+      }),
+    );
+    const { render, c, button, add } = await mount(batch);
+    c.save();
+    render();
+    // 收據開新視窗印：替身記下每次印的是哪一份（那份的收據號）
+    const printed = { calls: [] as number[], allow: true };
+    const spy = vi.spyOn(ReceiptPrintComponent.prototype, 'print').mockImplementation(function (
+      this: ReceiptPrintComponent,
+    ) {
+      printed.calls.push((this as unknown as { receiptNo: () => number }).receiptNo());
+      return printed.allow;
+    });
+    button('列印收據')!.click();
+    expect(printed.calls).toEqual([101, 102, 103]);
+    expect(add).not.toHaveBeenCalled();
+
+    // 第一張就被擋：不再一直開，提示一次
+    printed.calls = [];
+    printed.allow = false;
+    button('列印收據')!.click();
+    expect(printed.calls).toHaveLength(1);
+    expect(add).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
   });
 
   it('送出失敗：toast 用伺服器的話（那是寫給行政的），表單留著', async () => {
