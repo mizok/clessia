@@ -25,6 +25,87 @@ export function assertLocalDatabaseUrl(url: string): string {
   return url;
 }
 
+/** 本機預設連線字串（supabase start 的 54322） */
+export const LOCAL_DATABASE_URL = 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
+
+export interface DemoTarget {
+  databaseUrl: string;
+  supabaseUrl: string;
+  supabaseKey: string;
+  remote: boolean;
+}
+
+const filled = (v: string | undefined): v is string => !!v && v.trim() !== '';
+
+/**
+ * db:demo 連哪裡（#2696）。**刻意不讀 DATABASE_URL** —— 那個名字在 ~/.zshenv 是正式站。
+ *
+ * - 沒有 `DEMO_ALLOW_REMOTE=1`：照舊只准本機。DB 用 `DEMO_DATABASE_URL`（預設 54322），
+ *   Storage 用 .dev.vars 的 SUPABASE_URL／SUPABASE_SECRET_KEY，**兩者的主機都要是本機**
+ * - 有 `DEMO_ALLOW_REMOTE=1`（擁有者重灌正式 demo 站用）：`DEMO_DATABASE_URL`、
+ *   `DEMO_SUPABASE_URL`、`DEMO_SUPABASE_SECRET_KEY` **三個都要有**，缺一（含空白）拒跑 ——
+ *   只給 DB 的話會「資料寫正式、圖傳本機」半套
+ */
+export function resolveDemoTarget(
+  env: Record<string, string | undefined>,
+  devVars: Record<string, string | undefined>,
+): DemoTarget {
+  if (env['DEMO_ALLOW_REMOTE'] === '1') {
+    const db = env['DEMO_DATABASE_URL'];
+    const url = env['DEMO_SUPABASE_URL'];
+    const key = env['DEMO_SUPABASE_SECRET_KEY'];
+    const missing = [
+      !filled(db) && 'DEMO_DATABASE_URL',
+      !filled(url) && 'DEMO_SUPABASE_URL',
+      !filled(key) && 'DEMO_SUPABASE_SECRET_KEY',
+    ].filter(Boolean);
+    if (missing.length) {
+      throw new Error(`DEMO_ALLOW_REMOTE=1 但缺 ${missing.join('、')}，拒跑`);
+    }
+    for (const u of [db!, url!]) {
+      try {
+        new URL(u);
+      } catch {
+        throw new Error('連線字串解析不了，拒跑');
+      }
+    }
+    return { databaseUrl: db!, supabaseUrl: url!, supabaseKey: key!, remote: true };
+  }
+  const databaseUrl = assertLocalDatabaseUrl(env['DEMO_DATABASE_URL'] ?? LOCAL_DATABASE_URL);
+  const supabaseUrl = devVars['SUPABASE_URL'] ?? 'http://127.0.0.1:54321';
+  let host = '';
+  try {
+    host = new URL(supabaseUrl).hostname;
+  } catch {
+    /* 落到下面拒跑 */
+  }
+  if (!LOCAL_HOSTS.has(host)) {
+    throw new Error(`.dev.vars 的 SUPABASE_URL 不是本機（${host || supabaseUrl}），拒跑`);
+  }
+  return {
+    databaseUrl,
+    supabaseUrl,
+    supabaseKey: devVars['SUPABASE_SECRET_KEY'] ?? '',
+    remote: false,
+  };
+}
+
+/**
+ * 課程封面（#2695）：六張都傳進 Storage，只把對得到課程名的寫進 `cover_path`。
+ * 國小作文、高中數學展示資料沒有這兩門課；國小數學／英文刻意不配圖，留著當「沒封面」的樣子（計畫席 12-03）。
+ */
+export const DEMO_COVERS: ReadonlyArray<{ file: string; course: string | null }> = [
+  { file: 'junior-math.jpg', course: '國中數學' },
+  { file: 'junior-english.jpg', course: '國中英文' },
+  { file: 'junior-chinese.jpg', course: '國中國文' },
+  { file: 'junior-science.jpg', course: '國中自然' },
+  { file: 'elementary-writing.jpg', course: null },
+  { file: 'senior-math.jpg', course: null },
+];
+
+/** 固定路徑 → 重跑是 upsert 同一個物件，不會越傳越多 */
+export const demoCoverPath = (orgId: string, file: string) => `${orgId}/courses/demo/${file}`;
+
 export interface StaffRow {
   userId: string;
   displayName: string;
