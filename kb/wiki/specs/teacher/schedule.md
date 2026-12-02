@@ -131,6 +131,8 @@ class-log-sheet 同形狀的 bottom sheet；**不塞進共用點名面板做 if/
 - 標題「到班名單」，副行「10/1 17:40 班名 · 分校 · 日到班：掃碼就算今天的課都到了」
 - 摘要「到 a／n · 請假 y」；每列＝學生名＋小字「16:12 掃碼到」／「還沒到」（今天）／「沒有到班紀錄」（過去）／「請假」
 - 今天的課，「還沒到」的列有「他到了」（見後端 ③）；按下去列變「17:40 到班（老師標記）」
+- **各列不互擋**（#2651 N-14）：一列送出中，別列照樣能按（各列自己的 loading）；同一列不送第二次。不做樂觀更新（寫入會流到家長端，先回再畫）
+- **復原**（#2651 N-14、#2626）：剛標好的列（不含掃碼搶先回 `alreadyCheckedIn` 的）右邊有文字鈕「復原」，**10 秒**後收起；讀屏念「已記 X 到班，10 秒內可復原」。按了列回「還沒到」＋「他到了」、念「已復原 X 的到班」；失敗一行「X：沒復原成功，請找行政更正。」（見後端 ④）
 - **到班來源**（#1100 #52）：小字照 `daily_checkins.source` 寫 —— `scan`＝「16:12 掃碼到」、`manual`＝「16:20 到班（人工標記）」（行政在儀表板標的也是這種）、這次自己按的＝「到班（老師標記）」、`NULL`（欄位出現之前的舊紀錄，不 backfill）＝只寫時間，不猜。來源由伺服器決定、不信前端：機台一律 scan、老師名單「他到了」一律 manual、行政 `POST /daily-checkins` 照 `source` 參數（掃碼站帶 scan；沒帶當 manual）。「他到了」時剛好已有人打過卡，照回應的 `checkInSource` 寫那一筆的來源。
 
 **後端（保留類：授權＋寫出勤，開 PR 前報計畫席讀 diff）**
@@ -145,6 +147,10 @@ class-log-sheet 同形狀的 bottom sheet；**不塞進共用點名面板做 if/
 3. 「他到了」：`POST /api/attendance/roster/{eventId}/check-in` `{ studentId }`。限制：老師須任課／代課該堂、
    **限當天**（台北日期）、學生須在該堂在籍、該堂分校是日到班；寫入**共用 `POST /api/daily-checkins` 的同一段邏輯**
    （抽成 lib，不寫第二份），`checked_in_by` = 老師。`/api/daily-checkins` 的掛載角色不動（老師不開放打整支）。
+4. 復原「他到了」（#2651 N-14）：`DELETE /api/attendance/roster/{eventId}/check-in/{studentId}`。擋的順序同 ③
+   （歸屬與點名責任 → 課堂／分校範圍 → 當天 → 日到班），再只認**這個學生當天、`source=manual`、`checked_in_by`＝我**
+   那一筆（否則 403 `NOT_YOURS`、沒有 404）。刪法與管理端 `DELETE /api/daily-checkins/:id` 共用 `removeDailyCheckin`；
+   稽核 `checkin_undo`。伺服器不限秒數（計畫席 12-02 裁）。
 
 **裁定（計畫席 10-22，三題都採預設）**
 

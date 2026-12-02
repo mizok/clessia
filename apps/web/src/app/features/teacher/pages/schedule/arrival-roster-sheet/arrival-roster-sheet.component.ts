@@ -16,6 +16,13 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
+/** 「他到了」之後能按「復原」的秒數（#2651 N-14） */
+const UNDO_SECONDS = 10;
+
+const with_ = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => new Set([...set, id]);
+const without = (set: ReadonlySet<string>, id: string): ReadonlySet<string> =>
+  new Set([...set].filter((x) => x !== id));
+
 /** 開到班名單需要的資料 —— 課堂卡上都有 */
 export interface ArrivalRosterInput {
   readonly eventId: string;
@@ -62,7 +69,14 @@ export class ArrivalRosterSheetComponent {
   protected readonly students = signal<RosterStudent[]>([]);
   /** 這次在名單上被老師記到班的人 —— 小字要說「老師標記」，不能說成掃碼 */
   protected readonly markedByMe = signal<ReadonlySet<string>>(new Set());
-  protected readonly marking = signal<string | null>(null);
+  /** 送出中的列（#2651 N-14：各列各自 loading、互不阻擋；同一列不送第二次） */
+  protected readonly marking = signal<ReadonlySet<string>>(new Set());
+  /** 剛標好、還能「復原」的列（10 秒內；伺服器只限當天＋自己標的，秒數是畫面的事） */
+  protected readonly undoable = signal<ReadonlySet<string>>(new Set());
+  protected readonly undoing = signal<ReadonlySet<string>>(new Set());
+  /** 讀屏念的那一句（role=status） */
+  protected readonly announce = signal('');
+  private readonly undoTimers = new Map<string, ReturnType<typeof setTimeout>>();
   protected readonly markError = signal<string | null>(null);
 
   protected readonly summary = computed(() => {
@@ -76,6 +90,7 @@ export class ArrivalRosterSheetComponent {
 
   constructor() {
     this.load();
+    this.destroyRef.onDestroy(() => this.undoTimers.forEach((t) => clearTimeout(t)));
   }
 
   protected load(): void {
@@ -118,18 +133,19 @@ export class ArrivalRosterSheetComponent {
   }
 
   protected markArrived(s: RosterStudent): void {
-    if (this.marking()) return;
-    this.marking.set(s.studentId);
+    if (this.marking().has(s.studentId)) return;
+    this.marking.update((set) => with_(set, s.studentId));
     this.markError.set(null);
     this.attendance
       .checkIn(this.input.eventId, s.studentId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (res) => {
-          this.marking.set(null);
-          // 剛好在這之前掃了卡：照實顯示那一筆，不說成老師標記
+          this.marking.update((set) => without(set, s.studentId));
+          // 剛好在這之前掃了卡：照實顯示那一筆，不說成老師標記（也沒有東西可復原）
           if (!res.alreadyCheckedIn) {
-            this.markedByMe.update((set) => new Set([...set, s.studentId]));
+            this.markedByMe.update((set) => with_(set, s.studentId));
+            this.openUndo(s);
           }
           this.students.update((list) =>
             list.map((row) =>
@@ -140,13 +156,59 @@ export class ArrivalRosterSheetComponent {
           );
         },
         error: (err: { error?: { code?: string; error?: string } }) => {
-          this.marking.set(null);
+          this.marking.update((set) => without(set, s.studentId));
           // 已在別校掃過卡（409）：再按一次也一樣，照實說；其他失敗才請他重按
           this.markError.set(
             err?.error?.code === 'CHECKED_IN_ELSEWHERE'
               ? `${s.studentName}：${err.error.error ?? '今天已在別校掃過卡'}，這裡記不了到班。`
               : `沒記到 ${s.studentName} 的到班，請再按一次。`,
           );
+        },
+      });
+  }
+
+  private openUndo(s: RosterStudent): void {
+    clearTimeout(this.undoTimers.get(s.studentId));
+    this.undoable.update((set) => with_(set, s.studentId));
+    this.announce.set(`已記 ${s.studentName} 到班，${UNDO_SECONDS} 秒內可復原`);
+    this.undoTimers.set(
+      s.studentId,
+      setTimeout(() => this.closeUndo(s.studentId), UNDO_SECONDS * 1000),
+    );
+  }
+
+  private closeUndo(id: string): void {
+    clearTimeout(this.undoTimers.get(id));
+    this.undoTimers.delete(id);
+    this.undoable.update((set) => without(set, id));
+  }
+
+  /** 「他到了」按錯了：撤回那一筆，列回「還沒到」＋「他到了」 */
+  protected undo(s: RosterStudent): void {
+    if (this.undoing().has(s.studentId)) return;
+    this.undoing.update((set) => with_(set, s.studentId));
+    this.markError.set(null);
+    this.attendance
+      .undoCheckIn(this.input.eventId, s.studentId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.undoing.update((set) => without(set, s.studentId));
+          this.closeUndo(s.studentId);
+          this.markedByMe.update((set) => without(set, s.studentId));
+          this.students.update((list) =>
+            list.map((row) =>
+              row.studentId === s.studentId
+                ? { ...row, checkedInAt: null, checkInSource: null }
+                : row,
+            ),
+          );
+          this.announce.set(`已復原 ${s.studentName} 的到班`);
+        },
+        error: () => {
+          this.undoing.update((set) => without(set, s.studentId));
+          this.closeUndo(s.studentId);
+          this.markError.set(`${s.studentName}：沒復原成功，請找行政更正。`);
         },
       });
   }

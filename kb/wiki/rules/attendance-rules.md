@@ -3,7 +3,7 @@ title: 出勤與請假規則
 summary: 本文件整理 PRD 8.3-8.4，定義出勤模式、系統推算邏輯、人工修改權限與請假處理規則，作為到班/點名模組的核心行為準則。
 category: rule
 status: active
-updated: 2026-11-13
+updated: 2026-12-02
 tags: [rules, attendance-rules]
 ---
 
@@ -25,6 +25,10 @@ tags: [rules, attendance-rules]
   效果跟掃碼一樣（同一支 `lib/daily-checkin-write.ts`）。限自己任課（含代課）、限當天、限該堂在籍、
   限日到班分校；**行政負責點名時不給**（掃碼會寫 `attendance_records`，等同出勤寫入，見第 3 節）。
   日到班的課老師端沒有逐堂「修改點名」，例外修正走管理端。
+- **老師撤回「他到了」（#2651 N-14、#2626）**：只撤**自己當天標的人工到班**（`source=manual` 且
+  `checked_in_by`＝自己）；掃碼的、行政或別的老師標的不能撤（403 `NOT_YOURS`，更正找行政）。撤法跟管理端
+  取消打卡同一支 `removeDailyCheckin`：刪打卡推算出來的出勤（`system`＋`present`）再刪打卡，不改成缺席（第 6 節）。
+  伺服器不限秒數（當天都可撤），畫面只在剛按完 10 秒內給「復原」。
 
 ### 1.2 課堂模式
 
