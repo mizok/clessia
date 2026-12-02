@@ -66,15 +66,21 @@ run('家長列表的分校範圍與 campusId（K4）', () => {
   const q = async <T>(text: string, values: unknown[] = []) =>
     (await pool!.query(text, values)).rows as T[];
   const fx = { c1: '', c2: '', k1: '', pa: '', pb: '', pab: '' };
-  /** parents 的 (user_id, org_id) 唯一：每位測試家長借一位 seed 既有使用者（c2 不寫 ba_*） */
+  /**
+   * parents 的 (user_id, org_id) 唯一：每位測試家長借一位 seed 既有使用者（c2 不寫 ba_*）。
+   * **只借 seed 的固定帳號（`@demo.clessia.app`）**：借全庫的話，並行時會借到別支契約建了又刪的暫時帳號，
+   * `parents.user_id` 的 FK 就紅（#2683）。也不自建 —— 一次建一百多個暫時帳號，換成別支「借全庫」的契約借到它們。
+   */
   let users: string[] = [];
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select r.user_id from user_roles r where r.role = 'admin' limit 1",
-    );
-    ctx.userId = admin!.user_id;
-    users = (await q<{ id: string }>('select id from ba_user order by id')).map((u) => u.id);
+    users = (
+      await q<{ id: string }>(
+        "select id from ba_user where email like '%@demo.clessia.app' order by id",
+      )
+    ).map((u) => u.id);
+    expect(users.length).toBeGreaterThanOrEqual(124); // 呼叫者 1＋三戶 3＋大量家長 120
+    ctx.userId = users.shift()!;
     ctx.orgId = (
       await q<{ id: string }>(
         "insert into organizations (name) values ('K4 契約：家長列表分校') returning id",
