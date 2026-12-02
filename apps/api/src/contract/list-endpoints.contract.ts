@@ -625,8 +625,19 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
   // 這條對真 DB 跑那條 SQL（欄位名、型別轉換、org 條件），替身驗不到
   it('成績匯出：帶 3000 個學生 id 也 200（.in() 有切批，不撞 URL 長度）', async () => {
     ctx.campusScope = null;
+    // 挑**有成績**的學生（#2673）：用 {student}（最早的報名）的話，挑到沒成績的就只剩標頭、下面的斷言紅
+    const { data: scored, error: scoredError } = await createClient(URL!, KEY!)
+      .from('academy_scores')
+      .select('student_id, students!inner(org_id)')
+      .eq('students.org_id', ctx.orgId)
+      .order('created_at')
+      .order('id')
+      .limit(1)
+      .single();
+    if (scoredError || !scored)
+      throw new Error(`seed 裡找不到有成績的學生：${scoredError?.message}`);
     const studentIds = [
-      ids['{student}']!,
+      scored.student_id as string,
       ...Array.from(
         { length: 2999 },
         (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
@@ -643,7 +654,7 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
     );
     expect(res.status, await res.clone().text()).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/csv');
-    // 那位真的學生有成績 → 不只有標頭（SQL 真的撈得到，不是空結果也綠）
+    // 那位學生有成績 → 不只有標頭（SQL 真的撈得到，不是空結果也綠）
     if (sqlPool) expect((await res.text()).split('\r\n').length).toBeGreaterThan(1);
   });
 

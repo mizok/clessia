@@ -99,6 +99,9 @@ run('GET /api/courses：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', (
         'user_id',
         (roles ?? []).map((r) => r.user_id as string),
       )
+      // 挑最早建立的（#2333 同一條規則）：不排序就是實體順序，別支契約的暫存機構也可能被挑到
+      .order('created_at')
+      .order('id')
       .limit(1)
       .single();
     if (error || !admin) throw new Error(`seed 裡找不到 admin：${error?.message}`);
@@ -236,7 +239,8 @@ run('GET /api/courses：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', (
 
   it('有資料可比（不是兩邊都空）：不受限時有課、有班數、有章節', async () => {
     const { body } = await hit('/api/courses?pageSize=0', true);
-    expect(body.data.length).toBeGreaterThan(10);
+    // #2673 起 demo 機構是兩個分校、8 門課（seed-demo 清掉了 seed.sql 的 121 門）
+    expect(body.data.length).toBeGreaterThan(5);
     expect(body.data.some((c) => c.activeClassCount > 0)).toBe(true);
     expect(body.summary.bySubject.length).toBeGreaterThan(1);
   });
