@@ -191,6 +191,11 @@ describe('ApplicationFormComponent', () => {
     await first.c.submit();
     await first.settle();
     expect(first.text()).toContain('週一至週五 14:00–21:00');
+    expect(
+      (first.fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="campus-hours"]')
+        ?.textContent?.trim(),
+    ).toBe('週一至週五 14:00–21:00');
     TestBed.resetTestingModule();
 
     const second = await setup('trial');
@@ -199,7 +204,10 @@ describe('ApplicationFormComponent', () => {
     await second.c.submit();
     await second.settle();
     expect(second.text()).toContain('02-2345-6789');
-    expect(second.text()).not.toContain('營業時間');
+    // 沒填：整行不畫（不是畫一個空的）
+    expect(
+      (second.fixture.nativeElement as HTMLElement).querySelector('[data-testid="campus-hours"]'),
+    ).toBeNull();
     expect(second.text()).not.toContain('未提供');
   });
 
