@@ -688,16 +688,22 @@ describe('SchedulePage', () => {
       expect(fixture.nativeElement.querySelector('h2').textContent).toContain('2 則聯絡簿沒寫');
     });
 
-    it('#2651 N-12 只有一天沒寫：連結寫那天、不寫「最早」；那天狀態點不是「完成」', async () => {
-      await setup({ attendanceResponsible: 'teacher' });
+    it('#2651 N-12 只有一天沒寫：連結寫那天、不寫「最早」；那天點完名的綠點降成「還沒點」灰', async () => {
+      await setup({
+        attendanceResponsible: 'teacher',
+        sessions: [row({ sessionId: '1', takenAt: `${TODAY}T02:30:00Z` })],
+      });
+      const todayTone = () =>
+        component['weekBar']().find((d: { dateStr: string }) => d.dateStr === TODAY)?.tone;
+      // 對照：沒有漏寫時那天是「點完名」—— 不然下面的 pending 可能只是本來就沒點
+      expect(todayTone()).toBe('done');
       (component as unknown as { missingByDate: { set: (m: Map<string, number>) => void } })[
         'missingByDate'
       ].set(new Map([[TODAY, 2]]));
       fixture.detectChanges();
       const btn = fixture.nativeElement.querySelector('[data-goto-missing]') as HTMLButtonElement;
       expect(btn.textContent).not.toContain('最早');
-      const today = component['weekBar']().find((d: { dateStr: string }) => d.dateStr === TODAY);
-      expect(today?.tone).not.toBe('done');
+      expect(todayTone()).toBe('pending');
     });
 
     it('#2651 tch-sched M H6 週條下有一行圖例：點完名／還沒點／漏點名／聯絡簿沒寫', async () => {
