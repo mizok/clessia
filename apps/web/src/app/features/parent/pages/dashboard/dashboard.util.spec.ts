@@ -29,6 +29,7 @@ const ses = (date: string, over: Partial<ParentSession> = {}): ParentSession => 
   campusName: '中正校',
   usesContactBook: false,
   campusPhone: null,
+  campusBusinessHours: null,
   classroomName: null,
   teacherName: '王老師',
   isSubstitute: false,

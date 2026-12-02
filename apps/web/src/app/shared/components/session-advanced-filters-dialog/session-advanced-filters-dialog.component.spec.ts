@@ -241,6 +241,7 @@ function buildCampus(id: string, name: string): Campus {
     name,
     address: null,
     phone: null,
+    businessHours: null,
     isActive: true,
     paymentInfo: null,
     attendanceMode: null,

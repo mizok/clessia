@@ -41,6 +41,7 @@ function session(over: Partial<ParentSession>): ParentSession {
     campusName: '文山旗艦校',
     usesContactBook: false,
     campusPhone: '02-2930-1234',
+    campusBusinessHours: '週一至週五 14:00–21:00',
     classroomName: null,
     teacherName: '游佩珊',
     isSubstitute: false,
@@ -91,6 +92,7 @@ const SESSIONS: ParentSession[] = [
     sessionId: 'off',
     date: '2026-10-10',
     status: 'cancelled',
+    campusBusinessHours: null, // #2677：沒填 → 那一列不出現
     className: '國三國文 A 班',
     changes: [
       {
@@ -415,10 +417,15 @@ describe('家長端課表 ScheduleComponent', () => {
     expect(
       host().querySelector<HTMLAnchorElement>('[data-part="campus-phone"] a')?.getAttribute('href'),
     ).toBe('tel:02-2930-1234');
+    // #2677：分校填了營業時間 → 電話下一列
+    expect(host().querySelector('[data-part="campus-hours"]')?.textContent?.trim()).toBe(
+      '週一至週五 14:00–21:00',
+    );
     // 代課沒有原因可顯示（API 只回停課原因，#1100 #46）
     expect(host().querySelector('[data-part="change-reason"]')).toBeNull();
     card('off').click();
     fixture.detectChanges();
+    expect(host().querySelector('[data-part="campus-hours"]')).toBeNull();
     expect(host().querySelector('[data-part="change-reason"]')!.textContent).toContain(
       '原因：颱風停課',
     );

@@ -212,6 +212,10 @@
               >{{ phone }}</a
             >
           </dd>
+          @if (s.campusBusinessHours; as hours) {
+            <dt class="text-zinc-600">營業時間</dt>
+            <dd class="m-0" data-part="campus-hours">{{ hours }}</dd>
+          }
         }
         <dt class="text-zinc-600">出勤</dt>
         <dd class="m-0" data-part="attendance">

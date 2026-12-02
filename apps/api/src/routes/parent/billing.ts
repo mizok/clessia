@@ -84,7 +84,14 @@ const ListResponseSchema = z
        * 在籍分校的電話（#2672）：「怎麼繳」沒帳戶資訊時退回「請洽櫃檯」帶得出撥號。
        * 只列有電話的分校、以電話去重；不在籍 → `[]`。
        */
-      contacts: z.array(z.object({ campusName: z.string(), phone: z.string() })),
+      contacts: z.array(
+        z.object({
+          campusName: z.string(),
+          phone: z.string(),
+          /** 營業時間（#2677）；null = 沒填 */
+          businessHours: z.string().nullable(),
+        }),
+      ),
       /**
        * 本學期已繳（#1314 PP1）。本學期＝涵蓋台北今天的收費期間（重疊取開始日最晚）；沒有 → null。
        * `paid`＝**明細掛在這一期**的非作廢帳單之淨收（收款－退款）—— 不是收款日落在期內：
@@ -170,7 +177,10 @@ async function readPaymentInfo(childDb: ChildDb, childId: string) {
   const [campuses, org] = await Promise.all([
     campusIds.length === 0
       ? Promise.resolve({ data: [], error: null })
-      : childDb.orgRef('campuses').select('id, name, payment_info, phone').in('id', campusIds),
+      : childDb
+          .orgRef('campuses')
+          .select('id, name, payment_info, phone, business_hours')
+          .in('id', campusIds),
     childDb.orgPaymentInfo(),
   ]);
 
@@ -179,15 +189,18 @@ async function readPaymentInfo(childDb: ChildDb, childId: string) {
     name: string;
     payment_info: string | null;
     phone: string | null;
+    business_hours: string | null;
   }>;
-  const contacts = new Map<string, string>();
+  const contacts = new Map<string, { campusName: string; businessHours: string | null }>();
   for (const r of campusRows) {
     const phone = r.phone?.trim();
-    if (phone && !contacts.has(phone)) contacts.set(phone, r.name);
+    if (phone && !contacts.has(phone)) {
+      contacts.set(phone, { campusName: r.name, businessHours: r.business_hours?.trim() || null });
+    }
   }
   return {
     error,
-    contacts: [...contacts].map(([phone, campusName]) => ({ campusName, phone })),
+    contacts: [...contacts].map(([phone, c]) => ({ phone, ...c })),
     entries: paymentInfoEntries(
       campusRows.map((r) => ({ name: r.name, paymentInfo: r.payment_info })),
       org.paymentInfo,

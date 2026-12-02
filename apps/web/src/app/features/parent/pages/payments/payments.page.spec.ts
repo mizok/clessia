@@ -464,8 +464,8 @@ describe('PaymentsPage', () => {
     const how = openHow(
       [],
       [
-        { campusName: '文山旗艦校', phone: '02-2930-1234' },
-        { campusName: '中正', phone: '02-2311-0000' },
+        { campusName: '文山旗艦校', phone: '02-2930-1234', businessHours: null },
+        { campusName: '中正', phone: '02-2311-0000', businessHours: null },
       ],
     );
     expect(how?.querySelector('.payments__how-fallback')?.textContent?.trim()).toBe(
@@ -479,10 +479,30 @@ describe('PaymentsPage', () => {
     expect(rows[0].querySelector('a')?.getAttribute('href')).toBe('tel:02-2930-1234');
   });
 
+  it('#2677 分校有營業時間：寫在電話後面；沒填的那間不寫、也不寫「未提供」', () => {
+    const how = openHow(
+      [],
+      [
+        {
+          campusName: '文山旗艦校',
+          phone: '02-2930-1234',
+          businessHours: '週一至週五 14:00–21:00',
+        },
+        { campusName: '中正', phone: '02-2311-0000', businessHours: null },
+      ],
+    );
+    const rows = [...how!.querySelectorAll('[data-testid="how-contact"]')];
+    expect(rows[0].querySelector('[data-testid="how-hours"]')?.textContent?.trim()).toBe(
+      '· 週一至週五 14:00–21:00',
+    );
+    expect(rows[1].querySelector('[data-testid="how-hours"]')).toBeNull();
+    expect(rows[1].textContent).not.toContain('未提供');
+  });
+
   it('有帳戶資訊時不畫請洽櫃檯與電話', () => {
     const how = openHow(
       [{ campusName: null, text: '台銀 004' }],
-      [{ campusName: '文山旗艦校', phone: '02-2930-1234' }],
+      [{ campusName: '文山旗艦校', phone: '02-2930-1234', businessHours: null }],
     );
     expect(how?.querySelector('.payments__how-fallback')).toBeNull();
     expect(how?.querySelector('[data-testid="how-contact"]')).toBeNull();

@@ -49,6 +49,7 @@ describe('LeaveFormDialogComponent', () => {
         name: '示範分校',
         address: null,
         phone: null,
+        businessHours: null,
         isActive: true,
         paymentInfo: null,
         attendanceMode: null,

@@ -92,6 +92,15 @@ run('seed-demo 展示資料：逐頁狀態表的關鍵筆數', () => {
     ).toBe(1);
   });
 
+  it('兩個營業中的分校都填了營業時間（#2677）', async () => {
+    expect(
+      await n(
+        `select count(*) n from campuses where org_id = $1 and is_active and nullif(trim(business_hours), '') is not null`,
+        [ORG],
+      ),
+    ).toBe(2);
+  });
+
   it('今天 5 堂：已點名 1、沒點名 1、代課 1、停課 1', async () => {
     expect(day).not.toBe('');
     expect(

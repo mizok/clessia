@@ -3,7 +3,7 @@ title: 公開試聽申請、我要報名表單照 A6（設計稿）
 summary: 公開試聽申請、我要報名表單照 A6，已全部實作上線（#1637；實作單 #1665 於 10-22 結案）：/trial、/enrollment 前端頁（#1677）、public_applications 與 /api/public/*、機器人驗證預設自架 ALTCHA 可切 Turnstile（#1669）、班級「開放公開報名」旗標與老師暱稱（#1672）、申請保存 6 個月由 pg_cron 刪除（#1670）、送出後通知管理員（#1711）、行政收件頁照 A6（#1894）。本頁保留裁定（Q1–Q6、Q5′、Q6′、Q4′）與 §7 明列不做的項目。
 category: spec
 status: active
-updated: 2026-11-05
+updated: 2026-12-03
 tags: [specs, public, trial, enrollment, a6, security, privacy, migration]
 ---
 
@@ -144,7 +144,7 @@ tags: [specs, public, trial, enrollment, a6, security, privacy, migration]
 
 稿的成功畫面與失敗訊息都要「補習班電話」，試聽還要「分校地址」。公開端現在拿不到：目錄只回 `campusName`。
 
-`GET /api/public/catalog` 回應多一個 `campuses: [{ name, phone, address }]`（只含有開放班級的分校）。這三欄本來就是對外的聯絡資訊（`campuses.address`、`phone`，`20260215000002_create_campuses.sql:5-6`）。營業時間系統沒有欄位 —— **不顯示**，不為它加欄位。
+`GET /api/public/catalog` 回應多一個 `campuses: [{ name, phone, address }]`（只含有開放班級的分校）。這三欄本來就是對外的聯絡資訊（`campuses.address`、`phone`，`20260215000002_create_campuses.sql:5-6`）。營業時間 #2677 起有欄位（`campuses.business_hours`，單行自由文字），成功畫面的電話下面接一行，**有填才畫**（目錄 `campuses[].businessHours`）。
 多分校時成功畫面列出申請涉及的分校；試聽沒選到分校，列出有開這些課的分校。
 
 ### 4.3 個資保存 6 個月（Q2＋Q3）

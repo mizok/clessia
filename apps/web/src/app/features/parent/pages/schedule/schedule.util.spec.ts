@@ -23,6 +23,7 @@ function session(over: Partial<ParentSession> = {}): ParentSession {
     campusName: '文山旗艦校',
     usesContactBook: false,
     campusPhone: null,
+    campusBusinessHours: null,
     classroomName: null,
     teacherName: '游佩珊',
     isSubstitute: false,

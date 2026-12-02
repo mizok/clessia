@@ -673,7 +673,13 @@
                     <span class="text-md font-medium text-zinc-600">{{ c.name }}</span>
                   }
                 </a>
-                <br />
+                @if (c.businessHours) {
+                  <p class="m-0 text-md text-zinc-600" data-testid="campus-hours">
+                    {{ c.businessHours }}
+                  </p>
+                } @else {
+                  <br />
+                }
               }
             }
           </section>
