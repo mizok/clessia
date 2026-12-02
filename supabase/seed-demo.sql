@@ -127,12 +127,14 @@ BEGIN
          payment_info = '現金請到櫃台繳；匯款請寫學生姓名，帳戶見各分校。'
    WHERE id = v_org;
 
-  INSERT INTO public.campuses (org_id, name, address, phone, attendance_mode, payment_info)
-  VALUES (v_org, '文山旗艦校', '台北市文山區羅斯福路六段 142 號 3 樓', '02-2930-5678', 'daily_checkin',
+  INSERT INTO public.campuses (org_id, name, address, phone, business_hours, attendance_mode, payment_info)
+  VALUES (v_org, '文山旗艦校', '台北市文山區羅斯福路六段 142 號 3 樓', '02-2930-5678',
+          '週一至週五 14:00–21:00、週六 9:00–17:00', 'daily_checkin',
           '台灣銀行 景美分行（004）帳號 0123-4567-8901，戶名 晨曦文理補習班')
   RETURNING id INTO v_wenshan;
-  INSERT INTO public.campuses (org_id, name, address, phone, attendance_mode, payment_info)
-  VALUES (v_org, '景美分校', '台北市文山區景興路 88 號 2 樓', '02-2931-2468', 'per_session',
+  INSERT INTO public.campuses (org_id, name, address, phone, business_hours, attendance_mode, payment_info)
+  VALUES (v_org, '景美分校', '台北市文山區景興路 88 號 2 樓', '02-2931-2468',
+          '週一至週五 15:00–21:30', 'per_session',
           '第一銀行 景美分行（007）帳號 2345-6789-0123，戶名 晨曦文理補習班景美分校')
   RETURNING id INTO v_jingmei;
   INSERT INTO public.campuses (org_id, name, address, phone, is_active)

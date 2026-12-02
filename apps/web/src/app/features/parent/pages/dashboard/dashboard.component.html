@@ -104,6 +104,9 @@
                     [href]="'tel:' + phone"
                     >{{ phone }}</a
                   >
+                  @if (n.hours) {
+                    <span data-testid="pay-note-hours">（{{ n.hours }}）</span>
+                  }
                 }
               </p>
             }
@@ -464,6 +467,10 @@
                   >{{ phone }}</a
                 >
               </dd>
+              @if (d.session.campusBusinessHours; as hours) {
+                <dt class="text-zinc-600">營業時間</dt>
+                <dd class="m-0 font-medium" data-part="campus-hours">{{ hours }}</dd>
+              }
             }
             @if (sessionTags(d.session).length > 0) {
               <dt class="text-zinc-600">狀態</dt>

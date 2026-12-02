@@ -165,6 +165,8 @@ export interface CampusContact {
   name: string;
   phone: string | null;
   address: string | null;
+  /** 營業時間（櫃台時間，#2677）；null = 沒填 */
+  businessHours: string | null;
 }
 
 export interface PublicCatalog {

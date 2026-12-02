@@ -146,7 +146,7 @@ tags: [specs, public, trial, enrollment, a6, security, privacy, migration]
 
 稿的成功畫面與失敗訊息都要「補習班電話」，試聽還要「分校地址」。公開端現在拿不到：目錄只回 `campusName`。
 
-`GET /api/public/catalog` 回應多一個 `campuses: [{ name, phone, address }]`（只含有開放班級的分校）。這三欄本來就是對外的聯絡資訊（`campuses.address`、`phone`，`20260215000002_create_campuses.sql:5-6`）。營業時間系統沒有欄位 —— **不顯示**，不為它加欄位。
+`GET /api/public/catalog` 回應多一個 `campuses: [{ name, phone, address }]`（只含有開放班級的分校）。這三欄本來就是對外的聯絡資訊（`campuses.address`、`phone`，`20260215000002_create_campuses.sql:5-6`）。營業時間 #2677 起有欄位（`campuses.business_hours`，單行自由文字），成功畫面的電話下面接一行，**有填才畫**（目錄 `campuses[].businessHours`）。
 多分校時成功畫面列出申請涉及的分校；試聽沒選到分校，列出有開這些課的分校。
 
 ### 4.3 個資保存 6 個月（Q2＋Q3）

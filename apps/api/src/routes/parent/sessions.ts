@@ -27,7 +27,7 @@ const SESSION_SELECT = `
   id, event_id, session_date, start_time, end_time, status, class_id, teacher_id,
   teacher:staff!teacher_id(display_name),
   schedules!schedule_id(teacher_id, teacher:staff!teacher_id(display_name), classrooms(name)),
-  classes!inner(name, campus_id, uses_contact_book, campuses(name, phone), courses(name)),
+  classes!inner(name, campus_id, uses_contact_book, campuses(name, phone, business_hours), courses(name)),
   schedule_changes(
     change_type,
     original_session_date, original_start_time, original_end_time,
@@ -73,6 +73,8 @@ const ParentSessionSchema = z
      * 所以出現在這裡的電話一定是孩子上課的分校 —— 沒報名的分校電話不會經由這裡出現
      */
     campusPhone: z.string().nullable(),
+    /** 分校營業時間（#2677）；null = 沒填 */
+    campusBusinessHours: z.string().nullable(),
     /**
      * 時段指定的教室（#1796；A6 p-schedule「分校 · 教室」）。從排課時段來 ——
      * 手動加的堂、補課沒有時段，就是 null
@@ -291,6 +293,9 @@ app.openapi(
         campusName: (one(classRow?.['campuses'])?.['name'] as string | undefined) ?? null,
         usesContactBook: classRow?.['uses_contact_book'] === true,
         campusPhone: (one(classRow?.['campuses'])?.['phone'] as string | null | undefined) ?? null,
+        campusBusinessHours:
+          (one(classRow?.['campuses'])?.['business_hours'] as string | null | undefined)?.trim() ||
+          null,
         classroomName: (one(schedule?.['classrooms'])?.['name'] as string | undefined) ?? null,
         teacherName: nameOf(s['teacher']),
         isSubstitute,
