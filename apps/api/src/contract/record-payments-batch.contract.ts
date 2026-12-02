@@ -213,6 +213,34 @@ run('一次收多張的交易對真 Postgres（#2651 N-9）', () => {
     expect(await paymentsOf([x])).toHaveLength(1);
   });
 
+  it('有退費的帳單：尚欠＝total − (收 − 退)。收 3000 退 1000 的那張還欠 1000，上限剛好收得下、多 1 元擋', async () => {
+    const { orgId, classId } = await newOrg();
+    const a = await enrollee(orgId, classId);
+    const x = await invoice(orgId, a.studentId, [a.enrollmentId], 3000, '2026-07-01');
+    const y = await invoice(orgId, a.studentId, [], 3000, '2026-08-01');
+    await q(
+      `INSERT INTO payment_records (org_id, invoice_id, kind, amount, method, paid_at, recorded_by, note)
+       VALUES ($1, $2, 'payment', 3000, 'cash', '2026-10-01', $3, NULL),
+              ($1, $2, 'refund', 1000, 'cash', '2026-10-02', $3, '退一個月')`,
+      [orgId, x, userId],
+    );
+
+    // 退費當成收款的話 x 會被算成已繳清，上限只剩 3000
+    expect(await payBatch(orgId, [x, y], 4001)).toEqual({
+      status: 'exceeds-outstanding',
+      outstanding: 4000,
+    });
+    expect(await paymentsOf([y])).toEqual([]);
+
+    const r = await payBatch(orgId, [x, y], 4000);
+    expect(r.status).toBe('done');
+    if (r.status !== 'done') return;
+    expect(r.allocations.map(({ invoiceId, amount }) => ({ invoiceId, amount }))).toEqual([
+      { invoiceId: x, amount: 1000 },
+      { invoiceId: y, amount: 3000 },
+    ]);
+  });
+
   it('不同學生、有作廢、有別 org 的帳單：各自擋下，什麼都不寫', async () => {
     const { orgId, classId } = await newOrg();
     const other = await newOrg();
