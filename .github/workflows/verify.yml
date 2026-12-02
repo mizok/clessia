@@ -294,9 +294,11 @@ jobs:
       # 留 db＋PostgREST＋Kong＋gotrue（`/rest/v1` 經 Kong 進 PostgREST）。
       # 第一版連 gotrue 一起排除，`supabase status` 就只剩 Database、沒有 API 那段 ——
       # 環境變數全空，測試 skip 成綠。所以 gotrue 留著，下一步也改成拿不到就紅。
+      # storage-api 也留（#2695）：media-2695 契約要真的上傳，並驗 bucket 層的大小／型別限制；
+      # 排除它的話 `/storage/v1` 沒人接，上傳 500。imgproxy 不用（沒開 image_transformation）。
       - name: supabase start（精簡）
         if: steps.scope.outputs.run == 'true'
-        run: supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+        run: supabase start -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 
       - name: 契約測試
         if: steps.scope.outputs.run == 'true'
