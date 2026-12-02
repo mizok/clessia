@@ -105,6 +105,20 @@ describe('CheckinStationComponent（#1127）', () => {
     });
   });
 
+  it('請假：結果畫面不出成功圖，維持請假圖示（#2701）', async () => {
+    const onLeave = {
+      ...confirmation,
+      todaySessions: [{ ...confirmation.todaySessions[0], onLeave: true, attendance: null }],
+    } as unknown as DailyCheckinConfirmation;
+    const { q, type } = await setup(vi.fn(() => of(onLeave)));
+
+    await type('stu-1');
+
+    expect(q('checkin-summary')?.textContent).toContain('請假');
+    expect(q('checkin-result')?.querySelector('img')).toBeNull();
+    expect(q('checkin-result')?.querySelector('.pi-calendar-minus')).not.toBeNull();
+  });
+
   it(`${RESULT_SECONDS} 秒後自動回到掃描；「下一位」立刻回去`, async () => {
     vi.useFakeTimers();
     const { q, type, click, fixture } = await setup(vi.fn(() => of(confirmation)));
