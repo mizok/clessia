@@ -331,6 +331,24 @@ describe('PaymentsPage', () => {
     expect(component['loading']()).toBe(false);
   });
 
+  it('沒有待收／逾期的帳單 → 有圖；沒有已繳清的帳單 → 不配圖（#2701 c1）', async () => {
+    invoices.list.mockReturnValue(of(listResponse([])));
+    const src = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src');
+
+    component['setFilter']('overdue');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(src()).toContain('no-dues');
+
+    component['setFilter']('paid');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(src()).toBeUndefined();
+  });
+
   it('重試會再打一次 API', async () => {
     invoices.list.mockReturnValue(throwError(() => new Error('boom')));
     component['load']();

@@ -3,6 +3,31 @@ import { describe, expect, it } from 'vitest';
 
 import { EmptyStateComponent } from './empty-state.component';
 
+describe('EmptyStateComponent 插圖（#2701）', () => {
+  function render(illustration?: string): HTMLElement {
+    const fixture = TestBed.createComponent(EmptyStateComponent);
+    fixture.componentRef.setInput('title', '目前沒有資料');
+    if (illustration) fixture.componentRef.setInput('illustration', illustration);
+    fixture.detectChanges();
+    return fixture.nativeElement;
+  }
+
+  it('有給插圖：畫圖（256 為 src、512 為 2x、alt 空），不畫圖示圓底', () => {
+    const el = render('no-scores');
+    const img = el.querySelector('img[data-testid="empty-state-illustration"]')!;
+    expect(img.getAttribute('src')).toBe('/illustrations/empty/no-scores-256.png');
+    expect(img.getAttribute('srcset')).toBe('/illustrations/empty/no-scores-512.png 2x');
+    expect(img.getAttribute('alt')).toBe('');
+    expect(el.querySelector('.empty-state__icon')).toBeNull();
+  });
+
+  it('沒給插圖：照現況畫圖示圓底、沒有 img', () => {
+    const el = render();
+    expect(el.querySelector('img')).toBeNull();
+    expect(el.querySelector('.empty-state__icon')).not.toBeNull();
+  });
+});
+
 describe('EmptyStateComponent 標題層級', () => {
   function render(level?: 2 | 3): HTMLElement {
     const fixture: ComponentFixture<EmptyStateComponent> =

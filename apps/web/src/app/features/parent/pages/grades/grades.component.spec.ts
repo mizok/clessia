@@ -345,6 +345,12 @@ describe('GradesComponent', () => {
     activeChildId.set('child-1');
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('還沒有任何成績');
+    // #2701 g1：完全沒成績有圖；篩光了（另一句話）不配圖
+    expect(
+      fixture.nativeElement
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toContain('no-scores');
     expect(fixture.nativeElement.querySelector('.grades__clear')).toBeNull();
   });
 

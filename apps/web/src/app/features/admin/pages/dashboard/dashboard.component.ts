@@ -31,6 +31,7 @@ import { LeaveService, type LeaveRequest } from '@core/leave.service';
 import { OrgSettingsService, type AttendanceMode } from '@core/org-settings.service';
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
 
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { PageActionsComponent } from '@shared/components/page-actions/page-actions.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
@@ -125,6 +126,7 @@ import { HeightFollowDirective } from '@shared/directives/height-follow.directiv
     PageActionsComponent,
     PageOpenComponent,
     LoadFailedComponent,
+    EmptyStateComponent,
   ],
   templateUrl: './dashboard.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
