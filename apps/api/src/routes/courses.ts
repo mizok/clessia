@@ -16,6 +16,7 @@ import { loadCourseListViaSql, type CourseListResult } from '../lib/course-list-
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { findInOrg, inOrg } from '../lib/org-scope';
 import { resourceCampusAllowed } from '../lib/campus-write-guard';
+import { MEDIA_BUCKET, handleMediaWrite, mediaUrl, supabaseUrlOf } from '../lib/media';
 import { DbUuidSchema } from '../lib/validation';
 
 // ============================================================
@@ -34,6 +35,8 @@ const CourseSchema = z
     description: z.string().nullable(),
     isActive: z.boolean(),
     gradeLevels: z.array(z.string()).default([]).openapi({ description: '適合年級' }),
+    /** 課程封面的網址（#2695）。null = 沒圖 */
+    coverUrl: z.string().nullable(),
     createdAt: z.string(),
     updatedAt: z.string(),
   })
@@ -119,7 +122,7 @@ const QueryParamsSchema = z.object({
 // Helper function to map DB row to Course
 // ============================================================
 
-function mapCourse(row: Record<string, unknown>) {
+function mapCourse(row: Record<string, unknown>, supabaseUrl: string) {
   return {
     id: row['id'] as string,
     orgId: row['org_id'] as string,
@@ -131,6 +134,7 @@ function mapCourse(row: Record<string, unknown>) {
     description: row['description'] as string | null,
     isActive: row['is_active'] as boolean,
     gradeLevels: (row['grade_levels'] as string[]) ?? [],
+    coverUrl: mediaUrl(supabaseUrl, row['cover_path']),
     createdAt: row['created_at'] as string,
     updatedAt: row['updated_at'] as string,
   };
@@ -200,7 +204,7 @@ app.openapi(listRoute, async (c) => {
   // 兩條路共用的回應組裝：SQL 與 builder 交出同一個形狀，回應只在這裡組一次
   const respond = (r: CourseListResult) => {
     const courses = r.rows.map((row) => {
-      const course = mapCourse(row);
+      const course = mapCourse(row, supabaseUrlOf(c));
       return {
         ...course,
         activeClassCount: r.classCounts[course.id]?.active ?? 0,
@@ -278,7 +282,9 @@ app.openapi(listRoute, async (c) => {
     return c.json({ error: error.message, code: 'DB_ERROR' }, 500);
   }
 
-  const pageCourses = (data || []).map((row) => mapCourse(row as Record<string, unknown>));
+  const pageCourses = (data || []).map((row) =>
+    mapCourse(row as Record<string, unknown>, supabaseUrlOf(c)),
+  );
   const classCounts: CourseListResult['classCounts'] = {};
 
   // 進行中的班數（#1314 (c)）：本頁課程一次撈、記憶體數。「進行中」同班級列表預設排除歷史班那條
@@ -419,7 +425,7 @@ app.openapi(getRoute, async (c) => {
 
   return c.json(
     {
-      data: mapCourse(data),
+      data: mapCourse(data, supabaseUrlOf(c)),
     },
     200,
   );
@@ -526,7 +532,7 @@ app.openapi(createCourseRoute, async (c) => {
     waitUntilFrom(c),
   );
 
-  return c.json({ data: mapCourse(data as Record<string, unknown>) }, 201);
+  return c.json({ data: mapCourse(data as Record<string, unknown>, supabaseUrlOf(c)) }, 201);
 });
 
 // PUT /api/courses/:id - 更新課程
@@ -675,7 +681,7 @@ app.openapi(updateRoute, async (c) => {
 
   return c.json(
     {
-      data: mapCourse(data as Record<string, unknown>),
+      data: mapCourse(data as Record<string, unknown>, supabaseUrlOf(c)),
       ...(shouldCancelFutureSessions ? { cancelledFutureSessions } : {}),
     },
     200,
@@ -734,7 +740,7 @@ app.openapi(deleteRoute, async (c) => {
     'courses',
     orgId,
     id,
-    'name, campus_id, campuses(name)',
+    'name, campus_id, cover_path, campuses(name)',
   );
   // #2493 W2：範圍外分校的課程跟不存在一樣
   if (!existing || !resourceCampusAllowed(getCampusScope(c), existing['campus_id'] as string)) {
@@ -755,6 +761,10 @@ app.openapi(deleteRoute, async (c) => {
 
   if (error) {
     return c.json({ error: '課程不存在', code: 'NOT_FOUND' }, 404);
+  }
+  // 刪掉課程順手刪封面（#2695）；失敗只是 Storage 多一個孤兒檔，不回錯
+  if (existing['cover_path']) {
+    await supabase.storage.from(MEDIA_BUCKET).remove([existing['cover_path'] as string]);
   }
 
   logAudit(
@@ -779,5 +789,9 @@ app.openapi(deleteRoute, async (c) => {
 
   return c.json({ success: true }, 200);
 });
+
+// 課程封面（#2695）：PUT multipart `file`／DELETE，見 lib/media.ts
+app.put('/:id/cover', (c) => handleMediaWrite(c, 'course'));
+app.delete('/:id/cover', (c) => handleMediaWrite(c, 'course'));
 
 export default app;

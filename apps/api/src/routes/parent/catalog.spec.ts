@@ -261,6 +261,7 @@ describe('GET /api/me/catalog', () => {
         courseName: '國中數學',
         subject: '數學',
         courseDescription: '會考衝刺',
+        coverUrl: null,
         campusName: '信義校',
         slots: [{ weekday: 2, startTime: '18:00', endTime: '20:00', effectiveFrom: null }],
         teacherNames: ['王老師'],

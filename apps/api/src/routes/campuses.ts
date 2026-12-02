@@ -10,6 +10,7 @@ import { hasPermission } from '../lib/permissions';
 import { resourceCampusAllowed } from '../lib/campus-write-guard';
 import { DbUuidSchema } from '../lib/validation';
 import { PAYMENT_INFO_MAX, normalizePaymentInfo } from '../lib/payment-info';
+import { MEDIA_BUCKET, handleMediaWrite, mediaUrl, supabaseUrlOf } from '../lib/media';
 
 // ============================================================
 // Schemas (with OpenAPI metadata)
@@ -27,6 +28,8 @@ const CampusSchema = z
     attendanceMode: z.enum(['per_session', 'daily_checkin']).nullable(),
     /** 帳戶資訊（#1073）。null = 沿用機構預設（`organizations.payment_info`） */
     paymentInfo: z.string().nullable(),
+    /** 分校門口照的網址（#2695）。null = 沒圖 */
+    photoUrl: z.string().nullable(),
     createdAt: z.string(),
     updatedAt: z.string(),
   })
@@ -126,7 +129,7 @@ const QueryParamsSchema = z.object({
 // Helper function to map DB row to Campus
 // ============================================================
 
-function mapCampus(row: Record<string, unknown>) {
+function mapCampus(row: Record<string, unknown>, supabaseUrl: string) {
   return {
     id: row['id'] as string,
     orgId: row['org_id'] as string,
@@ -136,6 +139,7 @@ function mapCampus(row: Record<string, unknown>) {
     isActive: row['is_active'] as boolean,
     attendanceMode: (row['attendance_mode'] as 'per_session' | 'daily_checkin' | null) ?? null,
     paymentInfo: normalizePaymentInfo(row['payment_info']),
+    photoUrl: mediaUrl(supabaseUrl, row['photo_path']),
     createdAt: row['created_at'] as string,
     updatedAt: row['updated_at'] as string,
   };
@@ -281,7 +285,7 @@ app.openapi(listRoute, async (c) => {
   }
 
   const campuses = (data || []).map((row) => ({
-    ...mapCampus(row as Record<string, unknown>),
+    ...mapCampus(row as Record<string, unknown>, supabaseUrlOf(c)),
     classroomCount: classroomCount.get((row as { id: string }).id) ?? 0,
   }));
   const total = count || 0;
@@ -352,7 +356,7 @@ app.openapi(getRoute, async (c) => {
 
   return c.json(
     {
-      data: mapCampus(data as Record<string, unknown>),
+      data: mapCampus(data as Record<string, unknown>, supabaseUrlOf(c)),
     },
     200,
   );
@@ -481,7 +485,7 @@ app.openapi(createCampusRoute, async (c) => {
     waitUntilFrom(c),
   );
 
-  return c.json({ data: mapCampus(data as Record<string, unknown>) }, 201);
+  return c.json({ data: mapCampus(data as Record<string, unknown>, supabaseUrlOf(c)) }, 201);
 });
 
 // PUT /api/campuses/:id - 更新分校
@@ -601,7 +605,7 @@ app.openapi(updateRoute, async (c) => {
     waitUntilFrom(c),
   );
 
-  return c.json({ data: mapCampus(data as Record<string, unknown>) }, 200);
+  return c.json({ data: mapCampus(data as Record<string, unknown>, supabaseUrlOf(c)) }, 200);
 });
 
 // DELETE /api/campuses/:id - 刪除分校
@@ -684,6 +688,10 @@ app.openapi(deleteRoute, async (c) => {
   if (error) {
     return c.json({ error: '分校不存在', code: 'NOT_FOUND' }, 404);
   }
+  // 刪掉分校順手刪門口照（#2695）；失敗只是 Storage 多一個孤兒檔，不回錯
+  if (existing['photo_path']) {
+    await supabase.storage.from(MEDIA_BUCKET).remove([existing['photo_path'] as string]);
+  }
 
   logAudit(
     supabase,
@@ -705,6 +713,10 @@ app.openapi(deleteRoute, async (c) => {
 
   return c.json({ success: true }, 200);
 });
+
+// 分校門口照（#2695）：PUT multipart `file`／DELETE，見 lib/media.ts
+app.put('/:id/photo', (c) => handleMediaWrite(c, 'campus'));
+app.delete('/:id/photo', (c) => handleMediaWrite(c, 'campus'));
 
 // ============================================================
 // 分校的教室（#1314 SE3）—— 判準跟分校本身的寫入一致（#1133）：
