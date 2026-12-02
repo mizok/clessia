@@ -62,6 +62,9 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('userId', ctx.userId);
       set('roles', [ctx.role]);
       set('permissions', ctx.role === 'admin' ? [...PERMISSIONS] : []);
+      // 「我是誰」（/api/me、推播偏好）讀全部身分（#2694）；替身繞過 authMiddleware，要自己給
+      set('allRoles', [ctx.role]);
+      set('allPermissions', ctx.role === 'admin' ? [...PERMISSIONS] : []);
       set('activeRole', ctx.role);
       set('studentScope', ctx.studentScope);
       set('childDb', createChildDb(supabase as never, ctx.studentScope, ctx.orgId));
