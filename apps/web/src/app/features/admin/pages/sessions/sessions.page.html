@@ -154,7 +154,7 @@
             <path d="M3.5 8.5l3 3 6-7" /></svg
           >完成
         } @else {
-          快速選取
+          勾選課堂
         }
       </button>
       <button
@@ -163,7 +163,7 @@
         aria-haspopup="dialog"
         (click)="sheetOpen.set(true)"
       >
-        快速選取{{ selectedCount() ? ' · 已勾 ' + selectedCount() : '' }}
+        勾選課堂{{ selectedCount() ? ' · 已勾 ' + selectedCount() : '' }}
       </button>
       <!-- 操作紀錄：全站同一顆時鐘圖示鈕（#2006；原本收在「⋯」選單最後一項） -->
       <app-audit-log-button (opened)="openOperationsLog()" />
@@ -296,6 +296,7 @@
             (pickToggle)="toggleSelect($event)"
             (longPress)="onLongPress($event)"
             (menu)="onMenuRequested($event)"
+            (act)="onBlockAction($event)"
           />
         </section>
       } @empty {
@@ -357,6 +358,7 @@
               [compact]="true"
               (pickToggle)="toggleSelect($event)"
               (menu)="onMenuRequested($event)"
+              (act)="onBlockAction($event)"
             />
           </section>
         }
@@ -410,6 +412,7 @@
           [picking]="picking()"
           (pickToggle)="toggleSelect($event)"
           (menu)="onMenuRequested($event)"
+          (act)="onBlockAction($event)"
         />
       </div>
       <div class="wide:hidden">
@@ -422,6 +425,7 @@
           (pickToggle)="toggleSelect($event)"
           (longPress)="onLongPress($event)"
           (menu)="onMenuRequested($event)"
+          (act)="onBlockAction($event)"
         />
       </div>
     } @else {

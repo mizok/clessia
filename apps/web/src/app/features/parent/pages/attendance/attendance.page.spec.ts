@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
+import { ActivatedRoute, provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -107,6 +108,7 @@ describe('AttendancePage', () => {
 
   function createComponent(
     response: ParentAttendanceDaysResponse | (() => never) = emptyResponse(),
+    query?: Record<string, string>,
   ) {
     activeChildId = signal<string | null>(null);
     activeChild = signal<{ id: string; name: string } | null>(null);
@@ -122,6 +124,7 @@ describe('AttendancePage', () => {
     TestBed.configureTestingModule({
       imports: [AttendancePage],
       providers: [
+        provideRouter([]),
         {
           provide: ChildScopeService,
           useValue: {
@@ -150,6 +153,9 @@ describe('AttendancePage', () => {
       ],
     });
 
+    if (query) {
+      (TestBed.inject(ActivatedRoute).snapshot as { queryParams: unknown }).queryParams = query;
+    }
     fixture = TestBed.createComponent(AttendancePage);
     fixture.componentRef.setInput('page', PAGE);
     fixture.detectChanges();
@@ -567,6 +573,7 @@ describe('AttendancePage', () => {
     TestBed.configureTestingModule({
       imports: [AttendancePage],
       providers: [
+        provideRouter([]),
         {
           provide: ChildScopeService,
           useValue: {
@@ -621,6 +628,33 @@ describe('AttendancePage', () => {
       fixture.detectChanges();
     }
 
+    // C-43：首頁今天課堂的「幫他請假」連過來
+    it('?leave=1：孩子選定後自動開請假表單，只開一次；沒帶就不開', async () => {
+      createComponent(emptyResponse(), { leave: '1' });
+      await Promise.resolve();
+      expect(el().querySelector('dialog')!.open).toBeFalsy(); // 還沒有孩子
+      activeChild.set({ id: 'child-1', name: '測試孩子' });
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      await Promise.resolve();
+      fixture.detectChanges();
+      const dialog = el().querySelector('dialog')!;
+      expect(dialog.open).toBe(true);
+      expect(dialog.textContent).toContain('登記請假');
+      dialog.close();
+      fixture.detectChanges();
+      activeChild.set({ id: 'child-2', name: '別的孩子' });
+      fixture.detectChanges();
+      await Promise.resolve();
+      expect(dialog.open).toBe(false);
+    });
+
+    it('沒有 ?leave：選定孩子也不自動開', async () => {
+      withChild();
+      await Promise.resolve();
+      expect(el().querySelector('dialog')!.open).toBeFalsy();
+    });
+
     it('沒有選中的孩子時不出現；有就出現在工具列', () => {
       createComponent();
       expect(leaveButton()).toBeUndefined();
@@ -638,7 +672,9 @@ describe('AttendancePage', () => {
       expect(dialog.open).toBe(true);
       expect(dialog.textContent).toContain('登記請假');
       // #2396：孩子名在內容區第一行，說明句「這段時間的課都會標成請假」刪
-      expect(dialog.querySelector('[data-part="dialog-context"]')?.textContent?.trim()).toBe('測試孩子');
+      expect(dialog.querySelector('[data-part="dialog-context"]')?.textContent?.trim()).toBe(
+        '測試孩子',
+      );
       expect(dialog.textContent).not.toContain('這段時間的課都會標成請假');
       expect(dialog.querySelector('app-leave-form-dialog')).not.toBeNull();
       expect(dialog.querySelector('app-student-autocomplete')).toBeNull();

@@ -204,19 +204,23 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
 
   // #2419 二讀 V2／V3／V5：兩種列印各自印對的那一份（收費單、收據不互換）
   it('「⋯」的列印收費單印收費單、列印收據印收據', () => {
-    const { fixture, item } = mount({
+    const { item } = mount({
       payments: [payment] as never,
       netPaid: 1000,
       status: 'partial',
     });
-    const printNode = vi
-      .spyOn(fixture.componentInstance as unknown as { printNode: () => void }, 'printNode')
-      .mockImplementation(() => undefined);
+    // 列印視窗換成空白文件：看搬過去的是哪一份
+    const docs: Document[] = [];
+    const open = vi.spyOn(window, 'open').mockImplementation(() => {
+      const document = window.document.implementation.createHTMLDocument('');
+      docs.push(document);
+      return { document, setTimeout: () => 0 } as unknown as Window;
+    });
     item('列印收費單')!.click();
-    expect(printNode).toHaveBeenLastCalledWith(expect.anything(), '收費單');
     item('列印收據')!.click();
-    expect(printNode).toHaveBeenLastCalledWith(expect.anything(), '收據');
-    expect(printNode).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(docs.map((d) => d.querySelector('h1')?.textContent)).toEqual(['繳費通知單', '收據']);
+    open.mockRestore();
   });
 
   it('已作廢：底部列只剩「關閉」，選單沒有退費與作廢', () => {

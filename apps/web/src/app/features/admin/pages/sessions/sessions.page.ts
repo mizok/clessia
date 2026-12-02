@@ -117,6 +117,7 @@ import {
   layoutDay,
   pickRange,
   summarizeWeek,
+  type BlockActionKey,
   type WeekDaySummary,
 } from './schedule-day.util';
 import { SessionsActionsService } from './services/sessions-actions.service';
@@ -1449,6 +1450,13 @@ export class SessionsPage implements OnInit {
    * 指定這堂課補的是哪一堂停課。可補清單由端點提供，**前端不再過濾一次** ——
    * 排除條件的載體越多越會漂移（見 `sessions.service.ts` 的 `MakeupCandidate`）。
    */
+  /** 課塊上露出的動作（#2621 C-26）：跟 ⋯ 裡同一個動作，同一支方法 */
+  protected onBlockAction(e: { key: BlockActionKey; session: Session }): void {
+    if (e.key === 'makeup') this.openAddMakeup(e.session);
+    else if (e.key === 'attendance') this.openAttendance(e.session);
+    else this.openAssignSingle(e.session);
+  }
+
   protected openMakeup(session: Session): void {
     const ref = this.dialogService.open(SessionMakeupDialogComponent, {
       width: 'var(--dlg-w-md)',

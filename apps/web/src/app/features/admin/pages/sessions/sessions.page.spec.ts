@@ -454,7 +454,16 @@ describe('SessionsPage', () => {
     expect(c.contentMotion()).toBe(before);
   });
 
-  describe('快速選取（#1174 G3）', () => {
+  it('手機勾選課堂面板：標題「勾選課堂」，頂上說可以長按一堂（#2621 C-26）', () => {
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('#quick-sheet-title')?.textContent?.trim()).toBe('勾選課堂');
+    expect(root.querySelector('[data-testid="long-press-hint"]')?.textContent?.trim()).toBe(
+      '也可以在課表上長按一堂',
+    );
+  });
+
+  describe('勾選課堂（#1174 G3，原「快速選取」）', () => {
     const ses = (id: string, over: Partial<Session> = {}) =>
       ({
         id,
@@ -2216,11 +2225,11 @@ describe('SessionsPage', () => {
     });
 
     // 高度：使用者 10-15 要求跟旁邊等高（偏離 A6 的 30）；10-23 再裁定全站工具列同高 → tbar-control（#1903）
-    it('快速選取：純文字（A6 沒畫圖示）、桌機跟旁邊的 ⋯／本週等高（tbar-control）；開了之後變「完成」', () => {
+    it('勾選課堂（#2621 C-26 原「快速選取」）：純文字（A6 沒畫圖示）、桌機跟旁邊的 ⋯／本週等高（tbar-control）；開了之後變「完成」', () => {
       const desktop = Array.from(el().querySelectorAll('button[aria-pressed]')).find((b) =>
         b.classList.contains('wide:inline-flex'),
       ) as HTMLElement;
-      expect(desktop.textContent?.trim()).toBe('快速選取');
+      expect(desktop.textContent?.trim()).toBe('勾選課堂');
       expect(desktop.classList.contains('tbar-control')).toBe(true);
       expect(desktop.className).not.toContain('wide:h-[30px]');
       expect(desktop.querySelector('i')).toBeNull();
@@ -2236,9 +2245,9 @@ describe('SessionsPage', () => {
       expect(desktop.querySelector('svg')).not.toBeNull();
     });
 
-    it('手機快速選取：A6 量到的是自然寬度（不是全寬）、白底、tbar-control 高、圖示拿掉；所在列靠右', () => {
+    it('手機勾選課堂：A6 量到的是自然寬度（不是全寬）、白底、tbar-control 高、圖示拿掉；所在列靠右', () => {
       const mobile = Array.from(el().querySelectorAll('button')).find(
-        (b) => b.classList.contains('wide:hidden') && b.textContent?.includes('快速選取'),
+        (b) => b.classList.contains('wide:hidden') && b.textContent?.includes('勾選課堂'),
       ) as HTMLElement;
       expect(mobile.classList.contains('flex-1')).toBe(false);
       expect(mobile.classList.contains('bg-white')).toBe(true);
@@ -2512,6 +2521,32 @@ describe('SessionsPage', () => {
     it('全部停課：「整天停課」，不寫最滿', async () => {
       await show([sess({ status: 'cancelled' })]);
       expect(flat()).toBe('今天整天停課');
+    });
+
+    it('甘特課塊露出動作（#2621 C-26）：停課→加開補課、沒老師→指派，點了走跟 ⋯ 同一支；勾選框平常淡', async () => {
+      await show([
+        sess({ id: 'c', status: 'cancelled' }),
+        sess({ id: 'u', teacherId: null, assignmentStatus: 'unassigned', startTime: '23:00' }),
+      ]);
+      const c = component as unknown as Record<string, (s: Session) => void>;
+      const makeup = vi.spyOn(c, 'openAddMakeup').mockImplementation(() => undefined);
+      const assign = vi.spyOn(c, 'openAssignSingle').mockImplementation(() => undefined);
+      const root = fixture.nativeElement as HTMLElement;
+      const acts = [
+        ...root.querySelectorAll<HTMLButtonElement>(
+          'app-schedule-gantt [data-testid="block-action"]',
+        ),
+      ];
+      const by = (label: string) => acts.find((b) => b.textContent?.trim() === label)!;
+      by('加開補課').click();
+      expect(makeup).toHaveBeenCalledWith(expect.objectContaining({ id: 'c' }));
+      by('指派').click();
+      expect(assign).toHaveBeenCalledWith(expect.objectContaining({ id: 'u' }));
+      const pick = root
+        .querySelector('app-schedule-gantt input[type="checkbox"]')!
+        .closest('label')!;
+      expect(pick.classList).toContain('opacity-40');
+      expect(pick.classList).not.toContain('opacity-0');
     });
   });
 

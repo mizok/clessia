@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { ParentsService, type ParentDetail } from '@core/parents.service';
 import { StudentsService } from '@core/students.service';
@@ -222,11 +222,11 @@ describe('ParentDetailDialogComponent', () => {
     });
 
     /**
-     * **載入失敗時畫面上寫的就是「請關閉後重試」** —— 那句話是在指一顆按鈕。
+     * **載入失敗時關閉鈕不能消失**（#714；#2621 起畫面上是「沒有讀到家長資料」＋重試）。
      * 關閉鈕如果被放進 `@else if (parent())` 分支裡，
      * **它會剛好在那句話出現的時候消失**。
      */
-    it('載入失敗時關閉鈕仍然在 —— 那個狀態的文案正是「請關閉後重試」', () => {
+    it('載入失敗時關閉鈕仍然在，另有重試（C-29）', () => {
       parentsServiceMock.get.mockReturnValueOnce(throwError(() => new Error('boom')));
       const failed = TestBed.createComponent(ParentDetailDialogComponent);
       failed.detectChanges();
@@ -235,8 +235,22 @@ describe('ParentDetailDialogComponent', () => {
         (b) => (b as HTMLElement).textContent?.trim() === '關閉',
       );
 
-      expect(failed.nativeElement.textContent).toContain('請關閉後重試');
+      expect(failed.nativeElement.textContent).toContain('沒有讀到家長資料，可能是連線問題');
       expect(btn).toBeTruthy();
+    });
+
+    it('按重試重打一次，成功後換成家長資料', () => {
+      parentsServiceMock.get.mockReturnValueOnce(throwError(() => new Error('boom')));
+      const failed = TestBed.createComponent(ParentDetailDialogComponent);
+      failed.detectChanges();
+      const before = parentsServiceMock.get.mock.calls.length;
+      const retry = [...failed.nativeElement.querySelectorAll('app-load-failed button')].find((b) =>
+        (b as HTMLElement).textContent?.includes('重試'),
+      ) as HTMLButtonElement;
+      retry.click();
+      failed.detectChanges();
+      expect(parentsServiceMock.get.mock.calls.length).toBe(before + 1);
+      expect(failed.nativeElement.textContent).not.toContain('沒有讀到家長資料');
     });
 
     /**
@@ -298,6 +312,19 @@ describe('ParentDetailDialogComponent', () => {
       const sent = parentsServiceMock.update.mock.calls[0][1];
       expect(sent.studentIds).toContain('student-1');
       expect(sent.studentIds).not.toEqual(['student-2']);
+    });
+
+    it('綁定成功後的重查不閃骨架：重查期間畫面仍是家長資料（#1641 項 5）', () => {
+      // 重查還沒回來：畫面必須維持原樣
+      parentsServiceMock.get.mockReturnValueOnce(NEVER as never);
+      bind({ id: 'student-2', name: '王小華' });
+      fixture.detectChanges();
+
+      expect((fixture.componentInstance as unknown as { loading: () => boolean }).loading()).toBe(
+        false,
+      );
+      expect(fixture.nativeElement.querySelector('p-skeleton')).toBeNull();
+      expect(fixture.nativeElement.textContent).toContain('王小明');
     });
 
     it('已經綁過的不重送，避免無謂的全量替換', () => {

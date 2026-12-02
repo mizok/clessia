@@ -26,6 +26,7 @@ import { StatusDotComponent } from '@shared/components/status/status-dot/status-
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switcher.component';
+import { SiblingDuesComponent } from '../../shared/sibling-dues/sibling-dues.component';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import {
   INVOICE_ITEM_TYPE_LABELS,
@@ -60,6 +61,7 @@ const PAGE_SIZE = 20;
     ChildSwitcherComponent,
     ChildScopeGateComponent,
     EmptyStateComponent,
+    SiblingDuesComponent,
   ],
   templateUrl: './payments.page.html',
 })

@@ -350,5 +350,29 @@ describe('UninvoicedDialogComponent', () => {
 
     expect(fixture.componentInstance['failed']()).toBe(true);
     expect(fixture.nativeElement.textContent).not.toContain('都開過帳了');
+    expect(fixture.nativeElement.textContent).toContain('沒有讀到待開帳清單');
+  });
+
+  it('載入失敗：按重試重打，成功後列出待開帳的報名（C-29）', async () => {
+    enrollmentsServiceMock.list.mockReturnValue(throwError(() => new Error('boom')));
+    feeTemplatesServiceMock.list.mockReturnValue(of({ data: [] }));
+    await configure();
+    fixture = TestBed.createComponent(UninvoicedDialogComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    enrollmentsServiceMock.list.mockClear();
+    enrollmentsServiceMock.list.mockReturnValue(of({ data: [enrollment()], meta: { total: 1 } }));
+    const retry = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('app-load-failed button'),
+    ).find((b) => b.textContent?.includes('重試')) as HTMLButtonElement;
+    retry.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(enrollmentsServiceMock.list).toHaveBeenCalledTimes(1);
+    expect(fixture.componentInstance['failed']()).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('國一數學 A');
   });
 });

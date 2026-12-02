@@ -31,6 +31,7 @@ import { AuthService } from '@core/auth.service';
 import { StudentLeaveStreaksComponent } from '../student-leave-streaks/student-leave-streaks.component';
 import { InvoiceDetailDialogComponent } from '../../../payments/invoice-detail-dialog/invoice-detail-dialog.component';
 import { daysOverdue, isOverdue, outstanding } from '../../../payments/payments.util';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 /**
  * 學生檔案的帳單章（#1314 P3 的前提）：摘要列收著，展開看每張帳單。
@@ -45,6 +46,7 @@ import { daysOverdue, isOverdue, outstanding } from '../../../payments/payments.
   selector: 'app-student-billing-chapter',
   standalone: true,
   imports: [
+    LoadFailedComponent,
     TextSwapDirective,
     DecimalPipe,
     RouterLink,

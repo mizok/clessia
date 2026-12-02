@@ -1,6 +1,6 @@
 <!--
   A6 甘特（schedule.css .gt／.gb）：一列一位老師、橫軸是時刻。整張圖可橫捲，課塊不縮字。
-  勾選框平常收起，滑過課塊或鍵盤焦點進來才露出；勾了就常駐（A6 第二輪）。
+  勾選框平常淡淡的（#2621 C-26；原本收起、滑過才露），滑過課塊、鍵盤焦點進來、勾了才實。
 -->
 <div class="overflow-x-auto">
   <div class="relative" [style.min-width.px]="minWidth()">
@@ -119,7 +119,7 @@
               <label
                 [pickClick]="b.session.id"
                 (picked)="pickToggle.emit($event)"
-                class="absolute right-1 bottom-0 grid size-11 cursor-pointer place-items-center opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                class="absolute right-1 bottom-0 grid size-11 cursor-pointer place-items-center opacity-40 group-focus-within:opacity-100 group-hover:opacity-100"
                 [class.opacity-100]="picking() || selected(b.session)"
               >
                 <input
@@ -136,6 +136,23 @@
                   "
                 />
               </label>
+              <!-- #2621 C-26：這堂最該做的那件事直接露在課塊上（其餘照舊在 ⋯）；疊在狀態字上要有底 -->
+              @if (blockAction(b.session); as action) {
+                <button
+                  type="button"
+                  class="absolute right-11 bottom-0 inline-flex min-h-11 cursor-pointer items-end border-0 bg-transparent p-0 pb-1.5"
+                  data-testid="block-action"
+                  [attr.aria-label]="
+                    action.label + '：' + b.session.className + ' ' + b.session.startTime
+                  "
+                  (click)="act.emit({ key: action.key, session: b.session })"
+                >
+                  <span
+                    class="rounded-sm bg-white px-1.5 text-sm leading-[1.4] font-semibold text-zinc-900 underline underline-offset-2 shadow-[0_0_0_1px_var(--zinc-300)]"
+                    >{{ action.label }}</span
+                  >
+                </button>
+              }
             </div>
           }
         </div>

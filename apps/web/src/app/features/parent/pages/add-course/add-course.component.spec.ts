@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { computed, signal } from '@angular/core';
-import { provideRouter } from '@angular/router';
+import { ActivatedRoute, provideRouter } from '@angular/router';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { Subject, of, throwError } from 'rxjs';
 import { afterEach, vi } from 'vitest';
@@ -89,7 +89,11 @@ describe('AddCourseComponent（家長端加選課程）', () => {
   afterEach(() => Object.assign(dialogProto, originalDialog));
 
   async function setup(
-    opts: { classes?: ParentCatalogClass[]; requests?: ParentEnrollmentRequest[] } = {},
+    opts: {
+      classes?: ParentCatalogClass[];
+      requests?: ParentEnrollmentRequest[];
+      query?: Record<string, string>;
+    } = {},
   ) {
     api = {
       enrollmentRequests: vi.fn(() => of({ data: opts.requests ?? [] })),
@@ -118,6 +122,10 @@ describe('AddCourseComponent（家長端加選課程）', () => {
         },
       ],
     }).compileComponents();
+    if (opts.query) {
+      (TestBed.inject(ActivatedRoute).snapshot as { queryParams: unknown }).queryParams =
+        opts.query;
+    }
     fixture = TestBed.createComponent(AddCourseComponent);
     fixture.componentRef.setInput('page', PAGE);
     fixture.detectChanges();
@@ -281,6 +289,53 @@ describe('AddCourseComponent（家長端加選課程）', () => {
       fixture.detectChanges();
       expect(cards()).toEqual(['c-b']);
       expect(api.catalog).toHaveBeenLastCalledWith('kid-2');
+    });
+  });
+
+  describe('?classId= 預選（#2621 C-42）', () => {
+    it('帶了存在的班：載入後直接開那一班的詳情', async () => {
+      await setup({
+        classes: [cls({ classId: 'c-other', className: '別班' }), cls()],
+        query: { classId: 'c-math' },
+      });
+      await Promise.resolve();
+      fixture.detectChanges();
+      expect(dialog().open).toBe(true);
+      expect(dialog().textContent).toContain('國三數學');
+    });
+
+    it('帶了不存在的班：什麼都不開，也不報錯', async () => {
+      await setup({ query: { classId: 'nope' } });
+      await Promise.resolve();
+      expect(dialog().open).toBeFalsy();
+      expect(cards()).toContain('c-math');
+    });
+
+    it('帶的班孩子已經報名（enrolled）：不開詳情', async () => {
+      await setup({ classes: [cls({ enrolled: true })], query: { classId: 'c-math' } });
+      await Promise.resolve();
+      fixture.detectChanges();
+      expect(dialog().open).toBeFalsy();
+    });
+
+    it('只開一次：關掉後換孩子重載目錄，不會再自動開', async () => {
+      await setup({ classes: [cls()], query: { classId: 'c-math' } });
+      await Promise.resolve();
+      fixture.detectChanges();
+      expect(dialog().open).toBe(true);
+      dialog().close();
+      fixture.detectChanges();
+      activeId.set(KID2.id);
+      fixture.detectChanges();
+      await Promise.resolve();
+      expect(api.catalog).toHaveBeenLastCalledWith(KID2.id);
+      expect(dialog().open).toBeFalsy();
+    });
+
+    it('沒帶：不自動開', async () => {
+      await setup();
+      await Promise.resolve();
+      expect(dialog().open).toBeFalsy();
     });
   });
 

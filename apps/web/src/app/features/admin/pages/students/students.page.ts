@@ -350,6 +350,18 @@ export class StudentsPage implements OnInit {
     return this.summary().byGrade.find((g) => g.grade === grade)?.count ?? null;
   }
 
+  /**
+   * 章被分頁切斷時，下一頁還有幾位（#2621 C-28）。只有本頁最後一章、後面還有頁時才有；
+   * 本頁第一章在第 2 頁以後可能是從上一頁接過來的，前面頁有幾位這裡不知道 —— 算不準就不寫（章頭的「本頁 N 位」還在）
+   */
+  protected restOnNextPage(chapter: { grade: GradeLevel; rows: Student[] }, index: number): number {
+    const tally = this.chapterTally(chapter.grade);
+    if (tally === null || (index === 0 && this.currentPage() > 1)) return 0;
+    if (index !== this.chapters().length - 1) return 0;
+    if (this.currentPage() * this.PAGE_SIZE >= this.total()) return 0;
+    return Math.max(0, tally - chapter.rows.length);
+  }
+
   /** 名字右邊只用字（A6）：到班時間、還沒到、該到沒到（紅）、請假；今天沒課的人是 null */
   protected todayMeta(student: Student): { text: string; missing: boolean } | null {
     const status = student.todayStatus;

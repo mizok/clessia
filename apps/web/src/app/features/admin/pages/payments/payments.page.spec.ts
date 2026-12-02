@@ -144,43 +144,51 @@ describe('PaymentsPage', () => {
     );
   });
 
-  it('動了舊的篩選就回到平面表：狀態篩選不再被強加 overdue', () => {
-    invoices.list.mockClear();
-
-    component['onStatusChange']('paid');
-
-    expect(component['chapterMode']()).toBe(false);
-    expect(invoices.list).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'paid', overdue: undefined }),
-    );
-  });
-
-  it('切到只看欠繳會帶 overdue=true 重新取數', () => {
-    invoices.list.mockClear();
-
-    component['setDueFilter']('overdue');
-
-    expect(invoices.list).toHaveBeenCalledWith(expect.objectContaining({ overdue: true }));
-  });
-
   /**
-   * #639:舊的兩態切換鈕寫「只看欠繳」而做的是「逾期且未繳清」——
-   * **照它催繳會漏掉還沒到期的未繳**(驗收:逾期 9、未繳未逾期 8、未繳清 17)。
-   *
-   * 這組守的是**三選一各自送出正確的參數**。為什麼要逐個斷言而不只測一個:
-   * 三者長得像(都是催繳、都篩未繳清),**送錯參數的畫面看起來完全正常** ——
-   * 它會給你一份合理長度的清單,只是成員是別的子集。
+   * #2621 C-44：狀態下拉與催繳三選一合成一組單選。
+   * #639：舊的兩態切換鈕寫「只看欠繳」而做的是「逾期且未繳清」——**照它催繳會漏掉還沒到期的未繳**。
+   * 逐個斷言每個選項送出的參數：送錯參數的畫面看起來完全正常，只是成員是別的子集。
+   * **前一個要真的消失,不是變成 false**：每次只帶自己那一個。
    */
   it.each([
-    ['outstanding', { outstanding: true }],
-    ['dueSoon', { dueState: 'dueSoon' }],
-    ['overdue', { overdue: true }],
-  ] as const)('三選一:%s 送出對應的參數', (filter, expected) => {
+    [
+      'outstanding',
+      { outstanding: true, overdue: undefined, dueState: undefined, status: undefined },
+    ],
+    [
+      'dueSoon',
+      { outstanding: undefined, overdue: undefined, dueState: 'dueSoon', status: undefined },
+    ],
+    ['overdue', { outstanding: undefined, overdue: true, dueState: undefined, status: undefined }],
+    ['paid', { outstanding: undefined, overdue: undefined, dueState: undefined, status: 'paid' }],
+    ['void', { outstanding: undefined, overdue: undefined, dueState: undefined, status: 'void' }],
+  ] as const)('篩選 %s 只送自己那一個參數（打後端，不在前端篩）', (filter, expected) => {
+    component['setFilter']('overdue');
     invoices.list.mockClear();
 
-    component['setDueFilter'](filter);
+    component['setFilter'](filter);
 
-    expect(invoices.list).toHaveBeenCalledWith(expect.objectContaining(expected));
+    expect(component['chapterMode']()).toBe(false);
+    expect(invoices.list).toHaveBeenLastCalledWith(expect.objectContaining(expected));
+  });
+
+  it('篩選面板是一組單選：全部、未繳清、7 天內到期、逾期、已繳清、已作廢（用字跟章名）', () => {
+    fixture.detectChanges();
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('app-filter-toggle')!.click();
+    fixture.detectChanges();
+    const radios = [...document.querySelectorAll<HTMLInputElement>('input[name="paymentsFilter"]')];
+    expect(radios.map((r) => r.parentElement!.textContent!.trim())).toEqual([
+      '全部',
+      '未繳清',
+      '7 天內到期',
+      '逾期',
+      '已繳清',
+      '已作廢',
+    ]);
+    expect(document.querySelector('p-select, p-selectbutton')).toBeNull();
+    radios[5].click();
+    expect(component['listFilter']()).toBe('void');
+    expect(invoices.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'void' }));
   });
 
   // 營收報表的「看逾期帳單」（#1314 RP3）帶 ?due= 進來
@@ -192,32 +200,18 @@ describe('PaymentsPage', () => {
 
     f.detectChanges();
 
-    expect(f.componentInstance['dueFilter']()).toBe('overdue');
+    expect(f.componentInstance['listFilter']()).toBe('overdue');
     expect(invoices.list).toHaveBeenCalledWith(expect.objectContaining({ overdue: true }));
   });
 
   it('?due= 不認得的值忽略，不是亂套', () => {
     const f = TestBed.createComponent(PaymentsPage);
     f.componentRef.setInput('page', { label: '繳費紀錄' });
-    f.componentRef.setInput('due', 'whatever');
+    f.componentRef.setInput('due', 'void');
 
     f.detectChanges();
 
-    expect(f.componentInstance['dueFilter']()).toBe('all');
-  });
-
-  it('三選一是互斥的 —— 切到別的不會把前一個留著', () => {
-    component['setDueFilter']('overdue');
-    invoices.list.mockClear();
-
-    component['setDueFilter']('outstanding');
-
-    // **前一個要真的消失,不是變成 false** —— `overdue: false` 在 toQuery 會被
-    // 當成沒給,所以行為上一樣;但留著它等於讓兩個篩選同時存在於狀態裡,
-    // 下一個讀這段的人會以為它們可以並用
-    expect(invoices.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ outstanding: true, overdue: undefined }),
-    );
+    expect(f.componentInstance['listFilter']()).toBe('all');
   });
 
   describe('搜尋框（學生名、家長名、帳單編號 → 後端 search）', () => {
@@ -265,61 +259,24 @@ describe('PaymentsPage', () => {
   });
 
   it('換篩選條件時回到第一頁', () => {
-    component['onPageChange']({ first: 20, rows: 20, page: 1, pageCount: 3 });
+    component['setFilter']('paid');
+    component['onChapterPage'](2);
     expect(component['pageIndex']()).toBe(2);
 
-    component['setDueFilter']('overdue');
+    component['setFilter']('overdue');
 
     expect(component['pageIndex']()).toBe(1);
   });
 
-  // total 是篩後全體，分頁器要拿它算總頁數 —— 拿當頁長度算會永遠只有一頁
-  it('分頁總數取 meta.total，不是當頁筆數', async () => {
-    const rows = Array.from({ length: 20 }, (_, i) => invoice({ id: `inv-${i}` }));
-    invoices.list.mockReturnValue(of(listResponse(rows, 137)));
-    component['load']();
-    await fixture.whenStable();
-
-    expect(component['pagination']().totalRecords).toBe(137);
-  });
-
-  it('翻頁會帶新的 page 重打 API', async () => {
+  it('篩選後翻頁帶新的 page 重打 API', async () => {
+    component['setFilter']('paid');
     invoices.list.mockClear().mockReturnValue(of(listResponse([invoice()], 137)));
 
-    component['onPageChange']({ first: 40, rows: 20, page: 2, pageCount: 7 });
+    component['onChapterPage'](3);
     await fixture.whenStable();
 
-    expect(component['pageIndex']()).toBe(3);
-    expect(invoices.list).toHaveBeenCalledWith(expect.objectContaining({ page: 3 }));
-  });
-
-  // 狀態是推導值，前端篩只篩得到當頁 —— 一定要打後端
-  it('狀態篩選打後端，不在前端篩', () => {
-    invoices.list.mockClear();
-
-    component['onStatusChange']('partial');
-
-    expect(invoices.list).toHaveBeenCalledWith(expect.objectContaining({ status: 'partial' }));
-  });
-
-  it('狀態清成全部時不送 status', () => {
-    component['onStatusChange']('paid');
-    invoices.list.mockClear();
-
-    component['onStatusChange'](null);
-
-    expect(invoices.list).toHaveBeenCalledWith(expect.objectContaining({ status: undefined }));
-  });
-
-  // 逾期是衍生標記不是第四種狀態，兩個條件並用是常見組合（billing-rules 規則 4）
-  it('狀態與欠繳可以並用', () => {
-    component['onStatusChange']('partial');
-    invoices.list.mockClear();
-
-    component['setDueFilter']('overdue');
-
     expect(invoices.list).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'partial', overdue: true }),
+      expect.objectContaining({ page: 3, status: 'paid' }),
     );
   });
 
@@ -327,13 +284,13 @@ describe('PaymentsPage', () => {
     invoices.list.mockReturnValue(of(listResponse([invoice()], 137)));
     component['load']();
     await fixture.whenStable();
-    expect(component['pagination']().totalRecords).toBe(137);
+    expect(component['totalRecords']()).toBe(137);
 
     invoices.list.mockReturnValue(throwError(() => new Error('boom')));
     component['load']();
     await fixture.whenStable();
 
-    expect(component['pagination']().totalRecords).toBe(0);
+    expect(component['totalRecords']()).toBe(0);
   });
 
   // 整頁空白比一個錯誤訊息更難查 —— 失敗要看得見
@@ -359,16 +316,14 @@ describe('PaymentsPage', () => {
     expect(component['failed']()).toBe(false);
   });
 
-  it('清除篩選會同時清掉欠繳、狀態與搜尋', () => {
-    component['setDueFilter']('overdue');
-    component['onStatusChange']('unpaid');
+  it('清除篩選會同時清掉篩選與搜尋，回到章節模式', () => {
+    component['setFilter']('paid');
     component['searchQuery'].set('陳');
     invoices.list.mockClear();
 
     component['clearFilters']();
 
-    expect(component['overdueOnly']()).toBe(false);
-    expect(component['statusFilter']()).toBeNull();
+    expect(component['listFilter']()).toBe('all');
     expect(component['searchQuery']()).toBe('');
     // 清完回到章節模式：主清單又是逾期章
     expect(invoices.list).toHaveBeenCalledWith(
@@ -378,52 +333,34 @@ describe('PaymentsPage', () => {
 
   // 計畫席 11-03 裁定（#2206）：面板裡的清除（桌機浮層、手機抽屜標題列）只清條件，搜尋框在面板外不動；
   // 頁面上「沒有符合…」那顆清除篩選照舊連搜尋一起清（上一條）
-  it('面板的清除只清欠繳與狀態，搜尋留著', () => {
-    component['setDueFilter']('overdue');
-    component['onStatusChange']('unpaid');
+  it('面板的清除只清篩選，搜尋留著', () => {
+    component['setFilter']('overdue');
     component['searchQuery'].set('陳');
     invoices.list.mockClear();
 
     component['clearPanelFilters']();
 
-    expect(component['overdueOnly']()).toBe(false);
-    expect(component['statusFilter']()).toBeNull();
+    expect(component['listFilter']()).toBe('all');
     expect(component['searchQuery']()).toBe('陳');
     expect(invoices.list).toHaveBeenCalledWith(expect.objectContaining({ search: '陳' }));
   });
 
-  it('手機已套用條件 chip：催繳與狀態各一顆，點催繳那顆只拿掉催繳', () => {
-    component['setDueFilter']('overdue');
-    component['onStatusChange']('unpaid');
+  it('手機已套用條件 chip：一顆寫篩選名，點了回到全部', () => {
+    component['setFilter']('paid');
     fixture.detectChanges();
     const chips = () =>
       [...(fixture.nativeElement as HTMLElement).querySelectorAll('app-active-filters button')].map(
         (b) => b.getAttribute('aria-label'),
       );
-    expect(chips().length).toBe(2);
+    expect(chips()).toHaveLength(1);
+    expect(chips()[0]).toContain('已繳清');
 
     (fixture.nativeElement as HTMLElement)
       .querySelector<HTMLButtonElement>('app-active-filters button')!
       .click();
     fixture.detectChanges();
-    expect(component['dueFilter']()).toBe('all');
-    expect(component['statusFilter']()).toBe('unpaid');
-    expect(chips().length).toBe(1);
-  });
-
-  describe('狀態顏色', () => {
-    it('繳清是綠的', () => {
-      expect(component['statusTone'](invoice({ status: 'paid' }))).toBe('done');
-    });
-
-    it('部分繳是黃的', () => {
-      // 部分繳仍然是「還在等」—— 逾期與否由旁邊那顆獨立標記說，不塞進這裡
-      expect(component['statusTone'](invoice({ status: 'partial' }))).toBe('pending');
-    });
-
-    it('未繳是紅的', () => {
-      expect(component['statusTone'](invoice({ status: 'unpaid' }))).toBe('pending');
-    });
+    expect(component['listFilter']()).toBe('all');
+    expect(chips()).toHaveLength(0);
   });
 
   // 開完帳最常見的下一步就是收錢（新生報名當場繳定金）
@@ -492,21 +429,31 @@ describe('PaymentsPage', () => {
       expect(rows[1].match(/7\/15 到期/g)).toHaveLength(1);
     });
 
-    it('篩選後表格的手機副行不補（後面已有「到期 YYYY-MM-DD」）', async () => {
+    it('篩選後是章列清單、沒有表格（#2621 C-44）：部分繳寫「已收 X / Y」，到期日只寫一次', async () => {
       const item = { type: 'tuition', periodMonth: null, note: null } as never;
-      component['searchQuery'].set('陳');
+      component['setFilter']('outstanding');
       invoices.list.mockReturnValue(
-        of(listResponse([invoice({ dueDate: '2026-07-15', items: [item] })])),
+        of(
+          listResponse([
+            invoice({ id: 'p', status: 'partial', total: 3600, netPaid: 1800, items: [item] }),
+            invoice({ id: 'u', status: 'unpaid', total: 3600, netPaid: 0 }),
+          ]),
+        ),
       );
       component['load']();
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
-      const sub = (fixture.nativeElement as HTMLElement)
-        .querySelector('[data-testid="invoice-period-m"]')!
-        .textContent!.replace(/\s+/g, ' ');
-      expect(sub).not.toContain('7/15 到期');
-      expect(sub.match(/到期/g)).toHaveLength(1);
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelector('app-responsive-table, table')).toBeNull();
+      const rows = [...host.querySelectorAll('[data-testid="filtered-list"] li')];
+      expect(rows).toHaveLength(2);
+      expect(rows[0].querySelector('[data-testid="invoice-paid"]')?.textContent?.trim()).toBe(
+        '已收 1,800 / 3,600',
+      );
+      // 未繳不寫「已收 0」
+      expect(rows[1].querySelector('[data-testid="invoice-paid"]')).toBeNull();
+      expect(rows[0].textContent!.match(/到期/g)).toHaveLength(1);
     });
 
     it('逾期列點期別打開那張帳單的詳情（#2621 C-14：聯絡家長在詳情）', async () => {
@@ -739,14 +686,27 @@ describe('PaymentsPage', () => {
       expect(days).toMatch(/^逾期 36[56] 天$/);
     });
 
-    it('已作廢那一行：點「顯示」切到 status=void 的平面表', async () => {
+    it('已作廢那一行：點「顯示」切到已作廢篩選，列是章列（寫「已作廢」與帳單金額，不寫逾期）', async () => {
       await render();
       expect(text()).toContain('另有 3 張已作廢');
-      invoices.list.mockClear();
+      invoices.list
+        .mockClear()
+        .mockReturnValue(
+          of(listResponse([invoice({ status: 'void', total: 3600, dueDate: '2020-01-01' })])),
+        );
 
-      component['onStatusChange']('void');
+      [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
+        .find((b) => b.textContent?.trim() === '顯示')!
+        .click();
+      await render();
 
       expect(invoices.list).toHaveBeenCalledWith(expect.objectContaining({ status: 'void' }));
+      const row = (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="filtered-list"] li',
+      )!.textContent!;
+      expect(row).toContain('已作廢');
+      expect(row).toContain('3,600');
+      expect(row).not.toContain('逾期');
     });
   });
   describe('#1314 殘差 PR-1：工具列與章頭', () => {
@@ -981,25 +941,17 @@ describe('PaymentsPage', () => {
       expect(toggle().getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('摘要＝催繳＋狀態的條件（沒有就「全部」）', () => {
-      const c = component as unknown as {
-        setDueFilter: (v: string) => void;
-        onStatusChange: (v: string | null) => void;
-      };
-      c.setDueFilter('overdue');
+    it('摘要＝選中的篩選名（沒有就「全部」）', () => {
+      expect(toggle().textContent).toContain('篩選：全部');
+      component['setFilter']('overdue');
       fixture.detectChanges();
-      expect(toggle().textContent).toContain('篩選：已逾期');
-
-      c.onStatusChange('unpaid');
-      fixture.detectChanges();
-      expect(toggle().textContent).toMatch(/篩選：已逾期、/);
+      expect(toggle().textContent).toContain('篩選：逾期');
     });
   });
   describe('#1314 列：收款／收據，整列不可點（A6；「提醒」在 #1625 拿掉）', () => {
     type Internals = {
       dialogService: { open: (c: unknown, cfg: { data?: unknown }) => unknown };
       messageService: { add: (m: { severity: string; detail?: string }) => void };
-      primaryAction: { label: string };
       collect: (i: Invoice) => void;
     };
     const internals = () => component as unknown as Internals;
@@ -1147,10 +1099,10 @@ describe('PaymentsPage', () => {
       expect(el().querySelector('li a')?.textContent).not.toContain('zzz');
     });
 
-    it('列上沒有「還沒提醒／N 天前提醒」，手機托盤只剩「開立帳單」（#1625）', async () => {
+    it('列上沒有「還沒提醒／N 天前提醒」（#1625）；手機沒有底部托盤（#2621 C-47：它蓋住最後一列的收款）', async () => {
       await loadOverdue();
       expect(text()).not.toContain('提醒');
-      expect(internals().primaryAction.label).toBe('開立帳單');
+      expect(el().querySelector('.page-actions__dock')).toBeNull();
     });
 
     it('收款：直接開收款表單（kind=payment），收完重取列表', async () => {
@@ -1335,16 +1287,20 @@ describe('PaymentsPage', () => {
       const create = Array.from(el().querySelectorAll('button')).find((b) =>
         b.textContent?.includes('開立帳單'),
       )!;
+      // #2621 C-47：手機也在工具列（方鈕、字給讀屏），桌機照稿帶字
       has(
         create,
         'bg-accent-vivid',
         'border-accent-vivid',
         'text-md',
         'font-semibold',
-        'tbar-control',
-        'wide:inline-flex',
-        'hidden',
+        'tbar-control-square',
+        'inline-flex',
+        'wide:w-auto',
+        'wide:px-4',
       );
+      expect(create.className).not.toMatch(/(^|\s)hidden(\s|$)/);
+      expect(create.querySelector('span')!.className).toContain('max-wide:sr-only');
       for (const label of ['匯出', '操作紀錄']) {
         const b = el().querySelector(`button[aria-label="${label}"]`)!;
         has(b, 'border-zinc-300', 'bg-white', 'tbar-control-square');

@@ -40,6 +40,12 @@
     <p class="m-0 text-md text-zinc-900 tabular-nums wide:text-base" data-testid="today-label">
       <strong class="font-semibold">{{ todayLabel() }}</strong>
     </p>
+    @if (canPhoneLeave() && checkinDisabled()) {
+      <!-- #2621 C-25：停用的代刷鈕為什麼不能按，寫出來（title 只有滑鼠看得到） -->
+      <p class="m-0 text-md text-zinc-600" data-testid="checkin-disabled-reason">
+        {{ checkinDisabledReason() }}，不用代刷
+      </p>
+    }
     @if (canPhoneLeave()) {
       <!--
         桌機（A6）：兩顆都是白底框次要鈕，不是「次要＋橘主要」；手機是托盤（次要＋橘主要）。
@@ -60,7 +66,7 @@
           class="tbar-control hidden cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 min-[640.02px]:inline-flex disabled:cursor-not-allowed disabled:opacity-50"
           data-testid="desktop-checkin"
           [disabled]="checkinDisabled()"
-          [attr.title]="checkinDisabled() ? checkinDisabledReason : null"
+          [attr.title]="checkinDisabled() ? checkinDisabledReason() : null"
           (click)="openCheckinStation()"
         >
           <i class="pi pi-check text-lg" aria-hidden="true"></i>櫃台代刷到班
@@ -514,18 +520,54 @@
                       <span class="flex items-center gap-2 text-md whitespace-nowrap tabular-nums">
                         @switch (person.state) {
                           @case ('arrived') {
-                            <span class="text-zinc-700" data-testid="arrived-at"
-                              >{{ clock(person.arrival!.checkedInAt) }} 到</span
-                            >
-                            <button
-                              type="button"
-                              class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-600 underline underline-offset-[3px] hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"
-                              data-testid="cancel-arrival"
-                              [disabled]="boardBusy() !== null"
-                              (click)="cancelArrival(person.arrival!.checkinId)"
-                            >
-                              取消
-                            </button>
+                            @if (confirmingArrival() === person.arrival!.checkinId) {
+                              <!-- #2621 C-24：會刪出勤紀錄，先問；主鈕寫動詞 -->
+                              <span
+                                class="flex flex-wrap items-center gap-1 whitespace-normal"
+                                role="group"
+                                [attr.aria-label]="
+                                  '確認取消 ' + person.student.studentName + ' 的到班'
+                                "
+                                data-testid="cancel-arrival-confirm"
+                              >
+                                <span class="text-zinc-900"
+                                  >取消 {{ person.student.studentName }}
+                                  {{ clock(person.arrival!.checkedInAt) }}
+                                  的到班？出勤紀錄會一起刪掉。</span
+                                >
+                                <button
+                                  type="button"
+                                  class="inline-flex h-11 cursor-pointer items-center rounded-md border border-error-700 bg-white px-3 text-md font-semibold text-error-700 hover:bg-error-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                  data-testid="cancel-arrival-yes"
+                                  [disabled]="boardBusy() !== null"
+                                  (click)="cancelArrival(person.arrival!.checkinId)"
+                                >
+                                  取消到班
+                                </button>
+                                <button
+                                  type="button"
+                                  class="inline-flex h-11 cursor-pointer items-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-700 underline underline-offset-[3px]"
+                                  data-testid="cancel-arrival-no"
+                                  (click)="confirmingArrival.set(null)"
+                                >
+                                  不要
+                                </button>
+                              </span>
+                            } @else {
+                              <span class="text-zinc-700" data-testid="arrived-at"
+                                >{{ clock(person.arrival!.checkedInAt) }} 到</span
+                              >
+                              <button
+                                type="button"
+                                class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-600 underline underline-offset-[3px] hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"
+                                data-testid="cancel-arrival"
+                                [attr.aria-label]="'取消 ' + person.student.studentName + ' 的到班'"
+                                [disabled]="boardBusy() !== null"
+                                (click)="confirmingArrival.set(person.arrival!.checkinId)"
+                              >
+                                取消到班
+                              </button>
+                            }
                           }
                           @case ('missing') {
                             <span class="font-semibold text-error-700">該到沒到</span>

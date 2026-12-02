@@ -29,6 +29,7 @@ import {
 
 import { payableAmount } from '../../courses/class-detail/enrollment-billing.util';
 import { invoicePeriodLabel } from '../payments.util';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 /**
  * 待開帳清單 —— 已經生效、但從來沒開過任何帳單的報名。
@@ -45,6 +46,7 @@ import { invoicePeriodLabel } from '../payments.util';
   selector: 'app-uninvoiced-dialog',
   standalone: true,
   imports: [
+    LoadFailedComponent,
     DialogFrameComponent,
     DecimalPipe,
     ButtonModule,
@@ -98,6 +100,12 @@ export class UninvoicedDialogComponent {
   );
 
   constructor() {
+    this.load();
+  }
+
+  protected load(): void {
+    this.failed.set(false);
+    this.loading.set(true);
     forkJoin({
       list: this.enrollmentsService
         .list({
