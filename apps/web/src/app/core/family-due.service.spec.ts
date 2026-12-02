@@ -110,6 +110,34 @@ describe('FamilyDueService（#2621 C-19）', () => {
     // 課表讀不到不算帳單讀不到：全家合計照樣畫
     expect(svc.complete()).toBe(true);
   });
+
+  it('#2693 請假的堂不算有課：全請假 → todayStart null、todayLeave true；一堂請假 → 另一堂的時間', () => {
+    const leave = { status: 'on_leave', checkedInAt: null };
+    const sessions = vi.fn((childId: string) =>
+      of({
+        data:
+          childId === 'a'
+            ? [{ date: TODAY, status: 'scheduled', startTime: '16:00:00', attendance: leave }]
+            : [
+                { date: TODAY, status: 'scheduled', startTime: '15:00:00', attendance: leave },
+                { date: TODAY, status: 'scheduled', startTime: '18:00:00', attendance: null },
+              ],
+      }),
+    );
+    const svc = setup(
+      [
+        { id: 'a', name: '甲' },
+        { id: 'b', name: '乙' },
+      ],
+      vi.fn(() => of(meta(0))),
+      sessions,
+    );
+    svc.refresh();
+    expect(svc.dues().map((d) => [d.todayStart, d.todayLeave])).toEqual([
+      [null, true],
+      ['18:00', false],
+    ]);
+  });
 });
 
 describe('pickDefaultChild（#2651 N-16）', () => {
