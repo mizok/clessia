@@ -992,11 +992,18 @@ describe('DashboardComponent（管理端）', () => {
           );
           return line;
         };
+        // #2651 N-2：今天沒人要來時帶上已講原因，工具列不再寫；鈕照舊停用、title 照舊
+        const titleOnly = () => {
+          expect(q('checkin-disabled-reason')).toBeNull();
+          const btn = q('desktop-checkin') as HTMLButtonElement;
+          expect(btn.disabled).toBe(true);
+          return btn.title;
+        };
         await board({ todaySessions: [] });
-        expect(reason()).toBe('今天沒有課，不用代刷');
+        expect(titleOnly()).toBe('今天沒有課');
         TestBed.resetTestingModule();
         await board();
-        expect(reason()).toBe('今天沒有要來的學生，不用代刷');
+        expect(titleOnly()).toBe('今天沒有要來的學生');
         TestBed.resetTestingModule();
         await board({
           workbenchExpected: [expectedStudent()],
@@ -1204,30 +1211,21 @@ describe('DashboardComponent（管理端）', () => {
     });
 
     // #1705：A6 `.colls` 共用樣式＋同組互斥；內容區最後一列不畫分隔線
-    it('三塊摺疊列在同一個 .colls、同一個 name（一次只開一個）；逾期最後一列不畫線', async () => {
-      await setup({ permissions: ['manage_finance'], overdue: { count: 9, amount: 81050 } });
+    it('摺疊列在同一個 .colls、同一個 name（一次只開一個）；最後一列不畫線', async () => {
+      await setup({
+        mode: 'daily_checkin',
+        workbenchExpected: [expectedStudent()],
+        permissions: ['manage_finance'],
+      });
 
-      const colls = ['coll-leaves', 'coll-overdue'].map((id) => q(id) as HTMLDetailsElement);
+      const colls = ['coll-roster', 'coll-leaves'].map((id) => q(id) as HTMLDetailsElement);
       for (const d of colls) {
         expect(d.classList).toContain('coll');
         expect(d.getAttribute('name')).toBe('dashboard-colls');
         expect(d.parentElement?.classList).toContain('colls');
       }
-      const items = qa('overdue-item');
+      const items = qa('leave-item');
       expect(items[items.length - 1].classList).toContain('last:border-b-0');
-    });
-
-    it('逾期帳單：張數與金額來自伺服器摘要，列表是前幾筆', async () => {
-      await setup({
-        permissions: ['manage_finance'],
-        overdue: { count: 9, amount: 81050 },
-      });
-
-      expect(q('coll-overdue')!.textContent).toContain('9 張 · NT$ 81,050');
-      const item = q('overdue-item')!;
-      expect(item.textContent).toContain('黃小華');
-      expect(item.textContent).toContain('4,000'); // 5000 − 1000
-      expect(invoiceListMock).toHaveBeenCalledWith({ overdue: true, pageSize: 4 });
     });
 
     it('沒有 manage_finance → 不打帳單端點、不出現逾期帳單', async () => {
@@ -1458,7 +1456,7 @@ describe('DashboardComponent（管理端）', () => {
       localStorage.removeItem('clessia.campusContext.single');
     });
 
-    it('還沒有分校可選（清單空、沒選過）：六支都不帶 campusId，頁面接上頂欄（出現下拉）', async () => {
+    it('還沒有分校可選（清單空、沒選過）：五支都不帶 campusId，頁面接上頂欄（出現下拉）', async () => {
       await setup({ permissions: FIN });
       expect(campusCtx().inUse()).toBe(true);
       expect(lastArg(sessionsMock).campusId).toBeUndefined();
@@ -1466,10 +1464,9 @@ describe('DashboardComponent（管理端）', () => {
       expect(lastArg(leavesMock).campusId).toBeUndefined();
       expect(lastArg(unbilledMock)).toEqual({ campusId: undefined });
       expect(lastArg(summaryMock)).toEqual({ campusId: undefined });
-      expect(lastArg(invoiceListMock).campusId).toBeUndefined();
     });
 
-    it('選了分校：六支都改帶那間；在報表改回全部，儀表板仍帶上次那間（#2259）', async () => {
+    it('選了分校：五支都改帶那間；在報表改回全部，儀表板仍帶上次那間（#2259）', async () => {
       await setup({ permissions: FIN });
       campusCtx().select('campus-1');
       fixture.detectChanges();
@@ -1478,7 +1475,6 @@ describe('DashboardComponent（管理端）', () => {
       expect(lastArg(leavesMock).campusId).toBe('campus-1');
       expect(lastArg(unbilledMock)).toEqual({ campusId: 'campus-1' });
       expect(lastArg(summaryMock)).toEqual({ campusId: 'campus-1' });
-      expect(lastArg(invoiceListMock).campusId).toBe('campus-1');
 
       campusCtx().select(null);
       fixture.detectChanges();
@@ -1486,7 +1482,7 @@ describe('DashboardComponent（管理端）', () => {
       expect(lastArg(summaryMock)).toEqual({ campusId: 'campus-1' });
     });
 
-    it('沒有 manage_finance 的人換分校：財務三支仍不查', async () => {
+    it('沒有 manage_finance 的人換分校：財務兩支仍不查', async () => {
       await setup({ permissions: ['view_reports'] });
       campusCtx().select('campus-1');
       fixture.detectChanges();
@@ -1512,7 +1508,6 @@ describe('DashboardComponent（管理端）', () => {
 
       expect(component['untakenCount']()).toBeNull();
       expect(component['overdueSummary']()).toBeNull();
-      expect(component['overdueList']()).toEqual([]);
       expect(component['todaySessions']()).toBeNull();
       expect(component['todayLeaves']()).toBeNull();
       expect(component['unbilledPeriods']()).toBeNull();
@@ -1638,13 +1633,6 @@ describe('DashboardComponent（管理端）', () => {
           expectB: { count: 4, amount: 400 },
         },
         {
-          name: '逾期清單',
-          mock: () => invoiceListMock,
-          resp: (t) => of({ data: t === 'A' ? [{ id: 'ia' }, { id: 'ib' }] : [{ id: 'ic' }] }),
-          read: () => (component['overdueList']() as unknown[]).length,
-          expectB: 1,
-        },
-        {
           name: '作業台',
           mock: () => workbenchMock,
           resp: (t) =>
@@ -1705,23 +1693,104 @@ describe('DashboardComponent（管理端）', () => {
       expect(band()).toContain('今天的課都停了。');
     });
 
-    it('沒有該到沒到的人：主段標題降成一行灰字（還是 h2）', async () => {
-      await setup({ mode: 'daily_checkin', permissions: ['view_reports', 'basic_operations'] });
-      const h2 = el().querySelector('#dashboard-main-title')!;
-      expect(h2.tagName).toBe('H2');
-      expect(h2.textContent!.trim()).toBe(
-        '現在沒有該到沒到的人。課開始後還沒掃碼的學生會出現在這裡。',
-      );
-      expect(h2.classList).toContain('text-base');
-      expect(h2.classList).not.toContain('text-2xl');
+    it('沒有該到沒到的人、課還沒開始：主段標題降成一行灰字（還是 h2），才講「課開始後…」', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(`${TODAY}T08:00:00`));
+      try {
+        await setup({
+          mode: 'daily_checkin',
+          permissions: ['view_reports', 'basic_operations'],
+          todaySessions: [session({ startTime: '09:00', endTime: '10:30', className: '數學班 A' })],
+          workbenchExpected: [expectedStudent()],
+        });
+        const h2 = el().querySelector('#dashboard-main-title')!;
+        expect(h2.tagName).toBe('H2');
+        expect(h2.textContent!.trim()).toBe(
+          '現在沒有該到沒到的人。課開始後還沒掃碼的學生會出現在這裡。',
+        );
+        expect(h2.classList).toContain('text-base');
+        expect(h2.classList).not.toContain('text-2xl');
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
-    it('逾期上待處理：有權限且 >0 才有，連到帳單頁 ?due=overdue；摺疊列的學生連到檔案 #billing', async () => {
+    it('要來的都到了：不講「課開始後…」（#2651 N-2，不會再有人進來）', async () => {
+      await setup({
+        mode: 'daily_checkin',
+        permissions: ['view_reports', 'basic_operations'],
+        workbenchExpected: [expectedStudent()],
+        workbenchArrived: [
+          { studentId: 'stu-1', checkedInAt: `${TODAY}T01:00:00Z`, checkinId: 'k1' },
+        ],
+      });
+      expect(el().querySelector('#dashboard-main-title')!.textContent!.trim()).toBe(
+        '現在沒有該到沒到的人。',
+      );
+    });
+
+    describe('#2651 N-2 全停課日：只說一句，看得到停了哪幾堂', () => {
+      const allCancelled = () =>
+        setup({
+          mode: 'daily_checkin',
+          permissions: ['view_reports', 'basic_operations'],
+          todaySessions: [
+            session({
+              status: 'cancelled',
+              eventId: null,
+              startTime: '16:00',
+              className: '國三數學 A',
+            }),
+            session({
+              sessionId: 's2',
+              status: 'cancelled',
+              eventId: null,
+              startTime: '18:30',
+              className: '國二英文 B',
+            }),
+          ],
+        });
+
+      it('主段是「今天停的 2 堂」＋兩列班名，連到課表', async () => {
+        await allCancelled();
+        expect(band()).toContain('今天的課都停了。');
+        const main = q('cancelled-today')!;
+        expect(main.querySelector('h2')!.textContent!.trim()).toBe('今天停的 2 堂');
+        expect(qa('cancelled-row').map((r) => r.textContent!.replace(/\s+/g, ''))).toEqual([
+          '16:00國三數學A數學·王老師',
+          '18:30國二英文B數學·王老師',
+        ]);
+        expect(main.querySelector('a')!.textContent).toContain('到課表看異動');
+      });
+
+      it('只有帶上說「沒事」：沒有「課開始後」、沒有「不用代刷」、沒有空的到班名冊', async () => {
+        await allCancelled();
+        expect(el().textContent).not.toContain('課開始後');
+        expect(el().textContent).not.toContain('現在沒有該到沒到的人');
+        expect(q('checkin-disabled-reason')).toBeNull();
+        expect(q('coll-roster')).toBeNull();
+      });
+
+      it('沒排課（不是停課）：主段整段不畫，色面講原因', async () => {
+        await setup({ mode: 'daily_checkin', todaySessions: [] });
+        expect(band()).toContain('今天沒有排課。');
+        expect(q('cancelled-today')).toBeNull();
+        expect(el().querySelector('#dashboard-main-title')).toBeNull();
+      });
+    });
+
+    it('#2651 N-1 逾期只在待處理一處：有權限且 >0 才有，連到帳單頁 ?due=overdue；沒有逾期摺疊列', async () => {
       await setup({ permissions: ['manage_finance'], overdue: { count: 33, amount: 114230 } });
       const row = qa('todo-row').find((r) => r.textContent!.includes('逾期帳單'))!;
       expect(row.textContent!.replace(/\s+/g, '')).toContain('33逾期帳單NT$114,230');
       expect(row.getAttribute('href')).toContain('due=overdue');
-      expect(q('overdue-student')!.getAttribute('href')).toMatch(/stu-9#billing$/);
+      expect(q('coll-overdue')).toBeNull();
+      expect(el().textContent).not.toContain('33 張');
+      expect(invoiceListMock).not.toHaveBeenCalled();
+      // 字級低於主段標題（2xl／3xl）：首屏主角是今天的事
+      const value = q('todo-value')!;
+      expect(value.classList).toContain('text-xl');
+      expect(value.classList).not.toContain('text-3xl');
 
       TestBed.resetTestingModule();
       await setup({ permissions: ['manage_finance'], overdue: { count: 0, amount: 0 } });
@@ -1731,23 +1800,23 @@ describe('DashboardComponent（管理端）', () => {
       expect(qa('todo-row').some((r) => r.textContent!.includes('逾期帳單'))).toBe(false);
     });
 
-    it('逾期摘要讀不到：摺疊列說沒讀到（不再寫「沒有逾期的帳單」），重試會重打摘要', async () => {
+    it('逾期摘要讀不到：待處理那一列說沒讀到（不寫「沒有逾期」、也不默默消失），重試會重打摘要', async () => {
       await setup({ permissions: ['manage_finance'], overdue: { count: 9, amount: 1 } });
       summaryMock.mockReturnValue(throwError(() => new Error('boom')));
-      component['retryOverdue']();
+      component['retryTodo']();
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
-      const coll = q('coll-overdue')!;
-      expect(coll.textContent).toContain('沒有讀到逾期帳單，可能是連線問題');
-      expect(coll.textContent).not.toContain('沒有逾期的帳單');
+      const failed = q('todo-failed')!;
+      expect(failed.textContent).toContain('沒有讀到「逾期帳單」的數字，可能是連線問題');
 
       summaryMock.mockReturnValue(of({ overdue: { count: 9, outstanding: 1 } }));
-      [...coll.querySelectorAll('button')].find((b) => b.textContent?.includes('重試'))!.click();
+      [...failed.querySelectorAll('button')].find((b) => b.textContent?.includes('重試'))!.click();
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
-      expect(q('coll-overdue')!.textContent).toContain('9 張');
+      const row = qa('todo-row').find((r) => r.textContent!.includes('逾期帳單'))!;
+      expect(row.textContent!.replace(/\s+/g, '')).toContain('9逾期帳單');
     });
 
     it('今日課表、請假讀不到：一行說明＋重試（重抓今日）', async () => {
