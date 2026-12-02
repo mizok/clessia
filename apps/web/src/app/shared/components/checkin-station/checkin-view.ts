@@ -51,6 +51,17 @@ function rowLabel(s: Session): string {
 }
 
 export function checkinView(r: DailyCheckinConfirmation): CheckinView {
+  const view = baseView(r);
+  // 老師先標了到班、這次掃碼改成掃碼紀錄（#2708）：同一行 note 說一句，不另開區塊
+  return r.upgradedFromManual
+    ? {
+        ...view,
+        note: ['老師先幫你記了到班，已改為刷卡紀錄。', view.note].filter(Boolean).join(''),
+      }
+    : view;
+}
+
+function baseView(r: DailyCheckinConfirmation): CheckinView {
   const name = r.student.name;
   const at = taipeiClock(r.checkedInAt);
   const sessions = r.todaySessions;

@@ -61,6 +61,15 @@ describe('checkinView（#1127）', () => {
     expect(v.summary).toBe('不用再打。');
   });
 
+  it('升級（老師先標、現在掃碼）：照首次到班講，note 說已改為刷卡紀錄；其他 note 接在後面', () => {
+    const v = checkinView(base({ upgradedFromManual: true }));
+    expect(v.headline).toContain('到班');
+    expect(v.note).toBe('老師先幫你記了到班，已改為刷卡紀錄。');
+    const none = checkinView(base({ upgradedFromManual: true, todaySessions: [] }));
+    expect(none.note).toContain('老師先幫你記了到班，已改為刷卡紀錄。');
+    expect(none.note).toContain('不會記任何一堂出席');
+  });
+
   it('noclass：記下到班、不記出席、找櫃台', () => {
     const v = checkinView(base({ todaySessions: [] }));
     expect(v.summary).toBe('今天沒有你的課。');
