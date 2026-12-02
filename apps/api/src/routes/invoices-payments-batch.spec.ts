@@ -119,6 +119,48 @@ describe('POST /api/invoices/payments/batch（#2651 N-9）', () => {
     ).toEqual([A, B]);
   });
 
+  it('交易外的稽核每張帶自己那筆 paymentId：報名轉正式、申請完成逐張對到各自的分配', async () => {
+    const row = (id: string) => ({
+      id,
+      studentId: 'stu-1',
+      studentName: '小明',
+      className: id,
+      classId: `cls-${id}`,
+      effectiveFrom: '2026-07-01',
+      effectiveTo: null,
+    });
+    h.batch.mockResolvedValue({
+      status: 'done',
+      allocations: [
+        {
+          invoiceId: A,
+          amount: 3000,
+          paymentId: 'p-1',
+          activated: [row('enr-a')],
+          completed: [row('req-a')],
+        },
+        {
+          invoiceId: B,
+          amount: 2000,
+          paymentId: 'p-2',
+          activated: [row('enr-b')],
+          completed: [row('req-b')],
+        },
+      ],
+    });
+    const { status, db } = await call({ invoiceIds: [A, B], amount: 5000, method: 'cash' });
+    expect(status).toBe(201);
+    const paymentIdOf = (type: string) =>
+      Object.fromEntries(
+        db
+          .rows('audit_logs')
+          .filter((a) => a['resource_type'] === type)
+          .map((a) => [a['resource_id'], (a['details'] as { paymentId?: string }).paymentId]),
+      );
+    expect(paymentIdOf('enrollment')).toEqual({ 'enr-a': 'p-1', 'enr-b': 'p-2' });
+    expect(paymentIdOf('enrollment_request')).toEqual({ 'req-a': 'p-1', 'req-b': 'p-2' });
+  });
+
   it('超過尚欠合計：400，訊息說最多收多少', async () => {
     h.batch.mockResolvedValue({ status: 'exceeds-outstanding', outstanding: 5000 });
     const { status, body } = await call({ invoiceIds: [A, B], amount: 6000, method: 'cash' });
