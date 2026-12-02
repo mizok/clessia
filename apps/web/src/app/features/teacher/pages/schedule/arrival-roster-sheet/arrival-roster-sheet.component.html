@@ -13,6 +13,7 @@
         · 請假 {{ summary().onLeave }}
       }
     </p>
+    <p class="sr-only" role="status">{{ announce() }}</p>
     @if (markError(); as err) {
       <p class="m-0 text-error-600" role="alert">{{ err }}</p>
     }
@@ -41,9 +42,20 @@
             <p-button
               label="他到了"
               size="small"
+              styleClass="min-h-11"
               [outlined]="true"
-              [loading]="marking() === s.studentId"
+              [loading]="marking().has(s.studentId)"
               (onClick)="markArrived(s)"
+            />
+          } @else if (undoable().has(s.studentId)) {
+            <!-- #2651 N-14：按錯了 10 秒內可撤（只撤自己剛標的那一筆） -->
+            <p-button
+              label="復原"
+              size="small"
+              styleClass="min-h-11"
+              [text]="true"
+              [loading]="undoing().has(s.studentId)"
+              (onClick)="undo(s)"
             />
           }
         </li>

@@ -8,7 +8,7 @@ import { teacherCanReadEvent } from '../lib/attendance-read-scope';
 import { sessionSummarySelect, summariseSessions } from '../lib/session-summary';
 import { annotateArrivals, checkinCoversSession } from '../lib/session-arrivals';
 import { resolveAttendanceMode } from '../lib/attendance-mode';
-import { writeDailyCheckin } from '../lib/daily-checkin-write';
+import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
 import { completeTakenSessions } from '../lib/session-completion';
 import { resolveRecordedByRole } from '../lib/recorded-by-role';
 import {
@@ -1975,6 +1975,127 @@ app.openapi(
       },
       201,
     );
+  },
+);
+
+// DELETE /api/attendance/roster/:eventId/check-in/:studentId —— 「他到了」按錯了，復原（#2651 N-14、#2626）
+//
+// 只撤**這個學生當天、人工標記、而且是我標的**那一筆：掃碼的、行政標的、別的老師標的都不是這裡能撤的
+// （那些要更正找行政，走 `DELETE /api/daily-checkins/:id`）。不限「幾秒內」：當天＋自己標的已經把範圍收住，
+// 誤觸後過一分鐘才發現也要撤得掉；秒數是畫面的事（計畫席 12-02 裁）。
+// 擋的順序跟「他到了」同一條：歸屬與點名責任 → 課堂存在／分校範圍 → 當天 → 日到班。
+app.openapi(
+  createRoute({
+    method: 'delete',
+    path: '/roster/{eventId}/check-in/{studentId}',
+    tags: ['Attendance'],
+    summary: '復原到班名單的「他到了」（限自己當天標的人工到班）',
+    request: { params: z.object({ eventId: DbUuidSchema, studentId: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '已復原',
+        content: {
+          'application/json': {
+            schema: z.object({ attendanceRecordsRemoved: z.number().int().nonnegative() }),
+          },
+        },
+      },
+      403: { description: '不是你的課、行政負責點名、不是當天、或這筆不是你標的' },
+      404: { description: '找不到課堂，或他今天沒有到班紀錄' },
+      409: { description: '這堂課的分校是隨堂點名' },
+    },
+  }),
+  async (c) => {
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const roles = c.get('roles') ?? [];
+    const { eventId, studentId } = c.req.valid('param');
+
+    const writeAccess = await teacherAttendanceWriteAccess(supabase, {
+      orgId,
+      userId,
+      roles,
+      eventId,
+    });
+    if (writeAccess !== 'ok') return c.json(teacherWriteDenied(writeAccess), 403);
+
+    const { data: ev } = (await supabase
+      .from('events')
+      .select('id, event_date, campus_id')
+      .eq('id', eventId)
+      .eq('org_id', orgId)
+      .single()) as PostgrestSingleResponse<{ event_date: string; campus_id: string | null }>;
+    if (!ev) return c.json({ error: '找不到課堂' }, 404);
+
+    const eventCampusId = ev.campus_id ?? null;
+    if (!resourceCampusAllowed(getCampusScope(c), eventCampusId)) {
+      return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+    }
+    const eventDate = ev.event_date;
+    if (!roles.includes('admin') && eventDate !== getCurrentTaipeiDateString()) {
+      return c.json({ error: '只能復原當天的到班', code: 'NOT_TODAY' }, 403);
+    }
+
+    const modeResult = await resolveAttendanceMode(supabase, orgId, eventCampusId);
+    if (modeResult.error) {
+      return c.json({ error: '讀取出勤模式失敗', message: modeResult.error.message }, 500);
+    }
+    if (modeResult.mode !== 'daily_checkin') {
+      return c.json({ error: '這堂課的分校是隨堂點名，請用點名', code: 'NOT_DAILY_CHECKIN' }, 409);
+    }
+
+    const { data: found, error: findError } = await supabase
+      .from('daily_checkins')
+      .select('id, campus_id, source, checked_in_by')
+      .eq('org_id', orgId)
+      .eq('student_id', studentId)
+      .eq('checkin_date', eventDate)
+      .maybeSingle();
+    if (findError) {
+      return c.json({ error: '讀取到班紀錄失敗', message: findError.message }, 500);
+    }
+    const checkin = found as {
+      id: string;
+      campus_id: string | null;
+      source: string | null;
+      checked_in_by: string | null;
+    } | null;
+    if (!checkin) return c.json({ error: '他今天沒有到班紀錄', code: 'NOT_FOUND' }, 404);
+    // 掃碼的、別人標的：這裡撤不了 —— 老師以為自己按錯，其實是別人記的，撤掉就是改了別人的紀錄
+    if (checkin.source !== 'manual' || checkin.checked_in_by !== userId) {
+      return c.json({ error: '這筆到班不是你標的，要更正請找行政', code: 'NOT_YOURS' }, 403);
+    }
+
+    const { attendanceRecordsRemoved } = await removeDailyCheckin(supabase, {
+      orgId,
+      id: checkin.id,
+      studentId,
+      checkinDate: eventDate,
+      campusId: checkin.campus_id,
+    });
+
+    logAudit(
+      supabase,
+      {
+        orgId,
+        userId,
+        resourceType: 'attendance',
+        resourceId: checkin.id,
+        resourceName: null,
+        action: 'checkin_undo',
+        details: {
+          studentId,
+          checkinDate: eventDate,
+          eventId,
+          via: 'roster',
+          attendanceRecordsRemoved,
+        },
+      },
+      waitUntilFrom(c),
+    );
+
+    return c.json({ attendanceRecordsRemoved }, 200);
   },
 );
 

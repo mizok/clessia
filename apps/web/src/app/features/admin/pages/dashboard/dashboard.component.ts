@@ -16,7 +16,6 @@ import {
 } from '@angular/core';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { DecimalPipe } from '@angular/common';
 import { MessageService } from 'primeng/api';
 import { Router, RouterLink } from '@angular/router';
 import { format } from 'date-fns';
@@ -27,7 +26,7 @@ import { AuthService } from '@core/auth.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { BillingPeriodsService, type UpcomingUnbilledPeriod } from '@core/billing-periods.service';
 import { ContactLogsService } from '@core/contact-logs.service';
-import { InvoicesService, type Invoice } from '@core/invoices.service';
+import { InvoicesService } from '@core/invoices.service';
 import { LeaveService, type LeaveRequest } from '@core/leave.service';
 import { OrgSettingsService, type AttendanceMode } from '@core/org-settings.service';
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
@@ -97,9 +96,6 @@ function countOf(items: readonly unknown[] | 'error' | null): CardValue {
 /** 回溯窗：昨天忘記點的今天要追得到，更久以前的漏點名是報表該查的異常 */
 const UNTAKEN_LOOKBACK_DAYS = 7;
 
-/** 「逾期帳單」摺疊列展開後列幾筆（A6：前 4 筆，其餘到帳單頁看） */
-const OVERDUE_PREVIEW = 4;
-
 import {
   WorkbenchService,
   type WorkbenchArrival,
@@ -129,7 +125,6 @@ import { HeightFollowDirective } from '@shared/directives/height-follow.directiv
     PageActionsComponent,
     PageOpenComponent,
     LoadFailedComponent,
-    DecimalPipe,
   ],
   templateUrl: './dashboard.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -477,6 +472,22 @@ export class DashboardComponent {
       });
   });
 
+  /** 日到班、今天名單到了、卻沒有一個人要來（沒課／沒學生／全停）。帶上已經講了原因，別處不再說「沒事」（#2651 N-2） */
+  protected readonly nobodyExpected = computed(
+    () => this.isDailyCheckin() && this.workbench()?.expected.length === 0,
+  );
+
+  /** 有人還沒到上課時間：「課開始後…」那句只在這時候成立（#2651 N-2） */
+  protected readonly someNotYet = computed(() =>
+    this.rosterPeople().some((p) => p.state === 'not_yet'),
+  );
+
+  /** 今天排了課、全部停課時的那幾堂（依開始時間）；不是全停就是空的 */
+  protected readonly cancelledToday = computed<EventSessionSummary[]>(() => {
+    const sessions = this.todaySessionList() ?? [];
+    return sessions.length > 0 && sessions.every((s) => s.status === 'cancelled') ? sessions : [];
+  });
+
   protected readonly rosterSummary = computed(() => {
     const people = this.rosterPeople();
     // #2621 C-03：完整短句；請假另有一列，這裡不再寫「請假 0」
@@ -666,7 +677,6 @@ export class DashboardComponent {
   protected readonly overdueSummary = signal<
     { count: number; amount: number } | typeof FAILED | null
   >(null);
-  protected readonly overdueList = signal<readonly Invoice[]>([]);
   /** API 回的「跨校逾期帳單」張數；`null`＝還不知道／API 沒給／讀取失敗（都不畫那一行） */
   private readonly crossCampusOverdue = signal<number | null>(null);
   /**
@@ -738,11 +748,6 @@ export class DashboardComponent {
     return parent ? `${parent.name}${parent.relation ? `（${parent.relation}）` : ''}` : '';
   }
 
-  /** 逾期列右邊的金額：未收餘額（總額 − 已收淨額） */
-  protected balance(invoice: Invoice): number {
-    return invoice.total - invoice.netPaid;
-  }
-
   /** A6 的請假列右側：「家長 app」或「櫃台」 */
   protected leaveSource(leave: LeaveRequest): string {
     return leave.submittedByRole === 'parent' ? '家長 app' : '櫃台';
@@ -808,13 +813,14 @@ export class DashboardComponent {
       });
     }
 
-    // #2621 C-02：逾期原本埋在第三個摺疊列；有逾期就上待處理（0 或讀不到不畫，摺疊列照舊）
+    // #2621 C-02：逾期原本埋在第三個摺疊列，有逾期就上待處理；#2651 N-1：摺疊列不畫了，
+    // 逾期只在這一處（0 不畫；讀不到也在這裡說、給重試，不能因為摺疊列沒了就默默消失）
     const overdue = this.overdueSummary();
-    if (this.canSeeOverdue() && overdue && overdue !== FAILED && overdue.count > 0) {
+    if (this.canSeeOverdue() && (overdue === FAILED || (overdue && overdue.count > 0))) {
       cards.push({
         label: '逾期帳單',
-        value: overdue.count,
-        sub: `NT$ ${overdue.amount.toLocaleString('en-US')}`,
+        value: overdue === FAILED ? FAILED : overdue.count,
+        sub: overdue === FAILED ? undefined : `NT$ ${overdue.amount.toLocaleString('en-US')}`,
         routerLink: this.overdueRoute,
         queryParams: { due: 'overdue' },
       });
@@ -928,19 +934,12 @@ export class DashboardComponent {
           this.overdueSummary.set(
             res === FAILED ? FAILED : { count: res.overdue.count, amount: res.overdue.outstanding },
           );
-          // 失敗清成 null：摘要可以重試了（#2621 C-29，overdueRefresh），同分校 N>0 → 失敗 → 那一行消失（#1585 二讀）
+          // 失敗清成 null：摘要可以重試了（#2621 C-29，待處理那一列的重試），同分校 N>0 → 失敗 → 那一行消失（#1585 二讀）
           this.crossCampusOverdue.set(
             res === FAILED ? null : (res.crossCampusOverdue?.count ?? null),
           );
         },
-        this.overdueRefresh,
-      );
-      this.bind(
-        () => this.overdueList.set([]),
-        (campusId) =>
-          this.invoicesService.list({ overdue: true, pageSize: OVERDUE_PREVIEW, campusId }),
-        (res) => this.overdueList.set(res === FAILED ? [] : res.data),
-        this.overdueRefresh,
+        this.todoRefresh,
       );
     }
 
@@ -954,16 +953,11 @@ export class DashboardComponent {
 
   /** 每次 +1 就重抓「今日」那兩支（作業台、今日請假） */
   private readonly todayRefresh = signal(0);
-  /** 讀取失敗的重試（#2621 C-29）：待處理的數字、逾期摘要＋列表 */
+  /** 讀取失敗的重試（#2621 C-29）：待處理的數字（含逾期摘要） */
   private readonly todoRefresh = signal(0);
-  private readonly overdueRefresh = signal(0);
 
   protected retryTodo(): void {
     this.todoRefresh.update((n) => n + 1);
-  }
-
-  protected retryOverdue(): void {
-    this.overdueRefresh.update((n) => n + 1);
   }
 
   /**
