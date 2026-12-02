@@ -677,16 +677,6 @@ export class DashboardComponent {
   protected readonly overdueSummary = signal<
     { count: number; amount: number } | typeof FAILED | null
   >(null);
-  /** API 回的「跨校逾期帳單」張數；`null`＝還不知道／API 沒給／讀取失敗（都不畫那一行） */
-  private readonly crossCampusOverdue = signal<number | null>(null);
-  /**
-   * 財務卡下方「另有 N 張跨校帳單不在此分校統計內」的 N；**不該畫時是 `null`**：
-   * 還沒有分校可選（儀表板 #2259 起沒有「全部分校」，只剩這種 null）、欄位缺、N = 0。
-   */
-  protected readonly crossCampusNote = computed(() => {
-    const count = this.crossCampusOverdue();
-    return this.campusCtx.id() !== null && count !== null && count > 0 ? count : null;
-  });
   protected readonly canSeeOverdue = computed(() => this.auth.hasPermission('manage_finance'));
   protected readonly overdueRoute = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
   protected readonly studentRoute = RoutesCatalog.ADMIN_STUDENT_DETAIL.absolutePath;
@@ -925,18 +915,11 @@ export class DashboardComponent {
 
       // 逾期帳單（D6）：張數與金額由伺服器加總，列表只取前幾筆
       this.bind(
-        () => {
-          this.overdueSummary.set(null);
-          this.crossCampusOverdue.set(null);
-        },
+        () => this.overdueSummary.set(null),
         (campusId) => this.invoicesService.summary({ campusId }),
         (res) => {
           this.overdueSummary.set(
             res === FAILED ? FAILED : { count: res.overdue.count, amount: res.overdue.outstanding },
-          );
-          // 失敗清成 null：摘要可以重試了（#2621 C-29，待處理那一列的重試），同分校 N>0 → 失敗 → 那一行消失（#1585 二讀）
-          this.crossCampusOverdue.set(
-            res === FAILED ? null : (res.crossCampusOverdue?.count ?? null),
           );
         },
         this.todoRefresh,
