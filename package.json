@@ -20,6 +20,7 @@
     "test:baseline": "npx nx affected -t test --base=main 2>&1 | node tools/agent-harness/test-gate.mjs --write",
     "bootstrap": "tsx apps/api/src/scripts/bootstrap-org.ts",
     "login-link": "tsx apps/api/src/scripts/login-link.ts",
+    "db:demo": "tsx apps/api/src/scripts/demo-data.ts",
     "preflight": "npm run harness && npm run harness:test && node tools/agent-harness/preflight.mjs",
     "smoke": "node tools/agent-harness/smoke.mjs",
     "test:contract": "eval \"$(npx supabase status -o env | grep -E '^(API_URL|SERVICE_ROLE_KEY|DB_URL)=')\" && cd apps/api && SUPABASE_URL=$API_URL SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY DATABASE_URL=$DB_URL npx vitest run --config vitest.contract.config.mts",
