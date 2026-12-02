@@ -1,9 +1,10 @@
-import { signal } from '@angular/core';
+import { ApplicationRef, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 
+import { ContactLogsService } from '@core/contact-logs.service';
 import { InvoicesService, type Invoice, type InvoiceDetail } from '@core/invoices.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { InvoiceDetailDialogComponent } from './invoice-detail-dialog.component';
@@ -54,15 +55,21 @@ const detail: InvoiceDetail = {
   paymentInfo: [{ campusName: null, text: '總校帳戶 012-3456' }],
 };
 
-function setup(get: () => unknown) {
+const contactLogs = { create: vi.fn() };
+const ref = { close: vi.fn() };
+
+function setup(get: () => unknown, data: Record<string, unknown> = {}) {
+  contactLogs.create.mockReset();
+  ref.close.mockReset();
   TestBed.configureTestingModule({
     imports: [InvoiceDetailDialogComponent],
     providers: [
       MessageService,
       { provide: InvoicesService, useValue: { get: vi.fn(get) } },
       { provide: DialogService, useValue: { open: vi.fn() } },
-      { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
-      { provide: DynamicDialogConfig, useValue: { data: { invoice } } },
+      { provide: DynamicDialogRef, useValue: ref },
+      { provide: DynamicDialogConfig, useValue: { data: { invoice, ...data } } },
+      { provide: ContactLogsService, useValue: contactLogs },
       { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
     ],
   });
@@ -256,5 +263,68 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     item('作廢帳單')!.click();
     fixture.detectChanges();
     expect(foot()).toEqual(['取消', '記錄退費']);
+  });
+});
+
+describe('InvoiceDetailDialog 從列上「聯絡家長」進來、記下已聯絡（#2651 N-10）', () => {
+  const contactSection = (el: HTMLElement) =>
+    el.querySelector<HTMLElement>('section[aria-labelledby="invoice-contact-title"]')!;
+  const recordBtn = (el: HTMLElement) =>
+    [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('記下已聯絡'));
+
+  it('focusContacts：打開焦點就在聯絡家長那一區（撥號鈕在眼前，不用再捲）', async () => {
+    const el = setup(() => of({ data: detail }), { focusContacts: true });
+    await TestBed.inject(ApplicationRef).whenStable();
+    expect(document.activeElement).toBe(contactSection(el));
+  });
+
+  it('從期別進來（沒帶 focusContacts）焦點不搬到聯絡區', async () => {
+    const el = setup(() => of({ data: detail }));
+    await TestBed.inject(ApplicationRef).whenStable();
+    expect(document.activeElement).not.toBe(contactSection(el));
+  });
+
+  it('記下已聯絡：寫一筆聯絡紀錄（撥過號記成電話），成功寫出時間，關掉時讓列表重抓', () => {
+    const el = setup(() => of({ data: detail }));
+    contactLogs.create.mockReturnValue(
+      of({ data: { createdAt: '2026-10-10T09:05:00.000Z', channel: 'phone' } }),
+    );
+    el.querySelector<HTMLAnchorElement>('a[href^="tel:"]')!.dispatchEvent(
+      new MouseEvent('click', { cancelable: true }),
+    );
+    recordBtn(el)!.click();
+    TestBed.inject(ApplicationRef).tick();
+    expect(contactLogs.create).toHaveBeenCalledWith({ studentId: 'stu-1', channel: 'phone' });
+    expect(el.querySelector('[data-testid="contact-recorded"]')?.textContent).toContain(
+      '已記下 17:05 聯絡',
+    );
+    [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === '關閉')!.click();
+    expect(ref.close).toHaveBeenCalledWith(expect.objectContaining({ id: 'inv-1' }));
+  });
+
+  it('傳簡訊或 email 後記下的是「其他」管道', () => {
+    const el = setup(() => of({ data: detail }));
+    contactLogs.create.mockReturnValue(
+      of({ data: { createdAt: '2026-10-10T09:05:00.000Z', channel: 'other' } }),
+    );
+    el.querySelector<HTMLAnchorElement>('a[href^="sms:"]')!.dispatchEvent(
+      new MouseEvent('click', { cancelable: true }),
+    );
+    recordBtn(el)!.click();
+    expect(contactLogs.create).toHaveBeenCalledWith({ studentId: 'stu-1', channel: 'other' });
+  });
+
+  it('記不下來就說出來、按鈕留著可以再按', () => {
+    const el = setup(() => of({ data: detail }));
+    contactLogs.create.mockReturnValue(throwError(() => new Error('boom')));
+    recordBtn(el)!.click();
+    TestBed.inject(ApplicationRef).tick();
+    expect(el.textContent).toContain('沒能記下這次聯絡，請再試一次。');
+    expect(recordBtn(el)).toBeDefined();
+  });
+
+  it('還沒登記家長就不放「記下已聯絡」', () => {
+    const el = setup(() => of({ data: { ...detail, parents: [] } }));
+    expect(recordBtn(el)).toBeUndefined();
   });
 });

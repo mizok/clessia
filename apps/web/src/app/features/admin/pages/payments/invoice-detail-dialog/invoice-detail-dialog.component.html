@@ -255,7 +255,13 @@
       </section>
 
       <!-- ── 聯絡家長（#1625）：取代原本的「記一次催繳」──────────────────── -->
-      <section class="flex flex-col gap-3" aria-labelledby="invoice-contact-title">
+      <!-- #2651 N-10：列上「聯絡家長」打開時焦點落在這裡（tabindex -1 只給程式 focus，不進 Tab 順序） -->
+      <section
+        #contactSection
+        tabindex="-1"
+        class="flex scroll-mt-4 flex-col gap-3 outline-none"
+        aria-labelledby="invoice-contact-title"
+      >
         <div class="flex items-center justify-between gap-3">
           <h3 id="invoice-contact-title" class="m-0 text-sm font-semibold text-zinc-700">
             聯絡家長
@@ -304,12 +310,14 @@
                     <a
                       class="inline-flex h-11 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 no-underline hover:border-zinc-400 wide:h-8"
                       [href]="telHref(phone)"
+                      (click)="pickChannel('phone')"
                       [attr.aria-label]="'撥給' + p.name + ' ' + phone"
                       ><i class="pi pi-phone text-xs" aria-hidden="true"></i>{{ phone }}</a
                     >
                     <a
                       class="inline-flex h-11 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 no-underline hover:border-zinc-400 wide:h-8"
                       [href]="smsHrefOf(phone)"
+                      (click)="pickChannel('other')"
                       [attr.aria-label]="'傳簡訊給' + p.name"
                       ><i class="pi pi-comment text-xs" aria-hidden="true"></i>簡訊</a
                     >
@@ -330,6 +338,7 @@
                     <a
                       class="inline-flex h-11 min-w-0 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 no-underline hover:border-zinc-400 wide:h-8"
                       [href]="mailtoHrefOf(email)"
+                      (click)="pickChannel('other')"
                       [attr.aria-label]="'寄 email 給' + p.name"
                       ><i class="pi pi-envelope text-xs" aria-hidden="true"></i
                       ><span class="truncate">{{ email }}</span></a
@@ -341,6 +350,25 @@
               </li>
             }
           </ul>
+          <div class="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 hover:border-zinc-400 disabled:cursor-wait disabled:opacity-60 wide:h-8"
+              [disabled]="recording()"
+              (click)="recordContact()"
+            >
+              <i class="pi pi-check text-xs" aria-hidden="true"></i>記下已聯絡
+            </button>
+            <span class="text-sm text-zinc-600" aria-live="polite">
+              @if (recordedAt(); as at) {
+                <span data-testid="contact-recorded">已記下 {{ at }} 聯絡</span>
+              } @else if (recordFailed()) {
+                沒能記下這次聯絡，請再試一次。
+              } @else {
+                聯絡到了再按
+              }
+            </span>
+          </div>
         }
       </section>
     </div>

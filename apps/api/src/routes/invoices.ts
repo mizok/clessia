@@ -31,6 +31,7 @@ import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-d
 import { dueStateOn, whereDueWithin, whereOverdue } from '../lib/invoice-overdue';
 import { summarizeInvoices } from '../lib/invoice-summary';
 import { fetchAllPages } from '../lib/fetch-all-pages';
+import { lastContactAtByStudent } from '../lib/last-contact';
 import { recordPaymentsBatch } from '../lib/record-payments-batch';
 import { invoiceTotals, isOpenInvoice, voidBlockReason } from '../lib/invoice-status';
 
@@ -104,6 +105,32 @@ const InvoiceSchema = z
     updatedAt: z.string(),
   })
   .openapi('Invoice');
+
+/**
+ * 列表的一列多帶這位學生最近一次聯絡家長的時間（#2651 N-10：「還沒聯絡／N 天前聯絡」）。
+ * 只在列表：只查這一頁的學生，單張與收款回應不帶
+ */
+const CONTACT_READ_FAILED = {
+  error: '讀取帳單失敗',
+  code: 'LIST_FAILED',
+  message: '聯絡紀錄讀取失敗',
+} as const;
+const InvoiceListItemSchema = InvoiceSchema.extend({ lastContactAt: z.string().nullable() });
+
+/** 列表這一頁補上 lastContactAt；讀不到聯絡紀錄就回 null（路由回 500，不假裝「還沒聯絡」） */
+async function withLastContact<T extends { studentId: string }>(
+  supabase: AppEnv['Variables']['supabase'],
+  orgId: string,
+  rows: T[],
+): Promise<Array<T & { lastContactAt: string | null }> | null> {
+  const { map, error } = await lastContactAtByStudent(
+    supabase,
+    orgId,
+    rows.map((row) => row.studentId),
+  );
+  if (error) return null;
+  return rows.map((row) => ({ ...row, lastContactAt: map.get(row.studentId) ?? null }));
+}
 
 /**
  * 單張帳單才有的欄位（#1625 快速聯絡家長）。**列表不帶** —— 一次幾百張，不該順便帶出幾百位家長的個資。
@@ -256,7 +283,7 @@ app.openapi(
         content: {
           'application/json': {
             schema: z.object({
-              data: z.array(InvoiceSchema),
+              data: z.array(InvoiceListItemSchema),
               meta: z.object({ total: z.number(), page: z.number(), pageSize: z.number() }),
             }),
           },
@@ -376,8 +403,13 @@ app.openapi(
       const mapped = (data ?? []).map((row) =>
         toInvoiceResponse(row as unknown as Record<string, unknown>),
       );
+      const withContact = await withLastContact(supabase, orgId, mapped);
+      if (!withContact) return c.json(CONTACT_READ_FAILED, 500);
       // DB 已經切好頁了 —— total 要拿 DB 的總數，不是這一頁的長度
-      return c.json({ data: mapped, meta: { total: count ?? mapped.length, page, pageSize } }, 200);
+      return c.json(
+        { data: withContact, meta: { total: count ?? mapped.length, page, pageSize } },
+        200,
+      );
     }
 
     // 推導路徑撈到底（原本一次撈，破千會被 max_rows 靜默截斷）；id 是同日開立時的穩定排序
@@ -409,8 +441,10 @@ app.openapi(
     }
 
     const paged = sliceDerivedPage(rows, page, pageSize);
+    const withContact = await withLastContact(supabase, orgId, paged.rows);
+    if (!withContact) return c.json(CONTACT_READ_FAILED, 500);
 
-    return c.json({ data: paged.rows, meta: { total: paged.total, page, pageSize } }, 200);
+    return c.json({ data: withContact, meta: { total: paged.total, page, pageSize } }, 200);
   },
 );
 

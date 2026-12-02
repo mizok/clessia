@@ -88,7 +88,15 @@ function fakeSupabase(rows: ReturnType<typeof invoiceRow>[]) {
     insert: () => Promise.resolve({ error: null }),
   });
 
-  return { calls, client: { from: () => builder } };
+  // #2651 N-10：列表會再查這一頁學生的 contact_logs —— 這份替身不關心它，回空表（＝都還沒聯絡）
+  const noContacts: Record<string, unknown> = {};
+  for (const m of ['select', 'eq', 'in', 'order', 'range']) noContacts[m] = () => noContacts;
+  noContacts['then'] = (resolve: (v: unknown) => void) => resolve({ data: [], error: null });
+
+  return {
+    calls,
+    client: { from: (table: string) => (table === 'contact_logs' ? noContacts : builder) },
+  };
 }
 
 function appWith(supabase: unknown) {
