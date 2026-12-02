@@ -151,6 +151,22 @@ describe('StudentBillingChapterComponent', () => {
     expect(summary()).not.toContain('沒有待繳');
   });
 
+  it('列表失敗：章內說沒有讀到帳單，按重試重打一次，成功後列出帳單（C-29）', () => {
+    setup([], 0, '2026-10-09', true);
+    expect(el().textContent).toContain('沒有讀到帳單，可能是連線問題');
+    const before = service.list.mock.calls.length;
+    service.list.mockReturnValue(of({ data: [invoice({})], meta: { total: 1 } }));
+    service.summary.mockReturnValue(of({ outstanding: 4050 }));
+    const retry = Array.from(el().querySelectorAll('app-load-failed button')).find((b) =>
+      b.textContent?.includes('重試'),
+    ) as HTMLButtonElement;
+    retry.click();
+    fixture.detectChanges();
+    expect(service.list.mock.calls.length).toBe(before + 1);
+    expect(el().textContent).not.toContain('沒有讀到帳單');
+    expect(el().textContent).toContain('學費');
+  });
+
   it('每張帳單顯示餘額與明細；按鈕開帳單詳情 dialog，有動過才重抓', () => {
     setup([invoice({})], 4050);
     expect(el().textContent).toContain('學費');

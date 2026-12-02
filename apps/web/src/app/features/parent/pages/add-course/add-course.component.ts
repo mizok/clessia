@@ -9,7 +9,7 @@ import {
   type ElementRef,
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { filter, finalize, switchMap } from 'rxjs';
 
 import { RouteObj } from '@core/smart-enums/routes-catalog';
@@ -143,7 +143,24 @@ export class AddCourseComponent {
         switchMap((id) => this.api.catalog(id)),
         takeUntilDestroyed(),
       )
-      .subscribe({ next: (res) => this.classes.set(res.data) });
+      .subscribe({
+        next: (res) => {
+          this.classes.set(res.data);
+          this.preselect(res.data);
+        },
+      });
+  }
+
+  /** `?classId=`（首頁推薦的「申請加選」，#2621 C-42）：目錄載入後直接開那一班的詳情；找不到或已報名就當沒帶，只開一次 */
+  private wantedClassId: string | null =
+    inject(ActivatedRoute).snapshot.queryParamMap.get('classId');
+
+  private preselect(list: readonly ParentCatalogClass[]): void {
+    const id = this.wantedClassId;
+    if (!id) return;
+    const c = list.find((x) => x.classId === id && !x.enrolled);
+    if (c) this.show(c);
+    this.wantedClassId = null;
   }
 
   protected clear(): void {

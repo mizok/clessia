@@ -13,6 +13,7 @@ import {
   canWriteContactBook,
   changeItems,
   daySummary,
+  dayPreview,
   isDailyCheckin,
   nextSession,
   openerLine,
@@ -614,5 +615,29 @@ describe('日到班的課（#1314 TS3）', () => {
       '1 小時 39 分',
       '2 小時',
     ]);
+  });
+});
+
+describe('dayPreview（桌機週條每格預覽，#2621 C-17）', () => {
+  const s = (name: string, start: string | null, status = 'scheduled') =>
+    ({ className: name, startTime: start, status }) as never;
+
+  it('依開始時間排、最多兩堂、其餘算「另 N 堂」；停課不列也不算', () => {
+    const r = dayPreview([
+      s('C', '19:00:00'),
+      s('A', '16:00:00'),
+      s('X', '15:00:00', 'cancelled'),
+      s('B', '17:30:00'),
+    ]);
+    expect(r.lines).toEqual([
+      { time: '16:00', name: 'A' },
+      { time: '17:30', name: 'B' },
+    ]);
+    expect(r.more).toBe(1);
+  });
+
+  it('兩堂剛好不出現「另」；沒課是空', () => {
+    expect(dayPreview([s('A', '16:00'), s('B', '17:00')]).more).toBe(0);
+    expect(dayPreview([])).toEqual({ lines: [], more: 0 });
   });
 });

@@ -29,14 +29,12 @@ import { ButtonModule } from 'primeng/button';
 import { IconFieldModule } from 'primeng/iconfield';
 import { InputIconModule } from 'primeng/inputicon';
 import { InputTextModule } from 'primeng/inputtext';
-import { SelectButtonModule } from 'primeng/selectbutton';
 import { FilterPanelComponent } from '@shared/components/filter-panel/filter-panel.component';
 import {
   ActiveFiltersComponent,
   type ActiveFilter,
 } from '@shared/components/active-filters/active-filters.component';
 import { PagerComponent } from '@shared/components/pager/pager.component';
-import { SelectModule } from 'primeng/select';
 import { MessageService } from 'primeng/api';
 import { AppVersionService } from '@core/app-version.service';
 import { DialogService } from 'primeng/dynamicdialog';
@@ -44,7 +42,6 @@ import { DialogService } from 'primeng/dynamicdialog';
 import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import {
-  INVOICE_STATUS_LABELS,
   InvoicesService,
   type Invoice,
   type InvoiceStatus,
@@ -55,20 +52,9 @@ import { EnrollmentsService } from '@core/enrollments.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { CampusContextService } from '@core/campus-context.service';
 
-import {
-  PageActionsComponent,
-  type PageAction,
-} from '@shared/components/page-actions/page-actions.component';
+import { PageActionsComponent } from '@shared/components/page-actions/page-actions.component';
 import { FilterToggleComponent } from '@shared/components/filter-toggle/filter-toggle.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
-import { ResponsiveTableComponent } from '@shared/components/responsive-table/responsive-table.component';
-import { RtColCellDirective } from '@shared/components/responsive-table/rt-col-cell.directive';
-import { RtColDefDirective } from '@shared/components/responsive-table/rt-col-def.directive';
-import { RtRowDirective } from '@shared/components/responsive-table/rt-row.directive';
-import type {
-  ResponsiveTablePageEvent,
-  ResponsiveTablePaginationConfig,
-} from '@shared/components/responsive-table/responsive-table.models';
 
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { InvoiceDetailDialogComponent } from './invoice-detail-dialog/invoice-detail-dialog.component';
@@ -90,16 +76,14 @@ import {
 } from './payments.util';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
-import {
-  StatusDotComponent,
-  type StatusTone,
-} from '@shared/components/status/status-dot/status-dot.component';
 import { TodoBannerComponent } from '@shared/components/todo-banner/todo-banner.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 
 const PAGE_SIZE = LIST_PAGE_SIZE;
 
 type ChapterKey = 'dueSoon' | 'notDue' | 'paid';
+/** 篩選單選（#2621 C-44）；paid／void 對到後端 status，其餘是催繳三批 */
+type ListFilter = 'all' | 'outstanding' | 'dueSoon' | 'overdue' | 'paid' | 'void';
 const CHAPTER_KEYS: readonly ChapterKey[] = ['dueSoon', 'notDue', 'paid'];
 
 interface ChapterState {
@@ -149,11 +133,9 @@ const emptyChapter = (): ChapterState => ({
     NgTemplateOutlet,
     RouterLink,
     FilterToggleComponent,
-    StatusDotComponent,
     DecimalPipe,
     FormsModule,
     ButtonModule,
-    SelectModule,
     PagerComponent,
     PageActionsComponent,
     PageOpenComponent,
@@ -161,13 +143,8 @@ const emptyChapter = (): ChapterState => ({
     IconFieldModule,
     InputIconModule,
     InputTextModule,
-    SelectButtonModule,
     FilterPanelComponent,
     ActiveFiltersComponent,
-    ResponsiveTableComponent,
-    RtColDefDirective,
-    RtColCellDirective,
-    RtRowDirective,
     TodoBannerComponent,
   ],
   providers: [DialogService],
@@ -197,11 +174,7 @@ export class PaymentsPage implements OnInit {
   private readonly dialogService = inject(DialogService);
   private readonly overlayContainerService = inject(OverlayContainerService);
 
-  protected readonly INVOICE_STATUS_LABELS = INVOICE_STATUS_LABELS;
-
   protected readonly invoices = signal<Invoice[]>([]);
-  /** 這張收的是哪一期（#2316）：同一位學生好幾張帳單要分得出來 */
-  protected readonly periodLabel = invoicePeriodLabel;
   /**
    * 章列的期別（#2621 C-15）：沒有月份時補到期日 —— 但右邊 `dueText` 已經寫「M/D 到期」（未到期章）時不補，
    * 同一列不印兩次到期日（#2625 二讀）
@@ -214,14 +187,11 @@ export class PaymentsPage implements OnInit {
   protected readonly failed = signal(false);
 
   /**
-   * 催繳篩選的三選一(#639)。**取代原本的兩態切換鈕** —— 那顆按鈕寫「只看欠繳」
-   * 而做的是「逾期且未繳清」,**照它催繳會漏掉還沒到期的未繳**(驗收:逾期 9、
-   * 未繳未逾期 8、未繳清共 17,而舊按鈕只給 9)。
-   *
-   * 三者是同一個母體的子集,對應催繳實務的三批:
-   * 快到期→提醒、已逾期→催、全部未繳清→母體。**所以是三選一不是三個開關。**
+   * 篩選單選一組（#2621 C-44：原本「帳單狀態」與催繳三選一兩組合成一組）。
+   * 未繳清／快到期／逾期是同一個母體的子集（#639：**舊的「只看欠繳」做的是逾期且未繳清，照它催繳會漏掉
+   * 還沒到期的未繳**），已繳清與已作廢是看帳本用的；一次只看一種，所以是單選不是開關。
    */
-  protected readonly dueFilter = signal<'all' | 'outstanding' | 'overdue' | 'dueSoon'>('all');
+  protected readonly listFilter = signal<ListFilter>('all');
   /**
    * 「快到期」的天數**讀後端**（`summary.dueSoon.days`），前端不另存一份 —— 判準只有一個來源
    * （`lib/invoice-overdue.ts` 的 `DUE_SOON_DAYS`）。彙總還沒回來時不寫數字。
@@ -230,33 +200,41 @@ export class PaymentsPage implements OnInit {
     const days = this.summary()?.dueSoon.days;
     return days === undefined ? '快到期' : `${days} 天內到期`;
   });
-  protected readonly overdueOnly = computed(() => this.dueFilter() === 'overdue');
 
-  /** 順序照催繳實務的緊迫度:全部 → 母體 → 快到期 → 已逾期 */
-  protected readonly dueFilterOptions = [
+  /** 順序：全部 → 催繳三批（母體、快到期、逾期）→ 看帳本的兩種。用字跟章名（#2621 C-44） */
+  protected readonly filterOptions = computed<{ label: string; value: ListFilter }[]>(() => [
     { label: '全部', value: 'all' },
     { label: '未繳清', value: 'outstanding' },
-    { label: '快到期', value: 'dueSoon' },
-    { label: '已逾期', value: 'overdue' },
-  ];
+    { label: this.dueSoonLabel(), value: 'dueSoon' },
+    { label: '逾期', value: 'overdue' },
+    { label: '已繳清', value: 'paid' },
+    { label: '已作廢', value: 'void' },
+  ]);
+  private readonly filterLabel = computed(
+    () => this.filterOptions().find((o) => o.value === this.listFilter())?.label ?? '全部',
+  );
 
   /** 空狀態要說清楚**是哪一個篩選**空了 —— 「沒有欠繳的帳單」對三個子集都成立,
    *  而它們空的意思完全不同(未繳清空=全收齊了;快到期空=這週沒有要收的) */
   protected readonly emptyStateTitle = computed(() => {
-    switch (this.dueFilter()) {
+    switch (this.listFilter()) {
       case 'outstanding':
         return '沒有未繳清的帳單';
       case 'dueSoon':
         return `沒有${this.dueSoonLabel()}的帳單`;
       case 'overdue':
         return '沒有逾期的帳單';
+      case 'paid':
+        return '沒有已繳清的帳單';
+      case 'void':
+        return '沒有作廢的帳單';
       default:
         return '沒有帳單';
     }
   });
 
   protected readonly emptyStateDescription = computed(() => {
-    switch (this.dueFilter()) {
+    switch (this.listFilter()) {
       case 'outstanding':
         return '所有已開立的帳單都收齊了';
       case 'dueSoon':
@@ -280,7 +258,6 @@ export class PaymentsPage implements OnInit {
   private readonly loadRequests = new Subject<void>();
   protected readonly pageIndex = signal(1);
   protected readonly totalRecords = signal(0);
-  protected readonly statusFilter = signal<InvoiceStatus | null>(null);
 
   /**
    * **不要寫成 `format(new Date(), 'yyyy-MM-dd')`。** 那是瀏覽器本地日期，而
@@ -345,48 +322,21 @@ export class PaymentsPage implements OnInit {
    */
   protected readonly uninvoicedCount = signal(0);
 
-  protected readonly statusOptions = [
-    { value: null, label: '全部狀態' },
-    ...(Object.keys(INVOICE_STATUS_LABELS) as InvoiceStatus[]).map((value) => ({
-      value,
-      label: INVOICE_STATUS_LABELS[value],
-    })),
-  ];
-
-  protected readonly pagination = computed<ResponsiveTablePaginationConfig>(() => ({
-    first: Math.max((this.pageIndex() - 1) * PAGE_SIZE, 0),
-    rows: PAGE_SIZE,
-    totalRecords: this.totalRecords(),
-  }));
-
   /** 手機的「篩選：全部」面板開合與摘要（#1314 ③）：學生搜尋框之外是狀態與催繳兩項 */
   protected readonly filtersOpen = signal(false);
-  protected readonly panelFilterSummary = computed(() => {
-    const parts: string[] = [];
-    const due = this.dueFilterOptions.find((o) => o.value === this.dueFilter());
-    if (this.dueFilter() !== 'all' && due) parts.push(due.label);
-    const status = this.statusFilter();
-    if (status !== null) parts.push(INVOICE_STATUS_LABELS[status]);
-    return parts.length > 0 ? parts.join('、') : '全部';
-  });
+  protected readonly panelFilterSummary = computed(() => this.filterLabel());
 
-  /** 手機的已套用條件 chip（#2206）：跟 panelFilterSummary 同一組（催繳、狀態），搜尋不算 */
-  protected readonly activeFilters = computed<ActiveFilter[]>(() => {
-    const list: ActiveFilter[] = [];
-    const due = this.dueFilterOptions.find((o) => o.value === this.dueFilter());
-    if (this.dueFilter() !== 'all' && due) list.push({ key: 'due', label: due.label });
-    const status = this.statusFilter();
-    if (status !== null) list.push({ key: 'status', label: INVOICE_STATUS_LABELS[status] });
-    return list;
-  });
+  /** 手機的已套用條件 chip（#2206）：只有一組篩選，搜尋不算 */
+  protected readonly activeFilters = computed<ActiveFilter[]>(() =>
+    this.listFilter() === 'all' ? [] : [{ key: 'filter', label: this.filterLabel() }],
+  );
 
-  protected removeFilter(key: string): void {
-    if (key === 'due') this.setDueFilter('all');
-    else this.onStatusChange(null);
+  protected removeFilter(): void {
+    this.setFilter('all');
   }
 
   protected readonly hasFilters = computed(
-    () => this.dueFilter() !== 'all' || this.statusFilter() !== null || this.searchQuery() !== '',
+    () => this.listFilter() !== 'all' || this.searchQuery() !== '',
   );
 
   /**
@@ -396,14 +346,11 @@ export class PaymentsPage implements OnInit {
   protected readonly summary = signal<InvoiceSummary | null>(null);
 
   /**
-   * 沒有任何篩選時是 A6 的「章」：逾期章（攤開）＋已繳清章（收著）。
-   * 一動舊的篩選（學生、狀態、催繳三選一）就回到原本那張平面表 —— 暫留，
-   * 等「7 天內到期」「還沒到期」兩章接上（#1314 P1 第二支）才退場。
+   * 沒有任何篩選時是 A6 的「章」：逾期章（攤開）＋其餘各章（收著）。
+   * 篩選或搜尋後是同一種列（章列）的一條清單＋分頁 —— 八欄平面表在 #2621 C-44 拿掉
+   * （開立日、已收兩欄的檢視由匯出承擔；部分繳的列寫「已收 X / Y」）。
    */
   protected readonly chapterMode = computed(() => !this.hasFilters());
-
-  /** 手機托盤（A6）：只有「開立帳單」。「全部提醒」連同催繳紀錄在 #1625 拿掉 —— 聯絡家長改在帳單詳情 */
-  protected readonly primaryAction: PageAction = { label: '開立帳單', icon: 'pi pi-plus' };
 
   protected readonly monthLabel = computed(() => {
     const month = this.summary()?.month.month;
@@ -553,7 +500,7 @@ export class PaymentsPage implements OnInit {
         this.reload();
       });
     const due = this.due();
-    if (due === 'overdue' || due === 'outstanding' || due === 'dueSoon') this.dueFilter.set(due);
+    if (due === 'overdue' || due === 'outstanding' || due === 'dueSoon') this.listFilter.set(due);
     this.load();
     this.loadSummary();
     this.loadUninvoicedCount();
@@ -636,6 +583,7 @@ export class PaymentsPage implements OnInit {
 
   /** 章裡每列的「到期」那一欄文字 */
   protected dueText(invoice: Invoice): string {
+    if (invoice.status === 'void') return '已作廢';
     if (invoice.status === 'overrefunded') return '多退';
     if (invoice.status === 'paid') {
       const on = lastPaidOn(invoice);
@@ -650,10 +598,10 @@ export class PaymentsPage implements OnInit {
     return `${+invoice.dueDate.slice(5, 7)}/${+invoice.dueDate.slice(8, 10)} 到期`;
   }
 
-  /** 章裡每列右邊的金額：待收／繳清是帳單金額，多退是退多少 */
+  /** 章裡每列右邊的金額：待收是還欠多少；繳清、作廢是帳單金額；多退是退多少 */
   protected chapterAmount(invoice: Invoice): number {
     if (invoice.status === 'overrefunded') return overRefunded(invoice);
-    if (invoice.status === 'paid') return invoice.total;
+    if (invoice.status === 'paid' || invoice.status === 'void') return invoice.total;
     return outstanding(invoice);
   }
 
@@ -870,12 +818,12 @@ export class PaymentsPage implements OnInit {
           this.service
             .list({
               search: this.searchQuery() || undefined,
-              outstanding: this.dueFilter() === 'outstanding' || undefined,
+              outstanding: this.listFilter() === 'outstanding' || undefined,
               // 章節模式下這張表就是逾期章
-              overdue: this.dueFilter() === 'overdue' || this.chapterMode() || undefined,
+              overdue: this.listFilter() === 'overdue' || this.chapterMode() || undefined,
               // 同一個閉區間，判準在後端 `dueStateOn`；前端不再帶天數
-              dueState: this.dueFilter() === 'dueSoon' ? 'dueSoon' : undefined,
-              status: this.statusFilter() ?? undefined,
+              dueState: this.listFilter() === 'dueSoon' ? 'dueSoon' : undefined,
+              status: this.filterStatus(),
               campusId: this.campusId(),
               page: this.pageIndex(),
               pageSize: PAGE_SIZE,
@@ -913,14 +861,14 @@ export class PaymentsPage implements OnInit {
     this.load();
   }
 
-  protected setDueFilter(value: 'all' | 'outstanding' | 'overdue' | 'dueSoon'): void {
-    this.dueFilter.set(value);
-    this.reload();
+  private filterStatus(): InvoiceStatus | undefined {
+    const f = this.listFilter();
+    return f === 'paid' || f === 'void' ? f : undefined;
   }
 
-  /** 狀態一律打後端 —— 它是推導值，前端篩只篩得到當頁 */
-  protected onStatusChange(value: InvoiceStatus | null): void {
-    this.statusFilter.set(value);
+  /** 篩選一律打後端 —— 狀態是推導值，前端篩只篩得到當頁 */
+  protected setFilter(value: ListFilter): void {
+    this.listFilter.set(value);
     this.reload();
   }
 
@@ -935,40 +883,12 @@ export class PaymentsPage implements OnInit {
 
   /** 抽屜的「清除」只清篩選條件、不清搜尋框（計畫席 11-03 裁定，#2206）：搜尋框在抽屜外 */
   protected clearPanelFilters(): void {
-    this.dueFilter.set('all');
-    this.statusFilter.set(null);
+    this.listFilter.set('all');
     this.reload();
-  }
-
-  protected onPageChange(event: ResponsiveTablePageEvent): void {
-    this.pageIndex.set(Math.floor(event.first / PAGE_SIZE) + 1);
-    this.load();
   }
 
   protected isOverdue(invoice: Invoice): boolean {
     return isOverdue(invoice, this.today());
-  }
-
-  protected outstanding(invoice: Invoice): number {
-    return outstanding(invoice);
-  }
-
-  protected overRefunded(invoice: Invoice): number {
-    return overRefunded(invoice);
-  }
-
-  /**
-   * **逾期不是第四種狀態**（billing-rules 規則 7）—— 它是 `due_date` 的衍生標記，
-   * 所以這裡只看 status，逾期由旁邊那顆獨立的標記承擔。
-   *
-   * 這樣「部分繳 + 逾期」才表達得出來：狀態說「部分繳」（還在等），
-   * 旁邊的「逾期」說該處理了。把兩者塞進一個 tone 會少掉一半資訊。
-   */
-  protected statusTone(invoice: Invoice): StatusTone {
-    // 作廢單用既有的 inactive —— 它不在等錢，也不是繳清（#898）
-    if (invoice.status === 'void') return 'inactive';
-    // 多退（#1034）不是繳清：要處理（追回或另開帳單）
-    return invoice.status === 'paid' ? 'done' : 'pending';
   }
 
   /** 列上「收款」：直接開收款表單（不必先開帳單詳情）。收完整頁重抓 */

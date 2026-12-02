@@ -24,15 +24,7 @@
       <app-student-leave-streaks [studentId]="studentId()" />
     }
     @if (failed()) {
-      <p class="m-0 py-6 text-base text-zinc-700">
-        帳單載入失敗。<button
-          type="button"
-          class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base font-semibold text-accent-700 underline"
-          (click)="load()"
-        >
-          重試
-        </button>
-      </p>
+      <app-load-failed compact description="沒有讀到帳單，可能是連線問題" (retry)="load()" />
     } @else if (!loading() && invoices().length === 0) {
       <p class="m-0 py-6 text-base text-zinc-700">還沒有帳單。</p>
     } @else {
