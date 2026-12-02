@@ -17,11 +17,11 @@ import { PaymentsPage } from './payments.page';
 import { groupInvoices } from './payments.util';
 
 type Meta = ParentInvoiceListResponse['meta'];
-/** fixture 可以不寫 counts／期限：counts 從 data 推（單頁時等於全量），期限預設沒有 */
+/** fixture 可以不寫 counts／期限／分校電話：counts 從 data 推（單頁時等於全量），期限與電話預設沒有 */
 type Fixture = {
   data: ParentInvoice[];
-  meta: Omit<Meta, 'counts' | 'overdueSince' | 'nextDue'> &
-    Partial<Pick<Meta, 'counts' | 'overdueSince' | 'nextDue'>>;
+  meta: Omit<Meta, 'counts' | 'overdueSince' | 'nextDue' | 'contacts'> &
+    Partial<Pick<Meta, 'counts' | 'overdueSince' | 'nextDue' | 'contacts'>>;
 };
 function full(res: Fixture): ParentInvoiceListResponse {
   const g = groupInvoices(res.data);
@@ -31,6 +31,7 @@ function full(res: Fixture): ParentInvoiceListResponse {
       counts: { pending: g.pending.length, paid: g.paid.length, voided: g.voided.length },
       overdueSince: null,
       nextDue: null,
+      contacts: [],
       ...res.meta,
     },
   };
@@ -179,7 +180,7 @@ describe('PaymentsPage', () => {
     activeChildId.set('child-1');
     fixture.detectChanges();
 
-    expect(listMock).toHaveBeenCalledWith({ childId: 'child-1', page: 1, pageSize: 20 });
+    expect(listMock).toHaveBeenCalledWith({ childId: 'child-1', page: 1, pageSize: 100 });
   });
 
   it('band anchor 直接用 meta.totalDue，不用前端加總（分頁截斷同型坑）', () => {
@@ -370,10 +371,10 @@ describe('PaymentsPage', () => {
   });
 
   // C-21：「怎麼繳」常駐在頁面上（有待繳時），不必開抽屜
-  function openHow(paymentInfo: Meta['paymentInfo']) {
+  function openHow(paymentInfo: Meta['paymentInfo'], contacts: Meta['contacts'] = []) {
     createComponent({
       data: [invoice()],
-      meta: { total: 1, page: 1, pageSize: 20, totalDue: 5000, paymentInfo },
+      meta: { total: 1, page: 1, pageSize: 20, totalDue: 5000, paymentInfo, contacts },
     });
     activeChildId.set('child-1');
     fixture.detectChanges();
@@ -448,11 +449,162 @@ describe('PaymentsPage', () => {
     );
   });
 
-  it('沒有任何帳戶資訊時寫「請洽補習班櫃檯」，沒有複製鈕', () => {
+  it('沒有任何帳戶資訊、也沒有分校電話時只寫「請洽補習班櫃檯。」，沒有複製鈕', () => {
     const how = openHow([]);
-    expect(how?.textContent).toContain('請洽補習班櫃檯');
+    expect(how?.querySelector('.payments__how-fallback')?.textContent?.trim()).toBe(
+      '請洽補習班櫃檯。',
+    );
     expect(how?.querySelector('.payments__copy')).toBeNull();
+    expect(how?.querySelector('a[href^="tel:"]')).toBeNull();
     expect(how?.textContent).not.toContain('行政人員');
+  });
+
+  // #2672 P1：沒帳戶資訊時至少給得出撥號
+  it('沒有帳戶資訊但有分校電話：請洽櫃檯後列分校名與 tel: 撥號', () => {
+    const how = openHow(
+      [],
+      [
+        { campusName: '文山旗艦校', phone: '02-2930-1234' },
+        { campusName: '中正', phone: '02-2311-0000' },
+      ],
+    );
+    expect(how?.querySelector('.payments__how-fallback')?.textContent?.trim()).toBe(
+      '請洽補習班櫃檯：',
+    );
+    const rows = [...how!.querySelectorAll('[data-testid="how-contact"]')];
+    expect(rows.map((r) => r.textContent!.replace(/\s+/g, ' ').trim())).toEqual([
+      '文山旗艦校 02-2930-1234',
+      '中正 02-2311-0000',
+    ]);
+    expect(rows[0].querySelector('a')?.getAttribute('href')).toBe('tel:02-2930-1234');
+  });
+
+  it('有帳戶資訊時不畫請洽櫃檯與電話', () => {
+    const how = openHow(
+      [{ campusName: null, text: '台銀 004' }],
+      [{ campusName: '文山旗艦校', phone: '02-2930-1234' }],
+    );
+    expect(how?.querySelector('.payments__how-fallback')).toBeNull();
+    expect(how?.querySelector('[data-testid="how-contact"]')).toBeNull();
+  });
+
+  // #2672 P0：推播指的那張排在第 21 張之後，要按「載入更多」才看得到
+  describe('待繳一次載完（#2672）', () => {
+    const pendingInv = (i: number) =>
+      invoice({
+        id: `p${i}`,
+        invoiceNo: `P-${i}`,
+        dueDate: `2026-${String(1 + Math.floor(i / 28)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`,
+      });
+    const paidInv = (i: number) =>
+      invoice({ id: `d${i}`, invoiceNo: `D-${i}`, status: 'paid', netPaid: 5000 });
+    const res = (data: ParentInvoice[], page: number, counts: Meta['counts'], total: number) =>
+      full({
+        data,
+        meta: { total, page, pageSize: 100, totalDue: 0, paymentInfo: [], counts },
+      });
+
+    it('28 張待繳：一次就全在畫面上（第 28 張也在），已繳清章尾沒有載入更多', () => {
+      const data = Array.from({ length: 28 }, (_, i) => pendingInv(i));
+      createComponent({
+        data,
+        meta: { total: 28, page: 1, pageSize: 100, totalDue: 0, paymentInfo: [] },
+      });
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(listMock).toHaveBeenCalledTimes(1);
+      expect(el.textContent).toContain('P-27');
+      expect(el.querySelector('[data-testid="load-more"]')).toBeNull();
+      expect(el.textContent).not.toContain('載入更多');
+    });
+
+    it('待繳超過 100 張：沒抓齊就接著抓第 2 頁，抓齊就停', () => {
+      const counts = { pending: 130, paid: 0, voided: 0 };
+      createComponent();
+      listMock.mockImplementation((p: { page: number }) =>
+        of(
+          p.page === 1
+            ? res(
+                Array.from({ length: 100 }, (_, i) => pendingInv(i)),
+                1,
+                counts,
+                130,
+              )
+            : res(
+                Array.from({ length: 30 }, (_, i) => pendingInv(100 + i)),
+                2,
+                counts,
+                130,
+              ),
+        ),
+      );
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      expect(listMock.mock.calls.map((c) => (c[0] as { page: number }).page)).toEqual([1, 2]);
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain('P-129');
+    });
+
+    it('待繳齊了、已繳清還有更早的：「看更早的已繳清」在已繳清章尾，點了抓下一頁', () => {
+      const counts = { pending: 2, paid: 150, voided: 0 };
+      createComponent();
+      listMock.mockImplementation((p: { page: number }) =>
+        of(
+          res(
+            p.page === 1
+              ? [pendingInv(0), pendingInv(1), ...Array.from({ length: 98 }, (_, i) => paidInv(i))]
+              : Array.from({ length: 52 }, (_, i) => paidInv(98 + i)),
+            p.page,
+            counts,
+            152,
+          ),
+        ),
+      );
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(listMock).toHaveBeenCalledTimes(1);
+      const more = el.querySelector('[data-testid="load-more"]') as HTMLButtonElement;
+      expect(more.textContent!.trim()).toBe('看更早的已繳清');
+      const sections = [...el.querySelectorAll('.payments__section')];
+      expect(sections.at(-1)!.querySelector('h2')!.textContent!.trim()).toBe('已繳清');
+      expect(sections.at(-1)!.contains(more)).toBe(true);
+      more.click();
+      fixture.detectChanges();
+      expect(listMock).toHaveBeenLastCalledWith({ childId: 'child-1', page: 2, pageSize: 100 });
+      expect(el.querySelector('[data-testid="load-more"]')).toBeNull();
+    });
+
+    // 審核席 #2676：沒有已繳清時作廢單有沒有入口 —— 已繳清章 0 張也照畫（「還沒有已繳清的帳單。」），入口掛在它章尾
+    it('沒有已繳清、只剩作廢單沒載：已繳清章照畫，章尾寫「看其餘作廢的帳單」，點了抓下一頁', () => {
+      const counts = { pending: 2, paid: 0, voided: 150 };
+      const voidInv = (i: number) => invoice({ id: `v${i}`, invoiceNo: `V-${i}`, status: 'void' });
+      createComponent();
+      listMock.mockImplementation((p: { page: number }) =>
+        of(
+          res(
+            p.page === 1
+              ? [pendingInv(0), pendingInv(1), ...Array.from({ length: 98 }, (_, i) => voidInv(i))]
+              : Array.from({ length: 52 }, (_, i) => voidInv(98 + i)),
+            p.page,
+            counts,
+            152,
+          ),
+        ),
+      );
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      const paid = [...el.querySelectorAll('.payments__section')].at(-1)!;
+      expect(paid.querySelector('h2')!.textContent!.trim()).toBe('已繳清');
+      expect(paid.textContent).toContain('還沒有已繳清的帳單。');
+      const more = paid.querySelector('[data-testid="load-more"]') as HTMLButtonElement;
+      expect(more.textContent!.trim()).toBe('看其餘作廢的帳單');
+      more.click();
+      fixture.detectChanges();
+      expect(listMock).toHaveBeenLastCalledWith({ childId: 'child-1', page: 2, pageSize: 100 });
+      expect(el.querySelector('[data-testid="load-more"]')).toBeNull();
+    });
   });
 
   it('抽屜只留明細：標題是班名、單號降成副行，不露 UUID；狀態字與列表一致', () => {
@@ -664,7 +816,7 @@ describe('PaymentsPage', () => {
     ) as HTMLButtonElement;
     retry.click();
     expect(listMock).toHaveBeenCalledTimes(2);
-    expect(listMock).toHaveBeenLastCalledWith({ childId: 'child-1', page: 1, pageSize: 20 });
+    expect(listMock).toHaveBeenLastCalledWith({ childId: 'child-1', page: 1, pageSize: 100 });
   });
 
   /**
