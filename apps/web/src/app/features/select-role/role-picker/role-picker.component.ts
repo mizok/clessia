@@ -5,8 +5,6 @@ import { AuthService, type UserRole } from '@core/auth.service';
 
 interface RoleOption {
   role: UserRole;
-  /** A6 的 16×16 線條圖示（a6.js icon.shield／book／users）的 path */
-  icon: string;
   label: string;
   description: string;
 }
@@ -14,12 +12,11 @@ interface RoleOption {
 const ROLE_OPTIONS: RoleOption[] = [
   {
     role: 'admin',
-    icon: 'M8 1.8l5 1.9v4c0 3.2-2.1 5.4-5 6.5-2.9-1.1-5-3.3-5-6.5v-4z',
     label: '管理員',
     description: '跨分校管理、系統設定、日常營運',
   },
-  { role: 'teacher', icon: 'M8 4.2C6.6 3.2 4.7 2.8 2.5 3v9.5c2.2-.2 4.1.2 5.5 1.2 1.4-1 3.3-1.4 5.5-1.2V3c-2.2-.2-4.1.2-5.5 1.2zM8 4.2v9.5', label: '任課老師', description: '課表、點名、學生學習紀錄' },
-  { role: 'parent', icon: 'M8.3 5.5a2.3 2.3 0 11-4.6 0 2.3 2.3 0 014.6 0zM1.8 13.2c.4-2.3 2.1-3.7 4.2-3.7s3.8 1.4 4.2 3.7M10.6 3.4a2.2 2.2 0 010 4.2M12 9.8c1.2.5 2 1.7 2.2 3.4', label: '家長', description: '出缺席、學習進度、繳費' },
+  { role: 'teacher', label: '任課老師', description: '課表、點名、學生學習紀錄' },
+  { role: 'parent', label: '家長', description: '出缺席、學習進度、繳費' },
 ];
 
 /**

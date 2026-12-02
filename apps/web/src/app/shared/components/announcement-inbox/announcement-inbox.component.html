@@ -64,8 +64,17 @@
       @if (partialError(); as message) {
         <p class="announcement-inbox__state m-0 pt-6 text-error-600 wide:pt-8">{{ message }}</p>
       }
-      <!-- 一則都沒有：色面句已經寫「還沒有收到通知。」，本體不再重複一行 -->
-      @if (items().length > 0) {
+      <!-- 一則都沒有：色面句已經寫「還沒有收到通知。」，本體不再重複一行，只放圖（#2701 e1） -->
+      @if (items().length === 0) {
+        <img
+          class="mx-auto mt-12 size-18 wide:size-24"
+          src="/illustrations/empty/no-notices-256.png"
+          srcset="/illustrations/empty/no-notices-512.png 2x"
+          alt=""
+          decoding="async"
+          data-testid="empty-state-illustration"
+        />
+      } @else {
         @for (chapter of chapters(); track chapter.name) {
           <!-- A6 `.chap`：上下 32px（手機 24px）、每一章都有下框、兩欄間距 32px（手機 12px） -->
           <section

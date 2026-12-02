@@ -96,18 +96,24 @@
       aria-live="polite"
       data-testid="checkin-result"
     >
-      <span
-        class="grid size-12 place-items-center rounded-full bg-zinc-100"
-        [class.text-success-600]="v.tone === 'ok'"
-        [class.text-zinc-600]="v.tone === 'leave'"
-        aria-hidden="true"
-      >
-        <i
-          class="pi text-xl"
-          [class.pi-check]="v.tone === 'ok'"
-          [class.pi-calendar-minus]="v.tone === 'leave'"
-        ></i>
-      </span>
+      @if (v.tone === 'ok') {
+        <!-- #2701：成功是一張大圖（桌機 160／手機 120），取代圓底打勾；請假維持圖示 -->
+        <img
+          class="size-30 wide:size-40"
+          src="/illustrations/kiosk/checkin-success-256.png"
+          srcset="/illustrations/kiosk/checkin-success-512.png 2x"
+          alt=""
+          decoding="async"
+          data-testid="checkin-illustration"
+        />
+      } @else {
+        <span
+          class="grid size-12 place-items-center rounded-full bg-zinc-100 text-zinc-600"
+          aria-hidden="true"
+        >
+          <i class="pi pi-calendar-minus text-xl"></i>
+        </span>
+      }
       <p
         class="mt-4 text-2xl leading-tight font-bold text-zinc-900 lg:text-3xl"
         data-testid="checkin-headline"
@@ -154,12 +160,23 @@
       role="alert"
       data-testid="checkin-failure"
     >
-      <span
-        class="grid size-12 place-items-center rounded-full bg-zinc-100 text-error-700"
-        aria-hidden="true"
-      >
-        <i class="pi pi-exclamation-triangle text-xl"></i>
-      </span>
+      @if (f.kind === 'unreadable') {
+        <img
+          class="size-30 wide:size-40"
+          src="/illustrations/kiosk/card-unreadable-256.png"
+          srcset="/illustrations/kiosk/card-unreadable-512.png 2x"
+          alt=""
+          decoding="async"
+          data-testid="checkin-illustration"
+        />
+      } @else {
+        <span
+          class="grid size-12 place-items-center rounded-full bg-zinc-100 text-error-700"
+          aria-hidden="true"
+        >
+          <i class="pi pi-exclamation-triangle text-xl"></i>
+        </span>
+      }
       <!-- 不只靠顏色：圖示＋粗體標題 -->
       <p class="mt-4 text-lg font-semibold text-error-700" data-testid="checkin-failure-title">
         {{ f.title }}

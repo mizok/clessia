@@ -21,6 +21,8 @@ export interface CheckinFailure {
   note: string;
   /** 離線：同一張卡再掃一次就好，按鈕叫「再掃一次」不叫「下一位」 */
   retry: boolean;
+  /** `unreadable`＝這張卡讀不到學生：機台畫那張大圖（#2701）；其他失敗維持警示圖示 */
+  kind?: 'unreadable';
 }
 
 const hhmm = (time: string) => time.slice(0, 5);
@@ -144,6 +146,7 @@ export function checkinFailure(err: unknown): CheckinFailure {
       title: '這張卡讀不到學生',
       note: '不是本補習班的學生證，或卡已經停用。請找櫃台確認，櫃台可以先幫你登記到班。',
       retry: false,
+      kind: 'unreadable',
     };
   }
   if (status === 403) {
