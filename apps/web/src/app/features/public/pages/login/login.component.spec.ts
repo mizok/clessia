@@ -314,6 +314,36 @@ describe('LoginComponent × 登入方式清單', () => {
     return { el, buttons, signInWith, text: () => el.textContent ?? '' };
   }
 
+  describe('LINE 內建瀏覽器（#2651 N-18）', () => {
+    const LINE_UA =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.5.0';
+    afterEach(() => {
+      vi.restoreAllMocks();
+      history.replaceState(null, '', '/');
+    });
+
+    it('Google 位置換成可按的出口：帶 openExternalBrowser=1、保留原本的 query；下面一行手動備援', () => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(LINE_UA);
+      history.replaceState(null, '', '/login?redirect=%2Fparent');
+      const { el, buttons, text } = render(['line', 'google']);
+      expect(buttons()).toEqual(['使用 LINE 登入']);
+      const out = el.querySelector<HTMLAnchorElement>('a.login__google-in-line')!;
+      expect(out.textContent?.trim()).toBe('用瀏覽器開啟，再用 Google 登入');
+      const url = new URL(out.href);
+      expect(url.pathname).toBe('/login');
+      expect(url.searchParams.get('redirect')).toBe('/parent');
+      expect(url.searchParams.get('openExternalBrowser')).toBe('1');
+      expect(text()).toContain('沒有跳出去的話：點右上角 ⋯，選「用預設瀏覽器開啟」。');
+      expect(text()).not.toContain('請用 Safari 或 Chrome');
+    });
+
+    it('不是 LINE：沒有那個出口，照常是 Google 鍵', () => {
+      const { el, buttons } = render(['line', 'google']);
+      expect(el.querySelector('a.login__google-in-line')).toBeNull();
+      expect(buttons()).toContain('使用 Google 帳戶登入');
+    });
+  });
+
   it('只有 LINE：只有 LINE 鍵、字樣跟以前一樣', () => {
     const { buttons, text } = render(['line']);
     expect(buttons()).toEqual(['使用 LINE 登入']);
@@ -359,16 +389,14 @@ describe('LoginComponent × 登入方式清單', () => {
   });
 
   // Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent）—— 使用者 11-02：不畫按鈕，改一行提示
-  it('LINE 內建瀏覽器：Google 是一行提示、不是按鈕；LINE 鍵照常', () => {
+  it('LINE 內建瀏覽器：Google 不是按鈕（換成外部瀏覽器出口，#2651 N-18）；LINE 鍵照常', () => {
     vi.stubGlobal('navigator', {
       ...navigator,
       userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 Safari Line/14.17.0',
     });
     const { buttons, el, text } = render(['line', 'google']);
     expect(buttons()).toEqual(['使用 LINE 登入']);
-    expect(el.querySelector('.login__google-in-line')?.textContent).toContain(
-      '要用 Google 登入，請用 Safari 或 Chrome 打開這個網頁。',
-    );
+    expect(el.querySelector('.login__google-in-line')?.tagName).toBe('A');
     // 只剩一顆鍵可按：「用你當初綁定的那一個」沒有東西可選，不能出現
     expect(text()).not.toContain('請用你當初綁定的那一個登入');
   });
