@@ -107,7 +107,8 @@
       </button>
       <button
         type="button"
-        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-accent-vivid px-3 text-md font-semibold text-zinc-900 disabled:cursor-default disabled:opacity-50"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-error-700 bg-white px-3 text-md font-semibold text-error-700 disabled:cursor-default disabled:opacity-50"
+        data-testid="sheet-cancel"
         [disabled]="!selectedIds().size"
         (click)="act.emit('cancel')"
       >

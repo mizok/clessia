@@ -643,21 +643,21 @@ describe('SchedulePage', () => {
       expect(open).not.toContain('今天沒有你的課');
     });
 
-    it('聯絡簿還沒寫：整週加總；查失敗時不印這顆（失敗不是 0）', async () => {
+    it('聯絡簿沒寫：整週加總；查失敗時不印這顆（失敗不是 0）', async () => {
       await setup({ attendanceResponsible: 'teacher' });
       expect(fixture.nativeElement.querySelector('app-page-open').textContent).toContain(
-        '則聯絡簿還沒寫',
+        '3 則聯絡簿沒寫',
       );
       expect(component['missingTotal']()).toBe(3);
       fixture.destroy();
       TestBed.resetTestingModule();
       await setup({ attendanceResponsible: 'teacher', missingSummaryFails: true });
       expect(fixture.nativeElement.querySelector('app-page-open').textContent).not.toContain(
-        '聯絡簿還沒寫',
+        '聯絡簿沒寫',
       );
     });
 
-    it('聯絡簿統計是按鈕：點了去最早有未寫的那天；週條那天多一行「N 未寫」（#2621 C-16）', async () => {
+    it('#2651 N-12 聯絡簿只有一個入口：橘帶連結一句寫幾則、最早哪天，點了到那天；週條是鉛筆＋數字', async () => {
       await setup({ attendanceResponsible: 'teacher' });
       (component as unknown as { missingByDate: { set: (m: Map<string, number>) => void } })[
         'missingByDate'
@@ -669,11 +669,47 @@ describe('SchedulePage', () => {
       );
       fixture.detectChanges();
       const btn = fixture.nativeElement.querySelector('[data-goto-missing]') as HTMLButtonElement;
-      expect(btn.textContent).toContain('3');
-      expect(fixture.nativeElement.textContent).toContain('2 未寫');
+      expect(btn.textContent?.replace(/\s+/g, ' ').trim()).toBe('3 則聯絡簿沒寫 · 最早 3/6（六）');
+      // 橘帶統計列不再有聯絡簿那格（只剩一個入口）
+      expect(
+        fixture.nativeElement.querySelector('.schedule-page__stats')?.textContent ?? '',
+      ).not.toContain('聯絡簿');
+      const marks = [
+        ...fixture.nativeElement.querySelectorAll('.schedule-page__weekbar-missing'),
+      ].map((n) => (n as HTMLElement).textContent?.replace(/\s+/g, ' ').trim());
+      expect(marks).toEqual(['2 則聯絡簿沒寫', '1 則聯絡簿沒寫']);
+      // 全頁不再有舊的三種說法
+      const all = fixture.nativeElement.textContent as string;
+      expect(all).not.toContain('未寫');
+      expect(all).not.toContain('還沒寫');
       btn.click();
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('h2').textContent).toContain('3/6');
+      expect(fixture.nativeElement.querySelector('h2').textContent).toContain('2 則聯絡簿沒寫');
+    });
+
+    it('#2651 N-12 只有一天沒寫：連結寫那天、不寫「最早」；那天點完名的綠點降成「還沒點」灰', async () => {
+      await setup({
+        attendanceResponsible: 'teacher',
+        sessions: [row({ sessionId: '1', takenAt: `${TODAY}T02:30:00Z` })],
+      });
+      const todayTone = () =>
+        component['weekBar']().find((d: { dateStr: string }) => d.dateStr === TODAY)?.tone;
+      // 對照：沒有漏寫時那天是「點完名」—— 不然下面的 pending 可能只是本來就沒點
+      expect(todayTone()).toBe('done');
+      (component as unknown as { missingByDate: { set: (m: Map<string, number>) => void } })[
+        'missingByDate'
+      ].set(new Map([[TODAY, 2]]));
+      fixture.detectChanges();
+      const btn = fixture.nativeElement.querySelector('[data-goto-missing]') as HTMLButtonElement;
+      expect(btn.textContent).not.toContain('最早');
+      expect(todayTone()).toBe('pending');
+    });
+
+    it('#2651 tch-sched M H6 週條下有一行圖例：點完名／還沒點／漏點名／聯絡簿沒寫', async () => {
+      await setup({ attendanceResponsible: 'teacher', sessions: sessions() });
+      const legend = fixture.nativeElement.querySelector('.schedule-page__legend') as HTMLElement;
+      expect(legend.textContent?.replace(/\s+/g, '')).toBe('點完名還沒點漏點名聯絡簿沒寫');
     });
 
     it('統計只放可行動的數字：沒有未寫也沒有待點名 → 整條不渲染；行政負責不印「本週的課」（#2621 C-35）', async () => {
@@ -773,7 +809,7 @@ describe('SchedulePage', () => {
         'missingByDate'
       ].set(new Map([[TODAY, 4]]));
       fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('h2').textContent).toContain('4 則聯絡簿未寫');
+      expect(fixture.nativeElement.querySelector('h2').textContent).toContain('4 則聯絡簿沒寫');
     });
 
     /**
@@ -1015,14 +1051,14 @@ describe('SchedulePage', () => {
         if (sunday !== TODAY) expect(heading().textContent).not.toContain('今天');
       });
 
-      it('聯絡簿未寫：0 則不印、1 則印「1 則聯絡簿未寫」（門檻 0／1）', async () => {
+      it('聯絡簿沒寫：0 則不印、1 則印「1 則聯絡簿沒寫」（門檻 0／1）', async () => {
         await setup({ sessions: sessions() });
         setMissing(0);
-        expect(heading().textContent).not.toContain('聯絡簿未寫');
+        expect(heading().textContent).not.toContain('聯絡簿沒寫');
         setMissing(1);
-        expect(heading().textContent).toContain('1 則聯絡簿未寫');
+        expect(heading().textContent).toContain('1 則聯絡簿沒寫');
         setMissing(2);
-        expect(heading().textContent).toContain('2 則聯絡簿未寫');
+        expect(heading().textContent).toContain('2 則聯絡簿沒寫');
       });
 
       it('載入中灰帶還在（骨架在裡面）；查詢失敗整條灰帶不畫', async () => {

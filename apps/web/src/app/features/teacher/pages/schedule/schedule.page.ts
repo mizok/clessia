@@ -40,7 +40,10 @@ import { OverlayContainerService } from '@core/overlay-container.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { hasSessionEnded, hasSessionStarted } from '@shared/utils/session-time.util';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
-import { StatusDotComponent } from '@shared/components/status/status-dot/status-dot.component';
+import {
+  StatusDotComponent,
+  type StatusTone,
+} from '@shared/components/status/status-dot/status-dot.component';
 import { DataChipComponent } from '@shared/components/status/data-chip/data-chip.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import {
@@ -228,7 +231,7 @@ export class SchedulePage implements OnInit {
       index,
       isToday: day.dateStr === this.todayStr,
       isSelected: day.dateStr === this.selectedDate(),
-      ...daySummary(byDay.get(day.dateStr) ?? [], this.now, teacherLed),
+      ...this.dayTone(day.dateStr, daySummary(byDay.get(day.dateStr) ?? [], this.now, teacherLed)),
       preview: dayPreview(byDay.get(day.dateStr) ?? []),
     }));
   });
@@ -295,10 +298,25 @@ export class SchedulePage implements OnInit {
     return days.sort()[0] ?? null;
   });
 
-  /** 橘帶統計只放可行動的數字：0 的不印；兩顆都沒有整條不渲染（#2621 C-35） */
-  protected readonly showStats = computed(
-    () => (this.isTeacherLed() && this.anchor().overdue > 0) || this.missingTotal() > 0,
-  );
+  /** 橘帶連結上的那天：「11/30（一）」；不只一天有沒寫的就寫「最早 …」（#2651 N-12） */
+  protected readonly missingDayLabel = computed(() => {
+    const first = this.firstMissingDate();
+    if (!first) return '';
+    const d = new Date(`${first}T00:00:00`);
+    const label = `${d.getMonth() + 1}/${d.getDate()}（${WEEKDAY_LABELS[d.getDay()]}）`;
+    const days = [...this.missingByDate().values()].filter((n) => n > 0).length;
+    return days > 1 ? `最早 ${label}` : label;
+  });
+
+  /** 橘帶統計只放可行動的數字：0 的不印；沒有就整條不渲染（#2621 C-35）。聯絡簿改成連結（#2651 N-12） */
+  protected readonly showStats = computed(() => this.isTeacherLed() && this.anchor().overdue > 0);
+
+  /** 有沒寫聯絡簿的那天不是「都完成」：綠點旁欠 N 則會被讀成做完了（#2651 N-12） */
+  private dayTone<T extends { tone: StatusTone | null }>(dateStr: string, summary: T): T {
+    return summary.tone === 'done' && this.missingOn(dateStr) > 0
+      ? { ...summary, tone: 'pending' }
+      : summary;
+  }
 
   /** 聯絡簿還沒寫的則數（整週）。查失敗不印 0 —— 見 `missingFailed` */
   protected readonly missingTotal = computed(() => {

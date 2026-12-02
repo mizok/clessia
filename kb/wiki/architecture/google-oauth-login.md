@@ -6,7 +6,7 @@ status: active
 tags: [architecture, auth, oauth, google]
 sources: [https://github.com/mizok/clessia/issues/1842]
 created: 2026-10-23
-updated: 2026-11-02
+updated: 2026-12-02
 ---
 
 # Google 登入的設計（第二個 OAuth provider）
@@ -20,7 +20,7 @@ updated: 2026-11-02
 - **idToken 入口必須關（G-1 第一個 commit）**：`POST /api/auth/sign-in/social` 帶 `idToken` 的分支（`better-auth/dist/api/routes/sign-in.mjs:84-123`）傳的是 `provider.disableSignUp`，但 `context/create-context.mjs:99-100` 只把 `disableImplicitSignUp` 複製到 provider 上 —— **那條路不看 `disableSignUp`，會建帳號**。Google 發得出 `response_type=id_token`，知道 client id 的人就拿得到 `aud` 是我們的 id_token。Google provider 設 `disableIdTokenSignIn: true`（`google.mjs:66` 直接回 false），`/link-social` 的 idToken 分支同一個函式擋。LINE 同一個入口要 channel secret 才拿得到 id_token、難利用，加固另議（使用者 11-02：先不動）。
 - **env 放哪**：`GOOGLE_CLIENT_ID` 寫進 `wrangler.toml` 的 `[env.production.vars]`，**不是** `--var`（[[architecture/deploying]]：`--var` 下次乾淨部署就沒了）；`GOOGLE_CLIENT_SECRET` 走 `wrangler secret put`。兩個在 `Bindings` 都是選用的。
 - **解除綁定：做**（使用者 11-02）。better-auth 的 `/unlink-account`（`account.mjs:199-224`）本來就擋「只剩一個」（`FAILED_TO_UNLINK_LAST_ACCOUNT`）；建人時不給密碼，所以沒有 `credential` 帳號，計數＝能用的登入方式數。綁兩個以上才出現「解除綁定」，只剩一個寫「至少要留一個登入方式」。
-- **LINE 內建瀏覽器**：Google 一律擋內嵌瀏覽器（403 `disallowed_useragent`），而綁定連結常用 LINE 傳。UA 含 ` Line/` 時 Google 不畫按鈕，改一行「要綁 Google，請用 Safari 或 Chrome 打開這個連結」（使用者 11-02）。
+- **LINE 內建瀏覽器**：Google 一律擋內嵌瀏覽器（403 `disallowed_useragent`），而綁定連結常用 LINE 傳。UA 含 ` Line/` 時 Google 不畫按鈕，改一行「要綁 Google，請用 Safari 或 Chrome 打開這個連結」（使用者 11-02）。**登入頁**的那一處 #2651 N-18 改成可按的出口（`openExternalBrowser=1`），綁定頁與帳號設定對話框的同類句子未改。
 - **PWA**：Google 登入頁不會被 iOS 交給別的 App，一般流程就是同一個視窗發起與回呼（LINE 要 `disable_auto_login` 才做到，[[architecture/pwa-oauth-handoff]]），所以 Google **不加 iOS 分支**。未知數是 Google 會不會把 iOS 主畫面 App 當內嵌瀏覽器擋掉 → 待實機（步驟 A～E 在 #1842 設計留言）。**Google 實機驗完前先不要移除 `/api/auth-handoff`**，它是退路之一。
 - **錯誤訊息分 provider**：`errorCallbackURL` 帶 `?provider=google`（better-auth 的 `redirectOnError` 在已有 `?` 時用 `&` 接 `error`），登入頁依它換名稱；沒帶視為 LINE。
 
