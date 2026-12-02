@@ -218,6 +218,9 @@
                     [href]="'tel:' + c.phone"
                     >{{ c.phone }}</a
                   >
+                  @if (c.businessHours) {
+                    <span data-testid="how-hours">· {{ c.businessHours }}</span>
+                  }
                 </p>
               }
             } @else {

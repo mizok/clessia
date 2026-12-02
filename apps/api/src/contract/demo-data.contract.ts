@@ -92,6 +92,15 @@ run('seed-demo 展示資料：逐頁狀態表的關鍵筆數', () => {
     ).toBe(1);
   });
 
+  it('兩個營業中的分校都填了營業時間（#2677）', async () => {
+    expect(
+      await n(
+        `select count(*) n from campuses where org_id = $1 and is_active and nullif(trim(business_hours), '') is not null`,
+        [ORG],
+      ),
+    ).toBe(2);
+  });
+
   it('今天 5 堂：已點名 1、沒點名 1、代課 1、停課 1', async () => {
     expect(day).not.toBe('');
     expect(
@@ -172,6 +181,54 @@ run('seed-demo 展示資料：逐頁狀態表的關鍵筆數', () => {
             and not exists (select 1 from invoice_items ii where ii.enrollment_id = e.id
                               and ii.period_month = date_trunc('month', $2::date))`,
         [ORG, day],
+      ),
+    ).toBe(2);
+  });
+
+  it('四項補強（#2699）：林子晴逾期單只落一校、進行中考試缺考／補考各 1、張宇軒下週內停課＋補課、額滿 2 班', async () => {
+    // ① 林子晴最久那張未繳單，明細的班只落一個分校（帳單分校篩選才列得出來）
+    const lin = await one<{ campuses: string; unpaid: string }>(
+      `select count(distinct c.campus_id)::text as campuses,
+              (sum(ii.amount) - coalesce((select sum(amount) from payment_records where invoice_id = i.id), 0))::text as unpaid
+         from invoices i join students s on s.id = i.student_id and s.name = '林子晴'
+         join invoice_items ii on ii.invoice_id = i.id
+         join enrollments en on en.id = ii.enrollment_id join classes c on c.id = en.class_id
+        where i.org_id = $1 and i.voided_at is null and $2::date - i.due_date >= 60
+        group by i.id
+       having sum(ii.amount) > coalesce((select sum(amount) from payment_records where invoice_id = i.id), 0)`,
+      [ORG, day],
+    );
+    expect(lin).toEqual({ campuses: '1', unpaid: '4800' });
+    // ② 進行中的校內考：缺考、補考各 1，還有沒登的
+    const exam = await one<{ absent: string; makeup: string; unlogged: string }>(
+      `select count(*) filter (where sc.status = 'absent')::text as absent,
+              count(*) filter (where sc.status = 'makeup')::text as makeup,
+              ((select count(distinct en.student_id) from academy_exam_classes ac
+                  join enrollments en on en.class_id = ac.class_id and en.status = 'active'
+                 where ac.exam_id = e.id) - count(*))::text as unlogged
+         from academy_exams e left join academy_scores sc on sc.exam_id = e.id
+        where e.org_id = $1 and e.status = 'active' group by e.id`,
+      [ORG],
+    );
+    expect(exam.absent).toBe('1');
+    expect(exam.makeup).toBe('1');
+    expect(Number(exam.unlogged)).toBeGreaterThanOrEqual(1);
+    // ③ 張宇軒的班在今天起 7 天內有一堂停課、且有補課
+    expect(
+      await n(
+        `select count(*) n from sessions se join enrollments en on en.class_id = se.class_id
+           join students s on s.id = en.student_id and s.name = '張宇軒'
+          where se.org_id = $1 and se.status = 'cancelled' and se.session_date between $2::date and $2::date + 7
+            and exists (select 1 from sessions mk where mk.makeup_for_session_id = se.id)`,
+        [ORG, day],
+      ),
+    ).toBeGreaterThanOrEqual(1);
+    // ④ 在籍人數達上限的班（/enrollment 顯示額滿）
+    expect(
+      await n(
+        `select count(*) n from classes c where c.org_id = $1 and c.is_active and c.max_students is not null
+            and (select count(*) from enrollments e where e.class_id = c.id and e.status = 'active') >= c.max_students`,
+        [ORG],
       ),
     ).toBe(2);
   });

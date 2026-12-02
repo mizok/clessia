@@ -50,7 +50,11 @@ run('學年升級交易對真 Postgres（#1820）', () => {
     )[0]!;
 
   beforeAll(async () => {
-    userId = (await q<{ id: string }>('SELECT id FROM ba_user LIMIT 1'))[0]!.id;
+    userId = (
+      await q<{ id: string }>(
+        `SELECT id FROM ba_user WHERE email LIKE '%@demo.clessia.app' ORDER BY email LIMIT 1`,
+      )
+    )[0]!.id;
   });
 
   afterAll(async () => {

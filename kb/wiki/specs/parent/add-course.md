@@ -3,7 +3,7 @@ title: 加選課程
 summary: 瀏覽並加選新課程（以課程探索為中心）。
 category: spec
 status: active
-updated: 2026-02-13
+updated: 2026-12-03
 tags: [specs, parent, add-course]
 ---
 
@@ -49,6 +49,8 @@ tags: [specs, parent, add-course]
 - 費用
 
 **空狀態**：若無可加選課程，顯示「目前沒有適合的可加選課程」
+
+**課程封面（#2695）**：課程有封面時，班卡在科目＋班名左邊多一張 64px 方圖（`loading="lazy"`、`alt=""`，課名就在旁邊）；沒封面照原樣，不留空框。
 
 ### 課程詳情 Popup
 

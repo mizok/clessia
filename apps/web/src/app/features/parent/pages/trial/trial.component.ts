@@ -65,6 +65,8 @@ interface CourseOption {
   name: string;
   subject: string;
   recommended: boolean;
+  /** 課程封面（#2695）；null = 沒圖 */
+  coverUrl: string | null;
   /** 這門課各班的時段，`國三數學 A 班 週二 18:00–20:00` */
   slots: string[];
   meta: string;
@@ -163,6 +165,7 @@ export class TrialComponent {
       name: cs[0].courseName ?? cs[0].className,
       subject: cs[0].subject ?? cs[0].courseName ?? '其他',
       recommended: cs.some((c) => c.isRecommended),
+      coverUrl: cs[0].coverUrl,
       slots: cs.flatMap((c) =>
         c.slots.map(
           (s) =>

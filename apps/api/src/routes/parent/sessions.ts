@@ -1,6 +1,11 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed } from '../../lib/child-scope';
+import {
+  LEAVE_WINDOW_COLUMNS,
+  leaveCoversSession,
+  toLeaveWindow,
+} from '../../lib/leave-covers-session';
 import { countExamsBySession, sessionExamKey } from '../../lib/session-exams';
 import { countEnrolledOn, type EnrollmentRange } from '../../lib/session-roster';
 import { isSubstituteSession } from '../../lib/session-substitute';
@@ -22,7 +27,7 @@ const SESSION_SELECT = `
   id, event_id, session_date, start_time, end_time, status, class_id, teacher_id,
   teacher:staff!teacher_id(display_name),
   schedules!schedule_id(teacher_id, teacher:staff!teacher_id(display_name), classrooms(name)),
-  classes!inner(name, campus_id, uses_contact_book, campuses(name, phone), courses(name)),
+  classes!inner(name, campus_id, uses_contact_book, campuses(name, phone, business_hours), courses(name)),
   schedule_changes(
     change_type,
     original_session_date, original_start_time, original_end_time,
@@ -68,6 +73,8 @@ const ParentSessionSchema = z
      * 所以出現在這裡的電話一定是孩子上課的分校 —— 沒報名的分校電話不會經由這裡出現
      */
     campusPhone: z.string().nullable(),
+    /** 分校營業時間（#2677）；null = 沒填 */
+    campusBusinessHours: z.string().nullable(),
     /**
      * 時段指定的教室（#1796；A6 p-schedule「分校 · 教室」）。從排課時段來 ——
      * 手動加的堂、補課沒有時段，就是 null
@@ -177,7 +184,7 @@ app.openapi(
       effectiveTo: (row['effective_to'] as string | null) ?? null,
     }));
 
-    const [sessionResult, examResult, checkinResult] = await Promise.all([
+    const [sessionResult, examResult, checkinResult, leaveResult] = await Promise.all([
       childDb
         .fromScopedIds('sessions', 'class_id', classIds)
         .select(SESSION_SELECT)
@@ -194,8 +201,17 @@ app.openapi(
         .eq('student_id', childId)
         .gte('checkin_date', dateFrom)
         .lte('checkin_date', dateTo),
+      // 還沒點名的堂要看假單（#2693）：跟出缺席頁（/api/me/attendance/days）同一個判準
+      childDb
+        .from('leave_requests', 'student_id')
+        .select(LEAVE_WINDOW_COLUMNS)
+        .eq('student_id', childId)
+        .lte('start_date', dateTo)
+        .gte('end_date', dateFrom),
     ]);
-    if (sessionResult.error || examResult.error || checkinResult.error) return failed();
+    if (sessionResult.error || examResult.error || checkinResult.error || leaveResult.error)
+      return failed();
+    const leaves = ((leaveResult.data ?? []) as unknown as Row[]).map(toLeaveWindow);
 
     // 轉班防線：只用「讀過的班」查到的堂，要再落在那個班的在籍區間內
     const sessions = ((sessionResult.data ?? []) as unknown as Row[])
@@ -248,7 +264,21 @@ app.openapi(
         sessionTeacherId: (s['teacher_id'] as string | null) ?? null,
         scheduleTeacherId: (schedule?.['teacher_id'] as string | null) ?? null,
       });
-      const attendanceStatus = attendanceByEvent.get(s['event_id']);
+      // 有紀錄照紀錄；沒紀錄、沒停課、有假單蓋到 → 請假（#2693）。不推的話首頁、課表會在
+      // 點名前把請假的堂說成「有課」「還沒上課」，跟出缺席頁的「請假」矛盾
+      const attendanceStatus =
+        attendanceByEvent.get(s['event_id']) ??
+        (s['status'] !== 'cancelled' &&
+        leaves.some((l) =>
+          leaveCoversSession(l, {
+            sessionId: s['id'] as string,
+            date,
+            startTime: hhmm(s['start_time']),
+            endTime: hhmm(s['end_time']),
+          }),
+        )
+          ? 'on_leave'
+          : undefined);
 
       return {
         sessionId: s['id'] as string,
@@ -263,6 +293,9 @@ app.openapi(
         campusName: (one(classRow?.['campuses'])?.['name'] as string | undefined) ?? null,
         usesContactBook: classRow?.['uses_contact_book'] === true,
         campusPhone: (one(classRow?.['campuses'])?.['phone'] as string | null | undefined) ?? null,
+        campusBusinessHours:
+          (one(classRow?.['campuses'])?.['business_hours'] as string | null | undefined)?.trim() ||
+          null,
         classroomName: (one(schedule?.['classrooms'])?.['name'] as string | undefined) ?? null,
         teacherName: nameOf(s['teacher']),
         isSubstitute,

@@ -25,6 +25,8 @@ function createCheckinApp(
     orgError?: boolean;
     /** 當天已經打過卡（#1127）：衝突時 upsert 什麼都不回，路由要讀回原本那筆 */
     existingCheckedInAt?: string;
+    /** 既有那筆到班的來源（#2708：manual 遇到掃碼會升級） */
+    existingSource?: 'scan' | 'manual';
     /** #1127：誰在打（預設不受分校限制的管理員） */
     roles?: string[];
     campusScope?: readonly string[] | null;
@@ -49,12 +51,14 @@ function createCheckinApp(
     checkin_date: '2026-04-01',
     checked_in_at: checkedInAt,
     created_at: '2026-04-01T00:00:00Z',
+    source: fixture.existingSource ?? null,
   });
   const insertCalls: Array<{ table: string; row: unknown }> = [];
 
   const supabase = {
     from(table: string) {
       let classIdFilter: readonly string[] | null = null;
+      let updatePatch: Record<string, unknown> | null = null;
       const eqs: Record<string, unknown> = {};
       const cardRows = () =>
         (fixture.cards ?? []).filter(
@@ -81,6 +85,11 @@ function createCheckinApp(
             then: (onfulfilled?: ((value: { error: null }) => unknown) | null) =>
               Promise.resolve({ error: null }).then(onfulfilled ?? undefined),
           };
+        },
+        // #2708：條件式升級（`update … eq('source','manual') … select()`）
+        update(patch: Record<string, unknown>) {
+          updatePatch = patch;
+          return query;
         },
         select: () => query,
         eq: (column: string, value: unknown) => {
@@ -120,6 +129,14 @@ function createCheckinApp(
                       },
           ),
         then: (onfulfilled?: ((value: { data: unknown[] }) => unknown) | null) => {
+          if (updatePatch && table === 'daily_checkins') {
+            const hit = eqs['source'] === fixture.existingSource;
+            return Promise.resolve({
+              data: hit
+                ? [{ ...checkinRow(fixture.existingCheckedInAt ?? ''), ...updatePatch }]
+                : [],
+            }).then(onfulfilled ?? undefined);
+          }
           const data =
             table === 'checkin_cards'
               ? cardRows()
@@ -903,5 +920,48 @@ describe('POST /api/daily-checkins —— 停用學生（#2706）', () => {
     const res = await post(app, { studentId: '00000000-0000-4000-8000-0000000000b1' });
     expect(res.status).toBe(201);
     expect(upsertCalls.length).toBeGreaterThan(0);
+  });
+});
+
+// #2708：老師先標（manual）、學生後掃碼 → 回應與稽核都要帶 upgradedFromManual
+describe('POST /api/daily-checkins —— 掃碼升級人工標記（#2708）', () => {
+  const CARD = 'CK1-0123456789ABCDEF';
+  const cards = [{ code: CARD, student_id: 'stu-1', revoked_at: null }];
+  const scan = async (fixture: Parameters<typeof createCheckinApp>[0]) => {
+    const { app, insertCalls } = createCheckinApp({ roles: ['admin'], cards, ...fixture });
+    const res = await app.request('/api/daily-checkins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cardCode: CARD, checkinDate: '2026-04-01', source: 'scan' }),
+    });
+    const audit = insertCalls.find((c) => c.table === 'audit_logs')?.row as {
+      details: Record<string, unknown>;
+    };
+    return { res, body: (await res.json()) as Record<string, unknown>, audit };
+  };
+
+  it('既有 manual、這次 scan：回應 upgradedFromManual:true、alreadyCheckedIn:false，稽核 details 也是 true', async () => {
+    const { res, body, audit } = await scan({
+      existingCheckedInAt: '2026-04-01T01:00:00Z',
+      existingSource: 'manual',
+    });
+    expect(res.status).toBe(201);
+    expect(body).toMatchObject({ upgradedFromManual: true, alreadyCheckedIn: false });
+    expect(body['checkedInAt']).toBe('2026-04-01T01:00:00Z'); // 時間保留較早的
+    expect(audit.details['upgradedFromManual']).toBe(true);
+  });
+
+  it('既有 scan、這次又 scan（重掃）：upgradedFromManual:false、alreadyCheckedIn:true，稽核 false', async () => {
+    const { body, audit } = await scan({
+      existingCheckedInAt: '2026-04-01T01:00:00Z',
+      existingSource: 'scan',
+    });
+    expect(body).toMatchObject({ upgradedFromManual: false, alreadyCheckedIn: true });
+    expect(audit.details['upgradedFromManual']).toBe(false);
+  });
+
+  it('第一次到班：upgradedFromManual:false', async () => {
+    const { body } = await scan({});
+    expect(body).toMatchObject({ upgradedFromManual: false, alreadyCheckedIn: false });
   });
 });

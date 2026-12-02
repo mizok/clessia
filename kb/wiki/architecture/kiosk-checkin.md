@@ -161,10 +161,18 @@ tags: [architecture, attendance, authorization, kiosk, migration]
 ## 停用學生（#2706）
 
 `students.is_active=false` 的學生：**不打卡、不發卡**。
+
 - `POST /api/daily-checkins`：查到學生後、任何寫入之前讀 `is_active`，停用 → 409 `STUDENT_INACTIVE`（掃卡與行政在名單上選人兩條路一樣）。機台文案「這位學生已停用 / 請找櫃台確認」，不給「再掃一次」。
 - `POST /api/checkin-cards/print`：批次**略過**停用學生、其他人照印，回應多 `skipped`（誰被略過，web 用一則 toast 說出名字）；要印的人**全是**停用 → 409 `STUDENT_INACTIVE`（單人印卡就是這一種）。補發同樣 409。
 - **作廢不受限**：停用學生的卡要收得回來。
 - 今日應到名冊（`lib/today-attendance.ts`，儀表板、學生名冊共用）不列停用學生。
+
+## 老師先標、學生後掃（#2708）
+
+老師在到班名單按「他到了」（`source='manual'`）之後學生才掃碼：掃碼**把那筆升級成 `source='scan'`**（`checked_in_by` 清空，`checked_in_at` 不動＝保留較早的那一刻），
+回應 `alreadyCheckedIn:false`、`upgradedFromManual:true`，機台 note 寫「老師先幫你記了到班，已改為刷卡紀錄。」。
+條件式 `UPDATE … WHERE source='manual'`，並行掃碼只有一個升級得到；課堂出勤不重寫（人工標時已寫）。
+之後老師「復原」走既有規則（只撤自己標的 manual）→ 403 `NOT_YOURS`，不會把學生掃過的紀錄抹掉。反向（先掃後標）、重掃、重按都不動。
 
 ## 拒絕的替代方案
 

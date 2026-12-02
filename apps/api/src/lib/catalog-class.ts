@@ -18,7 +18,7 @@ import { DbUuidSchema } from './validation';
 export const catalogClassSelect = (scheduleExtra = '') => `
   id, name, grade_levels, max_students, is_active, end_date, is_recommended,
   courses(id, name, description, is_active, grade_levels, cover_path, subjects(name)),
-  campuses(name, phone, address, photo_path),
+  campuses(name, phone, address, photo_path, business_hours),
   schedules(weekday, start_time, end_time, effective_from, effective_to${scheduleExtra}),
   fee_template:fee_templates!default_fee_template_id(amount, billing_mode, is_active)
 `;

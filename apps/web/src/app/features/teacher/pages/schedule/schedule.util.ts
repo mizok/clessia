@@ -86,6 +86,9 @@ export const ATTENDANCE_TONE_LABELS: Record<StatusTone, string> = {
   inactive: '已停課',
 };
 
+/** 行政負責點名時，上完了還沒點的那一格（`attendanceDisplay` 把 overdue 降成 pending 時的字） */
+export const UNTAKEN_LABEL = '未點名';
+
 export interface AttendanceDisplay {
   readonly tone: StatusTone;
   readonly label: string;
@@ -109,7 +112,7 @@ export function attendanceDisplay(
   const tone = attendanceTone(session, now);
 
   if (tone === 'overdue' && !teacherLed) {
-    return { tone: 'pending', label: '未點名' };
+    return { tone: 'pending', label: UNTAKEN_LABEL };
   }
 
   return { tone, label: ATTENDANCE_TONE_LABELS[tone] };
@@ -130,7 +133,7 @@ export function canTakeAttendance(session: EventSessionSummary): boolean {
 
 export interface DaySummary {
   readonly count: number;
-  /** `null` = 這天沒有課，不畫點 */
+  /** `null` = 不畫點：這天沒有課，或只有還沒上完、日到班的堂（#2681） */
   readonly tone: StatusTone | null;
 }
 
@@ -153,7 +156,13 @@ export function daySummary(
 ): DaySummary {
   if (sessions.length === 0) return { count: 0, tone: null };
 
-  const tones = new Set(sessions.map((s) => attendanceDisplay(s, now, teacherLed).tone));
+  // **點只講出勤，而且只講已經有答案的堂**（#2681）：還沒上完的（中空圈原本兼「未來課」）
+  // 與日到班分校的堂（不點名）不參與 —— 否則一顆空心圈同時是「還沒上」「不用點」「沒點」三件事
+  const tones = new Set(
+    sessions
+      .filter((s) => !isDailyCheckin(s) && attendanceTone(s, now) !== 'pending')
+      .map((s) => attendanceDisplay(s, now, teacherLed).tone),
+  );
   const tone = DAY_TONE_PRIORITY.find((t) => tones.has(t)) ?? null;
 
   return { count: sessions.length, tone };

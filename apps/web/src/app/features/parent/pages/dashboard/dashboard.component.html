@@ -52,7 +52,7 @@
       -->
       <div appHeightFollow appHeightFollowGrow>
         @if (familyToday().length > 0) {
-          <!-- 全家今天（#2651 N-16）：其他孩子今天有沒有課，點名字換過去看 -->
+          <!-- 全家今天（#2651 N-16）：其他孩子今天有沒有課（請假寫請假，#2693），點名字換過去看 -->
           <p
             class="dashboard__family-today m-0 mt-6 flex flex-wrap items-baseline gap-x-4 text-md text-zinc-700"
           >
@@ -65,7 +65,7 @@
               >
                 <span class="font-semibold text-zinc-900">{{ k.name }}</span>
                 <span class="tabular-nums">{{
-                  k.todayStart ? k.todayStart + ' 有課' : '沒有課'
+                  k.todayStart ? k.todayStart + ' 有課' : k.todayLeave ? '請假' : '沒有課'
                 }}</span>
               </button>
             }
@@ -104,6 +104,9 @@
                     [href]="'tel:' + phone"
                     >{{ phone }}</a
                   >
+                  @if (n.hours) {
+                    <span data-testid="pay-note-hours">（{{ n.hours }}）</span>
+                  }
                 }
               </p>
             }
@@ -202,7 +205,18 @@
                   </button>
                 </li>
               } @empty {
-                <li class="py-6 text-zinc-700">接下來兩週沒有課。</li>
+                <li class="flex items-center gap-4 py-6 text-zinc-700">
+                  <!-- #2701 f1：圖在字左，維持一行（H10） -->
+                  <img
+                    class="size-18 shrink-0"
+                    src="/illustrations/empty/parent-no-class-256.png"
+                    srcset="/illustrations/empty/parent-no-class-512.png 2x"
+                    alt=""
+                    decoding="async"
+                    data-testid="no-class-illustration"
+                  />
+                  接下來兩週沒有課。
+                </li>
               }
             </ul>
           } @else {
@@ -453,6 +467,10 @@
                   >{{ phone }}</a
                 >
               </dd>
+              @if (d.session.campusBusinessHours; as hours) {
+                <dt class="text-zinc-600">營業時間</dt>
+                <dd class="m-0 font-medium" data-part="campus-hours">{{ hours }}</dd>
+              }
             }
             @if (sessionTags(d.session).length > 0) {
               <dt class="text-zinc-600">狀態</dt>

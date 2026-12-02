@@ -206,6 +206,19 @@ describe('ParentsPage', () => {
    * **#788：取數失敗時畫面不能渲染成「尚未有資料」。**
    * 斷言**畫面主體**而不是某個 signal —— 使用者看到的是畫面。
    */
+  it('搜尋沒有結果 → 搜尋無結果的圖（#2701 h1）', () => {
+    type('不存在的人');
+    vi.advanceTimersByTime(300);
+    pending.at(-1)?.subject.next(res([]));
+    fixture.detectChanges();
+
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-results-256.png');
+  });
+
   it('取數失敗時渲染「載入失敗」而不是「尚未有家長資料」', () => {
     parentsServiceMock.list.mockReturnValueOnce(throwError(() => new Error('boom')));
     (component as unknown as { loadParents: () => void }).loadParents();

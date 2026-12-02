@@ -3,7 +3,7 @@ title: 家長端讀取孩子的課堂（課表三頁的共用 API）
 summary: GET /api/me/sessions —— 給 p-schedule／p-dashboard 今日課／p-attendance 用。範圍走 childDb：pluck 孩子的 enrollments 得班級 ScopedIds，fromScopedIds 查 sessions，再用 countEnrolledOn 把在籍區間外的堂濾掉（同 class-logs 的轉班防線）。回老師（代課露實際老師＋原任課老師）、分校、小考數、課務異動（不帶原因）、停課照回、這個孩子那堂的出勤。日期窗必填、上限 42 天。pluck 改成必填 studentId（scope 含兄弟姊妹）。admin 的 summariseSessions 吃原始 supabase，不能複用，只複用純函式。
 category: architecture
 status: developing
-updated: 2026-10-23
+updated: 2026-12-03
 tags: [architecture, parent, authorization, sessions, schedule]
 ---
 
@@ -85,5 +85,7 @@ tags: [architecture, parent, authorization, sessions, schedule]
 ## 實作備註
 
 - 排序在記憶體做（日期＋開始時間）：窗最多 42 天、一個孩子的堂數小。
-- `attendance` 只在這個孩子有 `attendance_records` 那筆時才非 null；`checkedInAt` 取當天 `daily_checkins`。
-  還沒建 event 的未來堂（`event_id` null）一律 `attendance: null`。
+- `attendance`：這個孩子有 `attendance_records` 那筆就照紀錄；`checkedInAt` 取當天 `daily_checkins`。
+  **沒紀錄、沒停課、有假單蓋到（`leaveCoversSession`，跟 `/api/me/attendance/days` 的 `derived: 'leave'`
+  同一個判準）→ `{ status: 'on_leave', checkedInAt: null }`**（#2693）。不推的話點名前首頁寫「16:00 有課」、
+  課表寫「還沒上課」，出缺席頁卻寫「請假」。其餘沒紀錄的（含沒建 event 的未來堂）是 `attendance: null`。
