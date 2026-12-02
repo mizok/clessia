@@ -107,6 +107,14 @@ describe('CheckinStationComponent（#1127）', () => {
     expect(q('checkin-result')?.className).toContain('order-first');
   });
 
+  it('失敗卡也視覺置頂：order-first（#2709）', async () => {
+    const { q, type } = await setup(
+      vi.fn(() => throwError(() => new HttpErrorResponse({ status: 404 }))),
+    );
+    await type('stu-1');
+    expect(q('checkin-failure')?.className).toContain('order-first');
+  });
+
   it(`${RESULT_SECONDS} 秒後自動回到掃描；「下一位」立刻回去`, async () => {
     vi.useFakeTimers();
     const { q, type, click, fixture } = await setup(vi.fn(() => of(confirmation)));
