@@ -20,13 +20,13 @@ const S1 = id(901);
 const S2 = id(902);
 const S3 = id(903);
 
-const invoice = (n: number, student: string, dueDate: string | null, paid = 0) => ({
+const invoice = (n: number, student: string, dueDate: string | null, paid = 0, voided = false) => ({
   id: id(n),
   org_id: ORG,
   student_id: student,
   issued_at: '2026-09-01',
   due_date: dueDate,
-  voided_at: null,
+  voided_at: voided ? '2026-09-02T00:00:00Z' : null,
   note: null,
   created_at: '2026-09-01T00:00:00Z',
   updated_at: '2026-09-01T00:00:00Z',
@@ -43,6 +43,7 @@ async function get(path: string) {
       invoice(3, S2, '2026-07-01'), // 乙只有一張，但比甲早
       invoice(4, S2, '2026-12-01'), // 乙的這張還沒到期：不在逾期組裡
       invoice(5, S3, '2026-10-01', 1000), // 丙繳清：不在任何未繳的組裡
+      invoice(6, S3, '2026-07-15', 0, true), // 丙作廢一張：不欠（#898），尚欠不能算它的全額
     ],
   });
   const app = new Hono();
@@ -112,6 +113,14 @@ describe('GET /api/invoices/by-student（#2651 N-9）', () => {
       ['乙', [id(3), id(4)]],
       ['甲', [id(2), id(1)]],
     ]);
+  });
+
+  it('不帶篩選：作廢單留在組裡（同列表），但尚欠不算它 —— 丙一張繳清一張作廢，欠 0', async () => {
+    const { body } = await get('/by-student');
+    const bing = body.data.find((g: any) => g.studentId === S3);
+    expect(bing.invoices.map((i: { id: string }) => i.id).sort()).toEqual([id(5), id(6)]);
+    expect(bing.outstanding).toBe(0);
+    expect(body.data.find((g: any) => g.studentId === S1).outstanding).toBe(1600);
   });
 
   it('搜尋空字串：空清單（同列表）', async () => {

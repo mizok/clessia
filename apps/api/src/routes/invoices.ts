@@ -451,7 +451,7 @@ const StudentGroupSchema = z
     count: z.number().int(),
     /** 組裡最早的到期日；全組都沒有到期日是 null */
     oldestDueDate: z.string().nullable(),
-    /** 組裡各張 total − 已收淨額 的合計（每張不小於 0） */
+    /** 組裡未繳清各張的 total − 已收淨額 合計（每張不小於 0；作廢、繳清、多退算 0） */
     outstanding: z.number(),
     invoices: z.array(InvoiceSchema),
   })
@@ -527,7 +527,11 @@ app.openapi(
           studentGrade: first.studentGrade,
           count: invoices.length,
           oldestDueDate: first.dueDate,
-          outstanding: invoices.reduce((sum, i) => sum + Math.max(0, i.total - i.netPaid), 0),
+          // 作廢單不欠（#898）：不帶篩選時它會在組裡，total − netPaid 是全額。判準同 summary
+          outstanding: invoices.reduce(
+            (sum, i) => sum + (isOpenInvoice(i.status) ? Math.max(0, i.total - i.netPaid) : 0),
+            0,
+          ),
           invoices,
         };
       })
