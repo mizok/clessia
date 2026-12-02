@@ -83,6 +83,7 @@ import {
 import { personHue } from '@shared/utils/person-hue.util';
 import { EnrollmentBillingDialogComponent } from '../../courses/class-detail/enrollment-billing-dialog/enrollment-billing-dialog.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 interface InlineNoticeState {
   readonly severity: InlineNoticeSeverity;
@@ -99,6 +100,7 @@ interface ConflictPrompt {
   selector: 'app-student-detail',
   standalone: true,
   imports: [
+    LoadFailedComponent,
     SkeletonComponent,
     ReloadVeilComponent,
     StatusDotComponent,
@@ -644,8 +646,16 @@ export class StudentDetailPage implements OnInit {
         error: () => this.enrollmentsLoading.set(false),
       });
   }
+  private lastAttendanceArgs: [string, readonly string[]] | null = null;
+
+  /** 到班資料讀失敗時，只重打這一支（C-29） */
+  protected retryAttendance(): void {
+    if (this.lastAttendanceArgs) this.loadAttendance(...this.lastAttendanceArgs);
+  }
+
   /** 到班格：區間見 `attendanceRange`。沒有報名就不打，章顯示「還沒有他的課」 */
   private loadAttendance(studentId: string, effectiveFroms: readonly string[]): void {
+    this.lastAttendanceArgs = [studentId, effectiveFroms];
     const range = attendanceRange(effectiveFroms, this.today());
     this.attendanceFailed.set(false);
     if (!range) {

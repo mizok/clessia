@@ -280,7 +280,11 @@
         >
       </div>
       @if (attendanceFailed()) {
-        <p class="m-0 py-6 text-base text-zinc-700">到班資料載入失敗。</p>
+        <app-load-failed
+          compact
+          description="沒有讀到到班資料，可能是連線問題"
+          (retry)="retryAttendance()"
+        />
       } @else if (attendance(); as att) {
         @if (att.days.length === 0) {
           <p class="m-0 py-6 text-base text-zinc-700">這段期間還沒有他的課。</p>
