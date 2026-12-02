@@ -1,5 +1,6 @@
 // scope-contract: GET /api/invoices
 // scope-contract: GET /api/invoices/summary
+// scope-contract: GET /api/invoices/by-student
 // scope-contract: GET /api/invoices/:id
 // scope-contract: POST /api/invoices
 // scope-contract: POST /api/invoices/:id/items
@@ -218,6 +219,17 @@ run('#2493 帳單舊端點看分校範圍', () => {
       ),
     ).toBe(true);
     expect(await listed('all')).toBe(true);
+    // #2651 N-9：依學生分組的列表同一支條件 —— 受限 C1 沒有二校生那組，有一校生那組
+    const grouped = async (scope: 'all' | 'c1') => {
+      const res = await call(scope, 'GET', '/by-student');
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { data: { invoices: { id: string }[] }[] }).data.flatMap((g) =>
+        g.invoices.map((i) => i.id),
+      );
+    };
+    expect(await grouped('c1')).not.toContain(fx.inv);
+    expect(await grouped('c1')).toContain(own.inv);
+    expect(await grouped('all')).toContain(fx.inv);
     const billed = async (scope: 'all' | 'c1') => {
       const res = await call(scope, 'GET', '/summary');
       expect(res.status).toBe(200);

@@ -436,6 +436,115 @@ app.openapi(
 );
 
 // ============================================================
+// GET /api/invoices/by-student —— 依學生分組的帳單（#2651 N-9）
+//
+// 催繳與收款的單位是學生（家長），不是帳單：同一位學生 20 張逾期，列表上是一列，展開才看各張。
+// 條件跟列表同一組（planInvoiceList）；一律撈到底再分組，**分頁單位是學生**（meta.total＝學生數）。
+// 組內依到期日（沒有到期日的最後）、組間依最早到期日 —— 最該先追的在第 1 頁（#2447 同口徑）。
+// 必須註冊在 `/{id}` 之前。
+// ============================================================
+const StudentGroupSchema = z
+  .object({
+    studentId: DbUuidSchema,
+    studentName: z.string().nullable(),
+    studentGrade: z.string().nullable(),
+    count: z.number().int(),
+    /** 組裡最早的到期日；全組都沒有到期日是 null */
+    oldestDueDate: z.string().nullable(),
+    /** 組裡各張 total − 已收淨額 的合計（每張不小於 0） */
+    outstanding: z.number(),
+    invoices: z.array(InvoiceSchema),
+  })
+  .openapi('InvoiceStudentGroup');
+
+/** 到期日升冪、沒有到期日的最後（null 比任何日期晚） */
+const byDue = (a: string | null, b: string | null) =>
+  (a === null ? 1 : 0) - (b === null ? 1 : 0) || (a ?? '').localeCompare(b ?? '');
+
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/by-student',
+    tags: ['Invoices'],
+    summary: '依學生分組的帳單（分頁單位是學生）',
+    request: { query: ListQuerySchema },
+    responses: {
+      200: {
+        description: '成功',
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.array(StudentGroupSchema),
+              meta: z.object({
+                total: z.number(),
+                invoiceCount: z.number(),
+                page: z.number(),
+                pageSize: z.number(),
+              }),
+            }),
+          },
+        },
+      },
+      500: {
+        description: '查詢失敗（含搜尋子查詢）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+    },
+  }),
+  async (c) => {
+    const params = c.req.valid('query');
+    const page = Math.max(1, Number(params.page ?? 1));
+    const pageSize = Math.min(200, Math.max(1, Number(params.pageSize ?? 20)));
+    const empty = { data: [], meta: { total: 0, invoiceCount: 0, page, pageSize } };
+
+    const plan = await planInvoiceList(c, params);
+    if (plan.kind === 'empty') return c.json(empty, 200);
+    if (plan.kind === 'search-failed') {
+      return c.json({ error: '搜尋帳單失敗', code: 'SEARCH_FAILED', message: plan.message }, 500);
+    }
+    const { rows: fetched, error } = await fetchAllPages((from, to) =>
+      plan.build().order('id').range(from, to),
+    );
+    if (error) {
+      const message = (error as { message?: string }).message ?? String(error);
+      return c.json({ error: '讀取帳單失敗', code: 'LIST_FAILED', message }, 500);
+    }
+    const rows = plan.finish(fetched);
+
+    const groups = new Map<string, typeof rows>();
+    for (const invoice of rows) {
+      const list = groups.get(invoice.studentId) ?? [];
+      list.push(invoice);
+      groups.set(invoice.studentId, list);
+    }
+    const all = [...groups.values()]
+      .map((invoices) => {
+        invoices.sort((a, b) => byDue(a.dueDate, b.dueDate));
+        const first = invoices[0]!;
+        return {
+          studentId: first.studentId,
+          studentName: first.studentName,
+          studentGrade: first.studentGrade,
+          count: invoices.length,
+          oldestDueDate: first.dueDate,
+          outstanding: invoices.reduce((sum, i) => sum + Math.max(0, i.total - i.netPaid), 0),
+          invoices,
+        };
+      })
+      .sort(
+        (a, b) =>
+          byDue(a.oldestDueDate, b.oldestDueDate) ||
+          (a.studentName ?? '').localeCompare(b.studentName ?? ''),
+      );
+    const paged = sliceDerivedPage(all, page, pageSize);
+    return c.json(
+      { data: paged.rows, meta: { total: paged.total, invoiceCount: rows.length, page, pageSize } },
+      200,
+    );
+  },
+);
+
+// ============================================================
 // GET /api/invoices/summary —— 帳本頁的彙總（#1314 P1／P2）
 //
 // 狀態是推導值，DB 數不出來，所以撈回來用 lib/invoice-summary 加總。**撈到底**（`fetchAllPages`）。
