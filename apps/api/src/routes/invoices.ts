@@ -194,6 +194,159 @@ async function hasEnrollmentOutOfScope(
   return !enrollmentsInScope(data ?? [], scope);
 }
 
+const ListQuerySchema = z.object({
+  studentId: DbUuidSchema.optional(),
+  search: z.string().optional().openapi({
+    description: '學生姓名、任一位家長姓名、或帳單編號（部分比對）—— 家長來繳錢時找帳單',
+  }),
+  overdue: z.string().optional().openapi({ description: 'true = 只看過期未繳清' }),
+  outstanding: z
+    .string()
+    .optional()
+    .openapi({ description: 'true = 只看未繳清（不看到期日）—— 催繳母體' }),
+  dueWithin: z
+    .string()
+    .optional()
+    .openapi({ description: '天數 N = 只看 N 天內到期且未繳清（今天與第 N 天都含）' }),
+  status: z
+    .enum(INVOICE_STATUSES)
+    .optional()
+    .openapi({ description: '推導出來的狀態，與 overdue 可並用' }),
+  dueState: z.enum(DUE_STATES).optional().openapi({
+    description:
+      '未繳清的互斥章（#1314 P1）：overdue／dueSoon（7 天內，含今天）／notDue（之後或沒有到期日）。與 overdue／dueWithin 並用＝AND',
+  }),
+  issuedMonth: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+    .optional()
+    .openapi({
+      description: 'YYYY-MM = 只看這個月開立的（匯出用，#1314 P4；同彙總「本月」的定義）',
+    }),
+  campusId: CampusIdQuerySchema,
+  page: z.string().optional(),
+  pageSize: z.string().optional(),
+});
+
+type ListQuery = z.infer<typeof ListQuerySchema>;
+
+/**
+ * 帳單列表的條件 → 查詢與記憶體篩選（#2651 N-9 抽出來：依學生分組的列表吃同一組條件，篩選不寫兩份）。
+ * `build` 是 DB 查詢（不含分頁）；`derivedFilter` 為真時要撈到底再 `finish`（推導條件 DB 篩不了）。
+ */
+// 回傳型別交給推導：supabase 查詢鏈的型別寫明會撞 TS2589
+async function planInvoiceList(c: Context<AppEnv>, params: ListQuery) {
+  const supabase = c.get('supabase');
+  const orgId = c.get('orgId');
+  const overdue = params.overdue === 'true';
+  const outstanding = params.outstanding === 'true';
+  // 天數只收非負整數 —— 收不到就當沒帶，不要靜靜篩成空的（NaN 進日期運算會產出
+  // 一個看起來像日期的字串，而那批清單會空得毫無訊號）
+  const dueWithinRaw = params.dueWithin === undefined ? NaN : Number(params.dueWithin);
+  const dueWithinDays =
+    Number.isInteger(dueWithinRaw) && dueWithinRaw >= 0 ? dueWithinRaw : undefined;
+
+  // 三者是同一個母體（未繳清）的子集,差別只在日期那一半:
+  //   outstanding  沒有日期條件                 —— 催繳母體
+  //   overdue      due_date < 今天              —— 已逾期
+  //   dueWithin    今天 <= due_date <= 今天+N   —— 快到期
+  // **「未繳清」那一半三者共用**,所以下面只有一個 isOpenInvoice。
+  // dueState（#1314 P1）是同一個母體的互斥分章，判準在 lib/invoice-overdue 的 dueStateOn
+  const unpaidOnly =
+    overdue || outstanding || dueWithinDays !== undefined || params.dueState !== undefined;
+  // 分校範圍（#1381）在記憶體判（`lib/invoice-campus-scope.ts`），所以受限者也走推導路徑。
+  // 指定分校＝跟受限範圍取交集，餵同一個判準（#1314 DB-campus）
+  const campusScope = campusFilterIds(getCampusScope(c), params.campusId);
+  // 全都是推導條件 —— 帶了任一個就不能讓 DB 分頁，否則被篩掉的那些會在頁與頁之間留洞
+  const derivedFilter = unpaidOnly || Boolean(params.status) || campusScope !== null;
+
+  const select: string = INVOICE_SELECT + (campusScope === null ? '' : INVOICE_SCOPE_EMBED);
+  // 搜尋先解析成學生 id（姓名或家長姓名），再當條件下 —— 兩條分頁路徑都吃得到。
+  // 沒命中 = 空集合（`in.()` 零筆），不是「不篩」
+  const search = params.search?.trim().replace(/[,()*%"\\]/g, '');
+  let searchStudentIds: string[] | null = null;
+  if (params.search !== undefined) {
+    if (!search) return { kind: 'empty' } as const;
+    const [byName, byParent] = await Promise.all([
+      supabase.from('students').select('id').eq('org_id', orgId).ilike('name', `%${search}%`),
+      supabase
+        .from('parent_student_relations')
+        .select('student_id, parents!inner(name, org_id)')
+        .eq('parents.org_id', orgId)
+        .ilike('parents.name', `%${search}%`),
+    ]);
+    // 查不到 ≠ 沒這個人：回空清單的話行政會以為「沒有他的帳單」（reviewer 二讀 #1460）
+    const searchError = byName.error ?? byParent.error;
+    if (searchError) return { kind: 'search-failed', message: searchError.message } as const;
+    searchStudentIds = [
+      ...new Set([
+        ...((byName.data ?? []) as Array<{ id: string }>).map((row) => row.id),
+        ...((byParent.data ?? []) as Array<{ student_id: string }>).map((row) => row.student_id),
+      ]),
+    ];
+  }
+
+  const build = () => {
+    let query = supabase
+      .from('invoices')
+      .select(select, derivedFilter ? undefined : { count: 'exact' })
+      .eq('org_id', orgId);
+    if (params.studentId) query = query.eq('student_id', params.studentId);
+    // 學生（姓名／家長）或帳單編號（#1459）其一命中。空的 `in.()` 合法、只是那一半不命中
+    if (searchStudentIds) {
+      query = query.or(
+        `student_id.in.(${searchStudentIds.join(',')}),invoice_no.ilike.%${search}%`,
+      );
+    }
+    // `issued_at` 是 date 欄（台北日期），月份直接比字串區間
+    if (params.issuedMonth) {
+      query = query
+        .gte('issued_at', `${params.issuedMonth}-01`)
+        .lt('issued_at', nextMonthStart(params.issuedMonth));
+    }
+    // 台北時間，不是 UTC —— 這是過濾條件不是預設值，算錯一天會讓整份清單的成員
+    // 錯位（在台北凌晨看繳費頁，一批帳單會被錯誤地列為逾期或錯誤地不列，
+    // 行政可能因此去催繳一個還沒到期的家長）。見 lib/taipei-date.ts 檔頭。
+    // 「過了到期日沒」這條判斷本身在 lib/invoice-overdue.ts —— 營收報表用的是同一支。
+    if (overdue) query = whereOverdue(query, getCurrentTaipeiDateString());
+    // **沒有到期日的帳單**（還沒發收費袋）:`outstanding` **含**、`overdue` 與
+    // `dueWithin` **不含**。使用者 2026-09-07 裁定 —— 帳單存在 = 這筆錢記下來了,
+    // 所以未繳清的統計要含它;但沒有到期日 = 還沒告訴家長什麼時候要繳,
+    // **去催一個你從沒通知過期限的人是錯的**。
+    // 機制上這不需要額外的分支:`outstanding` 沒有日期條件所以 NULL 那批通得過,
+    // 另外兩個用的比較對 NULL 回 NULL,那些列撈不出來。
+    if (dueWithinDays !== undefined) {
+      const today = getCurrentTaipeiDateString();
+      query = whereDueWithin(query, today, addDaysToDateString(today, dueWithinDays));
+    }
+    return query.order('issued_at', { ascending: false });
+  };
+
+  const finish = (fetched: Array<Record<string, unknown>>) => {
+    let rows = fetched
+      .filter((row) => invoiceInScope(row, campusScope))
+      .map((row) => toInvoiceResponse(row));
+    // 作廢單不在母體裡（#898）—— 它的 total − netPaid 是全額，放進來就是叫行政去催一張
+    // 不存在的帳單。所以是 isOpenInvoice，不是 `!== 'paid'`
+    if (unpaidOnly) rows = rows.filter((invoice) => isOpenInvoice(invoice.status));
+    if (params.status) rows = rows.filter((invoice) => invoice.status === params.status);
+    if (params.dueState) {
+      // 在記憶體用同一支判準篩 —— 不另寫 SQL 版，免得同一條分界出現第三個實作
+      const today = getCurrentTaipeiDateString();
+      rows = rows.filter((invoice) => dueStateOn(invoice.dueDate, today) === params.dueState);
+    }
+
+    // 逾期依到期日升冪（＝逾期天數多→少）整份排好再切頁（#2447）：最該先追的在第 1 頁，
+    // 不是只在頁內排（那樣最久的會落在最後一頁）。sort 是穩定的，同到期日沿用 DB 的開立日新到舊、再 id
+    if (overdue || params.dueState === 'overdue') {
+      rows.sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''));
+    }
+
+    return rows;
+  };
+  return { kind: 'ok', derivedFilter, build, finish } as const;
+}
+
 // ============================================================
 // GET /api/invoices
 //
@@ -216,39 +369,7 @@ app.openapi(
     tags: ['Invoices'],
     summary: '帳單列表',
     request: {
-      query: z.object({
-        studentId: DbUuidSchema.optional(),
-        search: z.string().optional().openapi({
-          description: '學生姓名、任一位家長姓名、或帳單編號（部分比對）—— 家長來繳錢時找帳單',
-        }),
-        overdue: z.string().optional().openapi({ description: 'true = 只看過期未繳清' }),
-        outstanding: z
-          .string()
-          .optional()
-          .openapi({ description: 'true = 只看未繳清（不看到期日）—— 催繳母體' }),
-        dueWithin: z
-          .string()
-          .optional()
-          .openapi({ description: '天數 N = 只看 N 天內到期且未繳清（今天與第 N 天都含）' }),
-        status: z
-          .enum(INVOICE_STATUSES)
-          .optional()
-          .openapi({ description: '推導出來的狀態，與 overdue 可並用' }),
-        dueState: z.enum(DUE_STATES).optional().openapi({
-          description:
-            '未繳清的互斥章（#1314 P1）：overdue／dueSoon（7 天內，含今天）／notDue（之後或沒有到期日）。與 overdue／dueWithin 並用＝AND',
-        }),
-        issuedMonth: z
-          .string()
-          .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
-          .optional()
-          .openapi({
-            description: 'YYYY-MM = 只看這個月開立的（匯出用，#1314 P4；同彙總「本月」的定義）',
-          }),
-        campusId: CampusIdQuerySchema,
-        page: z.string().optional(),
-        pageSize: z.string().optional(),
-      }),
+      query: ListQuerySchema,
     },
     responses: {
       200: {
@@ -269,100 +390,17 @@ app.openapi(
     },
   }),
   async (c) => {
-    const supabase = c.get('supabase');
-    const orgId = c.get('orgId');
     const params = c.req.valid('query');
 
     const page = Math.max(1, Number(params.page ?? 1));
     const pageSize = Math.min(200, Math.max(1, Number(params.pageSize ?? 20)));
-    const overdue = params.overdue === 'true';
-    const outstanding = params.outstanding === 'true';
-    // 天數只收非負整數 —— 收不到就當沒帶，不要靜靜篩成空的（NaN 進日期運算會產出
-    // 一個看起來像日期的字串，而那批清單會空得毫無訊號）
-    const dueWithinRaw = params.dueWithin === undefined ? NaN : Number(params.dueWithin);
-    const dueWithinDays =
-      Number.isInteger(dueWithinRaw) && dueWithinRaw >= 0 ? dueWithinRaw : undefined;
-
-    // 三者是同一個母體（未繳清）的子集,差別只在日期那一半:
-    //   outstanding  沒有日期條件                 —— 催繳母體
-    //   overdue      due_date < 今天              —— 已逾期
-    //   dueWithin    今天 <= due_date <= 今天+N   —— 快到期
-    // **「未繳清」那一半三者共用**,所以下面只有一個 isOpenInvoice。
-    // dueState（#1314 P1）是同一個母體的互斥分章，判準在 lib/invoice-overdue 的 dueStateOn
-    const unpaidOnly =
-      overdue || outstanding || dueWithinDays !== undefined || params.dueState !== undefined;
-    // 分校範圍（#1381）在記憶體判（`lib/invoice-campus-scope.ts`），所以受限者也走推導路徑。
-    // 指定分校＝跟受限範圍取交集，餵同一個判準（#1314 DB-campus）
-    const campusScope = campusFilterIds(getCampusScope(c), params.campusId);
-    // 全都是推導條件 —— 帶了任一個就不能讓 DB 分頁，否則被篩掉的那些會在頁與頁之間留洞
-    const derivedFilter = unpaidOnly || Boolean(params.status) || campusScope !== null;
-
-    const select: string = INVOICE_SELECT + (campusScope === null ? '' : INVOICE_SCOPE_EMBED);
-    // 搜尋先解析成學生 id（姓名或家長姓名），再當條件下 —— 兩條分頁路徑都吃得到。
-    // 沒命中 = 空集合（`in.()` 零筆），不是「不篩」
-    const search = params.search?.trim().replace(/[,()*%"\\]/g, '');
-    let searchStudentIds: string[] | null = null;
-    if (params.search !== undefined) {
-      if (!search) return c.json({ data: [], meta: { total: 0, page, pageSize } }, 200);
-      const [byName, byParent] = await Promise.all([
-        supabase.from('students').select('id').eq('org_id', orgId).ilike('name', `%${search}%`),
-        supabase
-          .from('parent_student_relations')
-          .select('student_id, parents!inner(name, org_id)')
-          .eq('parents.org_id', orgId)
-          .ilike('parents.name', `%${search}%`),
-      ]);
-      // 查不到 ≠ 沒這個人：回空清單的話行政會以為「沒有他的帳單」（reviewer 二讀 #1460）
-      const searchError = byName.error ?? byParent.error;
-      if (searchError) {
-        return c.json(
-          { error: '搜尋帳單失敗', code: 'SEARCH_FAILED', message: searchError.message },
-          500,
-        );
-      }
-      searchStudentIds = [
-        ...new Set([
-          ...((byName.data ?? []) as Array<{ id: string }>).map((row) => row.id),
-          ...((byParent.data ?? []) as Array<{ student_id: string }>).map((row) => row.student_id),
-        ]),
-      ];
+    const plan = await planInvoiceList(c, params);
+    if (plan.kind === 'empty') return c.json({ data: [], meta: { total: 0, page, pageSize } }, 200);
+    // 查不到 ≠ 沒這個人：回空清單的話行政會以為「沒有他的帳單」（reviewer 二讀 #1460）
+    if (plan.kind === 'search-failed') {
+      return c.json({ error: '搜尋帳單失敗', code: 'SEARCH_FAILED', message: plan.message }, 500);
     }
-
-    const build = () => {
-      let query = supabase
-        .from('invoices')
-        .select(select, derivedFilter ? undefined : { count: 'exact' })
-        .eq('org_id', orgId);
-      if (params.studentId) query = query.eq('student_id', params.studentId);
-      // 學生（姓名／家長）或帳單編號（#1459）其一命中。空的 `in.()` 合法、只是那一半不命中
-      if (searchStudentIds) {
-        query = query.or(
-          `student_id.in.(${searchStudentIds.join(',')}),invoice_no.ilike.%${search}%`,
-        );
-      }
-      // `issued_at` 是 date 欄（台北日期），月份直接比字串區間
-      if (params.issuedMonth) {
-        query = query
-          .gte('issued_at', `${params.issuedMonth}-01`)
-          .lt('issued_at', nextMonthStart(params.issuedMonth));
-      }
-      // 台北時間，不是 UTC —— 這是過濾條件不是預設值，算錯一天會讓整份清單的成員
-      // 錯位（在台北凌晨看繳費頁，一批帳單會被錯誤地列為逾期或錯誤地不列，
-      // 行政可能因此去催繳一個還沒到期的家長）。見 lib/taipei-date.ts 檔頭。
-      // 「過了到期日沒」這條判斷本身在 lib/invoice-overdue.ts —— 營收報表用的是同一支。
-      if (overdue) query = whereOverdue(query, getCurrentTaipeiDateString());
-      // **沒有到期日的帳單**（還沒發收費袋）:`outstanding` **含**、`overdue` 與
-      // `dueWithin` **不含**。使用者 2026-09-07 裁定 —— 帳單存在 = 這筆錢記下來了,
-      // 所以未繳清的統計要含它;但沒有到期日 = 還沒告訴家長什麼時候要繳,
-      // **去催一個你從沒通知過期限的人是錯的**。
-      // 機制上這不需要額外的分支:`outstanding` 沒有日期條件所以 NULL 那批通得過,
-      // 另外兩個用的比較對 NULL 回 NULL,那些列撈不出來。
-      if (dueWithinDays !== undefined) {
-        const today = getCurrentTaipeiDateString();
-        query = whereDueWithin(query, today, addDaysToDateString(today, dueWithinDays));
-      }
-      return query.order('issued_at', { ascending: false });
-    };
+    const { build, derivedFilter } = plan;
 
     if (!derivedFilter) {
       const { data, error, count } = await build().range(
@@ -389,24 +427,7 @@ app.openapi(
       return c.json({ error: '讀取帳單失敗', code: 'LIST_FAILED', message }, 500);
     }
 
-    let rows = fetched
-      .filter((row) => invoiceInScope(row, campusScope))
-      .map((row) => toInvoiceResponse(row));
-    // 作廢單不在母體裡（#898）—— 它的 total − netPaid 是全額，放進來就是叫行政去催一張
-    // 不存在的帳單。所以是 isOpenInvoice，不是 `!== 'paid'`
-    if (unpaidOnly) rows = rows.filter((invoice) => isOpenInvoice(invoice.status));
-    if (params.status) rows = rows.filter((invoice) => invoice.status === params.status);
-    if (params.dueState) {
-      // 在記憶體用同一支判準篩 —— 不另寫 SQL 版，免得同一條分界出現第三個實作
-      const today = getCurrentTaipeiDateString();
-      rows = rows.filter((invoice) => dueStateOn(invoice.dueDate, today) === params.dueState);
-    }
-
-    // 逾期依到期日升冪（＝逾期天數多→少）整份排好再切頁（#2447）：最該先追的在第 1 頁，
-    // 不是只在頁內排（那樣最久的會落在最後一頁）。sort 是穩定的，同到期日沿用 DB 的開立日新到舊、再 id
-    if (overdue || params.dueState === 'overdue') {
-      rows.sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''));
-    }
+    const rows = plan.finish(fetched);
 
     const paged = sliceDerivedPage(rows, page, pageSize);
 
