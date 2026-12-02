@@ -946,7 +946,7 @@ describe('DashboardComponent（管理端）', () => {
         expect(desk().nativeElement.querySelector('h2').textContent).toContain('櫃台代刷到班');
       });
 
-      it('沒有可代刷的人（都到了或請假了）：鈕直接停用、有說明，點了不開窗（#2387）', async () => {
+      it('#2680 沒有可代刷的人（都到了或請假了）：桌機與托盤都不畫代刷鈕，原因寫在灰帶，點不開窗', async () => {
         await board({
           workbenchExpected: [
             expectedStudent({ studentId: 'here', studentName: '已到生' }),
@@ -965,45 +965,33 @@ describe('DashboardComponent（管理端）', () => {
             },
           ],
         });
-        const btn = q('desktop-checkin') as HTMLButtonElement;
-        expect(btn.disabled).toBe(true);
-        expect(btn.title).toBe('今天要來的都到了或請假了');
-        // #2621 C-25：理由寫在工具列上，不只在 title
+        expect(q('desktop-checkin')).toBeNull();
+        // 手機托盤只剩「登記請假」（page-actions 的 secondary 是 null）
+        expect(component['leaveSecondary']()).toBeNull();
+        // 理由寫在灰帶那一行（觸控、讀屏都拿得到）
         expect(q('checkin-disabled-reason')!.textContent!.trim()).toBe(
           '今天要來的都到了或請假了，不用代刷',
-        );
-        // 手機托盤同一份（page-actions 的 secondary）
-        expect(component['leaveSecondary']()).toEqual(
-          expect.objectContaining({ disabled: true, disabledReason: '今天要來的都到了或請假了' }),
         );
         component['openCheckinStation']();
         fixture.detectChanges();
         expect(desk()).toBeNull();
       });
 
-      it('停用理由依狀態（#2621 C-25）：今天沒課／沒有要來的／都到了／都請假了', async () => {
-        // 工具列那一行、桌機鈕的 title、手機托盤的 disabledReason 三處同一句
+      it('#2680 沒對象的三態：沒課／沒人要來 → 不畫鈕也不寫灰帶；都到了／都請假了 → 不畫鈕、灰帶寫原因', async () => {
+        const noButton = () => {
+          expect(q('desktop-checkin')).toBeNull();
+          expect(component['leaveSecondary']()).toBeNull();
+        };
         const reason = () => {
-          const line = q('checkin-disabled-reason')?.textContent?.trim();
-          const said = line?.replace(/，不用代刷$/, '');
-          expect((q('desktop-checkin') as HTMLButtonElement).title).toBe(said);
-          expect(component['leaveSecondary']()).toEqual(
-            expect.objectContaining({ disabled: true, disabledReason: said }),
-          );
-          return line;
+          noButton();
+          return q('checkin-disabled-reason')?.textContent?.trim();
         };
-        // #2651 N-2：今天沒人要來時帶上已講原因，工具列不再寫；鈕照舊停用、title 照舊
-        const titleOnly = () => {
-          expect(q('checkin-disabled-reason')).toBeNull();
-          const btn = q('desktop-checkin') as HTMLButtonElement;
-          expect(btn.disabled).toBe(true);
-          return btn.title;
-        };
+        // #2651 N-2：今天沒人要來時帶上已講原因，灰帶不再寫
         await board({ todaySessions: [] });
-        expect(titleOnly()).toBe('今天沒有課');
+        expect(reason()).toBeUndefined();
         TestBed.resetTestingModule();
         await board();
-        expect(titleOnly()).toBe('今天沒有要來的學生');
+        expect(reason()).toBeUndefined();
         TestBed.resetTestingModule();
         await board({
           workbenchExpected: [expectedStudent()],
@@ -1028,11 +1016,13 @@ describe('DashboardComponent（管理端）', () => {
         expect(reason()).toBe('今天要來的都請假了，不用代刷');
       });
 
-      it('有人可代刷：鈕可以按、沒有停用說明（#2387）', async () => {
+      it('有人可代刷：桌機鈕與托盤都在、可以按、沒有灰帶說明（#2387、#2680）', async () => {
         await openDesk();
         const btn = q('desktop-checkin') as HTMLButtonElement;
         expect(btn.disabled).toBe(false);
-        expect(btn.getAttribute('title')).toBeNull();
+        expect(component['leaveSecondary']()).toEqual(
+          expect.objectContaining({ mobileLabel: '櫃台代刷' }),
+        );
         expect(q('checkin-disabled-reason')).toBeNull();
         expect(desk()).not.toBeNull();
       });
@@ -1263,6 +1253,10 @@ describe('DashboardComponent（管理端）', () => {
     await setup({ todaySessions: [] });
 
     expect(el().textContent).toContain('今日尚無排課');
+    // #2701 a1：有圖、圖檔是安靜日那張
+    expect(
+      el().querySelector('[data-testid="empty-state-illustration"]')?.getAttribute('src'),
+    ).toContain('quiet-day');
   });
 
   it('不再有寫死的佔位卡', async () => {

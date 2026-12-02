@@ -202,6 +202,17 @@ describe('StudentsPage', () => {
     expect(text).not.toContain('尚未有學生資料');
   });
 
+  it('完全沒有學生：空狀態有圖（#2701 b1）', () => {
+    pending[0].subject.next(emptyRes([]));
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('尚未有學生資料');
+    expect(
+      el.querySelector('[data-testid="empty-state-illustration"]')?.getAttribute('src'),
+    ).toContain('no-students');
+  });
+
   it('取數失敗時給得出重試 —— 按下去要重新打一次', () => {
     const callsBefore = studentsServiceMock.list.mock.calls.length;
     pending[0].subject.error(new Error('boom'));

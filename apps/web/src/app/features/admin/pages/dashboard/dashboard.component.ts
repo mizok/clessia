@@ -31,6 +31,7 @@ import { LeaveService, type LeaveRequest } from '@core/leave.service';
 import { OrgSettingsService, type AttendanceMode } from '@core/org-settings.service';
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
 
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { PageActionsComponent } from '@shared/components/page-actions/page-actions.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
@@ -125,6 +126,7 @@ import { HeightFollowDirective } from '@shared/directives/height-follow.directiv
     PageActionsComponent,
     PageOpenComponent,
     LoadFailedComponent,
+    EmptyStateComponent,
   ],
   templateUrl: './dashboard.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -275,25 +277,24 @@ export class DashboardComponent {
       this.isDailyCheckin() && this.workbench() !== null && this.checkinCandidates().length === 0,
   );
   /**
-   * 代刷停用的原因依狀態寫（#2621 C-25）：原本固定寫「都到了或請假了」，今天 0 人要來時不成立。
-   * 只在停用時讀
+   * 代刷沒對象的原因依狀態寫（#2621 C-25），寫在灰帶那一行。只在有人要來、但都到了或請假了時讀 ——
+   * 今天沒人要來時色面已經講了原因（#2651 N-2），灰帶不再寫
    */
   protected readonly checkinDisabledReason = computed(() => {
     const people = this.rosterPeople();
-    if (people.length === 0) {
-      return (this.workbench()?.sessions.length ?? 0) === 0 ? '今天沒有課' : '今天沒有要來的學生';
-    }
     if (people.every((p) => p.state === 'arrived')) return '今天要來的都到了';
     if (people.every((p) => p.state === 'on_leave')) return '今天要來的都請假了';
     return '今天要來的都到了或請假了';
   });
-  protected readonly leaveSecondary = computed(() => ({
-    label: '櫃台代刷到班',
-    mobileLabel: '櫃台代刷',
-    icon: 'pi pi-check',
-    disabled: this.checkinDisabled(),
-    disabledReason: this.checkinDisabledReason(),
-  }));
+  /**
+   * 代刷沒對象時**不畫這顆**（#2680）：停用的鈕在托盤上看起來可按、原因只在 title（觸控與讀屏都拿不到）。
+   * 托盤縮成只有「登記請假」；原因由色面或灰帶那一行講。名單有人變回「還沒到」時鈕自動回來
+   */
+  protected readonly leaveSecondary = computed(() =>
+    this.checkinDisabled()
+      ? null
+      : { label: '櫃台代刷到班', mobileLabel: '櫃台代刷', icon: 'pi pi-check' },
+  );
 
   /** 登記請假的彈窗（#2037）：原生 <dialog>，從工具列或「該到沒到」的列打開 */
   private readonly phoneLeaveDialog = viewChild<ElementRef<HTMLDialogElement>>('phoneLeaveDialog');

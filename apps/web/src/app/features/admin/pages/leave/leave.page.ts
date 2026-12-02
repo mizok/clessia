@@ -260,6 +260,8 @@ export class LeavePage implements OnInit {
         this.classId.set(null);
         this.loadClasses();
         this.onFilterChange();
+        // 色面句與分頁張數也要換成新分校的（#2692：原本停在換之前，標題 3 位、清單 2 位）
+        this.loadCounts();
       });
   }
 

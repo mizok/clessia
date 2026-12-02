@@ -546,6 +546,24 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(setActiveChild).toHaveBeenCalledWith('child-2');
     });
 
+    it('#2693 全家今天：其他孩子今天的課請假 → 寫「請假」，不寫幾點有課', () => {
+      create({
+        kids: KIDS,
+        dueByChild: { 'child-1': 0, 'child-2': 0 },
+        sessions: (id) =>
+          of({
+            data: [
+              ses(TODAY, {
+                startTime: '16:00:00',
+                attendance: id === 'child-2' ? { status: 'on_leave', checkedInAt: null } : null,
+              }),
+            ],
+          }),
+      });
+      const line = el().querySelector('.dashboard__family-today')!;
+      expect(line.textContent?.replace(/\s+/g, '')).toBe('其他孩子今天林子豪請假');
+    });
+
     it('#2651 N-16 全家今天：某個孩子的課讀不到 → 那位不畫（不能說成「沒有課」），讀得到的照常', () => {
       create({
         kids: [...KIDS, { id: 'child-3', name: '林子安' }],
@@ -725,6 +743,10 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(el().textContent).toContain('接下來兩週沒有課。');
       expect(el().textContent).not.toContain('0 堂');
       expect(el().textContent).toContain('前後 7 天 · 1 場');
+      // #2701 f1：課那一節空才有圖；考試那一節空不配圖
+      expect(el().querySelector('[data-testid="no-class-illustration"]')?.getAttribute('src')).toBe(
+        '/illustrations/empty/parent-no-class-256.png',
+      );
     });
 
     it('只有考試那一節空（今天有課、沒考試）→ 「前後 7 天沒有考試。」在、不印「0 場」，課照列', () => {
@@ -735,6 +757,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(el().textContent).toContain('前後 7 天沒有考試。');
       expect(el().textContent).not.toContain('0 場');
       expect(el().textContent).toContain('1 堂');
+      expect(el().querySelector('[data-testid="no-class-illustration"]')).toBeNull();
     });
   });
 });

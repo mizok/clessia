@@ -158,15 +158,29 @@
                         class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 max-wide:grid-cols-[auto_minmax(0,1fr)]"
                         [class.cursor-pointer]="!why"
                       >
-                        <input
-                          type="checkbox"
-                          name="courseId"
-                          class="m-0 size-[18px] accent-zinc-900"
-                          [value]="c.courseId"
-                          [checked]="on"
-                          [disabled]="!!why"
-                          (change)="toggleCourse(c, $any($event.target).checked)"
-                        />
+                        <!-- #2695：有封面時勾選框右邊多一張 48px 方圖（同一格、跨兩列）；沒封面照原樣 -->
+                        <span class="flex items-center gap-3" [class.row-span-2]="!!c.coverUrl">
+                          <input
+                            type="checkbox"
+                            name="courseId"
+                            class="m-0 size-[18px] accent-zinc-900"
+                            [value]="c.courseId"
+                            [checked]="on"
+                            [disabled]="!!why"
+                            (change)="toggleCourse(c, $any($event.target).checked)"
+                          />
+                          @if (c.coverUrl) {
+                            <img
+                              class="size-12 flex-none rounded-md border border-solid border-zinc-200 object-cover"
+                              [src]="c.coverUrl"
+                              alt=""
+                              loading="lazy"
+                              width="48"
+                              height="48"
+                              data-part="cover"
+                            />
+                          }
+                        </span>
                         <span class="text-base font-semibold"
                           >{{ c.name }}
                           @if (c.recommended) {
