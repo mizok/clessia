@@ -39,6 +39,7 @@ async function get(path: string) {
   const db = createMultiOrgDb({
     invoices: [
       invoice(1, S1, '2026-09-20'),
+      invoice(7, S1, null), // 甲還沒發收費袋的一張：未繳清時在組內最後，逾期時不在
       invoice(2, S1, '2026-08-01', 400), // 甲最早到期的，部分繳
       invoice(3, S2, '2026-07-01'), // 乙只有一張，但比甲早
       invoice(4, S2, '2026-12-01'), // 乙的這張還沒到期：不在逾期組裡
@@ -105,13 +106,14 @@ describe('GET /api/invoices/by-student（#2651 N-9）', () => {
     expect(body.meta).toMatchObject({ total: 2, invoiceCount: 3, page: 2, pageSize: 1 });
   });
 
-  it('未繳清（outstanding）：乙的兩張同組（含還沒到期的）；繳清的丙不在', async () => {
+  it('未繳清（outstanding）：乙的兩張同組（含還沒到期的）、甲沒有到期日的那張排最後；繳清的丙不在', async () => {
     const { body } = await get('/by-student?outstanding=true');
     expect(
       body.data.map((g: any) => [g.studentName, g.invoices.map((i: { id: string }) => i.id)]),
     ).toEqual([
       ['乙', [id(3), id(4)]],
-      ['甲', [id(2), id(1)]],
+      // 沒有到期日的排組內最後（null 比任何日期晚）
+      ['甲', [id(2), id(1), id(7)]],
     ]);
   });
 
@@ -120,7 +122,7 @@ describe('GET /api/invoices/by-student（#2651 N-9）', () => {
     const bing = body.data.find((g: any) => g.studentId === S3);
     expect(bing.invoices.map((i: { id: string }) => i.id).sort()).toEqual([id(5), id(6)]);
     expect(bing.outstanding).toBe(0);
-    expect(body.data.find((g: any) => g.studentId === S1).outstanding).toBe(1600);
+    expect(body.data.find((g: any) => g.studentId === S1).outstanding).toBe(2600);
   });
 
   it('搜尋空字串：空清單（同列表）', async () => {
