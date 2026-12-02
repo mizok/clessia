@@ -74,7 +74,9 @@ run('成績寫入與稽核同一個交易（#1931）', () => {
     );
 
   beforeAll(async () => {
-    const users = await q<{ id: string }>('SELECT id FROM ba_user ORDER BY id LIMIT 2');
+    const users = await q<{ id: string }>(
+      `SELECT id FROM ba_user WHERE email LIKE '%@demo.clessia.app' ORDER BY email LIMIT 2`,
+    );
     userId = users[0]!.id;
     otherUserId = users[1]?.id ?? users[0]!.id;
   });

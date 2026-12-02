@@ -92,7 +92,7 @@ run('#2230 ② 名單改 embed（家長搜尋、升年級預覽、家長申請�
     const [account] = await q<{ id: string; email: string; phone: string | null }>(
       `select u.id, u.email, u.phone from ba_user u
          join user_roles r on r.user_id = u.id and r.role = 'parent'
-        where u.email is not null order by u.id limit 1`,
+        where u.email like '%@demo.clessia.app' order by u.email limit 1`,
     );
     fx.account = { userId: account!.id, email: account!.email, phone: account!.phone ?? '' };
     ctx.orgId = await one("insert into organizations (name) values ('#2230 契約：名單 embed')", []);
@@ -131,7 +131,7 @@ run('#2230 ② 名單改 embed（家長搜尋、升年級預覽、家長申請�
     );
     // 有孩子、但孩子名字不命中的家長：孩子那層少了 `!inner` 的話，`rel` 不會被濾空，他會被誤搜出來
     const [otherUser] = await q<{ id: string }>(
-      'select id from ba_user where id <> all($1::text[]) order by id limit 1',
+      "select id from ba_user where id <> all($1::text[]) and email LIKE '%@demo.clessia.app' order by email limit 1",
       [[ctx.userId, fx.account.userId]],
     );
     const otherParent = await one(
