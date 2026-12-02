@@ -20,7 +20,7 @@
   @switch (cameraState()) {
     @case ('denied') {
       <section
-        class="rounded-lg border border-zinc-200 bg-surface-card px-5 py-6"
+        class="rounded-lg border border-zinc-200 bg-surface-card px-5 py-5"
         role="alert"
         data-testid="checkin-camera-denied"
       >
@@ -28,16 +28,11 @@
         <p class="flex items-center gap-2 text-lg font-semibold text-error-700">
           <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>鏡頭沒有開
         </p>
-        <p class="mt-2 text-base text-zinc-700">這台裝置還沒允許使用相機。</p>
-        <ol class="mt-3 list-decimal space-y-1 pl-5 text-base text-zinc-700">
-          <li>點網址列左邊的鎖頭圖示</li>
-          <li>把「相機」改成「允許」</li>
-          <li>回來按下面的按鈕</li>
-        </ol>
+        <p class="mt-2 text-base text-zinc-700">到瀏覽器的網站設定把相機改成「允許」，再按重試。</p>
         <p-button
-          label="重新要求權限"
+          label="重試"
           icon="pi pi-camera"
-          styleClass="mt-5 h-11 px-6"
+          styleClass="mt-4 h-11 px-6"
           (onClick)="startCamera()"
           data-testid="checkin-camera-retry"
         />
@@ -92,7 +87,7 @@
 
   @if (view(); as v) {
     <section
-      class="rounded-lg border border-zinc-200 bg-surface-card px-5 py-6"
+      class="order-first rounded-lg border border-zinc-200 bg-surface-card px-5 py-6"
       aria-live="polite"
       data-testid="checkin-result"
     >
@@ -150,7 +145,7 @@
 
   @if (failure(); as f) {
     <section
-      class="rounded-lg border border-zinc-200 bg-surface-card px-5 py-6"
+      class="order-first rounded-lg border border-zinc-200 bg-surface-card px-5 py-6"
       role="alert"
       data-testid="checkin-failure"
     >
