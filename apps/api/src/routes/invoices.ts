@@ -3,7 +3,12 @@ import type { Context } from 'hono';
 import type { AppEnv } from '../index';
 import { logAudit, logAuditMany } from '../utils/audit';
 import { getAuth } from '../lib/get-auth';
-import { recordPayment, type RecordPaymentOutcome } from '../lib/record-payment';
+import {
+  recordPayment,
+  type ActivatedRow,
+  type ChangedRow,
+  type RecordPaymentOutcome,
+} from '../lib/record-payment';
 import { notifyEnrollmentCompleted } from '../lib/notify-events';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { INVOICE_SELECT, toInvoiceResponse } from '../lib/invoice-query';
@@ -26,6 +31,7 @@ import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-d
 import { dueStateOn, whereDueWithin, whereOverdue } from '../lib/invoice-overdue';
 import { summarizeInvoices } from '../lib/invoice-summary';
 import { fetchAllPages } from '../lib/fetch-all-pages';
+import { recordPaymentsBatch } from '../lib/record-payments-batch';
 import { invoiceTotals, isOpenInvoice, voidBlockReason } from '../lib/invoice-status';
 
 /**
@@ -917,6 +923,98 @@ const ChangedRowSchema = z.object({
   className: z.string(),
 });
 
+/**
+ * 收款／退費寫完之後、交易外的事（#1778；#2651 抽出來給一次收多張共用）：稽核、報名轉正式後回補請假出勤、
+ * 申請完成通知。失敗只記 log，收款不回滾（pg-pool-writes rule 7）
+ */
+async function afterPaymentRecorded(
+  c: Context<AppEnv>,
+  invoiceId: string,
+  kind: 'payment' | 'refund',
+  r: { paymentId: string; activated: readonly ActivatedRow[]; completed: readonly ChangedRow[] },
+): Promise<void> {
+  const supabase = c.get('supabase');
+  const orgId = c.get('orgId');
+  const userId = c.get('userId');
+  const wu = waitUntilFrom(c);
+  logAudit(
+    supabase,
+    {
+      orgId,
+      userId,
+      resourceType: 'payment_record',
+      resourceId: invoiceId,
+      action: kind === 'refund' ? 'refund' : 'payment',
+    },
+    wu,
+  );
+  // 「這個學生什麼時候轉正式」查得到：報名、申請各自一列
+  logAuditMany(
+    supabase,
+    {
+      orgId,
+      userId,
+      resourceType: 'enrollment',
+      action: 'update',
+      details: {
+        before: { status: 'pending_payment' },
+        after: { status: 'active' },
+        via: 'payment',
+        paymentId: r.paymentId,
+      },
+    },
+    r.activated.map((e) => ({
+      resourceId: e.id,
+      resourceName: `${e.studentName}（${e.className}）`,
+    })),
+    wu,
+  );
+  logAuditMany(
+    supabase,
+    {
+      orgId,
+      userId,
+      resourceType: 'enrollment_request',
+      action: 'complete',
+      details: { via: 'payment', paymentId: r.paymentId, invoice_id: invoiceId },
+    },
+    r.completed.map((q) => ({
+      resourceId: q.id,
+      resourceName: `${q.studentName}（${q.className}）`,
+    })),
+    wu,
+  );
+  // 轉正式跟手動 PATCH 成 active 同一個副作用：既有整天假回補 `on_leave`（計畫席 10-21）。
+  // 交易外跑，失敗只記 log，收款不回滾
+  for (const e of r.activated) {
+    const job = syncLeaveAttendanceForEnrollment({
+      supabase,
+      orgId,
+      studentId: e.studentId,
+      classId: e.classId,
+      effectiveFrom: e.effectiveFrom,
+      effectiveTo: e.effectiveTo,
+      recordedBy: userId,
+    }).catch((err: unknown) =>
+      console.error('[invoices] 收款轉正式後回補請假出勤失敗（收款已記）:', err),
+    );
+    if (wu) wu(job);
+    else await job;
+  }
+  // 交易外發（pg-pool-writes rule 7）；失敗只記 log，收款不回滾
+  for (const q of r.completed) {
+    const job = notifyEnrollmentCompleted(supabase, {
+      orgId,
+      requestId: q.id,
+      studentId: q.studentId,
+      studentName: q.studentName,
+      className: q.className,
+    });
+    if (wu) wu(job);
+    else await job;
+  }
+}
+
 // ============================================================
 // POST /api/invoices/:id/payments —— 記一筆收款或退費
 //
@@ -1039,89 +1137,137 @@ app.openapi(
 
     const { data } = await supabase.from('invoices').select(INVOICE_SELECT).eq('id', id).single();
 
-    const wu = waitUntilFrom(c);
-    logAudit(
-      supabase,
-      {
-        orgId,
-        userId,
-        resourceType: 'payment_record',
-        resourceId: id,
-        action: kind === 'refund' ? 'refund' : 'payment',
-      },
-      wu,
-    );
-    // 「這個學生什麼時候轉正式」查得到：報名、申請各自一列
-    logAuditMany(
-      supabase,
-      {
-        orgId,
-        userId,
-        resourceType: 'enrollment',
-        action: 'update',
-        details: {
-          before: { status: 'pending_payment' },
-          after: { status: 'active' },
-          via: 'payment',
-          paymentId: r.paymentId,
-        },
-      },
-      r.activated.map((e) => ({
-        resourceId: e.id,
-        resourceName: `${e.studentName}（${e.className}）`,
-      })),
-      wu,
-    );
-    logAuditMany(
-      supabase,
-      {
-        orgId,
-        userId,
-        resourceType: 'enrollment_request',
-        action: 'complete',
-        details: { via: 'payment', paymentId: r.paymentId, invoice_id: id },
-      },
-      r.completed.map((q) => ({
-        resourceId: q.id,
-        resourceName: `${q.studentName}（${q.className}）`,
-      })),
-      wu,
-    );
-    // 轉正式跟手動 PATCH 成 active 同一個副作用：既有整天假回補 `on_leave`（計畫席 10-21）。
-    // 交易外跑，失敗只記 log，收款不回滾
-    for (const e of r.activated) {
-      const job = syncLeaveAttendanceForEnrollment({
-        supabase,
-        orgId,
-        studentId: e.studentId,
-        classId: e.classId,
-        effectiveFrom: e.effectiveFrom,
-        effectiveTo: e.effectiveTo,
-        recordedBy: userId,
-      }).catch((err: unknown) =>
-        console.error('[invoices] 收款轉正式後回補請假出勤失敗（收款已記）:', err),
-      );
-      if (wu) wu(job);
-      else await job;
-    }
-    // 交易外發（pg-pool-writes rule 7）；失敗只記 log，收款不回滾
-    for (const q of r.completed) {
-      const job = notifyEnrollmentCompleted(supabase, {
-        orgId,
-        requestId: q.id,
-        studentId: q.studentId,
-        studentName: q.studentName,
-        className: q.className,
-      });
-      if (wu) wu(job);
-      else await job;
-    }
+    await afterPaymentRecorded(c, id, kind, r);
 
     return c.json(
       {
         data: toInvoiceResponse(data as unknown as Record<string, unknown>),
         activatedEnrollments: [...r.activated],
         completedRequests: [...r.completed],
+      },
+      201,
+    );
+  },
+);
+
+// ============================================================
+// POST /api/invoices/payments/batch —— 同一位學生的幾張帳單一次收（#2651 N-9）
+//
+// 交易（鎖、鎖內數尚欠、依到期日沖、每張各一筆收款與收據號、全有或全無）在 lib/record-payments-batch。
+// 這裡守分校範圍（任一張範圍外＝404，同單張收款）、把結果對成行政看得懂的話、逐張做交易外的事。
+// 只收款，不退費：退費永遠是對一張帳單的事。
+// ============================================================
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/payments/batch',
+    tags: ['Invoices'],
+    summary: '同一位學生的幾張帳單一次收款',
+    request: {
+      body: {
+        content: {
+          'application/json': {
+            schema: z.object({
+              invoiceIds: z.array(DbUuidSchema).min(1).max(50),
+              amount: z.number().int().positive(),
+              method: z.enum(PAYMENT_METHODS),
+              paidAt: z.string().regex(DATE).optional(),
+              note: z.string().optional(),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      201: {
+        description: '成功；依到期日先後沖到的各張帳單與分配',
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.array(InvoiceSchema),
+              allocations: z.array(
+                z.object({ invoiceId: z.string(), amount: z.number(), paymentId: z.string() }),
+              ),
+            }),
+          },
+        },
+      },
+      400: {
+        description: '驗證錯誤；不同學生（MIXED_STUDENTS）；超過尚欠合計（EXCEEDS_OUTSTANDING）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: { description: '帳單不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      409: {
+        description: '有帳單已作廢',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: { description: '寫入失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const body = c.req.valid('json');
+    const ids = [...new Set(body.invoiceIds)];
+
+    const scoped = await Promise.all(ids.map((id) => findScopedInvoice(c, id, 'id')));
+    if (scoped.some((row) => !row)) {
+      return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '記錄失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+
+    const today = getCurrentTaipeiDateString();
+    let r: Awaited<ReturnType<typeof recordPaymentsBatch>>;
+    try {
+      r = await recordPaymentsBatch(pool, {
+        orgId,
+        userId: c.get('userId'),
+        invoiceIds: ids,
+        amount: body.amount,
+        method: body.method,
+        // 台北時間，不是 UTC —— 見 lib/taipei-date.ts 檔頭
+        paidAt: body.paidAt ?? today,
+        note: body.note ?? null,
+        today,
+      });
+    } catch (err) {
+      console.error('[invoices] batch payment failed', err);
+      return c.json({ error: '記錄失敗', code: 'SERVER_ERROR' }, 500);
+    }
+
+    switch (r.status) {
+      case 'not-found':
+        return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+      case 'voided':
+        return c.json(VOIDED, 409);
+      case 'mixed-students':
+        return c.json({ error: '一次只能收同一位學生的帳單', code: 'MIXED_STUDENTS' }, 400);
+      case 'exceeds-outstanding': {
+        const max = r.outstanding.toLocaleString('en-US');
+        return c.json(
+          {
+            error: `收的錢比這幾張還欠的多：這幾張一共還欠 ${max} 元，最多收 ${max} 元`,
+            code: 'EXCEEDS_OUTSTANDING',
+          },
+          400,
+        );
+      }
+    }
+
+    for (const a of r.allocations) await afterPaymentRecorded(c, a.invoiceId, 'payment', a);
+
+    const { data } = await supabase.from('invoices').select(INVOICE_SELECT).in('id', ids);
+    return c.json(
+      {
+        data: (data ?? []).map((row) =>
+          toInvoiceResponse(row as unknown as Record<string, unknown>),
+        ),
+        allocations: r.allocations.map(({ invoiceId, amount, paymentId }) => ({
+          invoiceId,
+          amount,
+          paymentId,
+        })),
       },
       201,
     );
