@@ -751,6 +751,15 @@ describe('DELETE /roster/{eventId}/check-in/{studentId} —— 復原「他到�
     expect(r.deletes).toHaveLength(0);
   });
 
+  it('掃碼升級後（source=scan、checked_in_by 清空）→ 403 NOT_YOURS，不刪（#2708）', async () => {
+    const r = await undo(
+      happy({ daily_checkins: [mine({ source: 'scan', checked_in_by: null })] }),
+    );
+    expect(r.status).toBe(403);
+    expect(r.json?.code).toBe('NOT_YOURS');
+    expect(r.deletes).toHaveLength(0);
+  });
+
   it('別人（行政或別的老師）標的 → 403 NOT_YOURS，不刪', async () => {
     const r = await undo(happy({ daily_checkins: [mine({ checked_in_by: OTHER })] }));
     expect(r.status).toBe(403);

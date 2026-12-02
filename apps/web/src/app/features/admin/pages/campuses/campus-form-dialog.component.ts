@@ -142,6 +142,20 @@ type Mode = '' | 'per_session' | 'daily_checkin';
                 [(ngModel)]="address"
               />
             </div>
+            <div class="col-span-full min-w-0">
+              <label class="mb-1 block text-md font-semibold text-zinc-700" for="campus-hours"
+                >營業時間</label
+              >
+              <input
+                id="campus-hours"
+                type="text"
+                maxlength="60"
+                autocomplete="off"
+                placeholder="例：週一至週五 14:00–21:00、週六 9:00–17:00"
+                class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] tabular-nums hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+                [(ngModel)]="businessHours"
+              />
+            </div>
             <!-- #2695：圖片是獨立端點，選了就傳；新增時還沒有 id，只留一行 -->
             <div class="col-span-full min-w-0">
               @if (campus(); as c) {
@@ -255,6 +269,7 @@ export class CampusFormDialogComponent {
   /** '' = 沿用機構預設（null） */
   protected readonly attendanceMode = signal<Mode>('');
   protected phone = '';
+  protected businessHours = '';
   protected address = '';
   protected paymentInfo = '';
   private saved: Campus | null = null;
@@ -274,6 +289,7 @@ export class CampusFormDialogComponent {
     this.campus.set(campus);
     this.name.set(campus?.name ?? '');
     this.phone = campus?.phone ?? '';
+    this.businessHours = campus?.businessHours ?? '';
     this.address = campus?.address ?? '';
     this.paymentInfo = campus?.paymentInfo ?? '';
     this.isActive.set(campus?.isActive ?? true);
@@ -319,6 +335,7 @@ export class CampusFormDialogComponent {
       name,
       address: this.address.trim() || null,
       phone: this.phone.trim() || null,
+      businessHours: this.businessHours.trim() || null,
       isActive: this.isActive(),
     };
     const input: CreateCampusInput & UpdateCampusInput = {

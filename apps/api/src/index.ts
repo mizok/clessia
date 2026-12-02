@@ -144,6 +144,13 @@ export type Variables = {
   /** 同上，`user_roles.permissions` 的聯集。`*` 代表全部（見 requireAdminPermission） */
   permissions: string[];
   /**
+   * 這個人**全部**可用的角色與權限，不受選定身分縮限（#2694）。`roles`／`permissions` 在選定
+   * teacher／parent 時只剩那一個角色 —— 授權一律讀那兩個；只有「我是誰」（/api/me 的身分切換、
+   * 推播偏好）讀這兩個。
+   */
+  allRoles: string[];
+  allPermissions: string[];
+  /**
    * 這個請求看得到哪些分校。`null` = 不受分校限制（跨分校的管理員，或由更窄的
    * 範圍限制把關的老師與家長）；空陣列 = 一個分校都沒被指派。
    * 見 `lib/campus-scope.ts` 與 kb/wiki/architecture/authorization-scope.md 洞 5。

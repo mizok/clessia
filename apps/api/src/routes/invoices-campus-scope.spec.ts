@@ -188,25 +188,24 @@ describe('帳單的分校範圍（#1381）—— 讀', () => {
 });
 
 /**
- * #1314 DB-campus：`campusId` 跟受限範圍取交集，餵同一個 `invoiceInScope`。
- * 不受限的人選 A＝A 校受限管理員看到的那批；跨校單（CROSS）選哪一校都不見（計畫席裁）。
+ * #1314 DB-campus、#2691：`campusId` 是顯示篩選，授權仍走 `invoiceInScope`（受限範圍）。
+ * 跨校單（CROSS）在它沾到的每一校都列（取代 10-10 的「選哪一校都不見」）；受限者仍看不到它。
  */
 describe('帳單列表／彙總的 campusId（#1314 DB-campus）', () => {
   const ids = (body: { data: Array<{ id: string }> }) => body.data.map((r) => r.id).sort();
 
-  it('不受限選 A：跟受限 A 看到的一樣；跨校單不在', async () => {
+  it('不受限選 A：受限 A 看到的那批＋跨校單（受限 A 自己仍看不到跨校單）', async () => {
     const picked = await call(seed(), 'GET', `/?campusId=${CA}`, { scope: null });
     const restricted = await call(seed(), 'GET', '/', { scope: [CA] });
-    expect(ids(picked.body)).toEqual([VISIBLE, MEAL_A].sort());
-    expect(ids(picked.body)).toEqual(ids(restricted.body));
+    expect(ids(picked.body)).toEqual([VISIBLE, MEAL_A, CROSS].sort());
+    expect(ids(restricted.body)).toEqual([VISIBLE, MEAL_A].sort());
   });
 
-  // 判準兩頭都不對稱：跨校的單（CROSS）哪一校都不見；跨校學生只有餐費的單（MEAL_A）兩校都見
-  // —— 所以各校加總不等於全部分校，可能少也可能多
-  it('不受限選 B：B 校學生的單＋跨校學生的餐費單；跨校單不在', async () => {
+  // 跨校單（CROSS）在 A、B 兩校都列；跨校學生只有餐費的單（MEAL_A）兩校也都列
+  // —— 所以各校加總可能大於全部分校
+  it('不受限選 B：B 校學生的單＋跨校學生的餐費單＋跨校單', async () => {
     const { body } = await call(seed(), 'GET', `/?campusId=${CB}`, { scope: null });
-    expect(ids(body)).toEqual([MEAL_A, MEAL_B, OTHER].sort());
-    expect(ids(body)).not.toContain(CROSS);
+    expect(ids(body)).toEqual([MEAL_A, MEAL_B, OTHER, CROSS].sort());
   });
 
   it('不帶 campusId：照舊看得到全部', async () => {
@@ -221,9 +220,9 @@ describe('帳單列表／彙總的 campusId（#1314 DB-campus）', () => {
     expect(summary.body.byStatus.unpaid).toEqual({ count: 0, outstanding: 0 });
   });
 
-  it('彙總選 A：跟受限 A 的彙總一樣', async () => {
+  it('彙總選 A：受限 A 的那批＋跨校單', async () => {
     const { body } = await call(seed(), 'GET', `/summary?campusId=${CA}`, { scope: null });
-    expect(body.byStatus.unpaid).toEqual({ count: 2, outstanding: 2000 });
+    expect(body.byStatus.unpaid).toEqual({ count: 3, outstanding: 4000 });
   });
 });
 

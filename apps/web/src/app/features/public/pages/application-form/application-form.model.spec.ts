@@ -33,11 +33,28 @@ const cls = (extra: Partial<PublicCatalogClass> = {}): PublicCatalogClass => ({
   courseName: '國小數學',
   subject: '數學',
   campusName: '信義校',
+  coverUrl: null,
   slots: [{ weekday: 3, startTime: '18:30', endTime: '20:00' }],
   remainingSeats: 2,
   fee: { amount: 4800, billingMode: 'monthly' },
   teacherNicknames: [],
   ...extra,
+});
+
+describe('#2695 封面帶進選項', () => {
+  it('courseGroups 取該課程第一個班的封面；classGroups 每班帶自己課程的封面', () => {
+    const list = [
+      cls({ coverUrl: 'http://sb/storage/v1/object/public/media/o/courses/k/a.png' }),
+      cls({
+        classId: 'c2',
+        coverUrl: 'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
+      }),
+    ];
+    expect(courseGroups(list)[0]!.options[0]!.coverUrl).toBe(
+      'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
+    );
+    expect(classGroups([cls()])[0]!.options[0]!.coverUrl).toBeNull();
+  });
 });
 
 describe('validate（照 A6 check()，跟 API 同一套規則）', () => {
@@ -152,6 +169,7 @@ describe('courseGroups（試聽：依 courseId 合併成課程、依科目分組
       {
         id: 'co1',
         name: '國小數學',
+        coverUrl: null,
         gradeLevels: ['P5', 'P6'],
         detail: '小五、小六 · 週三 18:30、週六 09:00 · 2 個班可選',
       },

@@ -688,14 +688,13 @@ describe('SchedulePage', () => {
       expect(fixture.nativeElement.querySelector('h2').textContent).toContain('2 則聯絡簿沒寫');
     });
 
-    it('#2651 N-12 只有一天沒寫：連結寫那天、不寫「最早」；那天點完名的綠點降成「還沒點」灰', async () => {
+    it('#2651 N-12 只有一天沒寫：連結寫那天、不寫「最早」；#2681 那天點完名的綠點不降級（聯絡簿只由 ✎ 講）', async () => {
       await setup({
         attendanceResponsible: 'teacher',
         sessions: [row({ sessionId: '1', takenAt: `${TODAY}T02:30:00Z` })],
       });
       const todayTone = () =>
         component['weekBar']().find((d: { dateStr: string }) => d.dateStr === TODAY)?.tone;
-      // 對照：沒有漏寫時那天是「點完名」—— 不然下面的 pending 可能只是本來就沒點
       expect(todayTone()).toBe('done');
       (component as unknown as { missingByDate: { set: (m: Map<string, number>) => void } })[
         'missingByDate'
@@ -703,13 +702,59 @@ describe('SchedulePage', () => {
       fixture.detectChanges();
       const btn = fixture.nativeElement.querySelector('[data-goto-missing]') as HTMLButtonElement;
       expect(btn.textContent).not.toContain('最早');
-      expect(todayTone()).toBe('pending');
+      expect(todayTone()).toBe('done');
     });
 
-    it('#2651 tch-sched M H6 週條下有一行圖例：點完名／還沒點／漏點名／聯絡簿沒寫', async () => {
-      await setup({ attendanceResponsible: 'teacher', sessions: sessions() });
-      const legend = fixture.nativeElement.querySelector('.schedule-page__legend') as HTMLElement;
-      expect(legend.textContent?.replace(/\s+/g, '')).toBe('點完名還沒點漏點名聯絡簿沒寫');
+    describe('#2681 週條圖例只解釋畫出來的點，字跟卡片同一份', () => {
+      // 假時鐘在 2027-03-05（五）中午；同一週的前兩天、隔天
+      const DAY_BEFORE = '2027-03-03';
+      const YESTERDAY = '2027-03-04';
+      const TOMORROW = '2027-03-06';
+      const legend = () =>
+        (
+          fixture.nativeElement.querySelector('.schedule-page__legend') as HTMLElement | null
+        )?.textContent?.replace(/\s+/g, '');
+
+      it('點完名＋漏點名＋聯絡簿沒寫 → 「已點名漏點名聯絡簿沒寫」（不是「點完名／還沒點」）', async () => {
+        await setup({
+          attendanceResponsible: 'teacher',
+          sessions: [
+            row({ sessionId: '1', eventDate: DAY_BEFORE, takenAt: `${DAY_BEFORE}T02:30:00Z` }),
+            row({ sessionId: '2', eventDate: YESTERDAY }),
+          ],
+        });
+        (component as unknown as { missingByDate: { set: (m: Map<string, number>) => void } })[
+          'missingByDate'
+        ].set(new Map([[DAY_BEFORE, 1]]));
+        fixture.detectChanges();
+        expect(legend()).toBe('已點名漏點名聯絡簿沒寫');
+      });
+
+      it('只有還沒上的課 → 週條那天寫「N 堂」不畫點，沒有圖例', async () => {
+        await setup({ attendanceResponsible: 'teacher', sessions: [row({ eventDate: TOMORROW })] });
+        const day = [...fixture.nativeElement.querySelectorAll('.schedule-page__weekbar-day')].find(
+          (d) => (d as HTMLElement).querySelector('.schedule-page__weekbar-count'),
+        ) as HTMLElement;
+        expect(day.querySelector('.status-dot')).toBeNull();
+        expect(day.querySelector('.schedule-page__weekbar-count')!.textContent).toContain('1');
+        expect(legend()).toBeUndefined();
+      });
+
+      it('行政負責、上完沒點 → 中空圈寫「未點名」（同卡片）', async () => {
+        await setup({ attendanceResponsible: 'admin', sessions: [row({ eventDate: YESTERDAY })] });
+        expect(legend()).toBe('未點名');
+      });
+
+      it('整週都是日到班的課 → 沒有點、沒有點名圖例', async () => {
+        await setup({
+          attendanceResponsible: 'teacher',
+          sessions: [row({ eventDate: YESTERDAY, attendanceMode: 'daily_checkin' })],
+        });
+        expect(
+          fixture.nativeElement.querySelectorAll('.schedule-page__weekbar .status-dot').length,
+        ).toBe(0);
+        expect(legend()).toBeUndefined();
+      });
     });
 
     it('統計只放可行動的數字：沒有未寫也沒有待點名 → 整條不渲染；行政負責不印「本週的課」（#2621 C-35）', async () => {

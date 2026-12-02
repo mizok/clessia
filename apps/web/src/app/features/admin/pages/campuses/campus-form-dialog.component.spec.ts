@@ -15,6 +15,7 @@ const CAMPUS: Campus = {
   name: '中正',
   address: null,
   phone: null,
+  businessHours: null,
   isActive: true,
   paymentInfo: '中正專戶',
   attendanceMode: null,
@@ -164,6 +165,23 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
     });
   });
 
+  it('#2677 營業時間：帶目前的值、改了就存（去空白）、清空存 null；不需要額外權限', async () => {
+    const first = setup([], { ...CAMPUS, businessHours: '週一至週五 14:00–21:00' });
+    await first.fixture.whenStable();
+    expect(first.el.querySelector<HTMLInputElement>('#campus-hours')!.value).toBe(
+      '週一至週五 14:00–21:00',
+    );
+    first.type('campus-hours', ' 每天 9:00–18:00 ');
+    first.save();
+    expect(first.update.mock.calls[0]?.[1]).toMatchObject({ businessHours: '每天 9:00–18:00' });
+
+    TestBed.resetTestingModule();
+    const second = setup([], { ...CAMPUS, businessHours: '每天 9:00–18:00' });
+    second.type('campus-hours', '   ');
+    second.save();
+    expect(second.update.mock.calls[0]?.[1]).toMatchObject({ businessHours: null });
+  });
+
   it('沒有 manage_org_settings：沒有選單，body 不帶 attendanceMode', () => {
     const { el, update, save } = setup([]);
 
@@ -196,6 +214,7 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
       name: '新分校',
       address: null,
       phone: null,
+      businessHours: null,
       isActive: true,
       attendanceMode: null,
       paymentInfo: null,

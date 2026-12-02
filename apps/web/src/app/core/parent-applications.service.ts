@@ -82,6 +82,8 @@ export interface ParentCatalogClass {
   courseName: string | null;
   subject: string | null;
   courseDescription: string | null;
+  /** 課程封面（#2695）；null = 沒圖，卡片照原樣 */
+  coverUrl: string | null;
   campusName: string | null;
   /** 1=週一 … 7=週日 */
   slots: Array<{

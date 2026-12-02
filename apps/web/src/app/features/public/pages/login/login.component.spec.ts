@@ -397,8 +397,32 @@ describe('LoginComponent × 登入方式清單', () => {
     const { buttons, el, text } = render(['line', 'google']);
     expect(buttons()).toEqual(['使用 LINE 登入']);
     expect(el.querySelector('.login__google-in-line')?.tagName).toBe('A');
-    // 只剩一顆鍵可按：「用你當初綁定的那一個」沒有東西可選，不能出現
-    expect(text()).not.toContain('請用你當初綁定的那一個登入');
+    // #2679：Google 那顆是外開連結，仍是一個選項 —— 綁 Google 的家長最需要這一句
+    expect(text()).toContain('請用你當初綁定的那一個登入');
+  });
+
+  it('#2679 錯誤訊息「改按」的鍵名就是畫面上那顆鍵的字（一般瀏覽器、LINE 內各一）', () => {
+    const lineFailed: [string, string][] = [
+      ['error', 'signup_disabled'],
+      ['provider', 'line'],
+    ];
+    const named = (el: HTMLElement) =>
+      /改按「(.+?)」/.exec(el.querySelector('app-inline-notice')?.textContent ?? '')?.[1];
+
+    const normal = render(['line', 'google'], lineFailed);
+    expect(named(normal.el)).toBe('使用 Google 帳戶登入');
+    expect(normal.buttons()).toContain(named(normal.el));
+
+    TestBed.resetTestingModule();
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 Safari Line/14.17.0',
+    });
+    const inLine = render(['line', 'google'], lineFailed);
+    expect(named(inLine.el)).toBe('用瀏覽器開啟，再用 Google 登入');
+    expect(inLine.el.querySelector('a.login__google-in-line')?.textContent?.trim()).toBe(
+      named(inLine.el),
+    );
   });
 
   it('Google 失敗回來（?provider=google）：訊息寫 Google', () => {

@@ -23,6 +23,8 @@ export interface DailyCheckinConfirmation extends DailyCheckin {
   student: { name: string };
   /** 重掃：當天已經打過，`checkedInAt` 是第一次那筆 */
   alreadyCheckedIn: boolean;
+  /** 老師先標了到班、這次掃碼改成掃碼紀錄（#2708）；`checkedInAt` 仍是老師標的那一刻 */
+  upgradedFromManual?: boolean;
   /** 分校層級的出勤模式。課堂模式只記到班，出席由老師點名 */
   attendanceMode: 'daily_checkin' | 'per_session';
   /** 當天有在籍、沒停課的課堂，依開始時間排序 */

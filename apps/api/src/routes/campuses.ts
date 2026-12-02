@@ -23,6 +23,8 @@ const CampusSchema = z
     name: z.string(),
     address: z.string().nullable(),
     phone: z.string().nullable(),
+    /** 營業時間（櫃台時間），單行自由文字（#2677）。null = 沒填 */
+    businessHours: z.string().nullable(),
     isActive: z.boolean(),
     /** 出勤模式（#1112）。null = 沿用機構預設（`organizations.attendance_mode`） */
     attendanceMode: z.enum(['per_session', 'daily_checkin']).nullable(),
@@ -53,11 +55,21 @@ const CampusListResponseSchema = z
   })
   .openapi('CampusListResponse');
 
+/** 單行、上限 60；空白視同沒填（#2677） */
+const BusinessHoursInput = z
+  .string()
+  .max(60)
+  .regex(/^[^\r\n]*$/, '營業時間只能一行')
+  .nullable()
+  .optional()
+  .openapi({ description: '營業時間（櫃台時間），單行自由文字' });
+
 const CreateCampusSchema = z
   .object({
     name: z.string().min(1).max(100).openapi({ description: '分校名稱', example: '台北信義校' }),
     address: z.string().max(255).nullable().optional().openapi({ description: '分校地址' }),
     phone: z.string().max(30).nullable().optional().openapi({ description: '分校電話' }),
+    businessHours: BusinessHoursInput,
     isActive: z.boolean().optional().openapi({ description: '是否啟用' }),
     /** 同 UpdateCampus：要 `manage_org_settings`；不帶／null = 沿用機構預設（A6 新增表單就有這欄，#1314 SE3） */
     attendanceMode: z.enum(['per_session', 'daily_checkin']).nullable().optional(),
@@ -71,6 +83,7 @@ const UpdateCampusSchema = z
     name: z.string().min(1).max(100).optional(),
     address: z.string().max(255).nullable().optional(),
     phone: z.string().max(30).nullable().optional(),
+    businessHours: BusinessHoursInput,
     isActive: z.boolean().optional(),
     /** null = 改回沿用機構預設。要 `manage_org_settings`（跟改機構預設同一個門檻） */
     attendanceMode: z.enum(['per_session', 'daily_checkin']).nullable().optional(),
@@ -129,6 +142,10 @@ const QueryParamsSchema = z.object({
 // Helper function to map DB row to Campus
 // ============================================================
 
+function normalizeBusinessHours(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
+
 function mapCampus(row: Record<string, unknown>, supabaseUrl: string) {
   return {
     id: row['id'] as string,
@@ -136,6 +153,7 @@ function mapCampus(row: Record<string, unknown>, supabaseUrl: string) {
     name: row['name'] as string,
     address: row['address'] as string | null,
     phone: row['phone'] as string | null,
+    businessHours: normalizeBusinessHours(row['business_hours']),
     isActive: row['is_active'] as boolean,
     attendanceMode: (row['attendance_mode'] as 'per_session' | 'daily_checkin' | null) ?? null,
     paymentInfo: normalizePaymentInfo(row['payment_info']),
@@ -431,6 +449,7 @@ app.openapi(createCampusRoute, async (c) => {
     name: body.name,
     address: body.address || null,
     phone: body.phone || null,
+    business_hours: normalizeBusinessHours(body.businessHours),
   };
 
   if (body.isActive !== undefined) {
@@ -477,6 +496,7 @@ app.openapi(createCampusRoute, async (c) => {
         name: data.name,
         address: data.address,
         phone: data.phone,
+        business_hours: data.business_hours,
         is_active: data.is_active,
         attendance_mode: data.attendance_mode,
         payment_info: data.payment_info,
@@ -549,6 +569,9 @@ app.openapi(updateRoute, async (c) => {
   if (body.name !== undefined) updateData['name'] = body.name;
   if (body.address !== undefined) updateData['address'] = body.address;
   if (body.phone !== undefined) updateData['phone'] = body.phone;
+  if (body.businessHours !== undefined) {
+    updateData['business_hours'] = normalizeBusinessHours(body.businessHours);
+  }
   if (body.isActive !== undefined) updateData['is_active'] = body.isActive;
 
   // #1112：出勤模式跟機構預設（`PATCH /api/org/settings`）同一個門檻 —— 這支 PUT 只要 admin，

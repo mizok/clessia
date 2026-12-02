@@ -30,6 +30,8 @@ const CheckinConfirmationSchema = DailyCheckinSchema.extend({
   student: z.object({ name: z.string() }),
   /** 這次是重掃（當天已經打過）—— 不是錯誤，畫面講第一次的時間（`checkedInAt` 就是那一次） */
   alreadyCheckedIn: z.boolean(),
+  /** 老師先標了到班、這次掃碼把它改成掃碼紀錄（#2708）；此時 `alreadyCheckedIn` 是 false，`checkedInAt` 仍是老師標的那一刻 */
+  upgradedFromManual: z.boolean(),
   /** 這次打卡套用的出勤模式（分校層級）。課堂模式只記到班，出席由老師點名 */
   attendanceMode: z.enum(['daily_checkin', 'per_session']),
   todaySessions: z.array(
@@ -209,7 +211,14 @@ app.openapi(
     if (written.error) {
       return c.json({ error: '打卡失敗', message: written.error.message }, 500);
     }
-    const { checkin, alreadyCheckedIn, enrollmentRows, coveredByLeave, eventIds } = written;
+    const {
+      checkin,
+      alreadyCheckedIn,
+      upgradedFromManual,
+      enrollmentRows,
+      coveredByLeave,
+      eventIds,
+    } = written;
 
     // 取消打卡（DELETE）一直有稽核，建立卻沒有 —— 於是「這個人今天被標成到班過」
     // 在 `audit_logs` 上只留得下後半段（#919）。`details` 帶衍生出勤列的筆數，
@@ -227,6 +236,7 @@ app.openapi(
           studentId: body.studentId,
           checkinDate: body.checkinDate,
           attendanceRecordsCreated: eventIds.length,
+          upgradedFromManual,
         },
       },
       waitUntilFrom(c),
@@ -299,6 +309,7 @@ app.openapi(
       {
         student: { name: ((student as { name?: string } | null)?.name as string) ?? '' },
         alreadyCheckedIn,
+        upgradedFromManual,
         attendanceMode,
         todaySessions,
         id: (checkin as any).id,

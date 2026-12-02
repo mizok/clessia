@@ -145,6 +145,8 @@ export interface PublicCatalogClass {
   courseId: string | null;
   courseName: string | null;
   subject: string | null;
+  /** 課程封面（#2695）；null = 沒圖 */
+  coverUrl: string | null;
   campusName: string | null;
   slots: Array<{
     weekday: number;
@@ -163,6 +165,8 @@ export interface CampusContact {
   name: string;
   phone: string | null;
   address: string | null;
+  /** 營業時間（櫃台時間，#2677）；null = 沒填 */
+  businessHours: string | null;
 }
 
 export interface PublicCatalog {
@@ -184,6 +188,8 @@ export function feeLabel(fee: PublicCatalogClass['fee']): string | null {
 }
 
 export interface CourseOption {
+  /** 課程封面（#2695）；null = 沒圖，勾選卡照原樣 */
+  coverUrl: string | null;
   id: string;
   name: string;
   gradeLevels: string[];
@@ -192,6 +198,8 @@ export interface CourseOption {
 }
 
 export interface ClassOption {
+  /** 所屬課程的封面（#2695）；null = 沒圖 */
+  coverUrl: string | null;
   id: string;
   name: string;
   gradeLevels: string[];
@@ -249,6 +257,7 @@ export function courseGroups(classes: PublicCatalogClass[]): Group<CourseOption>
         option: {
           id,
           name: list[0]!.courseName ?? '',
+          coverUrl: list[0]!.coverUrl,
           gradeLevels: grades,
           detail: parts.join(' · '),
         },
@@ -266,6 +275,7 @@ export function classGroups(classes: PublicCatalogClass[]): Group<ClassOption>[]
       option: {
         id: c.classId,
         name: c.className,
+        coverUrl: c.coverUrl,
         gradeLevels: c.gradeLevels,
         fee: feeLabel(c.fee),
         detail: [

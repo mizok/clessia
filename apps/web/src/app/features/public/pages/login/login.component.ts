@@ -1,6 +1,10 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
-import { AuthProvidersService, PROVIDER_NAMES } from '@core/auth-providers.service';
+import {
+  AuthProvidersService,
+  PROVIDER_NAMES,
+  isLineInAppBrowser,
+} from '@core/auth-providers.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { LoginButtonsComponent } from './login-buttons.component';
 import { oauthErrorFor } from './oauth-error';
@@ -38,7 +42,12 @@ export class LoginComponent {
   constructor() {
     // OAuth 的失敗是被導回來時寫在網址上的，不是函式回傳值
     const query = this.route.snapshot.queryParamMap;
-    const oauthError = oauthErrorFor(query.get('error'), query.get('provider'), this.providers());
+    const oauthError = oauthErrorFor(
+      query.get('error'),
+      query.get('provider'),
+      this.providers(),
+      isLineInAppBrowser(),
+    );
     if (oauthError) {
       this.error.set(oauthError.message);
       this.showRegisterHint.set(oauthError.showRegisterHint);
