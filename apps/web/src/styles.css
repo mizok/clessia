@@ -741,9 +741,9 @@
       --dlg-pad-x: var(--space-4);
     }
   }
+  /* 底色吃基本規則的 --color-white（#2666：原本 inherit，父層 .dialog-frame 沒底色，繼承到透明） */
   .form-dialog--a6 .form-dialog__footer {
     padding: var(--space-3) var(--dlg-pad-x) var(--space-6);
-    background: inherit;
   }
   /* 共用殼 app-dialog-frame 的內容區（A6 `.acset__body`：grid、間距 20、8 24 24，手機 8 16 16）。
      有底部列時內容區底下不另留（動作列自己有上內距）；底部列沒有任何元素就藏起來
@@ -770,6 +770,7 @@
     .form-dialog--a6 .form-dialog__footer {
       padding: var(--space-2) var(--dlg-pad-x)
         calc(var(--sheet-foot-gap) + env(safe-area-inset-bottom, 0px));
+      background: var(--sheet-bg);
     }
     .dialog-frame__body {
       padding-bottom: calc(var(--sheet-foot-gap) + env(safe-area-inset-bottom, 0px));

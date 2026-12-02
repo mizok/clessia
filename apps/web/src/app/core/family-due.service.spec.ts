@@ -7,7 +7,12 @@ import { ParentBillingService } from './parent-billing.service';
 
 const meta = (totalDue: number) => ({
   data: [],
-  meta: { totalDue, counts: { pending: 2, paid: 0, voided: 0 }, overdueSince: null },
+  meta: {
+    totalDue,
+    counts: { pending: 2, paid: 0, voided: 0 },
+    overdueSince: null,
+    paymentInfo: [{ campusName: null, text: `帳戶${totalDue}` }],
+  },
 });
 
 function setup(kids: Array<{ id: string; name: string }>, list: ReturnType<typeof vi.fn>) {
@@ -36,6 +41,9 @@ describe('FamilyDueService（#2621 C-19）', () => {
       ['甲', 0, 2],
       ['乙', 900, 2],
     ]);
+    // #2651：帳戶資訊跟著存（怎麼繳看全家）；全部讀到才算 complete（全家合計才畫數字）
+    expect(svc.dues()[1].paymentInfo).toEqual([{ campusName: null, text: '帳戶900' }]);
+    expect(svc.complete()).toBe(true);
   });
 
   it('單一孩子不打 API；某個孩子讀失敗只略過他', () => {
@@ -58,5 +66,6 @@ describe('FamilyDueService（#2621 C-19）', () => {
     );
     svc.refresh();
     expect(svc.dues().map((d) => d.id)).toEqual(['b']);
+    expect(svc.complete()).toBe(false);
   });
 });

@@ -16,10 +16,16 @@
       ><span class="truncate">{{ cancelLabel() }}</span></span
     >
   }
-  @if (session().makeupFor) {
+  @if (madeUpLabel(); as label) {
     <span
       class="inline-flex items-center gap-[3px] rounded-sm bg-zinc-100 px-1.5 py-px text-sm leading-4 font-semibold whitespace-nowrap text-zinc-800"
-      ><i class="pi pi-link text-xs" aria-hidden="true"></i>補課</span
+      ><i class="pi pi-link text-xs" aria-hidden="true"></i>{{ label }}</span
+    >
+  }
+  @if (makeupForLabel(); as label) {
+    <span
+      class="inline-flex items-center gap-[3px] rounded-sm bg-zinc-100 px-1.5 py-px text-sm leading-4 font-semibold whitespace-nowrap text-zinc-800"
+      ><i class="pi pi-link text-xs" aria-hidden="true"></i>{{ label }}</span
     >
   }
   @if (changeLabel(); as label) {

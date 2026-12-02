@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { vi } from 'vitest';
+import { of } from 'rxjs';
 
 import { ContactBookService, type ContactBookEntry } from '@core/contact-book.service';
 
@@ -67,7 +68,9 @@ describe('ContactBookEntryDialogComponent', () => {
 
   it('沒有班名：不出現班名那一段', async () => {
     await setup(signedEntry);
-    const sub = (fixture.nativeElement as HTMLElement).querySelector('[data-part="dialog-context"]');
+    const sub = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-part="dialog-context"]',
+    );
     expect(sub?.textContent).not.toContain('、');
   });
 
@@ -277,5 +280,59 @@ describe('ContactBookEntryDialogComponent', () => {
       expect(text).not.toContain('這一則還沒有人寫');
       expect(text).not.toContain(ADMIN_ONLY);
     });
+  });
+});
+
+describe('寫入，下一位（#2651 N-13）', () => {
+  const saved = { id: 'e1', studentId: 's1', studentName: '王柏睿', entryDate: '2026-08-31' };
+
+  async function render(data: Record<string, unknown> = {}) {
+    const close = vi.fn();
+    await TestBed.configureTestingModule({
+      imports: [ContactBookEntryDialogComponent],
+      providers: [
+        MessageService,
+        { provide: ContactBookService, useValue: { upsert: vi.fn(() => of(saved)) } },
+        { provide: DynamicDialogRef, useValue: { close } },
+        {
+          provide: DynamicDialogConfig,
+          useValue: {
+            data: {
+              draft: { studentId: 's1', studentName: '王柏睿', entryDate: '2026-08-31' },
+              ...data,
+            },
+          },
+        },
+      ],
+    }).compileComponents();
+    const f = TestBed.createComponent(ContactBookEntryDialogComponent);
+    f.detectChanges();
+    (f.componentInstance as unknown as { content: { set(v: string): void } }).content.set(
+      '今天很好',
+    );
+    f.detectChanges();
+    const button = (label: string) =>
+      [...(f.nativeElement as HTMLElement).querySelectorAll('button')].find(
+        (b) => b.textContent?.trim() === label,
+      ) as HTMLButtonElement | undefined;
+    return { f, close, button };
+  }
+
+  it('沒傳 nextName（管理端）：沒有那顆鈕，存檔 close 的值仍是裸的 entry', async () => {
+    const { f, close, button } = await render();
+    expect(f.nativeElement.querySelector('[data-save-next]')).toBeNull();
+    button('寫入')!.click();
+    expect(close).toHaveBeenCalledWith(saved);
+  });
+
+  it('有 nextName：主鈕「寫入，下一位：X」，按了 close 帶 next；原本的寫入仍回裸 entry', async () => {
+    const a = await render({ nextName: '李小華' });
+    a.button('寫入，下一位：李小華')!.click();
+    expect(a.close).toHaveBeenCalledWith({ entry: saved, next: true });
+
+    TestBed.resetTestingModule();
+    const b = await render({ nextName: '李小華' });
+    b.button('寫入')!.click();
+    expect(b.close).toHaveBeenCalledWith(saved);
   });
 });

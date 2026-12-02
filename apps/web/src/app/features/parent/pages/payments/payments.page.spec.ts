@@ -471,53 +471,94 @@ describe('PaymentsPage', () => {
     expect(detail.querySelector('.payments__copy')).toBeNull();
   });
 
-  it('沒帳單的孩子：空狀態講結論，並列出其他孩子的待繳（C-20），點了切過去', () => {
+  const sibling = (over: object = {}) => ({
+    id: 'child-2',
+    name: '張宇軒',
+    totalDue: 12000,
+    pending: 2,
+    overdueSince: '2026-08-01',
+    paymentInfo: [{ campusName: null, text: '郵局 700' }],
+    ...over,
+  });
+  const family = (dues: object[], complete = true) =>
     TestBed.overrideProvider(FamilyDueService, {
-      useValue: {
-        refresh: vi.fn(),
-        dues: () => [
-          {
-            id: 'child-2',
-            name: '張宇軒',
-            totalDue: 12000,
-            pending: 2,
-            overdueSince: '2026-08-01',
-          },
-        ],
-      },
+      useValue: { refresh: vi.fn(), dues: () => dues, complete: () => complete },
     });
+
+  it('#2651 N-15 沒帳單的孩子、手足有待繳：色面講全家合計，手足列有標題、點了去他的帳單', () => {
+    family([sibling(), sibling({ id: 'child-1', name: '測試孩子', totalDue: 0, pending: 0 })]);
     createComponent();
     activeChildId.set('child-1');
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
-    const row = el.querySelector('.sibling-dues__row') as HTMLButtonElement;
-    expect(row.textContent).toContain('張宇軒');
-    expect(row.textContent).toContain('還有 2 張待繳 · 12,000 元');
+    const band = el.querySelector('app-page-open')!.textContent!;
+    // 全家合計＝各孩子 meta.totalDue 相加（計畫席裁 1）
+    expect(band).toContain('全家還要繳');
+    expect(band).toContain('12,000 元。');
+    expect(band).toContain('孩子目前沒有要繳的帳單。');
+    expect(el.querySelector('#sibling-dues-title')?.textContent).toContain('其他孩子還要繳');
+    const row = el.querySelector('.sibling-dues__row') as HTMLAnchorElement;
+    expect(row.getAttribute('href')).toBe('/parent/payments?child=child-2');
+    expect(row.textContent).toContain('12,000');
     expect(row.textContent).toContain('逾期 9 天');
-    expect(el.querySelector('.payments__how')).toBeNull();
+    expect(row.textContent).toContain('看帳單');
+    expect(row.textContent).not.toContain('張待繳');
+    // N-17：目前孩子沒帳單也有「怎麼繳」，帳戶是手足的
+    expect(el.querySelector('.payments__how')?.textContent).toContain('郵局 700');
+    expect(el.querySelector('.payments__section')).toBeNull();
   });
 
-  it('這個孩子有帳單、其他孩子也有待繳：待繳列在「怎麼繳」之前', () => {
-    TestBed.overrideProvider(FamilyDueService, {
-      useValue: {
-        refresh: vi.fn(),
-        dues: () => [
-          { id: 'child-2', name: '張宇軒', totalDue: 12000, pending: 2, overdueSince: null },
-          { id: 'child-3', name: '張小妹', totalDue: 0, pending: 0, overdueSince: null },
-        ],
-      },
-    });
+  it('#2651 任一孩子摘要讀不到：色面不寫數字，改寫「其他孩子還要繳」', () => {
+    family([sibling()], false);
+    createComponent();
+    activeChildId.set('child-1');
+    fixture.detectChanges();
+    const band = (fixture.nativeElement as HTMLElement).querySelector(
+      'app-page-open',
+    )!.textContent!;
+    expect(band).toContain('其他孩子');
+    expect(band).toContain('還要繳。');
+    expect(band).not.toContain('全家');
+  });
+
+  it('#2651 這個孩子有帳單、手足也有待繳：手足列在「怎麼繳」之前，數字列多「全家待繳」', () => {
+    family([
+      sibling({ overdueSince: null }),
+      sibling({ id: 'child-3', name: '張小妹', totalDue: 0, pending: 0 }),
+      sibling({ id: 'child-1', name: '測試孩子', totalDue: 5000 }),
+    ]);
     const how = openHow([{ campusName: null, text: '台銀 004' }]);
     const el = fixture.nativeElement as HTMLElement;
     const rows = el.querySelectorAll('.sibling-dues__row');
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).toContain('張宇軒');
-    expect(rows[0].textContent).toContain('還有 2 張待繳 · 12,000 元');
+    expect(rows[0].textContent).toContain('還沒到期');
     expect(rows[0].textContent).not.toContain('逾期');
     expect(
       rows[0].compareDocumentPosition(how as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(el.querySelector('.payments__row')).not.toBeNull();
+    const stats = el.querySelector('.payments__stats')!.textContent!;
+    expect(stats).toContain('全家待繳');
+    expect(stats).toContain('17,000');
+    // 兩種帳戶 → 每段標是誰的
+    // 替身的 activeChild 是 null，名字退回「孩子」
+    const labels = [...how!.querySelectorAll('.payments__account-campus')].map((n) =>
+      n.textContent?.trim(),
+    );
+    expect(labels).toEqual(['孩子', '張宇軒']);
+    expect(how?.textContent).toContain('台銀 004');
+    expect(how?.textContent).toContain('郵局 700');
+  });
+
+  it('#2651 這個孩子有帳單、手足有待繳、但有孩子摘要讀不到：沒有「全家待繳」格（不畫空白數字），手足列照常', () => {
+    family([sibling(), sibling({ id: 'child-1', name: '測試孩子', totalDue: 5000 })], false);
+    openHow([{ campusName: null, text: '台銀 004' }]);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelectorAll('.sibling-dues__row')).toHaveLength(1);
+    const stats = el.querySelector('.payments__stats')!.textContent!;
+    expect(stats).not.toContain('全家待繳');
+    // 對照：這個孩子自己的待繳格還在（守的是那一格，不是整列不見）
+    expect(stats).toContain('待繳');
   });
 
   it('多退的帳單（退得比收的多，淨額 < 0，#1034）：列表寫「多退 N 元」、抽屜狀態寫「多退」，沒有「多收」', () => {
@@ -600,20 +641,30 @@ describe('PaymentsPage', () => {
     expect(empty.querySelector('.payments__stats')).toBeNull();
     // 空狀態標題接在 h1 後面是 h2，不跳到 h3（C-40）
     expect(empty.querySelector('h3')).toBeNull();
-    expect(empty.textContent).toContain('孩子目前沒有要繳的帳單');
+    // #2651 N-15：沒有手足待繳時色面講這個孩子，下面不再放置中空狀態
+    expect(empty.querySelector('app-page-open')?.textContent).toContain('沒有要繳的帳單。');
     expect(empty.textContent).toContain('補習班開單後會出現在這裡');
+    expect(empty.querySelector('app-empty-state')).toBeNull();
+    expect(empty.querySelector('.payments__how')).toBeNull();
     expect(empty.textContent).not.toContain('帳單紀錄');
-    // 色面頁名與頂欄同一個詞「繳費」，不是路由表的「繳費紀錄」（C-39）
     expect(empty.textContent).not.toContain('繳費紀錄');
-    expect(empty.textContent).toContain('繳費');
   });
 
-  it('載入失敗顯示失敗狀態', () => {
+  it('載入失敗：說原因、給「重試」，按了重打這個孩子的第一頁（#2651 H9）', () => {
     createComponent('error');
     activeChildId.set('child-1');
     fixture.detectChanges();
-
-    expect(fixture.nativeElement.textContent).toContain('載入失敗');
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('沒有讀到繳費紀錄');
+    // 色面頁名與頂欄同一個詞「繳費」，不是路由表的「繳費紀錄」（C-39）
+    expect(el.querySelector('app-page-open')?.textContent).toContain('繳費');
+    expect(listMock).toHaveBeenCalledTimes(1);
+    const retry = [...el.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('重試'),
+    ) as HTMLButtonElement;
+    retry.click();
+    expect(listMock).toHaveBeenCalledTimes(2);
+    expect(listMock).toHaveBeenLastCalledWith({ childId: 'child-1', page: 1, pageSize: 20 });
   });
 
   /**

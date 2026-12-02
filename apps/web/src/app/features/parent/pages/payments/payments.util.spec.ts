@@ -2,6 +2,7 @@ import type { ParentInvoice } from '@core/parent-billing.service';
 import {
   dueSummary,
   dueTag,
+  familyPaymentInfo,
   groupInvoices,
   invoicePeriodLabel,
   invoiceTitle,
@@ -160,5 +161,39 @@ describe('dueSummary（#2446）', () => {
     );
     expect(dueSummary(null, '2026-11-12', '2026-11-12')).toBe('下一張 11/12 到期');
     expect(dueSummary(null, null, '2026-11-12')).toBe('');
+  });
+});
+
+describe('familyPaymentInfo（#2651 N-17）', () => {
+  const p = (text: string, campusName: string | null = null) => ({ campusName, text });
+
+  it('全家同一個帳戶：只列一次、不標是誰的', () => {
+    expect(
+      familyPaymentInfo([
+        { name: '甲', paymentInfo: [p('台銀')] },
+        { name: '乙', paymentInfo: [p('台銀')] },
+      ]),
+    ).toEqual([{ label: null, text: '台銀' }]);
+  });
+
+  it('跨分校的手足：每段標「孩子（分校）」', () => {
+    expect(
+      familyPaymentInfo([
+        { name: '甲', paymentInfo: [p('台銀', '中正')] },
+        { name: '乙', paymentInfo: [p('郵局')] },
+      ]),
+    ).toEqual([
+      { label: '甲（中正）', text: '台銀' },
+      { label: '乙', text: '郵局' },
+    ]);
+  });
+
+  it('只有目前孩子：沿用 API 的分校名（同改版前）', () => {
+    expect(
+      familyPaymentInfo([{ name: '甲', paymentInfo: [p('台銀', '中正'), p('郵局', '信義')] }]),
+    ).toEqual([
+      { label: '中正', text: '台銀' },
+      { label: '信義', text: '郵局' },
+    ]);
   });
 });

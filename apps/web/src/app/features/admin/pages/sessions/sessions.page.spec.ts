@@ -1155,7 +1155,7 @@ describe('SessionsPage', () => {
     }>;
     const shape = items.map((i) => (i.separator ? '|' : i.label));
     expect(shape).toEqual([
-      '查看異動紀錄',
+      '這堂的異動',
       '管理出勤狀況',
       '|',
       '調課',
@@ -1190,14 +1190,15 @@ describe('SessionsPage', () => {
         }
       ).sessionsActionsService;
 
-    it('停課那堂的選單叫「恢復上課」（紅字、最後一組），不是「取消停課」', () => {
+    it('停課那堂的選單叫「恢復上課」（最後一組、不標紅：#2651 N-4），不是「取消停課」', () => {
       const items = menuFor(cancelled()) as Array<{
         label?: string;
         danger?: boolean;
         separator?: boolean;
       }>;
       expect(items.map((i) => i.label)).not.toContain('取消停課');
-      expect(items.at(-1)).toEqual(expect.objectContaining({ label: '恢復上課', danger: true }));
+      expect(items.at(-1)).toEqual(expect.objectContaining({ label: '恢復上課' }));
+      expect(items.at(-1)!.danger).toBeFalsy();
       expect(items.at(-2)?.separator).toBe(true);
     });
 
@@ -1218,7 +1219,7 @@ describe('SessionsPage', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
-    it('停課成功的 toast 指向「加開一堂補課」（C-08）', () => {
+    it('停課成功的 toast 指向「加開補課」（C-08；#2651 統一名稱）', () => {
       open('refresh');
       vi.spyOn(
         component as unknown as { loadSessions: () => void },
@@ -1229,7 +1230,7 @@ describe('SessionsPage', () => {
       expect(add).toHaveBeenCalledWith(
         expect.objectContaining({
           summary: '已停課。',
-          detail: '要補這一堂，到停課那堂的 ⋯ 選「加開一堂補課」。',
+          detail: '要補這一堂，按停課那堂的「加開補課」。',
         }),
       );
     });
@@ -1262,8 +1263,8 @@ describe('SessionsPage', () => {
     });
   });
 
-  // #1314 S7：停課那堂「加開一堂補課」—— 已經有補課的不再出現；關窗結果決定提示
-  describe('加開一堂補課（#1314 S7）', () => {
+  // #1314 S7：停課那堂「加開補課」—— 已經有補課的不再出現；關窗結果決定提示
+  describe('加開補課（#1314 S7）', () => {
     const openSpy = (result: unknown) =>
       vi
         .spyOn(
@@ -1275,9 +1276,9 @@ describe('SessionsPage', () => {
 
     it('停課、還沒補的那堂才有；已排定的、已經有補課的沒有', () => {
       expect(menuFor(makeSession({ status: 'cancelled' })).map((i) => i.label)).toContain(
-        '加開一堂補課',
+        '加開補課',
       );
-      expect(menuFor(makeSession()).map((i) => i.label)).not.toContain('加開一堂補課');
+      expect(menuFor(makeSession()).map((i) => i.label)).not.toContain('加開補課');
       expect(
         menuFor(
           makeSession({
@@ -1285,7 +1286,7 @@ describe('SessionsPage', () => {
             madeUpBy: { id: 'y', sessionDate: '2026-09-10', status: 'scheduled' },
           }),
         ).map((i) => i.label),
-      ).not.toContain('加開一堂補課');
+      ).not.toContain('加開補課');
     });
 
     it.each([
@@ -1295,7 +1296,7 @@ describe('SessionsPage', () => {
       const spy = openSpy({ date: '2026-10-09', linked });
       const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
       const session = makeSession({ status: 'cancelled' });
-      menuFor(session).find((i) => i.label === '加開一堂補課')!.command!();
+      menuFor(session).find((i) => i.label === '加開補課')!.command!();
       expect(spy).toHaveBeenCalledWith(
         SessionAddMakeupDialogComponent,
         expect.objectContaining({ data: expect.objectContaining({ session }) }),
@@ -1342,7 +1343,7 @@ describe('SessionsPage', () => {
         contextMenuItems: () => Array<{ label?: string; command?: () => void }>;
       }
     ).contextMenuItems();
-    const detailItem = menuItems.find((item) => item.label === '查看異動紀錄');
+    const detailItem = menuItems.find((item) => item.label === '這堂的異動');
 
     expect(detailItem).toBeDefined();
     detailItem?.command?.();
@@ -1866,16 +1867,10 @@ describe('SessionsPage', () => {
       );
     });
 
-    // #1314：入口從工具列收進「⋯」（A6 工具列沒畫它；跑馬燈沒異動時不畫，所以入口不能只靠它）
-    it('「⋯」選單的「全部異動」把 fragment 設成 changes', async () => {
+    // #2651：「全部異動」只留異動條右邊那個入口；⋯ 不再有第二個名字
+    it('「⋯」選單沒有「全部異動」', async () => {
       await settle();
-      const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
-      const item = moreItems().find((i) => i.label === '全部異動');
-      item?.command?.({} as never);
-      expect(navigate).toHaveBeenCalledWith(
-        [],
-        expect.objectContaining({ fragment: 'changes', queryParamsHandling: 'preserve' }),
-      );
+      expect(moreItems().map((i) => i.label)).not.toContain('全部異動');
     });
 
     // #1441：360px 時週日期條字黏在一起。jsdom 不跑 Tailwind，
@@ -2047,7 +2042,7 @@ describe('SessionsPage', () => {
       fixture.detectChanges();
       expect(badge()).toBeNull();
       expect(trigger().getAttribute('aria-label')).toBe('更多');
-      expect(labels()).toEqual(['全部異動', '進階篩選', '隱藏停課']);
+      expect(labels()).toEqual(['進階篩選', '隱藏停課']);
       // #2006：操作紀錄搬到工具列的時鐘圖示鈕（全站統一），不在「⋯」裡
       const open = vi.spyOn(
         c() as unknown as { openOperationsLog: () => void },
@@ -2463,7 +2458,8 @@ describe('SessionsPage', () => {
       (fixture.nativeElement as HTMLElement).querySelector(
         '[data-testid="peak-line"]',
       ) as HTMLElement | null;
-    const flat = () => line()?.textContent?.replace(/\s+/g, ' ').trim();
+    // 最滿那句（圖例另外一段，見 #2651 那條）
+    const flat = () => line()?.querySelector('span')?.textContent?.replace(/\s+/g, ' ').trim();
     const sess = (over: Record<string, unknown>) =>
       ({
         id: 's1',
@@ -2518,9 +2514,16 @@ describe('SessionsPage', () => {
       expect(axis.classList.contains('pr-3')).toBe(true);
     });
 
-    it('全部停課：「整天停課」，不寫最滿', async () => {
+    it('全部停課：不畫這一行（#2651：色面已經講了，不再講第四次）', async () => {
       await show([sess({ status: 'cancelled' })]);
-      expect(flat()).toBe('今天整天停課');
+      expect(line()).toBeNull();
+    });
+
+    it('H10 一行圖例（#2651）：桌機寫灰底＝最滿、虛線框＝停課', async () => {
+      await show([sess({})]);
+      const legend = line()!.querySelector('[data-testid="gantt-legend"]')!;
+      expect(legend.textContent!.trim()).toBe('· 灰底是最滿的時段，虛線框是停課');
+      expect(legend.classList).toContain('wide:inline');
     });
 
     it('甘特課塊露出動作（#2621 C-26）：停課→加開補課、沒老師→指派，點了走跟 ⋯ 同一支；勾選框平常淡', async () => {
