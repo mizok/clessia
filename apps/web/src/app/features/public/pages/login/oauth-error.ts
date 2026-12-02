@@ -1,4 +1,5 @@
 import { PROVIDER_NAMES, isProviderId, type ProviderId } from '@core/auth-providers.service';
+import { providerButtonLabel } from './provider-label';
 
 export interface OauthError {
   readonly message: string;
@@ -22,6 +23,8 @@ export function oauthErrorFor(
   provider?: string | null,
   /** 這個部署掛了哪些：兩家都有時，「還沒登記」要多提醒一句「你是不是綁在另一家」 */
   enabled: readonly ProviderId[] = [],
+  /** 在 LINE 內建瀏覽器：「改按」句要指畫面上真的那顆鍵（#2679） */
+  inLineApp = false,
 ): OauthError | null {
   if (!code) {
     return null;
@@ -40,7 +43,7 @@ export function oauthErrorFor(
         message:
           `這個 ${name} 帳號還沒有被登記。` +
           (other
-            ? `如果你之前是用 ${PROVIDER_NAMES[other]} 綁定的，請改按「使用 ${PROVIDER_NAMES[other]} 登入」。`
+            ? `如果你之前是用 ${PROVIDER_NAMES[other]} 綁定的，請改按「${providerButtonLabel(other, inLineApp)}」。`
             : '') +
           '如果你已經報名，請向補習班櫃檯索取專屬連結。',
         showRegisterHint: true,
