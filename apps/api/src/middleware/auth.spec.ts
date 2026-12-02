@@ -1012,10 +1012,8 @@ describe('authMiddleware：選定老師或家長身分時只帶那一個角色�
         campusScope: c.get('campusScope'),
       }),
     );
-    const who = (role?: string) =>
-      a
-        .request('/whoami', { headers: role ? { 'X-Active-Role': role } : {} })
-        .then((r) => r.json());
+    const who = async (role?: string) =>
+      (await a.request('/whoami', { headers: role ? { 'X-Active-Role': role } : {} })).json();
     return Object.assign(who, { raw: a });
   }
 
