@@ -108,6 +108,20 @@ const emptyChapter = (): ChapterState => ({
   page: 1,
 });
 
+/** 一張一組（不分組的列表也走同一份模板） */
+function singleGroup(invoice: Invoice): InvoiceStudentGroup {
+  return {
+    studentId: invoice.studentId,
+    studentName: invoice.studentName,
+    studentGrade: invoice.studentGrade,
+    count: 1,
+    oldestDueDate: invoice.dueDate,
+    outstanding: outstanding(invoice),
+    lastContactAt: invoice.lastContactAt ?? null,
+    invoices: [invoice],
+  };
+}
+
 /**
  * 繳費紀錄 —— 見 kb/wiki/specs/admin/finance/payments.md 與
  * kb/wiki/architecture/admin-payments-page.md。
@@ -121,19 +135,6 @@ const emptyChapter = (): ChapterState => ({
  *
  * **分頁用 `meta.total`**（PR #64 之後兩條路徑的 total 都是篩後全體筆數）。
  */
-/** 一張一組（不分組的列表也走同一份模板） */
-function singleGroup(invoice: Invoice): InvoiceStudentGroup {
-  return {
-    studentId: invoice.studentId,
-    studentName: invoice.studentName,
-    studentGrade: invoice.studentGrade,
-    count: 1,
-    oldestDueDate: invoice.dueDate,
-    outstanding: outstanding(invoice),
-    invoices: [invoice],
-  };
-}
-
 @Component({
   selector: 'app-payments',
   standalone: true,
@@ -969,6 +970,11 @@ export class PaymentsPage implements OnInit {
     return late > 0 ? `${group.count} 張 · 逾期最久 ${late} 天` : `${group.count} 張`;
   }
 
+  /** 學生一列有逾期的才寫上次聯絡、給〔聯絡家長〕（同單張列的口徑，#2651 N-10） */
+  protected groupOverdue(group: InvoiceStudentGroup): boolean {
+    return group.invoices.some((i) => isOverdue(i, this.today()));
+  }
+
   /** 列上「收款」：直接開收款表單（不必先開帳單詳情）。收完整頁重抓 */
   protected collect(invoice: Invoice): void {
     const ref = this.dialogService.open(PaymentFormDialogComponent, {
@@ -988,9 +994,9 @@ export class PaymentsPage implements OnInit {
    * 逾期列的「還沒聯絡／今天聯絡過／N 天前聯絡」（#2651 N-10）。天數用台北日期相減，
    * 不用毫秒差 —— 昨晚 23:50 打的，今早 8 點看要是「1 天前」不是「今天」
    */
-  protected contactLine(invoice: Invoice): string {
-    if (!invoice.lastContactAt) return '還沒聯絡';
-    const at = Date.parse(invoice.lastContactAt);
+  protected contactLine(row: { lastContactAt?: string | null }): string {
+    if (!row.lastContactAt) return '還沒聯絡';
+    const at = Date.parse(row.lastContactAt);
     if (Number.isNaN(at)) return '還沒聯絡';
     const days = Math.round(
       (Date.parse(this.today()) - Date.parse(taipeiDateString(at))) / 86_400_000,

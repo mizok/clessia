@@ -203,6 +203,8 @@ export interface InvoiceStudentGroup {
   count: number;
   oldestDueDate: string | null;
   outstanding: number;
+  /** 這位學生最近一次聯絡家長（#2651 N-10）；組內各張也帶同一個值 */
+  lastContactAt: string | null;
   invoices: Invoice[];
 }
 

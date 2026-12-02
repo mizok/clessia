@@ -85,6 +85,7 @@ describe('PaymentsPage', () => {
         count: list.length,
         oldestDueDate: list[0]!.dueDate,
         outstanding: list.reduce((sum, i) => sum + Math.max(0, i.total - i.netPaid), 0),
+        lastContactAt: list[0]!.lastContactAt ?? null,
         invoices: list,
       })),
       meta: { ...res.meta, invoiceCount: res.data.length },
@@ -1203,6 +1204,39 @@ describe('PaymentsPage', () => {
       calls = invoices.list.mock.calls.length;
       btn.click();
       expect(invoices.list.mock.calls.length).toBeGreaterThan(calls);
+    });
+
+    it('學生一列寫上次聯絡、有〔聯絡家長〕：開最早那張的帳單詳情並落在聯絡區（#2651 N-10）', async () => {
+      await loadOverdue(
+        twoOfOne().map((i) => ({ ...i, lastContactAt: i.studentId === 'stu-1' ? null : undefined })),
+      );
+      const g = el().querySelector('[data-testid="student-group"]')!;
+      // 組這一列自己的上次聯絡（不是展開裡各張的）
+      const own = [...g.querySelectorAll('[data-testid="last-contact"]')].filter(
+        (n) => !n.closest('[data-testid="group-details"]'),
+      );
+      expect(own.map((n) => n.textContent?.trim())).toEqual(['還沒聯絡']);
+      g.querySelector<HTMLButtonElement>('button[aria-label="聯絡 陳小明 的家長"]')!.click();
+      expect(dialogData.at(-1)).toEqual({
+        invoice: expect.objectContaining({ id: 'a-1' }),
+        focusContacts: true,
+      });
+    });
+
+    it('學生一列沒有逾期的：不寫上次聯絡、不放聯絡家長', async () => {
+      component['setFilter']('outstanding');
+      await loadOverdue([
+        invoice({ id: 'n-1', studentId: 'stu-1', dueDate: '2099-01-01', lastContactAt: null }),
+        invoice({ id: 'n-2', studentId: 'stu-1', dueDate: '2099-02-01', lastContactAt: null }),
+      ]);
+      const g = el().querySelector('[data-testid="student-group"]')!;
+      expect(g).not.toBeNull();
+      expect(g.querySelector('[data-testid="group-contact"]')).toBeNull();
+      expect(
+        [...g.querySelectorAll('[data-testid="last-contact"]')].filter(
+          (n) => !n.closest('[data-testid="group-details"]'),
+        ),
+      ).toEqual([]);
     });
 
     it('分組的時候：逾期章、篩「逾期」「未繳清」走 listByStudent；搜尋、篩其他不分組', async () => {
