@@ -94,12 +94,13 @@ describe('PublicShellComponent', () => {
       (f.fixture.nativeElement as HTMLElement).querySelector('aside')!;
     const navLabels = (el: HTMLElement) =>
       [...el.querySelectorAll('nav a, nav button')].map((a) => a.textContent?.trim());
-    const openSheet = (h: Awaited<ReturnType<typeof setup>>) => {
+    const toggleSheet = (h: Awaited<ReturnType<typeof setup>>, newState: 'open' | 'closed') => {
       aside(h)
         .querySelector('[popover]')!
-        .dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open' }));
+        .dispatchEvent(Object.assign(new Event('toggle'), { newState }));
       h.fixture.detectChanges();
     };
+    const openSheet = (h: Awaited<ReturnType<typeof setup>>) => toggleSheet(h, 'open');
 
     it('手機首屏：沒有登入鍵、沒有提示句；nav 是「登入、試聽申請、我要報名」，登入是開面板的鈕', async () => {
       const h = await setup(true);
@@ -120,6 +121,17 @@ describe('PublicShellComponent', () => {
       expect(sheet.textContent).toContain('使用 LINE 登入');
       expect(sheet.textContent).toContain('第一次使用？請向補習班櫃檯索取專屬連結。');
       expect(sheet.textContent).not.toContain('請用你當初綁定');
+    });
+
+    it('面板關掉後，登入鍵組不在 DOM（再開才重新渲染）', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      openSheet(h);
+      expect(aside(h).querySelector('app-login-buttons')).not.toBeNull();
+      toggleSheet(h, 'closed');
+      expect(aside(h).querySelector('app-login-buttons')).toBeNull();
+      openSheet(h);
+      expect(aside(h).querySelector('app-login-buttons')).not.toBeNull();
     });
 
     it('兩個登入方式：面板內有 Google 與「請用你當初綁定的那一個登入」', async () => {
