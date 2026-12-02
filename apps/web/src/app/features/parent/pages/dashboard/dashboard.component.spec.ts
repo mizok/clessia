@@ -546,6 +546,24 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(setActiveChild).toHaveBeenCalledWith('child-2');
     });
 
+    it('#2693 全家今天：其他孩子今天的課請假 → 寫「請假」，不寫幾點有課', () => {
+      create({
+        kids: KIDS,
+        dueByChild: { 'child-1': 0, 'child-2': 0 },
+        sessions: (id) =>
+          of({
+            data: [
+              ses(TODAY, {
+                startTime: '16:00:00',
+                attendance: id === 'child-2' ? { status: 'on_leave', checkedInAt: null } : null,
+              }),
+            ],
+          }),
+      });
+      const line = el().querySelector('.dashboard__family-today')!;
+      expect(line.textContent?.replace(/\s+/g, '')).toBe('其他孩子今天林子豪請假');
+    });
+
     it('#2651 N-16 全家今天：某個孩子的課讀不到 → 那位不畫（不能說成「沒有課」），讀得到的照常', () => {
       create({
         kids: [...KIDS, { id: 'child-3', name: '林子安' }],

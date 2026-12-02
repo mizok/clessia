@@ -1,6 +1,11 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed } from '../../lib/child-scope';
+import {
+  LEAVE_WINDOW_COLUMNS,
+  leaveCoversSession,
+  toLeaveWindow,
+} from '../../lib/leave-covers-session';
 import { countExamsBySession, sessionExamKey } from '../../lib/session-exams';
 import { countEnrolledOn, type EnrollmentRange } from '../../lib/session-roster';
 import { isSubstituteSession } from '../../lib/session-substitute';
@@ -177,7 +182,7 @@ app.openapi(
       effectiveTo: (row['effective_to'] as string | null) ?? null,
     }));
 
-    const [sessionResult, examResult, checkinResult] = await Promise.all([
+    const [sessionResult, examResult, checkinResult, leaveResult] = await Promise.all([
       childDb
         .fromScopedIds('sessions', 'class_id', classIds)
         .select(SESSION_SELECT)
@@ -194,8 +199,17 @@ app.openapi(
         .eq('student_id', childId)
         .gte('checkin_date', dateFrom)
         .lte('checkin_date', dateTo),
+      // 還沒點名的堂要看假單（#2693）：跟出缺席頁（/api/me/attendance/days）同一個判準
+      childDb
+        .from('leave_requests', 'student_id')
+        .select(LEAVE_WINDOW_COLUMNS)
+        .eq('student_id', childId)
+        .lte('start_date', dateTo)
+        .gte('end_date', dateFrom),
     ]);
-    if (sessionResult.error || examResult.error || checkinResult.error) return failed();
+    if (sessionResult.error || examResult.error || checkinResult.error || leaveResult.error)
+      return failed();
+    const leaves = ((leaveResult.data ?? []) as unknown as Row[]).map(toLeaveWindow);
 
     // 轉班防線：只用「讀過的班」查到的堂，要再落在那個班的在籍區間內
     const sessions = ((sessionResult.data ?? []) as unknown as Row[])
@@ -248,7 +262,21 @@ app.openapi(
         sessionTeacherId: (s['teacher_id'] as string | null) ?? null,
         scheduleTeacherId: (schedule?.['teacher_id'] as string | null) ?? null,
       });
-      const attendanceStatus = attendanceByEvent.get(s['event_id']);
+      // 有紀錄照紀錄；沒紀錄、沒停課、有假單蓋到 → 請假（#2693）。不推的話首頁、課表會在
+      // 點名前把請假的堂說成「有課」「還沒上課」，跟出缺席頁的「請假」矛盾
+      const attendanceStatus =
+        attendanceByEvent.get(s['event_id']) ??
+        (s['status'] !== 'cancelled' &&
+        leaves.some((l) =>
+          leaveCoversSession(l, {
+            sessionId: s['id'] as string,
+            date,
+            startTime: hhmm(s['start_time']),
+            endTime: hhmm(s['end_time']),
+          }),
+        )
+          ? 'on_leave'
+          : undefined);
 
       return {
         sessionId: s['id'] as string,

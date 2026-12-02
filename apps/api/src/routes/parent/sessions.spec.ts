@@ -489,6 +489,36 @@ describe('GET /api/me/sessions', () => {
       expect(body.data[1].attendance).toBeNull();
     });
 
+    it('#2693 還沒點名但有假單蓋到 → on_leave（跟出缺席頁同判準）；停課不推；已有紀錄照紀錄；別的孩子的假不算', async () => {
+      const seed = baseSeed({
+        sessions: [
+          session({ id: id(331), class_id: CLASS_A, session_date: '2026-10-05', event_id: 'ev-1' }),
+          session({ id: id(332), class_id: CLASS_A, session_date: '2026-10-06' }),
+          session({
+            id: id(333),
+            class_id: CLASS_A,
+            session_date: '2026-10-07',
+            status: 'cancelled',
+          }),
+          session({ id: id(334), class_id: CLASS_A, session_date: '2026-10-08' }),
+          session({ id: id(335), class_id: CLASS_A, session_date: '2026-10-09' }),
+        ],
+        attendance_records: [{ student_id: CHILD, event_id: 'ev-1', status: 'present' }],
+        leave_requests: [
+          { student_id: CHILD, start_date: '2026-10-05', end_date: '2026-10-07' },
+          { student_id: SIBLING, start_date: '2026-10-08', end_date: '2026-10-08' },
+        ],
+      });
+      const { body } = await get(appWith(seed));
+      const byId = (n: number) =>
+        body.data.find((s: { sessionId: string }) => s.sessionId === id(n));
+      expect(byId(331).attendance.status).toBe('present');
+      expect(byId(332).attendance).toEqual({ status: 'on_leave', checkedInAt: null });
+      expect(byId(333).attendance).toBeNull();
+      expect(byId(334).attendance).toBeNull();
+      expect(byId(335).attendance).toBeNull();
+    });
+
     it('依日期、開始時間排序', async () => {
       const seed = baseSeed({
         sessions: [
