@@ -960,3 +960,104 @@ describe('authMiddleware：角色跟著身分資料的狀態走（#1846）', () 
     expect((await app.request('/parent')).status).toBe(200);
   });
 });
+
+/**
+ * #2694：選定身分縮限授權。重現（12-02 本機展示資料 v2）：teacher0001 兼景美分校主任，
+ * 選「任課老師」身分後老師端顯示全校 13 班 40 位學生 —— 下游的範圍判斷都看
+ * `roles.includes('admin')`，沒看 activeRole。選 teacher／parent 時這個請求只帶那一個角色。
+ */
+describe('authMiddleware：選定老師或家長身分時只帶那一個角色的授權（#2694）', () => {
+  afterEach(() => {
+    getSession.mockReset();
+    fromMock.mockReset();
+    clearIdentityCache();
+  });
+
+  function app() {
+    getSession.mockResolvedValue({ user: { id: 'user-2694', orgId: 'org-1' } });
+    const results: Record<string, { data: unknown; error: unknown }> = {
+      user_roles: {
+        data: [
+          { role: 'admin', permissions: ['manage_students', 'view_revenue'] },
+          { role: 'teacher', permissions: [] },
+          { role: 'parent', permissions: [] },
+        ],
+        error: null,
+      },
+      staff: {
+        data: [{ status: 'active', staff_campuses: [{ campus_id: 'jingmei' }] }],
+        error: null,
+      },
+      parents: {
+        data: [{ status: 'active', parent_student_relations: [{ student_id: 'kid-1' }] }],
+        error: null,
+      },
+    };
+    fromMock.mockImplementation((table: string) => ({
+      select: () => ({
+        eq: () => eqChain(Promise.resolve(results[table] ?? { data: [], error: null })),
+      }),
+    }));
+    const a = new Hono<AppEnv>();
+    a.use('*', authMiddleware);
+    a.get('/admin', requireRoles('admin'), (c) => c.json({ ok: true }));
+    a.get('/whoami', (c) =>
+      c.json({
+        roles: c.get('roles'),
+        permissions: c.get('permissions'),
+        allRoles: c.get('allRoles'),
+        allPermissions: c.get('allPermissions'),
+        activeRole: c.get('activeRole'),
+        studentScope: c.get('studentScope'),
+        campusScope: c.get('campusScope'),
+      }),
+    );
+    const who = (role?: string) =>
+      a
+        .request('/whoami', { headers: role ? { 'X-Active-Role': role } : {} })
+        .then((r) => r.json());
+    return Object.assign(who, { raw: a });
+  }
+
+  it('有 admin 角色的老師在老師端 → 只剩 teacher、沒有管理員權限、不受分校指派限制（由任課範圍把關）', async () => {
+    expect(await app()('teacher')).toMatchObject({
+      roles: ['teacher'],
+      permissions: [],
+      activeRole: 'teacher',
+      studentScope: null,
+      campusScope: null,
+    });
+  });
+
+  it('有 admin 角色的家長在家長端 → 只剩 parent，學生範圍是自己的孩子', async () => {
+    expect(await app()('parent')).toMatchObject({
+      roles: ['parent'],
+      permissions: [],
+      studentScope: ['kid-1'],
+    });
+  });
+
+  it('老師端打管理員路由 → 403（跟純老師一樣）', async () => {
+    const { raw } = app();
+    expect((await raw.request('/admin', { headers: { 'X-Active-Role': 'teacher' } })).status).toBe(
+      403,
+    );
+    expect((await raw.request('/admin', { headers: { 'X-Active-Role': 'admin' } })).status).toBe(
+      200,
+    );
+  });
+
+  it.each([['admin'], [undefined]])('選管理員或沒帶 header（%s）→ 不縮', async (role) => {
+    expect(await app()(role)).toMatchObject({
+      roles: ['admin', 'teacher', 'parent'],
+      permissions: ['manage_students', 'view_revenue'],
+    });
+  });
+
+  it('縮限時 allRoles／allPermissions 仍是全部（/api/me 的身分切換靠它）', async () => {
+    expect(await app()('teacher')).toMatchObject({
+      allRoles: ['admin', 'teacher', 'parent'],
+      allPermissions: ['manage_students', 'view_revenue'],
+    });
+  });
+});

@@ -280,7 +280,7 @@ app.openapi(
   }),
   async (c) => {
     const { role } = c.req.valid('query');
-    const denied = checkRole(c.get('roles') ?? [], role);
+    const denied = checkRole(c.get('allRoles') ?? [], role);
     if (denied) {
       const body = { error: denied.error, code: denied.code };
       return denied.status === 400 ? c.json(body, 400) : c.json(body, 403);
@@ -335,7 +335,7 @@ app.openapi(
   }),
   async (c) => {
     const body = c.req.valid('json');
-    const denied = checkRole(c.get('roles') ?? [], body.role);
+    const denied = checkRole(c.get('allRoles') ?? [], body.role);
     if (denied) {
       const err = { error: denied.error, code: denied.code };
       return denied.status === 400 ? c.json(err, 400) : c.json(err, 403);
