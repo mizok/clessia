@@ -17,6 +17,7 @@ import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-n
 import { format, parse } from 'date-fns';
 
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { operationErrorMessage } from '@shared/utils/api-error.util';
 @Component({
   selector: 'app-session-reschedule-dialog',
   imports: [
@@ -162,8 +163,8 @@ export class SessionRescheduleDialogComponent implements OnInit {
         next: () => {
           this.ref.close('refresh');
         },
-        error: (err: { error?: { error?: string; message?: string } }) => {
-          this.submitError.set(err.error?.error ?? err.error?.message ?? '調課失敗，請稍後再試');
+        error: (err: unknown) => {
+          this.submitError.set(operationErrorMessage(err, '調課'));
           this.isSubmitting.set(false);
         },
       });

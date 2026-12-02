@@ -222,7 +222,7 @@ export class StudentsPage implements OnInit {
   /** 預設只列在籍（A6 名冊沒有「停用」；要看停用的人在篩選面板第三列，#1314 SL 裁定） */
   protected readonly statusFilter = signal<StudentStatusFilter>('active');
   protected readonly todayFilter = signal<StudentTodayFilter | null>(null);
-  /** 學制跟年級不合（#1820 設計稿 §4）：學年升級後要改學校的學生，升級完也找得到 */
+  /** 年級跟學制對不上（#1820 設計稿 §4）：學年升級後要改學校的學生，升級完也找得到 */
   protected readonly schoolMismatch = signal(false);
   /**
    * 卡片篩選（三選一）：`without`＝沒有有效到班卡（#2053，第一次全校發卡時找人）；
@@ -272,7 +272,7 @@ export class StudentsPage implements OnInit {
       grade ? GRADE_LEVEL_LABELS[grade] : '',
       today ? this.todayOptions.find((o) => o.value === today)!.label : '',
       status === 'active' ? '' : status === 'inactive' ? '已停用' : '含停用',
-      this.schoolMismatch() ? '學制跟年級不合' : '',
+      this.schoolMismatch() ? '年級跟學制對不上' : '',
       this.cardFilterLabel(),
     ].filter(Boolean);
     return parts.length > 0 ? parts.join(' · ') : '全部';
@@ -296,7 +296,7 @@ export class StudentsPage implements OnInit {
     if (grade) list.push({ key: 'grade', label: GRADE_LEVEL_LABELS[grade] });
     if (status !== 'active')
       list.push({ key: 'status', label: status === 'inactive' ? '已停用' : '含停用' });
-    if (this.schoolMismatch()) list.push({ key: 'school', label: '學制跟年級不合' });
+    if (this.schoolMismatch()) list.push({ key: 'school', label: '年級跟學制對不上' });
     if (this.cardFilter()) list.push({ key: 'card', label: this.cardFilterLabel() });
     return list;
   });

@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
 import { SessionsService } from '@core/sessions.service';
@@ -119,5 +119,17 @@ describe('SessionRescheduleDialogComponent', () => {
     });
     expect(campusSessions.map((session) => session.className)).toEqual(['英文 A']);
     expect(teacherSessions.map((session) => session.className)).toEqual(['數學 B']);
+  });
+
+  // #2646 二讀：調課失敗寫原因（網路、權限分開講）
+  it.each([
+    [{ status: 403, error: { error: 'Forbidden' } }, '你沒有調課的權限，請找有權限的管理員。'],
+    [{ status: 0, error: null }, '連不上伺服器，調課沒有完成。檢查網路後再試一次。'],
+  ])('調課送出失敗（%o）：表單上方寫原因', (err, message) => {
+    sessionsServiceMock.reschedule.mockReturnValue(throwError(() => err));
+    (component as unknown as { submit: () => void }).submit();
+    fixture.detectChanges();
+    expect(component.submitError()).toBe(message);
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(message);
   });
 });

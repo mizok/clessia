@@ -33,6 +33,7 @@ export interface MobileBatchDialogResult {
 }
 
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { operationErrorMessage } from '@shared/utils/api-error.util';
 @Component({
   selector: 'app-mobile-batch-dialog',
   imports: [DialogFrameComponent, FormsModule, SelectModule, InputTextModule],
@@ -115,10 +116,10 @@ export class MobileBatchDialogComponent implements OnInit {
         this.batchPreview.set(result);
         this.batchLoading.set(false);
       },
-      error: (err: { error?: { error?: string } }) => {
+      error: (err: unknown) => {
         this.batchLoading.set(false);
-        const detail = err?.error?.error ?? '無法執行預覽';
-        this.messageService.add({ severity: 'error', summary: '預覽失敗', detail });
+        const detail = operationErrorMessage(err, '預覽');
+        this.messageService.add({ severity: 'error', summary: '沒能預覽', detail });
       },
     });
   }
@@ -144,10 +145,10 @@ export class MobileBatchDialogComponent implements OnInit {
           mode,
         } satisfies MobileBatchDialogResult);
       },
-      error: (err: { error?: { error?: string } }) => {
+      error: (err: unknown) => {
         this.batchLoading.set(false);
-        const detail = err?.error?.error ?? '批次操作失敗';
-        this.messageService.add({ severity: 'error', summary: '操作失敗', detail });
+        const detail = operationErrorMessage(err, '批次操作');
+        this.messageService.add({ severity: 'error', summary: '批次操作沒有完成', detail });
       },
     });
   }

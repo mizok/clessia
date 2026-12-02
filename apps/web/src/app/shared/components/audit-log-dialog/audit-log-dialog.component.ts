@@ -45,7 +45,7 @@ const ACTION_MAP: Record<string, ActionConfig> = {
   batch_assign_teacher: { label: '批次指派老師' },
   batch_update_session_time: { label: '批次調整時間' },
   batch_cancel_session: { label: '批次停課' },
-  batch_uncancel_session: { label: '批次恢復課堂' },
+  batch_uncancel_session: { label: '批次恢復上課' },
   generate_sessions: { label: '建立課堂' },
   add_schedule: { label: '新增時段' },
   split_schedule: { label: '從某日起改時段' },

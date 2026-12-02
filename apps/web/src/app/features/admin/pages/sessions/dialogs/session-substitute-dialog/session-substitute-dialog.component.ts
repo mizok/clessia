@@ -17,6 +17,7 @@ interface TeacherOption {
 }
 
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { operationErrorMessage } from '@shared/utils/api-error.util';
 @Component({
   selector: 'app-session-substitute-dialog',
   imports: [DialogFrameComponent, ReactiveFormsModule, TextareaModule, SelectModule],
@@ -127,8 +128,8 @@ export class SessionSubstituteDialogComponent implements OnInit {
         error: (error: { error?: { error?: string } }) => {
           this.messageService.add({
             severity: 'error',
-            summary: '錯誤',
-            detail: error.error?.error ?? '代課安排失敗，請稍後再試',
+            summary: '沒能安排代課',
+            detail: operationErrorMessage(error, '安排代課'),
           });
           this.isSubmitting.set(false);
         },

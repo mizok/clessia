@@ -23,11 +23,13 @@ export type InvoiceItemType = 'tuition' | 'meal' | 'session_pack' | 'adjustment'
 export type PaymentKind = 'payment' | 'refund';
 export type PaymentMethod = 'cash' | 'transfer';
 
+/** 管理端家長端同一組字（#2621 C-39，rules/ui-wording「帳單狀態」） */
 export const INVOICE_STATUS_LABELS: Readonly<Record<InvoiceStatus, string>> = {
-  unpaid: '未繳',
+  unpaid: '待繳',
   partial: '部分繳',
-  paid: '繳清',
+  paid: '已繳清',
   void: '已作廢',
+  // 多退＝退費退超過已收（淨額 < 0，billing-rules #1034），不是「多收」；ui-wording 的「多收，將退還」方向相反，待計畫席裁
   overrefunded: '多退',
 };
 

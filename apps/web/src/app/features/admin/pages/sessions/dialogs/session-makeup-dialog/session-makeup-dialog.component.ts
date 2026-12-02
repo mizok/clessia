@@ -23,6 +23,7 @@ import { type MakeupCandidate, type Session, SessionsService } from '@core/sessi
  * 然後以為是自己不會用**（issue #592 裁定）。
  */
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { operationErrorMessage } from '@shared/utils/api-error.util';
 @Component({
   selector: 'app-session-makeup-dialog',
   imports: [DialogFrameComponent, FormsModule, SelectModule],
@@ -140,8 +141,8 @@ export class SessionMakeupDialogComponent implements OnInit {
 
         this.messageService.add({
           severity: 'error',
-          summary: '錯誤',
-          detail: error.error?.error ?? '設定補課失敗，請稍後再試',
+          summary: '沒能設定補課',
+          detail: operationErrorMessage(error, '設定補課'),
         });
       },
     });

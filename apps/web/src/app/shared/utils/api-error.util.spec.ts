@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 
-import { extractErrorMessage } from './api-error.util';
+import { extractErrorMessage, operationErrorMessage } from './api-error.util';
 
 /**
  * 這支要治的是 `[object Object]` 出現在 toast 上——tester 在餐費「確認名單」
@@ -49,5 +49,37 @@ describe('extractErrorMessage', () => {
   it('不是 HttpErrorResponse 的任意值也不會炸，回預設訊息', () => {
     expect(extractErrorMessage(new Error('boom'), '發生錯誤')).toBe('發生錯誤');
     expect(extractErrorMessage(undefined, '發生錯誤')).toBe('發生錯誤');
+  });
+});
+
+describe('operationErrorMessage（#2621 C-29 後半：網路、權限分開講）', () => {
+  it('連不上（status 0）：講網路與下一步', () => {
+    const err = new HttpErrorResponse({ status: 0, error: null });
+    expect(operationErrorMessage(err, '調課')).toBe(
+      '連不上伺服器，調課沒有完成。檢查網路後再試一次。',
+    );
+  });
+
+  it('沒權限（403）：講權限與找誰，不用伺服器那句', () => {
+    const err = new HttpErrorResponse({ status: 403, error: { error: 'Forbidden' } });
+    expect(operationErrorMessage(err, '指派老師')).toBe(
+      '你沒有指派老師的權限，請找有權限的管理員。',
+    );
+  });
+
+  it('業務錯誤用伺服器寫好的句子（純物件形狀也接得住）', () => {
+    expect(
+      operationErrorMessage({ status: 409, error: { error: '這堂已經有補課了' } }, '加開補課'),
+    ).toBe('這堂已經有補課了');
+    expect(operationErrorMessage({ status: 400, error: { message: '時間重疊' } }, '調課')).toBe(
+      '時間重疊',
+    );
+  });
+
+  it('什麼都沒有：「〇〇沒有完成，請再試一次。」', () => {
+    expect(
+      operationErrorMessage(new HttpErrorResponse({ status: 500, error: null }), '恢復上課'),
+    ).toBe('恢復上課沒有完成，請再試一次。');
+    expect(operationErrorMessage(undefined, '預覽')).toBe('預覽沒有完成，請再試一次。');
   });
 });

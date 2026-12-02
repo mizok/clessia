@@ -130,6 +130,7 @@ import {
   type StepMotion,
 } from '@shared/directives/step-motion.directive';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { operationErrorMessage } from '@shared/utils/api-error.util';
 
 interface AttendanceDialogCloseResult {
   readonly eventId: string;
@@ -901,7 +902,7 @@ export class SessionsPage implements OnInit {
           : {
               severity: 'warn',
               summary: `已加開 ${day} 的課，但沒標成補課`,
-              detail: '到那堂的「⋯」按「指定為補課」補上。',
+              detail: `到 ${day} 那堂的 ⋯ 選「指定為補課」補上。`,
             },
       );
       // 切到補課那天看它；本來就在那天的話 setDay 不重讀，要自己讀
@@ -975,11 +976,11 @@ export class SessionsPage implements OnInit {
           detail: `${session.className} ${monthDay(session.sessionDate)} ${session.startTime}`,
         });
       },
-      error: () => {
+      error: (err: unknown) => {
         this.messageService.add({
           severity: 'error',
           summary: '沒能恢復上課',
-          detail: '請稍後再試',
+          detail: operationErrorMessage(err, '恢復上課'),
         });
       },
     });
