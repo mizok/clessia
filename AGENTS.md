@@ -59,9 +59,19 @@
 
 > **本機展示資料 = `seed.sql` ＋ `seed-demo.sql`，`db:reset` 兩者都套**（#838 起）。
 > `seed.sql` 是冒煙測試用的（每張表 1–6 筆，`test-baseline.json` 的基線依賴它），
-> `seed-demo.sql` 是像真的補習班那一份（一學期的課、報名、成績）。
+> `seed-demo.sql` 是像真的補習班那一份（晨曦文理補習班，一學期、相對今天；長相與逐頁該看到什麼見
+> [`kb/wiki/architecture/demo-data.md`](kb/wiki/architecture/demo-data.md)）。
 > **順序有意義**：`seed-demo.sql` 沿用 `seed.sql` 已建好的帳號（它不建使用者，c2），
 > 所以 `config.toml` 的 `sql_paths` 是 `["./seed.sql", "./seed-demo.sql"]`。
+>
+> **`seed-demo.sql` 會清掉 demo 機構的冒煙業務資料再重建，可以重跑**（#2673）——本機驗證直接 psql 重套，
+> 不必 `db:reset`。帳號那一半（`ba_user` 的名字／電話、7 戶沒帳號的家長）在它之後跑
+> **`npm run db:demo`**（也可重跑；只連 127.0.0.1／localhost，**不讀 `DATABASE_URL`** —— 那個名字在
+> 部分機器的 shell 全域變數裡是正式站）。重套 seed-demo 會清掉那 7 戶的家長資料，要再跑一次 db:demo。
+>
+> ⚠️ **任何會 RAISE 的東西都不要放進 `seed-demo.sql`**（含清場段與觸發器會擋的更新，例如改已作廢帳單）——
+> 拋錯＝整批 rollback＝空庫，見下一段 #838。學生與班級用固定 id（`61000000-…`、`62000000-…`），
+> `tools/a6-conformance` 直接用網址開那兩頁。
 >
 > ⚠️ **要加「依賴展示資料」的段落請加在 `seed-demo.sql`** —— #838 就是因為一段
 > 依賴 `seed-demo` 資料的 guard 寫在 `seed.sql` 裡，而當時 `db:reset` 只跑 `seed.sql`：

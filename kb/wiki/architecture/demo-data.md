@@ -2,7 +2,7 @@
 title: 展示資料 v2：資料故事與逐頁狀態表
 summary: seed-demo.sql 與 db:demo 造出來的那間補習班長什麼樣、相對今天怎麼排，以及每一頁打開時應該看到哪些狀態與筆數；這張表同時是 #2673 的驗收清單。
 category: architecture
-status: draft
+status: active
 updated: 2026-12-02
 tags: [architecture, seed, demo, verification]
 ---
@@ -55,12 +55,11 @@ tags: [architecture, seed, demo, verification]
 ## 帳號與 `ba_*` 欄位
 
 `seed-demo.sql` **不建使用者**（c2），沿用 `seed.sql` 的帳號，改的只有業務表（`staff.display_name`、`parents.name`、
-`user_roles`、`staff_campuses` …）。`ba_user` 的 `name`、`phone` 由 `npm run db:demo`（TypeScript，經 Better Auth
-admin API）寫入，在 `db:reset` 之後跑。
+`user_roles`、`staff_campuses` …）。`ba_user` 的 `name`、`phone` 由 `npm run db:demo` 寫入，在套完 `seed-demo.sql` 之後跑，見下一段。
 
 | 帳號（login-link 用的 email）  | 誰                       | 用途               |
 | ------------------------------ | ------------------------ | ------------------ |
-| `admin@demo.clessia.app`       | 主任                     | 管理端全部頁面     |
+| `admin@demo.clessia.app`       | 主任林文哲               | 管理端全部頁面     |
 | `admin01@demo.clessia.app`     | 櫃台（部分權限）         | 權限差的選單       |
 | `teacher0001@demo.clessia.app` | 周雅琳（老師＋管理員）   | 角色選擇、老師課表 |
 | `teacher0002`–`0006`           | 其餘五位老師             | 老師端             |
@@ -71,6 +70,22 @@ admin API）寫入，在 `db:reset` 之後跑。
 **家長帳號只有 29 個**（`seed.sql` 27 位＋兩位老師兼家長），而 `parents.user_id` 是 NOT NULL —— 40 位學生、
 36 個家庭差 7 個帳號。所以 `db:demo` 用 `admin.createUser()` 多建 7 位家長，並寫上他們的 `parents`／`parent_student_relations`
 （c2 允許的路）。**`db:demo` 沒跑完之前，這 7 位學生沒有家長資料。**
+
+## `npm run db:demo`
+
+`apps/api/src/scripts/demo-data.ts`（#2684），可重跑：
+
+- **只連本機**：預設 `127.0.0.1:54322`，可用 `DEMO_DATABASE_URL` 換，主機不是 `127.0.0.1`／`localhost` 一律拒跑；
+  **不讀 `DATABASE_URL`**（有些機器的 shell 全域變數裡那個名字是正式站）。BETTER_AUTH_SECRET 從 `apps/api/.dev.vars` 讀。
+- 人員、主任（固定名林文哲）、28 戶既有家長補 `ba_user.name`／`phone`；家長電話＝主要孩子的
+  `students.emergency_contact_phone`（seed-demo 寫在那裡給它讀），老師兼家長的游佩珊用家長電話。
+- 7 戶沒帳號的：admin plugin `createUser`（不給密碼），email `demo-parent-<電話>@demo.clessia.app`，
+  再用 pg 寫 `user_roles`／`parents`／`parent_student_relations`。
+- **c2 的走法**：`ba_user` 的兩個欄位走 Better Auth 的 `internalAdapter.updateUser`（經它的 adapter 與 schema）。
+  不用 `adminUpdateUser`，因為它要 BA 管理員 session（BA 自己的 role 欄位，我們的角色在 `user_roles`），腳本拿不到
+  （計畫席 12-02 裁）。spec 守腳本的 SQL 字串裡沒有 `ba_`。
+- **重套 `seed-demo.sql` 會清掉那 7 戶的家長資料**（帳號留著），要再跑一次 db:demo。契約 `demo-accounts` 在跑過之後守
+  「每位 active 家長有電話、每位學生有家長」，沒跑過就 skip（CI 不跑 db:demo）。
 
 ## 逐頁狀態表
 
@@ -161,6 +176,8 @@ admin API）寫入，在 `db:reset` 之後跑。
 - 保留契約測試會借的人：`admin` 第一位（`admin@demo`）、`SEED_STAFF_USER` 前兩位老師（teacher0001／0002）。
   驗收時跑 `npm run test:contract` 全綠，以及 CI 的 seed 哨兵 SQL 在本機對清過的庫跑過。
 - 清場讓 `seed-demo.sql` **可以重跑**（取代舊的「已套過就跳出」守衛），本機驗證不必 `db:reset`。
+- 清場重建的列在同一個交易、`created_at` 全相同 → 最後一段依自然順序往回排（一列差一分鐘），否則契約
+  「挑最早建立的那列」（#2333）等於隨機挑（#2682 退件）。**作廢帳單用 `voided_at IS NULL` 直接排除**，不靠排序避開守衛。
 
 ## See Also
 
