@@ -34,7 +34,7 @@
 
 DO $$
 DECLARE
-  v_org        uuid := '11111111-1111-1111-1111-111111111111';
+  v_org        uuid;  -- slug = 'demo' 的機構（本機是 seed.sql 的 1111…，正式 demo 站不是），見 BEGIN 第一段
   v_tbl        text;
   v_key        text;
   v_admin      text := '22222222-2222-2222-2222-222222222222';
@@ -66,6 +66,14 @@ DECLARE
   r            record;
   s            record;
 BEGIN
+  -- 機構 id 不寫死（#2696）：正式 demo 站的 demo 機構 id 跟本機 seed.sql 不同。
+  -- 找不到就整段不做 —— 只 NOTICE，**不 RAISE EXCEPTION**（拋錯＝整批 rollback＝空庫，#838）。
+  SELECT id INTO v_org FROM public.organizations WHERE slug = 'demo';
+  IF v_org IS NULL THEN
+    RAISE NOTICE 'seed-demo：找不到 slug = demo 的機構，略過展示資料';
+    RETURN;
+  END IF;
+
   -- ==========================================================================
   -- 0. 清場：demo 機構的業務資料（依 FK 順序；不碰 ba_*）
   -- ==========================================================================
