@@ -4,7 +4,10 @@
   title="操作紀錄"
   data-testid="audit-log-button"
   (click)="opened.emit()"
-  class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-0 text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+  class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md max-wide:px-2.5 font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
 >
-  <i class="pi pi-clock text-sm" aria-hidden="true"></i>
+  <!-- #2651 H10：時鐘旁寫字（7 頁一致）。手機用短字「紀錄」：390 寬帶全字會把同列搜尋框擠到只剩 3–4 字
+       （帳務、課程頁實測）。aria-label 保留全名，兩種字都是它的子字串（label-in-name） -->
+  <i class="pi pi-clock text-sm" aria-hidden="true"></i
+  ><span class="wide:hidden">紀錄</span><span class="max-wide:hidden">操作紀錄</span>
 </button>
