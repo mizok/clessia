@@ -16,6 +16,21 @@
         </button>
       }
     }
+    <!--
+      #2651 N-12：漏寫聯絡簿的入口只有這一個，說法全頁同一句「N 則聯絡簿沒寫」（kb ui-wording），
+      跟「看那天的課」同款連結；點了到最早有沒寫的那天。查失敗不印 0（週條下另有一句）
+    -->
+    @if (!loading() && !loadError() && missingTotal() > 0 && firstMissingDate(); as first) {
+      <button
+        type="button"
+        data-goto-missing
+        class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-md font-semibold text-band-ink tabular-nums underline underline-offset-4"
+        (click)="goToDay(first)"
+      >
+        {{ missingTotal() }} 則聯絡簿沒寫 · {{ missingDayLabel()
+        }}<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+      </button>
+    }
     <!-- 錯誤態也不印 —— 「本週 0 堂」跟真的沒課一模一樣（#800） -->
     @if (!loading() && !loadError() && showStats()) {
       <!-- A6 `.open__stats`：橘面上的小統計列（數字在上、說明在下）。只放可行動的數字，0 的不印（#2621 C-35） -->
@@ -31,25 +46,6 @@
               class="m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
             >
               {{ anchor().overdue }}
-            </dd>
-          </div>
-        }
-        <!-- 週徽章（missingOn）不分模式都印，這顆跟它同一份資料；查失敗不印 0。點了去最早有未寫的那天（#2621 C-16） -->
-        @if (missingTotal() > 0 && firstMissingDate(); as first) {
-          <div class="m-0 flex flex-col">
-            <dt class="order-2 mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md">
-              則聯絡簿還沒寫
-            </dt>
-            <dd class="m-0">
-              <!-- dl 的子層只能是 div＞dt／dd：按鈕放在 dd 裡（#2628 二讀），點了去最早有未寫的那天（#2621 C-16） -->
-              <button
-                type="button"
-                data-goto-missing
-                class="m-0 min-h-11 cursor-pointer border-0 bg-transparent p-0 text-left text-[28px] leading-none font-bold tracking-[-0.04em] text-inherit tabular-nums underline decoration-1 underline-offset-8 wide:text-[40px]"
-                (click)="goToDay(first)"
-              >
-                {{ missingTotal() }}
-              </button>
             </dd>
           </div>
         }
@@ -149,9 +145,11 @@
                     <span class="schedule-page__weekbar-empty text-[0.75rem] text-zinc-500">—</span>
                   }
                   @if (missingOn(day.dateStr); as missing) {
-                    <span class="text-xs font-medium text-zinc-900 tabular-nums"
-                      >{{ missing }}<span class="hidden wide:inline"> 未寫</span
-                      ><span class="sr-only wide:hidden"> 未寫</span></span
+                    <!-- #2651 N-12：鉛筆＋數字，近黑；讀屏念全句 -->
+                    <span
+                      class="schedule-page__weekbar-missing inline-flex items-center gap-0.5 text-xs font-medium text-zinc-900 tabular-nums"
+                      ><i class="pi pi-pencil text-[10px]" aria-hidden="true"></i>{{ missing
+                      }}<span class="sr-only"> 則聯絡簿沒寫</span></span
                     >
                   }
                   <!-- 桌機才有的預覽：班名與時間（C-17）；超過兩堂寫「另 N 堂」 -->
@@ -180,6 +178,34 @@
             <i class="pi pi-chevron-right" aria-hidden="true"></i>
           </button>
         </nav>
+        <!-- #2651 tch-sched M H6：週條符號的圖例，灰帶內一行；這週沒課就沒有符號可解釋 -->
+        @if (sessions().length > 0) {
+          <p
+            class="schedule-page__legend m-0 mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-600"
+          >
+            <!-- 點的形狀與色同 app-status-dot 的 mark；字不跟著上色、不加粗（圖例要安靜） -->
+            <span class="inline-flex items-center gap-1"
+              ><span class="size-2 rounded-full bg-success-600" aria-hidden="true"></span
+              >點完名</span
+            >
+            <span class="inline-flex items-center gap-1"
+              ><span
+                class="size-2 rounded-full border-[1.5px] border-solid border-zinc-500"
+                aria-hidden="true"
+              ></span
+              >還沒點</span
+            >
+            @if (isTeacherLed()) {
+              <span class="inline-flex items-center gap-1"
+                ><span class="size-2 rounded-full bg-warning-600" aria-hidden="true"></span
+                >漏點名</span
+              >
+            }
+            <span class="inline-flex items-center gap-1"
+              ><i class="pi pi-pencil text-[10px]" aria-hidden="true"></i>聯絡簿沒寫</span
+            >
+          </p>
+        }
       }
     </div>
   </div>
@@ -262,10 +288,10 @@
           <!-- 稿沒畫、現況有：右側的「● N」改成講得出口的一句話，不刪 -->
           <span
             appTextSwap
-            class="ml-auto inline-flex items-center gap-1.5 text-[13px] font-medium text-accent-600 tabular-nums"
+            class="schedule-page__day-missing ml-auto inline-flex items-center gap-1.5 text-[13px] font-medium text-zinc-900 tabular-nums"
           >
-            <span class="size-[6px] rounded-full bg-accent-500" aria-hidden="true"></span>
-            {{ missing }} 則聯絡簿未寫
+            <i class="pi pi-pencil text-[11px]" aria-hidden="true"></i>
+            {{ missing }} 則聯絡簿沒寫
           </span>
         }
       </h2>

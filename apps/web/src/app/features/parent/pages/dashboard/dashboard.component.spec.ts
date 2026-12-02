@@ -92,7 +92,10 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
             setActiveChild,
           },
         },
-        { provide: SystemClockService, useValue: { nowEpochMs: () => NOW } },
+        {
+          provide: SystemClockService,
+          useValue: { nowEpochMs: () => NOW, todayTaipei: () => TODAY },
+        },
         {
           provide: ParentSessionsService,
           useValue: {
@@ -528,6 +531,56 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(row.textContent).toContain('逾期 12 天');
       expect(row.getAttribute('href')).toBe('/parent/payments?child=child-2');
       expect(row.getAttribute('aria-label')).toBe('看林子豪的帳單，還要繳 12,000 元，逾期 12 天');
+    });
+
+    it('#2651 N-16 全家今天：其他孩子今天有沒有課一行，點名字換過去', () => {
+      create({
+        kids: KIDS,
+        dueByChild: { 'child-1': 0, 'child-2': 0 },
+        sessions: (id) =>
+          of({ data: id === 'child-2' ? [] : [ses(TODAY, { startTime: '17:30:00' })] }),
+      });
+      const line = el().querySelector('.dashboard__family-today')!;
+      expect(line.textContent?.replace(/\s+/g, '')).toBe('其他孩子今天林子豪沒有課');
+      (line.querySelector('button') as HTMLButtonElement).click();
+      expect(setActiveChild).toHaveBeenCalledWith('child-2');
+    });
+
+    it('#2651 N-16 全家今天：某個孩子的課讀不到 → 那位不畫（不能說成「沒有課」），讀得到的照常', () => {
+      create({
+        kids: [...KIDS, { id: 'child-3', name: '林子安' }],
+        dueByChild: { 'child-1': 0, 'child-2': 0, 'child-3': 0 },
+        sessions: (id) =>
+          id === 'child-2'
+            ? throwError(() => new Error('boom'))
+            : of({ data: id === 'child-3' ? [] : [ses(TODAY, { startTime: '17:30:00' })] }),
+      });
+      const line = el().querySelector('.dashboard__family-today')!;
+      expect(line.textContent?.replace(/\s+/g, '')).toBe('其他孩子今天林子安沒有課');
+      expect(line.textContent).not.toContain('林子豪');
+    });
+
+    it('#2651 H10 多孩子：待繳條一行「只算 X 的帳單」＋分校電話（tel）；沒電話只留前半', () => {
+      create({
+        kids: KIDS,
+        sessions: () => of({ data: [ses(TODAY, { campusPhone: '02-2930-1234' })] }),
+      });
+      const note = el().querySelector('.dashboard__pay-note')!;
+      expect(note.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+        '只算林子晴的帳單 · 有疑問打給中正校 02-2930-1234',
+      );
+      expect(note.querySelector('a')?.getAttribute('href')).toBe('tel:02-2930-1234');
+      TestBed.resetTestingModule();
+      create({ kids: KIDS });
+      expect(el().querySelector('.dashboard__pay-note')?.textContent?.trim()).toBe(
+        '只算林子晴的帳單',
+      );
+    });
+
+    it('#2651 H10 單一孩子：待繳條不畫那一行', () => {
+      create({ sessions: () => of({ data: [ses(TODAY, { campusPhone: '02-2930-1234' })] }) });
+      expect(el().querySelector('.dashboard__pay')).not.toBeNull();
+      expect(el().querySelector('.dashboard__pay-note')).toBeNull();
     });
 
     it('其他孩子都沒有待繳、或只有一個孩子 → 不出現那一列', () => {

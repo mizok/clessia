@@ -6,6 +6,7 @@
 // scope-contract: DELETE /api/invoices/:id/items/:itemId
 // scope-contract: POST /api/invoices/:id/payments
 // scope-contract: POST /api/invoices/:id/void
+// scope-contract: POST /api/invoices/payments/batch
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -201,6 +202,8 @@ run('#2493 帳單舊端點看分校範圍', () => {
     ['POST', `/${fx.inv}/payments`, { amount: 100, method: 'cash' }],
     ['DELETE', `/${fx.inv}/items/${itemId}`, undefined],
     ['POST', `/${fx.inv}/void`, { reason: '契約作廢' }],
+    // #2651 N-9：一次收多張，任一張在範圍外整批 404
+    ['POST', '/payments/batch', { invoiceIds: [fx.inv], amount: 100, method: 'cash' }],
   ];
 
   it('GET /、GET /summary：受限 C1 看不到二校生的帳單、彙總沒算它，看得到一校生的；不受限都有', async () => {
@@ -225,7 +228,7 @@ run('#2493 帳單舊端點看分校範圍', () => {
     expect(await billed('all')).toBe(2000);
   });
 
-  it('GET /:id 與四支寫入：受限 C1 → 404、帳單一筆都沒動；替二校生開單 404、沒開出來', async () => {
+  it('GET /:id 與五支寫入：受限 C1 → 404、帳單一筆都沒動；替二校生開單 404、沒開出來', async () => {
     const before = await snapshot();
     const read = await call('c1', 'GET', `/${fx.inv}`);
     expect(read.status).toBe(404);
@@ -318,6 +321,15 @@ run('#2493 帳單舊端點看分校範圍', () => {
     const meal = data.items.find((i) => i.type === 'meal')!.id;
     expect(
       (await call('c1', 'POST', `/${own.inv}/payments`, { amount: 100, method: 'cash' })).status,
+    ).toBe(201);
+    expect(
+      (
+        await call('c1', 'POST', '/payments/batch', {
+          invoiceIds: [own.inv],
+          amount: 100,
+          method: 'cash',
+        })
+      ).status,
     ).toBe(201);
     expect((await call('c1', 'DELETE', `/${own.inv}/items/${meal}`)).status).toBe(200);
     // 作廢打沒有明細的新單（理由同上一條）

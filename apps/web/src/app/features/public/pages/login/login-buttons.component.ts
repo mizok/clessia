@@ -28,6 +28,15 @@ export class LoginButtonsComponent {
   protected readonly providers = inject(AuthProvidersService).providers;
   /** Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent）：那裡不畫 Google 鍵，改一行提示（使用者 11-02） */
   protected readonly inLineApp = isLineInAppBrowser();
+  /**
+   * LINE 內建瀏覽器的出口（#2651 N-18）：目前網址加 `openExternalBrowser=1`，LINE 會改用手機預設瀏覽器開
+   * （LINE 官方支援的參數）。進了外部瀏覽器網址殘留這個參數無害，不另清。
+   */
+  protected readonly externalUrl = (() => {
+    const url = new URL(location.href);
+    url.searchParams.set('openExternalBrowser', '1');
+    return url.toString();
+  })();
   protected readonly names = PROVIDER_NAMES;
   /** 兩顆鍵都畫得出來時，才需要提醒「用你當初綁的那一個」 */
   protected readonly showWhichHint = computed(() => this.providers().length > 1 && !this.inLineApp);

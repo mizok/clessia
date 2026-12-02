@@ -17,6 +17,7 @@ import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { catchError, forkJoin, of, type Observable } from 'rxjs';
 
 import { ChildScopeService } from '@core/child-scope.service';
+import { FamilyDueService } from '@core/family-due.service';
 import {
   ParentApplicationsService,
   type ParentCatalogClass,
@@ -112,6 +113,7 @@ export class DashboardComponent implements OnInit {
   private readonly billingService = inject(ParentBillingService);
   private readonly gradesService = inject(ParentGradesService);
   private readonly applicationsService = inject(ParentApplicationsService);
+  private readonly family = inject(FamilyDueService);
 
   /** 進頁取一次（同出缺席頁）：開著跨過上課時間，「上課中」不會自己翻 */
   private readonly nowMs = inject(SystemClockService).nowEpochMs();
@@ -168,6 +170,21 @@ export class DashboardComponent implements OnInit {
     const strip = payStrip(inv.rows, this.today);
     return strip && inv.totalDue > 0 ? { ...strip, amount: inv.totalDue } : null;
   });
+  /** 「全家今天」（#2651 N-16）：其他孩子今天有沒有課；課表讀不到的那個略過，不說成沒課 */
+  protected readonly familyToday = computed(() =>
+    this.family
+      .dues()
+      .filter((d) => d.id !== this.childScope.activeChildId() && d.todayStart !== undefined),
+  );
+  /**
+   * 待繳條的一行說明（#2651 H10）：多孩子才畫 ——「只算這個孩子」＋有疑問打給哪個分校。
+   * 電話取這個孩子課堂上的分校電話（不動 API）；接下來兩週沒課就只留前半。
+   */
+  protected readonly payNote = computed(() => {
+    if (!this.childScope.canSwitch()) return null;
+    const s = this.data()?.sessions?.find((x) => x.campusPhone);
+    return { name: this.childName(), campus: s?.campusName ?? '', phone: s?.campusPhone ?? null };
+  });
   protected readonly lessons = computed(() => {
     const sessions = this.data()?.sessions;
     return sessions ? shownSessions(sessions, this.today) : null;
@@ -209,6 +226,10 @@ export class DashboardComponent implements OnInit {
 
   ngOnInit(): void {
     this.childScope.load();
+  }
+
+  protected switchTo(id: string): void {
+    this.childScope.setActiveChild(id);
   }
 
   protected hhmm(time: string | null): string {
