@@ -697,14 +697,5 @@
     </details>
 
     <!-- #2651 N-1：逾期帳單只在待處理那一列（數字與金額、到帳單頁篩逾期），這裡不再畫摺疊列 -->
-    @if (canSeeOverdue()) {
-      <!-- 選了分校時：被判準排除的跨校逾期單（#1314 DB-campus）。N 由 API 給，前端不猜 -->
-      @let crossCampus = crossCampusNote();
-      @if (crossCampus !== null) {
-        <p class="m-0 px-1 text-sm text-zinc-600" data-testid="cross-campus-note">
-          另有 {{ crossCampus }} 張跨校帳單不在此分校統計內
-        </p>
-      }
-    }
   </div>
 </div>
