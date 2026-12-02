@@ -89,46 +89,93 @@ describe('PublicShellComponent', () => {
     expect(hasBackBar()).toBe(false);
   });
   // #1858：品牌面主標＝補習班名稱（GET /api/public/org）；讀不到就收著，不擋入口
-  describe('登入頁（#2621 C-49／C-51／C-52／C-53）', () => {
+  describe('登入頁（#2685 手機首屏簡約；#2621 C-51／C-52）', () => {
     const aside = (f: { fixture: { nativeElement: unknown } }) =>
       (f.fixture.nativeElement as HTMLElement).querySelector('aside')!;
     const navLabels = (el: HTMLElement) =>
-      [...el.querySelectorAll('nav a')].map((a) => a.textContent?.trim());
+      [...el.querySelectorAll('nav a, nav button')].map((a) => a.textContent?.trim());
+    const toggleSheet = (h: Awaited<ReturnType<typeof setup>>, newState: 'open' | 'closed') => {
+      aside(h)
+        .querySelector('[popover]')!
+        .dispatchEvent(Object.assign(new Event('toggle'), { newState }));
+      h.fixture.detectChanges();
+    };
+    const openSheet = (h: Awaited<ReturnType<typeof setup>>) => toggleSheet(h, 'open');
 
-    it('手機首屏的品牌面就有「使用 LINE 登入」，沒有彈窗，nav 裡沒有「登入」', async () => {
+    it('手機首屏：沒有登入鍵、沒有提示句；nav 是「登入、試聽申請、我要報名」，登入是開面板的鈕', async () => {
       const h = await setup(true);
       await h.go('/login');
       const el = aside(h);
-      expect(el.textContent).toContain('使用 LINE 登入');
-      expect(el.querySelector('[popover]')).toBeNull();
-      expect(navLabels(el)).not.toContain('登入');
-      expect(navLabels(el)).toContain('試聽申請');
-      expect(el.textContent).toContain('第一次使用？請向補習班櫃檯索取專屬連結。');
+      expect(el.textContent).not.toContain('使用 LINE 登入');
+      expect(el.textContent).not.toContain('第一次使用');
+      expect(el.querySelector('app-login-buttons')).toBeNull();
+      expect(navLabels(el)).toEqual(['登入', '試聽申請', '我要報名']);
+      expect(el.querySelector('nav button')!.getAttribute('popovertarget')).toBe('login-sheet');
     });
 
-    it('沒有任何登入方式：品牌面只有「登入還沒開放」，不印「第一次使用」', async () => {
+    it('點「登入」開面板後：LINE 鍵與「第一次使用」一行', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      openSheet(h);
+      const sheet = aside(h).querySelector('[popover]')!;
+      expect(sheet.textContent).toContain('使用 LINE 登入');
+      expect(sheet.textContent).toContain('第一次使用？請向補習班櫃檯索取專屬連結。');
+      expect(sheet.textContent).not.toContain('請用你當初綁定');
+    });
+
+    it('面板關掉後，登入鍵組不在 DOM（再開才重新渲染）', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      openSheet(h);
+      expect(aside(h).querySelector('app-login-buttons')).not.toBeNull();
+      toggleSheet(h, 'closed');
+      expect(aside(h).querySelector('app-login-buttons')).toBeNull();
+      openSheet(h);
+      expect(aside(h).querySelector('app-login-buttons')).not.toBeNull();
+    });
+
+    it('兩個登入方式：面板內有 Google 與「請用你當初綁定的那一個登入」', async () => {
+      const h = await setup(true, ['line', 'google']);
+      await h.go('/login');
+      openSheet(h);
+      const t = aside(h).querySelector('[popover]')!.textContent;
+      expect(t).toContain('使用 Google 帳戶登入');
+      expect(t).toContain('請用你當初綁定的那一個登入');
+    });
+
+    it('沒有任何登入方式：面板只有「登入還沒開放」，不印「第一次使用」', async () => {
       const h = await setup(true, []);
       await h.go('/login');
-      expect(aside(h).textContent).toContain('登入還沒開放，請洽補習班櫃檯。');
-      expect(aside(h).textContent).not.toContain('第一次使用');
+      openSheet(h);
+      const t = aside(h).querySelector('[popover]')!.textContent;
+      expect(t).toContain('登入還沒開放，請洽補習班櫃檯。');
+      expect(t).not.toContain('第一次使用');
     });
 
-    it('桌機登入頁的左下 nav 也不放「登入」；品牌面的登入鍵只給手機', async () => {
+    it('桌機登入頁：nav 沒有「登入」、沒有面板、品牌面沒有登入鍵', async () => {
       const h = await setup(false);
       await h.go('/login');
       const el = aside(h);
       expect(navLabels(el)).not.toContain('登入');
-      expect(el.querySelector('app-login-buttons')!.parentElement!.className).toContain(
-        'min-[1025px]:hidden',
-      );
+      expect(el.querySelector('[popover]')).toBeNull();
+      expect(el.querySelector('app-login-buttons')).toBeNull();
     });
 
-    it('其他公開頁：nav 照舊有「登入」，品牌面沒有登入鍵', async () => {
+    it('其他公開頁：nav 照舊有「登入」（連結），沒有面板', async () => {
       const h = await setup(true);
       await h.go('/trial');
       const el = aside(h);
       expect(navLabels(el)).toContain('登入');
-      expect(el.querySelector('app-login-buttons')).toBeNull();
+      expect(el.querySelector('nav button')).toBeNull();
+      expect(el.querySelector('[popover]')).toBeNull();
+    });
+
+    it('品牌面 logo 三片全墨（--zinc-900），不是白', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      const cls = aside(h).querySelector('app-brand-mark')!.className;
+      expect(cls).toContain('[--mark-side:var(--zinc-900)]');
+      expect(cls).toContain('[--mark-base:var(--zinc-900)]');
     });
 
     it('tagline 寫家長關心的事；版權行是「© 今年 補習班名」，名稱沒到就印 Clessia', async () => {

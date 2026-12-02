@@ -19,7 +19,7 @@ const FORM_FRAGMENT = 'form';
  * 桌機：左 40% 橘色品牌面＋右邊白色表單面。
  * 手機（≤1024）：**橫向兩面**，一次只看一面。第一屏是整片品牌面；點入口整條軌道往左平移
  * 露出表單面，表單面頂端「← 返回＋頁名」移回來。兩面寬度都是 `--window-width`（c6 不用 vw）。
- * 登入頁：手機的登入鍵直接放在品牌面首屏（#2621 C-49；A6 稿沒畫彈窗，原本的置中彈窗拿掉）。
+ * 登入頁：手機首屏只有色面＋底部連結，點「登入」才開置中面板（#2685；面板在這支元件裡）。
  * 選擇身分一進頁就在表單面，而且沒有返回列 —— 彈窗關不掉，看得到按不到的「返回」是死路。
  */
 @Component({
@@ -69,14 +69,18 @@ export class PublicShellComponent {
   /** 不在四條入口裡的頁（綁定 LINE、選擇身分）：手機上多一條本頁連結，否則從品牌面回不到它 */
   protected readonly navItems = computed(() => {
     const page = this.page();
-    // 登入頁自己不放「登入」入口：桌機右側就是登入、手機首屏就是登入鍵（#2621 C-52／C-53）
-    const routes = this.isLogin()
-      ? this.publicRoutes.filter((r) => r.absolutePath !== this.loginPath)
-      : this.publicRoutes;
+    // 登入頁自己不放「登入」入口：桌機右側就是登入（#2621 C-52）
+    // 手機的「登入」是開面板的鈕（#2685），所以只有桌機濾掉
+    const routes =
+      this.isLogin() && !this.isMobile()
+        ? this.publicRoutes.filter((r) => r.absolutePath !== this.loginPath)
+        : this.publicRoutes;
     return this.isMobile() && page && !this.publicRoutes.includes(page)
       ? [page, ...routes]
       : routes;
   });
+  /** 手機登入面板開著嗎（popover 的 toggle 事件同步）；面板內容開了才渲染（#2685） */
+  protected readonly loginSheetOpen = signal(false);
   protected readonly year = new Date().getFullYear();
   /** 沒有任何登入方式時不印「第一次使用…」（那句在講綁定，沒有可綁的就是誤導） */
   protected readonly hasProviders = computed(() => this.authProviders.providers().length > 0);

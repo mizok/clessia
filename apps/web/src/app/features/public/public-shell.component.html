@@ -22,8 +22,9 @@
       <a
         class="inline-flex min-h-11 items-center gap-1.5 self-start text-[20px] leading-none font-bold tracking-[-0.02em] text-inherit no-underline min-[1025px]:min-h-0"
         [routerLink]="loginPath"
-        ><app-brand-mark class="h-5 [--mark-side:white] [--mark-base:white]" />Clessia<span
-          class="text-[15px] font-semibold tracking-normal opacity-80"
+        ><app-brand-mark
+          class="h-5 [--mark-side:var(--zinc-900)] [--mark-base:var(--zinc-900)]"
+        />Clessia<span class="text-[15px] font-semibold tracking-normal opacity-80"
           >· 學程管家</span
         ></a
       >
@@ -51,19 +52,6 @@
       </p>
     </div>
 
-    <!-- 手機登入頁：LINE 主鍵在首屏（品牌面），不用點「登入」再開彈窗（#2621 C-49／C-53；A6 稿沒畫彈窗）。
-         桌機的鍵在右側白面，這裡不顯示 -->
-    @if (isLogin()) {
-      <div class="relative z-1 mt-5 min-[1025px]:hidden">
-        <app-login-buttons class="text-zinc-900" />
-        @if (hasProviders()) {
-          <p class="mx-0 mb-0 mt-3 text-sm leading-relaxed opacity-80">
-            第一次使用？請向補習班櫃檯索取專屬連結。
-          </p>
-        }
-      </div>
-    }
-
     <!-- 公開頁的入口是一排輕量連結，不是一份選單清單（四個項目撐不起側邊選單）。
          手機上點別頁直接落在那頁的表單面（#form）；點本頁就是移到表單面；
          登入頁的「登入」改成升起底部面板（面板在 LoginComponent 裡）。 -->
@@ -72,21 +60,33 @@
       class="relative z-1 mt-auto mb-5 flex flex-wrap gap-x-5 gap-y-2 max-[1024px]:mx-0 max-[1024px]:mt-5 max-[1024px]:mb-0 max-[1024px]:gap-x-6 max-[1024px]:gap-y-3"
     >
       @for (item of navItems(); track item.absolutePath) {
-        <a
-          class="inline-flex min-h-11 items-center border-0 border-b-2 border-solid border-transparent p-0 text-lg leading-normal font-semibold text-zinc-900 no-underline transition-[opacity,border-color] duration-150 hover:border-[rgb(26_22_20/40%)] hover:opacity-100 min-[1025px]:block min-[1025px]:min-h-0 min-[1025px]:border-b-[1.5px] min-[1025px]:pb-0.5 min-[1025px]:text-md min-[1025px]:font-medium min-[1025px]:opacity-80 min-[1025px]:pointer-coarse:py-3"
-          [routerLink]="item.absolutePath"
-          [fragment]="isMobile() ? formFragment : undefined"
-          [state]="isMobile() ? pushedState : undefined"
-          routerLinkActive="border-zinc-900! min-[1025px]:font-semibold! min-[1025px]:opacity-100!"
-          ariaCurrentWhenActive="page"
-          [routerLinkActiveOptions]="{
-            paths: 'exact',
-            queryParams: 'ignored',
-            fragment: 'ignored',
-            matrixParams: 'ignored',
-          }"
-          >{{ item.label }}</a
-        >
+        @if (isMobile() && isLogin() && item.absolutePath === loginPath) {
+          <!-- 手機登入頁的「登入」不換頁，開置中面板（#2685，同 #2031） -->
+          <button
+            type="button"
+            class="inline-flex min-h-11 cursor-pointer items-center border-0 border-b-2 border-solid border-zinc-900 bg-transparent p-0 font-[inherit] text-lg leading-normal font-semibold text-zinc-900"
+            popovertarget="login-sheet"
+            aria-current="page"
+          >
+            {{ item.label }}
+          </button>
+        } @else {
+          <a
+            class="inline-flex min-h-11 items-center border-0 border-b-2 border-solid border-transparent p-0 text-lg leading-normal font-semibold text-zinc-900 no-underline transition-[opacity,border-color] duration-150 hover:border-[rgb(26_22_20/40%)] hover:opacity-100 min-[1025px]:block min-[1025px]:min-h-0 min-[1025px]:border-b-[1.5px] min-[1025px]:pb-0.5 min-[1025px]:text-md min-[1025px]:font-medium min-[1025px]:opacity-80 min-[1025px]:pointer-coarse:py-3"
+            [routerLink]="item.absolutePath"
+            [fragment]="isMobile() ? formFragment : undefined"
+            [state]="isMobile() ? pushedState : undefined"
+            routerLinkActive="border-zinc-900! min-[1025px]:font-semibold! min-[1025px]:opacity-100!"
+            ariaCurrentWhenActive="page"
+            [routerLinkActiveOptions]="{
+              paths: 'exact',
+              queryParams: 'ignored',
+              fragment: 'ignored',
+              matrixParams: 'ignored',
+            }"
+            >{{ item.label }}</a
+          >
+        }
       }
     </nav>
 
@@ -94,6 +94,41 @@
     <p class="relative z-1 m-0 text-sm opacity-80 max-[1024px]:mt-4">
       &copy; {{ year }} {{ orgName() ?? 'Clessia' }}
     </p>
+
+    <!-- 手機登入面板（#2685）：置中 popover，點「登入」才開；內容開了才渲染，首屏沒有任何登入鍵或提示句。
+         按下登入鍵面板不收 —— 「前往 LINE...」與失敗訊息要留在眼前。 -->
+    @if (isMobile() && isLogin()) {
+      <div
+        id="login-sheet"
+        popover
+        aria-labelledby="login-sheet-title"
+        class="m-auto max-h-[calc(100%-48px)] w-[calc(100%-32px)] max-w-[400px] overflow-y-auto rounded-xl border-0 bg-white p-0 text-zinc-900 [--pop-from:scale(0.97)] backdrop:bg-[rgb(26_22_20/40%)]"
+        (toggle)="loginSheetOpen.set($any($event).newState === 'open')"
+      >
+        <div class="flex items-center gap-2 pt-4 pr-3 pb-2 pl-5">
+          <h2 id="login-sheet-title" class="m-0 text-lg font-bold">登入</h2>
+          <button
+            type="button"
+            class="ml-auto grid h-11 w-9 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-900 hover:bg-zinc-100"
+            popovertarget="login-sheet"
+            popovertargetaction="hide"
+            aria-label="關閉"
+          >
+            <i class="pi pi-times" aria-hidden="true"></i>
+          </button>
+        </div>
+        @if (loginSheetOpen()) {
+          <div class="grid gap-4 px-5 pt-2 pb-8">
+            <app-login-buttons />
+            @if (hasProviders()) {
+              <p class="m-0 text-sm leading-relaxed text-zinc-600">
+                第一次使用？請向補習班櫃檯索取專屬連結。
+              </p>
+            }
+          </div>
+        }
+      </div>
+    }
   </aside>
 
   <!-- 白面：承載表單。手機是右面，頂端一列「← 返回＋頁名」 -->
