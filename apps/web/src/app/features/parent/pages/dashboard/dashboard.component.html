@@ -51,6 +51,26 @@
         整塊換成骨架的話標題會跟著重建，appTextSwap 只記不播。待繳條是資料回來才出現的，用 appHeightFollow 滑出來。
       -->
       <div appHeightFollow appHeightFollowGrow>
+        @if (familyToday().length > 0) {
+          <!-- 全家今天（#2651 N-16）：其他孩子今天有沒有課，點名字換過去看 -->
+          <p
+            class="dashboard__family-today m-0 mt-6 flex flex-wrap items-baseline gap-x-4 text-md text-zinc-700"
+          >
+            <span>其他孩子今天</span>
+            @for (k of familyToday(); track k.id) {
+              <button
+                type="button"
+                class="dashboard__family-kid inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-md text-zinc-700 hover:underline hover:underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+                (click)="switchTo(k.id)"
+              >
+                <span class="font-semibold text-zinc-900">{{ k.name }}</span>
+                <span class="tabular-nums">{{
+                  k.todayStart ? k.todayStart + ' 有課' : '沒有課'
+                }}</span>
+              </button>
+            }
+          </p>
+        }
         @if (data() !== null && pay(); as p) {
           <div
             class="dashboard__pay mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-zinc-100 px-5 py-4"
@@ -73,6 +93,20 @@
               class="dashboard__pay-go inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-accent-vivid bg-accent-vivid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 no-underline hover:border-accent-vivid-2 hover:bg-accent-vivid-2 max-wide:w-full wide:ml-auto wide:h-9"
               >看帳單<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
             ></a>
+            @if (payNote(); as n) {
+              <!-- #2651 H10：灰帶內一行 —— 待繳含不含其他孩子、有疑問找誰 -->
+              <p class="dashboard__pay-note m-0 basis-full text-md text-zinc-700">
+                只算{{ n.name }}的帳單
+                @if (n.phone; as phone) {
+                  · 有疑問打給{{ n.campus }}
+                  <a
+                    class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px]"
+                    [href]="'tel:' + phone"
+                    >{{ phone }}</a
+                  >
+                }
+              </p>
+            }
           </div>
         }
         <!-- 其他孩子的待繳（#2621 C-19）：待繳條只算目前這個孩子，沒出現不等於全家沒欠款 -->
