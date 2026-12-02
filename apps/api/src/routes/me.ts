@@ -110,8 +110,9 @@ app.openapi(
         phone: baUser?.phone ?? null,
         birthday: staff?.birthday ?? null,
         nickname: staff ? nickname : null,
-        roles: c.get('roles'),
-        permissions: c.get('permissions'),
+        // 全部身分，不是選定身分縮過的那份（#2694）：前端靠它決定能切到哪些身分
+        roles: c.get('allRoles'),
+        permissions: c.get('allPermissions'),
         assignedCampusIds,
       },
       200,

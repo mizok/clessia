@@ -88,16 +88,32 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
     staffRows as Array<{ status: string }>,
     parentRows as Array<{ status: string }>,
   );
-  const roles = activeRoleRows.map((row) => row.role as string);
-  c.set('roles', roles);
   // 細部權限跟角色一樣**每個請求查表**（經 30 秒快取），不從 session 讀。
   // 一個人可以有多個角色，權限是它們的聯集。
-  const permissions = activeRoleRows.flatMap((row) =>
-    Array.isArray((row as { permissions?: unknown }).permissions)
-      ? ((row as { permissions: unknown[] }).permissions as string[])
-      : [],
-  );
+  const permissionsOf = (rows: typeof activeRoleRows) =>
+    rows.flatMap((row) =>
+      Array.isArray((row as { permissions?: unknown }).permissions)
+        ? ((row as { permissions: unknown[] }).permissions as string[])
+        : [],
+    );
+  const allRoles = activeRoleRows.map((row) => row.role as string);
+  // 前端目前選定的身分（見 lib/active-role.ts）。找不到或不是這個人的角色之一 → null。
+  const activeRole = resolveActiveRole(c.req.header('X-Active-Role'), allRoles);
+  c.set('activeRole', activeRole);
+  // **選定老師或家長身分 → 這個請求只帶那一個角色的授權**（#2694）：兼管理員的老師在老師端
+  // 跟純老師完全同一套範圍，不會因為 roles 裡有 admin 就拿到全校。下游 36 處
+  // `roles.includes('admin')` 都從這裡吃到縮過的值。選 admin 或沒帶 header → 不縮。
+  // 「我是誰」（/api/me 的身分切換、推播偏好）讀 allRoles／allPermissions。
+  const scopedRows =
+    activeRole === 'teacher' || activeRole === 'parent'
+      ? activeRoleRows.filter((row) => row.role === activeRole)
+      : activeRoleRows;
+  const roles = scopedRows.map((row) => row.role as string);
+  const permissions = permissionsOf(scopedRows);
+  c.set('roles', roles);
   c.set('permissions', permissions);
+  c.set('allRoles', allRoles);
+  c.set('allPermissions', permissionsOf(activeRoleRows));
   c.set('supabase', supabase);
   const assignedCampusIds = staffRows.flatMap((row) => {
     const links = (row as { staff_campuses?: { campus_id: string }[] | null }).staff_campuses;
@@ -110,10 +126,6 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
     parent: (parentRows[0] as { name?: string | null }) ?? null,
     assignedCampusIds,
   });
-
-  // 前端目前選定的身分（見 lib/active-role.ts）。找不到或不是這個人的角色之一 → null，
-  // 呼叫端（例如 announcements 的 audienceFor）退回角色陣列的既有優先序規則。
-  c.set('activeRole', resolveActiveRole(c.req.header('X-Active-Role'), roles));
 
   // 這個家長看得到哪些學生。`null` = 不是家長身分（不受限）；空陣列 = 是家長但沒有
   // 任何 parent_student_relations（什麼都看不到）。見 lib/child-scope.ts、
@@ -285,9 +297,9 @@ export const campusRequestGuard = createMiddleware<AppEnv>(async (c, next) => {
  * **fail-closed**：context 沒有 permissions（例如有人在 authMiddleware 之外掛了它）、
  * 清單是空的 —— 一律拒絕。
  *
- * **ponytail: 同時擁有 admin 與 teacher 的人，缺權限時一律拒絕，不會降級成老師身分。**
- * 真的出現「會教課的分校主任被自己的管理員權限擋在點名外面」再拆 —— 正確的解通常是
- * 補上 `basic_operations`，而不是讓授權在角色之間偷偷降級。
+ * **同時擁有 admin 與 teacher 的人**：在管理員端（或沒帶 `X-Active-Role`）缺權限一律拒絕；
+ * 在老師端 `authMiddleware` 已把這個請求縮成只有 teacher（#2694），這裡就照老師放行、
+ * 範圍交給 teacher-scope —— 是他自己選的身分，不是授權偷偷降級。
  *
  * **陣列＝任一**（#1314 D2）：聯絡紀錄是櫃台（`basic_operations`）與學生資料管理者
  * （`manage_students`）都要能記的 —— 而 KB 權限對照裡兩者互不包含（admin01 只有前者、

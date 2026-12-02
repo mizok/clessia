@@ -46,8 +46,11 @@ describe('GET /api/me —— 查詢次數（#1595 P2a）', () => {
     app.use('*', async (c, next) => {
       c.set('userId', 'u1');
       c.set('orgId', 'o1');
-      c.set('roles', ['admin', 'teacher']);
-      c.set('permissions', ['manage_students']);
+      // 在老師端打 /api/me：middleware 已把授權縮成老師（#2694），但身分切換要看全部
+      c.set('roles', ['teacher']);
+      c.set('permissions', []);
+      c.set('allRoles', ['admin', 'teacher']);
+      c.set('allPermissions', ['manage_students']);
       c.set('selfRows', selfRows);
       c.set('supabase', fakeSupabase(queried, staffNickname) as never);
       c.set('auth', {} as never); // 沒有 pool → 走 REST 那條（SQL 那條由 identity-sql spec 守）
@@ -58,7 +61,7 @@ describe('GET /api/me —— 查詢次數（#1595 P2a）', () => {
   }
 
   // REST 退路：有 staff 身分時多查自己的暱稱（#1665；正式站走 ME_EXTRAS_SQL，仍是一次往返）
-  it('只查 ba_user（＋人員的 staff.nickname）；角色、權限、名稱、生日來自 middleware；不查 profiles（#1839）', async () => {
+  it('只查 ba_user（＋人員的 staff.nickname）；角色、權限（全部身分，不是選定身分縮過的，#2694）、名稱、生日來自 middleware；不查 profiles（#1839）', async () => {
     const queried: string[] = [];
     const res = await appWith(queried, {
       staff: { display_name: '王主任', birthday: '1990-01-02' },

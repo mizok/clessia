@@ -77,7 +77,9 @@ function app(
     set('supabase', db.client);
     set('orgId', 'org-1');
     set('userId', who.userId ?? 'me');
-    set('roles', who.roles ?? ['parent']);
+    // checkRole 看全部身分（#2694）：選定身分縮過的 roles 故意給空，讀錯就 403
+    set('roles', []);
+    set('allRoles', who.roles ?? ['parent']);
     await next();
   });
   a.route('/', mePushRoute as unknown as Hono);
