@@ -488,11 +488,21 @@ export class DashboardComponent {
     return sessions.length > 0 && sessions.every((s) => s.status === 'cancelled') ? sessions : [];
   });
 
-  protected readonly rosterSummary = computed(() => {
+  /**
+   * 「要來」與「已到」只有這一份算法（#2707）：頁首那句與名冊摘要都吃它，永遠相等。
+   * 要來＝名冊上沒請假的人；已到＝名冊上已打卡的人 —— 不在應到名單的到班（沒課、他校）兩邊都不算。
+   */
+  private readonly rosterCounts = computed(() => {
     const people = this.rosterPeople();
+    return {
+      expected: people.filter((p) => p.state !== 'on_leave').length,
+      arrived: people.filter((p) => p.state === 'arrived').length,
+    };
+  });
+
+  protected readonly rosterSummary = computed(() => {
     // #2621 C-03：完整短句；請假另有一列，這裡不再寫「請假 0」
-    const arrived = people.filter((p) => p.state === 'arrived').length;
-    const expected = people.filter((p) => p.state !== 'on_leave').length;
+    const { expected, arrived } = this.rosterCounts();
     return `應到 ${expected} 位，已到 ${arrived} 位`;
   });
 
@@ -840,11 +850,12 @@ export class DashboardComponent {
     // #2621 C-02：沒有要來的人時講原因，不寫「已經到了 0 位」
     const allCancelled = sessions.length > 0 && sessions.every((s) => s.status === 'cancelled');
     if (board.mode === 'daily_checkin') {
-      if (board.expected.length === 0) {
+      const { expected, arrived } = this.rosterCounts();
+      if (expected === 0) {
         if (sessions.length === 0) return '今天沒有排課。';
         return allCancelled ? '今天的課都停了。' : '今天沒有要來的學生。';
       }
-      return `今天 ${board.expected.length} 人要來，已經到了 ${board.arrived.length} 位。`;
+      return `今天 ${expected} 人要來，已經到了 ${arrived} 位。`;
     }
     if (allCancelled) return '今天的課都停了。';
 

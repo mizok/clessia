@@ -515,6 +515,35 @@ describe('DashboardComponent（管理端）', () => {
       );
     });
 
+    it('頁首與名冊摘要同一個口徑：請假的不算要來、不在應到名單的到班不算已到（#2707）', async () => {
+      await setup({
+        mode: 'daily_checkin',
+        workbenchExpected: [
+          expectedStudent({ studentId: 'a' }),
+          expectedStudent({ studentId: 'b' }),
+          expectedStudent({ studentId: 'c' }),
+        ],
+        workbenchArrived: [
+          { studentId: 'a', checkedInAt: `${TODAY}T01:00:00Z`, checkinId: 'k1' },
+          // 沒課的人到班：不在應到名單
+          { studentId: 'outsider', checkedInAt: `${TODAY}T01:05:00Z`, checkinId: 'k2' },
+        ],
+        workbenchOnLeave: [
+          {
+            studentId: 'c',
+            studentName: '丙',
+            startDate: TODAY,
+            endDate: TODAY,
+            submittedByRole: 'parent',
+          },
+        ],
+      });
+
+      const text = el().textContent ?? '';
+      expect(text).toContain('今天 2 人要來，已經到了 1 位。');
+      expect(text).toContain('應到 2 位，已到 1 位');
+    });
+
     it('橘帶不等其他請求 —— 聚合端點一到就先渲染', async () => {
       await setup({ onlySessions: true, todaySessions: [session(), session({ eventId: 'e2' })] });
 
