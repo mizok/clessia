@@ -19,8 +19,13 @@ describe('oauthErrorFor', () => {
     const both = oauthErrorFor('signup_disabled', 'google', ['line', 'google']);
     expect(both?.message).toContain('如果你之前是用 LINE 綁定的，請改按「使用 LINE 登入」');
     expect(both?.showRegisterHint).toBe(true);
+    // #2679：改按的鍵名＝鍵上的字（一般瀏覽器是「使用 Google 帳戶登入」，不是自拼的「使用 Google 登入」）
     expect(oauthErrorFor('signup_disabled', 'line', ['line', 'google'])?.message).toContain(
-      '改按「使用 Google 登入」',
+      '改按「使用 Google 帳戶登入」',
+    );
+    // LINE 內建瀏覽器裡 Google 鍵是外開連結，改按句要指它
+    expect(oauthErrorFor('signup_disabled', 'line', ['line', 'google'], true)?.message).toContain(
+      '改按「用瀏覽器開啟，再用 Google 登入」',
     );
     expect(oauthErrorFor('signup_disabled', 'line', ['line'])?.message).not.toContain('改按');
     // 兩家都啟用時，「另一家」提示在前、櫃檯在後，且櫃檯字樣不因多一句而掉

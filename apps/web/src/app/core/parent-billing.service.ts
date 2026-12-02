@@ -63,7 +63,7 @@ export interface ParentInvoiceListResponse {
      */
     paymentInfo: Array<{ campusName: string | null; text: string }>;
     /** 在籍分校的電話（#2672），以電話去重；沒帳戶資訊時「怎麼繳」退回請洽櫃檯＋撥號 */
-    contacts: Array<{ campusName: string; phone: string }>;
+    contacts: Array<{ campusName: string; phone: string; businessHours: string | null }>;
     /** 本學期已繳（#1314 PP1）：明細掛在本期的帳單淨收；沒有涵蓋今天的收費期間 → null */
     term?: { name: string; startDate: string; endDate: string; paid: number } | null;
   };

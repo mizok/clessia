@@ -34,7 +34,11 @@ run('#1122 renewal_requests 約束', () => {
       const { rows } = await db.query<Seed>(
         `SELECT e.org_id AS org, e.student_id AS student, e.id AS enrollment,
                 (SELECT user_id FROM staff WHERE org_id = '${SEED_ORG_ID}' ORDER BY user_id LIMIT 1) AS user
-           FROM enrollments e WHERE e.org_id = '${SEED_ORG_ID}' ORDER BY e.id LIMIT 1`,
+           FROM enrollments e WHERE e.org_id = '${SEED_ORG_ID}'
+            -- 展示資料已替部分學生放了 pending 續課單；借這種學生會撞 pending_uniq（23505）
+            AND NOT EXISTS (SELECT 1 FROM renewal_requests r
+                             WHERE r.student_id = e.student_id AND r.status = 'pending')
+          ORDER BY e.id LIMIT 1`,
       );
       await fn(db, rows[0]!);
     } finally {

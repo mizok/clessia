@@ -3,7 +3,7 @@ title: 試聽申請（家長）
 summary: 已有帳號的家長為孩子申請試聽其他課程。
 category: spec
 status: active
-updated: 2026-02-13
+updated: 2026-12-03
 tags: [specs, parent, trial]
 ---
 
@@ -33,6 +33,8 @@ tags: [specs, parent, trial]
 3. 填寫方便的時段（可選）
 4. 填寫備註（可選）
 5. 確認提交
+
+**課程封面（#2695）**：課程有封面時，勾選列在勾選框右邊多一張 48px 方圖（`loading="lazy"`、`alt=""`，課名就在旁邊）；沒封面照原樣，不留空框。
 
 ### 申請紀錄列表
 

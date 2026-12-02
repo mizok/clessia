@@ -379,14 +379,38 @@ describe('GET /api/me/billing —— meta.paymentInfo（#1073）', () => {
         { id: 'c-xy', org_id: ORG, campus_id: 'cp-xy' },
       ],
       campuses: [
-        { id: 'cp-zz', org_id: ORG, name: '中正', payment_info: null, phone: '02-2311-0000' },
+        {
+          id: 'cp-zz',
+          org_id: ORG,
+          name: '中正',
+          payment_info: null,
+          phone: '02-2311-0000',
+          business_hours: ' 週一至週五 14:00–21:00 ',
+        },
         { id: 'cp-da', org_id: ORG, name: '大安', payment_info: null, phone: ' 02-2311-0000 ' },
         { id: 'cp-nn', org_id: ORG, name: '南港', payment_info: null, phone: null },
         { id: 'cp-xy', org_id: ORG, name: '信義', payment_info: null, phone: '02-2720-0000' },
       ],
     });
 
-    expect(result.contacts).toEqual([{ campusName: '中正', phone: '02-2311-0000' }]);
+    // 營業時間（#2677）：去空白帶出；沒填是 null（前端整行不畫）
+    expect(result.contacts).toEqual([
+      { campusName: '中正', phone: '02-2311-0000', businessHours: '週一至週五 14:00–21:00' },
+    ]);
+  });
+
+  it('contacts：營業時間沒填 → businessHours null', async () => {
+    const result = await run({
+      enrollments: [{ org_id: ORG, student_id: CHILD_ID, class_id: 'c-zz', status: 'active' }],
+      classes: [{ id: 'c-zz', org_id: ORG, campus_id: 'cp-zz' }],
+      campuses: [
+        { id: 'cp-zz', org_id: ORG, name: '中正', payment_info: null, phone: '02-2311-0000' },
+      ],
+    });
+
+    expect(result.contacts).toEqual([
+      { campusName: '中正', phone: '02-2311-0000', businessHours: null },
+    ]);
   });
 });
 

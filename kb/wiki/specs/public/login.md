@@ -3,7 +3,7 @@ title: 登入頁
 summary: 登入鍵（LINE 主、Google 次）；手機點「登入」開面板。這個系統沒有密碼——首次進入靠管理員發出的一次性連結，綁定 LINE／Google 之後才走這一頁。
 category: spec
 status: active
-updated: 2026-12-02
+updated: 2026-12-03
 tags: [specs, public, login, oauth, line]
 ---
 
@@ -30,7 +30,7 @@ tags: [specs, public, login, oauth, line]
   品牌面的 logo（三片＋字標）一律墨色 zinc-900，手機桌機相同。
 - **右白面（桌機；手機是第二屏，登入失敗被導回來時直接落在這裡）**：`h1 登入`、錯誤提示、登入鍵組、
   兩段說明（家長：向補習班櫃檯索取專屬連結，點開後即可綁定 LINE 或 Google；老師、行政第一次登入：向管理者索取專屬連結）。
-- **登入鍵組**依 `/api/auth-providers` 畫：LINE 在上（主）、Google 在下（次）。兩顆時多一行「請用你當初綁定的那一個登入」。
+- **登入鍵組**依 `/api/auth-providers` 畫：LINE 在上（主）、Google 在下（次）。兩顆時多一行「請用你當初綁定的那一個登入」（LINE 內建瀏覽器也畫，Google 那顆是外開連結仍是一個選項，#2679）。鍵上的字只有一份（`provider-label.ts` 的 `providerButtonLabel`），未登記訊息的「請改按『…』」引用同一份、依是否在 LINE 內指畫面上那顆鍵：一般瀏覽器「使用 Google 帳戶登入」、LINE 內「用瀏覽器開啟，再用 Google 登入」（#2679）。
   清單是空的時只有一句「登入還沒開放，請洽補習班櫃檯。」，不出現綁定說明。
   LINE 內建瀏覽器擋 Google（`disallowed_useragent`），那裡 Google 鍵換成可按的出口「用瀏覽器開啟，再用 Google 登入」（同 Google 次鍵的框，href＝目前網址加 LINE 支援的 `openExternalBrowser=1`，LINE 改用預設瀏覽器開；#2651 N-18），下面一行備援「沒有跳出去的話：點右上角 ⋯，選「用預設瀏覽器開啟」。」。iOS／Android LINE 實機行為待確認。
 - 全頁的聯絡對象統一「補習班櫃檯」。

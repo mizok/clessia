@@ -158,6 +158,13 @@ tags: [architecture, attendance, authorization, kiosk, migration]
   （`cardIssuedToday=true`：`active_card` 限台北今天發、且非空，跟「還沒換新卡」同一個 embed、同一份章節計數條件），
   再按「到班卡」重印（重印不換碼，`basic_operations` 也可以）。範圍是符合篩選的全部（#2621 C-10 取代原本「逐頁按可接受」）。
 
+## 老師先標、學生後掃（#2708）
+
+老師在到班名單按「他到了」（`source='manual'`）之後學生才掃碼：掃碼**把那筆升級成 `source='scan'`**（`checked_in_by` 清空，`checked_in_at` 不動＝保留較早的那一刻），
+回應 `alreadyCheckedIn:false`、`upgradedFromManual:true`，機台 note 寫「老師先幫你記了到班，已改為刷卡紀錄。」。
+條件式 `UPDATE … WHERE source='manual'`，並行掃碼只有一個升級得到；課堂出勤不重寫（人工標時已寫）。
+之後老師「復原」走既有規則（只撤自己標的 manual）→ 403 `NOT_YOURS`，不會把學生掃過的紀錄抹掉。反向（先掃後標）、重掃、重按都不動。
+
 ## 拒絕的替代方案
 
 - **零權限 admin 當機台**：見 1，讀端點 fail-open。

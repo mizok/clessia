@@ -27,6 +27,7 @@ const CATALOG: PublicCatalog = {
       courseName: '國小數學',
       subject: '數學',
       campusName: '信義校',
+      coverUrl: null,
       slots: [{ weekday: 3, startTime: '18:30', endTime: '20:00' }],
       remainingSeats: 2,
       fee: { amount: 4800, billingMode: 'monthly' },
@@ -40,13 +41,21 @@ const CATALOG: PublicCatalog = {
       courseName: '國小數學',
       subject: '數學',
       campusName: '信義校',
+      coverUrl: null,
       slots: [{ weekday: 6, startTime: '09:00', endTime: '11:00' }],
       remainingSeats: 0,
       fee: null,
       teacherNicknames: [],
     },
   ],
-  campuses: [{ name: '信義校', phone: '02-2345-6789', address: '台北市信義區松仁路 1 號' }],
+  campuses: [
+    {
+      name: '信義校',
+      phone: '02-2345-6789',
+      address: '台北市信義區松仁路 1 號',
+      businessHours: null,
+    },
+  ],
 };
 
 const FILLED: Partial<FormValues> = {
@@ -138,6 +147,48 @@ describe('ApplicationFormComponent', () => {
     );
   });
 
+  it('#2695 課程有封面：勾選卡多一張圖；沒封面的卡沒有 img（試聽與報名都是）', async () => {
+    const withCover = {
+      ...CATALOG,
+      data: [
+        ...CATALOG.data.map((c) =>
+          c.classId === 'c1'
+            ? { ...c, coverUrl: 'http://sb/storage/v1/object/public/media/o/courses/k/a.png' }
+            : c,
+        ),
+        // 另一門沒封面的課：試聽合成課程後也要有一列沒有 img（#2700 退件）
+        {
+          ...CATALOG.data[0]!,
+          classId: 'c9',
+          className: '國小英文 A 班',
+          courseId: 'co9',
+          courseName: '國小英文',
+          subject: '英文',
+          coverUrl: null,
+        },
+      ],
+    };
+    for (const kind of ['trial', 'enrollment'] as const) {
+      TestBed.resetTestingModule();
+      const { fixture } = await setup(kind, { catalog: vi.fn().mockResolvedValue(withCover) });
+      const labels = [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll(
+          'label:has(input[type=checkbox])',
+        ),
+      ].filter((l) => !l.textContent!.includes('同意'));
+      const srcs = labels.map((l) => l.querySelector('img')?.getAttribute('src') ?? null);
+      // 試聽：c1、c2 同一門課合成一列（取第一個班的封面）、國小英文一列沒圖；報名：c1 有圖、c2 與 c9 沒有
+      expect(srcs).toEqual(
+        kind === 'trial'
+          ? ['http://sb/storage/v1/object/public/media/o/courses/k/a.png', null]
+          : ['http://sb/storage/v1/object/public/media/o/courses/k/a.png', null, null],
+      );
+      const img = labels.find((l) => l.querySelector('img'))!.querySelector('img');
+      expect(img?.getAttribute('loading')).toBe('lazy');
+      expect([img?.getAttribute('width'), img?.getAttribute('height')]).toEqual(['48', '48']);
+    }
+  });
+
   it('報名：每班一列；老師暱稱有才寫；額滿寫「已額滿 · 勾選即登記候補」', async () => {
     const { text } = await setup('enrollment');
 
@@ -171,6 +222,37 @@ describe('ApplicationFormComponent', () => {
     expect(
       (fixture.nativeElement as HTMLElement).querySelectorAll('[data-invalid="true"]').length,
     ).toBeGreaterThan(3);
+  });
+
+  it('#2677 結果畫面：分校填了營業時間 → 電話下面寫一行；沒填 → 沒有那一行', async () => {
+    const withHours = {
+      ...CATALOG,
+      campuses: [{ ...CATALOG.campuses[0], businessHours: '週一至週五 14:00–21:00' }],
+    };
+    const first = await setup('trial', { catalog: vi.fn().mockResolvedValue(withHours) });
+    first.fill({ preferredTimes: '週六下午' });
+    first.c.toggleTarget('co1', true);
+    await first.c.submit();
+    await first.settle();
+    expect(first.text()).toContain('週一至週五 14:00–21:00');
+    expect(
+      (first.fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="campus-hours"]')
+        ?.textContent?.trim(),
+    ).toBe('週一至週五 14:00–21:00');
+    TestBed.resetTestingModule();
+
+    const second = await setup('trial');
+    second.fill({ preferredTimes: '週六下午' });
+    second.c.toggleTarget('co1', true);
+    await second.c.submit();
+    await second.settle();
+    expect(second.text()).toContain('02-2345-6789');
+    // 沒填：整行不畫（不是畫一個空的）
+    expect(
+      (second.fixture.nativeElement as HTMLElement).querySelector('[data-testid="campus-hours"]'),
+    ).toBeNull();
+    expect(second.text()).not.toContain('未提供');
   });
 
   it('填好送出：帶 ALTCHA 解答送出，換成結果畫面（摘要、電話、地址）', async () => {

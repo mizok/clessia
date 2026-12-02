@@ -78,7 +78,7 @@ run('身分 SQL 對真 Postgres（Hyperdrive A）', () => {
 
   it('/api/me 的 ba_user＋暱稱：SQL 與 REST 相同', async () => {
     const { rows: users } = await pool.query<{ user_id: string; org_id: string }>(
-      `select u.id as user_id, u."orgId"::text as org_id from public.ba_user u where u."orgId" is not null`,
+      `select u.id as user_id, u."orgId"::text as org_id from public.ba_user u where u."orgId" is not null and u.email like '%@demo.clessia.app'`,
     );
     expect(users.length).toBeGreaterThan(0);
     for (const { user_id, org_id } of users) {

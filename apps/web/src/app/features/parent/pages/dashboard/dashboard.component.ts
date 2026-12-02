@@ -183,7 +183,12 @@ export class DashboardComponent implements OnInit {
   protected readonly payNote = computed(() => {
     if (!this.childScope.canSwitch()) return null;
     const s = this.data()?.sessions?.find((x) => x.campusPhone);
-    return { name: this.childName(), campus: s?.campusName ?? '', phone: s?.campusPhone ?? null };
+    return {
+      name: this.childName(),
+      campus: s?.campusName ?? '',
+      phone: s?.campusPhone ?? null,
+      hours: s?.campusBusinessHours ?? null,
+    };
   });
   protected readonly lessons = computed(() => {
     const sessions = this.data()?.sessions;

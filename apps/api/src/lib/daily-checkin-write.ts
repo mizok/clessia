@@ -50,6 +50,8 @@ export async function writeDailyCheckin(
       error: null;
       checkin: Record<string, unknown>;
       alreadyCheckedIn: boolean;
+      /** 這次掃碼把先前的人工標記升級成掃碼紀錄（#2708）；這種情況 `alreadyCheckedIn` 是 false */
+      upgradedFromManual: boolean;
       enrollmentRows: DailyCheckinEnrollment[];
       coveredByLeave: (session: SessionWindow) => boolean;
       eventIds: string[];
@@ -77,7 +79,8 @@ export async function writeDailyCheckin(
     )
     .select();
   let checkin = inserted?.[0] as Record<string, unknown> | undefined;
-  const alreadyCheckedIn = !insertError && !checkin;
+  let alreadyCheckedIn = !insertError && !checkin;
+  let upgradedFromManual = false;
   let error = insertError;
   if (!error && !checkin) {
     const existing = await supabase
@@ -92,6 +95,25 @@ export async function writeDailyCheckin(
   }
 
   if (error || !checkin) return { error: { message: error?.message } };
+
+  // 老師先標「他到了」、學生之後才掃碼（#2708）：掃碼是更強的證據，把那筆升級成掃碼紀錄 ——
+  // 否則學生的這次掃碼被當重掃吞掉，老師之後「復原」會連他掃過的紀錄一起抹掉。
+  // 到班時間不動（人工標的一定比現在早，等於保留較早的）；課堂出勤人工標時就寫過了。
+  // 條件式更新（`source = 'manual'`）：並行的兩次掃碼只有一個升級得到。
+  if (alreadyCheckedIn && input.source === 'scan' && checkin['source'] === 'manual') {
+    const { data: upgraded } = await supabase
+      .from('daily_checkins')
+      .update({ source: 'scan', checked_in_by: null })
+      .eq('id', checkin['id'] as string)
+      .eq('org_id', orgId)
+      .eq('source', 'manual')
+      .select();
+    if (upgraded && upgraded.length > 0) {
+      checkin = upgraded[0] as Record<string, unknown>;
+      alreadyCheckedIn = false;
+      upgradedFromManual = true;
+    }
+  }
 
   // 2. 課堂模式（per_session）：打卡只記到班時間，不直接完成課堂出勤，由管理員或老師逐堂點名
   //    （rules/attendance-rules.md 1.2，#1099）。原本整支沒讀模式，兩種模式都替課堂寫 present。
@@ -206,7 +228,15 @@ export async function writeDailyCheckin(
     }
   }
 
-  return { error: null, checkin, alreadyCheckedIn, enrollmentRows, coveredByLeave, eventIds };
+  return {
+    error: null,
+    checkin,
+    alreadyCheckedIn,
+    upgradedFromManual,
+    enrollmentRows,
+    coveredByLeave,
+    eventIds,
+  };
 }
 
 /**

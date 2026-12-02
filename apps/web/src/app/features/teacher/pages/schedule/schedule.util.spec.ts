@@ -286,11 +286,22 @@ describe('daySummary（週條每日彙總）', () => {
     ).toEqual({ count: 1, tone: 'done' });
   });
 
-  it('還沒上的課 → pending', () => {
+  it('#2681 還沒上完的課不給點（點只講已經有答案的出勤），堂數照算', () => {
     expect(daySummary([session({ eventDate: '2026-09-05' })], now, true)).toEqual({
       count: 1,
-      tone: 'pending',
+      tone: null,
     });
+    // 同一天有一堂上完已點、一堂還沒上 → 點講上完那堂
+    expect(
+      daySummary(
+        [
+          session({ eventDate: '2026-08-31', takenAt: '2026-08-31T12:00:00Z', sessionId: 'a' }),
+          session({ eventDate: '2026-09-05', sessionId: 'b' }),
+        ],
+        now,
+        true,
+      ).tone,
+    ).toBe('done');
   });
 
   it('只有停課 → inactive，但堂數照算（它還在你的課表上）', () => {
@@ -585,7 +596,8 @@ describe('日到班的課（#1314 TS3）', () => {
   it('橘帶「待點名」與週條的點不算日到班的課', () => {
     const now = new Date('2026-09-01T08:00:00');
     expect(weekAnchor([daily(), session({})], now).overdue).toBe(1);
-    expect(daySummary([daily()], now, true).tone).toBe('done');
+    // #2681：日到班的堂不點名，週條不給點（原本給「done」綠點，跟點完名同一顆）
+    expect(daySummary([daily()], now, true)).toEqual({ count: 1, tone: null });
   });
 
   it('isDailyCheckin 只看後端給的模式', () => {

@@ -36,6 +36,8 @@ export interface ParentSession {
   usesContactBook: boolean;
   /** 這堂課分校的電話（#1100 #44）；只會是孩子有報名的分校 */
   campusPhone: string | null;
+  /** 分校營業時間（#2677）；null = 沒填 */
+  campusBusinessHours: string | null;
   /** 排課時段指定的教室（#1796）；手動加的堂、補課、沒指定 → null */
   classroomName: string | null;
   teacherName: string | null;

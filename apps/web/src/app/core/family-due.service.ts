@@ -21,6 +21,8 @@ export interface ChildDue {
    * 課表讀不到 → undefined（首頁那行略過他，不說成「沒有課」）
    */
   readonly todayStart?: string | null;
+  /** 今天有課、而且沒停課的每一堂都請假（#2693）：首頁那行寫「請假」不寫「沒有課」 */
+  readonly todayLeave?: boolean;
 }
 
 /**
@@ -60,25 +62,32 @@ export class FamilyDueService {
       kids.map((k) =>
         forkJoin({
           bill: billing.list({ childId: k.id, page: 1, pageSize: 1 }),
-          todayStart: sessions.list(k.id, today, today).pipe(
-            map(
-              (r) =>
-                r.data
-                  .filter((s) => s.date === today && s.status !== 'cancelled' && s.startTime)
-                  .map((s) => s.startTime!.slice(0, 5))
-                  .sort()[0] ?? null,
-            ),
+          today: sessions.list(k.id, today, today).pipe(
+            map((r) => {
+              const live = r.data.filter((s) => s.date === today && s.status !== 'cancelled');
+              // 請假的堂不算「有課」（#2693）：出缺席頁說請假，這裡就不能說幾點有課
+              const attending = live.filter((s) => s.attendance?.status !== 'on_leave');
+              return {
+                start:
+                  attending
+                    .filter((s) => s.startTime)
+                    .map((s) => s.startTime!.slice(0, 5))
+                    .sort()[0] ?? null,
+                leave: live.length > 0 && attending.length === 0,
+              };
+            }),
             catchError(() => of(undefined)),
           ),
         }).pipe(
-          map(({ bill: r, todayStart }): ChildDue => ({
+          map(({ bill: r, today: t }): ChildDue => ({
             id: k.id,
             name: k.name,
             totalDue: r.meta.totalDue,
             pending: r.meta.counts.pending,
             overdueSince: r.meta.overdueSince,
             paymentInfo: r.meta.paymentInfo,
-            todayStart,
+            todayStart: t?.start,
+            todayLeave: t?.leave,
           })),
           catchError(() => of(null)),
         ),
