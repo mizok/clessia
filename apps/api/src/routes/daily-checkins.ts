@@ -3,7 +3,7 @@ import { waitUntilFrom } from '../lib/wait-until';
 import type { AppEnv } from '../index';
 import { enrolledClassIdsOn } from '../lib/enrolled-events';
 import { isCancelledSession } from '../lib/cancelled-session';
-import { writeDailyCheckin } from '../lib/daily-checkin-write';
+import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
 import { assertAttendanceWindow } from '../lib/attendance-window-check';
 import { logAudit } from '../utils/audit';
 import { getCampusScope, isCampusAllowed } from '../lib/campus-scope';
@@ -384,38 +384,14 @@ app.openapi(
       return c.json({ error: '已超過補登期限，請聯繫管理員' }, 403);
     }
 
-    // 打卡當天在這個分校的事件 —— 跟寫入時同一組條件（#178），
-    // 否則會刪不乾淨或刪到別人的
-    let eventsQuery = supabase
-      .from('events')
-      .select('id')
-      .eq('org_id', orgId)
-      .eq('event_date', checkinDate);
-
-    const campusId = (row['campus_id'] as string | null) ?? null;
-    if (campusId) eventsQuery = eventsQuery.eq('campus_id', campusId);
-
-    const { data: events } = await eventsQuery;
-    const eventIds = ((events ?? []) as Array<{ id: string }>).map((event) => event.id);
-
-    let attendanceRecordsRemoved = 0;
-    if (eventIds.length > 0) {
-      // **只刪掉打卡寫出來的那些**（`recorded_by_role = 'system'` + `present`）——
-      // 老師事後手動改過的不能被一次取消打卡抹掉
-      const { data: removed } = await supabase
-        .from('attendance_records')
-        .delete()
-        .eq('org_id', orgId)
-        .eq('student_id', studentId)
-        .eq('status', 'present')
-        .eq('recorded_by_role', 'system')
-        .in('event_id', eventIds)
-        .select('id');
-
-      attendanceRecordsRemoved = ((removed ?? []) as unknown[]).length;
-    }
-
-    await supabase.from('daily_checkins').delete().eq('id', id).eq('org_id', orgId);
+    // 刪法（只刪打卡推算出來的出勤、再刪打卡）與老師端「復原」共用一支（#2651 N-14）
+    const { attendanceRecordsRemoved } = await removeDailyCheckin(supabase, {
+      orgId,
+      id,
+      studentId,
+      checkinDate,
+      campusId: checkinCampusId,
+    });
 
     logAudit(
       supabase,

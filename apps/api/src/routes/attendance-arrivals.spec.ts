@@ -74,6 +74,8 @@ function fakeDb(rows: Rows, failures: Failures | readonly string[] = {}) {
   const f: Failures = Array.isArray(failures) ? { failing: failures } : (failures as Failures);
   const failing = f.failing ?? [];
   const writes: Array<{ table: string; payload: unknown }> = [];
+  /** 被刪的表（依呼叫順序）；刪除之後的 `.select()` 回這張表的 fixture 列，當作被刪掉的那些 */
+  const deletes: string[] = [];
   const make = (table: string) => {
     const data = rows[table] ?? [];
     // `maybeSingle` 照 eq 條件挑列 —— 只比列上有的欄位（多數 fixture 只填了要測的那幾欄）
@@ -91,6 +93,10 @@ function fakeDb(rows: Rows, failures: Failures | readonly string[] = {}) {
             : { data: picked()[0] ?? null, error: null },
         ),
       single: () => Promise.resolve({ data: data[0] ?? null, error: null }),
+      delete: () => {
+        deletes.push(table);
+        return builder;
+      },
       insert: (payload: unknown) => {
         writes.push({ table, payload });
         return Promise.resolve({ error: null });
@@ -127,7 +133,12 @@ function fakeDb(rows: Rows, failures: Failures | readonly string[] = {}) {
     });
     return builder;
   };
-  return { from: (table: string) => make(table), writes, pool: arrivalsPool(rows, failing) };
+  return {
+    from: (table: string) => make(table),
+    writes,
+    deletes,
+    pool: arrivalsPool(rows, failing),
+  };
 }
 
 async function call(
@@ -180,9 +191,11 @@ async function call(
       alreadyCheckedIn?: boolean;
       checkedInAt?: string;
       checkInSource?: string | null;
+      attendanceRecordsRemoved?: number;
       students?: Array<{ checkedInAt: string | null; checkInSource?: string | null }>;
     } | null,
     writes: db.writes,
+    deletes: db.deletes,
   };
 }
 
@@ -694,5 +707,111 @@ describe('annotateArrivals —— 查詢條件與計數', () => {
     const db = filteringDb({ ...base, enrollments: [enr('s1')] }, ['daily_checkins']);
     const r = await annotateArrivals(db as never, poolOf(db), ORG, [sess()]);
     expect(r.error).not.toBeNull();
+  });
+});
+
+describe('DELETE /roster/{eventId}/check-in/{studentId} —— 復原「他到了」（#2651 N-14、#2626）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(`${TODAY}T04:00:00Z`)); // 台北 12:00
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** 我剛標的那一筆（替身的 userId 是 'caller'） */
+  const mine = (over: Record<string, unknown> = {}) => ({
+    id: 'checkin-1',
+    student_id: STUDENT,
+    checkin_date: TODAY,
+    campus_id: A,
+    source: 'manual',
+    checked_in_by: 'caller',
+    ...over,
+  });
+  const undo = (rows: Rows, roles?: string[], scope?: string[] | null) =>
+    call(rows, { method: 'DELETE', path: `/roster/${EVENT}/check-in/${STUDENT}`, roles, scope });
+
+  it('自己當天標的人工到班 → 200，先刪推算出來的出勤、再刪打卡，稽核 checkin_undo', async () => {
+    const r = await undo(
+      happy({
+        daily_checkins: [mine()],
+        attendance_records: [{ id: 'ar-1' }],
+      }),
+    );
+    expect(r.status).toBe(200);
+    expect(r.json?.attendanceRecordsRemoved).toBe(1);
+    expect(r.deletes).toEqual(['attendance_records', 'daily_checkins']);
+    const audit = r.writes.find((w) => w.table === 'audit_logs');
+    expect(audit?.payload).toMatchObject({ action: 'checkin_undo' });
+  });
+
+  it('掃碼的 → 403 NOT_YOURS，不刪', async () => {
+    const r = await undo(happy({ daily_checkins: [mine({ source: 'scan' })] }));
+    expect(r.status).toBe(403);
+    expect(r.json?.code).toBe('NOT_YOURS');
+    expect(r.deletes).toHaveLength(0);
+  });
+
+  it('別人（行政或別的老師）標的 → 403 NOT_YOURS，不刪', async () => {
+    const r = await undo(happy({ daily_checkins: [mine({ checked_in_by: OTHER })] }));
+    expect(r.status).toBe(403);
+    expect(r.json?.code).toBe('NOT_YOURS');
+    expect(r.deletes).toHaveLength(0);
+  });
+
+  it('他今天沒有到班紀錄 → 404', async () => {
+    const r = await undo(happy());
+    expect(r.status).toBe(404);
+    expect(r.deletes).toHaveLength(0);
+  });
+
+  it('不是當天的課 → 403 NOT_TODAY', async () => {
+    const r = await undo(
+      happy({
+        events: [{ id: EVENT, event_date: '2026-04-05', campus_id: A }],
+        daily_checkins: [mine({ checkin_date: '2026-04-05' })],
+      }),
+    );
+    expect(r.status).toBe(403);
+    expect(r.json?.code).toBe('NOT_TODAY');
+    expect(r.deletes).toHaveLength(0);
+  });
+
+  it('不是自己任課的課 → 403 FORBIDDEN；行政負責點名 → 403 NOT_RESPONSIBLE', async () => {
+    const notMine = await undo(
+      happy({
+        sessions: [{ teacher_id: OTHER, schedules: { teacher_id: OTHER } }],
+        daily_checkins: [mine()],
+      }),
+    );
+    expect(notMine.json?.code).toBe('FORBIDDEN');
+    const admin = await undo(
+      happy({
+        organizations: [{ attendance_responsible: 'admin', attendance_mode: 'per_session' }],
+        daily_checkins: [mine()],
+      }),
+    );
+    expect(admin.json?.code).toBe('NOT_RESPONSIBLE');
+    expect([...notMine.deletes, ...admin.deletes]).toHaveLength(0);
+  });
+
+  it('分校是隨堂點名 → 409 NOT_DAILY_CHECKIN', async () => {
+    const r = await undo(
+      happy({
+        campuses: [{ id: A, attendance_mode: 'per_session' }],
+        daily_checkins: [mine()],
+      }),
+    );
+    expect(r.status).toBe(409);
+    expect(r.json?.code).toBe('NOT_DAILY_CHECKIN');
+  });
+
+  it('讀到班紀錄失敗 → 500，不刪', async () => {
+    const r = await call(happy({ daily_checkins: [mine()] }), {
+      method: 'DELETE',
+      path: `/roster/${EVENT}/check-in/${STUDENT}`,
+      failingSingle: ['daily_checkins'],
+    });
+    expect(r.status).toBe(500);
+    expect(r.deletes).toHaveLength(0);
   });
 });

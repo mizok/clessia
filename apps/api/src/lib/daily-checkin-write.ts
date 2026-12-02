@@ -208,3 +208,51 @@ export async function writeDailyCheckin(
 
   return { error: null, checkin, alreadyCheckedIn, enrollmentRows, coveredByLeave, eventIds };
 }
+
+/**
+ * 取消一筆到班打卡，連同它推算出來的出勤一起刪（#2651 N-14 從管理端 `DELETE /api/daily-checkins/:id` 抽出）。
+ *
+ * **兩個入口共用這一份**：管理端取消打卡，以及老師在到班名單上「復原」自己剛按的「他到了」。
+ * 刪法各寫一份的話，「哪些出勤算打卡寫出來的」遲早會有兩個答案。授權同樣不在這裡。
+ *
+ * 衍生的出勤紀錄**刪掉，不改成 `absent`** —— `attendance-rules.md` 第 6 節：沒有紀錄 ≠ 缺席。
+ * **只刪打卡寫出來的那些**（`recorded_by_role = 'system'` + `present`）—— 老師事後手動改過的不能被抹掉。
+ * 事件範圍跟寫入時同一組條件（#178）：當天、打卡有記分校就只看那個分校。
+ */
+export async function removeDailyCheckin(
+  supabase: SupabaseClient,
+  input: {
+    orgId: string;
+    id: string;
+    studentId: string;
+    checkinDate: string;
+    campusId: string | null;
+  },
+): Promise<{ attendanceRecordsRemoved: number }> {
+  let eventsQuery = supabase
+    .from('events')
+    .select('id')
+    .eq('org_id', input.orgId)
+    .eq('event_date', input.checkinDate);
+  if (input.campusId) eventsQuery = eventsQuery.eq('campus_id', input.campusId);
+
+  const { data: events } = await eventsQuery;
+  const eventIds = ((events ?? []) as Array<{ id: string }>).map((event) => event.id);
+
+  let attendanceRecordsRemoved = 0;
+  if (eventIds.length > 0) {
+    const { data: removed } = await supabase
+      .from('attendance_records')
+      .delete()
+      .eq('org_id', input.orgId)
+      .eq('student_id', input.studentId)
+      .eq('status', 'present')
+      .eq('recorded_by_role', 'system')
+      .in('event_id', eventIds)
+      .select('id');
+    attendanceRecordsRemoved = ((removed ?? []) as unknown[]).length;
+  }
+
+  await supabase.from('daily_checkins').delete().eq('id', input.id).eq('org_id', input.orgId);
+  return { attendanceRecordsRemoved };
+}
