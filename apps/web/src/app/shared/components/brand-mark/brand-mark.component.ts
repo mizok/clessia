@@ -7,7 +7,7 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
  * 圓角用「每條邊沿法線內縮 r、再用 2r 寬的 round-join stroke 補回」做（等距內縮，不是往質心縮，縫才會等寬）。
  * 顏色只有兩種（使用者 11-30：所有地方的 logo 顏色要一致）：
  *   預設＝app icon 同色：--mark-side 側面 zinc-700、--mark-base 底面品牌橘，淺色底直接用，不要覆寫；
- *   深色或橘色底上把兩個變數都給 white（三片全白），這是唯一允許的變體。不要再調出第三種配色。
+ *   深色底上把兩個變數都給 white（三片全白）；公開頁橘色面板給 var(--zinc-900)（三片全墨，擁有者 12-02，R5 例外）。不要再調出第三種配色。
  * 尺寸由父層的 class 給（例：`class="h-6"`），svg 自己撐寬。
  */
 @Component({
