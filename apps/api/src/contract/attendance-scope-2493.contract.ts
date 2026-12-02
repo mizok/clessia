@@ -7,6 +7,7 @@
 // scope-contract: PATCH /api/attendance/:id
 // scope-contract: POST /api/attendance/roster/:eventId/cancel-leave
 // scope-contract: POST /api/attendance/roster/:eventId/check-in
+// scope-contract: DELETE /api/attendance/roster/:eventId/check-in/:studentId
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -20,7 +21,7 @@ import { getCurrentTaipeiDateString } from '../lib/taipei-date';
  * 盤點時範圍已 OK（讀取用 `applyCampusFilter`，寫入與名單用 `resourceCampusAllowed` 比課堂的分校），這裡把它釘住。
  *
  * fixture：C1、C2；C2 班今天一堂課（含 event）、只在 C2 報名的「二校生」在那堂有一筆缺席紀錄。管理員只被指派 C1。
- * 受限 C1：三支列表讀不到那堂／那筆；名單 404；新增、批次點名、改單筆、取消請假、到班打卡一律 403，紀錄沒變。
+ * 受限 C1：三支列表讀不到那堂／那筆；名單 404；新增、批次點名、改單筆、取消請假、到班打卡、復原到班一律 403，紀錄沒變。
  * 範圍內放：C1 也有一堂一樣的課，受限 C1 對它讀得到、五支寫入照常；不受限對 C2 也照常。
  * 「照常」＝讀取 200、寫入 2xx；取消請假回 404「這個學生當天沒有請假」（找到課堂、過了範圍）。
  */
@@ -229,6 +230,8 @@ run('#2493 出勤舊端點看分校範圍', () => {
     ['PATCH', `/${record}`, { status: 'present', note: '改了' }],
     ['POST', `/roster/${event}/cancel-leave`, { studentId: who }],
     ['POST', `/roster/${event}/check-in`, { studentId: who }],
+    // #2651 N-14：復原剛才那一筆（同一個呼叫者標的人工到班）；範圍外同樣 403
+    ['DELETE', `/roster/${event}/check-in/${who}`, undefined],
   ];
   /** 過得了範圍：寫入 2xx；取消請假的正確結果是 404「這個學生當天沒有請假」（找到了課堂、他沒請假） */
   const expectPasses = async (scope: 'all' | 'c1', writes: Array<[string, string, unknown]>) => {

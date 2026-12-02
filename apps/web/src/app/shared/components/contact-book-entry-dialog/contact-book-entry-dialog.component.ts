@@ -18,6 +18,15 @@ export interface EntryDraft {
   entryDate: string;
 }
 
+/**
+ * 按「寫入，下一位」時 close 的值（#2651 N-13）。只有傳了 `nextName` 的開啟方（老師端名單）會收到；
+ * 一般存檔仍回裸的 entry，管理端不受影響。
+ */
+export interface EntrySavedNext {
+  readonly entry: ContactBookEntry;
+  readonly next: true;
+}
+
 /** 後端的 `content` 上限是 5000（`UpsertSchema`），前端擋在同一個數字上 */
 const MAX_CONTENT = 5000;
 
@@ -86,6 +95,8 @@ export class ContactBookEntryDialogComponent {
   protected readonly draft = signal<EntryDraft | null>(this.config.data.draft ?? null);
 
   protected readonly content = signal(this.config.data.entry?.content ?? '');
+  /** 名單上下一位還沒寫的人（#2651 N-13）；沒傳就沒有「寫入，下一位」 */
+  protected readonly nextName: string | null = this.config.data.nextName ?? null;
   protected readonly saving = signal(false);
 
   protected readonly isNew = computed(() => this.entry() === null);
@@ -111,7 +122,7 @@ export class ContactBookEntryDialogComponent {
     return this.content().trim() !== original;
   });
 
-  protected save(): void {
+  protected save(andNext = false): void {
     const content = this.content().trim();
 
     if (!content) {
@@ -138,7 +149,9 @@ export class ContactBookEntryDialogComponent {
             detail: `${updated.studentName ?? ''} ${updated.entryDate} 的聯絡簿已更新`,
           });
           // 這支回的是裸的 entry，不是 { data } —— 直接就是最新的它
-          this.ref.close(updated);
+          this.ref.close(
+            andNext ? ({ entry: updated, next: true } satisfies EntrySavedNext) : updated,
+          );
         },
         error: (err) => {
           this.messageService.add({

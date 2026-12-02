@@ -1,8 +1,12 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, Injector, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
-import { filter } from 'rxjs';
+import { catchError, filter, of, timeout } from 'rxjs';
 import { AuthService } from './auth.service';
 import { ChildrenService, type Child } from './children.service';
+import { FamilyDueService, pickDefaultChild } from './family-due.service';
+
+/** 開 app 選預設孩子時，等全家摘要最多這麼久；超時就用上次看的，晚到不再切（計畫席裁 2） */
+export const DEFAULT_CHILD_WAIT_MS = 1500;
 
 /**
  * 上次選的孩子（#2449）：重新整理／重開 app 不回到第一個。key 帶 user id，換帳號不沿用。
@@ -33,6 +37,7 @@ export class ChildScopeService {
   private readonly childrenService = inject(ChildrenService);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly injector = inject(Injector);
 
   private readonly _children = signal<Child[]>([]);
   private readonly _activeChildId = signal<string | null>(null);
@@ -76,15 +81,31 @@ export class ChildScopeService {
     this._loading.set(true);
     this.childrenService.list().subscribe({
       next: (res) => {
-        this._children.set(res.data);
-        if (this._activeChildId() === null && res.data.length > 0) {
-          // 存著的孩子還在清單（沒被解除綁定）就選它，不然第一個
-          const saved = readSaved(this.auth.user()?.id);
-          this._activeChildId.set(res.data.find((c) => c.id === saved)?.id ?? res.data[0].id);
+        const kids = res.data;
+        const saved = readSaved(this.auth.user()?.id);
+        const settle = (pick: string | null) => {
+          this._children.set(kids);
+          if (this._activeChildId() === null && kids.length > 0) {
+            // 存著的孩子還在清單（沒被解除綁定）就選它，不然第一個
+            this._activeChildId.set(pick ?? kids.find((c) => c.id === saved)?.id ?? kids[0].id);
+          }
+          this._status.set('ready');
+          this._loading.set(false);
+          this.applyRequestedChild();
+        };
+        // #2651 N-16：多孩子、網址沒指定孩子 → 先看全家摘要，有逾期／今天有課的優先（只在開 app 時）
+        if (kids.length < 2 || this.requestedChildId !== null || this._activeChildId() !== null) {
+          settle(null);
+          return;
         }
-        this._status.set('ready');
-        this._loading.set(false);
-        this.applyRequestedChild();
+        this.injector
+          .get(FamilyDueService)
+          .summarize(kids)
+          .pipe(
+            timeout(DEFAULT_CHILD_WAIT_MS),
+            catchError(() => of(null)),
+          )
+          .subscribe((rows) => settle(rows ? pickDefaultChild(kids, rows, saved) : null));
       },
       error: () => {
         this._status.set('failed');
