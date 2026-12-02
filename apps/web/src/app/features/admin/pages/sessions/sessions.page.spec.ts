@@ -1155,7 +1155,7 @@ describe('SessionsPage', () => {
     }>;
     const shape = items.map((i) => (i.separator ? '|' : i.label));
     expect(shape).toEqual([
-      '查看異動紀錄',
+      '這堂的異動',
       '管理出勤狀況',
       '|',
       '調課',
@@ -1190,14 +1190,15 @@ describe('SessionsPage', () => {
         }
       ).sessionsActionsService;
 
-    it('停課那堂的選單叫「恢復上課」（紅字、最後一組），不是「取消停課」', () => {
+    it('停課那堂的選單叫「恢復上課」（最後一組、不標紅：#2651 N-4），不是「取消停課」', () => {
       const items = menuFor(cancelled()) as Array<{
         label?: string;
         danger?: boolean;
         separator?: boolean;
       }>;
       expect(items.map((i) => i.label)).not.toContain('取消停課');
-      expect(items.at(-1)).toEqual(expect.objectContaining({ label: '恢復上課', danger: true }));
+      expect(items.at(-1)).toEqual(expect.objectContaining({ label: '恢復上課' }));
+      expect(items.at(-1)!.danger).toBeFalsy();
       expect(items.at(-2)?.separator).toBe(true);
     });
 
@@ -1218,7 +1219,7 @@ describe('SessionsPage', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
-    it('停課成功的 toast 指向「加開一堂補課」（C-08）', () => {
+    it('停課成功的 toast 指向「加開補課」（C-08；#2651 統一名稱）', () => {
       open('refresh');
       vi.spyOn(
         component as unknown as { loadSessions: () => void },
@@ -1229,7 +1230,7 @@ describe('SessionsPage', () => {
       expect(add).toHaveBeenCalledWith(
         expect.objectContaining({
           summary: '已停課。',
-          detail: '要補這一堂，到停課那堂的 ⋯ 選「加開一堂補課」。',
+          detail: '要補這一堂，按停課那堂的「加開補課」。',
         }),
       );
     });
@@ -1262,8 +1263,8 @@ describe('SessionsPage', () => {
     });
   });
 
-  // #1314 S7：停課那堂「加開一堂補課」—— 已經有補課的不再出現；關窗結果決定提示
-  describe('加開一堂補課（#1314 S7）', () => {
+  // #1314 S7：停課那堂「加開補課」—— 已經有補課的不再出現；關窗結果決定提示
+  describe('加開補課（#1314 S7）', () => {
     const openSpy = (result: unknown) =>
       vi
         .spyOn(
@@ -1275,9 +1276,9 @@ describe('SessionsPage', () => {
 
     it('停課、還沒補的那堂才有；已排定的、已經有補課的沒有', () => {
       expect(menuFor(makeSession({ status: 'cancelled' })).map((i) => i.label)).toContain(
-        '加開一堂補課',
+        '加開補課',
       );
-      expect(menuFor(makeSession()).map((i) => i.label)).not.toContain('加開一堂補課');
+      expect(menuFor(makeSession()).map((i) => i.label)).not.toContain('加開補課');
       expect(
         menuFor(
           makeSession({
@@ -1285,7 +1286,7 @@ describe('SessionsPage', () => {
             madeUpBy: { id: 'y', sessionDate: '2026-09-10', status: 'scheduled' },
           }),
         ).map((i) => i.label),
-      ).not.toContain('加開一堂補課');
+      ).not.toContain('加開補課');
     });
 
     it.each([
@@ -1295,7 +1296,7 @@ describe('SessionsPage', () => {
       const spy = openSpy({ date: '2026-10-09', linked });
       const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
       const session = makeSession({ status: 'cancelled' });
-      menuFor(session).find((i) => i.label === '加開一堂補課')!.command!();
+      menuFor(session).find((i) => i.label === '加開補課')!.command!();
       expect(spy).toHaveBeenCalledWith(
         SessionAddMakeupDialogComponent,
         expect.objectContaining({ data: expect.objectContaining({ session }) }),
@@ -1342,7 +1343,7 @@ describe('SessionsPage', () => {
         contextMenuItems: () => Array<{ label?: string; command?: () => void }>;
       }
     ).contextMenuItems();
-    const detailItem = menuItems.find((item) => item.label === '查看異動紀錄');
+    const detailItem = menuItems.find((item) => item.label === '這堂的異動');
 
     expect(detailItem).toBeDefined();
     detailItem?.command?.();
@@ -1866,21 +1867,15 @@ describe('SessionsPage', () => {
       );
     });
 
-    // #1314：入口從工具列收進「⋯」（A6 工具列沒畫它；跑馬燈沒異動時不畫，所以入口不能只靠它）
-    it('「⋯」選單的「全部異動」把 fragment 設成 changes', async () => {
+    // #2651：「全部異動」只留異動條右邊那個入口；⋯ 不再有第二個名字
+    it('「⋯」選單沒有「全部異動」', async () => {
       await settle();
-      const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
-      const item = moreItems().find((i) => i.label === '全部異動');
-      item?.command?.({} as never);
-      expect(navigate).toHaveBeenCalledWith(
-        [],
-        expect.objectContaining({ fragment: 'changes', queryParamsHandling: 'preserve' }),
-      );
+      expect(moreItems().map((i) => i.label)).not.toContain('全部異動');
     });
 
     // #1441：360px 時週日期條字黏在一起。jsdom 不跑 Tailwind，
     // 這裡釘的是意圖（手機字級），結果由 PR 的 360 實拍證明。
-    it('週日期條用 A6 字級（手機 text-base、桌機 text-lg）；上下週鈕 44 見方', async () => {
+    it('週日期條用 A6 字級（手機 text-base、桌機 text-lg）；‹ › 鈕 44 見方', async () => {
       await settle();
       const el = fixture.nativeElement as HTMLElement;
       const mobile = el.querySelectorAll('[data-part="dtabs"] button b.wide\\:hidden');
@@ -1889,7 +1884,8 @@ describe('SessionsPage', () => {
       expect(desktop.length).toBe(6);
       for (const b of Array.from(mobile)) expect(b.classList.contains('text-base')).toBe(true);
       for (const b of Array.from(desktop)) expect(b.classList.contains('wide:text-lg')).toBe(true);
-      for (const label of ['上一週', '下一週']) {
+      // 預設日檢視：‹ › 是前一天／後一天（#2651）
+      for (const label of ['前一天', '後一天']) {
         const btn = el.querySelector(`button[aria-label="${label}"]`) as HTMLElement;
         expect(btn.classList.contains('size-11'), label).toBe(true);
       }
@@ -2047,7 +2043,7 @@ describe('SessionsPage', () => {
       fixture.detectChanges();
       expect(badge()).toBeNull();
       expect(trigger().getAttribute('aria-label')).toBe('更多');
-      expect(labels()).toEqual(['全部異動', '進階篩選', '隱藏停課']);
+      expect(labels()).toEqual(['勾選課堂', '進階篩選', '隱藏停課']);
       // #2006：操作紀錄搬到工具列的時鐘圖示鈕（全站統一），不在「⋯」裡
       const open = vi.spyOn(
         c() as unknown as { openOperationsLog: () => void },
@@ -2245,16 +2241,83 @@ describe('SessionsPage', () => {
       expect(desktop.querySelector('svg')).not.toBeNull();
     });
 
-    it('手機勾選課堂：A6 量到的是自然寬度（不是全寬）、白底、tbar-control 高、圖示拿掉；所在列靠右', () => {
-      const mobile = Array.from(el().querySelectorAll('button')).find(
-        (b) => b.classList.contains('wide:hidden') && b.textContent?.includes('勾選課堂'),
-      ) as HTMLElement;
+    it('#2651 手機沒勾課時「勾選課堂」在 ⋯ 第一項（只在手機），點了開面板；工具列沒有那顆', () => {
+      const c = component as unknown as {
+        moreMenuItems: () => { label?: string; styleClass?: string; command?: () => void }[];
+        sheetOpen: () => boolean;
+      };
+      expect(el().querySelector('[data-testid="mobile-pick"]')).toBeNull();
+      const first = c.moreMenuItems()[0];
+      expect(first.label).toBe('勾選課堂');
+      expect(first.styleClass).toBe('wide:hidden');
+      first.command!();
+      expect(c.sheetOpen()).toBe(true);
+    });
+
+    it('手機勾了課才出現「已勾 N 堂」：自然寬度、白底、淡框、tbar-control 高、沒圖示；所在列靠右', () => {
+      (component as unknown as { selectedIds: { set: (v: Set<string>) => void } }).selectedIds.set(
+        new Set(['s1', 's2']),
+      );
+      fixture.detectChanges();
+      const mobile = el().querySelector('[data-testid="mobile-pick"]') as HTMLElement;
+      expect(mobile.textContent!.trim()).toBe('已勾 2 堂');
       expect(mobile.classList.contains('flex-1')).toBe(false);
       expect(mobile.classList.contains('bg-white')).toBe(true);
-      expect(mobile.classList.contains('border-zinc-900')).toBe(true); // A6 手機是近黑框（桌機是淺框）
+      // #2651：批次是低頻動作，降成跟其他工具鈕同級的淡框（A6 手機是近黑框，R5）
+      expect(mobile.classList.contains('border-zinc-300')).toBe(true);
+      expect(mobile.classList.contains('border-zinc-900')).toBe(false);
       expect(mobile.classList.contains('tbar-control')).toBe(true);
       expect(mobile.querySelector('i')).toBeNull();
       expect(mobile.parentElement!.classList.contains('max-wide:ml-auto')).toBe(true);
+    });
+
+    it('#2651 手機帶字「篩選」鈕：沒條件只寫篩選、有條件帶數字，點了開進階篩選', () => {
+      const btn = () => el().querySelector('[data-testid="mobile-filter"]') as HTMLButtonElement;
+      expect(btn().classList.contains('wide:hidden')).toBe(true);
+      expect(btn().textContent!.trim()).toBe('篩選');
+      const open = vi
+        .spyOn(
+          component as unknown as { openAdvancedFiltersDialog: () => void },
+          'openAdvancedFiltersDialog',
+        )
+        .mockImplementation(() => undefined);
+      btn().click();
+      expect(open).toHaveBeenCalled();
+      (
+        component as unknown as { selectedTeacherIds: { set: (v: string[]) => void } }
+      ).selectedTeacherIds.set(['t1']);
+      (
+        component as unknown as { selectedClassIds: { set: (v: string[]) => void } }
+      ).selectedClassIds.set(['c1']);
+      fixture.detectChanges();
+      expect(btn().textContent!.replace(/\s+/g, '')).toBe('篩選·2');
+    });
+
+    it('#2651 ‹ › 跟著檢視走：日檢視 › 加一天、週檢視 › 加七天（aria-label 跟著換）', () => {
+      const c = component as unknown as {
+        day: () => Date;
+        setView: (v: 'day' | 'week') => void;
+      };
+      const iso = () => {
+        const d = c.day();
+        return `${d.getMonth() + 1}/${d.getDate()}`;
+      };
+      const click = (label: string) => {
+        (el().querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement).click();
+        fixture.detectChanges();
+      };
+      expect(iso()).toBe('4/15');
+      click('後一天');
+      expect(iso()).toBe('4/16');
+      click('前一天');
+      expect(iso()).toBe('4/15');
+      c.setView('week');
+      fixture.detectChanges();
+      expect(el().querySelector('button[aria-label="後一天"]')).toBeNull();
+      click('下一週');
+      expect(iso()).toBe('4/22');
+      click('上一週');
+      expect(iso()).toBe('4/15');
     });
 
     it('工具列上方沒有框線（#1620 使用者裁定 2）；手機在日期條之後換行、靠右', () => {
@@ -2430,14 +2493,14 @@ describe('SessionsPage', () => {
       expect(tabs().at(-1)?.querySelector('span')?.textContent?.trim()).toBe('週日');
     });
 
-    it('沒有「回到今天」、沒有日曆跳日；‹ › 換週還在', () => {
+    it('沒有「回到今天」、沒有日曆跳日；‹ › 還在（日檢視是前一天／後一天，#2651）', () => {
       (component as unknown as { shiftWeek: (n: number) => void }).shiftWeek(1);
       fixture.detectChanges();
       expect(el().textContent).not.toContain('回到今天');
       expect(el().querySelector('input[type="date"]')).toBeNull();
       expect(el().querySelector('[title="跳到某天"], [aria-label="跳到某天"]')).toBeNull();
-      expect(el().querySelector('button[aria-label="上一週"]')).not.toBeNull();
-      expect(el().querySelector('button[aria-label="下一週"]')).not.toBeNull();
+      expect(el().querySelector('button[aria-label="前一天"]')).not.toBeNull();
+      expect(el().querySelector('button[aria-label="後一天"]')).not.toBeNull();
     });
 
     it('點一天：捲到工具列（A6 schedule.js:867）', () => {
@@ -2463,7 +2526,8 @@ describe('SessionsPage', () => {
       (fixture.nativeElement as HTMLElement).querySelector(
         '[data-testid="peak-line"]',
       ) as HTMLElement | null;
-    const flat = () => line()?.textContent?.replace(/\s+/g, ' ').trim();
+    // 最滿那句（圖例另外一段，見 #2651 那條）
+    const flat = () => line()?.querySelector('span')?.textContent?.replace(/\s+/g, ' ').trim();
     const sess = (over: Record<string, unknown>) =>
       ({
         id: 's1',
@@ -2518,9 +2582,23 @@ describe('SessionsPage', () => {
       expect(axis.classList.contains('pr-3')).toBe(true);
     });
 
-    it('全部停課：「整天停課」，不寫最滿', async () => {
+    it('全部停課：不畫這一行（#2651：色面已經講了，不再講第四次）', async () => {
       await show([sess({ status: 'cancelled' })]);
-      expect(flat()).toBe('今天整天停課');
+      expect(line()).toBeNull();
+    });
+
+    it('H10 一行（#2651）：手機峰值行說長按一堂可以勾選', async () => {
+      await show([sess({})]);
+      const hint = line()!.querySelector('[data-testid="longpress-hint"]')!;
+      expect(hint.textContent!.trim()).toBe('· 長按一堂可以勾選');
+      expect(hint.classList).toContain('wide:hidden');
+    });
+
+    it('H10 一行圖例（#2651）：桌機寫灰底＝最滿、虛線框＝停課', async () => {
+      await show([sess({})]);
+      const legend = line()!.querySelector('[data-testid="gantt-legend"]')!;
+      expect(legend.textContent!.trim()).toBe('· 灰底是最滿的時段，虛線框是停課');
+      expect(legend.classList).toContain('wide:inline');
     });
 
     it('甘特課塊露出動作（#2621 C-26）：停課→加開補課、沒老師→指派，點了走跟 ⋯ 同一支；勾選框平常淡', async () => {

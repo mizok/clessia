@@ -235,6 +235,70 @@ describe('ContactBookRosterComponent', () => {
     });
   });
 
+  describe('寫入，下一位（#2651 N-13）', () => {
+    const THREE = [missing('s1', '王小明'), missing('s2', '李小華'), missing('s3', '陳大文')];
+    const dataOf = (call: number) => openMock.mock.calls[call][1].data;
+    /** 第 n 次開的對話框按了「寫入，下一位」 */
+    const savedNext = (id: string, name: string) => ({
+      onClose: of({ entry: written(id, name), next: true }),
+    });
+
+    it('開還沒寫的那位時帶下一位的名字；按了存檔並開下一位，下一位再帶再下一位', async () => {
+      await render(THREE);
+      openMock
+        .mockReturnValueOnce(savedNext('s1', '王小明'))
+        .mockReturnValueOnce({ onClose: of(undefined) });
+      openRow();
+      fixture.detectChanges();
+
+      expect(dataOf(0).nextName).toBe('李小華');
+      expect(openMock).toHaveBeenCalledTimes(2);
+      expect(dataOf(1)).toEqual({
+        draft: { studentId: 's2', studentName: '李小華', entryDate: '2026-09-05' },
+        nextName: '陳大文',
+      });
+      expect(rowOf('王小明').textContent).toContain('修改');
+    });
+
+    it('最後一位沒有下一位；取消就停，不續開', async () => {
+      await render([missing('s1', '王小明'), missing('s2', '李小華')]);
+      openMock.mockReturnValueOnce(savedNext('s1', '王小明'));
+      openRow();
+      expect(dataOf(1).nextName).toBeUndefined();
+
+      TestBed.resetTestingModule();
+      await render(THREE);
+      openRow();
+      expect(openMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('下一位的預查發現別人已經寫了：那列變已寫，跳過他接著開再下一位', async () => {
+      await render(THREE);
+      listMock.mockImplementation((q: { studentId?: string }) =>
+        of({
+          data:
+            q.studentId === 's2'
+              ? [written('s2', '李小華', { lastEditedBy: 'other', lastEditedByName: '甲老師' })]
+              : [],
+          meta: { total: 0 },
+        }),
+      );
+      openMock.mockReturnValueOnce(savedNext('s1', '王小明'));
+      openRow();
+      fixture.detectChanges();
+
+      expect(openMock).toHaveBeenCalledTimes(2);
+      expect(dataOf(1).draft.studentId).toBe('s3');
+      expect(rowOf('李小華').textContent).toContain('甲老師');
+    });
+
+    it('按「修改」開的不接下一位', async () => {
+      await render([missing('s1', '王小明')], [written('s2', '李小華')]);
+      openRow({ studentId: 's2', studentName: '李小華', entry: written('s2', '李小華') });
+      expect(dataOf(0).nextName).toBeUndefined();
+    });
+  });
+
   // 全寫完不是錯誤，要說得出來
   it('沒有缺漏時說「都寫完了」而不是空白', async () => {
     await render([]);

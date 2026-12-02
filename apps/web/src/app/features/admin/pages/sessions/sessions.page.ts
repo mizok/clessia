@@ -500,12 +500,14 @@ export class SessionsPage implements OnInit {
   });
   protected readonly moreMenuItems = computed<MenuItem[]>(() => {
     const items: MenuItem[] = [];
+    // #2651：手機的「勾選課堂」沒勾課時收在這裡第一項（工具列放不下；桌機工具列上有自己那顆）
     items.push({
-      label: '全部異動',
-      icon: 'pi pi-list',
-      command: () =>
-        void this.router.navigate([], { fragment: 'changes', queryParamsHandling: 'preserve' }),
+      label: '勾選課堂',
+      icon: 'pi pi-check-square',
+      styleClass: 'wide:hidden',
+      command: () => this.sheetOpen.set(true),
     });
+    // #2651：「全部異動」只留異動條右邊那個入口（同一個抽屜，兩個入口兩種名字）
     const filterCount = this.activeFilterCount();
     items.push({
       label: filterCount ? `進階篩選（${filterCount}）` : '進階篩選',
@@ -529,7 +531,8 @@ export class SessionsPage implements OnInit {
     if (!s) return [];
     // #2621 C-09：三組＋分隔線——看｜改排課｜停課／恢復（紅字），停課不再跟日常平排
     const items: MenuItem[] = [
-      { label: '查看異動紀錄', icon: 'pi pi-eye', command: () => this.openDetail(s) },
+      // #2651：原本叫「查看異動紀錄」，跟「操作紀錄」「全部異動」三個像名字；開的是這一堂的詳情
+      { label: '這堂的異動', icon: 'pi pi-eye', command: () => this.openDetail(s) },
       {
         label: '管理出勤狀況',
         icon: 'pi pi-id-card',
@@ -565,7 +568,7 @@ export class SessionsPage implements OnInit {
     // #1314 S7（A6 schedule ⋯）：停課那堂另外排一個時間補，已經有補課的就不再出現
     if (s.status === 'cancelled' && !s.madeUpBy) {
       edits.push({
-        label: '加開一堂補課',
+        label: '加開補課',
         icon: 'pi pi-calendar-plus',
         command: () => this.openAddMakeup(s),
       });
@@ -580,10 +583,10 @@ export class SessionsPage implements OnInit {
     if (s.status === 'cancelled') {
       items.push(
         { separator: true },
+        // #2651 N-4：恢復是修復動作，不標紅（想撤銷停課的人看到紅字會猶豫）；確認框照舊
         {
           label: '恢復上課',
           icon: 'pi pi-replay',
-          danger: true,
           command: () => this.confirmUncancel(s),
         },
       );
@@ -939,8 +942,8 @@ export class SessionsPage implements OnInit {
         this.messageService.add({
           severity: 'success',
           summary: '已停課。',
-          // #2621 C-08：#1314 S7 之後停課那堂的 ⋯ 有「加開一堂補課」，原本指向「指定為補課」的路已經不是最短的
-          detail: '要補這一堂，到停課那堂的 ⋯ 選「加開一堂補課」。',
+          // #2621 C-08：#1314 S7 之後停課那堂有「加開補課」（課塊上的鈕，#2651 統一名稱），原本指向「指定為補課」的路已經不是最短的
+          detail: '要補這一堂，按停課那堂的「加開補課」。',
           life: 6000,
         });
       }
@@ -1218,6 +1221,15 @@ export class SessionsPage implements OnInit {
       this.mode.set(view);
       this.loadSessions();
     });
+  }
+
+  /**
+   * ‹ › 跟著檢視走（#2651）：日檢視前一天／後一天，週檢視上一週／下一週。原本日檢視下也是換週，
+   * 想看明天按 › 卻跳到下週同一天（審查 adm-sess M H4）。桌機手機同一個行為
+   */
+  protected step(dir: 1 | -1): void {
+    if (this.mode() === 'week') this.shiftWeek(dir);
+    else this.moveTo(addDays(this.day(), dir));
   }
 
   /** 上一週／下一週：留在目前的日／週檢視（A6 沒有換週，使用者 10-15 裁定保留，#1620） */

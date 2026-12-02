@@ -1,13 +1,12 @@
 <!--
   A6 版（#991、#1314 SL）：色面（數字句）→ 灰工具列（搜尋、篩選：全部、⋯、新增）→ 依年級分章的姓名雲。
   每章＝左欄大字章頭（`app-chapter-head`）＋右側姓名清單，沒有表格、表頭、頭像；名字右邊只用字
-  （到班時間／還沒到／該到沒到／請假）。後端先依年級再依姓名排，翻頁時章才連續（章可能在頁首接續）。
-  現況有、A6 沒畫的收進「⋯」：列印本頁到班卡（頁面層級）、編輯／停用／刪除（每個名字的「⋯」，
-  桌機 hover／focus 才出現）、狀態篩選（篩選面板第三列）。
+  （到班時間／還沒到／該到沒到／請假）。後端先依年級再依姓名排；名冊一次載完、不分頁（#2651 N-6）。
+  現況有、A6 沒畫的：每列電話鈕與「⋯」（編輯／停用／刪除，常駐，#2651 N-7）、狀態篩選（篩選面板第三列）。
 -->
 <app-page-open>
   <ng-container openTitle>
-    @if ((loading() && !keepTitle()) || loadFailed()) {
+    @if (loading() || loadFailed()) {
       {{ page().label }}
     } @else if (narrowed()) {
       符合篩選的 {{ total() }} 位學生。
@@ -40,7 +39,9 @@
       >
         <p-iconfield iconPosition="left">
           <p-inputicon styleClass="pi pi-search" />
+          <!-- #2651：輸入框外按「/」聚焦（focusSearchOnSlash） -->
           <input
+            #searchBox
             type="search"
             pInputText
             placeholder="找名字、學校或家長電話"
@@ -72,10 +73,10 @@
             class="tbar-control hidden cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex"
             data-testid="card-action"
             [attr.aria-label]="action.label"
-            [title]="action.label"
             (click)="requestPrintFiltered()"
           >
-            <i class="pi pi-qrcode" aria-hidden="true"></i>到班卡
+            <!-- #2651 H10：字寫出動作與人數，不靠 tooltip -->
+            <i class="pi pi-qrcode" aria-hidden="true"></i>{{ action.short }}
           </button>
         }
       </app-page-actions>
@@ -265,30 +266,25 @@
       }
 
       <div>
-        @for (chapter of chapters(); track chapter.grade + chapter.rows[0].id; let i = $index) {
+        @for (chapter of chapters(); track chapter.grade + chapter.rows[0].id) {
           @let tally = chapterTally(chapter.grade);
           <section
             class="grid grid-cols-1 gap-3 border-b border-zinc-200 py-6 wide:grid-cols-[13rem_minmax(0,1fr)] wide:gap-8 wide:py-8"
             [attr.aria-label]="gradeLabels[chapter.grade]"
             [attr.data-chapter]="chapter.grade"
           >
-            <!-- #2621 C-28：章被分頁切斷時寫本頁有幾位，章尾說剩下的在下一頁 -->
             <app-chapter-head
               class="block"
               [name]="gradeLabels[chapter.grade]"
               [count]="tally"
               unit="位"
-            >
-              @if (tally !== null && chapter.rows.length < tally) {
-                · 本頁 {{ chapter.rows.length }} 位
-              }
-            </app-chapter-head>
+            />
             <ul
-              class="m-0 grid list-none grid-cols-1 gap-0 p-0 wide:grid-cols-[repeat(auto-fill,minmax(150px,1fr))] wide:gap-x-6 wide:gap-y-1"
+              class="m-0 grid list-none grid-cols-1 gap-0 p-0 wide:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] wide:gap-x-6 wide:gap-y-1"
             >
               @for (student of chapter.rows; track student.id) {
                 <li
-                  class="vt-row group/row relative flex min-w-0 items-center border-b border-zinc-200 wide:block wide:border-b-0"
+                  class="vt-row group/row relative flex min-w-0 items-center border-b border-zinc-200 wide:border-b-0"
                   [class.opacity-70]="isQuiet(student)"
                   [style.view-transition-name]="'student-' + student.id"
                 >
@@ -326,8 +322,8 @@
                           >
                         }
                       </span>
-                      <!-- #2621 C-13：搜尋或篩選時才有，同名的分得開、看得出是哪一欄命中 -->
-                      @if (narrowed() && subLine(student); as sub) {
+                      <!-- 副行：平常寫學校（#2651，同名分得開）；搜尋或篩選時再帶家長與電話（#2621 C-13） -->
+                      @if (subLine(student); as sub) {
                         <span
                           class="block truncate text-sm font-normal text-zinc-600"
                           data-testid="student-sub"
@@ -345,10 +341,19 @@
                       >{{ meta?.text }}</span
                     >
                   </a>
-                  <!-- 現況有、A6 沒畫：編輯／停用／刪除／列印這張到班卡。桌機 hover／focus 才出現，觸控裝置一直在 -->
-                  <div
-                    class="flex-none wide:absolute wide:top-1/2 wide:right-0 wide:-translate-y-1/2 wide:opacity-0 wide:group-focus-within/row:opacity-100 wide:group-hover/row:opacity-100 [@media(hover:none)]:opacity-100"
-                  >
+                  <!-- #2651 N-7：打給主要家長，tel: 連結、不記任何「已聯絡」（計畫席 12-01） -->
+                  @if (student.primaryParentPhone; as phone) {
+                    <a
+                      class="flex size-11 flex-none items-center justify-center rounded-full text-zinc-700 no-underline hover:bg-zinc-100 hover:text-zinc-900"
+                      data-testid="student-call"
+                      [href]="'tel:' + phone"
+                      [attr.aria-label]="'打給 ' + student.name + ' 的家長 ' + phone"
+                    >
+                      <i class="pi pi-phone" aria-hidden="true"></i>
+                    </a>
+                  }
+                  <!-- 現況有、A6 沒畫：編輯／停用／刪除／列印這張到班卡。常駐（#2651 N-7，原本桌機 hover 才出現） -->
+                  <div class="flex-none" data-testid="student-more">
                     <p-button
                       icon="pi pi-ellipsis-h"
                       [rounded]="true"
@@ -361,30 +366,9 @@
                 </li>
               }
             </ul>
-            @if (restOnNextPage(chapter, i); as rest) {
-              <button
-                type="button"
-                class="inline-flex min-h-11 cursor-pointer items-center justify-self-start border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-4 wide:col-start-2"
-                data-testid="chapter-rest"
-                (click)="onPage(currentPage() + 1)"
-              >
-                另外 {{ rest }} 位在下一頁 →
-              </button>
-            }
           </section>
         }
       </div>
-
-      @if (total() > PAGE_SIZE) {
-        <app-pager
-          class="mt-6"
-          [total]="total()"
-          [pageSize]="PAGE_SIZE"
-          [page]="currentPage()"
-          unit="位"
-          (pageChange)="onPage($event)"
-        />
-      }
     }
   </app-reload-veil>
 </div>

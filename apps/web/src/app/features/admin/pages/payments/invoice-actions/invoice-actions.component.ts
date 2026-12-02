@@ -9,7 +9,7 @@ import { canCollect, canReceipt } from '../payments.util';
 /**
  * 帳單列尾的鈕（A6）：收款／收據。**各自只在做得了的時候出現**
  * （條件在 `payments.util` 的 `canCollect`／`canReceipt`，有單元測試）。
- * 「提醒」（記一次催繳）在 #1625 拿掉：聯絡家長改在帳單詳情，點那一列就開。
+ * 「提醒」（記一次催繳）在 #1625 拿掉：聯絡家長在帳單詳情；#2651 N-10 起逾期列有一顆看得見的「聯絡家長」直達那一區。
  *
  * 只發事件，不開 dialog：開什麼是頁面的事（頁面持有 DialogService）。
  */
@@ -26,9 +26,12 @@ export class InvoiceActionsComponent {
    * 其餘收進列尾「⋯」。表格版不傳，維持三顆並排。
    */
   readonly compact = input(false);
+  /** #2651 N-10：逾期列多一顆看得見的「聯絡家長」（頁面判逾期，這裡不知道今天） */
+  readonly contactable = input(false);
 
   readonly collect = output<void>();
   readonly receipt = output<void>();
+  readonly contact = output<void>();
 
   protected readonly name = computed(() => this.invoice().studentName ?? '未知學生');
   protected readonly showCollect = computed(() => canCollect(this.invoice()));

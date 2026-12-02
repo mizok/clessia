@@ -105,8 +105,8 @@ run('一次收多張的交易對真 Postgres（#2651 N-9）', () => {
       today: '2026-10-21',
     });
   const paymentsOf = (invoiceIds: string[]) =>
-    q<{ invoice_id: string; amount: string; receipt_no: number | null }>(
-      `SELECT invoice_id, amount::text, receipt_no FROM payment_records
+    q<{ id: string; invoice_id: string; amount: string; receipt_no: number | null }>(
+      `SELECT id, invoice_id, amount::text, receipt_no FROM payment_records
         WHERE invoice_id = ANY($1::uuid[]) ORDER BY receipt_no`,
       [invoiceIds],
     );
@@ -179,6 +179,11 @@ run('一次收多張的交易對真 Postgres（#2651 N-9）', () => {
     ]);
     expect(rows.every((p) => p.receipt_no !== null)).toBe(true);
     expect(new Set(rows.map((p) => p.receipt_no)).size).toBe(2);
+    // 每張各自那筆收款的 id（交易外的稽核、通知逐張帶它）：不能兩張回同一筆
+    expect(r.allocations.map((x) => [x.invoiceId, x.paymentId])).toEqual(
+      rows.map((p) => [p.invoice_id, p.id]),
+    );
+    expect(new Set(r.allocations.map((x) => x.paymentId)).size).toBe(2);
     // 兩張的報名都轉正式；繳清的那張申請完成，部分繳那張沒有申請可完成
     expect(
       r.allocations
@@ -206,6 +211,34 @@ run('一次收多張的交易對真 Postgres（#2651 N-9）', () => {
     expect(r).toEqual({ status: 'exceeds-outstanding', outstanding: 5000 });
     expect(await paymentsOf([y])).toEqual([]);
     expect(await paymentsOf([x])).toHaveLength(1);
+  });
+
+  it('有退費的帳單：尚欠＝total − (收 − 退)。收 3000 退 1000 的那張還欠 1000，上限剛好收得下、多 1 元擋', async () => {
+    const { orgId, classId } = await newOrg();
+    const a = await enrollee(orgId, classId);
+    const x = await invoice(orgId, a.studentId, [a.enrollmentId], 3000, '2026-07-01');
+    const y = await invoice(orgId, a.studentId, [], 3000, '2026-08-01');
+    await q(
+      `INSERT INTO payment_records (org_id, invoice_id, kind, amount, method, paid_at, recorded_by, note)
+       VALUES ($1, $2, 'payment', 3000, 'cash', '2026-10-01', $3, NULL),
+              ($1, $2, 'refund', 1000, 'cash', '2026-10-02', $3, '退一個月')`,
+      [orgId, x, userId],
+    );
+
+    // 退費當成收款的話 x 會被算成已繳清，上限只剩 3000
+    expect(await payBatch(orgId, [x, y], 4001)).toEqual({
+      status: 'exceeds-outstanding',
+      outstanding: 4000,
+    });
+    expect(await paymentsOf([y])).toEqual([]);
+
+    const r = await payBatch(orgId, [x, y], 4000);
+    expect(r.status).toBe('done');
+    if (r.status !== 'done') return;
+    expect(r.allocations.map(({ invoiceId, amount }) => ({ invoiceId, amount }))).toEqual([
+      { invoiceId: x, amount: 1000 },
+      { invoiceId: y, amount: 3000 },
+    ]);
   });
 
   it('不同學生、有作廢、有別 org 的帳單：各自擋下，什麼都不寫', async () => {

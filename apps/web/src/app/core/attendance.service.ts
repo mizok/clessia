@@ -319,6 +319,19 @@ export class AttendanceService {
     }>(`${this.baseUrl}/roster/${eventId}/check-in`, { studentId });
   }
 
+  /**
+   * 復原「他到了」（#2651 N-14、#2626）：只撤自己當天標的人工到班，連同它推算出來的出勤。
+   * 掃碼的、別人標的 → 403 NOT_YOURS（要更正找行政）。
+   */
+  undoCheckIn(
+    eventId: string,
+    studentId: string,
+  ): Observable<{ attendanceRecordsRemoved: number }> {
+    return this.http.delete<{ attendanceRecordsRemoved: number }>(
+      `${this.baseUrl}/roster/${eventId}/check-in/${studentId}`,
+    );
+  }
+
   batchUpdate(input: BatchAttendanceUpdate): Observable<{ updated: number; takenAt: string }> {
     return this.http.patch<{ updated: number; takenAt: string }>(`${this.baseUrl}/batch`, input);
   }

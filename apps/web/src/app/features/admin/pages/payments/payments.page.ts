@@ -50,7 +50,7 @@ import {
 } from '@core/invoices.service';
 import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
-import { SystemClockService } from '@core/system-clock.service';
+import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { CampusContextService } from '@core/campus-context.service';
 
 import { PageActionsComponent } from '@shared/components/page-actions/page-actions.component';
@@ -216,6 +216,19 @@ export class PaymentsPage implements OnInit {
   protected readonly dueSoonLabel = computed(() => {
     const days = this.summary()?.dueSoon.days;
     return days === undefined ? '快到期' : `${days} 天內到期`;
+  });
+
+  protected readonly notDueLabel = computed(() => {
+    const days = this.summary()?.dueSoon.days;
+    return days === undefined ? '還早' : `${days} 天後到期`;
+  });
+
+  /** #2651 H10：灰工具列那一行口徑。彙總還沒回來時不寫天數 */
+  protected readonly ledgerHint = computed(() => {
+    const days = this.summary()?.dueSoon.days;
+    return days === undefined
+      ? '待收含還沒到期的帳單。'
+      : `待收含還沒到期的帳單；${days} 天內到期含今天。`;
   });
 
   /** 順序：全部 → 催繳三批（母體、快到期、逾期）→ 看帳本的兩種。用字跟章名（#2621 C-44） */
@@ -444,7 +457,8 @@ export class PaymentsPage implements OnInit {
       },
       {
         key: 'notDue' as const,
-        title: '未到期',
+        // #2651：原本「未到期」跟「7 天內到期」語意重疊（7 天內也是未到期）
+        title: this.notDueLabel(),
         count: s.notDue.count,
         outstanding: s.notDue.outstanding as number | null,
         received: null as number | null,
@@ -970,13 +984,33 @@ export class PaymentsPage implements OnInit {
     });
   }
 
-  protected openDetail(invoice: Invoice): void {
+  /**
+   * 逾期列的「還沒聯絡／今天聯絡過／N 天前聯絡」（#2651 N-10）。天數用台北日期相減，
+   * 不用毫秒差 —— 昨晚 23:50 打的，今早 8 點看要是「1 天前」不是「今天」
+   */
+  protected contactLine(invoice: Invoice): string {
+    if (!invoice.lastContactAt) return '還沒聯絡';
+    const at = Date.parse(invoice.lastContactAt);
+    if (Number.isNaN(at)) return '還沒聯絡';
+    const days = Math.round(
+      (Date.parse(this.today()) - Date.parse(taipeiDateString(at))) / 86_400_000,
+    );
+    return days <= 0 ? '今天聯絡過' : `${days} 天前聯絡`;
+  }
+
+  /**
+   * 列上「聯絡家長」（#2651 N-10）：開同一張帳單詳情、直接落在聯絡家長那一區（撥號、簡訊、記下已聯絡）。
+   * 期別按鈕也開詳情，但落在頂端
+   */
+  protected openDetail(invoice: Invoice, focusContacts = false): void {
     const ref = this.dialogService.open(InvoiceDetailDialogComponent, {
       width: 'var(--dlg-w-lg)',
       modal: true,
       showHeader: false,
       appendTo: this.overlayContainer || 'body',
-      data: { invoice },
+      data: focusContacts ? { invoice, focusContacts } : { invoice },
+      // 對話框開好時 PrimeNG 會把焦點搬到第一個可聚焦元素（「⋯」）—— 那會蓋掉對話框自己對聯絡區的 focus
+      ...(focusContacts ? { focusOnShow: false } : {}),
     });
 
     ref?.onClose.subscribe((updated: Invoice | undefined) => {

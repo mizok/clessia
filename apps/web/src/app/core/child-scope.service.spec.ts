@@ -1,24 +1,29 @@
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { Observable, of, throwError } from 'rxjs';
+import { Observable, Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
 import { AuthService } from './auth.service';
 import { ChildrenService, type Child, type ChildrenListResponse } from './children.service';
-import { ChildScopeService } from './child-scope.service';
+import { ChildScopeService, DEFAULT_CHILD_WAIT_MS } from './child-scope.service';
+import { FamilyDueService, type ChildDue } from './family-due.service';
+
+/** 全家摘要沒有資料 → 跟改版前一樣：上次看的，不然第一個 */
+const NO_FAMILY = { summarize: () => of([]) };
 
 const CHILDREN: Child[] = [
   { id: 'c1', name: '王小明', grade: 'g4', school: '中山國小' },
   { id: 'c2', name: '王小美', grade: 'g6', school: '中山國小' },
 ];
 
-function setup(children: Child[] = CHILDREN, userId = 'u1') {
+function setup(children: Child[] = CHILDREN, userId = 'u1', family: object = NO_FAMILY) {
   const childrenServiceMock = { list: vi.fn(() => of({ data: children })) };
   TestBed.configureTestingModule({
     providers: [
       { provide: ChildrenService, useValue: childrenServiceMock },
       { provide: AuthService, useValue: { user: () => ({ id: userId }) } },
+      { provide: FamilyDueService, useValue: family },
     ],
   });
   const service = TestBed.inject(ChildScopeService);
@@ -120,6 +125,7 @@ describe('ChildScopeService', () => {
       providers: [
         { provide: ChildrenService, useValue: childrenServiceMock },
         { provide: AuthService, useValue: { user: () => ({ id: 'u1' }) } },
+        { provide: FamilyDueService, useValue: NO_FAMILY },
       ],
     });
     const service = TestBed.inject(ChildScopeService);
@@ -139,6 +145,7 @@ describe('ChildScopeService', () => {
       providers: [
         { provide: ChildrenService, useValue: childrenServiceMock },
         { provide: AuthService, useValue: { user: () => ({ id: 'u1' }) } },
+        { provide: FamilyDueService, useValue: NO_FAMILY },
       ],
     });
     const service = TestBed.inject(ChildScopeService);
@@ -163,6 +170,7 @@ describe('ChildScopeService', () => {
           provideRouter([{ path: '**', component: Blank }]),
           { provide: ChildrenService, useValue: { list: vi.fn(() => of({ data: children })) } },
           { provide: AuthService, useValue: { user: () => ({ id: 'u1' }) } },
+          { provide: FamilyDueService, useValue: NO_FAMILY },
         ],
       });
       return { router: TestBed.inject(Router), service: TestBed.inject(ChildScopeService) };
@@ -193,6 +201,7 @@ describe('ChildScopeService', () => {
           provideRouter([{ path: '**', component: Blank }]),
           { provide: ChildrenService, useValue: { list: vi.fn(() => of({ data: CHILDREN })) } },
           { provide: AuthService, useValue: { user: () => ({ id: 'u1' }) } },
+          { provide: FamilyDueService, useValue: NO_FAMILY },
         ],
       });
       await TestBed.inject(Router).navigateByUrl('/parent/payments?child=c2');
@@ -206,6 +215,92 @@ describe('ChildScopeService', () => {
       service.load();
       await router.navigateByUrl('/parent/schedule?child=gone');
       expect(service.activeChildId()).toBe('c1');
+    });
+  });
+
+  describe('開 app 的預設孩子（#2651 N-16）：有逾期 ＞ 今天有課 ＞ 上次看的 ＞ 第一個', () => {
+    const THREE: Child[] = [
+      ...CHILDREN,
+      { id: 'c3', name: '王小華', grade: 'g8', school: '中山國中' },
+    ];
+    const row = (id: string, over: Partial<ChildDue> = {}): ChildDue => ({
+      id,
+      name: id,
+      totalDue: 0,
+      pending: 0,
+      overdueSince: null,
+      paymentInfo: [],
+      todayStart: null,
+      ...over,
+    });
+    const family = (rows: ChildDue[]) => ({ summarize: vi.fn(() => of(rows)) });
+
+    it('有逾期的孩子勝過上次看的', () => {
+      localStorage.setItem('clessia.activeChild.u1', 'c1');
+      const { service } = setup(
+        THREE,
+        'u1',
+        family([
+          row('c1', { todayStart: '17:00' }),
+          row('c2'),
+          row('c3', { totalDue: 900, overdueSince: '2026-07-06' }),
+        ]),
+      );
+      service.load();
+      expect(service.activeChildId()).toBe('c3');
+      // 自動選的不寫回「上次看的」
+      expect(localStorage.getItem('clessia.activeChild.u1')).toBe('c1');
+    });
+
+    it('沒有逾期：今天有課的勝過上次看的；同層有上次看的就選它', () => {
+      localStorage.setItem('clessia.activeChild.u1', 'c1');
+      const a = setup(
+        THREE,
+        'u1',
+        family([row('c1'), row('c2', { todayStart: '17:00' }), row('c3')]),
+      );
+      a.service.load();
+      expect(a.service.activeChildId()).toBe('c2');
+      TestBed.resetTestingModule();
+      localStorage.setItem('clessia.activeChild.u1', 'c3');
+      const b = setup(
+        THREE,
+        'u1',
+        family([row('c1', { todayStart: '15:00' }), row('c2'), row('c3', { todayStart: '17:00' })]),
+      );
+      b.service.load();
+      expect(b.service.activeChildId()).toBe('c3');
+    });
+
+    it('都沒事 → 上次看的；單一孩子不打全家摘要', () => {
+      localStorage.setItem('clessia.activeChild.u1', 'c2');
+      const { service } = setup(THREE, 'u1', family([row('c1'), row('c2'), row('c3')]));
+      service.load();
+      expect(service.activeChildId()).toBe('c2');
+      TestBed.resetTestingModule();
+      const fam = family([]);
+      const one = setup([CHILDREN[0]], 'u1', fam);
+      one.service.load();
+      expect(fam.summarize).not.toHaveBeenCalled();
+      expect(one.service.activeChildId()).toBe('c1');
+    });
+
+    it(`摘要超過 ${DEFAULT_CHILD_WAIT_MS}ms 沒回 → 用上次看的直接畫，晚到的不再切`, () => {
+      vi.useFakeTimers();
+      try {
+        localStorage.setItem('clessia.activeChild.u1', 'c1');
+        const late = new Subject<ChildDue[]>();
+        const { service } = setup(THREE, 'u1', { summarize: () => late });
+        service.load();
+        expect(service.status()).toBe('unloaded');
+        vi.advanceTimersByTime(DEFAULT_CHILD_WAIT_MS);
+        expect(service.status()).toBe('ready');
+        expect(service.activeChildId()).toBe('c1');
+        late.next([row('c3', { totalDue: 900, overdueSince: '2026-07-06' })]);
+        expect(service.activeChildId()).toBe('c1');
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

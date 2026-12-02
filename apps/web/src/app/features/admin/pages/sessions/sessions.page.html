@@ -65,8 +65,8 @@
         <button
           type="button"
           class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-zinc-900 hover:bg-zinc-200 max-wide:order-4 max-wide:mt-2"
-          aria-label="上一週"
-          (click)="shiftWeek(-1)"
+          [attr.aria-label]="mode() === 'week' ? '上一週' : '前一天'"
+          (click)="step(-1)"
         >
           <i class="pi pi-chevron-left text-sm" aria-hidden="true"></i>
         </button>
@@ -110,8 +110,8 @@
         <button
           type="button"
           class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-zinc-900 hover:bg-zinc-200 max-wide:order-5 max-wide:mt-2"
-          aria-label="下一週"
-          (click)="shiftWeek(1)"
+          [attr.aria-label]="mode() === 'week' ? '下一週' : '後一天'"
+          (click)="step(1)"
         >
           <i class="pi pi-chevron-right text-sm" aria-hidden="true"></i>
         </button>
@@ -157,14 +157,28 @@
           勾選課堂
         }
       </button>
+      <!-- #2651：手機篩選原本只在 ⋯ 裡；給一顆帶字的鈕（有條件時帶數字），⋯ 那項保留 -->
       <button
         type="button"
-        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-900 bg-white px-4 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:hidden"
+        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:hidden"
         aria-haspopup="dialog"
-        (click)="sheetOpen.set(true)"
+        data-testid="mobile-filter"
+        (click)="openAdvancedFiltersDialog()"
       >
-        勾選課堂{{ selectedCount() ? ' · 已勾 ' + selectedCount() : '' }}
+        篩選{{ activeFilterCount() ? ' · ' + activeFilterCount() : '' }}
       </button>
+      <!-- #2651：批次是低頻動作。沒勾課時收進 ⋯ 第一項（長按一堂仍可直接勾），勾了才出現「已勾 N」開面板 -->
+      @if (selectedCount()) {
+        <button
+          type="button"
+          class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:hidden"
+          aria-haspopup="dialog"
+          data-testid="mobile-pick"
+          (click)="sheetOpen.set(true)"
+        >
+          已勾 {{ selectedCount() }} 堂
+        </button>
+      }
       <!-- 操作紀錄：全站同一顆時鐘圖示鈕（#2006；原本收在「⋯」選單最後一項） -->
       <app-audit-log-button (opened)="openOperationsLog()" />
       <app-popup-menu #moreMenu [model]="moreMenuItems()" />
@@ -385,23 +399,29 @@
         }
       </div>
     } @else if (layout(); as l) {
-      <!-- A6 `.pkl`：有課就印；整天都停課寫「整天停課」。日名後面除了「今天」都有一個空格 -->
+      <!-- A6 `.pkl`：有課就印。日名後面除了「今天」都有一個空格。
+           整天都停課不畫（#2651：色面已經講了，原本「整天停課」是同一件事的第四次） -->
       @if (l.peak; as peak) {
         <p
-          appTextSwap
           class="m-0 mt-4 mb-2 text-md font-normal text-zinc-700 tabular-nums"
           data-testid="peak-line"
         >
-          {{ dayName() }}{{ isToday() ? '' : ' ' }}最滿
-          <b class="text-zinc-900">{{ peak.from }}–{{ peak.to }}</b> · 同時 {{ peak.count }} 班
+          <span appTextSwap
+            >{{ dayName() }}{{ isToday() ? '' : ' ' }}最滿
+            <b class="text-zinc-900">{{ peak.from }}–{{ peak.to }}</b> · 同時
+            {{ peak.count }} 班</span
+          >
+          <!-- H10 一行（#2651）：甘特上灰底、虛線框沒有圖例；甘特只在桌機 -->
+          <span class="hidden text-zinc-600 wide:inline" data-testid="gantt-legend"
+            >· 灰底是最滿的時段，虛線框是停課</span
+          >
+          <!-- H10 一行（#2651）：手機長按＝勾選是看不見的手勢，就地說一句 -->
+          <span class="text-zinc-600 wide:hidden" data-testid="longpress-hint"
+            >· 長按一堂可以勾選</span
+          >
         </p>
       } @else {
-        <p
-          class="m-0 mt-4 mb-2 text-md font-normal text-zinc-700 tabular-nums"
-          data-testid="peak-line"
-        >
-          {{ dayName() }}整天停課
-        </p>
+        <div class="mt-4" aria-hidden="true"></div>
       }
       <div class="hidden wide:block">
         <app-schedule-gantt
