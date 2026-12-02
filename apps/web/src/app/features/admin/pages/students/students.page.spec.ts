@@ -153,10 +153,7 @@ describe('StudentsPage', () => {
       expect(pending[0].params.campusId).toBeUndefined();
     });
 
-    it('換分校：回第一頁、帶新的 campusId 重查；日常頁沒有全部分校（#1607）', () => {
-      (component as unknown as { onPage: (p: number) => void }).onPage(3);
-      expect(pending.at(-1)?.params.page).toBe(3);
-
+    it('換分校：帶新的 campusId 重查；日常頁沒有全部分校（#1607）', () => {
       selectCampus('campus-1');
       expect(pending.at(-1)?.params).toEqual(
         expect.objectContaining({ campusId: 'campus-1', page: 1 }),
@@ -770,40 +767,40 @@ describe('StudentsPage', () => {
       });
     });
 
-    describe('章被分頁切斷（#2621 C-28）', () => {
-      const j3 = (n: number, from = 0) =>
+    // #2651 N-6：補習班規模數十到一兩百位，名冊一次載完；沒有分頁器、章不會被切斷
+    it('名冊一次載完：每頁 100 抓到 total，全部畫出來；沒有分頁器、沒有「下一頁」', () => {
+      const j3 = (n: number, from: number) =>
         Array.from({ length: n }, (_, i) => row(`j${from + i}`, `學生${from + i}`, 'J3'));
-      const chapter = () => root().querySelector('[data-chapter="J3"]')!;
-      const rest = () => chapter().querySelector<HTMLButtonElement>('[data-testid="chapter-rest"]');
+      expect(pending.at(-1)!.params).toEqual(expect.objectContaining({ page: 1, pageSize: 100 }));
+      const first = pending.at(-1)!;
+      first.subject.next({
+        data: j3(100, 0),
+        meta: { total: 230, page: 1, pageSize: 100, totalPages: 3 },
+        summary: {
+          total: 230,
+          activeCount: 230,
+          byGrade: [{ grade: 'J3', count: 230 }],
+          today: null,
+        },
+      } as unknown as StudentListResponse);
+      fixture.detectChanges();
+      const rest = pending.slice(-2);
+      expect(rest.map((c) => c.params.page)).toEqual([2, 3]);
+      expect(root().querySelectorAll('[data-chapter="J3"] li')).toHaveLength(0);
+      rest[0].subject.next({ data: j3(100, 100), meta: { total: 230 } } as never);
+      rest[1].subject.next({ data: j3(30, 200), meta: { total: 230 } } as never);
+      fixture.detectChanges();
 
-      it('最後一章接到下一頁：章頭寫「48 位 · 本頁 N 位」，章尾「另外 M 位在下一頁 →」點了翻頁', () => {
-        respond([row('p', '王一', 'P5'), ...j3(19)], {}, 1, 49);
-        expect(
-          chapter().querySelector('app-chapter-head')!.textContent!.replace(/\s+/g, ' '),
-        ).toContain('48 位 · 本頁 19 位');
-        expect(rest()!.textContent!.trim()).toBe('另外 29 位在下一頁 →');
+      expect(root().querySelectorAll('[data-chapter="J3"] li')).toHaveLength(230);
+      expect(root().querySelector('app-pager')).toBeNull();
+      expect(root().textContent).not.toContain('下一頁');
+      expect(root().textContent).not.toContain('本頁');
+    });
 
-        rest()!.click();
-        expect(lastCall()['page']).toBe(2);
-      });
-
-      it('整章都在本頁：章頭不寫本頁、沒有章尾', () => {
-        respond([row('p', '王一', 'P5'), ...j3(2)], {
-          byGrade: [
-            { grade: 'P5', count: 1 },
-            { grade: 'J3', count: 2 },
-          ],
-        });
-        expect(chapter().textContent).not.toContain('本頁');
-        expect(rest()).toBeNull();
-      });
-
-      it('第 2 頁開頭接上一頁的章：前面頁有幾位不知道，不寫章尾數字（章頭照寫本頁）', () => {
-        (component as any).onPage(2);
-        respond(j3(20, 20), {}, 2, 70);
-        expect(chapter().textContent).toContain('本頁 20 位');
-        expect(rest()).toBeNull();
-      });
+    it('一頁就裝得下：只打一次', () => {
+      const calls = studentsServiceMock.list.mock.calls.length;
+      respond([row('a', '王一', 'J3')]);
+      expect(studentsServiceMock.list.mock.calls.length).toBe(calls);
     });
 
     it('按「該到沒到」帶 today=missing 重查，篩選鈕寫出目前條件', () => {
@@ -832,33 +829,6 @@ describe('StudentsPage', () => {
       expect(document.body.textContent).toContain('逐堂點名');
     });
 
-    it('翻到第 2 頁 today 回 null 不算「不支援」，也不清掉人數', () => {
-      respond([row('a', '王一', 'J3')]);
-      (component as any).onPage(2);
-      respond([row('b', '李二', 'J3')], { today: null }, 2);
-
-      expect((component as any).todayUnsupported()).toBe(false);
-      expect((component as any).todayCounts().any).toBe(3);
-    });
-
-    it('翻頁重抓時色面標題留著；換篩選重抓時退回頁名（#1859）', () => {
-      const title = () => {
-        fixture.detectChanges();
-        return (fixture.nativeElement as HTMLElement).querySelector('h1')!.textContent!.trim();
-      };
-      respond([row('a', '王一', 'J3')]);
-      const loaded = title();
-      expect(loaded).not.toBe('學生');
-
-      (component as any).onPage(2);
-      expect((component as any).loading()).toBe(true);
-      expect(title()).toBe(loaded);
-      respond([row('b', '李二', 'J3')], {}, 2);
-
-      (component as any).onGradeChange('J3');
-      expect(title()).toBe((component as any).page().label);
-    });
-
     // #2206：手機的已套用條件 chip，點 × 拿掉那個條件並重抓；沒條件時不渲染
     it('已套用條件 chip：選了年級與停用各一顆，點年級那顆只拿掉年級', () => {
       respond([row('a', '王一', 'J3')]);
@@ -882,40 +852,6 @@ describe('StudentsPage', () => {
       respond([row('a', '王一', 'J3')]);
       fixture.detectChanges();
       expect(chips()).toEqual(['移除篩選：已停用']);
-    });
-
-    // #1314 Z 批：A6 精簡版分頁器（app-pager），不再是 PrimeNG 的 p-paginator
-    it('超過一頁：精簡版分頁器寫每頁人數，按下一頁帶 page: 2 重抓', () => {
-      const pageSize = (component as unknown as { PAGE_SIZE: number }).PAGE_SIZE;
-      const subject = pending.at(-1)!.subject;
-      subject.next({
-        data: [row('a', '王一', 'J3')],
-        meta: { total: pageSize + 1, page: 1, pageSize, totalPages: 2 },
-        summary: { total: pageSize + 1, activeCount: pageSize + 1, byGrade: [], today: null },
-      } as unknown as StudentListResponse);
-      subject.complete();
-      fixture.detectChanges();
-
-      expect(root().querySelector('p-paginator')).toBeNull();
-      expect(root().querySelector('app-pager [data-part="status"]')?.textContent?.trim()).toBe(
-        `第 1／2 頁 · 每頁 ${pageSize} 位`,
-      );
-      Array.from(root().querySelectorAll<HTMLButtonElement>('app-pager button'))
-        .find((b) => b.textContent?.includes('下一頁'))!
-        .click();
-      expect(lastCall()).toMatchObject({ page: 2 });
-    });
-
-    it('翻頁重抓失敗：標題退回頁名，不留著像是成功的舊數字（第二審核席 #1864）', () => {
-      const title = () => {
-        fixture.detectChanges();
-        return (fixture.nativeElement as HTMLElement).querySelector('h1')!.textContent!.trim();
-      };
-      respond([row('a', '王一', 'J3')]);
-      (component as any).onPage(2);
-      pending.at(-1)!.subject.error(new Error('boom'));
-      expect((component as any).loadFailed()).toBe(true);
-      expect(title()).toBe((component as any).page().label);
     });
 
     it('清除篩選：搜尋、年級、今天、狀態一起清，只重查一次，清完同一個字還送得出去', () => {
@@ -1023,7 +959,10 @@ describe('StudentsPage', () => {
     it('到班卡鈕：有權限、有列才出現；篩「還沒換新卡」時那行多「為這 N 位發卡並列印」（#2621 C-11）', () => {
       expect(root().querySelector('[data-testid="card-action"]')).toBeNull();
       respond([row('a', '王一', 'J3')]);
-      expect(root().querySelector('[data-testid="card-action"]')?.textContent).toContain('到班卡');
+      // #2651 H10：字寫出動作與人數，不靠 tooltip
+      const btn = root().querySelector('[data-testid="card-action"]')!;
+      expect(btn.textContent!.trim()).toBe('列印到班卡 · 1 位');
+      expect(btn.getAttribute('title')).toBeNull();
       expect(root().querySelector('[data-testid="issue-filtered"]')).toBeNull();
 
       (component as any).onCardFilterChange('without');
@@ -1033,14 +972,18 @@ describe('StudentsPage', () => {
       );
     });
 
-    it('搜尋或篩選時名字下寫學校與家長，搜數字再帶電話；沒搜尋不寫（#2621 C-13）', () => {
+    it('名字下平常寫學校（#2651）；搜尋或篩選時再帶家長，搜數字再帶電話（#2621 C-13）', () => {
       const extra = {
         school: { id: 'x', name: '臺北市立建國國民中學', shortName: '建國國中' },
         parentNames: ['陳媽媽', '陳爸爸'],
         primaryParentPhone: '0912345678',
       };
-      respond([row('a', '王一', 'J3', extra)]);
-      expect(root().querySelector('[data-testid="student-sub"]')).toBeNull();
+      respond([row('a', '王一', 'J3', extra), row('b', '王二', 'J3')]);
+      const subs = () =>
+        [...root().querySelectorAll('[data-testid="student-sub"]')].map((e) =>
+          e.textContent!.trim(),
+        );
+      expect(subs()).toEqual(['建國國中']);
 
       type('王');
       vi.advanceTimersByTime(300);
@@ -1055,6 +998,42 @@ describe('StudentsPage', () => {
       expect(root().querySelector('[data-testid="student-sub"]')?.textContent?.trim()).toBe(
         '建國國中 · 陳媽媽、陳爸爸 · 0912345678',
       );
+    });
+
+    // #2651 N-7：櫃台離座用手機最常做的是找人、打電話
+    it('有主要家長電話的列有電話鈕（tel:、念得出打給誰）；沒電話不畫；⋯ 常駐不靠 hover', () => {
+      respond([
+        row('a', '王一', 'J3', { primaryParentPhone: '0912345678' }),
+        row('b', '王二', 'J3'),
+      ]);
+      const calls = [...root().querySelectorAll<HTMLAnchorElement>('[data-testid="student-call"]')];
+      expect(calls).toHaveLength(1);
+      expect(calls[0].getAttribute('href')).toBe('tel:0912345678');
+      expect(calls[0].getAttribute('aria-label')).toBe('打給 王一 的家長 0912345678');
+      const more = [...root().querySelectorAll('[data-testid="student-more"]')];
+      expect(more).toHaveLength(2);
+      expect(more.every((m) => !/opacity-0/.test(m.className))).toBe(true);
+    });
+
+    it('輸入框外按「/」跳到搜尋；在輸入框裡按「/」照打字', () => {
+      respond([row('a', '王一', 'J3')]);
+      const box = root().querySelector<HTMLInputElement>('input[type="search"]')!;
+      const slash = (target: EventTarget) => {
+        const e = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+        target.dispatchEvent(e);
+        return e;
+      };
+      const name = root().querySelector<HTMLAnchorElement>('li a')!;
+      name.focus();
+      expect(slash(name).defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(box);
+
+      const other = document.createElement('input');
+      document.body.appendChild(other);
+      other.focus();
+      expect(slash(other).defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(other);
+      other.remove();
     });
   });
 
@@ -1118,10 +1097,9 @@ describe('StudentsPage', () => {
       expect(open).not.toHaveBeenCalled();
     });
 
-    it('離開再回來：篩選與頁碼還原', async () => {
+    it('離開再回來：篩選還原', async () => {
       (component as any).searchQuery.set('林');
       (component as any).selectedGrade.set('junior_2');
-      (component as any).currentPage.set(3);
       fixture.destroy();
       fixture = TestBed.createComponent(StudentsPage);
       component = fixture.componentInstance;
@@ -1137,7 +1115,6 @@ describe('StudentsPage', () => {
       await fixture.whenStable();
       expect((component as any).searchQuery()).toBe('林');
       expect((component as any).selectedGrade()).toBe('junior_2');
-      expect((component as any).currentPage()).toBe(3);
     });
   });
 });

@@ -4,6 +4,7 @@ import { injectViewTransition } from '@shared/utils/view-transition.util';
 import {
   Component,
   DestroyRef,
+  ElementRef,
   OnInit,
   computed,
   inject,
@@ -19,9 +20,14 @@ import {
   debounceTime,
   filter,
   firstValueFrom,
+  forkJoin,
+  map,
+  of,
   skip,
   switchMap,
+  take,
 } from 'rxjs';
+import type { Observable } from 'rxjs';
 import { CommonModule, DOCUMENT } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -44,7 +50,6 @@ import { SkeletonModule } from 'primeng/skeleton';
 import { InputTextModule } from 'primeng/inputtext';
 import { IconFieldModule } from 'primeng/iconfield';
 import { InputIconModule } from 'primeng/inputicon';
-import { PagerComponent } from '@shared/components/pager/pager.component';
 
 // Services
 import {
@@ -72,13 +77,15 @@ import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.com
 import { StudentFormDialogComponent } from './student-form-dialog.component';
 import { printCheckinCards, printFailureMessage } from './checkin-cards';
 import { CheckinCardsService } from '@core/checkin-cards.service';
-import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 import {
   PrintCardsDialogComponent,
   type PrintCardsDialogData,
 } from './print-cards-dialog/print-cards-dialog.component';
 
-/** 抓齊名單時每頁幾位：`GET /api/students` 的 pageSize 上限 */
+/**
+ * 名冊一次載完（#2651 N-6）：每頁 100（`GET /api/students` 的 pageSize 上限）抓到齊。
+ * 補習班規模是數十到一兩百位，名冊本身就是頁面，不分頁、不翻頁。
+ */
 const FETCH_ALL_PAGE_SIZE = 100;
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
@@ -119,7 +126,6 @@ const taipeiTime = (iso: string): string => TAIPEI_TIME.format(new Date(iso));
     ChapterHeadComponent,
     FilterToggleComponent,
     RouterLink,
-    PagerComponent,
     CommonModule,
     FormsModule,
     ButtonModule,
@@ -134,6 +140,7 @@ const taipeiTime = (iso: string): string => TAIPEI_TIME.format(new Date(iso));
   ],
   providers: [DialogService],
   templateUrl: './students.page.html',
+  host: { '(document:keydown)': 'focusSearchOnSlash($event)' },
 })
 export class StudentsPage implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
@@ -205,11 +212,6 @@ export class StudentsPage implements OnInit {
    * 之後兩者在狀態上相同，而畫面只看狀態，於是失敗會被渲染成「尚未有學生資料」（#788）。
    */
   readonly loadFailed = signal(false);
-  /**
-   * 翻頁重抓時色面標題留著（#1859）：總數不會因為翻頁改變，原本先縮回頁名、資料回來再撐開，
-   * 一次翻頁跳兩下。篩選、新增等其餘重抓照舊退回頁名 —— 舊數字配新篩選是騙人的（同 reports 頁）
-   */
-  protected readonly keepTitle = signal(false);
   readonly searchQuery = signal('');
   readonly selectedGrade = signal<GradeLevel | null>(null);
   readonly summary = signal<StudentListResponse['summary']>({
@@ -217,7 +219,6 @@ export class StudentsPage implements OnInit {
     activeCount: 0,
     byGrade: [],
   });
-  protected readonly currentPage = signal(1);
   protected readonly total = signal(0);
   /** 預設只列在籍（A6 名冊沒有「停用」；要看停用的人在篩選面板第三列，#1314 SL 裁定） */
   protected readonly statusFilter = signal<StudentStatusFilter>('active');
@@ -229,7 +230,6 @@ export class StudentsPage implements OnInit {
    * `today`＝今天發的卡（#2267，發卡後列印被關掉或印失敗，找回那批重印）
    */
   protected readonly cardFilter = signal<'without' | 'today' | null>(null);
-  protected readonly PAGE_SIZE = LIST_PAGE_SIZE;
 
   /**
    * 今日到班各狀態人數。後端只有第一頁（或帶 `today` 時）才算，翻到第 2 頁會回 null ——
@@ -331,10 +331,7 @@ export class StudentsPage implements OnInit {
     ];
   });
 
-  /**
-   * 這一頁的列依年級切成章。列表由後端先依年級再依姓名排（#1314 SL），同年級一定相鄰；
-   * 翻頁時章可能在頁首接續，章名照寫（同 parents／courses）。
-   */
+  /** 名冊依年級切成章。列表由後端先依年級再依姓名排（#1314 SL），同年級一定相鄰 */
   protected readonly chapters = computed(() => {
     const result: { grade: GradeLevel; rows: Student[] }[] = [];
     for (const student of this.students()) {
@@ -348,18 +345,6 @@ export class StudentsPage implements OnInit {
   /** 章名旁的人數：`byGrade` 吃搜尋與其他篩選、不吃年級，所以搜尋中也對得上底下的列 */
   protected chapterTally(grade: GradeLevel): number | null {
     return this.summary().byGrade.find((g) => g.grade === grade)?.count ?? null;
-  }
-
-  /**
-   * 章被分頁切斷時，下一頁還有幾位（#2621 C-28）。只有本頁最後一章、後面還有頁時才有；
-   * 本頁第一章在第 2 頁以後可能是從上一頁接過來的，前面頁有幾位這裡不知道 —— 算不準就不寫（章頭的「本頁 N 位」還在）
-   */
-  protected restOnNextPage(chapter: { grade: GradeLevel; rows: Student[] }, index: number): number {
-    const tally = this.chapterTally(chapter.grade);
-    if (tally === null || (index === 0 && this.currentPage() > 1)) return 0;
-    if (index !== this.chapters().length - 1) return 0;
-    if (this.currentPage() * this.PAGE_SIZE >= this.total()) return 0;
-    return Math.max(0, tally - chapter.rows.length);
   }
 
   /** 名字右邊只用字（A6）：到班時間、還沒到、該到沒到（紅）、請假；今天沒課的人是 null */
@@ -400,7 +385,8 @@ export class StudentsPage implements OnInit {
     const issuing =
       this.canIssueCards &&
       (this.cardFilter() === 'without' || this.students().some((s) => s.hasActiveCard === false));
-    return { label: `${issuing ? '發卡並列印' : '列印到班卡'}（${scope}）` };
+    const verb = issuing ? '發卡並列印' : '列印到班卡';
+    return { label: `${verb}（${scope}）`, short: `${verb} · ${this.total()} 位` };
   });
 
   protected requestPrintFiltered(): void {
@@ -425,10 +411,15 @@ export class StudentsPage implements OnInit {
     this.document.location.href = `tel:${phone}`;
   }
 
-  /** 搜尋或篩選時名字下的副行（#2621 C-13）：學校 · 家長；搜的是數字再帶主要家長電話 */
+  /**
+   * 名字下的副行：平常只寫學校（#2651，同名分得開）；搜尋或篩選時加家長（#2621 C-13），
+   * 搜的是數字再帶主要家長電話
+   */
   protected subLine(student: Student): string {
+    const school = student.school?.shortName ?? student.school?.name;
+    if (!this.narrowed()) return school ?? '';
     const parts = [
-      student.school?.shortName ?? student.school?.name,
+      school,
       student.parentNames.join('、'),
       /\d/.test(this.searchQuery()) ? student.primaryParentPhone : null,
     ];
@@ -437,6 +428,19 @@ export class StudentsPage implements OnInit {
 
   // Action menu
   protected readonly actionMenu = viewChild.required<PopupMenuComponent>('actionMenu');
+  private readonly searchBox = viewChild<ElementRef<HTMLInputElement>>('searchBox');
+
+  /** #2651 D H7：輸入框外按「/」跳到搜尋（對話框、輸入框裡的「/」照打字） */
+  protected focusSearchOnSlash(event: KeyboardEvent): void {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
+      return;
+    const box = this.searchBox()?.nativeElement;
+    if (!box) return;
+    event.preventDefault();
+    box.focus();
+  }
   protected readonly selectedStudent = signal<Student | null>(null);
   protected readonly actionMenuItems = computed<MenuItem[]>(() => {
     const student = this.selectedStudent();
@@ -491,7 +495,6 @@ export class StudentsPage implements OnInit {
     toObservable(this.campusCtx.id)
       .pipe(skip(1), takeUntilDestroyed())
       .subscribe(() => {
-        this.currentPage.set(1);
         this.loadStudents();
       });
   }
@@ -505,7 +508,6 @@ export class StudentsPage implements OnInit {
     this.todayFilter.set(fs.todayFilter);
     this.schoolMismatch.set(fs.schoolMismatch);
     this.cardFilter.set(fs.cardFilter);
-    this.currentPage.set(fs.currentPage);
     this.destroyRef.onDestroy(() => {
       fs.searchQuery = this.searchQuery();
       fs.selectedGrade = this.selectedGrade();
@@ -513,7 +515,6 @@ export class StudentsPage implements OnInit {
       fs.todayFilter = this.todayFilter();
       fs.schoolMismatch = this.schoolMismatch();
       fs.cardFilter = this.cardFilter();
-      fs.currentPage = this.currentPage();
     });
     // 到班卡上要印補習班名；視窗得在點擊當下開，不能等這裡（見 printCards）
     if (this.canPrintCards && this.orgSettings.status() === 'unloaded') this.orgSettings.load();
@@ -532,7 +533,6 @@ export class StudentsPage implements OnInit {
       )
       .subscribe((value) => {
         this.searchQuery.set(value);
-        this.currentPage.set(1);
         this.loadStudents();
       });
 
@@ -542,15 +542,10 @@ export class StudentsPage implements OnInit {
   /**
    * 觸發取數。實際的請求在 `ngOnInit` 的那條 `switchMap` 管線裡（#659）。
    * `quiet`：刪除成功後的背景重抓 —— 畫面已經是「刪掉了」，不再變淡（#1641 5b 第 1 點）。
-   * `rows`：新增／編輯／停用造成的重抓，回應套上時那一列淡入、淡出或換章（篩選、換頁不帶）。
+   * `rows`：新增／編輯／停用造成的重抓，回應套上時那一列淡入、淡出或換章（篩選不帶）。
    */
-  loadStudents({
-    quiet = false,
-    rows = false,
-    keepTitle = false,
-  }: { quiet?: boolean; rows?: boolean; keepTitle?: boolean } = {}): void {
+  loadStudents({ quiet = false, rows = false }: { quiet?: boolean; rows?: boolean } = {}): void {
     this.reloadRows = rows;
-    this.keepTitle.set(keepTitle);
     if (!quiet) this.loading.set(true);
     this.loadFailed.set(false);
     this.loadRequests.next();
@@ -572,24 +567,33 @@ export class StudentsPage implements OnInit {
     };
   }
 
-  /** 符合目前篩選的全部學生（#2621 C-10）：每頁 100（API 上限）抓到齊 */
-  private async fetchAllFiltered(): Promise<Student[]> {
-    const all: Student[] = [];
-    for (let page = 1; ; page++) {
-      const res = await firstValueFrom(
-        this.studentsService.list(this.listParams(page, FETCH_ALL_PAGE_SIZE)),
-      );
-      all.push(...res.data);
-      if (res.data.length < FETCH_ALL_PAGE_SIZE || all.length >= res.meta.total) return all;
-    }
+  /**
+   * 符合目前篩選的全部學生：先抓第 1 頁（統計只有第 1 頁算），知道總數後其餘頁一起抓，
+   * 回第 1 頁的回應、`data` 換成全部（#2651 N-6；到班卡的 #2621 C-10 也用它）
+   */
+  private fetchAll(): Observable<StudentListResponse> {
+    const page = (n: number) =>
+      this.studentsService.list(this.listParams(n, FETCH_ALL_PAGE_SIZE)).pipe(take(1));
+    return page(1).pipe(
+      switchMap((first) => {
+        const pages = Math.ceil(first.meta.total / FETCH_ALL_PAGE_SIZE);
+        if (pages <= 1) return of(first);
+        return forkJoin(Array.from({ length: pages - 1 }, (_, i) => page(i + 2))).pipe(
+          map((rest) => ({ ...first, data: [first, ...rest].flatMap((r) => r.data) })),
+        );
+      }),
+    );
+  }
+
+  private fetchAllFiltered(): Promise<Student[]> {
+    return firstValueFrom(this.fetchAll()).then((res) => res.data);
   }
 
   private setupLoadPipeline(): void {
     this.loadRequests
       .pipe(
         switchMap(() =>
-          this.studentsService
-            .list(this.listParams(this.currentPage(), this.PAGE_SIZE))
+          this.fetchAll()
             // **`catchError` 必須在內層，不能掛在外層 `pipe` 上。**
             // 所有取數收進單一管線之後，內層的 error 會終止外層 ——
             // **一次網路錯誤就讓這一頁再也載入不了任何東西**，而畫面上只有一則
@@ -623,8 +627,8 @@ export class StudentsPage implements OnInit {
             this.total.set(res.meta.total);
             this.summary.set(res.summary);
             if (res.summary.today) this.todayCounts.set(res.summary.today);
-            // 只有第一頁才分得出「沒算」與「這個分校不支援」；翻頁（today 回 null）不改判
-            if (res.meta.page === 1) this.todayUnsupported.set(!res.summary.today);
+            // 回的是第 1 頁的統計：today 是 null＝這個分校不支援
+            this.todayUnsupported.set(!res.summary.today);
             this.loading.set(false);
           },
           { rows: this.reloadRows },
@@ -639,32 +643,27 @@ export class StudentsPage implements OnInit {
 
   protected onGradeChange(grade: GradeLevel | null): void {
     this.selectedGrade.set(grade);
-    this.currentPage.set(1);
     this.loadStudents();
   }
 
   protected onTodayChange(value: StudentTodayFilter | null): void {
     if (this.todayUnsupported()) return;
     this.todayFilter.set(value);
-    this.currentPage.set(1);
     this.loadStudents();
   }
 
   protected onStatusFilterChange(value: StudentStatusFilter): void {
     this.statusFilter.set(value);
-    this.currentPage.set(1);
     this.loadStudents();
   }
 
   protected onSchoolMismatchChange(value: boolean): void {
     this.schoolMismatch.set(value);
-    this.currentPage.set(1);
     this.loadStudents();
   }
 
   protected onCardFilterChange(value: 'without' | 'today' | null): void {
     this.cardFilter.set(value);
-    this.currentPage.set(1);
     this.loadStudents();
   }
 
@@ -684,14 +683,7 @@ export class StudentsPage implements OnInit {
     this.statusFilter.set('active');
     this.schoolMismatch.set(false);
     this.cardFilter.set(null);
-    this.currentPage.set(1);
     this.loadStudents();
-  }
-
-  /** 頁碼從 1 起算（app-pager） */
-  protected onPage(page: number): void {
-    this.currentPage.set(page);
-    this.loadStudents({ keepTitle: true });
   }
 
   protected navigateToDetail(student: Student): void {
