@@ -574,6 +574,37 @@ describe('PaymentsPage', () => {
       expect(listMock).toHaveBeenLastCalledWith({ childId: 'child-1', page: 2, pageSize: 100 });
       expect(el.querySelector('[data-testid="load-more"]')).toBeNull();
     });
+
+    // 審核席 #2676：沒有已繳清時作廢單有沒有入口 —— 已繳清章 0 張也照畫（「還沒有已繳清的帳單。」），入口掛在它章尾
+    it('沒有已繳清、只剩作廢單沒載：已繳清章照畫，章尾寫「看其餘作廢的帳單」，點了抓下一頁', () => {
+      const counts = { pending: 2, paid: 0, voided: 150 };
+      const voidInv = (i: number) => invoice({ id: `v${i}`, invoiceNo: `V-${i}`, status: 'void' });
+      createComponent();
+      listMock.mockImplementation((p: { page: number }) =>
+        of(
+          res(
+            p.page === 1
+              ? [pendingInv(0), pendingInv(1), ...Array.from({ length: 98 }, (_, i) => voidInv(i))]
+              : Array.from({ length: 52 }, (_, i) => voidInv(98 + i)),
+            p.page,
+            counts,
+            152,
+          ),
+        ),
+      );
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      const paid = [...el.querySelectorAll('.payments__section')].at(-1)!;
+      expect(paid.querySelector('h2')!.textContent!.trim()).toBe('已繳清');
+      expect(paid.textContent).toContain('還沒有已繳清的帳單。');
+      const more = paid.querySelector('[data-testid="load-more"]') as HTMLButtonElement;
+      expect(more.textContent!.trim()).toBe('看其餘作廢的帳單');
+      more.click();
+      fixture.detectChanges();
+      expect(listMock).toHaveBeenLastCalledWith({ childId: 'child-1', page: 2, pageSize: 100 });
+      expect(el.querySelector('[data-testid="load-more"]')).toBeNull();
+    });
   });
 
   it('抽屜只留明細：標題是班名、單號降成副行，不露 UUID；狀態字與列表一致', () => {
