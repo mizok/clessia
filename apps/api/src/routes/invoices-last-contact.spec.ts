@@ -16,7 +16,8 @@ const invoice = (id: string, studentId: string) => ({
   invoice_no: null,
   student_id: studentId,
   issued_at: '2026-03-01',
-  due_date: null,
+  // 已過期：推導路徑（dueState=overdue）也撈得到這幾張
+  due_date: '2026-03-01',
   note: null,
   voided_at: null,
   students: { name: studentId, grade: null },
@@ -31,7 +32,7 @@ const log = (studentId: string, at: string, org = ORG) => ({
   created_at: at,
 });
 
-async function list(failContacts = false) {
+async function list(failContacts = false, path = '/') {
   const db = createMultiOrgDb({
     invoices: [invoice('i1', 's1'), invoice('i2', 's1'), invoice('i3', 's2')],
     contact_logs: [
@@ -72,7 +73,7 @@ async function list(failContacts = false) {
     await next();
   });
   app.route('/', invoicesRoute);
-  return app.request('/');
+  return app.request(path);
 }
 
 describe('GET /api/invoices 的 lastContactAt（#2651 N-10）', () => {
@@ -90,8 +91,28 @@ describe('GET /api/invoices 的 lastContactAt（#2651 N-10）', () => {
     });
   });
 
-  it('聯絡紀錄讀不到回 500，不回一份全是「還沒聯絡」的清單', async () => {
-    const res = await list(true);
-    expect(res.status).toBe(500);
+  it('推導路徑（dueState=overdue，撈到底再分頁）也帶同一份 lastContactAt', async () => {
+    const res = await list(false, '/?dueState=overdue');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      data: Array<{ id: string; lastContactAt: string | null }>;
+    };
+    expect(Object.fromEntries(body.data.map((r) => [r.id, r.lastContactAt]))).toEqual({
+      i1: '2026-03-09T17:42:00+08:00',
+      i2: '2026-03-09T17:42:00+08:00',
+      i3: null,
+    });
   });
+
+  it.each([
+    ['DB 分頁路徑', '/'],
+    ['推導路徑（dueState=overdue）', '/?dueState=overdue'],
+  ])(
+    '%s：聯絡紀錄讀不到回 500 LIST_FAILED，不回一份全是「還沒聯絡」的清單',
+    async (_name, path) => {
+      const res = await list(true, path);
+      expect(res.status).toBe(500);
+      expect(await res.json()).toMatchObject({ code: 'LIST_FAILED' });
+    },
+  );
 });

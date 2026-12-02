@@ -1491,8 +1491,21 @@ describe('PaymentsPage', () => {
       expect(lines).toEqual(['還沒聯絡', '今天聯絡過', '3 天前聯絡']);
     });
 
+    it('「N 天前」用台北日期數（測試機是 UTC）：台北 3/11 00:30 聯絡＝UTC 3/10 16:30，今天 3/11 算「今天聯絡過」', () => {
+      (component as unknown as { today: () => string }).today = () => '2026-03-11';
+      const line = (at: string) => component['contactLine'](invoice({ lastContactAt: at }));
+      // 跨台北午夜：UTC 日期是 3/10，台北已是 3/11
+      expect(line('2026-03-10T16:30:00Z')).toBe('今天聯絡過');
+      // 台北 3/10 23:59 —— 前一天
+      expect(line('2026-03-10T15:59:00Z')).toBe('1 天前聯絡');
+      // 台北 3/8 00:10（UTC 3/7 16:10）—— 3 天前，不是 4 天
+      expect(line('2026-03-07T16:10:00Z')).toBe('3 天前聯絡');
+    });
+
     it('逾期列上看得到「聯絡家長」，點了開那張帳單詳情並直接落在聯絡區', async () => {
-      invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'od-1', lastContactAt: null })])));
+      invoices.list.mockReturnValue(
+        of(listResponse([invoice({ id: 'od-1', lastContactAt: null })])),
+      );
       await render();
       const dialogService = (component as unknown as { dialogService: { open: unknown } })
         .dialogService as { open: (c: unknown, cfg: { data?: unknown }) => unknown };
@@ -1508,7 +1521,10 @@ describe('PaymentsPage', () => {
       expect(btn.textContent).toContain('聯絡');
       btn.click();
       expect(opened[0]).toEqual(
-        expect.objectContaining({ focusContacts: true, invoice: expect.objectContaining({ id: 'od-1' }) }),
+        expect.objectContaining({
+          focusContacts: true,
+          invoice: expect.objectContaining({ id: 'od-1' }),
+        }),
       );
       dialogService.open = originalOpen;
     });
