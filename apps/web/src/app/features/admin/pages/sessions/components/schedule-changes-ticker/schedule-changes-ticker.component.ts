@@ -60,7 +60,7 @@ interface TickerItem {
 }
 
 /**
- * 課表的異動條（A6，#1314 S3）：灰底一條，左「異動 · 今天起 N 則」、中間最近 3 則、右「全部異動」。
+ * 課表的異動條（A6，#1314 S3）：灰底一條，左「異動 · 明天起 N 則」、中間最近 3 則、右「全部異動」。
  * 單堂點了切到那天並打開它的選單；同一批的收成一則，點了開抽屜並展開。
  *
  * **不捲動**（#2621 C-06，使用者 12-01 翻掉 10-02 的跑馬燈）：行政一天開幾十次，每次都在動、
@@ -86,21 +86,22 @@ export class ScheduleChangesTickerComponent {
   protected readonly total = signal(0);
   private inFlight: Subscription | null = null;
 
-  /** 今天起 N 則：整數加總的是「則」（批次算一則），跟畫面上看到的項目數一致 */
+  /**
+   * 明天起 N 則：整數加總的是「則」（批次算一則），跟畫面上看到的項目數一致。
+   * **不含今天**（#2651 N-5）：今天的異動已經在色面「N 堂有異動」與甘特上；原本「今天起 8 則」
+   * 跟色面「1 堂有異動」並列、都叫異動，差 8 倍像算錯。抽屜「全部異動」照舊含今天
+   */
   protected readonly items = computed<TickerItem[]>(() => {
     const today = this.clock.todayTaipei();
     const tomorrow = format(addDays(parseISO(today), 1), 'yyyy-MM-dd');
-    return groupChanges(this.entries(), today).flatMap((chapter) =>
+    const chapters = groupChanges(this.entries(), today).filter((c) => c.date > today);
+    return chapters.flatMap((chapter) =>
       chapter.items.map((item): TickerItem => {
         const first = item.rows[0];
         const batch = item.rows.length > 1;
         const d = parseISO(chapter.date);
         const day =
-          chapter.date === today
-            ? '今天'
-            : chapter.date === tomorrow
-              ? '明天'
-              : `週${WEEKDAYS[d.getDay()]} ${format(d, 'M/d')}`;
+          chapter.date === tomorrow ? '明天' : `週${WEEKDAYS[d.getDay()]} ${format(d, 'M/d')}`;
         const time = !batch && first.sessionStartTime ? ` ${first.sessionStartTime}` : '';
         const label = CHANGE_TYPE_LABELS[first.changeType] ?? first.changeType;
         // 後端的一句話是「類型：細節」；細節是冒號之後，沒有冒號（停課）就用原因

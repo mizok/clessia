@@ -27,6 +27,17 @@
       } @else {
         {{ childName() }} 的帳單<br />都繳清了。
       }
+    } @else if (!loading() && !failed()) {
+      <!-- #2651 N-15：目前孩子沒有帳單時，色面講全家（手足有待繳）或講這個孩子，不再只寫「繳費」 -->
+      @if (siblingsDue().length > 0) {
+        @if (familyTotal(); as sum) {
+          全家還要繳<br />{{ sum | number }} 元。
+        } @else {
+          其他孩子<br />還要繳。
+        }
+      } @else {
+        {{ childName() }}<br />沒有要繳的帳單。
+      }
     } @else {
       繳費
     }
@@ -37,6 +48,12 @@
         class="skeleton skeleton--on-band inline-block h-[0.9em] w-[12ch] rounded-sm align-middle"
         aria-hidden="true"
       ></span>
+    } @else if (!loading() && !failed() && invoices().length === 0) {
+      {{
+        siblingsDue().length > 0
+          ? childName() + '目前沒有要繳的帳單。'
+          : '補習班開單後會出現在這裡。'
+      }}
     } @else if (dueSummary()) {
       {{ dueSummary() }}
     }
@@ -81,6 +98,20 @@
               {{ termPaid() | number
               }}<small class="ml-0.5 text-md font-bold tracking-[-0.01em] wide:text-lg">元</small>
             }
+          </dd>
+        </div>
+      }
+      <!-- 全家合計（#2651 H7）：只在有手足待繳、且每個孩子都讀到時畫 -->
+      @if (!bandPending() && siblingsDue().length > 0 && familyTotal() !== null) {
+        <div class="m-0 flex flex-col">
+          <dt class="mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md">
+            全家待繳
+          </dt>
+          <dd
+            class="order-first m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
+          >
+            {{ familyTotal() | number
+            }}<small class="ml-0.5 text-md font-bold tracking-[-0.01em] wide:text-lg">元</small>
           </dd>
         </div>
       }
@@ -160,23 +191,12 @@
       @if (loading() && invoices().length === 0) {
         <app-skeleton class="pt-4" label="繳費紀錄載入中" [count]="3" />
       } @else if (failed()) {
-        <app-empty-state
-          icon="pi pi-exclamation-circle"
-          title="載入失敗"
-          description="沒有讀到繳費紀錄，可能是連線問題"
-          [headingLevel]="2"
-        />
-      } @else if (invoices().length === 0) {
-        <app-empty-state
-          icon="pi pi-wallet"
-          [title]="childName() + '目前沒有要繳的帳單'"
-          description="補習班開單後會出現在這裡"
-          [headingLevel]="2"
-        />
-        <app-sibling-dues />
+        <!-- #2651 H9：說了原因也給動作（同首頁的分節失敗） -->
+        <app-load-failed description="沒有讀到繳費紀錄，可能是連線問題" (retry)="retry()" />
       } @else {
+        <!-- 沒有帳單時色面已經講了（#2651 N-15），下面不再放置中空狀態；手足待繳升到主位 -->
         <app-sibling-dues />
-        @if (counts().pending > 0) {
+        @if (howInfo(); as how) {
           <!-- 「怎麼繳」常駐（C-21）：不必先開抽屜；帳戶資訊是行政填的自由文字，原樣顯示與複製 -->
           <section class="payments__how mt-10 wide:mt-12" aria-labelledby="payments-how">
             <h2
@@ -185,14 +205,14 @@
             >
               怎麼繳
             </h2>
-            @if (paymentInfo().length === 0) {
+            @if (how.length === 0) {
               <p class="payments__how-fallback m-0 mt-4 text-zinc-700">請洽補習班櫃檯。</p>
             } @else {
-              @for (info of paymentInfo(); track info.text) {
+              @for (info of how; track info.text) {
                 <div class="payments__account mt-4">
-                  @if (info.campusName) {
+                  @if (info.label) {
                     <p class="payments__account-campus m-0 text-md font-semibold text-zinc-900">
-                      {{ info.campusName }}
+                      {{ info.label }}
                     </p>
                   }
                   <!-- white-space: pre-line：不能讓 prettier 折出前後換行 -->
@@ -214,74 +234,76 @@
             }}</span>
           </section>
         }
-        <!-- A6 .sec：標題列（h2＋張數）在上、帳單列在下，不是 .chap 的左欄章頭 -->
-        @for (chapter of chapters(); track chapter.kind) {
-          <section class="payments__section mt-10 wide:mt-12">
-            <div
-              class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3"
-            >
-              <h2 class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] wide:text-3xl">
-                {{ chapter.name }}
-              </h2>
-              <span class="text-md text-zinc-600 tabular-nums">{{ chapter.count }} 張</span>
-            </div>
-            @for (invoice of chapter.rows; track invoice.id) {
-              <ng-container
-                [ngTemplateOutlet]="invRow"
-                [ngTemplateOutletContext]="{ $implicit: invoice, kind: chapter.kind }"
-              />
-            } @empty {
-              <p class="m-0 py-6 text-zinc-600">{{ chapter.empty }}</p>
-            }
-          </section>
-        }
+        @if (invoices().length > 0) {
+          <!-- A6 .sec：標題列（h2＋張數）在上、帳單列在下，不是 .chap 的左欄章頭 -->
+          @for (chapter of chapters(); track chapter.kind) {
+            <section class="payments__section mt-10 wide:mt-12">
+              <div
+                class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3"
+              >
+                <h2 class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] wide:text-3xl">
+                  {{ chapter.name }}
+                </h2>
+                <span class="text-md text-zinc-600 tabular-nums">{{ chapter.count }} 張</span>
+              </div>
+              @for (invoice of chapter.rows; track invoice.id) {
+                <ng-container
+                  [ngTemplateOutlet]="invRow"
+                  [ngTemplateOutletContext]="{ $implicit: invoice, kind: chapter.kind }"
+                />
+              } @empty {
+                <p class="m-0 py-6 text-zinc-600">{{ chapter.empty }}</p>
+              }
+            </section>
+          }
 
-        @if (groups().voided.length > 0) {
-          <!--
+          @if (groups().voided.length > 0) {
+            <!--
             作廢單（#898）：看得到、預設收合、不計應繳。原生 <details> 自帶開合與鍵盤操作。
             金額照列：家長手上有紙本收費袋，對得上那張紙才知道是哪一張被作廢了。
           -->
-          <div class="colls mt-10">
-            <details class="payments__voided coll">
-              <summary class="payments__voided-summary coll__sum min-h-14 wide:min-h-16">
-                <span class="coll__t">已作廢</span>
-                <span appTextSwap class="coll__m">{{ counts().voided }} 張 · 不用繳</span>
-              </summary>
-              <div class="coll__body">
-                <p class="m-0 mb-2 text-zinc-600">補習班開錯後作廢的帳單，留著當紀錄，不用繳。</p>
-                @for (invoice of groups().voided; track invoice.id) {
-                  <ng-container
-                    [ngTemplateOutlet]="invRow"
-                    [ngTemplateOutletContext]="{ $implicit: invoice, kind: 'void' }"
-                  />
-                }
-              </div>
-            </details>
-          </div>
-        }
+            <div class="colls mt-10">
+              <details class="payments__voided coll">
+                <summary class="payments__voided-summary coll__sum min-h-14 wide:min-h-16">
+                  <span class="coll__t">已作廢</span>
+                  <span appTextSwap class="coll__m">{{ counts().voided }} 張 · 不用繳</span>
+                </summary>
+                <div class="coll__body">
+                  <p class="m-0 mb-2 text-zinc-600">補習班開錯後作廢的帳單，留著當紀錄，不用繳。</p>
+                  @for (invoice of groups().voided; track invoice.id) {
+                    <ng-container
+                      [ngTemplateOutlet]="invRow"
+                      [ngTemplateOutletContext]="{ $implicit: invoice, kind: 'void' }"
+                    />
+                  }
+                </div>
+              </details>
+            </div>
+          }
 
-        <!-- A6 .sec__link：500 字重、不加底線（hover 才有）、右箭頭圖示 -->
-        <p class="m-0 mt-10">
-          <a
-            routerLink="/parent/meals"
-            class="payments__meals-link inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px] wide:min-h-0"
-            >看餐費紀錄<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
-          ></a>
-        </p>
+          <!-- A6 .sec__link：500 字重、不加底線（hover 才有）、右箭頭圖示 -->
+          <p class="m-0 mt-10">
+            <a
+              routerLink="/parent/meals"
+              class="payments__meals-link inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px] wide:min-h-0"
+              >看餐費紀錄<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+            ></a>
+          </p>
 
-        @if (hasMore()) {
-          <button
-            type="button"
-            class="payments__load-more mt-4 min-h-11 cursor-pointer rounded-lg border border-zinc-200 bg-transparent p-3 text-accent-600 disabled:cursor-default disabled:opacity-60"
-            [disabled]="loading()"
-            (click)="loadMore()"
-          >
-            @if (loading()) {
-              載入中...
-            } @else {
-              載入更多
-            }
-          </button>
+          @if (hasMore()) {
+            <button
+              type="button"
+              class="payments__load-more mt-4 min-h-11 cursor-pointer rounded-lg border border-zinc-200 bg-transparent p-3 text-accent-600 disabled:cursor-default disabled:opacity-60"
+              [disabled]="loading()"
+              (click)="loadMore()"
+            >
+              @if (loading()) {
+                載入中...
+              } @else {
+                載入更多
+              }
+            </button>
+          }
         }
       }
     </div>

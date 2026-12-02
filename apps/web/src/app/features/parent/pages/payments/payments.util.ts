@@ -123,3 +123,31 @@ export function dueSummary(overdueSince: string | null, nextDue: string | null, 
 export function monthDay(date: string): string {
   return `${+date.slice(5, 7)}/${+date.slice(8, 10)}`;
 }
+
+/**
+ * 「怎麼繳」看全家（#2651 N-17）：目前孩子＋有待繳的手足，各自在籍分校的帳戶資訊以內容去重。
+ * 只有一種內容 → 不標；多種 → 每段標是誰的（多孩子時「孩子（分校）」，單孩子沿用 API 的分校名），
+ * 跨分校的手足才看得出哪個帳戶對哪個孩子。
+ */
+export function familyPaymentInfo(
+  kids: ReadonlyArray<{
+    name: string;
+    paymentInfo: ReadonlyArray<{ campusName: string | null; text: string }>;
+  }>,
+): { label: string | null; text: string }[] {
+  const byText = new Map<string, string[]>();
+  for (const k of kids) {
+    for (const p of k.paymentInfo) {
+      const who =
+        kids.length > 1 ? (p.campusName ? `${k.name}（${p.campusName}）` : k.name) : p.campusName;
+      const list = byText.get(p.text) ?? [];
+      if (who && !list.includes(who)) list.push(who);
+      byText.set(p.text, list);
+    }
+  }
+  const entries = [...byText];
+  return entries.map(([text, who]) => ({
+    label: entries.length > 1 && who.length > 0 ? who.join('、') : null,
+    text,
+  }));
+}

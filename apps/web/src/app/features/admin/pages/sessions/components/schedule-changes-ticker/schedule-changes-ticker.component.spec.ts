@@ -67,14 +67,14 @@ describe('ScheduleChangesTickerComponent', () => {
     );
   });
 
-  it('左邊 h2「異動」＋「今天起 N 則」，批次算一則（數的是畫面上的項目）；區塊叫「近期異動」', async () => {
+  it('左邊 h2「異動」＋「明天起 N 則」，批次算一則（數的是畫面上的項目）；區塊叫「近期異動」', async () => {
     const el = await setup([
       entry({ id: 'a' }),
       entry({ id: 'b1', sessionId: 'x1', isBatch: true, batchId: 'B', className: '國一理化' }),
       entry({ id: 'b2', sessionId: 'x2', isBatch: true, batchId: 'B', className: '國三數學' }),
     ]);
     const h2 = el.querySelector('section[aria-label="近期異動"] h2')!;
-    expect(h2.textContent?.replace(/\s+/g, '')).toBe('異動今天起2則');
+    expect(h2.textContent?.replace(/\s+/g, '')).toBe('異動明天起2則');
     expect(el.querySelectorAll('ul li').length).toBe(2);
   });
 
@@ -85,7 +85,7 @@ describe('ScheduleChangesTickerComponent', () => {
         Array.from(b.children).map((c) => c.textContent?.replace(/\s+/g, ' ').trim()),
       );
 
-    it('單堂：今天／明天／週X M/d ＋ 開始時間；班名；類型；冒號後的細節', async () => {
+    it('單堂：明天／週X M/d ＋ 開始時間；班名；類型；冒號後的細節；今天的不列（#2651 N-5）', async () => {
       const el = await setup([
         entry({
           id: 'a',
@@ -104,8 +104,8 @@ describe('ScheduleChangesTickerComponent', () => {
           summary: '調課：8/19 → 8/22',
         }),
       ]);
-      const [a, b, c] = texts(el);
-      expect(a).toEqual(['今天 18:00', '國二數學 A', '代課', '劉建邦 → 江承睿']);
+      const [b, c, none] = texts(el);
+      expect(none).toBeUndefined();
       expect(b).toEqual(['明天 09:05', '國二數學 A', '停課', '颱風']);
       expect(c).toEqual(['週六 8/22 13:00', '國二數學 A', '調課', '8/19 → 8/22']);
     });
@@ -165,6 +165,11 @@ describe('ScheduleChangesTickerComponent', () => {
   it('沒有異動或查詢失敗時整條不畫（不放一條永遠寫「0 則」的灰條）', async () => {
     expect((await setup([])).querySelector('section')).toBeNull();
     TestBed.resetTestingModule();
+    // 只有今天的異動：今天的在色面與甘特上，灰條不畫（#2651 N-5）
+    expect(
+      (await setup([entry({ sessionDate: '2026-08-15' })])).querySelector('section'),
+    ).toBeNull();
+    TestBed.resetTestingModule();
     expect((await setup([], true)).querySelector('section')).toBeNull();
   });
 
@@ -182,13 +187,13 @@ describe('ScheduleChangesTickerComponent', () => {
     }
   });
 
-  it('手機一行「異動 今天起 N 則」，點了直接開抽屜（#2621 C-06）', async () => {
+  it('手機一行「異動 明天起 N 則」，點了直接開抽屜（#2621 C-06）', async () => {
     const el = await setup(
       Array.from({ length: 5 }, (_, i) => entry({ id: `e${i}`, sessionId: `s${i}` })),
     );
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const row = el.querySelector<HTMLButtonElement>('[data-testid="ticker-mobile"]')!;
-    expect(row.textContent!.replace(/\s+/g, '').trim()).toBe('異動今天起5則');
+    expect(row.textContent!.replace(/\s+/g, '').trim()).toBe('異動明天起5則');
     row.click();
     expect(navigate).toHaveBeenCalledWith([], expect.objectContaining({ fragment: 'changes' }));
   });
