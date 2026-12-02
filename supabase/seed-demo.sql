@@ -1074,7 +1074,8 @@ BEGIN
     ('events',        'event_date, start_time, title'),
     ('sessions',      'session_date, start_time, class_id'),
     ('enrollments',   'effective_from, class_id, student_id'),
-    -- 已作廢的帳單有守衛不能改（guard_invoice_void）：排在最後、不更新，留在 now()
+    -- 已作廢的帳單有守衛不能改（guard_invoice_void）：UPDATE 用 voided_at IS NULL 直接排除（幾張都一樣），
+    -- 排序把它們放最後只是讓其他帳單都早於它們
     ('invoices',      'voided_at IS NOT NULL, issued_at, student_id')
   LOOP
     EXECUTE format(
@@ -1082,6 +1083,7 @@ BEGIN
          FROM (SELECT id, row_number() OVER (ORDER BY %2$s, id) AS rn, count(*) OVER () AS n,
                       max(created_at) OVER () AS base
                  FROM public.%1$I WHERE org_id = $1) x
-        WHERE t.id = x.id AND x.rn < x.n', v_tbl, v_key) USING v_org;
+        WHERE t.id = x.id AND %3$s', v_tbl, v_key,
+      CASE v_tbl WHEN 'invoices' THEN 't.voided_at IS NULL' ELSE 'true' END) USING v_org;
   END LOOP;
 END $$;
