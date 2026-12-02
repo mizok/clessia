@@ -2,6 +2,7 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
@@ -11,8 +12,9 @@ import { createServiceClientFromEnv } from '../lib/supabase';
  * 對真的本機 PostgREST＋Postgres 跑。
  *
  * 對象看得到的分校必須全部在呼叫者範圍內（子集，不是交集）。ba_user 的 orgId 要等於呼叫者的 org，
- * 所以這支用 seed 的 org 與帳號（ba_* 只讀，c2）、**不寫任何資料**；只把「真的寄出連結」那一步
- * （better-auth magic link）換成假的，範圍判斷與查詢走真的。
+ * 所以**自建機構、分校與帳號**（帳號走 Better Auth `createUser`、清掉走 `internalAdapter.deleteUser`，c2），
+ * 不借共用 seed —— 借「全庫第一個沒 staff 列的 admin」時，並行跑會挑到別支契約的暫時帳號（#2683）。
+ * 只把「真的寄出連結」那一步（better-auth magic link）換成假的，範圍判斷與查詢走真的。
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -83,64 +85,129 @@ run('#2493 登入連結看分校範圍', () => {
     multiCampuses: [] as string[],
   };
 
+  const auth = createAuth(
+    {
+      DATABASE_URL: DB ?? '',
+      BETTER_AUTH_SECRET: 'contract-secret-at-least-32-characters-long',
+      BETTER_AUTH_URL: 'http://localhost:8787',
+      WEB_URL: 'http://localhost:4200',
+      ALLOWED_ORIGINS: '',
+      LINE_CLIENT_ID: '',
+      LINE_CLIENT_SECRET: '',
+    } as never,
+    () => undefined,
+  );
+  const users: string[] = [];
+
   beforeAll(async () => {
-    const [open] = await q<{ id: string; org: string }>(
-      `select u.id, u."orgId" org from ba_user u
-        where exists (select 1 from user_roles r where r.user_id = u.id and r.role = 'admin')
-          and not exists (select 1 from staff s where s.user_id = u.id)
-          and u.email is not null
-        order by u.id limit 1`,
-    );
-    ctx.userId = open!.id;
-    ctx.orgId = open!.org;
-    fx.open = open!.id;
-    const [parent] = await q<{ id: string; campus: string }>(
-      `select u.id, min(c.campus_id::text) campus
-         from ba_user u
-         join parents p on p.user_id = u.id and p.org_id = u."orgId"
-         join parent_student_relations r on r.parent_id = p.id
-         join enrollments e on e.student_id = r.student_id
-         join classes c on c.id = e.class_id
-        where u."orgId" = $1 and u.email is not null
-          and not exists (select 1 from user_roles x where x.user_id = u.id and x.role <> 'parent')
-        group by u.id
-       having count(distinct c.campus_id) = 1
-        order by u.id limit 1`,
-      [ctx.orgId],
-    );
-    fx.parent = parent!.id;
-    fx.reach = parent!.campus;
-    const multi = await q<{ id: string; campus: string }>(
-      `select u.id, c.campus_id::text campus
-         from ba_user u
-         join parents p on p.user_id = u.id and p.org_id = u."orgId"
-         join parent_student_relations r on r.parent_id = p.id
-         join enrollments e on e.student_id = r.student_id
-         join classes c on c.id = e.class_id
-        where u."orgId" = $1 and u.email is not null
-          and not exists (select 1 from user_roles x where x.user_id = u.id and x.role <> 'parent')
-          and u.id = (
-            select u2.id from ba_user u2
-              join parents p2 on p2.user_id = u2.id and p2.org_id = u2."orgId"
-              join parent_student_relations r2 on r2.parent_id = p2.id
-              join enrollments e2 on e2.student_id = r2.student_id
-              join classes c2 on c2.id = e2.class_id
-             where u2."orgId" = $1 and u2.email is not null
-               and not exists (select 1 from user_roles x2 where x2.user_id = u2.id and x2.role <> 'parent')
-             group by u2.id having count(distinct c2.campus_id) = 2
-             order by u2.id limit 1)
-        group by u.id, c.campus_id order by c.campus_id`,
-      [ctx.orgId],
-    );
-    fx.multi = multi[0]!.id;
-    fx.multiCampuses = multi.map((r) => r.campus);
-    fx.other = (
-      await q<{ id: string }>('select id from campuses where org_id = $1 and id <> $2 limit 1', [
-        ctx.orgId,
-        fx.reach,
-      ])
+    ctx.orgId = (
+      await q<{ id: string }>(
+        "insert into organizations (name) values ('#2493 契約：登入連結範圍') returning id",
+      )
     )[0]!.id;
+    const [subject] = await q<{ id: string }>(
+      "insert into subjects (org_id, name) values ($1, '數學') returning id",
+      [ctx.orgId],
+    );
+    const campus: string[] = [];
+    const klass: string[] = [];
+    for (const key of ['C1', 'C2', 'C3']) {
+      const [c] = await q<{ id: string }>(
+        'insert into campuses (org_id, name) values ($1, $2) returning id',
+        [ctx.orgId, key],
+      );
+      const [course] = await q<{ id: string }>(
+        'insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, $3, $4) returning id',
+        [ctx.orgId, c!.id, `數學 ${key}`, subject!.id],
+      );
+      const [k] = await q<{ id: string }>(
+        'insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4) returning id',
+        [ctx.orgId, c!.id, course!.id, `班 ${key}`],
+      );
+      campus.push(c!.id);
+      klass.push(k!.id);
+    }
+    const user = async (name: string) => {
+      const { user: u } = (await auth.api.createUser({
+        body: {
+          email: `c2493-login-links-${crypto.randomUUID()}@example.com`,
+          name,
+          data: { orgId: ctx.orgId },
+        },
+      })) as { user: { id: string } };
+      users.push(u.id);
+      return u.id;
+    };
+    const parentOf = async (name: string, classes: string[]) => {
+      const userId = await user(name);
+      await q("insert into user_roles (user_id, role, permissions) values ($1, 'parent', '[]')", [
+        userId,
+      ]);
+      const [s] = await q<{ id: string }>(
+        "insert into students (org_id, name, grade) values ($1, $2, 'P5') returning id",
+        [ctx.orgId, `${name}的孩子`],
+      );
+      for (const k of classes) {
+        await q(
+          `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+           values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+          [ctx.orgId, k, s!.id],
+        );
+      }
+      const [p] = await q<{ id: string }>(
+        'insert into parents (org_id, user_id, name) values ($1, $2, $3) returning id',
+        [ctx.orgId, userId, name],
+      );
+      await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
+        p!.id,
+        s!.id,
+      ]);
+      return userId;
+    };
+
+    // 不受限的管理員：all_campuses、沒有 staff 列；同時當呼叫者
+    fx.open = await user('不受限管理員');
+    await q(
+      `insert into user_roles (user_id, role, permissions) values ($1, 'admin', '["all_campuses"]')`,
+      [fx.open],
+    );
+    ctx.userId = fx.open;
+    fx.parent = await parentOf('只在一校的家長', [klass[0]!]);
+    fx.reach = campus[0]!;
+    fx.multi = await parentOf('兩校的家長', [klass[0]!, klass[1]!]);
+    fx.multiCampuses = [campus[0]!, campus[1]!];
+    fx.other = campus[2]!;
     app = (await import('../index')).default as never;
+  }, 120_000);
+
+  afterAll(async () => {
+    if (!ctx.orgId) return;
+    for (const sql of [
+      'delete from parent_student_relations where parent_id in (select id from parents where org_id = $1)',
+      'delete from parents where org_id = $1',
+      'delete from enrollments where org_id = $1',
+      'delete from students where org_id = $1',
+      'delete from classes where org_id = $1',
+      'delete from courses where org_id = $1',
+      'delete from subjects where org_id = $1',
+      'delete from campuses where org_id = $1',
+      'delete from audit_logs where org_id = $1',
+      'delete from organizations where id = $1',
+    ]) {
+      await q(sql, [ctx.orgId]);
+    }
+    // 一個刪不掉（例：別支「借全庫帳號」的契約正掛著它）也要繼續刪其他的，最後再報
+    const authCtx = await auth.$context;
+    const failed: string[] = [];
+    for (const userId of users) {
+      try {
+        await q('delete from user_roles where user_id = $1', [userId]);
+        await authCtx.internalAdapter.deleteUser(userId);
+      } catch (e) {
+        failed.push(`${userId}: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+    expect(failed).toEqual([]);
   }, 120_000);
 
   type Scope = 'all' | 'reach' | 'other' | 'none' | 'half' | 'both';

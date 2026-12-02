@@ -52,9 +52,12 @@ run('核准後通知家長對真 DB（#1726 拆單 6）', () => {
     ]);
 
   beforeAll(async () => {
-    users = (await q<{ id: string }>('SELECT id FROM ba_user ORDER BY id LIMIT 4')).map(
-      (r) => r.id,
-    );
+    // 只借 seed 的固定帳號：借全庫會借到別支契約建了又刪的暫時帳號（#2683）
+    users = (
+      await q<{ id: string }>(
+        "SELECT id FROM ba_user WHERE email LIKE '%@demo.clessia.app' ORDER BY id LIMIT 4",
+      )
+    ).map((r) => r.id);
   });
   afterAll(async () => {
     if (orgs.length) {
@@ -115,7 +118,9 @@ run('核准後通知家長對真 DB（#1726 拆單 6）', () => {
          FROM notifications WHERE org_id = ANY($1) ORDER BY user_id`,
       [[orgA, orgB]],
     );
-    expect(rows.map((r) => r.user_id)).toEqual([users[0], users[1]].sort());
+    // 兩邊都在 JS 排：SQL 的 ORDER BY 走資料庫的定序（en_US 不分大小寫），跟 JS 的碼位排序對大小寫混合的
+    // Better Auth id（db:demo 建的家長）順序不同（#2683）
+    expect(rows.map((r) => r.user_id).sort()).toEqual([users[0], users[1]].sort());
     for (const r of rows) {
       expect(r).toMatchObject({
         role: 'parent',
