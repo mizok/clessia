@@ -58,6 +58,8 @@ import {
 } from './arrival-roster-sheet/arrival-roster-sheet.component';
 import { ContactBookRosterComponent } from './contact-book-roster/contact-book-roster.component';
 import {
+  ATTENDANCE_TONE_LABELS,
+  UNTAKEN_LABEL,
   arrivalLine,
   attendanceDisplay,
   canTakeAttendance,
@@ -76,6 +78,14 @@ import {
 } from './schedule.util';
 
 const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
+
+/** 週條圖例（#2681）：週條畫得出來的四種點，依序；點的形狀與色同 app-status-dot 的 mark */
+const LEGEND_MARKS: ReadonlyArray<readonly [StatusTone, string]> = [
+  ['done', 'bg-success-600'],
+  ['overdue', 'bg-warning-600'],
+  ['pending', 'border-[1.5px] border-solid border-zinc-500'],
+  ['inactive', 'bg-zinc-500'],
+];
 
 /** 這週有今天就選今天，沒有就週一 */
 function defaultDay(weekStart: Date, todayStr: string): string {
@@ -231,7 +241,7 @@ export class SchedulePage implements OnInit {
       index,
       isToday: day.dateStr === this.todayStr,
       isSelected: day.dateStr === this.selectedDate(),
-      ...this.dayTone(day.dateStr, daySummary(byDay.get(day.dateStr) ?? [], this.now, teacherLed)),
+      ...daySummary(byDay.get(day.dateStr) ?? [], this.now, teacherLed),
       preview: dayPreview(byDay.get(day.dateStr) ?? []),
     }));
   });
@@ -311,12 +321,21 @@ export class SchedulePage implements OnInit {
   /** 橘帶統計只放可行動的數字：0 的不印；沒有就整條不渲染（#2621 C-35）。聯絡簿改成連結（#2651 N-12） */
   protected readonly showStats = computed(() => this.isTeacherLed() && this.anchor().overdue > 0);
 
-  /** 有沒寫聯絡簿的那天不是「都完成」：綠點旁欠 N 則會被讀成做完了（#2651 N-12） */
-  private dayTone<T extends { tone: StatusTone | null }>(dateStr: string, summary: T): T {
-    return summary.tone === 'done' && this.missingOn(dateStr) > 0
-      ? { ...summary, tone: 'pending' }
-      : summary;
-  }
+  /**
+   * 週條圖例（#2681）：只解釋這週週條上真的畫出來的點，字跟卡片同一份
+   * （`ATTENDANCE_TONE_LABELS`；週條的中空圈只會是行政負責的「未點名」）。
+   * 聯絡簿只由 ✎ 表達，不再把綠點降成中空圈（原本 #2651 N-12 的降級讓一顆圈有三種意思）
+   */
+  protected readonly legend = computed(() => {
+    const shown = new Set(this.weekBar().map((d) => d.tone));
+    const dots = LEGEND_MARKS.filter(([t]) => shown.has(t)).map(([tone, mark]) => ({
+      tone,
+      mark,
+      label: tone === 'pending' ? UNTAKEN_LABEL : ATTENDANCE_TONE_LABELS[tone],
+    }));
+    const pencil = this.weekBar().some((d) => this.missingOn(d.dateStr) > 0);
+    return dots.length > 0 || pencil ? { dots, pencil } : null;
+  });
 
   /** 聯絡簿還沒寫的則數（整週）。查失敗不印 0 —— 見 `missingFailed` */
   protected readonly missingTotal = computed(() => {

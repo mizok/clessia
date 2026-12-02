@@ -124,7 +124,7 @@
                   [attr.aria-pressed]="day.isSelected"
                   (click)="selectDay(day.dateStr)"
                 >
-                  <span class="text-[11px] text-zinc-600"
+                  <span class="text-xs text-zinc-600"
                     >{{ day.label }}
                     @if (day.isToday) {
                       <span class="sr-only">（今天）</span>
@@ -141,14 +141,20 @@
                     <app-status-dot [tone]="tone"
                       >{{ day.count }}<span class="hidden wide:inline"> 堂</span></app-status-dot
                     >
+                  } @else if (day.count > 0) {
+                    <!-- #2681：還沒上完、日到班的日子沒有出勤狀態可講，只寫堂數不畫點 -->
+                    <span
+                      class="schedule-page__weekbar-count text-md font-medium text-zinc-600 tabular-nums"
+                      >{{ day.count }}<span class="hidden wide:inline"> 堂</span></span
+                    >
                   } @else {
-                    <span class="schedule-page__weekbar-empty text-[0.75rem] text-zinc-500">—</span>
+                    <span class="schedule-page__weekbar-empty text-xs text-zinc-500">—</span>
                   }
                   @if (missingOn(day.dateStr); as missing) {
                     <!-- #2651 N-12：鉛筆＋數字，近黑；讀屏念全句 -->
                     <span
                       class="schedule-page__weekbar-missing inline-flex items-center gap-0.5 text-xs font-medium text-zinc-900 tabular-nums"
-                      ><i class="pi pi-pencil text-[10px]" aria-hidden="true"></i>{{ missing
+                      ><i class="pi pi-pencil text-xs" aria-hidden="true"></i>{{ missing
                       }}<span class="sr-only"> 則聯絡簿沒寫</span></span
                     >
                   }
@@ -178,32 +184,23 @@
             <i class="pi pi-chevron-right" aria-hidden="true"></i>
           </button>
         </nav>
-        <!-- #2651 tch-sched M H6：週條符號的圖例，灰帶內一行；這週沒課就沒有符號可解釋 -->
-        @if (sessions().length > 0) {
+        <!-- #2651 tch-sched M H6／#2681：週條符號的圖例，灰帶內一行；只解釋這週畫出來的點，字同卡片 -->
+        @if (legend(); as lg) {
           <p
             class="schedule-page__legend m-0 mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-600"
           >
             <!-- 點的形狀與色同 app-status-dot 的 mark；字不跟著上色、不加粗（圖例要安靜） -->
-            <span class="inline-flex items-center gap-1"
-              ><span class="size-2 rounded-full bg-success-600" aria-hidden="true"></span
-              >點完名</span
-            >
-            <span class="inline-flex items-center gap-1"
-              ><span
-                class="size-2 rounded-full border-[1.5px] border-solid border-zinc-500"
-                aria-hidden="true"
-              ></span
-              >還沒點</span
-            >
-            @if (isTeacherLed()) {
+            @for (item of lg.dots; track item.tone) {
               <span class="inline-flex items-center gap-1"
-                ><span class="size-2 rounded-full bg-warning-600" aria-hidden="true"></span
-                >漏點名</span
+                ><span [class]="'size-2 rounded-full ' + item.mark" aria-hidden="true"></span
+                >{{ item.label }}</span
               >
             }
-            <span class="inline-flex items-center gap-1"
-              ><i class="pi pi-pencil text-[10px]" aria-hidden="true"></i>聯絡簿沒寫</span
-            >
+            @if (lg.pencil) {
+              <span class="inline-flex items-center gap-1"
+                ><i class="pi pi-pencil text-xs" aria-hidden="true"></i>聯絡簿沒寫</span
+              >
+            }
           </p>
         }
       }
