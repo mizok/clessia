@@ -22,23 +22,15 @@
         [class.role-picker__option--active]="activeRole() === opt.role"
         (click)="selectRole(opt.role)"
       >
-        <span
-          class="flex size-9 shrink-0 items-center justify-center rounded-md bg-zinc-100 text-zinc-600 transition-[color,background] duration-[120ms] ease-[ease] group-hover/opt:bg-accent-100 group-hover/opt:text-accent-600 group-[.role-picker\_\_option--active]/opt:bg-accent-100 group-[.role-picker\_\_option--active]/opt:text-accent-600"
-          aria-hidden="true"
-        >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path [attr.d]="opt.icon" />
-          </svg>
-        </span>
+        <!-- #2701：48px 墨線圖取代 36px 線條圖示；橫排維持 A6 -->
+        <img
+          class="size-12 shrink-0"
+          [src]="'/illustrations/roles/' + opt.role + '-256.png'"
+          [attr.srcset]="'/illustrations/roles/' + opt.role + '-512.png 2x'"
+          alt=""
+          decoding="async"
+          data-testid="role-illustration"
+        />
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="text-md font-semibold text-zinc-800">{{ opt.label }}</span>
           <span class="text-sm text-zinc-600">{{ opt.description }}</span>

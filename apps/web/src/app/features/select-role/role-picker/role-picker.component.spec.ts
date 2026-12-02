@@ -29,6 +29,21 @@ async function setup(roles: UserRole[], activeRole: UserRole | null = null) {
 }
 
 describe('RolePickerComponent（彈窗內容）', () => {
+  it('每個角色方塊有自己的圖（#2701）', async () => {
+    const { fixture } = await setup(['admin', 'teacher', 'parent']);
+
+    const srcs = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll(
+        'img[data-testid="role-illustration"]',
+      ),
+    ).map((i) => i.getAttribute('src'));
+    expect(srcs).toEqual([
+      '/illustrations/roles/admin-256.png',
+      '/illustrations/roles/teacher-256.png',
+      '/illustrations/roles/parent-256.png',
+    ]);
+  });
+
   it('只列出這個帳號真的有的角色', async () => {
     const { fixture } = await setup(['teacher', 'parent']);
 

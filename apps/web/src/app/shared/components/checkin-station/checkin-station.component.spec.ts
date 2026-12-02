@@ -85,6 +85,10 @@ describe('CheckinStationComponent（#1127）', () => {
     });
     expect(q('checkin-headline')?.textContent?.trim()).toBe('王小明，17:40 到班');
     expect(q('checkin-session')?.textContent).toContain('已記出席');
+    // #2701：成功是大圖
+    expect(q('checkin-result')?.querySelector('img')?.getAttribute('src')).toContain(
+      'checkin-success',
+    );
     expect((q('checkin-code') as HTMLInputElement).value).toBe('');
   });
 
@@ -99,6 +103,20 @@ describe('CheckinStationComponent（#1127）', () => {
       checkinDate: '2026-10-03',
       source: 'scan',
     });
+  });
+
+  it('請假：結果畫面不出成功圖，維持請假圖示（#2701）', async () => {
+    const onLeave = {
+      ...confirmation,
+      todaySessions: [{ ...confirmation.todaySessions[0], onLeave: true, attendance: null }],
+    } as unknown as DailyCheckinConfirmation;
+    const { q, type } = await setup(vi.fn(() => of(onLeave)));
+
+    await type('stu-1');
+
+    expect(q('checkin-summary')?.textContent).toContain('請假');
+    expect(q('checkin-result')?.querySelector('img')).toBeNull();
+    expect(q('checkin-result')?.querySelector('.pi-calendar-minus')).not.toBeNull();
   });
 
   it('有結果（成功或失敗）時結果卡視覺置頂：order-first，不必捲過鏡頭與表單（#2709）', async () => {
@@ -141,6 +159,8 @@ describe('CheckinStationComponent（#1127）', () => {
 
     await type('stu-1');
     expect(q('checkin-failure-title')?.textContent?.trim()).toBe('這次沒有記到');
+    // 離線維持警示圖示、沒有大圖（#2701）
+    expect(q('checkin-failure')?.querySelector('img')).toBeNull();
 
     click('checkin-retry');
     expect(checkIn).toHaveBeenLastCalledWith({
@@ -164,6 +184,10 @@ describe('CheckinStationComponent（#1127）', () => {
 
     expect(q('checkin-result')).toBeNull();
     expect(q('checkin-failure-title')?.textContent).toContain('這張卡讀不到學生');
+    // #2701：讀不到卡有大圖
+    expect(q('checkin-failure')?.querySelector('img')?.getAttribute('src')).toContain(
+      'card-unreadable',
+    );
   });
 
   it('空白不送', async () => {

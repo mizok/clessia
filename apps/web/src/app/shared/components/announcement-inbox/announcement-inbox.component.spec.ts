@@ -192,6 +192,12 @@ describe('AnnouncementInboxComponent（老師收件匣）', () => {
 
     const text = fixture.nativeElement.textContent as string;
     expect(text.match(/還沒有收到通知|目前沒有通知/g)).toEqual(['還沒有收到通知']);
+    // #2701 e1：只放圖、不放字
+    expect(
+      fixture.nativeElement
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toContain('no-notices');
     expect(text).not.toContain('通知保留 90 天');
   });
 
