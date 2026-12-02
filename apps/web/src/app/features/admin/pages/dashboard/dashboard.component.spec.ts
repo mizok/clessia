@@ -1263,6 +1263,10 @@ describe('DashboardComponent（管理端）', () => {
     await setup({ todaySessions: [] });
 
     expect(el().textContent).toContain('今日尚無排課');
+    // #2701 a1：有圖、圖檔是安靜日那張
+    expect(
+      el().querySelector('[data-testid="empty-state-illustration"]')?.getAttribute('src'),
+    ).toContain('quiet-day');
   });
 
   it('不再有寫死的佔位卡', async () => {

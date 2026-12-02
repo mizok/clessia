@@ -137,6 +137,20 @@ describe('CoursesPage', () => {
     expect(ctx.allowAll()).toBe(false);
   });
 
+  it('搜尋沒有結果 → 搜尋無結果的圖（#2701 h1）', async () => {
+    (component as unknown as { searchQuery: { set: (v: string) => void } }).searchQuery.set(
+      '不存在的課',
+    );
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-results-256.png');
+  });
+
   it('navigates to sessions list with first and last session dates for the class', () => {
     const navigateSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
     const cls = {

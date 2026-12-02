@@ -35,6 +35,7 @@ const cls = (over: Partial<ParentCatalogClass> = {}): ParentCatalogClass => ({
   courseName: '國三數學',
   subject: '數學',
   courseDescription: '照學校進度先講觀念',
+  coverUrl: null,
   campusName: '本校',
   slots: [{ weekday: 2, startTime: '18:00', endTime: '20:00' }],
   maxStudents: 20,
@@ -162,6 +163,26 @@ describe('AddCourseComponent（家長端加選課程）', () => {
   };
 
   describe('卡片', () => {
+    it('#2695 有課程封面的班卡多一張圖（src 是封面網址）；沒封面的卡沒有 img', async () => {
+      await setup({
+        classes: [
+          cls({
+            classId: 'c-on',
+            coverUrl: 'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
+          }),
+          cls({ classId: 'c-off', className: '國三數學 B 班', coverUrl: null }),
+        ],
+      });
+      const img = el().querySelector('[data-class="c-on"] img[data-part=cover]');
+      expect(img?.getAttribute('src')).toBe(
+        'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
+      );
+      expect(img?.getAttribute('alt')).toBe('');
+      expect(img?.getAttribute('loading')).toBe('lazy');
+      expect([img?.getAttribute('width'), img?.getAttribute('height')]).toEqual(['64', '64']);
+      expect(el().querySelector('[data-class="c-off"] img')).toBeNull();
+    });
+
     it('只列年級對、還沒在班上的；推薦的排前面；頁首寫可加選幾個班', async () => {
       await setup({
         classes: [

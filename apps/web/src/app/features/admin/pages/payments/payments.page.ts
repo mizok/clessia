@@ -247,6 +247,10 @@ export class PaymentsPage implements OnInit {
 
   /** 空狀態要說清楚**是哪一個篩選**空了 —— 「沒有欠繳的帳單」對三個子集都成立,
    *  而它們空的意思完全不同(未繳清空=全收齊了;快到期空=這週沒有要收的) */
+  /** 「沒有待收／快到期／逾期」才是好消息的那張圖；已繳清、作廢是中性事實，不配圖（#2701） */
+  protected readonly emptyStateIllustration = computed(() =>
+    ['outstanding', 'dueSoon', 'overdue'].includes(this.listFilter()) ? 'no-dues' : undefined,
+  );
   protected readonly emptyStateTitle = computed(() => {
     switch (this.listFilter()) {
       case 'outstanding':

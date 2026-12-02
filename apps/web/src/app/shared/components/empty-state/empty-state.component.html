@@ -1,9 +1,21 @@
 <div class="empty-state flex flex-col items-center justify-center px-6 py-12 text-center">
-  <div
-    class="empty-state__icon mb-4 flex size-16 items-center justify-center rounded-full bg-zinc-100 [&_i]:text-[28px] [&_i]:text-zinc-400"
-  >
-    <i [class]="icon()"></i>
-  </div>
+  @if (illustration(); as name) {
+    <!-- 裝飾圖：標題已經說話，alt 空；不加陰影與色塊（DESIGN.md 精準、扁平） -->
+    <img
+      class="empty-state__illustration mb-4 size-18 wide:size-24"
+      [src]="'/illustrations/empty/' + name + '-256.png'"
+      [attr.srcset]="'/illustrations/empty/' + name + '-512.png 2x'"
+      alt=""
+      decoding="async"
+      data-testid="empty-state-illustration"
+    />
+  } @else {
+    <div
+      class="empty-state__icon mb-4 flex size-16 items-center justify-center rounded-full bg-zinc-100 [&_i]:text-[28px] [&_i]:text-zinc-400"
+    >
+      <i [class]="icon()"></i>
+    </div>
+  }
   <!-- 頁面只有 h1 時（例：家長繳費）標題要是 h2，不跳級 -->
   @if (headingLevel() === 2) {
     <!-- prettier-ignore -->

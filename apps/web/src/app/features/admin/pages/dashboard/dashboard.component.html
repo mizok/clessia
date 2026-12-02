@@ -437,7 +437,7 @@
             />
           } @else if (todaySessionList(); as sessions) {
             @if (sessions.length === 0) {
-              <p class="m-0 py-6 text-base text-zinc-700">今日尚無排課</p>
+              <app-empty-state illustration="quiet-day" title="今日尚無排課" />
             } @else {
               <ul class="m-0 list-none p-0">
                 @for (session of sessions; track session.sessionId) {

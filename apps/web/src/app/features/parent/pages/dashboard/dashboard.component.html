@@ -202,7 +202,18 @@
                   </button>
                 </li>
               } @empty {
-                <li class="py-6 text-zinc-700">接下來兩週沒有課。</li>
+                <li class="flex items-center gap-4 py-6 text-zinc-700">
+                  <!-- #2701 f1：圖在字左，維持一行（H10） -->
+                  <img
+                    class="size-18 shrink-0"
+                    src="/illustrations/empty/parent-no-class-256.png"
+                    srcset="/illustrations/empty/parent-no-class-512.png 2x"
+                    alt=""
+                    decoding="async"
+                    data-testid="no-class-illustration"
+                  />
+                  接下來兩週沒有課。
+                </li>
               }
             </ul>
           } @else {

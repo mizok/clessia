@@ -725,6 +725,10 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(el().textContent).toContain('接下來兩週沒有課。');
       expect(el().textContent).not.toContain('0 堂');
       expect(el().textContent).toContain('前後 7 天 · 1 場');
+      // #2701 f1：課那一節空才有圖；考試那一節空不配圖
+      expect(el().querySelector('[data-testid="no-class-illustration"]')?.getAttribute('src')).toBe(
+        '/illustrations/empty/parent-no-class-256.png',
+      );
     });
 
     it('只有考試那一節空（今天有課、沒考試）→ 「前後 7 天沒有考試。」在、不印「0 場」，課照列', () => {
@@ -735,6 +739,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(el().textContent).toContain('前後 7 天沒有考試。');
       expect(el().textContent).not.toContain('0 場');
       expect(el().textContent).toContain('1 堂');
+      expect(el().querySelector('[data-testid="no-class-illustration"]')).toBeNull();
     });
   });
 });
