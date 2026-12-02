@@ -104,9 +104,39 @@ describe('GET /api/invoices 的 lastContactAt（#2651 N-10）', () => {
     });
   });
 
+  it('依學生分組（/by-student，逾期章用的那支）：組與組內各張都帶這位學生的 lastContactAt', async () => {
+    const res = await list(false, '/by-student?dueState=overdue');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      data: Array<{
+        studentId: string;
+        lastContactAt: string | null;
+        invoices: Array<{ id: string; lastContactAt: string | null }>;
+      }>;
+    };
+    expect(
+      body.data.map((g) => [
+        g.studentId,
+        g.lastContactAt,
+        g.invoices.map((i) => [i.id, i.lastContactAt]),
+      ]),
+    ).toEqual([
+      [
+        's1',
+        '2026-03-09T17:42:00+08:00',
+        [
+          ['i1', '2026-03-09T17:42:00+08:00'],
+          ['i2', '2026-03-09T17:42:00+08:00'],
+        ],
+      ],
+      ['s2', null, [['i3', null]]],
+    ]);
+  });
+
   it.each([
     ['DB 分頁路徑', '/'],
     ['推導路徑（dueState=overdue）', '/?dueState=overdue'],
+    ['依學生分組', '/by-student?dueState=overdue'],
   ])(
     '%s：聯絡紀錄讀不到回 500 LIST_FAILED，不回一份全是「還沒聯絡」的清單',
     async (_name, path) => {

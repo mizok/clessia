@@ -5,7 +5,7 @@ import { By } from '@angular/platform-browser';
 import { Popover } from 'primeng/popover';
 import { format } from 'date-fns';
 import { provideRouter } from '@angular/router';
-import { NEVER, Subject, of, throwError } from 'rxjs';
+import { NEVER, type Observable, Subject, map, of, throwError } from 'rxjs';
 import { beforeAll, vi } from 'vitest';
 
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -69,8 +69,36 @@ describe('PaymentsPage', () => {
   let component: PaymentsPage;
   let fixture: ComponentFixture<PaymentsPage>;
 
+  /**
+   * 依學生分組（#2651 N-9）的替身：拿 `list` 那份回應依學生分組 —— 既有 spec 都用 `list` 餵逾期章，
+   * 分組只是同一批帳單換個排法，所以不必每條重寫餵法。只有一張的學生畫面上跟原本一樣。
+   */
+  const groupByStudent = (res: ReturnType<typeof listResponse>) => {
+    const groups = new Map<string, Invoice[]>();
+    for (const inv of res.data)
+      groups.set(inv.studentId, [...(groups.get(inv.studentId) ?? []), inv]);
+    return {
+      data: [...groups.values()].map((list) => ({
+        studentId: list[0]!.studentId,
+        studentName: list[0]!.studentName,
+        studentGrade: list[0]!.studentGrade,
+        count: list.length,
+        oldestDueDate: list[0]!.dueDate,
+        outstanding: list.reduce((sum, i) => sum + Math.max(0, i.total - i.netPaid), 0),
+        lastContactAt: list[0]!.lastContactAt ?? null,
+        invoices: list,
+      })),
+      meta: { ...res.meta, invoiceCount: res.data.length },
+    };
+  };
+
   const invoices = {
     list: vi.fn((_params?: unknown) => of(listResponse([]))),
+    listByStudent: vi.fn((params?: unknown) =>
+      (invoices.list(params) as Observable<ReturnType<typeof listResponse>>).pipe(
+        map(groupByStudent),
+      ),
+    ),
     summary: vi.fn((_params?: unknown) => of(summary())),
     get: vi.fn(),
     create: vi.fn(),
@@ -388,7 +416,8 @@ describe('PaymentsPage', () => {
         of(
           listResponse([
             invoice({ id: 'late', dueDate: '2026-10-20', items: [item] }),
-            invoice({ id: 'early', dueDate: '2026-10-01', items: [item] }),
+            // 不同學生：同一位的會併成一列（#2651 N-9，另有 spec）
+            invoice({ id: 'early', studentId: 'stu-2', dueDate: '2026-10-01', items: [item] }),
           ]),
         ),
       );
@@ -413,7 +442,7 @@ describe('PaymentsPage', () => {
         of(
           listResponse([
             invoice({ id: 'late', dueDate: '2020-07-15', items: [item] }),
-            invoice({ id: 'later', dueDate: '2099-07-15', items: [item] }),
+            invoice({ id: 'later', studentId: 'stu-2', dueDate: '2099-07-15', items: [item] }),
           ]),
         ),
       );
@@ -436,7 +465,7 @@ describe('PaymentsPage', () => {
         of(
           listResponse([
             invoice({ id: 'p', status: 'partial', total: 3600, netPaid: 1800, items: [item] }),
-            invoice({ id: 'u', status: 'unpaid', total: 3600, netPaid: 0 }),
+            invoice({ id: 'u', studentId: 'stu-2', status: 'unpaid', total: 3600, netPaid: 0 }),
           ]),
         ),
       );
@@ -563,14 +592,14 @@ describe('PaymentsPage', () => {
         b.textContent?.includes('下一頁'),
       )!;
 
-    it('逾期章超過一頁：精簡版分頁器寫每頁張數，按下一頁帶 page: 2 重抓', async () => {
+    it('逾期章超過一頁：分頁單位是學生（#2651 N-9），按下一頁帶 page: 2 重抓', async () => {
       invoices.list.mockReturnValue(of(listResponse([invoice()], 45)));
       component['load']();
       await render();
       const el = fixture.nativeElement as HTMLElement;
       expect(el.querySelector('p-paginator')).toBeNull();
       expect(el.querySelector('app-pager [data-part="status"]')?.textContent?.trim()).toBe(
-        '第 1／3 頁 · 每頁 20 張',
+        '第 1／3 頁 · 每頁 20 位',
       );
 
       invoices.list.mockClear();
@@ -1127,6 +1156,112 @@ describe('PaymentsPage', () => {
       internals().collect(overdueRows()[0]);
 
       expect(invoices.list.mock.calls.length).toBe(calls);
+    });
+
+    // #2651 N-9：逾期章依學生合併 —— 同一位學生好幾張是一列，〔收款〕一次收
+    const twoOfOne = () => [
+      invoice({ id: 'a-1', studentId: 'stu-1', dueDate: '2020-01-01', total: 3000, netPaid: 1000 }),
+      invoice({ id: 'a-2', studentId: 'stu-1', dueDate: '2020-02-01', total: 3000 }),
+      invoice({ id: 'b-1', studentId: 'stu-2', studentName: '林小美', dueDate: '2020-01-01' }),
+    ];
+
+    it('同一位學生兩張：一列寫「2 張 · 逾期最久 N 天」與尚欠合計，展開才是各張；一張的學生照舊是章列', async () => {
+      await loadOverdue(twoOfOne());
+      const groups = [...el().querySelectorAll('[data-testid="student-group"]')];
+      expect(groups).toHaveLength(1);
+      const g = groups[0]!;
+      expect(g.querySelector('a')?.textContent?.trim()).toBe('陳小明');
+      expect(g.querySelector('[data-testid="group-line"]')?.textContent?.trim()).toMatch(
+        /^2 張 · 逾期最久 \d+ 天$/,
+      );
+      expect(g.textContent).toContain('5,000');
+      const details = g.querySelector<HTMLDetailsElement>('[data-testid="group-details"]')!;
+      expect(details.open).toBe(false);
+      expect(details.querySelector('summary')?.textContent?.trim()).toBe('看這 2 張');
+      expect(details.querySelectorAll('[data-testid="invoice-period"]')).toHaveLength(2);
+      // 林小美只有一張：不包成組
+      const section = el().querySelector('section[aria-label="逾期"]')!;
+      const loose = [...section.querySelectorAll('li')].filter(
+        (li) => !li.closest('[data-testid="student-group"]'),
+      );
+      expect(loose.map((li) => li.textContent)).toEqual([expect.stringContaining('林小美')]);
+    });
+
+    it('學生一列的〔收款〕：開多張收款、帶這位學生的各張；收到錢（true）整頁重抓，沒收不重抓', async () => {
+      await loadOverdue(twoOfOne());
+      const btn = el().querySelector<HTMLButtonElement>(
+        '[data-testid="student-group"] button[aria-label="一次收 陳小明 的幾張帳單"]',
+      )!;
+      dialogResult = undefined;
+      let calls = invoices.list.mock.calls.length;
+      btn.click();
+      expect((dialogData.at(-1) as { invoices: Invoice[] }).invoices.map((i) => i.id)).toEqual([
+        'a-1',
+        'a-2',
+      ]);
+      expect(invoices.list.mock.calls.length).toBe(calls);
+      dialogResult = true as never;
+      calls = invoices.list.mock.calls.length;
+      btn.click();
+      expect(invoices.list.mock.calls.length).toBeGreaterThan(calls);
+    });
+
+    it('學生一列寫上次聯絡、有〔聯絡家長〕：開最早那張的帳單詳情並落在聯絡區（#2651 N-10）', async () => {
+      await loadOverdue(
+        twoOfOne().map((i) => ({
+          ...i,
+          lastContactAt: i.studentId === 'stu-1' ? null : undefined,
+        })),
+      );
+      const g = el().querySelector('[data-testid="student-group"]')!;
+      // 組這一列自己的上次聯絡（不是展開裡各張的）
+      const own = [...g.querySelectorAll('[data-testid="last-contact"]')].filter(
+        (n) => !n.closest('[data-testid="group-details"]'),
+      );
+      expect(own.map((n) => n.textContent?.trim())).toEqual(['還沒聯絡']);
+      g.querySelector<HTMLButtonElement>('button[aria-label="聯絡 陳小明 的家長"]')!.click();
+      expect(dialogData.at(-1)).toEqual({
+        invoice: expect.objectContaining({ id: 'a-1' }),
+        focusContacts: true,
+      });
+    });
+
+    it('學生一列沒有逾期的：不寫上次聯絡、不放聯絡家長', async () => {
+      component['setFilter']('outstanding');
+      await loadOverdue([
+        invoice({ id: 'n-1', studentId: 'stu-1', dueDate: '2099-01-01', lastContactAt: null }),
+        invoice({ id: 'n-2', studentId: 'stu-1', dueDate: '2099-02-01', lastContactAt: null }),
+      ]);
+      const g = el().querySelector('[data-testid="student-group"]')!;
+      expect(g).not.toBeNull();
+      expect(g.querySelector('[data-testid="group-contact"]')).toBeNull();
+      expect(
+        [...g.querySelectorAll('[data-testid="last-contact"]')].filter(
+          (n) => !n.closest('[data-testid="group-details"]'),
+        ),
+      ).toEqual([]);
+    });
+
+    it('分組的時候：逾期章、篩「逾期」「未繳清」走 listByStudent；搜尋、篩其他不分組', async () => {
+      const last = () => invoices.listByStudent.mock.calls.length;
+      let n = last();
+      component['load']();
+      expect(last()).toBe(n + 1);
+      for (const f of ['overdue', 'outstanding'] as const) {
+        n = last();
+        component['setFilter'](f);
+        expect(last()).toBe(n + 1);
+      }
+      for (const f of ['dueSoon', 'paid', 'void'] as const) {
+        n = last();
+        component['setFilter'](f);
+        expect(last()).toBe(n);
+      }
+      component['setFilter']('overdue');
+      n = last();
+      component['searchQuery'].set('陳');
+      component['load']();
+      expect(last()).toBe(n);
     });
   });
 

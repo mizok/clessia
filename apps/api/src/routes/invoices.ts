@@ -489,7 +489,9 @@ const StudentGroupSchema = z
     oldestDueDate: z.string().nullable(),
     /** 組裡未繳清各張的 total − 已收淨額 合計（每張不小於 0；作廢、繳清、多退算 0） */
     outstanding: z.number(),
-    invoices: z.array(InvoiceSchema),
+    /** 這位學生最近一次聯絡家長（#2651 N-10）；組內各張也帶同一個值 */
+    lastContactAt: z.string().nullable(),
+    invoices: z.array(InvoiceListItemSchema),
   })
   .openapi('InvoiceStudentGroup');
 
@@ -577,8 +579,14 @@ app.openapi(
           (a.studentName ?? '').localeCompare(b.studentName ?? ''),
       );
     const paged = sliceDerivedPage(all, page, pageSize);
+    const withContact = await withLastContact(c.get('supabase'), c.get('orgId'), paged.rows);
+    if (!withContact) return c.json(CONTACT_READ_FAILED, 500);
+    const data = withContact.map((g) => ({
+      ...g,
+      invoices: g.invoices.map((i) => ({ ...i, lastContactAt: g.lastContactAt })),
+    }));
     return c.json(
-      { data: paged.rows, meta: { total: paged.total, invoiceCount: rows.length, page, pageSize } },
+      { data, meta: { total: paged.total, invoiceCount: rows.length, page, pageSize } },
       200,
     );
   },
