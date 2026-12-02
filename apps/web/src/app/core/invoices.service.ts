@@ -190,6 +190,23 @@ export interface InvoiceListResponse {
   meta: InvoiceListMeta;
 }
 
+/** 依學生分組的一組（#2651 N-9）：組內依到期日，`invoices[0]` 是最早到期的那張 */
+export interface InvoiceStudentGroup {
+  studentId: string;
+  studentName: string | null;
+  studentGrade: string | null;
+  count: number;
+  oldestDueDate: string | null;
+  outstanding: number;
+  invoices: Invoice[];
+}
+
+/** `meta.total` 是學生數；`invoiceCount` 是帳單張數 */
+export interface InvoiceByStudentResponse {
+  data: InvoiceStudentGroup[];
+  meta: InvoiceListMeta & { invoiceCount: number };
+}
+
 export interface CreateInvoiceItemInput {
   type: InvoiceItemType;
   enrollmentId?: string;
@@ -230,6 +247,20 @@ export interface RecordPaymentInput {
   paidAt?: string;
   proofPath?: string;
   note?: string;
+}
+
+/** 同一位學生幾張一次收（#2651 N-9）：依到期日先後沖，每張各一筆收款 */
+export interface RecordPaymentsBatchInput {
+  invoiceIds: string[];
+  amount: number;
+  method: PaymentMethod;
+  paidAt?: string;
+  note?: string;
+}
+
+export interface RecordPaymentsBatchResult {
+  data: Invoice[];
+  allocations: Array<{ invoiceId: string; amount: number; paymentId: string }>;
 }
 
 interface SummaryBucket {
@@ -276,6 +307,13 @@ export class InvoicesService {
     return this.http.get<InvoiceListResponse>(this.endpoint, { params: toQuery(params) });
   }
 
+  /** 同一組條件，依學生分組、分頁單位是學生（#2651 N-9） */
+  listByStudent(params?: InvoiceQueryParams): Observable<InvoiceByStudentResponse> {
+    return this.http.get<InvoiceByStudentResponse>(`${this.endpoint}/by-student`, {
+      params: toQuery(params),
+    });
+  }
+
   /** 帶 `studentId` 只算該生（學生檔案帳單章，#1314 P3）；`campusId` 同列表 */
   summary(params?: { studentId?: string; campusId?: string }): Observable<InvoiceSummary> {
     const query: Record<string, string> = {};
@@ -314,6 +352,10 @@ export class InvoicesService {
    */
   recordPayment(id: string, input: RecordPaymentInput): Observable<RecordPaymentResult> {
     return this.http.post<RecordPaymentResult>(`${this.endpoint}/${id}/payments`, input);
+  }
+
+  recordPaymentsBatch(input: RecordPaymentsBatchInput): Observable<RecordPaymentsBatchResult> {
+    return this.http.post<RecordPaymentsBatchResult>(`${this.endpoint}/payments/batch`, input);
   }
 }
 

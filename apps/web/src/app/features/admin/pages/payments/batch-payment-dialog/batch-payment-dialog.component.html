@@ -1,0 +1,122 @@
+<app-dialog-frame [title]="title()" (closed)="cancel()">
+  @if (result(); as done) {
+    <ul
+      class="m-0 flex list-none flex-col gap-1 p-0 text-base text-zinc-700"
+      data-testid="batch-result"
+    >
+      @for (line of done.lines; track $index) {
+        <li>{{ line }}</li>
+      }
+    </ul>
+    @for (inv of done.invoices; track inv.id) {
+      <app-receipt-print [invoice]="inv" />
+    }
+  } @else {
+    <div class="flex flex-col gap-4">
+      <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
+        <legend class="mb-2 text-sm font-medium text-zinc-600">收哪幾張</legend>
+        <!-- 一位學生可能二三十張：清單自己捲，金額與付款方式留在看得到的地方 -->
+        <div class="flex max-h-64 flex-col gap-2 overflow-y-auto pr-1 max-wide:max-h-40">
+          @for (row of rows; track row.invoice.id) {
+            <label
+              class="flex items-center gap-3 text-base text-zinc-700"
+              data-testid="batch-invoice"
+            >
+              <input
+                type="checkbox"
+                class="size-4"
+                [checked]="checked().has(row.invoice.id)"
+                (change)="toggle(row.invoice.id)"
+              />
+              <span class="flex-1">{{ row.period }}</span>
+              <span class="tabular-nums">尚欠 {{ n(row.outstanding) }} 元</span>
+            </label>
+          }
+        </div>
+      </fieldset>
+
+      <div class="flex flex-col gap-2">
+        <label class="text-sm font-medium text-zinc-600" for="bp-amount">收款金額 *</label>
+        <p-inputnumber
+          inputId="bp-amount"
+          mode="currency"
+          currency="TWD"
+          locale="zh-TW"
+          [min]="0"
+          [maxFractionDigits]="0"
+          [ngModel]="form().amount"
+          (ngModelChange)="update('amount', $event)"
+        />
+        @if (amountError(); as err) {
+          <span
+            class="text-xs font-semibold text-error-700"
+            role="alert"
+            data-testid="batch-amount-error"
+            >{{ err }}</span
+          >
+        } @else {
+          <span class="text-xs text-zinc-500">
+            依到期日先後沖：早到期的先繳清，最後一張可能只繳一部分。
+          </span>
+        }
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <label class="text-sm font-medium text-zinc-600" for="bp-method">付款方式 *</label>
+        <p-select
+          inputId="bp-method"
+          optionLabel="label"
+          optionValue="value"
+          [options]="methodOptions"
+          [ngModel]="form().method"
+          (ngModelChange)="update('method', $event)"
+        />
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <label class="text-sm font-medium text-zinc-600" for="bp-paid-at">收款日期 *</label>
+        <p-datepicker
+          inputId="bp-paid-at"
+          dateFormat="yy-mm-dd"
+          [showIcon]="true"
+          [ngModel]="form().paidAt"
+          (ngModelChange)="update('paidAt', $event)"
+        />
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <label class="text-sm font-medium text-zinc-600" for="bp-note">備註</label>
+        <input
+          id="bp-note"
+          type="text"
+          pInputText
+          maxlength="200"
+          placeholder="如：轉帳末五碼 12345"
+          [ngModel]="form().note"
+          (ngModelChange)="update('note', $event)"
+        />
+      </div>
+    </div>
+  }
+
+  <ng-container dialogFoot>
+    @if (result()) {
+      <p-button
+        label="列印收據"
+        icon="pi pi-print"
+        [outlined]="true"
+        severity="secondary"
+        (onClick)="printReceipts()"
+      />
+      <p-button label="完成" (onClick)="cancel()" />
+    } @else {
+      <p-button label="取消" [text]="true" severity="secondary" (onClick)="cancel()" />
+      <p-button
+        label="記錄收款"
+        [loading]="saving()"
+        [disabled]="checked().size === 0"
+        (onClick)="save()"
+      />
+    }
+  </ng-container>
+</app-dialog-frame>

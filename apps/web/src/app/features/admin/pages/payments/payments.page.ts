@@ -45,6 +45,7 @@ import {
   InvoicesService,
   type Invoice,
   type InvoiceStatus,
+  type InvoiceStudentGroup,
   type InvoiceSummary,
 } from '@core/invoices.service';
 import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
@@ -60,6 +61,7 @@ import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/aud
 import { InvoiceDetailDialogComponent } from './invoice-detail-dialog/invoice-detail-dialog.component';
 import { InvoiceActionsComponent } from './invoice-actions/invoice-actions.component';
 import { PaymentFormDialogComponent } from './payment-form-dialog/payment-form-dialog.component';
+import { BatchPaymentDialogComponent } from './batch-payment-dialog/batch-payment-dialog.component';
 import { InvoiceFormDialogComponent } from './invoice-form-dialog/invoice-form-dialog.component';
 import { UninvoicedDialogComponent } from './uninvoiced-dialog/uninvoiced-dialog.component';
 import {
@@ -119,6 +121,19 @@ const emptyChapter = (): ChapterState => ({
  *
  * **分頁用 `meta.total`**（PR #64 之後兩條路徑的 total 都是篩後全體筆數）。
  */
+/** 一張一組（不分組的列表也走同一份模板） */
+function singleGroup(invoice: Invoice): InvoiceStudentGroup {
+  return {
+    studentId: invoice.studentId,
+    studentName: invoice.studentName,
+    studentGrade: invoice.studentGrade,
+    count: 1,
+    oldestDueDate: invoice.dueDate,
+    outstanding: outstanding(invoice),
+    invoices: [invoice],
+  };
+}
+
 @Component({
   selector: 'app-payments',
   standalone: true,
@@ -175,6 +190,8 @@ export class PaymentsPage implements OnInit {
   private readonly overlayContainerService = inject(OverlayContainerService);
 
   protected readonly invoices = signal<Invoice[]>([]);
+  /** 畫面上的列（#2651 N-9）：分組時一位學生一組；不分組時一張一組。`invoices` 是攤平的那份 */
+  protected readonly groups = signal<InvoiceStudentGroup[]>([]);
   /**
    * 章列的期別（#2621 C-15）：沒有月份時補到期日 —— 但右邊 `dueText` 已經寫「M/D 到期」（未到期章）時不補，
    * 同一列不印兩次到期日（#2625 二讀）
@@ -351,6 +368,17 @@ export class PaymentsPage implements OnInit {
    * （開立日、已收兩欄的檢視由匯出承擔；部分繳的列寫「已收 X / Y」）。
    */
   protected readonly chapterMode = computed(() => !this.hasFilters());
+  /**
+   * 依學生分組的時候（#2651 N-9）：逾期章、篩「逾期」「未繳清」—— 催繳與收款都是對一位學生（家長）。
+   * 搜尋時不分組：找的是某一張。
+   */
+  protected readonly grouped = computed(
+    () =>
+      !this.searchQuery() &&
+      (this.chapterMode() ||
+        this.listFilter() === 'overdue' ||
+        this.listFilter() === 'outstanding'),
+  );
 
   protected readonly monthLabel = computed(() => {
     const month = this.summary()?.month.month;
@@ -814,39 +842,55 @@ export class PaymentsPage implements OnInit {
 
     this.loadRequests
       .pipe(
-        switchMap(() =>
-          this.service
-            .list({
-              search: this.searchQuery() || undefined,
-              outstanding: this.listFilter() === 'outstanding' || undefined,
-              // 章節模式下這張表就是逾期章
-              overdue: this.listFilter() === 'overdue' || this.chapterMode() || undefined,
-              // 同一個閉區間，判準在後端 `dueStateOn`；前端不再帶天數
-              dueState: this.listFilter() === 'dueSoon' ? 'dueSoon' : undefined,
-              status: this.filterStatus(),
-              campusId: this.campusId(),
-              page: this.pageIndex(),
-              pageSize: PAGE_SIZE,
-            })
-            // catchError 必須在內層：外層的 error 會終止整條管線，一次失敗就讓這頁再也載不了
-            .pipe(
-              catchError(() => {
-                this.invoices.set([]);
-                this.totalRecords.set(0);
-                this.failed.set(true);
-                this.loading.set(false);
-                return EMPTY;
-              }),
-            ),
-        ),
+        switchMap(() => {
+          const query = {
+            search: this.searchQuery() || undefined,
+            outstanding: this.listFilter() === 'outstanding' || undefined,
+            // 章節模式下這張表就是逾期章
+            overdue: this.listFilter() === 'overdue' || this.chapterMode() || undefined,
+            // 同一個閉區間，判準在後端 `dueStateOn`；前端不再帶天數
+            dueState: this.listFilter() === 'dueSoon' ? ('dueSoon' as const) : undefined,
+            status: this.filterStatus(),
+            campusId: this.campusId(),
+            page: this.pageIndex(),
+            pageSize: PAGE_SIZE,
+          };
+          // 逾期／未繳清依學生分組（#2651 N-9）：催繳與收款的單位是學生，分頁單位跟著是學生
+          const request = this.grouped()
+            ? this.service
+                .listByStudent(query)
+                .pipe(map((res) => ({ groups: res.data, total: res.meta.total })))
+            : this.service.list(query).pipe(
+                map((res) => ({
+                  // 未分組＝一張一組，模板只走一條路
+                  groups: res.data.map((invoice) => singleGroup(invoice)),
+                  total: res.meta.total,
+                })),
+              );
+          return (
+            request
+              // catchError 必須在內層：外層的 error 會終止整條管線，一次失敗就讓這頁再也載不了
+              .pipe(
+                catchError(() => {
+                  this.groups.set([]);
+                  this.invoices.set([]);
+                  this.totalRecords.set(0);
+                  this.failed.set(true);
+                  this.loading.set(false);
+                  return EMPTY;
+                }),
+              )
+          );
+        }),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((res) => {
         // 舊內容（變淡中）平滑換成新資料（#1641 5b）
         this.viewTransition(
           () => {
-            this.invoices.set(res.data);
-            this.totalRecords.set(res.meta.total);
+            this.groups.set(res.groups);
+            this.invoices.set(res.groups.flatMap((g) => g.invoices));
+            this.totalRecords.set(res.total);
             this.loading.set(false);
           },
           { rows: this.reloadRows },
@@ -889,6 +933,26 @@ export class PaymentsPage implements OnInit {
 
   protected isOverdue(invoice: Invoice): boolean {
     return isOverdue(invoice, this.today());
+  }
+
+  /** 學生一列的〔收款〕（#2651 N-9）：這位學生這幾張一次收。收到錢就整頁重抓 */
+  protected collectGroup(group: InvoiceStudentGroup): void {
+    const ref = this.dialogService.open(BatchPaymentDialogComponent, {
+      width: 'var(--dlg-w-md)',
+      modal: true,
+      showHeader: false,
+      appendTo: this.overlayContainer || 'body',
+      data: { invoices: group.invoices },
+    });
+    ref?.onClose.subscribe((paid: boolean | undefined) => {
+      if (paid) this.refreshAll();
+    });
+  }
+
+  /** 學生一列的摘要：「20 張 · 逾期最久 149 天」；組裡沒有逾期的不寫天數 */
+  protected groupLine(group: InvoiceStudentGroup): string {
+    const late = Math.max(0, ...group.invoices.map((i) => daysOverdue(i, this.today())));
+    return late > 0 ? `${group.count} 張 · 逾期最久 ${late} 天` : `${group.count} 張`;
   }
 
   /** 列上「收款」：直接開收款表單（不必先開帳單詳情）。收完整頁重抓 */
