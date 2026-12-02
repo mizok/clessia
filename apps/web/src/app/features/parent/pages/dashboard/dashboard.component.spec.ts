@@ -92,7 +92,10 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
             setActiveChild,
           },
         },
-        { provide: SystemClockService, useValue: { nowEpochMs: () => NOW, todayTaipei: () => TODAY } },
+        {
+          provide: SystemClockService,
+          useValue: { nowEpochMs: () => NOW, todayTaipei: () => TODAY },
+        },
         {
           provide: ParentSessionsService,
           useValue: {
@@ -541,6 +544,20 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(line.textContent?.replace(/\s+/g, '')).toBe('其他孩子今天林子豪沒有課');
       (line.querySelector('button') as HTMLButtonElement).click();
       expect(setActiveChild).toHaveBeenCalledWith('child-2');
+    });
+
+    it('#2651 N-16 全家今天：某個孩子的課讀不到 → 那位不畫（不能說成「沒有課」），讀得到的照常', () => {
+      create({
+        kids: [...KIDS, { id: 'child-3', name: '林子安' }],
+        dueByChild: { 'child-1': 0, 'child-2': 0, 'child-3': 0 },
+        sessions: (id) =>
+          id === 'child-2'
+            ? throwError(() => new Error('boom'))
+            : of({ data: id === 'child-3' ? [] : [ses(TODAY, { startTime: '17:30:00' })] }),
+      });
+      const line = el().querySelector('.dashboard__family-today')!;
+      expect(line.textContent?.replace(/\s+/g, '')).toBe('其他孩子今天林子安沒有課');
+      expect(line.textContent).not.toContain('林子豪');
     });
 
     it('#2651 H10 多孩子：待繳條一行「只算 X 的帳單」＋分校電話（tel）；沒電話只留前半', () => {
