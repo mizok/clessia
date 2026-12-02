@@ -1,0 +1,173 @@
+import { Component, computed, inject, signal, viewChildren } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { format } from 'date-fns';
+import { ButtonModule } from 'primeng/button';
+import { DatePickerModule } from 'primeng/datepicker';
+import { InputNumberModule } from 'primeng/inputnumber';
+import { InputTextModule } from 'primeng/inputtext';
+import { SelectModule } from 'primeng/select';
+import { MessageService } from 'primeng/api';
+import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import {
+  InvoicesService,
+  PAYMENT_METHOD_LABELS,
+  type Invoice,
+  type PaymentMethod,
+} from '@core/invoices.service';
+import { invoicePeriodLabel, outstanding } from '../payments.util';
+import { PRINT_BLOCKED_TOAST } from '../print-doc';
+import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
+
+/** 到期日升冪、沒有到期日的最後 —— 跟伺服器沖銷同一個順序（lib/record-payments-batch） */
+const byDue = (a: Invoice, b: Invoice) =>
+  (a.dueDate === null ? 1 : 0) - (b.dueDate === null ? 1 : 0) ||
+  (a.dueDate ?? '').localeCompare(b.dueDate ?? '') ||
+  a.id.localeCompare(b.id);
+
+const n = (v: number) => v.toLocaleString('zh-TW');
+
+/**
+ * 同一位學生的幾張一次收（#2651 N-9）。勾哪幾張、金額預設勾選的尚欠合計；伺服器依到期日先後沖、
+ * 每張各一筆收款與收據號（`POST /api/invoices/payments/batch`）。不能溢收：多出來的不知道掛哪張。
+ * 收完換成結果畫面（同單張 #2621 C-46）：每張收了多少，〔列印收據〕一張一頁（合併收據不做）。
+ * 關窗回 true＝有收到錢，呼叫端重抓。
+ */
+@Component({
+  selector: 'app-batch-payment-dialog',
+  imports: [
+    FormsModule,
+    ButtonModule,
+    DatePickerModule,
+    InputNumberModule,
+    InputTextModule,
+    SelectModule,
+    DialogFrameComponent,
+    ReceiptPrintComponent,
+  ],
+  templateUrl: './batch-payment-dialog.component.html',
+})
+export class BatchPaymentDialogComponent {
+  private readonly service = inject(InvoicesService);
+  private readonly messageService = inject(MessageService);
+  private readonly ref = inject(DynamicDialogRef);
+  private readonly config = inject(DynamicDialogConfig);
+
+  protected readonly rows = ([...this.config.data.invoices] as Invoice[])
+    .sort(byDue)
+    .map((inv) => ({
+      invoice: inv,
+      period: invoicePeriodLabel(inv),
+      outstanding: outstanding(inv),
+    }));
+  protected readonly studentName = this.rows[0]?.invoice.studentName ?? '未知學生';
+  protected readonly checked = signal(new Set(this.rows.map((r) => r.invoice.id)));
+  protected readonly checkedTotal = computed(() =>
+    this.rows
+      .filter((r) => this.checked().has(r.invoice.id))
+      .reduce((s, r) => s + r.outstanding, 0),
+  );
+  protected readonly saving = signal(false);
+  protected readonly amountError = signal<string | null>(null);
+  protected readonly result = signal<{
+    amount: number;
+    lines: string[];
+    invoices: Invoice[];
+  } | null>(null);
+  private readonly receipts = viewChildren(ReceiptPrintComponent);
+
+  protected readonly title = computed(() => {
+    const done = this.result();
+    return done ? `已收 ${n(done.amount)} 元` : `一次收 ${this.studentName} 的幾張帳單`;
+  });
+  protected readonly n = n;
+  protected readonly methodOptions = (Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map(
+    (value) => ({ value, label: PAYMENT_METHOD_LABELS[value] }),
+  );
+  protected readonly form = signal({
+    amount: this.checkedTotal(),
+    method: 'cash' as PaymentMethod,
+    paidAt: new Date(),
+    note: '',
+  });
+
+  protected update<K extends keyof ReturnType<typeof this.form>>(
+    field: K,
+    value: ReturnType<typeof this.form>[K],
+  ): void {
+    this.form.update((f) => ({ ...f, [field]: value }));
+    if (field === 'amount') this.amountError.set(null);
+  }
+
+  /** 勾選變了，金額跟著換成勾選的合計 —— 行政改過的數字也換掉：勾選範圍變了，舊數字沒有意義 */
+  protected toggle(id: string): void {
+    this.checked.update((set) => {
+      const next = new Set(set);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+    this.update('amount', this.checkedTotal());
+  }
+
+  protected save(): void {
+    const form = this.form();
+    const amount = Math.round(form.amount ?? 0);
+    const max = this.checkedTotal();
+    if (amount <= 0) {
+      this.amountError.set('請輸入這次實際收到的金額');
+      return;
+    }
+    if (amount > max) {
+      this.amountError.set(`這幾張一共還欠 ${n(max)} 元，最多收 ${n(max)} 元`);
+      return;
+    }
+    const picked = this.rows.filter((r) => this.checked().has(r.invoice.id));
+    this.saving.set(true);
+    this.service
+      .recordPaymentsBatch({
+        invoiceIds: picked.map((r) => r.invoice.id),
+        amount,
+        method: form.method,
+        paidAt: format(form.paidAt, 'yyyy-MM-dd'),
+        note: form.note.trim() || undefined,
+      })
+      .subscribe({
+        next: (res) => {
+          const byId = new Map(res.data.map((inv) => [inv.id, inv]));
+          const lines = res.allocations.map((a) => {
+            const row = picked.find((r) => r.invoice.id === a.invoiceId)!;
+            const after = byId.get(a.invoiceId);
+            const left = after ? outstanding(after) : 0;
+            return `${row.period} 收 ${n(a.amount)} 元 · ${left > 0 ? `還差 ${n(left)} 元` : '繳清'}`;
+          });
+          const invoices = res.allocations
+            .map((a) => byId.get(a.invoiceId))
+            .filter((inv): inv is Invoice => inv !== undefined);
+          this.result.set({ amount, lines, invoices });
+          this.saving.set(false);
+        },
+        error: (err) => {
+          this.messageService.add({
+            severity: 'error',
+            summary: '記錄失敗',
+            detail: err.error?.error || '請稍後再試',
+          });
+          this.saving.set(false);
+        },
+      });
+  }
+
+  protected cancel(): void {
+    this.ref.close(this.result() !== null);
+  }
+
+  /** 每張一個視窗 —— 同一個點擊裡開（晚一個 tick 會被擋）；被擋一次就停 */
+  protected printReceipts(): void {
+    for (const r of this.receipts()) {
+      if (!r.print()) {
+        this.messageService.add(PRINT_BLOCKED_TOAST);
+        return;
+      }
+    }
+  }
+}
