@@ -122,6 +122,7 @@ describe('CampusesPage', () => {
         isActive: true,
         paymentInfo: null,
         attendanceMode: null,
+        photoUrl: null,
         createdAt: '2026-03-11T00:00:00.000Z',
         updatedAt: '2026-03-11T00:00:00.000Z',
       },
@@ -163,6 +164,7 @@ describe('CampusesPage', () => {
       isActive: true,
       paymentInfo: null,
       attendanceMode: null,
+      photoUrl: null,
       createdAt: '2026-03-11T00:00:00.000Z',
       updatedAt: '2026-03-11T00:00:00.000Z',
     };
@@ -286,6 +288,7 @@ describe('CampusesPage', () => {
       isActive: true,
       paymentInfo: null,
       attendanceMode: null,
+      photoUrl: null,
       createdAt: '2026-03-11T00:00:00.000Z',
       updatedAt: '2026-03-11T00:00:00.000Z',
       ...over,

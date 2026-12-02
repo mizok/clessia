@@ -14,6 +14,8 @@ export interface Campus {
   paymentInfo: string | null;
   /** 出勤模式（#1112）。null = 沿用機構預設（`OrgSettings.attendanceMode`） */
   attendanceMode: 'per_session' | 'daily_checkin' | null;
+  /** 門口照網址（#2695）。null = 沒圖 */
+  photoUrl: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -88,6 +90,11 @@ export class CampusesService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = environment.apiUrl;
   private readonly endpoint = `${this.baseUrl}/api/campuses`;
+
+  /** 門口照的上傳／移除端點（#2695，給 image-upload-field） */
+  photoEndpoint(id: string): string {
+    return `${this.endpoint}/${id}/photo`;
+  }
 
   list(params?: CampusQueryParams): Observable<CampusListResponse> {
     return this.http.get<CampusListResponse>(this.endpoint, {

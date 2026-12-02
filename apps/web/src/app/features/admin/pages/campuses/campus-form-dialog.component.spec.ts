@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
@@ -16,6 +18,7 @@ const CAMPUS: Campus = {
   isActive: true,
   paymentInfo: '中正專戶',
   attendanceMode: null,
+  photoUrl: null,
   createdAt: '2026-01-01',
   updatedAt: '2026-01-01',
 };
@@ -36,7 +39,12 @@ function setup(permissions: string[], campus: Campus | null = CAMPUS) {
   TestBed.configureTestingModule({
     imports: [CampusFormDialogComponent],
     providers: [
-      { provide: CampusesService, useValue: { update, create } },
+      provideHttpClient(),
+      provideHttpClientTesting(),
+      {
+        provide: CampusesService,
+        useValue: { update, create, photoEndpoint: (id: string) => `/api/campuses/${id}/photo` },
+      },
       { provide: MessageService, useValue: { add } },
       {
         provide: AuthService,
@@ -227,6 +235,46 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
     expect(closed).not.toHaveBeenCalled();
     expect((el.querySelector('#campus-name') as HTMLInputElement).value).toBe('中正');
 
+    cmp.close();
+    expect(closed).toHaveBeenCalledWith(null);
+  });
+});
+
+/** #2695：門口照片。圖片是獨立端點，選了就傳；新增時還沒有 id */
+describe('CampusFormDialogComponent —— 門口照片（#2695）', () => {
+  it('新增：沒有上傳框，只有一行「建立之後就能上傳照片」', () => {
+    const { el } = setup([], null);
+    expect(el.querySelector('app-image-upload-field')).toBeNull();
+    expect(el.querySelector('[data-part=photo-later]')?.textContent?.trim()).toBe(
+      '建立之後就能上傳照片',
+    );
+  });
+
+  it('編輯：有「門口照片」欄，沒有那行', () => {
+    const { el } = setup([]);
+    expect(el.querySelector('app-image-upload-field')?.textContent).toContain('門口照片');
+    expect(el.querySelector('[data-part=photo-later]')).toBeNull();
+  });
+
+  it('傳過照片後按取消：仍把帶新照片的分校交出去（列表要重讀）', () => {
+    const { el, fixture, cmp, closed } = setup([]);
+    const input = el.querySelector('input[type=file]') as HTMLInputElement;
+    Object.defineProperty(input, 'files', {
+      value: [new File([new Uint8Array([1])], 'a.png', { type: 'image/png' })],
+    });
+    input.dispatchEvent(new Event('change'));
+    TestBed.inject(HttpTestingController)
+      .expectOne('/api/campuses/cp-1/photo')
+      .flush({ data: { url: 'http://sb/new.png' } });
+    fixture.detectChanges();
+
+    cmp.close();
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(closed.mock.calls[0]?.[0]).toMatchObject({ id: 'cp-1', photoUrl: 'http://sb/new.png' });
+  });
+
+  it('沒動照片就取消：照舊交出 null（不重讀）', () => {
+    const { cmp, closed } = setup([]);
     cmp.close();
     expect(closed).toHaveBeenCalledWith(null);
   });

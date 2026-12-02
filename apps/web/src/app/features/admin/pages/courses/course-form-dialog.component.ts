@@ -24,6 +24,7 @@ import {
 import { Campus } from '@core/campuses.service';
 import { Subject } from '@core/subjects.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { ImageUploadFieldComponent } from '@shared/components/image-upload-field/image-upload-field.component';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 
 @Component({
@@ -33,6 +34,7 @@ import { SelectFieldComponent } from '@shared/components/select-field/select-fie
     CommonModule,
     DialogFrameComponent,
     FormsModule,
+    ImageUploadFieldComponent,
     MultiSelectModule,
     SelectFieldComponent,
   ],
@@ -206,8 +208,24 @@ export class CourseFormDialogComponent {
     }
   }
 
+  /** 傳過／移除過封面就交出更新後的課程（圖片不等表單送出，取消也要讓列表重讀） */
   protected cancel(): void {
-    this.ref.close();
+    this.ref.close(this.coverChanged ? (this.course() ?? undefined) : undefined);
+  }
+
+  /**
+   * #2695。另外通知開啟方：ESC 關窗走 PrimeNG 自己的 `ref.close()`，不經過 `cancel()`，
+   * 只靠關窗的回傳值會漏掉那條路。
+   */
+  private coverChanged = false;
+  protected onCoverChanged(coverUrl: string | null): void {
+    this.course.update((c) => (c ? { ...c, coverUrl } : c));
+    this.coverChanged = true;
+    this.config.data?.onCoverChanged?.();
+  }
+
+  protected coverEndpoint(id: string): string {
+    return this.coursesService.coverEndpoint(id);
   }
 
   protected updateForm(field: keyof ReturnType<typeof this.formData>, value: any): void {

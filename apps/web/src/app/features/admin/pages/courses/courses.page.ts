@@ -1135,12 +1135,15 @@ export class CoursesPage implements OnInit {
         course,
         campuses: this.campuses(),
         subjects: this.subjects(),
+        // #2695：封面選了就傳，ESC 關窗也要重讀（不經過對話框的 cancel）
+        onCoverChanged: () => (coverChanged = true),
       },
     });
+    let coverChanged = false;
 
     if (ref)
       ref.onClose.subscribe((result: Course | undefined) => {
-        if (!result) return;
+        if (!result && !coverChanged) return;
         this.loadAll({ rows: true });
       });
   }

@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef, DialogService } from 'primeng/dynamicdialog';
@@ -157,5 +159,96 @@ describe('CourseFormDialogComponent', () => {
         appendTo: 'body',
       }),
     );
+  });
+});
+
+/** #2695：課程封面。新增時沒有 id，編輯才有上傳框；傳過封面後取消／ESC 都要讓列表重讀 */
+describe('CourseFormDialogComponent —— 課程封面（#2695）', () => {
+  const COURSE = {
+    id: 'course-1',
+    orgId: 'org-1',
+    campusId: 'campus-1',
+    name: '國中數學',
+    subjectId: 'subject-1',
+    subjectName: '數學',
+    description: null,
+    isActive: true,
+    gradeLevels: ['J1'],
+    coverUrl: null,
+    createdAt: '2026-01-01',
+    updatedAt: '2026-01-01',
+  };
+
+  function setup(course: typeof COURSE | null) {
+    const close = vi.fn();
+    const onCoverChanged = vi.fn();
+    TestBed.configureTestingModule({
+      imports: [CourseFormDialogComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: CoursesService,
+          useValue: { coverEndpoint: (id: string) => `/api/courses/${id}/cover` },
+        },
+        { provide: MessageService, useValue: { add: vi.fn() } },
+        { provide: DynamicDialogRef, useValue: { close } },
+        { provide: DialogService, useValue: { open: vi.fn() } },
+        { provide: OverlayContainerService, useValue: { getContainer: () => 'body' } },
+        {
+          provide: DynamicDialogConfig,
+          useValue: {
+            data: {
+              course,
+              campuses: [{ id: 'campus-1', name: '示範分校', isActive: true }],
+              subjects: [{ id: 'subject-1', name: '數學', sortOrder: 0 }],
+              onCoverChanged,
+            },
+          },
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(CourseFormDialogComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const upload = () => {
+      const input = el.querySelector('input[type=file]') as HTMLInputElement;
+      Object.defineProperty(input, 'files', {
+        value: [new File([new Uint8Array([1])], 'a.png', { type: 'image/png' })],
+      });
+      input.dispatchEvent(new Event('change'));
+      TestBed.inject(HttpTestingController)
+        .expectOne('/api/courses/course-1/cover')
+        .flush({ data: { url: 'http://sb/cover.png' } });
+      fixture.detectChanges();
+    };
+    const cancel = () => (fixture.componentInstance as unknown as { cancel: () => void }).cancel();
+    return { el, close, onCoverChanged, upload, cancel };
+  }
+
+  it('新增：沒有上傳框，只有一行「建立之後就能上傳照片」', () => {
+    const { el } = setup(null);
+    expect(el.querySelector('app-image-upload-field')).toBeNull();
+    expect(el.querySelector('[data-part=cover-later]')?.textContent?.trim()).toBe(
+      '建立之後就能上傳照片',
+    );
+  });
+
+  it('傳過封面後按取消：關窗帶出有新封面的課程；也通知了開啟方（ESC 那條路）', () => {
+    const { el, close, onCoverChanged, upload, cancel } = setup(COURSE);
+    expect(el.querySelector('app-image-upload-field')?.textContent).toContain('課程封面');
+    upload();
+    expect(onCoverChanged).toHaveBeenCalledTimes(1);
+    cancel();
+    expect(close).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'course-1', coverUrl: 'http://sb/cover.png' }),
+    );
+  });
+
+  it('沒動封面就取消：關窗不帶東西（不重讀）', () => {
+    const { close, onCoverChanged, cancel } = setup(COURSE);
+    cancel();
+    expect(close).toHaveBeenCalledWith(undefined);
+    expect(onCoverChanged).not.toHaveBeenCalled();
   });
 });

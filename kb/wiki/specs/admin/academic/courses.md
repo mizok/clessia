@@ -3,7 +3,7 @@ title: 課程列表
 summary: /admin/courses 的課程列表 —— 管理員瀏覽與維護課程，是開課班（classes）的上層分類。
 category: spec
 status: active
-updated: 2026-08-28
+updated: 2026-12-02
 tags: [specs, admin, academic, courses]
 ---
 
@@ -113,6 +113,10 @@ WHERE c.org_id = :org_id
 | 科目     | Dropdown    | ✅   | 從系統設定讀取選項       |
 | 說明     | Textarea    |      | 最多 500 字元            |
 | 狀態     | InputSwitch | ✅   | 預設啟用                 |
+
+**課程封面（#2695）**：編輯時多一列「課程封面」（方形縮圖），灰字一行「家長選課時看得到」。選了檔就上傳
+（PNG／JPG、5 MB 以內），不等表單送出；有圖可〔換一張〕〔移除〕，失敗一行紅字、舊圖留著。新增時只寫
+「建立之後就能上傳照片」。傳過或移除過封面，取消或 ESC 關窗都會重讀列表。見 [[architecture/media-storage]]
 
 ### 空狀態
 

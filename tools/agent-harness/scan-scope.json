@@ -145,6 +145,7 @@
       "apps/web/src/app/shared/components/filter-panel",
       "apps/web/src/app/shared/components/filter-toggle",
       "apps/web/src/app/shared/components/flow-field",
+      "apps/web/src/app/shared/components/image-upload-field",
       "apps/web/src/app/shared/components/ime-filter-input",
       "apps/web/src/app/shared/components/inline-notice",
       "apps/web/src/app/shared/components/jdenticon-avatar",

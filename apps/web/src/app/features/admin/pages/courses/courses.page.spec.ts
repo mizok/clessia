@@ -330,6 +330,37 @@ describe('CoursesPage', () => {
     );
   });
 
+  // #2695：封面選了就傳；ESC 關窗走 PrimeNG 自己的 ref.close()（不帶值），頁面靠 onCoverChanged 知道要重讀
+  describe('編輯課程對話框關窗後重讀（#2695）', () => {
+    const openEdit = () => {
+      const onClose = new Subject<unknown>();
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose } as never);
+      (component as unknown as { openEditCourseDialog: (c: unknown) => void }).openEditCourseDialog(
+        {
+          id: 'course-1',
+        },
+      );
+      const data = (open.mock.calls[0]?.[1] as { data: { onCoverChanged: () => void } }).data;
+      coursesServiceMock.list.mockClear();
+      return { onClose, data };
+    };
+
+    it('傳過封面後 ESC 關窗（不帶值）→ 列表重讀', () => {
+      const { onClose, data } = openEdit();
+      data.onCoverChanged();
+      onClose.next(undefined);
+      expect(coursesServiceMock.list).toHaveBeenCalled();
+    });
+
+    it('沒動封面就 ESC 關窗 → 不重讀', () => {
+      const { onClose } = openEdit();
+      onClose.next(undefined);
+      expect(coursesServiceMock.list).not.toHaveBeenCalled();
+    });
+  });
+
   it('explains that batch deactivate keeps existing scheduled sessions', () => {
     const dialogService = fixture.debugElement.injector.get(DialogService);
     const openSpy = vi.spyOn(dialogService, 'open');
