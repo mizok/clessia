@@ -53,6 +53,15 @@ describe('SessionTagsComponent —— 異動文案吃 latestChange（#1194）', 
 
   it('補課那堂不重複標：補課標籤已經說了', () => {
     const makeupFor = { id: 'x', sessionDate: '2026-10-01', status: 'cancelled' } as const;
-    expect(text({ makeupFor, latestChange: change({ type: 'makeup' }) })).toBe('補課');
+    expect(text({ makeupFor, latestChange: change({ type: 'makeup' }) })).toBe('補 10/1 停課');
+  });
+
+  it('#2651 N-3：停課且已補寫「已補 12/9」；沒補的不標', () => {
+    const madeUpBy = { id: 'm', sessionDate: '2026-12-09', status: 'scheduled' } as const;
+    const cancel = change({ type: 'cancellation', reason: '颱風' });
+    expect(text({ status: 'cancelled', latestChange: cancel, madeUpBy })).toBe(
+      '停課 · 颱風已補 12/9',
+    );
+    expect(text({ status: 'cancelled', latestChange: cancel })).toBe('停課 · 颱風');
   });
 });
