@@ -550,6 +550,17 @@ describe('PaymentsPage', () => {
     expect(how?.textContent).toContain('郵局 700');
   });
 
+  it('#2651 這個孩子有帳單、手足有待繳、但有孩子摘要讀不到：沒有「全家待繳」格（不畫空白數字），手足列照常', () => {
+    family([sibling(), sibling({ id: 'child-1', name: '測試孩子', totalDue: 5000 })], false);
+    openHow([{ campusName: null, text: '台銀 004' }]);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelectorAll('.sibling-dues__row')).toHaveLength(1);
+    const stats = el.querySelector('.payments__stats')!.textContent!;
+    expect(stats).not.toContain('全家待繳');
+    // 對照：這個孩子自己的待繳格還在（守的是那一格，不是整列不見）
+    expect(stats).toContain('待繳');
+  });
+
   it('多退的帳單（退得比收的多，淨額 < 0，#1034）：列表寫「多退 N 元」、抽屜狀態寫「多退」，沒有「多收」', () => {
     createComponent({
       data: [invoice({ status: 'overrefunded', netPaid: -300 })],
