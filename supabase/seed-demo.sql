@@ -397,7 +397,7 @@ BEGIN
                                 is_active, start_date, end_date, uses_contact_book,
                                 leave_deducts_session, default_fee_template_id)
     SELECT ('62000000-0000-0000-0000-' || lpad(r.idx::text, 12, '0'))::uuid, v_org, co.campus_id, co.id, r.name,
-           CASE r.idx WHEN 1 THEN 6 WHEN 5 THEN 12 ELSE 20 END,   -- 國三數學 A 班額滿
+           CASE WHEN r.idx IN (1, 5) THEN 6 ELSE 20 END,   -- 額滿 2 班：國三數學 A、國小六年級數學班（#2699）
            r.grades, true,
            CASE WHEN r.idx = 14 THEN v_term_start - 120 ELSE v_term_start END,
            CASE WHEN r.idx = 14 THEN v_today - 14 ELSE v_term_end END,   -- 會考衝刺班已歸檔
@@ -526,6 +526,7 @@ BEGIN
 
   -- 停課＋補課：今天國三國文 A 班停，補在 +5 天；三週前國小五年級英文班颱風停課、已補
   FOR r IN SELECT * FROM (VALUES (3, 0, 5, '何老師臨時有事', 0),
+                                 (2, 1, 3, '老師參加研習', 1),      -- 張宇軒的班：本週／下週看得到停課＋補課（#2699）
                                  (6, -21, 2, '颱風停課', 22),
                                  (9, -35, NULL, '教室冷氣維修', 37)) AS x(cls, from_d, mk, reason, ago) LOOP
     SELECT id INTO v_id FROM public.sessions
@@ -859,6 +860,21 @@ BEGIN
                  ('馬士豪', 'phone', '確認段考後回來上課', 18)) AS x(name, ch, note, ago)
     JOIN _demo_student st ON st.name = x.name JOIN _demo_family f ON f.fam = st.fam;
 
+  -- 林子晴那張逾期單拆成單校（#2699）：帳單的分校篩選要明細全在所選分校內才列，跨兩校的單兩校都不列。
+  -- 原單（連同上面的催繳）留景美自然 B 班、未繳、逾期約 70 天；文山英文 A 班那項搬到同期新單、已繳清。
+  IF v_inv IS NOT NULL THEN
+    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, created_by)
+    SELECT org_id, student_id, issued_at, due_date, created_by FROM public.invoices WHERE id = v_inv
+    RETURNING id INTO v_id2;
+    UPDATE public.invoice_items SET invoice_id = v_id2
+     WHERE invoice_id = v_inv
+       AND enrollment_id IN (SELECT en.id FROM public.enrollments en JOIN public.classes c ON c.id = en.class_id
+                              WHERE c.campus_id = v_wenshan);
+    INSERT INTO public.payment_records (org_id, invoice_id, kind, amount, method, paid_at, recorded_by)
+    SELECT v_org, v_id2, 'payment', sum(amount), 'cash', v_today - 80, v_desk
+      FROM public.invoice_items WHERE invoice_id = v_id2 HAVING sum(amount) > 0;
+  END IF;
+
   -- ==========================================================================
   -- 14. 餐費：上個月已併入本月帳單，本月的還沒結算
   -- ==========================================================================
@@ -912,11 +928,11 @@ BEGIN
       CONTINUE WHEN r.status = 'active' AND v_k > 3;    -- 進行中那場：前 3 人已登，其餘未登
       INSERT INTO public.academy_scores (exam_id, student_id, score, status, notes, created_by)
       VALUES (v_id, s.student_id,
-              CASE WHEN r.n = 6 AND v_k = 2 THEN NULL
+              CASE WHEN r.n IN (6, 7) AND v_k = 2 THEN NULL
                    ELSE 30 + (abs(hashtext(s.name || r.n)) % 71) END,
-              CASE WHEN r.n = 6 AND v_k = 2 THEN 'absent'
-                   WHEN r.n = 2 AND v_k = 3 THEN 'makeup' ELSE 'scored' END::public.score_status,
-              CASE WHEN r.n = 6 AND v_k = 2 THEN '當天發燒請假' WHEN r.n = 2 AND v_k = 3 THEN '隔週補考' END,
+              CASE WHEN r.n IN (6, 7) AND v_k = 2 THEN 'absent'
+                   WHEN r.n IN (2, 7) AND v_k = 3 THEN 'makeup' ELSE 'scored' END::public.score_status,
+              CASE WHEN r.n IN (6, 7) AND v_k = 2 THEN '當天發燒請假' WHEN r.n IN (2, 7) AND v_k = 3 THEN '隔週補考' END,
               v_admin);
     END LOOP;
   END LOOP;
