@@ -36,6 +36,7 @@ const cls = (over: Partial<ParentCatalogClass> = {}): ParentCatalogClass => ({
   courseName: '國三數學',
   subject: '數學',
   courseDescription: null,
+  coverUrl: null,
   campusName: '本校',
   slots: [{ weekday: 2, startTime: '18:00', endTime: '20:00' }],
   maxStudents: 20,
@@ -227,6 +228,27 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
     });
 
     // 班名裡沒有「英文」「會話」：只有比對科目／課程名才搜得到（審核席突變：只比班名）
+    it('#2695 有封面的開課班列多一張圖；沒封面的列沒有 img', async () => {
+      await setup({
+        classes: [
+          cls({
+            classId: 'c-on',
+            coverUrl: 'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
+          }),
+          cls({ classId: 'c-off', className: '國三數學 B 班' }),
+        ],
+      });
+      const row = (id: string) =>
+        el().querySelector(`input[name="cid"][value="${id}"]`)!.closest('label')!;
+      const img = row('c-on').querySelector('img[data-part=cover]');
+      expect(img?.getAttribute('src')).toBe(
+        'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
+      );
+      expect(img?.getAttribute('loading')).toBe('lazy');
+      expect([img?.getAttribute('width'), img?.getAttribute('height')]).toEqual(['48', '48']);
+      expect(row('c-off').querySelector('img')).toBeNull();
+    });
+
     it('搜尋班名、科目、課程名', async () => {
       await setup({
         classes: [
