@@ -304,6 +304,21 @@
                 }
               </div>
             </section>
+          } @else if (!notEnrolled()) {
+            <!-- 兩週內沒有聯絡簿：留著節標題，不讓整節消失（C-43） -->
+            <section class="dashboard__log-empty mt-12" aria-labelledby="dash-cb">
+              <div
+                class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3"
+              >
+                <h2
+                  id="dash-cb"
+                  class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] wide:text-3xl"
+                >
+                  最新聯絡簿
+                </h2>
+              </div>
+              <p class="m-0 pt-4 text-md text-zinc-700">這兩週老師還沒發聯絡簿。</p>
+            </section>
           }
         }
 
@@ -444,6 +459,16 @@
       <ng-container dialogFoot>
         @switch (d.kind) {
           @case ('session') {
+            @if (d.session.date === today && d.session.status !== 'cancelled') {
+              <!-- 今天的課：請假入口在手邊（C-43）；出缺勤頁開頁就開請假表單，日期預設今天 -->
+              <a
+                routerLink="/parent/attendance"
+                [queryParams]="{ leave: 1 }"
+                class="dashboard__leave inline-flex h-11 items-center justify-center rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 no-underline hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
+                (click)="closeDetail()"
+                >幫他請假</a
+              >
+            }
             <a
               routerLink="/parent/attendance"
               class="inline-flex h-11 items-center justify-center rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 no-underline hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
@@ -476,6 +501,7 @@
           @case ('class') {
             <a
               routerLink="/parent/add-course"
+              [queryParams]="{ classId: d.cls.classId }"
               class="inline-flex h-11 items-center justify-center rounded-md border border-accent-vivid bg-accent-vivid px-4 text-md font-semibold text-zinc-900 no-underline hover:border-accent-vivid-2 hover:bg-accent-vivid-2 max-wide:flex-1 wide:h-9"
               (click)="closeDetail()"
               >申請加選</a

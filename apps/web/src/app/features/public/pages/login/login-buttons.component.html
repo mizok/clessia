@@ -1,0 +1,67 @@
+<!-- 空清單：只留一句行政的話；技術原因不給使用者看（#2621 C-22） -->
+@if (providers().length === 0) {
+  <p class="login__no-provider m-0 text-md leading-[1.75]">登入還沒開放，請洽補習班櫃檯。</p>
+}
+@if (error()) {
+  <app-inline-notice severity="error" [detail]="error()" (dismissed)="error.set(null)" />
+}
+@for (provider of providers(); track provider) {
+  @if (provider === 'line') {
+    <!--
+      LINE 主鍵（#2621 C-49／使用者 12-01 裁定 B）：白底、深綠 2px 框（#00873a 對白 4.6:1，過 WCAG 1.4.11）、
+      字墨黑、LINE 圖示 chip 保留官方綠 —— 舊的 #06c755 框只有 2.26:1，兩顆並列時還輸給 Google 鍵。
+      綠 chip 裡放官方白 icon，重現 LINE app 圖示的長相，那才是家長認得的。
+    -->
+    <button
+      type="button"
+      class="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-[#00873a] bg-white px-4 text-base leading-normal font-semibold text-zinc-900 transition-[background,border-color,translate] duration-[120ms] ease-[ease] motion-reduce:duration-[0.01ms] enabled:hover:-translate-y-px enabled:hover:border-[#007a35] enabled:hover:bg-[rgb(0_135_58/8%)] enabled:active:translate-y-0 disabled:cursor-progress"
+      [disabled]="submitting() !== null"
+      (click)="signIn('line')"
+    >
+      @if (submitting() === 'line') {
+        <i class="pi pi-spinner pi-spin" aria-hidden="true"></i>
+        前往 LINE...
+      } @else {
+        <span
+          class="flex size-[26px] shrink-0 items-center justify-center rounded-md bg-[#06c755]"
+          aria-hidden="true"
+        >
+          <img class="block size-[18px]" src="assets/brand/line-logo.png" alt="" />
+        </span>
+        使用 LINE 登入
+      }
+    </button>
+  } @else if (provider === 'google') {
+    @if (inLineApp) {
+      <!-- Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent）：不畫會失敗的鍵，說怎麼辦（使用者 11-02） -->
+      <p class="login__google-in-line m-0 text-sm leading-relaxed opacity-80">
+        要用 Google 登入，請用 Safari 或 Chrome 打開這個網頁。
+      </p>
+    } @else {
+      <!-- 次鍵：框與字都降一階（zinc-500 框對白 5.1:1）；圖示與「使用 Google 帳戶登入」字樣照 Google 品牌規範 -->
+      <button
+        type="button"
+        class="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-zinc-500 bg-white px-4 text-base leading-normal font-semibold text-zinc-700 transition-[background,translate] duration-[120ms] ease-[ease] motion-reduce:duration-[0.01ms] enabled:hover:-translate-y-px enabled:hover:bg-[rgb(31_31_31/4%)] enabled:active:translate-y-0 disabled:cursor-progress"
+        [disabled]="submitting() !== null"
+        (click)="signIn('google')"
+      >
+        @if (submitting() === 'google') {
+          <i class="pi pi-spinner pi-spin" aria-hidden="true"></i>
+          前往 Google...
+        } @else {
+          <img
+            class="block size-[18px] shrink-0"
+            src="assets/brand/google-g.svg"
+            alt=""
+            aria-hidden="true"
+          />
+          使用 Google 帳戶登入
+        }
+      </button>
+    }
+  }
+}
+@if (showWhichHint()) {
+  <!-- 兩顆鍵沒說該按哪一顆：按錯家會被說成「還沒登記」（login-prod-A P2） -->
+  <p class="login__which-hint m-0 text-sm opacity-80">請用你當初綁定的那一個登入。</p>
+}

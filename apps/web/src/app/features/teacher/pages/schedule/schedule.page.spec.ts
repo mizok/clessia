@@ -465,6 +465,53 @@ describe('SchedulePage', () => {
       expect(sessionsSpy).toHaveBeenCalledTimes(1);
     });
 
+    // C-17：桌機每格多兩行「時間 班名」，超過兩堂寫「另 N 堂」；停課不列
+    it('週條每格預覽最多兩堂（時間＋班名，依時間排），超過寫「另 N 堂」，停課不列，班名帶 title', async () => {
+      const mk = (id: string, name: string, start: string, status = 'scheduled') => ({
+        sessionId: id,
+        eventId: id,
+        status,
+        className: name,
+        eventDate: FAKE_TODAY,
+        startTime: start,
+        endTime: '23:00',
+        enrolledCount: 1,
+      });
+      await setup({
+        sessions: [
+          mk('c', '國三英文', '19:00'),
+          mk('a', '國三數學', '16:00'),
+          mk('x', '停掉的班', '15:00', 'cancelled'),
+          mk('b', '國二理化', '17:30'),
+        ] as never,
+      });
+      const today = fixture.nativeElement.querySelector(
+        '.schedule-page__weekbar-day[aria-current="date"]',
+      ) as HTMLElement;
+      const lines = [...today.querySelectorAll('.schedule-page__weekbar-line')];
+      expect(lines.map((l) => l.textContent?.trim())).toEqual(['16:00 國三數學', '17:30 國二理化']);
+      expect(lines[0].getAttribute('title')).toBe('16:00 國三數學');
+      expect(today.textContent).toContain('另 1 堂');
+      expect(today.textContent).not.toContain('停掉的班');
+      // 沒課的那天沒有預覽、也沒有「另 N 堂」
+      const empty = [...fixture.nativeElement.querySelectorAll('.schedule-page__weekbar-day')].find(
+        (d) => d !== today,
+      ) as HTMLElement;
+      expect(empty.querySelector('.schedule-page__weekbar-line')).toBeNull();
+      expect(empty.textContent).not.toContain('另');
+    });
+
+    // C-38：七格等分放進一屏，不橫捲
+    it('七格等分：格子沒有最小寬、清單不橫捲', async () => {
+      await setup();
+      const ul = fixture.nativeElement.querySelector('.schedule-page__weekbar ul') as HTMLElement;
+      expect(ul.className).not.toContain('overflow-x-auto');
+      for (const li of ul.querySelectorAll('li')) {
+        expect(li.className).toContain('min-w-0');
+        expect(li.className).not.toMatch(/min-w-\[|wide:min-w-16/);
+      }
+    });
+
     it('今天那一格標成 aria-current', async () => {
       await setup();
       const current = fixture.nativeElement.querySelectorAll('[aria-current="date"]');
@@ -927,14 +974,16 @@ describe('SchedulePage', () => {
         expect(btn.classList.contains('wide:size-10')).toBe(true);
       });
 
-      it('選中日＝底線 class＋aria-pressed；今天標籤尾巴有「· 今天」，別天沒有', async () => {
+      it('選中日＝底線 class＋aria-pressed；今天用底色與 sr-only「（今天）」，不印可見的「· 今天」，別天沒有', async () => {
         await setup({ sessions: sessions() });
         const days = [
           ...fixture.nativeElement.querySelectorAll('.schedule-page__weekbar-day'),
         ] as HTMLElement[];
         const today = days.find((d) => d.getAttribute('aria-current') === 'date') as HTMLElement;
         expect(today.classList.contains('schedule-page__weekbar-day--selected')).toBe(true);
-        expect(today.textContent).toContain('· 今天');
+        expect(today.textContent).not.toContain('· 今天');
+        expect(today.querySelector('.sr-only')?.textContent).toBe('（今天）');
+        expect(today.classList.contains('schedule-page__weekbar-day--today')).toBe(true);
         const others = days.filter((d) => d !== today);
         expect(others.length).toBe(6);
         for (const d of others) {
@@ -946,7 +995,9 @@ describe('SchedulePage', () => {
         fixture.detectChanges();
         expect(others[0].classList.contains('schedule-page__weekbar-day--selected')).toBe(true);
         expect(today.classList.contains('schedule-page__weekbar-day--selected')).toBe(false);
-        expect(today.textContent).toContain('· 今天');
+        expect(today.textContent).not.toContain('· 今天');
+        expect(today.querySelector('.sr-only')?.textContent).toBe('（今天）');
+        expect(today.classList.contains('schedule-page__weekbar-day--today')).toBe(true);
       });
 
       it('日標題：星期只寫單字（「（三）」不是「（週三）」），今天尾巴有「今天」', async () => {

@@ -6,7 +6,7 @@
   (close)="closed.emit()"
 >
   <header class="flex flex-none items-baseline gap-2 pt-3 pr-2 pb-2 pl-4">
-    <h2 class="m-0 text-xl font-bold tracking-[-0.02em]" id="quick-sheet-title">快速選取</h2>
+    <h2 class="m-0 text-xl font-bold tracking-[-0.02em]" id="quick-sheet-title">勾選課堂</h2>
     <span class="text-md font-semibold text-zinc-700 tabular-nums">{{ title() }}</span>
     <button
       type="button"
@@ -21,6 +21,10 @@
   <!-- `flex-auto` 不是 `flex-1`（#1851）：抽屜只有 max-height、沒有固定高度，`flex-1` 的基準 0% 在 iOS Safari
        被算成 0，加上 min-h-0，中間這區塌成一條（使用者實機）。基準用內容高度，超過 88% 時靠 min-h-0 縮成可捲動 -->
   <div class="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pb-4">
+    <!-- #2621 C-26：長按這條路沒有人會自己發現 -->
+    <p class="m-0 mb-3 text-md text-zinc-700" data-testid="long-press-hint">
+      也可以在課表上長按一堂
+    </p>
     <p class="m-0 mb-2 text-md font-semibold text-zinc-700">一次勾：</p>
     <app-schedule-quick-picks
       [appendTo]="dialog"

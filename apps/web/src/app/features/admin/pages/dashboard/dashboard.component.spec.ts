@@ -424,13 +424,19 @@ describe('DashboardComponent（管理端）', () => {
     });
   });
 
-  it('失敗態是小圖示配短字，不是骨架，也不是巨大數字樣式', async () => {
+  it('失敗態（#2621 C-29）：那一格換成一行「沒有讀到「待開單」的數字」＋重試，按了重打', async () => {
     await setup({ permissions: ['manage_finance'], unbilled: 'fail' });
 
-    const failed = q('value-error');
-    expect(failed).not.toBeNull();
-    expect(failed!.textContent).toContain('讀取失敗');
-    expect(failed!.querySelector('.pi-exclamation-triangle')).not.toBeNull();
+    const failed = q('todo-failed');
+    expect(failed!.textContent).toContain('沒有讀到「待開單」的數字，可能是連線問題');
+    unbilledMock.mockReturnValue(of({ data: [] }));
+    const calls = unbilledMock.mock.calls.length;
+    [...failed!.querySelectorAll('button')].find((b) => b.textContent?.includes('重試'))!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(unbilledMock.mock.calls.length).toBe(calls + 1);
+    expect(q('todo-failed')).toBeNull();
   });
 
   it('未點名卡還在載入時顯示骨架條，不是站在數字位置上的純文字', async () => {
@@ -758,7 +764,22 @@ describe('DashboardComponent（管理端）', () => {
       expect(q('call-action')).toBeNull();
     });
 
-    it('按「打電話」記一筆 phone 聯絡，成功後該列換成「已聯絡」', async () => {
+    // #2621 C-04：撥號只撥（撥出去不等於聯絡到），聯絡到了才按「記下已聯絡」
+    it('按「打電話」只撥號，不寫聯絡紀錄；手機字帶號碼', async () => {
+      contactMock.mockReset();
+      await board({ workbenchExpected: [expectedStudent()] });
+      const link = q('call-action')!;
+      expect(link.getAttribute('href')).toMatch(/^tel:/);
+      expect(link.textContent!.replace(/\s+/g, ' ')).toMatch(/打給.+ \d/);
+      link.addEventListener('click', (e) => e.preventDefault());
+      link.click();
+      fixture.detectChanges();
+
+      expect(contactMock).not.toHaveBeenCalled();
+      expect(q('contacted')).toBeNull();
+    });
+
+    it('按「記下已聯絡」才記一筆 phone 聯絡，成功後該列換成「已聯絡 HH:mm」', async () => {
       contactMock.mockReset();
       await board({ workbenchExpected: [expectedStudent()] });
       contactMock.mockReturnValue(
@@ -767,31 +788,27 @@ describe('DashboardComponent（管理端）', () => {
         }),
       );
 
-      // 不讓 jsdom 真的導向 tel:
-      const link = q('call-action')!;
-      link.addEventListener('click', (e) => e.preventDefault());
-      link.click();
+      q('record-contact')!.click();
       fixture.detectChanges();
 
       expect(contactMock).toHaveBeenCalledWith({ studentId: 'stu-1', channel: 'phone' });
       expect(q('contacted')!.textContent).toContain('已聯絡 10:05');
-      expect(q('call-action')).toBeNull();
+      expect(q('record-contact')).toBeNull();
     });
 
     // 連按防護：POST 還沒回來時再按不能再送一筆（聯絡紀錄只增不改不刪，重複的刪不掉）
-    it('記錄中再按「打電話」不重送；回來後那一列才換成已聯絡', async () => {
+    it('記錄中再按「記下已聯絡」不重送；回來後那一列才換成已聯絡', async () => {
       await board({ workbenchExpected: [expectedStudent()] });
       const reply = new Subject<{
         data: { id: string; studentId: string; channel: string; createdAt: string };
       }>();
       contactMock.mockReturnValue(reply);
 
-      const link = q('call-action')!;
-      link.addEventListener('click', (e) => e.preventDefault());
-      link.click();
-      link.click();
-      link.click();
+      const button = q('record-contact') as HTMLButtonElement;
+      button.click();
       fixture.detectChanges();
+      expect(button.disabled).toBe(true);
+      (component as unknown as { recordCall: (s: unknown) => void }).recordCall(expectedStudent());
 
       expect(contactMock).toHaveBeenCalledTimes(1);
 
@@ -809,13 +826,11 @@ describe('DashboardComponent（管理端）', () => {
       await board({ workbenchExpected: [expectedStudent()] });
       contactMock.mockReturnValue(throwError(() => new Error('boom')));
 
-      const link = q('call-action')!;
-      link.addEventListener('click', (e) => e.preventDefault());
-      link.click();
+      q('record-contact')!.click();
       fixture.detectChanges();
 
       expect(q('contacted')).toBeNull();
-      expect(q('call-action')).not.toBeNull();
+      expect(q('record-contact')).not.toBeNull();
       expect(q('board-error')!.textContent).toContain('林小明');
     });
 
@@ -845,7 +860,9 @@ describe('DashboardComponent（管理端）', () => {
       );
       const row = q('call-row')!;
       expect(row.classList.contains('settled')).toBe(true);
-      expect(q('call-arrived')!.textContent!.replace(/\s+/g, ' ')).toContain('10:01 到班 · 櫃台代刷');
+      expect(q('call-arrived')!.textContent!.replace(/\s+/g, ' ')).toContain(
+        '10:01 到班 · 櫃台代刷',
+      );
       // 動作收掉（A6 .call__act 清空）；家長電話那欄是資訊，照留
       expect(row.querySelector('[data-testid="call-actions"]')!.classList).toContain('hidden');
       expect(el().querySelector('#dashboard-main-title')!.textContent).toContain(
@@ -1015,6 +1032,29 @@ describe('DashboardComponent（管理端）', () => {
       expect(q('call-row')).not.toBeNull();
     });
 
+    // #2636 二讀：應到不含請假的人
+    it('名冊摘要的「應到」不算請假的人（#2621 C-03）', async () => {
+      await board({
+        workbenchExpected: [
+          expectedStudent({ studentId: 'a', studentName: '甲' }),
+          expectedStudent({ studentId: 'b', studentName: '乙' }),
+          expectedStudent({ studentId: 'off', studentName: '請假者' }),
+        ],
+        workbenchArrived: [{ studentId: 'a', checkedInAt: `${TODAY}T01:00:00Z`, checkinId: 'k1' }],
+        workbenchOnLeave: [
+          {
+            studentId: 'off',
+            studentName: '請假者',
+            startDate: TODAY,
+            endDate: TODAY,
+            submittedByRole: 'parent',
+          },
+        ],
+      });
+
+      expect(q('coll-roster')!.textContent).toContain('應到 2 位，已到 1 位');
+    });
+
     it('到班名冊依最早一堂分章，現在線在第一個還沒開始的章前面', async () => {
       await board({
         workbenchExpected: [
@@ -1038,7 +1078,9 @@ describe('DashboardComponent（管理端）', () => {
       expect(
         q('now-line')!.compareDocumentPosition(chapters[1]) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
-      expect(q('coll-roster')!.textContent).toContain('到 1／2 · 請假 0');
+      // #2621 C-03：完整短句，不寫「請假 0」
+      expect(q('coll-roster')!.textContent).toContain('應到 2 位，已到 1 位');
+      expect(q('coll-roster')!.textContent).not.toContain('請假');
       // #1705：名冊跟請假、逾期同一組（「三塊摺疊列」那條的 fixture 不渲染名冊，在這裡守）
       const roster = q('coll-roster') as HTMLDetailsElement;
       expect(roster.classList).toContain('coll');
@@ -1070,7 +1112,24 @@ describe('DashboardComponent（管理端）', () => {
       expect(items[0]).toContain('林小美');
       expect(items[0]).toContain('家長 app · 感冒');
       expect(items[1]).toContain('櫃台');
-      expect(q('coll-leaves')!.textContent).toContain('2 筆 · 已登記');
+      // #2621 C-03：摘要寫是誰
+      expect(q('coll-leaves')!.textContent).toContain('林小美 等 2 位');
+    });
+
+    it('請假摘要（#2621 C-03）：一筆寫名字、同一人多筆寫筆數、沒有寫沒有人請假', async () => {
+      await setup({ leaves: [leave({ id: 'l1', studentName: '王小明' })] });
+      expect(q('coll-leaves')!.textContent).toContain('1 筆 · 王小明');
+      TestBed.resetTestingModule();
+      await setup({
+        leaves: [
+          leave({ id: 'l1', studentName: '王小明' }),
+          leave({ id: 'l2', studentName: '王小明' }),
+        ],
+      });
+      expect(q('coll-leaves')!.textContent).toContain('2 筆 · 王小明');
+      TestBed.resetTestingModule();
+      await setup({ leaves: [] });
+      expect(q('coll-leaves')!.textContent).toContain('沒有人請假');
     });
 
     // #1705：A6 `.colls` 共用樣式＋同組互斥；內容區最後一列不畫分隔線
@@ -1551,6 +1610,86 @@ describe('DashboardComponent（管理端）', () => {
           expect(c.read()).toEqual(c.expectB);
         });
       }
+    });
+  });
+
+  describe('#2621 C-02／C-29 儀表板', () => {
+    const band = () => el().querySelector('app-page-open')!.textContent!.replace(/\s+/g, ' ');
+
+    it.each([
+      [[], '今天沒有排課。'],
+      [[session({ status: 'cancelled' })], '今天的課都停了。'],
+      [[session()], '今天沒有要來的學生。'],
+    ] as const)(
+      '日到班、應到 0：色面講原因（%#），不寫「已經到了 0 位」',
+      async (todaySessions, line) => {
+        await setup({ mode: 'daily_checkin', todaySessions: [...todaySessions] as never });
+        expect(band()).toContain(line);
+        expect(band()).not.toContain('已經到了');
+      },
+    );
+
+    it('逐堂點名、整天停課：「今天的課都停了。」不是「全部點完了」', async () => {
+      await setup({ todaySessions: [session({ status: 'cancelled' })] });
+      expect(band()).toContain('今天的課都停了。');
+    });
+
+    it('沒有該到沒到的人：主段標題降成一行灰字（還是 h2）', async () => {
+      await setup({ mode: 'daily_checkin', permissions: ['view_reports', 'basic_operations'] });
+      const h2 = el().querySelector('#dashboard-main-title')!;
+      expect(h2.tagName).toBe('H2');
+      expect(h2.textContent!.trim()).toBe(
+        '現在沒有該到沒到的人。課開始後還沒掃碼的學生會出現在這裡。',
+      );
+      expect(h2.classList).toContain('text-base');
+      expect(h2.classList).not.toContain('text-2xl');
+    });
+
+    it('逾期上待處理：有權限且 >0 才有，連到帳單頁 ?due=overdue；摺疊列的學生連到檔案 #billing', async () => {
+      await setup({ permissions: ['manage_finance'], overdue: { count: 33, amount: 114230 } });
+      const row = qa('todo-row').find((r) => r.textContent!.includes('逾期帳單'))!;
+      expect(row.textContent!.replace(/\s+/g, '')).toContain('33逾期帳單NT$114,230');
+      expect(row.getAttribute('href')).toContain('due=overdue');
+      expect(q('overdue-student')!.getAttribute('href')).toMatch(/stu-9#billing$/);
+
+      TestBed.resetTestingModule();
+      await setup({ permissions: ['manage_finance'], overdue: { count: 0, amount: 0 } });
+      expect(qa('todo-row').some((r) => r.textContent!.includes('逾期帳單'))).toBe(false);
+      TestBed.resetTestingModule();
+      await setup({ permissions: ['view_reports'], overdue: { count: 33, amount: 1 } });
+      expect(qa('todo-row').some((r) => r.textContent!.includes('逾期帳單'))).toBe(false);
+    });
+
+    it('逾期摘要讀不到：摺疊列說沒讀到（不再寫「沒有逾期的帳單」），重試會重打摘要', async () => {
+      await setup({ permissions: ['manage_finance'], overdue: { count: 9, amount: 1 } });
+      summaryMock.mockReturnValue(throwError(() => new Error('boom')));
+      component['retryOverdue']();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const coll = q('coll-overdue')!;
+      expect(coll.textContent).toContain('沒有讀到逾期帳單，可能是連線問題');
+      expect(coll.textContent).not.toContain('沒有逾期的帳單');
+
+      summaryMock.mockReturnValue(of({ overdue: { count: 9, outstanding: 1 } }));
+      [...coll.querySelectorAll('button')].find((b) => b.textContent?.includes('重試'))!.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(q('coll-overdue')!.textContent).toContain('9 張');
+    });
+
+    it('今日課表、請假讀不到：一行說明＋重試（重抓今日）', async () => {
+      await setup({ fail: 'leaves' });
+      expect(q('coll-leaves')!.textContent).toContain('沒有讀到今天的請假，可能是連線問題');
+      TestBed.resetTestingModule();
+      await setup({ fail: 'sessions' });
+      expect(el().textContent).toContain('沒有讀到今天的課表，可能是連線問題');
+      const calls = workbenchMock.mock.calls.length;
+      const retry = [...el().querySelectorAll('app-load-failed button')][0] as HTMLButtonElement;
+      retry.click();
+      fixture.detectChanges();
+      expect(workbenchMock.mock.calls.length).toBe(calls + 1);
     });
   });
 });

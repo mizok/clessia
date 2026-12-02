@@ -67,6 +67,8 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       scores?: unknown[];
       /** 換掉成績回應（讓它先失敗再成功時用） */
       scoresResponse?: () => Observable<unknown>;
+      /** 近兩週的聯絡簿；預設一則 */
+      logs?: unknown[];
     } = {},
   ) {
     load = vi.fn();
@@ -107,7 +109,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
                     }),
             homework: () =>
               of({
-                data: [
+                data: opts.logs ?? [
                   {
                     id: 'l1',
                     classId: 'c1',
@@ -559,6 +561,65 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       activeName.set('張宇軒');
       fixture.detectChanges();
       expect(live().textContent?.trim()).toBe('現在看的是張宇軒');
+    });
+  });
+
+  describe('C-42／C-43 入口', () => {
+    const openDetail = (d: unknown) => {
+      const dialog = el().querySelector('dialog')! as HTMLDialogElement;
+      dialog.showModal = vi.fn();
+      (fixture.componentInstance as unknown as { open: (d: unknown) => void }).open(d);
+      fixture.detectChanges();
+      return dialog;
+    };
+
+    it('今天沒停課的課堂詳情有「幫他請假」，連到出缺勤頁 ?leave=1；別天的、停課的沒有', () => {
+      create();
+      const dialog = openDetail({ kind: 'session', session: ses(TODAY) });
+      const leave = dialog.querySelector<HTMLAnchorElement>('.dashboard__leave');
+      expect(leave?.textContent?.trim()).toBe('幫他請假');
+      expect(leave?.getAttribute('href')).toBe('/parent/attendance?leave=1');
+
+      openDetail({ kind: 'session', session: ses('2026-10-24') });
+      expect(dialog.querySelector('.dashboard__leave')).toBeNull();
+      openDetail({ kind: 'session', session: ses(TODAY, { status: 'cancelled' }) });
+      expect(dialog.querySelector('.dashboard__leave')).toBeNull();
+    });
+
+    it('推薦班詳情的「申請加選」帶 classId', () => {
+      create();
+      const dialog = openDetail({
+        kind: 'class',
+        cls: {
+          classId: 'c-rec',
+          className: '國三理化',
+          teacherNames: [],
+          slots: [],
+          fee: null,
+          remainingSeats: 3,
+          maxStudents: 20,
+        },
+      });
+      const link = [...dialog.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
+        a.textContent?.includes('申請加選'),
+      );
+      expect(link?.getAttribute('href')).toBe('/parent/add-course?classId=c-rec');
+    });
+
+    it('兩週沒有聯絡簿：已報名的孩子留著節標題與一句話；沒報名的不出現這一節', () => {
+      create({ logs: [] });
+      const sec = el().querySelector('.dashboard__log-empty');
+      expect(sec?.querySelector('h2')?.textContent).toContain('最新聯絡簿');
+      expect(sec?.textContent).toContain('這兩週老師還沒發聯絡簿。');
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      create({ logs: [], sessions: () => of({ data: [] }) });
+      expect(el().querySelector('.dashboard__log-empty')).toBeNull();
+    });
+
+    it('有聯絡簿時不出現空節', () => {
+      create();
+      expect(el().querySelector('.dashboard__log-empty')).toBeNull();
     });
   });
 

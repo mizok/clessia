@@ -7,6 +7,8 @@ import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { FlowFieldComponent } from '@shared/components/flow-field/flow-field.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
 import { PublicFormsService } from './pages/application-form/public-forms.service';
+import { AuthProvidersService } from '@core/auth-providers.service';
+import { LoginButtonsComponent } from './pages/login/login-buttons.component';
 
 /** 手機的右面（表單面）用網址片段表示：重新整理、瀏覽器返回鍵都跟著同一個狀態走 */
 const FORM_FRAGMENT = 'form';
@@ -17,12 +19,19 @@ const FORM_FRAGMENT = 'form';
  * 桌機：左 40% 橘色品牌面＋右邊白色表單面。
  * 手機（≤1024）：**橫向兩面**，一次只看一面。第一屏是整片品牌面；點入口整條軌道往左平移
  * 露出表單面，表單面頂端「← 返回＋頁名」移回來。兩面寬度都是 `--window-width`（c6 不用 vw）。
- * 登入頁例外：點「登入」從底部升起面板（面板在 LoginComponent 裡，LINE 鍵在面板內）。
+ * 登入頁：手機的登入鍵直接放在品牌面首屏（#2621 C-49；A6 稿沒畫彈窗，原本的置中彈窗拿掉）。
  * 選擇身分一進頁就在表單面，而且沒有返回列 —— 彈窗關不掉，看得到按不到的「返回」是死路。
  */
 @Component({
   selector: 'app-public-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, FlowFieldComponent, BrandMarkComponent],
+  imports: [
+    RouterOutlet,
+    RouterLink,
+    RouterLinkActive,
+    FlowFieldComponent,
+    BrandMarkComponent,
+    LoginButtonsComponent,
+  ],
   templateUrl: './public-shell.component.html',
 })
 export class PublicShellComponent {
@@ -60,10 +69,18 @@ export class PublicShellComponent {
   /** 不在四條入口裡的頁（綁定 LINE、選擇身分）：手機上多一條本頁連結，否則從品牌面回不到它 */
   protected readonly navItems = computed(() => {
     const page = this.page();
-    return this.isMobile() && page && !this.publicRoutes.includes(page)
-      ? [page, ...this.publicRoutes]
+    // 登入頁自己不放「登入」入口：桌機右側就是登入、手機首屏就是登入鍵（#2621 C-52／C-53）
+    const routes = this.isLogin()
+      ? this.publicRoutes.filter((r) => r.absolutePath !== this.loginPath)
       : this.publicRoutes;
+    return this.isMobile() && page && !this.publicRoutes.includes(page)
+      ? [page, ...routes]
+      : routes;
   });
+  protected readonly year = new Date().getFullYear();
+  /** 沒有任何登入方式時不印「第一次使用…」（那句在講綁定，沒有可綁的就是誤導） */
+  protected readonly hasProviders = computed(() => this.authProviders.providers().length > 0);
+  private readonly authProviders = inject(AuthProvidersService);
   protected readonly isRight = computed(() => {
     if (!this.isMobile()) return false;
     const url = this.url();

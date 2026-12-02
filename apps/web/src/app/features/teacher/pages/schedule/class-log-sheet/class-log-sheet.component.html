@@ -70,6 +70,19 @@
       <p class="m-0 text-[0.8rem] text-zinc-600">已發布，家長看得到「作業安排」這一欄</p>
     }
 
+    @if (confirmingDiscard()) {
+      <div
+        class="schedule-log__discard flex flex-col gap-3 rounded-md border border-solid border-warning-200 bg-warning-50 p-3"
+        role="alert"
+      >
+        <p class="m-0 text-[0.85rem] leading-[1.6] text-warning-800">還沒存檔，要丟掉嗎？</p>
+        <div class="flex justify-end gap-2">
+          <p-button label="繼續寫" size="small" (onClick)="keepWriting()" />
+          <p-button label="丟掉" [text]="true" size="small" severity="warn" (onClick)="discard()" />
+        </div>
+      </div>
+    }
+
     @if (confirmingPublish()) {
       <!--
         發布的後果比存檔重很多，所以兩個動作的視覺權重不同、而且發布要二次確認 ——
