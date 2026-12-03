@@ -1,34 +1,21 @@
-import { format, subDays } from 'date-fns';
-
+import { addDaysToDateString } from '@core/system-clock.service';
 import type { AttendanceSessionStatus } from '../../../../core/attendance.service';
+import type { ChangeLogEntry } from '@core/sessions.service';
+import { CHANGE_TYPE_LABELS } from '@shared/components/change-log-list/change-log.util';
+import { hasSessionEnded, hasSessionStarted } from '@shared/utils/session-time.util';
 
 /**
- * 未點名課堂卡片的篩選語意，**唯一的定義來源**——儀表板算數字、以及卡片連到
- * 課堂管理頁時要帶的 `queryParams`，都從這支函式產生。同一份定義餵給兩邊，
- * 才不會出現「卡片說 15、落地頁顯示別的數字」（P1-6：kb/wiki/architecture/
- * admin-todo-alerts.md）。
- *
- * `attendanceTaken=false` + `endedOnly=true` 一次表達「沒點名而且已經上完」——
- * 這兩個條件以前被迫拆成「昨天以前伺服器算」+「今天前端逐筆濾」兩段，
- * 拆的原因只是 API 表達不出「已結束」，不是業務上真的有兩段（#368 補上
- * `endedOnly` 之後，這支函式把兩段收回一份）。
- *
- * `dateTo` 特意含今天——`endedOnly` 已經排除了今天還沒上完的課，不需要
- * 前端自己再挖掉今天。
- *
- * `statuses` **明著送，不靠任何一端的預設值**（#456）。在這之前卡片的數字吃
- * `GET /api/attendance/sessions` 的 API 預設（`attendance.ts` 的
- * `?? ['scheduled','completed']`），落地頁吃 web 的 `DEFAULT_STATUSES`——
- * 兩份各自獨立的清單，今天相等純粹是因為兩個人各自挑了同一組。任一邊改預設，
- * 卡片說 15、點進去 12，**而兩個數字都看起來合理，沒有東西會紅**。
- * 明著送之後這裡是唯一的定義，落地頁從 query param 讀它（`sessions.util.ts`
- * 的 `parseAttendanceQueryParams`），兩邊變成同一份定義的兩個消費端。
- *
- * 排除 `cancelled` 是刻意的：停課的課堂不會發生，也不補建出勤事件，
- * 本來就不該出現在「未點名」裡。
+ * 儀表板的狀態判斷——**規格 `kb/wiki/specs/admin/dashboard.md` ③ 的每一張表在這裡各是一支純函式**，
+ * 元件只接資料、時鐘、互動。輸入的「現在」一律是 `taipeiWallClock(nowEpochMs())`（本地欄位＝台北），
+ * 「今天」是 `todayTaipei`，不碰 `new Date()`。
+ */
+
+/**
+ * 未點名課堂（待處理 C1）的篩選語意，**唯一的定義來源**——數字與落地頁的 `queryParams` 都從這裡產生（P1-6、#456）。
+ * 窗＝今天和前 `lookbackDays` 天；`endedOnly` 排除今天還沒上完的課（#368）。`today` 是台北日期字串。
  */
 export function pendingAttendanceQuery(
-  now: Date,
+  today: string,
   lookbackDays: number,
 ): {
   dateFrom: string;
@@ -38,19 +25,19 @@ export function pendingAttendanceQuery(
   statuses: AttendanceSessionStatus[];
 } {
   return {
-    dateFrom: format(subDays(now, lookbackDays), 'yyyy-MM-dd'),
-    dateTo: format(now, 'yyyy-MM-dd'),
+    dateFrom: addDaysToDateString(today, -lookbackDays),
+    dateTo: today,
     attendanceTaken: false,
     endedOnly: true,
     statuses: ['scheduled', 'completed'],
   };
 }
 
-/**
- * 「現在」線插在哪一項前面：第一個開始時間晚於現在的那一項；都開始了（或沒有時間）回 -1＝不畫。
- * 日到班的到班名冊與逐堂點名的今日課表**同一支**（#2735 R4-2），兩種模式說同一種時間語言。
- */
-export function nowLineIndex(times: readonly (string | null | undefined)[], nowMin: number): number {
+/** 「現在」線插在哪一項前面：第一個開始時間晚於現在的那一項；都開始了回 -1（#2735 R4-2） */
+export function nowLineIndex(
+  times: readonly (string | null | undefined)[],
+  nowMin: number,
+): number {
   return times.findIndex((time) => {
     const start = toMinutes(time);
     return start !== null && start > nowMin;
@@ -68,8 +55,7 @@ export type MissingReason = { kind: 'started'; minutes: number } | { kind: 'ende
 
 /**
  * 「該到沒到」的唯一判定（#1314 D3）：他今天第一堂已經開始、而且那堂沒停課。
- * 還沒到上課時間的人不算 —— 他們進到班名冊的「還沒到時間」，不佔主區。
- * 第一堂對不到課表（`sessions` 查無同時間同班名）時只能用開始時間判斷，當作「還在上」。
+ * 第一堂對不到課表時只能用開始時間判斷，當作「還在上」。
  */
 export function missingReason(
   first: { startTime: string | null; className: string } | null,
@@ -104,4 +90,196 @@ export function missingText(reason: MissingReason): string {
       ? `${Math.floor(minutes / 60)} 小時${minutes % 60 ? ` ${minutes % 60} 分` : ''}`
       : `${minutes} 分鐘`;
   return `上課 ${span}了，還沒掃碼`;
+}
+
+// ── 一堂課的狀態（③D 課表列、③A 色面共用）────────────────────────────────
+
+export interface SessionLike {
+  status: string;
+  takenAt: string | null | undefined;
+  eventDate: string;
+  startTime: string | null;
+  endTime: string | null;
+  className: string;
+}
+
+export type RowState = 'not_yet' | 'live' | 'overdue' | 'done' | 'cancelled';
+
+export const ROW_LABEL: Record<RowState, string> = {
+  not_yet: '還沒上',
+  live: '正在上',
+  overdue: '未點名',
+  done: '已點名',
+  cancelled: '已停課',
+};
+
+/** 停課 → 點了 → 上完了（未點名）→ 開始了（正在上）→ 還沒上。「未點名」的判準同 #2736 */
+export function rowState(s: SessionLike, now: Date): RowState {
+  if (s.status === 'cancelled') return 'cancelled';
+  if (s.takenAt) return 'done';
+  const time = { date: s.eventDate, startTime: s.startTime, endTime: s.endTime };
+  if (hasSessionEnded(time, now)) return 'overdue';
+  return hasSessionStarted(time, now) ? 'live' : 'not_yet';
+}
+
+const byStart = <T extends { startTime: string | null }>(a: T, b: T) =>
+  (a.startTime ?? '99:99').localeCompare(b.startTime ?? '99:99');
+
+/** 「今天 S 堂課（C 堂停課）」——總數含停課，跟課表列數對得上（#2736） */
+function head(sessions: readonly SessionLike[]): string {
+  const c = sessions.filter((s) => s.status === 'cancelled').length;
+  return `今天 ${sessions.length} 堂課${c > 0 ? `（${c} 堂停課）` : ''}`;
+}
+
+/** AD2／AD3（兩種模式共用）；不是這兩種回 null */
+function emptyDaySentence(sessions: readonly SessionLike[]): string | null {
+  if (sessions.length === 0) return '今天沒有排課。';
+  if (sessions.every((s) => s.status === 'cancelled')) {
+    return sessions.length === 1 ? '今天的課停了。' : `今天的 ${sessions.length} 堂課都停了。`;
+  }
+  return null;
+}
+
+/** 「`{時} {班}`」＋同時有幾堂（≥2 才寫「等 n 堂」） */
+function firstOf(list: readonly SessionLike[]): string {
+  const [first] = [...list].sort(byStart);
+  const at = `${first!.startTime?.slice(0, 5) ?? ''} ${first!.className}`.trim();
+  return list.length >= 2 ? `${at}等 ${list.length} 堂` : at;
+}
+
+/** ③A 逐堂點名（M2）的色面句。判斷順序照規格表，由上往下第一個成立的就用 */
+export function perSessionSentence(sessions: readonly SessionLike[], now: Date): string {
+  const empty = emptyDaySentence(sessions);
+  if (empty) return empty;
+
+  const states = sessions.map((s) => ({ s, state: rowState(s, now) }));
+  const held = states.filter((x) => x.state !== 'cancelled');
+  const k = held.filter((x) => x.state === 'overdue').length;
+  if (k > 0) return `${head(sessions)}，其中 ${k} 堂上完了還沒點名。`;
+  if (held.every((x) => x.state === 'done')) return `${head(sessions)}，全部點完了。`;
+
+  const live = held.filter((x) => x.state === 'live').map((x) => x.s);
+  const time = (s: SessionLike) => ({
+    date: s.eventDate,
+    startTime: s.startTime,
+    endTime: s.endTime,
+  });
+  const anyEnded = held.some((x) => hasSessionEnded(time(x.s), now));
+  if (live.length > 0) {
+    return anyEnded
+      ? `${head(sessions)}，上完的都點了；${firstOf(live)}正在上。`
+      : `${head(sessions)}，${firstOf(live)}正在上。`;
+  }
+  const started = held.some((x) => hasSessionStarted(time(x.s), now));
+  const upcoming = held.filter((x) => !hasSessionStarted(time(x.s), now)).map((x) => x.s);
+  if (!started)
+    return `${head(sessions)}，第一堂 ${firstOf([...upcoming].sort(byStart).slice(0, 1))}。`;
+  return `${head(sessions)}，上完的都點了；下一堂 ${firstOf([...upcoming].sort(byStart).slice(0, 1))}。`;
+}
+
+/** ③A 日到班（M1）的色面句。`roster`＝名冊人數、`expected`＝該到（不含請假）、`arrived`＝名冊上已到 */
+export function dailySentence(
+  sessions: readonly SessionLike[],
+  counts: { roster: number; expected: number; arrived: number; onLeave: number },
+): string {
+  const empty = emptyDaySentence(sessions);
+  if (empty) return empty;
+  if (counts.roster === 0) return `${head(sessions)}，沒有該到的學生。`;
+  if (counts.expected === 0) return `${head(sessions)}，名單上的 ${counts.onLeave} 位都請假了。`;
+  if (counts.arrived === 0) return `${head(sessions)}，${counts.expected} 位該到，還沒有人到。`;
+  return `${head(sessions)}，${counts.expected} 位該到，到了 ${counts.arrived} 位。`;
+}
+
+// ── 主段（③D）─────────────────────────────────────────────────────────────
+
+/** 日到班、沒有該到沒到時的那一行（D-D3／D-D4）；名冊空、全請假時主段不畫（D-D7），回 null */
+export function rosterLine(
+  states: readonly ('missing' | 'arrived' | 'not_yet' | 'on_leave')[],
+): string | null {
+  if (states.some((s) => s === 'missing')) return null;
+  if (states.some((s) => s === 'not_yet')) {
+    return '現在沒有該到沒到的人。課開始後還沒掃碼的學生會出現在這裡。';
+  }
+  if (!states.some((s) => s === 'arrived')) return null;
+  return states.some((s) => s === 'on_leave')
+    ? '今天該到的都到了，其他請假。'
+    : '今天該到的都到了。';
+}
+
+/** 課表列與停課列的小字：課程 · 老師 · 代課，缺的跳過 */
+export function sessionSubline(s: {
+  courseName: string | null;
+  teacherName: string | null;
+  isSubstitute: boolean;
+}): string {
+  return [s.courseName, s.teacherName, s.isSubstitute ? '代課' : null].filter(Boolean).join(' · ');
+}
+
+// ── 待處理（③C）───────────────────────────────────────────────────────────
+
+export type TodoKey = 'untaken' | 'unbilled' | 'overdue';
+/** `null` 還不知道、`'error'` 讀不到 */
+export type TodoValue = number | 'error' | null;
+
+const ZERO_TEXT: Record<TodoKey, string | null> = {
+  overdue: '沒有逾期帳單',
+  untaken: '今天和前 7 天上完的課都點了名',
+  // 待開單是季節性的，0 不入句
+  unbilled: null,
+};
+
+/**
+ * 待處理的尾句：看得到、讀到、是 0 的項目收成一行。還有項目沒回來時回 null（等全部有結果才畫）；
+ * 讀不到的不入句（不能說「沒有」）；全部是 0 時前面加「沒有待處理的事：」。
+ */
+export function todoTail(items: readonly { key: TodoKey; value: TodoValue }[]): string | null {
+  if (items.length === 0 || items.some((i) => i.value === null)) return null;
+  const zeros = items
+    .filter((i) => i.value === 0)
+    .map((i) => ZERO_TEXT[i.key])
+    .filter((t): t is string => t !== null);
+  if (zeros.length === 0) return null;
+  const allZero = items.every((i) => i.value === 0);
+  return `${allZero ? '沒有待處理的事：' : ''}${zeros.join('、')}。`;
+}
+
+// ── 摺疊列（③E）───────────────────────────────────────────────────────────
+
+/** E2 摘要：「王小明 · 1 筆」「王小明 等 2 位 · 3 筆」；`total` 用 `meta.total` */
+export function leaveSummary(names: readonly string[], total: number): string {
+  if (total === 0 || names.length === 0) return '沒有人請假';
+  const people = [...new Set(names)];
+  return `${people[0]}${people.length > 1 ? ` 等 ${people.length} 位` : ''} · ${total} 筆`;
+}
+
+/** E3 摘要：依種類加總堂數，「停課 1 堂、代課 1 堂」；種類順序照 `CHANGE_TYPE_LABELS` */
+export function changeSummary(entries: readonly ChangeLogEntry[]): string {
+  const count = new Map<string, number>();
+  for (const e of entries) count.set(e.changeType, (count.get(e.changeType) ?? 0) + 1);
+  return Object.entries(CHANGE_TYPE_LABELS)
+    .filter(([type]) => count.has(type))
+    .map(([type, label]) => `${label} ${count.get(type)} 堂`)
+    .join('、');
+}
+
+/** D-D5 停課原因：同一堂依時間最新的一筆停課（#2749）；`entries` 是 API 給的 `created_at desc` */
+export function cancelReason(entries: readonly ChangeLogEntry[], sessionId: string): string | null {
+  return (
+    entries.find((e) => e.sessionId === sessionId && e.changeType === 'cancellation')?.reason ??
+    null
+  );
+}
+
+/** 「下一堂」查詢窗：明天起 14 天（D-D6） */
+export function nextSessionWindow(today: string): { dateFrom: string; dateTo: string } {
+  return { dateFrom: addDaysToDateString(today, 1), dateTo: addDaysToDateString(today, 14) };
+}
+
+const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'] as const;
+
+/** `2026-12-05` → `12/5（六）` */
+export function monthDayWeek(date: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const wd = new Date(Date.UTC(y!, m! - 1, d!)).getUTCDay();
+  return `${m}/${d}（${WEEKDAYS[wd]}）`;
 }
