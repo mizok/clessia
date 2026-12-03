@@ -301,10 +301,15 @@
                     [attr.aria-expanded]="open"
                     (click)="toggleMonth(m.key)"
                   >
-                    <ng-container
-                      [ngTemplateOutlet]="monthHead"
-                      [ngTemplateOutletContext]="{ $implicit: m }"
-                    />
+                    <span class="text-md font-semibold text-zinc-900">{{ m.label }}</span>
+                    <span class="text-sm text-zinc-600" data-testid="att-month-summary">
+                      @for (x of m.summary; track x.text; let last = $last) {
+                        <span [class.text-error-700]="x.absent">{{ x.text }}</span>
+                        @if (!last) {
+                          ·
+                        }
+                      }
+                    </span>
                     <i
                       class="pi ml-auto text-sm text-zinc-500"
                       [class.pi-chevron-down]="!open"
@@ -314,10 +319,15 @@
                   </button>
                 } @else {
                   <div class="flex min-h-11 items-center gap-3 px-1">
-                    <ng-container
-                      [ngTemplateOutlet]="monthHead"
-                      [ngTemplateOutletContext]="{ $implicit: m }"
-                    />
+                    <span class="text-md font-semibold text-zinc-900">{{ m.label }}</span>
+                    <span class="text-sm text-zinc-600" data-testid="att-month-summary">
+                      @for (x of m.summary; track x.text; let last = $last) {
+                        <span [class.text-error-700]="x.absent">{{ x.text }}</span>
+                        @if (!last) {
+                          ·
+                        }
+                      }
+                    </span>
                   </div>
                 }
                 @if (open) {
@@ -347,17 +357,6 @@
               </div>
             }
           </div>
-          <ng-template #monthHead let-m>
-            <span class="text-md font-semibold text-zinc-900">{{ m.label }}</span>
-            <span class="text-sm text-zinc-600" data-testid="att-month-summary">
-              @for (x of m.summary; track x.text; let last = $last) {
-                <span [class.text-error-700]="x.absent">{{ x.text }}</span>
-                @if (!last) {
-                  ·
-                }
-              }
-            </span>
-          </ng-template>
         }
       } @else if (!enrollmentsLoading()) {
         <p class="m-0 py-6 text-base text-zinc-700">這學期還沒有他的課。</p>
