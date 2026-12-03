@@ -5,6 +5,7 @@ import { of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { InvoicesService } from '@core/invoices.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { PaymentFormDialogComponent, paymentToastDetail } from './payment-form-dialog.component';
 
 /** #1778 拆單 3：記收款 toast 帶出伺服器同一個交易做的轉正式、完成申請（有才寫） */
@@ -63,6 +64,7 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
       imports: [PaymentFormDialogComponent],
       providers: [
         { provide: InvoicesService, useValue: { recordPayment } },
+        { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
         { provide: MessageService, useValue: { add } },
         { provide: DynamicDialogRef, useValue: { close } },
         {
@@ -109,10 +111,8 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
   });
 
   // #2633 二讀：送出的參數要守住（金額、方式、日期、種類、備註）
-  const today = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  };
+  // 收款日期預設＝台北今天（SystemClockService），不是瀏覽器的本地日（#2735 前置）
+  const today = () => '2026-12-01';
 
   it('收款送出 recordPayment(帳單 id, { kind: payment, 金額=尚欠, 現金, 今天, 沒備註 })', async () => {
     const { recordPayment } = await mountSaved({ data: paid(3600) });

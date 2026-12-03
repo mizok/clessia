@@ -1,6 +1,6 @@
 import { Component, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 
 import { ButtonModule } from 'primeng/button';
 import { DatePickerModule } from 'primeng/datepicker';
@@ -10,6 +10,7 @@ import { SelectModule } from 'primeng/select';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
+import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 
 import {
@@ -86,6 +87,7 @@ export class PaymentFormDialogComponent {
   private readonly messageService = inject(MessageService);
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig);
+  private readonly clock = inject(SystemClockService);
 
   protected readonly invoice = signal<Invoice>(this.config.data.invoice);
   protected readonly kind = signal<PaymentKind>(this.config.data.kind ?? 'payment');
@@ -127,7 +129,8 @@ export class PaymentFormDialogComponent {
     amount:
       this.config.data.kind === 'refund' ? 0 : Math.max(0, outstanding(this.config.data.invoice)),
     method: 'cash' as PaymentMethod,
-    paidAt: new Date(),
+    // 台北今天（瀏覽器本地日在台北凌晨、機器在別的時區時會記成昨天）
+    paidAt: parseISO(this.clock.todayTaipei()),
     note: '',
   });
 

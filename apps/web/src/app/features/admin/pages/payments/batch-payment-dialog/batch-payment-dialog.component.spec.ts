@@ -5,6 +5,7 @@ import { of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { InvoicesService, type Invoice } from '@core/invoices.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { BatchPaymentDialogComponent } from './batch-payment-dialog.component';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 
@@ -46,6 +47,7 @@ async function mount(batch = vi.fn()) {
     imports: [BatchPaymentDialogComponent],
     providers: [
       { provide: InvoicesService, useValue: { recordPaymentsBatch: batch } },
+      { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
       { provide: MessageService, useValue: { add } },
       { provide: DynamicDialogRef, useValue: { close } },
       { provide: DynamicDialogConfig, useValue: { data: { invoices: [LATE, FIRST, SECOND] } } },
@@ -123,7 +125,13 @@ describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
     c.save();
     render();
     expect(batch).toHaveBeenCalledWith(
-      expect.objectContaining({ invoiceIds: ['a', 'b'], amount: 5000, method: 'cash' }),
+      // 收款日期預設＝台北今天，不是瀏覽器本地日（#2735 前置）
+      expect.objectContaining({
+        invoiceIds: ['a', 'b'],
+        amount: 5000,
+        method: 'cash',
+        paidAt: '2026-12-01',
+      }),
     );
     expect(el.querySelector('h2')?.textContent).toContain('已收 5,000 元');
     const lines = [...el.querySelectorAll('[data-testid="batch-result"] li')].map((l) =>
