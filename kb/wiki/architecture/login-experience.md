@@ -3,7 +3,7 @@ title: 登入體驗與角色選擇的設計
 summary: 登入頁重設計（品牌卡片 + LINE 官方規範按鈕）與角色選擇回歸彈窗體感 —— /select-role 路由保留為唯一入口，薄殼自動開動態載入的彈窗，bundle 不回胖、無限重導向不回歸。
 category: architecture
 status: active
-updated: 2026-08-29
+updated: 2026-12-03
 tags: [architecture, login, select-role, ux]
 ---
 
@@ -49,6 +49,19 @@ LINE OAuth 是**整頁離開再整頁回來**（導去 LINE → 授權 → 導�
 4. 按鈕下方輔助文案：說明用 LINE 登入、以及「還沒有帳號？請聯絡櫃檯」的出口
 5. 既有的報名連結顯示邏輯（`showEnrollmentLink`）保留
 6. 角色彈窗同一設計語言：角色卡片（圖示 + 管理員/老師/家長標籤），點選即進
+
+## 登入後回原本那一頁（#2735 H）
+
+從推播或書籤點進受保護的頁、但還沒登入時，原網址一路用 `?returnUrl=` 帶著走：
+
+1. `authGuard`／`roleGuard`／`permissionGuard` 未登入 → `/login?returnUrl=<原網址>`（連線錯誤那支也帶）。`roleGuard` 已登入但目前身分進不了 → `/select-role?returnUrl=`。
+2. 登入鍵把它接在 OAuth 的 `callbackURL`（`/select-role?returnUrl=`）與 `errorCallbackURL` 後面 —— 失敗回登入頁再按一次還記得。綁定頁（`/link-line?returnUrl=`）同理：綁定、或「稍後再說」都帶著去 `/select-role`。
+3. `/select-role` 選定角色（單角色自動、多角色選完）後，原網址**落在該角色範圍**（`/parent/…` 給家長）才回去，否則進那個身分的首頁；多角色**不因 returnUrl 替人選角色**。
+4. `guestGuard`：已登入的人開 `/login?returnUrl=`，那頁是目前身分的就直接過去。
+
+`core/return-url.ts` 的 `safeReturnUrl` 只收站內路徑（拒 `//`、`/\`、scheme、控制字元，以及 `/login`、`/select-role`、`/link-line` 本身）—— 這個參數在網址上，不擋就是 open redirect。
+
+限制：一次性登入連結（管理員產的、兌換後落在 `/link-line`）不經過 guard，網址上沒有 returnUrl，所以第一次用連結登入的人綁完仍進首頁。
 
 ## 文件同步
 

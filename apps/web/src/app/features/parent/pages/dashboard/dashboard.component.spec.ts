@@ -595,9 +595,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
         vi.advanceTimersByTime(60_000);
         fixture.detectChanges();
         expect(statusTitle()).toBe('還沒到班。');
-        expect(statusSub()).toBe(
-          '17:00 的課已經開始，還沒有到班紀錄。 打給中正校 02-2930-1234',
-        );
+        expect(statusSub()).toBe('17:00 的課已經開始，還沒有到班紀錄。 打給中正校 02-2930-1234');
         expect(el().querySelector('app-page-open h1 + p a')?.getAttribute('href')).toBe(
           'tel:02-2930-1234',
         );

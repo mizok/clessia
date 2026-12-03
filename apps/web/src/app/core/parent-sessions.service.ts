@@ -5,7 +5,8 @@ import type { Observable } from 'rxjs';
 import { environment } from '@env/environment';
 
 export type ParentSessionStatus = 'scheduled' | 'completed' | 'cancelled';
-export type ParentChangeType = 'reschedule' | 'substitute' | 'cancellation';
+/** `uncancel`＝停課後恢復上課（#2735 計畫席）：停不停課以最後一筆 cancellation／uncancel 為準，見 `isCancelled()` */
+export type ParentChangeType = 'reschedule' | 'substitute' | 'cancellation' | 'uncancel';
 
 export interface ParentSessionChange {
   changeType: ParentChangeType;

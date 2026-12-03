@@ -1,4 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { BehaviorSubject, NEVER, of, throwError, type Observable } from 'rxjs';
 import { DialogService } from 'primeng/dynamicdialog';
@@ -294,6 +296,14 @@ describe('StudentDetailPage', () => {
   });
 
   describe('A6 換形（#1314 SD）', () => {
+    // 到班格按月摺疊看「今天」：釘在 10/10，fixture 的 9、10 月都在最近 8 週內
+    // （外層 beforeEach 已建好注入器，不能 overrideProvider；頁面建立時才讀 todayTaipei）
+    beforeEach(() => {
+      Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+        value: signal('2026-10-10'),
+      });
+    });
+
     async function renderWithEnrollment() {
       enrollmentsServiceMock.list.mockReturnValue(
         of({
@@ -364,6 +374,66 @@ describe('StudentDetailPage', () => {
       fixture.detectChanges();
       await fixture.whenStable();
       expect(studentsServiceMock['attendanceDays']).not.toHaveBeenCalled();
+    });
+
+    describe('到班格每格講得出日期、按月分組（擁有者 12-03）', () => {
+      const cells = (el: HTMLElement) =>
+        [...el.querySelectorAll('[role="listitem"]')].map((c) =>
+          [...c.children].map((x) => x.textContent!.trim()).join(' '),
+        );
+
+      it('過去的格上日期下狀態字（沒到寫「沒到」）；未來的格只寫日期；title 照留', async () => {
+        const el = await renderWithEnrollment();
+        expect(cells(el)).toEqual(['9/5 到', '9/12 沒到', '10/17']);
+        expect(el.querySelector('[role="listitem"]')!.getAttribute('title')).toBe('9/5（六） 到班');
+      });
+
+      it('月份標頭常駐、旁邊摘要（0 的不寫）', async () => {
+        const el = await renderWithEnrollment();
+        const heads = [...el.querySelectorAll('[data-testid="att-month"]')].map(
+          (m) =>
+            m.querySelector('span')!.textContent!.trim() +
+            '｜' +
+            m
+              .querySelector('[data-testid="att-month-summary"]')!
+              .textContent!.replace(/\s+/g, ' ')
+              .trim(),
+        );
+        expect(heads).toEqual(['9 月｜到 1 · 沒到 1', '10 月｜']);
+      });
+
+      it('比最近 8 週更早的月份摺成一列：摘要看得到沒到，點開才有格子，再點收起', async () => {
+        studentsServiceMock['attendanceDays'].mockReturnValueOnce(
+          of({
+            ...attendance,
+            days: [
+              { date: '2026-07-04', state: 'absent', dailyCheckin: false, sessions: [] },
+              { date: '2026-07-11', state: 'came', dailyCheckin: false, sessions: [] },
+              ...attendance.days,
+            ],
+          }),
+        );
+        const el = await renderWithEnrollment();
+        const btn = el.querySelector<HTMLButtonElement>('[data-testid="att-month"] button')!;
+        expect(btn.querySelector('span')!.textContent!.trim()).toBe('7 月');
+        expect(
+          btn
+            .querySelector('[data-testid="att-month-summary"]')!
+            .textContent!.replace(/\s+/g, ' ')
+            .trim(),
+        ).toBe('到 1 · 沒到 1');
+        expect(btn.getAttribute('aria-expanded')).toBe('false');
+        expect(cells(el)).not.toContain('7/4 沒到');
+
+        btn.click();
+        fixture.detectChanges();
+        expect(btn.getAttribute('aria-expanded')).toBe('true');
+        expect(cells(el).slice(0, 2)).toEqual(['7/4 沒到', '7/11 到']);
+
+        btn.click();
+        fixture.detectChanges();
+        expect(cells(el)).not.toContain('7/4 沒到');
+      });
     });
 
     it('課程列寫時段與老師，在學不寫狀態字', async () => {

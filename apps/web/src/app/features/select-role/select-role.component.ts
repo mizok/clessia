@@ -6,8 +6,10 @@ import {
   createEnvironmentInjector,
   inject,
 } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
 
 import { AuthService, type UserRole } from '@core/auth.service';
+import { RETURN_URL_PARAM } from '@core/return-url';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
 
 /**
@@ -32,6 +34,12 @@ export class SelectRoleComponent {
   private readonly auth = inject(AuthService);
   private readonly envInjector = inject(EnvironmentInjector);
   private readonly destroyRef = inject(DestroyRef);
+  /**
+   * 登入前原本要看的那頁（#2735 H，OAuth callbackURL 帶回來的）：選定角色後，落在那個角色範圍就回去。
+   * 多角色不因它替人選角色 —— 選了別的身分就進那個身分的首頁。
+   */
+  private readonly returnUrl =
+    inject(ActivatedRoute).snapshot.queryParamMap.get(RETURN_URL_PARAM) ?? null;
 
   private destroyed = false;
 
@@ -48,7 +56,7 @@ export class SelectRoleComponent {
   }
 
   onRoleChosen(role: UserRole) {
-    void this.auth.navigateToRoleShell(role); // 導航失敗由 Router 處理，同 shell-layout
+    void this.auth.navigateToRoleShell(role, this.returnUrl); // 導航失敗由 Router 處理，同 shell-layout
   }
 
   private async openPicker(): Promise<void> {

@@ -57,6 +57,7 @@ import {
   ATTENDANCE_STATE_LABELS,
   absentLine,
   absentTitle,
+  attendanceMonths,
   attendanceRange,
   buildLog,
   classesLabel,
@@ -279,8 +280,24 @@ export class StudentDetailPage implements OnInit {
   protected cellTitle(d: StudentAttendanceDays['days'][number]): string {
     return `${dateWithWeekday(d.date)} ${ATTENDANCE_STATE_LABELS[d.state]}`;
   }
-  protected cellText(d: StudentAttendanceDays['days'][number]): string {
-    return d.state === 'future' ? shortDate(d.date, this.today()) : ATTENDANCE_CELL_LABELS[d.state];
+  protected readonly cellLabels = ATTENDANCE_CELL_LABELS;
+  /** 到 黑格白字／沒到 紅框紅字／請假 細框／停課 虛線／未來 灰格（沒到、停課仍靠字不靠色） */
+  protected readonly cellClass = {
+    came: 'bg-zinc-900 text-white',
+    absent: 'bg-white text-error-700 shadow-[inset_0_0_0_1.5px_var(--error-600)]',
+    on_leave: 'bg-white text-zinc-700 shadow-[inset_0_0_0_1px_var(--zinc-400)]',
+    cancelled: 'border-[1.5px] border-dashed border-zinc-300 text-zinc-600',
+    future: 'bg-zinc-100 font-medium text-zinc-700',
+  } as const;
+  protected readonly attendanceMonths = computed(() =>
+    attendanceMonths(this.attendance()?.days ?? [], this.today()),
+  );
+  /** 使用者點開的舊月份；不記住（重整回預設，計畫席 12-03） */
+  protected readonly openMonths = signal<ReadonlySet<string>>(new Set());
+  protected toggleMonth(key: string): void {
+    const next = new Set(this.openMonths());
+    if (!next.delete(key)) next.add(key);
+    this.openMonths.set(next);
   }
   protected shortDate(date: string): string {
     return shortDate(date, this.today());

@@ -123,6 +123,14 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     expect(content.className).not.toContain('92px');
   });
 
+  // #2735：只寫 overflow-y-auto 時 x 被算成 auto，一列撐破就讓整片內容橫捲（手機實機：課表週條）
+  it('內容區不准橫向捲（overflow-x-hidden 與 overflow-y-auto 同在）', async () => {
+    const { el } = await setup(['admin'], 'admin');
+    const content = el.querySelector('.shell-content')!;
+    expect(content.classList).toContain('overflow-x-hidden');
+    expect(content.classList).toContain('overflow-y-auto');
+  });
+
   it('頂欄列出 topItems，字標連到第一項（角色首頁）', async () => {
     const { el } = await setup(['admin'], 'admin');
     const nav = el.querySelector('nav[aria-label="主要導覽"]')!;

@@ -435,6 +435,54 @@ describe('家長端課表 ScheduleComponent', () => {
     expect(homework).not.toHaveBeenCalled();
   });
 
+  // #2749 審核席：停課後又恢復的堂，詳情「課務異動」要寫「恢復上課 · 本堂照常上課」，卡片與詳情都不再標停課
+  it('停課後恢復上課：詳情課務異動寫「恢復上課 · 本堂照常上課」，沒有「停課」標籤', () => {
+    list.mockImplementation((() =>
+      of({
+        data: [
+          session({
+            sessionId: 'back',
+            date: '2026-10-13',
+            className: '國三理化 A 班',
+            changes: [
+              {
+                changeType: 'cancellation',
+                originalDate: null,
+                originalStartTime: null,
+                originalEndTime: null,
+                newDate: null,
+                newStartTime: null,
+                newEndTime: null,
+                reason: '颱風停課',
+              },
+              {
+                changeType: 'uncancel',
+                originalDate: null,
+                originalStartTime: null,
+                originalEndTime: null,
+                newDate: null,
+                newStartTime: null,
+                newEndTime: null,
+                reason: null,
+              },
+            ],
+          }),
+        ],
+      })) as never);
+    (host().querySelector('[aria-label="下一週"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const c = cards().find((el) => el.textContent?.includes('國三理化 A 班'))!;
+    expect(c.textContent).not.toContain('停課');
+    c.click();
+    fixture.detectChanges();
+    const changes = host().querySelector('[data-part="changes"]')!;
+    const lines = [...changes.querySelectorAll('p.m-0')].map((p) =>
+      p.textContent!.replace(/\s+/g, ' ').trim(),
+    );
+    expect(lines).toContain('恢復上課 · 本堂照常上課');
+    expect(host().querySelector('dialog')!.textContent).not.toContain('停課，不用到班');
+  });
+
   // 這兩條是 #1523 讀 diff 抓到的：回應要綁孩子／週，不能「後回來的就贏」
   describe('切孩子、切週的資料歸屬', () => {
     const flush = async () => {

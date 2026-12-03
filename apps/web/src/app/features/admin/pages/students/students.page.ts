@@ -411,9 +411,32 @@ export class StudentsPage implements OnInit {
     this.document.location.href = `tel:${phone}`;
   }
 
+  /** 主要家長是誰（API 的 parentNames 依 is_primary 排過，第一位就是電話的主人） */
+  protected primaryParent(student: Student): string {
+    return student.parentNames[0] ?? `${student.name} 的家長`;
+  }
+
   /**
-   * 名字下的副行：平常只寫學校（#2651，同名分得開）；搜尋或篩選時加家長（#2621 C-13），
-   * 搜的是數字再帶主要家長電話
+   * 桌機的電話鈕是複製（#2735 R4-4）：櫃台坐桌機、用桌上電話撥，tel: 在桌機叫不起東西，
+   * 號碼又只在 aria-label 與 ⋯ 選單裡。一樣不記「已聯絡」。
+   */
+  protected copyPhone(student: Student, phone: string): void {
+    navigator.clipboard
+      .writeText(phone)
+      .then(() =>
+        this.messageService.add({
+          severity: 'success',
+          summary: `已複製${this.primaryParent(student)}的電話`,
+        }),
+      )
+      .catch(() =>
+        this.messageService.add({ severity: 'warn', summary: '無法自動複製，請選取號碼複製' }),
+      );
+  }
+
+  /**
+   * 名字下的副行：平常只寫學校（#2651，同名分得開；主要家長由模板另接、只在手機，#2735 R4-4）；
+   * 搜尋或篩選時帶全部家長（#2621 C-13），搜的是數字再帶主要家長電話
    */
   protected subLine(student: Student): string {
     const school = student.school?.shortName ?? student.school?.name;
@@ -626,7 +649,8 @@ export class StudentsPage implements OnInit {
             this.students.set(res.data);
             this.total.set(res.meta.total);
             this.summary.set(res.summary);
-            if (res.summary.today) this.todayCounts.set(res.summary.today);
+            // null 也要寫進去（#2735 B）：只在有值時才寫，換到逐堂點名的分校後色面會留著上一個範圍的數字
+            this.todayCounts.set(res.summary.today ?? null);
             // 回的是第 1 頁的統計：today 是 null＝這個分校不支援
             this.todayUnsupported.set(!res.summary.today);
             this.loading.set(false);

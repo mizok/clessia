@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '@core/auth.service';
+import { RETURN_URL_PARAM, safeReturnUrl } from '@core/return-url';
 import {
   AuthProvidersService,
   PROVIDER_NAMES,
@@ -31,6 +32,11 @@ export class LinkLineComponent {
   private readonly router = inject(Router);
 
   private readonly route = inject(ActivatedRoute);
+
+  /** 原網址（#2735 H）：綁定完、或「稍後再說」都帶去 /select-role，選定角色後回那頁 */
+  private readonly returnUrl = safeReturnUrl(
+    this.route.snapshot.queryParamMap.get(RETURN_URL_PARAM),
+  );
 
   protected readonly error = signal<string | null>(null);
   /** 正在前往哪一家；null＝沒有在送出 */
@@ -67,7 +73,7 @@ export class LinkLineComponent {
     this.submitting.set(provider);
 
     try {
-      const errorMsg = await this.auth.linkProvider(provider);
+      const errorMsg = await this.auth.linkProvider(provider, this.returnUrl);
       if (errorMsg) {
         this.error.set(errorMsg);
       }
@@ -80,6 +86,8 @@ export class LinkLineComponent {
   }
 
   protected skip(): void {
-    void this.router.navigate(['/select-role']);
+    void this.router.navigate(['/select-role'], {
+      queryParams: this.returnUrl ? { [RETURN_URL_PARAM]: this.returnUrl } : {},
+    });
   }
 }

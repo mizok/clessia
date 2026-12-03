@@ -13,7 +13,7 @@ tags: [specs, parent, dashboard]
 
 > 2026-12-03 重寫（重做試點，labor-rebuild-20261203-1218）。四輪 impeccable critique（`tmp/critique/`）分數停在 67–68%，
 > 留下的問題都在資訊架構與資料口徑，所以這一頁從「這頁回答誰的什麼問題」重新寫起。
-> 現況基準：main `32072c7e1`＋進行中的 #2743（pay-note 其他孩子結論）、#2745（課堂列箭頭、列外「請假」）視為已存在。
+> 現況基準：main `32072c7e1`＋#2743（pay-note 其他孩子結論）、#2745（課堂列箭頭、列外「請假」）（兩張皆已合入 main，本頁取代其中的 pay-note 結論句與全家今天）。
 > 跟 A6 稿不同的地方逐條在 `tmp/rebuild/a6-deviations.md`，批准後進 [[a6-adoption-rules]] R5 表。
 > 驗收在 `tmp/rebuild/acceptance.md`。
 
@@ -215,7 +215,7 @@ tags: [specs, parent, dashboard]
 | 到期日／逾期天數（目前孩子）                                     | 同上 · `meta.overdueSince`（有就逾期，天數＝今天 − 它）、否則 `meta.nextDue`（< 今天也算逾期）                                                                                                                | 現況 `payStrip()` 從 `data[]` 自己挑最早到期（只看前 50 張）—— 改讀 meta |
 | 怎麼繳                                                           | 同上 · `meta.paymentInfo[]`、`meta.contacts[]`                                                                                                                                                                | 現況 pay-note 的 `sessions[].campusPhone`（課堂的分校 ≠ 收費的分校）     |
 | 其他孩子的帳單結論                                               | `FamilyDueService.dues()` → 每個孩子 `GET /api/me/billing?pageSize=1` · `meta.totalDue`、`meta.overdueSince`；失敗 → `failedIds`（不進 `dues()`）                                                             | —                                                                        |
-| 其他孩子今天                                                     | `FamilyDueService` → 每個孩子 `GET /api/me/sessions`（今天，含 `attendance.status`）；到班時間另走 `loadArrivals()` → `GET /api/me/attendance/checkins`（今天，跳過目前孩子與今天沒課的）                          | —                                                                        |
+| 其他孩子今天                                                     | `FamilyDueService` → 每個孩子 `GET /api/me/sessions`（今天，含 `attendance.status`）；到班時間另走 `loadArrivals()` → `GET /api/me/attendance/checkins`（今天，跳過目前孩子與今天沒課的）                     | —                                                                        |
 | 成績                                                             | `GET /api/me/grades?childId&dateFrom=今天−7&dateTo=今天` · `score`、`totalScore`、`passScore`、`status`、`examDate`、`className`、`examName`（前端 `ParentScoreRecord` 補 `passScore` 型別）                  | —                                                                        |
 | 及格線、不及格                                                   | `isFailingScore()`（`shared/utils/score-threshold.util.ts`）吃 `passScore`／`totalScore`                                                                                                                      | 現況 `ceil(totalScore × 0.6)`（`dashboard.util.ts` 的 `passOf`，刪掉）   |
 | 聯絡簿（一般班）                                                 | `GET /api/me/class-logs?childId&dateFrom=今天−14&dateTo=今天`                                                                                                                                                 | —                                                                        |

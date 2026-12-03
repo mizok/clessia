@@ -25,12 +25,12 @@ function stubAuth(authed: boolean, connectionError = false) {
   };
 }
 
-async function run(auth: ReturnType<typeof stubAuth>) {
+async function run(auth: ReturnType<typeof stubAuth>, url?: string) {
   TestBed.configureTestingModule({
     providers: [provideRouter([]), { provide: AuthService, useValue: auth }],
   });
   return TestBed.runInInjectionContext(() =>
-    authGuard({} as ActivatedRouteSnapshot, {} as RouterStateSnapshot),
+    authGuard({} as ActivatedRouteSnapshot, { url } as RouterStateSnapshot),
   );
 }
 
@@ -95,5 +95,22 @@ describe('authGuard 先抓 lazy chunk', () => {
       stateWith(() => Promise.reject(new Error('chunk 404'))),
     );
     expect(String(result)).toBe('/login');
+  });
+
+  // #2735 H：從推播點進來、沒登入 —— 原網址帶去登入頁，登入完回來
+  it('沒登入：原網址（含 query）帶成 returnUrl', async () => {
+    const result = await run(stubAuth(false), '/parent/payments?invoice=a1');
+
+    expect(String(result)).toBe('/login?returnUrl=%2Fparent%2Fpayments%3Finvoice%3Da1');
+  });
+
+  it('連線錯誤時 returnUrl 也帶著（重試後登入仍回原頁）', async () => {
+    const result = await run(stubAuth(false, true), '/admin/sessions');
+
+    expect(String(result)).toBe('/login?returnUrl=%2Fadmin%2Fsessions&reason=connection-error');
+  });
+
+  it('登入流程本身的頁不帶（不繞圈）', async () => {
+    expect(String(await run(stubAuth(false), '/select-role'))).toBe('/login');
   });
 });

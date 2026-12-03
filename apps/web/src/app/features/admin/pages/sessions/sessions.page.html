@@ -88,12 +88,12 @@
               (click)="setDay(d)"
             >
               <span class="text-xs wide:text-sm">週{{ weekdayLabel(d) }}</span>
-              <!-- 手機寫短的（第一格與跨月寫月/日），桌機每格月/日；兩個 <b> 只會顯示一個 -->
+              <!-- 手機寫短的（1 號寫月/日；這週沒有 1 號才由第一格寫），桌機每格月/日；兩個 <b> 只會顯示一個 -->
               <b
                 class="text-base tabular-nums wide:hidden"
                 [class.text-zinc-700]="!isSelectedDay(d)"
                 [class.text-zinc-900]="isSelectedDay(d)"
-                >{{ stripDateShort(d, $first) }}</b
+                >{{ stripDateShort(d, stripDays()) }}</b
               >
               <b
                 class="text-base tabular-nums max-wide:hidden wide:text-lg"
