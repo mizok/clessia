@@ -414,7 +414,10 @@ describe('LeaveFormDialogComponent 嵌入（家長端）', () => {
   const leaveServiceMock = { create: vi.fn() };
   const referenceDataServiceMock = { campuses: signal<Campus[]>([]), loadCampuses: vi.fn() };
 
-  async function setup(create: ReturnType<typeof vi.fn>) {
+  async function setup(
+    create: ReturnType<typeof vi.fn>,
+    preset: { date: string; startTime: string; endTime: string } | null = null,
+  ) {
     leaveServiceMock.create.mockClear();
     referenceDataServiceMock.loadCampuses.mockClear();
     await TestBed.configureTestingModule({
@@ -429,6 +432,7 @@ describe('LeaveFormDialogComponent 嵌入（家長端）', () => {
     const f = TestBed.createComponent(LeaveFormDialogComponent);
     f.componentRef.setInput('student', { id: 'kid-1', name: '林子晴' });
     f.componentRef.setInput('create', create);
+    if (preset) f.componentRef.setInput('preset', preset);
     const closed = vi.fn();
     f.componentInstance.closed.subscribe(closed);
     f.detectChanges();
@@ -464,6 +468,27 @@ describe('LeaveFormDialogComponent 嵌入（家長端）', () => {
     expect(c.endDate.toDateString()).toBe(today.toDateString());
     expect([c.startTime.getHours(), c.startTime.getMinutes()]).toEqual([17, 0]);
     expect([c.endTime.getHours(), c.endTime.getMinutes()]).toEqual([21, 0]);
+  });
+
+  // #2735 T2：首頁課堂列的「請假」帶那一堂來 —— 送出就是蓋住那一堂的假（預設 17:00–21:00 蓋不到早的課）
+  it('有預填：日期與時段是那一堂的，送出帶那一堂的日期時間', async () => {
+    const create = vi.fn(() => of({}));
+    const { c } = await setup(create, {
+      date: '2026-10-23',
+      startTime: '13:00',
+      endTime: '14:30',
+    });
+    // 固定一個不是今天的日期：預填日期沒被用（退回 new Date()）時會紅，不會剛好撞上今天（#2756 二讀）
+    c.submit();
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        studentId: 'kid-1',
+        startDate: '2026-10-23',
+        endDate: '2026-10-23',
+        startTime: '13:00',
+        endTime: '14:30',
+      }),
+    );
   });
 
   it('日期、時間是原生 date／time 欄（A6 forms.leave）：顯示 yyyy-MM-dd／HH:mm，改了寫回表單', async () => {

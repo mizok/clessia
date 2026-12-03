@@ -667,6 +667,31 @@ describe('AttendancePage', () => {
       expect(dialog.open).toBe(false);
     });
 
+    // #2735 T2：首頁課堂列的「請假」帶那一堂的日期與時段
+    it.each([
+      [
+        { leave: '1', date: '2026-12-03', start: '13:00', end: '14:30' },
+        ['2026-12-03', '13:00', '14:30'],
+      ],
+      [{ leave: '1', date: '12/3', start: '13:00', end: '14:30' }, null],
+      [{ leave: '1' }, null],
+      // 時間格式壞掉（#2756 二讀）：不存在的時刻、不是時間的字 → 不預填
+      [{ leave: '1', date: '2026-12-03', start: '25:00', end: '14:30' }, null],
+      [{ leave: '1', date: '2026-12-03', start: '13:00', end: 'abc' }, null],
+    ])('?leave=1 帶 %o → 表單預填 %o（格式不對就照舊）', async (query, want) => {
+      createComponent(emptyResponse(), query);
+      activeChild.set({ id: 'child-1', name: '測試孩子' });
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      await Promise.resolve();
+      fixture.detectChanges();
+      const date = el().querySelector<HTMLInputElement>('#leave-startDate')!;
+      const start = el().querySelector<HTMLInputElement>('#leave-startTime')!;
+      const end = el().querySelector<HTMLInputElement>('#leave-endTime')!;
+      if (want) expect([date.value, start.value, end.value]).toEqual(want);
+      else expect([start.value, end.value]).toEqual(['17:00', '21:00']);
+    });
+
     it('沒有 ?leave：選定孩子也不自動開', async () => {
       withChild();
       await Promise.resolve();

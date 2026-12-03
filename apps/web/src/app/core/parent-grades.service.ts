@@ -18,6 +18,8 @@ export interface ParentScoreRecord {
   createdAt: string;
   score: number | null;
   totalScore: number | null;
+  /** 這場的及格線（校內考才有；段考 null）→ 一律經 `isFailingScore()`，同行政端（#377） */
+  passScore?: number | null;
   status: ParentScoreStatus;
   /** 考試描述：校內考的範圍說明，段考一律 null（#1076）。有值的那筆可以展開看 */
   description: string | null;

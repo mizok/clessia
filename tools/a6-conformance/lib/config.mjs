@@ -26,8 +26,17 @@ const PARENT_STATE = path.join(cache, 'state-parent03.json');
  */
 const PARENT_PREP = {
   app: [
-    { click: '.child-switcher__badge--interactive, button.child-switcher', settle: 500 },
-    { click: '.child-switcher__list-item:has-text("張宇軒")', settle: 2000 },
+    // 預設孩子已經是張宇軒（今天有課、有待繳）時切換清單裡沒有他 → 兩步都略過
+    {
+      click: '.child-switcher__badge--interactive, button.child-switcher',
+      settle: 500,
+      skipIf: 'button.child-switcher .child-switcher__name:has-text("張宇軒")',
+    },
+    {
+      click: '.child-switcher__list-item:has-text("張宇軒")',
+      settle: 2000,
+      skipIf: 'button.child-switcher .child-switcher__name:has-text("張宇軒")',
+    },
   ],
 };
 
@@ -3866,6 +3875,81 @@ export const PAGES = {
         reason:
           '資料：代表的成績列在 seed 是不及格、有老師評語，「新成績」排在「不及格」後面、評語下面',
         source: `${rule('R5')}「家長頁量測帳號換 parent03」2026-10-23；#1968`,
+      },
+      // ── #2735 家長首頁重做：每條指回 R5 的 D 列 ──
+      {
+        // D6：副行依狀態一句（下課時間、已經下課…），不重列課表
+        status: '文案',
+        a6: '>landmark:region\\[這一頁的摘要\\]>text:p\\[今天#堂：',
+        reason: '副行依狀態一句、不重列今天的課（課表就在下一節）',
+        source: `${rule('R5')}「家長首頁色面副行（#2735 D6）」2026-12-03`,
+      },
+      {
+        // D9：量測當天前後一週沒考試 → 收成一行「最近一週沒有考試…看全部成績 →」，沒有節標題
+        status: '缺',
+        a6: '>landmark:region\\[考試與成績新\\]>heading:h2\\[考試與成績新\\]$',
+        reason: '考試那節空時收成一行，不留整套標題列',
+        source: `${rule('R5')}「家長首頁考試與成績（#2735 D9）」2026-12-03`,
+      },
+      ...['位置', '尺寸'].map((status) => ({
+        status,
+        a6: '>landmark:region\\[考試與成績新\\]>control:link\\[看全部成績\\]$',
+        reason: '考試那節空時「看全部成績」在那一行裡（觸控 44 高）',
+        source: `${rule('R5')}「家長首頁考試與成績（#2735 D9）」2026-12-03`,
+      })),
+      {
+        // D10：聯絡簿節頭不寫「N 個班」
+        status: '缺',
+        a6: '>landmark:region\\[最新聯絡簿新\\]>text:span\\[#個班\\]$',
+        reason: '聯絡簿節頭的計數沒有決策價值，拿掉',
+        source: `${rule('R5')}「家長首頁聯絡簿（#2735 D10）」2026-12-03`,
+      },
+      {
+        // D3：待繳條加「怎麼繳」（還早時收成 <details> 的 summary）
+        status: '多',
+        app: '>control:button\\[怎麼繳\\]$',
+        reason: '待繳條加「怎麼繳」，還早時收成一行',
+        source: `${rule('R5')}「家長首頁待繳條加「怎麼繳」（#2735 D3）」2026-12-03`,
+      },
+      {
+        // D2：其他孩子一塊（稿沒畫）
+        status: '多',
+        app: '>landmark:region\\[其他孩子\\]>heading:h2\\[其他孩子\\]$',
+        reason: '多孩子時待繳條旁的「其他孩子」一塊（稿沒畫多孩子）',
+        source: `${rule('R5')}「家長首頁「其他孩子」一塊（#2735 D2）」2026-12-03`,
+      },
+      {
+        // 連帶 D2／D3／D12：上方多了「怎麼繳」與其他孩子一塊，今天的課整節往下
+        status: '位置',
+        a6: '>landmark:region\\[今天的課新\\]>(heading:h2\\[今天的課新\\]|text:span\\[#堂\\]|control:link\\[看課表\\])$',
+        reason: '連帶：待繳條多了「怎麼繳」、桌機旁邊多了其他孩子，今天的課整節往下',
+        source: `${rule('R5')}「家長首頁待繳條加「怎麼繳」（#2735 D3）」2026-12-03`,
+      },
+      {
+        status: '位置',
+        widths: [1440],
+        a6: '>landmark:region\\[今天的課新\\]>list$',
+        reason: '桌機待繳與其他孩子並排，其他孩子的清單跟課表清單同層被配在一起',
+        source: `${rule('R5')}「家長首頁桌機待繳與其他孩子並排（#2735 D12）」2026-12-03`,
+      },
+      // 列外「請假」：列改成 li（flex）裡放「列按鈕＋請假鈕」，底線畫在 li；其他孩子的列也是 li>button
+      {
+        status: '樣式',
+        a6: '>list>row$',
+        reason: '課堂列外多一顆「請假」，列的底線與並排改畫在 li 上',
+        source: `${rule('R5')}「家長首頁課堂列箭頭與列外「請假」」（#2745）`,
+      },
+      {
+        status: '樣式',
+        a6: '>row>control:button$',
+        reason: '其他孩子列（li>button，py-2）與課堂列同一個列內代表，取到其他孩子那種',
+        source: `${rule('R5')}「家長首頁「其他孩子」一塊（#2735 D2）」2026-12-03`,
+      },
+      {
+        status: '多',
+        app: '>row>control:button$',
+        reason: '課堂列按鈕與其他孩子列按鈕兩種同形 li>button，多出的一種',
+        source: `${rule('R5')}「家長首頁課堂列箭頭與列外「請假」」（#2745）`,
       },
     ],
   },
