@@ -33,7 +33,7 @@ describe('paymentToastDetail（#1778）', () => {
         activatedEnrollments: [row('林小華', '國二數學 B')],
         completedRequests: [],
       }),
-    ).toBe('收款 1,000 元 · 林小華（國二數學 B）轉為正式');
+    ).toBe('收款 1,000 元 · 林小華（國二數學 B）可以開始上課了');
   });
 
   it('一次繳清：轉正式＋申請完成；一張帳單多個報名全部列出', () => {
@@ -42,7 +42,9 @@ describe('paymentToastDetail（#1778）', () => {
         activatedEnrollments: [row('林小華', '國二數學 B'), row('林小華', '國二英文 A')],
         completedRequests: [row('林小華', '國二數學 B')],
       }),
-    ).toBe('收款 7,200 元 · 林小華（國二數學 B）、林小華（國二英文 A）轉為正式 · 報名申請已完成');
+    ).toBe(
+      '收款 7,200 元 · 林小華（國二數學 B）、林小華（國二英文 A）可以開始上課了 · 家長的報名申請處理完了',
+    );
   });
 
   it('之前已轉正式、這次繳清：只寫申請完成', () => {
@@ -51,7 +53,7 @@ describe('paymentToastDetail（#1778）', () => {
         activatedEnrollments: [],
         completedRequests: [row('林小華', '國二數學 B')],
       }),
-    ).toBe('收款 2,600 元 · 報名申請已完成');
+    ).toBe('收款 2,600 元 · 家長的報名申請處理完了');
   });
 });
 
@@ -145,7 +147,7 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     const { add, close, el, button } = await mountSaved(res);
     expect(el.querySelector('h2')?.textContent?.trim()).toBe('已收 3,600 元');
     expect(el.querySelector('[data-testid="payment-result"]')?.textContent?.trim()).toBe(
-      '林小華（國二數學 B）轉為正式 · 報名申請已完成',
+      '林小華（國二數學 B）可以開始上課了 · 家長的報名申請處理完了',
     );
     expect(button('列印收據')).toBeTruthy();
     expect(button('取消')).toBeUndefined();
@@ -153,10 +155,10 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     expect(close).not.toHaveBeenCalled();
   });
 
-  it('部分收款：內文寫這張還差多少', async () => {
+  it('部分收款：內文寫這張尚欠多少', async () => {
     const { el } = await mountSaved({ data: paid(1800) });
     expect(el.querySelector('[data-testid="payment-result"]')?.textContent?.trim()).toBe(
-      '這張還差 1,800 元',
+      '這張尚欠 1,800 元',
     );
   });
 

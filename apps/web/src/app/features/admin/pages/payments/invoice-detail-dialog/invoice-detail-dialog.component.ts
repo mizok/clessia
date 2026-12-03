@@ -34,7 +34,7 @@ import { contactMessage, contactSubject, mailtoHref, smsHref, telHref } from '..
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 
 import { PaymentFormDialogComponent } from '../payment-form-dialog/payment-form-dialog.component';
-import { isOverdue, outstanding, overRefunded, receiptNoOf } from '../payments.util';
+import { daysOverdue, isOverdue, outstanding, overRefunded, receiptNoOf } from '../payments.util';
 import { PRINT_BLOCKED_TOAST, printDoc } from '../print-doc';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 import {
@@ -103,6 +103,7 @@ export class InvoiceDetailDialogComponent {
   protected readonly today = this.systemClock.todayTaipei;
 
   protected readonly overdue = computed(() => isOverdue(this.invoice(), this.today()));
+  protected readonly overdueDays = computed(() => daysOverdue(this.invoice(), this.today()));
   protected readonly outstandingAmount = computed(() => outstanding(this.invoice()));
   /** 淨額 < 0 的那一段（#1034）—— 跟「溢繳」不同：溢繳是收多了，多退是退多了 */
   protected readonly overRefundedAmount = computed(() => overRefunded(this.invoice()));

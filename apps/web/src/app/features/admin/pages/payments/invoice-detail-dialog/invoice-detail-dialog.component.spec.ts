@@ -144,7 +144,8 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
         MessageService,
         {
           provide: InvoicesService,
-          useValue: { get: vi.fn(() => of({ data: detail })), voidInvoice },
+          // 詳情回應跟著狀態走（打開後畫面用的是這一份）
+          useValue: { get: vi.fn(() => of({ data: { ...detail, ...over } })), voidInvoice },
         },
         { provide: DialogService, useValue: { open } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
@@ -176,6 +177,24 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
         data: expect.objectContaining({ kind: 'payment' }),
       }),
     );
+  });
+
+  // D10：底部主鈕依狀態 —— 已繳清的下一步是印收據（原本是記錄收款，會變溢收）；多退是補習班欠家長，不放主鈕
+  it('已繳清：底部主鈕是〔列印收據〕，沒有記錄收款', () => {
+    const { foot } = mount({ status: 'paid', netPaid: 4500, payments: [payment] as never });
+    expect(foot()).toEqual(['關閉', '列印收據']);
+  });
+
+  it('多退：底部只有〔關閉〕（收據仍在「⋯」）', () => {
+    const { foot } = mount({ status: 'overrefunded', netPaid: -500, payments: [payment] as never });
+    expect(foot()).toEqual(['關閉']);
+  });
+
+  it('逾期點寫天數（台北今天 10/10、10/1 到期＝逾期 9 天）；跨校帳單多一個「跨校」點', () => {
+    const { el } = mount({ dueDate: '2026-10-01', campusCount: 2 });
+    const dots = [...el.querySelectorAll('app-status-dot')].map((d) => d.textContent!.trim());
+    expect(dots).toContain('逾期 9 天');
+    expect(dots).toContain('跨校');
   });
 
   it('標題旁「⋯」在 ✕ 左邊；選單有記錄退費、列印收費單、列印收據、作廢帳單，沒收款時退費與收據停用', () => {

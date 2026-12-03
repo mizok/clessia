@@ -16,7 +16,7 @@ import {
   type Invoice,
   type PaymentMethod,
 } from '@core/invoices.service';
-import { invoicePeriodLabel, outstanding } from '../payments.util';
+import { invoicePeriodLabel, outstanding, paymentWriteFailedToast } from '../payments.util';
 import { PRINT_BLOCKED_TOAST } from '../print-doc';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 
@@ -80,7 +80,9 @@ export class BatchPaymentDialogComponent {
 
   protected readonly title = computed(() => {
     const done = this.result();
-    return done ? `已收 ${n(done.amount)} 元` : `一次收 ${this.studentName} 的幾張帳單`;
+    return done
+      ? `已收 ${n(done.amount)} 元`
+      : `一次收 ${this.studentName} 的 ${this.config.data.invoices.length} 張帳單`;
   });
   protected readonly n = n;
   protected readonly methodOptions = (Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map(
@@ -120,7 +122,7 @@ export class BatchPaymentDialogComponent {
       return;
     }
     if (amount > max) {
-      this.amountError.set(`這幾張一共還欠 ${n(max)} 元，最多收 ${n(max)} 元`);
+      this.amountError.set(`這幾張一共尚欠 ${n(max)} 元，最多收 ${n(max)} 元`);
       return;
     }
     const picked = this.rows.filter((r) => this.checked().has(r.invoice.id));
@@ -140,7 +142,7 @@ export class BatchPaymentDialogComponent {
             const row = picked.find((r) => r.invoice.id === a.invoiceId)!;
             const after = byId.get(a.invoiceId);
             const left = after ? outstanding(after) : 0;
-            return `${row.period} 收 ${n(a.amount)} 元 · ${left > 0 ? `還差 ${n(left)} 元` : '繳清'}`;
+            return `${row.period} 收 ${n(a.amount)} 元 · ${left > 0 ? `尚欠 ${n(left)} 元` : '繳清'}`;
           });
           const invoices = res.allocations
             .map((a) => byId.get(a.invoiceId))
@@ -149,11 +151,7 @@ export class BatchPaymentDialogComponent {
           this.saving.set(false);
         },
         error: (err) => {
-          this.messageService.add({
-            severity: 'error',
-            summary: '記錄失敗',
-            detail: err.error?.error || '請稍後再試',
-          });
+          this.messageService.add(paymentWriteFailedToast(err));
           this.saving.set(false);
         },
       });

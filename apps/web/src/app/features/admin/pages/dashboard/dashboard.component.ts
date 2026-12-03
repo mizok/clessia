@@ -804,7 +804,7 @@ export class DashboardComponent {
         value: overdue === null || overdue === FAILED ? overdue : overdue.count,
         sub:
           overdue && overdue !== FAILED
-            ? `未收 NT$ ${overdue.amount.toLocaleString('en-US')}`
+            ? `逾期 NT$ ${overdue.amount.toLocaleString('en-US')}`
             : undefined,
         action: '去看帳單',
         routerLink: RoutesCatalog.ADMIN_PAYMENTS.absolutePath,

@@ -3,7 +3,7 @@ title: 管理員儀表板
 summary: 管理端首頁：櫃台行政一早打開、主任在外面用手機看，一屏回答「今天幾堂、哪堂上完沒點名、誰該到沒到要打給誰、有幾張逾期」。逐一寫出日到班／逐堂點名兩種分校的每個狀態與逐字文案、每個數字的唯一來源、桌機與手機版面。
 category: spec
 status: developing
-updated: 2026-12-03
+updated: 2026-12-04
 tags: [specs, admin, dashboard]
 ---
 
@@ -128,7 +128,7 @@ tags: [specs, admin, dashboard]
 | --- | ---------- | ------------------ | ------------------- | -------------------------- | ----------------------------------------------------------------------- |
 | C1  | 未點名的課 | 逐堂點名分校（M2） | `{N}` 堂 未點名的課 | 今天和前 7 天              | 去點名 → `/admin/attendance?{pendingAttendanceQuery}`（現況參數，#456） |
 | C2  | 待開單     | `manage_finance`   | `{N}` 期 待開單     | `{期名} {M} 月 {D} 日開始` | 去開單 → `/admin/meals?billingRun=period&periodId=…`（現況）            |
-| C3  | 逾期帳單   | `manage_finance`   | `{N}` 張 逾期帳單   | 未收 NT$ `{金額}`          | 去看帳單 → `/admin/payments?due=overdue`                                |
+| C3  | 逾期帳單   | `manage_finance`   | `{N}` 張 逾期帳單   | 逾期 NT$ `{金額}`          | 去看帳單 → `/admin/payments?due=overdue`                                |
 
 **不是 0 的列畫成一列；是 0 的項目收成一行尾句**（灰字，接在列的下面）：
 
@@ -276,7 +276,7 @@ E2 與名冊「請假」是兩個問題：E2＝今天所有蓋到今天的假（
 | F1 候選名單                             | `rosterPeople` 的 `missing`＋`not_yet`，依 `firstSession.startTime` 分組                                                                                               | 不另打 API                                                                                                                         |
 | F2 預覽狀態字                           | `GET /api/attendance/student-day` 的 `startTime`／`endTime`／`cancelled`／`attendance`＋台北現在                                                                       | 現況 phone-leave 已打                                                                                                              |
 | 待開單                                  | `GET /api/billing-periods/upcoming-unbilled?campusId` → `data[]`（#1293；視窗＝機構設定 `billing_reminder_days`，預設 14）                                             | `manage_finance`                                                                                                                   |
-| 逾期張數、未收 NT$                      | `GET /api/invoices/summary?campusId` → `overdue.count`／`overdue.outstanding`（`lib/invoice-overdue`）                                                                 | 帳單頁 `?due=overdue` 同一支 lib；`manage_finance`                                                                                 |
+| 逾期張數、逾期 NT$                      | `GET /api/invoices/summary?campusId` → `overdue.count`／`overdue.outstanding`（`lib/invoice-overdue`）                                                                 | 帳單頁 `?due=overdue` 同一支 lib；`manage_finance`                                                                                 |
 | 今天的請假（E2）                        | `GET /api/leaves?coverDate={todayTaipei}&pageSize=100&campusId` → `data[]`、`meta.total`                                                                               |                                                                                                                                    |
 | E2「今天沒有課」                        | `leave.studentId ∉ workbench.expected[].studentId`（只有 M1）                                                                                                          |                                                                                                                                    |
 | 課務異動（E3）、停課原因（D-D5）        | `GET /api/sessions/changes?from={today}&to={today}&campusId&pageSize=20` → `data[]`、`meta.total`；摘要用 `groupChanges`＋類型名稱＋列數                               | **新增呼叫**；停課原因取同 `sessionId` 依 `createdAt` 最新的一筆停課（#2749），且只在那堂 `status === 'cancelled'` 時用            |
@@ -302,7 +302,7 @@ E2 與名冊「請假」是兩個問題：E2＝今天所有蓋到今天的假（
 ├──────────────────────────────────────────────────────────────────────────────────────────────┤
 │ 待處理                                                                                       │
 │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
-│ 12 張  逾期帳單   未收 NT$ 81,050                                           去看帳單 →      │
+│ 12 張  逾期帳單   逾期 NT$ 81,050                                           去看帳單 →      │
 │ 該到沒到的 2 位，先打給家長                                                                   │ h2 30
 │ ────────────────────────────────────────────────────────────────────────────────────────── │
 │ 林思妤        16:00 國三數學 A 班        林媽媽（母親）       [☎ 打電話][✓ 記下已聯絡]        │
@@ -343,7 +343,7 @@ E2 與名冊「請假」是兩個問題：E2＝今天所有蓋到今天的假（
 │ 待處理                        │
 │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
 │ 12 張 逾期帳單     去看帳單 → │
-│      未收 NT$ 81,050          │
+│      逾期 NT$ 81,050          │
 │ 該到沒到的 2 位，先打給家長   │ h2 24（首屏到這裡）
 │ ──────────────────────────── │
 │ 林思妤                        │

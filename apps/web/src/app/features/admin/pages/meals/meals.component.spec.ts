@@ -1399,6 +1399,12 @@ describe('MealsComponent', () => {
       expect(open.mock.calls[0][1]).toMatchObject({ data: { mode: 'period', periodId: 'p-1' } });
     });
 
+    it('billingRun=month（帳務頁開立帳單對話框過來，#2735 Q1）→ 開月結 dialog', async () => {
+      const open = await create({ billingRun: 'month' });
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(open.mock.calls[0][1]).toMatchObject({ data: { mode: 'month' } });
+    });
+
     it('沒帶 billingRun → 不自動開', async () => {
       const open = await create({});
       expect(open).not.toHaveBeenCalled();

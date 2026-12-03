@@ -101,7 +101,7 @@ describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
     c.save();
     render();
     expect(el.querySelector('[data-testid="batch-amount-error"]')?.textContent?.trim()).toBe(
-      '這幾張一共還欠 8,000 元，最多收 8,000 元',
+      '這幾張一共尚欠 8,000 元，最多收 8,000 元',
     );
     expect(batch).not.toHaveBeenCalled();
   });
@@ -198,7 +198,9 @@ describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
   it('送出失敗：toast 用伺服器的話（那是寫給行政的），表單留著', async () => {
     const batch = vi
       .fn()
-      .mockReturnValue(throwError(() => ({ error: { error: '一次只能收同一位學生的帳單' } })));
+      .mockReturnValue(
+        throwError(() => ({ status: 400, error: { error: '一次只能收同一位學生的帳單' } })),
+      );
     const { c, add, render, button } = await mount(batch);
     c.save();
     render();
@@ -206,5 +208,23 @@ describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
       expect.objectContaining({ severity: 'error', detail: '一次只能收同一位學生的帳單' }),
     );
     expect(button('記錄收款')).toBeDefined();
+  });
+
+  it('標題寫幾張：「一次收 張宇軒 的 3 張帳單」（J2）', async () => {
+    const { el } = await mount();
+    expect(el.querySelector('h2')?.textContent).toContain('一次收 張宇軒 的 3 張帳單');
+  });
+
+  // J9／X3：收款 API 沒有冪等鍵，回應遺失時可能已經記上了 —— 不准叫人再按一次
+  it('沒有回應（斷線、逾時）：請他先看收款記錄，不寫再試、再按一次', async () => {
+    const batch = vi.fn().mockReturnValue(throwError(() => ({ status: 0 })));
+    const { c, add, render } = await mount(batch);
+    c.save();
+    render();
+    const toast = add.mock.calls[0]![0] as { summary: string; detail: string };
+    expect(`${toast.summary}，${toast.detail}`).toBe(
+      '沒有連上伺服器，這筆可能已經記上了。關掉這個視窗，看那張帳單的收款記錄再決定。',
+    );
+    expect(toast.detail).not.toMatch(/再試|再按一次|稍後/);
   });
 });

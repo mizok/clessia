@@ -1,11 +1,15 @@
 <!-- 共用殼（#2290）：✕＝關閉（回報這次開了幾張） -->
-<app-dialog-frame title="待開帳的報名" (closed)="close()">
+<app-dialog-frame title="還沒開帳單的報名" (closed)="close()">
   @if (loading()) {
     <div class="px-4 py-8 text-center text-sm text-zinc-500">
       <p-progressSpinner strokeWidth="4" />
     </div>
   } @else if (failed()) {
-    <app-load-failed compact description="沒有讀到待開帳清單，可能是連線問題" (retry)="load()" />
+    <app-load-failed
+      compact
+      description="沒有讀到還沒開帳單的報名，可能是連線問題"
+      (retry)="load()"
+    />
   } @else if (rows().length === 0) {
     <p class="px-4 py-8 text-center text-sm text-zinc-500">每一筆生效中的報名都開過帳了。</p>
   } @else {
@@ -25,7 +29,8 @@
       <app-inline-notice
         severity="info"
         [detail]="
-          pausedCount() + ' 筆的學生續課異動處理中：全部開帳不含它們；確定要開就逐筆按「開帳」。'
+          pausedCount() +
+          ' 筆的學生續課異動處理中：全部開帳單不含它們；確定要開就逐筆按「開帳單」。'
         "
         [dismissible]="false"
       />
@@ -62,10 +67,10 @@
           </span>
 
           @if (isIssued(row)) {
-            <span class="text-xs text-success-600">已開帳</span>
+            <span class="text-xs text-success-600">已開帳單</span>
           } @else if (amountOf(row) !== null) {
             <p-button
-              [label]="isFailed(row) ? '重試' : '開帳'"
+              [label]="isFailed(row) ? '重試' : '開帳單'"
               size="small"
               [text]="true"
               [disabled]="issuing()"
@@ -79,7 +84,7 @@
   <ng-container dialogFoot>
     @if (!loading() && !failed() && rows().length > 0) {
       <p class="form-dialog__why">
-        共 {{ total() }} 筆待開帳
+        共 {{ total() }} 筆還沒開帳單
         @if (issuedIds().size > 0) {
           · 這次開了 {{ issuedIds().size }} 張
         }
@@ -88,7 +93,7 @@
     <p-button label="關閉" [text]="true" severity="secondary" (onClick)="close()" />
     @if (!loading() && issuableRows().length > 0) {
       <p-button
-        [label]="'全部開帳（' + issuableRows().length + '）'"
+        [label]="'全部開帳單（' + issuableRows().length + '）'"
         icon="pi pi-file-edit"
         [loading]="issuing()"
         (onClick)="issueAll()"

@@ -260,6 +260,8 @@ export class MealsComponent implements OnInit {
     if (this.billingRun() === 'period') {
       this.openBillingRun({ mode: 'period', periodId: this.periodId() });
     }
+    // 帳務頁「手動開立帳單」對話框的〔去餐費頁跑月結 →〕（#2735 Q1）
+    if (this.billingRun() === 'month') this.openBillingRun({ mode: 'month' });
     // 第一次載入由頂欄分校觸發（constructor）
   }
 

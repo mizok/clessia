@@ -18,7 +18,7 @@ tags: [specs, admin, finance, payments, invoices]
 > 現況基準：main `63d314776`（含 #2740 三個金額帶範圍、#2721 選校改顯示篩選、#2657／#2661／#2668 依學生合併與一次收多張）。
 > 四輪 impeccable critique（`tmp/critique/` 的 adm-pay 四份）分數停在 26–28/40，留下的問題都是**數字口徑**與**讀不到／時間會走**，
 > 不是版面，所以這一頁從「每個數字只有一個定義」重新寫起。
-> 跟 A6 稿（`billing.html`）不同的地方逐條在 `tmp/rebuild/a6-deviations.md`（D1–D15），批准後進 [[a6-adoption-rules]] R5。
+> 跟 A6 稿（`billing.html`）不同的地方逐條在 [[a6-adoption-rules]] R5 表頂的 2026-12-04「帳務 #2735 D1–D15」列。
 > 驗收在 `tmp/rebuild/acceptance.md`。業務規則的真相是 [[rules/billing-rules]]，衝突時它贏。
 
 ## ① 這頁回答誰的什麼問題

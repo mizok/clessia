@@ -9,6 +9,7 @@ import {
   outstanding,
   overRefunded,
   receiptNoOf,
+  paymentWriteFailedToast,
 } from './payments.util';
 import type { Invoice, PaymentRecord } from '@core/invoices.service';
 
@@ -298,5 +299,28 @@ describe('invoicePeriodLabel（#2316）', () => {
     expect(invoicePeriodLabel({ items: [nov, meal, item({ note: '補' })] })).toBe(
       '11 月學費 等 3 項',
     );
+  });
+});
+
+// J9／X3：收款 API 沒有冪等鍵 —— 沒有回應時可能已經記上了，不准叫人「再按一次」
+describe('paymentWriteFailedToast', () => {
+  it('沒有回應（status 0／沒有 status）：請他先看收款記錄', () => {
+    for (const err of [{ status: 0 }, {}]) {
+      const t = paymentWriteFailedToast(err);
+      expect(`${t.summary}，${t.detail}`).toBe(
+        '沒有連上伺服器，這筆可能已經記上了。關掉這個視窗，看那張帳單的收款記錄再決定。',
+      );
+      expect(t.detail).not.toMatch(/再試|再按一次|稍後/);
+    }
+  });
+
+  it('伺服器回錯誤：記錄失敗＋伺服器的話；沒有話寫狀態碼', () => {
+    expect(
+      paymentWriteFailedToast({ status: 400, error: { error: '金額超過尚欠' } }),
+    ).toMatchObject({
+      summary: '記錄失敗',
+      detail: '金額超過尚欠',
+    });
+    expect(paymentWriteFailedToast({ status: 500 }).detail).toBe('伺服器回了錯誤（500）');
   });
 });
