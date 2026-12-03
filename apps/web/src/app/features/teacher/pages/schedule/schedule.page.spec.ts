@@ -790,6 +790,12 @@ describe('SchedulePage', () => {
           },
         ],
       });
+      // #2735 R4-8：一直展開 —— 不用點開就在畫面上，不再是 <details>
+      const section = fixture.nativeElement.querySelector('.schedule-page__changes') as HTMLElement;
+      expect(section.tagName).toBe('SECTION');
+      expect(section.closest('details')).toBeNull();
+      expect(section.querySelector('h2')?.textContent).toContain('這週你的課務異動');
+      expect(section.querySelector('h2')?.textContent).toContain('1 則');
       const btn = fixture.nativeElement.querySelector('.schedule-page__change') as HTMLElement;
       expect(btn.textContent).toContain('停課');
       expect(btn.textContent).toContain('明天班');
@@ -1046,13 +1052,29 @@ describe('SchedulePage', () => {
         expect(lastFrom()).toBe(format(addDays(parseISO(monday), -7), 'yyyy-MM-dd'));
       });
 
-      it('換週鈕手機 44px、桌機 40px（A27 底線＋A6 尺寸）', async () => {
+      // #2735 R4-9：手機換週鈕在週條上方一列（7 天才佔滿整寬、每格 ≥44）；桌機在兩側
+      it('換週鈕：手機在週條上方一列（週區間＋‹ ›，44px），桌機在週條兩側（40px）', async () => {
         await setup({ sessions: sessions() });
-        const btn = fixture.nativeElement.querySelector(
-          '.schedule-page__band button[aria-label="上一週"]',
-        ) as HTMLElement;
-        expect(btn.classList.contains('size-11')).toBe(true);
-        expect(btn.classList.contains('wide:size-10')).toBe(true);
+        const el = fixture.nativeElement as HTMLElement;
+        const row = el.querySelector('[data-week-row]') as HTMLElement;
+        expect(row.textContent).toContain('3/1–3/7');
+        const mobile = [...row.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+        expect(mobile).toEqual(['上一週', '下一週']);
+        expect(row.querySelector('button')!.classList.contains('size-11')).toBe(true);
+        const nav = el.querySelector('.schedule-page__weekbar') as HTMLElement;
+        expect(nav.contains(row)).toBe(false);
+        const side = [...nav.querySelectorAll(':scope > button')];
+        expect(side.map((b) => b.getAttribute('aria-label'))).toEqual(['上一週', '下一週']);
+        expect(side[0]!.classList.contains('wide:size-10')).toBe(true);
+        expect(side[0]!.classList.contains('wide:grid')).toBe(true);
+      });
+
+      it('手機那列的換週鈕換得了週', async () => {
+        await setup({ sessions: sessions() });
+        const row = fixture.nativeElement.querySelector('[data-week-row]') as HTMLElement;
+        row.querySelector<HTMLButtonElement>('button[aria-label="下一週"]')!.click();
+        fixture.detectChanges();
+        expect(row.textContent).toContain('3/8–3/14');
       });
 
       it('選中日＝底線 class＋aria-pressed；今天用底色與 sr-only「（今天）」，不印可見的「· 今天」，別天沒有', async () => {
@@ -1278,7 +1300,8 @@ describe('SchedulePage', () => {
     });
   });
 
-  describe('今天沒課：色面寫下一堂、連到那天（#2501）', () => {
+  // #2735 R4-9：色面只說「今天沒有課。」，下一堂由下面的卡講一次（原本色面句、日標題、空態講三次）
+  describe('今天沒課：下一堂卡、連到那天（#2501、#2735 R4-9）', () => {
     const at = (eventDate: string, startTime: string, className: string) => ({
       sessionId: `${eventDate}-${startTime}`,
       eventId: 'e',
@@ -1302,15 +1325,22 @@ describe('SchedulePage', () => {
       takenAt: null,
     });
     const open = () => fixture.nativeElement.querySelector('app-page-open').textContent as string;
+    const card = () =>
+      (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('[data-upcoming-card]');
+    const body = () => (fixture.nativeElement as HTMLElement).textContent as string;
     const selected = () => (component as unknown as { selectedDate: () => string }).selectedDate();
 
     it('這週後面就有：不多查，直接寫那堂；按「看那天的課」選到那天', async () => {
       await setup({ sessionsByCall: [[at('2027-03-06', '09:00', '週六班')]] });
-      expect(open()).toContain('今天沒有課，下一堂 3/6（六）09:00 週六班。');
+      expect(open()).toContain('今天沒有課。');
+      expect(open()).not.toContain('週六班');
+      expect(open()).not.toContain('看那天的課');
+      expect(card()?.querySelector('h3')?.textContent?.trim()).toBe('下一堂 · 3/6（六）');
+      expect(card()?.textContent).toContain('09:00–20:00 週六班');
+      expect(card()?.textContent).toContain('5 位學生');
+      expect(body()).not.toContain('這天沒有你的課。');
       expect(sessionsSpy).toHaveBeenCalledTimes(1);
-      (fixture.nativeElement as HTMLElement)
-        .querySelector<HTMLButtonElement>('[data-goto-next]')!
-        .click();
+      card()!.querySelector<HTMLButtonElement>('[data-goto-next]')!.click();
       fixture.detectChanges();
       expect(selected()).toBe('2027-03-06');
     });
@@ -1321,10 +1351,10 @@ describe('SchedulePage', () => {
         dateFrom: '2027-03-08',
         dateTo: '2027-03-14',
       });
-      expect(open()).toContain('今天沒有課，下一堂 3/9（二）18:00 數學 A。');
-      (fixture.nativeElement as HTMLElement)
-        .querySelector<HTMLButtonElement>('[data-goto-next]')!
-        .click();
+      expect(open()).toContain('今天沒有課。');
+      expect(card()?.querySelector('h3')?.textContent?.trim()).toBe('下一堂 · 3/9（二）');
+      expect(card()?.textContent).toContain('18:00–20:00 數學 A');
+      card()!.querySelector<HTMLButtonElement>('[data-goto-next]')!.click();
       fixture.detectChanges();
       expect(selected()).toBe('2027-03-09');
       expect((sessionsSpy.mock.lastCall![0] as { dateFrom: string }).dateFrom).toBe('2027-03-08');
@@ -1334,6 +1364,8 @@ describe('SchedulePage', () => {
       await setup({ sessionsByCall: [[], []] });
       expect(open()).toContain('今天沒有課，兩週內也沒有你的課。');
       expect(fixture.nativeElement.querySelector('[data-goto-next]')).toBeNull();
+      expect(card()).toBeNull();
+      expect(body()).toContain('這天沒有你的課。');
     });
   });
 
