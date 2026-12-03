@@ -474,7 +474,8 @@ app.openapi(
           orgId,
           date,
           base.sessions.map(toTodaySession),
-          { campusIds, classIds: myClassIds },
+          // 多校範圍只算日到班的分校（#2735 B）
+          { campusIds: base.dailyCampusIds ?? campusIds, classIds: myClassIds },
         );
         const todayStatuses = classifyToday(daily, date);
         // 老師只數得到自己的學生

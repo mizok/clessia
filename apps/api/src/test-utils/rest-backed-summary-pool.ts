@@ -75,12 +75,16 @@ export function restBackedSummaryPool(client: SupabaseLike) {
           classIds.length > 0 ? classIds : ['00000000-0000-0000-0000-000000000000'],
         );
       const sessions = await settle(q);
+      let cq = from('campuses')['select']!('id, attendance_mode')['eq']!('org_id', orgId);
+      if (campusIds) cq = cq['in']!('id', campusIds);
+      const campuses = ((await settle(cq)) as Row[] | null) ?? [];
       return {
         rows: [
           {
             result: {
               orgMode: org?.['attendance_mode'] ?? null,
               campusMode: campus?.['attendance_mode'] ?? null,
+              campuses: campuses.map((ca) => ({ id: ca['id'], mode: ca['attendance_mode'] ?? null })),
               sessions,
             },
           },

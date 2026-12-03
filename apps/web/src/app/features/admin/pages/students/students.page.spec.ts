@@ -762,6 +762,22 @@ describe('StudentsPage', () => {
         expect(missing()).toBeNull();
       });
 
+      /**
+       * #2735 B：「19 位學生，今天 23 位有課」。開頁第一次查詢還沒有分校（全機構的應到 23），
+       * 頂欄定到逐堂點名的分校後重查回 `today: null`，色面卻留著上一次的 23、列上一個今天狀態都沒有
+       */
+      it('換到逐堂點名的分校（today=null）：色面不留上一次的「今天 M 位有課」', () => {
+        respond([row('a', '王一', 'J3')], {
+          today: { any: 23, arrived: 0, not_yet: 23, missing: 0, on_leave: 0 },
+        });
+        expect(title()).toContain('今天 23 位有課');
+
+        TestBed.inject(CampusContextService).select('campus-per-session');
+        fixture.detectChanges();
+        respond([row('a', '王一', 'J3')], { today: null });
+        expect(title()).toBe('1 位學生。');
+      });
+
       it('今天 0 位有課：退回只講總數', () => {
         respond([row('a', '王一', 'J3')], {
           today: { any: 0, arrived: 0, not_yet: 0, missing: 0, on_leave: 0 },

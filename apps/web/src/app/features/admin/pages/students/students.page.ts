@@ -626,7 +626,8 @@ export class StudentsPage implements OnInit {
             this.students.set(res.data);
             this.total.set(res.meta.total);
             this.summary.set(res.summary);
-            if (res.summary.today) this.todayCounts.set(res.summary.today);
+            // null 也要寫進去（#2735 B）：只在有值時才寫，換到逐堂點名的分校後色面會留著上一個範圍的數字
+            this.todayCounts.set(res.summary.today ?? null);
             // 回的是第 1 頁的統計：today 是 null＝這個分校不支援
             this.todayUnsupported.set(!res.summary.today);
             this.loading.set(false);
