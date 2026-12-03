@@ -1,6 +1,6 @@
 import { Component, computed, inject, signal, viewChildren } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { ButtonModule } from 'primeng/button';
 import { DatePickerModule } from 'primeng/datepicker';
 import { InputNumberModule } from 'primeng/inputnumber';
@@ -8,6 +8,7 @@ import { InputTextModule } from 'primeng/inputtext';
 import { SelectModule } from 'primeng/select';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import {
   InvoicesService,
@@ -52,6 +53,7 @@ export class BatchPaymentDialogComponent {
   private readonly messageService = inject(MessageService);
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig);
+  private readonly clock = inject(SystemClockService);
 
   protected readonly rows = ([...this.config.data.invoices] as Invoice[])
     .sort(byDue)
@@ -87,7 +89,7 @@ export class BatchPaymentDialogComponent {
   protected readonly form = signal({
     amount: this.checkedTotal(),
     method: 'cash' as PaymentMethod,
-    paidAt: new Date(),
+    paidAt: parseISO(this.clock.todayTaipei()),
     note: '',
   });
 

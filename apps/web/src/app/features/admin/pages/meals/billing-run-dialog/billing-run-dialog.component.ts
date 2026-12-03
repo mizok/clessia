@@ -1,12 +1,13 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { format } from 'date-fns';
+import { format, parseISO, startOfMonth, subMonths } from 'date-fns';
 
 import { ButtonModule } from 'primeng/button';
 import { DatePickerModule } from 'primeng/datepicker';
 import { SelectModule } from 'primeng/select';
 import { SelectButtonModule } from 'primeng/selectbutton';
 import { MessageService } from 'primeng/api';
+import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
@@ -60,6 +61,7 @@ export class BillingRunDialogComponent {
   private readonly messageService = inject(MessageService);
   private readonly ref = inject(DynamicDialogRef);
   private readonly router = inject(Router);
+  private readonly clock = inject(SystemClockService);
   private readonly periodsService = inject(BillingPeriodsService);
   private readonly data = (inject(DynamicDialogConfig, { optional: true })?.data ??
     {}) as BillingRunDialogData;
@@ -79,7 +81,7 @@ export class BillingRunDialogComponent {
   protected periodId: string | null = this.data.periodId ?? null;
 
   /** 預設上個月 —— 月結通常在月初補跑上一個月 */
-  protected month: Date = previousMonth();
+  protected month: Date = subMonths(startOfMonth(parseISO(this.clock.todayTaipei())), 1);
   protected readonly running = signal(false);
   protected readonly result = signal<BillingRunResult | null>(null);
 
@@ -167,9 +169,4 @@ export class BillingRunDialogComponent {
     this.ref.close(true);
     void this.router.navigate([RoutesCatalog.ADMIN_PAYMENTS.absolutePath]);
   }
-}
-
-function previousMonth(): Date {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth() - 1, 1);
 }

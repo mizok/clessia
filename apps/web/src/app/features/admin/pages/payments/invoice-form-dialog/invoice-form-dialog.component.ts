@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 
 import { ButtonModule } from 'primeng/button';
 import { DatePickerModule } from 'primeng/datepicker';
@@ -10,6 +10,7 @@ import { InputNumberModule } from 'primeng/inputnumber';
 import { InputTextModule } from 'primeng/inputtext';
 import { SelectModule } from 'primeng/select';
 import { MessageService } from 'primeng/api';
+import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { DynamicDialogRef } from 'primeng/dynamicdialog';
 
@@ -66,13 +67,14 @@ export class InvoiceFormDialogComponent {
   private readonly studentsService = inject(StudentsService);
   private readonly messageService = inject(MessageService);
   private readonly ref = inject(DynamicDialogRef);
+  private readonly clock = inject(SystemClockService);
 
   protected readonly saving = signal(false);
 
   protected readonly student = signal<Student | string | null>(null);
   protected readonly studentSuggestions = signal<Student[]>([]);
 
-  protected readonly issuedAt = signal(new Date());
+  protected readonly issuedAt = signal(parseISO(this.clock.todayTaipei()));
   /** null = 交給後端用 org 設定算 */
   protected readonly dueDate = signal<Date | null>(null);
   protected readonly note = signal('');

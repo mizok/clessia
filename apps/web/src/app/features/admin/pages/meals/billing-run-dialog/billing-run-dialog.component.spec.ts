@@ -7,6 +7,7 @@ import { vi } from 'vitest';
 
 import { BillingPeriodsService } from '@core/billing-periods.service';
 import { BillingRunsService } from '@core/billing-runs.service';
+import { SystemClockService } from '@core/system-clock.service';
 
 import {
   BillingRunDialogComponent,
@@ -27,6 +28,7 @@ describe('BillingRunDialogComponent', () => {
     pausedStudents: [] as Array<{ studentId: string; studentName: string | null }>,
   };
   const run = vi.fn();
+  let today = '2026-12-01';
   let fixture: { nativeElement: HTMLElement; detectChanges: () => void };
 
   async function create(data?: BillingRunDialogData, res: typeof result = result) {
@@ -39,6 +41,7 @@ describe('BillingRunDialogComponent', () => {
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
         { provide: DynamicDialogConfig, useValue: { data } },
         { provide: BillingRunsService, useValue: { run } },
+        { provide: SystemClockService, useValue: { todayTaipei: () => today } },
         {
           provide: BillingPeriodsService,
           useValue: {
@@ -80,6 +83,17 @@ describe('BillingRunDialogComponent', () => {
     expect(dialog.mode()).toBe('month');
     dialog.run();
     expect(run).toHaveBeenCalledWith({ periodMonth: expect.stringMatching(/^\d{4}-\d{2}$/) });
+  });
+
+  // 測試跑在 UTC：台北 12/1 00:30 時瀏覽器還是 11/30，舊寫法會預設成 10 月（#2735 前置）
+  it('預設月份＝台北的上個月，跨年也對', async () => {
+    today = '2026-12-01';
+    (await create()).run();
+    expect(run).toHaveBeenCalledWith({ periodMonth: '2026-11' });
+    TestBed.resetTestingModule();
+    today = '2027-01-05';
+    (await create()).run();
+    expect(run).toHaveBeenCalledWith({ periodMonth: '2026-12' });
   });
 
   it('期繳模式沒選期 → 不送', async () => {
