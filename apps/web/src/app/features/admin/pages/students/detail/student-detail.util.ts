@@ -38,6 +38,47 @@ export function dateWithWeekday(date: string): string {
   return `${m}/${d}（${wd}）`;
 }
 
+/** 到班格最近幾天的月份預設展開（擁有者 12-03：一年後是整面「到」牆，更早的摺成摘要） */
+const OPEN_DAYS_BACK = 56;
+
+type AttendanceDay = StudentAttendanceDays['days'][number];
+
+export interface AttendanceMonth {
+  /** `2026-10` */
+  readonly key: string;
+  /** `10 月`；不是今年寫 `2025 年 12 月` */
+  readonly label: string;
+  /** 「到 12 · 沒到 1 · 停課 1」的各項，0 的不列；未來的格不算 */
+  readonly summary: ReadonlyArray<{ readonly text: string; readonly absent: boolean }>;
+  /** 整個月都在「今天往前 56 天」之前 → 預設摺起 */
+  readonly collapsed: boolean;
+  readonly days: readonly AttendanceDay[];
+}
+
+/** 到班格按月分組（擁有者 12-03）：月份標頭常駐、摘要看得到沒到／停課，更早的月份預設摺起 */
+export function attendanceMonths(days: readonly AttendanceDay[], today: string): AttendanceMonth[] {
+  const openFrom = addDaysToDateString(today, -OPEN_DAYS_BACK).slice(0, 7);
+  const byMonth = new Map<string, AttendanceDay[]>();
+  for (const d of days) {
+    const key = d.date.slice(0, 7);
+    byMonth.set(key, [...(byMonth.get(key) ?? []), d]);
+  }
+  return [...byMonth].map(([key, ds]) => {
+    const m = Number(key.slice(5, 7));
+    const summary = (['came', 'absent', 'on_leave', 'cancelled'] as const)
+      .map((s) => ({ s, n: ds.filter((d) => d.state === s).length }))
+      .filter((x) => x.n > 0)
+      .map((x) => ({ text: `${ATTENDANCE_CELL_LABELS[x.s]} ${x.n}`, absent: x.s === 'absent' }));
+    return {
+      key,
+      label: key.slice(0, 4) === today.slice(0, 4) ? `${m} 月` : `${key.slice(0, 4)} 年 ${m} 月`,
+      summary,
+      collapsed: key < openFrom,
+      days: ds,
+    };
+  });
+}
+
 /** `15:00:00` → `15:00` */
 export function hhmm(time: string | null): string {
   return time ? time.slice(0, 5) : '';
