@@ -11,6 +11,7 @@ import { ParentBillingService } from '@core/parent-billing.service';
 import { ParentGradesService } from '@core/parent-grades.service';
 import { ParentSessionsService, type ParentSession } from '@core/parent-sessions.service';
 import { SystemClockService } from '@core/system-clock.service';
+import { FamilyDueService } from '@core/family-due.service';
 import { DashboardComponent } from './dashboard.component';
 
 // 固定時鐘：2026-10-22（週四）台北 15:00
@@ -61,6 +62,8 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       sessions?: (childId: string) => Observable<{ data: ParentSession[] }>;
       /** 目錄（加選推薦）；預設空 */
       catalog?: unknown[];
+      /** 這些孩子的帳單讀失敗（#2735 R4-11） */
+      billFail?: string[];
       /** 帳單 meta 各孩子的待繳（多孩子時其他孩子的提示，#2621 C-19） */
       dueByChild?: Record<string, number>;
       kids?: Array<{ id: string; name: string }>;
@@ -139,32 +142,34 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
           provide: ParentBillingService,
           useValue: {
             list: (q: { childId: string }) =>
-              of({
-                data: [
-                  {
-                    id: 'i1',
-                    invoiceNo: null,
-                    issuedAt: '2026-10-01',
-                    dueDate: '2026-10-24',
-                    status: 'unpaid',
-                    voidedAt: null,
-                    total: 4800,
-                    netPaid: 0,
-                    items: [{}, {}],
-                    payments: [],
-                    createdAt: '2026-10-01',
-                  },
-                ],
-                meta: {
-                  total: 1,
-                  page: 1,
-                  pageSize: 50,
-                  totalDue: opts.dueByChild?.[q.childId] ?? opts.totalDue ?? 4800,
-                  counts: { pending: 2, paid: 0, voided: 0 },
-                  overdueSince: opts.dueByChild ? '2026-10-10' : null,
-                  paymentInfo: [],
-                },
-              }),
+              opts.billFail?.includes(q.childId)
+                ? throwError(() => new Error('boom'))
+                : of({
+                    data: [
+                      {
+                        id: 'i1',
+                        invoiceNo: null,
+                        issuedAt: '2026-10-01',
+                        dueDate: '2026-10-24',
+                        status: 'unpaid',
+                        voidedAt: null,
+                        total: 4800,
+                        netPaid: 0,
+                        items: [{}, {}],
+                        payments: [],
+                        createdAt: '2026-10-01',
+                      },
+                    ],
+                    meta: {
+                      total: 1,
+                      page: 1,
+                      pageSize: 50,
+                      totalDue: opts.dueByChild?.[q.childId] ?? opts.totalDue ?? 4800,
+                      counts: { pending: 2, paid: 0, voided: 0 },
+                      overdueSince: opts.dueByChild ? '2026-10-10' : null,
+                      paymentInfo: [],
+                    },
+                  }),
           },
         },
         {
@@ -616,6 +621,47 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(el().querySelector('.dashboard__pay-note')?.textContent?.trim()).toBe(
         '只算林子晴的帳單',
       );
+    });
+
+    // #2735 R4-11：手足沒待繳時 sibling-dues 不畫，這行要給結論（繳清／讀不到），不能只留限定語
+    describe('#2735 R4-11 只算 X 的帳單後面的結論', () => {
+      const THREE = [
+        { id: 'child-1', name: '林子晴' },
+        { id: 'child-2', name: '林子豪' },
+        { id: 'child-3', name: '林子安' },
+      ];
+      const note = () => el().querySelector('.dashboard__pay-note')?.textContent?.trim();
+
+      it('手足都沒待繳：「林子豪、林子安都沒有待繳」；只有一位手足時不寫「都」', () => {
+        create({ kids: THREE, dueByChild: { 'child-1': 4800, 'child-2': 0, 'child-3': 0 } });
+        expect(note()).toBe('只算林子晴的帳單；林子豪、林子安都沒有待繳');
+        TestBed.resetTestingModule();
+        create({ kids: KIDS, dueByChild: { 'child-1': 4800, 'child-2': 0 } });
+        expect(note()).toBe('只算林子晴的帳單；林子豪沒有待繳');
+      });
+
+      it('有手足帳單讀不到：沒待繳的照寫，讀不到的說讀不到', () => {
+        create({
+          kids: THREE,
+          dueByChild: { 'child-1': 4800, 'child-2': 0 },
+          billFail: ['child-3'],
+        });
+        expect(note()).toBe('只算林子晴的帳單；林子豪沒有待繳，林子安的帳單讀不到');
+      });
+
+      it('手足有待繳：不寫結論（下面「其他孩子還要繳」就列了）', () => {
+        create({ kids: THREE, dueByChild: { 'child-1': 4800, 'child-2': 0, 'child-3': 900 } });
+        expect(note()).toBe('只算林子晴的帳單');
+      });
+
+      it('手足還沒讀完：不先下結論（第二輪讀取還沒回來，也不沿用上一輪的結論）', () => {
+        create({ kids: KIDS, dueByChild: { 'child-1': 4800, 'child-2': 0 } });
+        expect(note()).toBe('只算林子晴的帳單；林子豪沒有待繳');
+        TestBed.inject(ParentBillingService).list = () => new Subject<never>();
+        TestBed.inject(FamilyDueService).refresh();
+        fixture.detectChanges();
+        expect(note()).toBe('只算林子晴的帳單');
+      });
     });
 
     it('#2677 多孩子待繳條：電話後面接營業時間一行；沒填就不接', () => {

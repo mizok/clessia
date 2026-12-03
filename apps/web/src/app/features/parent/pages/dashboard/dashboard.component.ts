@@ -185,10 +185,30 @@ export class DashboardComponent implements OnInit {
     const s = this.data()?.sessions?.find((x) => x.campusPhone);
     return {
       name: this.childName(),
+      family: this.familyNote(),
       campus: s?.campusName ?? '',
       phone: s?.campusPhone ?? null,
       hours: s?.campusBusinessHours ?? null,
     };
+  });
+  /**
+   * 「只算 X 的帳單」後面的結論（#2735 R4-11）：手足沒有待繳時 sibling-dues 整塊不畫，
+   * 家長分不出是繳清、沒開單還是沒讀到。讀完才講；手足有待繳時下面就列了，不重複。
+   */
+  protected readonly familyNote = computed(() => {
+    if (!this.family.settled()) return '';
+    const activeId = this.childScope.activeChildId();
+    const others = this.childScope.children().filter((k) => k.id !== activeId);
+    const dues = new Map(this.family.dues().map((d) => [d.id, d.totalDue]));
+    if (others.some((k) => (dues.get(k.id) ?? 0) > 0)) return '';
+    const clear = others.filter((k) => dues.has(k.id)).map((k) => k.name);
+    const failed = others.filter((k) => !dues.has(k.id)).map((k) => k.name);
+    return [
+      clear.length ? `${clear.join('、')}${clear.length > 1 ? '都' : ''}沒有待繳` : '',
+      failed.length ? `${failed.join('、')}的帳單讀不到` : '',
+    ]
+      .filter(Boolean)
+      .join('，');
   });
   protected readonly lessons = computed(() => {
     const sessions = this.data()?.sessions;
