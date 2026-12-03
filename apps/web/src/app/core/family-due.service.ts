@@ -15,8 +15,16 @@ export interface ChildDue {
   readonly pending: number;
   /** 待繳裡最早、已過的期限；沒逾期 → null */
   readonly overdueSince: string | null;
+  /** 待繳裡最早、還沒過的期限（家長繳費重做 Q2）：跨午夜判逾期要它（`dueState`） */
+  readonly nextDue: string | null;
   /** 這個孩子在籍分校的帳戶資訊（#2651 N-17）：「怎麼繳」要看全家，不只目前孩子 */
   readonly paymentInfo: ReadonlyArray<{ campusName: string | null; text: string }>;
+  /** 在籍分校的電話（家長繳費重做 Q6）：繳費頁「怎麼繳」畫誰的帳戶就配誰的電話 */
+  readonly contacts: ReadonlyArray<{
+    campusName: string;
+    phone: string;
+    businessHours: string | null;
+  }>;
   /**
    * 今天第一堂（沒停課、沒請假的）幾點開始：`HH:mm`；今天沒課 → null；課表讀不到 → undefined。
    * 只給 `pickDefaultChild` 選預設孩子；首頁「其他孩子」的今天看 `todaySessions()`（#2735 D）
@@ -44,11 +52,8 @@ export class FamilyDueService {
   private readonly injector = inject(Injector);
   private readonly _dues = signal<ChildDue[]>([]);
   readonly dues = this._dues.asReadonly();
-  /** 每個孩子都讀到了 —— 全家合計只在這時才畫數字（#2651，計畫席裁 1） */
-  private readonly _complete = signal(false);
-  readonly complete = this._complete.asReadonly();
   /**
-   * 帳單讀不到的孩子（#2735 D）：**不進 `dues()`**（合計、徽章照舊只吃讀到的），
+   * 帳單讀不到的孩子（#2735 D）：**不進 `dues()`**（徽章照舊只吃讀到的），
    * 首頁「其他孩子」靠它把那一列寫成「帳單沒讀到」，不再整列略過（略過＝被讀成沒事）
    */
   private readonly _failedIds = signal<ReadonlySet<string>>(new Set());
@@ -69,7 +74,6 @@ export class FamilyDueService {
     const kids = this.scope.children();
     if (kids.length < 2) {
       this._dues.set([]);
-      this._complete.set(false);
       return;
     }
     this.summarize(kids).subscribe();
@@ -106,15 +110,14 @@ export class FamilyDueService {
               totalDue: r!.meta.totalDue,
               pending: r!.meta.counts.pending,
               overdueSince: r!.meta.overdueSince,
+              nextDue: r!.meta.nextDue,
               paymentInfo: r!.meta.paymentInfo,
+              contacts: r!.meta.contacts,
               todayStart: todays ? firstStart(todays) : undefined,
             };
           });
       }),
-      tap((ok) => {
-        this._dues.set(ok);
-        this._complete.set(ok.length === kids.length);
-      }),
+      tap((ok) => this._dues.set(ok)),
     );
   }
 

@@ -1,9 +1,25 @@
 import type {
   ParentInvoice,
   ParentInvoiceItemType,
-  ParentInvoiceStatus,
+  ParentInvoiceListResponse,
   ParentPaymentMethod,
 } from '@core/parent-billing.service';
+import { taipeiDateString } from '@core/system-clock.service';
+import {
+  daysBetween,
+  dueLine,
+  money,
+  monthDay,
+  soonLabel,
+  SOON_DAYS,
+} from '../../shared/pay-due.util';
+
+/**
+ * 家長繳費頁的狀態判斷（規格 kb/wiki/specs/parent/payments.md ③）。全部是純函式：
+ * 輸入帳單、全家摘要、今天（台北日曆日）→ 輸出畫面上的字。逾期判準與字跟首頁同一支（`pay-due.util`）。
+ */
+
+export { monthDay };
 
 export const INVOICE_ITEM_TYPE_LABELS: Record<ParentInvoiceItemType, string> = {
   tuition: '學費',
@@ -17,13 +33,7 @@ export const PAYMENT_METHOD_LABELS: Record<ParentPaymentMethod, string> = {
   transfer: '轉帳',
 };
 
-export const INVOICE_STATUS_LABELS: Record<ParentInvoiceStatus, string> = {
-  unpaid: '待繳',
-  partial: '部分繳',
-  paid: '已繳清',
-  void: '已作廢',
-  overrefunded: '多退',
-};
+type Meta = ParentInvoiceListResponse['meta'];
 
 export interface InvoiceGroups {
   readonly pending: ParentInvoice[];
@@ -32,53 +42,52 @@ export interface InvoiceGroups {
 }
 
 /**
- * 待付款（unpaid/partial，優先顯示）／已付款／已作廢三組。
- *
- * 2026-09-30 前這裡寫「不做已取消，全系統只有三態」—— 那個前提在 #898 帳單作廢
- * 之後不成立了。作廢單自成一組（畫面預設收合）：它**不是**待付款（不該叫家長繳），
- * 也**不是**已付款（多半一毛沒收）。家長手上有紙本收費袋，帳單憑空消失比標示作廢更會引來電話。
+ * 待繳（unpaid/partial）／已繳清（paid、多退）／作廢三組（#898）。
+ * 多退（淨額 < 0，#1034）不是待繳 —— 以前被算成「尚欠 = 應繳 − 負數」，叫家長再繳一次。
  */
 export function groupInvoices(invoices: readonly ParentInvoice[]): InvoiceGroups {
   const pending: ParentInvoice[] = [];
   const paid: ParentInvoice[] = [];
   const voided: ParentInvoice[] = [];
   for (const invoice of invoices) {
-    if (invoice.status === 'void') {
-      voided.push(invoice);
-    } else if (invoice.status === 'paid' || invoice.status === 'overrefunded') {
-      // 多退（淨額 < 0，#1034）不是待付款 —— 以前被算成「尚欠 = 應繳 − 負數」，叫家長再繳一次
-      paid.push(invoice);
-    } else {
-      pending.push(invoice);
-    }
+    if (invoice.status === 'void') voided.push(invoice);
+    else if (invoice.status === 'paid' || invoice.status === 'overrefunded') paid.push(invoice);
+    else pending.push(invoice);
   }
   return { pending, paid, voided };
 }
 
-/** 最近一次付款日期——「已付款」列表顯示用，取最晚的一筆 payment（退費也算，日期還是日期） */
-export function latestPaymentDate(invoice: ParentInvoice): string | null {
-  if (invoice.payments.length === 0) return null;
-  return invoice.payments.reduce((latest, p) => (p.paidAt > latest ? p.paidAt : latest), '');
+/** ③E 繳清日：最晚一筆**收款**（退款不算：退了錢的帳單不是「退款那天繳清」） */
+export function paidOn(invoice: ParentInvoice): string | null {
+  const dates = invoice.payments.filter((p) => p.kind === 'payment').map((p) => p.paidAt);
+  return dates.length ? dates.reduce((a, b) => (b > a ? b : a)) : null;
 }
 
-/** 列的主行（PP2）：家長認得的是「哪個班的錢」。有班名用班名（去重），沒有就退回項目種類（餐費、堂數包…） */
+/** ③F 作廢日：`voidedAt` 是時間戳，換台北日期（不准 slice，也不准 getDate：差一天） */
+export function voidedOn(invoice: ParentInvoice): string | null {
+  return invoice.voidedAt ? taipeiDateString(Date.parse(invoice.voidedAt)) : null;
+}
+
+/** 列的主行（PP2）：班名（去重）；沒有就退回項目種類（餐費、堂數包…） */
 export function invoiceTitle(invoice: ParentInvoice): string {
   const names = invoice.items.map((i) => i.className ?? INVOICE_ITEM_TYPE_LABELS[i.type]);
   return [...new Set(names)].join('、');
 }
 
+/** 一項的期別：月繳「11 月」、期繳「2026 年 9–1 月期」（Q3）、都沒有 null */
+export function itemPeriod(item: ParentInvoice['items'][number]): string | null {
+  if (item.periodMonth) return `${Number(item.periodMonth.slice(5, 7))} 月`;
+  return item.billingPeriodName;
+}
+
 /**
  * 這張帳單收的是哪一期（#2446）：字同管理端 `invoicePeriodLabel`（#2316）——
- * 有 `periodMonth` →「11 月學費」，否則類型名；去重，超過兩種「X 等 N 項」。
- * c5 不跨 feature import，所以這裡另寫一份；家長端明細沒有 note，少了「（備註）」那支。
+ * 「11 月學費」、期繳「2026 年 9–1 月期學費」（Q3），去重，超過兩種「X 等 N 項」。
  */
 export function invoicePeriodLabel(invoice: Pick<ParentInvoice, 'items'>): string {
   const labels = [
     ...new Set(
-      invoice.items.map((item) => {
-        const type = INVOICE_ITEM_TYPE_LABELS[item.type];
-        return item.periodMonth ? `${Number(item.periodMonth.slice(5, 7))} 月${type}` : type;
-      }),
+      invoice.items.map((item) => (itemPeriod(item) ?? '') + INVOICE_ITEM_TYPE_LABELS[item.type]),
     ),
   ];
   return labels.length <= 2 ? labels.join('、') : `${labels[0]} 等 ${labels.length} 項`;
@@ -86,54 +95,96 @@ export function invoicePeriodLabel(invoice: Pick<ParentInvoice, 'items'>): strin
 
 export type DueTone = 'overdue' | 'soon' | 'inactive';
 
-const day = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
-
 /**
- * 待繳列的期限標籤（A6 `statusTag`）：逾期 N 天／N 天後到期（7 天內）／未到期。
- * `today` 由呼叫端傳（台北日曆日），這裡不碰時鐘。沒有期限日回 null。
+ * ③B 待繳列的標籤：逾期 N 天／N 天後到期（3 天內）／今天到期；> 3 天或沒期限不畫（副行已有繳費期限）。
+ * 部分繳前綴「部分繳 · 」，沒其他字時只剩「部分繳」。每一列自己的期限，不寫「最早一張」。
  */
 export function dueTag(
-  invoice: ParentInvoice,
+  invoice: Pick<ParentInvoice, 'dueDate' | 'status'>,
   today: string,
 ): { tone: DueTone; label: string } | null {
-  if (invoice.dueDate === null) return null;
-  const part = invoice.status === 'partial' ? '部分繳 · ' : '';
-  const left = Math.round((day(invoice.dueDate) - day(today)) / 86_400_000);
-  if (left < 0) return { tone: 'overdue', label: `${part}逾期 ${-left} 天` };
-  if (left === 0) return { tone: 'soon', label: `${part}今天到期` };
-  if (left <= 7) return { tone: 'soon', label: `${part}${left} 天後到期` };
-  return { tone: 'inactive', label: `${part}未到期` };
-}
-
-/**
- * 色面副行（#2446）：「最久的逾期 6/10（155 天）。下一張 11/13 到期」—— 兩個日期都是 API 的全量
- * （`meta.overdueSince`／`meta.nextDue`），不是已載入那幾頁裡挑的。
- */
-export function dueSummary(overdueSince: string | null, nextDue: string | null, today: string) {
-  const parts: string[] = [];
-  if (overdueSince) {
-    const late = Math.round((day(today) - day(overdueSince)) / 86_400_000);
-    parts.push(`最久的逾期 ${monthDay(overdueSince)}（${late} 天）`);
+  const partial = invoice.status === 'partial';
+  if (invoice.dueDate !== null) {
+    const left = daysBetween(today, invoice.dueDate);
+    const part = partial ? '部分繳 · ' : '';
+    if (left < 0) return { tone: 'overdue', label: `${part}逾期 ${-left} 天` };
+    if (left <= SOON_DAYS) return { tone: 'soon', label: part + soonLabel(left) };
   }
-  if (nextDue) parts.push(`下一張 ${monthDay(nextDue)} 到期`);
-  return parts.join('。');
+  return partial ? { tone: 'inactive', label: '部分繳' } : null;
 }
 
-/** `YYYY-MM-DD` → `M/D`（A6 `md`） */
-export function monthDay(date: string): string {
-  return `${+date.slice(5, 7)}/${+date.slice(8, 10)}`;
+/** ③G 對話框的狀態行：同列上的標籤；待繳沒標籤時「待繳」 */
+export function statusText(invoice: ParentInvoice, today: string): string {
+  switch (invoice.status) {
+    case 'paid':
+      return '已繳清';
+    case 'overrefunded':
+      return `多退 ${money(-invoice.netPaid)} 元`;
+    case 'void':
+      return '已作廢';
+    default:
+      return dueTag(invoice, today)?.label ?? '待繳';
+  }
 }
+
+/** ③B 列的可及名稱（S8）：單號、期限、已收應繳不進名稱 */
+export function rowLabel(invoice: ParentInvoice, today: string): string {
+  const head = `${invoiceTitle(invoice)} ${invoicePeriodLabel(invoice)}`;
+  if (invoice.status === 'void') return `${head}，已作廢，不用繳`;
+  if (invoice.status === 'paid' || invoice.status === 'overrefunded')
+    return `${head}，${money(invoice.total)} 元，${statusText(invoice, today)}`;
+  const tag = dueTag(invoice, today);
+  return `${head}，還要繳 ${money(invoice.total - invoice.netPaid)} 元${tag ? `，${tag.label}` : ''}`;
+}
+
+/** 全家摘要（`FamilyDueService`）讀到哪：`settled`＝每個其他孩子都有結果 */
+export interface FamilyView {
+  readonly settled: boolean;
+  /** 其他孩子裡有待繳的 */
+  readonly anyDue: boolean;
+  /** 其他孩子裡帳單讀不到的 */
+  readonly anyFailed: boolean;
+}
+
+export interface Band {
+  /** h1 兩行 */
+  readonly title: readonly [string, string];
+  /** 副行；null＝還在讀（骨架），'' ＝不寫 */
+  readonly sub: string | null;
+  /** 數字列畫不畫 */
+  readonly stats: boolean;
+}
+
+/** ③A 色面（A1–A9c、A12）。讀取中、換孩子（A10、A11）與沒孩子（A13）由元件處理 */
+export function bandText(name: string, meta: Meta | null, family: FamilyView, today: string): Band {
+  if (meta === null) return { title: [name, '帳單沒讀到。'], sub: '', stats: false };
+  if (meta.totalDue > 0)
+    return {
+      title: [`${name} 還要繳`, `${money(meta.totalDue)} 元。`],
+      sub: dueLine(meta, meta.counts.pending, today),
+      stats: true,
+    };
+  if (meta.total > 0) return { title: [`${name} 的帳單`, '都繳清了。'], sub: '', stats: true };
+  const sub = !family.settled
+    ? null
+    : family.anyDue
+      ? '其他孩子還要繳，在下面。'
+      : family.anyFailed
+        ? '其他孩子的帳單有的沒讀到，在下面。'
+        : '補習班開單後會出現在這裡。';
+  return { title: [name, '沒有要繳的帳單。'], sub, stats: false };
+}
+
+type PaymentInfo = ReadonlyArray<{ campusName: string | null; text: string }>;
+type Contacts = ReadonlyArray<{ campusName: string; phone: string; businessHours: string | null }>;
 
 /**
- * 「怎麼繳」看全家（#2651 N-17）：目前孩子＋有待繳的手足，各自在籍分校的帳戶資訊以內容去重。
- * 只有一種內容 → 不標；多種 → 每段標是誰的（多孩子時「孩子（分校）」，單孩子沿用 API 的分校名），
- * 跨分校的手足才看得出哪個帳戶對哪個孩子。
+ * 「怎麼繳」的帳戶看全家（#2651 N-17）：各孩子在籍分校的帳戶以內容去重。
+ * 只有一種內容 → 不標；多種 → 每段標是誰的（多孩子時「孩子（分校）」，分校名 API 有才帶；
+ * 只有一個孩子時沿用 API 的分校名）。
  */
 export function familyPaymentInfo(
-  kids: ReadonlyArray<{
-    name: string;
-    paymentInfo: ReadonlyArray<{ campusName: string | null; text: string }>;
-  }>,
+  kids: ReadonlyArray<{ name: string; paymentInfo: PaymentInfo }>,
 ): { label: string | null; text: string }[] {
   const byText = new Map<string, string[]>();
   for (const k of kids) {
@@ -150,6 +201,51 @@ export function familyPaymentInfo(
     label: entries.length > 1 && who.length > 0 ? who.join('、') : null,
     text,
   }));
+}
+
+export interface HowKid {
+  readonly name: string;
+  readonly totalDue: number;
+  readonly paymentInfo: PaymentInfo;
+  readonly contacts: Contacts;
+}
+
+export interface HowToPay {
+  readonly accounts: { label: string | null; text: string }[];
+  readonly contacts: Contacts;
+  /** 「複製金額」的數；不畫 → null */
+  readonly copyAmount: number | null;
+}
+
+/**
+ * ③D 怎麼繳：目前孩子有待繳、或有其他孩子待繳／讀不到時出現（讀不到不等於不用繳）。
+ * **帳戶與電話來自同一組孩子**（Q6）；只因為有孩子讀不到才出現時，用目前孩子的（同機構，帳戶多半一樣）。
+ * 複製金額只給目前孩子（Q1：不給全家合計），多種帳戶不給（不知道該轉哪個）。
+ */
+export function howToPay(
+  current: HowKid,
+  siblingsDue: readonly HowKid[],
+  anySiblingFailed: boolean,
+): HowToPay | null {
+  if (current.totalDue <= 0 && siblingsDue.length === 0 && !anySiblingFailed) return null;
+  const owing = [...(current.totalDue > 0 ? [current] : []), ...siblingsDue];
+  const kids = owing.length ? owing : [current];
+  const accounts = familyPaymentInfo(kids);
+  const contacts = [
+    ...new Map(kids.flatMap((k) => k.contacts).map((c) => [c.phone, c] as const)).values(),
+  ];
+  const copyAmount = accounts.length === 1 && current.totalDue > 0 ? current.totalDue : null;
+  return { accounts, contacts, copyAmount };
+}
+
+/**
+ * ③E 章尾「看更多」：已繳清還沒載完寫已繳清，只剩作廢沒載寫作廢；都寫還有幾張（全量 counts − 已載入）
+ */
+export function moreLabel(counts: Meta['counts'], groups: InvoiceGroups): string {
+  const paidLeft = counts.paid - groups.paid.length;
+  return paidLeft > 0
+    ? `看更早的已繳清（還有 ${paidLeft} 張）`
+    : `看其餘作廢的帳單（還有 ${counts.voided - groups.voided.length} 張）`;
 }
 
 /**
