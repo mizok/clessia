@@ -294,6 +294,14 @@ export class DashboardComponent implements OnInit {
       .join('、');
   }
 
+  /**
+   * 這堂課現在叫得出「請假」嗎（#2735 R4-10）：今天、沒停課、還沒請假。列外的「請假」與對話框的
+   * 「幫他請假」同一支——原本對話框沒排除已請假的課，請過假還叫人請假。
+   */
+  protected canAskLeave(s: ParentSession): boolean {
+    return s.date === this.today && s.status !== 'cancelled' && s.attendance?.status !== 'on_leave';
+  }
+
   protected phase(s: ParentSession) {
     return sessionPhase(s, this.today, this.nowMin);
   }
