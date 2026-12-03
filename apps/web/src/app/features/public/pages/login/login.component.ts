@@ -1,10 +1,6 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
-import {
-  AuthProvidersService,
-  PROVIDER_NAMES,
-  isLineInAppBrowser,
-} from '@core/auth-providers.service';
+import { AuthProvidersService, isLineInAppBrowser } from '@core/auth-providers.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { LoginButtonsComponent } from './login-buttons.component';
 import { oauthErrorFor } from './oauth-error';
@@ -24,12 +20,6 @@ export class LoginComponent {
   protected readonly error = signal<string | null>(null);
   /** 這個部署掛了哪些（#1842：不寫死） */
   protected readonly providers = inject(AuthProvidersService).providers;
-  /** 「LINE 或 Google」—— 依清單組字，不點名沒掛的 */
-  protected readonly providerNames = computed(() =>
-    this.providers()
-      .map((p) => PROVIDER_NAMES[p])
-      .join(' 或 '),
-  );
   /** 未登記的人需要「怎麼被登記」，不是「再試一次」也不是一條連到空殼頁的連結（#694） */
   protected readonly showRegisterHint = signal(false);
   /**

@@ -17,6 +17,7 @@ import {
   isDailyCheckin,
   nextSession,
   openerLine,
+  upcomingCardTitle,
   sessionStateText,
   sortByStart,
   taipeiWallClock,
@@ -455,11 +456,15 @@ describe('openerLine（#1314 TS2 開場句）', () => {
     expect(openerLine([], at('10:00'))).toBe('今天沒有你的課。');
   });
 
-  it('今天沒有課、知道下一堂 → 寫下一堂哪天幾點哪班（#2501）', () => {
+  // #2735 R4-9：下一堂改由頁面上的「下一堂」卡講，色面只說一次「今天沒有課。」
+  it('今天沒有課、知道下一堂 → 只說今天沒有課（下一堂交給卡片）', () => {
     const next = { eventDate: '2026-11-16', startTime: '10:00', className: '數學班 A' };
-    expect(openerLine([], at('10:00'), next)).toBe(
-      '今天沒有課，下一堂 11/16（一）10:00 數學班 A。',
-    );
+    expect(openerLine([], at('10:00'), next)).toBe('今天沒有課。');
+  });
+
+  it('下一堂卡標題：下一堂 · M/d（週）', () => {
+    expect(upcomingCardTitle('2026-11-16')).toBe('下一堂 · 11/16（一）');
+    expect(upcomingCardTitle('2027-03-06')).toBe('下一堂 · 3/6（六）');
   });
 
   it('今天沒有課、兩週內也沒有 → 寫明，不只說今天（#2501）', () => {
