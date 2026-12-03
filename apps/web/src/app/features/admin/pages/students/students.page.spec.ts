@@ -762,6 +762,22 @@ describe('StudentsPage', () => {
         expect(missing()).toBeNull();
       });
 
+      /**
+       * #2735 B：「19 位學生，今天 23 位有課」。開頁第一次查詢還沒有分校（全機構的應到 23），
+       * 頂欄定到逐堂點名的分校後重查回 `today: null`，色面卻留著上一次的 23、列上一個今天狀態都沒有
+       */
+      it('換到逐堂點名的分校（today=null）：色面不留上一次的「今天 M 位有課」', () => {
+        respond([row('a', '王一', 'J3')], {
+          today: { any: 23, arrived: 0, not_yet: 23, missing: 0, on_leave: 0 },
+        });
+        expect(title()).toContain('今天 23 位有課');
+
+        TestBed.inject(CampusContextService).select('campus-per-session');
+        fixture.detectChanges();
+        respond([row('a', '王一', 'J3')], { today: null });
+        expect(title()).toBe('1 位學生。');
+      });
+
       it('今天 0 位有課：退回只講總數', () => {
         respond([row('a', '王一', 'J3')], {
           today: { any: 0, arrived: 0, not_yet: 0, missing: 0, on_leave: 0 },
@@ -992,9 +1008,13 @@ describe('StudentsPage', () => {
       respond([row('a', '王一', 'J3', extra), row('b', '王二', 'J3')]);
       const subs = () =>
         [...root().querySelectorAll('[data-testid="student-sub"]')].map((e) =>
-          e.textContent!.trim(),
+          e.textContent!.replace(/\s+/g, ' ').trim(),
         );
-      expect(subs()).toEqual(['建國國中']);
+      // #2735 R4-4：平常也帶主要家長（第一位），手機按電話鈕前就知道打給誰；桌機的在號碼鈕上
+      expect(subs()).toEqual(['建國國中 · 陳媽媽']);
+      expect(root().querySelector('[data-testid="student-sub-parent"]')?.classList).toContain(
+        'wide:hidden',
+      );
 
       type('王');
       vi.advanceTimersByTime(300);
@@ -1021,9 +1041,38 @@ describe('StudentsPage', () => {
       expect(calls).toHaveLength(1);
       expect(calls[0].getAttribute('href')).toBe('tel:0912345678');
       expect(calls[0].getAttribute('aria-label')).toBe('打給 王一 的家長 0912345678');
+      // 手機才是撥號（桌機換複製鈕，#2735 R4-4）
+      expect(calls[0].classList).toContain('wide:hidden');
       const more = [...root().querySelectorAll('[data-testid="student-more"]')];
       expect(more).toHaveLength(2);
       expect(more.every((m) => !/opacity-0/.test(m.className))).toBe(true);
+    });
+
+    // #2735 R4-4：櫃台用桌機＋桌上電話，tel: 在桌機沒用；號碼要看得到、一鍵複製
+    it('桌機電話鈕看得到號碼、點了複製並說複製了誰的電話；沒電話不畫', async () => {
+      const writeText = vi.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+      respond([
+        row('a', '王一', 'J3', { primaryParentPhone: '0912345678', parentNames: ['陳媽媽'] }),
+        row('b', '王二', 'J3'),
+      ]);
+      const copies = [
+        ...root().querySelectorAll<HTMLButtonElement>('[data-testid="student-copy-phone"]'),
+      ];
+      expect(copies).toHaveLength(1);
+      // 桌機看得到打給誰與號碼（副行的家長名在桌機收起來，擠在這裡）
+      expect(
+        [...copies[0].querySelectorAll('span span')].map((e) => e.textContent?.trim()),
+      ).toEqual(['陳媽媽', '0912345678']);
+      expect(copies[0].classList).toContain('wide:inline-flex');
+      expect(copies[0].getAttribute('aria-label')).toBe('複製 王一 的家長 陳媽媽 電話 0912345678');
+      copies[0].click();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(writeText).toHaveBeenCalledWith('0912345678');
+      expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已複製陳媽媽的電話' }));
+      Reflect.deleteProperty(navigator, 'clipboard');
     });
 
     it('輸入框外按「/」跳到搜尋；在輸入框裡按「/」照打字', () => {

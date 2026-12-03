@@ -2435,15 +2435,21 @@ describe('SessionsPage', () => {
       expect(sessionsServiceMock.hasSessionsOn.mock.calls.length).toBe(n);
     });
 
-    it('手機日期字：第一格與跨月那天寫月/日，其餘寫日（#1441：360 寬「10/12」會黏在一起）', () => {
+    it('手機日期字：1 號寫月/日，這週沒有 1 號才由第一格寫，其餘寫日（#1441、#2735）', () => {
       const short = () =>
         tabs().map((t) => t.querySelector('b.wide\\:hidden')?.textContent?.trim());
       expect(short()).toEqual(['4/13', '14', '15', '16', '17', '18']);
-      const fn = (component as unknown as { stripDateShort: (d: Date, f: boolean) => string })
+      const fn = (component as unknown as { stripDateShort: (d: Date, days: Date[]) => string })
         .stripDateShort;
-      expect(fn(new Date(2026, 9, 1), false)).toBe('10/1');
-      expect(fn(new Date(2026, 8, 28), true)).toBe('9/28');
-      expect(fn(new Date(2026, 8, 29), false)).toBe('29');
+      const week = (y: number, m: number, d: number) =>
+        Array.from({ length: 7 }, (_, i) => new Date(y, m, d + i));
+      // #2735：跨月那週第一格不再寫「11/30」—— 那兩格相鄰的寬字正是撐破週條的
+      const cross = week(2026, 10, 30);
+      expect(cross.map((d) => fn(d, cross))).toEqual(['30', '12/1', '2', '3', '4', '5', '6']);
+      // 1 號落在週一：只寫一次
+      const startsOnFirst = week(2026, 5, 1);
+      expect(fn(startsOnFirst[0], startsOnFirst)).toBe('6/1');
+      expect(fn(startsOnFirst[1], startsOnFirst)).toBe('2');
       // 桌機每格都是月/日
       expect(tabs()[1].querySelector('b.max-wide\\:hidden')?.textContent?.trim()).toBe('4/14');
     });

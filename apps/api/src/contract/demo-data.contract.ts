@@ -269,6 +269,31 @@ run('seed-demo 展示資料：逐頁狀態表的關鍵筆數', () => {
     ).toBe(2);
   });
 
+  /**
+   * #2735 G：原本今天的打卡寫 `now() − N 分`，凌晨套 seed 就是「05:04 到班了」配 16:00 的課。
+   * 現在跟著該生今天第一堂往前推，但不晚於寫入當下（早上套的話是「剛剛到」，不寫未來時刻）。
+   */
+  it('今天的到班時間：不晚於第一堂開始、不晚於寫入當下，且在開始前或寫入前 30 分內', async () => {
+    const { rows } = await pool!.query<{ name: string; ok: boolean }>(
+      `select st.name,
+              (dc.checked_in_at <= x.first_start and dc.checked_in_at <= dc.created_at
+               and (x.first_start - dc.checked_in_at <= interval '30 minutes'
+                    or dc.created_at - dc.checked_in_at <= interval '30 minutes')) as ok
+         from daily_checkins dc
+         join students st on st.id = dc.student_id
+         join lateral (
+           select (dc.checkin_date + min(se.start_time)) at time zone 'Asia/Taipei' as first_start
+             from enrollments e join sessions se on se.class_id = e.class_id
+            where e.student_id = dc.student_id and e.status = 'active'
+              and se.session_date = dc.checkin_date and se.status <> 'cancelled'
+         ) x on true
+        where dc.org_id = $1 and dc.checkin_date = $2::date`,
+      [ORG, day],
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.filter((r) => !r.ok).map((r) => r.name)).toEqual([]);
+  });
+
   it('收件匣：主任 8、周雅琳 4、張建國 5；三組以上手足', async () => {
     const inbox = (email: string) =>
       n(

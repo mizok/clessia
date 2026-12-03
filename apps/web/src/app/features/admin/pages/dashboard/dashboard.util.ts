@@ -46,6 +46,17 @@ export function pendingAttendanceQuery(
   };
 }
 
+/**
+ * 「現在」線插在哪一項前面：第一個開始時間晚於現在的那一項；都開始了（或沒有時間）回 -1＝不畫。
+ * 日到班的到班名冊與逐堂點名的今日課表**同一支**（#2735 R4-2），兩種模式說同一種時間語言。
+ */
+export function nowLineIndex(times: readonly (string | null | undefined)[], nowMin: number): number {
+  return times.findIndex((time) => {
+    const start = toMinutes(time);
+    return start !== null && start > nowMin;
+  });
+}
+
 /** `HH:mm`（或 `HH:mm:ss`）→ 當日第幾分鐘；讀不出來回 null */
 export function toMinutes(time: string | null | undefined): number | null {
   const m = /^(\d{1,2}):(\d{2})/.exec(time ?? '');

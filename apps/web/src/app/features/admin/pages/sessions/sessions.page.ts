@@ -1169,10 +1169,14 @@ export class SessionsPage implements OnInit {
 
   /**
    * 手機週列的日期字（#1620）：每格只剩約 38px，「10/12」會跟隔壁黏在一起（#1441 同一個坑）。
-   * 照月曆慣例只在第一格與跨月那天寫「月/日」，其餘寫日（9/28 29 30 10/1 2 3）；桌機照舊每格月/日。
+   * 照月曆慣例只在 1 號寫「月/日」，其餘寫日（28 29 30 10/1 2 3）；這週沒有 1 號才由第一格寫月/日
+   * （10/12 13 14…）。跨月那週第一格不再寫月/日（#2735）：「11/30」「12/1」兩格相鄰，字放大時正是撐破週條的那兩格。
+   * 桌機照舊每格月/日。
    */
-  protected stripDateShort(d: Date, first: boolean): string {
-    return first || d.getDate() === 1 ? format(d, 'M/d') : String(d.getDate());
+  protected stripDateShort(d: Date, days: readonly Date[]): string {
+    const writeMonth =
+      d.getDate() === 1 || (isSameDay(d, days[0]) && !days.some((day) => day.getDate() === 1));
+    return writeMonth ? format(d, 'M/d') : String(d.getDate());
   }
 
   /** 手機快速選取面板的標題（A6 `qs__day`：週四 10/1 · 今天） */

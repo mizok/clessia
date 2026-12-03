@@ -323,13 +323,21 @@
                           >
                         }
                       </span>
-                      <!-- 副行：平常寫學校（#2651，同名分得開）；搜尋或篩選時再帶家長與電話（#2621 C-13） -->
-                      @if (subLine(student); as sub) {
+                      <!-- 副行：平常寫學校（#2651，同名分得開）；搜尋或篩選時再帶家長與電話（#2621 C-13）。
+                           手機平常也帶主要家長（#2735 R4-4：撥號前看得到打給誰）；桌機的家長名在號碼鈕上，這裡不擠 -->
+                      @let sub = subLine(student);
+                      @let who = narrowed() ? null : student.parentNames[0];
+                      @if (sub || who) {
                         <span
                           class="block truncate text-sm font-normal text-zinc-600"
                           data-testid="student-sub"
-                          >{{ sub }}</span
-                        >
+                          >{{ sub }}
+                          @if (who) {
+                            <span class="wide:hidden" data-testid="student-sub-parent"
+                              >{{ sub ? ' · ' : '' }}{{ who }}</span
+                            >
+                          }
+                        </span>
                       }
                     </span>
                     <!-- A6 `.who__meta`：今天沒課也留著（空的），名字與到班字兩段結構每列一樣 -->
@@ -342,10 +350,33 @@
                       >{{ meta?.text }}</span
                     >
                   </a>
-                  <!-- #2651 N-7：打給主要家長，tel: 連結、不記任何「已聯絡」（計畫席 12-01） -->
+                  <!-- #2651 N-7：打給主要家長，不記任何「已聯絡」（計畫席 12-01）。
+                       手機 tel:；桌機看得到號碼、點了複製（#2735 R4-4，桌機 tel: 叫不起東西） -->
                   @if (student.primaryParentPhone; as phone) {
+                    <button
+                      type="button"
+                      class="hidden min-h-11 flex-none cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-2 text-sm text-zinc-700 tabular-nums hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-zinc-900 wide:inline-flex"
+                      data-testid="student-copy-phone"
+                      [attr.aria-label]="
+                        '複製 ' +
+                        student.name +
+                        ' 的家長 ' +
+                        (student.parentNames[0] ? student.parentNames[0] + ' ' : '') +
+                        '電話 ' +
+                        phone
+                      "
+                      (click)="copyPhone(student, phone)"
+                    >
+                      <span class="flex flex-col items-end leading-tight">
+                        @if (student.parentNames[0]; as who) {
+                          <span class="text-xs text-zinc-600">{{ who }}</span>
+                        }
+                        <span>{{ phone }}</span>
+                      </span>
+                      <i class="pi pi-copy text-sm" aria-hidden="true"></i>
+                    </button>
                     <a
-                      class="flex size-11 flex-none items-center justify-center rounded-full text-zinc-700 no-underline hover:bg-zinc-100 hover:text-zinc-900"
+                      class="flex size-11 flex-none items-center justify-center rounded-full text-zinc-700 no-underline hover:bg-zinc-100 hover:text-zinc-900 wide:hidden"
                       data-testid="student-call"
                       [href]="'tel:' + phone"
                       [attr.aria-label]="'打給 ' + student.name + ' 的家長 ' + phone"

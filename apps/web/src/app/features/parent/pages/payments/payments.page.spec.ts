@@ -213,7 +213,7 @@ describe('PaymentsPage', () => {
   });
 
   // PP1
-  it('開場兩個數字：待繳讀 meta.totalDue、本學期已繳讀 meta.term.paid；沒有學期就只畫待繳', () => {
+  it('開場兩個數字：待繳讀 meta.totalDue、本期已繳讀 meta.term.paid 並寫出期間名（#2735 C）；沒有期就只畫待繳', () => {
     const meta = { total: 1, page: 1, pageSize: 20, totalDue: 2400, paymentInfo: [] };
     createComponent({
       data: [invoice()],
@@ -232,9 +232,8 @@ describe('PaymentsPage', () => {
     expect(values).toEqual(['2,400元', '44,160元']);
     expect(Array.from(stats.querySelectorAll('dt')).map((e) => e.textContent?.trim())).toEqual([
       '待繳 · 1 張',
-      '本學期已繳',
+      '秋季已繳',
     ]);
-    expect(fixture.nativeElement.textContent).toContain('本學期已繳');
     fixture.destroy();
     TestBed.resetTestingModule();
 
@@ -242,7 +241,8 @@ describe('PaymentsPage', () => {
     activeChildId.set('child-1');
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('.payments__stats dd')).toHaveLength(1);
-    expect(fixture.nativeElement.textContent).not.toContain('本學期已繳');
+    expect(fixture.nativeElement.textContent).not.toContain('已繳 ');
+    expect(fixture.nativeElement.querySelector('[data-testid="term-label"]')).toBeNull();
   });
 
   // PP2
@@ -394,6 +394,34 @@ describe('PaymentsPage', () => {
     expect(how?.querySelectorAll('.payments__copy')).toHaveLength(2);
   });
 
+  // #2735 C：同班三張已繳清分不出哪個月 —— 已繳清列也帶期別
+  it('已繳清列寫期別（「10 月學費」），跟待繳列同一種寫法', () => {
+    createComponent({
+      data: [
+        invoice({
+          id: 'p10',
+          status: 'paid',
+          netPaid: 4800,
+          items: [
+            {
+              id: 'x',
+              type: 'tuition',
+              amount: 4800,
+              periodMonth: '2026-10-01',
+              className: '國二數學',
+            },
+          ],
+        }),
+      ],
+      meta: { total: 1, page: 1, pageSize: 20, totalDue: 0, paymentInfo: [] },
+    });
+    activeChildId.set('child-1');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.payments__row-meta')?.textContent).toContain(
+      '10 月學費',
+    );
+  });
+
   it('沒有待繳（只有已繳清）時不畫「怎麼繳」', () => {
     createComponent({
       data: [invoice({ status: 'paid', netPaid: 5000 })],
@@ -499,13 +527,58 @@ describe('PaymentsPage', () => {
     expect(rows[1].textContent).not.toContain('未提供');
   });
 
-  it('有帳戶資訊時不畫請洽櫃檯與電話', () => {
+  // #2735 E：叫家長「繳完告訴櫃檯」，有帳戶資訊時也要給櫃檯電話
+  it('有帳戶資訊時不寫「請洽」，但「繳完請告訴櫃檯」後面仍列分校電話與營業時間', () => {
     const how = openHow(
       [{ campusName: null, text: '台銀 004' }],
-      [{ campusName: '文山旗艦校', phone: '02-2930-1234', businessHours: null }],
+      [
+        {
+          campusName: '文山旗艦校',
+          phone: '02-2930-1234',
+          businessHours: '週一至週五 14:00–21:00',
+        },
+      ],
     );
     expect(how?.querySelector('.payments__how-fallback')).toBeNull();
-    expect(how?.querySelector('[data-testid="how-contact"]')).toBeNull();
+    expect(how?.textContent).toContain('繳完請告訴補習班櫃檯，確認後這裡會更新：');
+    const row = how?.querySelector('[data-testid="how-contact"]');
+    expect(row?.querySelector('a')?.getAttribute('href')).toBe('tel:02-2930-1234');
+    expect(row?.querySelector('[data-testid="how-hours"]')?.textContent).toContain('14:00–21:00');
+  });
+
+  // #2735 E：網銀帳號欄只收數字；金額也要能複製
+  it('複製帳號貼純數字、複製金額貼待繳數字、複製全部貼整段，status 說複製了什麼', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const text = '台灣銀行 景美分行（004）帳號 0123-4567-8901，戶名 晨曦文理補習班';
+    const how = openHow([{ campusName: null, text }]);
+    const click = async (id: string) => {
+      (how!.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+
+    expect(how?.querySelector('[data-testid="copy-amount"]')?.textContent).toContain(
+      '複製金額 5,000',
+    );
+    await click('copy-account-no');
+    expect(writeText).toHaveBeenLastCalledWith('012345678901');
+    expect(how?.querySelector('[role="status"]')?.textContent).toContain('已複製帳號');
+    await click('copy-amount');
+    expect(writeText).toHaveBeenLastCalledWith('5000');
+    expect(how?.querySelector('[role="status"]')?.textContent).toContain('已複製金額');
+    await click('copy-account-all');
+    expect(writeText).toHaveBeenLastCalledWith(text);
+  });
+
+  it('文字裡抓不到帳號就不畫「複製帳號」；兩種帳戶時不畫「複製金額」（不知道轉哪個）', () => {
+    const how = openHow([
+      { campusName: '中正', text: '請到櫃檯繳現金' },
+      { campusName: '信義', text: '郵局 700 帳號 0001234-5678901' },
+    ]);
+    expect(how?.querySelectorAll('[data-testid="copy-account-no"]')).toHaveLength(1);
+    expect(how?.querySelectorAll('[data-testid="copy-account-all"]')).toHaveLength(2);
+    expect(how?.querySelector('[data-testid="copy-amount"]')).toBeNull();
   });
 
   // #2672 P0：推播指的那張排在第 21 張之後，要按「載入更多」才看得到

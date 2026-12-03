@@ -42,14 +42,22 @@ export class FamilyDueService {
   /** 每個孩子都讀到了 —— 全家合計只在這時才畫數字（#2651，計畫席裁 1） */
   private readonly _complete = signal(false);
   readonly complete = this._complete.asReadonly();
+  /**
+   * 這一輪讀完了（#2735 R4-11）：`complete` 是 false 時分得出「還在讀」與「有人讀不到」——
+   * 首頁那行讀完才下結論（「張語晨沒有待繳」／「張允澤的帳單讀不到」），還在讀不先講。
+   */
+  private readonly _settled = signal(false);
+  readonly settled = this._settled.asReadonly();
 
   refresh(): void {
     const kids = this.scope.children();
     if (kids.length < 2) {
       this._dues.set([]);
       this._complete.set(false);
+      this._settled.set(true);
       return;
     }
+    this._settled.set(false);
     this.summarize(kids).subscribe();
   }
 
@@ -97,6 +105,7 @@ export class FamilyDueService {
       tap((ok) => {
         this._dues.set(ok);
         this._complete.set(ok.length === kids.length);
+        this._settled.set(true);
       }),
     );
   }

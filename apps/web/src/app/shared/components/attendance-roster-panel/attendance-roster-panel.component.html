@@ -27,78 +27,74 @@
         }
         @for (student of roster()!.students; track student.studentId) {
           <!--
-          請假的列**刻意不用 opacity 淡化**：它是老師唯一需要發現、卻在這裡做不了事的一列（學生人在現場、系統說他請假），
-          淡化等於說「這列不用管」，也會把裡面 chip 的對比從 10.58 吃到 4.39。區別由結構（沒有出席／缺席鈕）加
-          zinc-200 底色（對白亮度差 0.1958）承擔；底色加深後副標跟著從 zinc-500 改 zinc-600（對比 6.44）。
-          只有請假單、紀錄還沒套用的那種列**不掛** `--on-leave`（它本來就能標記）。
+          請假的列**刻意不用 opacity 淡化**：淡化等於說「這列不用管」，也會把裡面 chip 的對比從 10.58 吃到 4.39。
+          區別由 zinc-200 底色（對白亮度差 0.1958）加「缺席」停用承擔；底色加深後副標跟著從 zinc-500 改 zinc-600（對比 6.44）。
+          兩種請假（on_leave 紀錄、只有假單）一樣處理（#2735）。
         -->
+          @let onLeave = hasLeave(student);
           <div
             class="roster-panel__row flex items-center justify-between border-b border-b-zinc-100 px-4 py-3"
-            [class.roster-panel__row--on-leave]="isLocked(student)"
-            [class.bg-zinc-200]="isLocked(student)"
+            [class.roster-panel__row--on-leave]="onLeave"
+            [class.bg-zinc-200]="onLeave"
           >
             <div class="roster-panel__student flex min-w-0 flex-col gap-0.5">
               <span class="roster-panel__identity flex min-w-0 flex-wrap items-center gap-2">
                 <span class="roster-panel__name text-[0.9rem] font-medium text-zinc-800">{{
                   student.studentName
                 }}</span>
-                @if (hasLeave(student)) {
-                  <app-data-chip>請假</app-data-chip>
+                @if (onLeave) {
+                  <app-data-chip>{{ came(student) ? '請假 · 有來' : '請假' }}</app-data-chip>
                 }
               </span>
               <span
                 class="roster-panel__sub text-[0.75rem]"
-                [class.text-zinc-500]="!isLocked(student)"
-                [class.text-zinc-600]="isLocked(student)"
+                [class.text-zinc-500]="!onLeave"
+                [class.text-zinc-600]="onLeave"
               >
                 {{ gradeLabel(student.grade) }}{{ student.school ? ' · ' + student.school : '' }}
               </span>
-              @if (isMismarked(student)) {
-                <!--
-                刻意不是 app-status-dot 的 tone：五個 tone 回答「這件事現在怎麼樣」（狀態），
-                這一句回答「你得看一眼」（對這一列的旗標）。不同的問題用不同的載體。
-                2026-09-02 與 design-web-2 的結論；第二個使用者出現時再升上 shared。
-              -->
-                <span
-                  class="roster-panel__mismark mt-0.5 inline-flex items-center gap-1 text-[0.75rem] font-medium text-warning-800"
+              @if (onLeave && !session.readOnly && !came(student)) {
+                <span class="roster-panel__leave-hint text-[0.75rem] text-zinc-600"
+                  >請假中，不記缺席；人來了按「有來」</span
                 >
-                  <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
-                  這位學生已請假，不需點名
-                </span>
               }
             </div>
 
-            @if (isLocked(student)) {
-              <!--
-              A1：請假的學生今天出現了。在這顆按鈕之前，這一列是死的 ——
-              學生本人站在教室裡，系統沒有任何方式記錄他來了。
-            -->
-              @if (cancelDropsUntil(student); as dropUntil) {
-                <p class="roster-panel__leave-span m-0 text-[0.75rem] text-warning-800">
-                  銷假將一併取消到 {{ dropUntil }} 的請假
-                </p>
+            @if (session.readOnly) {
+              @if (!onLeave) {
+                <app-data-chip>
+                  {{
+                    getStatus(student.studentId) === 'present'
+                      ? '出席'
+                      : getStatus(student.studentId) === 'absent'
+                        ? '缺席'
+                        : '未點名'
+                  }}
+                </app-data-chip>
               }
-              @if (canCancelLeave()) {
+            } @else if (onLeave) {
+              <!--
+              請假列（#2735）：「缺席」停用 —— 請假的人被記缺席只會是誤操作；
+              「有來」是唯一的出口：只把這一堂記成出席，假單不動。整張假撤銷走管理端請假頁。
+            -->
+              <div class="roster-panel__toggle flex shrink-0 gap-2">
                 <p-button
-                  class="roster-panel__came shrink-0"
-                  label="他來了"
-                  icon="pi pi-user-plus"
+                  label="有來"
+                  size="small"
+                  [outlined]="!came(student)"
+                  severity="success"
+                  [ariaPressed]="came(student)"
+                  (onClick)="toggleCame(student.studentId)"
+                />
+                <p-button
+                  label="缺席"
                   size="small"
                   [outlined]="true"
-                  [loading]="cancelling() === student.studentId"
-                  (onClick)="cancelLeave(student.studentId)"
+                  severity="danger"
+                  [disabled]="true"
+                  ariaLabel="缺席（請假中，不記缺席）"
                 />
-              }
-            } @else if (session.readOnly) {
-              <app-data-chip>
-                {{
-                  getStatus(student.studentId) === 'present'
-                    ? '出席'
-                    : getStatus(student.studentId) === 'absent'
-                      ? '缺席'
-                      : '未點名'
-                }}
-              </app-data-chip>
+              </div>
             } @else {
               <div class="roster-panel__toggle flex shrink-0 gap-2">
                 <p-button

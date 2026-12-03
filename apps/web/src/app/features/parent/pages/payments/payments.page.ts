@@ -41,6 +41,7 @@ import {
   invoiceTitle,
   latestPaymentDate,
   monthDay,
+  accountNumber,
 } from './payments.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import type { Subscription } from 'rxjs';
@@ -87,9 +88,14 @@ export class PaymentsPage implements OnInit {
   protected readonly counts = signal({ pending: 0, paid: 0, voided: 0 });
   private readonly overdueSince = signal<string | null>(null);
   private readonly nextDue = signal<string | null>(null);
-  /** 本學期已繳（#1314 PP1），`meta.term.paid`；沒有涵蓋今天的收費期間 → null（不畫這個數字） */
-  protected readonly termPaid = signal<number | null>(null);
+  /**
+   * 本期已繳（#1314 PP1），`meta.term`；沒有涵蓋今天的收費期間 → null（不畫這個數字）。
+   * 標籤用行政填的期間名（#2735 C）：「本學期」沒說是哪段，家長對不上清單。
+   */
+  protected readonly term = signal<{ name: string; paid: number } | null>(null);
   protected readonly copiedText = signal<string | null>(null);
+  /** 剛複製的是什麼（帳號／金額／帳戶資訊），給螢幕閱讀器的 status 唸 */
+  protected readonly copiedWhat = signal('');
   /** 補習班帳戶資訊（#1073），待付款詳情列出；空陣列退回「請洽行政人員」 */
   protected readonly paymentInfo = signal<ParentInvoiceListResponse['meta']['paymentInfo']>([]);
   protected readonly contacts = signal<ParentInvoiceListResponse['meta']['contacts']>([]);
@@ -152,6 +158,16 @@ export class PaymentsPage implements OnInit {
     ];
     return kids.length === 0 ? null : familyPaymentInfo(kids);
   });
+  /**
+   * 「複製金額」（#2735 E）：只有一種帳戶時才畫（多種時不知道這筆該轉哪個帳戶）。
+   * 有手足待繳＝全家待繳（讀不到就不畫），否則這個孩子的待繳。
+   */
+  protected readonly copyAmount = computed(() => {
+    if (this.howInfo()?.length !== 1) return null;
+    const amount = this.siblingsDue().length > 0 ? this.familyTotal() : this.totalDue();
+    return amount && amount > 0 ? amount : null;
+  });
+  protected readonly accountNumber = accountNumber;
   protected readonly hasMore = computed(() => this.invoices().length < this.total());
   /** 還沒載的只剩作廢單時字不能寫「已繳清」 */
   protected readonly moreLabel = computed(() =>
@@ -191,10 +207,13 @@ export class PaymentsPage implements OnInit {
     return dueTag(invoice, this.today());
   }
 
-  protected copyAccount(text: string): void {
+  protected copyAccount(text: string, what = '帳戶資訊'): void {
     navigator.clipboard
       .writeText(text)
-      .then(() => this.copiedText.set(text))
+      .then(() => {
+        this.copiedText.set(text);
+        this.copiedWhat.set(what);
+      })
       .catch(() =>
         this.messageService.add({
           severity: 'warn',
@@ -248,7 +267,9 @@ export class PaymentsPage implements OnInit {
         this.counts.set(res.meta.counts);
         this.overdueSince.set(res.meta.overdueSince);
         this.nextDue.set(res.meta.nextDue);
-        this.termPaid.set(res.meta.term?.paid ?? null);
+        this.term.set(
+          res.meta.term ? { name: res.meta.term.name, paid: res.meta.term.paid } : null,
+        );
         this.paymentInfo.set(res.meta.paymentInfo);
         this.contacts.set(res.meta.contacts);
         this.currentPage.set(page);

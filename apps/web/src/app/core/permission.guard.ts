@@ -4,12 +4,12 @@ import { unauthenticatedRedirect } from './auth.guard';
 import { AuthService } from './auth.service';
 
 export function permissionGuard(permission: string): CanActivateFn {
-  const guard: CanActivateFn = async () => {
+  const guard: CanActivateFn = async (_route, state) => {
     const auth = inject(AuthService);
     const router = inject(Router);
 
     if (!(await auth.isAuthenticatedWhenReady())) {
-      return unauthenticatedRedirect(auth, router);
+      return unauthenticatedRedirect(auth, router, state.url);
     }
 
     // Check if user has the required permission

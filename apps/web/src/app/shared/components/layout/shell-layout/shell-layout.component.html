@@ -136,9 +136,11 @@
       手機整頁表單（.form-page，#2396 L4）也不加：表單的底部列 sticky 要黏到捲動容器底，內距會讓它浮起來。
       手機有停靠列（page-actions，position: fixed 貼底）時，底部留出它的高度，不然最後一列被蓋住。
       這條原本在 styles.css，T4 把它包進 legacy layer 之後就輸給元件樣式、一直沒生效。
+      overflow-x-hidden（#2735）：只寫 overflow-y-auto 時 x 會被算成 auto，任何一列撐破就讓 main 橫捲、
+      整片內容被推走（頂欄不動）。hidden＝使用者不能橫捲；要橫捲的東西（表格等）在自己的容器裡捲。
     -->
     <main
-      class="shell-content @container/shell-content flex flex-1 flex-col overflow-y-auto bg-zinc-50 has-[app-page-open,.form-page]:bg-white not-has-[app-page-open,.form-page]:p-3 not-has-[app-page-open,.form-page]:pb-[calc(8px+env(safe-area-inset-bottom,0px))] not-has-[app-page-open,.form-page]:sm:p-8 max-[640.02px]:has-[.page-actions\_\_dock]:pb-(--tray-clearance)"
+      class="shell-content @container/shell-content flex flex-1 flex-col overflow-x-hidden overflow-y-auto bg-zinc-50 has-[app-page-open,.form-page]:bg-white not-has-[app-page-open,.form-page]:p-3 not-has-[app-page-open,.form-page]:pb-[calc(8px+env(safe-area-inset-bottom,0px))] not-has-[app-page-open,.form-page]:sm:p-8 max-[640.02px]:has-[.page-actions\_\_dock]:pb-(--tray-clearance)"
       (scroll)="onScroll($event)"
     >
       <router-outlet />
