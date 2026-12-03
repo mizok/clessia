@@ -103,7 +103,7 @@
         >{{ c.phone }}</a
       >
       @if (c.businessHours) {
-        <span data-testid="how-hours">· {{ c.businessHours }}</span>
+        <span class="ml-1" data-testid="how-hours">· {{ c.businessHours }}</span>
       }
     </p>
   }
@@ -189,6 +189,7 @@
         <!-- H4：說原因、給重試；C 與 D 照常（全家摘要是另一支） -->
         <app-load-failed
           class="mt-6 block"
+          compact
           description="沒有讀到帳單，可能是連線問題"
           (retry)="retry()"
         />
@@ -221,7 +222,7 @@
             #howTitle
             id="payments-how"
             tabindex="-1"
-            class="m-0 border-b border-surface-border pb-3 text-2xl leading-tight font-bold tracking-[-0.025em] outline-none wide:text-3xl"
+            class="m-0 scroll-mt-28 border-b border-surface-border pb-3 text-2xl leading-tight font-bold tracking-[-0.025em] outline-none wide:text-3xl"
           >
             怎麼繳
           </h2>
@@ -265,18 +266,21 @@
                   >
                     {{ copiedText() === info.text ? '已複製' : '複製全部' }}
                   </button>
+                  <!-- D6：只有一種帳戶時才有（多種不知道該轉哪個），跟帳號同一列 -->
+                  @if (h.copyAmount; as amount) {
+                    <button
+                      type="button"
+                      class="payments__copy min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 tabular-nums"
+                      data-testid="copy-amount"
+                      (click)="copy('' + amount, '金額')"
+                    >
+                      {{
+                        copiedText() === '' + amount ? '已複製' : '複製金額 ' + (amount | number)
+                      }}
+                    </button>
+                  }
                 </div>
               </div>
-            }
-            @if (h.copyAmount; as amount) {
-              <button
-                type="button"
-                class="payments__copy mt-2 min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 tabular-nums"
-                data-testid="copy-amount"
-                (click)="copy('' + amount, '金額')"
-              >
-                {{ copiedText() === '' + amount ? '已複製' : '複製金額 ' + (amount | number) }}
-              </button>
             }
             <p class="m-0 mt-4 text-md text-zinc-700" data-testid="how-after">
               繳完請把轉帳截圖或帳號末五碼告訴補習班櫃檯，確認後這裡會更新{{

@@ -68,9 +68,15 @@ export function voidedOn(invoice: ParentInvoice): string | null {
   return invoice.voidedAt ? taipeiDateString(Date.parse(invoice.voidedAt)) : null;
 }
 
-/** 列的主行（PP2）：班名（去重）；沒有就退回項目種類（餐費、堂數包…） */
+/**
+ * 列的主行（PP2）：班名（去重）；沒有就退回項目種類（餐費、堂數包…）。
+ * 調整項（退費、減免）不進標題 ——「國二數學 A 班、調整」讀起來像兩個班；整張只有調整項時才寫「調整」
+ */
 export function invoiceTitle(invoice: ParentInvoice): string {
-  const names = invoice.items.map((i) => i.className ?? INVOICE_ITEM_TYPE_LABELS[i.type]);
+  const main = invoice.items.filter((i) => i.type !== 'adjustment');
+  const names = (main.length ? main : invoice.items).map(
+    (i) => i.className ?? INVOICE_ITEM_TYPE_LABELS[i.type],
+  );
   return [...new Set(names)].join('、');
 }
 

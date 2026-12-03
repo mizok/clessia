@@ -101,6 +101,14 @@ describe('invoiceTitle／invoicePeriodLabel', () => {
     expect(
       invoiceTitle(invoice({ items: [item(), item({ className: null, type: 'meal' })] })),
     ).toBe('國二數學 A 班、餐費');
+    expect(
+      invoiceTitle(
+        invoice({ items: [item(), item({ type: 'adjustment', className: null, amount: -2400 })] }),
+      ),
+    ).toBe('國二數學 A 班');
+    expect(
+      invoiceTitle(invoice({ items: [item({ type: 'adjustment', className: null })] })),
+    ).toBe('調整');
   });
   it('月繳「11 月學費」；期繳「{期間名}學費」（Q3）；超過兩種「X 等 N 項」', () => {
     expect(invoicePeriodLabel(invoice())).toBe('11 月學費');
