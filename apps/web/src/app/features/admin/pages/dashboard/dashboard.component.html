@@ -1,22 +1,19 @@
 <!--
-  A6 版（#991、#1314 D）：色面（機構名＋一句話）→ 灰工具列 → 待處理 → 主段 → 灰摺疊列。
-  稿最後的「臨時狀況？」（A6 .quick）三個入口不放（使用者 11-06，#2396；#2242 拿掉、#2246 放回過）。
-  主段：日到班＝「該到沒到，先打給家長」；逐堂點名＝今日課表（A6 只畫了日到班的形狀）。
+  規格 kb/wiki/specs/admin/dashboard.md（#2735 重做第二頁）：色面 → 灰工具列 → 待處理 → 主段 → 灰摺疊列。
+  狀態編號（AD1、C1、D-D4…）都是規格的。
 -->
-<!-- 標題是補習班名稱：使用者 10-23 說這一行不要文字替換動畫；副行（今日摘要）照舊播 -->
 <app-page-open [subLarge]="!!campusName()" [titleSwap]="false">
   <ng-container openTitle>
     @if (orgName(); as name) {
       {{ name }}
       @if (campusName(); as campus) {
-        <!-- A6 `.open__branch`：桌機同行 18px、左距 12。手機不畫（#2651 N-1：頂欄已有分校名，色面同屏講兩次） -->
+        <!-- A6 `.open__branch`：桌機同行；手機不畫（#2651） -->
         <span
           class="mt-1 hidden text-base font-semibold tracking-normal text-band-ink-muted wide:mt-0 wide:ml-3 wide:inline-block wide:text-xl"
           >{{ campus }}</span
         >
       }
     } @else {
-      <!-- 骨架而不是「載入中」三個字：色面是整頁最顯眼的位置，一行字在那個尺寸下讀起來像內容 -->
       <span
         class="skeleton skeleton--on-band inline-block h-[1em] w-[min(100%,10ch)] rounded-sm align-middle"
         data-testid="band-skeleton"
@@ -24,51 +21,36 @@
       ></span>
     }
   </ng-container>
+  <!-- 每分鐘重算，不放 live region -->
   <ng-container openSub>
-    @if (todayHeadline(); as head) {
-      {{ head }}
-    } @else if (sessionsFailed()) {
-      今日課表讀取失敗。
-    }
+    <span data-testid="headline">{{ headline() ?? '' }}</span>
   </ng-container>
 </app-page-open>
 
-<!-- 灰工具列：這頁在講哪一天幾點＋櫃台動作（A6 .tbar；手機＝浮起托盤） -->
+<!-- B 灰工具列：手機只放時刻（D8），兩顆鈕在底部托盤 -->
 <div class="bg-zinc-100">
-  <div class="page-wrap flex min-h-16 flex-wrap items-center gap-x-4 gap-y-2 py-3">
-    <!-- A6 `.tbar__txt strong`：手機 13、桌機 14 -->
+  <div
+    class="page-wrap flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 py-2 wide:min-h-16 wide:py-3"
+  >
     <p class="m-0 text-md text-zinc-900 tabular-nums wide:text-base" data-testid="today-label">
       <strong class="font-semibold">{{ todayLabel() }}</strong>
     </p>
-    @if (canPhoneLeave() && checkinDisabled() && !nobodyExpected()) {
-      <!-- #2621 C-25／#2680：代刷鈕不畫時，為什麼不用代刷寫在這一行（讀屏讀得到）。
-           #2651 N-2：今天沒人要來時帶上已講原因，這裡不再說一次 -->
-      <p class="m-0 text-md text-zinc-600" data-testid="checkin-disabled-reason">
-        {{ checkinDisabledReason() }}，不用代刷
-      </p>
-    }
-    @if (canPhoneLeave()) {
-      <!--
-        桌機（A6）：兩顆都是白底框次要鈕，不是「次要＋橘主要」；手機是托盤（次要＋橘主要）。
-        所以標頭的主要／次要都關掉（primaryOnDesktop／secondaryOnDesktop），改投影兩顆，
-        用 `min-[640.02px]` 與托盤互斥（page-actions 的同一個斷點）。順序同稿：代刷、請假。
-      -->
+    @if (canOperate()) {
       <app-page-actions
         class="ml-auto"
         [primary]="leavePrimary"
-        [secondary]="leaveSecondary()"
+        [secondary]="checkinSecondary()"
         [primaryOnDesktop]="false"
         [secondaryOnDesktop]="false"
         (primaryClick)="openPhoneLeave()"
-        (secondaryClick)="openCheckinStation()"
+        (secondaryClick)="openCheckinDesk()"
       >
-        <!-- #2680：沒對象時不畫（不留停用鈕），原因在色面或灰帶那一行 -->
-        @if (!checkinDisabled()) {
+        @if (showCheckin()) {
           <button
             type="button"
             class="tbar-control hidden cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 min-[640.02px]:inline-flex"
             data-testid="desktop-checkin"
-            (click)="openCheckinStation()"
+            (click)="openCheckinDesk()"
           >
             <i class="pi pi-check text-lg" aria-hidden="true"></i>櫃台代刷到班
           </button>
@@ -86,13 +68,11 @@
   </div>
 </div>
 
+<!-- 寫入結果念一次（D 段「寫入結果」） -->
+<p class="sr-only" role="status" data-testid="announcer">{{ announcement() }}</p>
+
+<!-- 手機底部留白＝托盤高（②） -->
 <div class="page-wrap flex flex-col gap-10 pt-6 pb-28 wide:gap-12 wide:pt-8 wide:pb-32">
-  <!--
-    登記請假是彈窗（#2037，使用者 10-24：不要 inline 展開；a6-adoption-rules R5）。原生 <dialog> showModal：
-    桌機置中、≤860 貼底抽屜（#2290 統一版型：白底、由下滑入），有遮罩、Esc 關。
-    outline-none：showModal 把焦點放在 <dialog> 本身時 WebKit 會在整個外框畫焦點圈（#2004 同類）；
-    dialog 不是可操作的控制項，裡面的按鈕、輸入各自有焦點圈。
-  -->
   <dialog
     #phoneLeaveDialog
     class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(var(--dlg-w-md),calc(100%-32px))] rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] outline-none backdrop:bg-[rgb(26_22_20/40%)] max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:m-0 max-wide:max-h-[calc(100%-24px)] max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:rounded-t-xl max-wide:bg-(--sheet-bg)"
@@ -103,16 +83,15 @@
     @if (phoneLeaveOpen()) {
       <app-phone-leave
         id="dashboard-phone-leave"
-        [rosterAvailable]="!isDailyCheckin()"
+        [rosterAvailable]="!isDaily() && canOperate()"
         [presetStudentId]="phoneLeaveStudentId()"
-        (completed)="loadToday()"
+        (completed)="leaveCompleted($event)"
         (rosterRequested)="openRosterFromPhoneLeave($event)"
         (closed)="closePhoneLeave()"
       />
     }
   </dialog>
 
-  <!-- 櫃台代刷到班（#2314，A6 forms.checkin）：外框同登記請假 -->
   <dialog
     #checkinDeskDialog
     class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(var(--dlg-w-md),calc(100%-32px))] rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] outline-none backdrop:bg-[rgb(26_22_20/40%)] max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:m-0 max-wide:max-h-[calc(100%-24px)] max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:rounded-t-xl max-wide:bg-(--sheet-bg)"
@@ -122,84 +101,92 @@
   >
     @if (checkinDeskOpen()) {
       <app-checkin-desk
-        [candidates]="checkinCandidates()"
-        [busy]="boardBusy() !== null"
-        [error]="checkinDeskError()"
-        [overlayHost]="checkinDeskDialog"
-        (submitted)="checkInFromDesk($event)"
+        [rows]="deskRows()"
+        [pendingId]="boardBusy()"
+        [errors]="deskErrors()"
+        (checkIn)="deskCheckIn($event)"
+        (undo)="deskUndo($event)"
         (closed)="closeCheckinDesk()"
       />
     }
   </dialog>
 
-  <!--
-    待處理＋主段包成一塊、從第一幀就在（#1859 第 4 張）：主段在資料回來前是骨架，回來後換成
-    課表或「該到沒到」、往往一下長高上千 px（手機）—— appHeightFollow 讓它滑過去，下面的摺疊列跟著滑。
-    不能各自包：待處理是資料回來才出現的，appHeightFollow 刻意不滑「從 0 長出來」。
-  -->
   <div appHeightFollow>
     <div class="flex flex-col gap-10 wide:gap-12">
-      @if (todoCards().length > 0) {
-        <section aria-labelledby="dashboard-todo-title">
-          <h2 id="dashboard-todo-title" class="sr-only">待處理</h2>
+      <!-- C 待處理：看得到的項目是 0 個就整區不畫 -->
+      @if (todoRows().length > 0) {
+        <section aria-labelledby="dashboard-todo-title" data-testid="todo">
+          <h2 id="dashboard-todo-title" class="m-0 mb-2 text-md font-semibold text-zinc-600">
+            待處理
+          </h2>
           <ul class="m-0 list-none border-t border-zinc-900 p-0">
-            @for (card of todoCards(); track card.label) {
+            @for (row of todoListed(); track row.key) {
               <li>
-                @if (card.value === 'error') {
-                  <!-- #2621 C-29：讀不到的那一格說是哪個數字、給重試（連結裡放不了按鈕，整列換掉） -->
+                @if (row.value === 'error') {
                   <div class="border-b border-surface-border" data-testid="todo-failed">
                     <app-load-failed
                       compact
-                      [description]="'沒有讀到「' + card.label + '」的數字，可能是連線問題'"
-                      (retry)="retryTodo()"
+                      [description]="'沒有讀到「' + row.label + '」的數字，可能是連線問題'"
+                      (retry)="retryTodo(row.key)"
                     />
                   </div>
                 } @else {
                   <a
                     class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4 text-zinc-900 no-underline hover:[&_[data-label]]:underline hover:[&_[data-label]]:underline-offset-4"
                     data-testid="todo-row"
-                    [routerLink]="card.routerLink"
-                    [queryParams]="card.queryParams ?? {}"
+                    [routerLink]="row.routerLink"
+                    [queryParams]="row.queryParams ?? {}"
                   >
-                    <!-- #2651 N-1：字級低於主段標題（2xl／3xl），首屏主角是今天的事，不是累積的數字 -->
-                    <span
-                      class="min-w-[2ch] text-xl leading-none wide:text-2xl font-bold tracking-[-0.03em] tabular-nums"
-                      [class.text-zinc-500]="card.value === 0"
-                      data-testid="todo-value"
-                    >
-                      @if (card.value === null) {
-                        <span
-                          class="p-skeleton inline-block h-[1em] w-[2ch] rounded-sm align-middle"
-                          data-testid="value-skeleton"
-                          aria-hidden="true"
-                        ></span>
-                        <span class="sr-only">載入中</span>
-                      } @else {
-                        <!-- 數字換了就從下方淡入（#1641 項 6）；從載入中變成有值不算 -->
-                        <span [appValueArrive]="card.value">{{ card.value }}</span>
-                      }
+                    <span class="flex items-baseline gap-1.5">
+                      <span
+                        class="min-w-[2ch] text-xl leading-none font-bold tracking-[-0.03em] tabular-nums wide:text-2xl"
+                        data-testid="todo-value"
+                      >
+                        @if (row.value === null) {
+                          <span
+                            class="p-skeleton inline-block h-[1em] w-[2ch] rounded-sm align-middle"
+                            data-testid="value-skeleton"
+                            aria-hidden="true"
+                          ></span>
+                          <span class="sr-only">載入中</span>
+                        } @else {
+                          <span [appValueArrive]="row.value">{{ row.value }}</span>
+                        }
+                      </span>
+                      <span class="text-md text-zinc-700">{{ row.unit }}</span>
                     </span>
                     <span class="min-w-0">
-                      <span class="block text-lg font-semibold" data-label>{{ card.label }}</span>
-                      @if (card.sub) {
-                        <span class="block text-md text-zinc-600">{{ card.sub }}</span>
+                      <span class="block text-lg font-semibold" data-label>{{ row.label }}</span>
+                      @if (row.sub) {
+                        <span class="block text-md text-zinc-600">{{ row.sub }}</span>
                       }
                     </span>
                     <span
                       class="ml-auto flex items-center gap-1.5 text-md font-semibold whitespace-nowrap"
                     >
-                      前往 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+                      {{ row.action }} <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
                     </span>
                   </a>
                 }
               </li>
             }
           </ul>
+          @if (todoTail(); as tail) {
+            <p class="m-0 pt-3 text-md text-zinc-600" data-testid="todo-tail">{{ tail }}</p>
+          }
         </section>
       }
 
-      @if (todaySessionList() === null) {
-        <!-- 還不知道是日到班還是逐堂點名：先放段標＋列的骨架，兩種主段都是這個形狀 -->
+      <!-- D 主段 -->
+      @if (workbenchFailed()) {
+        <section aria-label="今天的課" data-testid="main-failed">
+          <app-load-failed
+            compact
+            description="沒有讀到今天的課，可能是連線問題"
+            (retry)="retryWorkbench()"
+          />
+        </section>
+      } @else if (sessions() === null) {
         <section aria-label="今日作業載入中">
           <div class="border-b border-surface-border pb-3" aria-hidden="true">
             <span class="block text-2xl leading-tight font-bold wide:text-3xl"
@@ -208,34 +195,36 @@
           </div>
           <app-skeleton label="今日作業載入中" [count]="3" />
         </section>
-      } @else if (isDailyCheckin() && cancelledToday().length > 0 && nobodyExpected()) {
-        <!-- #2651 N-2：全部停課的日子，主段是「停了哪幾堂」（帶上那句是唯一說「沒事」的地方） -->
+      } @else if (allCancelled()) {
+        <!-- D-D5／D-P2：兩種模式同一個形狀；不寫任何通知狀態 -->
         <section aria-labelledby="dashboard-main-title" data-testid="cancelled-today">
           <div class="border-b border-surface-border pb-3">
             <h2
               id="dashboard-main-title"
               class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] text-zinc-900 wide:text-3xl"
             >
-              今天停的 {{ cancelledToday().length }} 堂
+              今天停的課
             </h2>
           </div>
           <ul class="m-0 list-none p-0">
-            @for (session of cancelledToday(); track session.sessionId) {
-              <li
-                class="grid min-h-11 grid-cols-[52px_minmax(0,1fr)] items-center gap-4 border-b border-surface-border py-3"
-                data-testid="cancelled-row"
-              >
-                <span class="text-md font-bold text-zinc-900 tabular-nums">{{
-                  session.startTime
-                }}</span>
-                <span class="min-w-0">
-                  <span class="block text-base font-semibold text-zinc-900">{{
-                    session.className
-                  }}</span>
-                  <span class="mt-0.5 block text-sm text-zinc-600"
-                    >{{ session.courseName }} · {{ session.teacherName }}</span
-                  >
-                </span>
+            @for (row of cancelledRows(); track row.session.sessionId) {
+              <li class="border-b border-surface-border">
+                <a
+                  class="grid min-h-11 grid-cols-[52px_minmax(0,1fr)] items-center gap-4 py-3 text-zinc-900 no-underline hover:bg-zinc-50"
+                  data-testid="cancelled-row"
+                  [routerLink]="[changesRoute]"
+                >
+                  <span class="text-md font-bold tabular-nums">{{ row.session.startTime }}</span>
+                  <span class="min-w-0">
+                    <span class="block text-base font-semibold">{{ row.session.className }}</span>
+                    <span class="mt-0.5 block text-sm text-zinc-600"
+                      >{{ subline(row.session)
+                      }}{{
+                        row.reason ? (subline(row.session) ? ' · ' : '') + row.reason : ''
+                      }}</span
+                    >
+                  </span>
+                </a>
               </li>
             }
           </ul>
@@ -246,172 +235,192 @@
             到課表看異動 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
           </a>
         </section>
-      } @else if (isDailyCheckin() && !nobodyExpected()) {
-        <!--
-      **日到班的機構，主段是「該到沒到」而不是課表。** 晨間視角是「誰該到沒到、打給誰」。
-      只列第一堂已經開始的人；還沒到上課時間的在下面的到班名冊裡。
-      設計見 kb/wiki/architecture/today-workbench.md。
-    -->
-        <section aria-labelledby="dashboard-main-title">
-          <div class="border-b border-surface-border pb-3">
-            <!-- #2621 C-02：沒人該到沒到時不佔主位，標題降成一行灰字（h2 留給讀屏的段落清單） -->
-            <h2
-              appTextSwap
-              id="dashboard-main-title"
-              class="m-0"
-              [class]="
-                missingRows().length > 0
-                  ? 'text-2xl leading-tight font-bold tracking-[-0.025em] text-zinc-900 wide:text-3xl'
-                  : 'text-base font-normal text-zinc-600'
-              "
-            >
-              @if (unsettledCount() > 0) {
-                該到沒到的 {{ unsettledCount() }} 位，先打給家長
-              } @else if (missingRows().length > 0) {
-                該到沒到的都處理好了
-              } @else if (someNotYet()) {
-                現在沒有該到沒到的人。課開始後還沒掃碼的學生會出現在這裡。
-              } @else {
-                現在沒有該到沒到的人。
-              }
-            </h2>
-          </div>
-
-          @if (boardError(); as message) {
-            <p
-              class="m-0 pt-4 text-md font-semibold text-error-700"
-              role="alert"
-              data-testid="board-error"
-            >
-              {{ message }}
-            </p>
-          }
-
-          @for (row of missingRows(); track row.student.studentId) {
-            <article
-              [style.view-transition-name]="'missing-' + row.student.studentId"
-              class="vt-row grid gap-x-8 gap-y-1 border-b border-surface-border py-5 wide:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)_auto] wide:items-center wide:gap-y-2 wide:py-6"
-              data-testid="call-row"
-              [class.settled]="row.contactedAt !== null || row.arrivedAt !== null"
-            >
+      } @else if (noSessions()) {
+        <!-- D-D6：不加標題（色面已講） -->
+        <section
+          aria-label="今天沒有排課"
+          class="flex flex-col items-center py-8 text-center"
+          data-testid="quiet-day"
+        >
+          <img
+            class="mb-4 size-18 wide:size-24"
+            src="/illustrations/empty/quiet-day-256.png"
+            srcset="/illustrations/empty/quiet-day-512.png 2x"
+            alt=""
+            decoding="async"
+          />
+          @if (nextSessionText(); as next) {
+            @if (next === 'none') {
+              <p class="m-0 text-base text-zinc-700" data-testid="next-session">
+                接下來兩週也沒有課。
+              </p>
               <a
-                class="inline-flex min-h-11 items-center text-2xl leading-[1.1] font-bold tracking-[-0.03em] no-underline hover:underline hover:decoration-2 hover:underline-offset-4 wide:text-3xl"
-                [class.text-zinc-600]="row.contactedAt !== null || row.arrivedAt !== null"
-                [class.text-zinc-900]="row.contactedAt === null && row.arrivedAt === null"
-                data-testid="call-name"
-                [routerLink]="[studentRoute.replace(':id', row.student.studentId)]"
-                >{{ row.student.studentName }}</a
+                class="mt-2 inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
+                [routerLink]="[coursesRoute]"
               >
-              <div>
-                <p
-                  class="m-0 text-base font-semibold tabular-nums wide:text-lg"
-                  [class.text-zinc-600]="row.contactedAt !== null || row.arrivedAt !== null"
-                >
-                  {{ row.student.firstSession?.startTime }}
-                  {{ row.student.firstSession?.className }}
-                </p>
-                <!-- A6 .call__why > .tag.tag--error（a6.css:642 拿掉底色與左右 padding）：12px、行高 1.4（#2264） -->
-                <p class="mt-2 mb-0" data-testid="call-why">
-                  @if (row.arrivedAt; as at) {
-                    <!-- A6 dashboard.html 代刷後：.tag.tag--ok「HH:mm 到班 · 櫃台代刷」（#2314） -->
-                    <span
-                      class="inline-flex items-center gap-1 rounded-full py-0.5 pr-2 text-sm leading-[1.4] font-semibold whitespace-nowrap text-success-600"
-                      data-testid="call-arrived"
-                      ><i class="pi pi-check text-sm" aria-hidden="true"></i>{{ at }} 到班 ·
-                      櫃台代刷</span
-                    >
-                  } @else {
-                    <span
-                      class="inline-flex items-center gap-1 rounded-full py-0.5 text-sm leading-[1.4] font-semibold whitespace-nowrap text-error-700"
-                      ><i class="pi pi-exclamation-circle text-sm" aria-hidden="true"></i
-                      >{{ row.text }}</span
-                    >
-                  }
-                </p>
-              </div>
-              <div class="hidden wide:block">
-                @if (row.parent; as parent) {
-                  <p class="m-0 text-md text-zinc-600">
-                    {{ parentLabel(parent) }}
-                  </p>
-                  @if (parent.phone) {
-                    <a
-                      class="flex min-h-11 items-center text-xl font-semibold tracking-[-0.01em] text-zinc-900 tabular-nums underline decoration-zinc-300 underline-offset-4"
-                      data-testid="call-phone"
-                      [href]="'tel:' + parent.phone"
-                      >{{ parent.phone }}</a
-                    >
-                  } @else {
-                    <p class="m-0 text-md text-zinc-600">沒有留電話</p>
-                  }
-                } @else {
-                  <p class="m-0 text-md text-zinc-600">還沒登記家長</p>
-                }
-              </div>
-              <!-- 代刷後動作收掉（A6 .call__act 清空）：這裡空了，連點的第二下不會落到別人的鈕上 -->
-              <div
-                class="mt-3 flex flex-wrap items-center gap-2 wide:mt-0"
-                [class.hidden]="row.arrivedAt !== null"
-                data-testid="call-actions"
-              >
-                @if (row.contactedAt; as at) {
-                  <span
-                    class="inline-flex min-h-11 items-center text-md font-semibold text-zinc-600"
-                    data-testid="contacted"
-                    >已聯絡 {{ at }}</span
-                  >
-                } @else {
-                  <!--
-                    #2621 C-04：撥號跟「記下已聯絡」分開。撥出去不等於聯絡到（沒接、轉語音），
-                    原本一點撥號就寫聯絡紀錄；現在撥號只撥，聯絡到了才按「記下已聯絡」
-                  -->
-                  @if (row.parent?.phone; as phone) {
-                    <a
-                      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-accent-vivid px-4 text-base font-semibold whitespace-nowrap text-zinc-900 no-underline hover:bg-accent-vivid-2 wide:h-9 wide:text-md"
-                      data-testid="call-action"
-                      [href]="'tel:' + phone"
-                    >
-                      <i class="pi pi-phone text-lg" aria-hidden="true"></i>
-                      <span class="hidden wide:inline">打電話</span>
-                      <span class="wide:hidden tabular-nums"
-                        >打給{{ parentLabel(row.parent) }} {{ phone }}</span
-                      >
-                    </a>
-                  }
-                  <button
-                    type="button"
-                    class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 wide:text-md"
-                    data-testid="record-contact"
-                    [disabled]="boardBusy() !== null"
-                    (click)="recordCall(row.student)"
-                  >
-                    <i class="pi pi-check text-lg" aria-hidden="true"></i>記下已聯絡
-                  </button>
-                }
-                <button
-                  type="button"
-                  class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 wide:text-md"
-                  data-testid="leave-action"
-                  [disabled]="!canPhoneLeave()"
-                  (click)="openPhoneLeave(row.student.studentId)"
-                >
-                  <i class="pi pi-file-edit text-lg" aria-hidden="true"></i>登記請假
-                </button>
-                <button
-                  type="button"
-                  class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9 wide:text-md"
-                  data-testid="board-action"
-                  [disabled]="boardBusy() !== null"
-                  (click)="checkIn(row.student)"
-                >
-                  代刷到班
-                </button>
-              </div>
-            </article>
+                到課程頁看開課班 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+              </a>
+            } @else {
+              <p class="m-0 text-base text-zinc-700 tabular-nums" data-testid="next-session">
+                {{ next }}
+              </p>
+            }
           }
         </section>
-      } @else if (!isDailyCheckin()) {
-        <!-- 日到班、今天沒人要來（又不是全停課）走不到這裡：主段整段不畫，色面已講原因（#2651 N-2） -->
+      } @else if (isDaily()) {
+        @if (missingRows().length > 0) {
+          <section aria-labelledby="dashboard-main-title">
+            <div class="border-b border-surface-border pb-3">
+              <h2
+                appTextSwap
+                id="dashboard-main-title"
+                class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] text-zinc-900 wide:text-3xl"
+              >
+                @if (unsettledCount() > 0) {
+                  該到沒到的 {{ unsettledCount() }} 位，先打給家長
+                } @else {
+                  該到沒到的都處理好了
+                }
+              </h2>
+            </div>
+            @if (boardError(); as message) {
+              <p class="m-0 pt-4 text-md font-semibold text-error-700" data-testid="board-error">
+                {{ message }}
+              </p>
+            }
+            @for (row of missingRows(); track row.student.studentId) {
+              <article
+                [style.view-transition-name]="'missing-' + row.student.studentId"
+                class="vt-row grid gap-x-8 gap-y-1 border-b border-surface-border py-5 wide:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)_auto] wide:items-center wide:gap-y-2 wide:py-6"
+                data-testid="call-row"
+              >
+                <a
+                  class="inline-flex min-h-11 items-center text-2xl leading-[1.1] font-bold tracking-[-0.03em] no-underline hover:underline hover:decoration-2 hover:underline-offset-4 wide:text-3xl"
+                  [class.text-zinc-600]="row.done !== null"
+                  [class.text-zinc-900]="row.done === null"
+                  data-testid="call-name"
+                  [routerLink]="studentLink(row.student.studentId)"
+                  >{{ row.student.studentName }}</a
+                >
+                <div>
+                  <p
+                    class="m-0 text-base font-semibold tabular-nums wide:text-lg"
+                    [class.text-zinc-600]="row.done !== null"
+                  >
+                    {{ row.student.firstSession?.startTime }}
+                    {{ row.student.firstSession?.className }}
+                  </p>
+                  <p class="mt-2 mb-0 text-sm leading-[1.4] font-semibold" data-testid="call-why">
+                    @if (row.done; as done) {
+                      <span
+                        [class.text-success-600]="!done.startsWith('已登記請假')"
+                        [class.text-zinc-600]="done.startsWith('已登記請假')"
+                        data-testid="call-done"
+                        >{{ done }}</span
+                      >
+                    } @else {
+                      <span class="text-error-700"
+                        ><i class="pi pi-exclamation-circle mr-1 text-sm" aria-hidden="true"></i
+                        >{{ row.text }}</span
+                      >
+                    }
+                  </p>
+                </div>
+                <div class="hidden wide:block">
+                  @if (row.parent; as parent) {
+                    @if (parent.phone) {
+                      <p class="m-0 text-md text-zinc-600">{{ parentLabel(parent) }}</p>
+                      <a
+                        class="flex min-h-11 items-center text-xl font-semibold tracking-[-0.01em] text-zinc-900 tabular-nums underline decoration-zinc-300 underline-offset-4"
+                        data-testid="call-phone"
+                        [href]="'tel:' + parent.phone"
+                        >{{ parent.phone }}</a
+                      >
+                    } @else {
+                      <p class="m-0 text-md text-zinc-600">{{ parentLabel(parent) }}沒有留電話</p>
+                    }
+                  } @else {
+                    <p class="m-0 text-md text-zinc-600">還沒登記家長</p>
+                  }
+                </div>
+                <!-- 處理過：整組收掉（連點第二下不落到下一位，#2314） -->
+                @if (row.done === null) {
+                  <div
+                    class="mt-3 flex flex-wrap items-center gap-2 wide:mt-0"
+                    data-testid="call-actions"
+                  >
+                    @if (row.parent?.phone; as phone) {
+                      <!-- 手機：撥過之後撥號換成「記下已聯絡」；已聯絡時撥號回來。桌機：已聯絡時換成灰字 -->
+                      <a
+                        class="h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-accent-vivid px-4 text-base font-semibold whitespace-nowrap text-zinc-900 no-underline hover:bg-accent-vivid-2 max-wide:w-full wide:h-9 wide:text-md"
+                        [class]="dialClass(row)"
+                        data-testid="call-action"
+                        [href]="'tel:' + phone"
+                        (click)="dial(row.student.studentId)"
+                      >
+                        <i class="pi pi-phone text-lg" aria-hidden="true"></i>
+                        <span class="hidden wide:inline">打電話</span>
+                        <span class="tabular-nums wide:hidden"
+                          >打給{{ parentLabel(row.parent) }} {{ phone }}</span
+                        >
+                      </a>
+                    }
+                    @if (row.contactedAt; as at) {
+                      <span
+                        class="inline-flex min-h-11 items-center text-md font-semibold text-zinc-600"
+                        data-testid="contacted"
+                        >已聯絡 {{ at }}</span
+                      >
+                    } @else if (canRecordContact()) {
+                      <button
+                        type="button"
+                        class="h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:inline-flex wide:h-9 wide:text-md"
+                        [class]="recordClass(row)"
+                        data-testid="record-contact"
+                        [attr.aria-disabled]="boardBusy() !== null"
+                        (click)="recordCall(row.student)"
+                      >
+                        <i class="pi pi-check text-lg" aria-hidden="true"></i>記下已聯絡
+                      </button>
+                    }
+                    @if (canOperate()) {
+                      <button
+                        type="button"
+                        class="hidden h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex wide:h-9 wide:text-md"
+                        data-testid="leave-action"
+                        (click)="openPhoneLeave(row.student.studentId)"
+                      >
+                        <i class="pi pi-file-edit text-lg" aria-hidden="true"></i>登記請假
+                      </button>
+                      <button
+                        type="button"
+                        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:h-9 wide:text-md"
+                        data-testid="board-action"
+                        [attr.aria-disabled]="boardBusy() !== null"
+                        (click)="checkIn(row.student)"
+                      >
+                        {{ boardBusy() === row.student.studentId ? '登記中…' : '櫃台代刷到班' }}
+                      </button>
+                    }
+                  </div>
+                }
+              </article>
+            }
+          </section>
+        } @else if (rosterLine(); as line) {
+          <!-- D-D3／D-D4：一行灰字（h2 降級樣式） -->
+          <section aria-labelledby="dashboard-main-title">
+            <h2
+              id="dashboard-main-title"
+              class="m-0 border-b border-surface-border pb-3 text-base font-normal text-zinc-600"
+              data-testid="roster-line"
+            >
+              {{ line }}
+            </h2>
+          </section>
+        }
+        <!-- D-D7：名冊 0 人、全請假時主段不畫 -->
+      } @else {
         <section aria-labelledby="dashboard-main-title">
           <div
             class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3"
@@ -426,103 +435,88 @@
               class="ml-auto inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
               [routerLink]="[sessionsRoute]"
             >
-              查看全部 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+              到課表 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
             </a>
           </div>
-
-          @if (sessionsFailed()) {
-            <app-load-failed
-              compact
-              description="沒有讀到今天的課表，可能是連線問題"
-              (retry)="loadToday()"
-            />
-          } @else if (todaySessionList(); as sessions) {
-            @if (sessions.length === 0) {
-              <app-empty-state illustration="quiet-day" title="今日尚無排課" />
-            } @else {
-              <ul class="m-0 list-none p-0">
-                @for (session of sessions; track session.sessionId) {
-                  @if ($index === scheduleNowIndex()) {
-                    <!-- #2735 R4-2：逐堂也有「現在」線，跟到班名冊同一個位置判準與同一份樣子 -->
-                    <li role="presentation">
-                      <ng-container [ngTemplateOutlet]="nowLine" />
-                    </li>
-                  }
-                  <li class="border-b border-surface-border">
-                    <!--
-                  **點得了名的那幾堂整列可按，直接開點名 dialog。** 原本要走「儀表板 → 課堂管理
-                  → 找到那一堂 → 開 dialog」四步，每天重複五次。點不了的（日到班、或停課沒有
-                  eventId）維持成靜態文字 —— 不做成看起來能按卻沒反應的假 affordance。
-                -->
-                    @if (canTakeAttendance(session)) {
-                      <button
-                        type="button"
-                        class="group grid min-h-11 grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-4 py-3 w-full cursor-pointer border-0 bg-transparent text-left hover:bg-zinc-50 focus-visible:bg-zinc-50"
-                        data-testid="spine-row"
-                        [attr.data-todo]="isTodo(session) ? '' : null"
-                        (click)="openAttendance(session)"
-                      >
-                        <span
-                          class="relative text-md font-bold text-zinc-900 tabular-nums after:absolute after:top-1/2 after:-right-2 after:size-[7px] after:-translate-y-1/2 after:rounded-full after:border-2 after:border-zinc-300 after:bg-surface-card after:content-[''] group-data-todo:after:border-accent-500 group-data-todo:after:bg-accent-500"
-                          >{{ session.startTime }}</span
-                        >
-                        <span class="min-w-0">
-                          <span class="block text-base font-semibold text-zinc-900">{{
-                            session.className
-                          }}</span>
-                          <span class="mt-0.5 block text-sm text-zinc-600"
-                            >{{ session.courseName }} · {{ session.teacherName }}</span
-                          >
-                        </span>
-                        <app-status-dot [tone]="attendanceTone(session)">{{
-                          attendanceLabel(session)
-                        }}</app-status-dot>
-                      </button>
-                    } @else {
-                      <span
-                        class="group grid min-h-11 grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-4 py-3"
-                        data-testid="spine-row"
-                        [attr.data-todo]="isTodo(session) ? '' : null"
-                      >
-                        <span
-                          class="relative text-md font-bold text-zinc-900 tabular-nums after:absolute after:top-1/2 after:-right-2 after:size-[7px] after:-translate-y-1/2 after:rounded-full after:border-2 after:border-zinc-300 after:bg-surface-card after:content-[''] group-data-todo:after:border-accent-500 group-data-todo:after:bg-accent-500"
-                          >{{ session.startTime }}</span
-                        >
-                        <span class="min-w-0">
-                          <span class="block text-base font-semibold text-zinc-900">{{
-                            session.className
-                          }}</span>
-                          <span class="mt-0.5 block text-sm text-zinc-600"
-                            >{{ session.courseName }} · {{ session.teacherName }}</span
-                          >
-                        </span>
-                        <app-status-dot [tone]="attendanceTone(session)">{{
-                          attendanceLabel(session)
-                        }}</app-status-dot>
+          <ul class="m-0 list-none p-0">
+            @for (session of sessions(); track session.sessionId) {
+              @if ($index === scheduleNowIndex()) {
+                <li role="presentation"><ng-container [ngTemplateOutlet]="nowLine" /></li>
+              }
+              <li class="border-b border-surface-border">
+                @if (canOpenRow(session)) {
+                  <button
+                    type="button"
+                    class="grid min-h-11 w-full cursor-pointer grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-4 border-0 bg-transparent py-3 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 aria-disabled:cursor-progress"
+                    data-testid="spine-row"
+                    [attr.data-state]="rowState(session)"
+                    [attr.aria-label]="
+                      (rowState(session) === 'done' ? '看點名：' : '點名：') +
+                      session.startTime +
+                      ' ' +
+                      session.className +
+                      '，' +
+                      rowLabel(session)
+                    "
+                    [attr.aria-disabled]="openingSession() !== null"
+                    (click)="openAttendance(session)"
+                  >
+                    <ng-container
+                      [ngTemplateOutlet]="sessionCells"
+                      [ngTemplateOutletContext]="{ $implicit: session }"
+                    />
+                    <span class="flex items-center gap-3 whitespace-nowrap">
+                      <ng-container
+                        [ngTemplateOutlet]="rowStatus"
+                        [ngTemplateOutletContext]="{ $implicit: session }"
+                      />
+                      <span class="hidden text-md font-semibold text-zinc-900 wide:inline">
+                        @if (openingSession() === session.sessionId) {
+                          開啟中…
+                        } @else {
+                          {{ rowState(session) === 'done' ? '看點名' : '點名' }} ›
+                        }
                       </span>
-                    }
-                  </li>
+                    </span>
+                  </button>
+                  @if (openFailed() === session.sessionId) {
+                    <p class="m-0 pb-3 text-sm text-error-700" role="alert">
+                      沒能打開點名，請再試一次。
+                    </p>
+                  }
+                } @else {
+                  <span
+                    class="grid min-h-11 grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-4 py-3"
+                    data-testid="spine-row"
+                    [attr.data-state]="rowState(session)"
+                  >
+                    <ng-container
+                      [ngTemplateOutlet]="sessionCells"
+                      [ngTemplateOutletContext]="{ $implicit: session }"
+                    />
+                    <ng-container
+                      [ngTemplateOutlet]="rowStatus"
+                      [ngTemplateOutletContext]="{ $implicit: session }"
+                    />
+                  </span>
                 }
-              </ul>
+              </li>
             }
-          }
-          <!-- null（還不知道）在外層就換成骨架了：載入中不得宣稱「今日尚無排課」 -->
+          </ul>
         </section>
       }
     </div>
   </div>
 
-  <!-- 灰摺疊列（A6 .colls，#1705 共用樣式）：背景脈絡收成一列，右邊是摘要，點了才開；同一組一次只開一個 -->
+  <!-- E 灰摺疊列（A6 .colls）：同組一次只開一個 -->
   <div class="colls">
-    <!-- #2651 N-2：今天沒人要來時名冊是空列、沒東西可展開，不畫 -->
-    @if (isDailyCheckin() && !nobodyExpected()) {
+    @if (isDaily() && rosterChapters().length > 0) {
       <details class="coll" name="dashboard-colls" data-testid="coll-roster">
         <summary class="coll__sum min-h-14 wide:min-h-16">
           <span class="coll__t shrink-0">今天的到班名冊</span>
           <span appTextSwap class="coll__m">{{ rosterSummary() }}</span>
         </summary>
         <div class="coll__body">
-          <!-- 各節包一層：後面還接「今天的課表」連結，不包的話最後一節不是 last-child、底線會畫出來（#1705） -->
           <div>
             @for (chapter of rosterChapters(); track chapter.time) {
               @if (chapter.nowBefore) {
@@ -539,33 +533,35 @@
                   @for (name of chapter.classNames; track name) {
                     <p class="mt-1 mb-0 text-md font-semibold text-zinc-900">{{ name }}</p>
                   }
-                  <p class="mt-1 mb-0 text-md text-zinc-600 tabular-nums">
+                  <p
+                    class="mt-1 mb-0 text-md text-zinc-600 tabular-nums"
+                    data-testid="chapter-count"
+                  >
                     到
                     <span [appValueArrive]="chapter.arrivedCount">{{ chapter.arrivedCount }}</span
-                    >／{{ chapter.people.length }}
+                    >／{{ chapter.expectedCount }}
                   </p>
                 </div>
                 <ul class="m-0 grid list-none gap-x-6 p-0 wide:grid-cols-2">
                   @for (person of chapter.people; track person.student.studentId) {
                     <li
-                      class="flex min-h-11 items-center justify-between gap-3 py-1"
+                      class="flex min-h-11 flex-wrap items-center justify-between gap-x-3 py-1"
                       data-testid="roster-person"
                     >
                       <a
-                        class="inline-flex min-h-11 min-w-0 items-center text-base font-semibold no-underline hover:underline hover:underline-offset-4"
+                        class="inline-flex min-h-11 shrink-0 items-center text-base font-semibold no-underline hover:underline hover:underline-offset-4"
                         [class.text-error-700]="person.state === 'missing'"
                         [class.text-zinc-600]="
                           person.state === 'not_yet' || person.state === 'on_leave'
                         "
                         [class.text-zinc-900]="person.state === 'arrived'"
-                        [routerLink]="[studentRoute.replace(':id', person.student.studentId)]"
+                        [routerLink]="studentLink(person.student.studentId)"
                         >{{ person.student.studentName }}</a
                       >
                       <span class="flex items-center gap-2 text-md whitespace-nowrap tabular-nums">
                         @switch (person.state) {
                           @case ('arrived') {
                             @if (confirmingArrival() === person.arrival!.checkinId) {
-                              <!-- #2621 C-24：會刪出勤紀錄，先問；主鈕寫動詞 -->
                               <span
                                 class="flex flex-wrap items-center gap-1 whitespace-normal"
                                 role="group"
@@ -601,16 +597,20 @@
                               <span class="text-zinc-700" data-testid="arrived-at"
                                 >{{ clock(person.arrival!.checkedInAt) }} 到</span
                               >
-                              <button
-                                type="button"
-                                class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-600 underline underline-offset-[3px] hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"
-                                data-testid="cancel-arrival"
-                                [attr.aria-label]="'取消 ' + person.student.studentName + ' 的到班'"
-                                [disabled]="boardBusy() !== null"
-                                (click)="confirmingArrival.set(person.arrival!.checkinId)"
-                              >
-                                取消到班
-                              </button>
+                              @if (canOperate()) {
+                                <button
+                                  type="button"
+                                  class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-600 underline underline-offset-[3px] hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"
+                                  data-testid="cancel-arrival"
+                                  [attr.aria-label]="
+                                    '取消 ' + person.student.studentName + ' 的到班'
+                                  "
+                                  [disabled]="boardBusy() !== null"
+                                  (click)="confirmingArrival.set(person.arrival!.checkinId)"
+                                >
+                                  取消到班
+                                </button>
+                              }
                             }
                           }
                           @case ('missing') {
@@ -634,7 +634,7 @@
             class="mt-3 inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
             [routerLink]="[sessionsRoute]"
           >
-            今天的課表 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+            到課表 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
           </a>
         </div>
       </details>
@@ -643,22 +643,18 @@
     <details class="coll" name="dashboard-colls" data-testid="coll-leaves">
       <summary class="coll__sum min-h-14 wide:min-h-16">
         <span class="coll__t shrink-0">今天的請假</span>
-        <span appTextSwap class="coll__m">
-          @if (leavesFailed()) {
-            讀取失敗
-          } @else {
-            {{ leaveSummary() ?? '載入中' }}
-          }
-        </span>
+        <span appTextSwap class="coll__m" data-testid="leaves-summary">{{
+          leaveSummaryText() ?? ''
+        }}</span>
       </summary>
       <div class="coll__body">
         @if (leavesFailed()) {
           <app-load-failed
             compact
             description="沒有讀到今天的請假，可能是連線問題"
-            (retry)="loadToday()"
+            (retry)="retryLeaves()"
           />
-        } @else if (todayLeaveList(); as leaves) {
+        } @else if (leaveList(); as leaves) {
           @if (leaves.length === 0) {
             <p class="m-0 py-4 text-md text-zinc-700">今天沒有人請假</p>
           } @else {
@@ -670,9 +666,14 @@
                 >
                   <a
                     class="inline-flex min-h-11 items-center font-semibold text-zinc-900 no-underline hover:underline hover:underline-offset-4"
-                    [routerLink]="[studentRoute.replace(':id', leave.studentId)]"
+                    [routerLink]="studentLink(leave.studentId)"
                     >{{ leave.studentName }}</a
                   >
+                  @if (noClassToday(leave.studentId)) {
+                    <span class="text-sm text-zinc-600" data-testid="leave-no-class"
+                      >今天沒有課</span
+                    >
+                  }
                   <span class="ml-auto text-right text-md text-zinc-600">
                     {{ leaveSource(leave) }}
                     @if (leave.reason) {
@@ -688,18 +689,99 @@
         }
         <a
           class="mt-3 inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
-          [routerLink]="['/admin/leave']"
+          [routerLink]="[leaveRoute]"
         >
           到請假頁 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
         </a>
       </div>
     </details>
 
-    <!-- #2651 N-1：逾期帳單只在待處理那一列（數字與金額、到帳單頁篩逾期），這裡不再畫摺疊列 -->
+    @if (showChanges()) {
+      <details class="coll" name="dashboard-colls" data-testid="coll-changes">
+        <summary class="coll__sum min-h-14 wide:min-h-16">
+          <span class="coll__t shrink-0">今天的課務異動</span>
+          <span appTextSwap class="coll__m" data-testid="changes-summary">{{
+            changesSummaryText()
+          }}</span>
+        </summary>
+        <div class="coll__body">
+          @if (changesFailed()) {
+            <app-load-failed
+              compact
+              description="沒有讀到今天的課務異動，可能是連線問題"
+              (retry)="retryChanges()"
+            />
+          } @else {
+            <ul class="m-0 list-none p-0">
+              @for (c of changeList(); track c.id) {
+                <li
+                  class="border-b border-surface-border py-3 last:border-b-0"
+                  data-testid="change-item"
+                >
+                  <p class="m-0 text-base text-zinc-900">
+                    <span class="font-semibold tabular-nums"
+                      >{{ c.sessionStartTime?.slice(0, 5) }} {{ c.className }}</span
+                    >
+                    {{ c.summary }}{{ c.reason ? ' · ' + c.reason : '' }}
+                  </p>
+                  <p class="m-0 text-sm text-zinc-600 tabular-nums">
+                    {{ c.createdByName ? c.createdByName + ' · ' : '' }}{{ clock(c.createdAt) }}
+                  </p>
+                </li>
+              }
+            </ul>
+          }
+          <a
+            class="mt-3 inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
+            [routerLink]="[changesRoute]"
+          >
+            到課務異動頁 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+          </a>
+        </div>
+      </details>
+    }
   </div>
 </div>
 
-<!-- 「現在」線：到班名冊與逐堂今日課表共用（#2735 R4-2），一份樣子、一份字 -->
+<!-- 列右側狀態：未點名粗字＋ink 實心點、正在上粗字＋ink 空心點，不用橘（D6） -->
+<ng-template #rowStatus let-session>
+  @if (rowState(session) === 'overdue') {
+    <span
+      class="inline-flex items-center gap-1.5 text-md font-bold text-zinc-900"
+      data-testid="row-label"
+      ><span class="size-2 rounded-full bg-zinc-900" aria-hidden="true"></span>未點名</span
+    >
+  } @else if (rowState(session) === 'live') {
+    <span
+      class="inline-flex items-center gap-1.5 text-md font-bold text-zinc-900"
+      data-testid="row-label"
+      ><span class="size-2 rounded-full border-2 border-zinc-900" aria-hidden="true"></span
+      >正在上</span
+    >
+  } @else {
+    <app-status-dot [tone]="rowTone(session)" data-testid="row-label">{{
+      rowLabel(session)
+    }}</app-status-dot>
+  }
+</ng-template>
+
+<ng-template #sessionCells let-session>
+  <span class="text-md font-bold text-zinc-900 tabular-nums">{{ session.startTime }}</span>
+  <span class="min-w-0">
+    <span
+      class="block text-base font-semibold"
+      [class.text-zinc-900]="session.status !== 'cancelled'"
+      [class.text-zinc-500]="session.status === 'cancelled'"
+      [class.line-through]="session.status === 'cancelled'"
+      >{{ session.className }}</span
+    >
+    @if (subline(session); as sub) {
+      <span class="mt-0.5 block text-sm text-zinc-600">{{ sub }}</span>
+    }
+  </span>
+</ng-template>
+
+<!-- 「現在」線：名冊與逐堂課表共用；每分鐘重算，不放 live region -->
 <ng-template #nowLine>
   <div
     class="my-4 flex items-center gap-3 border-t border-zinc-900 pt-2 text-md font-semibold text-zinc-900"

@@ -152,7 +152,7 @@
                       } @else if (s.attendance) {
                         老師已點名：{{ ATTENDANCE_STATUS_LABELS[s.attendance] }} → 送出後改成請假
                       } @else {
-                        未點名
+                        {{ untakenLabel(s) }}
                       }
                     </span>
                   </li>

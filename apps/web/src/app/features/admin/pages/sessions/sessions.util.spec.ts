@@ -102,7 +102,7 @@ describe('parseAttendanceQueryParams', () => {
  * 型別、或這個字串化的規則而沒有同步改另一邊，這條測試會紅。
  */
 describe('跨頁契約：儀表板的 queryParams 跟課堂管理頁解出來的篩選必須語意相等', () => {
-  const NOW = new Date('2026-08-29T12:00:00');
+  const NOW = '2026-08-29';
 
   /** 複製 dashboard.component.ts 組 `StatCard.queryParams` 的那段字串化邏輯 */
   function toRouteQueryParams(query: ReturnType<typeof pendingAttendanceQuery>) {

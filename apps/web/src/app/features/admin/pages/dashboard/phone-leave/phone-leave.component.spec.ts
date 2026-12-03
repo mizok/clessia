@@ -23,6 +23,8 @@ import { accessibleName, studentInput } from '../../../../../../testing/accessib
  */
 
 const TODAY = '2026-10-01';
+/** 台北此刻；預設 15:00（14:00–15:30 那堂還在上） */
+let nowMs = Date.parse(`${TODAY}T15:00:00+08:00`);
 
 const student = (overrides: Partial<Student> = {}): Student =>
   ({
@@ -92,6 +94,7 @@ describe('PhoneLeaveComponent', () => {
   let attendanceList: ReturnType<typeof vi.fn>;
   let leaveCreate: ReturnType<typeof vi.fn>;
   let completedCount: number;
+  let completedWith: { studentId: string; createdAt: string } | undefined;
 
   function setup(
     preview: StudentDay = day(),
@@ -110,7 +113,7 @@ describe('PhoneLeaveComponent', () => {
     studentsList = vi.fn(() => of({ data: [student()], meta: {}, summary: {} }));
     studentDay = vi.fn((_id: string, date: string) => of({ data: { ...preview, date } }));
     attendanceList = vi.fn(() => of({ data: actual, meta: {} }));
-    leaveCreate = vi.fn(() => of({ id: 'leave-1' }));
+    leaveCreate = vi.fn(() => of({ id: 'leave-1', createdAt: '2026-10-01T07:12:00Z' }));
 
     TestBed.configureTestingModule({
       imports: [PhoneLeaveComponent],
@@ -119,12 +122,19 @@ describe('PhoneLeaveComponent', () => {
         { provide: StudentsService, useValue: { list: studentsList, get: preset?.get } },
         { provide: AttendanceService, useValue: { studentDay, list: attendanceList } },
         { provide: LeaveService, useValue: { create: leaveCreate } },
-        { provide: SystemClockService, useValue: { todayTaipei: signal(TODAY) } },
+        {
+          provide: SystemClockService,
+          useValue: { todayTaipei: signal(TODAY), nowEpochMs: () => nowMs },
+        },
       ],
     });
     fixture = TestBed.createComponent(PhoneLeaveComponent);
     completedCount = 0;
-    fixture.componentInstance.completed.subscribe(() => completedCount++);
+    completedWith = undefined;
+    fixture.componentInstance.completed.subscribe((e) => {
+      completedCount++;
+      completedWith = e;
+    });
     c = fixture.componentInstance as unknown as Internals;
     if (preset) fixture.componentRef.setInput('presetStudentId', preset.id);
     fixture.detectChanges();
@@ -171,6 +181,29 @@ describe('PhoneLeaveComponent', () => {
     expect(text()).toContain('已請假');
     expect(text()).toContain('國三英文');
     expect(completedCount).toBe(1);
+    // 列上「已登記請假 · HH:mm」用伺服器寫入的時間（G1），不猜
+    expect(completedWith).toEqual({ studentId: 'stu-1', createdAt: '2026-10-01T07:12:00Z' });
+  });
+
+  describe('預覽沒點名的課：上完才叫「未點名」（#2736 同一判準）', () => {
+    afterEach(() => (nowMs = Date.parse(`${TODAY}T15:00:00+08:00`)));
+    const untaken = () =>
+      day({
+        sessions: [{ ...day().sessions[0]!, attendance: null }],
+      });
+
+    it.each([
+      ['15:00（還在上）', '15:00', '還沒上'],
+      ['15:31（上完了）', '15:31', '未點名'],
+    ])('台北 %s → %s', (_label, hhmm, word) => {
+      nowMs = Date.parse(`${TODAY}T${hhmm}:00+08:00`);
+      setup(untaken());
+      c.pick(student());
+      fixture.detectChanges();
+      const row = text().slice(text().indexOf('國三數學 A'));
+      expect(row).toContain(word);
+      expect(row).not.toContain(word === '未點名' ? '還沒上' : '未點名');
+    });
   });
 
   // 預覽是另外算的 —— 不能讓預覽冒充結果
