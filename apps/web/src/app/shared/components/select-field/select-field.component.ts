@@ -107,7 +107,13 @@ export class SelectFieldComponent<T> {
   /**
    * PrimeNG 對 `appendTo` 給元素時仍用 absolutePosition —— 算的是**整份文件**的座標，
    * 但原生 modal `<dialog>` 是 fixed 定位的容器，面板會多偏移一個「容器在畫面上的位置」
-   * （#1689 通知中心發送彈窗：桌機面板掉到觸發鈕下方約 200px）。這裡換成相對容器的座標。
+   * （#1689 通知中心發送彈窗：桌機面板掉到觸發鈕下方約 200px）。
+   *
+   * 這裡把面板改成 `position: fixed`、用畫面座標，**不是**換成相對容器的 absolute 座標：
+   * absolute 的面板長在 dialog 的捲動流裡，超出 dialog 底緣就把 dialog 撐成可捲容器、面板被裁；
+   * 滑鼠移到下面的選項時 PrimeNG 把它捲進可視範圍，捲到的是 dialog，PrimeNG 看到祖先在捲就把面板關掉
+   * —— 怎麼點都選不到（儀表板櫃台代刷，擁有者回報）。fixed 的面板不算 dialog 的內容高度。
+   * 前提是 dialog 靜止時沒有 transform（`overlay-motion` 動畫結束是 `transform: none`）。
    * 手機的底部面板是 modal，不走 absolutePosition，不用換。
    *
    * 包住 overlay 的 `alignOverlay`，不是只在打開時換一次：打字篩選（>8 項，例如分校多的機構）
@@ -135,10 +141,10 @@ export class SelectFieldComponent<T> {
     const overlay = this.select().overlayViewChild;
     const el = overlay?.overlayEl as HTMLElement | undefined;
     if (container === 'body' || !el || overlay?.modal) return;
-    const rect = container.getBoundingClientRect();
-    el.style.top = `${parseFloat(el.style.top) - rect.top - window.scrollY + container.scrollTop}px`;
+    el.style.position = 'fixed';
+    el.style.top = `${parseFloat(el.style.top) - window.scrollY}px`;
     // PrimeNG 寫的是 inset-inline-start（不是 left）
-    el.style.insetInlineStart = `${parseFloat(el.style.insetInlineStart) - rect.left - window.scrollX + container.scrollLeft}px`;
+    el.style.insetInlineStart = `${parseFloat(el.style.insetInlineStart) - window.scrollX}px`;
   }
 }
 
