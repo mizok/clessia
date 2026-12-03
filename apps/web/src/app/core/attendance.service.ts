@@ -204,7 +204,7 @@ export interface CancelLeaveResult {
 
 export interface BatchAttendanceUpdate {
   eventId: string;
-  updates: { studentId: string; status: 'present' | 'absent' }[];
+  updates: { studentId: string; status: 'present' | 'absent' | 'on_leave' }[];
 }
 
 @Injectable({ providedIn: 'root' })

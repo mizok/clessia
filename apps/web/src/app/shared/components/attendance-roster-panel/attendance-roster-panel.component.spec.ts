@@ -5,8 +5,6 @@ import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dy
 import { AttendanceRosterPanelComponent } from './attendance-roster-panel.component';
 import { todayLocal } from '@shared/utils/session-time.util';
 import { AttendanceService } from '@core/attendance.service';
-import { AuthService } from '@core/auth.service';
-import { signal } from '@angular/core';
 
 describe('AttendanceRosterPanelComponent', () => {
   let fixture: ComponentFixture<AttendanceRosterPanelComponent>;
@@ -28,14 +26,6 @@ describe('AttendanceRosterPanelComponent', () => {
         takenAt: '2026-04-02T09:00:00Z',
       }),
     ),
-    cancelLeave: vi.fn(() => of(cancelLeaveResponse)),
-  };
-
-  let cancelLeaveResponse: {
-    leavesDeleted: number;
-    leavesTruncated: number;
-    attendanceRecordsRemoved: number;
-    droppedAfter: string | null;
   };
 
   const DEFAULT_STUDENTS = [
@@ -63,7 +53,6 @@ describe('AttendanceRosterPanelComponent', () => {
     close: vi.fn(),
   };
 
-  let activeRole: ReturnType<typeof signal<'teacher' | 'admin'>>;
   let panelDate: string;
   let panelReadOnly: boolean;
 
@@ -77,17 +66,9 @@ describe('AttendanceRosterPanelComponent', () => {
   }
 
   beforeEach(async () => {
-    activeRole = signal<'teacher' | 'admin'>('teacher');
     panelDate = todayLocal();
     panelReadOnly = false;
     rosterStudents = DEFAULT_STUDENTS;
-    cancelLeaveResponse = {
-      leavesDeleted: 1,
-      leavesTruncated: 0,
-      attendanceRecordsRemoved: 1,
-      droppedAfter: null,
-    };
-    attendanceServiceMock.cancelLeave.mockClear();
     attendanceServiceMock.roster.mockClear();
     attendanceServiceMock.batchUpdate.mockClear();
     dialogRefMock.close.mockClear();
@@ -96,7 +77,6 @@ describe('AttendanceRosterPanelComponent', () => {
       imports: [AttendanceRosterPanelComponent],
       providers: [
         { provide: AttendanceService, useValue: attendanceServiceMock },
-        { provide: AuthService, useValue: { activeRole: activeRole } },
         {
           provide: DynamicDialogConfig,
           // data 用 getter 延遲讀 —— 寫成字面值的話，測試在 body 裡改 panelDate
@@ -127,7 +107,7 @@ describe('AttendanceRosterPanelComponent', () => {
    * #920：行政負責點名的機構，老師端看名單用唯讀模式。
    * 只是畫面上不給按 —— 真正的擋在 API（老師寫入一律 403），這裡守的是「不要給一顆必然失敗的按鈕」。
    */
-  it('唯讀模式：看得到名單與狀態，但沒有切換、全部出席、儲存、他來了', async () => {
+  it('唯讀模式：看得到名單與狀態，但沒有切換、全部出席、儲存、有來', async () => {
     panelReadOnly = true;
     await render();
     const el = fixture.nativeElement as HTMLElement;
@@ -138,10 +118,11 @@ describe('AttendanceRosterPanelComponent', () => {
     expect(el.querySelector('.roster-panel__toggle')).toBeNull();
     expect(el.textContent).not.toContain('儲存點名');
     expect(el.textContent).not.toContain('全部出席');
-    expect(el.textContent).not.toContain('他來了');
+    expect(el.textContent).not.toContain('有來');
+    expect(el.textContent).not.toContain('請假中，不記缺席');
   });
 
-  it('在修改點名時仍顯示請假學生，且不提供切換按鈕', () => {
+  it('在修改點名時仍顯示請假學生', () => {
     const text = fixture.nativeElement.textContent as string;
 
     expect(attendanceServiceMock.roster).toHaveBeenCalledWith('event-1');
@@ -151,7 +132,6 @@ describe('AttendanceRosterPanelComponent', () => {
 
     const leaveRow = fixture.nativeElement.querySelector('.roster-panel__row--on-leave');
     expect(leaveRow?.textContent).toContain('李小華');
-    expect(leaveRow?.querySelector('.roster-panel__toggle')).toBeNull();
   });
 
   it('儲存時不會把請假學生送進 batch update', () => {
@@ -304,10 +284,7 @@ describe('AttendanceRosterPanelComponent', () => {
   /**
    * #153 之後：請假用讀取時推導的 `hasLeaveRequest`，**不覆蓋 `status`**。
    *
-   * 鎖住的條件**只有 `status === 'on_leave'`**，不含推導值 —— 工單原本寫的是
-   * `status === 'on_leave' || hasLeaveRequest` 全鎖，但那會跟「顯示矛盾態」互相抵消：
-   * 矛盾態的定義（標了缺席 + 有請假單）本身就滿足全鎖條件，
-   * 老師會看到一個他動不了的問題。而銷假出口（A1）目前還是關的，鎖越多死區越大。
+   * 兩種請假都豁免於「未標記」；列上的按鈕規則見下面 #2735 那組。
    */
   describe('請假感知（#153 hasLeaveRequest）', () => {
     const UNMARKED_FOR_PROGRESS = [
@@ -343,28 +320,7 @@ describe('AttendanceRosterPanelComponent', () => {
       },
     ];
 
-    it('紀錄already是 on_leave → 鎖住，沒有按鈕', async () => {
-      await render();
-      const leaveRow = fixture.nativeElement.querySelector('.roster-panel__row--on-leave');
-      expect(leaveRow?.querySelector('.roster-panel__toggle')).toBeNull();
-    });
-
-    /** 這是與工單不同的地方：推導值只標註，不鎖 */
-    it('只有請假單（紀錄還沒套用）→ 標註但**不鎖**，按鈕留著', async () => {
-      await render(LEAVE_NOT_SYNCED);
-      const row = fixture.nativeElement.querySelector('.roster-panel__row');
-      expect(row.textContent).toContain('請假');
-      expect(row.querySelector('.roster-panel__toggle')).not.toBeNull();
-    });
-
-    /**
-     * 守衛的豁免用**寬的** `hasLeave()`，鎖定用**窄的** `isLocked()`。
-     * 這個寬窄之分是 `markAllPresent` 早就在做的事（「這個人別碰」用寬的、
-     * 「這一格 disable 不」用窄的），守衛屬於前者。
-     *
-     * 只豁免 `on_leave` 的話，這種學生會被鎖進死循環：沒有「標成請假」可點 →
-     * 算未標記 → 存不了 → 被迫標缺席 → 觸發誤標旗標 → 只好標出席（說謊）才存得了檔。
-     */
+    /** 請假的人沒有「該標」的東西：不動（後端補 on_leave）或按「有來」 */
     it('只有請假單的人不算未標記 —— 否則他會被鎖進死循環', async () => {
       await render(LEAVE_NOT_SYNCED);
       const c = component as never as { pendingCount(): number; save(): void };
@@ -455,186 +411,192 @@ describe('AttendanceRosterPanelComponent', () => {
   });
 
   /**
-   * 矛盾態：老師標了缺席，但這人其實有請假單。
-   * 它說的是**誤操作**（點了不該點的人），不是資料矛盾 —— 所以文案要讓老師知道該怎麼辦。
+   * #2735：請假列「缺席」停用、「出席」改「有來」。
+   * 擁有者回報：已請假的學生缺席鈕可按、按了選中紅色、存檔送 absent 蓋掉請假、底部把她算進已標記。
+   * 兩種請假（on_leave 紀錄；只有假單、紀錄還沒套用 —— 回報那一位就是這種）都要守。
    */
-  describe('請假但標缺席的旗標', () => {
-    const NO_LEAVE = [
-      {
-        studentId: 's1',
-        studentName: '甲',
-        grade: 'J1',
-        school: '測試國中',
-        recordId: null,
-        status: null,
+  describe('請假列：缺席停用，「有來」是出口（#2735）', () => {
+    const base = { grade: 'J1', school: '測試國中', leaveEndDate: null };
+    const ON_LEAVE = {
+      ...base,
+      studentId: 'l1',
+      studentName: '紀錄請假',
+      recordId: 'r1',
+      status: 'on_leave',
+      hasLeaveRequest: true,
+    };
+    const NOT_SYNCED = {
+      ...base,
+      studentId: 'l2',
+      studentName: '只有假單',
+      recordId: null,
+      status: null,
+      hasLeaveRequest: true,
+    };
+    const NORMAL = {
+      ...base,
+      studentId: 'n1',
+      studentName: '一般',
+      recordId: null,
+      status: null,
+      hasLeaveRequest: false,
+    };
+
+    type Panel = {
+      toggleCame(id: string): void;
+      markAllPresent(): void;
+      save(): void;
+      getStatus(id: string): unknown;
+    };
+    const panel = () => component as never as Panel;
+    const rowOf = (name: string) =>
+      [...(fixture.nativeElement as HTMLElement).querySelectorAll('.roster-panel__row')].find((r) =>
+        r.textContent?.includes(name),
+      ) as HTMLElement;
+    const btn = (row: HTMLElement, label: string) =>
+      [...row.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as
+        HTMLButtonElement | undefined;
+
+    for (const leave of [ON_LEAVE, NOT_SYNCED]) {
+      it(`${leave.studentName}：缺席停用、說明在列上，出席改成「有來」`, async () => {
+        await render([leave]);
+        const row = rowOf(leave.studentName);
+        expect(btn(row, '缺席')?.disabled).toBe(true);
+        expect(btn(row, '缺席')?.getAttribute('aria-label')).toContain('請假中，不記缺席');
+        expect(btn(row, '出席')).toBeUndefined();
+        expect(btn(row, '有來')?.disabled).toBe(false);
+        expect(row.textContent).toContain('請假中，不記缺席');
+        expect(row.querySelector('.data-chip')?.textContent?.trim()).toBe('請假');
+      });
+    }
+
+    it('一般學生的缺席照常可按', async () => {
+      await render([NORMAL]);
+      expect(btn(rowOf('一般'), '缺席')?.disabled).toBe(false);
+    });
+
+    it('按「有來」：標籤變「請假 · 有來」、說明收起來，存檔只送這一堂 present', async () => {
+      await render([NORMAL, NOT_SYNCED]);
+      btn(rowOf('只有假單'), '有來')!.click();
+      panel().toggleCame('n1'); // 一般學生也標出席，讓 pending 歸零
+      fixture.detectChanges();
+      const row = rowOf('只有假單');
+      expect(row.querySelector('.data-chip')?.textContent?.trim()).toBe('請假 · 有來');
+      expect(row.querySelector('[aria-pressed="true"]')?.textContent?.trim()).toBe('有來');
+      expect(row.textContent).not.toContain('請假中，不記缺席');
+
+      panel().save();
+      expect(attendanceServiceMock.batchUpdate).toHaveBeenCalledWith({
+        eventId: 'event-1',
+        updates: [
+          { studentId: 'n1', status: 'present' },
+          { studentId: 'l2', status: 'present' },
+        ],
+      });
+    });
+
+    it('「有來」再按一次回到請假：不送', async () => {
+      await render([NORMAL, ON_LEAVE]);
+      panel().toggleCame('l1');
+      panel().toggleCame('l1');
+      panel().toggleCame('n1');
+      panel().save();
+      expect(attendanceServiceMock.batchUpdate).toHaveBeenCalledWith({
+        eventId: 'event-1',
+        updates: [{ studentId: 'n1', status: 'present' }],
+      });
+    });
+
+    it('底部「已標記 N 人」不算沒按「有來」的請假者，按了才算', async () => {
+      await render([NORMAL, ON_LEAVE, NOT_SYNCED]);
+      panel().toggleCame('n1');
+      fixture.detectChanges();
+      const progress = () =>
+        fixture.nativeElement.querySelector('.roster-panel__progress').textContent.trim();
+      expect(progress()).toBe('已標記 1 人・2 人請假');
+      panel().toggleCame('l2');
+      fixture.detectChanges();
+      expect(progress()).toBe('已標記 2 人・1 人請假');
+    });
+
+    it('「全部出席」不動請假的人（兩種都是）', async () => {
+      await render([NORMAL, ON_LEAVE, NOT_SYNCED]);
+      panel().markAllPresent();
+      expect(panel().getStatus('n1')).toBe('present');
+      expect(panel().getStatus('l1')).toBeNull();
+      expect(panel().getStatus('l2')).toBeNull();
+    });
+
+    it('紀錄是 absent 又有假單：不顯示成選中缺席，也不再送 absent', async () => {
+      await render([{ ...NOT_SYNCED, recordId: 'r2', status: 'absent' }]);
+      const row = rowOf('只有假單');
+      expect(row.querySelector('[aria-pressed="true"]')).toBeNull();
+      panel().save();
+      expect(attendanceServiceMock.batchUpdate).not.toHaveBeenCalled();
+    });
+
+    it('紀錄已是 present（上次按過有來）：載入就是「請假 · 有來」', async () => {
+      await render([{ ...ON_LEAVE, status: 'present' }]);
+      expect(rowOf('紀錄請假').querySelector('.data-chip')?.textContent?.trim()).toBe(
+        '請假 · 有來',
+      );
+    });
+
+    // #2751 審核席：on_leave 這半要單獨驗（上面 ON_LEAVE 同時帶 hasLeaveRequest）—— 假單已撤、紀錄還在
+    it('紀錄是 on_leave、假單已撤：一樣是請假列（缺席停用、不算待標記、全部出席跳過）', async () => {
+      const RECORD_ONLY = {
+        ...ON_LEAVE,
+        studentId: 'l3',
+        studentName: '只有紀錄',
         hasLeaveRequest: false,
-        leaveEndDate: null,
-      },
-    ];
-
-    const HAS_LEAVE = [
-      {
-        studentId: 'x1',
-        studentName: '丁',
-        grade: 'J1',
-        school: '測試國中',
-        recordId: null,
-        status: null,
-        hasLeaveRequest: true,
-        leaveEndDate: null,
-      },
-    ];
-
-    it('沒標之前不出現旗標', async () => {
-      await render(HAS_LEAVE);
-      expect(fixture.nativeElement.querySelector('.roster-panel__mismark')).toBeNull();
-    });
-
-    it('標了缺席才出現，且說出該怎麼辦', async () => {
-      await render(HAS_LEAVE);
-      (component as never as { setStatus(id: string, s: 'present' | 'absent'): void }).setStatus(
-        'x1',
-        'absent',
-      );
-      fixture.detectChanges();
-      const flag = fixture.nativeElement.querySelector('.roster-panel__mismark');
-      expect(flag).not.toBeNull();
-      expect(flag.textContent).toContain('不需點名');
-    });
-
-    /** 標成出席不算矛盾 —— 請假的人來了是正常的事，不該報警 */
-    it('標出席不出現旗標', async () => {
-      await render(HAS_LEAVE);
-      (component as never as { setStatus(id: string, s: 'present' | 'absent'): void }).setStatus(
-        'x1',
-        'present',
-      );
-      fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('.roster-panel__mismark')).toBeNull();
-    });
-
-    it('沒有請假單的人標缺席不出現旗標', async () => {
-      await render(NO_LEAVE);
-      (component as never as { setStatus(id: string, s: 'present' | 'absent'): void }).setStatus(
-        's1',
-        'absent',
-      );
-      fixture.detectChanges();
-      expect(fixture.nativeElement.querySelector('.roster-panel__mismark')).toBeNull();
-    });
-  });
-
-  /**
-   * A1：請假的學生今天出現了。在 #177 之前這一列**沒有任何可操作元素** ——
-   * 學生本人站在教室裡，系統沒有方式記錄他來了，老師只能打電話找行政。
-   */
-  describe('銷假（請假學生今天到了）', () => {
-    const ON_LEAVE = [
-      {
-        studentId: 'l1',
-        studentName: '請假生',
-        grade: 'J1',
-        school: '測試國中',
-        recordId: 'r1',
-        status: 'on_leave' as const,
-        hasLeaveRequest: true,
-        leaveEndDate: null,
-      },
-    ];
-
-    it('請假列有「他來了」可以按 —— A1 之前這一列是死的', async () => {
-      await render(ON_LEAVE);
-      const row = fixture.nativeElement.querySelector('.roster-panel__row--on-leave');
-      expect(row.textContent).toContain('他來了');
-    });
-
-    it('按下去用 eventId + studentId 呼叫銷假', async () => {
-      await render(ON_LEAVE);
-      (component as never as { cancelLeave(id: string): void }).cancelLeave('l1');
-      expect(attendanceServiceMock.cancelLeave).toHaveBeenCalledWith('event-1', 'l1');
-    });
-
-    /** #169 閉環：成功後學生要回到可標記狀態，靠重抓 roster 而不是自己改本地狀態 */
-    it('成功後重抓 roster，不自己猜新狀態', async () => {
-      await render(ON_LEAVE);
-      attendanceServiceMock.roster.mockClear();
-      (component as never as { cancelLeave(id: string): void }).cancelLeave('l1');
-      expect(attendanceServiceMock.roster).toHaveBeenCalledWith('event-1');
-    });
-
-    /**
-     * `droppedAfter` 非 null = 今天卡在請假區間中間，後段被連坐取消。
-     * **這件事不能默默吃掉** —— 老師以為只銷了今天。
-     */
-    it('連坐取消後續日期時一定要講出來', async () => {
-      cancelLeaveResponse = {
-        leavesDeleted: 0,
-        leavesTruncated: 1,
-        attendanceRecordsRemoved: 1,
-        droppedAfter: '2026-04-05',
       };
-      await render(ON_LEAVE);
-      (component as never as { cancelLeave(id: string): void }).cancelLeave('l1');
-      fixture.detectChanges();
-      const text = fixture.nativeElement.textContent as string;
-      expect(text).toContain('後續日期的請假也一併取消');
+      await render([NORMAL, RECORD_ONLY]);
+      expect(btn(rowOf('只有紀錄'), '缺席')?.disabled).toBe(true);
+      expect((component as never as { pendingCount(): number }).pendingCount()).toBe(1);
+      panel().markAllPresent();
+      expect(panel().getStatus('l3')).toBeNull();
     });
 
-    it('沒有連坐就不要嚇人', async () => {
-      await render(ON_LEAVE);
-      (component as never as { cancelLeave(id: string): void }).cancelLeave('l1');
-      fixture.detectChanges();
-      expect(fixture.nativeElement.textContent).not.toContain('後續日期的請假也一併取消');
+    // #2751 審核席：onLeaveCount 傳給課堂頁與老師課表 —— 兩種請假、扣掉按了有來的
+    // 舊算法（只數 on_leave 紀錄）在這裡是 1：兩位只有假單的不算、按了有來的 on_leave 反而算
+    it('存檔關閉時 onLeaveCount 只算沒按「有來」的請假者（兩種請假都算）', async () => {
+      const NOT_SYNCED_2 = { ...NOT_SYNCED, studentId: 'l4', studentName: '只有假單二' };
+      await render([NORMAL, NOT_SYNCED, NOT_SYNCED_2, ON_LEAVE]);
+      panel().toggleCame('n1');
+      panel().toggleCame('l1');
+      panel().save();
+      expect(dialogRefMock.close).toHaveBeenCalledWith(
+        expect.objectContaining({ presentCount: 2, absentCount: 0, onLeaveCount: 2 }),
+      );
     });
 
-    it('只有請假單、紀錄還沒套用的那種不顯示「他來了」—— 那一列本來就能標', async () => {
-      await render([{ ...ON_LEAVE[0], status: null }]);
-      const row = fixture.nativeElement.querySelector('.roster-panel__row');
-      expect(row.textContent).not.toContain('他來了');
-      expect(row.querySelector('.roster-panel__toggle')).not.toBeNull();
-    });
-  });
-
-  /**
-   * 端到端實測抓到的（單元測試看不到，因為 service 是 mock 的）：
-   * API 對老師有 **「只能銷當天的假」** 的限制（403）——
-   * 銷假的依據是「他人就在我面前」，那只有當天成立。管理員不受限（處理事後更正）。
-   *
-   * 所以按鈕不能無條件出現：過去的課堂上，老師按下去必然失敗。
-   * 前端隱藏**不構成授權**（c1，API 仍然強制），這裡藏的是一個必然失敗的入口。
-   */
-  describe('只能銷當天的假', () => {
-    const ON_LEAVE = [
-      {
-        studentId: 'l1',
-        studentName: '請假生',
-        grade: 'J1',
-        school: '測試國中',
-        recordId: 'r1',
-        status: 'on_leave' as const,
-        hasLeaveRequest: true,
-        leaveEndDate: null,
-      },
-    ];
-
-    it('老師 + 今天的課 → 有「他來了」', async () => {
-      panelDate = todayLocal();
-      await render(ON_LEAVE);
-      expect(fixture.nativeElement.textContent).toContain('他來了');
+    // #2751：上次存過「有來」這次取消 —— 明確送 on_leave 改回請假，全班只剩他也照送
+    it('已存的「有來」取消後存檔：送 on_leave 改回請假（名單只有他也照送）', async () => {
+      await render([{ ...NOT_SYNCED, recordId: 'r2', status: 'present' }]);
+      panel().toggleCame('l2');
+      panel().save();
+      expect(attendanceServiceMock.batchUpdate).toHaveBeenCalledWith({
+        eventId: 'event-1',
+        updates: [{ studentId: 'l2', status: 'on_leave' }],
+      });
     });
 
-    it('老師 + 過去的課 → 不顯示（按了必然 403）', async () => {
-      panelDate = '2020-01-01';
-      await render(ON_LEAVE);
+    it('沒存過有來、按了又取消：不送（交給後端補 on_leave）', async () => {
+      await render([NORMAL, NOT_SYNCED]);
+      panel().toggleCame('l2');
+      panel().toggleCame('l2');
+      panel().toggleCame('n1');
+      panel().save();
+      expect(attendanceServiceMock.batchUpdate).toHaveBeenCalledWith({
+        eventId: 'event-1',
+        updates: [{ studentId: 'n1', status: 'present' }],
+      });
+    });
+
+    it('面板上沒有「他來了」（銷假會動假單；整張撤銷走管理端請假頁）', async () => {
+      await render([ON_LEAVE]);
       expect(fixture.nativeElement.textContent).not.toContain('他來了');
-    });
-
-    /** 管理員在 API 上不受限，前端不該替他關掉 */
-    it('管理員 + 過去的課 → 仍然顯示', async () => {
-      panelDate = '2020-01-01';
-      activeRole.set('admin');
-      await render(ON_LEAVE);
-      expect(fixture.nativeElement.textContent).toContain('他來了');
+      expect(fixture.nativeElement.textContent).not.toContain('一併取消');
     });
   });
 
@@ -661,61 +623,6 @@ describe('AttendanceRosterPanelComponent', () => {
       await render([]);
 
       expect(fixture.nativeElement.querySelector('.roster-panel__empty')).not.toBeNull();
-    });
-  });
-
-  /**
-   * 事前警告。#185 給 `leaveEndDate`、#222 再給 `leaveStartDate`，
-   * 但那兩個都是**聚合值**，前端得自己推導連坐 —— 而推導在「兩張假接力」時
-   * 跟一張真長假同形，所以文案只能說「可能」。
-   *
-   * #265 之後後端逐張假算好 `cancelDropsLeaveUntil`（用的是銷假自己那支
-   * `cancelLeaveForDate`），前端只是顯示它。**文案因此升級成「將」。**
-   */
-  describe('跨日假的事前警告', () => {
-    function leaveRow(cancelDropsLeaveUntil: string | null) {
-      return [
-        {
-          studentId: 'l1',
-          studentName: '請假生',
-          grade: 'J1',
-          school: '測試國中',
-          recordId: 'r1',
-          status: 'on_leave' as const,
-          hasLeaveRequest: true,
-          cancelDropsLeaveUntil,
-        },
-      ];
-    }
-
-    it('後端說會連坐 → 說死「將」，並講出取消到哪一天', async () => {
-      panelDate = todayLocal();
-      await render(leaveRow('2026-12-25'));
-      const text = fixture.nativeElement.textContent as string;
-      expect(text).toContain('2026-12-25');
-      expect(text).toContain('將一併取消');
-    });
-
-    /**
-     * **這條是從「釘住『可能』」改寫來的，不是新加的。**
-     *
-     * 原本它釘的是：只要前端還分不出「一張長假」與「兩張接力」，就不准說「將」。
-     * #265 之後那個限制不存在 —— 後端逐張假算，接力假各自算出零連坐、回 `null`。
-     *
-     * **接力假在這一層就是 `null`**，元件根本看不到「接力」這件事，
-     * 所以不另外寫一條「接力假」的測試 —— 那會是同一個輸入換一個名字，
-     * 看起來多守了一個 case，實際上一行程式碼都沒多守到。
-     * 「接力假預測為 null」歸 API 那層測（`cancelLeaveForDate` 與 roster 的 spec）。
-     *
-     * 這一條守的東西沒變：**畫面說的話要跟實際行為一致。**
-     * 只是這次一致的方向是「不要警告一件不會發生的事」。
-     */
-    it('後端說不會連坐 → 什麼都不顯示，也不留「可能」那種模糊字眼', async () => {
-      panelDate = todayLocal();
-      await render(leaveRow(null));
-      const text = fixture.nativeElement.textContent as string;
-      expect(text).not.toContain('一併取消');
-      expect(text).not.toContain('可能');
     });
   });
 
