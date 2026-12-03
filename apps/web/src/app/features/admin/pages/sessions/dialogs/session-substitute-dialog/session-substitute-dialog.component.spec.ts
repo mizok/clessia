@@ -99,6 +99,22 @@ describe('SessionSubstituteDialogComponent：撞堂的老師（#2735 F）', () =
     ]);
   });
 
+  // 審核席二讀：只按週堂數排時，撞堂者剛好堂數多就看不出差別 —— 讓撞堂者堂數最少，仍要排最後
+  it('撞堂者本週堂數比可選的人少，仍排在最後；可選的人之間照堂數由少到多', async () => {
+    const week = (teacherId: string, n: number) =>
+      Array.from({ length: n }, (_, i) => peer({ teacherId, sessionDate: `2026-12-0${i + 1}` }));
+    const { options } = await setup(
+      [peer({ teacherId: 't-here', startTime: '17:00', endTime: '18:30' })],
+      [...week('t-free', 3), ...week('t-there', 2)],
+    );
+
+    expect(options().map((o) => [o.displayName, o.weeklySessionCount, o.disabled])).toEqual([
+      ['別校撞堂', 2, false],
+      ['空堂老師', 3, false],
+      ['本校撞堂', 0, true],
+    ]);
+  });
+
   it('當天的課不帶分校另拉一次（別校的課才看得到），週堂數帶 pageSize', async () => {
     const { list } = await setup([]);
     const calls = list.mock.calls.map((c) => c[0] as Record<string, unknown>);
