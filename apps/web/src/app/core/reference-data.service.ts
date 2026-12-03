@@ -18,6 +18,11 @@ export class ReferenceDataService {
   private readonly staffApi = inject(StaffService);
 
   readonly campuses = signal<Campus[]>([]);
+  /**
+   * 分校清單的第一次讀取有結果了沒（成功或失敗）。`campuses()` 是 `[]` 時分不出「還沒載到」與
+   * 「這個機構沒有分校」—— 帳務頁要等它，才不會先不帶分校打一輪、再被換分校重打（#2735 C2a）
+   */
+  readonly campusesLoaded = signal(false);
   readonly subjects = signal<Subject[]>([]);
   readonly teachers = signal<Staff[]>([]);
 
@@ -31,9 +36,14 @@ export class ReferenceDataService {
     if (this.loaded['campuses']) return;
     this.loaded['campuses'] = true;
     this.campusesApi.list({ isActive: true, pageSize: 0 }).subscribe({
-      next: (res) => this.campuses.set(res.data),
+      next: (res) => {
+        this.campuses.set(res.data);
+        this.campusesLoaded.set(true);
+      },
+      // 讀不到也要放行：等它的頁不能永遠停在骨架（頂欄自己會再試）
       error: () => {
         this.loaded['campuses'] = false;
+        this.campusesLoaded.set(true);
       },
     });
   }
