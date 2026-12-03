@@ -966,26 +966,49 @@ export const PAGES = {
         reason: '工具列「⋯」：現況有、稿沒畫的動作收進「⋯」',
         source: `${rule('R2')}`,
       },
-      // 本月 seed 還沒開單（billed＝0）：色面那句不報百分比、沒有已收長條（payments.page.ts bandTitle）
+      // #2735 D1：頭條講目前待收（稿是本月應收＋已收%），長條下的「已收／還差」拿掉；副行「#月開出 NT$ A，已收 P%」
       ...[
         { status: '缺', a6: '>landmark:region\\[這一頁的摘要\\]>text:span\\[(已收|還差)\\](>|$)' },
         {
           status: '文案',
           a6: '>landmark:region\\[這一頁的摘要\\]>heading:h1\\[#月應收NT\\$ #，已收#%。\\]$',
         },
+        {
+          status: '多',
+          app: '>landmark:region\\[這一頁的摘要\\]>text:p\\[#月開出NT\\$ #，已收#%\\]$',
+        },
       ].map((d) => ({
         ...d,
-        reason: '資料：本月還沒開單（應收 0），不報已收百分比、不畫長條',
-        source: 'payments.page.ts bandTitle／receivedPct（billed ≤ 0 不報）',
+        reason: '頭條講目前待收、其中逾期；本月降成副行「開出 NT$ A，已收 P%」，不寫還差',
+        source: `${rule('R5', '2026-12-04「帳務 #2735 D1 色面講目前待收、副行本月開出已收幾成」')}`,
       })),
-      {
-        status: '位置',
-        a6: '>landmark:region\\[逾期\\]>text:p\\[#張\\]>text:span\\[·待收\\]$',
-        detail: '^相對「#張」 Δx \\+(1[0-9]|2[0-4])、Δy 0',
-        reason: '資料：逾期張數位數不同（稿 9、seed 兩位數），「· 待收」跟著右移',
-        source:
-          'tools/a6-conformance/README.md:83（文案模板：數字 → #；位數不同造成的位移，工具不扣）',
-      },
+      // #2735 D4：逾期章依學生合併，章頭寫「N 位 · M 張」（稿「M 張 · 待收」）
+      ...[
+        { status: '缺', a6: '>landmark:region\\[逾期\\]>text:p\\[#張\\]>text:span\\[·待收\\]$' },
+        { status: '文案', a6: '>landmark:region\\[逾期\\]>text:p\\[#張\\]$' },
+      ].map((d) => ({
+        ...d,
+        reason: '逾期章一列一位學生，章頭寫位與張',
+        source: `${rule('R5', '2026-12-04「帳務 #2735 D4 逾期章頭寫位與張」')}`,
+      })),
+      // #2735 D3：三條摘要列永遠畫，0 張是同高的灰列（h2＋「沒有」／「還沒有」），哪一條是 0 看資料；
+      // 摘要寫待收／合計（稿不同字），工具配不上 → app 這一顆記「多」
+      ...[
+        {
+          status: '多',
+          app: '>landmark:main\\[\\]>heading:h2\\[(#天內到期|#天以上才到期|已繳清)\\]$',
+        },
+        { status: '多', app: '>landmark:main\\[\\]>text:span\\[還?沒有\\]$' },
+        {
+          status: '多',
+          app: '>landmark:main\\[\\]>control:button\\[(#天內到期|#天以上才到期)#張·待收NT\\$ #\\]',
+        },
+        { status: '多', app: '>landmark:main\\[\\]>control:button\\[已繳清#張·合計NT\\$ #' },
+      ].map((d) => ({
+        ...d,
+        reason: '三條摘要列 0 張也畫；摘要寫待收／合計（不寫累計收到）',
+        source: `${rule('R5', '2026-12-04「帳務 #2735 D3 三條摘要列 0 張也畫」')}`,
+      })),
       // 頁面搜尋框：框畫在 input 上（共用 p-iconfield），稿畫在外層 label.tsearch —— 同 staff、courses
       ...['尺寸', '樣式', '位置'].map((status) => ({
         status,
