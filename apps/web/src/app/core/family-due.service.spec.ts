@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { ChildScopeService } from './child-scope.service';
 import { FamilyDueService, pickDefaultChild } from './family-due.service';
@@ -78,6 +78,24 @@ describe('FamilyDueService（#2621 C-19）', () => {
     svc.refresh();
     expect(svc.dues().map((d) => d.id)).toEqual(['b']);
     expect(svc.complete()).toBe(false);
+    // #2735 R4-11：讀完了（有人讀不到 ≠ 還在讀）
+    expect(svc.settled()).toBe(true);
+  });
+
+  it('#2735 R4-11 settled：還沒回來是 false，回來（不論成敗）才 true', () => {
+    const pending = new Subject<ReturnType<typeof meta>>();
+    const svc = setup(
+      [
+        { id: 'a', name: '甲' },
+        { id: 'b', name: '乙' },
+      ],
+      vi.fn(() => pending),
+    );
+    svc.refresh();
+    expect(svc.settled()).toBe(false);
+    pending.next(meta(0));
+    pending.complete();
+    expect(svc.settled()).toBe(true);
   });
 
   it('#2651 N-16 今天第一堂沒停課的課幾點；沒課 null；課表讀不到 undefined（不說成沒課）', () => {
