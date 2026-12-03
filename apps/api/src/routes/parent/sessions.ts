@@ -38,7 +38,7 @@ const SESSION_SELECT = `
 `;
 
 const ChangeSchema = z.object({
-  changeType: z.enum(['reschedule', 'substitute', 'cancellation']),
+  changeType: z.enum(['reschedule', 'substitute', 'cancellation', 'uncancel']),
   originalDate: z.string().nullable(),
   originalStartTime: z.string().nullable(),
   originalEndTime: z.string().nullable(),
@@ -305,7 +305,8 @@ app.openapi(
         changes: many(s['schedule_changes'])
           .sort((a, b) => String(a['created_at']).localeCompare(String(b['created_at'])))
           .map((ch) => ({
-            changeType: ch['change_type'] as 'reschedule' | 'substitute' | 'cancellation',
+            changeType: ch['change_type'] as
+              'reschedule' | 'substitute' | 'cancellation' | 'uncancel',
             originalDate: (ch['original_session_date'] as string | null) ?? null,
             originalStartTime: hhmm(ch['original_start_time']),
             originalEndTime: hhmm(ch['original_end_time']),

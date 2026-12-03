@@ -3,6 +3,7 @@ import {
   changeLabels,
   changeText,
   heroOf,
+  isCancelled,
   mondayOf,
   sessionPhase,
   taipeiMinutes,
@@ -36,7 +37,47 @@ function session(over: Partial<ParentSession> = {}): ParentSession {
   };
 }
 
+const change = (changeType: ParentSession['changes'][number]['changeType']) => ({
+  changeType,
+  originalDate: null,
+  originalStartTime: null,
+  originalEndTime: null,
+  newDate: null,
+  newStartTime: null,
+  newEndTime: null,
+  reason: null,
+});
+
 describe('schedule.util', () => {
+  describe('停課後恢復上課：以最後一筆為準（#2735）', () => {
+    const today = '2026-10-08';
+    const uncancelled = session({ changes: [change('cancellation'), change('uncancel')] });
+    const recancelled = session({
+      changes: [change('cancellation'), change('uncancel'), change('cancellation')],
+    });
+
+    it('停課又恢復上課 → 不算停課；再停一次 → 停課', () => {
+      expect(isCancelled(uncancelled)).toBe(false);
+      expect(isCancelled(recancelled)).toBe(true);
+      expect(isCancelled(session({ status: 'cancelled' }))).toBe(true);
+      expect(isCancelled(session())).toBe(false);
+    });
+
+    it('sessionPhase：恢復上課的堂照時間走，不是 off', () => {
+      expect(sessionPhase(uncancelled, today, 17 * 60)).not.toBe('off');
+      expect(sessionPhase(recancelled, today, 17 * 60)).toBe('off');
+    });
+
+    it('changeLabels：恢復上課的堂沒有「停課」', () => {
+      expect(changeLabels(uncancelled)).toEqual([]);
+      expect(changeLabels(recancelled)).toEqual(['停課']);
+    });
+
+    it('changeText：恢復上課寫「本堂照常上課」', () => {
+      expect(changeText(change('uncancel'), uncancelled)).toBe('本堂照常上課');
+    });
+  });
+
   it('mondayOf：週日算上一個週一、週一就是自己', () => {
     expect(mondayOf('2026-10-11')).toBe('2026-10-05'); // 週日
     expect(mondayOf('2026-10-05')).toBe('2026-10-05'); // 週一

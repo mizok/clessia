@@ -96,7 +96,7 @@
             @if (payNote(); as n) {
               <!-- #2651 H10：灰帶內一行 —— 待繳含不含其他孩子、有疑問找誰 -->
               <p class="dashboard__pay-note m-0 basis-full text-md text-zinc-700">
-                只算{{ n.name }}的帳單
+                只算{{ n.name }}的帳單{{ n.family ? '；' + n.family : '' }}
                 @if (n.phone; as phone) {
                   · 有疑問打給{{ n.campus }}
                   <a
