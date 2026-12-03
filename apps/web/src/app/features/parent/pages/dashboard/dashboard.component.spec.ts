@@ -654,11 +654,11 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
         expect(note()).toBe('只算林子晴的帳單');
       });
 
-      it('手足還沒讀完：不先下結論', () => {
+      it('手足還沒讀完：不先下結論（第二輪讀取還沒回來，也不沿用上一輪的結論）', () => {
         create({ kids: KIDS, dueByChild: { 'child-1': 4800, 'child-2': 0 } });
-        (
-          TestBed.inject(FamilyDueService) as unknown as { _settled: { set(v: boolean): void } }
-        )._settled.set(false);
+        expect(note()).toBe('只算林子晴的帳單；林子豪沒有待繳');
+        TestBed.inject(ParentBillingService).list = () => new Subject<never>();
+        TestBed.inject(FamilyDueService).refresh();
         fixture.detectChanges();
         expect(note()).toBe('只算林子晴的帳單');
       });

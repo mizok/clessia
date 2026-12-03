@@ -98,6 +98,22 @@ describe('FamilyDueService（#2621 C-19）', () => {
     expect(svc.settled()).toBe(true);
   });
 
+  it('#2735 R4-11 settled：第二輪 refresh（換孩子、重整）還沒回來時回到 false，不沿用上一輪', () => {
+    let pending: Subject<ReturnType<typeof meta>> | null = null;
+    const svc = setup(
+      [
+        { id: 'a', name: '甲' },
+        { id: 'b', name: '乙' },
+      ],
+      vi.fn(() => (pending ? pending : of(meta(0)))),
+    );
+    svc.refresh();
+    expect(svc.settled()).toBe(true);
+    pending = new Subject();
+    svc.refresh();
+    expect(svc.settled()).toBe(false);
+  });
+
   it('#2651 N-16 今天第一堂沒停課的課幾點；沒課 null；課表讀不到 undefined（不說成沒課）', () => {
     const list = vi.fn(() => of(meta(0)));
     const sessions = vi.fn((childId: string) =>
