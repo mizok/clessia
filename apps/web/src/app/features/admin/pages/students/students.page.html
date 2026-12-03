@@ -342,10 +342,27 @@
                       >{{ meta?.text }}</span
                     >
                   </a>
-                  <!-- #2651 N-7：打給主要家長，tel: 連結、不記任何「已聯絡」（計畫席 12-01） -->
+                  <!-- #2651 N-7：打給主要家長，不記任何「已聯絡」（計畫席 12-01）。
+                       手機 tel:；桌機看得到號碼、點了複製（#2735 R4-4，桌機 tel: 叫不起東西） -->
                   @if (student.primaryParentPhone; as phone) {
+                    <button
+                      type="button"
+                      class="hidden min-h-11 flex-none cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-2 text-sm text-zinc-700 tabular-nums hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-zinc-900 wide:inline-flex"
+                      data-testid="student-copy-phone"
+                      [attr.aria-label]="
+                        '複製 ' +
+                        student.name +
+                        ' 的家長 ' +
+                        (student.parentNames[0] ? student.parentNames[0] + ' ' : '') +
+                        '電話 ' +
+                        phone
+                      "
+                      (click)="copyPhone(student, phone)"
+                    >
+                      {{ phone }}<i class="pi pi-copy text-sm" aria-hidden="true"></i>
+                    </button>
                     <a
-                      class="flex size-11 flex-none items-center justify-center rounded-full text-zinc-700 no-underline hover:bg-zinc-100 hover:text-zinc-900"
+                      class="flex size-11 flex-none items-center justify-center rounded-full text-zinc-700 no-underline hover:bg-zinc-100 hover:text-zinc-900 wide:hidden"
                       data-testid="student-call"
                       [href]="'tel:' + phone"
                       [attr.aria-label]="'打給 ' + student.name + ' 的家長 ' + phone"

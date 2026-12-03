@@ -994,7 +994,8 @@ describe('StudentsPage', () => {
         [...root().querySelectorAll('[data-testid="student-sub"]')].map((e) =>
           e.textContent!.trim(),
         );
-      expect(subs()).toEqual(['建國國中']);
+      // #2735 R4-4：平常也帶主要家長（第一位），按電話鈕前就知道打給誰
+      expect(subs()).toEqual(['建國國中 · 陳媽媽']);
 
       type('王');
       vi.advanceTimersByTime(300);
@@ -1021,9 +1022,35 @@ describe('StudentsPage', () => {
       expect(calls).toHaveLength(1);
       expect(calls[0].getAttribute('href')).toBe('tel:0912345678');
       expect(calls[0].getAttribute('aria-label')).toBe('打給 王一 的家長 0912345678');
+      // 手機才是撥號（桌機換複製鈕，#2735 R4-4）
+      expect(calls[0].classList).toContain('wide:hidden');
       const more = [...root().querySelectorAll('[data-testid="student-more"]')];
       expect(more).toHaveLength(2);
       expect(more.every((m) => !/opacity-0/.test(m.className))).toBe(true);
+    });
+
+    // #2735 R4-4：櫃台用桌機＋桌上電話，tel: 在桌機沒用；號碼要看得到、一鍵複製
+    it('桌機電話鈕看得到號碼、點了複製並說複製了誰的電話；沒電話不畫', async () => {
+      const writeText = vi.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+      respond([
+        row('a', '王一', 'J3', { primaryParentPhone: '0912345678', parentNames: ['陳媽媽'] }),
+        row('b', '王二', 'J3'),
+      ]);
+      const copies = [
+        ...root().querySelectorAll<HTMLButtonElement>('[data-testid="student-copy-phone"]'),
+      ];
+      expect(copies).toHaveLength(1);
+      expect(copies[0].textContent?.trim()).toBe('0912345678');
+      expect(copies[0].classList).toContain('wide:inline-flex');
+      expect(copies[0].getAttribute('aria-label')).toBe('複製 王一 的家長 陳媽媽 電話 0912345678');
+      copies[0].click();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(writeText).toHaveBeenCalledWith('0912345678');
+      expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已複製陳媽媽的電話' }));
+      Reflect.deleteProperty(navigator, 'clipboard');
     });
 
     it('輸入框外按「/」跳到搜尋；在輸入框裡按「/」照打字', () => {
