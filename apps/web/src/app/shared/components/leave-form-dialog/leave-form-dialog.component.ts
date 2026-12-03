@@ -394,6 +394,11 @@ export class LeaveFormDialogComponent implements OnInit {
   readonly student = input<{ id: string; name: string } | null>(null);
   /** 嵌入用：送出走哪支 API（家長端是 `/api/me/leaves`）；沒給就是管理端的 `LeaveService.create` */
   readonly create = input<((body: CreateLeaveInput) => Observable<unknown>) | null>(null);
+  /**
+   * 嵌入用：預填那一堂的日期與時段（家長首頁課堂列的「請假」，#2735 T2）——送出就是蓋住那一堂的假。
+   * 沒給照舊（今天 17:00–21:00）；只在家長端嵌入（有 `student`）時看
+   */
+  readonly preset = input<{ date: string; startTime: string; endTime: string } | null>(null);
   /** 嵌入用：送出成功帶回建立的假、取消帶 null（DialogService 開的走 `dialogRef.close`） */
   readonly closed = output<unknown>();
 
@@ -492,9 +497,10 @@ export class LeaveFormDialogComponent implements OnInit {
       return;
     }
     if (this.student()) {
-      this.startDate = this.endDate = new Date();
-      this.startTime = toTimeDate('17:00');
-      this.endTime = toTimeDate('21:00');
+      const preset = this.preset();
+      this.startDate = this.endDate = preset ? parseISO(preset.date) : new Date();
+      this.startTime = toTimeDate(preset?.startTime ?? '17:00');
+      this.endTime = toTimeDate(preset?.endTime ?? '21:00');
     }
     if (this.presetStudent()) return;
     this.refData.loadCampuses();

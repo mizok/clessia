@@ -1,23 +1,39 @@
 import type { ParentCatalogClass } from '@core/parent-applications.service';
-import type { ParentInvoice } from '@core/parent-billing.service';
+import type { ParentInvoiceListResponse } from '@core/parent-billing.service';
+import type { ChildDue, TodayArrival } from '@core/family-due.service';
 import type { ParentScoreRecord } from '@core/parent-grades.service';
-import type { ParentSession } from '@core/parent-sessions.service';
+import type {
+  ParentClassLog,
+  ParentContactBookEntry,
+  ParentSession,
+  ParentSessionChange,
+} from '@core/parent-sessions.service';
 import {
-  arrivalLine,
+  bookTag,
+  canAskLeave,
   dayLabel,
   examRows,
   latestLogs,
+  leaveQuery,
+  lessonCount,
   payStrip,
   recommendations,
   shownSessions,
+  siblingBill,
+  siblingToday,
   slotsLabel,
-  subLine,
+  todayStatus,
 } from './dashboard.util';
 
-const TODAY = '2026-10-22'; // 週四
+/**
+ * 規格 kb/wiki/specs/parent/dashboard.md ③：每個狀態一列（數狀態與文案，不數 class）。
+ * 今天 2026-10-22（週四）；時間一律台北分鐘數。
+ */
+const TODAY = '2026-10-22';
+const at = (hhmm: string) => +hhmm.slice(0, 2) * 60 + +hhmm.slice(3, 5);
 
 const ses = (date: string, over: Partial<ParentSession> = {}): ParentSession => ({
-  sessionId: `s-${date}-${over.startTime ?? ''}`,
+  sessionId: `s-${date}-${over.startTime ?? '17'}-${over.className ?? ''}`,
   date,
   startTime: '17:00:00',
   endTime: '19:00:00',
@@ -25,10 +41,10 @@ const ses = (date: string, over: Partial<ParentSession> = {}): ParentSession => 
   classId: 'c1',
   className: '國三數學',
   courseName: null,
-  campusId: 'campus-1',
-  campusName: '中正校',
+  campusId: 'daily-1',
+  campusName: '文山旗艦校',
   usesContactBook: false,
-  campusPhone: null,
+  campusPhone: '02-2930-1234',
   campusBusinessHours: null,
   classroomName: null,
   teacherName: '王老師',
@@ -40,322 +56,577 @@ const ses = (date: string, over: Partial<ParentSession> = {}): ParentSession => 
   attendance: null,
   ...over,
 });
-
-const score = (over: Partial<ParentScoreRecord> = {}): ParentScoreRecord => ({
-  id: 'sc1',
-  type: 'academy',
-  examName: '第三次小考',
-  examDate: '2026-10-20',
-  subjectName: '數學',
-  className: '國三數學',
-  createdAt: '2026-10-21T10:00:00Z',
-  score: 80,
-  totalScore: 100,
-  status: 'scored',
-  description: null,
-  teacherName: null,
-  recordedByName: null,
+const change = (over: Partial<ParentSessionChange>): ParentSessionChange => ({
+  changeType: 'cancellation',
+  originalDate: null,
+  originalStartTime: null,
+  originalEndTime: null,
+  newDate: null,
+  newStartTime: null,
+  newEndTime: null,
+  reason: null,
   ...over,
 });
+const leave = { status: 'on_leave' as const, checkedInAt: null };
+const present = { status: 'present' as const, checkedInAt: null };
+const absent = { status: 'absent' as const, checkedInAt: null };
+const cancelled = { changes: [change({ reason: '颱風停課' })] };
+
+const DAILY = new Set(['daily-1']);
+const arr = (time?: string): TodayArrival => ({ time, dailyCampusIds: DAILY });
+/** 逐堂點名分校的堂 */
+const per = (over: Partial<ParentSession> = {}) =>
+  ses(TODAY, { campusId: 'per-1', campusName: '景美分校', campusPhone: '02-8663-0000', ...over });
+
+const status = (
+  sessions: ParentSession[] | null,
+  arrival: TodayArrival | null,
+  now: string,
+  notEnrolled = false,
+) => {
+  const r = todayStatus({ sessions, arrival, notEnrolled, today: TODAY, nowMin: at(now) });
+  const call = r.call ? `${r.call.lead}${r.call.campus} ${r.call.phone}` : '';
+  return [r.title, `${r.sub}${call}`];
+};
 
 describe('dashboard.util', () => {
   it('dayLabel', () => {
     expect(dayLabel('2026-10-22')).toBe('10/22（四）');
   });
 
-  describe('arrivalLine（A6 開場句）', () => {
-    const daily = new Set(['campus-1']);
-    it('今天沒課但有打卡（補課、自習）→ 今天沒有課 · HH:MM 到班。（#2710）', () => {
-      expect(arrivalLine([], '14:05', daily, '15:00')).toBe('今天沒有課 · 14:05 到班。');
-    });
-
-    it('沒課／到了／請假／還沒到（還沒上課）／還沒到班（已經開始）', () => {
-      expect(arrivalLine([], undefined, daily, '15:00')).toBe('今天沒有課。');
-      expect(arrivalLine([ses(TODAY)], '16:41', daily, '17:10')).toBe('16:41 到班了。');
-      expect(
-        arrivalLine(
-          [ses(TODAY, { attendance: { status: 'on_leave', checkedInAt: null } })],
-          undefined,
-          daily,
-          '15:00',
-        ),
-      ).toBe('今天請假。');
-      expect(arrivalLine([ses(TODAY)], undefined, daily, '15:00')).toBe('還沒到，17:00 有課。');
-      expect(arrivalLine([ses(TODAY)], undefined, daily, '17:30')).toBe('還沒到班。');
-    });
-    it('停課的不算課；分校沒有日到班 → null（不知道到了沒）', () => {
-      expect(arrivalLine([ses(TODAY, { status: 'cancelled' })], undefined, daily, '15:00')).toBe(
-        '今天沒有課。',
-      );
-      expect(arrivalLine([ses(TODAY)], undefined, new Set(), '15:00')).toBeNull();
-    });
-  });
-
-  it('subLine：今天的堂；沒有就下一堂（跳過停課）', () => {
-    expect(
-      subLine([ses(TODAY), ses(TODAY, { startTime: '19:10:00', className: '國三英文' })], TODAY),
-    ).toBe('今天 2 堂：17:00 國三數學、19:10 國三英文');
-    expect(subLine([ses('2026-10-23', { status: 'cancelled' }), ses('2026-10-24')], TODAY)).toBe(
-      '下一堂 10/24（六）17:00 國三數學',
-    );
-  });
-
-  it('shownSessions：今天 → 3 天內 → 接下來 3 堂', () => {
-    expect(shownSessions([ses(TODAY), ses('2026-10-23')], TODAY)).toMatchObject({ today: true });
-    expect(shownSessions([ses('2026-10-23'), ses('2026-10-30')], TODAY).rows).toHaveLength(1);
-    expect(
-      shownSessions(
-        [ses('2026-10-28'), ses('2026-10-29'), ses('2026-10-30'), ses('2026-11-02')],
-        TODAY,
-      ).rows,
-    ).toHaveLength(3);
-  });
-
-  describe('examRows', () => {
-    it('要考的在前：今天考／N 天後考，標題是班名 · 考試名；8 天後的不列', () => {
-      const rows = examRows(
-        [],
+  describe('todayStatus（③A 色面）', () => {
+    const nextWeek = ses('2026-10-27', { className: '國三英文' });
+    it.each<
+      [
+        string,
+        ParentSession[] | null,
+        TodayArrival | null,
+        string,
+        boolean,
+        [string | null, string],
+      ]
+    >([
+      // 日到班
+      [
+        'A1 還沒到、還沒上課',
+        [ses(TODAY)],
+        arr(),
+        '15:00',
+        false,
+        ['還沒到，17:00 有課。', '今天 19:00 下課。'],
+      ],
+      [
+        'A2 課開始了、沒有到班紀錄 → 打給分校',
+        [ses(TODAY)],
+        arr(),
+        '17:20',
+        false,
+        ['還沒到班。', '17:00 的課已經開始，還沒有到班紀錄。打給文山旗艦校 02-2930-1234'],
+      ],
+      [
+        'A3 下課了、沒有到班紀錄',
+        [ses(TODAY)],
+        arr(),
+        '19:30',
+        false,
+        ['今天沒有到班紀錄。', '今天的課 19:00 已經下課。有疑問打給文山旗艦校 02-2930-1234'],
+      ],
+      [
+        'A3 剛好下課那一分鐘就算下課（#2756 二讀）',
+        [ses(TODAY)],
+        arr(),
+        '19:00',
+        false,
+        ['今天沒有到班紀錄。', '今天的課 19:00 已經下課。有疑問打給文山旗艦校 02-2930-1234'],
+      ],
+      [
+        'A4 到班了（上課中）',
+        [ses(TODAY)],
+        arr('16:41'),
+        '17:30',
+        false,
+        ['16:41 到班了。', '今天 19:00 下課。'],
+      ],
+      [
+        'A4 到班了（下課後）',
+        [ses(TODAY)],
+        arr('16:41'),
+        '19:30',
+        false,
+        ['16:41 到班了。', '19:00 已經下課。'],
+      ],
+      [
+        'A5 全請假',
+        [ses(TODAY, { attendance: leave })],
+        arr(),
+        '15:00',
+        false,
+        ['今天請假。', '已請假：17:00 國三數學'],
+      ],
+      [
+        "A5' 部分請假 → 副行尾巴",
         [
-          ses('2026-10-24', { examNames: ['第四次小考'] }),
-          ses(TODAY, { examNames: ['單字測驗'] }),
-          ses('2026-10-30', { examNames: ['太遠'] }),
+          ses(TODAY, { attendance: leave }),
+          ses(TODAY, { startTime: '19:10:00', endTime: '21:00:00', className: '國三英文' }),
         ],
-        TODAY,
+        arr(),
+        '15:00',
+        false,
+        ['還沒到，19:10 有課。', '今天 21:00 下課。17:00 國三數學已請假。'],
+      ],
+      [
+        'A6 今天沒課 → 下一堂',
+        [nextWeek],
+        arr(),
+        '15:00',
+        false,
+        ['今天沒有課。', '下一堂 10/27（二）17:00 國三英文'],
+      ],
+      [
+        'A6 今天沒課但有打卡',
+        [nextWeek],
+        arr('14:05'),
+        '15:00',
+        false,
+        ['今天沒有課 · 14:05 到班。', '下一堂 10/27（二）17:00 國三英文'],
+      ],
+      [
+        "A6' 今天的課改到別天",
+        [
+          ses('2026-10-24', {
+            startTime: '10:00:00',
+            changes: [
+              change({
+                changeType: 'reschedule',
+                originalDate: TODAY,
+                originalStartTime: '17:00:00',
+              }),
+            ],
+          }),
+        ],
+        arr(),
+        '15:00',
+        false,
+        ['今天沒有課。', '17:00 的國三數學改到 10/24（六）10:00。'],
+      ],
+      [
+        'A7 今天全停',
+        [ses(TODAY, cancelled), nextWeek],
+        arr(),
+        '15:00',
+        false,
+        ['今天的課停了。', '國三數學停課：颱風停課。下一堂 10/27（二）17:00'],
+      ],
+      [
+        'A7 停課後又恢復（以最後一筆為準）→ 不算停',
+        [
+          ses(TODAY, {
+            changes: [change({ reason: '颱風停課' }), change({ changeType: 'uncancel' })],
+          }),
+        ],
+        arr(),
+        '15:00',
+        false,
+        ['還沒到，17:00 有課。', '今天 19:00 下課。'],
+      ],
+      // 逐堂點名
+      ['A8a 還沒上課', [per()], arr(), '15:00', false, ['17:00 有課。', '今天 19:00 下課。']],
+      [
+        'A8b 上課中還沒點名',
+        [per()],
+        arr(),
+        '17:30',
+        false,
+        ['17:00 的課還沒點名。', '今天 19:00 下課。'],
+      ],
+      [
+        'A8b 下課了還沒點名',
+        [per()],
+        arr(),
+        '19:30',
+        false,
+        ['17:00 的課還沒點名。', '老師還沒點名，有疑問打給景美分校 02-8663-0000'],
+      ],
+      [
+        'A8b 剛好下課那一分鐘就算下課（#2756 二讀）',
+        [per()],
+        arr(),
+        '19:00',
+        false,
+        ['17:00 的課還沒點名。', '老師還沒點名，有疑問打給景美分校 02-8663-0000'],
+      ],
+      [
+        'A8c 兩堂都點過：講最後那堂（前一堂沒到、後一堂有到）',
+        [
+          per({ endTime: '18:00:00', attendance: absent }),
+          per({ sessionId: 's2', startTime: '18:30:00', endTime: '20:00:00', attendance: present }),
+        ],
+        arr(),
+        '19:00',
+        false,
+        ['18:30 的課點名：有到。', '今天 20:00 下課。'],
+      ],
+      [
+        'A8d 兩堂都點過：講最後那堂（前一堂有到、後一堂沒到）',
+        [
+          per({ endTime: '18:00:00', attendance: present }),
+          per({ sessionId: 's2', startTime: '18:30:00', endTime: '20:00:00', attendance: absent }),
+        ],
+        arr(),
+        '19:00',
+        false,
+        ['18:30 的課點名：沒到。', '有疑問打給景美分校 02-8663-0000'],
+      ],
+      [
+        'A8c 點名有到',
+        [per({ attendance: present })],
+        arr(),
+        '17:30',
+        false,
+        ['17:00 的課點名：有到。', '今天 19:00 下課。'],
+      ],
+      [
+        'A8d 點名沒到',
+        [per({ attendance: absent })],
+        arr(),
+        '17:30',
+        false,
+        ['17:00 的課點名：沒到。', '有疑問打給景美分校 02-8663-0000'],
+      ],
+      ['A9 沒報名', [], arr(), '15:00', true, ['目前沒有報名的課。', '']],
+      ['A10 課表讀不到', null, arr(), '15:00', false, [null, '今天的課沒有讀到。']],
+      [
+        'A11 到班讀不到',
+        [ses(TODAY)],
+        null,
+        '17:20',
+        false,
+        ['17:00 有課。', '沒有讀到到班紀錄，可能是連線問題。'],
+      ],
+    ])('%s', (_name, sessions, arrival, now, notEnrolled, expected) => {
+      expect(status(sessions, arrival, now, notEnrolled)).toEqual(expected);
+    });
+
+    it('A2 的「那堂」是最近一堂已經開始的，不是第一堂', () => {
+      const two = [
+        ses(TODAY, { startTime: '14:00:00', endTime: '16:00:00', className: '國三英文' }),
+        ses(TODAY),
+      ];
+      expect(status(two, arr(), '17:10')[1]).toContain('17:00 的課已經開始');
+    });
+
+    it('A2 分校沒有電話 → 不寫「打給」', () => {
+      expect(status([ses(TODAY, { campusPhone: null })], arr(), '17:20')[1]).toBe(
+        '17:00 的課已經開始，還沒有到班紀錄。',
       );
-      expect(rows.map((r) => [r.title, r.tags[0].label])).toEqual([
-        ['國三數學 · 單字測驗', '今天考'],
-        ['國三數學 · 第四次小考', '2 天後考'],
+    });
+  });
+
+  describe('③B 今天的課', () => {
+    it('今天有課顯示今天；否則接下來 3 天；再沒有就接下來 3 堂', () => {
+      expect(shownSessions([ses(TODAY), ses('2026-10-23')], TODAY)).toEqual({
+        today: true,
+        rows: [ses(TODAY)],
+      });
+      expect(shownSessions([ses('2026-10-24'), ses('2026-10-30')], TODAY).rows).toHaveLength(1);
+      expect(
+        shownSessions(
+          [ses('2026-10-28'), ses('2026-10-29'), ses('2026-10-30'), ses('2026-10-31')],
+          TODAY,
+        ).rows,
+      ).toHaveLength(3);
+    });
+
+    it('N 堂：全停或全請假不寫', () => {
+      expect(
+        lessonCount([ses(TODAY), ses(TODAY, { startTime: '19:10:00' })], TODAY, at('15:00')),
+      ).toBe(2);
+      expect(lessonCount([ses(TODAY, cancelled)], TODAY, at('15:00'))).toBeNull();
+      expect(lessonCount([ses(TODAY, { attendance: leave })], TODAY, at('15:00'))).toBeNull();
+    });
+
+    it('B8 列外請假：今天、沒停、沒請假、還沒下課才有', () => {
+      expect(canAskLeave(ses(TODAY), TODAY, at('15:00'))).toBe(true);
+      expect(canAskLeave(ses(TODAY), TODAY, at('17:30'))).toBe(true);
+      expect(canAskLeave(ses(TODAY), TODAY, at('19:30'))).toBe(false);
+      expect(canAskLeave(ses(TODAY, cancelled), TODAY, at('15:00'))).toBe(false);
+      // 停課後又恢復（以最後一筆為準）：照常上課，要能請假（#2756 二讀）
+      expect(
+        canAskLeave(
+          ses(TODAY, {
+            changes: [change({ reason: '颱風停課' }), change({ changeType: 'uncancel' })],
+          }),
+          TODAY,
+          at('15:00'),
+        ),
+      ).toBe(true);
+      expect(canAskLeave(ses(TODAY, { attendance: leave }), TODAY, at('15:00'))).toBe(false);
+      expect(canAskLeave(ses('2026-10-23'), TODAY, at('15:00'))).toBe(false);
+      expect(leaveQuery(ses(TODAY))).toEqual({
+        leave: 1,
+        date: TODAY,
+        start: '17:00',
+        end: '19:00',
+      });
+    });
+  });
+
+  describe('payStrip（③C 待繳條）', () => {
+    const meta = (over: Partial<ParentInvoiceListResponse['meta']>) =>
+      ({
+        total: 1,
+        page: 1,
+        pageSize: 50,
+        totalDue: 4800,
+        counts: { pending: 1, paid: 0, voided: 0 },
+        overdueSince: null,
+        nextDue: '2026-11-05',
+        paymentInfo: [],
+        contacts: [],
+        ...over,
+      }) as ParentInvoiceListResponse['meta'];
+
+    it.each([
+      ['C4 沒待繳', meta({ totalDue: 0 }), null],
+      ['C1 還早', meta({}), { amount: 4800, due: '2026-11-05', tag: null, level: 'later' }],
+      [
+        'C2 3 天內到期',
+        meta({ nextDue: '2026-10-25' }),
+        {
+          amount: 4800,
+          due: '2026-10-25',
+          tag: { tone: 'warn', label: '3 天後到期' },
+          level: 'soon',
+        },
+      ],
+      [
+        'C1 4 天後到期：還沒到 3 天門檻，不標',
+        meta({ nextDue: '2026-10-26' }),
+        { amount: 4800, due: '2026-10-26', tag: null, level: 'later' },
+      ],
+      [
+        'C2 今天到期',
+        meta({ nextDue: TODAY }),
+        { amount: 4800, due: TODAY, tag: { tone: 'warn', label: '今天到期' }, level: 'soon' },
+      ],
+      [
+        'C3 逾期：不寫到期日',
+        meta({ overdueSince: '2026-10-12', nextDue: '2026-11-05' }),
+        {
+          amount: 4800,
+          due: null,
+          tag: { tone: 'error', label: '最早一張逾期 10 天' },
+          level: 'overdue',
+        },
+      ],
+      [
+        'C3 頁開過午夜：nextDue 已經是昨天也算逾期',
+        meta({ nextDue: '2026-10-21' }),
+        {
+          amount: 4800,
+          due: null,
+          tag: { tone: 'error', label: '最早一張逾期 1 天' },
+          level: 'overdue',
+        },
+      ],
+    ])('%s', (_name, m, expected) => {
+      expect(payStrip(m, TODAY)).toEqual(expected);
+    });
+  });
+
+  describe('③D 其他孩子', () => {
+    const t = (
+      todays: ParentSession[] | null | undefined,
+      arrival: TodayArrival | null | undefined,
+      now: string,
+    ) => siblingToday(todays, arrival, TODAY, at(now));
+
+    it.each<
+      [
+        string,
+        ParentSession[] | null | undefined,
+        TodayArrival | null | undefined,
+        string,
+        string | null,
+      ]
+    >([
+      ['還在讀 → null（畫骨架）', undefined, undefined, '15:00', null],
+      ['課表讀不到', null, undefined, '15:00', '課表沒讀到'],
+      ['沒有課', [], undefined, '15:00', '沒有課'],
+      ['停課', [ses(TODAY, cancelled)], undefined, '15:00', '停課'],
+      ['請假', [ses(TODAY, { attendance: leave })], undefined, '15:00', '請假'],
+      ['還沒上課（到班還沒回來也能說）', [ses(TODAY)], undefined, '15:00', '17:00 有課'],
+      ['課開始了、到班還沒回來 → 不先寫結論', [ses(TODAY)], undefined, '17:30', null],
+      ['到班讀不到', [ses(TODAY)], null, '17:30', '到班沒讀到'],
+      ['日到班：到了', [ses(TODAY)], arr('16:50'), '17:30', '16:50 到班'],
+      ['日到班：還沒到班', [ses(TODAY)], arr(), '17:30', '還沒到班'],
+      ['日到班：下課了沒紀錄', [ses(TODAY)], arr(), '19:30', '沒有到班紀錄'],
+      ['逐堂：有到', [per({ attendance: present })], arr(), '17:30', '17:00 有到'],
+      ['逐堂：沒到', [per({ attendance: absent })], arr(), '17:30', '17:00 點名沒到'],
+      ['逐堂：還沒點名', [per()], arr(), '17:30', '17:00 還沒點名'],
+    ])('%s', (_name, todays, arrival, now, expected) => {
+      expect(t(todays, arrival, now)).toBe(expected);
+    });
+
+    it('帳單：沒有待繳／N 元待繳／逾期 N 天', () => {
+      const due = (over: Partial<ChildDue>): ChildDue => ({
+        id: 'k',
+        name: '張允澤',
+        totalDue: 0,
+        pending: 0,
+        overdueSince: null,
+        paymentInfo: [],
+        ...over,
+      });
+      expect(siblingBill(due({}), TODAY)).toEqual({ text: '沒有待繳', overdue: false });
+      expect(siblingBill(due({ totalDue: 3200 }), TODAY)).toEqual({
+        text: '3,200 元待繳',
+        overdue: false,
+      });
+      expect(siblingBill(due({ totalDue: 3200, overdueSince: '2026-10-15' }), TODAY)).toEqual({
+        text: '3,200 元，逾期 7 天',
+        overdue: true,
+      });
+    });
+  });
+
+  describe('③E 聯絡簿', () => {
+    const log = (classId: string, logDate: string): ParentClassLog => ({
+      id: `${classId}-${logDate}`,
+      classId,
+      className: classId,
+      logDate,
+      homework: '習作 p.12',
+    });
+    const entry = (over: Partial<ParentContactBookEntry> = {}): ParentContactBookEntry => ({
+      id: 'e1',
+      entryDate: '2026-10-21',
+      content: '今天表現很好',
+      lastEditedByName: null,
+      updatedAt: '2026-10-21T10:00:00Z',
+      signedAt: null,
+      signedByName: null,
+      editedAfterSign: false,
+      ...over,
+    });
+
+    it('每班最新一篇＋個人聯絡簿最新一則，日期新到舊', () => {
+      const cards = latestLogs(
+        [log('數學', '2026-10-15'), log('數學', '2026-10-20'), log('英文', '2026-10-18')],
+        [entry({ id: 'old', entryDate: '2026-10-10' }), entry()],
+      );
+      expect(cards.map((c) => `${c.kind}:${c.date}`)).toEqual([
+        'book:2026-10-21',
+        'log:2026-10-20',
+        'log:2026-10-18',
       ]);
     });
 
-    it('考過的：滿分、不及格（滿分的六成）附鼓勵語；7 天內登錄的標新成績；缺考', () => {
-      const [full, fail, absent] = examRows(
-        [
-          score({ id: 'a', score: 100, examDate: '2026-10-21' }),
-          score({ id: 'b', score: 29, totalScore: 50, examDate: '2026-10-20' }),
-          score({
-            id: 'c',
-            score: null,
-            status: 'absent',
-            examDate: '2026-10-19',
-            createdAt: '2026-10-01T00:00:00Z',
-          }),
-        ],
+    it('還沒簽收／簽收後改過／已簽收', () => {
+      expect(bookTag(entry())).toEqual({ tone: 'warn', label: '還沒簽收' });
+      expect(bookTag(entry({ signedAt: 'x', editedAfterSign: true }))).toEqual({
+        tone: 'quiet',
+        label: '有更新',
+      });
+      expect(bookTag(entry({ signedAt: 'x' }))).toBeNull();
+    });
+  });
+
+  describe('examRows（③F）', () => {
+    const score = (over: Partial<ParentScoreRecord> = {}): ParentScoreRecord => ({
+      id: `sc-${over.examName ?? 'x'}`,
+      type: 'academy',
+      examName: '第三次小考',
+      examDate: '2026-10-20',
+      subjectName: '數學',
+      className: '國三數學',
+      createdAt: '2026-10-21T10:00:00Z',
+      score: 80,
+      totalScore: 100,
+      status: 'scored',
+      description: null,
+      teacherName: null,
+      recordedByName: null,
+      ...over,
+    });
+    const rows = (scores: ParentScoreRecord[], sessions: ParentSession[] = []) =>
+      examRows(scores, sessions, TODAY, at('15:00'));
+
+    it('及格線照 isFailingScore：有 passScore 用它（70 分，及格線 75 → 不及格）', () => {
+      const [r] = rows([score({ score: 70, passScore: 75 })]).rows;
+      expect(r.tags).toEqual([{ tone: 'error', label: '不及格' }]);
+      expect(r.passLine).toBe('及格 75 分');
+      expect(rows([score({ score: 58, passScore: 50 })]).rows[0].tags).toEqual([]);
+    });
+
+    it('沒設及格線：總分 × 0.6', () => {
+      expect(rows([score({ score: 40, totalScore: 80 })]).rows[0].passLine).toBe('及格 48 分');
+    });
+
+    it('滿分、缺考、補考不列', () => {
+      const r = rows([
+        score({ examName: 'a', score: 100 }),
+        score({ examName: 'b', status: 'absent', score: null }),
+        score({ examName: 'c', status: 'makeup' }),
+      ]).rows;
+      expect(r.map((x) => x.tags.map((t) => t.label).join())).toEqual(['缺考', '滿分']);
+    });
+
+    it('要考的排最前，「N 天後考」；停課那堂的考試不列', () => {
+      const r = rows(
         [],
-        TODAY,
+        [
+          ses('2026-10-24', { examNames: ['期中考'] }),
+          ses('2026-10-23', { examNames: ['單字考'], ...cancelled }),
+        ],
+      ).rows;
+      expect(r.map((x) => `${x.title}|${x.tags[0].label}`)).toEqual(['國三數學 · 期中考|2 天後考']);
+    });
+
+    it('今天考、已經有成績 → 只出成績那列', () => {
+      const r = rows(
+        [score({ examName: '單字考', examDate: TODAY })],
+        [ses(TODAY, { examNames: ['單字考'] })],
+      ).rows;
+      expect(r).toHaveLength(1);
+      expect(r[0].score).toBe(80);
+    });
+
+    it('最多 3 列，有不及格時至少留 1 列給它；其餘算「還有 N 場」', () => {
+      const upcoming = ['a', 'b', 'c'].map((n, i) =>
+        ses(`2026-10-2${3 + i}`, { examNames: [n], sessionId: n }),
       );
-      expect(full).toMatchObject({ score: 100, cheer: '太厲害了，繼續保持！' });
-      expect(full.tags.map((t) => t.label)).toEqual(['滿分', '新成績']);
-      expect(fail).toMatchObject({ meta: '及格 30 分', cheer: '這次差一點，下次會更好。' });
-      expect(fail.tags[0]).toEqual({ tone: 'error', label: '不及格' });
-      expect(absent.tags.map((t) => t.label)).toEqual(['缺考']);
+      const r = rows([score({ score: 40 })], upcoming);
+      expect(r.rows).toHaveLength(3);
+      expect(r.rows[2].tags[0].label).toBe('不及格');
+      expect(r.more).toBe(1);
     });
   });
 
-  describe('payStrip', () => {
-    const inv = (over: Partial<ParentInvoice>): ParentInvoice => ({
-      id: 'i',
-      invoiceNo: null,
-      issuedAt: '2026-10-01',
-      dueDate: '2026-10-30',
-      status: 'unpaid',
-      voidedAt: null,
-      total: 5000,
-      netPaid: 0,
-      items: [],
-      payments: [],
-      createdAt: '2026-10-01',
-      ...over,
-    });
-    it('沒有待繳 → null；取最近期限那張；3 天內琥珀、逾期紅', () => {
-      expect(payStrip([inv({ status: 'paid' })], TODAY)).toBeNull();
-      expect(
-        payStrip([inv({ dueDate: '2026-11-30' }), inv({ dueDate: '2026-10-24' })], TODAY),
-      ).toEqual({
-        due: '2026-10-24',
-        tag: { tone: 'warn', label: '2 天後到期' },
-      });
-      expect(payStrip([inv({ dueDate: '2026-10-20' })], TODAY)?.tag).toEqual({
-        tone: 'error',
-        label: '逾期 2 天',
-      });
-      expect(payStrip([inv({ dueDate: '2026-10-30' })], TODAY)?.tag).toBeNull();
-    });
-  });
-
-  it('latestLogs：每班最新一篇，新到舊', () => {
-    const logs = latestLogs([
-      { id: '1', classId: 'a', className: 'A', logDate: '2026-10-20', homework: 'x' },
-      { id: '2', classId: 'a', className: 'A', logDate: '2026-10-21', homework: 'y' },
-      { id: '3', classId: 'b', className: 'B', logDate: '2026-10-19', homework: 'z' },
-    ]);
-    expect(logs.map((l) => l.id)).toEqual(['2', '3']);
-  });
-
-  it('recommendations：同年級沒報的取 3；同年級的沒有就補別的；slotsLabel', () => {
-    const c = (id: string, over: Partial<ParentCatalogClass> = {}): ParentCatalogClass => ({
-      classId: id,
-      className: id,
-      gradeLevels: [],
-      courseId: null,
-      courseName: null,
-      subject: null,
-      courseDescription: null,
-      coverUrl: null,
-      campusName: null,
-      slots: [{ weekday: 3, startTime: '18:00:00', endTime: '20:00:00' }],
-      maxStudents: 20,
-      remainingSeats: 5,
-      fee: null,
-      isRecommended: false,
-      teacherNames: [],
-      matchesGrade: true,
-      enrolled: false,
-      conflictsWith: null,
-      ...over,
-    });
-    expect(
-      recommendations([c('a', { enrolled: true }), c('b'), c('c'), c('d'), c('e')]).map(
-        (x) => x.classId,
-      ),
-    ).toEqual(['b', 'c', 'd']);
-    expect(recommendations([c('x', { matchesGrade: false })]).map((x) => x.classId)).toEqual(['x']);
-    expect(slotsLabel(c('a'))).toBe('週三 18:00–20:00');
-  });
-});
-
-/** #1837 二讀：邊界照 ±1 給 fixture —— 每一條都對應一個原本存活的突變 */
-describe('dashboard.util 邊界（#1837 二讀）', () => {
-  const inv = (dueDate: string): ParentInvoice => ({
-    id: 'i',
-    invoiceNo: null,
-    issuedAt: '2026-10-01',
-    dueDate,
-    status: 'unpaid',
-    voidedAt: null,
-    total: 5000,
-    netPaid: 0,
-    items: [],
-    payments: [],
-    createdAt: '2026-10-01',
-  });
-  const labels = (r: { tags: readonly { label: string }[] }) => r.tags.map((t) => t.label);
-
-  it('剛好及格線（60／100）不是不及格；59 才是', () => {
-    const [ok] = examRows([score({ score: 60 })], [], TODAY);
-    const [fail] = examRows([score({ score: 59 })], [], TODAY);
-    expect(labels(ok)).not.toContain('不及格');
-    expect(labels(fail)).toContain('不及格');
-  });
-
-  it('及格線是滿分六成「進位」：7 分制及格 5 分，考 4 分不及格', () => {
-    const [row] = examRows([score({ score: 4, totalScore: 7 })], [], TODAY);
-    expect(row.meta).toBe('及格 5 分');
-    expect(labels(row)).toContain('不及格');
-  });
-
-  it('今天到期是「今天到期」琥珀，不是逾期；昨天才是逾期 1 天', () => {
-    expect(payStrip([inv(TODAY)], TODAY)?.tag).toEqual({ tone: 'warn', label: '今天到期' });
-    expect(payStrip([inv('2026-10-21')], TODAY)?.tag).toEqual({
-      tone: 'error',
-      label: '逾期 1 天',
-    });
-  });
-
-  it('第 3 天到期有琥珀；第 4 天沒有', () => {
-    expect(payStrip([inv('2026-10-25')], TODAY)?.tag).toEqual({
-      tone: 'warn',
-      label: '3 天後到期',
-    });
-    expect(payStrip([inv('2026-10-26')], TODAY)?.tag).toBeNull();
-  });
-
-  it('第 7 天登錄的成績還是「新成績」；第 8 天不是', () => {
-    const [d7] = examRows([score({ createdAt: '2026-10-15T04:00:00Z' })], [], TODAY);
-    const [d8] = examRows([score({ createdAt: '2026-10-14T04:00:00Z' })], [], TODAY);
-    expect(labels(d7)).toContain('新成績');
-    expect(labels(d8)).not.toContain('新成績');
-  });
-
-  it('「新成績」用台北日期：台北 10-15 早上 7 點（UTC 10-14）登錄的，第 7 天仍是新成績', () => {
-    const [row] = examRows([score({ createdAt: '2026-10-14T23:00:00Z' })], [], TODAY);
-    expect(labels(row)).toContain('新成績');
-  });
-
-  it('第 7 天要考的會列；第 8 天不列', () => {
-    const rows = examRows(
-      [],
-      [
-        ses('2026-10-29', { examNames: ['第 7 天'] }),
-        ses('2026-10-30', { examNames: ['第 8 天'] }),
-      ],
-      TODAY,
-    );
-    expect(rows.map((r) => r.title)).toEqual(['國三數學 · 第 7 天']);
-  });
-
-  it('停課那堂的考試不列', () => {
-    const rows = examRows(
-      [],
-      [ses('2026-10-24', { status: 'cancelled', examNames: ['小考'] })],
-      TODAY,
-    );
-    expect(rows).toEqual([]);
-  });
-
-  it('今天沒課：第 3 天的課要列，第 4 天的不列', () => {
-    const { rows } = shownSessions([ses('2026-10-25'), ses('2026-10-26')], TODAY);
-    expect(rows.map((s) => s.date)).toEqual(['2026-10-25']);
-  });
-
-  it('兩堂只請了一堂 → 不是「今天請假」', () => {
-    const daily = new Set(['campus-1']);
-    const leave = { status: 'on_leave' as const, checkedInAt: null };
-    expect(
-      arrivalLine(
-        [ses(TODAY, { attendance: leave }), ses(TODAY, { startTime: '19:00:00' })],
-        undefined,
-        daily,
-        '15:00',
-      ),
-    ).toBe('還沒到，17:00 有課。');
-  });
-
-  it('剛好上課那分鐘還沒刷卡 → 「還沒到班。」，不是「還沒到，17:00 有課」', () => {
-    expect(arrivalLine([ses(TODAY)], undefined, new Set(['campus-1']), '17:00')).toBe('還沒到班。');
-  });
-
-  it('推薦：同年級只有 1 班就只給 1 班，不補別的年級（同 A6）；一班都沒有才給別的', () => {
-    const c = (id: string, matchesGrade: boolean) =>
+  describe('③G 推薦', () => {
+    const cls = (over: Partial<ParentCatalogClass>): ParentCatalogClass =>
       ({
-        classId: id,
-        matchesGrade,
+        classId: 'x',
+        className: '國三理化',
         enrolled: false,
-        slots: [{}],
-        remainingSeats: 2,
-      }) as unknown as ParentCatalogClass;
-    expect(
-      recommendations([c('a', true), c('x', false), c('y', false)]).map((r) => r.classId),
-    ).toEqual(['a']);
-    expect(recommendations([c('x', false), c('y', false)]).map((r) => r.classId)).toEqual([
-      'x',
-      'y',
-    ]);
-  });
-
-  it('推薦：沒有上課時段或額滿的班不推（#2621 C-42）', () => {
-    const c = (id: string, slots: unknown[], remainingSeats: number) =>
-      ({
-        classId: id,
         matchesGrade: true,
-        enrolled: false,
-        slots,
-        remainingSeats,
-      }) as unknown as ParentCatalogClass;
-    expect(
-      recommendations([c('empty', [], 5), c('full', [{}], 0), c('ok', [{}], 1)]).map(
-        (r) => r.classId,
-      ),
-    ).toEqual(['ok']);
+        remainingSeats: 3,
+        slots: [{ weekday: 3, startTime: '18:00:00', endTime: '20:00:00' }],
+        ...over,
+      }) as ParentCatalogClass;
+
+    it('只推同年級、沒報、有時段、有名額；同年級沒有就不推', () => {
+      expect(
+        recommendations([
+          cls({ classId: 'ok' }),
+          cls({ classId: 'other-grade', matchesGrade: false }),
+          cls({ classId: 'enrolled', enrolled: true }),
+          cls({ classId: 'full', remainingSeats: 0 }),
+          cls({ classId: 'no-slot', slots: [] }),
+        ]).map((c) => c.classId),
+      ).toEqual(['ok']);
+      expect(recommendations([cls({ matchesGrade: false })])).toEqual([]);
+      expect(slotsLabel(cls({}))).toBe('週三 18:00–20:00');
+    });
   });
 });

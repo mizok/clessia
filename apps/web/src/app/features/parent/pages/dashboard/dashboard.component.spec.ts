@@ -11,12 +11,14 @@ import { ParentBillingService } from '@core/parent-billing.service';
 import { ParentGradesService } from '@core/parent-grades.service';
 import { ParentSessionsService, type ParentSession } from '@core/parent-sessions.service';
 import { SystemClockService } from '@core/system-clock.service';
-import { FamilyDueService } from '@core/family-due.service';
+import { MessageService } from 'primeng/api';
 import { DashboardComponent } from './dashboard.component';
 
 // 固定時鐘：2026-10-22（週四）台北 15:00
 const NOW = Date.parse('2026-10-22T07:00:00Z');
 const TODAY = '2026-10-22';
+/** 時鐘走動的 spec 改它（create() 會重設） */
+let clockNow = NOW;
 
 const ses = (date: string, over: Partial<ParentSession> = {}): ParentSession => ({
   sessionId: `s-${date}`,
@@ -62,8 +64,6 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       sessions?: (childId: string) => Observable<{ data: ParentSession[] }>;
       /** 目錄（加選推薦）；預設空 */
       catalog?: unknown[];
-      /** 這些孩子的帳單讀失敗（#2735 R4-11） */
-      billFail?: string[];
       /** 帳單 meta 各孩子的待繳（多孩子時其他孩子的提示，#2621 C-19） */
       dueByChild?: Record<string, number>;
       kids?: Array<{ id: string; name: string }>;
@@ -71,10 +71,19 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       scores?: unknown[];
       /** 換掉成績回應（讓它先失敗再成功時用） */
       scoresResponse?: () => Observable<unknown>;
-      /** 近兩週的聯絡簿；預設一則 */
+      /** 近兩週的作業（教務日誌）；預設一則 */
       logs?: unknown[];
+      /** 個人聯絡簿；預設沒有 */
+      book?: unknown[];
+      bookFail?: boolean;
+      /** 帳單 meta 覆寫（到期日、逾期、怎麼繳） */
+      meta?: Record<string, unknown>;
+      billingFail?: (childId: string) => boolean;
+      checkinFail?: boolean;
+      sign?: () => Observable<unknown>;
     } = {},
   ) {
+    clockNow = NOW;
     load = vi.fn();
     setActiveChild = vi.fn();
     activeChildId = signal<string | null>(null);
@@ -83,6 +92,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       imports: [DashboardComponent],
       providers: [
         provideRouter([]),
+        MessageService,
         {
           provide: ChildScopeService,
           useValue: {
@@ -98,7 +108,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
         },
         {
           provide: SystemClockService,
-          useValue: { nowEpochMs: () => NOW, todayTaipei: () => TODAY },
+          useValue: { nowEpochMs: () => clockNow, todayTaipei: () => TODAY },
         },
         {
           provide: ParentSessionsService,
@@ -126,23 +136,28 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
                   },
                 ],
               }),
+            contactBook: () =>
+              opts.bookFail ? throwError(() => new Error('boom')) : of({ data: opts.book ?? [] }),
+            signContactBook: () => (opts.sign ? opts.sign() : of({})),
           },
         },
         {
           provide: ParentAttendanceService,
           useValue: {
             checkins: () =>
-              of({
-                data: opts.checkin ? [{ date: TODAY, time: opts.checkin }] : [],
-                dailyCheckinCampusIds: ['campus-1'],
-              }),
+              opts.checkinFail
+                ? throwError(() => new Error('boom'))
+                : of({
+                    data: opts.checkin ? [{ date: TODAY, time: opts.checkin }] : [],
+                    dailyCheckinCampusIds: ['campus-1'],
+                  }),
           },
         },
         {
           provide: ParentBillingService,
           useValue: {
             list: (q: { childId: string }) =>
-              opts.billFail?.includes(q.childId)
+              opts.billingFail?.(q.childId)
                 ? throwError(() => new Error('boom'))
                 : of({
                     data: [
@@ -167,7 +182,10 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
                       totalDue: opts.dueByChild?.[q.childId] ?? opts.totalDue ?? 4800,
                       counts: { pending: 2, paid: 0, voided: 0 },
                       overdueSince: opts.dueByChild ? '2026-10-10' : null,
+                      nextDue: '2026-10-24',
                       paymentInfo: [],
+                      contacts: [],
+                      ...opts.meta,
                     },
                   }),
           },
@@ -191,7 +209,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       ],
     });
     fixture = TestBed.createComponent(DashboardComponent);
-    calls = { sessions: 0, checkins: 0, invoices: 0, scores: 0, logs: 0, catalog: 0 };
+    calls = { sessions: 0, checkins: 0, invoices: 0, scores: 0, logs: 0, book: 0, catalog: 0 };
     const count = (token: unknown, method: string, name: string) => {
       const svc = TestBed.inject(token as never) as Record<string, (...a: unknown[]) => unknown>;
       const orig = svc[method]!;
@@ -202,6 +220,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
     };
     count(ParentSessionsService, 'list', 'sessions');
     count(ParentSessionsService, 'homework', 'logs');
+    count(ParentSessionsService, 'contactBook', 'book');
     count(ParentAttendanceService, 'checkins', 'checkins');
     count(ParentBillingService, 'list', 'invoices');
     count(ParentGradesService, 'list', 'scores');
@@ -240,7 +259,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
     expect(el().querySelector('h1')?.textContent).toContain('16:41 到班了。');
   });
 
-  it('待繳條：金額、到期日、項目數、3 天內琥珀', () => {
+  it('C2 待繳條：金額、到期日、3 天內「N 天後到期」', () => {
     create();
     const pay = el().querySelector('.dashboard__pay')!;
     expect(pay.textContent).toContain('4,800');
@@ -292,6 +311,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       invoices: 1,
       scores: 1,
       logs: 1,
+      book: 1,
       catalog: 1,
     });
     expect(el().textContent).not.toContain('沒有讀到課表');
@@ -334,6 +354,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       invoices: 1,
       scores: 2,
       logs: 1,
+      book: 1,
       catalog: 1,
     });
     expect(el().textContent).not.toContain('沒有讀到成績');
@@ -389,9 +410,12 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
     expect(el().textContent).not.toContain('B 的課');
   });
 
-  it('沒有待繳金額（totalDue 0）→ 不出待繳條', () => {
+  it('C4 沒有待繳 → 不出待繳條，一行「目前沒有待繳的帳單。」＋看帳單', () => {
     create({ totalDue: 0 });
     expect(el().querySelector('.dashboard__pay')).toBeNull();
+    const line = el().querySelector('.dashboard__no-due')!;
+    expect(line.textContent?.replace(/\s+/g, ' ').trim()).toBe('目前沒有待繳的帳單。看帳單');
+    expect(line.querySelector('a')?.getAttribute('href')).toBe('/parent/payments');
   });
 
   it('代課的課寫「林 老師代課」', () => {
@@ -470,6 +494,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
     );
     const foot = dialog.querySelector('.form-dialog__footer')!;
     expect(foot.textContent).toContain('到班紀錄');
+    expect(foot.textContent).toContain('幫林子晴請假');
     expect(foot.textContent).toContain('關閉');
   });
 
@@ -542,395 +567,366 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
     });
   });
 
-  // ── #2621 設計審查 ──
+  // ── #2735 重做（規格 kb/wiki/specs/parent/dashboard.md）：接線測試；狀態文案的表格測在 dashboard.util.spec ──
 
-  describe('多孩子（C-19）', () => {
+  const text = (sel: string) => el().querySelector(sel)?.textContent?.replace(/\s+/g, ' ').trim();
+  /** h1 第二行（名字之後）；沒有第二行 → undefined */
+  const statusTitle = () =>
+    el().querySelector('h1')?.innerHTML.includes('<br')
+      ? text('h1')!.replace(/^林子晴\s*/, '')
+      : undefined;
+  /** 色面副行：page-open 的 <p> */
+  const statusSub = () => text('app-page-open h1 + p');
+  const openDetail = (d: unknown) => {
+    (el().querySelector('dialog') as HTMLDialogElement).showModal = vi.fn();
+    (fixture.componentInstance as unknown as { open: (d: unknown) => void }).open(d);
+    fixture.detectChanges();
+  };
+
+  describe('③A 色面', () => {
+    it('時間會走：15:00 寫「還沒到」，過了 17:00 沒到班就翻成「還沒到班。」＋打給分校（tel）', () => {
+      vi.useFakeTimers();
+      try {
+        create({
+          sessions: () => of({ data: [ses(TODAY, { campusPhone: '02-2930-1234' })] }),
+        });
+        expect(statusTitle()).toBe('還沒到，17:00 有課。');
+        clockNow = Date.parse('2026-10-22T09:20:00Z'); // 台北 17:20
+        vi.advanceTimersByTime(60_000);
+        fixture.detectChanges();
+        expect(statusTitle()).toBe('還沒到班。');
+        expect(statusSub()).toBe('17:00 的課已經開始，還沒有到班紀錄。 打給中正校 02-2930-1234');
+        expect(el().querySelector('app-page-open h1 + p a')?.getAttribute('href')).toBe(
+          'tel:02-2930-1234',
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('A10 課表讀不到：h1 只寫名字，副行說沒有讀到', () => {
+      create({ sessionsFail: true });
+      expect(statusTitle()).toBeUndefined();
+      expect(text('h1')).toBe('林子晴');
+      expect(statusSub()).toBe('今天的課沒有讀到。');
+    });
+
+    it('A11 到班讀不到：不說還沒到，說沒有讀到到班紀錄', () => {
+      create({ checkinFail: true });
+      expect(statusTitle()).toBe('17:00 有課。');
+      expect(statusSub()).toBe('沒有讀到到班紀錄，可能是連線問題。');
+    });
+  });
+
+  describe('③B 今天的課', () => {
+    it('B8 列外「請假」連到出缺席頁並預填那一堂；停課那堂沒有', () => {
+      create({
+        sessions: () =>
+          of({
+            data: [
+              ses(TODAY),
+              ses(TODAY, {
+                sessionId: 'off',
+                startTime: '19:10:00',
+                endTime: '21:00:00',
+                className: '國三英文',
+                changes: [
+                  {
+                    changeType: 'cancellation',
+                    originalDate: null,
+                    originalStartTime: null,
+                    originalEndTime: null,
+                    newDate: null,
+                    newStartTime: null,
+                    newEndTime: null,
+                    reason: '颱風',
+                  },
+                ],
+              }),
+            ],
+          }),
+      });
+      const links = el().querySelectorAll<HTMLAnchorElement>('.dashboard__ask-leave');
+      expect(links).toHaveLength(1);
+      expect(links[0].getAttribute('href')).toBe(
+        '/parent/attendance?leave=1&date=2026-10-22&start=17:00&end=19:00',
+      );
+      expect(links[0].getAttribute('aria-label')).toBe('幫林子晴請假：國三數學');
+      expect(el().querySelectorAll('.dashboard__lesson')[1].textContent).toContain('停課');
+    });
+
+    it('推播提示排在今天的課之後（D13）', () => {
+      create();
+      const today = el().querySelector('#dash-today')!.closest('section')!;
+      const push = el().querySelector('app-push-prompt')!;
+      expect(today.compareDocumentPosition(push) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+  });
+
+  describe('③C 待繳條', () => {
+    const info = { paymentInfo: [{ campusName: null, text: '台銀 004 帳號 1234-5678-9012' }] };
+
+    it('C1 還早：「怎麼繳」收起來，點開是全文', () => {
+      create({ meta: { nextDue: '2026-11-05', ...info } });
+      const details = el().querySelector('[data-testid="how-to-pay"] details')!;
+      expect(details.querySelector('summary')?.textContent?.trim()).toBe('怎麼繳');
+      expect(details.textContent).toContain('台銀 004 帳號 1234-5678-9012');
+      expect(details.hasAttribute('open')).toBe(false);
+    });
+
+    it('C2 快到期：怎麼繳全文直接出', () => {
+      create({ meta: info });
+      expect(el().querySelector('[data-testid="how-to-pay"] details')).toBeNull();
+      expect(text('[data-testid="how-to-pay"]')).toBe('怎麼繳：台銀 004 帳號 1234-5678-9012');
+    });
+
+    it('C3 逾期：不寫到期日、寫逾期天數，帶「有疑問打給」', () => {
+      create({
+        meta: {
+          ...info,
+          overdueSince: '2026-10-12',
+          contacts: [{ campusName: '中正校', phone: '02-2930-1234', businessHours: null }],
+        },
+      });
+      const pay = el().querySelector('.dashboard__pay')!;
+      expect(pay.textContent).not.toContain('到期');
+      expect(pay.textContent).toContain('最早一張逾期 10 天');
+      expect(text('[data-testid="pay-call"]')).toBe('有疑問打給 中正校 02-2930-1234');
+    });
+
+    it('沒設帳戶資訊：怎麼繳退回「請洽補習班櫃檯」＋分校電話', () => {
+      create({
+        meta: { contacts: [{ campusName: '中正校', phone: '02-2930-1234', businessHours: null }] },
+      });
+      expect(text('[data-testid="how-to-pay"]')).toBe('怎麼繳：請洽補習班櫃檯 中正校 02-2930-1234');
+    });
+
+    it('帳單讀不到：那一節說讀不到，按重試只重打帳單', () => {
+      let fail = true;
+      create({ billingFail: () => fail });
+      expect(el().textContent).toContain('沒有讀到帳單');
+      fail = false;
+      clickRetry();
+      expect(calls['invoices']).toBe(2);
+      expect(calls['sessions']).toBe(1);
+      expect(el().querySelector('.dashboard__pay')).toBeTruthy();
+    });
+  });
+
+  describe('③D 其他孩子', () => {
     const KIDS = [
       { id: 'child-1', name: '林子晴' },
       { id: 'child-2', name: '林子豪' },
+      { id: 'child-3', name: '林子安' },
     ];
+    const rows = () =>
+      Array.from(el().querySelectorAll('.dashboard__other')).map((b) =>
+        b.textContent?.replace(/\s+/g, ' ').trim(),
+      );
 
-    it('其他孩子有待繳 → 有可見小標，一列寫名字、金額、逾期；點了去他的帳單（#2651 N-15）', () => {
-      create({ kids: KIDS, dueByChild: { 'child-1': 0, 'child-2': 12000 } });
-      expect(el().querySelector('#sibling-dues-title')?.textContent).toContain('其他孩子還要繳');
-      const row = el().querySelector<HTMLAnchorElement>('.sibling-dues__row')!;
-      expect(row.textContent).toContain('林子豪');
-      expect(row.textContent).toContain('12,000');
-      expect(row.textContent).toContain('逾期 12 天');
-      expect(row.getAttribute('href')).toBe('/parent/payments?child=child-2');
-      expect(row.getAttribute('aria-label')).toBe('看林子豪的帳單，還要繳 12,000 元，逾期 12 天');
-    });
-
-    it('#2651 N-16 全家今天：其他孩子今天有沒有課一行，點名字換過去', () => {
+    it('一個孩子一列：名字、今天、帳單；照孩子順序、跳過目前這個', () => {
       create({
         kids: KIDS,
-        dueByChild: { 'child-1': 0, 'child-2': 0 },
-        sessions: (id) =>
-          of({ data: id === 'child-2' ? [] : [ses(TODAY, { startTime: '17:30:00' })] }),
+        dueByChild: { 'child-2': 3200, 'child-3': 0 },
+        checkin: '16:50',
+        sessions: (id) => of({ data: id === 'child-3' ? [] : [ses(TODAY)] }),
       });
-      const line = el().querySelector('.dashboard__family-today')!;
-      expect(line.textContent?.replace(/\s+/g, '')).toBe('其他孩子今天林子豪沒有課');
-      (line.querySelector('button') as HTMLButtonElement).click();
+      expect(text('#dash-others')).toBe('其他孩子');
+      expect(rows()).toEqual([
+        '林子豪 16:50 到班 · 3,200 元，逾期 12 天',
+        '林子安 沒有課 · 沒有待繳',
+      ]);
+      expect(el().querySelector('.dashboard__other')?.getAttribute('aria-label')).toBe(
+        '換到 林子豪：今天 16:50 到班，3,200 元，逾期 12 天',
+      );
+    });
+
+    it('到班紀錄只打今天有課的其他孩子（不打目前孩子第二次、不打沒課的）', () => {
+      create({
+        kids: KIDS,
+        dueByChild: { 'child-2': 0, 'child-3': 0 },
+        sessions: (id) => of({ data: id === 'child-3' ? [] : [ses(TODAY)] }),
+      });
+      // 目前孩子 1 次（首頁自己）＋ child-2 1 次
+      expect(calls['checkins']).toBe(2);
+    });
+
+    it('某個孩子帳單讀不到：那一列寫「帳單沒讀到」，不略過', () => {
+      create({
+        kids: KIDS,
+        dueByChild: { 'child-2': 0, 'child-3': 0 },
+        billingFail: (id) => id === 'child-3',
+        sessions: () => of({ data: [] }),
+      });
+      expect(rows()).toEqual(['林子豪 沒有課 · 沒有待繳', '林子安 沒有課 · 帳單沒讀到']);
+    });
+
+    it('點一列 → 換成看他，焦點移到色面大字', () => {
+      create({ kids: KIDS, dueByChild: { 'child-2': 0, 'child-3': 0 } });
+      el().querySelector<HTMLButtonElement>('.dashboard__other')!.click();
       expect(setActiveChild).toHaveBeenCalledWith('child-2');
+      expect(document.activeElement).toBe(el().querySelector('h1'));
     });
 
-    it('#2693 全家今天：其他孩子今天的課請假 → 寫「請假」，不寫幾點有課', () => {
-      create({
-        kids: KIDS,
-        dueByChild: { 'child-1': 0, 'child-2': 0 },
-        sessions: (id) =>
-          of({
-            data: [
-              ses(TODAY, {
-                startTime: '16:00:00',
-                attendance: id === 'child-2' ? { status: 'on_leave', checkedInAt: null } : null,
-              }),
-            ],
-          }),
-      });
-      const line = el().querySelector('.dashboard__family-today')!;
-      expect(line.textContent?.replace(/\s+/g, '')).toBe('其他孩子今天林子豪請假');
-    });
-
-    it('#2651 N-16 全家今天：某個孩子的課讀不到 → 那位不畫（不能說成「沒有課」），讀得到的照常', () => {
-      create({
-        kids: [...KIDS, { id: 'child-3', name: '林子安' }],
-        dueByChild: { 'child-1': 0, 'child-2': 0, 'child-3': 0 },
-        sessions: (id) =>
-          id === 'child-2'
-            ? throwError(() => new Error('boom'))
-            : of({ data: id === 'child-3' ? [] : [ses(TODAY, { startTime: '17:30:00' })] }),
-      });
-      const line = el().querySelector('.dashboard__family-today')!;
-      expect(line.textContent?.replace(/\s+/g, '')).toBe('其他孩子今天林子安沒有課');
-      expect(line.textContent).not.toContain('林子豪');
-    });
-
-    it('#2651 H10 多孩子：待繳條一行「只算 X 的帳單」＋分校電話（tel）；沒電話只留前半', () => {
-      create({
-        kids: KIDS,
-        sessions: () => of({ data: [ses(TODAY, { campusPhone: '02-2930-1234' })] }),
-      });
-      const note = el().querySelector('.dashboard__pay-note')!;
-      expect(note.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-        '只算林子晴的帳單 · 有疑問打給中正校 02-2930-1234',
-      );
-      expect(note.querySelector('a')?.getAttribute('href')).toBe('tel:02-2930-1234');
-      TestBed.resetTestingModule();
-      create({ kids: KIDS });
-      expect(el().querySelector('.dashboard__pay-note')?.textContent?.trim()).toBe(
-        '只算林子晴的帳單',
-      );
-    });
-
-    // #2735 R4-11：手足沒待繳時 sibling-dues 不畫，這行要給結論（繳清／讀不到），不能只留限定語
-    describe('#2735 R4-11 只算 X 的帳單後面的結論', () => {
-      const THREE = [
-        { id: 'child-1', name: '林子晴' },
-        { id: 'child-2', name: '林子豪' },
-        { id: 'child-3', name: '林子安' },
-      ];
-      const note = () => el().querySelector('.dashboard__pay-note')?.textContent?.trim();
-
-      it('手足都沒待繳：「林子豪、林子安都沒有待繳」；只有一位手足時不寫「都」', () => {
-        create({ kids: THREE, dueByChild: { 'child-1': 4800, 'child-2': 0, 'child-3': 0 } });
-        expect(note()).toBe('只算林子晴的帳單；林子豪、林子安都沒有待繳');
-        TestBed.resetTestingModule();
-        create({ kids: KIDS, dueByChild: { 'child-1': 4800, 'child-2': 0 } });
-        expect(note()).toBe('只算林子晴的帳單；林子豪沒有待繳');
-      });
-
-      it('有手足帳單讀不到：沒待繳的照寫，讀不到的說讀不到', () => {
-        create({
-          kids: THREE,
-          dueByChild: { 'child-1': 4800, 'child-2': 0 },
-          billFail: ['child-3'],
-        });
-        expect(note()).toBe('只算林子晴的帳單；林子豪沒有待繳，林子安的帳單讀不到');
-      });
-
-      it('手足有待繳：不寫結論（下面「其他孩子還要繳」就列了）', () => {
-        create({ kids: THREE, dueByChild: { 'child-1': 4800, 'child-2': 0, 'child-3': 900 } });
-        expect(note()).toBe('只算林子晴的帳單');
-      });
-
-      it('手足還沒讀完：不先下結論（第二輪讀取還沒回來，也不沿用上一輪的結論）', () => {
-        create({ kids: KIDS, dueByChild: { 'child-1': 4800, 'child-2': 0 } });
-        expect(note()).toBe('只算林子晴的帳單；林子豪沒有待繳');
-        TestBed.inject(ParentBillingService).list = () => new Subject<never>();
-        TestBed.inject(FamilyDueService).refresh();
-        fixture.detectChanges();
-        expect(note()).toBe('只算林子晴的帳單');
-      });
-    });
-
-    it('#2677 多孩子待繳條：電話後面接營業時間一行；沒填就不接', () => {
-      create({
-        kids: KIDS,
-        sessions: () =>
-          of({
-            data: [
-              ses(TODAY, {
-                campusPhone: '02-2930-1234',
-                campusBusinessHours: '週一至週五 14:00–21:00',
-              }),
-            ],
-          }),
-      });
-      expect(
-        el().querySelector('.dashboard__pay-note')?.textContent?.replace(/\s+/g, ' ').trim(),
-      ).toBe('只算林子晴的帳單 · 有疑問打給中正校 02-2930-1234（週一至週五 14:00–21:00）');
-      TestBed.resetTestingModule();
-      create({
-        kids: KIDS,
-        sessions: () => of({ data: [ses(TODAY, { campusPhone: '02-2930-1234' })] }),
-      });
-      expect(el().querySelector('[data-testid="pay-note-hours"]')).toBeNull();
-    });
-
-    it('#2651 H10 單一孩子：待繳條不畫那一行', () => {
-      create({ sessions: () => of({ data: [ses(TODAY, { campusPhone: '02-2930-1234' })] }) });
-      expect(el().querySelector('.dashboard__pay')).not.toBeNull();
-      expect(el().querySelector('.dashboard__pay-note')).toBeNull();
-    });
-
-    it('其他孩子都沒有待繳、或只有一個孩子 → 不出現那一列', () => {
-      create({ kids: KIDS, dueByChild: { 'child-1': 4800, 'child-2': 0 } });
-      expect(el().querySelector('.sibling-dues')).toBeNull();
-      TestBed.resetTestingModule();
+    it('單一孩子：沒有這一塊', () => {
       create();
-      expect(el().querySelector('.sibling-dues')).toBeNull();
+      expect(el().querySelector('#dash-others')).toBeNull();
     });
   });
 
-  describe('讀屏（#2621 觀察項）', () => {
-    it('聯絡簿清單：listitem 是外層 div，裡面的按鈕沒有 role，仍可點開詳情', () => {
-      create();
-      const list = el().querySelector('[role="list"]')!;
-      const items = [...list.querySelectorAll('[role="listitem"]')];
-      expect(items.length).toBe(1);
-      expect(items[0].tagName).toBe('DIV');
-      const button = items[0].querySelector('button.dashboard__log') as HTMLButtonElement;
-      expect(button.hasAttribute('role')).toBe(false);
-      el().querySelector('dialog')!.showModal = vi.fn();
-      button.click();
-      fixture.detectChanges();
-      expect(el().querySelector('dialog')!.textContent).toContain('講義 p.34');
-      expect(el().querySelector('button[role="listitem"]')).toBeNull();
-    });
-
-    it('換孩子宣告區：role=status，孩子選定後有「現在看的是 X」，換孩子後換成另一個名字', () => {
-      create();
-      const live = () => el().querySelector('[role="status"].dashboard__announce')!;
-      expect(live().textContent?.trim()).toBe('現在看的是林子晴');
-      activeName.set('張宇軒');
-      fixture.detectChanges();
-      expect(live().textContent?.trim()).toBe('現在看的是張宇軒');
-    });
-  });
-
-  describe('C-42／C-43 入口', () => {
-    const openDetail = (d: unknown) => {
-      const dialog = el().querySelector('dialog')! as HTMLDialogElement;
-      dialog.showModal = vi.fn();
-      (fixture.componentInstance as unknown as { open: (d: unknown) => void }).open(d);
-      fixture.detectChanges();
-      return dialog;
+  describe('③E 聯絡簿', () => {
+    const entry = {
+      id: 'e1',
+      entryDate: '2026-10-21',
+      content: '今天練習很認真',
+      lastEditedByName: null,
+      updatedAt: '2026-10-21T10:00:00Z',
+      signedAt: null,
+      signedByName: null,
+      editedAfterSign: false,
     };
 
-    it('今天沒停課的課堂詳情有「幫他請假」，連到出缺勤頁 ?leave=1；別天的、停課的沒有', () => {
-      create();
-      const dialog = openDetail({ kind: 'session', session: ses(TODAY) });
-      const leave = dialog.querySelector<HTMLAnchorElement>('.dashboard__leave');
-      expect(leave?.textContent?.trim()).toBe('幫他請假');
-      expect(leave?.getAttribute('href')).toBe('/parent/attendance?leave=1');
-
-      openDetail({ kind: 'session', session: ses('2026-10-24') });
-      expect(dialog.querySelector('.dashboard__leave')).toBeNull();
-      openDetail({ kind: 'session', session: ses(TODAY, { status: 'cancelled' }) });
-      expect(dialog.querySelector('.dashboard__leave')).toBeNull();
-    });
-
-    it('#2735 R4-10 已請假的課：對話框不再叫人「幫他請假」', () => {
-      create();
-      const dialog = openDetail({
-        kind: 'session',
-        session: ses(TODAY, { attendance: { status: 'on_leave' } as never }),
-      });
-      expect(dialog.querySelector('.dashboard__leave')).toBeNull();
-    });
-
-    it('推薦班詳情的「申請加選」帶 classId', () => {
-      create();
-      const dialog = openDetail({
-        kind: 'class',
-        cls: {
-          classId: 'c-rec',
-          className: '國三理化',
-          teacherNames: [],
-          slots: [],
-          fee: null,
-          remainingSeats: 3,
-          maxStudents: 20,
-        },
-      });
-      const link = [...dialog.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
-        a.textContent?.includes('申請加選'),
+    it('個人聯絡簿還沒簽收：卡片帶標籤；就地簽收 → 打簽收、標籤消失、跳提示', () => {
+      const sign = vi.fn(() => of({ ...entry, signedAt: '2026-10-22T07:00:00Z' }));
+      create({ book: [entry], sign });
+      const card = Array.from(el().querySelectorAll('.dashboard__log')).find((c) =>
+        c.textContent?.includes('今天練習很認真'),
+      ) as HTMLButtonElement;
+      expect(card.textContent).toContain('還沒簽收');
+      card.click();
+      (el().querySelector('dialog') as HTMLDialogElement).showModal = vi.fn();
+      fixture.detectChanges();
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+      el().querySelector<HTMLButtonElement>('.dashboard__sign')!.click();
+      fixture.detectChanges();
+      expect(sign).toHaveBeenCalledTimes(1);
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '已簽收 10/21 的聯絡簿' }),
       );
-      expect(link?.getAttribute('href')).toBe('/parent/add-course?classId=c-rec');
+      expect(el().querySelector('.dashboard__sign')).toBeNull();
+      expect(el().textContent).not.toContain('還沒簽收');
     });
 
-    it('兩週沒有聯絡簿：已報名的孩子留著節標題與一句話；沒報名的不出現這一節', () => {
-      create({ logs: [] });
-      const sec = el().querySelector('.dashboard__log-empty');
-      expect(sec?.querySelector('h2')?.textContent).toContain('最新聯絡簿');
-      expect(sec?.textContent).toContain('這兩週老師還沒發聯絡簿。');
-      fixture.destroy();
+    it('簽收失敗：提示沒有簽收成功，按鈕還在', () => {
+      create({ book: [entry], sign: () => throwError(() => new Error('boom')) });
+      openDetail({ kind: 'card', card: { kind: 'book', date: entry.entryDate, entry } });
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+      el().querySelector<HTMLButtonElement>('.dashboard__sign')!.click();
+      fixture.detectChanges();
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '沒有簽收成功，可能是連線問題' }),
+      );
+      expect(el().querySelector('.dashboard__sign')).not.toBeNull();
+    });
+
+    it('聯絡簿讀不到、作業讀得到：作業卡照出，另有一句讀不到', () => {
+      create({ bookFail: true });
+      expect(el().querySelector('.dashboard__log')?.textContent).toContain('講義 p.34');
+      expect(el().textContent).toContain('沒有讀到聯絡簿');
+    });
+
+    it('兩週沒有：已報名留一句；沒報名整節不出現', () => {
+      create({ logs: [], catalog: [{ classId: 'c1', enrolled: true }] });
+      expect(el().textContent).toContain('這兩週老師還沒發聯絡簿。');
       TestBed.resetTestingModule();
-      create({ logs: [], sessions: () => of({ data: [] }) });
-      expect(el().querySelector('.dashboard__log-empty')).toBeNull();
-    });
-
-    it('有聯絡簿時不出現空節', () => {
-      create();
-      expect(el().querySelector('.dashboard__log-empty')).toBeNull();
+      create({ logs: [] });
+      expect(el().querySelector('#dash-cb')).toBeNull();
     });
   });
 
-  /**
-   * #2735 R4-10：課堂列與「其他孩子今天」的名字可以點，但靜止態看不出來；「幫他請假」藏在點開後的對話框裡
-   */
-  describe('看得出能點（#2735 R4-10）', () => {
-    const lessons = () => [...el().querySelectorAll<HTMLElement>('.dashboard__lesson')];
-    const leaveLinks = () => [
-      ...el().querySelectorAll<HTMLAnchorElement>('[data-testid="lesson-leave"]'),
-    ];
-
-    it('每一列課右緣都有箭頭', () => {
-      create({
-        sessions: () =>
-          of({
-            data: [
-              ses(TODAY, { sessionId: 'a' }),
-              ses(TODAY, { sessionId: 'b', startTime: '19:30:00' }),
-            ],
-          }),
-      });
-      expect(lessons().length).toBe(2);
-      expect(lessons().every((b) => b.querySelector('[data-testid="lesson-chevron"]'))).toBe(true);
+  describe('③F 考試與成績', () => {
+    const sc = (over: Record<string, unknown>) => ({
+      id: `x-${over['examName']}`,
+      type: 'academy',
+      examName: '小考',
+      examDate: '2026-10-20',
+      subjectName: '數學',
+      className: '國三數學',
+      createdAt: '2026-10-20T08:00:00Z',
+      score: 80,
+      totalScore: 100,
+      passScore: null,
+      status: 'scored',
+      description: null,
+      teacherName: null,
+      recordedByName: null,
+      ...over,
     });
 
-    it('今天沒停課、還沒請假的課，列外有「請假」連到出缺勤頁 ?leave=1', () => {
-      create({ sessions: () => of({ data: [ses(TODAY)] }) });
-      const [leave] = leaveLinks();
-      expect(leave.textContent?.trim()).toBe('請假');
-      expect(leave.getAttribute('href')).toBe('/parent/attendance?leave=1');
-      expect(leave.getAttribute('aria-label')).toBe('幫他請假：國三數學');
-      // 不在列的按鈕裡（button 裡不能放連結）
-      expect(leave.closest('button')).toBeNull();
-    });
-
-    it('停課的、已請假的、別天的課沒有列外「請假」', () => {
+    it('不及格：紅標＋圖示、寫及格線；超過 3 場寫「還有 N 場」', () => {
       create({
-        sessions: () =>
-          of({
-            data: [
-              ses(TODAY, { sessionId: 'off', status: 'cancelled' }),
-              ses(TODAY, { sessionId: 'leave', attendance: { status: 'on_leave' } as never }),
-            ],
-          }),
-      });
-      expect(lessons().length).toBe(2);
-      expect(leaveLinks()).toHaveLength(0);
-
-      fixture.destroy();
-      TestBed.resetTestingModule();
-      create({ sessions: () => of({ data: [ses('2026-10-23')] }) });
-      expect(lessons().length).toBe(1);
-      expect(leaveLinks()).toHaveLength(0);
-    });
-
-    it('其他孩子今天：名字是帶箭頭的按鈕，讀屏講「換到 誰（今天…）」', () => {
-      create({
-        kids: [
-          { id: 'child-1', name: '林子晴' },
-          { id: 'child-2', name: '林子豪' },
+        sessions: () => of({ data: [] }),
+        scores: [
+          sc({ examName: 'a', score: 40 }),
+          sc({ examName: 'b' }),
+          sc({ examName: 'c' }),
+          sc({ examName: 'd' }),
         ],
-        dueByChild: { 'child-1': 0, 'child-2': 0 },
-        sessions: (id) =>
-          of({ data: id === 'child-2' ? [] : [ses(TODAY, { startTime: '17:30:00' })] }),
       });
-      const kid = el().querySelector<HTMLButtonElement>('.dashboard__family-kid')!;
-      expect(kid.getAttribute('aria-label')).toBe('換到 林子豪（今天沒有課）');
-      expect(kid.querySelector('.pi-chevron-right')).not.toBeNull();
-      kid.click();
-      expect(setActiveChild).toHaveBeenCalledWith('child-2');
+      const rows = el().querySelectorAll('.dashboard__exam');
+      expect(rows).toHaveLength(3);
+      expect(rows[0].textContent).toContain('不及格');
+      expect(rows[0].textContent).toContain('及格 60 分');
+      expect(rows[0].querySelector('.pi-exclamation-circle')).not.toBeNull();
+      expect(el().textContent).toContain('還有 1 場');
+    });
+
+    it('前後一週都沒有考試：一行，不佔標題列', () => {
+      create();
+      TestBed.resetTestingModule();
+      create({ sessions: () => of({ data: [ses(TODAY)] }) });
+      expect(el().querySelector('#dash-exam')).toBeNull();
+      expect(text('.dashboard__exam-empty')).toBe('最近一週沒有考試，接下來一週也沒有。看全部成績');
     });
   });
 
   describe('沒課的孩子（C-36、C-41）', () => {
-    it('兩週沒課、沒報名 → 色面寫「目前沒有報名的課」，兩個空節收成一行「想幫 X 報名？」', () => {
-      create({ sessions: () => of({ data: [] }) });
-      expect(el().querySelector('h1')?.textContent).toContain('目前沒有報名的課。');
-      expect(el().querySelector('.dashboard__quiet')?.textContent).toContain('想幫林子晴報名？');
-      expect(el().querySelector('#dash-today')).toBeNull();
-      expect(el().querySelector('#dash-exam')).toBeNull();
+    it('兩週沒課、沒報名 → 色面「目前沒有報名的課」，空節收成一行「想幫 X 報名？」', () => {
+      create({ sessions: () => of({ data: [] }), logs: [] });
+      expect(statusTitle()).toBe('目前沒有報名的課。');
+      expect(text('.dashboard__quiet')).toBe('想幫林子晴報名？看課程');
     });
 
-    it('有報名只是兩週沒課 → 照舊寫今天沒有課，空節合成一行並附兩個連結', () => {
-      create({
-        sessions: () => of({ data: [] }),
-        catalog: [{ classId: 'c1', enrolled: true, slots: [], remainingSeats: 3 }],
-      });
-      expect(el().querySelector('h1')?.textContent).toContain('今天沒有課。');
-      const quiet = el().querySelector('.dashboard__quiet')!;
-      expect(quiet.textContent).toContain('接下來兩週沒有課，前後 7 天也沒有考試。');
-      expect(quiet.querySelectorAll('a').length).toBe(2);
-      expect(el().textContent).not.toContain('0 堂');
-      expect(el().textContent).not.toContain('0 場');
-    });
-
-    it('只有課那一節空（考試有一場）→ 兩節照舊，「接下來兩週沒有課。」在、不印「0 堂」、考試印「1 場」', () => {
-      create({
-        sessions: () => of({ data: [] }),
-        catalog: [{ classId: 'c1', enrolled: true, slots: [], remainingSeats: 3 }],
-        scores: [
-          {
-            id: 's1',
-            type: 'school_exam',
-            examName: '第三次小考',
-            examDate: '2026-10-20',
-            subjectName: null,
-            className: '國三數學',
-            createdAt: '2026-10-20T08:00:00Z',
-            score: 80,
-            totalScore: 100,
-            status: 'scored',
-            description: null,
-            teacherName: null,
-            recordedByName: null,
-          },
-        ],
-      });
-      expect(el().querySelector('.dashboard__quiet')).toBeNull();
-      expect(el().textContent).toContain('接下來兩週沒有課。');
-      expect(el().textContent).not.toContain('0 堂');
-      expect(el().textContent).toContain('前後 7 天 · 1 場');
-      // #2701 f1：課那一節空才有圖；考試那一節空不配圖
-      expect(el().querySelector('[data-testid="no-class-illustration"]')?.getAttribute('src')).toBe(
-        '/illustrations/empty/parent-no-class-256.png',
+    it('有報名只是兩週沒課 → 今天沒有課，空節合成一行', () => {
+      create({ sessions: () => of({ data: [] }), catalog: [{ classId: 'c1', enrolled: true }] });
+      expect(statusTitle()).toBe('今天沒有課。');
+      expect(text('.dashboard__quiet')).toBe(
+        '接下來兩週沒有課，最近一週也沒有考試。看課表看全部成績',
       );
     });
+  });
 
-    it('只有考試那一節空（今天有課、沒考試）→ 「前後 7 天沒有考試。」在、不印「0 場」，課照列', () => {
-      create({
-        sessions: () => of({ data: [ses(TODAY)] }),
+  describe('③G 加選', () => {
+    it('只推同年級；同年級沒有就整節不出現', () => {
+      const cls = (classId: string, matchesGrade: boolean) => ({
+        classId,
+        className: classId,
+        enrolled: false,
+        matchesGrade,
+        remainingSeats: 2,
+        slots: [{ weekday: 3, startTime: '18:00:00', endTime: '20:00:00' }],
+        teacherNames: [],
+        fee: null,
       });
-      expect(el().querySelector('.dashboard__quiet')).toBeNull();
-      expect(el().textContent).toContain('前後 7 天沒有考試。');
-      expect(el().textContent).not.toContain('0 場');
-      expect(el().textContent).toContain('1 堂');
-      expect(el().querySelector('[data-testid="no-class-illustration"]')).toBeNull();
+      create({ catalog: [cls('國三理化', true), cls('國二英文', false)] });
+      expect(
+        Array.from(el().querySelectorAll('.dashboard__rec')).map((b) =>
+          b.querySelector('.font-bold')?.textContent?.trim(),
+        ),
+      ).toEqual(['國三理化']);
+      TestBed.resetTestingModule();
+      create({ catalog: [cls('國二英文', false)] });
+      expect(el().querySelector('#dash-rec')).toBeNull();
+    });
+  });
+
+  describe('讀屏', () => {
+    it('換孩子宣告區：role=status，寫「現在看的是 X」', () => {
+      create();
+      expect(text('[role="status"].dashboard__announce')).toBe('現在看的是林子晴');
+      activeName.set('林子豪');
+      fixture.detectChanges();
+      expect(text('[role="status"].dashboard__announce')).toBe('現在看的是林子豪');
     });
   });
 });

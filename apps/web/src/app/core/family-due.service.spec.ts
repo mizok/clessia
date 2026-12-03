@@ -1,8 +1,9 @@
 import { TestBed } from '@angular/core/testing';
-import { Subject, of, throwError } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { ChildScopeService } from './child-scope.service';
 import { FamilyDueService, pickDefaultChild } from './family-due.service';
+import { ParentAttendanceService } from './parent-attendance.service';
 import { ParentBillingService } from './parent-billing.service';
 import { ParentSessionsService } from './parent-sessions.service';
 import { SystemClockService } from './system-clock.service';
@@ -24,12 +25,14 @@ function setup(
   kids: Array<{ id: string; name: string }>,
   list: ReturnType<typeof vi.fn>,
   sessions: ReturnType<typeof vi.fn> = noSessions,
+  checkins: ReturnType<typeof vi.fn> = vi.fn(),
 ) {
   TestBed.configureTestingModule({
     providers: [
       { provide: ChildScopeService, useValue: { children: () => kids } },
       { provide: ParentBillingService, useValue: { list } },
       { provide: ParentSessionsService, useValue: { list: sessions } },
+      { provide: ParentAttendanceService, useValue: { checkins } },
       { provide: SystemClockService, useValue: { todayTaipei: () => TODAY } },
     ],
   });
@@ -78,40 +81,6 @@ describe('FamilyDueService（#2621 C-19）', () => {
     svc.refresh();
     expect(svc.dues().map((d) => d.id)).toEqual(['b']);
     expect(svc.complete()).toBe(false);
-    // #2735 R4-11：讀完了（有人讀不到 ≠ 還在讀）
-    expect(svc.settled()).toBe(true);
-  });
-
-  it('#2735 R4-11 settled：還沒回來是 false，回來（不論成敗）才 true', () => {
-    const pending = new Subject<ReturnType<typeof meta>>();
-    const svc = setup(
-      [
-        { id: 'a', name: '甲' },
-        { id: 'b', name: '乙' },
-      ],
-      vi.fn(() => pending),
-    );
-    svc.refresh();
-    expect(svc.settled()).toBe(false);
-    pending.next(meta(0));
-    pending.complete();
-    expect(svc.settled()).toBe(true);
-  });
-
-  it('#2735 R4-11 settled：第二輪 refresh（換孩子、重整）還沒回來時回到 false，不沿用上一輪', () => {
-    let pending: Subject<ReturnType<typeof meta>> | null = null;
-    const svc = setup(
-      [
-        { id: 'a', name: '甲' },
-        { id: 'b', name: '乙' },
-      ],
-      vi.fn(() => (pending ? pending : of(meta(0)))),
-    );
-    svc.refresh();
-    expect(svc.settled()).toBe(true);
-    pending = new Subject();
-    svc.refresh();
-    expect(svc.settled()).toBe(false);
   });
 
   it('#2651 N-16 今天第一堂沒停課的課幾點；沒課 null；課表讀不到 undefined（不說成沒課）', () => {
@@ -145,7 +114,7 @@ describe('FamilyDueService（#2621 C-19）', () => {
     expect(svc.complete()).toBe(true);
   });
 
-  it('#2693 請假的堂不算有課：全請假 → todayStart null、todayLeave true；一堂請假 → 另一堂的時間', () => {
+  it('#2693 請假的堂不算有課：全請假 → todayStart null；一堂請假 → 另一堂的時間', () => {
     const leave = { status: 'on_leave', checkedInAt: null };
     const sessions = vi.fn((childId: string) =>
       of({
@@ -167,10 +136,49 @@ describe('FamilyDueService（#2621 C-19）', () => {
       sessions,
     );
     svc.refresh();
-    expect(svc.dues().map((d) => [d.todayStart, d.todayLeave])).toEqual([
-      [null, true],
-      ['18:00', false],
-    ]);
+    expect(svc.dues().map((d) => d.todayStart)).toEqual([null, '18:00']);
+  });
+});
+
+describe('FamilyDueService：首頁「其他孩子」（#2735 D）', () => {
+  const KIDS = [
+    { id: 'a', name: '甲' },
+    { id: 'b', name: '乙' },
+  ];
+
+  it('帳單讀不到進 failedIds（不進 dues）；課表照樣存，兩支各自失敗', () => {
+    const list = vi.fn((q: { childId: string }) =>
+      q.childId === 'a' ? throwError(() => new Error('boom')) : of(meta(500)),
+    );
+    const sessions = vi.fn((id: string) =>
+      id === 'b'
+        ? throwError(() => new Error('boom'))
+        : of({ data: [{ date: TODAY, status: 'scheduled', startTime: '17:00:00', changes: [] }] }),
+    );
+    const svc = setup(KIDS, list, sessions);
+    svc.refresh();
+    expect([...svc.failedIds()]).toEqual(['a']);
+    expect(svc.dues().map((d) => d.id)).toEqual(['b']);
+    expect(svc.todaySessions().get('a')).toHaveLength(1);
+    expect(svc.todaySessions().get('b')).toBeNull();
+  });
+
+  it('loadArrivals：每個孩子只打一次；讀不到存 null；resetArrivals 後重打', () => {
+    const checkins = vi.fn((id: string) =>
+      id === 'b'
+        ? throwError(() => new Error('boom'))
+        : of({ data: [{ date: TODAY, time: '16:50' }], dailyCheckinCampusIds: ['x'] }),
+    );
+    const svc = setup(KIDS, vi.fn(), noSessions, checkins);
+    svc.loadArrivals(['a', 'b']);
+    svc.loadArrivals(['a', 'b']);
+    expect(checkins).toHaveBeenCalledTimes(2);
+    expect(svc.arrivals().get('a')?.time).toBe('16:50');
+    expect([...(svc.arrivals().get('a')?.dailyCampusIds ?? [])]).toEqual(['x']);
+    expect(svc.arrivals().get('b')).toBeNull();
+    svc.resetArrivals();
+    svc.loadArrivals(['a']);
+    expect(checkins).toHaveBeenCalledTimes(3);
   });
 });
 

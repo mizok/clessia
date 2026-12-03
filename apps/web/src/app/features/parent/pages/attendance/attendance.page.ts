@@ -202,7 +202,21 @@ export class AttendancePage implements OnInit {
   }
 
   /** `?leave=1`（首頁今天課堂的「幫他請假」，#2621 C-43）：孩子選定後開頁就開請假表單，只開一次 */
-  private readonly wantLeave = inject(ActivatedRoute).snapshot.queryParamMap.get('leave') === '1';
+  private readonly leaveQuery = inject(ActivatedRoute).snapshot.queryParamMap;
+  private readonly wantLeave = this.leaveQuery.get('leave') === '1';
+  /**
+   * `?leave=1&date=&start=&end=`（首頁課堂列的「請假」，#2735 T2）：表單預填那一堂的日期與時段，
+   * 送出就蓋住那一堂。三個都要合格式才帶；不合就照舊（今天 17:00–21:00）
+   */
+  protected readonly leavePreset = ((q) => {
+    const date = q.get('date') ?? '';
+    const startTime = q.get('start') ?? '';
+    const endTime = q.get('end') ?? '';
+    const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
+    return /^\d{4}-\d{2}-\d{2}$/.test(date) && hhmm.test(startTime) && hhmm.test(endTime)
+      ? { date, startTime, endTime }
+      : null;
+  })(this.leaveQuery);
   private leaveAutoOpened = false;
 
   ngOnInit(): void {
