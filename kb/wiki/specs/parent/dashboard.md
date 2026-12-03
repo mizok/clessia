@@ -155,7 +155,7 @@ tags: [specs, parent, dashboard]
 - 全家摘要還在讀：小標與名字先出現，今天／帳單位置是骨架；不先寫結論。
 - 某個孩子失敗：那一列照樣出現，寫「課表沒讀到」／「帳單沒讀到」（兩支都失敗就兩段都寫）—— 不再像現況那樣略過（略過＝被讀成沒事）。
 - 資料：`FamilyDueService` 的失敗要有旗標，**失敗的孩子不進 `dues()`**（`complete`、繳費頁合計、切換鈕徽章照舊只吃成功的），另開 `failedIds` signal 給首頁畫「沒讀到」。
-- 到班時間另走一條（`todayArrivals`）：只有首頁 D 要時才打、**跳過目前孩子**、不放進 `summarize()`（那是開 app 選預設孩子、最多等 1500 ms 的路徑）。逐堂點名的孩子不打，用課表回應裡的 `attendance.status`。
+- 到班時間另走一條（`FamilyDueService.loadArrivals()`／`arrivals()`）：只有首頁 D 要時才打、**跳過目前孩子**、不放進 `summarize()`（那是開 app 選預設孩子、最多等 1500 ms 的路徑）。**今天沒有要上的課的孩子不打**；有課的孩子打一次，因為日到班還是逐堂點名要從這支的 `dailyCheckinCampusIds` 才知道（逐堂點名的結果仍看課表回應裡的 `attendance.status`）。換日時清掉重打。
 
 ### E. 最新聯絡簿
 
@@ -185,7 +185,7 @@ tags: [specs, parent, dashboard]
 ### G. 可以加選的課
 
 - 只推同年級、還沒報、有上課時段、還有名額的班，最多 3 個（#2621 C-42）。**同年級一班都沒有 → 整節不出現**（現況會改拿別的年級，標題卻寫「國二適合」，critique r3 D／M P2）。
-- 節標題「可以加選的課」＋「`{年級}`適合」；節尾「查看更多課程 →」。卡片少於 3 張時格線 `auto-fit`，不留空欄。點卡片開詳情，「申請加選」帶 classId（#2621 C-42）。
+- 節標題「可以加選的課」＋「`{年級}`適合」；節尾「查看更多課程 →」。桌機照稿 3 欄；只剩 1–2 張時留空欄，不把卡拉成整列寬（實作截圖 12-03：1 張拉滿比空欄難讀）。點卡片開詳情，「申請加選」帶 classId（#2621 C-42）。
 - 讀不到目錄：整節不出現（不是家長來這頁要做的事；未報名判斷 A9 讀不到目錄時不成立，照 A6 走）。
 
 ### H. 整頁
@@ -215,7 +215,7 @@ tags: [specs, parent, dashboard]
 | 到期日／逾期天數（目前孩子）                                     | 同上 · `meta.overdueSince`（有就逾期，天數＝今天 − 它）、否則 `meta.nextDue`（< 今天也算逾期）                                                                                                                | 現況 `payStrip()` 從 `data[]` 自己挑最早到期（只看前 50 張）—— 改讀 meta |
 | 怎麼繳                                                           | 同上 · `meta.paymentInfo[]`、`meta.contacts[]`                                                                                                                                                                | 現況 pay-note 的 `sessions[].campusPhone`（課堂的分校 ≠ 收費的分校）     |
 | 其他孩子的帳單結論                                               | `FamilyDueService.dues()` → 每個孩子 `GET /api/me/billing?pageSize=1` · `meta.totalDue`、`meta.overdueSince`；失敗 → `failedIds`（不進 `dues()`）                                                             | —                                                                        |
-| 其他孩子今天                                                     | `FamilyDueService` → 每個孩子 `GET /api/me/sessions`（今天，含 `attendance.status`）；日到班的到班時間另走 `todayArrivals` → `GET /api/me/attendance/checkins`（今天，跳過目前孩子）                          | —                                                                        |
+| 其他孩子今天                                                     | `FamilyDueService` → 每個孩子 `GET /api/me/sessions`（今天，含 `attendance.status`）；到班時間另走 `loadArrivals()` → `GET /api/me/attendance/checkins`（今天，跳過目前孩子與今天沒課的）                          | —                                                                        |
 | 成績                                                             | `GET /api/me/grades?childId&dateFrom=今天−7&dateTo=今天` · `score`、`totalScore`、`passScore`、`status`、`examDate`、`className`、`examName`（前端 `ParentScoreRecord` 補 `passScore` 型別）                  | —                                                                        |
 | 及格線、不及格                                                   | `isFailingScore()`（`shared/utils/score-threshold.util.ts`）吃 `passScore`／`totalScore`                                                                                                                      | 現況 `ceil(totalScore × 0.6)`（`dashboard.util.ts` 的 `passOf`，刪掉）   |
 | 聯絡簿（一般班）                                                 | `GET /api/me/class-logs?childId&dateFrom=今天−14&dateTo=今天`                                                                                                                                                 | —                                                                        |
@@ -299,7 +299,7 @@ tags: [specs, parent, dashboard]
 
 ## 實作註記
 
-- `FamilyDueService`（`core/`，繳費頁的 `sibling-dues` 與預設孩子也用）：加 `failedIds`、`todayArrivals`（另一條，不進 `summarize()`）、今天的點名結果與是否全停課。`dues()`、`complete` 的意義不變（計畫席 12-03 准）。
+- `FamilyDueService`（`core/`，繳費頁的 `sibling-dues` 與預設孩子也用）：加 `failedIds`、`todaySessions`（每個孩子今天的課原樣，含點名結果與停課異動）、`loadArrivals()`／`arrivals()`（另一條，不進 `summarize()`）；拿掉沒人讀的 `todayLeave`。`dues()`、`complete` 的意義不變（計畫席 12-03 准）。
 - **`leave-form-dialog`（跨頁共用，計畫席 12-03 授權，這次唯一一處）**：加一個可選的預填（日期＋開始／結束時間）；出缺席頁讀 `?leave=1&date=&start=&end=` 交給它。**沒帶預填的入口行為完全不變**（現況：今天、17:00–21:00），spec 守住。預填的「今天」用 `todayTaipei`，不用 `new Date()`。
 - 不動：`page-open`、`child-switcher`、`sibling-dues`、`dialog-frame`、所有 API。
 - 停課原因只有停課有值（`changes[].reason`，#1100 #46）。

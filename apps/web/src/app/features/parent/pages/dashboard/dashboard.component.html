@@ -142,11 +142,14 @@
                 >
                   @if (p.level === 'later') {
                     <!-- C1：還早，收成一行；點開是全文（B2：每天來看到班的人不必天天捲過帳號） -->
-                    <details>
+                    <details class="group">
                       <summary
-                        class="inline-flex min-h-11 cursor-pointer items-center gap-1 font-medium text-zinc-900 wide:min-h-0"
+                        class="inline-flex min-h-11 cursor-pointer list-none items-center gap-1 font-medium text-zinc-900 wide:min-h-0 [&::-webkit-details-marker]:hidden"
                       >
-                        怎麼繳
+                        怎麼繳<i
+                          class="pi pi-chevron-right text-[12px] transition-transform group-open:rotate-90 motion-reduce:transition-none"
+                          aria-hidden="true"
+                        ></i>
                       </summary>
                       <div class="mt-1">
                         <ng-container
@@ -568,7 +571,7 @@
               }
             </div>
             <div
-              class="grid grid-cols-1 gap-3 pt-4 wide:grid-cols-[repeat(auto-fit,minmax(240px,1fr))]"
+              class="grid grid-cols-1 gap-3 pt-4 wide:grid-cols-3"
             >
               @for (c of recs(); track c.classId) {
                 <button
