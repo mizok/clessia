@@ -322,19 +322,23 @@ const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
 /** 今天之後的第一堂（色面用）：`undefined`＝還不知道（下一週還在查），`null`＝兩週內都沒有 */
 export type UpcomingSession = Pick<EventSessionSummary, 'eventDate' | 'startTime' | 'className'>;
 
+/** 「下一堂 · 12/5（六）」卡的標題（#2735 R4-9：今天沒課時取代「這天沒有你的課。」） */
+export function upcomingCardTitle(eventDate: string): string {
+  const [, m, d] = eventDate.split('-');
+  const wd = WEEKDAY[new Date(`${eventDate}T00:00:00Z`).getUTCDay()];
+  return `下一堂 · ${Number(m)}/${Number(d)}（${wd}）`;
+}
+
 export function openerLine(
   todaySessions: readonly EventSessionSummary[],
   now: Date,
   upcoming?: UpcomingSession | null,
 ): string {
   if (todaySessions.length === 0) {
-    // #2501：只說「今天沒有」老師還得自己翻週找下一堂在哪天
     if (upcoming === null) return '今天沒有課，兩週內也沒有你的課。';
     if (!upcoming) return '今天沒有你的課。';
-    const [, m, d] = upcoming.eventDate.split('-');
-    const wd = WEEKDAY[new Date(`${upcoming.eventDate}T00:00:00Z`).getUTCDay()];
-    const time = upcoming.startTime ? `${upcoming.startTime} ` : '';
-    return `今天沒有課，下一堂 ${Number(m)}/${Number(d)}（${wd}）${time}${upcoming.className}。`;
+    // #2735 R4-9：下一堂由下面的「下一堂」卡講（#2501 原本寫在這句裡，同一件事一屏講兩次）
+    return '今天沒有課。';
   }
   const next = nextSession(todaySessions, now);
   if (!next) return '今天的課都上完了。';

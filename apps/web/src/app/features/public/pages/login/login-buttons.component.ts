@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, input, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { AppVersionService } from '@core/app-version.service';
 import { AuthService } from '@core/auth.service';
@@ -45,7 +45,11 @@ export class LoginButtonsComponent {
   })();
   protected readonly names = PROVIDER_NAMES;
   /** 兩家都有時提醒「用你當初綁的那一個」。LINE 內也要（#2679）：Google 那顆是外開連結，仍是一個選項 */
-  protected readonly showWhichHint = computed(() => this.providers().length > 1);
+  /** 鍵下「請用你當初綁定的那一個登入」：桌機右欄把它提到鍵上的分流裡（#2735 login D），傳 false；手機面板照舊 */
+  readonly whichHint = input(true);
+  protected readonly showWhichHint = computed(
+    () => this.whichHint() && this.providers().length > 1,
+  );
   /** 鍵上的字：錯誤訊息也讀同一份（#2679） */
   protected readonly lineLabel = providerButtonLabel('line', this.inLineApp);
   protected readonly googleLabel = providerButtonLabel('google', this.inLineApp);

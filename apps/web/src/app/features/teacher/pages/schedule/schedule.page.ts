@@ -71,6 +71,7 @@ import {
   isDailyCheckin,
   nextSession,
   openerLine,
+  upcomingCardTitle,
   sessionStateText,
   sortByStart,
   taipeiWallClock,
@@ -164,6 +165,12 @@ export class SchedulePage implements OnInit {
     const start = this.currentWeekStart();
     const end = endOfWeek(start, { weekStartsOn: 1 });
     return `${format(start, 'yyyy年M月d日')} – ${format(end, 'M月d日')}`;
+  });
+
+  /** 手機週條上方那一列的週區間（#2735 R4-9）：「11/30–12/6」 */
+  protected readonly weekRange = computed(() => {
+    const start = this.currentWeekStart();
+    return `${format(start, 'M/d')}–${format(endOfWeek(start, { weekStartsOn: 1 }), 'M/d')}`;
   });
 
   protected readonly weekDays = computed(() => {
@@ -265,6 +272,30 @@ export class SchedulePage implements OnInit {
           (a.startTime ?? '99:99').localeCompare(b.startTime ?? '99:99'),
       )[0];
     return later ?? this.nextWeekFirst();
+  });
+
+  /**
+   * 「下一堂」卡（#2735 R4-9）：選中今天、今天沒課、知道下一堂時，取代「這天沒有你的課。」——
+   * 色面只說「今天沒有課。」，下一堂的細節在這裡講一次（原本色面句、日標題、空態講三次「沒課」）。
+   */
+  protected readonly upcomingCard = computed(() => {
+    const next = this.upcoming();
+    if (!next || !this.selectedDay().isToday || this.hasToday()) return null;
+    const time =
+      next.startTime && next.endTime
+        ? `${next.startTime}–${next.endTime} `
+        : (next.startTime ?? '');
+    const meta = [
+      next.campusName,
+      `${next.enrolledCount} 位學生`,
+      next.examCount > 0 ? '校內考' : null,
+    ].filter(Boolean);
+    return {
+      date: next.eventDate,
+      title: upcomingCardTitle(next.eventDate),
+      line: `${time}${next.className}`,
+      meta: meta.join(' · '),
+    };
   });
 
   /** 今天有課（含停課）—— 色面的「看那天的課」只在今天完全沒課時給 */

@@ -3,19 +3,7 @@
   <ng-container openTitle>{{ opener()?.title ?? page().label }}</ng-container>
   <ng-container openSub>{{ opener()?.sub ?? weekLabel() }}</ng-container>
   <div class="mt-4 flex flex-col items-start gap-2">
-    <!-- #2501：今天沒課時色面寫了下一堂，這裡給一鍵到那天 -->
-    @if (opener() && upcoming(); as next) {
-      @if (!hasToday()) {
-        <button
-          type="button"
-          data-goto-next
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-md font-semibold text-band-ink underline underline-offset-4"
-          (click)="goToDay(next.eventDate)"
-        >
-          看那天的課<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
-        </button>
-      }
-    }
+    <!-- #2501 的「看那天的課」移到下面的「下一堂」卡（#2735 R4-9：下一堂只講一次） -->
     <!--
       #2651 N-12：漏寫聯絡簿的入口只有這一個，說法全頁同一句「N 則聯絡簿沒寫」（kb ui-wording），
       跟「看那天的課」同款連結；點了到最早有沒寫的那天。查失敗不印 0（週條下另有一句）
@@ -64,6 +52,33 @@
 @if (loading() || !loadError()) {
   <div class="schedule-page__band bg-zinc-100 py-3">
     <div class="page-wrap">
+      <!--
+        #2735 R4-9：手機的換週鈕在週條上方一列（左週區間、右 ‹ ›），7 天才佔得滿整寬 ——
+        放兩側時 390 寬一格約 36px，低於 44。桌機照舊在兩側（下面那組 hidden wide:grid）。
+      -->
+      <div class="schedule-page__weekrow mb-2 flex items-center gap-2 wide:hidden" data-week-row>
+        <span class="mr-auto text-sm font-semibold text-zinc-700 tabular-nums">{{
+          weekRange()
+        }}</span>
+        <button
+          type="button"
+          class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50"
+          aria-label="上一週"
+          [disabled]="loading()"
+          (click)="prevWeek()"
+        >
+          <i class="pi pi-chevron-left" aria-hidden="true"></i>
+        </button>
+        <button
+          type="button"
+          class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50"
+          aria-label="下一週"
+          [disabled]="loading()"
+          (click)="nextWeek()"
+        >
+          <i class="pi pi-chevron-right" aria-hidden="true"></i>
+        </button>
+      </div>
       @if (loading()) {
         <!--
           骨架跟真正的週條用同一份 7 欄排法；換週鈕在載入中也保留（它們不依賴這週的資料，
@@ -72,7 +87,7 @@
         <nav class="schedule-page__weekbar flex items-center gap-2" aria-label="本週各日">
           <button
             type="button"
-            class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
+            class="hidden size-11 shrink-0 cursor-pointer wide:grid place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
             disabled
             aria-label="上一週"
           >
@@ -89,7 +104,7 @@
           </ul>
           <button
             type="button"
-            class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
+            class="hidden size-11 shrink-0 cursor-pointer wide:grid place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
             disabled
             aria-label="下一週"
           >
@@ -100,7 +115,7 @@
         <nav class="schedule-page__weekbar flex items-center gap-2" aria-label="本週各日">
           <button
             type="button"
-            class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
+            class="hidden size-11 shrink-0 cursor-pointer wide:grid place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
             aria-label="上一週"
             (click)="prevWeek()"
           >
@@ -177,7 +192,7 @@
           </ul>
           <button
             type="button"
-            class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
+            class="hidden size-11 shrink-0 cursor-pointer wide:grid place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
             aria-label="下一週"
             (click)="nextWeek()"
           >
@@ -458,7 +473,27 @@
             </div>
           </article>
         } @empty {
-          <p class="m-0 py-4 text-center text-[0.85rem] text-zinc-500">這天沒有你的課。</p>
+          @if (upcomingCard(); as card) {
+            <!-- #2735 R4-9：今天沒課時，空態換成下一堂（唯讀；點名、寫日誌要到那天的資料裡才判斷得了） -->
+            <article
+              class="schedule-page__upcoming flex flex-col gap-1 rounded-lg border border-solid border-zinc-200 p-4"
+              data-upcoming-card
+            >
+              <h3 class="m-0 text-md font-semibold text-zinc-900">{{ card.title }}</h3>
+              <p class="m-0 text-base font-semibold text-zinc-900 tabular-nums">{{ card.line }}</p>
+              <p class="m-0 text-sm text-zinc-600">{{ card.meta }}</p>
+              <button
+                type="button"
+                data-goto-next
+                class="mt-1 inline-flex min-h-11 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-4"
+                (click)="goToDay(card.date)"
+              >
+                看那天的課<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+              </button>
+            </article>
+          } @else {
+            <p class="m-0 py-4 text-center text-[0.85rem] text-zinc-500">這天沒有你的課。</p>
+          }
         }
       </div>
     </section>
@@ -467,19 +502,20 @@
     @if (changesFailed()) {
       <p class="m-0 text-center text-warning-600">課務異動暫時讀不到。</p>
     } @else if (changes().length > 0) {
-      <details class="schedule-page__changes group mt-6 rounded-xl bg-zinc-50 p-4 wide:p-5">
-        <summary
-          class="flex min-h-11 cursor-pointer list-none items-center gap-2 text-[0.95rem] font-semibold text-zinc-900 [&::-webkit-details-marker]:hidden"
+      <!-- #2735 R4-8：不再收成摺疊 —— 老師最不能漏看的事，一直展開 -->
+      <section
+        class="schedule-page__changes mt-6 rounded-xl bg-zinc-50 p-4 wide:p-5"
+        aria-labelledby="schedule-changes-title"
+      >
+        <h2
+          id="schedule-changes-title"
+          class="m-0 flex min-h-11 items-center gap-2 text-[0.95rem] font-semibold text-zinc-900"
         >
           這週你的課務異動
           <span appTextSwap class="ml-auto text-[0.8rem] font-medium text-zinc-500 tabular-nums"
             >{{ changes().length }} 則</span
           >
-          <i
-            class="pi pi-chevron-down text-[0.7rem] text-zinc-500 transition-transform group-open:rotate-180"
-            aria-hidden="true"
-          ></i>
-        </summary>
+        </h2>
         <ul class="m-0 mt-2 flex list-none flex-col p-0">
           @for (item of changes(); track item.id) {
             <li>
@@ -494,7 +530,7 @@
             </li>
           }
         </ul>
-      </details>
+      </section>
     }
   }
 </div>
