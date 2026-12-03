@@ -466,9 +466,7 @@
                       [ngTemplateOutletContext]="{ $implicit: session }"
                     />
                     <span class="flex items-center gap-3 whitespace-nowrap">
-                      <app-status-dot [tone]="rowTone(session)" data-testid="row-label">{{
-                        rowLabel(session)
-                      }}</app-status-dot>
+                      <ng-container [ngTemplateOutlet]="rowStatus" [ngTemplateOutletContext]="{ $implicit: session }" />
                       <span class="hidden text-md font-semibold text-zinc-900 wide:inline">
                         @if (openingSession() === session.sessionId) {
                           開啟中…
@@ -493,9 +491,7 @@
                       [ngTemplateOutlet]="sessionCells"
                       [ngTemplateOutletContext]="{ $implicit: session }"
                     />
-                    <app-status-dot [tone]="rowTone(session)" data-testid="row-label">{{
-                      rowLabel(session)
-                    }}</app-status-dot>
+                    <ng-container [ngTemplateOutlet]="rowStatus" [ngTemplateOutletContext]="{ $implicit: session }" />
                   </span>
                 }
               </li>
@@ -543,11 +539,11 @@
                 <ul class="m-0 grid list-none gap-x-6 p-0 wide:grid-cols-2">
                   @for (person of chapter.people; track person.student.studentId) {
                     <li
-                      class="flex min-h-11 items-center justify-between gap-3 py-1"
+                      class="flex min-h-11 flex-wrap items-center justify-between gap-x-3 py-1"
                       data-testid="roster-person"
                     >
                       <a
-                        class="inline-flex min-h-11 min-w-0 items-center text-base font-semibold no-underline hover:underline hover:underline-offset-4"
+                        class="inline-flex min-h-11 shrink-0 items-center text-base font-semibold no-underline hover:underline hover:underline-offset-4"
                         [class.text-error-700]="person.state === 'missing'"
                         [class.text-zinc-600]="
                           person.state === 'not_yet' || person.state === 'on_leave'
@@ -742,6 +738,28 @@
     }
   </div>
 </div>
+
+<!-- 列右側狀態：未點名粗字＋ink 實心點、正在上粗字＋ink 空心點，不用橘（D6） -->
+<ng-template #rowStatus let-session>
+  @if (rowState(session) === 'overdue') {
+    <span
+      class="inline-flex items-center gap-1.5 text-md font-bold text-zinc-900"
+      data-testid="row-label"
+      ><span class="size-2 rounded-full bg-zinc-900" aria-hidden="true"></span>未點名</span
+    >
+  } @else if (rowState(session) === 'live') {
+    <span
+      class="inline-flex items-center gap-1.5 text-md font-bold text-zinc-900"
+      data-testid="row-label"
+      ><span class="size-2 rounded-full border-2 border-zinc-900" aria-hidden="true"></span
+      >正在上</span
+    >
+  } @else {
+    <app-status-dot [tone]="rowTone(session)" data-testid="row-label">{{
+      rowLabel(session)
+    }}</app-status-dot>
+  }
+</ng-template>
 
 <ng-template #sessionCells let-session>
   <span class="text-md font-bold text-zinc-900 tabular-nums">{{ session.startTime }}</span>
