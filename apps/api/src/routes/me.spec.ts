@@ -138,3 +138,82 @@ describe('GET /api/me —— 查詢次數（#1595 P2a）', () => {
     expect(queried).not.toContain('staff');
   });
 });
+
+// #2705：機台（純 kiosk）要讀得到自己的身分，但只有身分與分校；route 底下的其他東西一律不開
+describe('/api/me —— 掃碼機台（#2705）', () => {
+  const selfRows = {
+    staff: { display_name: '門口掃碼機台', birthday: '1990-01-02' },
+    parent: null,
+    assignedCampusIds: ['c1'],
+  };
+  const kioskApp = (roles = ['kiosk']) => {
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('userId', 'u1');
+      c.set('orgId', 'o1');
+      c.set('roles', roles);
+      c.set('permissions', []);
+      c.set('allRoles', roles);
+      c.set('allPermissions', []);
+      c.set('selfRows', selfRows);
+      c.set('supabase', {
+        from: () => {
+          const b: Record<string, unknown> = {};
+          Object.assign(b, {
+            select: () => b,
+            eq: () => b,
+            maybeSingle: () => Promise.resolve({ data: { nickname: '暱' }, error: null }),
+            single: () =>
+              Promise.resolve({
+                data: { name: 'n', email: 'kiosk-x@p.internal', phone: '09' },
+                error: null,
+              }),
+          });
+          return b;
+        },
+      } as never);
+      c.set('auth', {} as never);
+      await next();
+    });
+    app.route('/api/me', meRoute);
+    return app;
+  };
+
+  it('GET 200：只回身分與分校，email／phone／birthday／nickname 一律 null', async () => {
+    const res = await kioskApp().request('/api/me');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      displayName: '門口掃碼機台',
+      roles: ['kiosk'],
+      assignedCampusIds: ['c1'],
+      email: null,
+      phone: null,
+      birthday: null,
+      nickname: null,
+    });
+  });
+
+  it('PATCH 403：機台不能改個人資料', async () => {
+    const res = await kioskApp().request('/api/me', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ displayName: 'x' }),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('子路徑 403：家長那一串（children、leaves、push…）機台一條都碰不到', async () => {
+    for (const path of ['/api/me/children', '/api/me/leaves', '/api/me/push-config']) {
+      expect((await kioskApp().request(path)).status).toBe(403);
+    }
+  });
+
+  it('同時是管理員的帳號不縮欄、也不被收窄', async () => {
+    const res = await kioskApp(['kiosk', 'admin']).request('/api/me');
+    expect(await res.json()).toMatchObject({
+      email: 'kiosk-x@p.internal',
+      phone: '09',
+      nickname: '暱',
+    });
+  });
+});

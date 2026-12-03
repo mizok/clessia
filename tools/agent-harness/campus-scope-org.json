@@ -2,7 +2,7 @@
   {
     "prefix": "/api/me",
     "reason": "自己的資料（個人設定、推播、家長端子路由由 childDb 限在自己的孩子），不是分校資料",
-    "evidence": "apps/api/src/index.ts mount(/api/me, ANY_ROLE)；routes/me.ts",
+    "evidence": "apps/api/src/index.ts mount(/api/me, ME_ROLES)；routes/me.ts",
     "ruling": "計畫席 11-13（#2493 第一類）"
   },
   {

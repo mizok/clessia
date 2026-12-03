@@ -59,6 +59,24 @@ const ErrorSchema = z.object({ error: z.string(), code: z.string() });
 
 const app = new OpenAPIHono<AppEnv>();
 
+/** 純機台帳號（#1127）：有 kiosk、沒有同時是管理員 */
+const isKioskOnly = (roles: readonly string[] | undefined) =>
+  (roles ?? []).includes('kiosk') && !(roles ?? []).includes('admin');
+
+/**
+ * #2705：機台要讀自己的身分才進得了掃碼頁，所以掛載層（`index.ts` 的 `ME_ROLES`）放行 kiosk；
+ * 但這支 route 底下掛了家長的一整串子路徑與寫入，掛載層分不出方法與路徑，所以在這裡收窄成「只有 GET /」。
+ */
+app.use('*', async (c, next) => {
+  if (
+    isKioskOnly(c.get('roles')) &&
+    !(c.req.method === 'GET' && /\/api\/me\/?$/.test(c.req.path))
+  ) {
+    return c.json({ error: '掃碼機台只能讀自己的身分', code: 'FORBIDDEN' }, 403);
+  }
+  return next();
+});
+
 // GET /api/me
 app.openapi(
   createRoute({
@@ -81,6 +99,7 @@ app.openapi(
     // 角色、權限、staff／parents 列都是 auth middleware 已經查好的（#1595 P2a）——
     // 這裡原本各查一次，user_roles 那支跟 middleware 完全重複
     const { staff, parent, assignedCampusIds } = c.get('selfRows');
+    const kiosk = isKioskOnly(c.get('roles'));
     // 先走 SQL（Hyperdrive，一次往返），失敗或形狀不對就走原本的兩支 REST（見 lib/identity-sql.ts）
     const auth = getAuth(c);
     const viaRest = async (): Promise<MeExtras> => {
@@ -106,10 +125,11 @@ app.openapi(
           parent,
           baUser,
         }),
-        email: baUser?.email ?? null,
-        phone: baUser?.phone ?? null,
-        birthday: staff?.birthday ?? null,
-        nickname: staff ? nickname : null,
+        // 機台只回身分與分校：email 是系統給的佔位、其餘個資機台沒有也不該帶（#2705）
+        email: kiosk ? null : (baUser?.email ?? null),
+        phone: kiosk ? null : (baUser?.phone ?? null),
+        birthday: kiosk ? null : (staff?.birthday ?? null),
+        nickname: staff && !kiosk ? nickname : null,
         // 全部身分，不是選定身分縮過的那份（#2694）：前端靠它決定能切到哪些身分
         roles: c.get('allRoles'),
         permissions: c.get('allPermissions'),

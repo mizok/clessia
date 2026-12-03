@@ -30,7 +30,11 @@ export const TOUCHES_CAMPUS = /campus_id|campusId/;
 /** 碰學生：`student_id` 欄位，或直接查 students 表 */
 export const TOUCHES_STUDENTS = /student_id|\.from\(\s*['"]students['"]\s*\)/;
 
-const ROLE_CONSTS = { ADMIN_ONLY: ['admin'], ANY_ROLE: ['admin', 'teacher', 'parent'] };
+const ROLE_CONSTS = {
+  ADMIN_ONLY: ['admin'],
+  ANY_ROLE: ['admin', 'teacher', 'parent'],
+  ME_ROLES: ['admin', 'teacher', 'parent', 'kiosk'], // #2705：/api/me 多放行機台
+};
 
 /**
  * index.ts 裡角色含 admin 的掛載 → [{ path, spec }]（spec 是 import 的相對路徑，例如 `./routes/meals`）。

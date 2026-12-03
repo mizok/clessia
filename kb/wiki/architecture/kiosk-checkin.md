@@ -79,6 +79,8 @@ tags: [architecture, attendance, authorization, kiosk, migration]
 - **改機台**：`PUT /api/staff/:id` 只能改名稱、狀態、換成另一個分校；改角色／權限／科目、綁兩校回 400 `INVALID_KIOSK`。
   停用走既有的 deactivate。
 - **重鑄登入 QR**：`POST /api/login-links` 對 kiosk 要 `manage_staff`，分校範圍＝它綁的分校（`login-links/permission.ts`、`scope.ts`）。
+- **`/api/me`（#2705）**：機台要讀自己的身分才進得了掃碼頁，所以掛載放行 kiosk（`ME_ROLES`，不動 `ANY_ROLE`）；route 內純 kiosk 只放行 `GET /`，
+  PATCH 與家長那串子路徑一律 403，回應只有身分與分校（email／phone／birthday／nickname 一律 null）。
 - **人員列表**：kiosk 列的 `roles` 是 `['kiosk']`，可用 `?role=kiosk` 篩。
 - **打卡確認資訊**：`POST /api/daily-checkins` 回應多 `student: { name }` 與
   `todaySessions: [{ sessionId, className, startTime, endTime }]` —— 當天有在籍、沒停課的課堂，依開始時間排序，
