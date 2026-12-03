@@ -438,6 +438,13 @@
     /* A6 `.acset { border: 0 }`：只靠陰影跟遮罩分層 */
     border: 0;
   }
+  /* 圓角由捲動容器裁切（#2667 之後的回歸）：.p-dialog 有圓角但 overflow 是 visible，真正捲動的是
+     .p-dialog-content。#2666 黏底動作列改白底後，白色直角蓋過外框圓角（桌機底兩角變直角）。
+     內容區本來就 overflow:auto，給它跟外框同樣的圓角就會裁掉；手機貼底抽屜（上兩角圓）同樣跟著走。
+     不用 .p-dialog { overflow: hidden }：會剪到 resizable handle 與掛在對話框裡的浮層 */
+  .p-dialog .p-dialog-content {
+    border-radius: inherit;
+  }
   .p-dialog .p-dialog-header {
     border-bottom: 1px solid var(--zinc-200);
     padding: var(--space-4) var(--space-6);
