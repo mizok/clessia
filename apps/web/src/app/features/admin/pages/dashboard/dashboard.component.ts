@@ -860,13 +860,24 @@ export class DashboardComponent {
     }
     if (allCancelled) return '今天的課都停了。';
 
-    // **停課的不算未點名**（#686）—— 它永遠不會被點，算進去等於宣稱有一件
-    // 做不完的事。`total` 刻意**不**排除停課：總數少一堂的話這句話會跟下面的清單對不上。
-    const untaken = sessions.filter((s) => s.status !== 'cancelled' && s.takenAt === null).length;
+    // #2735 A：「還沒點名」只數**上完了還沒點**（tone overdue）——跟待處理列的 `endedOnly`、
+    // 課表列的狀態字同一個判準（`hasSessionEnded`）。還沒上的課不是欠帳，講下一堂。
+    // 停課的不算未點名（#686）；`total` 刻意不排除停課，總數才跟下面的清單對得上。
     if (sessions.length === 0) return '今天沒有排課。';
-    return untaken === 0
-      ? `今天 ${sessions.length} 堂課，全部點完了。`
-      : `今天 ${sessions.length} 堂課，其中 ${untaken} 堂還沒點名。`;
+    const cancelled = sessions.filter((s) => s.status === 'cancelled').length;
+    const total = `今天 ${sessions.length} 堂課${cancelled > 0 ? `（${cancelled} 堂停課）` : ''}`;
+    const tones = sessions.map((s) => ({ s, tone: this.attendanceTone(s) }));
+    const overdue = tones.filter((t) => t.tone === 'overdue').length;
+    if (overdue > 0) return `${total}，其中 ${overdue} 堂上完了還沒點名。`;
+    const next = tones
+      .filter((t) => t.tone === 'pending')
+      .map((t) => t.s)
+      .sort((a, b) => (a.startTime ?? '99:99').localeCompare(b.startTime ?? '99:99'))[0];
+    if (!next) return `${total}，全部點完了。`;
+    const at = `${next.startTime?.slice(0, 5) ?? ''} ${next.className}`.trim();
+    return format(this.now(), 'HH:mm') >= (next.startTime?.slice(0, 5) ?? '99:99')
+      ? `${total}，上完的都點了；${at}正在上。`
+      : `${total}，上完的都點了；下一堂 ${at}。`;
   });
 
   constructor() {
@@ -1011,7 +1022,8 @@ export class DashboardComponent {
         cancelled: session.status === 'cancelled',
         taken: session.takenAt !== null && session.takenAt !== undefined,
       },
-      new Date(),
+      // 跟色面同一個「現在」（每 30 秒走一次），兩處才不會在邊界上說不一樣的話
+      this.now(),
     );
   }
 
@@ -1032,13 +1044,20 @@ export class DashboardComponent {
    * 儀表板從來不說的字一起帶進來。
    */
   protected attendanceLabel(session: EventSessionSummary): string {
-    if (session.status === 'cancelled') return '已停課';
-    return session.takenAt ? '已點名' : '未點名';
+    // #2735 A：還沒上完的課寫「還沒上」，不是「未點名」——「未點名」只給上完了沒點的
+    const labels: Record<StatusTone, string> = {
+      inactive: '已停課',
+      done: '已點名',
+      pending: '還沒上',
+      soon: '還沒上',
+      overdue: '未點名',
+    };
+    return labels[this.attendanceTone(session)];
   }
 
-  /** 這一列算不算「今天還要處理的事」——停課的不算（#686） */
+  /** 這一列算不算「今天還要處理的事」——只有上完了沒點的（#686 停課、#2735 A 還沒上的都不算） */
   protected isTodo(session: EventSessionSummary): boolean {
-    return session.status !== 'cancelled' && !session.takenAt;
+    return this.attendanceTone(session) === 'overdue';
   }
 }
 
