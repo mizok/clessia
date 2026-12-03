@@ -62,10 +62,12 @@ describe('SelectFieldComponent', () => {
 
   /**
    * PrimeNG 對 appendTo 給元素時用的是 absolutePosition（整份文件的座標），但原生 modal
-   * `<dialog>` 是 fixed 定位的容器 —— 面板會多偏移一個「dialog 在畫面上的位置」。
-   * 通知中心的發送彈窗（#1689）在桌機實測：面板掉到觸發鈕下方約 200px（＝dialog 的 top）。
+   * `<dialog>` 是 fixed 定位的容器 —— 面板會多偏移一個「dialog 在畫面上的位置」（#1689）。
+   * 也不能換成相對 dialog 的 absolute 座標：面板會長在 dialog 的捲動流裡，超出底緣就把 dialog
+   * 撐成可捲容器，滑過選項時捲到 dialog、PrimeNG 隨即關面板，選不到人（儀表板櫃台代刷）。
+   * 所以掛在 dialog 上時一律 fixed＋畫面座標：跟 dialog 在哪、捲了多少都無關。
    */
-  describe('掛在容器上時，面板座標換成相對容器（#1689）', () => {
+  describe('掛在 dialog 上時，面板用 fixed＋畫面座標', () => {
     function showWith(appendTo: 'body' | HTMLElement, modal = false) {
       return setup(opts(3)).then(({ fixture, select }) => {
         fixture.componentRef.setInput('appendTo', appendTo);
@@ -102,37 +104,40 @@ describe('SelectFieldComponent', () => {
       return container;
     }
 
-    it('扣掉容器在畫面上的位置（加回容器自己的捲動）', async () => {
+    it('fixed 定位、扣掉頁面捲動；dialog 的位置與捲動不算進去', async () => {
+      Object.defineProperty(window, 'scrollY', { value: 30, configurable: true });
       const overlay = await showWith(dialogAt(198, 340, 10));
+      Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
 
-      expect(overlay.style.top).toBe('482px');
-      expect(overlay.style.insetInlineStart).toBe('24px');
+      expect(overlay.style.position).toBe('fixed');
+      expect(overlay.style.top).toBe('640px');
+      expect(overlay.style.insetInlineStart).toBe('364px');
     });
 
     // 打字篩選時 PrimeNG 會再 alignOverlay 一次；只在打開時換一次的話會被蓋回去
-    it('PrimeNG 重新定位（打字篩選）之後仍然相對容器', async () => {
+    it('PrimeNG 重新定位（打字篩選）之後仍是 fixed＋畫面座標', async () => {
       const overlay = await showWith(dialogAt(198, 340));
       overlay.realign();
 
-      expect(overlay.style.top).toBe('472px');
-      expect(overlay.style.insetInlineStart).toBe('24px');
+      expect(overlay.style.position).toBe('fixed');
+      expect(overlay.style.top).toBe('670px');
     });
 
-    // #1697 二讀抓到：第二次打開時 wrapper 已經換過一次，onShow 不能再換（不然扣兩次：472 → 274）
+    // #1697 二讀抓到：第二次打開時 wrapper 已經換過一次，onShow 不能再換（不然扣兩次）
     it('關掉再打開：座標只換一次', async () => {
+      Object.defineProperty(window, 'scrollY', { value: 30, configurable: true });
       const overlay = await showWith(dialogAt(198, 340));
       overlay.reopen();
-
-      expect(overlay.style.top).toBe('472px');
-      expect(overlay.style.insetInlineStart).toBe('24px');
-
       overlay.reopen();
-      expect(overlay.style.top).toBe('472px');
+      Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+
+      expect(overlay.style.top).toBe('640px');
     });
 
-    it('掛在 body 時不動', async () => {
+    it('掛在 body 時不動（PrimeNG 原本的 absolute）', async () => {
       const overlay = await showWith('body');
 
+      expect(overlay.style.position).toBe('');
       expect(overlay.style.top).toBe('670px');
       expect(overlay.style.insetInlineStart).toBe('364px');
     });
@@ -141,6 +146,7 @@ describe('SelectFieldComponent', () => {
     it('手機底部面板（modal）不動', async () => {
       const overlay = await showWith(dialogAt(198, 340), true);
 
+      expect(overlay.style.position).toBe('');
       expect(overlay.style.top).toBe('670px');
     });
   });
