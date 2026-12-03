@@ -1,4 +1,4 @@
-import { missingReason, missingText, pendingAttendanceQuery } from './dashboard.util';
+import { missingReason, missingText, nowLineIndex, pendingAttendanceQuery } from './dashboard.util';
 
 /**
  * `pendingAttendanceQuery` 是未點名課堂卡片的**唯一**篩選定義來源——
@@ -95,5 +95,27 @@ describe('missingText', () => {
     expect(missingText({ kind: 'started', minutes: 40 })).toBe('上課 40 分鐘了，還沒掃碼');
     expect(missingText({ kind: 'started', minutes: 75 })).toBe('上課 1 小時 15 分了，還沒掃碼');
     expect(missingText({ kind: 'started', minutes: 120 })).toBe('上課 2 小時了，還沒掃碼');
+  });
+});
+
+/** #2735 R4-2：到班名冊與逐堂課表的「現在」線同一支 */
+describe('nowLineIndex', () => {
+  const at = (hhmm: string) => {
+    const [h, m] = hhmm.split(':').map(Number);
+    return h * 60 + m;
+  };
+
+  it('插在第一個還沒開始的前面', () => {
+    expect(nowLineIndex(['08:00', '13:00', '17:00'], at('10:10'))).toBe(1);
+  });
+
+  it('全部還沒開始＝第一項前；全部開始了＝-1（不畫）', () => {
+    expect(nowLineIndex(['08:00', '13:00'], at('07:00'))).toBe(0);
+    expect(nowLineIndex(['08:00', '13:00'], at('18:00'))).toBe(-1);
+  });
+
+  it('剛好開始的不算還沒開始；沒時間的跳過；吃 HH:mm:ss', () => {
+    expect(nowLineIndex(['10:10', '11:00:00'], at('10:10'))).toBe(1);
+    expect(nowLineIndex([null, '', '13:00'], at('10:10'))).toBe(2);
   });
 });

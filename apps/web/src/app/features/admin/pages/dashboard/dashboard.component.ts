@@ -18,6 +18,7 @@ import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { MessageService } from 'primeng/api';
 import { Router, RouterLink } from '@angular/router';
+import { NgTemplateOutlet } from '@angular/common';
 import { format } from 'date-fns';
 import { catchError, of, switchMap, tap, type Observable } from 'rxjs';
 
@@ -40,7 +41,7 @@ import {
   missingReason,
   missingText,
   pendingAttendanceQuery,
-  toMinutes,
+  nowLineIndex,
   type MissingReason,
 } from './dashboard.util';
 import {
@@ -121,6 +122,7 @@ import { HeightFollowDirective } from '@shared/directives/height-follow.directiv
     ValueArriveDirective,
     StatusDotComponent,
     RouterLink,
+    NgTemplateOutlet,
     PhoneLeaveComponent,
     CheckinDeskComponent,
     PageActionsComponent,
@@ -451,26 +453,26 @@ export class DashboardComponent {
       groups.set(key, group);
     }
 
-    const nowMin = this.nowMinutes();
-    let nowPlaced = false;
-    return [...groups.entries()]
-      .sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)))
-      .map(([time, group]) => {
-        const start = toMinutes(time);
-        const nowBefore = !nowPlaced && start !== null && start > nowMin;
-        if (nowBefore) nowPlaced = true;
-        return {
-          time,
-          nowBefore,
-          classNames: [...group.classNames],
-          arrivedCount: group.people.filter((p) => p.state === 'arrived').length,
-          people: [...group.people].sort(
-            (a, b) =>
-              ROSTER_RANK[a.state] - ROSTER_RANK[b.state] ||
-              (a.arrival?.checkedInAt ?? '').localeCompare(b.arrival?.checkedInAt ?? ''),
-          ),
-        };
-      });
+    const sorted = [...groups.entries()].sort(([a], [b]) =>
+      a === '' ? 1 : b === '' ? -1 : a.localeCompare(b),
+    );
+    const nowAt = nowLineIndex(
+      sorted.map(([time]) => time),
+      this.nowMinutes(),
+    );
+    return sorted.map(([time, group], i) => {
+      return {
+        time,
+        nowBefore: i === nowAt,
+        classNames: [...group.classNames],
+        arrivedCount: group.people.filter((p) => p.state === 'arrived').length,
+        people: [...group.people].sort(
+          (a, b) =>
+            ROSTER_RANK[a.state] - ROSTER_RANK[b.state] ||
+            (a.arrival?.checkedInAt ?? '').localeCompare(b.arrival?.checkedInAt ?? ''),
+        ),
+      };
+    });
   });
 
   /** 日到班、今天名單到了、卻沒有一個人要來（沒課／沒學生／全停）。帶上已經講了原因，別處不再說「沒事」（#2651 N-2） */
@@ -740,6 +742,14 @@ export class DashboardComponent {
     if (leaves === null) return null;
     return leaves === FAILED ? [] : leaves;
   });
+
+  /** 逐堂點名今日課表的「現在」線位置（#2735 R4-2）——跟到班名冊同一支 `nowLineIndex`；-1＝不畫 */
+  protected readonly scheduleNowIndex = computed(() =>
+    nowLineIndex(
+      (this.todaySessionList() ?? []).map((s) => s.startTime),
+      this.nowMinutes(),
+    ),
+  );
 
   protected readonly sessionsFailed = computed(() => this.todaySessions() === FAILED);
   protected readonly leavesFailed = computed(() => this.todayLeaves() === FAILED);

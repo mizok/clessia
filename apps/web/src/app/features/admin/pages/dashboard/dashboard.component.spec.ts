@@ -705,6 +705,73 @@ describe('DashboardComponent（管理端）', () => {
   });
 
   /**
+   * #2735 R4-2：逐堂點名的今日課表沒有「現在」標記（日到班名冊有）。兩處同一支 `nowLineIndex`、
+   * 同一份樣子；10:10 看 08:00／13:00／17:00 三堂，線在 08:00 與 13:00 之間。
+   */
+  describe('逐堂今日課表的「現在」線（#2735 R4-2）', () => {
+    beforeEach(() => vi.useFakeTimers({ toFake: ['Date', 'setInterval'] }));
+    afterEach(() => vi.useRealTimers());
+
+    const three = () => [
+      session({ sessionId: 'a', eventId: 'ea', startTime: '08:00', endTime: '09:30' }),
+      session({ sessionId: 'b', eventId: 'eb', startTime: '13:00', endTime: '14:30' }),
+      session({
+        sessionId: 'c',
+        eventId: 'ec',
+        startTime: '17:00',
+        endTime: '18:00',
+        status: 'cancelled',
+      }),
+    ];
+    const before = (a: Element, b: Element) =>
+      !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    it('10:10：線在 08:00 與 13:00 之間，寫「現在 10:10 以下的課還沒開始」', async () => {
+      vi.setSystemTime(new Date(`${TODAY}T10:10:00`));
+      await setup({ mode: 'per_session', todaySessions: three() });
+
+      const line = q('now-line')!;
+      const rows = qa('spine-row');
+      expect(line.textContent!.replace(/\s+/g, ' ')).toContain('現在 10:10 以下的課還沒開始');
+      expect(line.getAttribute('role')).toBe('separator');
+      expect(before(rows[0], line)).toBe(true);
+      expect(before(line, rows[1])).toBe(true);
+    });
+
+    it('停課的課照時間參與：15:00 線在 17:00（停課）前面', async () => {
+      vi.setSystemTime(new Date(`${TODAY}T15:00:00`));
+      await setup({ mode: 'per_session', todaySessions: three() });
+
+      const rows = qa('spine-row');
+      expect(before(rows[1], q('now-line')!)).toBe(true);
+      expect(before(q('now-line')!, rows[2])).toBe(true);
+    });
+
+    it('全部還沒開始＝畫在第一列上面；全部開始了＝不畫', async () => {
+      vi.setSystemTime(new Date(`${TODAY}T07:00:00`));
+      await setup({ mode: 'per_session', todaySessions: three() });
+      expect(before(q('now-line')!, qa('spine-row')[0])).toBe(true);
+
+      vi.setSystemTime(new Date(`${TODAY}T18:00:00`));
+      vi.advanceTimersByTime(30_000);
+      fixture.detectChanges();
+      expect(q('now-line')).toBeNull();
+    });
+
+    it('跟著時間走：30 秒一次更新，跨過 13:00 線就往下移', async () => {
+      vi.setSystemTime(new Date(`${TODAY}T12:59:50`));
+      await setup({ mode: 'per_session', todaySessions: three() });
+      expect(before(q('now-line')!, qa('spine-row')[1])).toBe(true);
+
+      vi.setSystemTime(new Date(`${TODAY}T13:00:20`));
+      vi.advanceTimersByTime(30_000);
+      fixture.detectChanges();
+      expect(q('now-line')!.textContent).toContain('現在 13:00');
+      expect(before(qa('spine-row')[1], q('now-line')!)).toBe(true);
+    });
+  });
+
+  /**
    * 日到班看板（A6）。**晨間視角是「誰該到沒到、打給誰」** —— 只列第一堂已經開始、
    * 還沒到、沒請假的人；還沒到上課時間的在摺疊的到班名冊裡。
    */
