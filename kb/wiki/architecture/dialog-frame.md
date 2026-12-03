@@ -3,7 +3,7 @@ title: 對話框與貼底面板的共用規則（app-dialog-frame）
 summary: 全站對話框收斂成共用殼 app-dialog-frame（h2＋關閉、不放副標、內距、sticky 底部、手機貼底抽屜的底部留白）；寬三種 --dlg-w-sm/md/lg、左右內距 --dlg-pad-x（24／手機 16）、貼底底部留白 --sheet-foot-gap＋safe-area 只墊一次；進退場時長走 --motion-* token，減少動態時只淡入淡出。手機操作量分級（L1～L4：選填收合、抽屜內分步 app-dialog-steps、整頁），送出鈕一律在 sticky 底部列。#2290 第 3 步分批遷移中。
 category: architecture
 status: developing
-updated: 2026-11-12
+updated: 2026-12-03
 tags: [architecture, dialog, a6, motion, accessibility]
 ---
 
@@ -48,6 +48,7 @@ tags: [architecture, dialog, a6, motion, accessibility]
 | 內容內距       | `--dlg-pad-x` 24／手機 16；上 8、下 24（手機 16）；`.p-dialog-content` 歸 0                                                                                                                                                                                                                                                                                                  | A6 `.acset__body`               |
 | 底部           | 有動作就 sticky；靠右、次要在左主要在右；左邊可放「還沒填」                                                                                                                                                                                                                                                                                                                  | A6 `.fdlg__foot`、`.gdlg__foot` |
 | 貼底抽屜的底部 | 底部列下內距＝`--sheet-foot-gap`（**24**，使用者 11-06 #2396；原 16）＋safe-area；沒有底部列時內容區最後留同一個值。**沒走殼的也一樣**：p-dialog 的 `.p-dialog-footer`、貼底 p-drawer 的內容區（styles.css 全站規則）、原生 dialog 的貼底面板自己寫 `pb-[calc(var(--sheet-foot-gap)+env(safe-area-inset-bottom,0px))]`。**抽屜本體照 A6 貼底**（`margin: auto 0 0`），不浮起 | 使用者 11-05；#2290 Q1(b)       |
+| 圓角裁切       | 由捲動容器 `.p-dialog-content` 裁（`border-radius: inherit`）。`.p-dialog` 本身 overflow 是 visible，白底的黏底動作列（#2666）會用直角蓋掉外框圓角 —— #2667 之後桌機底兩角變直角就是這樣（12-03 修）。不要改成 `.p-dialog { overflow: hidden }`：會剪到 resizable handle 與掛在對話框裡的浮層。原生 `<dialog>` 自己 overflow:auto，本來就裁                                  | #2667 回歸；12-03 擁有者回報    |
 | safe-area      | 只墊一次：用殼／a6 底部列的對話框，`.p-dialog` 本體不墊                                                                                                                                                                                                                                                                                                                      | #2290                           |
 | 手機形狀       | ≤860 一律貼底抽屜（**白底** `--sheet-bg`、上兩角 12px；稿是灰底，使用者 11-05 改白，原生 `<dialog>` 寫 `max-wide:bg-(--sheet-bg)`）。例外：選身分（置中，A6 `.rp-dlg`）、登入（置中，R5 10-23）、全站搜尋、桌機篩選浮層、快速選取與成績編輯（永遠貼底）                                                                                                                      | A6 `.acset`；#2290 第 2 步 §6   |
 

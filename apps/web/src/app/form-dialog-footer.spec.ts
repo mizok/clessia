@@ -54,6 +54,11 @@ describe('動作列有自己的底色（#2666）', () => {
     expect(bg(rule('.form-dialog__footer'))).toBe('var(--color-white)');
   });
 
+  // 白底動作列會蓋掉 .p-dialog 的圓角（#2667 之後桌機底兩角變直角）：裁切交給捲動容器
+  it('.p-dialog-content 圓角跟外框（inherit），白底動作列不蓋掉圓角', () => {
+    expect(rule('.p-dialog .p-dialog-content')).toMatch(/border-radius:\s*inherit/);
+  });
+
   it('手機：動作列跟貼底抽屜讀同一個 --sheet-bg', () => {
     expect(bg(mobileRule('.form-dialog--a6 .form-dialog__footer'))).toBe('var(--sheet-bg)');
     expect(bg(mobileRule('.p-dialog:has(.form-dialog--a6)'))).toBe('var(--sheet-bg)');
