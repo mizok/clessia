@@ -65,6 +65,10 @@ describe('dashboard.util', () => {
 
   describe('arrivalLine（A6 開場句）', () => {
     const daily = new Set(['campus-1']);
+    it('今天沒課但有打卡（補課、自習）→ 今天沒有課 · HH:MM 到班。（#2710）', () => {
+      expect(arrivalLine([], '14:05', daily, '15:00')).toBe('今天沒有課 · 14:05 到班。');
+    });
+
     it('沒課／到了／請假／還沒到（還沒上課）／還沒到班（已經開始）', () => {
       expect(arrivalLine([], undefined, daily, '15:00')).toBe('今天沒有課。');
       expect(arrivalLine([ses(TODAY)], '16:41', daily, '17:10')).toBe('16:41 到班了。');

@@ -47,7 +47,8 @@ export function arrivalLine(
   now: string,
 ): string | null {
   const live = todays.filter((s) => s.status !== 'cancelled');
-  if (live.length === 0) return '今天沒有課。';
+  // 沒課也可能到班（補課、自習；#2710）：有打卡就寫，不藏
+  if (live.length === 0) return checkinTime ? `今天沒有課 · ${checkinTime} 到班。` : '今天沒有課。';
   if (!live.some((s) => s.campusId !== null && dailyCampusIds.has(s.campusId))) return null;
   if (checkinTime) return `${checkinTime} 到班了。`;
   if (live.every((s) => s.attendance?.status === 'on_leave')) return '今天請假。';
