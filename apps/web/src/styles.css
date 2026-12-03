@@ -193,7 +193,7 @@
    `wide:` 管版面、不動它；改在這裡依 pointer 補一個下限：**coarse pointer 一律 44，不分寬度**（R3）。
 
    - 只給下限（min-height／min-width），不改 height：版面照稿，只是手指點得到
-   - **刻意不分層**：要贏過 utilities 層的 `wide:min-h-0`；`:where()` 讓 specificity 是 0，元件自己寫的照樣贏
+   - **高度刻意不分層**：要贏過 utilities 層的 `wide:min-h-0`（寬度那條分層了，見下）
    - min-height 對 inline 元素無效，所以句子裡的文字連結不受影響；PrimeNG 元件（`.p-component`）交給上面的 token
    - 勾選框、radio、range、hidden 不是這種目標，排除
    - 桌機滑鼠（pointer: fine）完全不受影響
@@ -208,9 +208,6 @@
     input:not([type='checkbox'], [type='radio'], [type='range'], [type='hidden'])
   ):not(:where(.p-component, .p-component *)) {
     min-height: 2.75rem;
-  }
-  :where(button, [role='button']):not(:where(.p-component, .p-component *)) {
-    min-width: 2.75rem;
   }
 }
 /* =============================================================================
@@ -229,6 +226,21 @@
    兩支樣式表都宣告完整順序：哪一支先載入都不會讓順序跑掉。
    ============================================================================= */
 @layer theme, base, primeng, legacy, utilities;
+
+/*
+   寬度下限**分層**（#2735，計畫席 12-03）：放在 base，元件寫的 `min-w-0` 等 utilities 照常贏。
+   原本跟上面的高度一起不分層，於是 `min-w-0` 輸給它 —— 管理端課表週條 7 格被撐到 44px（字放大時跟著 rem
+   到 55px），390 寬就溢出 36px，殼層 <main> 橫向捲動、整頁被推走（手機實機才看得到：桌機是 fine pointer）。
+   高度那條刻意仍不分層（要贏 `wide:min-h-0`，平板橫放才有 44 高）；寬度沒有那種需求 ——
+   橫向擠的地方（等分的週條、截斷的列名）本來就該由版面決定，高度 44 已經夠手指點。
+*/
+@layer base {
+  @media (pointer: coarse) {
+    :where(button, [role='button']):not(:where(.p-component, .p-component *)) {
+      min-width: 2.75rem;
+    }
+  }
+}
 /*
  * reset 與元素預設值進 `base`（primeng 之前）：它們以前是未分層、specificity 最低的規則，
  * 一直輸給 PrimeNG 的 class。放進 legacy 的話 `* { padding: 0 }`、`button { border: none }`
