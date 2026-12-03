@@ -685,6 +685,13 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(q('record-contact')).not.toBeNull();
       expect(q('call-action')).not.toBeNull();
     });
+
+    it('權限：basic_operations、manage_students 都沒有 → 不畫「記下已聯絡」，撥號照有（#2761 審核 6–7）', async () => {
+      await setup({ permissions: [], expected: [missing('a', '甲')] });
+      expect(q('record-contact')).toBeNull();
+      expect(page_()).not.toContain('記下已聯絡');
+      expect(q('call-action')).not.toBeNull();
+    });
   });
 
   // ── D 主段：停課、沒排課（兩種模式同形狀）──────────────────────────────
@@ -888,6 +895,71 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       (q('cancel-arrival') as HTMLButtonElement).click();
       fixture.detectChanges();
       expect(text('cancel-arrival-confirm')).toContain('出勤紀錄會一起刪掉');
+    });
+
+    it('E1 分章：依第一堂時間排、沒有第一堂的一章排最後；現在線落在還沒開始的第一章前（#2761 審核 3–4）', async () => {
+      await setup({
+        sessions: [
+          session({ startTime: '14:00', endTime: '15:30' }),
+          session({ sessionId: 's2', startTime: '16:00', endTime: '17:30', className: '國二英文 B' }),
+        ],
+        expected: [
+          missing('n', '無', { firstSession: null }),
+          missing('e', '戊', { firstSession: { startTime: '16:00', className: '國二英文 B' } }),
+          missing('a', '甲'),
+        ],
+      });
+      const seq = [
+        ...q('coll-roster')!.querySelectorAll<HTMLElement>(
+          '[data-testid="roster-chapter"], [data-testid="now-line"]',
+        ),
+      ].map((n) =>
+        n.dataset['testid'] === 'now-line'
+          ? 'NOW'
+          : n.querySelector('p')!.textContent!.trim(),
+      );
+      expect(seq).toEqual(['14:00', 'NOW', '16:00', '未排定']);
+    });
+
+    it('E1 章內順序：該到沒到 → 到了（依到班時間）→ 還沒到 → 請假（#2761 審核 5）', async () => {
+      const at = (studentId: string, hhmmUtc: string, checkinId: string) => ({
+        studentId,
+        checkedInAt: `${TODAY}T${hhmmUtc}:00Z`,
+        checkinId,
+      });
+      const leaveOf = (studentId: string, studentName: string) => ({
+        studentId,
+        studentName,
+        startDate: TODAY,
+        endDate: TODAY,
+        submittedByRole: 'parent' as const,
+        reason: null,
+      });
+      const at16 = { firstSession: { startTime: '16:00', className: '國二英文 B' } };
+      await setup({
+        sessions: [
+          session({ startTime: '14:00', endTime: '15:30' }),
+          session({ sessionId: 's2', startTime: '16:00', endTime: '17:30', className: '國二英文 B' }),
+        ],
+        expected: [
+          missing('d', '丁'),
+          missing('b', '乙'),
+          missing('c', '丙'),
+          missing('a', '甲'),
+          missing('e', '戊', at16),
+          missing('h', '辛', at16),
+          missing('f', '己', at16),
+        ],
+        arrived: [at('b', '06:10', 'k1'), at('c', '06:00', 'k2'), at('f', '06:20', 'k3')],
+        onLeave: [leaveOf('d', '丁'), leaveOf('h', '辛')],
+      });
+      const names = qa('roster-chapter').map((c) =>
+        [...c.querySelectorAll('[data-testid="roster-person"] a')].map((a) => a.textContent!.trim()),
+      );
+      expect(names).toEqual([
+        ['甲', '丙', '乙', '丁'],
+        ['己', '戊', '辛'],
+      ]);
     });
 
     it('逐堂分校沒有名冊列', async () => {

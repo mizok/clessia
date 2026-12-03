@@ -85,6 +85,20 @@ describe('CheckinDeskComponent（櫃台代刷到班，D7）', () => {
     expect(undo).toHaveBeenCalledWith(expect.objectContaining({ checkinId: 'ck-a' }));
   });
 
+  it('寫入中讀屏知道鈕不能按：「櫃台代刷到班」與「取消」都標 aria-disabled，寫完解除（#2761 審核 8）', () => {
+    const { all, fixture } = setup(
+      [row(student('a', '林小明'), '16:42'), row(student('b', '王小華'))],
+      'b',
+    );
+    const disabled = () =>
+      [...all('desk-checkin'), ...all('desk-undo')].map((b) => b.getAttribute('aria-disabled'));
+    expect(disabled()).toEqual(['true', 'true']);
+
+    fixture.componentRef.setInput('pendingId', null);
+    fixture.detectChanges();
+    expect(disabled()).not.toContain('true');
+  });
+
   it('列上的錯誤寫在那一列', () => {
     const { fixture, all } = setup([row(student('a', '林小明'))]);
     fixture.componentRef.setInput('errors', { a: '沒能登記到班，請再試一次。' });
