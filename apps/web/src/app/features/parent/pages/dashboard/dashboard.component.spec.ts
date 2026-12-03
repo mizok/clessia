@@ -705,6 +705,15 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(dialog.querySelector('.dashboard__leave')).toBeNull();
     });
 
+    it('#2735 R4-10 已請假的課：對話框不再叫人「幫他請假」', () => {
+      create();
+      const dialog = openDetail({
+        kind: 'session',
+        session: ses(TODAY, { attendance: { status: 'on_leave' } as never }),
+      });
+      expect(dialog.querySelector('.dashboard__leave')).toBeNull();
+    });
+
     it('推薦班詳情的「申請加選」帶 classId', () => {
       create();
       const dialog = openDetail({
@@ -739,6 +748,77 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
     it('有聯絡簿時不出現空節', () => {
       create();
       expect(el().querySelector('.dashboard__log-empty')).toBeNull();
+    });
+  });
+
+  /**
+   * #2735 R4-10：課堂列與「其他孩子今天」的名字可以點，但靜止態看不出來；「幫他請假」藏在點開後的對話框裡
+   */
+  describe('看得出能點（#2735 R4-10）', () => {
+    const lessons = () => [...el().querySelectorAll<HTMLElement>('.dashboard__lesson')];
+    const leaveLinks = () => [
+      ...el().querySelectorAll<HTMLAnchorElement>('[data-testid="lesson-leave"]'),
+    ];
+
+    it('每一列課右緣都有箭頭', () => {
+      create({
+        sessions: () =>
+          of({
+            data: [
+              ses(TODAY, { sessionId: 'a' }),
+              ses(TODAY, { sessionId: 'b', startTime: '19:30:00' }),
+            ],
+          }),
+      });
+      expect(lessons().length).toBe(2);
+      expect(lessons().every((b) => b.querySelector('[data-testid="lesson-chevron"]'))).toBe(true);
+    });
+
+    it('今天沒停課、還沒請假的課，列外有「請假」連到出缺勤頁 ?leave=1', () => {
+      create({ sessions: () => of({ data: [ses(TODAY)] }) });
+      const [leave] = leaveLinks();
+      expect(leave.textContent?.trim()).toBe('請假');
+      expect(leave.getAttribute('href')).toBe('/parent/attendance?leave=1');
+      expect(leave.getAttribute('aria-label')).toBe('幫他請假：國三數學');
+      // 不在列的按鈕裡（button 裡不能放連結）
+      expect(leave.closest('button')).toBeNull();
+    });
+
+    it('停課的、已請假的、別天的課沒有列外「請假」', () => {
+      create({
+        sessions: () =>
+          of({
+            data: [
+              ses(TODAY, { sessionId: 'off', status: 'cancelled' }),
+              ses(TODAY, { sessionId: 'leave', attendance: { status: 'on_leave' } as never }),
+            ],
+          }),
+      });
+      expect(lessons().length).toBe(2);
+      expect(leaveLinks()).toHaveLength(0);
+
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      create({ sessions: () => of({ data: [ses('2026-10-23')] }) });
+      expect(lessons().length).toBe(1);
+      expect(leaveLinks()).toHaveLength(0);
+    });
+
+    it('其他孩子今天：名字是帶箭頭的按鈕，讀屏講「換到 誰（今天…）」', () => {
+      create({
+        kids: [
+          { id: 'child-1', name: '林子晴' },
+          { id: 'child-2', name: '林子豪' },
+        ],
+        dueByChild: { 'child-1': 0, 'child-2': 0 },
+        sessions: (id) =>
+          of({ data: id === 'child-2' ? [] : [ses(TODAY, { startTime: '17:30:00' })] }),
+      });
+      const kid = el().querySelector<HTMLButtonElement>('.dashboard__family-kid')!;
+      expect(kid.getAttribute('aria-label')).toBe('換到 林子豪（今天沒有課）');
+      expect(kid.querySelector('.pi-chevron-right')).not.toBeNull();
+      kid.click();
+      expect(setActiveChild).toHaveBeenCalledWith('child-2');
     });
   });
 

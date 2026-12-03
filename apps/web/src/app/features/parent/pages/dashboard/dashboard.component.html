@@ -58,15 +58,18 @@
           >
             <span>其他孩子今天</span>
             @for (k of familyToday(); track k.id) {
+              <!-- #2735 R4-10：名字是換孩子的按鈕，靜止態就要看得出能按——外框膠囊＋箭頭，讀屏講「換到」 -->
+              @let kidToday =
+                k.todayStart ? k.todayStart + ' 有課' : k.todayLeave ? '請假' : '沒有課';
               <button
                 type="button"
-                class="dashboard__family-kid inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-md text-zinc-700 hover:underline hover:underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+                class="dashboard__family-kid inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-zinc-300 bg-white px-3 text-md text-zinc-700 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+                [attr.aria-label]="'換到 ' + k.name + '（今天' + kidToday + '）'"
                 (click)="switchTo(k.id)"
               >
                 <span class="font-semibold text-zinc-900">{{ k.name }}</span>
-                <span class="tabular-nums">{{
-                  k.todayStart ? k.todayStart + ' 有課' : k.todayLeave ? '請假' : '沒有課'
-                }}</span>
+                <span class="tabular-nums">{{ kidToday }}</span>
+                <i class="pi pi-chevron-right text-[12px] text-zinc-500" aria-hidden="true"></i>
               </button>
             }
           </p>
@@ -173,10 +176,11 @@
           } @else if (lessons(); as l) {
             <ul class="m-0 list-none p-0">
               @for (s of l.rows; track s.sessionId) {
-                <li>
+                <!-- #2735 R4-10：列右緣常駐箭頭；今天能請假的課，列外多一顆「請假」（button 裡不能放連結） -->
+                <li class="flex items-center gap-3 border-b border-surface-border">
                   <button
                     type="button"
-                    class="dashboard__lesson group grid leading-[1.5] min-h-14 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 border-0 border-b border-surface-border bg-transparent py-3 text-left text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+                    class="dashboard__lesson group grid leading-[1.5] min-h-14 min-w-0 flex-1 cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-4 gap-y-0.5 border-0 bg-transparent py-3 text-left text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
                     (click)="open({ kind: 'session', session: s })"
                   >
                     <span class="col-span-full text-base font-semibold tabular-nums"
@@ -202,7 +206,22 @@
                         />
                       }
                     </span>
+                    <i
+                      class="pi pi-chevron-right self-center text-[14px] text-zinc-500"
+                      aria-hidden="true"
+                      data-testid="lesson-chevron"
+                    ></i>
                   </button>
+                  @if (canAskLeave(s)) {
+                    <a
+                      routerLink="/parent/attendance"
+                      [queryParams]="{ leave: 1 }"
+                      class="dashboard__lesson-leave inline-flex h-11 shrink-0 items-center rounded-md border border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 no-underline hover:bg-zinc-50"
+                      [attr.aria-label]="'幫他請假：' + s.className"
+                      data-testid="lesson-leave"
+                      >請假</a
+                    >
+                  }
                 </li>
               } @empty {
                 <li class="flex items-center gap-4 py-6 text-zinc-700">
@@ -511,7 +530,7 @@
       <ng-container dialogFoot>
         @switch (d.kind) {
           @case ('session') {
-            @if (d.session.date === today && d.session.status !== 'cancelled') {
+            @if (canAskLeave(d.session)) {
               <!-- 今天的課：請假入口在手邊（C-43）；出缺勤頁開頁就開請假表單，日期預設今天 -->
               <a
                 routerLink="/parent/attendance"
