@@ -49,7 +49,7 @@ export interface StudentTodayBase {
   readonly sessions: Record<string, unknown>[];
   /**
    * 多校範圍、而範圍裡有逐堂點名的分校時，只有這幾間算今日到班（#2735 B）；null＝範圍照舊。
-   * 呼叫端拿它取代分校範圍餵給 `loadDailyAttendance`
+   * 呼叫端拿它取代分校範圍餵給 `loadDailyAttendance`（在籍在那裡濾，課堂不必另濾）
    */
   readonly dailyCampusIds: readonly string[] | null;
 }
@@ -106,18 +106,8 @@ export async function loadStudentTodayBase(
       singleCampus: p.singleCampus,
       campuses: r['campuses'] as { id: string; mode: string | null }[],
     });
-    const sessions = r['sessions'] as Record<string, unknown>[];
-    return {
-      mode,
-      dailyCampusIds,
-      sessions: dailyCampusIds
-        ? sessions.filter((s) =>
-            dailyCampusIds.includes(
-              (s['classes'] as { campus_id?: string | null } | null)?.campus_id ?? '',
-            ),
-          )
-        : sessions,
-    };
+    // 課堂不另濾分校：`loadDailyAttendance` 的在籍以 `dailyCampusIds` 濾，逐堂分校的課配不到任何人（#2737 二讀）
+    return { mode, dailyCampusIds, sessions: r['sessions'] as Record<string, unknown>[] };
   } catch (err) {
     console.error(
       `[students-sql] 今日到班查詢失敗：${(err as { code?: string })?.code ?? 'unknown'}`,

@@ -8,11 +8,12 @@ import { createServiceClientFromEnv } from '../lib/supabase';
 /**
  * #2735 B：學生名冊色面「19 位學生，今天 23 位有課」——今天有課的人數要跟名冊同一個母體。
  *
- * 自建一個 org（機構預設日到班）、兩間分校：A 校沿用預設（日到班）、B 校逐堂點名。兩校今天都有課：
- * A 校兩位在籍＋一位停用，B 校一位。
+ * 自建一個 org（機構預設日到班）、三間分校：A 校沿用預設（日到班）、B、C 校逐堂點名。三校今天都有課：
+ * A 校兩位在籍＋一位停用，B、C 校各一位。
  * - A 校：today.any ≤ 名冊總數，today 的每個人都在名冊裡、列上帶 todayStatus
  * - B 校（逐堂）：today＝null（v1 不支援），不是別的範圍的數字
  * - 全部分校：只算日到班分校的學生 —— 原本用機構預設，把 B 校那位也算進「今天有課」
+ * - 多校範圍全是逐堂（只管 B、C 校的管理員）：today＝null，不因機構預設是日到班就算成日到班
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -28,7 +29,7 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '' };
+const ctx = { orgId: '', userId: '', campusScope: null as string[] | null };
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -49,7 +50,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('activeRole', 'admin');
       set('studentScope', null);
       set('childDb', createChildDb(supabase as never, null, ctx.orgId));
-      set('campusScope', null);
+      set('campusScope', ctx.campusScope);
       set('auth', {
         pool: {
           query: (sql: string, v: unknown[]) => pool!.query(sql, v),
@@ -67,7 +68,7 @@ run('學生名冊「今天 N 位有課」與名冊同一個母體（#2735 B）',
   const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
   const q = async <T>(text: string, values: unknown[] = []) =>
     (await pool!.query(text, values)).rows as T[];
-  const fx = { campusA: '', campusB: '', a1: '', a2: '', b1: '' };
+  const fx = { campusA: '', campusB: '', campusC: '', a1: '', a2: '', b1: '', c1: '' };
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(
@@ -88,6 +89,7 @@ run('學生名冊「今天 N 位有課」與名冊同一個母體（#2735 B）',
       )[0]!.id;
     fx.campusA = await campus('A 校（日到班）', null);
     fx.campusB = await campus('B 校（逐堂）', 'per_session');
+    fx.campusC = await campus('C 校（逐堂）', 'per_session');
     const [subject] = await q<{ id: string }>(
       "insert into subjects (org_id, name) values ($1, '數學') returning id",
       [ctx.orgId],
@@ -111,6 +113,7 @@ run('學生名冊「今天 N 位有課」與名冊同一個母體（#2735 B）',
     };
     const classA = await klass(fx.campusA);
     const classB = await klass(fx.campusB);
+    const classC = await klass(fx.campusC);
     const student = async (name: string, classId: string, active = true) => {
       const [s] = await q<{ id: string }>(
         "insert into students (org_id, name, grade, is_active) values ($1, $2, 'J1', $3) returning id",
@@ -127,6 +130,7 @@ run('學生名冊「今天 N 位有課」與名冊同一個母體（#2735 B）',
     fx.a2 = await student('A 校二', classA);
     await student('A 校停用', classA, false);
     fx.b1 = await student('B 校一', classB);
+    fx.c1 = await student('C 校一', classC);
     app = (await import('../index')).default as never;
   }, 120_000);
 
@@ -182,5 +186,17 @@ run('學生名冊「今天 N 位有課」與名冊同一個母體（#2735 B）',
     expect(all.summary.today!.any).toBeLessThanOrEqual(dailySum);
     expect(all.summary.today!.any).toBeLessThanOrEqual(all.summary.total);
     expect(all.data.find((s) => s.id === fx.b1)?.todayStatus ?? null).toBeNull();
+  });
+
+  it('多校範圍全是逐堂點名（只管 B、C 校）：today 是 null，不照機構預設當日到班', async () => {
+    ctx.campusScope = [fx.campusB, fx.campusC];
+    try {
+      const body = await list();
+      expect(new Set(body.data.map((s) => s.id))).toEqual(new Set([fx.b1, fx.c1]));
+      expect(body.summary.today ?? null).toBeNull();
+      expect(body.data.every((s) => !s.todayStatus)).toBe(true);
+    } finally {
+      ctx.campusScope = null;
+    }
   });
 });
