@@ -151,3 +151,15 @@ export function familyPaymentInfo(
     text,
   }));
 }
+
+/**
+ * 從行政填的自由文字抓帳號（#2735 E）：網銀帳號欄只收數字，整段貼進去會失敗。
+ * ponytail: 啟發式——取最長一串「數字／連字號／空白」且至少 8 碼數字，去掉非數字；
+ * 抓不到回 null（不畫「複製帳號」）。銀行代號（3 碼）不夠長不會被抓。
+ * 帳戶資訊要是改成結構化欄位（銀行代號／帳號／戶名），這支就可以拿掉。
+ */
+export function accountNumber(text: string): string | null {
+  const digits = (text.match(/\d[\d\s-]*\d/g) ?? []).map((run) => run.replace(/\D/g, ''));
+  const longest = digits.reduce((a, b) => (b.length > a.length ? b : a), '');
+  return longest.length >= 8 ? longest : null;
+}

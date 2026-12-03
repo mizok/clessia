@@ -7,6 +7,7 @@ import {
   invoicePeriodLabel,
   invoiceTitle,
   latestPaymentDate,
+  accountNumber,
 } from './payments.util';
 
 const invoice = (overrides: Partial<ParentInvoice> = {}): ParentInvoice => ({
@@ -195,5 +196,17 @@ describe('familyPaymentInfo（#2651 N-17）', () => {
       { label: '中正', text: '台銀' },
       { label: '信義', text: '郵局' },
     ]);
+  });
+});
+
+describe('accountNumber（#2735 E）', () => {
+  it('抓最長一串數字、去掉連字號；銀行代號太短不算', () => {
+    expect(accountNumber('台灣銀行 景美分行（004）帳號 0123-4567-8901，戶名 晨曦')).toBe(
+      '012345678901',
+    );
+  });
+  it('抓不到 8 碼以上 → null', () => {
+    expect(accountNumber('台銀 004\n帳號 111')).toBeNull();
+    expect(accountNumber('請到櫃檯繳現金')).toBeNull();
   });
 });

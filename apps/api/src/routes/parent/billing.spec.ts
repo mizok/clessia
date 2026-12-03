@@ -486,6 +486,27 @@ describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
     });
   });
 
+  it('月繳明細（period_month）落在本期月份也算（#2735 C）；上一期的月份不算', async () => {
+    const monthly = (month: string, amount: number, over: Record<string, unknown> = {}) =>
+      invoice([], [{ kind: 'payment', amount }], {
+        invoice_items: [{ amount: 4800, billing_period_id: null, period_month: month }],
+        ...over,
+      });
+    const result = await term({
+      // 開始日在月中：那個月的月繳仍算本期
+      billing_periods: [period('now', '2026-09-24', '2027-01-14')],
+      invoices: [
+        invoice(['now'], [{ kind: 'payment', amount: 18000 }]),
+        monthly('2026-09-01', 4800),
+        monthly('2026-10-01', 4800),
+        monthly('2026-12-01', 2000), // 部分繳也算已收那部分
+        monthly('2026-08-01', 300), // 上一期的月份
+        monthly('2026-11-01', 70, { voided_at: '2026-11-20T00:00:00Z' }),
+      ],
+    });
+    expect(result).toMatchObject({ name: '期 now', paid: 18000 + 4800 + 4800 + 2000 });
+  });
+
   it('重疊的期取開始日最晚的；別 org 的期不算', async () => {
     const result = await term({
       billing_periods: [
