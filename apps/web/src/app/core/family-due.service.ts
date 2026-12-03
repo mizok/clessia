@@ -18,12 +18,10 @@ export interface ChildDue {
   /** 這個孩子在籍分校的帳戶資訊（#2651 N-17）：「怎麼繳」要看全家，不只目前孩子 */
   readonly paymentInfo: ReadonlyArray<{ campusName: string | null; text: string }>;
   /**
-   * 今天第一堂（沒停課的）幾點開始（#2651 N-16「全家今天」）：`HH:mm`；今天沒課 → null；
-   * 課表讀不到 → undefined（首頁那行略過他，不說成「沒有課」）
+   * 今天第一堂（沒停課、沒請假的）幾點開始：`HH:mm`；今天沒課 → null；課表讀不到 → undefined。
+   * 只給 `pickDefaultChild` 選預設孩子；首頁「其他孩子」的今天看 `todaySessions()`（#2735 D）
    */
   readonly todayStart?: string | null;
-  /** 今天有課、而且沒停課的每一堂都請假（#2693）：首頁那行寫「請假」不寫「沒有課」 */
-  readonly todayLeave?: boolean;
 }
 
 /** 一個孩子今天的到班紀錄（`/api/me/attendance/checkins`）：打卡時間＋哪些分校是日到班 */
@@ -102,7 +100,6 @@ export class FamilyDueService {
         return rows
           .filter((r) => r.bill)
           .map(({ id, bill: r, todays }): ChildDue => {
-            const t = todays ? todayOf(todays) : undefined;
             return {
               id,
               name: kids.find((k) => k.id === id)!.name,
@@ -110,8 +107,7 @@ export class FamilyDueService {
               pending: r!.meta.counts.pending,
               overdueSince: r!.meta.overdueSince,
               paymentInfo: r!.meta.paymentInfo,
-              todayStart: t?.start,
-              todayLeave: t?.leave,
+              todayStart: todays ? firstStart(todays) : undefined,
             };
           });
       }),
@@ -149,18 +145,15 @@ export class FamilyDueService {
 }
 
 /** 今天第一堂（沒停課、沒請假）幾點、是不是全請假 —— 選預設孩子用（#2651 N-16、#2693） */
-function todayOf(todays: readonly ParentSession[]): { start: string | null; leave: boolean } {
-  const live = todays.filter((s) => s.status !== 'cancelled');
-  // 請假的堂不算「有課」（#2693）：出缺席頁說請假，這裡就不能說幾點有課
-  const attending = live.filter((s) => s.attendance?.status !== 'on_leave');
-  return {
-    start:
-      attending
-        .filter((s) => s.startTime)
-        .map((s) => s.startTime!.slice(0, 5))
-        .sort()[0] ?? null,
-    leave: live.length > 0 && attending.length === 0,
-  };
+function firstStart(todays: readonly ParentSession[]): string | null {
+  // 請假的堂不算「有課」（#2693）
+  return (
+    todays
+      .filter((s) => s.status !== 'cancelled' && s.attendance?.status !== 'on_leave')
+      .filter((s) => s.startTime)
+      .map((s) => s.startTime!.slice(0, 5))
+      .sort()[0] ?? null
+  );
 }
 
 /**

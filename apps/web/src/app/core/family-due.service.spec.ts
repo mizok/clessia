@@ -114,7 +114,7 @@ describe('FamilyDueService（#2621 C-19）', () => {
     expect(svc.complete()).toBe(true);
   });
 
-  it('#2693 請假的堂不算有課：全請假 → todayStart null、todayLeave true；一堂請假 → 另一堂的時間', () => {
+  it('#2693 請假的堂不算有課：全請假 → todayStart null；一堂請假 → 另一堂的時間', () => {
     const leave = { status: 'on_leave', checkedInAt: null };
     const sessions = vi.fn((childId: string) =>
       of({
@@ -136,10 +136,7 @@ describe('FamilyDueService（#2621 C-19）', () => {
       sessions,
     );
     svc.refresh();
-    expect(svc.dues().map((d) => [d.todayStart, d.todayLeave])).toEqual([
-      [null, true],
-      ['18:00', false],
-    ]);
+    expect(svc.dues().map((d) => d.todayStart)).toEqual([null, '18:00']);
   });
 });
 
