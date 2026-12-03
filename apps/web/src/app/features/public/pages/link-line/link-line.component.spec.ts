@@ -62,7 +62,7 @@ describe('LinkLineComponent', () => {
 
     await c.link('line');
 
-    expect(auth.linkProvider).toHaveBeenCalledWith('line');
+    expect(auth.linkProvider).toHaveBeenCalledWith('line', null);
   });
 
   it('失敗時顯示訊息並解鎖', async () => {
@@ -92,7 +92,7 @@ describe('LinkLineComponent', () => {
 
     c.skip();
 
-    expect(spy).toHaveBeenCalledWith(['/select-role']);
+    expect(spy).toHaveBeenCalledWith(['/select-role'], { queryParams: {} });
   });
 });
 
@@ -124,7 +124,7 @@ describe('LinkLineComponent × 登入方式清單', () => {
     expect(el.textContent).toContain('以後用 LINE 或 Google 就能直接登入');
 
     [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Google'))!.click();
-    expect(auth.linkProvider).toHaveBeenCalledWith('google');
+    expect(auth.linkProvider).toHaveBeenCalledWith('google', null);
   });
 
   // 一次性連結已經在 LINE 裡兌換掉：提示不能叫人「打開這個連結」
@@ -151,5 +151,32 @@ describe('LinkLineComponent × 登入方式清單', () => {
       ],
     );
     expect(c.error()).toContain('這個 Google 帳號已經綁定在別的帳號上了');
+  });
+});
+
+// #2735 H：推播點進來、第一次登入走綁定 —— 綁完或「稍後再說」都帶著原網址去 /select-role
+describe('LinkLineComponent × returnUrl（#2735 H）', () => {
+  it('綁定：returnUrl 交給 linkProvider（進 callbackURL）', async () => {
+    const { c, auth } = setup(null, ['parent'], ['line'], [['returnUrl', '/parent/payments']]);
+    await c.link('line');
+
+    expect(auth.linkProvider).toHaveBeenCalledWith('line', '/parent/payments');
+  });
+
+  it('稍後再說：帶著 returnUrl 去選身分', () => {
+    const { c } = setup(null, ['parent'], ['line'], [['returnUrl', '/parent/payments']]);
+    const spy = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    c.skip();
+
+    expect(spy).toHaveBeenCalledWith(['/select-role'], {
+      queryParams: { returnUrl: '/parent/payments' },
+    });
+  });
+
+  it('站外的 returnUrl 當沒有', async () => {
+    const { c, auth } = setup(null, ['parent'], ['line'], [['returnUrl', '//evil.example']]);
+    await c.link('line');
+
+    expect(auth.linkProvider).toHaveBeenCalledWith('line', null);
   });
 });

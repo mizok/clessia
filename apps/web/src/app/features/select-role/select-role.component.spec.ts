@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { ActivatedRoute, provideRouter } from '@angular/router';
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { providePrimeNG } from 'primeng/config';
 
@@ -29,7 +29,7 @@ function stubAuth(roles: UserRole[]) {
 }
 
 /** 不等彈窗 —— 用在「不該開窗」的情況（等它出現會固定等到 timeout） */
-async function setupNoPicker(roles: UserRole[]) {
+async function setupNoPicker(roles: UserRole[], query: [string, string][] = []) {
   const auth = stubAuth(roles);
   TestBed.configureTestingModule({
     imports: [SelectRoleComponent],
@@ -38,6 +38,7 @@ async function setupNoPicker(roles: UserRole[]) {
       provideAnimationsAsync(),
       providePrimeNG({}),
       { provide: AuthService, useValue: auth },
+      { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: new Map(query) } } },
     ],
   });
   const fixture = TestBed.createComponent(SelectRoleComponent);
@@ -116,7 +117,7 @@ describe('SelectRoleComponent（薄殼 + 動態載入的彈窗）', () => {
 
     fixture.componentInstance.onRoleChosen('teacher');
 
-    expect(auth.navigateToRoleShell).toHaveBeenCalledWith('teacher');
+    expect(auth.navigateToRoleShell).toHaveBeenCalledWith('teacher', null);
   });
 
   /**
@@ -132,7 +133,7 @@ describe('SelectRoleComponent（薄殼 + 動態載入的彈窗）', () => {
     const { auth } = await setupNoPicker(['teacher']);
 
     expect(pickerEl()).toBeNull();
-    expect(auth.navigateToRoleShell).toHaveBeenCalledWith('teacher');
+    expect(auth.navigateToRoleShell).toHaveBeenCalledWith('teacher', null);
   });
 
   it('兩個角色才開窗（文案說「多個」時就真的是多個）', async () => {
@@ -167,5 +168,14 @@ describe('SelectRoleComponent（薄殼 + 動態載入的彈窗）', () => {
     const { fixture } = await setup(['admin', 'teacher']);
 
     expect(fixture.nativeElement.textContent).not.toContain('沒有可用的身分');
+  });
+});
+
+// #2735 H：OAuth 回來帶著 returnUrl —— 選定角色後交給 AuthService 判斷要不要回原頁（判斷只有一份）
+describe('SelectRoleComponent × returnUrl（#2735 H）', () => {
+  it('單一角色：直接導向時把 returnUrl 一起交出去', async () => {
+    const { auth } = await setupNoPicker(['parent'], [['returnUrl', '/parent/payments']]);
+
+    expect(auth.navigateToRoleShell).toHaveBeenCalledWith('parent', '/parent/payments');
   });
 });

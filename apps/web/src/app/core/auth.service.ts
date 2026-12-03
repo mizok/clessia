@@ -7,6 +7,7 @@ import { authClient } from './auth-client';
 import { PROVIDER_NAMES, type ProviderId } from './auth-providers.service';
 import { CampusContextService } from './campus-context.service';
 import { PushService } from './push.service';
+import { returnUrlForRole, withReturnUrl } from './return-url';
 
 export type UserRole = 'admin' | 'teacher' | 'parent' | 'kiosk';
 
@@ -233,13 +234,17 @@ export class AuthService {
    * Google 在 iOS 主畫面 App 也走這裡：Google 登入頁不會被 iOS 交給別的 App，一般流程本來就是
    * 同一個視窗發起與回呼（#1842）。只有 LINE 要 `signInWithLineInline`（#2063）。
    */
-  async signInWith(provider: ProviderId): Promise<string | null> {
+  async signInWith(provider: ProviderId, returnUrl?: string | null): Promise<string | null> {
     const { error } = await authClient.signIn.social({
       provider,
-      callbackURL: `${window.location.origin}/select-role`,
+      // 登入完回原本那一頁（#2735 H）：returnUrl 跟著 callbackURL 走，/select-role 選定角色後導過去
+      callbackURL: withReturnUrl(`${window.location.origin}/select-role`, returnUrl),
       // 失敗時導回登入頁並帶 ?error= —— 不設的話會落在 Better Auth 的預設頁面，
       // 使用者看到一個不屬於這個系統的畫面。`provider=` 讓登入頁說對是哪一家（#1842）
-      errorCallbackURL: `${window.location.origin}/login?provider=${provider}`,
+      errorCallbackURL: withReturnUrl(
+        `${window.location.origin}/login?provider=${provider}`,
+        returnUrl,
+      ),
     });
 
     if (error) {
@@ -256,11 +261,11 @@ export class AuthService {
    * 發起與回呼若都在 App 這個視窗，state cookie 就在同一個 jar。會不會被 iOS 丟去 Safari、
    * LINE 網頁登入畫面家長看得懂嗎，都要靠實機。伺服器不用動（LINE provider 不傳額外參數，所以在前端加）。
    */
-  async signInWithLineInline(): Promise<string | null> {
+  async signInWithLineInline(returnUrl?: string | null): Promise<string | null> {
     const { data, error } = await authClient.signIn.social({
       provider: 'line',
-      callbackURL: `${window.location.origin}/select-role`,
-      errorCallbackURL: `${window.location.origin}/login?provider=line`,
+      callbackURL: withReturnUrl(`${window.location.origin}/select-role`, returnUrl),
+      errorCallbackURL: withReturnUrl(`${window.location.origin}/login?provider=line`, returnUrl),
       disableRedirect: true,
     });
     const url = (data as { url?: string } | null)?.url;
@@ -284,11 +289,14 @@ export class AuthService {
    * 前提是**已經登入** —— 使用者是點一次性連結進來的。
    * 失敗（例如這個帳號已經綁給別人）導回綁定頁並帶 `?error=&provider=`，綁定頁翻成人話。
    */
-  async linkProvider(provider: ProviderId): Promise<string | null> {
+  async linkProvider(provider: ProviderId, returnUrl?: string | null): Promise<string | null> {
     const { error } = await authClient.linkSocial({
       provider,
-      callbackURL: `${window.location.origin}/select-role`,
-      errorCallbackURL: `${window.location.origin}/link-line?provider=${provider}`,
+      callbackURL: withReturnUrl(`${window.location.origin}/select-role`, returnUrl),
+      errorCallbackURL: withReturnUrl(
+        `${window.location.origin}/link-line?provider=${provider}`,
+        returnUrl,
+      ),
     });
 
     if (error) {
@@ -328,9 +336,11 @@ export class AuthService {
   }
 
   /** 回 router 的結果：`true` 才是真的到了那個 shell（被 guard 擋下或導航取消是 `false`） */
-  navigateToRoleShell(role: UserRole): Promise<boolean> {
+  /** `returnUrl` 落在這個角色的範圍才去那頁（#2735 H），不然進 shell 首頁 */
+  navigateToRoleShell(role: UserRole, returnUrl?: string | null): Promise<boolean> {
     this.setActiveRole(role);
-    return this.router.navigate([this.shellMap[role]]);
+    const back = returnUrlForRole(returnUrl, role);
+    return back ? this.router.navigateByUrl(back) : this.router.navigate([this.shellMap[role]]);
   }
 
   async signOut() {
