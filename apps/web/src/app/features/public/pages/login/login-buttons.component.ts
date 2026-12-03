@@ -1,6 +1,8 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
 import { AppVersionService } from '@core/app-version.service';
 import { AuthService } from '@core/auth.service';
+import { RETURN_URL_PARAM } from '@core/return-url';
 import {
   AuthProvidersService,
   PROVIDER_NAMES,
@@ -25,6 +27,9 @@ import { providerButtonLabel } from './provider-label';
 export class LoginButtonsComponent {
   private readonly auth = inject(AuthService);
   private readonly version = inject(AppVersionService);
+  /** guard 帶來的原網址（#2735 H）：交給 OAuth 的 callbackURL，登入完回那頁 */
+  private readonly returnUrl =
+    inject(ActivatedRoute).snapshot.queryParamMap.get(RETURN_URL_PARAM) ?? null;
   /** 這個部署掛了哪些（#1842：不寫死；只設 LINE 時畫面跟以前一樣） */
   protected readonly providers = inject(AuthProvidersService).providers;
   /** Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent）：那裡不畫 Google 鍵，改一行提示（使用者 11-02） */
@@ -69,8 +74,8 @@ export class LoginButtonsComponent {
       // Google 不會被交給別的 App，一般流程就是同一個視窗；其他平台（含 Android 的 PWA）照舊
       const errorMsg =
         provider === 'line' && isIosHomeScreenApp()
-          ? await this.auth.signInWithLineInline()
-          : await this.auth.signInWith(provider);
+          ? await this.auth.signInWithLineInline(this.returnUrl)
+          : await this.auth.signInWith(provider, this.returnUrl);
       if (errorMsg) {
         this.error.set(errorMsg);
       }

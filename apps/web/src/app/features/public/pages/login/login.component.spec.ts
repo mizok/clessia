@@ -87,7 +87,7 @@ describe('LoginButtonsComponent（登入鍵組）', () => {
 
     await c.signIn('line');
 
-    expect(auth.signInWith).toHaveBeenCalledWith('line');
+    expect(auth.signInWith).toHaveBeenCalledWith('line', null);
   });
 
   // 導向 LINE 期間畫面要有回應，否則使用者會連按好幾次
@@ -263,14 +263,14 @@ describe('LoginButtonsComponent × iOS 主畫面 App', () => {
 
   it('其他平台（含 Android 的 PWA）：照舊 signInWith', async () => {
     const { signInWith, signInWithLineInline } = await pressWith(false);
-    expect(signInWith).toHaveBeenCalledExactlyOnceWith('line');
+    expect(signInWith).toHaveBeenCalledExactlyOnceWith('line', null);
     expect(signInWithLineInline).not.toHaveBeenCalled();
   });
 
   // #1842：Google 不會被 iOS 交給別的 App，一般流程就是同一個視窗；disable_auto_login 是 LINE 的參數
   it('iOS 主畫面 App 的 Google：走一般 signInWith，不走 LINE 的 inline', async () => {
     const { signInWith, signInWithLineInline } = await pressWith(true, 'google');
-    expect(signInWith).toHaveBeenCalledExactlyOnceWith('google');
+    expect(signInWith).toHaveBeenCalledExactlyOnceWith('google', null);
     expect(signInWithLineInline).not.toHaveBeenCalled();
   });
 
@@ -364,7 +364,7 @@ describe('LoginComponent × 登入方式清單', () => {
     );
 
     [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Google'))!.click();
-    expect(signInWith).toHaveBeenCalledWith('google');
+    expect(signInWith).toHaveBeenCalledWith('google', null);
   });
 
   // #2735 login D：第一次來的家長先被最顯眼的 LINE 鍵吸走 —— 分流移到鍵上，鍵下不再重講一次
@@ -468,5 +468,30 @@ describe('LoginComponent × 登入方式清單', () => {
     const { text } = render(['line'], [['error', 'signup_disabled']]);
     expect(text()).toContain('這個 LINE 帳號還沒有被登記');
     expect(text()).not.toContain('改按');
+  });
+});
+
+// #2735 H：guard 帶來的 returnUrl 交給 OAuth（進 callbackURL），登入完回原頁
+describe('LoginButtonsComponent × returnUrl（#2735 H）', () => {
+  it('按 LINE：returnUrl 一起交給 signInWith', async () => {
+    const auth = { signInWith: vi.fn(() => Promise.resolve(null)) };
+    TestBed.configureTestingModule({
+      imports: [LoginButtonsComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: AuthService, useValue: auth },
+        {
+          provide: ActivatedRoute,
+          useValue: { snapshot: { queryParamMap: new Map([['returnUrl', '/parent/payments']]) } },
+        },
+      ],
+    });
+    const c = TestBed.createComponent(LoginButtonsComponent)
+      .componentInstance as unknown as Harness;
+    await c.signIn('line');
+
+    expect(auth.signInWith).toHaveBeenCalledWith('line', '/parent/payments');
   });
 });

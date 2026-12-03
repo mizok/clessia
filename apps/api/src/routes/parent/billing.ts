@@ -94,7 +94,8 @@ const ListResponseSchema = z
       ),
       /**
        * 本學期已繳（#1314 PP1）。本學期＝涵蓋台北今天的收費期間（重疊取開始日最晚）；沒有 → null。
-       * `paid`＝**明細掛在這一期**的非作廢帳單之淨收（收款－退款）—— 不是收款日落在期內：
+       * `paid`＝**明細屬於這一期**（期繳掛本期，或月繳的月份落在期內，#2735）的非作廢帳單之淨收
+       * （收款－退款）—— 不是收款日落在期內：
        * 開學前先繳的要算、期內補繳上一期欠款的不算。
        */
       term: z
@@ -316,17 +317,22 @@ app.openapi(
       .reduce((sum, invoice) => sum + (invoice.total - invoice.netPaid), 0);
 
     const period = ((termResult.data ?? []) as unknown as Array<Record<string, string>>)[0];
+    // 月繳明細掛的是 period_month 不是 billing_period_id（兩欄互斥），也算本期（#2735 C）：
+    // 月份落在「開始日那個月 1 號 ～ 結束日」之間。以前只看 billing_period_id，月繳全漏，
+    // 家長看到「已繳 18,000」對不上清單的 34,400。
+    // ponytail: 跨期那個月（例 1 月跨兩期）兩期都算；一次只顯示涵蓋今天那一期，不處理
+    const inTerm = (item: { billingPeriodId: string | null; periodMonth: string | null }) =>
+      item.billingPeriodId === period!['id'] ||
+      (item.periodMonth !== null &&
+        item.periodMonth >= `${period!['start_date']!.slice(0, 7)}-01` &&
+        item.periodMonth <= period!['end_date']!);
     const term = period
       ? {
           name: period['name']!,
           startDate: period['start_date']!,
           endDate: period['end_date']!,
           paid: allInvoices
-            .filter(
-              (invoice) =>
-                invoice.status !== 'void' &&
-                invoice.items.some((item) => item.billingPeriodId === period['id']),
-            )
+            .filter((invoice) => invoice.status !== 'void' && invoice.items.some(inTerm))
             .reduce((sum, invoice) => sum + invoice.netPaid, 0),
         }
       : null;

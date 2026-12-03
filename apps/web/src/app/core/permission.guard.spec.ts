@@ -43,4 +43,27 @@ describe('permissionGuard', () => {
   it('萬用權限 `*` 也放行', async () => {
     expect(await run(['*'])).toBe(true);
   });
+
+  // #2735 H：未登入帶原網址去登入頁，登入完回來
+  it('未登入：導去 /login 並帶 returnUrl＝原網址', async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        {
+          provide: AuthService,
+          useValue: {
+            isAuthenticatedWhenReady: () => Promise.resolve(false),
+            connectionError: () => false,
+          },
+        },
+      ],
+    });
+    const result = (await TestBed.runInInjectionContext(() =>
+      permissionGuard('manage_staff')({} as never, { url: '/admin/staff?tab=x' } as never),
+    )) as UrlTree;
+
+    expect(TestBed.inject(Router).serializeUrl(result)).toBe(
+      '/login?returnUrl=%2Fadmin%2Fstaff%3Ftab%3Dx',
+    );
+  });
 });

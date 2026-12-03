@@ -1,7 +1,7 @@
 <!--
-  A6 版（#1314 PP1–3）：色面＝一句話＋兩個數字（待繳、本學期已繳，都讀 API，前端不加總）→
+  A6 版（#1314 PP1–3）：色面＝一句話＋兩個數字（待繳、本期已繳，都讀 API，前端不加總）→
   分章（待繳／已繳清，作廢收合）→ 一張帳單一列（班名為主行）。
-  金額欄位逐欄：待繳 `meta.totalDue`｜本學期已繳 `meta.term.paid`｜列的「還要繳」`total − netPaid`（既有）。
+  金額欄位逐欄：待繳 `meta.totalDue`｜本期已繳 `meta.term.paid`｜列的「還要繳」`total − netPaid`（既有）。
 -->
 <app-page-open>
   <app-child-switcher openBack class="mb-3 block" />
@@ -81,10 +81,14 @@
           }
         </dd>
       </div>
-      @if (bandPending() || termPaid() !== null) {
+      @if (bandPending() || term() !== null) {
         <div class="m-0 flex flex-col">
-          <dt class="mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md">
-            本學期已繳
+          <!-- #2735 C：寫出是哪一期（行政填的期間名），家長才對得上下面的清單 -->
+          <dt
+            class="mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md"
+            data-testid="term-label"
+          >
+            {{ term() ? term()!.name + '已繳' : '本期已繳' }}
           </dt>
           <dd
             class="order-first m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
@@ -95,7 +99,7 @@
                 aria-hidden="true"
               ></span>
             } @else {
-              {{ termPaid() | number
+              {{ term()?.paid | number
               }}<small class="ml-0.5 text-md font-bold tracking-[-0.01em] wide:text-lg">元</small>
             }
           </dd>
@@ -118,6 +122,23 @@
     </dl>
   }
 </app-page-open>
+
+<!-- 分校電話＋營業時間（#2672）：「怎麼繳」兩支（有／沒有帳戶資訊）都畫（#2735 E） -->
+<ng-template #contactList>
+  @for (c of contacts(); track c.phone) {
+    <p class="m-0 text-md text-zinc-700" data-testid="how-contact">
+      {{ c.campusName }}
+      <a
+        class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px]"
+        [href]="'tel:' + c.phone"
+        >{{ c.phone }}</a
+      >
+      @if (c.businessHours) {
+        <span data-testid="how-hours">· {{ c.businessHours }}</span>
+      }
+    </p>
+  }
+</ng-template>
 
 <!-- 一張帳單一列：整列是按鈕，開明細 -->
 <ng-template #invRow let-invoice let-kind="kind">
@@ -150,6 +171,8 @@
               ? '多退 ' + (-invoice.netPaid | number) + ' 元'
               : '已繳清'
           }}</app-status-dot>
+          <!-- #2735 C：同班多張要分得出是哪個月，跟待繳列同結構 -->
+          <span>{{ periodLabel(invoice) }}</span>
           @if (latestPaymentDate(invoice); as paidAt) {
             <span>{{ monthDay(paidAt) }} 繳清</span>
           }
@@ -210,19 +233,8 @@
               <p class="payments__how-fallback m-0 mt-4 text-zinc-700">
                 {{ contacts().length ? '請洽補習班櫃檯：' : '請洽補習班櫃檯。' }}
               </p>
-              @for (c of contacts(); track c.phone) {
-                <p class="m-0 text-md text-zinc-700" data-testid="how-contact">
-                  {{ c.campusName }}
-                  <a
-                    class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px]"
-                    [href]="'tel:' + c.phone"
-                    >{{ c.phone }}</a
-                  >
-                  @if (c.businessHours) {
-                    <span data-testid="how-hours">· {{ c.businessHours }}</span>
-                  }
-                </p>
-              }
+              <ng-container [ngTemplateOutlet]="contactList" />
+              <p class="m-0 mt-4 text-md text-zinc-700">繳完請告訴補習班櫃檯，確認後這裡會更新。</p>
             } @else {
               @for (info of how; track info.text) {
                 <div class="payments__account mt-4">
@@ -234,19 +246,51 @@
                   <!-- white-space: pre-line：不能讓 prettier 折出前後換行 -->
                   <!-- prettier-ignore -->
                   <p class="payments__account-text m-0 mt-1 text-md text-zinc-700 [overflow-wrap:anywhere] whitespace-pre-line">{{ info.text }}</p>
-                  <button
-                    type="button"
-                    class="payments__copy mt-2 min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900"
-                    (click)="copyAccount(info.text)"
-                  >
-                    {{ copiedText() === info.text ? '已複製' : '複製帳戶資訊' }}
-                  </button>
+                  <!-- #2735 E：網銀帳號欄只收數字，整段貼不進去 —— 帳號、全部分開複製 -->
+                  <div class="mt-2 flex flex-wrap gap-2">
+                    @if (accountNumber(info.text); as no) {
+                      <button
+                        type="button"
+                        class="payments__copy min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900"
+                        data-testid="copy-account-no"
+                        (click)="copyAccount(no, '帳號')"
+                      >
+                        {{ copiedText() === no ? '已複製' : '複製帳號' }}
+                      </button>
+                    }
+                    <button
+                      type="button"
+                      class="payments__copy min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900"
+                      data-testid="copy-account-all"
+                      (click)="copyAccount(info.text)"
+                    >
+                      {{ copiedText() === info.text ? '已複製' : '複製全部' }}
+                    </button>
+                  </div>
                 </div>
               }
+              @if (copyAmount(); as amount) {
+                <button
+                  type="button"
+                  class="payments__copy mt-2 min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 tabular-nums"
+                  data-testid="copy-amount"
+                  (click)="copyAccount('' + amount, '金額')"
+                >
+                  {{ copiedText() === '' + amount ? '已複製' : '複製金額 ' + (amount | number) }}
+                </button>
+              }
+              <!-- #2735 E：叫家長告訴櫃檯，就要給櫃檯的電話（以前只畫在沒帳戶資訊那支） -->
+              <p class="m-0 mt-4 text-md text-zinc-700">
+                {{
+                  contacts().length
+                    ? '繳完請告訴補習班櫃檯，確認後這裡會更新：'
+                    : '繳完請告訴補習班櫃檯，確認後這裡會更新。'
+                }}
+              </p>
+              <ng-container [ngTemplateOutlet]="contactList" />
             }
-            <p class="m-0 mt-4 text-md text-zinc-700">繳完請告訴補習班櫃檯，確認後這裡會更新。</p>
             <span class="sr-only" role="status" aria-live="polite">{{
-              copiedText() ? '已複製帳戶資訊' : ''
+              copiedText() ? '已複製' + copiedWhat() : ''
             }}</span>
           </section>
         }

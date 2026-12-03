@@ -17,6 +17,11 @@ export const STUDENT_TODAY_SQL = `
 select json_build_object(
   'orgMode', (select o.attendance_mode from public.organizations o where o.id = $1::uuid),
   'campusMode', (select ca.attendance_mode from public.campuses ca where ca.id = $5::uuid and ca.org_id = $1::uuid),
+  'campuses', coalesce((
+    select json_agg(json_build_object('id', ca.id, 'mode', ca.attendance_mode))
+    from public.campuses ca
+    where ca.org_id = $1::uuid and ($3::uuid[] is null or ca.id = any($3::uuid[]))
+  ), '[]'::json),
   'sessions', coalesce((
     select json_agg(json_build_object(
       'class_id', s.class_id, 'start_time', s.start_time, 'status', s.status,
@@ -42,6 +47,36 @@ export interface StudentTodayBase {
   readonly mode: AttendanceMode;
   /** `TODAY_SESSION_SELECT` 形狀的課堂列，交給 `toTodaySession` */
   readonly sessions: Record<string, unknown>[];
+  /**
+   * 多校範圍、而範圍裡有逐堂點名的分校時，只有這幾間算今日到班（#2735 B）；null＝範圍照舊。
+   * 呼叫端拿它取代分校範圍餵給 `loadDailyAttendance`（在籍在那裡濾，課堂不必另濾）
+   */
+  readonly dailyCampusIds: readonly string[] | null;
+}
+
+/**
+ * 模式解析（#2735 B）。指定單一分校：照舊用那間的設定。**多校範圍**（全部分校）：原本一律用機構預設，
+ * 於是機構預設是日到班時，逐堂點名分校的學生也被算進「今天有課」——改成逐間用自己的模式，
+ * 只有日到班的分校進今日到班；一間都沒有＝逐堂點名（不支援，同單一逐堂分校）。
+ */
+export function resolveStudentTodayMode(r: {
+  orgMode: string | null | undefined;
+  campusMode: string | null | undefined;
+  singleCampus: string | null;
+  campuses: readonly { id: string; mode: string | null }[];
+}): { mode: AttendanceMode; dailyCampusIds: readonly string[] | null } {
+  if (r.singleCampus || r.campuses.length === 0) {
+    return { mode: pickAttendanceMode(r.campusMode, r.orgMode), dailyCampusIds: null };
+  }
+  const daily = r.campuses
+    .filter((ca) => pickAttendanceMode(ca.mode, r.orgMode) === 'daily_checkin')
+    .map((ca) => ca.id);
+  if (daily.length === 0) return { mode: 'per_session', dailyCampusIds: null };
+  // 全是日到班：範圍不動（沒分校的班照舊跟著範圍走）
+  return {
+    mode: 'daily_checkin',
+    dailyCampusIds: daily.length === r.campuses.length ? null : daily,
+  };
 }
 
 export async function loadStudentTodayBase(
@@ -63,15 +98,16 @@ export async function loadStudentTodayBase(
       p.singleCampus,
     ]);
     const r = (rows[0] as { result?: Record<string, unknown> } | undefined)?.result;
-    if (rows.length !== 1 || !r || !Array.isArray(r['sessions']))
+    if (rows.length !== 1 || !r || !Array.isArray(r['sessions']) || !Array.isArray(r['campuses']))
       throw new Error('[students-sql] 今日到班結果形狀不對');
-    return {
-      mode: pickAttendanceMode(
-        r['campusMode'] as string | null | undefined,
-        r['orgMode'] as string | null | undefined,
-      ),
-      sessions: r['sessions'] as Record<string, unknown>[],
-    };
+    const { mode, dailyCampusIds } = resolveStudentTodayMode({
+      orgMode: r['orgMode'] as string | null | undefined,
+      campusMode: r['campusMode'] as string | null | undefined,
+      singleCampus: p.singleCampus,
+      campuses: r['campuses'] as { id: string; mode: string | null }[],
+    });
+    // 課堂不另濾分校：`loadDailyAttendance` 的在籍以 `dailyCampusIds` 濾，逐堂分校的課配不到任何人（#2737 二讀）
+    return { mode, dailyCampusIds, sessions: r['sessions'] as Record<string, unknown>[] };
   } catch (err) {
     console.error(
       `[students-sql] 今日到班查詢失敗：${(err as { code?: string })?.code ?? 'unknown'}`,

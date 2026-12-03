@@ -442,6 +442,12 @@
             } @else {
               <ul class="m-0 list-none p-0">
                 @for (session of sessions; track session.sessionId) {
+                  @if ($index === scheduleNowIndex()) {
+                    <!-- #2735 R4-2：逐堂也有「現在」線，跟到班名冊同一個位置判準與同一份樣子 -->
+                    <li role="presentation">
+                      <ng-container [ngTemplateOutlet]="nowLine" />
+                    </li>
+                  }
                   <li class="border-b border-surface-border">
                     <!--
                   **點得了名的那幾堂整列可按，直接開點名 dialog。** 原本要走「儀表板 → 課堂管理
@@ -520,14 +526,7 @@
           <div>
             @for (chapter of rosterChapters(); track chapter.time) {
               @if (chapter.nowBefore) {
-                <div
-                  class="my-4 flex items-center gap-3 border-t border-zinc-900 pt-2 text-md font-semibold text-zinc-900"
-                  role="separator"
-                  data-testid="now-line"
-                >
-                  現在 {{ nowText() }}
-                  <span class="font-normal text-zinc-600">以下的課還沒開始</span>
-                </div>
+                <ng-container [ngTemplateOutlet]="nowLine" />
               }
               <section
                 class="grid gap-x-8 gap-y-2 border-b border-surface-border py-4 last:border-b-0 wide:grid-cols-[180px_minmax(0,1fr)]"
@@ -699,3 +698,15 @@
     <!-- #2651 N-1：逾期帳單只在待處理那一列（數字與金額、到帳單頁篩逾期），這裡不再畫摺疊列 -->
   </div>
 </div>
+
+<!-- 「現在」線：到班名冊與逐堂今日課表共用（#2735 R4-2），一份樣子、一份字 -->
+<ng-template #nowLine>
+  <div
+    class="my-4 flex items-center gap-3 border-t border-zinc-900 pt-2 text-md font-semibold text-zinc-900"
+    role="separator"
+    data-testid="now-line"
+  >
+    現在 {{ nowText() }}
+    <span class="font-normal text-zinc-600">以下的課還沒開始</span>
+  </div>
+</ng-template>
