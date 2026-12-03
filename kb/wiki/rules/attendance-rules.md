@@ -76,7 +76,7 @@ tags: [rules, attendance-rules]
 3. 建立請假後，對應課堂出勤狀態需改為 `on_leave`
    （原本寫 `leave`，但 `attendance_status` enum 只有 `present` / `absent` / `on_leave`）。
    點名時請假的人**只能標「有來」**（這一堂記 `present`，假單不動；依第 5 點那天不算請假日），
-   **不能標缺席**；整張假撤銷走管理端請假頁（#2735）。
+   **不能標缺席**；已存的「有來」取消後再存，這一堂改回 `on_leave`；整張假撤銷走管理端請假頁（#2735）。
 4. 請假可以**勾選堂次**（#1114，`leave_request_sessions`）：有勾選的假只蓋那幾堂；沒勾選的照舊是
    整天（單日帶時間窗則只蓋時間重疊的堂）。同一堂最多一張假；同一天不同堂可以各一張。
    見 [[architecture/leave-session-binding]]。

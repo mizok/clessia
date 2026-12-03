@@ -542,6 +542,57 @@ describe('AttendanceRosterPanelComponent', () => {
       );
     });
 
+    // #2751 審核席：on_leave 這半要單獨驗（上面 ON_LEAVE 同時帶 hasLeaveRequest）—— 假單已撤、紀錄還在
+    it('紀錄是 on_leave、假單已撤：一樣是請假列（缺席停用、不算待標記、全部出席跳過）', async () => {
+      const RECORD_ONLY = {
+        ...ON_LEAVE,
+        studentId: 'l3',
+        studentName: '只有紀錄',
+        hasLeaveRequest: false,
+      };
+      await render([NORMAL, RECORD_ONLY]);
+      expect(btn(rowOf('只有紀錄'), '缺席')?.disabled).toBe(true);
+      expect((component as never as { pendingCount(): number }).pendingCount()).toBe(1);
+      panel().markAllPresent();
+      expect(panel().getStatus('l3')).toBeNull();
+    });
+
+    // #2751 審核席：onLeaveCount 傳給課堂頁與老師課表 —— 兩種請假、扣掉按了有來的
+    // 舊算法（只數 on_leave 紀錄）在這裡是 1：兩位只有假單的不算、按了有來的 on_leave 反而算
+    it('存檔關閉時 onLeaveCount 只算沒按「有來」的請假者（兩種請假都算）', async () => {
+      const NOT_SYNCED_2 = { ...NOT_SYNCED, studentId: 'l4', studentName: '只有假單二' };
+      await render([NORMAL, NOT_SYNCED, NOT_SYNCED_2, ON_LEAVE]);
+      panel().toggleCame('n1');
+      panel().toggleCame('l1');
+      panel().save();
+      expect(dialogRefMock.close).toHaveBeenCalledWith(
+        expect.objectContaining({ presentCount: 2, absentCount: 0, onLeaveCount: 2 }),
+      );
+    });
+
+    // #2751：上次存過「有來」這次取消 —— 明確送 on_leave 改回請假，全班只剩他也照送
+    it('已存的「有來」取消後存檔：送 on_leave 改回請假（名單只有他也照送）', async () => {
+      await render([{ ...NOT_SYNCED, recordId: 'r2', status: 'present' }]);
+      panel().toggleCame('l2');
+      panel().save();
+      expect(attendanceServiceMock.batchUpdate).toHaveBeenCalledWith({
+        eventId: 'event-1',
+        updates: [{ studentId: 'l2', status: 'on_leave' }],
+      });
+    });
+
+    it('沒存過有來、按了又取消：不送（交給後端補 on_leave）', async () => {
+      await render([NORMAL, NOT_SYNCED]);
+      panel().toggleCame('l2');
+      panel().toggleCame('l2');
+      panel().toggleCame('n1');
+      panel().save();
+      expect(attendanceServiceMock.batchUpdate).toHaveBeenCalledWith({
+        eventId: 'event-1',
+        updates: [{ studentId: 'n1', status: 'present' }],
+      });
+    });
+
     it('面板上沒有「他來了」（銷假會動假單；整張撤銷走管理端請假頁）', async () => {
       await render([ON_LEAVE]);
       expect(fixture.nativeElement.textContent).not.toContain('他來了');

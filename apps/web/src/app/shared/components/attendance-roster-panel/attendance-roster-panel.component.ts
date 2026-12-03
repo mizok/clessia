@@ -235,12 +235,19 @@ export class AttendanceRosterPanelComponent implements OnInit {
     this.saving.set(true);
 
     // 只送標過的人。未標記的不寫入 —— 「還沒點到他」不該變成一筆缺席紀錄
-    // 請假列在 localStatus 裡只可能是「有來」（present）；沒按的不送，後端補 on_leave
+    // 請假列在 localStatus 裡只可能是「有來」（present）；沒按的不送，後端補 on_leave。
+    // 例外：上次存過「有來」（載入時是 present）這次取消的，**明確送 on_leave** 改回請假 ——
+    // 不送的話，全班只剩請假者時 updates 是空的、根本不打 API，紀錄停在出席而畫面說「請假」（#2751 審核席）。
     const updates = roster.students
-      .map((s) => ({ studentId: s.studentId, status: this.getStatus(s.studentId) }))
-      .filter((u): u is { studentId: string; status: 'present' | 'absent' } => u.status !== null);
+      .map((s) => {
+        const status = this.getStatus(s.studentId);
+        if (status) return { studentId: s.studentId, status };
+        const revert = this.hasLeave(s) && this.initialStatus.get(s.studentId) === 'present';
+        return revert ? { studentId: s.studentId, status: 'on_leave' as const } : null;
+      })
+      .filter((u) => u !== null);
 
-    // 走到這裡 pendingCount 已經是 0，所以「沒東西可送」只剩一種可能：全班都在請假。
+    // 走到這裡 pendingCount 已經是 0，所以「沒東西可送」只剩一種可能：全班都在請假（而且沒人要改回）。
     // 說「還沒標記任何學生」會變成指責老師漏做 —— 他沒有東西可標。
     if (updates.length === 0) {
       this.saving.set(false);
