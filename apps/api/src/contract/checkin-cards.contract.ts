@@ -99,6 +99,19 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     expect(card!.org_id).toBe(a.orgId);
   });
 
+  it('不能新開卡：批次裡「停用沒卡」不算需要新開，略過他、照印在學有卡的（#2706）', async () => {
+    const a = await org();
+    const [live, goneNoCard] = [await a.student(), await a.student('停用沒卡')];
+    await printCards(pool, a.actor, [live], true);
+    await q(`UPDATE students SET is_active = false WHERE id = $1`, [goneNoCard]);
+
+    const out = await printCards(pool, a.actor, [goneNoCard, live], false);
+    expect(out).toMatchObject({ ok: true });
+    expect(out.ok && out.skipped.map((x) => x.studentId)).toEqual([goneNoCard]);
+    expect(out.ok && out.cards.map((c) => c.studentId)).toEqual([live]);
+    expect(await cardsOf(goneNoCard)).toHaveLength(0);
+  });
+
   it('不能新開而有人沒卡：整批不動（有卡的那位也不算印過）', async () => {
     const a = await org();
     const [has, none] = [await a.student(), await a.student()];
@@ -149,6 +162,38 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     expect(cards[0]).toMatchObject({ revoke_reason: '遺失' });
     expect(cards[0]!.revoked_at).not.toBeNull();
     expect(cards[1]).toMatchObject({ revoked_at: null, code: out.ok && out.code });
+  });
+
+  it('停用學生（#2706）：批次略過他們照印其他人；全是停用才失敗；補發擋、作廢仍可', async () => {
+    const a = await org();
+    const live = await a.student('在學');
+    const gone = await a.student('停用');
+    await printCards(pool, a.actor, [gone], true); // 停用前先有一張卡
+    // 停用而且從沒有過卡：批次不能替他開新卡（開了就是替停用學生發有效憑證）
+    const goneNoCard = await a.student('停用沒卡');
+    await q(`UPDATE students SET is_active = false WHERE id = ANY($1::uuid[])`, [
+      [gone, goneNoCard],
+    ]);
+
+    const batch = await printCards(pool, a.actor, [gone, goneNoCard, live], true);
+    expect(batch).toMatchObject({ ok: true });
+    expect(batch.ok && batch.skipped.map((x) => x.studentId).sort()).toEqual(
+      [gone, goneNoCard].sort(),
+    );
+    expect(batch.ok && batch.cards.map((c) => c.studentId)).toEqual([live]);
+    expect(await cardsOf(goneNoCard)).toHaveLength(0);
+    expect((await cardsOf(gone)).filter((c) => !c.revoked_at)).toHaveLength(1); // 原本那張沒被動
+
+    expect(await printCards(pool, a.actor, [gone], true)).toMatchObject({
+      ok: false,
+      reason: 'INACTIVE',
+    });
+    expect(await reissueCard(pool, a.actor, gone, '遺失')).toMatchObject({
+      ok: false,
+      reason: 'INACTIVE',
+    });
+    expect((await cardsOf(gone)).filter((c) => !c.revoked_at)).toHaveLength(1);
+    expect(await revokeCard(pool, a.actor, gone, '退班')).toMatchObject({ ok: true });
   });
 
   it('並行補發：只留一張有效卡（學生列鎖＋部分唯一索引）', async () => {

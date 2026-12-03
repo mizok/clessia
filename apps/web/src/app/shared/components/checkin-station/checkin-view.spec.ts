@@ -118,6 +118,10 @@ describe('checkinFailure', () => {
       title: '這張卡已經作廢',
       retry: false,
     });
+    expect(checkinFailure(conflict('STUDENT_INACTIVE'))).toMatchObject({
+      title: '這位學生已停用',
+      retry: false,
+    });
     expect(checkinFailure(conflict('LEGACY_CARD'))).toMatchObject({
       title: '這是舊版的卡',
       retry: false,

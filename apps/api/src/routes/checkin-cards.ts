@@ -25,6 +25,8 @@ const StudentParam = z.object({ studentId: DbUuidSchema });
 
 const POOL_UNAVAILABLE = { error: '資料庫連線不可用', code: 'POOL_UNAVAILABLE' } as const;
 const NOT_FOUND = { error: '學生不存在', code: 'NOT_FOUND' } as const;
+/** 停用學生不發卡、不補發（#2706）；作廢不受限，停用學生的卡要收得回來 */
+const STUDENT_INACTIVE = { error: '這位學生已停用，不能發卡', code: 'STUDENT_INACTIVE' } as const;
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -126,12 +128,17 @@ app.openapi(
                   issued: z.boolean(),
                 }),
               ),
+              // 這批裡已停用、沒有印的人（#2706）
+              skipped: z.array(z.object({ studentId: DbUuidSchema, studentName: z.string() })),
             }),
           },
         },
       },
       403: { description: '有學生還沒有卡，新開要 manage_students（NEEDS_MANAGE_STUDENTS）' },
       404: { description: '有學生不存在或不在分校範圍（整批不動）' },
+      409: {
+        description: '要印的人全是停用學生（STUDENT_INACTIVE）；批次裡有停用的會略過、列在 skipped',
+      },
     },
   }),
   async (c) => {
@@ -148,6 +155,9 @@ app.openapi(
       return c.json({ error: '印卡失敗', message: (err as Error).message ?? '' }, 500);
     }
     if (!out.ok && out.reason === 'NOT_FOUND') return c.json(NOT_FOUND, 404);
+    if (!out.ok && out.reason === 'INACTIVE') {
+      return c.json({ ...STUDENT_INACTIVE, studentIds: out.studentIds }, 409);
+    }
     if (!out.ok) {
       return c.json(
         {
@@ -174,7 +184,7 @@ app.openapi(
         waitUntilFrom(c),
       );
     }
-    return c.json({ data: out.cards }, 200);
+    return c.json({ data: out.cards, skipped: out.skipped }, 200);
   },
 );
 
@@ -198,6 +208,7 @@ app.openapi(
     responses: {
       200: { description: '新卡', content: { 'application/json': { schema: ReissueResponse } } },
       404: { description: '學生不存在或不在分校範圍' },
+      409: { description: '學生已停用（STUDENT_INACTIVE）' },
     },
   }),
   async (c) => {
@@ -213,7 +224,8 @@ app.openapi(
     } catch (err) {
       return c.json({ error: '補發失敗', message: (err as Error).message ?? '' }, 500);
     }
-    if (!out.ok) return c.json(NOT_FOUND, 404);
+    if (!out.ok)
+      return out.reason === 'INACTIVE' ? c.json(STUDENT_INACTIVE, 409) : c.json(NOT_FOUND, 404);
 
     logAudit(
       c.get('supabase'),

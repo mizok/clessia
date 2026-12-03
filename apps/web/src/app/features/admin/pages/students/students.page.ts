@@ -736,11 +736,18 @@ export class StudentsPage implements OnInit {
 
   private printCards(students: readonly Student[]): void {
     // 卡的代碼由後端發（有卡重印同一張、沒卡開新的，#1100 #42）
-    const load = async () =>
-      (await firstValueFrom(this.checkinCards.print(students.map((s) => s.id)))).data.map((c) => ({
-        name: c.studentName,
-        code: c.code,
-      }));
+    const load = async () => {
+      const res = await firstValueFrom(this.checkinCards.print(students.map((s) => s.id)));
+      // 這批裡已停用的人後端略過（#2706）：說是誰，行政才知道那張卡為什麼沒印
+      if (res.skipped?.length) {
+        this.messageService.add({
+          severity: 'info',
+          summary: `略過 ${res.skipped.length} 位已停用的學生`,
+          detail: res.skipped.map((s) => s.studentName).join('、'),
+        });
+      }
+      return res.data.map((c) => ({ name: c.studentName, code: c.code }));
+    };
     printCheckinCards(load, this.orgSettings.settings()?.name ?? '').then(
       (opened) => {
         if (!opened) {

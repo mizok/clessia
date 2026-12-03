@@ -26,6 +26,7 @@ tags: [specs, public, qr-checkin]
   掃到的一律送 `cardCode`；舊卡（QR＝學生 id）已停用（#2053），回 `LEGACY_CARD` 請學生找櫃台發新卡。
   作廢的卡 `CARD_REVOKED`。兩種都提示學生找櫃台，不給「再掃一次」。補發／作廢在學生詳情頁的「⋯」
   （`manage_students`），細節見 [[architecture/kiosk-checkin]]
+- 停用學生掃碼回 409 `STUDENT_INACTIVE`、不記到班（✅ #2706，細節見 [[architecture/kiosk-checkin]]）
 - 顯示打卡成功/失敗訊息（✅；結果卡視覺置頂 `order-first`，鏡頭被拒的卡收成「標題＋一句怎麼開＋重試」，#2709）
 - 顯示學生姓名確認（✅，POST 回應的 `student.name`）
 - 顯示今日課堂列表（打卡成功後）（✅，`todaySessions`）

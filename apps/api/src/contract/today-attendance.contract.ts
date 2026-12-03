@@ -176,4 +176,19 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
     expect(res.arrived).toHaveLength(1100);
     expect(res.onLeave.map((l) => l.studentId)).toEqual([big.leaverId]);
   });
+  // #2706：停用的學生不在應到名單（也不算已到）。放最後：改了列、測完還原，不影響上面兩條的人數
+  it('停用的學生不進應到名單', async () => {
+    const [{ id }] = await q<{ id: string }>(
+      "select id from students where org_id = $1 and name = '生0001'",
+      [small.orgId],
+    );
+    await q('update students set is_active = false where id = $1', [id!]);
+    try {
+      const res = await load(small);
+      expect(res.expected).toHaveLength(899);
+      expect(res.expected.map((e) => e.studentId)).not.toContain(id);
+    } finally {
+      await q('update students set is_active = true where id = $1', [id!]);
+    }
+  });
 });

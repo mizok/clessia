@@ -46,6 +46,7 @@ export interface CardActor {
 interface LockedStudent {
   id: string;
   name: string;
+  is_active: boolean;
   active_code: string | null;
 }
 
@@ -60,7 +61,7 @@ async function lockStudents(
   studentIds: readonly string[],
 ): Promise<LockedStudent[]> {
   const { rows } = await db.query<LockedStudent>(
-    `SELECT s.id, s.name,
+    `SELECT s.id, s.name, s.is_active,
             (SELECT k.code FROM checkin_cards k
               WHERE k.org_id = $1 AND k.student_id = s.id AND k.revoked_at IS NULL) AS active_code
        FROM students s
@@ -108,8 +109,11 @@ export interface PrintedCard {
 }
 
 export type PrintResult =
-  | { ok: true; cards: PrintedCard[] }
+  /** `skipped`：這批裡已停用的學生（#2706）—— 不印、不開卡，回報給行政知道少了誰 */
+  | { ok: true; cards: PrintedCard[]; skipped: Array<{ studentId: string; studentName: string }> }
   | { ok: false; reason: 'NOT_FOUND' }
+  /** 要印的人全是停用學生（單人印卡就是這一種）（#2706） */
+  | { ok: false; reason: 'INACTIVE'; studentIds: string[] }
   /** 有人還沒有有效卡、而呼叫者只能重印（計畫席 10-28：新開＝發身分憑證，要 manage_students） */
   | { ok: false; reason: 'NEEDS_ISSUE'; studentIds: string[] };
 
@@ -127,7 +131,15 @@ export function printCards(
     const locked = await lockStudents(db, actor, studentIds);
     if (locked.length !== new Set(studentIds).size) return { ok: false, reason: 'NOT_FOUND' };
 
-    const missing = locked.filter((s) => !s.active_code).map((s) => s.id);
+    // 停用學生（#2706）：不發卡、不重印。批次略過他們照印其他人，整批都是停用的才失敗
+    const skipped = locked
+      .filter((s) => !s.is_active)
+      .map((s) => ({ studentId: s.id, studentName: s.name }));
+    if (skipped.length === locked.length) {
+      return { ok: false, reason: 'INACTIVE', studentIds: skipped.map((s) => s.studentId) };
+    }
+    const skippedIds = new Set(skipped.map((s) => s.studentId));
+    const missing = locked.filter((s) => s.is_active && !s.active_code).map((s) => s.id);
     if (missing.length > 0 && !canIssue) {
       return { ok: false, reason: 'NEEDS_ISSUE', studentIds: missing };
     }
@@ -135,17 +147,18 @@ export function printCards(
     const cards: PrintedCard[] = [];
     // 照呼叫端給的順序回（卡片照列表順序印）
     for (const id of new Set(studentIds)) {
+      if (skippedIds.has(id)) continue;
       const s = byId.get(id)!;
       const code = s.active_code ?? (await insertCard(db, actor, id));
       cards.push({ studentId: id, studentName: s.name, code, issued: !s.active_code });
     }
-    return { ok: true, cards };
+    return { ok: true, cards, skipped };
   });
 }
 
 export type ReissueResult =
   | { ok: true; studentName: string; code: string; revokedCode: string | null }
-  | { ok: false; reason: 'NOT_FOUND' };
+  | { ok: false; reason: 'NOT_FOUND' | 'INACTIVE' };
 
 /** 補發：作廢這位學生的有效卡＋開新卡，同一個交易。舊卡從 COMMIT 起失效 */
 export function reissueCard(
@@ -157,6 +170,7 @@ export function reissueCard(
   return txWithCodeRetry(pool, async (db): Promise<ReissueResult> => {
     const [s] = await lockStudents(db, actor, [studentId]);
     if (!s) return { ok: false, reason: 'NOT_FOUND' };
+    if (!s.is_active) return { ok: false, reason: 'INACTIVE' };
     const revokedCode = await revokeActive(db, actor, studentId, reason);
     const code = await insertCard(db, actor, studentId);
     return { ok: true, studentName: s.name, code, revokedCode };

@@ -27,6 +27,9 @@ export function printFailureMessage(err: unknown): { summary: string; detail: st
       detail: `${n} 位學生是第一次發卡，要有「學生管理」權限的人來印；已有卡的可以重印。`,
     };
   }
+  if (body?.['code'] === 'STUDENT_INACTIVE') {
+    return { summary: '這位學生已停用', detail: '停用的學生不能發卡或印卡。' };
+  }
   return { summary: '印卡失敗', detail: '請稍後再試' };
 }
 

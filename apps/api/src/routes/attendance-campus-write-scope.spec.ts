@@ -88,7 +88,7 @@ async function call(
 }
 
 // #966 B6 起寫入前先驗學生屬於本 org（不分受限與否），所以兩組都要有那個學生
-const student = { students: [{ id: STUDENT, org_id: ORG }] };
+const student = { students: [{ id: STUDENT, org_id: ORG, is_active: true }] };
 const notInScope: Rows = { ...student, enrollments: [] };
 const inScope: Rows = {
   ...student,
