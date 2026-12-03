@@ -486,7 +486,7 @@ describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
     });
   });
 
-  it('月繳明細（period_month）落在本期月份也算（#2735 C）；上一期的月份不算', async () => {
+  it('月繳明細（period_month）落在本期月份也算（#2735 C）；上一期、期末之後的月份不算', async () => {
     const monthly = (month: string, amount: number, over: Record<string, unknown> = {}) =>
       invoice([], [{ kind: 'payment', amount }], {
         invoice_items: [{ amount: 4800, billing_period_id: null, period_month: month }],
@@ -501,6 +501,7 @@ describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
         monthly('2026-10-01', 4800),
         monthly('2026-12-01', 2000), // 部分繳也算已收那部分
         monthly('2026-08-01', 300), // 上一期的月份
+        monthly('2027-02-01', 50), // 期末（1/14）之後的月份＝下一期預收，不算
         monthly('2026-11-01', 70, { voided_at: '2026-11-20T00:00:00Z' }),
       ],
     });
