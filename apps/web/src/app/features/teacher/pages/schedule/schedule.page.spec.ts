@@ -1360,6 +1360,32 @@ describe('SchedulePage', () => {
       expect((sessionsSpy.mock.lastCall![0] as { dateFrom: string }).dateFrom).toBe('2027-03-08');
     });
 
+    // 審核席二讀：反向 —— 卡只在「選中今天、今天沒課」時出現
+    const cardSignal = () =>
+      (component as unknown as { upcomingCard: () => unknown }).upcomingCard();
+
+    it('選到今天以外的空日：不出卡，照舊「這天沒有你的課。」', async () => {
+      await setup({ sessionsByCall: [[at('2027-03-06', '09:00', '週六班')]] });
+      (component as unknown as { selectDay: (d: string) => void }).selectDay('2027-03-03');
+      fixture.detectChanges();
+      expect(selected()).toBe('2027-03-03');
+      expect(cardSignal()).toBeNull();
+      expect(card()).toBeNull();
+      expect(body()).toContain('這天沒有你的課。');
+    });
+
+    it('今天有課：不出卡（下一堂不取代今天的課）', async () => {
+      await setup({
+        sessionsByCall: [
+          [at('2027-03-05', '18:00', '今天班'), at('2027-03-06', '09:00', '週六班')],
+        ],
+      });
+      expect(selected()).toBe('2027-03-05');
+      expect(cardSignal()).toBeNull();
+      expect(card()).toBeNull();
+      expect(open()).not.toContain('今天沒有課');
+    });
+
     it('兩週內都沒有：寫明，不放連結', async () => {
       await setup({ sessionsByCall: [[], []] });
       expect(open()).toContain('今天沒有課，兩週內也沒有你的課。');
