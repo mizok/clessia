@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { Subject, of, throwError } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { ChildScopeService } from './child-scope.service';
 import { FamilyDueService, pickDefaultChild } from './family-due.service';
