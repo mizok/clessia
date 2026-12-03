@@ -212,13 +212,15 @@ export class PhoneLeaveComponent {
       .pipe(
         // 結果卡要的是**伺服器實際寫入的**：請假連動在 POST 裡同步完成，接著撈回來
         switchMap((leave) =>
-          this.attendanceService.list({
-            studentId: student.id,
-            dateFrom: startDate,
-            dateTo: endDate,
-            status: 'on_leave',
-            pageSize: 100,
-          }).pipe(map((res) => ({ res, leave }))),
+          this.attendanceService
+            .list({
+              studentId: student.id,
+              dateFrom: startDate,
+              dateTo: endDate,
+              status: 'on_leave',
+              pageSize: 100,
+            })
+            .pipe(map((res) => ({ res, leave }))),
         ),
         takeUntilDestroyed(this.destroyRef),
       )

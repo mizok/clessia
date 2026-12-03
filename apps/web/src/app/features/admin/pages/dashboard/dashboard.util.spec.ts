@@ -234,11 +234,36 @@ describe('dailySentence（日到班 M1）', () => {
   const one = [s('16:00', '17:30')];
   it.each<[string, SessionLike[], Parameters<typeof dailySentence>[1], string]>([
     ['AD2', [], { roster: 0, expected: 0, arrived: 0, onLeave: 0 }, '今天沒有排課。'],
-    ['AD3', [s('16:00', '17:30', cancelled)], { roster: 3, expected: 3, arrived: 0, onLeave: 0 }, '今天的課停了。'],
-    ['AD4 名冊 0 人', one, { roster: 0, expected: 0, arrived: 0, onLeave: 0 }, '今天 1 堂課，沒有該到的學生。'],
-    ['AD5 全請假', one, { roster: 2, expected: 0, arrived: 0, onLeave: 2 }, '今天 1 堂課，名單上的 2 位都請假了。'],
-    ['AD1a 還沒有人到', one, { roster: 5, expected: 5, arrived: 0, onLeave: 0 }, '今天 1 堂課，5 位該到，還沒有人到。'],
-    ['AD1', one, { roster: 6, expected: 5, arrived: 2, onLeave: 1 }, '今天 1 堂課，5 位該到，到了 2 位。'],
+    [
+      'AD3',
+      [s('16:00', '17:30', cancelled)],
+      { roster: 3, expected: 3, arrived: 0, onLeave: 0 },
+      '今天的課停了。',
+    ],
+    [
+      'AD4 名冊 0 人',
+      one,
+      { roster: 0, expected: 0, arrived: 0, onLeave: 0 },
+      '今天 1 堂課，沒有該到的學生。',
+    ],
+    [
+      'AD5 全請假',
+      one,
+      { roster: 2, expected: 0, arrived: 0, onLeave: 2 },
+      '今天 1 堂課，名單上的 2 位都請假了。',
+    ],
+    [
+      'AD1a 還沒有人到',
+      one,
+      { roster: 5, expected: 5, arrived: 0, onLeave: 0 },
+      '今天 1 堂課，5 位該到，還沒有人到。',
+    ],
+    [
+      'AD1',
+      one,
+      { roster: 6, expected: 5, arrived: 2, onLeave: 1 },
+      '今天 1 堂課，5 位該到，到了 2 位。',
+    ],
   ])('%s', (_n, sessions, counts, sentence) => {
     expect(dailySentence(sessions, counts)).toBe(sentence);
   });
@@ -359,11 +384,16 @@ describe('其他組字', () => {
     expect(sessionSubline({ courseName: '數學', teacherName: '王老師', isSubstitute: true })).toBe(
       '數學 · 王老師 · 代課',
     );
-    expect(sessionSubline({ courseName: null, teacherName: null, isSubstitute: true })).toBe('代課');
+    expect(sessionSubline({ courseName: null, teacherName: null, isSubstitute: true })).toBe(
+      '代課',
+    );
     expect(sessionSubline({ courseName: null, teacherName: null, isSubstitute: false })).toBe('');
   });
   it('下一堂窗：明天起 14 天', () => {
-    expect(nextSessionWindow('2026-12-31')).toEqual({ dateFrom: '2027-01-01', dateTo: '2027-01-14' });
+    expect(nextSessionWindow('2026-12-31')).toEqual({
+      dateFrom: '2027-01-01',
+      dateTo: '2027-01-14',
+    });
   });
   it('M/D（週）', () => expect(monthDayWeek('2026-12-05')).toBe('12/5（六）'));
 });

@@ -172,7 +172,8 @@ export function perSessionSentence(sessions: readonly SessionLike[], now: Date):
   }
   const started = held.some((x) => hasSessionStarted(time(x.s), now));
   const upcoming = held.filter((x) => !hasSessionStarted(time(x.s), now)).map((x) => x.s);
-  if (!started) return `${head(sessions)}，第一堂 ${firstOf([...upcoming].sort(byStart).slice(0, 1))}。`;
+  if (!started)
+    return `${head(sessions)}，第一堂 ${firstOf([...upcoming].sort(byStart).slice(0, 1))}。`;
   return `${head(sessions)}，上完的都點了；下一堂 ${firstOf([...upcoming].sort(byStart).slice(0, 1))}。`;
 }
 

@@ -466,7 +466,10 @@
                       [ngTemplateOutletContext]="{ $implicit: session }"
                     />
                     <span class="flex items-center gap-3 whitespace-nowrap">
-                      <ng-container [ngTemplateOutlet]="rowStatus" [ngTemplateOutletContext]="{ $implicit: session }" />
+                      <ng-container
+                        [ngTemplateOutlet]="rowStatus"
+                        [ngTemplateOutletContext]="{ $implicit: session }"
+                      />
                       <span class="hidden text-md font-semibold text-zinc-900 wide:inline">
                         @if (openingSession() === session.sessionId) {
                           開啟中…
@@ -491,7 +494,10 @@
                       [ngTemplateOutlet]="sessionCells"
                       [ngTemplateOutletContext]="{ $implicit: session }"
                     />
-                    <ng-container [ngTemplateOutlet]="rowStatus" [ngTemplateOutletContext]="{ $implicit: session }" />
+                    <ng-container
+                      [ngTemplateOutlet]="rowStatus"
+                      [ngTemplateOutletContext]="{ $implicit: session }"
+                    />
                   </span>
                 }
               </li>
@@ -566,9 +572,7 @@
                               >
                                 <span class="text-zinc-900"
                                   >取消 {{ person.student.studentName }}
-                                  {{
-                                    clock(person.arrival!.checkedInAt)
-                                  }}
+                                  {{ clock(person.arrival!.checkedInAt) }}
                                   的到班？出勤紀錄會一起刪掉。</span
                                 >
                                 <button

@@ -901,7 +901,12 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       await setup({
         sessions: [
           session({ startTime: '14:00', endTime: '15:30' }),
-          session({ sessionId: 's2', startTime: '16:00', endTime: '17:30', className: '國二英文 B' }),
+          session({
+            sessionId: 's2',
+            startTime: '16:00',
+            endTime: '17:30',
+            className: '國二英文 B',
+          }),
         ],
         expected: [
           missing('n', '無', { firstSession: null }),
@@ -914,9 +919,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
           '[data-testid="roster-chapter"], [data-testid="now-line"]',
         ),
       ].map((n) =>
-        n.dataset['testid'] === 'now-line'
-          ? 'NOW'
-          : n.querySelector('p')!.textContent!.trim(),
+        n.dataset['testid'] === 'now-line' ? 'NOW' : n.querySelector('p')!.textContent!.trim(),
       );
       expect(seq).toEqual(['14:00', 'NOW', '16:00', '未排定']);
     });
@@ -939,7 +942,12 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       await setup({
         sessions: [
           session({ startTime: '14:00', endTime: '15:30' }),
-          session({ sessionId: 's2', startTime: '16:00', endTime: '17:30', className: '國二英文 B' }),
+          session({
+            sessionId: 's2',
+            startTime: '16:00',
+            endTime: '17:30',
+            className: '國二英文 B',
+          }),
         ],
         expected: [
           missing('d', '丁'),
@@ -954,7 +962,9 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         onLeave: [leaveOf('d', '丁'), leaveOf('h', '辛')],
       });
       const names = qa('roster-chapter').map((c) =>
-        [...c.querySelectorAll('[data-testid="roster-person"] a')].map((a) => a.textContent!.trim()),
+        [...c.querySelectorAll('[data-testid="roster-person"] a')].map((a) =>
+          a.textContent!.trim(),
+        ),
       );
       expect(names).toEqual([
         ['甲', '丙', '乙', '丁'],
