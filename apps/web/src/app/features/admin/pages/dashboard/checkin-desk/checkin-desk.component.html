@@ -1,43 +1,81 @@
-<app-dialog-frame
-  title="櫃台代刷到班"
-  (closed)="closed.emit()"
->
-  <!-- A6 forms.checkin：表單一律畫出來；沒人可選時下拉鎖住並說原因，不換成另一種版面 -->
-  <!-- 稿 .fdlg form：列距 16、欄距 12 -->
-  <form class="grid gap-x-3 gap-y-4" (submit)="$event.preventDefault(); submit()">
-    <app-select-field
-      label="學生（今天還沒到的）"
-      labelSize="md"
-      [placeholder]="candidates().length === 0 ? '今天要來的都到了或請假了' : '選一位學生'"
-      [required]="true"
-      [disabled]="candidates().length === 0"
-      [options]="options()"
-      [appendTo]="overlayHost()"
-      [value]="picked()"
-      (valueChange)="picked.set($event)"
+<app-dialog-frame title="櫃台代刷到班" (closed)="closed.emit()">
+  <div class="grid gap-4">
+    <input
+      type="search"
+      class="h-11 w-full rounded-md border border-zinc-300 bg-white px-3 text-base text-zinc-900 placeholder:text-zinc-500 wide:h-10"
+      placeholder="找學生"
+      aria-label="找學生"
+      data-testid="desk-search"
+      #search
+      [value]="query()"
+      (input)="query.set($any($event.target).value)"
     />
-    @if (error(); as message) {
-      <p class="m-0 text-sm text-error-700" role="alert">{{ message }}</p>
+    @for (group of groups(); track group.time) {
+      <section [attr.aria-label]="(group.time || '未排定') + ' 開始的課'">
+        <p class="m-0 mb-1 text-md font-bold text-zinc-900 tabular-nums">
+          {{ group.time || '未排定' }}
+        </p>
+        <ul class="m-0 list-none p-0">
+          @for (row of group.rows; track row.student.studentId) {
+            <li
+              class="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-surface-border py-2 last:border-b-0"
+              data-testid="desk-row"
+            >
+              <span class="min-w-0 flex-1">
+                <span class="block text-base font-semibold text-zinc-900">{{
+                  row.student.studentName
+                }}</span>
+                <span class="block text-sm text-zinc-600 tabular-nums"
+                  >{{ row.student.firstSession?.startTime }}
+                  {{ row.student.firstSession?.className }}</span
+                >
+              </span>
+              @if (row.arrivedAt; as at) {
+                <span class="text-md font-semibold text-success-600" data-testid="desk-arrived"
+                  >{{ at }} 到班</span
+                >
+                <button
+                  type="button"
+                  class="inline-flex h-11 cursor-pointer items-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-700 underline underline-offset-[3px] aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:h-9"
+                  data-testid="desk-undo"
+                  [attr.aria-label]="'取消 ' + row.student.studentName + ' 的到班'"
+                  [attr.aria-disabled]="pendingId() !== null"
+                  (click)="pendingId() === null && undo.emit(row)"
+                >
+                  取消
+                </button>
+              } @else {
+                <button
+                  type="button"
+                  class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:h-9"
+                  data-testid="desk-checkin"
+                  [attr.aria-label]="'櫃台代刷到班：' + row.student.studentName"
+                  [attr.aria-disabled]="pendingId() !== null"
+                  (click)="pendingId() === null && checkIn.emit(row.student)"
+                >
+                  {{ pendingId() === row.student.studentId ? '登記中…' : '櫃台代刷到班' }}
+                </button>
+              }
+              @if (errors()[row.student.studentId]; as message) {
+                <p class="m-0 w-full text-sm text-error-700" role="alert">{{ message }}</p>
+              }
+            </li>
+          }
+        </ul>
+      </section>
+    } @empty {
+      <p class="m-0 text-md text-zinc-700" data-testid="desk-empty">
+        今天還沒到的人裡沒有「{{ query().trim() }}」。
+      </p>
     }
-  </form>
-  <!-- A6 `.fdlg__foot`：必填沒填不鎖死送出鈕，左邊寫還差什麼（同 staff-form-dialog） -->
+  </div>
   <ng-container dialogFoot>
-    <p class="form-dialog__why" aria-live="polite">{{ missingHint() }}</p>
     <button
       type="button"
-      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+      class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
       (click)="closed.emit()"
     >
-      取消
-    </button>
-    <button
-      type="button"
-      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 wide:h-9"
-      data-testid="checkin-desk-submit"
-      [attr.aria-disabled]="!!missingHint() || busy()"
-      (click)="submit()"
-    >
-      {{ busy() ? '登記中…' : '登記到班' }}
+      完成
     </button>
   </ng-container>
 </app-dialog-frame>

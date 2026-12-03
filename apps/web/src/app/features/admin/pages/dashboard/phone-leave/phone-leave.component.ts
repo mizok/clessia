@@ -13,7 +13,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { switchMap } from 'rxjs';
+import { map, switchMap } from 'rxjs';
+import { hasSessionEnded } from '@shared/utils/session-time.util';
 
 import { ButtonModule } from 'primeng/button';
 import { InputTextModule } from 'primeng/inputtext';
@@ -26,7 +27,7 @@ import {
 } from '@core/attendance.service';
 import { LeaveService } from '@core/leave.service';
 import { StudentsService, type Student } from '@core/students.service';
-import { SystemClockService } from '@core/system-clock.service';
+import { SystemClockService, taipeiWallClock } from '@core/system-clock.service';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
@@ -84,7 +85,8 @@ export class PhoneLeaveComponent {
   readonly presetStudentId = input<string | null>(null);
 
   /** 送出成功 —— 儀表板據此重抓「今日」，讓結果也出現在底下的看板上 */
-  readonly completed = output<void>();
+  /** 送出成功：哪一位、伺服器寫入的時間（列上「已登記請假 · HH:mm」用它，不猜，G1） */
+  readonly completed = output<{ studentId: string; createdAt: string }>();
   readonly rosterRequested = output<PhoneLeaveRosterRequest>();
   readonly closed = output<void>();
 
@@ -127,6 +129,17 @@ export class PhoneLeaveComponent {
   protected readonly result = signal<{ records: AttendanceRecord[]; expected: number } | null>(
     null,
   );
+
+  /**
+   * 預覽裡沒點過名的課：上完了才叫「未點名」，還沒上完的是「還沒上」——同儀表板（#2736）。
+   * 「現在」是台北的牆上時鐘，不是瀏覽器時區
+   */
+  protected untakenLabel(s: { startTime: string | null; endTime: string | null }): string {
+    const now = taipeiWallClock(this.systemClock.nowEpochMs());
+    return hasSessionEnded({ date: this.today(), startTime: s.startTime, endTime: s.endTime }, now)
+      ? '未點名'
+      : '還沒上';
+  }
 
   /** 只有今天（#2035） */
   protected readonly date = this.today;
@@ -198,22 +211,22 @@ export class PhoneLeaveComponent {
       })
       .pipe(
         // 結果卡要的是**伺服器實際寫入的**：請假連動在 POST 裡同步完成，接著撈回來
-        switchMap(() =>
+        switchMap((leave) =>
           this.attendanceService.list({
             studentId: student.id,
             dateFrom: startDate,
             dateTo: endDate,
             status: 'on_leave',
             pageSize: 100,
-          }),
+          }).pipe(map((res) => ({ res, leave }))),
         ),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
-        next: (res) => {
+        next: ({ res, leave }) => {
           this.result.set({ records: res.data, expected });
           this.submitting.set(false);
-          this.completed.emit();
+          this.completed.emit({ studentId: student.id, createdAt: leave.createdAt });
         },
         error: (err: { error?: { error?: string } }) => {
           // 電話還沒掛 —— 錯誤留在原地，選好的東西不清空，可以直接重送
