@@ -30,6 +30,16 @@ describe('dueState（規格 payments ③判準，首頁與繳費頁同一支）'
   });
 });
 
+describe('dueState 邊界（#2767 二讀）', () => {
+  it('伺服器先過午夜、overdueSince 還沒到又比 nextDue 早：下一張是 overdueSince 那天，不是 nextDue', () => {
+    expect(dueState(m('2026-11-12', '2026-11-20'), TODAY)).toEqual({
+      overdueDays: null,
+      next: '2026-11-12',
+      nextDays: 2,
+    });
+  });
+});
+
 describe('dueLine（繳費頁色面副行 A1–A6）', () => {
   it.each([
     ['A1 1 張', m(null, '2026-11-20'), 1, '11/20（五）到期'],

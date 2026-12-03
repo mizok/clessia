@@ -606,6 +606,27 @@ describe('③D 怎麼繳', () => {
     expect(part('how')!.querySelectorAll('[data-testid="how-contact"]')).toHaveLength(2);
   });
 
+  it('全家摘要還沒讀完：怎麼繳只有目前孩子的帳戶，不先帶進一半的手足（#2767 二讀）', () => {
+    setup({
+      kids: KIDS.three,
+      // 張語晨還沒回來（不在 dues、也不在 failed）＝沒讀完
+      dues: [
+        due('k1', '張宇軒'),
+        due('k3', '張允澤', {
+          totalDue: 3200,
+          nextDue: '2026-11-20',
+          paymentInfo: [{ campusName: '景美分校', text: '景美帳戶 99998888' }],
+          contacts: [JINGMEI],
+        }),
+      ],
+    });
+    const how = txt(part('how'));
+    expect(how).not.toContain('景美帳戶');
+    expect(how).not.toContain(JINGMEI.phone);
+    expect(part('how')!.querySelectorAll('.payments__account')).toHaveLength(1);
+    expect(part('siblings')).toBeNull();
+  });
+
   it('D4 沒帳戶資訊、有電話：「請洽補習班櫃檯：」＋電話就結束，不接「繳完請…」', () => {
     setup({ response: res(P1_DATA, { paymentInfo: [] }) });
     const how = txt(part('how'));

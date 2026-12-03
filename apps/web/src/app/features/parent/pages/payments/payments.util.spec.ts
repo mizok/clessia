@@ -106,9 +106,9 @@ describe('invoiceTitle／invoicePeriodLabel', () => {
         invoice({ items: [item(), item({ type: 'adjustment', className: null, amount: -2400 })] }),
       ),
     ).toBe('國二數學 A 班');
-    expect(
-      invoiceTitle(invoice({ items: [item({ type: 'adjustment', className: null })] })),
-    ).toBe('調整');
+    expect(invoiceTitle(invoice({ items: [item({ type: 'adjustment', className: null })] }))).toBe(
+      '調整',
+    );
   });
   it('月繳「11 月學費」；期繳「{期間名}學費」（Q3）；超過兩種「X 等 N 項」', () => {
     expect(invoicePeriodLabel(invoice())).toBe('11 月學費');
@@ -237,6 +237,10 @@ describe('howToPay（③D，帳戶與電話同一組孩子 Q6）', () => {
     const me = kid('張允澤', 3200, '文山旗艦校', '文山帳戶 87654321');
     expect(howToPay(me, [yuxuan], false)!.copyAmount).toBe(3200);
   });
+  it('兩個孩子同分校同一支電話：只列一次（以號碼去重）', () => {
+    const me = kid('張允澤', 3200, '文山旗艦校', '文山帳戶 87654321');
+    expect(howToPay(me, [yuxuan], false)!.contacts).toEqual(yuxuan.contacts);
+  });
   it('只因手足讀不到才出現：用目前孩子的帳戶與電話；都沒有就不畫', () => {
     expect(howToPay(yuchen, [], true)!.accounts[0].text).toBe('景美帳戶 12345678');
     expect(howToPay(yuchen, [], false)).toBeNull();
@@ -284,5 +288,9 @@ describe('accountNumber（#2735 E）', () => {
   it('抓最長一串數字、去掉連字號；銀行代號太短不算；抓不到 null', () => {
     expect(accountNumber('台灣銀行（004）\n帳號 1234-5678-9012')).toBe('123456789012');
     expect(accountNumber('請洽櫃檯 004')).toBeNull();
+    // 8 碼門檻：7 碼市話、6 碼分機不是帳號（#2767 二讀）
+    expect(accountNumber('櫃檯 291-6688')).toBeNull();
+    expect(accountNumber('分機 123456')).toBeNull();
+    expect(accountNumber('帳號 1234-5678')).toBe('12345678');
   });
 });
