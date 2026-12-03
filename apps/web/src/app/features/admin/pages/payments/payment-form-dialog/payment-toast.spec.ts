@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of } from 'rxjs';
+import { isObservable, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { InvoicesService } from '@core/invoices.service';
@@ -59,7 +59,7 @@ describe('paymentToastDetail（#1778）', () => {
 
 describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-46）', () => {
   async function mountSaved(res: object, kind: 'payment' | 'refund' = 'payment') {
-    const recordPayment = vi.fn().mockReturnValue(of(res));
+    const recordPayment = vi.fn().mockReturnValue(isObservable(res) ? res : of(res));
     const add = vi.fn();
     const close = vi.fn();
     await TestBed.configureTestingModule({
@@ -177,6 +177,18 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     expect(open).toHaveBeenCalledOnce();
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '無法開啟列印視窗' }));
     open.mockRestore();
+  });
+
+  // J9／X3：收款沒有冪等鍵，回應遺失時可能已經記上了 —— 不准叫人再按一次（批次那支在 batch spec）
+  it('單張收款沒有回應（status 0）：toast「沒有連上伺服器」、請他先看收款記錄，不寫再試；對話框不關', async () => {
+    const { add, close } = await mountSaved(throwError(() => ({ status: 0 })));
+    expect(add).toHaveBeenCalledTimes(1);
+    const toast = add.mock.calls[0]![0] as { summary: string; detail: string };
+    expect(`${toast.summary}，${toast.detail}`).toBe(
+      '沒有連上伺服器，這筆可能已經記上了。關掉這個視窗，看那張帳單的收款記錄再決定。',
+    );
+    expect(toast.detail).not.toMatch(/再試|再按一次|稍後/);
+    expect(close).not.toHaveBeenCalled();
   });
 
   it('退費照舊：toast 後直接關', async () => {
