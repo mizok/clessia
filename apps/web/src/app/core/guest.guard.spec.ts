@@ -1,6 +1,7 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import {
+  convertToParamMap,
   provideRouter,
   type ActivatedRouteSnapshot,
   type RouterStateSnapshot,
@@ -20,12 +21,15 @@ function stubAuth(over: { authed?: boolean; roles?: UserRole[]; activeRole?: Use
   };
 }
 
-async function run(auth: ReturnType<typeof stubAuth>) {
+async function run(auth: ReturnType<typeof stubAuth>, query: Record<string, string> = {}) {
   TestBed.configureTestingModule({
     providers: [provideRouter([]), { provide: AuthService, useValue: auth }],
   });
   return TestBed.runInInjectionContext(() =>
-    guestGuard({} as ActivatedRouteSnapshot, {} as RouterStateSnapshot),
+    guestGuard(
+      { queryParamMap: convertToParamMap(query) } as ActivatedRouteSnapshot,
+      {} as RouterStateSnapshot,
+    ),
   );
 }
 
@@ -50,5 +54,50 @@ describe('guestGuard —— 登入後該去哪', () => {
     );
 
     expect(String(result)).toBe('/select-role');
+  });
+
+  // #2735 H：已登入的人被帶回 /login?returnUrl=…（例如舊分頁）—— 直接去那頁，不繞回首頁
+  describe('登入頁帶著 returnUrl', () => {
+    it('那頁是他目前身分的：直接過去（含 query）', async () => {
+      const result = await run(
+        stubAuth({ authed: true, roles: ['parent'], activeRole: 'parent' }),
+        {
+          returnUrl: '/parent/payments?child=a',
+        },
+      );
+
+      expect(String(result)).toBe('/parent/payments?child=a');
+    });
+
+    it('不是他目前身分的範圍：進自己的首頁', async () => {
+      const result = await run(
+        stubAuth({ authed: true, roles: ['teacher'], activeRole: 'teacher' }),
+        {
+          returnUrl: '/admin/billing',
+        },
+      );
+
+      expect(String(result)).toBe('/teacher');
+    });
+
+    it('還沒選身分：帶著 returnUrl 去選', async () => {
+      const result = await run(
+        stubAuth({ authed: true, roles: ['admin', 'parent'], activeRole: null }),
+        { returnUrl: '/parent/payments' },
+      );
+
+      expect(String(result)).toBe('/select-role?returnUrl=%2Fparent%2Fpayments');
+    });
+
+    it('站外網址當沒有', async () => {
+      const result = await run(
+        stubAuth({ authed: true, roles: ['parent'], activeRole: 'parent' }),
+        {
+          returnUrl: '//evil.example/parent',
+        },
+      );
+
+      expect(String(result)).toBe('/parent');
+    });
   });
 });
