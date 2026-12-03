@@ -58,6 +58,29 @@ describe('AuthService：登入後回原頁（#2735 H）', () => {
     );
   });
 
+  // 審核席二讀：一般流程（Google、非 iOS 主畫面 App 的 LINE）走 signInWith，綁定走 linkProvider
+  it('signInWith：callbackURL 與 errorCallbackURL 都帶 returnUrl', async () => {
+    const { service, body } = setup();
+    await service.signInWith('google', '/parent/payments');
+
+    const o = window.location.origin;
+    expect(body().callbackURL).toBe(`${o}/select-role?returnUrl=%2Fparent%2Fpayments`);
+    expect(body().errorCallbackURL).toBe(
+      `${o}/login?provider=google&returnUrl=%2Fparent%2Fpayments`,
+    );
+  });
+
+  it('linkProvider：callbackURL 與 errorCallbackURL 都帶 returnUrl', async () => {
+    const { service, body } = setup();
+    await service.linkProvider('line', '/parent/payments');
+
+    const o = window.location.origin;
+    expect(body().callbackURL).toBe(`${o}/select-role?returnUrl=%2Fparent%2Fpayments`);
+    expect(body().errorCallbackURL).toBe(
+      `${o}/link-line?provider=line&returnUrl=%2Fparent%2Fpayments`,
+    );
+  });
+
   it('站外的 returnUrl 不帶進 callbackURL', async () => {
     const { service, body } = setup();
     await service.signInWithLineInline('//evil.example/parent');
