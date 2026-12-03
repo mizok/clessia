@@ -289,59 +289,72 @@
         @if (att.days.length === 0) {
           <p class="m-0 py-6 text-base text-zinc-700">這段期間還沒有他的課。</p>
         } @else {
-          <div
-            class="mt-6 grid grid-cols-8 gap-1 wide:grid-cols-16"
-            role="list"
-            aria-label="每個上課日的到班"
-          >
-            @for (d of att.days; track d.date) {
-              @switch (d.state) {
-                @case ('came') {
-                  <span
-                    class="grid h-9 place-items-center overflow-hidden rounded-sm bg-zinc-900 text-xs font-semibold whitespace-nowrap text-white tabular-nums wide:h-11"
-                    role="listitem"
-                    [attr.title]="cellTitle(d)"
-                    [attr.aria-label]="cellTitle(d)"
-                    >{{ cellText(d) }}</span
+          <!-- 按月分組（擁有者 12-03）：月份標頭常駐、旁邊摘要；更早的月份摺成一列，點開才展格（展開不記住） -->
+          <div class="mt-6 flex flex-col gap-4">
+            @for (m of attendanceMonths(); track m.key) {
+              @let open = !m.collapsed || openMonths().has(m.key);
+              <div data-testid="att-month">
+                @if (m.collapsed) {
+                  <button
+                    type="button"
+                    class="flex min-h-11 w-full items-center gap-3 rounded-sm px-1 text-left hover:bg-zinc-50"
+                    [attr.aria-expanded]="open"
+                    (click)="toggleMonth(m.key)"
                   >
+                    <span class="text-md font-semibold text-zinc-900">{{ m.label }}</span>
+                    <span class="text-sm text-zinc-600" data-testid="att-month-summary">
+                      @for (x of m.summary; track x.text; let last = $last) {
+                        <span [class.text-error-700]="x.absent">{{ x.text }}</span>
+                        @if (!last) {
+                          ·
+                        }
+                      }
+                    </span>
+                    <i
+                      class="pi ml-auto text-sm text-zinc-500"
+                      [class.pi-chevron-down]="!open"
+                      [class.pi-chevron-up]="open"
+                      aria-hidden="true"
+                    ></i>
+                  </button>
+                } @else {
+                  <div class="flex min-h-11 items-center gap-3 px-1">
+                    <span class="text-md font-semibold text-zinc-900">{{ m.label }}</span>
+                    <span class="text-sm text-zinc-600" data-testid="att-month-summary">
+                      @for (x of m.summary; track x.text; let last = $last) {
+                        <span [class.text-error-700]="x.absent">{{ x.text }}</span>
+                        @if (!last) {
+                          ·
+                        }
+                      }
+                    </span>
+                  </div>
                 }
-                @case ('absent') {
-                  <span
-                    class="grid h-9 place-items-center overflow-hidden rounded-sm bg-white text-xs font-semibold whitespace-nowrap text-error-700 shadow-[inset_0_0_0_1.5px_var(--error-600)] tabular-nums wide:h-11"
-                    role="listitem"
-                    [attr.title]="cellTitle(d)"
-                    [attr.aria-label]="cellTitle(d)"
-                    >{{ cellText(d) }}</span
+                @if (open) {
+                  <div
+                    class="mt-1 grid grid-cols-8 gap-1 wide:grid-cols-16"
+                    role="list"
+                    [attr.aria-label]="m.label + '每個上課日的到班'"
                   >
+                    @for (d of m.days; track d.date) {
+                      <!-- 一格兩行（擁有者 12-03，同老師端學生面板）：上日期、下狀態字；未來的格只寫日期 -->
+                      <span
+                        class="flex h-11 flex-col items-center justify-center overflow-hidden rounded-sm text-xs leading-tight font-semibold whitespace-nowrap tabular-nums"
+                        [class]="cellClass[d.state]"
+                        role="listitem"
+                        [attr.title]="cellTitle(d)"
+                        [attr.aria-label]="cellTitle(d)"
+                        ><small class="text-xs font-normal opacity-75">{{
+                          shortDate(d.date)
+                        }}</small>
+                        @if (d.state !== 'future') {
+                          <span>{{ cellLabels[d.state] }}</span>
+                        }
+                      </span>
+                    }
+                  </div>
                 }
-                @case ('on_leave') {
-                  <span
-                    class="grid h-9 place-items-center overflow-hidden rounded-sm bg-white text-xs font-semibold whitespace-nowrap text-zinc-700 shadow-[inset_0_0_0_1px_var(--zinc-400)] tabular-nums wide:h-11"
-                    role="listitem"
-                    [attr.title]="cellTitle(d)"
-                    [attr.aria-label]="cellTitle(d)"
-                    >{{ cellText(d) }}</span
-                  >
-                }
-                @case ('cancelled') {
-                  <span
-                    class="grid h-9 place-items-center overflow-hidden rounded-sm border-[1.5px] border-dashed border-zinc-300 text-xs font-semibold whitespace-nowrap text-zinc-600 tabular-nums wide:h-11"
-                    role="listitem"
-                    [attr.title]="cellTitle(d)"
-                    [attr.aria-label]="cellTitle(d)"
-                    >{{ cellText(d) }}</span
-                  >
-                }
-                @default {
-                  <span
-                    class="grid h-9 place-items-center overflow-hidden rounded-sm bg-zinc-100 text-xs font-medium whitespace-nowrap text-zinc-700 tabular-nums wide:h-11"
-                    role="listitem"
-                    [attr.title]="cellTitle(d)"
-                    [attr.aria-label]="cellTitle(d)"
-                    >{{ cellText(d) }}</span
-                  >
-                }
-              }
+              </div>
             }
           </div>
         }

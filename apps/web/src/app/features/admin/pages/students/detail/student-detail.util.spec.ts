@@ -2,6 +2,7 @@ import type { StudentAttendanceDays } from '@core/students.service';
 import {
   absentLine,
   absentTitle,
+  attendanceMonths,
   attendanceRange,
   buildLog,
   classesLabel,
@@ -205,5 +206,60 @@ describe('buildLog', () => {
       { date: '2026-08-22', text: '沒到（數學班）' },
       { date: '2026-08-01', text: '報名 數學班（在學）' },
     ]);
+  });
+});
+
+describe('attendanceMonths（擁有者 12-03：按月分組、更早的摺起）', () => {
+  const day = (date: string, state: StudentAttendanceDays['days'][number]['state']) => ({
+    date,
+    state,
+    dailyCheckin: false,
+    sessions: [],
+  });
+
+  it('按月分組；摘要依 到／沒到／請假／停課 排、0 的不寫、未來不算', () => {
+    const ms = attendanceMonths(
+      [
+        day('2026-11-02', 'came'),
+        day('2026-11-05', 'absent'),
+        day('2026-11-09', 'came'),
+        day('2026-12-01', 'cancelled'),
+        day('2026-12-04', 'on_leave'),
+        day('2026-12-08', 'future'),
+      ],
+      '2026-12-03',
+    );
+    expect(
+      ms.map((m) => [m.label, m.summary.map((x) => x.text).join(' · '), m.days.length]),
+    ).toEqual([
+      ['11 月', '到 2 · 沒到 1', 3],
+      ['12 月', '請假 1 · 停課 1', 3],
+    ]);
+    expect(ms[0].summary.find((x) => x.absent)?.text).toBe('沒到 1');
+  });
+
+  it('不是今年的月份寫年', () => {
+    expect(attendanceMonths([day('2025-12-20', 'came')], '2026-01-05')[0].label).toBe(
+      '2025 年 12 月',
+    );
+  });
+
+  it('今天往前 56 天那天所在的月份還展開，更早的月份摺起；未來的月份展開', () => {
+    // 12-03 往前 56 天＝10-08：10 月展開、9 月摺起
+    const ms = attendanceMonths(
+      [day('2026-09-30', 'came'), day('2026-10-01', 'came'), day('2027-01-04', 'future')],
+      '2026-12-03',
+    );
+    expect(ms.map((m) => [m.key, m.collapsed])).toEqual([
+      ['2026-09', true],
+      ['2026-10', false],
+      ['2027-01', false],
+    ]);
+    // 門檻剛好落在月初：11-01 往前 56 天＝9-06 → 9 月展開、8 月摺起
+    expect(
+      attendanceMonths([day('2026-08-31', 'came'), day('2026-09-01', 'came')], '2026-11-01').map(
+        (m) => m.collapsed,
+      ),
+    ).toEqual([true, false]);
   });
 });
