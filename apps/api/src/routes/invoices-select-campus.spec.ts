@@ -159,3 +159,21 @@ describe('受限者防線：授權判準不因選校放寬（#2691）', () => {
     expect(await listed([noA], { scope: [CA] })).toEqual([]);
   });
 });
+
+describe('跨校帳單的 campusCount（#2735 D12）', () => {
+  const countOf = async (inv: Record<string, unknown>, campusId?: string) =>
+    ((await call('list', [inv], { campusId }))['data'] as Array<{ campusCount: number | null }>)[0]
+      ?.campusCount;
+
+  it('帶分校：明細有班的校數（去重、餐費不算）；兩校以上＝跨校', async () => {
+    expect(await countOf(invoice(1, [CA, CB]), CA)).toBe(2);
+    expect(await countOf(invoice(1, [CA, CB]), CB)).toBe(2);
+    expect(await countOf(invoice(2, [CA, CA]), CA)).toBe(1);
+    expect(await countOf(invoice(3, [CA, CB, null]), CA)).toBe(2);
+    expect(await countOf(invoice(4, [null]), CA)).toBe(0);
+  });
+
+  it('不帶分校（沒撈明細的分校）：null，不是 0', async () => {
+    expect(await countOf(invoice(1, [CA, CB]))).toBeNull();
+  });
+});

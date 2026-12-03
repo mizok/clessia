@@ -160,6 +160,11 @@ describe('單張帳單帶家長聯絡方式（#1625）', () => {
     ]);
   });
 
+  it('單張也帶 campusCount（明細有班的校數，#2735 D12）', async () => {
+    const { body } = await call(`/${IN_A}`);
+    expect(body.data.campusCount).toBe(1);
+  });
+
   it('匯款資料：分校覆寫優先', async () => {
     const { body } = await call(`/${IN_A}`);
     expect(body.data.paymentInfo).toEqual([{ campusName: null, text: '總校帳戶 012-3456' }]);

@@ -23,6 +23,7 @@ import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus
 import {
   enrollmentsInScope,
   INVOICE_SCOPE_EMBED,
+  invoiceCampusIds,
   invoiceInScope,
   invoiceInSelectedCampus,
   studentInScope,
@@ -115,7 +116,15 @@ const CONTACT_READ_FAILED = {
   code: 'LIST_FAILED',
   message: '聯絡紀錄讀取失敗',
 } as const;
-const InvoiceListItemSchema = InvoiceSchema.extend({ lastContactAt: z.string().nullable() });
+/**
+ * 明細的班落在幾間分校（#2735 D12：兩間以上＝跨校，帳務頁在期別後寫「· 跨校」）。
+ * 只有帶了分校條件（或受限者）時才算得出來，否則 null —— 帳務頁一律帶 campusId
+ */
+const CampusCountSchema = z.number().int().nullable();
+const InvoiceListItemSchema = InvoiceSchema.extend({
+  lastContactAt: z.string().nullable(),
+  campusCount: CampusCountSchema,
+});
 
 /** 列表這一頁補上 lastContactAt；讀不到聯絡紀錄就回 null（路由回 500，不假裝「還沒聯絡」） */
 async function withLastContact<T extends { studentId: string }>(
@@ -137,6 +146,7 @@ async function withLastContact<T extends { studentId: string }>(
  * 家長只在帳單過了 `findScopedInvoice`（org＋分校範圍）之後才讀，授權跟著帳單走。
  */
 const InvoiceDetailSchema = InvoiceSchema.extend({
+  campusCount: CampusCountSchema,
   parents: z.array(
     z.object({
       id: DbUuidSchema,
@@ -369,7 +379,10 @@ async function planInvoiceList(c: Context<AppEnv>, params: ListQuery) {
   const finish = (fetched: Array<Record<string, unknown>>) => {
     let rows = fetched
       .filter((row) => rowVisible(row, baseScope, campusScope, params.campusId))
-      .map((row) => toInvoiceResponse(row));
+      .map((row) => ({
+        ...toInvoiceResponse(row),
+        campusCount: invoiceCampusIds(row)?.length ?? null,
+      }));
     // 作廢單不在母體裡（#898）—— 它的 total − netPaid 是全額，放進來就是叫行政去催一張
     // 不存在的帳單。所以是 isOpenInvoice，不是 `!== 'paid'`
     if (unpaidOnly) rows = rows.filter((invoice) => isOpenInvoice(invoice.status));
@@ -457,9 +470,11 @@ app.openapi(
       if (error) {
         return c.json({ error: '讀取帳單失敗', code: 'LIST_FAILED', message: error.message }, 500);
       }
-      const mapped = (data ?? []).map((row) =>
-        toInvoiceResponse(row as unknown as Record<string, unknown>),
-      );
+      // 這條路徑沒有分校條件、沒撈明細的分校 —— 跨校算不出來
+      const mapped = (data ?? []).map((row) => ({
+        ...toInvoiceResponse(row as unknown as Record<string, unknown>),
+        campusCount: null,
+      }));
       const withContact = await withLastContact(supabase, orgId, mapped);
       if (!withContact) return c.json(CONTACT_READ_FAILED, 500);
       // DB 已經切好頁了 —— total 要拿 DB 的總數，不是這一頁的長度
@@ -533,6 +548,8 @@ app.openapi(
               meta: z.object({
                 total: z.number(),
                 invoiceCount: z.number(),
+                /** 全部組（不是這一頁）的 outstanding 合計 —— 逾期章頭的金額，跟位數、張數同一支（#2735） */
+                outstanding: z.number(),
                 page: z.number(),
                 pageSize: z.number(),
               }),
@@ -550,7 +567,7 @@ app.openapi(
     const params = c.req.valid('query');
     const page = Math.max(1, Number(params.page ?? 1));
     const pageSize = Math.min(200, Math.max(1, Number(params.pageSize ?? 20)));
-    const empty = { data: [], meta: { total: 0, invoiceCount: 0, page, pageSize } };
+    const empty = { data: [], meta: { total: 0, invoiceCount: 0, outstanding: 0, page, pageSize } };
 
     const plan = await planInvoiceList(c, params);
     if (plan.kind === 'empty') return c.json(empty, 200);
@@ -603,7 +620,16 @@ app.openapi(
       invoices: g.invoices.map((i) => ({ ...i, lastContactAt: g.lastContactAt })),
     }));
     return c.json(
-      { data, meta: { total: paged.total, invoiceCount: rows.length, page, pageSize } },
+      {
+        data,
+        meta: {
+          total: paged.total,
+          invoiceCount: rows.length,
+          outstanding: all.reduce((sum, g) => sum + g.outstanding, 0),
+          page,
+          pageSize,
+        },
+      },
       200,
     );
   },
@@ -730,19 +756,7 @@ app.openapi(
     }
 
     // ⚠️ 以下兩段都在範圍判斷之後 —— 帳單看不到，就什麼家長都不讀（#1625 保留類）
-    const campusIds = [
-      ...new Set(
-        ((data['scope_items'] as Array<Record<string, unknown>> | null) ?? [])
-          .map(
-            (item) =>
-              (
-                (item['enrollments'] as Record<string, unknown> | null)?.['classes'] as
-                  Record<string, unknown> | null | undefined
-              )?.['campus_id'] as string | null | undefined,
-          )
-          .filter((campusId): campusId is string => !!campusId),
-      ),
-    ];
+    const campusIds = invoiceCampusIds(data) ?? [];
     const [relations, campuses, org] = await Promise.all([
       supabase
         .from('parent_student_relations')
@@ -797,6 +811,7 @@ app.openapi(
       {
         data: {
           ...toInvoiceResponse(data as unknown as Record<string, unknown>),
+          campusCount: campusIds.length,
           parents,
           paymentInfo,
         },

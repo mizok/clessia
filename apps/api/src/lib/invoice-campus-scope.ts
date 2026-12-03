@@ -64,6 +64,20 @@ export function invoiceInScope(row: Row, scope: CampusScope): boolean {
 }
 
 /**
+ * 這張帳單有班的明細落在哪幾校（去重）—— 跨校帳單（#2735 D12）＝兩校以上。
+ * select 沒帶 `INVOICE_SCOPE_EMBED` 時回 null（不知道，不是 0）。
+ */
+export function invoiceCampusIds(row: Row): string[] | null {
+  if (!('scope_items' in row)) return null;
+  const items = (row['scope_items'] as Row[] | null) ?? [];
+  return [
+    ...new Set(
+      items.map((item) => campusOf(item['enrollments'])).filter((id): id is string => !!id),
+    ),
+  ];
+}
+
+/**
  * 使用者在下拉選了一校時，這張帳單要不要列（#2691）。**這是顯示篩選，不是授權** —— 授權永遠是
  * `invoiceInScope(row, getCampusScope(c))`（受限者整張都不沾別校才給），選校只能在授權範圍內再縮小。
  *
