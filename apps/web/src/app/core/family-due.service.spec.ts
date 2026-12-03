@@ -3,6 +3,7 @@ import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { ChildScopeService } from './child-scope.service';
 import { FamilyDueService, pickDefaultChild } from './family-due.service';
+import { ParentAttendanceService } from './parent-attendance.service';
 import { ParentBillingService } from './parent-billing.service';
 import { ParentSessionsService } from './parent-sessions.service';
 import { SystemClockService } from './system-clock.service';
@@ -24,12 +25,14 @@ function setup(
   kids: Array<{ id: string; name: string }>,
   list: ReturnType<typeof vi.fn>,
   sessions: ReturnType<typeof vi.fn> = noSessions,
+  checkins: ReturnType<typeof vi.fn> = vi.fn(),
 ) {
   TestBed.configureTestingModule({
     providers: [
       { provide: ChildScopeService, useValue: { children: () => kids } },
       { provide: ParentBillingService, useValue: { list } },
       { provide: ParentSessionsService, useValue: { list: sessions } },
+      { provide: ParentAttendanceService, useValue: { checkins } },
       { provide: SystemClockService, useValue: { todayTaipei: () => TODAY } },
     ],
   });
@@ -137,6 +140,48 @@ describe('FamilyDueService（#2621 C-19）', () => {
       [null, true],
       ['18:00', false],
     ]);
+  });
+});
+
+describe('FamilyDueService：首頁「其他孩子」（#2735 D）', () => {
+  const KIDS = [
+    { id: 'a', name: '甲' },
+    { id: 'b', name: '乙' },
+  ];
+
+  it('帳單讀不到進 failedIds（不進 dues）；課表照樣存，兩支各自失敗', () => {
+    const list = vi.fn((q: { childId: string }) =>
+      q.childId === 'a' ? throwError(() => new Error('boom')) : of(meta(500)),
+    );
+    const sessions = vi.fn((id: string) =>
+      id === 'b'
+        ? throwError(() => new Error('boom'))
+        : of({ data: [{ date: TODAY, status: 'scheduled', startTime: '17:00:00', changes: [] }] }),
+    );
+    const svc = setup(KIDS, list, sessions);
+    svc.refresh();
+    expect([...svc.failedIds()]).toEqual(['a']);
+    expect(svc.dues().map((d) => d.id)).toEqual(['b']);
+    expect(svc.todaySessions().get('a')).toHaveLength(1);
+    expect(svc.todaySessions().get('b')).toBeNull();
+  });
+
+  it('loadArrivals：每個孩子只打一次；讀不到存 null；resetArrivals 後重打', () => {
+    const checkins = vi.fn((id: string) =>
+      id === 'b'
+        ? throwError(() => new Error('boom'))
+        : of({ data: [{ date: TODAY, time: '16:50' }], dailyCheckinCampusIds: ['x'] }),
+    );
+    const svc = setup(KIDS, vi.fn(), noSessions, checkins);
+    svc.loadArrivals(['a', 'b']);
+    svc.loadArrivals(['a', 'b']);
+    expect(checkins).toHaveBeenCalledTimes(2);
+    expect(svc.arrivals().get('a')?.time).toBe('16:50');
+    expect([...(svc.arrivals().get('a')?.dailyCampusIds ?? [])]).toEqual(['x']);
+    expect(svc.arrivals().get('b')).toBeNull();
+    svc.resetArrivals();
+    svc.loadArrivals(['a']);
+    expect(checkins).toHaveBeenCalledTimes(3);
   });
 });
 

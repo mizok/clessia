@@ -1,11 +1,22 @@
-import { addDaysToDateString, taipeiDateString } from '@core/system-clock.service';
+import { addDaysToDateString } from '@core/system-clock.service';
 import type { ParentCatalogClass } from '@core/parent-applications.service';
-import type { ParentInvoice } from '@core/parent-billing.service';
+import type { ParentInvoiceListResponse } from '@core/parent-billing.service';
 import type { ParentScoreRecord } from '@core/parent-grades.service';
-import type { ParentClassLog, ParentSession } from '@core/parent-sessions.service';
-import { groupInvoices } from '../payments/payments.util';
-import { sortSessions } from '../schedule/schedule.util';
+import type {
+  ParentClassLog,
+  ParentContactBookEntry,
+  ParentSession,
+} from '@core/parent-sessions.service';
+import type { ChildDue, TodayArrival } from '@core/family-due.service';
+import { isFailingScore, PASSING_RATIO } from '@shared/utils/score-threshold.util';
+import { sessionPhase, sortSessions } from '../schedule/schedule.util';
 import { effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
+
+/**
+ * 家長首頁的狀態判斷（規格 `kb/wiki/specs/parent/dashboard.md` ③）。全部是純函式：
+ * 輸入課表、到班紀錄、帳單 meta、現在 → 輸出畫面上的字。「今天」是台北日期、「現在」是台北的分鐘數，
+ * 都由呼叫端從 `SystemClockService` 算好傳進來 —— 這裡不碰 `new Date()`。
+ */
 
 /** A6 `.tag` 的五種（色相只編碼嚴重度） */
 export type TagTone = 'quiet' | 'warn' | 'error' | 'ok' | 'live';
@@ -31,45 +42,157 @@ export function monthDay(date: string): string {
 
 /** `2026-10-21` → `10/21（三）` */
 export function dayLabel(date: string): string {
-  return `${+date.slice(5, 7)}/${+date.slice(8, 10)}（${weekdayChar(date)}）`;
+  return `${monthDay(date)}（${weekdayChar(date)}）`;
 }
 
-// ── 開場句 ──────────────────────────────────────────────────────────────────
+const hm = (t: string | null) => t?.slice(0, 5) ?? '';
+const toMin = (t: string | null) => (t ? +t.slice(0, 2) * 60 + +t.slice(3, 5) : null);
+const money = (n: number) => n.toLocaleString('en-US');
+
+// ── A 色面：今天的結論 ────────────────────────────────────────────────────────
+
+/** 副行尾巴的「打給分校」：`{lead}{campus} {phone}`，phone 畫成 tel 連結 */
+export interface Call {
+  readonly lead: string;
+  readonly campus: string;
+  readonly phone: string;
+}
+
+export interface TodayStatus {
+  /** h1 第二行；null＝只寫名字（讀不到、還在讀） */
+  readonly title: string | null;
+  readonly sub: string;
+  readonly call: Call | null;
+}
+
+const callOf = (lead: string, s: ParentSession | undefined): Call | null =>
+  s?.campusPhone ? { lead, campus: s.campusName ?? '', phone: s.campusPhone } : null;
+
+/** 今天的堂分成：停課以外的、其中沒請假的（要上的課）、請假的 */
+function splitToday(todays: readonly ParentSession[], today: string, nowMin: number) {
+  // 停課判準沿用課表頁的 sessionPhase（計畫席 12-03；#2749 起以最後一筆停課／恢復為準）
+  const live = todays.filter((s) => sessionPhase(s, today, nowMin) !== 'off');
+  const attending = live.filter((s) => s.attendance?.status !== 'on_leave');
+  const onLeave = live.filter((s) => s.attendance?.status === 'on_leave');
+  return { live, attending, onLeave };
+}
+
+/** 那堂：現在正在上的，沒有就是最近一堂已經開始的；都還沒開始 → 第一堂 */
+function currentOf(attending: readonly ParentSession[], nowMin: number): ParentSession {
+  const started = attending.filter((s) => (toMin(s.startTime) ?? 0) <= nowMin);
+  return started.at(-1) ?? attending[0];
+}
+
+const endOf = (attending: readonly ParentSession[]) =>
+  attending
+    .map((s) => hm(s.endTime))
+    .sort()
+    .at(-1) ?? '';
 
 /**
- * A6 開場句的第二行：只回答「孩子今天到了嗎」（日到班：沒有遲到、沒有離班）。
- * 分校不用日到班時（沒有刷卡可看）→ null，標題只寫孩子的名字。
+ * ③A：h1 第二行與副行。
+ * @param sessions 今天起兩週的課（`/api/me/sessions`）；`null`＝讀不到
+ * @param arrival 今天的到班紀錄（`/api/me/attendance/checkins`）；`null`＝讀不到
  */
-export function arrivalLine(
-  todays: readonly ParentSession[],
-  checkinTime: string | undefined,
-  dailyCampusIds: ReadonlySet<string>,
-  now: string,
-): string | null {
-  const live = todays.filter((s) => s.status !== 'cancelled');
-  // 沒課也可能到班（補課、自習；#2710）：有打卡就寫，不藏
-  if (live.length === 0) return checkinTime ? `今天沒有課 · ${checkinTime} 到班。` : '今天沒有課。';
-  if (!live.some((s) => s.campusId !== null && dailyCampusIds.has(s.campusId))) return null;
-  if (checkinTime) return `${checkinTime} 到班了。`;
-  if (live.every((s) => s.attendance?.status === 'on_leave')) return '今天請假。';
-  const first = live.map((s) => s.startTime?.slice(0, 5) ?? '').sort()[0]!;
-  return first && first > now ? `還沒到，${first} 有課。` : '還沒到班。';
-}
+export function todayStatus(args: {
+  sessions: readonly ParentSession[] | null;
+  arrival: TodayArrival | null;
+  notEnrolled: boolean;
+  today: string;
+  nowMin: number;
+}): TodayStatus {
+  const { sessions, arrival, today, nowMin } = args;
+  if (!sessions) return { title: null, sub: '今天的課沒有讀到。', call: null }; // A10
+  if (args.notEnrolled) return { title: '目前沒有報名的課。', sub: '', call: null }; // A9
 
-/** A6 副行：今天有課列今天的；否則下一堂 */
-export function subLine(sessions: readonly ParentSession[], today: string): string {
   const sorted = sortSessions(sessions);
   const todays = sorted.filter((s) => s.date === today);
-  if (todays.length) {
-    return `今天 ${todays.length} 堂：${todays.map((s) => `${s.startTime?.slice(0, 5) ?? ''} ${s.className ?? ''}`.trim()).join('、')}`;
+  const nowHm = `${String(Math.floor(nowMin / 60)).padStart(2, '0')}:${String(nowMin % 60).padStart(2, '0')}`;
+  const next = sorted.find(
+    (s) =>
+      (s.date > today || (s.date === today && hm(s.startTime) > nowHm)) &&
+      sessionPhase(s, today, nowMin) !== 'off',
+  );
+  const nextText = next ? `下一堂 ${dayLabel(next.date)}${hm(next.startTime)}` : '';
+
+  if (todays.length === 0) {
+    // A6／A6'：今天沒有堂；有一堂是從今天改走的就說改到哪
+    const moved = sorted.find(
+      (s) =>
+        s.date !== today &&
+        s.changes.some((c) => c.changeType === 'reschedule' && c.originalDate === today),
+    );
+    const movedFrom = moved?.changes.find((c) => c.originalDate === today);
+    return {
+      title: arrival?.time ? `今天沒有課 · ${arrival.time} 到班。` : '今天沒有課。',
+      sub: moved
+        ? `${hm(movedFrom?.originalStartTime ?? null)} 的${moved.className ?? ''}改到 ${dayLabel(moved.date)}${hm(moved.startTime)}。`
+        : next
+          ? `${nextText} ${next.className ?? ''}`.trim()
+          : '',
+      call: null,
+    };
   }
-  const next = sorted.find((s) => s.date > today && s.status !== 'cancelled');
-  return next
-    ? `下一堂 ${dayLabel(next.date)}${next.startTime?.slice(0, 5) ?? ''} ${next.className ?? ''}`.trim()
-    : '';
+
+  const { live, attending, onLeave } = splitToday(todays, today, nowMin);
+  if (live.length === 0) {
+    // A7：全停
+    const reason = todays.flatMap((s) => s.changes).find((c) => c.reason)?.reason;
+    const names = [...new Set(todays.map((s) => s.className ?? ''))].join('、');
+    return {
+      title: '今天的課停了。',
+      sub: `${names}停課${reason ? `：${reason}` : ''}。${nextText}`,
+      call: null,
+    };
+  }
+  const leaveList = onLeave.map((s) => `${hm(s.startTime)} ${s.className ?? ''}`).join('、');
+  if (attending.length === 0)
+    return { title: '今天請假。', sub: `已請假：${leaveList}`, call: null }; // A5
+  const leaveTail = leaveList ? `${leaveList}已請假。` : ''; // A5'
+
+  const start = hm(attending[0].startTime);
+  const end = endOf(attending);
+  const ended = nowHm >= end;
+  const endSub = ended ? `${end} 已經下課。` : `今天 ${end} 下課。`;
+  const that = currentOf(attending, nowMin);
+  const done = (title: string, sub: string, call: Call | null = null): TodayStatus => ({
+    title,
+    sub: sub + leaveTail,
+    call,
+  });
+
+  // A11：到班讀不到 —— 不說還沒到、不說沒有紀錄
+  if (!arrival) return done(`${start} 有課。`, '沒有讀到到班紀錄，可能是連線問題。');
+
+  const daily = attending.some(
+    (s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId),
+  );
+  if (daily) {
+    if (arrival.time) return done(`${arrival.time} 到班了。`, endSub); // A4
+    if (nowHm < start) return done(`還沒到，${start} 有課。`, `今天 ${end} 下課。`); // A1
+    if (!ended)
+      return done(
+        '還沒到班。',
+        `${hm(that.startTime)} 的課已經開始，還沒有到班紀錄。`,
+        callOf('打給', that),
+      ); // A2
+    return done('今天沒有到班紀錄。', `今天的課 ${end} 已經下課。`, callOf('有疑問打給', that)); // A3
+  }
+
+  // A8：逐堂點名 —— 看老師點的最後一堂
+  const recorded = attending.filter((s) => s.attendance && s.attendance.status !== 'on_leave');
+  const last = recorded.at(-1);
+  if (last?.attendance?.status === 'present')
+    return done(`${hm(last.startTime)} 的課點名：有到。`, endSub); // A8c
+  if (last?.attendance?.status === 'absent')
+    return done(`${hm(last.startTime)} 的課點名：沒到。`, '', callOf('有疑問打給', last)); // A8d
+  if (nowHm < start) return done(`${start} 有課。`, `今天 ${end} 下課。`); // A8a
+  return ended
+    ? done(`${start} 的課還沒點名。`, '老師還沒點名，', callOf('有疑問打給', that))
+    : done(`${start} 的課還沒點名。`, `今天 ${end} 下課。`); // A8b
 }
 
-// ── 今天／接下來的課 ──────────────────────────────────────────────────────────
+// ── B 今天／接下來的課 ────────────────────────────────────────────────────────
 
 /** 今天有課顯示今天；否則接下來 3 天有課的日子；再沒有就接下來的 3 堂（規格「最近 3 天」） */
 export function shownSessions(
@@ -86,118 +209,233 @@ export function shownSessions(
   };
 }
 
-// ── 考試與成績 ────────────────────────────────────────────────────────────────
+/** 「今天的課 N 堂」：全停或全請假時不寫 N（色面說停了／請假，標題就不能說有 2 堂） */
+export function lessonCount(rows: readonly ParentSession[], today: string, nowMin: number) {
+  const { live, attending } = splitToday(rows, today, nowMin);
+  return live.length === 0 || attending.length === 0 ? null : rows.length;
+}
+
+/** B8：今天、沒停課、沒請假、還沒下課 → 列外「請假」 */
+export function canAskLeave(s: ParentSession, today: string, nowMin: number): boolean {
+  const phase = sessionPhase(s, today, nowMin);
+  return (
+    s.date === today &&
+    (phase === 'future' || phase === 'live') &&
+    s.attendance?.status !== 'on_leave'
+  );
+}
+
+/** 列外「請假」的網址參數：出缺席頁開表單並預填那一堂的日期與時段（#2735 T2） */
+export function leaveQuery(s: ParentSession) {
+  return { leave: 1, date: s.date, start: hm(s.startTime), end: hm(s.endTime) };
+}
+
+// ── C 待繳條 ──────────────────────────────────────────────────────────────────
+
+export type PayLevel = 'later' | 'soon' | 'overdue';
+
+export interface PayStrip {
+  readonly amount: number;
+  /** 到期日；逾期時不寫（D4） */
+  readonly due: string | null;
+  readonly tag: Tag | null;
+  readonly level: PayLevel;
+}
+
+/** C1–C4：只讀 meta（`totalDue`、`overdueSince`、`nextDue`），不從帳單列自己挑；沒待繳 → null */
+export function payStrip(meta: ParentInvoiceListResponse['meta'], today: string): PayStrip | null {
+  if (meta.totalDue <= 0) return null;
+  // 頁開過午夜沒重讀時，伺服器的 nextDue 已經是昨天 → 也算逾期
+  const overdueFrom =
+    meta.overdueSince ?? (meta.nextDue && meta.nextDue < today ? meta.nextDue : null);
+  if (overdueFrom) {
+    return {
+      amount: meta.totalDue,
+      due: null,
+      tag: { tone: 'error', label: `最早一張逾期 ${daysBetween(overdueFrom, today)} 天` },
+      level: 'overdue',
+    };
+  }
+  const left = meta.nextDue ? daysBetween(today, meta.nextDue) : null;
+  const soon = left !== null && left <= 3;
+  return {
+    amount: meta.totalDue,
+    due: meta.nextDue,
+    tag: soon ? { tone: 'warn', label: left ? `${left} 天後到期` : '今天到期' } : null,
+    level: soon ? 'soon' : 'later',
+  };
+}
+
+// ── D 其他孩子 ────────────────────────────────────────────────────────────────
+
+/**
+ * ③D「今天」那一段。判準同 A（同一套停課、請假、日到班／逐堂點名）。
+ * @returns null＝還在讀（畫骨架，不先寫結論）
+ */
+export function siblingToday(
+  todays: readonly ParentSession[] | null | undefined,
+  arrival: TodayArrival | null | undefined,
+  today: string,
+  nowMin: number,
+): string | null {
+  if (todays === undefined) return null;
+  if (todays === null) return '課表沒讀到';
+  if (todays.length === 0) return '沒有課';
+  const { live, attending } = splitToday(todays, today, nowMin);
+  if (live.length === 0) return '停課';
+  if (attending.length === 0) return '請假';
+  const sorted = sortSessions(attending);
+  const start = hm(sorted[0].startTime);
+  const nowHm = `${String(Math.floor(nowMin / 60)).padStart(2, '0')}:${String(nowMin % 60).padStart(2, '0')}`;
+  if (arrival === undefined) return nowHm < start ? `${start} 有課` : null;
+  if (arrival === null) return nowHm < start ? `${start} 有課` : '到班沒讀到';
+  const daily = sorted.some((s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId));
+  if (daily) {
+    if (arrival.time) return `${arrival.time} 到班`;
+    if (nowHm < start) return `${start} 有課`;
+    return nowHm < endOf(sorted) ? '還沒到班' : '沒有到班紀錄';
+  }
+  const last = sorted.filter((s) => s.attendance).at(-1);
+  if (last?.attendance?.status === 'present') return `${hm(last.startTime)} 有到`;
+  if (last?.attendance?.status === 'absent') return `${hm(last.startTime)} 點名沒到`;
+  return nowHm < start ? `${start} 有課` : `${start} 還沒點名`;
+}
+
+/** ③D「帳單」那一段；`overdue` 給紅字＋圖示 */
+export function siblingBill(due: ChildDue, today: string): { text: string; overdue: boolean } {
+  if (due.totalDue <= 0) return { text: '沒有待繳', overdue: false };
+  if (due.overdueSince)
+    return {
+      text: `${money(due.totalDue)} 元，逾期 ${daysBetween(due.overdueSince, today)} 天`,
+      overdue: true,
+    };
+  return { text: `${money(due.totalDue)} 元待繳`, overdue: false };
+}
+
+// ── E 聯絡簿 ──────────────────────────────────────────────────────────────────
+
+export type LogCard =
+  | { readonly kind: 'log'; readonly date: string; readonly log: ParentClassLog }
+  | { readonly kind: 'book'; readonly date: string; readonly entry: ParentContactBookEntry };
+
+/** 每班最新一篇作業＋個人聯絡簿最新一則（一個孩子一本，不分班），日期新到舊 */
+export function latestLogs(
+  logs: readonly ParentClassLog[],
+  book: readonly ParentContactBookEntry[],
+): LogCard[] {
+  const byClass = new Map<string, ParentClassLog>();
+  for (const log of [...logs].sort((a, b) => (a.logDate < b.logDate ? 1 : -1))) {
+    if (!byClass.has(log.classId)) byClass.set(log.classId, log);
+  }
+  const cards: LogCard[] = [...byClass.values()].map((log) => ({
+    kind: 'log',
+    date: log.logDate,
+    log,
+  }));
+  const entry = [...book].sort((a, b) => (a.entryDate < b.entryDate ? 1 : -1))[0];
+  if (entry) cards.push({ kind: 'book', date: entry.entryDate, entry });
+  return cards.sort((a, b) => (a.date < b.date ? 1 : -1));
+}
+
+/** 個人聯絡簿卡的標籤：還沒簽收 ＞ 簽收後又改過 */
+export function bookTag(e: ParentContactBookEntry): Tag | null {
+  if (!e.signedAt) return { tone: 'warn', label: '還沒簽收' };
+  return e.editedAfterSign ? { tone: 'quiet', label: '有更新' } : null;
+}
+
+// ── F 考試與成績 ──────────────────────────────────────────────────────────────
 
 export interface ExamRow {
   readonly key: string;
   readonly date: string;
   readonly title: string;
-  readonly meta: string;
-  readonly cheer: string | null;
   readonly score: number | null;
+  /** 只有不及格時有：「及格 N 分」 */
+  readonly passLine: string | null;
   readonly tags: readonly Tag[];
 }
 
-/** 及格線：滿分的六成（A6 示範是 100 分制的 60） */
-const passOf = (total: number) => Math.ceil(total * 0.6);
+const MAX_EXAMS = 3;
 
 /**
- * 前後 7 天：過去 7 天考過的（成績 API）＋今天起 7 天內要考的（課堂的 examNames，#1835）。
- * 要考的排前面（日期近到遠），考過的接在後面（新到舊）。
+ * ③F：今天起 7 天內要考的＋過去 7 天有分數或缺考的，最多 3 列。
+ * 順序：要考的 → 不及格與缺考 → 滿分 → 其他；有不及格或缺考時至少留 1 列給它。
  */
 export function examRows(
   scores: readonly ParentScoreRecord[],
   sessions: readonly ParentSession[],
   today: string,
-): ExamRow[] {
+  nowMin: number,
+): { rows: ExamRow[]; more: number } {
   const until = addDaysToDateString(today, 7);
+  // 今天考、已經有成績的，以成績那列為準
+  const doneToday = new Set(
+    scores.filter((r) => r.examDate === today && r.status !== 'makeup').map((r) => r.examName),
+  );
   const upcoming = sortSessions(sessions)
-    .filter((s) => s.date >= today && s.date <= until && s.status !== 'cancelled')
+    .filter((s) => s.date >= today && s.date <= until && sessionPhase(s, today, nowMin) !== 'off')
     .flatMap((s) =>
-      s.examNames.map((name, i): ExamRow => {
-        const left = daysBetween(today, s.date);
-        return {
-          key: `up-${s.sessionId}-${i}`,
-          date: s.date,
-          title: `${s.className ?? ''} · ${name}`,
-          meta: '還沒考',
-          cheer: null,
-          score: null,
-          tags: [{ tone: 'quiet', label: left === 0 ? '今天考' : `${left} 天後考` }],
-        };
-      }),
+      s.examNames
+        .filter((name) => !(s.date === today && doneToday.has(name)))
+        .map((name, i): ExamRow => {
+          const left = daysBetween(today, s.date);
+          return {
+            key: `up-${s.sessionId}-${i}`,
+            date: s.date,
+            title: `${s.className ?? ''} · ${name}`,
+            score: null,
+            passLine: null,
+            tags: [{ tone: 'quiet', label: left === 0 ? '今天考' : `${left} 天後考` }],
+          };
+        }),
     );
-  const done = [...scores]
+
+  const graded = [...scores]
+    .filter((r) => r.status === 'absent' || (r.status === 'scored' && r.score !== null))
     .sort((a, b) => (a.examDate < b.examDate ? 1 : -1))
-    .map((r): ExamRow => {
+    .map((r) => {
       const total = r.totalScore ?? 100;
-      const scored = r.status === 'scored' && r.score !== null;
-      const full = scored && r.score === total;
-      const fail = scored && r.score! < passOf(total);
+      const threshold = { passScore: r.passScore, totalScore: r.totalScore };
+      const fail = r.status === 'scored' && isFailingScore(r.score, threshold);
+      const full = r.status === 'scored' && r.score === total;
       const tags: Tag[] = [];
       if (r.status === 'absent') tags.push({ tone: 'warn', label: '缺考' });
       if (full) tags.push({ tone: 'ok', label: '滿分' });
       if (fail) tags.push({ tone: 'error', label: '不及格' });
-      // 登錄時間是 ISO 時戳：先換成台北的日期再跟台北的 today 比（台北 00:00–08:00 登錄的，UTC 日期會早一天）
-      if (daysBetween(taipeiDateString(Date.parse(r.createdAt)), today) <= 7)
-        tags.push({ tone: 'quiet', label: '新成績' });
-      return {
+      const row: ExamRow = {
         key: r.id,
         date: r.examDate,
         title: [r.className ?? r.subjectName, r.examName].filter(Boolean).join(' · '),
-        meta: `及格 ${passOf(total)} 分`,
-        cheer: full ? '太厲害了，繼續保持！' : fail ? '這次差一點，下次會更好。' : null,
-        score: scored ? r.score : null,
+        score: r.status === 'scored' ? r.score : null,
+        passLine: fail ? `及格 ${r.passScore ?? Math.ceil(total * PASSING_RATIO)} 分` : null,
         tags,
       };
+      return { row, rank: fail || r.status === 'absent' ? 0 : full ? 1 : 2 };
     });
-  return [...upcoming, ...done];
-}
-
-// ── 待繳 ──────────────────────────────────────────────────────────────────────
-
-/** 待繳條（A6 `.pd-pay`）：最近期限那張的到期日（「N 個項目」拿掉，會讀成只有一筆，#2446）；紅只給逾期，3 天內到期琥珀 */
-export function payStrip(
-  invoices: readonly ParentInvoice[],
-  today: string,
-): { due: string | null; tag: Tag | null } | null {
-  const pending = groupInvoices(invoices).pending;
-  if (pending.length === 0) return null;
-  const next = [...pending].sort((a, b) => ((a.dueDate ?? '9') < (b.dueDate ?? '9') ? -1 : 1))[0];
-  const left = next.dueDate ? daysBetween(today, next.dueDate) : null;
-  const tag: Tag | null =
-    left === null
-      ? null
-      : left < 0
-        ? { tone: 'error', label: `逾期 ${-left} 天` }
-        : left <= 3
-          ? { tone: 'warn', label: left ? `${left} 天後到期` : '今天到期' }
-          : null;
-  return { due: next.dueDate, tag };
-}
-
-// ── 聯絡簿 ────────────────────────────────────────────────────────────────────
-
-/** 每班最新的一篇（API 只回已發布的作業），日期新到舊 */
-export function latestLogs(logs: readonly ParentClassLog[]): ParentClassLog[] {
-  const byClass = new Map<string, ParentClassLog>();
-  for (const log of [...logs].sort((a, b) => (a.logDate < b.logDate ? 1 : -1))) {
-    if (!byClass.has(log.classId)) byClass.set(log.classId, log);
+  const attention = graded.filter((g) => g.rank === 0).map((g) => g.row);
+  const ordered = [
+    ...upcoming,
+    ...attention,
+    ...graded.filter((g) => g.rank === 1).map((g) => g.row),
+    ...graded.filter((g) => g.rank === 2).map((g) => g.row),
+  ];
+  const rows = ordered.slice(0, MAX_EXAMS);
+  if (attention.length > 0 && !rows.some((r) => attention.includes(r))) {
+    rows[MAX_EXAMS - 1] = attention[0];
   }
-  return [...byClass.values()];
+  return { rows, more: ordered.length - rows.length };
 }
 
-// ── 推薦加選 ──────────────────────────────────────────────────────────────────
+// ── G 推薦加選 ────────────────────────────────────────────────────────────────
 
 /**
- * 推薦加選：同年級、還沒報的取 3 個（推薦的排前，API 已排）。**同年級一班都沒有時**才改取其他還沒報的 ——
- * 同 A6 p-dashboard 的 `recs.length ? recs : 其他沒報的`；同年級只有 1 班就只給 1 班，不補別的年級（#1837 二讀確認）
+ * 只推同年級、還沒報、有上課時段、還有名額的，最多 3 個（#2621 C-42）。
+ * **同年級沒有就不推**（不改拿別的年級：標題寫「國二適合」底下卻是國三的班，critique r3 P2）
  */
 export function recommendations(catalog: readonly ParentCatalogClass[]): ParentCatalogClass[] {
-  // 沒有上課時段（排不出課）或已額滿的班不推薦：價格是整張卡最大的字，推一個去不了的班只會誤導（#2621 C-42）
-  const open = catalog.filter((c) => !c.enrolled && c.slots.length > 0 && c.remainingSeats > 0);
-  const fit = open.filter((c) => c.matchesGrade);
-  return (fit.length ? fit : open).slice(0, 3);
+  return catalog
+    .filter((c) => !c.enrolled && c.matchesGrade && c.slots.length > 0 && c.remainingSeats > 0)
+    .slice(0, 3);
 }
 
 const WEEKDAY = ['', '週一', '週二', '週三', '週四', '週五', '週六', '週日'];

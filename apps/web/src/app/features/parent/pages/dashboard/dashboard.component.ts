@@ -1,6 +1,7 @@
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import {
   Component,
+  DestroyRef,
   ElementRef,
   OnInit,
   computed,
@@ -12,22 +13,22 @@ import {
   viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
-import { TextSwapDirective } from '@shared/directives/text-swap.directive';
-import { catchError, forkJoin, of, type Observable } from 'rxjs';
+import { MessageService } from 'primeng/api';
+import { catchError, forkJoin, map, of, type Observable } from 'rxjs';
 
 import { ChildScopeService } from '@core/child-scope.service';
-import { FamilyDueService } from '@core/family-due.service';
+import { FamilyDueService, type TodayArrival } from '@core/family-due.service';
 import {
   ParentApplicationsService,
   type ParentCatalogClass,
 } from '@core/parent-applications.service';
 import { ParentAttendanceService } from '@core/parent-attendance.service';
-import { ParentBillingService, type ParentInvoice } from '@core/parent-billing.service';
+import { ParentBillingService, type ParentInvoiceListResponse } from '@core/parent-billing.service';
 import { ParentGradesService, type ParentScoreRecord } from '@core/parent-grades.service';
 import {
   ParentSessionsService,
   type ParentClassLog,
+  type ParentContactBookEntry,
   type ParentSession,
 } from '@core/parent-sessions.service';
 import { RouteObj } from '@core/smart-enums/routes-catalog';
@@ -37,51 +38,65 @@ import {
   addDaysToDateString,
   taipeiDateString,
 } from '@core/system-clock.service';
+import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
+import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
+import { TextSwapDirective } from '@shared/directives/text-swap.directive';
+import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switcher.component';
-import { SiblingDuesComponent } from '../../shared/sibling-dues/sibling-dues.component';
-import { changeLabels, sessionPhase, taipeiMinutes } from '../schedule/schedule.util';
+import { changeLabels, changeText, sessionPhase, taipeiMinutes } from '../schedule/schedule.util';
 import {
+  type ExamRow,
+  type LogCard,
   type Tag,
-  arrivalLine,
+  bookTag,
+  canAskLeave,
   dayLabel,
   examRows,
   feeUnit,
   latestLogs,
+  leaveQuery,
+  lessonCount,
   monthDay,
   payStrip,
   recommendations,
   shownSessions,
+  siblingBill,
+  siblingToday,
   slotsLabel,
-  subLine,
+  todayStatus,
   weekdayChar,
 } from './dashboard.util';
 import { PushPromptComponent } from './push-prompt/push-prompt.component';
-import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
-import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
-import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
-import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 type Detail =
   | { kind: 'session'; session: ParentSession }
-  | { kind: 'log'; log: ParentClassLog }
+  | { kind: 'card'; card: LogCard }
   | { kind: 'class'; cls: ParentCatalogClass };
 
-/** 六支各自失敗：讀不到的那一節說讀不到，其他節照常 */
+/** 每一支各自失敗：讀不到的那一節說讀不到，其他節照常（`null`＝讀不到） */
 interface Loaded {
   sessions: ParentSession[] | null;
-  checkins: { time: string | undefined; dailyCampusIds: ReadonlySet<string> } | null;
-  invoices: { rows: ParentInvoice[]; totalDue: number } | null;
+  arrival: TodayArrival | null;
+  billing: ParentInvoiceListResponse['meta'] | null;
   scores: ParentScoreRecord[] | null;
   logs: ParentClassLog[] | null;
+  book: ParentContactBookEntry[] | null;
   catalog: ParentCatalogClass[] | null;
 }
+type Source = keyof Loaded;
+
+/** 回到分頁時，離上次讀資料超過這麼久就重讀（規格 ③A「時間會走」） */
+const STALE_MS = 5 * 60_000;
 
 /**
- * 家長首頁（A6 p-dashboard）：色面（孩子今天到了嗎）→ 待繳 → 今天／接下來的課 → 考試與成績 →
- * 最新聯絡簿 → 可以加選的課。節的順序照「需要家長做事」排（稿的說明）。
- * 稿的「續課預告」條這次不做：沒有自動開單日，算不出 T-5～T-0 的出現窗口（計畫席 10-22 裁定）。
+ * 家長首頁（規格 `kb/wiki/specs/parent/dashboard.md`，2026-12-03 重做）：
+ * 色面（孩子今天的結論）→ 待繳（含怎麼繳）→ 其他孩子 → 今天／接下來的課 → 推播提示 → 聯絡簿 → 考試與成績 → 加選。
+ * 狀態判斷全在 `dashboard.util.ts`（純函式）；這裡只管讀資料、時鐘與互動。
+ * 稿的「續課預告」條不做：沒有自動開單日，算不出 T-5～T-0 的出現窗口（計畫席 10-22 裁定）。
  */
 @Component({
   selector: 'app-dashboard',
@@ -97,7 +112,6 @@ interface Loaded {
     LoadFailedComponent,
     PageOpenComponent,
     ChildSwitcherComponent,
-    SiblingDuesComponent,
     ChildScopeGateComponent,
     HeightFollowDirective,
     TextSwapDirective,
@@ -113,16 +127,23 @@ export class DashboardComponent implements OnInit {
   private readonly billingService = inject(ParentBillingService);
   private readonly gradesService = inject(ParentGradesService);
   private readonly applicationsService = inject(ParentApplicationsService);
+  private readonly messageService = inject(MessageService);
   private readonly family = inject(FamilyDueService);
+  private readonly clock = inject(SystemClockService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
-  /** 進頁取一次（同出缺席頁）：開著跨過上課時間，「上課中」不會自己翻 */
-  private readonly nowMs = inject(SystemClockService).nowEpochMs();
-  protected readonly today = taipeiDateString(this.nowMs);
-  private readonly nowMin = taipeiMinutes(this.nowMs);
-  private readonly nowHHmm = `${String(Math.floor(this.nowMin / 60)).padStart(2, '0')}:${String(this.nowMin % 60).padStart(2, '0')}`;
+  /**
+   * 「現在」每分鐘重算（伺服器時間＋經過量，`SystemClockService`）：開著的頁跨過上課時間，結論句要跟著翻。
+   * 「今天」「現在幾點」一律台北時區，不用瀏覽器本地時間
+   */
+  private readonly nowMs = signal(this.clock.nowEpochMs());
+  protected readonly today = computed(() => taipeiDateString(this.nowMs()));
+  protected readonly nowMin = computed(() => taipeiMinutes(this.nowMs()));
+  private loadedAt = 0;
 
   protected readonly data = signal<Loaded | null>(null);
   protected readonly detail = signal<Detail | null>(null);
+  protected readonly signing = signal(false);
   private readonly detailDialog = viewChild<ElementRef<HTMLDialogElement>>('detailDialog');
 
   protected readonly childName = computed(() => this.childScope.activeChild()?.name ?? null);
@@ -132,87 +153,102 @@ export class DashboardComponent implements OnInit {
     return grade ? (GRADE_LEVEL_LABELS[grade as GradeLevel] ?? null) : null;
   });
 
-  /**
-   * 兩週沒有課、目錄裡也沒有一班報了名 → 這孩子**沒報名**（#2621 C-41）。
-   * 跟「今天剛好沒課」是兩件事：前者家長要做事（報名），後者什麼都不用做。
-   */
+  /** 兩週沒課、目錄**有讀到**而且沒有一班報了名 → 沒報名（A9）；目錄讀不到不判 */
   protected readonly notEnrolled = computed(() => {
     const d = this.data();
     return (
       !!d?.sessions && d.sessions.length === 0 && !!d.catalog && !d.catalog.some((c) => c.enrolled)
     );
   });
-  /** 課與考試兩節都是空的 → 合成一行安靜摘要（#2621 C-36）；任一節讀失敗（null）不算空 */
-  protected readonly quietEmpty = computed(
-    () => this.lessons()?.rows.length === 0 && this.exams()?.length === 0,
-  );
 
-  protected readonly arrival = computed(() => {
+  /** ③A 色面；資料還沒回來 → null（只寫名字） */
+  protected readonly status = computed(() => {
     const d = this.data();
-    if (!d?.sessions || !this.childName()) return null;
-    if (this.notEnrolled()) return '目前沒有報名的課。';
-    const todays = d.sessions.filter((s) => s.date === this.today);
-    return arrivalLine(
-      todays,
-      d.checkins?.time,
-      d.checkins?.dailyCampusIds ?? new Set(),
-      this.nowHHmm,
-    );
-  });
-  protected readonly sub = computed(() => {
-    const sessions = this.data()?.sessions;
-    return sessions && this.childName() ? subLine(sessions, this.today) : '';
+    if (!d || !this.childName()) return null;
+    return todayStatus({
+      sessions: d.sessions,
+      arrival: d.arrival,
+      notEnrolled: this.notEnrolled(),
+      today: this.today(),
+      nowMin: this.nowMin(),
+    });
   });
 
+  /** ③C 待繳條；`'none'`＝沒待繳（C4） */
   protected readonly pay = computed(() => {
-    const inv = this.data()?.invoices;
-    if (!inv) return null;
-    const strip = payStrip(inv.rows, this.today);
-    return strip && inv.totalDue > 0 ? { ...strip, amount: inv.totalDue } : null;
+    const meta = this.data()?.billing;
+    if (!meta) return null;
+    return payStrip(meta, this.today()) ?? ('none' as const);
   });
-  /** 「全家今天」（#2651 N-16）：其他孩子今天有沒有課；課表讀不到的那個略過，不說成沒課 */
-  protected readonly familyToday = computed(() =>
-    this.family
-      .dues()
-      .filter((d) => d.id !== this.childScope.activeChildId() && d.todayStart !== undefined),
-  );
-  /**
-   * 待繳條的一行說明（#2651 H10）：多孩子才畫 ——「只算這個孩子」＋有疑問打給哪個分校。
-   * 電話取這個孩子課堂上的分校電話（不動 API）；接下來兩週沒課就只留前半。
-   */
-  protected readonly payNote = computed(() => {
-    if (!this.childScope.canSwitch()) return null;
-    const s = this.data()?.sessions?.find((x) => x.campusPhone);
-    return {
-      name: this.childName(),
-      campus: s?.campusName ?? '',
-      phone: s?.campusPhone ?? null,
-      hours: s?.campusBusinessHours ?? null,
-    };
+  protected readonly payInfo = computed(() => this.data()?.billing?.paymentInfo ?? []);
+  protected readonly payContacts = computed(() => this.data()?.billing?.contacts ?? []);
+
+  /** ③D 其他孩子：照孩子清單順序、跳過目前這個；單一孩子 → 空 */
+  protected readonly others = computed(() => {
+    if (!this.childScope.canSwitch()) return [];
+    const dues = this.family.dues();
+    const failed = this.family.failedIds();
+    const todays = this.family.todaySessions();
+    const arrivals = this.family.arrivals();
+    return this.childScope
+      .children()
+      .filter((k) => k.id !== this.childScope.activeChildId())
+      .map((k) => {
+        const due = dues.find((d) => d.id === k.id);
+        const bill = due
+          ? siblingBill(due, this.today())
+          : failed.has(k.id)
+            ? { text: '帳單沒讀到', overdue: false }
+            : null;
+        const today = siblingToday(
+          todays.has(k.id) ? todays.get(k.id) : undefined,
+          arrivals.has(k.id) ? arrivals.get(k.id) : undefined,
+          this.today(),
+          this.nowMin(),
+        );
+        return { id: k.id, name: k.name, today, bill };
+      });
   });
+
   protected readonly lessons = computed(() => {
     const sessions = this.data()?.sessions;
-    return sessions ? shownSessions(sessions, this.today) : null;
+    return sessions ? shownSessions(sessions, this.today()) : null;
   });
-  /**
-   * 「今天的課／接下來的課」：載入中一律是中性的「接下來的課」，資料回來才換（#1983）。
-   * **不能沿用上一個孩子的標題**：「今天的課」是在說這個孩子今天有課，換到 B 時還寫著 A 的，
-   * 就是 #1978 修掉的「資料標錯孩子」（計畫席 10-23）。代價是兩個孩子都有今天的課時，換孩子會多播一次換字。
-   */
+  /** 「今天的課／接下來的課」：載入中一律中性的「接下來的課」，不沿用上一個孩子的（#1978、#1983） */
   protected readonly lessonsTitle = computed(() =>
     this.lessons()?.today ? '今天的課' : '接下來的課',
   );
+  protected readonly lessonsCount = computed(() => {
+    const l = this.lessons();
+    return l?.today ? lessonCount(l.rows, this.today(), this.nowMin()) : null;
+  });
+
   protected readonly exams = computed(() => {
     const d = this.data();
-    return d?.scores && d.sessions ? examRows(d.scores, d.sessions, this.today) : null;
+    return d?.scores && d.sessions
+      ? examRows(d.scores, d.sessions, this.today(), this.nowMin())
+      : null;
   });
-  protected readonly logs = computed(() => {
-    const logs = this.data()?.logs;
-    return logs ? latestLogs(logs) : null;
+  /** 課與考試兩節都空 → 合成一行安靜摘要（#2621 C-36）；任一節讀失敗不算空 */
+  protected readonly quietEmpty = computed(
+    () => this.lessons()?.rows.length === 0 && this.exams()?.rows.length === 0,
+  );
+
+  /** ③E：兩支各自讀；一支失敗時成功那支照出 */
+  protected readonly cards = computed(() => {
+    const d = this.data();
+    return d ? latestLogs(d.logs ?? [], d.book ?? []) : [];
   });
+  protected readonly cardsFailed = computed(() => {
+    const d = this.data();
+    return !!d && (d.logs === null || d.book === null);
+  });
+  /** 已報名才留「這兩週老師還沒發聯絡簿」（#2621 C-43） */
+  protected readonly enrolled = computed(() => !!this.data()?.catalog?.some((c) => c.enrolled));
+
   protected readonly recs = computed(() => {
     const catalog = this.data()?.catalog;
-    return catalog ? recommendations(catalog) : null;
+    return catalog ? recommendations(catalog) : [];
   });
 
   protected readonly dayLabel = dayLabel;
@@ -220,12 +256,49 @@ export class DashboardComponent implements OnInit {
   protected readonly weekdayChar = weekdayChar;
   protected readonly slotsLabel = slotsLabel;
   protected readonly feeUnit = feeUnit;
+  protected readonly bookTag = bookTag;
+  protected readonly leaveQuery = leaveQuery;
+  protected readonly changeText = changeText;
 
   constructor() {
+    // 換孩子或換日（跨午夜）→ 整頁重讀
     effect(() => {
       const childId = this.childScope.activeChildId();
+      const today = this.today();
       if (!childId) return;
-      untracked(() => this.load(childId));
+      untracked(() => this.load(childId, today));
+    });
+    // 多孩子：首頁自己叫全家摘要（原本是 sibling-dues 在叫，#2735 D）
+    effect(() => {
+      if (this.childScope.children().length < 2) return;
+      this.today();
+      untracked(() => {
+        this.family.resetArrivals();
+        this.family.refresh();
+      });
+    });
+    // 其他孩子今天有要上的課 → 打他的到班紀錄（日到班要看打卡；另一條，不在選預設孩子的路徑上）
+    effect(() => {
+      const todays = this.family.todaySessions();
+      const active = this.childScope.activeChildId();
+      if (!active) return;
+      const ids = [...todays]
+        .filter(([id, list]) => id !== active && !!list?.length)
+        .map(([id]) => id);
+      untracked(() => this.family.loadArrivals(ids));
+    });
+
+    const tick = setInterval(() => this.nowMs.set(this.clock.nowEpochMs()), 60_000);
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      this.nowMs.set(this.clock.nowEpochMs());
+      const childId = this.childScope.activeChildId();
+      if (childId && Date.now() - this.loadedAt > STALE_MS) this.load(childId, this.today());
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(tick);
+      document.removeEventListener('visibilitychange', onVisible);
     });
   }
 
@@ -233,8 +306,13 @@ export class DashboardComponent implements OnInit {
     this.childScope.load();
   }
 
+  /** ③D：換成看他，焦點移到色面大字（不留在已經消失的那一列） */
   protected switchTo(id: string): void {
     this.childScope.setActiveChild(id);
+    const h1 = this.host.querySelector<HTMLElement>('h1');
+    if (!h1) return;
+    h1.tabIndex = -1;
+    h1.focus();
   }
 
   protected hhmm(time: string | null): string {
@@ -249,14 +327,16 @@ export class DashboardComponent implements OnInit {
           title: d.session.className ?? '',
           sub: `${dayLabel(d.session.date)}${this.hhmm(d.session.startTime)}–${this.hhmm(d.session.endTime)}`,
         };
-      case 'log':
-        return { title: `${d.log.className ?? ''} 聯絡簿`, sub: dayLabel(d.log.logDate) };
+      case 'card':
+        return d.card.kind === 'log'
+          ? { title: `${d.card.log.className ?? ''} 聯絡簿`, sub: dayLabel(d.card.date) }
+          : { title: '聯絡簿', sub: dayLabel(d.card.date) };
       case 'class':
         return { title: d.cls.className, sub: slotsLabel(d.cls) };
     }
   }
 
-  /** 列右邊的標籤：課務異動、有小考、上課中（A6 `tagsOf`） */
+  /** 列右邊的標籤：課務異動、有小考、上課中、已請假、逐堂點名結果 */
   protected sessionTags(s: ParentSession): Tag[] {
     const tags: Tag[] = changeLabels(s).map((label) => ({
       tone: label === '停課' ? 'warn' : 'quiet',
@@ -264,7 +344,19 @@ export class DashboardComponent implements OnInit {
     }));
     if (s.examCount > 0) tags.push({ tone: 'quiet', label: '有小考' });
     if (this.phase(s) === 'live') tags.push({ tone: 'live', label: '上課中' });
+    const att = s.attendance?.status;
+    if (att === 'on_leave') tags.push({ tone: 'quiet', label: '已請假' });
+    // 逐堂點名的結果只在逐堂點名分校的堂上出（日到班的 present 是打卡推的，不重講）
+    else if (att && !this.isDaily(s))
+      tags.push(
+        att === 'present' ? { tone: 'quiet', label: '有到' } : { tone: 'warn', label: '沒到' },
+      );
     return tags;
+  }
+
+  private isDaily(s: ParentSession): boolean {
+    const ids = this.data()?.arrival?.dailyCampusIds;
+    return !ids || (s.campusId !== null && ids.has(s.campusId));
   }
 
   /** 詳情對話框的「狀態」：同列上的標籤 */
@@ -275,17 +367,25 @@ export class DashboardComponent implements OnInit {
   }
 
   protected phase(s: ParentSession) {
-    return sessionPhase(s, this.today, this.nowMin);
+    return sessionPhase(s, this.today(), this.nowMin());
   }
 
-  /** 「王老師」／代課時「林老師代課」，再接分校 */
+  protected canAskLeave(s: ParentSession): boolean {
+    return canAskLeave(s, this.today(), this.nowMin());
+  }
+
+  /** 「王老師 · 文山」／代課「林老師代課 · 文山」；停課有原因再接原因 */
   protected sessionMeta(s: ParentSession): string {
     const who = s.teacherName
       ? s.isSubstitute
         ? `${s.teacherName} 老師代課`
         : `${s.teacherName} 老師`
       : null;
-    return [who, s.campusName].filter(Boolean).join(' · ');
+    const reason =
+      this.phase(s) === 'off'
+        ? s.changes.find((c) => c.changeType === 'cancellation')?.reason
+        : null;
+    return [who, s.campusName, reason].filter(Boolean).join(' · ');
   }
 
   protected tagClass(tag: Tag): string {
@@ -303,6 +403,17 @@ export class DashboardComponent implements OnInit {
     }
   }
 
+  protected examLabel(x: ExamRow): string {
+    return [
+      `${monthDay(x.date)}`,
+      x.title,
+      x.score !== null ? `${x.score} 分` : null,
+      ...x.tags.map((t) => t.label),
+    ]
+      .filter(Boolean)
+      .join('，');
+  }
+
   protected open(detail: Detail): void {
     this.detail.set(detail);
     queueMicrotask(() => this.detailDialog()?.nativeElement.showModal());
@@ -312,73 +423,97 @@ export class DashboardComponent implements OnInit {
     this.detailDialog()?.nativeElement.close();
   }
 
-  /** 課表那一節讀失敗時只重打課表這支，其他節不動（C-29） */
-  protected retrySessions(): void {
+  /** ③E：就地簽收（同課表詳情那一支）；成功換成回來的那則（可能是另一位家長先簽了） */
+  protected sign(entry: ParentContactBookEntry): void {
+    if (this.signing()) return;
+    this.signing.set(true);
+    this.sessionsService.signContactBook(entry.id).subscribe({
+      next: (signed) => {
+        this.signing.set(false);
+        this.data.update((d) =>
+          d?.book ? { ...d, book: d.book.map((e) => (e.id === signed.id ? signed : e)) } : d,
+        );
+        const d = this.detail();
+        if (d?.kind === 'card' && d.card.kind === 'book' && d.card.entry.id === signed.id)
+          this.detail.set({ kind: 'card', card: { ...d.card, entry: signed } });
+        this.messageService.add({
+          severity: 'success',
+          summary: `已簽收 ${monthDay(signed.entryDate)} 的聯絡簿`,
+        });
+      },
+      error: () => {
+        this.signing.set(false);
+        this.messageService.add({ severity: 'error', summary: '沒有簽收成功，可能是連線問題' });
+      },
+    });
+  }
+
+  /** 某一節讀失敗時只重打那一支（C-29） */
+  protected retry(...keys: Source[]): void {
     const childId = this.childScope.activeChildId();
     if (!childId) return;
-    const today = this.today;
-    this.sessionsService
-      .list(childId, today, addDaysToDateString(today, 14))
-      .pipe(catchError(() => of(null)))
-      .subscribe((r) => this.patchData(childId, { sessions: r?.data ?? null }));
+    const all = this.sources(childId, this.today());
+    for (const key of keys) {
+      (all[key] as () => Observable<unknown>)().subscribe((v) => {
+        if (this.childScope.activeChildId() !== childId) return; // 換孩子很快時，舊回應不蓋新的
+        this.data.update((d) => (d ? { ...d, [key]: v } : d));
+      });
+    }
   }
 
-  /** 成績那一節同上 */
-  protected retryScores(): void {
-    const childId = this.childScope.activeChildId();
-    if (!childId) return;
-    const today = this.today;
-    this.gradesService
-      .list({
-        childId,
-        dateFrom: addDaysToDateString(today, -7),
-        dateTo: today,
-        pageSize: 50,
-      })
-      .pipe(catchError(() => of(null)))
-      .subscribe((r) => this.patchData(childId, { scores: r?.data ?? null }));
-  }
-
-  private patchData(childId: string, patch: Partial<Loaded>): void {
-    // 換孩子很快時，舊孩子的回應不能蓋掉新的
-    if (this.childScope.activeChildId() !== childId) return;
-    this.data.update((d) => (d ? { ...d, ...patch } : d));
-  }
-
-  private load(childId: string): void {
-    const today = this.today;
-    const safe = <T>(source: Observable<T>) => source.pipe(catchError(() => of(null)));
-    this.data.set(null);
-    forkJoin({
-      sessions: safe(this.sessionsService.list(childId, today, addDaysToDateString(today, 14))),
-      checkins: safe(this.attendanceService.checkins(childId, today, today)),
-      invoices: safe(this.billingService.list({ childId, page: 1, pageSize: 50 })),
-      scores: safe(
-        this.gradesService.list({
-          childId,
-          dateFrom: addDaysToDateString(today, -7),
-          dateTo: today,
-          pageSize: 50,
-        }),
+  /** 每一支的來源（規格 ④），惰性：重試只叫那一支；失敗一律回 null，不拋 */
+  private sources(childId: string, today: string): { [K in Source]: () => Observable<Loaded[K]> } {
+    const safe =
+      <T>(source: () => Observable<T>) =>
+      () =>
+        source().pipe(catchError(() => of(null)));
+    const from14 = addDaysToDateString(today, -14);
+    return {
+      sessions: safe(() =>
+        this.sessionsService
+          .list(childId, today, addDaysToDateString(today, 14))
+          .pipe(map((r) => r.data)),
       ),
-      logs: safe(this.sessionsService.homework(childId, addDaysToDateString(today, -14), today)),
-      catalog: safe(this.applicationsService.catalog(childId)),
-    }).subscribe((r) => {
+      // 到班時間只讀這支（不讀 sessions[].attendance.checkedInAt：同一張表的第二個出口）
+      arrival: safe(() =>
+        this.attendanceService.checkins(childId, today, today).pipe(
+          map((r): TodayArrival => ({
+            time: r.data.find((c) => c.date === today)?.time,
+            dailyCampusIds: new Set(r.dailyCheckinCampusIds),
+          })),
+        ),
+      ),
+      billing: safe(() =>
+        this.billingService.list({ childId, page: 1, pageSize: 50 }).pipe(map((r) => r.meta)),
+      ),
+      scores: safe(() =>
+        this.gradesService
+          .list({ childId, dateFrom: addDaysToDateString(today, -7), dateTo: today, pageSize: 50 })
+          .pipe(map((r) => r.data)),
+      ),
+      logs: safe(() =>
+        this.sessionsService.homework(childId, from14, today).pipe(map((r) => r.data)),
+      ),
+      book: safe(() =>
+        this.sessionsService.contactBook(childId, from14, today).pipe(map((r) => r.data)),
+      ),
+      catalog: safe(() => this.applicationsService.catalog(childId).pipe(map((r) => r.data))),
+    };
+  }
+
+  private load(childId: string, today: string): void {
+    this.data.set(null);
+    this.loadedAt = Date.now();
+    const all = this.sources(childId, today);
+    const keys = Object.keys(all) as Source[];
+    forkJoin(
+      Object.fromEntries(keys.map((k) => [k, all[k]()])) as {
+        [K in Source]: Observable<Loaded[K]>;
+      },
+    ).subscribe((r) => {
       // 換孩子很快時，舊孩子的回應不能蓋掉新的
       if (this.childScope.activeChildId() !== childId) return;
-      this.data.set({
-        sessions: r.sessions?.data ?? null,
-        checkins: r.checkins
-          ? {
-              time: r.checkins.data.find((c) => c.date === today)?.time,
-              dailyCampusIds: new Set(r.checkins.dailyCheckinCampusIds),
-            }
-          : null,
-        invoices: r.invoices ? { rows: r.invoices.data, totalDue: r.invoices.meta.totalDue } : null,
-        scores: r.scores?.data ?? null,
-        logs: r.logs?.data ?? null,
-        catalog: r.catalog?.data ?? null,
-      });
+      this.data.set(r);
     });
   }
 }

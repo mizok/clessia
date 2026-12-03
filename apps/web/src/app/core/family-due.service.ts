@@ -2,8 +2,9 @@ import { Injectable, Injector, inject, signal } from '@angular/core';
 import { catchError, forkJoin, map, of, tap, type Observable } from 'rxjs';
 import { ChildScopeService } from './child-scope.service';
 import type { Child } from './children.service';
+import { ParentAttendanceService } from './parent-attendance.service';
 import { ParentBillingService } from './parent-billing.service';
-import { ParentSessionsService } from './parent-sessions.service';
+import { ParentSessionsService, type ParentSession } from './parent-sessions.service';
 import { SystemClockService } from './system-clock.service';
 
 /** 一個孩子的待繳摘要（#2621 C-19）：全部讀 API `meta`，前端不加總 */
@@ -25,6 +26,12 @@ export interface ChildDue {
   readonly todayLeave?: boolean;
 }
 
+/** 一個孩子今天的到班紀錄（`/api/me/attendance/checkins`）：打卡時間＋哪些分校是日到班 */
+export interface TodayArrival {
+  readonly time: string | undefined;
+  readonly dailyCampusIds: ReadonlySet<string>;
+}
+
 /**
  * 多孩子家長的「每個孩子各欠多少、今天有沒有課」。首頁與繳費頁都只看得到目前這個孩子，
  * 其他孩子的待繳會被讀成「沒有」—— 所以兩頁共用這份摘要，各自提示其他孩子。
@@ -42,6 +49,23 @@ export class FamilyDueService {
   /** 每個孩子都讀到了 —— 全家合計只在這時才畫數字（#2651，計畫席裁 1） */
   private readonly _complete = signal(false);
   readonly complete = this._complete.asReadonly();
+  /**
+   * 帳單讀不到的孩子（#2735 D）：**不進 `dues()`**（合計、徽章照舊只吃讀到的），
+   * 首頁「其他孩子」靠它把那一列寫成「帳單沒讀到」，不再整列略過（略過＝被讀成沒事）
+   */
+  private readonly _failedIds = signal<ReadonlySet<string>>(new Set());
+  readonly failedIds = this._failedIds.asReadonly();
+  /** 每個孩子今天的課（原樣，含點名結果）；`null` = 讀不到。首頁「其他孩子」的今天由它判 */
+  private readonly _todaySessions = signal<ReadonlyMap<string, readonly ParentSession[] | null>>(
+    new Map(),
+  );
+  readonly todaySessions = this._todaySessions.asReadonly();
+  /**
+   * 其他孩子今天的到班紀錄（#2735 D）：**另一條，不進 `summarize()`** —— 那是開 app 選預設孩子、
+   * 最多等 1500 ms 的路徑。只有首頁要時才打；`null` = 讀不到
+   */
+  private readonly _arrivals = signal<ReadonlyMap<string, TodayArrival | null>>(new Map());
+  readonly arrivals = this._arrivals.asReadonly();
 
   refresh(): void {
     const kids = this.scope.children();
@@ -61,45 +85,82 @@ export class FamilyDueService {
     return forkJoin(
       kids.map((k) =>
         forkJoin({
-          bill: billing.list({ childId: k.id, page: 1, pageSize: 1 }),
+          // 帳單、課表各自失敗：一支讀不到不連累另一支（那一列兩段各寫各的）
+          bill: billing
+            .list({ childId: k.id, page: 1, pageSize: 1 })
+            .pipe(catchError(() => of(null))),
           today: sessions.list(k.id, today, today).pipe(
-            map((r) => {
-              const live = r.data.filter((s) => s.date === today && s.status !== 'cancelled');
-              // 請假的堂不算「有課」（#2693）：出缺席頁說請假，這裡就不能說幾點有課
-              const attending = live.filter((s) => s.attendance?.status !== 'on_leave');
-              return {
-                start:
-                  attending
-                    .filter((s) => s.startTime)
-                    .map((s) => s.startTime!.slice(0, 5))
-                    .sort()[0] ?? null,
-                leave: live.length > 0 && attending.length === 0,
-              };
-            }),
-            catchError(() => of(undefined)),
+            map((r) => r.data.filter((s) => s.date === today)),
+            catchError(() => of(null)),
           ),
-        }).pipe(
-          map(({ bill: r, today: t }): ChildDue => ({
-            id: k.id,
-            name: k.name,
-            totalDue: r.meta.totalDue,
-            pending: r.meta.counts.pending,
-            overdueSince: r.meta.overdueSince,
-            paymentInfo: r.meta.paymentInfo,
-            todayStart: t?.start,
-            todayLeave: t?.leave,
-          })),
-          catchError(() => of(null)),
-        ),
+        }).pipe(map(({ bill, today: todays }) => ({ id: k.id, bill, todays }))),
       ),
     ).pipe(
-      map((rows) => rows.filter((r): r is ChildDue => r !== null)),
+      map((rows) => {
+        this._todaySessions.set(new Map(rows.map((r) => [r.id, r.todays])));
+        this._failedIds.set(new Set(rows.filter((r) => !r.bill).map((r) => r.id)));
+        return rows
+          .filter((r) => r.bill)
+          .map(({ id, bill: r, todays }): ChildDue => {
+            const t = todays ? todayOf(todays) : undefined;
+            return {
+              id,
+              name: kids.find((k) => k.id === id)!.name,
+              totalDue: r!.meta.totalDue,
+              pending: r!.meta.counts.pending,
+              overdueSince: r!.meta.overdueSince,
+              paymentInfo: r!.meta.paymentInfo,
+              todayStart: t?.start,
+              todayLeave: t?.leave,
+            };
+          });
+      }),
       tap((ok) => {
         this._dues.set(ok);
         this._complete.set(ok.length === kids.length);
       }),
     );
   }
+
+  /** 首頁「其他孩子」：今天有課的那幾個各打一次到班紀錄（日到班要看打卡）。已有就不重打 */
+  loadArrivals(ids: readonly string[]): void {
+    const todo = ids.filter((id) => !this._arrivals().has(id));
+    if (todo.length === 0) return;
+    const attendance = this.injector.get(ParentAttendanceService);
+    const today = this.injector.get(SystemClockService).todayTaipei();
+    for (const id of todo) {
+      attendance
+        .checkins(id, today, today)
+        .pipe(
+          map((r): TodayArrival | null => ({
+            time: r.data.find((c) => c.date === today)?.time,
+            dailyCampusIds: new Set(r.dailyCheckinCampusIds),
+          })),
+          catchError(() => of(null)),
+        )
+        .subscribe((a) => this._arrivals.update((m) => new Map(m).set(id, a)));
+    }
+  }
+
+  /** 換一天或重讀時清掉，下次 `loadArrivals` 重打 */
+  resetArrivals(): void {
+    this._arrivals.set(new Map());
+  }
+}
+
+/** 今天第一堂（沒停課、沒請假）幾點、是不是全請假 —— 選預設孩子用（#2651 N-16、#2693） */
+function todayOf(todays: readonly ParentSession[]): { start: string | null; leave: boolean } {
+  const live = todays.filter((s) => s.status !== 'cancelled');
+  // 請假的堂不算「有課」（#2693）：出缺席頁說請假，這裡就不能說幾點有課
+  const attending = live.filter((s) => s.attendance?.status !== 'on_leave');
+  return {
+    start:
+      attending
+        .filter((s) => s.startTime)
+        .map((s) => s.startTime!.slice(0, 5))
+        .sort()[0] ?? null,
+    leave: live.length > 0 && attending.length === 0,
+  };
 }
 
 /**
