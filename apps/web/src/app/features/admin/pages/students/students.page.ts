@@ -435,12 +435,12 @@ export class StudentsPage implements OnInit {
   }
 
   /**
-   * 名字下的副行：平常寫學校（#2651，同名分得開）＋主要家長（#2735 R4-4：按電話鈕前就看得到打給誰）；
+   * 名字下的副行：平常只寫學校（#2651，同名分得開；主要家長由模板另接、只在手機，#2735 R4-4）；
    * 搜尋或篩選時帶全部家長（#2621 C-13），搜的是數字再帶主要家長電話
    */
   protected subLine(student: Student): string {
     const school = student.school?.shortName ?? student.school?.name;
-    if (!this.narrowed()) return [school, student.parentNames[0]].filter(Boolean).join(' · ');
+    if (!this.narrowed()) return school ?? '';
     const parts = [
       school,
       student.parentNames.join('、'),

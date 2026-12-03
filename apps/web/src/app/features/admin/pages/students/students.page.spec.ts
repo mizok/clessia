@@ -992,10 +992,13 @@ describe('StudentsPage', () => {
       respond([row('a', '王一', 'J3', extra), row('b', '王二', 'J3')]);
       const subs = () =>
         [...root().querySelectorAll('[data-testid="student-sub"]')].map((e) =>
-          e.textContent!.trim(),
+          e.textContent!.replace(/\s+/g, ' ').trim(),
         );
-      // #2735 R4-4：平常也帶主要家長（第一位），按電話鈕前就知道打給誰
+      // #2735 R4-4：平常也帶主要家長（第一位），手機按電話鈕前就知道打給誰；桌機的在號碼鈕上
       expect(subs()).toEqual(['建國國中 · 陳媽媽']);
+      expect(root().querySelector('[data-testid="student-sub-parent"]')?.classList).toContain(
+        'wide:hidden',
+      );
 
       type('王');
       vi.advanceTimersByTime(300);
@@ -1042,7 +1045,10 @@ describe('StudentsPage', () => {
         ...root().querySelectorAll<HTMLButtonElement>('[data-testid="student-copy-phone"]'),
       ];
       expect(copies).toHaveLength(1);
-      expect(copies[0].textContent?.trim()).toBe('0912345678');
+      // 桌機看得到打給誰與號碼（副行的家長名在桌機收起來，擠在這裡）
+      expect(
+        [...copies[0].querySelectorAll('span span')].map((e) => e.textContent?.trim()),
+      ).toEqual(['陳媽媽', '0912345678']);
       expect(copies[0].classList).toContain('wide:inline-flex');
       expect(copies[0].getAttribute('aria-label')).toBe('複製 王一 的家長 陳媽媽 電話 0912345678');
       copies[0].click();
