@@ -13,6 +13,8 @@ function target(page, t) {
 }
 
 export async function step(page, s) {
+  // 已經是那個狀態就略過（家長頁「切到張宇軒」：預設孩子已經是他時，清單裡不會有他）
+  if (s.skipIf && (await page.locator(s.skipIf).locator('visible=true').count())) return;
   if (s.click) await target(page, s.click).click();
   else if (s.fill) await target(page, s.fill[0]).fill(s.fill[1]);
   else if (s.press) await page.keyboard.press(s.press);

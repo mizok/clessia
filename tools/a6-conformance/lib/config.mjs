@@ -26,8 +26,17 @@ const PARENT_STATE = path.join(cache, 'state-parent03.json');
  */
 const PARENT_PREP = {
   app: [
-    { click: '.child-switcher__badge--interactive, button.child-switcher', settle: 500 },
-    { click: '.child-switcher__list-item:has-text("張宇軒")', settle: 2000 },
+    // 預設孩子已經是張宇軒（今天有課、有待繳）時切換清單裡沒有他 → 兩步都略過
+    {
+      click: '.child-switcher__badge--interactive, button.child-switcher',
+      settle: 500,
+      skipIf: 'button.child-switcher .child-switcher__name:has-text("張宇軒")',
+    },
+    {
+      click: '.child-switcher__list-item:has-text("張宇軒")',
+      settle: 2000,
+      skipIf: 'button.child-switcher .child-switcher__name:has-text("張宇軒")',
+    },
   ],
 };
 
