@@ -697,10 +697,86 @@ describe('DashboardComponent（管理端）', () => {
     it('橘帶的「還沒點名」不含停課，而「幾堂課」照算', async () => {
       await setup({
         mode: 'per_session',
-        todaySessions: [session(), cancelled()],
+        todaySessions: [session({ startTime: '00:00', endTime: '00:01' }), cancelled()],
       });
 
-      expect(bandText()).toContain('今天 2 堂課，其中 1 堂還沒點名');
+      expect(bandText()).toContain('今天 2 堂課（1 堂停課），其中 1 堂上完了還沒點名');
+    });
+  });
+
+  /**
+   * #2735 A：色面說「1 堂還沒點名」、待處理說「0 未點名課堂」——色面把 13:00 還沒上的課
+   * 算成欠帳。色面、列狀態字、橘點與待處理列（`endedOnly`）現在是同一個判準：上完了沒點。
+   */
+  describe('「還沒點名」只算上完了沒點的（#2735 A）', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(`${TODAY}T10:10:00`));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    const band = () => el().querySelector('app-page-open')!.textContent!.replace(/\s+/g, ' ');
+    const rows = () => qa('spine-row');
+    const afternoon = () =>
+      session({ startTime: '13:00', endTime: '14:30', className: '國三自然 B 班' });
+    const morningTaken = () =>
+      session({
+        sessionId: 's0',
+        eventId: 'e0',
+        startTime: '08:00',
+        endTime: '09:30',
+        takenAt: `${TODAY}T01:30:00Z`,
+      });
+
+    it('10:10 看 13:00 還沒點的課：色面不說「還沒點名」，講下一堂；列寫「還沒上」、不帶橘點', async () => {
+      await setup({ mode: 'per_session', todaySessions: [morningTaken(), afternoon()] });
+
+      expect(band()).toContain('今天 2 堂課，上完的都點了；下一堂 13:00 國三自然 B 班。');
+      expect(band()).not.toContain('還沒點名');
+      const row = rows().find((r) => r.textContent!.includes('國三自然 B 班'))!;
+      expect(row.textContent).toContain('還沒上');
+      expect(row.textContent).not.toContain('未點名');
+      expect(row.hasAttribute('data-todo')).toBe(false);
+    });
+
+    it('正在上的課講「正在上」', async () => {
+      vi.setSystemTime(new Date(`${TODAY}T13:20:00`));
+      await setup({ mode: 'per_session', todaySessions: [morningTaken(), afternoon()] });
+
+      expect(band()).toContain('上完的都點了；13:00 國三自然 B 班正在上。');
+    });
+
+    it('同一堂上完了還沒點：色面「上完了還沒點名」、列寫「未點名」、帶橘點', async () => {
+      vi.setSystemTime(new Date(`${TODAY}T15:00:00`));
+      await setup({ mode: 'per_session', todaySessions: [morningTaken(), afternoon()] });
+
+      expect(band()).toContain('今天 2 堂課，其中 1 堂上完了還沒點名。');
+      const row = rows().find((r) => r.textContent!.includes('國三自然 B 班'))!;
+      expect(row.textContent).toContain('未點名');
+      expect(row.hasAttribute('data-todo')).toBe(true);
+    });
+
+    it('色面的堂數＝課表列上寫「未點名」的列數（同一個判準）', async () => {
+      vi.setSystemTime(new Date(`${TODAY}T15:00:00`));
+      await setup({
+        mode: 'per_session',
+        todaySessions: [
+          morningTaken(),
+          afternoon(),
+          session({ sessionId: 's2', eventId: 'e2', startTime: '11:00', endTime: '12:00' }),
+          session({ sessionId: 's3', eventId: 'e3', startTime: '16:00', endTime: '17:00' }),
+        ],
+      });
+
+      const marked = rows().filter((r) => r.textContent!.includes('未點名')).length;
+      expect(marked).toBe(2);
+      expect(band()).toContain(`其中 ${marked} 堂上完了還沒點名`);
+    });
+
+    it('全部點完：「全部點完了。」', async () => {
+      await setup({ mode: 'per_session', todaySessions: [morningTaken()] });
+
+      expect(band()).toContain('今天 1 堂課，全部點完了。');
     });
   });
 
