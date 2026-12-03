@@ -738,7 +738,16 @@ BEGIN
     CONTINUE WHEN v_k % 3 = 0 AND s.name <> '張宇軒';
     INSERT INTO public.daily_checkins (org_id, campus_id, student_id, checkin_date, checked_in_at,
                                        checked_in_by, source)
-    VALUES (v_org, v_wenshan, s.student_id, v_today, now() - make_interval(mins => 5 + v_k * 3),
+    -- 到班時間跟著他今天第一堂往前推（#2735 G：原本 now() − N 分，凌晨跑 seed 就是「05:04 到班」配 16:00 的課）；
+    -- 但不晚於跑 seed 的當下 —— 早上跑時課還沒開始，寫成「剛剛到」（提早到班），不寫未來時刻。
+    -- 今天沒有課的人 least() 拿到的是 now() 那一項；目前這兩班今天都有課，不會走到。
+    VALUES (v_org, v_wenshan, s.student_id, v_today,
+            least((SELECT (v_today + min(se.start_time)) AT TIME ZONE 'Asia/Taipei'
+                     FROM public.sessions se JOIN public.enrollments e2 ON e2.class_id = se.class_id
+                    WHERE e2.student_id = s.student_id AND e2.status = 'active'
+                      AND se.session_date = v_today AND se.status <> 'cancelled')
+                  - make_interval(mins => least(3 + v_k * 3, 25)),
+                  now() - make_interval(mins => 2 + v_k)),
             CASE WHEN v_k = 2 THEN v_desk END,
             CASE WHEN v_k = 2 THEN 'manual' ELSE 'scan' END::public.daily_checkin_source)
     ON CONFLICT (student_id, checkin_date) DO NOTHING;
