@@ -60,10 +60,20 @@ export function taipeiStamp(iso: string): string {
 
 export type SessionPhase = 'off' | 'past' | 'live' | 'future';
 
+/**
+ * 這堂停課了沒：`status` 是 cancelled，或停課／恢復上課的**最後一筆**是停課（API 依建立時間排好）。
+ * 只看「有沒有一筆 cancellation」會把停課後又恢復上課的堂說成停課（#2735 計畫席）。
+ */
+export function isCancelled(s: ParentSession): boolean {
+  if (s.status === 'cancelled') return true;
+  const last = s.changes
+    .filter((c) => c.changeType === 'cancellation' || c.changeType === 'uncancel')
+    .at(-1);
+  return last?.changeType === 'cancellation';
+}
+
 export function sessionPhase(s: ParentSession, today: string, nowMin: number): SessionPhase {
-  if (s.status === 'cancelled' || s.changes.some((c) => c.changeType === 'cancellation')) {
-    return 'off';
-  }
+  if (isCancelled(s)) return 'off';
   if (s.date < today) return 'past';
   if (s.date > today) return 'future';
   const start = toMinutes(s.startTime);
@@ -97,13 +107,15 @@ const CHANGE_LABELS: Record<ParentSessionChange['changeType'], string> = {
   reschedule: '調課',
   substitute: '代課',
   cancellation: '停課',
+  uncancel: '恢復上課',
 };
 
 /** 卡片上的異動 chip：改期、代課、停課各一個（代課旗標與 substitute 異動只留一個） */
 export function changeLabels(s: ParentSession): string[] {
   const kinds = new Set(s.changes.map((c) => c.changeType));
   if (s.isSubstitute) kinds.add('substitute');
-  if (s.status === 'cancelled') kinds.add('cancellation');
+  kinds.delete('cancellation');
+  if (isCancelled(s)) kinds.add('cancellation');
   return (['reschedule', 'substitute', 'cancellation'] as const)
     .filter((k) => kinds.has(k))
     .map((k) => CHANGE_LABELS[k]);
@@ -121,5 +133,7 @@ export function changeText(c: ParentSessionChange, s: ParentSession): string {
       return s.teacherName ? `本堂由 ${s.teacherName} 老師代課` : '本堂由代課老師上課';
     case 'cancellation':
       return '本堂停課';
+    case 'uncancel':
+      return '本堂照常上課';
   }
 }
