@@ -474,16 +474,17 @@ describe('LeaveFormDialogComponent 嵌入（家長端）', () => {
   it('有預填：日期與時段是那一堂的，送出帶那一堂的日期時間', async () => {
     const create = vi.fn(() => of({}));
     const { c } = await setup(create, {
-      date: '2026-12-03',
+      date: '2026-10-23',
       startTime: '13:00',
       endTime: '14:30',
     });
+    // 固定一個不是今天的日期：預填日期沒被用（退回 new Date()）時會紅，不會剛好撞上今天（#2756 二讀）
     c.submit();
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         studentId: 'kid-1',
-        startDate: '2026-12-03',
-        endDate: '2026-12-03',
+        startDate: '2026-10-23',
+        endDate: '2026-10-23',
         startTime: '13:00',
         endTime: '14:30',
       }),

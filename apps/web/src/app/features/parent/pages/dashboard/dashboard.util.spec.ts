@@ -132,6 +132,14 @@ describe('dashboard.util', () => {
         ['今天沒有到班紀錄。', '今天的課 19:00 已經下課。有疑問打給文山旗艦校 02-2930-1234'],
       ],
       [
+        'A3 剛好下課那一分鐘就算下課（#2756 二讀）',
+        [ses(TODAY)],
+        arr(),
+        '19:00',
+        false,
+        ['今天沒有到班紀錄。', '今天的課 19:00 已經下課。有疑問打給文山旗艦校 02-2930-1234'],
+      ],
+      [
         'A4 到班了（上課中）',
         [ses(TODAY)],
         arr('16:41'),
@@ -240,6 +248,36 @@ describe('dashboard.util', () => {
         ['17:00 的課還沒點名。', '老師還沒點名，有疑問打給景美分校 02-8663-0000'],
       ],
       [
+        'A8b 剛好下課那一分鐘就算下課（#2756 二讀）',
+        [per()],
+        arr(),
+        '19:00',
+        false,
+        ['17:00 的課還沒點名。', '老師還沒點名，有疑問打給景美分校 02-8663-0000'],
+      ],
+      [
+        'A8c 兩堂都點過：講最後那堂（前一堂沒到、後一堂有到）',
+        [
+          per({ endTime: '18:00:00', attendance: absent }),
+          per({ sessionId: 's2', startTime: '18:30:00', endTime: '20:00:00', attendance: present }),
+        ],
+        arr(),
+        '19:00',
+        false,
+        ['18:30 的課點名：有到。', '今天 20:00 下課。'],
+      ],
+      [
+        'A8d 兩堂都點過：講最後那堂（前一堂有到、後一堂沒到）',
+        [
+          per({ endTime: '18:00:00', attendance: present }),
+          per({ sessionId: 's2', startTime: '18:30:00', endTime: '20:00:00', attendance: absent }),
+        ],
+        arr(),
+        '19:00',
+        false,
+        ['18:30 的課點名：沒到。', '有疑問打給景美分校 02-8663-0000'],
+      ],
+      [
         'A8c 點名有到',
         [per({ attendance: present })],
         arr(),
@@ -312,6 +350,16 @@ describe('dashboard.util', () => {
       expect(canAskLeave(ses(TODAY), TODAY, at('17:30'))).toBe(true);
       expect(canAskLeave(ses(TODAY), TODAY, at('19:30'))).toBe(false);
       expect(canAskLeave(ses(TODAY, cancelled), TODAY, at('15:00'))).toBe(false);
+      // 停課後又恢復（以最後一筆為準）：照常上課，要能請假（#2756 二讀）
+      expect(
+        canAskLeave(
+          ses(TODAY, {
+            changes: [change({ reason: '颱風停課' }), change({ changeType: 'uncancel' })],
+          }),
+          TODAY,
+          at('15:00'),
+        ),
+      ).toBe(true);
       expect(canAskLeave(ses(TODAY, { attendance: leave }), TODAY, at('15:00'))).toBe(false);
       expect(canAskLeave(ses('2026-10-23'), TODAY, at('15:00'))).toBe(false);
       expect(leaveQuery(ses(TODAY))).toEqual({
@@ -350,6 +398,11 @@ describe('dashboard.util', () => {
           tag: { tone: 'warn', label: '3 天後到期' },
           level: 'soon',
         },
+      ],
+      [
+        'C1 4 天後到期：還沒到 3 天門檻，不標',
+        meta({ nextDue: '2026-10-26' }),
+        { amount: 4800, due: '2026-10-26', tag: null, level: 'later' },
       ],
       [
         'C2 今天到期',

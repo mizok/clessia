@@ -675,6 +675,9 @@ describe('AttendancePage', () => {
       ],
       [{ leave: '1', date: '12/3', start: '13:00', end: '14:30' }, null],
       [{ leave: '1' }, null],
+      // 時間格式壞掉（#2756 二讀）：不存在的時刻、不是時間的字 → 不預填
+      [{ leave: '1', date: '2026-12-03', start: '25:00', end: '14:30' }, null],
+      [{ leave: '1', date: '2026-12-03', start: '13:00', end: 'abc' }, null],
     ])('?leave=1 帶 %o → 表單預填 %o（格式不對就照舊）', async (query, want) => {
       createComponent(emptyResponse(), query);
       activeChild.set({ id: 'child-1', name: '測試孩子' });
