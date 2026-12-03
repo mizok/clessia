@@ -72,7 +72,7 @@
         class="order-2 m-0 min-w-0 flex-1 text-sm text-zinc-600 wide:order-none wide:flex-none"
         data-testid="ledger-hint"
       >
-        {{ ledgerHint() }}
+        {{ ledgerHint }}
       </p>
       <app-page-actions class="wide:order-3 wide:ml-auto">
         <!-- A6 `.btn--cta` 13px/600、padding 0 16；高度走 tbar-control（#1903）。
@@ -357,7 +357,7 @@
                     @if (chapter.outstanding !== null) {
                       · 待收 NT$ {{ chapter.outstanding | number }}
                     } @else if (chapter.received !== null) {
-                      · 收到 NT$ {{ chapter.received | number }}
+                      · 累計收到 NT$ {{ chapter.received | number }}
                     }
                   </span>
                 </summary>

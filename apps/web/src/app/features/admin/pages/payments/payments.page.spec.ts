@@ -552,7 +552,7 @@ describe('PaymentsPage', () => {
 
     it('色面頭條講待收與其中逾期，本月降到副行（#2621 C-01）', async () => {
       await render();
-      expect(text()).toContain('待收 NT$ 26,000， 其中逾期 NT$ 15,000。');
+      expect(text()).toContain('全部待收 NT$ 26,000， 其中逾期 NT$ 15,000。');
       expect(text()).toContain('10 月應收 NT$ 200,000，已收 NT$ 150,000，還差 NT$ 50,000');
       expect(text()).not.toContain('10 月應收 NT$ 200,000，已收 75%');
     });
@@ -561,7 +561,7 @@ describe('PaymentsPage', () => {
       invoices.summary.mockReturnValue(of(summary({ overdue: { count: 0, outstanding: 0 } })));
       component['loadSummary']();
       await render();
-      expect(text()).toContain('待收 NT$ 26,000。');
+      expect(text()).toContain('全部待收 NT$ 26,000。');
       expect(text()).not.toContain('其中逾期');
 
       invoices.summary.mockReturnValue(
@@ -600,14 +600,16 @@ describe('PaymentsPage', () => {
       expect(text()).toContain('4 張 · 待收 NT$ 15,000');
       expect(text()).toContain('7 天內到期');
       expect(text()).toContain('2 張 · 待收 NT$ 6,000');
-      // #2651：原本叫「未到期」，跟「7 天內到期」語意重疊（7 天內也是未到期）
-      expect(text()).toContain('7 天後到期');
+      // #2651：原本叫「未到期」，跟「7 天內到期」語意重疊；#2735 D：「7 天後到期」讀成第 7 天，改從 days+1 寫
+      expect(text()).toContain('8 天以上才到期');
+      expect(text()).not.toContain('7 天後到期');
       expect(text()).not.toContain('未到期');
       expect(text()).toContain('1 張 · 待收 NT$ 5,000');
       const paid = component['chapterList']().find((c) => c.key === 'paid');
       expect(paid?.count).toBe(17);
       // 已繳清章寫「收到」（後端加總的繳清淨收），不是「待收」
-      expect(text()).toContain('17 張 · 收到 NT$ 151,700');
+      // #2735 D：跟 17 張同母體（全部期間），寫「累計」才不會被當成本月實收
+      expect(text()).toContain('17 張 · 累計收到 NT$ 151,700');
       // 三章都是共用的摺疊摘要列（#1705）；箭頭由 .coll__sum::after 畫，不再用圖示
       expect(
         (fixture.nativeElement as HTMLElement).querySelectorAll(
@@ -1711,12 +1713,10 @@ describe('PaymentsPage', () => {
       expect(row.querySelector('[data-testid="last-contact"]')).toBeNull();
     });
 
-    it('灰工具列一行講口徑：待收含還沒到期的、N 天內到期含今天（H10）', async () => {
+    it('灰工具列一行講口徑：待收含還沒到期的；天數只在章名講，不寫第二種說法（H10、#2735 D）', async () => {
       await render();
       const hint = host().querySelector('[role="search"] [data-testid="ledger-hint"]')!;
-      expect(hint.textContent!.replace(/\s+/g, ' ').trim()).toBe(
-        '待收含還沒到期的帳單；7 天內到期含今天。',
-      );
+      expect(hint.textContent!.replace(/\s+/g, ' ').trim()).toBe('待收含還沒到期的帳單。');
     });
 
     it('手機：其他三章的摘要排在逾期章前面（N-11；桌機照 A6 排在後面）', async () => {

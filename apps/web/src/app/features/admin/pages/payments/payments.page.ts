@@ -219,18 +219,19 @@ export class PaymentsPage implements OnInit {
     return days === undefined ? '快到期' : `${days} 天內到期`;
   });
 
+  /**
+   * 還沒到期章（#2735 D）：dueSoon 是「今天 ～ 今天＋days」閉區間，這章從 days+1 天起。
+   * 以前叫「7 天後到期」，讀成「第 7 天到期」；口徑句又寫「7 天內到期含今天」，兩處各說各的。
+   * 天數只出現在兩個章名（7 天內到期／8 天以上才到期），互補。
+   * ponytail: 沒有到期日的帳單也在這章（筆數極少，不另開章）
+   */
   protected readonly notDueLabel = computed(() => {
     const days = this.summary()?.dueSoon.days;
-    return days === undefined ? '還早' : `${days} 天後到期`;
+    return days === undefined ? '還早' : `${days + 1} 天以上才到期`;
   });
 
-  /** #2651 H10：灰工具列那一行口徑。彙總還沒回來時不寫天數 */
-  protected readonly ledgerHint = computed(() => {
-    const days = this.summary()?.dueSoon.days;
-    return days === undefined
-      ? '待收含還沒到期的帳單。'
-      : `待收含還沒到期的帳單；${days} 天內到期含今天。`;
-  });
+  /** #2651 H10：灰工具列那一行口徑。天數交給章名講（#2735 D），這裡不再寫第二種說法 */
+  protected readonly ledgerHint = '待收含還沒到期的帳單。';
 
   /** 順序：全部 → 催繳三批（母體、快到期、逾期）→ 看帳本的兩種。用字跟章名（#2621 C-44） */
   protected readonly filterOptions = computed<{ label: string; value: ListFilter }[]>(() => [
@@ -416,7 +417,8 @@ export class PaymentsPage implements OnInit {
     const s = this.summary();
     if (!s) return null;
     if (s.outstanding <= 0) return { line1: '目前沒有待收的帳單。', line2: '' };
-    const total = `待收 NT$ ${s.outstanding.toLocaleString('en-US')}`;
+    // 「全部」（#2735 D）：副行是「12 月」、已繳清章是「累計」，三個金額各自寫範圍
+    const total = `全部待收 NT$ ${s.outstanding.toLocaleString('en-US')}`;
     if (s.overdue.outstanding <= 0) return { line1: `${total}。`, line2: '' };
     return {
       line1: `${total}，`,
