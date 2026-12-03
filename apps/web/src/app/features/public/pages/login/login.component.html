@@ -14,7 +14,22 @@
     }
   }
 
-  <app-login-buttons class="mt-6 text-zinc-900" />
+  <!--
+    分流在鍵上（#2735 login D）：第一次來的家長以前先被最顯眼的 LINE 鍵吸走，走完一趟授權才被說「還沒登記」；
+    「第一次使用？」排在分隔線下、字最小。桌機首屏的閱讀順序改成先分流、再按鍵。手機首屏不在這裡（#2685）。
+  -->
+  @if (providers().length > 0) {
+    <div class="login__route mt-4 flex flex-col gap-1 text-base leading-relaxed">
+      <p class="login__first-time m-0 text-zinc-800">
+        家長第一次使用：先點補習班櫃檯給你的專屬連結綁定，之後再從這裡登入。
+      </p>
+      @if (providers().length > 1) {
+        <p class="login__which m-0 text-zinc-700">已經綁定過：按你綁定時選的那一個。</p>
+      }
+    </div>
+  }
+
+  <app-login-buttons class="mt-6 text-zinc-900" [whichHint]="false" />
 
   <!--
     **不放連到 `/enrollment` 的連結**（#694）：那一頁是純佔位殼（`<main>` 內零互動元素），
@@ -28,12 +43,9 @@
   }
 
   @if (providers().length > 0) {
-    <div class="login__first-time mt-6 border-t border-zinc-200 pt-4">
-      <p class="m-0 text-sm leading-relaxed text-zinc-600">
-        第一次使用？請向補習班櫃檯索取專屬連結，點開後即可綁定 {{ providerNames() }}。
-      </p>
-      <p class="login__staff-hint mx-0 mb-0 mt-2 text-sm leading-relaxed text-zinc-600">
-        老師、行政第一次登入，請向管理者索取專屬連結。
+    <div class="mt-6 border-t border-zinc-200 pt-4">
+      <p class="login__staff-hint m-0 text-base leading-relaxed text-zinc-700">
+        老師、行政第一次使用：請向管理者索取專屬連結。
       </p>
     </div>
   }
