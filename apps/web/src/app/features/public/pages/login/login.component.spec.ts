@@ -349,7 +349,7 @@ describe('LoginComponent × 登入方式清單', () => {
     expect(buttons()).toEqual(['使用 LINE 登入']);
     // 「用 LINE 登入，不需要記密碼。」拿掉（使用者 11-03，R5）
     expect(text()).not.toContain('不需要記密碼');
-    expect(text()).toContain('點開後即可綁定 LINE。');
+    expect(text()).toContain('家長第一次使用：先點補習班櫃檯給你的專屬連結綁定');
     // 只有一顆時不用提醒「哪一個」
     expect(text()).not.toContain('請用你當初綁定的那一個登入');
     expect(text()).not.toContain('Google');
@@ -359,16 +359,35 @@ describe('LoginComponent × 登入方式清單', () => {
     const { buttons, text, el, signInWith } = render(['line', 'google']);
     expect(buttons()).toEqual(['使用 LINE 登入', '使用 Google 帳戶登入']);
     expect(text()).not.toContain('不需要記密碼');
-    expect(text()).toContain('點開後即可綁定 LINE 或 Google。');
+    expect(text()).toContain(
+      '家長第一次使用：先點補習班櫃檯給你的專屬連結綁定，之後再從這裡登入。',
+    );
 
     [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Google'))!.click();
     expect(signInWith).toHaveBeenCalledWith('google');
   });
 
-  it('兩顆時多一行「請用你當初綁定的那一個登入」；講的是「用哪一個」，不是登入說明（C-22 後續）', () => {
-    const { text } = render(['line', 'google']);
-    expect(text()).toContain('請用你當初綁定的那一個登入');
-    expect(text()).toContain('老師、行政第一次登入，請向管理者索取專屬連結');
+  // #2735 login D：第一次來的家長先被最顯眼的 LINE 鍵吸走 —— 分流移到鍵上，鍵下不再重講一次
+  it('分流在鍵上：家長第一次使用 → 已經綁定過（兩家時）→ 鍵 → 分隔線下老師行政；鍵下不重複「當初綁定」', () => {
+    const { el, text } = render(['line', 'google']);
+    const first = el.querySelector('.login__first-time')!;
+    const which = el.querySelector('.login__which')!;
+    const buttons = el.querySelector('app-login-buttons')!;
+    const staff = el.querySelector('.login__staff-hint')!;
+    const before = (a: Element, b: Element) =>
+      !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(first, buttons)).toBe(true);
+    expect(before(which, buttons)).toBe(true);
+    expect(before(buttons, staff)).toBe(true);
+    expect(which.textContent?.trim()).toBe('已經綁定過：按你綁定時選的那一個。');
+    expect(staff.textContent?.trim()).toBe('老師、行政第一次使用：請向管理者索取專屬連結。');
+    expect(text()).not.toContain('請用你當初綁定的那一個登入');
+  });
+
+  it('只有一家：不寫「已經綁定過」（沒得選）', () => {
+    const { el } = render(['line']);
+    expect(el.querySelector('.login__first-time')).not.toBeNull();
+    expect(el.querySelector('.login__which')).toBeNull();
   });
 
   it('不再有手機彈窗（A6 稿沒畫）：頁面裡沒有 popover、沒有 #login-sheet', () => {
@@ -397,8 +416,8 @@ describe('LoginComponent × 登入方式清單', () => {
     const { buttons, el, text } = render(['line', 'google']);
     expect(buttons()).toEqual(['使用 LINE 登入']);
     expect(el.querySelector('.login__google-in-line')?.tagName).toBe('A');
-    // #2679：Google 那顆是外開連結，仍是一個選項 —— 綁 Google 的家長最需要這一句
-    expect(text()).toContain('請用你當初綁定的那一個登入');
+    // #2679：Google 那顆是外開連結，仍是一個選項 —— 綁 Google 的家長最需要這一句（#2735 起在鍵上的分流）
+    expect(text()).toContain('已經綁定過：按你綁定時選的那一個。');
   });
 
   it('#2679 錯誤訊息「改按」的鍵名就是畫面上那顆鍵的字（一般瀏覽器、LINE 內各一）', () => {
