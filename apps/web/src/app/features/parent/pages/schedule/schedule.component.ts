@@ -58,7 +58,12 @@ import {
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 
-const CHANGE_KIND_LABEL = { reschedule: '調課', substitute: '代課', cancellation: '停課' } as const;
+const CHANGE_KIND_LABEL = {
+  reschedule: '調課',
+  substitute: '代課',
+  cancellation: '停課',
+  uncancel: '恢復上課',
+} as const;
 
 /**
  * 家長端課表（A6 p-schedule.html，#1314）。資料全來自既有 `GET /api/me/sessions`（範圍、轉班防線、
