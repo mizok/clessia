@@ -9,7 +9,7 @@
     @if (childName(); as name) {
       {{ name }}
       @if (status()?.title; as line) {
-        <br /><span data-testid="status-title">{{ line }}</span>
+        <br />{{ line }}
       }
     } @else {
       {{ page().label }}
@@ -17,17 +17,16 @@
   </ng-container>
   <ng-container openSub>
     @if (status(); as st) {
-      <span data-testid="status-sub"
-        >{{ st.sub }}
-        @if (st.call; as c) {
-          {{ c.lead }}{{ c.campus }}
-          <a
-            class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px] wide:min-h-0"
-            [href]="'tel:' + c.phone"
-            >{{ c.phone }}</a
-          >
-        }
-      </span>
+      <!-- 字直接進 page-open 的 <p>，不再包一層（A6 稿是 h1／p 直接放字，compare 會數成多一個 part） -->
+      {{ st.sub }}
+      @if (st.call; as c) {
+        {{ c.lead }}{{ c.campus }}
+        <a
+          class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px] wide:min-h-0"
+          [href]="'tel:' + c.phone"
+          >{{ c.phone }}</a
+        >
+      }
     }
   </ng-container>
 </app-page-open>

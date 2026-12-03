@@ -570,6 +570,13 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
   // ── #2735 重做（規格 kb/wiki/specs/parent/dashboard.md）：接線測試；狀態文案的表格測在 dashboard.util.spec ──
 
   const text = (sel: string) => el().querySelector(sel)?.textContent?.replace(/\s+/g, ' ').trim();
+  /** h1 第二行（名字之後）；沒有第二行 → undefined */
+  const statusTitle = () =>
+    el().querySelector('h1')?.innerHTML.includes('<br')
+      ? text('h1')!.replace(/^林子晴\s*/, '')
+      : undefined;
+  /** 色面副行：page-open 的 <p> */
+  const statusSub = () => text('app-page-open h1 + p');
   const openDetail = (d: unknown) => {
     (el().querySelector('dialog') as HTMLDialogElement).showModal = vi.fn();
     (fixture.componentInstance as unknown as { open: (d: unknown) => void }).open(d);
@@ -583,15 +590,15 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
         create({
           sessions: () => of({ data: [ses(TODAY, { campusPhone: '02-2930-1234' })] }),
         });
-        expect(text('[data-testid="status-title"]')).toBe('還沒到，17:00 有課。');
+        expect(statusTitle()).toBe('還沒到，17:00 有課。');
         clockNow = Date.parse('2026-10-22T09:20:00Z'); // 台北 17:20
         vi.advanceTimersByTime(60_000);
         fixture.detectChanges();
-        expect(text('[data-testid="status-title"]')).toBe('還沒到班。');
-        expect(text('[data-testid="status-sub"]')).toBe(
+        expect(statusTitle()).toBe('還沒到班。');
+        expect(statusSub()).toBe(
           '17:00 的課已經開始，還沒有到班紀錄。 打給中正校 02-2930-1234',
         );
-        expect(el().querySelector('[data-testid="status-sub"] a')?.getAttribute('href')).toBe(
+        expect(el().querySelector('app-page-open h1 + p a')?.getAttribute('href')).toBe(
           'tel:02-2930-1234',
         );
       } finally {
@@ -601,15 +608,15 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
 
     it('A10 課表讀不到：h1 只寫名字，副行說沒有讀到', () => {
       create({ sessionsFail: true });
-      expect(el().querySelector('[data-testid="status-title"]')).toBeNull();
+      expect(statusTitle()).toBeUndefined();
       expect(text('h1')).toBe('林子晴');
-      expect(text('[data-testid="status-sub"]')).toBe('今天的課沒有讀到。');
+      expect(statusSub()).toBe('今天的課沒有讀到。');
     });
 
     it('A11 到班讀不到：不說還沒到，說沒有讀到到班紀錄', () => {
       create({ checkinFail: true });
-      expect(text('[data-testid="status-title"]')).toBe('17:00 有課。');
-      expect(text('[data-testid="status-sub"]')).toBe('沒有讀到到班紀錄，可能是連線問題。');
+      expect(statusTitle()).toBe('17:00 有課。');
+      expect(statusSub()).toBe('沒有讀到到班紀錄，可能是連線問題。');
     });
   });
 
@@ -878,13 +885,13 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
   describe('沒課的孩子（C-36、C-41）', () => {
     it('兩週沒課、沒報名 → 色面「目前沒有報名的課」，空節收成一行「想幫 X 報名？」', () => {
       create({ sessions: () => of({ data: [] }), logs: [] });
-      expect(text('[data-testid="status-title"]')).toBe('目前沒有報名的課。');
+      expect(statusTitle()).toBe('目前沒有報名的課。');
       expect(text('.dashboard__quiet')).toBe('想幫林子晴報名？看課程');
     });
 
     it('有報名只是兩週沒課 → 今天沒有課，空節合成一行', () => {
       create({ sessions: () => of({ data: [] }), catalog: [{ classId: 'c1', enrolled: true }] });
-      expect(text('[data-testid="status-title"]')).toBe('今天沒有課。');
+      expect(statusTitle()).toBe('今天沒有課。');
       expect(text('.dashboard__quiet')).toBe(
         '接下來兩週沒有課，最近一週也沒有考試。看課表看全部成績',
       );
