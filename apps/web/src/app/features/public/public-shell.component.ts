@@ -6,6 +6,7 @@ import { filter, map, startWith } from 'rxjs';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { FlowFieldComponent } from '@shared/components/flow-field/flow-field.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
+import { enterOverlay } from '@shared/utils/overlay-enter.util';
 import { PublicFormsService } from './pages/application-form/public-forms.service';
 import { AuthProvidersService } from '@core/auth-providers.service';
 import { LoginButtonsComponent } from './pages/login/login-buttons.component';
@@ -106,8 +107,12 @@ export class PublicShellComponent {
    * 沒有動畫（測試環境、瀏覽器不支援）＝陣列空，立刻拆。拆掉是為了下次開重新渲染（送出中、錯誤字歸零）
    */
   protected onSheetToggle(event: Event): void {
-    if ((event as ToggleEvent).newState !== 'closed') return;
     const el = event.target as HTMLElement;
+    if ((event as ToggleEvent).newState === 'open') {
+      enterOverlay(el);
+      return;
+    }
+    el.classList.remove('overlay-motion--in');
     void Promise.all(
       (el.getAnimations?.() ?? []).map((a) => a.finished.catch(() => undefined)),
     ).then(() => {
@@ -136,15 +141,16 @@ export class PublicShellComponent {
   protected readonly pushedState = { publicForm: true };
 
   constructor() {
-    inject(PublicFormsService)
-      .org()
-      .then(
-        ({ name }) => this.orgName.set(name),
-        () => undefined,
-      );
+    const forms = inject(PublicFormsService);
+    forms.org().then(
+      ({ name }) => this.orgName.set(name),
+      () => undefined,
+    );
     const mq = matchMedia('(max-width: 1024px)');
     const sync = () => this.isMobile.set(mq.matches);
     sync();
+    // 手機上點試聽／報名是整面滑過去：表單要的課程目錄先抓好，滑到時就是表單，不是「載入中…」（擁有者 12-04）
+    if (mq.matches) forms.catalog().catch(() => undefined);
     mq.addEventListener('change', sync);
     inject(DestroyRef).onDestroy(() => mq.removeEventListener('change', sync));
   }

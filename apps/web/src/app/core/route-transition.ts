@@ -43,6 +43,20 @@ export function samePage(
   );
 }
 
+/**
+ * 路由 `data` 上的記號：這個殼層在窄螢幕（≤1024）自己有換頁轉場，換頁 VT 不再疊一層。
+ * 目前只有公開頁殼層 —— 手機上點「登入／試聽申請／我要報名」是整條軌道從品牌面滑到白面；
+ * VT 同時把整頁凍成快照再交叉淡化，兩段動畫打架（擁有者 12-04 錄幀：字疊影、白面閃一下舊頁）。
+ * 桌機兩面並排不滑，照常走 VT（白面內容同層淡入）。
+ */
+export const NARROW_OWN_TRANSITION = 'narrowOwnTransition';
+export const NARROW_QUERY = '(max-width: 1024px)';
+
+function ownsNarrowTransition(snapshot: ActivatedRouteSnapshot | null | undefined): boolean {
+  for (let r = snapshot; r; r = r.firstChild) if (r.data?.[NARROW_OWN_TRANSITION]) return true;
+  return false;
+}
+
 export function routeDirection(fromDepth: number, toDepth: number): RouteDirection {
   if (toDepth > fromDepth) return 'forward';
   if (toDepth < fromDepth) return 'back';
@@ -56,13 +70,18 @@ export function routeDirection(fromDepth: number, toDepth: number): RouteDirecti
  * - **只改 hash**（課表「全部異動」的 `#changes`）：也 `skipTransition()`。面板自己有進退場（#1634）；
  *   換頁 VT 會在面板動到一半時把整頁凍成快照、再把內容區淡進來 —— 看起來是外框瞬間出現、
  *   內容慢慢變實（#2292，使用者 11-05 錄影）。
+ * - **窄螢幕、前後都在自己有轉場的殼層裡**（`NARROW_OWN_TRANSITION`）：也 `skipTransition()`。
  * - 其餘情況：把方向寫到 `<html>`，transition 結束後拿掉。
  *
  * 用 data 屬性而不是 VT types（`:active-view-transition-type()`）：Safari 18.0–18.1
  * 有 VT 但沒有 types；屬性在所有支援 VT 的瀏覽器上都成立。
  */
 export function onRouteViewTransition({ transition, from, to }: ViewTransitionInfo): void {
-  if (samePage(from, to) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (
+    samePage(from, to) ||
+    matchMedia('(prefers-reduced-motion: reduce)').matches ||
+    (ownsNarrowTransition(from) && ownsNarrowTransition(to) && matchMedia(NARROW_QUERY).matches)
+  ) {
     transition.skipTransition();
     return;
   }

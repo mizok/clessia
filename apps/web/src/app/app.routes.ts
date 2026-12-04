@@ -4,6 +4,7 @@ import { roleGuard } from '@core/role.guard';
 import { permissionGuard } from '@core/permission.guard';
 import { guestGuard } from '@core/guest.guard';
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
+import { NARROW_OWN_TRANSITION } from '@core/route-transition';
 import { joinRedirectGuard } from '@features/public/pages/join/join.guard';
 import { formPageLeaveGuard } from '@shared/utils/form-page-leave.guard';
 
@@ -33,6 +34,8 @@ export const routes: Routes = [
     path: '',
     loadComponent: () =>
       import('@features/public/public-shell.component').then((m) => m.PublicShellComponent),
+    // 手機上換頁是殼層自己的兩面滑動，換頁 VT 不疊（core/route-transition.ts）
+    data: { [NARROW_OWN_TRANSITION]: true },
     children: [
       {
         path: RoutesCatalog.PUBLIC_LOGIN.relativePath,

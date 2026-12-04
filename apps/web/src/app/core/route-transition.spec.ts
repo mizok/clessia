@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActivatedRouteSnapshot, ViewTransitionInfo } from '@angular/router';
 import {
+  NARROW_OWN_TRANSITION,
+  NARROW_QUERY,
   ROUTE_DIR_ATTR,
   onRouteViewTransition,
   routeDirection,
@@ -115,5 +117,40 @@ describe('onRouteViewTransition', () => {
     onRouteViewTransition(t.info);
     expect(t.transition.skipTransition).toHaveBeenCalled();
     expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
+  });
+
+  describe('公開頁殼層（手機是兩面滑動，擁有者 12-04）', () => {
+    /** 殼層那一層帶記號：根 → 殼層（'' 帶 data）→ 頁 */
+    function inShell(page: string): ActivatedRouteSnapshot {
+      const pageSnap = { url: [{ path: page }], firstChild: null, data: {} };
+      const shell = { url: [], firstChild: pageSnap, data: { [NARROW_OWN_TRANSITION]: true } };
+      return { url: [], firstChild: shell, data: {} } as unknown as ActivatedRouteSnapshot;
+    }
+    function stubNarrow(narrow: boolean) {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: narrow && q === NARROW_QUERY }));
+    }
+
+    it('手機上登入 → 試聽申請：跳過換頁 VT（殼層自己滑）', () => {
+      stubNarrow(true);
+      const t = info(inShell('login'), inShell('trial'));
+      onRouteViewTransition(t.info);
+      expect(t.transition.skipTransition).toHaveBeenCalled();
+      expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
+    });
+
+    it('桌機上同樣換頁：照常走 VT（白面內容同層淡入）', () => {
+      stubNarrow(false);
+      const t = info(inShell('login'), inShell('trial'));
+      onRouteViewTransition(t.info);
+      expect(t.transition.skipTransition).not.toHaveBeenCalled();
+      expect(document.documentElement.getAttribute(ROUTE_DIR_ATTR)).toBe('lateral');
+    });
+
+    it('手機上從公開頁換到後台：只有一邊在殼層裡，照常走 VT', () => {
+      stubNarrow(true);
+      const t = info(inShell('login'), snap(['admin'], ['students']));
+      onRouteViewTransition(t.info);
+      expect(t.transition.skipTransition).not.toHaveBeenCalled();
+    });
   });
 });

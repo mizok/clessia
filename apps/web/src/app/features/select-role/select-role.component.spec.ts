@@ -90,6 +90,19 @@ describe('SelectRoleComponent（薄殼 + 動態載入的彈窗）', () => {
     expect(pickerEl()).toBeTruthy();
   });
 
+  // 擁有者 12-04 iPhone：一開彈窗第一個身分就亮一圈框，看起來像預選了
+  it('開窗後焦點在彈窗本身，不在第一個身分', async () => {
+    await setup();
+    // PrimeNG 的 focusOnShow 在進場結束才搶焦點：等過進場再看
+    await new Promise((r) => setTimeout(r, 300));
+
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(document.activeElement).toBe(dialog);
+    expect(document.activeElement?.textContent?.trim()).not.toBe(
+      dialog?.querySelector('button')?.textContent?.trim(),
+    );
+  });
+
   /**
    * 沒選角色就沒有下一步。Esc 若能關掉，使用者會落在一個只剩品牌底、
    * 什麼都不能做的空白頁上。

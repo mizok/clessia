@@ -220,6 +220,40 @@ describe('PublicShellComponent', () => {
       expect(sheet.querySelector('app-login-buttons')).not.toBeNull();
     });
 
+    // 擁有者 12-04 iPhone：一開面板 LINE 鈕就亮一圈框，看起來像被選了
+    it('開面板（toggle open）：焦點在面板本身，不在 LINE 鈕', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      openSheet(h);
+      const sheet = aside(h).querySelector<HTMLElement>('[popover]')!;
+      sheet.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open' }));
+      expect(document.activeElement).toBe(sheet);
+      expect(document.activeElement?.textContent).not.toBe(
+        sheet.querySelector('app-login-buttons button')?.textContent,
+      );
+    });
+
+    // 擁有者 12-04 iPhone「沒有進場動畫」：開了先停在起點，畫面順了才起跑；關了回到起點，下次開重來
+    it('開：畫面順兩格後才起跑；關：回到起點', async () => {
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+      const h = await setup(true);
+      await h.go('/login');
+      openSheet(h);
+      const sheet = aside(h).querySelector<HTMLElement>('[popover]')!;
+      const started = () => sheet.classList.contains('overlay-motion--in');
+      sheet.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open' }));
+      expect(started()).toBe(false);
+      // 佇列裡也可能有 Angular 自己排的格：每格把當下排著的全部送出
+      const frame = (t: number) => frames.splice(0).forEach((cb) => cb(t));
+      const t0 = performance.now();
+      frame(t0 + 16);
+      frame(t0 + 33);
+      expect(started()).toBe(true);
+      toggleSheet(h, 'closed');
+      expect(started()).toBe(false);
+    });
+
     it('點「登入」開面板後：LINE 鍵與「第一次使用」一行', async () => {
       const h = await setup(true);
       await h.go('/login');
@@ -301,6 +335,24 @@ describe('PublicShellComponent', () => {
       await Promise.resolve();
       h.fixture.detectChanges();
       expect(aside(h).textContent).toContain(`© ${year} Demo 補習班`);
+    });
+  });
+
+  // 擁有者 12-04：手機點「試聽申請」先「載入中…」再整塊跳出表單 —— 殼層一掛載就先抓表單要的課程目錄
+  describe('手機先抓課程目錄', () => {
+    const catalogReqs = () =>
+      TestBed.inject(HttpTestingController).match((r) => r.url.endsWith('/api/public/catalog'));
+
+    it('手機：一進公開頁就抓一次', async () => {
+      const { go } = await setup(true);
+      await go('/login');
+      expect(catalogReqs().length).toBe(1);
+    });
+
+    it('桌機：不先抓（表單就在右邊，自己載）', async () => {
+      const { go } = await setup(false);
+      await go('/login');
+      expect(catalogReqs().length).toBe(0);
     });
   });
 
