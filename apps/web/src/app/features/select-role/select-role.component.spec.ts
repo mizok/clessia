@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { providePrimeNG } from 'primeng/config';
+import { DialogService } from 'primeng/dynamicdialog';
 
 import { AuthService, type UserRole } from '@core/auth.service';
 import { SelectRoleComponent } from './select-role.component';
@@ -91,6 +92,26 @@ describe('SelectRoleComponent（薄殼 + 動態載入的彈窗）', () => {
   });
 
   // 擁有者 12-04 iPhone：一開彈窗第一個身分就亮一圈框，看起來像預選了
+  // 審核席 #2790：拿掉這兩項，上面那條不一定紅（jsdom 沒有進場動畫，PrimeNG 搶焦點的時機跟實機不同）—— 直接守開窗設定
+  describe('開窗設定（擁有者 12-04 iPhone）', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    async function openConfig() {
+      const open = vi.spyOn(DialogService.prototype, 'open');
+      await setup();
+      expect(open).toHaveBeenCalledTimes(1);
+      return open.mock.calls[0][1];
+    }
+
+    it('PrimeNG 不自己把焦點放到第一個身分（那就是「第一顆鈕亮框」）', async () => {
+      expect((await openConfig()).focusOnShow).toBe(false);
+    });
+
+    it('掛延後進場：停在起點、畫面順了才起跑（沒有它就直接跳出來）', async () => {
+      expect((await openConfig()).styleClass?.split(' ')).toContain('overlay-motion--deferred');
+    });
+  });
+
   it('開窗後焦點在彈窗本身，不在第一個身分', async () => {
     await setup();
     // PrimeNG 的 focusOnShow 在進場結束才搶焦點：等過進場再看

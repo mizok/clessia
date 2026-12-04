@@ -8,6 +8,7 @@ import { AuthService, type UserRole } from '@core/auth.service';
 
 import { routes } from './app.routes';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
+import { NARROW_OWN_TRANSITION } from '@core/route-transition';
 
 /**
  * 選單項目必須真的打得開。
@@ -248,5 +249,24 @@ describe('app.routes —— /select-role 的可達性', () => {
     await router.navigateByUrl('/select-role');
 
     expect(router.url).toBe('/select-role');
+  });
+});
+
+// 擁有者 12-04：手機上公開頁換頁是殼層自己的兩面滑動，換頁 VT 不疊（core/route-transition.ts 讀這個旗標）。
+// route-transition.spec 用的是造的路由；這裡守真的路由表有掛。
+describe('公開頁殼層（手機換頁不疊 VT）', () => {
+  const shell = routes.find((r) =>
+    r.children?.some((c) => c.path === RoutesCatalog.PUBLIC_LOGIN.relativePath),
+  );
+
+  it('登入、試聽申請、我要報名掛在同一個殼層下', () => {
+    const children = shell?.children?.map((c) => c.path);
+    expect(children).toContain(RoutesCatalog.PUBLIC_LOGIN.relativePath);
+    expect(children).toContain(RoutesCatalog.PUBLIC_TRIAL.relativePath);
+    expect(children).toContain(RoutesCatalog.PUBLIC_ENROLLMENT.relativePath);
+  });
+
+  it('殼層帶「窄螢幕自己有轉場」的旗標', () => {
+    expect(shell?.data?.[NARROW_OWN_TRANSITION]).toBe(true);
   });
 });
