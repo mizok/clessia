@@ -127,6 +127,26 @@ export interface MakeupCandidate {
   endTime: string;
 }
 
+/**
+ * 老師端課務異動（`/api/teacher/session-changes`，老師課表重做 ⑥）：管理端那份＋老師才要的欄位。
+ * 代誰、交給誰、原時段都讀欄位，**不解析 `summary`**。
+ */
+export interface TeacherSessionChange extends ChangeLogEntry {
+  readonly sessionEndTime: string | null;
+  /** 代課列：in＝我代別人、out＝我交給別人；同班別位老師之間 null */
+  readonly substituteDirection: 'in' | 'out' | null;
+  /** out 且是這堂最新那筆代課：這堂現在的上課老師 */
+  readonly handedTo: string | null;
+  /** 代課列：這堂原本的老師 */
+  readonly originalTeacherName: string | null;
+  /** 調課（日期＋時間）、改時間（只有時間）的原值 */
+  readonly fromDate: string | null;
+  readonly fromStartTime: string | null;
+  readonly fromEndTime: string | null;
+  /** 補課：被補的那堂的日期 */
+  readonly makeupForDate: string | null;
+}
+
 export interface ChangeLogEntry {
   id: string;
   sessionId: string;
@@ -373,10 +393,10 @@ export class SessionsService {
    * 老師自己的課務異動（#1488）。範圍由後端依本人身分決定，不傳 teacherId；
    * 掛在 `/api/teacher`，不是 `/api/sessions`（那邊是 ADMIN_ONLY）。
    */
-  listMyChanges(from: string, to: string): Observable<{ data: ChangeLogEntry[] }> {
-    return this.http.get<{ data: ChangeLogEntry[] }>(
+  listMyChanges(from: string, to: string): Observable<{ data: TeacherSessionChange[] }> {
+    return this.http.get<{ data: TeacherSessionChange[] }>(
       `${environment.apiUrl}/api/teacher/session-changes`,
-      { params: { from, to } },
+      { params: { from, to, pageSize: 100 } },
     );
   }
 
