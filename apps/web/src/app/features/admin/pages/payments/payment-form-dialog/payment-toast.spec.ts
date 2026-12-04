@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of } from 'rxjs';
+import { isObservable, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { InvoicesService } from '@core/invoices.service';
@@ -33,7 +33,7 @@ describe('paymentToastDetail（#1778）', () => {
         activatedEnrollments: [row('林小華', '國二數學 B')],
         completedRequests: [],
       }),
-    ).toBe('收款 1,000 元 · 林小華（國二數學 B）轉為正式');
+    ).toBe('收款 1,000 元 · 林小華（國二數學 B）可以開始上課了');
   });
 
   it('一次繳清：轉正式＋申請完成；一張帳單多個報名全部列出', () => {
@@ -42,7 +42,9 @@ describe('paymentToastDetail（#1778）', () => {
         activatedEnrollments: [row('林小華', '國二數學 B'), row('林小華', '國二英文 A')],
         completedRequests: [row('林小華', '國二數學 B')],
       }),
-    ).toBe('收款 7,200 元 · 林小華（國二數學 B）、林小華（國二英文 A）轉為正式 · 報名申請已完成');
+    ).toBe(
+      '收款 7,200 元 · 林小華（國二數學 B）、林小華（國二英文 A）可以開始上課了 · 家長的報名申請處理完了',
+    );
   });
 
   it('之前已轉正式、這次繳清：只寫申請完成', () => {
@@ -51,13 +53,13 @@ describe('paymentToastDetail（#1778）', () => {
         activatedEnrollments: [],
         completedRequests: [row('林小華', '國二數學 B')],
       }),
-    ).toBe('收款 2,600 元 · 報名申請已完成');
+    ).toBe('收款 2,600 元 · 家長的報名申請處理完了');
   });
 });
 
 describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-46）', () => {
   async function mountSaved(res: object, kind: 'payment' | 'refund' = 'payment') {
-    const recordPayment = vi.fn().mockReturnValue(of(res));
+    const recordPayment = vi.fn().mockReturnValue(isObservable(res) ? res : of(res));
     const add = vi.fn();
     const close = vi.fn();
     await TestBed.configureTestingModule({
@@ -145,7 +147,7 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     const { add, close, el, button } = await mountSaved(res);
     expect(el.querySelector('h2')?.textContent?.trim()).toBe('已收 3,600 元');
     expect(el.querySelector('[data-testid="payment-result"]')?.textContent?.trim()).toBe(
-      '林小華（國二數學 B）轉為正式 · 報名申請已完成',
+      '林小華（國二數學 B）可以開始上課了 · 家長的報名申請處理完了',
     );
     expect(button('列印收據')).toBeTruthy();
     expect(button('取消')).toBeUndefined();
@@ -153,10 +155,10 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     expect(close).not.toHaveBeenCalled();
   });
 
-  it('部分收款：內文寫這張還差多少', async () => {
+  it('部分收款：內文寫這張尚欠多少', async () => {
     const { el } = await mountSaved({ data: paid(1800) });
     expect(el.querySelector('[data-testid="payment-result"]')?.textContent?.trim()).toBe(
-      '這張還差 1,800 元',
+      '這張尚欠 1,800 元',
     );
   });
 
@@ -175,6 +177,18 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     expect(open).toHaveBeenCalledOnce();
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '無法開啟列印視窗' }));
     open.mockRestore();
+  });
+
+  // J9／X3：收款沒有冪等鍵，回應遺失時可能已經記上了 —— 不准叫人再按一次（批次那支在 batch spec）
+  it('單張收款沒有回應（status 0）：toast「沒有連上伺服器」、請他先看收款記錄，不寫再試；對話框不關', async () => {
+    const { add, close } = await mountSaved(throwError(() => ({ status: 0 })));
+    expect(add).toHaveBeenCalledTimes(1);
+    const toast = add.mock.calls[0]![0] as { summary: string; detail: string };
+    expect(`${toast.summary}，${toast.detail}`).toBe(
+      '沒有連上伺服器，這筆可能已經記上了。關掉這個視窗，看那張帳單的收款記錄再決定。',
+    );
+    expect(toast.detail).not.toMatch(/再試|再按一次|稍後/);
+    expect(close).not.toHaveBeenCalled();
   });
 
   it('退費照舊：toast 後直接關', async () => {

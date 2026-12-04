@@ -32,6 +32,26 @@ export function isOverdue(invoice: Invoice, today: string): boolean {
   return invoice.dueDate < today;
 }
 
+/**
+ * 收款寫入失敗的 toast（J9）。**沒有回應**（斷線、逾時：`status` 0）時伺服器可能已經記上了 ——
+ * 收款 API 沒有冪等鍵，叫人「再按一次」會重複收款，所以請他先看收款記錄
+ */
+export function paymentWriteFailedToast(err: { status?: number; error?: { error?: string } }) {
+  if (!err.status) {
+    return {
+      severity: 'error',
+      summary: '沒有連上伺服器',
+      detail: '這筆可能已經記上了。關掉這個視窗，看那張帳單的收款記錄再決定。',
+      life: 10_000,
+    };
+  }
+  return {
+    severity: 'error',
+    summary: '記錄失敗',
+    detail: err.error?.error || `伺服器回了錯誤（${err.status}）`,
+  };
+}
+
 /** 還欠多少。溢繳（收的比應繳多）回負數 —— 夾成 0 會讓「該退多少」看不見 */
 export function outstanding(invoice: Invoice): number {
   // 作廢單不欠（#898）—— 淨額歸零才能作廢，但 total 還在，不擋的話會算成欠全額

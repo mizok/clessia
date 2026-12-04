@@ -192,7 +192,7 @@ export class UninvoicedDialogComponent {
     };
     this.dialogService
       .open(ConfirmDialogComponent, {
-        header: '全部開帳？',
+        header: '全部開帳單？',
         width: 'var(--dlg-w-md)',
         modal: true,
         showHeader: false,

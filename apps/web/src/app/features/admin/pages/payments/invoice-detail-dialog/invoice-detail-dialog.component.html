@@ -70,7 +70,11 @@
         INVOICE_STATUS_LABELS[invoice().status]
       }}</app-status-dot>
       @if (overdue()) {
-        <app-status-dot tone="overdue">逾期</app-status-dot>
+        <app-status-dot tone="overdue">逾期 {{ overdueDays() }} 天</app-status-dot>
+      }
+      @if ((invoice().campusCount ?? 0) >= 2) {
+        <!-- D12：跨校帳單在它沾到的每一校都列、金額各算一次 -->
+        <app-status-dot tone="inactive">跨校</app-status-dot>
       }
     </div>
 
@@ -447,7 +451,15 @@
       }
     } @else {
       <p-button label="關閉" [text]="true" severity="secondary" (onClick)="close()" />
-      @if (!isVoided()) {
+      <!-- 底部主鈕依狀態（D10）：未繳清記錄收款、已繳清列印收據；多退（補習班欠家長）與作廢沒有主鈕 -->
+      @if (invoice().status === 'paid' && receiptNo() !== null) {
+        <p-button
+          label="列印收據"
+          icon="pi pi-print"
+          data-testid="invoice-print-receipt"
+          (onClick)="printReceipt()"
+        />
+      } @else if (invoice().status === 'unpaid' || invoice().status === 'partial') {
         <p-button
           label="記錄收款"
           icon="pi pi-plus"

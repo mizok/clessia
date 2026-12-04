@@ -1,28 +1,37 @@
 <!--
-  A6 版（#991）：色面 → 灰工具列（搜尋、篩選、新增）→ 帳單表格。
-  換版不換資料：A6 稿的「依狀態分章」「十月應收／已收長條」「列上提醒／收款鈕」要的資料這頁沒有
-  （列表是伺服器分頁、沒有彙總 API、沒有上次提醒日），表格與分頁不動、只換外框。
+  帳務（#2735 第三頁重做）：色面（目前待收／本月開出已收幾成）→ 灰工具列 → 待辦一行 → 逾期章（攤開）→
+  三條摘要列 → 作廢腳註。每個狀態的畫面與逐字文案見 kb/wiki/specs/admin/finance/payments.md ③。
 -->
 <app-page-open>
   <ng-container openTitle>
-    @if (bandTitle(); as t) {
-      {{ t.line1 }}
-      @if (t.line2) {
-        <br />{{ t.line2 }}
-      }
-    } @else {
-      {{ page().label }}
+    @let t = bandTitle();
+    {{ t.line1 }}
+    @if (t.line2) {
+      <br class="max-wide:hidden" />{{ t.line2 }}
     }
   </ng-container>
-  <!-- 副行＝本月（#2621 C-01：頭條改講待收，本月應收降到這裡；手機也看得到）。summary 晚到時色面長高由 appHeightFollow 滑過去 -->
-  <ng-container openSub>{{ monthLine() }}</ng-container>
-  @if (summary(); as s) {
-    @if (s.month.billed > 0) {
+  <!-- 副行＝本月開出（B）。summary 讀不到時這裡是全頁唯一一顆重打 summary 的鈕（B-x） -->
+  <ng-container openSub>
+    @if (summaryFailed()) {
+      可能是連線問題。<button
+        type="button"
+        class="ml-1 inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 font-semibold text-band-ink underline underline-offset-2 wide:min-h-0"
+        data-testid="summary-retry"
+        (click)="loadSummary()"
+      >
+        重試
+      </button>
+    } @else {
+      {{ monthLine() }}
+    }
+  </ng-container>
+  @if (sum(); as s) {
+    @if (s.month.billed > 0 && !neverBilled()) {
       <!-- 長條只在桌機（A6）；數字已在副行，長條下不再重複 -->
       <div
         class="mt-6 hidden max-w-[760px] wide:block"
         role="img"
-        [attr.aria-label]="monthLabel() + '已收 ' + receivedPct() + '%'"
+        [attr.aria-label]="monthLabel() + '開出的已收 ' + receivedPct() + '%'"
       >
         <div
           class="flex h-3.5 overflow-hidden rounded-full [box-shadow:inset_0_0_0_1.5px_var(--band-rule)]"
@@ -40,12 +49,13 @@
     role="search"
     aria-label="帳單搜尋與篩選"
   >
-    <!-- A6 單列：搜尋｜篩選｜（右）開立帳單、匯出、⋯。手機同一列放搜尋＋匯出＋⋯，「篩選」換到下一行 -->
+    <!-- A6 單列：搜尋｜篩選｜（右）開立帳單、匯出、⋯。手機搜尋獨佔一列，其餘在第二列（D7） -->
     <div class="flex w-full flex-wrap items-center gap-2 wide:contents">
       <div class="clessia-filter-search min-w-0 flex-1 wide:w-80 wide:flex-none">
         <p-iconfield iconPosition="left">
           <p-inputicon styleClass="pi pi-search" />
           <input
+            #searchBox
             type="search"
             pInputText
             placeholder="找學生、家長或帳單編號"
@@ -67,14 +77,8 @@
         (click)="filterPanel.toggle($event)"
         controls="payments-filters"
       />
-      <!-- #2651 H10：口徑一行（PRODUCT.md：不另開說明區塊、不加說明鈕）。手機落在「篩選」旁邊，不多佔一列 -->
-      <p
-        class="order-2 m-0 min-w-0 flex-1 text-sm text-zinc-600 wide:order-none wide:flex-none"
-        data-testid="ledger-hint"
-      >
-        {{ ledgerHint }}
-      </p>
-      <app-page-actions class="wide:order-3 wide:ml-auto">
+      <!-- 手機：搜尋獨佔第一列（D7），開立帳單／匯出／操作紀錄跟「篩選」同在第二列右邊 -->
+      <app-page-actions class="order-2 ml-auto wide:order-3">
         <!-- A6 `.btn--cta` 13px/600、padding 0 16；高度走 tbar-control（#1903）。
              #2621 C-47：手機不再有底部托盤（它蓋住最後一列的「收款」），這顆在手機縮成方鈕留在工具列 -->
         <button
@@ -262,54 +266,84 @@
   <!-- 提示直接連到修法（kb/wiki/architecture/admin-todo-alerts.md 的共用元件）—— 不是一個死路的數字 -->
   <!-- 提示是資料回來才出現的：滑出來，不是一下把整個清單往下推（#1859） -->
   <div appHeightFollow appHeightFollowGrow>
-    <app-todo-banner class="block" [count]="uninvoicedCount()" (action)="openUninvoiced()">
-      有
-      <strong [appValueArrive]="uninvoicedCount()">{{ uninvoicedCount() }}</strong>
-      筆生效中的報名還沒開過帳單
+    <app-todo-banner class="block" [count]="uninvoicedShown()" (action)="openUninvoiced()">
+      <strong [appValueArrive]="uninvoicedShown()">{{ uninvoicedShown() }}</strong>
+      筆報名還沒開第一張帳單
     </app-todo-banner>
   </div>
 
   <app-reload-veil [loading]="loading()">
     <app-skeleton reloadSkeleton label="帳單載入中" chapter [lines]="1" [count]="6" />
-    @if (failed()) {
-      <app-empty-state
-        icon="pi pi-exclamation-circle"
-        title="載入失敗"
-        description="沒有讀到帳單資料，可能是連線問題"
+    @if (failed() && !chapterMode()) {
+      <!-- H3：篩選列表讀不到（跟全站同一個元件） -->
+      <app-load-failed description="沒有讀到帳單，可能是連線問題" (retry)="load()" />
+    } @else if (chapterMode() && neverBilled()) {
+      <!-- L：第一次沒帳單。色面已經說「還沒有開過帳單」，這裡不放標題與說明（同一句不講兩次） -->
+      <div
+        class="flex flex-col items-center gap-4 px-6 py-12 text-center"
+        data-testid="never-billed"
       >
-        <p-button label="重試" icon="pi pi-refresh" (onClick)="load()" />
-      </app-empty-state>
+        <!-- 同 app-empty-state 的插圖；那個元件標題必填，這裡刻意沒有標題 -->
+        <img
+          class="size-18 wide:size-24"
+          src="/illustrations/empty/no-dues-256.png"
+          srcset="/illustrations/empty/no-dues-512.png 2x"
+          alt=""
+          decoding="async"
+        />
+        <p-button label="開立帳單" icon="pi pi-plus" (onClick)="openCreateDialog()" />
+      </div>
     } @else if (chapterMode()) {
-      <!-- #2651 N-11：手機上其他三章的摘要列排到逾期章前面（不然要捲 4 屏才看得到），桌機照 A6 在後面 -->
+      <!-- 桌機手機都是逾期章在前、三條摘要列在後（D2：依學生合併後逾期清單變短，N-11 的前提不在了） -->
       <div class="flex flex-col">
         <!-- 逾期章：永遠攤開（A6）。這張清單就是 `overdue=true` 的第 N 頁 -->
         <section
           class="grid grid-cols-1 gap-x-3 gap-y-3 border-0 border-b border-solid border-zinc-200 py-6 wide:grid-cols-[13rem_minmax(0,1fr)] wide:gap-x-8 wide:gap-y-8 wide:py-8"
           aria-label="逾期"
         >
-          <!-- A6 章頭：名字（紅、大字）→「9 張 · 待收」→「NT$ …」兩行 18px 粗 → 全部提醒（桌機） -->
+          <!-- 章頭（E）：名字（紅、大字）→「N 位 · M 張」→「NT$ …」。三個數同一支 by-student 回應（meta） -->
           <div
             class="flex flex-wrap items-baseline gap-x-3 wide:sticky wide:top-sticky-chapter wide:block wide:self-start"
             data-testid="chapter-head"
           >
             <h2
-              class="m-0 text-[32px] leading-none font-bold tracking-[-0.04em] text-error-700 wide:text-[44px]"
+              #overdueHeading
+              tabindex="-1"
+              class="m-0 text-[32px] leading-none font-bold tracking-[-0.04em] text-error-700 focus:outline-none wide:text-[44px]"
             >
               逾期
             </h2>
-            @if (summary(); as s) {
-              <p class="m-0 text-xl font-bold tracking-[-0.02em] tabular-nums wide:mt-3">
-                {{ s.overdue.count }} 張
-                <span class="text-md font-medium tracking-normal text-zinc-600">· 待收</span>
-              </p>
-              <p class="m-0 text-xl font-bold tracking-[-0.02em] tabular-nums">
-                NT$ {{ s.overdue.outstanding | number }}
-              </p>
+            @if (overdueTally(); as t) {
+              @if (t.students > 0) {
+                <p
+                  class="m-0 text-xl font-bold tracking-[-0.02em] tabular-nums wide:mt-3"
+                  data-testid="overdue-tally"
+                >
+                  {{ t.students }} 位 · {{ t.invoices }} 張<span class="wide:hidden">
+                    · NT$ {{ t.outstanding | number }}</span
+                  >
+                </p>
+                <p
+                  class="m-0 text-xl font-bold tracking-[-0.02em] tabular-nums max-wide:hidden"
+                  data-testid="overdue-tally-amount"
+                >
+                  NT$ {{ t.outstanding | number }}
+                </p>
+              }
             }
           </div>
           <div class="flex min-w-0 flex-col gap-3">
-            @if (invoices().length === 0) {
-              <p class="m-0 text-sm text-zinc-600">目前沒有過期又還沒繳清的帳單</p>
+            @if (failed()) {
+              <!-- E-x：只有逾期章說讀不到，三條摘要列照畫（D11） -->
+              <app-load-failed
+                compact
+                description="沒有讀到逾期的帳單，可能是連線問題"
+                (retry)="load()"
+              />
+            } @else if (invoices().length === 0) {
+              <p class="m-0 text-base text-zinc-700" data-testid="overdue-empty">
+                沒有逾期的帳單。
+              </p>
             } @else {
               <ul class="m-0 flex list-none flex-col p-0">
                 <!-- 逾期天數多→少：API 整份排好再分頁（#2447），這裡不再頁內排 -->
@@ -341,71 +375,96 @@
         `onChapterToggle` 把狀態對回來。內容一直渲染（沒抓到時是骨架），高度過渡才有東西可量。
         骨架換成列表時高度用滑的（appHeightFollow，#1853）。
       -->
-        @if (chapterList().length) {
-          <div class="colls max-wide:order-first max-wide:mb-2">
+        @if (summaryFailed()) {
+          <!-- G-x：重試只有色面那一顆（同一支 summary，D5） -->
+          <div class="colls">
+            <p
+              class="coll coll__sum m-0 min-h-14 cursor-default wide:min-h-16 hover:bg-zinc-100 after:hidden"
+              data-testid="chapters-failed"
+            >
+              快到期與已繳清的帳單沒有讀到。
+            </p>
+          </div>
+        } @else if (chapterList().length) {
+          <div class="colls">
             @for (chapter of chapterList(); track chapter.key) {
-              <details
-                class="coll"
-                name="payments-chapters"
-                [open]="chapter.state.open"
-                (toggle)="onChapterToggle(chapter.key, $any($event.target).open)"
-              >
-                <summary class="coll__sum min-h-14 wide:min-h-16">
-                  <span class="coll__t">{{ chapter.title }}</span>
-                  <span appTextSwap class="coll__m">
-                    {{ chapter.count }} 張
-                    @if (chapter.outstanding !== null) {
-                      · 待收 NT$ {{ chapter.outstanding | number }}
-                    } @else if (chapter.received !== null) {
-                      · 累計收到 NT$ {{ chapter.received | number }}
-                    }
-                  </span>
-                </summary>
-                <div class="coll__body" appHeightFollow>
-                  <app-reload-veil class="block" [loading]="chapter.state.loading">
-                    <app-skeleton reloadSkeleton label="載入中…" [lines]="1" [count]="3" />
-                    @if (chapter.state.failed) {
-                      <p class="m-0 py-3 text-sm text-zinc-600">
-                        沒有讀到這一章的帳單
-                        <button
-                          type="button"
-                          class="ml-2 min-h-11 cursor-pointer border-0 bg-transparent p-0 text-sm font-semibold text-accent-700 underline underline-offset-2"
-                          (click)="loadChapter(chapter.key)"
-                        >
-                          重試
-                        </button>
-                      </p>
-                    } @else {
-                      <ul class="m-0 flex list-none flex-col p-0">
-                        @for (invoice of chapter.state.rows; track invoice.id) {
-                          <ng-container
-                            [ngTemplateOutlet]="chapterRow"
-                            [ngTemplateOutletContext]="{
-                              $implicit: invoice,
-                              vt: 'inv-' + chapter.key + '-',
-                            }"
+              @if (chapter.count === 0) {
+                <!-- G1'／G3'：0 張也畫（對照組不能消失，D3），同高灰列、不可展開 -->
+                <div class="coll" data-testid="chapter-empty">
+                  <div
+                    class="coll__sum min-h-14 cursor-default wide:min-h-16 hover:bg-zinc-100 after:hidden"
+                  >
+                    <h2 class="coll__t m-0">{{ chapter.title }}</h2>
+                    <span class="coll__m">{{ chapter.key === 'paid' ? '還沒有' : '沒有' }}</span>
+                  </div>
+                </div>
+              } @else {
+                <details
+                  class="coll"
+                  name="payments-chapters"
+                  [open]="chapter.state.open"
+                  (toggle)="onChapterToggle(chapter.key, $any($event.target).open)"
+                >
+                  <summary class="coll__sum min-h-14 wide:min-h-16">
+                    <h2 class="coll__t m-0">{{ chapter.title }}</h2>
+                    <span appTextSwap class="coll__m">
+                      {{ chapter.count }} 張
+                      @if (chapter.outstanding !== null) {
+                        · 待收 NT$ {{ chapter.outstanding | number }}
+                      } @else if (chapter.received !== null) {
+                        · 合計 NT$ {{ chapter.received | number }}
+                        @if (chapter.overrefunded > 0) {
+                          · 其中 {{ chapter.overrefunded }} 張多退
+                        }
+                      }
+                    </span>
+                  </summary>
+                  <div class="coll__body" appHeightFollow>
+                    <app-reload-veil class="block" [loading]="chapter.state.loading">
+                      <app-skeleton reloadSkeleton label="載入中…" [lines]="1" [count]="3" />
+                      @if (chapter.state.failed) {
+                        <p class="m-0 py-3 text-sm text-zinc-600">
+                          沒有讀到這一章的帳單
+                          <button
+                            type="button"
+                            class="ml-2 min-h-11 cursor-pointer border-0 bg-transparent p-0 text-sm font-semibold text-accent-700 underline underline-offset-2"
+                            (click)="loadChapter(chapter.key)"
+                          >
+                            重試
+                          </button>
+                        </p>
+                      } @else {
+                        <ul class="m-0 flex list-none flex-col p-0">
+                          @for (invoice of chapter.state.rows; track invoice.id) {
+                            <ng-container
+                              [ngTemplateOutlet]="chapterRow"
+                              [ngTemplateOutletContext]="{
+                                $implicit: invoice,
+                                vt: 'inv-' + chapter.key + '-',
+                              }"
+                            />
+                          }
+                        </ul>
+                        @if (chapter.state.total > PAGE_SIZE) {
+                          <app-pager
+                            class="mt-6"
+                            [total]="chapter.state.total"
+                            [pageSize]="PAGE_SIZE"
+                            [page]="chapter.state.page"
+                            (pageChange)="onChapterPageOf(chapter.key, $event)"
                           />
                         }
-                      </ul>
-                      @if (chapter.state.total > PAGE_SIZE) {
-                        <app-pager
-                          class="mt-6"
-                          [total]="chapter.state.total"
-                          [pageSize]="PAGE_SIZE"
-                          [page]="chapter.state.page"
-                          (pageChange)="onChapterPageOf(chapter.key, $event)"
-                        />
                       }
-                    }
-                  </app-reload-veil>
-                </div>
-              </details>
+                    </app-reload-veil>
+                  </div>
+                </details>
+              }
             }
           </div>
         }
       </div>
 
-      @if (summary(); as s) {
+      @if (sum(); as s) {
         @if (s.byStatus.void.count > 0) {
           <p class="m-0 text-sm text-zinc-600">
             另有 {{ s.byStatus.void.count }} 張已作廢 ·
@@ -552,10 +611,12 @@
             type="button"
             class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-[14px] leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500 wide:h-[30px] wide:px-3 wide:text-[12px]"
             data-testid="group-collect"
-            [attr.aria-label]="'一次收 ' + (group.studentName ?? '未知學生') + ' 的幾張帳單'"
+            [attr.aria-label]="
+              '一次收 ' + (group.studentName ?? '未知學生') + ' 的 ' + group.count + ' 張帳單'
+            "
             (click)="collectGroup(group)"
           >
-            收款
+            收 {{ group.count }} 張
           </button>
         </div>
       </div>
@@ -622,13 +683,15 @@
         data-testid="invoice-period"
         [attr.aria-label]="
           chapterPeriod(invoice) +
+          ((invoice.campusCount ?? 0) >= 2 ? '，跨校帳單' : '') +
           '，看 ' +
           (invoice.studentName ?? '未知學生') +
-          ' 的帳單、聯絡家長'
+          ' 的帳單'
         "
         (click)="openDetail(invoice)"
       >
-        {{ chapterPeriod(invoice) }}
+        <!-- 期別＋跨校（D12：跨校單在它沾到的每一校都列、金額各算一次）＋「›」看得出能點（D8） -->
+        {{ chapterPeriod(invoice) }}{{ (invoice.campusCount ?? 0) >= 2 ? ' · 跨校' : '' }} ›
       </button>
       <span
         class="inline-flex items-center gap-1 text-md tabular-nums"

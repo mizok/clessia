@@ -22,7 +22,7 @@ import {
   type RecordPaymentResult,
 } from '@core/invoices.service';
 
-import { invoicePeriodLabel, outstanding } from '../payments.util';
+import { invoicePeriodLabel, outstanding, paymentWriteFailedToast } from '../payments.util';
 import { PRINT_BLOCKED_TOAST } from '../print-doc';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 
@@ -36,9 +36,12 @@ export function paymentFollowUps(
   const parts: string[] = [];
   const activated = res.activatedEnrollments ?? [];
   if (activated.length > 0) {
-    parts.push(`${activated.map((e) => `${e.studentName}（${e.className}）`).join('、')}轉為正式`);
+    // 行政的話（#2735 J1）：「轉正式」是系統語
+    parts.push(
+      `${activated.map((e) => `${e.studentName}（${e.className}）`).join('、')}可以開始上課了`,
+    );
   }
-  if ((res.completedRequests ?? []).length > 0) parts.push('報名申請已完成');
+  if ((res.completedRequests ?? []).length > 0) parts.push('家長的報名申請處理完了');
   return parts;
 }
 
@@ -184,7 +187,7 @@ export class PaymentFormDialogComponent {
               invoice: res.data,
               amount,
               notes: [
-                ...(left > 0 ? [`這張還差 ${left.toLocaleString('zh-TW')} 元`] : []),
+                ...(left > 0 ? [`這張尚欠 ${left.toLocaleString('zh-TW')} 元`] : []),
                 ...paymentFollowUps(res),
               ],
             });
@@ -199,11 +202,7 @@ export class PaymentFormDialogComponent {
           this.ref.close(res.data);
         },
         error: (err) => {
-          this.messageService.add({
-            severity: 'error',
-            summary: '記錄失敗',
-            detail: err.error?.error || '請稍後再試',
-          });
+          this.messageService.add(paymentWriteFailedToast(err));
           this.saving.set(false);
         },
       });

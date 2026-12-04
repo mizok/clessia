@@ -13,6 +13,8 @@ import { InvoicesService, type Invoice, type InvoiceSummary } from '@core/invoic
 import { EnrollmentsService } from '@core/enrollments.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { LeaveStreaksService } from '@core/leave-streaks.service';
+import { CampusesService } from '@core/campuses.service';
+import { SystemClockService } from '@core/system-clock.service';
 
 import { PaymentsPage } from './payments.page';
 
@@ -88,7 +90,11 @@ describe('PaymentsPage', () => {
         lastContactAt: list[0]!.lastContactAt ?? null,
         invoices: list,
       })),
-      meta: { ...res.meta, invoiceCount: res.data.length },
+      meta: {
+        ...res.meta,
+        invoiceCount: res.data.length,
+        outstanding: res.data.reduce((sum, i) => sum + Math.max(0, i.total - i.netPaid), 0),
+      },
     };
   };
 
@@ -111,16 +117,27 @@ describe('PaymentsPage', () => {
     list: vi.fn((_params?: unknown) => of({ data: [], meta: { total: 0 } })),
   };
 
+  const campusesApi = {
+    list: vi.fn((_params?: unknown) => of({ data: [] as unknown[], meta: { total: 0 } })),
+  };
+
   const leaveStreaks = { flags: vi.fn((_ids: readonly string[]) => of({ data: [] as unknown[] })) };
 
   /** 重設替身、建 TestBed 與元件、等第一次渲染完 —— beforeEach 與暖機共用 */
-  async function mount() {
+  /** C2a 用：分校清單的回應（不給就是馬上回「沒有分校」） */
+  let campusesOverride: Observable<unknown> | undefined;
+
+  async function mount(inputs: { due?: string } = {}) {
     // 頂欄分校記在 localStorage —— 不清的話上一條選的分校會漏到下一條
     localStorage.removeItem('clessia.campusContext');
     localStorage.removeItem('clessia.campusContext.single');
     enrollments.list.mockReset().mockReturnValue(of({ data: [], meta: { total: 0 } }));
     invoices.list.mockReset().mockReturnValue(of(listResponse([])));
     invoices.summary.mockReset().mockReturnValue(of(summary()));
+    invoices.listByStudent.mockClear();
+    campusesApi.list
+      .mockReset()
+      .mockReturnValue((campusesOverride ?? of({ data: [], meta: { total: 0 } })) as never);
 
     await TestBed.configureTestingModule({
       imports: [PaymentsPage],
@@ -131,11 +148,14 @@ describe('PaymentsPage', () => {
         { provide: EnrollmentsService, useValue: enrollments },
         { provide: OverlayContainerService, useValue: { getContainer: () => null } },
         { provide: LeaveStreaksService, useValue: leaveStreaks },
+        // 分校清單（C2a：載到之前本頁不發請求）。預設機構沒有分校（C2b）→ 不帶 campusId
+        { provide: CampusesService, useValue: campusesApi },
       ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(PaymentsPage);
     fixture.componentRef.setInput('page', { label: '繳費紀錄' });
+    if (inputs.due) fixture.componentRef.setInput('due', inputs.due);
     component = fixture.componentInstance;
     await fixture.whenStable();
   }
@@ -465,7 +485,11 @@ describe('PaymentsPage', () => {
       const periods = (fixture.nativeElement as HTMLElement).querySelectorAll(
         '[data-testid="invoice-period"]',
       );
-      expect([...periods].map((p) => p.textContent?.trim())).toEqual(['10 月學費', '10 月學費']);
+      // 結尾「›」看得出能點（D8）
+      expect([...periods].map((p) => p.textContent?.trim())).toEqual([
+        '10 月學費 ›',
+        '10 月學費 ›',
+      ]);
     });
 
     it('同一列的到期日只出現一次（#2625 二讀）：右邊已寫「M/D 到期」就不補，逾期列才補', async () => {
@@ -534,7 +558,7 @@ describe('PaymentsPage', () => {
       const period = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
         'section[aria-label="逾期"] [data-testid="invoice-period"]',
       )!;
-      expect(period.getAttribute('aria-label')).toContain('的帳單、聯絡家長');
+      expect(period.getAttribute('aria-label')).toMatch(/，看 陳小明 的帳單$/);
       period.click();
       expect((opened[0] as { invoice: Invoice }).invoice.id).toBe('od-1');
       dialogService.open = originalOpen;
@@ -550,54 +574,148 @@ describe('PaymentsPage', () => {
       fixture.detectChanges();
     };
 
-    it('色面頭條講待收與其中逾期，本月降到副行（#2621 C-01）', async () => {
-      await render();
-      expect(text()).toContain('全部待收 NT$ 26,000， 其中逾期 NT$ 15,000。');
-      expect(text()).toContain('10 月應收 NT$ 200,000，已收 NT$ 150,000，還差 NT$ 50,000');
-      expect(text()).not.toContain('10 月應收 NT$ 200,000，已收 75%');
-    });
-
-    it('色面：沒有逾期只講待收；待收 0 說沒有待收', async () => {
-      invoices.summary.mockReturnValue(of(summary({ overdue: { count: 0, outstanding: 0 } })));
-      component['loadSummary']();
-      await render();
-      expect(text()).toContain('全部待收 NT$ 26,000。');
-      expect(text()).not.toContain('其中逾期');
-
+    /** A：h1 判斷順序由上往下，第一個成立的就用（規格 ③A） */
+    const h1 = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('h1')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim();
+    const withSummary = async (over: Partial<InvoiceSummary> | 'error' | 'pending') => {
       invoices.summary.mockReturnValue(
-        of(summary({ outstanding: 0, overdue: { count: 0, outstanding: 0 } })),
+        over === 'error'
+          ? throwError(() => new Error('boom'))
+          : over === 'pending'
+            ? NEVER
+            : of(summary(over)),
       );
       component['loadSummary']();
       await render();
-      expect(text()).toContain('目前沒有待收的帳單。');
+    };
+    const zeroStatus = {
+      unpaid: { count: 0, outstanding: 0 },
+      partial: { count: 0, outstanding: 0 },
+      paid: { count: 0, received: 0 },
+      overrefunded: { count: 0 },
+      void: { count: 0 },
+    };
+
+    it('A2 有逾期：「目前待收 NT$ X，其中逾期 NT$ Y。」；副行 B1「10 月開出 NT$ A，已收 P%」，不寫還差、已收金額', async () => {
+      await render();
+      expect(h1()).toBe('目前待收 NT$ 26,000， 其中逾期 NT$ 15,000。');
+      expect(text()).toContain('10 月開出 NT$ 200,000，已收 75%');
+      for (const no of ['還差', '全部待收', '應收', '已收 NT$', '累計收到'])
+        expect(text()).not.toContain(no);
     });
 
-    it('本月還沒開單（billed=0）：副行寫「還沒開帳單」，不寫應收 NT$ 0、不除', async () => {
-      invoices.summary.mockReturnValue(
-        of(summary({ month: { month: '2026-12', billed: 0, received: 0 } })),
-      );
+    it('A1 沒有逾期：寫出「沒有逾期」（不然跟讀不到一樣短）', async () => {
+      await withSummary({ overdue: { count: 0, outstanding: 0 } });
+      expect(h1()).toBe('目前待收 NT$ 26,000， 沒有逾期。');
+    });
+
+    it('A3 全部逾期：「…，全部已經逾期。」', async () => {
+      await withSummary({ overdue: { count: 7, outstanding: 26000 } });
+      expect(h1()).toBe('目前待收 NT$ 26,000， 全部已經逾期。');
+    });
+
+    it('A4 待收 0（或負的）：「目前沒有待收的帳單。」不寫負數', async () => {
+      await withSummary({ outstanding: 0, overdue: { count: 0, outstanding: 0 } });
+      expect(h1()).toBe('目前沒有待收的帳單。');
+      await withSummary({ outstanding: -500, overdue: { count: 0, outstanding: 0 } });
+      expect(h1()).toBe('目前沒有待收的帳單。');
+      expect(text()).not.toContain('-500');
+    });
+
+    it('A5／L 一張帳單都沒有：h1「還沒有開過帳單。」，副行空、逾期章與摘要列不畫，空狀態只有插圖＋開立帳單（不放標題）', async () => {
+      await withSummary({
+        byStatus: zeroStatus,
+        outstanding: 0,
+        overdue: { count: 0, outstanding: 0 },
+        month: { month: '2026-12', billed: 0, received: 0 },
+      });
+      expect(h1()).toBe('還沒有開過帳單。');
+      expect(text()).not.toContain('還沒開出帳單');
+      expect(text().match(/還沒有開過帳單/g)).toHaveLength(1);
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelector('section[aria-label="逾期"]')).toBeNull();
+      expect(host.querySelector('.colls')).toBeNull();
+      const empty = host.querySelector('[data-testid="never-billed"]')!;
+      expect(empty.querySelector('h2, h3')).toBeNull();
+      expect(empty.textContent?.trim()).toBe('開立帳單');
+    });
+
+    it('A-0／B-0 還沒回來：h1 不寫字（不退回頁名）、副行空、摘要列不畫', async () => {
+      // 第一次進頁、換分校之後（C3）才是「還不知道」；重讀不清畫面
+      invoices.summary.mockReturnValue(NEVER);
+      component['clearForCampus']();
       component['loadSummary']();
       await render();
-      expect(text()).toContain('12 月還沒開帳單');
+      expect(h1()).toBe('');
+      expect(text()).not.toContain('繳費紀錄');
+      expect((fixture.nativeElement as HTMLElement).querySelector('.colls')).toBeNull();
+    });
+
+    it('B2 本月還沒開出：「12 月還沒開出帳單」，句後不接動作、不除', async () => {
+      await withSummary({ month: { month: '2026-12', billed: 0, received: 0 } });
+      expect(text()).toContain('12 月還沒開出帳單');
       expect(text()).not.toContain('應收 NT$ 0');
-      expect(text()).toContain('其中逾期 NT$ 15,000。');
+      expect(h1()).toBe('目前待收 NT$ 26,000， 其中逾期 NT$ 15,000。');
       expect(component['receivedPct']()).toBeNull();
       expect(text()).not.toContain('NaN');
+      const sub = (fixture.nativeElement as HTMLElement).querySelector('h1')!.nextElementSibling;
+      expect(sub?.querySelector('a, button')).toBeNull();
     });
 
-    it('彙總失敗時退回頁名，不擋清單', async () => {
-      invoices.summary.mockReturnValue(throwError(() => new Error('boom')));
-      component['loadSummary']();
+    it('B 的 P 無條件捨去、上限 100：999/1000＝99%、溢繳＝100%；長條讀屏「12 月開出的已收 P%」', async () => {
+      await withSummary({ month: { month: '2026-12', billed: 1000, received: 999 } });
+      expect(text()).toContain('12 月開出 NT$ 1,000，已收 99%');
+      const bar = (fixture.nativeElement as HTMLElement).querySelector('[role="img"]')!;
+      expect(bar.getAttribute('aria-label')).toBe('12 月開出的已收 99%');
+      await withSummary({ month: { month: '2026-12', billed: 1000, received: 1200 } });
+      expect(text()).toContain('已收 100%');
+    });
+
+    it('summary 讀不到（A-x／B-x／G-x）：說讀不到，不說成沒有；重試只有色面一顆、只重打 summary；逾期章照畫', async () => {
+      invoices.list.mockReturnValue(of(listResponse([invoice()], 1)));
+      component['load']();
+      await withSummary('error');
+      expect(component['summary']()).toBe('error');
+      expect(h1()).toBe('待收金額沒有讀到。');
+      expect(text()).toContain('可能是連線問題。');
+      expect(text()).toContain('快到期與已繳清的帳單沒有讀到。');
+      for (const no of [
+        '目前沒有待收',
+        '沒有逾期',
+        '全部已經逾期',
+        '還沒有開過帳單',
+        '還沒開出帳單',
+        'NT$ 26,000',
+      ])
+        expect(text()).not.toContain(no);
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelectorAll('[data-testid="chapter-empty"]')).toHaveLength(0);
+      // 逾期章頭讀 by-student，照畫
+      expect(host.querySelector('[data-testid="overdue-tally"]')?.textContent).toContain(
+        '1 位 · 1 張',
+      );
+      const retries = [...host.querySelectorAll('button')].filter(
+        (b) => b.textContent?.trim() === '重試',
+      );
+      expect(retries).toHaveLength(1);
+      invoices.summary.mockClear().mockReturnValue(of(summary()));
+      invoices.list.mockClear();
+      retries[0]!.click();
       await render();
-      expect(component['summary']()).toBeNull();
-      expect(text()).toContain('繳費紀錄');
+      expect(invoices.summary).toHaveBeenCalledTimes(1);
+      expect(invoices.list).not.toHaveBeenCalled();
+      expect(h1()).toBe('目前待收 NT$ 26,000， 其中逾期 NT$ 15,000。');
     });
 
     it('章名數字直接用彙總：逾期、7 天內到期、還沒到期各自的張數與待收，已繳清＝繳清＋多退', async () => {
       invoices.list.mockReturnValue(of(listResponse([invoice()], 4)));
       component['load']();
       await render();
-      expect(text()).toContain('4 張 · 待收 NT$ 15,000');
+      // 逾期章頭讀 by-student 的 meta（位、張、金額同一支），不讀 summary（E）
+      expect(text()).toContain('4 位 · 1 張');
       expect(text()).toContain('7 天內到期');
       expect(text()).toContain('2 張 · 待收 NT$ 6,000');
       // #2651：原本叫「未到期」，跟「7 天內到期」語意重疊；#2735 D：「7 天後到期」讀成第 7 天，改從 days+1 寫
@@ -607,9 +725,8 @@ describe('PaymentsPage', () => {
       expect(text()).toContain('1 張 · 待收 NT$ 5,000');
       const paid = component['chapterList']().find((c) => c.key === 'paid');
       expect(paid?.count).toBe(17);
-      // 已繳清章寫「收到」（後端加總的繳清淨收），不是「待收」
-      // #2735 D：跟 17 張同母體（全部期間），寫「累計」才不會被當成本月實收
-      expect(text()).toContain('17 張 · 累計收到 NT$ 151,700');
+      // 已繳清章寫「合計」（只算已繳清的淨收，原名「累計收到」名不符實）；張數含多退、金額不含，要寫出來（G3）
+      expect(text()).toContain('17 張 · 合計 NT$ 151,700 · 其中 1 張多退');
       // 三章都是共用的摺疊摘要列（#1705）；箭頭由 .coll__sum::after 畫，不再用圖示
       expect(
         (fixture.nativeElement as HTMLElement).querySelectorAll(
@@ -670,18 +787,28 @@ describe('PaymentsPage', () => {
       expect('DUE_SOON_DAYS' in component).toBe(false);
     });
 
-    it('張數為 0 的章不畫；沒有彙總時一章都不畫', async () => {
-      invoices.summary.mockReturnValue(of(summary({ notDue: { count: 0, outstanding: 0 } })));
-      component['loadSummary']();
-      await render();
-      expect(component['chapterList']().map((c) => c.key)).toEqual(['dueSoon', 'paid']);
-
-      invoices.summary.mockReturnValue(throwError(() => new Error('boom')));
-      component['loadSummary']();
-      await render();
-      expect(component['chapterList']()).toEqual([]);
+    it("G1'／G3' 0 張也畫：灰列寫「沒有」（已繳清「還沒有」）、不可展開；章名是 h2", async () => {
+      await withSummary({
+        dueSoon: { count: 0, outstanding: 0, days: 7 },
+        byStatus: {
+          ...summary().byStatus,
+          paid: { count: 0, received: 0 },
+          overrefunded: { count: 0 },
+        },
+      });
+      const host = fixture.nativeElement as HTMLElement;
+      const empties = [...host.querySelectorAll('[data-testid="chapter-empty"]')].map(
+        (e) =>
+          `${e.querySelector('h2')?.textContent?.trim()} ${e.querySelector('.coll__m')?.textContent?.trim()}`,
+      );
+      expect(empties).toEqual(['7 天內到期 沒有', '已繳清 還沒有']);
+      expect(host.querySelectorAll('[data-testid="chapter-empty"] details')).toHaveLength(0);
+      expect([...host.querySelectorAll('.colls h2')].map((h) => h.textContent?.trim())).toEqual([
+        '7 天內到期',
+        '8 天以上才到期',
+        '已繳清',
+      ]);
     });
-
     it.each(['dueSoon', 'notDue'] as const)(
       '%s 章收著，展開才抓，且送 dueState（互斥章篩選）',
       async (key) => {
@@ -739,7 +866,7 @@ describe('PaymentsPage', () => {
       expect(text(plus(3))).toBe('3 天後到期');
       expect(text(plus(7))).toBe('7 天後到期');
       expect(text(plus(8))).toMatch(/^\d+\/\d+ 到期$/);
-      expect(text(null)).toBe('未設定到期日');
+      expect(text(null)).toBe('還沒設到期日');
     });
 
     it('逾期章的「逾期 N 天」用台北今天算', async () => {
@@ -1224,8 +1351,9 @@ describe('PaymentsPage', () => {
     it('學生一列的〔收款〕：開多張收款、帶這位學生的各張；收到錢（true）整頁重抓，沒收不重抓', async () => {
       await loadOverdue(twoOfOne());
       const btn = el().querySelector<HTMLButtonElement>(
-        '[data-testid="student-group"] button[aria-label="一次收 陳小明 的幾張帳單"]',
+        '[data-testid="student-group"] button[aria-label="一次收 陳小明 的 2 張帳單"]',
       )!;
+      expect(btn.textContent?.trim()).toBe('收 2 張');
       dialogResult = undefined;
       let calls = invoices.list.mock.calls.length;
       btn.click();
@@ -1343,24 +1471,31 @@ describe('PaymentsPage', () => {
       expect(lastCall(enrollments.list)['campusId']).toBe('c1');
     });
 
-    it('展開的章跟著換分校：頁碼歸 1、含已繳清章的多退那支；沒展開的章不多打', async () => {
+    it('換分校（C3）：同一拍清回「還不知道」—— 色面、逾期章、摘要列、待辦都不留上一間的數字；展開的章收回去並清空', async () => {
+      enrollments.list.mockReturnValue(of({ data: [], meta: { total: 3 } }));
+      component['loadUninvoicedCount']();
       component['onChapterToggle']('dueSoon', true);
-      component['onChapterToggle']('paid', true);
       component['patchChapter']('dueSoon', { page: 2 });
+      fixture.detectChanges();
+      expect(component['uninvoicedCount']()).toBe(3);
+      // 新分校的回應都還沒回來
+      invoices.summary.mockReturnValue(NEVER);
+      invoices.list.mockReturnValue(NEVER);
+      enrollments.list.mockReturnValue(NEVER);
       invoices.list.mockClear();
       await pick('c2');
+      expect(component['summary']()).toBeNull();
+      expect(component['uninvoicedCount']()).toBeNull();
+      expect(component['overdueTally']()).toBeNull();
+      expect(component['groups']()).toEqual([]);
+      expect(component['chapters']().dueSoon).toMatchObject({ open: false, rows: [], page: 1 });
+      const t = (fixture.nativeElement as HTMLElement).textContent!;
+      expect(t).not.toContain('NT$');
+      expect(t).not.toContain('筆報名還沒開第一張帳單');
+      // 收回去的章不重抓
       const calls = invoices.list.mock.calls.map((c) => c[0] as Record<string, unknown>);
-      const dueSoon = calls.filter((c) => c['dueState'] === 'dueSoon');
-      expect(dueSoon).toHaveLength(1);
-      expect(dueSoon[0]).toMatchObject({ campusId: 'c2', page: 1 });
-      const paid = calls.filter((c) => c['status'] === 'paid');
-      expect(paid[0]).toMatchObject({ campusId: 'c2', page: 1 });
-      const over = calls.filter((c) => c['status'] === 'overrefunded');
-      expect(over[0]).toMatchObject({ campusId: 'c2' });
-      // 沒展開的「未到期」章不多打
-      expect(calls.filter((c) => c['dueState'] === 'notDue')).toHaveLength(0);
+      expect(calls.filter((c) => c['dueState'] === 'dueSoon')).toHaveLength(0);
     });
-
     it('匯出帶畫面上的分校', async () => {
       await pick('c3');
       invoices.list.mockClear();
@@ -1389,7 +1524,7 @@ describe('PaymentsPage', () => {
         await pick('B');
         b.next(summary({ month: { month: '2026-10', billed: 222, received: 1 } }));
         a.next(summary({ month: { month: '2026-10', billed: 111, received: 1 } }));
-        expect(component['summary']()?.month.billed).toBe(222);
+        expect(component['sum']()?.month.billed).toBe(222);
       });
 
       it('待開帳數', async () => {
@@ -1403,26 +1538,17 @@ describe('PaymentsPage', () => {
         expect(component['uninvoicedCount']()).toBe(2);
       });
 
-      it('展開的章', async () => {
+      it('展開的章：換分校就收回去，舊分校晚到的章不會套上', async () => {
         component['onChapterToggle']('dueSoon', true);
         const a = new Subject<ReturnType<typeof listResponse>>();
-        const b = new Subject<ReturnType<typeof listResponse>>();
-        const queue = [a, b];
-        // 只有「7 天內到期」章的請求走 Subject（依呼叫順序 A、B）；其餘（主列表）回空
         invoices.list.mockImplementation((params?: unknown) =>
-          (params as { dueState?: string }).dueState === 'dueSoon'
-            ? queue.shift()!
-            : of(listResponse([])),
+          (params as { dueState?: string }).dueState === 'dueSoon' ? a : of(listResponse([])),
         );
-        await pick('A');
+        component['loadChapter']('dueSoon');
         await pick('B');
-        // forkJoin 要等內層完成才會發值，所以 next 之後要 complete
-        b.next(listResponse([invoice({ id: 'B1' })], 1));
-        b.complete();
         a.next(listResponse([invoice({ id: 'A1' })], 1));
         a.complete();
-        const rows = component['chapters']()['dueSoon'].rows.map((r: Invoice) => r.id);
-        expect(rows).toEqual(['B1']);
+        expect(component['chapters']()['dueSoon'].rows).toEqual([]);
       });
     });
   });
@@ -1488,23 +1614,19 @@ describe('PaymentsPage', () => {
       expect(el().querySelector('button[aria-label="更多動作"]')).toBeNull();
     });
 
-    it('逾期章頭：紅色大字名（手機 32／桌機 44）→「N 張 · 待收」→「NT$ …」兩個 <p>（18px 粗）', async () => {
+    it('逾期章頭（E1）：紅色大字 h2（可聚焦）→「N 位 · M 張」→「NT$ …」；手機一行接金額、桌機另一行', async () => {
       await render();
       const sec = el().querySelector('section[aria-label="逾期"]')!;
       const h2 = sec.querySelector('h2')!;
       has(h2, 'text-[32px]', 'wide:text-[44px]', 'text-error-700', 'font-bold');
-      const ps = Array.from(sec.querySelectorAll('p')).filter((p) =>
-        p.className.includes('text-xl'),
-      );
-      expect(ps).toHaveLength(2);
-      expect(ps[0].textContent?.replace(/\s+/g, ' ').trim()).toMatch(/^4 張 · 待收$/);
-      expect(ps[1].textContent?.replace(/\s+/g, ' ').trim()).toBe('NT$ 15,000');
-      // 「張」是 p 自己的字（不是另外的 span）；「· 待收」才是 span
-      expect(Array.from(ps[0].querySelectorAll('span')).map((x) => x.textContent?.trim())).toEqual([
-        '· 待收',
-      ]);
+      expect(h2.getAttribute('tabindex')).toBe('-1');
+      const tally = sec.querySelector('[data-testid="overdue-tally"]')!;
+      expect(tally.textContent?.replace(/\s+/g, ' ').trim()).toBe('1 位 · 1 張 · NT$ 4,500');
+      has(tally.querySelector('span')!, 'wide:hidden');
+      const amount = sec.querySelector('[data-testid="overdue-tally-amount"]')!;
+      expect(amount.textContent?.trim()).toBe('NT$ 4,500');
+      has(amount, 'max-wide:hidden');
     });
-
     it('逾期章間距：手機 py-6 gap-y-3／桌機 py-8 gap-y-8、底線 1px zinc-200', async () => {
       await render();
       has(
@@ -1713,18 +1835,187 @@ describe('PaymentsPage', () => {
       expect(row.querySelector('[data-testid="last-contact"]')).toBeNull();
     });
 
-    it('灰工具列一行講口徑：待收含還沒到期的；天數只在章名講，不寫第二種說法（H10、#2735 D）', async () => {
+    it('灰工具列不再有口徑句（D6）；手機搜尋獨佔第一列，動作鈕排到換行之後（D7）', async () => {
       await render();
-      const hint = host().querySelector('[role="search"] [data-testid="ledger-hint"]')!;
-      expect(hint.textContent!.replace(/\s+/g, ' ').trim()).toBe('待收含還沒到期的帳單。');
+      expect(host().querySelector('[data-testid="ledger-hint"]')).toBeNull();
+      expect(host().textContent).not.toContain('待收含還沒到期');
+      const actions = host().querySelector('[role="search"] app-page-actions')!;
+      expect(actions.classList).toContain('order-2');
     });
-
-    it('手機：其他三章的摘要排在逾期章前面（N-11；桌機照 A6 排在後面）', async () => {
+    it('三條摘要列手機也排在逾期章後面（D2：依學生合併後逾期清單變短）', async () => {
       invoices.list.mockReturnValue(of(listResponse([invoice()])));
       await render();
       const colls = host().querySelector('.colls')!;
-      expect(colls.classList).toContain('max-wide:order-first');
-      expect(colls.classList).not.toContain('order-first');
+      expect(colls.className).not.toContain('order-first');
+      const sec = host().querySelector('section[aria-label="逾期"]')!;
+      expect(sec.compareDocumentPosition(colls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+  });
+
+  /** #2735 重做：規格 ③ 裡這一版新加的狀態，每個一條 */
+  describe('#2735 帳務重做：新的狀態', () => {
+    const host = () => fixture.nativeElement as HTMLElement;
+    const text = () => host().textContent?.replace(/\s+/g, ' ') ?? '';
+    const render = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+
+    it('C2a 分校清單還沒載到：不發任何本頁請求；載到後才帶那間分校發第一輪', async () => {
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      const campuses$ = new Subject<{ data: unknown[]; meta: { total: number } }>();
+      campusesOverride = campuses$;
+      await mount();
+      campusesOverride = undefined;
+      expect(invoices.list).not.toHaveBeenCalled();
+      expect(invoices.summary).not.toHaveBeenCalled();
+      expect(enrollments.list).not.toHaveBeenCalled();
+      campuses$.next({ data: [{ id: 'c9', name: '景美' }], meta: { total: 1 } });
+      await render();
+      expect(invoices.summary).toHaveBeenCalledExactlyOnceWith({ campusId: 'c9' });
+      expect(invoices.list.mock.calls.map((c) => (c[0] as { campusId?: string }).campusId)).toEqual(
+        ['c9'],
+      );
+    });
+
+    it('C2b 機構沒有分校：照常讀、不帶 campusId', () => {
+      expect(invoices.summary).toHaveBeenCalledWith({ campusId: undefined });
+    });
+
+    it('E-x 逾期列表讀不到：只在逾期章裡說、重試只重打逾期列表；三條摘要列照畫、章頭不寫數字', async () => {
+      invoices.list.mockReturnValue(throwError(() => new Error('boom')));
+      component['load']();
+      await render();
+      const sec = host().querySelector('section[aria-label="逾期"]')!;
+      expect(sec.querySelector('app-load-failed')?.textContent).toContain(
+        '沒有讀到逾期的帳單，可能是連線問題',
+      );
+      expect(sec.querySelector('[data-testid="overdue-tally"]')).toBeNull();
+      expect(text()).not.toContain('沒有逾期的帳單');
+      expect(text()).not.toContain('載入失敗');
+      expect(host().querySelectorAll('.colls details.coll')).toHaveLength(3);
+      invoices.summary.mockClear();
+      invoices.list.mockClear().mockReturnValue(of(listResponse([])));
+      sec.querySelector<HTMLButtonElement>('app-load-failed button')!.click();
+      await render();
+      expect(invoices.list).toHaveBeenCalledTimes(1);
+      expect(invoices.summary).not.toHaveBeenCalled();
+      expect(sec.querySelector('[data-testid="overdue-empty"]')?.textContent?.trim()).toBe(
+        '沒有逾期的帳單。',
+      );
+    });
+
+    it('H3 篩選列表讀不到：app-load-failed「沒有讀到帳單，可能是連線問題」，不寫空狀態句', async () => {
+      invoices.list.mockReturnValue(throwError(() => new Error('boom')));
+      component['setFilter']('paid');
+      await render();
+      expect(host().querySelector('app-load-failed')?.textContent).toContain(
+        '沒有讀到帳單，可能是連線問題',
+      );
+      expect(text()).not.toContain('沒有已繳清的帳單');
+    });
+
+    it('H6 從連結帶 ?due=overdue 進來：篩選鈕寫逾期、依學生分組，不是分章；色面照常', async () => {
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      await mount({ due: 'overdue' });
+      await render();
+      expect(component['chapterMode']()).toBe(false);
+      expect(text()).toContain('篩選：逾期');
+      expect(invoices.listByStudent).toHaveBeenCalledWith(
+        expect.objectContaining({ overdue: true }),
+      );
+      expect(host().querySelector('.colls')).toBeNull();
+      expect(text()).toContain('目前待收 NT$ 26,000');
+    });
+
+    it('D 待辦一行：N≥1 寫「N 筆報名還沒開第一張帳單」（不寫生效中）；讀不到與 0 筆都不畫、讀不到不當成 0', async () => {
+      enrollments.list.mockReturnValue(of({ data: [], meta: { total: 2 } }));
+      component['loadUninvoicedCount']();
+      await render();
+      expect(text()).toContain('2 筆報名還沒開第一張帳單');
+      expect(text()).not.toContain('生效中');
+      enrollments.list.mockReturnValue(throwError(() => new Error('boom')));
+      component['loadUninvoicedCount']();
+      await render();
+      expect(component['uninvoicedCount']()).toBe('error');
+      expect(text()).not.toContain('筆報名還沒開第一張帳單');
+    });
+
+    it('F 跨校帳單（campusCount ≥ 2）：期別後「· 跨校 ›」、讀屏寫「跨校帳單」；單校不寫', async () => {
+      invoices.list.mockReturnValue(
+        of(
+          listResponse([
+            invoice({ id: 'x', campusCount: 2 }),
+            invoice({ id: 'y', studentId: 'stu-2', campusCount: 1 }),
+          ]),
+        ),
+      );
+      component['load']();
+      await render();
+      const periods = [...host().querySelectorAll('[data-testid="invoice-period"]')];
+      expect(periods.map((p) => p.textContent?.trim())).toEqual([
+        // 替身帳單沒有明細，期別只剩到期日（現況的寫法）
+        '· 8/15 到期 · 跨校 ›',
+        '· 8/15 到期 ›',
+      ]);
+      expect(periods[0]!.getAttribute('aria-label')).toContain('，跨校帳單，看 陳小明 的帳單');
+      expect(periods[1]!.getAttribute('aria-label')).not.toContain('跨校');
+    });
+
+    it('I 跨午夜：「今天」變了就重讀 summary、逾期列表、待辦（不清畫面）', async () => {
+      const clock = TestBed.inject(SystemClockService) as unknown as {
+        baseServerEpochMs: { set(v: number): void };
+        basePerformanceMs: { set(v: number): void };
+      };
+      clock.basePerformanceMs.set(performance.now());
+      clock.baseServerEpochMs.set(Date.parse('2026-12-04T15:58:00Z')); // 台北 12/4 23:58
+      await render();
+      invoices.summary.mockClear();
+      invoices.list.mockClear();
+      enrollments.list.mockClear();
+      clock.basePerformanceMs.set(performance.now());
+      clock.baseServerEpochMs.set(Date.parse('2026-12-04T16:01:00Z')); // 台北 12/5 00:01
+      await render();
+      expect(component['today']()).toBe('2026-12-05');
+      expect(invoices.summary).toHaveBeenCalledTimes(1);
+      expect(invoices.list).toHaveBeenCalledTimes(1);
+      expect(enrollments.list).toHaveBeenCalledTimes(1);
+      expect(component['summary']()).not.toBeNull();
+    });
+
+    it('I 回到前景：距上次讀超過 5 分鐘才重讀', async () => {
+      const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      invoices.summary.mockClear();
+      component['lastReadAt'] = Date.now() - 4 * 60_000;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(invoices.summary).not.toHaveBeenCalled();
+      component['lastReadAt'] = Date.now() - 6 * 60_000;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(invoices.summary).toHaveBeenCalledTimes(1);
+      visible.mockRestore();
+    });
+
+    it('C 按 `/`（焦點不在輸入框）到搜尋框', async () => {
+      await render();
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('搜尋帳單');
+    });
+
+    it('D 開完帳單 toast「已開帳單 · 開了 N 張」', async () => {
+      const toasts: { summary?: string; detail?: string }[] = [];
+      const internals = component as unknown as {
+        messageService: { add: (m: object) => void };
+        dialogService: { open: () => unknown };
+      };
+      internals.messageService.add = (m) => toasts.push(m);
+      internals.dialogService.open = () => ({ onClose: of({ issued: 3 }) });
+      component['openUninvoiced']();
+      expect(toasts).toEqual([
+        expect.objectContaining({ summary: '已開帳單', detail: '開了 3 張' }),
+      ]);
     });
   });
 });

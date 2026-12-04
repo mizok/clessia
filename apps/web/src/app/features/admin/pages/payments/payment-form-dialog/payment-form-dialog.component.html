@@ -89,14 +89,29 @@
 
   <ng-container dialogFoot>
     @if (result()) {
+      <!-- 桌機列印收據是主鈕；手機通常接不到印表機，主鈕是完成（#2735 J1） -->
       <p-button
+        class="max-wide:hidden"
+        label="完成"
+        [outlined]="true"
+        severity="secondary"
+        (onClick)="cancel()"
+      />
+      <p-button
+        class="max-wide:hidden"
+        label="列印收據"
+        icon="pi pi-print"
+        (onClick)="printReceipt()"
+      />
+      <p-button
+        class="wide:hidden"
         label="列印收據"
         icon="pi pi-print"
         [outlined]="true"
         severity="secondary"
         (onClick)="printReceipt()"
       />
-      <p-button label="完成" (onClick)="cancel()" />
+      <p-button class="wide:hidden" label="完成" (onClick)="cancel()" />
     } @else {
       <p-button label="取消" [text]="true" severity="secondary" (onClick)="cancel()" />
       <p-button

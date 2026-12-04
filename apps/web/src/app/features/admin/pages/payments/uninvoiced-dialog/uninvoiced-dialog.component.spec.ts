@@ -189,7 +189,10 @@ describe('UninvoicedDialogComponent', () => {
       const el = fixture.nativeElement as HTMLElement;
       expect(el.querySelectorAll('[data-testid="uninvoiced-renewal-tag"]').length).toBe(1);
       expect(el.textContent).toContain('1 筆的學生續課異動處理中');
-      expect(el.textContent).toContain('全部開帳（1）');
+      expect(el.textContent).toContain('全部開帳單（1）');
+      // 行政的說法（#2735 D13）：標題、底部都講「開帳單」
+      expect(el.textContent).toContain('還沒開帳單的報名');
+      expect(el.textContent).not.toMatch(/待開帳|全部開帳（/);
 
       issueAllConfirmed(c);
       expect(invoicesServiceMock.create).toHaveBeenCalledTimes(1);
@@ -350,7 +353,7 @@ describe('UninvoicedDialogComponent', () => {
 
     expect(fixture.componentInstance['failed']()).toBe(true);
     expect(fixture.nativeElement.textContent).not.toContain('都開過帳了');
-    expect(fixture.nativeElement.textContent).toContain('沒有讀到待開帳清單');
+    expect(fixture.nativeElement.textContent).toContain('沒有讀到還沒開帳單的報名');
   });
 
   it('載入失敗：按重試重打，成功後列出待開帳的報名（C-29）', async () => {

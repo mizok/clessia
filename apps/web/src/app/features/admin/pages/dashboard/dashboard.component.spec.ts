@@ -450,11 +450,12 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(page_()).not.toContain('待處理');
     });
 
-    it('C3：逾期「N 張」「未收 NT$」「去看帳單」；C4 尾句只寫 0 的項目', async () => {
+    it('C3：逾期「N 張」「逾期 NT$」（＝帳務頁的其中逾期，#2735 Q5）「去看帳單」；C4 尾句只寫 0 的項目', async () => {
       await setup({ permissions: ALL, overdue: { count: 2, amount: 3000 }, unbilled: [] });
       const row = text('todo-row')!;
       expect(row).toMatch(/^2\s*張/);
-      expect(row).toContain('未收 NT$ 3,000');
+      expect(row).toContain('逾期 NT$ 3,000');
+      expect(row).not.toContain('未收');
       expect(row).toContain('去看帳單');
       expect(text('todo-tail')).toBeNull();
     });

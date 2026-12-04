@@ -111,6 +111,11 @@ export interface Invoice {
    * **只有列表帶**；沒聯絡過是 null，單張與收款回應沒有這個欄位（undefined）
    */
   lastContactAt?: string | null;
+  /**
+   * #2735 D12：明細有班的分校數，兩間以上＝跨校帳單。列表、依學生分組、單張詳情帶；
+   * 沒帶分校條件時是 null（算不出來）。收款回應沒有這個欄位（undefined）
+   */
+  campusCount?: number | null;
 }
 
 /** 帳單學生的一位家長（#1625 快速聯絡）。沒有留電話／email 是 null，不是整列消失 */
@@ -208,10 +213,13 @@ export interface InvoiceStudentGroup {
   invoices: Invoice[];
 }
 
-/** `meta.total` 是學生數；`invoiceCount` 是帳單張數 */
+/**
+ * `meta.total` 是學生數；`invoiceCount` 是帳單張數；`outstanding` 是全部組（不是這一頁）的尚欠合計
+ * —— 三個數同一支回應，逾期章頭不跟 summary 混讀（#2735）
+ */
 export interface InvoiceByStudentResponse {
   data: InvoiceStudentGroup[];
-  meta: InvoiceListMeta & { invoiceCount: number };
+  meta: InvoiceListMeta & { invoiceCount: number; outstanding: number };
 }
 
 export interface CreateInvoiceItemInput {

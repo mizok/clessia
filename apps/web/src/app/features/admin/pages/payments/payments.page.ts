@@ -4,7 +4,17 @@ import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
-import { Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  OnInit,
+  computed,
+  inject,
+  input,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import {
   EMPTY,
@@ -52,10 +62,12 @@ import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { CampusContextService } from '@core/campus-context.service';
+import { ReferenceDataService } from '@core/reference-data.service';
 
 import { PageActionsComponent } from '@shared/components/page-actions/page-actions.component';
 import { FilterToggleComponent } from '@shared/components/filter-toggle/filter-toggle.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { InvoiceDetailDialogComponent } from './invoice-detail-dialog/invoice-detail-dialog.component';
@@ -87,6 +99,13 @@ type ChapterKey = 'dueSoon' | 'notDue' | 'paid';
 /** 篩選單選（#2621 C-44）；paid／void 對到後端 status，其餘是催繳三批 */
 type ListFilter = 'all' | 'outstanding' | 'dueSoon' | 'overdue' | 'paid' | 'void';
 const CHAPTER_KEYS: readonly ChapterKey[] = ['dueSoon', 'notDue', 'paid'];
+
+/** 逾期章頭：位、張、金額（by-student 的 meta） */
+interface OverdueTally {
+  students: number;
+  invoices: number;
+  outstanding: number;
+}
 
 interface ChapterState {
   open: boolean;
@@ -156,6 +175,7 @@ function singleGroup(invoice: Invoice): InvoiceStudentGroup {
     PageActionsComponent,
     PageOpenComponent,
     EmptyStateComponent,
+    LoadFailedComponent,
     IconFieldModule,
     InputIconModule,
     InputTextModule,
@@ -165,6 +185,10 @@ function singleGroup(invoice: Invoice): InvoiceStudentGroup {
   ],
   providers: [DialogService],
   templateUrl: './payments.page.html',
+  host: {
+    '(document:keydown)': 'focusSearchOnSlash($event)',
+    '(document:visibilitychange)': 'onVisibilityChange()',
+  },
 })
 export class PaymentsPage implements OnInit {
   readonly page = input.required<RouteObj>();
@@ -180,8 +204,12 @@ export class PaymentsPage implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly enrollmentsService = inject(EnrollmentsService);
   private readonly campusCtx = inject(CampusContextService);
+  private readonly refData = inject(ReferenceDataService);
 
-  /** 頂欄選的分校（#1314 帳單殼層）。`null`＝全部分校，不帶參數；範圍仍由後端判（c1） */
+  /**
+   * 頂欄選的分校（#1314 帳單殼層）。帳務是日常頁，`null` 只會是機構沒有分校（C2b）——不帶參數；
+   * 範圍仍由後端判（c1）
+   */
   private campusId(): string | undefined {
     return this.campusCtx.id() ?? undefined;
   }
@@ -215,7 +243,7 @@ export class PaymentsPage implements OnInit {
    * （`lib/invoice-overdue.ts` 的 `DUE_SOON_DAYS`）。彙總還沒回來時不寫數字。
    */
   protected readonly dueSoonLabel = computed(() => {
-    const days = this.summary()?.dueSoon.days;
+    const days = this.sum()?.dueSoon.days;
     return days === undefined ? '快到期' : `${days} 天內到期`;
   });
 
@@ -226,12 +254,9 @@ export class PaymentsPage implements OnInit {
    * ponytail: 沒有到期日的帳單也在這章（筆數極少，不另開章）
    */
   protected readonly notDueLabel = computed(() => {
-    const days = this.summary()?.dueSoon.days;
+    const days = this.sum()?.dueSoon.days;
     return days === undefined ? '還早' : `${days + 1} 天以上才到期`;
   });
-
-  /** #2651 H10：灰工具列那一行口徑。天數交給章名講（#2735 D），這裡不再寫第二種說法 */
-  protected readonly ledgerHint = '待收含還沒到期的帳單。';
 
   /** 順序：全部 → 催繳三批（母體、快到期、逾期）→ 看帳本的兩種。用字跟章名（#2621 C-44） */
   protected readonly filterOptions = computed<{ label: string; value: ListFilter }[]>(() => [
@@ -354,9 +379,14 @@ export class PaymentsPage implements OnInit {
    * 就只是一個沒人查得到的狀態。
    *
    * 取的是 `meta.total`（篩後全體）不是 `data.length`（當頁）—— charter 坑 #4。
-   * 載入失敗就當 0，**不擋主列表**：它是提醒不是前提。
+   * 還沒回來（null）、讀不到（'error'）、0 筆都不畫那一行（D0）：**不擋主列表**，它是提醒不是前提；
+   * 但讀不到不能被當成 0（「都開過帳單了」）
    */
-  protected readonly uninvoicedCount = signal(0);
+  protected readonly uninvoicedCount = signal<number | 'error' | null>(null);
+  protected readonly uninvoicedShown = computed(() => {
+    const n = this.uninvoicedCount();
+    return typeof n === 'number' ? n : 0;
+  });
 
   /** 手機的「篩選：全部」面板開合與摘要（#1314 ③）：學生搜尋框之外是狀態與催繳兩項 */
   protected readonly filtersOpen = signal(false);
@@ -379,7 +409,26 @@ export class PaymentsPage implements OnInit {
    * 帳本彙總（#1314 P1／P2）。**金額與張數全由後端加總**，這裡只顯示；
    * 失敗就當沒有 —— 色面退回頁名、章名不帶數字，不擋主列表。
    */
-  protected readonly summary = signal<InvoiceSummary | null>(null);
+  protected readonly summary = signal<InvoiceSummary | 'error' | null>(null);
+  /** 讀到的彙總；還沒回來或讀不到都是 null —— 要分這兩種的地方直接看 `summary()` */
+  protected readonly sum = computed(() => {
+    const s = this.summary();
+    return s === null || s === 'error' ? null : s;
+  });
+  protected readonly summaryFailed = computed(() => this.summary() === 'error');
+  /** A5／L：這間分校一張帳單都沒開過（五態張數全 0）—— 跟「都收齊了」分開說 */
+  protected readonly neverBilled = computed(() => {
+    const b = this.sum()?.byStatus;
+    return (
+      !!b &&
+      b.unpaid.count + b.partial.count + b.paid.count + b.overrefunded.count + b.void.count === 0
+    );
+  });
+  /**
+   * 逾期章頭的位、張、金額（E）：**同一支** by-student 回應的 meta（#2735 資料審查 P1-2）。
+   * 原本張數與金額讀 summary、列讀 by-student，收款後重讀那一拍兩支先後回來會對不上
+   */
+  protected readonly overdueTally = signal<OverdueTally | null>(null);
 
   /**
    * 沒有任何篩選時是 A6 的「章」：逾期章（攤開）＋其餘各章（收著）。
@@ -400,43 +449,45 @@ export class PaymentsPage implements OnInit {
   );
 
   protected readonly monthLabel = computed(() => {
-    const month = this.summary()?.month.month;
+    const month = this.sum()?.month.month;
     return month ? `${Number(month.slice(5, 7))} 月` : '';
   });
-  /** 已收幾成。**唯一的前端除法**；本月沒開單（billed=0）不除 */
+  /**
+   * 本月開出的已收幾成。**唯一的前端除法**；本月沒開出（billed=0）不除。
+   * 無條件捨去、上限 100：還沒收齊不准寫 100%（999／1,000 是 99%）；溢繳寫 100%（B）
+   */
   protected readonly receivedPct = computed(() => {
-    const month = this.summary()?.month;
+    const month = this.sum()?.month;
     if (!month || month.billed <= 0) return null;
-    return Math.round((month.received / month.billed) * 100);
+    return Math.min(100, Math.floor((month.received / month.billed) * 100));
   });
   /**
-   * 色面那句話講**現在待收**（#2621 C-01）：本月應收在月初（還沒開單）會是 0，拿它當頭條會把
-   * 有十幾萬逾期的頁面說成沒事。待收與逾期都是後端加總，這裡只排字。
+   * 色面那句話（A，h1）：講**目前待收**（#2621 C-01：本月應收在月初是 0，拿它當頭條會把有逾期的頁說成沒事）。
+   * 由上往下第一個成立的就用。桌機在逗號後換行（line2），手機自然折行。待收與逾期都是後端加總，這裡只排字
    */
-  protected readonly bandTitle = computed(() => {
-    const s = this.summary();
-    if (!s) return null;
-    if (s.outstanding <= 0) return { line1: '目前沒有待收的帳單。', line2: '' };
-    // 「全部」（#2735 D）：副行是「12 月」、已繳清章是「累計」，三個金額各自寫範圍
-    const total = `全部待收 NT$ ${s.outstanding.toLocaleString('en-US')}`;
-    if (s.overdue.outstanding <= 0) return { line1: `${total}。`, line2: '' };
-    return {
-      line1: `${total}，`,
-      line2: `其中逾期 NT$ ${s.overdue.outstanding.toLocaleString('en-US')}。`,
-    };
+  protected readonly bandTitle = computed((): { line1: string; line2: string } => {
+    const raw = this.summary();
+    // A-0：還沒回來 —— 留一行高、不寫字（不退回頁名：頁名在殼的導覽列）
+    if (raw === null) return { line1: '\u00a0', line2: '' };
+    if (raw === 'error') return { line1: '待收金額沒有讀到。', line2: '' };
+    if (this.neverBilled()) return { line1: '還沒有開過帳單。', line2: '' };
+    // ≤ 0：只有負調整、淨收 0 的帳單會讓待收 < 0，不寫成「待收 NT$ -500」
+    if (raw.outstanding <= 0) return { line1: '目前沒有待收的帳單。', line2: '' };
+    const line1 = `目前待收 ${money(raw.outstanding)}，`;
+    const late = raw.overdue.outstanding;
+    if (late <= 0) return { line1, line2: '沒有逾期。' };
+    if (late >= raw.outstanding) return { line1, line2: '全部已經逾期。' };
+    return { line1, line2: `其中逾期 ${money(late)}。` };
   });
-  /** 本月那一行（色面副行，桌機手機都有）。billed=0 是「還沒開」，不是「應收 0」 */
+  /**
+   * 色面副行（B）：本月**開出**的（開立日在台北本月，不是「12 月學費」—— X1），已收幾成。
+   * 不寫「還差」（跟頭條的待收是兩個「欠多少」並排）、不寫已收金額；句後不接動作（月結入口在開立帳單對話框）
+   */
   protected readonly monthLine = computed(() => {
-    const month = this.summary()?.month;
-    if (!month) return '';
-    if (month.billed <= 0) return `${this.monthLabel()}還沒開帳單`;
-    const money = (n: number) => `NT$ ${n.toLocaleString('en-US')}`;
-    return `${this.monthLabel()}應收 ${money(month.billed)}，已收 ${money(month.received)}，還差 ${money(this.stillOwed())}`;
-  });
-  /** 還差多少。**唯一的前端減法**；已收超過應收時夾成 0（不顯示「還差負的」） */
-  protected readonly stillOwed = computed(() => {
-    const month = this.summary()?.month;
-    return month ? Math.max(0, month.billed - month.received) : 0;
+    const month = this.sum()?.month;
+    if (!month || this.neverBilled()) return '';
+    if (month.billed <= 0) return `${this.monthLabel()}還沒開出帳單`;
+    return `${this.monthLabel()}開出 ${money(month.billed)}，已收 ${this.receivedPct()}%`;
   });
   /**
    * 收著的三章（A6：逾期攤開，其餘摘要列、展開才抓）。三章共用一組狀態與載入函式，
@@ -448,9 +499,12 @@ export class PaymentsPage implements OnInit {
     paid: emptyChapter(),
   });
 
-  /** 畫面上的章，順序照 A6：7 天內到期 → 還沒到期 → 已繳清。沒有彙總或張數為 0 的章不畫 */
+  /**
+   * 畫面上的章，順序照 A6：7 天內到期 → 8 天以上才到期 → 已繳清。**0 張也畫**（G1'／G3'：對照組不能消失，D3）；
+   * 沒有彙總（還沒回來、讀不到）一章都不畫 —— 讀不到另有一列 G-x
+   */
   protected readonly chapterList = computed(() => {
-    const s = this.summary();
+    const s = this.sum();
     if (!s) return [];
     const state = this.chapters();
     return [
@@ -477,11 +531,13 @@ export class PaymentsPage implements OnInit {
         // 繳清＋多退（整數相加，不是金額）
         count: s.byStatus.paid.count + s.byStatus.overrefunded.count,
         outstanding: null,
-        // 「收到 NT$」＝繳清帳單的淨收（後端加總）；其餘兩章是「待收」
+        // 「合計」＝**已繳清**帳單的淨收（後端加總；原名「累計收到」名不符實，部分繳收到的不在內）
         received: s.byStatus.paid.received as number | null,
+        // 張數含多退、金額不含 —— 母體不同要寫出來（G3）
+        overrefunded: s.byStatus.overrefunded.count,
         state: state.paid,
       },
-    ].filter((chapter) => chapter.count > 0);
+    ].map((chapter) => ({ overrefunded: 0, ...chapter }));
   });
   protected readonly PAGE_SIZE = PAGE_SIZE;
 
@@ -524,15 +580,71 @@ export class PaymentsPage implements OnInit {
       });
 
     this.campusCtx.use();
-    // 初次載入由 ngOnInit 做；這裡只管之後頂欄換分校：頁碼歸 1、列表／摘要／展開的章／待開帳數全部重抓
-    toObservable(this.campusCtx.id)
-      .pipe(skip(1), takeUntilDestroyed())
+    // 分校清單載到之前不發任何本頁請求（C2a）：不然存著的分校失效、或第一次進來沒存時，
+    // 會先不帶分校打一輪全機構的數字、清單到了再被換分校重打。第一次有值是初次載入，之後是換分校（C3）
+    let first = true;
+    toObservable(
+      computed(() => (this.refData.campusesLoaded() ? (this.campusCtx.id() ?? '') : undefined)),
+    )
+      .pipe(
+        filter((id) => id !== undefined),
+        distinctUntilChanged(),
+        takeUntilDestroyed(),
+      )
       .subscribe(() => {
-        this.pageIndex.set(1);
-        for (const key of CHAPTER_KEYS) this.patchChapter(key, { page: 1 });
-        this.refreshAll();
+        if (!first) this.clearForCampus();
+        first = false;
+        this.load();
+        this.loadSummary();
         this.loadUninvoicedCount();
       });
+    // 跨午夜（I）：「今天」變了，逾期、快到期、本月全都換了 —— 重讀，不清畫面
+    toObservable(this.today)
+      .pipe(skip(1), distinctUntilChanged(), takeUntilDestroyed())
+      .subscribe(() => this.rereadAll());
+  }
+
+  /**
+   * 換分校（C3）：所有區塊同一拍清回「還不知道」再各自重讀 —— 上一間的數字不能掛到新的回來之前。
+   * 展開中的章收回去並清空
+   */
+  private clearForCampus(): void {
+    this.summary.set(null);
+    this.uninvoicedCount.set(null);
+    this.overdueTally.set(null);
+    this.groups.set([]);
+    this.invoices.set([]);
+    this.totalRecords.set(0);
+    this.pageIndex.set(1);
+    for (const key of CHAPTER_KEYS) this.chapterRequests[key].next(false);
+    this.chapters.set({ dueSoon: emptyChapter(), notDue: emptyChapter(), paid: emptyChapter() });
+  }
+
+  /** 帳本可能被別人改了（跨午夜、回到前景）：整頁重讀，不清畫面、不閃骨架 */
+  private rereadAll(): void {
+    this.refreshAll();
+    this.loadUninvoicedCount();
+  }
+
+  /** 上次讀帳本的時間（I：回到前景超過 5 分鐘重讀 —— 另一台櫃台可能剛收了錢） */
+  private lastReadAt = Date.now();
+  private static readonly STALE_MS = 5 * 60_000;
+  protected onVisibilityChange(): void {
+    if (document.visibilityState !== 'visible') return;
+    if (Date.now() - this.lastReadAt > PaymentsPage.STALE_MS) this.rereadAll();
+  }
+
+  private readonly searchBox = viewChild<ElementRef<HTMLInputElement>>('searchBox');
+  /** 桌機按 `/` 到搜尋框（收款第一步是找學生；同學生列表頁） */
+  protected focusSearchOnSlash(event: KeyboardEvent): void {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
+      return;
+    const box = this.searchBox()?.nativeElement;
+    if (!box) return;
+    event.preventDefault();
+    box.focus();
   }
 
   ngOnInit(): void {
@@ -550,9 +662,7 @@ export class PaymentsPage implements OnInit {
       });
     const due = this.due();
     if (due === 'overdue' || due === 'outstanding' || due === 'dueSoon') this.listFilter.set(due);
-    this.load();
-    this.loadSummary();
-    this.loadUninvoicedCount();
+    // 第一輪請求等分校清單（建構子裡那條），這裡不發
   }
 
   /**
@@ -561,13 +671,15 @@ export class PaymentsPage implements OnInit {
    */
   private readonly summaryRequests = new Subject<void>();
   private readonly uninvoicedRequests = new Subject<void>();
-  private readonly chapterRequests: Record<ChapterKey, Subject<void>> = {
-    dueSoon: new Subject<void>(),
-    notDue: new Subject<void>(),
-    paid: new Subject<void>(),
+  /** true＝抓這一章；false＝丟掉還在路上的那支（換分校收回去時，舊分校晚到的章不能套上） */
+  private readonly chapterRequests: Record<ChapterKey, Subject<boolean>> = {
+    dueSoon: new Subject<boolean>(),
+    notDue: new Subject<boolean>(),
+    paid: new Subject<boolean>(),
   };
 
-  private loadSummary(): void {
+  protected loadSummary(): void {
+    this.lastReadAt = Date.now();
     this.summaryRequests.next();
   }
 
@@ -606,7 +718,7 @@ export class PaymentsPage implements OnInit {
     if (rows) this.chapterReloadRows.add(key);
     else this.chapterReloadRows.delete(key);
     this.patchChapter(key, { loading: true, failed: false });
-    this.chapterRequests[key].next();
+    this.chapterRequests[key].next(true);
   }
 
   private chapterRequest(key: ChapterKey) {
@@ -615,7 +727,7 @@ export class PaymentsPage implements OnInit {
     return key === 'paid'
       ? forkJoin([
           this.service.list({ status: 'paid', campusId, page, pageSize: PAGE_SIZE }),
-          page === 1 && (this.summary()?.byStatus.overrefunded.count ?? 1) > 0
+          page === 1 && (this.sum()?.byStatus.overrefunded.count ?? 1) > 0
             ? this.service.list({ status: 'overrefunded', campusId, page: 1, pageSize: 200 })
             : of(null),
         ])
@@ -640,9 +752,10 @@ export class PaymentsPage implements OnInit {
     }
     const late = daysOverdue(invoice, this.today());
     if (late > 0) return `逾期 ${late} 天`;
-    if (!invoice.dueDate) return '未設定到期日';
+    // 行政的說法；它在「8 天以上才到期」章裡，字要看得出不是 8 天以上
+    if (!invoice.dueDate) return '還沒設到期日';
     const left = daysUntilDue(invoice, this.today());
-    const soon = this.summary()?.dueSoon.days;
+    const soon = this.sum()?.dueSoon.days;
     if (soon !== undefined && left <= soon) return left === 0 ? '今天到期' : `${left} 天後到期`;
     return `${+invoice.dueDate.slice(5, 7)}/${+invoice.dueDate.slice(8, 10)} 到期`;
   }
@@ -686,8 +799,8 @@ export class PaymentsPage implements OnInit {
       this.loadUninvoicedCount();
       this.messageService.add({
         severity: 'success',
-        summary: '已開帳',
-        detail: `開了 ${result.issued} 張帳單`,
+        summary: '已開帳單',
+        detail: `開了 ${result.issued} 張`,
       });
     });
   }
@@ -807,10 +920,8 @@ export class PaymentsPage implements OnInit {
       .pipe(
         switchMap(() =>
           this.service.summary({ campusId: this.campusId() }).pipe(
-            catchError(() => {
-              this.summary.set(null);
-              return EMPTY;
-            }),
+            // 讀不到 ≠ 還沒回來（K）：'error' 讓色面說「沒有讀到」，不是空著或說成沒有
+            catchError(() => of('error' as const)),
           ),
         ),
         takeUntilDestroyed(this.destroyRef),
@@ -823,21 +934,19 @@ export class PaymentsPage implements OnInit {
           this.enrollmentsService
             .list({ hasInvoice: false, status: 'active', campusId: this.campusId(), pageSize: 1 })
             .pipe(
-              catchError(() => {
-                this.uninvoicedCount.set(0);
-                return EMPTY;
-              }),
+              map((res) => res.meta.total as number | 'error'),
+              catchError(() => of('error' as const)),
             ),
         ),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe((res) => this.uninvoicedCount.set(res.meta.total));
+      .subscribe((n) => this.uninvoicedCount.set(n));
 
     for (const key of CHAPTER_KEYS) {
       this.chapterRequests[key]
         .pipe(
-          switchMap(() =>
-            this.chapterRequest(key).pipe(
+          switchMap((go) =>
+            (go ? this.chapterRequest(key) : EMPTY).pipe(
               catchError(() => {
                 this.patchChapter(key, { rows: [], failed: true, loading: false });
                 return EMPTY;
@@ -878,14 +987,23 @@ export class PaymentsPage implements OnInit {
           };
           // 逾期／未繳清依學生分組（#2651 N-9）：催繳與收款的單位是學生，分頁單位跟著是學生
           const request = this.grouped()
-            ? this.service
-                .listByStudent(query)
-                .pipe(map((res) => ({ groups: res.data, total: res.meta.total })))
+            ? this.service.listByStudent(query).pipe(
+                map((res) => ({
+                  groups: res.data,
+                  total: res.meta.total,
+                  tally: {
+                    students: res.meta.total,
+                    invoices: res.meta.invoiceCount,
+                    outstanding: res.meta.outstanding,
+                  } as OverdueTally | null,
+                })),
+              )
             : this.service.list(query).pipe(
                 map((res) => ({
                   // 未分組＝一張一組，模板只走一條路
                   groups: res.data.map((invoice) => singleGroup(invoice)),
                   total: res.meta.total,
+                  tally: null as OverdueTally | null,
                 })),
               );
           return (
@@ -895,6 +1013,7 @@ export class PaymentsPage implements OnInit {
                 catchError(() => {
                   this.groups.set([]);
                   this.invoices.set([]);
+                  this.overdueTally.set(null);
                   this.totalRecords.set(0);
                   this.failed.set(true);
                   this.loading.set(false);
@@ -912,7 +1031,9 @@ export class PaymentsPage implements OnInit {
             this.groups.set(res.groups);
             this.invoices.set(res.groups.flatMap((g) => g.invoices));
             this.totalRecords.set(res.total);
+            this.overdueTally.set(this.chapterMode() ? res.tally : null);
             this.loading.set(false);
+            this.restoreFocus();
           },
           { rows: this.reloadRows },
         );
@@ -956,8 +1077,25 @@ export class PaymentsPage implements OnInit {
     return isOverdue(invoice, this.today());
   }
 
-  /** 學生一列的〔收款〕（#2651 N-9）：這位學生這幾張一次收。收到錢就整頁重抓 */
+  /**
+   * 收款後焦點回到觸發的鈕（J1）；那一列已經不在（收清了離開逾期章）就回逾期章的 h2。
+   * 等重讀的列表套上之後才做，不然鈕還在、焦點落到一顆馬上要消失的鈕上
+   */
+  private pendingFocus: HTMLElement | null = null;
+  private readonly overdueHeading = viewChild<ElementRef<HTMLElement>>('overdueHeading');
+  private restoreFocus(): void {
+    const el = this.pendingFocus;
+    if (!el) return;
+    this.pendingFocus = null;
+    setTimeout(() => (el.isConnected ? el : this.overdueHeading()?.nativeElement)?.focus());
+  }
+  private rememberFocus(): HTMLElement | null {
+    return document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+
+  /** 學生一列的〔收 N 張〕（#2651 N-9）：這位學生這幾張一次收。收到錢就整頁重抓 */
   protected collectGroup(group: InvoiceStudentGroup): void {
+    const trigger = this.rememberFocus();
     const ref = this.dialogService.open(BatchPaymentDialogComponent, {
       width: 'var(--dlg-w-md)',
       modal: true,
@@ -966,7 +1104,9 @@ export class PaymentsPage implements OnInit {
       data: { invoices: group.invoices },
     });
     ref?.onClose.subscribe((paid: boolean | undefined) => {
-      if (paid) this.refreshAll();
+      if (!paid) return;
+      this.pendingFocus = trigger;
+      this.refreshAll();
     });
   }
 
@@ -983,6 +1123,7 @@ export class PaymentsPage implements OnInit {
 
   /** 列上「收款」：直接開收款表單（不必先開帳單詳情）。收完整頁重抓 */
   protected collect(invoice: Invoice): void {
+    const trigger = this.rememberFocus();
     const ref = this.dialogService.open(PaymentFormDialogComponent, {
       header: '記錄收款',
       width: 'var(--dlg-w-md)',
@@ -992,7 +1133,9 @@ export class PaymentsPage implements OnInit {
       data: { invoice, kind: 'payment' },
     });
     ref?.onClose.subscribe((updated: Invoice | undefined) => {
-      if (updated) this.refreshAll();
+      if (!updated) return;
+      this.pendingFocus = trigger;
+      this.refreshAll();
     });
   }
 
@@ -1050,3 +1193,5 @@ export class PaymentsPage implements OnInit {
     });
   }
 }
+
+const money = (n: number) => `NT$ ${n.toLocaleString('en-US')}`;

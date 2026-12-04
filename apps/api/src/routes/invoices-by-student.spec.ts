@@ -97,13 +97,27 @@ describe('GET /api/invoices/by-student（#2651 N-9）', () => {
         invoices: [id(2), id(1)],
       },
     ]);
-    expect(body.meta).toEqual({ total: 2, invoiceCount: 3, page: 1, pageSize: 20 });
+    // outstanding＝全部組的尚欠（逾期章頭的金額，跟位數、張數同一支，#2735）
+    expect(body.meta).toEqual({
+      total: 2,
+      invoiceCount: 3,
+      outstanding: 2600,
+      page: 1,
+      pageSize: 20,
+    });
   });
 
   it('分頁單位是學生：每頁 1 位，第 2 頁是甲、total 仍是 2', async () => {
     const { body } = await get('/by-student?dueState=overdue&pageSize=1&page=2');
     expect(body.data.map((g: any) => g.studentName)).toEqual(['甲']);
-    expect(body.meta).toMatchObject({ total: 2, invoiceCount: 3, page: 2, pageSize: 1 });
+    // 金額也是全部組的，不是這一頁（第 2 頁只有甲的 1600）
+    expect(body.meta).toMatchObject({
+      total: 2,
+      invoiceCount: 3,
+      outstanding: 2600,
+      page: 2,
+      pageSize: 1,
+    });
   });
 
   it('未繳清（outstanding）：乙的兩張同組（含還沒到期的）、甲沒有到期日的那張排最後；繳清的丙不在', async () => {
@@ -128,6 +142,9 @@ describe('GET /api/invoices/by-student（#2651 N-9）', () => {
   it('搜尋空字串：空清單（同列表）', async () => {
     const { status, body } = await get('/by-student?search=%20');
     expect(status).toBe(200);
-    expect(body).toEqual({ data: [], meta: { total: 0, invoiceCount: 0, page: 1, pageSize: 20 } });
+    expect(body).toEqual({
+      data: [],
+      meta: { total: 0, invoiceCount: 0, outstanding: 0, page: 1, pageSize: 20 },
+    });
   });
 });
