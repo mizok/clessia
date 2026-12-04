@@ -250,7 +250,7 @@ run('聯絡簿三支 GET 的分校範圍（#1994）', () => {
     }
   };
   type List = {
-    data: Array<{ studentId: string; content: string; classNames: string[] }>;
+    data: Array<{ studentId: string; entryDate: string; content: string; classNames: string[] }>;
     meta: { total: number };
   };
   type Missing = {
@@ -546,7 +546,11 @@ run('聯絡簿三支 GET 的分校範圍（#1994）', () => {
     const summary = `/api/contact-book/missing/summary?dateFrom=${SUB}&dateTo=${SUB}`;
     const missing = `/api/contact-book/missing?date=${SUB}`;
     const write = (studentId: string, date: string) =>
-      writeCall('all', '/api/contact-book', { studentId, entryDate: date, content: `代課 ${date}` });
+      writeCall('all', '/api/contact-book', {
+        studentId,
+        entryDate: date,
+        content: `代課 ${date}`,
+      });
 
     it('缺漏歸代課老師：代課老師那天算 C1 的人，原老師那天不算', async () => {
       const subSummary = await as(subUser, () => get<Summary>(summary, 'all'));
@@ -583,9 +587,33 @@ run('聯絡簿三支 GET 的分校範圍（#1994）', () => {
         get<List>(`/api/contact-book?from=${WRITTEN}&to=${WRITTEN}`, 'all'),
       );
       expect(other).toEqual({ data: [], meta: { total: 0 } });
-      // 不帶區間（學生的聯絡簿頁）：也只有那一天
+      // 同一位學生別天（WRITTEN，原老師的課）也有一則：區間跨過兩天、不帶區間，都只能出現代課那天的
+      const span = await as(subUser, () =>
+        get<List>(`/api/contact-book?from=${WRITTEN}&to=${SUB}`, 'all'),
+      );
+      expect(span.data.map((r) => r.entryDate)).toEqual([SUB, SUB]);
       const all = await as(subUser, () => get<List>('/api/contact-book', 'all'));
       expect(new Set(all.data.map((r) => r.studentId))).toEqual(new Set([fx.a, fx.ab]));
+      expect(all.data.every((r) => r.entryDate === SUB)).toBe(true);
+    });
+
+    // 停課的堂不是他上的課：代課那堂停課後，那天不能寫、也讀不到（審核席二讀突變 #2）
+    it('代課那堂停課 → 代課老師那天寫不進去、列表看不到', async () => {
+      const setStatus = (status: string) =>
+        q(
+          'update sessions set status = $4 where org_id = $1 and class_id = $2 and session_date = $3',
+          [ctx.orgId, fx.c1Class, SUB, status],
+        );
+      await setStatus('cancelled');
+      try {
+        expect((await as(subUser, () => write(fx.a, SUB))).status).toBe(403);
+        const day = await as(subUser, () =>
+          get<List>(`/api/contact-book?from=${SUB}&to=${SUB}`, 'all'),
+        );
+        expect(day).toEqual({ data: [], meta: { total: 0 } });
+      } finally {
+        await setStatus('scheduled');
+      }
     });
   });
 
