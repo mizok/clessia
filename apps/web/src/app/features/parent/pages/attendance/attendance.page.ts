@@ -17,6 +17,7 @@ import { format, parseISO } from 'date-fns';
 
 import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { ChildScopeService } from '@core/child-scope.service';
+import { LIVE_REFRESH_PARENT_MS, liveRefresh } from '@core/live-refresh';
 import {
   ParentAttendanceService,
   type ParentAttendanceDayRow,
@@ -192,6 +193,15 @@ export class AttendancePage implements OnInit {
       if (!childId) return;
       untracked(() => this.load(childId));
     });
+    // 開著每 60 秒安靜重讀（列表有東西就不出骨架；失敗保留舊的）
+    liveRefresh(
+      LIVE_REFRESH_PARENT_MS,
+      () => {
+        const childId = this.childScope.activeChildId();
+        if (childId) this.load(childId, true);
+      },
+      () => this.loading(),
+    );
     if (this.wantLeave) {
       effect(() => {
         if (this.leaveAutoOpened || !this.activeChild()) return;
@@ -274,9 +284,10 @@ export class AttendancePage implements OnInit {
   /** 換孩子或換期間很快（A→B→A）時，上一個請求晚到不能蓋掉現在這個孩子的 —— 新的一發出就取消舊的（#1978） */
   private loadSub?: Subscription;
 
-  private load(childId: string): void {
+  /** `quiet`：自動刷新 —— 讀失敗不改畫面，下一輪再試 */
+  private load(childId: string, quiet = false): void {
     this.loading.set(true);
-    this.failed.set(false);
+    if (!quiet) this.failed.set(false);
     const { dateFrom, dateTo } = this.dateRange();
     const today = this.today;
     const records$ = this.attendanceService
@@ -313,6 +324,10 @@ export class AttendancePage implements OnInit {
         this.loading.set(false);
       },
       error: () => {
+        if (quiet) {
+          this.loading.set(false);
+          return;
+        }
         this.failed.set(true);
         this.loading.set(false);
         this.records.set([]);

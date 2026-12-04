@@ -193,6 +193,26 @@ describe('AttendancePage', () => {
     expect(comp.records()).toBe(forA.data);
   });
 
+  it('開著每 60 秒安靜重讀；這一輪讀失敗不清掉已經在畫面上的紀錄', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const forA = { ...emptyResponse(), data: [record()] };
+      createComponent(forA);
+      activeChildId.set('child-a');
+      fixture.detectChanges();
+      expect(listMock).toHaveBeenCalledTimes(1);
+
+      listMock.mockImplementation(() => throwError(() => new Error('boom')));
+      vi.advanceTimersByTime(60_000);
+      fixture.detectChanges();
+      expect(listMock).toHaveBeenCalledTimes(2);
+      const comp = fixture.componentInstance as unknown as { records: () => unknown };
+      expect(comp.records()).toBe(forA.data);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('進頁呼叫 childScope.load()', () => {
     createComponent();
     expect(childScopeLoad).toHaveBeenCalledTimes(1);

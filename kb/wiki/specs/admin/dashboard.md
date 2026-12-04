@@ -230,6 +230,7 @@ E2 與名冊「請假」是兩個問題：E2＝今天所有蓋到今天的假（
 - 今天某堂跨過結束時間 → 重打 C1（每分鐘最多一次）。
 - 日期變了（跨午夜）→ 整頁重讀；所有帶日期的請求（**workbench 也明著帶 `date=todayTaipei`**、請假 `coverDate`、異動 `from/to`、下一堂 `dateFrom`、代刷 `checkinDate`）都吃同一個 `todayTaipei`。
 - 分頁回到前景（`visibilitychange` → visible）且距上次讀超過 5 分鐘 → 整頁重讀；**不清畫面**（重讀不閃骨架，換分校才清）。
+- 開著時每 30 秒自動安靜重讀（分頁看不到、離線、上一輪沒回都跳過；切回來立刻一次）；資料沒變時 API 回 304、畫面不重排；**畫面上不寫「自動更新中」**（H10，擁有者 12-04；`core/live-refresh.ts`、`core/etag.interceptor.ts`、`api/middleware/json-etag.ts`）。
 
 ### H. 讀不到（每支分開）
 

@@ -23,6 +23,7 @@ import Aura from '@primeuix/themes/aura';
 
 import { routes } from './app.routes';
 import { authInterceptor } from '@core/auth.interceptor';
+import { etagInterceptor } from '@core/etag.interceptor';
 import { provideSystemClock } from '@core/system-clock.providers';
 import { AuthService } from '@core/auth.service';
 import { handleChunkNavigationError, provideChunkRecovery } from '@core/chunk-recovery.providers';
@@ -181,7 +182,7 @@ export const appConfig: ApplicationConfig = {
       // 理由見 kb/wiki/architecture/chunk-load-recovery.md。
       withNavigationErrorHandler(handleChunkNavigationError),
     ),
-    provideHttpClient(withInterceptors([authInterceptor])),
+    provideHttpClient(withInterceptors([authInterceptor, etagInterceptor])),
     provideAnimationsAsync(),
     providePrimeNG({
       theme: {

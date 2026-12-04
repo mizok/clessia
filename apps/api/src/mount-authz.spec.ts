@@ -101,7 +101,8 @@ const OUTSIDE_MOUNTS = [
   'ALL /*',
   'ALL /*',
   'ALL /*',
-  // authMiddleware、campusRequestGuard
+  // authMiddleware、campusRequestGuard、jsonEtag（JSON GET 的 ETag／304，不做授權）
+  'ALL /api/*',
   'ALL /api/*',
   'ALL /api/*',
   'ALL /api/public/*', // publicOrgMiddleware

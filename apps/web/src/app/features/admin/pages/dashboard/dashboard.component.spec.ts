@@ -1110,5 +1110,27 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       tick(taipei('15:01'));
       expect(text('today-label')).toBe('12 月 3 日 週四 15:01');
     });
+
+    it('開著每 30 秒自動重讀，不清回骨架；上一輪沒回完就跳過', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      try {
+        await setup({ expected: [missing('a', '甲')] });
+        const before = workbenchMock.mock.calls.length;
+        vi.advanceTimersByTime(30_000);
+        fixture.detectChanges();
+        expect(workbenchMock.mock.calls.length).toBe(before + 1);
+        expect(q('band-skeleton')).toBeNull();
+
+        workbenchMock.mockReturnValue(NEVER); // 這一輪卡住
+        vi.advanceTimersByTime(30_000);
+        fixture.detectChanges();
+        const stuck = workbenchMock.mock.calls.length;
+        vi.advanceTimersByTime(30_000);
+        fixture.detectChanges();
+        expect(workbenchMock.mock.calls.length).toBe(stuck);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
