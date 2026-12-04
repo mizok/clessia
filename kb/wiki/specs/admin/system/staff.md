@@ -50,7 +50,7 @@ tags: [specs, admin, system, staff]
 ### 建立帳號流程（Better Auth）
 
 - 透過 Better Auth admin API `createUser` 建立員工帳號。**刻意不帶 password**（harness gate A11 守著），回傳一次性登入連結
-- 管理者把連結／QR 交給員工，員工點開後綁定 LINE
+- 管理者把連結／QR 交給員工，員工點開後綁定 LINE（連結指 `/join?t=`：在 LINE 裡掃到的會先被請去手機的瀏覽器開，見 [[specs/sitemap/public/join]]）
 
 ### 權限設定（管理員角色）
 

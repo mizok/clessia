@@ -29,12 +29,9 @@
       </button>
     } @else if (provider === 'google') {
       @if (inLineApp) {
-        <!--
-            一次性連結已經在 LINE 裡兌換掉了，同一條連結拿去 Safari 開不會再登入 ——
-            所以不是「打開這個連結」，是「先綁 LINE，或請補習班重發、改用 Safari／Chrome 開」
-          -->
+        <!-- 跟 /join 在 LINE 裡同一句（連結現在在兌換前就被送出 LINE，這裡是保底） -->
         <p class="link-line__google-in-line mt-4 mb-0 text-sm leading-relaxed text-zinc-600">
-          在 LINE 裡只能綁 LINE。要綁 Google，請向補習班再要一次連結，用 Safari 或 Chrome 打開。
+          請用手機的瀏覽器打開這個連結，才能綁定。
         </p>
       } @else {
         <!-- Google 品牌規範：白底、#747775 灰框、#1f1f1f 字、官方四色 G -->

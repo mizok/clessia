@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 
 import { createAuth, type Auth, type AuthBindings, type MagicLinkPayload } from '../../auth';
 import { getAuth } from '../../lib/get-auth';
-import { loginLinkCallbackUrl } from '../../scripts/login-link.util';
+import { loginLinkCallbackUrl, loginLinkLandingUrl } from '../../scripts/login-link.util';
 import type { AppEnv } from '../../index';
 
 /**
@@ -47,7 +47,8 @@ export async function mintLoginLinkForRequest(
     c.set('magicLinkCapture', undefined);
   }
 
-  return url ?? null;
+  // 給出去的是 web 落點頁，不是 verify（見 loginLinkLandingUrl）
+  return url ? loginLinkLandingUrl(c.env.WEB_URL, url) : null;
 }
 
 /**
@@ -63,5 +64,5 @@ export async function mintLoginLink(env: AuthBindings, email: string): Promise<s
 
   await signInMagicLink(auth, env.WEB_URL, email);
 
-  return url ?? null;
+  return url ? loginLinkLandingUrl(env.WEB_URL, url) : null;
 }

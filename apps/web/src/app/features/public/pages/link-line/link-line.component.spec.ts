@@ -130,7 +130,7 @@ describe('LinkLineComponent × 登入方式清單', () => {
     expect(auth.linkProvider).toHaveBeenCalledWith('google', null);
   });
 
-  // 一次性連結已經在 LINE 裡兌換掉：提示不能叫人「打開這個連結」
+  // 保底：連結現在在兌換前就被 /join 送出 LINE；萬一直接在 LINE 裡打開，跟 /join 同一句
   it('LINE 內建瀏覽器：Google 是提示不是按鈕，LINE 照常', () => {
     vi.stubGlobal('navigator', {
       ...navigator,
@@ -139,7 +139,7 @@ describe('LinkLineComponent × 登入方式清單', () => {
     const { buttons, el } = view(setup(null, ['parent'], ['line', 'google']).fixture);
     expect(buttons).toEqual(['綁定 LINE 帳號', '稍後再說']);
     expect(el.querySelector('.link-line__google-in-line')?.textContent).toContain(
-      '在 LINE 裡只能綁 LINE。要綁 Google，請向補習班再要一次連結，用 Safari 或 Chrome 打開。',
+      '請用手機的瀏覽器打開這個連結，才能綁定。',
     );
   });
 
@@ -185,8 +185,9 @@ describe('LinkLineComponent × returnUrl（#2735 H）', () => {
 });
 
 /**
- * 擁有者 12-04 實機：LINE 內建瀏覽器按「綁定 LINE 帳號」跳登入失敗（LINE 在 App 內自動登入、
- * 回來不在同一個 cookie jar）。LINE 內建瀏覽器與 iOS 主畫面 App 綁 LINE 走 linkLineInline，其餘照舊。
+ * iOS 主畫面 App 綁 LINE 走 linkLineInline（#2063），其餘照舊。
+ * **LINE 內建瀏覽器不走 inline**（擁有者 12-04 二次實機）：留在視窗裡 LINE 要帳密＋顯示在 LINE App 的驗證碼，
+ * 人在 LINE 的瀏覽器裡看不到。連結改在兌換前就由 /join 送出 LINE（join.util.ts）。
  */
 describe('LinkLineComponent × 留在同一個視窗綁 LINE', () => {
   afterEach(() => {
@@ -201,12 +202,12 @@ describe('LinkLineComponent × 留在同一個視窗綁 LINE', () => {
   const standalone = () =>
     Object.defineProperty(navigator, 'standalone', { value: true, configurable: true });
 
-  it('LINE 內建瀏覽器：綁 LINE 走 linkLineInline（帶 returnUrl）', async () => {
+  it('LINE 內建瀏覽器：綁 LINE 走一般 linkProvider，不走 inline', async () => {
     inLine();
     const { auth, c } = setup(null, ['staff'], ['line'], [['returnUrl', '/admin']]);
     await c.link('line');
-    expect(auth.linkLineInline).toHaveBeenCalledWith('/admin');
-    expect(auth.linkProvider).not.toHaveBeenCalled();
+    expect(auth.linkProvider).toHaveBeenCalledWith('line', '/admin');
+    expect(auth.linkLineInline).not.toHaveBeenCalled();
   });
 
   it('iOS 主畫面 App：綁 LINE 走 linkLineInline', async () => {
@@ -233,7 +234,7 @@ describe('LinkLineComponent × 留在同一個視窗綁 LINE', () => {
   });
 
   it('inline 發起失敗：顯示同一句「綁定 LINE 失敗」並解鎖', async () => {
-    inLine();
+    standalone();
     const { c } = setup('綁定 LINE 失敗，請稍後再試');
     await c.link('line');
     expect(c.error()).toBe('綁定 LINE 失敗，請稍後再試');

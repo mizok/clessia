@@ -4,6 +4,7 @@ import { roleGuard } from '@core/role.guard';
 import { permissionGuard } from '@core/permission.guard';
 import { guestGuard } from '@core/guest.guard';
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
+import { joinRedirectGuard } from '@features/public/pages/join/join.guard';
 import { formPageLeaveGuard } from '@shared/utils/form-page-leave.guard';
 
 /**
@@ -38,6 +39,14 @@ export const routes: Routes = [
         loadComponent: () =>
           import('@features/public/pages/login/login.component').then((m) => m.LoginComponent),
         canActivate: guardsFor(RoutesCatalog.PUBLIC_LOGIN),
+      },
+      {
+        // 一次性登入連結的落點（QR 指這裡）：一般瀏覽器由 joinRedirectGuard 在啟用前導去兌換，
+        // 元件只在 LINE 內建瀏覽器／缺 token 時畫出來
+        path: RoutesCatalog.PUBLIC_JOIN.relativePath,
+        loadComponent: () =>
+          import('@features/public/pages/join/join.component').then((m) => m.JoinComponent),
+        canActivate: [joinRedirectGuard],
       },
       {
         // 「誰進得來」的理由寫在 `RoutesCatalog.PUBLIC_LINK_LINE` 的宣告旁邊（#693）
