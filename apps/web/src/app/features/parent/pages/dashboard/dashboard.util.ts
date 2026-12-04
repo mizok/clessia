@@ -209,14 +209,13 @@ export function lessonCount(rows: readonly ParentSession[], today: string, nowMi
   return live.length === 0 || attending.length === 0 ? null : rows.length;
 }
 
-/** B8：今天、沒停課、沒請假、還沒下課 → 列外「請假」 */
+/**
+ * B8：沒停課、沒請假、還沒下課 → 列外「請假」。今天與「接下來的課」都給（R5-4，擁有者 12-04：
+ * 家長最常在前一晚請明天的假）。日期不另外判斷：sessionPhase 對之後的日子回 future、停課回 off
+ */
 export function canAskLeave(s: ParentSession, today: string, nowMin: number): boolean {
   const phase = sessionPhase(s, today, nowMin);
-  return (
-    s.date === today &&
-    (phase === 'future' || phase === 'live') &&
-    s.attendance?.status !== 'on_leave'
-  );
+  return (phase === 'future' || phase === 'live') && s.attendance?.status !== 'on_leave';
 }
 
 /** 列外「請假」的網址參數：出缺席頁開表單並預填那一堂的日期與時段（#2735 T2） */

@@ -655,6 +655,17 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(el().querySelectorAll('.dashboard__lesson')[1].textContent).toContain('停課');
     });
 
+    it('R5-4 今天沒課：接下來的課列外也有「請假」，預填那一天', () => {
+      create({ sessions: () => of({ data: [ses('2026-10-23')] }) });
+      expect(text('#dash-today')).toContain('接下來的課');
+      const links = el().querySelectorAll<HTMLAnchorElement>('.dashboard__ask-leave');
+      expect(links).toHaveLength(1);
+      expect(links[0].getAttribute('href')).toBe(
+        '/parent/attendance?leave=1&date=2026-10-23&start=17:00&end=19:00',
+      );
+      expect(links[0].textContent?.trim()).toBe('請假');
+    });
+
     it('推播提示排在今天的課之後（D13）', () => {
       create();
       const today = el().querySelector('#dash-today')!.closest('section')!;

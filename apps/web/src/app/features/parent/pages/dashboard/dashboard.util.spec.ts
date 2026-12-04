@@ -345,7 +345,7 @@ describe('dashboard.util', () => {
       expect(lessonCount([ses(TODAY, { attendance: leave })], TODAY, at('15:00'))).toBeNull();
     });
 
-    it('B8 列外請假：今天、沒停、沒請假、還沒下課才有', () => {
+    it('B8 列外請假：沒停、沒請假、還沒下課才有（今天或接下來的課，R5-4）', () => {
       expect(canAskLeave(ses(TODAY), TODAY, at('15:00'))).toBe(true);
       expect(canAskLeave(ses(TODAY), TODAY, at('17:30'))).toBe(true);
       expect(canAskLeave(ses(TODAY), TODAY, at('19:30'))).toBe(false);
@@ -361,7 +361,13 @@ describe('dashboard.util', () => {
         ),
       ).toBe(true);
       expect(canAskLeave(ses(TODAY, { attendance: leave }), TODAY, at('15:00'))).toBe(false);
-      expect(canAskLeave(ses('2026-10-23'), TODAY, at('15:00'))).toBe(false);
+      // R5-4：明天的課也能請假；明天停課、已請假的不給；過去的不給
+      expect(canAskLeave(ses('2026-10-23'), TODAY, at('22:00'))).toBe(true);
+      expect(canAskLeave(ses('2026-10-23', cancelled), TODAY, at('15:00'))).toBe(false);
+      expect(canAskLeave(ses('2026-10-23', { attendance: leave }), TODAY, at('15:00'))).toBe(
+        false,
+      );
+      expect(canAskLeave(ses('2026-10-21'), TODAY, at('15:00'))).toBe(false);
       expect(leaveQuery(ses(TODAY))).toEqual({
         leave: 1,
         date: TODAY,
