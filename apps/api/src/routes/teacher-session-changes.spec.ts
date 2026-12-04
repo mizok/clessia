@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
-import teacherChangesRoute, { TEACHER_CHANGES_SQL } from './teacher-session-changes';
+import teacherChangesRoute, { TEACHER_CHANGES_SQL, teacherFields } from './teacher-session-changes';
 
 /**
  * `GET /api/teacher/session-changes`（#1488）—— 老師只看得到自己任課班與代課課堂的異動。
@@ -164,5 +164,85 @@ describe('GET /api/teacher/session-changes', () => {
     const { hono } = app();
     expect((await get(hono, 'from=2026-10-11&to=2026-10-05')).res.status).toBe(400);
     expect((await get(hono, 'from=2026-01-01&to=2026-10-05')).res.status).toBe(400);
+  });
+});
+
+describe('teacherFields（老師課表重做 ⑥）', () => {
+  const base = {
+    ...row('t'),
+    current_teacher_id: ME,
+    current_teacher_name: '我',
+    owner: null,
+    is_latest_substitute: false,
+    makeup_for_date: null,
+  } as Parameters<typeof teacherFields>[0];
+  const sub = (over: Partial<Parameters<typeof teacherFields>[0]>) =>
+    teacherFields(
+      { ...base, change_type: 'substitute', ...over } as Parameters<typeof teacherFields>[0],
+      ME,
+    );
+
+  it('out：原本是我、現在不是我；只有最新那列帶 handedTo（現在的上課老師）', () => {
+    const owner = { id: ME, name: '我' };
+    expect(
+      sub({
+        owner,
+        current_teacher_id: OTHER,
+        current_teacher_name: '丙',
+        is_latest_substitute: true,
+      }),
+    ).toMatchObject({ substituteDirection: 'out', handedTo: '丙', originalTeacherName: '我' });
+    expect(
+      sub({
+        owner,
+        current_teacher_id: OTHER,
+        current_teacher_name: '丙',
+        is_latest_substitute: false,
+      }).handedTo,
+    ).toBeNull();
+  });
+
+  it('in：現在是我、原本不是我；原老師取第一筆代課列的快照', () => {
+    expect(sub({ owner: { id: OTHER, name: '甲' }, original_teacher_name: '乙' })).toMatchObject({
+      substituteDirection: 'in',
+      originalTeacherName: '甲',
+      handedTo: null,
+    });
+  });
+
+  it('A→B→A 回到自己手上、同班別位老師之間：null', () => {
+    expect(sub({ owner: { id: ME, name: '我' } }).substituteDirection).toBeNull();
+    expect(
+      sub({ owner: { id: OTHER, name: '甲' }, current_teacher_id: 'staff-x' }).substituteDirection,
+    ).toBeNull();
+  });
+
+  it('調課帶原日期與原時段；改時間只帶原時段；停課不帶；補課帶補哪天；課堂迄時', () => {
+    const r = {
+      ...base,
+      original_session_date: '2026-10-01',
+      original_start_time: '19:00:00',
+      original_end_time: '20:30:00',
+      sessions: { end_time: '21:00:00' },
+    };
+    expect(teacherFields({ ...r, change_type: 'reschedule' } as never, ME)).toMatchObject({
+      fromDate: '2026-10-01',
+      fromStartTime: '19:00',
+      fromEndTime: '20:30',
+      sessionEndTime: '21:00',
+      substituteDirection: null,
+    });
+    expect(teacherFields({ ...r, change_type: 'time_change' } as never, ME)).toMatchObject({
+      fromDate: null,
+      fromStartTime: '19:00',
+    });
+    expect(teacherFields({ ...r, change_type: 'cancellation' } as never, ME)).toMatchObject({
+      fromDate: null,
+      fromStartTime: null,
+    });
+    expect(
+      teacherFields({ ...base, change_type: 'makeup', makeup_for_date: '2026-09-30' } as never, ME)
+        .makeupForDate,
+    ).toBe('2026-09-30');
   });
 });

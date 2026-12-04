@@ -3579,10 +3579,25 @@ export const PAGES = {
       {
         // 拿掉的話 app 的週列會跑到 main 底下、跟稿的課卡搶配對（app 的 main 包住色面與工具列，#1591）
         status: '多',
-        app: '>landmark:main\\[\\]>landmark:navigation\\[本週各日\\]$',
+        // 老師課表重做（#2735）：翻到別週時「本週」不對，改「這週各日」
+        app: '>landmark:main\\[\\]>landmark:navigation\\[這週各日\\]$',
         reason: '週條是換日、換週的導覽，用 nav landmark（稿是 div）',
         source: `${rule('R7')}`,
       },
+      {
+        status: '缺',
+        a6: '>landmark:main\\[\\]>control:button\\[這週你的課務異動新#則\\]$',
+        reason: '課務異動節一直展開、不寫則數（稿是 <details> 收合、右邊「N 則」）',
+        source:
+          'kb/wiki/architecture/a6-adoption-rules.md R5「老師課表 #2735 D18」（規格 kb/wiki/specs/teacher/schedule.md）',
+      },
+      ...['文案', '樣式'].map((status) => ({
+        status,
+        a6: '>landmark:main\\[\\]>text:span\\[#堂\\]$',
+        reason: '日標題 0 堂不寫（量測帳號 teacher0001 今天沒課），稿永遠寫「N 堂」',
+        source:
+          'kb/wiki/architecture/a6-adoption-rules.md R5「老師課表 #2735 D17」（規格 kb/wiki/specs/teacher/schedule.md）',
+      })),
       // 量測帳號 teacher0001 的機構是行政負責點名：統計列第一格換成「本週的課 N 堂」。
       // 老師負責點名時照稿顯示「N 堂待點名（隨堂）」（schedule.page.html 的 isTeacherLed 分支；
       // schedule.page.spec.ts「teacher 模式：同一堂課才叫『漏點名』」守著）

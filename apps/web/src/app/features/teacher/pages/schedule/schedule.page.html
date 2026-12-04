@@ -1,482 +1,377 @@
-<!-- 滿版橘面（A6 page-open）：這一頁的入口面。錨點放最可行動的數字 —— 漏點名，不是總堂數 -->
+<!--
+  老師課表（kb/wiki/specs/teacher/schedule.md）。狀態與字全在 schedule.util.ts，這裡只排版。
+  順序（②）：色面（今天的結論＋至多兩條待辦）→ 週條 → 日標題 → 接下來那堂 → 這天其他的課 → 這週你的課務異動。
+-->
 <app-page-open>
-  <ng-container openTitle>{{ opener()?.title ?? page().label }}</ng-container>
-  <ng-container openSub>{{ opener()?.sub ?? weekLabel() }}</ng-container>
-  <div class="mt-4 flex flex-col items-start gap-2">
-    <!-- #2501 的「看那天的課」移到下面的「下一堂」卡（#2735 R4-9：下一堂只講一次） -->
+  <!-- A0／A1 寫頁名；其他狀態寫今天的結論句（色面永遠講今天，翻週不變） -->
+  <ng-container openTitle>{{ hero().h1 ?? page().label }}</ng-container>
+  <ng-container openSub>{{ hero().sub }}</ng-container>
+  @if (todos().length > 0) {
     <!--
-      #2651 N-12：漏寫聯絡簿的入口只有這一個，說法全頁同一句「N 則聯絡簿沒寫」（kb ui-wording），
-      跟「看那天的課」同款連結；點了到最早有沒寫的那天。查失敗不印 0（週條下另有一句）
+      A8／A9（D1）：保留 A6 `.open__stats` 的 dt／dd，整格包成連結；0 的不印、讀不到的不印（A10）。
+      點了換到最早那天、日標題捲到頂並拿到焦點、目標卡外框標 2 秒（D21）。
     -->
-    @if (!loading() && !loadError() && missingTotal() > 0 && firstMissingDate(); as first) {
-      <button
-        type="button"
-        data-goto-missing
-        class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-md font-semibold text-band-ink tabular-nums underline underline-offset-4"
-        (click)="goToDay(first)"
-      >
-        {{ missingTotal() }} 則聯絡簿沒寫 · {{ missingDayLabel()
-        }}<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
-      </button>
-    }
-    <!-- 錯誤態也不印 —— 「本週 0 堂」跟真的沒課一模一樣（#800） -->
-    @if (!loading() && !loadError() && showStats()) {
-      <!-- A6 `.open__stats`：橘面上的小統計列（數字在上、說明在下）。只放可行動的數字，0 的不印（#2621 C-35） -->
-      <dl
-        class="schedule-page__stats m-0 mt-3 flex w-full max-w-[760px] flex-wrap gap-x-6 gap-y-4 border-t border-band-rule pt-4 wide:mt-8 wide:gap-x-12 wide:pt-5"
-      >
-        @if (isTeacherLed() && anchor().overdue > 0) {
-          <div class="m-0 flex flex-col">
-            <dt class="order-2 mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md">
-              {{ hasDaily() ? '堂待點名（隨堂）' : '堂待點名' }}
-            </dt>
-            <dd
-              class="m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
+    <dl
+      class="schedule-page__todos m-0 mt-4 flex w-full max-w-[760px] flex-col gap-1 border-0 border-t border-solid border-band-rule pt-3 wide:mt-8 wide:flex-row wide:flex-wrap wide:gap-x-10 wide:pt-5"
+    >
+      @if (mergedTodo(); as todo) {
+        <!-- 首屏降級 ③：手機兩條併一行，點了去兩者最早那天 -->
+        <div class="m-0 wide:hidden">
+          <dt class="sr-only">待辦</dt>
+          <dd class="m-0">
+            <button
+              type="button"
+              class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-md font-semibold text-band-ink tabular-nums underline underline-offset-4"
+              data-todo="merged"
+              (click)="goToDay(todo.date, todo.kind)"
             >
-              {{ anchor().overdue }}
-            </dd>
-          </div>
-        }
-      </dl>
-    }
-  </div>
+              {{ todo.text }}<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+            </button>
+          </dd>
+        </div>
+      }
+      @for (todo of todos(); track todo.kind) {
+        <div [class]="mergedTodo() ? 'm-0 hidden wide:block' : 'm-0'">
+          <dt class="sr-only">{{ todo.kind === 'roll' ? '點名' : '聯絡簿' }}</dt>
+          <dd class="m-0">
+            <button
+              type="button"
+              class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-md font-semibold text-band-ink tabular-nums underline underline-offset-4"
+              [attr.data-todo]="todo.kind"
+              (click)="goToDay(todo.date, todo.kind)"
+            >
+              {{ todo.text }}<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+            </button>
+          </dd>
+        </div>
+      }
+    </dl>
+  }
 </app-page-open>
 
-<!--
-  週條（A6 `.bar`）：hero 正下方的滿版灰帶，內容收在欄寬內；所有寬度都在，手機可橫捲。
-  點一天切換下面那天的清單，換日不靠滑動。每天給老師掃視需要的四件事：星期、日期、幾堂、一顆狀態點。
-  今天用 aria-current="date"，選中的那天用 aria-pressed —— 兩件事不要混成同一個屬性。
-  選中日＝底線（A6），今天＝標籤尾巴的「· 今天」；狀態點稿沒畫、現況有，保留。
-  週區間照稿不另寫（每天的鈕已經帶 M/d，翻週看得出是哪一週）。nav landmark 照 R7 保留（稿是 div）。
--->
-@if (loading() || !loadError()) {
-  <div class="schedule-page__band bg-zinc-100 py-3">
-    <div class="page-wrap">
-      <!--
-        #2735 R4-9：手機的換週鈕在週條上方一列（左週區間、右 ‹ ›），7 天才佔得滿整寬 ——
-        放兩側時 390 寬一格約 36px，低於 44。桌機照舊在兩側（下面那組 hidden wide:grid）。
-      -->
-      <div class="schedule-page__weekrow mb-2 flex items-center gap-2 wide:hidden" data-week-row>
-        <span class="mr-auto text-sm font-semibold text-zinc-700 tabular-nums">{{
-          weekRange()
-        }}</span>
+<!-- 週條（A6 `.bar`）：滿版灰帶。DOM 順序（B9）：週區間 → 本週 → ‹ › → 七格 -->
+<div class="schedule-page__band bg-zinc-100 py-3">
+  <div class="page-wrap">
+    <div class="schedule-page__weekrow mb-2 flex items-center gap-2" data-week-row>
+      <span class="mr-auto text-sm font-semibold text-zinc-700 tabular-nums">{{
+        weekRange()
+      }}</span>
+      @if (!isThisWeek()) {
         <button
           type="button"
-          class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50"
-          aria-label="上一週"
-          [disabled]="loading()"
-          (click)="prevWeek()"
+          class="min-h-11 cursor-pointer rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+          data-this-week
+          (click)="backToThisWeek()"
         >
-          <i class="pi pi-chevron-left" aria-hidden="true"></i>
+          本週
         </button>
-        <button
-          type="button"
-          class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50"
-          aria-label="下一週"
-          [disabled]="loading()"
-          (click)="nextWeek()"
-        >
-          <i class="pi pi-chevron-right" aria-hidden="true"></i>
-        </button>
-      </div>
-      @if (loading()) {
-        <!--
-          骨架跟真正的週條用同一份 7 欄排法；換週鈕在載入中也保留（它們不依賴這週的資料，
-          拿掉會讓骨架的寬度跟真正的週條對不上）。
-        -->
-        <nav class="schedule-page__weekbar flex items-center gap-2" aria-label="本週各日">
-          <button
-            type="button"
-            class="hidden size-11 shrink-0 cursor-pointer wide:grid place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
-            disabled
-            aria-label="上一週"
-          >
-            <i class="pi pi-chevron-left" aria-hidden="true"></i>
-          </button>
-          <ul class="m-0 flex flex-1 list-none gap-[2px] overflow-hidden p-0">
-            @for (i of [1, 2, 3, 4, 5, 6, 7]; track i) {
-              <li class="min-w-[52px] flex-1 shrink-0 wide:min-w-16">
-                <span
-                  class="schedule-page__weekbar-skeleton p-skeleton block h-[52px] w-full rounded-[6px]"
-                ></span>
-              </li>
-            }
-          </ul>
-          <button
-            type="button"
-            class="hidden size-11 shrink-0 cursor-pointer wide:grid place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
-            disabled
-            aria-label="下一週"
-          >
-            <i class="pi pi-chevron-right" aria-hidden="true"></i>
-          </button>
-        </nav>
-      } @else {
-        <nav class="schedule-page__weekbar flex items-center gap-2" aria-label="本週各日">
-          <button
-            type="button"
-            class="hidden size-11 shrink-0 cursor-pointer wide:grid place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
-            aria-label="上一週"
-            (click)="prevWeek()"
-          >
-            <i class="pi pi-chevron-left" aria-hidden="true"></i>
-          </button>
-          <!-- 選中底線是容器上的一條（appSelectedIndicator），換日時平移過去（#1641） -->
-          <ul
-            class="m-0 flex min-w-0 flex-1 list-none gap-[2px] p-0"
-            [appSelectedIndicator]="selectedDate()"
-            [appStepMotion]="weekMotion()"
-          >
-            @for (day of weekBar(); track day.dateStr) {
-              <!-- 7 等分、不橫捲（C-38）；格寬不設下限，班名在 wide: 以上單行截斷（C-17） -->
-              <li class="min-w-0 flex-1">
-                <button
-                  type="button"
-                  class="schedule-page__weekbar-day flex min-h-[52px] w-full min-w-0 cursor-pointer flex-col items-center gap-px border-0 border-b-2 border-solid border-b-transparent bg-transparent px-0.5 py-1.5 text-sm text-zinc-700 hover:bg-zinc-200 wide:px-1 [&.schedule-page\_\_weekbar-day--today]:bg-zinc-200 [&.schedule-page\_\_weekbar-day--selected]:font-semibold"
-                  [class.schedule-page__weekbar-day--today]="day.isToday"
-                  [class.schedule-page__weekbar-day--selected]="day.isSelected"
-                  [attr.aria-current]="day.isToday ? 'date' : null"
-                  [attr.aria-pressed]="day.isSelected"
-                  (click)="selectDay(day.dateStr)"
-                >
-                  <span class="text-xs text-zinc-600"
-                    >{{ day.label }}
-                    @if (day.isToday) {
-                      <span class="sr-only">（今天）</span>
-                    }
-                  </span>
-                  <!--
-                    用 M/d 不用裸的 d：裸數字會跟下面的堂數黏成「31 1 堂」，
-                    月初更糟（「1 1 堂」）。M/d 也跟下面清單的標題一致。
-                  -->
-                  <span class="text-sm font-bold text-zinc-900 tabular-nums wide:text-base">{{
-                    day.date | date: 'M/d'
-                  }}</span>
-                  @if (day.tone; as tone) {
-                    <app-status-dot [tone]="tone"
-                      >{{ day.count }}<span class="hidden wide:inline"> 堂</span></app-status-dot
-                    >
-                  } @else if (day.count > 0) {
-                    <!-- #2681：還沒上完、日到班的日子沒有出勤狀態可講，只寫堂數不畫點 -->
-                    <span
-                      class="schedule-page__weekbar-count text-md font-medium text-zinc-600 tabular-nums"
-                      >{{ day.count }}<span class="hidden wide:inline"> 堂</span></span
-                    >
-                  } @else {
-                    <span class="schedule-page__weekbar-empty text-xs text-zinc-500">—</span>
-                  }
-                  @if (missingOn(day.dateStr); as missing) {
-                    <!-- #2651 N-12：鉛筆＋數字，近黑；讀屏念全句 -->
-                    <span
-                      class="schedule-page__weekbar-missing inline-flex items-center gap-0.5 text-xs font-medium text-zinc-900 tabular-nums"
-                      ><i class="pi pi-pencil text-xs" aria-hidden="true"></i>{{ missing
-                      }}<span class="sr-only"> 則聯絡簿沒寫</span></span
-                    >
-                  }
-                  <!-- 桌機才有的預覽：班名與時間（C-17）；超過兩堂寫「另 N 堂」 -->
-                  @for (line of day.preview.lines; track $index) {
-                    <span
-                      class="schedule-page__weekbar-line hidden w-full min-w-0 truncate text-xs text-zinc-700 wide:block"
-                      [attr.title]="line.time + ' ' + line.name"
-                      >{{ line.time }} {{ line.name }}</span
-                    >
-                  }
-                  @if (day.preview.more > 0) {
-                    <span class="hidden text-xs text-zinc-600 wide:block"
-                      >另 {{ day.preview.more }} 堂</span
-                    >
-                  }
-                </button>
-              </li>
-            }
-          </ul>
-          <button
-            type="button"
-            class="hidden size-11 shrink-0 cursor-pointer wide:grid place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 wide:size-10"
-            aria-label="下一週"
-            (click)="nextWeek()"
-          >
-            <i class="pi pi-chevron-right" aria-hidden="true"></i>
-          </button>
-        </nav>
-        <!-- #2651 tch-sched M H6／#2681：週條符號的圖例，灰帶內一行；只解釋這週畫出來的點，字同卡片 -->
-        @if (legend(); as lg) {
-          <p
-            class="schedule-page__legend m-0 mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-600"
-          >
-            <!-- 點的形狀與色同 app-status-dot 的 mark；字不跟著上色、不加粗（圖例要安靜） -->
-            @for (item of lg.dots; track item.tone) {
-              <span class="inline-flex items-center gap-1"
-                ><span [class]="'size-2 rounded-full ' + item.mark" aria-hidden="true"></span
-                >{{ item.label }}</span
-              >
-            }
-            @if (lg.pencil) {
-              <span class="inline-flex items-center gap-1"
-                ><i class="pi pi-pencil text-xs" aria-hidden="true"></i>聯絡簿沒寫</span
-              >
-            }
-          </p>
-        }
       }
+      <button
+        type="button"
+        class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50"
+        aria-label="上一週"
+        [disabled]="shown() === undefined"
+        (click)="shiftWeek(-1)"
+      >
+        <i class="pi pi-chevron-left" aria-hidden="true"></i>
+      </button>
+      <button
+        type="button"
+        class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50"
+        aria-label="下一週"
+        [disabled]="shown() === undefined"
+        (click)="shiftWeek(1)"
+      >
+        <i class="pi pi-chevron-right" aria-hidden="true"></i>
+      </button>
     </div>
+
+    @if (shown() === undefined) {
+      <!-- B10：七格骨架 -->
+      <ul class="m-0 flex list-none gap-[2px] p-0" aria-hidden="true">
+        @for (i of [1, 2, 3, 4, 5, 6, 7]; track i) {
+          <li class="min-w-0 flex-1">
+            <span class="p-skeleton block h-[60px] w-full rounded-[6px]"></span>
+          </li>
+        }
+      </ul>
+    } @else if (shown() !== null) {
+      <!-- B11 讀不到：七格不畫（不畫「沒課」），換週鈕留著可重試 -->
+      <nav aria-label="這週各日">
+        <!-- 選中底線是容器上的一條（appSelectedIndicator），近黑（D5，不用橘表示狀態） -->
+        <ul
+          class="m-0 flex list-none gap-[2px] p-0 after:bg-zinc-900"
+          [appSelectedIndicator]="selectedDate()"
+        >
+          @for (day of weekBar(); track day.dateStr) {
+            <li class="min-w-0 flex-1">
+              <button
+                type="button"
+                class="schedule-page__weekbar-day flex min-h-[60px] w-full min-w-0 cursor-pointer flex-col items-center gap-px border-0 bg-transparent px-0.5 py-1.5 text-sm text-zinc-700 hover:bg-zinc-100 wide:px-1 [&.schedule-page\_\_weekbar-day--today]:bg-zinc-200 [&.schedule-page\_\_weekbar-day--selected]:font-semibold"
+                [class.schedule-page__weekbar-day--today]="day.isToday"
+                [class.schedule-page__weekbar-day--selected]="day.isSelected"
+                [attr.data-day]="day.dateStr"
+                [attr.tabindex]="day.isSelected ? 0 : -1"
+                [attr.aria-current]="day.isToday ? 'date' : null"
+                [attr.aria-pressed]="day.isSelected"
+                [attr.aria-label]="day.ariaLabel"
+                (click)="selectDay(day.dateStr)"
+                (keydown)="onWeekKey($event, day.dateStr)"
+              >
+                <span class="text-sm text-zinc-600"
+                  >{{ day.label }}
+                  @if (day.isToday) {
+                    <span class="hidden wide:inline"> · 今天</span>
+                  }
+                </span>
+                <span class="text-sm font-bold text-zinc-900 tabular-nums wide:text-base"
+                  ><span class="wide:hidden">{{ day.shortDate }}</span
+                  ><span class="hidden wide:inline">{{ day.md }}</span></span
+                >
+                @if (day.cell.tone; as tone) {
+                  <app-status-dot [tone]="tone">{{ day.cell.label }}</app-status-dot>
+                } @else {
+                  <span
+                    class="schedule-page__weekbar-count text-sm font-medium text-zinc-600 tabular-nums"
+                    >{{ day.cell.label }}</span
+                  >
+                }
+                @if (day.missing > 0) {
+                  <!-- ✎N：近黑；讀屏念在按鈕的 aria-label 裡 -->
+                  <span
+                    class="schedule-page__weekbar-missing inline-flex items-center gap-0.5 text-sm font-medium text-zinc-900 tabular-nums"
+                    ><i class="pi pi-pencil text-xs" aria-hidden="true"></i>{{ day.missing }}</span
+                  >
+                }
+                <!-- B7 桌機預覽：至多兩行、超過寫「另 N 堂」、單行截斷帶 title；label 12px -->
+                @for (line of day.preview.lines; track $index) {
+                  <span
+                    class="schedule-page__weekbar-line hidden w-full min-w-0 truncate text-sm text-zinc-700 wide:block"
+                    [attr.title]="line.time + ' ' + line.name"
+                    >{{ line.time }} {{ line.name }}</span
+                  >
+                }
+                @if (day.preview.more > 0) {
+                  <span class="hidden text-sm text-zinc-600 wide:block"
+                    >另 {{ day.preview.more }} 堂</span
+                  >
+                }
+              </button>
+            </li>
+          }
+        </ul>
+      </nav>
+      @if (legend(); as lg) {
+        <!-- B12：只解釋這週畫出來的點與 ✎；字同卡片。手機移到日清單最下面（首屏降級 ②） -->
+        <p
+          class="schedule-page__legend m-0 mt-2 hidden flex-wrap items-center gap-x-4 gap-y-1 text-sm text-zinc-600 wide:flex"
+        >
+          @for (item of lg.dots; track item.tone) {
+            <span class="inline-flex items-center gap-1"
+              ><span [class]="'size-2 rounded-full ' + item.mark" aria-hidden="true"></span
+              >{{ item.label }}</span
+            >
+          }
+          @if (lg.pencil) {
+            <span class="inline-flex items-center gap-1"
+              ><i class="pi pi-pencil text-xs" aria-hidden="true"></i>聯絡簿沒寫</span
+            >
+          }
+        </p>
+      }
+    }
   </div>
-}
+</div>
 
 <div class="page-wrap flex flex-col gap-4 py-4">
-  @if (loading()) {
-    <!--
-      週條的骨架跟真正的 &__weekbar 用同一個 &__weekbar-days grid（7 欄），
-      尺寸跟排列自動對齊，不用重寫一份 grid 設定。上一週/下一週按鈕在載入中
-      也保留——它們不依賴這週的資料，拿掉會讓骨架的寬度跟真正的週條對不上。
-    -->
-    <!--
-      **日面板的骨架，而且刻意不放在上面那條週條裡面**：週條是桌機專屬
-      （Tailwind 的 `hidden`＝`display: none`，到 shell-content 容器 640px 才 `flex`），所以骨架掛在它上面時 390 下
-      **唯一的載入訊號是 `hidden`（`display: none`）** —— 畫面上就是七行「沒有課」（#800）。
-      這一塊在所有寬度都在，而且它取代了整個 `&__track`，所以載入中不再印「沒有課」。
-      「載入中」這句話也在這裡宣告，不在週條上：週條在手機被 `display: none`
-      移出無障礙樹，宣告掛在它上面等於 390 下沒有宣告。
-    -->
+  @if (shown() === undefined) {
+    <!-- C15 -->
     <div
       class="schedule-page__day-skeleton flex flex-col gap-3"
       role="status"
-      aria-label="本週課表載入中"
+      aria-label="課表載入中"
     >
       <span class="p-skeleton h-11 w-full rounded-lg"></span>
       <span class="p-skeleton h-[120px] w-full rounded-xl"></span>
       <span class="p-skeleton h-[120px] w-full rounded-xl"></span>
     </div>
-  } @else if (loadError()) {
-    <!--
-      **這一格存在的理由**：沒有它的時候，查詢失敗會走到每一天的 `@empty`，
-      印出七次「沒有課」——跟真的沒有排課一模一樣。
-      原本是一行文字 + 軌道上的 `[hidden]="loadError()"`，而那個 `[hidden]`
-      **從來沒有生效**：軌道的 `display: grid`（原 SCSS，現在是 Tailwind 的 `grid` utility）是 author 樣式，
-      永遠蓋過 UA 的 `[hidden] { display: none }`（#800）。
-      現在軌道在錯誤態根本不渲染，遮蔽這件事不再靠 CSS 打架。
-    -->
-    <app-load-failed description="沒有讀到本週課表，可能是連線問題" (retry)="loadSessions()" />
-  } @else if (settingsFailed()) {
-    <!--
-      設定讀不到時「漏點名」會被降級成中性的「未點名」（`schedule.util.ts` 的
-      teacherLed 分支）。**不改那個預設，只是把「我不知道」講出來** ——
-      不講的話，一週沒有任何警示跟「這週都點完了」一模一樣。
-    -->
-    <p class="m-0 p-4 text-center text-warning-600">讀不到點名設定，「漏點名」提醒可能不準。</p>
-  } @else if (missingFailed()) {
-    <!-- 課表有載到、只有聯絡簿待辦沒有。不講的話「沒有徽章」會被讀成「都寫完了」 -->
-    <p class="m-0 p-4 text-center text-warning-600">聯絡簿待辦數字暫時讀不到，徽章可能不完整。</p>
-  }
+  } @else if (shown() === null) {
+    <!-- C16：不畫任何卡、不寫「這天沒有你的課」 -->
+    <app-load-failed description="沒有讀到這週的課表，可能是連線問題" (retry)="retrySessions()" />
+  } @else {
+    @if (failed().length > 0) {
+      <!-- E2：其他來源讀不到合成一列，重試只重打失敗那幾支 -->
+      <p
+        class="schedule-page__failed m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-md text-zinc-700"
+        role="status"
+      >
+        <span>沒有讀到{{ failed().join('、') }}，可能是連線問題。</span>
+        <button
+          type="button"
+          class="min-h-11 cursor-pointer border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-4"
+          (click)="retryFailed()"
+        >
+          重試
+        </button>
+      </p>
+    }
 
-  <!--
-    週條：所有寬度都在，手機可橫捲（A6）。點一天切換下面那天的清單，換日不靠滑動。
-    每天給老師掃視需要的四件事：星期、日期、幾堂、一顆狀態點。
-    今天用 aria-current="date"，選中的那天用 aria-pressed —— 兩件事不要混成同一個屬性。
-  -->
-  @if (!loading() && !loadError()) {
-    <!--
-      單日清單（取代七天一屏的水平軌道）。選中日是今天時，「接下來那堂」排第一張、深框；
-      它是從清單裡抽出來的，不是多複製一份。
-    -->
     <section
-      class="schedule-page__day mt-6 flex min-w-0 flex-col gap-2 wide:mt-8"
+      class="schedule-page__day mt-2 flex min-w-0 flex-col gap-2 wide:mt-4"
       aria-label="這一天的課"
       [appStepMotion]="contentMotion()"
     >
-      <!-- A6 `.day__h`：標題 22／28px 粗，底下一條細線；星期只寫單字（A6 全站一致） -->
+      <!-- 日標題（A6 `.day__h`）：0 堂不寫（D17）；A8／A9 跳轉的焦點落點 -->
       <h2
-        class="m-0 flex flex-wrap items-baseline gap-3 border-0 border-b border-solid border-zinc-200 pb-3"
+        class="m-0 flex scroll-mt-20 flex-wrap items-baseline gap-3 border-0 border-b border-solid border-zinc-200 pb-3 outline-none focus-visible:outline-2 focus-visible:outline-zinc-900"
+        tabindex="-1"
+        data-day-title
       >
-        <span class="text-[22px] leading-tight font-bold text-zinc-900 wide:text-[28px]"
-          >{{ selectedDay().date | date: 'M/d' }}（{{ selectedDay().label }}）{{
-            selectedDay().isToday ? ' 今天' : ''
-          }}</span
-        >
-        <span appTextSwap class="text-[13px] font-normal text-zinc-500 tabular-nums"
-          >{{ selectedDay().count }} 堂</span
-        >
-        @if (missingOn(selectedDay().dateStr); as missing) {
-          <!-- 稿沒畫、現況有：右側的「● N」改成講得出口的一句話，不刪 -->
-          <span
-            appTextSwap
-            class="schedule-page__day-missing ml-auto inline-flex items-center gap-1.5 text-[13px] font-medium text-zinc-900 tabular-nums"
+        <span class="text-[22px] leading-tight font-bold text-zinc-900 wide:text-[28px]">{{
+          dayTitle().text
+        }}</span>
+        @if (dayTitle().count > 0) {
+          <span class="text-md font-normal text-zinc-500 tabular-nums"
+            >{{ dayTitle().count }} 堂</span
           >
-            <i class="pi pi-pencil text-[11px]" aria-hidden="true"></i>
-            {{ missing }} 則聯絡簿沒寫
+        }
+        @if (dayTitle().missing > 0) {
+          <span
+            class="schedule-page__day-missing ml-auto inline-flex items-center gap-1.5 text-md font-medium text-zinc-900 tabular-nums"
+          >
+            <i class="pi pi-pencil text-xs" aria-hidden="true"></i>
+            {{ dayTitle().missing }} 則聯絡簿沒寫
           </span>
         }
       </h2>
 
-      <!--
-        課堂列（A6 `.card`）：無外框的分段列，左＝時間＋狀態字、班名、chip＋分校＋「N 位學生」連結、
-        點名狀態；右欄＝動作鈕（桌機直排、手機橫排全寬）。**只有「接下來那堂」有 1.5px 黑框**。
-        動作的條件一個字沒改（行政／老師負責、補登窗、停課），只換成純按鈕與位置。
-      -->
       <div class="flex flex-col">
-        @for (session of daySessions(); track session.sessionId) {
-          <article
-            class="schedule-page__session grid grid-cols-1 gap-x-5 gap-y-2 border-0 border-b border-solid border-zinc-200 py-5 wide:grid-cols-[minmax(0,1fr)_auto] [&.schedule-page\_\_session--next]:my-4 [&.schedule-page\_\_session--next]:rounded-lg [&.schedule-page\_\_session--next]:border-[1.5px] [&.schedule-page\_\_session--next]:border-zinc-900 [&.schedule-page\_\_session--next]:p-5"
-            [class.schedule-page__session--cancelled]="session.status === 'cancelled'"
-            [class.schedule-page__session--next]="session === next()"
-          >
-            <div class="min-w-0">
-              <div
-                class="flex flex-wrap items-baseline gap-x-3 wide:block [.schedule-page\_\_session--cancelled_&]:text-zinc-600 [.schedule-page\_\_session--cancelled_&]:line-through"
-              >
-                <p class="m-0 text-xl font-bold tracking-[-0.01em] text-inherit tabular-nums">
-                  {{ session.startTime ?? '--:--' }}–{{ session.endTime ?? '--:--' }}
-                </p>
-                @if (stateText(session); as state) {
+        @for (
+          item of dayItems();
+          track item.kind === 'card' ? item.session.sessionId : item.row.kind + item.row.sessionId
+        ) {
+          @if (item.kind === 'card') {
+            @let s = item.session;
+            @let v = item.view;
+            <article
+              class="schedule-page__session grid grid-cols-1 gap-x-5 gap-y-2 border-0 border-b border-solid border-zinc-200 py-5 outline-2 outline-offset-2 outline-transparent transition-[outline-color] duration-500 outline-solid motion-reduce:transition-none [&.schedule-page\_\_session--highlight]:outline-zinc-900 [&.schedule-page\_\_session--next]:my-4 [&.schedule-page\_\_session--next]:rounded-lg [&.schedule-page\_\_session--next]:border-[1.5px] [&.schedule-page\_\_session--next]:border-zinc-900 [&.schedule-page\_\_session--next]:p-5 wide:grid-cols-[minmax(0,1fr)_auto]"
+              [class.schedule-page__session--cancelled]="v.state === 'C6'"
+              [class.schedule-page__session--next]="item.next"
+              [class.schedule-page__session--highlight]="highlighted() === s.sessionId"
+              [attr.data-state]="v.state"
+              [attr.data-session-id]="s.sessionId"
+            >
+              <div class="min-w-0">
+                <div
+                  class="flex flex-wrap items-baseline gap-x-3 wide:block [.schedule-page\_\_session--cancelled_&]:text-zinc-600"
+                >
+                  <p
+                    class="m-0 text-xl font-bold tracking-[-0.01em] text-inherit tabular-nums [.schedule-page\_\_session--cancelled_&]:line-through"
+                  >
+                    {{ s.startTime ?? '--:--' }}–{{ s.endTime ?? '--:--' }}
+                  </p>
                   <span
                     class="schedule-page__state block text-sm font-medium text-zinc-600 wide:mt-0.5"
-                    >{{ state }}</span
+                    >{{ v.stateText }}</span
                   >
-                }
-              </div>
-              <p
-                class="schedule-page__class-name m-0 mt-2 text-lg font-bold text-zinc-900 [.schedule-page\_\_session--cancelled_&]:text-zinc-600 [.schedule-page\_\_session--cancelled_&]:line-through"
-              >
-                {{ session.className }}
-              </p>
-
-              <p
-                class="m-0 mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-md text-zinc-700"
-              >
-                @if (session.status === 'cancelled') {
-                  <app-data-chip>停課</app-data-chip>
-                }
-                @if (session.isSubstitute) {
-                  <app-data-chip>代課</app-data-chip>
-                }
-                @if (session.examCount > 0) {
-                  <app-data-chip>
-                    小考{{ session.examCount > 1 ? ' ×' + session.examCount : '' }}
-                  </app-data-chip>
-                }
-                @if (session.campusName) {
-                  <span>{{ session.campusName }}</span>
-                }
-                <!-- 稿的「N 位學生」是連到學生頁的底線連結；學生頁沒有班級篩選，連過去是全體學生，所以只留計數（#2621 C-34） -->
-                <span class="schedule-page__students">{{ session.enrolledCount }} 位學生</span>
-              </p>
-
-              <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-md text-zinc-700">
-                @if (isDaily(session) && session.status !== 'cancelled') {
-                  <!-- 日到班（#1314 TS3）：掃碼就算到，沒有點名狀態，也沒有補登窗 -->
-                  <span class="tabular-nums">{{ arrivalLine(session) }}</span>
-                } @else if (isRetroactiveLocked(session)) {
-                  <app-status-dot tone="inactive">點名已截止</app-status-dot>
-                } @else if (display(session); as d) {
-                  <app-status-dot [tone]="d.tone">{{ d.label }}</app-status-dot>
-                }
-
-                @if (session.takenAt && !isDaily(session)) {
-                  <span class="flex gap-2 tabular-nums">
-                    <span class="text-success-600"> 到 {{ session.presentCount }} </span>
-                    <span class="text-warning-600"> 假 {{ session.onLeaveCount }} </span>
-                    <span class="text-error-600"> 缺 {{ session.absentCount }} </span>
-                  </span>
-                }
-              </div>
-
-              <!-- 稿 `.card__todo`：「第四次小考成績未登錄」（#1314 TS6） -->
-              @let todos = examTodosOf(session);
-              @if (todos.length > 0) {
-                <p class="m-0 mt-2 flex flex-wrap gap-x-3 gap-y-1.5 text-md text-zinc-900">
-                  @for (name of todos; track $index) {
-                    <span class="inline-flex items-center gap-1.5">
-                      <span
-                        class="size-[7px] rounded-full bg-accent-vivid"
-                        aria-hidden="true"
-                      ></span
-                      >{{ name }}成績未登錄
-                    </span>
-                  }
+                </div>
+                <p
+                  class="schedule-page__class-name m-0 mt-2 text-lg font-bold text-zinc-900 [.schedule-page\_\_session--cancelled_&]:text-zinc-600 [.schedule-page\_\_session--cancelled_&]:line-through"
+                >
+                  {{ s.className }}
                 </p>
-              }
-            </div>
-
-            <div
-              class="schedule-page__actions flex flex-wrap gap-2 empty:hidden wide:min-w-32 wide:flex-col wide:items-stretch"
-            >
-              @if (isDaily(session) && canTakeAttendance(session) && !isUpcoming(session)) {
-                <!-- 日到班：到班名單（誰掃了碼、誰還沒到）；今天的課可記「他到了」，行政負責時唯讀 -->
-                <button
-                  type="button"
-                  class="min-h-11"
-                  [class]="isLive(session) ? BTN_PRIMARY : BTN"
-                  (click)="openArrivals(session)"
+                <p
+                  class="m-0 mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-md text-zinc-700"
                 >
-                  到班名單
-                </button>
-              }
-              @if (
-                !isDaily(session) &&
-                isTeacherLed() &&
-                canTakeAttendance(session) &&
-                !isUpcoming(session) &&
-                !isRetroactiveLocked(session)
-              ) {
-                <button
-                  type="button"
-                  class="min-h-11"
-                  [class]="session.takenAt ? BTN : BTN_PRIMARY"
-                  (click)="openPanel(session)"
+                  @for (tag of v.tags; track tag) {
+                    <app-data-chip>{{ tag }}</app-data-chip>
+                  }
+                  @if (s.campusName) {
+                    <span>{{ s.campusName }}</span>
+                  }
+                  <span class="schedule-page__students">{{ s.enrolledCount }} 位學生</span>
+                </p>
+                @if (v.att; as att) {
+                  <div
+                    class="schedule-page__att mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-md text-zinc-700"
+                  >
+                    @if (att.tone; as tone) {
+                      <app-status-dot [tone]="tone">{{ att.text }}</app-status-dot>
+                    } @else {
+                      <span class="tabular-nums">{{ att.text }}</span>
+                    }
+                    @if (att.counts; as c) {
+                      <!-- 每個數字前都有字，顏色只是輔助 -->
+                      <span class="flex gap-2 tabular-nums">
+                        <span class="text-success-600">到 {{ c.present }}</span>
+                        <span class="text-warning-600">假 {{ c.leave }}</span>
+                        <span class="text-error-600">缺 {{ c.absent }}</span>
+                      </span>
+                    }
+                  </div>
+                }
+                @if (v.todos.length > 0) {
+                  <!-- 待辦句：墨色點＋字（D12，不用橘表示狀態） -->
+                  <p
+                    class="schedule-page__todo m-0 mt-2 flex flex-wrap gap-x-3 gap-y-1.5 text-md text-zinc-900"
+                  >
+                    @for (todo of v.todos; track todo) {
+                      <span class="inline-flex items-center gap-1.5"
+                        ><span class="size-[7px] rounded-full bg-zinc-900" aria-hidden="true"></span
+                        >{{ todo }}</span
+                      >
+                    }
+                  </p>
+                }
+              </div>
+              @if (v.actions.length > 0) {
+                <div
+                  class="schedule-page__actions flex flex-wrap gap-2 wide:min-w-32 wide:flex-col wide:items-stretch"
                 >
-                  {{ session.takenAt ? '修改點名' : '開始點名' }}
-                </button>
+                  @for (a of v.actions; track a.kind) {
+                    <button
+                      type="button"
+                      class="min-h-11"
+                      [class]="a.primary ? BTN_PRIMARY : BTN"
+                      [attr.data-action]="a.kind"
+                      (click)="act(s, a)"
+                    >
+                      {{ a.label }}
+                    </button>
+                  }
+                </div>
               }
-              @if (
-                !isDaily(session) &&
-                !isTeacherLed() &&
-                canTakeAttendance(session) &&
-                !isUpcoming(session)
-              ) {
-                <!--
-                  #920：行政負責點名的機構，老師仍要看得到自己課堂的名單與到／假／缺（rules/attendance-rules.md），
-                  只是不能點、不能改 —— 面板開唯讀模式，API 對老師的寫入一律 403。
-                -->
-                <button
-                  type="button"
-                  class="min-h-11"
-                  [class]="BTN"
-                  (click)="openPanel(session, true)"
-                >
-                  看名單
-                </button>
-              }
-              @if (canWriteClassLog(session)) {
-                <!-- 不看 isTeacherLed()：日誌是老師的主任務，誰點名跟誰寫日誌無關，API 本來就沒擋（#2621 C-18，比照 #2315）。教務日誌。v1a 只有撰寫，**沒有發布** —— 發布不可逆，而家長端讀取與 LINE 推播都還不存在 -->
-                <button
-                  type="button"
-                  class="min-h-11"
-                  [class]="BTN"
-                  (click)="openClassLog(session)"
-                >
-                  寫日誌
-                </button>
-              }
-              @if (canWriteContactBook(session)) {
-                <!-- 聯絡簿模式的班：同一個位置，開的是學生名單不是日誌表單。
-                     不看 isTeacherLed()：聯絡簿不是點名動作，誰點名跟誰寫聯絡簿無關 ——
-                     綁在一起時行政負責點名的機構沒有人寫得了聯絡簿，卻照樣印「N 則未寫」（#2315） -->
-                <button
-                  type="button"
-                  class="min-h-11"
-                  [class]="BTN"
-                  (click)="openContactBook(session)"
-                >
-                  寫聯絡簿
-                </button>
-              }
-            </div>
-          </article>
+            </article>
+          } @else {
+            <!-- C11／C11b：交出去、調走的那堂；一列灰字，不算堂數、不進待辦 -->
+            @let r = item.row;
+            @if (r.kind === 'moved') {
+              <button
+                type="button"
+                class="schedule-page__aside flex min-h-11 w-full cursor-pointer flex-col items-start gap-0.5 border-0 border-b border-solid border-zinc-200 bg-transparent px-0 py-3 text-left text-md text-zinc-600 hover:bg-zinc-50"
+                [attr.data-aside]="r.kind"
+                (click)="goToDay(r.target)"
+              >
+                <span class="tabular-nums">{{ r.time }} {{ r.className }}</span>
+                <span class="inline-flex items-center gap-1"
+                  >{{ r.line }}<i class="pi pi-arrow-right text-xs" aria-hidden="true"></i
+                ></span>
+              </button>
+            } @else {
+              <div
+                class="schedule-page__aside flex flex-col gap-0.5 border-0 border-b border-solid border-zinc-200 py-3 text-md text-zinc-600"
+                [attr.data-aside]="r.kind"
+              >
+                <span class="tabular-nums">{{ r.time }} {{ r.className }}</span>
+                <span>{{ r.line }}</span>
+              </div>
+            }
+          }
         } @empty {
           @if (upcomingCard(); as card) {
-            <!-- #2735 R4-9：今天沒課時，空態換成下一堂（唯讀；點名、寫日誌要到那天的資料裡才判斷得了） -->
+            <!-- C12：今天沒課時換成下一堂（R5 R4-9）；桌機限寬 560（D20） -->
             <article
-              class="schedule-page__upcoming flex flex-col gap-1 rounded-lg border border-solid border-zinc-200 p-4"
+              class="schedule-page__upcoming flex max-w-[560px] flex-col gap-1 rounded-lg border border-solid border-zinc-200 p-4"
               data-upcoming-card
             >
               <h3 class="m-0 text-md font-semibold text-zinc-900">{{ card.title }}</h3>
@@ -492,45 +387,60 @@
               </button>
             </article>
           } @else {
-            <p class="m-0 py-4 text-center text-[0.85rem] text-zinc-500">這天沒有你的課。</p>
+            <p class="schedule-page__empty m-0 py-4 text-center text-md text-zinc-500">
+              這天沒有你的課。
+            </p>
           }
         }
       </div>
     </section>
 
-    <!-- A6「這週你的課務異動」：點一則跳到那天。範圍由後端依本人決定（#1488） -->
-    @if (changesFailed()) {
-      <p class="m-0 text-center text-warning-600">課務異動暫時讀不到。</p>
-    } @else if (changes().length > 0) {
-      <!-- #2735 R4-8：不再收成摺疊 —— 老師最不能漏看的事，一直展開 -->
+    @if (changes().length > 0) {
+      <!-- D：一直展開（R4-8）、不寫則數；點一則換到那堂現在的日期 -->
       <section
         class="schedule-page__changes mt-6 rounded-xl bg-zinc-50 p-4 wide:p-5"
         aria-labelledby="schedule-changes-title"
       >
         <h2
           id="schedule-changes-title"
-          class="m-0 flex min-h-11 items-center gap-2 text-[0.95rem] font-semibold text-zinc-900"
+          class="m-0 flex min-h-11 items-center text-base font-semibold text-zinc-900"
         >
           這週你的課務異動
-          <span appTextSwap class="ml-auto text-[0.8rem] font-medium text-zinc-500 tabular-nums"
-            >{{ changes().length }} 則</span
-          >
         </h2>
         <ul class="m-0 mt-2 flex list-none flex-col p-0">
           @for (item of changes(); track item.id) {
             <li>
               <button
                 type="button"
-                class="schedule-page__change flex min-h-11 w-full cursor-pointer items-baseline gap-3 border-0 bg-transparent px-0 py-2 text-left hover:bg-zinc-50"
-                (click)="selectDay(item.date)"
+                class="schedule-page__change flex min-h-11 w-full cursor-pointer items-baseline gap-3 border-0 bg-transparent px-2 py-2 text-left hover:bg-zinc-100"
+                (click)="goToDay(item.date)"
               >
-                <b class="shrink-0 text-[0.85rem] text-zinc-900">{{ item.label }}</b>
-                <span class="text-[0.85rem] text-zinc-600">{{ item.text }}</span>
+                <b class="shrink-0 text-md text-zinc-900">{{ item.label }}</b>
+                <span class="text-md text-zinc-600">{{ item.text }}</span>
               </button>
             </li>
           }
         </ul>
       </section>
+    }
+
+    @if (legend(); as lg) {
+      <!-- 手機的圖例（首屏降級 ②）：移到日清單最下面 -->
+      <p
+        class="schedule-page__legend m-0 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-zinc-600 wide:hidden"
+      >
+        @for (item of lg.dots; track item.tone) {
+          <span class="inline-flex items-center gap-1"
+            ><span [class]="'size-2 rounded-full ' + item.mark" aria-hidden="true"></span
+            >{{ item.label }}</span
+          >
+        }
+        @if (lg.pencil) {
+          <span class="inline-flex items-center gap-1"
+            ><i class="pi pi-pencil text-xs" aria-hidden="true"></i>聯絡簿沒寫</span
+          >
+        }
+      </p>
     }
   }
 </div>
