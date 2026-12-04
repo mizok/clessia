@@ -989,6 +989,19 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(qa('leave-item')[0]!.textContent).toContain('今天沒有課');
     });
 
+    // R5-9：今天 0 堂就是每個人都沒課 —— 逐堂分校也標，不然安靜日的色面說「今天沒有排課」、
+    // 下面請假列卻照列「董語彤 · 1 筆」不解釋
+    it('E2：逐堂分校今天 0 堂 → 請假的人標「今天沒有課」', async () => {
+      await setup({ mode: 'per_session', sessions: [], leaves: [leave()] });
+      expect(qa('leave-no-class')).toHaveLength(1);
+      expect(qa('leave-item')[0]!.textContent).toContain('今天沒有課');
+    });
+
+    it('E2：逐堂分校今天有課 → 判不出誰沒課，不標', async () => {
+      await setup({ mode: 'per_session', leaves: [leave()] });
+      expect(qa('leave-no-class')).toHaveLength(0);
+    });
+
     it('E2：讀不到 → 摘要「沒有讀到」、展開重試只重打請假（不寫「沒有人請假」）', async () => {
       await setup({ leaves: 'fail' });
       expect(text('leaves-summary')).toBe('沒有讀到');

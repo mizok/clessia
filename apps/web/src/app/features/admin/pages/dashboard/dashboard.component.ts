@@ -840,8 +840,11 @@ export class DashboardComponent {
       l.total,
     );
   });
-  /** E2 對今天不在名冊上的人標「今天沒有課」（只有 M1 判得出來，D10） */
+  /**
+   * E2 標「今天沒有課」：今天 0 堂＝不分模式都標（R5-9）；有課時只有 M1 判得出誰不在名冊上（D10）
+   */
   protected noClassToday(studentId: string): boolean {
+    if (this.noSessions()) return true;
     return this.isDaily() && !this.board()?.expected.some((s) => s.studentId === studentId);
   }
   protected leaveSource(leave: LeaveRequest): string {
