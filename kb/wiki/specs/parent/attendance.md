@@ -3,7 +3,7 @@ title: 到班紀錄
 summary: 查看孩子的到班歷史。
 category: spec
 status: active
-updated: 2026-10-22
+updated: 2026-12-04
 tags: [specs, parent, attendance]
 ---
 
@@ -331,6 +331,8 @@ tags: [specs, parent, attendance]
 - A6：`tools/a6-conformance` 的 `p-attendance`，報告附在 PR。
 
 ## 資料依賴
+
+- **自動刷新**：開著時每 60 秒自動安靜重讀（分頁看不到、離線、上一輪沒回都跳過；切回來立刻一次）；資料沒變時 API 回 304、畫面不重排；**畫面上不寫「自動更新中」**（H10，擁有者 12-04；`core/live-refresh.ts`、`core/etag.interceptor.ts`、`api/middleware/json-etag.ts`）。這一輪讀失敗不改畫面、下一輪再試。
 
 | 操作 | 資料表                                                            |
 | ---- | ----------------------------------------------------------------- |

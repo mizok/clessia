@@ -3,7 +3,9 @@ import {
   INVOICE_STATUS_LABELS,
   isOpenInvoice,
   type Invoice,
+  type InvoiceParentReport,
 } from '@core/invoices.service';
+import { taipeiDateString } from '@core/system-clock.service';
 
 /**
  * 帳單顯示的邊界計算。狀態本身由後端推導（`@core/invoices.service`），
@@ -168,4 +170,37 @@ export function invoicePeriodLabel(
   const due = invoice.dueDate;
   if (!due || invoice.items.some((item) => item.periodMonth)) return label;
   return `${label} · ${Number(due.slice(5, 7))}/${Number(due.slice(8, 10))} 到期`;
+}
+
+/** 家長回報的日期（台北，`M/D`）：`reportedAt` 是時間戳，不准 slice（晚上回報的會差一天） */
+function reportDay(report: Pick<InvoiceParentReport, 'reportedAt'>): string {
+  const d = taipeiDateString(Date.parse(report.reportedAt));
+  return `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+}
+
+const yuan = (n: number) => `${n.toLocaleString('en-US')} 元`;
+
+/**
+ * 列上那一行（R5-7）：「家長回報已轉帳 12/3 · 4,800 元 · 末五碼 12345」。回報不等於收款，
+ * 只是提醒櫃檯去對帳；家長沒填的段不寫（都選填）
+ */
+export function parentReportLine(report: InvoiceParentReport): string {
+  return [
+    `家長回報已轉帳 ${reportDay(report)}`,
+    report.amount !== null ? yuan(report.amount) : '',
+    report.last5 ? `末五碼 ${report.last5}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** 收款／詳情對話框頂端那一塊（R5-7）：「家長 12/3 回報已轉帳 4,800 元 · 末五碼 12345 · 備註」 */
+export function parentReportBlock(report: InvoiceParentReport): string {
+  return [
+    `家長 ${reportDay(report)} 回報已轉帳${report.amount !== null ? ' ' + yuan(report.amount) : ''}`,
+    report.last5 ? `末五碼 ${report.last5}` : '',
+    report.note ?? '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }

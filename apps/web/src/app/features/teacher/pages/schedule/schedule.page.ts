@@ -13,7 +13,7 @@ import {
   untracked,
 } from '@angular/core';
 import { DialogService, DynamicDialogModule } from 'primeng/dynamicdialog';
-import { map, type Observable } from 'rxjs';
+import { finalize, map, type Observable } from 'rxjs';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import { AttendanceService, type EventSessionSummary } from '@core/attendance.service';
 import { SessionsService, type TeacherSessionChange } from '@core/sessions.service';
@@ -22,6 +22,7 @@ import { ClassLogsService, type ClassLog } from '@core/class-logs.service';
 import { AcademyExamsService } from '@core/academy-exams.service';
 import { OrgSettingsService } from '@core/org-settings.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
+import { LIVE_REFRESH_STAFF_MS, liveRefresh } from '@core/live-refresh';
 import { SystemClockService, addDaysToDateString } from '@core/system-clock.service';
 import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
 import {
@@ -175,6 +176,8 @@ export class SchedulePage implements OnInit {
   /** 本週之後第一堂（近兩週沒有才查下一週一次）；`null`＝下一週也沒有 */
   private readonly nextWeekFirst = signal<Loaded<Session>>(undefined);
   private lastLoadedAt = 0;
+  /** 還沒回的來源數 —— 自動刷新上一輪沒回完就跳過 */
+  private inFlight = 0;
 
   protected readonly ctx = computed<ScheduleCtx>(() => {
     const ready = this.orgSettings.status() === 'ready';
@@ -405,6 +408,12 @@ export class SchedulePage implements OnInit {
     };
     document.addEventListener('visibilitychange', onVisible);
     this.destroyRef.onDestroy(() => document.removeEventListener('visibilitychange', onVisible));
+    // 開著每 30 秒安靜重讀（E4 的 quiet：不先清成讀取中）
+    liveRefresh(
+      LIVE_REFRESH_STAFF_MS,
+      () => this.refreshQuiet(),
+      () => this.inFlight > 0,
+    );
 
     // 跳轉落點（A8／A9、D、C11b、C12）：那週的課到了才捲、移焦點、標示
     effect(() => {
@@ -464,13 +473,16 @@ export class SchedulePage implements OnInit {
     after?: (v: T) => void,
   ): void {
     if (!quiet) target.set(undefined);
-    source().subscribe({
-      next: (v) => {
-        target.set(v);
-        after?.(v);
-      },
-      error: () => target.set(null),
-    });
+    this.inFlight++;
+    source()
+      .pipe(finalize(() => this.inFlight--))
+      .subscribe({
+        next: (v) => {
+          target.set(v);
+          after?.(v);
+        },
+        error: () => target.set(null),
+      });
   }
 
   private loadRecent(quiet = false): void {
@@ -511,12 +523,12 @@ export class SchedulePage implements OnInit {
     }
   }
 
-  private loadChanges(): void {
+  private loadChanges(quiet = false): void {
     const list = (from: string, to: string) =>
       this.sessionsService.listMyChanges(from, to).pipe(map((res) => res.data));
-    this.load(this.changesRecent, () => list(this.recentFrom(), this.recentTo()));
+    this.load(this.changesRecent, () => list(this.recentFrom(), this.recentTo()), quiet);
     if (!this.shownInRecent()) {
-      this.load(this.changesShown, () => list(this.weekStart(), this.weekEnd()));
+      this.load(this.changesShown, () => list(this.weekStart(), this.weekEnd()), quiet);
     }
   }
 
@@ -646,6 +658,12 @@ export class SchedulePage implements OnInit {
     this.loadSummary(true);
     this.loadLogs(true);
     this.loadMissingDay(true);
+  }
+
+  /** 自動刷新：寫過之後那幾支＋課務異動，全部安靜重讀（成績未登錄不在「看現況」裡，不重讀） */
+  private refreshQuiet(): void {
+    this.reloadAfterWrite();
+    this.loadChanges(true);
   }
 
   // ── 換日、換週、跳轉 ──

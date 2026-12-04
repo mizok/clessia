@@ -1,0 +1,58 @@
+<!-- 中性色：回報不是錯誤、也還不是收款（#388：別用 accent／error 讓人讀成錯誤） -->
+<div class="rounded-md border border-solid border-zinc-200 bg-zinc-50 p-3" data-testid="parent-report-block">
+  @if (confirming()) {
+    <p class="m-0 text-md text-zinc-900" data-testid="parent-report-text">
+      確定沒收到這筆轉帳？家長會看到「櫃檯沒有對到」，可以再回報。
+    </p>
+    <div class="mt-2 flex flex-wrap gap-2">
+      <p-button
+        label="確定沒收到"
+        size="small"
+        [loading]="busy()"
+        (onClick)="dismiss()"
+      />
+      <p-button
+        label="返回"
+        size="small"
+        [text]="true"
+        severity="secondary"
+        [disabled]="busy()"
+        (onClick)="confirming.set(false)"
+      />
+    </div>
+  } @else if (applied()) {
+    <p class="m-0 text-md text-zinc-900" data-testid="parent-report-text">
+      已帶入家長回報，收款後會標成已確認
+    </p>
+    <div class="mt-2 flex flex-wrap gap-2">
+      <p-button
+        label="取消帶入"
+        size="small"
+        [text]="true"
+        severity="secondary"
+        (onClick)="unapply.emit()"
+      />
+    </div>
+  } @else {
+    <p class="m-0 text-md text-zinc-900" data-testid="parent-report-text">{{ text() }}</p>
+    <div class="mt-2 flex flex-wrap gap-2">
+      <p-button
+        [label]="applyLabel()"
+        size="small"
+        [outlined]="true"
+        severity="secondary"
+        (onClick)="apply.emit()"
+      />
+      <p-button
+        label="沒收到"
+        size="small"
+        [text]="true"
+        severity="secondary"
+        (onClick)="confirming.set(true)"
+      />
+    </div>
+  }
+  @if (error(); as e) {
+    <p class="m-0 mt-2 text-sm text-error-700" aria-live="polite">{{ e }}</p>
+  }
+</div>

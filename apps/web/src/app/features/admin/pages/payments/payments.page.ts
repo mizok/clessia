@@ -87,6 +87,7 @@ import {
   lastPaidOn,
   outstanding,
   overRefunded,
+  parentReportLine,
 } from './payments.util';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
@@ -97,7 +98,7 @@ const PAGE_SIZE = LIST_PAGE_SIZE;
 
 type ChapterKey = 'dueSoon' | 'notDue' | 'paid';
 /** 篩選單選（#2621 C-44）；paid／void 對到後端 status，其餘是催繳三批 */
-type ListFilter = 'all' | 'outstanding' | 'dueSoon' | 'overdue' | 'paid' | 'void';
+type ListFilter = 'all' | 'outstanding' | 'dueSoon' | 'overdue' | 'reported' | 'paid' | 'void';
 const CHAPTER_KEYS: readonly ChapterKey[] = ['dueSoon', 'notDue', 'paid'];
 
 /** 逾期章頭：位、張、金額（by-student 的 meta） */
@@ -264,6 +265,8 @@ export class PaymentsPage implements OnInit {
     { label: '未繳清', value: 'outstanding' },
     { label: this.dueSoonLabel(), value: 'dueSoon' },
     { label: '逾期', value: 'overdue' },
+    // R5-7：家長按了「我已轉帳」、櫃檯還沒對的
+    { label: '家長回報待確認', value: 'reported' },
     { label: '已繳清', value: 'paid' },
     { label: '已作廢', value: 'void' },
   ]);
@@ -287,6 +290,8 @@ export class PaymentsPage implements OnInit {
         return '沒有逾期的帳單';
       case 'paid':
         return '沒有已繳清的帳單';
+      case 'reported':
+        return '沒有家長回報待確認的帳單';
       case 'void':
         return '沒有作廢的帳單';
       default:
@@ -387,6 +392,18 @@ export class PaymentsPage implements OnInit {
     const n = this.uninvoicedCount();
     return typeof n === 'number' ? n : 0;
   });
+
+  /**
+   * 家長回報已轉帳、等櫃檯確認的張數（R5-7）：同「還沒開帳單」那行的讀法（`meta.total`、讀不到不當 0、
+   * 0 不畫）。點了切到「家長回報待確認」篩選。跟著彙總一起重讀（收款、沒收到之後都會變）
+   */
+  protected readonly parentReportLine = parentReportLine;
+  protected readonly reportedCount = signal<number | 'error' | null>(null);
+  protected readonly reportedShown = computed(() => {
+    const n = this.reportedCount();
+    return typeof n === 'number' ? n : 0;
+  });
+  private readonly reportedRequests = new Subject<void>();
 
   /** 手機的「篩選：全部」面板開合與摘要（#1314 ③）：學生搜尋框之外是狀態與催繳兩項 */
   protected readonly filtersOpen = signal(false);
@@ -611,6 +628,7 @@ export class PaymentsPage implements OnInit {
   private clearForCampus(): void {
     this.summary.set(null);
     this.uninvoicedCount.set(null);
+    this.reportedCount.set(null);
     this.overdueTally.set(null);
     this.groups.set([]);
     this.invoices.set([]);
@@ -681,6 +699,7 @@ export class PaymentsPage implements OnInit {
   protected loadSummary(): void {
     this.lastReadAt = Date.now();
     this.summaryRequests.next();
+    this.reportedRequests.next();
   }
 
   private patchChapter(key: ChapterKey, patch: Partial<ChapterState>): void {
@@ -942,6 +961,18 @@ export class PaymentsPage implements OnInit {
       )
       .subscribe((n) => this.uninvoicedCount.set(n));
 
+    this.reportedRequests
+      .pipe(
+        switchMap(() =>
+          this.service.countReported(this.campusId()).pipe(
+            map((n) => n as number | 'error'),
+            catchError(() => of('error' as const)),
+          ),
+        ),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((n) => this.reportedCount.set(n));
+
     for (const key of CHAPTER_KEYS) {
       this.chapterRequests[key]
         .pipe(
@@ -976,6 +1007,7 @@ export class PaymentsPage implements OnInit {
           const query = {
             search: this.searchQuery() || undefined,
             outstanding: this.listFilter() === 'outstanding' || undefined,
+            reported: this.listFilter() === 'reported' || undefined,
             // 章節模式下這張表就是逾期章
             overdue: this.listFilter() === 'overdue' || this.chapterMode() || undefined,
             // 同一個閉區間，判準在後端 `dueStateOn`；前端不再帶天數
@@ -1114,6 +1146,11 @@ export class PaymentsPage implements OnInit {
   protected groupLine(group: InvoiceStudentGroup): string {
     const late = Math.max(0, ...group.invoices.map((i) => daysOverdue(i, this.today())));
     return late > 0 ? `${group.count} 張 · 逾期最久 ${late} 天` : `${group.count} 張`;
+  }
+
+  /** 學生一列裡有幾張家長回報已轉帳、等確認（R5-7）；0 不畫 */
+  protected groupReported(group: InvoiceStudentGroup): number {
+    return group.invoices.filter((i) => i.parentReport).length;
   }
 
   /** 學生一列有逾期的才寫上次聯絡、給〔聯絡家長〕（同單張列的口徑，#2651 N-10） */

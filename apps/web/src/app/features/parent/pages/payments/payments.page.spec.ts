@@ -51,6 +51,7 @@ const pay = (over: Partial<Inv['payments'][number]> = {}): Inv['payments'][numbe
 });
 const inv = (over: Partial<Inv> = {}): Inv => ({
   id: 'inv-417',
+  report: null,
   invoiceNo: 'INV-2611-417',
   issuedAt: '2026-11-01',
   dueDate: '2026-11-13',
@@ -141,6 +142,7 @@ let dues: ReturnType<typeof signal<ChildDue[]>>;
 let failedIds: ReturnType<typeof signal<ReadonlySet<string>>>;
 let refresh: ReturnType<typeof vi.fn>;
 let toast: ReturnType<typeof vi.fn>;
+let report: ReturnType<typeof vi.fn>;
 
 interface Setup {
   response?:
@@ -152,6 +154,8 @@ interface Setup {
   dues?: ChildDue[];
   failed?: string[];
   active?: string | null;
+  /** 「我已轉帳」送出的回應；不給＝成功 */
+  report?: () => Observable<unknown>;
 }
 
 function setup(o: Setup = {}) {
@@ -177,6 +181,18 @@ function setup(o: Setup = {}) {
   failedIds = signal(new Set(o.failed ?? []));
   refresh = vi.fn();
   toast = vi.fn();
+  report = vi.fn(
+    (_id: string, body: { amount?: number; last5?: string }) =>
+      o.report?.() ??
+      of({
+        data: {
+          status: 'pending',
+          reportedAt: '2026-11-10T02:00:00Z',
+          last5: body.last5 ?? null,
+          amount: body.amount ?? null,
+        },
+      }),
+  );
   TestBed.configureTestingModule({
     imports: [PaymentsPage],
     providers: [
@@ -197,7 +213,7 @@ function setup(o: Setup = {}) {
           load: vi.fn(),
         },
       },
-      { provide: ParentBillingService, useValue: { list } },
+      { provide: ParentBillingService, useValue: { list, report } },
       { provide: FamilyDueService, useValue: { dues, failedIds, refresh } },
       {
         provide: SystemClockService,
@@ -548,7 +564,7 @@ describe('③D 怎麼繳', () => {
     expect(how.querySelector('.payments__account-text')!.textContent).toBe(ACCOUNT);
     expect(txt(how.querySelector('[data-testid="copy-amount"]'))).toBe('複製金額 2,800');
     expect(txt(how.querySelector('[data-testid="how-after"]'))).toBe(
-      '繳完請把轉帳截圖或帳號末五碼告訴補習班櫃檯，確認後這裡會更新：',
+      '轉帳之後，在帳單裡按「我已轉帳」告訴櫃檯；有問題打給：',
     );
     const contact = how.querySelector('[data-testid="how-contact"]')!;
     expect(txt(contact)).toBe('文山旗艦校 02-2930-5678 · 週一至週五 13:00–21:00');
@@ -793,7 +809,7 @@ describe('③G 明細', () => {
       '11/3 · 現金 收據 88 2,000 元',
     );
     expect(txt(d.querySelector('[data-part="detail-notice"]'))).toBe(
-      '繳完請把轉帳截圖或帳號末五碼告訴補習班櫃檯，確認後這裡會更新。 看怎麼繳',
+      '轉帳之後按「我已轉帳」，櫃檯對完帳這裡會更新。 我已轉帳 看怎麼繳',
     );
   });
 
@@ -968,5 +984,141 @@ describe('待繳一次載完（#2672）', () => {
     expect(txt(el().querySelector('[data-testid="load-more"]'))).toBe(
       '看其餘作廢的帳單（還有 50 張）',
     );
+  });
+});
+
+describe('我已轉帳（R5-7）', () => {
+  const PENDING = {
+    status: 'pending' as const,
+    reportedAt: '2026-11-09T02:00:00Z',
+    last5: '12345',
+    amount: 2800,
+  };
+  const dialog = () => el().querySelector('dialog')!;
+  const input = (id: string, value: string) => {
+    const i = dialog().querySelector(`#${id}`) as HTMLInputElement;
+    i.value = value;
+    i.dispatchEvent(new Event('input'));
+    rerender();
+  };
+  const submit = () => {
+    (dialog().querySelector('form') as HTMLFormElement).dispatchEvent(
+      new Event('submit', { cancelable: true }),
+    );
+    rerender();
+  };
+  const openForm = () => {
+    openDialog(rows('pending')[0]);
+    (dialog().querySelector('[data-testid="open-report"]') as HTMLButtonElement).click();
+    rerender();
+  };
+
+  it('明細按「我已轉帳」→ 表單標題與金額預填還要繳的 → 送出 → 列上與明細都變等確認', () => {
+    setup();
+    openForm();
+    expect(txt(dialog().querySelector('h2'))).toBe('我已轉帳');
+    expect(txt(dialog().querySelector('[data-part="dialog-context"]'))).toBe(
+      '國二數學 A 班 11 月學費 · #INV-2611-417',
+    );
+    expect((dialog().querySelector('#report-amount') as HTMLInputElement).value).toBe('2800');
+    input('report-last5', '54321');
+    submit();
+    expect(report).toHaveBeenCalledWith('inv-417', {
+      amount: 2800,
+      last5: '54321',
+      note: undefined,
+    });
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: '已告訴櫃檯，對完帳會更新' }),
+    );
+    expect(txt(dialog().querySelector('[data-testid="report-notice"]'))).toBe(
+      '你 11/10 回報已轉帳 2,800 元，末五碼 54321，等櫃檯確認。',
+    );
+    expect(dialog().querySelector('[data-testid="open-report"]')).toBeNull();
+    expect(txt(rows('pending')[0])).toContain('已回報，等確認');
+  });
+
+  it('末五碼不是 5 個數字：不送出、表單下方寫原因', () => {
+    setup();
+    openForm();
+    input('report-last5', '123');
+    submit();
+    expect(report).not.toHaveBeenCalled();
+    expect(txt(dialog().querySelector('[data-testid="report-error"]'))).toBe(
+      '末五碼請填 5 個數字，或留空',
+    );
+  });
+
+  it('409 ALREADY_REPORTED（另一支手機先報了）：提示已回報過、重讀帳單', () => {
+    setup({ report: () => throwError(() => ({ error: { code: 'ALREADY_REPORTED' } })) });
+    openForm();
+    list.mockClear();
+    submit();
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: '這張已經回報過了，等櫃檯確認' }),
+    );
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('其他錯誤：留在表單、寫「沒有送出，請再試一次」', () => {
+    setup({ report: () => throwError(() => ({ status: 500, error: null })) });
+    openForm();
+    submit();
+    expect(txt(dialog().querySelector('[data-testid="report-error"]'))).toBe(
+      '沒有送出，請再試一次',
+    );
+    expect(dialog().querySelector('form')).not.toBeNull();
+  });
+
+  it('返回：回到明細，不送出', () => {
+    setup();
+    openForm();
+    const back = [...dialog().querySelectorAll('button')].find((b) => txt(b) === '返回')!;
+    back.click();
+    rerender();
+    expect(report).not.toHaveBeenCalled();
+    expect(dialog().querySelector('[data-part="detail-items"]')).not.toBeNull();
+  });
+
+  it('等確認的帳單：列上「已回報，等確認」、明細寫回報內容、不給「我已轉帳」；怎麼繳下也不給', () => {
+    setup({ response: res([inv({ report: PENDING }), paidMonth(10), paidMonth(9)]) });
+    expect(txt(rows('pending')[0])).toContain('已回報，等確認');
+    expect(el().querySelector('[data-testid="how-report"]')).toBeNull();
+    openDialog(rows('pending')[0]);
+    expect(txt(dialog().querySelector('[data-testid="report-notice"]'))).toBe(
+      '你 11/9 回報已轉帳 2,800 元，末五碼 12345，等櫃檯確認。',
+    );
+    expect(dialog().querySelector('[data-testid="open-report"]')).toBeNull();
+  });
+
+  it('櫃檯標沒收到：明細寫「櫃檯沒有對到…」、可以再按「我已轉帳」；列上不寫等確認', () => {
+    setup({
+      response: res([inv({ report: { ...PENDING, status: 'dismissed' } }), paidMonth(10)]),
+    });
+    expect(txt(rows('pending')[0])).not.toContain('已回報，等確認');
+    openDialog(rows('pending')[0]);
+    expect(txt(dialog().querySelector('[data-testid="report-notice"]'))).toBe(
+      '櫃檯沒有對到你 11/9 回報的轉帳，請打電話問櫃檯。',
+    );
+    expect(dialog().querySelector('[data-testid="open-report"]')).not.toBeNull();
+  });
+
+  it('D7 只有一張待繳：怎麼繳下直接給「我已轉帳」開那張的表單；兩張待繳不給', () => {
+    setup();
+    const btn = el().querySelector('[data-testid="how-report"]') as HTMLButtonElement;
+    expect(btn.getAttribute('aria-label')).toBe('我已轉帳：國二數學 A 班 11 月學費');
+    el().querySelector('dialog')!.showModal = vi.fn();
+    btn.click();
+    rerender();
+    expect(txt(dialog().querySelector('h2'))).toBe('我已轉帳');
+
+    TestBed.resetTestingModule();
+    setup({
+      response: res([inv(), inv({ id: 'inv-2', invoiceNo: 'X-2' })], {
+        total: 2,
+        counts: { pending: 2, paid: 0, voided: 0 },
+      }),
+    });
+    expect(el().querySelector('[data-testid="how-report"]')).toBeNull();
   });
 });

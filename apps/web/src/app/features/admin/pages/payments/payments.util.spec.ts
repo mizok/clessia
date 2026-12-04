@@ -10,6 +10,8 @@ import {
   overRefunded,
   receiptNoOf,
   paymentWriteFailedToast,
+  parentReportBlock,
+  parentReportLine,
 } from './payments.util';
 import type { Invoice, PaymentRecord } from '@core/invoices.service';
 
@@ -322,5 +324,29 @@ describe('paymentWriteFailedToast', () => {
       detail: '金額超過尚欠',
     });
     expect(paymentWriteFailedToast({ status: 500 }).detail).toBe('伺服器回了錯誤（500）');
+  });
+});
+
+describe('家長回報已轉帳的字（R5-7）', () => {
+  const r = {
+    id: 'rep',
+    last5: '12345',
+    amount: 4800,
+    note: '用媽媽的帳戶',
+    // 台北 12/4 凌晨（UTC 還是 12/3）：日期要寫台北的
+    reportedAt: '2026-12-03T17:00:00Z',
+  };
+
+  it('列上：日期 · 金額 · 末五碼；沒填的段不寫；備註不上列', () => {
+    expect(parentReportLine(r)).toBe('家長回報已轉帳 12/4 · 4,800 元 · 末五碼 12345');
+    expect(parentReportLine({ ...r, amount: null })).toBe('家長回報已轉帳 12/4 · 末五碼 12345');
+    expect(parentReportLine({ ...r, amount: null, last5: null })).toBe('家長回報已轉帳 12/4');
+  });
+
+  it('對話框那塊：家長哪天回報多少 · 末五碼 · 備註', () => {
+    expect(parentReportBlock(r)).toBe('家長 12/4 回報已轉帳 4,800 元 · 末五碼 12345 · 用媽媽的帳戶');
+    expect(parentReportBlock({ ...r, amount: null, last5: null, note: null })).toBe(
+      '家長 12/4 回報已轉帳',
+    );
   });
 });

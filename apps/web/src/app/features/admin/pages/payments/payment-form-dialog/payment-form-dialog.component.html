@@ -11,6 +11,17 @@
   } @else {
     <!-- #2396 C：決定收多少要讀的正文（應繳、已收、尚欠、到期），用內容字級（計畫席 11-10） -->
     <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">{{ context() }}</p>
+    @if (report(); as r) {
+      <app-parent-report-block
+        [invoiceId]="invoice().id"
+        [report]="r"
+        applyLabel="帶入"
+        [applied]="reportApplied()"
+        (apply)="applyReport()"
+        (unapply)="unapplyReport()"
+        (dismissed)="reportDismissed()"
+      />
+    }
     <div class="flex flex-col gap-4">
       <div class="flex flex-col gap-2">
         <label class="text-sm font-medium text-zinc-600" for="pf-amount">

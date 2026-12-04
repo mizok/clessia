@@ -25,6 +25,7 @@ import {
 import { invoicePeriodLabel, outstanding, paymentWriteFailedToast } from '../payments.util';
 import { PRINT_BLOCKED_TOAST } from '../print-doc';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
+import { ParentReportBlockComponent } from '../parent-report-block/parent-report-block.component';
 
 /**
  * 這次收款的連帶結果（#1778，有才寫）：第一筆收款就把待付款的報名轉正式、
@@ -82,6 +83,7 @@ export function paymentToastDetail(
     SelectModule,
     DialogFrameComponent,
     ReceiptPrintComponent,
+    ParentReportBlockComponent,
   ],
   templateUrl: './payment-form-dialog.component.html',
 })
@@ -127,7 +129,7 @@ export class PaymentFormDialogComponent {
     (value) => ({ value, label: PAYMENT_METHOD_LABELS[value] }),
   );
 
-  protected readonly form = signal({
+  private readonly initialForm = {
     // 退費預設不填金額 —— 退多少是行政判斷，預設一個數字會被順手按下去
     amount:
       this.config.data.kind === 'refund' ? 0 : Math.max(0, outstanding(this.config.data.invoice)),
@@ -135,7 +137,39 @@ export class PaymentFormDialogComponent {
     // 台北今天（瀏覽器本地日在台北凌晨、機器在別的時區時會記成昨天）
     paidAt: parseISO(this.clock.todayTaipei()),
     note: '',
-  });
+  };
+  protected readonly form = signal(this.initialForm);
+
+  /** R5-7：家長回報已轉帳、等確認的那一筆（退費不畫） */
+  protected readonly report = signal(
+    this.config.data.kind === 'refund' ? null : (this.invoice().parentReport ?? null),
+  );
+  /** 帶入了：送出時一起帶 paymentReportId，收款成功同一個交易把回報標成已確認 */
+  protected readonly reportApplied = signal(false);
+
+  /** 帶入：金額（家長沒填就不動）、轉帳、備註寫末五碼 */
+  protected applyReport(): void {
+    const r = this.report();
+    if (!r) return;
+    this.form.update((f) => ({
+      ...f,
+      amount: r.amount ?? f.amount,
+      method: 'transfer',
+      note: r.last5 ? `末五碼 ${r.last5}` : f.note,
+    }));
+    this.reportApplied.set(true);
+  }
+
+  protected unapplyReport(): void {
+    this.form.update((f) => ({ ...this.initialForm, paidAt: f.paidAt }));
+    this.reportApplied.set(false);
+  }
+
+  /** 標成沒收到：塊拿掉；收款對話框照常可以收（現金那種） */
+  protected reportDismissed(): void {
+    this.report.set(null);
+    this.reportApplied.set(false);
+  }
 
   protected update<K extends keyof ReturnType<typeof this.form>>(
     field: K,
@@ -177,6 +211,7 @@ export class PaymentFormDialogComponent {
         method: form.method,
         paidAt: format(form.paidAt, 'yyyy-MM-dd'),
         note: note || undefined,
+        paymentReportId: this.reportApplied() ? this.report()?.id : undefined,
       })
       .subscribe({
         next: (res) => {

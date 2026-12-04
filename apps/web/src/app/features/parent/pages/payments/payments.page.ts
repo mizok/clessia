@@ -12,6 +12,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import type { HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import type { Subscription } from 'rxjs';
@@ -39,8 +40,10 @@ import { dayLabel, siblingBill } from '../../shared/pay-due.util';
 import {
   INVOICE_ITEM_TYPE_LABELS,
   PAYMENT_METHOD_LABELS,
+  REPORTED_TAG,
   accountNumber,
   bandText,
+  canReport,
   dueTag,
   groupInvoices,
   howToPay,
@@ -50,6 +53,8 @@ import {
   monthDay,
   moreLabel,
   paidOn,
+  reportFormError,
+  reportNotice,
   rowLabel,
   statusText,
   voidedOn,
@@ -61,6 +66,16 @@ import {
  * 待繳排在最前，沒抓齊就接著抓。已繳清逐年累積，剩下的才用「看更早的已繳清」。
  */
 const PAGE_SIZE = 100;
+/** 輸入框（同家長端異動申請表單） */
+const FIELD =
+  'w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:text-lg';
+
+interface ReportForm {
+  readonly last5: string;
+  readonly amount: string;
+  readonly note: string;
+}
+
 /** H7：頁面藏起來這麼久再回來就重讀（家長在櫃檯繳完、回到 LINE 點開的那一刻） */
 const STALE_MS = 5 * 60_000;
 
@@ -122,6 +137,10 @@ export class PaymentsPage implements OnInit {
   protected readonly copiedWhat = signal('');
 
   protected readonly selected = signal<ParentInvoice | null>(null);
+  /** R5-7：明細裡打開「我已轉帳」表單；null＝看明細 */
+  protected readonly reportForm = signal<ReportForm | null>(null);
+  protected readonly reportError = signal<string | null>(null);
+  protected readonly reportSending = signal(false);
   private readonly detailDialog = viewChild<ElementRef<HTMLDialogElement>>('detailDialog');
   private readonly howTitle = viewChild<ElementRef<HTMLElement>>('howTitle');
 
@@ -200,6 +219,18 @@ export class PaymentsPage implements OnInit {
     );
   });
 
+  /** D7：這個孩子只有一張待繳、而且還能回報 → 怎麼繳那段直接給「我已轉帳」（多張要先選是哪張） */
+  protected readonly soleReportable = computed((): ParentInvoice | null => {
+    const pending = this.groups().pending;
+    return this.meta()?.counts.pending === 1 && pending.length === 1 && canReport(pending[0]!)
+      ? pending[0]!
+      : null;
+  });
+
+  protected readonly field = FIELD;
+  protected readonly reportedTag = REPORTED_TAG;
+  protected readonly canReport = canReport;
+  protected readonly reportNotice = reportNotice;
   protected readonly itemTypeLabels = INVOICE_ITEM_TYPE_LABELS;
   protected readonly paymentMethodLabels = PAYMENT_METHOD_LABELS;
   protected readonly accountNumber = accountNumber;
@@ -298,6 +329,74 @@ export class PaymentsPage implements OnInit {
     const dialog = this.detailDialog()?.nativeElement;
     if (dialog?.open) dialog.close();
     this.selected.set(null);
+    this.cancelReport();
+  }
+
+  /** R5-7「我已轉帳」：在明細對話框裡換成表單，金額預填這張還要繳的 */
+  protected openReport(invoice: ParentInvoice): void {
+    if (this.selected()?.id !== invoice.id) this.openDetail(invoice);
+    this.reportError.set(null);
+    this.reportForm.set({ last5: '', amount: String(invoice.total - invoice.netPaid), note: '' });
+  }
+
+  protected cancelReport(): void {
+    this.reportForm.set(null);
+    this.reportError.set(null);
+  }
+
+  protected patchReport(key: keyof ReportForm, value: string): void {
+    const form = this.reportForm();
+    if (!form) return;
+    this.reportForm.set({ ...form, [key]: value });
+    this.reportError.set(null);
+  }
+
+  protected submitReport(event: Event): void {
+    event.preventDefault();
+    const form = this.reportForm();
+    const invoice = this.selected();
+    if (!form || !invoice || this.reportSending()) return;
+    const invalid = reportFormError(form);
+    if (invalid) {
+      this.reportError.set(invalid);
+      return;
+    }
+    this.reportSending.set(true);
+    this.billingService
+      .report(invoice.id, {
+        last5: form.last5.trim() || undefined,
+        amount: form.amount.trim() ? Number(form.amount.trim()) : undefined,
+        note: form.note.trim() || undefined,
+      })
+      .subscribe({
+        next: ({ data }) => {
+          this.reportSending.set(false);
+          const updated = { ...invoice, report: data };
+          this.invoices.update((list) => list.map((i) => (i.id === invoice.id ? updated : i)));
+          this.selected.set(updated);
+          this.cancelReport();
+          this.messageService.add({ severity: 'success', summary: '已告訴櫃檯，對完帳會更新' });
+        },
+        error: (err: HttpErrorResponse) => {
+          this.reportSending.set(false);
+          const code = (err.error as { code?: string } | null)?.code;
+          if (code === 'ALREADY_REPORTED') {
+            // 另一支手機先報了：重讀，畫面換成「等櫃檯確認」
+            this.messageService.add({ severity: 'info', summary: '這張已經回報過了，等櫃檯確認' });
+            this.retry();
+            return;
+          }
+          if (code === 'INVOICE_SETTLED' || code === 'INVOICE_VOIDED') {
+            this.messageService.add({
+              severity: 'info',
+              summary: code === 'INVOICE_SETTLED' ? '這張帳單已經繳清了' : '這張帳單已作廢，不用繳',
+            });
+            this.retry();
+            return;
+          }
+          this.reportError.set('沒有送出，請再試一次');
+        },
+      });
   }
 
   /** G5「看怎麼繳」：關對話框、捲到怎麼繳、焦點落在它的 h2 */

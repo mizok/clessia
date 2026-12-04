@@ -44,6 +44,7 @@ export type OrgTable =
   | 'notifications'
   | 'parents'
   | 'payment_records'
+  | 'payment_reports'
   | 'public_applications'
   | 'push_subscriptions'
   | 'receipt_counters'

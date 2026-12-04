@@ -20,6 +20,8 @@ function setup(
   roles: string[] = ['parent'],
   providers: ('line' | 'google')[] = ['line'],
   query: [string, string][] = [],
+  /** 'pending'＝綁定清單一直沒回來 */
+  linked: string[] | null | 'pending' = null,
 ) {
   const auth = {
     roles: () => roles,
@@ -28,6 +30,9 @@ function setup(
     navigateToRoleShell: vi.fn(),
     linkProvider: vi.fn(() =>
       linkResult instanceof Error ? Promise.reject(linkResult) : Promise.resolve(linkResult),
+    ),
+    linkedProviders: vi.fn(() =>
+      linked === 'pending' ? new Promise<never>(() => undefined) : Promise.resolve(linked),
     ),
     linkLineInline: vi.fn(() =>
       linkResult instanceof Error ? Promise.reject(linkResult) : Promise.resolve(linkResult),
@@ -105,7 +110,10 @@ describe('LinkLineComponent', () => {
 describe('LinkLineComponent × 登入方式清單', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  const view = (fixture: ComponentFixture<LinkLineComponent>) => {
+  /** 等綁定清單回來（`linkedProviders`）再看畫面 */
+  const view = async (fixture: ComponentFixture<LinkLineComponent>) => {
+    fixture.detectChanges();
+    await fixture.whenStable();
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
     return {
@@ -116,42 +124,42 @@ describe('LinkLineComponent × 登入方式清單', () => {
   };
 
   // 擁有者 12-04 實機：以為還沒登入，按「稍後再說」卻進了系統 —— 頁面要先說「你已經登入了」
-  it('標題下第一句：叫名字、說已經登入了、綁了以後用 LINE 直接登入', () => {
-    const { el } = view(setup(null).fixture);
+  it('標題下第一句：叫名字、說已經登入了、綁了以後用 LINE 直接登入', async () => {
+    const { el } = await view(setup(null).fixture);
     expect(el.querySelector('header + p')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
       '王小明，你已經登入了。綁定 LINE 之後，以後用 LINE 就能直接登入，不必再向櫃檯索取連結。',
     );
   });
 
-  it('標題上方沒有「最後一步」小字（擁有者 12-04）', () => {
-    const { el } = view(setup(null).fixture);
+  it('標題上方沒有「最後一步」小字（擁有者 12-04）', async () => {
+    const { el } = await view(setup(null).fixture);
     expect(el.textContent).not.toContain('最後一步');
   });
 
-  it('帳號沒有名字（ba_user.name 空）：改叫 profile 的顯示名', () => {
+  it('帳號沒有名字（ba_user.name 空）：改叫 profile 的顯示名', async () => {
     const { fixture, auth } = setup(null);
     auth.user.set({ id: 'u1' });
     auth.profile.set({ display_name: '陳美玲' });
-    const { el } = view(fixture);
+    const { el } = await view(fixture);
     expect(el.querySelector('header + p')?.textContent?.trim()).toMatch(/^陳美玲，你已經登入了。/);
   });
 
-  it('沒有名字：照樣說已經登入了，不留空的稱呼', () => {
+  it('沒有名字：照樣說已經登入了，不留空的稱呼', async () => {
     const { fixture, auth } = setup(null);
     auth.user.set({ id: 'u1' });
-    const { el } = view(fixture);
+    const { el } = await view(fixture);
     expect(el.querySelector('header + p')?.textContent?.trim()).toMatch(/^你已經登入了。/);
   });
 
-  it('只有 LINE：標題只寫「綁定」（擁有者 12-04）', () => {
-    const { title, buttons } = view(setup(null).fixture);
+  it('只有 LINE：標題只寫「綁定」（擁有者 12-04）', async () => {
+    const { title, buttons } = await view(setup(null).fixture);
     expect(title).toBe('綁定');
     expect(buttons).toEqual(['綁定 LINE 帳號', '先進入系統']);
   });
 
   it('兩個都有：每家一顆，按 Google 綁 Google', async () => {
     const { fixture, auth } = setup(null, ['parent'], ['line', 'google']);
-    const { title, buttons, el } = view(fixture);
+    const { title, buttons, el } = await view(fixture);
     expect(title).toBe('綁定');
     expect(buttons).toEqual(['綁定 LINE 帳號', '綁定 Google 帳號', '先進入系統']);
     expect(el.textContent).toContain('以後用 LINE 或 Google 就能直接登入');
@@ -161,12 +169,12 @@ describe('LinkLineComponent × 登入方式清單', () => {
   });
 
   // 擁有者 12-04：連結在兌換前就被 /join 送出 LINE，這裡不會在 LINE 裡打開 —— 不另畫 LINE 內版本
-  it('LINE 的 UA 也照一般畫法：兩顆綁定鈕都在', () => {
+  it('LINE 的 UA 也照一般畫法：兩顆綁定鈕都在', async () => {
     vi.stubGlobal('navigator', {
       ...navigator,
       userAgent: 'Mozilla/5.0 (iPhone) Safari Line/14.17.0',
     });
-    const { buttons, el } = view(setup(null, ['parent'], ['line', 'google']).fixture);
+    const { buttons, el } = await view(setup(null, ['parent'], ['line', 'google']).fixture);
     expect(buttons).toEqual(['綁定 LINE 帳號', '綁定 Google 帳號', '先進入系統']);
     expect(el.textContent).not.toContain('請用手機的瀏覽器打開');
   });
@@ -267,5 +275,64 @@ describe('LinkLineComponent × 留在同一個視窗綁 LINE', () => {
     await c.link('line');
     expect(c.error()).toBe('綁定 LINE 失敗，請稍後再試');
     expect(c.submitting()).toBeNull();
+  });
+});
+
+/** 擁有者 12-04 實機：已綁 LINE 的人落到這裡仍看到「綁定 LINE 帳號」，再按會重綁 */
+describe('LinkLineComponent × 已經綁了什麼', () => {
+  const render = async (providers: ('line' | 'google')[], linked: string[] | null | 'pending') => {
+    const { fixture } = setup(null, ['parent'], providers, [], linked);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    return {
+      el,
+      title: el.querySelector('h1')?.textContent?.trim(),
+      buttons: [...el.querySelectorAll('button')].map((b) => b.textContent?.trim()),
+      linkedLines: [...el.querySelectorAll('[data-testid="link-line-linked"]')].map((p) =>
+        p.textContent?.trim(),
+      ),
+    };
+  };
+
+  it('已綁 LINE、還有 Google 可綁：LINE 不給鈕、一行已綁定；Google 照常', async () => {
+    const { title, buttons, linkedLines } = await render(['line', 'google'], ['line']);
+    expect(title).toBe('綁定');
+    expect(buttons).toEqual(['綁定 Google 帳號', '先進入系統']);
+    expect(linkedLines).toEqual(['LINE 已綁定，以後用 LINE 就能直接登入']);
+  });
+
+  it('可用的都綁了：整頁「都綁好了」＋「進入系統」，按了去選身分', async () => {
+    const { title, buttons, el } = await render(['line'], ['line', 'credential']);
+    expect(title).toBe('都綁好了');
+    expect(buttons).toEqual(['進入系統']);
+    // 全綁那面也先說已經登入了（擁有者 12-04）
+    expect(el.querySelector('[data-testid="link-line-all-linked"]')?.textContent?.trim()).toBe(
+      '王小明，你已經登入了。以後用 LINE 就能直接登入。',
+    );
+    const spy = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    el.querySelector('button')!.click();
+    expect(spy).toHaveBeenCalledWith(['/select-role'], { queryParams: {} });
+  });
+
+  // 審核席二讀：部署沒掛任何登入方式時 every() 對空陣列是 true —— 不能因此說「都綁好了」
+  it('零家 provider：不算全綁，標題照舊「綁定」、只有先進入系統', async () => {
+    const { title, buttons } = await render([], ['credential']);
+    expect(title).toBe('綁定');
+    expect(buttons).toEqual(['先進入系統']);
+  });
+
+  it('綁定清單還沒回來：不出任何鈕（不先畫再換掉）', async () => {
+    const { title, buttons } = await render(['line', 'google'], 'pending');
+    expect(title).toBe('綁定');
+    expect(buttons).toEqual([]);
+  });
+
+  it('讀不到綁定清單（null）：照舊給鈕', async () => {
+    const { title, buttons, linkedLines } = await render(['line'], null);
+    expect(title).toBe('綁定');
+    expect(buttons).toEqual(['綁定 LINE 帳號', '先進入系統']);
+    expect(linkedLines).toEqual([]);
   });
 });

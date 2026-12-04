@@ -111,6 +111,7 @@ describe('PaymentsPage', () => {
     addItem: vi.fn(),
     removeItem: vi.fn(),
     recordPayment: vi.fn(),
+    countReported: vi.fn((_campusId?: string) => of(0)),
   };
 
   const enrollments = {
@@ -135,6 +136,7 @@ describe('PaymentsPage', () => {
     invoices.list.mockReset().mockReturnValue(of(listResponse([])));
     invoices.summary.mockReset().mockReturnValue(of(summary()));
     invoices.listByStudent.mockClear();
+    invoices.countReported.mockReset().mockReturnValue(of(0));
     campusesApi.list
       .mockReset()
       .mockReturnValue((campusesOverride ?? of({ data: [], meta: { total: 0 } })) as never);
@@ -220,7 +222,7 @@ describe('PaymentsPage', () => {
     expect(invoices.list).toHaveBeenLastCalledWith(expect.objectContaining(expected));
   });
 
-  it('篩選面板是一組單選：全部、未繳清、7 天內到期、逾期、已繳清、已作廢（用字跟章名）', () => {
+  it('篩選面板是一組單選：全部、未繳清、7 天內到期、逾期、家長回報待確認、已繳清、已作廢（用字跟章名）', () => {
     fixture.detectChanges();
     (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('app-filter-toggle')!.click();
     fixture.detectChanges();
@@ -230,11 +232,12 @@ describe('PaymentsPage', () => {
       '未繳清',
       '7 天內到期',
       '逾期',
+      '家長回報待確認',
       '已繳清',
       '已作廢',
     ]);
     expect(document.querySelector('p-select, p-selectbutton')).toBeNull();
-    radios[5].click();
+    radios[6].click();
     expect(component['listFilter']()).toBe('void');
     expect(invoices.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'void' }));
   });
@@ -2016,6 +2019,88 @@ describe('PaymentsPage', () => {
       expect(toasts).toEqual([
         expect.objectContaining({ summary: '已開帳單', detail: '開了 3 張' }),
       ]);
+    });
+  });
+
+  describe('R5-7 家長回報已轉帳', () => {
+    const REPORT = {
+      id: 'rep-1',
+      last5: '12345',
+      amount: 4500,
+      note: null,
+      // 台北 12/3 23:30（UTC 還是 12/3 15:30）
+      reportedAt: '2026-12-03T15:30:00Z',
+    };
+    const host = () => fixture.nativeElement as HTMLElement;
+    const banner = () => host().querySelector('[data-testid="reported-banner"] button');
+
+    async function rerun() {
+      component['loadSummary']();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    }
+
+    it('待處理列：「家長回報 N 筆待確認」（數字讀後端、帶分校）；0 筆或讀不到不畫', async () => {
+      invoices.countReported.mockReturnValue(of(3));
+      await rerun();
+      expect(banner()?.textContent?.replace(/\s+/g, ' ').trim()).toBe('家長回報 3 筆待確認');
+      invoices.countReported.mockReturnValue(of(0));
+      await rerun();
+      expect(banner()).toBeNull();
+      invoices.countReported.mockReturnValue(throwError(() => new Error('x')));
+      await rerun();
+      expect(component['reportedCount']()).toBe('error');
+      expect(banner()).toBeNull();
+    });
+
+    it('點待處理列：只看家長回報待確認（送 reported=true、不分組）；再點一次回到全部', async () => {
+      invoices.countReported.mockReturnValue(of(2));
+      await rerun();
+      (banner() as HTMLButtonElement).click();
+      expect(component['listFilter']()).toBe('reported');
+      expect(invoices.list).toHaveBeenLastCalledWith(expect.objectContaining({ reported: true }));
+      fixture.detectChanges();
+      expect(banner()?.getAttribute('aria-pressed')).toBe('true');
+      (banner() as HTMLButtonElement).click();
+      expect(component['listFilter']()).toBe('all');
+    });
+
+    it('列上：「家長回報已轉帳 12/3 · 4,500 元 · 末五碼 12345」（台北日期）；沒回報的列不畫', async () => {
+      component['setFilter']('outstanding');
+      invoices.list.mockReturnValue(
+        of(
+          listResponse([
+            invoice({ id: 'r', parentReport: REPORT }),
+            invoice({ id: 'n', studentId: 'stu-2', parentReport: null }),
+          ]),
+        ),
+      );
+      component['setFilter']('reported');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const rows = [...host().querySelectorAll('[data-testid="filtered-list"] li')];
+      expect(rows[0].querySelector('[data-testid="parent-report"]')?.textContent?.trim()).toBe(
+        '家長回報已轉帳 12/3 · 4,500 元 · 末五碼 12345',
+      );
+      expect(rows[1].querySelector('[data-testid="parent-report"]')).toBeNull();
+    });
+
+    it('依學生合併的一列：組裡有回報的寫「家長回報已轉帳（N 張）」', () => {
+      const group = {
+        invoices: [
+          invoice({ id: 'a', parentReport: REPORT }),
+          invoice({ id: 'b', parentReport: { ...REPORT, id: 'rep-2' } }),
+          invoice({ id: 'c' }),
+        ],
+      } as never;
+      expect(component['groupReported'](group)).toBe(2);
+    });
+
+    it('篩「家長回報待確認」空了：說沒有', () => {
+      component['setFilter']('reported');
+      expect(component['emptyStateTitle']()).toBe('沒有家長回報待確認的帳單');
     });
   });
 });

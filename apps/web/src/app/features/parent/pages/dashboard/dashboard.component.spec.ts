@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
-import { Subject, of, throwError, type Observable } from 'rxjs';
+import { NEVER, Subject, of, throwError, type Observable } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 
 import { ChildScopeService } from '@core/child-scope.service';
@@ -584,6 +584,25 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
   };
 
   describe('③A 色面', () => {
+    it('開著每 60 秒安靜重讀：到班紀錄重打、開場句不清回骨架', () => {
+      vi.useFakeTimers();
+      try {
+        let pending = false;
+        create({
+          sessions: () => (pending ? NEVER : of({ data: [ses(TODAY)] })),
+        });
+        expect(statusTitle()).toBe('還沒到，17:00 有課。');
+        pending = true; // 這一輪的課表遲遲不回
+        const before = calls['checkins'];
+        vi.advanceTimersByTime(60_000);
+        fixture.detectChanges();
+        expect(calls['checkins']).toBe(before + 1);
+        expect(statusTitle()).toBe('還沒到，17:00 有課。');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('時間會走：15:00 寫「還沒到」，過了 17:00 沒到班就翻成「還沒到班。」＋打給分校（tel）', () => {
       vi.useFakeTimers();
       try {

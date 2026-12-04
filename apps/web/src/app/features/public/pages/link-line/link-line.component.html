@@ -1,64 +1,94 @@
 <div class="m-auto w-full max-w-[480px] py-4">
-  <header class="mb-6">
-    <!-- 標題上方原本有「最後一步」小字：擁有者 12-04 拿掉 -->
-    <h1 class="mx-0 mb-2 mt-0 text-2xl font-bold leading-tight text-zinc-900">綁定</h1>
-  </header>
+  @if (allLinked()) {
+    <!-- 部署掛的每一家都綁好了（擁有者 12-04）：沒有可綁的，只剩進系統 -->
+    <header class="mb-6">
+      <h1 class="mx-0 mb-2 mt-0 text-2xl font-bold leading-tight text-zinc-900">都綁好了</h1>
+    </header>
+    <p class="mt-2 text-sm leading-relaxed text-zinc-500" data-testid="link-line-all-linked">
+      {{ name() ? name() + '，' : '' }}你已經登入了。以後用 {{ providerNames() }} 就能直接登入。
+    </p>
+    <button
+      type="button"
+      class="mt-4 flex h-11 w-full cursor-pointer items-center justify-center rounded-md border-0 bg-accent-500 text-md font-semibold text-white hover:bg-accent-600"
+      (click)="skip()"
+    >
+      進入系統
+    </button>
+  } @else {
+    <header class="mb-6">
+      <!-- 標題上方原本有「最後一步」小字：擁有者 12-04 拿掉 -->
+      <h1 class="mx-0 mb-2 mt-0 text-2xl font-bold leading-tight text-zinc-900">綁定</h1>
+    </header>
 
-  <!-- 連結兌換＝已經登入（設計如此）；沒講的話會以為還沒登入，按「先進入系統」卻直接進了系統（擁有者 12-04 實機） -->
-  <p class="mt-2 text-sm leading-relaxed text-zinc-500">
-    {{ name() ? name() + '，' : '' }}你已經登入了。綁定 {{ providerNames() }} 之後，以後用
-    {{ providerNames() }} 就能直接登入，不必再向櫃檯索取連結。
-  </p>
+    <!-- 連結兌換＝已經登入（設計如此）；沒講的話會以為還沒登入，按「先進入系統」卻直接進了系統（擁有者 12-04 實機） -->
+    <p class="mt-2 text-sm leading-relaxed text-zinc-500">
+      {{ name() ? name() + '，' : '' }}你已經登入了。綁定 {{ providerNames() }} 之後，以後用
+      {{ providerNames() }} 就能直接登入，不必再向櫃檯索取連結。
+    </p>
 
-  @if (error()) {
-    <app-inline-notice severity="error" [detail]="error()" (dismissed)="error.set(null)" />
-  }
+    @if (error()) {
+      <app-inline-notice severity="error" [detail]="error()" (dismissed)="error.set(null)" />
+    }
 
-  @for (provider of providers(); track provider) {
-    @if (provider === 'line') {
+    @if (linkedPending()) {
+      <!-- 綁定清單還沒回來：每一家留一顆鈕的位置、不畫鈕（擁有者 12-04：先畫再換掉，已綁的人會看到鈕閃一下） -->
+      @for (provider of providers(); track provider) {
+        <div class="mt-4 h-11 rounded-md bg-zinc-100" aria-hidden="true"></div>
+      }
+      <div class="mt-3 min-h-11" aria-hidden="true"></div>
+    } @else {
+      @for (provider of providers(); track provider) {
+        @if (isLinked(provider)) {
+          <!-- 已經綁了的不給鈕（再按會重綁，擁有者 12-04） -->
+          <p class="mt-4 mb-0 text-sm leading-relaxed text-zinc-700" data-testid="link-line-linked">
+            {{ names[provider] }} 已綁定，以後用 {{ names[provider] }} 就能直接登入
+          </p>
+        } @else if (provider === 'line') {
+          <button
+            type="button"
+            class="mt-4 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border-0 bg-[#06c755] text-md font-semibold text-white transition-[background] duration-[120ms] ease-[ease] enabled:hover:bg-[#05b34c] disabled:cursor-progress"
+            [disabled]="submitting() !== null"
+            (click)="link('line')"
+          >
+            @if (submitting() === 'line') {
+              <i class="pi pi-spinner pi-spin"></i>
+              前往 LINE...
+            } @else {
+              綁定 LINE 帳號
+            }
+          </button>
+        } @else if (provider === 'google') {
+          <!-- Google 品牌規範：白底、#747775 灰框、#1f1f1f 字、官方四色 G -->
+          <button
+            type="button"
+            class="mt-4 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border border-[#747775] bg-white text-md font-semibold text-[#1f1f1f] transition-[background] duration-[120ms] ease-[ease] enabled:hover:bg-[rgb(31_31_31/4%)] disabled:cursor-progress"
+            [disabled]="submitting() !== null"
+            (click)="link('google')"
+          >
+            @if (submitting() === 'google') {
+              <i class="pi pi-spinner pi-spin"></i>
+              前往 Google...
+            } @else {
+              <img
+                class="block size-[18px] shrink-0"
+                src="assets/brand/google-g.svg"
+                alt=""
+                aria-hidden="true"
+              />
+              綁定 Google 帳號
+            }
+          </button>
+        }
+      }
+
       <button
         type="button"
-        class="mt-4 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border-0 bg-[#06c755] text-md font-semibold text-white transition-[background] duration-[120ms] ease-[ease] enabled:hover:bg-[#05b34c] disabled:cursor-progress"
+        class="mt-3 min-h-11 w-full cursor-pointer border-0 bg-transparent p-2 text-sm text-zinc-500 enabled:hover:text-zinc-800"
         [disabled]="submitting() !== null"
-        (click)="link('line')"
+        (click)="skip()"
       >
-        @if (submitting() === 'line') {
-          <i class="pi pi-spinner pi-spin"></i>
-          前往 LINE...
-        } @else {
-          綁定 LINE 帳號
-        }
-      </button>
-    } @else if (provider === 'google') {
-      <!-- Google 品牌規範：白底、#747775 灰框、#1f1f1f 字、官方四色 G -->
-      <button
-        type="button"
-        class="mt-4 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border border-[#747775] bg-white text-md font-semibold text-[#1f1f1f] transition-[background] duration-[120ms] ease-[ease] enabled:hover:bg-[rgb(31_31_31/4%)] disabled:cursor-progress"
-        [disabled]="submitting() !== null"
-        (click)="link('google')"
-      >
-        @if (submitting() === 'google') {
-          <i class="pi pi-spinner pi-spin"></i>
-          前往 Google...
-        } @else {
-          <img
-            class="block size-[18px] shrink-0"
-            src="assets/brand/google-g.svg"
-            alt=""
-            aria-hidden="true"
-          />
-          綁定 Google 帳號
-        }
+        先進入系統
       </button>
     }
   }
-
-  <button
-    type="button"
-    class="mt-3 min-h-11 w-full cursor-pointer border-0 bg-transparent p-2 text-sm text-zinc-500 enabled:hover:text-zinc-800"
-    [disabled]="submitting() !== null"
-    (click)="skip()"
-  >
-    先進入系統
-  </button>
 </div>

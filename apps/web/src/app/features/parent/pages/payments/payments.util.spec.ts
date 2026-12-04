@@ -2,6 +2,7 @@ import type { ParentInvoice, ParentInvoiceListResponse } from '@core/parent-bill
 import {
   accountNumber,
   bandText,
+  canReport,
   dueTag,
   familyPaymentInfo,
   groupInvoices,
@@ -10,6 +11,8 @@ import {
   invoiceTitle,
   moreLabel,
   paidOn,
+  reportFormError,
+  reportNotice,
   rowLabel,
   statusText,
   voidedOn,
@@ -30,6 +33,7 @@ const item = (over: Partial<ParentInvoice['items'][number]> = {}) => ({
 
 const invoice = (overrides: Partial<ParentInvoice> = {}): ParentInvoice => ({
   id: 'inv-1',
+  report: null,
   invoiceNo: 'INV-2611-417',
   issuedAt: '2026-11-01',
   dueDate: '2026-11-13',
@@ -292,5 +296,55 @@ describe('accountNumber（#2735 E）', () => {
     expect(accountNumber('櫃檯 291-6688')).toBeNull();
     expect(accountNumber('分機 123456')).toBeNull();
     expect(accountNumber('帳號 1234-5678')).toBe('12345678');
+  });
+});
+
+describe('我已轉帳（R5-7）：reportNotice／canReport／reportFormError／rowLabel', () => {
+  // 11/9 23:30 台北（UTC 15:30）——日期用台北的，不是 UTC 的
+  const pending = {
+    status: 'pending' as const,
+    reportedAt: '2026-11-09T15:30:00Z',
+    last5: '12345',
+    amount: 2800,
+  };
+
+  it('G5 三態：沒回報／等確認（金額、末五碼有才寫）／櫃檯沒對到', () => {
+    expect(reportNotice(invoice())).toBe('轉帳之後按「我已轉帳」，櫃檯對完帳這裡會更新。');
+    expect(reportNotice(invoice({ report: pending }))).toBe(
+      '你 11/9 回報已轉帳 2,800 元，末五碼 12345，等櫃檯確認。',
+    );
+    expect(reportNotice(invoice({ report: { ...pending, amount: null, last5: null } }))).toBe(
+      '你 11/9 回報已轉帳，等櫃檯確認。',
+    );
+    expect(reportNotice(invoice({ report: { ...pending, status: 'dismissed' } }))).toBe(
+      '櫃檯沒有對到你 11/9 回報的轉帳，請打電話問櫃檯。',
+    );
+  });
+
+  it('canReport：待繳／部分繳且沒有等確認的才給；被標沒收到可以再報；繳清／作廢不給', () => {
+    expect(canReport(invoice())).toBe(true);
+    expect(canReport(invoice({ status: 'partial' }))).toBe(true);
+    expect(canReport(invoice({ report: pending }))).toBe(false);
+    expect(canReport(invoice({ report: { ...pending, status: 'dismissed' } }))).toBe(true);
+    expect(canReport(invoice({ status: 'paid' }))).toBe(false);
+    expect(canReport(invoice({ status: 'void' }))).toBe(false);
+  });
+
+  it('reportFormError：都可留空；末五碼要 5 個數字；金額要正整數', () => {
+    expect(reportFormError({ last5: '', amount: '' })).toBeNull();
+    expect(reportFormError({ last5: ' 12345 ', amount: '2800' })).toBeNull();
+    expect(reportFormError({ last5: '1234', amount: '' })).toBe('末五碼請填 5 個數字，或留空');
+    expect(reportFormError({ last5: '12a45', amount: '' })).toBe('末五碼請填 5 個數字，或留空');
+    expect(reportFormError({ last5: '', amount: '0' })).toBe('金額請填數字，或留空');
+    expect(reportFormError({ last5: '', amount: '2,800' })).toBe('金額請填數字，或留空');
+  });
+
+  it('列的可及名稱：等確認的帶「已回報，等確認」；被標沒收到的不帶', () => {
+    expect(rowLabel(invoice({ report: pending }), TODAY)).toBe(
+      '國二數學 A 班 11 月學費，還要繳 4,800 元，3 天後到期，已回報，等確認',
+    );
+    expect(rowLabel(invoice({ report: { ...pending, status: 'dismissed' } }), TODAY)).toBe(
+      '國二數學 A 班 11 月學費，還要繳 4,800 元，3 天後到期',
+    );
   });
 });

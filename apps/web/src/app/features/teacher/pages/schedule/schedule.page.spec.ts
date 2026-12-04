@@ -419,6 +419,29 @@ describe('SchedulePage', () => {
       expect(spies.sessions.mock.calls.length).toBeGreaterThan(calls);
       expect(el.querySelector('[data-day-title]')!.textContent).toContain('3/6（六） 今天');
     });
+
+    it('開著每 30 秒安靜重讀課表與課務異動，課照樣顯示', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      try {
+        await setup({ sessions: [s()] });
+        const sessions = spies.sessions.mock.calls.length;
+        const changes = spies.changes.mock.calls.length;
+        vi.advanceTimersByTime(30_000);
+        fixture.detectChanges();
+        expect(spies.sessions.mock.calls.length).toBeGreaterThan(sessions);
+        expect(spies.changes.mock.calls.length).toBeGreaterThan(changes);
+        expect(h1()).toBe('下一堂 19:00 國二數學 A 班，還有 7 小時。');
+
+        // 下一輪回應還沒到：畫面仍是舊的課，不退回讀取中
+        spies.sessions = vi.fn(() => NEVER);
+        vi.advanceTimersByTime(30_000);
+        fixture.detectChanges();
+        expect(spies.sessions).toHaveBeenCalled();
+        expect(h1()).toBe('下一堂 19:00 國二數學 A 班，還有 7 小時。');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe('E4 寫入後', () => {

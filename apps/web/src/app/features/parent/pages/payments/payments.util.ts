@@ -140,7 +140,41 @@ export function rowLabel(invoice: ParentInvoice, today: string): string {
   if (invoice.status === 'paid' || invoice.status === 'overrefunded')
     return `${head}，${money(invoice.total)} 元，${statusText(invoice, today)}`;
   const tag = dueTag(invoice, today);
-  return `${head}，還要繳 ${money(invoice.total - invoice.netPaid)} 元${tag ? `，${tag.label}` : ''}`;
+  const reported = invoice.report?.status === 'pending' ? `，${REPORTED_TAG}` : '';
+  return `${head}，還要繳 ${money(invoice.total - invoice.netPaid)} 元${tag ? `，${tag.label}` : ''}${reported}`;
+}
+
+// ── 「我已轉帳」回報（R5-7）────────────────────────────────────────────────────
+
+/** ③B 列上：有一筆在等櫃檯確認 */
+export const REPORTED_TAG = '已回報，等確認';
+
+const isOpen = (invoice: Pick<ParentInvoice, 'status'>) =>
+  invoice.status === 'unpaid' || invoice.status === 'partial';
+
+/** 還能按「我已轉帳」：待繳、而且沒有一筆在等確認（被標沒收到的可以再報） */
+export function canReport(invoice: Pick<ParentInvoice, 'status' | 'report'>): boolean {
+  return isOpen(invoice) && invoice.report?.status !== 'pending';
+}
+
+/** ③G5 待繳帳單明細的灰底那句：沒回報／等確認／櫃檯沒對到 */
+export function reportNotice(invoice: Pick<ParentInvoice, 'report'>): string {
+  const r = invoice.report;
+  if (!r) return '轉帳之後按「我已轉帳」，櫃檯對完帳這裡會更新。';
+  const day = monthDay(taipeiDateString(Date.parse(r.reportedAt)));
+  if (r.status === 'dismissed') return `櫃檯沒有對到你 ${day} 回報的轉帳，請打電話問櫃檯。`;
+  const amount = r.amount !== null ? ` ${money(r.amount)} 元` : '';
+  const last5 = r.last5 ? `，末五碼 ${r.last5}` : '';
+  return `你 ${day} 回報已轉帳${amount}${last5}，等櫃檯確認。`;
+}
+
+/** 「我已轉帳」表單驗證：都選填；末五碼要嘛空、要嘛 5 個數字；金額要嘛空、要嘛正整數。回錯誤字或 null */
+export function reportFormError(form: { last5: string; amount: string }): string | null {
+  const last5 = form.last5.trim();
+  if (last5 && !/^\d{5}$/.test(last5)) return '末五碼請填 5 個數字，或留空';
+  const amount = form.amount.trim();
+  if (amount && !/^[1-9]\d*$/.test(amount)) return '金額請填數字，或留空';
+  return null;
 }
 
 /** 全家摘要（`FamilyDueService`）讀到哪：`settled`＝每個其他孩子都有結果 */
