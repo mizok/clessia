@@ -116,6 +116,20 @@ export interface Invoice {
    * 沒帶分校條件時是 null（算不出來）。收款回應沒有這個欄位（undefined）
    */
   campusCount?: number | null;
+  /**
+   * R5-7：家長「我已轉帳」回報、等櫃檯確認的那一筆（一張同時只有一筆）。列表、依學生分組、單張詳情帶；
+   * 只在未繳清的帳單上有。收款回應沒有這個欄位（undefined）。回報不等於收款
+   */
+  parentReport?: InvoiceParentReport | null;
+}
+
+export interface InvoiceParentReport {
+  id: string;
+  last5: string | null;
+  amount: number | null;
+  note: string | null;
+  /** timestamptz */
+  reportedAt: string;
 }
 
 /** 帳單學生的一位家長（#1625 快速聯絡）。沒有留電話／email 是 null，不是整列消失 */
@@ -180,6 +194,8 @@ export interface InvoiceQueryParams {
   dueState?: DueState;
   /** 'YYYY-MM' = 只看這個月開立的（匯出，#1314 P4） */
   issuedMonth?: string;
+  /** 只看有家長回報已轉帳、等確認的未繳清帳單（R5-7） */
+  reported?: boolean;
   page?: number;
   pageSize?: number;
 }
@@ -262,6 +278,8 @@ export interface RecordPaymentInput {
   paidAt?: string;
   proofPath?: string;
   note?: string;
+  /** 帶入的家長回報（R5-7）：收款成功時同一交易標成已確認 */
+  paymentReportId?: string;
 }
 
 /** 同一位學生幾張一次收（#2651 N-9）：依到期日先後沖，每張各一筆收款 */
@@ -366,6 +384,11 @@ export class InvoicesService {
   recordPaymentsBatch(input: RecordPaymentsBatchInput): Observable<RecordPaymentsBatchResult> {
     return this.http.post<RecordPaymentsBatchResult>(`${this.endpoint}/payments/batch`, input);
   }
+
+  /** 家長回報「沒收到」（R5-7）：家長端那張會寫「櫃檯沒有對到」，可以再報。409 `REPORT_RESOLVED`＝已處理過 */
+  dismissReport(id: string, reportId: string): Observable<void> {
+    return this.http.post<void>(`${this.endpoint}/${id}/reports/${reportId}/dismiss`, {});
+  }
 }
 
 /** `overdue: false` 被當成「沒給」是這種轉換最典型的錯法，所以只在 true 時送 */
@@ -378,6 +401,7 @@ function toQuery(params?: InvoiceQueryParams): Record<string, string> {
   if (params.search) query['search'] = params.search;
   if (params.outstanding) query['outstanding'] = 'true';
   if (params.overdue) query['overdue'] = 'true';
+  if (params.reported) query['reported'] = 'true';
   // `dueWithin: 0` 是有效值(只看今天到期)—— 用 `!= null` 不是 truthy,
   // 否則「今天到期」那一批會靜靜變成「沒篩」
   if (params.dueWithin !== undefined && params.dueWithin !== null) {

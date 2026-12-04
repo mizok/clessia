@@ -30,6 +30,7 @@ const item = (over: Partial<ParentInvoice['items'][number]> = {}) => ({
 
 const invoice = (overrides: Partial<ParentInvoice> = {}): ParentInvoice => ({
   id: 'inv-1',
+  report: null,
   invoiceNo: 'INV-2611-417',
   issuedAt: '2026-11-01',
   dueDate: '2026-11-13',

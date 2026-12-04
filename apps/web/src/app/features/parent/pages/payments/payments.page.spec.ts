@@ -51,6 +51,7 @@ const pay = (over: Partial<Inv['payments'][number]> = {}): Inv['payments'][numbe
 });
 const inv = (over: Partial<Inv> = {}): Inv => ({
   id: 'inv-417',
+  report: null,
   invoiceNo: 'INV-2611-417',
   issuedAt: '2026-11-01',
   dueDate: '2026-11-13',
