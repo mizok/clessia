@@ -131,6 +131,7 @@ describe('POST /api/invoices/{id}/payments（#1778）', () => {
       paidAt: '2026-10-21',
       proofPath: null,
       note: null,
+      paymentReportId: null,
       today: '2026-10-21',
     });
   });

@@ -202,6 +202,7 @@ describe('GET /api/me/billing', () => {
         'items',
         'netPaid',
         'payments',
+        'report',
         'status',
         'total',
         'voidedAt',

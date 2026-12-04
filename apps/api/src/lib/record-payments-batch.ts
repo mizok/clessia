@@ -127,6 +127,8 @@ export async function recordPaymentsBatch(
         paidAt: input.paidAt,
         proofPath: null,
         note: input.note,
+        // ponytail: 一次收多張不帶入家長「我已轉帳」回報（R5-7，計畫席 12-04）——回報是一張一張的；
+        // 收完繳清的帳單上殘留的 pending 不畫（見 routes/invoices.ts withParentReports）。要帶再加 paymentReportIds
         today: input.today,
       });
       // 上面已在鎖內擋過不存在與作廢；走到這裡就是不該發生的事 —— 丟出去讓整批回滾

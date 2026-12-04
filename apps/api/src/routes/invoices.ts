@@ -33,8 +33,14 @@ import { dueStateOn, whereDueWithin, whereOverdue } from '../lib/invoice-overdue
 import { summarizeInvoices } from '../lib/invoice-summary';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { lastContactAtByStudent } from '../lib/last-contact';
+import { pendingReportInvoiceIds, pendingReportsByInvoice } from '../lib/payment-reports';
 import { recordPaymentsBatch } from '../lib/record-payments-batch';
-import { invoiceTotals, isOpenInvoice, voidBlockReason } from '../lib/invoice-status';
+import {
+  invoiceTotals,
+  isOpenInvoice,
+  voidBlockReason,
+  type InvoiceStatus,
+} from '../lib/invoice-status';
 
 /**
  * 帳單、明細、收款、催繳。
@@ -121,9 +127,24 @@ const CONTACT_READ_FAILED = {
  * 只有帶了分校條件（或受限者）時才算得出來，否則 null —— 帳務頁一律帶 campusId
  */
 const CampusCountSchema = z.number().int().nullable();
+/**
+ * 家長「我已轉帳」回報（R5-7）：這張帳單等確認的那一筆（一張同時只有一筆）。只在未繳清的帳單上帶；
+ * 回報不等於收款，金額與狀態不受它影響
+ */
+const ParentReportSchema = z
+  .object({
+    id: DbUuidSchema,
+    last5: z.string().nullable(),
+    amount: z.number().nullable(),
+    note: z.string().nullable(),
+    reportedAt: z.string(),
+  })
+  .nullable()
+  .openapi('InvoiceParentReport');
 const InvoiceListItemSchema = InvoiceSchema.extend({
   lastContactAt: z.string().nullable(),
   campusCount: CampusCountSchema,
+  parentReport: ParentReportSchema,
 });
 
 /** 列表這一頁補上 lastContactAt；讀不到聯絡紀錄就回 null（路由回 500，不假裝「還沒聯絡」） */
@@ -141,12 +162,37 @@ async function withLastContact<T extends { studentId: string }>(
   return rows.map((row) => ({ ...row, lastContactAt: map.get(row.studentId) ?? null }));
 }
 
+/** 這一頁帳單補上 parentReport（R5-7）；讀不到回 null（路由回 500，不假裝「沒有回報」） */
+async function withParentReports<T extends { id: string; status: InvoiceStatus }>(
+  supabase: AppEnv['Variables']['supabase'],
+  orgId: string,
+  rows: T[],
+) {
+  const { map, error } = await pendingReportsByInvoice(
+    supabase,
+    orgId,
+    rows.map((row) => row.id),
+  );
+  if (error) return null;
+  return rows.map((row) => ({
+    ...row,
+    // 繳清、作廢之後殘留的 pending 不畫（一次收多張不帶入回報，見 POST /payments/batch）
+    parentReport: isOpenInvoice(row.status) ? (map.get(row.id) ?? null) : null,
+  }));
+}
+const REPORT_READ_FAILED = {
+  error: '讀取帳單失敗',
+  code: 'LIST_FAILED',
+  message: '家長回報讀取失敗',
+} as const;
+
 /**
  * 單張帳單才有的欄位（#1625 快速聯絡家長）。**列表不帶** —— 一次幾百張，不該順便帶出幾百位家長的個資。
  * 家長只在帳單過了 `findScopedInvoice`（org＋分校範圍）之後才讀，授權跟著帳單走。
  */
 const InvoiceDetailSchema = InvoiceSchema.extend({
   campusCount: CampusCountSchema,
+  parentReport: ParentReportSchema,
   parents: z.array(
     z.object({
       id: DbUuidSchema,
@@ -275,6 +321,10 @@ const ListQuerySchema = z.object({
     .openapi({
       description: 'YYYY-MM = 只看這個月開立的（匯出用，#1314 P4；同彙總「本月」的定義）',
     }),
+  reported: z
+    .string()
+    .optional()
+    .openapi({ description: 'true = 只看有家長回報已轉帳、等確認的未繳清帳單（R5-7）' }),
   campusId: CampusIdQuerySchema,
   page: z.string().optional(),
   pageSize: z.string().optional(),
@@ -304,8 +354,13 @@ async function planInvoiceList(c: Context<AppEnv>, params: ListQuery) {
   //   dueWithin    今天 <= due_date <= 今天+N   —— 快到期
   // **「未繳清」那一半三者共用**,所以下面只有一個 isOpenInvoice。
   // dueState（#1314 P1）是同一個母體的互斥分章，判準在 lib/invoice-overdue 的 dueStateOn
+  const reported = params.reported === 'true';
   const unpaidOnly =
-    overdue || outstanding || dueWithinDays !== undefined || params.dueState !== undefined;
+    overdue ||
+    outstanding ||
+    reported ||
+    dueWithinDays !== undefined ||
+    params.dueState !== undefined;
   // 分校範圍（#1381）在記憶體判（`lib/invoice-campus-scope.ts`），所以受限者也走推導路徑。
   // 授權判準用受限範圍；指定分校另走顯示篩選（#2691），兩者都要成立。
   // campusScope 只用來決定要不要撈判準欄位、要不要放棄 DB 分頁
@@ -340,12 +395,27 @@ async function planInvoiceList(c: Context<AppEnv>, params: ListQuery) {
     ];
   }
 
+  // 家長回報待確認（R5-7）：先解析成帳單 id。沒有 = 空集合，讀不到 = 失敗（不是「沒有回報」）
+  let reportedInvoiceIds: string[] | null = null;
+  if (reported) {
+    const { ids, error } = await pendingReportInvoiceIds(supabase, orgId);
+    if (error) {
+      return {
+        kind: 'search-failed',
+        message: (error as { message?: string }).message ?? '',
+      } as const;
+    }
+    if (ids.length === 0) return { kind: 'empty' } as const;
+    reportedInvoiceIds = ids;
+  }
+
   const build = () => {
     let query = supabase
       .from('invoices')
       .select(select, derivedFilter ? undefined : { count: 'exact' })
       .eq('org_id', orgId);
     if (params.studentId) query = query.eq('student_id', params.studentId);
+    if (reportedInvoiceIds) query = query.in('id', reportedInvoiceIds);
     // 學生（姓名／家長）或帳單編號（#1459）其一命中。空的 `in.()` 合法、只是那一半不命中
     if (searchStudentIds) {
       query = query.or(
@@ -477,9 +547,11 @@ app.openapi(
       }));
       const withContact = await withLastContact(supabase, orgId, mapped);
       if (!withContact) return c.json(CONTACT_READ_FAILED, 500);
+      const withReports = await withParentReports(supabase, orgId, withContact);
+      if (!withReports) return c.json(REPORT_READ_FAILED, 500);
       // DB 已經切好頁了 —— total 要拿 DB 的總數，不是這一頁的長度
       return c.json(
-        { data: withContact, meta: { total: count ?? mapped.length, page, pageSize } },
+        { data: withReports, meta: { total: count ?? mapped.length, page, pageSize } },
         200,
       );
     }
@@ -498,8 +570,10 @@ app.openapi(
     const paged = sliceDerivedPage(rows, page, pageSize);
     const withContact = await withLastContact(supabase, orgId, paged.rows);
     if (!withContact) return c.json(CONTACT_READ_FAILED, 500);
+    const withReports = await withParentReports(supabase, orgId, withContact);
+    if (!withReports) return c.json(REPORT_READ_FAILED, 500);
 
-    return c.json({ data: withContact, meta: { total: paged.total, page, pageSize } }, 200);
+    return c.json({ data: withReports, meta: { total: paged.total, page, pageSize } }, 200);
   },
 );
 
@@ -615,9 +689,20 @@ app.openapi(
     const paged = sliceDerivedPage(all, page, pageSize);
     const withContact = await withLastContact(c.get('supabase'), c.get('orgId'), paged.rows);
     if (!withContact) return c.json(CONTACT_READ_FAILED, 500);
+    const withReports = await withParentReports(
+      c.get('supabase'),
+      c.get('orgId'),
+      withContact.flatMap((g) => g.invoices),
+    );
+    if (!withReports) return c.json(REPORT_READ_FAILED, 500);
+    const reportOf = new Map(withReports.map((i) => [i.id, i.parentReport]));
     const data = withContact.map((g) => ({
       ...g,
-      invoices: g.invoices.map((i) => ({ ...i, lastContactAt: g.lastContactAt })),
+      invoices: g.invoices.map((i) => ({
+        ...i,
+        lastContactAt: g.lastContactAt,
+        parentReport: reportOf.get(i.id) ?? null,
+      })),
     }));
     return c.json(
       {
@@ -757,7 +842,7 @@ app.openapi(
 
     // ⚠️ 以下兩段都在範圍判斷之後 —— 帳單看不到，就什麼家長都不讀（#1625 保留類）
     const campusIds = invoiceCampusIds(data) ?? [];
-    const [relations, campuses, org] = await Promise.all([
+    const [relations, campuses, org, reports] = await Promise.all([
       supabase
         .from('parent_student_relations')
         .select('id, is_primary, relation, parents(id, name, user_id)')
@@ -770,6 +855,7 @@ app.openapi(
             .eq('org_id', orgId)
             .in('id', campusIds),
       supabase.from('organizations').select('payment_info').eq('id', orgId).maybeSingle(),
+      pendingReportsByInvoice(supabase, orgId, [id]),
     ]);
     // 任一支讀不到就整張失敗（#1625 計畫席擋點）—— 吞掉的話回應是「沒有家長／沒有留電話」，
     // 跟真的沒有一模一樣，行政會以為聯絡不到而放棄
@@ -783,7 +869,8 @@ app.openapi(
       relations.error ??
       contacts?.error ??
       ('error' in campuses ? campuses.error : null) ??
-      org.error;
+      org.error ??
+      reports.error;
     if (readError || !contacts) {
       return c.json({ error: '讀取家長聯絡方式失敗', code: 'SERVER_ERROR' }, 500);
     }
@@ -799,6 +886,7 @@ app.openapi(
         isPrimary: p.isPrimary,
       }))
       .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
+    const invoice = toInvoiceResponse(data as unknown as Record<string, unknown>);
     const paymentInfo = paymentInfoEntries(
       ((campuses.data ?? []) as Array<{ name: string; payment_info: string | null }>).map((r) => ({
         name: r.name,
@@ -810,8 +898,9 @@ app.openapi(
     return c.json(
       {
         data: {
-          ...toInvoiceResponse(data as unknown as Record<string, unknown>),
+          ...invoice,
           campusCount: campusIds.length,
+          parentReport: isOpenInvoice(invoice.status) ? (reports.map.get(id) ?? null) : null,
           parents,
           paymentInfo,
         },
@@ -1233,6 +1322,11 @@ app.openapi(
               paidAt: z.string().regex(DATE).optional(),
               proofPath: z.string().optional(),
               note: z.string().optional(),
+              /**
+               * 收款時帶入的家長回報（R5-7）：同一個交易把它標 confirmed、連到這筆收款。
+               * 回報已被別人處理（不是 pending）不擋收款；只用在收款，退費帶了也不理
+               */
+              paymentReportId: DbUuidSchema.optional(),
             }),
           },
         },
@@ -1299,6 +1393,7 @@ app.openapi(
         paidAt: body.paidAt ?? today,
         proofPath: body.proofPath ?? null,
         note: body.note ?? null,
+        paymentReportId: body.paymentReportId ?? null,
         today,
       });
     } catch (err) {
@@ -1631,5 +1726,68 @@ app.openapi(
 
 // 催繳紀錄（`payment_reminders` 的三支端點、列表的 lastRemindedAt）在 #1625 拿掉：使用者裁定
 // 「只記錄有沒有用某種軟體催過」沒有意義，改成帳單詳情直接聯絡家長。表與既有資料保留（加法優先）。
+
+// ============================================================
+// POST /api/invoices/:id/reports/:reportId/dismiss —— 家長回報「沒收到」（R5-7）
+//
+// 櫃檯對不到那筆轉帳：pending → dismissed。家長端那張帳單改寫「櫃檯沒有對到」，可以再報一次。
+// 帳單分校範圍外＝404（同收款）；回報不是 pending（已確認、已標沒收到）＝409。
+// ============================================================
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{id}/reports/{reportId}/dismiss',
+    tags: ['Invoices'],
+    summary: '家長回報已轉帳：標成沒收到',
+    request: { params: z.object({ id: DbUuidSchema, reportId: DbUuidSchema }) },
+    responses: {
+      204: { description: '已標成沒收到' },
+      404: {
+        description: '帳單或回報不存在',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      409: {
+        description: '回報已經處理過（REPORT_RESOLVED）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: { description: '寫入失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const { id, reportId } = c.req.valid('param');
+
+    const invoice = await findScopedInvoice(c, id, 'id');
+    if (!invoice) return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+
+    const { data, error } = await supabase
+      .from('payment_reports')
+      .update({
+        status: 'dismissed',
+        resolved_by: c.get('userId'),
+        resolved_at: new Date().toISOString(),
+      })
+      .eq('id', reportId)
+      .eq('invoice_id', id)
+      .eq('org_id', orgId)
+      .eq('status', 'pending')
+      .select('id');
+    if (error) return c.json({ error: '寫入失敗', code: 'SERVER_ERROR' }, 500);
+    if ((data ?? []).length > 0) return c.body(null, 204);
+
+    // 0 列：分清楚是沒有這筆，還是已經處理過
+    const exists = await supabase
+      .from('payment_reports')
+      .select('id')
+      .eq('id', reportId)
+      .eq('invoice_id', id)
+      .eq('org_id', orgId)
+      .maybeSingle();
+    if (exists.error) return c.json({ error: '寫入失敗', code: 'SERVER_ERROR' }, 500);
+    if (!exists.data) return c.json({ error: '回報不存在', code: 'NOT_FOUND' }, 404);
+    return c.json({ error: '這筆回報已經處理過了', code: 'REPORT_RESOLVED' }, 409);
+  },
+);
 
 export default app;

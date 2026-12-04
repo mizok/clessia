@@ -26,6 +26,8 @@ export interface RecordPaymentInput {
   readonly paidAt: string;
   readonly proofPath: string | null;
   readonly note: string | null;
+  /** 帶入的家長「我已轉帳」回報（R5-7）：收款同交易標 confirmed；沒帶＝null（一次收多張不帶） */
+  readonly paymentReportId?: string | null;
   /** 報名轉正式的 `status_changed_at`（台北今天），由呼叫端給 —— 這裡不碰時鐘 */
   readonly today: string;
 }
@@ -122,6 +124,16 @@ export async function recordPaymentInTx(
   );
   const paymentId = ins.rows[0]!.id;
   if (input.kind === 'refund') return { status: 'done', paymentId, activated: [], completed: [] };
+
+  // 只動這張帳單、這個 org、還在等確認的那一筆；0 列（別人先處理了）不擋收款
+  if (input.paymentReportId) {
+    await db.query(
+      `UPDATE payment_reports
+          SET status = 'confirmed', payment_record_id = $1, resolved_by = $2, resolved_at = now()
+        WHERE id = $3 AND invoice_id = $4 AND org_id = $5 AND status = 'pending'`,
+      [paymentId, input.userId, input.paymentReportId, invoiceId, orgId],
+    );
+  }
 
   const activated = await db.query(
     `WITH done AS (
