@@ -155,7 +155,7 @@ describe('JoinComponent', () => {
     history.replaceState(null, '', `/join?t=${TOKEN}`);
     const { title, message, button, dialog } = render(TOKEN);
     expect(title).toBe('即將轉至系統瀏覽器');
-    expect(message).toBe('在 LINE 裡沒辦法綁定，接下來會用手機的瀏覽器打開這個連結。');
+    expect(message).toBe('接下來會用手機的瀏覽器打開這個連結。');
     expect(button?.textContent?.trim()).toBe('繼續');
     expect(dialog?.getAttribute('aria-modal')).toBe('true');
     const href = new URL(button!.href);

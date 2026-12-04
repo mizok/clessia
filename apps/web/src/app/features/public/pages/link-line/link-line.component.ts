@@ -45,9 +45,11 @@ export class LinkLineComponent {
   protected readonly names = PROVIDER_NAMES;
   /**
    * 這個帳號已經綁了哪些（擁有者 12-04 實機：已綁 LINE 的人落到這裡仍看到「綁定 LINE 帳號」，再按會重綁）。
-   * null＝還沒讀到或讀不到 —— 照舊給鈕，不擋人
+   * 三態：undefined＝還沒回來（鈕區留位置不畫鈕 —— 先畫再換掉，已綁的人會看到鈕閃一下）；
+   * null＝讀不到（照舊給鈕，不擋人）；陣列＝依綁定狀態
    */
-  private readonly linked = signal<readonly string[] | null>(null);
+  private readonly linked = signal<readonly string[] | null | undefined>(undefined);
+  protected readonly linkedPending = computed(() => this.linked() === undefined);
   protected readonly isLinked = (p: ProviderId) => this.linked()?.includes(p) ?? false;
   /** 部署掛的每一家都綁好了：整頁換成「都綁好了」＋進入系統 */
   protected readonly allLinked = computed(

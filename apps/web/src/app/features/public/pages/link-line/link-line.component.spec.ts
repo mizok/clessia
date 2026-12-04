@@ -20,7 +20,8 @@ function setup(
   roles: string[] = ['parent'],
   providers: ('line' | 'google')[] = ['line'],
   query: [string, string][] = [],
-  linked: string[] | null = null,
+  /** 'pending'＝綁定清單一直沒回來 */
+  linked: string[] | null | 'pending' = null,
 ) {
   const auth = {
     roles: () => roles,
@@ -28,7 +29,9 @@ function setup(
     linkProvider: vi.fn(() =>
       linkResult instanceof Error ? Promise.reject(linkResult) : Promise.resolve(linkResult),
     ),
-    linkedProviders: vi.fn(() => Promise.resolve(linked)),
+    linkedProviders: vi.fn(() =>
+      linked === 'pending' ? new Promise<never>(() => undefined) : Promise.resolve(linked),
+    ),
     linkLineInline: vi.fn(() =>
       linkResult instanceof Error ? Promise.reject(linkResult) : Promise.resolve(linkResult),
     ),
@@ -105,7 +108,10 @@ describe('LinkLineComponent', () => {
 describe('LinkLineComponent × 登入方式清單', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  const view = (fixture: ComponentFixture<LinkLineComponent>) => {
+  /** 等綁定清單回來（`linkedProviders`）再看畫面 */
+  const view = async (fixture: ComponentFixture<LinkLineComponent>) => {
+    fixture.detectChanges();
+    await fixture.whenStable();
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
     return {
@@ -115,15 +121,15 @@ describe('LinkLineComponent × 登入方式清單', () => {
     };
   };
 
-  it('只有 LINE：標題只寫「綁定」（擁有者 12-04）', () => {
-    const { title, buttons } = view(setup(null).fixture);
+  it('只有 LINE：標題只寫「綁定」（擁有者 12-04）', async () => {
+    const { title, buttons } = await view(setup(null).fixture);
     expect(title).toBe('綁定');
     expect(buttons).toEqual(['綁定 LINE 帳號', '稍後再說']);
   });
 
   it('兩個都有：每家一顆，按 Google 綁 Google', async () => {
     const { fixture, auth } = setup(null, ['parent'], ['line', 'google']);
-    const { title, buttons, el } = view(fixture);
+    const { title, buttons, el } = await view(fixture);
     expect(title).toBe('綁定');
     expect(buttons).toEqual(['綁定 LINE 帳號', '綁定 Google 帳號', '稍後再說']);
     expect(el.textContent).toContain('以後用 LINE 或 Google 就能直接登入');
@@ -133,12 +139,12 @@ describe('LinkLineComponent × 登入方式清單', () => {
   });
 
   // 擁有者 12-04：連結在兌換前就被 /join 送出 LINE，這裡不會在 LINE 裡打開 —— 不另畫 LINE 內版本
-  it('LINE 的 UA 也照一般畫法：兩顆綁定鈕都在', () => {
+  it('LINE 的 UA 也照一般畫法：兩顆綁定鈕都在', async () => {
     vi.stubGlobal('navigator', {
       ...navigator,
       userAgent: 'Mozilla/5.0 (iPhone) Safari Line/14.17.0',
     });
-    const { buttons, el } = view(setup(null, ['parent'], ['line', 'google']).fixture);
+    const { buttons, el } = await view(setup(null, ['parent'], ['line', 'google']).fixture);
     expect(buttons).toEqual(['綁定 LINE 帳號', '綁定 Google 帳號', '稍後再說']);
     expect(el.textContent).not.toContain('請用手機的瀏覽器打開');
   });
@@ -244,7 +250,7 @@ describe('LinkLineComponent × 留在同一個視窗綁 LINE', () => {
 
 /** 擁有者 12-04 實機：已綁 LINE 的人落到這裡仍看到「綁定 LINE 帳號」，再按會重綁 */
 describe('LinkLineComponent × 已經綁了什麼', () => {
-  const render = async (providers: ('line' | 'google')[], linked: string[] | null) => {
+  const render = async (providers: ('line' | 'google')[], linked: string[] | null | 'pending') => {
     const { fixture } = setup(null, ['parent'], providers, [], linked);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -274,6 +280,12 @@ describe('LinkLineComponent × 已經綁了什麼', () => {
     const spy = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     el.querySelector('button')!.click();
     expect(spy).toHaveBeenCalledWith(['/select-role'], { queryParams: {} });
+  });
+
+  it('綁定清單還沒回來：不出任何鈕（不先畫再換掉）', async () => {
+    const { title, buttons } = await render(['line', 'google'], 'pending');
+    expect(title).toBe('綁定');
+    expect(buttons).toEqual([]);
   });
 
   it('讀不到綁定清單（null）：照舊給鈕', async () => {
