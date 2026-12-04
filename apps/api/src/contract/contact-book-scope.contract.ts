@@ -84,6 +84,7 @@ run('聯絡簿三支 GET 的分校範圍（#1994）', () => {
     c2Class: '',
     adminUser: '',
     teacherUser: '',
+    otherUser: '',
   };
 
   beforeAll(async () => {
@@ -185,6 +186,7 @@ run('聯絡簿三支 GET 的分校範圍（#1994）', () => {
       'select user_id from user_roles where user_id <> all($1::text[]) order by user_id limit 1',
       [[ctx.userId, fx.teacherUser]],
     );
+    fx.otherUser = other!.user_id;
     const [teacher2] = await q<{ id: string }>(
       "insert into staff (org_id, user_id, display_name) values ($1, $2, '二校老師') returning id",
       [ctx.orgId, other!.user_id],
@@ -501,6 +503,90 @@ run('聯絡簿三支 GET 的分校範圍（#1994）', () => {
     expect(await notices()).toBeGreaterThan(0);
     // 不受限的管理員不被分校擋（C2 那堂的老師不一定有 teacher 角色，只斷言不是 403／404）
     expect([200, 409]).toContain((await remind('all', fx.c2Class)).status);
+  });
+
+  // R5-1（計畫席 12-04 准 A）：聯絡簿「該寫」看**實際上課老師**（sessions.teacher_id，跟老師課表同一個判準）。
+  // 一校老師固定任課 C1；SUB 那天 C1 那堂代課給另一位老師 —— 缺漏歸代課老師，代課老師只有那天讀寫得到，
+  // 原老師固定任課的權不動（那天照樣寫得進去，只是不再算他的待辦）
+  describe('代課那堂（R5-1）', () => {
+    const SUB = '2026-09-05';
+    const OTHER_DAY = '2026-09-06';
+    let subUser = '';
+
+    beforeAll(async () => {
+      const [u] = await q<{ user_id: string }>(
+        `select r.user_id from user_roles r where r.role = 'teacher'
+           and not exists (select 1 from user_roles a where a.user_id = r.user_id and a.role = 'admin')
+           and r.${SEED_STAFF_USER} and r.user_id <> all($1::text[])
+         order by r.user_id limit 1`,
+        [[fx.adminUser, fx.teacherUser, fx.otherUser]],
+      );
+      subUser = u!.user_id;
+      const [sub] = await q<{ id: string }>(
+        "insert into staff (org_id, user_id, display_name) values ($1, $2, '代課老師') returning id",
+        [ctx.orgId, subUser],
+      );
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, teacher_id)
+         values ($1, $2, $3, '18:00', '19:00', 'scheduled', 'assigned', $4)`,
+        [ctx.orgId, fx.c1Class, SUB, sub!.id],
+      );
+    });
+
+    const as = async <T>(userId: string, fn: () => Promise<T>) => {
+      ctx.userId = userId;
+      ctx.roles = ['teacher'];
+      try {
+        return await fn();
+      } finally {
+        ctx.userId = fx.adminUser;
+        ctx.roles = ['admin'];
+      }
+    };
+    const summary = `/api/contact-book/missing/summary?dateFrom=${SUB}&dateTo=${SUB}`;
+    const missing = `/api/contact-book/missing?date=${SUB}`;
+    const write = (studentId: string, date: string) =>
+      writeCall('all', '/api/contact-book', { studentId, entryDate: date, content: `代課 ${date}` });
+
+    it('缺漏歸代課老師：代課老師那天算 C1 的人，原老師那天不算', async () => {
+      const subSummary = await as(subUser, () => get<Summary>(summary, 'all'));
+      expect(subSummary.data).toEqual([{ date: SUB, missingCount: 2 }]);
+      const subMissing = await as(subUser, () => get<Missing>(missing, 'all'));
+      expect(new Set(subMissing.data.map((r) => r.studentId))).toEqual(new Set([fx.a, fx.ab]));
+
+      const ownerSummary = await as(fx.teacherUser, () => get<Summary>(summary, 'all'));
+      expect(ownerSummary.data).toEqual([{ date: SUB, missingCount: 0 }]);
+      expect((await as(fx.teacherUser, () => get<Missing>(missing, 'all'))).data).toEqual([]);
+    });
+
+    it('代課老師：那天那班的學生寫得進去；別天、別班 403 不寫', async () => {
+      expect((await as(subUser, () => write(fx.a, SUB))).status).toBe(200);
+      expect(await entriesOf(fx.a, SUB)).toBe(1);
+      expect((await as(subUser, () => write(fx.a, OTHER_DAY))).status).toBe(403);
+      expect(await entriesOf(fx.a, OTHER_DAY)).toBe(0);
+      // 只在 C2 的學生：那天他沒上 C2 的課
+      expect((await as(subUser, () => write(fx.b, SUB))).status).toBe(403);
+      expect(await entriesOf(fx.b, SUB)).toBe(0);
+    });
+
+    it('原老師：代課出去那天照樣寫得進去（固定任課的權不動）', async () => {
+      expect((await as(fx.teacherUser, () => write(fx.ab, SUB))).status).toBe(200);
+      expect(await entriesOf(fx.ab, SUB)).toBe(1);
+    });
+
+    it('代課老師的列表：看得到那天那班的聯絡簿，別天的看不到', async () => {
+      const day = await as(subUser, () =>
+        get<List>(`/api/contact-book?from=${SUB}&to=${SUB}`, 'all'),
+      );
+      expect(new Set(day.data.map((r) => r.studentId))).toEqual(new Set([fx.a, fx.ab]));
+      const other = await as(subUser, () =>
+        get<List>(`/api/contact-book?from=${WRITTEN}&to=${WRITTEN}`, 'all'),
+      );
+      expect(other).toEqual({ data: [], meta: { total: 0 } });
+      // 不帶區間（學生的聯絡簿頁）：也只有那一天
+      const all = await as(subUser, () => get<List>('/api/contact-book', 'all'));
+      expect(new Set(all.data.map((r) => r.studentId))).toEqual(new Set([fx.a, fx.ab]));
+    });
   });
 
   // K4（#1314 盤點）：頂欄「切換分校」要的 `campusId`。指名只能縮小範圍，撐不大它

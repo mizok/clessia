@@ -250,3 +250,44 @@ export async function studentTenure(
   }
   return { current: [...current], past };
 }
+
+/**
+ * 代課當天的聯絡簿範圍（R5-1，計畫席 12-04 准 A）：這位老師**實際上課**（`sessions.teacher_id`，含代課）
+ * 的那幾天 × 那班的學生。固定任課（上面的任期）管的是「我的學生」名單；這裡只多給「我上課那一天」——
+ * 代課老師課表上那堂的「寫聯絡簿」要寫得進去、讀得到，**其他天不行**。
+ *
+ * `exceptClassIds`：已經整期看得到的班（現任）不必再列，URL 少幾段。停課不算。
+ * ponytail: 不帶日期區間時撈這位老師全部的代課堂（扣掉現任班後通常很少）；真的多到撞 414 再改走 pg 池
+ */
+export async function studentsOnTaughtDays(
+  supabase: SupabaseClient,
+  orgId: string,
+  teacherStaffId: string,
+  opts: { from?: string; to?: string; exceptClassIds?: readonly string[] } = {},
+): Promise<Array<{ date: string; studentIds: string[] }>> {
+  let query = supabase
+    .from('sessions')
+    .select('class_id, session_date')
+    .eq('org_id', orgId)
+    .eq('teacher_id', teacherStaffId)
+    .neq('status', 'cancelled');
+  if (opts.from) query = query.gte('session_date', opts.from);
+  if (opts.to) query = query.lte('session_date', opts.to);
+  if (opts.exceptClassIds?.length) {
+    query = query.not('class_id', 'in', `(${opts.exceptClassIds.join(',')})`);
+  }
+  const sessions = unwrap<Record<string, unknown>>(await query, '查詢上課堂');
+  if (sessions.length === 0) return [];
+
+  const rows = await enrolledStudents(supabase, orgId, [
+    ...new Set(sessions.map((s) => s['class_id'] as string)),
+  ]);
+  const byDate = new Map<string, Set<string>>();
+  for (const s of sessions) {
+    const date = s['session_date'] as string;
+    const bucket = byDate.get(date) ?? new Set<string>();
+    for (const r of rows) if (r.class_id === s['class_id']) bucket.add(r.student_id);
+    byDate.set(date, bucket);
+  }
+  return [...byDate].map(([date, ids]) => ({ date, studentIds: [...ids] }));
+}

@@ -6,6 +6,7 @@ import {
   loadTeachingScope,
   loadTenure,
   studentTenure,
+  studentsOnTaughtDays,
   taughtClassIds,
   taughtStudentIds,
   tenureOrFilter,
@@ -224,12 +225,27 @@ app.openapi(
     // 列上的班名（#2080-1）：只列範圍內的班；老師另限現任的班
     let classIds: readonly string[] | null = null;
 
-    // 老師只看得到自己任課班級的學生：現任班的全期、前任班的只限任期內（#2049 R2）
+    // 老師只看得到自己任課班級的學生：現任班的全期、前任班的只限任期內（#2049 R2）；
+    // 另加自己實際上課（代課）那天那班的學生、只限那一天（R5-1）
     if (scope.teacherStaffId) {
       const tenure = await loadTenure(supabase, orgId, scope.teacherStaffId);
       classIds = tenure.current;
-      const students = await studentTenure(supabase, orgId, tenure);
-      const visible = tenureOrFilter('student_id', 'entry_date', students.current, students.past);
+      const [students, taughtDays] = await Promise.all([
+        studentTenure(supabase, orgId, tenure),
+        studentsOnTaughtDays(supabase, orgId, scope.teacherStaffId, {
+          from,
+          to,
+          exceptClassIds: tenure.current,
+        }),
+      ]);
+      const visible = [
+        tenureOrFilter('student_id', 'entry_date', students.current, students.past),
+        ...taughtDays
+          .filter((d) => d.studentIds.length > 0)
+          .map((d) => `and(student_id.in.(${d.studentIds.join(',')}),entry_date.eq.${d.date})`),
+      ]
+        .filter(Boolean)
+        .join(',');
       if (!visible) {
         return c.json({ data: [], meta: { total: 0 } }, 200);
       }
@@ -290,8 +306,16 @@ app.openapi(
     }
 
     if (scope.teacherStaffId) {
-      const allowed = await taughtStudentIds(supabase, orgId, scope.teacherStaffId);
-      if (!allowed.includes(studentId)) {
+      // 固定任課的學生全期可寫；另外那天是他上課（代課）的那班學生，只限那一天（R5-1）
+      const allowed =
+        (await taughtStudentIds(supabase, orgId, scope.teacherStaffId)).includes(studentId) ||
+        (
+          await studentsOnTaughtDays(supabase, orgId, scope.teacherStaffId, {
+            from: entryDate,
+            to: entryDate,
+          })
+        ).some((d) => d.studentIds.includes(studentId));
+      if (!allowed) {
         return c.json({ error: '這位學生不在你的任課班級', code: 'FORBIDDEN' }, 403);
       }
     }
@@ -459,15 +483,6 @@ app.openapi(
       return c.json({ error: '權限不足', code: 'FORBIDDEN' }, 403);
     }
 
-    // 老師只看自己固定任課的班。沒有任何班就回空 —— 不是回全部（c1：範圍限制在伺服器）
-    let taught: string[] | null = null;
-    if (scope.teacherStaffId) {
-      taught = await taughtClassIds(supabase, orgId, scope.teacherStaffId);
-      if (taught.length === 0) {
-        return c.json({ data: [], meta: { total: 0 } }, 200);
-      }
-    }
-
     // `classes!inner` + 對嵌套欄位下條件 = 一趟就把「開了聯絡簿的班的在籍學生」撈齊
     // 分校範圍（#1994）：缺漏名單與統計只算範圍內的學生
     const campusIds = campusFilterIds(getCampusScope(c), campusId);
@@ -487,7 +502,16 @@ app.openapi(
     // 報名也會成為候選 —— 別校的班名、上課老師、人數都跟著露出去，別校那班有課也會算進這邊的缺漏
     if (campusIds !== null) candidateQuery = candidateQuery.in('classes.campus_id', [...campusIds]);
 
-    if (taught) candidateQuery = candidateQuery.in('class_id', taught);
+    // 老師的「該寫」＝**他實際上課**的堂（`sessions.teacher_id`，含代課；R5-1，計畫席 12-04 准 A），
+    // 跟老師課表列課同一個判準。原本用固定任課的班：代課出去那堂原老師的待辦還算它、課表卻不列它 →
+    // 點進去「這天沒有你的課。」；代課老師那頭反過來。候選（在籍名單）不必另外縮 ——
+    // 缺漏只配對「這班那天有一堂」，堂已經只剩他的了。管理員不限
+    let sessionQuery = supabase
+      .from('sessions')
+      .select('class_id, status, teacher_id')
+      .eq('org_id', orgId)
+      .eq('session_date', date);
+    if (scope.teacherStaffId) sessionQuery = sessionQuery.eq('teacher_id', scope.teacherStaffId);
 
     const [
       { data: candidateRows, error: candidateError },
@@ -501,11 +525,7 @@ app.openapi(
         .eq('org_id', orgId)
         .eq('entry_date', date),
       // 「今天該寫」綁的是「這個班今天有課」—— 停課與非上課日不列入
-      supabase
-        .from('sessions')
-        .select('class_id, status, teacher_id')
-        .eq('org_id', orgId)
-        .eq('session_date', date),
+      sessionQuery,
     ]);
 
     if (candidateError || writtenError || sessionError) {
@@ -644,19 +664,6 @@ app.openapi(
       return c.json({ error: '權限不足', code: 'FORBIDDEN' }, 403);
     }
 
-    // 老師只看自己固定任課的班（c1：範圍限制在伺服器）。一班都沒有就是整個區間都 0，
-    // **不是空陣列** —— 前端畫的還是同一列格子
-    let taught: string[] | null = null;
-    if (scope.teacherStaffId) {
-      taught = await taughtClassIds(supabase, orgId, scope.teacherStaffId);
-      if (taught.length === 0) {
-        return c.json(
-          { data: dates.map((date) => ({ date, missingCount: 0 })), meta: { total: 0 } },
-          200,
-        );
-      }
-    }
-
     // 分校範圍（#1994）：缺漏名單與統計只算範圍內的學生
     const campusIds = campusFilterIds(getCampusScope(c), campusId);
     if (campusIds !== null && campusIds.length === 0) {
@@ -678,7 +685,14 @@ app.openapi(
     // 報名也會成為候選 —— 別校的班名、上課老師、人數都跟著露出去，別校那班有課也會算進這邊的缺漏
     if (campusIds !== null) candidateQuery = candidateQuery.in('classes.campus_id', [...campusIds]);
 
-    if (taught) candidateQuery = candidateQuery.in('class_id', taught);
+    // 實際上課老師（同 `/missing`，R5-1）
+    let sessionQuery = supabase
+      .from('sessions')
+      .select('class_id, status, session_date, end_time')
+      .eq('org_id', orgId)
+      .gte('session_date', dateFrom)
+      .lte('session_date', dateTo);
+    if (scope.teacherStaffId) sessionQuery = sessionQuery.eq('teacher_id', scope.teacherStaffId);
 
     const [
       { data: candidateRows, error: candidateError },
@@ -693,12 +707,7 @@ app.openapi(
         .eq('org_id', orgId)
         .gte('entry_date', dateFrom)
         .lte('entry_date', dateTo),
-      supabase
-        .from('sessions')
-        .select('class_id, status, session_date, end_time')
-        .eq('org_id', orgId)
-        .gte('session_date', dateFrom)
-        .lte('session_date', dateTo),
+      sessionQuery,
     ]);
 
     if (candidateError || writtenError || sessionError) {
