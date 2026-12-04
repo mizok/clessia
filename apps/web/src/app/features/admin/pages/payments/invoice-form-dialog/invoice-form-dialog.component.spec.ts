@@ -4,6 +4,8 @@ import { DynamicDialogRef } from 'primeng/dynamicdialog';
 import { describe, expect, it, vi } from 'vitest';
 import { InvoicesService } from '@core/invoices.service';
 import { StudentsService } from '@core/students.service';
+import { SystemClockService } from '@core/system-clock.service';
+import { format } from 'date-fns';
 import { InvoiceFormDialogComponent } from './invoice-form-dialog.component';
 import { accessibleName, studentInput } from '../../../../../../testing/accessible-name';
 
@@ -16,6 +18,7 @@ describe('InvoiceFormDialogComponent', () => {
       providers: [
         { provide: InvoicesService, useValue: {} },
         { provide: StudentsService, useValue: { list: vi.fn() } },
+        { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
         { provide: MessageService, useValue: { add: vi.fn() } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
       ],
@@ -46,6 +49,7 @@ describe('InvoiceFormDialogComponent', () => {
       providers: [
         { provide: InvoicesService, useValue: {} },
         { provide: StudentsService, useValue: { list: vi.fn() } },
+        { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
         { provide: MessageService, useValue: { add: vi.fn() } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
       ],
@@ -53,5 +57,22 @@ describe('InvoiceFormDialogComponent', () => {
     const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
     fixture.detectChanges();
     expect(accessibleName(studentInput(fixture.nativeElement))).toBe('學生 *');
+  });
+
+  it('開立日預設＝台北今天（不是瀏覽器本地日，#2735 前置）', async () => {
+    await TestBed.configureTestingModule({
+      imports: [InvoiceFormDialogComponent],
+      providers: [
+        { provide: InvoicesService, useValue: {} },
+        { provide: StudentsService, useValue: { list: vi.fn() } },
+        { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
+        { provide: MessageService, useValue: { add: vi.fn() } },
+        { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+      ],
+    }).compileComponents();
+    const c = TestBed.createComponent(InvoiceFormDialogComponent).componentInstance as unknown as {
+      issuedAt: () => Date;
+    };
+    expect(format(c.issuedAt(), 'yyyy-MM-dd')).toBe('2026-12-01');
   });
 });
