@@ -92,4 +92,14 @@ describe('PullToRefreshDirective（手機下拉重新整理）', () => {
     fixture.detectChanges();
     expect(indicator.dataset['pull']).toBe('0');
   });
+
+  it('桌機（pointer: fine）不掛：拉了不出指示、不觸發', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: fine)' }));
+    const { el, touch, pull } = await setup(0);
+    touch('touchstart', 100);
+    touch('touchmove', 400);
+    expect(el.querySelector('[data-pull]')).toBeNull();
+    pull(400);
+    expect(refresh).not.toHaveBeenCalled();
+  });
 });
