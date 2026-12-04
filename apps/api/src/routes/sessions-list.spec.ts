@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import sessionsApp from './sessions';
 
@@ -288,6 +288,41 @@ describe('GET /api/sessions —— meta.hiddenCancelledCount（#950）', () => {
     const body = (await res.json()) as { meta: { hiddenCancelledCount: number } };
 
     expect(body.meta.hiddenCancelledCount).toBe(1);
+  });
+});
+
+// R5-3：課表「今日未點名 N 堂」跟儀表板未點名卡（#2736）同一個判準 —— 還沒上完的課不算
+describe('GET /api/sessions —— meta.todayPendingAttendanceCount（R5-3）', () => {
+  const isTodayPending = (q: RecordedQuery) =>
+    q.table === 'sessions' && has(q, 'is', 'events.attendance_taken_at', null);
+
+  it('今天沒點名的堂只算已經上完的：10:00 下課的算，18:00 下課的還沒上完不算', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-04T15:00:00+08:00'));
+    try {
+      const { app, queries } = createApp((q) => {
+        if (isTodayPending(q)) {
+          return {
+            data: [
+              { session_date: '2026-12-04', start_time: '08:00:00', end_time: '10:00:00' },
+              { session_date: '2026-12-04', start_time: '17:00:00', end_time: '18:00:00' },
+            ],
+          };
+        }
+        if (isMainQuery(q)) return { data: [], count: 0 };
+        return { data: [] };
+      });
+
+      const res = await app.request('/api/sessions?from=2026-12-01&to=2026-12-07');
+      const body = (await res.json()) as { meta: { todayPendingAttendanceCount: number } };
+
+      expect(body.meta.todayPendingAttendanceCount).toBe(1);
+      const pending = queries.find(isTodayPending);
+      expect(pending && has(pending, 'eq', 'session_date', '2026-12-04')).toBe(true);
+      expect(pending && has(pending, 'neq', 'status', 'cancelled')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -1056,13 +1056,14 @@ app.openapi(listSessionsRoute, async (c) => {
     monthUnassignedQuery = monthUnassignedQuery.in('classes.campus_id', effectiveCampusIds);
   }
 
+  // 今日未點名＝今天、沒點名、**已經上完**（R5-3）—— 跟儀表板未點名卡（#2736）與 `endedOnly`
+  // 同一支 `hasSessionEndedByNow()`。「上完了沒」DB 濾不掉，撈今天的列回來數（一個分校一天幾十堂）
   const today = getCurrentTaipeiDateString();
   let todayPendingQuery = supabase
     .from('sessions')
-    .select('id, classes!inner(campus_id), events!inner(attendance_taken_at)', {
-      count: 'exact',
-      head: true,
-    })
+    .select(
+      'session_date, start_time, end_time, classes!inner(campus_id), events!inner(attendance_taken_at)',
+    )
     .eq('org_id', orgId)
     .eq('session_date', today)
     .neq('status', 'cancelled')
@@ -1075,7 +1076,7 @@ app.openapi(listSessionsRoute, async (c) => {
   const [
     { data, count, error },
     { count: monthUnassignedCount },
-    { count: todayPendingAttendanceCount },
+    { data: todayPendingRows },
     cancelledResult,
   ] = await Promise.all([
     mainQuery,
@@ -1212,7 +1213,14 @@ app.openapi(listSessionsRoute, async (c) => {
 
   const sideCounts = {
     monthUnassignedCount: monthUnassignedCount ?? 0,
-    todayPendingAttendanceCount: todayPendingAttendanceCount ?? 0,
+    todayPendingAttendanceCount: ((todayPendingRows ?? []) as unknown as Record<string, unknown>[])
+      .filter((row) =>
+        hasSessionEndedByNow({
+          date: row['session_date'] as string,
+          startTime: toHHmm(row['start_time'] as string | null),
+          endTime: toHHmm(row['end_time'] as string | null),
+        }),
+      ).length,
     hiddenCancelledCount,
   };
 
