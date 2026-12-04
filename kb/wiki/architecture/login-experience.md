@@ -92,3 +92,16 @@ LINE OAuth 是**整頁離開再整頁回來**（導去 LINE → 授權 → 導�
 - `features/public/pages/login/`（重設計）
 - `app.routes.ts` 不動（路由已存在）；root component 不動（維持純 router-outlet）
 - 測試：多角色導向的既有測試全部沿用；新增「彈窗不可略過」「動態 import 成功」
+
+## 登出所有裝置
+
+每台裝置各自一個工作階段，帳戶選單的「登出」只登出這一台。選單在「登出」旁另有「登出所有裝置」：
+先跳確認（「其他手機、電腦上的登入會在 5 分鐘內失效，要繼續嗎？」），確認後 `AuthService.signOutEverywhere()`
+先刪這台的推播訂閱（要帶 cookie，所以排在撤銷之前），再 `authClient.revokeSessions()` 撤銷全部
+工作階段（含這台），最後走本機收尾導回 `/login`。撤銷失敗仍登出這台，並 toast
+「只登出了這一台，其他裝置沒登出成功，請再試一次」。不做「查看登入裝置」清單。
+
+**其他裝置不是立刻失效，最晚 5 分鐘**：`apps/api/src/auth.ts` 開了 `session.cookieCache`（maxAge 5 分鐘），
+`getSession` 先信 cookie 裡的快取、不查 DB，所以被撤銷的工作階段在快取過期前仍會通過。
+裁定：接受，不關 cookieCache（每個請求多一次 DB 查詢不值得）；改由文案講明 ——
+確認框寫「會在 5 分鐘內失效」，成功 toast 寫「已登出所有裝置，其他裝置最晚 5 分鐘內失效」。

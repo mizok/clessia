@@ -10,6 +10,7 @@ import { InheritSizeDirective } from '@shared/directives/inherit-size.directive'
 import { ValueArriveDirective } from '@shared/directives/value-arrive.directive';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { OverlayContainerDirective } from '@shared/directives/overlay-container.directive';
+import { ConfirmDialogComponent } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { AccountSettingsDialogComponent } from '@shared/components/account-settings-dialog/account-settings-dialog.component';
 import { GlobalSearchComponent } from '@shared/components/layout/global-search/global-search.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
@@ -190,5 +191,37 @@ export class ShellLayoutComponent {
     this.hide('shell-account');
     // signOut 的失敗（推播訂閱刪不掉已在裡面吞了）不該安靜消失
     this.auth.signOut().catch((e: unknown) => console.error('登出失敗', e));
+  }
+
+  protected confirmSignOutEverywhere() {
+    this.hide('shell-account');
+    const ref = this.dialogService.open(ConfirmDialogComponent, {
+      width: 'var(--dlg-w-md)',
+      modal: true,
+      showHeader: false,
+      appendTo: this.overlayContainerService.getContainer() ?? 'body',
+      data: {
+        message: '其他手機、電腦上的登入會在 5 分鐘內失效，要繼續嗎？',
+        acceptLabel: '登出所有裝置',
+        rejectLabel: '取消',
+        acceptSeverity: 'danger',
+      },
+    });
+    ref?.onClose.subscribe((ok) => {
+      if (!ok) return;
+      this.auth
+        .signOutEverywhere()
+        .then((revoked) => {
+          this.messages.add(
+            revoked
+              ? { severity: 'success', summary: '已登出所有裝置，其他裝置最晚 5 分鐘內失效' }
+              : {
+                  severity: 'warn',
+                  summary: '只登出了這一台，其他裝置沒登出成功，請再試一次',
+                },
+          );
+        })
+        .catch((e: unknown) => console.error('登出所有裝置失敗', e));
+    });
   }
 }
