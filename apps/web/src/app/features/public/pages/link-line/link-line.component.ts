@@ -33,7 +33,7 @@ export class LinkLineComponent {
 
   private readonly route = inject(ActivatedRoute);
 
-  /** 原網址（#2735 H）：綁定完、或「稍後再說」都帶去 /select-role，選定角色後回那頁 */
+  /** 原網址（#2735 H）：綁定完、或「先進入系統」都帶去 /select-role，選定角色後回那頁 */
   private readonly returnUrl = safeReturnUrl(
     this.route.snapshot.queryParamMap.get(RETURN_URL_PARAM),
   );
@@ -43,6 +43,10 @@ export class LinkLineComponent {
   protected readonly submitting = signal<ProviderId | null>(null);
   protected readonly providers = inject(AuthProvidersService).providers;
   protected readonly names = PROVIDER_NAMES;
+  /** 兌換連結的人（ba_user.name；沒有就用 profile 的顯示名） */
+  protected readonly name = computed(
+    () => this.auth.user()?.name || this.auth.profile()?.display_name || '',
+  );
   protected readonly providerNames = computed(() =>
     this.providers()
       .map((p) => PROVIDER_NAMES[p])

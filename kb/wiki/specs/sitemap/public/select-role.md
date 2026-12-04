@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, public]
 created: 2026-09-12
-updated: 2026-10-03
+updated: 2026-12-04
 ---
 
 # 選擇角色
@@ -22,7 +22,7 @@ updated: 2026-10-03
 **進入方式**：
 
 1. 登入後的落地點（`guest.guard` / `role.guard` / LINE OAuth 的 `callbackURL` 都指這裡）
-2. `/link-line` 的「稍後再說」
+2. `/link-line` 的「先進入系統」（12-04 前叫「稍後再說」）
 3. 直接網址（要先登入）
 
 **它不在公開頁外框的四條連結裡**（`showInMenu: false`）。
@@ -111,7 +111,7 @@ url        = http://localhost:4200/admin/dashboard
 ```
 
 `.select-role` 連 DOM 都不在 —— **元件已經導航離開，這一頁對單一角色使用者等於不存在**。
-從 `/link-line` 按「稍後再說」進來也是同一個結果（見 [[specs/sitemap/public/link-line]]）。
+從 `/link-line` 按「先進入系統」進來也是同一個結果（見 [[specs/sitemap/public/link-line]]）。
 
 ### 兩向比對
 

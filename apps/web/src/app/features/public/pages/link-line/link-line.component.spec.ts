@@ -23,6 +23,8 @@ function setup(
 ) {
   const auth = {
     roles: () => roles,
+    user: signal<{ id: string; name?: string } | null>({ id: 'u1', name: '王小明' }),
+    profile: signal<{ display_name: string } | null>(null),
     navigateToRoleShell: vi.fn(),
     linkProvider: vi.fn(() =>
       linkResult instanceof Error ? Promise.reject(linkResult) : Promise.resolve(linkResult),
@@ -87,7 +89,7 @@ describe('LinkLineComponent', () => {
   });
 
   // 破窗進來的人（供應商幫客戶處理問題）不會想把自己的 LINE 綁上客戶的帳號
-  it('「稍後再說」直接進系統，不強迫綁定', () => {
+  it('「先進入系統」直接進系統，不強迫綁定', () => {
     const { fixture, c } = setup(null);
     const router = TestBed.inject(Router);
     const spy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
@@ -113,17 +115,37 @@ describe('LinkLineComponent × 登入方式清單', () => {
     };
   };
 
+  // 擁有者 12-04 實機：以為還沒登入，按「稍後再說」卻進了系統 —— 頁面要先說「你已經登入了」
+  it('標題下第一句：叫名字、說已經登入了、綁了以後用 LINE 直接登入', () => {
+    const { el } = view(setup(null).fixture);
+    expect(el.querySelector('header + p')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      '王小明，你已經登入了。綁定 LINE 之後，以後用 LINE 就能直接登入，不必再向櫃檯索取連結。',
+    );
+  });
+
+  it('標題上方沒有「最後一步」小字（擁有者 12-04）', () => {
+    const { el } = view(setup(null).fixture);
+    expect(el.textContent).not.toContain('最後一步');
+  });
+
+  it('沒有名字：照樣說已經登入了，不留空的稱呼', () => {
+    const { fixture, auth } = setup(null);
+    auth.user.set({ id: 'u1' });
+    const { el } = view(fixture);
+    expect(el.querySelector('header + p')?.textContent?.trim()).toMatch(/^你已經登入了。/);
+  });
+
   it('只有 LINE：標題只寫「綁定」（擁有者 12-04）', () => {
     const { title, buttons } = view(setup(null).fixture);
     expect(title).toBe('綁定');
-    expect(buttons).toEqual(['綁定 LINE 帳號', '稍後再說']);
+    expect(buttons).toEqual(['綁定 LINE 帳號', '先進入系統']);
   });
 
   it('兩個都有：每家一顆，按 Google 綁 Google', async () => {
     const { fixture, auth } = setup(null, ['parent'], ['line', 'google']);
     const { title, buttons, el } = view(fixture);
     expect(title).toBe('綁定');
-    expect(buttons).toEqual(['綁定 LINE 帳號', '綁定 Google 帳號', '稍後再說']);
+    expect(buttons).toEqual(['綁定 LINE 帳號', '綁定 Google 帳號', '先進入系統']);
     expect(el.textContent).toContain('以後用 LINE 或 Google 就能直接登入');
 
     [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Google'))!.click();
@@ -137,7 +159,7 @@ describe('LinkLineComponent × 登入方式清單', () => {
       userAgent: 'Mozilla/5.0 (iPhone) Safari Line/14.17.0',
     });
     const { buttons, el } = view(setup(null, ['parent'], ['line', 'google']).fixture);
-    expect(buttons).toEqual(['綁定 LINE 帳號', '綁定 Google 帳號', '稍後再說']);
+    expect(buttons).toEqual(['綁定 LINE 帳號', '綁定 Google 帳號', '先進入系統']);
     expect(el.textContent).not.toContain('請用手機的瀏覽器打開');
   });
 
@@ -155,7 +177,7 @@ describe('LinkLineComponent × 登入方式清單', () => {
   });
 });
 
-// #2735 H：推播點進來、第一次登入走綁定 —— 綁完或「稍後再說」都帶著原網址去 /select-role
+// #2735 H：推播點進來、第一次登入走綁定 —— 綁完或「先進入系統」都帶著原網址去 /select-role
 describe('LinkLineComponent × returnUrl（#2735 H）', () => {
   it('綁定：returnUrl 交給 linkProvider（進 callbackURL）', async () => {
     const { c, auth } = setup(null, ['parent'], ['line'], [['returnUrl', '/parent/payments']]);
@@ -164,7 +186,7 @@ describe('LinkLineComponent × returnUrl（#2735 H）', () => {
     expect(auth.linkProvider).toHaveBeenCalledWith('line', '/parent/payments');
   });
 
-  it('稍後再說：帶著 returnUrl 去選身分', () => {
+  it('先進入系統：帶著 returnUrl 去選身分', () => {
     const { c } = setup(null, ['parent'], ['line'], [['returnUrl', '/parent/payments']]);
     const spy = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     c.skip();
