@@ -1,4 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
+import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import { NEVER, Subject, of, throwError, type Observable } from 'rxjs';
@@ -584,6 +586,18 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
   };
 
   describe('③A 色面', () => {
+    it('色面有掛重新整理：標題列鈕重讀、下拉 directive 在色面上', () => {
+      create({ sessions: () => of({ data: [ses(TODAY)] }) });
+      const before = calls['checkins'];
+      el().querySelector<HTMLButtonElement>('app-page-open [aria-label="重新整理"]')!.click();
+      fixture.detectChanges();
+      expect(calls['checkins']).toBe(before + 1);
+      expect(statusTitle()).toBe('還沒到，17:00 有課。');
+      expect(fixture.debugElement.query(By.directive(PullToRefreshDirective)).name).toBe(
+        'app-page-open',
+      );
+    });
+
     it('開著每 60 秒安靜重讀：到班紀錄重打、開場句不清回骨架', () => {
       vi.useFakeTimers();
       try {

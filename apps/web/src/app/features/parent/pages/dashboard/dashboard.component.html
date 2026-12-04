@@ -3,7 +3,7 @@
   順序：色面 → 待繳（含怎麼繳）→ 其他孩子 → 今天／接下來的課 → 推播提示 → 聯絡簿 → 考試與成績 → 加選。
   跟稿不同的地方逐條在 a6-adoption-rules R5（#2735 D1–D13）。不做：續課預告條（計畫席 10-22 裁定）。
 -->
-<app-page-open>
+<app-page-open [appPullToRefresh]="live">
   <app-child-switcher openBack class="mb-3 block" />
   <ng-container openTitle>
     @if (childName(); as name) {
@@ -29,6 +29,7 @@
       }
     }
   </ng-container>
+  <app-live-refresh-controls [live]="live" />
 </app-page-open>
 <!-- 換孩子時各節換字，讀屏要被告知現在看的是誰（#2621）；名稱一到位就填字，首次載入也會唸一次，無害 -->
 <p class="dashboard__announce sr-only" role="status">
@@ -569,9 +570,7 @@
                 <span class="text-md text-zinc-600">{{ g }}適合</span>
               }
             </div>
-            <div
-              class="grid grid-cols-1 gap-3 pt-4 wide:grid-cols-3"
-            >
+            <div class="grid grid-cols-1 gap-3 pt-4 wide:grid-cols-3">
               @for (c of recs(); track c.classId) {
                 <button
                   type="button"

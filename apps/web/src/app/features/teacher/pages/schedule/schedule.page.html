@@ -2,10 +2,11 @@
   老師課表（kb/wiki/specs/teacher/schedule.md）。狀態與字全在 schedule.util.ts，這裡只排版。
   順序（②）：色面（今天的結論＋至多兩條待辦）→ 週條 → 日標題 → 接下來那堂 → 這天其他的課 → 這週你的課務異動。
 -->
-<app-page-open>
+<app-page-open class="max-wide:[&_h1]:pr-12" [appPullToRefresh]="live">
   <!-- A0／A1 寫頁名；其他狀態寫今天的結論句（色面永遠講今天，翻週不變） -->
   <ng-container openTitle>{{ hero().h1 ?? page().label }}</ng-container>
   <ng-container openSub>{{ hero().sub }}</ng-container>
+  <app-live-refresh-controls [live]="live" />
   @if (todos().length > 0) {
     <!--
       A8／A9（D1）：保留 A6 `.open__stats` 的 dt／dd，整格包成連結；0 的不印、讀不到的不印（A10）。

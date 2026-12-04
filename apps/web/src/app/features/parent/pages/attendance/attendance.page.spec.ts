@@ -1,4 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
+import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { signal } from '@angular/core';
 import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
@@ -191,6 +193,21 @@ describe('AttendancePage', () => {
 
     const comp = fixture.componentInstance as unknown as { records: () => unknown };
     expect(comp.records()).toBe(forA.data);
+  });
+
+  it('色面有掛重新整理：標題列鈕重讀到班紀錄、下拉 directive 在色面上', () => {
+    createComponent({ ...emptyResponse(), data: [record()] });
+    activeChildId.set('child-a');
+    fixture.detectChanges();
+    expect(listMock).toHaveBeenCalledTimes(1);
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('app-page-open [aria-label="重新整理"]')!
+      .click();
+    fixture.detectChanges();
+    expect(listMock).toHaveBeenCalledTimes(2);
+    expect(fixture.debugElement.query(By.directive(PullToRefreshDirective)).name).toBe(
+      'app-page-open',
+    );
   });
 
   it('開著每 60 秒安靜重讀；這一輪讀失敗不清掉已經在畫面上的紀錄', () => {

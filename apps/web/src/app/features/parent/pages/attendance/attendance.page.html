@@ -2,7 +2,7 @@
   A6 版（#1075，p-attendance.html）：色面（孩子今天到了沒＋本月缺席）→ 灰工具列（期間、幫孩子請假）
   → 計數行 → 一天一章（左：日期＋到班行；右：每堂一行，點了列內展開）。規格 specs/parent/attendance.md
 -->
-<app-page-open>
+<app-page-open [appPullToRefresh]="live">
   <app-child-switcher openBack class="mb-3 block" />
   <ng-container openTitle>
     @if (childName() && heroTail(); as tail) {
@@ -14,6 +14,7 @@
   <ng-container openSub>{{
     childName() && dailyCampusIds().size > 0 ? '日到班：刷卡一次，當天所有的課都算到了。' : ''
   }}</ng-container>
+  <app-live-refresh-controls [live]="live" />
   <!-- 錨點：還沒載到不顯示（不是 0）；本月、只算缺席（規格「頁面錨點」） -->
   @if (monthlyAbsent() !== null) {
     <dl

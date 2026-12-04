@@ -13,7 +13,7 @@ import {
   untracked,
 } from '@angular/core';
 import { DialogService, DynamicDialogModule } from 'primeng/dynamicdialog';
-import { finalize, map, type Observable } from 'rxjs';
+import { map, type Observable } from 'rxjs';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import { AttendanceService, type EventSessionSummary } from '@core/attendance.service';
 import { SessionsService, type TeacherSessionChange } from '@core/sessions.service';
@@ -22,6 +22,8 @@ import { ClassLogsService, type ClassLog } from '@core/class-logs.service';
 import { AcademyExamsService } from '@core/academy-exams.service';
 import { OrgSettingsService } from '@core/org-settings.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
+import { LiveRefreshControlsComponent } from '@shared/components/live-refresh-controls/live-refresh-controls.component';
+import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { LIVE_REFRESH_STAFF_MS, liveRefresh } from '@core/live-refresh';
 import { SystemClockService, addDaysToDateString } from '@core/system-clock.service';
 import { SelectedIndicatorDirective } from '@shared/directives/selected-indicator.directive';
@@ -111,6 +113,8 @@ export type DayItem =
   selector: 'app-schedule',
   standalone: true,
   imports: [
+    LiveRefreshControlsComponent,
+    PullToRefreshDirective,
     DynamicDialogModule,
     PageOpenComponent,
     StatusDotComponent,
@@ -176,8 +180,8 @@ export class SchedulePage implements OnInit {
   /** 本週之後第一堂（近兩週沒有才查下一週一次）；`null`＝下一週也沒有 */
   private readonly nextWeekFirst = signal<Loaded<Session>>(undefined);
   private lastLoadedAt = 0;
-  /** 還沒回的來源數 —— 自動刷新上一輪沒回完就跳過 */
-  private inFlight = 0;
+  /** 自動刷新＋手動重整（下拉、標題列鈕、「資料舊了」重試）；也數還沒回的來源 */
+  protected readonly live = liveRefresh(LIVE_REFRESH_STAFF_MS, () => this.refreshQuiet());
 
   protected readonly ctx = computed<ScheduleCtx>(() => {
     const ready = this.orgSettings.status() === 'ready';
@@ -408,12 +412,6 @@ export class SchedulePage implements OnInit {
     };
     document.addEventListener('visibilitychange', onVisible);
     this.destroyRef.onDestroy(() => document.removeEventListener('visibilitychange', onVisible));
-    // 開著每 30 秒安靜重讀（E4 的 quiet：不先清成讀取中）
-    liveRefresh(
-      LIVE_REFRESH_STAFF_MS,
-      () => this.refreshQuiet(),
-      () => this.inFlight > 0,
-    );
 
     // 跳轉落點（A8／A9、D、C11b、C12）：那週的課到了才捲、移焦點、標示
     effect(() => {
@@ -473,9 +471,8 @@ export class SchedulePage implements OnInit {
     after?: (v: T) => void,
   ): void {
     if (!quiet) target.set(undefined);
-    this.inFlight++;
     source()
-      .pipe(finalize(() => this.inFlight--))
+      .pipe(this.live.track)
       .subscribe({
         next: (v) => {
           target.set(v);
