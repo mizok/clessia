@@ -2,7 +2,12 @@
   規格 kb/wiki/specs/admin/dashboard.md（#2735 重做第二頁）：色面 → 灰工具列 → 待處理 → 主段 → 灰摺疊列。
   狀態編號（AD1、C1、D-D4…）都是規格的。
 -->
-<app-page-open [subLarge]="!!campusName()" [titleSwap]="false" [appPullToRefresh]="live">
+<app-page-open
+  [subLarge]="!!campusName()"
+  [titleSwap]="false"
+  [appPullToRefresh]="live"
+  class="max-wide:[&_h1]:pr-12"
+>
   <ng-container openTitle>
     @if (orgName(); as name) {
       {{ name }}
