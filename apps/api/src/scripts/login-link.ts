@@ -17,7 +17,7 @@
  */
 import { Pool } from 'pg';
 import { createAuth, type MagicLinkPayload } from '../auth';
-import { loginLinkCallbackUrl } from './login-link.util';
+import { loginLinkCallbackUrl, loginLinkLandingUrl } from './login-link.util';
 
 function required(name: string): string {
   const v = process.env[name];
@@ -89,14 +89,16 @@ async function main() {
       headers: new Headers(),
     });
 
-    if (!link) {
+    // 給出去的是 web 落點頁，不是 verify（見 loginLinkLandingUrl）
+    const landing = link ? loginLinkLandingUrl(env.WEB_URL, link) : null;
+    if (!landing) {
       console.error('✖ Better Auth 沒有交出連結 —— magic-link plugin 可能沒掛上。');
       process.exit(1);
     }
 
     console.log(`\n✓ ${user.name} <${email}>　角色：${user.roles.join(', ')}`);
     console.log('\n' + '─'.repeat(60));
-    console.log(link);
+    console.log(landing);
     console.log('─'.repeat(60));
     console.log('\n一次有效、24 小時過期。用完就失效，需要再跑一次這支指令。');
   } finally {

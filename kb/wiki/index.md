@@ -245,6 +245,7 @@
 - [[specs/sitemap/parent/schedule]] — /parent/schedule 的實際 UI 地圖：目前是 EmptyState 佔位頁，<main> 內零互動元素。
 - [[specs/sitemap/parent/trial]] — /parent/trial 的實際 UI 地圖：目前是 EmptyState 佔位頁，<main> 內零互動元素。
 - [[specs/sitemap/public/enrollment]] — /enrollment 的實際 UI 地圖：目前是純佔位殼，<main> 內零互動元素，只有標題與「開發中」提示。
+- [[specs/sitemap/public/join]] — /join 是一次性登入連結的落點（QR 指這裡）：一般瀏覽器立刻導去兌換；LINE 內建瀏覽器不兌換，請人用手機的瀏覽器打開。
 - [[specs/sitemap/public/link-line]] — /link-line 的實際 UI 地圖：一次性連結兌換後的落地頁，兩顆按鈕（綁定 LINE / 稍後再說）。需要登入。
 - [[specs/sitemap/public/login]] — /login 的實際 UI 地圖：只有一顆 LINE 登入鍵，加上三種由網址參數驅動的條件式元素（錯誤提示、報名連結、重試）。
 - [[specs/sitemap/public/qr-checkin]] — /qr-checkin 的實際 UI 地圖：目前是純佔位殼，<main> 內零互動元素，沒有相機也沒有掃碼器。
