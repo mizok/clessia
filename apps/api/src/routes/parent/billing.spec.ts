@@ -209,10 +209,48 @@ describe('GET /api/me/billing', () => {
     );
     const items = inv['items'] as Array<Record<string, unknown>>;
     expect(Object.keys(items[0]).sort()).toEqual(
-      ['amount', 'className', 'id', 'periodMonth', 'type'].sort(),
+      ['amount', 'billingPeriodName', 'className', 'id', 'periodMonth', 'type'].sort(),
     );
     expect(inv['invoiceNo']).toBe('INV-2609-001');
     expect(items[0]['className']).toBe('國三數學');
+  });
+
+  // 家長繳費重做 Q3：期繳明細只有 billing_period_id，家長端要看得到是哪一期（只回名稱、不回 id）
+  it('期繳明細帶收費期間名；月繳明細 null；不回 billingPeriodId', async () => {
+    const periodItem = {
+      ...UNPAID_INVOICE,
+      invoice_items: [
+        { ...UNPAID_INVOICE.invoice_items[0], period_month: null, billing_period_id: 'bp1' },
+        { ...UNPAID_INVOICE.invoice_items[0], id: 'item9' },
+      ],
+    };
+    const childDb = fakeChildDb([periodItem], [periodItem]);
+    childDb.orgRef = (() => ({
+      select: (cols: string) =>
+        chainable(() => ({
+          data: cols === 'id, name' ? [{ id: 'bp1', name: '2026 年 9–1 月期' }] : [],
+          error: null,
+        })),
+    })) as never;
+    const res = await appWith(['parent'], [CHILD_ID], childDb).request(`/?childId=${CHILD_ID}`);
+    const body = (await res.json()) as { data: Array<{ items: Array<Record<string, unknown>> }> };
+    expect(body.data[0].items.map((i) => i['billingPeriodName'])).toEqual([
+      '2026 年 9–1 月期',
+      null,
+    ]);
+    expect(body.data[0].items[0]).not.toHaveProperty('billingPeriodId');
+  });
+
+  it('收費期間名讀不到 → 500，不假裝沒有期別', async () => {
+    const childDb = fakeChildDb([UNPAID_INVOICE], [UNPAID_INVOICE]);
+    childDb.orgRef = (() => ({
+      select: (cols: string) =>
+        chainable(() =>
+          cols === 'id, name' ? { data: null, error: { message: 'x' } } : { data: [], error: null },
+        ),
+    })) as never;
+    const res = await appWith(['parent'], [CHILD_ID], childDb).request(`/?childId=${CHILD_ID}`);
+    expect(res.status).toBe(500);
   });
 
   it('兄弟姊妹：查另一個孩子時，拿不到這個孩子報名的班名（pluck 要套 student_id）', async () => {

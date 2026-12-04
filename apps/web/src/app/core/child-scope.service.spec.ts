@@ -229,7 +229,9 @@ describe('ChildScopeService', () => {
       totalDue: 0,
       pending: 0,
       overdueSince: null,
+      nextDue: null,
       paymentInfo: [],
+      contacts: [],
       todayStart: null,
       ...over,
     });

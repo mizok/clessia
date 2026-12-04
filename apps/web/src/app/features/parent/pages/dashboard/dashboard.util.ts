@@ -11,6 +11,20 @@ import type { ChildDue, TodayArrival } from '@core/family-due.service';
 import { isFailingScore, PASSING_RATIO } from '@shared/utils/score-threshold.util';
 import { sessionPhase, sortSessions } from '../schedule/schedule.util';
 import { effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
+import {
+  daysBetween,
+  dayLabel,
+  dueState,
+  isSoon,
+  monthDay,
+  overdueLabel,
+  siblingBill as sharedSiblingBill,
+  soonLabel,
+  weekdayChar,
+} from '../../shared/pay-due.util';
+
+// 日期小工具搬到 shared/pay-due.util（繳費頁重做 Q7），這裡轉出去，呼叫端不用改
+export { daysBetween, dayLabel, monthDay, weekdayChar };
 
 /**
  * 家長首頁的狀態判斷（規格 `kb/wiki/specs/parent/dashboard.md` ③）。全部是純函式：
@@ -26,28 +40,8 @@ export interface Tag {
   readonly label: string;
 }
 
-const day = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
-/** b − a，天 */
-export const daysBetween = (a: string, b: string) => Math.round((day(b) - day(a)) / 86_400_000);
-
-/** `2026-10-21` → `三`（A6 `wd`） */
-export function weekdayChar(date: string): string {
-  return '日一二三四五六'[new Date(day(date)).getUTCDay()];
-}
-
-/** `2026-10-21` → `10/21` */
-export function monthDay(date: string): string {
-  return `${+date.slice(5, 7)}/${+date.slice(8, 10)}`;
-}
-
-/** `2026-10-21` → `10/21（三）` */
-export function dayLabel(date: string): string {
-  return `${monthDay(date)}（${weekdayChar(date)}）`;
-}
-
 const hm = (t: string | null) => t?.slice(0, 5) ?? '';
 const toMin = (t: string | null) => (t ? +t.slice(0, 2) * 60 + +t.slice(3, 5) : null);
-const money = (n: number) => n.toLocaleString('en-US');
 
 // ── A 色面：今天的結論 ────────────────────────────────────────────────────────
 
@@ -242,26 +236,26 @@ export interface PayStrip {
   readonly level: PayLevel;
 }
 
-/** C1–C4：只讀 meta（`totalDue`、`overdueSince`、`nextDue`），不從帳單列自己挑；沒待繳 → null */
+/**
+ * C1–C4：只讀 meta（`totalDue`、`overdueSince`、`nextDue`、`counts.pending`），不從帳單列自己挑；沒待繳 → null。
+ * 逾期判準與字跟繳費頁同一支（`pay-due.util` `dueState`／`overdueLabel`／`soonLabel`）
+ */
 export function payStrip(meta: ParentInvoiceListResponse['meta'], today: string): PayStrip | null {
   if (meta.totalDue <= 0) return null;
-  // 頁開過午夜沒重讀時，伺服器的 nextDue 已經是昨天 → 也算逾期
-  const overdueFrom =
-    meta.overdueSince ?? (meta.nextDue && meta.nextDue < today ? meta.nextDue : null);
-  if (overdueFrom) {
+  const st = dueState(meta, today);
+  if (st.overdueDays !== null) {
     return {
       amount: meta.totalDue,
       due: null,
-      tag: { tone: 'error', label: `最早一張逾期 ${daysBetween(overdueFrom, today)} 天` },
+      tag: { tone: 'error', label: overdueLabel(st.overdueDays, meta.counts.pending) },
       level: 'overdue',
     };
   }
-  const left = meta.nextDue ? daysBetween(today, meta.nextDue) : null;
-  const soon = left !== null && left <= 3;
+  const soon = isSoon(st.nextDays);
   return {
     amount: meta.totalDue,
-    due: meta.nextDue,
-    tag: soon ? { tone: 'warn', label: left ? `${left} 天後到期` : '今天到期' } : null,
+    due: st.next,
+    tag: soon ? { tone: 'warn', label: soonLabel(st.nextDays!) } : null,
     level: soon ? 'soon' : 'later',
   };
 }
@@ -301,15 +295,10 @@ export function siblingToday(
   return nowHm < start ? `${start} 有課` : `${start} 還沒點名`;
 }
 
-/** ③D「帳單」那一段；`overdue` 給紅字＋圖示 */
+/** ③D「帳單」那一段；`overdue` 給紅字＋圖示。字與判準跟繳費頁同一支（`pay-due.util`） */
 export function siblingBill(due: ChildDue, today: string): { text: string; overdue: boolean } {
-  if (due.totalDue <= 0) return { text: '沒有待繳', overdue: false };
-  if (due.overdueSince)
-    return {
-      text: `${money(due.totalDue)} 元，逾期 ${daysBetween(due.overdueSince, today)} 天`,
-      overdue: true,
-    };
-  return { text: `${money(due.totalDue)} 元待繳`, overdue: false };
+  const { text, overdue } = sharedSiblingBill(due, today);
+  return { text, overdue };
 }
 
 // ── E 聯絡簿 ──────────────────────────────────────────────────────────────────

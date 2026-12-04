@@ -24,6 +24,11 @@ const ParentInvoiceItemSchema = z
     periodMonth: z.string().nullable(),
     /** 班名（#1314 PP2）：掛在報名的明細才有；餐費等沒報名的 → null */
     className: z.string().nullable(),
+    /**
+     * 期繳明細的收費期間名（家長繳費重做 Q3）：「2026 年 9–1 月期」；月繳、餐費等 → null。
+     * 只回名稱，不回 `billingPeriodId`（allowlist）
+     */
+    billingPeriodName: z.string().nullable(),
   })
   .openapi('ParentInvoiceItem');
 
@@ -118,7 +123,11 @@ const ErrorSchema = z.object({ error: z.string(), code: z.string() }).openapi('P
  * `proofPath`（收款憑證檔案路徑）這輪也不回 —— 家長端 v1 沒有檔案下載的 UI，
  * 回一個打不開的路徑沒有意義，要開放是另一個牽涉檔案存取授權的決定。
  */
-function toParentInvoice(invoice: InvoiceResponse, classNames: ReadonlyMap<string, string>) {
+function toParentInvoice(
+  invoice: InvoiceResponse,
+  classNames: ReadonlyMap<string, string>,
+  periodNames: ReadonlyMap<string, string>,
+) {
   return {
     id: invoice.id,
     invoiceNo: invoice.invoiceNo,
@@ -134,6 +143,7 @@ function toParentInvoice(invoice: InvoiceResponse, classNames: ReadonlyMap<strin
       amount: item.amount,
       periodMonth: item.periodMonth,
       className: (item.enrollmentId && classNames.get(item.enrollmentId)) || null,
+      billingPeriodName: (item.billingPeriodId && periodNames.get(item.billingPeriodId)) || null,
     })),
     payments: invoice.payments.map((payment) => ({
       id: payment.id,
@@ -277,7 +287,7 @@ app.openapi(
     // 分頁截斷不能拿來算；而排序是「待繳依期限」，DB 單一 order 排不出這種分組順序。
     // ponytail: 一個孩子幾十到幾百張；真的上千張再改成 DB 端分組排序。
     const today = getCurrentTaipeiDateString();
-    const [allResult, paymentInfo, termResult, enrollmentNames] = await Promise.all([
+    const [allResult, paymentInfo, termResult, enrollmentNames, periodRows] = await Promise.all([
       childDb.from('invoices', 'student_id').select(INVOICE_SELECT).eq('student_id', childId),
       readPaymentInfo(childDb, childId),
       childDb
@@ -289,9 +299,17 @@ app.openapi(
         .limit(1),
       // 明細 → 報名 → 班名（PP2）。含退班的報名：舊帳單的班名不該因為退班就消失
       childDb.from('enrollments', 'student_id').pluck('id, classes(name)', 'id', childId),
+      // 期繳明細的期間名（Q3）：機構的收費期間一年幾筆，整批撈來對 id；不動 INVOICE_SELECT（管理端共用）
+      childDb.orgRef('billing_periods').select('id, name'),
     ]);
 
-    if (allResult.error || paymentInfo.error || termResult.error || enrollmentNames.error) {
+    if (
+      allResult.error ||
+      paymentInfo.error ||
+      termResult.error ||
+      enrollmentNames.error ||
+      periodRows.error
+    ) {
       return c.json({ error: '讀取帳單失敗', code: 'FETCH_BILLING_FAILED' }, 500);
     }
 
@@ -302,10 +320,16 @@ app.openapi(
       const name = (row['classes'] as { name?: string } | null)?.name;
       if (name) classNames.set(row['id'] as string, name);
     }
+    const periodNames = new Map(
+      ((periodRows.data ?? []) as unknown as Array<{ id: string; name: string }>).map((r) => [
+        r.id,
+        r.name,
+      ]),
+    );
     const allInvoices = sortForParent(allRows.map((row) => toInvoiceResponse(row)));
     const mapped = allInvoices
       .slice(from, from + pageSize)
-      .map((invoice) => toParentInvoice(invoice, classNames));
+      .map((invoice) => toParentInvoice(invoice, classNames, periodNames));
     const pendingDues = allInvoices
       .filter((invoice) => isOpenInvoice(invoice.status) && invoice.dueDate !== null)
       .map((invoice) => invoice.dueDate!); // 已依期限升冪

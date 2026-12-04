@@ -17,7 +17,9 @@ const meta = (totalDue: number) => ({
     totalDue,
     counts: { pending: 2, paid: 0, voided: 0 },
     overdueSince: null,
+    nextDue: '2026-12-10',
     paymentInfo: [{ campusName: null, text: `帳戶${totalDue}` }],
+    contacts: [{ campusName: `分校${totalDue}`, phone: `02-${totalDue}`, businessHours: null }],
   },
 });
 
@@ -55,9 +57,12 @@ describe('FamilyDueService（#2621 C-19）', () => {
       ['甲', 0, 2],
       ['乙', 900, 2],
     ]);
-    // #2651：帳戶資訊跟著存（怎麼繳看全家）；全部讀到才算 complete（全家合計才畫數字）
+    // #2651：帳戶資訊跟著存（怎麼繳看全家）；繳費頁重做 Q2／Q6：nextDue 與電話也跟著存
     expect(svc.dues()[1].paymentInfo).toEqual([{ campusName: null, text: '帳戶900' }]);
-    expect(svc.complete()).toBe(true);
+    expect(svc.dues()[1].nextDue).toBe('2026-12-10');
+    expect(svc.dues()[1].contacts).toEqual([
+      { campusName: '分校900', phone: '02-900', businessHours: null },
+    ]);
   });
 
   it('單一孩子不打 API；某個孩子讀失敗只略過他', () => {
@@ -80,7 +85,7 @@ describe('FamilyDueService（#2621 C-19）', () => {
     );
     svc.refresh();
     expect(svc.dues().map((d) => d.id)).toEqual(['b']);
-    expect(svc.complete()).toBe(false);
+    expect(svc.failedIds()).toEqual(new Set(['a']));
   });
 
   it('#2651 N-16 今天第一堂沒停課的課幾點；沒課 null；課表讀不到 undefined（不說成沒課）', () => {
@@ -110,8 +115,8 @@ describe('FamilyDueService（#2621 C-19）', () => {
     svc.refresh();
     expect(sessions).toHaveBeenCalledWith('a', TODAY, TODAY);
     expect(svc.dues().map((d) => d.todayStart)).toEqual(['17:00', null, undefined]);
-    // 課表讀不到不算帳單讀不到：全家合計照樣畫
-    expect(svc.complete()).toBe(true);
+    // 課表讀不到不算帳單讀不到
+    expect(svc.failedIds().size).toBe(0);
   });
 
   it('#2693 請假的堂不算有課：全請假 → todayStart null；一堂請假 → 另一堂的時間', () => {
@@ -190,7 +195,9 @@ describe('pickDefaultChild（#2651 N-16）', () => {
     totalDue: 0,
     pending: 0,
     overdueSince: null,
+    nextDue: null,
     paymentInfo: [],
+    contacts: [],
     todayStart: null,
     ...over,
   });

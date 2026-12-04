@@ -411,7 +411,7 @@ describe('dashboard.util', () => {
       ],
       [
         'C3 逾期：不寫到期日',
-        meta({ overdueSince: '2026-10-12', nextDue: '2026-11-05' }),
+        meta({ overdueSince: '2026-10-12', nextDue: '2026-11-05', counts: { pending: 2, paid: 0, voided: 0 } }),
         {
           amount: 4800,
           due: null,
@@ -421,13 +421,23 @@ describe('dashboard.util', () => {
       ],
       [
         'C3 頁開過午夜：nextDue 已經是昨天也算逾期',
-        meta({ nextDue: '2026-10-21' }),
+        meta({ nextDue: '2026-10-21', counts: { pending: 2, paid: 0, voided: 0 } }),
         {
           amount: 4800,
           due: null,
           tag: { tone: 'error', label: '最早一張逾期 1 天' },
           level: 'overdue',
         },
+      ],
+      [
+        'C3 只有 1 張逾期：不寫「最早一張」（繳費頁重做 X1）',
+        meta({ overdueSince: '2026-10-12', nextDue: null }),
+        { amount: 4800, due: null, tag: { tone: 'error', label: '逾期 10 天' }, level: 'overdue' },
+      ],
+      [
+        '伺服器先過午夜（overdueSince＝今天）：不算逾期、不出「逾期 0 天」',
+        meta({ overdueSince: TODAY, nextDue: null }),
+        { amount: 4800, due: TODAY, tag: { tone: 'warn', label: '今天到期' }, level: 'soon' },
       ],
     ])('%s', (_name, m, expected) => {
       expect(payStrip(m, TODAY)).toEqual(expected);
@@ -475,7 +485,9 @@ describe('dashboard.util', () => {
         totalDue: 0,
         pending: 0,
         overdueSince: null,
+        nextDue: null,
         paymentInfo: [],
+        contacts: [],
         ...over,
       });
       expect(siblingBill(due({}), TODAY)).toEqual({ text: '沒有待繳', overdue: false });
