@@ -386,6 +386,8 @@ describe('SchedulePage', () => {
       fixture.detectChanges();
       expect(weekButtons()[0]!.dataset['day']).toBe('2027-03-08');
       expect(weekButtons()[0]!.getAttribute('aria-pressed')).toBe('true');
+      await fixture.whenStable();
+      expect((document.activeElement as HTMLElement | null)?.dataset['day']).toBe('2027-03-08');
     });
 
     it('今天 aria-current="date"、選中 aria-pressed', async () => {
@@ -427,11 +429,15 @@ describe('SchedulePage', () => {
       vi.spyOn(dialog, 'open').mockReturnValue({
         onClose: { subscribe: (fn: (v: unknown) => void) => (close = fn) },
       } as never);
-      click(el.querySelector('[data-action="book"]'));
+      const opener = el.querySelector<HTMLElement>('[data-action="book"]')!;
+      opener.focus();
+      click(opener);
       const before = Object.fromEntries(
         Object.entries(spies).map(([k, v]) => [k, v.mock.calls.length]),
       );
+      opener.blur();
       close(true);
+      expect(document.activeElement).toBe(opener);
       expect(spies.sessions.mock.calls.length).toBeGreaterThan(before['sessions']!);
       expect(spies.summary.mock.calls.length).toBeGreaterThan(before['summary']!);
       expect(spies.logs.mock.calls.length).toBeGreaterThan(before['logs']!);

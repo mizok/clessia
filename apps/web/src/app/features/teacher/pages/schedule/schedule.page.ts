@@ -375,6 +375,8 @@ export class SchedulePage implements OnInit {
   /** 色面待辦跳過去之後，標示 2 秒的那張卡（A8／A9「點了之後」） */
   protected readonly highlighted = signal<string | null>(null);
   private pendingJump: { date: string; kind: 'roll' | 'book' | null } | null = null;
+  /** 週條鍵盤換到別週：那週的七格畫出來之後才把焦點放上去（B9） */
+  private pendingFocusDay: string | null = null;
 
   protected get overlayContainer(): HTMLElement | null {
     return this.overlayContainerService.getContainer();
@@ -412,6 +414,17 @@ export class SchedulePage implements OnInit {
       if (!jump || jump.date !== this.selectedDate()) return;
       this.pendingJump = null;
       untracked(() => this.land(jump.kind));
+    });
+
+    effect(() => {
+      this.weekBar();
+      const day = this.pendingFocusDay;
+      if (!day || this.shown() === undefined) return;
+      this.pendingFocusDay = null;
+      afterNextRender(
+        () => this.host.nativeElement.querySelector<HTMLElement>(`[data-day="${day}"]`)?.focus(),
+        { injector: this.injector },
+      );
     });
   }
 
@@ -706,12 +719,9 @@ export class SchedulePage implements OnInit {
     if (!(event.key in offset)) return;
     event.preventDefault();
     const target = addDaysToDateString(date, offset[event.key]);
+    this.pendingFocusDay = target;
     if (mondayOf(target) === this.weekStart()) this.selectDay(target);
     else this.setWeek(mondayOf(target), target);
-    afterNextRender(
-      () => this.host.nativeElement.querySelector<HTMLElement>(`[data-day="${target}"]`)?.focus(),
-      { injector: this.injector },
-    );
   }
 
   // ── 動作 ──
@@ -732,6 +742,8 @@ export class SchedulePage implements OnInit {
   }
 
   private dialog<T>(component: unknown, data: unknown, onClose: (result: T) => void): void {
+    // 關閉後焦點回到開它的那顆鈕（T8；PrimeNG 動態彈窗不還焦點）
+    const opener = document.activeElement as HTMLElement | null;
     const ref = this.dialogService.open(component as never, {
       width: 'var(--dlg-w-md)',
       modal: true,
@@ -742,7 +754,10 @@ export class SchedulePage implements OnInit {
       appendTo: this.overlayContainer ?? 'body',
       data,
     });
-    ref?.onClose.subscribe((result: T) => onClose(result));
+    ref?.onClose.subscribe((result: T) => {
+      onClose(result);
+      if (opener?.isConnected) opener.focus();
+    });
   }
 
   private openPanel(session: Session, readOnly: boolean): void {
