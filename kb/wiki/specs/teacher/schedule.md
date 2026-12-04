@@ -69,6 +69,8 @@ tags: [specs, teacher, schedule]
 純函式一律吃 `today`／`now` 參數，不碰 `new Date()`。頁上的 `now` 是 signal，**每分鐘重取**；台北日期一變整頁重讀；
 `visibilitychange` 回到可見、離上次讀資料超過 5 分鐘也整頁重讀（現況是建構時取一次快照，開著的頁停在「還有 5 分」—— critique r4）。
 
+開著時每 30 秒自動安靜重讀（分頁看不到、離線、上一輪沒回都跳過；切回來立刻一次）；資料沒變時 API 回 304、畫面不重排；**畫面上不寫「自動更新中」**（H10，擁有者 12-04；`core/live-refresh.ts`、`core/etag.interceptor.ts`、`api/middleware/json-etag.ts`）。範圍＝課表、聯絡簿缺漏、日誌、課務異動（同 E4 的 quiet，不先清成讀取中）；成績未登錄不在內。
+
 **「今天的課」**＝`eventDate == 今天` 的我的課（含停課）。**色面永遠講今天**：翻到別週時色面仍用**近兩週那份**（見 ④「兩份課表」），不退回頁名
 （現況翻週後下一堂消失 —— critique r4 D P2）。
 

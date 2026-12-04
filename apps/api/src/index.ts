@@ -17,6 +17,7 @@ import type { ChildDb } from './lib/child-db';
 import type { Auth, MagicLinkPayload } from './auth';
 import { socialProvidersFromEnv } from './auth';
 import { authPoolCleanup, getAuth } from './lib/get-auth';
+import { jsonEtag } from './middleware/json-etag';
 import internalPushRoute from './routes/internal-push';
 import { allowedOrigins, resolveCorsOrigin } from './lib/origins';
 import loginLinksRoute from './routes/login-links';
@@ -220,6 +221,8 @@ app.use(
     // env 一定要從 c 拿 —— Workers 的環境變數不在 process.env 上
     origin: (origin, c) => resolveCorsOrigin(origin, allowedOrigins(c.env)),
     credentials: true,
+    // web 的 etag.interceptor 要讀得到（自動刷新判斷「沒變」）
+    exposeHeaders: ['ETag'],
   }),
 );
 
@@ -361,6 +364,9 @@ app.use('/api/*', authMiddleware);
 // 分校範圍：請求指名了不屬於自己的分校就 403。掛全域而不是各路由自己檢查 ——
 // 見 kb/wiki/architecture/authorization-scope.md 洞 5。
 app.use('/api/*', campusRequestGuard);
+
+// JSON GET 的 ETag／304：看現況頁的自動刷新靠它判斷「沒變」。在 auth 之後（401 不算）
+app.use('/api/*', jsonEtag);
 
 // ============================================================
 // Mount routes

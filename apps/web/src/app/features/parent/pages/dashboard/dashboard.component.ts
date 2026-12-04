@@ -14,10 +14,11 @@ import {
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MessageService } from 'primeng/api';
-import { catchError, forkJoin, map, of, type Observable } from 'rxjs';
+import { catchError, finalize, forkJoin, map, of, type Observable } from 'rxjs';
 
 import { ChildScopeService } from '@core/child-scope.service';
 import { FamilyDueService, type TodayArrival } from '@core/family-due.service';
+import { LIVE_REFRESH_PARENT_MS, liveRefresh } from '@core/live-refresh';
 import {
   ParentApplicationsService,
   type ParentCatalogClass,
@@ -140,6 +141,8 @@ export class DashboardComponent implements OnInit {
   protected readonly today = computed(() => taipeiDateString(this.nowMs()));
   protected readonly nowMin = computed(() => taipeiMinutes(this.nowMs()));
   private loadedAt = 0;
+  /** 整頁讀取還沒回 —— 自動刷新跳過這輪 */
+  private loading = false;
 
   protected readonly data = signal<Loaded | null>(null);
   protected readonly detail = signal<Detail | null>(null);
@@ -296,6 +299,15 @@ export class DashboardComponent implements OnInit {
       if (childId && Date.now() - this.loadedAt > STALE_MS) this.load(childId, this.today());
     };
     document.addEventListener('visibilitychange', onVisible);
+    // 開著每 60 秒安靜重讀（不清回骨架）
+    liveRefresh(
+      LIVE_REFRESH_PARENT_MS,
+      () => {
+        const childId = this.childScope.activeChildId();
+        if (childId) this.load(childId, this.today(), true);
+      },
+      () => this.loading,
+    );
     inject(DestroyRef).onDestroy(() => {
       clearInterval(tick);
       document.removeEventListener('visibilitychange', onVisible);
@@ -501,19 +513,23 @@ export class DashboardComponent implements OnInit {
     };
   }
 
-  private load(childId: string, today: string): void {
-    this.data.set(null);
+  /** `quiet`：自動刷新，不先清成骨架 */
+  private load(childId: string, today: string, quiet = false): void {
+    if (!quiet) this.data.set(null);
     this.loadedAt = Date.now();
+    this.loading = true;
     const all = this.sources(childId, today);
     const keys = Object.keys(all) as Source[];
     forkJoin(
       Object.fromEntries(keys.map((k) => [k, all[k]()])) as {
         [K in Source]: Observable<Loaded[K]>;
       },
-    ).subscribe((r) => {
-      // 換孩子很快時，舊孩子的回應不能蓋掉新的
-      if (this.childScope.activeChildId() !== childId) return;
-      this.data.set(r);
-    });
+    )
+      .pipe(finalize(() => (this.loading = false)))
+      .subscribe((r) => {
+        // 換孩子很快時，舊孩子的回應不能蓋掉新的
+        if (this.childScope.activeChildId() !== childId) return;
+        this.data.set(r);
+      });
   }
 }
