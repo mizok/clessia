@@ -7,7 +7,6 @@ import {
   PROVIDER_NAMES,
   type ProviderId,
   isIosHomeScreenApp,
-  isLineInAppBrowser,
 } from '@core/auth-providers.service';
 import { oauthErrorFor } from '../login/oauth-error';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
@@ -44,11 +43,6 @@ export class LinkLineComponent {
   protected readonly submitting = signal<ProviderId | null>(null);
   protected readonly providers = inject(AuthProvidersService).providers;
   protected readonly names = PROVIDER_NAMES;
-  /**
-   * Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent）。連結現在在兌換前就被 /join 送出 LINE，
-   * 這裡是保底：萬一有人直接在 LINE 裡打開 /link-line
-   */
-  protected readonly inLineApp = isLineInAppBrowser();
   protected readonly providerNames = computed(() =>
     this.providers()
       .map((p) => PROVIDER_NAMES[p])

@@ -3,7 +3,7 @@ title: 出勤與請假規則
 summary: 本文件整理 PRD 8.3-8.4，定義出勤模式、系統推算邏輯、人工修改權限與請假處理規則，作為到班/點名模組的核心行為準則。
 category: rule
 status: active
-updated: 2026-12-03
+updated: 2026-12-04
 tags: [rules, attendance-rules]
 ---
 
@@ -60,6 +60,8 @@ tags: [rules, attendance-rules]
 | 老師   | 僅可修改自己任課課堂，且限補登期限內；**機構由行政負責點名時不能點名或修改** |
 
 超過老師可修改時限的修正，一律由管理員處理。
+
+**老師端的點名入口在開始前 15 分出現；伺服器只限當天**（不是未來日期）。15 分只是畫面入口（課表 `ROLL_CALL_LEAD_MIN`，老師課表重做 Q3，12-04）。
 
 **點名責任歸屬**（`organizations.attendance_responsible`，管理端「設定 → 誰負責點名」，#920）：
 

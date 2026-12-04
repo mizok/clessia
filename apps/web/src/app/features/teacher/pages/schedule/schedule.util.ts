@@ -1,274 +1,48 @@
 import type { EventSessionSummary } from '@core/attendance.service';
-import type { ChangeLogEntry, ScheduleChangeType } from '@core/sessions.service';
+import type { ScheduleChangeType, TeacherSessionChange } from '@core/sessions.service';
 import type { StatusTone } from '@shared/components/status/status-dot/status-dot.component';
-import { format } from 'date-fns';
 import { hasSessionEnded, hasSessionStarted } from '@shared/utils/session-time.util';
 
 /**
- * 課表上一堂課的點名狀態。
+ * 老師課表的狀態判斷（`kb/wiki/specs/teacher/schedule.md` ③）。**全是純函式**：
+ * 吃課表、異動、缺漏、日誌、設定、今天、現在，吐字串與動作；不碰 `new Date()`、不碰服務。
+ * 規格每一列在 `schedule.util.spec.ts` 有一條表格測，名稱用狀態編號（A2、C1b…）。
  *
- * **「上完了沒」一律問 `hasSessionEnded`**，不要自己比日期。這一頁原本用
- * `!isPast(parseISO(eventDate))`，只看日期 —— 今晚七點的課從凌晨 00:00 起就被判成
- * 「已經開始」。儀表板、課堂管理、day-timeline 都已經在用 `hasSessionEnded`，
- * 第四個使用者不該再寫第五份定義：兩份定義會對同一堂課說不一樣的話。
- *
- * 回傳 `StatusTone` 而不是自己的 enum，是為了讓它直接餵給 `app-status-dot` ——
- * 中間不需要再有一層對照表可以寫錯。
+ * 「上完了沒」「開始了沒」一律問 `hasSessionEnded`／`hasSessionStarted`（全站一份定義）。
+ * `now` 是台北牆上時鐘（`taipeiWallClock`），`today` 是台北日期字串。
  */
-export function attendanceTone(session: EventSessionSummary, now: Date): StatusTone {
-  // 停課的課堂永遠不會被點名。**這一條必須排在 hasSessionEnded 之前** ——
-  // 不然一堂已過去的停課會被算成「上完了卻沒點」，那是誣賴老師漏了一堂根本沒發生的課。
-  if (session.status === 'cancelled') return 'inactive';
 
-  const ended = hasSessionEnded(
-    { date: session.eventDate, startTime: session.startTime, endTime: session.endTime },
-    now,
-  );
+type Session = EventSessionSummary;
 
-  // 日到班（#1314 TS3）：出席是掃碼推算的，沒有「該點沒點」這回事 —— 上完了就是完成，
-  // 不能進「漏點名」（橘帶的待點名與週條的點都靠這一格，算進去等於問責一件沒有入口的事）
-  if (isDailyCheckin(session)) return ended ? 'done' : 'pending';
+/** 開始前幾分鐘出現「開始點名」（Q3：只是前端入口，伺服器只限不是未來日期） */
+export const ROLL_CALL_LEAD_MIN = 15;
 
-  // 全班缺席的課 presentCount 也是 0，所以判定看 takenAt 不看人數
-  if (session.takenAt) return 'done';
+const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
 
-  // 還沒上完 → 還在等（中空）；上完了卻沒點 → 積欠（實心 + warning）
-  return ended ? 'overdue' : 'pending';
+/** `yyyy-MM-dd` 的星期幾（0＝週日）；用 UTC 解析，跟瀏覽器時區無關 */
+export function weekdayOf(date: string): number {
+  return new Date(`${date}T00:00:00Z`).getUTCDay();
 }
 
-/** 這堂課的分校是日到班 —— 入口是到班名單，不是點名（#1314 TS3） */
-export function isDailyCheckin(session: Pick<EventSessionSummary, 'attendanceMode'>): boolean {
-  return session.attendanceMode === 'daily_checkin';
+/** 「12/3」 */
+export function fmtMD(date: string): string {
+  const [, m, d] = date.split('-');
+  return `${Number(m)}/${Number(d)}`;
 }
 
-/**
- * 日到班的課卡狀態句（A6 `t-schedule.html` 的 `.card__att`）。
- *
- * 不印「日到班 · 掃碼」這個模式名（系統用語，#2621 C-33），直接說發生了什麼：
- * - 未來的課：「掃碼就算到」—— 還沒有任何人該到
- * - 今天沒人到：「還沒有人掃碼到班（0／8）」
- * - 今天有人到：「已掃碼到班 3／8 · 還沒到 5 · 請假 1」
- * - 過去：「到班 5／8」（過去的「還沒到」就是沒來，那不是這一行要講的）
- *
- * 到的人數讀 `checkedInCount`（打卡紀錄），不讀 `presentCount`，理由見它的型別註解。
- */
-export function arrivalLine(
-  session: Pick<
-    EventSessionSummary,
-    'eventDate' | 'enrolledCount' | 'onLeaveCount' | 'checkedInCount'
-  >,
-  todayStr: string,
-): string {
-  if (session.eventDate > todayStr) return '掃碼就算到';
-  const arrived = session.checkedInCount ?? 0;
-  const ratio = `${arrived}／${session.enrolledCount}`;
-  if (session.eventDate < todayStr) return `到班 ${ratio}`;
-  const leave = session.onLeaveCount > 0 ? ` · 請假 ${session.onLeaveCount}` : '';
-  if (arrived === 0) return `還沒有人掃碼到班（${ratio}）${leave}`;
-  const notYet = Math.max(0, session.enrolledCount - arrived - session.onLeaveCount);
-  return `已掃碼到班 ${ratio} · 還沒到 ${notYet}${leave}`;
+/** 「12/3（四）」 */
+export function fmtDay(date: string): string {
+  return `${fmtMD(date)}（${WEEKDAY[weekdayOf(date)]}）`;
 }
 
-/**
- * 狀態點旁邊的字。
- *
- * **刻意是 `Record` 不是 `switch`** —— 原本寫成帶 `default` 的 switch，
- * 結果 `inactive`（停課）掉進 default 顯示成「還沒上」，一堂停掉的課在畫面上
- * 看起來像老師還沒去上。`Record<StatusTone, string>` 會強制窮舉，
- * 少一個 case 是編譯錯誤而不是一句錯的話。
- */
-export const ATTENDANCE_TONE_LABELS: Record<StatusTone, string> = {
-  done: '已點名',
-  pending: '還沒上',
-  // 考勤沒有「快到期」這一格（那是帳單的 tone）；窮舉用，不會顯示
-  soon: '還沒上',
-  overdue: '漏點名',
-  inactive: '已停課',
-};
-
-/** 行政負責點名時，上完了還沒點的那一格（`attendanceDisplay` 把 overdue 降成 pending 時的字） */
-export const UNTAKEN_LABEL = '未點名';
-
-export interface AttendanceDisplay {
-  readonly tone: StatusTone;
-  readonly label: string;
+/** 「週四」 */
+export function weekdayLabel(date: string): string {
+  return `週${WEEKDAY[weekdayOf(date)]}`;
 }
 
-/**
- * 狀態點要顯示什麼 —— **把責任歸屬算進去之後**的版本。
- *
- * `attendanceTone` 只回答「這堂課點了沒」。但 `attendance_responsible = 'admin'` 的機構，
- * 老師的課表沒有任何點名入口，這時把一堂沒點的課標成「漏點名」，
- * 是在對老師問責一件他做不到的事。
- *
- * 所以行政負責時，`overdue` 降成中性的「未點名」—— 陳述事實，不歸咎。
- * 其餘狀態（已點名／停課／還沒上）與責任無關，兩種模式一致。
- */
-export function attendanceDisplay(
-  session: EventSessionSummary,
-  now: Date,
-  teacherLed: boolean,
-): AttendanceDisplay {
-  const tone = attendanceTone(session, now);
-
-  if (tone === 'overdue' && !teacherLed) {
-    return { tone: 'pending', label: UNTAKEN_LABEL };
-  }
-
-  return { tone, label: ATTENDANCE_TONE_LABELS[tone] };
-}
-
-/**
- * 這堂課現在點得了名嗎 —— 只回答「有沒有可寫入的出勤事件」，不管時間。
- *
- * 停課的課堂後端**刻意不補建出勤事件**（**一次讀取不該觸發寫入** —— #123 的原始理由），
- * 所以 `eventId` 是 null。誠實關掉入口，比送一個 null 進去讓它在 API 層炸掉好。
- *
- * 兩個條件都查是刻意的：`status` 才是語意上的來源，`eventId` 是它的後果。
- * 只查 eventId 的話，後端哪天改成「停課也補建事件」就會靜靜地放行。
- */
-export function canTakeAttendance(session: EventSessionSummary): boolean {
-  return session.status !== 'cancelled' && session.eventId !== null;
-}
-
-export interface DaySummary {
-  readonly count: number;
-  /** `null` = 不畫點：這天沒有課，或只有還沒上完、日到班的堂（#2681） */
-  readonly tone: StatusTone | null;
-}
-
-/**
- * 週條上一天的彙總：幾堂課，以及一顆代表整天的狀態點。
- *
- * **取最需要老師動作的那一個，不是取多數。** 一天三堂、其中一堂漏點名，
- * 老師要看到的是那一堂 —— 週條的用途是「今天以外還有哪天需要我」，
- * 用多數決會把唯一的待辦藏在兩堂已完成後面。
- *
- * 責任歸屬一路傳進來（`teacherLed`），不然行政負責點名時週條又在問責老師 ——
- * 那是 `attendanceDisplay` 已經處理過的問題，這裡不該再破一次。
- */
-const DAY_TONE_PRIORITY: readonly StatusTone[] = ['overdue', 'pending', 'done', 'inactive'];
-
-export function daySummary(
-  sessions: readonly EventSessionSummary[],
-  now: Date,
-  teacherLed: boolean,
-): DaySummary {
-  if (sessions.length === 0) return { count: 0, tone: null };
-
-  // **點只講出勤，而且只講已經有答案的堂**（#2681）：還沒上完的（中空圈原本兼「未來課」）
-  // 與日到班分校的堂（不點名）不參與 —— 否則一顆空心圈同時是「還沒上」「不用點」「沒點」三件事
-  const tones = new Set(
-    sessions
-      .filter((s) => !isDailyCheckin(s) && attendanceTone(s, now) !== 'pending')
-      .map((s) => attendanceDisplay(s, now, teacherLed).tone),
-  );
-  const tone = DAY_TONE_PRIORITY.find((t) => tones.has(t)) ?? null;
-
-  return { count: sessions.length, tone };
-}
-
-export interface DayPreview {
-  /** 最多兩堂：時間＋班名，依開始時間排；停課不列（它不用備課） */
-  readonly lines: readonly { readonly time: string; readonly name: string }[];
-  /** 超過兩堂的部分 */
-  readonly more: number;
-}
-
-/** 桌機週條每格的預覽（#2621 C-17）：備課要看的是哪個班幾點，不用點七次才拼出一週 */
-export function dayPreview(sessions: readonly EventSessionSummary[]): DayPreview {
-  const live = sortByStart(sessions.filter((s) => s.status !== 'cancelled'));
-  return {
-    lines: live
-      .slice(0, 2)
-      .map((s) => ({ time: s.startTime?.slice(0, 5) ?? '', name: s.className })),
-    more: Math.max(0, live.length - 2),
-  };
-}
-
-export interface WeekAnchor {
-  readonly total: number;
-  /** 上完了卻還沒點名的堂數 */
-  readonly overdue: number;
-}
-
-/**
- * 橘帶錨點的兩個數字。
- *
- * **刻意是整週而不是當日。** 當日數字要知道使用者現在停在哪一天，那要監聽捲動位置，
- * 而這一頁的設計就是不追捲動位置（日期標題放在每一屏裡面）。取捨寫在
- * `kb/wiki/architecture/teacher-schedule-mobile-day.md`。
- */
-export function weekAnchor(sessions: readonly EventSessionSummary[], now: Date): WeekAnchor {
-  return {
-    total: sessions.length,
-    overdue: sessions.filter((s) => attendanceTone(s, now) === 'overdue').length,
-  };
-}
-
-/**
- * 課堂卡要不要顯示「寫日誌」入口。
- *
- * **跟 `canTakeAttendance` 只有「停課」那一半重疊** —— 日誌掛班×日期、
- * 不掛出勤事件，所以**不需要 `eventId`**：沒有出勤事件的課堂照樣可以寫。
- *
- * `usesContactBook` 決定這個班寫的是聯絡簿還是日誌（班級設定的事實，不問老師）。
- * v1a 只做日誌那一半，聯絡簿模式**刻意不顯示入口**——不是遺漏，
- * 見 `kb/wiki/architecture/teacher-class-log.md` 的 v1c。
- */
-export function canWriteClassLog(
-  session: Pick<EventSessionSummary, 'status' | 'usesContactBook'>,
-): boolean {
-  return session.status !== 'cancelled' && !session.usesContactBook;
-}
-
-/**
- * 課堂卡要不要顯示「寫聯絡簿」入口。
- *
- * 跟 `canWriteClassLog` **互斥** —— 同一個位置依班級設定二選一，
- * 老師不需要知道自己在用哪一型（那是班級設定的事實，不是每次操作的選擇）。
- */
-export function canWriteContactBook(
-  session: Pick<EventSessionSummary, 'status' | 'usesContactBook'>,
-): boolean {
-  return session.status !== 'cancelled' && session.usesContactBook;
-}
-
-/** 依開始時間排（沒有開始時間的排最後）。穩定排序，不改傳入的陣列 */
-export function sortByStart<T extends Pick<EventSessionSummary, 'startTime'>>(
-  sessions: readonly T[],
-): T[] {
-  return [...sessions].sort((a, b) =>
-    (a.startTime ?? '99:99').localeCompare(b.startTime ?? '99:99'),
-  );
-}
-
-/**
- * 「接下來那堂」：今天第一堂**還沒上完**的課（#1314 TS1）。
- *
- * 上課中的課還沒上完，而它的開始時間比後面的課早，所以排序後取第一個未結束的，
- * 就同時涵蓋「現在上課中」與「下一堂」，不用分兩種情況。停課不算 ——
- * 它不會發生，放在首屏當「接下來」是在騙人。
- *
- * 「上完了沒」一律問 `hasSessionEnded`（同這個檔案開頭那條規則）。
- * 呼叫端只傳**今天**的課；全上完了回 `null`。
- */
-export function nextSession<
-  T extends Pick<EventSessionSummary, 'status' | 'eventDate' | 'startTime' | 'endTime'>,
->(sessions: readonly T[], now: Date): T | null {
-  return (
-    sortByStart(sessions).find(
-      (s) =>
-        s.status !== 'cancelled' &&
-        !hasSessionEnded({ date: s.eventDate, startTime: s.startTime, endTime: s.endTime }, now),
-    ) ?? null
-  );
-}
-
-function minutesUntil(date: string, hhmm: string, now: Date): number {
-  const t = new Date(`${date}T${hhmm}:00`);
-  return Math.ceil((t.getTime() - now.getTime()) / 60000);
-}
+const hhmm = (t: string | null | undefined) => (t ? t.slice(0, 5) : '');
+const span = (from: string | null | undefined, to: string | null | undefined) =>
+  `${hhmm(from)}–${hhmm(to)}`;
 
 /** 60 分以上改寫小時：「99 分」→「1 小時 39 分」，整點不拖「0 分」（#2621 C-33） */
 export function formatMinutes(n: number): string {
@@ -277,86 +51,606 @@ export function formatMinutes(n: number): string {
   return `${Math.floor(n / 60)} 小時${m ? ` ${m} 分` : ''}`;
 }
 
-/** 搬到 core（家長出缺席也要用，feature 之間不得互相 import —— c5）；這裡轉出，既有呼叫端不用改 */
-export { taipeiWallClock } from '@core/system-clock.service';
+function minutesUntil(date: string, time: string, now: Date): number {
+  return Math.ceil((new Date(`${date}T${hhmm(time)}:00`).getTime() - now.getTime()) / 60000);
+}
 
-/**
- * 課堂列上的狀態字（A6 `.card__state`）：「上課中 · 還有 50 分下課」「1 小時 20 分後開始」「已上完」。
- *
- * 邊界（每一個都有 fixture）：剛好開始那一分算上課中；剛好結束算已上完；分鐘數進位
- * （最後半分鐘寫「還有 1 分」不寫 0）。別天的課沒有倒數，只說「還沒開始」／「已上完」。
- * 停課說「已停課」。沒有起訖時間的課只能說「已上完」（日期已過）或不說（回 `null`）。
- */
-export function sessionStateText(
-  session: EventSessionSummary,
-  now: Date,
-  /** 色面已經在倒數的那一堂：卡上不再重複一次（#2621 C-33） */
-  hideCountdown = false,
+const win = (s: Session) => ({ date: s.eventDate, startTime: s.startTime, endTime: s.endTime });
+export const isEnded = (s: Session, now: Date) => hasSessionEnded(win(s), now);
+export const isStarted = (s: Session, now: Date) => hasSessionStarted(win(s), now);
+export const isLive = (s: Session, now: Date) => isStarted(s, now) && !isEnded(s, now);
+export const isCancelled = (s: Pick<Session, 'status'>) => s.status === 'cancelled';
+/** 日到班（#1314 TS3）：入口是到班名單，沒有點名 */
+export const isDailyCheckin = (s: Pick<Session, 'attendanceMode'>) =>
+  s.attendanceMode === 'daily_checkin';
+
+/** 依開始時間排（沒有開始時間的排最後）；不改傳入的陣列 */
+export function sortByStart<T extends { startTime: string | null }>(list: readonly T[]): T[] {
+  return [...list].sort((a, b) => (a.startTime ?? '99:99').localeCompare(b.startTime ?? '99:99'));
+}
+
+/** 頁上共用的判斷條件 */
+export interface ScheduleCtx {
+  readonly today: string;
+  readonly now: Date;
+  /** 誰負責點名；`null`＝設定讀不到 → 照「行政負責」（不給入口、不寫漏點名，E3） */
+  readonly teacherLed: boolean | null;
+  /** 補登窗（天）；0＝不限 */
+  readonly retroDays: number;
+}
+
+const led = (ctx: ScheduleCtx) => ctx.teacherLed === true;
+
+/** 補登窗外（只對老師負責有意義） */
+export function retroLocked(s: Session, ctx: ScheduleCtx): boolean {
+  if (ctx.retroDays === 0) return false;
+  const days =
+    (Date.parse(`${ctx.today}T00:00:00Z`) - Date.parse(`${s.eventDate}T00:00:00Z`)) / 86_400_000;
+  return days > ctx.retroDays;
+}
+
+/** 隨堂、老師負責、已上完、沒點、補登窗內 ＝「漏點名」（詞彙表） */
+export function isOverdue(s: Session, ctx: ScheduleCtx): boolean {
+  return (
+    led(ctx) &&
+    !isCancelled(s) &&
+    !isDailyCheckin(s) &&
+    !s.takenAt &&
+    isEnded(s, ctx.now) &&
+    !retroLocked(s, ctx)
+  );
+}
+
+/** 今天、還沒上完、離開始 ≤ 15 分或已開始（C1b／C2 的「開始點名」） */
+export function rollCallOpen(s: Session, ctx: ScheduleCtx): boolean {
+  if (s.eventDate !== ctx.today || isCancelled(s) || isEnded(s, ctx.now) || !s.startTime) {
+    return false;
+  }
+  return (
+    isStarted(s, ctx.now) || minutesUntil(s.eventDate, s.startTime, ctx.now) <= ROLL_CALL_LEAD_MIN
+  );
+}
+
+// ────────────────────────────── 異動 ──────────────────────────────
+
+/** 同一堂同一類型取最新一列（API 是 createdAt 倒序） */
+function latest(
+  changes: readonly TeacherSessionChange[],
+  sessionId: string,
+  type: ScheduleChangeType,
+): TeacherSessionChange | undefined {
+  return [...changes]
+    .filter((c) => c.sessionId === sessionId && c.changeType === type)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+}
+
+/** 停課原因：同一堂多筆以最後一筆為準（#2749）；異動讀不到就沒有原因 */
+export function cancelReason(
+  changes: readonly TeacherSessionChange[] | null,
+  sessionId: string,
 ): string | null {
-  if (session.status === 'cancelled') return '已停課';
-  const time = {
-    date: session.eventDate,
-    startTime: session.startTime,
-    endTime: session.endTime,
-  };
-  const ended = hasSessionEnded(time, now);
-  if (ended) return '已上完';
-  if (!session.startTime || !session.endTime) return null;
-  if (hasSessionStarted(time, now)) {
-    return hideCountdown
-      ? '上課中'
-      : `上課中 · 還有 ${formatMinutes(minutesUntil(session.eventDate, session.endTime, now))}下課`;
+  return (changes && latest(changes, sessionId, 'cancellation')?.reason) || null;
+}
+
+/** C11：這天我原本的課交給別人（out、最新那列帶 handedTo） */
+export interface HandedRow {
+  readonly kind: 'handed';
+  readonly sessionId: string;
+  readonly startTime: string | null;
+  readonly time: string;
+  readonly className: string;
+  readonly line: string;
+  readonly to: string;
+}
+
+/** C11b：這天我原本的課調到別天 */
+export interface MovedRow {
+  readonly kind: 'moved';
+  readonly sessionId: string;
+  readonly startTime: string | null;
+  readonly time: string;
+  readonly className: string;
+  readonly line: string;
+  /** 調去的那天（點了換過去） */
+  readonly target: string;
+  readonly targetTime: string;
+}
+
+export type AsideRow = HandedRow | MovedRow;
+
+/** 這天的 C11、C11b 列 */
+export function asideRows(
+  changes: readonly TeacherSessionChange[] | null,
+  date: string,
+): AsideRow[] {
+  if (!changes) return [];
+  const rows: AsideRow[] = [];
+  const seen = new Set<string>();
+  for (const c of changes) {
+    if (seen.has(`${c.changeType}|${c.sessionId}`)) continue;
+    if (
+      c.changeType === 'substitute' &&
+      c.substituteDirection === 'out' &&
+      c.handedTo &&
+      c.sessionDate === date
+    ) {
+      seen.add(`${c.changeType}|${c.sessionId}`);
+      rows.push({
+        kind: 'handed',
+        sessionId: c.sessionId,
+        startTime: c.sessionStartTime ?? null,
+        time: span(c.sessionStartTime, c.sessionEndTime),
+        className: c.className ?? '',
+        to: c.handedTo,
+        line: `交給${c.handedTo}代課${c.reason ? ` · ${c.reason}` : ''}`,
+      });
+    }
+    // ponytail: 「我原本的課」沒有直接欄位 —— 交出去的不算，其餘調走的都當我的（同班別位老師的課極少）
+    if (
+      c.changeType === 'reschedule' &&
+      c.fromDate === date &&
+      c.sessionDate &&
+      c.sessionDate !== date &&
+      latest(changes, c.sessionId, 'reschedule')?.id === c.id &&
+      !changes.some((o) => o.sessionId === c.sessionId && o.substituteDirection === 'out')
+    ) {
+      seen.add(`${c.changeType}|${c.sessionId}`);
+      rows.push({
+        kind: 'moved',
+        sessionId: c.sessionId,
+        startTime: c.fromStartTime,
+        time: span(c.fromStartTime, c.fromEndTime),
+        className: c.className ?? '',
+        target: c.sessionDate,
+        targetTime: hhmm(c.sessionStartTime),
+        line: `調到 ${fmtDay(c.sessionDate)} ${hhmm(c.sessionStartTime)}`.trimEnd(),
+      });
+    }
   }
-  return session.eventDate === format(now, 'yyyy-MM-dd') && !hideCountdown
-    ? `${formatMinutes(minutesUntil(session.eventDate, session.startTime, now))}後開始`
-    : '還沒開始';
+  return sortByStart(rows);
+}
+
+// ────────────────────────────── A 色面 ──────────────────────────────
+
+/** 今天之後第一堂：`undefined`＝還不知道、`null`＝兩週內都沒有 */
+export type Upcoming = Pick<
+  Session,
+  'eventDate' | 'startTime' | 'endTime' | 'className' | 'campusName' | 'enrolledCount' | 'examCount'
+>;
+
+export interface HeroInput {
+  /** 近兩週那份；`undefined`＝讀取中、`null`＝讀不到 */
+  readonly recent: readonly Session[] | null | undefined;
+  readonly changes: readonly TeacherSessionChange[] | null;
+  readonly upcoming: Upcoming | null | undefined;
+  readonly ctx: ScheduleCtx;
+}
+
+export interface Hero {
+  /** `null`＝寫頁名（A0、A1） */
+  readonly h1: string | null;
+  readonly sub: string;
+  /** 狀態編號，給測試與截圖對照 */
+  readonly state: string;
+}
+
+function upcomingLine(u: Upcoming | null | undefined): string {
+  return u ? `下一堂 ${fmtDay(u.eventDate)} ${hhmm(u.startTime)} ${u.className}。` : '';
+}
+
+/** 句子接句子：中文句號後不留空白 */
+const join = (...parts: string[]) => parts.filter(Boolean).join('');
+
+export function hero({ recent, changes, upcoming, ctx }: HeroInput): Hero {
+  if (recent === undefined) return { h1: null, sub: '', state: 'A0' };
+  if (recent === null) return { h1: null, sub: '今天的課沒有讀到。', state: 'A1' };
+
+  const today = sortByStart(recent.filter((s) => s.eventDate === ctx.today));
+  const live = today.filter((s) => !isCancelled(s));
+  const { now } = ctx;
+
+  if (live.length > 0) {
+    const next = live.find((s) => !isEnded(s, now));
+    if (!next) return { h1: '今天的課都上完了。', sub: upcomingLine(upcoming), state: 'A4' };
+    const campus = next.campusName ?? '';
+    if (isStarted(next, now)) {
+      const left = live.filter((s) => s !== next && !isEnded(s, now)).length;
+      return {
+        h1: `${next.className} 上課中，還有 ${formatMinutes(minutesUntil(next.eventDate, next.endTime ?? '', now))}下課。`,
+        sub: [campus, left > 0 ? `今天還有 ${left} 堂` : ''].filter(Boolean).join(' · '),
+        state: 'A2',
+      };
+    }
+    const left = live.filter((s) => !isEnded(s, now)).length;
+    return {
+      h1: `下一堂 ${hhmm(next.startTime)} ${next.className}，還有 ${formatMinutes(minutesUntil(next.eventDate, next.startTime ?? '', now))}。`,
+      sub: [campus, left >= 2 ? `今天還有 ${left} 堂` : ''].filter(Boolean).join(' · '),
+      state: 'A3',
+    };
+  }
+
+  const aside = asideRows(changes, ctx.today);
+  const handed = aside.filter((r): r is HandedRow => r.kind === 'handed');
+  const moved = aside.filter((r): r is MovedRow => r.kind === 'moved');
+  const cancelled = today.filter(isCancelled);
+
+  if (handed.length > 0) {
+    const names = [...new Set(handed.map((r) => r.to))];
+    const parts = [
+      ...handed.map((r) => `${hhmm(r.startTime)} ${r.className}交給${r.to}代課`),
+      ...cancelled.map((s) => `${hhmm(s.startTime)} ${s.className}停課`),
+    ];
+    return {
+      h1: names.length === 1 ? `今天的課交給${names[0]}代。` : '今天的課交給別的老師代。',
+      sub: join(`${parts.join('；')}。`, upcomingLine(upcoming)),
+      state: 'A6',
+    };
+  }
+
+  if (cancelled.length > 0) {
+    const reasons = cancelled.map((s) => cancelReason(changes, s.sessionId));
+    const label = (s: Session) => `${hhmm(s.startTime)} ${s.className}停課`;
+    const same = reasons.every((r) => r === reasons[0]);
+    let line: string;
+    if (same && reasons[0]) line = `今天的課停課：${reasons[0]}。`;
+    else if (same) line = `${cancelled.map(label).join('；')}。`;
+    else
+      line = `${cancelled.map((s, i) => (reasons[i] ? `${label(s)}：${reasons[i]}` : label(s))).join('；')}。`;
+    return { h1: '今天的課停了。', sub: join(line, upcomingLine(upcoming)), state: 'A7' };
+  }
+
+  if (moved.length > 0) {
+    return {
+      h1: '今天沒有課。',
+      sub: `${moved.map((r) => `${hhmm(r.startTime)} ${r.className}調到 ${fmtDay(r.target)} ${r.targetTime}`.trimEnd()).join('；')}。`,
+      state: "A7'",
+    };
+  }
+
+  if (upcoming === null) return { h1: '今天沒有課，兩週內也沒有你的課。', sub: '', state: "A5'" };
+  return { h1: '今天沒有課。', sub: '', state: 'A5' };
+}
+
+/** 今天之後第一堂沒停課的我的課（近兩週那份裡找；沒有回 undefined，呼叫端再查下一週） */
+export function upcomingIn(recent: readonly Session[], today: string): Session | undefined {
+  return [...recent]
+    .filter((s) => s.eventDate > today && !isCancelled(s))
+    .sort(
+      (a, b) =>
+        a.eventDate.localeCompare(b.eventDate) ||
+        (a.startTime ?? '99:99').localeCompare(b.startTime ?? '99:99'),
+    )[0];
+}
+
+export interface TodoLink {
+  readonly kind: 'roll' | 'book';
+  readonly text: string;
+  /** 「N 堂漏點名」（併一行時用） */
+  readonly head: string;
+  /** 不只一天 */
+  readonly many: boolean;
+  /** 最早那天 */
+  readonly date: string;
+  readonly state: 'A8' | 'A9';
+}
+
+function todoText(n: number, unit: string, dates: readonly string[]) {
+  const sorted = [...new Set(dates)].sort();
+  const head = `${n} ${unit}`;
+  const many = sorted.length > 1;
+  return { head, many, text: `${head} · ${many ? '最早 ' : ''}${fmtDay(sorted[0])}` };
 }
 
 /**
- * 橘面標題的開場句（#1314 TS2）：回答「下一堂是什麼、還有多久」。
- * 呼叫端只傳**今天**的課。上課中的課 `nextSession` 也算「接下來」，所以拆成兩種句子；
- * 分鐘數進位，避免最後半分鐘寫「還有 0 分」。
+ * 色面下的待辦（A8、A9）：範圍上週＋本週（呼叫端傳的就是那段）。0 的不印；
+ * 讀不到的不印（A10，說明在 E2）。
  */
-const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
-
-/** 今天之後的第一堂（色面用）：`undefined`＝還不知道（下一週還在查），`null`＝兩週內都沒有 */
-export type UpcomingSession = Pick<EventSessionSummary, 'eventDate' | 'startTime' | 'className'>;
-
-/** 「下一堂 · 12/5（六）」卡的標題（#2735 R4-9：今天沒課時取代「這天沒有你的課。」） */
-export function upcomingCardTitle(eventDate: string): string {
-  const [, m, d] = eventDate.split('-');
-  const wd = WEEKDAY[new Date(`${eventDate}T00:00:00Z`).getUTCDay()];
-  return `下一堂 · ${Number(m)}/${Number(d)}（${wd}）`;
+export function todoLinks(
+  recent: readonly Session[] | null | undefined,
+  summary: ReadonlyMap<string, number> | null | undefined,
+  ctx: ScheduleCtx,
+): TodoLink[] {
+  // 課表還沒到或讀不到：兩條都不印 —— 落點那天有沒有帶鈕的卡保證不了（A10）
+  if (!recent) return [];
+  const out: TodoLink[] = [];
+  const overdue = recent.filter((s) => isOverdue(s, ctx));
+  if (overdue.length > 0) {
+    const dates = overdue.map((s) => s.eventDate);
+    out.push({
+      kind: 'roll',
+      ...todoText(overdue.length, '堂漏點名', dates),
+      date: [...dates].sort()[0],
+      state: 'A8',
+    });
+  }
+  const missing = [...(summary ?? new Map<string, number>())].filter(([, n]) => n > 0);
+  if (missing.length > 0) {
+    const total = missing.reduce((a, [, n]) => a + n, 0);
+    const dates = missing.map(([d]) => d);
+    out.push({
+      kind: 'book',
+      ...todoText(total, '則聯絡簿沒寫', dates),
+      date: [...dates].sort()[0],
+      state: 'A9',
+    });
+  }
+  return out;
 }
 
-export function openerLine(
-  todaySessions: readonly EventSessionSummary[],
-  now: Date,
-  upcoming?: UpcomingSession | null,
-): string {
-  if (todaySessions.length === 0) {
-    if (upcoming === null) return '今天沒有課，兩週內也沒有你的課。';
-    if (!upcoming) return '今天沒有你的課。';
-    // #2735 R4-9：下一堂由下面的「下一堂」卡講（#2501 原本寫在這句裡，同一件事一屏講兩次）
-    return '今天沒有課。';
-  }
-  const next = nextSession(todaySessions, now);
-  if (!next) return '今天的課都上完了。';
-  if (!next.startTime || !next.endTime) return `下一堂 ${next.className}。`;
-  if (
-    hasSessionStarted(
-      { date: next.eventDate, startTime: next.startTime, endTime: next.endTime },
-      now,
-    )
-  ) {
-    return `${next.className} 上課中，還有 ${formatMinutes(minutesUntil(next.eventDate, next.endTime, now))}下課。`;
-  }
-  return `下一堂 ${next.startTime} ${next.className}，還有 ${formatMinutes(minutesUntil(next.eventDate, next.startTime, now))}。`;
+/**
+ * 首屏降級 ③（② 首屏預算）：手機上兩條待辦併成一行，點了去兩者最早那天。
+ * 只有一條時回 null（照原樣印）。
+ */
+export function mergedTodo(todos: readonly TodoLink[]): TodoLink | null {
+  if (todos.length < 2) return null;
+  const date = todos.map((t) => t.date).sort()[0];
+  const many = todos.some((t) => t.many) || todos.some((t) => t.date !== date);
+  const head = todos.map((t) => t.head).join('、');
+  const kind = todos.find((t) => t.date === date)!.kind;
+  return {
+    kind,
+    head,
+    many,
+    date,
+    state: kind === 'roll' ? 'A8' : 'A9',
+    text: `${head} · ${many ? '最早 ' : ''}${fmtDay(date)}`,
+  };
 }
 
-const CHANGE_LABELS: Record<ScheduleChangeType, string> = {
+// ────────────────────────────── B 週條 ──────────────────────────────
+
+export interface WeekCell {
+  /** 格上那一行：「2 堂」「沒課」「請人代」「停課」 */
+  readonly label: string;
+  /** 讀屏版：「2 堂」「沒有課」「1 堂請人代課」「停課」 */
+  readonly srLabel: string;
+  /** 狀態點；`null` 不畫（B1：只有已上完、隨堂、窗內才畫） */
+  readonly tone: StatusTone | null;
+  readonly state: 'B1' | 'B2' | 'B5' | 'B13';
+}
+
+const DAY_TONE_PRIORITY: readonly StatusTone[] = ['overdue', 'pending', 'done'];
+
+/** 一堂課在週條／卡上的點名點（隨堂、已上完才有） */
+export function attendanceToneOf(s: Session, ctx: ScheduleCtx): StatusTone | null {
+  if (isCancelled(s) || isDailyCheckin(s) || !isEnded(s, ctx.now)) return null;
+  if (s.takenAt) return 'done';
+  if (!led(ctx)) return 'pending';
+  return retroLocked(s, ctx) ? null : 'overdue';
+}
+
+export function weekCell(mine: readonly Session[], handed: number, ctx: ScheduleCtx): WeekCell {
+  const live = mine.filter((s) => !isCancelled(s));
+  // 交出去優先於停課（同色面 A6 先於 A7）
+  if (live.length === 0 && handed > 0) {
+    return { label: '請人代', srLabel: `${handed} 堂請人代課`, tone: null, state: 'B5' };
+  }
+  if (live.length === 0 && mine.length > 0) {
+    return { label: '停課', srLabel: '停課', tone: null, state: 'B13' };
+  }
+  if (live.length === 0) return { label: '沒課', srLabel: '沒有課', tone: null, state: 'B2' };
+  const tones = new Set(live.map((s) => attendanceToneOf(s, ctx)));
+  return {
+    label: `${live.length} 堂`,
+    srLabel: `${live.length} 堂`,
+    tone: DAY_TONE_PRIORITY.find((t) => tones.has(t)) ?? null,
+    state: 'B1',
+  };
+}
+
+/** 桌機週條每格的預覽（B7）：至多兩行，停課不列 */
+export function dayPreview(mine: readonly Session[]): {
+  lines: { time: string; name: string }[];
+  more: number;
+} {
+  const live = sortByStart(mine.filter((s) => !isCancelled(s)));
+  return {
+    lines: live.slice(0, 2).map((s) => ({ time: hhmm(s.startTime), name: s.className })),
+    more: Math.max(0, live.length - 2),
+  };
+}
+
+/** 圖例的字（B12），跟卡上同一份 */
+export const TONE_LABELS: Partial<Record<StatusTone, string>> = {
+  done: '已點名',
+  overdue: '漏點名',
+  pending: '未點名',
+};
+
+// ────────────────────────────── C 卡片 ──────────────────────────────
+
+export type ActionKind = 'roll' | 'roll-view' | 'arrivals' | 'log' | 'book';
+
+export interface CardAction {
+  readonly kind: ActionKind;
+  readonly label: string;
+  readonly primary: boolean;
+}
+
+export interface CardView {
+  /** 狀態編號（C1、C1b…），給測試與截圖對照 */
+  readonly state: string;
+  readonly stateText: string;
+  /** 出勤句；`null` 不印 */
+  readonly att: {
+    readonly tone: StatusTone | null;
+    readonly text: string;
+    readonly counts: { present: number; leave: number; absent: number } | null;
+  } | null;
+  readonly tags: readonly string[];
+  readonly todos: readonly string[];
+  readonly actions: readonly CardAction[];
+}
+
+export interface CardInput {
+  readonly session: Session;
+  readonly ctx: ScheduleCtx;
+  /** 接下來那堂（色面在倒數，卡上不重複，R5 C-33） */
+  readonly isNext: boolean;
+  /** 異動（讀不到 null：標籤退到沒有細節的字） */
+  readonly changes: readonly TeacherSessionChange[] | null;
+  /** 那班那天還沒寫聯絡簿的人數；`null`＝讀不到、`undefined`＝不是選中那天 */
+  readonly missing: number | null | undefined;
+  /** 那班那天的日誌；`null`＝沒有、`undefined`＝讀不到 */
+  readonly log: { readonly published: boolean } | null | undefined;
+  /** 成績還沒登完的考試名 */
+  readonly examTodos: readonly string[];
+}
+
+/**
+ * 日到班的出勤句（`.card__att`）。未來的課不印（C4／D24：每張都重複、沒有動作）。
+ * 到的人數讀 `checkedInCount`（打卡紀錄），不讀 `presentCount`。
+ */
+export function arrivalLine(s: Session, today: string): string | null {
+  if (s.eventDate > today) return null;
+  const arrived = s.checkedInCount ?? 0;
+  const ratio = `${arrived}／${s.enrolledCount}`;
+  if (s.eventDate < today) return `到班 ${ratio}`;
+  const leave = s.onLeaveCount > 0 ? ` · 請假 ${s.onLeaveCount}` : '';
+  if (arrived === 0) return `還沒有人掃碼到班（${ratio}）${leave}`;
+  const notYet = Math.max(0, s.enrolledCount - arrived - s.onLeaveCount);
+  return `已掃碼到班 ${ratio} · 還沒到 ${notYet}${leave}`;
+}
+
+function stateTextOf(s: Session, ctx: ScheduleCtx, isNext: boolean): string {
+  const { now } = ctx;
+  if (isCancelled(s)) return '已停課';
+  if (isEnded(s, now)) return '已上完';
+  if (isStarted(s, now)) {
+    return isNext
+      ? '上課中'
+      : `上課中 · 還有 ${formatMinutes(minutesUntil(s.eventDate, s.endTime ?? '', now))}下課`;
+  }
+  if (s.eventDate === ctx.today && !isNext && s.startTime) {
+    return `${formatMinutes(minutesUntil(s.eventDate, s.startTime, now))}後開始`;
+  }
+  return '還沒開始';
+}
+
+function tagsOf(s: Session, changes: readonly TeacherSessionChange[] | null): string[] {
+  const tags: string[] = [];
+  const list = changes ?? [];
+  if (isCancelled(s)) {
+    const reason = cancelReason(changes, s.sessionId);
+    tags.push(reason ? `停課 · ${reason}` : '停課');
+  }
+  if (s.isSubstitute) {
+    const row = [...list]
+      .filter((c) => c.sessionId === s.sessionId && c.substituteDirection === 'in')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    tags.push(row?.originalTeacherName ? `代課 · 代${row.originalTeacherName}` : '代課');
+  }
+  const moved = latest(list, s.sessionId, 'reschedule');
+  if (moved?.fromDate && moved.fromDate !== s.eventDate) {
+    tags.push(`調課 · 從 ${fmtMD(moved.fromDate)} 移來`);
+  }
+  const timed = latest(list, s.sessionId, 'time_change');
+  if (timed?.fromStartTime && hhmm(timed.fromStartTime) !== hhmm(s.startTime)) {
+    tags.push(`改時間 · 原 ${span(timed.fromStartTime, timed.fromEndTime)}`);
+  }
+  const makeup = latest(list, s.sessionId, 'makeup');
+  if (makeup) tags.push(makeup.makeupForDate ? `補課 · 補 ${fmtMD(makeup.makeupForDate)}` : '補課');
+  if (s.examCount > 0) tags.push(s.examCount > 1 ? `小考 ×${s.examCount}` : '小考');
+  return tags;
+}
+
+export function cardView(input: CardInput): CardView {
+  const { session: s, ctx, isNext } = input;
+  const { now, today } = ctx;
+  const ended = isEnded(s, now);
+  const future = s.eventDate > today;
+  const stateText = stateTextOf(s, ctx, isNext);
+  const tags = tagsOf(s, input.changes);
+
+  if (isCancelled(s)) {
+    return { state: 'C6', stateText, att: null, tags, todos: [], actions: [] };
+  }
+
+  const actions: CardAction[] = [];
+  let att: CardView['att'] = null;
+  let state: string;
+  const counts = s.takenAt
+    ? { present: s.presentCount, leave: s.onLeaveCount, absent: s.absentCount }
+    : null;
+
+  if (isDailyCheckin(s)) {
+    const line = arrivalLine(s, today);
+    att = line ? { tone: null, text: line, counts: null } : null;
+    if (!future) {
+      actions.push({ kind: 'arrivals', label: '到班名單', primary: isLive(s, now) });
+    }
+    state = future ? 'C4' : ended ? 'C3' : isStarted(s, now) ? 'C2' : 'C1';
+  } else if (!led(ctx)) {
+    // C5：行政負責 —— 陳述事實不問責；今天已開始與過去可「看名單」
+    if (s.takenAt) att = { tone: 'done', text: '已點名', counts };
+    else if (ended) att = { tone: 'pending', text: '未點名', counts: null };
+    if (!future && (isStarted(s, now) || s.eventDate < today)) {
+      actions.push({ kind: 'roll-view', label: '看名單', primary: false });
+    }
+    state = 'C5';
+  } else if (future) {
+    state = 'C4';
+  } else if (s.takenAt) {
+    att = { tone: 'done', text: '已點名', counts };
+    if (!retroLocked(s, ctx)) actions.push({ kind: 'roll', label: '修改點名', primary: false });
+    state = ended ? 'C3' : isStarted(s, now) ? 'C2' : 'C1b';
+  } else if (ended) {
+    if (retroLocked(s, ctx)) {
+      att = {
+        tone: 'inactive',
+        text: `點名已截止（超過 ${ctx.retroDays} 天，要改請找行政）`,
+        counts: null,
+      };
+    } else {
+      att = { tone: 'overdue', text: '漏點名，還來得及補', counts: null };
+      actions.push({ kind: 'roll', label: '補點名', primary: true });
+    }
+    state = 'C3';
+  } else if (rollCallOpen(s, ctx)) {
+    att = { tone: 'pending', text: '還沒點名', counts: null };
+    actions.push({ kind: 'roll', label: '開始點名', primary: true });
+    state = isStarted(s, now) ? 'C2' : 'C1b';
+  } else {
+    state = 'C1';
+  }
+
+  const todos: string[] = [];
+  if (s.usesContactBook) {
+    const n = ended && typeof input.missing === 'number' ? input.missing : 0;
+    if (n > 0) todos.push(`聯絡簿還有 ${n} 位還沒寫`);
+    if (!future) {
+      actions.push({
+        kind: 'book',
+        label: n > 0 ? `寫聯絡簿（還差 ${n}）` : '寫聯絡簿',
+        primary: false,
+      });
+    }
+  } else {
+    if (ended && input.log === null) todos.push('日誌沒寫');
+    if (input.log && !input.log.published) todos.push('日誌寫了，還沒發布');
+    actions.push({ kind: 'log', label: input.log ? '改日誌' : '寫日誌', primary: false });
+  }
+  for (const name of input.examTodos) todos.push(`${name}成績未登錄`);
+
+  // 沒有出勤事件就開不了名單（後端讀取時補建；停課刻意不建）：誠實關掉入口，不送 null 進去
+  const usable =
+    s.eventId === null ? actions.filter((a) => a.kind === 'log' || a.kind === 'book') : actions;
+  return { state, stateText, att, tags, todos, actions: usable };
+}
+
+// ────────────────────────────── D 異動 ──────────────────────────────
+
+export interface ChangeRow {
+  readonly id: string;
+  readonly label: string;
+  readonly text: string;
+  /** 點了換到那天（課堂現在的日期） */
+  readonly date: string;
+}
+
+const CHANGE_LABEL: Record<ScheduleChangeType, string> = {
   cancellation: '停課',
-  uncancel: '恢復',
+  uncancel: '恢復上課',
   substitute: '代課',
   reschedule: '調課',
   time_change: '改時間',
@@ -364,32 +658,62 @@ const CHANGE_LABELS: Record<ScheduleChangeType, string> = {
   creation: '加開',
 };
 
-export interface ChangeItem {
-  readonly id: string;
-  readonly label: string;
-  /** 跳轉目標（`yyyy-MM-dd`） */
-  readonly date: string;
-  /** 「M/d 班名 · 摘要」；摘要只是類型本身（「停課」）時不重複 */
-  readonly text: string;
+/**
+ * 「這週你的課務異動」（D1–D8）：原日期或新日期落在這週都算；
+ * 同班別位老師之間的代課不列；交出去的代課只列最新那列（帶交給誰）。依課堂日期排。
+ */
+export function changeRows(
+  changes: readonly TeacherSessionChange[],
+  weekFrom: string,
+  weekTo: string,
+): ChangeRow[] {
+  const inWeek = (d: string | null) => !!d && d >= weekFrom && d <= weekTo;
+  const seenIn = new Set<string>();
+  const rows: ChangeRow[] = [];
+  for (const c of changes) {
+    if (!c.sessionDate) continue;
+    if (!inWeek(c.sessionDate) && !inWeek(c.fromDate)) continue;
+    const md = fmtMD(c.sessionDate);
+    const time = hhmm(c.sessionStartTime);
+    const cls = c.className ?? '';
+    let label = CHANGE_LABEL[c.changeType] ?? '異動';
+    let text: string;
+    switch (c.changeType) {
+      case 'cancellation':
+        text = `${md} ${time} ${cls}${c.reason ? ` · ${c.reason}` : ''}`;
+        break;
+      case 'substitute':
+        if (c.substituteDirection === 'out') {
+          if (!c.handedTo) continue;
+          label = '請人代課';
+          text = `${md} ${time} ${cls} · ${c.handedTo}`;
+        } else if (c.substituteDirection === 'in') {
+          if (seenIn.has(c.sessionId)) continue;
+          seenIn.add(c.sessionId);
+          text = `${md} ${time} ${cls}${c.originalTeacherName ? ` · 代${c.originalTeacherName}` : ''}`;
+        } else continue;
+        break;
+      case 'reschedule':
+        text = `${cls} 從 ${c.fromDate ? fmtMD(c.fromDate) : '原日期'} 移到 ${md} ${time}`;
+        break;
+      case 'time_change':
+        text = `${md} ${cls} · ${span(c.fromStartTime, c.fromEndTime)} → ${span(c.sessionStartTime, c.sessionEndTime)}`;
+        break;
+      case 'makeup':
+        text = `${md} ${time} ${cls}${c.makeupForDate ? ` · 補 ${fmtMD(c.makeupForDate)}` : ''}`;
+        break;
+      default:
+        text = `${md} ${time} ${cls}`;
+    }
+    rows.push({ id: c.id, label, text: text.replace(/ {2,}/g, ' ').trim(), date: c.sessionDate });
+  }
+  return rows.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/**
- * 「這週你的課務異動」的列。沒有課堂日期的列沒地方可跳，丟掉；
- * 依課堂日期排（API 是 created_at 倒序，那是 log 的順序，這裡要的是「哪天有事」）。
- */
-export function changeItems(entries: readonly ChangeLogEntry[]): ChangeItem[] {
-  return entries
-    .filter((e): e is ChangeLogEntry & { sessionDate: string } => e.sessionDate !== null)
-    .map((e) => {
-      const label = CHANGE_LABELS[e.changeType] ?? '異動';
-      const [, m, d] = e.sessionDate.split('-').map(Number);
-      const detail = e.summary === label ? '' : ` · ${e.summary}`;
-      return {
-        id: e.id,
-        label,
-        date: e.sessionDate,
-        text: `${m}/${d} ${e.className ?? ''}${detail}`.replace('  ', ' '),
-      };
-    })
-    .sort((a, b) => a.date.localeCompare(b.date));
+/** 「下一堂 · 12/5（六）」卡的標題（C12） */
+export function upcomingCardTitle(eventDate: string): string {
+  return `下一堂 · ${fmtDay(eventDate)}`;
 }
+
+/** 搬到 core（家長出缺席也要用，c5）；這裡轉出 */
+export { taipeiWallClock } from '@core/system-clock.service';
