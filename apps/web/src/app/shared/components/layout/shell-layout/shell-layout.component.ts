@@ -201,7 +201,7 @@ export class ShellLayoutComponent {
       showHeader: false,
       appendTo: this.overlayContainerService.getContainer() ?? 'body',
       data: {
-        message: '其他手機、電腦上的登入都會失效，要繼續嗎？',
+        message: '其他手機、電腦上的登入會在 5 分鐘內失效，要繼續嗎？',
         acceptLabel: '登出所有裝置',
         rejectLabel: '取消',
         acceptSeverity: 'danger',
@@ -212,11 +212,14 @@ export class ShellLayoutComponent {
       this.auth
         .signOutEverywhere()
         .then((revoked) => {
-          if (!revoked)
-            this.messages.add({
-              severity: 'warn',
-              summary: '只登出了這一台，其他裝置沒登出成功，請再試一次',
-            });
+          this.messages.add(
+            revoked
+              ? { severity: 'success', summary: '已登出所有裝置，其他裝置最晚 5 分鐘內失效' }
+              : {
+                  severity: 'warn',
+                  summary: '只登出了這一台，其他裝置沒登出成功，請再試一次',
+                },
+          );
         })
         .catch((e: unknown) => console.error('登出所有裝置失敗', e));
     });

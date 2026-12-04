@@ -268,7 +268,9 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       const { btn, spy, auth } = await open(true);
       expect(btn).toBeTruthy();
       btn!.click();
-      expect(JSON.stringify(spy.mock.calls[0][1])).toContain('其他手機、電腦上的登入都會失效');
+      expect(JSON.stringify(spy.mock.calls[0][1])).toContain(
+        '其他手機、電腦上的登入會在 5 分鐘內失效',
+      );
       expect(auth.signOutEverywhere).not.toHaveBeenCalled();
     });
 
@@ -286,13 +288,17 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(t.auth.signOutEverywhere).not.toHaveBeenCalled();
     });
 
-    it('全部登出成功就不跳提示', async () => {
+    it('全部登出成功：跳成功提示、不跳警告，講明其他裝置最晚 5 分鐘失效', async () => {
       const { btn, answer, messages } = await open(true, true);
       const add = vi.spyOn(messages, 'add');
       btn!.click();
       answer();
       await new Promise((r) => setTimeout(r));
-      expect(add).not.toHaveBeenCalled();
+      expect(add).toHaveBeenCalledTimes(1);
+      expect(add).toHaveBeenCalledWith({
+        severity: 'success',
+        summary: '已登出所有裝置，其他裝置最晚 5 分鐘內失效',
+      });
     });
 
     it('其他裝置沒登出成功時跳一句提示', async () => {
