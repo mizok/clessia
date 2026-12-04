@@ -1,30 +1,40 @@
 import { describe, expect, it } from 'vitest';
 import type { EventSessionSummary } from '@core/attendance.service';
-import type { ChangeLogEntry } from '@core/sessions.service';
+import type { TeacherSessionChange } from '@core/sessions.service';
 
 import {
-  ATTENDANCE_TONE_LABELS,
+  ROLL_CALL_LEAD_MIN,
   arrivalLine,
-  formatMinutes,
-  attendanceDisplay,
-  attendanceTone,
-  canTakeAttendance,
-  canWriteClassLog,
-  canWriteContactBook,
-  changeItems,
-  daySummary,
+  asideRows,
+  attendanceToneOf,
+  cancelReason,
+  cardView,
+  changeRows,
   dayPreview,
-  isDailyCheckin,
-  nextSession,
-  openerLine,
+  fmtDay,
+  formatMinutes,
+  hero,
+  todoLinks,
   upcomingCardTitle,
-  sessionStateText,
-  sortByStart,
-  taipeiWallClock,
-  weekAnchor,
+  upcomingIn,
+  weekCell,
+  type CardInput,
+  type ScheduleCtx,
 } from './schedule.util';
 
-function session(over: Partial<EventSessionSummary>): EventSessionSummary {
+/**
+ * 規格 `kb/wiki/specs/teacher/schedule.md` ③：每個狀態一列，名稱用狀態編號。
+ * 假「今天」2027-03-05（五）——刻意不是真實今天；`now` 是台北牆上時鐘（本地欄位＝台北）。
+ */
+const TODAY = '2027-03-05';
+const YESTERDAY = '2027-03-04';
+const LAST_FRI = '2027-02-26';
+const at = (hh: number, mm = 0, date = TODAY) => {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(y, m - 1, d, hh, mm);
+};
+
+function s(over: Partial<EventSessionSummary> = {}): EventSessionSummary {
   return {
     eventId: 'e1',
     sessionId: 's1',
@@ -32,16 +42,16 @@ function session(over: Partial<EventSessionSummary>): EventSessionSummary {
     isSubstitute: false,
     examCount: 0,
     classId: 'c1',
-    className: '國三數學 A',
+    className: '國二數學 A 班',
     usesContactBook: false,
     courseName: null,
     teacherName: null,
     campusId: null,
-    campusName: null,
-    eventDate: '2026-08-31',
+    campusName: '文山旗艦校',
+    eventDate: TODAY,
     startTime: '19:00',
-    endTime: '21:00',
-    enrolledCount: 12,
+    endTime: '20:30',
+    enrolledCount: 9,
     presentCount: 0,
     onLeaveCount: 0,
     absentCount: 0,
@@ -52,609 +62,681 @@ function session(over: Partial<EventSessionSummary>): EventSessionSummary {
   };
 }
 
-describe('attendanceTone', () => {
-  /**
-   * 這一條是換掉 `isFuture` 的理由。舊的判定是 `!isPast(parseISO(eventDate))`，
-   * 只比日期 —— 今晚七點的課從凌晨 00:00 起就被當成「已經開始、該點名了」。
-   */
-  it('今天晚上的課，早上還沒上完 → pending，不是 overdue', () => {
-    const now = new Date('2026-08-31T08:00:00');
-    expect(attendanceTone(session({}), now)).toBe('pending');
-  });
-
-  it('今天晚上的課，隔天早上仍沒點名 → overdue', () => {
-    const now = new Date('2026-09-01T08:00:00');
-    expect(attendanceTone(session({}), now)).toBe('overdue');
-  });
-
-  it('點過名就是 done，不管上完了沒', () => {
-    const now = new Date('2026-08-31T08:00:00');
-    expect(attendanceTone(session({ takenAt: '2026-08-31T21:05:00Z' }), now)).toBe('done');
-  });
-
-  /** 全班缺席不是「沒點名」—— 判定看 takenAt，不看 presentCount */
-  it('全班缺席但點過名 → done', () => {
-    const now = new Date('2026-09-01T08:00:00');
-    expect(
-      attendanceTone(
-        session({ takenAt: '2026-08-31T21:05:00Z', presentCount: 0, absentCount: 12 }),
-        now,
-      ),
-    ).toBe('done');
-  });
-
-  /** 跨午夜：23:00–01:00 結束在隔天，不是當天凌晨一點 */
-  it('跨午夜的課在當天午夜前仍是 pending', () => {
-    const now = new Date('2026-08-31T23:30:00');
-    expect(attendanceTone(session({ startTime: '23:00', endTime: '01:00' }), now)).toBe('pending');
-  });
-
-  /** 沒有結束時間就無從判斷當天上完沒，當天內保守回 pending —— 假警示會讓人不再信這個標記 */
-  it('沒有結束時間的課，當天內是 pending', () => {
-    const now = new Date('2026-08-31T23:59:00');
-    expect(attendanceTone(session({ endTime: null }), now)).toBe('pending');
-  });
-
-  it('沒有結束時間的課，隔天就算上完了 → overdue', () => {
-    const now = new Date('2026-09-01T00:30:00');
-    expect(attendanceTone(session({ endTime: null }), now)).toBe('overdue');
-  });
-});
-
-describe('weekAnchor', () => {
-  const now = new Date('2026-09-01T08:00:00');
-
-  it('數整週，不是當日 —— 面板不追捲動位置，錨點就給整週', () => {
-    expect(
-      weekAnchor(
-        [
-          session({ eventId: 'a', eventDate: '2026-08-31' }),
-          session({ eventId: 'b', eventDate: '2026-09-01', startTime: '19:00' }),
-          session({ eventId: 'c', eventDate: '2026-09-02' }),
-        ],
-        now,
-      ),
-    ).toEqual({ total: 3, overdue: 1 });
-  });
-
-  it('沒有課的一週回 0，不是 undefined', () => {
-    expect(weekAnchor([], now)).toEqual({ total: 0, overdue: 0 });
-  });
-
-  it('點過名的不計入 overdue', () => {
-    expect(
-      weekAnchor([session({ eventDate: '2026-08-31', takenAt: '2026-08-31T21:05:00Z' })], now),
-    ).toEqual({ total: 1, overdue: 0 });
-  });
-});
-
-describe('停課（#123 之後）', () => {
-  const now = new Date('2026-09-01T08:00:00');
-
-  /**
-   * 這是接線最容易錯的一條：停課的課堂**永遠不會被點名**，
-   * 把它算成「上完了卻沒點」是誣賴老師漏了一堂根本沒發生的課。
-   */
-  it('已過去的停課課堂不是 overdue，是 inactive', () => {
-    expect(attendanceTone(session({ status: 'cancelled' }), now)).toBe('inactive');
-  });
-
-  it('未來的停課課堂也是 inactive，不是 pending', () => {
-    expect(attendanceTone(session({ status: 'cancelled', eventDate: '2026-09-05' }), now)).toBe(
-      'inactive',
-    );
-  });
-
-  it('停課不計入週錨點的 overdue', () => {
-    expect(
-      weekAnchor(
-        [
-          session({ eventId: 'a', eventDate: '2026-08-31' }),
-          session({ sessionId: 's2', status: 'cancelled', eventDate: '2026-08-31' }),
-        ],
-        now,
-      ),
-    ).toEqual({ total: 2, overdue: 1 });
-  });
-});
-
-describe('canTakeAttendance', () => {
-  it('停課的課堂點不了名 —— 後端刻意不補建出勤事件', () => {
-    expect(canTakeAttendance(session({ status: 'cancelled', eventId: null }))).toBe(false);
-  });
-
-  /** 防守後端萬一回了 cancelled 卻帶著 eventId：語意上仍然不該點名 */
-  it('狀態是停課就點不了名，就算有 eventId', () => {
-    expect(canTakeAttendance(session({ status: 'cancelled', eventId: 'e1' }))).toBe(false);
-  });
-
-  it('沒有 eventId 就點不了名，不管狀態', () => {
-    expect(canTakeAttendance(session({ eventId: null }))).toBe(false);
-  });
-
-  it('正常課堂點得了名', () => {
-    expect(canTakeAttendance(session({}))).toBe(true);
-  });
-});
-
-describe('ATTENDANCE_TONE_LABELS', () => {
-  /**
-   * 實測時抓到的 bug：`toneLabel` 原本是帶 `default` 的 switch，
-   * 停課（inactive）掉進 default 顯示成「還沒上」—— 一堂停掉的課看起來像老師還沒去上。
-   */
-  it('停課說「已停課」，不是「還沒上」', () => {
-    expect(
-      ATTENDANCE_TONE_LABELS[attendanceTone(session({ status: 'cancelled' }), new Date())],
-    ).toBe('已停課');
-  });
-
-  it('每個 tone 都有字 —— 沒有 default 可以吞掉漏掉的那個', () => {
-    for (const tone of ['done', 'pending', 'overdue', 'inactive'] as const) {
-      expect(ATTENDANCE_TONE_LABELS[tone]).toBeTruthy();
-    }
-  });
-});
-
-/**
- * 2026-09-02 UX 審查（阻斷級 A3）：`attendance_responsible = 'admin'` 時，
- * 老師的課表**完全沒有點名入口**，但狀態點照樣寫「漏點名」——
- * 頁面在對老師問責一件他做不到的事。
- *
- * 「這堂課點了沒」與「這是不是老師的責任」是兩個問題：
- * `attendanceTone` 只答前者，責任歸屬在 `attendanceDisplay`。
- */
-describe('attendanceDisplay（帶責任歸屬）', () => {
-  const now = new Date('2026-09-01T08:00:00');
-  const pastUntaken = session({ eventDate: '2026-08-31' });
-
-  it('老師負責點名時，過去沒點的是「漏點名」', () => {
-    expect(attendanceDisplay(pastUntaken, now, true)).toEqual({
-      tone: 'overdue',
-      label: '漏點名',
-    });
-  });
-
-  it('行政負責點名時，同一堂課變成中性的「未點名」，不是漏點名', () => {
-    expect(attendanceDisplay(pastUntaken, now, false)).toEqual({
-      tone: 'pending',
-      label: '未點名',
-    });
-  });
-
-  it('已點名兩種模式都一樣 —— 責任只影響「還沒做」的說法', () => {
-    const taken = session({ eventDate: '2026-08-31', takenAt: '2026-08-31T12:00:00Z' });
-    expect(attendanceDisplay(taken, now, true)).toEqual(attendanceDisplay(taken, now, false));
-  });
-
-  it('停課兩種模式都一樣', () => {
-    const cancelled = session({ status: 'cancelled', eventDate: '2026-08-31' });
-    expect(attendanceDisplay(cancelled, now, true)).toEqual({ tone: 'inactive', label: '已停課' });
-    expect(attendanceDisplay(cancelled, now, false)).toEqual({ tone: 'inactive', label: '已停課' });
-  });
-
-  it('還沒上的課兩種模式都是「還沒上」', () => {
-    const future = session({ eventDate: '2026-09-05' });
-    expect(attendanceDisplay(future, now, true).label).toBe('還沒上');
-    expect(attendanceDisplay(future, now, false).label).toBe('還沒上');
-  });
-});
-
-/**
- * 桌機的週條：每天一格，顯示堂數與一顆狀態點。
- * （2026-09-02 使用者推翻七欄 —— 格子太小。桌機改成「週條 + 放大的單日」，
- * 跟手機同構。）
- *
- * 點的規則是**取最需要老師動作的那一個**，不是取多數 ——
- * 一天有三堂、其中一堂漏點名，老師要看到的是那一堂。
- */
-describe('daySummary（週條每日彙總）', () => {
-  const now = new Date('2026-09-01T08:00:00');
-
-  it('沒有課 → 沒有點，堂數 0', () => {
-    expect(daySummary([], now, true)).toEqual({ count: 0, tone: null });
-  });
-
-  it('一堂漏點名 → overdue', () => {
-    expect(daySummary([session({ eventDate: '2026-08-31' })], now, true)).toEqual({
-      count: 1,
-      tone: 'overdue',
-    });
-  });
-
-  /** 取最需要動作的那個，不是取多數 */
-  it('兩堂已點名 + 一堂漏點名 → overdue', () => {
-    const taken = { eventDate: '2026-08-31', takenAt: '2026-08-31T12:00:00Z' };
-    expect(
-      daySummary(
-        [
-          session({ ...taken, sessionId: 'a' }),
-          session({ ...taken, sessionId: 'b' }),
-          session({ eventDate: '2026-08-31', sessionId: 'c' }),
-        ],
-        now,
-        true,
-      ),
-    ).toEqual({ count: 3, tone: 'overdue' });
-  });
-
-  it('全部已點名 → done', () => {
-    expect(
-      daySummary(
-        [session({ eventDate: '2026-08-31', takenAt: '2026-08-31T12:00:00Z' })],
-        now,
-        true,
-      ),
-    ).toEqual({ count: 1, tone: 'done' });
-  });
-
-  it('#2681 還沒上完的課不給點（點只講已經有答案的出勤），堂數照算', () => {
-    expect(daySummary([session({ eventDate: '2026-09-05' })], now, true)).toEqual({
-      count: 1,
-      tone: null,
-    });
-    // 同一天有一堂上完已點、一堂還沒上 → 點講上完那堂
-    expect(
-      daySummary(
-        [
-          session({ eventDate: '2026-08-31', takenAt: '2026-08-31T12:00:00Z', sessionId: 'a' }),
-          session({ eventDate: '2026-09-05', sessionId: 'b' }),
-        ],
-        now,
-        true,
-      ).tone,
-    ).toBe('done');
-  });
-
-  it('只有停課 → inactive，但堂數照算（它還在你的課表上）', () => {
-    expect(
-      daySummary([session({ eventDate: '2026-08-31', status: 'cancelled' })], now, true),
-    ).toEqual({ count: 1, tone: 'inactive' });
-  });
-
-  /** 責任歸屬要一路傳到週條，不然行政負責時週條又在問責老師 */
-  it('行政負責點名時，漏點名那天降成 pending', () => {
-    expect(daySummary([session({ eventDate: '2026-08-31' })], now, false)).toEqual({
-      count: 1,
-      tone: 'pending',
-    });
-  });
-});
-
-/**
- * 課堂卡上「寫日誌」入口的分流條件。
- *
- * 這一段刻意跟 `canTakeAttendance` 分開測：兩者只有「停課」那一半重疊，
- * **日誌不需要 `eventId`** —— 它掛班×日期，不掛出勤事件。
- */
-describe('教務日誌入口的分流', () => {
-  it('日誌模式的正常課堂 → 顯示', () => {
-    expect(canWriteClassLog({ status: 'scheduled', usesContactBook: false })).toBe(true);
-  });
-
-  // 班級設定決定要寫哪一種，不問老師。聯絡簿模式的撰寫端是 v1c
-  it('聯絡簿模式 → 不顯示（刻意不做，不是遺漏）', () => {
-    expect(canWriteClassLog({ status: 'scheduled', usesContactBook: true })).toBe(false);
-  });
-
-  it('停課 → 不顯示（不會發生的課沒有教學紀錄可寫）', () => {
-    expect(canWriteClassLog({ status: 'cancelled', usesContactBook: false })).toBe(false);
-  });
-
-  /**
-   * 已結束的課堂照樣可寫 —— 補寫昨天的日誌是常態，
-   * 而且規則明說「老師可能先寫作業、下課後再補教學紀錄」，未來的課也可寫。
-   */
-  it('完成的課堂 → 仍然顯示', () => {
-    expect(canWriteClassLog({ status: 'completed', usesContactBook: false })).toBe(true);
-  });
-});
-
-/**
- * 兩型的入口**互斥**：同一張卡上不會同時出現「寫日誌」與「寫聯絡簿」。
- * 這一條測的是那個互斥性本身 —— 兩個判準各自對，仍然可能同時為真或同時為假。
- */
-describe('兩型入口互斥', () => {
-  const both = (s: { status: string; usesContactBook: boolean }) => [
-    canWriteClassLog(s as never),
-    canWriteContactBook(s as never),
-  ];
-
-  it('日誌模式 → 只有日誌', () => {
-    expect(both({ status: 'scheduled', usesContactBook: false })).toEqual([true, false]);
-  });
-
-  it('聯絡簿模式 → 只有聯絡簿', () => {
-    expect(both({ status: 'scheduled', usesContactBook: true })).toEqual([false, true]);
-  });
-
-  it('停課 → 兩個都沒有（不會發生的課兩型都沒東西可寫）', () => {
-    expect(both({ status: 'cancelled', usesContactBook: false })).toEqual([false, false]);
-    expect(both({ status: 'cancelled', usesContactBook: true })).toEqual([false, false]);
-  });
-});
-
-describe('nextSession（#1314 TS1 首屏「接下來那堂」）', () => {
-  const at = (hhmm: string) => new Date(`2026-08-31T${hhmm}:00`);
-  const a = session({ sessionId: 'a', startTime: '09:00', endTime: '10:00' });
-  const b = session({ sessionId: 'b', startTime: '14:00', endTime: '15:00' });
-  const c = session({ sessionId: 'c', startTime: '19:00', endTime: '21:00' });
-
-  it('還沒開始的第一堂就是下一堂', () => {
-    expect(nextSession([c, a, b], at('08:00'))?.sessionId).toBe('a');
-  });
-
-  it('上課中的那堂還沒上完，所以它就是「接下來」，不是跳到後面那堂', () => {
-    expect(nextSession([a, b, c], at('09:30'))?.sessionId).toBe('a');
-  });
-
-  it('剛好下課的那一刻算上完了（hasSessionEnded：結束時間 <= 現在）', () => {
-    expect(nextSession([a, b, c], at('10:00'))?.sessionId).toBe('b');
-  });
-
-  it('全上完了回 null', () => {
-    expect(nextSession([a, b, c], at('22:00'))).toBeNull();
-  });
-
-  it('停課不算 —— 它不會發生，放首屏是騙人', () => {
-    const cancelled = session({ sessionId: 'x', status: 'cancelled', startTime: '08:30' });
-    expect(nextSession([cancelled, a], at('08:00'))?.sessionId).toBe('a');
-    expect(nextSession([cancelled], at('08:00'))).toBeNull();
-  });
-
-  it('沒有課回 null；沒有開始時間的排最後', () => {
-    expect(nextSession([], at('08:00'))).toBeNull();
-    const noTime = session({ sessionId: 'n', startTime: null, endTime: null });
-    expect(sortByStart([noTime, a]).map((s) => s.sessionId)).toEqual(['a', 'n']);
-  });
-
-  it('不改傳入的陣列順序', () => {
-    const input = [c, a];
-    nextSession(input, at('08:00'));
-    expect(input.map((s) => s.sessionId)).toEqual(['c', 'a']);
-  });
-});
-
-describe('openerLine（#1314 TS2 開場句）', () => {
-  const at = (hhmm: string) => new Date(`2026-08-31T${hhmm}:00`);
-  const a = session({
-    sessionId: 'a',
-    className: '國三數學',
-    startTime: '15:30',
-    endTime: '17:00',
-  });
-  const b = session({
-    sessionId: 'b',
-    className: '國二英文',
-    startTime: '19:00',
-    endTime: '20:30',
-  });
-
-  it('還沒開始 → 下一堂時間、班名、還有幾分', () => {
-    expect(openerLine([b, a], at('15:00'))).toBe('下一堂 15:30 國三數學，還有 30 分。');
-  });
-
-  it('不足一分鐘進位，不會寫「還有 0 分」', () => {
-    expect(openerLine([a], new Date('2026-08-31T15:29:30'))).toBe(
-      '下一堂 15:30 國三數學，還有 1 分。',
-    );
-  });
-
-  it('上課中 → 寫下課倒數，不是跳到下一堂', () => {
-    expect(openerLine([a, b], at('16:00'))).toBe('國三數學 上課中，還有 1 小時下課。');
-  });
-
-  it('全上完 → 都上完了', () => {
-    expect(openerLine([a, b], at('21:00'))).toBe('今天的課都上完了。');
-  });
-
-  it('今天只有停課 → 都上完了（停課不會發生）', () => {
-    const off = session({ status: 'cancelled', startTime: '15:30', endTime: '17:00' });
-    expect(openerLine([off], at('10:00'))).toBe('今天的課都上完了。');
-  });
-
-  it('今天沒有課 → 沒有你的課', () => {
-    expect(openerLine([], at('10:00'))).toBe('今天沒有你的課。');
-  });
-
-  // #2735 R4-9：下一堂改由頁面上的「下一堂」卡講，色面只說一次「今天沒有課。」
-  it('今天沒有課、知道下一堂 → 只說今天沒有課（下一堂交給卡片）', () => {
-    const next = { eventDate: '2026-11-16', startTime: '10:00', className: '數學班 A' };
-    expect(openerLine([], at('10:00'), next)).toBe('今天沒有課。');
-  });
-
-  it('下一堂卡標題：下一堂 · M/d（週）', () => {
-    expect(upcomingCardTitle('2026-11-16')).toBe('下一堂 · 11/16（一）');
-    expect(upcomingCardTitle('2027-03-06')).toBe('下一堂 · 3/6（六）');
-  });
-
-  it('今天沒有課、兩週內也沒有 → 寫明，不只說今天（#2501）', () => {
-    expect(openerLine([], at('10:00'), null)).toBe('今天沒有課，兩週內也沒有你的課。');
-  });
-
-  it('沒有時間的課不給倒數，只講班名', () => {
-    const n = session({ className: '作文', startTime: null, endTime: null });
-    expect(openerLine([n], at('10:00'))).toBe('下一堂 作文。');
-  });
-});
-
-describe('changeItems（#1314 TS7）', () => {
-  const entry = (over: Partial<ChangeLogEntry>): ChangeLogEntry => ({
-    id: 'a',
-    sessionId: 's',
+function ch(over: Partial<TeacherSessionChange>): TeacherSessionChange {
+  return {
+    id: 'x1',
+    sessionId: 's1',
     changeType: 'cancellation',
-    summary: '停課',
-    sessionDate: '2026-10-12',
-    className: '國三數學',
+    summary: '',
+    sessionDate: TODAY,
+    sessionStartTime: '19:00',
+    sessionEndTime: '20:30',
+    className: '國二數學 A 班',
     reason: null,
     createdByName: null,
-    createdAt: '2026-10-10T00:00:00Z',
+    createdAt: '2027-03-01T00:00:00Z',
     isBatch: false,
     batchId: null,
+    substituteDirection: null,
+    handedTo: null,
+    originalTeacherName: null,
+    fromDate: null,
+    fromStartTime: null,
+    fromEndTime: null,
+    makeupForDate: null,
+    ...over,
+  };
+}
+
+const ctx = (over: Partial<ScheduleCtx> = {}): ScheduleCtx => ({
+  today: TODAY,
+  now: at(12),
+  teacherLed: true,
+  retroDays: 3,
+  ...over,
+});
+
+const card = (over: Partial<CardInput> & { session: EventSessionSummary }) =>
+  cardView({
+    ctx: ctx(),
+    isNext: false,
+    changes: [],
+    missing: undefined,
+    log: null,
+    examTodos: [],
     ...over,
   });
 
-  it('依課堂日期排，不是 created_at；摘要只是類型時不重複', () => {
-    const items = changeItems([
-      entry({ id: 'late', sessionDate: '2026-10-14' }),
-      entry({
-        id: 'early',
-        sessionDate: '2026-10-12',
+const handedOut = (over: Partial<TeacherSessionChange> = {}) =>
+  ch({
+    id: 'h1',
+    sessionId: 'sx',
+    changeType: 'substitute',
+    substituteDirection: 'out',
+    handedTo: '游佩珊',
+    sessionStartTime: '15:00',
+    sessionEndTime: '16:30',
+    className: '國三數學 A 班',
+    ...over,
+  });
+
+describe('格式', () => {
+  it('formatMinutes：<60 寫分、≥60 寫小時、整點不拖 0 分', () => {
+    expect(formatMinutes(59)).toBe('59 分');
+    expect(formatMinutes(60)).toBe('1 小時');
+    expect(formatMinutes(99)).toBe('1 小時 39 分');
+  });
+  it('fmtDay：「3/5（五）」', () => expect(fmtDay(TODAY)).toBe('3/5（五）'));
+});
+
+describe('A 色面', () => {
+  const H = (over: Partial<Parameters<typeof hero>[0]>) =>
+    hero({ recent: [], changes: [], upcoming: undefined, ctx: ctx(), ...over });
+
+  it.each([
+    ['A0 讀取中：寫頁名', { recent: undefined }, null, ''],
+    ['A1 讀不到', { recent: null }, null, '今天的課沒有讀到。'],
+  ])('%s', (_n, input, h1, sub) => {
+    const r = H(input as never);
+    expect(r.h1).toBe(h1);
+    expect(r.sub).toBe(sub);
+  });
+
+  it('A2 上課中：倒數下課、副行分校＋之後還有幾堂（不含這堂）', () => {
+    const r = H({
+      recent: [s(), s({ sessionId: 's2', startTime: '20:40', endTime: '21:30' })],
+      ctx: ctx({ now: at(19, 40) }),
+    });
+    expect(r.state).toBe('A2');
+    expect(r.h1).toBe('國二數學 A 班 上課中，還有 50 分下課。');
+    expect(r.sub).toBe('文山旗艦校 · 今天還有 1 堂');
+  });
+
+  it('A2 優先於 A3（同時有上課中與還沒開始）；只有這堂時副行只有分校', () => {
+    expect(H({ recent: [s()], ctx: ctx({ now: at(19) }) }).sub).toBe('文山旗艦校');
+  });
+
+  it('A3 還沒開始：「下一堂 {時} {班}，還有 {N 分}。」；N≥2 才寫今天還有 N 堂（含這堂）', () => {
+    const one = H({ recent: [s()], ctx: ctx({ now: at(17, 21) }) });
+    expect(one.state).toBe('A3');
+    expect(one.h1).toBe('下一堂 19:00 國二數學 A 班，還有 1 小時 39 分。');
+    expect(one.sub).toBe('文山旗艦校');
+    const two = H({
+      recent: [s(), s({ sessionId: 's2', startTime: '21:00', endTime: '22:00' })],
+      ctx: ctx({ now: at(17) }),
+    });
+    expect(two.sub).toBe('文山旗艦校 · 今天還有 2 堂');
+  });
+
+  it('A3 停課的那堂不算「今天還有」', () => {
+    const r = H({
+      recent: [s(), s({ sessionId: 's2', startTime: '21:00', status: 'cancelled' })],
+      ctx: ctx({ now: at(17) }),
+    });
+    expect(r.sub).toBe('文山旗艦校');
+  });
+
+  it('A4 都上完了：副行下一堂；剛好下課那一分算上完', () => {
+    const r = H({
+      recent: [s()],
+      upcoming: s({ eventDate: '2027-03-06', startTime: '10:00', className: '國三英文' }),
+      ctx: ctx({ now: at(20, 30) }),
+    });
+    expect(r.state).toBe('A4');
+    expect(r.h1).toBe('今天的課都上完了。');
+    expect(r.sub).toBe('下一堂 3/6（六） 10:00 國三英文。');
+    expect(H({ recent: [s()], upcoming: null, ctx: ctx({ now: at(21) }) }).sub).toBe('');
+  });
+
+  it("A5 今天沒課（下一堂只在 C12 講）；A5' 兩週內也沒有", () => {
+    expect(H({ upcoming: s({ eventDate: '2027-03-08' }) })).toEqual({
+      h1: '今天沒有課。',
+      sub: '',
+      state: 'A5',
+    });
+    expect(H({ upcoming: null }).h1).toBe('今天沒有課，兩週內也沒有你的課。');
+    // 下一週查失敗（undefined）不說「兩週內也沒有」
+    expect(H({ upcoming: undefined }).state).toBe('A5');
+  });
+
+  it('A6 今天的課交給別人代：h1 寫代課老師；副行逐堂，另有停課接在後面，再接下一堂', () => {
+    const r = H({
+      recent: [s({ startTime: '17:00', className: '國一自然', status: 'cancelled' })],
+      changes: [handedOut()],
+      upcoming: s({ eventDate: '2027-03-08', startTime: '19:00' }),
+    });
+    expect(r.state).toBe('A6');
+    expect(r.h1).toBe('今天的課交給游佩珊代。');
+    expect(r.sub).toBe(
+      '15:00 國三數學 A 班交給游佩珊代課；17:00 國一自然停課。 下一堂 3/8（一） 19:00 國二數學 A 班。',
+    );
+  });
+
+  it('A6 兩位以上：「今天的課交給別的老師代。」', () => {
+    const r = H({
+      changes: [handedOut(), handedOut({ id: 'h2', sessionId: 'sy', handedTo: '何靜宜' })],
+    });
+    expect(r.h1).toBe('今天的課交給別的老師代。');
+  });
+
+  it('A6 有我自己的課時不成立（交出去的只在清單）', () => {
+    expect(H({ recent: [s()], changes: [handedOut()], ctx: ctx({ now: at(17) }) }).state).toBe(
+      'A3',
+    );
+  });
+
+  it('A7 全部停課：同一原因一句；沒原因逐堂；原因不同逐堂帶原因', () => {
+    const a = s({ sessionId: 'a', startTime: '15:00', status: 'cancelled' });
+    const b = s({ sessionId: 'b', startTime: '19:00', status: 'cancelled', className: '國三英文' });
+    const reason = (id: string, r: string) => ch({ id: `c${id}`, sessionId: id, reason: r });
+    expect(H({ recent: [a, b], changes: [reason('a', '颱風'), reason('b', '颱風')] }).sub).toBe(
+      '今天的課停課：颱風。',
+    );
+    const none = H({ recent: [a, b], changes: [] });
+    expect(none.state).toBe('A7');
+    expect(none.h1).toBe('今天的課停了。');
+    expect(none.sub).toBe('15:00 國二數學 A 班停課；19:00 國三英文停課。');
+    expect(H({ recent: [a, b], changes: [reason('a', '老師請假'), reason('b', '颱風')] }).sub).toBe(
+      '15:00 國二數學 A 班停課：老師請假；19:00 國三英文停課：颱風。',
+    );
+  });
+
+  it('A7 異動讀不到時走「沒原因」那句', () => {
+    expect(H({ recent: [s({ status: 'cancelled' })], changes: null }).sub).toBe(
+      '19:00 國二數學 A 班停課。',
+    );
+  });
+
+  it("A7' 今天的課調走：h1 今天沒有課、副行「{原時} {班}調到 {日} {時}。」", () => {
+    const r = H({
+      changes: [
+        ch({
+          changeType: 'reschedule',
+          fromDate: TODAY,
+          fromStartTime: '19:00',
+          fromEndTime: '20:30',
+          sessionDate: '2027-03-08',
+          sessionStartTime: '18:00',
+        }),
+      ],
+    });
+    expect(r.state).toBe("A7'");
+    expect(r.h1).toBe('今天沒有課。');
+    expect(r.sub).toBe('19:00 國二數學 A 班調到 3/8（一） 18:00。');
+  });
+});
+
+describe('A8／A9 色面待辦', () => {
+  const ended = (date: string, id = date) =>
+    s({ sessionId: id, eventDate: date, startTime: '10:00', endTime: '11:00' });
+
+  it('A8 一天：「N 堂漏點名 · {日}」；多天寫「最早」並落在最早那天（含上週）', () => {
+    expect(todoLinks([ended(YESTERDAY)], new Map(), ctx())[0]).toMatchObject({
+      text: '1 堂漏點名 · 3/4（四）',
+      date: YESTERDAY,
+      state: 'A8',
+    });
+    const two = todoLinks([ended(YESTERDAY), ended(LAST_FRI)], new Map(), ctx({ retroDays: 0 }));
+    expect(two[0]).toMatchObject({ text: '2 堂漏點名 · 最早 2/26（五）', date: LAST_FRI });
+  });
+
+  it('A8 補登窗外、行政負責、設定讀不到、日到班、已點名都不算', () => {
+    expect(todoLinks([ended(LAST_FRI)], new Map(), ctx({ retroDays: 3 }))).toEqual([]);
+    expect(todoLinks([ended(YESTERDAY)], new Map(), ctx({ teacherLed: false }))).toEqual([]);
+    expect(todoLinks([ended(YESTERDAY)], new Map(), ctx({ teacherLed: null }))).toEqual([]);
+    const daily = s({ eventDate: YESTERDAY, attendanceMode: 'daily_checkin' });
+    expect(todoLinks([daily], new Map(), ctx())).toEqual([]);
+    const taken = s({ eventDate: YESTERDAY, takenAt: '2027-03-04T11:00:00Z' });
+    expect(todoLinks([taken], new Map(), ctx())).toEqual([]);
+  });
+
+  it('A8 補登窗邊界：剛好 N 天還在窗內、N+1 天出窗', () => {
+    expect(todoLinks([ended('2027-03-02')], new Map(), ctx({ retroDays: 3 }))).toHaveLength(1);
+    expect(todoLinks([ended('2027-03-01')], new Map(), ctx({ retroDays: 3 }))).toHaveLength(0);
+  });
+
+  it('A9 缺漏加總；多天寫最早；0 的不印', () => {
+    const map = new Map([
+      [YESTERDAY, 2],
+      [LAST_FRI, 1],
+      [TODAY, 0],
+    ]);
+    expect(todoLinks([], map, ctx())).toEqual([
+      { kind: 'book', text: '3 則聯絡簿沒寫 · 最早 2/26（五）', date: LAST_FRI, state: 'A9' },
+    ]);
+    expect(todoLinks([], new Map([[TODAY, 0]]), ctx())).toEqual([]);
+  });
+
+  it('A10 缺漏讀不到（null）不印 A9', () => {
+    expect(todoLinks([], null, ctx())).toEqual([]);
+  });
+});
+
+describe('B 週條', () => {
+  const c = ctx({ now: at(21) });
+  it('B1 N 堂；已上完沒點＝漏點名點、點過＝已點名、行政負責＝未點名、還沒上完不畫', () => {
+    expect(weekCell([s()], 0, c)).toMatchObject({ label: '1 堂', tone: 'overdue', state: 'B1' });
+    expect(weekCell([s({ takenAt: 'x' })], 0, c).tone).toBe('done');
+    expect(weekCell([s()], 0, ctx({ now: at(21), teacherLed: false })).tone).toBe('pending');
+    expect(weekCell([s()], 0, ctx({ now: at(12) })).tone).toBeNull();
+  });
+  it('B1 補登窗外的不畫點；漏點名優先於已點名', () => {
+    expect(weekCell([s({ eventDate: '2027-03-01' })], 0, c).tone).toBeNull();
+    expect(
+      weekCell(
+        [s({ takenAt: 'x' }), s({ sessionId: 's2', startTime: '10:00', endTime: '11:00' })],
+        0,
+        c,
+      ).tone,
+    ).toBe('overdue');
+  });
+  it('B2 沒課；B5 只有交出去的「請人代」；有我的課時照 B1、交出去的不算', () => {
+    expect(weekCell([], 0, c)).toMatchObject({ label: '沒課', srLabel: '沒有課', state: 'B2' });
+    expect(weekCell([], 2, c)).toMatchObject({
+      label: '請人代',
+      srLabel: '2 堂請人代課',
+      state: 'B5',
+    });
+    expect(weekCell([s()], 1, c).label).toBe('1 堂');
+  });
+  it('B13 整天停課：「停課」、不畫點', () => {
+    expect(weekCell([s({ status: 'cancelled' })], 0, c)).toMatchObject({
+      label: '停課',
+      tone: null,
+      state: 'B13',
+    });
+  });
+  it('B7 預覽：至多兩行、停課不列、超過寫另 N 堂', () => {
+    const list = ['08:00', '10:00', '13:00', '15:00'].map((t, i) =>
+      s({ sessionId: `p${i}`, startTime: t }),
+    );
+    const p = dayPreview([...list, s({ sessionId: 'x', startTime: '07:00', status: 'cancelled' })]);
+    expect(p.lines).toEqual([
+      { time: '08:00', name: '國二數學 A 班' },
+      { time: '10:00', name: '國二數學 A 班' },
+    ]);
+    expect(p.more).toBe(2);
+  });
+  it('點名點：日到班、停課沒有點', () => {
+    expect(attendanceToneOf(s({ attendanceMode: 'daily_checkin' }), c)).toBeNull();
+    expect(attendanceToneOf(s({ status: 'cancelled' }), c)).toBeNull();
+  });
+});
+
+describe('C 卡片', () => {
+  const daily = (over: Partial<EventSessionSummary> = {}) =>
+    s({ attendanceMode: 'daily_checkin', ...over });
+
+  it('C1 開始前超過 15 分：「{N 分}後開始」；接下來那堂只寫「還沒開始」；隨堂沒有出勤句與點名鈕', () => {
+    const v = card({ session: s(), ctx: ctx({ now: at(18, 44) }) });
+    expect(v.state).toBe('C1');
+    expect(v.stateText).toBe('16 分後開始');
+    expect(v.att).toBeNull();
+    expect(v.actions.map((a) => a.label)).toEqual(['寫日誌']);
+    expect(card({ session: s(), isNext: true, ctx: ctx({ now: at(18, 44) }) }).stateText).toBe(
+      '還沒開始',
+    );
+  });
+
+  it(`C1b 開始前 ${ROLL_CALL_LEAD_MIN} 分內：「還沒點名」＋主鈕「開始點名」（16 分沒有、15 分有）`, () => {
+    const v = card({ session: s(), ctx: ctx({ now: at(18, 45) }) });
+    expect(v.state).toBe('C1b');
+    expect(v.stateText).toBe('15 分後開始');
+    expect(v.att).toMatchObject({ text: '還沒點名' });
+    expect(v.actions[0]).toEqual({ kind: 'roll', label: '開始點名', primary: true });
+  });
+
+  it('C2 上課中：「上課中 · 還有 {N 分}下課」、接下來那堂只寫「上課中」；沒點主鈕開始點名', () => {
+    const v = card({ session: s(), ctx: ctx({ now: at(19, 40) }) });
+    expect(v.state).toBe('C2');
+    expect(v.stateText).toBe('上課中 · 還有 50 分下課');
+    expect(v.actions[0]).toMatchObject({ label: '開始點名', primary: true });
+    expect(card({ session: s(), isNext: true, ctx: ctx({ now: at(19) }) }).stateText).toBe(
+      '上課中',
+    );
+  });
+
+  it('C2 已點：「已點名」＋到假缺、鈕「修改點名」（白框）', () => {
+    const v = card({
+      session: s({ takenAt: 'x', presentCount: 7, onLeaveCount: 1, absentCount: 1 }),
+      ctx: ctx({ now: at(19, 30) }),
+    });
+    expect(v.att).toEqual({
+      tone: 'done',
+      text: '已點名',
+      counts: { present: 7, leave: 1, absent: 1 },
+    });
+    expect(v.actions[0]).toMatchObject({ label: '修改點名', primary: false });
+  });
+
+  it('C2 日到班：到班名單是主鈕；出勤句同 C1', () => {
+    const v = card({
+      session: daily({ checkedInCount: 5, onLeaveCount: 1 }),
+      ctx: ctx({ now: at(19, 30) }),
+    });
+    expect(v.att?.text).toBe('已掃碼到班 5／9 · 還沒到 3 · 請假 1');
+    expect(v.actions[0]).toMatchObject({ label: '到班名單', primary: true });
+  });
+
+  it('C3 已上完沒點、窗內：「漏點名，還來得及補」＋主鈕「補點名」', () => {
+    const v = card({ session: s({ eventDate: YESTERDAY }) });
+    expect(v.state).toBe('C3');
+    expect(v.stateText).toBe('已上完');
+    expect(v.att?.text).toBe('漏點名，還來得及補');
+    expect(v.actions[0]).toMatchObject({ label: '補點名', primary: true });
+  });
+
+  it('C3 窗外：「點名已截止（超過 N 天，要改請找行政）」、沒有點名鈕', () => {
+    const v = card({ session: s({ eventDate: '2027-03-01' }) });
+    expect(v.att?.text).toBe('點名已截止（超過 3 天，要改請找行政）');
+    expect(v.actions.some((a) => a.kind === 'roll')).toBe(false);
+  });
+
+  it('C3 窗外已點也不給修改點名', () => {
+    const v = card({ session: s({ eventDate: '2027-03-01', takenAt: 'x' }) });
+    expect(v.actions.some((a) => a.kind === 'roll')).toBe(false);
+  });
+
+  it('C3 日到班：過去「到班 a／n」、白框到班名單', () => {
+    const v = card({ session: daily({ eventDate: YESTERDAY, checkedInCount: 8 }) });
+    expect(v.att?.text).toBe('到班 8／9');
+    expect(v.actions[0]).toMatchObject({ label: '到班名單', primary: false });
+  });
+
+  it('C1 日到班今天：沒人到「還沒有人掃碼到班（0／n）」', () => {
+    expect(arrivalLine(daily({ checkedInCount: 0 }), TODAY)).toBe('還沒有人掃碼到班（0／9）');
+  });
+
+  it('C4 別天還沒到：「還沒開始」、不印出勤句（D24）、只有寫日誌；聯絡簿模式沒有鈕', () => {
+    const v = card({ session: daily({ eventDate: '2027-03-08' }) });
+    expect(v.state).toBe('C4');
+    expect(v.stateText).toBe('還沒開始');
+    expect(v.att).toBeNull();
+    expect(v.actions.map((a) => a.label)).toEqual(['寫日誌']);
+    expect(
+      card({ session: s({ eventDate: '2027-03-08', usesContactBook: true }) }).actions,
+    ).toEqual([]);
+  });
+
+  it('C5 行政負責：上完沒點「未點名」、已點「已點名」、還沒上空；今天已開始與過去「看名單」', () => {
+    const admin = ctx({ teacherLed: false });
+    const past = card({ session: s({ eventDate: YESTERDAY }), ctx: admin });
+    expect(past.state).toBe('C5');
+    expect(past.att).toMatchObject({ tone: 'pending', text: '未點名' });
+    expect(past.actions[0]).toEqual({ kind: 'roll-view', label: '看名單', primary: false });
+    const before = card({ session: s(), ctx: { ...admin, now: at(18, 50) } });
+    expect(before.att).toBeNull();
+    expect(before.actions.some((a) => a.kind === 'roll-view')).toBe(false);
+  });
+
+  it('E3 設定讀不到＝照行政負責：不寫漏點名、不給點名鈕', () => {
+    const v = card({ session: s({ eventDate: YESTERDAY }), ctx: ctx({ teacherLed: null }) });
+    expect(v.att?.text).toBe('未點名');
+    expect(v.actions.some((a) => a.kind === 'roll')).toBe(false);
+  });
+
+  it('C6 停課：「已停課」、無鈕無出勤句、標籤帶原因', () => {
+    const v = card({
+      session: s({ status: 'cancelled' }),
+      changes: [ch({ reason: '何老師臨時有事' })],
+    });
+    expect(v).toMatchObject({ state: 'C6', stateText: '已停課', att: null, actions: [] });
+    expect(v.tags).toEqual(['停課 · 何老師臨時有事']);
+  });
+
+  it('沒有出勤事件：只留寫日誌／寫聯絡簿', () => {
+    const v = card({ session: s({ eventId: null, eventDate: YESTERDAY }) });
+    expect(v.actions.map((a) => a.kind)).toEqual(['log']);
+  });
+});
+
+describe('C7 標籤', () => {
+  const tags = (session: EventSessionSummary, changes: TeacherSessionChange[] | null) =>
+    card({ session, changes }).tags;
+
+  it('C7a 代課：讀 in 那列最新的原老師；讀不到只寫「代課」', () => {
+    const sub = s({ isSubstitute: true });
+    const inRow = (id: string, name: string, at: string) =>
+      ch({
+        id,
         changeType: 'substitute',
-        summary: '代課：王 → 李',
+        substituteDirection: 'in',
+        originalTeacherName: name,
+        createdAt: at,
+      });
+    expect(
+      tags(sub, [
+        inRow('a', '舊名', '2027-03-01T00:00:00Z'),
+        inRow('b', '何靜宜', '2027-03-02T00:00:00Z'),
+      ]),
+    ).toEqual(['代課 · 代何靜宜']);
+    expect(tags(sub, null)).toEqual(['代課']);
+    expect(tags(sub, [])).toEqual(['代課']);
+  });
+
+  it('C7b 調課：「調課 · 從 {M/D} 移來」；C7c 改時間：「改時間 · 原 {起訖}」', () => {
+    expect(tags(s(), [ch({ changeType: 'reschedule', fromDate: '2027-03-03' })])).toEqual([
+      '調課 · 從 3/3 移來',
+    ]);
+    expect(
+      tags(s(), [ch({ changeType: 'time_change', fromStartTime: '18:00', fromEndTime: '19:30' })]),
+    ).toEqual(['改時間 · 原 18:00–19:30']);
+  });
+
+  it('C7d 補課：「補課 · 補 {M/D}」、讀不到只寫補課；C7e 恢復上課不加；C7g 小考 ×N', () => {
+    expect(tags(s(), [ch({ changeType: 'makeup', makeupForDate: '2027-03-03' })])).toEqual([
+      '補課 · 補 3/3',
+    ]);
+    expect(tags(s(), [ch({ changeType: 'makeup' })])).toEqual(['補課']);
+    expect(tags(s(), [ch({ changeType: 'uncancel' })])).toEqual([]);
+    expect(tags(s({ examCount: 1 }), [])).toEqual(['小考']);
+    expect(tags(s({ examCount: 2 }), [])).toEqual(['小考 ×2']);
+  });
+
+  it('C7f 停課原因：同一堂多筆以最後一筆為準（#2749）', () => {
+    const list = [
+      ch({ id: 'a', reason: '舊', createdAt: '2027-03-01T00:00:00Z' }),
+      ch({ id: 'b', reason: '新', createdAt: '2027-03-02T00:00:00Z' }),
+    ];
+    expect(cancelReason(list, 's1')).toBe('新');
+    expect(cancelReason([...list].reverse(), 's1')).toBe('新');
+  });
+});
+
+describe('C8／C9 待辦句與寫入鈕', () => {
+  const book = s({ usesContactBook: true, eventDate: YESTERDAY });
+
+  it('C8a 聯絡簿已上完還有人沒寫：「聯絡簿還有 N 位還沒寫」＋鈕「寫聯絡簿（還差 N）」', () => {
+    const v = card({ session: book, missing: 2 });
+    expect(v.todos).toEqual(['聯絡簿還有 2 位還沒寫']);
+    expect(v.actions.at(-1)).toEqual({ kind: 'book', label: '寫聯絡簿（還差 2）', primary: false });
+  });
+
+  it('C8a 還沒上完不寫（/missing 不濾還沒上完的）', () => {
+    const v = card({
+      session: s({ usesContactBook: true }),
+      missing: 2,
+      ctx: ctx({ now: at(19) }),
+    });
+    expect(v.todos).toEqual([]);
+    expect(v.actions.at(-1)?.label).toBe('寫聯絡簿');
+  });
+
+  it('C8b 缺漏讀不到：不寫、鈕「寫聯絡簿」', () => {
+    const v = card({ session: book, missing: null });
+    expect(v.todos).toEqual([]);
+    expect(v.actions.at(-1)?.label).toBe('寫聯絡簿');
+  });
+
+  it('C8c 成績未登錄', () => {
+    expect(card({ session: book, examTodos: ['第四次小考'] }).todos).toEqual([
+      '第四次小考成績未登錄',
+    ]);
+  });
+
+  it('C9a 日誌沒寫；C9b 寫了沒發布；C9c 已發布不寫、鈕「改日誌」；C9d 讀不到不寫、鈕「寫日誌」', () => {
+    const past = s({ eventDate: YESTERDAY });
+    expect(card({ session: past, log: null }).todos).toEqual(['日誌沒寫']);
+    const draft = card({ session: past, log: { published: false } });
+    expect(draft.todos).toEqual(['日誌寫了，還沒發布']);
+    expect(draft.actions.at(-1)?.label).toBe('改日誌');
+    const done = card({ session: past, log: { published: true } });
+    expect(done.todos).toEqual([]);
+    expect(done.actions.at(-1)?.label).toBe('改日誌');
+    const unknown = card({ session: past, log: undefined });
+    expect(unknown.todos).toEqual([]);
+    expect(unknown.actions.at(-1)?.label).toBe('寫日誌');
+  });
+
+  it('C9a 還沒上完不寫「日誌沒寫」，但給寫日誌（老師會先寫作業）', () => {
+    const v = card({ session: s({ eventDate: '2027-03-08' }), log: null });
+    expect(v.todos).toEqual([]);
+    expect(v.actions.map((a) => a.label)).toEqual(['寫日誌']);
+  });
+
+  it('代課進來的堂照樣給寫入鈕（前置 ①②）', () => {
+    expect(
+      card({ session: { ...book, isSubstitute: true } }).actions.some((a) => a.kind === 'book'),
+    ).toBe(true);
+  });
+});
+
+describe('C11／C11b 交出去、調走的那堂', () => {
+  it('C11：out 且帶 handedTo 的那列；原因接在後面', () => {
+    const rows = asideRows([handedOut({ reason: '病假' })], TODAY);
+    expect(rows).toEqual([
+      expect.objectContaining({
+        kind: 'handed',
+        time: '15:00–16:30',
+        className: '國三數學 A 班',
+        line: '交給游佩珊代課 · 病假',
       }),
     ]);
-    expect(items.map((i) => i.id)).toEqual(['early', 'late']);
-    expect(items[0]).toMatchObject({ label: '代課', text: '10/12 國三數學 · 代課：王 → 李' });
-    expect(items[1].text).toBe('10/14 國三數學');
   });
 
-  it('沒有課堂日期的列沒地方可跳，丟掉', () => {
-    expect(changeItems([entry({ sessionDate: null })])).toEqual([]);
+  it('C11：A→B→C 舊的那列（沒有 handedTo）不列、別天不列、異動讀不到不列', () => {
+    expect(asideRows([handedOut({ handedTo: null })], TODAY)).toEqual([]);
+    expect(asideRows([handedOut()], YESTERDAY)).toEqual([]);
+    expect(asideRows(null, TODAY)).toEqual([]);
+  });
+
+  it('C11b：原日期那天一列「調到 {日} {時}」、點了換到新日期；只取最新那筆調課', () => {
+    const older = ch({
+      id: 'r1',
+      changeType: 'reschedule',
+      fromDate: TODAY,
+      fromStartTime: '19:00',
+      fromEndTime: '20:30',
+      sessionDate: '2027-03-08',
+      sessionStartTime: '18:00',
+      createdAt: '2027-03-01T00:00:00Z',
+    });
+    const rows = asideRows([older], TODAY);
+    expect(rows[0]).toMatchObject({
+      kind: 'moved',
+      time: '19:00–20:30',
+      line: '調到 3/8（一） 18:00',
+      target: '2027-03-08',
+    });
+    // 後來又從 3/6 調回別天：3/5 那筆不是最新，不列
+    const newer = ch({
+      ...older,
+      id: 'r2',
+      fromDate: '2027-03-06',
+      createdAt: '2027-03-02T00:00:00Z',
+    });
+    expect(asideRows([older, newer], TODAY)).toEqual([]);
+  });
+
+  it('C11b：改時間（同一天）不列；交出去的那堂不當我的', () => {
+    expect(
+      asideRows([ch({ changeType: 'reschedule', fromDate: TODAY, sessionDate: TODAY })], TODAY),
+    ).toEqual([]);
+    const moved = ch({
+      sessionId: 'sx',
+      changeType: 'reschedule',
+      fromDate: TODAY,
+      sessionDate: '2027-03-08',
+    });
+    expect(asideRows([moved, handedOut({ sessionDate: '2027-03-08' })], TODAY)).toEqual([]);
   });
 });
 
-/** 台北 2027-03-05 的某個時分秒 → 牆上時鐘（Taipei＝UTC+8，所以 UTC 少 8 小時） */
-const at = (hhmmss: string, date = '2027-03-05') => {
-  const [h, m, sec = 0] = hhmmss.split(':').map(Number);
-  return taipeiWallClock(Date.parse(`${date}T00:00:00Z`) + ((h - 8) * 3600 + m * 60 + sec) * 1000);
-};
+describe('D 這週你的課務異動', () => {
+  const W = ['2027-03-01', '2027-03-07'] as const;
+  const rows = (list: TeacherSessionChange[]) =>
+    changeRows(list, ...W).map((r) => `${r.label}｜${r.text}`);
 
-describe('taipeiWallClock（與瀏覽器時區無關；TZ=UTC／洛杉磯各跑過一次）', () => {
-  it('15:59Z 是台北當天 23:59，16:00Z 是隔天 00:00（日界線）', () => {
-    const before = taipeiWallClock(Date.parse('2027-03-05T15:59:00Z'));
-    expect([before.getFullYear(), before.getMonth(), before.getDate()]).toEqual([2027, 2, 5]);
-    expect([before.getHours(), before.getMinutes()]).toEqual([23, 59]);
-    const after = taipeiWallClock(Date.parse('2027-03-05T16:00:00Z'));
-    expect([after.getFullYear(), after.getMonth(), after.getDate()]).toEqual([2027, 2, 6]);
-    expect([after.getHours(), after.getMinutes()]).toEqual([0, 0]);
-  });
-});
+  it.each<[string, Partial<TeacherSessionChange>, string]>([
+    [
+      'D1 停課',
+      { changeType: 'cancellation', reason: '颱風' },
+      '停課｜3/5 19:00 國二數學 A 班 · 颱風',
+    ],
+    ['D2 恢復上課', { changeType: 'uncancel' }, '恢復上課｜3/5 19:00 國二數學 A 班'],
+    [
+      'D3 代課（我代別人）',
+      { changeType: 'substitute', substituteDirection: 'in', originalTeacherName: '何靜宜' },
+      '代課｜3/5 19:00 國二數學 A 班 · 代何靜宜',
+    ],
+    [
+      'D4 交出去',
+      { changeType: 'substitute', substituteDirection: 'out', handedTo: '游佩珊' },
+      '請人代課｜3/5 19:00 國二數學 A 班 · 游佩珊',
+    ],
+    [
+      'D5 調課',
+      { changeType: 'reschedule', fromDate: '2027-03-03' },
+      '調課｜國二數學 A 班 從 3/3 移到 3/5 19:00',
+    ],
+    [
+      'D6 改時間',
+      { changeType: 'time_change', fromStartTime: '18:00', fromEndTime: '19:30' },
+      '改時間｜3/5 國二數學 A 班 · 18:00–19:30 → 19:00–20:30',
+    ],
+    [
+      'D7 補課',
+      { changeType: 'makeup', makeupForDate: '2027-02-26' },
+      '補課｜3/5 19:00 國二數學 A 班 · 補 2/26',
+    ],
+    ['D8 加開', { changeType: 'creation' }, '加開｜3/5 19:00 國二數學 A 班'],
+  ])('%s', (_n, over, text) => expect(rows([ch(over)])).toEqual([text]));
 
-describe('sessionStateText（#1314 TS-B 狀態字）', () => {
-  const cls = session({ eventDate: '2027-03-05', startTime: '17:00', endTime: '18:30' });
-
-  it('開始前：N 分後開始（分鐘進位，最後半分鐘不寫 0）', () => {
-    expect(sessionStateText(cls, at('16:40'))).toBe('20 分後開始');
-    expect(sessionStateText(cls, at('16:59', '2027-03-05'))).toBe('1 分後開始');
-    expect(sessionStateText(cls, at('16:59:30'))).toBe('1 分後開始');
-    expect(sessionStateText(cls, at('16:59:59'))).toBe('1 分後開始');
-    // 60 分以上改寫小時（#2621 C-33）；色面已在倒數的那堂卡上不再重複
-    expect(sessionStateText(cls, at('15:21'))).toBe('1 小時 39 分後開始');
-    expect(sessionStateText(cls, at('16:00'))).toBe('1 小時後開始');
-    expect(sessionStateText(cls, at('16:40'), true)).toBe('還沒開始');
-    expect(sessionStateText(cls, at('17:10'), true)).toBe('上課中');
-  });
-
-  it('剛好開始那一刻算上課中（門檻 ±1 秒）', () => {
-    expect(sessionStateText(cls, at('17:00'))).toBe('上課中 · 還有 1 小時 30 分下課');
-    expect(sessionStateText(cls, at('17:00:01'))).toBe('上課中 · 還有 1 小時 30 分下課');
-  });
-
-  it('上課中：還有 N 分下課；剛好下課那一刻就是已上完（門檻 ±1 秒）', () => {
-    expect(sessionStateText(cls, at('18:29'))).toBe('上課中 · 還有 1 分下課');
-    expect(sessionStateText(cls, at('18:29:59'))).toBe('上課中 · 還有 1 分下課');
-    expect(sessionStateText(cls, at('18:30'))).toBe('已上完');
-    expect(sessionStateText(cls, at('18:30:01'))).toBe('已上完');
-  });
-
-  it('別天的課沒有倒數：未來「還沒開始」、過去「已上完」', () => {
-    expect(sessionStateText({ ...cls, eventDate: '2027-03-06' }, at('12:00'))).toBe('還沒開始');
-    expect(sessionStateText({ ...cls, eventDate: '2027-03-04' }, at('12:00'))).toBe('已上完');
+  it('同班別位老師之間（方向 null）不列；交出去沒有 handedTo 的舊列不列', () => {
+    expect(rows([ch({ changeType: 'substitute' })])).toEqual([]);
+    expect(rows([ch({ changeType: 'substitute', substituteDirection: 'out' })])).toEqual([]);
   });
 
-  it('停課永遠說已停課（即使已過去；不誣賴成「已上完」）', () => {
-    expect(sessionStateText({ ...cls, status: 'cancelled' }, at('12:00'))).toBe('已停課');
-    expect(sessionStateText({ ...cls, status: 'cancelled' }, at('20:00'))).toBe('已停課');
-  });
-
-  it('沒有起訖時間：當天不說（null），隔天起說已上完', () => {
-    const none = { ...cls, startTime: null, endTime: null };
-    expect(sessionStateText(none, at('12:00'))).toBeNull();
-    expect(sessionStateText({ ...none, eventDate: '2027-03-04' }, at('00:00'))).toBe('已上完');
-  });
-
-  it('日界線：台北 23:59 還是當天、00:00 就是隔天（今天的課變成已上完）', () => {
-    expect(sessionStateText(cls, at('23:59'))).toBe('已上完');
-    expect(sessionStateText({ ...cls, eventDate: '2027-03-06' }, at('23:59'))).toBe('還沒開始');
-    expect(sessionStateText({ ...cls, eventDate: '2027-03-06' }, at('00:00', '2027-03-06'))).toBe(
-      '17 小時後開始',
+  it('調出這週（新日期在週外、原日期在週內）也列；點了換到新日期；依日期排', () => {
+    const out = changeRows(
+      [
+        ch({ id: 'b', changeType: 'cancellation', sessionDate: '2027-03-02' }),
+        ch({
+          id: 'a',
+          changeType: 'reschedule',
+          fromDate: '2027-03-04',
+          sessionDate: '2027-03-08',
+        }),
+      ],
+      ...W,
     );
+    expect(out.map((r) => r.date)).toEqual(['2027-03-02', '2027-03-08']);
+  });
+
+  it('週外的不列', () => {
+    expect(rows([ch({ sessionDate: '2027-03-09' })])).toEqual([]);
   });
 });
 
-describe('日到班的課（#1314 TS3）', () => {
-  const daily = (over: Partial<EventSessionSummary> = {}) =>
-    session({ attendanceMode: 'daily_checkin', checkedInCount: 0, ...over });
-
-  it('上完了沒點名也不是「漏點名」—— 日到班沒有逐堂點名', () => {
-    const now = new Date('2026-09-01T08:00:00');
-    expect(attendanceTone(daily(), now)).toBe('done');
-    expect(attendanceTone(session({}), now)).toBe('overdue');
-  });
-
-  it('還沒上完 → pending；停課仍是 inactive', () => {
-    const now = new Date('2026-08-31T08:00:00');
-    expect(attendanceTone(daily(), now)).toBe('pending');
-    expect(attendanceTone(daily({ status: 'cancelled' }), now)).toBe('inactive');
-  });
-
-  it('橘帶「待點名」與週條的點不算日到班的課', () => {
-    const now = new Date('2026-09-01T08:00:00');
-    expect(weekAnchor([daily(), session({})], now).overdue).toBe(1);
-    // #2681：日到班的堂不點名，週條不給點（原本給「done」綠點，跟點完名同一顆）
-    expect(daySummary([daily()], now, true)).toEqual({ count: 1, tone: null });
-  });
-
-  it('isDailyCheckin 只看後端給的模式', () => {
-    expect(isDailyCheckin(daily())).toBe(true);
-    expect(isDailyCheckin(session({}))).toBe(false);
-  });
-
-  it('arrivalLine：今天沒人到「還沒有人掃碼到班」，有人到寫已到與還沒到；過去只有到班數；不印模式名（#2621 C-33）', () => {
-    const s = daily({ enrolledCount: 26, checkedInCount: 21, onLeaveCount: 1 });
-    expect(arrivalLine(s, '2026-08-31')).toBe('已掃碼到班 21／26 · 還沒到 4 · 請假 1');
-    expect(arrivalLine(s, '2026-09-01')).toBe('到班 21／26');
-    expect(arrivalLine(s, '2026-08-30')).toBe('掃碼就算到');
-    expect(arrivalLine(daily({ enrolledCount: 8, checkedInCount: 0 }), '2026-08-31')).toBe(
-      '還沒有人掃碼到班（0／8）',
-    );
-    // 沒人請假就不印「請假 0」
-    expect(arrivalLine(daily({ enrolledCount: 3, checkedInCount: 1 }), '2026-08-31')).toBe(
-      '已掃碼到班 1／3 · 還沒到 2',
-    );
-  });
-
-  it('formatMinutes：59 分仍寫分、60 起寫小時、整點不拖「0 分」', () => {
-    expect([1, 59, 60, 99, 120].map(formatMinutes)).toEqual([
-      '1 分',
-      '59 分',
-      '1 小時',
-      '1 小時 39 分',
-      '2 小時',
-    ]);
-  });
-});
-
-describe('dayPreview（桌機週條每格預覽，#2621 C-17）', () => {
-  const s = (name: string, start: string | null, status = 'scheduled') =>
-    ({ className: name, startTime: start, status }) as never;
-
-  it('依開始時間排、最多兩堂、其餘算「另 N 堂」；停課不列也不算', () => {
-    const r = dayPreview([
-      s('C', '19:00:00'),
-      s('A', '16:00:00'),
-      s('X', '15:00:00', 'cancelled'),
-      s('B', '17:30:00'),
-    ]);
-    expect(r.lines).toEqual([
-      { time: '16:00', name: 'A' },
-      { time: '17:30', name: 'B' },
-    ]);
-    expect(r.more).toBe(1);
-  });
-
-  it('兩堂剛好不出現「另」；沒課是空', () => {
-    expect(dayPreview([s('A', '16:00'), s('B', '17:00')]).more).toBe(0);
-    expect(dayPreview([])).toEqual({ lines: [], more: 0 });
+describe('下一堂', () => {
+  it('upcomingIn：今天之後第一堂沒停課的；C12 標題', () => {
+    const list = [
+      s({ sessionId: 'a', eventDate: '2027-03-08', startTime: '19:00' }),
+      s({ sessionId: 'b', eventDate: '2027-03-06', startTime: '10:00', status: 'cancelled' }),
+      s({ sessionId: 'c', eventDate: '2027-03-08', startTime: '09:00' }),
+      s({ sessionId: 'd', eventDate: TODAY, startTime: '23:00' }),
+    ];
+    expect(upcomingIn(list, TODAY)?.sessionId).toBe('c');
+    expect(upcomingCardTitle('2027-03-08')).toBe('下一堂 · 3/8（一）');
   });
 });

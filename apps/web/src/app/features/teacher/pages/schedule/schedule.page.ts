@@ -237,17 +237,28 @@ export class SchedulePage implements OnInit {
       const mine = (shown ?? []).filter((s) => s.eventDate === dateStr);
       const handed = asideRows(changes, dateStr).filter((r) => r.kind === 'handed').length;
       const [, m, d] = dateStr.split('-').map(Number);
+      const isToday = dateStr === this.today();
+      const cell = weekCell(mine, handed, this.ctx());
+      const missing = this.summaryOn(dateStr) ?? 0;
       return {
         dateStr,
         label: weekdayLabel(dateStr),
         /** 桌機每格 M/D；手機只有 1 號寫 M/D（B6） */
         md: `${m}/${d}`,
         shortDate: d === 1 ? `${m}/${d}` : `${d}`,
-        isToday: dateStr === this.today(),
+        isToday,
         isSelected: dateStr === this.selectedDate(),
-        cell: weekCell(mine, handed, this.ctx()),
-        missing: this.summaryOn(dateStr) ?? 0,
+        cell,
+        missing,
         preview: dayPreview(mine),
+        /** 讀屏（T8）：「週五 12/4（今天） 2 堂 2 則聯絡簿沒寫」 */
+        ariaLabel: [
+          `${weekdayLabel(dateStr)} ${m}/${d}${isToday ? '（今天）' : ''}`,
+          cell.srLabel,
+          missing > 0 ? `${missing} 則聯絡簿沒寫` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
       };
     });
   });
