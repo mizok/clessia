@@ -73,7 +73,7 @@ LINE OAuth 是**整頁離開再整頁回來**（導去 LINE → 授權 → 導�
 
 1. QR／複製文字給的是 web 落點頁 `/join?t=<token>`（API `scripts/login-link.util.ts` 的 `loginLinkLandingUrl`，`login-links/mint.ts` 兩個版本與 CLI 都換），不再是 Better Auth 的 verify。
 2. 一般瀏覽器：`joinRedirectGuard` 在路由啟用前就 `location.assign` 到 verify（web 用 `environment.apiUrl` 自組，`join.util.ts` 的 `verifyUrlFor`），使用者看不到落點頁。
-3. LINE 內建瀏覽器：**不兌換**，只畫「請用手機的瀏覽器打開這個連結，才能綁定。」＋「用瀏覽器開啟」（同網址加 LINE 官方的 `openExternalBrowser=1`）。手機預設瀏覽器打開後才兌換、才綁定；綁定時 LINE 跳 App 自動登入再回瀏覽器，不用帳密與驗證碼。
+3. LINE 內建瀏覽器：**不兌換**，殼層上蓋一張對話框式的卡「即將轉至系統瀏覽器」＋一句說明＋「繼續」（同網址加 LINE 官方的 `openExternalBrowser=1`）；不是一頁、不進手機分頁列（擁有者 12-04）。手機預設瀏覽器打開後才兌換、才綁定；綁定時 LINE 跳 App 自動登入再回瀏覽器，不用帳密與驗證碼。
 4. 綁定頁拿掉 LINE 內建瀏覽器那半的 inline，只剩 iOS 主畫面 App 走 `linkLineInline`。
 
 **token 處理**：落點頁只帶 token、不帶整條 verify 網址（帶整條＝開放重導；網域與 callbackURL 由 web 自己決定，callbackURL 同 API `loginLinkCallbackUrl`：同源 `/link-line`）。落點頁不打 API、不進 storage、不 log；網址進瀏覽紀錄沒關係（原本 verify 網址也在）。兩半由 API `login-link.util.spec.ts`（抽 token）與 web `join.spec.ts`（組回 verify）用同一個 token 字串守。

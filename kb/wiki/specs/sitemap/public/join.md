@@ -1,6 +1,6 @@
 ---
-title: 登入連結（/join）
-summary: /join 是一次性登入連結的落點（QR 指這裡，不指 verify）：一般瀏覽器在路由啟用前就導去兌換、看不到這頁；LINE 內建瀏覽器不兌換，只說「請用手機的瀏覽器打開」＋「用瀏覽器開啟」。
+title: 轉到瀏覽器（/join）
+summary: /join 是一次性登入連結的落點（QR 指這裡，不指 verify）：一般瀏覽器立刻導去兌換、看不到；LINE 內建瀏覽器不兌換，殼層上蓋一張「即將轉至系統瀏覽器」＋「繼續」的卡（不是一頁、不進分頁列）。
 category: spec
 status: developing
 tags: [sitemap, public]
@@ -8,7 +8,7 @@ created: 2026-12-04
 updated: 2026-12-04
 ---
 
-# 登入連結
+# 轉到瀏覽器
 
 <!-- generated:route-facts start —— 這一段由 tools/sitemap 生成，不要手改 -->
 
@@ -34,18 +34,23 @@ updated: 2026-12-04
 | LINE 內建瀏覽器（UA 帶 ` Line/`）                        | **不兌換**，畫下面的畫面                                                                                                                                  |
 | 沒有 t                                                   | 不兌換，一句「這個連結不完整，請向補習班再要一次。」                                                                                                      |
 
-## 畫面區塊（LINE 內建瀏覽器）
+## 畫面（LINE 內建瀏覽器）：蓋在殼層上的卡，不是一頁（擁有者 12-04）
 
-- 標題 `請用手機的瀏覽器打開`
-- 內文 `請用手機的瀏覽器打開這個連結，才能綁定。`
-- 主鈕（連結）`用瀏覽器開啟`：href＝目前網址加 `openExternalBrowser=1`（LINE 官方參數，改用手機預設瀏覽器開）。
-  在那邊打開 → 一般瀏覽器那一列 → 兌換 → `/link-line` 綁 LINE 時 LINE 跳 App 自動登入再回瀏覽器，不用帳密與驗證碼
+- 殼層照舊（手機停在品牌面、桌機左品牌右白面），整個畫面蓋一層半透明遮罩，正中一張白卡（`role="dialog"`、`aria-modal`）：
+  - 標題 `即將轉至系統瀏覽器`
+  - 說明 `在 LINE 裡沒辦法綁定，接下來會用手機的瀏覽器打開這個連結。`
+  - 主鈕（連結）`繼續`：href＝目前網址加 `openExternalBrowser=1`（LINE 官方參數，改用手機預設瀏覽器開）。
+    在那邊打開 → 一般瀏覽器那一列 → 兌換 → 落在 `/link-line` 綁定
+- **沒有關閉鈕**：在 LINE 裡唯一能做的事就是到系統瀏覽器開
+- **不進分頁列**：手機殼層平常會把「不在入口裡的頁」插進分頁列（綁定、選擇身分），`/join` 例外 —— 分頁列只有「登入、試聽申請、我要報名」。
+  手機停在品牌面時白面原本是 `inert`，`/join` 不 inert（卡在白面的 router-outlet 裡，inert 會按不到）
+- 缺 t：同一張卡，標題 `連結不完整`、說明 `這個連結不完整，請向補習班再要一次。`，沒有鈕
 
 ## 互動元素
 
 | 元素（畫面上的字） | 類型         | 出現條件              | 按了之後                                                    |
 | ------------------ | ------------ | --------------------- | ----------------------------------------------------------- |
-| 用瀏覽器開啟       | 連結（主鈕） | LINE 內建瀏覽器、有 t | 同網址加 `openExternalBrowser=1`，LINE 改用手機預設瀏覽器開 |
+| 繼續               | 連結（主鈕） | LINE 內建瀏覽器、有 t | 同網址加 `openExternalBrowser=1`，LINE 改用手機預設瀏覽器開 |
 
 ## token 不外流
 
@@ -54,6 +59,8 @@ updated: 2026-12-04
 
 ## 驗證紀錄
 
-- `join.spec.ts`：一般 UA 立刻 assign verify（token 原樣、callbackURL＝同源 /link-line）；LINE UA 不導航、鈕帶 `openExternalBrowser=1` 且保留 t；缺 t 不導航；不碰 storage
+- `join.spec.ts`：一般 UA 立刻 assign verify（token 原樣、callbackURL＝同源 /link-line）；LINE UA 不導航、卡標題「即將轉至系統瀏覽器」、鈕「繼續」帶 `openExternalBrowser=1` 且保留 t；缺 t 不導航；不碰 storage
+- `public-shell.component.spec.ts`：手機 `/join` 分頁列只有三個、停在品牌面、白面不 inert
+- 12-04 本機 4219 以 LINE UA 截圖（手機 390、桌機 1280）：卡置中、分頁列三個、繼續 href 帶參數
 - API `login-link.util.spec.ts`：產出的網址指 `/join?t=`、token 原樣（兩邊同一個 token 字串）
 - **實機未驗**：LINE 的 `openExternalBrowser=1` 與綁定全程要上線後擁有者實機測
