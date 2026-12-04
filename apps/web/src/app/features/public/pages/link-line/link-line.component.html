@@ -28,33 +28,26 @@
         }
       </button>
     } @else if (provider === 'google') {
-      @if (inLineApp) {
-        <!-- 跟 /join 在 LINE 裡同一句（連結現在在兌換前就被送出 LINE，這裡是保底） -->
-        <p class="link-line__google-in-line mt-4 mb-0 text-sm leading-relaxed text-zinc-600">
-          請用手機的瀏覽器打開這個連結，才能綁定。
-        </p>
-      } @else {
-        <!-- Google 品牌規範：白底、#747775 灰框、#1f1f1f 字、官方四色 G -->
-        <button
-          type="button"
-          class="mt-4 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border border-[#747775] bg-white text-md font-semibold text-[#1f1f1f] transition-[background] duration-[120ms] ease-[ease] enabled:hover:bg-[rgb(31_31_31/4%)] disabled:cursor-progress"
-          [disabled]="submitting() !== null"
-          (click)="link('google')"
-        >
-          @if (submitting() === 'google') {
-            <i class="pi pi-spinner pi-spin"></i>
-            前往 Google...
-          } @else {
-            <img
-              class="block size-[18px] shrink-0"
-              src="assets/brand/google-g.svg"
-              alt=""
-              aria-hidden="true"
-            />
-            綁定 Google 帳號
-          }
-        </button>
-      }
+      <!-- Google 品牌規範：白底、#747775 灰框、#1f1f1f 字、官方四色 G -->
+      <button
+        type="button"
+        class="mt-4 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border border-[#747775] bg-white text-md font-semibold text-[#1f1f1f] transition-[background] duration-[120ms] ease-[ease] enabled:hover:bg-[rgb(31_31_31/4%)] disabled:cursor-progress"
+        [disabled]="submitting() !== null"
+        (click)="link('google')"
+      >
+        @if (submitting() === 'google') {
+          <i class="pi pi-spinner pi-spin"></i>
+          前往 Google...
+        } @else {
+          <img
+            class="block size-[18px] shrink-0"
+            src="assets/brand/google-g.svg"
+            alt=""
+            aria-hidden="true"
+          />
+          綁定 Google 帳號
+        }
+      </button>
     }
   }
 

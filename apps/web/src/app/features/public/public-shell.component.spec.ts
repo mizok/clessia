@@ -28,6 +28,7 @@ async function setup(mobile: boolean, providers: ('line' | 'google')[] = ['line'
         { path: 'trial', component: BlankComponent },
         { path: 'select-role', component: BlankComponent },
         { path: 'join', component: BlankComponent },
+        { path: 'link-line', component: BlankComponent },
       ]),
       provideHttpClient(),
       provideHttpClientTesting(),
@@ -94,11 +95,23 @@ describe('PublicShellComponent', () => {
     expect(el.querySelector('main')!.inert).toBe(false);
   });
 
-  it('對照：綁定頁（不在入口裡的頁）手機上照舊插進分頁列', async () => {
+  it('對照：選擇身分（不在入口裡的頁）手機上照舊插進分頁列', async () => {
     const { go, fixture } = await setup(true);
     await go('/select-role');
     const nav = [...(fixture.nativeElement as HTMLElement).querySelectorAll('nav a, nav button')];
     expect(nav.map((a) => a.textContent?.trim())).toContain('選擇身分');
+  });
+
+  // 擁有者 12-04 實機：兌換完落到 /link-line，手機先給品牌面＋分頁列多一個「綁定 LINE」，人以為沒轉到
+  it('綁定頁（/link-line）：手機一進來就在綁定那一面、沒有返回列、分頁列不多「綁定 LINE」', async () => {
+    const { go, isRight, hasBackBar, fixture } = await setup(true);
+
+    await go('/link-line');
+
+    const nav = [...(fixture.nativeElement as HTMLElement).querySelectorAll('nav a, nav button')];
+    expect(isRight()).toBe(true);
+    expect(hasBackBar()).toBe(false);
+    expect(nav.map((a) => a.textContent?.trim())).toEqual(['登入', '試聽申請', '我要報名']);
   });
 
   it('桌機不平移、沒有返回列', async () => {
