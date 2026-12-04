@@ -60,9 +60,16 @@ export class PublicShellComponent {
   protected readonly isLogin = computed(
     () => this.path() === RoutesCatalog.PUBLIC_LOGIN.absolutePath,
   );
-  /** 選擇身分：彈窗必選、關不掉 —— 手機直接落在表單面，且不給返回列 */
-  protected readonly isLocked = computed(
-    () => this.path() === RoutesCatalog.PUBLIC_SELECT_ROLE.absolutePath,
+  /**
+   * 手機直接落在表單面、不給返回列：
+   * - 選擇身分：彈窗必選、關不掉，看得到按不到的「返回」是死路
+   * - 綁定（/link-line）：兌換完連結的落點（擁有者 12-04 實機：先給品牌面＋分頁列多一個「綁定 LINE」，人以為沒轉到）
+   */
+  protected readonly isLocked = computed(() =>
+    [
+      RoutesCatalog.PUBLIC_SELECT_ROLE.absolutePath,
+      RoutesCatalog.PUBLIC_LINK_LINE.absolutePath,
+    ].includes(this.path()),
   );
   protected readonly page = computed(() => RoutesCatalog.findByAbsolutePath(this.path()));
   /** 一次性登入連結的落點：卡蓋在殼層上（手機停在品牌面），白面不能 inert，卡才按得到 */
@@ -70,7 +77,7 @@ export class PublicShellComponent {
     () => this.path() === RoutesCatalog.PUBLIC_JOIN.absolutePath,
   );
   protected readonly isMobile = signal(false);
-  /** 不在四條入口裡的頁（綁定 LINE、選擇身分）：手機上多一條本頁連結，否則從品牌面回不到它 */
+  /** 不在四條入口裡的頁（選擇身分）：手機上多一條本頁連結，否則從品牌面回不到它 */
   protected readonly navItems = computed(() => {
     const page = this.page();
     // 登入頁自己不放「登入」入口：桌機右側就是登入（#2621 C-52）
@@ -79,8 +86,12 @@ export class PublicShellComponent {
       this.isLogin() && !this.isMobile()
         ? this.publicRoutes.filter((r) => r.absolutePath !== this.loginPath)
         : this.publicRoutes;
-    // 落點頁（/join）是蓋在殼層上的卡，不是一頁：不插進分頁列（擁有者 12-04）
-    return this.isMobile() && page && !this.publicRoutes.includes(page) && !this.isJoin()
+    // 落點頁（/join）是蓋在殼層上的卡、綁定頁一進來就在表單面：都不插進分頁列（擁有者 12-04）
+    return this.isMobile() &&
+      page &&
+      !this.publicRoutes.includes(page) &&
+      !this.isJoin() &&
+      page !== RoutesCatalog.PUBLIC_LINK_LINE
       ? [page, ...routes]
       : routes;
   });

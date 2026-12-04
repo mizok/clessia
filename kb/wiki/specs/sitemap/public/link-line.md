@@ -10,6 +10,8 @@ updated: 2026-12-04
 
 # 綁定 LINE
 
+**手機一進來就在綁定那一面、沒有返回列、分頁列不多「綁定 LINE」**（擁有者 12-04 實機：原本先給品牌面＋分頁列多一個入口，人以為沒轉到；同選擇身分走 `isLocked`）。
+
 <!-- generated:route-facts start —— 這一段由 tools/sitemap 生成，不要手改 -->
 
 **路由**：`/link-line`
