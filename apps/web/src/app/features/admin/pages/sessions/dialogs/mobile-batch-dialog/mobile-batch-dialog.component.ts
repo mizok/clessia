@@ -12,25 +12,33 @@ import { InputTextModule } from 'primeng/inputtext';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { MessageService } from 'primeng/api';
 import type { BatchActionResult, BatchAssignResult } from '@core/sessions.service';
+import type { Session } from '@core/sessions.service';
 import type { Staff } from '@core/staff.service';
+import { batchAction } from '../../components/session-batch/session-batch.component';
 import { SessionsActionsService } from '../../services/sessions-actions.service';
 
 export type MobileBatchMode = 'assign' | 'time' | 'cancel' | 'uncancel' | 'move' | 'sub';
 
 export interface MobileBatchDialogData {
   readonly sessionIds: string[];
-  readonly selectedCount: number;
+  /** 送出前再列一次用（勾了但沒資料的不列，照樣送） */
+  readonly sessions: readonly Session[];
   readonly teachers: Staff[];
-  readonly hasCancelledSelection: boolean;
-  readonly initialMode: MobileBatchMode | null;
-}
-
-export interface MobileBatchDialogResult {
-  readonly action: 'applied';
-  readonly updated: number;
-  readonly skipped: number;
   readonly mode: MobileBatchMode;
 }
+
+export type MobileBatchDialogResult =
+  | {
+      readonly action: 'applied';
+      readonly updated: number;
+      readonly skipped: number;
+      readonly mode: MobileBatchMode;
+    }
+  /** 「上一步」：回批次面板 */
+  | { readonly action: 'back' };
+
+const ROW_LIMIT = 500;
+const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
 
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { operationErrorMessage } from '@shared/utils/api-error.util';
@@ -48,8 +56,10 @@ export class MobileBatchDialogComponent implements OnInit {
 
   protected readonly teachers = signal<Staff[]>([]);
   protected readonly sessionIds = signal<string[]>([]);
-  protected readonly selectedCount = signal(0);
-  protected readonly hasCancelledSelection = signal(false);
+  protected readonly selectedCount = computed(() => this.sessionIds().length);
+  protected readonly sessions = signal<readonly Session[]>([]);
+  protected readonly rowLimit = ROW_LIMIT;
+  protected readonly shownSessions = computed(() => this.sessions().slice(0, ROW_LIMIT));
 
   protected readonly batchMode = signal<MobileBatchMode | null>(null);
   protected readonly batchTeacherId = signal<string | null>(null);
@@ -79,28 +89,27 @@ export class MobileBatchDialogComponent implements OnInit {
     return preview.skipped;
   });
 
+  protected readonly title = computed(() => {
+    const mode = this.batchMode();
+    return `${mode ? batchAction(mode).label : '批次處理'} · ${this.selectedCount()} 堂`;
+  });
+
   ngOnInit(): void {
     const data = this.config.data;
     if (!data) return;
     this.sessionIds.set([...data.sessionIds]);
-    this.selectedCount.set(data.selectedCount);
+    this.sessions.set(data.sessions);
     this.teachers.set(data.teachers);
-    this.hasCancelledSelection.set(data.hasCancelledSelection);
-    if (data.initialMode && (data.initialMode !== 'uncancel' || data.hasCancelledSelection)) {
-      this.batchMode.set(data.initialMode);
-    }
-  }
-
-  protected selectAction(mode: MobileBatchMode): void {
-    this.batchMode.set(mode);
-    this.batchPreview.set(null);
+    this.batchMode.set(data.mode);
   }
 
   protected goBack(): void {
-    this.batchMode.set(null);
-    this.batchPreview.set(null);
-    this.batchTeacherId.set(null);
-    this.batchReason.set('');
+    this.ref.close({ action: 'back' } satisfies MobileBatchDialogResult);
+  }
+
+  protected dayLabel(date: string): string {
+    const [y, m, d] = date.split('-').map(Number);
+    return `${m}/${d} 週${WEEKDAY[new Date(y, m - 1, d).getDay()]}`;
   }
 
   protected runPreview(): void {

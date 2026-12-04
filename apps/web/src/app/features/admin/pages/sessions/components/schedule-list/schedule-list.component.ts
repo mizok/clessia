@@ -22,7 +22,7 @@ export class ScheduleListComponent {
   readonly now = input.required<Date>();
   /** 週視圖的窄欄：只寫結束時間與老師（A6 `list(ss, true)`） */
   readonly compact = input(false);
-  /** 勾選課堂模式：勾選框實起來（平常淡淡的，#2621 C-26） */
+  /** 批次模式：勾選框實起來（桌機平常淡淡的，#2621 C-26；手機平常沒有） */
   readonly picking = input(false);
 
   /** 頂欄只看某一分校時，每列寫分校名是重複的（A6 沒畫）；看全部分校才需要區分 */
@@ -33,7 +33,7 @@ export class ScheduleListComponent {
   readonly menu = output<ScheduleMenuRequest>();
   /** 課塊上露出的動作（#2621 C-26） */
   readonly act = output<{ key: BlockActionKey; session: Session }>();
-  /** 手機長按一堂（A6）：頁面勾起它並打開勾選課堂面板 */
+  /** 手機長按一堂（A6）：頁面勾起它、進批次模式 */
   readonly longPress = output<string>();
 
   /** 長按已觸發：接下來那一下 click 不再開選單 */

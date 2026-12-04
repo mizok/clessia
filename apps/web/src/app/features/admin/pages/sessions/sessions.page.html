@@ -22,7 +22,7 @@
 <div class="bg-zinc-100" #toolbar>
   <!--
     A6 工具列 `.sx`（#1620 使用者裁定）：日／週、週範圍、週列（`.dtabs`，週一～週六；週日有課才出現）、
-    快速選取＋「⋯」同一列。A6 沒有換週，‹ › 是使用者保留的例外（a6-adoption-rules R2）；
+    篩選＋批次處理＋「⋯」同一列（12-04）。A6 沒有換週，‹ › 是使用者保留的例外（a6-adoption-rules R2）；
     「回到今天」與日曆跳日照 A6 拿掉 —— 點「今天」那格就是回到今天。
     手機：第一列照 A6 是日／週＋週列；‹ › 放到第二列左邊（週列塞不下兩顆箭頭），工具靠右、沒有框線。
   -->
@@ -130,57 +130,31 @@
       </div>
       <span class="hidden basis-full max-wide:order-3 max-wide:block" aria-hidden="true"></span>
     }
-    <!-- A6 `.sx__tools`：快速選取＋（使用者保留的）⋯，上面沒有框線 -->
+    <!-- A6 `.sx__tools`：篩選、批次處理（12-04 取代快速選取）＋（使用者保留的）⋯，上面沒有框線 -->
     <div class="flex items-center gap-2 max-wide:order-6 max-wide:mt-2 max-wide:ml-auto">
-      <!-- 快速選取（#1174 G3）：桌機開關工具列下的「一次勾：」那一列；手機打開底部面板 -->
+      <!-- 12-04 擁有者：篩選只留這一個入口（桌機手機同），有條件時帶數字 -->
       <button
         type="button"
-        class="tbar-control hidden cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-transparent leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 wide:inline-flex wide:px-3 wide:text-sm aria-pressed:border-zinc-900 aria-pressed:bg-zinc-900 aria-pressed:text-white"
-        [attr.aria-pressed]="picking()"
-        (click)="picking.set(!picking())"
-      >
-        @if (picking()) {
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M3.5 8.5l3 3 6-7" /></svg
-          >完成
-        } @else {
-          勾選課堂
-        }
-      </button>
-      <!-- #2651：手機篩選原本只在 ⋯ 裡；給一顆帶字的鈕（有條件時帶數字），⋯ 那項保留 -->
-      <button
-        type="button"
-        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:hidden"
+        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
         aria-haspopup="dialog"
-        data-testid="mobile-filter"
+        data-testid="toolbar-filter"
         (click)="openAdvancedFiltersDialog()"
       >
         篩選{{ activeFilterCount() ? ' · ' + activeFilterCount() : '' }}
       </button>
-      <!-- #2651：批次是低頻動作。沒勾課時收進 ⋯ 第一項（長按一堂仍可直接勾），勾了才出現「已勾 N」開面板 -->
-      @if (selectedCount()) {
-        <button
-          type="button"
-          class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:hidden"
-          aria-haspopup="dialog"
-          data-testid="mobile-pick"
-          (click)="sheetOpen.set(true)"
-        >
-          已勾 {{ selectedCount() }} 堂
-        </button>
-      }
-      <!-- 操作紀錄：全站同一顆時鐘圖示鈕（#2006；原本收在「⋯」選單最後一項） -->
-      <app-audit-log-button (opened)="openOperationsLog()" />
+      <!-- 12-04 擁有者：批次處理從目的開始（先選要做的事）；進了批次模式這顆寫已勾幾堂、點了回面板 -->
+      <button
+        type="button"
+        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-pressed:border-zinc-900 aria-pressed:bg-zinc-900 aria-pressed:text-white"
+        aria-haspopup="dialog"
+        data-testid="toolbar-batch"
+        [attr.aria-pressed]="picking()"
+        (click)="startBatch()"
+      >
+        {{ picking() ? '已勾 ' + selectedIds().size + ' 堂' : '批次處理' }}
+      </button>
+      <!-- 操作紀錄：全站同一顆時鐘圖示鈕（#2006）。手機 390 放不下篩選＋批次處理＋它，收進 ⋯（12-04 計畫席 Q2） -->
+      <app-audit-log-button class="max-wide:hidden" (opened)="openOperationsLog()" />
       <app-popup-menu #moreMenu [model]="moreMenuItems()" />
       <button
         type="button"
@@ -203,10 +177,8 @@
         class="min-w-0 md:flex-1"
         [showDateRange]="mode() === 'results'"
         [listDateRange]="listDateRange()"
-        [activeFilterCount]="activeFilterCount()"
         [hasActiveFilters]="hasActiveFilters()"
         (listDateRangeChange)="onListDateRangeChange($event)"
-        (openAdvancedFilters)="openAdvancedFiltersDialog()"
         (clearFilters)="clearFilters()"
       />
       <!-- 狀態揭露（#640）：停課被篩選收起來時要看得到，不能只靠 ⋯ 裡的選項 -->
@@ -219,26 +191,6 @@
           已隱藏 {{ hiddenCancelledCount() }} 堂停課 · 點此顯示
         </button>
       }
-    </div>
-  }
-  @if (picking()) {
-    <!-- 桌機「一次勾：」（A6 `.sx__row--q`）：框線只畫在內容寬（1024），不是整條 page-wrap -->
-    <div class="page-wrap hidden wide:block">
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-zinc-300 py-3">
-        <span class="text-md font-bold tracking-[0.04em] text-zinc-800">一次勾：</span>
-        <app-schedule-quick-picks
-          [dense]="true"
-          [dayName]="mode() === 'day' ? dayName() : null"
-          [teacherOptions]="teacherPickOptions()"
-          [classOptions]="classPickOptions()"
-          (pickDay)="pickDay(dayIso())"
-          (pickTeacher)="pickTeacher($event)"
-          (pickClass)="pickClass($event)"
-        />
-        <span class="ml-auto text-sm font-normal text-zinc-600"
-          >按住 Shift 再勾一堂，中間的會一起勾起來</span
-        >
-      </div>
     </div>
   }
 </div>
@@ -353,15 +305,6 @@
               <div class="mt-0.5 text-sm text-zinc-700 tabular-nums">
                 {{ d.changed ? '異動 ' + d.changed : '沒有異動' }}
               </div>
-              @if (picking() && d.sessions.length) {
-                <button
-                  type="button"
-                  class="mt-1 inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
-                  (click)="pickDay(d.date)"
-                >
-                  勾選這一整天
-                </button>
-              }
             </header>
             <app-schedule-list
               [picking]="picking()"
@@ -455,31 +398,32 @@
   </div>
 
   <app-session-batch
-    [selectedCount]="selectedCount()"
-    [hasCancelled]="hasCancelledSelection()"
-    [source]="pickLabel()"
-    [visibleCount]="visibleSelectedCount()"
-    (clearSelection)="clearSelection()"
-    (openBatchSheet)="openBatchSheet($event)"
+    [active]="picking() && !sheetOpen()"
+    [action]="batchMode()"
+    [selectedCount]="selectedIds().size"
+    (openSheet)="sheetOpen.set(true)"
+    (next)="openBatchForm()"
+    (exitBatch)="cancelBatch()"
   />
 </div>
 
-<app-schedule-quick-sheet
+<app-schedule-batch-sheet
   [open]="sheetOpen()"
-  [title]="sheetTitle()"
-  [chapters]="sheetChapters()"
+  [action]="batchMode()"
+  [(conditions)]="batchConditions"
+  [campusIds]="selectedCampusIds()"
+  [teachers]="activeTeachers()"
+  [classes]="classes()"
+  [timeOptions]="batchTimeOptions()"
+  [rows]="batchRows()"
+  [matchTotal]="batchMatchTotal()"
+  [loading]="batchLoading()"
   [selectedIds]="selectedIds()"
-  [visibleCount]="visibleSelectedCount()"
-  [dayName]="mode() === 'day' ? dayName() : null"
-  [teacherOptions]="teacherPickOptions()"
-  [classOptions]="classPickOptions()"
-  (pickToggle)="toggleSelect({ id: $event, shiftKey: false })"
-  (pickDay)="pickDay(dayIso())"
-  (pickTeacher)="pickTeacher($event)"
-  (pickClass)="pickClass($event)"
-  (clear)="clearSelection()"
-  (act)="onSheetAct($event)"
-  (closed)="sheetOpen.set(false)"
+  (chooseAction)="chooseBatchAction($event)"
+  (toggleRow)="toggleBatchRow($event)"
+  (next)="openBatchForm()"
+  (exitBatch)="cancelBatch()"
+  (closed)="onBatchSheetClosed()"
 />
 
 <app-schedule-changes-drawer

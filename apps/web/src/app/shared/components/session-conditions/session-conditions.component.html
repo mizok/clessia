@@ -1,0 +1,173 @@
+<div class="flex flex-col gap-3">
+  @for (f of fields(); track f) {
+    @switch (f) {
+      @case ('date') {
+        <div class="flex flex-col gap-1" data-field="date">
+          <span id="session-conditions-date" class="text-sm font-semibold text-zinc-700">日期</span>
+          <p-datepicker
+            selectionMode="range"
+            [ngModel]="dateRange()"
+            (ngModelChange)="setRange($event)"
+            dateFormat="m/d"
+            placeholder="選日期區間"
+            inputStyleClass="h-11 w-full"
+            styleClass="w-full"
+            [showIcon]="true"
+            [appendTo]="appendTo()"
+            [firstDayOfWeek]="1"
+            [numberOfMonths]="1"
+            [readonlyInput]="true"
+            ariaLabelledBy="session-conditions-date"
+          />
+        </div>
+      }
+      @case ('teacher') {
+        <div class="flex flex-col gap-1" data-field="teacher">
+          <label for="session-conditions-teacher" class="text-sm font-semibold text-zinc-700"
+            >老師</label
+          >
+          <p-multiselect
+            inputId="session-conditions-teacher"
+            [options]="teacherOptions()"
+            optionLabel="label"
+            optionValue="id"
+            placeholder="全部老師"
+            selectedItemsLabel="{0} 位老師"
+            [filter]="false"
+            [showClear]="true"
+            [appendTo]="appendTo()"
+            [ngModel]="value().teacherIds"
+            (ngModelChange)="set('teacherIds', $event)"
+            styleClass="w-full"
+          />
+        </div>
+      }
+      @case ('class') {
+        <div class="flex flex-col gap-1" data-field="class">
+          <label for="session-conditions-class" class="text-sm font-semibold text-zinc-700"
+            >班級</label
+          >
+          <p-multiselect
+            inputId="session-conditions-class"
+            [options]="classOptions()"
+            optionLabel="name"
+            optionValue="id"
+            placeholder="全部班級"
+            selectedItemsLabel="{0} 個班級"
+            [filter]="false"
+            [showClear]="true"
+            [appendTo]="appendTo()"
+            [ngModel]="value().classIds"
+            (ngModelChange)="set('classIds', $event)"
+            styleClass="w-full"
+          />
+        </div>
+      }
+      @case ('course') {
+        <div class="flex flex-col gap-1" data-field="course">
+          <label for="session-conditions-course" class="text-sm font-semibold text-zinc-700"
+            >課程</label
+          >
+          <p-multiselect
+            inputId="session-conditions-course"
+            [options]="courseOptions()"
+            optionLabel="name"
+            optionValue="id"
+            placeholder="全部課程"
+            selectedItemsLabel="{0} 個課程"
+            [filter]="false"
+            [showClear]="true"
+            [appendTo]="appendTo()"
+            [ngModel]="value().courseIds"
+            (ngModelChange)="setCourses($event)"
+            styleClass="w-full"
+          />
+        </div>
+      }
+      @case ('time') {
+        <div class="flex flex-col gap-1" data-field="time">
+          <label for="session-conditions-time" class="text-sm font-semibold text-zinc-700"
+            >時段</label
+          >
+          <p-multiselect
+            inputId="session-conditions-time"
+            [options]="timeOptionList()"
+            optionLabel="t"
+            optionValue="t"
+            placeholder="全部時段"
+            selectedItemsLabel="{0} 個時段"
+            emptyMessage="這段日期沒有課"
+            [filter]="false"
+            [showClear]="true"
+            [appendTo]="appendTo()"
+            [ngModel]="value().times"
+            (ngModelChange)="set('times', $event)"
+            styleClass="w-full"
+          />
+        </div>
+      }
+      @case ('student') {
+        <!-- 學生可能上百人：留搜尋，但打開不自動聚焦（點進搜尋框才彈鍵盤）；IME 組字中不篩 -->
+        <div class="flex flex-col gap-1" data-field="student">
+          <label for="session-conditions-student" class="text-sm font-semibold text-zinc-700"
+            >學生</label
+          >
+          <p-multiselect
+            inputId="session-conditions-student"
+            [options]="studentOptions()"
+            optionLabel="name"
+            optionValue="id"
+            placeholder="全部學生"
+            selectedItemsLabel="{0} 位學生"
+            [filter]="true"
+            [autofocusFilter]="false"
+            filterBy="name,school.name"
+            [resetFilterOnHide]="true"
+            [showClear]="true"
+            [appendTo]="appendTo()"
+            [ngModel]="value().studentIds"
+            (ngModelChange)="set('studentIds', $event)"
+            styleClass="w-full"
+          >
+            <ng-template #filter let-options="options">
+              <app-ime-filter-input
+                placeholder="找學生姓名或學校"
+                (filterChange)="options.filter(filterEvent($event))"
+              />
+            </ng-template>
+            <ng-template #item let-student>
+              <span class="flex flex-col gap-0.5">
+                <span class="font-semibold">{{ student.name }}</span>
+                @if (studentMeta(student); as meta) {
+                  <span class="text-xs text-zinc-600">{{ meta }}</span>
+                }
+              </span>
+            </ng-template>
+          </p-multiselect>
+          <span class="text-sm text-zinc-600">只列這些學生有在上的班的課。</span>
+        </div>
+      }
+      @case ('status') {
+        <div class="flex flex-col gap-1" data-field="status">
+          <label for="session-conditions-status" class="text-sm font-semibold text-zinc-700"
+            >課堂狀態</label
+          >
+          <p-multiselect
+            inputId="session-conditions-status"
+            [options]="statusOptions"
+            optionLabel="label"
+            optionValue="value"
+            placeholder="全部狀態"
+            selectedItemsLabel="{0} 種狀態"
+            [filter]="false"
+            [showClear]="true"
+            [appendTo]="appendTo()"
+            [ngModel]="value().statuses"
+            (ngModelChange)="set('statuses', $event)"
+            styleClass="w-full"
+          />
+        </div>
+      }
+    }
+  }
+</div>
