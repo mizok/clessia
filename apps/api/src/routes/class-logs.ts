@@ -1,4 +1,5 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AppEnv } from '../index';
 import { DbUuidSchema } from '../lib/validation';
 import {
@@ -24,6 +25,61 @@ import { CLASS_LOG_SELECT, toClassLogResponse } from '../lib/class-log-query';
  * published_at 為止。
  */
 const app = new OpenAPIHono<AppEnv>();
+
+/**
+ * 這位老師**實際上課**（`sessions.teacher_id`，含代課）、沒停課的「班 × 日」（老師課表重做 Q1，計畫席 12-04 准）。
+ * 固定任課（任期）管整班；這裡只多給「我上課那一天」—— 代課老師課表上那堂的「寫日誌」要讀得到、寫得進去，
+ * **別天、別班不行**。同 #2772 聯絡簿的 `studentsOnTaughtDays`。查失敗回 null（呼叫端回 500，不當成「沒有」）。
+ * ponytail: 不帶區間時撈這位老師全部上課堂（扣掉現任班後通常很少）；多到撞 URL 長度再改走 pg
+ */
+async function taughtClassDays(
+  supabase: SupabaseClient,
+  orgId: string,
+  teacherStaffId: string,
+  opts: { classId?: string; from?: string; to?: string; exceptClassIds?: readonly string[] },
+): Promise<Array<{ classId: string; date: string }> | null> {
+  let query = supabase
+    .from('sessions')
+    .select('class_id, session_date')
+    .eq('org_id', orgId)
+    .eq('teacher_id', teacherStaffId)
+    .neq('status', 'cancelled');
+  if (opts.classId) query = query.eq('class_id', opts.classId);
+  if (opts.from) query = query.gte('session_date', opts.from);
+  if (opts.to) query = query.lte('session_date', opts.to);
+  if (opts.exceptClassIds?.length) {
+    query = query.not('class_id', 'in', `(${opts.exceptClassIds.join(',')})`);
+  }
+  const { data, error } = await query;
+  if (error) return null;
+  const seen = new Set<string>();
+  const out: Array<{ classId: string; date: string }> = [];
+  for (const row of data ?? []) {
+    const classId = row['class_id'] as string;
+    const date = row['session_date'] as string;
+    if (seen.has(`${classId}|${date}`)) continue;
+    seen.add(`${classId}|${date}`);
+    out.push({ classId, date });
+  }
+  return out;
+}
+
+/** 老師能不能寫這班這天的日誌：固定任課（現任或將任）整班可寫；另加那天那班有一堂由他上（代課） */
+async function canTeacherWriteLog(
+  supabase: SupabaseClient,
+  orgId: string,
+  teacherStaffId: string,
+  classId: string,
+  logDate: string,
+): Promise<boolean | null> {
+  if ((await taughtClassIds(supabase, orgId, teacherStaffId)).includes(classId)) return true;
+  const days = await taughtClassDays(supabase, orgId, teacherStaffId, {
+    classId,
+    from: logDate,
+    to: logDate,
+  });
+  return days === null ? null : days.length > 0;
+}
 
 const ClassLogSchema = z
   .object({
@@ -128,10 +184,23 @@ app.openapi(
     if (published === 'true') query = query.not('published_at', 'is', null);
     if (published === 'false') query = query.is('published_at', null);
 
-    // 現任＝整班全期；前任＝只看自己任期內的日誌（#2049 R2）
+    // 現任＝整班全期；前任＝只看自己任期內的日誌（#2049 R2）；
+    // 另加自己實際上課（代課）那天那班、只限那一天（老師課表重做 Q1）
     if (scope.teacherStaffId) {
       const tenure = await loadTenure(supabase, orgId, scope.teacherStaffId);
-      const visible = tenureOrFilter('class_id', 'log_date', tenure.current, tenure.past);
+      const days = await taughtClassDays(supabase, orgId, scope.teacherStaffId, {
+        classId,
+        from,
+        to,
+        exceptClassIds: tenure.current,
+      });
+      if (days === null) return c.json({ error: '讀取教務日誌失敗' }, 500);
+      const visible = [
+        tenureOrFilter('class_id', 'log_date', tenure.current, tenure.past),
+        ...days.map((d) => `and(class_id.eq.${d.classId},log_date.eq.${d.date})`),
+      ]
+        .filter(Boolean)
+        .join(',');
       if (!visible) {
         return c.json({ data: [], meta: { total: 0 } }, 200);
       }
@@ -184,8 +253,15 @@ app.openapi(
     }
 
     if (scope.teacherStaffId) {
-      const allowed = await taughtClassIds(supabase, orgId, scope.teacherStaffId);
-      if (!allowed.includes(classId)) {
+      const allowed = await canTeacherWriteLog(
+        supabase,
+        orgId,
+        scope.teacherStaffId,
+        classId,
+        logDate,
+      );
+      if (allowed === null) return c.json({ error: '寫入教務日誌失敗' }, 500);
+      if (!allowed) {
         return c.json({ error: '這個班不在你的任課範圍', code: 'FORBIDDEN' }, 403);
       }
     }
@@ -269,7 +345,7 @@ app.openapi(
 
     const { data: existing } = await supabase
       .from('class_logs')
-      .select('id, class_id, published_at')
+      .select('id, class_id, log_date, published_at')
       .eq('id', id)
       .eq('org_id', orgId)
       .maybeSingle();
@@ -279,8 +355,15 @@ app.openapi(
     }
 
     if (scope.teacherStaffId) {
-      const allowed = await taughtClassIds(supabase, orgId, scope.teacherStaffId);
-      if (!allowed.includes(existing['class_id'] as string)) {
+      const allowed = await canTeacherWriteLog(
+        supabase,
+        orgId,
+        scope.teacherStaffId,
+        existing['class_id'] as string,
+        existing['log_date'] as string,
+      );
+      if (allowed === null) return c.json({ error: '發布失敗' }, 500);
+      if (!allowed) {
         return c.json({ error: '這個班不在你的任課範圍', code: 'FORBIDDEN' }, 403);
       }
     }
