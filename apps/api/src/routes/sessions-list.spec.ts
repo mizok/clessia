@@ -296,7 +296,7 @@ describe('GET /api/sessions —— meta.todayPendingAttendanceCount（R5-3）', 
   const isTodayPending = (q: RecordedQuery) =>
     q.table === 'sessions' && has(q, 'is', 'events.attendance_taken_at', null);
 
-  it('今天沒點名的堂只算已經上完的：10:00 下課的算，18:00 下課的還沒上完不算', async () => {
+  it('今天沒點名的堂只算已經上完的：10:00 下課的算，正在上的、18:00 下課的都不算', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-04T15:00:00+08:00'));
     try {
@@ -306,6 +306,8 @@ describe('GET /api/sessions —— meta.todayPendingAttendanceCount（R5-3）', 
             data: [
               { session_date: '2026-12-04', start_time: '08:00:00', end_time: '10:00:00' },
               { session_date: '2026-12-04', start_time: '17:00:00', end_time: '18:00:00' },
+              // 正在上課（14:00 開始、16:00 下課）：開始了不等於上完，不算
+              { session_date: '2026-12-04', start_time: '14:00:00', end_time: '16:00:00' },
             ],
           };
         }
