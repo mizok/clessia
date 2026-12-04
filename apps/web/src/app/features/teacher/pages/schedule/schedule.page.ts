@@ -60,6 +60,7 @@ import {
   isEnded,
   sortByStart,
   taipeiWallClock,
+  mergedTodo,
   todoLinks,
   upcomingCardTitle,
   upcomingIn,
@@ -222,6 +223,8 @@ export class SchedulePage implements OnInit {
   protected readonly todos = computed(() =>
     todoLinks(this.recent(), this.summaryRecent(), this.ctx()),
   );
+  /** 手機首屏降級 ③：兩條併一行（桌機照分開印） */
+  protected readonly mergedTodo = computed(() => mergedTodo(this.todos()));
 
   // ── B 週條 ──
   protected readonly weekRange = computed(

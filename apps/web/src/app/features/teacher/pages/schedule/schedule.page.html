@@ -14,8 +14,24 @@
     <dl
       class="schedule-page__todos m-0 mt-4 flex w-full max-w-[760px] flex-col gap-1 border-0 border-t border-solid border-band-rule pt-3 wide:mt-8 wide:flex-row wide:flex-wrap wide:gap-x-10 wide:pt-5"
     >
+      @if (mergedTodo(); as todo) {
+        <!-- 首屏降級 ③：手機兩條併一行，點了去兩者最早那天 -->
+        <div class="m-0 wide:hidden">
+          <dt class="sr-only">待辦</dt>
+          <dd class="m-0">
+            <button
+              type="button"
+              class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-md font-semibold text-band-ink tabular-nums underline underline-offset-4"
+              data-todo="merged"
+              (click)="goToDay(todo.date, todo.kind)"
+            >
+              {{ todo.text }}<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+            </button>
+          </dd>
+        </div>
+      }
       @for (todo of todos(); track todo.kind) {
-        <div class="m-0">
+        <div [class]="mergedTodo() ? 'm-0 hidden wide:block' : 'm-0'">
           <dt class="sr-only">{{ todo.kind === 'roll' ? '點名' : '聯絡簿' }}</dt>
           <dd class="m-0">
             <button
@@ -146,9 +162,9 @@
         </ul>
       </nav>
       @if (legend(); as lg) {
-        <!-- B12：只解釋這週畫出來的點與 ✎；字同卡片 -->
+        <!-- B12：只解釋這週畫出來的點與 ✎；字同卡片。手機移到日清單最下面（首屏降級 ②） -->
         <p
-          class="schedule-page__legend m-0 mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-zinc-600"
+          class="schedule-page__legend m-0 mt-2 hidden flex-wrap items-center gap-x-4 gap-y-1 text-sm text-zinc-600 wide:flex"
         >
           @for (item of lg.dots; track item.tone) {
             <span class="inline-flex items-center gap-1"
@@ -238,7 +254,7 @@
             @let s = item.session;
             @let v = item.view;
             <article
-              class="schedule-page__session grid grid-cols-1 gap-x-5 gap-y-2 rounded-lg border-0 border-b border-solid border-zinc-200 py-5 outline-2 outline-offset-2 outline-transparent transition-[outline-color] duration-500 outline-solid motion-reduce:transition-none [&.schedule-page\_\_session--highlight]:outline-zinc-900 [&.schedule-page\_\_session--next]:my-4 [&.schedule-page\_\_session--next]:border-[1.5px] [&.schedule-page\_\_session--next]:border-zinc-900 [&.schedule-page\_\_session--next]:p-5 wide:grid-cols-[minmax(0,1fr)_auto]"
+              class="schedule-page__session grid grid-cols-1 gap-x-5 gap-y-2 border-0 border-b border-solid border-zinc-200 py-5 outline-2 outline-offset-2 outline-transparent transition-[outline-color] duration-500 outline-solid motion-reduce:transition-none [&.schedule-page\_\_session--highlight]:outline-zinc-900 [&.schedule-page\_\_session--next]:my-4 [&.schedule-page\_\_session--next]:rounded-lg [&.schedule-page\_\_session--next]:border-[1.5px] [&.schedule-page\_\_session--next]:border-zinc-900 [&.schedule-page\_\_session--next]:p-5 wide:grid-cols-[minmax(0,1fr)_auto]"
               [class.schedule-page__session--cancelled]="v.state === 'C6'"
               [class.schedule-page__session--next]="item.next"
               [class.schedule-page__session--highlight]="highlighted() === s.sessionId"
@@ -405,6 +421,25 @@
           }
         </ul>
       </section>
+    }
+
+    @if (legend(); as lg) {
+      <!-- 手機的圖例（首屏降級 ②）：移到日清單最下面 -->
+      <p
+        class="schedule-page__legend m-0 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-zinc-600 wide:hidden"
+      >
+        @for (item of lg.dots; track item.tone) {
+          <span class="inline-flex items-center gap-1"
+            ><span [class]="'size-2 rounded-full ' + item.mark" aria-hidden="true"></span
+            >{{ item.label }}</span
+          >
+        }
+        @if (lg.pencil) {
+          <span class="inline-flex items-center gap-1"
+            ><i class="pi pi-pencil text-xs" aria-hidden="true"></i>聯絡簿沒寫</span
+          >
+        }
+      </p>
     }
   }
 </div>

@@ -238,7 +238,8 @@ function upcomingLine(u: Upcoming | null | undefined): string {
   return u ? `下一堂 ${fmtDay(u.eventDate)} ${hhmm(u.startTime)} ${u.className}。` : '';
 }
 
-const join = (...parts: string[]) => parts.filter(Boolean).join(' ');
+/** 句子接句子：中文句號後不留空白 */
+const join = (...parts: string[]) => parts.filter(Boolean).join('');
 
 export function hero({ recent, changes, upcoming, ctx }: HeroInput): Hero {
   if (recent === undefined) return { h1: null, sub: '', state: 'A0' };
@@ -324,14 +325,20 @@ export function upcomingIn(recent: readonly Session[], today: string): Session |
 export interface TodoLink {
   readonly kind: 'roll' | 'book';
   readonly text: string;
+  /** 「N 堂漏點名」（併一行時用） */
+  readonly head: string;
+  /** 不只一天 */
+  readonly many: boolean;
   /** 最早那天 */
   readonly date: string;
   readonly state: 'A8' | 'A9';
 }
 
-function todoText(n: number, unit: string, dates: readonly string[]): string {
+function todoText(n: number, unit: string, dates: readonly string[]) {
   const sorted = [...new Set(dates)].sort();
-  return `${n} ${unit} · ${sorted.length > 1 ? '最早 ' : ''}${fmtDay(sorted[0])}`;
+  const head = `${n} ${unit}`;
+  const many = sorted.length > 1;
+  return { head, many, text: `${head} · ${many ? '最早 ' : ''}${fmtDay(sorted[0])}` };
 }
 
 /**
@@ -343,13 +350,15 @@ export function todoLinks(
   summary: ReadonlyMap<string, number> | null | undefined,
   ctx: ScheduleCtx,
 ): TodoLink[] {
+  // 課表還沒到或讀不到：兩條都不印 —— 落點那天有沒有帶鈕的卡保證不了（A10）
+  if (!recent) return [];
   const out: TodoLink[] = [];
-  const overdue = (recent ?? []).filter((s) => isOverdue(s, ctx));
+  const overdue = recent.filter((s) => isOverdue(s, ctx));
   if (overdue.length > 0) {
     const dates = overdue.map((s) => s.eventDate);
     out.push({
       kind: 'roll',
-      text: todoText(overdue.length, '堂漏點名', dates),
+      ...todoText(overdue.length, '堂漏點名', dates),
       date: [...dates].sort()[0],
       state: 'A8',
     });
@@ -360,12 +369,32 @@ export function todoLinks(
     const dates = missing.map(([d]) => d);
     out.push({
       kind: 'book',
-      text: todoText(total, '則聯絡簿沒寫', dates),
+      ...todoText(total, '則聯絡簿沒寫', dates),
       date: [...dates].sort()[0],
       state: 'A9',
     });
   }
   return out;
+}
+
+/**
+ * 首屏降級 ③（② 首屏預算）：手機上兩條待辦併成一行，點了去兩者最早那天。
+ * 只有一條時回 null（照原樣印）。
+ */
+export function mergedTodo(todos: readonly TodoLink[]): TodoLink | null {
+  if (todos.length < 2) return null;
+  const date = todos.map((t) => t.date).sort()[0];
+  const many = todos.some((t) => t.many) || todos.some((t) => t.date !== date);
+  const head = todos.map((t) => t.head).join('、');
+  const kind = todos.find((t) => t.date === date)!.kind;
+  return {
+    kind,
+    head,
+    many,
+    date,
+    state: kind === 'roll' ? 'A8' : 'A9',
+    text: `${head} · ${many ? '最早 ' : ''}${fmtDay(date)}`,
+  };
 }
 
 // ────────────────────────────── B 週條 ──────────────────────────────
@@ -392,11 +421,12 @@ export function attendanceToneOf(s: Session, ctx: ScheduleCtx): StatusTone | nul
 
 export function weekCell(mine: readonly Session[], handed: number, ctx: ScheduleCtx): WeekCell {
   const live = mine.filter((s) => !isCancelled(s));
-  if (live.length === 0 && mine.length > 0) {
-    return { label: '停課', srLabel: '停課', tone: null, state: 'B13' };
-  }
+  // 交出去優先於停課（同色面 A6 先於 A7）
   if (live.length === 0 && handed > 0) {
     return { label: '請人代', srLabel: `${handed} 堂請人代課`, tone: null, state: 'B5' };
+  }
+  if (live.length === 0 && mine.length > 0) {
+    return { label: '停課', srLabel: '停課', tone: null, state: 'B13' };
   }
   if (live.length === 0) return { label: '沒課', srLabel: '沒有課', tone: null, state: 'B2' };
   const tones = new Set(live.map((s) => attendanceToneOf(s, ctx)));

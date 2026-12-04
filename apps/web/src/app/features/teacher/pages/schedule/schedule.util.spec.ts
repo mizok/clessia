@@ -14,6 +14,7 @@ import {
   fmtDay,
   formatMinutes,
   hero,
+  mergedTodo,
   todoLinks,
   upcomingCardTitle,
   upcomingIn,
@@ -208,7 +209,7 @@ describe('A 色面', () => {
     expect(r.state).toBe('A6');
     expect(r.h1).toBe('今天的課交給游佩珊代。');
     expect(r.sub).toBe(
-      '15:00 國三數學 A 班交給游佩珊代課；17:00 國一自然停課。 下一堂 3/8（一） 19:00 國二數學 A 班。',
+      '15:00 國三數學 A 班交給游佩珊代課；17:00 國一自然停課。下一堂 3/8（一） 19:00 國二數學 A 班。',
     );
   });
 
@@ -301,10 +302,35 @@ describe('A8／A9 色面待辦', () => {
       [LAST_FRI, 1],
       [TODAY, 0],
     ]);
-    expect(todoLinks([], map, ctx())).toEqual([
-      { kind: 'book', text: '3 則聯絡簿沒寫 · 最早 2/26（五）', date: LAST_FRI, state: 'A9' },
-    ]);
+    const out = todoLinks([], map, ctx());
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      kind: 'book',
+      text: '3 則聯絡簿沒寫 · 最早 2/26（五）',
+      date: LAST_FRI,
+      state: 'A9',
+    });
     expect(todoLinks([], new Map([[TODAY, 0]]), ctx())).toEqual([]);
+  });
+
+  it('首屏降級 ③：兩條併一行，去兩者最早那天；同一天不寫最早；只有一條不併', () => {
+    const roll = s({ eventDate: YESTERDAY, startTime: '10:00', endTime: '11:00' });
+    const both = todoLinks([roll], new Map([[LAST_FRI, 2]]), ctx({ retroDays: 0 }));
+    expect(mergedTodo(both)).toMatchObject({
+      text: '1 堂漏點名、2 則聯絡簿沒寫 · 最早 2/26（五）',
+      date: LAST_FRI,
+      kind: 'book',
+    });
+    const sameDay = todoLinks([roll], new Map([[YESTERDAY, 2]]), ctx());
+    expect(mergedTodo(sameDay)?.text).toBe('1 堂漏點名、2 則聯絡簿沒寫 · 3/4（四）');
+    expect(mergedTodo(sameDay)?.kind).toBe('roll');
+    expect(mergedTodo(todoLinks([roll], new Map(), ctx()))).toBeNull();
+  });
+
+  it('A10 課表讀取中或讀不到：兩條都不印（落點保證不了）', () => {
+    const map = new Map([[YESTERDAY, 2]]);
+    expect(todoLinks(undefined, map, ctx())).toEqual([]);
+    expect(todoLinks(null, map, ctx())).toEqual([]);
   });
 
   it('A10 缺漏讀不到（null）不印 A9', () => {
@@ -338,6 +364,9 @@ describe('B 週條', () => {
       state: 'B5',
     });
     expect(weekCell([s()], 1, c).label).toBe('1 堂');
+  });
+  it('B5 優先於 B13：交出去一堂、另一堂停課 →「請人代」（同色面 A6 先於 A7）', () => {
+    expect(weekCell([s({ status: 'cancelled' })], 1, c).state).toBe('B5');
   });
   it('B13 整天停課：「停課」、不畫點', () => {
     expect(weekCell([s({ status: 'cancelled' })], 0, c)).toMatchObject({
