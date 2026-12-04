@@ -27,6 +27,7 @@ async function setup(mobile: boolean, providers: ('line' | 'google')[] = ['line'
         { path: 'login', component: BlankComponent },
         { path: 'trial', component: BlankComponent },
         { path: 'select-role', component: BlankComponent },
+        { path: 'join', component: BlankComponent },
       ]),
       provideHttpClient(),
       provideHttpClientTesting(),
@@ -78,6 +79,26 @@ describe('PublicShellComponent', () => {
 
     expect(isRight()).toBe(true);
     expect(hasBackBar()).toBe(false);
+  });
+
+  // 擁有者 12-04：/join 是蓋在殼層上的卡，不是一頁 —— 分頁列只有原本三個；白面不 inert，卡才按得到
+  it('落點頁（/join）：手機分頁列不多「轉到瀏覽器」，停在品牌面，白面不 inert', async () => {
+    const { go, isRight, fixture } = await setup(true);
+
+    await go('/join?t=abc');
+
+    const el = fixture.nativeElement as HTMLElement;
+    const nav = [...el.querySelectorAll('nav a, nav button')].map((a) => a.textContent?.trim());
+    expect(nav).toEqual(['登入', '試聽申請', '我要報名']);
+    expect(isRight()).toBe(false);
+    expect(el.querySelector('main')!.inert).toBe(false);
+  });
+
+  it('對照：綁定頁（不在入口裡的頁）手機上照舊插進分頁列', async () => {
+    const { go, fixture } = await setup(true);
+    await go('/select-role');
+    const nav = [...(fixture.nativeElement as HTMLElement).querySelectorAll('nav a, nav button')];
+    expect(nav.map((a) => a.textContent?.trim())).toContain('選擇身分');
   });
 
   it('桌機不平移、沒有返回列', async () => {

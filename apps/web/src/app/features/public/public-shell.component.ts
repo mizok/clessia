@@ -65,6 +65,10 @@ export class PublicShellComponent {
     () => this.path() === RoutesCatalog.PUBLIC_SELECT_ROLE.absolutePath,
   );
   protected readonly page = computed(() => RoutesCatalog.findByAbsolutePath(this.path()));
+  /** 一次性登入連結的落點：卡蓋在殼層上（手機停在品牌面），白面不能 inert，卡才按得到 */
+  protected readonly isJoin = computed(
+    () => this.path() === RoutesCatalog.PUBLIC_JOIN.absolutePath,
+  );
   protected readonly isMobile = signal(false);
   /** 不在四條入口裡的頁（綁定 LINE、選擇身分）：手機上多一條本頁連結，否則從品牌面回不到它 */
   protected readonly navItems = computed(() => {
@@ -75,7 +79,8 @@ export class PublicShellComponent {
       this.isLogin() && !this.isMobile()
         ? this.publicRoutes.filter((r) => r.absolutePath !== this.loginPath)
         : this.publicRoutes;
-    return this.isMobile() && page && !this.publicRoutes.includes(page)
+    // 落點頁（/join）是蓋在殼層上的卡，不是一頁：不插進分頁列（擁有者 12-04）
+    return this.isMobile() && page && !this.publicRoutes.includes(page) && !this.isJoin()
       ? [page, ...routes]
       : routes;
   });

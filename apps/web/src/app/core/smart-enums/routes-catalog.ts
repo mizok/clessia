@@ -84,12 +84,13 @@ export class RoutesCatalog {
   );
   /**
    * 一次性登入連結的落點頁（QR 指這裡，不指 verify）：誰都進得來 —— 來的人還沒登入，
-   * 一般瀏覽器在 guard 就被導去兌換，LINE 內建瀏覽器只看到「請用手機的瀏覽器打開」
+   * 一般瀏覽器在 guard 就被導去兌換，LINE 內建瀏覽器只看到「即將轉至系統瀏覽器」的卡。
+   * **不是一頁**：手機殼層不把它當本頁插進分頁列（public-shell `navItems`，擁有者 12-04）
    */
   public static readonly PUBLIC_JOIN = this.register(
     'join',
     '/join',
-    '登入連結',
+    '轉到瀏覽器',
     undefined,
     'pi-link',
     false,

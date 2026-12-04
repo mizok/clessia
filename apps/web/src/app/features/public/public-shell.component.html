@@ -134,7 +134,7 @@
   <!-- 白面：承載表單。手機是右面，頂端一列「← 返回＋頁名」 -->
   <main
     class="flex h-[var(--window-height,100%)] items-stretch justify-center overflow-y-auto bg-white p-10 [&>.shell-route-wrapper]:contents max-[1024px]:block max-[1024px]:h-full max-[1024px]:w-(--window-width,390px) max-[1024px]:flex-none max-[1024px]:px-5 max-[1024px]:pt-0 max-[1024px]:pb-8"
-    [inert]="isMobile() && !isRight()"
+    [inert]="isMobile() && !isRight() && !isJoin()"
   >
     @if (isMobile() && !isLocked()) {
       <div
