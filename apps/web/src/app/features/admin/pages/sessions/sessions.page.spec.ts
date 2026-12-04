@@ -619,6 +619,28 @@ describe('SessionsPage', () => {
       expect([...c().selectedIds()]).toEqual(['x']);
     });
 
+    it('改條件後，課表上手勾的那堂仍勾著（新的符合也全勾）', async () => {
+      c().sessions.set([ses('a'), ses('x', { teacherId: 't2' })]);
+      c().startBatch();
+      listOnce([ses('a')]);
+      c().chooseBatchAction('cancel');
+      await flush();
+      c().toggleSelect({ id: 'x', shiftKey: false });
+      await flush();
+      listOnce([ses('b', { sessionDate: '2026-04-16' })]);
+      c().batchConditions.update((v) => ({ ...v, from: '2026-04-16', to: '2026-04-16' }));
+      await flush();
+      expect([...c().selectedIds()].sort()).toEqual(['b', 'x']);
+      expect(
+        c()
+          .batchRows()
+          .map((r) => [r.session.id, r.manual]),
+      ).toEqual([
+        ['x', true],
+        ['b', false],
+      ]);
+    });
+
     it('超過 500 堂：再拿第二頁，全部勾著；下一步帶全部的 id（不只畫出來的 500）', async () => {
       const page1 = Array.from({ length: 500 }, (_, i) => ses(`p${i}`));
       const page2 = Array.from({ length: 200 }, (_, i) => ses(`q${i}`));
@@ -684,6 +706,15 @@ describe('SessionsPage', () => {
       const bar = el().querySelector('[data-testid="batch-bar"]')!;
       expect(bar.textContent!.replace(/\s+/g, ' ')).toContain('已勾 1 堂');
       expect(bar.textContent).toContain('選要做的事');
+    });
+
+    it('長按已勾的那堂：仍勾著（長按＝進批次，不是切換）', async () => {
+      c().sessions.set([ses('a')]);
+      c().onLongPress('a');
+      c().onLongPress('a');
+      await flush();
+      expect([...c().selectedIds()]).toEqual(['a']);
+      expect(c().picking()).toBe(true);
     });
 
     it('取消：勾選清空、離開批次模式、底部列收掉', async () => {

@@ -183,6 +183,19 @@ describe('ScheduleBatchSheetComponent', () => {
     expect(el.querySelector<HTMLButtonElement>('[data-testid="batch-next"]')!.disabled).toBe(true);
   });
 
+  it('上限邊界：剛好 1000 堂可以下一步，1001 堂不行', () => {
+    const rows = [{ session: ses('a'), manual: false }];
+    const next = (el: HTMLElement) =>
+      el.querySelector<HTMLButtonElement>('[data-testid="batch-next"]')!;
+    const at = setup({ action: 'cancel', matchTotal: 1000, rows, selectedIds: new Set(['a']) });
+    expect(next(at.el).disabled).toBe(false);
+    expect(at.text('[data-testid="batch-match"]')).not.toContain('一次最多');
+    at.fixture.componentRef.setInput('matchTotal', 1001);
+    at.fixture.detectChanges();
+    expect(next(at.el).disabled).toBe(true);
+    expect(at.text('[data-testid="batch-match"]')).toContain('一次最多 1000 堂');
+  });
+
   it('還沒下日期寫「先選日期」', () => {
     const { text } = setup({ action: 'cancel', matchTotal: null });
     expect(text('[data-testid="batch-match"]')).toBe('先選日期');

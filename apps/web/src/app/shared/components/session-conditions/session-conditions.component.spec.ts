@@ -105,7 +105,9 @@ describe('SessionConditionsComponent', () => {
   });
 
   it('學生可能上百人：留搜尋框，但打開時焦點不在搜尋框（不自動彈鍵盤）', async () => {
-    const { open } = setup(['student']);
+    const { open, ms } = setup(['student']);
+    // jsdom 不跑浮層進場動畫，PrimeNG 的自動聚焦在這裡不會發生 —— 直接守設定值（審核 #2796 突變 4）
+    expect(ms('student').autofocusFilter).toBe(false);
     const panel = await open('student');
     const search = panel.querySelector('input[type="text"]');
     expect(search).not.toBeNull();
