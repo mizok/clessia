@@ -133,6 +133,12 @@
           @if (dueTag(invoice); as tag) {
             <app-status-dot [tone]="tag.tone">{{ tag.label }}</app-status-dot>
           }
+          @if (invoice.report?.status === 'pending') {
+            <!-- R5-7：按過「我已轉帳」、等櫃檯確認 -->
+            <app-status-dot tone="inactive" data-testid="row-reported">{{
+              reportedTag
+            }}</app-status-dot>
+          }
           <span>{{ periodLabel(invoice) }}</span>
           @if (invoice.dueDate) {
             <span>繳費期限 {{ monthDay(invoice.dueDate) }}</span>
@@ -282,11 +288,23 @@
                 </div>
               </div>
             }
+            <!-- D7（R5-7）：轉帳後在帳單裡按「我已轉帳」；只有一張能回報時直接給鈕 -->
             <p class="m-0 mt-4 text-md text-zinc-700" data-testid="how-after">
-              繳完請把轉帳截圖或帳號末五碼告訴補習班櫃檯，確認後這裡會更新{{
-                h.contacts.length ? '：' : '。'
+              轉帳之後，在帳單裡按「我已轉帳」告訴櫃檯{{
+                h.contacts.length ? '；有問題打給：' : '。'
               }}
             </p>
+            @if (soleReportable(); as inv) {
+              <button
+                type="button"
+                class="mt-2 inline-flex min-h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:bg-zinc-50 wide:min-h-9"
+                data-testid="how-report"
+                [attr.aria-label]="'我已轉帳：' + title(inv) + ' ' + periodLabel(inv)"
+                (click)="openReport(inv)"
+              >
+                我已轉帳
+              </button>
+            }
             <ng-container
               [ngTemplateOutlet]="contactList"
               [ngTemplateOutletContext]="{ $implicit: h.contacts }"
@@ -428,118 +446,211 @@
   (close)="selected.set(null)"
 >
   @if (selected(); as inv) {
-    <app-dialog-frame [title]="title(inv)" (closed)="closeDetail()">
+    <app-dialog-frame [title]="reportForm() ? '我已轉帳' : title(inv)" (closed)="closeDetail()">
       <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">
-        {{ periodLabel(inv) }}
+        {{ reportForm() ? title(inv) + ' ' : '' }}{{ periodLabel(inv) }}
         @if (inv.invoiceNo) {
           · #{{ inv.invoiceNo }}
         }
       </p>
-      <p class="m-0 mt-3 text-base font-semibold text-zinc-900" data-part="dialog-lead">
-        {{ statusText(inv) }}
-      </p>
-
-      <!-- 2 費用明細 -->
-      <div class="mt-4 flex flex-col gap-1" data-part="detail-items">
-        @for (item of inv.items; track item.id) {
-          <div class="flex items-baseline justify-between gap-3 text-md text-zinc-700">
-            <span>
-              @if (item.type === 'meal') {
-                <a
-                  routerLink="/parent/meals"
-                  class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
-                  (click)="closeDetail()"
-                  >{{ itemTypeLabels[item.type] }}</a
-                >
-              } @else {
-                {{ item.className ?? itemTypeLabels[item.type] }}
-              }
-              @if (itemPeriod(item); as p) {
-                <small class="ml-1 text-sm text-zinc-600">{{ p }}</small>
-              }
-            </span>
-            <span class="whitespace-nowrap tabular-nums">{{ signed(item.amount) }} 元</span>
+      @if (reportForm(); as f) {
+        <!-- R5-7「我已轉帳」：都選填；回報不是收款，櫃檯對完帳才記 -->
+        <form
+          id="report-form"
+          class="mt-4 flex flex-col gap-4"
+          data-part="report-form"
+          novalidate
+          (submit)="submitReport($event)"
+        >
+          <div>
+            <label class="mb-1 block text-md font-semibold text-zinc-700" for="report-amount"
+              >轉帳金額</label
+            >
+            <input
+              id="report-amount"
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              class="h-10 tabular-nums max-wide:h-11"
+              [class]="field"
+              [value]="f.amount"
+              (input)="patchReport('amount', $any($event.target).value)"
+            />
           </div>
-        }
-        <div class="mt-1 flex justify-between text-lg font-bold">
-          <span>應繳</span><span class="tabular-nums">{{ inv.total | number }} 元</span>
-        </div>
-      </div>
+          <div>
+            <label class="mb-1 block text-md font-semibold text-zinc-700" for="report-last5"
+              >帳號末五碼（選填）</label
+            >
+            <input
+              id="report-last5"
+              type="text"
+              inputmode="numeric"
+              maxlength="5"
+              autocomplete="off"
+              class="h-10 tabular-nums max-wide:h-11"
+              [class]="field"
+              [value]="f.last5"
+              (input)="patchReport('last5', $any($event.target).value)"
+            />
+          </div>
+          <div>
+            <label class="mb-1 block text-md font-semibold text-zinc-700" for="report-note"
+              >備註（選填）</label
+            >
+            <input
+              id="report-note"
+              type="text"
+              maxlength="200"
+              autocomplete="off"
+              class="h-10 max-wide:h-11"
+              [class]="field"
+              [value]="f.note"
+              (input)="patchReport('note', $any($event.target).value)"
+            />
+          </div>
+        </form>
+      } @else {
+        <p class="m-0 mt-3 text-base font-semibold text-zinc-900" data-part="dialog-lead">
+          {{ statusText(inv) }}
+        </p>
 
-      <!-- 3 欄位 -->
-      <dl
-        class="m-0 mt-4 grid grid-cols-[6em_minmax(0,1fr)] gap-x-3 gap-y-2 text-md"
-        data-part="detail-fields"
-      >
-        @if (inv.status === 'void') {
-          @if (voidedOn(inv); as at) {
-            <dt class="text-zinc-600">作廢日期</dt>
-            <dd class="m-0 font-medium">{{ monthDay(at) }}（不用繳）</dd>
-          }
-        } @else {
-          @if (inv.dueDate) {
-            <dt class="text-zinc-600">繳費期限</dt>
-            <dd class="m-0 font-medium">{{ monthDay(inv.dueDate) }}</dd>
-          }
-          <dt class="text-zinc-600">已收</dt>
-          <dd class="m-0 font-medium tabular-nums">{{ signed(inv.netPaid) }} 元</dd>
-          @if (inv.status === 'unpaid' || inv.status === 'partial') {
-            <dt class="text-zinc-600">還要繳</dt>
-            <dd class="m-0 font-bold tabular-nums">{{ inv.total - inv.netPaid | number }} 元</dd>
-          }
-        }
-        <dt class="text-zinc-600">開立日期</dt>
-        <dd class="m-0 font-medium">{{ monthDay(inv.issuedAt) }}</dd>
-      </dl>
-
-      <!-- 4 付款紀錄：有任何收退款就畫（部分繳也畫）；退款用 kind 決定負號 -->
-      @if (inv.payments.length > 0) {
-        <div class="mt-4 flex flex-col gap-2" data-part="detail-payments">
-          @for (p of inv.payments; track p.id) {
+        <!-- 2 費用明細 -->
+        <div class="mt-4 flex flex-col gap-1" data-part="detail-items">
+          @for (item of inv.items; track item.id) {
             <div class="flex items-baseline justify-between gap-3 text-md text-zinc-700">
               <span>
-                {{ monthDay(p.paidAt) }} · {{ paymentMethodLabels[p.method]
-                }}{{ p.kind === 'refund' ? '退款' : '' }}
-                @if (p.receiptNo !== null) {
-                  <small class="ml-1 text-sm text-zinc-600">收據 {{ p.receiptNo }}</small>
+                @if (item.type === 'meal') {
+                  <a
+                    routerLink="/parent/meals"
+                    class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
+                    (click)="closeDetail()"
+                    >{{ itemTypeLabels[item.type] }}</a
+                  >
+                } @else {
+                  {{ item.className ?? itemTypeLabels[item.type] }}
+                }
+                @if (itemPeriod(item); as p) {
+                  <small class="ml-1 text-sm text-zinc-600">{{ p }}</small>
                 }
               </span>
-              <span class="whitespace-nowrap tabular-nums"
-                >{{ signed(p.kind === 'refund' ? -p.amount : p.amount) }} 元</span
-              >
+              <span class="whitespace-nowrap tabular-nums">{{ signed(item.amount) }} 元</span>
             </div>
           }
+          <div class="mt-1 flex justify-between text-lg font-bold">
+            <span>應繳</span><span class="tabular-nums">{{ inv.total | number }} 元</span>
+          </div>
         </div>
-      }
 
-      @if (inv.status === 'unpaid' || inv.status === 'partial') {
-        <div class="mt-4 rounded-lg bg-zinc-50 p-3" data-part="detail-notice">
-          <p class="m-0 text-md text-zinc-700">
-            繳完請把轉帳截圖或帳號末五碼告訴補習班櫃檯，確認後這裡會更新。
-          </p>
-          <button
-            type="button"
-            class="mt-2 inline-flex min-h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 wide:min-h-9"
-            data-testid="go-how"
-            (click)="goHow()"
-          >
-            看怎麼繳
-          </button>
-        </div>
-      } @else if (inv.status === 'void') {
-        <div class="mt-4 rounded-lg bg-zinc-50 p-3" data-part="detail-notice">
-          <p class="m-0 text-md text-zinc-700">有疑問請洽補習班櫃檯。</p>
-        </div>
+        <!-- 3 欄位 -->
+        <dl
+          class="m-0 mt-4 grid grid-cols-[6em_minmax(0,1fr)] gap-x-3 gap-y-2 text-md"
+          data-part="detail-fields"
+        >
+          @if (inv.status === 'void') {
+            @if (voidedOn(inv); as at) {
+              <dt class="text-zinc-600">作廢日期</dt>
+              <dd class="m-0 font-medium">{{ monthDay(at) }}（不用繳）</dd>
+            }
+          } @else {
+            @if (inv.dueDate) {
+              <dt class="text-zinc-600">繳費期限</dt>
+              <dd class="m-0 font-medium">{{ monthDay(inv.dueDate) }}</dd>
+            }
+            <dt class="text-zinc-600">已收</dt>
+            <dd class="m-0 font-medium tabular-nums">{{ signed(inv.netPaid) }} 元</dd>
+            @if (inv.status === 'unpaid' || inv.status === 'partial') {
+              <dt class="text-zinc-600">還要繳</dt>
+              <dd class="m-0 font-bold tabular-nums">{{ inv.total - inv.netPaid | number }} 元</dd>
+            }
+          }
+          <dt class="text-zinc-600">開立日期</dt>
+          <dd class="m-0 font-medium">{{ monthDay(inv.issuedAt) }}</dd>
+        </dl>
+
+        <!-- 4 付款紀錄：有任何收退款就畫（部分繳也畫）；退款用 kind 決定負號 -->
+        @if (inv.payments.length > 0) {
+          <div class="mt-4 flex flex-col gap-2" data-part="detail-payments">
+            @for (p of inv.payments; track p.id) {
+              <div class="flex items-baseline justify-between gap-3 text-md text-zinc-700">
+                <span>
+                  {{ monthDay(p.paidAt) }} · {{ paymentMethodLabels[p.method]
+                  }}{{ p.kind === 'refund' ? '退款' : '' }}
+                  @if (p.receiptNo !== null) {
+                    <small class="ml-1 text-sm text-zinc-600">收據 {{ p.receiptNo }}</small>
+                  }
+                </span>
+                <span class="whitespace-nowrap tabular-nums"
+                  >{{ signed(p.kind === 'refund' ? -p.amount : p.amount) }} 元</span
+                >
+              </div>
+            }
+          </div>
+        }
+
+        @if (inv.status === 'unpaid' || inv.status === 'partial') {
+          <div class="mt-4 rounded-lg bg-zinc-50 p-3" data-part="detail-notice">
+            <p class="m-0 text-md text-zinc-700" data-testid="report-notice">
+              {{ reportNotice(inv) }}
+            </p>
+            <div class="mt-2 flex flex-wrap gap-2">
+              @if (canReport(inv)) {
+                <button
+                  type="button"
+                  class="inline-flex min-h-11 cursor-pointer items-center rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md font-semibold text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 wide:min-h-9"
+                  data-testid="open-report"
+                  (click)="openReport(inv)"
+                >
+                  我已轉帳
+                </button>
+              }
+              <button
+                type="button"
+                class="inline-flex min-h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 wide:min-h-9"
+                data-testid="go-how"
+                (click)="goHow()"
+              >
+                看怎麼繳
+              </button>
+            </div>
+          </div>
+        } @else if (inv.status === 'void') {
+          <div class="mt-4 rounded-lg bg-zinc-50 p-3" data-part="detail-notice">
+            <p class="m-0 text-md text-zinc-700">有疑問請洽補習班櫃檯。</p>
+          </div>
+        }
       }
 
       <ng-container dialogFoot>
-        <button
-          type="button"
-          class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
-          (click)="closeDetail()"
-        >
-          關閉
-        </button>
+        @if (reportForm()) {
+          <p class="form-dialog__why text-error-700" aria-live="polite" data-testid="report-error">
+            {{ reportError() ?? '' }}
+          </p>
+          <button
+            type="button"
+            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 max-wide:flex-1 wide:h-9"
+            [disabled]="reportSending()"
+            (click)="cancelReport()"
+          >
+            返回
+          </button>
+          <button
+            type="submit"
+            form="report-form"
+            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md font-semibold text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 max-wide:flex-1 wide:h-9"
+            data-testid="report-submit"
+            [attr.aria-disabled]="reportSending()"
+          >
+            {{ reportSending() ? '送出中…' : '送出' }}
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
+            (click)="closeDetail()"
+          >
+            關閉
+          </button>
+        }
       </ng-container>
     </app-dialog-frame>
   }

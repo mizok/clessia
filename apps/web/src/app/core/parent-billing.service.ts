@@ -42,7 +42,23 @@ export interface ParentInvoice {
   netPaid: number;
   items: ParentInvoiceItem[];
   payments: ParentPaymentRecord[];
+  /** 最新一筆「我已轉帳」回報（R5-7）：pending 等櫃檯確認、dismissed 櫃檯沒對到；沒回報過或已確認 → null */
+  report: ParentPaymentReport | null;
   createdAt: string;
+}
+
+export interface ParentPaymentReport {
+  status: 'pending' | 'dismissed';
+  /** timestamptz */
+  reportedAt: string;
+  last5: string | null;
+  amount: number | null;
+}
+
+export interface ParentPaymentReportInput {
+  last5?: string;
+  amount?: number;
+  note?: string;
 }
 
 export interface ParentInvoiceListResponse {
@@ -88,5 +104,13 @@ export class ParentBillingService {
     if (params.pageSize !== undefined) query['pageSize'] = params.pageSize;
 
     return this.http.get<ParentInvoiceListResponse>(this.base, { params: query });
+  }
+
+  /** 「我已轉帳」（R5-7）：寫一筆待確認單給櫃檯。409 `ALREADY_REPORTED`＝已有一筆在等確認 */
+  report(
+    invoiceId: string,
+    body: ParentPaymentReportInput,
+  ): Observable<{ data: ParentPaymentReport }> {
+    return this.http.post<{ data: ParentPaymentReport }>(`${this.base}/${invoiceId}/reports`, body);
   }
 }

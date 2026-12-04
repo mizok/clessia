@@ -106,6 +106,19 @@
       </div>
     </dl>
 
+    <!-- R5-7：家長按了「我已轉帳」、等櫃檯確認。收款在收款對話框裡帶入；沒對到就標沒收到 -->
+    @if (invoice().parentReport; as report) {
+      @if (outstandingAmount() > 0) {
+        <app-parent-report-block
+          [invoiceId]="invoice().id"
+          [report]="report"
+          applyLabel="收款"
+          (apply)="openPaymentDialog('payment')"
+          (dismissed)="reportDismissed()"
+        />
+      }
+    }
+
     @if (isVoided()) {
       <!-- 作廢單凍結：所有寫入入口都收起來，只留查閱與列印（#898） -->
       <app-inline-notice

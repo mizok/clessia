@@ -43,6 +43,16 @@ const ParentPaymentRecordSchema = z
   })
   .openapi('ParentPaymentRecord');
 
+const ParentReportSchema = z
+  .object({
+    status: z.enum(['pending', 'dismissed']),
+    reportedAt: z.string(),
+    last5: z.string().nullable(),
+    amount: z.number().nullable(),
+  })
+  .openapi('ParentPaymentReport');
+type ParentReport = z.infer<typeof ParentReportSchema>;
+
 const ParentInvoiceSchema = z
   .object({
     id: DbUuidSchema,
@@ -57,6 +67,11 @@ const ParentInvoiceSchema = z
     voidedAt: z.string().nullable(),
     items: z.array(ParentInvoiceItemSchema),
     payments: z.array(ParentPaymentRecordSchema),
+    /**
+     * 這張最新一筆「我已轉帳」回報（R5-7）：pending＝等櫃檯確認、dismissed＝櫃檯沒對到；
+     * confirmed 不回（收款紀錄已在 payments）。沒回報過 → null。備註、經手人不回
+     */
+    report: ParentReportSchema.nullable(),
     createdAt: z.string(),
   })
   .openapi('ParentInvoice');
@@ -127,6 +142,7 @@ function toParentInvoice(
   invoice: InvoiceResponse,
   classNames: ReadonlyMap<string, string>,
   periodNames: ReadonlyMap<string, string>,
+  reports: ReadonlyMap<string, ParentReport>,
 ) {
   return {
     id: invoice.id,
@@ -153,8 +169,28 @@ function toParentInvoice(
       paidAt: payment.paidAt,
       receiptNo: payment.receiptNo,
     })),
+    report: reports.get(invoice.id) ?? null,
     createdAt: invoice.createdAt,
   };
+}
+
+/** 每張帳單最新一筆回報（R5-7）；最新的是 confirmed 就不回（那張已經有收款紀錄） */
+function latestReports(rows: Array<Record<string, unknown>>): Map<string, ParentReport> {
+  const seen = new Set<string>();
+  const out = new Map<string, ParentReport>();
+  for (const row of rows) {
+    const invoiceId = row['invoice_id'] as string;
+    if (seen.has(invoiceId)) continue; // 已依 created_at 新到舊
+    seen.add(invoiceId);
+    if (row['status'] === 'confirmed') continue;
+    out.set(invoiceId, {
+      status: row['status'] as ParentReport['status'],
+      reportedAt: row['created_at'] as string,
+      last5: (row['last5'] as string | null) ?? null,
+      amount: row['amount'] === null ? null : Number(row['amount']),
+    });
+  }
+  return out;
 }
 
 /** 在籍＝佔名額的那兩種狀態（跟 `enrollments/validation.ts` 的額滿判斷同一組） */
@@ -287,28 +323,36 @@ app.openapi(
     // 分頁截斷不能拿來算；而排序是「待繳依期限」，DB 單一 order 排不出這種分組順序。
     // ponytail: 一個孩子幾十到幾百張；真的上千張再改成 DB 端分組排序。
     const today = getCurrentTaipeiDateString();
-    const [allResult, paymentInfo, termResult, enrollmentNames, periodRows] = await Promise.all([
-      childDb.from('invoices', 'student_id').select(INVOICE_SELECT).eq('student_id', childId),
-      readPaymentInfo(childDb, childId),
-      childDb
-        .orgRef('billing_periods')
-        .select('id, name, start_date, end_date')
-        .lte('start_date', today)
-        .gte('end_date', today)
-        .order('start_date', { ascending: false })
-        .limit(1),
-      // 明細 → 報名 → 班名（PP2）。含退班的報名：舊帳單的班名不該因為退班就消失
-      childDb.from('enrollments', 'student_id').pluck('id, classes(name)', 'id', childId),
-      // 期繳明細的期間名（Q3）：機構的收費期間一年幾筆，整批撈來對 id；不動 INVOICE_SELECT（管理端共用）
-      childDb.orgRef('billing_periods').select('id, name'),
-    ]);
+    const [allResult, paymentInfo, termResult, enrollmentNames, periodRows, reportRows] =
+      await Promise.all([
+        childDb.from('invoices', 'student_id').select(INVOICE_SELECT).eq('student_id', childId),
+        readPaymentInfo(childDb, childId),
+        childDb
+          .orgRef('billing_periods')
+          .select('id, name, start_date, end_date')
+          .lte('start_date', today)
+          .gte('end_date', today)
+          .order('start_date', { ascending: false })
+          .limit(1),
+        // 明細 → 報名 → 班名（PP2）。含退班的報名：舊帳單的班名不該因為退班就消失
+        childDb.from('enrollments', 'student_id').pluck('id, classes(name)', 'id', childId),
+        // 期繳明細的期間名（Q3）：機構的收費期間一年幾筆，整批撈來對 id；不動 INVOICE_SELECT（管理端共用）
+        childDb.orgRef('billing_periods').select('id, name'),
+        // 「我已轉帳」回報（R5-7）：這個孩子的全部回報，新到舊，每張取第一筆
+        childDb
+          .from('payment_reports', 'student_id')
+          .select('invoice_id, status, last5, amount, created_at')
+          .eq('student_id', childId)
+          .order('created_at', { ascending: false }),
+      ]);
 
     if (
       allResult.error ||
       paymentInfo.error ||
       termResult.error ||
       enrollmentNames.error ||
-      periodRows.error
+      periodRows.error ||
+      reportRows.error
     ) {
       return c.json({ error: '讀取帳單失敗', code: 'FETCH_BILLING_FAILED' }, 500);
     }
@@ -326,10 +370,13 @@ app.openapi(
         r.name,
       ]),
     );
+    const reports = latestReports(
+      (reportRows.data ?? []) as unknown as Array<Record<string, unknown>>,
+    );
     const allInvoices = sortForParent(allRows.map((row) => toInvoiceResponse(row)));
     const mapped = allInvoices
       .slice(from, from + pageSize)
-      .map((invoice) => toParentInvoice(invoice, classNames, periodNames));
+      .map((invoice) => toParentInvoice(invoice, classNames, periodNames, reports));
     const pendingDues = allInvoices
       .filter((invoice) => isOpenInvoice(invoice.status) && invoice.dueDate !== null)
       .map((invoice) => invoice.dueDate!); // 已依期限升冪
@@ -378,6 +425,109 @@ app.openapi(
         },
       },
       200,
+    );
+  },
+);
+
+// POST /api/me/billing/{invoiceId}/reports —— 家長「我已轉帳」（R5-7）
+//
+// 寫一筆待確認單給櫃檯對帳。**不是收款**：不碰帳單金額與狀態。帳單讀法走 childDb（scope 外＝404，
+// 不說「有這張但不是你的」）；寫入走 childDb.insert（學生不在 scope 不送、org_id 蓋 session 的）。
+// 一張帳單同時只有一筆 pending，由 DB 的 partial unique 擋（兩支手機同時按也擋得住）。
+const CreateReportSchema = z
+  .object({
+    /** 帳號末五碼（選填） */
+    last5: z
+      .string()
+      .regex(/^\d{5}$/)
+      .optional(),
+    /** 轉了多少（選填；前端預填這張還要繳的） */
+    amount: z.number().int().positive().optional(),
+    note: z.string().max(200).optional(),
+  })
+  .openapi('CreateParentPaymentReport');
+
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/{invoiceId}/reports',
+    tags: ['Me'],
+    summary: '家長回報已轉帳（待櫃檯確認）',
+    request: {
+      params: z.object({ invoiceId: DbUuidSchema }),
+      body: { content: { 'application/json': { schema: CreateReportSchema } } },
+    },
+    responses: {
+      201: {
+        description: '已回報',
+        content: { 'application/json': { schema: z.object({ data: ParentReportSchema }) } },
+      },
+      403: {
+        description: '不是家長身分',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: {
+        description: '帳單不存在或不在這個家長的孩子範圍內',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      409: {
+        description:
+          '帳單已作廢（INVOICE_VOIDED）、已繳清（INVOICE_SETTLED），或已有一筆等確認（ALREADY_REPORTED）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    if (!(c.get('roles') ?? []).includes('parent')) {
+      return c.json({ error: '不是家長身分', code: 'NOT_PARENT' }, 403);
+    }
+    const { invoiceId } = c.req.valid('param');
+    const body = c.req.valid('json');
+    const childDb = c.get('childDb');
+
+    const found = await childDb
+      .from('invoices', 'student_id')
+      .select(INVOICE_SELECT)
+      .eq('id', invoiceId)
+      .maybeSingle();
+    if (found.error) return c.json({ error: '回報失敗', code: 'SERVER_ERROR' }, 500);
+    if (!found.data) return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    const invoice = toInvoiceResponse(found.data as unknown as Record<string, unknown>);
+    if (invoice.status === 'void') {
+      return c.json({ error: '這張帳單已作廢，不用繳', code: 'INVOICE_VOIDED' }, 409);
+    }
+    if (!isOpenInvoice(invoice.status)) {
+      return c.json({ error: '這張帳單已經繳清了', code: 'INVOICE_SETTLED' }, 409);
+    }
+
+    const { data, error, outOfScope } = await childDb.from('payment_reports', 'student_id').insert(
+      {
+        invoice_id: invoiceId,
+        student_id: invoice.studentId,
+        reported_by: c.get('userId'),
+        last5: body.last5 ?? null,
+        amount: body.amount ?? null,
+        note: body.note?.trim() || null,
+      },
+      'status, last5, amount, created_at',
+    );
+    if (outOfScope) return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    if ((error as { code?: string } | null)?.code === '23505') {
+      return c.json({ error: '這張已經回報過了，等櫃檯確認', code: 'ALREADY_REPORTED' }, 409);
+    }
+    if (error || !data) return c.json({ error: '回報失敗', code: 'SERVER_ERROR' }, 500);
+    const row = data as Record<string, unknown>;
+    return c.json(
+      {
+        data: {
+          status: 'pending' as const,
+          reportedAt: row['created_at'] as string,
+          last5: (row['last5'] as string | null) ?? null,
+          amount: row['amount'] === null ? null : Number(row['amount']),
+        },
+      },
+      201,
     );
   },
 );
