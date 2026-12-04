@@ -110,6 +110,7 @@
 @source './app/shared/components/contact-book-entry-dialog';
 @source './app/shared/components/class-picker-dialog';
 @source './app/shared/components/session-advanced-filters-dialog';
+@source './app/shared/components/session-conditions';
 @source './app/shared/components/account-settings-dialog';
 @source './app/shared/components/subject-manager';
 @source './app/shared/components/popup-menu';
