@@ -30,8 +30,10 @@
     </div>
   }
   @case ('form') {
+    <!-- 手機上表單是跟著整面滑進來的：到的時候淡入＋上移 8px，不是整塊跳出（擁有者 12-04）；
+         桌機有換頁 VT 的同層淡入，不疊第二段 -->
     <form
-      class="w-full max-w-[560px] pb-12"
+      class="w-full max-w-[560px] pb-12 max-[1024px]:animate-[overlay-arrive_var(--motion-enter)_var(--arrive)] max-[1024px]:[--pop-from:translateY(8px)] max-[1024px]:motion-reduce:[--pop-from:none]"
       novalidate
       (submit)="$event.preventDefault(); submit()"
     >

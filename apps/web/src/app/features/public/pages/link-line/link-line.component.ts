@@ -33,7 +33,7 @@ export class LinkLineComponent {
 
   private readonly route = inject(ActivatedRoute);
 
-  /** 原網址（#2735 H）：綁定完、或「稍後再說」都帶去 /select-role，選定角色後回那頁 */
+  /** 原網址（#2735 H）：綁定完、或「先進入系統」都帶去 /select-role，選定角色後回那頁 */
   private readonly returnUrl = safeReturnUrl(
     this.route.snapshot.queryParamMap.get(RETURN_URL_PARAM),
   );
@@ -43,6 +43,10 @@ export class LinkLineComponent {
   protected readonly submitting = signal<ProviderId | null>(null);
   protected readonly providers = inject(AuthProvidersService).providers;
   protected readonly names = PROVIDER_NAMES;
+  /** 兌換連結的人（ba_user.name；沒有就用 profile 的顯示名） */
+  protected readonly name = computed(
+    () => this.auth.user()?.name || this.auth.profile()?.display_name || '',
+  );
   /**
    * 這個帳號已經綁了哪些（擁有者 12-04 實機：已綁 LINE 的人落到這裡仍看到「綁定 LINE 帳號」，再按會重綁）。
    * 三態：undefined＝還沒回來（鈕區留位置不畫鈕 —— 先畫再換掉，已綁的人會看到鈕閃一下）；

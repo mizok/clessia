@@ -5,7 +5,7 @@
       <h1 class="mx-0 mb-2 mt-0 text-2xl font-bold leading-tight text-zinc-900">都綁好了</h1>
     </header>
     <p class="mt-2 text-sm leading-relaxed text-zinc-500" data-testid="link-line-all-linked">
-      以後用 {{ providerNames() }} 就能直接登入。
+      {{ name() ? name() + '，' : '' }}你已經登入了。以後用 {{ providerNames() }} 就能直接登入。
     </p>
     <button
       type="button"
@@ -16,12 +16,14 @@
     </button>
   } @else {
     <header class="mb-6">
-      <p class="mx-0 mb-2 mt-0 text-sm font-semibold tracking-[0.04em] text-zinc-600">最後一步</p>
+      <!-- 標題上方原本有「最後一步」小字：擁有者 12-04 拿掉 -->
       <h1 class="mx-0 mb-2 mt-0 text-2xl font-bold leading-tight text-zinc-900">綁定</h1>
     </header>
 
+    <!-- 連結兌換＝已經登入（設計如此）；沒講的話會以為還沒登入，按「先進入系統」卻直接進了系統（擁有者 12-04 實機） -->
     <p class="mt-2 text-sm leading-relaxed text-zinc-500">
-      綁定之後，以後用 {{ providerNames() }} 就能直接登入，不必再向補習班索取連結。
+      {{ name() ? name() + '，' : '' }}你已經登入了。綁定 {{ providerNames() }} 之後，以後用
+      {{ providerNames() }} 就能直接登入，不必再向櫃檯索取連結。
     </p>
 
     @if (error()) {
@@ -85,7 +87,7 @@
         [disabled]="submitting() !== null"
         (click)="skip()"
       >
-        稍後再說
+        先進入系統
       </button>
     }
   }

@@ -355,6 +355,17 @@ describe('LoginComponent × 登入方式清單', () => {
     expect(text()).not.toContain('Google');
   });
 
+  // 擁有者 12-04 iPhone 覆決 12-01 裁定 B：LINE 的深綠框一開面板就是一圈綠，被當成「被選中」。兩顆同一個框，品牌由圖示扛
+  it('兩個都有：LINE 與 Google 同一個框（成對），沒有哪一顆像被選中', async () => {
+    const { el } = render(['line', 'google']);
+    const [line, google] = [...el.querySelectorAll('button')].filter((b) =>
+      /使用 (LINE|Google)/.test(b.textContent ?? ''),
+    );
+    expect(line.textContent).toContain('使用 LINE 登入');
+    expect(google.textContent).toContain('使用 Google 帳戶登入');
+    expect(line.className).toBe(google.className);
+  });
+
   it('兩個都有：LINE 在上、Google 在下，字樣不點名漏掉的', async () => {
     const { buttons, text, el, signInWith } = render(['line', 'google']);
     expect(buttons()).toEqual(['使用 LINE 登入', '使用 Google 帳戶登入']);

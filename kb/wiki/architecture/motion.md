@@ -3,7 +3,7 @@ title: 全站動態規則（設計稿：換頁方向、頁內切換、列表補�
 summary: 設計稿（#1635，未批准）。2026-10-16 在本機實跑盤點：頁內的狀態變化（換週、換日、日／週、篩選切換、tab）全部是瞬間替換；換頁只有內容區淡入淡出，而且沒有處理「減少動態」。提案：換頁依網址深度給方向（往深從右進、返回從左、同層從右 12px 淡入（#1849 使用者 10-22 改））；低頻的模式切換用同文件 view transition；連點型控制項（換週箭頭）不能用 VT —— 實測 VT 動畫期間的第二下點擊會被吞掉（規格：期間點擊一律打到 document element），改成內容層的 animate.enter；新增／刪除列照 A6 的 row-new，補位只在刪除時用 VT。曲線沿用 #1634 的 --arrive／--leave，不另訂。
 category: architecture
 status: draft
-updated: 2026-11-05
+updated: 2026-12-04
 tags: [architecture, motion, view-transition, a6, accessibility, performance]
 ---
 
@@ -99,6 +99,10 @@ iOS Safari 聚焦字級小於 16px 的輸入框會自動放大整頁（#1817 之
 - 判斷依據用網址段數（`/admin/students` 是 2 段、`/admin/students/:id` 是 3 段），**不另外維護一份層級表**。設定頁的 tab（`/admin/settings/campuses` ↔ `/admin/settings/schools`）同為 3 段，所以是同層（從右 12px 淡入），符合 tab 的語意。
 - **瀏覽器的「上一頁」也是看段數**，不看是不是 popstate：從詳情按上一頁回列表是「返回」，從列表按上一頁回到某個詳情是「往深」。用段數比追蹤歷史紀錄簡單，而且結果跟使用者看到的層級一致。
 - 只有 `route-content`（`.shell-content`）在動，側欄與頂欄不動（現況已經這樣做，保留）。
+- **公開頁殼層在手機（≤1024）不跑換頁 VT**（擁有者 12-04）：點「登入／試聽申請／我要報名」是整條軌道從品牌面滑到白面，
+  VT 同時把整頁凍成快照再交叉淡化，兩段打架（錄幀看得到字疊影、白面閃一下舊頁）。殼層路由帶 `data.narrowOwnTransition`，
+  `core/route-transition.ts` 看到前後都在殼層裡就 `skipTransition()`。白面上的表單到的時候自己淡入＋上移 8px；
+  表單要的課程目錄由殼層一掛載就先抓（`PublicFormsService.catalog()` 同一次造訪共用一份），滑到時就是表單、不是「載入中…」。桌機照常走 VT。
 
 ### 頁內模式切換：同文件 VT
 

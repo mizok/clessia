@@ -15,9 +15,21 @@ export type CaptchaConfig =
 export class PublicFormsService {
   private readonly http = inject(HttpClient);
   private readonly base = `${environment.apiUrl}/api/public`;
+  private catalogReq: Promise<PublicCatalog> | null = null;
 
+  /**
+   * 同一次造訪共用一份（擁有者 12-04：手機點「試聽申請」先看到「載入中…」再整塊跳出表單）。
+   * 公開頁殼層一掛載就先要（`PublicShellComponent`），點進表單時多半已經回來。失敗不留，下次重要。
+   * ponytail: 整次造訪不重抓；名額／候補以送出時伺服器判定為準，要即時再加 TTL。
+   */
   catalog(): Promise<PublicCatalog> {
-    return firstValueFrom(this.http.get<PublicCatalog>(`${this.base}/catalog`));
+    this.catalogReq ??= firstValueFrom(this.http.get<PublicCatalog>(`${this.base}/catalog`)).catch(
+      (err: unknown) => {
+        this.catalogReq = null;
+        throw err;
+      },
+    );
+    return this.catalogReq;
   }
 
   /** 部署那間補習班的名稱（#1858）。沒設 PUBLIC_ORG_SLUG 是 404 —— 呼叫端當作「沒有名稱」 */

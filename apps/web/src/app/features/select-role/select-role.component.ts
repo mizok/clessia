@@ -107,7 +107,10 @@ export class SelectRoleComponent {
       dismissableMask: false,
       showHeader: false,
       modal: true,
-      styleClass: 'role-picker-dialog',
+      // 進場與焦點由 RolePickerComponent 接手（enterOverlay）：PrimeNG 自己把焦點放第一個選項，
+      // 觸控開啟時那個選項會亮框，看起來像預選了（擁有者 12-04）
+      focusOnShow: false,
+      styleClass: 'role-picker-dialog overlay-motion overlay-motion--deferred',
     });
 
     // open() 在 SSR / 沒有 document 的環境回 null

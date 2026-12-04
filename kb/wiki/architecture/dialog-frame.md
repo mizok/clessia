@@ -3,7 +3,7 @@ title: 對話框與貼底面板的共用規則（app-dialog-frame）
 summary: 全站對話框收斂成共用殼 app-dialog-frame（h2＋關閉、不放副標、內距、sticky 底部、手機貼底抽屜的底部留白）；寬三種 --dlg-w-sm/md/lg、左右內距 --dlg-pad-x（24／手機 16）、貼底底部留白 --sheet-foot-gap＋safe-area 只墊一次；進退場時長走 --motion-* token，減少動態時只淡入淡出。手機操作量分級（L1～L4：選填收合、抽屜內分步 app-dialog-steps、整頁），送出鈕一律在 sticky 底部列。#2290 第 3 步分批遷移中。
 category: architecture
 status: developing
-updated: 2026-12-03
+updated: 2026-12-04
 tags: [architecture, dialog, a6, motion, accessibility]
 ---
 
@@ -105,6 +105,15 @@ tags: [architecture, dialog, a6, motion, accessibility]
 **減少動態**（`prefers-reduced-motion`）：彈出物**只淡入淡出**，不位移、不縮放（`--pop-from: none`；p-drawer 換成只動透明度的 keyframes；toast 拿掉位移）。這是**偏離 A6** 的（A6 全部關掉）—— 使用者 11-05 #2290 Q2，R5 有登記。收合段落與換頁不在此列（見 [[architecture/motion]]）。
 
 內容載入用骨架換內容，不在外框之外再疊 opacity；只改 hash 的導覽不跑換頁 VT（#2297）。
+
+**一開就出現的對話框加 `overlay-motion--deferred`**（擁有者 12-04 iPhone：手機登入面板、選擇身分「沒有動畫」）：開了先停在起點，
+`shared/utils/overlay-enter.util.ts` 的 `enterOverlay(el)` 等畫面連續順兩格（最多 400ms）才加 `overlay-motion--in` 起跑。
+選擇身分是一進頁就開，那時 PreloadAllModules 在載其他頁，WebKit 實測開啟後有 ~90ms 一格都沒畫 —— 過渡從開啟那刻就開始算，
+第一個畫出來的格已經 95%。這條也不靠 `@starting-style`，iOS 17.4 前的 Safari 一樣有進場。PrimeNG 的對話框掛它時，
+進場不用 pMotion 的 keyframes（styles.css 同段），出場照舊。
+
+**焦點**：`enterOverlay` 同時把焦點放在對話框容器（tabindex=-1），不放第一顆鈕 —— 觸控開啟時第一顆鈕會亮框、看起來像預選了；
+DynamicDialog 要一起傳 `focusOnShow: false`。鍵盤 Tab 一下就到第一顆鈕，那時才有 focus-visible 框。
 
 ## 遷移進度
 

@@ -55,7 +55,7 @@ LINE OAuth 是**整頁離開再整頁回來**（導去 LINE → 授權 → 導�
 從推播或書籤點進受保護的頁、但還沒登入時，原網址一路用 `?returnUrl=` 帶著走：
 
 1. `authGuard`／`roleGuard`／`permissionGuard` 未登入 → `/login?returnUrl=<原網址>`（連線錯誤那支也帶）。`roleGuard` 已登入但目前身分進不了 → `/select-role?returnUrl=`。
-2. 登入鍵把它接在 OAuth 的 `callbackURL`（`/select-role?returnUrl=`）與 `errorCallbackURL` 後面 —— 失敗回登入頁再按一次還記得。綁定頁（`/link-line?returnUrl=`）同理：綁定、或「稍後再說」都帶著去 `/select-role`。
+2. 登入鍵把它接在 OAuth 的 `callbackURL`（`/select-role?returnUrl=`）與 `errorCallbackURL` 後面 —— 失敗回登入頁再按一次還記得。綁定頁（`/link-line?returnUrl=`）同理：綁定、或「先進入系統」（12-04 前叫「稍後再說」）都帶著去 `/select-role`。
 3. `/select-role` 選定角色（單角色自動、多角色選完）後，原網址**落在該角色範圍**（`/parent/…` 給家長）才回去，否則進那個身分的首頁；多角色**不因 returnUrl 替人選角色**。
 4. `guestGuard`：已登入的人開 `/login?returnUrl=`，那頁是目前身分的就直接過去。
 

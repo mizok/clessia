@@ -96,7 +96,8 @@
     </p>
 
     <!-- 手機登入面板（#2685）：置中 popover，點「登入」才開；內容開了才渲染，首屏沒有任何登入鍵或提示句。
-         進出場用 styles.css 的 overlay-motion（淡入＋scale 0.97；擁有者 12-04）；減少動態只淡入淡出 ——
+         進出場用 styles.css 的 overlay-motion（淡入＋scale 0.97；擁有者 12-04）＋ --deferred（開了等兩格才起跑，iPhone 上第一格會被渲染吃掉）；
+         開啟時焦點放在面板本身，不放 LINE 鈕（觸控開啟時那顆會亮框）；減少動態只淡入淡出 ——
          自己的 --pop-from 權重蓋過全站 :where() 的 reduce 規則，所以這裡要自己關。內容在 beforetoggle（開之前）就渲染、
          出場動畫跑完才拆 —— 在 toggle 才渲染的話，第一格是只有標頭的小盒子，下一格才撐開，看起來是跳不是動畫。
          按下登入鍵面板不收 —— 「前往 LINE...」與失敗訊息要留在眼前。 -->
@@ -105,7 +106,7 @@
         id="login-sheet"
         popover
         aria-labelledby="login-sheet-title"
-        class="overlay-motion m-auto max-h-[calc(100%-48px)] w-[calc(100%-32px)] max-w-[400px] overflow-y-auto rounded-xl border-0 bg-white p-0 text-zinc-900 [--pop-from:scale(0.97)] motion-reduce:[--pop-from:none] backdrop:bg-[rgb(26_22_20/40%)]"
+        class="overlay-motion overlay-motion--deferred m-auto max-h-[calc(100%-48px)] w-[calc(100%-32px)] max-w-[400px] overflow-y-auto rounded-xl border-0 bg-white p-0 text-zinc-900 [--pop-from:scale(0.97)] motion-reduce:[--pop-from:none] backdrop:bg-[rgb(26_22_20/40%)]"
         (beforetoggle)="onSheetBeforeToggle($any($event).newState)"
         (toggle)="onSheetToggle($event)"
       >

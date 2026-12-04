@@ -1237,6 +1237,39 @@
     }
   }
 
+  /* 延後進場（擁有者 12-04 iPhone：登入面板與選擇身分「沒有動畫」）。
+     WebKit 實測：開啟那一下要渲染內容，接著 ~95ms 一格都沒畫，而過渡／keyframes 從開啟那刻就開始算 ——
+     第一個畫出來的格已經 96%，看起來就是直接跳出來。所以開著但還沒 `--in` 時停在起點，
+     JS 等兩格（內容渲染完、起點畫過一格）才加 `--in`，過渡從那時起跑。
+     不靠 @starting-style，所以 iOS 17.4 前的 Safari 也有進場。 */
+  .overlay-motion--deferred:where(:popover-open, .p-dialog):not(.overlay-motion--in) {
+    opacity: 0;
+    transform: var(--pop-from);
+  }
+  /* PrimeNG 那條：進場不用 pMotion 的 keyframes（同樣會被吃掉），改成上面那條的過渡；出場照舊 overlay-leave */
+  .p-dialog.overlay-motion--deferred {
+    --pop-from: scale(0.97);
+    transition:
+      opacity var(--motion-exit) var(--leave),
+      transform var(--motion-exit) var(--leave);
+  }
+  .p-dialog.overlay-motion--deferred.overlay-motion--in {
+    transition-duration: var(--motion-enter);
+    transition-timing-function: var(--arrive);
+  }
+  .p-dialog-enter-active.overlay-motion--deferred {
+    animation: none;
+  }
+  /* 開啟時焦點放在容器（tabindex=-1）而不是第一顆鈕：容器本身不畫框，Tab 進去的鈕照常有框 */
+  .overlay-motion--deferred:focus {
+    outline: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .p-dialog.overlay-motion--deferred {
+      --pop-from: none;
+    }
+  }
+
   /* 頁內模式切換的同文件 VT（#1641 項 4，shared/utils/view-transition.util.ts）。
      分段鈕選中的那一顆帶 .vt-seg 與唯一的 view-transition-name，切換時平移到新位置；
      名字只在頁內 VT 期間（<html data-vt="in-page">）生效 —— 換頁時它要跟著內容區一起動，
