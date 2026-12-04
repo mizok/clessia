@@ -20,6 +20,7 @@ function setup(
   roles: string[] = ['parent'],
   providers: ('line' | 'google')[] = ['line'],
   query: [string, string][] = [],
+  linked: string[] | null = null,
 ) {
   const auth = {
     roles: () => roles,
@@ -27,6 +28,7 @@ function setup(
     linkProvider: vi.fn(() =>
       linkResult instanceof Error ? Promise.reject(linkResult) : Promise.resolve(linkResult),
     ),
+    linkedProviders: vi.fn(() => Promise.resolve(linked)),
     linkLineInline: vi.fn(() =>
       linkResult instanceof Error ? Promise.reject(linkResult) : Promise.resolve(linkResult),
     ),
@@ -237,5 +239,47 @@ describe('LinkLineComponent × 留在同一個視窗綁 LINE', () => {
     await c.link('line');
     expect(c.error()).toBe('綁定 LINE 失敗，請稍後再試');
     expect(c.submitting()).toBeNull();
+  });
+});
+
+/** 擁有者 12-04 實機：已綁 LINE 的人落到這裡仍看到「綁定 LINE 帳號」，再按會重綁 */
+describe('LinkLineComponent × 已經綁了什麼', () => {
+  const render = async (providers: ('line' | 'google')[], linked: string[] | null) => {
+    const { fixture } = setup(null, ['parent'], providers, [], linked);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    return {
+      el,
+      title: el.querySelector('h1')?.textContent?.trim(),
+      buttons: [...el.querySelectorAll('button')].map((b) => b.textContent?.trim()),
+      linkedLines: [...el.querySelectorAll('[data-testid="link-line-linked"]')].map((p) =>
+        p.textContent?.trim(),
+      ),
+    };
+  };
+
+  it('已綁 LINE、還有 Google 可綁：LINE 不給鈕、一行已綁定；Google 照常', async () => {
+    const { title, buttons, linkedLines } = await render(['line', 'google'], ['line']);
+    expect(title).toBe('綁定');
+    expect(buttons).toEqual(['綁定 Google 帳號', '稍後再說']);
+    expect(linkedLines).toEqual(['LINE 已綁定，以後用 LINE 就能直接登入']);
+  });
+
+  it('可用的都綁了：整頁「都綁好了」＋「進入系統」，按了去選身分', async () => {
+    const { title, buttons, el } = await render(['line'], ['line', 'credential']);
+    expect(title).toBe('都綁好了');
+    expect(buttons).toEqual(['進入系統']);
+    const spy = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    el.querySelector('button')!.click();
+    expect(spy).toHaveBeenCalledWith(['/select-role'], { queryParams: {} });
+  });
+
+  it('讀不到綁定清單（null）：照舊給鈕', async () => {
+    const { title, buttons, linkedLines } = await render(['line'], null);
+    expect(title).toBe('綁定');
+    expect(buttons).toEqual(['綁定 LINE 帳號', '稍後再說']);
+    expect(linkedLines).toEqual([]);
   });
 });
