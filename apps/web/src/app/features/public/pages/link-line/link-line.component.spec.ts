@@ -282,6 +282,13 @@ describe('LinkLineComponent × 已經綁了什麼', () => {
     expect(spy).toHaveBeenCalledWith(['/select-role'], { queryParams: {} });
   });
 
+  // 審核席二讀：部署沒掛任何登入方式時 every() 對空陣列是 true —— 不能因此說「都綁好了」
+  it('零家 provider：不算全綁，標題照舊「綁定」、只有稍後再說', async () => {
+    const { title, buttons } = await render([], ['credential']);
+    expect(title).toBe('綁定');
+    expect(buttons).toEqual(['稍後再說']);
+  });
+
   it('綁定清單還沒回來：不出任何鈕（不先畫再換掉）', async () => {
     const { title, buttons } = await render(['line', 'google'], 'pending');
     expect(title).toBe('綁定');
