@@ -27,6 +27,9 @@ function setup(
     linkProvider: vi.fn(() =>
       linkResult instanceof Error ? Promise.reject(linkResult) : Promise.resolve(linkResult),
     ),
+    linkLineInline: vi.fn(() =>
+      linkResult instanceof Error ? Promise.reject(linkResult) : Promise.resolve(linkResult),
+    ),
   };
 
   TestBed.configureTestingModule({
@@ -110,16 +113,16 @@ describe('LinkLineComponent × 登入方式清單', () => {
     };
   };
 
-  it('只有 LINE：標題與按鈕跟以前一樣', () => {
+  it('只有 LINE：標題只寫「綁定」（擁有者 12-04）', () => {
     const { title, buttons } = view(setup(null).fixture);
-    expect(title).toBe('綁定 LINE');
+    expect(title).toBe('綁定');
     expect(buttons).toEqual(['綁定 LINE 帳號', '稍後再說']);
   });
 
   it('兩個都有：每家一顆，按 Google 綁 Google', async () => {
     const { fixture, auth } = setup(null, ['parent'], ['line', 'google']);
     const { title, buttons, el } = view(fixture);
-    expect(title).toBe('綁定登入方式');
+    expect(title).toBe('綁定');
     expect(buttons).toEqual(['綁定 LINE 帳號', '綁定 Google 帳號', '稍後再說']);
     expect(el.textContent).toContain('以後用 LINE 或 Google 就能直接登入');
 
@@ -136,7 +139,7 @@ describe('LinkLineComponent × 登入方式清單', () => {
     const { buttons, el } = view(setup(null, ['parent'], ['line', 'google']).fixture);
     expect(buttons).toEqual(['綁定 LINE 帳號', '稍後再說']);
     expect(el.querySelector('.link-line__google-in-line')?.textContent).toContain(
-      '請向補習班重新索取連結，並用 Safari 或 Chrome 打開',
+      '在 LINE 裡只能綁 LINE。要綁 Google，請向補習班再要一次連結，用 Safari 或 Chrome 打開。',
     );
   });
 
@@ -178,5 +181,62 @@ describe('LinkLineComponent × returnUrl（#2735 H）', () => {
     await c.link('line');
 
     expect(auth.linkProvider).toHaveBeenCalledWith('line', null);
+  });
+});
+
+/**
+ * 擁有者 12-04 實機：LINE 內建瀏覽器按「綁定 LINE 帳號」跳登入失敗（LINE 在 App 內自動登入、
+ * 回來不在同一個 cookie jar）。LINE 內建瀏覽器與 iOS 主畫面 App 綁 LINE 走 linkLineInline，其餘照舊。
+ */
+describe('LinkLineComponent × 留在同一個視窗綁 LINE', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete (navigator as unknown as Record<string, unknown>)['standalone'];
+  });
+  const inLine = () =>
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      userAgent: 'Mozilla/5.0 (iPhone) Safari Line/14.17.0',
+    });
+  const standalone = () =>
+    Object.defineProperty(navigator, 'standalone', { value: true, configurable: true });
+
+  it('LINE 內建瀏覽器：綁 LINE 走 linkLineInline（帶 returnUrl）', async () => {
+    inLine();
+    const { auth, c } = setup(null, ['staff'], ['line'], [['returnUrl', '/admin']]);
+    await c.link('line');
+    expect(auth.linkLineInline).toHaveBeenCalledWith('/admin');
+    expect(auth.linkProvider).not.toHaveBeenCalled();
+  });
+
+  it('iOS 主畫面 App：綁 LINE 走 linkLineInline', async () => {
+    standalone();
+    const { auth, c } = setup(null);
+    await c.link('line');
+    expect(auth.linkLineInline).toHaveBeenCalledWith(null);
+    expect(auth.linkProvider).not.toHaveBeenCalled();
+  });
+
+  it('一般瀏覽器：照舊 linkProvider', async () => {
+    const { auth, c } = setup(null);
+    await c.link('line');
+    expect(auth.linkProvider).toHaveBeenCalledWith('line', null);
+    expect(auth.linkLineInline).not.toHaveBeenCalled();
+  });
+
+  it('iOS 主畫面 App 綁 Google：照舊 linkProvider（disable_auto_login 是 LINE 的參數）', async () => {
+    standalone();
+    const { auth, c } = setup(null, ['parent'], ['line', 'google']);
+    await c.link('google');
+    expect(auth.linkProvider).toHaveBeenCalledWith('google', null);
+    expect(auth.linkLineInline).not.toHaveBeenCalled();
+  });
+
+  it('inline 發起失敗：顯示同一句「綁定 LINE 失敗」並解鎖', async () => {
+    inLine();
+    const { c } = setup('綁定 LINE 失敗，請稍後再試');
+    await c.link('line');
+    expect(c.error()).toBe('綁定 LINE 失敗，請稍後再試');
+    expect(c.submitting()).toBeNull();
   });
 });

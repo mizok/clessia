@@ -8,6 +8,7 @@ import {
   PROVIDER_NAMES,
   type ProviderId,
   isLineInAppBrowser,
+  isIosHomeScreenApp,
 } from '@core/auth-providers.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { providerButtonLabel } from './provider-label';
@@ -92,11 +93,6 @@ export class LoginButtonsComponent {
       this.submitting.set(null);
     }
   }
-}
-
-/** iOS 主畫面 App：`navigator.standalone` 只有 iOS 有 */
-function isIosHomeScreenApp(): boolean {
-  return (navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
 
 /** 只留錯誤名與訊息；網址的 query（OAuth 的 state、token）遮掉，不印進 console（#1718 計畫席） */

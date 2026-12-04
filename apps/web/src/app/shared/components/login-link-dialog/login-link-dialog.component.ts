@@ -21,7 +21,7 @@ import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-n
  *
  * 連結太長（含 token 與 callbackURL），沒有人會用手打，所以：
  * - 主要路徑是 QR
- * - 掃不到就複製連結用 LINE 傳
+ * - 掃不到就複製連結傳給對方（不限 LINE，擁有者 12-04）
  * - 「列印」印的是含 QR 的頁面，不是印那串網址
  */
 export type LoginLinkAudience = 'parent' | 'staff' | 'kiosk';

@@ -40,6 +40,18 @@ describe('LoginLinkDialogComponent 的對象措辭（#666）', () => {
   const noticeText = (f: ComponentFixture<unknown>) =>
     (f.nativeElement.querySelector('app-inline-notice')?.textContent ?? '').replace(/\s+/g, ' ');
 
+  // 擁有者 12-04：複製的連結不一定用 LINE 傳（簡訊、Email 都行），不寫死 LINE
+  it.each(['staff', 'parent'])(
+    '%s 版複製鍵寫「掃不到？複製連結傳給對方」，不提 LINE',
+    async (audience) => {
+      const f = await render({ audience });
+      const copy = (
+        f.nativeElement.querySelector('.login-link__copy-btn')?.textContent ?? ''
+      ).trim();
+      expect(copy).toBe('掃不到？複製連結傳給對方');
+    },
+  );
+
   it('職員版換成「請同仁用手機掃描綁定，或複製連結傳給他」', async () => {
     const f = await render({ audience: 'staff' });
 

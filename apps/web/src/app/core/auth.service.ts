@@ -306,6 +306,32 @@ export class AuthService {
     return null;
   }
 
+  /**
+   * LINE 內建瀏覽器、iOS 主畫面 App 的 LINE 綁定（同 `signInWithLineInline` 的 #2063 做法）：
+   * 一般 `linkSocial` 自動跳轉後，LINE 會在 App 裡自動登入再回來，回來的地方不在發起的 cookie jar，
+   * state 對不上 → 綁定失敗（擁有者 12-04 實機：職員用 LINE 掃 QR 開綁定連結）。
+   * 改成拿授權網址、加 `disable_auto_login=true`，由這個視窗頂層導航，發起與回呼同一個 jar。
+   */
+  async linkLineInline(returnUrl?: string | null): Promise<string | null> {
+    const { data, error } = await authClient.linkSocial({
+      provider: 'line',
+      callbackURL: withReturnUrl(`${window.location.origin}/select-role`, returnUrl),
+      errorCallbackURL: withReturnUrl(
+        `${window.location.origin}/link-line?provider=line`,
+        returnUrl,
+      ),
+      disableRedirect: true,
+    });
+    const url = (data as { url?: string } | null)?.url;
+    if (error || !url) {
+      return `綁定 ${PROVIDER_NAMES.line} 失敗，請稍後再試`;
+    }
+    const authorize = new URL(url);
+    authorize.searchParams.set('disable_auto_login', 'true');
+    this.navigate(authorize.toString());
+    return null;
+  }
+
   /** 這個人綁了哪些登入方式（better-auth `list-accounts`，回 providerId）；讀不到回 null（#1842 G-3） */
   async linkedProviders(): Promise<string[] | null> {
     const { data, error } = await authClient.listAccounts();

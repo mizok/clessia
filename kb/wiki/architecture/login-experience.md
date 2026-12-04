@@ -3,7 +3,7 @@ title: 登入體驗與角色選擇的設計
 summary: 登入頁重設計（品牌卡片 + LINE 官方規範按鈕）與角色選擇回歸彈窗體感 —— /select-role 路由保留為唯一入口，薄殼自動開動態載入的彈窗，bundle 不回胖、無限重導向不回歸。
 category: architecture
 status: active
-updated: 2026-12-03
+updated: 2026-12-04
 tags: [architecture, login, select-role, ux]
 ---
 
@@ -62,6 +62,14 @@ LINE OAuth 是**整頁離開再整頁回來**（導去 LINE → 授權 → 導�
 `core/return-url.ts` 的 `safeReturnUrl` 只收站內路徑（拒 `//`、`/\`、scheme、控制字元，以及 `/login`、`/select-role`、`/link-line` 本身）—— 這個參數在網址上，不擋就是 open redirect。
 
 限制：一次性登入連結（管理員產的、兌換後落在 `/link-line`）不經過 guard，網址上沒有 returnUrl，所以第一次用連結登入的人綁完仍進首頁。
+
+## 在 LINE 內建瀏覽器綁 LINE：留在同一個視窗（擁有者 12-04 實機）
+
+職員、家長常用 LINE 掃綁定連結的 QR，於是綁定頁開在 **LINE 內建瀏覽器**。一般的 `linkSocial` 讓 Better Auth 自動跳去 LINE 授權頁，LINE 會在 App 裡自動登入、再回呼 —— 回來的地方不是發起時那個 cookie jar，state 對不上，畫面是「登入失敗」。跟 iOS 主畫面 App 登入（#2063，見 [pwa-oauth-handoff](pwa-oauth-handoff.md)）同一型。
+
+做法照登入頁的 `signInWithLineInline`：`AuthService.linkLineInline` 用 `disableRedirect: true` 拿授權網址、加 `disable_auto_login=true`（不跳 LINE App、留在網頁登入），由這個視窗頂層導航，發起與回呼同一個 jar。綁定頁在**綁 LINE**且（LINE 內建瀏覽器 `isLineInAppBrowser()` 或 iOS 主畫面 App `isIosHomeScreenApp()`）時走這條；Google、一般瀏覽器照舊 `linkProvider`。失敗字與導回處（`/link-line?provider=line`）不變。
+
+本機沒有 LINE 憑證，只驗到授權網址；LINE App 內實際能不能走完要上線後擁有者實機再測。
 
 ## 文件同步
 
