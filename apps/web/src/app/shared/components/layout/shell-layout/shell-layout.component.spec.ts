@@ -7,6 +7,8 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { providePrimeNG } from 'primeng/config';
 import { MessageService } from 'primeng/api';
+import { DialogService } from 'primeng/dynamicdialog';
+import { Subject } from 'rxjs';
 
 import { AuthService, type UserRole } from '@core/auth.service';
 import { InboxBadgeService } from '@core/inbox-badge.service';
@@ -30,6 +32,7 @@ function stubAuth(roles: UserRole[], activeRole: UserRole | null) {
     permissions: signal<string[]>(['*']),
     hasPermission: () => true,
     navigateToRoleShell: vi.fn().mockResolvedValue(true),
+    signOutEverywhere: vi.fn(async () => true),
     signOut: vi.fn(async () => undefined), // 真的是 async（#2542 起元件會接它的 rejection）
   };
 }
@@ -246,6 +249,53 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
 
     btn!.click();
     expect(auth.signOut).toHaveBeenCalled();
+  });
+
+  describe('登出所有裝置', () => {
+    const open = async (accept: boolean, revoked = true) => {
+      const t = await setup(['admin'], 'admin');
+      t.auth.signOutEverywhere.mockResolvedValue(revoked);
+      const dlg = t.fixture.debugElement.injector.get(DialogService);
+      const onClose = new Subject<boolean>();
+      const spy = vi.spyOn(dlg, 'open').mockReturnValue({ onClose } as never);
+      const btn = Array.from(
+        t.el.querySelectorAll<HTMLButtonElement>('#shell-account button'),
+      ).find((b) => b.textContent?.includes('登出所有裝置'));
+      return { ...t, btn, spy, answer: () => onClose.next(accept) };
+    };
+
+    it('選單有這一項，點了先問、還不登出', async () => {
+      const { btn, spy, auth } = await open(true);
+      expect(btn).toBeTruthy();
+      btn!.click();
+      expect(JSON.stringify(spy.mock.calls[0][1])).toContain('其他手機、電腦上的登入都會失效');
+      expect(auth.signOutEverywhere).not.toHaveBeenCalled();
+    });
+
+    it('確認後才登出所有裝置', async () => {
+      const t = await open(true);
+      t.btn!.click();
+      t.answer();
+      expect(t.auth.signOutEverywhere).toHaveBeenCalled();
+    });
+
+    it('取消就不動', async () => {
+      const t = await open(false);
+      t.btn!.click();
+      t.answer();
+      expect(t.auth.signOutEverywhere).not.toHaveBeenCalled();
+    });
+
+    it('其他裝置沒登出成功時跳一句提示', async () => {
+      const { btn, answer, messages } = await open(true, false);
+      const add = vi.spyOn(messages, 'add');
+      btn!.click();
+      answer();
+      await new Promise((r) => setTimeout(r));
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: expect.stringContaining('只登出了這一台') }),
+      );
+    });
   });
 
   it('全站搜尋只給管理員（#1138）：老師、家長的頂欄沒有', async () => {
@@ -589,6 +639,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
         '任課老師',
         '帳號設定',
         '登出',
+        '登出所有裝置',
       ]);
       for (const b of items) {
         has(

@@ -369,6 +369,19 @@ export class AuthService {
     return back ? this.router.navigateByUrl(back) : this.router.navigate([this.shellMap[role]]);
   }
 
+  /**
+   * 登出所有裝置：撤銷這個人全部工作階段（含這台）。撤銷失敗就照舊只登出這台，回 false 讓呼叫端提示。
+   */
+  async signOutEverywhere(): Promise<boolean> {
+    // 推播訂閱要在撤銷前刪（DELETE 要帶登入 cookie）；之後這台的 session 已不在，signOut 的 API 呼叫會被忽略
+    await this.push.forgetThisDevice();
+    const res = await authClient
+      .revokeSessions({ fetchOptions: { credentials: 'include' } })
+      .catch(() => ({ error: true }));
+    await this.signOut();
+    return !res.error;
+  }
+
   async signOut() {
     // **先刪這台裝置的推播訂閱，再登出**（#1663）：不刪的話，上一個人的繳費提醒會繼續跳到
     // 這台裝置上 —— 換手機給家人用、補習班櫃台的共用平板都會遇到。DELETE 要帶登入 cookie，

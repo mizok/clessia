@@ -51,3 +51,50 @@ describe('AuthService.signOut：推播訂閱（#1663）', () => {
     expect(navigate).toHaveBeenCalledWith(['/login']);
   });
 });
+
+describe('AuthService.signOutEverywhere', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const run = async (revokeOk: boolean) => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (req: Request | URL | string) => {
+        const url = req instanceof Request ? req.url : String(req);
+        urls.push(url);
+        const fail = revokeOk === false && url.includes('revoke-sessions');
+        return new Response(fail ? '{"message":"x"}' : '{}', {
+          status: fail ? 500 : 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }),
+    );
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: PushService, useValue: { forgetThisDevice: vi.fn(async () => undefined) } },
+      ],
+    });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const ok = await TestBed.inject(AuthService).signOutEverywhere();
+    return { ok, urls, navigate };
+  };
+
+  it('先撤銷全部工作階段，再走本機登出', async () => {
+    const { ok, urls, navigate } = await run(true);
+    expect(ok).toBe(true);
+    expect(urls.findIndex((u) => u.includes('revoke-sessions'))).toBeGreaterThanOrEqual(0);
+    expect(urls.findIndex((u) => u.includes('revoke-sessions'))).toBeLessThan(
+      urls.findIndex((u) => u.includes('sign-out')),
+    );
+    expect(navigate).toHaveBeenCalledWith(['/login']);
+  });
+
+  it('撤銷失敗仍登出這台，並回 false', async () => {
+    const { ok, navigate } = await run(false);
+    expect(ok).toBe(false);
+    expect(navigate).toHaveBeenCalledWith(['/login']);
+  });
+});
