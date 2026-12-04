@@ -29,10 +29,18 @@ import { describeChange, type ChangeLogRow } from './sessions/change-log';
  */
 export const TEACHER_CHANGES_SQL = `
 with visible as (
-  select s.id, s.class_id, s.session_date
+  select s.id, s.class_id, s.session_date, s.start_time, s.end_time, s.teacher_id, s.makeup_for_session_id
   from public.sessions s
   where s.org_id = $1
-    and s.session_date between $2::date and $3::date
+    -- 課堂現在的日期在區間內，或它調課的原日期在區間內（調出這週的也看得到，課表重做 B3）
+    and (
+      s.session_date between $2::date and $3::date
+      or exists (
+        select 1 from public.schedule_changes r
+        where r.org_id = $1 and r.session_id = s.id and r.change_type = 'reschedule'
+          and r.original_session_date between $2::date and $3::date
+      )
+    )
     and (
       s.teacher_id = $4::uuid
       or s.class_id = any($5::uuid[])
@@ -40,9 +48,16 @@ with visible as (
         select 1 from unnest($6::uuid[], $7::date[], $8::date[]) as p(class_id, term_from, term_to)
         where p.class_id = s.class_id and s.session_date between p.term_from and p.term_to
       )
+      -- 我交出去的那堂（任期結束後原老師也看得到自己交出去的）
+      or exists (
+        select 1 from public.schedule_changes o
+        where o.org_id = $1 and o.session_id = s.id and o.original_teacher_id = $4::uuid
+      )
     )
 ), hit as (
-  select sc.*, v.class_id as v_class_id, v.session_date as v_session_date
+  select sc.*, v.class_id as v_class_id, v.session_date as v_session_date,
+         v.start_time as v_start_time, v.end_time as v_end_time, v.teacher_id as v_teacher_id,
+         v.makeup_for_session_id as v_makeup_for
   from public.schedule_changes sc
   join visible v on v.id = sc.session_id
   where sc.org_id = $1
@@ -60,9 +75,25 @@ select json_build_object(
       'original_end_time', p.original_end_time, 'new_session_date', p.new_session_date,
       'new_start_time', p.new_start_time, 'new_end_time', p.new_end_time,
       'original_teacher_name', p.original_teacher_name,
-      'sessions', json_build_object('session_date', p.v_session_date, 'classes', json_build_object('name', c.name)),
+      'sessions', json_build_object('session_date', p.v_session_date, 'start_time', p.v_start_time,
+                                    'end_time', p.v_end_time, 'classes', json_build_object('name', c.name)),
       'staff', (select json_build_object('display_name', st.display_name)
-                from public.staff st where st.id = p.substitute_teacher_id and st.org_id = $1)
+                from public.staff st where st.id = p.substitute_teacher_id and st.org_id = $1),
+      -- 課表重做 ⑥：代課的方向看「這堂原本是誰的」（第一筆代課列的原老師）與「現在誰上」，
+      -- A→B→A 回到自己手上時兩邊都不算；交給誰取現在的上課老師（A→B→C 時 substitute_teacher_id 是 B）
+      'current_teacher_id', p.v_teacher_id,
+      'current_teacher_name', (select st.display_name from public.staff st
+                               where st.id = p.v_teacher_id and st.org_id = $1),
+      'owner', (select json_build_object('id', f.original_teacher_id, 'name', f.original_teacher_name)
+                from public.schedule_changes f
+                where f.org_id = $1 and f.session_id = p.session_id and f.change_type = 'substitute'
+                order by f.created_at, f.id limit 1),
+      'is_latest_substitute', p.change_type = 'substitute' and p.id = (
+                select l.id from public.schedule_changes l
+                where l.org_id = $1 and l.session_id = p.session_id and l.change_type = 'substitute'
+                order by l.created_at desc, l.id desc limit 1),
+      'makeup_for_date', (select m.session_date from public.sessions m
+                          where m.id = p.v_makeup_for and m.org_id = $1)
     ) order by p.created_at desc, p.id)
     from page p join public.classes c on c.id = p.v_class_id and c.org_id = $1
   ), '[]'::json)
@@ -91,6 +122,19 @@ const EntrySchema = z
     createdAt: z.string(),
     isBatch: z.boolean(),
     batchId: z.string().nullable(),
+    sessionEndTime: z.string().nullable(),
+    /** 代課列才有：in＝我代別人、out＝我交給別人；同班別位老師之間 null */
+    substituteDirection: z.enum(['in', 'out']).nullable(),
+    /** out 且是這堂最新那筆代課列：這堂現在的上課老師 */
+    handedTo: z.string().nullable(),
+    /** 代課列：這堂原本的老師（第一筆代課列的快照） */
+    originalTeacherName: z.string().nullable(),
+    /** 調課（日期＋時間）與改時間（只有時間）的原值 */
+    fromDate: z.string().nullable(),
+    fromStartTime: z.string().nullable(),
+    fromEndTime: z.string().nullable(),
+    /** 補課：被補的那堂的日期 */
+    makeupForDate: z.string().nullable(),
   })
   .openapi('TeacherSessionChange');
 
@@ -128,6 +172,41 @@ function thisWeek(now = Date.now()): { from: string; to: string } {
   const taipei = now + 8 * 3_600_000;
   const monday = taipei - ((new Date(taipei).getUTCDay() + 6) % 7) * DAY_MS;
   return { from: iso(monday), to: iso(monday + 6 * DAY_MS) };
+}
+
+type TeacherRow = ChangeLogRow & {
+  readonly current_teacher_id: string | null;
+  readonly current_teacher_name: string | null;
+  readonly owner: { id: string | null; name: string | null } | null;
+  readonly is_latest_substitute: boolean;
+  readonly makeup_for_date: string | null;
+  readonly sessions: { end_time?: string | null } | null;
+};
+
+const hhmm = (t: string | null | undefined) => (t ? t.slice(0, 5) : null);
+
+/** 老師端才要的欄位（課表重做 ⑥）；`describeChange` 是管理端共用，不動它 */
+export function teacherFields(row: TeacherRow, me: string) {
+  const isSub = row.change_type === 'substitute';
+  const owner = row.owner?.id ?? null;
+  const direction: 'in' | 'out' | null = !isSub
+    ? null
+    : owner === me && row.current_teacher_id !== me
+      ? 'out'
+      : row.current_teacher_id === me && owner !== me
+        ? 'in'
+        : null;
+  const moved = row.change_type === 'reschedule' || row.change_type === 'time_change';
+  return {
+    sessionEndTime: hhmm(row.sessions?.end_time),
+    substituteDirection: direction,
+    handedTo: direction === 'out' && row.is_latest_substitute ? row.current_teacher_name : null,
+    originalTeacherName: isSub ? (row.owner?.name ?? row.original_teacher_name) : null,
+    fromDate: row.change_type === 'reschedule' ? row.original_session_date : null,
+    fromStartTime: moved ? hhmm(row.original_start_time) : null,
+    fromEndTime: moved ? hhmm(row.original_end_time) : null,
+    makeupForDate: row.makeup_for_date,
+  };
 }
 
 const app = new OpenAPIHono<AppEnv>();
@@ -173,7 +252,7 @@ app.openapi(route, async (c) => {
     pageSize,
     (page - 1) * pageSize,
   ]);
-  const result = (rows[0] as { result?: { total: number; rows: ChangeLogRow[] } } | undefined)
+  const result = (rows[0] as { result?: { total: number; rows: TeacherRow[] } } | undefined)
     ?.result;
   if (!result) throw new Error('查詢課務異動失敗：SQL 沒有回結果');
 
@@ -182,6 +261,7 @@ app.openapi(route, async (c) => {
       data: result.rows.map((row) => ({
         ...describeChange(row),
         createdByName: null,
+        ...teacherFields(row, staffId),
       })),
       meta: { total: result.total, page, pageSize },
     },
