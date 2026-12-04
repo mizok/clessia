@@ -1091,8 +1091,10 @@ export class SessionsPage implements OnInit {
     this.selectedStudentIds.set([]);
     this.selectedTeacherIds.set([]);
     this.selectedStatuses.set(['scheduled', 'completed']);
-    // 現在真的篩得到了（#363）——badge 數字跟這裡套用的篩選同一個條件。
+    // 現在真的篩得到了（#363）——badge 數字跟這裡套用的篩選同一個條件：
+    // 沒點名而且已經上完（R5-3，跟儀表板未點名卡 #2736 同一支判準）
     this.attendanceTakenFilter.set(false);
+    this.endedOnlyFilter.set(true);
     this.loadSessions();
   }
 
