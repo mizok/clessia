@@ -1,121 +1,90 @@
 <!--
-  A6 版（#1314 PP1–3）：色面＝一句話＋兩個數字（待繳、本期已繳，都讀 API，前端不加總）→
-  分章（待繳／已繳清，作廢收合）→ 一張帳單一列（班名為主行）。
-  金額欄位逐欄：待繳 `meta.totalDue`｜本期已繳 `meta.term.paid`｜列的「還要繳」`total − netPaid`（既有）。
+  家長繳費（規格 kb/wiki/specs/parent/payments.md）：色面 → 待繳 → 怎麼繳 → 其他孩子 → 已繳清 → 作廢 → 餐費連結。
+  金額逐欄：待繳 `meta.totalDue`｜本期已繳 `meta.term.paid`｜列的「還要繳」`total − netPaid`，前端不加總。
 -->
 <app-page-open>
   <app-child-switcher openBack class="mb-3 block" />
   <!--
-    第一次載入時色面先畫成有資料的形狀（兩行標題、副行、數字列，數字位置是骨架），資料回來只換字、不長高 ——
-    原本色面從一行標題長成整塊（桌機 +211px、手機 +153px），帳單列一出現就跟著被往下推，滑動中點不準（#1859）。
-    結果是沒有帳單的孩子，色面往回縮（appHeightFollow 滑），那時下面只有空狀態、沒有可點的東西。
+    還沒讀到（A10／A11）先畫成有資料的形狀（兩行標題、副行、數字列），資料回來只換字、不長高（#1859）。
+    換孩子時第一行已經是新孩子的名字，不留上一個孩子的數字。
   -->
   <ng-container openTitle>
-    @if (bandPending()) {
-      <span
-        class="skeleton skeleton--on-band inline-block h-[0.9em] w-[6ch] rounded-sm align-middle"
-        data-testid="band-skeleton"
-        aria-label="載入中"
-      ></span
-      ><br /><span
-        class="skeleton skeleton--on-band inline-block h-[0.9em] w-[5ch] rounded-sm align-middle"
-        aria-hidden="true"
-      ></span>
-    } @else if (!loading() && invoices().length > 0) {
-      @if (totalDue() > 0) {
-        {{ childName() }} 還要繳<br />{{ totalDue() | number }} 元。
-      } @else {
-        {{ childName() }} 的帳單<br />都繳清了。
-      }
-    } @else if (!loading() && !failed()) {
-      <!-- #2651 N-15：目前孩子沒有帳單時，色面講全家（手足有待繳）或講這個孩子，不再只寫「繳費」 -->
-      @if (siblingsDue().length > 0) {
-        @if (familyTotal(); as sum) {
-          全家還要繳<br />{{ sum | number }} 元。
-        } @else {
-          其他孩子<br />還要繳。
-        }
-      } @else {
-        {{ childName() }}<br />沒有要繳的帳單。
+    @if (band(); as b) {
+      {{ b.title[0] }}
+      @if (b.title[1]) {
+        <br />{{ b.title[1] }}
       }
     } @else {
-      繳費
+      @if (childName()) {
+        {{ childName() }}
+      } @else {
+        <span
+          class="skeleton skeleton--on-band inline-block h-[0.9em] w-[6ch] rounded-sm align-middle"
+          aria-hidden="true"
+        ></span>
+      }
+      <br /><span
+        class="skeleton skeleton--on-band inline-block h-[0.9em] w-[5ch] rounded-sm align-middle"
+        data-testid="band-skeleton"
+        aria-label="載入中"
+      ></span>
     }
   </ng-container>
   <ng-container openSub>
-    @if (bandPending()) {
+    @if (band()?.sub === null || band() === null) {
       <span
         class="skeleton skeleton--on-band inline-block h-[0.9em] w-[12ch] rounded-sm align-middle"
+        data-testid="sub-skeleton"
         aria-hidden="true"
       ></span>
-    } @else if (!loading() && !failed() && invoices().length === 0) {
-      {{
-        siblingsDue().length > 0
-          ? childName() + '目前沒有要繳的帳單。'
-          : '補習班開單後會出現在這裡。'
-      }}
-    } @else if (dueSummary()) {
-      {{ dueSummary() }}
+    } @else {
+      {{ band()!.sub }}
     }
   </ng-container>
-  @if (bandPending() || (!loading() && invoices().length > 0)) {
+  @if (band() === null || band()!.stats) {
     <!-- A6 .open__stats：dt 是標籤、dd 是數字＋「元」（數字在上，order） -->
     <dl
       class="payments__stats m-0 mt-5 flex max-w-[760px] flex-wrap gap-x-6 gap-y-4 border-t border-band-rule pt-4 wide:mt-8 wide:gap-x-12 wide:gap-y-5 wide:pt-5"
     >
       <div class="m-0 flex flex-col">
         <dt class="mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md">
-          待繳{{ bandPending() ? '' : ' · ' + counts().pending + ' 張' }}
+          待繳{{ meta() ? ' · ' + meta()!.counts.pending + ' 張' : '' }}
         </dt>
         <dd
           class="order-first m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
         >
-          @if (bandPending()) {
+          @if (meta(); as m) {
+            {{ m.totalDue | number
+            }}<small class="ml-0.5 text-md font-bold tracking-[-0.01em] wide:text-lg">元</small>
+          } @else {
             <span
               class="skeleton skeleton--on-band inline-block h-[1em] w-[4ch] rounded-sm align-top"
               aria-hidden="true"
             ></span>
-          } @else {
-            {{ totalDue() | number
-            }}<small class="ml-0.5 text-md font-bold tracking-[-0.01em] wide:text-lg">元</small>
           }
         </dd>
       </div>
-      @if (bandPending() || term() !== null) {
+      @if (!meta() || meta()!.term) {
         <div class="m-0 flex flex-col">
-          <!-- #2735 C：寫出是哪一期（行政填的期間名），家長才對得上下面的清單 -->
+          <!-- T：行政填的期間名（#2735 C）；口徑＝本期帳單已收淨額（規格 ③A） -->
           <dt
             class="mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md"
             data-testid="term-label"
           >
-            {{ term() ? term()!.name + '已繳' : '本期已繳' }}
+            {{ meta()?.term ? meta()!.term!.name + '已繳' : '本期已繳' }}
           </dt>
           <dd
             class="order-first m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
           >
-            @if (bandPending()) {
+            @if (meta()?.term; as t) {
+              {{ t.paid | number
+              }}<small class="ml-0.5 text-md font-bold tracking-[-0.01em] wide:text-lg">元</small>
+            } @else {
               <span
                 class="skeleton skeleton--on-band inline-block h-[1em] w-[4ch] rounded-sm align-top"
                 aria-hidden="true"
               ></span>
-            } @else {
-              {{ term()?.paid | number
-              }}<small class="ml-0.5 text-md font-bold tracking-[-0.01em] wide:text-lg">元</small>
             }
-          </dd>
-        </div>
-      }
-      <!-- 全家合計（#2651 H7）：只在有手足待繳、且每個孩子都讀到時畫 -->
-      @if (!bandPending() && siblingsDue().length > 0 && familyTotal() !== null) {
-        <div class="m-0 flex flex-col">
-          <dt class="mt-1 text-sm font-medium text-band-ink-muted wide:mt-2 wide:text-md">
-            全家待繳
-          </dt>
-          <dd
-            class="order-first m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
-          >
-            {{ familyTotal() | number
-            }}<small class="ml-0.5 text-md font-bold tracking-[-0.01em] wide:text-lg">元</small>
           </dd>
         </div>
       }
@@ -123,9 +92,9 @@
   }
 </app-page-open>
 
-<!-- 分校電話＋營業時間（#2672）：「怎麼繳」兩支（有／沒有帳戶資訊）都畫（#2735 E） -->
-<ng-template #contactList>
-  @for (c of contacts(); track c.phone) {
+<!-- D8 電話列 -->
+<ng-template #contactList let-contacts>
+  @for (c of contacts; track c.phone) {
     <p class="m-0 text-md text-zinc-700" data-testid="how-contact">
       {{ c.campusName }}
       <a
@@ -134,17 +103,19 @@
         >{{ c.phone }}</a
       >
       @if (c.businessHours) {
-        <span data-testid="how-hours">· {{ c.businessHours }}</span>
+        <span class="ml-1" data-testid="how-hours">· {{ c.businessHours }}</span>
       }
     </p>
   }
 </ng-template>
 
-<!-- 一張帳單一列：整列是按鈕，開明細 -->
+<!-- 一張帳單一列：整列是按鈕，開明細（B／E／F） -->
 <ng-template #invRow let-invoice let-kind="kind">
   <button
     type="button"
-    class="payments__row grid min-h-16 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1 border-0 border-b border-zinc-200 bg-transparent py-4 text-left hover:[&_.payments__row-title]:underline focus-visible:outline-2 focus-visible:outline-zinc-900"
+    class="payments__row grid min-h-16 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1 border-0 border-b border-zinc-200 bg-transparent py-4 text-left hover:[&_.payments__row-title]:underline focus-visible:outline-2 focus-visible:outline-zinc-900 wide:gap-x-5"
+    [attr.aria-label]="rowLabel(invoice)"
+    [attr.aria-describedby]="'inv-meta-' + invoice.id"
     (click)="openDetail(invoice)"
   >
     <span class="min-w-0">
@@ -155,7 +126,8 @@
         >{{ title(invoice) }}</span
       >
       <span
-        class="payments__row-meta mt-1 flex leading-[1.5] flex-wrap items-center gap-x-3 gap-y-1 text-md text-zinc-700 tabular-nums"
+        [id]="'inv-meta-' + invoice.id"
+        class="payments__row-meta mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-md leading-[1.5] text-zinc-700 tabular-nums"
       >
         @if (kind === 'pending') {
           @if (dueTag(invoice); as tag) {
@@ -167,20 +139,24 @@
           }
         } @else if (kind === 'paid') {
           <app-status-dot [tone]="invoice.status === 'overrefunded' ? 'inactive' : 'done'">{{
-            invoice.status === 'overrefunded'
-              ? '多退 ' + (-invoice.netPaid | number) + ' 元'
-              : '已繳清'
+            statusText(invoice)
           }}</app-status-dot>
-          <!-- #2735 C：同班多張要分得出是哪個月，跟待繳列同結構 -->
           <span>{{ periodLabel(invoice) }}</span>
-          @if (latestPaymentDate(invoice); as paidAt) {
+          @if (paidOn(invoice); as paidAt) {
             <span>{{ monthDay(paidAt) }} 繳清</span>
           }
         } @else {
           <app-status-dot tone="inactive">已作廢</app-status-dot>
+          <span>{{ periodLabel(invoice) }}</span>
+          @if (voidedOn(invoice); as at) {
+            <span>作廢於 {{ monthDay(at) }}</span>
+          }
         }
         @if (invoice.invoiceNo) {
           <span>#{{ invoice.invoiceNo }}</span>
+        }
+        @if (kind === 'pending' && invoice.netPaid > 0) {
+          <span>已收 {{ invoice.netPaid | number }}／應繳 {{ invoice.total | number }}</span>
         }
       </span>
     </span>
@@ -189,272 +165,382 @@
       [class.text-zinc-600]="kind === 'void'"
       [class.line-through]="kind === 'void'"
     >
-      @if (kind === 'pending') {
-        {{ invoice.total - invoice.netPaid | number }} 元
-        @if (invoice.netPaid > 0) {
-          <small class="block text-sm font-medium text-zinc-600"
-            >已收 {{ invoice.netPaid | number }}／應繳 {{ invoice.total | number }}</small
-          >
-        }
-      } @else {
-        {{ invoice.total | number }} 元
-      }
+      {{ (kind === 'pending' ? invoice.total - invoice.netPaid : invoice.total) | number }} 元
     </span>
+    <i class="pi pi-angle-right text-zinc-500" aria-hidden="true"></i>
   </button>
 </ng-template>
 
+<!-- 章頭（A6 .sec：h2＋張數） -->
+<ng-template #secHead let-name let-count="count">
+  <div class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3">
+    <h2 class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] wide:text-3xl">
+      {{ name }}
+    </h2>
+    <span class="text-md text-zinc-600 tabular-nums">{{ count }} 張</span>
+  </div>
+</ng-template>
+
 <div class="payments flex min-h-full flex-col">
-  <!--
-    **依賴孩子的頁面都包這一層**（#749）：0 個孩子時底下那些空狀態講的是
-    不成立的事（「今日無課」「目前沒有帳單紀錄」）—— 那是正面斷言，不是空白。
-    規則與措辭集中在 `app-child-scope-gate`，四頁不各自長出一種說法。
-  -->
+  <!-- 依賴孩子的頁面都包這一層（#749）：0 個孩子時的說法集中在 app-child-scope-gate -->
   <app-child-scope-gate>
     <div class="payments__content page-wrap flex flex-col pb-6">
-      @if (loading() && invoices().length === 0) {
-        <app-skeleton class="pt-4" label="繳費紀錄載入中" [count]="3" />
-      } @else if (failed()) {
-        <!-- #2651 H9：說了原因也給動作（同首頁的分節失敗） -->
-        <app-load-failed description="沒有讀到繳費紀錄，可能是連線問題" (retry)="retry()" />
-      } @else {
-        <!-- 沒有帳單時色面已經講了（#2651 N-15），下面不再放置中空狀態；手足待繳升到主位 -->
-        <app-sibling-dues />
-        @if (howInfo(); as how) {
-          <!-- 「怎麼繳」常駐（C-21）：不必先開抽屜；帳戶資訊是行政填的自由文字，原樣顯示與複製 -->
-          <section class="payments__how mt-10 wide:mt-12" aria-labelledby="payments-how">
-            <h2
-              id="payments-how"
-              class="m-0 border-b border-surface-border pb-3 text-2xl leading-tight font-bold tracking-[-0.025em] wide:text-3xl"
-            >
-              怎麼繳
-            </h2>
-            @if (how.length === 0) {
-              <!-- 沒帳戶資訊：給得出撥號就給（#2672）；櫃台時間沒有資料來源，不寫 -->
-              <p class="payments__how-fallback m-0 mt-4 text-zinc-700">
-                {{ contacts().length ? '請洽補習班櫃檯：' : '請洽補習班櫃檯。' }}
-              </p>
-              <ng-container [ngTemplateOutlet]="contactList" />
-              <p class="m-0 mt-4 text-md text-zinc-700">繳完請告訴補習班櫃檯，確認後這裡會更新。</p>
-            } @else {
-              @for (info of how; track info.text) {
-                <div class="payments__account mt-4">
-                  @if (info.label) {
-                    <p class="payments__account-campus m-0 text-md font-semibold text-zinc-900">
-                      {{ info.label }}
-                    </p>
-                  }
-                  <!-- white-space: pre-line：不能讓 prettier 折出前後換行 -->
-                  <!-- prettier-ignore -->
-                  <p class="payments__account-text m-0 mt-1 text-md text-zinc-700 [overflow-wrap:anywhere] whitespace-pre-line">{{ info.text }}</p>
-                  <!-- #2735 E：網銀帳號欄只收數字，整段貼不進去 —— 帳號、全部分開複製 -->
-                  <div class="mt-2 flex flex-wrap gap-2">
-                    @if (accountNumber(info.text); as no) {
-                      <button
-                        type="button"
-                        class="payments__copy min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900"
-                        data-testid="copy-account-no"
-                        (click)="copyAccount(no, '帳號')"
-                      >
-                        {{ copiedText() === no ? '已複製' : '複製帳號' }}
-                      </button>
-                    }
+      @if (failed()) {
+        <!-- H4：說原因、給重試；C 與 D 照常（全家摘要是另一支） -->
+        <app-load-failed
+          class="mt-6 block"
+          compact
+          description="沒有讀到帳單，可能是連線問題"
+          (retry)="retry()"
+        />
+      } @else if (!meta()) {
+        <app-skeleton class="pt-4" label="帳單載入中" [count]="3" />
+      } @else if (meta()!.counts.pending > 0) {
+        <!-- B 待繳（A7／A8／A9 沒待繳時整章不畫） -->
+        <section class="payments__section mt-10 wide:mt-12" data-part="pending">
+          <ng-container
+            [ngTemplateOutlet]="secHead"
+            [ngTemplateOutletContext]="{ $implicit: '待繳', count: meta()!.counts.pending }"
+          />
+          @for (invoice of groups().pending; track invoice.id) {
+            <ng-container
+              [ngTemplateOutlet]="invRow"
+              [ngTemplateOutletContext]="{ $implicit: invoice, kind: 'pending' }"
+            />
+          }
+        </section>
+      }
+
+      @if (how(); as h) {
+        <!-- D 怎麼繳：帳戶與電話來自同一組孩子（Q6）；帳戶資訊是行政填的自由文字，原樣顯示與複製 -->
+        <section
+          class="payments__how mt-10 wide:mt-12"
+          data-part="how"
+          aria-labelledby="payments-how"
+        >
+          <h2
+            #howTitle
+            id="payments-how"
+            tabindex="-1"
+            class="m-0 scroll-mt-28 border-b border-surface-border pb-3 text-2xl leading-tight font-bold tracking-[-0.025em] outline-none wide:text-3xl"
+          >
+            怎麼繳
+          </h2>
+          @if (h.accounts.length === 0) {
+            <!-- D4／D5：沒帳戶資訊就只推回櫃檯，不再接「繳完請告訴…」 -->
+            <p class="payments__how-fallback m-0 mt-4 text-zinc-700">
+              {{ h.contacts.length ? '請洽補習班櫃檯：' : '請洽補習班櫃檯。' }}
+            </p>
+            <ng-container
+              [ngTemplateOutlet]="contactList"
+              [ngTemplateOutletContext]="{ $implicit: h.contacts }"
+            />
+          } @else {
+            @for (info of h.accounts; track info.text) {
+              <div class="payments__account mt-4">
+                @if (info.label) {
+                  <p class="payments__account-campus m-0 text-md font-semibold text-zinc-900">
+                    {{ info.label }}
+                  </p>
+                }
+                <!-- white-space: pre-line：不能讓 prettier 折出前後換行 -->
+                <!-- prettier-ignore -->
+                <p class="payments__account-text m-0 mt-1 text-md text-zinc-700 [overflow-wrap:anywhere] whitespace-pre-line">{{ info.text }}</p>
+                <!-- 網銀帳號欄只收數字，整段貼不進去 —— 帳號、全部分開複製（#2735 E） -->
+                <div class="mt-2 flex flex-wrap gap-2">
+                  @if (accountNumber(info.text); as no) {
                     <button
                       type="button"
                       class="payments__copy min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900"
-                      data-testid="copy-account-all"
-                      (click)="copyAccount(info.text)"
+                      data-testid="copy-account-no"
+                      (click)="copy(no, '帳號')"
                     >
-                      {{ copiedText() === info.text ? '已複製' : '複製全部' }}
+                      {{ copiedText() === no ? '已複製' : '複製帳號' }}
                     </button>
-                  </div>
+                  }
+                  <button
+                    type="button"
+                    class="payments__copy min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900"
+                    data-testid="copy-account-all"
+                    (click)="copy(info.text, '帳戶資訊')"
+                  >
+                    {{ copiedText() === info.text ? '已複製' : '複製全部' }}
+                  </button>
+                  <!-- D6：只有一種帳戶時才有（多種不知道該轉哪個），跟帳號同一列 -->
+                  @if (h.copyAmount; as amount) {
+                    <button
+                      type="button"
+                      class="payments__copy min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 tabular-nums"
+                      data-testid="copy-amount"
+                      (click)="copy('' + amount, '金額')"
+                    >
+                      {{
+                        copiedText() === '' + amount ? '已複製' : '複製金額 ' + (amount | number)
+                      }}
+                    </button>
+                  }
                 </div>
-              }
-              @if (copyAmount(); as amount) {
-                <button
-                  type="button"
-                  class="payments__copy mt-2 min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 tabular-nums"
-                  data-testid="copy-amount"
-                  (click)="copyAccount('' + amount, '金額')"
-                >
-                  {{ copiedText() === '' + amount ? '已複製' : '複製金額 ' + (amount | number) }}
-                </button>
-              }
-              <!-- #2735 E：叫家長告訴櫃檯，就要給櫃檯的電話（以前只畫在沒帳戶資訊那支） -->
-              <p class="m-0 mt-4 text-md text-zinc-700">
-                {{
-                  contacts().length
-                    ? '繳完請告訴補習班櫃檯，確認後這裡會更新：'
-                    : '繳完請告訴補習班櫃檯，確認後這裡會更新。'
-                }}
-              </p>
-              <ng-container [ngTemplateOutlet]="contactList" />
-            }
-            <span class="sr-only" role="status" aria-live="polite">{{
-              copiedText() ? '已複製' + copiedWhat() : ''
-            }}</span>
-          </section>
-        }
-        @if (invoices().length > 0) {
-          <!-- A6 .sec：標題列（h2＋張數）在上、帳單列在下，不是 .chap 的左欄章頭 -->
-          @for (chapter of chapters(); track chapter.kind) {
-            <section class="payments__section mt-10 wide:mt-12">
-              <div
-                class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3"
-              >
-                <h2 class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] wide:text-3xl">
-                  {{ chapter.name }}
-                </h2>
-                <span class="text-md text-zinc-600 tabular-nums">{{ chapter.count }} 張</span>
               </div>
-              @for (invoice of chapter.rows; track invoice.id) {
-                <ng-container
-                  [ngTemplateOutlet]="invRow"
-                  [ngTemplateOutletContext]="{ $implicit: invoice, kind: chapter.kind }"
-                />
-              } @empty {
-                <p class="m-0 py-6 text-zinc-600">{{ chapter.empty }}</p>
-              }
-              <!-- 待繳一次載完（#2672）；還沒載的只有更早的已繳清／作廢，入口放在已繳清章尾 -->
-              @if (chapter.kind === 'paid' && hasMore()) {
-                <button
-                  type="button"
-                  class="payments__load-more mt-4 min-h-11 cursor-pointer rounded-lg border border-zinc-200 bg-transparent p-3 text-accent-600 disabled:cursor-default disabled:opacity-60"
-                  data-testid="load-more"
-                  [disabled]="loading()"
-                  (click)="loadMore()"
-                >
-                  {{ loading() ? '載入中...' : moreLabel() }}
-                </button>
-              }
+            }
+            <p class="m-0 mt-4 text-md text-zinc-700" data-testid="how-after">
+              繳完請把轉帳截圖或帳號末五碼告訴補習班櫃檯，確認後這裡會更新{{
+                h.contacts.length ? '：' : '。'
+              }}
+            </p>
+            <ng-container
+              [ngTemplateOutlet]="contactList"
+              [ngTemplateOutletContext]="{ $implicit: h.contacts }"
+            />
+          }
+          <span class="sr-only" role="status" aria-live="polite">{{
+            copiedText() ? '已複製' + copiedWhat() : ''
+          }}</span>
+        </section>
+      }
+
+      <!-- C 其他孩子還要繳：全家摘要讀到才滑出來 -->
+      <div appHeightFollow>
+        <div>
+          @if (siblingRows().length > 0) {
+            <section
+              class="payments__siblings mt-10 wide:mt-12"
+              data-part="siblings"
+              aria-labelledby="payments-siblings"
+            >
+              <h2 id="payments-siblings" class="m-0 text-md font-semibold text-zinc-900">
+                其他孩子還要繳
+              </h2>
+              <ul class="m-0 mt-2 flex max-w-[760px] list-none flex-col gap-2 p-0">
+                @for (r of siblingRows(); track r.id) {
+                  <li>
+                    <a
+                      routerLink="/parent/payments"
+                      [queryParams]="{ child: r.id }"
+                      class="payments__sibling grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 rounded-lg bg-zinc-100 px-5 py-3 text-zinc-900 no-underline hover:bg-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+                      [attr.aria-label]="siblingLabel(r)"
+                    >
+                      <span class="font-semibold">{{ r.name }}</span>
+                      <span class="inline-flex items-center justify-end gap-1 text-md font-medium"
+                        >看帳單<i class="pi pi-arrow-right text-sm" aria-hidden="true"></i
+                      ></span>
+                      <span
+                        class="text-md tabular-nums"
+                        [class.font-semibold]="r.overdue"
+                        [class.text-error-700]="r.overdue"
+                        [class.text-zinc-700]="!r.overdue"
+                      >
+                        @if (r.overdue) {
+                          <i class="pi pi-exclamation-circle mr-1 text-sm" aria-hidden="true"></i>
+                        }
+                        {{ r.text }}
+                        @if (r.when) {
+                          <small class="ml-1 text-sm text-zinc-600">{{ r.when }}</small>
+                        }
+                      </span>
+                    </a>
+                  </li>
+                }
+              </ul>
             </section>
           }
+        </div>
+      </div>
 
-          @if (groups().voided.length > 0) {
-            <!--
-            作廢單（#898）：看得到、預設收合、不計應繳。原生 <details> 自帶開合與鍵盤操作。
-            金額照列：家長手上有紙本收費袋，對得上那張紙才知道是哪一張被作廢了。
-          -->
-            <div class="colls mt-10">
-              <details class="payments__voided coll">
-                <summary class="payments__voided-summary coll__sum min-h-14 wide:min-h-16">
-                  <span class="coll__t">已作廢</span>
-                  <span appTextSwap class="coll__m">{{ counts().voided }} 張 · 不用繳</span>
-                </summary>
-                <div class="coll__body">
-                  <p class="m-0 mb-2 text-zinc-600">補習班開錯後作廢的帳單，留著當紀錄，不用繳。</p>
-                  @for (invoice of groups().voided; track invoice.id) {
-                    <ng-container
-                      [ngTemplateOutlet]="invRow"
-                      [ngTemplateOutletContext]="{ $implicit: invoice, kind: 'void' }"
-                    />
-                  }
-                </div>
-              </details>
-            </div>
+      @if (meta() && meta()!.total > 0) {
+        <!-- E 已繳清 -->
+        <section class="payments__section mt-10 wide:mt-12" data-part="paid">
+          <ng-container
+            [ngTemplateOutlet]="secHead"
+            [ngTemplateOutletContext]="{ $implicit: '已繳清', count: meta()!.counts.paid }"
+          />
+          @for (invoice of groups().paid; track invoice.id) {
+            <ng-container
+              [ngTemplateOutlet]="invRow"
+              [ngTemplateOutletContext]="{ $implicit: invoice, kind: 'paid' }"
+            />
+          } @empty {
+            <p class="m-0 py-6 text-zinc-600">還沒有已繳清的帳單。</p>
           }
+          <!-- 待繳一次載完（#2672）；還沒載的只有更早的已繳清／作廢 -->
+          @if (hasMore()) {
+            <button
+              type="button"
+              class="payments__load-more mt-4 min-h-11 cursor-pointer rounded-lg border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 disabled:cursor-default disabled:opacity-60"
+              data-testid="load-more"
+              [disabled]="loading()"
+              (click)="loadMore()"
+            >
+              {{ loading() ? '載入中…' : moreLabel() }}
+            </button>
+          }
+          @if (moreFailed()) {
+            <app-load-failed
+              class="mt-2 block"
+              compact
+              description="沒有讀到更早的帳單，可能是連線問題"
+              (retry)="loadMore()"
+            />
+          }
+        </section>
 
-          <!-- A6 .sec__link：500 字重、不加底線（hover 才有）、右箭頭圖示 -->
-          <p class="m-0 mt-10">
-            <a
-              routerLink="/parent/meals"
-              class="payments__meals-link inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px] wide:min-h-0"
-              >看餐費紀錄<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
-            ></a>
-          </p>
+        @if (groups().voided.length > 0) {
+          <!-- F 作廢（#898）：看得到、預設收合、不計應繳。金額照列：家長手上有紙本收費袋 -->
+          <div class="colls mt-10">
+            <details class="payments__voided coll">
+              <summary class="payments__voided-summary coll__sum min-h-14 wide:min-h-16">
+                <span class="coll__t">已作廢</span>
+                <span appTextSwap class="coll__m">{{ meta()!.counts.voided }} 張 · 不用繳</span>
+              </summary>
+              <div class="coll__body">
+                <p class="m-0 mb-2 text-zinc-600">補習班開錯後作廢的帳單，留著當紀錄，不用繳。</p>
+                @for (invoice of groups().voided; track invoice.id) {
+                  <ng-container
+                    [ngTemplateOutlet]="invRow"
+                    [ngTemplateOutletContext]="{ $implicit: invoice, kind: 'void' }"
+                  />
+                }
+              </div>
+            </details>
+          </div>
         }
+
+        <!-- A6 .sec__link -->
+        <p class="m-0 mt-10">
+          <a
+            routerLink="/parent/meals"
+            class="payments__meals-link inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px] wide:min-h-0"
+            >看餐費紀錄<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+          ></a>
+        </p>
       }
     </div>
-
-    <p-drawer
-      [visible]="drawerVisible()"
-      (visibleChange)="onDrawerVisibleChange($event)"
-      position="bottom"
-      [modal]="true"
-      [appendTo]="'body'"
-      styleClass="payments__detail-sheet drawer-auto"
-      ariaCloseLabel="關閉"
-    >
-      @if (selectedInvoice(); as invoice) {
-        <!-- 底部留白由 p-drawer 內容區墊（--sheet-foot-gap＋safe-area，styles.css #2396），這裡不再加 -->
-        <div class="payments__detail flex flex-col gap-3 p-4 pb-0">
-          <!-- 抽屜是例外形狀（永遠貼底），只把標題升成 h2（#2290 分批表） -->
-          <h2 class="payments__detail-title m-0 text-lg font-semibold">
-            {{ title(invoice) }}
-          </h2>
-          <p class="payments__detail-sub m-0 text-sm text-zinc-700">
-            {{ periodLabel(invoice) }}
-            @if (invoice.invoiceNo) {
-              · #{{ invoice.invoiceNo }}
-            }
-          </p>
-          <!-- #2396 C：帳單狀態是內容本體，用內容段落的字（不是副標的灰小字） -->
-          <p class="payments__detail-status m-0 text-base text-zinc-700">
-            {{ statusLabels[invoice.status] }}
-          </p>
-
-          <div class="payments__detail-items flex flex-col gap-1">
-            @for (item of invoice.items; track item.id) {
-              <div class="payments__detail-item flex justify-between text-sm text-zinc-700">
-                <span>
-                  @if (item.type === 'meal') {
-                    <a
-                      routerLink="/parent/meals"
-                      class="payments__detail-meal-link inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
-                      (click)="closeDetail()"
-                      >{{ itemTypeLabels[item.type] }}</a
-                    >
-                  } @else {
-                    {{ item.className ?? itemTypeLabels[item.type] }}
-                  }
-                  {{ item.periodMonth ? '（' + monthOf(item.periodMonth) + ' 月）' : '' }}
-                </span>
-                <span>{{ item.amount | number }} 元</span>
-              </div>
-            }
-          </div>
-
-          <p class="payments__detail-total m-0 text-lg font-bold">
-            應繳 {{ invoice.total | number }} 元
-          </p>
-          @if (invoice.dueDate) {
-            <p class="payments__detail-due m-0 text-sm text-zinc-700">
-              繳費期限 {{ monthDay(invoice.dueDate) }}
-            </p>
-          }
-
-          @if (invoice.status === 'void') {
-            <div class="payments__detail-notice rounded-lg bg-zinc-50 p-3">
-              <p class="m-0 text-sm text-zinc-600 [p+&]:mt-1">
-                這張帳單已作廢，不需要付款。如有疑問請洽補習班行政人員。
-              </p>
-            </div>
-          } @else if (invoice.status === 'unpaid' || invoice.status === 'partial') {
-            <div class="payments__detail-notice rounded-lg bg-zinc-50 p-3">
-              <p class="m-0 text-sm text-zinc-700">
-                繳費方式在頁面上的「怎麼繳」。繳完請告訴補習班櫃檯，確認後這裡會更新。
-              </p>
-            </div>
-          } @else {
-            <div class="payments__detail-payments flex flex-col gap-1">
-              @for (payment of invoice.payments; track payment.id) {
-                <div class="payments__detail-payment flex justify-between text-sm text-zinc-700">
-                  <span>{{ monthDay(payment.paidAt) }}</span>
-                  <span>{{ paymentMethodLabels[payment.method] }}</span>
-                  <span>{{ payment.amount | number }} 元</span>
-                </div>
-              }
-            </div>
-          }
-
-          <button
-            type="button"
-            class="payments__detail-close min-h-11 cursor-pointer rounded-lg border-0 bg-zinc-100 p-3 text-zinc-700"
-            (click)="closeDetail()"
-          >
-            關閉
-          </button>
-        </div>
-      }
-    </p-drawer>
   </app-child-scope-gate>
 </div>
+
+<!--
+  G 明細：原生 <dialog>（Esc、焦點圈住由瀏覽器做）＋共用殼 app-dialog-frame（手機貼底、桌機置中，同首頁詳情）。
+  副標不放進殼（#2396）：期別與單號寫內容區第一行 dialog-context。
+-->
+<dialog
+  #detailDialog
+  class="payments__detail overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(var(--dlg-w-md),calc(100%-32px))] rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] backdrop:bg-zinc-900/40 max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:m-0 max-wide:max-h-[calc(100%-24px)] max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:rounded-t-xl max-wide:bg-(--sheet-bg)"
+  (backdropClose)="closeDetail()"
+  (close)="selected.set(null)"
+>
+  @if (selected(); as inv) {
+    <app-dialog-frame [title]="title(inv)" (closed)="closeDetail()">
+      <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">
+        {{ periodLabel(inv) }}
+        @if (inv.invoiceNo) {
+          · #{{ inv.invoiceNo }}
+        }
+      </p>
+      <p class="m-0 mt-3 text-base font-semibold text-zinc-900" data-part="dialog-lead">
+        {{ statusText(inv) }}
+      </p>
+
+      <!-- 2 費用明細 -->
+      <div class="mt-4 flex flex-col gap-1" data-part="detail-items">
+        @for (item of inv.items; track item.id) {
+          <div class="flex items-baseline justify-between gap-3 text-md text-zinc-700">
+            <span>
+              @if (item.type === 'meal') {
+                <a
+                  routerLink="/parent/meals"
+                  class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
+                  (click)="closeDetail()"
+                  >{{ itemTypeLabels[item.type] }}</a
+                >
+              } @else {
+                {{ item.className ?? itemTypeLabels[item.type] }}
+              }
+              @if (itemPeriod(item); as p) {
+                <small class="ml-1 text-sm text-zinc-600">{{ p }}</small>
+              }
+            </span>
+            <span class="whitespace-nowrap tabular-nums">{{ signed(item.amount) }} 元</span>
+          </div>
+        }
+        <div class="mt-1 flex justify-between text-lg font-bold">
+          <span>應繳</span><span class="tabular-nums">{{ inv.total | number }} 元</span>
+        </div>
+      </div>
+
+      <!-- 3 欄位 -->
+      <dl
+        class="m-0 mt-4 grid grid-cols-[6em_minmax(0,1fr)] gap-x-3 gap-y-2 text-md"
+        data-part="detail-fields"
+      >
+        @if (inv.status === 'void') {
+          @if (voidedOn(inv); as at) {
+            <dt class="text-zinc-600">作廢日期</dt>
+            <dd class="m-0 font-medium">{{ monthDay(at) }}（不用繳）</dd>
+          }
+        } @else {
+          @if (inv.dueDate) {
+            <dt class="text-zinc-600">繳費期限</dt>
+            <dd class="m-0 font-medium">{{ monthDay(inv.dueDate) }}</dd>
+          }
+          <dt class="text-zinc-600">已收</dt>
+          <dd class="m-0 font-medium tabular-nums">{{ signed(inv.netPaid) }} 元</dd>
+          @if (inv.status === 'unpaid' || inv.status === 'partial') {
+            <dt class="text-zinc-600">還要繳</dt>
+            <dd class="m-0 font-bold tabular-nums">{{ inv.total - inv.netPaid | number }} 元</dd>
+          }
+        }
+        <dt class="text-zinc-600">開立日期</dt>
+        <dd class="m-0 font-medium">{{ monthDay(inv.issuedAt) }}</dd>
+      </dl>
+
+      <!-- 4 付款紀錄：有任何收退款就畫（部分繳也畫）；退款用 kind 決定負號 -->
+      @if (inv.payments.length > 0) {
+        <div class="mt-4 flex flex-col gap-2" data-part="detail-payments">
+          @for (p of inv.payments; track p.id) {
+            <div class="flex items-baseline justify-between gap-3 text-md text-zinc-700">
+              <span>
+                {{ monthDay(p.paidAt) }} · {{ paymentMethodLabels[p.method]
+                }}{{ p.kind === 'refund' ? '退款' : '' }}
+                @if (p.receiptNo !== null) {
+                  <small class="ml-1 text-sm text-zinc-600">收據 {{ p.receiptNo }}</small>
+                }
+              </span>
+              <span class="whitespace-nowrap tabular-nums"
+                >{{ signed(p.kind === 'refund' ? -p.amount : p.amount) }} 元</span
+              >
+            </div>
+          }
+        </div>
+      }
+
+      @if (inv.status === 'unpaid' || inv.status === 'partial') {
+        <div class="mt-4 rounded-lg bg-zinc-50 p-3" data-part="detail-notice">
+          <p class="m-0 text-md text-zinc-700">
+            繳完請把轉帳截圖或帳號末五碼告訴補習班櫃檯，確認後這裡會更新。
+          </p>
+          <button
+            type="button"
+            class="mt-2 inline-flex min-h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 wide:min-h-9"
+            data-testid="go-how"
+            (click)="goHow()"
+          >
+            看怎麼繳
+          </button>
+        </div>
+      } @else if (inv.status === 'void') {
+        <div class="mt-4 rounded-lg bg-zinc-50 p-3" data-part="detail-notice">
+          <p class="m-0 text-md text-zinc-700">有疑問請洽補習班櫃檯。</p>
+        </div>
+      }
+
+      <ng-container dialogFoot>
+        <button
+          type="button"
+          class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
+          (click)="closeDetail()"
+        >
+          關閉
+        </button>
+      </ng-container>
+    </app-dialog-frame>
+  }
+</dialog>

@@ -16,6 +16,8 @@ export interface ParentInvoiceItem {
   periodMonth: string | null;
   /** 班名（#1314 PP2）：掛在報名的明細才有；餐費等 → null */
   className: string | null;
+  /** 期繳明細的收費期間名（家長繳費重做 Q3）；月繳、餐費 → null */
+  billingPeriodName: string | null;
 }
 
 export interface ParentPaymentRecord {

@@ -15,6 +15,11 @@ export function isLineInAppBrowser(userAgent = navigator.userAgent): boolean {
   return / Line\//.test(userAgent);
 }
 
+/** iOS 主畫面 App：`navigator.standalone` 只有 iOS 有 */
+export function isIosHomeScreenApp(): boolean {
+  return (navigator as Navigator & { standalone?: boolean }).standalone === true;
+}
+
 /**
  * 這個部署掛了哪些登入方式（#1842）。provider 清單不寫死：只有 API 知道自己有沒有設憑證（c12）。
  *

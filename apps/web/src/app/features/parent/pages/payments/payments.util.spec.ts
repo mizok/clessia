@@ -1,212 +1,296 @@
-import type { ParentInvoice } from '@core/parent-billing.service';
+import type { ParentInvoice, ParentInvoiceListResponse } from '@core/parent-billing.service';
 import {
-  dueSummary,
+  accountNumber,
+  bandText,
   dueTag,
   familyPaymentInfo,
   groupInvoices,
+  howToPay,
   invoicePeriodLabel,
   invoiceTitle,
-  latestPaymentDate,
-  accountNumber,
+  moreLabel,
+  paidOn,
+  rowLabel,
+  statusText,
+  voidedOn,
+  type HowKid,
 } from './payments.util';
+
+const TODAY = '2026-11-10';
+
+const item = (over: Partial<ParentInvoice['items'][number]> = {}) => ({
+  id: 'i',
+  type: 'tuition' as const,
+  amount: 4800,
+  periodMonth: '2026-11',
+  className: '國二數學 A 班',
+  billingPeriodName: null,
+  ...over,
+});
 
 const invoice = (overrides: Partial<ParentInvoice> = {}): ParentInvoice => ({
   id: 'inv-1',
-  invoiceNo: null,
-  issuedAt: '2026-08-01',
-  dueDate: '2026-08-15',
+  invoiceNo: 'INV-2611-417',
+  issuedAt: '2026-11-01',
+  dueDate: '2026-11-13',
   status: 'unpaid',
-  total: 5000,
+  total: 4800,
   netPaid: 0,
   voidedAt: null,
-  items: [],
+  items: [item()],
   payments: [],
-  createdAt: '2026-08-01T00:00:00.000Z',
+  createdAt: '2026-11-01T00:00:00.000Z',
   ...overrides,
 });
 
-describe('payments.util', () => {
-  describe('groupInvoices', () => {
-    it('unpaid 與 partial 都進待付款組', () => {
-      const groups = groupInvoices([
-        invoice({ id: 'a', status: 'unpaid' }),
-        invoice({ id: 'b', status: 'partial' }),
-        invoice({ id: 'c', status: 'paid' }),
-      ]);
+type Meta = ParentInvoiceListResponse['meta'];
+const meta = (over: Partial<Meta> = {}): Meta => ({
+  total: 1,
+  page: 1,
+  pageSize: 100,
+  totalDue: 2800,
+  counts: { pending: 1, paid: 0, voided: 0 },
+  overdueSince: null,
+  nextDue: '2026-11-13',
+  paymentInfo: [],
+  contacts: [],
+  term: null,
+  ...over,
+});
 
-      expect(groups.pending.map((i) => i.id)).toEqual(['a', 'b']);
-      expect(groups.paid.map((i) => i.id)).toEqual(['c']);
-    });
-
-    // #898 裁決 E：家長看得到作廢單（收合），但它不是「待付款」也不是「已付款」
-    it('作廢單自成一組，不進待付款也不進已付款', () => {
-      const groups = groupInvoices([
-        invoice({ id: 'a', status: 'unpaid' }),
-        invoice({ id: 'v', status: 'void', voidedAt: '2026-08-20T00:00:00Z' }),
-        invoice({ id: 'c', status: 'paid' }),
-      ]);
-
-      expect(groups.pending.map((i) => i.id)).toEqual(['a']);
-      expect(groups.paid.map((i) => i.id)).toEqual(['c']);
-      expect(groups.voided.map((i) => i.id)).toEqual(['v']);
-    });
+describe('groupInvoices', () => {
+  it('待繳＝unpaid/partial；已繳清＝paid＋多退（#1034）；作廢自成一組（#898）', () => {
+    const g = groupInvoices([
+      invoice({ id: 'a' }),
+      invoice({ id: 'b', status: 'partial' }),
+      invoice({ id: 'c', status: 'paid' }),
+      invoice({ id: 'd', status: 'overrefunded' }),
+      invoice({ id: 'v', status: 'void' }),
+    ]);
+    expect([g.pending, g.paid, g.voided].map((x) => x.map((i) => i.id))).toEqual([
+      ['a', 'b'],
+      ['c', 'd'],
+      ['v'],
+    ]);
   });
+});
 
-  describe('latestPaymentDate', () => {
-    it('沒有付款記錄回 null', () => {
-      expect(latestPaymentDate(invoice({ payments: [] }))).toBeNull();
-    });
+describe('paidOn／voidedOn（③E、③F）', () => {
+  const pay = (kind: 'payment' | 'refund', paidAt: string) => ({
+    id: paidAt,
+    kind,
+    amount: 100,
+    method: 'cash' as const,
+    paidAt,
+    receiptNo: null,
+  });
+  it('繳清日只取收款：退款日比較晚也不算（唐允中那種退班退費）', () => {
+    expect(
+      paidOn(invoice({ payments: [pay('payment', '2026-09-02'), pay('refund', '2026-10-20')] })),
+    ).toBe('2026-09-02');
+    expect(paidOn(invoice())).toBeNull();
+  });
+  it('作廢日換台北日期：UTC 16:30 已是台北隔天', () => {
+    expect(voidedOn(invoice({ voidedAt: '2026-10-31T16:30:00Z' }))).toBe('2026-11-01');
+    expect(voidedOn(invoice())).toBeNull();
+  });
+});
 
-    it('取最晚的一筆付款日期', () => {
-      const result = latestPaymentDate(
+describe('invoiceTitle／invoicePeriodLabel', () => {
+  it('班名去重；沒有班名退回項目種類', () => {
+    expect(
+      invoiceTitle(invoice({ items: [item(), item({ className: null, type: 'meal' })] })),
+    ).toBe('國二數學 A 班、餐費');
+    expect(
+      invoiceTitle(
+        invoice({ items: [item(), item({ type: 'adjustment', className: null, amount: -2400 })] }),
+      ),
+    ).toBe('國二數學 A 班');
+    expect(invoiceTitle(invoice({ items: [item({ type: 'adjustment', className: null })] }))).toBe(
+      '調整',
+    );
+  });
+  it('月繳「11 月學費」；期繳「{期間名}學費」（Q3）；超過兩種「X 等 N 項」', () => {
+    expect(invoicePeriodLabel(invoice())).toBe('11 月學費');
+    expect(
+      invoicePeriodLabel(
+        invoice({ items: [item({ periodMonth: null, billingPeriodName: '2026 年 9–1 月期' })] }),
+      ),
+    ).toBe('2026 年 9–1 月期學費');
+    expect(
+      invoicePeriodLabel(
         invoice({
-          payments: [
-            {
-              id: 'p1',
-              kind: 'payment',
-              amount: 3000,
-              method: 'cash',
-              paidAt: '2026-08-05',
-              receiptNo: 1,
-            },
-            {
-              id: 'p2',
-              kind: 'payment',
-              amount: 2000,
-              method: 'transfer',
-              paidAt: '2026-08-10',
-              receiptNo: 2,
-            },
-          ],
+          items: [item(), item({ type: 'meal' }), item({ periodMonth: '2026-10', type: 'meal' })],
         }),
-      );
-
-      expect(result).toBe('2026-08-10');
-    });
+      ),
+    ).toBe('11 月學費 等 3 項');
   });
 });
 
-// #1034：多退的帳單以前落進「待付款」，叫家長再繳一次
-describe('groupInvoices —— 多退', () => {
-  it('多退不是待付款，歸在已付款那組', () => {
-    const groups = groupInvoices([invoice({ id: 'a', status: 'overrefunded', netPaid: -500 })]);
-
-    expect(groups.pending).toEqual([]);
-    expect(groups.paid.map((i) => i.id)).toEqual(['a']);
-  });
-
-  describe('invoiceTitle', () => {
-    it('班名去重；沒有班名退回項目種類', () => {
-      const item = (type: 'tuition' | 'meal', className: string | null) => ({
-        id: Math.random().toString(),
-        type,
-        amount: 1,
-        periodMonth: null,
-        className,
-      });
-      expect(
-        invoiceTitle(
-          invoice({
-            items: [item('tuition', '數學'), item('tuition', '數學'), item('meal', null)],
-          }),
-        ),
-      ).toBe('數學、餐費');
-    });
-  });
-
-  describe('dueTag', () => {
-    const tag = (dueDate: string | null, status: 'unpaid' | 'partial' = 'unpaid') =>
-      dueTag(invoice({ dueDate, status }), '2026-10-10');
-
-    it('逾期／今天／7 天內／更晚', () => {
-      expect(tag('2026-10-08')).toEqual({ tone: 'overdue', label: '逾期 2 天' });
-      expect(tag('2026-10-10')).toEqual({ tone: 'soon', label: '今天到期' });
-      expect(tag('2026-10-17')).toEqual({ tone: 'soon', label: '7 天後到期' });
-      expect(tag('2026-10-18')).toEqual({ tone: 'inactive', label: '未到期' });
-    });
-
-    it('部分繳加前綴；沒有期限日 → null', () => {
-      expect(tag('2026-10-12', 'partial')?.label).toBe('部分繳 · 2 天後到期');
-      expect(tag(null)).toBeNull();
-    });
+describe('dueTag（③B：每一列自己的期限，不寫「最早一張」）', () => {
+  it.each([
+    ['B1 逾期', invoice({ dueDate: '2026-10-01' }), { tone: 'overdue', label: '逾期 40 天' }],
+    ['B2 3 天後', invoice(), { tone: 'soon', label: '3 天後到期' }],
+    ['B3 今天', invoice({ dueDate: TODAY }), { tone: 'soon', label: '今天到期' }],
+    ['B4 > 3 天', invoice({ dueDate: '2026-11-14' }), null],
+    ['B4 沒期限', invoice({ dueDate: null }), null],
+    [
+      'B5 部分繳＋B2',
+      invoice({ status: 'partial' }),
+      { tone: 'soon', label: '部分繳 · 3 天後到期' },
+    ],
+    [
+      'B5 部分繳＋B4',
+      invoice({ status: 'partial', dueDate: '2026-12-01' }),
+      { tone: 'inactive', label: '部分繳' },
+    ],
+  ])('%s', (_n, inv, expected) => {
+    expect(dueTag(inv, TODAY)).toEqual(expected);
   });
 });
 
-describe('invoicePeriodLabel（#2446，字同管理端 #2316）', () => {
-  const item = (type: 'tuition' | 'meal', periodMonth: string | null) => ({
-    id: 'x',
-    type,
-    amount: 1,
-    periodMonth,
-    className: null,
-  });
-  it('有月份寫「N 月類型」、去重；超過兩種寫「X 等 N 項」', () => {
-    expect(
-      invoicePeriodLabel({ items: [item('tuition', '2026-11-01'), item('tuition', '2026-11-01')] }),
-    ).toBe('11 月學費');
-    expect(invoicePeriodLabel({ items: [item('tuition', '2026-11-01'), item('meal', null)] })).toBe(
-      '11 月學費、餐費',
+describe('statusText／rowLabel（③G 狀態、③B 可及名稱）', () => {
+  it('B4 沒標籤寫「待繳」；多退寫「多退 N 元」；作廢「已作廢」', () => {
+    expect(statusText(invoice({ dueDate: '2026-12-01' }), TODAY)).toBe('待繳');
+    expect(statusText(invoice({ status: 'overrefunded', netPaid: -2400 }), TODAY)).toBe(
+      '多退 2,400 元',
     );
-    expect(
-      invoicePeriodLabel({
-        items: [item('tuition', '2026-10-01'), item('tuition', '2026-11-01'), item('meal', null)],
-      }),
-    ).toBe('10 月學費 等 3 項');
+    expect(statusText(invoice({ status: 'void' }), TODAY)).toBe('已作廢');
   });
-});
-
-describe('dueSummary（#2446）', () => {
-  it('兩句：最久的逾期（天數）。下一張到期；只有一邊就只寫一邊', () => {
-    expect(dueSummary('2026-06-10', '2026-11-13', '2026-11-12')).toBe(
-      '最久的逾期 6/10（155 天）。下一張 11/13 到期',
+  it('名稱不含單號；待繳、已繳清、作廢各一種', () => {
+    const partial = invoice({ status: 'partial', netPaid: 2000 });
+    expect(rowLabel(partial, TODAY)).toBe(
+      '國二數學 A 班 11 月學費，還要繳 2,800 元，部分繳 · 3 天後到期',
     );
-    expect(dueSummary(null, '2026-11-12', '2026-11-12')).toBe('下一張 11/12 到期');
-    expect(dueSummary(null, null, '2026-11-12')).toBe('');
+    expect(rowLabel(invoice({ status: 'paid', netPaid: 4800 }), TODAY)).toBe(
+      '國二數學 A 班 11 月學費，4,800 元，已繳清',
+    );
+    expect(rowLabel(invoice({ status: 'void' }), TODAY)).toBe(
+      '國二數學 A 班 11 月學費，已作廢，不用繳',
+    );
   });
 });
 
-describe('familyPaymentInfo（#2651 N-17）', () => {
-  const p = (text: string, campusName: string | null = null) => ({ campusName, text });
+describe('bandText（③A）', () => {
+  const settled = { settled: true, anyDue: false, anyFailed: false };
+  it('有待繳：h1 金額、副行同首頁那支、數字列畫', () => {
+    expect(bandText('張宇軒', meta(), settled, TODAY)).toEqual({
+      title: ['張宇軒 還要繳', '2,800 元。'],
+      sub: '3 天後到期 · 11/13（五）',
+      stats: true,
+    });
+  });
+  it('A7 都繳清了；A12 讀不到 —— 不寫「沒有要繳」', () => {
+    expect(bandText('張宇軒', meta({ totalDue: 0, total: 3 }), settled, TODAY)).toEqual({
+      title: ['張宇軒 的帳單', '都繳清了。'],
+      sub: '',
+      stats: true,
+    });
+    expect(bandText('張宇軒', null, settled, TODAY)).toEqual({
+      title: ['張宇軒', '帳單沒讀到。'],
+      sub: '',
+      stats: false,
+    });
+  });
+  it.each([
+    ['A8', settled, '補習班開單後會出現在這裡。'],
+    ['A9', { ...settled, anyDue: true, anyFailed: true }, '其他孩子還要繳，在下面。'],
+    ['A9b', { ...settled, anyFailed: true }, '其他孩子的帳單有的沒讀到，在下面。'],
+    ['A9c 全家摘要還在讀＝骨架', { ...settled, settled: false }, null],
+  ])('%s', (_n, family, sub) => {
+    expect(bandText('張語晨', meta({ totalDue: 0, total: 0 }), family, TODAY)).toEqual({
+      title: ['張語晨', '沒有要繳的帳單。'],
+      sub,
+      stats: false,
+    });
+  });
+});
 
-  it('全家同一個帳戶：只列一次、不標是誰的', () => {
+describe('howToPay（③D，帳戶與電話同一組孩子 Q6）', () => {
+  const kid = (name: string, totalDue: number, campus: string, acct: string): HowKid => ({
+    name,
+    totalDue,
+    paymentInfo: [{ campusName: campus, text: acct }],
+    contacts: [{ campusName: campus, phone: `02-${campus}`, businessHours: null }],
+  });
+  const yuchen = kid('張語晨', 0, '景美分校', '景美帳戶 12345678');
+  const yuxuan = kid('張宇軒', 2800, '文山旗艦校', '文山帳戶 87654321');
+
+  it('目前孩子沒待繳、手足有：畫手足的帳戶，電話也是手足分校的（不是目前孩子的）', () => {
+    expect(howToPay(yuchen, [yuxuan], false)).toEqual({
+      accounts: [{ label: null, text: '文山帳戶 87654321' }],
+      contacts: yuxuan.contacts,
+      copyAmount: null,
+    });
+  });
+  it('兩種帳戶：段頭「孩子（分校）」、兩支電話、不給複製金額（Q1）', () => {
+    const me = kid('張允澤', 3200, '景美分校', '景美帳戶 12345678');
+    const how = howToPay(me, [yuxuan], false)!;
+    expect(how.accounts.map((a) => a.label)).toEqual([
+      '張允澤（景美分校）',
+      '張宇軒（文山旗艦校）',
+    ]);
+    expect(how.contacts.map((c) => c.phone)).toEqual(['02-景美分校', '02-文山旗艦校']);
+    expect(how.copyAmount).toBeNull();
+  });
+  it('一種帳戶、目前孩子有待繳：複製金額是目前孩子的，不是全家合計', () => {
+    const me = kid('張允澤', 3200, '文山旗艦校', '文山帳戶 87654321');
+    expect(howToPay(me, [yuxuan], false)!.copyAmount).toBe(3200);
+  });
+  it('兩個孩子同分校同一支電話：只列一次（以號碼去重）', () => {
+    const me = kid('張允澤', 3200, '文山旗艦校', '文山帳戶 87654321');
+    expect(howToPay(me, [yuxuan], false)!.contacts).toEqual(yuxuan.contacts);
+  });
+  it('只因手足讀不到才出現：用目前孩子的帳戶與電話；都沒有就不畫', () => {
+    expect(howToPay(yuchen, [], true)!.accounts[0].text).toBe('景美帳戶 12345678');
+    expect(howToPay(yuchen, [], false)).toBeNull();
+  });
+});
+
+describe('familyPaymentInfo', () => {
+  it('同一個帳戶只列一次不標；只有一個孩子沿用 API 分校名；跨孩子沒分校名只寫名字', () => {
+    const same = { campusName: null, text: 'A' };
     expect(
       familyPaymentInfo([
-        { name: '甲', paymentInfo: [p('台銀')] },
-        { name: '乙', paymentInfo: [p('台銀')] },
+        { name: '甲', paymentInfo: [same] },
+        { name: '乙', paymentInfo: [same] },
       ]),
-    ).toEqual([{ label: null, text: '台銀' }]);
-  });
-
-  it('跨分校的手足：每段標「孩子（分校）」', () => {
+    ).toEqual([{ label: null, text: 'A' }]);
     expect(
       familyPaymentInfo([
-        { name: '甲', paymentInfo: [p('台銀', '中正')] },
-        { name: '乙', paymentInfo: [p('郵局')] },
-      ]),
-    ).toEqual([
-      { label: '甲（中正）', text: '台銀' },
-      { label: '乙', text: '郵局' },
-    ]);
-  });
-
-  it('只有目前孩子：沿用 API 的分校名（同改版前）', () => {
+        {
+          name: '甲',
+          paymentInfo: [
+            { campusName: '文山', text: 'A' },
+            { campusName: '景美', text: 'B' },
+          ],
+        },
+      ]).map((x) => x.label),
+    ).toEqual(['文山', '景美']);
     expect(
-      familyPaymentInfo([{ name: '甲', paymentInfo: [p('台銀', '中正'), p('郵局', '信義')] }]),
-    ).toEqual([
-      { label: '中正', text: '台銀' },
-      { label: '信義', text: '郵局' },
-    ]);
+      familyPaymentInfo([
+        { name: '甲', paymentInfo: [{ campusName: null, text: 'A' }] },
+        { name: '乙', paymentInfo: [{ campusName: '景美', text: 'B' }] },
+      ]).map((x) => x.label),
+    ).toEqual(['甲', '乙（景美）']);
+  });
+});
+
+describe('moreLabel（③E4）', () => {
+  it('已繳清還沒載完寫已繳清；只剩作廢寫作廢；都帶張數', () => {
+    const g = groupInvoices([invoice({ status: 'paid' })]);
+    expect(moreLabel({ pending: 0, paid: 5, voided: 0 }, g)).toBe('看更早的已繳清（還有 4 張）');
+    expect(moreLabel({ pending: 0, paid: 1, voided: 2 }, g)).toBe('看其餘作廢的帳單（還有 2 張）');
   });
 });
 
 describe('accountNumber（#2735 E）', () => {
-  it('抓最長一串數字、去掉連字號；銀行代號太短不算', () => {
-    expect(accountNumber('台灣銀行 景美分行（004）帳號 0123-4567-8901，戶名 晨曦')).toBe(
-      '012345678901',
-    );
-  });
-  it('抓不到 8 碼以上 → null', () => {
-    expect(accountNumber('台銀 004\n帳號 111')).toBeNull();
-    expect(accountNumber('請到櫃檯繳現金')).toBeNull();
+  it('抓最長一串數字、去掉連字號；銀行代號太短不算；抓不到 null', () => {
+    expect(accountNumber('台灣銀行（004）\n帳號 1234-5678-9012')).toBe('123456789012');
+    expect(accountNumber('請洽櫃檯 004')).toBeNull();
+    // 8 碼門檻：7 碼市話、6 碼分機不是帳號（#2767 二讀）
+    expect(accountNumber('櫃檯 291-6688')).toBeNull();
+    expect(accountNumber('分機 123456')).toBeNull();
+    expect(accountNumber('帳號 1234-5678')).toBe('12345678');
   });
 });

@@ -6,6 +6,7 @@ import {
   AuthProvidersService,
   PROVIDER_NAMES,
   type ProviderId,
+  isIosHomeScreenApp,
   isLineInAppBrowser,
 } from '@core/auth-providers.service';
 import { oauthErrorFor } from '../login/oauth-error';
@@ -45,10 +46,6 @@ export class LinkLineComponent {
   protected readonly names = PROVIDER_NAMES;
   /** Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent），而綁定連結常用 LINE 傳（使用者 11-02） */
   protected readonly inLineApp = isLineInAppBrowser();
-  /** 只有 LINE 時標題跟以前一樣「綁定 LINE」；兩個以上叫「綁定登入方式」 */
-  protected readonly title = computed(() =>
-    this.providers().length === 1 ? `綁定 ${PROVIDER_NAMES[this.providers()[0]!]}` : '綁定登入方式',
-  );
   protected readonly providerNames = computed(() =>
     this.providers()
       .map((p) => PROVIDER_NAMES[p])
@@ -73,7 +70,12 @@ export class LinkLineComponent {
     this.submitting.set(provider);
 
     try {
-      const errorMsg = await this.auth.linkProvider(provider, this.returnUrl);
+      // LINE 內建瀏覽器／iOS 主畫面 App 綁 LINE：留在這個視窗（不跳 LINE App），state 才對得上；
+      // 一般流程在那裡會被 LINE 自動登入帶出 cookie jar，回來就是綁定失敗（擁有者 12-04 實機）
+      const errorMsg =
+        provider === 'line' && (this.inLineApp || isIosHomeScreenApp())
+          ? await this.auth.linkLineInline(this.returnUrl)
+          : await this.auth.linkProvider(provider, this.returnUrl);
       if (errorMsg) {
         this.error.set(errorMsg);
       }
