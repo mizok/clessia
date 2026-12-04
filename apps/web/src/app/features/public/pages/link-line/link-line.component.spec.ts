@@ -130,17 +130,15 @@ describe('LinkLineComponent × 登入方式清單', () => {
     expect(auth.linkProvider).toHaveBeenCalledWith('google', null);
   });
 
-  // 保底：連結現在在兌換前就被 /join 送出 LINE；萬一直接在 LINE 裡打開，跟 /join 同一句
-  it('LINE 內建瀏覽器：Google 是提示不是按鈕，LINE 照常', () => {
+  // 擁有者 12-04：連結在兌換前就被 /join 送出 LINE，這裡不會在 LINE 裡打開 —— 不另畫 LINE 內版本
+  it('LINE 的 UA 也照一般畫法：兩顆綁定鈕都在', () => {
     vi.stubGlobal('navigator', {
       ...navigator,
       userAgent: 'Mozilla/5.0 (iPhone) Safari Line/14.17.0',
     });
     const { buttons, el } = view(setup(null, ['parent'], ['line', 'google']).fixture);
-    expect(buttons).toEqual(['綁定 LINE 帳號', '稍後再說']);
-    expect(el.querySelector('.link-line__google-in-line')?.textContent).toContain(
-      '請用手機的瀏覽器打開這個連結，才能綁定。',
-    );
+    expect(buttons).toEqual(['綁定 LINE 帳號', '綁定 Google 帳號', '稍後再說']);
+    expect(el.textContent).not.toContain('請用手機的瀏覽器打開');
   });
 
   it('綁定失敗被導回來（?error=&provider=google）：說清楚是哪一家、為什麼', () => {

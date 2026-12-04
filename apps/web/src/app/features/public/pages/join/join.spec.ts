@@ -1,5 +1,14 @@
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, type ActivatedRouteSnapshot } from '@angular/router';
+import { Component } from '@angular/core';
+import {
+  ActivatedRoute,
+  NavigationCancel,
+  NavigationEnd,
+  Router,
+  convertToParamMap,
+  provideRouter,
+  type ActivatedRouteSnapshot,
+} from '@angular/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { environment } from '@env/environment';
@@ -43,13 +52,39 @@ describe('verifyUrlFor', () => {
 describe('joinRedirectGuard', () => {
   it('一般瀏覽器：路由啟用前就導去 verify（token 原樣、同源 /link-line），不畫頁', () => {
     const assign = vi.spyOn(joinNav, 'assign').mockImplementation(() => undefined);
-    expect(runGuard(TOKEN)).toBe(false);
+    expect(runGuard(TOKEN)).toBeInstanceOf(Promise);
     expect(assign).toHaveBeenCalledTimes(1);
     const url = new URL(assign.mock.calls[0]![0], window.location.origin);
     expect(url.pathname).toBe('/api/auth/magic-link/verify');
     expect(url.searchParams.get('token')).toBe(TOKEN);
     expect(url.searchParams.get('callbackURL')).toBe(`${window.location.origin}/link-line`);
     expect(assign.mock.calls[0]![0].startsWith(`${environment.apiUrl}/api/`)).toBe(true);
+  });
+
+  // 擁有者 12-04 實機：「繼續」到了外部瀏覽器卻沒進綁定頁。guard 回 false ＝ router 取消初次導航、
+  // 把網址換回 `/` —— 這個收尾發生在 assign 還在進行中，會把它蓋掉。導走之後 router 必須什麼都不做
+  it('一般瀏覽器經 router：只導去 verify 一次，router 不取消、不收尾（網址不被換掉）', async () => {
+    @Component({ template: '' })
+    class Blank {}
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          { path: 'join', canActivate: [joinRedirectGuard], component: Blank },
+          { path: '**', component: Blank },
+        ]),
+      ],
+    });
+    const assign = vi.spyOn(joinNav, 'assign').mockImplementation(() => undefined);
+    const router = TestBed.inject(Router);
+    const settled: string[] = [];
+    router.events.subscribe((e) => {
+      if (e instanceof NavigationCancel || e instanceof NavigationEnd)
+        settled.push(e.constructor.name);
+    });
+    void router.navigateByUrl(`/join?t=${TOKEN}`);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(assign).toHaveBeenCalledTimes(1);
+    expect(settled).toEqual([]);
   });
 
   it('LINE 內建瀏覽器：不兌換（不導航），放行讓頁面講話', () => {

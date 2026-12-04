@@ -30,7 +30,7 @@ updated: 2026-12-04
 
 | 環境                                                     | 發生什麼                                                                                                                                                  |
 | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 一般瀏覽器（含手機預設瀏覽器、iOS 主畫面 App、門口平板） | `joinRedirectGuard` 在路由啟用前 `location.assign` 到 `<apiUrl>/api/auth/magic-link/verify?token=<t 原樣>&callbackURL=<同源>/link-line`；**看不到這一頁** |
+| 一般瀏覽器（含手機預設瀏覽器、iOS 主畫面 App、門口平板） | `joinRedirectGuard` 在路由啟用前 `location.assign` 到 `<apiUrl>/api/auth/magic-link/verify?token=<t 原樣>&callbackURL=<同源>/link-line`；**看不到這一頁**。guard 導走後回**永遠不結束的 promise**，不回 `false`：回 `false` 時 router 取消初次導航、把網址換回 `/`，這個收尾和 assign 撞在一起，擁有者實機（12-04）按「繼續」到了外部瀏覽器卻停在登入頁 |
 | LINE 內建瀏覽器（UA 帶 ` Line/`）                        | **不兌換**，畫下面的畫面                                                                                                                                  |
 | 沒有 t                                                   | 不兌換，一句「這個連結不完整，請向補習班再要一次。」                                                                                                      |
 
@@ -59,7 +59,7 @@ updated: 2026-12-04
 
 ## 驗證紀錄
 
-- `join.spec.ts`：一般 UA 立刻 assign verify（token 原樣、callbackURL＝同源 /link-line）；LINE UA 不導航、卡標題「即將轉至系統瀏覽器」、鈕「繼續」帶 `openExternalBrowser=1` 且保留 t；缺 t 不導航；不碰 storage
+- `join.spec.ts`：經 router 只 assign 一次、router 不發 NavigationCancel／End（突變：回 `false` → 紅）；一般 UA 立刻 assign verify（token 原樣、callbackURL＝同源 /link-line）；LINE UA 不導航、卡標題「即將轉至系統瀏覽器」、鈕「繼續」帶 `openExternalBrowser=1` 且保留 t；缺 t 不導航；不碰 storage
 - `public-shell.component.spec.ts`：手機 `/join` 分頁列只有三個、停在品牌面、白面不 inert
 - 12-04 本機 4219 以 LINE UA 截圖（手機 390、桌機 1280）：卡置中、分頁列三個、繼續 href 帶參數
 - API `login-link.util.spec.ts`：產出的網址指 `/join?t=`、token 原樣（兩邊同一個 token 字串）

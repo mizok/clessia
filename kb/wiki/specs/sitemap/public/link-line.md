@@ -41,14 +41,7 @@ updated: 2026-12-04
 
 `綁定之後，以後用 LINE 就能直接登入，不必再向補習班索取連結。`
 
-### 2b. LINE 內建瀏覽器裡的 Google（條件式，保底）
-
-連結現在在兌換前就被 `/join` 送出 LINE，正常不會在 LINE 裡落到這頁。萬一有人直接在 LINE 裡打開，
-部署掛了 Google 時（Google 擋 LINE 內建瀏覽器）Google 不給按鈕，改一句（跟 `/join` 同一句）：
-
-`請用手機的瀏覽器打開這個連結，才能綁定。`
-
-### 2c. iOS 主畫面 App 綁 LINE：留在同一個視窗（#2063）
+### 2b. iOS 主畫面 App 綁 LINE：留在同一個視窗（#2063）
 
 主畫面 App 綁 LINE 走 `auth.linkLineInline`（授權網址加 `disable_auto_login=true`、這個視窗導航）。
 **LINE 內建瀏覽器不走這條**（擁有者 12-04 二次實機：留在視窗裡 LINE 要帳密＋顯示在 LINE App 的驗證碼，看不到），
