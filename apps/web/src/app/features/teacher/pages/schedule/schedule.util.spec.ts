@@ -291,6 +291,16 @@ describe('A8／A9 色面待辦', () => {
     expect(todoLinks([taken], new Map(), ctx())).toEqual([]);
   });
 
+  it('A8 停課的堂不算漏點名（recent 帶 cancelled 撈，已過結束時間、沒點名）', () => {
+    const cancelled = s({
+      eventDate: YESTERDAY,
+      status: 'cancelled',
+      startTime: '10:00',
+      endTime: '11:00',
+    });
+    expect(todoLinks([cancelled], new Map(), ctx()).filter((t) => t.kind === 'roll')).toEqual([]);
+  });
+
   it('A8 補登窗邊界：剛好 N 天還在窗內、N+1 天出窗', () => {
     expect(todoLinks([ended('2027-03-02')], new Map(), ctx({ retroDays: 3 }))).toHaveLength(1);
     expect(todoLinks([ended('2027-03-01')], new Map(), ctx({ retroDays: 3 }))).toHaveLength(0);
@@ -543,6 +553,11 @@ describe('C7 標籤', () => {
     expect(tags(sub, [])).toEqual(['代課']);
   });
 
+  it('C7b 調到同一天（同日改時段走 reschedule）不標「調課 · 從 … 移來」', () => {
+    const moved = ch({ changeType: 'reschedule', fromDate: TODAY, fromStartTime: '18:00' });
+    expect(tags(s(), [moved]).filter((x) => x.startsWith('調課'))).toEqual([]);
+  });
+
   it('C7b 調課：「調課 · 從 {M/D} 移來」；C7c 改時間：「改時間 · 原 {起訖}」', () => {
     expect(tags(s(), [ch({ changeType: 'reschedule', fromDate: '2027-03-03' })])).toEqual([
       '調課 · 從 3/3 移來',
@@ -695,6 +710,20 @@ describe('D 這週你的課務異動', () => {
   const W = ['2027-03-01', '2027-03-07'] as const;
   const rows = (list: TeacherSessionChange[]) =>
     changeRows(list, ...W).map((r) => `${r.label}｜${r.text}`);
+
+  it('D3 同一堂多筆代進來（A→我、之後改原因／重派給我）只列一行', () => {
+    const inRow = (id: string, at: string) =>
+      ch({
+        id,
+        changeType: 'substitute',
+        substituteDirection: 'in',
+        originalTeacherName: '何靜宜',
+        createdAt: at,
+      });
+    expect(rows([inRow('a', '2027-03-02T00:00:00Z'), inRow('b', '2027-03-03T00:00:00Z')])).toEqual([
+      '代課｜3/5 19:00 國二數學 A 班 · 代何靜宜',
+    ]);
+  });
 
   it.each<[string, Partial<TeacherSessionChange>, string]>([
     [
