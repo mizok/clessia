@@ -331,6 +331,7 @@
                   @for (a of v.actions; track a.kind) {
                     <button
                       type="button"
+                      class="min-h-11"
                       [class]="a.primary ? BTN_PRIMARY : BTN"
                       [attr.data-action]="a.kind"
                       (click)="act(s, a)"
