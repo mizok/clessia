@@ -146,6 +146,46 @@ describe('PublicShellComponent', () => {
       expect(sheet.querySelector('app-login-buttons')).toBeNull();
     });
 
+    /** 出場動畫的替身：`finished` 由測試決定何時結束 */
+    const stubExit = (sheet: Element) => {
+      let finish!: () => void;
+      const finished = new Promise<void>((r) => (finish = r));
+      (sheet as HTMLElement).getAnimations = () => [{ finished } as unknown as Animation];
+      return () => finish();
+    };
+
+    // 審核席二讀：關完不能立刻拆 —— 出場途中內容要在
+    it('出場動畫還沒跑完：內容還在；跑完才拆', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      openSheet(h);
+      const sheet = aside(h).querySelector('[popover]')!;
+      const finish = stubExit(sheet);
+      toggleSheet(h, 'closed');
+      await settle(h);
+      expect(sheet.querySelector('app-login-buttons')).not.toBeNull();
+      finish();
+      await settle(h);
+      expect(sheet.querySelector('app-login-buttons')).toBeNull();
+    });
+
+    it('出場途中又打開：出場跑完也不拆（面板已經開著）', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      openSheet(h);
+      const sheet = aside(h).querySelector('[popover]')! as HTMLElement;
+      const finish = stubExit(sheet);
+      toggleSheet(h, 'closed');
+      await settle(h);
+      // 重開：瀏覽器這時 :popover-open 成立
+      const matches = sheet.matches.bind(sheet);
+      sheet.matches = (sel: string) => sel === ':popover-open' || matches(sel);
+      openSheet(h);
+      finish();
+      await settle(h);
+      expect(sheet.querySelector('app-login-buttons')).not.toBeNull();
+    });
+
     it('點「登入」開面板後：LINE 鍵與「第一次使用」一行', async () => {
       const h = await setup(true);
       await h.go('/login');
