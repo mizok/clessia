@@ -78,10 +78,13 @@ run('任課判定看日期：現任不少、前任只限任期且唯讀（#2049�
   const X = shift(TODAY, -15);
   const BEFORE = shift(TODAY, -20);
   const AFTER = shift(TODAY, -5);
+  const SUB = shift(TODAY, -3);
   const fx = {
     userA: '',
     userB: '',
+    userC: '',
     klass: '',
+    klass2: '',
     student: '',
     examBefore: '',
     examAfter: '',
@@ -89,9 +92,9 @@ run('任課判定看日期：現任不少、前任只限任期且唯讀（#2049�
 
   beforeAll(async () => {
     const users = await q<{ user_id: string }>(
-      `select distinct user_id from user_roles where role = 'teacher' and ${SEED_STAFF_USER} order by user_id limit 2`,
+      `select distinct user_id from user_roles where role = 'teacher' and ${SEED_STAFF_USER} order by user_id limit 3`,
     );
-    [fx.userA, fx.userB] = users.map((u) => u.user_id) as [string, string];
+    [fx.userA, fx.userB, fx.userC] = users.map((u) => u.user_id) as [string, string, string];
     ctx.orgId = (
       await q<{ id: string }>(
         "insert into organizations (name) values ('#2049 契約：任課看日期') returning id",
@@ -129,6 +132,22 @@ run('任課判定看日期：現任不少、前任只限任期且唯讀（#2049�
       `insert into schedules (class_id, weekday, start_time, end_time, teacher_id, effective_from, effective_to)
        values ($1, 1, '18:00', '19:00', $2, $3, $4), ($1, 1, '18:00', '19:00', $5, $6, null)`,
       [fx.klass, staffA, shift(TODAY, -100), shift(X, -1), staffB, X],
+    );
+    // 代課老師 C（老師課表重做 Q1）：沒有固定任課，只在 SUB 那天代 K 的一堂。K2 是他從沒上過的班
+    const staffC = await one(
+      "insert into staff (org_id, user_id, display_name) values ($1, $2, '代課 C')",
+      [ctx.orgId, fx.userC],
+    );
+    fx.klass2 = await one(
+      `insert into classes (org_id, campus_id, course_id, name, uses_contact_book)
+       values ($1, $2, $3, '別的班', false)`,
+      [ctx.orgId, campus, course],
+    );
+    await q(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, teacher_id)
+       values ($1, $2, $3, '18:00', '19:00', 'scheduled', 'assigned', $4),
+              ($1, $5, $3, '18:00', '19:00', 'scheduled', 'unassigned', null)`,
+      [ctx.orgId, fx.klass, SUB, staffC, fx.klass2],
     );
     fx.student = await one(
       "insert into students (org_id, name, grade) values ($1, '換班學生', 'P5')",
@@ -203,8 +222,8 @@ run('任課判定看日期：現任不少、前任只限任期且唯讀（#2049�
     }
   }, 120_000);
 
-  const as = async (who: 'A' | 'B', path: string, init?: RequestInit) => {
-    ctx.userId = who === 'A' ? fx.userA : fx.userB;
+  const as = async (who: 'A' | 'B' | 'C', path: string, init?: RequestInit) => {
+    ctx.userId = { A: fx.userA, B: fx.userB, C: fx.userC }[who];
     const res = await app.request(path, init, env);
     return { status: res.status, body: (await res.json().catch(() => null)) as any };
   };
@@ -316,5 +335,66 @@ run('任課判定看日期：現任不少、前任只限任期且唯讀（#2049�
     expect(a.body.data).toEqual([]);
     const b = await as('B', `/api/contact-book/missing/summary?dateFrom=${day}&dateTo=${day}`);
     expect(b.status).toBe(200);
+  });
+  // 老師課表重做 Q1（計畫席 12-04 准）：日誌跟聯絡簿（#2772）同一個判準 —— 代課老師對**他實際上課那堂**
+  // （sessions.teacher_id＋那一天）可讀、可寫、可發布；別天、別班 403；原老師（固定任課）的權不動
+  describe('代課那天的日誌', () => {
+    const putLog = (who: 'A' | 'B' | 'C', classId: string, logDate: string) =>
+      as(who, '/api/class-logs', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ classId, logDate, teachingRecord: `${who} ${logDate}` }),
+      });
+    const logId = async (classId: string, date: string) =>
+      (
+        await q<{ id: string }>(
+          'select id from class_logs where org_id = $1 and class_id = $2 and log_date = $3',
+          [ctx.orgId, classId, date],
+        )
+      )[0]?.id;
+
+    it('代課老師：那天那班寫得進去、發布得了、列表只看得到那天', async () => {
+      expect([200, 201]).toContain((await putLog('C', fx.klass, SUB)).status);
+      const id = await logId(fx.klass, SUB);
+      expect(id).toBeTruthy();
+      expect((await as('C', `/api/class-logs/${id}/publish`, { method: 'POST' })).status).toBe(200);
+      const list = await as('C', `/api/class-logs?${range}`);
+      expect(list.body.data.map((r: { logDate: string }) => r.logDate)).toEqual([SUB]);
+      const one = await as('C', `/api/class-logs?classId=${fx.klass}`);
+      expect(one.body.data.map((r: { logDate: string }) => r.logDate)).toEqual([SUB]);
+    });
+
+    it('代課老師：別天、別班 403 不寫；別天的草稿發布不了', async () => {
+      expect((await putLog('C', fx.klass, shift(SUB, 1))).status).toBe(403);
+      expect(await logId(fx.klass, shift(SUB, 1))).toBeUndefined();
+      // K2 那天也有一堂，但不是他上的
+      expect((await putLog('C', fx.klass2, SUB)).status).toBe(403);
+      expect(await logId(fx.klass2, SUB)).toBeUndefined();
+      const before = await logId(fx.klass, BEFORE);
+      expect((await as('C', `/api/class-logs/${before}/publish`, { method: 'POST' })).status).toBe(
+        403,
+      );
+    });
+
+    it('原老師（現任 B）那天照樣可寫；前任 A 仍 403（他沒有上那堂）', async () => {
+      expect([200, 201]).toContain((await putLog('B', fx.klass, SUB)).status);
+      expect((await putLog('A', fx.klass, SUB)).status).toBe(403);
+    });
+
+    it('代課那堂停課 → 代課老師那天寫不進去、列表看不到', async () => {
+      const setStatus = (status: string) =>
+        q(
+          'update sessions set status = $4 where org_id = $1 and class_id = $2 and session_date = $3',
+          [ctx.orgId, fx.klass, SUB, status],
+        );
+      await setStatus('cancelled');
+      try {
+        expect((await putLog('C', fx.klass, SUB)).status).toBe(403);
+        const list = await as('C', `/api/class-logs?${range}`);
+        expect(list.body.data).toEqual([]);
+      } finally {
+        await setStatus('scheduled');
+      }
+    });
   });
 });

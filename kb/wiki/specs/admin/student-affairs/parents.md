@@ -146,14 +146,14 @@ tags: [specs, admin, student-affairs, parents]
 
 ### 帳號管理功能
 
-| 功能               | 說明                                 | 實作方式                                                                                         |
-| ------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| 產生登入連結       | 一次性、24 小時過期、單次使用        | `POST /api/login-links`（見 [[architecture/line-oauth-login]]）                                  |
-| 更換識別／聯絡資訊 | 修改 Email 或手機                    | 更新 `ba_user`（**實作偏離：目前 email 與 phone 都直寫 `ba_user`，未走 BA `updateUser`**，見下） |
-| 顯示 QR            | 把連結變成 QR，可瀏覽器列印          | `LoginLinkDialogComponent`                                                                       |
-| 停用帳號           | 暫停登入權限，資料保留，可恢復       | `PATCH /deactivate`，更新 `parents.status = 'inactive'`                                          |
-| 啟用帳號           | 恢復登入權限（從停用恢復）           | `PATCH /activate`，更新 `parents.status = 'active'`                                              |
-| 封存帳號           | 孩子已離校，單向封存，從預設列表隱藏 | `PATCH /archive`，更新 `parents.status = 'archived'`；前端需顯示警告                             |
+| 功能               | 說明                                                                                                                          | 實作方式                                                                                         |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 產生登入連結       | 一次性、24 小時過期、單次使用；給出去的是 `/join?t=`（LINE 裡掃到的先被請去手機的瀏覽器開，見 [[specs/sitemap/public/join]]） | `POST /api/login-links`（見 [[architecture/line-oauth-login]]）                                  |
+| 更換識別／聯絡資訊 | 修改 Email 或手機                                                                                                             | 更新 `ba_user`（**實作偏離：目前 email 與 phone 都直寫 `ba_user`，未走 BA `updateUser`**，見下） |
+| 顯示 QR            | 把連結變成 QR，可瀏覽器列印                                                                                                   | `LoginLinkDialogComponent`                                                                       |
+| 停用帳號           | 暫停登入權限，資料保留，可恢復                                                                                                | `PATCH /deactivate`，更新 `parents.status = 'inactive'`                                          |
+| 啟用帳號           | 恢復登入權限（從停用恢復）                                                                                                    | `PATCH /activate`，更新 `parents.status = 'active'`                                              |
+| 封存帳號           | 孩子已離校，單向封存，從預設列表隱藏                                                                                          | `PATCH /archive`，更新 `parents.status = 'archived'`；前端需顯示警告                             |
 
 **這個系統沒有密碼**（見 [[architecture/line-oauth-login]]）。家長點一次性連結登入、
 綁定 LINE，之後直接用 LINE。**Email 與手機都不是登入憑證** —— Email 是產生連結時的

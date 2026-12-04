@@ -2100,6 +2100,15 @@ describe('SessionsPage', () => {
       expect(run).toHaveBeenCalled();
     });
 
+    // R5-3：數字只算已經上完的（API 那頭同一支判準），點進去的清單也要同一個條件 ——
+    // 不然「今日未點名 2 堂」點進去冒出還沒上的課
+    it('今日未點名篩選：送出沒點名＋只看已經上完的課（endedOnly）', () => {
+      (component as unknown as { onFilterPendingAttendance: () => void }).onFilterPendingAttendance();
+      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ attendanceTaken: false, endedOnly: true }),
+      );
+    });
+
     it('已隱藏 N 堂停課：色面外有揭露鈕（#640），⋯ 不再提供「隱藏停課」', () => {
       c().hiddenCancelledCount.set(0);
       fixture.detectChanges();

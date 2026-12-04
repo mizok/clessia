@@ -44,7 +44,10 @@ export class LinkLineComponent {
   protected readonly submitting = signal<ProviderId | null>(null);
   protected readonly providers = inject(AuthProvidersService).providers;
   protected readonly names = PROVIDER_NAMES;
-  /** Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent），而綁定連結常用 LINE 傳（使用者 11-02） */
+  /**
+   * Google 一律擋 LINE 內建瀏覽器（403 disallowed_useragent）。連結現在在兌換前就被 /join 送出 LINE，
+   * 這裡是保底：萬一有人直接在 LINE 裡打開 /link-line
+   */
   protected readonly inLineApp = isLineInAppBrowser();
   protected readonly providerNames = computed(() =>
     this.providers()
@@ -70,10 +73,11 @@ export class LinkLineComponent {
     this.submitting.set(provider);
 
     try {
-      // LINE 內建瀏覽器／iOS 主畫面 App 綁 LINE：留在這個視窗（不跳 LINE App），state 才對得上；
-      // 一般流程在那裡會被 LINE 自動登入帶出 cookie jar，回來就是綁定失敗（擁有者 12-04 實機）
+      // iOS 主畫面 App 綁 LINE：留在這個視窗（不跳 LINE App），state 才對得上（#2063）。
+      // LINE 內建瀏覽器**不走這條**：留在視窗裡 LINE 要帳密＋顯示在 LINE App 的驗證碼，人看不到
+      // （擁有者 12-04 實機）。連結現在在兌換前就被 /join 送出 LINE（join.util.ts），不會落到這裡
       const errorMsg =
-        provider === 'line' && (this.inLineApp || isIosHomeScreenApp())
+        provider === 'line' && isIosHomeScreenApp()
           ? await this.auth.linkLineInline(this.returnUrl)
           : await this.auth.linkProvider(provider, this.returnUrl);
       if (errorMsg) {

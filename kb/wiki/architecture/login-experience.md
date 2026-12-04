@@ -63,13 +63,22 @@ LINE OAuth 是**整頁離開再整頁回來**（導去 LINE → 授權 → 導�
 
 限制：一次性登入連結（管理員產的、兌換後落在 `/link-line`）不經過 guard，網址上沒有 returnUrl，所以第一次用連結登入的人綁完仍進首頁。
 
-## 在 LINE 內建瀏覽器綁 LINE：留在同一個視窗（擁有者 12-04 實機）
+## 登入連結在兌換前送出 LINE 內建瀏覽器（擁有者 12-04 二次實機）
 
-職員、家長常用 LINE 掃綁定連結的 QR，於是綁定頁開在 **LINE 內建瀏覽器**。一般的 `linkSocial` 讓 Better Auth 自動跳去 LINE 授權頁，LINE 會在 App 裡自動登入、再回呼 —— 回來的地方不是發起時那個 cookie jar，state 對不上，畫面是「登入失敗」。跟 iOS 主畫面 App 登入（#2063，見 [pwa-oauth-handoff](pwa-oauth-handoff.md)）同一型。
+職員、家長幾乎都用 LINE 掃綁定連結的 QR，於是連結開在 **LINE 內建瀏覽器**。第一版（#2769）讓綁定頁在 LINE 裡走
+`linkLineInline`（`disable_auto_login=true`、留在視窗），實機結果：LINE 要求帳密登入再輸入驗證碼，**驗證碼顯示在 LINE App 本身**，
+人在 LINE 的瀏覽器裡看不到 —— 等於要第二台機器。那個做法對 iOS 主畫面 App 對（#2063，見 [pwa-oauth-handoff](pwa-oauth-handoff.md)），對 LINE 內建瀏覽器錯。
 
-做法照登入頁的 `signInWithLineInline`：`AuthService.linkLineInline` 用 `disableRedirect: true` 拿授權網址、加 `disable_auto_login=true`（不跳 LINE App、留在網頁登入），由這個視窗頂層導航，發起與回呼同一個 jar。綁定頁在**綁 LINE**且（LINE 內建瀏覽器 `isLineInAppBrowser()` 或 iOS 主畫面 App `isIosHomeScreenApp()`）時走這條；Google、一般瀏覽器照舊 `linkProvider`。失敗字與導回處（`/link-line?provider=line`）不變。
+現在的做法是**在連結被兌換之前就把人送出 LINE**：
 
-本機沒有 LINE 憑證，只驗到授權網址；LINE App 內實際能不能走完要上線後擁有者實機再測。
+1. QR／複製文字給的是 web 落點頁 `/join?t=<token>`（API `scripts/login-link.util.ts` 的 `loginLinkLandingUrl`，`login-links/mint.ts` 兩個版本與 CLI 都換），不再是 Better Auth 的 verify。
+2. 一般瀏覽器：`joinRedirectGuard` 在路由啟用前就 `location.assign` 到 verify（web 用 `environment.apiUrl` 自組，`join.util.ts` 的 `verifyUrlFor`），使用者看不到落點頁。
+3. LINE 內建瀏覽器：**不兌換**，只畫「請用手機的瀏覽器打開這個連結，才能綁定。」＋「用瀏覽器開啟」（同網址加 LINE 官方的 `openExternalBrowser=1`）。手機預設瀏覽器打開後才兌換、才綁定；綁定時 LINE 跳 App 自動登入再回瀏覽器，不用帳密與驗證碼。
+4. 綁定頁拿掉 LINE 內建瀏覽器那半的 inline，只剩 iOS 主畫面 App 走 `linkLineInline`。
+
+**token 處理**：落點頁只帶 token、不帶整條 verify 網址（帶整條＝開放重導；網域與 callbackURL 由 web 自己決定，callbackURL 同 API `loginLinkCallbackUrl`：同源 `/link-line`）。落點頁不打 API、不進 storage、不 log；網址進瀏覽紀錄沒關係（原本 verify 網址也在）。兩半由 API `login-link.util.spec.ts`（抽 token）與 web `join.spec.ts`（組回 verify）用同一個 token 字串守。
+
+本機沒有 LINE 憑證，`openExternalBrowser=1` 與綁定全程要上線後擁有者實機再測。頁面見 [[specs/sitemap/public/join]]。
 
 ## 文件同步
 

@@ -1,0 +1,20 @@
+<div class="m-auto w-full max-w-[480px] py-4">
+  @if (hasToken) {
+    <h1 class="mx-0 mb-2 mt-0 text-2xl font-bold leading-tight text-zinc-900">
+      請用手機的瀏覽器打開
+    </h1>
+    <p class="mt-2 text-md leading-relaxed text-zinc-600" data-testid="join-message">
+      請用手機的瀏覽器打開這個連結，才能綁定。
+    </p>
+    <a
+      class="mt-6 flex h-12 w-full items-center justify-center rounded-md bg-accent-500 text-md font-semibold text-white no-underline hover:bg-accent-600"
+      data-testid="join-open-external"
+      [href]="externalHref"
+      >用瀏覽器開啟</a
+    >
+  } @else {
+    <p class="mt-2 text-md leading-relaxed text-zinc-600" data-testid="join-message">
+      這個連結不完整，請向補習班再要一次。
+    </p>
+  }
+</div>

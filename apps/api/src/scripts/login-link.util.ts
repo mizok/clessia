@@ -23,3 +23,21 @@ export function loginLinkCallbackUrl(webUrl: string): string {
 
   return `${origin}/link-line`;
 }
+
+/**
+ * QR／複製文字給出去的網址：**web 的落點頁 `/join?t=<token>`**，不是 Better Auth 的 verify URL。
+ *
+ * 台灣使用者幾乎都用 LINE 掃 QR：直接指 verify 的話連結在 LINE 內建瀏覽器裡就被兌換掉，
+ * 之後綁 LINE 要帳密＋顯示在 LINE App 裡的驗證碼（人在 LINE 的瀏覽器裡看不到）。
+ * 落點頁在 LINE 裡不兌換、請人改用手機的瀏覽器開；一般瀏覽器立刻導去 verify（擁有者 12-04 實機）。
+ *
+ * **只帶 token**：帶整條 verify URL 的話落點頁就成了「導去參數裡任何網址」＝開放重導。
+ * web 自己組回 verify（`features/public/pages/join/join.util.ts` 的 `verifyUrlFor`），
+ * callbackURL 同 `loginLinkCallbackUrl`。抽不到 token 回 null（呼叫端照「沒交出連結」處理）。
+ */
+export function loginLinkLandingUrl(webUrl: string, verifyUrl: string): string | null {
+  const callback = loginLinkCallbackUrl(webUrl);
+  const token = new URL(verifyUrl).searchParams.get('token');
+  if (!token) return null;
+  return `${new URL(callback).origin}/join?t=${encodeURIComponent(token)}`;
+}

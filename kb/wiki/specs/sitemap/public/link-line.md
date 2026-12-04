@@ -1,6 +1,6 @@
 ---
 title: 綁定（/link-line）
-summary: /link-line 的實際 UI 地圖：一次性連結兌換後的落地頁，標題「綁定」、依部署掛的登入方式各一顆綁定鍵＋稍後再說；LINE 內建瀏覽器綁 LINE 留在同一個視窗。需要登入。
+summary: /link-line 的實際 UI 地圖：一次性連結兌換後的落地頁，標題「綁定」、依部署掛的登入方式各一顆綁定鍵＋稍後再說；iOS 主畫面 App 綁 LINE 留在同一個視窗。需要登入。
 category: spec
 status: developing
 tags: [sitemap, public]
@@ -21,8 +21,9 @@ updated: 2026-12-04
 
 **進入方式**：
 
-1. **一次性連結（magic link）兌換完的落地頁** —— 這是主要入口
-   （`.../api/auth/magic-link/verify?token=...&callbackURL=http://localhost:4200/link-line`）
+1. **一次性連結（magic link）兌換完的落地頁** —— 這是主要入口。連結先到 [[specs/sitemap/public/join]]
+   （`/join?t=`；LINE 內建瀏覽器在那裡就被請去手機的瀏覽器），再導去
+   `.../api/auth/magic-link/verify?token=...&callbackURL=<web>/link-line` 兌換、落在這裡
 2. 直接網址（但要先登入）
 
 **它不在公開頁外框的四條連結裡**（`showInMenu: false`）。
@@ -40,19 +41,18 @@ updated: 2026-12-04
 
 `綁定之後，以後用 LINE 就能直接登入，不必再向補習班索取連結。`
 
-### 2b. LINE 內建瀏覽器裡的 Google（條件式）
+### 2b. LINE 內建瀏覽器裡的 Google（條件式，保底）
 
-部署掛了 Google、又是在 LINE 內建瀏覽器打開時（Google 擋 LINE 內建瀏覽器），Google 不給按鈕，改一句：
+連結現在在兌換前就被 `/join` 送出 LINE，正常不會在 LINE 裡落到這頁。萬一有人直接在 LINE 裡打開，
+部署掛了 Google 時（Google 擋 LINE 內建瀏覽器）Google 不給按鈕，改一句（跟 `/join` 同一句）：
 
-`在 LINE 裡只能綁 LINE。要綁 Google，請向補習班再要一次連結，用 Safari 或 Chrome 打開。`
+`請用手機的瀏覽器打開這個連結，才能綁定。`
 
-「再要一次連結」不能省：一次性連結已經在 LINE 裡用掉了，同一條拿去 Safari 開不會再登入。
+### 2c. iOS 主畫面 App 綁 LINE：留在同一個視窗（#2063）
 
-### 2c. LINE 內建瀏覽器／iOS 主畫面 App 綁 LINE：留在同一個視窗（擁有者 12-04 實機）
-
-一般流程（`auth.linkProvider`）讓 LINE 在 App 內自動登入後回呼，回來不在同一個 cookie jar → 綁定失敗。
-這兩種環境綁 LINE 改走 `auth.linkLineInline`（授權網址加 `disable_auto_login=true`、這個視窗導航），
-原因與做法見 [[architecture/login-experience]]。畫面、失敗字不變。
+主畫面 App 綁 LINE 走 `auth.linkLineInline`（授權網址加 `disable_auto_login=true`、這個視窗導航）。
+**LINE 內建瀏覽器不走這條**（擁有者 12-04 二次實機：留在視窗裡 LINE 要帳密＋顯示在 LINE App 的驗證碼，看不到），
+改由 `/join` 在兌換前送出 LINE。原因見 [[architecture/login-experience]]。
 
 ### 3. 錯誤提示（條件式）
 
