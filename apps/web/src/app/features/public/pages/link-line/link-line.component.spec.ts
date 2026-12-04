@@ -128,6 +128,14 @@ describe('LinkLineComponent × 登入方式清單', () => {
     expect(el.textContent).not.toContain('最後一步');
   });
 
+  it('帳號沒有名字（ba_user.name 空）：改叫 profile 的顯示名', () => {
+    const { fixture, auth } = setup(null);
+    auth.user.set({ id: 'u1' });
+    auth.profile.set({ display_name: '陳美玲' });
+    const { el } = view(fixture);
+    expect(el.querySelector('header + p')?.textContent?.trim()).toMatch(/^陳美玲，你已經登入了。/);
+  });
+
   it('沒有名字：照樣說已經登入了，不留空的稱呼', () => {
     const { fixture, auth } = setup(null);
     auth.user.set({ id: 'u1' });
