@@ -431,6 +431,13 @@ describe('SchedulePage', () => {
         expect(spies.sessions.mock.calls.length).toBeGreaterThan(sessions);
         expect(spies.changes.mock.calls.length).toBeGreaterThan(changes);
         expect(h1()).toBe('下一堂 19:00 國二數學 A 班，還有 7 小時。');
+
+        // 下一輪回應還沒到：畫面仍是舊的課，不退回讀取中
+        spies.sessions = vi.fn(() => NEVER);
+        vi.advanceTimersByTime(30_000);
+        fixture.detectChanges();
+        expect(spies.sessions).toHaveBeenCalled();
+        expect(h1()).toBe('下一堂 19:00 國二數學 A 班，還有 7 小時。');
       } finally {
         vi.useRealTimers();
       }
