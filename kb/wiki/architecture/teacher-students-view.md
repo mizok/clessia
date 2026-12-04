@@ -3,7 +3,7 @@ title: 老師端學生名單的設計
 summary: 老師看自己任課班級的學生。同時處理 teacher/attendance 空殼——點名的家是課表，不是另一個選單項目。
 category: architecture
 status: active
-updated: 2026-11-13
+updated: 2026-12-04
 tags: [architecture, teacher-students-view]
 ---
 
@@ -43,6 +43,18 @@ Teacher attendance content coming soon...
 （`status in (active, pending_payment)`）→ 學生。
 
 退班的學生不出現。要看歷史得去管理端——老師端不是稽核工具。
+
+### 代課那一天的聯絡簿（R5-1，計畫席 2026-12-04 准）
+
+「我的學生」仍是固定任課；但**聯絡簿的「該寫」看實際上課老師**（`sessions.teacher_id`），
+跟老師課表列課同一個判準。原本兩邊各用一條鏈路：代課出去的那堂，原老師的「N 則聯絡簿沒寫」
+還算它，課表卻已經不列它，點進去是「這天沒有你的課。」；代課老師那頭反過來，「寫聯絡簿」
+點開名單是空的、存檔 403。
+
+所以代課老師對**他上課那一天 × 那班的學生**可讀可寫聯絡簿（加法、綁日期，別天不行；
+`lib/teacher-scope.ts` 的 `studentsOnTaughtDays`）。這不違反上面那條：學生名單沒有多出人，
+多的只是「代課當下需要的那一天」。原老師固定任課的讀寫權不動，只是那天不再算他的待辦。
+契約：`contract/contact-book-scope.contract.ts` 的「代課那堂（R5-1）」。
 
 ### 到班只看「我的班」（#1100 #51，使用者 2026-10-23 裁定）
 
