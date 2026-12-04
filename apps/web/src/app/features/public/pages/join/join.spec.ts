@@ -76,17 +76,22 @@ describe('JoinComponent', () => {
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
     return {
+      title: el.querySelector('[data-testid="join-title"]')?.textContent?.trim(),
       message: el.querySelector('[data-testid="join-message"]')?.textContent?.trim(),
+      dialog: el.querySelector('[role="dialog"]'),
       button: el.querySelector<HTMLAnchorElement>('[data-testid="join-open-external"]'),
     };
   };
 
-  it('LINE 內建瀏覽器：一句話＋「用瀏覽器開啟」，鈕帶 openExternalBrowser=1、保留 t', () => {
+  // 擁有者 12-04：對話框式的卡（標題＋一句＋「繼續」），不是一整頁
+  it('LINE 內建瀏覽器：卡「即將轉至系統瀏覽器」＋「繼續」，鈕帶 openExternalBrowser=1、保留 t', () => {
     vi.stubGlobal('navigator', { ...navigator, userAgent: LINE_UA });
     history.replaceState(null, '', `/join?t=${TOKEN}`);
-    const { message, button } = render(TOKEN);
-    expect(message).toBe('請用手機的瀏覽器打開這個連結，才能綁定。');
-    expect(button?.textContent?.trim()).toBe('用瀏覽器開啟');
+    const { title, message, button, dialog } = render(TOKEN);
+    expect(title).toBe('即將轉至系統瀏覽器');
+    expect(message).toBe('在 LINE 裡沒辦法綁定，接下來會用手機的瀏覽器打開這個連結。');
+    expect(button?.textContent?.trim()).toBe('繼續');
+    expect(dialog?.getAttribute('aria-modal')).toBe('true');
     const href = new URL(button!.href);
     expect(href.pathname).toBe('/join');
     expect(href.searchParams.get('openExternalBrowser')).toBe('1');
@@ -94,7 +99,8 @@ describe('JoinComponent', () => {
   });
 
   it('沒有 t：說連結不完整，沒有鈕', () => {
-    const { message, button } = render(null);
+    const { title, message, button } = render(null);
+    expect(title).toBe('連結不完整');
     expect(message).toBe('這個連結不完整，請向補習班再要一次。');
     expect(button).toBeNull();
   });

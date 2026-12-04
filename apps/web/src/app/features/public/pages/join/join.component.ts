@@ -5,7 +5,7 @@ import { externalBrowserHref } from './join.util';
 
 /**
  * 落點頁畫得出來只有兩種情況（一般瀏覽器在 `joinRedirectGuard` 就導走了）：
- * LINE 內建瀏覽器 → 請人改用手機的瀏覽器開；沒有 t → 連結不完整。見 `join.util.ts`。
+ * LINE 內建瀏覽器 → 「即將轉至系統瀏覽器」的卡（蓋在殼層上，不是一頁）；沒有 t → 連結不完整。見 `join.util.ts`。
  */
 @Component({
   selector: 'app-join',
