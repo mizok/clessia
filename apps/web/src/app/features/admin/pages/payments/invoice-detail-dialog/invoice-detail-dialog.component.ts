@@ -37,6 +37,7 @@ import { PaymentFormDialogComponent } from '../payment-form-dialog/payment-form-
 import { daysOverdue, isOverdue, outstanding, overRefunded, receiptNoOf } from '../payments.util';
 import { PRINT_BLOCKED_TOAST, printDoc } from '../print-doc';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
+import { ParentReportBlockComponent } from '../parent-report-block/parent-report-block.component';
 import {
   StatusDotComponent,
   type StatusTone,
@@ -79,6 +80,7 @@ import { RtRowDirective } from '@shared/components/responsive-table/rt-row.direc
     ButtonModule,
     TextareaModule,
     InlineNoticeComponent,
+    ParentReportBlockComponent,
   ],
   templateUrl: './invoice-detail-dialog.component.html',
 })
@@ -269,6 +271,12 @@ export class InvoiceDetailDialogComponent {
       this.invoice.set(updated);
       this.dirty.set(true);
     });
+  }
+
+  /** R5-7 標成沒收到：塊拿掉，關窗時讓列表重讀（列上那行、待處理數都變了） */
+  protected reportDismissed(): void {
+    this.invoice.update((inv) => ({ ...inv, parentReport: null }));
+    this.dirty.set(true);
   }
 
   /** 「⋯」：原生 popover，定位在按鈕下緣、右緣對齊（同教室對話框） */

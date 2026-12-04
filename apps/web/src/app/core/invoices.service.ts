@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import type { Observable } from 'rxjs';
+import { map, type Observable } from 'rxjs';
 import { environment } from '@env/environment';
 
 /**
@@ -383,6 +383,11 @@ export class InvoicesService {
 
   recordPaymentsBatch(input: RecordPaymentsBatchInput): Observable<RecordPaymentsBatchResult> {
     return this.http.post<RecordPaymentsBatchResult>(`${this.endpoint}/payments/batch`, input);
+  }
+
+  /** 家長回報已轉帳、等確認的未繳清帳單張數（R5-7 待處理列）：同一支列表，只取 `meta.total` */
+  countReported(campusId?: string): Observable<number> {
+    return this.list({ reported: true, campusId, pageSize: 1 }).pipe(map((res) => res.meta.total));
   }
 
   /** 家長回報「沒收到」（R5-7）：家長端那張會寫「櫃檯沒有對到」，可以再報。409 `REPORT_RESOLVED`＝已處理過 */

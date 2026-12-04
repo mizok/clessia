@@ -271,6 +271,19 @@
       筆報名還沒開第一張帳單
     </app-todo-banner>
   </div>
+  <!-- R5-7：家長按了「我已轉帳」、櫃檯還沒對的；點了只看那幾張 -->
+  <div appHeightFollow appHeightFollowGrow>
+    <app-todo-banner
+      class="block"
+      data-testid="reported-banner"
+      icon="pi-wallet"
+      [count]="reportedShown()"
+      [active]="listFilter() === 'reported'"
+      (action)="setFilter(listFilter() === 'reported' ? 'all' : 'reported')"
+    >
+      家長回報 <strong [appValueArrive]="reportedShown()">{{ reportedShown() }}</strong> 筆待確認
+    </app-todo-banner>
+  </div>
 
   <app-reload-veil [loading]="loading()">
     <app-skeleton reloadSkeleton label="帳單載入中" chapter [lines]="1" [count]="6" />
@@ -585,6 +598,11 @@
               contactLine(group)
             }}</span>
           }
+          @if (groupReported(group); as n) {
+            <span class="block text-sm text-zinc-700" data-testid="group-parent-report"
+              >家長回報已轉帳（{{ n }} 張）</span
+            >
+          }
         </div>
         <div
           class="col-start-2 row-start-1 text-right text-lg font-semibold text-zinc-900 tabular-nums wide:col-start-3"
@@ -708,6 +726,12 @@
       @if (isOverdue(invoice) && invoice.lastContactAt !== undefined) {
         <span class="block text-sm text-zinc-600" data-testid="last-contact">{{
           contactLine(invoice)
+        }}</span>
+      }
+      <!-- R5-7：家長回報已轉帳、等櫃檯確認（中性色：不是錯誤，也不是收款） -->
+      @if (invoice.parentReport; as report) {
+        <span class="block text-sm text-zinc-700 tabular-nums" data-testid="parent-report">{{
+          parentReportLine(report)
         }}</span>
       }
       <!-- #2621 C-44：部分繳寫收了多少（八欄表格拿掉後，「已收」只剩這裡看得到） -->

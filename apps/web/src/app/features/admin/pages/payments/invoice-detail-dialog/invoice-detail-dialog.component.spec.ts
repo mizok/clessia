@@ -347,3 +347,69 @@ describe('InvoiceDetailDialog 從列上「聯絡家長」進來、記下已聯�
     expect(recordBtn(el)).toBeUndefined();
   });
 });
+
+describe('R5-7 家長回報已轉帳', () => {
+  const REPORT = {
+    id: 'rep-1',
+    last5: '12345',
+    amount: 4500,
+    note: null,
+    reportedAt: '2026-10-09T02:00:00Z',
+  };
+
+  function mount() {
+    ref.close.mockReset();
+    const dismissReport = vi.fn(() => of(undefined));
+    const open = vi.fn(() => ({ onClose: of(undefined) }));
+    TestBed.configureTestingModule({
+      imports: [InvoiceDetailDialogComponent],
+      providers: [
+        MessageService,
+        {
+          provide: InvoicesService,
+          useValue: { get: () => of({ data: { ...detail, parentReport: REPORT } }), dismissReport },
+        },
+        { provide: DialogService, useValue: { open } },
+        { provide: DynamicDialogRef, useValue: ref },
+        {
+          provide: DynamicDialogConfig,
+          useValue: { data: { invoice: { ...invoice, parentReport: REPORT } } },
+        },
+        { provide: ContactLogsService, useValue: contactLogs },
+        { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
+      ],
+    });
+    const fixture = TestBed.createComponent(InvoiceDetailDialogComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const click = (label: string) => {
+      [...el.querySelectorAll('[data-testid="parent-report-block"] button')]
+        .find((b) => b.textContent?.trim() === label)!
+        .dispatchEvent(new MouseEvent('click'));
+      fixture.detectChanges();
+    };
+    return { el, click, dismissReport, open, fixture };
+  }
+
+  it('寫家長回報，「收款」開收款對話框（那邊帶入）', () => {
+    const { el, click, open } = mount();
+    expect(el.querySelector('[data-testid="parent-report-text"]')?.textContent?.trim()).toBe(
+      '家長 10/9 回報已轉帳 4,500 元 · 末五碼 12345',
+    );
+    click('收款');
+    expect(open).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ data: expect.objectContaining({ kind: 'payment' }) }),
+    );
+  });
+
+  it('沒收到 → 確定：塊消失、關窗時帶回帳單讓列表重讀', () => {
+    const { el, click, dismissReport } = mount();
+    click('沒收到');
+    click('確定沒收到');
+    expect(dismissReport).toHaveBeenCalledWith('inv-1', 'rep-1');
+    expect(el.querySelector('[data-testid="parent-report-block"]')).toBeNull();
+    [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === '關閉')?.click();
+    expect(ref.close).toHaveBeenCalledWith(expect.objectContaining({ parentReport: null }));
+  });
+});
