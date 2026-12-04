@@ -153,23 +153,57 @@ run('家長回報已轉帳對真 Postgres（R5-7）', () => {
     expect(paid[0]!.sum).toBe('1000');
   });
 
-  it('別張帳單的回報、已處理的回報：收款照記，回報不動', async () => {
-    const a = await setup();
-    const b = await setup();
-    const other = await report(b);
-    const r = await recordPayment(pool, {
-      orgId: a.orgId,
+  const collect = (s: { orgId: string; invoiceId: string }, paymentReportId: string) =>
+    recordPayment(pool, {
+      orgId: s.orgId,
       userId,
-      invoiceId: a.invoiceId,
+      invoiceId: s.invoiceId,
       kind: 'payment',
       amount: 500,
       method: 'cash',
       paidAt: '2026-12-04',
       proofPath: null,
       note: null,
-      paymentReportId: other,
+      paymentReportId,
       today: '2026-12-04',
     });
+
+  it('同機構別張帳單的回報：收款照記，那筆回報維持 pending（綁 invoice_id）', async () => {
+    const a = await setup();
+    // 同一個 org、同一位學生的第二張帳單 —— 只有 invoice_id 不同，org_id 那道擋不到
+    const bInvoice = await one(`INSERT INTO invoices (org_id, student_id) VALUES ($1, $2)`, [
+      a.orgId,
+      a.studentId,
+    ]);
+    await q(`INSERT INTO invoice_items (invoice_id, type, amount) VALUES ($1, 'tuition', 3000)`, [
+      bInvoice,
+    ]);
+    const other = await report({ ...a, invoiceId: bInvoice });
+    const r = await collect(a, other);
+    expect(r.status).toBe('done');
+    const row = await reportRow(other);
+    expect(row.status).toBe('pending');
+    expect(row.payment_record_id).toBeNull();
+  });
+
+  it('已被標沒收到的回報再拿來收款：收款照記，回報維持 dismissed、不連收款（綁 pending）', async () => {
+    const s = await setup();
+    const id = await report(s);
+    await q(`UPDATE payment_reports SET status = 'dismissed', resolved_at = now() WHERE id = $1`, [
+      id,
+    ]);
+    const r = await collect(s, id);
+    expect(r.status).toBe('done');
+    const row = await reportRow(id);
+    expect(row.status).toBe('dismissed');
+    expect(row.payment_record_id).toBeNull();
+  });
+
+  it('別機構的回報：收款照記，回報不動（綁 org_id）', async () => {
+    const a = await setup();
+    const b = await setup();
+    const other = await report(b);
+    const r = await collect(a, other);
     expect(r.status).toBe('done');
     expect((await reportRow(other)).status).toBe('pending');
   });

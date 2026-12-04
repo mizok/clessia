@@ -326,4 +326,22 @@ run('R5-7 家長回報已轉帳的路由', () => {
     );
     expect(paid!.sum).toBe('600');
   });
+
+  it('一次收多張繳清（不帶入回報）：殘留的 pending 在列表與單張都不畫', async () => {
+    expect((await report(fx.inv2, { last5: '22222' })).status).toBe(201);
+    const res = await call('admin', 'POST', '/api/invoices/payments/batch', {
+      invoiceIds: [fx.inv2],
+      amount: 1000,
+      method: 'transfer',
+    });
+    expect(res.status).toBe(201);
+    // 回報沒被帶入，DB 裡還是 pending —— 擋它上畫面的是「只在未繳清帳單上畫」那一道
+    expect(await statusOf(fx.inv2)).toBe('pending');
+    const row = (await adminList('admin', `studentId=${fx.s2}`)).find((r) => r.id === fx.inv2);
+    expect(row?.parentReport).toBeNull();
+    const single = (await (await call('admin', 'GET', `/api/invoices/${fx.inv2}`)).json()) as {
+      data: { parentReport: unknown };
+    };
+    expect(single.data.parentReport).toBeNull();
+  });
 });
