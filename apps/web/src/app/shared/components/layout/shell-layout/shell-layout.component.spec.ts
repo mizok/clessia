@@ -286,6 +286,15 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(t.auth.signOutEverywhere).not.toHaveBeenCalled();
     });
 
+    it('全部登出成功就不跳提示', async () => {
+      const { btn, answer, messages } = await open(true, true);
+      const add = vi.spyOn(messages, 'add');
+      btn!.click();
+      answer();
+      await new Promise((r) => setTimeout(r));
+      expect(add).not.toHaveBeenCalled();
+    });
+
     it('其他裝置沒登出成功時跳一句提示', async () => {
       const { btn, answer, messages } = await open(true, false);
       const add = vi.spyOn(messages, 'add');
