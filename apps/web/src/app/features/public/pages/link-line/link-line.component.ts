@@ -43,6 +43,18 @@ export class LinkLineComponent {
   protected readonly submitting = signal<ProviderId | null>(null);
   protected readonly providers = inject(AuthProvidersService).providers;
   protected readonly names = PROVIDER_NAMES;
+  /**
+   * 這個帳號已經綁了哪些（擁有者 12-04 實機：已綁 LINE 的人落到這裡仍看到「綁定 LINE 帳號」，再按會重綁）。
+   * 三態：undefined＝還沒回來（鈕區留位置不畫鈕 —— 先畫再換掉，已綁的人會看到鈕閃一下）；
+   * null＝讀不到（照舊給鈕，不擋人）；陣列＝依綁定狀態
+   */
+  private readonly linked = signal<readonly string[] | null | undefined>(undefined);
+  protected readonly linkedPending = computed(() => this.linked() === undefined);
+  protected readonly isLinked = (p: ProviderId) => this.linked()?.includes(p) ?? false;
+  /** 部署掛的每一家都綁好了：整頁換成「都綁好了」＋進入系統 */
+  protected readonly allLinked = computed(
+    () => this.providers().length > 0 && this.providers().every((p) => this.isLinked(p)),
+  );
   protected readonly providerNames = computed(() =>
     this.providers()
       .map((p) => PROVIDER_NAMES[p])
@@ -56,6 +68,8 @@ export class LinkLineComponent {
 
     // 掃碼機台（#1127）是平板不是人，沒有 LINE 可綁：兌換完連結直接進打卡頁
     // （這條路由掛 authGuard，所以 roles 已經載入）
+    void this.auth.linkedProviders().then((ids) => this.linked.set(ids));
+
     const roles = this.auth.roles();
     if (roles.length === 1 && roles[0] === 'kiosk') {
       void this.auth.navigateToRoleShell('kiosk'); // 導航失敗由 Router 處理，同 shell-layout

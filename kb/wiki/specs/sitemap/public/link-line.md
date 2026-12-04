@@ -43,6 +43,14 @@ updated: 2026-12-04
 
 `綁定之後，以後用 LINE 就能直接登入，不必再向補習班索取連結。`
 
+### 已經綁了的（擁有者 12-04 實機）
+
+進頁先讀這個帳號綁了哪些（`auth.linkedProviders()`，better-auth list-accounts）：
+- 已綁的那一家不給鈕，改一行 `LINE 已綁定，以後用 LINE 就能直接登入`（再按會重綁）
+- 部署掛的每一家都綁了：整頁換成標題 `都綁好了`、一句 `以後用 LINE 就能直接登入。`、鈕 `進入系統`（同「稍後再說」去 /select-role，帶 returnUrl）
+- 還沒回來：每一家留一顆鈕的位置（灰塊）、不畫鈕 —— 先畫再換掉，已綁的人會看到鈕閃一下
+- 讀不到（null）：照舊給鈕，不擋人
+
 ### 2b. iOS 主畫面 App 綁 LINE：留在同一個視窗（#2063）
 
 主畫面 App 綁 LINE 走 `auth.linkLineInline`（授權網址加 `disable_auto_login=true`、這個視窗導航）。
