@@ -1,16 +1,16 @@
 import { HttpHeaders, HttpRequest, HttpResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { environment } from '@env/environment';
-import { firstValueFrom, of } from 'rxjs';
+import { NEVER, firstValueFrom, of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { etagInterceptor } from './etag.interceptor';
-import { liveRefresh } from './live-refresh';
+import { liveRefresh, type LiveRefresh } from './live-refresh';
 
 describe('liveRefresh（看現況頁自動刷新）', () => {
   let visibility: DocumentVisibilityState;
   let online: boolean;
-  let busy: boolean;
+  let live: LiveRefresh;
   let run: ReturnType<typeof vi.fn<() => void>>;
 
   const setVisibility = (v: DocumentVisibilityState) => {
@@ -22,11 +22,10 @@ describe('liveRefresh（看現況頁自動刷新）', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     visibility = 'visible';
     online = true;
-    busy = false;
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
     vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online);
     run = vi.fn<() => void>();
-    TestBed.runInInjectionContext(() => liveRefresh(30_000, run, () => busy));
+    live = TestBed.runInInjectionContext(() => liveRefresh(30_000, run));
   });
 
   afterEach(() => {
@@ -59,11 +58,11 @@ describe('liveRefresh（看現況頁自動刷新）', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it('上一輪還沒回就跳過這輪', () => {
-    busy = true;
+  it('上一輪 track 的請求還沒回就跳過這輪', () => {
+    const sub = live.track(NEVER).subscribe();
     vi.advanceTimersByTime(60_000);
     expect(run).not.toHaveBeenCalled();
-    busy = false;
+    sub.unsubscribe();
     vi.advanceTimersByTime(30_000);
     expect(run).toHaveBeenCalledTimes(1);
   });

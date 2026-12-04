@@ -1,4 +1,6 @@
 import { computed, signal } from '@angular/core';
+import { By } from '@angular/platform-browser';
+import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
@@ -1109,6 +1111,17 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(text('today-label')).toBe('12 月 3 日 週四 15:00');
       tick(taipei('15:01'));
       expect(text('today-label')).toBe('12 月 3 日 週四 15:01');
+    });
+
+    it('色面有掛重新整理：標題列鈕重讀今天、下拉 directive 在色面上', async () => {
+      await setup({ expected: [missing('a', '甲')] });
+      const before = workbenchMock.mock.calls.length;
+      fixture.nativeElement.querySelector('app-page-open [aria-label="重新整理"]').click();
+      fixture.detectChanges();
+      expect(workbenchMock.mock.calls.length).toBe(before + 1);
+      expect(fixture.debugElement.query(By.directive(PullToRefreshDirective)).name).toBe(
+        'app-page-open',
+      );
     });
 
     it('開著每 30 秒自動重讀，不清回骨架；上一輪沒回完就跳過', async () => {

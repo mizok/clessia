@@ -17,7 +17,9 @@ import { format, parseISO } from 'date-fns';
 
 import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { ChildScopeService } from '@core/child-scope.service';
-import { LIVE_REFRESH_PARENT_MS, liveRefresh } from '@core/live-refresh';
+import { LiveRefreshControlsComponent } from '@shared/components/live-refresh-controls/live-refresh-controls.component';
+import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
+import { LIVE_REFRESH_PARENT_MS, liveRefresh, type LiveRefresh } from '@core/live-refresh';
 import {
   ParentAttendanceService,
   type ParentAttendanceDayRow,
@@ -59,6 +61,8 @@ const DAYS_STEP = 14;
   selector: 'app-attendance',
   standalone: true,
   imports: [
+    LiveRefreshControlsComponent,
+    PullToRefreshDirective,
     BackdropCloseDirective,
     SkeletonComponent,
     PageOpenComponent,
@@ -103,6 +107,8 @@ export class AttendancePage implements OnInit {
   private readonly todaySessions = signal<ParentSession[] | null>(null);
   protected readonly shown = signal(DAYS_STEP);
   protected readonly loading = signal(false);
+  /** 自動刷新＋手動重整（下拉、標題列鈕、「資料舊了」重試） */
+  protected readonly live: LiveRefresh;
   protected readonly failed = signal(false);
   protected readonly expandedId = signal<string | null>(null);
 
@@ -194,14 +200,10 @@ export class AttendancePage implements OnInit {
       untracked(() => this.load(childId));
     });
     // 開著每 60 秒安靜重讀（列表有東西就不出骨架；失敗保留舊的）
-    liveRefresh(
-      LIVE_REFRESH_PARENT_MS,
-      () => {
-        const childId = this.childScope.activeChildId();
-        if (childId) this.load(childId, true);
-      },
-      () => this.loading(),
-    );
+    this.live = liveRefresh(LIVE_REFRESH_PARENT_MS, () => {
+      const childId = this.childScope.activeChildId();
+      if (childId) this.load(childId, true);
+    });
     if (this.wantLeave) {
       effect(() => {
         if (this.leaveAutoOpened || !this.activeChild()) return;
@@ -314,26 +316,30 @@ export class AttendancePage implements OnInit {
       .pipe(catchError(() => of(null)));
 
     this.loadSub?.unsubscribe();
-    this.loadSub = forkJoin([records$, checkins$, today$]).subscribe({
-      next: ([records, checkins, todays]) => {
-        this.records.set(records.data);
-        this.monthlyAbsent.set(records.monthlyAbsent);
-        this.checkins.set(new Map((checkins?.data ?? []).map((k) => [k.date, k.time])));
-        this.dailyCampusIds.set(new Set(checkins?.dailyCheckinCampusIds ?? []));
-        this.todaySessions.set(todays ? todays.data.filter((x) => x.status !== 'cancelled') : null);
-        this.loading.set(false);
-      },
-      error: () => {
-        if (quiet) {
+    this.loadSub = forkJoin([records$, checkins$, today$])
+      .pipe(this.live.track)
+      .subscribe({
+        next: ([records, checkins, todays]) => {
+          this.records.set(records.data);
+          this.monthlyAbsent.set(records.monthlyAbsent);
+          this.checkins.set(new Map((checkins?.data ?? []).map((k) => [k.date, k.time])));
+          this.dailyCampusIds.set(new Set(checkins?.dailyCheckinCampusIds ?? []));
+          this.todaySessions.set(
+            todays ? todays.data.filter((x) => x.status !== 'cancelled') : null,
+          );
           this.loading.set(false);
-          return;
-        }
-        this.failed.set(true);
-        this.loading.set(false);
-        this.records.set([]);
-        // 整批查失敗時把錨點收回去 —— 留著一個「0 次缺席」等於用失敗換來一則好消息
-        this.monthlyAbsent.set(null);
-      },
-    });
+        },
+        error: () => {
+          if (quiet) {
+            this.loading.set(false);
+            return;
+          }
+          this.failed.set(true);
+          this.loading.set(false);
+          this.records.set([]);
+          // 整批查失敗時把錨點收回去 —— 留著一個「0 次缺席」等於用失敗換來一則好消息
+          this.monthlyAbsent.set(null);
+        },
+      });
   }
 }

@@ -1,4 +1,6 @@
 import { computed, signal } from '@angular/core';
+import { By } from '@angular/platform-browser';
+import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { provideRouter } from '@angular/router';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NEVER, of, throwError, type Observable } from 'rxjs';
@@ -418,6 +420,18 @@ describe('SchedulePage', () => {
       fixture.detectChanges();
       expect(spies.sessions.mock.calls.length).toBeGreaterThan(calls);
       expect(el.querySelector('[data-day-title]')!.textContent).toContain('3/6（六） 今天');
+    });
+
+    it('色面有掛重新整理：標題列鈕安靜重讀課表、下拉 directive 在色面上', async () => {
+      await setup({ sessions: [s()] });
+      const sessions = spies.sessions.mock.calls.length;
+      fixture.nativeElement.querySelector('app-page-open [aria-label="重新整理"]').click();
+      fixture.detectChanges();
+      expect(spies.sessions.mock.calls.length).toBeGreaterThan(sessions);
+      expect(h1()).toBe('下一堂 19:00 國二數學 A 班，還有 7 小時。');
+      expect(fixture.debugElement.query(By.directive(PullToRefreshDirective)).name).toBe(
+        'app-page-open',
+      );
     });
 
     it('開著每 30 秒安靜重讀課表與課務異動，課照樣顯示', async () => {

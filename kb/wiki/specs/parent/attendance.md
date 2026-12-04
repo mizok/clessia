@@ -3,7 +3,7 @@ title: 到班紀錄
 summary: 查看孩子的到班歷史。
 category: spec
 status: active
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [specs, parent, attendance]
 ---
 
@@ -333,6 +333,7 @@ tags: [specs, parent, attendance]
 ## 資料依賴
 
 - **自動刷新**：開著時每 60 秒自動安靜重讀（分頁看不到、離線、上一輪沒回都跳過；切回來立刻一次）；資料沒變時 API 回 304、畫面不重排；**畫面上不寫「自動更新中」**（H10，擁有者 12-04；`core/live-refresh.ts`、`core/etag.interceptor.ts`、`api/middleware/json-etag.ts`）。這一輪讀失敗不改畫面、下一輪再試。
+- **手動重整與「資料舊了」**（擁有者 12-04，接在自動刷新之後）：色面右上（手機在副行下一列右側）一顆重新整理圖示鈕，按了跑同一輪安靜重讀，那輪沒回完圖示轉、不能再按；手機另可在捲到頂時往下拉，過閾值放手觸發（頂端小圓圖示跟著拉距轉，不寫字；桌機 `pointer: fine` 不掛）。只在**離線或連續 2 輪讀失敗**時，標題下多一行「上次更新 N 分鐘前 · 點此重試」，成功一輪就消失；正常時什麼都不顯示，**不倒數、不寫下次更新時間**（`core/live-refresh.ts` 的 `track`／`staleMinutes`、`shared/directives/pull-to-refresh.directive.ts`、`shared/components/live-refresh-controls`）。
 
 | 操作 | 資料表                                                            |
 | ---- | ----------------------------------------------------------------- |

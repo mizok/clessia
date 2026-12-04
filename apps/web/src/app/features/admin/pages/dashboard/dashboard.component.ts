@@ -16,7 +16,7 @@ import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { format } from 'date-fns';
-import { EMPTY, catchError, filter, finalize, of, switchMap, tap, type Observable } from 'rxjs';
+import { EMPTY, catchError, filter, of, switchMap, tap, type Observable } from 'rxjs';
 
 import { AttendanceService, type EventSessionSummary } from '@core/attendance.service';
 import { AuthService } from '@core/auth.service';
@@ -26,7 +26,9 @@ import { ContactLogsService } from '@core/contact-logs.service';
 import { DailyCheckinsService } from '@core/daily-checkins.service';
 import { InvoicesService } from '@core/invoices.service';
 import { LeaveService, type LeaveRequest } from '@core/leave.service';
-import { LIVE_REFRESH_STAFF_MS, liveRefresh } from '@core/live-refresh';
+import { LiveRefreshControlsComponent } from '@shared/components/live-refresh-controls/live-refresh-controls.component';
+import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
+import { LIVE_REFRESH_STAFF_MS, liveRefresh, type LiveRefresh } from '@core/live-refresh';
 import { OrgSettingsService } from '@core/org-settings.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { SessionsService, type ChangeLogEntry } from '@core/sessions.service';
@@ -131,6 +133,8 @@ const STATUS_TONE: Record<RowState, StatusTone> = {
 @Component({
   selector: 'app-dashboard',
   imports: [
+    LiveRefreshControlsComponent,
+    PullToRefreshDirective,
     TextSwapDirective,
     HeightFollowDirective,
     SkeletonComponent,
@@ -876,8 +880,8 @@ export class DashboardComponent {
   /** 分頁回到前景超過 5 分鐘：整頁重讀、不清畫面 */
   private readonly pageRefresh = signal(0);
   private lastLoadedAt = Date.now();
-  /** 還沒回的來源數 —— 自動刷新上一輪沒回完就跳過 */
-  private inFlight = 0;
+  /** 自動刷新＋手動重整（下拉、標題列鈕、「資料舊了」重試） */
+  protected readonly live: LiveRefresh;
 
   /** 今天已經上完的堂數：跨過結束時間就重打 C1（跟著分鐘拍，每分鐘最多一次） */
   private readonly endedCount = computed(
@@ -913,11 +917,7 @@ export class DashboardComponent {
     document.addEventListener('visibilitychange', onVisible);
     this.destroyRef.onDestroy(() => document.removeEventListener('visibilitychange', onVisible));
     // 開著每 30 秒安靜重讀（bind 不清回骨架；沒變的回應由 etag.interceptor 回同一份 body）
-    liveRefresh(
-      LIVE_REFRESH_STAFF_MS,
-      () => this.pageRefresh.update((n) => n + 1),
-      () => this.inFlight > 0,
-    );
+    this.live = liveRefresh(LIVE_REFRESH_STAFF_MS, () => this.pageRefresh.update((n) => n + 1));
 
     this.bind(
       () => this.workbench.set(null),
@@ -1019,10 +1019,9 @@ export class DashboardComponent {
         switchMap(({ campusId, date, on }) => {
           if (!on) return EMPTY;
           this.lastLoadedAt = Date.now();
-          this.inFlight++;
           return load(campusId ?? undefined, date).pipe(
+            this.live.track,
             catchError(() => of(FAILED)),
-            finalize(() => this.inFlight--),
           );
         }),
         takeUntilDestroyed(this.destroyRef),
