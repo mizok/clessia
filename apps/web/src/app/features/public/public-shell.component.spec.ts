@@ -118,10 +118,18 @@ describe('PublicShellComponent', () => {
     const toggleSheet = (h: Awaited<ReturnType<typeof setup>>, newState: 'open' | 'closed') => {
       aside(h)
         .querySelector('[popover]')!
-        .dispatchEvent(Object.assign(new Event('toggle'), { newState }));
+        // 開：beforetoggle（開之前就渲染內容）；關：toggle（出場跑完才拆，見 settle）—— 同瀏覽器實際送的那一個
+        .dispatchEvent(
+          Object.assign(new Event(newState === 'open' ? 'beforetoggle' : 'toggle'), { newState }),
+        );
       h.fixture.detectChanges();
     };
     const openSheet = (h: Awaited<ReturnType<typeof setup>>) => toggleSheet(h, 'open');
+    /** 關完等出場動畫（`getAnimations().finished`）才拆 —— 測試環境沒有動畫，等一個 tick */
+    const settle = async (h: Awaited<ReturnType<typeof setup>>) => {
+      await new Promise((r) => setTimeout(r));
+      h.fixture.detectChanges();
+    };
 
     it('手機首屏：沒有登入鍵、沒有提示句；nav 是「登入、試聽申請、我要報名」，登入是開面板的鈕', async () => {
       const h = await setup(true);
@@ -132,6 +140,71 @@ describe('PublicShellComponent', () => {
       expect(el.querySelector('app-login-buttons')).toBeNull();
       expect(navLabels(el)).toEqual(['登入', '試聽申請', '我要報名']);
       expect(el.querySelector('nav button')!.getAttribute('popovertarget')).toBe('login-sheet');
+    });
+
+    // 擁有者 12-04：開關要有動畫 —— 全站 overlay-motion（淡入＋scale 0.97），減少動態只淡入淡出
+    it('面板掛 overlay-motion、置中縮放、減少動態不縮放', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      const sheet = aside(h).querySelector('[popover]')!;
+      expect(sheet.classList).toContain('overlay-motion');
+      expect(sheet.classList).toContain('[--pop-from:scale(0.97)]');
+      expect(sheet.classList).toContain('motion-reduce:[--pop-from:none]');
+    });
+
+    it('內容在開之前（beforetoggle）就渲染、關的途中還在、出場跑完才拆', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      const sheet = aside(h).querySelector('[popover]')!;
+      sheet.dispatchEvent(Object.assign(new Event('beforetoggle'), { newState: 'open' }));
+      h.fixture.detectChanges();
+      expect(sheet.querySelector('app-login-buttons')).not.toBeNull();
+      sheet.dispatchEvent(Object.assign(new Event('beforetoggle'), { newState: 'closed' }));
+      h.fixture.detectChanges();
+      expect(sheet.querySelector('app-login-buttons')).not.toBeNull();
+      sheet.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'closed' }));
+      await settle(h);
+      expect(sheet.querySelector('app-login-buttons')).toBeNull();
+    });
+
+    /** 出場動畫的替身：`finished` 由測試決定何時結束 */
+    const stubExit = (sheet: Element) => {
+      let finish!: () => void;
+      const finished = new Promise<void>((r) => (finish = r));
+      (sheet as HTMLElement).getAnimations = () => [{ finished } as unknown as Animation];
+      return () => finish();
+    };
+
+    // 審核席二讀：關完不能立刻拆 —— 出場途中內容要在
+    it('出場動畫還沒跑完：內容還在；跑完才拆', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      openSheet(h);
+      const sheet = aside(h).querySelector('[popover]')!;
+      const finish = stubExit(sheet);
+      toggleSheet(h, 'closed');
+      await settle(h);
+      expect(sheet.querySelector('app-login-buttons')).not.toBeNull();
+      finish();
+      await settle(h);
+      expect(sheet.querySelector('app-login-buttons')).toBeNull();
+    });
+
+    it('出場途中又打開：出場跑完也不拆（面板已經開著）', async () => {
+      const h = await setup(true);
+      await h.go('/login');
+      openSheet(h);
+      const sheet = aside(h).querySelector('[popover]')! as HTMLElement;
+      const finish = stubExit(sheet);
+      toggleSheet(h, 'closed');
+      await settle(h);
+      // 重開：瀏覽器這時 :popover-open 成立
+      const matches = sheet.matches.bind(sheet);
+      sheet.matches = (sel: string) => sel === ':popover-open' || matches(sel);
+      openSheet(h);
+      finish();
+      await settle(h);
+      expect(sheet.querySelector('app-login-buttons')).not.toBeNull();
     });
 
     it('點「登入」開面板後：LINE 鍵與「第一次使用」一行', async () => {
@@ -150,6 +223,7 @@ describe('PublicShellComponent', () => {
       openSheet(h);
       expect(aside(h).querySelector('app-login-buttons')).not.toBeNull();
       toggleSheet(h, 'closed');
+      await settle(h);
       expect(aside(h).querySelector('app-login-buttons')).toBeNull();
       openSheet(h);
       expect(aside(h).querySelector('app-login-buttons')).not.toBeNull();

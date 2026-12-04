@@ -84,8 +84,25 @@ export class PublicShellComponent {
       ? [page, ...routes]
       : routes;
   });
-  /** 手機登入面板開著嗎（popover 的 toggle 事件同步）；面板內容開了才渲染（#2685） */
+  /** 手機登入面板的內容要不要渲染（#2685）：beforetoggle 開 → true、toggle 關完 → false */
   protected readonly loginSheetOpen = signal(false);
+  /** 開之前就渲染內容：進場動畫從第一格就是完整的面板 */
+  protected onSheetBeforeToggle(newState: string): void {
+    if (newState === 'open') this.loginSheetOpen.set(true);
+  }
+  /**
+   * 出場動畫跑完才拆（toggle closed 時出場才剛開始，這時拆掉就是動一個只剩標頭的空盒子）。
+   * 沒有動畫（測試環境、瀏覽器不支援）＝陣列空，立刻拆。拆掉是為了下次開重新渲染（送出中、錯誤字歸零）
+   */
+  protected onSheetToggle(event: Event): void {
+    if ((event as ToggleEvent).newState !== 'closed') return;
+    const el = event.target as HTMLElement;
+    void Promise.all(
+      (el.getAnimations?.() ?? []).map((a) => a.finished.catch(() => undefined)),
+    ).then(() => {
+      if (!el.matches(':popover-open')) this.loginSheetOpen.set(false);
+    });
+  }
   protected readonly year = new Date().getFullYear();
   /** 沒有任何登入方式時不印「第一次使用…」（那句在講綁定，沒有可綁的就是誤導） */
   protected readonly hasProviders = computed(() => this.authProviders.providers().length > 0);
