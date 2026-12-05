@@ -585,7 +585,7 @@ describe('ParentsPage', () => {
           },
         ],
         meta: { total: n, page: 1, pageSize: 20, totalPages: 1 },
-        summary: { total: 103, activeCount: 98, inactiveCount: 5, archivedCount: 0 },
+        summary: { total: 106, activeCount: 98, inactiveCount: 5, archivedCount: 3 },
       }) as unknown as ParentListResponse;
     const load = (r = resp()) => {
       pending[0].subject.next(r);
@@ -595,7 +595,8 @@ describe('ParentsPage', () => {
     };
     const norm = (e: Element | null) => (e?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
-    it('色面標題是數字句：N 位家長，N 位啟用中；副行與統計磚都沒有', () => {
+    // 標題不含封存（同 chip「全部 N」與清單預設的口徑）：106 位裡 3 位封存 → 103
+    it('色面標題是數字句：N 位家長（不含封存），N 位啟用中；副行與統計磚都沒有', () => {
       const el = load();
       expect(norm(el.querySelector('h1'))).toBe('103 位家長，98 位啟用中。');
       expect(el.textContent).not.toContain('管理家長帳號');

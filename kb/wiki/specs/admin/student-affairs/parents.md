@@ -18,6 +18,7 @@ tags: [specs, admin, student-affairs, parents]
 - 受限的管理員：chip 只有自己的分校，沒有「全部」與「孩子未報名」；只有一間時 chip 列不顯示
 - 標題下一行：「全部分校 · 東區分校 18、西區分校 12，3 位的孩子還沒報名。」／「篩選：西區分校（全部 30 位）」／「只顯示 東區分校 的家長」
 - 按 chip 回第 1 頁重查；空結果的「清除篩選」連 chip 一起放回全部
+- 色面標題「N 位家長」**不含封存**（同清單預設與 chip「全部 N」的口徑；計畫席 12-05），封存的在狀態篩選裡看
 - API：`GET /api/parents?campusIds=a,b&includeUnassigned=true`，回 `summary.campusCounts`
   **角色**: Admin
   **分組**: 學務管理

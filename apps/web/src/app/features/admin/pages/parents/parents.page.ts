@@ -230,6 +230,10 @@ export class ParentsPage implements OnInit {
   });
 
   protected readonly activeCount = computed(() => this.summary().activeCount);
+  /** 標題的人數不含封存：跟清單預設（不含封存）與分校 chip「全部 N」同一個口徑；封存的在狀態篩選裡看 */
+  protected readonly liveTotal = computed(
+    () => this.summary().total - this.summary().archivedCount,
+  );
 
   // Action menu
   protected readonly actionMenu = viewChild.required<PopupMenuComponent>('actionMenu');

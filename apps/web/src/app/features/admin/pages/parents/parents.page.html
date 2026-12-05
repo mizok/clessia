@@ -11,7 +11,7 @@
     } @else if (narrowed()) {
       符合篩選的 {{ total() }} 位家長。
     } @else {
-      {{ summary().total }} 位家長，<br />{{ activeCount() }} 位啟用中。
+      {{ liveTotal() }} 位家長，<br />{{ activeCount() }} 位啟用中。
     }
   </ng-container>
   @if (campusLine(); as line) {
