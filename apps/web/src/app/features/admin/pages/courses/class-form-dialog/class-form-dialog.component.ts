@@ -38,7 +38,7 @@ import {
 import type { Schedule, SplitScheduleResult } from '@core/classes.service';
 import { taipeiDateString } from '@core/system-clock.service';
 import { GRADE_LEVELS, GRADE_LEVEL_LABELS } from '@core/students.service';
-import { effectiveRangeLabel, rangesOverlap } from '@shared/utils/schedule-effective.util';
+import { rangesOverlap, shortDate } from '@shared/utils/schedule-effective.util';
 
 export interface ScheduleFormEntry {
   /** 前端用的穩定 key（#1641 項 5）：`@for` 用它 track（新增的時段還沒有 id）。不送 API */
@@ -288,12 +288,44 @@ export class ClassFormDialogComponent {
         ],
   );
 
-  /** 時段列的「11/1 起」「至 10/31」 */
-  protected rangeLabel(entry: ScheduleFormEntry): string {
-    return entry.id && entry.effectiveFrom
-      ? effectiveRangeLabel(entry.effectiveFrom, entry.effectiveTo, this.today)
-      : '';
+  /** K18 既有時段的期間小字：設過期間才寫日期，否則「整個班期」 */
+  protected periodLabel(entry: ScheduleFormEntry): string {
+    return slotPeriodLabel(
+      entry.effectiveFrom,
+      entry.effectiveTo,
+      this.cls()?.startDate ?? null,
+      this.cls()?.endDate ?? null,
+    );
   }
+
+  /** K18 既有時段一行：「週二 18:00–19:30 · 王老師 · A 教室」 */
+  protected slotSummary(entry: ScheduleFormEntry): string {
+    const room = this.cls()?.schedules?.find((s) => s.id === entry.id)?.classroomName;
+    return [
+      `${this.getWeekdayLabel(entry.weekday ?? 0)} ${entry.startTime}–${entry.endTime}`,
+      this.teacherNameOf(entry),
+      ...(room ? [room] : []),
+    ].join(' · ');
+  }
+
+  /**
+   * K17：新的時段不填日期 —— 新增班級＝班期；編輯時新加的＝台北今天（班還沒開始就是開始日）到班期結束。
+   * 沒有開始日＝不帶（API 預設班級開課日）；沒有結束日＝null
+   */
+  private readonly newSlotRange = computed(() => {
+    const start = this.startDate() || null;
+    const from = this.isEditing() ? (start && start > this.today ? start : this.today) : start;
+    return { effectiveFrom: from, effectiveTo: this.endDate() || null };
+  });
+  /** 送出、重疊與撞課檢查用的時段：新的套上班期，既有的照原樣 */
+  private readonly entriesWithRange = computed(() =>
+    this.scheduleEntries().map((e) => (e.id ? e : { ...e, ...this.newSlotRange() })),
+  );
+  protected readonly slotHint = computed(() =>
+    this.isEditing()
+      ? '新加的時段從今天起到班期結束；要改既有時段或換老師，按那一筆的「從某天起改」。'
+      : '時段在整個上課期間都有效。學期中要改時段或換老師，建好班之後在編輯班級按「從某天起改」。',
+  );
 
   /**
    * 教室下拉（#1796，A6 courses.html 時段「教室 · 不指定」）：只列這個班分校的教室。
@@ -369,19 +401,7 @@ export class ClassFormDialogComponent {
         bad: [],
       };
     }
-    const early = entries.findIndex(
-      (e) => !e.id && start && e.effectiveFrom && e.effectiveFrom < start,
-    );
-    if (early >= 0) {
-      return { msg: `第 ${early + 1} 筆時段的生效起始日不能早於班級開始日期`, bad: [early] };
-    }
-    const range = entries.findIndex(
-      (e) => e.effectiveFrom && e.effectiveTo && e.effectiveTo < e.effectiveFrom,
-    );
-    if (range >= 0) {
-      return { msg: `第 ${range + 1} 筆時段的生效結束日不能早於起始日`, bad: [range] };
-    }
-    const overlap = this.findLocalScheduleOverlap(entries);
+    const overlap = this.findLocalScheduleOverlap(this.entriesWithRange());
     if (overlap) {
       return {
         msg: `時段重疊：第 ${overlap.firstEntryNo} 筆與第 ${overlap.secondEntryNo} 筆在${this.getWeekdayLabel(overlap.weekday)}重疊`,
@@ -489,15 +509,9 @@ export class ClassFormDialogComponent {
     );
   }
 
-  /** 班級開始日往後調：還沒存的時段若從更早開始，跟著帶到開始日（API 的預設也是班級開課日） */
+  /** 新時段的期間跟著班期算（K17），不用另外帶 */
   protected onStartDateChange(value: string): void {
     this.startDate.set(value);
-    if (!value) return;
-    this.scheduleEntries.update((list) =>
-      list.map((e) =>
-        !e.id && e.effectiveFrom && e.effectiveFrom < value ? { ...e, effectiveFrom: value } : e,
-      ),
-    );
   }
 
   protected removeScheduleEntry(index: number): void {
@@ -536,7 +550,7 @@ export class ClassFormDialogComponent {
     }
 
     // Conflict check for NEW schedules (only when teacherId is set)
-    const toCheck: CheckConflictScheduleInput[] = this.scheduleEntries()
+    const toCheck: CheckConflictScheduleInput[] = this.entriesWithRange()
       .filter((e) => !e.id && !!e.teacherId && !!e.weekday)
       .map((e) => ({
         weekday: e.weekday!,
@@ -660,7 +674,7 @@ export class ClassFormDialogComponent {
     const existingById = new Map(existingSchedules.map((s) => [s.id, s]));
     const keptIds = new Set(updatedEntries.filter((e) => e.id).map((e) => e.id!));
     const toDelete = existingSchedules.map((s) => s.id).filter((id) => !keptIds.has(id));
-    const toAdd = updatedEntries.filter((e) => !e.id);
+    const toAdd = this.entriesWithRange().filter((e) => !e.id);
     const toUpdate = updatedEntries.filter((e) => {
       if (!e.id) return false;
       const orig = existingById.get(e.id);
@@ -847,4 +861,21 @@ export function classSaveErrorText(err: {
     default:
       return '沒有送出，可能是連線問題，請再按一次。';
   }
+}
+
+/**
+ * K18 時段期間小字。起始日晚於班級開始日＝「3/1 起」；結束日早於班級結束日（或班沒有結束日）＝「到 2/28」；
+ * 都沒有＝「整個班期」
+ */
+export function slotPeriodLabel(
+  from: string | null,
+  to: string | null,
+  classStart: string | null,
+  classEnd: string | null,
+): string {
+  const parts = [
+    ...(from && classStart && from > classStart ? [`${shortDate(from)} 起`] : []),
+    ...(to && (!classEnd || to < classEnd) ? [`到 ${shortDate(to)}`] : []),
+  ];
+  return parts.length ? parts.join('，') : '整個班期';
 }

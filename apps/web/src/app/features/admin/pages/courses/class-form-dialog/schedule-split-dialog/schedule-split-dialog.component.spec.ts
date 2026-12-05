@@ -66,24 +66,38 @@ describe('ScheduleSplitDialogComponent', () => {
     close.mockClear();
   });
 
-  // #2290：用共用殼 —— h2 標題（對話框的可及名稱）、說明句當副標，按 ✕ 等同取消（不回傳結果）
-  it('共用殼：h2 標題＋副標，按關閉＝取消', () => {
-    create();
+  const text = () =>
+    (lastFixture.nativeElement as HTMLElement)
+      .querySelector('[data-part="split-effect"]')!
+      .textContent!.replace(/\s+/g, ' ')
+      .trim();
+  /** 改完停手 300ms 才打 dryRun（K19） */
+  const settle = () => {
+    vi.advanceTimersByTime(300);
     lastFixture.detectChanges();
+  };
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
+  afterEach(() => vi.useRealTimers());
+
+  // #2290：用共用殼 —— h2 標題、副標是改哪一筆，按 ✕ 等同取消（不回傳結果）
+  it('共用殼：標題「從某天起改時段」、副標是哪一筆，按關閉＝取消', () => {
+    create();
     const el = lastFixture.nativeElement as HTMLElement;
-    expect(el.querySelector('app-dialog-frame h2')?.textContent?.trim()).toBe('從某日起改時段');
-    expect(el.querySelector('[data-part="dialog-lead"]')?.textContent).toContain(
-      '之後改成下面的時間',
+    expect(el.querySelector('app-dialog-frame h2')?.textContent?.trim()).toBe('從某天起改時段');
+    expect(el.querySelector('[data-part="dialog-lead"]')?.textContent?.trim()).toBe(
+      '週一 09:00–11:00 · 王老師',
     );
     el.querySelector<HTMLButtonElement>('.dialog-header-inline__close')!.click();
     expect(close).toHaveBeenCalledWith();
   });
 
-  it('預覽送 dryRun、沿用舊老師；確定才真的送，關閉時回傳結果', () => {
+  it('K19 改了就用 dryRun 算「會發生什麼」（split 真數字）；確定才真的送', () => {
     const c = create();
     c.update('fromDate', '2099-02-01');
     c.update('weekday', 3);
-    c.runPreview();
+    expect(split).not.toHaveBeenCalled();
+    settle();
+    expect(split).toHaveBeenCalledTimes(1);
     expect(split).toHaveBeenLastCalledWith(
       'class-1',
       'sch-1',
@@ -94,7 +108,11 @@ describe('ScheduleSplitDialogComponent', () => {
         dryRun: true,
       }),
     );
-    expect(c.keptLine(c.preview().kept[0])).toBe('2/4 09:00：已點名');
+    expect(text()).toContain('週一 09:00–11:00 上到 1/31，2/1 之前的課不動。');
+    expect(text()).toContain('週三 09:00–11:00 從 2/1 起，到班期結束。');
+    expect(text()).toContain('2/1 之後還沒上的 2 堂改到新時間，重新排 2 堂。');
+    expect(text()).toContain('這 1 堂已經有資料，不會自動改，改完請用「批次改時間」處理');
+    expect(text()).toContain('2/4 09:00：已點名');
     expect(close).not.toHaveBeenCalled();
 
     c.confirm();
@@ -106,31 +124,48 @@ describe('ScheduleSplitDialogComponent', () => {
     expect(close).toHaveBeenCalledWith(expect.objectContaining({ dryRun: false }));
   });
 
-  it('改了欄位，預覽作廢；生效日早於今天不送', () => {
+  it('K19 之後還沒產生課堂：寫「之後再按產生課堂」', () => {
+    split.mockReturnValueOnce(
+      of({
+        data: { dryRun: true, newSchedule: null, removedCount: 0, createdCount: 0, kept: [] },
+      }) as never,
+    );
     const c = create();
     c.update('fromDate', '2099-02-01');
-    c.runPreview();
     c.update('startTime', '10:00');
-    expect(c.preview()).toBeNull();
-
-    c.update('fromDate', '2020-01-01');
-    expect(c.invalid()).toContain('生效日最早');
-    c.runPreview();
-    expect(split).toHaveBeenCalledTimes(1);
+    settle();
+    expect(text()).toContain('2/1 之後還沒有產生課堂，要的話之後再按「產生課堂」。');
   });
 
-  // #2049 (e)：換老師走這裡（有生效日、留任期），換了要當場說前任會怎樣
+  it('只動日期（內容跟原本一樣）：不預覽、確定不送', () => {
+    const c = create();
+    c.update('fromDate', '2099-02-01');
+    settle();
+    expect(split).not.toHaveBeenCalled();
+    c.confirm();
+    expect(split).not.toHaveBeenCalled();
+  });
+
+  it('K20 日期錯在對話框裡擋：早於今天、晚於舊段止日都不送', () => {
+    const c = create();
+    c.update('weekday', 3);
+    c.update('fromDate', '2020-01-01');
+    settle();
+    expect(c.invalid()).toContain('生效日最早');
+    expect(lastFixture.nativeElement.textContent).toContain('生效日最早');
+    expect(split).not.toHaveBeenCalled();
+  });
+
+  // #2049 (e)：換老師併進同一個動作（有生效日、留任期），換了要當場說前任會怎樣
   it('換老師：送新老師、顯示前任卸任的說明；沒換不顯示', () => {
     const c = create();
     const note = () => lastFixture.nativeElement.querySelector('[data-teacher-change-note]');
     expect(note()).toBeNull();
 
-    c.update('teacherId', 't-2');
-    lastFixture.detectChanges();
-    expect(note()?.textContent).toContain('王老師從這天起卸任');
-
     c.update('fromDate', '2099-02-01');
-    c.runPreview();
+    c.update('teacherId', 't-2');
+    settle();
+    expect(note()?.textContent).toContain('王老師從這天起卸任');
     expect(split).toHaveBeenLastCalledWith(
       'class-1',
       'sch-1',

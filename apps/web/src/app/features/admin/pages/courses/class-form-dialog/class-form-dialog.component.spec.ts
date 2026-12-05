@@ -5,7 +5,8 @@ import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dy
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 
-import { ClassFormDialogComponent } from './class-form-dialog.component';
+import { ClassFormDialogComponent, slotPeriodLabel } from './class-form-dialog.component';
+import { taipeiDateString } from '@core/system-clock.service';
 import { ClassesService } from '@core/classes.service';
 import { AuthService } from '@core/auth.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
@@ -187,7 +188,9 @@ describe('ClassFormDialogComponent', () => {
       expect(c().whyText()).toBe('至少要有一個時段');
     });
 
-    it('新增時段沿用上一筆的星期與老師、時間空著；生效日送出', async () => {
+    it('K17 新增班級：時段沒有日期欄，生效期間送班期（沒結束日＝null）', async () => {
+      c().onStartDateChange('2099-02-01');
+      c().endDate.set('2099-06-30');
       c().updateForm('name', 'A 班');
       c().updateScheduleEntry(0, 'weekday', 3);
       c().addScheduleEntry();
@@ -196,15 +199,15 @@ describe('ClassFormDialogComponent', () => {
       expect(c().formValidationMessage()).toBe('第 2 筆時段的結束要晚於開始');
       c().updateScheduleEntry(1, 'startTime', '14:00');
       c().updateScheduleEntry(1, 'endTime', '15:00');
-      c().updateScheduleEntry(1, 'effectiveFrom', '2099-02-01');
-      c().updateScheduleEntry(1, 'effectiveTo', '');
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('#class-schedules input[type=date]')).toBeNull();
       c().save();
       await fixture.whenStable();
       const sent = (classesServiceMock.addSchedule as any).mock.calls.map((x: any[]) => x[1]);
       expect(sent[1]).toEqual(
         expect.objectContaining({
           effectiveFrom: '2099-02-01',
-          effectiveTo: null,
+          effectiveTo: '2099-06-30',
           teacherId: 't-1',
         }),
       );
@@ -300,6 +303,19 @@ describe('ClassFormDialogComponent', () => {
     });
   });
 
+  describe('K18 時段期間小字（只在設過期間的時段寫日期）', () => {
+    it.each([
+      ['2026-02-02', null, '2026-02-02', '2026-06-26', '整個班期'],
+      ['2026-02-02', '2026-06-26', '2026-02-02', '2026-06-26', '整個班期'],
+      ['2026-03-01', null, '2026-02-02', '2026-06-26', '3/1 起'],
+      ['2026-02-02', '2026-02-28', '2026-02-02', '2026-06-26', '到 2/28'],
+      ['2026-03-01', '2026-05-31', '2026-02-02', null, '3/1 起，到 5/31'],
+      ['2026-03-01', null, null, null, '整個班期'],
+    ])('%s～%s（班 %s～%s）→ %s', (from, to, start, end, label) => {
+      expect(slotPeriodLabel(from, to, start, end)).toBe(label);
+    });
+  });
+
   /** 課程管理規格 K 節（排課）；describe 名＝狀態 ID */
   describe('K 排課', () => {
     const why = () =>
@@ -359,6 +375,33 @@ describe('ClassFormDialogComponent', () => {
       d.cls = null;
       delete d.addSchedule;
       delete d.onGenerate;
+    });
+
+    it('K17／K18 編輯：既有時段唯讀一行＋「從某天起改」；新加的從今天起到班期結束', async () => {
+      recreate({
+        cls: { ...existing, startDate: '2020-01-01', endDate: '2099-06-30' },
+      });
+      fixture.detectChanges();
+      const row = (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-part="slot-existing"]',
+      )!;
+      expect(row.textContent).toContain('週一 09:00–11:00');
+      expect(row.querySelector('[data-part="slot-period"]')!.textContent!.trim()).toBe('整個班期');
+      expect(row.querySelector('input')).toBeNull();
+      expect([...row.querySelectorAll('button')].map((b) => b.textContent!.trim())).toContain(
+        '從某天起改',
+      );
+      (component as any).addScheduleEntry();
+      (component as any).updateScheduleEntry(1, 'startTime', '14:00');
+      (component as any).updateScheduleEntry(1, 'endTime', '15:00');
+      (component as any).save();
+      await fixture.whenStable();
+      expect((classesServiceMock.addSchedule as any).mock.calls[0][1]).toEqual(
+        expect.objectContaining({
+          effectiveFrom: taipeiDateString(Date.now()),
+          effectiveTo: '2099-06-30',
+        }),
+      );
     });
 
     it('K1 從「加時段」進來、時段是空的：新增一筆', () => {
@@ -897,24 +940,18 @@ describe('ClassFormDialogComponent', () => {
       }),
     );
 
-    it('開始日往後調：新時段的生效起始日跟著帶過去，不報錯', () => {
+    it('K17 開始日往後調：新時段跟著班期，不報錯', () => {
       (component as any).onStartDateChange('2099-03-01');
-      expect((component as any).scheduleEntries()[0].effectiveFrom).toBe('2099-03-01');
+      expect((component as any).entriesWithRange()[0].effectiveFrom).toBe('2099-03-01');
       expect(msg()).toBeNull();
     });
 
-    it('開始日早於今天、結束日早於開始日、時段結束早於起始：各自擋下', () => {
+    it('開始日早於今天、結束日早於開始日：各自擋下', () => {
       (component as any).onStartDateChange('2000-01-01');
       expect(msg()).toContain('開始日期不能早於');
       (component as any).onStartDateChange('2099-03-01');
       (component as any).endDate.set('2099-02-01');
       expect(msg()).toBe('結束日期不能早於開始日期');
-      (component as any).endDate.set('');
-      (component as any).updateScheduleEntry(0, 'effectiveTo', '2099-02-01');
-      expect(msg()).toBe('第 1 筆時段的生效結束日不能早於起始日');
-      (component as any).updateScheduleEntry(0, 'effectiveTo', '');
-      (component as any).updateScheduleEntry(0, 'effectiveFrom', '2099-02-01');
-      expect(msg()).toBe('第 1 筆時段的生效起始日不能早於班級開始日期');
       (component as any).save();
       expect(classesServiceMock.create).not.toHaveBeenCalled();
     });
@@ -1010,12 +1047,13 @@ describe('ClassFormDialogComponent', () => {
     });
 
     it('已經結束的舊段不列、存檔也不會把它刪掉；未來的段標「X 起」', async () => {
-      recreate(
-        cls([sch('old', 1, '2026-01-01', '2026-01-31'), sch('next', 3, '2099-02-01', null)]),
-      );
+      recreate({
+        ...cls([sch('old', 1, '2026-01-01', '2026-01-31'), sch('next', 3, '2099-02-01', null)]),
+        startDate: '2026-01-01',
+      });
       const entries = (component as any).scheduleEntries();
       expect(entries.map((e: { id: string }) => e.id)).toEqual(['next']);
-      expect((component as any).rangeLabel(entries[0])).toBe('2/1 起');
+      expect((component as any).periodLabel(entries[0])).toBe('2/1 起');
       (component as any).save();
       await fixture.whenStable();
       expect(classesServiceMock.deleteSchedule).not.toHaveBeenCalled();
