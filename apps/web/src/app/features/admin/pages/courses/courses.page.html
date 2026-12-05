@@ -503,9 +503,13 @@
           (ngModelChange)="onSubjectChange($event)"
           placeholder="全部科目"
           [showClear]="true"
+          [disabled]="subjectsFailed()"
           styleClass="w-full"
           [appendTo]="'body'"
         />
+        @if (subjectsFailed()) {
+          <span class="text-sm text-zinc-600">沒有讀到科目</span>
+        }
       </div>
 
       <!-- appendTo body：panel 在 popover/drawer 內部，overlay 要掛在 body 層才能超出 panel 範圍 -->
@@ -524,6 +528,7 @@
           [appendTo]="'body'"
           [virtualScroll]="true"
           [virtualScrollItemSize]="38"
+          [disabled]="teachersFailed()"
         >
           <ng-template #item let-option>
             <div class="flex min-w-0 flex-col">
@@ -536,6 +541,9 @@
             </div>
           </ng-template>
         </p-multiselect>
+        @if (teachersFailed()) {
+          <span class="text-sm text-zinc-600">沒有讀到老師</span>
+        }
       </div>
 
       <div class="flex flex-col gap-1">
@@ -560,27 +568,37 @@
           />
           含歷史班級
         </label>
-        <div class="flex flex-wrap items-center gap-2">
-          <p-datepicker
-            [ngModel]="historicalDateFrom()"
-            (ngModelChange)="onHistoricalDateFromChange($event)"
-            dateFormat="yy-mm-dd"
-            [showIcon]="true"
-            placeholder="開始日期"
-            [appendTo]="'body'"
+        <!-- B3：結束日區間只在勾了含歷史班級後出現 -->
+        @if (showHistorical()) {
+          <div class="flex flex-wrap items-center gap-2">
+            <p-datepicker
+              [ngModel]="historicalDateFrom()"
+              (ngModelChange)="onHistoricalDateFromChange($event)"
+              dateFormat="yy-mm-dd"
+              [showIcon]="true"
+              placeholder="結束日從"
+              [appendTo]="'body'"
+            />
+            <p-datepicker
+              [ngModel]="historicalDateTo()"
+              (ngModelChange)="onHistoricalDateToChange($event)"
+              dateFormat="yy-mm-dd"
+              [showIcon]="true"
+              placeholder="結束日到"
+              [appendTo]="'body'"
+            />
+            @if (loadingHistorical()) {
+              <i class="pi pi-spin pi-spinner text-zinc-600" aria-label="載入歷史班級中"></i>
+            }
+          </div>
+        }
+        @if (historicalFailed() && showHistorical()) {
+          <app-load-failed
+            compact
+            description="沒有讀到已結束的班，可能是連線問題"
+            (retry)="loadHistoricalClasses()"
           />
-          <p-datepicker
-            [ngModel]="historicalDateTo()"
-            (ngModelChange)="onHistoricalDateToChange($event)"
-            dateFormat="yy-mm-dd"
-            [showIcon]="true"
-            placeholder="結束日期"
-            [appendTo]="'body'"
-          />
-          @if (loadingHistorical()) {
-            <i class="pi pi-spin pi-spinner text-zinc-600" aria-label="載入歷史班級中"></i>
-          }
-        </div>
+        }
       </div>
 
       <!-- 手機抽屜的標題列已有「清除」，這顆只在桌機浮層；兩者都只清條件、不清搜尋

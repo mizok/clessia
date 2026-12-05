@@ -211,6 +211,15 @@ describe('CourseFormDialogComponent', () => {
     });
   });
 
+  it('G5 科目讀不到：底部寫「沒有讀到科目，重新整理後再試」、送出擋下', () => {
+    const c = component as unknown as Record<string, any>;
+    c['subjectsFailed'].set(true);
+    c['formData'].update((f: object) => ({ ...f, name: '國文先修班', gradeLevels: ['J1'] }));
+    c['save']();
+    expect(c['missingHint']()).toBe('沒有讀到科目，重新整理後再試');
+    expect(coursesServiceMock.create).not.toHaveBeenCalled();
+  });
+
   it('opens subject manager with the overlay container', () => {
     (component as unknown as { openSubjectManager: () => void }).openSubjectManager();
 

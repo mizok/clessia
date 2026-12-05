@@ -114,8 +114,12 @@ export class CourseFormDialogComponent {
     this.subjects().map((s) => ({ label: s.name, value: s.id })),
   );
   /** A6 `.fdlg__why`：「還沒填：科目、課程名稱」；都填了是 null */
+  /** 科目清單讀不到（G5）：送出擋下，不說「還沒填」 */
+  protected readonly subjectsFailed = signal<boolean>(this.config.data?.subjectsFailed ?? false);
+
   protected readonly missingHint = computed(() => {
     const form = this.formData();
+    if (this.subjectsFailed() && !form.subjectId) return '沒有讀到科目，重新整理後再試';
     const missing = [
       !form.campusId && '分校',
       !form.subjectId && '科目',

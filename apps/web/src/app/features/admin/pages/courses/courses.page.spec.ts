@@ -1822,5 +1822,23 @@ describe('CoursesPage', () => {
       page()['openCreateCourseDialog']();
       expect((open.mock.calls[0][1] as any).data.lockedCampus).toMatchObject({ id: 'campus-2' });
     });
+
+    it('G5 科目讀不到：新增課程表單拿到 subjectsFailed', () => {
+      refDataMock.subjectsFailed.set(true);
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue(null as never);
+      page()['openCreateCourseDialog']();
+      expect((open.mock.calls[0][1] as any).data.subjectsFailed).toBe(true);
+      refDataMock.subjectsFailed.set(false);
+    });
+
+    it('G3 已結束的班讀不到：說讀不到、含歷史班級保持勾著', () => {
+      classesServiceMock.list.mockReturnValueOnce(throwError(() => new Error('x')));
+      page()['onToggleHistorical'](true);
+      fixture.detectChanges();
+      expect(text()).toContain('沒有讀到已結束的班，可能是連線問題');
+      expect(page()['showHistorical']()).toBe(true);
+    });
   });
 });

@@ -190,6 +190,8 @@ export class CoursesPage implements OnInit {
   protected readonly attnOnly = signal(false);
   /** 分校清單：讀不到（G4）與讀到空的（V5）分開 */
   protected readonly campusesFailed = this.refData.campusesFailed;
+  protected readonly subjectsFailed = this.refData.subjectsFailed;
+  protected readonly teachersFailed = this.refData.teachersFailed;
   protected readonly campusesEmpty = computed(
     () =>
       this.refData.campusesLoaded() &&
@@ -1226,6 +1228,7 @@ export class CoursesPage implements OnInit {
         campuses: this.campuses(),
         lockedCampus: campus.campus,
         subjects: this.subjects(),
+        subjectsFailed: this.refData.subjectsFailed(),
       },
     });
 
@@ -1276,6 +1279,7 @@ export class CoursesPage implements OnInit {
         course,
         campuses: this.campuses(),
         subjects: this.subjects(),
+        subjectsFailed: this.refData.subjectsFailed(),
         // #2695：封面選了就傳，ESC 關窗也要重讀（不經過對話框的 cancel）
         onCoverChanged: () => (coverChanged = true),
       },
