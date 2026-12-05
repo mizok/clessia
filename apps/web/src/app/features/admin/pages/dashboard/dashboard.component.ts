@@ -70,6 +70,7 @@ import {
   missingReason,
   missingText,
   monthDayWeek,
+  CoreGate,
   nextSessionWindow,
   nowLineIndex,
   pendingAttendanceQuery,
@@ -90,6 +91,8 @@ type Load<T> = T | typeof FAILED | null;
 
 /** 回溯窗：今天和前 7 天（8 個日曆天） */
 const UNTAKEN_LOOKBACK_DAYS = 7;
+/** 核心請求最多等這麼久，超過就先畫已到的 */
+const CORE_WAIT_MS = 400;
 const WEEKDAYS = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'] as const;
 
 type RosterState = 'missing' | 'arrived' | 'not_yet' | 'on_leave';
@@ -904,8 +907,22 @@ export class DashboardComponent {
     this.leavesRefresh.update((n) => n + 1);
   }
 
+  /**
+   * 核心＝色面那句（workbench）＋待處理的帳務兩列；等齊再一次畫，超過 400ms 先畫已到的。
+   * 「未點名」那列要等 workbench 說是哪個模式才查，是依賴關係，不在閘裡（列本身是固定大小的骨架）。
+   * 請假、下一堂是非核心：晚到，但落在固定高度的占位裡（異動區塊在最底、有資料才出現，不擠開誰）。
+   */
+  private readonly gate = new CoreGate(
+    new Set(['workbench', ...(this.canSeeFinance() ? ['unbilled', 'overdue'] : [])]),
+    CORE_WAIT_MS,
+    (fn) => this.viewTransition(fn),
+  );
+
   constructor() {
-    this.destroyRef.onDestroy(() => (this.destroyed = true));
+    this.destroyRef.onDestroy(() => {
+      this.destroyed = true;
+      this.gate.destroy();
+    });
     if (this.orgSettings.status() === 'unloaded') this.orgSettings.load();
     this.campusCtx.use();
 
@@ -924,6 +941,8 @@ export class DashboardComponent {
       (campusId, date) => this.workbenchService.today({ date, campusId }),
       (res) => this.workbench.set(res),
       this.workbenchRefresh,
+      undefined,
+      'workbench',
     );
 
     this.bind(
@@ -945,6 +964,8 @@ export class DashboardComponent {
         (campusId) => this.billingPeriodsService.upcomingUnbilled({ campusId }),
         (res) => this.unbilled.set(res === FAILED ? FAILED : res.data),
         this.unbilledRefresh,
+        undefined,
+        'unbilled',
       );
       this.bind(
         () => this.overdue.set(null),
@@ -954,6 +975,8 @@ export class DashboardComponent {
             res === FAILED ? FAILED : { count: res.overdue.count, amount: res.overdue.outstanding },
           ),
         this.overdueRefresh,
+        undefined,
+        'overdue',
       );
     }
 
@@ -998,6 +1021,8 @@ export class DashboardComponent {
     apply: (res: T | typeof FAILED) => void,
     refresh?: Signal<number>,
     enabled?: Signal<boolean>,
+    /** 核心請求：結果交給 `CoreGate`，等齊才一起畫 */
+    gateKey?: string,
   ): void {
     const query = computed(() => ({
       campusId: this.campusCtx.id(),
@@ -1014,6 +1039,7 @@ export class DashboardComponent {
           if (campusId !== seen) {
             seen = campusId;
             reset();
+            if (gateKey) this.gate.begin(campusId);
           }
         }),
         switchMap(({ campusId, date, on }) => {
@@ -1026,7 +1052,11 @@ export class DashboardComponent {
         }),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe((res) => apply(res as T | typeof FAILED));
+      .subscribe((res) => {
+        const run = () => apply(res as T | typeof FAILED);
+        if (gateKey) this.gate.deliver(gateKey, run);
+        else run();
+      });
   }
 }
 

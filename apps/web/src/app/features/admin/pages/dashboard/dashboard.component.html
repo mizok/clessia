@@ -255,6 +255,16 @@
             alt=""
             decoding="async"
           />
+          @if (nextSessionText() === null) {
+            <!-- 下一堂晚到：先占住那一行的高度，來了不擠開下面 -->
+            <p
+              class="m-0 text-base text-zinc-700"
+              aria-hidden="true"
+              data-testid="next-session-slot"
+            >
+              <span class="skeleton inline-block h-[1em] w-[12em] rounded-sm align-middle"></span>
+            </p>
+          }
           @if (nextSessionText(); as next) {
             @if (next === 'none') {
               <p class="m-0 text-base text-zinc-700" data-testid="next-session">

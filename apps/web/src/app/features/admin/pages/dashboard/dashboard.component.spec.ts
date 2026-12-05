@@ -133,7 +133,7 @@ interface Options {
   untaken?: number | 'fail';
   unbilled?: UpcomingUnbilledPeriod[] | 'fail';
   overdue?: { count: number; amount: number } | 'fail';
-  next?: EventSessionSummary | null | 'fail';
+  next?: EventSessionSummary | null | 'fail' | 'pending';
   workbench?: 'fail' | 'pending';
   permissions?: string[];
   now?: number;
@@ -201,7 +201,11 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         return o.untaken === 'fail' ? fail : page([], o.untaken ?? 0);
       }
       if (k === 'next') {
-        return o.next === 'fail' ? fail : page(o.next ? [o.next] : []);
+        return o.next === 'fail'
+          ? fail
+          : o.next === 'pending'
+            ? NEVER
+            : page(o.next ? [o.next] : []);
       }
       return page([session({ eventId: 'e-new', sessionId: 's1' })]);
     });
@@ -1095,6 +1099,42 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
   });
 
   // ── G 時間會走 ───────────────────────────────────────────────────────────
+  describe('核心請求等齊才畫（儀表板重複渲染）', () => {
+    it('workbench 先到、帳務還沒到：整頁還是骨架；400ms 到了先畫已到的，晚到的補上不重來', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await setup({ permissions: ALL, expected: [missing('a', '甲')] });
+        const late = new Subject<{ overdue: { count: number; outstanding: number } }>();
+        summaryMock.mockReturnValue(late);
+        // 重新讀一次（換分校的路徑才會關閘）：用另一個分校
+        campuses.set([
+          { id: 'campus-a', name: '文山' },
+          { id: 'campus-b', name: '信義' },
+        ]);
+        TestBed.inject(CampusContextService).select('campus-b');
+        fixture.detectChanges();
+        expect(text('headline')).toBe('');
+        vi.advanceTimersByTime(399);
+        fixture.detectChanges();
+        expect(text('headline')).toBe('');
+        vi.advanceTimersByTime(1);
+        fixture.detectChanges();
+        expect(text('headline')).not.toBe('');
+        late.next({ overdue: { count: 2, outstanding: 500 } });
+        fixture.detectChanges();
+        expect(text('headline')).not.toBe('');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('下一堂晚到：先有一行同高的占位，來了換掉它', async () => {
+      await setup({ sessions: [], next: 'pending' });
+      expect(q('next-session-slot')).not.toBeNull();
+      expect(q('next-session')).toBeNull();
+    });
+  });
+
   describe('G 時間會走', () => {
     it('跨午夜：所有帶日期的請求換成新的一天，不清畫面', async () => {
       await setup({ expected: [missing('a', '甲')] });
