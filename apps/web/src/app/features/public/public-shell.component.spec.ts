@@ -62,6 +62,8 @@ describe('PublicShellComponent', () => {
     const pill = el.querySelector('app-update-pill') as HTMLElement;
     expect(pill.textContent?.trim()).toBe('');
     expect(pill.classList).toContain('fixed');
+    // 沒新版時是空的，靠 empty:hidden 收掉（不留一塊深色空膠囊）
+    expect(pill.classList).toContain('empty:hidden');
     TestBed.inject(AppVersionService).markStale('main-NEW222.js');
     fixture.detectChanges();
     expect(pill.textContent).toContain('有新版本 · 更新');

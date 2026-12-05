@@ -383,6 +383,8 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     it('在頂欄 <header> 裡面，不是蓋在頂欄上面；關了不再出現', async () => {
       const { fixture, el } = await setup(['admin'], 'admin');
       expect(el.querySelector('app-update-pill')!.textContent?.trim()).toBe('');
+      // 沒新版時元素是空的，靠 empty:hidden 收掉（不留一塊深色空膠囊）
+      expect(el.querySelector('app-update-pill')!.classList).toContain('empty:hidden');
       TestBed.inject(AppVersionService).markStale('main-NEW222.js');
       fixture.detectChanges();
       const pill = el.querySelector('header app-update-pill')!;
@@ -390,6 +392,8 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       // 手機：底部置中的 fixed 小膠囊（不推版面、不蓋頂部標題），底部留 safe-area
       expect(pill.classList).toContain('max-wide:fixed');
       expect(pill.className).toContain('safe-area-inset-bottom');
+      // 底部要留 5.5rem 避開右下角的 FAB／停靠列（只有 safe-area 會壓在「登記請假」上）
+      expect(pill.className).toContain('bottom-[calc(5.5rem+env(safe-area-inset-bottom');
       pill.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
       fixture.detectChanges();
       expect(el.querySelector('header app-update-pill')!.textContent).not.toContain('有新版本');
