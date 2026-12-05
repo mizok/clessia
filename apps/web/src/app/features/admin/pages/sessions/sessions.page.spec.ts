@@ -882,6 +882,19 @@ describe('SessionsPage', () => {
       expect(fixture.nativeElement.querySelector('app-live-refresh-button')).not.toBeNull();
     });
 
+    it('手機也有倒數藥丸（12-05：工具列 390 放得下，不再 max-wide:hidden 收掉）', () => {
+      fixture.detectChanges();
+      const pill = fixture.nativeElement.querySelector('app-live-refresh-button') as HTMLElement;
+      for (
+        let n: HTMLElement | null = pill;
+        n && n !== fixture.nativeElement;
+        n = n.parentElement
+      ) {
+        expect(n.classList).not.toContain('max-wide:hidden');
+        expect(n.classList).not.toContain('hidden');
+      }
+    });
+
     it('批次模式中不自動重讀（勾選不被清掉），倒數顯示「—」', () => {
       c().startBatch();
       expect(c().picking()).toBe(true);
