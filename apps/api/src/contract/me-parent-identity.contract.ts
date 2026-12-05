@@ -25,7 +25,7 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '', authApi: null as unknown };
+const ctx = { orgId: '', otherOrgId: '', userId: '', authApi: null as unknown };
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -102,11 +102,23 @@ run('POST /api/me/parent-identity：管理員自己開啟家長身分', () => {
       user.id,
       '兼家長的主任',
     ]);
+    // 同一個人在別的機構已經是家長：本機構照樣要建自己的一筆（審核席 #2830 M7）
+    [{ id: ctx.otherOrgId }] = await q<{ id: string }>(
+      "insert into organizations (name) values ('契約：開啟家長身分（別的機構）') returning id",
+    );
+    await q(
+      "insert into parents (org_id, user_id, name, status) values ($1, $2, '別處的家長', 'active')",
+      [ctx.otherOrgId, user.id],
+    );
     ctx.authApi = auth.api;
     app = (await import('../index')).default as never;
   }, 120_000);
 
   afterAll(async () => {
+    if (ctx.otherOrgId) {
+      await q('delete from parents where org_id = $1', [ctx.otherOrgId]);
+      await q('delete from organizations where id = $1', [ctx.otherOrgId]);
+    }
     if (!ctx.orgId) return;
     await q('delete from parents where org_id = $1', [ctx.orgId]);
     await q('delete from staff where org_id = $1', [ctx.orgId]);
@@ -125,7 +137,7 @@ run('POST /api/me/parent-identity：管理員自己開啟家長身分', () => {
       env,
     );
 
-  it('第一次建家長列＋parent 角色；第二次回同一筆，兩張表都不重複', async () => {
+  it('第一次建家長列＋parent 角色（別的機構已是家長不算）；第二次回同一筆，兩張表都不重複', async () => {
     const first = await post();
     expect(first.status).toBe(201);
     const { parentId } = (await first.json()) as { parentId: string };
@@ -139,6 +151,11 @@ run('POST /api/me/parent-identity：管理員自己開啟家長身分', () => {
       [ctx.orgId, ctx.userId],
     );
     expect(parents).toEqual([{ id: parentId, name: '兼家長的主任', status: 'active' }]);
+    const [other] = await q<{ id: string }>(
+      'select id from parents where org_id = $1 and user_id = $2',
+      [ctx.otherOrgId, ctx.userId],
+    );
+    expect(parentId).not.toBe(other!.id);
     const roles = await q<{ role: string; permissions: unknown }>(
       'select role, permissions from user_roles where user_id = $1 order by role',
       [ctx.userId],

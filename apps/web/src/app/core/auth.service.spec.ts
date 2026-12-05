@@ -311,3 +311,24 @@ describe('AuthService — 開站先發的 /api/me', () => {
     expect(await result).toBe(true);
   });
 });
+
+// ── openParentIdentity ───────────────────────────────────────────────────────
+// 開啟後帳戶選單要馬上出現「家長」：POST 完必須重讀 /api/me（審核席 #2830 M13）
+describe('AuthService — 開啟家長身分', () => {
+  it('POST 成功後重讀 /api/me，roles 立刻多出 parent', async () => {
+    const { service, http } = setup();
+    http.expectOne(ME_URL).flush(ME);
+    await service.ready;
+
+    const done = service.openParentIdentity();
+    http
+      .expectOne({ method: 'POST', url: `${ME_URL}/parent-identity` })
+      .flush({ parentId: 'p1', created: true }, { status: 201, statusText: 'Created' });
+    await new Promise((r) => setTimeout(r));
+    http.expectOne(ME_URL).flush({ ...ME, roles: ['admin', 'parent'] });
+    await done;
+
+    expect(service.roles()).toEqual(['admin', 'parent']);
+    http.verify();
+  });
+});
