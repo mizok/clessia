@@ -76,7 +76,7 @@ const SESSION_FLASH_MS = 1600;
 const iso = (d: Date) => format(d, 'yyyy-MM-dd');
 
 /**
- * 課表（單日）。12-05 擁有者：「日／週」切換拿掉，週總覽獨立成頁（`SessionsWeekPage`，工具列「這週總覽 →」）；
+ * 課表（單日）。12-05 擁有者：「日／週」切換拿掉，週總覽獨立成頁（`SessionsWeekPage`，桌機工具列「週總覽」鈕）；
  * 別頁帶範圍條件進來時切「篩選結果」。篩選、取數、批次、⋯ 與週總覽共用 `ScheduleBoard`。
  */
 @Component({
@@ -475,7 +475,7 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
   /** 週列的格子：永遠七格（12-05 擁有者） */
   protected readonly stripDays = this.weekDays;
 
-  /** 「這週總覽 →」（桌機）：日期條這一週，帶著篩選 */
+  /** 「週總覽」鈕（桌機）：日期條這一週，帶著篩選 */
   protected readonly weekPagePath = RoutesCatalog.ADMIN_SESSIONS_WEEK.absolutePath;
   protected readonly weekPageQuery = computed(() => ({
     ...this.filterQuery(),

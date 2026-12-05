@@ -19,7 +19,7 @@ updated: 2026-12-05
 
 <!-- generated:route-facts end -->
 
-**進入方式**：課表工具列「這週總覽 →」（桌機）/ 直接網址。`?from=YYYY-MM-DD` 是那週的任一天（取那週的週一），沒帶＝本週。
+**進入方式**：課表工具列「週總覽」鈕（桌機）/ 直接網址。`?from=YYYY-MM-DD` 是那週的任一天（取那週的週一），沒帶＝本週。
 **桌機限定**（12-05 擁有者）：手機（<wide）開到這個網址、或視窗縮到手機寬，導回 `/admin/sessions`（當天，篩選照帶）。手機的一週狀況由課表日期條的小字扛。
 
 外框見 [[specs/sitemap/_shared/shell-layout]]；共用邏輯（篩選、取數、批次、⋯ 與它開的對話框、全部異動抽屜）在 `ScheduleBoard`（`apps/web/src/app/features/admin/pages/sessions/schedule-board.ts`），課表與週總覽各自只決定查哪段日期、怎麼畫。

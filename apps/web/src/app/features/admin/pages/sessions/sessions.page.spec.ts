@@ -379,7 +379,7 @@ describe('SessionsPage', () => {
   });
 
   // 12-05 擁有者：週總覽獨立成頁，課表永遠單日；舊網址帶 mode=week 也照單日
-  it('沒有日／週切換：?mode=week 進來仍是單日、查那一天；工具列有「這週總覽 →」帶著篩選', async () => {
+  it('沒有日／週切換：?mode=week 進來仍是單日、查那一天；工具列有「週總覽」鈕帶著篩選', async () => {
     routeQueryParams = { mode: 'week', day: '2026-10-07', courses: 'co1' };
     fixture = TestBed.createComponent(SessionsPage);
     fixture.componentRef.setInput('page', { label: 'Test' });
@@ -395,14 +395,23 @@ describe('SessionsPage', () => {
     expect(el.querySelector('[aria-label="檢視"]')).toBeNull();
     expect(el.textContent).not.toMatch(/(^|\s)週(\s|$)/);
     const link = el.querySelector<HTMLAnchorElement>('[data-testid="week-page-link"]')!;
-    expect(link.textContent!.trim()).toBe('這週總覽');
+    expect(link.textContent!.trim()).toBe('週總覽');
     expect(link.classList.contains('max-wide:hidden')).toBe(true);
-    // 12-05 擁有者：在日期條那列最右端——緊接在週日格（日期條）之後、同一組、靠右
+    // 擁有者 12-05：桌機第一列只有 ‹ 本週 ›＋日期條；「週總覽」是第二列左端、跟「篩選」同款的鈕，右端是工具
     const strip = el.querySelector('[data-part="dtabs"]')!;
-    expect(link.previousElementSibling).toBe(strip);
-    expect(link.parentElement).toBe(strip.parentElement);
-    expect(link.classList.contains('ml-auto')).toBe(true);
-    expect(strip.querySelector('button:last-child span')!.textContent!.trim()).toBe('週日');
+    const firstRow = strip.parentElement!;
+    expect(firstRow.classList.contains('wide:basis-full')).toBe(true);
+    expect(
+      Array.from(firstRow.children).map(
+        (c) => c.getAttribute('aria-label') ?? c.getAttribute('data-part'),
+      ),
+    ).toEqual(['換週', 'dtabs']);
+    const tools = el.querySelector('[data-testid="toolbar-filter"]')!.parentElement!;
+    expect(link.previousElementSibling).toBe(firstRow);
+    expect(link.nextElementSibling).toBe(tools);
+    expect(tools.classList.contains('ml-auto')).toBe(true);
+    expect(link.classList.contains('tbar-control')).toBe(true);
+    expect(link.querySelector('i.pi-calendar')).not.toBeNull();
     const href = new URL(link.href);
     expect(href.pathname).toBe('/admin/sessions/week');
     expect(href.searchParams.get('from')).toBe('2026-10-05');
