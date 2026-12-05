@@ -269,6 +269,19 @@ describe('AppVersionService.reloadOnNavigation', () => {
     expect(go).not.toHaveBeenCalled();
   });
 
+  it('整頁載入前先蓋防迴圈旗標：載入後若仍是舊版，下一次導覽不再自動重載', () => {
+    const { version, go } = setup();
+    version.markStale('main-NEW222.js');
+    expect(sessionStorage.getItem(RELOAD_FLAG)).toBeNull();
+
+    expect(version.reloadOnNavigation('/a')).toBe(true);
+    expect(sessionStorage.getItem(RELOAD_FLAG)).not.toBeNull();
+
+    // jsdom 沒有真的換頁：同一個分頁再導覽一次＝「重載後仍拿到舊版」
+    expect(version.reloadOnNavigation('/b')).toBe(false);
+    expect(go).toHaveBeenCalledTimes(1);
+  });
+
   it('剛重載過（CDN 還在發舊版）：不再重載，避免迴圈', () => {
     const { version, go } = setup();
     version.markStale('main-NEW222.js');
