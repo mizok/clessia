@@ -188,6 +188,7 @@ interface CourseFilterable {
   eq(column: string, value: unknown): CourseFilterable;
   in(column: string, values: string[]): CourseFilterable;
   ilike(column: string, pattern: string): CourseFilterable;
+  or(filters: string): CourseFilterable;
 }
 
 app.openapi(listRoute, async (c) => {
@@ -255,11 +256,33 @@ app.openapi(listRoute, async (c) => {
     .select('*, campuses(name), subjects(name, sort_order)', { count: 'exact' })
     .eq('org_id', c.get('orgId'));
 
+  // 搜尋也比對旗下班名（同 SQL 的 exists）：先撈名字中的班所屬的課程 id，再跟課程名 OR 起來。
+  // 班限本 org —— 別 org 的班可以指到本 org 的課（FK 不擋）
+  // ponytail: 班名命中的課程 id 一次撈（上限 1000 列）；命中破千才會漏 —— 那時改 SQL 路（pool）就沒有這個上限
+  let searchCourseIds: string[] = [];
+  if (query.search) {
+    const { data: hitClasses, error: hitError } = await supabase
+      .from('classes')
+      .select('course_id')
+      .eq('org_id', c.get('orgId'))
+      .ilike('name', `%${query.search}%`);
+    if (hitError) return c.json({ error: hitError.message, code: 'DB_ERROR' }, 500);
+    searchCourseIds = [...new Set((hitClasses ?? []).map((r) => r.course_id as string))];
+  }
+  // PostgREST `or=(…)` 的值要加雙引號（搜尋字可能有逗號、括號），裡面的 \ 與 " 跳脫
+  const quoted = (v: string) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
   // 列表與章節計數共用的篩選（search／isActive／分校）—— 兩邊各寫一份就會對同一份名單給出兩個數字。
   // subjectId 不在裡面：章節要列出其他科（同 staff.ts 的 withSummaryFilters）
   const withChapterFilters = <Q>(q: Q): Q => {
     let next = q as unknown as CourseFilterable;
-    if (query.search) next = next.ilike('name', `%${query.search}%`);
+    if (query.search)
+      next =
+        searchCourseIds.length > 0
+          ? next.or(
+              `name.ilike.${quoted(`%${query.search}%`)},id.in.(${searchCourseIds.join(',')})`,
+            )
+          : next.ilike('name', `%${query.search}%`);
     if (query.isActive !== undefined) next = next.eq('is_active', query.isActive === 'true');
     return applyCampusFilter(next, 'campus_id', getCampusScope(c), query.campusId) as unknown as Q;
   };
