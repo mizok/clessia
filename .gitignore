@@ -3,6 +3,7 @@
 # Compiled output
 /dist
 /tmp
+/apps/tmp
 /out-tsc
 /bazel-out
 
@@ -85,3 +86,4 @@ tools/ux-walk/shots/
 
 # 席位的截圖腳本，不進版控
 .pw-regression/
+.playwright-cli/
