@@ -293,6 +293,8 @@ export class CoreGate {
   private campus: string | null | undefined;
   private open = false;
   private readonly held = new Map<string, () => void>();
+  /** 到齊前才知道要不要等的（例如「未點名」要看 workbench 說是哪個模式）；換分校清掉 */
+  private readonly extra = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -308,14 +310,20 @@ export class CoreGate {
     this.campus = campus;
     this.open = false;
     this.held.clear();
+    this.extra.clear();
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), this.waitMs);
+  }
+
+  /** 閘還關著時追加一個要等的；開了之後無意義 */
+  require(key: string): void {
+    if (!this.open) this.extra.add(key);
   }
 
   deliver(key: string, apply: () => void): void {
     if (this.open) return apply();
     this.held.set(key, apply);
-    if ([...this.keys].every((k) => this.held.has(k))) this.flush();
+    if ([...this.keys, ...this.extra].every((k) => this.held.has(k))) this.flush();
   }
 
   destroy(): void {

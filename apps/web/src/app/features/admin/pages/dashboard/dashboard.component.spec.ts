@@ -130,7 +130,7 @@ interface Options {
   leaves?: LeaveRequest[] | 'fail';
   leavesTotal?: number;
   changes?: ChangeLogEntry[] | 'fail' | 'pending';
-  untaken?: number | 'fail';
+  untaken?: number | 'fail' | 'pending';
   unbilled?: UpcomingUnbilledPeriod[] | 'fail';
   overdue?: { count: number; amount: number } | 'fail';
   next?: EventSessionSummary | null | 'fail' | 'pending';
@@ -198,7 +198,11 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
     sessionsMock.mockImplementation((p: { endedOnly?: boolean; classIds?: string[] }) => {
       const k = kind(p);
       if (k === 'untaken') {
-        return o.untaken === 'fail' ? fail : page([], o.untaken ?? 0);
+        return o.untaken === 'fail'
+          ? fail
+          : o.untaken === 'pending'
+            ? NEVER
+            : page([], o.untaken ?? 0);
       }
       if (k === 'next') {
         return o.next === 'fail'
@@ -1123,6 +1127,35 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         late.next({ overdue: { count: 2, outstanding: 500 } });
         fixture.detectChanges();
         expect(text('headline')).not.toBe('');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('逐堂模式：未點名那列串在 workbench 後面也要等；超過 400ms 才先畫、那列是骨架占位', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await setup({ mode: 'per_session', untaken: 'pending' });
+        expect(text('headline')).toBe('');
+        expect(qa('value-skeleton')).toHaveLength(0);
+        vi.advanceTimersByTime(399);
+        fixture.detectChanges();
+        expect(text('headline')).toBe('');
+        vi.advanceTimersByTime(1);
+        fixture.detectChanges();
+        expect(text('headline')).not.toBe('');
+        expect(qa('value-skeleton').length).toBeGreaterThan(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('逐堂模式：未點名一回來就和色面同一刻畫出，不用等 400ms', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await setup({ mode: 'per_session', untaken: 3 });
+        expect(text('headline')).not.toBe('');
+        expect(qa('value-skeleton')).toHaveLength(0);
       } finally {
         vi.useRealTimers();
       }

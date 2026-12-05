@@ -434,6 +434,22 @@ describe('CoreGate（核心請求等齊才一起畫）', () => {
     expect(log).toEqual(['a', 'b']);
   });
 
+  it('require 追加的也要等；換分校清掉追加', () => {
+    const { g, log } = make();
+    g.deliver('a', () => log.push('a'));
+    g.require('c');
+    g.deliver('b', () => log.push('b'));
+    expect(log).toEqual([]);
+    g.deliver('c', () => log.push('c'));
+    expect(log).toEqual(['a', 'b', 'c']);
+    g.begin('c2');
+    g.require('c');
+    g.begin('c3');
+    g.deliver('a', () => log.push('a'));
+    g.deliver('b', () => log.push('b'));
+    expect(log).toHaveLength(5);
+  });
+
   it('開了之後安靜重讀直接交；換分校重新關起來', () => {
     const { g, log } = make();
     g.deliver('a', () => log.push('a1'));
