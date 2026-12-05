@@ -1620,6 +1620,72 @@ describe('CoursesPage', () => {
       classesServiceMock.list.mockImplementation(() => of({ data: [] }));
     });
 
+    describe('K 排課接線', () => {
+      const openSpy = () =>
+        vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open').mockReturnValue(null);
+      const showClass = (o: Record<string, unknown>) => {
+        loadCourses([course('c1')]);
+        page()['classes'].set([klass('k', 'c1', o)]);
+        page()['classesLoaded'].set(true);
+        page()['expandedCourseIds'].set(new Set(['c1']));
+        fixture.detectChanges();
+      };
+      afterEach(() => vi.unstubAllGlobals());
+
+      it('K1 點「沒有時段 · 加時段」：開編輯班級，data.addSchedule＝true', () => {
+        const open = openSpy();
+        showClass({ scheduleCount: 0, schedules: [] });
+        el().querySelector<HTMLButtonElement>('[data-part="add-schedule"]')!.click();
+        expect(open).toHaveBeenCalledTimes(1);
+        expect((open.mock.calls[0][1] as { data: { addSchedule: boolean } }).data.addSchedule).toBe(
+          true,
+        );
+      });
+
+      it('K1／K6 窄版：路由 state 帶 addSchedule 與 hasUpcomingSessions', () => {
+        vi.stubGlobal('matchMedia', (q: string) => ({ matches: true, media: q }) as MediaQueryList);
+        const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+        page()['openEditClassDialog'](klass('k', 'c1', { hasUpcomingSessions: true }), {
+          addSchedule: true,
+        });
+        expect(navigate.mock.calls[0][1]).toEqual({
+          state: { addSchedule: true, hasUpcomingSessions: true },
+        });
+      });
+
+      it('K5 點「n 堂撞課」：到課表看這班', () => {
+        const go = vi
+          .spyOn(component as any, 'navigateToSessionsList')
+          .mockImplementation(() => undefined);
+        showClass({ upcomingTeacherConflictCount: 2 });
+        el().querySelector<HTMLButtonElement>('[data-part="conflict"]')!.click();
+        expect(go).toHaveBeenCalledWith(expect.objectContaining({ id: 'k' }));
+      });
+
+      it('K6 提醒的〔產生課堂〕打開的是重讀後那一份班級', () => {
+        const open = openSpy();
+        page()['openEditClassDialog'](klass('k', 'c1', { name: '舊' }));
+        const data = (open.mock.calls[0][1] as { data: { onGenerate: (id: string) => void } }).data;
+        page()['classes'].set([klass('k', 'c1', { name: '重讀後' })]);
+        const gen = vi
+          .spyOn(component as any, 'openGenerateDialog')
+          .mockImplementation(() => undefined);
+        data.onGenerate('k');
+        expect(gen).toHaveBeenCalledWith(expect.objectContaining({ name: '重讀後' }));
+      });
+
+      it('K16 課程停用（班級列表的 courseIsActive）：不開產生課堂、說原因', () => {
+        const open = openSpy();
+        const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
+        page()['courses'].set([course('c1', { isActive: true })]);
+        page()['openGenerateDialog'](klass('k', 'c1', { courseIsActive: false }));
+        expect(open).not.toHaveBeenCalled();
+        expect(add).toHaveBeenCalledWith(
+          expect.objectContaining({ detail: '課程已停用，無法新增未來課程排程' }),
+        );
+      });
+    });
+
     it('V1／V6 班級與課程請求都帶頂欄分校', () => {
       classesServiceMock.list.mockClear();
       coursesServiceMock.list.mockClear();

@@ -1,11 +1,15 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError } from 'rxjs';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 
-import { ClassFormDialogComponent, slotPeriodLabel } from './class-form-dialog.component';
+import {
+  ClassFormDialogComponent,
+  classSaveErrorText,
+  slotPeriodLabel,
+} from './class-form-dialog.component';
 import { taipeiDateString } from '@core/system-clock.service';
 import { ClassesService } from '@core/classes.service';
 import { AuthService } from '@core/auth.service';
@@ -402,6 +406,86 @@ describe('ClassFormDialogComponent', () => {
           effectiveTo: '2099-06-30',
         }),
       );
+    });
+
+    it('K17 撞課檢查：新時段帶班期送出', () => {
+      fillNew();
+      (component as any).onStartDateChange('2099-02-01');
+      (component as any).endDate.set('2099-06-30');
+      (component as any).save();
+      expect((classesServiceMock.checkScheduleConflicts as any).mock.calls[0][0]).toEqual([
+        expect.objectContaining({ effectiveFrom: '2099-02-01', effectiveTo: '2099-06-30' }),
+      ]);
+    });
+
+    it('K17 本地重疊看班期：新時段跟一段在班期開始前就結束的舊時段同時間，不算重疊', () => {
+      const old = {
+        ...existing.schedules[0],
+        id: 'old',
+        effectiveFrom: '2099-01-01',
+        effectiveTo: '2099-02-28',
+      };
+      (classesServiceMock.get as any) = vi.fn(() =>
+        of({ data: { ...existing, startDate: '2099-03-01', schedules: [old] } }),
+      );
+      recreate({ cls: { ...existing, startDate: '2099-03-01', schedules: [old] } });
+      (component as any).addScheduleEntry();
+      (component as any).updateScheduleEntry(1, 'weekday', 1);
+      (component as any).updateScheduleEntry(1, 'startTime', '09:00');
+      (component as any).updateScheduleEntry(1, 'endTime', '11:00');
+      expect((component as any).formValidationMessage()).toBeNull();
+      // 班期改成跟舊段重疊 → 才算重疊
+      (component as any).onStartDateChange('');
+      (component as any).startDate.set('2099-02-01');
+      expect((component as any).formValidationMessage()).toContain('時段重疊');
+    });
+
+    it('K4 按了「直接儲存」就清旗標：失敗回來後主鈕變回原字，下次照樣檢查撞課', () => {
+      (classesServiceMock.checkScheduleConflicts as any).mockReturnValue(
+        throwError(() => ({ status: 0 })),
+      );
+      fillNew();
+      (component as any).save();
+      (classesServiceMock.create as any).mockReturnValue(throwError(() => ({ status: 0 })));
+      (component as any).save();
+      fixture.detectChanges();
+      expect((component as any).conflictCheckFailed()).toBe(false);
+      expect(mainLabel()).toBe('建立班級');
+      (classesServiceMock.checkScheduleConflicts as any).mockClear();
+      (component as any).save();
+      expect(classesServiceMock.checkScheduleConflicts).toHaveBeenCalledTimes(1);
+    });
+
+    it('K7 重送時把上次的錯誤字清掉', () => {
+      (classesServiceMock.create as any).mockReturnValue(throwError(() => ({ status: 403 })));
+      fillNew();
+      (component as any).save();
+      expect((component as any).submitError()).toBe('你沒有這個分校的權限。');
+      (classesServiceMock.create as any).mockReturnValue(NEVER);
+      (component as any).save();
+      expect((component as any).submitError()).toBeNull();
+    });
+
+    it('K7／K14 原因句：404＝已經不在了', () => {
+      expect(classSaveErrorText({ status: 404 })).toBe('這個班或課程已經不在了，重新整理後再試。');
+    });
+
+    it('K6 有未來課堂、但沒改時段（只改名稱）：不提醒', async () => {
+      recreate({ cls: existing, onGenerate: vi.fn() });
+      (component as any).updateForm('name', '新名字');
+      (component as any).save();
+      await fixture.whenStable();
+      expect(dialogRefMock.close).toHaveBeenCalled();
+      expect(messageServiceMock.add).not.toHaveBeenCalled();
+    });
+
+    it('K6 新增班級：不提醒', async () => {
+      recreate({ cls: null, onGenerate: vi.fn() });
+      fillNew();
+      (component as any).save();
+      await fixture.whenStable();
+      expect(dialogRefMock.close).toHaveBeenCalled();
+      expect(messageServiceMock.add).not.toHaveBeenCalled();
     });
 
     it('K1 從「加時段」進來、時段是空的：新增一筆', () => {

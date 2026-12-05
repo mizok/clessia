@@ -4,6 +4,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { vi } from 'vitest';
 
 import { ClassesService } from '@core/classes.service';
+import { taipeiDateString } from '@core/system-clock.service';
 import { ScheduleSplitDialogComponent } from './schedule-split-dialog.component';
 
 // #1100 #22：一定先預覽（dryRun）才送得出去；改了欄位預覽就作廢
@@ -20,7 +21,7 @@ describe('ScheduleSplitDialogComponent', () => {
   );
   const close = vi.fn();
 
-  const create = () => {
+  const create = (sched: Record<string, unknown> = {}) => {
     TestBed.configureTestingModule({
       imports: [ScheduleSplitDialogComponent],
       providers: [
@@ -48,6 +49,7 @@ describe('ScheduleSplitDialogComponent', () => {
                 effectiveTo: null,
                 classroomId: null,
                 classroomName: null,
+                ...sched,
               },
             },
           },
@@ -154,6 +156,39 @@ describe('ScheduleSplitDialogComponent', () => {
     expect(c.invalid()).toContain('生效日最早');
     expect(lastFixture.nativeElement.textContent).toContain('生效日最早');
     expect(split).not.toHaveBeenCalled();
+  });
+
+  it('K20 下限：舊段起始在過去＝台北今天；起始在未來＝起始＋1 天', () => {
+    expect(create().minDate).toBe(taipeiDateString(Date.now()));
+    TestBed.resetTestingModule();
+    expect(create({ effectiveFrom: '2099-01-10' }).minDate).toBe('2099-01-11');
+  });
+
+  it('K20 上限：選舊段止日之後，對話框寫原因、不送 dryRun', () => {
+    const c = create({ effectiveTo: '2099-06-30' });
+    c.update('weekday', 3);
+    c.update('fromDate', '2099-07-01');
+    settle();
+    expect(c.invalid()).toBe('生效日最晚 6/30');
+    expect(lastFixture.nativeElement.textContent).toContain('生效日最晚 6/30');
+    expect(split).not.toHaveBeenCalled();
+  });
+
+  it('K19 預覽出來後再改欄位：預覽清掉、〔確定改〕不能按，直到新數字回來', () => {
+    const c = create();
+    c.update('fromDate', '2099-02-01');
+    c.update('weekday', 3);
+    settle();
+    expect(c.preview()).not.toBeNull();
+    c.update('startTime', '10:00');
+    lastFixture.detectChanges();
+    expect(c.preview()).toBeNull();
+    const ok = [...(lastFixture.nativeElement as HTMLElement).querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === '確定改',
+    )!;
+    expect(ok.disabled).toBe(true);
+    c.confirm();
+    expect(split).toHaveBeenCalledTimes(1);
   });
 
   // #2049 (e)：換老師併進同一個動作（有生效日、留任期），換了要當場說前任會怎樣
