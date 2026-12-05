@@ -31,9 +31,10 @@ import {
   startOfWeek,
 } from 'date-fns';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { LIVE_REFRESH_STAFF_MS, liveRefresh } from '@core/live-refresh';
 import { CampusContextService } from '@core/campus-context.service';
 import { CampusScopeNoteComponent } from '@shared/components/campus-scope-note/campus-scope-note.component';
-import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
+import { catchError, forkJoin, map, of, switchMap, type Subscription } from 'rxjs';
 import { MessageService, type MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 
@@ -59,6 +60,9 @@ import {
   parseFocusQueryParams,
 } from './sessions.util';
 import { AttendanceRosterPanelComponent } from '@shared/components/attendance-roster-panel/attendance-roster-panel.component';
+import { LiveRefreshButtonComponent } from '@shared/components/live-refresh-button/live-refresh-button.component';
+import { LiveRefreshControlsComponent } from '@shared/components/live-refresh-controls/live-refresh-controls.component';
+import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { SessionDetailDialogComponent } from './dialogs/session-detail-dialog/session-detail-dialog.component';
 import {
@@ -147,6 +151,9 @@ const FETCH_LIMIT = 500;
   imports: [
     AuditLogButtonComponent,
     TextSwapDirective,
+    LiveRefreshButtonComponent,
+    LiveRefreshControlsComponent,
+    PullToRefreshDirective,
     SkeletonComponent,
     StepMotionDirective,
     SelectedIndicatorDirective,
@@ -204,6 +211,19 @@ export class SessionsPage implements OnInit {
    */
   protected readonly loadFailed = signal(false);
   protected readonly sessions = signal<Session[]>([]);
+
+  /**
+   * 每 30 秒安靜重讀目前範圍（日／週／篩選結果同一支 `loadSessions`）。批次模式中不自動重讀、倒數顯示「—」：
+   * 清單一換就會離開批次、勾選被清掉（12-05 計畫席）
+   */
+  protected readonly live = liveRefresh(
+    LIVE_REFRESH_STAFF_MS,
+    () => {
+      if (!this.picking()) this.loadSessions(true);
+    },
+    () => this.picking(),
+  );
+  private loadSub?: Subscription;
 
   // Filter options — campuses & teachers come from shared cache
   protected readonly campuses = computed(() => this.refData.campuses());
@@ -1518,9 +1538,10 @@ export class SessionsPage implements OnInit {
     });
   }
 
-  protected loadSessions(): void {
+  /** `quiet`＝自動／手動重讀：不清成讀取中、不離開批次、失敗時留著舊資料（「資料舊了」那行在講） */
+  protected loadSessions(quiet = false): void {
     // 批次只做眼前清單上的課：清單一換（換天、換週、篩選、換分校）就離開批次，不帶著看不見的勾
-    if (this.picking()) this.cancelBatch();
+    if (!quiet && this.picking()) this.cancelBatch();
     const mode = this.mode();
     const range =
       mode === 'day'
@@ -1584,13 +1605,18 @@ export class SessionsPage implements OnInit {
       pageSize: FETCH_LIMIT,
     };
 
-    this.loading.set(true);
-    this.loadFailed.set(false);
+    if (!quiet) {
+      this.loading.set(true);
+      this.loadFailed.set(false);
+    }
+    // 換了範圍就丟掉還沒回的舊請求，免得舊範圍的回應蓋掉新的
+    this.loadSub?.unsubscribe();
     // 一支請求拿齊（#950）：出勤摘要、eventId、被狀態篩選藏起來的停課數（#640）
     // 都跟著 `/api/sessions` 回來。原本是 sessions → attendance/sessions →
     // sessions?statuses=cancelled 三段依序請求。
-    this.sessionsService.list(listParams).subscribe({
+    this.loadSub = this.live.track(this.sessionsService.list(listParams)).subscribe({
       next: (res) => {
+        this.loadFailed.set(false);
         this.sessions.set(res.data);
         if (this.pendingStep) this.contentMotion.set(stepMotion(this.pendingStep));
         this.pendingStep = null;
@@ -1605,7 +1631,8 @@ export class SessionsPage implements OnInit {
         this.pendingStep = null;
         this.loading.set(false);
         // **不再發 toast** —— 主體現在有常駐的失敗狀態（照 /admin/payments，#788）
-        this.loadFailed.set(true);
+        // 安靜重讀失敗＝留著舊資料，不換成失敗頁；從沒讀成功過才算
+        if (!quiet || !this.loadedOnce()) this.loadFailed.set(true);
       },
     });
   }

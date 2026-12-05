@@ -12,8 +12,8 @@ const live = {
   refresh,
   refreshing,
   staleMinutes: signal(null),
-  track: (s) => s,
-} as LiveRefresh;
+  track: (s: unknown) => s,
+} as unknown as LiveRefresh;
 
 @Component({
   imports: [PullToRefreshDirective],

@@ -152,6 +152,7 @@
       "apps/web/src/app/shared/components/layout/global-search",
       "apps/web/src/app/shared/components/layout/shell-layout",
       "apps/web/src/app/shared/components/leave-form-dialog",
+      "apps/web/src/app/shared/components/live-refresh-button",
       "apps/web/src/app/shared/components/live-refresh-controls",
       "apps/web/src/app/shared/components/load-failed",
       "apps/web/src/app/shared/components/login-link-dialog",

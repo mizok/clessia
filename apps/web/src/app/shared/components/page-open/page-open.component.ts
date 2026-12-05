@@ -14,7 +14,7 @@ import { TextSwapDirective } from '@shared/directives/text-swap.directive';
  * 流場會動（A6），捲出畫面與 `prefers-reduced-motion` 由 flow-field 自己停。
  * 對比：橘面上只用 `band-ink(-muted)`，那兩個 token 的透明度地板見 styles.css。
  *
- * 具名插槽：`openBack`（返回連結，學生檔案起）、`openTitle`、`openSub`，其餘內容接在下面。
+ * 具名插槽：`openBack`（返回連結，學生檔案起）、`openTitle`、`openSub`、`openAction`（副行那列右端的動作），其餘內容接在下面。
  * ponytail: A6 的統計列（`stats`）等第一個需要的頁再加。
  *
  * **高度變化用滑的**（#1859，使用者 10-22「跳改成滑沒有問題」）：標題常是資料回來才換成兩行、
@@ -60,6 +60,12 @@ export class PageOpenComponent {
       'page-wrap relative ' +
       (this.compact() ? '' : 'py-6 ') +
       (this.compact() ? 'pt-8 pb-6' : 'wide:pt-12 wide:pb-10'),
+  );
+
+  protected readonly actionClass = computed(
+    () =>
+      'col-start-2 row-start-2 ml-3 self-center empty:hidden group-has-[>p:empty]/open:row-start-1 group-has-[>p:empty]/open:-my-2 ' +
+      (this.subLarge() ? 'mt-4' : 'mt-3'),
   );
 
   protected readonly subClass = computed(() =>

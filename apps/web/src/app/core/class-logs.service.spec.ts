@@ -35,7 +35,9 @@ describe('ClassLogsService', () => {
    */
   it('沒給參數就不帶 query', () => {
     service.list().subscribe();
-    const req = http.expectOne((r) => r.url.endsWith('/class-logs') && r.params.keys().length === 0);
+    const req = http.expectOne(
+      (r) => r.url.endsWith('/class-logs') && r.params.keys().length === 0,
+    );
     req.flush({ data: [], meta: { total: 0 } });
   });
 

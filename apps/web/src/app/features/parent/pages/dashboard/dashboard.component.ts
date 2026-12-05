@@ -18,6 +18,7 @@ import { catchError, forkJoin, map, of, type Observable } from 'rxjs';
 
 import { ChildScopeService } from '@core/child-scope.service';
 import { FamilyDueService, type TodayArrival } from '@core/family-due.service';
+import { LiveRefreshButtonComponent } from '@shared/components/live-refresh-button/live-refresh-button.component';
 import { LiveRefreshControlsComponent } from '@shared/components/live-refresh-controls/live-refresh-controls.component';
 import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { LIVE_REFRESH_PARENT_MS, liveRefresh, type LiveRefresh } from '@core/live-refresh';
@@ -105,6 +106,7 @@ const STALE_MS = 5 * 60_000;
   selector: 'app-dashboard',
   standalone: true,
   imports: [
+    LiveRefreshButtonComponent,
     LiveRefreshControlsComponent,
     PullToRefreshDirective,
     BackdropCloseDirective,
