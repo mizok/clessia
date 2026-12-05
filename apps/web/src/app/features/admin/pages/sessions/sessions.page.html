@@ -399,30 +399,21 @@
 
   <app-session-batch
     [active]="picking() && !sheetOpen()"
-    [action]="batchMode()"
     [selectedCount]="selectedIds().size"
-    (openSheet)="sheetOpen.set(true)"
-    (next)="openBatchForm()"
+    [showSelectAll]="mode() !== 'day'"
+    [allSelected]="batchAllSelected()"
+    [filterTotal]="batchFilterTotal()"
+    [listLimit]="batchListLimit()"
+    (openActions)="sheetOpen.set(true)"
+    (selectAll)="selectAllBatch()"
     (exitBatch)="cancelBatch()"
   />
 </div>
 
 <app-schedule-batch-sheet
   [open]="sheetOpen()"
-  [action]="batchMode()"
-  [(conditions)]="batchConditions"
-  [campusIds]="selectedCampusIds()"
-  [teachers]="activeTeachers()"
-  [classes]="classes()"
-  [timeOptions]="batchTimeOptions()"
-  [rows]="batchRows()"
-  [matchTotal]="batchMatchTotal()"
-  [loading]="batchLoading()"
-  [selectedIds]="selectedIds()"
+  [selectedCount]="selectedIds().size"
   (chooseAction)="chooseBatchAction($event)"
-  (toggleRow)="toggleBatchRow($event)"
-  (next)="openBatchForm()"
-  (exitBatch)="cancelBatch()"
   (closed)="onBatchSheetClosed()"
 />
 

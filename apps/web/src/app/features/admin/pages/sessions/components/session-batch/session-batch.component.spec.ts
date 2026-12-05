@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 
 import { SessionBatchComponent } from './session-batch.component';
 
-/** 批次處理的底部固定列（12-04）：在批次模式、面板收起時才浮出 */
+/** 批次處理的底部固定列（12-05）：在批次模式、面板收起時才浮出 */
 describe('SessionBatchComponent', () => {
   function setup(inputs: Record<string, unknown>) {
     const fixture = TestBed.createComponent(SessionBatchComponent);
@@ -19,36 +19,49 @@ describe('SessionBatchComponent', () => {
     expect(el.querySelector('[data-testid="batch-bar"]')).toBeNull();
   });
 
-  it('還沒選動作：只寫已勾幾堂，給「選要做的事」與「取消」，沒有下一步', () => {
-    const { text, buttons } = setup({ active: true, selectedCount: 2 });
+  it('日檢視：寫已勾幾堂，「取消」與〔要做什麼〕，沒有全勾；0 堂時要做什麼不能按', () => {
+    const { text, buttons, el, fixture } = setup({ active: true, selectedCount: 2 });
     expect(text()).toContain('已勾 2 堂');
-    expect(buttons()).toEqual(['取消', '選要做的事']);
-  });
-
-  it('選了動作：寫「停課 · 已勾 N 堂」，有看清單與下一步；0 堂時下一步不能按', () => {
-    const { text, buttons, el, fixture, c } = setup({
-      active: true,
-      action: 'cancel',
-      selectedCount: 5,
-    });
-    expect(text()).toContain('停課 · 已勾 5 堂');
-    expect(buttons()).toEqual(['取消', '看清單', '下一步']);
-    const next = vi.fn();
-    c.next.subscribe(next);
-    [...el.querySelectorAll('button')][2].click();
-    expect(next).toHaveBeenCalled();
-
+    expect(text()).not.toContain('篩選中');
+    expect(buttons()).toEqual(['取消', '要做什麼']);
     fixture.componentRef.setInput('selectedCount', 0);
     fixture.detectChanges();
-    expect([...el.querySelectorAll('button')][2].disabled).toBe(true);
+    expect([...el.querySelectorAll('button')][1].disabled).toBe(true);
   });
 
-  it('取消發 cancel、看清單發 openSheet', () => {
-    const { el, c } = setup({ active: true, action: 'time', selectedCount: 1 });
+  it('週與篩選結果：多一顆「全勾」，全勾了就不能再按', () => {
+    const { buttons, el, fixture, c } = setup({
+      active: true,
+      selectedCount: 0,
+      showSelectAll: true,
+    });
+    expect(buttons()).toEqual(['取消', '全勾', '要做什麼']);
+    const all = vi.fn();
+    c.selectAll.subscribe(all);
+    [...el.querySelectorAll('button')][1].click();
+    expect(all).toHaveBeenCalled();
+    fixture.componentRef.setInput('allSelected', true);
+    fixture.detectChanges();
+    expect([...el.querySelectorAll('button')][1].disabled).toBe(true);
+  });
+
+  it('篩選結果：寫「篩選中 M 堂」；清單只列前 500 時說要縮短日期', () => {
+    const { text } = setup({
+      active: true,
+      selectedCount: 3,
+      filterTotal: 820,
+      listLimit: 500,
+    });
+    expect(text()).toContain('已勾 3 堂 · 篩選中 820 堂');
+    expect(text()).toContain('只列前 500 堂，縮短日期再做');
+  });
+
+  it('取消發 exitBatch、要做什麼發 openActions', () => {
+    const { el, c } = setup({ active: true, selectedCount: 1 });
     const cancel = vi.fn();
     const open = vi.fn();
     c.exitBatch.subscribe(cancel);
-    c.openSheet.subscribe(open);
+    c.openActions.subscribe(open);
     const [b0, b1] = [...el.querySelectorAll('button')];
     b0.click();
     b1.click();

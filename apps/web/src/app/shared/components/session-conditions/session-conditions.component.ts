@@ -9,7 +9,7 @@ import type { Student } from '@core/students.service';
 import { ImeFilterInputComponent } from '@shared/components/ime-filter-input/ime-filter-input.component';
 import { SESSION_STATUS_OPTIONS } from '@shared/utils/session-status';
 
-/** 課堂條件（課表頁的「篩選」與「批次處理」共用，12-04 擁有者） */
+/** 課堂條件（課表頁「篩選」對話框的欄位，12-04 擁有者） */
 export interface SessionConditions {
   /** `yyyy-MM-dd` */
   readonly from: string | null;
@@ -19,12 +19,9 @@ export interface SessionConditions {
   readonly courseIds: readonly string[];
   readonly studentIds: readonly string[];
   readonly statuses: readonly string[];
-  /** `HH:mm–HH:mm` */
-  readonly times: readonly string[];
 }
 
-export type SessionConditionField =
-  'date' | 'teacher' | 'class' | 'course' | 'student' | 'status' | 'time';
+export type SessionConditionField = 'date' | 'teacher' | 'class' | 'course' | 'student' | 'status';
 
 export interface SessionConditionClass {
   readonly id: string;
@@ -44,7 +41,6 @@ export const EMPTY_CONDITIONS: SessionConditions = {
   courseIds: [],
   studentIds: [],
   statuses: [],
-  times: [],
 };
 
 const GRADE: Record<string, string> = {
@@ -83,12 +79,6 @@ export class SessionConditionsComponent {
   readonly classes = input<readonly SessionConditionClass[]>([]);
   readonly courses = input<readonly Course[]>([]);
   readonly students = input<readonly Student[]>([]);
-  readonly timeOptions = input<readonly string[]>([]);
-  /**
-   * 下拉面板掛在哪。放在原生 `<dialog>`（top layer）裡時要掛在那個 dialog 上，
-   * 掛 body 會被 dialog 蓋住、點了看不到
-   */
-  readonly appendTo = input<HTMLElement | 'body'>('body');
   /** 老師選項最前面放「未指派」 */
   readonly unassignedOption = input(false);
   readonly value = model.required<SessionConditions>();
@@ -128,8 +118,6 @@ export class SessionConditionsComponent {
   /** PrimeNG 的 `[options]` 收可變陣列（TS4104） */
   protected readonly studentOptions = computed(() => [...this.students()]);
 
-  protected readonly timeOptionList = computed(() => this.timeOptions().map((t) => ({ t })));
-
   protected readonly dateRange = computed(() => {
     const { from, to } = this.value();
     return from ? [parseISO(from), ...(to ? [parseISO(to)] : [])] : null;
@@ -154,13 +142,16 @@ export class SessionConditionsComponent {
     }));
   }
 
-  /** 區間只選了起日時，迄日先等於起日（一天） */
+  /**
+   * 區間只選了起日時迄日留空（套用時才當一天）。⚠️ 不能先把迄日補成起日：這個值會回寫給日曆，
+   * 日曆看到完整區間，第二下就變成「重新開始一段」，永遠選不出跨日（12-05 實機抓到）
+   */
   protected setRange(range: (Date | null)[] | null): void {
     const [a, b] = range ?? [];
     this.value.update((cur) => ({
       ...cur,
       from: a ? format(a, 'yyyy-MM-dd') : null,
-      to: b ? format(b, 'yyyy-MM-dd') : a ? format(a, 'yyyy-MM-dd') : null,
+      to: a && b ? format(b, 'yyyy-MM-dd') : null,
     }));
   }
 

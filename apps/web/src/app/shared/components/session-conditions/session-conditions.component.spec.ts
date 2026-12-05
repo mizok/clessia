@@ -1,6 +1,7 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
+import { DatePicker } from 'primeng/datepicker';
 import { MultiSelect } from 'primeng/multiselect';
 import type { Course } from '@core/courses.service';
 import type { Staff } from '@core/staff.service';
@@ -21,12 +22,11 @@ import {
     [classes]="classes"
     [courses]="courses"
     [students]="students"
-    [timeOptions]="['17:00–18:30', '19:00–20:30']"
     [(value)]="value"
   />`,
 })
 class HostComponent {
-  readonly fields = signal<SessionConditionField[]>(['date', 'teacher', 'class', 'time']);
+  readonly fields = signal<SessionConditionField[]>(['date', 'teacher', 'class']);
   readonly value = signal<SessionConditions>(EMPTY_CONDITIONS);
   readonly teachers = [
     { id: 't1', displayName: '林老師', campusIds: ['ca'], subjectIds: ['m'] },
@@ -84,14 +84,14 @@ describe('SessionConditionsComponent', () => {
   );
 
   it('fields 決定出現哪幾欄、照順序', () => {
-    const { el } = setup(['time', 'class']);
+    const { el } = setup(['class', 'date']);
     expect(
       [...el.querySelectorAll('[data-field]')].map((f) => f.getAttribute('data-field')),
-    ).toEqual(['time', 'class']);
+    ).toEqual(['class', 'date']);
   });
 
   // 12-04 主訴：一打開就彈鍵盤。老師／班級／時段／課程沒有搜尋框，直接勾
-  it.each(['teacher', 'class', 'time'])('打開「%s」下拉：面板裡沒有任何文字輸入框', async (f) => {
+  it.each(['teacher', 'class'])('打開「%s」下拉：面板裡沒有任何文字輸入框', async (f) => {
     const { open } = setup();
     const panel = await open(f);
     expect(panel).not.toBeNull();
@@ -124,12 +124,18 @@ describe('SessionConditionsComponent', () => {
     expect(host.value().teacherIds).toEqual(['t1']);
   });
 
-  it('時段選項照 timeOptions', () => {
-    const { ms } = setup();
-    expect((ms('time').options as { t: string }[]).map((o) => o.t)).toEqual([
-      '17:00–18:30',
-      '19:00–20:30',
-    ]);
+  // 12-05 實機：先把迄日補成起日的話，日曆收到完整區間，第二下變成重新開始 —— 選不出跨日
+  it('日期區間：只點了起日時迄日留空（日曆還在等第二下），點了迄日才寫回', () => {
+    const { fixture, host } = setup(['date']);
+    const dp = fixture.debugElement.query(By.directive(DatePicker)).componentInstance as DatePicker;
+    const change = (v: unknown) =>
+      (dp as unknown as { onModelChange: (v: unknown) => void }).onModelChange(v);
+    change([new Date(2026, 11, 1), null]);
+    fixture.detectChanges();
+    expect(host.value()).toMatchObject({ from: '2026-12-01', to: null });
+    change([new Date(2026, 11, 1), new Date(2026, 11, 20)]);
+    fixture.detectChanges();
+    expect(host.value()).toMatchObject({ from: '2026-12-01', to: '2026-12-20' });
   });
 
   it('選了課程：班級只剩那門課的、不屬於它的已選班級拿掉', () => {

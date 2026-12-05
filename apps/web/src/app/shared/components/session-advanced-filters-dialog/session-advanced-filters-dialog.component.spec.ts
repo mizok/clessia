@@ -22,12 +22,15 @@ describe('SessionAdvancedFiltersDialogComponent', () => {
     value: { ...EMPTY_CONDITIONS, teacherIds: ['t1'], statuses: ['scheduled'] },
   };
 
-  function setup() {
+  function setup(value: Partial<SessionAdvancedFiltersDialogData['value']> = {}) {
     close.mockClear();
     TestBed.configureTestingModule({
       imports: [SessionAdvancedFiltersDialogComponent],
       providers: [
-        { provide: DynamicDialogConfig, useValue: { data } },
+        {
+          provide: DynamicDialogConfig,
+          useValue: { data: { ...data, value: { ...data.value, ...value } } },
+        },
         { provide: DynamicDialogRef, useValue: { close } },
       ],
     });
@@ -46,18 +49,21 @@ describe('SessionAdvancedFiltersDialogComponent', () => {
     expect(el.textContent).not.toContain('目前範圍');
   });
 
-  it('欄位依序：班級、老師、課程、學生、課堂狀態（分校在頂欄）', () => {
+  it('欄位依序：日期區間在最上面，再來班級、老師、課程、學生、課堂狀態（分校在頂欄）', () => {
     const { el } = setup();
     const fields = [...el.querySelectorAll('[data-field]')].map((f) =>
       f.getAttribute('data-field'),
     );
-    expect(fields).toEqual(['class', 'teacher', 'course', 'student', 'status']);
+    expect(fields).toEqual(['date', 'class', 'teacher', 'course', 'student', 'status']);
+    expect(el.querySelector('[data-field="date"]')!.textContent).toContain('不選照日／週看');
   });
 
   it('套用：帶回目前的條件', () => {
     const { el } = setup();
     click(el, '套用');
     expect(close).toHaveBeenCalledWith({
+      from: null,
+      to: null,
       courseIds: [],
       classIds: [],
       studentIds: [],
@@ -71,12 +77,22 @@ describe('SessionAdvancedFiltersDialogComponent', () => {
     click(el, '清除全部');
     click(el, '套用');
     expect(close).toHaveBeenCalledWith({
+      from: null,
+      to: null,
       courseIds: [],
       classIds: [],
       studentIds: [],
       teacherIds: [],
       statuses: ['scheduled', 'completed', 'cancelled'],
     });
+  });
+
+  it('有日期區間：套用帶回；只選了起日，迄日＝起日（一天）', () => {
+    const { el } = setup({ from: '2026-12-01', to: null });
+    click(el, '套用');
+    expect(close).toHaveBeenCalledWith(
+      expect.objectContaining({ from: '2026-12-01', to: '2026-12-01' }),
+    );
   });
 
   it('✕ 關窗不帶結果', () => {

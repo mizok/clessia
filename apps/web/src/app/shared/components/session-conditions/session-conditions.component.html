@@ -13,12 +13,14 @@
             inputStyleClass="h-11 w-full"
             styleClass="w-full"
             [showIcon]="true"
-            [appendTo]="appendTo()"
+            [appendTo]="'body'"
             [firstDayOfWeek]="1"
             [numberOfMonths]="1"
             [readonlyInput]="true"
+            [showClear]="true"
             ariaLabelledBy="session-conditions-date"
           />
+          <span class="text-sm text-zinc-600">選了就列出這段日期的課；不選照日／週看。</span>
         </div>
       }
       @case ('teacher') {
@@ -35,7 +37,7 @@
             selectedItemsLabel="{0} 位老師"
             [filter]="false"
             [showClear]="true"
-            [appendTo]="appendTo()"
+            [appendTo]="'body'"
             [ngModel]="value().teacherIds"
             (ngModelChange)="set('teacherIds', $event)"
             styleClass="w-full"
@@ -56,7 +58,7 @@
             selectedItemsLabel="{0} 個班級"
             [filter]="false"
             [showClear]="true"
-            [appendTo]="appendTo()"
+            [appendTo]="'body'"
             [ngModel]="value().classIds"
             (ngModelChange)="set('classIds', $event)"
             styleClass="w-full"
@@ -77,31 +79,9 @@
             selectedItemsLabel="{0} 個課程"
             [filter]="false"
             [showClear]="true"
-            [appendTo]="appendTo()"
+            [appendTo]="'body'"
             [ngModel]="value().courseIds"
             (ngModelChange)="setCourses($event)"
-            styleClass="w-full"
-          />
-        </div>
-      }
-      @case ('time') {
-        <div class="flex flex-col gap-1" data-field="time">
-          <label for="session-conditions-time" class="text-sm font-semibold text-zinc-700"
-            >時段</label
-          >
-          <p-multiselect
-            inputId="session-conditions-time"
-            [options]="timeOptionList()"
-            optionLabel="t"
-            optionValue="t"
-            placeholder="全部時段"
-            selectedItemsLabel="{0} 個時段"
-            emptyMessage="這段日期沒有課"
-            [filter]="false"
-            [showClear]="true"
-            [appendTo]="appendTo()"
-            [ngModel]="value().times"
-            (ngModelChange)="set('times', $event)"
             styleClass="w-full"
           />
         </div>
@@ -124,7 +104,7 @@
             filterBy="name,school.name"
             [resetFilterOnHide]="true"
             [showClear]="true"
-            [appendTo]="appendTo()"
+            [appendTo]="'body'"
             [ngModel]="value().studentIds"
             (ngModelChange)="set('studentIds', $event)"
             styleClass="w-full"
@@ -161,7 +141,7 @@
             selectedItemsLabel="{0} 種狀態"
             [filter]="false"
             [showClear]="true"
-            [appendTo]="appendTo()"
+            [appendTo]="'body'"
             [ngModel]="value().statuses"
             (ngModelChange)="set('statuses', $event)"
             styleClass="w-full"

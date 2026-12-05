@@ -370,32 +370,25 @@ describe('SessionsPage', () => {
     expect((component as unknown as { mode: () => string }).mode()).toBe('day');
   });
 
-  it('換天：只查那一天；勾選留著（#1174 G3：快速選取勾的是跨天的）', () => {
-    const c = component as unknown as {
-      setDay: (d: Date) => void;
-      selectedIds: { set: (v: Set<string>) => void; (): Set<string> };
-    };
-    c.selectedIds.set(new Set(['s1']));
+  // 換天會離開批次模式（12-05），見「批次處理」那組
+  it('換天：只查那一天', () => {
+    const c = component as unknown as { setDay: (d: Date) => void };
     c.setDay(new Date(2026, 9, 6));
-    expect(c.selectedIds().size).toBe(1);
     expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ from: '2026-10-06', to: '2026-10-06' }),
     );
   });
 
-  it('週視圖：查週一到週日、勾選留著；上下週留在週視圖；點一天切回那天的日視圖', () => {
+  it('週視圖：查週一到週日；上下週留在週視圖；點一天切回那天的日視圖', () => {
     const c = component as unknown as {
       setDay: (d: Date) => void;
       setView: (v: 'day' | 'week') => void;
       shiftWeek: (n: number) => void;
       mode: () => string;
-      selectedIds: { set: (v: Set<string>) => void; (): Set<string> };
     };
     c.setDay(new Date(2026, 9, 7)); // 週三
-    c.selectedIds.set(new Set(['s1']));
     c.setView('week');
     expect(c.mode()).toBe('week');
-    expect(c.selectedIds().size).toBe(1);
     expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ from: '2026-10-05', to: '2026-10-11' }),
     );
@@ -454,7 +447,7 @@ describe('SessionsPage', () => {
     expect(c.contentMotion()).toBe(before);
   });
 
-  describe('批次處理（12-04 擁有者：從目的開始）', () => {
+  describe('批次處理（12-05 擁有者：勾課就在眼前的清單上）', () => {
     const ses = (id: string, over: Partial<Session> = {}) =>
       ({
         id,
@@ -475,25 +468,18 @@ describe('SessionsPage', () => {
     type C = {
       picking: () => boolean;
       sheetOpen: () => boolean;
-      batchMode: () => string | null;
-      batchConditions: {
-        (): { from: string | null; to: string | null; times: readonly string[] };
-        set: (v: unknown) => void;
-        update: (fn: (v: Record<string, unknown>) => Record<string, unknown>) => void;
-      };
-      batchRows: () => { session: Session; manual: boolean }[];
-      batchMatchTotal: () => number | null;
-      batchTimeOptions: () => string[];
+      mode: { set: (v: 'day' | 'week' | 'results') => void };
       selectedIds: () => Set<string>;
       sessions: { set: (v: Session[]) => void };
+      totalSessions: { set: (v: number) => void };
       startBatch: () => void;
-      chooseBatchAction: (m: string | null) => void;
+      selectAllBatch: () => void;
+      chooseBatchAction: (m: string) => void;
       toggleSelect: (r: { id: string; shiftKey: boolean }) => void;
-      toggleBatchRow: (id: string) => void;
       onLongPress: (id: string) => void;
       onBatchSheetClosed: () => void;
       cancelBatch: () => void;
-      openBatchForm: () => void;
+      step: (dir: 1 | -1) => void;
       dialogService: { open: (...args: unknown[]) => unknown };
       messageService: { add: (...args: unknown[]) => void };
     };
@@ -504,12 +490,17 @@ describe('SessionsPage', () => {
       await fixture.whenStable();
       fixture.detectChanges();
     };
-    const listOnce = (data: Session[], total = data.length) =>
-      sessionsServiceMock.list.mockReturnValueOnce(
-        of({ data, meta: { total, page: 1, pageSize: 500, totalPages: 1 } }),
-      );
+    const bar = () => el().querySelector('[data-testid="batch-bar"]');
+    const barText = () => bar()?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    const barButtons = () => [...(bar()?.querySelectorAll('button') ?? [])];
+    const barButton = (label: string) => barButtons().find((b) => b.textContent!.trim() === label);
+    const three = () => [
+      ses('a', { startTime: '09:00', endTime: '10:00' }),
+      ses('b', { startTime: '10:00', endTime: '11:00' }),
+      ses('c', { startTime: '13:00', endTime: '14:00' }),
+    ];
 
-    // jsdom 沒有 <dialog> 的 modal 行為：只補開關狀態與 close 事件（批次面板是原生 dialog）
+    // jsdom 沒有 <dialog> 的 modal 行為：只補開關狀態與 close 事件（要做什麼面板是原生 dialog）
     const proto = HTMLDialogElement.prototype;
     const original = { showModal: proto.showModal, close: proto.close };
     beforeEach(async () => {
@@ -526,151 +517,121 @@ describe('SessionsPage', () => {
     });
     afterEach(() => Object.assign(proto, original));
 
-    it('工具列「批次處理」：進批次模式、開面板在選動作，日期預設＝目前看的那天；還沒選動作不查', async () => {
+    it('日檢視按「批次處理」：眼前每堂都勾起、底部列浮出（沒有全勾），不另外查課、不開面板', async () => {
+      c().sessions.set(three());
+      await flush();
       const btn = el().querySelector<HTMLButtonElement>('[data-testid="toolbar-batch"]')!;
       expect(btn.textContent!.trim()).toBe('批次處理');
       btn.click();
       await flush();
       expect(c().picking()).toBe(true);
-      expect(c().sheetOpen()).toBe(true);
-      expect(c().batchMode()).toBeNull();
-      expect(c().batchConditions()).toMatchObject({ from: '2026-04-15', to: '2026-04-15' });
-      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
-      // 進了批次模式，那顆寫已勾幾堂
-      expect(btn.textContent!.trim()).toBe('已勾 0 堂');
-    });
-
-    it('選「停課」：照條件查只算正常的課，符合的全部預設勾起', async () => {
-      c().startBatch();
-      listOnce([ses('a'), ses('b', { startTime: '19:00', endTime: '20:00' })]);
-      c().chooseBatchAction('cancel');
-      await flush();
-      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          from: '2026-04-15',
-          to: '2026-04-15',
-          statuses: ['scheduled'],
-          page: 1,
-          pageSize: 500,
-        }),
-      );
-      expect(c().batchMatchTotal()).toBe(2);
-      expect(
-        c()
-          .batchRows()
-          .map((r) => r.session.id),
-      ).toEqual(['a', 'b']);
-      expect([...c().selectedIds()]).toEqual(['a', 'b']);
-      expect(c().batchTimeOptions()).toEqual(['17:00–18:00', '19:00–20:00']);
-    });
-
-    it('「指派老師」只查還沒有老師的；「恢復上課」只查停課的', async () => {
-      c().startBatch();
-      listOnce([]);
-      c().chooseBatchAction('assign');
-      await flush();
-      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ statuses: ['scheduled'], assignmentStatus: 'unassigned' }),
-      );
-      listOnce([]);
-      c().chooseBatchAction('uncancel');
-      await flush();
-      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ statuses: ['cancelled'], assignmentStatus: undefined }),
-      );
-    });
-
-    it('時段條件在前端篩、不重查：清單與勾選只剩那個時段', async () => {
-      c().startBatch();
-      listOnce([ses('a'), ses('b', { startTime: '19:00', endTime: '20:00' })]);
-      c().chooseBatchAction('cancel');
-      await flush();
-      const calls = sessionsServiceMock.list.mock.calls.length;
-      c().batchConditions.update((v) => ({ ...v, times: ['19:00–20:00'] }));
-      await flush();
-      expect(sessionsServiceMock.list.mock.calls.length).toBe(calls);
-      expect(
-        c()
-          .batchRows()
-          .map((r) => r.session.id),
-      ).toEqual(['b']);
-      expect([...c().selectedIds()]).toEqual(['b']);
-      expect(c().batchMatchTotal()).toBe(1);
-    });
-
-    it('清單取消一堂 → 已勾少一堂；課表上勾一堂不在條件裡的 → 排在清單最上面、標課表上勾的', async () => {
-      c().sessions.set([ses('a'), ses('x', { teacherId: 't2' })]);
-      c().startBatch();
-      listOnce([ses('a')]);
-      c().chooseBatchAction('cancel');
-      await flush();
-      c().toggleBatchRow('a');
-      expect(c().selectedIds().size).toBe(0);
-      c().toggleSelect({ id: 'x', shiftKey: false });
-      await flush();
-      expect(
-        c()
-          .batchRows()
-          .map((r) => [r.session.id, r.manual]),
-      ).toEqual([
-        ['x', true],
-        ['a', false],
-      ]);
-      expect([...c().selectedIds()]).toEqual(['x']);
-    });
-
-    it('改條件後，課表上手勾的那堂仍勾著（新的符合也全勾）', async () => {
-      c().sessions.set([ses('a'), ses('x', { teacherId: 't2' })]);
-      c().startBatch();
-      listOnce([ses('a')]);
-      c().chooseBatchAction('cancel');
-      await flush();
-      c().toggleSelect({ id: 'x', shiftKey: false });
-      await flush();
-      listOnce([ses('b', { sessionDate: '2026-04-16' })]);
-      c().batchConditions.update((v) => ({ ...v, from: '2026-04-16', to: '2026-04-16' }));
-      await flush();
-      expect([...c().selectedIds()].sort()).toEqual(['b', 'x']);
-      expect(
-        c()
-          .batchRows()
-          .map((r) => [r.session.id, r.manual]),
-      ).toEqual([
-        ['x', true],
-        ['b', false],
-      ]);
-    });
-
-    it('超過 500 堂：再拿第二頁，全部勾著；下一步帶全部的 id（不只畫出來的 500）', async () => {
-      const page1 = Array.from({ length: 500 }, (_, i) => ses(`p${i}`));
-      const page2 = Array.from({ length: 200 }, (_, i) => ses(`q${i}`));
-      c().startBatch();
-      listOnce(page1, 700);
-      listOnce(page2, 700);
-      c().chooseBatchAction('cancel');
-      await flush();
-      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ page: 2, pageSize: 500 }),
-      );
-      expect(c().batchMatchTotal()).toBe(700);
-      expect(c().selectedIds().size).toBe(700);
-
-      const open = vi.spyOn(c().dialogService, 'open').mockReturnValue({ onClose: of(undefined) });
-      c().openBatchForm();
-      const data = (open.mock.lastCall![1] as { data: { sessionIds: string[]; mode: string } })
-        .data;
-      expect(data.mode).toBe('cancel');
-      expect(data.sessionIds).toHaveLength(700);
       expect(c().sheetOpen()).toBe(false);
+      expect([...c().selectedIds()].sort()).toEqual(['a', 'b', 'c']);
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+      expect(btn.textContent!.trim()).toBe('已勾 3 堂');
+      expect(barText()).toContain('已勾 3 堂');
+      expect(barButtons().map((b) => b.textContent!.trim())).toEqual(['取消', '要做什麼']);
     });
 
-    it('超過 1000 堂（批次上限）：不拿第二頁，符合數照實寫', async () => {
-      c().startBatch();
-      listOnce([ses('a')], 1200);
-      c().chooseBatchAction('cancel');
+    it('週檢視：預設不勾，底部列有「全勾」；按了全勾就全部勾起、那顆不能再按', async () => {
+      c().mode.set('week');
+      c().sessions.set(three());
       await flush();
-      expect(sessionsServiceMock.list).toHaveBeenCalledTimes(1);
-      expect(c().batchMatchTotal()).toBe(1200);
+      c().startBatch();
+      await flush();
+      expect(c().selectedIds().size).toBe(0);
+      expect(barButtons().map((b) => b.textContent!.trim())).toEqual(['取消', '全勾', '要做什麼']);
+      expect(barButton('要做什麼')!.disabled).toBe(true);
+      barButton('全勾')!.click();
+      await flush();
+      expect([...c().selectedIds()].sort()).toEqual(['a', 'b', 'c']);
+      expect(barButton('全勾')!.disabled).toBe(true);
+      expect(barButton('要做什麼')!.disabled).toBe(false);
+    });
+
+    it('篩選結果：預設不勾、有全勾；底部列寫「篩選中 M 堂」，清單沒列完時請他縮短日期', async () => {
+      c().mode.set('results');
+      c().sessions.set(three());
+      c().totalSessions.set(3);
+      await flush();
+      c().startBatch();
+      await flush();
+      expect(c().selectedIds().size).toBe(0);
+      expect(barText()).toContain('已勾 0 堂 · 篩選中 3 堂');
+      expect(barText()).not.toContain('縮短日期');
+      c().totalSessions.set(820);
+      await flush();
+      expect(barText()).toContain('篩選中 820 堂');
+      expect(barText()).toContain('只列前 500 堂，縮短日期再做');
+    });
+
+    it('〔要做什麼〕開面板只選動作；選「停課」→ 開表單，帶勾著的這幾堂', async () => {
+      c().sessions.set(three());
+      await flush();
+      c().startBatch();
+      c().toggleSelect({ id: 'b', shiftKey: false });
+      await flush();
+      barButton('要做什麼')!.click();
+      await flush();
+      expect(c().sheetOpen()).toBe(true);
+      expect(bar()).toBeNull();
+      const open = vi.spyOn(c().dialogService, 'open').mockReturnValue({ onClose: of(undefined) });
+      c().chooseBatchAction('cancel');
+      expect(c().sheetOpen()).toBe(false);
+      const data = (
+        open.mock.lastCall![1] as {
+          data: { sessionIds: string[]; sessions: Session[]; mode: string };
+        }
+      ).data;
+      expect(data.mode).toBe('cancel');
+      expect([...data.sessionIds].sort()).toEqual(['a', 'c']);
+      expect(data.sessions.map((s) => s.id).sort()).toEqual(['a', 'c']);
+    });
+
+    it('表單「上一步」回到要做什麼；送出成功離開批次模式、toast 寫略過原因', async () => {
+      c().sessions.set(three());
+      await flush();
+      c().startBatch();
+      const open = vi.spyOn(c().dialogService, 'open');
+      open.mockReturnValueOnce({ onClose: of({ action: 'back' }) });
+      c().chooseBatchAction('cancel');
+      expect(c().sheetOpen()).toBe(true);
+      expect(c().picking()).toBe(true);
+
+      const add = vi.spyOn(c().messageService, 'add');
+      open.mockReturnValueOnce({
+        onClose: of({ action: 'applied', mode: 'cancel', updated: 3, skipped: 2 }),
+      });
+      c().chooseBatchAction('cancel');
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: '已停課 3 堂，略過 2 堂（已停課的課堂無法重複操作）' }),
+      );
+      expect(c().picking()).toBe(false);
+      expect(c().selectedIds().size).toBe(0);
+    });
+
+    it('收起面板留在批次模式；面板不再有條件或清單（不另外查課）', async () => {
+      c().sessions.set(three());
+      await flush();
+      c().startBatch();
+      await flush();
+      barButton('要做什麼')!.click();
+      await flush();
+      const sheet = el().querySelector('app-schedule-batch-sheet')!;
+      expect(sheet.querySelector('[data-field]')).toBeNull();
+      expect(sheet.querySelector('input[type="checkbox"]')).toBeNull();
+      c().onBatchSheetClosed();
+      await flush();
+      expect(c().picking()).toBe(true);
+      expect(bar()).not.toBeNull();
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+    });
+
+    it('不在批次模式點一堂的勾選框：進批次、只勾那一堂', () => {
+      c().sessions.set(three());
+      c().toggleSelect({ id: 'b', shiftKey: false });
+      expect(c().picking()).toBe(true);
+      expect([...c().selectedIds()]).toEqual(['b']);
     });
 
     it('Shift 勾仍然把中間的一起勾起來', () => {
@@ -686,30 +647,29 @@ describe('SessionsPage', () => {
     });
 
     // 12-04 計畫席：長按是新手勢，回饋不能只靠震動
-    it('手機長按一堂：進批次模式（不開面板），列上出現勾選框、底部列升起', async () => {
-      c().sessions.set([ses('a')]);
+    it('手機長按一堂：進批次、只勾那堂（不開面板），列上出現勾選框、底部列升起', async () => {
+      c().sessions.set(three());
       await flush();
       const mobileLabels = () =>
         Array.from(
           el().querySelectorAll('.wide\\:hidden app-schedule-list input[type="checkbox"]'),
         ).map((i) => i.closest('label')!);
       expect(mobileLabels().every((l) => l.classList.contains('hidden'))).toBe(true);
-      expect(el().querySelector('[data-testid="batch-bar"]')).toBeNull();
+      expect(bar()).toBeNull();
 
-      c().onLongPress('a');
+      c().onLongPress('b');
       await flush();
       expect(c().picking()).toBe(true);
       expect(c().sheetOpen()).toBe(false);
-      expect([...c().selectedIds()]).toEqual(['a']);
+      expect([...c().selectedIds()]).toEqual(['b']);
       expect(mobileLabels().length).toBeGreaterThan(0);
       expect(mobileLabels().every((l) => !l.classList.contains('hidden'))).toBe(true);
-      const bar = el().querySelector('[data-testid="batch-bar"]')!;
-      expect(bar.textContent!.replace(/\s+/g, ' ')).toContain('已勾 1 堂');
-      expect(bar.textContent).toContain('選要做的事');
+      expect(barText()).toContain('已勾 1 堂');
+      expect(barText()).toContain('要做什麼');
     });
 
     it('長按已勾的那堂：仍勾著（長按＝進批次，不是切換）', async () => {
-      c().sessions.set([ses('a')]);
+      c().sessions.set(three());
       c().onLongPress('a');
       c().onLongPress('a');
       await flush();
@@ -717,49 +677,26 @@ describe('SessionsPage', () => {
       expect(c().picking()).toBe(true);
     });
 
+    it('清單一換（換天）就離開批次：不帶著看不見的勾', async () => {
+      c().sessions.set(three());
+      await flush();
+      c().startBatch();
+      expect(c().selectedIds().size).toBe(3);
+      c().step(1);
+      await flush();
+      expect(c().picking()).toBe(false);
+      expect(c().selectedIds().size).toBe(0);
+    });
+
     it('取消：勾選清空、離開批次模式、底部列收掉', async () => {
-      c().sessions.set([ses('a')]);
+      c().sessions.set(three());
       c().toggleSelect({ id: 'a', shiftKey: false });
       await flush();
       c().cancelBatch();
       await flush();
       expect(c().picking()).toBe(false);
       expect(c().selectedIds().size).toBe(0);
-      expect(el().querySelector('[data-testid="batch-bar"]')).toBeNull();
-    });
-
-    it('收起面板：還沒選動作也沒勾課＝離開批次；選了動作就留在批次模式', () => {
-      c().startBatch();
-      c().onBatchSheetClosed();
-      expect(c().picking()).toBe(false);
-      c().startBatch();
-      c().chooseBatchAction('time');
-      c().onBatchSheetClosed();
-      expect(c().picking()).toBe(true);
-      expect(c().sheetOpen()).toBe(false);
-    });
-
-    it('表單「上一步」回到面板；送出成功離開批次模式、toast 寫略過原因', async () => {
-      c().startBatch();
-      listOnce([ses('a')]);
-      c().chooseBatchAction('cancel');
-      await flush();
-      const open = vi.spyOn(c().dialogService, 'open');
-      open.mockReturnValueOnce({ onClose: of({ action: 'back' }) });
-      c().openBatchForm();
-      expect(c().sheetOpen()).toBe(true);
-      expect(c().picking()).toBe(true);
-
-      const add = vi.spyOn(c().messageService, 'add');
-      open.mockReturnValueOnce({
-        onClose: of({ action: 'applied', mode: 'cancel', updated: 3, skipped: 2 }),
-      });
-      c().openBatchForm();
-      expect(add).toHaveBeenCalledWith(
-        expect.objectContaining({ detail: '已停課 3 堂，略過 2 堂（已停課的課堂無法重複操作）' }),
-      );
-      expect(c().picking()).toBe(false);
-      expect(c().selectedIds().size).toBe(0);
+      expect(bar()).toBeNull();
     });
   });
 
@@ -990,6 +927,8 @@ describe('SessionsPage', () => {
           teacherIds: ['teacher-1'],
           studentIds: ['student-1'],
           statuses: ['completed'],
+          from: null,
+          to: null,
         }),
       });
     enrollmentsServiceMock.list.mockReturnValueOnce(
@@ -1045,6 +984,45 @@ describe('SessionsPage', () => {
     expect(sessionsServiceMock.list).not.toHaveBeenCalledWith(
       expect.objectContaining({ statuses: ['cancelled'] }),
     );
+  });
+
+  // 12-05 擁有者：篩選對話框最上面的日期區間 —— 選了看跨日的篩選結果，清掉回原本的日／週
+  it('篩選選了日期區間：進篩選結果、查那段日期；再開篩選帶著區間，清掉就回週檢視', async () => {
+    const c = component as unknown as {
+      mode: (() => string) & { set: (v: 'day' | 'week' | 'results') => void };
+      setView: (v: 'day' | 'week') => void;
+      openAdvancedFiltersDialog: () => void;
+      dialogService: { open: (...args: unknown[]) => unknown };
+    };
+    const base = { courseIds: [], classIds: [], teacherIds: [], studentIds: [], statuses: [] };
+    c.setView('week');
+    // 日／週不帶區間
+    const open = vi.spyOn(c.dialogService, 'open').mockReturnValueOnce({
+      onClose: of({ ...base, from: '2026-12-01', to: '2026-12-31' }),
+    });
+    c.openAdvancedFiltersDialog();
+    expect(open).toHaveBeenLastCalledWith(
+      SessionAdvancedFiltersDialogComponent,
+      expect.objectContaining({
+        data: expect.objectContaining({ value: expect.objectContaining({ from: null, to: null }) }),
+      }),
+    );
+    expect(c.mode()).toBe('results');
+    expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ from: '2026-12-01', to: '2026-12-31' }),
+    );
+
+    open.mockReturnValueOnce({ onClose: of({ ...base, from: null, to: null }) });
+    c.openAdvancedFiltersDialog();
+    expect(open).toHaveBeenLastCalledWith(
+      SessionAdvancedFiltersDialogComponent,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          value: expect.objectContaining({ from: '2026-12-01', to: '2026-12-31' }),
+        }),
+      }),
+    );
+    expect(c.mode()).toBe('week');
   });
 
   it('treats empty status selection as all statuses', () => {

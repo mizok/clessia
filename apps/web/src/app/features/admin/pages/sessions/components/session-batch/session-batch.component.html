@@ -14,15 +14,23 @@
         role="region"
         aria-label="批次處理"
       >
-        <p
-          class="m-0 text-md font-semibold text-zinc-900 tabular-nums wide:text-white"
-          aria-live="polite"
-        >
-          @if (actionLabel(); as label) {
-            {{ label }} ·
+        <div class="flex flex-col">
+          <p
+            class="m-0 text-md font-semibold text-zinc-900 tabular-nums wide:text-white"
+            aria-live="polite"
+            data-testid="batch-count"
+          >
+            已勾 <b class="text-xl">{{ selectedCount() }}</b> 堂
+            @if (filterTotal() !== null) {
+              · 篩選中 {{ filterTotal() }} 堂
+            }
+          </p>
+          @if (listLimit(); as limit) {
+            <p class="m-0 text-sm text-zinc-700 wide:text-zinc-300" data-testid="batch-limit">
+              只列前 {{ limit }} 堂，縮短日期再做
+            </p>
           }
-          已勾 <b class="text-xl">{{ selectedCount() }}</b> 堂
-        </p>
+        </div>
         <div class="ml-auto flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -31,23 +39,24 @@
           >
             取消
           </button>
-          <button
-            type="button"
-            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-zinc-400 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-900 wide:h-9 wide:border-[rgb(255_255_255/14%)] wide:bg-transparent wide:text-white wide:hover:border-white"
-            (click)="openSheet.emit()"
-          >
-            {{ action() ? '看清單' : '選要做的事' }}
-          </button>
-          @if (action()) {
+          @if (showSelectAll()) {
             <button
               type="button"
-              class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 hover:bg-accent-vivid-2 disabled:cursor-default disabled:opacity-50 wide:h-9"
-              [disabled]="!selectedCount()"
-              (click)="next.emit()"
+              class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-zinc-400 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-900 disabled:cursor-default disabled:opacity-50 wide:h-9 wide:border-[rgb(255_255_255/14%)] wide:bg-transparent wide:text-white wide:hover:border-white"
+              [disabled]="allSelected()"
+              (click)="selectAll.emit()"
             >
-              下一步
+              全勾
             </button>
           }
+          <button
+            type="button"
+            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 hover:bg-accent-vivid-2 disabled:cursor-default disabled:opacity-50 wide:h-9"
+            [disabled]="!selectedCount()"
+            (click)="openActions.emit()"
+          >
+            要做什麼
+          </button>
         </div>
       </div>
     </div>

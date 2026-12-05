@@ -33,7 +33,7 @@ import {
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { CampusContextService } from '@core/campus-context.service';
 import { CampusScopeNoteComponent } from '@shared/components/campus-scope-note/campus-scope-note.component';
-import { catchError, forkJoin, map, of, switchMap, type Observable } from 'rxjs';
+import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
 import { MessageService, type MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 
@@ -91,19 +91,10 @@ import {
 } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import {
   SessionBatchComponent,
-  batchAction,
   type BatchMode,
 } from './components/session-batch/session-batch.component';
-import {
-  BATCH_MAX,
-  BATCH_ROW_LIMIT,
-  ScheduleBatchSheetComponent,
-  type BatchRow,
-} from './components/schedule-batch-sheet/schedule-batch-sheet.component';
-import {
-  EMPTY_CONDITIONS,
-  type SessionConditions,
-} from '@shared/components/session-conditions/session-conditions.component';
+import { ScheduleBatchSheetComponent } from './components/schedule-batch-sheet/schedule-batch-sheet.component';
+import { EMPTY_CONDITIONS } from '@shared/components/session-conditions/session-conditions.component';
 import {
   ScheduleGanttComponent,
   type ScheduleMenuRequest,
@@ -449,17 +440,12 @@ export class SessionsPage implements OnInit {
 
   // ── Selection state ────────────────────────────────────────────────────
   protected readonly selectedIds = signal<Set<string>>(new Set());
-  /** 勾過的課的資料（批次對話框要知道有沒有停課、能指派哪些老師；勾到的課不一定在畫面上） */
-  private readonly known = new Map<string, Session>();
   protected readonly selectedCount = computed(() => this.selectedIds().size);
   protected readonly selectedSessions = computed(() => {
     const selected = this.selectedIds();
     if (selected.size === 0) return [];
-    // 批次條件挑的課可能不在畫面上（別天、別週）：從查回來／勾的當下記下來的那份補
-    const shown = new Map(this.displayedSessions().map((s) => [s.id, s]));
-    return [...selected]
-      .map((id) => shown.get(id) ?? this.known.get(id))
-      .filter((s): s is Session => !!s);
+    // 勾的都在眼前的清單上（換日／週／篩選就離開批次，見 loadSessions）
+    return this.displayedSessions().filter((s) => selected.has(s.id));
   });
   protected readonly batchAssignableTeachers = computed(() => {
     const sessions = this.selectedSessions();
@@ -720,7 +706,6 @@ export class SessionsPage implements OnInit {
 
   protected clearSelection(): void {
     this.selectedIds.set(new Set());
-    this.manualIds.set(new Set());
     this.lastPicked = null;
   }
 
@@ -743,7 +728,7 @@ export class SessionsPage implements OnInit {
   }
 
   // ── Batch dialog ───────────────────────────────────────────────────────
-  /** 批次面板的「下一步」：進這個動作既有的表單（帶全部勾著的，不只畫出來的前 500 堂） */
+  /** 選了要做什麼：進這個動作既有的表單（表單預覽列出這 N 堂、能做的與略過的） */
   protected openBatchForm(): void {
     const mode = this.batchMode();
     if (!mode || this.selectedIds().size === 0) return;
@@ -794,6 +779,30 @@ export class SessionsPage implements OnInit {
     });
   }
 
+  /** 篩選結果模式才把它的日期區間帶進篩選對話框；日／週不帶（12-05） */
+  private filterDateRange(): { from: string | null; to: string | null } {
+    if (this.mode() !== 'results') return { from: null, to: null };
+    const [from, to] = this.listDateRange();
+    const iso = (d: Date | undefined) => (d ? format(d, 'yyyy-MM-dd') : null);
+    return { from: iso(from), to: iso(to ?? from) };
+  }
+
+  /** 從哪個檢視進篩選結果的：清掉日期區間時回去（12-05） */
+  private resultsReturn: 'day' | 'week' = 'day';
+
+  /** 篩選選了日期區間＝看篩選結果（跨日清單）；清掉＝回日／週 */
+  private applyFilterDateRange(from: string | null, to: string | null): void {
+    const mode = this.mode();
+    if (from) {
+      if (mode !== 'results') this.resultsReturn = mode;
+      this.mode.set('results');
+      this.listDateRange.set([parseISO(from), parseISO(to ?? from)]);
+      this.listDateRangeModified.set(true);
+    } else if (mode === 'results') {
+      this.mode.set(this.resultsReturn);
+    }
+  }
+
   /** 「篩選」（12-04：桌機手機同一個入口、同一支對話框） */
   protected openAdvancedFiltersDialog(): void {
     const data: SessionAdvancedFiltersDialogData = {
@@ -804,6 +813,7 @@ export class SessionsPage implements OnInit {
       teachers: this.activeTeachers(),
       value: {
         ...EMPTY_CONDITIONS,
+        ...this.filterDateRange(),
         courseIds: this.selectedCourseIds(),
         classIds: this.selectedClassIds(),
         studentIds: this.selectedStudentIds(),
@@ -824,6 +834,7 @@ export class SessionsPage implements OnInit {
 
     ref?.onClose.subscribe((result?: SessionAdvancedFiltersDialogResult) => {
       if (!result) return;
+      this.applyFilterDateRange(result.from, result.to);
       this.selectedCourseIds.set(result.courseIds);
       this.selectedTeacherIds.set(result.teacherIds);
       this.selectedClassIds.set(result.classIds);
@@ -1168,7 +1179,7 @@ export class SessionsPage implements OnInit {
     this.toolbarRef()?.nativeElement.scrollIntoView?.({ block: 'start' });
   }
 
-  /** 換日／週、換天都**留著勾**（#1174 G3）：批次處理挑的課是跨天的 */
+  /** 換日／週、換天會離開批次模式（12-05：批次只做眼前清單上的課，見 loadSessions） */
   protected setView(view: 'day' | 'week'): void {
     if (this.mode() === view) return;
     this.viewTransition(() => {
@@ -1265,23 +1276,16 @@ export class SessionsPage implements OnInit {
     return st.length === 0 || st.includes('cancelled');
   });
 
-  // ── 批次處理（12-04 擁有者：從目的開始）：選動作 → 條件＋清單 → 該動作的表單 ─────────────
+  // ── 批次處理（12-05 擁有者：勾課就在眼前的清單上）：批次處理 → 勾 → 要做什麼 → 該動作的表單 ──
   /** 上一次單堂勾的那堂（Shift 範圍勾的起點） */
   private lastPicked: string | null = null;
-  /** 批次模式：課表上的勾選框實起來、手機列上出現勾選框、底部列浮出 */
+  /** 批次模式：每堂出勾選框（手機也出）、底部列浮出 */
   protected readonly picking = signal(false);
+  /** 「要做什麼」面板 */
   protected readonly sheetOpen = signal(false);
   protected readonly batchMode = signal<BatchMode | null>(null);
-  protected readonly batchConditions = signal<SessionConditions>(EMPTY_CONDITIONS);
-  /** 條件查回來的課（時段還沒篩）；`null`＝沒查（沒選動作或沒下日期） */
-  private readonly batchFetched = signal<Session[] | null>(null);
-  /** API 說符合幾堂（時段還沒篩；超過 BATCH_MAX 就不往下拿） */
-  private readonly batchApiTotal = signal(0);
-  protected readonly batchLoading = signal(false);
-  /** 課表上手動勾、不在條件裡的課 */
-  private readonly manualIds = signal<ReadonlySet<string>>(new Set());
 
-  /** 畫面上由上而下的順序（甘特是老師列由上而下），Shift 範圍勾用 */
+  /** 畫面上由上而下的順序（甘特是老師列由上而下）：全勾與 Shift 範圍勾用 */
   private readonly pickOrder = computed(() => {
     const mode = this.mode();
     if (mode === 'day')
@@ -1292,172 +1296,66 @@ export class SessionsPage implements OnInit {
         : this.resultChapters().flatMap((c) => c.groups);
     return groups.flatMap((g) => g.sessions.map((s) => s.id));
   });
-
-  /** 時段選項：這段日期裡出現過的「開始–結束」 */
-  protected readonly batchTimeOptions = computed(() =>
-    [...new Set((this.batchFetched() ?? []).map(timeKey))].sort(),
+  protected readonly batchAllSelected = computed(() => {
+    const ids = this.pickOrder();
+    const selected = this.selectedIds();
+    return ids.length > 0 && ids.every((id) => selected.has(id));
+  });
+  /** 篩選結果模式：篩出來共幾堂（底部列寫「篩選中 M 堂」） */
+  protected readonly batchFilterTotal = computed(() =>
+    this.mode() === 'results' ? this.displayedTotal() : null,
   );
-  private readonly batchMatches = computed(() => {
-    const fetched = this.batchFetched();
-    if (!fetched) return null;
-    const times = this.batchConditions().times;
-    return times.length ? fetched.filter((s) => times.includes(timeKey(s))) : fetched;
-  });
-  protected readonly batchMatchTotal = computed(() => {
-    const matches = this.batchMatches();
-    if (matches === null) return null;
-    return this.batchApiTotal() > BATCH_MAX ? this.batchApiTotal() : matches.length;
-  });
-  /** 清單：課表上勾的排最上面，再來是條件符合的 */
-  protected readonly batchRows = computed<BatchRow[]>(() => {
-    const matches = this.batchMatches() ?? [];
-    const inMatches = new Set(matches.map((s) => s.id));
-    const manual = [...this.manualIds()]
-      .filter((id) => !inMatches.has(id))
-      .map((id) => this.known.get(id))
-      .filter((s): s is Session => !!s)
-      .map((session) => ({ session, manual: true }));
-    return [...manual, ...matches.map((session) => ({ session, manual: false }))];
-  });
-
-  /** 條件一變就重查（時段在前端篩，不重查） */
-  private readonly batchQuery = computed<SessionQueryParams | null>(
-    () => {
-      const mode = this.batchMode();
-      const c = this.batchConditions();
-      if (!this.picking() || !mode || !c.from) return null;
-      const action = batchAction(mode);
-      return {
-        from: c.from,
-        to: c.to ?? c.from,
-        teacherIds: c.teacherIds.length ? [...c.teacherIds] : undefined,
-        classIds: c.classIds.length ? [...c.classIds] : undefined,
-        campusIds: this.selectedCampusIds().length ? this.selectedCampusIds() : undefined,
-        statuses: [...action.statuses],
-        assignmentStatus: action.assignment,
-      };
-    },
-    // 條件物件每次都是新的（例如只改時段）：內容一樣就不重查
-    { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
+  /** 清單沒列完（一次最多 FETCH_LIMIT 堂）：批次只做畫面上的，底部列請他縮短日期 */
+  protected readonly batchListLimit = computed(() =>
+    this.displayedTotal() > this.displayedSessions().length ? FETCH_LIMIT : null,
   );
 
-  private readonly batchFetchSub = toObservable(this.batchQuery)
-    .pipe(
-      switchMap((q) => {
-        if (!q) return of(null);
-        this.batchLoading.set(true);
-        return this.fetchBatch(q).pipe(
-          catchError(() => {
-            this.messageService.add({
-              severity: 'error',
-              summary: '沒有找到課',
-              detail: '可能是連線問題，再試一次',
-            });
-            return of({ data: [] as Session[], total: 0 });
-          }),
-        );
-      }),
-      takeUntilDestroyed(),
-    )
-    .subscribe((res) => {
-      this.batchLoading.set(false);
-      for (const s of res?.data ?? []) this.known.set(s.id, s);
-      this.batchApiTotal.set(res?.total ?? 0);
-      this.batchFetched.set(res ? res.data : null);
-    });
-
-  /** 符合的課預設全勾：條件一變，勾選＝課表上勾著的＋新的符合 */
-  private readonly batchAutoPick = effect(() => {
-    const matches = this.batchMatches();
-    untracked(() => {
-      const manual = this.manualIds();
-      const keep = [...this.selectedIds()].filter((id) => manual.has(id));
-      this.selectedIds.set(new Set([...keep, ...(matches ?? []).map((s) => s.id)]));
-    });
-  });
-
-  /** 一次 500；超過 500、不超過 1000（批次上限）再拿第二頁；更多的只回總數 */
-  private fetchBatch(q: SessionQueryParams): Observable<{ data: Session[]; total: number }> {
-    const page = (n: number) =>
-      this.sessionsService.list({ ...q, page: n, pageSize: BATCH_ROW_LIMIT });
-    return page(1).pipe(
-      switchMap((first) => {
-        const total = first.meta.total;
-        if (total <= BATCH_ROW_LIMIT || total > BATCH_MAX) return of({ data: first.data, total });
-        return page(2).pipe(map((second) => ({ data: [...first.data, ...second.data], total })));
-      }),
-    );
-  }
-
-  /** 目前檢視的日期區間（批次條件的預設） */
-  private viewRange(): { from: string; to: string } {
-    const iso = (d: Date) => format(d, 'yyyy-MM-dd');
-    if (this.mode() === 'day') return { from: iso(this.day()), to: iso(this.day()) };
-    if (this.mode() === 'week') {
-      const days = this.weekDays();
-      return { from: iso(days[0]), to: iso(days[days.length - 1]) };
-    }
-    const [from, to] = this.listDateRange();
-    return { from: iso(from), to: iso(to ?? from) };
-  }
-
-  /** 工具列「批次處理」／「已勾 N 堂」 */
+  /**
+   * 工具列「批次處理」：進批次模式。日檢視預設全勾；週與篩選結果可能上百堂，預設不勾、底部列有「全勾」
+   *（12-05 計畫席：預覽再擋是最後一道，不是第一道）。批次模式中這顆是「已勾 N 堂」，按了開「要做什麼」
+   */
   protected startBatch(): void {
-    if (!this.picking()) {
-      this.picking.set(true);
-      this.batchMode.set(null);
-      this.batchConditions.set({ ...EMPTY_CONDITIONS, ...this.viewRange() });
+    if (this.picking()) {
+      if (this.selectedIds().size) this.sheetOpen.set(true);
+      return;
     }
-    this.sheetOpen.set(true);
+    this.picking.set(true);
+    this.lastPicked = null;
+    this.selectedIds.set(new Set(this.mode() === 'day' ? this.pickOrder() : []));
+  }
+
+  protected selectAllBatch(): void {
+    this.selectedIds.set(new Set(this.pickOrder()));
   }
 
   protected chooseBatchAction(mode: BatchMode): void {
     this.batchMode.set(mode);
+    this.openBatchForm();
   }
 
-  /** 收起面板：還沒選動作也沒勾課＝等於沒進批次 */
+  /** 收起面板（✕、Esc、點外面）：留在批次模式 */
   protected onBatchSheetClosed(): void {
     this.sheetOpen.set(false);
-    if (!this.batchMode() && this.selectedIds().size === 0) this.cancelBatch();
   }
 
   protected cancelBatch(): void {
     this.picking.set(false);
     this.sheetOpen.set(false);
     this.batchMode.set(null);
-    this.batchConditions.set(EMPTY_CONDITIONS);
     this.clearSelection();
   }
 
-  /** 清單裡逐堂勾／取消（課表上勾的那幾堂取消了也留在清單，可以再勾回來） */
-  protected toggleBatchRow(id: string): void {
-    const next = new Set(this.selectedIds());
-    if (!next.delete(id)) next.add(id);
-    this.selectedIds.set(next);
-  }
-
-  /** 課表上勾一堂（含 Shift 範圍勾）：不在批次模式就進批次模式（動作還沒選） */
+  /** 課表上勾一堂（含 Shift 範圍勾）：不在批次模式就進批次模式，只勾這堂 */
   protected toggleSelect(req: SchedulePickRequest): void {
-    for (const s of this.displayedSessions()) this.known.set(s.id, s);
-    if (!this.picking()) {
-      this.picking.set(true);
-      this.batchMode.set(null);
-      this.batchConditions.set(EMPTY_CONDITIONS);
-    }
-    const before = this.selectedIds();
+    this.picking.set(true);
     const last = req.shiftKey ? this.lastPicked : null;
-    const next = pickRange(before, this.pickOrder(), last, req.id);
+    this.selectedIds.set(pickRange(this.selectedIds(), this.pickOrder(), last, req.id));
     this.lastPicked = req.id;
-    const inMatches = new Set((this.batchMatches() ?? []).map((s) => s.id));
-    const manual = new Set(this.manualIds());
-    for (const id of next) if (!before.has(id) && !inMatches.has(id)) manual.add(id);
-    for (const id of before) if (!next.has(id)) manual.delete(id);
-    this.manualIds.set(manual);
-    this.selectedIds.set(next);
   }
 
   /**
-   * 手機長按一堂：勾起它、進批次模式。回饋不靠震動：列上出現勾選框、底部列升起（12-04 計畫席）
+   * 手機長按一堂＝進批次、只勾那堂（之後 Shift 從那堂起算）；已勾的再長按不取消（長按不是切換）。
+   * 回饋不靠震動：列上出現勾選框、底部列升起（12-04 計畫席）
    */
   protected onLongPress(id: string): void {
     if (!this.selectedIds().has(id)) this.toggleSelect({ id, shiftKey: false });
@@ -1621,6 +1519,8 @@ export class SessionsPage implements OnInit {
   }
 
   protected loadSessions(): void {
+    // 批次只做眼前清單上的課：清單一換（換天、換週、篩選、換分校）就離開批次，不帶著看不見的勾
+    if (this.picking()) this.cancelBatch();
     const mode = this.mode();
     const range =
       mode === 'day'
@@ -1801,9 +1701,4 @@ function isAttendanceStudentEnrollmentStatus(status: Enrollment['status']): bool
 /** `yyyy-MM-dd` → `M/d`（確認框與 toast 用，同停課對話框以外的全站寫法） */
 function monthDay(date: string): string {
   return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
-}
-
-/** 時段（`17:00–18:30`）：批次條件的時段選項與比對 */
-function timeKey(s: Session): string {
-  return `${s.startTime}–${s.endTime}`;
 }
