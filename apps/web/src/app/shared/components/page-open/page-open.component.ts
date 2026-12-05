@@ -63,13 +63,15 @@ export class PageOpenComponent {
   );
 
   protected readonly actionClass = computed(
-    () => 'ml-auto shrink-0 empty:hidden ' + (this.subLarge() ? 'mt-4' : 'mt-3'),
+    () =>
+      'col-start-2 row-start-2 ml-3 self-center empty:hidden group-has-[>p:empty]/open:row-start-1 group-has-[>p:empty]/open:mt-0 ' +
+      (this.subLarge() ? 'mt-4' : 'mt-3'),
   );
 
   protected readonly subClass = computed(() =>
     this.subLarge()
-      ? 'mt-4 mb-0 min-w-0 flex-1 max-w-[46em] text-lg font-semibold tracking-[-0.01em] text-band-ink empty:hidden wide:text-2xl'
-      : 'mt-3 mb-0 min-w-0 flex-1 max-w-[46em] text-base font-medium text-band-ink-muted empty:hidden wide:text-lg',
+      ? 'mt-4 mb-0 max-w-[46em] text-lg font-semibold tracking-[-0.01em] text-band-ink empty:hidden wide:text-2xl'
+      : 'mt-3 mb-0 max-w-[46em] text-base font-medium text-band-ink-muted empty:hidden wide:text-lg',
   );
 
   protected readonly titleClass = computed(() =>

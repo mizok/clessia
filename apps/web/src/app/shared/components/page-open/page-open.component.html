@@ -13,14 +13,19 @@
     <!-- 返回連結（A6 `back`）：詳情頁用，放在標題上面 -->
     <!-- appTextSwap：資料回來換字時舊字由左到右淡出、新字淡入（#1895）；一處掛、全站色面句生效 -->
     <ng-content select="[openBack]" />
-    <h1 [appTextSwap]="titleSwap()" [class]="titleClass()">
-      <ng-content select="[openTitle]" />
-    </h1>
-    <div class="flex items-center gap-3">
+    <!--
+      標題、副行、動作同一個格子：動作在副行那列右端；沒有副行（p 是空的）就上到標題那列右端、跟 h1 垂直置中。
+      h1、p 仍是直接相鄰的手足（`h1 + p`），沒有副行時 p 照舊 display:none，不多出任何高度。
+    -->
+    <div
+      class="group/open grid grid-cols-[minmax(0,1fr)_auto] [&>h1]:col-start-1 [&>p]:col-start-1"
+    >
+      <h1 [appTextSwap]="titleSwap()" [class]="titleClass()">
+        <ng-content select="[openTitle]" />
+      </h1>
       <p appTextSwap [class]="subClass()">
         <ng-content select="[openSub]" />
       </p>
-      <!-- 副行那列右端的動作（看現況頁的倒數重整鈕）；沒放東西就整個藏起來 -->
       <span [class]="actionClass()"><ng-content select="[openAction]" /></span>
     </div>
     <ng-content />

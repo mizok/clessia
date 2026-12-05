@@ -1,7 +1,7 @@
 import { HttpHeaders, HttpRequest, HttpResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { environment } from '@env/environment';
-import { NEVER, firstValueFrom, of } from 'rxjs';
+import { NEVER, firstValueFrom, forkJoin, merge, of, type Observable } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { etagInterceptor } from './etag.interceptor';
@@ -79,8 +79,19 @@ describe('liveRefresh 倒數與手動結果（12-05）', () => {
   let visibility: DocumentVisibilityState;
   let online: boolean;
   let live: LiveRefresh;
-  let reply: unknown;
   let runs: number;
+  /** 這一輪 run 要打哪幾支 GET（網址＋ETag）；形狀由各條測試決定 */
+  let plan: (get: (path: string, etag: string) => Observable<unknown>) => Observable<unknown>;
+  let seq = 0;
+  let base = '';
+
+  /** 走真的 etagInterceptor：回應會報 same／changed 給 liveRefresh */
+  const get = (path: string, etag: string) =>
+    TestBed.runInInjectionContext(() =>
+      etagInterceptor(new HttpRequest('GET', `${environment.apiUrl}/${base}${path}`), () =>
+        of(new HttpResponse({ body: {}, headers: new HttpHeaders({ ETag: etag }) })),
+      ),
+    ) as Observable<unknown>;
 
   beforeEach(() => {
     vi.useFakeTimers({
@@ -90,14 +101,14 @@ describe('liveRefresh 倒數與手動結果（12-05）', () => {
     visibility = 'visible';
     online = true;
     runs = 0;
-    reply = { n: 1 };
+    base = `t${++seq}/`; // etag 比對記在模組裡：每條測試用自己的網址
+    plan = (g) => g('a', 'W/"1"');
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
     vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online);
     live = TestBed.runInInjectionContext(() =>
       liveRefresh(30_000, () => {
         runs++;
-        const body = reply;
-        live.track(of(body)).subscribe();
+        live.track(plan(get)).subscribe();
       }),
     );
   });
@@ -110,8 +121,13 @@ describe('liveRefresh 倒數與手動結果（12-05）', () => {
     await Promise.resolve();
     await vi.advanceTimersByTimeAsync(0);
   };
+  /** 手動按一下、等收完 */
+  const press = async () => {
+    live.refresh();
+    await vi.advanceTimersByTimeAsync(400);
+  };
 
-  it('倒數每秒遞減一', () => {
+  it('倒數從 30 起、每秒遞減一', () => {
     expect(live.remaining()).toBe(30);
     vi.advanceTimersByTime(1000);
     expect(live.remaining()).toBe(29);
@@ -119,12 +135,24 @@ describe('liveRefresh 倒數與手動結果（12-05）', () => {
     expect(live.remaining()).toBe(25);
   });
 
-  it('按下去倒數歸零重起（回到 30）', async () => {
+  it('秒數往上進位：剩 28.5 秒顯示 29', () => {
+    vi.setSystemTime(Date.now() + 500); // 計時器晚了半秒
+    vi.advanceTimersByTime(1000);
+    expect(live.remaining()).toBe(29);
+  });
+
+  it('外圈進度走了幾成：0 → 一半 → 近滿', () => {
+    expect(live.progress()).toBe(0);
+    vi.advanceTimersByTime(15_000);
+    expect(live.progress()).toBeCloseTo(0.5, 2);
+    vi.advanceTimersByTime(14_000);
+    expect(live.progress()).toBeCloseTo(29 / 30, 2);
+  });
+
+  it('按下去當下倒數就歸零重起（不等重讀結束）', () => {
     vi.advanceTimersByTime(12_000);
     expect(live.remaining()).toBe(18);
     live.refresh();
-    await settle();
-    await vi.advanceTimersByTimeAsync(400);
     expect(live.remaining()).toBe(30);
     expect(live.progress()).toBe(0);
   });
@@ -173,26 +201,52 @@ describe('liveRefresh 倒數與手動結果（12-05）', () => {
     expect(live.refreshing()).toBe(false);
   });
 
-  it('手動重讀、body 還是同一份引用 → lastResult＝same，1.5 秒後消失', async () => {
-    live.refresh(); // 第一輪：沒有上一輪可比
-    await vi.advanceTimersByTimeAsync(400);
+  it('手動：第一次 changed、ETag 沒變再按 → same；1.5 秒後消失', async () => {
+    await press();
     expect(live.lastResult()).toBe('changed');
     await vi.advanceTimersByTimeAsync(1500);
     expect(live.lastResult()).toBeNull();
-    live.refresh();
-    await vi.advanceTimersByTimeAsync(400);
+    await press();
     expect(live.lastResult()).toBe('same');
     await vi.advanceTimersByTimeAsync(1500);
     expect(live.lastResult()).toBeNull();
   });
 
-  it('手動重讀、body 換了份 → changed', async () => {
-    live.refresh();
-    await vi.advanceTimersByTimeAsync(400);
-    reply = { n: 2 };
-    live.refresh();
-    await vi.advanceTimersByTimeAsync(400);
+  it('手動：有一個 ETag 換了 → changed', async () => {
+    await press();
+    plan = (g) => g('a', 'W/"2"');
+    await press();
     expect(live.lastResult()).toBe('changed');
+  });
+
+  it('家長到班的 forkJoin 形狀：每輪新陣列、但三支 ETag 都沒變 → same', async () => {
+    plan = (g) => forkJoin([g('records', 'W/"r"'), g('checkins', 'W/"c"'), g('today', 'W/"t"')]);
+    await press();
+    await press();
+    expect(live.lastResult()).toBe('same');
+    plan = (g) => forkJoin([g('records', 'W/"r"'), g('checkins', 'W/"c2"'), g('today', 'W/"t"')]);
+    await press();
+    expect(live.lastResult()).toBe('changed');
+  });
+
+  it('家長首頁七支各自 track、每輪到達順序不同、都沒變 → same；順序一換不影響', async () => {
+    const paths = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    let order = paths;
+    plan = (g) => merge(...order.map((p) => g(p, `W/"${p}"`)));
+    await press();
+    order = [...paths].reverse();
+    await press();
+    expect(live.lastResult()).toBe('same');
+    order = ['d', 'a', 'g', 'b', 'f', 'c', 'e'];
+    await press();
+    expect(live.lastResult()).toBe('same');
+  });
+
+  it('這輪一個 GET 都沒發 → 不出字', async () => {
+    plan = () => of(null);
+    await press();
+    await press();
+    expect(live.lastResult()).toBeNull();
   });
 
   it('自動輪詢（沒按）不設 lastResult', async () => {

@@ -48,7 +48,9 @@ export class ClassLogsService {
    * 後端依角色收斂範圍：老師只拿得到自己任課班的日誌（`taughtClassIds`），
    * 所以這裡不需要、也不該傳老師 id。
    */
-  list(params: { classId?: string; from?: string; to?: string } = {}): Observable<ClassLogListResponse> {
+  list(
+    params: { classId?: string; from?: string; to?: string } = {},
+  ): Observable<ClassLogListResponse> {
     let httpParams = new HttpParams();
     if (params.classId) httpParams = httpParams.set('classId', params.classId);
     if (params.from) httpParams = httpParams.set('from', params.from);

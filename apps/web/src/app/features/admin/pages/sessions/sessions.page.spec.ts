@@ -2,6 +2,8 @@ import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
 import { signal } from '@angular/core';
+import { By } from '@angular/platform-browser';
+import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { Location } from '@angular/common';
 import { vi } from 'vitest';
@@ -728,7 +730,14 @@ describe('SessionsPage', () => {
       startBatch: () => void;
       picking: () => boolean;
       loading: () => boolean;
-      live: { remaining: () => number | null };
+      live: {
+        remaining: () => number | null;
+        refresh: () => void;
+        refreshing: () => boolean;
+        staleMinutes: () => number | null;
+      };
+      loadFailed: () => boolean;
+      sessions: () => unknown;
     };
     const c = () => component as unknown as C;
     /** 計時器到點＝分頁回到前景那一刻的同一支 tick，不必真等 30 秒 */
@@ -763,6 +772,64 @@ describe('SessionsPage', () => {
       expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ from: '2026-10-01', to: '2026-10-31' }),
       );
+    });
+
+    it('批次模式中連手動按（桌機重整鈕）也不重讀，勾選不被清掉', () => {
+      c().startBatch();
+      sessionsServiceMock.list.mockClear();
+      c().live.refresh();
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+      expect(c().picking()).toBe(true);
+    });
+
+    it('安靜重讀不把課表清成讀取中（請求還沒回的那段）', () => {
+      sessionsServiceMock.list.mockReturnValueOnce(new Subject());
+      autoTick();
+      expect(c().loading()).toBe(false);
+    });
+
+    it('安靜重讀失敗：留著舊資料、不換成失敗頁；連 2 輪失敗才出「資料舊了」', async () => {
+      await Promise.resolve(); // 初次載入那輪先收完
+
+      const before = c().sessions();
+      sessionsServiceMock.list.mockReturnValue(throwError(() => new Error('boom')));
+      autoTick();
+      await Promise.resolve();
+      expect(c().loadFailed()).toBe(false);
+      expect(c().sessions()).toBe(before);
+      expect(c().live.staleMinutes()).toBeNull();
+      autoTick();
+      await Promise.resolve();
+      expect(c().live.staleMinutes()).not.toBeNull();
+      sessionsServiceMock.list.mockReset();
+      sessionsServiceMock.list.mockImplementation(() => of(makeListResponse()));
+    });
+
+    it('讀取包在 live.track：手動重讀時鈕會轉', () => {
+      sessionsServiceMock.list.mockReturnValueOnce(new Subject());
+      c().live.refresh();
+      expect(c().live.refreshing()).toBe(true);
+    });
+
+    it('換範圍時舊範圍還沒回的請求被丟掉，不蓋掉新範圍', () => {
+      const oldRange = new Subject<ReturnType<typeof makeListResponse>>();
+      sessionsServiceMock.list.mockReturnValueOnce(oldRange);
+      autoTick(); // 舊範圍（今天）的重讀還沒回
+      const next = makeListResponse();
+      sessionsServiceMock.list.mockReturnValueOnce(of(next));
+      c().setDay(new Date(2026, 9, 6));
+      expect(c().sessions()).toBe(next.data);
+      oldRange.next({ ...makeListResponse(), data: [] }); // 晚到的舊回應
+      expect(c().sessions()).toBe(next.data);
+    });
+
+    it('色面掛了手機下拉、桌機工具列有倒數鈕', () => {
+      fixture.detectChanges();
+      expect(fixture.debugElement.query(By.directive(PullToRefreshDirective))).not.toBeNull();
+      expect(
+        fixture.nativeElement.querySelector('app-page-open app-live-refresh-controls'),
+      ).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('app-live-refresh-button')).not.toBeNull();
     });
 
     it('批次模式中不自動重讀（勾選不被清掉），倒數顯示「—」', () => {

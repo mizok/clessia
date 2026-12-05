@@ -1,6 +1,8 @@
 import { DestroyRef, computed, inject, signal, type Signal } from '@angular/core';
 import { defer, finalize, tap, type Observable } from 'rxjs';
 
+import { onEtagResult, type EtagResult } from './etag.interceptor';
+
 /** 「看現況」頁的自動刷新間隔（擁有者 12-04）：管理端儀表板、老師課表 */
 export const LIVE_REFRESH_STAFF_MS = 30_000;
 /** 家長首頁、家長到班頁 */
@@ -27,8 +29,8 @@ export interface LiveRefresh {
   /** 倒數走了幾成（0～1），給外圈進度環；暫停時 0 */
   readonly progress: Signal<number>;
   /**
-   * **手動**重讀回來後的結果，顯示 1.5 秒就回 `null`：`'same'`＝每支請求的 body 都是上一輪那份同一引用
-   * （`etag.interceptor.ts` 在 ETag 沒變時交回的），`'changed'`＝有東西換了。自動輪詢不設。
+   * **手動**重讀回來後的結果，顯示 1.5 秒就回 `null`：`'same'`＝這輪每個 GET 的 ETag 都跟上次相同，
+   * `'changed'`＝至少一個換了；這輪沒有任何 GET 就不設（`etag.interceptor.ts` 的 `onEtagResult`）。自動輪詢不設。
    */
   readonly lastResult: Signal<'same' | 'changed' | null>;
   /**
@@ -64,9 +66,8 @@ export function liveRefresh(
   let spinTimer: ReturnType<typeof setTimeout> | undefined;
   let manualAt = 0;
   let resultTimer: ReturnType<typeof setTimeout> | undefined;
-  /** 這輪、上一輪成功回來的 body（比引用）：全都同一份＝沒變 */
-  let roundBodies: unknown[] = [];
-  let prevBodies: unknown[] | null = null;
+  /** 這輪期間每個 API GET 回應的 ETag 比對結果（`etag.interceptor.ts` 報的），跟頁面怎麼包請求無關 */
+  let roundMarks: EtagResult[] = [];
   let roundResult: 'same' | 'changed' | null = null;
   let inFlight = 0;
   let roundFailed = false;
@@ -126,6 +127,9 @@ export function liveRefresh(
     offline.set(!navigator.onLine);
     tick();
   };
+  const offEtag = onEtagResult((r) => {
+    if (roundOpen) roundMarks.push(r);
+  });
   sync();
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('online', onNetwork);
@@ -135,6 +139,7 @@ export function liveRefresh(
     clearInterval(clockTimer);
     clearTimeout(spinTimer);
     clearTimeout(resultTimer);
+    offEtag();
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('online', onNetwork);
     window.removeEventListener('offline', onNetwork);
@@ -149,14 +154,11 @@ export function liveRefresh(
     } else {
       failures.set(0);
       lastOkAt.set(Date.now());
-      const prev = prevBodies;
+      // 任一個 changed → 有更新；全 same → 已是最新；一個 GET 都沒有 → 不出字
       roundResult =
-        prev && prev.length === roundBodies.length && roundBodies.every((b, i) => b === prev[i])
-          ? 'same'
-          : 'changed';
-      prevBodies = roundBodies;
+        roundMarks.length === 0 ? null : roundMarks.includes('changed') ? 'changed' : 'same';
     }
-    roundBodies = [];
+    roundMarks = [];
     roundFailed = false;
     now.set(Date.now());
     if (refreshing()) endManual();
@@ -191,9 +193,10 @@ export function liveRefresh(
     track: <T>(source: Observable<T>) =>
       defer(() => {
         inFlight++;
+        if (!roundOpen) roundMarks = []; // 一輪開始前清
         roundOpen = true;
         return source.pipe(
-          tap({ next: (body) => roundBodies.push(body), error: () => (roundFailed = true) }),
+          tap({ error: () => (roundFailed = true) }),
           // 晚一拍再收：switchMap 換新請求時舊的先 finalize、新的才進來，同一拍收會把「被取消」算成一輪成功
           finalize(() => {
             inFlight--;

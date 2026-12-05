@@ -1,8 +1,12 @@
+import { HttpHeaders, HttpRequest, HttpResponse } from '@angular/common/http';
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Subject, of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { environment } from '@env/environment';
+
+import { etagInterceptor } from '@core/etag.interceptor';
 import { liveRefresh } from '@core/live-refresh';
 
 import { LiveRefreshButtonComponent } from './live-refresh-button.component';
@@ -12,12 +16,21 @@ import { LiveRefreshButtonComponent } from './live-refresh-button.component';
   template: `<app-live-refresh-button [live]="live" />`,
 })
 class HostComponent {
+  /** 還沒回的那一輪（`etag` 為 null 時 run 發這支）；回來時才算一輪 */
   reply = new Subject<object>();
-  body: object | null = null;
+  /** 這輪 GET 的 ETag；null＝請求懸著、等測試放行 */
+  etag: string | null = null;
   runs = 0;
+  readonly url = `${environment.apiUrl}/button-spec/${Math.random()}`;
   readonly live = liveRefresh(30_000, () => {
     this.runs++;
-    this.live.track(this.body ? of(this.body) : this.reply).subscribe();
+    const source =
+      this.etag === null
+        ? this.reply
+        : etagInterceptor(new HttpRequest('GET', this.url), () =>
+            of(new HttpResponse({ body: {}, headers: new HttpHeaders({ ETag: this.etag! }) })),
+          );
+    this.live.track(source as never).subscribe();
   });
 }
 
@@ -76,7 +89,7 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
 
   it('按下後 400ms 內維持重讀中外觀（API 很快回也一樣），之後才變回數字', async () => {
     const { fixture, host, q, tick } = setup();
-    host.body = { n: 1 }; // 同一拍就回來
+    host.etag = 'W/"1"'; // 同一拍就回來
     q('refresh')!.dispatchEvent(new Event('click'));
     await tick(399);
     expect(q('spinner')).not.toBeNull();
@@ -99,7 +112,7 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
     const { host, q, text, tick } = setup(true);
     expect(q('ring')).toBeNull();
     expect(text('count')).toBe('30');
-    host.body = { n: 1 };
+    host.etag = 'W/"1"';
     q('refresh')!.dispatchEvent(new Event('click'));
     await tick(10);
     expect(q('spinner')!.classList).not.toContain('pi-spin');
@@ -111,8 +124,7 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
       q('refresh')!.dispatchEvent(new Event('click'));
       await tick(400);
     };
-    const same = { n: 1 };
-    host.body = same;
+    host.etag = 'W/"1"';
     await click(); // 第一輪沒有可比的上一輪
     expect(text('result')).toBe('已更新');
     await tick(1500);
@@ -122,17 +134,33 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
     expect(q('result')!.getAttribute('aria-live')).toBe('polite');
     await tick(1500);
     expect(text('result')).toBe('');
-    host.body = { n: 2 };
+    host.etag = 'W/"2"';
     await click();
     expect(text('result')).toBe('已更新');
   });
 
-  it('自動輪詢沒變也沒變都不出字', async () => {
+  it('自動輪詢（變或沒變）都不出字', async () => {
     const { host, text, tick } = setup();
-    host.body = { n: 1 };
+    host.etag = 'W/"1"';
     await tick(30_000);
     await tick(30_000);
     expect(host.runs).toBe(2);
     expect(text('result')).toBe('');
+  });
+
+  it('外圈進度環隨秒數走：dashoffset 隨之變小', async () => {
+    const { q, tick } = setup();
+    const off = () => Number(q('ring')!.getAttribute('stroke-dashoffset'));
+    const start = off();
+    await tick(15_000);
+    expect(off()).toBeCloseTo(start / 2, 0);
+  });
+
+  it('按壓回饋：圓縮 .96 並加深底色（用 active，觸控也有，不只 hover）', () => {
+    const { q } = setup();
+    const circle = q('refresh')!.firstElementChild!;
+    expect(circle.className).toContain('group-active:scale-[.96]');
+    expect(circle.className).toContain('group-active:bg-white/60');
+    expect(circle.className).toContain('duration-100');
   });
 });

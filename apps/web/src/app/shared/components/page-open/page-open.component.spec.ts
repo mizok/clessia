@@ -46,7 +46,7 @@ describe('PageOpenComponent 標題字級', () => {
     expect(h1(f).classList.contains('wide:text-[48px]')).toBe(false);
   });
 
-  const sub = (f: { nativeElement: HTMLElement }) => f.nativeElement.querySelector('h1 + div > p')!;
+  const sub = (f: { nativeElement: HTMLElement }) => f.nativeElement.querySelector('h1 + p')!;
 
   it('subLarge 預設關：副行一般大小；開了才放大（A6 a6.css:633）', () => {
     const f = TestBed.createComponent(Host);
@@ -131,5 +131,80 @@ describe('PageOpenComponent 標題可關掉換字（使用者 10-23：儀表板�
     f.detectChanges();
     expect(swapOf(f, 'h1').enabled()).toBe(false);
     expect(swapOf(f, 'p').enabled()).toBe(true);
+  });
+});
+
+// 副行那列右端的動作（看現況頁的倒數重整鈕，12-05）
+@Component({
+  imports: [PageOpenComponent],
+  template: `<app-page-open [subLarge]="large()">
+    <ng-container openTitle>標題</ng-container>
+    @if (sub()) {
+      <ng-container openSub>{{ sub() }}</ng-container>
+    }
+    @if (action()) {
+      <button openAction type="button" data-testid="act">鈕</button>
+    }
+  </app-page-open>`,
+})
+class ActionHost {
+  readonly sub = signal('副行');
+  readonly action = signal(true);
+  readonly large = signal(false);
+}
+
+describe('PageOpenComponent openAction 插槽', () => {
+  const setup = () => {
+    const f = TestBed.createComponent(ActionHost);
+    f.detectChanges();
+    const el = f.nativeElement as HTMLElement;
+    const h1 = () => el.querySelector('h1')!;
+    const p = () => el.querySelector('h1 + p') as HTMLElement;
+    const slot = () => h1().parentElement!.querySelector('span') as HTMLElement;
+    return { f, el, h1, p, slot };
+  };
+
+  it('投影進 openAction 的東西會出現在副行同一格（跟 h1、p 同一個容器）', () => {
+    const { el, h1, slot } = setup();
+    const btn = el.querySelector('[data-testid="act"]')!;
+    expect(slot().contains(btn)).toBe(true);
+    expect(slot().parentElement).toBe(h1().parentElement);
+  });
+
+  it('有副行：動作在副行那列（第 2 列）右端', () => {
+    const { slot } = setup();
+    expect(slot().className).toContain('row-start-2');
+    expect(slot().className).toContain('col-start-2');
+    expect(slot().className).toContain('self-center');
+  });
+
+  it('沒有副行：動作上到標題那列右端（group-has p:empty 時第 1 列、無上邊距）', () => {
+    const { f, p, slot } = setup();
+    f.componentInstance.sub.set('');
+    f.detectChanges();
+    expect(p().matches(':empty')).toBe(true);
+    // 規則寫在 class 上：p 空了就切到第 1 列、不留副行用的 mt
+    expect(slot().className).toContain('group-has-[>p:empty]/open:row-start-1');
+    expect(slot().className).toContain('group-has-[>p:empty]/open:mt-0');
+    expect(slot().parentElement!.className).toContain('group/open');
+  });
+
+  it('沒放動作：插槽是空的、藏起來，不多佔任何位置（沒副行的頁高度不變）', () => {
+    const { f, slot, p } = setup();
+    f.componentInstance.action.set(false);
+    f.componentInstance.sub.set('');
+    f.detectChanges();
+    expect(slot().matches(':empty')).toBe(true); // 才吃得到 empty:hidden
+    expect(slot().className).toContain('empty:hidden');
+    expect(p().className).toContain('empty:hidden');
+    // 副行仍是 h1 的下一個手足，沒有多包一層 wrapper
+    expect(p().previousElementSibling!.tagName).toBe('H1');
+  });
+
+  it('subLarge 時動作的上邊距跟著副行（mt-4）', () => {
+    const { f, slot } = setup();
+    f.componentInstance.large.set(true);
+    f.detectChanges();
+    expect(slot().className).toContain('mt-4');
   });
 });
