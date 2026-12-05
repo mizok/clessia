@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MessageService, type MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
@@ -11,6 +12,8 @@ import {
 } from '@core/public-applications.service';
 import { ParentRequestsService, type ParentRequest } from '@core/parent-requests.service';
 import { AuthService } from '@core/auth.service';
+import { CampusContextService } from '@core/campus-context.service';
+import { ReferenceDataService } from '@core/reference-data.service';
 import { BillingPeriodsService } from '@core/billing-periods.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
@@ -64,6 +67,10 @@ const req = (extra: Partial<ParentRequest> = {}): ParentRequest => ({
   ...extra,
 });
 
+/** 分校 chip 的選項（授權過的分校）；預設沒有分校 → chip 列不出現，既有測試不受影響 */
+const campusList = signal<Array<{ id: string; name: string }>>([]);
+afterEach(() => campusList.set([]));
+
 async function setup(
   parentData: ParentRequest[] = [req()],
   permissions = ['manage_finance'],
@@ -96,6 +103,7 @@ async function setup(
       { provide: PublicApplicationsService, useValue: service },
       { provide: ParentRequestsService, useValue: parents },
       { provide: MessageService, useValue: { add: vi.fn() } },
+      { provide: ReferenceDataService, useValue: { campuses: campusList, loadCampuses: vi.fn() } },
       { provide: AuthService, useValue: { hasPermission: (p: string) => permissions.includes(p) } },
       // 核准對話框（#1726）開起來會讀這三支；這裡只驗頁面怎麼開、關、toast
       { provide: FeeTemplatesService, useValue: { list: () => of({ data: [] }) } },
@@ -823,5 +831,103 @@ describe('ApplicationsPage：版面（#1874）', () => {
     btn().click();
     fixture.detectChanges();
     expect(el.querySelector('input[aria-label^="試聽日期"]')).not.toBeNull();
+  });
+});
+
+// 12-05 擁有者裁定（計畫席裁 A）：申請頁不跟頂欄分校走，分校＝目標班／課程所在分校，由頁內 chip 多選
+describe('ApplicationsPage：分校 chip', () => {
+  const counts = (total: number, unassigned: number | null, byCampus: Record<string, number>) => ({
+    total,
+    unassigned,
+    byCampus,
+  });
+  const go = async (
+    pub: ReturnType<typeof counts>,
+    parent: ReturnType<typeof counts>,
+    campuses = [
+      { id: 'c1', name: '信義校' },
+      { id: 'c2', name: '大安校' },
+    ],
+  ) => {
+    campusList.set(campuses);
+    const ctx = await setup();
+    ctx.service.list.mockReturnValue(of({ data: [app()], campusCounts: pub }));
+    ctx.parents.list.mockReturnValue(of({ data: [req()], campusCounts: parent }));
+    (ctx.fixture.componentInstance as any).load();
+    ctx.fixture.detectChanges();
+    return ctx;
+  };
+  const chips = (el: HTMLElement) =>
+    Array.from(el.querySelectorAll('[data-testid="campus-chips"] button')).map((b) => ({
+      text: (b.textContent ?? '').replace(/\s+/g, ''),
+      pressed: b.getAttribute('aria-pressed') === 'true',
+    }));
+  const press = (ctx: Awaited<ReturnType<typeof go>>, label: string) => {
+    (
+      Array.from(ctx.el.querySelectorAll('[data-testid="campus-chips"] button')).find((b) =>
+        (b.textContent ?? '').includes(label),
+      ) as HTMLButtonElement
+    ).click();
+    ctx.fixture.detectChanges();
+    TestBed.tick();
+  };
+  const line = (el: HTMLElement) =>
+    el.querySelector('[data-testid="campus-line"]')?.textContent?.trim();
+
+  it('頂欄的分校切換在這頁隱藏（沒有接上頂欄）', async () => {
+    await setup();
+    expect(TestBed.inject(CampusContextService).inUse()).toBe(false);
+  });
+
+  it('兩種來源的筆數相加：全部、各校、未指派；色面寫各校筆數與班已刪的筆數', async () => {
+    const { el } = await go(counts(3, 1, { c1: 2 }), counts(2, 0, { c1: 1, c2: 1 }));
+    expect(chips(el)).toEqual([
+      { text: '全部5', pressed: true },
+      { text: '信義校3', pressed: false },
+      { text: '大安校1', pressed: false },
+      { text: '未指派1', pressed: false },
+    ]);
+    expect(line(el)).toBe('全部分校 · 信義校 3、大安校 1，1 筆的班或課程已經刪了。');
+  });
+
+  it('按大安：兩支都帶大安重查；再按未指派一起帶', async () => {
+    const ctx = await go(counts(3, 1, { c1: 2 }), counts(2, 0, { c1: 1, c2: 1 }));
+    press(ctx, '大安校');
+    const want = { campusIds: ['c2'], includeUnassigned: false };
+    expect(ctx.service.list).toHaveBeenLastCalledWith(expect.objectContaining(want));
+    expect(ctx.parents.list).toHaveBeenLastCalledWith(expect.objectContaining(want));
+    expect(line(ctx.el)).toBe('篩選：大安校（全部 5 筆）');
+    press(ctx, '未指派');
+    expect(ctx.service.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ campusIds: ['c2'], includeUnassigned: true }),
+    );
+  });
+
+  it('受限只有一間：沒有 chip 列，色面寫「只顯示 X 的申請」', async () => {
+    const { el } = await go(counts(1, null, { c1: 1 }), counts(1, null, { c1: 1 }), [
+      { id: 'c1', name: '信義校' },
+    ]);
+    expect(el.querySelector('[data-testid="campus-chips"]')).toBeNull();
+    expect(line(el)).toBe('只顯示 信義校 的申請');
+  });
+
+  it('勾了分校而沒有申請：寫「篩選的分校沒有…」，「看全部分校」把 chip 放回全部', async () => {
+    const ctx = await go(counts(3, 1, { c1: 2 }), counts(2, 0, { c1: 1, c2: 1 }));
+    ctx.service.list.mockReturnValue(of({ data: [], campusCounts: counts(3, 1, { c1: 2 }) }));
+    ctx.parents.list.mockReturnValue(
+      of({ data: [], campusCounts: counts(2, 0, { c1: 1, c2: 1 }) }),
+    );
+    press(ctx, '大安校');
+    expect(ctx.el.textContent).toContain('篩選的分校沒有待處理的申請。');
+    (
+      Array.from(ctx.el.querySelectorAll('button')).find((b) =>
+        (b.textContent ?? '').includes('看全部分校'),
+      ) as HTMLButtonElement
+    ).click();
+    ctx.fixture.detectChanges();
+    TestBed.tick();
+    // 放回全部＝不帶分校參數
+    expect(ctx.service.list.mock.lastCall![0]).not.toHaveProperty('campusIds');
+    expect(ctx.parents.list.mock.lastCall![0]).not.toHaveProperty('campusIds');
   });
 });
