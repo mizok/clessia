@@ -193,6 +193,16 @@ export class RoutesCatalog {
     true,
     NavigationGroup.ADMIN_ACADEMICS,
   );
+  /** 週總覽（12-05：從課表的日／週切換獨立成頁；桌機限定，手機導回課表） */
+  public static readonly ADMIN_SESSIONS_WEEK = this.register(
+    'sessions/week',
+    '/admin/sessions/week',
+    '週總覽',
+    UserType.ADMIN,
+    'pi-calendar',
+    false,
+    NavigationGroup.ADMIN_ACADEMICS,
+  );
   public static readonly ADMIN_CHANGES = this.register(
     'changes',
     '/admin/changes',
