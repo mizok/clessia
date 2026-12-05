@@ -64,6 +64,32 @@ describe('ChildScopeService', () => {
     });
   });
 
+  describe('孩子清單什麼時候重讀（12-05 擁有者實機：設為家長後家長端看不到孩子，重登才出現）', () => {
+    it('讀到空清單不記成已載入：下一次進頁再讀，孩子掛上後就出現', () => {
+      const { service, childrenServiceMock } = setup([]);
+      service.load();
+      expect(service.children()).toEqual([]);
+
+      childrenServiceMock.list.mockReturnValue(of({ data: CHILDREN }));
+      service.load();
+      expect(childrenServiceMock.list).toHaveBeenCalledTimes(2);
+      expect(service.children().map((c) => c.name)).toEqual(['王小明', '王小美']);
+    });
+
+    it('有孩子時照舊只讀一次；reset()（切進家長身分）後下一次 load 重讀', () => {
+      const { service, childrenServiceMock } = setup([CHILDREN[0]]);
+      service.load();
+      service.load();
+      expect(childrenServiceMock.list).toHaveBeenCalledTimes(1);
+
+      childrenServiceMock.list.mockReturnValue(of({ data: CHILDREN }));
+      service.reset();
+      service.load();
+      expect(childrenServiceMock.list).toHaveBeenCalledTimes(2);
+      expect(service.children()).toHaveLength(2);
+    });
+  });
+
   it('load 完成後預設選第一個孩子', () => {
     const { service } = setup();
     service.load();
