@@ -2607,10 +2607,6 @@ describe('SessionsPage', () => {
 
   describe('A6 工具列樣式', () => {
     const el = () => fixture.nativeElement as HTMLElement;
-    const viewBtn = (label: string) =>
-      Array.from(el().querySelectorAll('[aria-label="檢視"] button')).find(
-        (b) => b.textContent?.trim() === label,
-      ) as HTMLElement;
     const setMode = (m: string) => {
       (component as unknown as { mode: { set: (v: string) => void } }).mode.set(m);
       fixture.detectChanges();

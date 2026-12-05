@@ -237,7 +237,6 @@ describe('SessionsWeekPage（週總覽，12-05）', () => {
       removeEventListener: vi.fn(),
     }));
     const { router } = await open('/admin/sessions/week?from=2026-04-20&teachers=t1');
-    await TestBed.inject(Router).navigated;
     expect(router.url).toBe('/admin/sessions?teachers=t1');
   });
 });
