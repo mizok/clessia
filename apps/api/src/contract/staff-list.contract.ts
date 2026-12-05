@@ -479,6 +479,62 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
     ctx.campusScope = null;
   });
 
+  // 審核席突變（#2812）：chip 人數「不含封存」兩條路都要守 —— 一位封存、有分校的人不能被算進去
+  it('chip 人數不算封存的人（兩條路都是）', async () => {
+    const demoOrg = ctx.orgId;
+    let org = '';
+    try {
+      [{ id: org }] = (await q<{ id: string }>(
+        "insert into organizations (name) values ('契約：chip 不算封存') returning id",
+      )) as [{ id: string }];
+      const [campus] = await q<{ id: string }>(
+        "insert into campuses (org_id, name) values ($1, '契約：chip 分校') returning id",
+        [org],
+      );
+      const [other] = await q<{ id: string }>(
+        'select id from ba_user where id <> $1 order by id limit 1',
+        [ctx.userId],
+      );
+      for (const [user, status] of [
+        [ctx.userId, 'active'],
+        [other!.id, 'archived'],
+      ] as const) {
+        const [s] = await q<{ id: string }>(
+          `insert into staff (org_id, user_id, display_name, status) values ($1, $2, $3, $4) returning id`,
+          [org, user, `chip ${status}`, status],
+        );
+        await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [
+          s!.id,
+          campus!.id,
+        ]);
+      }
+      ctx.orgId = org;
+      ctx.campusScope = null;
+      for (const usePool of [true, false]) {
+        const { status, body } = await hit('/api/staff?pageSize=0', usePool);
+        expect(status).toBe(200);
+        // 清單（不帶狀態）兩位都在，chip 只算在職那位
+        expect(body.data).toHaveLength(2);
+        expect(body.summary['campusCounts']).toEqual({
+          total: 1,
+          unassigned: 0,
+          byCampus: { [campus!.id]: 1 },
+        });
+      }
+    } finally {
+      ctx.orgId = demoOrg;
+      if (org) {
+        await q(
+          'delete from staff_campuses where staff_id in (select id from staff where org_id = $1)',
+          [org],
+        );
+        await q('delete from staff where org_id = $1', [org]);
+        await q('delete from campuses where org_id = $1', [org]);
+        await q('delete from organizations where id = $1', [org]);
+      }
+    }
+  });
+
   it('有資料可比（不是兩邊都空）：不受限時有人、有分校、有科目、章節分得開', async () => {
     const { body } = await hit('/api/staff?pageSize=0', true);
     // #2673 起 demo 機構是 9 位人員（六位老師、櫃台、離職老師、掃碼機台）

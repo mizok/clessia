@@ -137,60 +137,84 @@
     </div>
 
     <!-- A6 `.slot`：上課時段（courses.html slotHtml）。手機兩欄、「第 N 筆」與刪除鈕同一列。 -->
-    <div class="col-span-full min-w-0">
+    <div class="col-span-full min-w-0 scroll-mt-4" id="class-schedules">
       <p class="mt-0 mb-1 block text-md font-semibold text-zinc-700">
         上課時段 <span class="text-error-700" aria-hidden="true">*</span>
       </p>
       <div class="flex flex-col gap-2">
         @for (entry of scheduleEntries(); track entry.key; let i = $index) {
-          <div
-            [style.view-transition-name]="'schedule-entry-' + entry.key"
-            class="vt-row grid grid-cols-[1fr_1fr_1fr_1.4fr_auto] items-end gap-2 rounded-md bg-zinc-50 p-3 shadow-[inset_0_0_0_1px_var(--zinc-200)] max-wide:grid-cols-2"
-            [style.box-shadow]="isBadSlot(i) ? 'inset 0 0 0 1.5px var(--error-700)' : null"
-          >
-            <p
-              class="col-span-full m-0 text-sm font-bold text-zinc-700 max-wide:col-span-1 max-wide:self-center"
+          @if (entry.id) {
+            <!-- K18 既有時段唯讀：一行摘要＋期間小字＋唯一動作「從某天起改」（換老師也走這裡） -->
+            <div
+              [style.view-transition-name]="'schedule-entry-' + entry.key"
+              class="vt-row flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-zinc-50 p-3 shadow-[inset_0_0_0_1px_var(--zinc-200)]"
+              data-part="slot-existing"
             >
-              第 {{ i + 1 }} 筆時段
-            </p>
-            <app-select-field
-              label="星期"
-              [options]="weekdayOptions"
-              [value]="entry.weekday"
-              (valueChange)="updateScheduleEntry(i, 'weekday', $event)"
-            />
-            <label class="grid min-w-0 gap-1 text-sm font-semibold text-zinc-700"
-              >開始
-              <input
-                type="time"
-                class="h-9 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-600 pointer-coarse:min-h-11"
-                [ngModel]="entry.startTime"
-                (ngModelChange)="updateScheduleEntry(i, 'startTime', $event)"
+              <span class="min-w-0 flex-1">
+                <span class="block font-semibold text-zinc-900 tabular-nums">{{
+                  slotSummary(entry)
+                }}</span>
+                <span class="block text-sm text-zinc-600 tabular-nums" data-part="slot-period">{{
+                  periodLabel(entry)
+                }}</span>
+              </span>
+              <button
+                type="button"
+                class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm font-semibold text-zinc-700 underline underline-offset-2 hover:text-zinc-900 disabled:cursor-not-allowed wide:min-h-0"
                 [disabled]="loading()"
-              />
-            </label>
-            <label class="grid min-w-0 gap-1 text-sm font-semibold text-zinc-700"
-              >結束
-              <input
-                type="time"
-                class="h-9 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-600 pointer-coarse:min-h-11"
-                [ngModel]="entry.endTime"
-                (ngModelChange)="updateScheduleEntry(i, 'endTime', $event)"
+                (click)="openSplit(entry)"
+              >
+                從某天起改
+              </button>
+              <button
+                type="button"
+                class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent p-0 text-zinc-700 hover:bg-zinc-200 wide:size-10"
+                [attr.aria-label]="'刪除第 ' + (i + 1) + ' 筆時段'"
+                [attr.aria-disabled]="scheduleEntries().length < 2"
                 [disabled]="loading()"
+                (click)="removeScheduleEntry(i)"
+              >
+                <i class="pi pi-times" aria-hidden="true"></i>
+              </button>
+            </div>
+          } @else {
+            <div
+              [style.view-transition-name]="'schedule-entry-' + entry.key"
+              class="vt-row grid grid-cols-[1fr_1fr_1fr_1.4fr_auto] items-end gap-2 rounded-md bg-zinc-50 p-3 shadow-[inset_0_0_0_1px_var(--zinc-200)] max-wide:grid-cols-2"
+              [style.box-shadow]="isBadSlot(i) ? 'inset 0 0 0 1.5px var(--error-700)' : null"
+            >
+              <p
+                class="col-span-full m-0 text-sm font-bold text-zinc-700 max-wide:col-span-1 max-wide:self-center"
+              >
+                第 {{ i + 1 }} 筆時段
+              </p>
+              <app-select-field
+                label="星期"
+                [options]="weekdayOptions"
+                [value]="entry.weekday"
+                (valueChange)="updateScheduleEntry(i, 'weekday', $event)"
               />
-            </label>
-            <!-- 時段老師（#2089 使用者裁定）：新增時可選；既有時段唯讀，換老師走有生效日的「從某日起」 -->
-            @if (entry.id) {
               <label class="grid min-w-0 gap-1 text-sm font-semibold text-zinc-700"
-                >任課老師
-                <select
-                  class="h-9 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-zinc-100 px-3 text-base text-zinc-600 [font-family:inherit] disabled:cursor-not-allowed pointer-coarse:min-h-11"
-                  disabled
-                >
-                  <option>{{ teacherNameOf(entry) }}</option>
-                </select>
+                >開始
+                <input
+                  type="time"
+                  class="h-9 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-600 pointer-coarse:min-h-11"
+                  [ngModel]="entry.startTime"
+                  (ngModelChange)="updateScheduleEntry(i, 'startTime', $event)"
+                  [disabled]="loading()"
+                />
               </label>
-            } @else {
+              <label class="grid min-w-0 gap-1 text-sm font-semibold text-zinc-700"
+                >結束
+                <input
+                  type="time"
+                  class="h-9 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-600 pointer-coarse:min-h-11"
+                  [ngModel]="entry.endTime"
+                  (ngModelChange)="updateScheduleEntry(i, 'endTime', $event)"
+                  [disabled]="loading()"
+                />
+              </label>
+              <!-- 時段老師（#2089 使用者裁定）：新增時可選；既有時段唯讀，換老師走有生效日的「從某日起」 -->
               <app-select-field
                 label="任課老師"
                 placeholder="還沒排老師"
@@ -198,78 +222,35 @@
                 [value]="entry.teacherId"
                 (valueChange)="updateScheduleEntry(i, 'teacherId', $event)"
               />
-            }
-            <button
-              type="button"
-              class="grid size-11 cursor-pointer place-items-center self-end rounded-md border-0 bg-transparent p-0 text-zinc-700 hover:bg-zinc-200 max-wide:col-start-2 max-wide:row-start-1 max-wide:justify-self-end wide:size-10"
-              [attr.aria-label]="'刪除第 ' + (i + 1) + ' 筆時段'"
-              [attr.aria-disabled]="scheduleEntries().length < 2"
-              [disabled]="loading()"
-              (click)="removeScheduleEntry(i)"
-            >
-              <i class="pi pi-times" aria-hidden="true"></i>
-            </button>
-            <div
-              class="col-[1/-2] grid grid-cols-3 items-end gap-2 max-wide:col-span-full max-wide:grid-cols-1"
-            >
-              <!-- #1796：教室（不指定／這個分校的教室） -->
-              <app-select-field
-                label="教室"
-                [options]="classroomOptions()"
-                [value]="entry.classroomId"
-                (valueChange)="updateScheduleEntry(i, 'classroomId', $event)"
-              />
-              <!-- 既有時段的起始日不在這裡改：從某天起換時段／老師走「從某日起」，已產生的課堂才會跟著處理 -->
-              <label class="grid min-w-0 gap-1 text-sm font-semibold text-zinc-700"
-                >生效起始日
-                <input
-                  type="date"
-                  class="h-9 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-600 pointer-coarse:min-h-11"
-                  [min]="startDate()"
-                  [ngModel]="entry.effectiveFrom ?? ''"
-                  (ngModelChange)="updateScheduleEntry(i, 'effectiveFrom', $event)"
-                  [disabled]="loading() || !!entry.id"
+              <button
+                type="button"
+                class="grid size-11 cursor-pointer place-items-center self-end rounded-md border-0 bg-transparent p-0 text-zinc-700 hover:bg-zinc-200 max-wide:col-start-2 max-wide:row-start-1 max-wide:justify-self-end wide:size-10"
+                [attr.aria-label]="'刪除第 ' + (i + 1) + ' 筆時段'"
+                [attr.aria-disabled]="scheduleEntries().length < 2"
+                [disabled]="loading()"
+                (click)="removeScheduleEntry(i)"
+              >
+                <i class="pi pi-times" aria-hidden="true"></i>
+              </button>
+              <div
+                class="col-[1/-2] grid grid-cols-3 items-end gap-2 max-wide:col-span-full max-wide:grid-cols-1"
+              >
+                <!-- #1796：教室（不指定／這個分校的教室） -->
+                <app-select-field
+                  label="教室"
+                  [options]="classroomOptions()"
+                  [value]="entry.classroomId"
+                  (valueChange)="updateScheduleEntry(i, 'classroomId', $event)"
                 />
-              </label>
-              <label class="grid min-w-0 gap-1 text-sm font-semibold text-zinc-700"
-                >生效結束日（選填）
-                <input
-                  type="date"
-                  class="h-9 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-600 pointer-coarse:min-h-11"
-                  [min]="entry.effectiveFrom ?? ''"
-                  [ngModel]="entry.effectiveTo ?? ''"
-                  (ngModelChange)="updateScheduleEntry(i, 'effectiveTo', $event)"
-                  [disabled]="loading()"
-                />
-              </label>
-            </div>
-            <!-- 稿沒畫（R2，#1100 #22）：既有時段「從某天起」換老師／改時段 -->
-            @if (isEditing() && entry.id) {
-              <div class="col-span-full flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                @if (rangeLabel(entry); as label) {
-                  <span class="text-zinc-600 tabular-nums">{{ label }}</span>
-                }
-                <button
-                  type="button"
-                  class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm font-semibold text-zinc-700 underline underline-offset-2 hover:text-zinc-900 disabled:cursor-not-allowed wide:min-h-0"
-                  [disabled]="loading()"
-                  (click)="openSplit(entry)"
-                >
-                  換老師
-                </button>
-                <button
-                  type="button"
-                  class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm font-semibold text-zinc-700 underline underline-offset-2 hover:text-zinc-900 disabled:cursor-not-allowed wide:min-h-0"
-                  [disabled]="loading()"
-                  (click)="openSplit(entry)"
-                >
-                  從某日起改時段
-                </button>
               </div>
-            }
-          </div>
+            </div>
+          }
         }
       </div>
+      <!-- K17：新的時段沒有日期欄，期間＝班期（編輯時從今天起） -->
+      <p class="mt-2 mb-0 text-sm text-zinc-600" data-part="slot-hint">
+        {{ slotHint() }}
+      </p>
       <button
         type="button"
         class="mt-2 inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-sm leading-normal font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-8"
@@ -392,7 +373,15 @@
       [attr.aria-disabled]="!!formValidationMessage() || loading()"
       (click)="save()"
     >
-      {{ loading() ? '儲存中…' : isEditing() ? '儲存' : '建立班級' }}
+      {{
+        loading()
+          ? '儲存中…'
+          : conflictCheckFailed()
+            ? '直接儲存'
+            : isEditing()
+              ? '儲存'
+              : '建立班級'
+      }}
     </button>
   </ng-container>
 </app-dialog-frame>

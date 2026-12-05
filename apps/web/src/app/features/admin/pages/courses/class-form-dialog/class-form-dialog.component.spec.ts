@@ -1,11 +1,16 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError } from 'rxjs';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 
-import { ClassFormDialogComponent } from './class-form-dialog.component';
+import {
+  ClassFormDialogComponent,
+  classSaveErrorText,
+  slotPeriodLabel,
+} from './class-form-dialog.component';
+import { taipeiDateString } from '@core/system-clock.service';
 import { ClassesService } from '@core/classes.service';
 import { AuthService } from '@core/auth.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
@@ -187,7 +192,9 @@ describe('ClassFormDialogComponent', () => {
       expect(c().whyText()).toBe('至少要有一個時段');
     });
 
-    it('新增時段沿用上一筆的星期與老師、時間空著；生效日送出', async () => {
+    it('K17 新增班級：時段沒有日期欄，生效期間送班期（沒結束日＝null）', async () => {
+      c().onStartDateChange('2099-02-01');
+      c().endDate.set('2099-06-30');
       c().updateForm('name', 'A 班');
       c().updateScheduleEntry(0, 'weekday', 3);
       c().addScheduleEntry();
@@ -196,15 +203,15 @@ describe('ClassFormDialogComponent', () => {
       expect(c().formValidationMessage()).toBe('第 2 筆時段的結束要晚於開始');
       c().updateScheduleEntry(1, 'startTime', '14:00');
       c().updateScheduleEntry(1, 'endTime', '15:00');
-      c().updateScheduleEntry(1, 'effectiveFrom', '2099-02-01');
-      c().updateScheduleEntry(1, 'effectiveTo', '');
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('#class-schedules input[type=date]')).toBeNull();
       c().save();
       await fixture.whenStable();
       const sent = (classesServiceMock.addSchedule as any).mock.calls.map((x: any[]) => x[1]);
       expect(sent[1]).toEqual(
         expect.objectContaining({
           effectiveFrom: '2099-02-01',
-          effectiveTo: null,
+          effectiveTo: '2099-06-30',
           teacherId: 't-1',
         }),
       );
@@ -297,6 +304,249 @@ describe('ClassFormDialogComponent', () => {
       saveWithConflict();
       conflictClose$.next(undefined);
       expect(classesServiceMock.create as any).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('K18 時段期間小字（只在設過期間的時段寫日期）', () => {
+    it.each([
+      ['2026-02-02', null, '2026-02-02', '2026-06-26', '整個班期'],
+      ['2026-02-02', '2026-06-26', '2026-02-02', '2026-06-26', '整個班期'],
+      ['2026-03-01', null, '2026-02-02', '2026-06-26', '3/1 起'],
+      ['2026-02-02', '2026-02-28', '2026-02-02', '2026-06-26', '到 2/28'],
+      ['2026-03-01', '2026-05-31', '2026-02-02', null, '3/1 起，到 5/31'],
+      ['2026-03-01', null, null, null, '整個班期'],
+    ])('%s～%s（班 %s～%s）→ %s', (from, to, start, end, label) => {
+      expect(slotPeriodLabel(from, to, start, end)).toBe(label);
+    });
+  });
+
+  /** 課程管理規格 K 節（排課）；describe 名＝狀態 ID */
+  describe('K 排課', () => {
+    const why = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('.form-dialog__why')!
+        .textContent!.trim();
+    const mainLabel = () =>
+      [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
+        .at(-1)!
+        .textContent!.trim();
+    const fillNew = () => {
+      (component as any).formData.set({
+        name: '新班',
+        maxStudents: 20,
+        nextClassId: null,
+        isActive: true,
+      });
+      (component as any).scheduleEntries.set([
+        {
+          key: 1,
+          weekday: 3,
+          startTime: '17:00',
+          endTime: '19:00',
+          teacherId: 't-1',
+          effectiveTo: null,
+        },
+      ]);
+    };
+    const existing = {
+      id: 'class-1',
+      name: '舊班',
+      maxStudents: 20,
+      nextClassId: null,
+      isActive: true,
+      hasUpcomingSessions: true,
+      schedules: [
+        {
+          id: 'sch-1',
+          weekday: 1,
+          startTime: '09:00:00',
+          endTime: '11:00:00',
+          teacherId: null,
+          effectiveFrom: null,
+          effectiveTo: null,
+          classroomId: null,
+        },
+      ],
+    };
+    const recreate = (data: Record<string, unknown>) => {
+      Object.assign(TestBed.inject(DynamicDialogConfig).data, data);
+      fixture = TestBed.createComponent(ClassFormDialogComponent);
+      component = fixture.componentInstance;
+      fixture.detectChanges();
+    };
+    afterEach(() => {
+      const d = TestBed.inject(DynamicDialogConfig).data;
+      d.cls = null;
+      delete d.addSchedule;
+      delete d.onGenerate;
+    });
+
+    it('K17／K18 編輯：既有時段唯讀一行＋「從某天起改」；新加的從今天起到班期結束', async () => {
+      recreate({
+        cls: { ...existing, startDate: '2020-01-01', endDate: '2099-06-30' },
+      });
+      fixture.detectChanges();
+      const row = (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-part="slot-existing"]',
+      )!;
+      expect(row.textContent).toContain('週一 09:00–11:00');
+      expect(row.querySelector('[data-part="slot-period"]')!.textContent!.trim()).toBe('整個班期');
+      expect(row.querySelector('input')).toBeNull();
+      expect([...row.querySelectorAll('button')].map((b) => b.textContent!.trim())).toContain(
+        '從某天起改',
+      );
+      (component as any).addScheduleEntry();
+      (component as any).updateScheduleEntry(1, 'startTime', '14:00');
+      (component as any).updateScheduleEntry(1, 'endTime', '15:00');
+      (component as any).save();
+      await fixture.whenStable();
+      expect((classesServiceMock.addSchedule as any).mock.calls[0][1]).toEqual(
+        expect.objectContaining({
+          effectiveFrom: taipeiDateString(Date.now()),
+          effectiveTo: '2099-06-30',
+        }),
+      );
+    });
+
+    it('K17 撞課檢查：新時段帶班期送出', () => {
+      fillNew();
+      (component as any).onStartDateChange('2099-02-01');
+      (component as any).endDate.set('2099-06-30');
+      (component as any).save();
+      expect((classesServiceMock.checkScheduleConflicts as any).mock.calls[0][0]).toEqual([
+        expect.objectContaining({ effectiveFrom: '2099-02-01', effectiveTo: '2099-06-30' }),
+      ]);
+    });
+
+    it('K17 本地重疊看班期：新時段跟一段在班期開始前就結束的舊時段同時間，不算重疊', () => {
+      const old = {
+        ...existing.schedules[0],
+        id: 'old',
+        effectiveFrom: '2099-01-01',
+        effectiveTo: '2099-02-28',
+      };
+      (classesServiceMock.get as any) = vi.fn(() =>
+        of({ data: { ...existing, startDate: '2099-03-01', schedules: [old] } }),
+      );
+      recreate({ cls: { ...existing, startDate: '2099-03-01', schedules: [old] } });
+      (component as any).addScheduleEntry();
+      (component as any).updateScheduleEntry(1, 'weekday', 1);
+      (component as any).updateScheduleEntry(1, 'startTime', '09:00');
+      (component as any).updateScheduleEntry(1, 'endTime', '11:00');
+      expect((component as any).formValidationMessage()).toBeNull();
+      // 班期改成跟舊段重疊 → 才算重疊
+      (component as any).onStartDateChange('');
+      (component as any).startDate.set('2099-02-01');
+      expect((component as any).formValidationMessage()).toContain('時段重疊');
+    });
+
+    it('K4 按了「直接儲存」就清旗標：失敗回來後主鈕變回原字，下次照樣檢查撞課', () => {
+      (classesServiceMock.checkScheduleConflicts as any).mockReturnValue(
+        throwError(() => ({ status: 0 })),
+      );
+      fillNew();
+      (component as any).save();
+      (classesServiceMock.create as any).mockReturnValue(throwError(() => ({ status: 0 })));
+      (component as any).save();
+      fixture.detectChanges();
+      expect((component as any).conflictCheckFailed()).toBe(false);
+      expect(mainLabel()).toBe('建立班級');
+      (classesServiceMock.checkScheduleConflicts as any).mockClear();
+      (component as any).save();
+      expect(classesServiceMock.checkScheduleConflicts).toHaveBeenCalledTimes(1);
+    });
+
+    it('K7 重送時把上次的錯誤字清掉', () => {
+      (classesServiceMock.create as any).mockReturnValue(throwError(() => ({ status: 403 })));
+      fillNew();
+      (component as any).save();
+      expect((component as any).submitError()).toBe('你沒有這個分校的權限。');
+      (classesServiceMock.create as any).mockReturnValue(NEVER);
+      (component as any).save();
+      expect((component as any).submitError()).toBeNull();
+    });
+
+    it('K7／K14 原因句：404＝已經不在了', () => {
+      expect(classSaveErrorText({ status: 404 })).toBe('這個班或課程已經不在了，重新整理後再試。');
+    });
+
+    it('K6 有未來課堂、但沒改時段（只改名稱）：不提醒', async () => {
+      recreate({ cls: existing, onGenerate: vi.fn() });
+      (component as any).updateForm('name', '新名字');
+      (component as any).save();
+      await fixture.whenStable();
+      expect(dialogRefMock.close).toHaveBeenCalled();
+      expect(messageServiceMock.add).not.toHaveBeenCalled();
+    });
+
+    it('K6 新增班級：不提醒', async () => {
+      recreate({ cls: null, onGenerate: vi.fn() });
+      fillNew();
+      (component as any).save();
+      await fixture.whenStable();
+      expect(dialogRefMock.close).toHaveBeenCalled();
+      expect(messageServiceMock.add).not.toHaveBeenCalled();
+    });
+
+    it('K1 從「加時段」進來、時段是空的：新增一筆', () => {
+      (classesServiceMock.get as any) = vi.fn(() => of({ data: { ...existing, schedules: [] } }));
+      recreate({ cls: { ...existing, schedules: [] }, addSchedule: true });
+      expect((component as any).scheduleEntries().length).toBe(1);
+    });
+
+    it('K4 撞課檢查讀不到：不存、寫原因、主鈕「直接儲存」；再按才存', () => {
+      (classesServiceMock.checkScheduleConflicts as any).mockReturnValue(
+        throwError(() => ({ status: 0 })),
+      );
+      fillNew();
+      (component as any).save();
+      fixture.detectChanges();
+      expect(classesServiceMock.create as any).not.toHaveBeenCalled();
+      expect(why()).toBe('沒有檢查到老師有沒有撞課，可能是連線問題。');
+      expect(mainLabel()).toBe('直接儲存');
+      (component as any).save();
+      expect(classesServiceMock.create as any).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [0, '沒有送出，可能是連線問題，請再按一次。'],
+      [403, '你沒有這個分校的權限。'],
+      [409, '時段重疊'],
+    ])('K7 寫入失敗 %s：對話框不關、底部寫原因', (status, text) => {
+      (classesServiceMock.create as any).mockReturnValue(
+        throwError(() => ({ status, error: { error: '時段重疊' } })),
+      );
+      fillNew();
+      (component as any).save();
+      fixture.detectChanges();
+      expect(dialogRefMock.close).not.toHaveBeenCalled();
+      expect(why()).toBe(text);
+    });
+
+    it('K6 改了時段、這班有未來的課堂：toast 帶〔產生課堂〕，按了開產生課堂', async () => {
+      const onGenerate = vi.fn();
+      recreate({ cls: existing, onGenerate });
+      (component as any).updateScheduleEntry(0, 'endTime', '12:00');
+      (component as any).save();
+      await fixture.whenStable();
+      const msg = (messageServiceMock.add as any).mock.calls.at(-1)[0];
+      expect(msg.detail).toBe('已經產生的課堂不會自己變，要補新時段的課按「產生課堂」');
+      expect(msg.data.action.label).toBe('產生課堂');
+      msg.data.action.run();
+      expect(onGenerate).toHaveBeenCalledWith('class-1');
+      expect(dialogRefMock.close).toHaveBeenCalled();
+    });
+
+    it('K6 只改名稱、或沒有未來的課堂：不發這句', async () => {
+      recreate({ cls: existing, onGenerate: vi.fn() });
+      (component as any).updateForm('name', '新名字');
+      (component as any).save();
+      recreate({ cls: { ...existing, hasUpcomingSessions: false }, onGenerate: vi.fn() });
+      (component as any).updateScheduleEntry(0, 'endTime', '12:00');
+      (component as any).save();
+      await fixture.whenStable();
+      expect(dialogRefMock.close).toHaveBeenCalledTimes(2);
+      expect(messageServiceMock.add).not.toHaveBeenCalled();
     });
   });
 
@@ -419,7 +669,11 @@ describe('ClassFormDialogComponent', () => {
     await fixture.whenStable();
 
     expect(dialogRefMock.close).not.toHaveBeenCalled();
-    expect(messageServiceMock.add).toHaveBeenCalled();
+    fixture.detectChanges();
+    // K7：原因寫在對話框底部（不是 toast）
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('.form-dialog__why')!.textContent,
+    ).toContain('沒有送出，可能是連線問題');
   });
 
   /**
@@ -770,24 +1024,18 @@ describe('ClassFormDialogComponent', () => {
       }),
     );
 
-    it('開始日往後調：新時段的生效起始日跟著帶過去，不報錯', () => {
+    it('K17 開始日往後調：新時段跟著班期，不報錯', () => {
       (component as any).onStartDateChange('2099-03-01');
-      expect((component as any).scheduleEntries()[0].effectiveFrom).toBe('2099-03-01');
+      expect((component as any).entriesWithRange()[0].effectiveFrom).toBe('2099-03-01');
       expect(msg()).toBeNull();
     });
 
-    it('開始日早於今天、結束日早於開始日、時段結束早於起始：各自擋下', () => {
+    it('開始日早於今天、結束日早於開始日：各自擋下', () => {
       (component as any).onStartDateChange('2000-01-01');
       expect(msg()).toContain('開始日期不能早於');
       (component as any).onStartDateChange('2099-03-01');
       (component as any).endDate.set('2099-02-01');
       expect(msg()).toBe('結束日期不能早於開始日期');
-      (component as any).endDate.set('');
-      (component as any).updateScheduleEntry(0, 'effectiveTo', '2099-02-01');
-      expect(msg()).toBe('第 1 筆時段的生效結束日不能早於起始日');
-      (component as any).updateScheduleEntry(0, 'effectiveTo', '');
-      (component as any).updateScheduleEntry(0, 'effectiveFrom', '2099-02-01');
-      expect(msg()).toBe('第 1 筆時段的生效起始日不能早於班級開始日期');
       (component as any).save();
       expect(classesServiceMock.create).not.toHaveBeenCalled();
     });
@@ -883,12 +1131,13 @@ describe('ClassFormDialogComponent', () => {
     });
 
     it('已經結束的舊段不列、存檔也不會把它刪掉；未來的段標「X 起」', async () => {
-      recreate(
-        cls([sch('old', 1, '2026-01-01', '2026-01-31'), sch('next', 3, '2099-02-01', null)]),
-      );
+      recreate({
+        ...cls([sch('old', 1, '2026-01-01', '2026-01-31'), sch('next', 3, '2099-02-01', null)]),
+        startDate: '2026-01-01',
+      });
       const entries = (component as any).scheduleEntries();
       expect(entries.map((e: { id: string }) => e.id)).toEqual(['next']);
-      expect((component as any).rangeLabel(entries[0])).toBe('2/1 起');
+      expect((component as any).periodLabel(entries[0])).toBe('2/1 起');
       (component as any).save();
       await fixture.whenStable();
       expect(classesServiceMock.deleteSchedule).not.toHaveBeenCalled();

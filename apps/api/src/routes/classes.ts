@@ -75,6 +75,10 @@ const ClassSchema = z
     campusId: DbUuidSchema,
     courseId: DbUuidSchema,
     courseName: z.string().optional(),
+    courseIsActive: z
+      .boolean()
+      .optional()
+      .openapi({ description: '所屬課程是否啟用（只有列表有；課程頁「產生課堂」判斷用）' }),
     subjectId: z.string().uuid().nullable().optional(),
     subjectName: z.string().nullable().optional(),
     campusName: z.string().optional(),
@@ -527,6 +531,7 @@ export function mapClass(row: Record<string, unknown>, extras?: ClassExtras) {
   const course = row['courses'] as {
     name: string;
     grade_levels: string[];
+    is_active?: boolean;
     subjects?: { id: string; name: string | null } | null;
   } | null;
 
@@ -536,6 +541,8 @@ export function mapClass(row: Record<string, unknown>, extras?: ClassExtras) {
     campusId: row['campus_id'] as string,
     courseId: row['course_id'] as string,
     courseName: course?.name,
+    // 只有列表的 select 撈 `courses(is_active)`；其他地方沒撈就不給，不猜
+    ...(course?.is_active === undefined ? {} : { courseIsActive: course.is_active }),
     subjectId: course?.subjects?.id ?? null,
     subjectName: course?.subjects?.name ?? null,
     campusName: (row['campuses'] as { name: string } | null)?.name,
@@ -717,7 +724,7 @@ app.openapi(
     let dbQuery = supabase
       .from('classes')
       .select(
-        '*, courses(name, grade_levels, subjects(id, name)), campuses(name), schedules(*, staff(display_name), classrooms(name)), ba_user!updated_by(name)',
+        '*, courses(name, grade_levels, is_active, subjects(id, name)), campuses(name), schedules(*, staff(display_name), classrooms(name)), ba_user!updated_by(name)',
         {
           count: 'exact',
         },
@@ -738,7 +745,11 @@ app.openapi(
     if (!unpaginated) dbQuery = dbQuery.range(offset, offset + pageSize - 1);
 
     const { data, count, error } = await dbQuery;
-    if (error) console.error('DB Error:', error);
+    // 讀不到要說讀不到：原本只記 log、回空陣列，課程頁每門課都顯示「還沒有班」（課程管理 G2）
+    if (error) {
+      console.error('[classes] list failed:', error);
+      return c.json({ error: '讀取班級失敗', code: 'DB_ERROR' }, 500);
+    }
 
     let rows = data || [];
 

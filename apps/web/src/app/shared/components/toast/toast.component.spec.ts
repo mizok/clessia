@@ -116,6 +116,17 @@ describe('ToastComponent（#1615）', () => {
     expect(toasts()).toHaveLength(0);
   });
 
+  it('data.action：鈕寫自訂字，按了關掉並執行、不發「已復原」', () => {
+    const run = vi.fn();
+    add({ severity: 'success', summary: '已更新', data: { action: { label: '產生課堂', run } } });
+    const btn = toasts()[0].querySelector<HTMLButtonElement>('.toast__action')!;
+    expect(btn.textContent?.trim()).toBe('產生課堂');
+    btn.click();
+    fixture.detectChanges();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(el().textContent).not.toContain('已復原');
+  });
+
   it('有 undo 的給「復原」，按了執行並跳「已復原」；停 6 秒', () => {
     const undo = vi.fn();
     add({ severity: 'success', summary: '已提醒', data: { undo } });

@@ -235,6 +235,21 @@ describe('StaffPage', () => {
       expect(chips()[0]).toEqual({ text: '全部23', pressed: true });
     });
 
+    // 審核席突變（#2812）：最後一下是分校 chip（不是未指派）時也要回全部 —— 走 toggle 那條，不是 toggleUnassigned
+    it('先勾未指派、再把每間分校勾滿＝全部（全部亮、句子回「全部分校」）', () => {
+      load(open, three);
+      press('未指派');
+      press('文山旗艦校');
+      press('景美分校');
+      press('新店分校');
+      expect(chips()[0]).toEqual({ text: '全部23', pressed: true });
+      expect(chips().filter((c) => c.pressed)).toHaveLength(1);
+      expect(line()).toBe('全部分校 · 文山旗艦校 11、景美分校 9、新店分校 5，2 位還沒指派分校。');
+      expect(lastQuery()).toEqual(
+        expect.objectContaining({ campusIds: [], includeUnassigned: false }),
+      );
+    });
+
     it('全部分校加未指派都勾滿＝全部', () => {
       load(open, three);
       press('文山旗艦校');

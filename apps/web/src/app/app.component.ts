@@ -1,6 +1,6 @@
 import { Component, DOCUMENT, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
+import { NavigationEnd, NavigationStart, Router, RouterOutlet } from '@angular/router';
 import { filter, take } from 'rxjs';
 import { WindowSizeDirective } from '@shared/directives/window-size.directive';
 import { AppVersionService } from '@core/app-version.service';
@@ -34,6 +34,15 @@ export class App {
         takeUntilDestroyed(),
       )
       .subscribe(() => void this.version.checkForNewVersion());
+
+    // 有新版時，下一次換頁直接整頁載入目的地（沒有開著的對話框才做，判斷在 service）。
+    // 公開殼層（/login）也走這裡 —— 掛在 root，兩個殼層都蓋到
+    inject(Router)
+      .events.pipe(
+        filter((e) => e instanceof NavigationStart),
+        takeUntilDestroyed(),
+      )
+      .subscribe((e) => this.version.reloadOnNavigation(e.url));
 
     // 開站畫面（index.html）靠 CSS :has() 在第一個路由元件掛上時自己淡出；這裡等淡出跑完
     // （transitionend）再把節點拿掉，不讓它一直留在 DOM 裡。不能用固定延遲：NavigationEnd 到

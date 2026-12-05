@@ -50,7 +50,8 @@ export interface CourseListResult {
  * `$1` org、`$2` 課程分校、`$3` search、`$4` isActive、`$5` subjectId、`$6` limit（null＝不分頁）、
  * `$7` offset、`$8` 今天、`$9` 班數分校。
  *
- * - search 照 PostgREST 的 `ilike`：`*` 也是萬用字元（`%`／`_` 一樣沒跳脫，行為不變）
+ * - search 照 PostgREST 的 `ilike`：`*` 也是萬用字元（`%`／`_` 一樣沒跳脫，行為不變）；比對課程名**或旗下任一班名**
+ *   （課程頁「找課程或班級名稱」，#2735 課程管理 B1）。班限本 org（別 org 的班可以指到本 org 的課，FK 不擋）
  * - 排序照 builder 的四鍵 `subjects.sort_order, subject_id, name, id`；PostgREST 的 embed 排序是
  *   LEFT JOIN、ASC 預設 nulls last，這裡明寫
  * - 科目清單只看 org、不看分校（章名要列出 0 門的科），計數不吃 subjectId（篩了一科時其他科的章名照樣在）
@@ -63,7 +64,13 @@ with filtered as (
   left join public.campuses cp on cp.id = c.campus_id
   where c.org_id = $1::uuid
     and ($2::uuid[] is null or c.campus_id = any($2::uuid[]))
-    and ($3::text is null or c.name ilike '%' || replace($3::text, '*', '%') || '%')
+    and ($3::text is null
+      or c.name ilike '%' || replace($3::text, '*', '%') || '%'
+      or exists (
+        select 1 from public.classes cl
+        where cl.org_id = $1::uuid and cl.course_id = c.id
+          and cl.name ilike '%' || replace($3::text, '*', '%') || '%'
+      ))
     and ($4::boolean is null or c.is_active = $4::boolean)
 ),
 page as (
