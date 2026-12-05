@@ -2447,6 +2447,108 @@ describe('SessionsPage', () => {
   });
 
   /** #1314 conformance（課表）：工具列的 A6 樣式——選中態、日期條、今天標籤、快速選取 */
+  describe('週列橫向滑動換週（12-05 擁有者）', () => {
+    type Sw = {
+      pendingDay: () => Date;
+      swipeDx: () => number;
+      swipeStart: (e: unknown) => void;
+      swipeMove: (e: unknown) => void;
+      swipeEnd: (e: unknown) => void;
+      setDay: (d: Date) => void;
+    };
+    const c = () => component as unknown as Sw;
+    const ev = (x: number, y = 0, pointerType = 'touch') => ({
+      pointerId: 1,
+      pointerType,
+      clientX: x,
+      clientY: y,
+    });
+    const swipe = (dx: number, dy = 0, pointerType = 'touch') => {
+      c().swipeStart(ev(200, 100, pointerType));
+      c().swipeMove(ev(200 + dx, 100 + dy, pointerType));
+      c().swipeEnd(ev(200 + dx, 100 + dy, pointerType));
+    };
+
+    it('往左滑過 40px＝下一週、往右滑＝上一週（停在同一個星期幾）', async () => {
+      await fixture.whenStable();
+      const t = c().pendingDay().getTime();
+      swipe(-60);
+      expect(c().pendingDay().getTime()).toBe(t + 7 * 86400000);
+      swipe(80);
+      expect(c().pendingDay().getTime()).toBe(t);
+    });
+
+    it('手機（<wide）：沒有日／週切換；‹ › 換週並停在同一個星期幾；日期條有小字', async () => {
+      await fixture.whenStable();
+      const k = component as unknown as {
+        isWide: { set: (v: boolean) => void };
+        stripCaption: (d: Date) => readonly string[];
+        stripSessions: { set: (v: unknown[]) => void };
+        arrow: (n: 1 | -1) => void;
+        setView: (v: 'day' | 'week') => void;
+        mode: () => string;
+      };
+      k.isWide.set(false);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('[aria-label="檢視"]')!.classList.contains('max-wide:hidden')).toBe(
+        true,
+      );
+      expect(el.querySelector('button[aria-label="上一週"]')).not.toBeNull();
+      k.setView('week');
+      expect(k.mode()).toBe('day');
+      const t = c().pendingDay().getTime();
+      k.arrow(1);
+      expect(c().pendingDay().getTime()).toBe(t + 7 * 86400000);
+      const day = c().pendingDay();
+      const iso = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+      expect(k.stripCaption(day)).toEqual(['—']);
+      k.stripSessions.set([
+        { sessionDate: iso, status: 'scheduled', assignmentStatus: 'assigned' },
+        { sessionDate: iso, status: 'cancelled', assignmentStatus: 'assigned' },
+        { sessionDate: iso, status: 'scheduled', assignmentStatus: 'assigned' },
+      ]);
+      expect(k.stripCaption(day)).toEqual(['3 堂', '1 停']);
+      k.stripSessions.set([
+        { sessionDate: iso, status: 'scheduled', assignmentStatus: 'unassigned' },
+      ]);
+      expect(k.stripCaption(day)).toEqual(['1 堂', '沒老師']);
+    });
+
+    it('未過閾值：不換週、日期條回彈；滑動中跟手', async () => {
+      await fixture.whenStable();
+      const t = c().pendingDay().getTime();
+      c().swipeStart(ev(200));
+      c().swipeMove(ev(170));
+      expect(c().swipeDx()).toBe(-15);
+      c().swipeEnd(ev(170));
+      expect(c().pendingDay().getTime()).toBe(t);
+      expect(c().swipeDx()).toBe(0);
+    });
+
+    it('垂直位移比水平大：當捲動，不換週', async () => {
+      await fixture.whenStable();
+      const t = c().pendingDay().getTime();
+      swipe(-50, 80);
+      expect(c().pendingDay().getTime()).toBe(t);
+    });
+
+    it('滑鼠不掛手勢', async () => {
+      await fixture.whenStable();
+      const t = c().pendingDay().getTime();
+      swipe(-100, 0, 'mouse');
+      expect(c().pendingDay().getTime()).toBe(t);
+    });
+
+    it('滑完放手那一下的點擊不算點日期', async () => {
+      await fixture.whenStable();
+      swipe(-60);
+      const t = c().pendingDay().getTime();
+      c().setDay(new Date(2020, 0, 1));
+      expect(c().pendingDay().getTime()).toBe(t);
+    });
+  });
+
   describe('A6 工具列樣式', () => {
     const el = () => fixture.nativeElement as HTMLElement;
     const viewBtn = (label: string) =>
@@ -2592,10 +2694,10 @@ describe('SessionsPage', () => {
     it('工具列上方沒有框線（#1620 使用者裁定 2）；手機在日期條之後換行、靠右', () => {
       const tools = el().querySelector('.more-menu-trigger')!.parentElement!;
       expect(tools.classList.contains('border-t')).toBe(false);
-      expect(tools.classList.contains('max-wide:order-6')).toBe(true);
+      expect(tools.classList.contains('max-wide:order-2')).toBe(true);
       expect(tools.classList.contains('max-wide:ml-auto')).toBe(true);
       expect(
-        el().querySelector('[data-part="dtabs"]')!.classList.contains('max-wide:order-2'),
+        el().querySelector('[data-part="dtabs"]')!.classList.contains('max-wide:order-3'),
       ).toBe(true);
     });
   });
@@ -2727,24 +2829,19 @@ describe('SessionsPage', () => {
     const thisWeekBtn = () =>
       Array.from(el().querySelectorAll('button')).find((b) => b.textContent?.trim() === '本週');
 
-    it('本週時沒有「本週」鈕（版面同 A6）；別週時出現在 ‹ › 旁，點了回本週並選今天', () => {
-      expect(thisWeekBtn()).toBeUndefined();
+    it('‹ 本週 › 一組分段鈕：本週鈕在兩顆箭頭中間，別週時點了回本週並選今天', () => {
+      const group = () => el().querySelector('[aria-label="換週"]')!;
+      const labels = () =>
+        Array.from(group().querySelectorAll('button')).map(
+          (b) => b.getAttribute('aria-label') ?? b.textContent?.trim(),
+        );
+      expect(labels()).toEqual(['前一天', '本週', '後一天']);
       (component as unknown as { shiftWeek: (n: number) => void }).shiftWeek(-2);
       fixture.detectChanges();
-      const btn = thisWeekBtn()!;
-      expect(btn).toBeDefined();
-      btn.click();
+      thisWeekBtn()!.click();
       fixture.detectChanges();
-      expect(thisWeekBtn()).toBeUndefined();
       const day = (component as unknown as { day: () => Date }).day();
       expect(day.getFullYear() * 10000 + (day.getMonth() + 1) * 100 + day.getDate()).toBe(20260415);
-    });
-
-    // #1641 項 3 審核席：「本週」一出現就把 ‹ › 往左推的話，連點下一週的第二下會落到別的按鈕上
-    it('「本週」鈕在桌機排在 ‹ 之前（出現時不推動箭頭）', () => {
-      (component as unknown as { shiftWeek: (n: number) => void }).shiftWeek(1);
-      fixture.detectChanges();
-      expect(thisWeekBtn()!.classList).toContain('wide:order-first');
     });
 
     // #1641 項 3 審核席：換週失敗後殘留的方向，不能被下一次非換週的重查拿去用
