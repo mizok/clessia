@@ -137,7 +137,7 @@
     </div>
 
     <!-- A6 `.slot`：上課時段（courses.html slotHtml）。手機兩欄、「第 N 筆」與刪除鈕同一列。 -->
-    <div class="col-span-full min-w-0">
+    <div class="col-span-full min-w-0 scroll-mt-4" id="class-schedules">
       <p class="mt-0 mb-1 block text-md font-semibold text-zinc-700">
         上課時段 <span class="text-error-700" aria-hidden="true">*</span>
       </p>
@@ -392,7 +392,15 @@
       [attr.aria-disabled]="!!formValidationMessage() || loading()"
       (click)="save()"
     >
-      {{ loading() ? '儲存中…' : isEditing() ? '儲存' : '建立班級' }}
+      {{
+        loading()
+          ? '儲存中…'
+          : conflictCheckFailed()
+            ? '直接儲存'
+            : isEditing()
+              ? '儲存'
+              : '建立班級'
+      }}
     </button>
   </ng-container>
 </app-dialog-frame>

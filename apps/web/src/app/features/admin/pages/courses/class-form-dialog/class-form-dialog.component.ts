@@ -1,6 +1,7 @@
 import {
   Component,
   ElementRef,
+  Injector,
   afterNextRender,
   computed,
   inject,
@@ -73,6 +74,7 @@ export class ClassFormDialogComponent {
   /** 列表增刪的頁內 VT（#1641 項 5）：新列淡入、刪掉的淡出、其餘補位 */
   private readonly viewTransition = injectViewTransition();
   private readonly messageService = inject(MessageService);
+  private readonly injector = inject(Injector);
   private readonly ref = inject(DynamicDialogRef);
   private readonly dialogService = inject(DialogService);
   private readonly config = inject(DynamicDialogConfig);
@@ -197,8 +199,12 @@ export class ClassFormDialogComponent {
           this.scheduleEntries.set(this.toEntries(this.liveSchedules()));
           this.pristineSchedules = this.schedulesSnapshot();
           this.loading.set(false);
+          this.focusSchedulesIfAsked();
         },
-        error: () => this.loading.set(false),
+        error: () => {
+          this.loading.set(false);
+          this.focusSchedulesIfAsked();
+        },
       });
     }
     // 只列使用中的範本 —— 停用的 API 會擋（停用的價目表不再對外報價）
@@ -400,11 +406,34 @@ export class ClassFormDialogComponent {
       .filter(Boolean);
     return nos.length ? `第 ${nos.join('、')} 筆時段還沒排老師，可以之後再排` : null;
   });
+  /** 送出失敗那一句（K7）：對話框不關，寫原因 */
+  protected readonly submitError = signal<string | null>(null);
+  /** 撞課檢查讀不到（K4）：不默默存，主鈕改「直接儲存」，再按才存 */
+  protected readonly conflictCheckFailed = signal(false);
   protected readonly whyText = computed(() =>
     this.deleteBlocked()
       ? '至少要有一個時段'
-      : (this.formValidationMessage() ?? this.noTeacherHint()),
+      : (this.submitError() ??
+        (this.conflictCheckFailed() ? '沒有檢查到老師有沒有撞課，可能是連線問題。' : null) ??
+        this.formValidationMessage() ??
+        this.noTeacherHint()),
   );
+
+  /**
+   * 列上「沒有時段 · 加時段」進來（K1）：時段是空的就新增一筆，並把時段區捲進視野。
+   * 編輯會重讀詳情，要等讀完（不然新加的那筆會被重讀蓋掉）
+   */
+  private focusSchedulesIfAsked(): void {
+    if (!this.config.data?.addSchedule) return;
+    if (this.scheduleEntries().length === 0) this.addScheduleEntry();
+    afterNextRender(
+      () =>
+        document
+          .getElementById('class-schedules')
+          ?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+      { injector: this.injector },
+    );
+  }
 
   /** A6 `.fdlg__opt` radio */
   protected readonly statusOptions = [
@@ -498,6 +527,13 @@ export class ClassFormDialogComponent {
 
   protected save(): void {
     if (this.issue() || this.loading()) return;
+    this.submitError.set(null);
+    // K4：上次撞課檢查讀不到，這次是「直接儲存」
+    if (this.conflictCheckFailed()) {
+      this.conflictCheckFailed.set(false);
+      this.doSave();
+      return;
+    }
 
     // Conflict check for NEW schedules (only when teacherId is set)
     const toCheck: CheckConflictScheduleInput[] = this.scheduleEntries()
@@ -529,7 +565,7 @@ export class ClassFormDialogComponent {
       },
       error: () => {
         this.loading.set(false);
-        this.doSave();
+        this.conflictCheckFailed.set(true);
       },
     });
   }
@@ -588,11 +624,7 @@ export class ClassFormDialogComponent {
         },
         error: (err) => {
           this.loading.set(false);
-          this.messageService.add({
-            severity: 'error',
-            summary: '更新失敗',
-            detail: err.error?.error || '請稍後再試',
-          });
+          this.submitError.set(classSaveErrorText(err));
         },
       });
     } else {
@@ -615,11 +647,7 @@ export class ClassFormDialogComponent {
         },
         error: (err) => {
           this.loading.set(false);
-          this.messageService.add({
-            severity: 'error',
-            summary: '新增失敗',
-            detail: err.error?.error || '請稍後再試',
-          });
+          this.submitError.set(classSaveErrorText(err));
         },
       });
     }
@@ -663,24 +691,38 @@ export class ClassFormDialogComponent {
         .toPromise(),
     );
 
+    const done = () => {
+      this.remindRegenerate(classId, toDelete.length + toAdd.length + toUpdate.length > 0);
+      this.ref.close({ classId });
+    };
     Promise.all([...deleteOps, ...updateOps])
       .then(() => {
-        if (toAdd.length === 0) {
-          this.ref.close({ classId });
-        } else {
-          this.addSchedulesSequentially(classId, toAdd, 0, () => {
-            this.ref.close({ classId });
-          });
-        }
+        if (toAdd.length === 0) done();
+        else this.addSchedulesSequentially(classId, toAdd, 0, done);
       })
       .catch((err) => {
         this.loading.set(false);
-        this.messageService.add({
-          severity: 'error',
-          summary: '儲存失敗',
-          detail: err?.error?.error || '更新時段失敗，請稍後再試',
-        });
+        this.submitError.set(classSaveErrorText(err));
       });
+  }
+
+  /**
+   * K6（A6 class.html:142）：改了時段、而這班已經有未來的課堂 —— 已產生的不會自己變，提醒去產生課堂。
+   * 開窗方給了 `onGenerate` 才帶動作鈕（手機整頁表單沒有開窗方，只寫那句）
+   */
+  private remindRegenerate(classId: string, schedulesChanged: boolean): void {
+    // 列表那份才有 hasUpcomingSessions（編輯時重讀的詳情沒帶）
+    const listed = this.config.data?.cls as Class | undefined;
+    if (!this.isEditing() || !schedulesChanged || !listed?.hasUpcomingSessions) return;
+    const onGenerate = this.config.data?.onGenerate as ((id: string) => void) | undefined;
+    this.messageService.add({
+      severity: 'success',
+      summary: `已更新「${this.formData().name.trim()}」`,
+      detail: '已經產生的課堂不會自己變，要補新時段的課按「產生課堂」',
+      ...(onGenerate
+        ? { data: { action: { label: '產生課堂', run: () => onGenerate(classId) } } }
+        : {}),
+    });
   }
 
   private addSchedulesSequentially(
@@ -707,11 +749,7 @@ export class ClassFormDialogComponent {
       next: () => this.addSchedulesSequentially(classId, entries, index + 1, onComplete),
       error: (err) => {
         this.loading.set(false);
-        this.messageService.add({
-          severity: 'error',
-          summary: '儲存失敗',
-          detail: err?.error?.error || '新增時段失敗，請確認是否存在重疊時段',
-        });
+        this.submitError.set(classSaveErrorText(err));
       },
     });
   }
@@ -790,5 +828,23 @@ export class ClassFormDialogComponent {
 
   protected getWeekdayLabel(weekday: number): string {
     return ['', '週一', '週二', '週三', '週四', '週五', '週六', '週日'][weekday] ?? '';
+  }
+}
+
+/** 存班級失敗的原因（K7，同課程 G6）：連線、權限、不存在分開寫；400／409 照後端句 */
+export function classSaveErrorText(err: {
+  status?: number;
+  error?: { error?: string } | null;
+}): string {
+  switch (err?.status) {
+    case 403:
+      return '你沒有這個分校的權限。';
+    case 404:
+      return '這個班或課程已經不在了，重新整理後再試。';
+    case 400:
+    case 409:
+      return err.error?.error ?? '沒有送出，請檢查時段後再按一次。';
+    default:
+      return '沒有送出，可能是連線問題，請再按一次。';
   }
 }

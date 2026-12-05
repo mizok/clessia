@@ -78,11 +78,32 @@
           {{ cls().upcomingUnassignedCount }} 堂沒排老師
         </button>
       }
-      @if (cls().scheduleCount === 0) {
-        <span class="inline-flex items-center gap-1 text-sm font-semibold text-warning-800">
+      @if (
+        (cls().upcomingClassConflictCount ?? 0) + (cls().upcomingTeacherConflictCount ?? 0);
+        as n
+      ) {
+        <!-- K5：已產生的課堂撞課 → 課表看這班 -->
+        <button
+          type="button"
+          data-part="conflict"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-warning-800 underline decoration-warning-600 underline-offset-4"
+          (click)="navigateSessions.emit(); $event.stopPropagation()"
+        >
           <i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i>
-          沒有時段
-        </span>
+          {{ n }} 堂撞課
+        </button>
+      }
+      @if (cls().scheduleCount === 0) {
+        <!-- K1：沒有時段 → 直接開編輯班級的時段區 -->
+        <button
+          type="button"
+          data-part="add-schedule"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-warning-800 underline decoration-warning-600 underline-offset-4"
+          (click)="addSchedule.emit(); $event.stopPropagation()"
+        >
+          <i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i>
+          沒有時段 · 加時段
+        </button>
       } @else if (
         cls().isActive && !cls().hasUpcomingSessions && (cls().upcomingCancelledCount ?? 0) > 0
       ) {

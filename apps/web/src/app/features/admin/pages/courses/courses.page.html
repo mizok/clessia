@@ -375,6 +375,8 @@
                           (navigate)="navigateToClass(group.course.id, cls.id)"
                           (navigateUnassigned)="navigateToUnassignedSessions(cls)"
                           (generateSessions)="openGenerateDialog(cls)"
+                          (addSchedule)="openEditClassDialog(cls, { addSchedule: true })"
+                          (navigateSessions)="navigateToSessionsList(cls)"
                           (openMenu)="openActionMenu($event, cls, actionMenu)"
                           class="vt-row block"
                           [style.view-transition-name]="'class-' + cls.id"

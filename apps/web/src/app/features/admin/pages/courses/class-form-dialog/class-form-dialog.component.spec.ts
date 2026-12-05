@@ -300,6 +300,129 @@ describe('ClassFormDialogComponent', () => {
     });
   });
 
+  /** 課程管理規格 K 節（排課）；describe 名＝狀態 ID */
+  describe('K 排課', () => {
+    const why = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('.form-dialog__why')!
+        .textContent!.trim();
+    const mainLabel = () =>
+      [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
+        .at(-1)!
+        .textContent!.trim();
+    const fillNew = () => {
+      (component as any).formData.set({
+        name: '新班',
+        maxStudents: 20,
+        nextClassId: null,
+        isActive: true,
+      });
+      (component as any).scheduleEntries.set([
+        {
+          key: 1,
+          weekday: 3,
+          startTime: '17:00',
+          endTime: '19:00',
+          teacherId: 't-1',
+          effectiveTo: null,
+        },
+      ]);
+    };
+    const existing = {
+      id: 'class-1',
+      name: '舊班',
+      maxStudents: 20,
+      nextClassId: null,
+      isActive: true,
+      hasUpcomingSessions: true,
+      schedules: [
+        {
+          id: 'sch-1',
+          weekday: 1,
+          startTime: '09:00:00',
+          endTime: '11:00:00',
+          teacherId: null,
+          effectiveFrom: null,
+          effectiveTo: null,
+          classroomId: null,
+        },
+      ],
+    };
+    const recreate = (data: Record<string, unknown>) => {
+      Object.assign(TestBed.inject(DynamicDialogConfig).data, data);
+      fixture = TestBed.createComponent(ClassFormDialogComponent);
+      component = fixture.componentInstance;
+      fixture.detectChanges();
+    };
+    afterEach(() => {
+      const d = TestBed.inject(DynamicDialogConfig).data;
+      d.cls = null;
+      delete d.addSchedule;
+      delete d.onGenerate;
+    });
+
+    it('K1 從「加時段」進來、時段是空的：新增一筆', () => {
+      (classesServiceMock.get as any) = vi.fn(() => of({ data: { ...existing, schedules: [] } }));
+      recreate({ cls: { ...existing, schedules: [] }, addSchedule: true });
+      expect((component as any).scheduleEntries().length).toBe(1);
+    });
+
+    it('K4 撞課檢查讀不到：不存、寫原因、主鈕「直接儲存」；再按才存', () => {
+      (classesServiceMock.checkScheduleConflicts as any).mockReturnValue(
+        throwError(() => ({ status: 0 })),
+      );
+      fillNew();
+      (component as any).save();
+      fixture.detectChanges();
+      expect(classesServiceMock.create as any).not.toHaveBeenCalled();
+      expect(why()).toBe('沒有檢查到老師有沒有撞課，可能是連線問題。');
+      expect(mainLabel()).toBe('直接儲存');
+      (component as any).save();
+      expect(classesServiceMock.create as any).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [0, '沒有送出，可能是連線問題，請再按一次。'],
+      [403, '你沒有這個分校的權限。'],
+      [409, '時段重疊'],
+    ])('K7 寫入失敗 %s：對話框不關、底部寫原因', (status, text) => {
+      (classesServiceMock.create as any).mockReturnValue(
+        throwError(() => ({ status, error: { error: '時段重疊' } })),
+      );
+      fillNew();
+      (component as any).save();
+      fixture.detectChanges();
+      expect(dialogRefMock.close).not.toHaveBeenCalled();
+      expect(why()).toBe(text);
+    });
+
+    it('K6 改了時段、這班有未來的課堂：toast 帶〔產生課堂〕，按了開產生課堂', async () => {
+      const onGenerate = vi.fn();
+      recreate({ cls: existing, onGenerate });
+      (component as any).updateScheduleEntry(0, 'endTime', '12:00');
+      (component as any).save();
+      await fixture.whenStable();
+      const msg = (messageServiceMock.add as any).mock.calls.at(-1)[0];
+      expect(msg.detail).toBe('已經產生的課堂不會自己變，要補新時段的課按「產生課堂」');
+      expect(msg.data.action.label).toBe('產生課堂');
+      msg.data.action.run();
+      expect(onGenerate).toHaveBeenCalledWith('class-1');
+      expect(dialogRefMock.close).toHaveBeenCalled();
+    });
+
+    it('K6 只改名稱、或沒有未來的課堂：不發這句', async () => {
+      recreate({ cls: existing, onGenerate: vi.fn() });
+      (component as any).updateForm('name', '新名字');
+      (component as any).save();
+      recreate({ cls: { ...existing, hasUpcomingSessions: false }, onGenerate: vi.fn() });
+      (component as any).updateScheduleEntry(0, 'endTime', '12:00');
+      (component as any).save();
+      await fixture.whenStable();
+      expect(dialogRefMock.close).toHaveBeenCalledTimes(2);
+      expect(messageServiceMock.add).not.toHaveBeenCalled();
+    });
+  });
+
   /** #1796：時段指定教室（A6 courses.html 時段「教室 · 不指定」） */
   describe('時段的教室', () => {
     const recreate = (cls: Record<string, unknown> | null) => {
@@ -419,7 +542,11 @@ describe('ClassFormDialogComponent', () => {
     await fixture.whenStable();
 
     expect(dialogRefMock.close).not.toHaveBeenCalled();
-    expect(messageServiceMock.add).toHaveBeenCalled();
+    fixture.detectChanges();
+    // K7：原因寫在對話框底部（不是 toast）
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('.form-dialog__why')!.textContent,
+    ).toContain('沒有送出，可能是連線問題');
   });
 
   /**

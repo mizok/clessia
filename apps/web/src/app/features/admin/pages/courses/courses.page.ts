@@ -1475,9 +1475,11 @@ export class CoursesPage implements OnInit {
       });
   }
 
-  protected openEditClassDialog(cls: Class): void {
+  protected openEditClassDialog(cls: Class, opts: { addSchedule?: boolean } = {}): void {
     if (dialogStepsActive()) {
-      void this.router.navigate(['/admin/courses', cls.courseId, 'classes', cls.id, 'edit']);
+      const path = ['/admin/courses', cls.courseId, 'classes', cls.id, 'edit'];
+      if (opts.addSchedule) void this.router.navigate(path, { state: { addSchedule: true } });
+      else void this.router.navigate(path);
       return;
     }
     const course = this.courses().find((c) => c.id === cls.courseId);
@@ -1496,6 +1498,13 @@ export class CoursesPage implements OnInit {
         campuses: this.campuses(),
         // 下一階班級的選項（不分頁、不含歷史班）
         classes: this.classes(),
+        // K1：從「沒有時段 · 加時段」進來
+        addSchedule: !!opts.addSchedule,
+        // K6：改了時段的提醒 toast 帶〔產生課堂〕
+        onGenerate: (id: string) => {
+          const latest = this.classes().find((c) => c.id === id) ?? cls;
+          this.openGenerateDialog(latest);
+        },
       },
     });
 
@@ -1506,7 +1515,6 @@ export class CoursesPage implements OnInit {
   }
 
   protected openGenerateDialog(cls: Class): void {
-    const course = this.courses().find((item) => item.id === cls.courseId);
     if (!cls.isActive) {
       this.messageService.add({
         severity: 'warn',
@@ -1515,7 +1523,8 @@ export class CoursesPage implements OnInit {
       });
       return;
     }
-    if (course && !course.isActive) {
+    // 課程停用讀班級列表的 courseIsActive（不拿這一頁的課程猜）
+    if (cls.courseIsActive === false) {
       this.messageService.add({
         severity: 'warn',
         summary: '無法產生課堂',

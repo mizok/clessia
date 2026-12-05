@@ -87,6 +87,8 @@ export class ClassFormPage implements LeaveGuarded {
             staff: staff.data,
             campuses: campuses.data,
             classes: classes.data,
+            // K1：從列上「沒有時段 · 加時段」進來（navigate 的 state）
+            addSchedule: !!history.state?.addSchedule,
           };
           this.ready.set(true);
         },

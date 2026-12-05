@@ -269,9 +269,30 @@ describe('ClassRowComponent', () => {
       expect(text()).toContain('已停用');
     });
 
-    it('E5 沒有時段：「沒有時段」', async () => {
+    it('E5／K1 沒有時段：「沒有時段 · 加時段」鈕，按了發 addSchedule', async () => {
       await setup(makeClass({ isActive: true, scheduleCount: 0 }));
-      expect(text()).toContain('沒有時段');
+      const btn = fixture.nativeElement.querySelector(
+        '[data-part=add-schedule]',
+      ) as HTMLButtonElement;
+      expect(btn.textContent?.replace(/\s+/g, ' ').trim()).toBe('沒有時段 · 加時段');
+      const spy = vi.fn();
+      fixture.componentInstance.addSchedule.subscribe(spy);
+      btn.click();
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it('K5 已產生的課堂撞課：「{班＋老師} 堂撞課」鈕 → navigateSessions；沒撞不出', async () => {
+      await setup(makeClass({ upcomingClassConflictCount: 1, upcomingTeacherConflictCount: 2 }));
+      const btn = fixture.nativeElement.querySelector('[data-part=conflict]') as HTMLButtonElement;
+      expect(btn.textContent?.replace(/\s+/g, ' ').trim()).toBe('3 堂撞課');
+      const spy = vi.fn();
+      fixture.componentInstance.navigateSessions.subscribe(spy);
+      btn.click();
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      fixture.componentRef.setInput('cls', makeClass());
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('[data-part=conflict]')).toBeNull();
     });
 
     it('E6 沒有未來的課堂：「沒有未來的課堂 · 產生課堂」', async () => {

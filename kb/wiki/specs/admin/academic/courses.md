@@ -358,3 +358,8 @@ A6：班級表單 `courses.html` classDialog（`.slot`，:322–387）；產生�
   例「有 3 個班（含已結束），無法刪除」「還沒有上課時段，不能產生」。不為此改共用元件。
 - C2 期間（`attnOnly`）原條件不清，只是請求不帶；「看全部課程」或最後一個處理完（C5）照原條件重查。
 - spec 的 `describe` 名就是本頁的狀態 ID（V1、A4、G2…）。
+- K 節（排課）：
+  - K1 從列上進編輯班級帶 `config.data.addSchedule`（手機整頁走 navigate `state`），表單讀完詳情後才補那筆空時段，免得被重讀蓋掉。
+  - K4 用 `conflictCheckFailed` 旗標：主鈕字改「直接儲存」（手機一行放得下），再按一次跳過檢查。
+  - K6 的〔產生課堂〕是共用 `app-toast` 的 `data.action {label, run}`（#2805 新增；`undo` 行為不變）。開窗方給 `onGenerate` 才帶鈕，手機整頁表單沒有開窗方，只寫那句。「有未來的課堂」讀列表傳進來的 `cls.hasUpcomingSessions`（編輯重讀的詳情沒帶）。
+  - K7／K14 的原因句共用 `classSaveErrorText`（`class-form-dialog.component.ts`）。
