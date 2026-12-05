@@ -114,10 +114,14 @@ tags: [specs, admin, student-affairs, parents]
 5. 回應 201，`loginUrl: null` —— 對方已經有帳號、平常怎麼登入就怎麼登入，**不發新的登入連結**。
 6. 呼叫 `invalidateIdentity(對方 userId)`。它只清得到**當下這個 isolate**，對方的請求多半落在別的 isolate，
    所以**最遲 30 秒**才看得到家長身分（`lib/identity-cache.ts` 的上限，跟管理員改別人權限一樣）。
-   成功訊息照實寫：「已把 ○○ 設為家長，稍後重新整理即可切換到家長身分」。
+   成功訊息照實寫：「已把 ○○ 設為家長」＋「他重新整理後就能切換到家長身分」。
+   **設的是自己**（持 `*` 的人走這條）：前端當場重讀 `/api/me`，提示改「可以從右上角帳戶選單切到家長身分」，
+   不必重新整理（擁有者 12-05 實機）。
 
 **授權**：跟新增家長同一道門（`ADMIN_ONLY`＋寫入 `manage_students`），把自己設成家長另見上表（Q3）。
 `SELF_LINK_FORBIDDEN` 排在 `STAFF_ACCOUNT_EXISTS` 之前，沒權限的人不會先看到確認框。
+
+> 管理員要把**自己**設成家長，走帳戶選單「開啟家長身分」＝ `POST /api/me/parent-identity`（擁有者 12-05，見 [[architecture/role-authorization]]「自己開啟家長身分」），不經這張表。
 
 **孩子的驗證**：用 #1843 的 `checkChildren`。理由：家長端的資料範圍**只來自** `parent_student_relations`
 （`lib/child-scope.ts`），不再比 org 或分校 —— 關聯一旦指錯，家長身分就看得到不該看的孩子。

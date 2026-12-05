@@ -15,7 +15,10 @@ import { AppVersionService } from '@core/app-version.service';
 import { InboxBadgeService } from '@core/inbox-badge.service';
 import { NavigationService } from '@core/navigation.service';
 import { CampusContextService } from '@core/campus-context.service';
+import { ChildScopeService } from '@core/child-scope.service';
+import { AccountSettingsDialogComponent } from '@shared/components/account-settings-dialog/account-settings-dialog.component';
 import { ShellLayoutComponent } from './shell-layout.component';
+import { ParentIdentityDialogComponent } from './parent-identity-dialog/parent-identity-dialog.component';
 
 /** shell-layout 底下的 InheritSizeDirective 需要它；jsdom 沒有（專案既有慣例是各 spec 自備） */
 class MockResizeObserver {
@@ -197,6 +200,20 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
+  it('切到家長身分：孩子清單重讀（切換不重載頁面，管理端剛掛的孩子要看得到）；切到別的身分不動', async () => {
+    const { el } = await setup(['admin', 'teacher', 'parent'], 'admin');
+    const reset = vi.spyOn(TestBed.inject(ChildScopeService), 'reset');
+    const pick = (label: string) =>
+      switchItems(el)
+        .find((b) => b.textContent?.includes(label))!
+        .click();
+
+    pick('任課老師');
+    expect(reset).not.toHaveBeenCalled();
+    pick('家長');
+    expect(reset).toHaveBeenCalledTimes(1);
+  });
+
   it('點目前的身分：不切也不提示', async () => {
     const { el, messages } = await setup(['admin', 'teacher'], 'admin');
     const add = vi.spyOn(messages, 'add');
@@ -228,10 +245,42 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     expect(auth.navigateToRoleShell).not.toHaveBeenCalled();
   });
 
-  it('單一身分：沒有「切換身分」那一組', async () => {
-    const { el } = await setup(['teacher'], 'teacher');
+  it('單一身分的家長：沒有「切換身分」那一組（沒有別的身分、也開不了家長身分）', async () => {
+    const { el } = await setup(['parent'], 'parent');
 
     expect(el.querySelector('[role="group"]')).toBeNull();
+  });
+
+  describe('開啟家長身分（計畫席 12-05 模型圖）', () => {
+    const addRow = (el: HTMLElement) =>
+      el.querySelector<HTMLButtonElement>('[data-testid="shell-open-parent-identity"]');
+
+    it('只有老師身分、還不是家長：「切換身分」那一組出現，身分清單後面一列「開啟家長身分」', async () => {
+      const { el } = await setup(['teacher'], 'teacher');
+
+      expect(switchItems(el).map((b) => b.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+        '任課老師 使用中',
+        '開啟家長身分',
+      ]);
+    });
+
+    it('管理員也有；已是家長的人沒有這一列', async () => {
+      expect(addRow((await setup(['admin'], 'admin')).el)).not.toBeNull();
+      TestBed.resetTestingModule();
+      expect(addRow((await setup(['admin', 'parent'], 'admin')).el)).toBeNull();
+    });
+
+    it('按下去關浮層、開「開啟家長身分」對話框；對話框回「去帳號設定」就接著開帳號設定', async () => {
+      const { el, fixture } = await setup(['admin'], 'admin');
+      const dialog = fixture.debugElement.injector.get(DialogService);
+      const closed = new Subject<unknown>();
+      const open = vi.spyOn(dialog, 'open').mockReturnValue({ onClose: closed } as never);
+
+      addRow(el)!.click();
+      expect(open.mock.calls[0]![0]).toBe(ParentIdentityDialogComponent);
+      closed.next('settings');
+      expect(open.mock.calls[1]![0]).toBe(AccountSettingsDialogComponent);
+    });
   });
 
   it('帳戶鈕的無障礙名稱講出人與目前身分', async () => {
@@ -674,6 +723,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(items.map((b) => b.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
         '管理員 使用中',
         '任課老師',
+        '開啟家長身分',
         '帳號設定',
         '登出',
         '登出所有裝置',

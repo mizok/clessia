@@ -125,6 +125,22 @@ DELETE 只給 admin）就在該 route 檔內再加一道，收斂但不放寬。
 **不從 session 讀角色**：Better Auth 的 session 是登入當下的快照，管理員撤銷某人的
 teacher 角色後，那個人的 session 還在，就還是 teacher。權限要即時，只能查表。
 
+### 自己開啟家長身分（擁有者 12-05）
+
+`POST /api/me/parent-identity`：教職員把家長身分加到**自己**的帳號。不收 body —— 對象永遠是登入者，
+姓名、手機都取**人員資料**（姓名 `staff.display_name`，手機是帳號上的 `ba_user.phone`，人員表沒有手機欄）。
+建 `parents` 列＋ `user_roles` 加 `parent`（`[]`），同一個交易，重用 #1844 的 `linkStaffAsParent`
+（`lib/staff-as-parent.ts`）；孩子之後由櫃檯在家長管理掛。
+
+- **誰能開**：這個機構有人員列的人（管理員或老師）。沒有人員列或人員資料沒手機 → 400 `STAFF_PHONE_REQUIRED`
+  （家長端靠手機聯絡；手機在帳號設定補，同一個人只有一支）。
+- **冪等**：已有家長列 → 200 回既有那筆；兩個請求同時進來，後到的撞 `parents (user_id, org_id)` 唯一鍵，也回 200。
+- 跟家長頁那條的差別：家長頁替**別人**設，改自己要 `*`（`SELF_LINK_FORBIDDEN`）；這支是本人自己開，
+  不提權 —— parent 角色只看得到櫃檯替他掛上的孩子。
+- **開了要立刻切得到**：成功後清自己的身分快取（`invalidateIdentity`），前端重讀 `/api/me`；
+  家長頁把**自己**設為家長時前端也重讀。角色從來不在 Better Auth 的 session／cookieCache 裡
+  （每個請求由 middleware 查表），所以不用動 session。
+
 ## 守它的東西
 
 `tools/agent-harness/` 加一支檢查：解析 `index.ts` 的所有 `app.route(` / `mount(`，

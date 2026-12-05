@@ -85,6 +85,9 @@ export class ChildScopeService {
         const saved = readSaved(this.auth.user()?.id);
         const settle = (pick: string | null) => {
           this._children.set(kids);
+          // 空清單不記成已載入：剛設為家長、孩子還沒掛（或 API 30 秒身分快取還是舊的）時讀到空的，
+          // 下一次進頁要再讀 —— 不然要整頁重載才看得到孩子（12-05 擁有者實機）
+          if (kids.length === 0) this.loaded = false;
           if (this._activeChildId() === null && kids.length > 0) {
             // 存著的孩子還在清單（沒被解除綁定）就選它，不然第一個
             this._activeChildId.set(pick ?? kids.find((c) => c.id === saved)?.id ?? kids[0].id);
@@ -114,6 +117,15 @@ export class ChildScopeService {
         this._loading.set(false);
       },
     });
+  }
+
+  /**
+   * 就地切換到家長身分時呼叫（殼層 `switchRole`）：下一次 `load()` 重讀孩子清單。
+   * 切換身分不重載頁面，而這支是 root service —— 不重設的話，在管理端替自己掛的孩子
+   * 要整頁重載才出現。清單先留著（不閃空），讀回來再換
+   */
+  reset(): void {
+    this.loaded = false;
   }
 
   setActiveChild(id: string): void {

@@ -22,6 +22,9 @@ import mePushRoute from './me-push';
 import { inOrg } from '../lib/org-scope';
 import { NicknameSchema } from '../lib/validation';
 import { invalidateIdentity } from '../lib/identity-cache';
+import { linkStaffAsParent } from '../lib/staff-as-parent';
+import { logAudit } from '../utils/audit';
+import { waitUntilFrom } from '../lib/wait-until';
 
 const MeResponseSchema = z
   .object({
@@ -265,6 +268,114 @@ app.openapi(
       },
       200,
     );
+  },
+);
+
+// POST /api/me/parent-identity —— 教職員自己開啟家長身分（計畫席 12-05，擁有者看過模型圖）
+const ParentIdentityResponseSchema = z
+  .object({ parentId: z.string(), created: z.boolean() })
+  .openapi('ParentIdentityResponse');
+
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/parent-identity',
+    tags: ['Me'],
+    summary:
+      '把家長身分加到自己的帳號（只限本人；姓名、手機取人員資料，不另收；已是家長就回既有的）',
+    responses: {
+      200: {
+        description: '已經是家長，回既有的家長資料',
+        content: { 'application/json': { schema: ParentIdentityResponseSchema } },
+      },
+      201: {
+        description: '已建立家長資料並加上家長角色',
+        content: { 'application/json': { schema: ParentIdentityResponseSchema } },
+      },
+      400: {
+        description: '沒有人員資料，或人員資料沒有手機',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    // 只限本人：不收任何 body，對象永遠是登入者
+    const userId = c.get('userId');
+
+    const existingParent = async () =>
+      (
+        await supabase
+          .from('parents')
+          .select('id')
+          .eq('org_id', orgId)
+          .eq('user_id', userId)
+          .maybeSingle()
+      ).data as { id: string } | null;
+
+    const existing = await existingParent();
+    if (existing) return c.json({ parentId: existing.id, created: false }, 200);
+
+    // 人員資料：本機構的 staff 列（管理員、老師才有；家長、機台沒有）。手機存在帳號上（ba_user.phone，
+    // 人員頁改手機時同步寫那裡，staff 沒有 phone 欄）—— 家長的手機是比對報名與通知的鍵，一人一支，不另填
+    const [{ data: staff }, { data: baUser }] = await Promise.all([
+      supabase
+        .from('staff')
+        .select('display_name')
+        .eq('org_id', orgId)
+        .eq('user_id', userId)
+        .maybeSingle(),
+      supabase.from('ba_user').select('name, phone').eq('id', userId).single(),
+    ]);
+    if (!staff || !(baUser?.phone as string | null)) {
+      return c.json(
+        { error: '人員資料還沒有手機，先到帳號設定補上', code: 'STAFF_PHONE_REQUIRED' },
+        400,
+      );
+    }
+    const name = resolveDisplayName({ staff, baUser }) || '家長'; // ponytail: parents.name NOT NULL，兩處都空才走到
+
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '開啟家長身分失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    // 同 #1844「把教職員設為家長」：一個交易建 parents 列＋加 parent 角色。孩子之後由櫃檯掛
+    const out = await linkStaffAsParent(pool, {
+      orgId,
+      userId,
+      name,
+      notes: null,
+      studentIds: [],
+      scope: null,
+    }).catch((err: unknown) => {
+      console.error('[me] 開啟家長身分失敗:', err);
+      return null;
+    });
+    if (!out) return c.json({ error: '開啟家長身分失敗', code: 'LINK_PARENT_FAILED' }, 500);
+    if (out.status !== 'done') {
+      // 只可能是 already-parent（沒有孩子要驗）：兩個請求同時送出，後到的撞唯一鍵 → 回先到的那筆
+      const raced = await existingParent();
+      if (raced) return c.json({ parentId: raced.id, created: false }, 200);
+      return c.json({ error: '開啟家長身分失敗', code: 'LINK_PARENT_FAILED' }, 500);
+    }
+
+    // 下一次 GET /api/me 就要看得到 parent 角色（身分切換立刻出現）
+    invalidateIdentity(userId);
+    const parentId = out.parent['id'] as string;
+    logAudit(
+      supabase,
+      {
+        orgId,
+        userId,
+        resourceType: 'parent',
+        resourceId: parentId,
+        resourceName: name,
+        action: 'create',
+        details: { selfParentIdentity: true },
+      },
+      waitUntilFrom(c),
+    );
+    return c.json({ parentId, created: true }, 201);
   },
 );
 

@@ -39,6 +39,7 @@ import { PagerComponent } from '@shared/components/pager/pager.component';
 
 // Services
 import { ParentsService, Parent, ParentStatus, PARENT_STATUS_LABELS } from '@core/parents.service';
+import { AuthService } from '@core/auth.service';
 import { ParentsFilterStateService } from './parents-filter-state.service';
 import { dialogStepsActive } from '@shared/components/dialog-steps/dialog-steps.component';
 import { ReferenceDataService } from '@core/reference-data.service';
@@ -112,6 +113,7 @@ export class ParentsPage implements OnInit {
   protected readonly primaryAction: PageAction = { label: '新增家長', icon: 'pi pi-plus' };
 
   private readonly parentsService = inject(ParentsService);
+  private readonly auth = inject(AuthService);
   private readonly messageService = inject(MessageService);
   private readonly dialogService = inject(DialogService);
   private readonly overlayContainerService = inject(OverlayContainerService);
@@ -466,10 +468,15 @@ export class ParentsPage implements OnInit {
             this.loadParents({ rows: true });
             // #1844：設為家長的是已有帳號的教職員，沒有新的登入連結可給
             if (result.linkedStaff) {
+              // 設的是自己（12-05 擁有者實機）：重讀 /api/me，帳戶選單立刻能切到家長，不必重新整理
+              const self = result.data.userId === this.auth.user()?.id;
+              if (self) void this.auth.refreshRoles();
               this.messageService.add({
                 severity: 'success',
                 summary: `已把 ${result.data.name} 設為家長`,
-                detail: '稍後重新整理即可切換到家長身分',
+                detail: self
+                  ? '可以從右上角帳戶選單切到家長身分'
+                  : '他重新整理後就能切換到家長身分',
               });
               return;
             }
