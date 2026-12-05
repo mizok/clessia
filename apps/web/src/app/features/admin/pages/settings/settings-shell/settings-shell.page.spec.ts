@@ -1,11 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, NavigationEnd } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
-import { signal } from '@angular/core';
 import { vi } from 'vitest';
 
 import { CampusesService, type Campus } from '@core/campuses.service';
-import { OrgSettingsService } from '@core/org-settings.service';
 import { SchoolsService } from '@core/schools.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { SubjectsService } from '@core/subjects.service';
@@ -53,9 +51,8 @@ describe('SettingsShellPage', () => {
   };
 
   const campus = (over: Partial<Campus>): Campus =>
-    ({ id: 'c', name: '分校', isActive: true, attendanceMode: null, ...over }) as Campus;
+    ({ id: 'c', name: '分校', isActive: true, attendanceMode: 'daily_checkin', ...over }) as Campus;
   let campusList: ReturnType<typeof vi.fn>;
-  const orgSettings = signal<{ attendanceMode: 'per_session' | 'daily_checkin' } | null>(null);
 
   async function setup(
     currentPath: string | null = 'campuses',
@@ -65,7 +62,6 @@ describe('SettingsShellPage', () => {
     tabPath = currentPath;
     childAdvanced = advanced;
     routerMock.navigate.mockReset();
-    orgSettings.set({ attendanceMode: 'daily_checkin' });
     campusList = vi.fn(() =>
       data
         ? of({ data, summary: { total: data.length, activeCount: 0, inactiveCount: 0 }, meta: {} })
@@ -83,10 +79,6 @@ describe('SettingsShellPage', () => {
           useValue: { list: () => of({ data: [], meta: { total: 128 } }) },
         },
         { provide: SubjectsService, useValue: { list: () => of({ data: [{}, {}, {}] }) } },
-        {
-          provide: OrgSettingsService,
-          useValue: { settings: orgSettings, status: () => 'ready', load: vi.fn() },
-        },
       ],
     }).compileComponents();
 
@@ -196,13 +188,6 @@ describe('SettingsShellPage', () => {
     it('全部隨堂點名', async () => {
       await setup('general', true, [campus({ id: 'a', attendanceMode: 'per_session' })]);
       expect(title()).toBe('1個分校在營運，全部用隨堂點名。');
-    });
-
-    it('機構預設還沒讀到、又有沒設模式的分校：只寫在營運幾個，不猜', async () => {
-      await setup('general', true, [campus({ id: 'a' })]);
-      orgSettings.set(null);
-      fixture.detectChanges();
-      expect(title()).toBe('1個分校在營運。');
     });
 
     // 審核席 H4：重抓失敗不能留著上一次的數字（那是過期的正面斷言）

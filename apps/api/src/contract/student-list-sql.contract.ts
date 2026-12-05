@@ -327,9 +327,7 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
 
     // 今日到班（刀 1b）：日到班模式、一校那班今天 00:00 有課（時間已過，到／沒到都定了）、甲打了卡
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
-    await q("update organizations set attendance_mode = 'daily_checkin' where id = $1", [
-      ctx.orgId,
-    ]);
+    await q("update campuses set attendance_mode = 'daily_checkin' where org_id = $1", [ctx.orgId]);
     // 到課時間的 fixture 要跟「幾點跑」無關（classifyToday 沒有寬限：到課時間一到就是沒到）：
     // 一校那班今天的課堂 23:59、掛的活動 00:00 —— 到課時間從活動取 → 00:00，沒打卡的一律「沒到」；
     // 讀不到活動的話會變 23:59「還沒到」。只有 23:58–24:00 跑會分不出來
@@ -350,7 +348,7 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
        values ($1, $2, $3, '23:58', '23:59', 'scheduled', 'unassigned')`,
       [otherOrg, klass['c1'], today],
     );
-    // 二校設成逐堂點名（機構是日到班）：指定二校時沒有今日到班
+    // 二校設成逐堂點名（一校是日到班）：指定二校時沒有今日到班
     await q("update campuses set attendance_mode = 'per_session' where id = $1", [campus.c2]);
     await q(
       'insert into daily_checkins (org_id, student_id, checkin_date, checked_in_at) values ($1, $2, $3, now())',
@@ -715,16 +713,10 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
         ?.today;
     expect(await today(`campusIds=${campus.c1}`)).not.toBeNull();
     expect(await today(`campusIds=${campus.c2}`)).toBeNull();
-    // 多選：機構預設（日到班），只算日到班的分校（#2735 B）
+    // 多選：逐間看，有日到班分校就算、只算那幾間（#2735 B）
     expect(await today(`campusIds=${campus.c1},${campus.c2}`)).not.toBeNull();
-    // 別 org 的分校：當成機構預設（日到班）算 —— 名單是空的，但今日到班有算（不是 null）
-    expect(await today(`campusIds=${campusOther}`)).toEqual({
-      any: 0,
-      arrived: 0,
-      not_yet: 0,
-      missing: 0,
-      on_leave: 0,
-    });
+    // 別 org 的分校：讀不到＝隨堂點名（12-05 拿掉機構層後沒有預設可退）→ 沒有今日到班
+    expect(await today(`campusIds=${campusOther}`)).toBeNull();
   });
 
   it('第一頁（含今日到班）也不碰 REST：受限管理員、老師（舊碼：模式＋課堂 2–3 支）', async () => {

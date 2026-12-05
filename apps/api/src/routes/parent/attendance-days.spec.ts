@@ -44,10 +44,10 @@ type Rows = Record<string, Array<Record<string, unknown>>>;
 
 function seed(extra: Rows = {}) {
   const base: Rows = {
-    organizations: [{ id: ORG, attendance_mode: 'per_session' }],
+    organizations: [{ id: ORG }],
     campuses: [
       { id: 'c-daily', org_id: ORG, attendance_mode: 'daily_checkin' },
-      { id: 'c-session', org_id: ORG, attendance_mode: null },
+      { id: 'c-session', org_id: ORG, attendance_mode: 'per_session' },
     ],
     classes: [
       { id: 'cls-daily', org_id: ORG, campus_id: 'c-daily' },
@@ -318,8 +318,8 @@ describe('GET /api/me/attendance/days（#1810）', () => {
     'attendance_records',
     'leave_requests',
     'daily_checkins',
-    // 出勤模式：分校讀不到會退回機構預設（resolveAttendanceMode 的設計），機構讀不到才是錯
-    'organizations',
+    // 點名方式只有分校一層（12-05）：讀分校失敗就是錯，不猜
+    'campuses',
   ])('讀 %s 失敗 → 500 FETCH_ATTENDANCE_FAILED', async (table) => {
     const { status, body } = await get(WINDOW, { failTable: table });
     expect(status).toBe(500);

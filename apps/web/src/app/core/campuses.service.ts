@@ -14,8 +14,8 @@ export interface Campus {
   isActive: boolean;
   /** 帳戶資訊覆寫（#1073）。null = 沿用機構預設 */
   paymentInfo: string | null;
-  /** 出勤模式（#1112）。null = 沿用機構預設（`OrgSettings.attendanceMode`） */
-  attendanceMode: 'per_session' | 'daily_checkin' | null;
+  /** 點名方式。只有分校一層（12-05），一定有值 */
+  attendanceMode: 'per_session' | 'daily_checkin';
   /** 門口照網址（#2695）。null = 沒圖 */
   photoUrl: string | null;
   createdAt: string;
@@ -70,7 +70,7 @@ export interface CreateCampusInput {
   businessHours?: string | null;
   isActive?: boolean;
   /** 要 `manage_org_settings`，沒有的人不要送這個 key（同 UpdateCampusInput） */
-  attendanceMode?: 'per_session' | 'daily_checkin' | null;
+  attendanceMode?: 'per_session' | 'daily_checkin';
   /** 要 `manage_finance`，沒有的人不要送這個 key */
   paymentInfo?: string | null;
 }
@@ -82,7 +82,7 @@ export interface UpdateCampusInput {
   businessHours?: string | null;
   isActive?: boolean;
   /** null = 改回沿用機構預設。要 `manage_org_settings`，沒有的人不要送這個 key */
-  attendanceMode?: 'per_session' | 'daily_checkin' | null;
+  attendanceMode?: 'per_session' | 'daily_checkin';
   /** null／空白 = 改回沿用機構預設。要 `manage_finance`，沒有的人不要送這個 key */
   paymentInfo?: string | null;
 }

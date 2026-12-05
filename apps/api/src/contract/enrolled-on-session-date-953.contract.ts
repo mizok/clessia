@@ -106,11 +106,11 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(
-        "insert into organizations (name, attendance_mode) values ('#953 契約：在籍依課堂日期', 'per_session') returning id",
+        "insert into organizations (name) values ('#953 契約：在籍依課堂日期') returning id",
       )
     )[0]!.id;
     const [campus] = await q<{ id: string }>(
-      "insert into campuses (org_id, name) values ($1, 'A 校') returning id",
+      "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session') returning id",
       [ctx.orgId],
     );
     const [subject] = await q<{ id: string }>(

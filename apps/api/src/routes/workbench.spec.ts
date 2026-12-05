@@ -10,9 +10,10 @@ import { restBackedSummaryPool } from '../test-utils/rest-backed-summary-pool';
  * 缺欄位會讓前端到處寫 `?.` 防禦，之後補上也不會有人發現。
  */
 function createWorkbenchApp(fixture: {
+  /** 分校的點名方式（只有分校一層，12-05）。不給 `campuses` 時＝唯一一間分校的值 */
   mode: 'per_session' | 'daily_checkin';
-  /** `campuses.attendance_mode`（#1112）；不給 = null，沿用機構預設 */
-  campusMode?: 'per_session' | 'daily_checkin' | null;
+  /** 多校時逐間的點名方式；不給＝一間 `campus-1`，值是 `mode` */
+  campuses?: Array<{ id: string; attendance_mode: 'per_session' | 'daily_checkin' }>;
   sessions?: Array<Record<string, unknown>>;
   enrollments?: Array<Record<string, unknown>>;
   checkins?: Array<Record<string, unknown>>;
@@ -52,29 +53,26 @@ function createWorkbenchApp(fixture: {
         range: () => query,
         maybeSingle: () =>
           Promise.resolve({
-            data:
-              table === 'organizations'
-                ? { attendance_mode: fixture.mode }
-                : table === 'campuses'
-                  ? { attendance_mode: fixture.campusMode ?? null }
-                  : null,
+            data: table === 'campuses' ? { attendance_mode: fixture.mode } : null,
             error: null,
           }),
         then: (onfulfilled?: ((value: { data: unknown[]; error: null }) => unknown) | null) => {
           const data =
-            table === 'sessions'
-              ? (fixture.sessions ?? [])
-              : table === 'enrollments'
-                ? (fixture.enrollments ?? [])
-                : table === 'daily_checkins'
-                  ? (fixture.checkins ?? [])
-                  : table === 'leave_requests'
-                    ? (fixture.leaves ?? [])
-                    : table === 'parent_student_relations'
-                      ? (fixture.relations ?? [])
-                      : table === 'ba_user'
-                        ? (fixture.baUsers ?? [])
-                        : [];
+            table === 'campuses'
+              ? (fixture.campuses ?? [{ id: 'campus-1', attendance_mode: fixture.mode }])
+              : table === 'sessions'
+                ? (fixture.sessions ?? [])
+                : table === 'enrollments'
+                  ? (fixture.enrollments ?? [])
+                  : table === 'daily_checkins'
+                    ? (fixture.checkins ?? [])
+                    : table === 'leave_requests'
+                      ? (fixture.leaves ?? [])
+                      : table === 'parent_student_relations'
+                        ? (fixture.relations ?? [])
+                        : table === 'ba_user'
+                          ? (fixture.baUsers ?? [])
+                          : [];
           return Promise.resolve({ data, error: null }).then(onfulfilled ?? undefined);
         },
       };
@@ -325,33 +323,51 @@ describe('GET /api/workbench/today', () => {
     expect(queried).not.toContain('leave_requests');
   });
 
-  // #1112：出勤模式是分校層級。作業台一次只回一個 mode —— 看的是單一分校時用那個分校的
+  // 點名方式只有分校一層（12-05）。作業台一次只回一個 mode —— 單一分校用那間的
   const CAMPUS = '00000000-0000-4000-8000-0000000000c1';
+  const OTHER = '00000000-0000-4000-8000-0000000000c2';
 
-  it('帶 campusId：mode 照分校設定，不是機構預設', async () => {
-    const { body } = await today(
-      { mode: 'per_session', campusMode: 'daily_checkin' },
-      `&campusId=${CAMPUS}`,
-    );
+  it('帶 campusId：mode 是那間分校的', async () => {
+    const { body } = await today({ mode: 'daily_checkin' }, `&campusId=${CAMPUS}`);
 
     expect(body.mode).toBe('daily_checkin');
   });
 
   it('沒帶 campusId、但只管一個分校：用那個分校的設定', async () => {
-    const { body } = await today({
+    const { body } = await today({ mode: 'per_session', campusScope: [CAMPUS] });
+
+    expect(body.mode).toBe('per_session');
+  });
+
+  // 多校：逐間看，不再有機構預設（#2735 B 同名冊）
+  it('看多個分校、混用：有日到班分校＝日到班，該到名單只算日到班那幾間', async () => {
+    const { body, inCalls } = await today({
       mode: 'per_session',
-      campusMode: 'daily_checkin',
-      campusScope: [CAMPUS],
+      sessions: [sessionRow()],
+      campuses: [
+        { id: CAMPUS, attendance_mode: 'daily_checkin' },
+        { id: OTHER, attendance_mode: 'per_session' },
+      ],
     });
 
     expect(body.mode).toBe('daily_checkin');
+    expect(inCalls).toContainEqual({
+      table: 'enrollments',
+      column: 'classes.campus_id',
+      values: [CAMPUS],
+    });
   });
 
-  it('看多個分校：沿用機構預設（不查分校）', async () => {
-    const { body, queried } = await today({ mode: 'per_session', campusMode: 'daily_checkin' });
+  it('看多個分校、全是隨堂：隨堂點名', async () => {
+    const { body } = await today({
+      mode: 'daily_checkin',
+      campuses: [
+        { id: CAMPUS, attendance_mode: 'per_session' },
+        { id: OTHER, attendance_mode: 'per_session' },
+      ],
+    });
 
     expect(body.mode).toBe('per_session');
-    expect(queried).not.toContain('campuses');
   });
 });
 
@@ -422,7 +438,7 @@ describe('GET /api/workbench/today 走 pg（#1595 P2 ①）', () => {
   it('第一波一支 SQL：org、日期、分校範圍（受限＝他的分校）、單一分校時帶分校 id', async () => {
     const pool = {
       query: vi.fn().mockResolvedValue({
-        rows: [{ result: { orgMode: 'per_session', campusMode: null, sessions: [] } }],
+        rows: [{ result: { campusMode: 'per_session', campuses: [], sessions: [] } }],
       }),
     };
     const res = await appWith(pool).request('/api/workbench/today?date=2026-06-01');

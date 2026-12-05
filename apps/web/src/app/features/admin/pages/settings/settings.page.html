@@ -7,59 +7,12 @@
     </div>
   } @else if (loadFailed()) {
     <!--
-      **取數失敗不能渲染表單**（#805）：`attendanceModeValue` 這時是硬編碼的
-      `'per_session'`，一間實際設定為 `daily_checkin` 的補習班會看到「隨堂點名」被選中，
-      而儲存鈕可按 —— 按下去就把那個沒讀到的值寫回去，靜靜改掉出勤模式。
+      **取數失敗不能渲染表單**（#805）：各欄的值這時是硬編碼的初始值，
+      而儲存鈕可按 —— 按下去就把那個沒讀到的值寫回去，靜靜改掉設定。
     -->
     <app-load-failed description="沒有讀到系統設定，可能是連線問題" (retry)="loadSettings()" />
   } @else {
-    <!-- #1882：出勤兩段也收成可收合的列（同下面各段），收起時摘要寫目前存著的值 -->
-    <details class="settings-page__coll group rounded-lg bg-zinc-100">
-      <summary
-        class="flex min-h-14 cursor-pointer list-none items-center gap-4 rounded-lg px-4 py-3 transition-colors hover:bg-zinc-200 wide:min-h-16 wide:px-5 [&::-webkit-details-marker]:hidden"
-      >
-        <span
-          id="settings-mode-title"
-          class="text-lg font-bold tracking-[-0.01em] text-zinc-900 wide:text-xl"
-          >出勤紀錄模式</span
-        >
-        <span class="ml-auto text-right text-md text-zinc-700 tabular-nums wide:text-base">{{
-          attendanceModeSummary()
-        }}</span>
-        <i
-          class="pi pi-chevron-down shrink-0 text-xs text-zinc-900 transition-transform group-open:rotate-180"
-          aria-hidden="true"
-        ></i>
-      </summary>
-      <div class="mx-1 mb-1 rounded-md bg-white px-4 pt-2 pb-6 wide:px-5">
-        <p class="m-0 mb-4 text-sm leading-relaxed text-zinc-500">
-          <strong>隨堂點名</strong>：老師在每堂課結束後逐一標記學生出席狀態。<br />
-          <strong>日到班</strong>：學生抵達分校打卡後，系統自動勾選當天所有課堂為出席。
-        </p>
-        <div class="flex flex-col items-stretch gap-4 md:flex-row md:items-center">
-          <p-selectbutton
-            [options]="attendanceModeOptions"
-            [(ngModel)]="attendanceModeValue"
-            optionLabel="label"
-            optionValue="value"
-            ariaLabelledBy="settings-mode-title"
-          />
-          <span class="h-px w-full bg-zinc-200 md:h-6 md:w-px" aria-hidden="true"></span>
-          <!-- #1314 SE1：A6「儲存：改成 X」，按下先確認 -->
-          <p-button
-            [label]="
-              attendanceModeValue === settings()?.attendanceMode
-                ? '儲存'
-                : '儲存：改成' + modeLabel(attendanceModeValue)
-            "
-            icon="pi pi-check"
-            [loading]="saving()"
-            (onClick)="confirmAttendanceMode()"
-          />
-        </div>
-      </div>
-    </details>
-
+    <!-- 點名方式只在分校（12-05 拿掉機構層），設定在「分校」分頁 -->
     <details class="settings-page__coll group rounded-lg bg-zinc-100">
       <summary
         class="flex min-h-14 cursor-pointer list-none items-center gap-4 rounded-lg px-4 py-3 transition-colors hover:bg-zinc-200 wide:min-h-16 wide:px-5 [&::-webkit-details-marker]:hidden"

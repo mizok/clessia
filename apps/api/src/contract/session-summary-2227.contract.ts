@@ -93,12 +93,12 @@ run('#2227 課堂摘要的計數在 DB 端數（GET /workbench/today、/attendan
     ctx.orgId = (
       await q<{ id: string }>(
         // 逐堂點名：日到班模式的作業台另外走 `loadDailyAttendance`（#2227 第 2 張），這裡只量摘要
-        "insert into organizations (name, attendance_mode) values ('#2227 契約：課堂摘要', 'per_session') returning id",
+        "insert into organizations (name) values ('#2227 契約：課堂摘要') returning id",
       )
     )[0]!.id;
     [fx.campusA, fx.campusB] = (
       await q<{ id: string }>(
-        "insert into campuses (org_id, name) values ($1, 'A 校'), ($1, 'B 校') returning id",
+        "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session'), ($1, 'B 校', 'per_session') returning id",
         [ctx.orgId],
       )
     ).map((r) => r.id) as [string, string];

@@ -227,15 +227,17 @@ app.openapi(
     const campusIds = campusFilterIds(getCampusScope(c), campusId);
 
     // #949：點名模式只在撈完課堂之後才用到，兩者互不相依 —— 同一支 SQL 一起拿（#1595 P2 ①，原本 2–3 支 REST）。
-    // #1112：模式是分校層級，而這支一次只回一個 mode —— 看的是單一分校（帶了 campusId，
-    // 或只管一個分校）就用那個分校的；看多校時沿用機構預設。
-    // ponytail: 多校混用不同模式時多校總覽只顯示機構預設的形狀，要逐校分流再改回應形狀
+    // 模式只有分校一層（12-05）：看單一分校就用那間；看多校逐間看（`resolveScopeMode`）
     const singleCampus = campusId ?? (campusIds?.length === 1 ? campusIds[0]! : null);
 
     // 整支走 pg；沒有池就回 500，不退回會 414／截斷的 REST 寫法（#2227、#2230 (c)）
     const pool = c.get('auth')?.pool;
     if (!pool) return c.json({ error: '查詢課堂失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
-    const { mode, sessions: sessionRows } = await loadWorkbenchTodayBase(pool, {
+    const {
+      mode,
+      dailyCampusIds,
+      sessions: sessionRows,
+    } = await loadWorkbenchTodayBase(pool, {
       orgId,
       date: targetDate,
       campusIds,
@@ -266,7 +268,7 @@ app.openapi(
     const daily =
       mode === 'daily_checkin'
         ? await loadDailyAttendance(pool, orgId, targetDate, sessions, {
-            campusIds,
+            campusIds: dailyCampusIds ?? campusIds,
             classIds: null,
           })
         : { expected: [], arrived: [], onLeave: [] };

@@ -1,4 +1,4 @@
-import { pickAttendanceMode, type AttendanceMode } from './attendance-mode';
+import { resolveScopeMode, type AttendanceMode } from './attendance-mode';
 import type { Queryable } from './identity-sql';
 
 /**
@@ -10,12 +10,11 @@ import type { Queryable } from './identity-sql';
  * - **課堂列的形狀跟 `TODAY_SESSION_SELECT` 一樣**，`toTodaySession` 照用；陣列不排序，同 PostgREST
  * - **範圍只吃參數**：`$3` 分校（`campusFilterIds`，null 不篩、`[]` 零筆）掛 `classes.campus_id`，
  *   `$4` 老師任課班（null＝管理員不篩、`[]` 零筆）掛 `sessions.class_id` —— 同原本的兩個 `.in()`
- * - 模式判準照舊 `pickAttendanceMode`（分校設定優先、沒有就機構預設，同 `resolveAttendanceMode`）
+ * - 模式判準走 `resolveScopeMode`（單一分校看那間、多校逐間看，同作業台）
  * - 失敗或形狀不對丟例外 → 500，不退回 REST（#2230 (c)）。原本讀模式失敗會被當成逐堂點名（吞錯），這裡不再吞
  */
 export const STUDENT_TODAY_SQL = `
 select json_build_object(
-  'orgMode', (select o.attendance_mode from public.organizations o where o.id = $1::uuid),
   'campusMode', (select ca.attendance_mode from public.campuses ca where ca.id = $5::uuid and ca.org_id = $1::uuid),
   'campuses', coalesce((
     select json_agg(json_build_object('id', ca.id, 'mode', ca.attendance_mode))
@@ -54,31 +53,6 @@ export interface StudentTodayBase {
   readonly dailyCampusIds: readonly string[] | null;
 }
 
-/**
- * 模式解析（#2735 B）。指定單一分校：照舊用那間的設定。**多校範圍**（全部分校）：原本一律用機構預設，
- * 於是機構預設是日到班時，逐堂點名分校的學生也被算進「今天有課」——改成逐間用自己的模式，
- * 只有日到班的分校進今日到班；一間都沒有＝逐堂點名（不支援，同單一逐堂分校）。
- */
-export function resolveStudentTodayMode(r: {
-  orgMode: string | null | undefined;
-  campusMode: string | null | undefined;
-  singleCampus: string | null;
-  campuses: readonly { id: string; mode: string | null }[];
-}): { mode: AttendanceMode; dailyCampusIds: readonly string[] | null } {
-  if (r.singleCampus || r.campuses.length === 0) {
-    return { mode: pickAttendanceMode(r.campusMode, r.orgMode), dailyCampusIds: null };
-  }
-  const daily = r.campuses
-    .filter((ca) => pickAttendanceMode(ca.mode, r.orgMode) === 'daily_checkin')
-    .map((ca) => ca.id);
-  if (daily.length === 0) return { mode: 'per_session', dailyCampusIds: null };
-  // 全是日到班：範圍不動（沒分校的班照舊跟著範圍走）
-  return {
-    mode: 'daily_checkin',
-    dailyCampusIds: daily.length === r.campuses.length ? null : daily,
-  };
-}
-
 export async function loadStudentTodayBase(
   db: Queryable,
   p: {
@@ -100,8 +74,7 @@ export async function loadStudentTodayBase(
     const r = (rows[0] as { result?: Record<string, unknown> } | undefined)?.result;
     if (rows.length !== 1 || !r || !Array.isArray(r['sessions']) || !Array.isArray(r['campuses']))
       throw new Error('[students-sql] 今日到班結果形狀不對');
-    const { mode, dailyCampusIds } = resolveStudentTodayMode({
-      orgMode: r['orgMode'] as string | null | undefined,
+    const { mode, dailyCampusIds } = resolveScopeMode({
       campusMode: r['campusMode'] as string | null | undefined,
       singleCampus: p.singleCampus,
       campuses: r['campuses'] as { id: string; mode: string | null }[],
