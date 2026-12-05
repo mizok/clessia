@@ -771,20 +771,22 @@ describe('StudentsPage', () => {
       expect(lastCall()['isActive']).toBe(true);
     });
 
-    it('名字右邊只用字：到班時間用台北時間、該到沒到是紅字、今天沒課的人沒有字', () => {
+    // 擁有者 12-05（偏離 A6）：學生名冊不顯示出席 —— API 就算回了今天狀態，列上也不寫
+    it('列上不寫到班：到班時間、該到沒到、請假都不出現', () => {
       respond([
         row('a', '王一', 'J3', {
           todayStatus: { state: 'arrived', dueAt: null, arrivedAt: '2026-10-10T08:41:00Z' },
         }),
         row('b', '李二', 'J3', { todayStatus: { state: 'missing', dueAt: null, arrivedAt: null } }),
-        row('c', '陳三', 'J3', { todayStatus: null }),
+        row('c', '陳三', 'J3', {
+          todayStatus: { state: 'on_leave', dueAt: null, arrivedAt: null },
+        }),
       ]);
 
-      const items = [...root().querySelectorAll('[data-chapter="J3"] li')];
-      expect(items[0].textContent).toContain('16:41 到');
-      expect(items[1].textContent).toContain('該到沒到');
-      expect(items[1].querySelector('.text-error-700')).toBeTruthy();
-      expect(items[2].textContent).not.toMatch(/到|請假/);
+      const text = root().querySelector('[data-chapter="J3"]')!.textContent!;
+      expect(text).not.toContain('16:41');
+      expect(text).not.toContain('該到沒到');
+      expect(text).not.toContain('請假');
     });
 
     it('待繳費／暫停／退班是名字旁小標，暫停與退班整格淡化', () => {
@@ -802,54 +804,26 @@ describe('StudentsPage', () => {
       expect(items[2].textContent).toContain('退班');
     });
 
-    describe('色面標題（#2621 C-27）', () => {
+    // 擁有者 12-05：色面只講「N 位學生。」＋分校句，不寫今天幾位有課、沒有該到沒到連結
+    describe('色面標題（擁有者 12-05）', () => {
       // 不刪空白：中文句子中間不能冒出排版斷行造成的空格
       const title = () =>
         root().querySelector('app-page-open h1')!.textContent!.replace(/\s+/g, ' ').trim();
-      const missing = () => root().querySelector<HTMLButtonElement>('[data-testid="band-missing"]');
 
-      it('今天有課：「今天 M 位有課，K 位該到沒到。」，該到沒到點了套那個篩選', () => {
-        respond([row('a', '王一', 'J3')]);
-        expect(title()).toBe('1 位學生，今天 3 位有課，1 位該到沒到。');
-
-        missing()!.click();
-        expect(lastCall()['today']).toBe('missing');
-      });
-
-      it('沒有人該到沒到：只寫幾位有課，沒有那顆鈕', () => {
+      it('今天有人有課、有人該到沒到：色面也只寫總數，沒有今天的句子與連結', () => {
         respond([row('a', '王一', 'J3')], {
-          today: { any: 3, arrived: 3, not_yet: 0, missing: 0, on_leave: 0 },
-        });
-        expect(title()).toBe('1 位學生，今天 3 位有課。');
-        expect(missing()).toBeNull();
-      });
-
-      /**
-       * #2735 B：「19 位學生，今天 23 位有課」。開頁第一次查詢還沒有分校（全機構的應到 23），
-       * 頂欄定到逐堂點名的分校後重查回 `today: null`，色面卻留著上一次的 23、列上一個今天狀態都沒有
-       */
-      it('chip 換到逐堂點名的分校（today=null）：色面不留上一次的「今天 M 位有課」', () => {
-        respond([row('a', '王一', 'J3')], {
-          today: { any: 23, arrived: 0, not_yet: 23, missing: 0, on_leave: 0 },
-        });
-        expect(title()).toContain('今天 23 位有課');
-
-        (
-          component as unknown as {
-            campusSelection: { set: (v: { campusIds: string[]; unassigned: boolean }) => void };
-          }
-        ).campusSelection.set({ campusIds: ['campus-per-session'], unassigned: false });
-        fixture.detectChanges();
-        TestBed.tick();
-        respond([row('a', '王一', 'J3')], { today: null });
-        expect(title()).toBe('1 位學生。');
-      });
-
-      it('今天 0 位有課：退回只講總數', () => {
-        respond([row('a', '王一', 'J3')], {
-          today: { any: 0, arrived: 0, not_yet: 0, missing: 0, on_leave: 0 },
+          today: { any: 3, arrived: 1, not_yet: 1, missing: 1, on_leave: 0 },
         });
         expect(title()).toBe('1 位學生。');
+        const band = root().querySelector('app-page-open')!.textContent!;
+        expect(band).not.toContain('今天');
+        expect(band).not.toContain('該到沒到');
+        expect(root().querySelector('[data-testid="band-missing"]')).toBeNull();
+      });
+
+      it('清單不算今日到班：請求帶 withToday=false、不帶 today', () => {
+        expect(lastCall()['withToday']).toBe(false);
+        expect(lastCall()['today']).toBeUndefined();
       });
 
       it('搜尋中改「符合篩選的 N 位」', () => {
@@ -897,30 +871,14 @@ describe('StudentsPage', () => {
       expect(studentsServiceMock.list.mock.calls.length).toBe(calls);
     });
 
-    it('按「該到沒到」帶 today=missing 重查，篩選鈕寫出目前條件', () => {
+    it('篩選面板沒有「今天」那列（不顯示出席）', () => {
       respond([row('a', '王一', 'J3')]);
-      (component as any).onTodayChange('missing');
-      expect(lastCall()['today']).toBe('missing');
-      respond([row('b', '李二', 'J3')]);
-      expect((component as any).filterSummary()).toBe('該到沒到');
-    });
-
-    it('逐堂點名的分校（第一頁 today 回 null）：今天那列灰掉，按了也不送 today', () => {
-      respond([row('a', '王一', 'J3')], { today: null });
-      const calls = studentsServiceMock.list.mock.calls.length;
-
-      (component as any).onTodayChange('missing');
-
-      expect(studentsServiceMock.list.mock.calls.length).toBe(calls);
       // 面板是 Popover：打開後掛在 body 上
       (root().querySelector('app-filter-toggle button') as HTMLButtonElement).click();
       fixture.detectChanges();
-      const today = [...document.body.querySelectorAll('#students-filters button')].filter((b) =>
-        ['今天有課', '已到', '還沒到', '該到沒到', '請假'].some((l) => b.textContent!.includes(l)),
-      ) as HTMLButtonElement[];
-      expect(today.length).toBe(5);
-      expect(today.every((b) => b.disabled)).toBe(true);
-      expect(document.body.textContent).toContain('逐堂點名');
+      const panel = document.body.querySelector('#students-filters')!.textContent!;
+      expect(panel).toContain('年級');
+      expect(panel).not.toMatch(/今天有課|還沒到|該到沒到/);
     });
 
     // #2206：手機的已套用條件 chip，點 × 拿掉那個條件並重抓；沒條件時不渲染

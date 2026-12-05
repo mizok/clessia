@@ -57,8 +57,6 @@ import {
   Student,
   StudentListResponse,
   GradeLevel,
-  StudentTodayFilter,
-  StudentTodayState,
   GRADE_LEVEL_LABELS,
 } from '@core/students.service';
 import { StudentsFilterStateService } from './students-filter-state.service';
@@ -105,19 +103,11 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 
 type StudentStatusFilter = 'active' | 'inactive' | 'all';
 
-const TAIPEI_TIME = new Intl.DateTimeFormat('zh-TW', {
-  timeZone: 'Asia/Taipei',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
 const STATUS_TO_IS_ACTIVE: Record<StudentStatusFilter, boolean | undefined> = {
   active: true,
   inactive: false,
   all: undefined,
 };
-
-const taipeiTime = (iso: string): string => TAIPEI_TIME.format(new Date(iso));
 
 @Component({
   selector: 'app-students',
@@ -250,7 +240,6 @@ export class StudentsPage implements OnInit {
   protected readonly total = signal(0);
   /** 預設只列在籍（A6 名冊沒有「停用」；要看停用的人在篩選面板第三列，#1314 SL 裁定） */
   protected readonly statusFilter = signal<StudentStatusFilter>('active');
-  protected readonly todayFilter = signal<StudentTodayFilter | null>(null);
   /** 年級跟學制對不上（#1820 設計稿 §4）：學年升級後要改學校的學生，升級完也找得到 */
   protected readonly schoolMismatch = signal(false);
   /**
@@ -258,26 +247,6 @@ export class StudentsPage implements OnInit {
    * `today`＝今天發的卡（#2267，發卡後列印被關掉或印失敗，找回那批重印）
    */
   protected readonly cardFilter = signal<'without' | 'today' | null>(null);
-
-  /**
-   * 今日到班各狀態人數。後端只有第一頁（或帶 `today` 時）才算，翻到第 2 頁會回 null ——
-   * 留著上一次算到的，篩選面板與標題才不會翻頁就掉數字。
-   */
-  protected readonly todayCounts = signal<Record<StudentTodayFilter, number> | null>(null);
-  /**
-   * 這個分校是不是逐堂點名（後端回 `today: null` 且是第一頁）。是的話「今天」那列整排灰掉並說明，
-   * 不讓使用者按下去吃 400（`TODAY_UNSUPPORTED_MODE`）。
-   */
-  protected readonly todayUnsupported = signal(false);
-
-  protected readonly todayOptions: { value: StudentTodayFilter | null; label: string }[] = [
-    { value: null, label: '全部' },
-    { value: 'any', label: '今天有課' },
-    { value: 'arrived', label: '已到' },
-    { value: 'not_yet', label: '還沒到' },
-    { value: 'missing', label: '該到沒到' },
-    { value: 'on_leave', label: '請假' },
-  ];
 
   protected readonly statusOptions: { value: StudentStatusFilter; label: string }[] = [
     { value: 'active', label: '在籍' },
@@ -294,11 +263,9 @@ export class StudentsPage implements OnInit {
   protected readonly filtersOpen = signal(false);
   protected readonly filterSummary = computed(() => {
     const grade = this.selectedGrade();
-    const today = this.todayFilter();
     const status = this.statusFilter();
     const parts = [
       grade ? GRADE_LEVEL_LABELS[grade] : '',
-      today ? this.todayOptions.find((o) => o.value === today)!.label : '',
       status === 'active' ? '' : status === 'inactive' ? '已停用' : '含停用',
       this.schoolMismatch() ? '年級跟學制對不上' : '',
       this.cardFilterLabel(),
@@ -308,7 +275,6 @@ export class StudentsPage implements OnInit {
   protected readonly hasFilter = computed(
     () =>
       this.selectedGrade() !== null ||
-      this.todayFilter() !== null ||
       this.statusFilter() !== 'active' ||
       this.schoolMismatch() ||
       this.cardFilter() !== null,
@@ -316,11 +282,8 @@ export class StudentsPage implements OnInit {
   /** 手機的已套用條件 chip（#2206）：跟 filterSummary 同一組條件，一顆一個 */
   protected readonly activeFilters = computed<ActiveFilter[]>(() => {
     const grade = this.selectedGrade();
-    const today = this.todayFilter();
     const status = this.statusFilter();
     const list: ActiveFilter[] = [];
-    if (today)
-      list.push({ key: 'today', label: this.todayOptions.find((o) => o.value === today)!.label });
     if (grade) list.push({ key: 'grade', label: GRADE_LEVEL_LABELS[grade] });
     if (status !== 'active')
       list.push({ key: 'status', label: status === 'inactive' ? '已停用' : '含停用' });
@@ -330,8 +293,7 @@ export class StudentsPage implements OnInit {
   });
 
   protected removeFilter(key: string): void {
-    if (key === 'today') this.onTodayChange(null);
-    else if (key === 'grade') this.onGradeChange(null);
+    if (key === 'grade') this.onGradeChange(null);
     else if (key === 'status') this.onStatusFilterChange('active');
     else if (key === 'school') this.onSchoolMismatchChange(false);
     else if (key === 'card') this.onCardFilterChange(null);
@@ -339,7 +301,6 @@ export class StudentsPage implements OnInit {
 
   /** 搜尋或任何篩選生效：色面標題改「符合篩選的 N 位」，名冊上方出現「顯示 N 位 · 清除篩選」 */
   protected readonly narrowed = computed(() => this.searchQuery() !== '' || this.hasFilter());
-
   /** 年級列各鈕的人數。「全部」＝各章加總（byGrade 不吃 grade，所以選了年級也對） */
   protected readonly gradeOptions = computed(() => {
     const byGrade = this.summary().byGrade;
@@ -373,19 +334,6 @@ export class StudentsPage implements OnInit {
   /** 章名旁的人數：`byGrade` 吃搜尋與其他篩選、不吃年級，所以搜尋中也對得上底下的列 */
   protected chapterTally(grade: GradeLevel): number | null {
     return this.summary().byGrade.find((g) => g.grade === grade)?.count ?? null;
-  }
-
-  /** 名字右邊只用字（A6）：到班時間、還沒到、該到沒到（紅）、請假；今天沒課的人是 null */
-  protected todayMeta(student: Student): { text: string; missing: boolean } | null {
-    const status = student.todayStatus;
-    if (!status) return null;
-    const text: Record<StudentTodayState, string> = {
-      arrived: status.arrivedAt ? `${taipeiTime(status.arrivedAt)} 到` : '已到',
-      not_yet: '還沒到',
-      missing: '該到沒到',
-      on_leave: '請假',
-    };
-    return { text: text[status.state], missing: status.state === 'missing' };
   }
 
   protected readonly flagLabels = {
@@ -557,14 +505,12 @@ export class StudentsPage implements OnInit {
     this.searchQuery.set(fs.searchQuery);
     this.selectedGrade.set(fs.selectedGrade);
     this.statusFilter.set(fs.statusFilter);
-    this.todayFilter.set(fs.todayFilter);
     this.schoolMismatch.set(fs.schoolMismatch);
     this.cardFilter.set(fs.cardFilter);
     this.destroyRef.onDestroy(() => {
       fs.searchQuery = this.searchQuery();
       fs.selectedGrade = this.selectedGrade();
       fs.statusFilter = this.statusFilter();
-      fs.todayFilter = this.todayFilter();
       fs.schoolMismatch = this.schoolMismatch();
       fs.cardFilter = this.cardFilter();
     });
@@ -611,7 +557,8 @@ export class StudentsPage implements OnInit {
       page,
       pageSize,
       isActive: STATUS_TO_IS_ACTIVE[this.statusFilter()],
-      today: this.todayFilter() ?? undefined,
+      // 擁有者 12-05：學生名冊不顯示出席 → 不算今日到班（少一支模式＋課堂＋打卡查詢）
+      withToday: false,
       schoolMismatch: this.schoolMismatch() || undefined,
       withoutCard: this.cardFilter() === 'without' || undefined,
       cardIssuedToday: this.cardFilter() === 'today' || undefined,
@@ -654,13 +601,6 @@ export class StudentsPage implements OnInit {
             // 由 spec 的「一次請求失敗之後…」那條釘住（#689）。
             .pipe(
               catchError((err) => {
-                // 逐堂點名的分校不支援「今天」篩選：退回不篩、重查，不讓整頁變成載入失敗
-                if (err?.error?.code === 'TODAY_UNSUPPORTED_MODE') {
-                  this.todayUnsupported.set(true);
-                  this.todayFilter.set(null);
-                  this.loadStudents();
-                  return EMPTY;
-                }
                 console.error('Failed to load students', err);
                 // **不再發 toast** —— 主體現在有常駐的失敗狀態（照 /admin/payments 的正例）。
                 // 一則會消失的 toast 加上一個留著的錯誤畫面，兩個訊號互相矛盾（#788）。
@@ -679,10 +619,6 @@ export class StudentsPage implements OnInit {
             this.students.set(res.data);
             this.total.set(res.meta.total);
             this.summary.set(res.summary);
-            // null 也要寫進去（#2735 B）：只在有值時才寫，換到逐堂點名的分校後色面會留著上一個範圍的數字
-            this.todayCounts.set(res.summary.today ?? null);
-            // 回的是第 1 頁的統計：today 是 null＝這個分校不支援
-            this.todayUnsupported.set(!res.summary.today);
             this.loading.set(false);
           },
           { rows: this.reloadRows },
@@ -697,12 +633,6 @@ export class StudentsPage implements OnInit {
 
   protected onGradeChange(grade: GradeLevel | null): void {
     this.selectedGrade.set(grade);
-    this.loadStudents();
-  }
-
-  protected onTodayChange(value: StudentTodayFilter | null): void {
-    if (this.todayUnsupported()) return;
-    this.todayFilter.set(value);
     this.loadStudents();
   }
 
@@ -735,7 +665,6 @@ export class StudentsPage implements OnInit {
    */
   protected clearPanelFilters(): void {
     this.selectedGrade.set(null);
-    this.todayFilter.set(null);
     this.statusFilter.set('active');
     this.schoolMismatch.set(false);
     this.cardFilter.set(null);
