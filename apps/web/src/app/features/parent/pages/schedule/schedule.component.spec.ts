@@ -512,7 +512,7 @@ describe('家長端課表 ScheduleComponent', () => {
       expect(title).toContain('王柏翰');
       expect(title).toContain('載入中');
       expect(title).not.toContain('沒有課');
-      expect(host().querySelector('h1 + p')!.textContent!.trim()).toBe('');
+      expect(host().querySelector('h1 + div > p')!.textContent!.trim()).toBe('');
       // 標題不能還是林子晴那一班
       expect(title).not.toContain('國三數學 B 班');
       expect(title).not.toContain('林子晴');

@@ -46,7 +46,7 @@ describe('PageOpenComponent 標題字級', () => {
     expect(h1(f).classList.contains('wide:text-[48px]')).toBe(false);
   });
 
-  const sub = (f: { nativeElement: HTMLElement }) => f.nativeElement.querySelector('h1 + p')!;
+  const sub = (f: { nativeElement: HTMLElement }) => f.nativeElement.querySelector('h1 + div > p')!;
 
   it('subLarge 預設關：副行一般大小；開了才放大（A6 a6.css:633）', () => {
     const f = TestBed.createComponent(Host);
