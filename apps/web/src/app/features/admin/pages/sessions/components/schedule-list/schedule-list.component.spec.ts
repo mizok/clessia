@@ -64,10 +64,18 @@ describe('ScheduleListComponent —— 手機長按（#1174 G3）', () => {
   // #1620：手機的勾選欄是 hidden，display:none 不佔 grid 格子 —— 三欄的話 ⋯ 會落進中間那欄、
   // 貼在班名旁邊。手機要兩欄（內容撐滿、⋯ 貼右緣，A6 x≈322），桌機才三欄
   it('手機兩欄、桌機三欄：⋯ 貼卡片右緣', () => {
-    const { main } = setup({ picking: true });
+    const { main } = setup({ picking: false });
     const row = main.parentElement!;
     expect(row.classList.contains('grid-cols-[minmax(0,1fr)_auto]')).toBe(true);
     expect(row.classList.contains('wide:grid-cols-[auto_minmax(0,1fr)_auto]')).toBe(true);
+  });
+
+  // 12-04：批次模式（含手機長按進來）手機也出勾選框 —— 那就是「進了批次」的回饋，三欄
+  it('批次模式：手機也出勾選框、三欄', () => {
+    const { main } = setup({ picking: true });
+    const row = main.parentElement!;
+    expect(row.classList.contains('grid-cols-[auto_minmax(0,1fr)_auto]')).toBe(true);
+    expect(row.querySelector('label')!.classList.contains('hidden')).toBe(false);
   });
 
   // #2621 C-26：桌機勾選框一直在、平常淡淡的（原 #1923 不在模式就沒有）

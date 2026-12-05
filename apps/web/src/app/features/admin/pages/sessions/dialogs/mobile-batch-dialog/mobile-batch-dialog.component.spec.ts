@@ -1,57 +1,92 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
+import type { Session } from '@core/sessions.service';
 
 import { SessionsActionsService } from '../../services/sessions-actions.service';
 import { MobileBatchDialogComponent } from './mobile-batch-dialog.component';
 
-/** 共用殼（#2290）：標題「已選 N 堂」；底部列只在選了動作之後才有（@if 投影到 dialogFoot） */
+const ses = (id: string) =>
+  ({
+    id,
+    className: '數學A',
+    sessionDate: '2026-12-08',
+    startTime: '17:00',
+    endTime: '18:30',
+    teacherName: '林老師',
+  }) as Session;
+
+/** 批次處理的第三步（12-04）：動作在面板選過了，這裡只填參數、預覽、再列一次要處理的課 */
 describe('MobileBatchDialogComponent', () => {
-  function setup() {
+  function setup(ids = ['s1', 's2', 's3'], sessions = ids.map(ses)) {
     const close = vi.fn();
+    const previewBatch = vi.fn(() =>
+      of({ updated: 0, skipped: 1, processableIds: ids.slice(1), conflicts: [], dryRun: true }),
+    );
     TestBed.configureTestingModule({
       imports: [MobileBatchDialogComponent],
       providers: [
         {
           provide: DynamicDialogConfig,
-          useValue: {
-            data: {
-              sessionIds: ['s1', 's2', 's3'],
-              selectedCount: 3,
-              teachers: [],
-              hasCancelledSelection: false,
-              initialMode: null,
-            },
-          },
+          useValue: { data: { sessionIds: ids, sessions, teachers: [], mode: 'cancel' } },
         },
         { provide: DynamicDialogRef, useValue: { close } },
-        { provide: SessionsActionsService, useValue: {} },
+        { provide: SessionsActionsService, useValue: { previewBatch } },
         { provide: MessageService, useValue: { add: vi.fn() } },
       ],
     });
     const fixture = TestBed.createComponent(MobileBatchDialogComponent);
     fixture.detectChanges();
-    return { fixture, el: fixture.nativeElement as HTMLElement, close };
-  }
-
-  it('標題「已選 3 堂」；還沒選動作時沒有底部列的鈕', () => {
-    const { el } = setup();
-    expect(el.querySelector('h2')?.textContent?.trim()).toBe('已選 3 堂');
-    expect(el.querySelectorAll('.form-dialog__footer button')).toHaveLength(0);
-  });
-
-  it('選了動作：底部列有「返回」與「預覽」；返回回到動作清單', () => {
-    const { el, fixture } = setup();
-    [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('停課'))!.click();
-    fixture.detectChanges();
-
+    const el = fixture.nativeElement as HTMLElement;
     const foot = () =>
       [...el.querySelectorAll('.form-dialog__footer button')].map((b) => b.textContent?.trim());
-    expect(foot()).toEqual(['返回', '預覽']);
-    [...el.querySelectorAll<HTMLButtonElement>('.form-dialog__footer button')][0]!.click();
+    return { fixture, el, close, foot, previewBatch };
+  }
+
+  it('標題「停課 · 3 堂」；沒有選動作那一層；底部是上一步與預覽', () => {
+    const { el, foot } = setup();
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('停課 · 3 堂');
+    expect(el.textContent).not.toContain('指派老師');
+    expect(foot()).toEqual(['上一步', '預覽']);
+  });
+
+  it('送出前再列一次這幾堂', () => {
+    const { el } = setup();
+    expect(el.querySelector('[data-testid="batch-confirm-count"]')!.textContent!.trim()).toBe(
+      '要處理的 3 堂',
+    );
+    const rows = [...el.querySelectorAll('[data-testid="batch-confirm-rows"] li')];
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      '數學A · 12/8 週二 17:00–18:30 · 林老師',
+    );
+  });
+
+  it('超過 500 堂：只列前 500，寫清楚；預覽送出的是全部的 id', () => {
+    const ids = Array.from({ length: 700 }, (_, i) => `s${i}`);
+    const { el, fixture, previewBatch } = setup(ids);
+    expect(
+      el
+        .querySelector('[data-testid="batch-confirm-count"]')!
+        .textContent!.replace(/\s+/g, ' ')
+        .trim(),
+    ).toBe('要處理的 700 堂 ，下面列出前 500 堂');
+    expect(el.querySelectorAll('[data-testid="batch-confirm-rows"] li')).toHaveLength(500);
+    el.querySelector<HTMLButtonElement>('[data-testid="batch-preview"]')!.click();
     fixture.detectChanges();
-    expect(foot()).toHaveLength(0);
+    expect(previewBatch).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'cancel', sessionIds: ids }),
+    );
+    expect(el.textContent).toContain('699 堂可操作');
+    expect(el.textContent).toContain('1 堂略過');
+  });
+
+  it('上一步：帶 back 關窗（回批次面板）', () => {
+    const { el, close } = setup();
+    [...el.querySelectorAll<HTMLButtonElement>('.form-dialog__footer button')][0]!.click();
+    expect(close).toHaveBeenCalledWith({ action: 'back' });
   });
 
   it('✕ 關窗不帶結果', () => {

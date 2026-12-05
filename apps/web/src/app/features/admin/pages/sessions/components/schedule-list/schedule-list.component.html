@@ -8,21 +8,28 @@
     @for (s of g.sessions; track s.id) {
       <!--
         桌機勾選框一直在：平常淡淡的，「勾選課堂」模式、已勾、滑過才實（#2621 C-26；原本不在模式就沒有，#1923）。
-        手機一律沒有（A6）。週視圖的窄欄（compact）：⋯ 疊在右上角（A6 `.wc .li__more`），班名讓出 ⋯ 的寬度
+        手機平常沒有（A6）；批次模式（含長按一堂進來）才出現 —— 那就是「進了批次」的回饋（12-04）。週視圖的窄欄（compact）：⋯ 疊在右上角（A6 `.wc .li__more`），班名讓出 ⋯ 的寬度
       -->
       @let pickable = picking() || selectedIds().has(s.id);
       @let action = blockAction(s);
       <div
-        class="group/li relative grid grid-cols-[minmax(0,1fr)_auto] items-start border-b border-surface-border wide:grid-cols-[auto_minmax(0,1fr)_auto]"
+        class="group/li relative grid items-start border-b border-surface-border"
+        [class]="
+          picking()
+            ? 'grid-cols-[auto_minmax(0,1fr)_auto]'
+            : 'grid-cols-[minmax(0,1fr)_auto] wide:grid-cols-[auto_minmax(0,1fr)_auto]'
+        "
         [class.py-2]="compact()"
         [class.bg-zinc-100]="selectedIds().has(s.id)"
       >
-        <!-- 手機沒有原地勾選框（A6）：勾課走「勾選課堂」面板，或長按一堂 -->
         <label
           [pickClick]="s.id"
           (picked)="pickToggle.emit($event)"
-          class="hidden h-11 cursor-pointer place-items-center wide:grid"
-          [class]="pickable ? '' : 'opacity-40 group-hover/li:opacity-100 focus-within:opacity-100'"
+          class="h-11 cursor-pointer place-items-center"
+          [class]="
+            (picking() ? 'grid' : 'hidden wide:grid') +
+            (pickable ? '' : ' opacity-40 group-hover/li:opacity-100 focus-within:opacity-100')
+          "
           [class.w-11]="!compact()"
           [class.w-7]="compact()"
         >

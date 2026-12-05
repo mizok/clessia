@@ -1,0 +1,53 @@
+<!-- 手機底部升起、桌機右側抽屜（同「全部異動」抽屜的殼） -->
+<dialog
+  #dialog
+  class="overlay-motion overlay-motion--from-right overlay-motion--from-bottom-narrow inset-x-0 top-auto bottom-0 m-0 max-h-[88%] min-h-11 w-full max-w-none flex-col rounded-t-xl border-0 bg-zinc-100 p-0 text-zinc-900 shadow-[0_-12px_32px_-8px_rgb(26_22_20/28%)] backdrop:bg-zinc-900/40 open:flex wide:top-0 wide:left-auto wide:h-full wide:max-h-none wide:w-[440px] wide:rounded-none wide:shadow-[-12px_0_32px_-8px_rgb(26_22_20/28%)]"
+  aria-labelledby="batch-sheet-title"
+  (backdropClose)="collapse()"
+  (close)="closed.emit()"
+>
+  <header class="flex flex-none items-center gap-1 pt-2 pr-2 pb-2 pl-2">
+    <h2 class="m-0 min-w-0 flex-1 pl-2 text-xl font-bold tracking-[-0.02em]" id="batch-sheet-title">
+      要做什麼
+    </h2>
+    <button
+      type="button"
+      class="grid size-11 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-900 hover:bg-zinc-200"
+      aria-label="收起"
+      (click)="collapse()"
+    >
+      <i class="pi pi-times" aria-hidden="true"></i>
+    </button>
+  </header>
+
+  <!-- flex-auto 不是 flex-1（#1851：iOS Safari 把 0% 基準算成 0，中間塌成一條） -->
+  <div
+    class="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pb-[calc(var(--sheet-foot-gap)+env(safe-area-inset-bottom,0px))]"
+  >
+    <p class="m-0 mb-3 text-md text-zinc-700 tabular-nums" data-testid="batch-sheet-count">
+      對勾著的 <b class="text-zinc-900">{{ selectedCount() }}</b> 堂：
+    </p>
+    <div class="flex flex-col gap-2" role="list" data-testid="batch-actions">
+      @for (a of actions; track a.mode) {
+        @if (a.mode === 'cancel') {
+          <hr class="my-1 border-0 border-t border-zinc-300" />
+        }
+        <button
+          type="button"
+          role="listitem"
+          class="flex min-h-14 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-md border bg-white px-4 py-2 text-left"
+          [class]="
+            a.mode === 'cancel'
+              ? 'border-error-700 text-error-700 hover:bg-error-100'
+              : 'border-zinc-300 text-zinc-900 hover:border-zinc-900'
+          "
+          [attr.data-mode]="a.mode"
+          (click)="chooseAction.emit(a.mode)"
+        >
+          <span class="text-base font-semibold">{{ a.label }}</span>
+          <span class="text-sm text-zinc-600">{{ a.hint }}</span>
+        </button>
+      }
+    </div>
+  </div>
+</dialog>

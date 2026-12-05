@@ -48,6 +48,7 @@ import { OverlayContainerService } from '@core/overlay-container.service';
 import { StudentsService, type Student } from '@core/students.service';
 import {
   SessionAdvancedFiltersDialogComponent,
+  type SessionAdvancedFiltersDialogData,
   type SessionAdvancedFiltersDialogResult,
 } from '@shared/components/session-advanced-filters-dialog/session-advanced-filters-dialog.component';
 
@@ -73,11 +74,6 @@ import { SessionAssignDialogComponent } from './dialogs/session-assign-dialog/se
 import { SessionSubstituteDialogComponent } from './dialogs/session-substitute-dialog/session-substitute-dialog.component';
 import { SessionMakeupDialogComponent } from './dialogs/session-makeup-dialog/session-makeup-dialog.component';
 import {
-  MobileFilterDialogComponent,
-  type MobileFilterDialogData,
-  type MobileFilterDialogResult,
-} from './dialogs/mobile-filter-dialog/mobile-filter-dialog.component';
-import {
   MobileBatchDialogComponent,
   type MobileBatchDialogData,
   type MobileBatchDialogResult,
@@ -97,20 +93,20 @@ import {
   SessionBatchComponent,
   type BatchMode,
 } from './components/session-batch/session-batch.component';
+import { ScheduleBatchSheetComponent } from './components/schedule-batch-sheet/schedule-batch-sheet.component';
+import { EMPTY_CONDITIONS } from '@shared/components/session-conditions/session-conditions.component';
 import {
   ScheduleGanttComponent,
   type ScheduleMenuRequest,
   type SchedulePickRequest,
 } from './components/schedule-gantt/schedule-gantt.component';
 import { ScheduleListComponent } from './components/schedule-list/schedule-list.component';
-import { ScheduleQuickPicksComponent } from './components/schedule-quick-picks/schedule-quick-picks.component';
 import {
   ScheduleChangesTickerComponent,
   type TickerBatchPick,
   type TickerSessionPick,
 } from './components/schedule-changes-ticker/schedule-changes-ticker.component';
 import { ScheduleChangesDrawerComponent } from './components/schedule-changes-drawer/schedule-changes-drawer.component';
-import { ScheduleQuickSheetComponent } from './components/schedule-quick-sheet/schedule-quick-sheet.component';
 import {
   groupByDate,
   groupByStart,
@@ -160,8 +156,7 @@ const FETCH_LIMIT = 500;
     SessionBatchComponent,
     ScheduleGanttComponent,
     ScheduleListComponent,
-    ScheduleQuickPicksComponent,
-    ScheduleQuickSheetComponent,
+    ScheduleBatchSheetComponent,
     ScheduleChangesDrawerComponent,
     ScheduleChangesTickerComponent,
     SessionFiltersComponent,
@@ -445,21 +440,13 @@ export class SessionsPage implements OnInit {
 
   // ── Selection state ────────────────────────────────────────────────────
   protected readonly selectedIds = signal<Set<string>>(new Set());
-  /** 勾過的課的資料（批次對話框要知道有沒有停課、能指派哪些老師；勾到的課不一定在畫面上） */
-  private readonly known = new Map<string, Session>();
   protected readonly selectedCount = computed(() => this.selectedIds().size);
   protected readonly selectedSessions = computed(() => {
     const selected = this.selectedIds();
     if (selected.size === 0) return [];
-    // 快速選取勾的課可能不在畫面上（別天、整期）：從勾的當下記下來的那份補
-    const shown = new Map(this.displayedSessions().map((s) => [s.id, s]));
-    return [...selected]
-      .map((id) => shown.get(id) ?? this.known.get(id))
-      .filter((s): s is Session => !!s);
+    // 勾的都在眼前的清單上（換日／週／篩選就離開批次，見 loadSessions）
+    return this.displayedSessions().filter((s) => selected.has(s.id));
   });
-  protected readonly hasCancelledSelection = computed(() =>
-    this.selectedSessions().some((session) => session.status === 'cancelled'),
-  );
   protected readonly batchAssignableTeachers = computed(() => {
     const sessions = this.selectedSessions();
     if (sessions.length === 0) return [];
@@ -475,7 +462,7 @@ export class SessionsPage implements OnInit {
     );
   });
 
-  // ── 「⋯」選單（A6 工具列只畫日／週、日期條、快速選取；其餘動作收在這） ─────────────
+  // ── 「⋯」選單（工具列放日／週、日期條、篩選、批次處理；其餘動作收在這） ─────────────
   /**
    * 待辦（#2621 C-05）：原本只在「⋯」裡、外面一顆沒字的黑底數字。拿出來放在課表上方，帶字、0 不畫
    */
@@ -500,20 +487,15 @@ export class SessionsPage implements OnInit {
   });
   protected readonly moreMenuItems = computed<MenuItem[]>(() => {
     const items: MenuItem[] = [];
-    // #2651：手機的「勾選課堂」沒勾課時收在這裡第一項（工具列放不下；桌機工具列上有自己那顆）
+    // 12-04：篩選只留工具列「篩選」一個入口；批次在工具列「批次處理」。
+    // 手機工具列放不下操作紀錄（12-04 Q2），收在這裡；桌機工具列上有自己那顆
     items.push({
-      label: '勾選課堂',
-      icon: 'pi pi-check-square',
+      label: '操作紀錄',
+      icon: 'pi pi-clock',
       styleClass: 'wide:hidden',
-      command: () => this.sheetOpen.set(true),
+      command: () => this.openOperationsLog(),
     });
     // #2651：「全部異動」只留異動條右邊那個入口（同一個抽屜，兩個入口兩種名字）
-    const filterCount = this.activeFilterCount();
-    items.push({
-      label: filterCount ? `進階篩選（${filterCount}）` : '進階篩選',
-      icon: 'pi pi-sliders-h',
-      command: () => this.openAdvancedFiltersDialog(),
-    });
     if (this.mode() !== 'results' && !this.hiddenCancelledCount() && this.showsCancelled()) {
       items.push({
         label: '隱藏停課',
@@ -725,7 +707,6 @@ export class SessionsPage implements OnInit {
   protected clearSelection(): void {
     this.selectedIds.set(new Set());
     this.lastPicked = null;
-    this.pickLabel.set('');
   }
 
   protected openOperationsLog(): void {
@@ -747,13 +728,16 @@ export class SessionsPage implements OnInit {
   }
 
   // ── Batch dialog ───────────────────────────────────────────────────────
-  protected openBatchSheet(initialMode: BatchMode | null = null): void {
+  /** 選了要做什麼：進這個動作既有的表單（表單預覽列出這 N 堂、能做的與略過的） */
+  protected openBatchForm(): void {
+    const mode = this.batchMode();
+    if (!mode || this.selectedIds().size === 0) return;
+    this.sheetOpen.set(false);
     const data: MobileBatchDialogData = {
       sessionIds: [...this.selectedIds()],
-      selectedCount: this.selectedCount(),
+      sessions: this.selectedSessions(),
       teachers: this.batchAssignableTeachers(),
-      hasCancelledSelection: this.hasCancelledSelection(),
-      initialMode,
+      mode,
     };
     const ref = this.dialogService.open(MobileBatchDialogComponent, {
       width: 'var(--dlg-w-md)',
@@ -764,8 +748,9 @@ export class SessionsPage implements OnInit {
       data,
     });
     ref?.onClose.subscribe((result?: MobileBatchDialogResult) => {
+      if (result?.action === 'back') this.sheetOpen.set(true);
       if (result?.action === 'applied') {
-        this.clearSelection();
+        this.cancelBatch();
         this.loadSessions();
         const modeLabel: Record<string, string> = {
           cancel: '停課',
@@ -794,85 +779,68 @@ export class SessionsPage implements OnInit {
     });
   }
 
-  protected openAdvancedFiltersDialog(): void {
-    if (this.isMobileViewport()) {
-      this.openMobileFiltersDialog();
-      return;
-    }
+  /** 篩選結果模式才把它的日期區間帶進篩選對話框；日／週不帶（12-05） */
+  private filterDateRange(): { from: string | null; to: string | null } {
+    if (this.mode() !== 'results') return { from: null, to: null };
+    const [from, to] = this.listDateRange();
+    const iso = (d: Date | undefined) => (d ? format(d, 'yyyy-MM-dd') : null);
+    return { from: iso(from), to: iso(to ?? from) };
+  }
 
+  /** 從哪個檢視進篩選結果的：清掉日期區間時回去（12-05） */
+  private resultsReturn: 'day' | 'week' = 'day';
+
+  /** 篩選選了日期區間＝看篩選結果（跨日清單）；清掉＝回日／週 */
+  private applyFilterDateRange(from: string | null, to: string | null): void {
+    const mode = this.mode();
+    if (from) {
+      if (mode !== 'results') this.resultsReturn = mode;
+      this.mode.set('results');
+      this.listDateRange.set([parseISO(from), parseISO(to ?? from)]);
+      this.listDateRangeModified.set(true);
+    } else if (mode === 'results') {
+      this.mode.set(this.resultsReturn);
+    }
+  }
+
+  /** 「篩選」（12-04：桌機手機同一個入口、同一支對話框） */
+  protected openAdvancedFiltersDialog(): void {
+    const data: SessionAdvancedFiltersDialogData = {
+      campusIds: this.selectedCampusIds(),
+      courses: this.courses(),
+      classes: this.classes(),
+      students: this.students(),
+      teachers: this.activeTeachers(),
+      value: {
+        ...EMPTY_CONDITIONS,
+        ...this.filterDateRange(),
+        courseIds: this.selectedCourseIds(),
+        classIds: this.selectedClassIds(),
+        studentIds: this.selectedStudentIds(),
+        teacherIds: this.selectedTeacherIds(),
+        statuses: this.selectedStatuses(),
+      },
+    };
     const ref = this.dialogService.open(SessionAdvancedFiltersDialogComponent, {
-      header: '進階篩選',
       width: 'var(--dlg-w-md)',
       modal: true,
       showHeader: false, // 標題由共用殼畫（#2290）
       closable: true,
+      closeOnEscape: true,
       dismissableMask: true,
       appendTo: this.overlayContainer ?? 'body',
-      data: {
-        mode: 'sessions',
-        campuses: this.campuses(),
-        courses: this.courses(),
-        classes: this.classes(),
-        students: this.students(),
-        teachers: this.activeTeachers(),
-        selectedCampusIds: this.selectedCampusIds(),
-        selectedCourseIds: this.selectedCourseIds(),
-        selectedClassIds: this.selectedClassIds(),
-        selectedStudentIds: this.selectedStudentIds(),
-        selectedTeacherIds: this.selectedTeacherIds(),
-        selectedStatuses: this.selectedStatuses(),
-      },
+      data,
     });
 
     ref?.onClose.subscribe((result?: SessionAdvancedFiltersDialogResult) => {
-      if (!result) {
-        return;
-      }
+      if (!result) return;
+      this.applyFilterDateRange(result.from, result.to);
       this.selectedCourseIds.set(result.courseIds);
       this.selectedTeacherIds.set(result.teacherIds);
       this.selectedClassIds.set(result.classIds);
       this.selectedStatuses.set(result.statuses);
       this.selectedStudentIds.set(result.studentIds);
       this.refreshStudentEnrolledClassIds(result.studentIds, () => this.loadSessions());
-    });
-  }
-
-  private openMobileFiltersDialog(): void {
-    const data: MobileFilterDialogData = {
-      campuses: this.campuses(),
-      courses: this.courses(),
-      teachers: this.activeTeachers(),
-      students: this.students(),
-      sessions: this.sessions(),
-      classes: this.classes(),
-      selectedCampusIds: this.selectedCampusIds(),
-      selectedCourseIds: this.selectedCourseIds(),
-      selectedTeacherIds: this.selectedTeacherIds(),
-      selectedClassIds: this.selectedClassIds(),
-      selectedStudentIds: this.selectedStudentIds(),
-      selectedStatuses: this.selectedStatuses(),
-    };
-    const ref = this.dialogService.open(MobileFilterDialogComponent, {
-      width: 'var(--dlg-w-md)',
-      showHeader: false,
-      closeOnEscape: true,
-      dismissableMask: true,
-      appendTo: this.overlayContainer ?? 'body',
-      data,
-    });
-    ref?.onClose.subscribe((result?: MobileFilterDialogResult) => {
-      if (result) {
-        // 手機篩選對話框裡的分校也寫回頂欄那一份（只有一個來源）；重查由頂欄的訂閱做。
-        // 日常頁沒有「全部分校」（#1607）：對話框沒給分校就不動頂欄
-        const campusId = result.campusIds[0];
-        if (campusId && campusId !== this.campusCtx.id()) this.campusCtx.select(campusId);
-        this.selectedCourseIds.set(result.courseIds);
-        this.selectedTeacherIds.set(result.teacherIds);
-        this.selectedClassIds.set(result.classIds);
-        this.selectedStudentIds.set(result.studentIds);
-        this.selectedStatuses.set(result.statuses);
-        this.refreshStudentEnrolledClassIds(result.studentIds, () => this.loadSessions());
-      }
     });
   }
 
@@ -1181,15 +1149,6 @@ export class SessionsPage implements OnInit {
     return writeMonth ? format(d, 'M/d') : String(d.getDate());
   }
 
-  /** 手機快速選取面板的標題（A6 `qs__day`：週四 10/1 · 今天） */
-  protected readonly sheetTitle = computed(() => {
-    const mode = this.mode();
-    if (mode === 'results') return '篩選結果';
-    if (mode === 'week') return this.weekLabel();
-    const d = this.day();
-    return `週${WEEKDAY[d.getDay()]} ${format(d, 'M/d')}${this.isToday() ? ' · 今天' : ''}`;
-  });
-
   /** 換週或換分校才問一次（同一週換天不重查） */
   private checkSunday(): void {
     const sunday = format(this.weekDays()[6], 'yyyy-MM-dd');
@@ -1220,7 +1179,7 @@ export class SessionsPage implements OnInit {
     this.toolbarRef()?.nativeElement.scrollIntoView?.({ block: 'start' });
   }
 
-  /** 換日／週、換天都**留著勾**（#1174 G3）：快速選取勾的是跨天的（某老師這週、某班整期），批次列會說有幾堂不在畫面上 */
+  /** 換日／週、換天會離開批次模式（12-05：批次只做眼前清單上的課，見 loadSessions） */
   protected setView(view: 'day' | 'week'): void {
     if (this.mode() === view) return;
     this.viewTransition(() => {
@@ -1317,15 +1276,16 @@ export class SessionsPage implements OnInit {
     return st.length === 0 || st.includes('cancelled');
   });
 
-  // ── 勾課（#1174 G3）：單勾、Shift 範圍勾、快速選取 ────────────────────────────
+  // ── 批次處理（12-05 擁有者：勾課就在眼前的清單上）：批次處理 → 勾 → 要做什麼 → 該動作的表單 ──
   /** 上一次單堂勾的那堂（Shift 範圍勾的起點） */
   private lastPicked: string | null = null;
-  /** 勾到的課怎麼來的（批次列的小字：「逐堂勾選」「林老師這週（今天起）」） */
-  protected readonly pickLabel = signal('');
-  /** 桌機快速選取列開著沒（手機是底部面板） */
+  /** 批次模式：每堂出勾選框（手機也出）、底部列浮出 */
   protected readonly picking = signal(false);
+  /** 「要做什麼」面板 */
   protected readonly sheetOpen = signal(false);
-  /** 畫面上由上而下的順序（甘特是老師列由上而下），Shift 範圍勾用 */
+  protected readonly batchMode = signal<BatchMode | null>(null);
+
+  /** 畫面上由上而下的順序（甘特是老師列由上而下）：全勾與 Shift 範圍勾用 */
   private readonly pickOrder = computed(() => {
     const mode = this.mode();
     if (mode === 'day')
@@ -1336,120 +1296,69 @@ export class SessionsPage implements OnInit {
         : this.resultChapters().flatMap((c) => c.groups);
     return groups.flatMap((g) => g.sessions.map((s) => s.id));
   });
-  /** 快速選取的兩個下拉：老師、班（跟著分校篩選） */
-  protected readonly teacherPickOptions = computed(() =>
-    this.activeTeachers().map((t) => ({ label: t.displayName, value: t.id })),
+  protected readonly batchAllSelected = computed(() => {
+    const ids = this.pickOrder();
+    const selected = this.selectedIds();
+    return ids.length > 0 && ids.every((id) => selected.has(id));
+  });
+  /** 篩選結果模式：篩出來共幾堂（底部列寫「篩選中 M 堂」） */
+  protected readonly batchFilterTotal = computed(() =>
+    this.mode() === 'results' ? this.displayedTotal() : null,
   );
-  protected readonly classPickOptions = computed(() => {
-    const campus = new Set(this.selectedCampusIds());
-    return this.classes()
-      .filter((c) => campus.size === 0 || campus.has(c.campusId))
-      .map((c) => ({ label: c.name, value: c.id }));
-  });
-  /** 勾到的課裡，現在畫面上看得到幾堂 */
-  protected readonly visibleSelectedCount = computed(() => {
-    const ids = this.selectedIds();
-    return this.displayedSessions().filter((s) => ids.has(s.id)).length;
-  });
+  /** 清單沒列完（一次最多 FETCH_LIMIT 堂）：批次只做畫面上的，底部列請他縮短日期 */
+  protected readonly batchListLimit = computed(() =>
+    this.displayedTotal() > this.displayedSessions().length ? FETCH_LIMIT : null,
+  );
 
+  /**
+   * 工具列「批次處理」：進批次模式。日檢視預設全勾；週與篩選結果可能上百堂，預設不勾、底部列有「全勾」
+   *（12-05 計畫席：預覽再擋是最後一道，不是第一道）。批次模式中這顆是「已勾 N 堂」，按了開「要做什麼」
+   */
+  protected startBatch(): void {
+    if (this.picking()) {
+      if (this.selectedIds().size) this.sheetOpen.set(true);
+      return;
+    }
+    this.picking.set(true);
+    this.lastPicked = null;
+    this.selectedIds.set(new Set(this.mode() === 'day' ? this.pickOrder() : []));
+  }
+
+  protected selectAllBatch(): void {
+    this.selectedIds.set(new Set(this.pickOrder()));
+  }
+
+  protected chooseBatchAction(mode: BatchMode): void {
+    this.batchMode.set(mode);
+    this.openBatchForm();
+  }
+
+  /** 收起面板（✕、Esc、點外面）：留在批次模式 */
+  protected onBatchSheetClosed(): void {
+    this.sheetOpen.set(false);
+  }
+
+  protected cancelBatch(): void {
+    this.picking.set(false);
+    this.sheetOpen.set(false);
+    this.batchMode.set(null);
+    this.clearSelection();
+  }
+
+  /** 課表上勾一堂（含 Shift 範圍勾）：不在批次模式就進批次模式，只勾這堂 */
   protected toggleSelect(req: SchedulePickRequest): void {
-    for (const s of this.displayedSessions()) this.known.set(s.id, s);
+    this.picking.set(true);
     const last = req.shiftKey ? this.lastPicked : null;
     this.selectedIds.set(pickRange(this.selectedIds(), this.pickOrder(), last, req.id));
     this.lastPicked = req.id;
-    this.pickLabel.set('逐堂勾選');
-    // A6 toggle()（schedule.js:831）：桌機勾了就進批次模式，「一次勾：」那列跟著出現；手機的在面板裡
-    const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 860px)').matches;
-    if (this.selectedIds().size && !this.picking() && !narrow) this.picking.set(true);
   }
 
-  protected readonly dayIso = computed(() => format(this.day(), 'yyyy-MM-dd'));
-  /** 手機面板列哪些課：跟著目前的檢視（日＝那天、週＝有課的每一天、篩選結果＝依日期分章） */
-  protected readonly sheetChapters = computed(() => {
-    const mode = this.mode();
-    if (mode === 'day') return [{ date: this.dayIso(), groups: this.dayGroups() }];
-    if (mode === 'week')
-      return this.week()
-        .filter((d) => d.groups.length)
-        .map((d) => ({ date: d.date, groups: d.groups }));
-    return this.resultChapters();
-  });
-
-  /** 面板的動作鈕：先收起面板（原生 modal 在 top layer，會蓋住批次對話框）再開 */
-  protected onSheetAct(mode: BatchMode | null): void {
-    this.sheetOpen.set(false);
-    this.openBatchSheet(mode);
-  }
-
-  /** 手機長按一堂：勾起它、打開快速選取面板（A6） */
+  /**
+   * 手機長按一堂＝進批次、只勾那堂（之後 Shift 從那堂起算）；已勾的再長按不取消（長按不是切換）。
+   * 回饋不靠震動：列上出現勾選框、底部列升起（12-04 計畫席）
+   */
   protected onLongPress(id: string): void {
     if (!this.selectedIds().has(id)) this.toggleSelect({ id, shiftKey: false });
-    this.sheetOpen.set(true);
-  }
-
-  private pickAll(sessions: readonly Session[], label: string): void {
-    for (const s of sessions) this.known.set(s.id, s);
-    this.selectedIds.set(new Set(sessions.map((s) => s.id)));
-    this.lastPicked = null;
-    this.pickLabel.set(label);
-  }
-
-  /** 這一整天（`yyyy-MM-dd`；週視圖每欄一顆） */
-  protected pickDay(date: string): void {
-    const name =
-      date === format(this.now(), 'yyyy-MM-dd')
-        ? '今天'
-        : `週${this.weekdayLabel(date)} ${format(parseISO(date), 'M/d')}`;
-    this.pickAll(
-      this.displayedSessions().filter((s) => s.sessionDate === date),
-      `${name}整天`,
-    );
-  }
-
-  /** 某位老師這週的課（今天起、不含停課，A6 `selectTeacher`） */
-  protected pickTeacher(teacherId: string): void {
-    const sunday = this.weekDays()[6];
-    const from = [this.weekDays()[0], startOfDay(this.now())].reduce((a, b) => (a > b ? a : b));
-    const name = this.staff().find((t) => t.id === teacherId)?.displayName ?? '這位老師';
-    if (from > sunday) return this.pickAll([], `${name}這週（今天起）`);
-    this.fetchPicks(
-      {
-        teacherIds: [teacherId],
-        from: format(from, 'yyyy-MM-dd'),
-        to: format(sunday, 'yyyy-MM-dd'),
-      },
-      `${name}這週（今天起）`,
-    );
-  }
-
-  /** 某個班整期的課（今天起、不含停課，A6 `selectClass`） */
-  protected pickClass(classId: string): void {
-    const name = this.classes().find((c) => c.id === classId)?.name ?? '這個班';
-    this.fetchPicks(
-      { classIds: [classId], from: format(this.now(), 'yyyy-MM-dd') },
-      `${name}整期（今天起）`,
-    );
-  }
-
-  private fetchPicks(params: SessionQueryParams, label: string): void {
-    this.sessionsService
-      .list({
-        ...params,
-        // 跟畫面同一個分校篩選：勾到的課要是這一頁看得到的那一間
-        campusIds: this.selectedCampusIds().length > 0 ? this.selectedCampusIds() : undefined,
-        statuses: ['scheduled'],
-        page: 1,
-        pageSize: FETCH_LIMIT,
-      })
-      .subscribe({
-        next: (res) => this.pickAll(res.data, label),
-        error: () =>
-          this.messageService.add({
-            severity: 'error',
-            summary: '沒有勾到課',
-            detail: '可能是連線問題，再試一次',
-          }),
-      });
   }
 
   // ── Detail popup ───────────────────────────────────────────────────────
@@ -1549,18 +1458,6 @@ export class SessionsPage implements OnInit {
     return current === def;
   }
 
-  private isMobileViewport(): boolean {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-
-    if (typeof window.matchMedia === 'function') {
-      return window.matchMedia('(max-width: 768px)').matches;
-    }
-
-    return window.innerWidth <= 768;
-  }
-
   private getEligibleTeachersForSession(session: Session): Staff[] {
     const campusTeachers = this.activeTeachers().filter((t) =>
       t.campusIds.includes(session.campusId),
@@ -1622,6 +1519,8 @@ export class SessionsPage implements OnInit {
   }
 
   protected loadSessions(): void {
+    // 批次只做眼前清單上的課：清單一換（換天、換週、篩選、換分校）就離開批次，不帶著看不見的勾
+    if (this.picking()) this.cancelBatch();
     const mode = this.mode();
     const range =
       mode === 'day'

@@ -884,13 +884,6 @@ export const PAGES = {
         reason: '換週箭頭：收不進「⋯」的入口，保留',
         source: `${rule('R2', ' 例外')}；#1314 comment 6163635319`,
       },
-      // 「一次勾：」那列（#2140 起桌機勾第一堂就出現）：完成鈕照工具列控制項同高、兩個下拉是 A6 下拉元件
-      {
-        status: '多',
-        app: '>landmark:main\\[\\]>control:combobox\\[(某位老師這週的課|某個班整期的課)\\]$',
-        reason: SELECT_FIELD,
-        source: SELECT_FIELD_SOURCE,
-      },
     ],
   },
   billing: {

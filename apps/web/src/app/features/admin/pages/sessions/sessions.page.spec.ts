@@ -370,32 +370,25 @@ describe('SessionsPage', () => {
     expect((component as unknown as { mode: () => string }).mode()).toBe('day');
   });
 
-  it('換天：只查那一天；勾選留著（#1174 G3：快速選取勾的是跨天的）', () => {
-    const c = component as unknown as {
-      setDay: (d: Date) => void;
-      selectedIds: { set: (v: Set<string>) => void; (): Set<string> };
-    };
-    c.selectedIds.set(new Set(['s1']));
+  // 換天會離開批次模式（12-05），見「批次處理」那組
+  it('換天：只查那一天', () => {
+    const c = component as unknown as { setDay: (d: Date) => void };
     c.setDay(new Date(2026, 9, 6));
-    expect(c.selectedIds().size).toBe(1);
     expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ from: '2026-10-06', to: '2026-10-06' }),
     );
   });
 
-  it('週視圖：查週一到週日、勾選留著；上下週留在週視圖；點一天切回那天的日視圖', () => {
+  it('週視圖：查週一到週日；上下週留在週視圖；點一天切回那天的日視圖', () => {
     const c = component as unknown as {
       setDay: (d: Date) => void;
       setView: (v: 'day' | 'week') => void;
       shiftWeek: (n: number) => void;
       mode: () => string;
-      selectedIds: { set: (v: Set<string>) => void; (): Set<string> };
     };
     c.setDay(new Date(2026, 9, 7)); // 週三
-    c.selectedIds.set(new Set(['s1']));
     c.setView('week');
     expect(c.mode()).toBe('week');
-    expect(c.selectedIds().size).toBe(1);
     expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ from: '2026-10-05', to: '2026-10-11' }),
     );
@@ -454,16 +447,7 @@ describe('SessionsPage', () => {
     expect(c.contentMotion()).toBe(before);
   });
 
-  it('手機勾選課堂面板：標題「勾選課堂」，頂上說可以長按一堂（#2621 C-26）', () => {
-    fixture.detectChanges();
-    const root = fixture.nativeElement as HTMLElement;
-    expect(root.querySelector('#quick-sheet-title')?.textContent?.trim()).toBe('勾選課堂');
-    expect(root.querySelector('[data-testid="long-press-hint"]')?.textContent?.trim()).toBe(
-      '也可以在課表上長按一堂',
-    );
-  });
-
-  describe('勾選課堂（#1174 G3，原「快速選取」）', () => {
+  describe('批次處理（12-05 擁有者：勾課就在眼前的清單上）', () => {
     const ses = (id: string, over: Partial<Session> = {}) =>
       ({
         id,
@@ -471,7 +455,7 @@ describe('SessionsPage', () => {
         className: '數學A',
         courseId: 'co',
         campusId: 'ca',
-        sessionDate: '2026-10-07',
+        sessionDate: '2026-04-15',
         startTime: '17:00',
         endTime: '18:00',
         teacherId: 't1',
@@ -482,93 +466,257 @@ describe('SessionsPage', () => {
         ...over,
       }) as Session;
     type C = {
-      setDay: (d: Date) => void;
+      picking: () => boolean;
+      sheetOpen: () => boolean;
+      mode: { set: (v: 'day' | 'week' | 'results') => void };
       selectedIds: () => Set<string>;
-      selectedSessions: () => Session[];
-      hasCancelledSelection: () => boolean;
-      visibleSelectedCount: () => number;
-      pickLabel: () => string;
-      pickTeacher: (id: string) => void;
-      pickClass: (id: string) => void;
-      pickDay: (d: string) => void;
-      toggleSelect: (r: { id: string; shiftKey: boolean }) => void;
       sessions: { set: (v: Session[]) => void };
-      now: { set: (v: Date) => void };
+      totalSessions: { set: (v: number) => void };
+      startBatch: () => void;
+      selectAllBatch: () => void;
+      chooseBatchAction: (m: string) => void;
+      toggleSelect: (r: { id: string; shiftKey: boolean }) => void;
+      onLongPress: (id: string) => void;
+      onBatchSheetClosed: () => void;
+      cancelBatch: () => void;
+      step: (dir: 1 | -1) => void;
+      dialogService: { open: (...args: unknown[]) => unknown };
+      messageService: { add: (...args: unknown[]) => void };
     };
+    const c = () => component as unknown as C;
+    const el = () => fixture.nativeElement as HTMLElement;
+    const flush = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const bar = () => el().querySelector('[data-testid="batch-bar"]');
+    const barText = () => bar()?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    const barButtons = () => [...(bar()?.querySelectorAll('button') ?? [])];
+    const barButton = (label: string) => barButtons().find((b) => b.textContent!.trim() === label);
+    const three = () => [
+      ses('a', { startTime: '09:00', endTime: '10:00' }),
+      ses('b', { startTime: '10:00', endTime: '11:00' }),
+      ses('c', { startTime: '13:00', endTime: '14:00' }),
+    ];
 
-    it('某位老師這週：查今天起到週日、只要正常的課，勾到的不在畫面上也算數', () => {
-      const c = component as unknown as C;
-      c.setDay(new Date(2026, 9, 7)); // 週三
-      c.now.set(new Date(2026, 9, 7, 9));
-      sessionsServiceMock.list.mockReturnValueOnce(
-        of(
-          makeListResponse([
-            ses('x1', { sessionDate: '2026-10-09' }),
-            ses('x2', { sessionDate: '2026-10-10' }),
-          ]),
-        ),
-      );
-      c.pickTeacher('t1');
-      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          teacherIds: ['t1'],
-          from: '2026-10-07',
-          to: '2026-10-11',
-          statuses: ['scheduled'],
-        }),
-      );
-      expect([...c.selectedIds()]).toEqual(['x1', 'x2']);
-      // 畫面上（那一天）一堂都沒有，但批次對話框要的資料還在
-      expect(c.visibleSelectedCount()).toBe(0);
-      expect(c.selectedSessions().map((s) => s.id)).toEqual(['x1', 'x2']);
-      expect(c.pickLabel()).toContain('這週（今天起）');
+    // jsdom 沒有 <dialog> 的 modal 行為：只補開關狀態與 close 事件（要做什麼面板是原生 dialog）
+    const proto = HTMLDialogElement.prototype;
+    const original = { showModal: proto.showModal, close: proto.close };
+    beforeEach(async () => {
+      proto.showModal = function (this: HTMLDialogElement) {
+        this.open = true;
+      };
+      proto.close = function (this: HTMLDialogElement) {
+        if (!this.open) return;
+        this.open = false;
+        this.dispatchEvent(new Event('close'));
+      };
+      await flush();
+      sessionsServiceMock.list.mockClear();
+    });
+    afterEach(() => Object.assign(proto, original));
+
+    it('日檢視按「批次處理」：眼前每堂都勾起、底部列浮出（沒有全勾），不另外查課、不開面板', async () => {
+      c().sessions.set(three());
+      await flush();
+      const btn = el().querySelector<HTMLButtonElement>('[data-testid="toolbar-batch"]')!;
+      expect(btn.textContent!.trim()).toBe('批次處理');
+      btn.click();
+      await flush();
+      expect(c().picking()).toBe(true);
+      expect(c().sheetOpen()).toBe(false);
+      expect([...c().selectedIds()].sort()).toEqual(['a', 'b', 'c']);
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+      expect(btn.textContent!.trim()).toBe('已勾 3 堂');
+      expect(barText()).toContain('已勾 3 堂');
+      expect(barButtons().map((b) => b.textContent!.trim())).toEqual(['取消', '要做什麼']);
     });
 
-    it('某個班整期：今天起、沒有結束日', () => {
-      const c = component as unknown as C;
-      c.now.set(new Date(2026, 9, 7, 9));
-      c.pickClass('c9');
-      const last = (sessionsServiceMock.list.mock.lastCall as unknown[])[0] as Record<
-        string,
-        unknown
-      >;
-      expect(last).toMatchObject({ classIds: ['c9'], from: '2026-10-07', statuses: ['scheduled'] });
-      expect(last['to']).toBeUndefined();
+    it('週檢視：預設不勾，底部列有「全勾」；按了全勾就全部勾起、那顆不能再按', async () => {
+      c().mode.set('week');
+      c().sessions.set(three());
+      await flush();
+      c().startBatch();
+      await flush();
+      expect(c().selectedIds().size).toBe(0);
+      expect(barButtons().map((b) => b.textContent!.trim())).toEqual(['取消', '全勾', '要做什麼']);
+      expect(barButton('要做什麼')!.disabled).toBe(true);
+      barButton('全勾')!.click();
+      await flush();
+      expect([...c().selectedIds()].sort()).toEqual(['a', 'b', 'c']);
+      expect(barButton('全勾')!.disabled).toBe(true);
+      expect(barButton('要做什麼')!.disabled).toBe(false);
     });
 
-    it('這一整天勾畫面上那天的全部（含停課，才能批次恢復）；Shift 勾從上一堂勾到這一堂', () => {
-      const c = component as unknown as C;
-      c.sessions.set([
+    it('篩選結果：預設不勾、有全勾；底部列寫「篩選中 M 堂」，清單沒列完時請他縮短日期', async () => {
+      c().mode.set('results');
+      c().sessions.set(three());
+      c().totalSessions.set(3);
+      await flush();
+      c().startBatch();
+      await flush();
+      expect(c().selectedIds().size).toBe(0);
+      expect(barText()).toContain('已勾 0 堂 · 篩選中 3 堂');
+      expect(barText()).not.toContain('縮短日期');
+      c().totalSessions.set(820);
+      await flush();
+      expect(barText()).toContain('篩選中 820 堂');
+      expect(barText()).toContain('只列前 500 堂，縮短日期再做');
+    });
+
+    it('批次中按工具列那顆：已勾 0 堂不開「要做什麼」，勾了才開', async () => {
+      c().mode.set('week');
+      c().sessions.set(three());
+      await flush();
+      const btn = el().querySelector<HTMLButtonElement>('[data-testid="toolbar-batch"]')!;
+      btn.click();
+      await flush();
+      expect(c().picking()).toBe(true);
+      expect(c().selectedIds().size).toBe(0);
+      btn.click();
+      await flush();
+      expect(btn.textContent!.trim()).toBe('已勾 0 堂');
+      expect(c().sheetOpen()).toBe(false);
+      c().toggleSelect({ id: 'b', shiftKey: false });
+      await flush();
+      btn.click();
+      await flush();
+      expect(c().sheetOpen()).toBe(true);
+    });
+
+    it('〔要做什麼〕開面板只選動作；選「停課」→ 開表單，帶勾著的這幾堂', async () => {
+      c().sessions.set(three());
+      await flush();
+      c().startBatch();
+      c().toggleSelect({ id: 'b', shiftKey: false });
+      await flush();
+      barButton('要做什麼')!.click();
+      await flush();
+      expect(c().sheetOpen()).toBe(true);
+      expect(bar()).toBeNull();
+      const open = vi.spyOn(c().dialogService, 'open').mockReturnValue({ onClose: of(undefined) });
+      c().chooseBatchAction('cancel');
+      expect(c().sheetOpen()).toBe(false);
+      const data = (
+        open.mock.lastCall![1] as {
+          data: { sessionIds: string[]; sessions: Session[]; mode: string };
+        }
+      ).data;
+      expect(data.mode).toBe('cancel');
+      expect([...data.sessionIds].sort()).toEqual(['a', 'c']);
+      expect(data.sessions.map((s) => s.id).sort()).toEqual(['a', 'c']);
+    });
+
+    it('表單「上一步」回到要做什麼；送出成功離開批次模式、toast 寫略過原因', async () => {
+      c().sessions.set(three());
+      await flush();
+      c().startBatch();
+      const open = vi.spyOn(c().dialogService, 'open');
+      open.mockReturnValueOnce({ onClose: of({ action: 'back' }) });
+      c().chooseBatchAction('cancel');
+      expect(c().sheetOpen()).toBe(true);
+      expect(c().picking()).toBe(true);
+
+      const add = vi.spyOn(c().messageService, 'add');
+      open.mockReturnValueOnce({
+        onClose: of({ action: 'applied', mode: 'cancel', updated: 3, skipped: 2 }),
+      });
+      c().chooseBatchAction('cancel');
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: '已停課 3 堂，略過 2 堂（已停課的課堂無法重複操作）' }),
+      );
+      expect(c().picking()).toBe(false);
+      expect(c().selectedIds().size).toBe(0);
+    });
+
+    it('收起面板留在批次模式；面板不再有條件或清單（不另外查課）', async () => {
+      c().sessions.set(three());
+      await flush();
+      c().startBatch();
+      await flush();
+      barButton('要做什麼')!.click();
+      await flush();
+      const sheet = el().querySelector('app-schedule-batch-sheet')!;
+      expect(sheet.querySelector('[data-field]')).toBeNull();
+      expect(sheet.querySelector('input[type="checkbox"]')).toBeNull();
+      c().onBatchSheetClosed();
+      await flush();
+      expect(c().picking()).toBe(true);
+      expect(bar()).not.toBeNull();
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+    });
+
+    it('不在批次模式點一堂的勾選框：進批次、只勾那一堂', () => {
+      c().sessions.set(three());
+      c().toggleSelect({ id: 'b', shiftKey: false });
+      expect(c().picking()).toBe(true);
+      expect([...c().selectedIds()]).toEqual(['b']);
+    });
+
+    it('Shift 勾仍然把中間的一起勾起來', () => {
+      c().sessions.set([
         ses('a', { startTime: '09:00', endTime: '10:00', teacherId: 't1' }),
-        ses('b', { startTime: '10:00', endTime: '11:00', teacherId: 't1', status: 'cancelled' }),
+        ses('b', { startTime: '10:00', endTime: '11:00', teacherId: 't1' }),
         ses('c', { startTime: '09:00', endTime: '10:00', teacherId: 't2', teacherName: '王' }),
-        ses('z', { sessionDate: '2026-10-08' }),
       ]);
-      c.pickDay('2026-10-07');
-      expect([...c.selectedIds()].sort()).toEqual(['a', 'b', 'c']);
-      expect(c.hasCancelledSelection()).toBe(true);
-
-      // 日視圖手上只有那一天的課（上面那筆別天的只是用來驗「這一整天」不會勾到它）
-      c.sessions.set(c.selectedSessions());
-      (component as unknown as { clearSelection: () => void }).clearSelection();
-      c.toggleSelect({ id: 'a', shiftKey: false });
-      c.toggleSelect({ id: 'c', shiftKey: true });
+      c().toggleSelect({ id: 'a', shiftKey: false });
+      c().toggleSelect({ id: 'c', shiftKey: true });
       // 甘特順序：林老師那列（a, b）在上、王老師（c）在下 —— 中間的 b 一起勾
-      expect([...c.selectedIds()].sort()).toEqual(['a', 'b', 'c']);
+      expect([...c().selectedIds()].sort()).toEqual(['a', 'b', 'c']);
     });
 
-    // A6 schedule.js toggle()：桌機勾第一堂就進批次模式，「一次勾：」那列跟著出現；手機不進（在面板裡）
-    it.each([
-      [false, true],
-      [true, false],
-    ])('桌機勾一堂就進批次模式（手機=%s → picking=%s）', (narrow, expected) => {
-      vi.stubGlobal('matchMedia', (q: string) => ({ matches: narrow && q.includes('860') }));
-      const c = component as unknown as C & { picking: () => boolean };
-      c.sessions.set([ses('a')]);
-      expect(c.picking()).toBe(false);
-      c.toggleSelect({ id: 'a', shiftKey: false });
-      expect(c.picking()).toBe(expected);
-      vi.unstubAllGlobals();
+    // 12-04 計畫席：長按是新手勢，回饋不能只靠震動
+    it('手機長按一堂：進批次、只勾那堂（不開面板），列上出現勾選框、底部列升起', async () => {
+      c().sessions.set(three());
+      await flush();
+      const mobileLabels = () =>
+        Array.from(
+          el().querySelectorAll('.wide\\:hidden app-schedule-list input[type="checkbox"]'),
+        ).map((i) => i.closest('label')!);
+      expect(mobileLabels().every((l) => l.classList.contains('hidden'))).toBe(true);
+      expect(bar()).toBeNull();
+
+      c().onLongPress('b');
+      await flush();
+      expect(c().picking()).toBe(true);
+      expect(c().sheetOpen()).toBe(false);
+      expect([...c().selectedIds()]).toEqual(['b']);
+      expect(mobileLabels().length).toBeGreaterThan(0);
+      expect(mobileLabels().every((l) => !l.classList.contains('hidden'))).toBe(true);
+      expect(barText()).toContain('已勾 1 堂');
+      expect(barText()).toContain('要做什麼');
+    });
+
+    it('長按已勾的那堂：仍勾著（長按＝進批次，不是切換）', async () => {
+      c().sessions.set(three());
+      c().onLongPress('a');
+      c().onLongPress('a');
+      await flush();
+      expect([...c().selectedIds()]).toEqual(['a']);
+      expect(c().picking()).toBe(true);
+    });
+
+    it('清單一換（換天）就離開批次：不帶著看不見的勾', async () => {
+      c().sessions.set(three());
+      await flush();
+      c().startBatch();
+      expect(c().selectedIds().size).toBe(3);
+      c().step(1);
+      await flush();
+      expect(c().picking()).toBe(false);
+      expect(c().selectedIds().size).toBe(0);
+    });
+
+    it('取消：勾選清空、離開批次模式、底部列收掉', async () => {
+      c().sessions.set(three());
+      c().toggleSelect({ id: 'a', shiftKey: false });
+      await flush();
+      c().cancelBatch();
+      await flush();
+      expect(c().picking()).toBe(false);
+      expect(c().selectedIds().size).toBe(0);
+      expect(bar()).toBeNull();
     });
   });
 
@@ -603,31 +751,6 @@ describe('SessionsPage', () => {
       expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ campusIds: ['campus-b'], courseIds: ['math-b'] }),
       );
-    });
-
-    it('手機篩選沒帶分校回來：不把頂欄寫回全部分校（#1607）', async () => {
-      const ctx = TestBed.inject(CampusContextService);
-      ctx.select('campus-b');
-      vi.spyOn(
-        (component as unknown as { dialogService: { open: (...args: unknown[]) => unknown } })
-          .dialogService,
-        'open',
-      ).mockReturnValue({
-        onClose: of({
-          campusIds: [],
-          courseIds: [],
-          teacherIds: [],
-          classIds: [],
-          studentIds: [],
-          statuses: [],
-        }),
-      });
-
-      (component as unknown as { openMobileFiltersDialog: () => void }).openMobileFiltersDialog();
-      await fixture.whenStable();
-
-      expect(ctx.id()).toBe('campus-b');
-      expect(localStorage.getItem('clessia.campusContext')).toBe('campus-b');
     });
   });
 
@@ -824,6 +947,8 @@ describe('SessionsPage', () => {
           teacherIds: ['teacher-1'],
           studentIds: ['student-1'],
           statuses: ['completed'],
+          from: null,
+          to: null,
         }),
       });
     enrollmentsServiceMock.list.mockReturnValueOnce(
@@ -850,12 +975,11 @@ describe('SessionsPage', () => {
     expect(dialogOpenSpy).toHaveBeenCalledWith(
       SessionAdvancedFiltersDialogComponent,
       expect.objectContaining({
-        header: '進階篩選',
         closable: true,
+        // 分校跟頂欄走（不在對話框裡改，#1607）
         data: expect.objectContaining({
-          mode: 'sessions',
-          selectedCampusIds: ['campus-1'],
-          selectedStudentIds: [],
+          campusIds: ['campus-1'],
+          value: expect.objectContaining({ studentIds: [], teacherIds: [] }),
         }),
       }),
     );
@@ -880,6 +1004,45 @@ describe('SessionsPage', () => {
     expect(sessionsServiceMock.list).not.toHaveBeenCalledWith(
       expect.objectContaining({ statuses: ['cancelled'] }),
     );
+  });
+
+  // 12-05 擁有者：篩選對話框最上面的日期區間 —— 選了看跨日的篩選結果，清掉回原本的日／週
+  it('篩選選了日期區間：進篩選結果、查那段日期；再開篩選帶著區間，清掉就回週檢視', async () => {
+    const c = component as unknown as {
+      mode: (() => string) & { set: (v: 'day' | 'week' | 'results') => void };
+      setView: (v: 'day' | 'week') => void;
+      openAdvancedFiltersDialog: () => void;
+      dialogService: { open: (...args: unknown[]) => unknown };
+    };
+    const base = { courseIds: [], classIds: [], teacherIds: [], studentIds: [], statuses: [] };
+    c.setView('week');
+    // 日／週不帶區間
+    const open = vi.spyOn(c.dialogService, 'open').mockReturnValueOnce({
+      onClose: of({ ...base, from: '2026-12-01', to: '2026-12-31' }),
+    });
+    c.openAdvancedFiltersDialog();
+    expect(open).toHaveBeenLastCalledWith(
+      SessionAdvancedFiltersDialogComponent,
+      expect.objectContaining({
+        data: expect.objectContaining({ value: expect.objectContaining({ from: null, to: null }) }),
+      }),
+    );
+    expect(c.mode()).toBe('results');
+    expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ from: '2026-12-01', to: '2026-12-31' }),
+    );
+
+    open.mockReturnValueOnce({ onClose: of({ ...base, from: null, to: null }) });
+    c.openAdvancedFiltersDialog();
+    expect(open).toHaveBeenLastCalledWith(
+      SessionAdvancedFiltersDialogComponent,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          value: expect.objectContaining({ from: '2026-12-01', to: '2026-12-31' }),
+        }),
+      }),
+    );
+    expect(c.mode()).toBe('week');
   });
 
   it('treats empty status selection as all statuses', () => {
@@ -1605,69 +1768,6 @@ describe('SessionsPage', () => {
     expect(labels).not.toContain('查看請假名單');
   });
 
-  it('openBatchSheet should show skip reason in toast when sessions are skipped', async () => {
-    const mockResult = {
-      action: 'applied' as const,
-      mode: 'cancel' as const,
-      updated: 3,
-      skipped: 2,
-    };
-
-    const dialogOpenSpy = vi
-      .spyOn(
-        (component as unknown as { dialogService: { open: (...args: unknown[]) => unknown } })
-          .dialogService,
-        'open',
-      )
-      .mockReturnValue({ onClose: of(mockResult) });
-
-    const messageAddSpy = vi.spyOn(
-      (component as unknown as { messageService: { add: (...args: unknown[]) => void } })
-        .messageService,
-      'add',
-    );
-
-    (component as unknown as { openBatchSheet: () => void }).openBatchSheet();
-    await fixture.whenStable();
-
-    expect(dialogOpenSpy).toHaveBeenCalledTimes(1);
-    expect(messageAddSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        detail: expect.stringContaining('已停課的課堂無法重複操作'),
-      }),
-    );
-  });
-
-  it('openBatchSheet should not show skip reason when no sessions are skipped', async () => {
-    const mockResult = {
-      action: 'applied' as const,
-      mode: 'cancel' as const,
-      updated: 5,
-      skipped: 0,
-    };
-
-    vi.spyOn(
-      (component as unknown as { dialogService: { open: (...args: unknown[]) => unknown } })
-        .dialogService,
-      'open',
-    ).mockReturnValue({ onClose: of(mockResult) });
-
-    const messageAddSpy = vi.spyOn(
-      (component as unknown as { messageService: { add: (...args: unknown[]) => void } })
-        .messageService,
-      'add',
-    );
-
-    (component as unknown as { openBatchSheet: () => void }).openBatchSheet();
-    await fixture.whenStable();
-
-    expect(messageAddSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        detail: '已停課 5 堂',
-      }),
-    );
-  });
-
   it('monthUnassignedCount should reflect value set from API', () => {
     (
       component as unknown as { monthUnassignedCount: { set: (v: number) => void } }
@@ -2043,8 +2143,16 @@ describe('SessionsPage', () => {
       fixture.detectChanges();
       expect(badge()).toBeNull();
       expect(trigger().getAttribute('aria-label')).toBe('更多');
-      expect(labels()).toEqual(['勾選課堂', '進階篩選', '隱藏停課']);
-      // #2006：操作紀錄搬到工具列的時鐘圖示鈕（全站統一），不在「⋯」裡
+      // 12-04：篩選與批次都在工具列；手機工具列放不下操作紀錄，收進 ⋯（只在手機）
+      expect(labels()).toEqual(['操作紀錄', '隱藏停課']);
+      const log = c().moreMenuItems()[0] as { styleClass?: string };
+      expect(log.styleClass).toBe('wide:hidden');
+      expect(
+        (fixture.nativeElement as HTMLElement)
+          .querySelector('app-audit-log-button')!
+          .classList.contains('max-wide:hidden'),
+      ).toBe(true);
+      // #2006：桌機的操作紀錄是工具列的時鐘圖示鈕（全站統一）
       const open = vi.spyOn(
         c() as unknown as { openOperationsLog: () => void },
         'openOperationsLog',
@@ -2103,7 +2211,9 @@ describe('SessionsPage', () => {
     // R5-3：數字只算已經上完的（API 那頭同一支判準），點進去的清單也要同一個條件 ——
     // 不然「今日未點名 2 堂」點進去冒出還沒上的課
     it('今日未點名篩選：送出沒點名＋只看已經上完的課（endedOnly）', () => {
-      (component as unknown as { onFilterPendingAttendance: () => void }).onFilterPendingAttendance();
+      (
+        component as unknown as { onFilterPendingAttendance: () => void }
+      ).onFilterPendingAttendance();
       expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
         expect.objectContaining({ attendanceTaken: false, endedOnly: true }),
       );
@@ -2229,60 +2339,11 @@ describe('SessionsPage', () => {
       }
     });
 
-    // 高度：使用者 10-15 要求跟旁邊等高（偏離 A6 的 30）；10-23 再裁定全站工具列同高 → tbar-control（#1903）
-    it('勾選課堂（#2621 C-26 原「快速選取」）：純文字（A6 沒畫圖示）、桌機跟旁邊的 ⋯／本週等高（tbar-control）；開了之後變「完成」', () => {
-      const desktop = Array.from(el().querySelectorAll('button[aria-pressed]')).find((b) =>
-        b.classList.contains('wide:inline-flex'),
-      ) as HTMLElement;
-      expect(desktop.textContent?.trim()).toBe('勾選課堂');
-      expect(desktop.classList.contains('tbar-control')).toBe(true);
-      expect(desktop.className).not.toContain('wide:h-[30px]');
-      expect(desktop.querySelector('i')).toBeNull();
-      expect(desktop.classList.contains('border-zinc-300')).toBe(true); // A6 桌機淺框
-      expect(desktop.classList.contains('bg-transparent')).toBe(true);
-      (component as unknown as { picking: { set: (v: boolean) => void } }).picking.set(true);
-      fixture.detectChanges();
-      expect(desktop.textContent?.trim()).toBe('完成');
-      expect(desktop.getAttribute('aria-pressed')).toBe('true');
-      // #1620：A6「完成」＝近黑實心＋勾
-      expect(desktop.classList.contains('aria-pressed:bg-zinc-900')).toBe(true);
-      expect(desktop.classList.contains('aria-pressed:text-white')).toBe(true);
-      expect(desktop.querySelector('svg')).not.toBeNull();
-    });
-
-    it('#2651 手機沒勾課時「勾選課堂」在 ⋯ 第一項（只在手機），點了開面板；工具列沒有那顆', () => {
-      const c = component as unknown as {
-        moreMenuItems: () => { label?: string; styleClass?: string; command?: () => void }[];
-        sheetOpen: () => boolean;
-      };
-      expect(el().querySelector('[data-testid="mobile-pick"]')).toBeNull();
-      const first = c.moreMenuItems()[0];
-      expect(first.label).toBe('勾選課堂');
-      expect(first.styleClass).toBe('wide:hidden');
-      first.command!();
-      expect(c.sheetOpen()).toBe(true);
-    });
-
-    it('手機勾了課才出現「已勾 N 堂」：自然寬度、白底、淡框、tbar-control 高、沒圖示；所在列靠右', () => {
-      (component as unknown as { selectedIds: { set: (v: Set<string>) => void } }).selectedIds.set(
-        new Set(['s1', 's2']),
-      );
-      fixture.detectChanges();
-      const mobile = el().querySelector('[data-testid="mobile-pick"]') as HTMLElement;
-      expect(mobile.textContent!.trim()).toBe('已勾 2 堂');
-      expect(mobile.classList.contains('flex-1')).toBe(false);
-      expect(mobile.classList.contains('bg-white')).toBe(true);
-      // #2651：批次是低頻動作，降成跟其他工具鈕同級的淡框（A6 手機是近黑框，R5）
-      expect(mobile.classList.contains('border-zinc-300')).toBe(true);
-      expect(mobile.classList.contains('border-zinc-900')).toBe(false);
-      expect(mobile.classList.contains('tbar-control')).toBe(true);
-      expect(mobile.querySelector('i')).toBeNull();
-      expect(mobile.parentElement!.classList.contains('max-wide:ml-auto')).toBe(true);
-    });
-
-    it('#2651 手機帶字「篩選」鈕：沒條件只寫篩選、有條件帶數字，點了開進階篩選', () => {
-      const btn = () => el().querySelector('[data-testid="mobile-filter"]') as HTMLButtonElement;
-      expect(btn().classList.contains('wide:hidden')).toBe(true);
+    // 12-04 擁有者：篩選只留工具列這一個入口、桌機手機同一顆；批次處理在它旁邊
+    it('工具列「篩選」桌機手機都在（tbar-control 等高）：沒條件寫篩選、有條件帶數字，點了開篩選', () => {
+      const btn = () => el().querySelector('[data-testid="toolbar-filter"]') as HTMLButtonElement;
+      expect(btn().className).not.toContain('wide:hidden');
+      expect(btn().classList.contains('tbar-control')).toBe(true);
       expect(btn().textContent!.trim()).toBe('篩選');
       const open = vi
         .spyOn(
@@ -2300,6 +2361,32 @@ describe('SessionsPage', () => {
       ).selectedClassIds.set(['c1']);
       fixture.detectChanges();
       expect(btn().textContent!.replace(/\s+/g, '')).toBe('篩選·2');
+    });
+
+    it('整頁只有一個篩選入口：⋯ 沒有、篩選列沒有「進階篩選」', () => {
+      const c = component as unknown as {
+        moreMenuItems: () => { label?: string }[];
+        mode: { set: (v: string) => void };
+        selectedTeacherIds: { set: (v: string[]) => void };
+      };
+      c.selectedTeacherIds.set(['t1']);
+      c.mode.set('results');
+      fixture.detectChanges();
+      expect(c.moreMenuItems().map((i) => i.label)).not.toContain('進階篩選');
+      expect(el().textContent).not.toContain('進階篩選');
+      expect(el().querySelectorAll('[data-testid="toolbar-filter"]')).toHaveLength(1);
+    });
+
+    it('工具列「批次處理」：桌機手機同一顆、tbar-control 等高；⋯ 裡沒有「勾選課堂」', () => {
+      const btn = el().querySelector('[data-testid="toolbar-batch"]') as HTMLButtonElement;
+      expect(btn.textContent!.trim()).toBe('批次處理');
+      expect(btn.className).not.toContain('wide:hidden');
+      expect(btn.classList.contains('tbar-control')).toBe(true);
+      const items = (
+        component as unknown as { moreMenuItems: () => { label?: string }[] }
+      ).moreMenuItems();
+      expect(items.map((i) => i.label)).not.toContain('勾選課堂');
+      expect(el().textContent).not.toContain('一次勾');
     });
 
     it('#2651 ‹ › 跟著檢視走：日檢視 › 加一天、週檢視 › 加七天（aria-label 跟著換）', () => {
@@ -2388,7 +2475,7 @@ describe('SessionsPage', () => {
       expect(c().headline()).toContain('2 堂課');
     });
 
-    it('快速選取開著：週檢視與篩選結果（依日期分章）的列都有勾選框', async () => {
+    it('批次模式：週檢視與篩選結果（依日期分章）的列都有勾選框，手機也出現', async () => {
       await openWeek([mon], false);
       c().picking.set(true);
       fixture.detectChanges();
@@ -2397,12 +2484,13 @@ describe('SessionsPage', () => {
           i.closest('label')!,
         );
       expect(pickCells().length).toBeGreaterThan(0);
-      expect(pickCells().every((l) => l.classList.contains('wide:grid'))).toBe(true);
+      expect(pickCells().every((l) => l.classList.contains('grid'))).toBe(true);
+      expect(pickCells().some((l) => l.classList.contains('hidden'))).toBe(false);
 
       c().mode.set('results');
       fixture.detectChanges();
       expect(pickCells().length).toBeGreaterThan(0);
-      expect(pickCells().every((l) => l.classList.contains('wide:grid'))).toBe(true);
+      expect(pickCells().every((l) => l.classList.contains('grid'))).toBe(true);
     });
   });
 
@@ -2524,14 +2612,6 @@ describe('SessionsPage', () => {
       (tabs()[0] as HTMLElement).click();
       fixture.detectChanges();
       expect(spy).toHaveBeenCalled();
-    });
-
-    it('手機面板標題帶日期：週三 4/15 · 今天（A6 qs__day）', () => {
-      const title = (component as unknown as { sheetTitle: () => string }).sheetTitle;
-      expect(title()).toBe('週三 4/15 · 今天');
-      (tabs()[0] as HTMLElement).click();
-      fixture.detectChanges();
-      expect(title()).toBe('週一 4/13');
     });
   });
 

@@ -4,12 +4,11 @@
  * 這組東西原本有兩份：`features/admin/pages/sessions/components/session-filters`
  * 與 `shared/components/session-advanced-filters-dialog` 各自宣告了一份
  * `SESSION_STATUS_OPTIONS` 與 `DEFAULT_STATUSES`，而「這組狀態算不算一個條件」
- * 的判斷更是有**三份實作、兩種寫法**：
+ * 的判斷更是有**三份實作、兩種寫法**（第二份在 12-04 隨 `mobile-filter-dialog` 一起刪了）：
  *
  * | 位置 | 舊寫法 | |
  * | --- | --- | --- |
  * | `sessions.page.ts` | 排序後 join 比內容 | ✅ |
- * | `mobile-filter-dialog` | 逐字相同的第二份 | ✅ |
  * | `session-advanced-filters-dialog` | `length !== DEFAULT_STATUSES.length` | ❌ |
  *
  * 第三份只比長度，於是「正常 + 已停課」（長度同樣是 2）也被算成 0 個條件。

@@ -23,11 +23,9 @@ export class SessionFiltersComponent {
   readonly showDateRange = input(true);
   readonly listDateRange = input<Date[]>([]);
 
-  readonly activeFilterCount = input(0);
   readonly hasActiveFilters = input(false);
 
   readonly listDateRangeChange = output<Date[]>();
-  readonly openAdvancedFilters = output<void>();
   readonly clearFilters = output<void>();
 
   protected onListDateRangeChange(range: Date[]): void {

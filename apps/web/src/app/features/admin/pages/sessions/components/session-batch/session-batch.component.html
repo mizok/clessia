@@ -1,91 +1,61 @@
 <!--
-  A6 批次動作列（#991，schedule.css `.bar`）：勾了課才浮出來、固定在畫面底。
-  桌機是墨色浮條（暫時出現的操作才用黑，A5）；手機是深一階的灰面＋頂端 2px 近黑線（10/02 手機黑色減量）。
-  動作直接攤開（#1174 G1，A6 bar()）：一律描邊，各自開原本的批次 dialog（先預覽再套用）。
-  #2651 N-4：「停課」不再是唯一的橘色主鈕——它最重、會通知所有家長，不該是視覺預設；
-  排最後、前面一條分隔線、硃紅描邊（DESIGN.md：橘不表示警示，危險動作用硃紅）。
-  「改到別天」（batch-reschedule）「批次代課」（batch-substitute）是 #1314 S7 接上的。
-  手機不出這條（#1174 G3）：數字與動作都在「快速選取」底部面板裡（A6 第四次修正）。
+  批次處理的底部固定列（12-04 擁有者）：桌機是墨色浮條（暫時出現的操作才用黑，A5）；
+  手機是深一階的灰面＋頂端 2px 近黑線。手機長按一堂進批次時，這條升起就是「進了批次模式」的回饋。
 -->
-@if (selectedCount() > 0) {
+@if (active()) {
   <div
     data-toast-dock
-    class="fixed inset-x-0 bottom-0 z-20 max-wide:hidden border-t-2 border-zinc-900 bg-zinc-200 wide:pointer-events-none wide:bottom-6 wide:border-t-0 wide:bg-transparent"
+    data-testid="batch-bar"
+    class="fixed transition-transform duration-(--motion-sheet-enter) starting:translate-y-full motion-reduce:transition-none inset-x-0 bottom-0 z-20 border-t-2 border-zinc-900 bg-zinc-200 pb-[env(safe-area-inset-bottom,0px)] wide:pointer-events-none wide:bottom-6 wide:border-t-0 wide:bg-transparent wide:pb-0"
   >
     <div class="page-wrap">
       <div
-        class="flex flex-wrap items-center gap-x-5 gap-y-2 py-3 wide:pointer-events-auto wide:rounded-lg wide:bg-zinc-900 wide:px-5 wide:shadow-[0_12px_32px_-8px_rgb(26_22_20/40%)]"
+        class="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 wide:pointer-events-auto wide:rounded-lg wide:bg-zinc-900 wide:px-5 wide:shadow-[0_12px_32px_-8px_rgb(26_22_20/40%)]"
         role="region"
-        aria-label="批次調整課堂"
+        aria-label="批次處理"
       >
-        <p
-          class="m-0 flex flex-col text-md font-semibold text-zinc-900 tabular-nums wide:text-white"
-        >
-          <span
-            >已勾 <b class="text-xl">{{ selectedCount() }}</b> 堂</span
+        <div class="flex flex-col">
+          <p
+            class="m-0 text-md font-semibold text-zinc-900 tabular-nums wide:text-white"
+            aria-live="polite"
+            data-testid="batch-count"
           >
-          @if (source() || visibleCount() < selectedCount()) {
-            <span class="text-sm font-normal wide:text-zinc-300"
-              >{{ source() || '逐堂勾選' }}
-              @if (visibleCount() < selectedCount()) {
-                · 畫面上看得到 {{ visibleCount() }} 堂
-              }
-            </span>
+            已勾 <b class="text-xl">{{ selectedCount() }}</b> 堂
+            @if (filterTotal() !== null) {
+              · 篩選中 {{ filterTotal() }} 堂
+            }
+          </p>
+          @if (listLimit(); as limit) {
+            <p class="m-0 text-sm text-zinc-700 wide:text-zinc-300" data-testid="batch-limit">
+              只列前 {{ limit }} 堂，縮短日期再做
+            </p>
           }
-        </p>
+        </div>
         <div class="ml-auto flex flex-wrap items-center gap-2">
           <button
             type="button"
-            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent px-3 text-md font-semibold whitespace-nowrap text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current wide:text-white wide:decoration-zinc-500"
-            (click)="clearSelection.emit()"
+            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent px-2 text-md font-semibold whitespace-nowrap text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current wide:text-white wide:decoration-zinc-500"
+            (click)="exitBatch.emit()"
           >
-            全部取消選取
+            取消
           </button>
-          <button
-            type="button"
-            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-400 wide:h-9 bg-white px-3 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-900 wide:border-[rgb(255_255_255/14%)] wide:bg-transparent wide:text-white wide:hover:border-white"
-            (click)="openBatchSheet.emit('time')"
-          >
-            <i class="pi pi-clock text-sm" aria-hidden="true"></i>改時間（同一天）
-          </button>
-          <button
-            type="button"
-            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-400 wide:h-9 bg-white px-3 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-900 wide:border-[rgb(255_255_255/14%)] wide:bg-transparent wide:text-white wide:hover:border-white"
-            (click)="openBatchSheet.emit('move')"
-          >
-            <i class="pi pi-calendar text-sm" aria-hidden="true"></i>改到別天
-          </button>
-          <button
-            type="button"
-            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-400 wide:h-9 bg-white px-3 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-900 wide:border-[rgb(255_255_255/14%)] wide:bg-transparent wide:text-white wide:hover:border-white"
-            (click)="openBatchSheet.emit('assign')"
-          >
-            <i class="pi pi-user-plus text-sm" aria-hidden="true"></i>指派老師
-          </button>
-          <button
-            type="button"
-            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-400 wide:h-9 bg-white px-3 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-900 wide:border-[rgb(255_255_255/14%)] wide:bg-transparent wide:text-white wide:hover:border-white"
-            (click)="openBatchSheet.emit('sub')"
-          >
-            <i class="pi pi-sync text-sm" aria-hidden="true"></i>批次代課
-          </button>
-          @if (hasCancelled()) {
+          @if (showSelectAll()) {
             <button
               type="button"
-              class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-400 wide:h-9 bg-white px-3 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-900 wide:border-[rgb(255_255_255/14%)] wide:bg-transparent wide:text-white wide:hover:border-white"
-              (click)="openBatchSheet.emit('uncancel')"
+              class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-zinc-400 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-900 disabled:cursor-default disabled:opacity-50 wide:h-9 wide:border-[rgb(255_255_255/14%)] wide:bg-transparent wide:text-white wide:hover:border-white"
+              [disabled]="allSelected()"
+              (click)="selectAll.emit()"
             >
-              <i class="pi pi-undo text-sm" aria-hidden="true"></i>恢復課堂
+              全勾
             </button>
           }
-          <span class="mx-1 h-6 w-px bg-zinc-400 wide:bg-zinc-600" aria-hidden="true"></span>
           <button
             type="button"
-            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-error-700 bg-white px-3 text-md leading-[1.5] font-semibold whitespace-nowrap text-error-700 hover:bg-error-100 wide:h-9 wide:border-error-200 wide:bg-transparent wide:text-error-200 wide:hover:bg-transparent wide:hover:text-white"
-            data-testid="batch-cancel"
-            (click)="openBatchSheet.emit('cancel')"
+            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 hover:bg-accent-vivid-2 disabled:cursor-default disabled:opacity-50 wide:h-9"
+            [disabled]="!selectedCount()"
+            (click)="openActions.emit()"
           >
-            <i class="pi pi-times text-sm" aria-hidden="true"></i>停課
+            要做什麼
           </button>
         </div>
       </div>
