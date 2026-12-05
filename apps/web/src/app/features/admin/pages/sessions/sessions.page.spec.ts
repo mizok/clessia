@@ -2888,6 +2888,26 @@ describe('SessionsPage', () => {
       expect(block.classList).not.toContain('session-flash');
     });
 
+    // 列表（手機）：標的是整列外框 data-session-card，不是 ⋯ 小鈕
+    it('跑馬燈點單堂（列表）：高亮在整列外框上，不是 ⋯ 鈕', async () => {
+      await show([sess({})]);
+      const root = fixture.nativeElement as HTMLElement;
+      root.querySelector('app-schedule-gantt')!.remove(); // 只留列表，⋯ 才會是第一個命中的
+      Element.prototype.scrollIntoView = vi.fn();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      (component as unknown as { onTickerSession: (p: unknown) => void }).onTickerSession({
+        sessionId: 's1',
+        date: '2026-04-15',
+      });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const card = root.querySelector('app-schedule-list [data-session-card="s1"]')!;
+      const menu = root.querySelector('app-schedule-list button[data-session-menu="s1"]')!;
+      expect(card.classList).toContain('session-flash');
+      expect(menu.classList).not.toContain('session-flash');
+    });
+
     it('全部停課：不畫這一行（#2651：色面已經講了，不再講第四次）', async () => {
       await show([sess({ status: 'cancelled' })]);
       expect(line()).toBeNull();
