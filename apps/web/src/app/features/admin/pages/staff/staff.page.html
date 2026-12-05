@@ -15,7 +15,14 @@
     }
   </ng-container>
   <ng-container openSub>{{ openSub() }}</ng-container>
-  <app-campus-scope-line noun="人員" />
+  @if (campusLine(); as line) {
+    <p
+      class="m-0 mt-3 text-sm font-medium text-band-ink-muted wide:text-base"
+      data-testid="campus-line"
+    >
+      {{ line }}
+    </p>
+  }
 </app-page-open>
 
 <div class="bg-zinc-100">
@@ -54,11 +61,19 @@
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-0 pb-28 wide:pb-32">
+  <!-- 分校 chip（12-05）：人員頁不跟頂欄分校走，分校在這裡多選 -->
+  <app-campus-chips
+    class="block pt-3 wide:pt-6"
+    [campuses]="chipCampuses()"
+    [counts]="campusCounts()"
+    [(selection)]="campusSelection"
+  />
   <!--
     篩選（A6 `.ff`）：角色、教學科目、狀態。桌機是常開的灰色圓角面板；手機收成「篩選　全部 ∨」一列，
     展開後是全寬灰面兩欄。分校不放 —— 它跟頂欄走（#1138）。桌機用 `wide:grid` 蓋掉 `hidden`。
   -->
-  <div class="pt-2 wide:pt-6">
+  <!-- 上方的分校 chip（host 一直在，隱藏時也留著它的 padding）已經隔開工具列，這裡不再加 -->
+  <div>
     <button
       type="button"
       class="flex min-h-11 w-full cursor-pointer items-center gap-3 border-0 border-b border-solid border-zinc-200 bg-transparent px-0 py-3 text-left wide:hidden"
@@ -136,11 +151,10 @@
     @if (loadFailed()) {
       <app-load-failed description="沒有讀到人員資料，可能是連線問題" (retry)="loadStaff()" />
     } @else if (visibleRows().length === 0) {
-      @if (narrowed() || campusFilter()) {
+      @if (narrowed() || campusPicked()) {
         <app-empty-state
           icon="pi pi-search"
           title="找不到符合的人員"
-          campusScoped
           description="沒有找到符合篩選條件的人員，請嘗試其他條件"
         >
           <p-button
@@ -154,7 +168,6 @@
         <app-empty-state
           icon="pi pi-users"
           title="尚未建立人員"
-          campusScoped
           description="開始建立管理員或老師帳號"
         >
           <p-button label="新增人員" icon="pi pi-plus" (onClick)="openCreateDialog()" />
@@ -280,8 +293,9 @@
                         >{{ last ? '' : '、' }}
                       }
                       @if (staff.campusIds.length === 0) {
+                        <!-- 未指派紅字（12-05）：同「未指派」chip 的意思，一眼看出這位還沒分校 -->
                         <span
-                          class="inline-flex h-[22px] items-center rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800"
+                          class="inline-flex h-[22px] items-center rounded-full bg-error-100 px-2 text-sm font-semibold whitespace-nowrap text-error-700"
                           data-testid="staff-unassigned-campus"
                           >未指派分校</span
                         >

@@ -167,6 +167,27 @@
         height: 56px;
         margin: 0 auto 16px;
       }
+      /* Logo 組裝進場（擁有者 12-05 選 A）：三面各自滑入，交錯 80ms，一次；位移單位是 viewBox */
+      .app-splash__brand polygon {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation-duration: 0.52s;
+        animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+        animation-fill-mode: both;
+      }
+      .app-splash__face-l {
+        animation-name: app-splash-l;
+        animation-delay: 0.12s;
+      }
+      .app-splash__face-r {
+        animation-name: app-splash-r;
+        animation-delay: 0.2s;
+      }
+      .app-splash__face-b {
+        animation-name: app-splash-b;
+        animation-delay: 0.28s;
+        animation-duration: 0.56s;
+      }
       .app-splash__sub {
         display: block;
         margin-top: 12px;
@@ -208,6 +229,24 @@
           stroke-dashoffset: 0;
         }
       }
+      @keyframes app-splash-l {
+        from {
+          opacity: 0;
+          transform: translate(-140px, -60px);
+        }
+      }
+      @keyframes app-splash-r {
+        from {
+          opacity: 0;
+          transform: translate(140px, -60px);
+        }
+      }
+      @keyframes app-splash-b {
+        from {
+          opacity: 0;
+          transform: translateY(150px);
+        }
+      }
       @keyframes app-splash-in {
         from {
           opacity: 0;
@@ -224,6 +263,9 @@
         }
         .app-splash__field,
         .app-splash__brand {
+          animation: none;
+        }
+        .app-splash__brand polygon {
           animation: none;
         }
         .app-splash__rm {
@@ -275,7 +317,7 @@
       <p class="app-splash__brand" aria-hidden="true">
         <!-- 品牌 mark（同 app-brand-mark，顏色跟 app icon 一樣：側面 zinc-700、底面橘；使用者 11-30 要求各處一致） -->
         <!-- prettier-ignore -->
-        <svg viewBox="240 240 772 820" stroke-width="44" stroke-linejoin="round"><polygon points="283,442 565,268 565,601 283,772" fill="#3d3733" stroke="#3d3733"/><polygon points="689,268 971,442 971,772 689,601" fill="#3d3733" stroke="#3d3733"/><polygon points="627,708 887,866 627,1023 367,866" fill="#ff6a3d" stroke="#ff6a3d"/></svg>
+        <svg viewBox="240 240 772 820" stroke-width="44" stroke-linejoin="round"><polygon class="app-splash__face-l" points="283,442 565,268 565,601 283,772" fill="#3d3733" stroke="#3d3733"/><polygon class="app-splash__face-r" points="689,268 971,442 971,772 689,601" fill="#3d3733" stroke="#3d3733"/><polygon class="app-splash__face-b" points="627,708 887,866 627,1023 367,866" fill="#ff6a3d" stroke="#ff6a3d"/></svg>
         Clessia<span class="app-splash__sub">學程管家</span
         ><span class="app-splash__sub app-splash__rm">載入中…</span>
       </p>

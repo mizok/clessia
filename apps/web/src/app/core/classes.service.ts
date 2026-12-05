@@ -26,6 +26,8 @@ export interface Class {
   campusId: string;
   courseId: string;
   courseName?: string;
+  /** 所屬課程啟用與否（只有列表給，#2735 課程管理） */
+  courseIsActive?: boolean;
   subjectId?: string | null;
   subjectName?: string | null;
   campusName?: string;

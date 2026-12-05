@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
 import { environment } from '@env/environment';
+import type { CampusCounts } from './campus-context.service';
 
 export type ParentStatus = 'active' | 'inactive' | 'archived';
 
@@ -51,6 +52,8 @@ export interface ParentListResponse {
     activeCount: number;
     inactiveCount: number;
     archivedCount: number;
+    /** 分校 chip 的人數（孩子報名的分校；不含封存、不受其他篩選影響）。受限管理員沒有未指派 → `null` */
+    campusCounts: CampusCounts;
   };
   meta: { total: number; page: number; pageSize: number; totalPages: number };
 }
@@ -60,8 +63,10 @@ export interface ParentQueryParams {
   status?: ParentStatus;
   /** 沒指定 status 時不含封存（列表頁預設） */
   excludeArchived?: boolean;
-  /** 頂欄分校（K4）：只能縮小範圍，後端取交集 */
-  campusId?: string;
+  /** 分校 chip（多選，孩子報名的分校）：只能縮小範圍，後端取交集 */
+  campusIds?: readonly string[];
+  /** 「孩子未報名」chip：連孩子一筆報名都沒有的家長一起列（只對不受分校限制的人生效） */
+  includeUnassigned?: boolean;
   page?: number;
   pageSize?: number;
 }
@@ -210,7 +215,8 @@ export class ParentsService {
     if (params.search !== undefined) q['search'] = params.search;
     if (params.status !== undefined) q['status'] = params.status;
     if (params.excludeArchived) q['excludeArchived'] = 'true';
-    if (params.campusId) q['campusId'] = params.campusId;
+    if (params.campusIds?.length) q['campusIds'] = params.campusIds.join(',');
+    if (params.includeUnassigned) q['includeUnassigned'] = 'true';
     if (params.page !== undefined) q['page'] = params.page;
     if (params.pageSize !== undefined) q['pageSize'] = params.pageSize;
     return q;

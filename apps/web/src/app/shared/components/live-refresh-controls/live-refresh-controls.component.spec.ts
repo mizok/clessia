@@ -65,7 +65,7 @@ describe('LiveRefreshControlsComponent（重整鈕＋資料舊了）', () => {
 
   it('按重新整理鈕 → 跑一次 run', () => {
     const { host, button } = setup();
-    expect(button().getAttribute('aria-label')).toBe('重新整理');
+    expect(button().getAttribute('aria-label')).toBe('每 30 秒自動更新，按一下立即更新');
     button().click();
     expect(host.runs).toBe(1);
   });

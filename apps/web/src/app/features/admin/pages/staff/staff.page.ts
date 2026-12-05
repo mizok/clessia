@@ -38,7 +38,6 @@ import {
   StaffStatus,
 } from '@core/staff.service';
 import { CampusesService, Campus } from '@core/campuses.service';
-import { CampusContextService } from '@core/campus-context.service';
 import { SubjectsService, Subject } from '@core/subjects.service';
 
 // Shared
@@ -51,7 +50,13 @@ import type { ConfirmDialogData } from '@shared/components/confirm-dialog/confir
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
+import {
+  CampusChipsComponent,
+  NO_CAMPUS_SELECTION,
+  campusScopeText,
+  type CampusChipSelection,
+  type CampusCounts,
+} from '@shared/components/campus-chips/campus-chips.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import { loginLinkErrorDetail } from '@shared/utils/login-link-error.util';
@@ -126,7 +131,7 @@ const isKiosk = (staff: Staff) => staff.roles.includes('kiosk');
     ReloadVeilComponent,
     PageActionsComponent,
     PageOpenComponent,
-    CampusScopeLineComponent,
+    CampusChipsComponent,
     ChapterHeadComponent,
     CommonModule,
     FormsModule,
@@ -196,9 +201,26 @@ export class StaffPage implements OnInit {
   protected readonly loadFailed = signal(false);
   readonly searchQuery = signal('');
   readonly roleFilter = signal<StaffRole | null>(null);
-  /** 分校跟頂欄走（#1138）：頁內分校篩選拿掉 */
-  private readonly campusCtx = inject(CampusContextService);
-  readonly campusFilter = this.campusCtx.id;
+  /**
+   * 分校 chip（12-05 擁有者裁定）：人常跨分校，所以人員頁**不跟頂欄分校走** —— 不呼叫
+   * `campusCtx.use()`，頂欄的分校切換在這頁自然隱藏，離開後恢復、原本選的分校不變。預設全部。
+   */
+  protected readonly campusSelection = signal<CampusChipSelection>(NO_CAMPUS_SELECTION);
+  protected readonly campusCounts = signal<CampusCounts | null>(null);
+  /** chip 的選項：授權過、啟用中的分校（受限管理員只有自己的） */
+  protected readonly chipCampuses = this.refData.campuses;
+  protected readonly campusPicked = computed(
+    () => this.campusSelection().campusIds.length > 0 || this.campusSelection().unassigned,
+  );
+  /** 色面下那一行：全部分校 · 各校人數／篩選：景美分校（全部 N 位）／只顯示 X 的人員 */
+  protected readonly campusLine = computed(() =>
+    campusScopeText(this.chipCampuses(), this.campusCounts(), this.campusSelection(), {
+      noun: '人員',
+      unit: '位',
+      unassignedLabel: '未指派',
+      unassignedSentence: (n) => `${n} 位還沒指派分校`,
+    }),
+  );
   readonly subjectFilter = signal<string | null>(null);
   protected readonly staffStatusFilter = signal<StaffStatusFilter>('live');
   readonly summary = signal<StaffSummary>({
@@ -440,9 +462,9 @@ export class StaffPage implements OnInit {
   );
 
   constructor() {
-    this.campusCtx.use({ allowAll: true }); // 報表類：保留全部分校（#1607）
-    // 初次載入由 ngOnInit 做；這裡只管之後頂欄換分校
-    toObservable(this.campusFilter)
+    this.refData.loadCampuses();
+    // 初次載入由 ngOnInit 做；這裡只管之後按 chip
+    toObservable(this.campusSelection)
       .pipe(skip(1), takeUntilDestroyed())
       .subscribe(() => {
         this.loadStaff();
@@ -508,7 +530,8 @@ export class StaffPage implements OnInit {
             .list({
               search: this.searchQuery() || undefined,
               role: this.roleFilter() || undefined,
-              campusId: this.campusFilter() || undefined,
+              campusIds: this.campusSelection().campusIds,
+              includeUnassigned: this.campusSelection().unassigned,
               subjectId: this.subjectFilter() || undefined,
               status: this.apiStatus(),
               // 人員量級小（一個組織幾十到一百多人），一次拿全部好分章。
@@ -539,6 +562,7 @@ export class StaffPage implements OnInit {
           () => {
             this.staffList.set(res.data);
             this.summary.set(res.summary);
+            this.campusCounts.set(res.summary.campusCounts);
             this.loading.set(false);
           },
           { rows: this.reloadRows },
@@ -879,6 +903,8 @@ export class StaffPage implements OnInit {
     this.roleFilter.set(null);
     this.subjectFilter.set(null);
     this.staffStatusFilter.set('live');
+    // chip 的 toObservable 會再觸發一次 loadStaff —— 同一輪的兩發由 switchMap 收成最後那一支
+    this.campusSelection.set(NO_CAMPUS_SELECTION);
     this.loadStaff();
   }
 

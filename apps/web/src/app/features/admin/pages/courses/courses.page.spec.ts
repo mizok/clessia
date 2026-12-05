@@ -1,3 +1,4 @@
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { Popover } from 'primeng/popover';
@@ -25,6 +26,7 @@ describe('CoursesPage', () => {
   const coursesServiceMock = {
     list: vi.fn((): Observable<unknown> => of({ data: [] })),
     delete: vi.fn(),
+    update: vi.fn((): Observable<unknown> => of({ data: {} })),
   };
   const classesServiceMock = {
     list: vi.fn((): Observable<unknown> => of({ data: [] })),
@@ -33,9 +35,15 @@ describe('CoursesPage', () => {
     batchDelete: vi.fn(),
   };
   const refDataMock = {
-    campuses: signal<unknown[]>([]),
+    // 日常頁：頂欄落在第一間（campus-1）；分校清單讀到了
+    campuses: signal<unknown[]>([{ id: 'campus-1', name: '本校', isActive: true }]),
+    campusesLoaded: signal(true),
+    campusesFailed: signal(false),
     subjects: signal<unknown[]>([]),
+    subjectsFailed: signal(false),
     teachers: signal<unknown[]>([]),
+    teachersFailed: signal(false),
+    invalidate: vi.fn(),
     loadCampuses: vi.fn(),
     loadSubjects: vi.fn(),
     loadTeachers: vi.fn(),
@@ -128,6 +136,9 @@ describe('CoursesPage', () => {
     localStorage.removeItem('clessia.campusContext');
     localStorage.removeItem('clessia.campusContext.single');
     sessionsServiceMock.list.mockClear();
+    refDataMock.campuses.set([{ id: 'campus-1', name: '本校', isActive: true }]);
+    refDataMock.campusesLoaded.set(true);
+    refDataMock.campusesFailed.set(false);
     await mount();
   });
 
@@ -482,7 +493,12 @@ describe('CoursesPage', () => {
       }
     ).selectedTeacherIds.set(['teacher-1', 'teacher-2', 'teacher-3']);
 
-    TestBed.inject(CampusContextService).select('campus-1');
+    // 頂欄本來就落在 campus-1；換到 campus-2 才是「換分校」
+    refDataMock.campuses.set([
+      { id: 'campus-1', name: '本校', isActive: true },
+      { id: 'campus-2', name: '分校', isActive: true },
+    ]);
+    TestBed.inject(CampusContextService).select('campus-2');
     fixture.detectChanges();
 
     const selectedTeacherIds = (
@@ -491,7 +507,7 @@ describe('CoursesPage', () => {
       }
     ).selectedTeacherIds();
 
-    expect(selectedTeacherIds).toEqual(['teacher-1', 'teacher-3']);
+    expect(selectedTeacherIds).toEqual(['teacher-2', 'teacher-3']);
   });
 
   /**
@@ -599,7 +615,7 @@ describe('CoursesPage', () => {
       expect(el.querySelector('button[aria-label="在 國一國文 新增班"]')).not.toBeNull();
     });
 
-    it('選單內容：編輯、刪除；底下有班級時刪除 disabled 且寫明原因', () => {
+    it('D15／D16 選單內容：編輯、停用、刪除；有班時刪除 disabled 且寫明原因與班數', () => {
       const toggle = vi.fn();
       const menu = { toggle } as never;
       const call = (hasClasses: boolean) => {
@@ -607,7 +623,12 @@ describe('CoursesPage', () => {
           component as unknown as {
             openCourseMenu: (e: Event, c: unknown, h: boolean, m: unknown) => void;
           }
-        ).openCourseMenu(new Event('click'), { id: 'c1', isActive: true }, hasClasses, menu);
+        ).openCourseMenu(
+          new Event('click'),
+          { id: 'c1', isActive: true, endedClassCount: hasClasses ? 2 : 0 },
+          hasClasses,
+          menu,
+        );
         return (
           component as unknown as {
             courseActionMenuItems: () => { label?: string; disabled?: boolean }[];
@@ -616,12 +637,12 @@ describe('CoursesPage', () => {
       };
 
       const empty = call(false).filter((i) => i.label);
-      expect(empty.map((i) => i.label)).toEqual(['編輯課程', '刪除課程']);
-      expect(empty[1].disabled).toBe(false);
+      expect(empty.map((i) => i.label)).toEqual(['編輯課程', '停用課程', '刪除課程']);
+      expect(empty[2].disabled).toBe(false);
 
       const used = call(true).filter((i) => i.label);
-      expect(used[1].label).toBe('此課程底下還有班級，無法刪除');
-      expect(used[1].disabled).toBe(true);
+      expect(used[2].label).toBe('有 2 個班（含已結束），無法刪除');
+      expect(used[2].disabled).toBe(true);
       expect(toggle).toHaveBeenCalledTimes(2);
     });
 
@@ -641,7 +662,7 @@ describe('CoursesPage', () => {
         page.openActionMenu(new Event('click'), cls, menu);
         const items = page.classActionMenuItems();
         expect(items.find((i) => i.label === '刪除班級')?.danger).toBe(true);
-        const toggle = items.find((i) => i.label === (isActive ? '停用班級' : '啟用班級'));
+        const toggle = items.find((i) => i.label === (isActive ? '停用班級' : '恢復開班'));
         expect(toggle).toBeDefined();
         expect(toggle?.danger).toBeUndefined();
       }
@@ -700,11 +721,11 @@ describe('CoursesPage', () => {
       fixture.detectChanges();
     };
 
-    it('標題是兩行（句點後換行）：N 門課程，／M 個班正在開。', () => {
+    it('A1 標題是兩行（句點後換行）：N 門課程，／M 個班開班中。', () => {
       setup();
       const h1 = el().querySelector('h1') as HTMLElement;
       expect(h1.querySelector('br')).not.toBeNull();
-      expect(norm(h1)).toMatch(/^2 門課程， ?\d+ 個班正在開。$/);
+      expect(norm(h1)).toBe('2 門課程，4 個班開班中。');
     });
 
     it('搜尋框沒有可見標籤，但有 aria-label', () => {
@@ -733,29 +754,29 @@ describe('CoursesPage', () => {
       expect(btn.getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('篩選鈕寫目前狀態：沒條件「全部」；有條件「N 項」', () => {
+    it('B2 篩選鈕：沒條件「篩選」；有條件「篩選 · N」', () => {
       setup();
       const btn = () => norm(el().querySelector('button[aria-haspopup="dialog"]'));
-      expect(btn()).toBe('篩選：全部');
+      expect(btn()).toBe('篩選');
 
       component['selectedSubjectId'].set('s-zh');
       fixture.detectChanges();
-      expect(btn()).toMatch(/^篩選：\d+ 項$/);
+      expect(btn()).toBe('篩選 · 1');
     });
 
-    it('需介入以「班」計：4 個班裡有 2 個需介入（沒時段、未指派老師）', () => {
+    it('C1 需介入以「班」計、依原因各寫一句：4 個班裡有 2 個需介入（沒時段、未指派老師）', () => {
       setup();
       expect(
         (component as unknown as { interventionCount: () => number }).interventionCount(),
       ).toBe(2);
       expect(norm(el().querySelector('[data-testid="intervention"]'))).toContain('需介入 2 個班');
       expect(norm(el().querySelector('[data-testid="intervention"]'))).toContain(
-        '沒有未來的課堂，家長看不到下一堂。',
+        '需介入 2 個班：1 個班還沒有上課時段；1 個班有課堂還沒排老師。',
       );
       expect(norm(el().querySelector('[data-testid="intervention"]'))).toContain('只看這幾個班');
     });
 
-    it('「只看這幾個班」：課程仍顯示、底下只留需介入的班；再按還原', () => {
+    it('C2「只看這幾個班」：課程仍顯示、底下只留需介入的班；「看全部課程」還原', () => {
       setup();
       // 切到需介入會重新取課程；回同一批
       const again = () =>
@@ -780,7 +801,7 @@ describe('CoursesPage', () => {
       );
 
       again();
-      component['onStatusFilterChange'](null);
+      component['exitIntervention']();
       if (vi.isFakeTimers()) vi.advanceTimersByTime(1000);
       fixture.detectChanges();
       const all = (
@@ -789,10 +810,9 @@ describe('CoursesPage', () => {
       expect(all.map((g) => g.classes.length)).toEqual([2, 2]);
     });
 
-    // #2234：計數與「只看這幾個班」的清單共用同一組班（看班的分校）。seed-demo 曾造出「班在
-    // 分校 1、課程在分校 2」的班：計數看班、清單看課程 → 數 1 列 0。正式流程建班會沿用課程分校，
-    // 但課程分校日後可改就會重現 —— 來源只能有一個
-    it('數到 N 個班，「只看這幾個班」就列出 N 個班（班的分校跟課程不同也一樣，#2234）', () => {
+    // #2234：計數與「只看這幾個班」的清單共用同一組班。課程重做後兩邊都只算頂欄那間分校（V1），
+    // 班的分校與課程不同時，C2 只列頂欄分校的課——班在 campus-1、課在 campus-2 的那班不算（班級請求已帶 campusId）
+    it('C1／C2 數到 N 個班，「只看這幾個班」就列出 N 個班（只算頂欄分校的班，#2234）', () => {
       TestBed.inject(CampusContextService).select('campus-1');
       const other = { ...course('c9', '別校的課'), campusId: 'campus-2' };
       coursesServiceMock.list.mockReturnValue(
@@ -807,7 +827,7 @@ describe('CoursesPage', () => {
       (component as unknown as { classes: { set: (v: unknown[]) => void } }).classes.set([
         klass('a', 'c1', { scheduleCount: 0 }),
         klass('b', 'c1'),
-        klass('x', 'c9', { scheduleCount: 0 }), // 班在 campus-1，課程在 campus-2
+        klass('x', 'c9', { scheduleCount: 0, campusId: 'campus-2' }), // 別校的班
       ]);
       fixture.detectChanges();
       const count = (
@@ -823,8 +843,8 @@ describe('CoursesPage', () => {
         .courseGroups()
         .flatMap((g) => g.classes.map((c) => c.id));
 
-      expect(count).toBe(2);
-      expect(listed.sort()).toEqual(['a', 'x']);
+      expect(count).toBe(1);
+      expect(listed.sort()).toEqual(['a']);
     });
 
     // 回歸（#1431 起就有的 bug，demo 資料幾乎全是國文所以看不出來）：每一章的右側清單
@@ -857,7 +877,7 @@ describe('CoursesPage', () => {
       expect(perChapter).toEqual([['國一國文'], ['國一數學']]);
     });
 
-    it('課程列「N 個班」後面接「，開班中 M」／「，都沒有在開」；沒給 activeClassCount 或沒有班就不寫', () => {
+    it('D1–D3 課程列「k 個班」：全開不寫尾巴、部分「，開班中 j」、都沒開「，都沒有在開」；k、j 數班級列表', () => {
       coursesServiceMock.list.mockReturnValueOnce(
         of({
           data: [
@@ -874,20 +894,21 @@ describe('CoursesPage', () => {
       if (vi.isFakeTimers()) vi.advanceTimersByTime(1000);
       (component as unknown as { classes: { set: (v: unknown[]) => void } }).classes.set([
         klass('a', 'c1'),
-        klass('b', 'c1'),
-        klass('c', 'c2'),
+        klass('b', 'c1', { isActive: false }),
+        klass('c', 'c2', { isActive: false }),
         klass('d', 'c3'),
       ]);
       fixture.detectChanges();
 
       const row = (name: string) =>
         norm(el().querySelector(`section[aria-label="${name}"]`)).replace(/\s+/g, ' ');
-      expect(row('國一國文')).toContain('2 個班，開班中 2');
+      expect(row('國一國文')).toContain('2 個班，開班中 1');
       expect(row('國二國文')).toContain('1 個班，都沒有在開');
       expect(row('國三國文')).toContain('1 個班');
       expect(row('國三國文')).not.toContain('開班中');
       expect(row('國三國文')).not.toContain('都沒有在開');
       // 沒有班：不寫「都沒有在開」
+      expect(row('高一國文')).toContain('0 個班');
       expect(row('高一國文')).not.toContain('都沒有在開');
     });
 
@@ -1000,16 +1021,16 @@ describe('CoursesPage', () => {
       expect(el().querySelector('app-class-row input[type="checkbox"]')).toBeNull();
     });
 
-    it('「⋯」選單：批次選取／結束批次選取（桌機工具列的選單）', () => {
+    it('B5「⋯」選單：批次處理／結束批次處理（桌機工具列的選單）', () => {
       setup();
       const items = () =>
         (
           component as unknown as { pageMenuItems: () => { label: string; command: () => void }[] }
         ).pageMenuItems();
-      expect(items().map((i) => i.label)).toEqual(['批次選取']);
+      expect(items().map((i) => i.label)).toEqual(['批次處理']);
       items()[0].command();
       expect(component['selectionMode']()).toBe(true);
-      expect(items().map((i) => i.label)).toEqual(['結束批次選取']);
+      expect(items().map((i) => i.label)).toEqual(['結束批次處理']);
     });
 
     describe('沒有開課班時（#1872）', () => {
@@ -1082,7 +1103,7 @@ describe('CoursesPage', () => {
       });
     });
 
-    it('手機的課程「⋯」選單才有「批次選取班級」；桌機沒有', () => {
+    it('手機的課程「⋯」選單才有「批次處理」；桌機沒有', () => {
       setup();
       const menu = { toggle: vi.fn() } as never;
       const open = (mobile: boolean) => {
@@ -1098,8 +1119,8 @@ describe('CoursesPage', () => {
           .courseActionMenuItems()
           .map((i) => i.label);
       };
-      expect(open(true)).toContain('批次選取班級');
-      expect(open(false)).not.toContain('批次選取班級');
+      expect(open(true)).toContain('批次處理');
+      expect(open(false)).not.toContain('批次處理');
     });
 
     it('課程列有手機專用的「N 個班」與「狀態：啟用」兩行（A6）', () => {
@@ -1154,7 +1175,7 @@ describe('CoursesPage', () => {
       });
     });
 
-    it('班級時段後面接老師名（同一天多個時段各自帶）；沒有老師就不寫', () => {
+    it('E1／E2 班級時段後面接老師名（多個時段各自帶）；沒有老師寫「還沒排老師」', () => {
       const summary = (
         component as unknown as {
           getScheduleSummary: (s: unknown[]) => string;
@@ -1168,7 +1189,7 @@ describe('CoursesPage', () => {
           { weekday: 3, startTime: '17:00:00', endTime: '18:30:00', teacherName: '劉語涵' },
           { weekday: 5, startTime: '18:00:00', endTime: '19:00:00' },
         ]),
-      ).toBe('週三 17:00–18:30 · 劉語涵、週五 18:00–19:00');
+      ).toBe('週三 17:00–18:30 · 劉語涵、週五 18:00–19:00 · 還沒排老師');
     });
 
     // #2206：桌機浮層／手機抽屜由 app-filter-panel 自己依寬度切，頁面只叫它 toggle
@@ -1197,9 +1218,9 @@ describe('CoursesPage', () => {
         [...el().querySelectorAll('app-active-filters button')].map((b) =>
           b.getAttribute('aria-label'),
         );
-      expect(chips()).toEqual(['移除篩選：國文', '移除篩選：已停用', '移除篩選：2026-01-05～']);
+      expect(chips()).toEqual(['移除篩選：國文', '移除篩選：停用', '移除篩選：2026-01-05～']);
 
-      el().querySelector<HTMLButtonElement>('[aria-label="移除篩選：已停用"]')!.click();
+      el().querySelector<HTMLButtonElement>('[aria-label="移除篩選：停用"]')!.click();
       fixture.detectChanges();
       expect(c['statusFilter']()).toBeNull();
       expect(c['selectedSubjectId']()).toBe('s-zh');
@@ -1504,7 +1525,10 @@ describe('CoursesPage', () => {
       (component as any).openEditClassDialog({ id: 'k-1', courseId: 'c-1' });
       expect(navigate.mock.calls).toEqual([
         [['/admin/courses', 'c-1', 'classes', 'new']],
-        [['/admin/courses', 'c-1', 'classes', 'k-1', 'edit']],
+        [
+          ['/admin/courses', 'c-1', 'classes', 'k-1', 'edit'],
+          { state: { addSchedule: false, hasUpcomingSessions: false } },
+        ],
       ]);
       expect(open).not.toHaveBeenCalled();
     });
@@ -1537,6 +1561,419 @@ describe('CoursesPage', () => {
       await fixture.whenStable();
       expect((component as any).isCourseCollapsed('c-1')).toBe(false);
       TestBed.inject(CoursesFilterStateService).expandedCourseIds = [];
+    });
+  });
+
+  /** 課程管理重做（kb/wiki/specs/admin/academic/courses.md）：describe 名＝狀態 ID */
+  describe('課程管理狀態（重做）', () => {
+    type Page = Record<string, any>;
+    const page = () => component as unknown as Page;
+    const el = () => fixture.nativeElement as HTMLElement;
+    const text = () => (el().textContent ?? '').replace(/\s+/g, ' ');
+    const course = (id: string, o: Record<string, unknown> = {}) => ({
+      id,
+      orgId: 'o',
+      campusId: 'campus-1',
+      name: id,
+      subjectId: 's-zh',
+      subjectName: '國文',
+      description: null,
+      isActive: true,
+      gradeLevels: [],
+      createdAt: '',
+      updatedAt: '',
+      ...o,
+    });
+    const klass = (id: string, courseId: string, o: Record<string, unknown> = {}) =>
+      ({
+        id,
+        courseId,
+        campusId: 'campus-1',
+        name: id,
+        isActive: true,
+        scheduleCount: 1,
+        hasUpcomingSessions: true,
+        upcomingCancelledCount: 0,
+        upcomingUnassignedCount: 0,
+        gradeLevels: [],
+        ...o,
+      }) as never;
+    const loadCourses = (data: unknown[], total = data.length) => {
+      coursesServiceMock.list.mockReturnValueOnce(
+        of({ data, meta: { total, page: 1, pageSize: 20, totalPages: 1 }, summary: {} }),
+      );
+      page()['loadCourses']();
+      if (vi.isFakeTimers()) vi.advanceTimersByTime(1000);
+      fixture.detectChanges();
+    };
+    const lastCall = (mock: { mock: { calls: unknown[][] } }) =>
+      mock.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    /** 最後一支列表請求（略過 A1 總數那支 pageSize=1） */
+    const listCall = () =>
+      (coursesServiceMock.list.mock.calls as unknown[][])
+        .map((c) => c[0] as Record<string, unknown>)
+        .filter((p) => p['pageSize'] !== 1)
+        .at(-1)!;
+
+    afterEach(() => {
+      coursesServiceMock.list.mockImplementation(() => of({ data: [] }));
+      classesServiceMock.list.mockImplementation(() => of({ data: [] }));
+    });
+
+    describe('K 排課接線', () => {
+      const openSpy = () =>
+        vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open').mockReturnValue(null);
+      const showClass = (o: Record<string, unknown>) => {
+        loadCourses([course('c1')]);
+        page()['classes'].set([klass('k', 'c1', o)]);
+        page()['classesLoaded'].set(true);
+        page()['expandedCourseIds'].set(new Set(['c1']));
+        fixture.detectChanges();
+      };
+      afterEach(() => vi.unstubAllGlobals());
+
+      it('K1 點「沒有時段 · 加時段」：開編輯班級，data.addSchedule＝true', () => {
+        const open = openSpy();
+        showClass({ scheduleCount: 0, schedules: [] });
+        el().querySelector<HTMLButtonElement>('[data-part="add-schedule"]')!.click();
+        expect(open).toHaveBeenCalledTimes(1);
+        expect((open.mock.calls[0][1] as { data: { addSchedule: boolean } }).data.addSchedule).toBe(
+          true,
+        );
+      });
+
+      it('K1／K6 窄版：路由 state 帶 addSchedule 與 hasUpcomingSessions', () => {
+        vi.stubGlobal('matchMedia', (q: string) => ({ matches: true, media: q }) as MediaQueryList);
+        const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+        page()['openEditClassDialog'](klass('k', 'c1', { hasUpcomingSessions: true }), {
+          addSchedule: true,
+        });
+        expect(navigate.mock.calls[0][1]).toEqual({
+          state: { addSchedule: true, hasUpcomingSessions: true },
+        });
+      });
+
+      it('K5 點「n 堂撞課」：到課表看這班', () => {
+        const go = vi
+          .spyOn(component as any, 'navigateToSessionsList')
+          .mockImplementation(() => undefined);
+        showClass({ upcomingTeacherConflictCount: 2 });
+        el().querySelector<HTMLButtonElement>('[data-part="conflict"]')!.click();
+        expect(go).toHaveBeenCalledWith(expect.objectContaining({ id: 'k' }));
+      });
+
+      it('K6 提醒的〔產生課堂〕打開的是重讀後那一份班級', () => {
+        const open = openSpy();
+        page()['openEditClassDialog'](klass('k', 'c1', { name: '舊' }));
+        const data = (open.mock.calls[0][1] as { data: { onGenerate: (id: string) => void } }).data;
+        page()['classes'].set([klass('k', 'c1', { name: '重讀後' })]);
+        const gen = vi
+          .spyOn(component as any, 'openGenerateDialog')
+          .mockImplementation(() => undefined);
+        data.onGenerate('k');
+        expect(gen).toHaveBeenCalledWith(expect.objectContaining({ name: '重讀後' }));
+      });
+
+      it('K16 課程停用（班級列表的 courseIsActive）：不開產生課堂、說原因', () => {
+        const open = openSpy();
+        const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
+        page()['courses'].set([course('c1', { isActive: true })]);
+        page()['openGenerateDialog'](klass('k', 'c1', { courseIsActive: false }));
+        expect(open).not.toHaveBeenCalled();
+        expect(add).toHaveBeenCalledWith(
+          expect.objectContaining({ detail: '課程已停用，無法新增未來課程排程' }),
+        );
+      });
+    });
+
+    it('V1／V6 班級與課程請求都帶頂欄分校', () => {
+      classesServiceMock.list.mockClear();
+      coursesServiceMock.list.mockClear();
+      page()['loadAll']();
+      expect(lastCall(classesServiceMock.list)).toMatchObject({
+        campusId: 'campus-1',
+        pageSize: 0,
+      });
+      expect(listCall()).toMatchObject({ campusId: 'campus-1' });
+    });
+
+    it('V4 還沒有分校（清單沒到）：不發課程與班級請求，骨架、沒有新增課程', () => {
+      refDataMock.campuses.set([]);
+      refDataMock.campusesLoaded.set(false);
+      classesServiceMock.list.mockClear();
+      coursesServiceMock.list.mockClear();
+      page()['loadAll']();
+      fixture.detectChanges();
+      expect(classesServiceMock.list).not.toHaveBeenCalled();
+      expect(coursesServiceMock.list).not.toHaveBeenCalled();
+      expect(page()['canCreateCourse']()).toBe(false);
+    });
+
+    it('V4 頂欄沒有分校：搜尋那條路（直接 loadCourses）也不發課程請求', () => {
+      TestBed.inject(CampusContextService).select(null);
+      refDataMock.campuses.set([]);
+      coursesServiceMock.list.mockClear();
+      page()['loadCourses']();
+      expect(coursesServiceMock.list).not.toHaveBeenCalled();
+    });
+
+    it('已結束（isHistorical）看的是 SystemClockService 的台北今天，不是機器時鐘', () => {
+      const clock = TestBed.inject(SystemClockService);
+      const today = signal('2030-06-15');
+      (clock as unknown as { todayTaipei: typeof today }).todayTaipei = today;
+      const f = TestBed.createComponent(CoursesPage);
+      const p = f.componentInstance as unknown as { isHistorical(c: unknown): boolean };
+      expect(p.isHistorical({ endDate: '2030-06-14' })).toBe(true);
+      expect(p.isHistorical({ endDate: '2030-06-15' })).toBe(false);
+      today.set('2030-06-16');
+      expect(p.isHistorical({ endDate: '2030-06-15' })).toBe(true);
+      f.destroy();
+    });
+
+    it('V5 分校清單讀到、是空的：一句話、沒有新增課程、不說讀不到', () => {
+      refDataMock.campuses.set([]);
+      fixture.detectChanges();
+      expect(text()).toContain('你目前沒有可以管理的分校。請洽補習班的管理者把你加到分校。');
+      expect(text()).not.toContain('沒有讀到分校清單');
+      expect(page()['canCreateCourse']()).toBe(false);
+    });
+
+    it('G4 分校清單讀不到：說讀不到、不說「沒有可以管理的分校」、沒有新增課程', () => {
+      refDataMock.campuses.set([]);
+      refDataMock.campusesFailed.set(true);
+      fixture.detectChanges();
+      expect(text()).toContain('沒有讀到分校清單，可能是連線問題');
+      expect(text()).not.toContain('沒有可以管理的分校');
+      expect(page()['canCreateCourse']()).toBe(false);
+    });
+
+    it('V1／V2 色面下一行「只顯示 {校} 的課程」；只有一間不寫「切換分校」', () => {
+      fixture.detectChanges();
+      const line = () =>
+        el()
+          .querySelector('[data-testid="campus-scope-line"]')
+          ?.textContent?.replace(/\s+/g, ' ')
+          .trim();
+      expect(line()).toBe('只顯示 本校 的課程');
+      refDataMock.campuses.set([
+        { id: 'campus-1', name: '本校', isActive: true },
+        { id: 'campus-2', name: '分校', isActive: true },
+      ]);
+      fixture.detectChanges();
+      expect(line()).toBe('只顯示 本校 的課程 · 切換分校');
+    });
+
+    it('V4／G4 分校清單沒到或讀不到：沒有說明行', () => {
+      refDataMock.campuses.set([]);
+      refDataMock.campusesFailed.set(true);
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="campus-scope-line"]')).toBeNull();
+    });
+
+    it('B6 分校讀到、頂欄有分校：可以新增課程', () => {
+      expect(page()['canCreateCourse']()).toBe(true);
+    });
+
+    it('G1 課程讀不到：說讀不到、色面是頁名、不說「還沒有課程」', () => {
+      coursesServiceMock.list.mockReturnValueOnce(throwError(() => new Error('x')));
+      page()['loadCourses']();
+      fixture.detectChanges();
+      expect(text()).toContain('沒有讀到課程，可能是連線問題');
+      expect(el().querySelector('h1')?.textContent?.trim()).toBe('課程管理');
+      expect(text()).not.toContain('還沒有課程');
+    });
+
+    it('G2／A4／C4／D10 班級讀不到：一行讀不到、色面只寫課程數、不出需介入、班數空白', () => {
+      loadCourses([course('c1')]);
+      classesServiceMock.list.mockReturnValueOnce(throwError(() => new Error('x')));
+      page()['loadClasses']();
+      page()['expandedCourseIds'].set(new Set(['c1']));
+      fixture.detectChanges();
+      expect(text()).toContain('沒有讀到班級，可能是連線問題');
+      expect(el().querySelector('h1')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('1 門課程。');
+      expect(text()).not.toContain('需介入');
+      expect(text()).not.toContain('個班');
+      expect(text()).toContain('沒有讀到這門課的班。');
+      expect(text()).not.toContain('還沒有班');
+    });
+
+    it('A2／J1 這間分校沒有課程：色面「{校}還沒有課程。」、清單只留指示句', () => {
+      loadCourses([]);
+      expect(el().querySelector('h1')?.textContent?.trim()).toBe('本校還沒有課程。');
+      expect(text()).toContain('按「新增課程」建立第一門課，再在課程底下開班。');
+      expect(text()).not.toContain('尚未建立');
+    });
+
+    it('A5／結果行 有篩選：色面照寫總數、結果行「顯示 n 門課程（共 N）」', () => {
+      loadCourses([course('c1'), course('c2'), course('c3')]);
+      page()['classesLoaded'].set(true);
+      coursesServiceMock.list.mockReturnValueOnce(
+        of({ data: [course('c1')], meta: { total: 1 }, summary: {} }),
+      );
+      coursesServiceMock.list.mockReturnValueOnce(of({ data: [], meta: { total: 3 } }));
+      page()['selectedSubjectId'].set('s-zh');
+      page()['loadCourses']();
+      if (vi.isFakeTimers()) vi.advanceTimersByTime(1000);
+      fixture.detectChanges();
+      expect(el().querySelector('h1')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+        '3 門課程，0 個班開班中。',
+      );
+      expect(
+        el().querySelector('[data-part="result"]')?.textContent?.replace(/\s+/g, ' '),
+      ).toContain('顯示 1 門課程（共 3）');
+    });
+
+    it('B3／D6 狀態「全部」不送 isActive；停用的課照列', () => {
+      coursesServiceMock.list.mockClear();
+      loadCourses([course('c1'), course('c2', { isActive: false })]);
+      // 服務層 undefined 就不帶 query（courses.service toListParams）
+      expect(listCall()['isActive']).toBeUndefined();
+      expect(
+        page()
+          ['courseGroups']()
+          .map((g: any) => g.course.id),
+      ).toEqual(['c1', 'c2']);
+      page()['onStatusFilterChange'](false);
+      expect(listCall()).toMatchObject({ isActive: false });
+    });
+
+    it('B3 狀態下拉沒有「需介入」', () => {
+      expect(page()['statusOptions'].map((o: any) => o.label)).toEqual(['全部', '啟用', '停用']);
+    });
+
+    it('C2 只看需介入：課程請求只帶分校、不分頁；回來時原條件還在', () => {
+      page()['selectedSubjectId'].set('s-zh');
+      coursesServiceMock.list.mockClear();
+      page()['onFilterIntervention']();
+      expect(coursesServiceMock.list.mock.calls.map((c) => (c as unknown[])[0])).toContainEqual({
+        campusId: 'campus-1',
+        pageSize: 0,
+      });
+      page()['exitIntervention']();
+      expect(listCall()).toMatchObject({ subjectId: 's-zh' });
+    });
+
+    it('C2 需介入的課全部展開；B1 只中班名的課展開、中課程名的不動', () => {
+      coursesServiceMock.list.mockImplementation(() =>
+        of({ data: [course('c1'), course('c2')], meta: { total: 2 }, summary: {} }),
+      );
+      page()['loadCourses']();
+      page()['classes'].set([klass('a', 'c1', { scheduleCount: 0 }), klass('b', 'c2')]);
+      page()['onFilterIntervention']();
+      fixture.detectChanges();
+      expect(page()['isCourseCollapsed']('c1')).toBe(false);
+
+      page()['exitIntervention']();
+      page()['expandedCourseIds'].set(new Set());
+      page()['searchQuery'].set('b');
+      fixture.detectChanges();
+      expect(page()['isCourseCollapsed']('c2')).toBe(false);
+      page()['searchQuery'].set('c1');
+      page()['expandedCourseIds'].set(new Set());
+      fixture.detectChanges();
+      expect(page()['isCourseCollapsed']('c1')).toBe(true);
+    });
+
+    it('C5 C2 中最後一個處理完：自動回全部課程', () => {
+      page()['classes'].set([klass('a', 'c1', { scheduleCount: 0 })]);
+      page()['classesLoaded'].set(true);
+      page()['onFilterIntervention']();
+      fixture.detectChanges();
+      expect(page()['attnOnly']()).toBe(true);
+      page()['classes'].set([klass('a', 'c1')]);
+      fixture.detectChanges();
+      expect(page()['attnOnly']()).toBe(false);
+    });
+
+    it('D4／D10 停用的課：沒有〔新增班〕，選單有「啟用課程」、沒有新增班', () => {
+      loadCourses([course('c1', { isActive: false })]);
+      expect(el().querySelector('button[aria-label="在 c1 新增班"]')).toBeNull();
+      vi.spyOn(page() as { isMobile: () => boolean }, 'isMobile').mockReturnValue(true);
+      page()['openCourseMenu'](new Event('click'), course('c1', { isActive: false }), false, {
+        toggle: vi.fn(),
+      });
+      const labels = page()
+        ['courseActionMenuItems']()
+        .map((i: any) => i.label);
+      expect(labels).toContain('啟用課程');
+      expect(labels).not.toContain('新增班');
+    });
+
+    it('F3 停用有開班中班的課：先確認，句子寫明開著的班照常上課', () => {
+      page()['classes'].set([klass('a', 'c1'), klass('b', 'c1', { isActive: false })]);
+      const confirm = vi.spyOn(page() as any, 'openConfirmDialog').mockImplementation(() => {});
+      coursesServiceMock.update.mockClear();
+      page()['toggleCourseActive'](course('c1'));
+      expect(coursesServiceMock.update).not.toHaveBeenCalled();
+      expect(confirm.mock.calls[0][0]).toBe('停用「c1」');
+      expect((confirm.mock.calls[0][1] as any).message).toBe(
+        '這門課還有 1 個班開班中。停用課程不會停掉這些班：它們照常上課、照常算需介入，只是這門課不能再開新班。',
+      );
+    });
+
+    it('F3 沒有開班中的班、或啟用：直接做', () => {
+      coursesServiceMock.update.mockClear();
+      page()['toggleCourseActive'](course('c1'));
+      page()['toggleCourseActive'](course('c2', { isActive: false }));
+      expect((coursesServiceMock.update.mock.calls as unknown[][]).map((c) => c[1])).toEqual([
+        { isActive: false },
+        { isActive: true },
+      ]);
+    });
+
+    it('D13 已結束的班 ⋯ 只有班級詳情、課堂管理', () => {
+      page()['openActionMenu'](new Event('click'), klass('a', 'c1', { endDate: '2020-01-01' }), {
+        toggle: vi.fn(),
+      });
+      expect(
+        page()
+          ['classActionMenuItems']()
+          .map((i: any) => i.label),
+      ).toEqual(['班級詳情', '課堂管理']);
+    });
+
+    it('E 選單 產生課堂不能按的原因：班停用＞沒有時段＞課程停用', () => {
+      const reason = (o: Record<string, unknown>) => {
+        page()['openActionMenu'](new Event('click'), klass('a', 'c1', o), { toggle: vi.fn() });
+        const item = page()['classActionMenuItems']()[3];
+        return item.disabled ? item.label : null;
+      };
+      expect(reason({})).toBeNull();
+      expect(reason({ isActive: false })).toBe('班級沒有開班，不能產生');
+      expect(reason({ scheduleCount: 0 })).toBe('還沒有上課時段，不能產生');
+      expect(reason({ courseIsActive: false })).toBe('課程已停用，不能產生');
+    });
+
+    it('F1a 新增課程：對話框拿到頂欄那一間（不是清單第一間）', () => {
+      refDataMock.campuses.set([
+        { id: 'campus-1', name: '本校', isActive: true },
+        { id: 'campus-2', name: '分校', isActive: true },
+      ]);
+      TestBed.inject(CampusContextService).select('campus-2');
+      // 頁面自己 provide DialogService（不是 TestBed 那個）
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue(null as never);
+      page()['openCreateCourseDialog']();
+      expect((open.mock.calls[0][1] as any).data.lockedCampus).toMatchObject({ id: 'campus-2' });
+    });
+
+    it('G5 科目讀不到：新增課程表單拿到 subjectsFailed', () => {
+      refDataMock.subjectsFailed.set(true);
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue(null as never);
+      page()['openCreateCourseDialog']();
+      expect((open.mock.calls[0][1] as any).data.subjectsFailed).toBe(true);
+      refDataMock.subjectsFailed.set(false);
+    });
+
+    it('G3 已結束的班讀不到：說讀不到、含歷史班級保持勾著', () => {
+      classesServiceMock.list.mockReturnValueOnce(throwError(() => new Error('x')));
+      page()['onToggleHistorical'](true);
+      fixture.detectChanges();
+      expect(text()).toContain('沒有讀到已結束的班，可能是連線問題');
+      expect(page()['showHistorical']()).toBe(true);
     });
   });
 });

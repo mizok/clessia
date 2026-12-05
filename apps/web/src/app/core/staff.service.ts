@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '@env/environment';
+import type { CampusCounts } from './campus-context.service';
 
 /** `kiosk`＝分校門口的掃碼機台（#1127）：只能單獨存在，建立／編輯走 `kiosk-form-dialog` */
 export type StaffRole = 'admin' | 'teacher' | 'kiosk';
@@ -91,6 +92,8 @@ export interface StaffListResponse {
     neverLoggedInCount: number;
     /** 依角色分章的四桶（#1314 ST1）：互斥、和＝total、走與列表同一組篩選 */
     byRole: { admin: number; teacher: number; kiosk: number; inactiveOrArchived: number };
+    /** 分校 chip 的人數（範圍內、不含封存、不受其他篩選影響）。受限管理員沒有未指派 → `null` */
+    campusCounts: CampusCounts;
   };
   meta: {
     total: number;
@@ -105,7 +108,10 @@ export interface StaffQueryParams {
   pageSize?: number;
   search?: string;
   role?: StaffRole;
-  campusId?: string;
+  /** 分校 chip（多選）；後端跟範圍取交集 */
+  campusIds?: readonly string[];
+  /** 「未指派」chip：連沒有服務分校的人一起列（只對不受分校限制的人生效） */
+  includeUnassigned?: boolean;
   subjectId?: string;
   status?: StaffStatus;
 }
@@ -213,8 +219,12 @@ export class StaffService {
       query['role'] = params.role;
     }
 
-    if (params.campusId !== undefined) {
-      query['campusId'] = params.campusId;
+    if (params.campusIds?.length) {
+      query['campusIds'] = params.campusIds.join(',');
+    }
+
+    if (params.includeUnassigned) {
+      query['includeUnassigned'] = true;
     }
 
     if (params.subjectId !== undefined) {

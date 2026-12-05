@@ -17,7 +17,7 @@
           </p>
           @if (result.createdUnassigned > 0) {
             <p class="m-0 text-sm text-zinc-500">
-              其中 {{ result.createdUnassigned }} 堂待指派老師
+              其中 {{ result.createdUnassigned }} 堂還沒排老師
             </p>
           }
           @if (result.skippedExisting > 0) {
@@ -115,7 +115,7 @@
     @if (step() === 'result') {
       <p-button label="稍後指派" [text]="true" severity="secondary" (onClick)="closeDone()" />
       <p-button
-        label="前往指派老師"
+        label="前往排老師"
         icon="pi pi-arrow-right"
         iconPos="right"
         (onClick)="goToSessionsList()"

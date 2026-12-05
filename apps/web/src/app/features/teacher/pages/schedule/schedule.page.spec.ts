@@ -425,7 +425,7 @@ describe('SchedulePage', () => {
     it('色面有掛重新整理：標題列鈕安靜重讀課表、下拉 directive 在色面上', async () => {
       await setup({ sessions: [s()] });
       const sessions = spies.sessions.mock.calls.length;
-      fixture.nativeElement.querySelector('app-page-open [aria-label="重新整理"]').click();
+      fixture.nativeElement.querySelector('app-page-open [data-testid="refresh"]').click();
       fixture.detectChanges();
       expect(spies.sessions.mock.calls.length).toBeGreaterThan(sessions);
       expect(h1()).toBe('下一堂 19:00 國二數學 A 班，還有 7 小時。');

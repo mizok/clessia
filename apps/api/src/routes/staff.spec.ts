@@ -141,13 +141,13 @@ describe('GET /api/staff —— 分校範圍要下到 staff_campuses 的查詢�
 });
 
 /**
- * 沒指派服務分校的人（擁有者帳號：bootstrap-org 建的、`staff_campuses` 沒列）在分校視角也要列出來。
+ * 「未指派」chip：沒指派服務分校的人（擁有者帳號：bootstrap-org 建的、`staff_campuses` 沒列）要帶 includeUnassigned 才列。
  * builder 那條（沒有 pool 時）跟 `lib/staff-list-sql.ts` 各一份，真 DB 逐欄比對在 `contract/staff-list.contract.ts`；
  * 這裡守形狀：不受限者的 `.in('id', …)` 含沒分校的人，受限管理員不含（範圍規則不動）。
  */
-describe('GET /api/staff —— 沒指派服務分校的人在分校視角也列出來', () => {
+describe('GET /api/staff —— 未指派 chip', () => {
   const CAMPUS = '00000000-0000-0000-0000-0000000000c1';
-  async function staffIdFilter(campusScope: readonly string[] | null) {
+  async function staffIdFilter(campusScope: readonly string[] | null, qs: string) {
     const idIn: string[][] = [];
     const rows: Record<string, unknown[]> = {
       // org 裡兩位：a 有服務分校、owner 沒有
@@ -180,18 +180,26 @@ describe('GET /api/staff —— 沒指派服務分校的人在分校視角也列
       await next();
     });
     app.route('/', staffRoute.default as unknown as Hono);
-    await app.request(`/?campusId=${CAMPUS}`);
+    await app.request(`/?${qs}`);
 
     return idIn.flat();
   }
 
-  it('不受分校限制者選了某分校：沒有任何服務分校的人也在名單裡', async () => {
+  it('不受分校限制者勾了某分校＋未指派：沒有任何服務分校的人也在名單裡', async () => {
     // staff_campuses 的替身回 s-a（不分分校，替身不過濾）；owner 沒分校 → 補進來
-    expect(await staffIdFilter(null)).toContain('s-owner');
+    expect(await staffIdFilter(null, `campusIds=${CAMPUS}&includeUnassigned=true`)).toContain(
+      's-owner',
+    );
   });
 
-  it('受限管理員：不補（範圍規則不動，那些人對他本來就讀不到）', async () => {
-    expect(await staffIdFilter([CAMPUS])).not.toContain('s-owner');
+  it('只勾分校、沒勾未指派：不補（12-05 起未指派是一顆普通 chip，不再是不受限者的特例）', async () => {
+    expect(await staffIdFilter(null, `campusIds=${CAMPUS}`)).not.toContain('s-owner');
+  });
+
+  it('受限管理員帶了未指派也不補（範圍規則不動，那些人對他本來就讀不到）', async () => {
+    expect(
+      await staffIdFilter([CAMPUS], `campusIds=${CAMPUS}&includeUnassigned=true`),
+    ).not.toContain('s-owner');
   });
 });
 

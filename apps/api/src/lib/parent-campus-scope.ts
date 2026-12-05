@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { campusFilterIds, type CampusScope } from './campus-scope';
+import { campusFilterIds, type CampusCounts, type CampusScope } from './campus-scope';
 
 /**
  * 家長的分校範圍。**判準只有一份，住在這裡。**
@@ -34,6 +34,85 @@ import { campusFilterIds, type CampusScope } from './campus-scope';
 export const PARENT_SCOPE_EMBED =
   ', scope_rel:parent_student_relations!inner(students!inner(enrollments!inner(classes!inner(campus_id))))';
 export const PARENT_SCOPE_FILTER = 'scope_rel.students.enrollments.classes.campus_id';
+
+/**
+ * 「未指派」chip（12-05）：孩子一筆報名都沒有的家長 —— 任何分校的範圍都不含他，所以只有不受限的人看得到。
+ *
+ * 跟分校一起勾時，分校那半改用 **left 版**（{@link PARENT_SCOPE_LEFT_EMBED}：條件只篩 embed、不排除家長），
+ * 再用 {@link PARENT_SCOPE_OR_UNASSIGNED} 收「分校 embed 有東西」或「一筆報名都沒有」。
+ * 本機 PostgREST 實測（12-05）：`any_rel=is.null` 是反向 join；搜尋的 `or` 跟這條 `or` 同時在時是 AND。
+ */
+export const PARENT_SCOPE_LEFT_EMBED =
+  ', scope_rel:parent_student_relations(students!inner(enrollments!inner(classes!inner(campus_id))))';
+export const PARENT_ANY_ENROLLMENT_EMBED =
+  ', any_rel:parent_student_relations(students!inner(enrollments!inner(id)))';
+export const PARENT_SCOPE_OR_UNASSIGNED = 'scope_rel.not.is.null,any_rel.is.null';
+
+/** 家長清單上的分校條件：`campusSelection` 的結果 → select 要加的 embed＋套條件 */
+export function parentCampusFilter(sel: {
+  campusIds: readonly string[] | null;
+  unassigned: boolean;
+}): {
+  embed: string;
+  apply: <Q extends { in(c: string, v: string[]): Q; or(f: string): Q }>(q: Q) => Q;
+} {
+  if (sel.campusIds === null) return { embed: '', apply: (q) => q };
+  const ids = [...sel.campusIds];
+  if (!sel.unassigned) {
+    return { embed: PARENT_SCOPE_EMBED, apply: (q) => q.in(PARENT_SCOPE_FILTER, ids) };
+  }
+
+  return {
+    embed: PARENT_SCOPE_LEFT_EMBED + PARENT_ANY_ENROLLMENT_EMBED,
+    apply: (q) => q.in(PARENT_SCOPE_FILTER, ids).or(PARENT_SCOPE_OR_UNASSIGNED),
+  };
+}
+
+/**
+ * 家長清單的 chip 人數（不含封存、不受其他篩選影響）。一個家長的孩子跨兩間就兩邊各算。
+ * 每間一支 head count 讓 DB 數 —— 撈列回來數會被 max_rows 截斷。
+ * ponytail: 分校數＋2 支 head count／每次清單請求；分校多時改成一支 RPC
+ */
+export async function countParentsByCampus(
+  supabase: SupabaseClient,
+  orgId: string,
+  scope: CampusScope,
+): Promise<CampusCounts> {
+  let campusIds: readonly string[];
+  if (scope === null) {
+    const { data, error } = await supabase
+      .from('campuses')
+      .select('id')
+      .eq('org_id', orgId)
+      .order('id');
+    if (error) throw new Error(`countParentsByCampus failed: ${error.message}`);
+    campusIds = ((data ?? []) as Array<{ id: string }>).map((r) => r.id);
+  } else {
+    campusIds = [...scope].sort();
+  }
+  const live = (embed: string) =>
+    supabase
+      .from('parents')
+      .select('id' + embed, { count: 'exact', head: true })
+      .eq('org_id', orgId)
+      .neq('status', 'archived');
+  const [total, unassigned, ...perCampus] = await Promise.all([
+    scope === null ? live('') : live(PARENT_SCOPE_EMBED).in(PARENT_SCOPE_FILTER, [...scope]),
+    scope === null ? live(PARENT_ANY_ENROLLMENT_EMBED).is('any_rel', null) : null,
+    ...campusIds.map((id) => live(PARENT_SCOPE_EMBED).eq(PARENT_SCOPE_FILTER, id)),
+  ]);
+  const failed = [total, unassigned, ...perCampus].find((r) => r?.error)?.error;
+  if (failed) throw new Error(`countParentsByCampus failed: ${failed.message}`);
+  const byCampus = Object.fromEntries(
+    campusIds.map((id, i) => [id, perCampus[i]!.count ?? 0] as const).filter(([, n]) => n > 0),
+  );
+
+  return {
+    total: total!.count ?? 0,
+    unassigned: unassigned ? (unassigned.count ?? 0) : null,
+    byCampus,
+  };
+}
 
 /** ponytail: O(範圍內關聯列) 每次呼叫；量大時升級成 RPC／view（migration） */
 const PAGE = 1000;

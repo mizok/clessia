@@ -14,6 +14,7 @@ import {
 } from '@core/classes.service';
 import { SCHOOL_CALENDAR_KIND_LABELS } from '@core/schools.service';
 import { SystemClockService } from '@core/system-clock.service';
+import { classSaveErrorText } from '../class-form-dialog/class-form-dialog.component';
 
 /** 預覽清單的一列：**一天一列**（API 的排除是按日，同一天兩個時段不能各自排除，R7） */
 interface PreviewDay {
@@ -55,8 +56,8 @@ const MAX_DAYS = 200;
 /**
  * 產生課堂（#2361，內容照 A6 class.html:198-237 genDialog）：
  * 說明句 → 開始／結束日期（原生 date）→「預覽課堂」→ 一天一列的勾選清單（取消勾選＝排除那一天）→
- * 「確認產生 N 堂」。改了日期就回到第一段。完成照稿 toast＋關窗；有待指派老師的堂時保留結果頁與
- * 「前往指派老師」（舊有新無，R2）。API 照舊收 excludeDates。
+ * 「確認產生 N 堂」。改了日期就回到第一段。完成照稿 toast＋關窗；有還沒排老師的堂時保留結果頁與
+ * 「前往排老師」（舊有新無，R2）。API 照舊收 excludeDates。
  */
 @Component({
   selector: 'app-generate-sessions-dialog',
@@ -247,11 +248,7 @@ export class GenerateSessionsDialogComponent {
       },
       error: (err) => {
         this.loading.set(false);
-        this.messageService.add({
-          severity: 'error',
-          summary: '預覽失敗',
-          detail: err.error?.error || '請稍後再試',
-        });
+        this.reason.set(classSaveErrorText(err));
       },
     });
   }
@@ -267,7 +264,7 @@ export class GenerateSessionsDialogComponent {
         next: (res) => {
           this.loading.set(false);
           this.generationResult.set(res);
-          // 有待指派老師的堂：留結果頁與「前往指派老師」（舊有新無，R2）
+          // 有還沒排老師的堂：留結果頁與「前往排老師」（舊有新無，R2）
           if (res.createdUnassigned > 0) {
             this.step.set('result');
             return;
@@ -282,11 +279,7 @@ export class GenerateSessionsDialogComponent {
         },
         error: (err) => {
           this.loading.set(false);
-          this.messageService.add({
-            severity: 'error',
-            summary: '產生失敗',
-            detail: err.error?.error || '請稍後再試',
-          });
+          this.reason.set(classSaveErrorText(err));
         },
       });
   }

@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   applyCampusFilter,
   campusFilterIds,
+  campusSelection,
+  campusChipCounts,
   CampusScopeMissingError,
   filtersCampus,
   getCampusScope,
@@ -265,5 +267,76 @@ describe('grantsWiderThanScope 把 `*` 當成 all_campuses（#1831）', () => {
   it('受限範圍送 `*` → true；不受限 → false', () => {
     expect(grantsWiderThanScope(['campus-1'], ['*'])).toBe(true);
     expect(grantsWiderThanScope(null, ['*'])).toBe(false);
+  });
+});
+
+describe('campusSelection —— 人的頁面的分校 chip（多選＋未指派）', () => {
+  it('不受限、沒勾 → 不篩，也不用另外帶未指派（全部本來就含）', () => {
+    expect(campusSelection(null, [], false)).toEqual({ campusIds: null, unassigned: false });
+  });
+
+  it('不受限、勾兩間 → 就那兩間', () => {
+    expect(campusSelection(null, ['a', 'b'], false)).toEqual({
+      campusIds: ['a', 'b'],
+      unassigned: false,
+    });
+  });
+
+  it('不受限、勾一間＋未指派 → 那一間加沒分校的人', () => {
+    expect(campusSelection(null, ['a'], true)).toEqual({ campusIds: ['a'], unassigned: true });
+  });
+
+  it('不受限、只勾未指派 → 空清單＋未指派（只列沒分校的人）', () => {
+    expect(campusSelection(null, [], true)).toEqual({ campusIds: [], unassigned: true });
+  });
+
+  it('受限、沒勾 → 他被指派的全部', () => {
+    expect(campusSelection(['a', 'b'], [], false)).toEqual({
+      campusIds: ['a', 'b'],
+      unassigned: false,
+    });
+  });
+
+  it('受限、勾了範圍外的 → 交集，範圍外的那間拿掉', () => {
+    expect(campusSelection(['a'], ['a', 'z'], false)).toEqual({
+      campusIds: ['a'],
+      unassigned: false,
+    });
+    expect(campusSelection(['a'], ['z'], false)).toEqual({ campusIds: [], unassigned: false });
+  });
+
+  it('受限、帶未指派 → 不給（只帶未指派＝零筆，不是退回他的全部）', () => {
+    expect(campusSelection(['a'], [], true)).toEqual({ campusIds: [], unassigned: false });
+    expect(campusSelection(['a'], ['a'], true)).toEqual({ campusIds: ['a'], unassigned: false });
+  });
+});
+
+describe('campusChipCounts —— chip 上的人數', () => {
+  const rows = [
+    { campusIds: ['a'] },
+    { campusIds: ['a', 'b'] },
+    { campusIds: ['c'] },
+    { campusIds: [] },
+    { campusIds: [] },
+  ];
+
+  it('不受限：全部含沒分校的人，跨校的人兩邊各算', () => {
+    expect(campusChipCounts(rows, null)).toEqual({
+      total: 5,
+      unassigned: 2,
+      byCampus: { a: 2, b: 1, c: 1 },
+    });
+  });
+
+  it('受限：範圍外的分校不出現、只在範圍外與沒分校的人不算、沒有未指派', () => {
+    expect(campusChipCounts(rows, ['b'])).toEqual({
+      total: 1,
+      unassigned: null,
+      byCampus: { b: 1 },
+    });
+  });
+
+  it('一間都沒被指派：全是 0', () => {
+    expect(campusChipCounts(rows, [])).toEqual({ total: 0, unassigned: null, byCampus: {} });
   });
 });

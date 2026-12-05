@@ -15,6 +15,7 @@ import {
 import { addDaysToDateString, taipeiDateString } from '@core/system-clock.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { shortDate } from '@shared/utils/schedule-effective.util';
+import { classSaveErrorText } from '../class-form-dialog.component';
 
 export interface ScheduleSplitDialogData {
   classId: string;
@@ -104,6 +105,35 @@ export class ScheduleSplitDialogComponent {
     return null;
   });
 
+  /** 「改成」那一段（K19）：「週四 18:00–19:30」 */
+  protected readonly newLabel = computed(() => {
+    const f = this.form();
+    return `${WEEKDAY[f.weekday]} ${f.startTime}–${f.endTime}`;
+  });
+  protected readonly fromLabel = computed(() =>
+    this.form().fromDate ? shortDate(this.form().fromDate) : '',
+  );
+  protected readonly untilLabel = this.old.effectiveTo
+    ? `到 ${shortDate(this.old.effectiveTo)}`
+    : '到班期結束';
+  /** 跟原本一模一樣＝還沒改，不預覽 */
+  protected readonly unchanged = computed(() => {
+    const f = this.form();
+    return (
+      f.weekday === this.old.weekday &&
+      f.startTime === this.old.startTime.slice(0, 5) &&
+      f.endTime === this.old.endTime.slice(0, 5) &&
+      f.teacherId === this.old.teacherId &&
+      f.classroomId === this.old.classroomId
+    );
+  });
+
+  private previewTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * K19：每改一次就重算「會發生什麼」—— 用 split 的 dryRun（同一份 SQL 再 ROLLBACK），數字是真的。
+   * 停手 300ms 才打，日期不合或還沒改就不打
+   */
   protected update<K extends keyof ReturnType<typeof this.form>>(
     field: K,
     value: ReturnType<typeof this.form>[K],
@@ -111,17 +141,17 @@ export class ScheduleSplitDialogComponent {
     this.form.update((f) => ({ ...f, [field]: value }));
     this.preview.set(null);
     this.error.set(null);
+    clearTimeout(this.previewTimer);
+    if (this.invalid() || this.unchanged()) return;
+    this.previewTimer = setTimeout(() => this.send(true), 300);
   }
 
   protected keptLine(k: SplitScheduleResult['kept'][number]): string {
     return `${shortDate(k.sessionDate)} ${k.startTime.slice(0, 5)}：${k.reasons.map((r) => REASON_LABEL[r]).join('、')}`;
   }
 
-  protected runPreview(): void {
-    this.send(true);
-  }
-
   protected confirm(): void {
+    if (!this.preview() || this.loading()) return;
     this.send(false);
   }
 
@@ -152,7 +182,7 @@ export class ScheduleSplitDialogComponent {
       error: (err) => {
         this.loading.set(false);
         this.preview.set(null);
-        this.error.set(err?.error?.error || '改時段失敗，請稍後再試');
+        this.error.set(classSaveErrorText(err));
       },
     });
   }
