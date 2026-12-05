@@ -2850,6 +2850,31 @@ describe('SessionsPage', () => {
       expect(axis.classList.contains('pr-3')).toBe(true);
     });
 
+    // 12-05 擁有者：點異動只標出那一堂，不開選單（多餘又擾民）
+    it('跑馬燈點單堂：標出那一堂 1.6 秒、不點它的 ⋯、捲到中間；時間到標示移除', async () => {
+      await show([sess({})]);
+      const root = fixture.nativeElement as HTMLElement;
+      const block = root.querySelector('app-schedule-gantt button[data-session-menu="s1"]')!;
+      const scroll = vi.fn();
+      Element.prototype.scrollIntoView = scroll;
+      const click = vi.spyOn(HTMLElement.prototype, 'click');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      (component as unknown as { onTickerSession: (p: unknown) => void }).onTickerSession({
+        sessionId: 's1',
+        date: '2026-04-15',
+      });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(scroll).toHaveBeenCalledWith({ block: 'center', inline: 'center' });
+      expect(block.classList).toContain('session-flash');
+      expect(click).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1599);
+      expect(block.classList).toContain('session-flash');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(block.classList).not.toContain('session-flash');
+    });
+
     it('全部停課：不畫這一行（#2651：色面已經講了，不再講第四次）', async () => {
       await show([sess({ status: 'cancelled' })]);
       expect(line()).toBeNull();
