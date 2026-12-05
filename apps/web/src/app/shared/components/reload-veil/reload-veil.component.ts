@@ -48,7 +48,7 @@ import {
             class="reload-veil__rail pointer-events-none sticky top-3 z-10 flex h-0 justify-center"
           >
             <p
-              class="reload-veil__status pointer-events-auto m-0 inline-flex items-center gap-2 rounded-full border border-solid border-zinc-200 bg-white px-3 py-1 text-sm font-medium text-zinc-700 shadow-sm"
+              class="reload-veil__status pointer-events-auto m-0 inline-flex items-center gap-2 rounded-full border border-solid border-zinc-200 bg-white px-4 py-2 text-sm font-medium text-zinc-700 shadow-sm"
               role="status"
             >
               <span

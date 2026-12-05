@@ -51,6 +51,7 @@ import type { ConfirmDialogData } from '@shared/components/confirm-dialog/confir
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { ReferenceDataService } from '@core/reference-data.service';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import { loginLinkErrorDetail } from '@shared/utils/login-link-error.util';
@@ -125,6 +126,7 @@ const isKiosk = (staff: Staff) => staff.roles.includes('kiosk');
     ReloadVeilComponent,
     PageActionsComponent,
     PageOpenComponent,
+    CampusScopeLineComponent,
     ChapterHeadComponent,
     CommonModule,
     FormsModule,

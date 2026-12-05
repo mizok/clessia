@@ -3,13 +3,15 @@ title: 家長資料
 summary: 管理家長帳號，關聯學生，處理帳號相關操作。
 category: spec
 status: active
-updated: 2026-10-22
+updated: 2026-12-05
 tags: [specs, admin, student-affairs, parents]
 ---
 
 # 家長資料
 
 **路徑**: `/admin/parents`
+
+清單跟頂欄分校走，標題下一行寫明範圍：「只顯示 {分校名} 的家長 · 切換分校」（連到頂欄分校選單；只有一間就不寫連結）。家長頁是日常頁、沒有「全部分校」。
 **角色**: Admin
 **分組**: 學務管理
 
