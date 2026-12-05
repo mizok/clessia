@@ -33,6 +33,15 @@ describe('ClassRowComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('國三英文 B');
   });
 
+  it('班名手機字級比課程名小一級（13），桌機 14', async () => {
+    await setup();
+
+    const name = fixture.nativeElement.querySelector('[data-part="name"]') as HTMLElement;
+    expect(name.classList).toContain('text-md');
+    expect(name.classList).toContain('wide:text-base');
+    expect(name.classList).not.toContain('text-base');
+  });
+
   it('沒有時間表時顯示提示', async () => {
     await setup(makeClass({ schedules: [] }));
 
