@@ -169,6 +169,17 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
     expect(x()).toBeCloseTo(start + 0.5, 1);
   });
 
+  it('更新中：進度線歸零（不留著走到一半的長度）、不做過場動畫', async () => {
+    const { q, tick } = setup();
+    await tick(15_000);
+    const bar = () => q('bar') as HTMLElement;
+    expect(bar().style.transform).not.toBe('scaleX(0)');
+    q('refresh')!.dispatchEvent(new Event('click'));
+    await tick(3000); // 請求還沒回：倒數時鐘照走，線也不能跟著長
+    expect(bar().style.transform).toBe('scaleX(0)');
+    expect(bar().style.transition).toBe('none');
+  });
+
   it('按壓回饋：圓縮 .96 並加深底色（用 active，觸控也有，不只 hover）', () => {
     const { q } = setup();
     const circle = q('refresh')!.firstElementChild!; // 藥丸
