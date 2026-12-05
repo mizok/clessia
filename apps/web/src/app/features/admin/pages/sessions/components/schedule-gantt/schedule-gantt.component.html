@@ -52,19 +52,19 @@
         </div>
         <div
           class="relative bg-[linear-gradient(to_right,var(--zinc-200)_1px,transparent_1px)]"
-          [style.height.px]="row.lanes * 70"
+          [style.height.px]="row.lanes * 82"
           [style.background-size]="'calc(100% / ' + hours() + ') 100%'"
         >
           @for (b of row.blocks; track b.session.id) {
             <div
-              class="group absolute mt-1 h-[62px] px-0.5"
+              class="group absolute mt-1 h-[74px] px-0.5"
               [style.left.%]="b.left"
               [style.width.%]="b.width"
-              [style.top.px]="b.lane * 70"
+              [style.top.px]="b.lane * 82"
             >
               <button
                 type="button"
-                class="flex h-full min-h-11 w-full cursor-pointer flex-col items-start gap-px overflow-hidden rounded-md py-1.5 pr-[30px] pl-2.5 text-left text-zinc-900 transition-colors hover:border-zinc-900"
+                class="flex h-full min-h-11 w-full cursor-pointer flex-col items-start gap-px overflow-hidden rounded-md pt-1.5 pb-2.5 pr-[30px] pl-2.5 text-left text-zinc-900 transition-colors hover:border-zinc-900"
                 [class.border]="kind(b.session) === 'next' || kind(b.session) === 'done'"
                 [class.border-zinc-300]="kind(b.session) === 'next'"
                 [class.border-surface-border]="kind(b.session) === 'done'"
@@ -79,8 +79,8 @@
                 [class.bg-transparent]="!selected(b.session) && kind(b.session) === 'cancelled'"
                 [class.bg-zinc-100]="selected(b.session)"
                 [class.ring-2]="selected(b.session)"
+                [class.ring-inset]="selected(b.session)"
                 [class.ring-zinc-900]="selected(b.session)"
-                [class.ring-offset-2]="selected(b.session)"
                 [attr.data-session-menu]="b.session.id"
                 [attr.aria-label]="
                   b.session.className +
