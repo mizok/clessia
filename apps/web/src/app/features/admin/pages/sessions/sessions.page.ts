@@ -292,18 +292,13 @@ export class SessionsPage implements OnInit {
   protected readonly clashIds = computed(() => this.layout()?.clashIds ?? new Set<string>());
   protected readonly dayGroups = computed(() => groupByStart(this.displayedSessions()));
   protected readonly resultChapters = computed(() => groupByDate(this.displayedSessions()));
-  /**
-   * 週視圖的欄（#1923：A6 只畫週一～週六）。週日欄跟週列同一條規則（`stripDays`），另外**那週週日有課就一定留**
-   * —— `sundayHasSessions` 是另外查的，還沒回來或查失敗時不能讓已經拿到的週日課從欄與色面的堂數裡消失。
-   */
-  protected readonly week = computed(() => {
-    const days = summarizeWeek(
+  /** 週視圖的欄：永遠七欄（12-05 擁有者：週日沒課只畫六格像壞掉；A6 稿藏週日，見 a6-adoption-rules） */
+  protected readonly week = computed(() =>
+    summarizeWeek(
       this.weekDays().map((d) => format(d, 'yyyy-MM-dd')),
       this.displayedSessions(),
-    );
-    const showSunday = this.stripDays().length === 7 || days[6].sessions.length > 0;
-    return showSunday ? days : days.slice(0, 6);
-  });
+    ),
+  );
   protected readonly isThisWeek = computed(() =>
     isSameDay(this.weekDays()[0], startOfWeek(this.now(), { weekStartsOn: 1 })),
   );
@@ -1158,19 +1153,8 @@ export class SessionsPage implements OnInit {
     return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
   });
 
-  /**
-   * 週列的格子（#1620，A6 `.dtabs` 只畫週一～週六）。週日在三種情況出現：那週週日有課（不然那天的課在
-   * 日視圖沒有入口）、今天就是那週的週日（計畫席 10-15 補）、正停在週日（例如從異動跳過來）。
-   */
-  private readonly sundayHasSessions = signal(false);
-  private sundayChecked = '';
-  protected readonly stripDays = computed(() => {
-    const days = this.weekDays();
-    const sunday = days[6];
-    const show =
-      this.sundayHasSessions() || isSameDay(this.day(), sunday) || isSameDay(this.now(), sunday);
-    return show ? days : days.slice(0, 6);
-  });
+  /** 週列的格子：永遠七格（12-05 擁有者） */
+  protected readonly stripDays = this.weekDays;
 
   /**
    * 手機週列的日期字（#1620）：每格只剩約 38px，「10/12」會跟隔壁黏在一起（#1441 同一個坑）。
@@ -1182,25 +1166,6 @@ export class SessionsPage implements OnInit {
     const writeMonth =
       d.getDate() === 1 || (isSameDay(d, days[0]) && !days.some((day) => day.getDate() === 1));
     return writeMonth ? format(d, 'M/d') : String(d.getDate());
-  }
-
-  /** 換週或換分校才問一次（同一週換天不重查） */
-  private checkSunday(target: Date): void {
-    const sunday = format(addDays(startOfWeek(target, { weekStartsOn: 1 }), 6), 'yyyy-MM-dd');
-    const campusIds = this.selectedCampusIds().length > 0 ? this.selectedCampusIds() : undefined;
-    const key = `${sunday}|${campusIds?.join(',') ?? ''}`;
-    if (key === this.sundayChecked) return;
-    this.sundayChecked = key;
-    this.sundayHasSessions.set(false);
-    this.sessionsService.hasSessionsOn(sunday, campusIds).subscribe({
-      next: (has) => {
-        if (this.sundayChecked === key) this.sundayHasSessions.set(has);
-      },
-      error: () => {
-        // ponytail: 查不到就當沒有 —— 只是少一格入口，週視圖仍看得到週日
-        if (this.sundayChecked === key) this.sundayChecked = '';
-      },
-    });
   }
 
   /** 日期條點某天：週視圖時也切回那天的日視圖（A6：週視圖點一天＝看那天） */
@@ -1667,7 +1632,6 @@ export class SessionsPage implements OnInit {
             ]
           : this.listDateRange();
     this.now.set(new Date());
-    if (mode !== 'results') this.checkSunday(target);
     const rawIds = this.selectedTeacherIds();
     const realTeacherIds = rawIds.filter((id) => id !== '__unassigned__');
     const hasUnassigned = rawIds.includes('__unassigned__');

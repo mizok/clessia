@@ -51,7 +51,6 @@ describe('SessionsPage', () => {
   });
   const sessionsServiceMock = {
     list: vi.fn(() => of(makeListResponse())),
-    hasSessionsOn: vi.fn((_date: string, _campusIds?: string[]) => of(false)),
     listChanges: vi.fn(() => of({ data: [], meta: { total: 0, page: 1, pageSize: 100 } })),
     batchAssignTeacher: vi.fn(() =>
       of({ updated: 0, skippedConflicts: 0, skippedNotEligible: 0, conflicts: [], dryRun: true }),
@@ -132,8 +131,6 @@ describe('SessionsPage', () => {
     localStorage.removeItem('clessia.campusContext');
     localStorage.removeItem('clessia.campusContext.single');
     sessionsServiceMock.list.mockClear();
-    sessionsServiceMock.hasSessionsOn.mockReset();
-    sessionsServiceMock.hasSessionsOn.mockReturnValue(of(false));
     sessionsServiceMock.batchAssignTeacher.mockClear();
     sessionsServiceMock.batchUpdateTime.mockClear();
     sessionsServiceMock.batchCancel.mockClear();
@@ -2166,8 +2163,8 @@ describe('SessionsPage', () => {
       const el = fixture.nativeElement as HTMLElement;
       const mobile = el.querySelectorAll('[data-part="dtabs"] button b.wide\\:hidden');
       const desktop = el.querySelectorAll('[data-part="dtabs"] button b.max-wide\\:hidden');
-      expect(mobile.length).toBe(6);
-      expect(desktop.length).toBe(6);
+      expect(mobile.length).toBe(7);
+      expect(desktop.length).toBe(7);
       for (const b of Array.from(mobile)) expect(b.classList.contains('text-base')).toBe(true);
       for (const b of Array.from(desktop)) expect(b.classList.contains('wide:text-lg')).toBe(true);
       // 預設日檢視：‹ › 是前一天／後一天（#2651）
@@ -2715,7 +2712,7 @@ describe('SessionsPage', () => {
     });
   });
 
-  /** #1923：週欄跟週列同一條規則（週日沒課就六欄），另外週日有課一定留（審核席 #1945 的四項） */
+  /** 週欄跟週列都是七欄（12-05 起週日沒課也畫） */
   describe('週檢視的欄（#1923）', () => {
     type C = {
       setView: (v: 'day' | 'week') => void;
@@ -2731,40 +2728,29 @@ describe('SessionsPage', () => {
     const mon = makeSession({ id: 'mon', sessionDate: '2026-04-13', startTime: '17:00' });
     const sun = makeSession({ id: 'sun', sessionDate: '2026-04-19', startTime: '10:00' });
 
-    async function openWeek(sessions: Session[], sundayHas: boolean) {
+    async function openWeek(sessions: Session[]) {
       sessionsServiceMock.list.mockReturnValue(of(makeListResponse(sessions)));
-      sessionsServiceMock.hasSessionsOn.mockReturnValue(of(sundayHas));
       c().setView('week');
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
     }
 
-    it('週日沒課：六欄、週區間字到週六', async () => {
-      await openWeek([mon], false);
-      expect(cols()).toHaveLength(6);
-      expect(grid().classList.contains('grid-cols-6')).toBe(true);
-      expect(grid().classList.contains('grid-cols-7')).toBe(false);
-      expect(c().weekLabel()).toBe('4/13 – 4/18');
-    });
-
-    it('週日有課（週日查詢回 true）：七欄、週區間字到週日', async () => {
-      await openWeek([mon, sun], true);
+    it('週日沒課：照樣七欄、週區間字到週日（12-05 擁有者：六格像壞掉）', async () => {
+      await openWeek([mon]);
       expect(cols()).toHaveLength(7);
       expect(grid().classList.contains('grid-cols-7')).toBe(true);
       expect(c().weekLabel()).toBe('4/13 – 4/19');
     });
 
-    it('週日查詢還是 false（沒回或失敗），但已經拿到週日的課：仍是七欄，色面堂數算進週日那堂', async () => {
-      await openWeek([mon, sun], false);
+    it('週日有課：七欄，色面堂數算進週日那堂', async () => {
+      await openWeek([mon, sun]);
       expect(cols()).toHaveLength(7);
-      expect(grid().classList.contains('grid-cols-7')).toBe(true);
-      expect(c().weekLabel()).toBe('4/13 – 4/19');
       expect(c().headline()).toContain('2 堂課');
     });
 
     it('批次模式：週檢視與篩選結果（依日期分章）的列都有勾選框，手機也出現', async () => {
-      await openWeek([mon], false);
+      await openWeek([mon]);
       c().picking.set(true);
       fixture.detectChanges();
       const pickCells = () =>
@@ -2787,7 +2773,7 @@ describe('SessionsPage', () => {
     const el = () => fixture.nativeElement as HTMLElement;
     const tabs = () => Array.from(el().querySelectorAll('[data-part="dtabs"] button'));
 
-    it('沒有週日的課：只有週一～週六', async () => {
+    it('永遠七格：週一～週日，週日沒課也在（12-05 擁有者）', async () => {
       await fixture.whenStable();
       fixture.detectChanges();
       expect(tabs().map((t) => t.querySelector('span')?.textContent?.trim())).toEqual([
@@ -2797,33 +2783,14 @@ describe('SessionsPage', () => {
         '週四',
         '週五',
         '週六',
+        '週日',
       ]);
-      expect(sessionsServiceMock.hasSessionsOn.mock.calls.at(-1)?.[0]).toBe('2026-04-19');
-    });
-
-    it('這週週日有課：多一格週日（不然日視圖沒有入口）', async () => {
-      sessionsServiceMock.hasSessionsOn.mockReturnValue(of(true));
-      (component as unknown as { shiftWeek: (n: number) => void }).shiftWeek(1);
-      fixture.detectChanges();
-      await fixture.whenStable();
-      fixture.detectChanges();
-      expect(sessionsServiceMock.hasSessionsOn.mock.calls.at(-1)?.[0]).toBe('2026-04-26');
-      expect(tabs().at(-1)?.querySelector('span')?.textContent?.trim()).toBe('週日');
-      expect(tabs()).toHaveLength(7);
-    });
-
-    it('同一週換天不重查週日', async () => {
-      await fixture.whenStable();
-      const n = sessionsServiceMock.hasSessionsOn.mock.calls.length;
-      (tabs()[0] as HTMLElement).click();
-      fixture.detectChanges();
-      expect(sessionsServiceMock.hasSessionsOn.mock.calls.length).toBe(n);
     });
 
     it('手機日期字：1 號寫月/日，這週沒有 1 號才由第一格寫，其餘寫日（#1441、#2735）', () => {
       const short = () =>
         tabs().map((t) => t.querySelector('b.wide\\:hidden')?.textContent?.trim());
-      expect(short()).toEqual(['4/13', '14', '15', '16', '17', '18']);
+      expect(short()).toEqual(['4/13', '14', '15', '16', '17', '18', '19']);
       const fn = (component as unknown as { stripDateShort: (d: Date, days: Date[]) => string })
         .stripDateShort;
       const week = (y: number, m: number, d: number) =>
@@ -2869,14 +2836,6 @@ describe('SessionsPage', () => {
       expect(c.contentMotion()).toBeNull();
       c.loadSessions();
       expect(c.contentMotion()).toBeNull();
-    });
-
-    it('今天是這週的週日、但週日沒有課：週日格照樣出現', () => {
-      vi.setSystemTime(new Date('2026-04-19T04:00:00Z')); // 台北週日中午
-      (component as unknown as { loadSessions: () => void }).loadSessions();
-      fixture.detectChanges();
-      expect(sessionsServiceMock.hasSessionsOn).toHaveReturned();
-      expect(tabs().at(-1)?.querySelector('span')?.textContent?.trim()).toBe('週日');
     });
 
     it('沒有「回到今天」、沒有日曆跳日；‹ › 還在（日檢視是前一天／後一天，#2651）', () => {
