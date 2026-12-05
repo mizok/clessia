@@ -91,6 +91,11 @@ describe('resolveAttendanceModes', () => {
         { id: 'b', attendance_mode: 'per_session' },
       ],
     });
+    const { client: c2, calls } = fakeDb({ campuses: [] });
+    await resolveAttendanceModes(c2, 'org-1', ['a', 'b']);
+    // 給了清單就只讀那幾間（帶 org 條件）
+    expect(calls).toContainEqual({ table: 'campuses', op: 'in', column: 'id', value: ['a', 'b'] });
+    expect(calls).toContainEqual({ table: 'campuses', op: 'eq', column: 'org_id', value: 'org-1' });
     const r = await resolveAttendanceModes(client, 'org-1', ['a', 'b']);
     expect(r.modeOf!('a')).toBe('daily_checkin');
     expect(r.modeOf!('b')).toBe('per_session');

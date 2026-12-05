@@ -822,6 +822,45 @@ describe('POST /api/daily-checkins —— 確認資訊（學生名＋今日課�
     expect(byId['s-late']).toMatchObject({ onLeave: true, attendance: 'on_leave' });
   });
 
+  /** 點名方式逐堂看分校（12-05 拿掉機構層）：回應的 attendanceMode 也跟著分校走 */
+  const postWith = async (
+    extra: Parameters<typeof createCheckinApp>[0],
+    campusId?: string,
+  ): Promise<string> => {
+    const { app } = createCheckinApp(extra);
+    const res = await app.request('/api/daily-checkins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        studentId: '00000000-0000-4000-8000-0000000000b1',
+        checkinDate: '2026-04-06',
+        ...(campusId ? { campusId } : {}),
+      }),
+    });
+    expect(res.status).toBe(201);
+    return ((await res.json()) as { attendanceMode: string }).attendanceMode;
+  };
+
+  it('沒指名分校、今天一堂在隨堂分校一堂在日到班分校：日到班（有一堂就算）', async () => {
+    const mixed = [
+      session('s-c1', 'class-1', '17:00:00'),
+      { ...session('s-c2', 'class-1', '19:00:00'), classes: { name: '班', campus_id: C2 } },
+    ];
+    expect(
+      await postWith({ sessions: mixed, mode: 'per_session', otherCampusMode: 'daily_checkin' }),
+    ).toBe('daily_checkin');
+    expect(
+      await postWith({ sessions: mixed, mode: 'per_session', otherCampusMode: 'per_session' }),
+    ).toBe('per_session');
+  });
+
+  it('指名分校：看那一間 —— 今天一堂課都沒有也照那間的設定', async () => {
+    expect(await postWith({ sessions: [], mode: 'daily_checkin' }, C1)).toBe('daily_checkin');
+    expect(
+      await postWith({ sessions, mode: 'per_session', otherCampusMode: 'daily_checkin' }, C1),
+    ).toBe('per_session');
+  });
+
   it('還沒有出勤紀錄的堂：attendance = null（課堂模式等老師點名）', async () => {
     const { body } = await post('per_session');
     expect(body.attendanceMode).toBe('per_session');

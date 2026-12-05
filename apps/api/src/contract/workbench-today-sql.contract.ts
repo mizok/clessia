@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { loadWorkbenchTodayBase } from '../lib/workbench-today-sql';
 import { SEED_STAFF_USER } from '../test-utils/seed-borrow';
 
 /**
@@ -359,6 +360,32 @@ run('作業台今天：整支走 pg，內容與範圍照舊（#1595 P2 ①）', 
     expect(names(body.expected)).toEqual(['KA1-1', 'KA1-2']);
     expect(names(body.onLeave)).toEqual(['KA1-2']);
     expect(JSON.stringify(body.expected)).not.toContain(fx.students['KA2']![0]);
+  });
+
+  // 點名方式只在分校（12-05）：多校範圍逐間看 —— 範圍外、別 org 的分校不能混進來改變模式
+  it('多校範圍逐間看分校：範圍外的分校、別 org 的分校都不算', async () => {
+    const base = (campusIds: string[] | null) =>
+      loadWorkbenchTodayBase(pool!, { orgId: ctx.orgId, date: D, campusIds, singleCampus: null });
+    try {
+      await q("update campuses set attendance_mode = 'per_session' where org_id = $1", [ctx.orgId]);
+      await q("update campuses set attendance_mode = 'daily_checkin' where org_id = $1", [
+        fx.otherOrg,
+      ]);
+      // 本 org 全隨堂、別 org 是日到班 → 隨堂（別 org 混進來就會變日到班）
+      expect(await base(null)).toMatchObject({ mode: 'per_session', dailyCampusIds: null });
+      // B 校改日到班；只看 A 校（範圍＝[A]）→ 隨堂（B 校不在範圍）
+      await q("update campuses set attendance_mode = 'daily_checkin' where id = $1", [fx.campusB]);
+      expect(await base([fx.campusA])).toMatchObject({ mode: 'per_session', dailyCampusIds: null });
+      // 對照：範圍含 B 校 → 日到班，只算 B 校
+      expect(await base([fx.campusA, fx.campusB])).toMatchObject({
+        mode: 'daily_checkin',
+        dailyCampusIds: [fx.campusB],
+      });
+    } finally {
+      await q("update campuses set attendance_mode = 'daily_checkin' where org_id = $1", [
+        ctx.orgId,
+      ]);
+    }
   });
 
   it('帶 campusId（範圍內）：只看那個分校', async () => {
