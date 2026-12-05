@@ -1,6 +1,8 @@
 import type { ChangeLogEntry } from '@core/sessions.service';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cancelReason,
+  CoreGate,
   changeSummary,
   dailySentence,
   leaveSummary,
@@ -396,4 +398,74 @@ describe('其他組字', () => {
     });
   });
   it('M/D（週）', () => expect(monthDayWeek('2026-12-05')).toBe('12/5（六）'));
+});
+
+describe('CoreGate（核心請求等齊才一起畫）', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const make = () => {
+    const batches: number[] = [];
+    const log: string[] = [];
+    const g = new CoreGate(new Set(['a', 'b']), 400, (fn) => {
+      batches.push(log.length);
+      fn();
+    });
+    g.begin('c1');
+    return { g, log, batches };
+  };
+
+  it('核心沒到齊前一支都不畫；到齊的那一刻一起畫（同一批）', () => {
+    const { g, log, batches } = make();
+    g.deliver('a', () => log.push('a'));
+    expect(log).toEqual([]);
+    g.deliver('b', () => log.push('b'));
+    expect(log).toEqual(['a', 'b']);
+    expect(batches).toHaveLength(1);
+  });
+
+  it('超過 400ms 先畫已到的；晚到的直接補、不再等', () => {
+    const { g, log } = make();
+    g.deliver('a', () => log.push('a'));
+    vi.advanceTimersByTime(399);
+    expect(log).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(log).toEqual(['a']);
+    g.deliver('b', () => log.push('b'));
+    expect(log).toEqual(['a', 'b']);
+  });
+
+  it('require 追加的也要等；換分校清掉追加', () => {
+    const { g, log } = make();
+    g.deliver('a', () => log.push('a'));
+    g.require('c');
+    g.deliver('b', () => log.push('b'));
+    expect(log).toEqual([]);
+    g.deliver('c', () => log.push('c'));
+    expect(log).toEqual(['a', 'b', 'c']);
+    g.begin('c2');
+    g.require('c');
+    g.begin('c3');
+    g.deliver('a', () => log.push('a'));
+    g.deliver('b', () => log.push('b'));
+    expect(log).toHaveLength(5);
+  });
+
+  it('destroy 要清計時器：離開頁後 400ms 不得再 flush', () => {
+    const { g, log } = make();
+    g.deliver('a', () => log.push('a'));
+    g.destroy();
+    vi.advanceTimersByTime(1000);
+    expect(log).toEqual([]);
+  });
+
+  it('開了之後安靜重讀直接交；換分校重新關起來', () => {
+    const { g, log } = make();
+    g.deliver('a', () => log.push('a1'));
+    g.deliver('b', () => log.push('b1'));
+    g.deliver('a', () => log.push('a2'));
+    expect(log).toEqual(['a1', 'b1', 'a2']);
+    g.begin('c2');
+    g.deliver('a', () => log.push('a3'));
+    expect(log).toHaveLength(3);
+  });
 });

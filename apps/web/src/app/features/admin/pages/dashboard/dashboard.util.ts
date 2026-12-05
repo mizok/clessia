@@ -283,3 +283,59 @@ export function monthDayWeek(date: string): string {
   const wd = new Date(Date.UTC(y!, m! - 1, d!)).getUTCDay();
   return `${m}/${d}（${WEEKDAYS[wd]}）`;
 }
+
+/**
+ * 核心請求閘：換分校（或初次）時把核心請求的結果先扣住，等齊（或超過 `waitMs`）才一次交出，
+ * 讓色面句與待處理同一輪畫出來，不是各自回來各自重畫。開了之後（晚到的、安靜重讀）直接交。
+ * 換分校會重新關起來；舊分校還在飛的請求已被 switchMap 取消。
+ */
+export class CoreGate {
+  private campus: string | null | undefined;
+  private open = false;
+  private readonly held = new Map<string, () => void>();
+  /** 到齊前才知道要不要等的（例如「未點名」要看 workbench 說是哪個模式）；換分校清掉 */
+  private readonly extra = new Set<string>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private readonly keys: ReadonlySet<string>,
+    private readonly waitMs: number,
+    /** 一批一起套：呼叫端包 viewTransition */
+    private readonly batch: (fn: () => void) => void,
+  ) {}
+
+  /** 每個核心 bind 在換分校時都會呼叫；同一個分校只有第一次算數 */
+  begin(campus: string | null): void {
+    if (this.campus === campus) return;
+    this.campus = campus;
+    this.open = false;
+    this.held.clear();
+    this.extra.clear();
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), this.waitMs);
+  }
+
+  /** 閘還關著時追加一個要等的；開了之後無意義 */
+  require(key: string): void {
+    if (!this.open) this.extra.add(key);
+  }
+
+  deliver(key: string, apply: () => void): void {
+    if (this.open) return apply();
+    this.held.set(key, apply);
+    if ([...this.keys, ...this.extra].every((k) => this.held.has(k))) this.flush();
+  }
+
+  destroy(): void {
+    if (this.timer) clearTimeout(this.timer);
+  }
+
+  private flush(): void {
+    if (this.open) return;
+    this.open = true;
+    if (this.timer) clearTimeout(this.timer);
+    const fns = [...this.held.values()];
+    this.held.clear();
+    this.batch(() => fns.forEach((f) => f()));
+  }
+}
