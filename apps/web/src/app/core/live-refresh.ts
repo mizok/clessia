@@ -17,6 +17,8 @@ export const RESULT_SHOWN_MS = 1500;
 const STALE_AFTER_FAILURES = 2;
 
 export interface LiveRefresh {
+  /** 自動重讀的間隔（毫秒），給藥丸的 aria-label 說「每 N 秒」 */
+  readonly everyMs: number;
   /** 手動重讀（下拉、標題列鈕、「點此重試」）；上一輪還沒回就等它，不另打 */
   refresh(): void;
   /** 手動重讀還沒回完（鈕轉、disabled；下拉指示轉）。自動那幾輪不算 —— 畫面不寫「自動更新中」（H10） */
@@ -165,6 +167,7 @@ export function liveRefresh(
   };
 
   return {
+    everyMs,
     refresh() {
       manualAt = Date.now();
       refreshing.set(true);

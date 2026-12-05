@@ -12,7 +12,7 @@ import { afterEach, beforeEach as viBeforeEach, vi } from 'vitest';
 import { StudentsService, type StudentListResponse } from '@core/students.service';
 import { AuthService } from '@core/auth.service';
 import { OrgSettingsService } from '@core/org-settings.service';
-import { CampusContextService } from '@core/campus-context.service';
+import { CampusContextService, type CampusCounts } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 
 import { CheckinCardsService } from '@core/checkin-cards.service';
@@ -48,17 +48,23 @@ describe('StudentsPage', () => {
         activeCount: names.length,
         byGrade: [{ grade: 'J3', count: names.length }],
         today: null,
+        campusCounts: null,
       },
     }) as unknown as StudentListResponse;
 
   /** 每次呼叫都記下 search 參數，並回一個我們自己控制何時完成的 Subject */
   const pending: Array<{
     search: string | undefined;
-    params: { search?: string; campusId?: string; page?: number };
+    params: {
+      search?: string;
+      campusIds?: readonly string[];
+      includeUnassigned?: boolean;
+      page?: number;
+    };
     subject: Subject<StudentListResponse>;
   }> = [];
   const studentsServiceMock = {
-    list: vi.fn((params: { search?: string; campusId?: string; page?: number }) => {
+    list: vi.fn((params: (typeof pending)[number]['params']) => {
       const subject = new Subject<StudentListResponse>();
       pending.push({ search: params.search, params, subject });
       return subject.asObservable();
@@ -68,7 +74,10 @@ describe('StudentsPage', () => {
     delete: vi.fn(() => of({ success: true })),
   };
 
-  const refDataMock = { campuses: signal<unknown[]>([]), loadCampuses: vi.fn() };
+  const refDataMock = {
+    campuses: signal<Array<{ id: string; name: string }>>([]),
+    loadCampuses: vi.fn(),
+  };
 
   viBeforeEach(() => {
     // 這個 app 是 zoneless（Angular 21 + signals），沒有 `fakeAsync` ——
@@ -128,57 +137,110 @@ describe('StudentsPage', () => {
     fixture.detectChanges();
   });
 
-  it('日常頁：頂欄沒有「全部分校」（#1607）', () => {
-    const ctx = TestBed.inject(CampusContextService);
-    expect(ctx.inUse()).toBe(true);
-    expect(ctx.allowAll()).toBe(false);
-  });
-
   it('should create', () => {
     expect(component).toBeTruthy();
   });
 
-  /** 分校跟頂欄走（#1314 殼層後續項 5） */
-  describe('頂欄分校', () => {
-    const selectCampus = (id: string | null) => {
-      TestBed.inject(CampusContextService).select(id);
+  // 12-05 擁有者裁定：學生頁不跟頂欄分校走，分校（報名所在的）由頁內 chip 多選
+  describe('分校 chip', () => {
+    const el = () => fixture.nativeElement as HTMLElement;
+    const chips = () =>
+      Array.from(el().querySelectorAll('[data-testid="campus-chips"] button')).map((b) => ({
+        text: (b.textContent ?? '').replace(/\s+/g, ''),
+        pressed: b.getAttribute('aria-pressed') === 'true',
+      }));
+    const press = (label: string) => {
+      (
+        Array.from(el().querySelectorAll('[data-testid="campus-chips"] button')).find((b) =>
+          (b.textContent ?? '').includes(label),
+        ) as HTMLButtonElement
+      ).click();
+      fixture.detectChanges();
+      TestBed.tick();
+    };
+    const line = () => el().querySelector('[data-testid="campus-line"]')?.textContent?.trim();
+    const answer = (campusCounts: CampusCounts, names: string[] = ['王小明']) => {
+      const r = emptyRes(names);
+      pending.at(-1)!.subject.next({ ...r, summary: { ...r.summary, campusCounts } });
       fixture.detectChanges();
     };
+    const open = { total: 30, unassigned: 2, byCampus: { 'campus-1': 18, 'campus-2': 12 } };
 
-    it('頁面接上頂欄（use）：頂欄才會出現分校下拉', () => {
-      expect(TestBed.inject(CampusContextService).inUse()).toBe(true);
+    viBeforeEach(() => {
+      refDataMock.campuses.set([
+        { id: 'campus-1', name: '東區分校' },
+        { id: 'campus-2', name: '西區分校' },
+      ]);
+    });
+    afterEach(() => refDataMock.campuses.set([]));
+
+    it('頂欄的分校切換在這頁隱藏（沒有接上頂欄）', () => {
+      expect(TestBed.inject(CampusContextService).inUse()).toBe(false);
     });
 
-    it('初次載入沒選分校就不帶 campusId', () => {
-      expect(pending[0].params.campusId).toBeUndefined();
-    });
-
-    it('換分校：帶新的 campusId 重查；日常頁沒有全部分校（#1607）', () => {
-      selectCampus('campus-1');
-      expect(pending.at(-1)?.params).toEqual(
-        expect.objectContaining({ campusId: 'campus-1', page: 1 }),
+    it('預設全部：第一次載入不帶分校', () => {
+      expect(pending[0].params).toEqual(
+        expect.objectContaining({ campusIds: [], includeUnassigned: false }),
       );
-
-      selectCampus(null);
-      expect(pending.at(-1)?.params.campusId).toBe('campus-1');
     });
 
-    it('清除篩選不動分校', () => {
-      selectCampus('campus-1');
+    it('不受限：全部、各校、未報名與人數；色面寫各校人數與沒報名的人數', () => {
+      answer(open);
+      expect(chips()).toEqual([
+        { text: '全部30', pressed: true },
+        { text: '東區分校18', pressed: false },
+        { text: '西區分校12', pressed: false },
+        { text: '未報名2', pressed: false },
+      ]);
+      expect(line()).toBe('全部分校 · 東區分校 18、西區分校 12，2 位還沒報名。');
+    });
+
+    it('按西區：帶西區重查；再按未報名一起帶；色面寫篩選了哪些', () => {
+      answer(open);
+      press('西區分校');
+      expect(pending.at(-1)?.params).toEqual(
+        expect.objectContaining({ campusIds: ['campus-2'], includeUnassigned: false, page: 1 }),
+      );
+      answer(open);
+      expect(line()).toBe('篩選：西區分校（全部 30 位）');
+
+      press('未報名');
+      expect(pending.at(-1)?.params).toEqual(
+        expect.objectContaining({ campusIds: ['campus-2'], includeUnassigned: true }),
+      );
+    });
+
+    it('受限只有一間：沒有 chip 列，色面寫「只顯示 X 的學生」', () => {
+      refDataMock.campuses.set([{ id: 'campus-1', name: '東區分校' }]);
+      answer({ total: 18, unassigned: null, byCampus: { 'campus-1': 18 } });
+      expect(el().querySelector('[data-testid="campus-chips"]')).toBeNull();
+      expect(line()).toBe('只顯示 東區分校 的學生');
+    });
+
+    it('勾了分校而沒有學生：不是「尚未有學生資料」，清除篩選把 chip 放回全部', () => {
+      answer(open);
+      press('西區分校');
+      answer(open, []);
+      expect(el().textContent).not.toContain('尚未有學生資料');
+      expect(el().textContent).toContain('清除篩選');
       (component as unknown as { clearFilters: () => void }).clearFilters();
-      expect(pending.at(-1)?.params.campusId).toBe('campus-1');
+      TestBed.tick();
+      expect(pending.at(-1)?.params).toEqual(
+        expect.objectContaining({ campusIds: [], includeUnassigned: false }),
+      );
     });
 
-    it('亂序：換分校後，前一個分校晚到的回應不能蓋掉新的', () => {
-      selectCampus('campus-1');
-      selectCampus('campus-2');
-      const [, first, second] = pending;
+    it('亂序：換 chip 後，前一個選擇晚到的回應不能蓋掉新的', () => {
+      answer(open);
+      press('東區分校');
+      press('西區分校');
+      const [first, second] = pending.slice(-2);
 
       second.subject.next(emptyRes(['B 分校的人']));
       first.subject.next(emptyRes(['A 分校的人']));
       fixture.detectChanges();
 
-      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+      const text = el().textContent ?? '';
       expect(text).toContain('B 分校的人');
       expect(text).not.toContain('A 分校的人');
     });
@@ -709,20 +771,22 @@ describe('StudentsPage', () => {
       expect(lastCall()['isActive']).toBe(true);
     });
 
-    it('名字右邊只用字：到班時間用台北時間、該到沒到是紅字、今天沒課的人沒有字', () => {
+    // 擁有者 12-05（偏離 A6）：學生名冊不顯示出席 —— API 就算回了今天狀態，列上也不寫
+    it('列上不寫到班：到班時間、該到沒到、請假都不出現', () => {
       respond([
         row('a', '王一', 'J3', {
           todayStatus: { state: 'arrived', dueAt: null, arrivedAt: '2026-10-10T08:41:00Z' },
         }),
         row('b', '李二', 'J3', { todayStatus: { state: 'missing', dueAt: null, arrivedAt: null } }),
-        row('c', '陳三', 'J3', { todayStatus: null }),
+        row('c', '陳三', 'J3', {
+          todayStatus: { state: 'on_leave', dueAt: null, arrivedAt: null },
+        }),
       ]);
 
-      const items = [...root().querySelectorAll('[data-chapter="J3"] li')];
-      expect(items[0].textContent).toContain('16:41 到');
-      expect(items[1].textContent).toContain('該到沒到');
-      expect(items[1].querySelector('.text-error-700')).toBeTruthy();
-      expect(items[2].textContent).not.toMatch(/到|請假/);
+      const text = root().querySelector('[data-chapter="J3"]')!.textContent!;
+      expect(text).not.toContain('16:41');
+      expect(text).not.toContain('該到沒到');
+      expect(text).not.toContain('請假');
     });
 
     it('待繳費／暫停／退班是名字旁小標，暫停與退班整格淡化', () => {
@@ -740,49 +804,26 @@ describe('StudentsPage', () => {
       expect(items[2].textContent).toContain('退班');
     });
 
-    describe('色面標題（#2621 C-27）', () => {
+    // 擁有者 12-05：色面只講「N 位學生。」＋分校句，不寫今天幾位有課、沒有該到沒到連結
+    describe('色面標題（擁有者 12-05）', () => {
       // 不刪空白：中文句子中間不能冒出排版斷行造成的空格
       const title = () =>
         root().querySelector('app-page-open h1')!.textContent!.replace(/\s+/g, ' ').trim();
-      const missing = () => root().querySelector<HTMLButtonElement>('[data-testid="band-missing"]');
 
-      it('今天有課：「今天 M 位有課，K 位該到沒到。」，該到沒到點了套那個篩選', () => {
-        respond([row('a', '王一', 'J3')]);
-        expect(title()).toBe('1 位學生，今天 3 位有課，1 位該到沒到。');
-
-        missing()!.click();
-        expect(lastCall()['today']).toBe('missing');
-      });
-
-      it('沒有人該到沒到：只寫幾位有課，沒有那顆鈕', () => {
+      it('今天有人有課、有人該到沒到：色面也只寫總數，沒有今天的句子與連結', () => {
         respond([row('a', '王一', 'J3')], {
-          today: { any: 3, arrived: 3, not_yet: 0, missing: 0, on_leave: 0 },
-        });
-        expect(title()).toBe('1 位學生，今天 3 位有課。');
-        expect(missing()).toBeNull();
-      });
-
-      /**
-       * #2735 B：「19 位學生，今天 23 位有課」。開頁第一次查詢還沒有分校（全機構的應到 23），
-       * 頂欄定到逐堂點名的分校後重查回 `today: null`，色面卻留著上一次的 23、列上一個今天狀態都沒有
-       */
-      it('換到逐堂點名的分校（today=null）：色面不留上一次的「今天 M 位有課」', () => {
-        respond([row('a', '王一', 'J3')], {
-          today: { any: 23, arrived: 0, not_yet: 23, missing: 0, on_leave: 0 },
-        });
-        expect(title()).toContain('今天 23 位有課');
-
-        TestBed.inject(CampusContextService).select('campus-per-session');
-        fixture.detectChanges();
-        respond([row('a', '王一', 'J3')], { today: null });
-        expect(title()).toBe('1 位學生。');
-      });
-
-      it('今天 0 位有課：退回只講總數', () => {
-        respond([row('a', '王一', 'J3')], {
-          today: { any: 0, arrived: 0, not_yet: 0, missing: 0, on_leave: 0 },
+          today: { any: 3, arrived: 1, not_yet: 1, missing: 1, on_leave: 0 },
         });
         expect(title()).toBe('1 位學生。');
+        const band = root().querySelector('app-page-open')!.textContent!;
+        expect(band).not.toContain('今天');
+        expect(band).not.toContain('該到沒到');
+        expect(root().querySelector('[data-testid="band-missing"]')).toBeNull();
+      });
+
+      it('清單不算今日到班：請求帶 withToday=false、不帶 today', () => {
+        expect(lastCall()['withToday']).toBe(false);
+        expect(lastCall()['today']).toBeUndefined();
       });
 
       it('搜尋中改「符合篩選的 N 位」', () => {
@@ -830,30 +871,14 @@ describe('StudentsPage', () => {
       expect(studentsServiceMock.list.mock.calls.length).toBe(calls);
     });
 
-    it('按「該到沒到」帶 today=missing 重查，篩選鈕寫出目前條件', () => {
+    it('篩選面板沒有「今天」那列（不顯示出席）', () => {
       respond([row('a', '王一', 'J3')]);
-      (component as any).onTodayChange('missing');
-      expect(lastCall()['today']).toBe('missing');
-      respond([row('b', '李二', 'J3')]);
-      expect((component as any).filterSummary()).toBe('該到沒到');
-    });
-
-    it('逐堂點名的分校（第一頁 today 回 null）：今天那列灰掉，按了也不送 today', () => {
-      respond([row('a', '王一', 'J3')], { today: null });
-      const calls = studentsServiceMock.list.mock.calls.length;
-
-      (component as any).onTodayChange('missing');
-
-      expect(studentsServiceMock.list.mock.calls.length).toBe(calls);
       // 面板是 Popover：打開後掛在 body 上
       (root().querySelector('app-filter-toggle button') as HTMLButtonElement).click();
       fixture.detectChanges();
-      const today = [...document.body.querySelectorAll('#students-filters button')].filter((b) =>
-        ['今天有課', '已到', '還沒到', '該到沒到', '請假'].some((l) => b.textContent!.includes(l)),
-      ) as HTMLButtonElement[];
-      expect(today.length).toBe(5);
-      expect(today.every((b) => b.disabled)).toBe(true);
-      expect(document.body.textContent).toContain('逐堂點名');
+      const panel = document.body.querySelector('#students-filters')!.textContent!;
+      expect(panel).toContain('年級');
+      expect(panel).not.toMatch(/今天有課|還沒到|該到沒到/);
     });
 
     // #2206：手機的已套用條件 chip，點 × 拿掉那個條件並重抓；沒條件時不渲染

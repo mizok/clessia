@@ -676,7 +676,7 @@ export class LeaveFormDialogComponent implements OnInit {
       .list({
         // 不帶 searchScope：家長名也比對（同儀表板「登記請假」，#2318）—— 打電話來的常是家長
         search: query,
-        campusId: this.selectedCampusId ?? undefined,
+        campusIds: this.selectedCampusId ? [this.selectedCampusId] : undefined,
         grade: this.selectedGrade ?? undefined,
         isActive: true,
         pageSize: 30,

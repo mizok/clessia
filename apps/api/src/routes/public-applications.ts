@@ -1,9 +1,20 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 
 import type { AppEnv } from '../index';
-import { getCampusScope, type CampusScope } from '../lib/campus-scope';
+import {
+  campusChipCounts,
+  campusSelection,
+  getCampusScope,
+  inCampusSelection,
+  type CampusScope,
+} from '../lib/campus-scope';
 import { inOrg } from '../lib/org-scope';
-import { DbUuidSchema } from '../lib/validation';
+import {
+  CampusCountsSchema,
+  DbUuidSchema,
+  QueryBooleanSchema,
+  UuidListQuerySchema,
+} from '../lib/validation';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 
@@ -73,6 +84,15 @@ const targetsOf = (row: Row): Row[] => {
 /** 目標班／課程（嵌入的那一列） */
 const targetEntity = (t: Row): Row | null => one(t['classes']) ?? one(t['courses']);
 
+/** 這筆申請的分校：還在的目標班／課程所在分校（可多間）；目標全被刪＝沒有（「未指派」chip） */
+const campusIdsOf = (row: Row): string[] => [
+  ...new Set(
+    targetsOf(row)
+      .map((t) => targetEntity(t)?.['campus_id'] as string | undefined)
+      .filter((id): id is string => !!id),
+  ),
+];
+
 function visible(row: Row, scope: CampusScope): boolean {
   if (scope === null) return true;
   return targetsOf(row).some((t) => {
@@ -130,13 +150,23 @@ app.openapi(
         /** 逗號分隔；預設 new,contacted */
         status: z.string().optional(),
         kind: z.enum(['enrollment', 'trial']).optional(),
+        // 分校 chip（12-05，多選）：申請的分校＝目標班／課程所在分校。只能縮小範圍（campusSelection 取交集）
+        campusIds: UuidListQuerySchema.optional(),
+        // 「未指派」chip：目標班／課程全被刪的申請（只對不受分校限制的人生效）
+        includeUnassigned: QueryBooleanSchema.optional(),
       }),
     },
     responses: {
       200: {
         description: '成功',
         content: {
-          'application/json': { schema: z.object({ data: z.array(ApplicationSchema) }) },
+          'application/json': {
+            schema: z.object({
+              data: z.array(ApplicationSchema),
+              /** 分校 chip 的筆數：這個狀態與類型下、不受 chip 影響 */
+              campusCounts: CampusCountsSchema,
+            }),
+          },
         },
       },
       400: { description: '狀態不合法', content: { 'application/json': { schema: ErrorSchema } } },
@@ -146,7 +176,7 @@ app.openapi(
   async (c) => {
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
-    const { status, kind } = c.req.valid('query');
+    const { status, kind, campusIds, includeUnassigned } = c.req.valid('query');
     const statuses = (status ?? 'new,contacted').split(',').map((s) => s.trim());
     if (statuses.some((s) => !(STATUSES as readonly string[]).includes(s))) {
       return c.json({ error: '狀態不合法', code: 'INVALID_STATUS' }, 400);
@@ -164,11 +194,17 @@ app.openapi(
     // ponytail: 分校範圍在記憶體濾、不分頁 —— 待處理的申請一間補習班是個位數到幾十筆；
     // 量大了再把範圍下到查詢（要 !inner 兩條 embed）並加分頁
     const scope = getCampusScope(c);
+    const sel = campusSelection(scope, campusIds ?? [], includeUnassigned ?? false);
+    const rows = ((data ?? []) as Row[]).filter(
+      (row) => (!kind || row['kind'] === kind) && visible(row, scope),
+    );
     return c.json(
       {
-        data: ((data ?? []) as Row[])
-          .filter((row) => (!kind || row['kind'] === kind) && visible(row, scope))
-          .map(toResponse),
+        data: rows.filter((row) => inCampusSelection(campusIdsOf(row), sel)).map(toResponse),
+        campusCounts: campusChipCounts(
+          rows.map((row) => ({ campusIds: campusIdsOf(row) })),
+          scope,
+        ),
       },
       200,
     );

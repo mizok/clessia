@@ -1189,7 +1189,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
     it('色面有掛重新整理：標題列鈕重讀今天、下拉 directive 在色面上', async () => {
       await setup({ expected: [missing('a', '甲')] });
       const before = workbenchMock.mock.calls.length;
-      fixture.nativeElement.querySelector('app-page-open [aria-label="重新整理"]').click();
+      fixture.nativeElement.querySelector('app-page-open [data-testid="refresh"]').click();
       fixture.detectChanges();
       expect(workbenchMock.mock.calls.length).toBe(before + 1);
       expect(fixture.debugElement.query(By.directive(PullToRefreshDirective)).name).toBe(
