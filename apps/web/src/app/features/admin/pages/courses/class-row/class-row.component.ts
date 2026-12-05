@@ -65,6 +65,10 @@ export class ClassRowComponent {
   readonly navigate = output<void>();
   readonly navigateUnassigned = output<void>();
   readonly generateSessions = output<void>();
+  /** K1「沒有時段 · 加時段」 */
+  readonly addSchedule = output<void>();
+  /** K5「n 堂撞課」→ 課表看這班 */
+  readonly navigateSessions = output<void>();
   readonly openMenu = output<MouseEvent>();
 
   /** 點列的空白處＝勾選；點在 checkbox 上交給它自己的 change（不然會勾兩次） */

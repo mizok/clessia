@@ -165,7 +165,7 @@ describe('GenerateSessionsDialogComponent', () => {
     expect(dialogRefMock.close).toHaveBeenCalledWith('refresh');
   });
 
-  it('有待指派老師的堂：留在結果頁，「前往指派老師」帶篩選跳課表（舊有新無，R2）', () => {
+  it('K13 有還沒排老師的堂：留在結果頁，「前往排老師」帶篩選跳課表（舊有新無，R2）', () => {
     toPreview([sess('2026-03-16', '18:00')]);
     classesServiceMock.generateSessions.mockReturnValueOnce(
       of({
@@ -179,8 +179,38 @@ describe('GenerateSessionsDialogComponent', () => {
     next();
 
     expect(dialogRefMock.close).not.toHaveBeenCalled();
-    expect(el().textContent).toContain('其中 1 堂待指派老師');
-    expect(el().textContent).toContain('前往指派老師');
+    expect(el().textContent).toContain('其中 1 堂還沒排老師');
+    expect(el().textContent).toContain('前往排老師');
+  });
+
+  describe('K14 預覽或產生失敗：留在對話框，底部寫原因', () => {
+    const why = () => el().querySelector('.form-dialog__why')!.textContent!.trim();
+    it.each([
+      [0, '沒有送出，可能是連線問題，請再按一次。'],
+      [403, '你沒有這個分校的權限。'],
+    ])('預覽 %s → %s', (status, text) => {
+      classesServiceMock.previewSessions.mockReturnValueOnce(
+        throwError(() => ({ status, error: null })) as never,
+      );
+      setDate('gen-from', '2026-03-16');
+      setDate('gen-to', '2026-03-31');
+      next();
+      expect(why()).toBe(text);
+      expect(dialogRefMock.close).not.toHaveBeenCalled();
+    });
+
+    it('產生 409：照後端句、不關窗', () => {
+      toPreview([sess('2026-03-16', '18:00')]);
+      classesServiceMock.generateSessions.mockReturnValueOnce(
+        throwError(() => ({
+          status: 409,
+          error: { error: '課程已停用，無法新增未來課程排程' },
+        })) as never,
+      );
+      next();
+      expect(why()).toBe('課程已停用，無法新增未來課程排程');
+      expect(dialogRefMock.close).not.toHaveBeenCalled();
+    });
   });
 
   it('預覽之後改日期：回到第一段（主鈕變回「預覽課堂」）', () => {

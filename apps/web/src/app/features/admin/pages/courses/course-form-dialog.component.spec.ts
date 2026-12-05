@@ -3,13 +3,13 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef, DialogService } from 'primeng/dynamicdialog';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { CoursesService } from '@core/courses.service';
 import { SubjectManagerComponent } from '@shared/components/subject-manager/subject-manager.component';
-import { CourseFormDialogComponent } from './course-form-dialog.component';
+import { CourseFormDialogComponent, saveErrorText } from './course-form-dialog.component';
 
 describe('CourseFormDialogComponent', () => {
   let fixture: ComponentFixture<CourseFormDialogComponent>;
@@ -51,7 +51,12 @@ describe('CourseFormDialogComponent', () => {
           useValue: {
             data: {
               course: null,
-              campuses: [{ id: 'campus-1', name: '示範分校', isActive: true }],
+              campuses: [
+                { id: 'campus-1', name: '示範分校', isActive: true },
+                { id: 'campus-2', name: '第二分校', isActive: true },
+              ],
+              // 頂欄是第二間：不能落回清單第一間（擁有者 12-05）
+              lockedCampus: { id: 'campus-2', name: '第二分校', isActive: true },
               subjects: [{ id: 'subject-1', name: '國文', sortOrder: 0 }],
             },
           },
@@ -148,6 +153,71 @@ describe('CourseFormDialogComponent', () => {
       expect(save).toHaveBeenCalledTimes(1);
       expect(coursesServiceMock.create).toHaveBeenCalledTimes(1);
     });
+  });
+
+  describe('F1a 分校＝頂欄、唯讀', () => {
+    it('寫頂欄那間＋說明，沒有可選分校的下拉；送出帶頂欄那間的 id', () => {
+      const el = fixture.nativeElement as HTMLElement;
+      const part = el.querySelector('[data-part="locked-campus"]');
+      expect(part?.textContent).toContain('第二分校');
+      expect(part?.textContent).toContain('跟頂欄一樣。要建在別的分校，先在頂欄切換分校。');
+      expect(el.querySelector('app-select-field[label="分校"]')).toBeNull();
+
+      (
+        component as unknown as { formData: { update: (fn: (f: object) => object) => void } }
+      ).formData.update((f) => ({
+        ...f,
+        subjectId: 'subject-1',
+        name: '國文先修班',
+        gradeLevels: ['J1'],
+      }));
+      (component as unknown as { save: () => void }).save();
+      expect(coursesServiceMock.create).toHaveBeenCalledWith(
+        expect.objectContaining({ campusId: 'campus-2' }),
+      );
+    });
+  });
+
+  describe('G6 送出失敗：對話框不關、底部寫原因', () => {
+    it.each([
+      [0, '沒有送出，可能是連線問題，請再按一次。'],
+      [500, '沒有送出，可能是連線問題，請再按一次。'],
+      [403, '你沒有這個分校的權限。'],
+      [404, '這個分校或科目已經不在了，重新整理後再試。'],
+    ])('%s → %s', (status, text) => {
+      coursesServiceMock.create.mockReturnValueOnce(
+        throwError(() => ({ status, error: { error: '後端句' } })) as never,
+      );
+      (
+        component as unknown as { formData: { update: (fn: (f: object) => object) => void } }
+      ).formData.update((f) => ({
+        ...f,
+        subjectId: 'subject-1',
+        name: '國文先修班',
+        gradeLevels: ['J1'],
+      }));
+      (component as unknown as { save: () => void }).save();
+      fixture.detectChanges();
+      expect(dialogRefMock.close).not.toHaveBeenCalled();
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('.form-dialog__why')?.textContent,
+      ).toContain(text);
+    });
+
+    it('409 照後端句', () => {
+      expect(saveErrorText({ status: 409, error: { error: '此分校已有同名課程' } })).toBe(
+        '此分校已有同名課程',
+      );
+    });
+  });
+
+  it('G5 科目讀不到：底部寫「沒有讀到科目，重新整理後再試」、送出擋下', () => {
+    const c = component as unknown as Record<string, any>;
+    c['subjectsFailed'].set(true);
+    c['formData'].update((f: object) => ({ ...f, name: '國文先修班', gradeLevels: ['J1'] }));
+    c['save']();
+    expect(c['missingHint']()).toBe('沒有讀到科目，重新整理後再試');
+    expect(coursesServiceMock.create).not.toHaveBeenCalled();
   });
 
   it('opens subject manager with the overlay container', () => {

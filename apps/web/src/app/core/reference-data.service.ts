@@ -25,6 +25,13 @@ export class ReferenceDataService {
   readonly campusesLoaded = signal(false);
   readonly subjects = signal<Subject[]>([]);
   readonly teachers = signal<Staff[]>([]);
+  /**
+   * 最近一次讀取失敗了（成功或重新讀取時清掉）。`[]` 分不出「讀不到」與「真的沒有」——
+   * 課程管理頁要把「沒有讀到分校清單」與「你沒有可以管理的分校」分開寫（G4／V5）
+   */
+  readonly campusesFailed = signal(false);
+  readonly subjectsFailed = signal(false);
+  readonly teachersFailed = signal(false);
 
   private readonly loaded: Record<CacheKey, boolean> = {
     campuses: false,
@@ -38,11 +45,13 @@ export class ReferenceDataService {
     this.campusesApi.list({ isActive: true, pageSize: 0 }).subscribe({
       next: (res) => {
         this.campuses.set(res.data);
+        this.campusesFailed.set(false);
         this.campusesLoaded.set(true);
       },
       // 讀不到也要放行：等它的頁不能永遠停在骨架（頂欄自己會再試）
       error: () => {
         this.loaded['campuses'] = false;
+        this.campusesFailed.set(true);
         this.campusesLoaded.set(true);
       },
     });
@@ -52,9 +61,13 @@ export class ReferenceDataService {
     if (this.loaded['subjects']) return;
     this.loaded['subjects'] = true;
     this.subjectsApi.list().subscribe({
-      next: (res) => this.subjects.set(res.data),
+      next: (res) => {
+        this.subjects.set(res.data);
+        this.subjectsFailed.set(false);
+      },
       error: () => {
         this.loaded['subjects'] = false;
+        this.subjectsFailed.set(true);
       },
     });
   }
@@ -63,9 +76,13 @@ export class ReferenceDataService {
     if (this.loaded['teachers']) return;
     this.loaded['teachers'] = true;
     this.staffApi.list({ status: 'active', role: 'teacher', pageSize: 0 }).subscribe({
-      next: (res) => this.teachers.set(res.data),
+      next: (res) => {
+        this.teachers.set(res.data);
+        this.teachersFailed.set(false);
+      },
       error: () => {
         this.loaded['teachers'] = false;
+        this.teachersFailed.set(true);
       },
     });
   }

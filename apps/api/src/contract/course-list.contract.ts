@@ -206,6 +206,9 @@ run('GET /api/courses：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', (
     const filters = [
       '',
       'search=數學',
+      // 只有班名中（課程名沒有）：本 org 的日界線班；別 org 指到本 org 課程的班（不能讓那門課被搜到）
+      `search=${encodeURIComponent('契約：今天結束')}`,
+      `search=${encodeURIComponent('別 org 的班')}`,
       'isActive=true',
       'isActive=false',
       `subjectId=${firstSubject}`,
@@ -233,8 +236,22 @@ run('GET /api/courses：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', (
           if (otherIds.some((id) => text.includes(id))) diffs.push(`${sk}|${rk}|${f}：混進別 org`);
         }
     ctx.campusScope = null;
-    expect(compared).toBe(96);
+    expect(compared).toBe(120);
     expect(diffs).toEqual([]);
+  });
+
+  it('搜尋比對旗下班名：本 org 的班名中了列出那門課；別 org 的班名不會讓本 org 的課被搜到', async () => {
+    ctx.campusScope = null;
+    for (const usePool of [true, false]) {
+      const own = await hit(`/api/courses?search=${encodeURIComponent('契約：今天結束')}`, usePool);
+      expect(own.status).toBe(200);
+      expect(own.body.data.length).toBe(1);
+      const foreign = await hit(
+        `/api/courses?search=${encodeURIComponent('別 org 的班')}`,
+        usePool,
+      );
+      expect(foreign.body.data).toEqual([]);
+    }
   });
 
   it('有資料可比（不是兩邊都空）：不受限時有課、有班數、有章節', async () => {

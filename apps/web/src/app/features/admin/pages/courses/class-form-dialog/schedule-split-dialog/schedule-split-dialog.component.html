@@ -1,12 +1,12 @@
 <!-- 共用殼（#2290）：說明句當副標；✕＝取消 -->
-<app-dialog-frame title="從某日起改時段" (closed)="cancel()">
+<app-dialog-frame title="從某天起改時段" (closed)="cancel()">
   <!-- #2396 C：改哪一段（做決定要看的，搬進內容區） -->
   <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">
-    原本的「{{ oldLabel }}」上到 {{ oldEndLabel() }}，之後改成下面的時間。
+    {{ oldLabel }} · {{ oldTeacherName }}
   </p>
   <div class="flex flex-col gap-3">
     <label class="flex flex-col gap-1 text-sm text-zinc-700">
-      從哪天起
+      從哪一天起
       <input
         type="date"
         class="h-9 w-44 rounded-md border border-zinc-300 bg-white px-2.5 text-sm text-zinc-800 focus:border-accent-500 focus:outline-none pointer-coarse:min-h-11"
@@ -17,6 +17,7 @@
         [disabled]="loading()"
       />
     </label>
+    <p class="m-0 text-sm text-zinc-700">改成</p>
     <div class="flex flex-wrap items-center gap-2">
       <p-select
         [options]="weekdayOptions"
@@ -82,16 +83,31 @@
     <app-inline-notice severity="error" [detail]="message" [dismissible]="false" />
   }
 
-  <div aria-live="polite">
+  <!-- K19 會發生什麼：split 的 dryRun 真數字（計畫席 12-05：沿用 split，不是停課＋異動） -->
+  <div aria-live="polite" data-part="split-effect">
     @if (preview(); as p) {
       <div class="flex flex-col gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-sm">
+        <p class="m-0 font-semibold text-zinc-800">會發生什麼</p>
         <p class="m-0 text-zinc-800">
-          已排好的課：<strong class="tabular-nums">{{ p.removedCount }}</strong> 堂移除，
-          依新時間重新排 <strong class="tabular-nums">{{ p.createdCount }}</strong> 堂。
+          {{ oldLabel }} 上到 {{ oldEndLabel() }}，{{ fromLabel() }} 之前的課不動。
         </p>
+        <p class="m-0 text-zinc-800">
+          {{ newLabel() }} 從 {{ fromLabel() }} 起，{{ untilLabel }}。
+        </p>
+        @if (p.removedCount > 0 || p.createdCount > 0) {
+          <p class="m-0 text-zinc-800">
+            {{ fromLabel() }} 之後還沒上的
+            <strong class="tabular-nums">{{ p.removedCount }}</strong> 堂改到新時間，重新排
+            <strong class="tabular-nums">{{ p.createdCount }}</strong> 堂。
+          </p>
+        } @else {
+          <p class="m-0 text-zinc-800">
+            {{ fromLabel() }} 之後還沒有產生課堂，要的話之後再按「產生課堂」。
+          </p>
+        }
         @if (p.kept.length > 0) {
           <p class="m-0 text-warning-800">
-            這 {{ p.kept.length }} 堂已經有資料，不會自動改，存好後請用「批次改時間」處理：
+            這 {{ p.kept.length }} 堂已經有資料，不會自動改，改完請用「批次改時間」處理：
           </p>
           <ul
             class="m-0 flex max-h-[calc(var(--window-height,640px)*0.3)] list-none flex-col gap-1 overflow-y-auto p-0 text-zinc-700 tabular-nums"
@@ -102,20 +118,19 @@
           </ul>
         }
       </div>
+    } @else if (loading()) {
+      <p class="m-0 text-sm text-zinc-600">正在算會影響哪些課…</p>
+    } @else if (!invalid() && unchanged()) {
+      <p class="m-0 text-sm text-zinc-600">改了時間、教室或老師，這裡會列出會影響哪些課。</p>
     }
   </div>
   <ng-container dialogFoot>
     <p-button label="取消" [text]="true" severity="secondary" (onClick)="cancel()" />
-    @if (preview()) {
-      <p-button label="確定改時段" [loading]="loading()" (onClick)="confirm()" />
-    } @else {
-      <p-button
-        label="先看會影響哪些課"
-        severity="secondary"
-        [loading]="loading()"
-        [disabled]="!!invalid()"
-        (onClick)="runPreview()"
-      />
-    }
+    <p-button
+      label="確定改"
+      [loading]="loading()"
+      [disabled]="!preview() && !loading()"
+      (onClick)="confirm()"
+    />
   </ng-container>
 </app-dialog-frame>
