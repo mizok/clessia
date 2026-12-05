@@ -320,6 +320,7 @@ describe('StaffPage', () => {
       campusIds: [],
       roles: ['teacher'],
       permissions: [],
+      isOwner: false,
       ...over,
     });
 
@@ -590,6 +591,25 @@ describe('StaffPage', () => {
       expect(menuFor(kiosk).some((i) => i.label === '權限設定')).toBe(false);
     });
 
+    it('機構擁有者的「⋯」：沒有停用、封存，改成一行停用的說明（12-05）', () => {
+      const owner = {
+        ...kiosk,
+        id: 'o1',
+        roles: ['admin'],
+        permissions: ['*'],
+        isOwner: true,
+      } as unknown as Staff;
+      const items = menuFor(owner) as Array<{ label?: string; disabled?: boolean }>;
+      const labels = items.map((i) => i.label);
+
+      expect(labels).not.toContain('停用帳號');
+      expect(labels).not.toContain('封存帳號');
+      expect(items.find((i) => i.label === '機構擁有者不能停用或封存')?.disabled).toBe(true);
+      // 一般管理員照舊
+      const admin = { ...owner, isOwner: false, permissions: [] } as unknown as Staff;
+      expect(menuFor(admin).map((i) => i.label)).toContain('封存帳號');
+    });
+
     it('「新增掃碼機台」開機台 dialog；建好後用機台措辭開 QR', () => {
       dialogServiceMock.open.mockReturnValueOnce({
         onClose: of({ data: kiosk, loginUrl: 'https://x/link' }),
@@ -841,6 +861,7 @@ describe('StaffPage', () => {
       campusIds: [],
       roles: ['teacher'],
       permissions: [],
+      isOwner: false,
       ...over,
     });
     const lastList = () =>
@@ -934,6 +955,18 @@ describe('StaffPage', () => {
       ];
       expect(dialog).toBe(PermissionDialogComponent);
       expect((config.data['staff'] as { id: string }).id).toBe('boss');
+    });
+
+    it('機構擁有者那列：chip「機構擁有者」取代權限鈕，不寫「全部權限」（12-05）', () => {
+      respond([
+        person('owner', { roles: ['admin'], permissions: ['*'], isOwner: true }),
+        person('boss', { roles: ['admin'], permissions: ['manage_courses'] }),
+      ]);
+      const el = root();
+      expect(el.querySelector('[data-testid="staff-owner-owner"]')!.textContent).toBe('機構擁有者');
+      expect(el.querySelector('[data-testid="permission-count-owner"]')).toBeNull();
+      expect(el.querySelector('[data-testid="staff-owner-boss"]')).toBeNull();
+      expect(el.textContent).not.toContain('全部權限');
     });
 
     it('點姓名開編輯；機台開機台 dialog', () => {

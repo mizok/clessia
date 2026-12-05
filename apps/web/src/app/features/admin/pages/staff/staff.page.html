@@ -257,18 +257,21 @@
                         >
                       }
                     }
-                    @if (staff.roles.includes('admin')) {
+                    @if (staff.isOwner) {
+                      <!-- 機構擁有者（12-05）：權限誰都不能改，不給「權限 N 項」那顆鈕 -->
+                      <span
+                        class="inline-flex h-[22px] items-center rounded-full bg-accent-50 px-2 text-sm font-semibold text-accent-700"
+                        [attr.data-testid]="'staff-owner-' + staff.id"
+                        >機構擁有者</span
+                      >
+                    } @else if (staff.roles.includes('admin')) {
                       <button
                         type="button"
                         class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm leading-normal text-zinc-700 underline decoration-zinc-300 underline-offset-[3px] hover:decoration-current wide:inline-block wide:min-h-0"
                         [attr.data-testid]="'permission-count-' + staff.id"
                         (click)="openPermissions(staff)"
                       >
-                        @if (staff.permissions.includes('*')) {
-                          全部權限
-                        } @else {
-                          權限 {{ staff.permissions.length }} 項
-                        }
+                        權限 {{ staff.permissions.length }} 項
                       </button>
                     }
                   </div>

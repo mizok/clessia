@@ -284,6 +284,7 @@ describe('SessionsPage', () => {
         campusIds: ['campus-1'],
         roles: ['teacher'],
         permissions: [],
+        isOwner: false,
       },
       {
         id: 'teacher-b',
@@ -302,6 +303,7 @@ describe('SessionsPage', () => {
         campusIds: ['campus-1'],
         roles: ['teacher'],
         permissions: [],
+        isOwner: false,
       },
     ]);
 

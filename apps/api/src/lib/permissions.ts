@@ -34,3 +34,16 @@ export const WILDCARD_PERMISSION = '*';
 export function hasPermission(held: readonly string[], required: string): boolean {
   return held.some((p) => p === required || p === WILDCARD_PERMISSION);
 }
+
+/**
+ * **機構擁有者**（擁有者 2026-12-05 裁定）：admin 角色且權限含 `*` 的那一位。每個機構最多一位
+ * （DB trigger `user_roles_single_org_owner` 守），只有開站腳本寫得出 `*`，API 一律拒收。
+ * 他的 admin 角色與權限任何人都不能改（含本人）；別人也不能改他的其他角色、狀態，不能封存他。
+ * 本人可以加或拿掉自己的老師角色（小補習班老闆常帶課，計畫席 12-05）。
+ *
+ * ponytail: 沒有「轉移擁有者」—— 要轉移時加一支只有擁有者本人能呼叫的端點，在同一個
+ * transaction 裡把 `*` 從舊的拿掉、給新的（trigger 看的是交易當下，順序要先拿後給）。
+ */
+export function isOwner(roles: readonly string[], permissions: readonly string[]): boolean {
+  return roles.includes('admin') && permissions.includes(WILDCARD_PERMISSION);
+}

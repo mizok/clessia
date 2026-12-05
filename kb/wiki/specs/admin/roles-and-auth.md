@@ -3,7 +3,7 @@ title: 角色與帳號管理規格
 summary: 三個角色（admin / teacher / parent）存在 user_roles，細部權限存在 user_roles.permissions。密碼登入已於 2026-08 移除，改為 LINE OAuth + 一次性登入連結。
 category: spec
 status: active
-updated: 2026-10-22
+updated: 2026-12-05
 tags: [specs, admin, roles-and-auth]
 ---
 
@@ -29,7 +29,11 @@ tags: [specs, admin, roles-and-auth]
 
 ## 沒有超級帳號
 
-**這個系統沒有 root、沒有超級管理者、沒有任何「拿不掉的最高權限」。**
+**這個系統沒有 root、沒有跨機構的超級帳號、沒有供應商拿不掉的後門。**
+
+> 2026-12-05 起每個機構有一位**機構擁有者**（全部權限、角色與權限不能被修改，見
+> [[architecture/role-authorization]]「機構擁有者」）。他是**客戶自己的**最高管理者，只在自己的機構裡，
+> 由開站腳本建立 —— 跟下面講的 root（供應商端、跨所有客戶的帳號）是兩回事。
 
 曾經有一個 `root`（只存在於 `seed.sql`，本機開發用），已於 2026-08-28 移除。移除的
 理由不是它危險，而是**它早就沒有任何實例**：
@@ -59,7 +63,7 @@ tags: [specs, admin, roles-and-auth]
 
 | 情境           | 流程                                                                      |
 | -------------- | ------------------------------------------------------------------------- |
-| 第一個管理者   | 由 `bootstrap-org.ts` 建立並印出一次性登入連結，預設擁有所有權限          |
+| 第一個管理者   | 由 `bootstrap-org.ts` 建立並印出一次性登入連結＝**機構擁有者**（`*`，每機構一位，角色與權限不能被修改） |
 | 後續管理者     | 由擁有「**角色管理**」permission 的管理者，在人員管理頁新增並勾選 `admin` |
 | 管理者兼任老師 | 由另一個擁有「**角色管理**」permission 的管理者幫他加上 `teacher` 角色    |
 

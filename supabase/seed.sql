@@ -217,8 +217,10 @@ BEGIN
 
         -- 不再插入密碼憑證（見檔案上方說明）。要登入就用 npm run login-link。
 
+        -- 不給 `*`：一個機構只有一位擁有者（admin@，trigger user_roles_single_org_owner 守）。
+        -- 真正的權限在檔尾「權限矩陣」段指派。
         INSERT INTO public.user_roles (user_id, role, permissions)
-        VALUES (admin_user_id, 'admin', '["*"]'::jsonb)
+        VALUES (admin_user_id, 'admin', '[]'::jsonb)
         ON CONFLICT (user_id, role) DO UPDATE SET
             permissions = EXCLUDED.permissions;
 
@@ -1554,8 +1556,9 @@ END $$;
 --   而且會改變老師端的登入行為 —— 那是別人正在量的東西。
 --   `adminNN` 是單一角色、有 `staff` 列、彼此對稱，改它們不牽動任何其他頁面。
 --
--- ⚠️ **沒有翻掉 `["*"]` 的最後一個實例**：`admin@demo.clessia.app` 與 `admin11`
---   保持 `["*"]`（2 個實例）。前者是所有人登入用的那一個，不要動它。
+-- ⚠️ **`["*"]` 只剩一個：`admin@demo.clessia.app`＝機構擁有者**（12-05：每個機構只有一位，
+--   trigger `user_roles_single_org_owner` 守，寫第二個會整批 rollback）。所有人登入用的那一個，不要動它。
+--   `admin11` 是對照組「**明列全部權限、但不是擁有者**」：看得到的跟擁有者一樣，差在他的角色權限可以被改。
 --
 -- ⚠️ **`all_campuses` 會污染其他八欄的讀法，量矩陣的人必須知道**：
 --   沒有 `all_campuses` 的管理員**只看得到 `staff_campuses` 指派給他的分校**
@@ -1588,6 +1591,8 @@ DECLARE
   ];
   v_empty_email TEXT := 'admin10@demo.clessia.app';
   v_keep_wildcard TEXT[] := ARRAY['admin@demo.clessia.app', 'admin11@demo.clessia.app'];
+  -- admin11：明列全部（v_perms 加上不佔 adminNN 的 send_announcements，見下一段）
+  v_all_explicit TEXT[] := v_perms || ARRAY['send_announcements'];
   v_missing TEXT := '';
   v_uid TEXT;
   i INT;
@@ -1629,6 +1634,11 @@ BEGIN
   UPDATE public.user_roles SET permissions = '[]'::jsonb
    WHERE user_id = v_uid AND role = 'admin';
 
+  -- ── 明列全部權限、但不是擁有者 ────────────────────────────────────────────
+  SELECT id INTO v_uid FROM public.ba_user WHERE email = 'admin11@demo.clessia.app';
+  UPDATE public.user_roles SET permissions = to_jsonb(v_all_explicit)
+   WHERE user_id = v_uid AND role = 'admin';
+
   -- ── 產出點名：每一種都要真的存在 ──────────────────────────────────────────
   FOR i IN 1 .. array_length(v_perms, 1) LOOP
     IF NOT EXISTS (
@@ -1642,8 +1652,8 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.user_roles WHERE role = 'admin' AND permissions = '[]'::jsonb)
     THEN RAISE EXCEPTION '權限矩陣段：沒有造出「有 admin 角色但零細部權限」的管理員'; END IF;
 
-  IF (SELECT count(*) FROM public.user_roles WHERE role = 'admin' AND permissions = '["*"]'::jsonb) < 2
-    THEN RAISE EXCEPTION '權限矩陣段：`*` 的管理員少於 2 個 —— 翻掉了那個狀態的最後一個實例'; END IF;
+  IF (SELECT count(*) FROM public.user_roles WHERE role = 'admin' AND permissions = '["*"]'::jsonb) <> 1
+    THEN RAISE EXCEPTION '權限矩陣段：`*` 的管理員（機構擁有者）不是剛好 1 個'; END IF;
 
   RAISE NOTICE '權限矩陣帳號完成（#759）：% 個單一權限 + 1 個空權限', array_length(v_perms, 1);
 END $$;
