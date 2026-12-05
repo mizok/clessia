@@ -193,16 +193,13 @@
           <span>
             @if (selectedTeacherIds().length > 0 && !attnOnly()) {
               這一頁有
-              <b class="font-semibold text-zinc-900">{{ courseGroups().length }}</b> 門課程符合
+              <b class="font-semibold text-zinc-900">{{ courseGroups().length }}</b> 門課程符合{{
+                totalSuffix()
+              }}
             } @else {
-              顯示
-              <b class="font-semibold text-zinc-900">{{
-                attnOnly() ? courseGroups().length : total()
-              }}</b>
-              門課程
-            }
-            @if (campusTotal() !== null) {
-              （共 {{ campusTotal() }}）
+              顯示 <b class="font-semibold text-zinc-900">{{ resultCount() }}</b> 門課程{{
+                totalSuffix()
+              }}
             }
           </span>
           @if (!attnOnly()) {

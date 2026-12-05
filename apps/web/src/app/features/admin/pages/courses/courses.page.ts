@@ -11,6 +11,7 @@ import {
   inject,
   input,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
@@ -454,6 +455,37 @@ export class CoursesPage implements OnInit {
     }
     if (full) for (const chapter of out) chapter.tally = chapter.groups.length;
     return out;
+  });
+
+  /**
+   * 自動展開（B1、C2）：C2 全部展開；搜尋只中班名（課程名沒中）的課展開。
+   * 加進 `expandedCourseIds` 而不是另算一份，使用者之後照樣能收起。
+   */
+  private readonly autoExpand = effect(() => {
+    const attn = this.attnOnly();
+    const search = this.searchQuery().toLowerCase();
+    if (!attn && !search) return;
+    const ids = this.courseGroups()
+      .filter(
+        (g) => g.classes.length > 0 && (attn || !g.course.name.toLowerCase().includes(search)),
+      )
+      .map((g) => g.course.id);
+    if (ids.length === 0) return;
+    untracked(() =>
+      this.expandedCourseIds.update((set) =>
+        ids.every((id) => set.has(id)) ? set : new Set([...set, ...ids]),
+      ),
+    );
+  });
+
+  /** 結果行的 n：C2 數列出的課，其餘是列表的 `meta.total` */
+  protected readonly resultCount = computed(() =>
+    this.attnOnly() ? this.courseGroups().length : this.total(),
+  );
+  /** 結果行的「（共 N）」；N 讀不到就不寫 */
+  protected readonly totalSuffix = computed(() => {
+    const n = this.campusTotal();
+    return n === null ? '' : `（共 ${n}）`;
   });
 
   /** 有搜尋或篩選條件（不含 C2；C2 另外看 `attnOnly`） */

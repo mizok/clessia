@@ -1706,7 +1706,7 @@ describe('CoursesPage', () => {
       );
       expect(
         el().querySelector('[data-part="result"]')?.textContent?.replace(/\s+/g, ' '),
-      ).toContain('顯示 1 門課程 （共 3）');
+      ).toContain('顯示 1 門課程（共 3）');
     });
 
     it('B3／D6 狀態「全部」不送 isActive；停用的課照列', () => {
@@ -1737,6 +1737,27 @@ describe('CoursesPage', () => {
       });
       page()['exitIntervention']();
       expect(listCall()).toMatchObject({ subjectId: 's-zh' });
+    });
+
+    it('C2 需介入的課全部展開；B1 只中班名的課展開、中課程名的不動', () => {
+      coursesServiceMock.list.mockImplementation(() =>
+        of({ data: [course('c1'), course('c2')], meta: { total: 2 }, summary: {} }),
+      );
+      page()['loadCourses']();
+      page()['classes'].set([klass('a', 'c1', { scheduleCount: 0 }), klass('b', 'c2')]);
+      page()['onFilterIntervention']();
+      fixture.detectChanges();
+      expect(page()['isCourseCollapsed']('c1')).toBe(false);
+
+      page()['exitIntervention']();
+      page()['expandedCourseIds'].set(new Set());
+      page()['searchQuery'].set('b');
+      fixture.detectChanges();
+      expect(page()['isCourseCollapsed']('c2')).toBe(false);
+      page()['searchQuery'].set('c1');
+      page()['expandedCourseIds'].set(new Set());
+      fixture.detectChanges();
+      expect(page()['isCourseCollapsed']('c1')).toBe(true);
     });
 
     it('C5 C2 中最後一個處理完：自動回全部課程', () => {
