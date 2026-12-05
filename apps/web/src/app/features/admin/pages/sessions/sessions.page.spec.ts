@@ -2863,6 +2863,51 @@ describe('SessionsPage', () => {
       expect(axis.classList.contains('pr-3')).toBe(true);
     });
 
+    // 12-05 擁有者：點異動只標出那一堂，不開選單（多餘又擾民）
+    it('跑馬燈點單堂：標出那一堂 1.6 秒、不點它的 ⋯、捲到中間；時間到標示移除', async () => {
+      await show([sess({})]);
+      const root = fixture.nativeElement as HTMLElement;
+      const block = root.querySelector('app-schedule-gantt button[data-session-menu="s1"]')!;
+      const scroll = vi.fn();
+      Element.prototype.scrollIntoView = scroll;
+      const click = vi.spyOn(HTMLElement.prototype, 'click');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      (component as unknown as { onTickerSession: (p: unknown) => void }).onTickerSession({
+        sessionId: 's1',
+        date: '2026-04-15',
+      });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(scroll).toHaveBeenCalledWith({ block: 'center', inline: 'center' });
+      expect(block.classList).toContain('session-flash');
+      expect(click).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1599);
+      expect(block.classList).toContain('session-flash');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(block.classList).not.toContain('session-flash');
+    });
+
+    // 列表（手機）：標的是整列外框 data-session-card，不是 ⋯ 小鈕
+    it('跑馬燈點單堂（列表）：高亮在整列外框上，不是 ⋯ 鈕', async () => {
+      await show([sess({})]);
+      const root = fixture.nativeElement as HTMLElement;
+      root.querySelector('app-schedule-gantt')!.remove(); // 只留列表，⋯ 才會是第一個命中的
+      Element.prototype.scrollIntoView = vi.fn();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      (component as unknown as { onTickerSession: (p: unknown) => void }).onTickerSession({
+        sessionId: 's1',
+        date: '2026-04-15',
+      });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const card = root.querySelector('app-schedule-list [data-session-card="s1"]')!;
+      const menu = root.querySelector('app-schedule-list button[data-session-menu="s1"]')!;
+      expect(card.classList).toContain('session-flash');
+      expect(menu.classList).not.toContain('session-flash');
+    });
+
     it('全部停課：不畫這一行（#2651：色面已經講了，不再講第四次）', async () => {
       await show([sess({ status: 'cancelled' })]);
       expect(line()).toBeNull();

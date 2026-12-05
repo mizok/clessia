@@ -1897,3 +1897,24 @@
     }
   }
 }
+
+/* 異動跑馬燈點單堂：標出那一堂（1.6s；時間要跟 sessions.page.ts 的 SESSION_FLASH_MS 一致）。
+   減少動態：不脈衝，只留靜態 ring，由 JS 在同樣時間後移除 class */
+.session-flash {
+  animation: session-flash 1.6s ease-out both;
+}
+@keyframes session-flash {
+  0%,
+  55% {
+    box-shadow: 0 0 0 3px var(--accent-400);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-flash {
+    animation: none;
+    box-shadow: 0 0 0 3px var(--accent-400);
+  }
+}
