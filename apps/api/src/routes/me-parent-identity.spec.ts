@@ -10,24 +10,22 @@ vi.mock('../utils/audit', () => ({ logAudit: vi.fn() }));
 const { default: meRoute } = await import('./me');
 
 /**
- * POST /api/me/parent-identity（計畫席 12-05）：管理員自己開啟家長身分。
- * 只限本人、冪等（已有家長列回既有的）、帳號沒手機時要填。建列＋加角色走 #1844 的 linkStaffAsParent。
+ * POST /api/me/parent-identity（計畫席 12-05 定稿）：教職員自己開啟家長身分。
+ * 只限本人、冪等（已有家長列回既有的）；姓名、手機取人員資料，不收 body —— 沒有人員列或沒手機 → 400。
+ * 建列＋加角色走 #1844 的 linkStaffAsParent。
  */
 describe('POST /api/me/parent-identity', () => {
-  const updateUser = vi.fn();
-
-  beforeEach(() => {
-    link.mockReset();
-    updateUser.mockReset();
-  });
+  beforeEach(() => link.mockReset());
 
   function appWith(opts: {
-    roles?: string[];
     /** 每次查 parents 依序回的列（第一次＝開頭的冪等檢查，第二次＝撞唯一鍵後重讀） */
     parentRows?: Array<{ id: string } | null>;
+    /** 本機構的人員列；null＝沒有（家長、機台） */
+    staff?: { display_name: string | null } | null;
     accountPhone?: string | null;
   }) {
     const parentRows = [...(opts.parentRows ?? [null])];
+    const staff = opts.staff === undefined ? { display_name: '林主任' } : opts.staff;
     const supabase = {
       from(table: string) {
         const builder: Record<string, unknown> = {};
@@ -35,14 +33,17 @@ describe('POST /api/me/parent-identity', () => {
           select: () => builder,
           eq: () => builder,
           maybeSingle: () =>
-            Promise.resolve({ data: table === 'parents' ? parentRows.shift() : null, error: null }),
+            Promise.resolve({
+              data: table === 'parents' ? parentRows.shift() : table === 'staff' ? staff : null,
+              error: null,
+            }),
           single: () =>
             Promise.resolve({
               data:
                 table === 'ba_user'
                   ? {
-                      name: '林文哲',
-                      phone: opts.accountPhone === undefined ? '0911' : opts.accountPhone,
+                      name: '帳號名',
+                      phone: opts.accountPhone === undefined ? '0911222333' : opts.accountPhone,
                     }
                   : null,
               error: null,
@@ -56,9 +57,9 @@ describe('POST /api/me/parent-identity', () => {
       c.set('userId', 'me');
       c.set('orgId', 'o1');
       c.set('roles', ['admin']);
-      c.set('allRoles', opts.roles ?? ['admin']);
+      c.set('allRoles', ['admin']);
       c.set('supabase', supabase as never);
-      c.set('auth', { api: { updateUser }, pool: {} } as never);
+      c.set('auth', { pool: {} } as never);
       await next();
     });
     app.route('/api/me', meRoute);
@@ -71,8 +72,9 @@ describe('POST /api/me/parent-identity', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
+  const code = async (res: Response) => ((await res.json()) as { code?: string }).code;
 
-  it('還不是家長 → 201，替登入者建列＋加角色（名字取帳號、沒有孩子）', async () => {
+  it('還不是家長 → 201，替登入者建列＋加角色（姓名取人員資料、沒有孩子）', async () => {
     link.mockResolvedValue({ status: 'done', parent: { id: 'p-new' } });
     const res = await post(appWith({}));
 
@@ -80,9 +82,8 @@ describe('POST /api/me/parent-identity', () => {
     expect(await res.json()).toEqual({ parentId: 'p-new', created: true });
     expect(link).toHaveBeenCalledWith(
       {},
-      expect.objectContaining({ orgId: 'o1', userId: 'me', name: '林文哲', studentIds: [] }),
+      expect.objectContaining({ orgId: 'o1', userId: 'me', name: '林主任', studentIds: [] }),
     );
-    expect(updateUser).not.toHaveBeenCalled();
   });
 
   it('已經是家長 → 200 回既有那筆，什麼都不建（冪等）', async () => {
@@ -93,44 +94,26 @@ describe('POST /api/me/parent-identity', () => {
     expect(link).not.toHaveBeenCalled();
   });
 
-  it('只限本人：body 帶別人的 userId 也只會設登入者', async () => {
+  it('只限本人：body 帶別人的 userId、姓名、手機都不看', async () => {
     link.mockResolvedValue({ status: 'done', parent: { id: 'p-new' } });
-    await post(appWith({}), { userId: 'someone-else' });
+    await post(appWith({}), { userId: 'someone-else', name: '別人', phone: '0999' });
 
-    expect(link.mock.calls[0]![1]).toMatchObject({ userId: 'me' });
+    expect(link.mock.calls[0]![1]).toMatchObject({ userId: 'me', name: '林主任' });
   });
 
-  it('帳號沒有手機、也沒填 → 400 PHONE_REQUIRED，什麼都沒建', async () => {
-    const res = await post(appWith({ accountPhone: null }));
+  it('人員資料沒有手機 → 400 STAFF_PHONE_REQUIRED，什麼都沒建（body 給手機也不收）', async () => {
+    const res = await post(appWith({ accountPhone: null }), { phone: '0922333444' });
 
     expect(res.status).toBe(400);
-    expect(((await res.json()) as { code: string }).code).toBe('PHONE_REQUIRED');
-    expect(link).not.toHaveBeenCalled();
-    expect(updateUser).not.toHaveBeenCalled();
-  });
-
-  it('帳號沒有手機、填了 → 經 Better Auth 寫進帳號再建（c2）', async () => {
-    link.mockResolvedValue({ status: 'done', parent: { id: 'p-new' } });
-    const res = await post(appWith({ accountPhone: null }), { phone: '0922333444' });
-
-    expect(res.status).toBe(201);
-    expect(updateUser).toHaveBeenCalledWith(
-      expect.objectContaining({ body: { phone: '0922333444' } }),
-    );
-  });
-
-  it('手機已被別的帳號用 → 409 DUPLICATE_PHONE，沒建家長', async () => {
-    updateUser.mockRejectedValue(new Error('duplicate key value violates unique constraint'));
-    const res = await post(appWith({ accountPhone: null }), { phone: '0922333444' });
-
-    expect(res.status).toBe(409);
+    expect(await code(res)).toBe('STAFF_PHONE_REQUIRED');
     expect(link).not.toHaveBeenCalled();
   });
 
-  it('不是管理員 → 403', async () => {
-    const res = await post(appWith({ roles: ['teacher'] }));
+  it('沒有人員列（家長、機台）→ 400 STAFF_PHONE_REQUIRED', async () => {
+    const res = await post(appWith({ staff: null }));
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
+    expect(await code(res)).toBe('STAFF_PHONE_REQUIRED');
     expect(link).not.toHaveBeenCalled();
   });
 

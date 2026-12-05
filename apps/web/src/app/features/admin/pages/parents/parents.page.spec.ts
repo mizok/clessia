@@ -11,6 +11,7 @@ import { Subject, of, throwError } from 'rxjs';
 import { afterEach, beforeEach as viBeforeEach, vi } from 'vitest';
 
 import { ParentsService, type ParentListResponse } from '@core/parents.service';
+import { AuthService } from '@core/auth.service';
 
 import { signal } from '@angular/core';
 import { CampusContextService } from '@core/campus-context.service';
@@ -52,6 +53,7 @@ describe('ParentsPage', () => {
 
   /** 每次呼叫都記下 search 參數，並回一個我們自己控制何時完成的 Subject */
   const pending: Array<{ search: string | undefined; subject: Subject<ParentListResponse> }> = [];
+  const authMock = { user: () => ({ id: 'me' }), refreshRoles: vi.fn(async () => true) };
   const parentsServiceMock = {
     list: vi.fn((params: { search?: string }) => {
       const subject = new Subject<ParentListResponse>();
@@ -69,6 +71,7 @@ describe('ParentsPage', () => {
   });
 
   afterEach(() => {
+    authMock.refreshRoles.mockClear();
     vi.useRealTimers();
   });
 
@@ -92,6 +95,7 @@ describe('ParentsPage', () => {
         },
         { provide: MessageService, useValue: { add: vi.fn() } },
         { provide: DialogService, useValue: { open: vi.fn(() => ({ onClose: of(null) })) } },
+        { provide: AuthService, useValue: authMock },
       ],
     }).compileComponents();
 
@@ -363,6 +367,27 @@ describe('ParentsPage', () => {
         expect.objectContaining({ severity: 'success', summary: '已把 王老師 設為家長' }),
       );
       expect(parentsServiceMock.list.mock.calls.length).toBe(listCalls + 1);
+      expect(authMock.refreshRoles).not.toHaveBeenCalled(); // 別人：我的身分不用重讀
+    });
+
+    // 12-05 擁有者實機：把自己設為家長後要重新整理才切得到家長 —— 設的是自己就當場重讀 /api/me
+    it('把自己設為家長 → 重讀自己的身分、提示從帳戶選單切換', () => {
+      vi.spyOn(injected(DialogService), 'open').mockReturnValue({
+        onClose: of({
+          type: 'created',
+          data: { id: 'p9', name: '林主任', userId: 'me' },
+          loginUrl: null,
+          linkedStaff: true,
+        }),
+      } as never);
+      const add = vi.spyOn(injected(MessageService), 'add');
+
+      (component as unknown as { openCreateDialog: () => void }).openCreateDialog();
+
+      expect(authMock.refreshRoles).toHaveBeenCalledTimes(1);
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: '可以從右上角帳戶選單切到家長身分' }),
+      );
     });
 
     it('#1006 產生登入連結失敗 → toast 依錯誤碼說明成因，不是一律「請稍後再試」', () => {

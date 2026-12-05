@@ -6,6 +6,7 @@ import { AuthService, type UserRole } from '@core/auth.service';
 import { InboxBadgeService } from '@core/inbox-badge.service';
 import { NavigationService } from '@core/navigation.service';
 import { CampusContextService } from '@core/campus-context.service';
+import { ChildScopeService } from '@core/child-scope.service';
 import { InheritSizeDirective } from '@shared/directives/inherit-size.directive';
 import { ValueArriveDirective } from '@shared/directives/value-arrive.directive';
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -14,6 +15,10 @@ import { ConfirmDialogComponent } from '@shared/components/confirm-dialog/confir
 import { AccountSettingsDialogComponent } from '@shared/components/account-settings-dialog/account-settings-dialog.component';
 import { GlobalSearchComponent } from '@shared/components/layout/global-search/global-search.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
+import {
+  ParentIdentityDialogComponent,
+  type ParentIdentityDialogResult,
+} from './parent-identity-dialog/parent-identity-dialog.component';
 
 /** A6 的手機／桌機切換（tailwind.css 的 `--breakpoint-wide`） */
 const WIDE = '(min-width: 861px)';
@@ -53,6 +58,7 @@ export class ShellLayoutComponent {
   private readonly dialogService = inject(DialogService);
   private readonly messages = inject(MessageService);
   private readonly overlayContainerService = inject(OverlayContainerService);
+  private readonly childScope = inject(ChildScopeService);
 
   protected readonly roleLabels: Record<UserRole, string> = {
     admin: '管理員',
@@ -79,6 +85,14 @@ export class ShellLayoutComponent {
   protected readonly hasOtherRoles = computed(() =>
     this.auth.roles().some((role) => role !== this.auth.activeRole()),
   );
+  /**
+   * 「＋ 開啟家長身分」那一列（計畫席 12-05）：有管理員或老師身分、還沒有家長身分的人。
+   * 只有一個身分的人原本看不到「切換身分」那一組 —— 有這一列時那一組照樣出現
+   */
+  protected readonly canOpenParent = computed(() => {
+    const roles = this.auth.roles();
+    return roles.some((r) => r === 'admin' || r === 'teacher') && !roles.includes('parent');
+  });
 
   /** 鈴鐺角標：超過 99 寫 99+ */
   protected readonly badgeText = computed(() => {
@@ -170,10 +184,26 @@ export class ShellLayoutComponent {
   protected switchRole(role: UserRole) {
     if (role === this.auth.activeRole()) return;
     this.hide('shell-account');
+    // 孩子清單在管理端可能剛改過（替自己掛孩子、剛開啟家長身分）：進家長端重讀
+    if (role === 'parent') this.childScope.reset();
     // 只有真的切過去才提示（被擋下的導航不說「已切換」）；toast 出口是 role=status 的 live region
     void this.auth.navigateToRoleShell(role).then((ok) => {
       if (ok)
         this.messages.add({ severity: 'success', summary: `已切換到 ${this.roleLabels[role]}` });
+    });
+  }
+
+  protected openParentIdentity() {
+    this.hide('shell-account');
+    const ref = this.dialogService.open(ParentIdentityDialogComponent, {
+      width: 'var(--dlg-w-sm)',
+      modal: true,
+      showHeader: false,
+      appendTo: this.overlayContainerService.getContainer() ?? 'body',
+    });
+    // 人員資料沒手機：對話框的「去帳號設定」接著開帳號設定
+    ref?.onClose.subscribe((result: ParentIdentityDialogResult) => {
+      if (result === 'settings') this.openAccountSettings();
     });
   }
 

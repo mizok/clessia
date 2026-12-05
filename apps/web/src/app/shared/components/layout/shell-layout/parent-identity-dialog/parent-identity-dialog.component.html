@@ -1,0 +1,68 @@
+<app-dialog-frame title="開啟家長身分" (closed)="close()">
+  <p class="m-0 text-base leading-[1.6] text-zinc-700" data-testid="parent-identity-lead">
+    會把家長身分加到你這個帳號，之後登入可以選「家長」。孩子由櫃檯在家長管理幫你掛上。
+  </p>
+  @if (phone) {
+    <div class="min-w-0">
+      <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-identity-name"
+        >家長姓名</label
+      >
+      <input
+        id="parent-identity-name"
+        type="text"
+        readonly
+        class="h-10 w-full rounded-md border border-solid border-zinc-200 bg-zinc-100 px-3 text-base text-zinc-700 [font-family:inherit] focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+        [value]="name"
+      />
+    </div>
+    <div class="min-w-0">
+      <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-identity-phone"
+        >聯絡手機</label
+      >
+      <input
+        id="parent-identity-phone"
+        type="tel"
+        readonly
+        aria-describedby="parent-identity-phone-hint"
+        class="h-10 w-full rounded-md border border-solid border-zinc-200 bg-zinc-100 px-3 text-base text-zinc-700 [font-family:inherit] tabular-nums focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+        [value]="phone"
+      />
+      <p id="parent-identity-phone-hint" class="m-0 mt-1 text-sm text-zinc-600">
+        同一個人只有一支手機：直接用人員資料上的，這裡不能改。
+      </p>
+    </div>
+  } @else {
+    <p class="m-0 text-base leading-[1.6] font-semibold text-zinc-900" data-testid="parent-identity-no-phone">
+      人員資料還沒有手機，先到帳號設定補上。
+    </p>
+  }
+  <ng-container dialogFoot>
+    <button
+      type="button"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+      (click)="close()"
+    >
+      取消
+    </button>
+    @if (phone) {
+      <button
+        type="button"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 wide:h-9"
+        data-testid="parent-identity-confirm"
+        [attr.aria-disabled]="saving() ? 'true' : null"
+        (click)="confirm()"
+      >
+        開啟
+      </button>
+    } @else {
+      <button
+        type="button"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 wide:h-9"
+        data-testid="parent-identity-settings"
+        (click)="close('settings')"
+      >
+        去帳號設定
+      </button>
+    }
+  </ng-container>
+</app-dialog-frame>

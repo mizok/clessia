@@ -16,8 +16,18 @@ import meRoute from './me';
 
 const getSession = vi.fn();
 vi.mock('../lib/get-auth', () => ({
-  getAuth: () => ({ api: { getSession: (...a: unknown[]) => getSession(...a) }, pool: undefined }),
+  getAuth: () => ({ api: { getSession: (...a: unknown[]) => getSession(...a) }, pool: authPool }),
 }));
+/** 預設沒有 pool（身分走 REST 三查）；開啟家長身分那條要一個 pool 交給 linkStaffAsParent（下面替身） */
+let authPool: unknown = undefined;
+vi.mock('../lib/staff-as-parent', () => ({
+  linkStaffAsParent: async (_pool: unknown, o: { orgId: string; userId: string; name: string }) => {
+    db.tables['parents']!.push({ id: 'p1', org_id: o.orgId, user_id: o.userId, status: 'active', name: o.name });
+    db.tables['user_roles']!.push({ user_id: o.userId, role: 'parent', permissions: [] });
+    return { status: 'done', parent: { id: 'p1' } };
+  },
+}));
+vi.mock('../utils/audit', () => ({ logAudit: vi.fn() }));
 
 /** 可變的假 DB：每張表一個陣列；寫入失敗用 `failWrites` 模擬 */
 function fakeDb() {
@@ -31,7 +41,7 @@ function fakeDb() {
     // 別人排在前面（#1840 二讀）：查詢少了 `.eq('id', userId)` 就會拿到這一位
     ba_user: [
       { id: 'u2', name: '別人', email: 'b@example.com', phone: null },
-      { id: 'u1', name: 'n', email: 'a@example.com', phone: null },
+      { id: 'u1', name: 'n', email: 'a@example.com', phone: '0911222333' },
     ],
   };
   const failWrites = new Set<string>();
@@ -101,7 +111,19 @@ const me = async (a: Hono<AppEnv>) =>
 describe('/api/me 自己的寫入之後立刻讀回新值（#1631）', () => {
   afterEach(() => {
     db = fakeDb();
+    authPool = undefined;
     getSession.mockReset();
+  });
+
+  // 12-05 擁有者實機：開了家長身分（或被設為家長）之後，切換清單要立刻有「家長」，不必重登
+  it('開啟家長身分 → 立刻 GET /api/me 的 roles 就有 parent', async () => {
+    authPool = {};
+    const a = app();
+    expect((await me(a)).roles).toEqual(['admin']);
+
+    expect((await a.request('/api/me/parent-identity', { method: 'POST' })).status).toBe(201);
+
+    expect((await me(a)).roles).toEqual(['admin', 'parent']);
   });
 
   it('改名字 → 立刻 GET /api/me 就是新名字', async () => {

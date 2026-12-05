@@ -24,6 +24,8 @@ export interface Profile {
   id: string;
   display_name: string;
   branch_id: string | null;
+  /** 帳號上的手機（人員頁改手機時同步寫這裡）。「開啟家長身分」直接用它，不另填 */
+  phone?: string | null;
 }
 
 interface MeResponse {
@@ -154,6 +156,7 @@ export class AuthService {
         id: me.userId,
         display_name: me.displayName,
         branch_id: null,
+        phone: me.phone,
       });
       this._roles.set(me.roles);
       this._permissions.set(me.permissions);
@@ -223,6 +226,17 @@ export class AuthService {
   /** 回傳有沒有讀到 —— 呼叫端要區分「讀不到」和「沒有角色」時會用到 */
   async refreshRoles(): Promise<boolean> {
     return this.loadProfile();
+  }
+
+  /**
+   * 把家長身分加到自己的帳號（`POST /api/me/parent-identity`，計畫席 12-05）。姓名、手機由後端取人員資料；
+   * 成功後重讀 `/api/me`，帳戶選單的身分清單立刻多一個家長。失敗照樣丟出 HttpErrorResponse
+   */
+  async openParentIdentity(): Promise<void> {
+    await firstValueFrom(
+      this.http.post(`${environment.apiUrl}/api/me/parent-identity`, {}, { withCredentials: true }),
+    );
+    await this.loadProfile();
   }
 
   /**

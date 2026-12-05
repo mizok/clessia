@@ -89,7 +89,7 @@ run('POST /api/me/parent-identity：管理員自己開啟家長身分', () => {
       body: {
         email: `c-parent-identity-${crypto.randomUUID()}@example.com`,
         name: '兼家長的主任',
-        // 帳號已有手機：不走 updateUser（那條要 session headers，契約打不到）
+        // 人員資料的手機存在帳號上（ba_user.phone）；沒有的話 API 回 400 STAFF_PHONE_REQUIRED
         data: { orgId: ctx.orgId, phone: `09${String(Date.now()).slice(-8)}` },
       },
     })) as { user: { id: string } };

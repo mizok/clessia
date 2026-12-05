@@ -248,7 +248,7 @@
        透明底之後底色就是浮層本身（桌機白、手機抽屜 zinc-200），選項 hover 跟著各深一階。
        全部身分都列，目前的打勾標「使用中」（使用者 11-02，R5；A6 只列其他身分）。
        不用 disabled：disabled 鈕跳過 Tab，報讀器聽不到目前是哪個；改 aria-current＋aria-disabled -->
-  @if (hasOtherRoles()) {
+  @if (hasOtherRoles() || canOpenParent()) {
     <div
       class="mt-1 rounded-md border border-solid border-zinc-900 bg-transparent px-1.5 py-2"
       role="group"
@@ -280,6 +280,17 @@
               ><i class="pi pi-check text-sm" aria-hidden="true"></i>使用中</span
             >
           }
+        </button>
+      }
+      <!-- 開啟家長身分（計畫席 12-05 模型圖）：身分清單後面一列，虛線隔開；已是家長的人不出現 -->
+      @if (canOpenParent()) {
+        <button
+          class="mt-1 flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-sm border-0 border-t border-dashed border-zinc-300 bg-transparent px-1.5 pt-1 text-left text-base leading-[1.5] font-medium text-accent-700 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-[16px] max-wide:hover:bg-zinc-300 wide:min-h-10"
+          type="button"
+          data-testid="shell-open-parent-identity"
+          (click)="openParentIdentity()"
+        >
+          <i class="pi pi-plus" aria-hidden="true"></i>開啟家長身分
         </button>
       }
     </div>
