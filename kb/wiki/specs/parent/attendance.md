@@ -73,7 +73,7 @@ tags: [specs, parent, attendance]
 
 ### 1. 哪些日子有「到班行」
 
-到班是**分校層級**的出勤模式（`campuses.attendance_mode`，null 退回機構預設；#1112／#1132）。
+到班是**分校層級**的出勤模式（`campuses.attendance_mode`，只有分校一層、12-05 拿掉機構預設；#1112／#1132）。
 判斷一律走 `lib/attendance-mode.ts` 的 `resolveAttendanceMode`，不自己讀 `organizations`。
 
 - 某一天**有任何一堂**的分校生效模式是 `daily_checkin` → 這天顯示到班行；

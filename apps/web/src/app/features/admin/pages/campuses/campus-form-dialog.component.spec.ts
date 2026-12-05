@@ -18,7 +18,7 @@ const CAMPUS: Campus = {
   businessHours: null,
   isActive: true,
   paymentInfo: '中正專戶',
-  attendanceMode: null,
+  attendanceMode: 'daily_checkin',
   photoUrl: null,
   createdAt: '2026-01-01',
   updatedAt: '2026-01-01',
@@ -107,8 +107,9 @@ describe('CampusFormDialogComponent —— 帳戶資訊（#1073）', () => {
 });
 
 /**
- * #1314 SE3：A6 campusForm 的標題、狀態、出勤紀錄模式、底部提示。
- * 出勤模式跟機構預設同一個門檻 `manage_org_settings`（#1112）—— 沒有的人不出欄位、body 不帶 key。
+ * #1314 SE3：A6 campusForm 的標題、狀態、點名方式、底部提示。
+ * 點名方式要 `manage_org_settings`（#1112）—— 沒有的人不出欄位、body 不帶 key。
+ * 只有分校一層（12-05）：必選，沒有「沿用機構預設」。
  */
 describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => {
   it('標題照稿：編輯「編輯分校：名稱」；新增「新增分校」，說明句不放（#2396 A）', () => {
@@ -139,20 +140,32 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
     expect(dialog.getAttribute('aria-labelledby')).toBe(h2.id);
   });
 
-  it('有 manage_org_settings：出現選單；「沿用機構預設」送 null，選日到班送 daily_checkin', () => {
+  it('有 manage_org_settings：出現必選的「點名方式」，只有兩個選項（沒有沿用機構預設）；送分校目前值', () => {
     const { el, cmp, update, save } = setup(['manage_org_settings']);
-    expect(el.textContent).toContain('出勤紀錄模式');
+    expect(el.textContent).toContain('點名方式');
+    expect(el.textContent).not.toContain('沿用');
+    expect((cmp as any).modeOptions.map((o: { label: string }) => o.label)).toEqual([
+      '日到班',
+      '隨堂點名',
+    ]);
 
     save();
-    expect(update.mock.calls[0]?.[1]).toMatchObject({ attendanceMode: null });
+    expect(update.mock.calls[0]?.[1]).toMatchObject({ attendanceMode: 'daily_checkin' });
 
-    cmp.attendanceMode.set('daily_checkin');
+    cmp.attendanceMode.set('per_session');
     cmp.loading.set(false);
     save();
-    expect(update.mock.calls[1]?.[1]).toMatchObject({ attendanceMode: 'daily_checkin' });
+    expect(update.mock.calls[1]?.[1]).toMatchObject({ attendanceMode: 'per_session' });
   });
 
-  it('編輯：出勤模式帶分校目前的值 —— 只改電話就存，不會悄悄改回沿用預設', () => {
+  it('點名方式清不掉：選單送 null 時維持原值，不會送出 null', () => {
+    const { cmp, update, save } = setup(['manage_org_settings']);
+    (cmp as any).setMode(null);
+    save();
+    expect(update.mock.calls[0]?.[1]).toMatchObject({ attendanceMode: 'daily_checkin' });
+  });
+
+  it('編輯：點名方式帶分校目前的值 —— 只改電話就存，不會悄悄改成預設', () => {
     const { update, save, type } = setup(['manage_org_settings'], {
       ...CAMPUS,
       attendanceMode: 'per_session',
@@ -185,7 +198,7 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
   it('沒有 manage_org_settings：沒有選單，body 不帶 attendanceMode', () => {
     const { el, update, save } = setup([]);
 
-    expect(el.textContent).not.toContain('出勤紀錄模式');
+    expect(el.textContent).not.toContain('點名方式');
     save();
     expect(update.mock.calls[0]?.[1]).not.toHaveProperty('attendanceMode');
   });
@@ -203,9 +216,9 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
     expect(update.mock.calls[0]?.[1]).toMatchObject({ isActive: false });
   });
 
-  it('新增：狀態預設啟用；有權限就出出勤模式與帳戶（A6 新增表單就有）；成功關掉並帶回那一筆', () => {
+  it('新增：狀態預設啟用、點名方式預設日到班；有權限就出點名方式與帳戶；成功關掉並帶回那一筆', () => {
     const { el, create, closed, add, save, type } = setup(['*'], null);
-    expect(el.textContent).toContain('出勤紀錄模式');
+    expect(el.textContent).toContain('點名方式');
     expect(el.querySelector('textarea')).not.toBeNull();
 
     type('campus-name', ' 新分校 ');
@@ -216,7 +229,7 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
       phone: null,
       businessHours: null,
       isActive: true,
-      attendanceMode: null,
+      attendanceMode: 'daily_checkin',
       paymentInfo: null,
     });
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已新增分校「新分校」' }));
@@ -225,7 +238,7 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
 
   it('新增、沒有細部權限：不出兩欄，body 不帶 key', () => {
     const { el, create, save, type } = setup([], null);
-    expect(el.textContent).not.toContain('出勤紀錄模式');
+    expect(el.textContent).not.toContain('點名方式');
     expect(el.querySelector('textarea')).toBeNull();
     type('campus-name', '新分校');
     save();

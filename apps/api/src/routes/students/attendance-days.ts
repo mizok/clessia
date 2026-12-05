@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 
 import type { AppEnv } from '../../index';
-import { pickAttendanceMode } from '../../lib/attendance-mode';
+import { resolveAttendanceModes } from '../../lib/attendance-mode';
 import { getCampusScope } from '../../lib/campus-scope';
 import {
   LEAVE_WINDOW_COLUMNS,
@@ -230,15 +230,8 @@ app.openapi(
     const campusIds = [...new Set(sessions.flatMap((s) => (s.campusId ? [s.campusId] : [])))];
     const eventIds = sessions.flatMap((s) => (s.eventId ? [s.eventId] : []));
 
-    const [org, campuses, checkins, records, leaves] = await Promise.all([
-      supabase.from('organizations').select('attendance_mode').eq('id', orgId).maybeSingle(),
-      campusIds.length === 0
-        ? Promise.resolve({ data: [], error: null })
-        : supabase
-            .from('campuses')
-            .select('id, attendance_mode')
-            .eq('org_id', orgId)
-            .in('id', campusIds),
+    const [modes, checkins, records, leaves] = await Promise.all([
+      resolveAttendanceModes(supabase, orgId, campusIds),
       supabase
         .from('daily_checkins')
         .select('checkin_date')
@@ -262,17 +255,9 @@ app.openapi(
         .lte('start_date', to)
         .gte('end_date', from),
     ]);
-    const queryError = [org, campuses, checkins, records, leaves].find((r) => r.error)?.error;
+    const queryError = [modes, checkins, records, leaves].find((r) => r.error)?.error;
     if (queryError) return fail(queryError.message);
-
-    const orgMode = (org.data as { attendance_mode?: string } | null)?.attendance_mode;
-    const modeByCampus = new Map(
-      ((campuses.data ?? []) as Array<{ id: string; attendance_mode: string | null }>).map(
-        (row) => [row.id, pickAttendanceMode(row.attendance_mode, orgMode)],
-      ),
-    );
-    const modeOf = (campusId: string | null) =>
-      (campusId && modeByCampus.get(campusId)) || pickAttendanceMode(null, orgMode);
+    const modeOf = modes.modeOf!;
     const checkinDates = new Set(
       ((checkins.data ?? []) as Array<{ checkin_date: string }>).map((row) => row.checkin_date),
     );
@@ -322,8 +307,7 @@ app.openapi(
       return {
         date,
         state,
-        dailyCheckin:
-          held.length > 0 && held.every((s) => modeOf(s.campusId) === 'daily_checkin'),
+        dailyCheckin: held.length > 0 && held.every((s) => modeOf(s.campusId) === 'daily_checkin'),
         sessions: list.map((s) => ({
           sessionId: s.sessionId,
           className: s.className,

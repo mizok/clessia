@@ -3,7 +3,7 @@ title: 出勤與請假規則
 summary: 本文件整理 PRD 8.3-8.4，定義出勤模式、系統推算邏輯、人工修改權限與請假處理規則，作為到班/點名模組的核心行為準則。
 category: rule
 status: active
-updated: 2026-12-04
+updated: 2026-12-05
 tags: [rules, attendance-rules]
 ---
 
@@ -13,11 +13,14 @@ tags: [rules, attendance-rules]
 
 ## 1. 出勤模式規則
 
+**點名方式只有分校一層**（擁有者 2026-12-05 裁定）：每間分校自己設日到班或隨堂點名
+（`campuses.attendance_mode` NOT NULL，新分校預設日到班），**分校值直接生效、沒有機構預設可退**。
+系統設定「一般」分頁沒有這一項；改在「分校」分頁的分校表單（必選，要 `manage_org_settings`）。
+讀不到分校（沒帶分校、課堂沒有分校）＝沒有日到班的依據，當隨堂點名：不自動寫出席。
+
 ### 1.1 日到班模式（預設）
 
-> DB 的預設值自 #976（2026-10-01）起跟這條一致。在那之前 `attendance_mode` 的預設是
-> `per_session`（`20260330000006`），**規則寫日到班、程式建出來的組織卻是隨堂點名**。
-> 既有組織不受預設值影響，要切換是資料決定。
+> 新分校的預設（DB `DEFAULT 'daily_checkin'`）跟這條一致（#976 起；12-05 機構欄拿掉後搬到分校欄）。
 
 - 學生打卡後，系統自動將當天符合條件課堂推算為出席（或遲到）。
 - 適合學生整天在補習班的場景。
@@ -35,10 +38,12 @@ tags: [rules, attendance-rules]
 - 打卡僅記錄到班時間，不直接完成課堂出勤。
 - 需由管理員或老師逐堂確認。
 
-> 2026-10-03 起 API 照這條走（#1099）：`POST /api/daily-checkins` 讀 `organizations.attendance_mode`，課堂模式只寫到班紀錄、
-> 不寫 `attendance_records`。在那之前兩種模式都替當天有報名的課堂寫 `present`。
-> 分校層級（#1112）：`campuses.attendance_mode`（nullable）有值用分校的、null 沿用機構預設，推算在
-> `apps/api/src/lib/attendance-mode.ts`；打卡、作業台都走它。分校的模式由 `PUT /api/campuses/:id` 改，門檻同機構預設（`manage_org_settings`）。
+> 2026-10-03 起 API 照這條走（#1099）：課堂模式只寫到班紀錄、不寫 `attendance_records`。
+> 在那之前兩種模式都替當天有報名的課堂寫 `present`。
+> 只有分校一層（12-05）：讀法在 `apps/api/src/lib/attendance-mode.ts`，打卡、作業台、名冊、家長端都走它。
+> **打卡沒帶分校時（行政掃碼站）逐堂看課堂所在分校**：日到班分校的課補出席，隨堂分校的課留給點名。
+> **一次只回一個 mode 的端點（作業台、名冊今日到班）看多校時逐間看**：有日到班分校＝日到班、名單只算那幾間；
+> 全是隨堂＝隨堂（`resolveScopeMode`）。分校的模式由 `PUT /api/campuses/:id` 改（`manage_org_settings`）。
 
 ## 2. 通用出勤規則
 

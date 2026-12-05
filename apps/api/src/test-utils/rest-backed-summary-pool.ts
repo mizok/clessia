@@ -16,6 +16,7 @@ import { loadStudentListViaBuilder } from '../lib/student-list-builder';
 import { STUDENT_LIST_SQL, studentListParamsFromArgs } from '../lib/student-list-sql';
 import { TEACHER_ROSTER_SQL } from '../lib/teacher-roster-sql';
 import { STUDENT_TODAY_SQL } from '../lib/student-today-sql';
+import { WORKBENCH_TODAY_SQL } from '../lib/workbench-today-sql';
 import { TODAY_SESSION_SELECT } from '../lib/today-attendance';
 
 type Chain = Record<string, (...args: unknown[]) => Chain> &
@@ -53,9 +54,6 @@ export function restBackedSummaryPool(client: SupabaseLike) {
       const single = async (q: Chain) =>
         ((await (q['maybeSingle']!() as unknown as PromiseLike<{ data: Row | null }>)).data ??
           null) as Row | null;
-      const org = await single(
-        from('organizations')['select']!('attendance_mode')['eq']!('id', orgId),
-      );
       const campus = singleCampus
         ? await single(
             from('campuses')['select']!('attendance_mode')['eq']!('id', singleCampus)['eq']!(
@@ -82,9 +80,11 @@ export function restBackedSummaryPool(client: SupabaseLike) {
         rows: [
           {
             result: {
-              orgMode: org?.['attendance_mode'] ?? null,
               campusMode: campus?.['attendance_mode'] ?? null,
-              campuses: campuses.map((ca) => ({ id: ca['id'], mode: ca['attendance_mode'] ?? null })),
+              campuses: campuses.map((ca) => ({
+                id: ca['id'],
+                mode: ca['attendance_mode'] ?? null,
+              })),
               sessions,
             },
           },
@@ -128,7 +128,7 @@ export function restBackedSummaryPool(client: SupabaseLike) {
     }
     // 新的兩支放最前面：日到班的 SQL 含 `from public.enrollments en`，會被下面摘要的 `enrollments e` 分支誤認
     // 作業台第一波（`lib/workbench-today-sql.ts`，#1595 P2 ①）：點名模式＋當天課堂。翻成改寫前的三支 REST
-    if (sql.includes("'orgMode'")) {
+    if (sql === WORKBENCH_TODAY_SQL) {
       const [orgId, date, campusIds, singleCampus] = params as [
         string,
         string,
@@ -144,9 +144,6 @@ export function restBackedSummaryPool(client: SupabaseLike) {
         if (error) throw Object.assign(new Error('fake pool：REST 替身回錯'), { cause: error });
         return data;
       };
-      const org = await single(
-        from('organizations')['select']!('attendance_mode')['eq']!('id', orgId),
-      );
       const campus = singleCampus
         ? await single(
             from('campuses')['select']!('attendance_mode')['eq']!('id', singleCampus)['eq']!(
@@ -155,6 +152,9 @@ export function restBackedSummaryPool(client: SupabaseLike) {
             ),
           )
         : null;
+      let cq = from('campuses')['select']!('id, attendance_mode')['eq']!('org_id', orgId);
+      if (campusIds) cq = cq['in']!('id', campusIds);
+      const campuses = ((await settle(cq)) as Row[] | null) ?? [];
       let q = from('sessions')['select']!(SESSION_SUMMARY_SELECT)['eq']!('org_id', orgId)['eq']!(
         'session_date',
         date,
@@ -164,8 +164,11 @@ export function restBackedSummaryPool(client: SupabaseLike) {
         rows: [
           {
             result: {
-              orgMode: org?.['attendance_mode'] ?? null,
               campusMode: campus?.['attendance_mode'] ?? null,
+              campuses: campuses.map((ca) => ({
+                id: ca['id'],
+                mode: ca['attendance_mode'] ?? null,
+              })),
               sessions: await settle(q),
             },
           },

@@ -62,6 +62,7 @@ tags: [architecture, campus, admin, topbar]
   `summary.campusCounts` 由 `campusChipCounts` 套範圍（範圍外的分校不出現）。越權指名照舊由 `campusRequestGuard` 403。
 - 「未指派」是一顆普通 chip：#2802 那個「不受限者的分校視角自動帶上沒分校的人」的特例拿掉了 —— 要看就勾它。
 - 班級、課表、帳單、請假等「課」的頁面不動，仍跟頂欄走。
+- **點名方式跟著分校、不跟著機構**（12-05 拿掉機構層）：範圍是多間分校時，一次只回一個 mode 的端點（作業台、名冊今日到班）逐間看分校的設定（`resolveScopeMode`），沒有機構預設可退。
 
 ## 拒絕的替代方案
 

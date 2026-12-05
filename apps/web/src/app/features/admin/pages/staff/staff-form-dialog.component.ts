@@ -45,9 +45,9 @@ const PERMISSION_META: Record<Permission, { label: string; description: string }
   manage_roles: { label: '角色管理', description: '指派或變更帳號角色與權限' },
   manage_org_settings: {
     label: '機構設定',
-    // 實際擋得住的是這三個欄位（`routes/org-settings.ts` 的 UpdateOrgSettingsSchema
-    // 扣掉需要 manage_finance 的那三個）。**機構名稱不在裡面 —— 那支端點不給改。**
-    description: '出勤模式、點名權責與補登天數等機構層級設定',
+    // 實際擋得住的是 `routes/org-settings.ts` 的 UpdateOrgSettingsSchema（扣掉要 manage_finance 的）
+    // 加上分校的點名方式（`routes/campuses.ts`，12-05 起只在分校）。**機構名稱不在裡面 —— 那支端點不給改。**
+    description: '各分校點名方式、點名權責與補登天數等設定',
   },
   view_reports: { label: '報表查看', description: '查看營收與統計報表' },
   all_campuses: {

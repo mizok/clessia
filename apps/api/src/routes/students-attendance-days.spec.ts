@@ -93,7 +93,7 @@ function seed(teacherClassId: string | null = null, extraCheckins: string[] = []
       session('s12', 'c-daily', '2026-03-12', '18:00'),
       session('sv', 'c-void', '2026-03-07', '10:00'),
     ],
-    organizations: [{ id: ORG, attendance_mode: 'daily_checkin' }],
+    organizations: [{ id: ORG }],
     campuses: [
       { id: 'campus-d', org_id: ORG, attendance_mode: 'daily_checkin' },
       { id: 'campus-s', org_id: ORG, attendance_mode: 'per_session' },

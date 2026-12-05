@@ -3,7 +3,7 @@ title: 到班與出勤流程
 summary: 日到班（Check-in）如何轉成課堂出勤，以及補登與補請假。狀態只有 present/absent/on_leave，補登範圍由伺服器強制的補登窗決定。
 category: flow
 status: active
-updated: 2026-09-02
+updated: 2026-12-05
 tags: [flows, attendance]
 ---
 
@@ -17,6 +17,8 @@ tags: [flows, attendance]
 - 關聯功能：`/check-in`、課堂詳情（管理員/老師）、`/admin/attendance`、`/admin/leave`。
 
 ## 2. 兩種出勤模式（分校層級）
+
+> 只有分校一層（擁有者 2026-12-05）：沒有機構預設，分校值直接生效。見 [[rules/attendance-rules]] 第 1 節。
 
 ### 2.1 日到班模式（預設）
 

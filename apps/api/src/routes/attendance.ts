@@ -1938,7 +1938,7 @@ app.openapi(
       campusId: eventCampusId ?? undefined,
       checkinDate: eventDate,
       campusScope: getCampusScope(c),
-      mode: modeResult.mode,
+      modeOf: () => modeResult.mode,
       // 老師在名單上按「他到了」：一律人工標記（#1100 #52），不收前端參數
       source: 'manual',
     });

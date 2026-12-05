@@ -7,7 +7,7 @@ import orgSettingsRoute, { toOrgSettingsResponse, touchesFinanceSettings } from 
  *
  * `/api/org` 的 mount 是 `['admin', 'teacher']`（老師要讀得到點名時窗與模式），
  * 而這支 PATCH **原本沒有任何角色檢查** —— 於是任何老師都改得動
- * `attendance_retroactive_days`（他自己的補登時窗）、`attendance_mode`，
+ * `attendance_retroactive_days`（他自己的補登時窗），
  * 以及 `meal_default_price` / `proration_basis` 這些金流參數。後三個尤其荒謬：
  * `/api/invoices` 要 `manage_finance` 才進得去，但餐費單價可以從一支不需要任何
  * 權限的端點改掉。
@@ -86,7 +86,7 @@ describe('PATCH /settings 的准入', () => {
     expect(res.status).not.toBe(403);
   });
 
-  // GET 不受影響：老師要讀得到點名時窗，儀表板要讀得到 attendanceMode
+  // GET 不受影響：老師要讀得到點名時窗
   it('GET 不受權限限制', async () => {
     expect((await appAs(['teacher'], []).request('/settings')).status).not.toBe(403);
   });
@@ -97,13 +97,11 @@ describe('toOrgSettingsResponse', () => {
     const row = {
       id: 'org-1',
       name: '測試補習班',
-      attendance_mode: 'per_session',
     };
     const result = toOrgSettingsResponse(row);
     expect(result).toEqual({
       id: 'org-1',
       name: '測試補習班',
-      attendanceMode: 'per_session',
       attendanceResponsible: 'admin',
       attendanceRetroactiveDays: 0,
       // #1820：欄位不在 → 預設升級日 9/1、提前 7 天提醒
@@ -126,7 +124,7 @@ describe('toOrgSettingsResponse', () => {
   });
 
   it('帳戶資訊照回；空字串視同未設定（#1073）', () => {
-    const base = { id: 'org-1', name: '測試', attendance_mode: 'per_session' };
+    const base = { id: 'org-1', name: '測試' };
     expect(toOrgSettingsResponse({ ...base, payment_info: '台銀 004\n帳號 123' })).toMatchObject({
       paymentInfo: '台銀 004\n帳號 123',
     });
@@ -136,7 +134,7 @@ describe('toOrgSettingsResponse', () => {
   });
 
   it('org 有設定天數時照用', () => {
-    const row = { id: 'org-1', name: '測試', attendance_mode: 'per_session', invoice_due_days: 21 };
+    const row = { id: 'org-1', name: '測試', invoice_due_days: 21 };
 
     expect(toOrgSettingsResponse(row)).toMatchObject({ invoiceDueDays: 21 });
   });
@@ -150,7 +148,6 @@ describe('toOrgSettingsResponse', () => {
     const row = {
       id: 'org-1',
       name: '測試',
-      attendance_mode: 'per_session',
       meal_default_price: 80,
       invoice_due_days: 21,
       proration_basis: 'sessions',
@@ -164,7 +161,6 @@ describe('toOrgSettingsResponse', () => {
     expect(result).not.toHaveProperty('paymentInfo');
     // 老師真正需要的那幾個還在
     expect(result).toMatchObject({
-      attendanceMode: 'per_session',
       attendanceResponsible: 'admin',
       attendanceRetroactiveDays: 0,
     });
@@ -273,19 +269,16 @@ describe('touchesFinanceSettings', () => {
     expect(touchesFinanceSettings({ mealDefaultPrice: 0 })).toBe(true);
   });
 
-  it('maps daily_checkin mode correctly', () => {
-    const row = { id: 'org-1', name: '測試', attendance_mode: 'daily_checkin' };
-    expect(toOrgSettingsResponse(row).attendanceMode).toBe('daily_checkin');
+  // 點名方式只有分校一層（12-05）：機構設定的回應不再有這個 key
+  it('回應沒有 attendanceMode', () => {
+    expect(toOrgSettingsResponse({ id: 'org-1', name: '測試' })).not.toHaveProperty(
+      'attendanceMode',
+    );
   });
 });
 
 /**
- * **#828：出勤模式改了不留痕跡。**
- *
- * `attendance_mode` 決定**老師端有沒有點名入口**、出勤紀錄怎麼產生
- * （`schedule.page.ts` 的 `isTeacherLed()` 吃它）——
- * 它是整個系統設定區裡影響面最大的開關，而它原本是唯一一個沒有 `audit_logs` 的。
- * 在這一筆之前，**沒有任何方法可以回答「是誰、什麼時候把出勤模式改掉的」。**
+ * **#828：組織設定改了要留痕跡。**（起因是機構層的出勤模式，12-05 已移到分校；稽核照留）
  *
  * ⚠️ 這組測試證明的是「接線存在」，不是「DB 真的收下那一筆」——
  * `resource_type` 的 CHECK 是這一輪才加上 `organization` 的，
@@ -310,7 +303,6 @@ describe('PATCH /settings 的稽核紀錄（#828）', () => {
                       data: {
                         id: 'org-1',
                         name: 'Clessia Demo',
-                        attendance_mode: 'daily_checkin',
                         attendance_responsible: 'admin',
                         attendance_retroactive_days: 0,
                         invoice_due_days: 7,
@@ -359,14 +351,14 @@ describe('PATCH /settings 的稽核紀錄（#828）', () => {
     return { app, auditRows };
   }
 
-  async function patchMode(body: unknown) {
+  async function patchMode(body: unknown, expected = 200) {
     const { app, auditRows } = appWithDb();
     const res = await app.request('/settings', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(expected);
     // fire-and-forget：讓 logAudit 的 microtask 跑完
     await Promise.resolve();
     await Promise.resolve();
@@ -374,8 +366,8 @@ describe('PATCH /settings 的稽核紀錄（#828）', () => {
     return auditRows;
   }
 
-  it('改出勤模式會寫一筆 audit_logs', async () => {
-    const auditRows = await patchMode({ attendanceMode: 'daily_checkin' });
+  it('改設定會寫一筆 audit_logs', async () => {
+    const auditRows = await patchMode({ attendanceResponsible: 'teacher' });
 
     expect(auditRows).toHaveLength(1);
     expect(auditRows[0]).toMatchObject({
@@ -387,16 +379,22 @@ describe('PATCH /settings 的稽核紀錄（#828）', () => {
 
   /**
    * **`details` 只記這次真的送出的欄位。** 一次只改一個欄位時，
-   * 稽核紀錄不該看起來像整張設定都動了 —— 那會讓「誰改了出勤模式」這個問題
+   * 稽核紀錄不該看起來像整張設定都動了 —— 那會讓「誰改了某個設定」這個問題
    * 在每一筆設定變更上都得到「可能是他」的答案。
    */
   it('details 只含這次送出的欄位，不是整張設定', async () => {
-    const auditRows = await patchMode({ attendanceMode: 'daily_checkin' });
+    const auditRows = await patchMode({ attendanceResponsible: 'teacher' });
 
     expect(auditRows[0]['details']).toEqual({
-      fields: ['attendance_mode'],
-      values: { attendance_mode: 'daily_checkin' },
+      fields: ['attendance_responsible'],
+      values: { attendance_responsible: 'teacher' },
     });
+  });
+
+  // 點名方式只有分校一層（12-05）：還帶 attendanceMode 的是舊畫面 —— 400，不默默吞掉，也不留稽核
+  it('帶 attendanceMode：400，沒改、沒稽核', async () => {
+    const auditRows = await patchMode({ attendanceMode: 'daily_checkin' }, 400);
+    expect(auditRows).toHaveLength(0);
   });
 
   it('改別的欄位時 details 跟著換 —— 不是寫死出勤模式', async () => {
@@ -423,7 +421,6 @@ function appWith(
   const row: Record<string, unknown> = {
     id: 'org-1',
     name: 'x',
-    attendance_mode: 'per_session',
     ...extra,
   };
   /** 只回 select 字串裡有的欄位（像 PostgREST 一樣），漏選的欄位就是不在 */

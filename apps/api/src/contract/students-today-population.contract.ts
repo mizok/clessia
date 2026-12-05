@@ -8,7 +8,7 @@ import { createServiceClientFromEnv } from '../lib/supabase';
 /**
  * #2735 B：學生名冊色面「19 位學生，今天 23 位有課」——今天有課的人數要跟名冊同一個母體。
  *
- * 自建一個 org（機構預設日到班）、三間分校：A 校沿用預設（日到班）、B、C 校逐堂點名。三校今天都有課：
+ * 自建一個 org、三間分校：A 校日到班、B、C 校逐堂點名（點名方式只在分校，12-05）。三校今天都有課：
  * A 校兩位在籍＋一位停用，B、C 校各一位。
  * - A 校：today.any ≤ 名冊總數，today 的每個人都在名冊裡、列上帶 todayStatus
  * - B 校（逐堂）：today＝null（v1 不支援），不是別的範圍的數字
@@ -77,17 +77,17 @@ run('學生名冊「今天 N 位有課」與名冊同一個母體（#2735 B）',
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(
-        "insert into organizations (name, attendance_mode) values ('#2735 契約：今天有課的母體', 'daily_checkin') returning id",
+        "insert into organizations (name) values ('#2735 契約：今天有課的母體') returning id",
       )
     )[0]!.id;
-    const campus = async (name: string, mode: string | null) =>
+    const campus = async (name: string, mode: string) =>
       (
         await q<{ id: string }>(
           'insert into campuses (org_id, name, attendance_mode) values ($1, $2, $3) returning id',
           [ctx.orgId, name, mode],
         )
       )[0]!.id;
-    fx.campusA = await campus('A 校（日到班）', null);
+    fx.campusA = await campus('A 校（日到班）', 'daily_checkin');
     fx.campusB = await campus('B 校（逐堂）', 'per_session');
     fx.campusC = await campus('C 校（逐堂）', 'per_session');
     const [subject] = await q<{ id: string }>(
@@ -188,7 +188,7 @@ run('學生名冊「今天 N 位有課」與名冊同一個母體（#2735 B）',
     expect(all.data.find((s) => s.id === fx.b1)?.todayStatus ?? null).toBeNull();
   });
 
-  it('多校範圍全是逐堂點名（只管 B、C 校）：today 是 null，不照機構預設當日到班', async () => {
+  it('多校範圍全是逐堂點名（只管 B、C 校）：today 是 null', async () => {
     ctx.campusScope = [fx.campusB, fx.campusC];
     try {
       const body = await list();

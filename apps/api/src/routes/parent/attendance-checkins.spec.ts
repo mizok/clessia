@@ -17,10 +17,10 @@ const SIBLING = '00000000-0000-0000-0000-000000000002';
 
 function seed() {
   return createMultiOrgDb({
-    organizations: [{ id: ORG, attendance_mode: 'per_session' }],
+    organizations: [{ id: ORG }],
     campuses: [
       { id: 'c-daily', org_id: ORG, attendance_mode: 'daily_checkin' },
-      { id: 'c-session', org_id: ORG, attendance_mode: null },
+      { id: 'c-session', org_id: ORG, attendance_mode: 'per_session' },
     ],
     classes: [
       { id: 'cls-daily', org_id: ORG, campus_id: 'c-daily' },
@@ -135,7 +135,7 @@ describe('GET /api/me/attendance/checkins（#1075）', () => {
     ['daily_checkins', '到班紀錄'],
     ['enrollments', '報名（分校來源）'],
     ['classes', '班級（分校來源）'],
-    ['organizations', '機構出勤模式（dailyCheckinCampusIds）'],
+    ['campuses', '分校點名方式（dailyCheckinCampusIds）'],
   ])('讀 %s 失敗（%s）→ 500 FETCH_CHECKINS_FAILED', async (table) => {
     const { status, body } = await get(
       `childId=${MINE}&dateFrom=2026-10-10&dateTo=2026-10-22`,

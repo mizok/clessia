@@ -21,7 +21,6 @@ export type OrgSettingsStatus = 'unloaded' | 'ready' | 'failed';
 export interface OrgSettings {
   id: string;
   name: string;
-  attendanceMode: AttendanceMode;
   attendanceResponsible: AttendanceResponsible;
   attendanceRetroactiveDays: number;
   /** 學年升級日（`MM-DD`，#1820）。只用來提醒管理員，不自動執行 */
@@ -58,7 +57,6 @@ export interface OrgSettings {
 }
 
 export interface UpdateOrgSettingsInput {
-  attendanceMode?: AttendanceMode;
   attendanceResponsible?: AttendanceResponsible;
   attendanceRetroactiveDays?: number;
   gradePromotionMonthDay?: string;

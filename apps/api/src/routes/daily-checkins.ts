@@ -9,7 +9,7 @@ import { logAudit } from '../utils/audit';
 import { getCampusScope, isCampusAllowed } from '../lib/campus-scope';
 import { resourceCampusAllowed, studentWriteScope } from '../lib/campus-write-guard';
 import { DbUuidSchema } from '../lib/validation';
-import { resolveAttendanceMode } from '../lib/attendance-mode';
+import { resolveAttendanceModes } from '../lib/attendance-mode';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { normalizeCardCode } from '../lib/checkin-cards';
 
@@ -201,14 +201,15 @@ app.openapi(
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
     }
 
-    // 0. 出勤模式（#1099）。**在任何寫入之前讀** —— 讀不到就不知道該不該替課堂寫出勤，
-    //    停在這裡比「到班寫了、課堂出勤猜一個」好。分校層級（#1112）：打卡帶了分校就看
-    //    那個分校的設定，沒設定或沒帶分校沿用機構預設。
-    const { mode: attendanceMode, error: modeError } = await resolveAttendanceMode(
+    // 0. 點名方式（#1099）。**在任何寫入之前讀** —— 讀不到就不知道該不該替課堂寫出勤，
+    //    停在這裡比「到班寫了、課堂出勤猜一個」好。只有分校一層（12-05）：打卡帶了分校看那間；
+    //    沒帶（行政掃碼站）就讀全機構的分校，逐堂看課堂所在分校。
+    const modes = await resolveAttendanceModes(
       supabase,
       orgId,
-      body.campusId,
+      body.campusId ? [body.campusId] : undefined,
     );
+    const modeError = modes.error;
     if (modeError) {
       return c.json({ error: '讀取出勤模式失敗', message: modeError.message }, 500);
     }
@@ -221,7 +222,7 @@ app.openapi(
       campusId: body.campusId,
       checkinDate: body.checkinDate,
       campusScope: getCampusScope(c),
-      mode: attendanceMode,
+      modeOf: modes.modeOf!,
       source: isKioskOnly(c.get('roles')) ? 'scan' : (body.source ?? 'manual'),
     });
     if (written.error) {
@@ -320,6 +321,16 @@ app.openapi(
         };
       })
       .sort((a, b) => a.startTime.localeCompare(b.startTime));
+
+    // 這次打卡套用的點名方式：指名分校看那間；沒指名看今天的課——有一堂在日到班分校就是日到班
+    const campusOfSession = (row: Record<string, any>) =>
+      (Array.isArray(row['classes']) ? row['classes'][0] : row['classes'])?.campus_id as
+        string | undefined;
+    const attendanceMode = body.campusId
+      ? modes.modeOf!(body.campusId)
+      : liveSessions.some((row) => modes.modeOf!(campusOfSession(row)) === 'daily_checkin')
+        ? 'daily_checkin'
+        : 'per_session';
 
     return c.json(
       {

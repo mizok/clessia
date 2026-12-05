@@ -648,7 +648,7 @@ Links to: [[specs/sitemap/_shared/permission-matrix]], [[specs/sitemap/admin/set
 
 ## [[specs/sitemap/admin/settings-general|一般設定（/admin/settings/general）]]
 
-系統設定的「一般」tab：整頁只有一個設定 —— 出勤紀錄模式（隨堂點名／日到班）。
+系統設定的「一般」tab 的盤點紀錄（09-12）。⚠️ 出勤紀錄模式 12-05 已拿掉（點名方式只在分校），下文是當時的觀察。
 
 Tags: `sitemap`, `admin`
 
@@ -929,4 +929,3 @@ Links to: [[architecture/teacher-schedule-mobile-day]], [[architecture/teacher-t
 Tags: `specs`, `teacher`, `students`
 
 Links to: [[specs/teacher/attendance]]
-

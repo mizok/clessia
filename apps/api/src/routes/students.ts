@@ -446,7 +446,7 @@ app.openapi(
     type TodayResult = { statuses: Map<string, TodayStatus> | null } | { response: Response };
     const loadToday = async (): Promise<TodayResult> => {
       const date = getCurrentTaipeiDateString();
-      // 模式解析同作業台：單一分校用分校設定、多校用機構預設（同一個 ponytail 上限）
+      // 模式解析同作業台：單一分校看那間、多校逐間看（`resolveScopeMode`）
       const singleCampus = campusId ?? (campusIds?.length === 1 ? campusIds[0] : null);
       // 有 pool：模式＋當天課堂一支 pg（刀 2），在籍／打卡／請假也是 pg（#2303）；失敗 500 不退回 REST。
       // 沒有 pool（只有單元測試）：模式照舊走 REST，日到班模式回 500（同 #2303）

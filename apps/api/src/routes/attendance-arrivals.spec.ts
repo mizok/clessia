@@ -28,7 +28,7 @@ type Rows = Record<string, Array<Record<string, unknown>>>;
 interface Failures {
   /** 清單讀取回 error（單筆讀取不受影響） */
   readonly failing?: readonly string[];
-  /** `maybeSingle` 讀取回 error（出勤模式讀 organizations 走這條） */
+  /** `maybeSingle` 讀取回 error（單一分校的點名方式讀 campuses 走這條） */
   readonly failingSingle?: readonly string[];
   /** upsert 回 error */
   readonly failingWrites?: readonly string[];
@@ -202,7 +202,7 @@ async function call(
 /** 一切都對的情況：老師任課、當天、在籍、分校日到班、老師負責點名 */
 function happy(over: Partial<Rows> = {}): Rows {
   return {
-    organizations: [{ attendance_responsible: 'teacher', attendance_mode: 'per_session' }],
+    organizations: [{ attendance_responsible: 'teacher' }],
     campuses: [{ id: A, attendance_mode: 'daily_checkin' }],
     staff: [{ id: ME }],
     sessions: [{ teacher_id: ME, schedules: { teacher_id: ME } }],
@@ -259,7 +259,7 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
   it('行政負責點名 → 403 NOT_RESPONSIBLE（老師端只看名單）', async () => {
     const r = await checkIn(
       happy({
-        organizations: [{ attendance_responsible: 'admin', attendance_mode: 'per_session' }],
+        organizations: [{ attendance_responsible: 'admin' }],
       }),
     );
     expect(r.status).toBe(403);
@@ -310,9 +310,11 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
     expect(r.writes).toHaveLength(0);
   });
 
-  it('分校沒設定 → 沿用機構預設（機構是隨堂就 409）', async () => {
-    const r = await checkIn(happy({ campuses: [{ id: A, attendance_mode: null }] }));
+  // 點名方式只有分校一層（12-05）：讀不到分校＝沒有日到班的依據，不去看機構
+  it('讀不到這堂課的分校 → 當隨堂點名，409', async () => {
+    const r = await checkIn(happy({ campuses: [] }));
     expect(r.status).toBe(409);
+    expect(r.writes).toHaveLength(0);
   });
 
   // 計畫席 10-22 裁：卡已在別校，名單只認卡上的分校 —— 回 409、不寫出勤，免得三方不一致
@@ -484,8 +486,10 @@ describe('annotateArrivals —— 課堂列表的模式與到班數', () => {
 
   it('日到班：在籍且當天打卡的人數；隨堂：null', async () => {
     const db = fakeDb({
-      organizations: [{ attendance_mode: 'per_session' }],
-      campuses: [{ id: A, attendance_mode: 'daily_checkin' }],
+      campuses: [
+        { id: A, attendance_mode: 'daily_checkin' },
+        { id: B, attendance_mode: 'per_session' },
+      ],
       enrollments: [
         { student_id: 's1', class_id: CLASS, effective_from: '2026-01-01', effective_to: null },
         { student_id: 's2', class_id: CLASS, effective_from: '2026-01-01', effective_to: null },
@@ -505,25 +509,15 @@ describe('annotateArrivals —— 課堂列表的模式與到班數', () => {
     ]);
     expect(r.error).toBeNull();
     expect(r.data?.[0]).toMatchObject({ attendanceMode: 'daily_checkin', checkedInCount: 1 });
-    // B 沒設定 → 機構預設隨堂
+    // B 是隨堂點名 → 不數到班
     expect(r.data?.[1]).toMatchObject({ attendanceMode: 'per_session', checkedInCount: null });
   });
 
-  it('讀不到機構設定 → 回錯誤，不猜模式', async () => {
-    const db = {
-      from: (table: string) =>
-        table === 'organizations'
-          ? {
-              select: () => ({
-                eq: () => ({
-                  maybeSingle: () => Promise.resolve({ data: null, error: { message: 'boom' } }),
-                }),
-              }),
-            }
-          : fakeDb({}).from(table),
-    };
+  it('讀不到分校點名方式 → 回錯誤，不猜模式', async () => {
+    const db = fakeDb({}, ['campuses']);
     const r = await annotateArrivals(db as never, poolOf(db), ORG, [session()]);
-    expect(r.error).toEqual({ message: 'boom' });
+    expect(r.error).not.toBeNull();
+    expect(r.data).toBeNull();
   });
 });
 
@@ -550,7 +544,7 @@ describe('讀寫失敗不能看起來正常', () => {
       method: 'GET',
       path: `/roster/${EVENT}`,
       roles: ['admin'],
-      failingSingle: ['organizations'],
+      failingSingle: ['campuses'],
     });
     expect(r.status).toBe(500);
   });
@@ -574,7 +568,7 @@ describe('讀寫失敗不能看起來正常', () => {
         method: 'GET',
         path: `/sessions?dateFrom=${TODAY}&dateTo=${TODAY}`,
         roles: ['admin'],
-        failingSingle: ['organizations'],
+        failing: ['campuses'],
       },
     );
     expect(r.status).toBe(500);
@@ -628,8 +622,7 @@ function filteringDb(rows: Rows, failing: readonly string[] = []) {
 describe('annotateArrivals —— 查詢條件與計數', () => {
   const C2 = '00000000-0000-0000-0000-0000000000e9';
   const base: Rows = {
-    organizations: [{ id: ORG, attendance_mode: 'daily_checkin' }],
-    campuses: [],
+    campuses: [{ id: A, org_id: ORG, attendance_mode: 'daily_checkin' }],
   };
   const enr = (student: string, klass = CLASS, over: Record<string, unknown> = {}) => ({
     org_id: ORG,
@@ -807,7 +800,7 @@ describe('DELETE /roster/{eventId}/check-in/{studentId} —— 復原「他到�
     expect(notMine.json?.code).toBe('FORBIDDEN');
     const admin = await undo(
       happy({
-        organizations: [{ attendance_responsible: 'admin', attendance_mode: 'per_session' }],
+        organizations: [{ attendance_responsible: 'admin' }],
         daily_checkins: [mine()],
       }),
     );

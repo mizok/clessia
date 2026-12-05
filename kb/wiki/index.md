@@ -226,7 +226,7 @@
 - [[specs/sitemap/admin/sessions]] — /admin/sessions 的實際 UI 地圖：課堂清單、批次操作、每列的六項動作選單，以及七支對話框。
 - [[specs/sitemap/admin/settings]] — /admin/settings 是一個 tab 殼 —— 它自己不畫內容，只提供四個 tab 與 router-outlet，並把裸網址 redirect 到「分校」。
 - [[specs/sitemap/admin/settings-campuses]] — 系統設定的「分校」tab：分校清單、三個統計數字、每列三項動作，兩支對話框。
-- [[specs/sitemap/admin/settings-general]] — 系統設定的「一般」tab：整頁只有一個設定 —— 出勤紀錄模式（隨堂點名／日到班）。
+- [[specs/sitemap/admin/settings-general]] — 系統設定的「一般」tab 的盤點紀錄（09-12）。⚠️ 出勤紀錄模式 12-05 已拿掉（點名方式只在分校），下文是當時的觀察。
 - [[specs/sitemap/admin/settings-schools]] — 系統設定的「學校」tab：學生就讀學校的清單、每列改名與刪除，刪除被學生數擋住時只出 toast 不開對話框。
 - [[specs/sitemap/admin/settings-subjects]] — 系統設定的「科目」tab：整頁只有一個標題和一個共用的科目管理元件。
 - [[specs/sitemap/admin/staff]] — /admin/staff 的實際 UI 地圖：管理員與老師帳號清單、四個篩選、每列五項動作，四支對話框（其中一支關不掉）。

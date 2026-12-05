@@ -3,7 +3,7 @@ title: 管理端儀表板 v1 的設計
 summary: 把四張死卡片接上真資料並補行政待辦卡：零後端改動（六種資料既有 API 全有）、未點名卡回溯 7 天且只在逐堂點名模式顯示、報名卡只取 meta.total 以免分頁截斷、經營區用 permission 蓋住、卡片是索引不是工作場。
 category: architecture
 status: active
-updated: 2026-09-04
+updated: 2026-12-05
 tags: [architecture, dashboard, admin]
 ---
 
@@ -86,8 +86,8 @@ request —— 在 Cloudflare Workers 的 per-request CPU 上限下反而集中�
   超過 7 天的漏點名是報表該查的異常，不是儀表板的日常。
 - **模式判斷**：`daily-checkins.ts` 建立 attendance_records 但**從不蓋
   `events.attendance_taken_at`** —— 日到班模式下每堂推算出席的課都會被誤判成
-  「未點名」。所以這張卡只在 org `attendance_mode = 'per_session'` 時渲染
-  （設定從既有 org-settings API 取）。`daily_checkin` 模式的對應警示
+  「未點名」。所以這張卡只在 `per_session` 時渲染
+  （當初讀 org 的設定；12-05 起只有分校一層，看作業台回的 `mode`）。`daily_checkin` 模式的對應警示
   （「今天還沒打卡的學生」）留給之後，不硬塞進 v1。
 - **讀不到設定時同樣不渲染**（fail-closed）：org-settings 那支查詢失敗就無從判斷這個數字
   有沒有意義，寧可少一張卡，也不要顯示一個可能整欄都是誤報的數。
