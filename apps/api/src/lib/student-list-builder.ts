@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import type { CampusCounts } from './campus-scope';
 import { schoolMismatchClause, type SchoolLevel } from './grade-promotion';
 import type { StudentListParams, StudentListResult } from './student-list-sql';
 
@@ -41,6 +42,71 @@ interface StudentFilterable {
   gte(column: string, value: unknown): StudentFilterable;
   lt(column: string, value: unknown): StudentFilterable;
   not(column: string, op: string, value: unknown): StudentFilterable;
+}
+
+/**
+ * 分校條件的 embed（#1928）＋「未指派」chip（12-05）。未指派一起勾時分校那半改 left 版
+ * （條件只篩 embed、不排除學生），再用 `or` 收「分校 embed 有東西」或「一筆報名都沒有」——
+ * 同家長清單（`lib/parent-campus-scope.ts`，本機 PostgREST 實測：to-many embed 的 `is.null` 是反向 join）
+ */
+const SCOPE_CAMPUS_FILTER = 'scope_campus.classes.campus_id';
+function campusEmbedOf(p: StudentListParams): string {
+  if (!p.campusIds) return '';
+  return p.unassigned
+    ? ', scope_campus:enrollments(classes!inner(campus_id)), any_enr:enrollments(id)'
+    : ', scope_campus:enrollments!inner(classes!inner(campus_id))';
+}
+function withCampus<Q>(q: Q, p: StudentListParams): Q {
+  if (!p.campusIds) return q;
+  let next = (q as unknown as StudentFilterable).in(SCOPE_CAMPUS_FILTER, [...p.campusIds]);
+  if (p.unassigned) next = next.or('scope_campus.not.is.null,any_enr.is.null');
+  return next as unknown as Q;
+}
+
+/**
+ * 分校 chip 人數（只有沒有 pool 時：單元測試、契約的對照組）。判準同 SQL 的 `campusCounts`：
+ * 在籍學生、不吃篩選、只數本 org 的分校。每間一支 head count（同家長的 `countParentsByCampus`）
+ */
+async function countStudentsByCampus(
+  supabase: SupabaseClient,
+  orgId: string,
+  scope: readonly string[] | null,
+): Promise<CampusCounts> {
+  let campusIds: readonly string[];
+  if (scope === null) {
+    const { data, error } = await supabase
+      .from('campuses')
+      .select('id')
+      .eq('org_id', orgId)
+      .order('id');
+    if (error) fail('分校 chip 人數', error);
+    campusIds = ((data ?? []) as Array<{ id: string }>).map((r) => r.id);
+  } else {
+    campusIds = [...scope].sort();
+  }
+  const live = (embed: string) =>
+    supabase
+      .from('students')
+      .select('id' + embed, { count: 'exact', head: true })
+      .eq('org_id', orgId)
+      .eq('is_active', true);
+  const inCampus = ', scope_campus:enrollments!inner(classes!inner(campus_id))';
+  const [total, unassigned, ...perCampus] = await Promise.all([
+    scope === null ? live('') : live(inCampus).in(SCOPE_CAMPUS_FILTER, [...scope]),
+    scope === null ? live(', any_enr:enrollments(id)').is('any_enr', null) : null,
+    ...campusIds.map((id) => live(inCampus).eq(SCOPE_CAMPUS_FILTER, id)),
+  ]);
+  const failed = [total, unassigned, ...perCampus].find((r) => r?.error)?.error;
+  if (failed) fail('分校 chip 人數', failed);
+  const byCampus = Object.fromEntries(
+    campusIds.map((id, i) => [id, perCampus[i]!.count ?? 0] as const).filter(([, n]) => n > 0),
+  );
+
+  return {
+    total: total!.count ?? 0,
+    unassigned: unassigned ? (unassigned.count ?? 0) : null,
+    byCampus,
+  };
 }
 
 const fail = (what: string, error: { message?: string }) => {
@@ -130,7 +196,7 @@ export async function loadStudentListViaBuilder(
   supabase: SupabaseClient,
   p: StudentListParams,
 ): Promise<StudentListResult> {
-  const { orgId, campusIds, classIds } = p;
+  const { orgId, classIds } = p;
   /**
    * 範圍（#1928）：條件放進 embed 的 `!inner` 在 DB 端篩，**不先撈範圍內學生 id 再 `.in('id', …)`**
    * （兩三百位就 414，整頁 500）。分校＝任一筆報名的班在範圍內（不分狀態）；老師＝在他任課班有
@@ -138,8 +204,7 @@ export async function loadStudentListViaBuilder(
    * 列表、在籍數、章節計數**共用同一份**（#815：算兩次就會分岔一次）
    */
   const scopeEmbed =
-    (campusIds ? ', scope_campus:enrollments!inner(classes!inner(campus_id))' : '') +
-    (classIds ? ', scope_taught:enrollments!inner(class_id, status)' : '');
+    campusEmbedOf(p) + (classIds ? ', scope_taught:enrollments!inner(class_id, status)' : '');
 
   const searchClause = p.search ? await searchClauseOf(supabase, p, p.search) : null;
 
@@ -166,7 +231,7 @@ export async function loadStudentListViaBuilder(
         .in('scope_taught.status', ['active', 'pending_payment']);
     }
     if (searchClause) next = next.or(searchClause);
-    if (campusIds) next = next.in('scope_campus.classes.campus_id', [...campusIds]);
+    next = withCampus(next, p);
     if (p.isActive !== null) next = next.eq('is_active', p.isActive);
     if (p.todayIds) next = next.in('id', [...p.todayIds]);
     if (p.schoolMismatch) {
@@ -222,9 +287,7 @@ export async function loadStudentListViaBuilder(
       .in('scope_taught.class_id', [...classIds])
       .in('scope_taught.status', ['active', 'pending_payment']);
   }
-  if (campusIds) {
-    activeCountQuery = activeCountQuery.in('scope_campus.classes.campus_id', [...campusIds]);
-  }
+  activeCountQuery = withCampus(activeCountQuery, p);
 
   // 章節計數：PostgREST 聚合（#1595 P3b-B）；聚合不吃 embed 的過濾（卡片）、範圍在 embed 上時
   // 會連 embed 一起 group by —— 這兩種改成每級一支 head count（預算由 students-subrequest-budget.spec 守）
@@ -246,7 +309,12 @@ export async function loadStudentListViaBuilder(
         }))
       : withChapterFilters(supabase.from('students').select('grade, count()').eq('org_id', orgId));
 
-  const [list, active, gradeCounts] = await Promise.all([query, activeCountQuery, gradeCountQuery]);
+  const [list, active, gradeCounts, campusCounts] = await Promise.all([
+    query,
+    activeCountQuery,
+    gradeCountQuery,
+    p.chipScope === undefined ? null : countStudentsByCampus(supabase, orgId, p.chipScope),
+  ]);
   if (list.error) fail('學生列表', list.error);
   if (active.error) fail('在籍數', active.error);
   // 數不出來就不回 0
@@ -308,5 +376,6 @@ export async function loadStudentListViaBuilder(
         .filter((r) => r.grade)
         .map((r) => [r.grade, r.count ?? 0]),
     ),
+    campusCounts,
   };
 }

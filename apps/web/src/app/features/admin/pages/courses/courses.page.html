@@ -256,7 +256,9 @@
               @for (group of chapter.groups; track group.course.id) {
                 @let collapsed = isCourseCollapsed(group.course.id);
                 <section
-                  class="vt-row border-b border-surface-border last:border-b-0"
+                  class="vt-row border-b border-surface-border last:border-b-0 max-wide:pl-4"
+                  [class.max-wide:border-b-0]="!collapsed"
+                  data-part="course"
                   [attr.aria-label]="group.course.name"
                   [style.view-transition-name]="'course-' + group.course.id"
                 >
@@ -357,7 +359,11 @@
                     [style.grid-template-rows]="collapsed ? '0fr' : '1fr'"
                     [attr.inert]="collapsed ? '' : null"
                   >
-                    <div class="min-h-0 overflow-hidden wide:pl-5">
+                    <!-- 手機（12-05 擁有者）：科目章頭 → 課程（縮一層）→ 班級（再縮一層，左邊一條 2px 軌＝屬於上面那門課） -->
+                    <div
+                      class="min-h-0 overflow-hidden wide:pl-5 max-wide:mb-3 max-wide:ml-2 max-wide:border-l-2 max-wide:border-zinc-200 max-wide:pl-3"
+                      data-part="classes"
+                    >
                       @if (group.course.description) {
                         <p class="m-0 mb-2 max-w-[64ch] text-md text-zinc-600">
                           {{ group.course.description }}

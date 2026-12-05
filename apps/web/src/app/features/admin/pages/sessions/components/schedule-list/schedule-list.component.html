@@ -14,6 +14,7 @@
       @let action = blockAction(s);
       <div
         class="group/li relative grid items-start border-b border-surface-border"
+        [attr.data-session-card]="s.id"
         [class]="
           picking()
             ? 'grid-cols-[auto_minmax(0,1fr)_auto]'

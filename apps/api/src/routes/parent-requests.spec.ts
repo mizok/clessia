@@ -13,8 +13,9 @@ import parentRequestsRoute, { SELECT } from './parent-requests';
 
 const ORG = '00000000-0000-0000-0000-00000000000a';
 const ORG_B = '00000000-0000-0000-0000-00000000000b';
-const CAMPUS_A = 'campus-a';
-const CAMPUS_B = 'campus-b';
+// uuid：分校 chip 的 `campusIds` 會驗格式
+const CAMPUS_A = '00000000-0000-0000-0000-0000000000ca';
+const CAMPUS_B = '00000000-0000-0000-0000-0000000000cb';
 const id = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
 
 /**
@@ -222,6 +223,25 @@ describe('GET /api/parent-requests', () => {
     expect(await ids(await call(seed(), '/', {}, [CAMPUS_A]))).toEqual([id(2), id(1)]);
     expect(await ids(await call(seed(), '/', {}, [CAMPUS_B]))).toEqual([id(6)]);
     expect(await ids(await call(seed(), '/', {}, []))).toEqual([]);
+  });
+
+  // 12-05：分校＝目標班（報名）／課程（試聽）所在分校；CASCADE 刪，所以沒有未指派的申請
+  it('分校 chip：勾哪間只列那間的；筆數不受 chip 影響；不受限的未指派是 0、受限的是 null', async () => {
+    const body = async (path: string, scope: readonly string[] | null = null) =>
+      (await (await call(seed(), path, {}, scope)).json()) as any;
+    const all = await body(`/?campusIds=${CAMPUS_B}`);
+    expect(all.data.map((a: { id: string }) => a.id)).toEqual([id(6)]);
+    expect(all.campusCounts).toEqual({
+      total: 3,
+      unassigned: 0,
+      byCampus: { [CAMPUS_A]: 2, [CAMPUS_B]: 1 },
+    });
+    expect(await ids(await call(seed(), '/?includeUnassigned=true'))).toEqual([]);
+    expect((await body('/', [CAMPUS_A])).campusCounts).toEqual({
+      total: 2,
+      unassigned: null,
+      byCampus: { [CAMPUS_A]: 2 },
+    });
   });
 
   it('不合法的 group：400', async () => {

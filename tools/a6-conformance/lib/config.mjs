@@ -781,8 +781,35 @@ export const PAGES = {
         status: '缺',
         pop: 'filt',
         a6: 'landmark:(popover|dialog)\\[(篩選)?\\]>(text:span\\[(今天|年級)\\]|control:button\\[[^\\]]*\\])$',
-        reason: '連帶：篩選面板五列被認成清單列，稿的兩列配不上（app 同樣是今天／年級兩列文字鈕）',
-        source: rule('R2'),
+        reason: '稿的「今天」那列：學生名冊不顯示出席，app 沒有這列（年級列配不上的部分是連帶）',
+        source: `${rule('R5')}「學生名冊不顯示出席」2026-12-05；#2815`,
+      },
+      {
+        // 拿掉「今天」那列後（12-05），稿「今天」列的「全部」（選中、600、底線）沒有對手，工具配到 app 狀態列的「全部」
+        status: '位置',
+        pop: 'filt',
+        a6: 'landmark:(popover|dialog)\\[(篩選)?\\]>control:button\\[全部\\]$',
+        reason: '連帶：沒有「今天」那列，稿「今天」列的「全部」配到 app 狀態列的「全部」',
+        source: `${rule('R5')}「學生名冊不顯示出席」2026-12-05；#2815`,
+      },
+      {
+        status: '樣式',
+        pop: 'filt',
+        a6: 'landmark:(popover|dialog)\\[(篩選)?\\]>control:button\\[全部\\]$',
+        reason: '連帶：沒有「今天」那列，稿「今天」列的「全部」配到 app 狀態列的「全部」',
+        source: `${rule('R5')}「學生名冊不顯示出席」2026-12-05；#2815`,
+      },
+      {
+        // 拿掉「今天」那列後，app 只剩年級列以上、不再「五列同形」被認成清單列，年級列直接跟稿配上；
+        // 原本整列不比（上面那條「五列同形」），現在露出年級鈕的行高與數字色跟稿差一階（工具 12-05 實測輸出）
+        status: '樣式',
+        pop: 'filt',
+        a6: '(landmark:(popover|dialog)\\[(篩選)?\\]>(control:button\\[[^\\]]*#\\]|text:span\\[年級\\])|>control:button\\[[^\\]]*#\\]>text:span\\[#\\])$',
+        detail:
+          '^(lineHeight 21px → normal|color rgb\\(120, 111, 105\\) → rgb\\(117, 108, 102\\)|lineHeight 21px → normal；color rgb\\(120, 111, 105\\) → rgb\\(117, 108, 102\\))$',
+        reason:
+          '連帶：沒有「今天」那列後年級列直接跟稿配上（原本整列不比），露出年級鈕行高 normal、數字色差一階（可另修）',
+        source: `${rule('R5')}「學生名冊不顯示出席」2026-12-05；#2815`,
       },
       {
         // 手機貼底抽屜：多出的三列把抽屜撐高（根高已歸資料差），底部列的「完成」跟著往下。只放過往下、左右不差的
@@ -811,15 +838,43 @@ export const PAGES = {
         reason: '連帶：「新增學生」「⋯」留在工具列，「篩選」鈕與它的浮層往左',
         source: rule('R2'),
       },
+      // 12-05：原本兩條「到班字」的資料差偏離（多數列沒到班字、多半該到沒到）拿掉 —— 學生名冊不顯示出席（R5），
+      // 工具 12-05 實測兩條都不再命中
+      // ── 擁有者 12-05：學生頁改整機構名冊＋頁內分校 chip（同人員、家長 #2812），頂欄分校在這頁隱藏 ──
       {
-        // 列的代表樣式取最常見的列：seed 今天有課的學生少（國三 8 位裡 1 位），多數列沒有到班字，
-        // 名字那段就成了連結裡唯一的字、被併回連結量（16px／600 是名字的字）。稿多數列有到班字，量的是連結本身
-        status: '樣式',
-        a6: '>row>control:link$',
-        detail: '^fontSize 14px → 16px；fontWeight 400 → 600；lineHeight 21px → 24px$',
-        reason: '資料：多數列今天沒課、沒有到班字，名字的字級被併回連結',
-        source:
-          'tools/a6-conformance/README.md（列內 part 取最常見那種；包一層文字的 span 併回外層控制項）',
+        ...noCampusSwitch('學生頁看整個補習班，分校由頁內 chip 選（擁有者 12-05）'),
+        source: `${rule('R5')}「學生頁改整機構名冊＋分校 chip」2026-12-05（擁有者）；#2815`,
+      },
+      {
+        // 頂欄少了「切換分校」鈕，全站搜尋往左補位
+        status: '位置',
+        widths: [1440],
+        a6: '>landmark:banner\\[\\]>control:searchbox\\[全站搜尋\\]$',
+        detail: '^相對「banner」 Δx \\+\\d+、Δy [+-]?[0-4]（',
+        reason: '連帶：頂欄沒有「切換分校」，全站搜尋往左',
+        source: `${rule('R5')}「學生頁改整機構名冊＋分校 chip」2026-12-05（擁有者）；#2815`,
+      },
+      {
+        status: '多',
+        app: '>landmark:region\\[這一頁的摘要\\]>text:p\\[[^\\]]*\\]$',
+        reason:
+          '色面下一行分校句（「全部分校 · 文山 11、景美 9…」／「篩選：景美」），同人員、家長頁',
+        source: `${rule('R5')}「學生頁改整機構名冊＋分校 chip」2026-12-05（擁有者）；#2815`,
+      },
+      {
+        status: '多',
+        app: '>landmark:main\\[\\]>(text:span\\[分校\\]|row)$',
+        // chip 列整塊是新的：裡面的 chip 鈕跟著歸偏離
+        whole: true,
+        reason: '頁內分校 chip 列（標「分校」，全部／各分校／未報名，帶人數），同人員、家長頁',
+        source: `${rule('R5')}「學生頁改整機構名冊＋分校 chip」2026-12-05（擁有者）；#2815`,
+      },
+      {
+        // 擁有者 12-05：色面只寫「N 位學生。」，不寫今天幾位有課
+        status: '文案',
+        a6: '>landmark:region\\[這一頁的摘要\\]>heading:h1\\[#位學生，今天有#位有課。\\]$',
+        reason: '學生名冊不顯示出席：色面只寫「N 位學生。」＋分校句',
+        source: `${rule('R5')}「學生名冊不顯示出席」2026-12-05；#2815`,
       },
       {
         // 稿第 2 章有一位暫停（何芷涵）；量測頁第一頁的 seed 學生沒有暫停的。樣式跟待繳費同一組（students.page.html 的 flag）
@@ -827,14 +882,6 @@ export const PAGES = {
         a6: '>text:span>text:span\\[暫停\\]$',
         reason: '資料：量測頁沒有暫停的學生',
         source: 'tools/a6-conformance/README.md（列內條件式：可能隨資料）',
-      },
-      {
-        // 到班字的代表樣式取最常見的列：量測時刻過了上課時間，seed 今天有課的多半「該到沒到」（紅、600）；稿多半「16:41 到」
-        status: '樣式',
-        a6: '>control:link>text:span~2$',
-        detail: '^fontWeight 400 → 600；color rgb\\(87, 80, 75\\) → rgb\\(185, 28, 28\\)$',
-        reason: '資料：量測時刻今天有課的人多半該到沒到（紅字是稿 `.who--missing` 的樣式）',
-        source: 'tools/a6-conformance/README.md（列內 part 取最常見那種）',
       },
       {
         // 手機：列尾「⋯」（R2）跟名字連結並排，列要 flex、分隔線畫在列上（稿畫在連結上），到班字往左讓出按鈕寬

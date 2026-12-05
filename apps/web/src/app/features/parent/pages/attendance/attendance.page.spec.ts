@@ -201,7 +201,7 @@ describe('AttendancePage', () => {
     fixture.detectChanges();
     expect(listMock).toHaveBeenCalledTimes(1);
     (fixture.nativeElement as HTMLElement)
-      .querySelector<HTMLButtonElement>('app-page-open [aria-label="重新整理"]')!
+      .querySelector<HTMLButtonElement>('app-page-open [data-testid="refresh"]')!
       .click();
     fixture.detectChanges();
     expect(listMock).toHaveBeenCalledTimes(2);

@@ -276,7 +276,7 @@ describe('LeaveFormDialogComponent', () => {
 
     expect(studentsServiceMock.list).toHaveBeenLastCalledWith({
       search: '劉',
-      campusId: undefined,
+      campusIds: undefined,
       grade: undefined,
       isActive: true,
       pageSize: 30,

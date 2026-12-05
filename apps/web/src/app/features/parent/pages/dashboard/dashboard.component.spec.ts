@@ -589,7 +589,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
     it('色面有掛重新整理：標題列鈕重讀、下拉 directive 在色面上', () => {
       create({ sessions: () => of({ data: [ses(TODAY)] }) });
       const before = calls['checkins'];
-      el().querySelector<HTMLButtonElement>('app-page-open [aria-label="重新整理"]')!.click();
+      el().querySelector<HTMLButtonElement>('app-page-open [data-testid="refresh"]')!.click();
       fixture.detectChanges();
       expect(calls['checkins']).toBe(before + 1);
       expect(statusTitle()).toBe('還沒到，17:00 有課。');

@@ -225,6 +225,8 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
       w: await student('一校退班', 'S1', null),
       p2: await student('待繳費', 'J3', null),
       none: await student('只在別 org 班', 'P1', null),
+      // 「未指派」chip（12-05）：一筆報名都沒有
+      free: await student('沒報名', 'P2', null),
     };
     const enroll = async (studentId: string, classId: string, status = 'active') =>
       q(
@@ -455,7 +457,15 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
 
   it('每種身分 × 指定分校 × 篩選：兩條路回應完全相同，SQL 沒有失敗，別 org 不混入', async () => {
     const log = vi.spyOn(console, 'error');
-    const requested = { none: () => null, c1: () => campus.c1, c2: () => campus.c2 };
+    // 分校 chip（12-05）：多選＋未指派。`campusIds` 的值、`includeUnassigned` 開不開
+    const requested: Record<string, () => string> = {
+      none: () => '',
+      c1: () => `campusIds=${campus.c1}`,
+      c2: () => `campusIds=${campus.c2}`,
+      c12: () => `campusIds=${campus.c1},${campus.c2}`,
+      un: () => 'includeUnassigned=true',
+      c1un: () => `campusIds=${campus.c1}&includeUnassigned=true`,
+    };
     const filters = [
       '',
       'grade=J2',
@@ -492,7 +502,7 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
           ctx.teacher = who.teacher;
           ctx.campusScope = who.scope();
           const c = req();
-          const qs = ['withToday=false', c ? `campusId=${c}` : '', f].filter(Boolean).join('&');
+          const qs = ['withToday=false', c, f].filter(Boolean).join('&');
           const url = `/api/students?${qs}`;
           const before = sqlFailures(log);
           const viaSql = await hit(url, true);
@@ -506,11 +516,11 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
         }
     ctx.teacher = false;
     ctx.campusScope = null;
-    expect(compared).toBe(345);
+    expect(compared).toBe(690);
     expect(diffs).toEqual([]);
     expect(nonEmpty).toBeGreaterThan(50); // 不是兩邊都空
-    // 近 700 支請求：負載高時會撞預設 30 秒，逾時後 ctx 停在迴圈中途、後面幾條連鎖紅
-  }, 120_000);
+    // 近 1400 支請求：負載高時會撞預設 30 秒，逾時後 ctx 停在迴圈中途、後面幾條連鎖紅
+  }, 240_000);
 
   it('第一頁（含今日到班）也逐欄相同', async () => {
     for (const who of Object.values(WHO)) {
@@ -588,6 +598,7 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
       searchRelated: true,
       searchPhone: false,
       todayIds: null,
+      unassigned: false,
     });
     expect([viaBuilder.rows, viaBuilder.total]).toEqual([[], 0]);
   });
@@ -657,14 +668,55 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
     }
   });
 
+  /** chip 的絕對斷言：兩側同一份參數時一起錯也抓得到（同上面範圍那條） */
+  it('分校 chip（12-05）：未指派＝一筆報名都沒有；人數只數在籍、不吃篩選、只數本 org 的分校；老師沒有', async () => {
+    const get = async (qs: string) => (await hit(`/api/students?withToday=false&${qs}`, true)).body;
+    const names = (body: Record<string, unknown>) =>
+      (body['data'] as Array<{ name: string }>).map((r) => r.name).sort();
+    const chips = (body: Record<string, unknown>) =>
+      (body['summary'] as { campusCounts: unknown }).campusCounts;
+    try {
+      expect(names(await get('includeUnassigned=true'))).toEqual(['沒報名']);
+      expect(names(await get(`campusIds=${campus.c2}&includeUnassigned=true`))).toEqual(
+        ['甲', '只在二校', '一校退班', '沒報名'].sort(),
+      );
+      // 在籍 11 位（「停用」不算）；一校 8（含一校退班、待繳費、別 org 學校）、二校 3（含退班的甲）；
+      // 「只在別 org 班」算進全部，但別 org 的分校不出現
+      const all = {
+        total: 11,
+        unassigned: 1,
+        byCampus: { [campus.c1]: 8, [campus.c2]: 3 },
+      };
+      expect(chips(await get(''))).toEqual(all);
+      // 不吃篩選
+      expect(chips(await get(`grade=J2&campusIds=${campus.c2}&isActive=false`))).toEqual(all);
+      ctx.campusScope = [campus.c1];
+      expect(chips(await get(''))).toEqual({
+        total: 8,
+        unassigned: null,
+        byCampus: { [campus.c1]: 8 },
+      });
+      // 受限者勾未指派不生效：只勾未指派＝零筆（不是退回他的全部）
+      expect(names(await get('includeUnassigned=true'))).toEqual([]);
+      ctx.campusScope = null;
+      ctx.teacher = true;
+      expect(chips(await get(''))).toBeNull();
+    } finally {
+      ctx.teacher = false;
+      ctx.campusScope = null;
+    }
+  });
+
   it('點名模式：指定分校看分校設定（二校逐堂點名 → 沒有今日到班），別 org 的分校設定讀不到', async () => {
     const today = async (qs: string) =>
       ((await hit(`/api/students?${qs}`, true)).body['summary'] as { today: unknown } | undefined)
         ?.today;
-    expect(await today(`campusId=${campus.c1}`)).not.toBeNull();
-    expect(await today(`campusId=${campus.c2}`)).toBeNull();
+    expect(await today(`campusIds=${campus.c1}`)).not.toBeNull();
+    expect(await today(`campusIds=${campus.c2}`)).toBeNull();
+    // 多選：機構預設（日到班），只算日到班的分校（#2735 B）
+    expect(await today(`campusIds=${campus.c1},${campus.c2}`)).not.toBeNull();
     // 別 org 的分校：當成機構預設（日到班）算 —— 名單是空的，但今日到班有算（不是 null）
-    expect(await today(`campusId=${campusOther}`)).toEqual({
+    expect(await today(`campusIds=${campusOther}`)).toEqual({
       any: 0,
       arrived: 0,
       not_yet: 0,

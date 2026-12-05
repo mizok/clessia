@@ -21,6 +21,14 @@
   <ng-container openSub
     >公開表單送進來的新家長（聯絡過再建檔），以及家長在 app 裡送的報名、試聽申請。</ng-container
   >
+  @if (campusLine(); as line) {
+    <p
+      class="m-0 mt-3 text-sm font-medium text-band-ink-muted wide:text-base"
+      data-testid="campus-line"
+    >
+      {{ line }}
+    </p>
+  }
 </app-page-open>
 
 <div class="bg-zinc-100">
@@ -71,6 +79,13 @@
 </div>
 
 <div class="page-wrap pb-12">
+  <!-- 分校 chip（12-05）：申請頁不跟頂欄分校走，分校（目標班／課程所在的）在這裡多選 -->
+  <app-campus-chips
+    class="block pt-3 wide:pt-4"
+    [campuses]="chipCampuses()"
+    [counts]="campusCounts()"
+    [(selection)]="campusSelection"
+  />
   @if (loading()) {
     <app-skeleton label="申請載入中" chapter [count]="4" />
   } @else if (failed()) {
@@ -79,7 +94,20 @@
       <p-button label="重試" [text]="true" styleClass="h-11" (onClick)="load()" />
     </div>
   } @else if (items().length === 0) {
-    <p class="m-0 py-8 text-base text-zinc-700">沒有{{ filter().label }}的申請。</p>
+    <p class="m-0 py-8 text-base text-zinc-700">
+      @if (campusPicked()) {
+        篩選的分校沒有{{ filter().label }}的申請。
+        <button
+          type="button"
+          class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base font-semibold text-zinc-900 underline underline-offset-4"
+          (click)="campusSelection.set(noCampus)"
+        >
+          看全部分校
+        </button>
+      } @else {
+        沒有{{ filter().label }}的申請。
+      }
+    </p>
   } @else if (chapters().length === 0) {
     <p class="m-0 py-8 text-base text-zinc-700">
       找不到符合「{{ query() }}」的申請。試試只打姓氏，或電話後四碼。

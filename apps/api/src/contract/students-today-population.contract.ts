@@ -158,7 +158,7 @@ run('學生名冊「今天 N 位有課」與名冊同一個母體（#2735 B）',
   /** 網頁開名冊預設的篩選：在籍 */
   const list = async (campus?: string) => {
     const res = await app.request(
-      `/api/students?pageSize=100&isActive=true${campus ? `&campusId=${campus}` : ''}`,
+      `/api/students?pageSize=100&isActive=true${campus ? `&campusIds=${campus}` : ''}`,
       {},
       env,
     );

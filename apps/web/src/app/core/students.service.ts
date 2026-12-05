@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '@env/environment';
+import type { CampusCounts } from './campus-context.service';
 
 export type GradeLevel =
   'P1' | 'P2' | 'P3' | 'P4' | 'P5' | 'P6' | 'J1' | 'J2' | 'J3' | 'S1' | 'S2' | 'S3';
@@ -64,6 +65,8 @@ export interface StudentListResponse {
     byGrade: { grade: GradeLevel; count: number }[];
     /** 今日到班各狀態人數（#1314 SL1）。只套分校範圍；沒算或逐堂點名模式 → null */
     today?: Record<StudentTodayFilter, number> | null;
+    /** 分校 chip 的人數（報名所在分校；在籍、不受其他篩選影響）。老師端是 null */
+    campusCounts: CampusCounts | null;
   };
   meta: { total: number; page: number; pageSize: number; totalPages: number };
 }
@@ -95,7 +98,10 @@ export interface StudentQueryParams {
   search?: string;
   searchScope?: 'default' | 'student_name';
   grade?: GradeLevel;
-  campusId?: string;
+  /** 分校 chip（多選，報名所在分校）：只能縮小範圍，後端取交集 */
+  campusIds?: readonly string[];
+  /** 「未報名」chip：連一筆報名都沒有的學生一起列（只對不受分校限制的人生效） */
+  includeUnassigned?: boolean;
   page?: number;
   pageSize?: number;
   isActive?: boolean;
@@ -214,7 +220,8 @@ export class StudentsService {
     if (params.search !== undefined) q['search'] = params.search;
     if (params.searchScope !== undefined) q['searchScope'] = params.searchScope;
     if (params.grade !== undefined) q['grade'] = params.grade;
-    if (params.campusId !== undefined) q['campusId'] = params.campusId;
+    if (params.campusIds?.length) q['campusIds'] = params.campusIds.join(',');
+    if (params.includeUnassigned) q['includeUnassigned'] = 'true';
     if (params.page !== undefined) q['page'] = params.page;
     if (params.pageSize !== undefined) q['pageSize'] = params.pageSize;
     if (params.isActive !== undefined) q['isActive'] = params.isActive;

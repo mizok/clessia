@@ -1130,6 +1130,32 @@ describe('CoursesPage', () => {
       expect(row.querySelectorAll('.wide\\:hidden').length).toBeGreaterThanOrEqual(2);
     });
 
+    it('手機：課程縮一層；班級那層有 2px 左軌與 pl-3 縮排（12-05）', () => {
+      setup();
+      const row = courseBtn('國一國文').closest('section') as HTMLElement;
+      expect(row.classList).toContain('max-wide:pl-4');
+      const classes = row.querySelector('[data-part="classes"]')!.classList;
+      expect(classes).toContain('max-wide:border-l-2');
+      expect(classes).toContain('max-wide:pl-3');
+    });
+
+    it('手機：展開的課程底下沒有分隔線，收合的才有（用展開狀態比）', () => {
+      setup();
+      const btn = courseBtn('國一國文');
+      const row = btn.closest('section') as HTMLElement;
+      const expanded = () => btn.getAttribute('aria-expanded') === 'true';
+      if (!expanded()) {
+        btn.click();
+        fixture.detectChanges();
+      }
+      expect(expanded()).toBe(true);
+      expect(row.classList.contains('max-wide:border-b-0')).toBe(true);
+      btn.click();
+      fixture.detectChanges();
+      expect(expanded()).toBe(false);
+      expect(row.classList.contains('max-wide:border-b-0')).toBe(false);
+    });
+
     describe('已結束的班提示（endedClassCount）', () => {
       const setupEnded = (ended: number | undefined, withClass: boolean) => {
         coursesServiceMock.list.mockReturnValueOnce(
