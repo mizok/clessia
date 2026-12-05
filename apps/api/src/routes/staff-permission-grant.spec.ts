@@ -83,6 +83,12 @@ function putPermissions(callerPermissions: string[], prior: string[], next: stri
 }
 
 describe('POST /api/staff —— 只能發出自己有的權限', () => {
+  // 審核席突變 S11：`*` 只有開站腳本能給（機構擁有者，12-05）；連持 `*` 的人也建不出第二個
+  it('permissions 帶 `*` → 400，持 `*` 的人也一樣', async () => {
+    const res = await postAdmin(['*'], ['*']);
+    expect(res.status).toBe(400);
+  });
+
   it('自己沒有 manage_finance，建不出有它的管理員', async () => {
     const res = await postAdmin(CALLER, ['basic_operations', 'manage_finance']);
     expect(res.status).toBe(403);

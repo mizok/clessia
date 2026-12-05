@@ -42,6 +42,8 @@ describe('PermissionDialogComponent', () => {
                 userId: 'user-x',
                 displayName: '張教務',
                 permissions: target,
+                // 擁有者＝API 回的 isOwner；只有他身上有 `*`
+                isOwner: target.includes('*'),
               },
             },
           },
@@ -61,7 +63,6 @@ describe('PermissionDialogComponent', () => {
     return { fixture, el, box, click, save };
   }
 
-  const sent = () => (update.mock.calls[0]?.[1] as { permissions: string[] }).permissions;
 
   it('整張詞彙表都有一格，每格有中文名稱與說明（#772：manage_org_settings 授得出來）', () => {
     const { el } = setup([]);
@@ -85,17 +86,17 @@ describe('PermissionDialogComponent', () => {
     expect(close).toHaveBeenCalledWith({ id: 'staff-1' });
   });
 
-  it('`*`：每格都勾著，沒動就原樣送回；取消一項展開成逐項清單（#1829）', () => {
-    const a = setup(['*']);
-    expect(PERMISSIONS.every((p) => a.box(p).checked)).toBe(true);
-    a.save()!.click();
-    expect(sent()).toEqual(['*']);
-
-    TestBed.resetTestingModule();
-    const b = setup(['*']);
-    b.click('manage_finance');
-    b.save()!.click();
-    expect(sent()).toEqual(PERMISSIONS.filter((p) => p !== 'manage_finance'));
+  it('機構擁有者：每格都勾著、整張停用、寫原因、沒有儲存鈕 —— 他本人打開也一樣（12-05）', () => {
+    for (const me of [{}, { id: 'user-x' }]) {
+      TestBed.resetTestingModule();
+      const { el, box, save } = setup(['*'], me);
+      expect(PERMISSIONS.every((p) => box(p).checked && box(p).disabled)).toBe(true);
+      expect(el.querySelector('[data-testid="permission-lock"]')?.textContent).toContain(
+        '機構擁有者的權限不能修改',
+      );
+      expect(save()).toBeNull();
+    }
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('ST3 打開自己：整張停用、寫原因、沒有儲存鈕', () => {
@@ -137,13 +138,5 @@ describe('PermissionDialogComponent', () => {
       '你的範圍受分校限制',
     );
     expect(save()).toBeNull();
-  });
-
-  it('我受分校限制、對方持 *：寫「全部權限」，不寫跨分校', () => {
-    const { el } = setup(['*'], { perms: ['manage_roles'] });
-
-    const lock = el.querySelector('[data-testid="permission-lock"]')?.textContent;
-    expect(lock).toContain('他有全部權限');
-    expect(lock).not.toContain('跨分校');
   });
 });

@@ -6,8 +6,8 @@ import { mintLoginLinkForRequest } from './login-links/mint';
 import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
 import { isOrphanAuthUser } from '../lib/orphan-auth-user';
-import { PERMISSIONS, WILDCARD_PERMISSION } from '../lib/permissions';
-import { addedPermissions, checkRoleAssignment } from '../lib/role-assignment';
+import { isOwner, PERMISSIONS, WILDCARD_PERMISSION } from '../lib/permissions';
+import { addedPermissions, checkRoleAssignment, sameSet } from '../lib/role-assignment';
 import {
   campusChipCounts,
   campusSelection,
@@ -44,9 +44,9 @@ const AssignableStaffRoleSchema = z.enum(['admin', 'teacher']).openapi('Assignab
 // mount 真的用到」。這裡只是把它變成 zod。
 const PermissionSchema = z.enum(PERMISSIONS).openapi('Permission');
 /**
- * 讀出來與 PUT 送回去的權限多一個 `*`（全部權限，#1829）。GET 原本把它濾掉，
- * 表單於是顯示全沒勾、存檔就把 `["*"]` 蓋成 `[]`。能不能**發出** `*` 由
- * `checkRoleAssignment` 的「只能發自己有的」把關 —— 只有本身持有 `*` 的人可以。
+ * **讀出來**的權限多一個 `*`（機構擁有者，#1829／12-05）。GET 原本把它濾掉，表單於是顯示全沒勾、
+ * 存檔就把 `["*"]` 蓋成 `[]`。**寫入一律不收 `*`**（POST／PUT 用 `PermissionSchema`，送了＝400）：
+ * 只有開站腳本寫得出它，一個機構只有一位（DB trigger `user_roles_single_org_owner`）。
  */
 const HeldPermissionSchema = z
   .union([PermissionSchema, z.literal(WILDCARD_PERMISSION)])
@@ -81,6 +81,8 @@ const StaffSchema = z
     campusIds: z.array(DbUuidSchema),
     roles: z.array(StaffRoleSchema),
     permissions: z.array(HeldPermissionSchema),
+    /** 機構擁有者（`lib/permissions.ts` 的 `isOwner`）：他的角色與權限任何人都不能改 */
+    isOwner: z.boolean(),
   })
   .openapi('Staff');
 
@@ -144,9 +146,9 @@ const CreateStaffSchema = z
       .min(1)
       .openapi({ description: '角色：admin、teacher（可多選）；kiosk 只能單獨給（#1127）' }),
     permissions: z
-      .array(HeldPermissionSchema)
+      .array(PermissionSchema)
       .optional()
-      .openapi({ description: '管理員權限清單；`*`＝全部權限，只有本身持有 `*` 的人能發' }),
+      .openapi({ description: '管理員權限清單；不收 `*`（只有開站腳本能給，機構擁有者）' }),
   })
   .openapi('CreateStaff');
 
@@ -165,7 +167,10 @@ const UpdateStaffSchema = z
       .optional()
       .openapi({ description: '角色（可多選）' }),
     status: StaffStatusSchema.optional(),
-    permissions: z.array(HeldPermissionSchema).optional(),
+    permissions: z
+      .array(PermissionSchema)
+      .optional()
+      .openapi({ description: '不收 `*`；擁有者的權限不能改，改他時不要帶這欄' }),
   })
   .openapi('UpdateStaff');
 
@@ -357,6 +362,7 @@ function mapStaff(
     campusIds: campusMap.get(staffId) || [],
     roles: roleInfo.roles,
     permissions: roleInfo.permissions,
+    isOwner: isOwner(roleInfo.roles, roleInfo.permissions),
   };
 }
 
@@ -527,6 +533,34 @@ function byRoleFromRows(
     else if (roles.has('kiosk')) out.kiosk++;
   }
   return out;
+}
+
+const OWNER_IMMUTABLE = {
+  error: '機構擁有者的角色與權限不能修改',
+  code: 'OWNER_IMMUTABLE',
+} as const;
+
+/** 這個人的 admin／teacher 角色與 admin 權限（判擁有者、判「原樣送回」用） */
+async function loadRoleAssignment(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<{ roles: string[]; permissions: string[] }> {
+  const { data } = await supabase
+    .from('user_roles')
+    .select('role, permissions')
+    .eq('user_id', userId)
+    .in('role', ['admin', 'teacher']);
+  const rows = (data ?? []) as Array<{ role: string; permissions?: unknown }>;
+  const adminPermissions = rows.find((row) => row.role === 'admin')?.permissions;
+  return {
+    roles: rows.map((row) => row.role),
+    permissions: Array.isArray(adminPermissions) ? (adminPermissions as string[]) : [],
+  };
+}
+
+async function targetIsOwner(supabase: SupabaseClient, userId: string): Promise<boolean> {
+  const { roles, permissions } = await loadRoleAssignment(supabase, userId);
+  return isOwner(roles, permissions);
 }
 
 async function checkUserIsAdmin(supabase: SupabaseClient, userId: string): Promise<boolean> {
@@ -1594,21 +1628,29 @@ app.openapi(updateRoute, async (c) => {
     );
   }
 
-  // 改自己時要知道原本的角色與權限，才分得出「原樣送回」與「真的改了」（#1829）
+  // 原本的角色與權限：分得出「原樣送回」與「真的改了」（#1829），也判得出對方是不是擁有者。
+  // 表單存檔永遠帶 roles；擁有者的 permissions 是 `["*"]`，送不回來（400），表單改他時不帶。
   const touchesRoleAssignment = body.roles !== undefined || body.permissions !== undefined;
-  let selfPrior: { roles: string[]; permissions: string[] } | undefined;
-  if (touchesRoleAssignment && userId === requesterUserId) {
-    const { data: priorRows } = await supabase
-      .from('user_roles')
-      .select('role, permissions')
-      .eq('user_id', userId)
-      .in('role', ['admin', 'teacher']);
-    const rows = (priorRows ?? []) as Array<{ role: string; permissions?: unknown }>;
-    const adminPermissions = rows.find((row) => row.role === 'admin')?.permissions;
-    selfPrior = {
-      roles: rows.map((row) => row.role),
-      permissions: Array.isArray(adminPermissions) ? (adminPermissions as string[]) : [],
-    };
+  const prior =
+    touchesRoleAssignment || body.status !== undefined
+      ? await loadRoleAssignment(supabase, userId)
+      : undefined;
+  const selfPrior = touchesRoleAssignment && userId === requesterUserId ? prior : undefined;
+
+  // **機構擁有者**（12-05）：權限、admin 角色、狀態誰都不能改；別人也不能動他的老師角色，
+  // 只有本人可以（小補習班老闆常帶課，計畫席 12-05）。原樣送回照常放行。
+  if (prior && isOwner(prior.roles, prior.permissions)) {
+    const nextRoles = body.roles ?? prior.roles;
+    const rolesChanged = !sameSet(nextRoles, prior.roles);
+    const ownTeacherRoleOnly = userId === requesterUserId && nextRoles.includes('admin');
+    // 權限有送就擋：擁有者的是 `["*"]`，而寫入不收 `*`（400）—— 送得進來的一定跟原本不同
+    if (
+      body.permissions !== undefined ||
+      (body.status !== undefined && body.status !== staffRow['status']) ||
+      (rolesChanged && !ownTeacherRoleOnly)
+    ) {
+      return c.json(OWNER_IMMUTABLE, 403);
+    }
   }
 
   // 改人事資料是 `manage_staff`（mount 擋過了）；**指定角色與權限是 `manage_roles`**，
@@ -1896,6 +1938,10 @@ app.openapi(archiveRoute, async (c) => {
     return c.json({ error: '僅管理員可封存人員', code: 'FORBIDDEN' }, 403);
   }
 
+  if (await targetIsOwner(supabase, staffRow['user_id'] as string)) {
+    return c.json(OWNER_IMMUTABLE, 403);
+  }
+
   // 停用帳號
   const { error: deactivateError } = await inOrg(
     supabase.from('staff').update({ status: 'archived' }).eq('id', id),
@@ -2001,6 +2047,10 @@ app.openapi(deactivateRoute, async (c) => {
   const isAdmin = await checkUserIsAdmin(supabase, requesterUserId);
   if (!isAdmin) {
     return c.json({ error: '僅管理員可停用人員', code: 'FORBIDDEN' }, 403);
+  }
+
+  if (await targetIsOwner(supabase, staffRow['user_id'] as string)) {
+    return c.json(OWNER_IMMUTABLE, 403);
   }
 
   const { error } = await inOrg(
@@ -2171,6 +2221,10 @@ app.openapi(deleteRoute, async (c) => {
   const isAdmin = await checkUserIsAdmin(supabase, requesterUserId);
   if (!isAdmin) {
     return c.json({ error: '僅管理員可刪除人員', code: 'FORBIDDEN' }, 403);
+  }
+
+  if (await targetIsOwner(supabase, staffRow['user_id'] as string)) {
+    return c.json(OWNER_IMMUTABLE, 403);
   }
 
   /**

@@ -126,6 +126,7 @@ export class StaffFormDialogComponent {
     return roleLock(
       { isSelf: this.auth.user()?.id === staff.userId, has: (p) => this.auth.hasPermission(p) },
       role as 'admin' | 'teacher',
+      staff.isOwner,
     );
   }
 

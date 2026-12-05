@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, admin, authorization]
 created: 2026-09-13
-updated: 2026-10-16
+updated: 2026-12-05
 ---
 
 # 權限變體矩陣（管理端）
@@ -48,7 +48,7 @@ updated: 2026-10-16
 | `admin08` | `["view_reports"]` |
 | `admin09` | `["all_campuses"]` |
 | `admin10` | `[]` |
-| `admin11` | `["*"]` |
+| `admin11` | `["*"]` —— **12-05 起改成明列全部 10 項**（`*` 每機構只能一位＝`admin@demo`，見 [[architecture/role-authorization]]「機構擁有者」）；下面矩陣的 `*` 欄是當時量的，現在 `*` 只剩 `admin@demo` |
 | `admin.lin` / `admin.wang` | `["basic_operations", "manage_students"]` |
 | `teacher0001` | `["view_reports", "send_announcements"]`（多重角色；`send_announcements` 是 #1686 加的，adminNN 已用完所以掛在這裡。值寫在 `seed.sql` 權限矩陣段**和** `seed-demo.sql` 第 4 段，後者後跑會蓋掉前者，兩邊要一致） |
 

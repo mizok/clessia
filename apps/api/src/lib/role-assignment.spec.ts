@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { isOwner } from './permissions';
 import { addedPermissions, checkRoleAssignment } from './role-assignment';
 
 const base = {
@@ -193,5 +194,14 @@ describe('checkRoleAssignment —— `*` 本身也只有持有者能發（#1829�
     expect(checkRoleAssignment({ ...base, permissions: ['*'], grantedPermissions: ['*'] })).toEqual(
       { ok: true },
     );
+  });
+});
+
+// 審核席突變 P1：擁有者＝admin 角色＋`*`，兩個都要（`*` 掛在別的角色上不算）
+describe('isOwner', () => {
+  it('admin＋`*` 才是', () => {
+    expect(isOwner(['admin'], ['*'])).toBe(true);
+    expect(isOwner(['teacher'], ['*'])).toBe(false);
+    expect(isOwner(['admin'], ['manage_staff'])).toBe(false);
   });
 });

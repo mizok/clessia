@@ -3,7 +3,7 @@ title: 角色授權的設計
 summary: 掛載的 route 曾經只驗身分不看角色。改成掛載時強制宣告可用角色、沒宣告就拒絕，並用 harness gate 守住。分兩層：route 層准入、資料層範圍。
 category: architecture
 status: active
-updated: 2026-08-28
+updated: 2026-12-05
 tags: [architecture, role-authorization]
 ---
 
@@ -133,6 +133,40 @@ teacher 角色後，那個人的 session 還在，就還是 teacher。權限要�
 
 機制寫進 `kb/wiki/architecture/constitution-enforcement.md` 的 c1 那一列，不新增法條：
 c1 本來就涵蓋角色過濾，缺的是實作與強制。
+
+## 機構擁有者
+
+擁有者 2026-12-05 裁定：**每個機構只有一位全部權限的管理者，他的權限不能被修改。**
+
+- **定義**：`user_roles` 裡 role = `admin` 且 permissions 含 `*` 的那一位。判準只有一份：
+  `apps/api/src/lib/permissions.ts` 的 `isOwner`，API 在人員 GET（列表與單筆）回 `isOwner`，
+  前端一律讀這個欄位，不自己比 `*`。
+- **誰寫得出 `*`**：只有開站腳本（`apps/api/src/scripts/bootstrap-org.util.ts`）。API 的人員
+  POST／PUT 收到含 `*` 的 permissions 一律 400 —— 「只能發自己有的」那條原本允許持 `*` 的人發 `*`，
+  現在這條路整個關掉。
+- **DB 保證唯一**：trigger `user_roles_single_org_owner`（migration `20261205194253_single_org_owner`）。
+  `user_roles` 沒有機構欄（機構在 `ba_user."orgId"`），所以不是 partial unique index：那要加欄、回填、
+  讓每條寫 `user_roles` 的路徑都多帶一欄並跟 `ba_user` 同步；trigger 只「讀」`ba_user`（c2 只禁寫），
+  一處守全部寫入路徑。同機構並發寫入用 advisory lock 排隊。migration 套上前會先列出已有兩位的機構並失敗。
+- **不能改什麼**（`routes/staff.ts`，403 `OWNER_IMMUTABLE`「機構擁有者的角色與權限不能修改」）：
+  權限、admin 角色、狀態（停用／封存）對任何人都鎖，**包括他本人**；DELETE 也擋。
+  **老師角色只有他本人能加減**（小補習班老闆常帶課，計畫席 12-05）—— 別人動不了他的任何角色。
+  原樣送回（表單存檔永遠帶 roles）照常放行，所以改他的姓名、電話、分校不受影響。
+- **畫面**：人員列表那列標 chip「機構擁有者」（取代原本的「全部權限」字樣與權限鈕）；
+  編輯表單的角色勾選框依上面規則停用並寫一句原因；權限設定整張鎖住；列尾選單沒有停用、封存，
+  改成一行停用的「機構擁有者不能停用或封存」。人員頁沒有批次操作，所以沒有要排除的地方。
+
+### 沒做：轉移擁有者
+
+> ponytail：還沒有「把擁有者交給另一個人」的路。要做時加一支**只有擁有者本人**能呼叫的端點，
+> 在同一個 transaction 裡先把 `*` 從舊的拿掉、再給新的 —— trigger 看的是交易當下的狀態，
+> 順序反過來會撞 `unique_violation`。在那之前，要換人只能由供應商用破窗管道處理。
+
+### 已知上限
+
+- trigger 只守 `user_roles` 這一側：把某人的 `ba_user."orgId"` 改到一個已有擁有者的機構不會被擋。
+  現在沒有任何路徑會改 orgId（Better Auth 只讀，開站腳本建帳號當下寫一次）；哪天有「搬機構」再補檢查。
+- `orgId` 為 null 的帳號不受限（不屬於任何機構，就沒有「同機構第二位」）。
 
 ## 刻意不做
 

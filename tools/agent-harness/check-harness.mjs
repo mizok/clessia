@@ -449,9 +449,12 @@ for (const appDir of ['apps/api', 'apps/web']) {
 // 金流補了、其餘沒有。見 kb/wiki/architecture/authorization-scope.md 洞 2。
 const permissionsFile = join(ROOT, 'apps/api/src/lib/permissions.ts');
 if (existsSync(apiIndex) && existsSync(permissionsFile)) {
+  // 只讀 PERMISSIONS 陣列本身（到 `] as const` 為止）—— 同檔後面的函式也有字串字面值（isOwner 的 'admin'）
+  const permissionsSource = readFileSync(permissionsFile, 'utf8');
+  const vocabularyStart = permissionsSource.indexOf('export const PERMISSIONS');
   const vocabulary = [
-    ...readFileSync(permissionsFile, 'utf8')
-      .slice(readFileSync(permissionsFile, 'utf8').indexOf('export const PERMISSIONS'))
+    ...permissionsSource
+      .slice(vocabularyStart, permissionsSource.indexOf('] as const', vocabularyStart))
       .matchAll(/'([a-z_]+)'/g),
   ].map(([, value]) => value);
   const source = readFileSync(apiIndex, 'utf8');

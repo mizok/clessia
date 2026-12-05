@@ -1,4 +1,4 @@
-import { hasPermission, WILDCARD_PERMISSION } from './permissions';
+import { hasPermission, isOwner } from './permissions';
 
 /**
  * 誰可以決定別人有哪些角色與權限。
@@ -88,7 +88,7 @@ const SELF_DENIED: RoleAssignmentVerdict = {
   message: '不能修改自己的角色與權限，請由其他管理員操作',
 };
 
-function sameSet(a: readonly string[], b: readonly string[]): boolean {
+export function sameSet(a: readonly string[], b: readonly string[]): boolean {
   const left = new Set(a);
   const right = new Set(b);
   return left.size === right.size && [...left].every((value) => right.has(value));
@@ -100,8 +100,9 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
  * - 角色與權限都沒變 → 放行。表單存檔永遠帶 roles / permissions，不放行的話
  *   連改自己的姓名都 403。
  * - 權限有變 → 一律擋，`*` 也擋。
- * - 角色有變 → 只有持有 `*` 的人可以，而且 admin 不能進出：加上 teacher 不會多任何
- *   權限（權限只掛在 admin 列上），不是提權；拿掉自己的 admin 則可能把機構鎖死。
+ * - 角色有變 → 只有機構擁有者本人可以（`isOwner`，12-05 計畫席），而且只能進出老師角色：
+ *   加上 teacher 不會多任何權限（權限只掛在 admin 列上），不是提權；admin 角色對擁有者
+ *   鎖死（routes/staff.ts 的 OWNER_IMMUTABLE 先擋），其他人本來就不能改自己的角色。
  */
 function checkSelfAssignment(input: RoleAssignmentInput): RoleAssignmentVerdict {
   const prior = input.selfPrior;
@@ -114,7 +115,7 @@ function checkSelfAssignment(input: RoleAssignmentInput): RoleAssignmentVerdict 
   const nextRoles = input.nextRoles ?? prior.roles;
   if (sameSet(nextRoles, prior.roles)) return { ok: true };
 
-  if (!input.permissions.includes(WILDCARD_PERMISSION)) return SELF_DENIED;
+  if (!isOwner(prior.roles, prior.permissions)) return SELF_DENIED;
 
   if (prior.roles.includes('admin') !== nextRoles.includes('admin')) {
     return { ok: false, reason: 'self', message: '不能移除自己的管理員角色，請由其他管理員操作' };

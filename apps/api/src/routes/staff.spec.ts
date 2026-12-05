@@ -599,12 +599,13 @@ describe('#833 人員刪除與孤兒 ba_user', () => {
 });
 
 /**
- * #1829：`["*"]`（全部權限）要能讀出來、原樣存回去；持有 `*` 的人可以替自己加減
- * 非 admin 角色，但不能改自己的權限、不能拿掉自己的 admin。
+ * #1829 → 機構擁有者（12-05）：`["*"]` 要能讀出來（GET 帶 isOwner）；寫入一律不收 `*`（400）。
+ * 擁有者的權限、admin 角色、狀態任何人都不能改（403 OWNER_IMMUTABLE），別人不能動他的老師角色，
+ * 只有本人可以；原樣送回（表單存檔永遠帶 roles）照常放行。
  *
  * 原本 GET 把 `*` 濾掉 → 表單全沒勾 → 別人替這個帳號存檔，admin 列就被重建成 `[]`。
  */
-describe('#1829 PUT /api/staff/:id —— `*` 與改自己', () => {
+describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
   const ORG = '00000000-0000-0000-0000-0000000000aa';
   const STAFF = '00000000-0000-0000-0000-0000000000d9';
   const ME = 'me-user';
@@ -656,7 +657,13 @@ describe('#1829 PUT /api/staff/:id —— `*` 與改自己', () => {
           Promise.resolve({
             data:
               table === 'staff'
-                ? { id: STAFF, user_id: setup.targetUser, org_id: ORG, display_name: '某人' }
+                ? {
+                    id: STAFF,
+                    user_id: setup.targetUser,
+                    org_id: ORG,
+                    display_name: '某人',
+                    status: 'active',
+                  }
                 : table === 'user_roles'
                   ? // checkUserIsAdmin（請求者是 admin）與「原本的 admin 權限」共用這一條
                     { role: 'admin', permissions: adminRow?.permissions ?? [] }
@@ -709,7 +716,8 @@ describe('#1829 PUT /api/staff/:id —— `*` 與改自己', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-    return { status: res.status, db };
+    const json = (await res.json().catch(() => ({}))) as { code?: string };
+    return { status: res.status, code: json.code, db };
   }
 
   const superMe: Setup = {
@@ -717,18 +725,35 @@ describe('#1829 PUT /api/staff/:id —— `*` 與改自己', () => {
     requesterPermissions: ['*'],
     priorRows: [{ role: 'admin', permissions: ['*'] }],
   };
+  /** 別人（有 manage_staff＋manage_roles＋跨分校）改擁有者 */
+  const otherOnOwner: Setup = {
+    targetUser: 'owner',
+    requesterPermissions: ['manage_staff', 'manage_roles', 'all_campuses'],
+    priorRows: [{ role: 'admin', permissions: ['*'] }],
+  };
 
-  it('GET 讀得到 `*` —— 不再被濾掉', async () => {
+  it('GET 讀得到 `*`，並標 isOwner —— 不再被濾掉', async () => {
     const { app } = appWith({ ...superMe, targetUser: 'someone' });
     const res = await app.request(`/${STAFF}`);
-    const body = (await res.json()) as { data: { permissions: string[] } };
+    const body = (await res.json()) as { data: { permissions: string[]; isOwner: boolean } };
 
     expect(res.status).toBe(200);
     expect(body.data.permissions).toEqual(['*']);
+    expect(body.data.isOwner).toBe(true);
   });
 
-  it('`*` 的人替自己加 teacher → 200，admin 列仍是 ["*"]', async () => {
-    const { status, db } = await put(superMe, { roles: ['admin', 'teacher'], permissions: ['*'] });
+  it('GET 明列全部權限但沒有 `*` 的人 → isOwner false', async () => {
+    const { app } = appWith({
+      ...superMe,
+      targetUser: 'someone',
+      priorRows: [{ role: 'admin', permissions: ['manage_staff', 'all_campuses'] }],
+    });
+    const body = (await (await app.request(`/${STAFF}`)).json()) as { data: { isOwner: boolean } };
+    expect(body.data.isOwner).toBe(false);
+  });
+
+  it('擁有者替自己加 teacher（不帶 permissions）→ 200，admin 列仍是 ["*"]', async () => {
+    const { status, db } = await put(superMe, { roles: ['admin', 'teacher'] });
 
     expect(status).toBe(200);
     expect(db.inserted).toEqual([
@@ -737,20 +762,25 @@ describe('#1829 PUT /api/staff/:id —— `*` 與改自己', () => {
     ]);
   });
 
-  it('`*` 的人改自己的 permissions → 403，什麼都沒動', async () => {
-    const { status, db } = await put(superMe, { roles: ['admin'], permissions: ['manage_staff'] });
+  it('擁有者改自己的 permissions → 403 OWNER_IMMUTABLE，什麼都沒動', async () => {
+    const { status, code, db } = await put(superMe, {
+      roles: ['admin'],
+      permissions: ['manage_staff'],
+    });
 
     expect(status).toBe(403);
+    expect(code).toBe('OWNER_IMMUTABLE');
     expect(db.deletes).toEqual([]);
   });
 
-  it('`*` 的人拿掉自己的 admin → 403', async () => {
-    const { status, db } = await put(
+  it('擁有者拿掉自己的 admin → 403 OWNER_IMMUTABLE', async () => {
+    const { status, code, db } = await put(
       { ...superMe, priorRows: [...superMe.priorRows, { role: 'teacher', permissions: [] }] },
       { roles: ['teacher'] },
     );
 
     expect(status).toBe(403);
+    expect(code).toBe('OWNER_IMMUTABLE');
     expect(db.deletes).toEqual([]);
   });
 
@@ -768,69 +798,85 @@ describe('#1829 PUT /api/staff/:id —— `*` 與改自己', () => {
     expect(status).toBe(403);
   });
 
-  it('`*` 的人替自己改名（表單照樣帶 roles／permissions）→ 200，角色權限不變', async () => {
-    const { status, db } = await put(superMe, {
-      displayName: '新名字',
-      roles: ['admin'],
-      permissions: ['*'],
-    });
+  it('擁有者替自己改名（表單照樣帶 roles）→ 200，角色權限不變', async () => {
+    const { status, db } = await put(superMe, { displayName: '新名字', roles: ['admin'] });
 
     expect(status).toBe(200);
     expect(db.updated.find((u) => u.table === 'staff')?.patch).toEqual({ display_name: '新名字' });
     expect(db.inserted).toEqual([{ user_id: ME, role: 'admin', permissions: ['*'] }]);
   });
 
-  it('沒有 `*` 的管理員（有 manage_roles）替別人設 ["*"] → 403', async () => {
+  it('permissions 送 `*` → 400（只有開站腳本能給），什麼都沒動', async () => {
     const { status, db } = await put(
       {
         targetUser: 'someone',
-        requesterPermissions: ['manage_staff', 'manage_roles'],
+        requesterPermissions: ['*'],
         priorRows: [{ role: 'admin', permissions: ['basic_operations'] }],
       },
       { roles: ['admin'], permissions: ['*'] },
     );
 
+    expect(status).toBe(400);
+    expect(db.deletes).toEqual([]);
+    expect(db.inserted).toEqual([]);
+  });
+
+  it('別人替擁有者原樣存檔（改名、roles 原樣）→ 200，仍是 ["*"]', async () => {
+    const { status, db } = await put(otherOnOwner, { displayName: '某人', roles: ['admin'] });
+
+    expect(status).toBe(200);
+    expect(db.inserted).toEqual([{ user_id: 'owner', role: 'admin', permissions: ['*'] }]);
+  });
+
+  it('別人替擁有者加 teacher → 403 OWNER_IMMUTABLE（老師角色只有本人能動）', async () => {
+    const { status, code, db } = await put(otherOnOwner, { roles: ['admin', 'teacher'] });
+
     expect(status).toBe(403);
+    expect(code).toBe('OWNER_IMMUTABLE');
     expect(db.deletes).toEqual([]);
   });
 
-  it('替原本是 `*` 的帳號原樣存檔 → 仍是 ["*"]', async () => {
-    const { status, db } = await put(
-      { ...superMe, targetUser: 'someone' },
-      { displayName: '某人', roles: ['admin'], permissions: ['*'] },
-    );
+  it('別人把擁有者改成停用 → 403 OWNER_IMMUTABLE，狀態不動', async () => {
+    const { status, code, db } = await put(otherOnOwner, { status: 'inactive' });
 
-    expect(status).toBe(200);
-    expect(db.inserted).toEqual([{ user_id: 'someone', role: 'admin', permissions: ['*'] }]);
-  });
-
-  // #1831 二讀 Q8：沒帶 roles＝不動，要拿原本的角色比，不是當成「拿掉全部」
-  it('`*` 的人改自己、只帶原樣的 permissions（沒帶 roles）→ 200', async () => {
-    const { status } = await put(superMe, { displayName: '新名字', permissions: ['*'] });
-    expect(status).toBe(200);
-  });
-
-  // R2：讀 selfPrior 要包含 admin 列（.in('role', ['admin','teacher'])）—— 讀不到就會把改名誤判成拿掉 admin
-  it('`*` 管理員兼老師替自己改名 → 200（selfPrior 讀得到 admin 與 teacher 兩列）', async () => {
-    const { status } = await put(
-      { ...superMe, priorRows: [...superMe.priorRows, { role: 'teacher', permissions: [] }] },
-      { displayName: '新名字', roles: ['admin', 'teacher'], permissions: ['*'] },
-    );
-    expect(status).toBe(200);
-  });
-
-  // C1：受限分校的管理員碰 `*` 帳號 —— `*` 涵蓋 all_campuses，原樣存回也擋（說明裡的第二個行為變動）
-  it('受限分校的管理員替 `*` 帳號原樣存檔 → 403', async () => {
-    const { status, db } = await put(
-      {
-        targetUser: 'someone',
-        requesterPermissions: ['manage_staff', 'manage_roles'],
-        priorRows: [{ role: 'admin', permissions: ['*'] }],
-        scope: ['campus-1'],
-      },
-      { roles: ['admin'], permissions: ['*'] },
-    );
     expect(status).toBe(403);
+    expect(code).toBe('OWNER_IMMUTABLE');
+    expect(db.updated).toEqual([]);
+  });
+
+  // 審核席突變 S2：狀態原樣送回不算改（表單存檔會帶 status）
+  it('別人替擁有者存檔、狀態原樣（active）→ 200', async () => {
+    const { status } = await put(otherOnOwner, {
+      displayName: '某人',
+      status: 'active',
+      roles: ['admin'],
+    });
+
+    expect(status).toBe(200);
+  });
+
+  it('別人把擁有者的權限改成明列 → 403 OWNER_IMMUTABLE', async () => {
+    const { status, code } = await put(otherOnOwner, {
+      roles: ['admin'],
+      permissions: ['manage_staff'],
+    });
+
+    expect(status).toBe(403);
+    expect(code).toBe('OWNER_IMMUTABLE');
+  });
+
+  it.each([
+    ['PATCH', 'archive'],
+    ['PATCH', 'deactivate'],
+    ['DELETE', ''],
+  ])('%s /%s 擁有者 → 403 OWNER_IMMUTABLE，什麼都沒寫', async (method, action) => {
+    const { app, db } = appWith(otherOnOwner);
+    const res = await app.request(action ? `/${STAFF}/${action}` : `/${STAFF}`, { method });
+    const body = (await res.json()) as { code?: string };
+
+    expect(res.status).toBe(403);
+    expect(body.code).toBe('OWNER_IMMUTABLE');
+    expect(db.updated).toEqual([]);
     expect(db.deletes).toEqual([]);
   });
 });

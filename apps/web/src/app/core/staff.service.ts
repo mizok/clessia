@@ -40,7 +40,7 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 /**
  * 全部權限（含日後新增的）。後端 `lib/permissions.ts` 的 `WILDCARD_PERMISSION`。
- * 帳號身上存的是 `["*"]` 而不是逐項列舉 —— 畫面要認得它，存檔要原樣送回（#1829）。
+ * 只有機構擁有者身上有（`Staff.isOwner`）；畫面讀得到它，但 API 不收（寫入送了＝400）。
  */
 export const WILDCARD_PERMISSION = '*';
 export type HeldPermission = Permission | typeof WILDCARD_PERMISSION;
@@ -66,6 +66,11 @@ export interface Staff {
   campusIds: string[];
   roles: StaffRole[];
   permissions: HeldPermission[];
+  /**
+   * 機構擁有者（API `lib/permissions.ts` 的 `isOwner`，12-05）：每個機構一位，權限、管理員角色、
+   * 狀態誰都不能改；畫面上那列標「機構擁有者」、編輯鎖住、批次操作排除他
+   */
+  isOwner: boolean;
 }
 
 export interface StaffListResponse {
@@ -127,7 +132,7 @@ export interface CreateStaffInput {
   subjectIds?: string[];
   campusIds: string[];
   roles: StaffRole[];
-  permissions?: HeldPermission[];
+  permissions?: Permission[];
 }
 
 export interface UpdateStaffInput {
@@ -140,7 +145,7 @@ export interface UpdateStaffInput {
   campusIds?: string[];
   roles?: StaffRole[];
   status?: StaffStatus;
-  permissions?: HeldPermission[];
+  permissions?: Permission[];
 }
 
 @Injectable({
