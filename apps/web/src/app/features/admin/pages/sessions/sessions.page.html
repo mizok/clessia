@@ -1,8 +1,8 @@
 <app-popup-menu #sessionMenu [model]="contextMenuItems()" />
 
 <!--
-  A6 課表（#991 外框、#1174 G1 甘特、G2 週視圖）：色面 → 灰工具列（日／週、日期條、分校、篩選）→
-  單日甘特（手機是分組清單）或一週七欄（手機每天一行，點了看那天）。
+  A6 課表（#991 外框、#1174 G1 甘特）：色面 → 灰工具列（‹ 本週 ›、這週總覽、日期條、篩選）→
+  單日甘特（手機是分組清單）。週總覽 12-05 獨立成頁（/admin/sessions/week），這頁沒有日／週切換。
   別頁帶範圍條件進來（儀表板未點名、開課班整期、色面計數）時切「篩選結果」：依日期分章的清單。
   缺資料的（代課原老師、調課細節、跑馬燈）課塊先標「有異動」，見 #1174 後續項。
 -->
@@ -22,58 +22,28 @@
 
 <div class="bg-zinc-100" #toolbar>
   <!--
-    A6 工具列 `.sx`（#1620 使用者裁定）：日／週、週範圍、週列（`.dtabs`，週一～週六；週日有課才出現）、
-    篩選＋批次處理＋「⋯」同一列（12-04）。A6 沒有換週，‹ › 是使用者保留的例外（a6-adoption-rules R2）；
+    A6 工具列 `.sx`（#1620 使用者裁定）：‹ 本週 ›、「這週總覽 →」（桌機）、週列（`.dtabs`，永遠七格）、
+    篩選＋批次處理＋「⋯」同一列（12-04）。12-05 擁有者：日／週切換拿掉（週總覽獨立成頁）。A6 沒有換週，‹ › 是使用者保留的例外（a6-adoption-rules R2）；
     「回到今天」與日曆跳日照 A6 拿掉 —— 點「今天」那格就是回到今天。
-    手機（12-05 擁有者）：第一列＝‹ 週列 ›（週列可橫向滑動換週）；第二列日／週、「本週」、工具靠右、沒有框線。
+    手機（12-05 擁有者）：第一列＝‹ 本週 › 與工具；第二列週列（可橫向滑動換週）。
   -->
   <div
     class="page-wrap flex flex-wrap items-center gap-x-5 gap-y-3 py-2 max-wide:gap-x-2 max-wide:gap-y-0"
   >
     @if (mode() !== 'results') {
-      <div
-        class="inline-flex gap-0.5 rounded-md bg-white p-0.5 max-wide:hidden"
-        role="group"
-        aria-label="檢視"
-      >
-        <button
-          type="button"
-          class="block h-11 min-w-11 cursor-pointer rounded-sm border-0 px-3 text-center text-lg leading-normal font-semibold wide:h-8 wide:min-w-10"
-          [class]="viewBtnState('day') + ' vt-seg'"
-          [style.view-transition-name]="mode() === 'day' ? 'seg-sessions-view' : null"
-          [attr.aria-pressed]="mode() === 'day'"
-          (click)="setView('day')"
-        >
-          日
-        </button>
-        <button
-          type="button"
-          class="block h-11 min-w-11 cursor-pointer rounded-sm border-0 px-3 text-center text-lg leading-normal font-semibold wide:h-8 wide:min-w-10"
-          [class]="viewBtnState('week') + ' vt-seg'"
-          [style.view-transition-name]="mode() === 'week' ? 'seg-sessions-view' : null"
-          [attr.aria-pressed]="mode() === 'week'"
-          (click)="setView('week')"
-        >
-          週
-        </button>
-      </div>
-      <span
-        class="hidden text-md font-normal whitespace-nowrap text-zinc-600 tabular-nums wide:inline"
-        >{{ weekLabel() }}</span
-      >
-      <!-- 桌機：‹ 本週 › 與週列一組靠右；手機拆開（contents）：分段鈕一列、週列一列 -->
-      <div class="flex min-w-0 items-center wide:ml-auto max-wide:contents">
-        <!-- ‹ 本週 › 一組分段鈕（12-05 擁有者）：箭頭換週（桌機日檢視是換天）、中間跳回本週；手機放在週列上方一列 -->
+      <!-- 桌機：‹ 本週 ›、這週總覽、週列一組靠左；手機拆開（contents）：分段鈕一列、週列一列 -->
+      <div class="flex min-w-0 items-center max-wide:contents">
+        <!-- ‹ 本週 › 一組分段鈕（12-05 擁有者）：箭頭換週（桌機手機同）、中間跳回本週；手機放在週列上方一列 -->
         <div
-          class="inline-flex shrink-0 overflow-hidden rounded-md border border-zinc-300 bg-white max-wide:order-1 wide:order-first wide:ml-auto wide:mr-1"
+          class="inline-flex shrink-0 overflow-hidden rounded-md border border-zinc-300 bg-white max-wide:order-1 wide:mr-3"
           role="group"
           aria-label="換週"
         >
           <button
             type="button"
             class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-900 hover:bg-zinc-100"
-            [attr.aria-label]="arrowsStepWeek() ? '上一週' : '前一天'"
-            (click)="arrow(-1)"
+            aria-label="上一週"
+            (click)="shiftWeek(-1)"
           >
             <i class="pi pi-chevron-left text-sm" aria-hidden="true"></i>
           </button>
@@ -87,13 +57,21 @@
           <button
             type="button"
             class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-900 hover:bg-zinc-100"
-            [attr.aria-label]="arrowsStepWeek() ? '下一週' : '後一天'"
-            (click)="arrow(1)"
+            aria-label="下一週"
+            (click)="shiftWeek(1)"
           >
             <i class="pi pi-chevron-right text-sm" aria-hidden="true"></i>
           </button>
         </div>
-        <!-- 選中底線是容器上的一條，換日時平移過去（#1641）；週視圖沒有選中的天，底線收掉 -->
+        <!-- 「這週總覽 →」（12-05 擁有者）：只在桌機，帶著篩選進週總覽頁（手機沒有週總覽） -->
+        <a
+          class="mr-4 inline-flex shrink-0 items-center gap-1 text-base font-semibold whitespace-nowrap text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current max-wide:hidden"
+          data-testid="week-page-link"
+          [routerLink]="weekPagePath"
+          [queryParams]="weekPageQuery()"
+          >這週總覽 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i
+        ></a>
+        <!-- 選中底線是容器上的一條，換日時平移過去（#1641）；篩選結果沒有選中的天，底線收掉 -->
         <div
           class="flex min-w-0 touch-pan-y gap-0.5 max-wide:order-3 max-wide:mt-1 max-wide:basis-full max-wide:gap-0"
           data-part="dtabs"
@@ -149,7 +127,7 @@
       </div>
     }
     <!-- A6 `.sx__tools`：篩選、批次處理（12-04 取代快速選取）＋（使用者保留的）⋯，上面沒有框線 -->
-    <div class="flex items-center gap-2 max-wide:order-2 max-wide:ml-auto">
+    <div class="ml-auto flex items-center gap-2 max-wide:order-2">
       <!-- 12-04 擁有者：篩選只留這一個入口（桌機手機同），有條件時帶數字 -->
       <button
         type="button"
@@ -288,78 +266,6 @@
         <p class="m-0 py-8 text-base text-zinc-700">沒有符合條件的課堂。</p>
         <app-campus-scope-note />
       }
-    } @else if (mode() === 'week') {
-      <!-- 週視圖（桌機）：每天一欄，欄內是精簡版的分組清單 -->
-      <!-- 欄數跟著 week()：週日沒課就六欄（A6 只畫週一～週六，#1923） -->
-      <div
-        class="hidden wide:grid"
-        [class.grid-cols-6]="week().length === 6"
-        [class.grid-cols-7]="week().length === 7"
-      >
-        @for (d of week(); track d.date; let i = $index) {
-          @let today = isTodayDate(weekDays()[i]);
-          <section
-            class="min-w-0 border-l border-surface-border px-3 pb-6 first:border-l-0 first:pl-0"
-            [class.bg-zinc-50]="today"
-            [attr.aria-label]="'週' + weekdayLabel(d.date) + ' ' + (weekDays()[i] | date: 'M/d')"
-          >
-            <!-- A6 `.wc__h` 黏在頂欄下緣（稿 top 56px＝它自己在捲動區裡的頂欄；app 頂欄在捲動區外 → top 0）。
-                 課會從它後面捲過，底色要不透明 -->
-            <header
-              class="sticky top-0 z-[3] mb-2 border-b border-zinc-900 pt-3 pb-2"
-              [class.bg-white]="!today"
-              [class.bg-zinc-50]="today"
-            >
-              <!-- 四行都是 div（A6 `.wc__h` 的 wc__dow／wc__date／wc__sum）；日期行高 1.1 -->
-              <div class="text-md" [class.text-zinc-600]="!today" [class.font-bold]="today">
-                週{{ weekdayLabel(d.date) }}{{ today ? ' · 今天' : '' }}
-              </div>
-              <div class="text-2xl leading-[1.1] font-bold tracking-[-0.03em] tabular-nums">
-                {{ weekDays()[i] | date: 'M/d' }}
-              </div>
-              <div class="mt-0.5 text-sm text-zinc-700 tabular-nums">
-                {{ d.sessions.length }} 堂 · 最多同時
-                <b class="text-zinc-900">{{ d.maxConcurrent }}</b>
-              </div>
-              <div class="mt-0.5 text-sm text-zinc-700 tabular-nums">
-                {{ d.changed ? '異動 ' + d.changed : '沒有異動' }}
-              </div>
-            </header>
-            <app-schedule-list
-              [picking]="picking()"
-              [groups]="d.groups"
-              [selectedIds]="selectedIds()"
-              [clashIds]="d.clashIds"
-              [now]="now()"
-              [compact]="true"
-              (pickToggle)="toggleSelect($event)"
-              (menu)="onMenuRequested($event)"
-              (act)="onBlockAction($event)"
-            />
-          </section>
-        }
-      </div>
-      <!-- 週視圖（手機）：每天一行摘要，點了看那天 -->
-      <div class="wide:hidden">
-        @for (d of week(); track d.date; let i = $index) {
-          @let today = isTodayDate(weekDays()[i]);
-          <button
-            type="button"
-            class="grid min-h-16 w-full cursor-pointer grid-cols-[minmax(0,1fr)_16px] items-center gap-x-2 gap-y-0.5 border-0 border-b border-surface-border bg-transparent px-0 py-3 text-left text-zinc-900"
-            (click)="setDay(weekDays()[i])"
-          >
-            <span class="text-lg" [class.font-bold]="today"
-              ><b>週{{ weekdayLabel(d.date) }}</b> {{ weekDays()[i] | date: 'M/d'
-              }}{{ today ? ' · 今天' : '' }}</span
-            >
-            <i
-              class="pi pi-chevron-right col-start-2 row-span-2 row-start-1 text-sm"
-              aria-hidden="true"
-            ></i>
-            <span class="text-md text-zinc-600 tabular-nums">{{ weekRowSummary(d) }}</span>
-          </button>
-        }
-      </div>
     } @else if (layout(); as l) {
       <!-- A6 `.pkl`：有課就印。日名後面除了「今天」都有一個空格。
            整天都停課不畫（#2651：色面已經講了，原本「整天停課」是同一件事的第四次） -->

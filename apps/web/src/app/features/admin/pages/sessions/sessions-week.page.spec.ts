@@ -146,6 +146,13 @@ describe('SessionsWeekPage（週總覽，12-05）', () => {
     ]);
     expect(text(el.querySelector('section[aria-label="週一 4/13"] header'))).toContain('沒有排課');
     expect(text(el.querySelector('section[aria-label="週三 4/15"] header'))).toContain('今天');
+    // A6 `.wc__h`：欄頭黏在捲動區頂，課從後面捲過，底色要不透明（今天那欄 zinc-50）
+    for (const h of Array.from(
+      el.querySelectorAll<HTMLElement>('section[aria-label^="週"] > header'),
+    )) {
+      expect(h.classList.contains('sticky') && h.classList.contains('top-0')).toBe(true);
+      expect(h.classList.contains('bg-white') || h.classList.contains('bg-zinc-50')).toBe(true);
+    }
   });
 
   it('?from= 任一天：看那天所在的那週', async () => {

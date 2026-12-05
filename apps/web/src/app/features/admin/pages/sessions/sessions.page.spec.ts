@@ -7,7 +7,7 @@ import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.direc
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { Location } from '@angular/common';
 import { vi } from 'vitest';
-import { format, parseISO } from 'date-fns';
+import { addDays, format, parseISO } from 'date-fns';
 import { AttendanceService, type AttendanceSessionListResponse } from '@core/attendance.service';
 import { ClassesService } from '@core/classes.service';
 import { CoursesService } from '@core/courses.service';
@@ -378,60 +378,48 @@ describe('SessionsPage', () => {
     );
   });
 
-  it('週視圖：查週一到週日；上下週留在週視圖；點一天切回那天的日視圖', () => {
-    const c = component as unknown as {
-      setDay: (d: Date) => void;
-      setView: (v: 'day' | 'week') => void;
-      shiftWeek: (n: number) => void;
-      mode: () => string;
-    };
-    c.setDay(new Date(2026, 9, 7)); // 週三
-    c.setView('week');
-    expect(c.mode()).toBe('week');
-    expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ from: '2026-10-05', to: '2026-10-11' }),
-    );
-    c.shiftWeek(1);
-    expect(c.mode()).toBe('week');
-    expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ from: '2026-10-12', to: '2026-10-18' }),
-    );
-    // 週視圖點的那天剛好就是 day()：仍要切回日視圖並重查
-    c.setDay(new Date(2026, 9, 14));
+  // 12-05 擁有者：週總覽獨立成頁，課表永遠單日；舊網址帶 mode=week 也照單日
+  it('沒有日／週切換：?mode=week 進來仍是單日、查那一天；工具列有「這週總覽 →」帶著篩選', async () => {
+    routeQueryParams = { mode: 'week', day: '2026-10-07', courses: 'co1' };
+    fixture = TestBed.createComponent(SessionsPage);
+    fixture.componentRef.setInput('page', { label: 'Test' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const c = fixture.componentInstance as unknown as { mode: () => string };
     expect(c.mode()).toBe('day');
     expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ from: '2026-10-14', to: '2026-10-14' }),
+      expect.objectContaining({ from: '2026-10-07', to: '2026-10-07', courseIds: ['co1'] }),
+    );
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[aria-label="檢視"]')).toBeNull();
+    expect(el.textContent).not.toMatch(/(^|\s)週(\s|$)/);
+    const link = el.querySelector<HTMLAnchorElement>('[data-testid="week-page-link"]')!;
+    expect(link.textContent!.trim()).toBe('這週總覽');
+    expect(link.classList.contains('max-wide:hidden')).toBe(true);
+    const href = new URL(link.href);
+    expect(href.pathname).toBe('/admin/sessions/week');
+    expect(href.searchParams.get('from')).toBe('2026-10-05');
+    expect(href.searchParams.get('courses')).toBe('co1');
+  });
+
+  it('週總覽篩選選了日期區間（?dateFrom&dateTo）：進篩選結果、查那段日期', async () => {
+    routeQueryParams = { dateFrom: '2026-12-01', dateTo: '2026-12-31', teachers: 't1' };
+    fixture = TestBed.createComponent(SessionsPage);
+    fixture.componentRef.setInput('page', { label: 'Test' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect((fixture.componentInstance as unknown as { mode: () => string }).mode()).toBe('results');
+    expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ from: '2026-12-01', to: '2026-12-31', teacherIds: ['t1'] }),
     );
   });
 
-  // A6 `.wc__h { position: sticky; top: 56px }`：稿的 56 是它自己在捲動區裡的頂欄；app 頂欄在捲動區外，
-  // 貼著捲動區頂（top 0）才落在同一處。黏住時底下的課會從它後面捲過，底色要不透明（今天那欄 zinc-50）
-  it('週視圖每天的欄頭黏在捲動區頂、底色不透明', async () => {
+  // #1641 項 3：換週／換日資料套上時依方向淡入；從篩選結果切回單日是模式切換，不給方向
+  it('換週／換日給方向；從篩選結果點一天（切回單日）不給', () => {
     const c = component as unknown as {
       setDay: (d: Date) => void;
-      setView: (v: 'day' | 'week') => void;
-    };
-    c.setDay(new Date(2026, 9, 7));
-    c.setView('week');
-    await fixture.whenStable();
-    const heads = [
-      ...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(
-        'section[aria-label^="週"] > header',
-      ),
-    ];
-    expect(heads.length).toBeGreaterThan(0);
-    for (const h of heads) {
-      expect(h.classList.contains('sticky')).toBe(true);
-      expect(h.classList.contains('top-0')).toBe(true);
-      expect(h.classList.contains('bg-white') || h.classList.contains('bg-zinc-50')).toBe(true);
-    }
-  });
-
-  // #1641 項 3：換週／換日資料套上時依方向淡入；從週切到日是模式切換，不給方向
-  it('換週／換日給方向；週視圖點一天（切回日視圖）不給', () => {
-    const c = component as unknown as {
-      setDay: (d: Date) => void;
-      setView: (v: 'day' | 'week') => void;
+      mode: { set: (v: 'day' | 'results') => void };
       shiftWeek: (n: number) => void;
       contentMotion: () => { dir: string } | null;
     };
@@ -440,7 +428,7 @@ describe('SessionsPage', () => {
     expect(c.contentMotion()?.dir).toBe('forward');
     c.setDay(new Date(2026, 9, 13));
     expect(c.contentMotion()?.dir).toBe('back');
-    c.setView('week');
+    c.mode.set('results');
     const before = c.contentMotion();
     c.setDay(new Date(2026, 9, 16));
     expect(c.contentMotion()).toBe(before);
@@ -450,7 +438,7 @@ describe('SessionsPage', () => {
     type D = {
       day: () => Date;
       pendingDay: () => Date;
-      step: (n: 1 | -1) => void;
+      setDay: (d: Date) => void;
       sessions: () => unknown[];
     };
     const d = () => component as unknown as D;
@@ -463,7 +451,7 @@ describe('SessionsPage', () => {
       const before = d().day().getDate();
       const gate = new Subject<ReturnType<typeof makeListResponse>>();
       sessionsServiceMock.list.mockReturnValueOnce(gate as never);
-      d().step(1);
+      d().setDay(addDays(d().pendingDay(), 1));
       expect(d().day().getDate()).toBe(before);
       expect(ymd(d().pendingDay())).toBe(before + 1);
       gate.next(makeListResponse());
@@ -477,8 +465,8 @@ describe('SessionsPage', () => {
       const g1 = new Subject<ReturnType<typeof makeListResponse>>();
       const g2 = new Subject<ReturnType<typeof makeListResponse>>();
       sessionsServiceMock.list.mockReturnValueOnce(g1 as never).mockReturnValueOnce(g2 as never);
-      d().step(1);
-      d().step(1);
+      d().setDay(addDays(d().pendingDay(), 1));
+      d().setDay(addDays(d().pendingDay(), 1));
       g1.next(makeListResponse()); // 舊的晚到：不能蓋掉新的
       expect(d().day().getDate()).toBe(before);
       g2.next(makeListResponse());
@@ -490,7 +478,7 @@ describe('SessionsPage', () => {
       await fixture.whenStable();
       const before = d().day().getDate();
       sessionsServiceMock.list.mockReturnValueOnce(throwError(() => new Error('x')) as never);
-      d().step(1);
+      d().setDay(addDays(d().pendingDay(), 1));
       expect(d().day().getDate()).toBe(before);
       expect(d().pendingDay().getDate()).toBe(before);
     });
@@ -517,7 +505,7 @@ describe('SessionsPage', () => {
     type C = {
       picking: () => boolean;
       sheetOpen: () => boolean;
-      mode: { set: (v: 'day' | 'week' | 'results') => void };
+      mode: { set: (v: 'day' | 'results') => void };
       selectedIds: () => Set<string>;
       sessions: { set: (v: Session[]) => void };
       totalSessions: { set: (v: number) => void };
@@ -528,7 +516,7 @@ describe('SessionsPage', () => {
       onLongPress: (id: string) => void;
       onBatchSheetClosed: () => void;
       cancelBatch: () => void;
-      step: (dir: 1 | -1) => void;
+      shiftWeek: (n: number) => void;
       dialogService: { open: (...args: unknown[]) => unknown };
       messageService: { add: (...args: unknown[]) => void };
     };
@@ -582,22 +570,6 @@ describe('SessionsPage', () => {
       expect(barButtons().map((b) => b.textContent!.trim())).toEqual(['取消', '要做什麼']);
     });
 
-    it('週檢視：預設不勾，底部列有「全勾」；按了全勾就全部勾起、那顆不能再按', async () => {
-      c().mode.set('week');
-      c().sessions.set(three());
-      await flush();
-      c().startBatch();
-      await flush();
-      expect(c().selectedIds().size).toBe(0);
-      expect(barButtons().map((b) => b.textContent!.trim())).toEqual(['取消', '全勾', '要做什麼']);
-      expect(barButton('要做什麼')!.disabled).toBe(true);
-      barButton('全勾')!.click();
-      await flush();
-      expect([...c().selectedIds()].sort()).toEqual(['a', 'b', 'c']);
-      expect(barButton('全勾')!.disabled).toBe(true);
-      expect(barButton('要做什麼')!.disabled).toBe(false);
-    });
-
     it('篩選結果：預設不勾、有全勾；底部列寫「篩選中 M 堂」，清單沒列完時請他縮短日期', async () => {
       c().mode.set('results');
       c().sessions.set(three());
@@ -615,7 +587,7 @@ describe('SessionsPage', () => {
     });
 
     it('批次中按工具列那顆：已勾 0 堂不開「要做什麼」，勾了才開', async () => {
-      c().mode.set('week');
+      c().mode.set('results');
       c().sessions.set(three());
       await flush();
       const btn = el().querySelector<HTMLButtonElement>('[data-testid="toolbar-batch"]')!;
@@ -751,7 +723,7 @@ describe('SessionsPage', () => {
       await flush();
       c().startBatch();
       expect(c().selectedIds().size).toBe(3);
-      c().step(1);
+      c().shiftWeek(1);
       await flush();
       expect(c().picking()).toBe(false);
       expect(c().selectedIds().size).toBe(0);
@@ -771,7 +743,7 @@ describe('SessionsPage', () => {
 
   describe('自動重讀（12-05：30 秒安靜重讀目前範圍）', () => {
     type C = {
-      mode: { set: (m: 'day' | 'week' | 'results') => void };
+      mode: { set: (m: 'day' | 'results') => void };
       listDateRange: { set: (r: Date[]) => void };
       setDay: (d: Date) => void;
       startBatch: () => void;
@@ -799,16 +771,6 @@ describe('SessionsPage', () => {
         expect.objectContaining({ from: '2026-10-06', to: '2026-10-06' }),
       );
       expect(c().loading()).toBe(false);
-    });
-
-    it('週檢視：重讀那一週', () => {
-      c().setDay(new Date(2026, 9, 7));
-      (component as unknown as { setView: (v: 'week') => void }).setView('week');
-      sessionsServiceMock.list.mockClear();
-      autoTick();
-      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ from: '2026-10-05', to: '2026-10-11' }),
-      );
     });
 
     it('篩選結果：重讀目前的日期範圍', () => {
@@ -1189,17 +1151,15 @@ describe('SessionsPage', () => {
     );
   });
 
-  // 12-05 擁有者：篩選對話框最上面的日期區間 —— 選了看跨日的篩選結果，清掉回原本的日／週
-  it('篩選選了日期區間：進篩選結果、查那段日期；再開篩選帶著區間，清掉就回週檢視', async () => {
+  // 12-05 擁有者：篩選對話框最上面的日期區間 —— 選了看跨日的篩選結果，清掉回單日
+  it('篩選選了日期區間：進篩選結果、查那段日期；再開篩選帶著區間，清掉就回單日', async () => {
     const c = component as unknown as {
-      mode: (() => string) & { set: (v: 'day' | 'week' | 'results') => void };
-      setView: (v: 'day' | 'week') => void;
+      mode: (() => string) & { set: (v: 'day' | 'results') => void };
       openAdvancedFiltersDialog: () => void;
       dialogService: { open: (...args: unknown[]) => unknown };
     };
     const base = { courseIds: [], classIds: [], teacherIds: [], studentIds: [], statuses: [] };
-    c.setView('week');
-    // 日／週不帶區間
+    // 單日不帶區間
     const open = vi.spyOn(c.dialogService, 'open').mockReturnValueOnce({
       onClose: of({ ...base, from: '2026-12-01', to: '2026-12-31' }),
     });
@@ -1225,7 +1185,7 @@ describe('SessionsPage', () => {
         }),
       }),
     );
-    expect(c.mode()).toBe('week');
+    expect(c.mode()).toBe('day');
   });
 
   it('treats empty status selection as all statuses', () => {
@@ -2167,8 +2127,8 @@ describe('SessionsPage', () => {
       expect(desktop.length).toBe(7);
       for (const b of Array.from(mobile)) expect(b.classList.contains('text-base')).toBe(true);
       for (const b of Array.from(desktop)) expect(b.classList.contains('wide:text-lg')).toBe(true);
-      // 預設日檢視：‹ › 是前一天／後一天（#2651）
-      for (const label of ['前一天', '後一天']) {
+      // ‹ › 桌機手機都是換週（12-05 擁有者）
+      for (const label of ['上一週', '下一週']) {
         const btn = el.querySelector(`button[aria-label="${label}"]`) as HTMLElement;
         expect(btn.classList.contains('size-11'), label).toBe(true);
       }
@@ -2300,7 +2260,7 @@ describe('SessionsPage', () => {
     });
   });
 
-  /** #1314 課表：A6 工具列只畫日／週、日期條、快速選取，其餘收進「⋯」，數字＝待處理堂數 */
+  /** #1314 課表：A6 工具列只畫 ‹ 本週 ›、日期條、篩選與批次處理，其餘收進「⋯」，數字＝待處理堂數 */
   describe('「⋯」選單', () => {
     type C = {
       monthUnassignedCount: { set: (v: number) => void };
@@ -2440,7 +2400,7 @@ describe('SessionsPage', () => {
       expect(todo()).toEqual(['此分校今日未點名 3 堂', '此分校本月未指派 2 堂']);
     });
 
-    it('結果模式（篩選中）不提供「隱藏停課」；日／週才有', () => {
+    it('結果模式（篩選中）不提供「隱藏停課」；單日才有', () => {
       expect(labels()).toContain('隱藏停課');
       (component as unknown as { mode: { set: (v: string) => void } }).mode.set('results');
       expect(labels()).not.toContain('隱藏停課');
@@ -2488,27 +2448,21 @@ describe('SessionsPage', () => {
       expect(c().pendingDay().getTime()).toBe(t);
     });
 
-    it('手機（<wide）：沒有日／週切換；‹ › 換週並停在同一個星期幾；日期條有小字', async () => {
+    it('手機（<wide）：‹ › 換週並停在同一個星期幾；日期條有小字', async () => {
       await fixture.whenStable();
       const k = component as unknown as {
         isWide: { set: (v: boolean) => void };
         stripCaption: (d: Date) => readonly string[];
         stripSessions: { set: (v: unknown[]) => void };
-        arrow: (n: 1 | -1) => void;
-        setView: (v: 'day' | 'week') => void;
-        mode: () => string;
+        shiftWeek: (n: 1 | -1) => void;
       };
       k.isWide.set(false);
       fixture.detectChanges();
       const el = fixture.nativeElement as HTMLElement;
-      expect(el.querySelector('[aria-label="檢視"]')!.classList.contains('max-wide:hidden')).toBe(
-        true,
-      );
+      expect(el.querySelector('[aria-label="檢視"]')).toBeNull();
       expect(el.querySelector('button[aria-label="上一週"]')).not.toBeNull();
-      k.setView('week');
-      expect(k.mode()).toBe('day');
       const t = c().pendingDay().getTime();
-      k.arrow(1);
+      k.shiftWeek(1);
       expect(c().pendingDay().getTime()).toBe(t + 7 * 86400000);
       const day = c().pendingDay();
       const iso = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
@@ -2575,17 +2529,6 @@ describe('SessionsPage', () => {
         expect(c().swipeDx()).toBe(0);
         c().swipeEnd(ev(150));
         expect(c().pendingDay().getTime()).toBe(t + 7 * 86400000);
-      });
-
-      it('視窗變窄（桌機 → 手機）：停在週檢視的退回日檢視', async () => {
-        const { wide, fire } = stubMedia({ wide: true });
-        await fresh();
-        const k = component as unknown as { mode: () => string; setView: (v: 'week') => void };
-        k.setView('week');
-        expect(k.mode()).toBe('week');
-        wide.matches = false;
-        for (const f of fire) f();
-        expect(k.mode()).toBe('day');
       });
     });
 
@@ -2673,35 +2616,6 @@ describe('SessionsPage', () => {
       fixture.detectChanges();
     };
 
-    it('日／週：選中＝近黑底白字，另一顆透明＋zinc-700；切換後兩邊對調', () => {
-      setMode('day');
-      expect(viewBtn('日').classList.contains('bg-zinc-900')).toBe(true);
-      expect(viewBtn('日').classList.contains('text-white')).toBe(true);
-      expect(viewBtn('週').classList.contains('bg-transparent')).toBe(true);
-      expect(viewBtn('週').classList.contains('text-zinc-700')).toBe(true);
-      expect(viewBtn('週').classList.contains('bg-zinc-900')).toBe(false);
-
-      setMode('week');
-      expect(viewBtn('週').classList.contains('bg-zinc-900')).toBe(true);
-      expect(viewBtn('日').classList.contains('bg-zinc-900')).toBe(false);
-      expect(viewBtn('日').classList.contains('text-zinc-700')).toBe(true);
-    });
-
-    it('日／週：外框是白底的一整塊（A6 .vsw 量到 #fff、padding 2px、圓角 6px），未選那顆透明在白底上', () => {
-      const group = el().querySelector('[aria-label="檢視"]')!;
-      expect(group.classList.contains('bg-white')).toBe(true);
-      expect(group.classList.contains('bg-zinc-100')).toBe(false);
-      expect(group.classList.contains('p-0.5')).toBe(true);
-      expect(group.classList.contains('rounded-md')).toBe(true);
-    });
-
-    it('日／週：手機 44、桌機 32 高（A27 只管基底），字級 text-lg', () => {
-      const b = viewBtn('日');
-      expect(b.classList.contains('h-11')).toBe(true);
-      expect(b.classList.contains('wide:h-8')).toBe(true);
-      expect(b.classList.contains('text-lg')).toBe(true);
-    });
-
     it('日期條：選中的那天日期 zinc-900、週X zinc-700；其餘日期 zinc-700、週X zinc-500；今天是 <i>', () => {
       setMode('day');
       const tabs = Array.from(el().querySelectorAll('[data-part="dtabs"] button'));
@@ -2777,38 +2691,26 @@ describe('SessionsPage', () => {
       expect(el().textContent).not.toContain('一次勾');
     });
 
-    it('#2651 ‹ › 跟著檢視走：日檢視 › 加一天、週檢視 › 加七天（aria-label 跟著換）', () => {
-      const c = component as unknown as {
-        day: () => Date;
-        setView: (v: 'day' | 'week') => void;
-      };
-      const iso = () => {
-        const d = c.day();
-        return `${d.getMonth() + 1}/${d.getDate()}`;
-      };
+    it('‹ › 桌機也換週、停在同一個星期幾（12-05 擁有者：拿掉日／週後不再是前一天／後一天）', () => {
+      const c = component as unknown as { day: () => Date };
+      const md = () => `${c.day().getMonth() + 1}/${c.day().getDate()}`;
       const click = (label: string) => {
         (el().querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement).click();
         fixture.detectChanges();
       };
-      expect(iso()).toBe('4/15');
-      click('後一天');
-      expect(iso()).toBe('4/16');
-      click('前一天');
-      expect(iso()).toBe('4/15');
-      c.setView('week');
-      fixture.detectChanges();
       expect(el().querySelector('button[aria-label="後一天"]')).toBeNull();
+      expect(md()).toBe('4/15');
       click('下一週');
-      expect(iso()).toBe('4/22');
+      expect(md()).toBe('4/22');
       click('上一週');
-      expect(iso()).toBe('4/15');
+      expect(md()).toBe('4/15');
     });
 
     it('工具列上方沒有框線（#1620 使用者裁定 2）；手機在日期條之後換行、靠右', () => {
       const tools = el().querySelector('.more-menu-trigger')!.parentElement!;
       expect(tools.classList.contains('border-t')).toBe(false);
       expect(tools.classList.contains('max-wide:order-2')).toBe(true);
-      expect(tools.classList.contains('max-wide:ml-auto')).toBe(true);
+      expect(tools.classList.contains('ml-auto')).toBe(true);
       expect(
         el().querySelector('[data-part="dtabs"]')!.classList.contains('max-wide:order-3'),
       ).toBe(true);
@@ -2816,62 +2718,8 @@ describe('SessionsPage', () => {
   });
 
   /** 週欄跟週列都是七欄（12-05 起週日沒課也畫） */
-  describe('週檢視的欄（#1923）', () => {
-    type C = {
-      setView: (v: 'day' | 'week') => void;
-      weekLabel: () => string;
-      headline: () => string;
-      picking: { set: (v: boolean) => void };
-      mode: { set: (v: string) => void };
-    };
-    const c = () => component as unknown as C;
-    const el = () => fixture.nativeElement as HTMLElement;
-    const cols = () => Array.from(el().querySelectorAll('section[aria-label^="週"]'));
-    const grid = () => cols()[0]!.parentElement!;
-    const mon = makeSession({ id: 'mon', sessionDate: '2026-04-13', startTime: '17:00' });
-    const sun = makeSession({ id: 'sun', sessionDate: '2026-04-19', startTime: '10:00' });
 
-    async function openWeek(sessions: Session[]) {
-      sessionsServiceMock.list.mockReturnValue(of(makeListResponse(sessions)));
-      c().setView('week');
-      fixture.detectChanges();
-      await fixture.whenStable();
-      fixture.detectChanges();
-    }
-
-    it('週日沒課：照樣七欄、週區間字到週日（12-05 擁有者：六格像壞掉）', async () => {
-      await openWeek([mon]);
-      expect(cols()).toHaveLength(7);
-      expect(grid().classList.contains('grid-cols-7')).toBe(true);
-      expect(c().weekLabel()).toBe('4/13 – 4/19');
-    });
-
-    it('週日有課：七欄，色面堂數算進週日那堂', async () => {
-      await openWeek([mon, sun]);
-      expect(cols()).toHaveLength(7);
-      expect(c().headline()).toContain('2 堂課');
-    });
-
-    it('批次模式：週檢視與篩選結果（依日期分章）的列都有勾選框，手機也出現', async () => {
-      await openWeek([mon]);
-      c().picking.set(true);
-      fixture.detectChanges();
-      const pickCells = () =>
-        Array.from(el().querySelectorAll('app-schedule-list input[type="checkbox"]')).map((i) =>
-          i.closest('label')!,
-        );
-      expect(pickCells().length).toBeGreaterThan(0);
-      expect(pickCells().every((l) => l.classList.contains('grid'))).toBe(true);
-      expect(pickCells().some((l) => l.classList.contains('hidden'))).toBe(false);
-
-      c().mode.set('results');
-      fixture.detectChanges();
-      expect(pickCells().length).toBeGreaterThan(0);
-      expect(pickCells().every((l) => l.classList.contains('grid'))).toBe(true);
-    });
-  });
-
-  /** #1620 使用者裁定 1：週列照 A6 `.dtabs`（週一～週六、和日／週同一列），保留 ‹ › 換週 */
+  /** #1620 使用者裁定 1：週列照 A6 `.dtabs`（12-05 起永遠七格），保留 ‹ › 換週 */
   describe('週列（#1620）', () => {
     const el = () => fixture.nativeElement as HTMLElement;
     const tabs = () => Array.from(el().querySelectorAll('[data-part="dtabs"] button'));
@@ -2918,7 +2766,7 @@ describe('SessionsPage', () => {
         Array.from(group().querySelectorAll('button')).map(
           (b) => b.getAttribute('aria-label') ?? b.textContent?.trim(),
         );
-      expect(labels()).toEqual(['前一天', '本週', '後一天']);
+      expect(labels()).toEqual(['上一週', '本週', '下一週']);
       (component as unknown as { shiftWeek: (n: number) => void }).shiftWeek(-2);
       fixture.detectChanges();
       thisWeekBtn()!.click();
@@ -2941,14 +2789,14 @@ describe('SessionsPage', () => {
       expect(c.contentMotion()).toBeNull();
     });
 
-    it('沒有「回到今天」、沒有日曆跳日；‹ › 還在（日檢視是前一天／後一天，#2651）', () => {
+    it('沒有「回到今天」、沒有日曆跳日；‹ › 還在（換週）', () => {
       (component as unknown as { shiftWeek: (n: number) => void }).shiftWeek(1);
       fixture.detectChanges();
       expect(el().textContent).not.toContain('回到今天');
       expect(el().querySelector('input[type="date"]')).toBeNull();
       expect(el().querySelector('[title="跳到某天"], [aria-label="跳到某天"]')).toBeNull();
-      expect(el().querySelector('button[aria-label="前一天"]')).not.toBeNull();
-      expect(el().querySelector('button[aria-label="後一天"]')).not.toBeNull();
+      expect(el().querySelector('button[aria-label="上一週"]')).not.toBeNull();
+      expect(el().querySelector('button[aria-label="下一週"]')).not.toBeNull();
     });
 
     it('點一天：捲到工具列（A6 schedule.js:867）', () => {
@@ -3128,7 +2976,7 @@ describe('SessionsPage', () => {
     });
 
     const h1 = () => (fixture.nativeElement as HTMLElement).querySelector('h1') as HTMLElement;
-    it('日／週：逗號後換行（一個 <br>）；文字內容連起來仍是原句', async () => {
+    it('單日：逗號後換行（一個 <br>）；文字內容連起來仍是原句', async () => {
       sessionsServiceMock.list.mockReturnValue(
         of(
           makeListResponse([
