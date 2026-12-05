@@ -861,7 +861,10 @@ app.openapi(listRoute, async (c) => {
   if (filteredStaffIdsByCampus && campusScope === null) {
     const [{ data: allStaff }, { data: assigned }] = await Promise.all([
       supabase.from('staff').select('id').eq('org_id', orgId),
-      supabase.from('staff_campuses').select('staff_id, campuses!inner(id)'),
+      supabase
+        .from('staff_campuses')
+        .select('staff_id, campuses!inner(id), staff!inner(org_id)')
+        .eq('staff.org_id', orgId),
     ]);
     const hasCampus = new Set(
       ((assigned ?? []) as Array<{ staff_id: string }>).map((r) => r.staff_id),

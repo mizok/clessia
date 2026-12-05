@@ -378,6 +378,21 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
         [org, ctx.userId],
       );
       ctx.orgId = org;
+      // 一間**沒有任何 staff_campuses** 的分校：SQL 的 emptyByFilter 不能短路成空（審核席突變），兩條路都要列出擁有者
+      const [empty] = await q<{ id: string }>(
+        "insert into campuses (org_id, name) values ($1, '契約：沒人服務的分校') returning id",
+        [org],
+      );
+      for (const usePool of [true, false]) {
+        ctx.campusScope = null;
+        const r = await hit(`/api/staff?pageSize=0&campusId=${empty!.id}`, usePool);
+        expect(r.status).toBe(200);
+        expect(r.body.data.map((s) => s.id)).toEqual([owner!.id]);
+        ctx.campusScope = [empty!.id];
+        expect(
+          (await hit(`/api/staff?pageSize=0&campusId=${empty!.id}`, usePool)).body.data,
+        ).toEqual([]);
+      }
       const url = `/api/staff?pageSize=0&campusId=${campuses[0]}`;
       for (const usePool of [true, false]) {
         ctx.campusScope = null;
@@ -393,6 +408,7 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
       ctx.campusScope = null;
       ctx.orgId = demoOrg;
       if (org) {
+        await q('delete from campuses where org_id = $1', [org]);
         await q('delete from staff where org_id = $1', [org]);
         await q('delete from organizations where id = $1', [org]);
       }
