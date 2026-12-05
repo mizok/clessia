@@ -450,6 +450,14 @@ describe('CoreGate（核心請求等齊才一起畫）', () => {
     expect(log).toHaveLength(5);
   });
 
+  it('destroy 要清計時器：離開頁後 400ms 不得再 flush', () => {
+    const { g, log } = make();
+    g.deliver('a', () => log.push('a'));
+    g.destroy();
+    vi.advanceTimersByTime(1000);
+    expect(log).toEqual([]);
+  });
+
   it('開了之後安靜重讀直接交；換分校重新關起來', () => {
     const { g, log } = make();
     g.deliver('a', () => log.push('a1'));
