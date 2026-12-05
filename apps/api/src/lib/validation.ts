@@ -38,6 +38,28 @@ export const QueryBooleanSchema = z
   .openapi({ type: 'boolean' });
 
 /**
+ * query string 的 id 清單：逗號分隔（同 `sessions` 的 `campusIds`）。每個都要是 uuid，不然 400 ——
+ * 壞值進 SQL 的 `::uuid[]` 會是 500。用法：`campusIds: UuidListQuerySchema.optional()`
+ */
+export const UuidListQuerySchema = z
+  .string()
+  .transform((v) => v.split(',').filter(Boolean))
+  .pipe(z.array(DbUuidSchema))
+  .openapi({ type: 'string', description: '逗號分隔的 id' });
+
+/** 人的頁面分校 chip 的人數（`lib/campus-scope.ts` 的 `CampusCounts`） */
+export const CampusCountsSchema = z
+  .object({
+    total: z.number().int(),
+    unassigned: z.number().int().nullable(),
+    byCampus: z.record(z.string(), z.number().int()),
+  })
+  .openapi({
+    description:
+      '分校 chip 的人數：範圍內、不含封存、不受搜尋與其他篩選影響。unassigned＝沒有任何分校（受限者為 null，沒有那顆 chip）；byCampus 只有範圍內的分校，跨校的人兩邊各算',
+  });
+
+/**
  * 對外暱稱（#1665 Q6）：頭尾空白去掉；空字串＝清掉（存 null）。長度同 DB 的 `staff_nickname_len`（1–20）。
  * 人員管理（管理員改別人）與帳號設定（本人改自己）共用這一條，不另設審核。
  */

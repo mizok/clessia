@@ -19,12 +19,11 @@ import type { Queryable } from './identity-sql';
 
 export interface StaffListParams {
   readonly orgId: string;
-  /** `campusFilterIds(scope, query.campusId)` */
+  /** `campusSelection(scope, query.campusIds, query.includeUnassigned).campusIds` */
   readonly campusIds: readonly string[] | null;
   /**
-   * 分校視角下連「沒有任何服務分校」的人一起列（擁有者帳號是 bootstrap-org 建的、`staff_campuses` 沒列）。
-   * **只給不受分校限制的人**（`campusScope === null`）：受限管理員看到的範圍規則不動，
-   * 而這些人對他本來就是 `staffOutOfScope`（單筆讀 403），列出來只會是點不進去的列。
+   * 「未指派」chip：連「沒有任何服務分校」的人一起列（擁有者帳號是 bootstrap-org 建的、`staff_campuses` 沒列）。
+   * 判準在 `campusSelection`（只給不受分校限制的人）；這裡只照做。
    */
   readonly includeUnassigned: boolean;
   /** 沒有就 null（空字串也算沒有，同 builder 的 `if (query.search)`） */
@@ -60,6 +59,8 @@ export interface StaffListSqlResult {
   /** 摘要用（不套 status）。`emailVerified` 給「還沒登入過」計數（ST6）；查不到 ba_user 是 null */
   readonly summaryRows: Array<{ user_id: string; status: string; emailVerified: boolean | null }>;
   readonly summaryRoleRows: Array<{ user_id: string; role: string; permissions: unknown }>;
+  /** 分校 chip 人數的原料：本機構、不含封存的每一位與他的分校（不套任何篩選；範圍由 `campusChipCounts` 套） */
+  readonly chipRows: Array<{ id: string; campusIds: string[] }>;
 }
 
 /**
@@ -149,6 +150,13 @@ select json_build_object(
     select json_agg(json_build_object('user_id', ur.user_id, 'role', ur.role, 'permissions', ur.permissions)
       order by ur.user_id, ur.role)
     from public.user_roles ur where ur.user_id in (select user_id from base)
+  ), '[]'::json),
+  'chipRows', coalesce((
+    select json_agg(json_build_object('id', s.id, 'campusIds', coalesce((
+      select json_agg(sc.campus_id order by sc.campus_id)
+      from public.staff_campuses sc join public.campuses cp on cp.id = sc.campus_id
+      where sc.staff_id = s.id), '[]'::json)) order by s.id)
+    from public.staff s where s.org_id = $1::uuid and s.status <> 'archived'
   ), '[]'::json)
 ) as result
 `;
@@ -188,7 +196,8 @@ export async function loadStaffListViaSql(
       isArrayOf(r['roleRows'], 'user_id') &&
       isArrayOf(r['baUserRows'], 'id') &&
       isArrayOf(r['summaryRows'], 'user_id') &&
-      isArrayOf(r['summaryRoleRows'], 'user_id');
+      isArrayOf(r['summaryRoleRows'], 'user_id') &&
+      isArrayOf(r['chipRows'], 'id');
     // **失敗不退回 builder**（#2230 ③，計畫席裁定 c）：builder 那條在多分校＋角色篩選時 414、
     // 關聯查詢吞錯（分校／科目／角色欄空白）。同 workbench #2227「沒有池就回 500，不退回」
     if (!ok) throw new Error('[staff-sql] /api/staff 結果形狀不對');

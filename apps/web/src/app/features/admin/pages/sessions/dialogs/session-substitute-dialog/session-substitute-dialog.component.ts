@@ -93,7 +93,7 @@ export class SessionSubstituteDialogComponent implements OnInit {
     const weekEnd = endOfWeek(weekStart, { weekStartsOn: 1 });
 
     forkJoin({
-      teachersRes: this.staffService.list({ role: 'teacher', campusId: s.campusId }),
+      teachersRes: this.staffService.list({ role: 'teacher', campusIds: [s.campusId] }),
       courseRes: this.coursesService.get(s.courseId),
       weekSessions: this.sessionsService.list({
         from: format(weekStart, 'yyyy-MM-dd'),

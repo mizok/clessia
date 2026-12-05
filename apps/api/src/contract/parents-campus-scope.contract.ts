@@ -10,8 +10,9 @@ import { createServiceClientFromEnv } from '../lib/supabase';
  * 範圍條件在 embed 裡（`parent_student_relations!inner(students!inner(enrollments!inner(classes!inner(campus_id))))`），
  * 替身不解析 embed 的過濾，量不到。
  *
- * 自建一個 org：兩個分校各一個班；學生 a 只在 C1、b 只在 C2、ab 兩邊都有；家長 pa→a、pb→b、pab→ab。
- * 守：頂欄指名分校會縮到那一間；受限的指名別校 403（撐不大範圍）；摘要的各狀態人數跟列表同一個範圍；
+ * 自建一個 org：兩個分校各一個班；學生 a 只在 C1、b 只在 C2、ab 兩邊都有、n 一筆報名都沒有；
+ * 家長 pa→a、pb→b、pab→ab、pn→n。
+ * 守：分校 chip（12-05，多值 campusIds＋includeUnassigned）會縮到勾的那幾間；受限的指名別校 403（撐不大範圍）；摘要的各狀態人數跟列表同一個範圍；
  * 範圍內家長幾百位時不會因為 id 塞進 URL 而 414（原本的 `.in('id', 家長 ids)`）。測完整個 org 刪掉。
  */
 
@@ -65,7 +66,7 @@ run('家長列表的分校範圍與 campusId（K4）', () => {
   const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
   const q = async <T>(text: string, values: unknown[] = []) =>
     (await pool!.query(text, values)).rows as T[];
-  const fx = { c1: '', c2: '', k1: '', pa: '', pb: '', pab: '' };
+  const fx = { c1: '', c2: '', k1: '', pa: '', pb: '', pab: '', pn: '' };
   /**
    * parents 的 (user_id, org_id) 唯一：每位測試家長借一位 seed 既有使用者（c2 不寫 ba_*）。
    * **只借 seed 的固定帳號（`@demo.clessia.app`）**：借全庫的話，並行時會借到別支契約建了又刪的暫時帳號，
@@ -79,7 +80,7 @@ run('家長列表的分校範圍與 campusId（K4）', () => {
         "select id from ba_user where email like '%@demo.clessia.app' order by id",
       )
     ).map((u) => u.id);
-    expect(users.length).toBeGreaterThanOrEqual(124); // 呼叫者 1＋三戶 3＋大量家長 120
+    expect(users.length).toBeGreaterThanOrEqual(125); // 呼叫者 1＋四戶 4＋大量家長 120
     ctx.userId = users.shift()!;
     ctx.orgId = (
       await q<{ id: string }>(
@@ -133,6 +134,7 @@ run('家長列表的分校範圍與 campusId（K4）', () => {
     fx.pa = await family('只在一校', [klass['c1']!]);
     fx.pb = await family('只在二校', [klass['c2']!]);
     fx.pab = await family('兩校都有', [klass['c1']!, klass['c2']!]);
+    fx.pn = await family('孩子沒報名', []);
     app = (await import('../index')).default as never;
   }, 120_000);
 
@@ -157,7 +159,11 @@ run('家長列表的分校範圍與 campusId（K4）', () => {
   type Scope = 'all' | 'c1' | 'none';
   type List = {
     data: Array<{ id: string }>;
-    summary: { total: number; activeCount: number };
+    summary: {
+      total: number;
+      activeCount: number;
+      campusCounts: { total: number; unassigned: number | null; byCampus: Record<string, number> };
+    };
     meta: { total: number };
   };
   const as = async (scope: Scope, path: string) => {
@@ -175,10 +181,10 @@ run('家長列表的分校範圍與 campusId（K4）', () => {
   };
   const ids = (l: List) => new Set(l.data.map((p) => p.id));
 
-  it('沒帶 campusId：不受限看全部、受限 C1 看 C1（含跨校的）、空範圍什麼都沒有', async () => {
+  it('沒勾 chip：不受限看全部（含孩子沒報名的）、受限 C1 看 C1（含跨校的）、空範圍什麼都沒有', async () => {
     const all = await get('all', '/api/parents?pageSize=100');
-    expect(ids(all)).toEqual(new Set([fx.pa, fx.pb, fx.pab]));
-    expect(all.summary.total).toBe(3);
+    expect(ids(all)).toEqual(new Set([fx.pa, fx.pb, fx.pab, fx.pn]));
+    expect(all.summary.total).toBe(4);
 
     const c1 = await get('c1', '/api/parents?pageSize=100');
     expect(ids(c1)).toEqual(new Set([fx.pa, fx.pab]));
@@ -190,7 +196,7 @@ run('家長列表的分校範圍與 campusId（K4）', () => {
     expect(none.summary.total).toBe(0);
   });
 
-  // 一個分校都沒被指派：`campusFilterIds` 回 []，條件是 `.in(PARENT_SCOPE_FILTER, [])` → `in.()`。
+  // 一個分校都沒被指派：`campusSelection` 回 []，條件是 `.in(PARENT_SCOPE_FILTER, [])` → `in.()`。
   // 本機 PostgREST 實測（11-02）：embed 路徑上的 `in.()` 是 200、零筆（不加條件時 28 筆），不是 400、也不是不篩
   it('一個分校都沒被指派（scope=[]）：列表空、摘要各狀態 0、200 不是 400', async () => {
     const res = await as('none', '/api/parents?pageSize=100');
@@ -201,24 +207,76 @@ run('家長列表的分校範圍與 campusId（K4）', () => {
     expect(body.summary).toMatchObject({ total: 0, activeCount: 0 });
   });
 
-  it('不受限的管理員指名 C2：列表與摘要都只剩 C2 的家長', async () => {
-    const c2 = await get('all', `/api/parents?pageSize=100&campusId=${fx.c2}`);
+  it('不受限的管理員勾 C2：列表與摘要都只剩 C2 的家長', async () => {
+    const c2 = await get('all', `/api/parents?pageSize=100&campusIds=${fx.c2}`);
     expect(ids(c2)).toEqual(new Set([fx.pb, fx.pab]));
     expect(c2.meta.total).toBe(2);
     expect(c2.summary.total).toBe(2);
   });
 
   it('受限 C1 指名自己的 C1 跟不帶一樣；指名別校 C2 是 403，撐不大範圍', async () => {
-    const own = await get('c1', `/api/parents?pageSize=100&campusId=${fx.c1}`);
+    const own = await get('c1', `/api/parents?pageSize=100&campusIds=${fx.c1}`);
     expect(ids(own)).toEqual(new Set([fx.pa, fx.pab]));
 
-    expect((await as('c1', `/api/parents?campusId=${fx.c2}`)).status).toBe(403);
+    expect((await as('c1', `/api/parents?campusIds=${fx.c2}`)).status).toBe(403);
+    expect((await as('c1', `/api/parents?campusIds=${fx.c1},${fx.c2}`)).status).toBe(403);
+  });
+
+  it('多選：勾 C1＋C2 是聯集（不含孩子沒報名的）', async () => {
+    const both = await get('all', `/api/parents?pageSize=100&campusIds=${fx.c1},${fx.c2}`);
+    expect(ids(both)).toEqual(new Set([fx.pa, fx.pb, fx.pab]));
+    expect(both.meta.total).toBe(3);
+  });
+
+  it('未指派 chip：只勾＝只有孩子沒報名的；跟 C2 一起勾＝C2 加沒報名的；摘要同一個範圍', async () => {
+    const only = await get('all', '/api/parents?pageSize=100&includeUnassigned=true');
+    expect(ids(only)).toEqual(new Set([fx.pn]));
+    expect(only.summary.total).toBe(1);
+
+    const withC2 = await get(
+      'all',
+      `/api/parents?pageSize=100&campusIds=${fx.c2}&includeUnassigned=true`,
+    );
+    expect(ids(withC2)).toEqual(new Set([fx.pb, fx.pab, fx.pn]));
+    expect(withC2.summary.total).toBe(3);
+
+    // 搜尋的 or 跟這條 or 是 AND
+    const searched = await get(
+      'all',
+      `/api/parents?pageSize=100&includeUnassigned=true&search=${encodeURIComponent('一校')}`,
+    );
+    expect(searched.data).toEqual([]);
+  });
+
+  it('受限 C1 帶未指派：沒有效果（他的範圍裡沒有孩子沒報名的家長）；只帶未指派＝零筆', async () => {
+    const own = await get(
+      'c1',
+      `/api/parents?pageSize=100&campusIds=${fx.c1}&includeUnassigned=true`,
+    );
+    expect(ids(own)).toEqual(new Set([fx.pa, fx.pab]));
+    const only = await get('c1', '/api/parents?pageSize=100&includeUnassigned=true');
+    expect(only.data).toEqual([]);
+  });
+
+  it('chip 人數：不受限有全部、未指派、各校（跨校兩邊算）；受限只有 C1、沒有未指派；不受勾選影響', async () => {
+    const open = await get('all', `/api/parents?pageSize=100&campusIds=${fx.c2}`);
+    expect(open.summary.campusCounts).toEqual({
+      total: 4,
+      unassigned: 1,
+      byCampus: { [fx.c1]: 2, [fx.c2]: 2 },
+    });
+    const limited = await get('c1', '/api/parents?pageSize=100');
+    expect(limited.summary.campusCounts).toEqual({
+      total: 2,
+      unassigned: null,
+      byCampus: { [fx.c1]: 2 },
+    });
   });
 
   it('搜尋與分校一起用：條件是交集', async () => {
     const hit = await get(
       'all',
-      `/api/parents?pageSize=100&campusId=${fx.c2}&search=${encodeURIComponent('一校')}`,
+      `/api/parents?pageSize=100&campusIds=${fx.c2}&search=${encodeURIComponent('一校')}`,
     );
     expect(hit.data).toEqual([]);
   });
@@ -261,7 +319,7 @@ run('家長列表的分校範圍與 campusId（K4）', () => {
       expect(c1.meta.total).toBe(total);
       expect(c1.summary.total).toBe(total);
 
-      const pick = await get('all', `/api/parents?pageSize=20&campusId=${fx.c1}`);
+      const pick = await get('all', `/api/parents?pageSize=20&campusIds=${fx.c1}`);
       expect(pick.meta.total).toBe(total);
     } finally {
       spy.mockRestore();
