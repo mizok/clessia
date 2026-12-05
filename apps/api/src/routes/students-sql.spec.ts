@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { STUDENT_LIST_SQL, type StudentListResult } from '../lib/student-list-sql';
+import { STUDENT_TODAY_SQL } from '../lib/student-today-sql';
 import { TEACHER_ROSTER_SQL } from '../lib/teacher-roster-sql';
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
 import studentsRoute from './students';
@@ -195,6 +196,25 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
     const limited = await params(`/?withToday=false&includeUnassigned=true`, [CA]);
     expect([limited[1], limited[17]]).toEqual([[], false]);
     expect((await params('/?withToday=false', [CA])).slice(17)).toEqual([false, [CA], true]);
+  });
+
+  it('今日到班的點名模式：勾一間看那間（singleCampus）、勾兩間以上看機構預設（null）', async () => {
+    const CB = '00000000-0000-0000-0000-0000000000cb';
+    const singleCampusOf = async (path: string) => {
+      const pool = {
+        query: vi.fn(async (sql: string, _params?: unknown[]) =>
+          sql === STUDENT_TODAY_SQL
+            ? { rows: [{ result: { orgMode: 'per_session', sessions: [], campuses: [] } }] }
+            : { rows: [{ result: SQL_RESULT }] },
+        ),
+      };
+      await list(path, { pool });
+      const call = pool.query.mock.calls.find(([sql]) => sql === STUDENT_TODAY_SQL);
+      return (call![1] as unknown[])[4];
+    };
+    expect(await singleCampusOf(`/?campusIds=${CA}`)).toBe(CA);
+    expect(await singleCampusOf(`/?campusIds=${CA},${CB}`)).toBeNull();
+    expect(await singleCampusOf('/')).toBeNull();
   });
 
   it('篩選與分頁參數', async () => {

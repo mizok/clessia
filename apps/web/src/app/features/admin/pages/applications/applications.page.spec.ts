@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { MessageService, type MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -901,6 +901,23 @@ describe('ApplicationsPage：分校 chip', () => {
     expect(ctx.service.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ campusIds: ['c2'], includeUnassigned: true }),
     );
+  });
+
+  it('連按兩顆 chip：先發的回應晚到，不蓋掉後發的', async () => {
+    const ctx = await go(counts(3, 1, { c1: 2 }), counts(2, 0, { c1: 1, c2: 1 }));
+    const first = new Subject<unknown>();
+    const second = new Subject<unknown>();
+    ctx.service.list.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    ctx.parents.list.mockReturnValue(of({ data: [], campusCounts: counts(0, 0, {}) }));
+    press(ctx, '信義校');
+    press(ctx, '大安校');
+    second.next({ data: [], campusCounts: counts(7, 0, { c1: 4, c2: 3 }) });
+    second.complete();
+    first.next({ data: [app()], campusCounts: counts(1, 0, { c1: 1 }) });
+    first.complete();
+    ctx.fixture.detectChanges();
+    expect(chips(ctx.el)[0]).toEqual({ text: '全部7', pressed: false });
+    expect(ctx.el.textContent).toContain('篩選的分校沒有待處理的申請。');
   });
 
   it('受限只有一間：沒有 chip 列，色面寫「只顯示 X 的申請」', async () => {

@@ -160,6 +160,19 @@ describe('GET /api/public-applications', () => {
       expect(both.campusCounts.total).toBe(3);
     });
 
+    it('帶 kind：chip 人數只數那一種（跟列表同一個母體）', async () => {
+      expect((await body('/?kind=trial')).campusCounts).toEqual({
+        total: 1,
+        unassigned: 0,
+        byCampus: { [CAMPUS_B]: 1 },
+      });
+      expect((await body('/?kind=enrollment')).campusCounts).toEqual({
+        total: 2,
+        unassigned: 1,
+        byCampus: { [CAMPUS_A]: 1 },
+      });
+    });
+
     it('一筆申請兩個目標在兩間：兩邊各算、勾哪間都看得到', async () => {
       const db = createMultiOrgDb({
         public_applications: [
