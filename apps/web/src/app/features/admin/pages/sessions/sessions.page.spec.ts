@@ -565,6 +565,26 @@ describe('SessionsPage', () => {
       expect(barText()).toContain('只列前 500 堂，縮短日期再做');
     });
 
+    it('批次中按工具列那顆：已勾 0 堂不開「要做什麼」，勾了才開', async () => {
+      c().mode.set('week');
+      c().sessions.set(three());
+      await flush();
+      const btn = el().querySelector<HTMLButtonElement>('[data-testid="toolbar-batch"]')!;
+      btn.click();
+      await flush();
+      expect(c().picking()).toBe(true);
+      expect(c().selectedIds().size).toBe(0);
+      btn.click();
+      await flush();
+      expect(btn.textContent!.trim()).toBe('已勾 0 堂');
+      expect(c().sheetOpen()).toBe(false);
+      c().toggleSelect({ id: 'b', shiftKey: false });
+      await flush();
+      btn.click();
+      await flush();
+      expect(c().sheetOpen()).toBe(true);
+    });
+
     it('〔要做什麼〕開面板只選動作；選「停課」→ 開表單，帶勾著的這幾堂', async () => {
       c().sessions.set(three());
       await flush();
