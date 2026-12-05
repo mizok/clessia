@@ -224,6 +224,7 @@
 - [[specs/sitemap/admin/payments]] — /admin/payments 的實際 UI 地圖：帳單清單、催繳三選一篩選、待開帳提示，以及四支對話框（含一支會再疊一層）。
 - [[specs/sitemap/admin/reports]] — /admin/reports 的實際 UI 地圖：一條開帳流向帶、一句現金註腳、一張三選一的分組統計表。沒有任何對話框。
 - [[specs/sitemap/admin/sessions]] — /admin/sessions 的實際 UI 地圖：課堂清單、批次操作、每列的六項動作選單，以及七支對話框。
+- [[specs/sitemap/admin/sessions-week]] — /admin/sessions/week 週總覽（12-05 從課表的日／週切換獨立成頁，桌機限定）：七欄每天一欄、‹ 本週 › 換週、欄頭「看這天 →」進課表；篩選、批次處理、⋯ 與課表共用，篩選靠網址 query 兩頁帶著走。
 - [[specs/sitemap/admin/settings]] — /admin/settings 是一個 tab 殼 —— 它自己不畫內容，只提供四個 tab 與 router-outlet，並把裸網址 redirect 到「分校」。
 - [[specs/sitemap/admin/settings-campuses]] — 系統設定的「分校」tab：分校清單、三個統計數字、每列三項動作，兩支對話框。
 - [[specs/sitemap/admin/settings-general]] — 系統設定的「一般」tab：整頁只有一個設定 —— 出勤紀錄模式（隨堂點名／日到班）。

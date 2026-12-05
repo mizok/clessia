@@ -18,7 +18,7 @@
   </ng-container>
   <a
     openSub
-    class="font-semibold text-band-ink underline decoration-current/50 underline-offset-4 hover:decoration-current"
+    class="inline-flex min-h-11 items-center font-semibold text-band-ink underline decoration-current/50 underline-offset-4 hover:decoration-current"
     data-testid="back-to-schedule"
     [routerLink]="schedulePath"
     [queryParams]="backQuery()"
@@ -159,7 +159,7 @@
                   {{ d.changed ? '異動 ' + d.changed : '沒有異動' }}
                 </div>
                 <a
-                  class="mt-1 inline-flex min-h-6 items-center gap-1 text-sm font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
+                  class="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
                   data-testid="day-link"
                   [routerLink]="schedulePath"
                   [queryParams]="dayQuery(d.day)"
