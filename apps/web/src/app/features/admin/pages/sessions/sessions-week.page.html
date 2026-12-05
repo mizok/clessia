@@ -2,7 +2,7 @@
 
 <!--
   週總覽（12-05 擁有者，`tmp/week-page-proposal.html` 圖 2）：色面寫週區間與摘要＋「← 回課表」→
-  灰工具列（‹ 本週 ›、區間、篩選、批次處理、全部異動 →）→ 異動條 → 七欄每天一欄（原課表桌機週視圖）。
+  灰工具列（‹ 本週 ›、區間、篩選、批次處理；「全部異動」只在異動條上，計畫席 12-05 裁）→ 異動條 → 七欄每天一欄（原課表桌機週視圖）。
   桌機限定：手機開到這裡由元件導回課表。
 -->
 <app-page-open [compact]="true">
@@ -81,14 +81,6 @@
         (click)="startBatch()"
       >
         {{ picking() ? '已勾 ' + selectedIds().size + ' 堂' : '批次處理' }}
-      </button>
-      <button
-        type="button"
-        class="tbar-control inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent px-2 text-base font-semibold whitespace-nowrap text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
-        data-testid="toolbar-all-changes"
-        (click)="openChangesDrawer()"
-      >
-        全部異動 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
       </button>
     </div>
   </div>

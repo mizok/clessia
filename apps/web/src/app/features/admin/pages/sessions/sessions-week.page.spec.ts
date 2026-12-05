@@ -168,6 +168,8 @@ describe('SessionsWeekPage（週總覽，12-05）', () => {
     expect(lastRange()).toBe('2026-04-20..2026-04-26');
     expect(router.url).toContain('from=2026-04-20');
     expect(el.querySelector('[data-testid="week-range"]')!.textContent).toContain('4/20–4/26');
+    // 「全部異動」只留異動條上那顆（計畫席 12-05 裁：工具列再放一顆是重複入口）
+    expect(el.querySelector('.bg-zinc-100')!.textContent).not.toContain('全部異動');
     button(el, '上一週').click();
     button(el, '上一週').click();
     await harness.fixture.whenStable();
