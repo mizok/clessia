@@ -277,7 +277,10 @@ export class SessionsPage implements OnInit {
    * `results`＝範圍條件的篩選結果（依日期分章）
    */
   protected readonly mode = signal<'day' | 'week' | 'results'>('day');
+  /** 內容用的那天：跟 `sessions` 同一刻換（資料回來才動），標題、週摘要、週列都吃它 */
   protected readonly day = signal<Date>(startOfDay(new Date()));
+  /** 使用者點下的目標那天：只給日期條高亮與 ‹ › 的下一步用，請求回來才併進 `day`（切日只重畫一次） */
+  protected readonly pendingDay = signal<Date>(this.day());
   /** 「現在」：每次取數時更新一次（上課中、現在線用）；不掛計時器 */
   protected readonly now = signal(new Date());
   protected readonly isToday = computed(() => isSameDay(this.day(), this.now()));
@@ -1121,6 +1124,7 @@ export class SessionsPage implements OnInit {
     const focus = parseFocusQueryParams(this.route.snapshot.queryParams);
     if (!focus || this.mode() !== 'day') return;
     this.day.set(startOfDay(focus.date));
+    this.pendingDay.set(this.day());
     this.pendingMenuSession.set(focus.sessionId);
   }
 
@@ -1170,8 +1174,8 @@ export class SessionsPage implements OnInit {
   }
 
   /** 換週或換分校才問一次（同一週換天不重查） */
-  private checkSunday(): void {
-    const sunday = format(this.weekDays()[6], 'yyyy-MM-dd');
+  private checkSunday(target: Date): void {
+    const sunday = format(addDays(startOfWeek(target, { weekStartsOn: 1 }), 6), 'yyyy-MM-dd');
     const campusIds = this.selectedCampusIds().length > 0 ? this.selectedCampusIds() : undefined;
     const key = `${sunday}|${campusIds?.join(',') ?? ''}`;
     if (key === this.sundayChecked) return;
@@ -1190,7 +1194,7 @@ export class SessionsPage implements OnInit {
 
   /** 日期條點某天：週視圖時也切回那天的日視圖（A6：週視圖點一天＝看那天） */
   protected setDay(d: Date): void {
-    if (this.mode() === 'day' && isSameDay(d, this.day())) return;
+    if (this.mode() === 'day' && isSameDay(d, this.pendingDay())) return;
     // 從週切到日是模式切換，不給方向
     const isStep = this.mode() === 'day';
     this.mode.set('day');
@@ -1214,12 +1218,12 @@ export class SessionsPage implements OnInit {
    */
   protected step(dir: 1 | -1): void {
     if (this.mode() === 'week') this.shiftWeek(dir);
-    else this.moveTo(addDays(this.day(), dir));
+    else this.moveTo(addDays(this.pendingDay(), dir));
   }
 
   /** 上一週／下一週：留在目前的日／週檢視（A6 沒有換週，使用者 10-15 裁定保留，#1620） */
   protected shiftWeek(weeks: number): void {
-    this.moveTo(addDays(this.day(), weeks * 7));
+    this.moveTo(addDays(this.pendingDay(), weeks * 7));
   }
 
   /** 「本週」（#1620 計畫席選 b）：只在別週時出現；回到本週並選今天，日／週檢視不變 */
@@ -1233,7 +1237,7 @@ export class SessionsPage implements OnInit {
     const current = this.day().getTime();
     this.pendingStep =
       !isStep || next.getTime() === current ? null : next.getTime() > current ? 'forward' : 'back';
-    this.day.set(next);
+    this.pendingDay.set(next);
     this.loadSessions();
   }
 
@@ -1258,11 +1262,13 @@ export class SessionsPage implements OnInit {
 
   /** 日期條上被選中的那天（週視圖沒有「選中的天」） */
   protected isSelectedDay(d: Date): boolean {
-    return this.mode() === 'day' && isSameDay(d, this.day());
+    return this.mode() === 'day' && isSameDay(d, this.pendingDay());
   }
 
   /** 選中底線的重量時機：日檢視換天、切換日／週 */
-  protected readonly isSelectedDayKey = computed(() => `${this.mode()}|${this.day().getTime()}`);
+  protected readonly isSelectedDayKey = computed(
+    () => `${this.mode()}|${this.pendingDay().getTime()}`,
+  );
 
   /** 換週／換日的方向淡入（#1641 項 3）。資料套上的那一刻才給 —— 點擊當下畫面還是舊的 */
   protected readonly contentMotion = signal<StepMotion | null>(null);
@@ -1538,19 +1544,30 @@ export class SessionsPage implements OnInit {
     });
   }
 
+  /** 內容換成 `target` 那天：`day` 與 `sessions` 同一輪一起動 */
+  private commitDay(target: Date): void {
+    this.day.set(target);
+    this.pendingDay.set(target);
+  }
+
   /** `quiet`＝自動／手動重讀：不清成讀取中、不離開批次、失敗時留著舊資料（「資料舊了」那行在講） */
   protected loadSessions(quiet = false): void {
+    // 切日時 `day` 要等資料回來才換；這一輪查的是使用者點的那天
+    const target = this.pendingDay();
     // 批次只做眼前清單上的課：清單一換（換天、換週、篩選、換分校）就離開批次，不帶著看不見的勾
     if (!quiet && this.picking()) this.cancelBatch();
     const mode = this.mode();
     const range =
       mode === 'day'
-        ? [this.day(), this.day()]
+        ? [target, target]
         : mode === 'week'
-          ? [this.weekDays()[0], this.weekDays()[6]]
+          ? [
+              startOfWeek(target, { weekStartsOn: 1 }),
+              addDays(startOfWeek(target, { weekStartsOn: 1 }), 6),
+            ]
           : this.listDateRange();
     this.now.set(new Date());
-    if (mode !== 'results') this.checkSunday();
+    if (mode !== 'results') this.checkSunday(target);
     const rawIds = this.selectedTeacherIds();
     const realTeacherIds = rawIds.filter((id) => id !== '__unassigned__');
     const hasUnassigned = rawIds.includes('__unassigned__');
@@ -1568,6 +1585,7 @@ export class SessionsPage implements OnInit {
       const studentClassIds = [...this.studentEnrolledClassIds()];
       if (studentClassIds.length === 0) {
         // Student has no matching enrollments — nothing to show
+        this.commitDay(target);
         this.sessions.set([]);
         this.totalSessions.set(0);
         this.loading.set(false);
@@ -1578,6 +1596,7 @@ export class SessionsPage implements OnInit {
         const studentSet = new Set(studentClassIds);
         effectiveClassIds = explicitClassIds.filter((id) => studentSet.has(id));
         if (effectiveClassIds.length === 0) {
+          this.commitDay(target);
           this.sessions.set([]);
           this.totalSessions.set(0);
           this.loading.set(false);
@@ -1616,6 +1635,7 @@ export class SessionsPage implements OnInit {
     // sessions?statuses=cancelled 三段依序請求。
     this.loadSub = this.live.track(this.sessionsService.list(listParams)).subscribe({
       next: (res) => {
+        this.commitDay(target);
         this.loadFailed.set(false);
         this.sessions.set(res.data);
         if (this.pendingStep) this.contentMotion.set(stepMotion(this.pendingStep));
@@ -1629,6 +1649,7 @@ export class SessionsPage implements OnInit {
       },
       error: () => {
         this.pendingStep = null;
+        this.pendingDay.set(this.day());
         this.loading.set(false);
         // **不再發 toast** —— 主體現在有常駐的失敗狀態（照 /admin/payments，#788）
         // 安靜重讀失敗＝留著舊資料，不換成失敗頁；從沒讀成功過才算

@@ -449,6 +449,56 @@ describe('SessionsPage', () => {
     expect(c.contentMotion()).toBe(before);
   });
 
+  describe('切日只重畫一次', () => {
+    type D = {
+      day: () => Date;
+      pendingDay: () => Date;
+      step: (n: 1 | -1) => void;
+      sessions: () => unknown[];
+    };
+    const d = () => component as unknown as D;
+    const ymd = (x: Date) => x.toISOString().slice(0, 10).length && x.getDate();
+    const lastCall = () =>
+      (sessionsServiceMock.list.mock.calls.at(-1) as unknown as [{ from: string }])[0].from;
+
+    it('資料回來前 day() 不動、pendingDay 先走；回來後一起變', async () => {
+      await fixture.whenStable();
+      const before = d().day().getDate();
+      const gate = new Subject<ReturnType<typeof makeListResponse>>();
+      sessionsServiceMock.list.mockReturnValueOnce(gate as never);
+      d().step(1);
+      expect(d().day().getDate()).toBe(before);
+      expect(ymd(d().pendingDay())).toBe(before + 1);
+      gate.next(makeListResponse());
+      expect(d().day().getDate()).toBe(before + 1);
+      expect(d().pendingDay().getDate()).toBe(before + 1);
+    });
+
+    it('連點兩次：第一支作廢、只認最後一次，且走兩天', async () => {
+      await fixture.whenStable();
+      const before = d().day().getDate();
+      const g1 = new Subject<ReturnType<typeof makeListResponse>>();
+      const g2 = new Subject<ReturnType<typeof makeListResponse>>();
+      sessionsServiceMock.list.mockReturnValueOnce(g1 as never).mockReturnValueOnce(g2 as never);
+      d().step(1);
+      d().step(1);
+      g1.next(makeListResponse()); // 舊的晚到：不能蓋掉新的
+      expect(d().day().getDate()).toBe(before);
+      g2.next(makeListResponse());
+      expect(d().day().getDate()).toBe(before + 2);
+      expect(lastCall()).toContain(String(before + 2));
+    });
+
+    it('失敗：pendingDay 退回目前顯示的那天', async () => {
+      await fixture.whenStable();
+      const before = d().day().getDate();
+      sessionsServiceMock.list.mockReturnValueOnce(throwError(() => new Error('x')) as never);
+      d().step(1);
+      expect(d().day().getDate()).toBe(before);
+      expect(d().pendingDay().getDate()).toBe(before);
+    });
+  });
+
   describe('批次處理（12-05 擁有者：勾課就在眼前的清單上）', () => {
     const ses = (id: string, over: Partial<Session> = {}) =>
       ({
