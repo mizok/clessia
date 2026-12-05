@@ -397,6 +397,12 @@ describe('SessionsPage', () => {
     const link = el.querySelector<HTMLAnchorElement>('[data-testid="week-page-link"]')!;
     expect(link.textContent!.trim()).toBe('這週總覽');
     expect(link.classList.contains('max-wide:hidden')).toBe(true);
+    // 12-05 擁有者：在日期條那列最右端——緊接在週日格（日期條）之後、同一組、靠右
+    const strip = el.querySelector('[data-part="dtabs"]')!;
+    expect(link.previousElementSibling).toBe(strip);
+    expect(link.parentElement).toBe(strip.parentElement);
+    expect(link.classList.contains('ml-auto')).toBe(true);
+    expect(strip.querySelector('button:last-child span')!.textContent!.trim()).toBe('週日');
     const href = new URL(link.href);
     expect(href.pathname).toBe('/admin/sessions/week');
     expect(href.searchParams.get('from')).toBe('2026-10-05');

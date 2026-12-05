@@ -1,7 +1,7 @@
 <app-popup-menu #sessionMenu [model]="contextMenuItems()" />
 
 <!--
-  A6 課表（#991 外框、#1174 G1 甘特）：色面 → 灰工具列（‹ 本週 ›、這週總覽、日期條、篩選）→
+  A6 課表（#991 外框、#1174 G1 甘特）：色面 → 灰工具列（‹ 本週 ›、日期條、這週總覽、篩選）→
   單日甘特（手機是分組清單）。週總覽 12-05 獨立成頁（/admin/sessions/week），這頁沒有日／週切換。
   別頁帶範圍條件進來（儀表板未點名、開課班整期、色面計數）時切「篩選結果」：依日期分章的清單。
   缺資料的（代課原老師、調課細節、跑馬燈）課塊先標「有異動」，見 #1174 後續項。
@@ -22,7 +22,7 @@
 
 <div class="bg-zinc-100" #toolbar>
   <!--
-    A6 工具列 `.sx`（#1620 使用者裁定）：‹ 本週 ›、「這週總覽 →」（桌機）、週列（`.dtabs`，永遠七格）、
+    A6 工具列 `.sx`（#1620 使用者裁定）：‹ 本週 ›、週列（`.dtabs`，永遠七格）、「這週總覽 →」（桌機，週列那列最右）、
     篩選＋批次處理＋「⋯」同一列（12-04）。12-05 擁有者：日／週切換拿掉（週總覽獨立成頁）。A6 沒有換週，‹ › 是使用者保留的例外（a6-adoption-rules R2）；
     「回到今天」與日曆跳日照 A6 拿掉 —— 點「今天」那格就是回到今天。
     手機（12-05 擁有者）：第一列＝‹ 本週 › 與工具；第二列週列（可橫向滑動換週）。
@@ -31,8 +31,8 @@
     class="page-wrap flex flex-wrap items-center gap-x-5 gap-y-3 py-2 max-wide:gap-x-2 max-wide:gap-y-0"
   >
     @if (mode() !== 'results') {
-      <!-- 桌機：‹ 本週 ›、這週總覽、週列一組靠左；手機拆開（contents）：分段鈕一列、週列一列 -->
-      <div class="flex min-w-0 items-center max-wide:contents">
+      <!-- 桌機：‹ 本週 ›、週列、「這週總覽 →」一列（撐滿，連結靠右）；手機拆開（contents）：分段鈕一列、週列一列 -->
+      <div class="flex min-w-0 flex-auto items-center max-wide:contents">
         <!-- ‹ 本週 › 一組分段鈕（12-05 擁有者）：箭頭換週（桌機手機同）、中間跳回本週；手機放在週列上方一列 -->
         <div
           class="inline-flex shrink-0 overflow-hidden rounded-md border border-zinc-300 bg-white max-wide:order-1 wide:mr-3"
@@ -63,14 +63,6 @@
             <i class="pi pi-chevron-right text-sm" aria-hidden="true"></i>
           </button>
         </div>
-        <!-- 「這週總覽 →」（12-05 擁有者）：只在桌機，帶著篩選進週總覽頁（手機沒有週總覽） -->
-        <a
-          class="mr-4 inline-flex min-h-11 shrink-0 items-center gap-1 text-base font-semibold whitespace-nowrap text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current max-wide:hidden"
-          data-testid="week-page-link"
-          [routerLink]="weekPagePath"
-          [queryParams]="weekPageQuery()"
-          >這週總覽 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i
-        ></a>
         <!-- 選中底線是容器上的一條，換日時平移過去（#1641）；篩選結果沒有選中的天，底線收掉 -->
         <div
           class="flex min-w-0 touch-pan-y gap-0.5 max-wide:order-3 max-wide:mt-1 max-wide:basis-full max-wide:gap-0"
@@ -124,6 +116,14 @@
             </button>
           }
         </div>
+        <!-- 「這週總覽 →」（12-05 擁有者）：只在桌機，日期條那列最右端（週日格之後），帶著篩選進週總覽頁（手機沒有週總覽） -->
+        <a
+          class="ml-auto pl-4 inline-flex min-h-11 shrink-0 items-center gap-1 text-base font-semibold whitespace-nowrap text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current max-wide:hidden"
+          data-testid="week-page-link"
+          [routerLink]="weekPagePath"
+          [queryParams]="weekPageQuery()"
+          >這週總覽 <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i
+        ></a>
       </div>
     }
     <!-- A6 `.sx__tools`：篩選、批次處理（12-04 取代快速選取）＋（使用者保留的）⋯，上面沒有框線 -->
