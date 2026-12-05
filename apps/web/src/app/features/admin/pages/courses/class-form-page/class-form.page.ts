@@ -82,7 +82,10 @@ export class ClassFormPage implements LeaveGuarded {
         next: ({ cls, course, classes, staff, campuses }) => {
           // 表單在建構時讀 config.data，所以先填好再渲染
           this.config.data = {
-            ...(cls ? { cls } : {}),
+            // K6：列表那份的 hasUpcomingSessions 從 navigate state 帶來（詳情沒有這欄）
+            ...(cls
+              ? { cls: { ...cls, hasUpcomingSessions: !!history.state?.hasUpcomingSessions } }
+              : {}),
             course: course.data,
             staff: staff.data,
             campuses: campuses.data,

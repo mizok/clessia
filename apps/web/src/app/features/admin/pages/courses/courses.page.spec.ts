@@ -1,3 +1,4 @@
+import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { Popover } from 'primeng/popover';
@@ -1524,7 +1525,10 @@ describe('CoursesPage', () => {
       (component as any).openEditClassDialog({ id: 'k-1', courseId: 'c-1' });
       expect(navigate.mock.calls).toEqual([
         [['/admin/courses', 'c-1', 'classes', 'new']],
-        [['/admin/courses', 'c-1', 'classes', 'k-1', 'edit']],
+        [
+          ['/admin/courses', 'c-1', 'classes', 'k-1', 'edit'],
+          { state: { addSchedule: false, hasUpcomingSessions: false } },
+        ],
       ]);
       expect(open).not.toHaveBeenCalled();
     });
@@ -1637,6 +1641,27 @@ describe('CoursesPage', () => {
       expect(classesServiceMock.list).not.toHaveBeenCalled();
       expect(coursesServiceMock.list).not.toHaveBeenCalled();
       expect(page()['canCreateCourse']()).toBe(false);
+    });
+
+    it('V4 頂欄沒有分校：搜尋那條路（直接 loadCourses）也不發課程請求', () => {
+      TestBed.inject(CampusContextService).select(null);
+      refDataMock.campuses.set([]);
+      coursesServiceMock.list.mockClear();
+      page()['loadCourses']();
+      expect(coursesServiceMock.list).not.toHaveBeenCalled();
+    });
+
+    it('已結束（isHistorical）看的是 SystemClockService 的台北今天，不是機器時鐘', () => {
+      const clock = TestBed.inject(SystemClockService);
+      const today = signal('2030-06-15');
+      (clock as unknown as { todayTaipei: typeof today }).todayTaipei = today;
+      const f = TestBed.createComponent(CoursesPage);
+      const p = f.componentInstance as unknown as { isHistorical(c: unknown): boolean };
+      expect(p.isHistorical({ endDate: '2030-06-14' })).toBe(true);
+      expect(p.isHistorical({ endDate: '2030-06-15' })).toBe(false);
+      today.set('2030-06-16');
+      expect(p.isHistorical({ endDate: '2030-06-15' })).toBe(true);
+      f.destroy();
     });
 
     it('V5 分校清單讀到、是空的：一句話、沒有新增課程、不說讀不到', () => {

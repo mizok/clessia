@@ -1477,9 +1477,10 @@ export class CoursesPage implements OnInit {
 
   protected openEditClassDialog(cls: Class, opts: { addSchedule?: boolean } = {}): void {
     if (dialogStepsActive()) {
-      const path = ['/admin/courses', cls.courseId, 'classes', cls.id, 'edit'];
-      if (opts.addSchedule) void this.router.navigate(path, { state: { addSchedule: true } });
-      else void this.router.navigate(path);
+      // state：K1 進來要加時段；K6 要知道這班有沒有未來的課堂（整頁重讀的詳情沒帶）
+      void this.router.navigate(['/admin/courses', cls.courseId, 'classes', cls.id, 'edit'], {
+        state: { addSchedule: !!opts.addSchedule, hasUpcomingSessions: !!cls.hasUpcomingSessions },
+      });
       return;
     }
     const course = this.courses().find((c) => c.id === cls.courseId);
