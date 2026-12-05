@@ -317,5 +317,9 @@ tags: [specs, admin, academic, courses]
 ## 實作註記
 
 - 狀態判斷做成純函式 `courses.util.ts`（開班中、已結束、需介入原因歸屬與 C1 句子、課程列班數句、`formCampus`、讀不到的組合），頁面只接線。
-- 每支來源 `Loaded<T>`：`undefined` 讀取中、`null` 失敗、否則資料；重試只打失敗那支。
+- 讀取狀態用各自的旗標（`coursesLoaded`／`loadFailed`、`classesLoaded`／`classesFailed`、`historicalFailed`、
+  `ReferenceDataService.campusesFailed`／`subjectsFailed`／`teachersFailed`）；重試只打失敗那支。
+- 選單「不可按＋小字原因」：共用 `app-popup-menu` 沒有小字列，原因直接寫成那一項的字（灰字不可按），
+  例「有 3 個班（含已結束），無法刪除」「還沒有上課時段，不能產生」。不為此改共用元件。
+- C2 期間（`attnOnly`）原條件不清，只是請求不帶；「看全部課程」或最後一個處理完（C5）照原條件重查。
 - spec 的 `describe` 名就是本頁的狀態 ID（V1、A4、G2…）。
