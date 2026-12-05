@@ -39,6 +39,10 @@ const SQL_RESULT: StaffListSqlResult = {
   baUserRows: [{ id: USER, email: 't@example.test', phone: null, emailVerified: true }],
   summaryRows: [{ user_id: USER, status: 'active', emailVerified: true }],
   summaryRoleRows: [{ user_id: USER, role: 'teacher', permissions: [] }],
+  chipRows: [
+    { id: STAFF, campusIds: [CA] },
+    { id: 'owner', campusIds: [] },
+  ],
 };
 
 /** 記錄 REST 支數的 supabase 替身：builder 那條會回一位名字不同的人 */
@@ -103,16 +107,48 @@ describe('GET /api/staff 先走 SQL（#1595 P2）', () => {
     expect(rest.calls()).toBe(0);
   });
 
-  // 沒指派服務分校的人只對不受分校限制的人補進分校視角（$9）；受限管理員範圍不動
-  it('$9 includeUnassigned：不受限 true、受限管理員 false', async () => {
-    for (const [scope, expected] of [
-      [null, true],
-      [[CA], false],
+  // 「未指派」是一顆普通 chip（12-05）：要帶 includeUnassigned 才列，而且只對不受分校限制的人生效
+  it('$9 includeUnassigned：不受限且帶了才 true；不帶、受限管理員都是 false', async () => {
+    for (const [scope, qs, expected] of [
+      [null, `campusIds=${CA}&includeUnassigned=true`, true],
+      [null, `campusIds=${CA}`, false],
+      [[CA], `campusIds=${CA}&includeUnassigned=true`, false],
     ] as const) {
       const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
-      await appWith({ query }, scope).app.request(`/?campusId=${CA}`);
+      await appWith({ query }, scope).app.request(`/?${qs}`);
       expect((query.mock.calls[0] as unknown[][])[1]![8]).toBe(expected);
     }
+  });
+
+  it('多值 campusIds：$2 是勾的那幾間；只勾未指派是空陣列', async () => {
+    const CB = '00000000-0000-0000-0000-0000000000cb';
+    const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
+    await appWith({ query }).app.request(`/?campusIds=${CA},${CB}`);
+    await appWith({ query }).app.request('/?includeUnassigned=true');
+    expect(query.mock.calls.map((c) => (c as unknown[][])[1]![1])).toEqual([[CA, CB], []]);
+  });
+
+  it('campusIds 有不是 id 的值 → 400，不進 SQL', async () => {
+    const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
+    const res = await appWith({ query }).app.request(`/?campusIds=${CA},abc`);
+    expect(res.status).toBe(400);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('summary.campusCounts：不受限有全部與未指派；受限只有範圍內的分校、沒有未指派', async () => {
+    const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
+    const open = (await (await appWith({ query }).app.request('/')).json()) as {
+      summary: { campusCounts: unknown };
+    };
+    expect(open.summary.campusCounts).toEqual({ total: 2, unassigned: 1, byCampus: { [CA]: 1 } });
+    const limited = (await (await appWith({ query }, [CA]).app.request('/')).json()) as {
+      summary: { campusCounts: unknown };
+    };
+    expect(limited.summary.campusCounts).toEqual({
+      total: 1,
+      unassigned: null,
+      byCampus: { [CA]: 1 },
+    });
   });
 
   // ST6：還沒登入過的人數也從摘要列算（SQL 摘要列帶 ba_user."emailVerified"）
@@ -151,11 +187,13 @@ describe('GET /api/staff 先走 SQL（#1595 P2）', () => {
     const res = await appWith({ query }).app.request('/?pageSize=0&page=3');
     expect(await res.json()).toMatchObject({
       data: [],
+      // 篩到沒人，chip 照樣有數字
+      summary: { campusCounts: { total: 2, unassigned: 1 } },
       meta: { total: 0, page: 3, pageSize: 0, totalPages: 0 },
     });
   });
 
-  it('分校條件用 campusFilterIds 算：不受限 null、受限是範圍、沒被指派是空陣列', async () => {
+  it('分校條件用 campusSelection 算：不受限 null、受限是範圍、沒被指派是空陣列', async () => {
     const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
     await appWith({ query }, null).app.request('/');
     await appWith({ query }, [CA]).app.request('/');

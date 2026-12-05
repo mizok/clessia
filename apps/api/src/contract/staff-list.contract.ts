@@ -195,10 +195,14 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
       many: campuses,
       none: [],
     };
+    // 分校 chip（12-05）：多值 campusIds＋includeUnassigned
     const requested: Record<string, string | null> = {
       none: null,
-      inScope: campuses[0]!,
-      outOfScope: campuses[campuses.length - 1]!,
+      inScope: `campusIds=${campuses[0]!}`,
+      outOfScope: `campusIds=${campuses[campuses.length - 1]!}`,
+      two: `campusIds=${campuses[0]!},${campuses[campuses.length - 1]!}`,
+      unassignedOnly: 'includeUnassigned=true',
+      inScopeAndUnassigned: `campusIds=${campuses[0]!}&includeUnassigned=true`,
     };
     const filters = [
       '',
@@ -219,7 +223,7 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
     for (const [sk, scope] of Object.entries(scopes))
       for (const [rk, campus] of Object.entries(requested))
         for (const f of filters) {
-          const qs = [campus ? `campusId=${campus}` : '', f].filter(Boolean).join('&');
+          const qs = [campus ?? '', f].filter(Boolean).join('&');
           out.push({ key: `${sk}|${rk}|${f}`, url: `/api/staff${qs ? `?${qs}` : ''}`, scope });
         }
     return out;
@@ -271,7 +275,7 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
       writeFileSync(process.env['STAFF_BASELINE_WRITE'], JSON.stringify(baselineOut));
       return;
     }
-    expect(cases).toHaveLength(156);
+    expect(cases).toHaveLength(312);
     expect(diffs).toEqual([]);
     // builder 撞 URL 上限（414 → 500）的那幾題上面已逐題確認 SQL 回 200（#1928、#2230 ③）。
     // 以前這裡釘「乾淨 seed 一定撞到 many|none|role=teacher」—— 那靠 seed.sql 的 88 位老師；
@@ -385,24 +389,45 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
       );
       for (const usePool of [true, false]) {
         ctx.campusScope = null;
-        const r = await hit(`/api/staff?pageSize=0&campusId=${empty!.id}`, usePool);
+        const r = await hit(
+          `/api/staff?pageSize=0&campusIds=${empty!.id}&includeUnassigned=true`,
+          usePool,
+        );
         expect(r.status).toBe(200);
         expect(r.body.data.map((s) => s.id)).toEqual([owner!.id]);
         ctx.campusScope = [empty!.id];
         expect(
-          (await hit(`/api/staff?pageSize=0&campusId=${empty!.id}`, usePool)).body.data,
+          (
+            await hit(
+              `/api/staff?pageSize=0&campusIds=${empty!.id}&includeUnassigned=true`,
+              usePool,
+            )
+          ).body.data,
         ).toEqual([]);
       }
-      const url = `/api/staff?pageSize=0&campusId=${campuses[0]}`;
+      const url = `/api/staff?pageSize=0&campusIds=${campuses[0]}&includeUnassigned=true`;
       for (const usePool of [true, false]) {
         ctx.campusScope = null;
         const open = await hit(url, usePool);
         expect(open.status).toBe(200);
         expect(open.body.data.map((s) => s.id)).toEqual([owner!.id]);
         expect(open.body.data[0]!['campusIds']).toEqual([]);
+        expect(open.body.summary['campusCounts']).toEqual({
+          total: 1,
+          unassigned: 1,
+          byCampus: {},
+        });
+        // 沒勾未指派：只勾分校就不列（12-05 起不再是不受限者的特例）
+        const plain = await hit(`/api/staff?pageSize=0&campusIds=${campuses[0]}`, usePool);
+        expect(plain.body.data).toEqual([]);
         ctx.campusScope = [campuses[0]!];
         const limited = await hit(url, usePool);
         expect(limited.body.data).toEqual([]);
+        expect(limited.body.summary['campusCounts']).toEqual({
+          total: 0,
+          unassigned: null,
+          byCampus: {},
+        });
       }
     } finally {
       ctx.campusScope = null;
@@ -413,6 +438,45 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
         await q('delete from organizations where id = $1', [org]);
       }
     }
+  });
+
+  it('chip 人數等於直接數 DB：不受限各分校與未指派、受限只有範圍內（兩條路都是）', async () => {
+    const rows = await q<{ campus_id: string | null; n: number }>(
+      `select sc.campus_id, count(distinct s.id)::int n
+         from staff s
+         left join (staff_campuses sc join campuses cp on cp.id = sc.campus_id) on sc.staff_id = s.id
+        where s.org_id = $1 and s.status <> 'archived'
+        group by sc.campus_id`,
+      [ctx.orgId],
+    );
+    const [all] = await q<{ n: number }>(
+      "select count(*)::int n from staff where org_id = $1 and status <> 'archived'",
+      [ctx.orgId],
+    );
+    const byCampus = Object.fromEntries(
+      rows.filter((r) => r.campus_id).map((r) => [r.campus_id, r.n] as const),
+    );
+    const one = campuses.find((id) => byCampus[id])!;
+    const [inOne] = await q<{ n: number }>(
+      `select count(distinct s.id)::int n from staff s join staff_campuses sc on sc.staff_id = s.id
+        where s.org_id = $1 and s.status <> 'archived' and sc.campus_id = $2`,
+      [ctx.orgId, one],
+    );
+    for (const usePool of [true, false]) {
+      ctx.campusScope = null;
+      const open = (await hit('/api/staff?pageSize=0', usePool)).body.summary['campusCounts'] as {
+        total: number;
+        unassigned: number;
+        byCampus: Record<string, number>;
+      };
+      expect(open.total).toBe(all!.n);
+      expect(open.unassigned).toBe(rows.find((r) => r.campus_id === null)?.n ?? 0);
+      expect(open.byCampus).toEqual(byCampus);
+      ctx.campusScope = [one];
+      const limited = (await hit('/api/staff?pageSize=0', usePool)).body.summary['campusCounts'];
+      expect(limited).toEqual({ total: inOne!.n, unassigned: null, byCampus: { [one]: inOne!.n } });
+    }
+    ctx.campusScope = null;
   });
 
   it('有資料可比（不是兩邊都空）：不受限時有人、有分校、有科目、章節分得開', async () => {
