@@ -119,6 +119,8 @@ tags: [specs, admin, student-affairs, parents]
 **授權**：跟新增家長同一道門（`ADMIN_ONLY`＋寫入 `manage_students`），把自己設成家長另見上表（Q3）。
 `SELF_LINK_FORBIDDEN` 排在 `STAFF_ACCOUNT_EXISTS` 之前，沒權限的人不會先看到確認框。
 
+> 管理員要把**自己**設成家長，走 `POST /api/me/parent-identity`（計畫席 12-05，見 [[architecture/role-authorization]]「自己開啟家長身分」），不經這張表。
+
 **孩子的驗證**：用 #1843 的 `checkChildren`。理由：家長端的資料範圍**只來自** `parent_student_relations`
 （`lib/child-scope.ts`），不再比 org 或分校 —— 關聯一旦指錯，家長身分就看得到不該看的孩子。
 既有的 `POST`／`PUT /api/parents` 由 #1843 補；其他插入關聯的路徑記在 #1845。

@@ -3,7 +3,7 @@ title: 角色授權的設計
 summary: 掛載的 route 曾經只驗身分不看角色。改成掛載時強制宣告可用角色、沒宣告就拒絕，並用 harness gate 守住。分兩層：route 層准入、資料層範圍。
 category: architecture
 status: active
-updated: 2026-08-28
+updated: 2026-12-05
 tags: [architecture, role-authorization]
 ---
 
@@ -124,6 +124,19 @@ DELETE 只給 admin）就在該 route 檔內再加一道，收斂但不放寬。
 
 **不從 session 讀角色**：Better Auth 的 session 是登入當下的快照，管理員撤銷某人的
 teacher 角色後，那個人的 session 還在，就還是 teacher。權限要即時，只能查表。
+
+### 自己開啟家長身分（計畫席 12-05）
+
+`POST /api/me/parent-identity`：管理員把家長身分加到**自己**的帳號（不收 userId，對象永遠是登入者）。
+建 `parents` 列（名字取 `ba_user.name`）＋ `user_roles` 加 `parent`（`[]`），同一個交易，重用 #1844
+「把教職員設為家長」的 `linkStaffAsParent`（`lib/staff-as-parent.ts`）；孩子之後由櫃檯在家長管理掛。
+
+- **冪等**：已有家長列 → 200 回既有那筆；兩個請求同時進來，後到的撞 `parents (user_id, org_id)` 唯一鍵，也回 200。
+- **手機**：家長端靠它聯絡。帳號上已有就不看 body；沒有就必填（400 `PHONE_REQUIRED`），經 Better Auth
+  `updateUser` 寫進帳號（c2 的合規路徑，同 `PATCH /api/me`）；被別的帳號用了 → 409 `DUPLICATE_PHONE`。
+- **只開給管理員**（`allRoles` 含 admin，否則 403）。ponytail：老師也要時放寬成「有在職的 staff 列」。
+- 跟家長頁那條的差別：家長頁替**別人**設，改自己要 `*`（`SELF_LINK_FORBIDDEN`）；這支是本人自己開，
+  不提權 —— parent 角色只看得到櫃檯替他掛上的孩子。
 
 ## 守它的東西
 
