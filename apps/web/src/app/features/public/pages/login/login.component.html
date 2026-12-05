@@ -1,5 +1,57 @@
 <div class="w-full max-w-[380px] max-[860px]:px-6 max-[860px]:py-8">
-  <h1 class="m-0 text-2xl font-bold tracking-[-0.02em] text-zinc-900">登入</h1>
+  <div class="flex items-center gap-1">
+    <h1 class="m-0 text-2xl font-bold tracking-[-0.02em] text-zinc-900">登入</h1>
+    <!-- 說明收進 ⓘ（擁有者 12-05：標題下兩句＋分隔線下一句「醜」）。原生 popover，同殼層（不拉 PrimeNG 進公開頁）：
+         桌機 hover／focus 出、移開收；手機點一下出，點外面／Esc 收（popovertargetaction=show：點鈕只開不關，
+         不跟 hover 打架）。有沒有登記的提示不在這裡，它是錯誤後才出現的（showRegisterHint） -->
+    @if (providers().length > 0) {
+      <button
+        #info
+        type="button"
+        class="group inline-grid size-11 shrink-0 cursor-pointer place-items-center border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-zinc-900"
+        aria-label="第一次使用？"
+        aria-describedby="login-first-time"
+        data-testid="login-info"
+        popovertarget="login-first-time"
+        popovertargetaction="show"
+        (mouseenter)="hoverShow()"
+        (mouseleave)="hoverHide()"
+        (focus)="focusShow()"
+        (blur)="focusHide()"
+      >
+        <span
+          class="inline-grid size-7 place-items-center rounded-full border-[1.5px] border-solid border-zinc-300 text-zinc-600 group-hover:border-zinc-900 group-hover:text-zinc-900"
+          aria-hidden="true"
+          ><i class="pi pi-info text-[11px]"></i
+        ></span>
+      </button>
+      <!-- 桌機：深色 tooltip（hover／focus）；手機：白色小卡，粗體標題一行，右上 ✕（點外面也收） -->
+      <div
+        #tip
+        id="login-first-time"
+        popover
+        role="tooltip"
+        class="relative m-0 w-[min(320px,calc(var(--window-width,390px)-32px))] rounded-[10px] border border-solid border-zinc-300 bg-white p-3 pr-9 text-md leading-[1.55] text-zinc-800 shadow-lg wide:max-w-[300px] wide:border-0 wide:bg-zinc-900 wide:p-3 wide:text-sm wide:text-white"
+        data-testid="login-info-popover"
+        (toggle)="place($event)"
+      >
+        <button
+          type="button"
+          class="absolute top-0 right-0 inline-grid size-11 cursor-pointer place-items-center border-0 bg-transparent p-0 text-zinc-600 wide:hidden"
+          aria-label="關閉"
+          popovertarget="login-first-time"
+          popovertargetaction="hide"
+        >
+          <i class="pi pi-times text-xs" aria-hidden="true"></i>
+        </button>
+        <p class="m-0">
+          <b class="block font-semibold wide:inline">第一次使用？</b
+          >家長請點櫃檯給的專屬連結完成綁定；老師、行政請向管理者索取。
+        </p>
+        <p class="mx-0 mt-1 mb-0">綁定過的人，按你當時選的那一個登入。</p>
+      </div>
+    }
+  </div>
 
   @if (error()) {
     <app-inline-notice severity="error" [detail]="error()" (dismissed)="error.set(null)" />
@@ -14,21 +66,6 @@
     }
   }
 
-  <!--
-    分流在鍵上（#2735 login D）：第一次來的家長以前先被最顯眼的 LINE 鍵吸走，走完一趟授權才被說「還沒登記」；
-    「第一次使用？」排在分隔線下、字最小。桌機首屏的閱讀順序改成先分流、再按鍵。手機首屏不在這裡（#2685）。
-  -->
-  @if (providers().length > 0) {
-    <div class="login__route mt-4 flex flex-col gap-1 text-base leading-relaxed">
-      <p class="login__first-time m-0 text-zinc-800">
-        家長第一次使用：先點補習班櫃檯給你的專屬連結綁定，之後再從這裡登入。
-      </p>
-      @if (providers().length > 1) {
-        <p class="login__which m-0 text-zinc-700">已經綁定過：按你綁定時選的那一個。</p>
-      }
-    </div>
-  }
-
   <app-login-buttons class="mt-6 text-zinc-900" [whichHint]="false" />
 
   <!--
@@ -40,13 +77,5 @@
     <p class="login__register-hint mt-3 block text-center text-sm text-zinc-600">
       請洽補習班櫃檯登記
     </p>
-  }
-
-  @if (providers().length > 0) {
-    <div class="mt-6 border-t border-zinc-200 pt-4">
-      <p class="login__staff-hint m-0 text-base leading-relaxed text-zinc-700">
-        老師、行政第一次使用：請向管理者索取專屬連結。
-      </p>
-    </div>
   }
 </div>

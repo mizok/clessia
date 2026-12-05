@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { AuthProvidersService, isLineInAppBrowser } from '@core/auth-providers.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
@@ -28,6 +28,45 @@ export class LoginComponent {
    * 這種情況不是「登入失敗」，是「不知道」——訊息跟一般未登入不同，且要給重試。
    */
   protected readonly showRetry = signal(false);
+
+  private readonly info = viewChild<ElementRef<HTMLButtonElement>>('info');
+  private readonly tip = viewChild<ElementRef<HTMLElement>>('tip');
+  /** 只有真的有 hover 的裝置才用 hover 開關（觸控的 mouseenter 是點擊合成的，會跟點一下打架） */
+  private readonly canHover = () => window.matchMedia?.('(hover: hover)').matches ?? false;
+
+  protected hoverShow(): void {
+    if (this.canHover()) this.openAtButton();
+  }
+  protected hoverHide(): void {
+    if (this.canHover() && document.activeElement !== this.info()?.nativeElement) this.hide();
+  }
+  /** 鍵盤 focus 才用（觸控的 focus 是點擊的副作用，點小卡內容會讓它失焦，不能因此關掉） */
+  protected focusShow(): void {
+    if (this.canHover()) this.openAtButton();
+  }
+  protected focusHide(): void {
+    if (this.canHover()) this.hide();
+  }
+  protected openAtButton(): void {
+    const tip = this.tip()?.nativeElement;
+    if (tip && !tip.matches(':popover-open')) tip.showPopover();
+  }
+  protected hide(): void {
+    const tip = this.tip()?.nativeElement;
+    if (tip?.matches(':popover-open')) tip.hidePopover();
+  }
+  /** popover 在 top layer、預設開在正中：開啟時貼到 ⓘ 下方，左右夾在視窗內（用 clientWidth，c6 不用 vw） */
+  protected place(e: Event): void {
+    if ((e as ToggleEvent).newState !== 'open') return;
+    const tip = this.tip()?.nativeElement;
+    const r = this.info()?.nativeElement.getBoundingClientRect();
+    if (!tip || !r) return;
+    const margin = 16;
+    const maxLeft = document.documentElement.clientWidth - tip.offsetWidth - margin;
+    tip.style.inset = 'auto';
+    tip.style.top = `${r.bottom + 4}px`;
+    tip.style.left = `${Math.max(margin, Math.min(r.left, maxLeft))}px`;
+  }
 
   constructor() {
     // OAuth 的失敗是被導回來時寫在網址上的，不是函式回傳值
