@@ -1,4 +1,4 @@
-import { pickAttendanceMode, type AttendanceMode } from './attendance-mode';
+import { resolveScopeMode, type AttendanceMode } from './attendance-mode';
 import type { Queryable } from './identity-sql';
 
 /**
@@ -17,8 +17,12 @@ import type { Queryable } from './identity-sql';
  */
 export const WORKBENCH_TODAY_SQL = `
 select json_build_object(
-  'orgMode', (select o.attendance_mode from public.organizations o where o.id = $1),
   'campusMode', (select ca.attendance_mode from public.campuses ca where ca.id = $4 and ca.org_id = $1),
+  'campuses', coalesce((
+    select json_agg(json_build_object('id', ca.id, 'mode', ca.attendance_mode))
+    from public.campuses ca
+    where ca.org_id = $1 and ($3::uuid[] is null or ca.id = any($3::uuid[]))
+  ), '[]'::json),
   'sessions', coalesce((
     select json_agg(json_build_object(
       'id', s.id, 'event_id', s.event_id, 'session_date', s.session_date,
@@ -54,12 +58,14 @@ select json_build_object(
 
 export interface WorkbenchTodayBase {
   mode: AttendanceMode;
+  /** 多校、混用兩種點名方式時，只有這幾間算日到班；null＝範圍不動（同學生名冊，`resolveScopeMode`） */
+  dailyCampusIds: readonly string[] | null;
   /** `SESSION_SUMMARY_SELECT` 形狀的課堂列，直接交給 `summariseSessions` */
   sessions: unknown[];
 }
 
 /**
- * 模式判準照舊走 `pickAttendanceMode`（分校設定優先、沒有就機構預設，同 `resolveAttendanceMode`）。
+ * 模式判準走 `resolveScopeMode`（單一分校看那間、多校逐間看）。
  * 失敗或形狀不對就丟例外（→ 500），不退回 REST（#2230 (c)）。
  */
 export async function loadWorkbenchTodayBase(
@@ -78,12 +84,14 @@ export async function loadWorkbenchTodayBase(
     p.singleCampus,
   ]);
   const r = (rows[0] as { result?: Record<string, unknown> } | undefined)?.result;
-  if (!r || !Array.isArray(r['sessions'])) throw new Error('[workbench-sql] 結果形狀不對');
+  if (!r || !Array.isArray(r['sessions']) || !Array.isArray(r['campuses']))
+    throw new Error('[workbench-sql] 結果形狀不對');
   return {
-    mode: pickAttendanceMode(
-      r['campusMode'] as string | null | undefined,
-      r['orgMode'] as string | undefined,
-    ),
+    ...resolveScopeMode({
+      campusMode: r['campusMode'] as string | null | undefined,
+      singleCampus: p.singleCampus,
+      campuses: r['campuses'] as { id: string; mode: string | null }[],
+    }),
     sessions: r['sessions'] as unknown[],
   };
 }

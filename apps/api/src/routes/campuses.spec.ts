@@ -225,10 +225,10 @@ describe('campuses 的稽核 details（#837）', () => {
 });
 
 /**
- * #1112：出勤模式是分校層級。`attendanceMode` null = 沿用機構預設。
+ * 點名方式只有分校一層（12-05 拿掉機構層），一定有值 —— 不收 null（沒有機構可跟）。
  *
- * 改它的門檻跟改機構預設一樣是 `manage_org_settings`（`org-settings.ts`）——
- * 分校這支 PUT 本身只要 admin，若不另擋，沒有那個權限的管理員繞到分校就改得到同一個開關。
+ * 改它要 `manage_org_settings` ——
+ * 分校這支 PUT 本身只要 admin，若不另擋，沒有那個權限的管理員就改得到這個開關。
  * 受分校限制的管理員也只能改自己管的分校。
  */
 describe('PUT /api/campuses/:id —— 出勤模式（#1112）', () => {
@@ -242,7 +242,7 @@ describe('PUT /api/campuses/:id —— 出勤模式（#1112）', () => {
     address: null,
     phone: null,
     is_active: true,
-    attendance_mode: null,
+    attendance_mode: 'daily_checkin',
     created_at: '2026-01-01',
     updated_at: '2026-01-01',
   });
@@ -283,11 +283,11 @@ describe('PUT /api/campuses/:id —— 出勤模式（#1112）', () => {
     expect(body.data.attendanceMode).toBe('per_session');
   });
 
-  it('設回 null = 沿用機構預設', async () => {
+  it('null 不收（沒有「跟機構走」了）：400，原值不動', async () => {
     const { status, stored } = await put(MINE, { attendanceMode: null });
 
-    expect(status).toBe(200);
-    expect(stored).toBeNull();
+    expect(status).toBe(400);
+    expect(stored).toBe('daily_checkin');
   });
 
   it('沒有 manage_org_settings：403，沒寫', async () => {
@@ -298,7 +298,7 @@ describe('PUT /api/campuses/:id —— 出勤模式（#1112）', () => {
     );
 
     expect(status).toBe(403);
-    expect(stored).toBeNull();
+    expect(stored).toBe('daily_checkin');
   });
 
   it('沒有 manage_org_settings 但只改名：不受這道影響', async () => {
@@ -315,15 +315,11 @@ describe('PUT /api/campuses/:id —— 出勤模式（#1112）', () => {
     );
 
     expect(status).toBe(403);
-    expect(stored).toBeNull();
+    expect(stored).toBe('daily_checkin');
   });
 
   it('受分校限制：自己的分校照常', async () => {
-    const { status } = await put(
-      MINE,
-      { attendanceMode: 'daily_checkin' },
-      { campusScope: [MINE] },
-    );
+    const { status } = await put(MINE, { attendanceMode: 'per_session' }, { campusScope: [MINE] });
 
     expect(status).toBe(200);
   });
@@ -347,7 +343,7 @@ describe('PUT /api/campuses/:id —— 帳戶資訊（#1073）', () => {
           address: null,
           phone: null,
           is_active: true,
-          attendance_mode: null,
+          attendance_mode: 'daily_checkin',
           payment_info: null,
           created_at: '2026-01-01',
           updated_at: '2026-01-01',
@@ -528,6 +524,14 @@ describe('POST /api/campuses —— 出勤模式與帳戶（#1314 SE3）', () =>
 
     const blank = await post({ name: '木柵', paymentInfo: '  ' }, ['manage_finance']);
     expect(blank.rows[0]?.['payment_info']).toBeNull();
+  });
+
+  it('新增時帶 null 點名方式：400，沒建（只有分校一層，一定要有值）', async () => {
+    const { status, rows } = await post({ name: '新店', attendanceMode: null }, [
+      'manage_org_settings',
+    ]);
+    expect(status).toBe(400);
+    expect(rows).toHaveLength(0);
   });
 
   it('帶出勤模式但沒有 manage_org_settings：403，沒建', async () => {

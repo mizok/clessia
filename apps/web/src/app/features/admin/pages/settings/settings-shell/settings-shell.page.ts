@@ -5,7 +5,6 @@ import { filter, map, startWith } from 'rxjs';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 
 import { CampusesService, type Campus } from '@core/campuses.service';
-import { OrgSettingsService } from '@core/org-settings.service';
 import { SchoolsService } from '@core/schools.service';
 import { RouteObj, RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { SubjectsService } from '@core/subjects.service';
@@ -26,7 +25,7 @@ interface SettingsTab {
  * A6 settings.html（#1755 計畫席：殼另開一張）：
  * - 分頁是灰工具列裡的連結列（`nav[系統設定]`），順序「一般、分校、學校、科目」，分校／學校／科目帶筆數
  * - 色面標題回答「分校怎麼在營運」：「N 個分校在營運，全部用日到班／全部用隨堂點名／M 個用日到班。」
- *   分校沒設出勤模式時沿用機構預設（同分校列表 #1755）。資料還沒到或讀失敗 → 標題退回「系統設定」
+ *   點名方式只在分校（12-05），每間都有值。資料還沒到或讀失敗 → 標題退回「系統設定」
  *
  * **當前分頁讀的是 URL 不是本地 signal** —— 重整、分享連結、瀏覽器上一頁都停得住。
  * 反過來做（分頁存在元件裡、URL 不動）在這四頁特別糟：它們是「設定完就把網址貼給同事」
@@ -46,7 +45,6 @@ export class SettingsShellPage {
   private readonly campusesApi = inject(CampusesService);
   private readonly schoolsApi = inject(SchoolsService);
   private readonly subjectsApi = inject(SubjectsService);
-  private readonly orgSettings = inject(OrgSettingsService);
 
   protected readonly tabs: readonly SettingsTab[] = [
     RoutesCatalog.ADMIN_SETTINGS_GENERAL,
@@ -76,25 +74,19 @@ export class SettingsShellPage {
   protected readonly headline = computed(() => {
     const list = this.campuses();
     if (!list) return null;
-    const def = this.orgSettings.settings()?.attendanceMode ?? null;
     const on = list.filter((c) => c.isActive);
-    const daily = on.filter((c) => (c.attendanceMode ?? def) === 'daily_checkin').length;
-    // 機構預設還沒讀到時，沒設模式的分校算不出來 —— 只寫在營運幾個，不猜
-    const unknown = !def && on.some((c) => !c.attendanceMode);
-    const second = unknown
-      ? null
-      : daily === on.length
+    // 點名方式只在分校（12-05），每間都有值
+    const daily = on.filter((c) => c.attendanceMode === 'daily_checkin').length;
+    const second =
+      daily === on.length
         ? '全部用日到班。'
         : daily === 0
           ? '全部用隨堂點名。'
           : `${daily} 個用日到班。`;
-    return second
-      ? { first: `${on.length} 個分校在營運，`, second }
-      : { first: `${on.length} 個分校在營運。`, second: null };
+    return { first: `${on.length} 個分校在營運，`, second };
   });
 
   constructor() {
-    if (this.orgSettings.status() !== 'ready') this.orgSettings.load();
     // 每次切分頁重抓：在分校／學校／科目分頁新增、停用之後，標題與筆數跟著對
     // ponytail: 三支輕量清單一起重抓；分頁裡的寫入改成通知殼之前，這樣最省事
     this.navEnd.pipe(startWith(null), takeUntilDestroyed()).subscribe(() => this.loadSummary());

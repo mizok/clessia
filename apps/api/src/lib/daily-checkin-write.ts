@@ -25,7 +25,7 @@ export interface DailyCheckinEnrollment {
  * 上游（扣堂），各寫一份的話兩邊對「誰該寫成出席」遲早會有兩個答案。
  *
  * 授權（誰能替誰、哪天、哪個分校打卡）**不在這裡** —— 兩個入口的規則不同，各自在路由裡先擋完。
- * `mode` 也由呼叫端先讀好：讀不到模式時該在任何寫入之前停（見 `resolveAttendanceMode`）。
+ * `modeOf` 也由呼叫端先讀好：讀不到模式時該在任何寫入之前停（見 `resolveAttendanceMode`）。
  */
 export async function writeDailyCheckin(
   supabase: SupabaseClient,
@@ -37,7 +37,11 @@ export async function writeDailyCheckin(
     checkinDate: string;
     /** 沒指名分校時，受限的呼叫者只寫得到自己分校的課堂（#966） */
     campusScope: CampusScope;
-    mode: AttendanceMode;
+    /**
+     * 課堂所在分校的點名方式（只有分校一層，12-05）。指名分校時課堂都在那間；
+     * 沒指名（行政掃碼站）時逐堂看，只有日到班分校的課堂補出席
+     */
+    modeOf: (campusId: string | null | undefined) => AttendanceMode;
     /**
      * 到班來源（#1100 #52）：`scan`＝掃碼、`manual`＝人工標記。**由呼叫端（伺服器）決定**，不信前端：
      * 機台一律 scan、老師名單「他到了」一律 manual、行政打卡端點照參數（沒帶當 manual）。
@@ -144,7 +148,8 @@ export async function writeDailyCheckin(
     leaves.some((leave) => leaveCoversSession(leave, session));
 
   let eventIds: string[] = [];
-  if (input.mode === 'daily_checkin') {
+  // 兩種模式都讀當天課堂：點名方式是逐堂看分校的（沒指名分校時同一次打卡可能跨兩種分校）
+  {
     // 2. 替該學生當天**實際有報名**的課堂建立 attendance_records（present）
     //
     // **原本是「當天這個分校的所有課堂」** —— 包含他根本沒報名的班，於是出勤紀錄裡
@@ -166,7 +171,7 @@ export async function writeDailyCheckin(
     // 加上 `!inner` 回 19 筆 —— 那筆確實會被吃掉。
     let eventsQuery = supabase
       .from('events')
-      .select('id, start_time, end_time, sessions(id, class_id, status)')
+      .select('id, start_time, end_time, campus_id, sessions(id, class_id, status)')
       .eq('org_id', orgId)
       .eq('event_date', checkinDate);
 
@@ -178,7 +183,11 @@ export async function writeDailyCheckin(
       eventsQuery = eventsQuery.in('campus_id', [...input.campusScope]);
     }
 
-    const { data: events } = await eventsQuery;
+    const { data: allEvents } = await eventsQuery;
+    // 隨堂點名分校的課堂只記到班、不補出席（rules/attendance-rules.md 1.2）
+    const events = ((allEvents ?? []) as Array<{ campus_id?: string | null }>).filter(
+      (event) => input.modeOf(event.campus_id) === 'daily_checkin',
+    );
 
     eventIds = enrolledEventIds(
       (events ?? []) as Array<{

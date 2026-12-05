@@ -87,12 +87,12 @@ run('#2227 第 2 張：今天有課的在籍學生在 DB 端篩（作業台日�
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(
-        "insert into organizations (name, attendance_mode) values ('#2227 契約：今天的在籍', 'daily_checkin') returning id",
+        "insert into organizations (name) values ('#2227 契約：今天的在籍') returning id",
       )
     )[0]!.id;
     [fx.campusA, fx.campusB] = (
       await q<{ id: string }>(
-        "insert into campuses (org_id, name) values ($1, 'A 校'), ($1, 'B 校') returning id",
+        "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'daily_checkin'), ($1, 'B 校', 'daily_checkin') returning id",
         [ctx.orgId],
       )
     ).map((r) => r.id) as [string, string];

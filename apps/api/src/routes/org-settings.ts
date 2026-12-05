@@ -6,8 +6,6 @@ import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 import { PAYMENT_INFO_MAX, normalizePaymentInfo } from '../lib/payment-info';
 
-const AttendanceModeSchema = z.enum(['per_session', 'daily_checkin']).openapi('AttendanceMode');
-
 const AttendanceResponsibleSchema = z.enum(['admin', 'teacher']).openapi('AttendanceResponsible');
 
 /** 插班／退班比例試算的基準。預設 days —— 按天永遠算得出來，按堂依賴 sessions 已生成 */
@@ -33,11 +31,6 @@ const OrgSettingsSchema = z
   .object({
     id: z.string().uuid(),
     name: z.string(),
-    /**
-     * **機構預設**（#1112）。實際生效的模式是分校層級：分校有設定用分校的，
-     * 沒有才是這一個 —— 推算在 `lib/attendance-mode.ts`，要「某分校現在是哪種模式」別讀這裡。
-     */
-    attendanceMode: AttendanceModeSchema,
     attendanceResponsible: AttendanceResponsibleSchema,
     attendanceRetroactiveDays: z.number().int().min(0),
     /** 學年升級日（`MM-DD`，#1820）。只用來提醒管理員，不自動執行 */
@@ -71,9 +64,10 @@ const OrgSettingsSchema = z
   })
   .openapi('OrgSettings');
 
+// `.strict()`：點名方式 12-05 拿掉機構層（只在分校，`PUT /api/campuses/:id`）——
+// 還帶 `attendanceMode` 來的是舊畫面，回 400 讓它看得到，不默默吞掉
 const UpdateOrgSettingsSchema = z
   .object({
-    attendanceMode: AttendanceModeSchema.optional(),
     attendanceResponsible: AttendanceResponsibleSchema.optional(),
     attendanceRetroactiveDays: z.coerce.number().int().min(0).optional(),
     gradePromotionMonthDay: z
@@ -93,6 +87,7 @@ const UpdateOrgSettingsSchema = z
     /** 存的時候排序；空陣列 = 不推任何繳費提醒 */
     invoiceReminderOffsets: InvoiceReminderOffsetsSchema.optional(),
   })
+  .strict()
   .openapi('UpdateOrgSettings');
 
 /**
@@ -120,7 +115,6 @@ export function toOrgSettingsResponse(row: Record<string, unknown>, includeFinan
   const base = {
     id: row['id'] as string,
     name: row['name'] as string,
-    attendanceMode: row['attendance_mode'] as 'per_session' | 'daily_checkin',
     attendanceResponsible: (row['attendance_responsible'] as 'admin' | 'teacher') ?? 'admin',
     attendanceRetroactiveDays: (row['attendance_retroactive_days'] as number) ?? 0,
     gradePromotionMonthDay: (row['grade_promotion_month_day'] as string | undefined) ?? '09-01',
@@ -151,13 +145,13 @@ export function touchesFinanceSettings(body: Record<string, unknown>): boolean {
 
 const app = new OpenAPIHono<AppEnv>();
 
-// 讀是全域的（老師要知道自己的點名時窗、儀表板要知道 attendanceMode），
+// 讀是全域的（老師要知道自己的點名時窗），
 // 但**改組織設定只有管理員、而且要有 manage_org_settings**。
 // 這一行原本不存在 —— 見 kb/wiki/architecture/authorization-scope.md 洞 1。
 app.use('/settings', writeRequiresAdmin('manage_org_settings'));
 
 const SELECT_FIELDS =
-  'id, name, attendance_mode, attendance_responsible, attendance_retroactive_days, invoice_due_days, billing_reminder_days, leave_waiver_days, meal_default_price, proration_basis, payment_info, invoice_reminder_offsets, grade_promotion_month_day, grade_promotion_reminder_days, application_review_days, trial_followup_days';
+  'id, name, attendance_responsible, attendance_retroactive_days, invoice_due_days, billing_reminder_days, leave_waiver_days, meal_default_price, proration_basis, payment_info, invoice_reminder_offsets, grade_promotion_month_day, grade_promotion_reminder_days, application_review_days, trial_followup_days';
 
 // GET /api/org/settings
 app.openapi(
@@ -230,7 +224,6 @@ app.openapi(
     }
 
     const updates: Record<string, unknown> = {};
-    if (body.attendanceMode !== undefined) updates['attendance_mode'] = body.attendanceMode;
     if (body.attendanceResponsible !== undefined)
       updates['attendance_responsible'] = body.attendanceResponsible;
     if (body.attendanceRetroactiveDays !== undefined)
@@ -268,11 +261,7 @@ app.openapi(
     }
 
     /**
-     * **#828：這是整個系統設定區裡影響面最大的開關，而它原本是唯一一個改了不留痕跡的。**
-     *
-     * `attendance_mode` 不是外觀選項 —— 它決定老師端有沒有點名入口、出勤紀錄怎麼產生
-     * （`schedule.page.ts` 的 `isTeacherLed()` 吃它）。在這一筆之前，
-     * **沒有任何方法可以回答「是誰、什麼時候把出勤模式改掉的」。**
+     * **#828：組織設定改了要留痕跡**（當初起因是機構層的點名方式，12-05 已移到分校）。
      *
      * `details` 記的是**這次請求實際送出的欄位**（`updates` 的 key 是 snake_case 的
      * 欄位名），不是整張設定 —— 一次只改一個欄位時，稽核紀錄不該看起來像全部都動了。

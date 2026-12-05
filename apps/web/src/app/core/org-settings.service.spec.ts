@@ -7,7 +7,6 @@ import { OrgSettingsService } from './org-settings.service';
 const SETTINGS = {
   id: 'org-1',
   name: 'Clessia Demo',
-  attendanceMode: 'per_session' as const,
   attendanceResponsible: 'teacher' as const,
   attendanceRetroactiveDays: 7,
 };

@@ -14,7 +14,6 @@ import { MessageService } from 'primeng/api';
 import { RouteObj, RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import {
   OrgSettingsService,
-  type AttendanceMode,
   type AttendanceResponsible,
   type OrgSettings,
   type UpdateOrgSettingsInput,
@@ -90,16 +89,12 @@ export class SettingsPage implements OnInit {
   });
 
   protected readonly loading = signal(true);
-  protected readonly saving = signal(false);
   protected readonly settings = signal<OrgSettings | null>(null);
   protected readonly loadFailed = signal(false);
   /**
    * ngModel 需要一個初始值，而這個值**只在取數回來之前存在** ——
    * 模板的失敗態不渲染表單，所以它不再有機會被當成「讀到的值」存回去（#805）。
    */
-  protected attendanceModeValue: AttendanceMode = 'per_session';
-
-  /** 同 attendanceModeValue：只在取數回來之前存在，失敗態不渲染表單（#805） */
   protected attendanceResponsibleValue: AttendanceResponsible = 'admin';
   protected readonly savingResponsible = signal(false);
 
@@ -169,16 +164,7 @@ export class SettingsPage implements OnInit {
     { label: '老師負責', value: 'teacher' },
   ];
 
-  protected readonly attendanceModeOptions = [
-    { label: '隨堂點名', value: 'per_session' },
-    { label: '日到班', value: 'daily_checkin' },
-  ];
-
-  /** 兩段出勤設定收起時的摘要（#1882）：寫**存著的**值，不是還沒按儲存的選擇 */
-  protected readonly attendanceModeSummary = computed(() => {
-    const v = this.settings()?.attendanceMode;
-    return this.attendanceModeOptions.find((o) => o.value === v)?.label ?? '';
-  });
+  /** 收起時的摘要（#1882）：寫**存著的**值，不是還沒按儲存的選擇 */
   protected readonly attendanceResponsibleSummary = computed(() => {
     const v = this.settings()?.attendanceResponsible;
     return this.attendanceResponsibleOptions.find((o) => o.value === v)?.label ?? '';
@@ -194,7 +180,6 @@ export class SettingsPage implements OnInit {
     this.orgSettingsService.getSettings().subscribe({
       next: (s) => {
         this.settings.set(s);
-        this.attendanceModeValue = s.attendanceMode;
         this.attendanceResponsibleValue = s.attendanceResponsible;
         this.paymentInfoValue = s.paymentInfo ?? '';
         this.billingReminderDaysValue = s.billingReminderDays ?? 14;
@@ -213,73 +198,6 @@ export class SettingsPage implements OnInit {
       error: () => {
         this.loadFailed.set(true);
         this.loading.set(false);
-      },
-    });
-  }
-
-  protected modeLabel(v: AttendanceMode | undefined): string {
-    return this.attendanceModeOptions.find((o) => o.value === v)?.label ?? '';
-  }
-
-  /**
-   * #1314 SE1（A6 settings general）：改選之後先確認，寫清楚會影響什麼。沒改就不打 API。
-   * 分校的 `attendance_mode` 是 null＝沿用機構（`campuses.ts`），所以「沿用的分校一起改」是真的。
-   */
-  protected confirmAttendanceMode(): void {
-    const to = this.attendanceModeValue;
-    if (to === this.settings()?.attendanceMode) return;
-    const label = this.modeLabel(to);
-    const toDaily = to === 'daily_checkin';
-    const data: ConfirmDialogData = {
-      message: [
-        '會影響每天的點名方式，建議在沒有課的時段改。',
-        toDaily
-          ? '・學生掃碼到班後，當天所有的課都會自動算出席，老師不用逐堂點名。'
-          : '・學生掃碼只記到班時間，每堂課的出席要老師或管理員逐堂確認。',
-        toDaily
-          ? '・儀表板：顯示「今天到班」看板（預計幾人、已到、該到沒到）。'
-          : '・儀表板：多一張「待點名」卡，列出還沒點名的課。',
-        '・沿用機構設定的分校會一起改；自己設了模式的分校不動。',
-        '・已經記下的出缺席不會被改寫。',
-      ].join('\n'),
-      acceptLabel: `改成${label}`,
-    };
-    const ref = this.dialogService.open(ConfirmDialogComponent, {
-      header: `出勤紀錄模式改成${label}？`,
-      width: 'var(--dlg-w-md)',
-      showHeader: false,
-      modal: true,
-      appendTo: 'body',
-      data,
-    });
-    if (!ref) return;
-    ref.onClose.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((ok) => {
-      if (ok) this.saveAttendanceMode();
-    });
-  }
-
-  protected saveAttendanceMode(): void {
-    this.saving.set(true);
-    this.orgSettingsService.updateSettings({ attendanceMode: this.attendanceModeValue }).subscribe({
-      next: (s) => {
-        this.settings.set(s);
-        this.saving.set(false);
-        this.messageService.add({
-          severity: 'success',
-          summary: '已儲存',
-          detail: `出勤紀錄模式已改成${this.modeLabel(s.attendanceMode)}`,
-        });
-      },
-      error: () => {
-        // 分段鈕退回存著的值：不然畫面選著沒存成功的那個，摘要卻寫另一個（#1882）
-        const saved = this.settings()?.attendanceMode;
-        if (saved) this.attendanceModeValue = saved;
-        this.saving.set(false);
-        this.messageService.add({
-          severity: 'error',
-          summary: '錯誤',
-          detail: '儲存失敗，請稍後再試',
-        });
       },
     });
   }

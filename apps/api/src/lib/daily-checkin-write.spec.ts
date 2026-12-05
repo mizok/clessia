@@ -7,8 +7,12 @@ import { writeDailyCheckin } from './daily-checkin-write';
  * #2708：老師先標「他到了」（manual）、學生之後掃碼（scan）→ 把那筆升級成掃碼紀錄，
  * 不是被當重掃吞掉。反向與同來源重按都不動。這裡只守 `daily_checkins` 這一張表的分支。
  */
-function fake(existing: { source: 'scan' | 'manual'; checked_in_by: string | null } | null) {
+function fake(
+  existing: { source: 'scan' | 'manual'; checked_in_by: string | null } | null,
+  tables: Record<string, unknown[]> = {},
+) {
   const updates: Array<{ patch: unknown; eqs: Record<string, unknown> }> = [];
+  const upserts: Array<{ table: string; rows: unknown }> = [];
   const row = {
     id: 'ck-1',
     org_id: 'o1',
@@ -24,9 +28,13 @@ function fake(existing: { source: 'scan' | 'manual'; checked_in_by: string | nul
       let patch: unknown = null;
       const q: Record<string, unknown> = {};
       Object.assign(q, {
-        upsert: () => ({
-          select: () => Promise.resolve({ data: existing ? [] : [row], error: null }),
-        }),
+        upsert: (rows: unknown) => {
+          upserts.push({ table, rows });
+          return {
+            select: () => Promise.resolve({ data: existing ? [] : [row], error: null }),
+            then: (ok: (v: unknown) => unknown) => Promise.resolve({ error: null }).then(ok),
+          };
+        },
         update: (p: unknown) => {
           patch = p;
           return q;
@@ -50,13 +58,15 @@ function fake(existing: { source: 'scan' | 'manual'; checked_in_by: string | nul
               error: null,
             }).then(ok);
           }
-          return Promise.resolve(empty).then(ok);
+          return Promise.resolve(tables[table] ? { data: tables[table], error: null } : empty).then(
+            ok,
+          );
         },
       });
       return q;
     },
   } as unknown as SupabaseClient;
-  return { supabase, updates };
+  return { supabase, updates, upserts };
 }
 
 const input = (source: 'scan' | 'manual') => ({
@@ -66,7 +76,7 @@ const input = (source: 'scan' | 'manual') => ({
   campusId: undefined,
   checkinDate: '2026-12-03',
   campusScope: null,
-  mode: 'per_session' as const,
+  modeOf: () => 'per_session' as const,
   source,
 });
 
@@ -108,5 +118,45 @@ describe('writeDailyCheckin —— 掃碼升級人工標記（#2708）', () => {
     const { supabase } = fake(null);
     const out = await writeDailyCheckin(supabase, input('scan'));
     expect(out).toMatchObject({ alreadyCheckedIn: false, upgradedFromManual: false });
+  });
+});
+
+/**
+ * 點名方式只有分校一層（12-05）：行政掃碼站沒指名分校時，同一次打卡可能跨兩種分校 ——
+ * 逐堂看課堂所在分校，只有日到班分校的課補出席，隨堂點名分校的課留給老師點。
+ */
+describe('writeDailyCheckin —— 逐堂看分校的點名方式', () => {
+  const classOf = (id: string) => [{ id: `s-${id}`, class_id: id, status: 'scheduled' }];
+  it('沒指名分校：日到班分校的課寫出席，隨堂分校的課不寫', async () => {
+    const { supabase, upserts } = fake(null, {
+      enrollments: [
+        { class_id: 'k-daily', effective_from: '2026-01-01', effective_to: null },
+        { class_id: 'k-per', effective_from: '2026-01-01', effective_to: null },
+      ],
+      events: [
+        { id: 'e-daily', campus_id: 'c-daily', sessions: classOf('k-daily') },
+        { id: 'e-per', campus_id: 'c-per', sessions: classOf('k-per') },
+      ],
+    });
+    const out = await writeDailyCheckin(supabase, {
+      ...input('scan'),
+      modeOf: (campusId) => (campusId === 'c-daily' ? 'daily_checkin' : 'per_session'),
+    });
+    expect(out.error === null && out.eventIds).toEqual(['e-daily']);
+    const written = upserts.find((u) => u.table === 'attendance_records')?.rows as Array<{
+      event_id: string;
+      status: string;
+    }>;
+    expect(written.map((r) => [r.event_id, r.status])).toEqual([['e-daily', 'present']]);
+  });
+
+  it('全是隨堂分校：一筆課堂出席都不寫（到班照記）', async () => {
+    const { supabase, upserts } = fake(null, {
+      enrollments: [{ class_id: 'k-per', effective_from: '2026-01-01', effective_to: null }],
+      events: [{ id: 'e-per', campus_id: 'c-per', sessions: classOf('k-per') }],
+    });
+    const out = await writeDailyCheckin(supabase, input('scan'));
+    expect(out.error === null && out.eventIds).toEqual([]);
+    expect(upserts.map((u) => u.table)).toEqual(['daily_checkins']);
   });
 });

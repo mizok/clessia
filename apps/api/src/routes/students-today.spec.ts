@@ -150,8 +150,12 @@ function seed(mode: 'daily_checkin' | 'per_session' = 'daily_checkin') {
     { ...session('c-off', '08:00'), status: 'cancelled' },
   ];
   return createMultiOrgDb({
-    organizations: [{ id: ORG, attendance_mode: mode }],
-    campuses: [],
+    organizations: [{ id: ORG }],
+    // 點名方式只有分校一層（12-05）
+    campuses: [
+      { id: 'campus-1', org_id: ORG, attendance_mode: mode },
+      { id: 'campus-2', org_id: ORG, attendance_mode: mode },
+    ],
     students: [
       student('s-arrived'),
       student('s-missing', 'J2'),

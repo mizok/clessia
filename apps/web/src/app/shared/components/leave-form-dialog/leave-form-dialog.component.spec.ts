@@ -52,7 +52,7 @@ describe('LeaveFormDialogComponent', () => {
         businessHours: null,
         isActive: true,
         paymentInfo: null,
-        attendanceMode: null,
+        attendanceMode: 'daily_checkin',
         photoUrl: null,
         createdAt: '2026-04-09T00:00:00.000Z',
         updatedAt: '2026-04-09T00:00:00.000Z',

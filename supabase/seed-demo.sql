@@ -122,7 +122,7 @@ BEGIN
   -- 1. 機構與分校
   -- ==========================================================================
   UPDATE public.organizations
-     SET name = '晨曦文理補習班', attendance_mode = 'daily_checkin', meal_default_price = 75,
+     SET name = '晨曦文理補習班', meal_default_price = 75,
          invoice_due_days = 14,
          payment_info = '現金請到櫃台繳；匯款請寫學生姓名，帳戶見各分校。'
    WHERE id = v_org;

@@ -3,7 +3,7 @@ title: 課堂狀態（sessions.status）規則
 summary: sessions.status 目前只有 scheduled 與 cancelled 會被寫入，completed 沒有任何寫入路徑；這一頁記錄哪些程式碼依賴這個現況、誰會在 completed 第一次被寫入的那天改變行為，以及刪除守門為什麼用 OR 而不是替換條件。
 category: rule
 status: active
-updated: 2026-11-18
+updated: 2026-12-05
 tags: [rules, sessions, attendance, classes]
 ---
 
@@ -116,7 +116,7 @@ API 側對應的預設值在 `routes/attendance.ts:1002` 與 `routes/sessions.ts
 - **點名制分校**：只有點過名（`completed`）才算發生。過期但沒點名、停課的都不算 —— 這種班**可以刪**
 - **日到班分校**：沒有點名這個動作（#2546 的 `completeTakenSessions` 刻意不動日到班，`completed` 不會出現），
   維持日期判斷：台北今天以前、**且沒停課**
-- 停課的堂無論哪種模式都沒發生；分校模式 `coalesce(campuses.attendance_mode, organizations.attendance_mode)`
+- 停課的堂無論哪種模式都沒發生；分校模式 `campuses.attendance_mode`（12-05 起只有分校一層；舊式是 `coalesce(分校, 機構)`）
 - 查詢失敗照舊 fail-closed（刪除在交易裡丟出 → 500、什麼都沒刪；列表 → 500 不回 0）
 
 前提是 #2546：點名提交（`PATCH /api/attendance/batch`、停課／復課／代課的遷移）就把那堂寫成 `completed`，

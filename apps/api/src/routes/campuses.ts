@@ -26,8 +26,8 @@ const CampusSchema = z
     /** 營業時間（櫃台時間），單行自由文字（#2677）。null = 沒填 */
     businessHours: z.string().nullable(),
     isActive: z.boolean(),
-    /** 出勤模式（#1112）。null = 沿用機構預設（`organizations.attendance_mode`） */
-    attendanceMode: z.enum(['per_session', 'daily_checkin']).nullable(),
+    /** 點名方式。只有分校一層（12-05 拿掉機構層），一定有值 */
+    attendanceMode: z.enum(['per_session', 'daily_checkin']),
     /** 帳戶資訊（#1073）。null = 沿用機構預設（`organizations.payment_info`） */
     paymentInfo: z.string().nullable(),
     /** 分校門口照的網址（#2695）。null = 沒圖 */
@@ -71,8 +71,8 @@ const CreateCampusSchema = z
     phone: z.string().max(30).nullable().optional().openapi({ description: '分校電話' }),
     businessHours: BusinessHoursInput,
     isActive: z.boolean().optional().openapi({ description: '是否啟用' }),
-    /** 同 UpdateCampus：要 `manage_org_settings`；不帶／null = 沿用機構預設（A6 新增表單就有這欄，#1314 SE3） */
-    attendanceMode: z.enum(['per_session', 'daily_checkin']).nullable().optional(),
+    /** 同 UpdateCampus：要 `manage_org_settings`；不帶＝日到班（DB 預設，#976）。不收 null（沒有機構層可跟） */
+    attendanceMode: z.enum(['per_session', 'daily_checkin']).optional(),
     /** 同 UpdateCampus：要 `manage_finance`；不帶／空白 = 沿用機構預設 */
     paymentInfo: z.string().max(PAYMENT_INFO_MAX).nullable().optional(),
   })
@@ -85,8 +85,8 @@ const UpdateCampusSchema = z
     phone: z.string().max(30).nullable().optional(),
     businessHours: BusinessHoursInput,
     isActive: z.boolean().optional(),
-    /** null = 改回沿用機構預設。要 `manage_org_settings`（跟改機構預設同一個門檻） */
-    attendanceMode: z.enum(['per_session', 'daily_checkin']).nullable().optional(),
+    /** 要 `manage_org_settings`。不收 null（沒有機構層可跟，12-05） */
+    attendanceMode: z.enum(['per_session', 'daily_checkin']).optional(),
     /** null／空白 = 改回沿用機構預設。要 `manage_finance`（跟機構預設同一個門檻，#1073） */
     paymentInfo: z.string().max(PAYMENT_INFO_MAX).nullable().optional(),
   })
@@ -155,7 +155,7 @@ function mapCampus(row: Record<string, unknown>, supabaseUrl: string) {
     phone: row['phone'] as string | null,
     businessHours: normalizeBusinessHours(row['business_hours']),
     isActive: row['is_active'] as boolean,
-    attendanceMode: (row['attendance_mode'] as 'per_session' | 'daily_checkin' | null) ?? null,
+    attendanceMode: row['attendance_mode'] as 'per_session' | 'daily_checkin',
     paymentInfo: normalizePaymentInfo(row['payment_info']),
     photoUrl: mediaUrl(supabaseUrl, row['photo_path']),
     createdAt: row['created_at'] as string,
@@ -574,8 +574,8 @@ app.openapi(updateRoute, async (c) => {
   }
   if (body.isActive !== undefined) updateData['is_active'] = body.isActive;
 
-  // #1112：出勤模式跟機構預設（`PATCH /api/org/settings`）同一個門檻 —— 這支 PUT 只要 admin，
-  // 不另擋的話沒有 manage_org_settings 的管理員繞到分校就改得到同一個開關。
+  // #1112：點名方式要 manage_org_settings —— 這支 PUT 只要 admin，
+  // 不另擋的話沒有 manage_org_settings 的管理員就改得到這個開關（機構層 12-05 拿掉，門檻照舊）。
   // 受分校限制者只能改自己管的分校（這支 PUT 的其餘欄位目前沒有分校範圍，那是另一張單）。
   if (body.attendanceMode !== undefined) {
     if (

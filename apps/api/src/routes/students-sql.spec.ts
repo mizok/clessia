@@ -204,7 +204,7 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
       const pool = {
         query: vi.fn(async (sql: string, _params?: unknown[]) =>
           sql === STUDENT_TODAY_SQL
-            ? { rows: [{ result: { orgMode: 'per_session', sessions: [], campuses: [] } }] }
+            ? { rows: [{ result: { campusMode: 'per_session', sessions: [], campuses: [] } }] }
             : { rows: [{ result: SQL_RESULT }] },
         ),
       };

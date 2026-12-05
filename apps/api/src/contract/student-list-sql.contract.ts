@@ -327,9 +327,7 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
 
     // 今日到班（刀 1b）：日到班模式、一校那班今天 00:00 有課（時間已過，到／沒到都定了）、甲打了卡
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
-    await q("update organizations set attendance_mode = 'daily_checkin' where id = $1", [
-      ctx.orgId,
-    ]);
+    await q("update campuses set attendance_mode = 'daily_checkin' where org_id = $1", [ctx.orgId]);
     // 到課時間的 fixture 要跟「幾點跑」無關（classifyToday 沒有寬限：到課時間一到就是沒到）：
     // 一校那班今天的課堂 23:59、掛的活動 00:00 —— 到課時間從活動取 → 00:00，沒打卡的一律「沒到」；
     // 讀不到活動的話會變 23:59「還沒到」。只有 23:58–24:00 跑會分不出來
@@ -350,7 +348,7 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
        values ($1, $2, $3, '23:58', '23:59', 'scheduled', 'unassigned')`,
       [otherOrg, klass['c1'], today],
     );
-    // 二校設成逐堂點名（機構是日到班）：指定二校時沒有今日到班
+    // 二校設成逐堂點名（一校是日到班）：指定二校時沒有今日到班
     await q("update campuses set attendance_mode = 'per_session' where id = $1", [campus.c2]);
     await q(
       'insert into daily_checkins (org_id, student_id, checkin_date, checked_in_at) values ($1, $2, $3, now())',

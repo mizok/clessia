@@ -89,10 +89,13 @@ run('#2546 課堂點名提交與狀態遷移', () => {
     );
     ctx.userId = admin!.user_id;
     ctx.orgId = await one(
-      "insert into organizations (name, attendance_mode) values ('#2546 契約：課堂生命週期', 'per_session')",
+      "insert into organizations (name) values ('#2546 契約：課堂生命週期')",
       [],
     );
-    fx.campus = await one("insert into campuses (org_id, name) values ($1, 'A 校')", [ctx.orgId]);
+    fx.campus = await one(
+      "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session')",
+      [ctx.orgId],
+    );
     fx.daily = await one(
       "insert into campuses (org_id, name, attendance_mode) values ($1, 'B 校', 'daily_checkin')",
       [ctx.orgId],

@@ -283,7 +283,7 @@ run('作業台今天：整支走 pg，內容與範圍照舊（#1595 P2 ①）', 
 
   /** 打一次，順便數這次打了幾支 PostgREST */
   const today = async (mode: 'per_session' | 'daily_checkin', scope: string[] | null, qs = '') => {
-    await q('update organizations set attendance_mode = $2 where id = $1', [ctx.orgId, mode]);
+    await q('update campuses set attendance_mode = $2 where org_id = $1', [ctx.orgId, mode]);
     ctx.campusScope = scope;
     const spy = vi.spyOn(globalThis, 'fetch');
     try {

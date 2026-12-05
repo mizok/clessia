@@ -14,15 +14,21 @@ import dailyCheckinsApp from './daily-checkins';
  * 這裡守的是 upsert 的**選項**，不是結果：兩種寫法在假 supabase 的回傳上看不出差別，
  * 差別只存在於「送給 PostgREST 的是哪一組參數」。
  */
+const C1 = '00000000-0000-4000-8000-0000000000c1';
+const C2 = '00000000-0000-4000-8000-0000000000c2';
+
 function createCheckinApp(
   fixture: {
     events?: Array<{ id: string; sessions: unknown; start_time?: string; end_time?: string }>;
     enrollments?: Array<{ class_id: string; effective_from: string; effective_to: string | null }>;
-    /** `organizations.attendance_mode`；預設日到班（DB 預設，#976） */
+    /**
+     * 唯一那間分校（`C1`）的 `campuses.attendance_mode`；預設日到班（DB 預設，#976）。
+     * 點名方式只有分校一層（12-05）。沒給 `campus_id` 的課堂／班級都算在 C1
+     */
     mode?: 'daily_checkin' | 'per_session';
-    /** `campuses.attendance_mode`（#1112）；null = 沿用機構預設 */
-    campusMode?: 'daily_checkin' | 'per_session' | null;
-    orgError?: boolean;
+    /** 第二間分校 `C2` 的點名方式（沒指名分校時跨分校打卡用） */
+    otherCampusMode?: 'daily_checkin' | 'per_session';
+    modeError?: boolean;
     /** 當天已經打過卡（#1127）：衝突時 upsert 什麼都不回，路由要讀回原本那筆 */
     existingCheckedInAt?: string;
     /** 既有那筆到班的來源（#2708：manual 遇到掃碼會升級） */
@@ -114,19 +120,13 @@ function createCheckinApp(
               ? { data: cardRows()[0] ?? null, error: null }
               : table === 'daily_checkins'
                 ? { data: checkinRow(fixture.existingCheckedInAt ?? ''), error: null }
-                : table === 'organizations'
-                  ? fixture.orgError
-                    ? { data: null, error: { message: 'boom' } }
-                    : { data: { attendance_mode: fixture.mode ?? 'daily_checkin' }, error: null }
-                  : table === 'campuses'
-                    ? { data: { attendance_mode: fixture.campusMode ?? null }, error: null }
-                    : {
-                        data:
-                          table === 'students'
-                            ? { id: 'stu-1', name: '王小明', is_active: !fixture.studentInactive }
-                            : null,
-                        error: null,
-                      },
+                : {
+                    data:
+                      table === 'students'
+                        ? { id: 'stu-1', name: '王小明', is_active: !fixture.studentInactive }
+                        : null,
+                    error: null,
+                  },
           ),
         then: (onfulfilled?: ((value: { data: unknown[] }) => unknown) | null) => {
           if (updatePatch && table === 'daily_checkins') {
@@ -137,6 +137,21 @@ function createCheckinApp(
                 : [],
             }).then(onfulfilled ?? undefined);
           }
+          if (table === 'campuses') {
+            return Promise.resolve(
+              fixture.modeError
+                ? { data: null, error: { message: 'boom' } }
+                : {
+                    data: [
+                      { id: C1, attendance_mode: fixture.mode ?? 'daily_checkin' },
+                      { id: C2, attendance_mode: fixture.otherCampusMode ?? 'per_session' },
+                    ],
+                    error: null,
+                  },
+            ).then(onfulfilled as never);
+          }
+          const inC1 = (row: Record<string, any>) =>
+            row['campus_id'] !== undefined ? row : { ...row, campus_id: C1 };
           const data =
             table === 'checkin_cards'
               ? cardRows()
@@ -153,10 +168,12 @@ function createCheckinApp(
                           (row) =>
                             !classIdFilter || classIdFilter.includes(row['class_id'] as string),
                         )
-                      : (fixture.events ?? [
-                          { id: 'event-1', sessions: [{ class_id: 'class-1' }] },
-                          { id: 'event-2', sessions: [{ class_id: 'class-1' }] },
-                        ]);
+                      : (
+                          (fixture.events ?? [
+                            { id: 'event-1', sessions: [{ class_id: 'class-1' }] },
+                            { id: 'event-2', sessions: [{ class_id: 'class-1' }] },
+                          ]) as Array<Record<string, any>>
+                        ).map(inC1);
           return Promise.resolve({ data }).then(onfulfilled ?? undefined);
         },
       };
@@ -514,37 +531,39 @@ describe('POST /api/daily-checkins —— 只寫有報名的課堂', () => {
     expect(statusByEvent).toEqual({ 'ev-am': 'present', 'ev-pm': 'on_leave' });
   });
 
-  // #1112：出勤模式是分校層級 —— 打卡帶了分校，就看那個分校的設定
-  const CAMPUS = '00000000-0000-4000-8000-0000000000c1';
+  // 點名方式只有分校一層（12-05）：打卡帶了分校，那間的值直接生效
+  const CAMPUS = C1;
 
-  it('分校設課堂模式、機構是日到班：照分校，不寫課堂出勤', async () => {
-    const { wroteCheckin, eventIds } = await checkin(
-      { mode: 'daily_checkin', campusMode: 'per_session' },
-      CAMPUS,
-    );
+  it('指名分校、那間是隨堂點名：到班照記，不寫課堂出勤', async () => {
+    const { wroteCheckin, eventIds } = await checkin({ mode: 'per_session' }, CAMPUS);
 
     expect(wroteCheckin).toBe(true);
     expect(eventIds).toEqual([]);
   });
 
-  it('分校設日到班、機構是課堂模式：照分校，寫課堂出勤', async () => {
-    const { eventIds } = await checkin(
-      { mode: 'per_session', campusMode: 'daily_checkin' },
-      CAMPUS,
-    );
+  it('指名分校、那間是日到班：寫課堂出勤', async () => {
+    const { eventIds } = await checkin({ mode: 'daily_checkin' }, CAMPUS);
 
     expect(eventIds).toEqual(['event-1', 'event-2']);
   });
 
-  it('分校沒設定（null）：沿用機構預設', async () => {
-    const { eventIds } = await checkin({ mode: 'per_session', campusMode: null }, CAMPUS);
+  // 行政掃碼站不帶分校：同一個學生當天可能在兩種分校各有課 —— 逐堂看課堂所在分校
+  it('沒指名分校：只替日到班分校的課寫出席，隨堂分校的課留給老師點', async () => {
+    const { statusByEvent } = await checkin({
+      mode: 'daily_checkin',
+      otherCampusMode: 'per_session',
+      events: [
+        { id: 'ev-c1', campus_id: C1, sessions: [{ class_id: 'class-1' }] },
+        { id: 'ev-c2', campus_id: C2, sessions: [{ class_id: 'class-1' }] },
+      ] as never,
+    });
 
-    expect(eventIds).toEqual([]);
+    expect(statusByEvent).toEqual({ 'ev-c1': 'present' });
   });
 
-  // 讀不到模式就不知道該不該寫出勤 —— 在任何寫入之前停下，不猜
-  it('讀機構設定失敗：500，到班紀錄也不寫', async () => {
-    const { status, wroteCheckin, eventIds } = await checkin({ orgError: true });
+  // 讀不到點名方式就不知道該不該寫出勤 —— 在任何寫入之前停下，不猜
+  it('讀分校點名方式失敗：500，到班紀錄也不寫', async () => {
+    const { status, wroteCheckin, eventIds } = await checkin({ modeError: true });
 
     expect(status).toBe(500);
     expect(wroteCheckin).toBe(false);
@@ -710,7 +729,7 @@ describe('POST /api/daily-checkins —— 確認資訊（學生名＋今日課�
     start_time: start,
     end_time: '21:00:00',
     status,
-    classes: { name: `班-${classId}` },
+    classes: { name: `班-${classId}`, campus_id: C1 },
   });
   const sessions = [
     session('s-late', 'class-1', '19:00:00'),

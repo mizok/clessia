@@ -14,7 +14,6 @@ import { SettingsPage } from './settings.page';
 const DAILY_CHECKIN: OrgSettings = {
   id: 'org-1',
   name: 'Clessia Demo',
-  attendanceMode: 'daily_checkin',
   attendanceResponsible: 'admin',
   attendanceRetroactiveDays: 0,
   gradePromotionMonthDay: '09-01',
@@ -226,32 +225,37 @@ describe('SettingsPage', () => {
     expect(component).toBeTruthy();
   });
 
-  it('取數成功時渲染表單，選中的是讀回來的值', async () => {
+  it('取數成功時渲染表單', async () => {
     await setup();
 
-    expect(bodyText()).toContain('出勤紀錄模式');
-    expect(component['attendanceModeValue']).toBe('daily_checkin');
+    expect(bodyText()).toContain('誰負責點名');
+  });
+
+  // 點名方式只有分校一層（擁有者 12-05 裁定）：一般設定不再有機構的那一項
+  it('沒有「出勤紀錄模式」這一項（點名方式在分校設定）', async () => {
+    await setup();
+
+    expect(bodyText()).not.toContain('出勤紀錄模式');
+    expect(bodyText()).not.toContain('點名方式');
+    expect(bodyText()).not.toContain('隨堂點名');
   });
 
   /**
    * **#805：取數失敗時不能渲染一個沒讀到的值。**
-   * 原本失敗只關掉 `loading`，模板走 `@else` 把表單畫出來，
-   * `attendanceModeValue` 停在硬編碼的 `'per_session'` —— 一間實際設定為
-   * `daily_checkin` 的補習班會看到「隨堂點名」被選中。
+   * 原本失敗只關掉 `loading`，模板走 `@else` 把表單畫出來，各欄停在硬編碼的初始值。
    * 斷言**畫面主體**而不是某個 signal，因為使用者看到的是畫面。
    */
-  it('取數失敗時渲染「載入失敗」，不渲染出勤模式表單', async () => {
+  it('取數失敗時渲染「載入失敗」，不渲染表單', async () => {
     orgSettingsServiceMock.getSettings.mockReturnValue(throwError(() => new Error('boom')));
 
     await setup();
 
     expect(bodyText()).toContain('載入失敗');
-    expect(bodyText()).not.toContain('出勤紀錄模式');
+    expect(bodyText()).not.toContain('誰負責點名');
   });
 
   /**
-   * 這一條是 #805 真正的危害：**存回去會靜靜改掉出勤模式**，
-   * 而那個設定決定老師端有沒有點名入口、出勤紀錄怎麼產生。
+   * 這一條是 #805 真正的危害：**存回去會靜靜改掉設定**。
    * 沒有渲染出來的按鈕按不到 —— 所以斷言的是「按鈕不存在」。
    */
   it('取數失敗時沒有可按的儲存鈕', async () => {
@@ -273,7 +277,7 @@ describe('SettingsPage', () => {
     fixture.detectChanges();
 
     expect(orgSettingsServiceMock.getSettings).toHaveBeenCalledTimes(2);
-    expect(bodyText()).toContain('出勤紀錄模式');
+    expect(bodyText()).toContain('誰負責點名');
     expect(bodyText()).not.toContain('載入失敗');
   });
 
@@ -289,7 +293,7 @@ describe('SettingsPage', () => {
       expect(component['attendanceResponsibleValue']).toBe('teacher');
     });
 
-    it('儲存只送 attendanceResponsible，不夾帶出勤模式', async () => {
+    it('儲存只送 attendanceResponsible', async () => {
       await setup();
       component['attendanceResponsibleValue'] = 'teacher';
 
@@ -308,8 +312,8 @@ describe('SettingsPage', () => {
     });
   });
 
-  /** #1882：出勤兩段改成可收合的列，跟下面各段一致 */
-  describe('出勤兩段收成可收合的列（#1882）', () => {
+  /** #1882：出勤設定改成可收合的列，跟下面各段一致 */
+  describe('出勤設定收成可收合的列（#1882）', () => {
     const colls = () => [
       ...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLDetailsElement>(
         'details.settings-page__coll',
@@ -329,18 +333,17 @@ describe('SettingsPage', () => {
         : undefined;
     };
 
-    it('出勤紀錄模式、誰負責點名排最前面，全部預設收起；摘要寫存著的值', async () => {
+    it('誰負責點名排最前面，全部預設收起；摘要寫存著的值', async () => {
       await setup();
 
       const titles = colls().map((d) => d.querySelector('summary span')?.textContent?.trim());
-      expect(titles.slice(0, 2)).toEqual(['出勤紀錄模式', '誰負責點名']);
+      expect(titles[0]).toBe('誰負責點名');
       expect(colls().every((d) => !d.open)).toBe(true);
-      expect(summaryText('出勤紀錄模式')).toBe('出勤紀錄模式 日到班');
       expect(summaryText('誰負責點名')).toBe('誰負責點名 行政負責');
     });
 
     // 收起來之後分段鈕旁邊沒有可見標題，讀屏靠 aria-labelledby 指回列標題
-    it('兩組分段鈕的 aria-labelledby 指到各自的列標題', async () => {
+    it('分段鈕的 aria-labelledby 指到列標題', async () => {
       await setup();
       const root = fixture.nativeElement as HTMLElement;
       const labelOf = (title: string) => {
@@ -351,90 +354,22 @@ describe('SettingsPage', () => {
           .split(/\s+/);
         return ids.map((id) => root.querySelector(`#${id}`)?.textContent?.trim());
       };
-      expect(labelOf('出勤紀錄模式')).toContain('出勤紀錄模式');
       expect(labelOf('誰負責點名')).toContain('誰負責點名');
     });
 
     it('還沒按儲存的選擇不改摘要；儲存成功後摘要跟著改', async () => {
       await setup();
       orgSettingsServiceMock.updateSettings.mockReturnValue(
-        of({ ...DAILY_CHECKIN, attendanceMode: 'per_session', attendanceResponsible: 'teacher' }),
+        of({ ...DAILY_CHECKIN, attendanceResponsible: 'teacher' }),
       );
 
-      component['attendanceModeValue'] = 'per_session';
-      fixture.detectChanges();
-      expect(summaryText('出勤紀錄模式')).toBe('出勤紀錄模式 日到班');
-
-      component['saveAttendanceMode']();
       component['attendanceResponsibleValue'] = 'teacher';
+      fixture.detectChanges();
+      expect(summaryText('誰負責點名')).toBe('誰負責點名 行政負責');
+
       component['saveAttendanceResponsible']();
       fixture.detectChanges();
-      expect(summaryText('出勤紀錄模式')).toBe('出勤紀錄模式 隨堂點名');
       expect(summaryText('誰負責點名')).toBe('誰負責點名 老師負責');
-    });
-
-    // #1314 SE1（A6 settings general）：改選後「儲存：改成 X」，按下先確認、寫清楚影響，確認了才寫入
-    describe('出勤模式改之前先確認（#1314 SE1）', () => {
-      const open = () => {
-        const dialog = (component as unknown as { dialogService: DialogService }).dialogService;
-        return vi.spyOn(dialog, 'open');
-      };
-      const modeButton = () =>
-        (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-          '[aria-labelledby="settings-mode-title"] ~ p-button button',
-        );
-
-      it('沒改：鈕是「儲存」，按了不開確認、不寫入', async () => {
-        await setup();
-        const spy = open();
-        expect(modeButton()?.textContent).toContain('儲存');
-        expect(modeButton()?.textContent).not.toContain('改成');
-        component['confirmAttendanceMode']();
-        expect(spy).not.toHaveBeenCalled();
-        expect(orgSettingsServiceMock.updateSettings).not.toHaveBeenCalled();
-      });
-
-      it.each([
-        [false, 0],
-        [true, 1],
-      ])('改了：鈕寫「儲存：改成隨堂點名」；確認框回 %s → 寫入 %i 次', async (answer, times) => {
-        await setup();
-        orgSettingsServiceMock.updateSettings.mockReturnValue(
-          of({ ...DAILY_CHECKIN, attendanceMode: 'per_session' }),
-        );
-        const spy = open().mockReturnValue({ onClose: of(answer) } as unknown as DynamicDialogRef);
-        component['attendanceModeValue'] = 'per_session';
-        fixture.detectChanges();
-        expect(modeButton()?.textContent).toContain('儲存：改成隨堂點名');
-
-        component['confirmAttendanceMode']();
-
-        const config = spy.mock.calls[0]![1] as {
-          header: string;
-          data: { message: string; acceptLabel: string };
-        };
-        expect(config.header).toBe('出勤紀錄模式改成隨堂點名？');
-        expect(config.data.acceptLabel).toBe('改成隨堂點名');
-        // 影響要寫清楚：掃碼、儀表板、沿用的分校、既有紀錄
-        expect(config.data.message).toContain('逐堂確認');
-        expect(config.data.message).toContain('待點名');
-        expect(config.data.message).toContain('沿用機構設定的分校會一起改');
-        expect(config.data.message).toContain('不會被改寫');
-        expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledTimes(times);
-      });
-
-      it('改成日到班：寫掃碼自動算出席、儀表板到班看板', async () => {
-        orgSettingsServiceMock.getSettings.mockReturnValue(
-          of({ ...DAILY_CHECKIN, attendanceMode: 'per_session' }),
-        );
-        await setup();
-        const spy = open().mockReturnValue({ onClose: of(false) } as unknown as DynamicDialogRef);
-        component['attendanceModeValue'] = 'daily_checkin';
-        component['confirmAttendanceMode']();
-        const config = spy.mock.calls[0]![1] as { data: { message: string } };
-        expect(config.data.message).toContain('當天所有的課都會自動算出席');
-        expect(config.data.message).toContain('今天到班');
-      });
     });
 
     it('儲存失敗：分段鈕退回存著的值、按鈕不再轉圈、出錯誤提示；摘要不變', async () => {
@@ -442,19 +377,13 @@ describe('SettingsPage', () => {
       const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
       orgSettingsServiceMock.updateSettings.mockReturnValue(throwError(() => new Error('boom')));
 
-      component['attendanceModeValue'] = 'per_session';
-      component['saveAttendanceMode']();
       component['attendanceResponsibleValue'] = 'teacher';
       component['saveAttendanceResponsible']();
       fixture.detectChanges();
 
-      expect(component['attendanceModeValue']).toBe('daily_checkin');
       expect(component['attendanceResponsibleValue']).toBe('admin');
-      expect(component['saving']()).toBe(false);
       expect(component['savingResponsible']()).toBe(false);
-      expect(toast).toHaveBeenCalledTimes(2);
       expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' }));
-      expect(summaryText('出勤紀錄模式')).toBe('出勤紀錄模式 日到班');
       expect(summaryText('誰負責點名')).toBe('誰負責點名 行政負責');
     });
   });
@@ -657,7 +586,7 @@ describe('SettingsPage', () => {
     it('沒有財務權限（回應沒有財務 key）→ 繳費段不畫；學年升級不是財務，照畫', async () => {
       await setup();
       // 報名流程（#1821）、學年升級（#1820）不是財務設定，照畫
-      expect(summaries().slice(2)).toEqual([
+      expect(summaries().slice(1)).toEqual([
         '報名流程 審核 3 天 · 試聽跟進 1 天',
         '學年升級 每年 9/1 · 前 7 天提醒',
       ]);
@@ -666,7 +595,7 @@ describe('SettingsPage', () => {
     it('有財務權限 → 「繳費」摘要寫生效值；學期與繳費週期搬到費用方案頁了，這裡不再有（使用者 11-02）', async () => {
       orgSettingsServiceMock.getSettings.mockReturnValue(of(FINANCE));
       await setup();
-      expect(summaries().slice(2)).toEqual([
+      expect(summaries().slice(1)).toEqual([
         '報名流程 審核 3 天 · 試聽跟進 1 天',
         '繳費 期限 7 天 · 到期前 3 天、到期當天提醒',
         '學年升級 每年 9/1 · 前 7 天提醒',
@@ -713,7 +642,7 @@ describe('SettingsPage', () => {
         of({ ...FINANCE, invoiceReminderOffsets: [] }),
       );
       await setup();
-      expect(summaries()[3]).toBe('繳費 期限 7 天 · 不推播提醒');
+      expect(summaries()[2]).toBe('繳費 期限 7 天 · 不推播提醒');
     });
   });
 

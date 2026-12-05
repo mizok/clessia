@@ -21,7 +21,7 @@ import { PagerComponent } from '@shared/components/pager/pager.component';
 
 // Services
 import { CampusesService, Campus, CampusListResponse } from '@core/campuses.service';
-import { OrgSettingsService, type AttendanceMode } from '@core/org-settings.service';
+import type { AttendanceMode } from '@core/org-settings.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 
@@ -157,22 +157,12 @@ export class CampusesPage implements OnInit {
     this.actionMenu().toggle(event);
   }
 
-  /** 機構預設的出勤模式：分校的 `attendanceMode` 是 null 時沿用它 */
-  private readonly orgSettings = inject(OrgSettingsService);
-
-  /**
-   * 列上的出勤模式（A6：自己改過、跟預設不同的標出來）。
-   * null → 預設值＋「（沿用預設）」；預設還沒讀到或讀失敗 → 只寫「沿用機構預設」，不猜
-   */
+  /** 列上的點名方式。只有分校一層（12-05），分校值直接寫 */
   protected modeText(campus: Campus): string {
-    const def = this.orgSettings.settings()?.attendanceMode ?? null;
-    if (!campus.attendanceMode) return def ? `${MODE[def]}（沿用預設）` : '沿用機構預設';
-    const label = MODE[campus.attendanceMode];
-    return def && campus.attendanceMode !== def ? `${label}（跟預設不同）` : label;
+    return MODE[campus.attendanceMode];
   }
 
   ngOnInit(): void {
-    if (this.orgSettings.status() !== 'ready') this.orgSettings.load();
     this.setupLoadPipeline();
 
     // 搜尋：節流 + 去重，然後才觸發取數。

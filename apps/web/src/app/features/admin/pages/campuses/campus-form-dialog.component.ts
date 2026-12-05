@@ -28,17 +28,17 @@ import {
 } from '@shared/components/select-field/select-field.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 
-type Mode = '' | 'per_session' | 'daily_checkin';
+type Mode = 'per_session' | 'daily_checkin';
 
 /**
  * 新增／編輯分校（A6 settings.html#campuses 的 `campusForm`，#1314 SE3 全採）。
  *
- * 欄位照稿：名稱*｜電話＋狀態（各半）｜地址｜出勤紀錄模式｜帳戶。兩處跟稿不同：
+ * 欄位照稿：名稱*｜電話＋狀態（各半）｜地址｜點名方式｜帳戶。兩處跟稿不同：
  * - **帳戶**：稿拆「收款銀行＋帳號」兩欄；使用者 10-21 裁不拆（SE3 Q1，R5）—— 多帳戶、LINE Pay 寫不進兩欄，
  *   維持一個多行欄位，標籤用稿的「收款帳戶」語氣。
- * - **出勤模式、帳戶只在有權限時出現**（新增、編輯都是）：出勤模式要 `manage_org_settings`（#1112）、
+ * - **點名方式、帳戶只在有權限時出現**（新增、編輯都是）：點名方式要 `manage_org_settings`（#1112）、
  *   帳戶要 `manage_finance`（#1073）—— 沒權限的人帶了這個 key，API 403，整張表單（改名、改電話）一起存不了。
- *   稿的出勤模式沒有「沿用機構預設」；app 保留（null＝跟著「一般」走，改了機構預設會跟著變 —— 舊有新無不刪，R2）。
+ *   點名方式只有分校一層（擁有者 12-05 裁定拿掉機構層）：必選，沒有「沿用機構預設」（同稿）。
  *
  * 原生 `<dialog>`（同教室對話框）。
  */
@@ -176,14 +176,14 @@ type Mode = '' | 'per_session' | 'daily_checkin';
             @if (canEditAttendanceMode()) {
               <div class="col-span-full min-w-0">
                 <app-select-field
-                  label="出勤紀錄模式"
+                  label="點名方式"
                   labelSize="md"
+                  [required]="true"
                   [options]="modeOptions"
                   [value]="attendanceMode()"
-                  (valueChange)="attendanceMode.set($event ?? '')"
+                  (valueChange)="setMode($event)"
                   [appendTo]="dialog"
                 />
-                <p class="m-0 mt-1 text-sm text-zinc-600">預設跟著「一般」的設定</p>
               </div>
             }
             @if (canEditPaymentInfo()) {
@@ -253,7 +253,6 @@ export class CampusFormDialogComponent {
     { label: '停用', value: false },
   ] as const;
   protected readonly modeOptions: SelectFieldOption<Mode>[] = [
-    { label: '沿用機構預設', value: '' },
     { label: '日到班', value: 'daily_checkin' },
     { label: '隨堂點名', value: 'per_session' },
   ];
@@ -266,8 +265,8 @@ export class CampusFormDialogComponent {
   protected readonly autofocus = signal(false);
   protected readonly name = signal('');
   protected readonly isActive = signal(true);
-  /** '' = 沿用機構預設（null） */
-  protected readonly attendanceMode = signal<Mode>('');
+  /** 點名方式只在分校（12-05），一定有值；新增時預設日到班（同 DB 預設，#976） */
+  protected readonly attendanceMode = signal<Mode>('daily_checkin');
   protected phone = '';
   protected businessHours = '';
   protected address = '';
@@ -276,7 +275,7 @@ export class CampusFormDialogComponent {
   /** 傳過／移除過照片：就算按取消也要把更新後的分校交出去，列表重讀（圖片不等表單送出） */
   private photoChanged = false;
 
-  /** 出勤模式：跟機構預設同一個門檻 */
+  /** 點名方式：要 manage_org_settings（同 API） */
   protected readonly canEditAttendanceMode = computed(() =>
     this.auth.hasPermission('manage_org_settings'),
   );
@@ -293,7 +292,7 @@ export class CampusFormDialogComponent {
     this.address = campus?.address ?? '';
     this.paymentInfo = campus?.paymentInfo ?? '';
     this.isActive.set(campus?.isActive ?? true);
-    this.attendanceMode.set(campus?.attendanceMode ?? '');
+    this.attendanceMode.set(campus?.attendanceMode ?? 'daily_checkin');
     this.error.set(null);
     this.loading.set(false);
     this.saved = null;
@@ -319,6 +318,11 @@ export class CampusFormDialogComponent {
     this.closed.emit(this.saved ?? (this.photoChanged ? this.campus() : null));
   }
 
+  /** 必選：清空（null）不收，維持原值 */
+  protected setMode(mode: Mode | null): void {
+    if (mode) this.attendanceMode.set(mode);
+  }
+
   protected photoEndpoint(id: string): string {
     return this.campusesService.photoEndpoint(id);
   }
@@ -341,7 +345,7 @@ export class CampusFormDialogComponent {
     const input: CreateCampusInput & UpdateCampusInput = {
       ...base,
       // 沒權限就不帶這個 key —— 帶了 API 會 403，整張表單一起存不了
-      ...(this.canEditAttendanceMode() ? { attendanceMode: this.attendanceMode() || null } : {}),
+      ...(this.canEditAttendanceMode() ? { attendanceMode: this.attendanceMode() } : {}),
       ...(this.canEditPaymentInfo()
         ? { paymentInfo: this.paymentInfo.trim() ? this.paymentInfo : null }
         : {}),

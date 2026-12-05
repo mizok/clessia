@@ -3,8 +3,6 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NEVER, Subject, of, throwError } from 'rxjs';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { CampusesService, type Campus } from '@core/campuses.service';
-import { OrgSettingsService } from '@core/org-settings.service';
-import { signal } from '@angular/core';
 import { vi } from 'vitest';
 
 import { By } from '@angular/platform-browser';
@@ -33,16 +31,7 @@ describe('CampusesPage', () => {
     delete: vi.fn(() => of({})),
   };
 
-  const orgSettings = signal<{ attendanceMode: 'per_session' | 'daily_checkin' } | null>({
-    attendanceMode: 'daily_checkin',
-  });
-  let orgStatus: 'unloaded' | 'ready' = 'ready';
-  const orgLoad = vi.fn();
-
   beforeEach(async () => {
-    orgSettings.set({ attendanceMode: 'daily_checkin' });
-    orgStatus = 'ready';
-    orgLoad.mockClear();
     campusesServiceMock.list.mockReset();
     campusesServiceMock.list.mockReturnValue(of(buildCampusResponse()));
 
@@ -53,10 +42,6 @@ describe('CampusesPage', () => {
         {
           provide: CampusesService,
           useValue: campusesServiceMock,
-        },
-        {
-          provide: OrgSettingsService,
-          useValue: { settings: orgSettings, status: () => orgStatus, load: orgLoad },
         },
         {
           provide: OverlayContainerService,
@@ -122,7 +107,7 @@ describe('CampusesPage', () => {
         businessHours: null,
         isActive: true,
         paymentInfo: null,
-        attendanceMode: null,
+        attendanceMode: 'daily_checkin',
         photoUrl: null,
         createdAt: '2026-03-11T00:00:00.000Z',
         updatedAt: '2026-03-11T00:00:00.000Z',
@@ -165,7 +150,7 @@ describe('CampusesPage', () => {
       businessHours: null,
       isActive: true,
       paymentInfo: null,
-      attendanceMode: null,
+      attendanceMode: 'daily_checkin',
       photoUrl: null,
       createdAt: '2026-03-11T00:00:00.000Z',
       updatedAt: '2026-03-11T00:00:00.000Z',
@@ -290,7 +275,7 @@ describe('CampusesPage', () => {
       businessHours: null,
       isActive: true,
       paymentInfo: null,
-      attendanceMode: null,
+      attendanceMode: 'daily_checkin',
       photoUrl: null,
       createdAt: '2026-03-11T00:00:00.000Z',
       updatedAt: '2026-03-11T00:00:00.000Z',
@@ -369,23 +354,15 @@ describe('CampusesPage', () => {
       expect(campusesServiceMock.list).toHaveBeenCalledTimes(1);
     });
 
-    it('出勤模式：沒設 → 機構預設＋沿用預設；跟預設不同的標出來；同預設只寫模式', async () => {
+    // 點名方式只有分校一層（12-05）：直接寫分校的值，沒有「沿用預設／跟預設不同」
+    it('點名方式：照分校的值寫', async () => {
       await show([
-        c({ id: 'n', attendanceMode: null }),
         c({ id: 'd', attendanceMode: 'per_session' }),
         c({ id: 's', attendanceMode: 'daily_checkin' }),
       ]);
       const mode = (id: string) => row(id).querySelector('[data-mode]')!.textContent!.trim();
-      expect(mode('n')).toBe('日到班（沿用預設）');
-      expect(mode('d')).toBe('隨堂點名（跟預設不同）');
+      expect(mode('d')).toBe('隨堂點名');
       expect(mode('s')).toBe('日到班');
-    });
-
-    it('機構預設還沒讀到：沒設的寫「沿用機構預設」，有設的不標差異', async () => {
-      orgSettings.set(null);
-      await show([c({ id: 'n' }), c({ id: 'd', attendanceMode: 'per_session' })]);
-      expect(row('n').querySelector('[data-mode]')!.textContent!.trim()).toBe('沿用機構預設');
-      expect(row('d').querySelector('[data-mode]')!.textContent!.trim()).toBe('隨堂點名');
     });
 
     it('停用的預設隱藏：「顯示停用的 N 個」→ 不帶 isActive 重抓；再按「隱藏停用的」', async () => {
@@ -432,16 +409,6 @@ describe('CampusesPage', () => {
       const open = vi.spyOn(component, 'openAuditLog').mockImplementation(() => undefined);
       root.querySelector<HTMLButtonElement>('app-audit-log-button button')!.click();
       expect(open).toHaveBeenCalled();
-    });
-
-    // 審核席 C2：機構預設沒載過就載；載過不重載
-    it('機構設定還沒載：進頁就載一次；已載好不重載', async () => {
-      expect(orgLoad).not.toHaveBeenCalled();
-      orgStatus = 'unloaded';
-      const again = TestBed.createComponent(CampusesPage);
-      again.detectChanges();
-      await again.whenStable();
-      expect(orgLoad).toHaveBeenCalledTimes(1);
     });
 
     // 審核席 C3／C4：分頁器剛好一頁不出現、多一筆才出現；#1314 Z 批換成 A6 精簡版 app-pager
