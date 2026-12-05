@@ -15,15 +15,7 @@ import {
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import {
-  EMPTY,
-  Subject,
-  catchError,
-  debounceTime,
-  distinctUntilChanged,
-  filter,
-  switchMap,
-} from 'rxjs';
+import { EMPTY, Subject, catchError, debounceTime, distinctUntilChanged, switchMap } from 'rxjs';
 
 // PrimeNG
 import { ButtonModule } from 'primeng/button';
@@ -49,7 +41,6 @@ import { PagerComponent } from '@shared/components/pager/pager.component';
 import { ParentsService, Parent, ParentStatus, PARENT_STATUS_LABELS } from '@core/parents.service';
 import { ParentsFilterStateService } from './parents-filter-state.service';
 import { dialogStepsActive } from '@shared/components/dialog-steps/dialog-steps.component';
-import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -68,7 +59,13 @@ import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.com
 import { StudentFormDialogComponent } from '@features/admin/pages/students/student-form-dialog.component';
 import { ParentImportDialogComponent } from './parent-import-dialog/parent-import-dialog.component';
 import { ParentDetailDialogComponent } from './parent-detail-dialog/parent-detail-dialog.component';
-import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
+import {
+  CampusChipsComponent,
+  NO_CAMPUS_SELECTION,
+  campusScopeText,
+  type CampusChipSelection,
+  type CampusCounts,
+} from '@shared/components/campus-chips/campus-chips.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 import { loginLinkErrorDetail } from '@shared/utils/login-link-error.util';
@@ -92,7 +89,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
     FilterToggleComponent,
     PageActionsComponent,
     PageOpenComponent,
-    CampusScopeLineComponent,
+    CampusChipsComponent,
     RouterLink,
     FormsModule,
     ButtonModule,
@@ -120,10 +117,10 @@ export class ParentsPage implements OnInit {
   private readonly overlayContainerService = inject(OverlayContainerService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
-  private readonly campusCtx = inject(CampusContextService);
+  private readonly refData = inject(ReferenceDataService);
 
   constructor() {
-    // 還原上次離開時的篩選（#2396 L4）；頁碼在第一次載入時套（頂欄分校那條會先把頁碼歸 1）
+    // 還原上次離開時的篩選（#2396 L4）；頁碼在第一次載入時套（分校 chip 那條會先把頁碼歸 1）
     const fs = inject(ParentsFilterStateService);
     this.searchQuery.set(fs.searchQuery);
     this.selectedStatus.set(fs.selectedStatus);
@@ -133,12 +130,12 @@ export class ParentsPage implements OnInit {
       fs.selectedStatus = this.selectedStatus();
       fs.currentPage = this.currentPage();
     });
-    // 頂欄分校（K4，#1314 盤點）：分校定下來（頂欄選的或預設那間）才載，頂欄換了回第 1 頁重載（同成績總覽 #2143）。
+    // 分校 chip（12-05）：家長頁不跟頂欄分校走（不呼叫 campusCtx.use()，頂欄的分校切換在這頁隱藏）。
+    // 第一次載入也由這條觸發，之後按 chip 回第 1 頁重載。
     // 管線（setupLoadPipeline）在 ngOnInit 接上；toObservable 第一次發出是在 effect 裡，晚於 ngOnInit
-    this.campusCtx.use();
-    inject(ReferenceDataService).loadCampuses();
-    toObservable(this.campusCtx.id)
-      .pipe(filter(Boolean), takeUntilDestroyed())
+    this.refData.loadCampuses();
+    toObservable(this.campusSelection)
+      .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.currentPage.set(restorePage);
         restorePage = 1;
@@ -180,6 +177,23 @@ export class ParentsPage implements OnInit {
   protected readonly currentPage = signal(1);
   protected readonly total = signal(0);
 
+  /** 分校 chip：家長的分校＝孩子報名的分校；跨校的家長兩邊都在。預設全部 */
+  protected readonly campusSelection = signal<CampusChipSelection>(NO_CAMPUS_SELECTION);
+  protected readonly campusCounts = signal<CampusCounts | null>(null);
+  protected readonly chipCampuses = this.refData.campuses;
+  protected readonly campusPicked = computed(
+    () => this.campusSelection().campusIds.length > 0 || this.campusSelection().unassigned,
+  );
+  /** 色面下那一行：全部分校 · 各校人數／篩選：景美分校（全部 N 位）／只顯示 X 的家長 */
+  protected readonly campusLine = computed(() =>
+    campusScopeText(this.chipCampuses(), this.campusCounts(), this.campusSelection(), {
+      noun: '家長',
+      unit: '位',
+      unassignedLabel: '孩子未報名',
+      unassignedSentence: (n) => `${n} 位的孩子還沒報名`,
+    }),
+  );
+
   /** 搜尋輸入 —— 節流 + 去重之後才觸發取數 */
   private readonly searchSubject = new Subject<string>();
 
@@ -216,6 +230,10 @@ export class ParentsPage implements OnInit {
   });
 
   protected readonly activeCount = computed(() => this.summary().activeCount);
+  /** 標題的人數不含封存：跟清單預設（不含封存）與分校 chip「全部 N」同一個口徑；封存的在狀態篩選裡看 */
+  protected readonly liveTotal = computed(
+    () => this.summary().total - this.summary().archivedCount,
+  );
 
   // Action menu
   protected readonly actionMenu = viewChild.required<PopupMenuComponent>('actionMenu');
@@ -314,7 +332,8 @@ export class ParentsPage implements OnInit {
               search: this.searchQuery() || undefined,
               status: this.selectedStatus() ?? undefined,
               excludeArchived: this.selectedStatus() === null,
-              campusId: this.campusCtx.id() ?? undefined,
+              campusIds: this.campusSelection().campusIds,
+              includeUnassigned: this.campusSelection().unassigned,
               page: this.currentPage(),
               pageSize: this.PAGE_SIZE,
             })
@@ -342,6 +361,7 @@ export class ParentsPage implements OnInit {
             this.parents.set(res.data);
             this.total.set(res.meta.total);
             this.summary.set(res.summary);
+            this.campusCounts.set(res.summary.campusCounts);
             this.loading.set(false);
           },
           { rows: this.reloadRows },
@@ -357,6 +377,16 @@ export class ParentsPage implements OnInit {
   protected onStatusChange(status: ParentStatus | null): void {
     this.selectedStatus.set(status);
     this.currentPage.set(1);
+    this.loadParents();
+  }
+
+  /** 空狀態的「清除篩選」：搜尋、狀態、分校 chip 一起放回預設 */
+  protected clearFilters(): void {
+    this.onSearchChange('');
+    this.selectedStatus.set(null);
+    this.currentPage.set(1);
+    // chip 的 toObservable 會觸發重載；chip 本來就是全部時沒有發出，所以自己載一次（switchMap 收成一支）
+    this.campusSelection.set(NO_CAMPUS_SELECTION);
     this.loadParents();
   }
 

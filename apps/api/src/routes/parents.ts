@@ -4,17 +4,22 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getAuth } from '../lib/get-auth';
 import { mintLoginLinkForRequest } from './login-links/mint';
 import { requireAdminMiddleware } from '../middleware/auth';
-import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
+import { campusSelection, getCampusScope } from '../lib/campus-scope';
 import {
+  countParentsByCampus,
   isParentWithinScope,
-  PARENT_SCOPE_EMBED,
-  PARENT_SCOPE_FILTER,
+  parentCampusFilter,
   resolveScopedParentIds,
 } from '../lib/parent-campus-scope';
 import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
-import { DbUuidSchema } from '../lib/validation';
+import {
+  CampusCountsSchema,
+  DbUuidSchema,
+  QueryBooleanSchema,
+  UuidListQuerySchema,
+} from '../lib/validation';
 import { inOrg } from '../lib/org-scope';
 import { checkChildren, replaceParentChildren } from '../lib/parent-children';
 import { invalidateIdentity } from '../lib/identity-cache';
@@ -89,6 +94,7 @@ const ParentListResponseSchema = z
       activeCount: z.number(),
       inactiveCount: z.number(),
       archivedCount: z.number(),
+      campusCounts: CampusCountsSchema,
     }),
     meta: z.object({
       total: z.number(),
@@ -274,8 +280,11 @@ app.openapi(
         status: ParentStatusSchema.optional(),
         // 沒指定 status 時預設不含封存（列表頁用）；不帶這個參數＝維持原行為（全部）
         excludeArchived: z.enum(['true']).optional(),
-        // 頂欄分校（K4，#1314 盤點）：只能縮小範圍，撐不大（`campusFilterIds` 取交集；越權指名由 campusRequestGuard 403）
-        campusId: DbUuidSchema.optional(),
+        // 分校 chip（12-05，多選）：只能縮小範圍，撐不大（`campusSelection` 取交集；越權指名由 campusRequestGuard 403）。
+        // 家長的分校＝孩子報名的分校（lib/parent-campus-scope.ts）
+        campusIds: UuidListQuerySchema.optional(),
+        // 「未指派」chip：孩子一筆報名都沒有的家長（只對不受分校限制的人生效）
+        includeUnassigned: QueryBooleanSchema.optional(),
         page: z.coerce.number().min(1).default(1).optional(),
         pageSize: z.coerce.number().min(1).max(100).default(20).optional(),
       }),
@@ -298,7 +307,8 @@ app.openapi(
       search,
       status,
       excludeArchived,
-      campusId,
+      campusIds: requestedCampusIds,
+      includeUnassigned,
       page = 1,
       pageSize = 20,
     } = c.req.valid('query');
@@ -307,8 +317,11 @@ app.openapi(
     // 分校範圍（#816）＋頂欄分校（K4）。判準跟其餘 8 個端點同一條（`lib/parent-campus-scope.ts`，#821），
     // 但列表用 embed 版直接在 parents 上下條件：先撈家長 id 再 `.in('id', …)` 會讓 URL 隨家長數變長而 414。
     // 空清單也是條件 —— `.in(col, [])` 實測是零筆而不是「沒有條件」（量測紀錄在 `campusFilterIds` 檔頭）
-    const campusIds = campusFilterIds(getCampusScope(c), campusId);
-    const scopeEmbed = campusIds === null ? '' : PARENT_SCOPE_EMBED;
+    const campusScope = getCampusScope(c);
+    const campus = parentCampusFilter(
+      campusSelection(campusScope, requestedCampusIds ?? [], includeUnassigned ?? false),
+    );
+    const scopeEmbed = campus.embed;
 
     let query = supabase
       .from('parents')
@@ -319,7 +332,7 @@ app.openapi(
       .order('status')
       .order('name');
 
-    if (campusIds !== null) query = query.in(PARENT_SCOPE_FILTER, [...campusIds]);
+    query = campus.apply(query);
 
     if (search) {
       // 三種命中（家長姓名、帳號 email／電話、孩子姓名）在 DB 端一條查詢篩（#2230 ②）：
@@ -412,17 +425,19 @@ app.openapi(
 
     // Summary（不受 status filter 影響）。跟列表同一個分校範圍（#1338），
     // 每個狀態一支 head count 讓 DB 數 —— 撈列回來數會被 max_rows（1000）靜默截斷
-    const summaryCounts = await Promise.all(
-      (['active', 'inactive', 'archived'] as const).map((s) => {
-        let countQuery = supabase
-          .from('parents')
-          .select('id' + scopeEmbed, { count: 'exact', head: true })
-          .eq('org_id', orgId)
-          .eq('status', s);
-        if (campusIds !== null) countQuery = countQuery.in(PARENT_SCOPE_FILTER, [...campusIds]);
-        return countQuery;
-      }),
-    );
+    // chip 人數（不受 chip 與其他篩選影響）同一輪發；數不出來丟給全域 onError（500），不回 0
+    const [campusCounts, ...summaryCounts] = await Promise.all([
+      countParentsByCampus(supabase, orgId, campusScope),
+      ...(['active', 'inactive', 'archived'] as const).map((s) =>
+        campus.apply(
+          supabase
+            .from('parents')
+            .select('id' + scopeEmbed, { count: 'exact', head: true })
+            .eq('org_id', orgId)
+            .eq('status', s),
+        ),
+      ),
+    ]);
     // 數不出來就不回 0
     const summaryError = summaryCounts.find((r) => r.error)?.error;
     if (summaryError) {
@@ -439,7 +454,7 @@ app.openapi(
     return c.json(
       {
         data: parents,
-        summary: { total: summaryTotal, activeCount, inactiveCount, archivedCount },
+        summary: { total: summaryTotal, activeCount, inactiveCount, archivedCount, campusCounts },
         meta: { total, page, pageSize, totalPages: Math.ceil(total / pageSize) },
       },
       200,

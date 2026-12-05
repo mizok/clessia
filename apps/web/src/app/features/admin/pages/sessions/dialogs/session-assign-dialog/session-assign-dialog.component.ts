@@ -118,7 +118,10 @@ export class SessionAssignDialogComponent implements OnInit {
 
     this.loadingTeachers.set(true);
     forkJoin({
-      teachersRes: this.staffService.list({ role: 'teacher', campusId: currentSession.campusId }),
+      teachersRes: this.staffService.list({
+        role: 'teacher',
+        campusIds: [currentSession.campusId],
+      }),
       courseRes: this.coursesService.get(currentSession.courseId),
     }).subscribe({
       next: ({ teachersRes, courseRes }) => {

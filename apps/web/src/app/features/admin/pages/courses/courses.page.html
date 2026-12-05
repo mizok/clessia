@@ -5,17 +5,23 @@
 -->
 <app-page-open>
   <ng-container openTitle>
-    @if (loading() || loadFailed()) {
-      {{ page().label }}
-    } @else if (hasActiveFilters()) {
-      符合篩選的 {{ total() }} 門課程。
-    } @else {
-      {{ total() }} 門課程，<br />{{ openClassCount() }} 個班正在開。
+    @switch (headline().kind) {
+      @case ('empty') {
+        {{ selectedCampusName() }}還沒有課程。
+      }
+      @case ('courses') {
+        {{ campusTotal() }} 門課程。
+      }
+      @case ('full') {
+        {{ campusTotal() }} 門課程，<br />{{ openClassCount() }} 個班開班中。
+      }
+      @default {
+        {{ page().label }}
+      }
     }
   </ng-container>
-  @if (selectedCampusName(); as name) {
-    <ng-container openSub>{{ name }}</ng-container>
-  }
+  <!-- V1／V2：只顯示 {校} 的課程 · 切換分校（#2802 同款）；分校清單沒到或讀不到時不出現（V4、G4） -->
+  <app-campus-scope-line noun="課程" />
 </app-page-open>
 
 <div class="bg-zinc-100">
@@ -46,29 +52,21 @@
 
       <app-page-actions
         class="wide:ml-auto"
-        [primary]="primaryAction"
+        [primary]="canCreateCourse() ? primaryAction : null"
         (primaryClick)="openCreateCourseDialog()"
       >
         <!-- A6 右群組：篩選｜（清除篩選）｜操作紀錄（時鐘）｜⋯（批次選取，桌機；手機放在課程列的「⋯」）｜新增課程 -->
         <button
           type="button"
           class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+          [class.opacity-60]="attnOnly()"
           aria-haspopup="dialog"
           [attr.aria-expanded]="filtersOpen()"
           (click)="onFilterBtnClick($event)"
         >
           <i class="pi pi-sliders-h text-sm" aria-hidden="true"></i>
-          篩選：{{ activeFilterCount() > 0 ? activeFilterCount() + ' 項' : '全部' }}
+          {{ activeFilterCount() > 0 ? '篩選 · ' + activeFilterCount() : '篩選' }}
         </button>
-        @if (hasActiveFilters()) {
-          <button
-            type="button"
-            class="inline-flex h-11 cursor-pointer items-center border-0 bg-transparent px-2 text-md font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
-            (click)="clearFilters()"
-          >
-            清除篩選
-          </button>
-        }
         <app-audit-log-button (opened)="openAuditLog()" />
         <app-popup-menu #pageMenu [model]="pageMenuItems()" />
         <!-- 選單只裝批次選取；沒有班可勾時整顆不出現（#1872） -->
@@ -88,6 +86,7 @@
     <!-- 已套用的條件（#2206：只在手機），點 × 拿掉 -->
     <app-active-filters
       class="w-full wide:hidden"
+      [class.opacity-60]="attnOnly()"
       [filters]="activeFilters()"
       (removed)="removeFilter($event)"
     />
@@ -95,45 +94,77 @@
 </div>
 
 <div class="page-wrap pt-6 pb-28 wide:pt-8 wide:pb-32">
-  <!-- 需介入：灰色收起來的提醒列（A6 .attn） -->
-  @if (interventionCount() > 0 || statusFilter() === 'intervention') {
+  <!-- G4：分校清單讀不到（不是「沒有分校」）；有存分校就照它查，下面照畫 -->
+  @if (campusesFailed()) {
+    <app-load-failed
+      class="mb-4 block"
+      compact
+      description="沒有讀到分校清單，可能是連線問題"
+      (retry)="retryCampuses()"
+    />
+  }
+  <!-- G2：班級讀不到。課程照畫、班數空白、不出需介入（讀不到不能說成 0） -->
+  @if (classesFailed() && !loadFailed()) {
+    <app-load-failed
+      class="mb-4 block"
+      compact
+      description="沒有讀到班級，可能是連線問題"
+      (retry)="loadClasses()"
+    />
+  }
+  <!-- G3：勾了含歷史班級、已結束的班讀不到 -->
+  @if (historicalFailed() && showHistorical()) {
+    <app-load-failed
+      class="mb-4 block"
+      compact
+      description="沒有讀到已結束的班，可能是連線問題"
+      (retry)="loadHistoricalClasses()"
+    />
+  }
+  <!-- 需介入：灰色收起來的提醒列（A6 .attn）；班級讀不到時不出現（C4） -->
+  @if (!classesFailed() && !loadFailed() && (interventionCount() > 0 || attnOnly())) {
     <div
       data-testid="intervention"
       class="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-zinc-100 px-4 py-3 text-base"
     >
       <span appTextSwap>
         <i class="pi pi-exclamation-circle mr-1 text-sm" aria-hidden="true"></i>
-        @if (statusFilter() === 'intervention') {
+        @if (attnOnly()) {
           只看需介入的 <strong>{{ interventionCount() }}</strong> 個班
         } @else {
-          <strong>需介入 {{ interventionCount() }} 個班</strong>：沒有未來的課堂，家長看不到下一堂。
+          <strong>需介入 {{ interventionCount() }} 個班</strong>：{{ interventionText() }}
         }
       </span>
       <!-- A6 .btn--sm：桌機 30，手機 44（R3） -->
       <button
         type="button"
         class="ml-auto inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-[30px]"
-        (click)="
-          statusFilter() === 'intervention' ? onStatusFilterChange(null) : onFilterIntervention()
-        "
+        (click)="attnOnly() ? exitIntervention() : onFilterIntervention()"
       >
-        {{ statusFilter() === 'intervention' ? '看全部課程' : '只看這幾個班' }}
+        {{ attnOnly() ? '看全部課程' : '只看這幾個班' }}
       </button>
     </div>
   }
 
   <app-reload-veil [loading]="loading()">
     <app-skeleton reloadSkeleton label="課程載入中" chapter [count]="4" />
-    @if (loadFailed()) {
-      <app-load-failed description="沒有讀到課程資料，可能是連線問題" (retry)="loadCourses()" />
+    @if (campusesEmpty()) {
+      <!-- V5：分校清單讀到了、是空的 -->
+      <p class="m-0 py-6 text-base text-zinc-700">
+        你目前沒有可以管理的分校。請洽補習班的管理者把你加到分校。
+      </p>
+    } @else if (loadFailed()) {
+      <app-load-failed description="沒有讀到課程，可能是連線問題" (retry)="loadCourses()" />
+    } @else if (!coursesLoaded()) {
+      <!-- H1／V4：第一次進頁或還沒有分校，骨架 -->
+      <app-skeleton label="課程載入中" chapter [count]="4" />
     } @else if (courseGroups().length === 0) {
       @if (hasActiveFilters()) {
         <app-empty-state
           icon="pi pi-filter-slash"
           illustration="no-results"
-          title="找不到符合條件的課程或班級"
-          campusScoped
-          description="試試調整搜尋關鍵字或篩選條件"
+          title="找不到符合條件的課程或班級。"
+          description="試試只打課程的一部分（例如「數學」），或按「清除篩選」。"
         >
           <p-button
             label="清除篩選"
@@ -144,16 +175,43 @@
           />
         </app-empty-state>
       } @else {
-        <app-empty-state
-          icon="pi pi-book"
-          title="尚未建立任何課程"
-          campusScoped
-          description="點擊「新增課程」開始建立課程與班級"
-        >
-          <p-button label="新增課程" icon="pi pi-plus" (onClick)="openCreateCourseDialog()" />
+        <!-- J1：色面已寫「{校}還沒有課程。」，這裡只留指示句 -->
+        <app-empty-state icon="pi pi-book" title="按「新增課程」建立第一門課，再在課程底下開班。">
+          @if (canCreateCourse()) {
+            <p-button label="新增課程" icon="pi pi-plus" (onClick)="openCreateCourseDialog()" />
+          }
         </app-empty-state>
       }
     } @else {
+      @if (hasActiveFilters() || attnOnly()) {
+        <!-- 篩選結果行（A6 .count） -->
+        <p
+          class="m-0 mb-2 flex flex-wrap items-center gap-x-3 text-md text-zinc-600"
+          data-part="result"
+        >
+          <span>
+            @if (selectedTeacherIds().length > 0 && !attnOnly()) {
+              這一頁有
+              <b class="font-semibold text-zinc-900">{{ courseGroups().length }}</b> 門課程符合{{
+                totalSuffix()
+              }}
+            } @else {
+              顯示 <b class="font-semibold text-zinc-900">{{ resultCount() }}</b> 門課程{{
+                totalSuffix()
+              }}
+            }
+          </span>
+          @if (!attnOnly()) {
+            <button
+              type="button"
+              class="inline-flex h-11 cursor-pointer items-center border-0 bg-transparent px-0 text-md font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current wide:h-auto"
+              (click)="clearFilters()"
+            >
+              清除篩選
+            </button>
+          }
+        </p>
+      }
       @if (selectionMode()) {
         <!-- 批次選取模式（A6 沒畫，現況有）：從工具列「⋯」進入；退出會清掉勾選 -->
         <div class="mb-1 flex flex-wrap items-center gap-x-4">
@@ -174,7 +232,7 @@
             class="inline-flex h-11 cursor-pointer items-center border-0 bg-transparent px-0 text-md font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
             (click)="exitSelectionMode()"
           >
-            結束批次選取
+            結束批次處理
           </button>
           <p class="m-0 basis-full text-sm text-zinc-500">勾選開課班，可以一次啟用、停用或刪除。</p>
         </div>
@@ -197,7 +255,6 @@
             <div>
               @for (group of chapter.groups; track group.course.id) {
                 @let collapsed = isCourseCollapsed(group.course.id);
-                @let hasClasses = group.classes.length > 0;
                 <section
                   class="vt-row border-b border-surface-border last:border-b-0"
                   [attr.aria-label]="group.course.name"
@@ -222,11 +279,12 @@
                         aria-hidden="true"
                       ></i>
                       <span class="truncate underline-offset-4">{{ group.course.name }}</span>
-                      @if (hasCourseNeedsIntervention(group)) {
+                      @if (courseInterventionCount(group); as n) {
                         <i
                           class="pi pi-exclamation-triangle shrink-0 text-sm text-warning-800"
-                          [attr.aria-label]="getCourseInterventionTooltip(group)"
-                          [pTooltip]="getCourseInterventionTooltip(group)"
+                          role="img"
+                          [attr.aria-label]="'有 ' + n + ' 個班需介入'"
+                          [pTooltip]="'有 ' + n + ' 個班需介入'"
                           tooltipPosition="top"
                         ></i>
                       }
@@ -234,24 +292,26 @@
                     <span
                       class="col-start-1 row-start-2 pl-5 text-md text-zinc-600 wide:col-start-2 wide:row-start-1 wide:pl-0"
                     >
-                      {{ group.course.campusName ?? getCampusName(group.course.campusId) }} ·
                       {{ group.course.subjectName }}
                       <!-- 手機（A6）：下面再疊「N 個班」與「狀態：啟用」兩行 -->
-                      <span class="mt-0.5 block wide:hidden"
-                        ><b class="font-semibold text-zinc-900">{{ group.classes.length }}</b>
-                        個班{{ openClassSuffix(group) }}</span
-                      >
+                      @if (!classesFailed()) {
+                        <span class="mt-0.5 block wide:hidden"
+                          ><b class="font-semibold text-zinc-900">{{ classTotal(group.course) }}</b>
+                          個班{{ openClassSuffix(group) }}</span
+                        >
+                      }
                       <span class="mt-0.5 block wide:hidden"
                         >狀態：<b class="font-semibold text-zinc-900">{{
                           group.course.isActive ? '啟用' : '停用'
                         }}</b></span
                       >
                     </span>
-                    <span class="hidden text-md text-zinc-600 tabular-nums wide:inline"
-                      ><b class="font-semibold text-zinc-900">{{ group.classes.length }}</b> 個班{{
-                        openClassSuffix(group)
-                      }}</span
-                    >
+                    <span class="hidden text-md text-zinc-600 tabular-nums wide:inline">
+                      @if (!classesFailed()) {
+                        <b class="font-semibold text-zinc-900">{{ classTotal(group.course) }}</b>
+                        個班{{ openClassSuffix(group) }}
+                      }
+                    </span>
                     <span
                       class="hidden text-md wide:inline"
                       [class.font-semibold]="group.course.isActive"
@@ -263,14 +323,11 @@
                       class="col-start-2 row-span-2 row-start-1 flex items-center gap-1 wide:col-start-5 wide:row-span-1"
                     >
                       <!-- A6 .crs__act：桌機「新增班」＋「⋯」；手機只有「⋯」（新增班收進選單） -->
-                      @if (!isMobile()) {
+                      @if (!isMobile() && group.course.isActive) {
                         <button
                           type="button"
-                          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:border-zinc-300 disabled:hover:bg-white"
+                          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
                           [attr.aria-label]="'在 ' + group.course.name + ' 新增班'"
-                          [disabled]="!group.course.isActive"
-                          [pTooltip]="!group.course.isActive ? '課程已停用，無法新增班級' : ''"
-                          tooltipPosition="top"
                           (click)="openCreateClassDialog(group.course.id)"
                         >
                           <i class="pi pi-plus text-xs" aria-hidden="true"></i>新增班
@@ -282,7 +339,14 @@
                         [text]="true"
                         severity="secondary"
                         [ariaLabel]="group.course.name + ' 的更多動作'"
-                        (onClick)="openCourseMenu($event, group.course, hasClasses, courseMenu)"
+                        (onClick)="
+                          openCourseMenu(
+                            $event,
+                            group.course,
+                            classTotal(group.course) > 0,
+                            courseMenu
+                          )
+                        "
                       />
                     </div>
                   </div>
@@ -311,16 +375,22 @@
                           (navigate)="navigateToClass(group.course.id, cls.id)"
                           (navigateUnassigned)="navigateToUnassignedSessions(cls)"
                           (generateSessions)="openGenerateDialog(cls)"
+                          (addSchedule)="openEditClassDialog(cls, { addSchedule: true })"
+                          (navigateSessions)="navigateToSessionsList(cls)"
                           (openMenu)="openActionMenu($event, cls, actionMenu)"
                           class="vt-row block"
                           [style.view-transition-name]="'class-' + cls.id"
                         />
                       } @empty {
                         <p class="m-0 border-t border-zinc-100 py-3 text-md text-zinc-600">
-                          @if (hiddenEndedCount(group); as ended) {
+                          @if (classesFailed()) {
+                            沒有讀到這門課的班。
+                          } @else if (hiddenEndedCount(group); as ended) {
                             只有已結束的班（{{ ended }} 個）。打開篩選裡的「含歷史班級」看。
-                          } @else {
+                          } @else if (group.course.isActive) {
                             還沒有班。按「新增班」開第一個班。
+                          } @else {
+                            還沒有班。
                           }
                         </p>
                       }
@@ -338,7 +408,7 @@
         }
       </div>
 
-      @if (total() > PAGE_SIZE && statusFilter() !== 'intervention') {
+      @if (total() > PAGE_SIZE && !attnOnly()) {
         <div class="mt-8">
           <app-pager
             variant="numbered"
@@ -431,9 +501,13 @@
           (ngModelChange)="onSubjectChange($event)"
           placeholder="全部科目"
           [showClear]="true"
+          [disabled]="subjectsFailed()"
           styleClass="w-full"
           [appendTo]="'body'"
         />
+        @if (subjectsFailed()) {
+          <span class="text-sm text-zinc-600">沒有讀到科目</span>
+        }
       </div>
 
       <!-- appendTo body：panel 在 popover/drawer 內部，overlay 要掛在 body 層才能超出 panel 範圍 -->
@@ -452,6 +526,7 @@
           [appendTo]="'body'"
           [virtualScroll]="true"
           [virtualScrollItemSize]="38"
+          [disabled]="teachersFailed()"
         >
           <ng-template #item let-option>
             <div class="flex min-w-0 flex-col">
@@ -464,6 +539,9 @@
             </div>
           </ng-template>
         </p-multiselect>
+        @if (teachersFailed()) {
+          <span class="text-sm text-zinc-600">沒有讀到老師</span>
+        }
       </div>
 
       <div class="flex flex-col gap-1">
@@ -472,7 +550,7 @@
           [options]="statusOptions"
           [ngModel]="statusFilter()"
           (ngModelChange)="onStatusFilterChange($event)"
-          placeholder="全部狀態"
+          placeholder="全部"
           styleClass="w-full"
           [appendTo]="'body'"
         />
@@ -488,27 +566,37 @@
           />
           含歷史班級
         </label>
-        <div class="flex flex-wrap items-center gap-2">
-          <p-datepicker
-            [ngModel]="historicalDateFrom()"
-            (ngModelChange)="onHistoricalDateFromChange($event)"
-            dateFormat="yy-mm-dd"
-            [showIcon]="true"
-            placeholder="開始日期"
-            [appendTo]="'body'"
+        <!-- B3：結束日區間只在勾了含歷史班級後出現 -->
+        @if (showHistorical()) {
+          <div class="flex flex-wrap items-center gap-2">
+            <p-datepicker
+              [ngModel]="historicalDateFrom()"
+              (ngModelChange)="onHistoricalDateFromChange($event)"
+              dateFormat="yy-mm-dd"
+              [showIcon]="true"
+              placeholder="結束日從"
+              [appendTo]="'body'"
+            />
+            <p-datepicker
+              [ngModel]="historicalDateTo()"
+              (ngModelChange)="onHistoricalDateToChange($event)"
+              dateFormat="yy-mm-dd"
+              [showIcon]="true"
+              placeholder="結束日到"
+              [appendTo]="'body'"
+            />
+            @if (loadingHistorical()) {
+              <i class="pi pi-spin pi-spinner text-zinc-600" aria-label="載入歷史班級中"></i>
+            }
+          </div>
+        }
+        @if (historicalFailed() && showHistorical()) {
+          <app-load-failed
+            compact
+            description="沒有讀到已結束的班，可能是連線問題"
+            (retry)="loadHistoricalClasses()"
           />
-          <p-datepicker
-            [ngModel]="historicalDateTo()"
-            (ngModelChange)="onHistoricalDateToChange($event)"
-            dateFormat="yy-mm-dd"
-            [showIcon]="true"
-            placeholder="結束日期"
-            [appendTo]="'body'"
-          />
-          @if (loadingHistorical()) {
-            <i class="pi pi-spin pi-spinner text-zinc-600" aria-label="載入歷史班級中"></i>
-          }
-        </div>
+        }
       </div>
 
       <!-- 手機抽屜的標題列已有「清除」，這顆只在桌機浮層；兩者都只清條件、不清搜尋

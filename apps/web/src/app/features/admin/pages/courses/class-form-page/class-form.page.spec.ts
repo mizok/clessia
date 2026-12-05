@@ -187,6 +187,19 @@ describe('ClassFormPage（#2396 L4 手機整頁）', () => {
     expect(form.isEditing()).toBe(true);
   });
 
+  it('K1／K6 窄版：路由 state 的 addSchedule、hasUpcomingSessions 交給表單', () => {
+    history.replaceState({ addSchedule: true, hasUpcomingSessions: true }, '');
+    const { form } = setup({ courseId: 'course-1', classId: 'class-9' });
+    const data = form['config'].data;
+    expect(data.addSchedule).toBe(true);
+    expect(data.cls.hasUpcomingSessions).toBe(true);
+    history.replaceState(null, '');
+    TestBed.resetTestingModule();
+    const again = setup({ courseId: 'course-1', classId: 'class-9' }).form['config'].data;
+    expect(again.addSchedule).toBe(false);
+    expect(again.cls.hasUpcomingSessions).toBe(false);
+  });
+
   describe('保留類：存檔 body 跟對話框模式完全相同', () => {
     const createBody = {
       courseId: 'course-1',

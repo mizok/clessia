@@ -1,7 +1,8 @@
 <!--
   A6 版（#991、#1314 SL）：色面（數字句）→ 灰工具列（搜尋、篩選：全部、⋯、新增）→ 依年級分章的姓名雲。
-  每章＝左欄大字章頭（`app-chapter-head`）＋右側姓名清單，沒有表格、表頭、頭像；名字右邊只用字
-  （到班時間／還沒到／該到沒到／請假）。後端先依年級再依姓名排；名冊一次載完、不分頁（#2651 N-6）。
+  每章＝左欄大字章頭（`app-chapter-head`）＋右側姓名清單，沒有表格、表頭、頭像。
+  **偏離 A6**（擁有者 12-05）：A6 名字右邊寫到班（到班時間／還沒到／該到沒到／請假），色面寫今天幾位有課 ——
+  學生名冊不顯示出席，這些都拿掉（出席看課表與儀表板）。後端先依年級再依姓名排；名冊一次載完、不分頁（#2651 N-6）。
   現況有、A6 沒畫的：每列電話鈕與「⋯」（編輯／停用／刪除，常駐，#2651 N-7）、狀態篩選（篩選面板第三列）。
 -->
 <app-page-open>
@@ -10,19 +11,18 @@
       {{ page().label }}
     } @else if (narrowed()) {
       符合篩選的 {{ total() }} 位學生。
-    } @else if (todayCounts(); as today) {
-      <!-- #2621 C-27：今天 0 位有課就退回只講總數；該到沒到是點得到的（套那個篩選） -->
-      @if (today.any > 0) {
-        <!-- 中文句子不能讓排版器斷行（斷行會變成字間空白） -->
-        <!-- prettier-ignore -->
-        <span>{{ summary().total }} 位學生，<br />今天 {{ today.any }} 位有課@if (today.missing > 0) {，<button type="button" class="inline-block min-h-11 cursor-pointer border-0 bg-transparent p-0 text-left align-baseline [font:inherit] text-inherit underline decoration-2 underline-offset-[0.15em]" data-testid="band-missing" (click)="onTodayChange('missing')">{{ today.missing }} 位該到沒到</button>}。</span>
-      } @else {
-        {{ summary().total }} 位學生。
-      }
     } @else {
       {{ summary().total }} 位學生。
     }
   </ng-container>
+  @if (campusLine(); as line) {
+    <p
+      class="m-0 mt-3 text-sm font-medium text-band-ink-muted wide:text-base"
+      data-testid="campus-line"
+    >
+      {{ line }}
+    </p>
+  }
 </app-page-open>
 
 <!-- #2621 C-48：手機捲下去搜尋與篩選還在（吸頂）；頂欄在殼層捲動區外，top-0 就是視窗頂 -->
@@ -101,30 +101,6 @@
   <ng-template>
     <div id="students-filters" class="flex flex-col gap-4">
       <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span class="w-full text-sm text-zinc-500">今天</span>
-        @for (opt of todayOptions; track opt.label) {
-          <button
-            type="button"
-            class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base font-medium text-zinc-600 wide:min-h-0 enabled:hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"
-            [class.border-zinc-900]="todayFilter() === opt.value"
-            [class.font-semibold]="todayFilter() === opt.value"
-            [class.text-zinc-900]="todayFilter() === opt.value"
-            [class.border-transparent]="todayFilter() !== opt.value"
-            [attr.aria-pressed]="todayFilter() === opt.value"
-            [disabled]="todayUnsupported() && opt.value !== null"
-            (click)="onTodayChange(opt.value)"
-          >
-            {{ opt.label }}
-            @if (opt.value !== null && todayCounts(); as counts) {
-              <span class="font-normal text-zinc-500 tabular-nums">{{ counts[opt.value] }}</span>
-            }
-          </button>
-        }
-        @if (todayUnsupported()) {
-          <span class="text-sm text-zinc-600">這個分校是逐堂點名，到班請看課堂</span>
-        }
-      </div>
-      <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
         <span class="w-full text-sm text-zinc-500">年級</span>
         @for (opt of gradeOptions(); track opt.label) {
           <button
@@ -200,6 +176,14 @@
 </app-filter-panel>
 
 <div class="page-wrap flex flex-col gap-4 pt-0 pb-28 wide:pb-32">
+  <!-- 分校 chip（12-05）：學生頁不跟頂欄分校走，分校（報名所在的）在這裡多選 -->
+  <app-campus-chips
+    class="block pt-3 wide:pt-4"
+    [campuses]="chipCampuses()"
+    [counts]="campusCounts()"
+    unassignedLabel="未報名"
+    [(selection)]="campusSelection"
+  />
   <app-reload-veil [loading]="loading()">
     <app-skeleton
       reloadSkeleton
@@ -212,7 +196,7 @@
     @if (loadFailed()) {
       <app-load-failed description="沒有讀到學生資料，可能是連線問題" (retry)="loadStudents()" />
     } @else if (students().length === 0) {
-      @if (narrowed()) {
+      @if (narrowed() || campusPicked()) {
         <p class="m-0 text-base text-zinc-700">
           沒有符合「{{ searchQuery() || '這組篩選' }}」的學生。試試只打姓氏，或按
           <button
@@ -340,15 +324,6 @@
                         </span>
                       }
                     </span>
-                    <!-- A6 `.who__meta`：今天沒課也留著（空的），名字與到班字兩段結構每列一樣 -->
-                    @let meta = todayMeta(student);
-                    <span
-                      class="flex flex-none items-center gap-1.5 text-sm whitespace-nowrap tabular-nums wide:mt-px"
-                      [class.text-zinc-600]="!meta?.missing"
-                      [class.text-error-700]="meta?.missing"
-                      [class.font-semibold]="meta?.missing"
-                      >{{ meta?.text }}</span
-                    >
                   </a>
                   <!-- #2651 N-7：打給主要家長，不記任何「已聯絡」（計畫席 12-01）。
                        手機 tel:；桌機看得到號碼、點了複製（#2735 R4-4，桌機 tel: 叫不起東西） -->

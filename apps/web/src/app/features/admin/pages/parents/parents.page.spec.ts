@@ -12,20 +12,17 @@ import { afterEach, beforeEach as viBeforeEach, vi } from 'vitest';
 
 import { ParentsService, type ParentListResponse } from '@core/parents.service';
 
-import { computed, signal } from '@angular/core';
+import { signal } from '@angular/core';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 import { ParentsPage } from './parents.page';
 
-/** 頂欄分校（K4）：分校定下來才載、換分校重載 */
-const campusId = signal<string | null>('campus-1');
-const campusUse = vi.fn();
+/** 分校 chip 的選項（授權過的分校） */
 const campusList = signal([
   { id: 'campus-1', name: '東區分校' },
   { id: 'campus-2', name: '西區分校' },
 ]);
-const campusName = computed(() => campusList().find((c) => c.id === campusId())?.name ?? null);
 
 describe('ParentsPage', () => {
   let component: ParentsPage;
@@ -78,8 +75,10 @@ describe('ParentsPage', () => {
   beforeEach(async () => {
     pending.length = 0;
     parentsServiceMock.list.mockClear();
-    campusId.set('campus-1');
-    campusUse.mockReset();
+    campusList.set([
+      { id: 'campus-1', name: '東區分校' },
+      { id: 'campus-2', name: '西區分校' },
+    ]);
 
     await TestBed.configureTestingModule({
       imports: [ParentsPage],
@@ -88,10 +87,9 @@ describe('ParentsPage', () => {
         // 這支 spec 原本**沒有任何 service mock**，於是元件打真的 HTTP。
         { provide: ParentsService, useValue: parentsServiceMock },
         {
-          provide: CampusContextService,
-          useValue: { id: campusId, use: campusUse, campuses: campusList, name: campusName },
+          provide: ReferenceDataService,
+          useValue: { loadCampuses: vi.fn(), campuses: campusList },
         },
-        { provide: ReferenceDataService, useValue: { loadCampuses: vi.fn() } },
         { provide: MessageService, useValue: { add: vi.fn() } },
         { provide: DialogService, useValue: { open: vi.fn(() => ({ onClose: of(null) })) } },
       ],
@@ -112,20 +110,6 @@ describe('ParentsPage', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
-  });
-
-  // 清單依頂欄分校過濾 —— 頂端寫明現在只顯示哪個分校，並連到殼層的分校切換器（人員頁同款）
-  it('標題下寫明只顯示哪個分校，「切換分校」連到殼層的分校選單', () => {
-    const line = (fixture.nativeElement as HTMLElement).querySelector(
-      '[data-testid="campus-scope-line"]',
-    )!;
-    expect(line.textContent).toContain('只顯示 東區分校 的家長');
-    expect(line.querySelector('button')?.getAttribute('popovertarget')).toBe('shell-campus');
-    expect(line.textContent).toContain('切換分校');
-
-    campusId.set('campus-2');
-    fixture.detectChanges();
-    expect(line.textContent).toContain('只顯示 西區分校 的家長');
   });
 
   const type = (text: string) =>
@@ -601,7 +585,7 @@ describe('ParentsPage', () => {
           },
         ],
         meta: { total: n, page: 1, pageSize: 20, totalPages: 1 },
-        summary: { total: 103, activeCount: 98, inactiveCount: 5, archivedCount: 0 },
+        summary: { total: 106, activeCount: 98, inactiveCount: 5, archivedCount: 3 },
       }) as unknown as ParentListResponse;
     const load = (r = resp()) => {
       pending[0].subject.next(r);
@@ -611,7 +595,8 @@ describe('ParentsPage', () => {
     };
     const norm = (e: Element | null) => (e?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
-    it('色面標題是數字句：N 位家長，N 位啟用中；副行與統計磚都沒有', () => {
+    // 標題不含封存（同 chip「全部 N」與清單預設的口徑）：106 位裡 3 位封存 → 103
+    it('色面標題是數字句：N 位家長（不含封存），N 位啟用中；副行與統計磚都沒有', () => {
       const el = load();
       expect(norm(el.querySelector('h1'))).toBe('103 位家長，98 位啟用中。');
       expect(el.textContent).not.toContain('管理家長帳號');
@@ -769,23 +754,89 @@ describe('ParentsPage', () => {
     );
   });
 
-  // K4（#1314 盤點）：家長列表接頂欄分校。API 收 campusId（只能縮小範圍，#2145）
-  describe('頂欄分校', () => {
-    it('接上頂欄（use），查詢帶目前的分校', () => {
-      expect(campusUse).toHaveBeenCalled();
+  // 12-05 擁有者裁定：家長頁不跟頂欄分校走，分校（孩子報名的）由頁內 chip 多選
+  describe('分校 chip', () => {
+    const el = () => fixture.nativeElement as HTMLElement;
+    const chips = () =>
+      Array.from(el().querySelectorAll('[data-testid="campus-chips"] button')).map((b) => ({
+        text: (b.textContent ?? '').replace(/\s+/g, ''),
+        pressed: b.getAttribute('aria-pressed') === 'true',
+      }));
+    const press = (label: string) => {
+      (
+        Array.from(el().querySelectorAll('[data-testid="campus-chips"] button')).find((b) =>
+          (b.textContent ?? '').includes(label),
+        ) as HTMLButtonElement
+      ).click();
+      fixture.detectChanges();
+    };
+    const line = () => el().querySelector('[data-testid="campus-line"]')?.textContent?.trim();
+    const answer = (campusCounts: unknown, names: string[] = ['王媽媽']) => {
+      const r = res(names);
+      pending.at(-1)!.subject.next({ ...r, summary: { ...r.summary, campusCounts } } as never);
+      fixture.detectChanges();
+    };
+    const open = { total: 30, unassigned: 3, byCampus: { 'campus-1': 18, 'campus-2': 12 } };
+
+    it('頂欄的分校切換在這頁隱藏（沒有接上頂欄）', () => {
+      expect(TestBed.inject(CampusContextService).inUse()).toBe(false);
+    });
+
+    it('預設全部：第一次就載（不等頂欄），不帶分校', () => {
       expect(parentsServiceMock.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ campusId: 'campus-1' }),
+        expect.objectContaining({ campusIds: [], includeUnassigned: false, page: 1 }),
       );
     });
 
-    it('頂欄換分校：回第 1 頁、帶新分校重查', () => {
+    it('不受限：全部、各校、孩子未報名與人數；色面寫各校人數與沒報名的人數', () => {
+      answer(open);
+      expect(chips()).toEqual([
+        { text: '全部30', pressed: true },
+        { text: '東區分校18', pressed: false },
+        { text: '西區分校12', pressed: false },
+        { text: '孩子未報名3', pressed: false },
+      ]);
+      expect(line()).toBe('全部分校 · 東區分校 18、西區分校 12，3 位的孩子還沒報名。');
+    });
+
+    it('按西區：回第 1 頁、帶西區重查；再按孩子未報名一起帶', () => {
+      answer(open);
       (component as unknown as { currentPage: { set: (n: number) => void } }).currentPage.set(3);
       parentsServiceMock.list.mockClear();
-      campusId.set('campus-2');
+      press('西區分校');
       TestBed.tick();
       expect(parentsServiceMock.list).toHaveBeenCalledTimes(1);
       expect(parentsServiceMock.list).toHaveBeenLastCalledWith(
-        expect.objectContaining({ campusId: 'campus-2', page: 1 }),
+        expect.objectContaining({ campusIds: ['campus-2'], includeUnassigned: false, page: 1 }),
+      );
+      answer(open);
+      expect(line()).toBe('篩選：西區分校（全部 30 位）');
+
+      press('孩子未報名');
+      TestBed.tick();
+      expect(parentsServiceMock.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ campusIds: ['campus-2'], includeUnassigned: true }),
+      );
+    });
+
+    it('受限只有一間：沒有 chip 列，色面寫「只顯示 X 的家長」', () => {
+      campusList.set([{ id: 'campus-1', name: '東區分校' }]);
+      answer({ total: 18, unassigned: null, byCampus: { 'campus-1': 18 } });
+      expect(el().querySelector('[data-testid="campus-chips"]')).toBeNull();
+      expect(line()).toBe('只顯示 東區分校 的家長');
+    });
+
+    it('勾了分校而沒有家長：是「找不到符合的家長」，清除篩選把 chip 放回全部', () => {
+      answer(open);
+      press('西區分校');
+      TestBed.tick();
+      answer(open, []);
+      expect(el().textContent).toContain('找不到符合的家長');
+      (component as unknown as { clearFilters: () => void }).clearFilters();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(parentsServiceMock.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ campusIds: [], includeUnassigned: false }),
       );
     });
   });

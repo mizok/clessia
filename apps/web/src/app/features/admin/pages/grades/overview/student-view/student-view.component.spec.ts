@@ -227,7 +227,7 @@ describe('StudentViewComponent', () => {
     expect((component as any).loadingList()).toBe(false);
   });
 
-  it('分校跟頂欄走：頂欄換分校帶 campusId 重查學生（#1138）', () => {
+  it('分校跟頂欄走：頂欄換分校帶 campusIds 重查學生（#1138）', () => {
     fixture.detectChanges();
     http
       .match((req) => req.url.includes('/api/students'))
@@ -239,7 +239,7 @@ describe('StudentViewComponent', () => {
     fixture.detectChanges();
 
     const reqs = http.match((req) => req.url.includes('/api/students'));
-    expect(reqs.map((r) => r.request.params.get('campusId'))).toEqual(['campus-9']);
+    expect(reqs.map((r) => r.request.params.get('campusIds'))).toEqual(['campus-9']);
     reqs.forEach((r) =>
       r.flush({ data: [], meta: { total: 0, page: 1, pageSize: 100, totalPages: 1 } }),
     );

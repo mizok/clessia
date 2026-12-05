@@ -781,8 +781,35 @@ export const PAGES = {
         status: '缺',
         pop: 'filt',
         a6: 'landmark:(popover|dialog)\\[(篩選)?\\]>(text:span\\[(今天|年級)\\]|control:button\\[[^\\]]*\\])$',
-        reason: '連帶：篩選面板五列被認成清單列，稿的兩列配不上（app 同樣是今天／年級兩列文字鈕）',
-        source: rule('R2'),
+        reason: '稿的「今天」那列：學生名冊不顯示出席，app 沒有這列（年級列配不上的部分是連帶）',
+        source: `${rule('R5')}「學生名冊不顯示出席」2026-12-05；#2815`,
+      },
+      {
+        // 拿掉「今天」那列後（12-05），稿「今天」列的「全部」（選中、600、底線）沒有對手，工具配到 app 狀態列的「全部」
+        status: '位置',
+        pop: 'filt',
+        a6: 'landmark:(popover|dialog)\\[(篩選)?\\]>control:button\\[全部\\]$',
+        reason: '連帶：沒有「今天」那列，稿「今天」列的「全部」配到 app 狀態列的「全部」',
+        source: `${rule('R5')}「學生名冊不顯示出席」2026-12-05；#2815`,
+      },
+      {
+        status: '樣式',
+        pop: 'filt',
+        a6: 'landmark:(popover|dialog)\\[(篩選)?\\]>control:button\\[全部\\]$',
+        reason: '連帶：沒有「今天」那列，稿「今天」列的「全部」配到 app 狀態列的「全部」',
+        source: `${rule('R5')}「學生名冊不顯示出席」2026-12-05；#2815`,
+      },
+      {
+        // 拿掉「今天」那列後，app 只剩年級列以上、不再「五列同形」被認成清單列，年級列直接跟稿配上；
+        // 原本整列不比（上面那條「五列同形」），現在露出年級鈕的行高與數字色跟稿差一階（工具 12-05 實測輸出）
+        status: '樣式',
+        pop: 'filt',
+        a6: '(landmark:(popover|dialog)\\[(篩選)?\\]>(control:button\\[[^\\]]*#\\]|text:span\\[年級\\])|>control:button\\[[^\\]]*#\\]>text:span\\[#\\])$',
+        detail:
+          '^(lineHeight 21px → normal|color rgb\\(120, 111, 105\\) → rgb\\(117, 108, 102\\)|lineHeight 21px → normal；color rgb\\(120, 111, 105\\) → rgb\\(117, 108, 102\\))$',
+        reason:
+          '連帶：沒有「今天」那列後年級列直接跟稿配上（原本整列不比），露出年級鈕行高 normal、數字色差一階（可另修）',
+        source: `${rule('R5')}「學生名冊不顯示出席」2026-12-05；#2815`,
       },
       {
         // 手機貼底抽屜：多出的三列把抽屜撐高（根高已歸資料差），底部列的「完成」跟著往下。只放過往下、左右不差的
@@ -811,15 +838,43 @@ export const PAGES = {
         reason: '連帶：「新增學生」「⋯」留在工具列，「篩選」鈕與它的浮層往左',
         source: rule('R2'),
       },
+      // 12-05：原本兩條「到班字」的資料差偏離（多數列沒到班字、多半該到沒到）拿掉 —— 學生名冊不顯示出席（R5），
+      // 工具 12-05 實測兩條都不再命中
+      // ── 擁有者 12-05：學生頁改整機構名冊＋頁內分校 chip（同人員、家長 #2812），頂欄分校在這頁隱藏 ──
       {
-        // 列的代表樣式取最常見的列：seed 今天有課的學生少（國三 8 位裡 1 位），多數列沒有到班字，
-        // 名字那段就成了連結裡唯一的字、被併回連結量（16px／600 是名字的字）。稿多數列有到班字，量的是連結本身
-        status: '樣式',
-        a6: '>row>control:link$',
-        detail: '^fontSize 14px → 16px；fontWeight 400 → 600；lineHeight 21px → 24px$',
-        reason: '資料：多數列今天沒課、沒有到班字，名字的字級被併回連結',
-        source:
-          'tools/a6-conformance/README.md（列內 part 取最常見那種；包一層文字的 span 併回外層控制項）',
+        ...noCampusSwitch('學生頁看整個補習班，分校由頁內 chip 選（擁有者 12-05）'),
+        source: `${rule('R5')}「學生頁改整機構名冊＋分校 chip」2026-12-05（擁有者）；#2815`,
+      },
+      {
+        // 頂欄少了「切換分校」鈕，全站搜尋往左補位
+        status: '位置',
+        widths: [1440],
+        a6: '>landmark:banner\\[\\]>control:searchbox\\[全站搜尋\\]$',
+        detail: '^相對「banner」 Δx \\+\\d+、Δy [+-]?[0-4]（',
+        reason: '連帶：頂欄沒有「切換分校」，全站搜尋往左',
+        source: `${rule('R5')}「學生頁改整機構名冊＋分校 chip」2026-12-05（擁有者）；#2815`,
+      },
+      {
+        status: '多',
+        app: '>landmark:region\\[這一頁的摘要\\]>text:p\\[[^\\]]*\\]$',
+        reason:
+          '色面下一行分校句（「全部分校 · 文山 11、景美 9…」／「篩選：景美」），同人員、家長頁',
+        source: `${rule('R5')}「學生頁改整機構名冊＋分校 chip」2026-12-05（擁有者）；#2815`,
+      },
+      {
+        status: '多',
+        app: '>landmark:main\\[\\]>(text:span\\[分校\\]|row)$',
+        // chip 列整塊是新的：裡面的 chip 鈕跟著歸偏離
+        whole: true,
+        reason: '頁內分校 chip 列（標「分校」，全部／各分校／未報名，帶人數），同人員、家長頁',
+        source: `${rule('R5')}「學生頁改整機構名冊＋分校 chip」2026-12-05（擁有者）；#2815`,
+      },
+      {
+        // 擁有者 12-05：色面只寫「N 位學生。」，不寫今天幾位有課
+        status: '文案',
+        a6: '>landmark:region\\[這一頁的摘要\\]>heading:h1\\[#位學生，今天有#位有課。\\]$',
+        reason: '學生名冊不顯示出席：色面只寫「N 位學生。」＋分校句',
+        source: `${rule('R5')}「學生名冊不顯示出席」2026-12-05；#2815`,
       },
       {
         // 稿第 2 章有一位暫停（何芷涵）；量測頁第一頁的 seed 學生沒有暫停的。樣式跟待繳費同一組（students.page.html 的 flag）
@@ -827,14 +882,6 @@ export const PAGES = {
         a6: '>text:span>text:span\\[暫停\\]$',
         reason: '資料：量測頁沒有暫停的學生',
         source: 'tools/a6-conformance/README.md（列內條件式：可能隨資料）',
-      },
-      {
-        // 到班字的代表樣式取最常見的列：量測時刻過了上課時間，seed 今天有課的多半「該到沒到」（紅、600）；稿多半「16:41 到」
-        status: '樣式',
-        a6: '>control:link>text:span~2$',
-        detail: '^fontWeight 400 → 600；color rgb\\(87, 80, 75\\) → rgb\\(185, 28, 28\\)$',
-        reason: '資料：量測時刻今天有課的人多半該到沒到（紅字是稿 `.who--missing` 的樣式）',
-        source: 'tools/a6-conformance/README.md（列內 part 取最常見那種）',
       },
       {
         // 手機：列尾「⋯」（R2）跟名字連結並排，列要 flex、分隔線畫在列上（稿畫在連結上），到班字往左讓出按鈕寬
@@ -1360,6 +1407,57 @@ export const PAGES = {
     a6Open: opensOf('courses', 'a6Open'),
     appOpen: opensOf('courses', 'appOpen'),
     deviations: [
+      // 課程管理重做 D1：色面下「只顯示 {校} 的課程 · 切換分校」（app-campus-scope-line，#2802）
+      {
+        status: '多',
+        app: '>landmark:region\\[這一頁的摘要\\]>text:p\\[只顯示\\{分校\\}的課程·\\](>.*)?$',
+        reason: '色面下寫明只顯示哪間分校（看不出少的課是被分校濾掉）',
+        source: `${rule('R5', '2026-12-05「課程管理重做 D1 分校從篩選移到頂欄＋說明行」')}`,
+      },
+      // 課程管理重做 D9：「正在開」→「開班中」（同一件事一個說法）
+      {
+        status: '文案',
+        a6: '>landmark:region\\[這一頁的摘要\\]>heading:h1\\[#門課程，#個班正在開。\\]$',
+        reason: '色面一律「開班中」',
+        source: `${rule('R5', '2026-12-05「課程管理重做 D9 「正在開」→「開班中」」')}`,
+      },
+      // 課程管理重做 D7：篩選鈕「篩選」／「篩選 · N」（同課表 #2796），不逐項列出
+      ...[
+        { status: '缺', a6: '(^|>)control:button\\[篩選：全部\\](>.*)?$' },
+        { status: '多', app: '>landmark:search\\[篩選課程\\]>control:button\\[篩選\\]$' },
+      ].map((d) => ({
+        ...d,
+        reason: '篩選鈕寫「篩選」／「篩選 · 條件數」',
+        source: `${rule('R5', '2026-12-05「課程管理重做 D7 篩選鈕寫法」')}`,
+      })),
+      // 課程管理重做 D2：新增課程的分校欄唯讀＝頂欄（不是下拉）；下拉少一顆，科目欄往右上補位，
+      // 工具把稿的分校下拉配到科目下拉、稿的科目下拉配到「管理科目」，下面幾列跟著往下
+      ...[
+        { status: '缺', a6: 'control:button\\[選擇：選擇科目\\]>text:span\\[選擇科目\\]$' },
+        { status: '角色', a6: 'landmark:form\\[\\]>text:label\\[分校\\]$' },
+        { status: '角色', a6: 'control:button\\[選擇：\\{分校\\}\\]>text:span\\[\\{分校\\}\\]$' },
+        {
+          status: '文案',
+          a6: 'landmark:form\\[\\]>control:button\\[選擇：(\\{分校\\}|選擇科目)\\]$',
+        },
+        {
+          status: '樣式',
+          a6: 'control:button\\[選擇：(\\{分校\\}|選擇科目)\\](>text:span\\[\\{分校\\}\\])?$',
+        },
+        {
+          status: '位置',
+          a6: 'landmark:form\\[\\]>(text:label\\[(說明（選填）|啟用|停用)\\]|control:textbox\\[說明（選填）\\]|control:button\\[選擇：\\{分校\\}\\])$',
+        },
+        {
+          status: '多',
+          app: 'landmark:form\\[\\]>text:p\\[跟頂欄一樣。要建在別的分校，先在頂欄切換分校。\\]$',
+        },
+      ].map((d) => ({
+        ...d,
+        pop: 'new-course',
+        reason: '新增課程的分校＝頂欄、唯讀（擁有者 12-05：A 分校視角下不能建到 B 分校）',
+        source: `${rule('R5', '2026-12-05「課程管理重做 D2 新增課程的分校欄唯讀」')}`,
+      })),
       // #2396 ②：新增課程的說明句刪（A）；新增班級的「分校 · 課程」搬進內容區（B）
       ...noSubDeviations('new-course', '新增課程', '課程是[^\\]]*', { deleted: true }),
       ...noSubDeviations('new-class', '新增班級', '[^\\]]*'),

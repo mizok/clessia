@@ -1,6 +1,16 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { ReferenceDataService } from './reference-data.service';
 
+/** 分校 chip 上的人數（人的頁面的分校 chip，API `summary.campusCounts`，判準在後端 `lib/campus-scope.ts` 的 `campusChipCounts`） */
+export interface CampusCounts {
+  /** 「全部」：範圍內的人（不受限者含沒分校的人） */
+  total: number;
+  /** 「未指派」：沒有任何分校的人。受限管理員沒有這顆 chip → `null` */
+  unassigned: number | null;
+  /** 各分校人數，只有範圍內的分校；跨校的人兩邊各算 */
+  byCampus: Record<string, number>;
+}
+
 /** 最後一次的選擇（沒有 key＝全部分校） */
 const STORAGE_KEY = 'clessia.campusContext';
 /** 最後一次選的**單一**分校（#1607）：報表選了全部之後，日常頁靠它回到原本那間 */

@@ -196,6 +196,82 @@ export function campusFilterIds(
 }
 
 /**
+ * 人的頁面（人員、家長、學生、申請）的分校 chip（12-05 擁有者裁定）：**多選，加一顆「未指派」**。
+ *
+ * - `campusIds`：同 {@link campusFilterIds} 的意思（`null`＝不篩、空陣列＝零筆）。
+ *   沒勾任何分校 → 範圍本身；勾了 → **跟範圍取交集**（指名只能縮小，同單選版）。
+ * - `unassigned`：連「一間分校都沒有」的人一起列。**只給不受分校限制的人**：受限管理員的範圍裡
+ *   沒有沒分校的人（單筆讀本來就 403），他也沒有那顆 chip。
+ * - 只勾「未指派」→ `campusIds` 是空陣列＋`unassigned`：只列沒分校的人。
+ *   受限者只勾未指派 → 空陣列＋false＝零筆（他的範圍裡沒有這種人），不是退回他的全部。
+ */
+export function campusSelection(
+  scope: CampusScope,
+  requested: readonly string[],
+  includeUnassigned: boolean,
+): { campusIds: readonly string[] | null; unassigned: boolean } {
+  const unassigned = includeUnassigned && scope === null;
+  if (requested.length === 0) return { campusIds: includeUnassigned ? [] : scope, unassigned };
+  // `== null` 同 campusFilterIds：精簡測試 app 沒掛 authMiddleware 時是 undefined
+  const campusIds = scope == null ? [...requested] : requested.filter((id) => scope.includes(id));
+
+  return { campusIds, unassigned };
+}
+
+/**
+ * 在記憶體裡篩的清單（申請頁：範圍本來就在 JS 層濾）套分校 chip：這一筆留不留。
+ * `campusIds` 是這一筆所屬的分校（沒有＝未指派）；`sel` 是 {@link campusSelection} 的結果。
+ * 範圍由呼叫端先濾過，這裡只管 chip。
+ */
+export function inCampusSelection(
+  campusIds: readonly string[],
+  sel: { campusIds: readonly string[] | null; unassigned: boolean },
+): boolean {
+  const picked = sel.campusIds;
+  if (picked === null) return true;
+  if (campusIds.length === 0) return sel.unassigned;
+  return campusIds.some((id) => picked.includes(id));
+}
+
+/** 分校 chip 上的人數（{@link campusChipCounts}） */
+export interface CampusCounts {
+  /** 「全部」：範圍內的人（不受限者含沒分校的人） */
+  readonly total: number;
+  /** 「未指派」：沒有任何分校的人；受限者沒有這顆 chip → `null` */
+  readonly unassigned: number | null;
+  /** 各分校的人數，**只有範圍內的分校**；一個人跨兩間就兩邊各算一次。鍵依 id 排序（兩條路逐字相同） */
+  readonly byCampus: Record<string, number>;
+}
+
+/**
+ * 每個人的分校清單 → chip 人數。範圍在這裡套：範圍外的分校不出現、只在範圍外的人不算。
+ * 呼叫端給的是「本機構、要算的那些人」（不受其他篩選影響），一人一列。
+ */
+export function campusChipCounts(
+  rows: ReadonlyArray<{ readonly campusIds: readonly string[] }>,
+  scope: CampusScope,
+): CampusCounts {
+  const counts = new Map<string, number>();
+  let total = 0;
+  let unassigned = 0;
+  for (const row of rows) {
+    if (row.campusIds.length === 0) {
+      if (scope != null) continue;
+      unassigned++;
+      total++;
+      continue;
+    }
+    const ids = scope == null ? row.campusIds : row.campusIds.filter((id) => scope.includes(id));
+    if (ids.length === 0) continue;
+    total++;
+    for (const id of new Set(ids)) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  const byCampus = Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
+  return { total, unassigned: scope == null ? unassigned : null, byCampus };
+}
+
+/**
  * 這次查詢會不會實際下分校條件。
  *
  * **給過濾巢狀欄位的呼叫端用**（`classes.campus_id`、`events.campus_id` 這種）：
