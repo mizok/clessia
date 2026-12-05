@@ -69,6 +69,11 @@ describe('index.html 開站畫面', () => {
     expect(delay('r')).toBeLessThan(delay('b'));
   });
 
+  it('Logo 三面 fill-mode 是 both：否則延遲期間先全顯、再跳回起點，開站會閃一下', () => {
+    const rule = /\.app-splash__brand polygon\s*\{([^}]*)\}/.exec(style)![1];
+    expect(rule).toMatch(/animation-fill-mode:\s*both/);
+  });
+
   it('減少動態：Logo 三面不動、直接畫成品', () => {
     const rm = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n {6}\}/.exec(style)![1];
     expect(rm).toMatch(/\.app-splash__brand polygon\s*\{\s*animation:\s*none/);
