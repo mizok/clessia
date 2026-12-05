@@ -25,14 +25,14 @@
     A6 工具列 `.sx`（#1620 使用者裁定）：日／週、週範圍、週列（`.dtabs`，週一～週六；週日有課才出現）、
     篩選＋批次處理＋「⋯」同一列（12-04）。A6 沒有換週，‹ › 是使用者保留的例外（a6-adoption-rules R2）；
     「回到今天」與日曆跳日照 A6 拿掉 —— 點「今天」那格就是回到今天。
-    手機：第一列照 A6 是日／週＋週列；‹ › 放到第二列左邊（週列塞不下兩顆箭頭），工具靠右、沒有框線。
+    手機（12-05 擁有者）：第一列＝‹ 週列 ›（週列可橫向滑動換週）；第二列日／週、「本週」、工具靠右、沒有框線。
   -->
   <div
     class="page-wrap flex flex-wrap items-center gap-x-5 gap-y-3 py-2 max-wide:gap-x-2 max-wide:gap-y-0"
   >
     @if (mode() !== 'results') {
       <div
-        class="inline-flex gap-0.5 rounded-md bg-white p-0.5 max-wide:order-1"
+        class="inline-flex gap-0.5 rounded-md bg-white p-0.5 max-wide:hidden"
         role="group"
         aria-label="檢視"
       >
@@ -61,20 +61,48 @@
         class="hidden text-md font-normal whitespace-nowrap text-zinc-600 tabular-nums wide:inline"
         >{{ weekLabel() }}</span
       >
-      <!-- 桌機：‹ 週列 › 一組靠右；手機拆開（contents），箭頭排到第二列 -->
+      <!-- 桌機：‹ 本週 › 與週列一組靠右；手機拆開（contents）：分段鈕一列、週列一列 -->
       <div class="flex min-w-0 items-center wide:ml-auto max-wide:contents">
-        <button
-          type="button"
-          class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-zinc-900 hover:bg-zinc-200 max-wide:order-4 max-wide:mt-2"
-          [attr.aria-label]="mode() === 'week' ? '上一週' : '前一天'"
-          (click)="step(-1)"
+        <!-- ‹ 本週 › 一組分段鈕（12-05 擁有者）：箭頭換週（桌機日檢視是換天）、中間跳回本週；手機放在週列上方一列 -->
+        <div
+          class="inline-flex shrink-0 overflow-hidden rounded-md border border-zinc-300 bg-white max-wide:order-1 wide:order-first wide:ml-auto wide:mr-1"
+          role="group"
+          aria-label="換週"
         >
-          <i class="pi pi-chevron-left text-sm" aria-hidden="true"></i>
-        </button>
+          <button
+            type="button"
+            class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-900 hover:bg-zinc-100"
+            [attr.aria-label]="arrowsStepWeek() ? '上一週' : '前一天'"
+            (click)="arrow(-1)"
+          >
+            <i class="pi pi-chevron-left text-sm" aria-hidden="true"></i>
+          </button>
+          <button
+            type="button"
+            class="tbar-control inline-flex shrink-0 cursor-pointer items-center border-0 border-x border-solid border-zinc-300 bg-transparent px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:bg-zinc-100"
+            (click)="goThisWeek()"
+          >
+            本週
+          </button>
+          <button
+            type="button"
+            class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-900 hover:bg-zinc-100"
+            [attr.aria-label]="arrowsStepWeek() ? '下一週' : '後一天'"
+            (click)="arrow(1)"
+          >
+            <i class="pi pi-chevron-right text-sm" aria-hidden="true"></i>
+          </button>
+        </div>
         <!-- 選中底線是容器上的一條，換日時平移過去（#1641）；週視圖沒有選中的天，底線收掉 -->
         <div
-          class="flex min-w-0 gap-0.5 max-wide:order-2 max-wide:flex-1 max-wide:gap-0"
+          class="flex min-w-0 touch-pan-y gap-0.5 max-wide:order-3 max-wide:mt-1 max-wide:basis-full max-wide:gap-0"
           data-part="dtabs"
+          [style.transform]="swipeDx() ? 'translateX(' + swipeDx() + 'px)' : null"
+          [class.transition-transform]="!swipeDx()"
+          (pointerdown)="swipeStart($event)"
+          (pointermove)="swipeMove($event)"
+          (pointerup)="swipeEnd($event)"
+          (pointercancel)="swipeCancel()"
           [appSelectedIndicator]="isSelectedDayKey()"
           indicatorFor='[aria-current="date"]'
         >
@@ -102,37 +130,26 @@
                 [class.text-zinc-900]="isSelectedDay(d)"
                 >{{ d | date: 'M/d' }}</b
               >
+              <!-- 手機日期條的小字（12-05）：幾堂、停課或沒老師，沒課「—」；桌機不畫 -->
+              <span
+                class="flex flex-col items-center text-xxs leading-tight text-zinc-600 wide:hidden"
+              >
+                @for (line of stripCaption(d); track $index) {
+                  @if (line) {
+                    <span>{{ line }}</span>
+                  }
+                }
+              </span>
               @if (isTodayDate(d)) {
                 <i class="text-xs font-semibold text-zinc-700 not-italic">今天</i>
               }
             </button>
           }
         </div>
-        <button
-          type="button"
-          class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-zinc-900 hover:bg-zinc-200 max-wide:order-5 max-wide:mt-2"
-          [attr.aria-label]="mode() === 'week' ? '下一週' : '後一天'"
-          (click)="step(1)"
-        >
-          <i class="pi pi-chevron-right text-sm" aria-hidden="true"></i>
-        </button>
-        <!-- 「本週」（#1620 計畫席選 b）：停在別週才出現，本週的版面仍同 A6。
-             桌機排在 ‹ 左邊（wide:order-first）：這組靠右對齊，排在 › 右邊的話它一出現
-             整組就被往左推，連點「下一週」的第二下會落到別的按鈕上（#1641 實測：繞回本週） -->
-        @if (!isThisWeek()) {
-          <button
-            type="button"
-            class="tbar-control inline-flex shrink-0 cursor-pointer items-center rounded-md border border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 max-wide:order-5 max-wide:mt-2 wide:order-first wide:mr-1"
-            (click)="goThisWeek()"
-          >
-            本週
-          </button>
-        }
       </div>
-      <span class="hidden basis-full max-wide:order-3 max-wide:block" aria-hidden="true"></span>
     }
     <!-- A6 `.sx__tools`：篩選、批次處理（12-04 取代快速選取）＋（使用者保留的）⋯，上面沒有框線 -->
-    <div class="flex items-center gap-2 max-wide:order-6 max-wide:mt-2 max-wide:ml-auto">
+    <div class="flex items-center gap-2 max-wide:order-2 max-wide:ml-auto">
       <!-- 12-04 擁有者：篩選只留這一個入口（桌機手機同），有條件時帶數字 -->
       <button
         type="button"

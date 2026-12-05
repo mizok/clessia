@@ -8,6 +8,7 @@ import {
   afterNextRender,
   computed,
   effect,
+  DestroyRef,
   inject,
   input,
   signal,
@@ -294,18 +295,13 @@ export class SessionsPage implements OnInit {
   protected readonly clashIds = computed(() => this.layout()?.clashIds ?? new Set<string>());
   protected readonly dayGroups = computed(() => groupByStart(this.displayedSessions()));
   protected readonly resultChapters = computed(() => groupByDate(this.displayedSessions()));
-  /**
-   * 週視圖的欄（#1923：A6 只畫週一～週六）。週日欄跟週列同一條規則（`stripDays`），另外**那週週日有課就一定留**
-   * —— `sundayHasSessions` 是另外查的，還沒回來或查失敗時不能讓已經拿到的週日課從欄與色面的堂數裡消失。
-   */
-  protected readonly week = computed(() => {
-    const days = summarizeWeek(
+  /** 週視圖的欄：永遠七欄（12-05 擁有者：週日沒課只畫六格像壞掉；A6 稿藏週日，見 a6-adoption-rules） */
+  protected readonly week = computed(() =>
+    summarizeWeek(
       this.weekDays().map((d) => format(d, 'yyyy-MM-dd')),
       this.displayedSessions(),
-    );
-    const showSunday = this.stripDays().length === 7 || days[6].sessions.length > 0;
-    return showSunday ? days : days.slice(0, 6);
-  });
+    ),
+  );
   protected readonly isThisWeek = computed(() =>
     isSameDay(this.weekDays()[0], startOfWeek(this.now(), { weekStartsOn: 1 })),
   );
@@ -699,6 +695,16 @@ export class SessionsPage implements OnInit {
   // ── Lifecycle ──────────────────────────────────────────────────────────
   constructor() {
     this.campusCtx.use();
+    // 視窗跨過桌機／手機的界線：手機沒有週檢視，停在週的話退回日
+    const mq = globalThis.matchMedia?.('(min-width: 861px)');
+    if (mq) {
+      const onChange = () => {
+        this.isWide.set(mq.matches);
+        if (!mq.matches && this.mode() === 'week') this.setView('day');
+      };
+      mq.addEventListener('change', onChange);
+      inject(DestroyRef).onDestroy(() => mq.removeEventListener('change', onChange));
+    }
     this.watchChangesFragment();
     this.openPendingMenuSession();
     // 第一次（ngOnInit 之後的第一輪變更偵測）就是初次載入；之後是頂欄換了分校
@@ -1152,19 +1158,8 @@ export class SessionsPage implements OnInit {
     return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
   });
 
-  /**
-   * 週列的格子（#1620，A6 `.dtabs` 只畫週一～週六）。週日在三種情況出現：那週週日有課（不然那天的課在
-   * 日視圖沒有入口）、今天就是那週的週日（計畫席 10-15 補）、正停在週日（例如從異動跳過來）。
-   */
-  private readonly sundayHasSessions = signal(false);
-  private sundayChecked = '';
-  protected readonly stripDays = computed(() => {
-    const days = this.weekDays();
-    const sunday = days[6];
-    const show =
-      this.sundayHasSessions() || isSameDay(this.day(), sunday) || isSameDay(this.now(), sunday);
-    return show ? days : days.slice(0, 6);
-  });
+  /** 週列的格子：永遠七格（12-05 擁有者） */
+  protected readonly stripDays = this.weekDays;
 
   /**
    * 手機週列的日期字（#1620）：每格只剩約 38px，「10/12」會跟隔壁黏在一起（#1441 同一個坑）。
@@ -1178,27 +1173,9 @@ export class SessionsPage implements OnInit {
     return writeMonth ? format(d, 'M/d') : String(d.getDate());
   }
 
-  /** 換週或換分校才問一次（同一週換天不重查） */
-  private checkSunday(target: Date): void {
-    const sunday = format(addDays(startOfWeek(target, { weekStartsOn: 1 }), 6), 'yyyy-MM-dd');
-    const campusIds = this.selectedCampusIds().length > 0 ? this.selectedCampusIds() : undefined;
-    const key = `${sunday}|${campusIds?.join(',') ?? ''}`;
-    if (key === this.sundayChecked) return;
-    this.sundayChecked = key;
-    this.sundayHasSessions.set(false);
-    this.sessionsService.hasSessionsOn(sunday, campusIds).subscribe({
-      next: (has) => {
-        if (this.sundayChecked === key) this.sundayHasSessions.set(has);
-      },
-      error: () => {
-        // ponytail: 查不到就當沒有 —— 只是少一格入口，週視圖仍看得到週日
-        if (this.sundayChecked === key) this.sundayChecked = '';
-      },
-    });
-  }
-
   /** 日期條點某天：週視圖時也切回那天的日視圖（A6：週視圖點一天＝看那天） */
   protected setDay(d: Date): void {
+    if (Date.now() - this.swipedAt < 300) return; // 滑完放手那一下的 click 不算點日期
     if (this.mode() === 'day' && isSameDay(d, this.pendingDay())) return;
     // 從週切到日是模式切換，不給方向
     const isStep = this.mode() === 'day';
@@ -1210,7 +1187,7 @@ export class SessionsPage implements OnInit {
 
   /** 換日／週、換天會離開批次模式（12-05：批次只做眼前清單上的課，見 loadSessions） */
   protected setView(view: 'day' | 'week'): void {
-    if (this.mode() === view) return;
+    if (this.mode() === view || (view === 'week' && !this.isWide())) return;
     this.viewTransition(() => {
       this.mode.set(view);
       this.loadSessions();
@@ -1224,6 +1201,94 @@ export class SessionsPage implements OnInit {
   protected step(dir: 1 | -1): void {
     if (this.mode() === 'week') this.shiftWeek(dir);
     else this.moveTo(addDays(this.pendingDay(), dir));
+  }
+
+  /**
+   * 週列橫向滑動換週（12-05 擁有者：太太第一次用想滑日期條；‹ › 同樣換週，留給不會滑的人；點格子才是選那天）。
+   * 往左滑＝下一週、往右滑＝上一週，停在同一個星期幾（shiftWeek 加減 7 天，帶方向淡入）。只吃手指／觸控筆，滑鼠不掛。
+   * 閾值 40px，垂直位移較大就當捲動不吃；日期條跟手指位移，放手回彈；減少動態時不跟手。
+   */
+  protected readonly swipeDx = signal(0);
+
+  /**
+   * 桌機版面（`wide` ≥ 861px）。手機（12-05 擁有者）沒有週檢視：永遠日檢視，‹ › 換週、滑日期條換天。
+   * 沒有 matchMedia 的環境（測試）當桌機。
+   */
+  protected readonly isWide = signal(globalThis.matchMedia?.('(min-width: 861px)').matches ?? true);
+  /** ‹ › 這一步走一週：週檢視，或手機（手機沒有週檢視，‹ › 是換週並停在同一個星期幾） */
+  protected readonly arrowsStepWeek = computed(() => this.mode() === 'week' || !this.isWide());
+
+  protected arrow(dir: 1 | -1): void {
+    if (this.arrowsStepWeek()) this.shiftWeek(dir);
+    else this.step(dir);
+  }
+
+  /** 日期條每格的小字（手機）：幾堂、停課數或沒排老師；沒課寫「—」。資料是另外查的整週，不吃目前這天 */
+  private readonly stripSessions = signal<readonly Session[]>([]);
+  private stripKey = '';
+  protected stripCaption(d: Date): readonly string[] {
+    const date = format(d, 'yyyy-MM-dd');
+    const list = this.stripSessions().filter((x) => x.sessionDate === date);
+    if (list.length === 0) return ['—'];
+    const cancelled = list.filter((x) => x.status === 'cancelled').length;
+    const noTeacher = list.some(
+      (x) => x.status !== 'cancelled' && x.assignmentStatus === 'unassigned',
+    );
+    return [`${list.length} 堂`, cancelled ? `${cancelled} 停` : noTeacher ? '沒老師' : ''];
+  }
+
+  private loadStrip(params: SessionQueryParams, target: Date, quiet: boolean): void {
+    const monday = startOfWeek(target, { weekStartsOn: 1 });
+    const q = {
+      ...params,
+      from: format(monday, 'yyyy-MM-dd'),
+      to: format(addDays(monday, 6), 'yyyy-MM-dd'),
+    };
+    const key = JSON.stringify(q);
+    if (!quiet && key === this.stripKey) return;
+    this.stripKey = key;
+    this.stripSub?.unsubscribe();
+    this.stripSub = this.sessionsService.list(q).subscribe({
+      next: (res) => {
+        if (this.stripKey === key) this.stripSessions.set(res.data);
+      },
+      error: () => {
+        // ponytail: 查不到就沒有小字，日期條本身照常
+        if (this.stripKey === key) this.stripKey = '';
+      },
+    });
+  }
+  private stripSub?: Subscription;
+  private swipeFrom: { id: number; x: number; y: number } | null = null;
+  private swipedAt = 0;
+
+  protected swipeStart(e: PointerEvent): void {
+    this.swipeFrom =
+      e.pointerType === 'mouse' ? null : { id: e.pointerId, x: e.clientX, y: e.clientY };
+  }
+
+  protected swipeMove(e: PointerEvent): void {
+    const from = this.swipeFrom;
+    if (!from || from.id !== e.pointerId) return;
+    const dx = e.clientX - from.x;
+    if (Math.abs(dx) <= Math.abs(e.clientY - from.y)) return;
+    if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    this.swipeDx.set(Math.max(-48, Math.min(48, dx / 2)));
+  }
+
+  protected swipeEnd(e: PointerEvent): void {
+    const from = this.swipeFrom;
+    this.swipeCancel();
+    if (!from || from.id !== e.pointerId) return;
+    const dx = e.clientX - from.x;
+    if (Math.abs(dx) < 40 || Math.abs(dx) <= Math.abs(e.clientY - from.y)) return;
+    this.swipedAt = Date.now();
+    this.shiftWeek(dx < 0 ? 1 : -1);
+  }
+
+  protected swipeCancel(): void {
+    this.swipeFrom = null;
+    this.swipeDx.set(0);
   }
 
   /** 上一週／下一週：留在目前的日／週檢視（A6 沒有換週，使用者 10-15 裁定保留，#1620） */
@@ -1572,7 +1637,6 @@ export class SessionsPage implements OnInit {
             ]
           : this.listDateRange();
     this.now.set(new Date());
-    if (mode !== 'results') this.checkSunday(target);
     const rawIds = this.selectedTeacherIds();
     const realTeacherIds = rawIds.filter((id) => id !== '__unassigned__');
     const hasUnassigned = rawIds.includes('__unassigned__');
@@ -1629,6 +1693,7 @@ export class SessionsPage implements OnInit {
       pageSize: FETCH_LIMIT,
     };
 
+    if (mode === 'day' && !this.isWide()) this.loadStrip(listParams, target, quiet);
     if (!quiet) {
       this.loading.set(true);
       this.loadFailed.set(false);
