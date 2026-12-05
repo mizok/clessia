@@ -657,7 +657,13 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
           Promise.resolve({
             data:
               table === 'staff'
-                ? { id: STAFF, user_id: setup.targetUser, org_id: ORG, display_name: '某人' }
+                ? {
+                    id: STAFF,
+                    user_id: setup.targetUser,
+                    org_id: ORG,
+                    display_name: '某人',
+                    status: 'active',
+                  }
                 : table === 'user_roles'
                   ? // checkUserIsAdmin（請求者是 admin）與「原本的 admin 權限」共用這一條
                     { role: 'admin', permissions: adminRow?.permissions ?? [] }
@@ -836,6 +842,17 @@ describe('#1829 PUT /api/staff/:id —— 機構擁有者與改自己', () => {
     expect(status).toBe(403);
     expect(code).toBe('OWNER_IMMUTABLE');
     expect(db.updated).toEqual([]);
+  });
+
+  // 審核席突變 S2：狀態原樣送回不算改（表單存檔會帶 status）
+  it('別人替擁有者存檔、狀態原樣（active）→ 200', async () => {
+    const { status } = await put(otherOnOwner, {
+      displayName: '某人',
+      status: 'active',
+      roles: ['admin'],
+    });
+
+    expect(status).toBe(200);
   });
 
   it('別人把擁有者的權限改成明列 → 403 OWNER_IMMUTABLE', async () => {

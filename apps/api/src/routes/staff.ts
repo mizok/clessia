@@ -1643,8 +1643,9 @@ app.openapi(updateRoute, async (c) => {
     const nextRoles = body.roles ?? prior.roles;
     const rolesChanged = !sameSet(nextRoles, prior.roles);
     const ownTeacherRoleOnly = userId === requesterUserId && nextRoles.includes('admin');
+    // 權限有送就擋：擁有者的是 `["*"]`，而寫入不收 `*`（400）—— 送得進來的一定跟原本不同
     if (
-      (body.permissions !== undefined && !sameSet(body.permissions, prior.permissions)) ||
+      body.permissions !== undefined ||
       (body.status !== undefined && body.status !== staffRow['status']) ||
       (rolesChanged && !ownTeacherRoleOnly)
     ) {
