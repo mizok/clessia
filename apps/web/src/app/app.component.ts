@@ -20,8 +20,8 @@ import { ToastComponent } from '@shared/components/toast/toast.component';
   templateUrl: './app.component.html',
 })
 export class App {
-  // 掛在 root 的 UI 只有兩樣，都沒有帶進 PrimeNG 元件：版本提示條（純標記＋一個 signal，
-  // 見 app.component.html）與全站唯一的 toast 出口（#1615，只吃 primeng/api 的 MessageService）。
+  // 掛在 root 的 UI 只有 toast 出口（#1615，只吃 primeng/api 的 MessageService）。版本提示藥丸改放
+  // 兩個殼層裡（`app-update-pill`），不再蓋在頂欄上面；這裡留 version 是為了導覽時比版本。
   protected readonly version = inject(AppVersionService);
 
   constructor() {

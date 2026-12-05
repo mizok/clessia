@@ -47,6 +47,10 @@
       <div
         class="ml-auto flex items-center gap-x-2 max-wide:min-w-0 max-wide:flex-[1_1_0] max-wide:justify-end wide:gap-x-4"
       >
+        <!-- 新版本藥丸（#2808 改版）：桌機在工具組最左、跟頂欄同列；手機是底部置中的深色小膠囊（fixed，不推版面、不蓋文字；留 5.5rem 避開右下角的 FAB／停靠列，加 safe-area） -->
+        <app-update-pill
+          class="max-wide:fixed max-wide:bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] max-wide:left-1/2 max-wide:z-[130] max-wide:-translate-x-1/2 max-wide:rounded-full max-wide:bg-zinc-800 max-wide:pl-1 max-wide:shadow-lg empty:hidden"
+        />
         @if (auth.activeRole() === 'admin') {
           <app-global-search class="flex shrink-0 items-center" />
         }

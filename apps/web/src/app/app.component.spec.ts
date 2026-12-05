@@ -59,26 +59,13 @@ describe('App', () => {
     expect(ask).toHaveBeenCalledWith('/a');
   });
 
-  describe('版本提示條', () => {
-    const text = (f: { nativeElement: HTMLElement }) => f.nativeElement.textContent ?? '';
-    it('有新版：「有新版本」＋「更新」；按關閉就收起，按更新就重載', () => {
-      const version = TestBed.inject(AppVersionService);
-      const reload = vi.spyOn(version, 'reloadNow').mockImplementation(() => undefined);
-      const fixture = TestBed.createComponent(App);
-      fixture.detectChanges();
-      expect(text(fixture)).not.toContain('有新版本');
-
-      version.markStale('main-NEW222.js');
-      fixture.detectChanges();
-      expect(text(fixture)).toContain('有新版本');
-      const buttons = [...fixture.nativeElement.querySelectorAll('button')] as HTMLButtonElement[];
-      buttons.find((b) => b.textContent?.trim() === '更新')!.click();
-      expect(reload).toHaveBeenCalledTimes(1);
-
-      buttons.find((b) => b.getAttribute('aria-label') === '關閉')!.click();
-      fixture.detectChanges();
-      expect(text(fixture)).not.toContain('有新版本');
-    });
+  // #2808 改版：提示改放殼層頂欄裡（app-update-pill），不再蓋在頂欄上面的整條黃條
+  it('有新版時 root 本身不畫提示條（它在殼層頂欄裡）', () => {
+    const version = TestBed.inject(AppVersionService);
+    const fixture = TestBed.createComponent(App);
+    version.markStale('main-NEW222.js');
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('有新版本');
   });
 
   // 開站畫面靠 CSS :has() 退場；App 等淡出跑完（transitionend）才把節點拿掉，
