@@ -203,15 +203,38 @@ describe('SessionsWeekPage（週總覽，12-05）', () => {
     expect(back.searchParams.get('day')).toBeNull(); // 本週 → 回今天
   });
 
+  it('看別週時「← 回課表」回那週的週一（篩選照帶）', async () => {
+    const { el } = await open('/admin/sessions/week?from=2026-04-22&teachers=t1');
+    const back = new URL(
+      el.querySelector<HTMLAnchorElement>('[data-testid="back-to-schedule"]')!.href,
+    );
+    expect(back.searchParams.get('day')).toBe('2026-04-20');
+    expect(back.searchParams.get('teachers')).toBe('t1');
+  });
+
+  it('篩選選了日期區間：帶著其他篩選去課表的篩選結果', async () => {
+    const { harness, router } = await open('/admin/sessions/week?courses=co1&teachers=t1');
+    const page = harness.routeDebugElement!.componentInstance as unknown as {
+      applyFilterDateRange: (from: string | null, to: string | null) => void;
+    };
+    page.applyFilterDateRange('2026-04-01', '2026-04-30');
+    await harness.fixture.whenStable();
+    expect(router.url.split('?')[0]).toBe('/admin/sessions');
+    expect(router.parseUrl(router.url).queryParams).toMatchObject({
+      dateFrom: '2026-04-01',
+      dateTo: '2026-04-30',
+      courses: 'co1',
+      teachers: 't1',
+    });
+  });
+
   it('批次處理：每堂出勾選框、預設不勾；「全勾」勾整週', async () => {
     const { harness, el } = await open();
     el.querySelector<HTMLButtonElement>('[data-testid="toolbar-batch"]')!.click();
     harness.detectChanges();
     expect(text(el.querySelector('[data-testid="toolbar-batch"]'))).toBe('已勾 0 堂');
-    const page = harness.routeDebugElement!.componentInstance as unknown as {
-      selectAllBatch: () => void;
-    };
-    page.selectAllBatch();
+    // 底部列的「全勾」要真的接上（點按鈕，不直接呼叫方法）
+    button(el, '全勾').click();
     harness.detectChanges();
     expect(text(el.querySelector('[data-testid="toolbar-batch"]'))).toBe('已勾 2 堂');
   });
