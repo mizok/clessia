@@ -26,6 +26,7 @@ import { ContactLogsService } from '@core/contact-logs.service';
 import { DailyCheckinsService } from '@core/daily-checkins.service';
 import { InvoicesService } from '@core/invoices.service';
 import { LeaveService, type LeaveRequest } from '@core/leave.service';
+import { LiveRefreshButtonComponent } from '@shared/components/live-refresh-button/live-refresh-button.component';
 import { LiveRefreshControlsComponent } from '@shared/components/live-refresh-controls/live-refresh-controls.component';
 import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { LIVE_REFRESH_STAFF_MS, liveRefresh, type LiveRefresh } from '@core/live-refresh';
@@ -133,6 +134,7 @@ const STATUS_TONE: Record<RowState, StatusTone> = {
 @Component({
   selector: 'app-dashboard',
   imports: [
+    LiveRefreshButtonComponent,
     LiveRefreshControlsComponent,
     PullToRefreshDirective,
     TextSwapDirective,

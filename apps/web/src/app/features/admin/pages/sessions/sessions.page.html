@@ -6,7 +6,7 @@
   別頁帶範圍條件進來（儀表板未點名、開課班整期、色面計數）時切「篩選結果」：依日期分章的清單。
   缺資料的（代課原老師、調課細節、跑馬燈）課塊先標「有異動」，見 #1174 後續項。
 -->
-<app-page-open [compact]="true">
+<app-page-open [compact]="true" [appPullToRefresh]="live">
   <ng-container openTitle>
     @if (loadedOnce() && !loadFailed()) {
       {{ headlineLines()[0] }}
@@ -17,6 +17,7 @@
       {{ page().label }}
     }
   </ng-container>
+  <app-live-refresh-controls [live]="live" />
 </app-page-open>
 
 <div class="bg-zinc-100" #toolbar>
@@ -155,6 +156,7 @@
       </button>
       <!-- 操作紀錄：全站同一顆時鐘圖示鈕（#2006）。手機 390 放不下篩選＋批次處理＋它，收進 ⋯（12-04 計畫席 Q2） -->
       <app-audit-log-button class="max-wide:hidden" (opened)="openOperationsLog()" />
+      <app-live-refresh-button class="max-wide:hidden" [plain]="true" [live]="live" />
       <app-popup-menu #moreMenu [model]="moreMenuItems()" />
       <button
         type="button"

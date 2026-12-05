@@ -22,6 +22,7 @@ import { ClassLogsService, type ClassLog } from '@core/class-logs.service';
 import { AcademyExamsService } from '@core/academy-exams.service';
 import { OrgSettingsService } from '@core/org-settings.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
+import { LiveRefreshButtonComponent } from '@shared/components/live-refresh-button/live-refresh-button.component';
 import { LiveRefreshControlsComponent } from '@shared/components/live-refresh-controls/live-refresh-controls.component';
 import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { LIVE_REFRESH_STAFF_MS, liveRefresh } from '@core/live-refresh';
@@ -113,6 +114,7 @@ export type DayItem =
   selector: 'app-schedule',
   standalone: true,
   imports: [
+    LiveRefreshButtonComponent,
     LiveRefreshControlsComponent,
     PullToRefreshDirective,
     DynamicDialogModule,

@@ -364,6 +364,57 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
     }
   });
 
+  // 擁有者帳號（bootstrap-org 建的）沒有 staff_campuses 列：分校視角下也要在名單裡（兩條路），
+  // 受限管理員的範圍不動（A 分校看不到沒指派的人）。獨立 org，測完刪
+  it('沒有任何服務分校的人：不受限者的分校視角兩條路都列出，受限管理員不列', async () => {
+    const demoOrg = ctx.orgId;
+    let org = '';
+    try {
+      [{ id: org }] = (await q<{ id: string }>(
+        "insert into organizations (name) values ('契約：沒指派分校的人') returning id",
+      )) as [{ id: string }];
+      const [owner] = await q<{ id: string }>(
+        `insert into staff (org_id, user_id, display_name) values ($1, $2, '沒指派分校的擁有者') returning id`,
+        [org, ctx.userId],
+      );
+      ctx.orgId = org;
+      // 一間**沒有任何 staff_campuses** 的分校：SQL 的 emptyByFilter 不能短路成空（審核席突變），兩條路都要列出擁有者
+      const [empty] = await q<{ id: string }>(
+        "insert into campuses (org_id, name) values ($1, '契約：沒人服務的分校') returning id",
+        [org],
+      );
+      for (const usePool of [true, false]) {
+        ctx.campusScope = null;
+        const r = await hit(`/api/staff?pageSize=0&campusId=${empty!.id}`, usePool);
+        expect(r.status).toBe(200);
+        expect(r.body.data.map((s) => s.id)).toEqual([owner!.id]);
+        ctx.campusScope = [empty!.id];
+        expect(
+          (await hit(`/api/staff?pageSize=0&campusId=${empty!.id}`, usePool)).body.data,
+        ).toEqual([]);
+      }
+      const url = `/api/staff?pageSize=0&campusId=${campuses[0]}`;
+      for (const usePool of [true, false]) {
+        ctx.campusScope = null;
+        const open = await hit(url, usePool);
+        expect(open.status).toBe(200);
+        expect(open.body.data.map((s) => s.id)).toEqual([owner!.id]);
+        expect(open.body.data[0]!['campusIds']).toEqual([]);
+        ctx.campusScope = [campuses[0]!];
+        const limited = await hit(url, usePool);
+        expect(limited.body.data).toEqual([]);
+      }
+    } finally {
+      ctx.campusScope = null;
+      ctx.orgId = demoOrg;
+      if (org) {
+        await q('delete from campuses where org_id = $1', [org]);
+        await q('delete from staff where org_id = $1', [org]);
+        await q('delete from organizations where id = $1', [org]);
+      }
+    }
+  });
+
   it('有資料可比（不是兩邊都空）：不受限時有人、有分校、有科目、章節分得開', async () => {
     const { body } = await hit('/api/staff?pageSize=0', true);
     // #2673 起 demo 機構是 9 位人員（六位老師、櫃台、離職老師、掃碼機台）

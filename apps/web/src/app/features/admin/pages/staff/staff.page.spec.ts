@@ -151,6 +151,48 @@ describe('StaffPage', () => {
     expect(calls[1][0]).toEqual(expect.objectContaining({ campusId: 'campus-1' }));
   });
 
+  // 清單依頂欄分校過濾 —— 頂端寫明現在只顯示哪個分校；頂欄選「全部分校」就寫「顯示全部分校」
+  describe('分校說明行', () => {
+    const line = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="campus-scope-line"]');
+
+    afterEach(() => refDataMock.campuses.set([]));
+
+    it('選了分校：寫「只顯示 {分校名} 的人員」，「切換分校」連到殼層的分校選單', () => {
+      refDataMock.campuses.set([
+        { id: 'campus-1', name: '東區分校' },
+        { id: 'campus-2', name: '西區分校' },
+      ]);
+      TestBed.inject(CampusContextService).select('campus-1');
+      fixture.detectChanges();
+
+      expect(line()?.textContent).toContain('只顯示 東區分校 的人員');
+      expect(line()?.querySelector('button')?.getAttribute('popovertarget')).toBe('shell-campus');
+      expect(line()?.textContent).toContain('切換分校');
+    });
+
+    it('頂欄選「全部分校」：寫「顯示全部分校」', () => {
+      refDataMock.campuses.set([
+        { id: 'campus-1', name: '東區分校' },
+        { id: 'campus-2', name: '西區分校' },
+      ]);
+      TestBed.inject(CampusContextService).select(null);
+      fixture.detectChanges();
+
+      expect(line()?.textContent).toContain('顯示全部分校');
+      expect(line()?.textContent).not.toContain('只顯示');
+    });
+
+    it('只有一間分校：沒有殼層選單可切，就不寫「切換分校」', () => {
+      refDataMock.campuses.set([{ id: 'campus-1', name: '東區分校' }]);
+      TestBed.inject(CampusContextService).select('campus-1');
+      fixture.detectChanges();
+
+      expect(line()?.textContent).toContain('只顯示 東區分校 的人員');
+      expect(line()?.textContent).not.toContain('切換分校');
+    });
+  });
+
   it('一次拿全部（pageSize 0），不分頁', () => {
     const calls = staffServiceMock.list.mock.calls as unknown as [Record<string, unknown>][];
     expect(calls.at(-1)![0]).toEqual(expect.objectContaining({ pageSize: 0 }));
@@ -212,6 +254,25 @@ describe('StaffPage', () => {
       ).map((el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim());
 
     afterEach(() => staffServiceMock.list.mockReturnValue(of(buildStaffResponse())));
+
+    // 擁有者帳號沒有服務分校：分校視角下仍列出，並標「未指派分校」讓人知道為什麼
+    it('沒有任何服務分校的人標「未指派分校」，有分校的不標', () => {
+      show(
+        [person('擁有者', { campusIds: [] }), person('有分校的老師', { campusIds: ['campus-1'] })],
+        { teacher: 2 },
+      );
+      const tagged = Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll('[data-staff]'),
+      )
+        .filter((row) => row.querySelector('[data-testid="staff-unassigned-campus"]'))
+        .map((row) => row.getAttribute('data-staff'));
+      expect(tagged).toEqual(['擁有者']);
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector(
+          '[data-testid="staff-unassigned-campus"]',
+        )?.textContent,
+      ).toContain('未指派分校');
+    });
 
     // #1100 #38：同家長列表 —— 只標啟用中、還沒登入過的人；機台不標
     it('「還沒登入過」只標啟用中的人，停用的、機台、登入過的不標', () => {

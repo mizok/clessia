@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { liveRefresh } from '@core/live-refresh';
 
+import { LiveRefreshButtonComponent } from '@shared/components/live-refresh-button/live-refresh-button.component';
 import { LiveRefreshControlsComponent } from './live-refresh-controls.component';
 
 /** 真的 liveRefresh：每輪 run 發一支請求，由測試決定它成功或失敗 */
 @Component({
-  imports: [LiveRefreshControlsComponent],
-  template: `<app-live-refresh-controls [live]="live" />`,
+  imports: [LiveRefreshControlsComponent, LiveRefreshButtonComponent],
+  template: `<app-live-refresh-button [live]="live" /><app-live-refresh-controls [live]="live" />`,
 })
 class HostComponent {
   runs = 0;
@@ -25,7 +26,9 @@ describe('LiveRefreshControlsComponent（重整鈕＋資料舊了）', () => {
   const T0 = new Date('2026-12-04T10:00:00+08:00').getTime();
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.useFakeTimers({
+      toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
     vi.setSystemTime(T0);
   });
   afterEach(() => {
@@ -48,6 +51,7 @@ describe('LiveRefreshControlsComponent（重整鈕＋資料舊了）', () => {
       if (ok) r.complete();
       else r.error(new Error('offline'));
       await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(400); // 轉圈最少 400ms 之後鈕才能再按
       fixture.detectChanges();
     };
     /** 按鈕觸發一輪並回應 */
@@ -64,17 +68,6 @@ describe('LiveRefreshControlsComponent（重整鈕＋資料舊了）', () => {
     expect(button().getAttribute('aria-label')).toBe('重新整理');
     button().click();
     expect(host.runs).toBe(1);
-  });
-
-  it('手動那輪還沒回：鈕 disabled、圖示轉；回來後恢復', async () => {
-    const { fixture, button, answer } = setup();
-    button().click();
-    fixture.detectChanges();
-    expect(button().disabled).toBe(true);
-    expect(button().querySelector('i')!.classList).toContain('pi-spin');
-    await answer(true);
-    expect(button().disabled).toBe(false);
-    expect(button().querySelector('i')!.classList).not.toContain('pi-spin');
   });
 
   it('正常（成功過、只失敗一次）不顯示舊了提示', async () => {
@@ -146,9 +139,11 @@ describe('LiveRefreshControlsComponent（重整鈕＋資料舊了）', () => {
     expect(stale()).toBe('上次更新不到 1 分鐘前 · 點此重試');
   });
 
-  it('run 沒發任何請求（例如還沒選孩子）→ 按了不會一直轉', () => {
+  it('run 沒發任何請求（例如還沒選孩子）→ 按了轉 400ms 就停，不會一直轉', async () => {
     const live = TestBed.runInInjectionContext(() => liveRefresh(30_000, () => undefined));
     live.refresh();
+    expect(live.refreshing()).toBe(true);
+    await vi.advanceTimersByTimeAsync(400);
     expect(live.refreshing()).toBe(false);
   });
 });

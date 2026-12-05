@@ -141,6 +141,61 @@ describe('GET /api/staff —— 分校範圍要下到 staff_campuses 的查詢�
 });
 
 /**
+ * 沒指派服務分校的人（擁有者帳號：bootstrap-org 建的、`staff_campuses` 沒列）在分校視角也要列出來。
+ * builder 那條（沒有 pool 時）跟 `lib/staff-list-sql.ts` 各一份，真 DB 逐欄比對在 `contract/staff-list.contract.ts`；
+ * 這裡守形狀：不受限者的 `.in('id', …)` 含沒分校的人，受限管理員不含（範圍規則不動）。
+ */
+describe('GET /api/staff —— 沒指派服務分校的人在分校視角也列出來', () => {
+  const CAMPUS = '00000000-0000-0000-0000-0000000000c1';
+  async function staffIdFilter(campusScope: readonly string[] | null) {
+    const idIn: string[][] = [];
+    const rows: Record<string, unknown[]> = {
+      // org 裡兩位：a 有服務分校、owner 沒有
+      staff: [{ id: 's-a' }, { id: 's-owner' }],
+      staff_campuses: [{ staff_id: 's-a' }],
+    };
+    const supabase = {
+      from: (table: string) => {
+        const b: Record<string, unknown> = {};
+        for (const op of ['select', 'eq', 'or', 'ilike', 'order', 'range', 'limit'])
+          b[op] = () => b;
+        b['in'] = (column: string, values: string[]) => {
+          if (table === 'staff' && column === 'id') idIn.push([...values]);
+          return b;
+        };
+        b['then'] = (resolve: (v: unknown) => unknown) =>
+          resolve({ data: rows[table] ?? [], count: 0, error: null });
+        return b;
+      },
+    };
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', '00000000-0000-0000-0000-0000000000aa');
+      set('userId', 'user-1');
+      set('roles', ['admin']);
+      set('permissions', ['*']);
+      set('campusScope', campusScope);
+      await next();
+    });
+    app.route('/', staffRoute.default as unknown as Hono);
+    await app.request(`/?campusId=${CAMPUS}`);
+
+    return idIn.flat();
+  }
+
+  it('不受分校限制者選了某分校：沒有任何服務分校的人也在名單裡', async () => {
+    // staff_campuses 的替身回 s-a（不分分校，替身不過濾）；owner 沒分校 → 補進來
+    expect(await staffIdFilter(null)).toContain('s-owner');
+  });
+
+  it('受限管理員：不補（範圍規則不動，那些人對他本來就讀不到）', async () => {
+    expect(await staffIdFilter([CAMPUS])).not.toContain('s-owner');
+  });
+});
+
+/**
  * #680：**改 `roles` 而不帶 `permissions` 會把既有權限靜默清空。**
  *
  * `PUT /api/staff/:id` 改角色時是「先刪光再重建」，而重建那一列的 permissions 取自

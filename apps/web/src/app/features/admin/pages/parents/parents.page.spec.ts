@@ -12,7 +12,7 @@ import { afterEach, beforeEach as viBeforeEach, vi } from 'vitest';
 
 import { ParentsService, type ParentListResponse } from '@core/parents.service';
 
-import { signal } from '@angular/core';
+import { computed, signal } from '@angular/core';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
@@ -21,6 +21,11 @@ import { ParentsPage } from './parents.page';
 /** 頂欄分校（K4）：分校定下來才載、換分校重載 */
 const campusId = signal<string | null>('campus-1');
 const campusUse = vi.fn();
+const campusList = signal([
+  { id: 'campus-1', name: '東區分校' },
+  { id: 'campus-2', name: '西區分校' },
+]);
+const campusName = computed(() => campusList().find((c) => c.id === campusId())?.name ?? null);
 
 describe('ParentsPage', () => {
   let component: ParentsPage;
@@ -82,7 +87,10 @@ describe('ParentsPage', () => {
         provideRouter([]),
         // 這支 spec 原本**沒有任何 service mock**，於是元件打真的 HTTP。
         { provide: ParentsService, useValue: parentsServiceMock },
-        { provide: CampusContextService, useValue: { id: campusId, use: campusUse } },
+        {
+          provide: CampusContextService,
+          useValue: { id: campusId, use: campusUse, campuses: campusList, name: campusName },
+        },
         { provide: ReferenceDataService, useValue: { loadCampuses: vi.fn() } },
         { provide: MessageService, useValue: { add: vi.fn() } },
         { provide: DialogService, useValue: { open: vi.fn(() => ({ onClose: of(null) })) } },
@@ -104,6 +112,20 @@ describe('ParentsPage', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  // 清單依頂欄分校過濾 —— 頂端寫明現在只顯示哪個分校，並連到殼層的分校切換器（人員頁同款）
+  it('標題下寫明只顯示哪個分校，「切換分校」連到殼層的分校選單', () => {
+    const line = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="campus-scope-line"]',
+    )!;
+    expect(line.textContent).toContain('只顯示 東區分校 的家長');
+    expect(line.querySelector('button')?.getAttribute('popovertarget')).toBe('shell-campus');
+    expect(line.textContent).toContain('切換分校');
+
+    campusId.set('campus-2');
+    fixture.detectChanges();
+    expect(line.textContent).toContain('只顯示 西區分校 的家長');
   });
 
   const type = (text: string) =>

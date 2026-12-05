@@ -55,6 +55,15 @@ describe('ReloadVeilComponent', () => {
     expect(q('[role="status"]')?.textContent).toContain('載入中');
   });
 
+  // 藥丸邊框離文字太近（擁有者 12-05）：內距要跟全站 chip／pill 一致（px-4 py-2，圖示與字 gap-2）
+  it('重抓：「載入中」藥丸的內距是 px-4 py-2、圖示與字 gap-2', () => {
+    const { q, step } = setup();
+    step(false);
+    step(true);
+    const pill = q('[role="status"]')!;
+    for (const c of ['px-4', 'py-2', 'gap-2']) expect(pill.classList).toContain(c);
+  });
+
   // #2447：人在清單底部翻頁，膠囊在頂端的話看不到 —— 改成 sticky 零高軌道（jsdom 沒有版面，釘 class）
   it('重抓：「載入中」掛在 sticky、高度 0 的軌道上（貼可視頂端、不推版面）', () => {
     const { q, step } = setup();

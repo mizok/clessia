@@ -47,6 +47,7 @@
 @source './app/shared/components/brand-mark';
 @source './app/shared/components/active-filters';
 @source './app/shared/components/campus-scope-note';
+@source './app/shared/components/campus-scope-line';
 @source './app/shared/components/toast';
 @source './app/shared/components/reload-veil';
 @source './app/shared/components/change-log-list';
@@ -128,6 +129,7 @@
 @source './app/shared/components/skeleton';
 @source './app/features/admin/pages/staff';
 @source './app/shared/components/live-refresh-controls';
+@source './app/shared/components/live-refresh-button';
 
 /* 跟 PrimeNG 的 darkModeSelector 對齊 */
 @custom-variant dark (&:where(.dark-mode, .dark-mode *));

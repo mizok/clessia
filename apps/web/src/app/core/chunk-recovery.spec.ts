@@ -69,9 +69,8 @@ describe('防迴圈旗標', () => {
    * 而恆真的那支讓這一對看起來很完整。錨在 `at` 上之後兩支都是精確且確定的。
    */
   it('時間窗內再失敗 → 擋住（這是防迴圈的核心）', async () => {
-    const { markReloadAttempted, hasReloadBeenAttempted, RELOAD_WINDOW_MS } = await import(
-      './chunk-recovery'
-    );
+    const { markReloadAttempted, hasReloadBeenAttempted, RELOAD_WINDOW_MS } =
+      await import('./chunk-recovery');
     markReloadAttempted();
     const at = Number(sessionStorage.getItem(RELOAD_FLAG));
     // 剛重載完，CDN 邊緣還在發舊的 index.html → 又失敗一次。不能再重載。
@@ -79,9 +78,8 @@ describe('防迴圈旗標', () => {
   });
 
   it('時間窗過了 → 可以再救一次（同一個 session 裡的第二次部署）', async () => {
-    const { markReloadAttempted, hasReloadBeenAttempted, RELOAD_WINDOW_MS } = await import(
-      './chunk-recovery'
-    );
+    const { markReloadAttempted, hasReloadBeenAttempted, RELOAD_WINDOW_MS } =
+      await import('./chunk-recovery');
     markReloadAttempted();
     const at = Number(sessionStorage.getItem(RELOAD_FLAG));
     expect(hasReloadBeenAttempted(at + RELOAD_WINDOW_MS + 1)).toBe(false);
@@ -98,9 +96,8 @@ describe('防迴圈旗標', () => {
    * 所以期望 `false`。
    */
   it('剛好到時間窗邊界 → 已經過了（半開區間，`<` 不是 `<=`）', async () => {
-    const { markReloadAttempted, hasReloadBeenAttempted, RELOAD_WINDOW_MS } = await import(
-      './chunk-recovery'
-    );
+    const { markReloadAttempted, hasReloadBeenAttempted, RELOAD_WINDOW_MS } =
+      await import('./chunk-recovery');
     markReloadAttempted();
     const at = Number(sessionStorage.getItem(RELOAD_FLAG));
     expect(hasReloadBeenAttempted(at + RELOAD_WINDOW_MS)).toBe(false);
