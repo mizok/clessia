@@ -86,7 +86,7 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
     fixture.detectChanges();
     expect(host.runs).toBe(1);
     expect(text('label')).toBe('更新中…');
-    expect(q('ring')!.classList).toContain('animate-spin');
+    expect(q('ring')!.classList).toContain('animate-[spin_0.8s_linear_infinite]');
     expect((q('refresh') as HTMLButtonElement).disabled).toBe(true);
     host.reply.next({});
     host.reply.complete();
@@ -169,6 +169,12 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
     expect(off()).toBeCloseTo(start / 2, 0);
   });
 
+  it('圓環一圈＝圓周長：dasharray 等於 2π·r（走滿剛好一整圈，不是半圈）', () => {
+    const { q } = setup();
+    const r = Number(q('ring')!.getAttribute('r'));
+    expect(Number(q('ring')!.getAttribute('stroke-dasharray'))).toBeCloseTo(2 * Math.PI * r, 3);
+  });
+
   it('更新中：進度歸零成短弧轉圈（不留走到一半的長度）、不做過場動畫', async () => {
     const { q, tick } = setup();
     await tick(15_000);
@@ -178,7 +184,7 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
     await tick(3000); // 請求還沒回：倒數時鐘照走，圈也不能跟著長
     expect(ring().getAttribute('stroke-dashoffset')).toBe('0');
     expect(ring().getAttribute('stroke-dasharray')).toBe('16 200');
-    expect(ring().classList).toContain('animate-spin');
+    expect(ring().classList).toContain('animate-[spin_0.8s_linear_infinite]');
     expect(ring().style.transition).toBe('none');
   });
 

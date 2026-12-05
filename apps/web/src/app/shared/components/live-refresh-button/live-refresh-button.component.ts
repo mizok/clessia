@@ -52,7 +52,7 @@ const C = 2 * Math.PI * R;
               <circle
                 data-testid="ring"
                 class="origin-center [transform-box:fill-box]"
-                [class.animate-spin]="live().refreshing()"
+                [class]="live().refreshing() ? 'animate-[spin_0.8s_linear_infinite]' : ''"
                 cx="12"
                 cy="12"
                 [attr.r]="r"
