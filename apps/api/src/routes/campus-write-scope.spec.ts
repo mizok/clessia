@@ -47,8 +47,12 @@ function fakeDb(canned: Record<string, unknown> = {}) {
       limit: () => chain(),
       maybeSingle: () => Promise.resolve({ data: canned[table] ?? null, error: null }),
       single: () => Promise.resolve({ data: canned[table] ?? null, error: null }),
-      then: (resolve: (value: unknown) => unknown) =>
-        resolve({ data: canned[table] ?? [], count: 0, error: null }),
+      // 列表查詢（非 single）在 PostgREST 一律回陣列：canned 給單筆物件時包成一列
+      // （staff 的 PUT 會讀被改者的角色判斷是不是機構擁有者，12-05）
+      then: (resolve: (value: unknown) => unknown) => {
+        const data = canned[table] ?? [];
+        return resolve({ data: Array.isArray(data) ? data : [data], count: 0, error: null });
+      },
     });
 
     return builder;
