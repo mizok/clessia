@@ -103,6 +103,18 @@ describe('GET /api/staff 先走 SQL（#1595 P2）', () => {
     expect(rest.calls()).toBe(0);
   });
 
+  // 沒指派服務分校的人只對不受分校限制的人補進分校視角（$9）；受限管理員範圍不動
+  it('$9 includeUnassigned：不受限 true、受限管理員 false', async () => {
+    for (const [scope, expected] of [
+      [null, true],
+      [[CA], false],
+    ] as const) {
+      const query = vi.fn(async () => ({ rows: [{ result: SQL_RESULT }] }));
+      await appWith({ query }, scope).app.request(`/?campusId=${CA}`);
+      expect((query.mock.calls[0] as unknown[][])[1]![8]).toBe(expected);
+    }
+  });
+
   // ST6：還沒登入過的人數也從摘要列算（SQL 摘要列帶 ba_user."emailVerified"）
   it('summary.neverLoggedInCount：摘要列 emailVerified=false 的算進去', async () => {
     const result = {

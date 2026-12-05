@@ -767,6 +767,7 @@ app.openapi(listRoute, async (c) => {
     ? await loadStaffListViaSql(pool, {
         orgId,
         campusIds,
+        includeUnassigned: campusScope === null,
         search: query.search || null,
         role: query.role ?? null,
         subjectId: query.subjectId ?? null,
@@ -855,6 +856,20 @@ app.openapi(listRoute, async (c) => {
   const filteredStaffIdsByCampus: string[] | null = campusIds
     ? ((campusResult.data ?? []) as Array<{ staff_id: string }>).map((row) => row.staff_id)
     : null;
+  // 沒有任何服務分校的人（擁有者帳號）在分校視角也列出來 —— 只對不受分校限制的人（理由見 staff-list-sql.ts）。
+  // 跟 SQL 那條同一個判準：分校列要存在（campuses!inner）才算「有」服務分校
+  if (filteredStaffIdsByCampus && campusScope === null) {
+    const [{ data: allStaff }, { data: assigned }] = await Promise.all([
+      supabase.from('staff').select('id').eq('org_id', orgId),
+      supabase.from('staff_campuses').select('staff_id, campuses!inner(id)'),
+    ]);
+    const hasCampus = new Set(
+      ((assigned ?? []) as Array<{ staff_id: string }>).map((r) => r.staff_id),
+    );
+    for (const r of (allStaff ?? []) as Array<{ id: string }>) {
+      if (!hasCampus.has(r.id)) filteredStaffIdsByCampus.push(r.id);
+    }
+  }
   const filteredUserIdsByRole: string[] | null = query.role
     ? ((roleResult.data ?? []) as Array<{ user_id: string }>).map((row) => row.user_id)
     : null;

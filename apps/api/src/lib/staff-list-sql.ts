@@ -21,6 +21,12 @@ export interface StaffListParams {
   readonly orgId: string;
   /** `campusFilterIds(scope, query.campusId)` */
   readonly campusIds: readonly string[] | null;
+  /**
+   * 分校視角下連「沒有任何服務分校」的人一起列（擁有者帳號是 bootstrap-org 建的、`staff_campuses` 沒列）。
+   * **只給不受分校限制的人**（`campusScope === null`）：受限管理員看到的範圍規則不動，
+   * 而這些人對他本來就是 `staffOutOfScope`（單筆讀 403），列出來只會是點不進去的列。
+   */
+  readonly includeUnassigned: boolean;
   /** 沒有就 null（空字串也算沒有，同 builder 的 `if (query.search)`） */
   readonly search: string | null;
   readonly role: string | null;
@@ -57,7 +63,7 @@ export interface StaffListSqlResult {
 }
 
 /**
- * `$1` org、`$2` 分校、`$3` search、`$4` role、`$5` subjectId、`$6` status、`$7` limit（null＝不分頁）、`$8` offset。
+ * `$1` org、`$2` 分校、`$3` search、`$4` role、`$5` subjectId、`$6` status、`$7` limit（null＝不分頁）、`$8` offset、`$9` includeUnassigned。
  *
  * - search 照 PostgREST 的 `ilike`：`*` 也是萬用字元；`ba_user` 比 email／phone（同 builder 的兩段查詢）
  * - 分校篩選照 builder 的 `staff_campuses … campuses!inner`：分校列要存在
@@ -68,10 +74,14 @@ export const STAFF_LIST_SQL = `
 with base as (
   select s.* from public.staff s
   where s.org_id = $1::uuid
-    and ($2::uuid[] is null or s.id in (
-      select sc.staff_id from public.staff_campuses sc
-      join public.campuses cp on cp.id = sc.campus_id
-      where sc.campus_id = any($2::uuid[])))
+    and ($2::uuid[] is null
+      or s.id in (
+        select sc.staff_id from public.staff_campuses sc
+        join public.campuses cp on cp.id = sc.campus_id
+        where sc.campus_id = any($2::uuid[]))
+      or ($9::boolean and not exists (
+        select 1 from public.staff_campuses sc join public.campuses cp on cp.id = sc.campus_id
+        where sc.staff_id = s.id)))
     and ($4::text is null or s.user_id in (select ur.user_id from public.user_roles ur where ur.role::text = $4::text))
     and ($5::uuid is null or s.id in (select ss.staff_id from public.staff_subjects ss where ss.subject_id = $5::uuid))
     and ($3::text is null
@@ -93,7 +103,11 @@ select json_build_object(
   'emptyByFilter',
     ($2::uuid[] is not null and not exists (
       select 1 from public.staff_campuses sc join public.campuses cp on cp.id = sc.campus_id
-      where sc.campus_id = any($2::uuid[])))
+      where sc.campus_id = any($2::uuid[]))
+      and not ($9::boolean and exists (
+        select 1 from public.staff u0 where u0.org_id = $1::uuid and not exists (
+          select 1 from public.staff_campuses sc join public.campuses cp on cp.id = sc.campus_id
+          where sc.staff_id = u0.id))))
     or ($4::text is not null and not exists (
       select 1 from public.user_roles ur where ur.role::text = $4::text))
     or ($5::uuid is not null and not exists (
@@ -159,6 +173,7 @@ export async function loadStaffListViaSql(
       p.status,
       p.limit,
       p.offset,
+      p.includeUnassigned,
     ]);
     const r = (rows[0] as { result?: unknown } | undefined)?.result as
       Record<string, unknown> | undefined;
