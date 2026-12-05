@@ -472,7 +472,7 @@ const createCourseRoute = createRoute({
       },
     },
     404: {
-      description: '分校不存在（含別機構的分校）',
+      description: '分校或科目不存在（含別機構的）',
       content: { 'application/json': { schema: ErrorSchema } },
     },
     409: {
@@ -502,6 +502,10 @@ app.openapi(createCourseRoute, async (c) => {
   // 沒有這段就能帶別機構的分校 id，把課程掛到別人的分校底下（courses.campus_id 只有 FK、不比 org）
   if (!(await findInOrg(supabase, 'campuses', orgId, body.campusId))) {
     return c.json({ error: '分校不存在', code: 'NOT_FOUND' }, 404);
+  }
+  // 科目同理：`subject_id` 也只有 FK，別機構的科目 id 會被掛上來
+  if (!(await findInOrg(supabase, 'subjects', orgId, body.subjectId))) {
+    return c.json({ error: '科目不存在', code: 'NOT_FOUND' }, 404);
   }
 
   const { data, error } = await supabase
@@ -575,7 +579,7 @@ const updateRoute = createRoute({
       },
     },
     404: {
-      description: '課程不存在',
+      description: '課程不存在；或要換的科目不存在（含別機構的）',
       content: {
         'application/json': {
           schema: ErrorSchema,
@@ -615,6 +619,13 @@ app.openapi(updateRoute, async (c) => {
     !resourceCampusAllowed(getCampusScope(c), existingCourse['campus_id'] as string)
   ) {
     return c.json({ error: '課程不存在', code: 'NOT_FOUND' }, 404);
+  }
+  // c1：換科目時科目要是本機構的（同 POST）
+  if (
+    body.subjectId !== undefined &&
+    !(await findInOrg(supabase, 'subjects', orgId, body.subjectId))
+  ) {
+    return c.json({ error: '科目不存在', code: 'NOT_FOUND' }, 404);
   }
 
   const updateData: Record<string, unknown> = {};
