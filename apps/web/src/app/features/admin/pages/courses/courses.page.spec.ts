@@ -1130,6 +1130,17 @@ describe('CoursesPage', () => {
       expect(row.querySelectorAll('.wide\\:hidden').length).toBeGreaterThanOrEqual(2);
     });
 
+    it('手機：科目 → 課程 → 班級逐層縮排；班級有左軌，展開的課程底下沒有分隔線（12-05）', () => {
+      setup();
+      const row = courseBtn('國一國文').closest('section') as HTMLElement;
+      expect(row.classList).toContain('max-wide:pl-4');
+      expect(row.querySelector('[data-part="classes"]')!.classList).toContain(
+        'max-wide:border-l-2',
+      );
+      const expanded = courseBtn('國一國文').getAttribute('aria-expanded') === 'true';
+      expect(row.classList.contains('max-wide:border-b-0')).toBe(expanded);
+    });
+
     describe('已結束的班提示（endedClassCount）', () => {
       const setupEnded = (ended: number | undefined, withClass: boolean) => {
         coursesServiceMock.list.mockReturnValueOnce(

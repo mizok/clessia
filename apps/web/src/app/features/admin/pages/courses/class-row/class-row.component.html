@@ -19,7 +19,7 @@
     <button
       type="button"
       data-part="name"
-      class="min-h-11 min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-base font-semibold text-zinc-900 hover:underline hover:underline-offset-4"
+      class="min-h-11 min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-md wide:text-base font-semibold text-zinc-900 hover:underline hover:underline-offset-4"
       [class.text-zinc-600]="historical() || !cls().isActive"
       (click)="navigate.emit(); $event.stopPropagation()"
     >
