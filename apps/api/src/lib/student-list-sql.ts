@@ -1,3 +1,4 @@
+import type { CampusCounts } from './campus-scope';
 import type { Queryable } from './identity-sql';
 
 /**
@@ -27,8 +28,18 @@ import type { Queryable } from './identity-sql';
 
 export interface StudentListParams {
   readonly orgId: string;
-  /** `campusFilterIds(scope, campusId)` */
+  /** `campusSelection(scope, query.campusIds, query.includeUnassigned).campusIds` */
   readonly campusIds: readonly string[] | null;
+  /**
+   * 「未指派」chip（12-05）：連一筆報名都沒有的學生一起列。判準在 `campusSelection`
+   * （只給不受分校限制的人）；這裡只照做。`campusIds` 是 null 時沒有作用（本來就不篩）
+   */
+  readonly unassigned: boolean;
+  /**
+   * 分校 chip 人數（`summary.campusCounts`）：`undefined`＝不算（老師：chip 是管理端頁的東西，
+   * 也不該讓他看到全機構各校人數）；否則是使用者的分校範圍（`null`＝不受限）
+   */
+  readonly chipScope?: readonly string[] | null;
   /** 老師固定任課的班；管理員 null */
   readonly classIds: readonly string[] | null;
   readonly grade: string | null;
@@ -59,12 +70,19 @@ export interface StudentListResult {
   readonly activeCount: number;
   /** 年級 → 人數；沒有的年級不在裡面 */
   readonly byGrade: Record<string, number>;
+  /** 分校 chip 人數（`chipScope` 沒給時 null） */
+  readonly campusCounts: CampusCounts | null;
 }
 
 /**
  * `$1` org、`$2` 分校、`$3` 任課班、`$4` grade、`$5` isActive、`$6` 學制不合、`$7` 沒有有效卡、
  * `$8` 今天發的卡、`$9`／`$10` 卡片日界、`$11` limit、`$12` offset、`$13` 帶電話、`$14` 搜尋字、
- * `$15` 搜尋也比家長／學校、`$16` 搜尋也比家長電話、`$17` 今日到班 id。
+ * `$15` 搜尋也比家長／學校、`$16` 搜尋也比家長電話、`$17` 今日到班 id、`$18` 未指派、
+ * `$19` chip 範圍、`$20` 算不算 chip 人數。
+ *
+ * - 未指派＝**一筆報名都沒有**（不分狀態、不分 org，同分校條件不濾 status）
+ * - chip 人數只數在籍（`is_active`，同列表預設），不吃任何篩選；分校只數本 org 的分校
+ *   （別 org 的班掛在本 org 學生上時不出現別 org 的分校 id）。跨校的學生兩邊各算
  *
  * - 學制不合照 `schoolMismatchClause`：本 org 的學校、學制非 null 且跟年級推出的學制不同
  * - 卡片照 builder：`active_card` 只留沒作廢的（今天發的再限發卡時間）；沒有有效卡＝反連接
@@ -79,7 +97,9 @@ with base as (
       select 1 from public.enrollments e
       join public.classes cl on cl.id = e.class_id
       where e.student_id = s.id and cl.campus_id = any($2::uuid[])
-    ))
+    ) or ($18::boolean and not exists (
+      select 1 from public.enrollments e where e.student_id = s.id
+    )))
     and ($3::uuid[] is null or exists (
       select 1 from public.enrollments e
       where e.student_id = s.id and e.class_id = any($3::uuid[])
@@ -180,7 +200,35 @@ select json_build_object(
   'byGrade', coalesce((
     select json_object_agg(g.grade, g.n)
     from (select c.grade::text as grade, count(*) as n from chapter c group by c.grade) g
-  ), '{}'::json)
+  ), '{}'::json),
+  'campusCounts', case when $20::boolean then json_build_object(
+    'total', (
+      select count(*) from public.students s
+      where s.org_id = $1::uuid and s.is_active and ($19::uuid[] is null or exists (
+        select 1 from public.enrollments e
+        join public.classes cl on cl.id = e.class_id
+        where e.student_id = s.id and cl.campus_id = any($19::uuid[])
+      ))
+    ),
+    'unassigned', case when $19::uuid[] is null then (
+      select count(*) from public.students s
+      where s.org_id = $1::uuid and s.is_active
+        and not exists (select 1 from public.enrollments e where e.student_id = s.id)
+    ) end,
+    'byCampus', coalesce((
+      select json_object_agg(g.campus_id, g.n order by g.campus_id)
+      from (
+        select cp.id as campus_id, count(distinct s.id) as n
+        from public.students s
+        join public.enrollments e on e.student_id = s.id
+        join public.classes cl on cl.id = e.class_id
+        join public.campuses cp on cp.id = cl.campus_id and cp.org_id = $1::uuid
+        where s.org_id = $1::uuid and s.is_active
+          and ($19::uuid[] is null or cp.id = any($19::uuid[]))
+        group by cp.id
+      ) g
+    ), '{}'::json)
+  ) end
 ) as result
 `;
 
@@ -203,6 +251,9 @@ export const studentListArgs = (p: StudentListParams): unknown[] => [
   p.searchRelated,
   p.searchPhone,
   p.todayIds,
+  p.unassigned,
+  p.chipScope ?? null,
+  p.chipScope !== undefined,
 ];
 
 /** 反過來：測試替身把 `STUDENT_LIST_SQL` 的參數交給 builder 版用 */
@@ -224,9 +275,23 @@ export const studentListParamsFromArgs = (v: readonly unknown[]): StudentListPar
   searchRelated: v[14] as boolean,
   searchPhone: v[15] as boolean,
   todayIds: v[16] as string[] | null,
+  unassigned: v[17] as boolean,
+  ...(v[19] ? { chipScope: v[18] as string[] | null } : {}),
 });
 
 const isCount = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+const isCampusCounts = (v: unknown, wanted: boolean): boolean => {
+  if (!wanted) return v === null;
+  const c = v as Record<string, unknown> | null;
+  return (
+    !!c &&
+    isCount(c['total']) &&
+    (c['unassigned'] === null || isCount(c['unassigned'])) &&
+    typeof c['byCampus'] === 'object' &&
+    c['byCampus'] !== null &&
+    Object.values(c['byCampus']).every(isCount)
+  );
+};
 
 /** 一次往返拿完列表、總數、在籍數、章節計數、本頁主要家長電話。失敗或形狀不對**丟例外**（→ 500） */
 export async function loadStudentListViaSql(
@@ -249,7 +314,8 @@ export async function loadStudentListViaSql(
       isCount(result['activeCount']) &&
       byGrade !== null &&
       typeof byGrade === 'object' &&
-      Object.values(byGrade).every(isCount);
+      Object.values(byGrade).every(isCount) &&
+      isCampusCounts(result['campusCounts'], p.chipScope !== undefined);
     if (!ok) throw new Error('[students-sql] /api/students 結果形狀不對');
     return result as unknown as StudentListResult;
   } catch (err) {

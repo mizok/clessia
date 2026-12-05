@@ -50,6 +50,13 @@ describe('ScheduleListComponent —— 手機長按（#1174 G3）', () => {
     expect(menu).toHaveBeenCalledTimes(1);
   });
 
+  it('每一列掛 data-session-card（跑馬燈點單堂要標的外框），⋯ 鈕在它裡面', () => {
+    const { el } = setup({ compact: true });
+    const card = el.querySelector('[data-session-card="s1"]')!;
+    expect(card).not.toBeNull();
+    expect(card.querySelector('[data-session-menu="s1"]')).not.toBeNull();
+  });
+
   it('按不到 500ms 就放開、或捲動（pointercancel）：照常是點一下', () => {
     const { main, press, long, menu } = setup();
     press('touch');

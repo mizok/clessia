@@ -602,7 +602,7 @@ export class StudentViewComponent implements OnInit {
 
   private buildStudentQueryParams(): StudentQueryParams {
     return {
-      campusId: this.campusId() || undefined,
+      campusIds: this.campusId() ? [this.campusId()] : undefined,
       grade: this.gradeFilter() || undefined,
       search: this.searchText() || undefined,
       searchScope: 'student_name',

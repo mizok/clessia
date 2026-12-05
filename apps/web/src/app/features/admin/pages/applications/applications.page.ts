@@ -8,14 +8,14 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MessageService, type MenuItem } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
 import { DialogService } from 'primeng/dynamicdialog';
 import { TextareaModule } from 'primeng/textarea';
-import { forkJoin, of } from 'rxjs';
+import { forkJoin, of, skip } from 'rxjs';
 
 import {
   PublicApplicationsService,
@@ -30,6 +30,14 @@ import {
   type TrialSchedule,
 } from '@core/parent-requests.service';
 import { AuthService } from '@core/auth.service';
+import { ReferenceDataService } from '@core/reference-data.service';
+import {
+  CampusChipsComponent,
+  NO_CAMPUS_SELECTION,
+  campusScopeText,
+  type CampusChipSelection,
+  type CampusCounts,
+} from '@shared/components/campus-chips/campus-chips.component';
 import { GRADE_LEVEL_LABELS } from '@core/students.service';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
@@ -152,6 +160,7 @@ const RELATION_LABELS = { father: '父親', mother: '母親', other: '其他' } 
 @Component({
   selector: 'app-applications',
   imports: [
+    CampusChipsComponent,
     BackdropCloseDirective,
     SkeletonComponent,
     DatePipe,
@@ -320,7 +329,33 @@ export class ApplicationsPage {
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
 
+  /** 分校 chip（12-05）：申請的分校＝目標班／課程所在分校；跨校的兩邊都在。預設全部 */
+  private readonly refData = inject(ReferenceDataService);
+  protected readonly campusSelection = signal<CampusChipSelection>(NO_CAMPUS_SELECTION);
+  protected readonly noCampus = NO_CAMPUS_SELECTION;
+  /** 兩種來源的筆數相加（同一筆只屬於一種來源）。都沒載 → null（chip 列不顯示） */
+  protected readonly campusCounts = signal<CampusCounts | null>(null);
+  protected readonly chipCampuses = this.refData.campuses;
+  protected readonly campusPicked = computed(
+    () => this.campusSelection().campusIds.length > 0 || this.campusSelection().unassigned,
+  );
+  protected readonly campusLine = computed(() =>
+    campusScopeText(this.chipCampuses(), this.campusCounts(), this.campusSelection(), {
+      noun: '申請',
+      unit: '筆',
+      unassignedLabel: '未指派',
+      unassignedSentence: (n) => `${n} 筆的班或課程已經刪了`,
+    }),
+  );
+  /** 最後一次 load 的序號：快速連按 chip／分頁時，晚到的舊回應不蓋掉新的 */
+  private loadSeq = 0;
+
   constructor() {
+    // 申請頁不跟頂欄分校走（不呼叫 campusCtx.use()，頂欄的分校切換在這頁隱藏）；之後按 chip 重載
+    this.refData.loadCampuses();
+    toObservable(this.campusSelection)
+      .pipe(skip(1), takeUntilDestroyed())
+      .subscribe(() => this.load());
     this.load();
   }
 
@@ -329,22 +364,31 @@ export class ApplicationsPage {
     this.failed.set(false);
     const { statuses, group } = this.filter();
     const kind = this.kind();
+    // 沒勾 chip 就不帶（＝全部）
+    const { campusIds, unassigned } = this.campusSelection();
+    const campus = this.campusPicked() ? { campusIds, includeUnassigned: unassigned } : {};
+    const seq = ++this.loadSeq;
     // ponytail: 一邊失敗整頁算失敗（可重試）；真的常常一邊壞再改成各自顯示
     forkJoin([
       // 續課異動只有家長 App 那邊有；公開表單不收這一類
       statuses.length > 0 && kind !== 'renewal'
-        ? this.service.list({ statuses, kind })
-        : of({ data: [] }),
-      group ? this.parentRequests.list({ group, kind }) : of({ data: [] }),
+        ? this.service.list({ statuses, kind, ...campus })
+        : of({ data: [], campusCounts: null }),
+      group
+        ? this.parentRequests.list({ group, kind, ...campus })
+        : of({ data: [], campusCounts: null }),
     ])
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: ([pub, parent]) => {
+          if (seq !== this.loadSeq) return;
           this.applications.set(pub.data);
           this.requests.set(parent.data);
+          this.campusCounts.set(addCounts(pub.campusCounts, parent.campusCounts));
           this.loading.set(false);
         },
         error: () => {
+          if (seq !== this.loadSeq) return;
           this.failed.set(true);
           this.loading.set(false);
         },
@@ -546,4 +590,16 @@ export class ApplicationsPage {
         this.messages.add({ severity: 'error', summary: '儲存失敗', detail: '請稍後再試' }),
     });
   }
+}
+
+/** 兩種來源的 chip 筆數相加；受限（`unassigned: null`）兩邊一致，任一邊 null 就是 null */
+function addCounts(a: CampusCounts | null, b: CampusCounts | null): CampusCounts | null {
+  if (!a || !b) return a ?? b;
+  const byCampus = { ...a.byCampus };
+  for (const [id, n] of Object.entries(b.byCampus)) byCampus[id] = (byCampus[id] ?? 0) + n;
+  return {
+    total: a.total + b.total,
+    unassigned: a.unassigned === null || b.unassigned === null ? null : a.unassigned + b.unassigned,
+    byCampus,
+  };
 }

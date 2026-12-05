@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { STUDENT_LIST_SQL, type StudentListResult } from '../lib/student-list-sql';
+import { STUDENT_TODAY_SQL } from '../lib/student-today-sql';
 import { TEACHER_ROSTER_SQL } from '../lib/teacher-roster-sql';
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
 import studentsRoute from './students';
@@ -42,6 +43,7 @@ const SQL_RESULT: StudentListResult = {
   total: 21,
   activeCount: 7,
   byGrade: { J2: 3, P1: 1 },
+  campusCounts: { total: 9, unassigned: 2, byCampus: { [CA]: 7 } },
 };
 
 const seed = () =>
@@ -103,6 +105,11 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
     expect(summary.byGrade).toContainEqual({ grade: 'J2', count: 3 });
     expect(summary.byGrade).toContainEqual({ grade: 'S3', count: 0 });
     expect(body['meta']).toEqual({ total: 21, page: 1, pageSize: 20, totalPages: 2 });
+    expect((body['summary'] as { campusCounts: unknown }).campusCounts).toEqual({
+      total: 9,
+      unassigned: 2,
+      byCampus: { [CA]: 7 },
+    });
   });
 
   it('SQL 拋錯 → 500，不退回 builder，記一行 [students-sql]', async () => {
@@ -122,6 +129,18 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
     ['activeCount 少了', [{ result: { ...SQL_RESULT, activeCount: undefined } }]],
     ['rows 不是陣列', [{ result: { ...SQL_RESULT, rows: null } }]],
     ['章節計數不是數字', [{ result: { ...SQL_RESULT, byGrade: { J2: null } } }]],
+    ['分校 chip 人數少了', [{ result: { ...SQL_RESULT, campusCounts: null } }]],
+    [
+      '分校 chip 各校人數不是數字',
+      [
+        {
+          result: {
+            ...SQL_RESULT,
+            campusCounts: { total: 1, unassigned: 0, byCampus: { x: '1' } },
+          },
+        },
+      ],
+    ],
   ])('SQL 結果形狀不對（%s）→ 500，不退回 builder', async (_label, rows) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const pool = { query: vi.fn().mockResolvedValue({ rows }) };
@@ -138,7 +157,7 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
     const p = await params(`/?withToday=false&search=${encodeURIComponent('王')}`, null);
     expect(p.slice(13, 17)).toEqual(['王', true, false, null]);
     const q = await params('/?withToday=false&search=0912&searchScope=student_name', null);
-    expect(p.length).toBe(17);
+    expect(p.length).toBe(20);
     expect(q.slice(13, 16)).toEqual(['0912', false, true]);
     // 空字串當成沒有（同 builder 的 `if (search)`）
     expect((await params('/?withToday=false&search=', null))[13]).toBeNull();
@@ -151,15 +170,51 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
     return pool.query.mock.calls[0]![1] as unknown[];
   };
 
-  it('分校條件用 campusFilterIds 算：不受限 null、受限是範圍、沒指派是空陣列（fail-closed）', async () => {
+  it('分校條件用 campusSelection 算：不受限 null、受限是範圍、沒指派是空陣列（fail-closed）', async () => {
     expect((await params('/?withToday=false', null))[1]).toBeNull();
-    expect((await params(`/?withToday=false&campusId=${CA}`, null))[1]).toEqual([CA]);
+    expect((await params(`/?withToday=false&campusIds=${CA}`, null))[1]).toEqual([CA]);
     expect((await params('/?withToday=false', [CA]))[1]).toEqual([CA]);
     expect((await params('/?withToday=false', []))[1]).toEqual([]);
+    // 壞的 id 進 SQL 的 ::uuid[] 會 500，先 400
+    expect((await list('/?withToday=false&campusIds=nope', {})).status).toBe(400);
     // 管理員沒有老師範圍；管理員帶電話
     const p = await params('/?withToday=false', null);
     expect(p[2]).toBeNull();
     expect(p[12]).toBe(true);
+  });
+
+  it('未指派 chip（$18）只給不受限的人；chip 人數（$19 範圍、$20 要算）管理員算、老師不算', async () => {
+    // 只勾未指派：分校空陣列＋未指派
+    expect((await params('/?withToday=false&includeUnassigned=true', null)).slice(1, 2)).toEqual([
+      [],
+    ]);
+    expect((await params('/?withToday=false&includeUnassigned=true', null))[17]).toBe(true);
+    expect(
+      (await params(`/?withToday=false&campusIds=${CA}&includeUnassigned=true`, null)).slice(17),
+    ).toEqual([true, null, true]);
+    // 受限者勾未指派 → 不生效（他的範圍裡沒有沒報名的學生）
+    const limited = await params(`/?withToday=false&includeUnassigned=true`, [CA]);
+    expect([limited[1], limited[17]]).toEqual([[], false]);
+    expect((await params('/?withToday=false', [CA])).slice(17)).toEqual([false, [CA], true]);
+  });
+
+  it('今日到班的點名模式：勾一間看那間（singleCampus）、勾兩間以上看機構預設（null）', async () => {
+    const CB = '00000000-0000-0000-0000-0000000000cb';
+    const singleCampusOf = async (path: string) => {
+      const pool = {
+        query: vi.fn(async (sql: string, _params?: unknown[]) =>
+          sql === STUDENT_TODAY_SQL
+            ? { rows: [{ result: { orgMode: 'per_session', sessions: [], campuses: [] } }] }
+            : { rows: [{ result: SQL_RESULT }] },
+        ),
+      };
+      await list(path, { pool });
+      const call = pool.query.mock.calls.find(([sql]) => sql === STUDENT_TODAY_SQL);
+      return (call![1] as unknown[])[4];
+    };
+    expect(await singleCampusOf(`/?campusIds=${CA}`)).toBe(CA);
+    expect(await singleCampusOf(`/?campusIds=${CA},${CB}`)).toBeNull();
+    expect(await singleCampusOf('/')).toBeNull();
   });
 
   it('篩選與分頁參數', async () => {
@@ -208,7 +263,7 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
                 },
               ],
             }
-          : { rows: [{ result: SQL_RESULT }] },
+          : { rows: [{ result: { ...SQL_RESULT, campusCounts: null } }] },
       ),
     };
     const { status } = await list('/?withToday=false', { pool, teacher: true });
@@ -217,6 +272,7 @@ describe('GET /api/students 先走 SQL（#1595 P2 ② 刀 1a）', () => {
     const listParams = pool.query.mock.calls[1]![1] as unknown[];
     expect(listParams[2]).toEqual(['k-now']);
     expect(listParams[12]).toBe(false); // 老師不帶電話
+    expect(listParams[19]).toBe(false); // 老師不算分校 chip 人數
   });
 
   it('老師範圍 SQL 失敗 → 500，不退回 REST', async () => {

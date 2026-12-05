@@ -146,6 +146,9 @@ const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
 // 超過時色面照實寫總數、清單只畫前 500 —— 真的撞到再改成依日期分段取。
 const FETCH_LIMIT = 500;
 
+/** 跑馬燈點單堂後那一堂的標示時間；要跟 styles.css 的 `session-flash` 動畫長度一致 */
+const SESSION_FLASH_MS = 1600;
+
 @Component({
   selector: 'app-sessions',
   standalone: true,
@@ -628,7 +631,7 @@ export class SessionsPage implements OnInit {
   }
 
   /**
-   * 跑馬燈點單堂：切到那天（日視圖）→ 等課表載完 → 捲到那一塊 → 打開它的 ⋯。
+   * 跑馬燈點單堂：切到那天（日視圖）→ 等課表載完 → 捲到那一塊並標出來（不開選單，擁有者 12-05：多餘又擾民）。
    * 等的是 `loading()` 變 false（下面那支 effect），不是猜時間；同一天已載好時 effect 直接成立。
    */
   protected readonly pendingMenuSession = signal<string | null>(null);
@@ -663,8 +666,10 @@ export class SessionsPage implements OnInit {
               });
               return;
             }
-            el.scrollIntoView({ block: 'center', inline: 'center' });
-            el.click();
+            const card = el.closest<HTMLElement>('[data-session-card]') ?? el;
+            card.scrollIntoView({ block: 'center', inline: 'center' });
+            card.classList.add('session-flash');
+            setTimeout(() => card.classList.remove('session-flash'), SESSION_FLASH_MS);
           },
           { injector: this.injector },
         );
@@ -1125,7 +1130,7 @@ export class SessionsPage implements OnInit {
     if (incoming.statuses) this.selectedStatuses.set([...incoming.statuses]);
   }
 
-  /** 異動頁「看這堂」：日視圖切到那天，載完後打開那一堂的選單。帶了篩選條件（結果模式）時不處理 */
+  /** 異動頁「看這堂」：日視圖切到那天，載完後標出那一堂。帶了篩選條件（結果模式）時不處理 */
   private applyIncomingFocus(): void {
     const focus = parseFocusQueryParams(this.route.snapshot.queryParams);
     if (!focus || this.mode() !== 'day') return;

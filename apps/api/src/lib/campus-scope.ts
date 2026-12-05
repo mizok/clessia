@@ -218,6 +218,21 @@ export function campusSelection(
   return { campusIds, unassigned };
 }
 
+/**
+ * 在記憶體裡篩的清單（申請頁：範圍本來就在 JS 層濾）套分校 chip：這一筆留不留。
+ * `campusIds` 是這一筆所屬的分校（沒有＝未指派）；`sel` 是 {@link campusSelection} 的結果。
+ * 範圍由呼叫端先濾過，這裡只管 chip。
+ */
+export function inCampusSelection(
+  campusIds: readonly string[],
+  sel: { campusIds: readonly string[] | null; unassigned: boolean },
+): boolean {
+  const picked = sel.campusIds;
+  if (picked === null) return true;
+  if (campusIds.length === 0) return sel.unassigned;
+  return campusIds.some((id) => picked.includes(id));
+}
+
 /** 分校 chip 上的人數（{@link campusChipCounts}） */
 export interface CampusCounts {
   /** 「全部」：範圍內的人（不受限者含沒分校的人） */
