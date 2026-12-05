@@ -4,7 +4,7 @@ import { environment } from '@env/environment';
 import { NEVER, firstValueFrom, forkJoin, merge, of, type Observable } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { etagInterceptor } from './etag.interceptor';
+import { etagInterceptor, onEtagResult } from './etag.interceptor';
 import { liveRefresh, type LiveRefresh } from './live-refresh';
 
 describe('liveRefresh（看現況頁自動刷新）', () => {
@@ -246,6 +246,32 @@ describe('liveRefresh 倒數與手動結果（12-05）', () => {
     plan = () => of(null);
     await press();
     await press();
+    expect(live.lastResult()).toBeNull();
+  });
+
+  it('回應沒帶 ETag：算 changed（看不出有沒有變，不能當 same）', async () => {
+    const noEtag = (path: string) =>
+      TestBed.runInInjectionContext(() =>
+        etagInterceptor(new HttpRequest('GET', `${environment.apiUrl}/${base}${path}`), () =>
+          of(new HttpResponse({ body: {} })),
+        ),
+      ) as Observable<unknown>;
+    plan = () => noEtag('x');
+    await press();
+    await press(); // 同一網址再來一次，仍不是 same
+    expect(live.lastResult()).toBe('changed');
+    // 攔截器本身也會報
+    const seen: string[] = [];
+    const off = onEtagResult((r) => seen.push(r));
+    noEtag('y').subscribe();
+    off();
+    expect(seen).toEqual(['changed']);
+  });
+
+  it('頁面銷毀後不再收 ETag 標記（offEtag 有取消監聽）', async () => {
+    TestBed.resetTestingModule(); // 銷毀頁面
+    plan = (g) => g('a', 'W/"1"');
+    await press(); // 銷毀後手動重讀：若監聽還在，會收到標記而出字
     expect(live.lastResult()).toBeNull();
   });
 
