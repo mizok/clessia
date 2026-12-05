@@ -13,7 +13,16 @@
     class="grid grid-cols-2 gap-x-3 gap-y-4 max-wide:grid-cols-1"
     (submit)="$event.preventDefault(); save()"
   >
-    @if (!isEditing()) {
+    @if (!isEditing() && lockedCampus(); as campus) {
+      <!-- 課程管理 F1a：分校＝頂欄那一間，唯讀（不是下拉） -->
+      <div class="min-w-0" data-part="locked-campus">
+        <p class="mb-1 text-md font-semibold text-zinc-700">分校</p>
+        <p class="m-0 flex h-10 items-center text-base font-semibold text-zinc-900">
+          {{ campus.name }}
+        </p>
+        <p class="m-0 text-sm text-zinc-600">跟頂欄一樣。要建在別的分校，先在頂欄切換分校。</p>
+      </div>
+    } @else if (!isEditing()) {
       <div class="min-w-0">
         <app-select-field
           label="分校"
@@ -162,7 +171,7 @@
 
   <!-- A6 `.fdlg__foot`：必填沒填不鎖死送出鈕，左邊寫還差什麼（#723） -->
   <ng-container dialogFoot>
-    <p class="form-dialog__why" aria-live="polite">{{ missingHint() }}</p>
+    <p class="form-dialog__why" aria-live="polite">{{ footHint() }}</p>
     <button
       type="button"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"

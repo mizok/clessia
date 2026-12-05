@@ -40,7 +40,7 @@
     @if ((cls().schedules?.length ?? 0) > 0) {
       {{ scheduleSummary() }}
     } @else {
-      <span class="text-zinc-600">尚無時間表</span>
+      <span class="text-zinc-600">還沒有上課時段</span>
     }
   </span>
 
@@ -61,12 +61,9 @@
     @if (historical()) {
       <span class="text-sm font-semibold text-zinc-600">已結束</span>
     } @else {
-      <span
-        class="text-sm font-semibold"
-        [class.text-zinc-700]="cls().isActive"
-        [class.text-zinc-600]="!cls().isActive"
-        >{{ cls().isActive ? '啟用' : '停用' }}</span
-      >
+      @if (!cls().isActive) {
+        <span class="text-sm font-semibold text-zinc-600">已停用</span>
+      }
       <!-- #1665 Q5：讓人知道為什麼公開頁上找不到它 -->
       @if (cls().isPublicEnrollment === false) {
         <span data-part="not-public" class="text-sm font-semibold text-zinc-600">不公開</span>
@@ -78,20 +75,41 @@
           (click)="navigateUnassigned.emit(); $event.stopPropagation()"
         >
           <i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i>
-          {{ cls().upcomingUnassignedCount }} 堂未指派
+          {{ cls().upcomingUnassignedCount }} 堂沒排老師
+        </button>
+      }
+      @if (
+        (cls().upcomingClassConflictCount ?? 0) + (cls().upcomingTeacherConflictCount ?? 0);
+        as n
+      ) {
+        <!-- K5：已產生的課堂撞課 → 課表看這班 -->
+        <button
+          type="button"
+          data-part="conflict"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-warning-800 underline decoration-warning-600 underline-offset-4"
+          (click)="navigateSessions.emit(); $event.stopPropagation()"
+        >
+          <i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i>
+          {{ n }} 堂撞課
         </button>
       }
       @if (cls().scheduleCount === 0) {
-        <span class="inline-flex items-center gap-1 text-sm font-semibold text-warning-800">
+        <!-- K1：沒有時段 → 直接開編輯班級的時段區 -->
+        <button
+          type="button"
+          data-part="add-schedule"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-sm font-semibold text-warning-800 underline decoration-warning-600 underline-offset-4"
+          (click)="addSchedule.emit(); $event.stopPropagation()"
+        >
           <i class="pi pi-exclamation-triangle text-xs" aria-hidden="true"></i>
-          無時段
-        </span>
+          沒有時段 · 加時段
+        </button>
       } @else if (
         cls().isActive && !cls().hasUpcomingSessions && (cls().upcomingCancelledCount ?? 0) > 0
       ) {
         <span class="inline-flex items-center gap-1 text-sm text-zinc-700">
           <i class="pi pi-calendar-times text-xs" aria-hidden="true"></i>
-          {{ mobile() ? '皆停課' : '未來皆停課' }}
+          未來的課都停了
         </span>
       } @else if (cls().isActive && !cls().hasUpcomingSessions) {
         <button
@@ -101,23 +119,22 @@
           (click)="generateSessions.emit(); $event.stopPropagation()"
         >
           <i class="pi pi-calendar-plus text-xs" aria-hidden="true"></i>
-          {{ mobile() ? '無排程' : '無未來排程' }}，產生課堂
+          沒有未來的課堂 · 產生課堂
         </button>
       }
     }
   </div>
 
-  @if (!historical()) {
-    <p-button
-      [class]="layout().menu"
-      icon="pi pi-ellipsis-h"
-      [text]="true"
-      [rounded]="true"
-      severity="secondary"
-      [ariaLabel]="cls().name + ' 的操作'"
-      (onClick)="openMenu.emit($event); $event.stopPropagation()"
-    />
-  }
+  <!-- 已結束的班也有 ⋯（只有班級詳情、課堂管理；課程管理 D13） -->
+  <p-button
+    [class]="layout().menu"
+    icon="pi pi-ellipsis-h"
+    [text]="true"
+    [rounded]="true"
+    severity="secondary"
+    [ariaLabel]="cls().name + ' 的操作'"
+    (onClick)="openMenu.emit($event); $event.stopPropagation()"
+  />
 
   @if (cls().startDate || cls().endDate) {
     <!-- col-[2/span_2]：分開寫 col-start-2＋col-span-2 時，col-span 的 grid-column 簡寫會蓋掉起點 -->

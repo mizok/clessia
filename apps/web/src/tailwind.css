@@ -48,6 +48,7 @@
 @source './app/shared/components/active-filters';
 @source './app/shared/components/campus-scope-note';
 @source './app/shared/components/campus-scope-line';
+@source './app/shared/components/campus-chips';
 @source './app/shared/components/toast';
 @source './app/shared/components/reload-veil';
 @source './app/shared/components/change-log-list';

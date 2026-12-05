@@ -1360,6 +1360,57 @@ export const PAGES = {
     a6Open: opensOf('courses', 'a6Open'),
     appOpen: opensOf('courses', 'appOpen'),
     deviations: [
+      // 課程管理重做 D1：色面下「只顯示 {校} 的課程 · 切換分校」（app-campus-scope-line，#2802）
+      {
+        status: '多',
+        app: '>landmark:region\\[這一頁的摘要\\]>text:p\\[只顯示\\{分校\\}的課程·\\](>.*)?$',
+        reason: '色面下寫明只顯示哪間分校（看不出少的課是被分校濾掉）',
+        source: `${rule('R5', '2026-12-05「課程管理重做 D1 分校從篩選移到頂欄＋說明行」')}`,
+      },
+      // 課程管理重做 D9：「正在開」→「開班中」（同一件事一個說法）
+      {
+        status: '文案',
+        a6: '>landmark:region\\[這一頁的摘要\\]>heading:h1\\[#門課程，#個班正在開。\\]$',
+        reason: '色面一律「開班中」',
+        source: `${rule('R5', '2026-12-05「課程管理重做 D9 「正在開」→「開班中」」')}`,
+      },
+      // 課程管理重做 D7：篩選鈕「篩選」／「篩選 · N」（同課表 #2796），不逐項列出
+      ...[
+        { status: '缺', a6: '(^|>)control:button\\[篩選：全部\\](>.*)?$' },
+        { status: '多', app: '>landmark:search\\[篩選課程\\]>control:button\\[篩選\\]$' },
+      ].map((d) => ({
+        ...d,
+        reason: '篩選鈕寫「篩選」／「篩選 · 條件數」',
+        source: `${rule('R5', '2026-12-05「課程管理重做 D7 篩選鈕寫法」')}`,
+      })),
+      // 課程管理重做 D2：新增課程的分校欄唯讀＝頂欄（不是下拉）；下拉少一顆，科目欄往右上補位，
+      // 工具把稿的分校下拉配到科目下拉、稿的科目下拉配到「管理科目」，下面幾列跟著往下
+      ...[
+        { status: '缺', a6: 'control:button\\[選擇：選擇科目\\]>text:span\\[選擇科目\\]$' },
+        { status: '角色', a6: 'landmark:form\\[\\]>text:label\\[分校\\]$' },
+        { status: '角色', a6: 'control:button\\[選擇：\\{分校\\}\\]>text:span\\[\\{分校\\}\\]$' },
+        {
+          status: '文案',
+          a6: 'landmark:form\\[\\]>control:button\\[選擇：(\\{分校\\}|選擇科目)\\]$',
+        },
+        {
+          status: '樣式',
+          a6: 'control:button\\[選擇：(\\{分校\\}|選擇科目)\\](>text:span\\[\\{分校\\}\\])?$',
+        },
+        {
+          status: '位置',
+          a6: 'landmark:form\\[\\]>(text:label\\[(說明（選填）|啟用|停用)\\]|control:textbox\\[說明（選填）\\]|control:button\\[選擇：\\{分校\\}\\])$',
+        },
+        {
+          status: '多',
+          app: 'landmark:form\\[\\]>text:p\\[跟頂欄一樣。要建在別的分校，先在頂欄切換分校。\\]$',
+        },
+      ].map((d) => ({
+        ...d,
+        pop: 'new-course',
+        reason: '新增課程的分校＝頂欄、唯讀（擁有者 12-05：A 分校視角下不能建到 B 分校）',
+        source: `${rule('R5', '2026-12-05「課程管理重做 D2 新增課程的分校欄唯讀」')}`,
+      })),
       // #2396 ②：新增課程的說明句刪（A）；新增班級的「分校 · 課程」搬進內容區（B）
       ...noSubDeviations('new-course', '新增課程', '課程是[^\\]]*', { deleted: true }),
       ...noSubDeviations('new-class', '新增班級', '[^\\]]*'),

@@ -173,7 +173,7 @@
       </button>
       <!-- 操作紀錄：全站同一顆時鐘圖示鈕（#2006）。手機 390 放不下篩選＋批次處理＋它，收進 ⋯（12-04 計畫席 Q2） -->
       <app-audit-log-button class="max-wide:hidden" (opened)="openOperationsLog()" />
-      <app-live-refresh-button class="max-wide:hidden" [plain]="true" [live]="live" />
+      <app-live-refresh-button [plain]="true" [live]="live" />
       <app-popup-menu #moreMenu [model]="moreMenuItems()" />
       <button
         type="button"

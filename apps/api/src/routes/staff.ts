@@ -9,16 +9,24 @@ import { isOrphanAuthUser } from '../lib/orphan-auth-user';
 import { PERMISSIONS, WILDCARD_PERMISSION } from '../lib/permissions';
 import { addedPermissions, checkRoleAssignment } from '../lib/role-assignment';
 import {
-  campusFilterIds,
+  campusChipCounts,
+  campusSelection,
   campusIdsWithinScope,
   getCampusScope,
   type CampusScope,
   grantsWiderThanScope,
 } from '../lib/campus-scope';
-import { DbUuidSchema, NicknameSchema } from '../lib/validation';
+import {
+  CampusCountsSchema,
+  DbUuidSchema,
+  NicknameSchema,
+  QueryBooleanSchema,
+  UuidListQuerySchema,
+} from '../lib/validation';
 import { findInOrg, inOrg } from '../lib/org-scope';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { loadStaffListViaSql } from '../lib/staff-list-sql';
+import type { CampusCounts } from '../lib/campus-scope';
 import { generatePlaceholderEmail } from './parents';
 
 // ============================================================
@@ -108,6 +116,7 @@ const StaffListResponseSchema = z
           description:
             '依角色分章的章節計數（#1314 ST1），四桶互斥、和＝total：在職且有 admin（兼老師的歸這章）／在職且只有 teacher／在職的掃碼機台（kiosk）／停用＋封存',
         }),
+      campusCounts: CampusCountsSchema,
     }),
     meta: z.object({
       total: z.number(),
@@ -173,7 +182,12 @@ const QueryParamsSchema = z.object({
   pageSize: z.string().optional().openapi({ description: '每頁筆數', example: '20' }),
   search: z.string().optional().openapi({ description: '姓名 / Email 搜尋' }),
   role: StaffRoleSchema.optional().openapi({ description: '角色篩選' }),
-  campusId: DbUuidSchema.optional().openapi({ description: '分校篩選' }),
+  campusIds: UuidListQuerySchema.optional().openapi({
+    description: '分校 chip（逗號分隔，多選）；跟範圍取交集，越權指名由 campusRequestGuard 403',
+  }),
+  includeUnassigned: QueryBooleanSchema.optional().openapi({
+    description: '「未指派」chip：連沒有服務分校的人一起列（只對不受分校限制的人生效）',
+  }),
   subjectId: DbUuidSchema.optional().openapi({ description: '科目篩選' }),
   status: StaffStatusSchema.optional().openapi({ description: '篩選狀態' }),
 });
@@ -748,12 +762,22 @@ app.openapi(listRoute, async (c) => {
 
   // 沒指定分校時也要縮到自己管的那幾間。**人員清單尤其重要** ——
   // 只管 A 校的主任不該看得到 B 校的員工名單與聯絡方式。
-  const campusIds = campusFilterIds(campusScope, query.campusId);
-  const emptyResponse = () =>
+  // 分校 chip（多選＋未指派，12-05）：判準在 campusSelection，這裡不自己推論
+  const { campusIds, unassigned } = campusSelection(
+    campusScope,
+    query.campusIds ?? [],
+    query.includeUnassigned ?? false,
+  );
+  const emptyResponse = (campusCounts: CampusCounts) =>
     c.json(
       {
         data: [],
-        summary: { ...emptyStaffSummary(), byRole: EMPTY_BY_ROLE, neverLoggedInCount: 0 },
+        summary: {
+          ...emptyStaffSummary(),
+          byRole: EMPTY_BY_ROLE,
+          neverLoggedInCount: 0,
+          campusCounts,
+        },
         meta: { total: 0, page, pageSize, totalPages: 0 },
       },
       200,
@@ -761,13 +785,13 @@ app.openapi(listRoute, async (c) => {
 
   // 有池就走 SQL（Hyperdrive，一次往返，#1595 P2）；失敗或形狀不對 loadStaffListViaSql 直接丟 → 500，
   // **不退回 builder**（#2230 ③，計畫席裁定 c）。builder 只在沒有池時跑（單元測試）
-  // 分校條件在這裡用 campusFilterIds 算好再傳進去 —— 判準只有 lib/campus-scope.ts 一份
+  // 分校條件在這裡用 campusSelection 算好再傳進去 —— 判準只有 lib/campus-scope.ts 一份
   const pool = c.get('auth')?.pool;
   const viaSql = pool
     ? await loadStaffListViaSql(pool, {
         orgId,
         campusIds,
-        includeUnassigned: campusScope === null,
+        includeUnassigned: unassigned,
         search: query.search || null,
         role: query.role ?? null,
         subjectId: query.subjectId ?? null,
@@ -777,7 +801,9 @@ app.openapi(listRoute, async (c) => {
       })
     : null;
   if (viaSql) {
-    if (viaSql.emptyByFilter) return emptyResponse();
+    // chip 人數不受篩選影響：篩到沒人時 chip 照樣要有數字
+    const campusCounts = campusChipCounts(viaSql.chipRows, campusScope);
+    if (viaSql.emptyByFilter) return emptyResponse(campusCounts);
     const roleInfoMap = toRoleInfoMap(
       viaSql.roleRows.filter((r) =>
         ['admin', 'teacher', 'kiosk'].includes(r.role),
@@ -799,6 +825,7 @@ app.openapi(listRoute, async (c) => {
       ),
       byRole: byRoleFromRows(viaSql.summaryRows, summaryRoleRows),
       neverLoggedInCount: neverLoggedInFromRows(viaSql.summaryRows, summaryRoleRows),
+      campusCounts,
     };
     return c.json(
       {
@@ -823,32 +850,55 @@ app.openapi(listRoute, async (c) => {
   // #949：四個篩選查詢（分校、角色、科目、搜尋）彼此互不相依 —— 同一輪發出去。
   // 線上每一輪都是一段 Worker↔DB 往返，原本依序發最多是五段（角色要先查 ba_user）。
   const none = Promise.resolve({ data: null, error: null });
-  const [campusResult, roleResult, subjectResult, searchResult] = await Promise.all([
-    campusIds
-      ? supabase
-          .from('staff_campuses')
-          .select('staff_id, campuses!inner(id)')
-          .in('campus_id', [...campusIds])
-      : none,
-    // 角色篩選**不先把 user_roles 限縮到本 org**：`user_roles` 沒有 org 欄，原本要先查一輪
-    // `ba_user.orgId` 拿本 org 的使用者再 `.in()`。但這份名單只拿去當下面 staff 主查詢的
-    // `.in('user_id')`，而主查詢本身就 `eq('org_id')` —— 別 org 的 user_id 對不到任何列，
-    // 結果一樣、少一輪。（c12：一個部署一個機構，這份名單本來就只有本機構的人。）
-    query.role ? supabase.from('user_roles').select('user_id').eq('role', query.role) : none,
-    query.subjectId
-      ? supabase.from('staff_subjects').select('staff_id').eq('subject_id', query.subjectId)
-      : none,
-    query.search
-      ? supabase
-          .from('ba_user')
-          .select('id')
-          .or(`email.ilike.%${query.search}%,phone.ilike.%${query.search}%`)
-      : none,
-  ]);
+  const [campusResult, roleResult, subjectResult, searchResult, orgStaff, orgAssigned] =
+    await Promise.all([
+      campusIds
+        ? supabase
+            .from('staff_campuses')
+            .select('staff_id, campuses!inner(id)')
+            .in('campus_id', [...campusIds])
+        : none,
+      // 角色篩選**不先把 user_roles 限縮到本 org**：`user_roles` 沒有 org 欄，原本要先查一輪
+      // `ba_user.orgId` 拿本 org 的使用者再 `.in()`。但這份名單只拿去當下面 staff 主查詢的
+      // `.in('user_id')`，而主查詢本身就 `eq('org_id')` —— 別 org 的 user_id 對不到任何列，
+      // 結果一樣、少一輪。（c12：一個部署一個機構，這份名單本來就只有本機構的人。）
+      query.role ? supabase.from('user_roles').select('user_id').eq('role', query.role) : none,
+      query.subjectId
+        ? supabase.from('staff_subjects').select('staff_id').eq('subject_id', query.subjectId)
+        : none,
+      query.search
+        ? supabase
+            .from('ba_user')
+            .select('id')
+            .or(`email.ilike.%${query.search}%,phone.ilike.%${query.search}%`)
+        : none,
+      // chip 人數與「未指派」的原料：本機構每一位與他的分校（分校列要存在，同 SQL 的 join campuses）。
+      // ponytail: 撈全機構人員列，max_rows 1000 以內；這條只在沒有池時跑（單元測試）
+      supabase.from('staff').select('id, status').eq('org_id', orgId).order('id'),
+      supabase
+        .from('staff_campuses')
+        .select('staff_id, campus_id, campuses!inner(id), staff!inner(org_id)')
+        .eq('staff.org_id', orgId)
+        .order('staff_id')
+        .order('campus_id'),
+    ]);
 
   if (roleResult.error) {
     return c.json({ error: roleResult.error.message, code: 'DB_ERROR' }, 500);
   }
+  const chipError = orgStaff.error ?? orgAssigned.error;
+  if (chipError) return c.json({ error: chipError.message, code: 'DB_ERROR' }, 500);
+  const campusesOf = new Map<string, string[]>();
+  for (const r of (orgAssigned.data ?? []) as Array<{ staff_id: string; campus_id: string }>) {
+    campusesOf.set(r.staff_id, [...(campusesOf.get(r.staff_id) ?? []), r.campus_id]);
+  }
+  const orgStaffRows = (orgStaff.data ?? []) as Array<{ id: string; status: string }>;
+  const campusCounts = campusChipCounts(
+    orgStaffRows
+      .filter((r) => r.status !== 'archived')
+      .map((r) => ({ campusIds: campusesOf.get(r.id) ?? [] })),
+    campusScope,
+  );
   if (subjectResult.error) {
     return c.json({ error: subjectResult.error.message, code: 'DB_ERROR' }, 500);
   }
@@ -856,21 +906,11 @@ app.openapi(listRoute, async (c) => {
   const filteredStaffIdsByCampus: string[] | null = campusIds
     ? ((campusResult.data ?? []) as Array<{ staff_id: string }>).map((row) => row.staff_id)
     : null;
-  // 沒有任何服務分校的人（擁有者帳號）在分校視角也列出來 —— 只對不受分校限制的人（理由見 staff-list-sql.ts）。
+  // 「未指派」chip：沒有任何服務分校的人（擁有者帳號）一起列 —— 判準在 campusSelection（只給不受限者）。
   // 跟 SQL 那條同一個判準：分校列要存在（campuses!inner）才算「有」服務分校
-  if (filteredStaffIdsByCampus && campusScope === null) {
-    const [{ data: allStaff }, { data: assigned }] = await Promise.all([
-      supabase.from('staff').select('id').eq('org_id', orgId),
-      supabase
-        .from('staff_campuses')
-        .select('staff_id, campuses!inner(id), staff!inner(org_id)')
-        .eq('staff.org_id', orgId),
-    ]);
-    const hasCampus = new Set(
-      ((assigned ?? []) as Array<{ staff_id: string }>).map((r) => r.staff_id),
-    );
-    for (const r of (allStaff ?? []) as Array<{ id: string }>) {
-      if (!hasCampus.has(r.id)) filteredStaffIdsByCampus.push(r.id);
+  if (filteredStaffIdsByCampus && unassigned) {
+    for (const r of orgStaffRows) {
+      if (!campusesOf.has(r.id)) filteredStaffIdsByCampus.push(r.id);
     }
   }
   const filteredUserIdsByRole: string[] | null = query.role
@@ -886,51 +926,15 @@ app.openapi(listRoute, async (c) => {
   // 條件是 `campusIds` 不是 `query.campusId` —— 受分校限制的管理員即使沒指定分校，
   // 查不到人也要回空，不能落下去變成「看到全部」
   if (campusIds && filteredStaffIdsByCampus && filteredStaffIdsByCampus.length === 0) {
-    return c.json(
-      {
-        data: [],
-        summary: { ...emptyStaffSummary(), byRole: EMPTY_BY_ROLE, neverLoggedInCount: 0 },
-        meta: {
-          total: 0,
-          page,
-          pageSize,
-          totalPages: 0,
-        },
-      },
-      200,
-    );
+    return emptyResponse(campusCounts);
   }
 
   if (query.role && filteredUserIdsByRole && filteredUserIdsByRole.length === 0) {
-    return c.json(
-      {
-        data: [],
-        summary: { ...emptyStaffSummary(), byRole: EMPTY_BY_ROLE, neverLoggedInCount: 0 },
-        meta: {
-          total: 0,
-          page,
-          pageSize,
-          totalPages: 0,
-        },
-      },
-      200,
-    );
+    return emptyResponse(campusCounts);
   }
 
   if (query.subjectId && filteredStaffIdsBySubject && filteredStaffIdsBySubject.length === 0) {
-    return c.json(
-      {
-        data: [],
-        summary: { ...emptyStaffSummary(), byRole: EMPTY_BY_ROLE, neverLoggedInCount: 0 },
-        meta: {
-          total: 0,
-          page,
-          pageSize,
-          totalPages: 0,
-        },
-      },
-      200,
-    );
+    return emptyResponse(campusCounts);
   }
 
   let dbQuery = supabase.from('staff').select('*', { count: 'exact' }).eq('org_id', orgId);
@@ -1058,6 +1062,7 @@ app.openapi(listRoute, async (c) => {
       typedSummaryRows.map((r) => ({ ...r, emailVerified: verifiedOf.get(r.user_id) ?? null })),
       (summaryRoleResult.data ?? []) as UserRoleRow[],
     ),
+    campusCounts,
   };
 
   return c.json(

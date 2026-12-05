@@ -93,7 +93,7 @@ describe('SessionAssignDialogComponent', () => {
 
   it('should load teachers with campus and course subject filter when dialog has no preloaded teachers', async () => {
     await fixture.whenStable();
-    expect(staffListSpy).toHaveBeenCalledWith({ role: 'teacher', campusId: 'campus-a' });
+    expect(staffListSpy).toHaveBeenCalledWith({ role: 'teacher', campusIds: ['campus-a'] });
     expect(courseGetSpy).toHaveBeenCalledWith('course-math');
   });
 

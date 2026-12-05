@@ -39,6 +39,8 @@ interface Item {
   readonly title: string;
   readonly detail: string | null;
   readonly undo: (() => void) | null;
+  /** `data.action`：自訂字的動作鈕（課程管理 K6「產生課堂」）；按了關掉 toast 再執行，不發「已復原」 */
+  readonly action: { readonly label: string; readonly run: () => void } | null;
   readonly sticky: boolean;
   readonly leaving: boolean;
 }
@@ -123,7 +125,7 @@ interface Clock {
               type="button"
               (click)="act(t)"
             >
-              {{ t.undo ? '復原' : '關閉' }}
+              {{ t.action?.label ?? (t.undo ? '復原' : '關閉') }}
             </button>
           }
         </div>
@@ -158,11 +160,16 @@ export class ToastComponent {
   }
 
   protected hasAction(t: Item): boolean {
-    return t.undo !== null || t.sticky;
+    return t.undo !== null || t.action !== null || t.sticky;
   }
 
   private show(m: ToastMessageOptions): void {
     const undo = typeof m.data?.undo === 'function' ? (m.data.undo as () => void) : null;
+    const a = m.data?.action;
+    const action =
+      a && typeof a.label === 'string' && typeof a.run === 'function'
+        ? { label: a.label as string, run: a.run as () => void }
+        : null;
     const kind = KIND[m.severity ?? ''] ?? 'info';
     const item: Item = {
       id: this.nextId++,
@@ -170,6 +177,7 @@ export class ToastComponent {
       title: m.summary || m.detail || '',
       detail: m.summary && m.detail ? m.detail : null,
       undo,
+      action,
       sticky: !!m.sticky,
       leaving: false,
     };
@@ -181,7 +189,7 @@ export class ToastComponent {
 
     if (item.sticky) return;
     this.clocks.set(item.id, {
-      left: m.life ?? (undo || kind === 'error' ? 6000 : 4000),
+      left: m.life ?? (undo || action || kind === 'error' ? 6000 : 4000),
       start: 0,
     });
     this.run(item.id);
@@ -216,6 +224,10 @@ export class ToastComponent {
 
   protected act(t: Item): void {
     this.close(t.id);
+    if (t.action) {
+      t.action.run();
+      return;
+    }
     if (!t.undo) return;
     t.undo();
     this.show({ severity: 'success', summary: '已復原' });

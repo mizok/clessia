@@ -160,6 +160,8 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
     readonly ins: Array<{ column: string; values: string[] }>;
     readonly neqs: Array<{ column: string; value: string }>;
     readonly orders: string[];
+    readonly ors: string[];
+    readonly isNull: string[];
   }
 
   // ba_user 的 fixture（每條 spec 自己設；預設空＝查不到 user）
@@ -168,7 +170,16 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
   function fakeSupabase(queries: QueryRecord[]) {
     return {
       from(table: string) {
-        const record: QueryRecord = { table, columns: '', eqs: [], ins: [], neqs: [], orders: [] };
+        const record: QueryRecord = {
+          table,
+          columns: '',
+          eqs: [],
+          ins: [],
+          neqs: [],
+          orders: [],
+          ors: [],
+          isNull: [],
+        };
         queries.push(record);
 
         const builder: Record<string, unknown> = {};
@@ -187,7 +198,14 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
             record.neqs.push({ column, value });
             return chain();
           },
-          or: () => chain(),
+          or: (filter: string) => {
+            record.ors.push(filter);
+            return chain();
+          },
+          is: (column: string) => {
+            record.isNull.push(column);
+            return chain();
+          },
           order: (column: string) => {
             record.orders.push(column);
             return chain();
@@ -207,14 +225,16 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
                   ? baUserRows
                   : table === 'enrollments'
                     ? [{ student_id: 'student-1' }]
-                    : table === 'parent_student_relations'
-                      ? [
-                          {
-                            parent_id: 'parent-1',
-                            students: { id: 'student-1', name: '學生一', grade: 'J1' },
-                          },
-                        ]
-                      : [];
+                    : table === 'campuses'
+                      ? [{ id: 'campus-1' }]
+                      : table === 'parent_student_relations'
+                        ? [
+                            {
+                              parent_id: 'parent-1',
+                              students: { id: 'student-1', name: '學生一', grade: 'J1' },
+                            },
+                          ]
+                        : [];
             return resolve({ data, count: data.length, error: null });
           },
         });
@@ -289,7 +309,12 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
   it('不受分校限制時三跳都不做（確認上一條不是無腦通過）', async () => {
     const queries = await listParents(null);
 
-    expect(queries.some((q) => q.columns.includes('classes!inner'))).toBe(false);
+    // chip 人數那幾支（不含封存的 head count）本來就逐校數，不算
+    expect(
+      queries.some(
+        (q) => q.columns.includes('classes!inner') && !q.neqs.some((n) => n.value === 'archived'),
+      ),
+    ).toBe(false);
     const listQuery = queries.find((q) => q.table === 'parents' && q.columns === '*');
     expect(listQuery?.ins).toEqual([]);
   });
@@ -297,7 +322,9 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
   // #1338：上方統計要跟列表同一個範圍，否則受限管理員看到的是全 org 的人數。
   // 交給 DB 數（head count），撈列回來數會被 max_rows（1000）靜默截斷
   const summaryQueries = (queries: QueryRecord[]) =>
-    queries.filter((q) => q.table === 'parents' && q.head === true);
+    queries.filter((q) => q.table === 'parents' && q.head === true && q.neqs.length === 0);
+  const chipQueries = (queries: QueryRecord[]) =>
+    queries.filter((q) => q.table === 'parents' && q.head === true && q.neqs.length > 0);
 
   it('summary：每個狀態一支 head count，受限時都帶同一個分校條件', async () => {
     const summary = summaryQueries(await listParents(['campus-1']));
@@ -319,6 +346,62 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
 
     expect(summary).toHaveLength(3);
     expect(summary.every((q) => q.ins.length === 0)).toBe(true);
+  });
+
+  // 分校 chip（12-05）：多值 campusIds＋includeUnassigned，家長的分校＝孩子報名的分校
+  describe('分校 chip', () => {
+    const SCOPE_COL = 'scope_rel.students.enrollments.classes.campus_id';
+    const C1 = '00000000-0000-0000-0000-0000000000c1';
+    const C2 = '00000000-0000-0000-0000-0000000000c2';
+    const listOf = (queries: QueryRecord[]) =>
+      queries.find((q) => q.table === 'parents' && !q.head)!;
+
+    it('勾兩間：清單與統計都只帶那兩間（inner embed）', async () => {
+      const queries = await listParents(null, `?campusIds=${C1},${C2}`);
+      expect(listOf(queries).columns).toContain('parent_student_relations!inner(');
+      expect(listOf(queries).ins).toContainEqual({ column: SCOPE_COL, values: [C1, C2] });
+      expect(summaryQueries(queries).every((q) => q.ins.some((i) => i.column === SCOPE_COL))).toBe(
+        true,
+      );
+    });
+
+    it('不受限＋未指派：分校改 left embed，再 or「分校有」或「孩子一筆報名都沒有」', async () => {
+      const queries = await listParents(null, `?campusIds=${C1}&includeUnassigned=true`);
+      const list = listOf(queries);
+      expect(list.columns).toContain(', scope_rel:parent_student_relations(students!inner(');
+      expect(list.columns).toContain('any_rel:parent_student_relations(');
+      expect(list.ins).toContainEqual({ column: SCOPE_COL, values: [C1] });
+      expect(list.ors).toContain('scope_rel.not.is.null,any_rel.is.null');
+    });
+
+    it('只勾未指派：分校條件是空清單＋or（只剩沒報名的）', async () => {
+      const list = listOf(await listParents(null, '?includeUnassigned=true'));
+      expect(list.ins).toContainEqual({ column: SCOPE_COL, values: [] });
+      expect(list.ors).toContain('scope_rel.not.is.null,any_rel.is.null');
+    });
+
+    it('受限管理員帶未指派：不給（照舊 inner，沒有 any_rel）', async () => {
+      const list = listOf(await listParents(['campus-1'], '?includeUnassigned=true'));
+      expect(list.columns).not.toContain('any_rel');
+      expect(list.ins).toContainEqual({ column: SCOPE_COL, values: [] });
+    });
+
+    it('summary.campusCounts：不受限有全部、未指派與各校；未指派用反向 join（any_rel is null）', async () => {
+      const queries = await listParents(null);
+      expect(
+        (lastBody as unknown as { summary: { campusCounts: unknown } }).summary.campusCounts,
+      ).toEqual({ total: 1, unassigned: 1, byCampus: { 'campus-1': 1 } });
+      expect(chipQueries(queries).some((q) => q.isNull.includes('any_rel'))).toBe(true);
+    });
+
+    it('summary.campusCounts：受限只數自己的分校、沒有未指派', async () => {
+      const queries = await listParents(['campus-1']);
+      expect(
+        (lastBody as unknown as { summary: { campusCounts: unknown } }).summary.campusCounts,
+      ).toEqual({ total: 1, unassigned: null, byCampus: { 'campus-1': 1 } });
+      expect(queries.some((q) => q.table === 'campuses')).toBe(false);
+      expect(chipQueries(queries).some((q) => q.isNull.length > 0)).toBe(false);
+    });
   });
 
   // #1314 PA2：孩子名字要能點進學生檔案 —— 列表帶 id，不只名字

@@ -11,10 +11,17 @@
     } @else if (narrowed()) {
       符合篩選的 {{ total() }} 位家長。
     } @else {
-      {{ summary().total }} 位家長，<br />{{ activeCount() }} 位啟用中。
+      {{ liveTotal() }} 位家長，<br />{{ activeCount() }} 位啟用中。
     }
   </ng-container>
-  <app-campus-scope-line noun="家長" />
+  @if (campusLine(); as line) {
+    <p
+      class="m-0 mt-3 text-sm font-medium text-band-ink-muted wide:text-base"
+      data-testid="campus-line"
+    >
+      {{ line }}
+    </p>
+  }
 </app-page-open>
 
 <div class="bg-zinc-100">
@@ -102,12 +109,20 @@
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-2 pb-12">
+  <!-- 分校 chip（12-05）：家長頁不跟頂欄分校走，分校（孩子報名的）在這裡多選 -->
+  <app-campus-chips
+    class="block pt-1 wide:pt-4"
+    [campuses]="chipCampuses()"
+    [counts]="campusCounts()"
+    unassignedLabel="孩子未報名"
+    [(selection)]="campusSelection"
+  />
   <app-reload-veil [loading]="loading()">
     <app-skeleton reloadSkeleton label="家長載入中" chapter [count]="4" />
     @if (loadFailed()) {
       <app-load-failed description="沒有讀到家長資料，可能是連線問題" (retry)="loadParents()" />
     } @else if (parents().length === 0) {
-      @if (searchQuery() || selectedStatus()) {
+      @if (searchQuery() || selectedStatus() || campusPicked()) {
         <app-empty-state
           icon="pi pi-search"
           illustration="no-results"
@@ -118,7 +133,7 @@
             label="清除篩選"
             [text]="true"
             severity="secondary"
-            (onClick)="onSearchChange(''); onStatusChange(null)"
+            (onClick)="clearFilters()"
           />
         </app-empty-state>
       } @else {
