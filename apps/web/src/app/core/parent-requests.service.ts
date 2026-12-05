@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
 
 import { environment } from '@env/environment';
+import type { CampusCounts } from './campus-context.service';
 import type { BillingMode } from './fee-templates.service';
 
 /** 頁面分組 → 伺服器把報名、試聽兩套狀態對到同一組（#1707） */
@@ -81,10 +82,17 @@ export class ParentRequestsService {
   list(params: {
     group: ParentRequestGroup;
     kind?: 'enrollment' | 'trial' | 'renewal' | null;
-  }): Observable<{ data: ParentRequest[] }> {
+    /** 分校 chip（多選，目標班／課程所在分校）：只能縮小範圍，後端取交集 */
+    campusIds?: readonly string[];
+    includeUnassigned?: boolean;
+  }): Observable<{ data: ParentRequest[]; campusCounts: CampusCounts }> {
     const query: Record<string, string> = { group: params.group };
     if (params.kind) query['kind'] = params.kind;
-    return this.http.get<{ data: ParentRequest[] }>(this.endpoint, { params: query });
+    if (params.campusIds?.length) query['campusIds'] = params.campusIds.join(',');
+    if (params.includeUnassigned) query['includeUnassigned'] = 'true';
+    return this.http.get<{ data: ParentRequest[]; campusCounts: CampusCounts }>(this.endpoint, {
+      params: query,
+    });
   }
 
   /** 續課異動標為已處理（＝解除這個學生的暫停開單，#1122）；備註選填 */

@@ -127,7 +127,8 @@ describe('GET /students —— 年級章節計數（#1314 SL3）', () => {
     const res = await appWith(null, [], selects).request('/?withToday=false');
     expect(res.status).toBe(200);
     expect(selects.filter((cols) => /count\(\)/.test(cols))).toHaveLength(1);
-    expect(selects).toHaveLength(3); // 列表、在籍數、年級計數
+    // 列表、在籍數、年級計數＋分校 chip（分校清單、全部、未指派；替身沒有分校，所以沒有逐校那幾支）
+    expect(selects).toHaveLength(5);
   });
 
   it('每個年級都回（高年級在前 S3→P1，同列表），只數本 org', async () => {

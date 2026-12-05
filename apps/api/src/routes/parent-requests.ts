@@ -1,8 +1,19 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 
 import type { AppEnv } from '../index';
-import { getCampusScope, type CampusScope } from '../lib/campus-scope';
-import { DbUuidSchema } from '../lib/validation';
+import {
+  campusChipCounts,
+  campusSelection,
+  getCampusScope,
+  inCampusSelection,
+  type CampusScope,
+} from '../lib/campus-scope';
+import {
+  CampusCountsSchema,
+  DbUuidSchema,
+  QueryBooleanSchema,
+  UuidListQuerySchema,
+} from '../lib/validation';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 import { approveEnrollmentRequest } from '../lib/enrollment-approve';
@@ -124,6 +135,12 @@ const scheduleOf = (kind: Kind, row: Row) =>
       }
     : {};
 
+/** 這筆申請的分校（目標班／課程所在分校；CASCADE 刪，所以一定有） */
+const campusIdsOf = (kind: Kind, row: Row): string[] => {
+  const id = targetOf(kind, row)?.['campus_id'] as string | undefined;
+  return id ? [id] : [];
+};
+
 function visible(kind: Kind, row: Row, scope: CampusScope): boolean {
   if (scope === null) return true;
   const campusId = targetOf(kind, row)?.['campus_id'] as string | undefined;
@@ -197,12 +214,23 @@ app.openapi(
       query: z.object({
         group: z.enum(['pending', 'active', 'done', 'rejected', 'cancelled']).optional(),
         kind: z.enum(['enrollment', 'trial', 'renewal']).optional(),
+        // 分校 chip（12-05，多選）：同 /api/public-applications
+        campusIds: UuidListQuerySchema.optional(),
+        includeUnassigned: QueryBooleanSchema.optional(),
       }),
     },
     responses: {
       200: {
         description: '成功',
-        content: { 'application/json': { schema: z.object({ data: z.array(RequestSchema) }) } },
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.array(RequestSchema),
+              /** 分校 chip 的筆數：這組狀態與類型下、不受 chip 影響（家長申請沒有未指派，不受限者是 0） */
+              campusCounts: CampusCountsSchema,
+            }),
+          },
+        },
       },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
@@ -210,7 +238,7 @@ app.openapi(
   async (c) => {
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
-    const { group = 'pending', kind } = c.req.valid('query');
+    const { group = 'pending', kind, campusIds, includeUnassigned } = c.req.valid('query');
     const kinds = (kind ? [kind] : ['enrollment', 'trial', 'renewal']) as Kind[];
     const scope = getCampusScope(c);
 
@@ -238,10 +266,17 @@ app.openapi(
       return c.json({ error: '讀取家長申請失敗', code: 'FETCH_FAILED' }, 500);
     }
 
-    const data = results
-      .flatMap((r) => r.rows.map((row) => toResponse(r.k, row, orgId)))
+    const sel = campusSelection(scope, campusIds ?? [], includeUnassigned ?? false);
+    const rows = results.flatMap((r) => r.rows.map((row) => ({ k: r.k, row })));
+    const data = rows
+      .filter(({ k, row }) => inCampusSelection(campusIdsOf(k, row), sel))
+      .map(({ k, row }) => toResponse(k, row, orgId))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return c.json({ data }, 200);
+    const campusCounts = campusChipCounts(
+      rows.map(({ k, row }) => ({ campusIds: campusIdsOf(k, row) })),
+      scope,
+    );
+    return c.json({ data, campusCounts }, 200);
   },
 );
 

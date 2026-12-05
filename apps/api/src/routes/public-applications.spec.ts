@@ -12,8 +12,9 @@ import publicApplicationsRoute from './public-applications';
 
 const ORG = '00000000-0000-0000-0000-00000000000a';
 const ORG_B = '00000000-0000-0000-0000-00000000000b';
-const CAMPUS_A = 'campus-a';
-const CAMPUS_B = 'campus-b';
+// uuid：分校 chip 的 `campusIds` 會驗格式
+const CAMPUS_A = '00000000-0000-0000-0000-0000000000ca';
+const CAMPUS_B = '00000000-0000-0000-0000-0000000000cb';
 const id = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
 
 const classTarget = (campus: string, extra: Record<string, unknown> = {}) => ({
@@ -118,7 +119,7 @@ describe('GET /api/public-applications', () => {
         {
           type: 'class',
           name: '國二數學 A',
-          campusName: '分校 campus-a',
+          campusName: `分校 ${CAMPUS_A}`,
           isWaitlist: false,
           deleted: false,
         },
@@ -136,6 +137,73 @@ describe('GET /api/public-applications', () => {
   it('分校受限：只看得到目標在範圍內的（試聽看課程的分校）；目標全刪的看不到', async () => {
     expect(await ids(await call(seed(), '/', {}, [CAMPUS_A]))).toEqual([id(1)]);
     expect(await ids(await call(seed(), '/', {}, [CAMPUS_B]))).toEqual([id(2)]);
+  });
+
+  // 12-05：申請的分校＝目標班／課程所在分校；目標全刪＝未指派（只給不受限的人）
+  describe('分校 chip', () => {
+    const body = async (path: string, scope: readonly string[] | null = null) =>
+      (await (await call(seed(), path, {}, scope)).json()) as any;
+
+    it('不受限：筆數＝全部 3、各校各 1、未指派 1（目標全刪的那筆）', async () => {
+      expect((await body('/')).campusCounts).toEqual({
+        total: 3,
+        unassigned: 1,
+        byCampus: { [CAMPUS_A]: 1, [CAMPUS_B]: 1 },
+      });
+    });
+
+    it('勾分校只列那間的；勾未指派列目標全刪的；筆數不受 chip 影響', async () => {
+      expect(await ids(await call(seed(), `/?campusIds=${CAMPUS_B}`))).toEqual([id(2)]);
+      expect(await ids(await call(seed(), '/?includeUnassigned=true'))).toEqual([id(3)]);
+      const both = await body(`/?campusIds=${CAMPUS_A}&includeUnassigned=true`);
+      expect(both.data.map((a: { id: string }) => a.id)).toEqual([id(3), id(1)]);
+      expect(both.campusCounts.total).toBe(3);
+    });
+
+    it('帶 kind：chip 人數只數那一種（跟列表同一個母體）', async () => {
+      expect((await body('/?kind=trial')).campusCounts).toEqual({
+        total: 1,
+        unassigned: 0,
+        byCampus: { [CAMPUS_B]: 1 },
+      });
+      expect((await body('/?kind=enrollment')).campusCounts).toEqual({
+        total: 2,
+        unassigned: 1,
+        byCampus: { [CAMPUS_A]: 1 },
+      });
+    });
+
+    it('一筆申請兩個目標在兩間：兩邊各算、勾哪間都看得到', async () => {
+      const db = createMultiOrgDb({
+        public_applications: [
+          application(1, {
+            public_application_targets: [classTarget(CAMPUS_A), classTarget(CAMPUS_B)],
+          }),
+        ],
+        audit_logs: [],
+        profiles: [],
+      });
+      const res = (await (await call(db, '/')).json()) as any;
+      expect(res.campusCounts).toEqual({
+        total: 1,
+        unassigned: 0,
+        byCampus: { [CAMPUS_A]: 1, [CAMPUS_B]: 1 },
+      });
+      expect(await ids(await call(db, `/?campusIds=${CAMPUS_B}`))).toEqual([id(1)]);
+    });
+
+    it('受限：沒有未指派（null），勾未指派也不生效；範圍外的分校不出現', async () => {
+      expect((await body('/', [CAMPUS_A])).campusCounts).toEqual({
+        total: 1,
+        unassigned: null,
+        byCampus: { [CAMPUS_A]: 1 },
+      });
+      expect(await ids(await call(seed(), '/?includeUnassigned=true', {}, [CAMPUS_A]))).toEqual([]);
+    });
+
+    it('campusIds 不是 uuid：400', async () => {
+      expect((await call(seed(), '/?campusIds=nope')).status).toBe(400);
+    });
   });
 });
 
