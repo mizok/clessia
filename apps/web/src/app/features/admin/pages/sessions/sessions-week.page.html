@@ -1,0 +1,202 @@
+<app-popup-menu #sessionMenu [model]="contextMenuItems()" />
+
+<!--
+  週總覽（12-05 擁有者，`tmp/week-page-proposal.html` 圖 2）：色面寫週區間與摘要＋「← 回課表」→
+  灰工具列（‹ 本週 ›、區間、篩選、批次處理；「全部異動」只在異動條上，計畫席 12-05 裁）→ 異動條 → 七欄每天一欄（原課表桌機週視圖）。
+  桌機限定：手機開到這裡由元件導回課表。
+-->
+<app-page-open [compact]="true">
+  <ng-container openTitle>
+    @if (loadedOnce() && !loadFailed()) {
+      {{ headlineLines()[0] }}
+      @if (headlineLines()[1]; as second) {
+        <br />{{ second }}
+      }
+    } @else {
+      {{ page().label }}
+    }
+  </ng-container>
+  <a
+    openSub
+    class="inline-flex min-h-11 items-center font-semibold text-band-ink underline decoration-current/50 underline-offset-4 hover:decoration-current"
+    data-testid="back-to-schedule"
+    [routerLink]="schedulePath"
+    [queryParams]="backQuery()"
+    >← 回課表</a
+  >
+  <app-live-refresh-controls [live]="live" />
+</app-page-open>
+
+<div class="bg-zinc-100">
+  <div class="page-wrap flex flex-wrap items-center gap-x-5 gap-y-3 py-2">
+    <!-- ‹ 本週 › 一組分段鈕（同課表）：箭頭換週、中間跳回本週 -->
+    <div
+      class="inline-flex shrink-0 overflow-hidden rounded-md border border-zinc-300 bg-white"
+      role="group"
+      aria-label="換週"
+    >
+      <button
+        type="button"
+        class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-900 hover:bg-zinc-100"
+        aria-label="上一週"
+        (click)="shiftWeek(-1)"
+      >
+        <i class="pi pi-chevron-left text-sm" aria-hidden="true"></i>
+      </button>
+      <button
+        type="button"
+        class="tbar-control inline-flex shrink-0 cursor-pointer items-center border-0 border-x border-solid border-zinc-300 bg-transparent px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:bg-zinc-100"
+        (click)="goThisWeek()"
+      >
+        本週
+      </button>
+      <button
+        type="button"
+        class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-zinc-900 hover:bg-zinc-100"
+        aria-label="下一週"
+        (click)="shiftWeek(1)"
+      >
+        <i class="pi pi-chevron-right text-sm" aria-hidden="true"></i>
+      </button>
+    </div>
+    <span class="text-md whitespace-nowrap text-zinc-600 tabular-nums" data-testid="week-range">{{
+      rangeLabel()
+    }}</span>
+    <div class="ml-auto flex items-center gap-2">
+      <button
+        type="button"
+        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+        aria-haspopup="dialog"
+        data-testid="toolbar-filter"
+        (click)="openAdvancedFiltersDialog()"
+      >
+        篩選{{ activeFilterCount() ? ' · ' + activeFilterCount() : '' }}
+      </button>
+      <button
+        type="button"
+        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-pressed:border-zinc-900 aria-pressed:bg-zinc-900 aria-pressed:text-white"
+        aria-haspopup="dialog"
+        data-testid="toolbar-batch"
+        [attr.aria-pressed]="picking()"
+        (click)="startBatch()"
+      >
+        {{ picking() ? '已勾 ' + selectedIds().size + ' 堂' : '批次處理' }}
+      </button>
+    </div>
+  </div>
+  @if (hasActiveFilters() || hiddenCancelledCount() > 0) {
+    <div class="page-wrap flex items-end gap-4 py-3" role="search" aria-label="篩選課堂">
+      <app-session-filters
+        class="min-w-0 flex-1"
+        [showDateRange]="false"
+        [hasActiveFilters]="hasActiveFilters()"
+        (clearFilters)="clearFilters()"
+      />
+      <!-- 狀態揭露（#640）：停課被篩選收起來時要看得到 -->
+      @if (hiddenCancelledCount() > 0) {
+        <button
+          type="button"
+          class="min-h-11 cursor-pointer border-0 bg-transparent p-0 text-md font-medium text-zinc-700 underline decoration-zinc-400 underline-offset-4 hover:text-zinc-900 hover:decoration-current"
+          (click)="onRevealCancelled()"
+        >
+          已隱藏 {{ hiddenCancelledCount() }} 堂停課 · 點此顯示
+        </button>
+      }
+    </div>
+  }
+</div>
+
+<div class="page-wrap pt-4 pb-32">
+  <div class="mb-4">
+    <app-schedule-changes-ticker
+      (pickSession)="onTickerSession($event)"
+      (pickBatch)="onTickerBatch($event)"
+    />
+  </div>
+  <div [appStepMotion]="contentMotion()">
+    @if (loadFailed()) {
+      <app-load-failed description="沒有讀到課堂資料，可能是連線問題" (retry)="loadSessions()" />
+    } @else if (loading() && !loadedOnce()) {
+      <app-skeleton label="週總覽載入中" [count]="5" />
+    } @else {
+      <!-- 七欄每天一欄（原課表桌機週視圖，欄內是精簡版的分組清單） -->
+      <div class="grid grid-cols-7">
+        @for (d of days(); track d.date) {
+          @let today = isTodayDate(d.day);
+          <section
+            class="min-w-0 border-l border-surface-border px-3 pb-6 first:border-l-0 first:pl-0"
+            [class.bg-zinc-50]="today"
+            [attr.aria-label]="weekColumnLabel(d)"
+          >
+            <!-- A6 `.wc__h` 黏在頂欄下緣；課會從它後面捲過，底色要不透明 -->
+            <header
+              class="sticky top-0 z-[3] mb-2 border-b border-zinc-900 pt-3 pb-2"
+              [class.bg-white]="!today"
+              [class.bg-zinc-50]="today"
+            >
+              <div class="text-md" [class.text-zinc-600]="!today" [class.font-bold]="today">
+                週{{ weekdayLabel(d.date) }}{{ today ? ' · 今天' : '' }}
+              </div>
+              <div class="text-2xl leading-[1.1] font-bold tracking-[-0.03em] tabular-nums">
+                {{ d.day | date: 'M/d' }}
+              </div>
+              @if (d.sessions.length === 0) {
+                <div class="mt-0.5 text-sm text-zinc-700">沒有排課</div>
+              } @else {
+                <div class="mt-0.5 text-sm text-zinc-700 tabular-nums">
+                  {{ d.sessions.length }} 堂 · 最多同時
+                  <b class="text-zinc-900">{{ d.maxConcurrent }}</b>
+                </div>
+                <div class="mt-0.5 text-sm text-zinc-700 tabular-nums">
+                  {{ d.changed ? '異動 ' + d.changed : '沒有異動' }}
+                </div>
+                <a
+                  class="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
+                  data-testid="day-link"
+                  [routerLink]="schedulePath"
+                  [queryParams]="dayQuery(d.day)"
+                  >看這天 <i class="pi pi-arrow-right text-xs" aria-hidden="true"></i
+                ></a>
+              }
+            </header>
+            <app-schedule-list
+              [picking]="picking()"
+              [groups]="d.groups"
+              [selectedIds]="selectedIds()"
+              [clashIds]="d.clashIds"
+              [now]="now()"
+              [compact]="true"
+              (pickToggle)="toggleSelect($event)"
+              (menu)="onMenuRequested($event)"
+              (act)="onBlockAction($event)"
+            />
+          </section>
+        }
+      </div>
+    }
+  </div>
+
+  <app-session-batch
+    [active]="picking() && !sheetOpen()"
+    [selectedCount]="selectedIds().size"
+    [showSelectAll]="true"
+    [allSelected]="batchAllSelected()"
+    [listLimit]="batchListLimit()"
+    (openActions)="sheetOpen.set(true)"
+    (selectAll)="selectAllBatch()"
+    (exitBatch)="cancelBatch()"
+  />
+</div>
+
+<app-schedule-batch-sheet
+  [open]="sheetOpen()"
+  [selectedCount]="selectedIds().size"
+  (chooseAction)="chooseBatchAction($event)"
+  (closed)="onBatchSheetClosed()"
+/>
+
+<app-schedule-changes-drawer
+  [open]="changesDrawerOpen()"
+  [focus]="changesFocus()"
+  (closed)="onChangesDrawerClosed()"
+/>
