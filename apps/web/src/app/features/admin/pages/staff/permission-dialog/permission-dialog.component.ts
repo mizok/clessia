@@ -1,11 +1,9 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { AuthService } from '@core/auth.service';
 import {
-  PERMISSIONS,
   StaffService,
-  WILDCARD_PERMISSION,
   type HeldPermission,
   type Permission,
   type Staff,
@@ -42,13 +40,15 @@ export class PermissionDialogComponent {
     has: (p) => this.auth.hasPermission(p),
   };
   protected readonly options = PERMISSION_OPTIONS;
-  protected readonly lock = permissionLock(this.me, this.staff.permissions);
-  protected readonly selected = signal<HeldPermission[]>([...this.staff.permissions]);
+  protected readonly lock = permissionLock(this.me, this.staff);
+  // `*` 只在擁有者身上，而擁有者整張鎖住（lock）—— 能存的清單裡不會有它（API 也不收）
+  protected readonly selected = signal<Permission[]>(
+    this.staff.permissions.filter((p: HeldPermission): p is Permission => p !== '*'),
+  );
   protected readonly saving = signal(false);
-  private readonly all = computed(() => this.selected().includes(WILDCARD_PERMISSION));
 
   protected checked(p: Permission): boolean {
-    return this.all() || this.selected().includes(p);
+    return this.staff.isOwner || this.selected().includes(p);
   }
 
   /** 不能勾上的原因（已勾的可以取消，所以只在沒勾時算） */
@@ -57,8 +57,7 @@ export class PermissionDialogComponent {
   }
 
   protected toggle(p: Permission, on: boolean): void {
-    // 從 `*` 取消一項：展開成逐項清單再拿掉（同編輯表單 #1829）
-    const current = this.all() ? [...PERMISSIONS] : this.selected();
+    const current = this.selected();
     this.selected.set(on ? [...current, p] : current.filter((x) => x !== p));
   }
 

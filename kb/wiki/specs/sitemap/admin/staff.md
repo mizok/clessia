@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-10-03
+updated: 2026-12-05
 ---
 
 # 人員管理
@@ -96,6 +96,7 @@ updated: 2026-10-03
 | 重新啟用     | `status === 'inactive'` | 開確認（**未驗** —— 本機 101 人全部啟用中）           |
 | 停用帳號     | `status === 'active'`   | 開確認（實測）                                        |
 | 封存帳號     | `status !== 'archived'` | 開確認（實測）                                        |
+| 機構擁有者不能停用或封存 | 該列是機構擁有者（`isOwner`，12-05） | 停用的一行說明；這時**沒有**重新啟用／停用／封存三項 |
 
 > **「重新啟用」與「停用帳號」呼叫的是同一個 `confirmDeactivate()`** ——
 > 看起來像複製貼上的錯，其實那個函式**自己依 `status` 分岔**（`inactive` → 走啟用那一支）。

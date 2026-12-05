@@ -383,6 +383,11 @@ export class StaffPage implements OnInit {
       },
       { separator: true },
     ];
+    // 機構擁有者（12-05）：API 擋停用、封存（OWNER_IMMUTABLE），選單直接說，不給按了才被拒
+    if (staff.isOwner) {
+      items.push({ label: '機構擁有者不能停用或封存', icon: 'pi pi-lock', disabled: true });
+      return items;
+    }
     if (staff.status === 'inactive') {
       items.push({
         label: '重新啟用',

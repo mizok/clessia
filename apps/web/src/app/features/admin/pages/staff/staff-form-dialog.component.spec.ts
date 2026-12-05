@@ -234,7 +234,8 @@ describe('StaffFormDialogComponent', () => {
 describe('StaffFormDialogComponent —— 編輯', () => {
   const update = vi.fn((_id: string, _input: unknown) => of({ data: { id: 'staff-1' } }));
 
-  function setup(me: { id?: string; perms?: string[] } = {}) {
+  /** 預設被改的人是一般管理員；`owner: true`＝機構擁有者（`*`、isOwner） */
+  function setup(me: { id?: string; perms?: string[] } = {}, target: { owner?: boolean } = {}) {
     update.mockClear();
     const perms = me.perms ?? ['*'];
     TestBed.configureTestingModule({
@@ -264,7 +265,8 @@ describe('StaffFormDialogComponent —— 編輯', () => {
                 campusIds: ['campus-1'],
                 subjectIds: [],
                 roles: ['admin'],
-                permissions: ['*'],
+                permissions: target.owner ? ['*'] : ['manage_courses'],
+                isOwner: !!target.owner,
               },
               campuses: [{ id: 'campus-1', name: '示範分校' }],
               subjects: [],
@@ -350,14 +352,31 @@ describe('StaffFormDialogComponent —— 編輯', () => {
     expect(note(el)).toContain('不能加上或拿掉自己的管理員角色');
   });
 
-  it('改自己（持 *）：只有管理員停用，老師可以改', async () => {
-    const { fixture } = setup({ id: 'user-boss', perms: ['*'] });
+  it('機構擁有者改自己：管理員角色停用並寫原因，老師角色可以加（計畫席 12-05）', async () => {
+    const { fixture } = setup({ id: 'user-boss', perms: ['*'] }, { owner: true });
     await fixture.whenStable();
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
 
     expect(roleBox(el, 'admin').disabled).toBe(true);
     expect(roleBox(el, 'teacher').disabled).toBe(false);
+    expect(note(el)).toBe('機構擁有者的管理員角色不能拿掉');
+  });
+
+  it('別人改機構擁有者：兩個角色都停用、寫原因；存檔不帶 roles／permissions', async () => {
+    const { fixture, c } = setup({ perms: ['manage_roles', 'manage_staff'] }, { owner: true });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+
+    expect(roleBox(el, 'admin').disabled).toBe(true);
+    expect(roleBox(el, 'teacher').disabled).toBe(true);
+    expect(note(el)).toContain('機構擁有者的角色只有他本人能調整');
+
+    c.save();
+    const sent = update.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(sent).not.toHaveProperty('roles');
+    expect(sent).not.toHaveProperty('permissions');
   });
 
   it('沒有 manage_roles：別人的角色只能看', async () => {
