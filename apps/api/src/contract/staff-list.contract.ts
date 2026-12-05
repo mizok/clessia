@@ -479,6 +479,61 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
     ctx.campusScope = null;
   });
 
+  // 擁有者 12-05 正式站：bootstrap 建的帳號沒有 staff_campuses。不受限者按「全部」（不帶 campusIds）
+  // 要列出他 —— 跟 chip「全部」的人數（campusChipCounts.total，含未指派）同一個口徑
+  it('「全部」列出沒有分校的人（兩條路都是），人數跟 chip 全部一致', async () => {
+    const demoOrg = ctx.orgId;
+    let org = '';
+    try {
+      [{ id: org }] = (await q<{ id: string }>(
+        "insert into organizations (name) values ('契約：全部含未指派') returning id",
+      )) as [{ id: string }];
+      const [campus] = await q<{ id: string }>(
+        "insert into campuses (org_id, name) values ($1, '契約：全部分校') returning id",
+        [org],
+      );
+      const [other] = await q<{ id: string }>(
+        'select id from ba_user where id <> $1 order by id limit 1',
+        [ctx.userId],
+      );
+      const [owner] = await q<{ id: string }>(
+        `insert into staff (org_id, user_id, display_name) values ($1, $2, '擁有者（沒分校）') returning id`,
+        [org, ctx.userId],
+      );
+      const [withCampus] = await q<{ id: string }>(
+        `insert into staff (org_id, user_id, display_name) values ($1, $2, '有分校') returning id`,
+        [org, other!.id],
+      );
+      await q('insert into staff_campuses (staff_id, campus_id) values ($1, $2)', [
+        withCampus!.id,
+        campus!.id,
+      ]);
+      ctx.orgId = org;
+      ctx.campusScope = null;
+      for (const usePool of [true, false]) {
+        const { status, body } = await hit('/api/staff?pageSize=0', usePool);
+        expect(status).toBe(200);
+        expect(body.data.map((s) => s.id).sort()).toEqual([owner!.id, withCampus!.id].sort());
+        expect(body.summary['campusCounts']).toEqual({
+          total: 2,
+          unassigned: 1,
+          byCampus: { [campus!.id]: 1 },
+        });
+      }
+    } finally {
+      ctx.orgId = demoOrg;
+      if (org) {
+        await q(
+          'delete from staff_campuses where staff_id in (select id from staff where org_id = $1)',
+          [org],
+        );
+        await q('delete from staff where org_id = $1', [org]);
+        await q('delete from campuses where org_id = $1', [org]);
+        await q('delete from organizations where id = $1', [org]);
+      }
+    }
+  });
+
   // 審核席突變（#2812）：chip 人數「不含封存」兩條路都要守 —— 一位封存、有分校的人不能被算進去
   it('chip 人數不算封存的人（兩條路都是）', async () => {
     const demoOrg = ctx.orgId;
