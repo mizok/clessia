@@ -349,7 +349,6 @@ describe('LoginComponent × 登入方式清單', () => {
     expect(buttons()).toEqual(['使用 LINE 登入']);
     // 「用 LINE 登入，不需要記密碼。」拿掉（使用者 11-03，R5）
     expect(text()).not.toContain('不需要記密碼');
-    expect(text()).toContain('家長第一次使用：先點補習班櫃檯給你的專屬連結綁定');
     // 只有一顆時不用提醒「哪一個」
     expect(text()).not.toContain('請用你當初綁定的那一個登入');
     expect(text()).not.toContain('Google');
@@ -370,41 +369,150 @@ describe('LoginComponent × 登入方式清單', () => {
     const { buttons, text, el, signInWith } = render(['line', 'google']);
     expect(buttons()).toEqual(['使用 LINE 登入', '使用 Google 帳戶登入']);
     expect(text()).not.toContain('不需要記密碼');
-    expect(text()).toContain(
-      '家長第一次使用：先點補習班櫃檯給你的專屬連結綁定，之後再從這裡登入。',
-    );
 
     [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Google'))!.click();
     expect(signInWith).toHaveBeenCalledWith('google', null);
   });
 
-  // #2735 login D：第一次來的家長先被最顯眼的 LINE 鍵吸走 —— 分流移到鍵上，鍵下不再重講一次
-  it('分流在鍵上：家長第一次使用 → 已經綁定過（兩家時）→ 鍵 → 分隔線下老師行政；鍵下不重複「當初綁定」', () => {
-    const { el, text } = render(['line', 'google']);
-    const first = el.querySelector('.login__first-time')!;
-    const which = el.querySelector('.login__which')!;
-    const buttons = el.querySelector('app-login-buttons')!;
-    const staff = el.querySelector('.login__staff-hint')!;
-    const before = (a: Element, b: Element) =>
-      !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(before(first, buttons)).toBe(true);
-    expect(before(which, buttons)).toBe(true);
-    expect(before(buttons, staff)).toBe(true);
-    expect(which.textContent?.trim()).toBe('已經綁定過：按你綁定時選的那一個。');
-    expect(staff.textContent?.trim()).toBe('老師、行政第一次使用：請向管理者索取專屬連結。');
-    expect(text()).not.toContain('請用你當初綁定的那一個登入');
+  // 12-05 擁有者：說明收進標題旁的 ⓘ（login-help-proposal）；標題下、鍵下的說明段落與分隔線全拿掉
+  describe('ⓘ 說明', () => {
+    it('標題下與按鈕下的說明段落、分隔線都不在 DOM', () => {
+      const { el, text } = render(['line', 'google']);
+      for (const cls of [
+        '.login__route',
+        '.login__first-time',
+        '.login__which',
+        '.login__staff-hint',
+      ])
+        expect(el.querySelector(cls)).toBeNull();
+      expect(el.querySelector('.border-t')).toBeNull();
+      expect(text()).not.toContain('家長第一次使用：先點');
+      expect(text()).not.toContain('老師、行政第一次使用：請向管理者索取專屬連結。');
+    });
+
+    it('標題旁有 ⓘ 鈕：aria-label「第一次使用？」、可點區 44px、指向說明卡', () => {
+      const { el } = render(['line', 'google']);
+      const info = el.querySelector<HTMLButtonElement>('[data-testid="login-info"]')!;
+      expect(info.getAttribute('aria-label')).toBe('第一次使用？');
+      expect(info.classList).toContain('size-11');
+      expect(info.getAttribute('popovertarget')).toBe('login-first-time');
+      const h1 = el.querySelector('h1')!;
+      expect(h1.parentElement!.contains(info)).toBe(true); // 跟「登入」標題同一列
+    });
+
+    it('說明卡文字：兩行，三句合成兩行', () => {
+      const { el } = render(['line']);
+      const pop = el.querySelector('[data-testid="login-info-popover"]')!;
+      const lines = [...pop.querySelectorAll('p')].map((p) => p.textContent!.replace(/\s+/g, ''));
+      expect(lines).toEqual([
+        '第一次使用？家長請點櫃檯給的專屬連結完成綁定；老師、行政請向管理者索取。',
+        '綁定過的人，按你當時選的那一個登入。',
+      ]);
+      // 手機小卡有 ✕
+      expect(pop.querySelector('button[aria-label="關閉"]')).not.toBeNull();
+    });
+
+    describe('開關與定位邏輯（替身 matchMedia＋popover API）', () => {
+      function tipSetup(hover: boolean) {
+        vi.stubGlobal('matchMedia', (q: string) => ({ matches: hover && q === '(hover: hover)' }));
+        const r = render(['line', 'google']);
+        document.body.appendChild(r.el);
+        const info = r.el.querySelector<HTMLButtonElement>('[data-testid="login-info"]')!;
+        const tip = r.el.querySelector<HTMLElement>('[data-testid="login-info-popover"]')!;
+        let open = false;
+        const realMatches = tip.matches.bind(tip);
+        tip.matches = (sel: string) => (sel === ':popover-open' ? open : realMatches(sel));
+        const show = vi.fn(() => (open = true));
+        const hide = vi.fn(() => (open = false));
+        const toggle = vi.fn();
+        Object.assign(tip, { showPopover: show, hidePopover: hide, togglePopover: toggle });
+        return {
+          ...r,
+          info,
+          tip,
+          show,
+          hide,
+          toggle,
+          fire: (t: Element, n: string) => t.dispatchEvent(new Event(n)),
+        };
+      }
+
+      it('桌機（有 hover）：滑入開、滑出關；鍵盤 focus 開、blur 關', () => {
+        const { info, fire, show, hide } = tipSetup(true);
+        fire(info, 'mouseenter');
+        expect(show).toHaveBeenCalledTimes(1);
+        fire(info, 'mouseleave');
+        expect(hide).toHaveBeenCalledTimes(1);
+        fire(info, 'focus');
+        expect(show).toHaveBeenCalledTimes(2);
+        fire(info, 'blur');
+        expect(hide).toHaveBeenCalledTimes(2);
+      });
+
+      it('觸控（沒有 hover）：滑入／focus 不開、blur 不關（點一下才開，點小卡內容失焦不能把它關掉）', () => {
+        const { info, tip, fire, show, hide } = tipSetup(false);
+        fire(info, 'mouseenter');
+        fire(info, 'focus');
+        expect(show).not.toHaveBeenCalled();
+        tip.showPopover(); // 點按開了
+        show.mockClear();
+        fire(info, 'blur');
+        fire(info, 'mouseleave');
+        expect(hide).not.toHaveBeenCalled();
+      });
+
+      it('鍵盤 focus 在 ⓘ 上時，滑鼠移開不關（focus 還在）', () => {
+        const { info, fire, hide } = tipSetup(true);
+        info.focus();
+        expect(document.activeElement).toBe(info);
+        fire(info, 'mouseleave');
+        expect(hide).not.toHaveBeenCalled();
+      });
+
+      it('已開著再滑入：不重複開、不用 toggle 關掉它；點鈕只開不關（show）', () => {
+        const { info, fire, show, toggle } = tipSetup(true);
+        fire(info, 'mouseenter');
+        fire(info, 'mouseenter');
+        fire(info, 'focus');
+        expect(show).toHaveBeenCalledTimes(1);
+        expect(toggle).not.toHaveBeenCalled();
+        expect(info.getAttribute('popovertargetaction')).toBe('show');
+      });
+
+      it('開啟時貼在 ⓘ 下方 4px，左右夾在視窗內（右邊放不下往左縮、左邊至少留 16px）', () => {
+        const { info, tip } = tipSetup(true);
+        Object.defineProperty(document.documentElement, 'clientWidth', {
+          configurable: true,
+          value: 390,
+        });
+        Object.defineProperty(tip, 'offsetWidth', { configurable: true, value: 300 });
+        const place = (left: number) => {
+          info.getBoundingClientRect = () => ({ left, bottom: 100 }) as DOMRect;
+          const e = new Event('toggle') as ToggleEvent;
+          Object.assign(e, { newState: 'open' });
+          tip.dispatchEvent(e);
+          return tip.style;
+        };
+        let st = place(200); // 200+300 > 390-16 → 夾到 74
+        expect(st.left).toBe('74px');
+        expect(st.top).toBe('104px');
+        st = place(4); // 太靠左 → 16
+        expect(st.left).toBe('16px');
+        st = place(40); // 放得下 → 貼 ⓘ
+        expect(st.left).toBe('40px');
+      });
+    });
+
+    it('沒有登入方式（清單空）：沒有 ⓘ（只有「登入還沒開放」一句）', () => {
+      const { el } = render([]);
+      expect(el.querySelector('[data-testid="login-info"]')).toBeNull();
+    });
   });
 
-  it('只有一家：不寫「已經綁定過」（沒得選）', () => {
-    const { el } = render(['line']);
-    expect(el.querySelector('.login__first-time')).not.toBeNull();
-    expect(el.querySelector('.login__which')).toBeNull();
-  });
-
-  it('不再有手機彈窗（A6 稿沒畫）：頁面裡沒有 popover、沒有 #login-sheet', () => {
+  it('不再有手機登入彈窗（A6 稿沒畫）：沒有 #login-sheet；唯一的 popover 是 ⓘ 說明卡', () => {
     const { el } = render(['line', 'google']);
-    expect(el.querySelector('[popover]')).toBeNull();
     expect(document.getElementById('login-sheet')).toBeNull();
+    expect(el.querySelectorAll('[popover]')).toHaveLength(1);
   });
 
   it('清單是空的：沒有登入鍵，說清楚找誰', () => {
@@ -427,8 +535,8 @@ describe('LoginComponent × 登入方式清單', () => {
     const { buttons, el, text } = render(['line', 'google']);
     expect(buttons()).toEqual(['使用 LINE 登入']);
     expect(el.querySelector('.login__google-in-line')?.tagName).toBe('A');
-    // #2679：Google 那顆是外開連結，仍是一個選項 —— 綁 Google 的家長最需要這一句（#2735 起在鍵上的分流）
-    expect(text()).toContain('已經綁定過：按你綁定時選的那一個。');
+    // #2679：Google 那顆是外開連結，仍是一個選項 —— 綁 Google 的家長最需要這一句（12-05 起收在 ⓘ 說明卡裡）
+    expect(text()).toContain('綁定過的人，按你當時選的那一個登入。');
   });
 
   it('#2679 錯誤訊息「改按」的鍵名就是畫面上那顆鍵的字（一般瀏覽器、LINE 內各一）', () => {
