@@ -1411,7 +1411,7 @@ export class SessionsPage implements OnInit {
     this.sheetOpen.set(true);
   }
 
-  protected chooseBatchAction(mode: BatchMode | null): void {
+  protected chooseBatchAction(mode: BatchMode): void {
     this.batchMode.set(mode);
   }
 

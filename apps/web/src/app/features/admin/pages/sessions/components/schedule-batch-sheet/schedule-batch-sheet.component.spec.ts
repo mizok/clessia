@@ -79,16 +79,14 @@ describe('ScheduleBatchSheetComponent', () => {
     expect(spy).toHaveBeenCalledWith('cancel');
   });
 
-  it('步驟 2：標題「停課 · 選課堂」、有條件欄、「‹ 換一件事」發 null', () => {
-    const { el, c, text, btn } = setup({ action: 'cancel', matchTotal: 0 });
+  it('步驟 2：標題「停課 · 選課堂」、有條件欄；沒有「換一件事」（擁有者 12-05：換事就取消重來）', () => {
+    const { el, text, btn } = setup({ action: 'cancel', matchTotal: 0 });
     expect(text('h2')).toBe('停課 · 選課堂');
     expect(
       [...el.querySelectorAll('[data-field]')].map((f) => f.getAttribute('data-field')),
     ).toEqual(['date', 'teacher', 'class', 'time']);
-    const spy = vi.fn();
-    c.chooseAction.subscribe(spy);
-    btn('換一件事')!.click();
-    expect(spy).toHaveBeenCalledWith(null);
+    expect(btn('換一件事')).toBeUndefined();
+    expect(el.textContent).not.toContain('換一件事');
   });
 
   it('條件下拉掛在面板自己的 dialog 上（掛 body 會被 top layer 蓋住、點了看不到）', () => {

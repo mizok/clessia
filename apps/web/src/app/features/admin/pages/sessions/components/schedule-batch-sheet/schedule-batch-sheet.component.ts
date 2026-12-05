@@ -38,7 +38,7 @@ const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
 
 /**
  * 批次處理面板（12-04 擁有者：從目的開始）。手機從底部升起、桌機右側抽屜，原生 `<dialog>`。
- * 步驟 1 選要做的事 → 步驟 2 條件＋清單（預設全勾、可逐堂取消、課表上勾的也在）→ 下一步進該動作的表單。
+ * 步驟 1 選要做的事 → 步驟 2（沒有回步驟 1 的鈕，換事就「取消」重來） 條件＋清單（預設全勾、可逐堂取消、課表上勾的也在）→ 下一步進該動作的表單。
  * 收起面板（✕、Esc、點外面）不會離開批次模式；離開只有「取消」。
  */
 @Component({
@@ -61,7 +61,7 @@ export class ScheduleBatchSheetComponent {
   readonly loading = input(false);
   readonly selectedIds = input.required<ReadonlySet<string>>();
 
-  readonly chooseAction = output<BatchMode | null>();
+  readonly chooseAction = output<BatchMode>();
   readonly toggleRow = output<string>();
   readonly next = output<void>();
   readonly exitBatch = output<void>();

@@ -7,15 +7,7 @@
   (close)="closed.emit()"
 >
   <header class="flex flex-none items-center gap-1 pt-2 pr-2 pb-2 pl-2">
-    @if (action()) {
-      <button
-        type="button"
-        class="inline-flex h-11 cursor-pointer items-center gap-1 rounded-md border-0 bg-transparent px-2 text-md font-semibold text-zinc-900 hover:bg-zinc-200"
-        (click)="chooseAction.emit(null)"
-      >
-        <i class="pi pi-chevron-left text-sm" aria-hidden="true"></i>換一件事
-      </button>
-    }
+    <!-- 步驟 2 沒有「‹ 換一件事」（擁有者 12-05：不用加）；要換事就「取消」重來 -->
     <h2 class="m-0 min-w-0 flex-1 pl-2 text-xl font-bold tracking-[-0.02em]" id="batch-sheet-title">
       {{ title() }}
     </h2>
