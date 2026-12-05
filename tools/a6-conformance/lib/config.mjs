@@ -1360,6 +1360,13 @@ export const PAGES = {
     a6Open: opensOf('courses', 'a6Open'),
     appOpen: opensOf('courses', 'appOpen'),
     deviations: [
+      // 課程管理重做 D1：色面下「只顯示 {校} 的課程 · 切換分校」（app-campus-scope-line，#2802）
+      {
+        status: '多',
+        app: '>landmark:region\\[這一頁的摘要\\]>text:p\\[只顯示\\{分校\\}的課程·\\]$',
+        reason: '色面下寫明只顯示哪間分校（看不出少的課是被分校濾掉）',
+        source: `${rule('R5', '2026-12-05「課程管理重做 D1 分校從篩選移到頂欄＋說明行」')}`,
+      },
       // 課程管理重做 D9：「正在開」→「開班中」（同一件事一個說法）
       {
         status: '文案',
