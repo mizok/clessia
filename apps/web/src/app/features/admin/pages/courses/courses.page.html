@@ -20,9 +20,8 @@
       }
     }
   </ng-container>
-  @if (selectedCampusName(); as name) {
-    <ng-container openSub>{{ name }}</ng-container>
-  }
+  <!-- V1／V2：只顯示 {校} 的課程 · 切換分校（#2802 同款）；分校清單沒到或讀不到時不出現（V4、G4） -->
+  <app-campus-scope-line noun="課程" />
 </app-page-open>
 
 <div class="bg-zinc-100">

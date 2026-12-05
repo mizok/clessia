@@ -1656,6 +1656,29 @@ describe('CoursesPage', () => {
       expect(page()['canCreateCourse']()).toBe(false);
     });
 
+    it('V1／V2 色面下一行「只顯示 {校} 的課程」；只有一間不寫「切換分校」', () => {
+      fixture.detectChanges();
+      const line = () =>
+        el()
+          .querySelector('[data-testid="campus-scope-line"]')
+          ?.textContent?.replace(/\s+/g, ' ')
+          .trim();
+      expect(line()).toBe('只顯示 本校 的課程');
+      refDataMock.campuses.set([
+        { id: 'campus-1', name: '本校', isActive: true },
+        { id: 'campus-2', name: '分校', isActive: true },
+      ]);
+      fixture.detectChanges();
+      expect(line()).toBe('只顯示 本校 的課程 · 切換分校');
+    });
+
+    it('V4／G4 分校清單沒到或讀不到：沒有說明行', () => {
+      refDataMock.campuses.set([]);
+      refDataMock.campusesFailed.set(true);
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="campus-scope-line"]')).toBeNull();
+    });
+
     it('B6 分校讀到、頂欄有分校：可以新增課程', () => {
       expect(page()['canCreateCourse']()).toBe(true);
     });

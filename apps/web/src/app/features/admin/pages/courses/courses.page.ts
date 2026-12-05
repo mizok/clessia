@@ -40,6 +40,7 @@ import {
 import { TooltipModule } from 'primeng/tooltip';
 
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 import { CourseFormDialogComponent, saveErrorText } from './course-form-dialog.component';
 import { ClassFormDialogComponent } from './class-form-dialog/class-form-dialog.component';
@@ -129,6 +130,7 @@ interface CourseChapter {
     EmptyStateComponent,
     LoadFailedComponent,
     PageOpenComponent,
+    CampusScopeLineComponent,
   ],
   providers: [DialogService],
   templateUrl: './courses.page.html',
