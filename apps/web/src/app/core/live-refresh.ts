@@ -6,6 +6,11 @@ export const LIVE_REFRESH_STAFF_MS = 30_000;
 /** 家長首頁、家長到班頁 */
 export const LIVE_REFRESH_PARENT_MS = 60_000;
 
+/** 手動重讀的轉圈最少顯示多久：API 很快回也要看得出「有動」 */
+export const MIN_REFRESHING_MS = 400;
+/** 「已是最新／已更新」顯示多久 */
+export const RESULT_SHOWN_MS = 1500;
+
 /** 連續幾輪失敗才說「資料舊了」（擁有者 12-04：一次網路失誤不吵人） */
 const STALE_AFTER_FAILURES = 2;
 
@@ -14,6 +19,18 @@ export interface LiveRefresh {
   refresh(): void;
   /** 手動重讀還沒回完（鈕轉、disabled；下拉指示轉）。自動那幾輪不算 —— 畫面不寫「自動更新中」（H10） */
   readonly refreshing: Signal<boolean>;
+  /**
+   * 距下次自動重讀還有幾秒（每秒更新）；分頁看不到、離線、`paused` 時＝`null`（鈕顯示「—」）。
+   * 手動重讀完會歸零重起。
+   */
+  readonly remaining: Signal<number | null>;
+  /** 倒數走了幾成（0～1），給外圈進度環；暫停時 0 */
+  readonly progress: Signal<number>;
+  /**
+   * **手動**重讀回來後的結果，顯示 1.5 秒就回 `null`：`'same'`＝每支請求的 body 都是上一輪那份同一引用
+   * （`etag.interceptor.ts` 在 ETag 沒變時交回的），`'changed'`＝有東西換了。自動輪詢不設。
+   */
+  readonly lastResult: Signal<'same' | 'changed' | null>;
   /**
    * 「資料舊了」：離線或連續 2 輪失敗時，離最後一次成功幾分鐘；正常＝`null`（什麼都不顯示）。
    * 從沒成功過也是 `null` —— 那時頁面自己的讀取失敗狀態在講。
@@ -36,8 +53,21 @@ export interface LiveRefresh {
  *
  * 畫面上不寫「自動更新中」（H10）。資料沒變時不重排靠的是 `etag.interceptor.ts` 回同一份 body。
  */
-export function liveRefresh(everyMs: number, run: () => void): LiveRefresh {
+export function liveRefresh(
+  everyMs: number,
+  run: () => void,
+  /** 回 true 時不自動重讀、倒數顯示「—」（例：管理端課表批次模式，免得勾選被清掉）；手動重讀照常 */
+  paused: () => boolean = () => false,
+): LiveRefresh {
   let timer: ReturnType<typeof setInterval> | undefined;
+  let clockTimer: ReturnType<typeof setInterval> | undefined;
+  let spinTimer: ReturnType<typeof setTimeout> | undefined;
+  let manualAt = 0;
+  let resultTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 這輪、上一輪成功回來的 body（比引用）：全都同一份＝沒變 */
+  let roundBodies: unknown[] = [];
+  let prevBodies: unknown[] | null = null;
+  let roundResult: 'same' | 'changed' | null = null;
   let inFlight = 0;
   let roundFailed = false;
   /** 這輪有請求出去過、還沒收 —— 同一拍回來好幾支時只收一次 */
@@ -47,17 +77,46 @@ export function liveRefresh(everyMs: number, run: () => void): LiveRefresh {
   const lastOkAt = signal<number | null>(null);
   const now = signal(Date.now());
   const refreshing = signal(false);
+  /** 下次自動重讀的時刻；每秒走的時鐘讓倒數秒數跟著動 */
+  const nextAt = signal<number | null>(null);
+  const clock = signal(Date.now());
+  const lastResult = signal<'same' | 'changed' | null>(null);
 
   const tick = () => {
     now.set(Date.now());
-    if (document.visibilityState !== 'visible' || !navigator.onLine || inFlight > 0) return;
+    if (document.visibilityState === 'visible') nextAt.set(Date.now() + everyMs);
+    if (document.visibilityState !== 'visible' || !navigator.onLine || inFlight > 0 || paused())
+      return;
     run();
   };
   const sync = () => {
     clearInterval(timer);
-    timer = undefined;
-    if (document.visibilityState !== 'visible') return;
+    clearInterval(clockTimer);
+    timer = clockTimer = undefined;
+    if (document.visibilityState !== 'visible') {
+      nextAt.set(null);
+      return;
+    }
+    nextAt.set(Date.now() + everyMs);
+    clock.set(Date.now());
     timer = setInterval(tick, everyMs);
+    clockTimer = setInterval(() => clock.set(Date.now()), 1000);
+  };
+  /** 手動那輪收尾：轉圈至少顯示 MIN_REFRESHING_MS，收完倒數從頭走 */
+  const endManual = () => {
+    clearTimeout(spinTimer);
+    const wait = Math.max(0, manualAt + MIN_REFRESHING_MS - Date.now());
+    const done = () => {
+      refreshing.set(false);
+      if (roundResult) {
+        lastResult.set(roundResult);
+        clearTimeout(resultTimer);
+        resultTimer = setTimeout(() => lastResult.set(null), RESULT_SHOWN_MS);
+      }
+      sync();
+    };
+    if (wait === 0) done();
+    else spinTimer = setTimeout(done, wait);
   };
   const onVisibility = () => {
     sync();
@@ -73,6 +132,9 @@ export function liveRefresh(everyMs: number, run: () => void): LiveRefresh {
   window.addEventListener('offline', onNetwork);
   inject(DestroyRef).onDestroy(() => {
     clearInterval(timer);
+    clearInterval(clockTimer);
+    clearTimeout(spinTimer);
+    clearTimeout(resultTimer);
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('online', onNetwork);
     window.removeEventListener('offline', onNetwork);
@@ -81,24 +143,46 @@ export function liveRefresh(everyMs: number, run: () => void): LiveRefresh {
   const settle = () => {
     if (!roundOpen || inFlight > 0) return;
     roundOpen = false;
-    if (roundFailed) failures.update((n) => n + 1);
-    else {
+    if (roundFailed) {
+      failures.update((n) => n + 1);
+      roundResult = null;
+    } else {
       failures.set(0);
       lastOkAt.set(Date.now());
+      const prev = prevBodies;
+      roundResult =
+        prev && prev.length === roundBodies.length && roundBodies.every((b, i) => b === prev[i])
+          ? 'same'
+          : 'changed';
+      prevBodies = roundBodies;
     }
+    roundBodies = [];
     roundFailed = false;
     now.set(Date.now());
-    refreshing.set(false);
+    if (refreshing()) endManual();
   };
 
   return {
     refresh() {
+      manualAt = Date.now();
       refreshing.set(true);
+      sync(); // 按下去倒數歸零重起
       if (inFlight === 0) run();
       // run 沒發任何請求（例如還沒選孩子）就沒有回來的那一刻，直接收
-      if (inFlight === 0) refreshing.set(false);
+      if (inFlight === 0) endManual();
     },
     refreshing: refreshing.asReadonly(),
+    lastResult: lastResult.asReadonly(),
+    remaining: computed(() => {
+      const at = nextAt();
+      if (at === null || offline() || paused()) return null;
+      return Math.max(0, Math.ceil((at - clock()) / 1000));
+    }),
+    progress: computed(() => {
+      const at = nextAt();
+      if (at === null || offline() || paused()) return 0;
+      return Math.min(1, Math.max(0, 1 - (at - clock()) / everyMs));
+    }),
     staleMinutes: computed(() => {
       const ok = lastOkAt();
       if (ok === null || (!offline() && failures() < STALE_AFTER_FAILURES)) return null;
@@ -109,7 +193,7 @@ export function liveRefresh(everyMs: number, run: () => void): LiveRefresh {
         inFlight++;
         roundOpen = true;
         return source.pipe(
-          tap({ error: () => (roundFailed = true) }),
+          tap({ next: (body) => roundBodies.push(body), error: () => (roundFailed = true) }),
           // 晚一拍再收：switchMap 換新請求時舊的先 finalize、新的才進來，同一拍收會把「被取消」算成一輪成功
           finalize(() => {
             inFlight--;

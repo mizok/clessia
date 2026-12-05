@@ -16,9 +16,13 @@
     <h1 [appTextSwap]="titleSwap()" [class]="titleClass()">
       <ng-content select="[openTitle]" />
     </h1>
-    <p appTextSwap [class]="subClass()">
-      <ng-content select="[openSub]" />
-    </p>
+    <div class="flex items-center gap-3">
+      <p appTextSwap [class]="subClass()">
+        <ng-content select="[openSub]" />
+      </p>
+      <!-- 副行那列右端的動作（看現況頁的倒數重整鈕）；沒放東西就整個藏起來 -->
+      <span [class]="actionClass()"><ng-content select="[openAction]" /></span>
+    </div>
     <ng-content />
   </div>
 </section>

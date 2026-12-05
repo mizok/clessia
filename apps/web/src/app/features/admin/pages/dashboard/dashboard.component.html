@@ -30,6 +30,7 @@
   <ng-container openSub>
     <span data-testid="headline">{{ headline() ?? '' }}</span>
   </ng-container>
+  <app-live-refresh-button openAction [live]="live" />
   <app-live-refresh-controls [live]="live" />
 </app-page-open>
 

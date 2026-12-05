@@ -720,6 +720,62 @@ describe('SessionsPage', () => {
     });
   });
 
+  describe('自動重讀（12-05：30 秒安靜重讀目前範圍）', () => {
+    type C = {
+      mode: { set: (m: 'day' | 'week' | 'results') => void };
+      listDateRange: { set: (r: Date[]) => void };
+      setDay: (d: Date) => void;
+      startBatch: () => void;
+      picking: () => boolean;
+      loading: () => boolean;
+      live: { remaining: () => number | null };
+    };
+    const c = () => component as unknown as C;
+    /** 計時器到點＝分頁回到前景那一刻的同一支 tick，不必真等 30 秒 */
+    const autoTick = () => document.dispatchEvent(new Event('visibilitychange'));
+
+    it('日檢視：重讀那一天，而且不清成讀取中', () => {
+      c().setDay(new Date(2026, 9, 6));
+      sessionsServiceMock.list.mockClear();
+      autoTick();
+      expect(sessionsServiceMock.list).toHaveBeenCalledTimes(1);
+      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from: '2026-10-06', to: '2026-10-06' }),
+      );
+      expect(c().loading()).toBe(false);
+    });
+
+    it('週檢視：重讀那一週', () => {
+      c().setDay(new Date(2026, 9, 7));
+      (component as unknown as { setView: (v: 'week') => void }).setView('week');
+      sessionsServiceMock.list.mockClear();
+      autoTick();
+      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from: '2026-10-05', to: '2026-10-11' }),
+      );
+    });
+
+    it('篩選結果：重讀目前的日期範圍', () => {
+      c().mode.set('results');
+      c().listDateRange.set([new Date(2026, 9, 1), new Date(2026, 9, 31)]);
+      sessionsServiceMock.list.mockClear();
+      autoTick();
+      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from: '2026-10-01', to: '2026-10-31' }),
+      );
+    });
+
+    it('批次模式中不自動重讀（勾選不被清掉），倒數顯示「—」', () => {
+      c().startBatch();
+      expect(c().picking()).toBe(true);
+      expect(c().live.remaining()).toBeNull();
+      sessionsServiceMock.list.mockClear();
+      autoTick();
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+      expect(c().picking()).toBe(true);
+    });
+  });
+
   describe('頂欄分校（#1138 H2）', () => {
     it('一進來只查一次（沒選過＝全部分校，不帶 campusIds）', async () => {
       await fixture.whenStable();

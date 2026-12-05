@@ -14,6 +14,7 @@
   <ng-container openSub>{{
     childName() && dailyCampusIds().size > 0 ? '日到班：刷卡一次，當天所有的課都算到了。' : ''
   }}</ng-container>
+  <app-live-refresh-button openAction [live]="live" />
   <app-live-refresh-controls [live]="live" />
   <!-- 錨點：還沒載到不顯示（不是 0）；本月、只算缺席（規格「頁面錨點」） -->
   @if (monthlyAbsent() !== null) {
