@@ -68,6 +68,7 @@ import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.com
 import { StudentFormDialogComponent } from '@features/admin/pages/students/student-form-dialog.component';
 import { ParentImportDialogComponent } from './parent-import-dialog/parent-import-dialog.component';
 import { ParentDetailDialogComponent } from './parent-detail-dialog/parent-detail-dialog.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 import { loginLinkErrorDetail } from '@shared/utils/login-link-error.util';
@@ -91,6 +92,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
     FilterToggleComponent,
     PageActionsComponent,
     PageOpenComponent,
+    CampusScopeLineComponent,
     RouterLink,
     FormsModule,
     ButtonModule,

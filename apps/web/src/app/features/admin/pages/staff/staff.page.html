@@ -15,6 +15,7 @@
     }
   </ng-container>
   <ng-container openSub>{{ openSub() }}</ng-container>
+  <app-campus-scope-line noun="人員" />
 </app-page-open>
 
 <div class="bg-zinc-100">
@@ -277,6 +278,13 @@
                           class="inline-flex min-h-11 items-center text-inherit underline decoration-zinc-300 underline-offset-[3px] wide:inline wide:min-h-0"
                           >{{ name }}</a
                         >{{ last ? '' : '、' }}
+                      }
+                      @if (staff.campusIds.length === 0) {
+                        <span
+                          class="inline-flex h-[22px] items-center rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800"
+                          data-testid="staff-unassigned-campus"
+                          >未指派分校</span
+                        >
                       }
                     </small>
                   </div>
