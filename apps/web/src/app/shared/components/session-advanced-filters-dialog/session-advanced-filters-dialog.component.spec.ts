@@ -55,7 +55,7 @@ describe('SessionAdvancedFiltersDialogComponent', () => {
       f.getAttribute('data-field'),
     );
     expect(fields).toEqual(['date', 'class', 'teacher', 'course', 'student', 'status']);
-    expect(el.querySelector('[data-field="date"]')!.textContent).toContain('不選照日／週看');
+    expect(el.querySelector('[data-field="date"]')!.textContent).toContain('不選就看目前那天／那週');
   });
 
   it('套用：帶回目前的條件', () => {

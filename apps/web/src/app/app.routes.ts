@@ -120,6 +120,14 @@ export const routes: Routes = [
             data: { page: RoutesCatalog.ADMIN_SESSIONS },
           },
           {
+            path: RoutesCatalog.ADMIN_SESSIONS_WEEK.relativePath,
+            loadComponent: () =>
+              import('@features/admin/pages/sessions/sessions-week.page').then(
+                (m) => m.SessionsWeekPage,
+              ),
+            data: { page: RoutesCatalog.ADMIN_SESSIONS_WEEK },
+          },
+          {
             path: RoutesCatalog.ADMIN_ATTENDANCE.relativePath,
             redirectTo: RoutesCatalog.ADMIN_SESSIONS.relativePath,
           },

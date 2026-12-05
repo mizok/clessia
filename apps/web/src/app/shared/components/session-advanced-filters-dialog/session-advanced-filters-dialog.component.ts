@@ -24,7 +24,7 @@ export interface SessionAdvancedFiltersDialogData {
 }
 
 export interface SessionAdvancedFiltersDialogResult {
-  /** 日期區間（`yyyy-MM-dd`）；有＝看這段日期的篩選結果，`null`＝照日／週看 */
+  /** 日期區間（`yyyy-MM-dd`）；有＝看這段日期的篩選結果，`null`＝看目前那天／那週 */
   readonly from: string | null;
   readonly to: string | null;
   readonly courseIds: string[];
@@ -36,7 +36,7 @@ export interface SessionAdvancedFiltersDialogResult {
 
 /**
  * 課表頁的「篩選」（12-04 擁有者：只留一個入口，桌機手機同一支）。欄位是共用條件元件，按「套用」才寫回。
- * 最上面的日期區間：選了就列這段日期的課（篩選結果），不選照日／週看（12-05 擁有者）。
+ * 最上面的日期區間：選了就列這段日期的課（篩選結果），不選就看目前那天（課表）／那週（週總覽）（12-05 擁有者）。
  * 分校不在這裡：頂欄已有分校切換（單一來源，#1607）。
  */
 @Component({
