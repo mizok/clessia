@@ -231,7 +231,7 @@ E2 與名冊「請假」是兩個問題：E2＝今天所有蓋到今天的假（
 - 日期變了（跨午夜）→ 整頁重讀；所有帶日期的請求（**workbench 也明著帶 `date=todayTaipei`**、請假 `coverDate`、異動 `from/to`、下一堂 `dateFrom`、代刷 `checkinDate`）都吃同一個 `todayTaipei`。
 - 分頁回到前景（`visibilitychange` → visible）且距上次讀超過 5 分鐘 → 整頁重讀；**不清畫面**（重讀不閃骨架，換分校才清）。
 - 開著時每 30 秒自動安靜重讀（分頁看不到、離線、上一輪沒回都跳過；切回來立刻一次）；資料沒變時 API 回 304、畫面不重排；**畫面上不寫「自動更新中」**（H10，擁有者 12-04；`core/live-refresh.ts`、`core/etag.interceptor.ts`、`api/middleware/json-etag.ts`）。
-- **倒數重整鈕與重讀結果**（擁有者 12-05，取代 12-04 的圖示鈕）：色面**副標那一列的右端**（手機桌機同；副標長了換行、鈕垂直置中）一顆 40px 圓鈕，中間是距下次自動重讀的秒數（30 秒倒數，每秒更新），外圈 2px 進度環隨秒數走滿；按下＝立刻重讀、倒數歸零重起，按壓態縮 .96＋加深（觸控也有），環立刻轉、數字換成重整圖示，**至少轉 400ms**，回來環從 0 重走；分頁隱藏／離線倒數停住、顯示「—」；`prefers-reduced-motion` 沒有環、只留數字。**只有手動按**重讀回來時，鈕旁出一行小字 1.5 秒淡出（`aria-live=polite`）：資料沒變（ETag 同一引用）寫「已是最新」，有變寫「已更新」；自動輪詢不出字。離線或連續 2 輪讀失敗時標題下另有一行「上次更新 N 分鐘前 · 點此重試」。手機另可在捲到頂時往下拉重整（`core/live-refresh.ts` 的 `remaining`／`progress`／`lastResult`、`shared/components/live-refresh-button`、`live-refresh-controls`、`shared/directives/pull-to-refresh.directive.ts`）。
+- **倒數重整鈕與重讀結果**（擁有者 12-05，取代 12-04 的圖示鈕）：色面**副標那一列的右端**（手機桌機同；副標長了換行、鈕垂直置中；**沒有副標時改放標題那列右端、跟標題垂直置中**，不另起一列）一顆 40px 圓鈕，中間是距下次自動重讀的秒數（30 秒倒數，每秒更新），外圈 2px 進度環隨秒數走滿；按下＝立刻重讀、倒數歸零重起，按壓態縮 .96＋加深（觸控也有），環立刻轉、數字換成重整圖示，**至少轉 400ms**，回來環從 0 重走；分頁隱藏／離線倒數停住、顯示「—」；`prefers-reduced-motion` 沒有環、只留數字。**只有手動按**重讀回來時，鈕旁出一行小字 1.5 秒淡出（`aria-live=polite`）：資料沒變（ETag 同一引用）寫「已是最新」，有變寫「已更新」（判斷靠 `etag.interceptor.ts` 對每個 GET 的 same／changed 標記，這輪任一 changed 就是「已更新」，與頁面怎麼包請求無關；這輪沒有 GET 不出字）；自動輪詢不出字。離線或連續 2 輪讀失敗時標題下另有一行「上次更新 N 分鐘前 · 點此重試」。手機另可在捲到頂時往下拉重整（`core/live-refresh.ts` 的 `remaining`／`progress`／`lastResult`、`shared/components/live-refresh-button`、`live-refresh-controls`、`shared/directives/pull-to-refresh.directive.ts`）。
 
 ### H. 讀不到（每支分開）
 

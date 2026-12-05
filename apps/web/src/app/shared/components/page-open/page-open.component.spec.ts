@@ -185,8 +185,18 @@ describe('PageOpenComponent openAction 插槽', () => {
     expect(p().matches(':empty')).toBe(true);
     // 規則寫在 class 上：p 空了就切到第 1 列、不留副行用的 mt
     expect(slot().className).toContain('group-has-[>p:empty]/open:row-start-1');
-    expect(slot().className).toContain('group-has-[>p:empty]/open:mt-0');
+    expect(slot().className).toContain('group-has-[>p:empty]/open:-my-2'); // 44px 點擊區不撐高標題列
     expect(slot().parentElement!.className).toContain('group/open');
+  });
+
+  it('只有放了動作才排成格子；沒放的頁是普通區塊（margin 照舊合併、高度與改之前一樣）', () => {
+    const { f, slot } = setup();
+    const cls = () => slot().parentElement!.className.split(/\s+/);
+    expect(cls()).toContain('has-[>span:not(:empty)]:grid');
+    expect(cls()).not.toContain('grid'); // 沒有無條件的 grid
+    f.componentInstance.action.set(false);
+    f.detectChanges();
+    expect(slot().matches(':empty')).toBe(true); // has-[>span:not(:empty)] 不成立 → 不是 grid
   });
 
   it('沒放動作：插槽是空的、藏起來，不多佔任何位置（沒副行的頁高度不變）', () => {

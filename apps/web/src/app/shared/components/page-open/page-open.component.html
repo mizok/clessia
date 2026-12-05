@@ -15,17 +15,19 @@
     <ng-content select="[openBack]" />
     <!--
       標題、副行、動作同一個格子：動作在副行那列右端；沒有副行（p 是空的）就上到標題那列右端、跟 h1 垂直置中。
-      h1、p 仍是直接相鄰的手足（`h1 + p`），沒有副行時 p 照舊 display:none，不多出任何高度。
+      **沒放動作的頁這個 div 就是普通區塊**（只有插槽裡有東西才變 grid）：h1／p 的 margin 照舊合併，
+      每頁的高度與改之前完全一樣（#2800 退件：一律 grid 會讓空白副行的 mt-3 不再合併，多出 12px）。
+      h1、p 仍是直接相鄰的手足（`h1 + p`）。
     -->
     <div
-      class="group/open grid grid-cols-[minmax(0,1fr)_auto] [&>h1]:col-start-1 [&>p]:col-start-1"
+      class="group/open has-[>span:not(:empty)]:grid has-[>span:not(:empty)]:grid-cols-[minmax(0,1fr)_auto] [&>h1]:col-start-1 [&>p]:col-start-1"
     >
       <h1 [appTextSwap]="titleSwap()" [class]="titleClass()">
         <ng-content select="[openTitle]" />
       </h1>
-      <p appTextSwap [class]="subClass()">
-        <ng-content select="[openSub]" />
-      </p>
+      <!-- 模板裡別在 p 內留空白：有任何文字節點就不是 :empty，empty:hidden 與 group-has-[>p:empty] 會失效 -->
+      <!-- prettier-ignore -->
+      <p appTextSwap [class]="subClass()"><ng-content select="[openSub]" /></p>
       <span [class]="actionClass()"><ng-content select="[openAction]" /></span>
     </div>
     <ng-content />

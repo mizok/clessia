@@ -64,7 +64,7 @@ export class PageOpenComponent {
 
   protected readonly actionClass = computed(
     () =>
-      'col-start-2 row-start-2 ml-3 self-center empty:hidden group-has-[>p:empty]/open:row-start-1 group-has-[>p:empty]/open:mt-0 ' +
+      'col-start-2 row-start-2 ml-3 self-center empty:hidden group-has-[>p:empty]/open:row-start-1 group-has-[>p:empty]/open:-my-2 ' +
       (this.subLarge() ? 'mt-4' : 'mt-3'),
   );
 
