@@ -8,8 +8,13 @@ import { loadTeacherRosterViaSql } from '../lib/teacher-roster-sql';
 import { loadStudentTodayBase } from '../lib/student-today-sql';
 import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
-import { DbUuidSchema, QueryBooleanSchema } from '../lib/validation';
-import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
+import {
+  CampusCountsSchema,
+  DbUuidSchema,
+  QueryBooleanSchema,
+  UuidListQuerySchema,
+} from '../lib/validation';
+import { campusSelection, getCampusScope } from '../lib/campus-scope';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { getAuth } from '../lib/get-auth';
 import { isParentWithinScope } from '../lib/parent-campus-scope';
@@ -139,6 +144,11 @@ const StudentListResponseSchema = z
         })
         .nullable()
         .optional(),
+      /**
+       * 分校 chip 的人數（12-05）：在籍學生、不吃任何篩選；學生的分校＝報名所在分校（不分狀態），
+       * 未指派＝一筆報名都沒有。老師（任課範圍）是 null —— chip 是管理端頁的東西
+       */
+      campusCounts: CampusCountsSchema.nullable(),
     }),
     meta: z.object({
       total: z.number(),
@@ -288,7 +298,11 @@ app.openapi(
         search: z.string().optional(),
         searchScope: z.enum(['default', 'student_name']).default('default').optional(),
         grade: GradeLevelSchema.optional(),
-        campusId: DbUuidSchema.optional(),
+        // 分校 chip（12-05，多選）：學生的分校＝報名所在分校（不分狀態）。只能縮小範圍，撐不大
+        // （`campusSelection` 取交集；越權指名由 campusRequestGuard 403）
+        campusIds: UuidListQuerySchema.optional(),
+        // 「未指派」chip：一筆報名都沒有的學生（只對不受分校限制的人生效）
+        includeUnassigned: QueryBooleanSchema.optional(),
         page: z.coerce.number().min(1).default(1).optional(),
         pageSize: z.coerce.number().min(1).max(100).default(20).optional(),
         isActive: QueryBooleanSchema.optional(),
@@ -327,7 +341,8 @@ app.openapi(
       search,
       searchScope = 'default',
       grade,
-      campusId,
+      campusIds: requestedCampusIds,
+      includeUnassigned,
       page = 1,
       pageSize = 20,
       isActive,
@@ -420,7 +435,12 @@ app.openapi(
     // 沒指定分校時也要縮到自己管的那幾間 —— `campusFilterIds` 回 null 才是「不限」
     // 這支查詢**不濾 enrollment status**（enrollment-rules 第 8 節）：分校主任要看得到
     // 自家剛退班的學生。改這裡等於改授權可見性，不是改篩選
-    const campusIds = campusFilterIds(getCampusScope(c), campusId);
+    const campusScope = getCampusScope(c);
+    const { campusIds, unassigned } = campusSelection(
+      campusScope,
+      requestedCampusIds ?? [],
+      includeUnassigned ?? false,
+    );
     if (taughtStudentIds !== null) {
       // 空陣列代表這位老師沒有任何任課班 —— 結果必須是空的，不是「不篩」
       if (taughtStudentIds.length === 0) {
@@ -432,6 +452,7 @@ app.openapi(
               activeCount: 0,
               byGrade: GRADE_CHAPTERS.map((level) => ({ grade: level, count: 0 })),
               today: null,
+              campusCounts: null,
             },
             meta: { total: 0, page, pageSize, totalPages: 0 },
           },
@@ -447,7 +468,7 @@ app.openapi(
     const loadToday = async (): Promise<TodayResult> => {
       const date = getCurrentTaipeiDateString();
       // 模式解析同作業台：單一分校用分校設定、多校用機構預設（同一個 ponytail 上限）
-      const singleCampus = campusId ?? (campusIds?.length === 1 ? campusIds[0] : null);
+      const singleCampus = campusIds?.length === 1 ? campusIds[0] : null;
       // 有 pool：模式＋當天課堂一支 pg（刀 2），在籍／打卡／請假也是 pg（#2303）；失敗 500 不退回 REST。
       // 沒有 pool（只有單元測試）：模式照舊走 REST，日到班模式回 500（同 #2303）
       if (!pool) {
@@ -523,6 +544,9 @@ app.openapi(
     const listParams: StudentListParams = {
       orgId,
       campusIds,
+      unassigned,
+      // chip 是管理端頁的東西：老師不算（也不該讓他看到全機構各校人數）
+      ...(scope.teacherStaffId === null ? { chipScope: campusScope ?? null } : {}),
       classIds: myClassIds,
       grade: grade ?? null,
       isActive: isActive ?? null,
@@ -544,6 +568,7 @@ app.openapi(
       total,
       activeCount,
       byGrade: countByGrade,
+      campusCounts,
     } = pool
       ? await loadStudentListViaSql(pool, listParams)
       : await loadStudentListViaBuilder(supabase, listParams);
@@ -634,6 +659,7 @@ app.openapi(
           activeCount: activeCount ?? 0,
           byGrade,
           today: todayStatuses ? countToday(todayStatuses) : null,
+          campusCounts,
         },
         meta: {
           total,

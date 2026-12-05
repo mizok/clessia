@@ -41,7 +41,7 @@ import {
 } from '@shared/components/active-filters/active-filters.component';
 import { MessageService } from 'primeng/api';
 import { AuthService } from '@core/auth.service';
-import { CampusContextService } from '@core/campus-context.service';
+import { ReferenceDataService } from '@core/reference-data.service';
 import { OrgSettingsService } from '@core/org-settings.service';
 import type { MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
@@ -88,6 +88,13 @@ import {
  */
 const FETCH_ALL_PAGE_SIZE = 100;
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
+import {
+  CampusChipsComponent,
+  NO_CAMPUS_SELECTION,
+  campusScopeText,
+  type CampusChipSelection,
+  type CampusCounts,
+} from '@shared/components/campus-chips/campus-chips.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import { FilterToggleComponent } from '@shared/components/filter-toggle/filter-toggle.component';
 import {
@@ -116,6 +123,7 @@ const taipeiTime = (iso: string): string => TAIPEI_TIME.format(new Date(iso));
   selector: 'app-students',
   standalone: true,
   imports: [
+    CampusChipsComponent,
     TextSwapDirective,
     SkeletonComponent,
     ReloadVeilComponent,
@@ -171,7 +179,7 @@ export class StudentsPage implements OnInit {
   private readonly router = inject(Router);
   private readonly auth = inject(AuthService);
   private readonly orgSettings = inject(OrgSettingsService);
-  private readonly campusCtx = inject(CampusContextService);
+  private readonly refData = inject(ReferenceDataService);
 
   private readonly checkinCards = inject(CheckinCardsService);
 
@@ -218,7 +226,27 @@ export class StudentsPage implements OnInit {
     total: 0,
     activeCount: 0,
     byGrade: [],
+    campusCounts: null,
   });
+
+  /** 分校 chip（12-05）：學生的分校＝報名所在分校；跨校的學生兩邊都在。預設全部 */
+  protected readonly campusSelection = signal<CampusChipSelection>(NO_CAMPUS_SELECTION);
+  protected readonly campusCounts = computed<CampusCounts | null>(
+    () => this.summary().campusCounts,
+  );
+  protected readonly chipCampuses = this.refData.campuses;
+  protected readonly campusPicked = computed(
+    () => this.campusSelection().campusIds.length > 0 || this.campusSelection().unassigned,
+  );
+  /** 色面下那一行：全部分校 · 各校人數／篩選：景美分校（全部 N 位）／只顯示 X 的學生 */
+  protected readonly campusLine = computed(() =>
+    campusScopeText(this.chipCampuses(), this.campusCounts(), this.campusSelection(), {
+      noun: '學生',
+      unit: '位',
+      unassignedLabel: '未報名',
+      unassignedSentence: (n) => `${n} 位還沒報名`,
+    }),
+  );
   protected readonly total = signal(0);
   /** 預設只列在籍（A6 名冊沒有「停用」；要看停用的人在篩選面板第三列，#1314 SL 裁定） */
   protected readonly statusFilter = signal<StudentStatusFilter>('active');
@@ -513,9 +541,10 @@ export class StudentsPage implements OnInit {
   }
 
   constructor() {
-    this.campusCtx.use();
-    // 初次載入由 ngOnInit 做；這裡只管之後頂欄換分校（#1314 殼層後續項 5）
-    toObservable(this.campusCtx.id)
+    // 分校 chip（12-05）：學生頁不跟頂欄分校走（不呼叫 campusCtx.use()，頂欄的分校切換在這頁隱藏）。
+    // 初次載入由 ngOnInit 做；這裡只管之後按 chip
+    this.refData.loadCampuses();
+    toObservable(this.campusSelection)
       .pipe(skip(1), takeUntilDestroyed())
       .subscribe(() => {
         this.loadStudents();
@@ -586,7 +615,8 @@ export class StudentsPage implements OnInit {
       schoolMismatch: this.schoolMismatch() || undefined,
       withoutCard: this.cardFilter() === 'without' || undefined,
       cardIssuedToday: this.cardFilter() === 'today' || undefined,
-      campusId: this.campusCtx.id() ?? undefined,
+      campusIds: this.campusSelection().campusIds,
+      includeUnassigned: this.campusSelection().unassigned,
     };
   }
 
@@ -694,6 +724,8 @@ export class StudentsPage implements OnInit {
   /** 頁面上的「清除篩選」：搜尋與所有篩選一起清（只清篩選、搜尋還在，使用者會以為沒清乾淨） */
   protected clearFilters(): void {
     this.searchQuery.set('');
+    // chip 也放回全部（chip 那條 toObservable 會再發一次 loadStudents，switchMap 收成一支）
+    this.campusSelection.set(NO_CAMPUS_SELECTION);
     this.clearPanelFilters();
   }
 
