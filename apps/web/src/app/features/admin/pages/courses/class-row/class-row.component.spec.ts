@@ -36,7 +36,7 @@ describe('ClassRowComponent', () => {
   it('沒有時間表時顯示提示', async () => {
     await setup(makeClass({ schedules: [] }));
 
-    expect(fixture.nativeElement.textContent).toContain('尚無時間表');
+    expect(fixture.nativeElement.textContent).toContain('還沒有上課時段');
   });
 
   it('有時間表時顯示傳入的摘要', async () => {
@@ -64,11 +64,12 @@ describe('ClassRowComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-part=capacity]')).toBeNull();
   });
 
-  // 歷史班級不該出現操作選單 —— 這是原本頁面上的行為，抽出來後要保住
-  it('歷史班級不顯示操作按鈕', async () => {
+  // 課程管理 D13：已結束的班也有 ⋯（選單只放班級詳情、課堂管理，由頁面決定）
+  it('E4 已結束的班也有操作按鈕', async () => {
     await setup(makeClass(), { historical: true });
 
-    expect(fixture.nativeElement.querySelector('p-button')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('已結束');
+    expect(fixture.nativeElement.querySelector('p-button')).not.toBeNull();
   });
 
   it('非歷史班級顯示操作按鈕', async () => {
@@ -224,7 +225,7 @@ describe('ClassRowComponent', () => {
     });
 
     // 課堂是有的，只是都停課了 —— 再產生一次不會讓它們復原
-    it('未來皆停課維持不可點', async () => {
+    it('E7「未來的課都停了」維持不可點', async () => {
       await setup(
         makeClass({
           isActive: true,
@@ -234,7 +235,7 @@ describe('ClassRowComponent', () => {
         }),
       );
 
-      expect(fixture.nativeElement.textContent).toContain('未來皆停課');
+      expect(fixture.nativeElement.textContent).toContain('未來的課都停了');
       expect(fixture.nativeElement.querySelector('[data-part=generate]')).toBeNull();
     });
   });
@@ -251,5 +252,45 @@ describe('ClassRowComponent', () => {
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('[data-part=not-public]')).toBeNull();
     }
+  });
+
+  // 課程管理 E3／E5／E6／E8：標籤用他們的話（ui-wording）；開班中不寫狀態字
+  describe('標籤文案', () => {
+    const text = () => (fixture.nativeElement.textContent as string).replace(/\s+/g, ' ');
+
+    it('E1 開班中：不寫「啟用」', async () => {
+      await setup(makeClass({ isActive: true, scheduleCount: 1, hasUpcomingSessions: true }));
+      expect(text()).not.toContain('啟用');
+      expect(text()).not.toContain('已停用');
+    });
+
+    it('E3 停用：「已停用」', async () => {
+      await setup(makeClass({ isActive: false }));
+      expect(text()).toContain('已停用');
+    });
+
+    it('E5 沒有時段：「沒有時段」', async () => {
+      await setup(makeClass({ isActive: true, scheduleCount: 0 }));
+      expect(text()).toContain('沒有時段');
+    });
+
+    it('E6 沒有未來的課堂：「沒有未來的課堂 · 產生課堂」', async () => {
+      await setup(
+        makeClass({
+          isActive: true,
+          scheduleCount: 1,
+          hasUpcomingSessions: false,
+          upcomingCancelledCount: 0,
+        }),
+      );
+      expect(fixture.nativeElement.querySelector('[data-part=generate]').textContent).toContain(
+        '沒有未來的課堂 · 產生課堂',
+      );
+    });
+
+    it('E8 未來的課堂沒排老師：「{n} 堂沒排老師」', async () => {
+      await setup(makeClass({ isActive: true, scheduleCount: 1, upcomingUnassignedCount: 3 }));
+      expect(text()).toContain('3 堂沒排老師');
+    });
   });
 });

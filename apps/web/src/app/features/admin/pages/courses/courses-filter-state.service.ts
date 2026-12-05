@@ -6,7 +6,7 @@ export class CoursesFilterStateService {
   searchQuery = '';
   selectedSubjectId: string | null = null;
   selectedTeacherIds: string[] = [];
-  statusFilter: boolean | 'intervention' | null = null;
+  statusFilter: boolean | null = null;
   showHistorical = false;
   historicalDateFrom: Date | null = null;
   historicalDateTo: Date | null = null;

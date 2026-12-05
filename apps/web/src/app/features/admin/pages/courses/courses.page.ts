@@ -40,7 +40,7 @@ import { TooltipModule } from 'primeng/tooltip';
 
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 
-import { CourseFormDialogComponent } from './course-form-dialog.component';
+import { CourseFormDialogComponent, saveErrorText } from './course-form-dialog.component';
 import { ClassFormDialogComponent } from './class-form-dialog/class-form-dialog.component';
 import { ClassRowComponent } from './class-row/class-row.component';
 import { GenerateSessionsDialogComponent } from './generate-sessions-dialog/generate-sessions-dialog.component';
@@ -61,7 +61,15 @@ import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { ConfirmDialogComponent } from '@shared/components/confirm-dialog/confirm-dialog.component';
-import { classNeedsIntervention } from './class-intervention.util';
+import {
+  classCountSuffix,
+  formCampus,
+  interventionReason,
+  interventionSentence,
+  isEnded,
+  isOpen,
+} from './courses.util';
+import { SystemClockService } from '@core/system-clock.service';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import type { ConfirmDialogData } from '@shared/components/confirm-dialog/confirm-dialog.component';
@@ -166,6 +174,35 @@ export class CoursesPage implements OnInit {
    * 而畫面只看狀態，於是失敗被渲染成「尚未有資料」（#788）。
    */
   protected readonly loadFailed = signal(false);
+  private readonly clock = inject(SystemClockService);
+  /** 台北今天（`YYYY-MM-DD`）：已結束、開班中都拿它比（規格 ③，不用瀏覽器時區） */
+  protected readonly today = computed(() => this.clock.todayTaipei());
+  /** 班級讀到了沒、讀不到了沒（G2）：讀不到不能畫成「還沒有班」 */
+  protected readonly classesLoaded = signal(false);
+  protected readonly classesFailed = signal(false);
+  /** 已結束的班讀不到（G3） */
+  protected readonly historicalFailed = signal(false);
+  /** A1 的 N：這間分校的課程數，不受篩選影響（有條件時另打一支拿） */
+  protected readonly campusTotal = signal<number | null>(null);
+  /** 這間分校的課程讀到過了沒（色面在讀到之前寫頁名，H1） */
+  protected readonly coursesLoaded = signal(false);
+  /** C2「只看這幾個班」：搜尋與篩選暫不套用，回來時原條件還在 */
+  protected readonly attnOnly = signal(false);
+  /** 分校清單：讀不到（G4）與讀到空的（V5）分開 */
+  protected readonly campusesFailed = this.refData.campusesFailed;
+  protected readonly campusesEmpty = computed(
+    () =>
+      this.refData.campusesLoaded() &&
+      !this.refData.campusesFailed() &&
+      this.campuses().length === 0,
+  );
+  /** 新增課程能不能出現（B6）：分校清單讀到、頂欄有分校 */
+  protected readonly canCreateCourse = computed(
+    () =>
+      this.refData.campusesLoaded() &&
+      !this.refData.campusesFailed() &&
+      formCampus(this.selectedCampusId(), this.campuses()).kind === 'locked',
+  );
   protected readonly showHistorical = signal(false);
   protected readonly historicalDateFrom = signal<Date | null>(null);
   protected readonly historicalDateTo = signal<Date | null>(null);
@@ -187,11 +224,11 @@ export class CoursesPage implements OnInit {
   );
   protected readonly pageMenuItems = computed<MenuItem[]>(() =>
     this.selectionMode()
-      ? [{ label: '結束批次選取', icon: 'pi pi-times', command: () => this.exitSelectionMode() }]
+      ? [{ label: '結束批次處理', icon: 'pi pi-times', command: () => this.exitSelectionMode() }]
       : this.hasVisibleClasses()
         ? [
             {
-              label: '批次選取',
+              label: '批次處理',
               icon: 'pi pi-check-square',
               command: () => this.selectionMode.set(true),
             },
@@ -253,7 +290,8 @@ export class CoursesPage implements OnInit {
   protected readonly selectedCampusId = this.campusCtx.id;
   protected readonly selectedSubjectId = signal<string | null>(null);
   protected readonly selectedTeacherIds = signal<string[]>([]);
-  protected readonly statusFilter = signal<boolean | 'intervention' | null>(null);
+  /** 狀態指**課程**（B3）；null＝全部，不送 isActive */
+  protected readonly statusFilter = signal<boolean | null>(null);
   // ---- Filter Panel ----
   protected readonly filterPanelRef = viewChild(FilterPanelComponent);
   /** 篩選面板開著與否（鈕的 aria-expanded）；外點擊關掉由 app-filter-panel 的 openChange 回寫 */
@@ -337,12 +375,9 @@ export class CoursesPage implements OnInit {
     () => new Set(this.filteredStaffOptions().map((option) => option.value)),
   );
 
+  /** 已結束（台北今天，字串比較；規格 ③） */
   protected isHistorical(cls: Class): boolean {
-    if (!cls.endDate) return false;
-    const end = new Date(cls.endDate + 'T00:00:00');
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return end < today;
+    return isEnded(cls, this.today());
   }
 
   protected readonly allClasses = computed(() => [
@@ -351,42 +386,28 @@ export class CoursesPage implements OnInit {
   ]);
 
   // ---- Computed course groups ----
+  /**
+   * 課程與班配對成列。課程的條件（分校、搜尋、科目、狀態）都在後端；這裡只做三件事：
+   * 搜尋只中班名時只列中的班、老師篩選（只在這一頁濾，B3 上限）、C2 只留需介入的班。
+   * 狀態指課程（B3），**不再拿它濾班**；「全部」也不再藏停用的課（D6）。
+   */
   protected readonly courseGroups = computed((): CourseGroup[] => {
-    const allCourses = this.courses();
-    const allClasses = this.allClasses();
-    const search = this.searchQuery().toLowerCase();
     const campusId = this.selectedCampusId();
-    const subjectId = this.selectedSubjectId();
-    const teacherIds = this.selectedTeacherIds();
-    const isActive = this.statusFilter();
+    const allClasses = this.allClasses();
+    const attn = this.attnOnly();
+    const search = attn ? '' : this.searchQuery().toLowerCase();
+    const teacherIds = attn ? [] : this.selectedTeacherIds();
     const interventionIds = new Set(this.interventionClasses().map((cl) => cl.id));
 
-    // statusFilter 語意：
-    //   false（已停用）      → 只顯示停用課程，班級不額外過濾
-    //   true（啟用中）       → 只顯示啟用課程，且只顯示啟用班級
-    //   null（全部）         → 只顯示啟用課程，班級不過濾
-    //   'intervention'（需介入）→ 同啟用中，再 client-side 過濾需介入的群組
-    const effectiveActive = isActive === 'intervention' ? true : isActive;
-    const classActiveFilter = effectiveActive === true ? true : null;
-
-    return allCourses
-      .filter((c) => {
-        if (effectiveActive === false && c.isActive) return false;
-        if (effectiveActive !== false && !c.isActive) return false;
-        // 需介入：分校看班的（下面 interventionIds），不看課程的 —— 跟計數同一個來源（#2234）
-        if (campusId && isActive !== 'intervention' && c.campusId !== campusId) return false;
-        if (subjectId && c.subjectId !== subjectId) return false;
-        return true;
-      })
+    return this.courses()
+      .filter((c) => !campusId || c.campusId === campusId)
       .map((course) => {
-        const courseMatchesSearch = search && course.name.toLowerCase().includes(search);
+        const courseMatchesSearch = !!search && course.name.toLowerCase().includes(search);
         return {
           course,
           classes: allClasses.filter((cl) => {
             if (cl.courseId !== course.id) return false;
-            if (classActiveFilter !== null && cl.isActive !== classActiveFilter) return false;
-            // 「啟用中」filter 時，歷史班級即使 isActive=true 也不顯示
-            if (classActiveFilter === true && this.isHistorical(cl)) return false;
+            if (attn) return interventionIds.has(cl.id);
             if (
               teacherIds.length > 0 &&
               !teacherIds.some((id) => cl.scheduleTeacherIds?.includes(id))
@@ -394,18 +415,17 @@ export class CoursesPage implements OnInit {
               return false;
             if (search && !courseMatchesSearch && !cl.name.toLowerCase().includes(search))
               return false;
-            // 需介入（A6 以班為單位）：課程仍顯示，底下只列需介入的班
-            if (isActive === 'intervention' && !interventionIds.has(cl.id)) return false;
             return true;
           }),
         };
       })
       .filter((g) => {
+        if (attn) return g.classes.length > 0;
         if (g.classes.length > 0) return true;
-        if (!search && teacherIds.length === 0) return true;
-        return !!(search && g.course.name.toLowerCase().includes(search));
-      })
-      .filter((g) => isActive !== 'intervention' || g.classes.length > 0);
+        if (teacherIds.length > 0) return false;
+        // 搜尋：後端已比對課程名或班名；班沒列出來（例如只中已結束的班）也照列課程
+        return true;
+      });
   });
 
   /**
@@ -413,7 +433,7 @@ export class CoursesPage implements OnInit {
    * 老師篩選是前端在這一頁內再濾的，API 的數字就對不上 → 不顯示。
    */
   protected readonly chapters = computed((): CourseChapter[] => {
-    const full = this.statusFilter() === 'intervention';
+    const full = this.attnOnly();
     const trustApi = !full && this.selectedTeacherIds().length === 0;
     const counts = this.subjectCounts();
     const out: CourseChapter[] = [];
@@ -434,6 +454,7 @@ export class CoursesPage implements OnInit {
     return out;
   });
 
+  /** 有搜尋或篩選條件（不含 C2；C2 另外看 `attnOnly`） */
   protected readonly hasActiveFilters = computed(
     () =>
       !!this.searchQuery() ||
@@ -445,34 +466,45 @@ export class CoursesPage implements OnInit {
       !!this.historicalDateTo(),
   );
 
-  // 需介入的**班**數（A6 以班為單位，#1314；依分校範圍，不受其他篩選影響）。
-  // **數全部的班（`allClasses` 是不分頁拿全部的那份），不是只數目前這一頁載入的課程底下的班** ——
-  // 課程列表是分頁的，只數這一頁會讓「需介入 1 個班」按下去變成 2 個班（實機抓到的）。
-  // 已知停用的課程（在這一頁裡看得到的）底下的班不算；不在這一頁的課程沒有活動狀態可查，照班本身算。
-  // 計數與「只看這幾個班」的清單**共用這一份**（#2234）：分校看班的，不看課程的；歷史班不算
-  // （清單在需介入時本來就不列歷史班）。兩邊各寫一份條件時，seed 裡「班與課程不同分校」的班數得到、列不出來
+  /**
+   * 需介入的班（C）：這間分校、開班中、有任一原因（`interventionReason`）。數全部的班（`classes()` 不分頁），
+   * 不是這一頁的課程底下的班。課程停用不影響（規格 ③：停用課程底下開著的班照算）。
+   * 計數、C1 句子、C2 清單、課程列 ⚠ 共用這一份。
+   */
   protected readonly interventionClasses = computed(() => {
     const campusId = this.selectedCampusId();
-    const inactiveCourseIds = new Set(
-      this.courses()
-        .filter((c) => !c.isActive)
-        .map((c) => c.id),
-    );
-    return this.allClasses().filter(
-      (cl) =>
-        (!campusId || cl.campusId === campusId) &&
-        !inactiveCourseIds.has(cl.courseId) &&
-        !this.isHistorical(cl) &&
-        classNeedsIntervention(cl),
+    const today = this.today();
+    return this.classes().filter(
+      (cl) => (!campusId || cl.campusId === campusId) && interventionReason(cl, today) !== null,
     );
   });
   protected readonly interventionCount = computed(() => this.interventionClasses().length);
+  /** C1 冒號後的句子（依原因） */
+  protected readonly interventionText = computed(() =>
+    interventionSentence(this.interventionClasses(), this.today()),
+  );
 
-  /** 色面：這間分校（或全部）正在開的班數（`classes()` 是不分頁拿全部的那份） */
+  /** 色面 M：這間分校開班中的班數（A1） */
   protected readonly openClassCount = computed(() => {
     const campus = this.selectedCampusId();
-    return this.classes().filter((c) => c.isActive && (!campus || c.campusId === campus)).length;
+    const today = this.today();
+    return this.classes().filter((c) => isOpen(c, today) && (!campus || c.campusId === campus))
+      .length;
   });
+  /**
+   * 色面標題（A1–A5）。`kind` 給模板選版型：label＝頁名、empty＝「{校}還沒有課程。」、
+   * courses＝只有課程數（班級讀不到）、full＝課程數＋開班中班數。
+   */
+  protected readonly headline = computed(() => {
+    const n = this.campusTotal();
+    if (!this.coursesLoaded() || this.loadFailed() || this.campusesEmpty() || n === null)
+      return { kind: 'label' as const };
+    if (n === 0) return { kind: 'empty' as const, campus: this.selectedCampusName() ?? '' };
+    if (this.classesFailed()) return { kind: 'courses' as const, n };
+    if (!this.classesLoaded()) return { kind: 'courses' as const, n };
+    return { kind: 'full' as const, n, m: this.openClassCount() };
+  });
+
   protected readonly selectedCampusName = computed(() => {
     const id = this.selectedCampusId();
     if (!id) return null;
@@ -506,10 +538,9 @@ export class CoursesPage implements OnInit {
   ];
 
   protected readonly statusOptions = [
-    { label: '全部狀態', value: null },
-    { label: '啟用中', value: true },
-    { label: '已停用', value: false },
-    { label: '需介入', value: 'intervention' },
+    { label: '全部', value: null },
+    { label: '啟用', value: true },
+    { label: '停用', value: false },
   ];
 
   // ================================================================
@@ -576,6 +607,8 @@ export class CoursesPage implements OnInit {
    * `rows`：新增／編輯／刪除／停用造成的重抓，那一列淡入、淡出或就地更新，**展開與勾選保留**。
    */
   protected loadAll(options: { quiet?: boolean; rows?: boolean } = {}): void {
+    // 頂欄還沒有分校（第一次來、清單還沒到；或清單讀不到）就不發請求（規格 V4／G4）
+    if (!this.selectedCampusId()) return;
     this.loadClasses(options);
     this.loadCourses(options);
   }
@@ -586,20 +619,39 @@ export class CoursesPage implements OnInit {
     this.refData.loadTeachers();
   }
 
-  private loadClasses({ rows = false }: { rows?: boolean } = {}): void {
-    this.classesService.list({ pageSize: 0 }).subscribe({
-      next: (res) => this.viewTransition(() => this.classes.set(res.data), { rows }),
-      error: (err) => console.error('Failed to load classes', err),
+  /** 這間分校的班（不分頁、不含已結束）。讀不到要說讀不到（G2），不能留著空陣列被畫成「還沒有班」 */
+  protected loadClasses({ rows = false }: { rows?: boolean } = {}): void {
+    const campusId = this.selectedCampusId();
+    if (!campusId) return;
+    this.classesFailed.set(false);
+    this.classesService.list({ pageSize: 0, campusId }).subscribe({
+      next: (res) =>
+        this.viewTransition(
+          () => {
+            this.classes.set(res.data);
+            this.classesLoaded.set(true);
+          },
+          { rows },
+        ),
+      error: () => {
+        this.classes.set([]);
+        this.classesLoaded.set(false);
+        this.classesFailed.set(true);
+      },
     });
   }
 
-  private loadHistoricalClasses(): void {
+  protected loadHistoricalClasses(): void {
+    const campusId = this.selectedCampusId();
+    if (!campusId) return;
     this.loadingHistorical.set(true);
+    this.historicalFailed.set(false);
     const from = this.historicalDateFrom();
     const to = this.historicalDateTo();
     this.classesService
       .list({
         pageSize: 0,
+        campusId,
         includeHistorical: true,
         historicalFrom: from ? format(from, 'yyyy-MM-dd') : undefined,
         historicalTo: to ? format(to, 'yyyy-MM-dd') : undefined,
@@ -612,6 +664,7 @@ export class CoursesPage implements OnInit {
         },
         error: () => {
           this.loadingHistorical.set(false);
+          this.historicalFailed.set(true);
         },
       });
   }
@@ -622,6 +675,7 @@ export class CoursesPage implements OnInit {
     quiet = false,
     rows = false,
   }: { quiet?: boolean; rows?: boolean } = {}): void {
+    if (!this.selectedCampusId()) return;
     this.reloadRows = rows;
     if (!quiet) this.loading.set(true);
     this.loadFailed.set(false);
@@ -633,21 +687,19 @@ export class CoursesPage implements OnInit {
       .pipe(
         switchMap(() =>
           this.coursesService
-            .list({
-              search: this.searchQuery() || undefined,
-              // 需介入：班的分校決定（interventionClasses），課程不先用分校篩掉（#2234）
-              campusId:
-                this.statusFilter() === 'intervention'
-                  ? undefined
-                  : this.selectedCampusId() || undefined,
-              subjectId: this.selectedSubjectId() || undefined,
-              isActive:
-                this.statusFilter() === 'intervention' || this.statusFilter() === null
-                  ? true
-                  : (this.statusFilter() as boolean),
-              page: this.statusFilter() === 'intervention' ? 1 : this.currentPage(),
-              pageSize: this.statusFilter() === 'intervention' ? 0 : this.PAGE_SIZE,
-            })
+            .list(
+              // C2：只帶分校、不分頁（搜尋與篩選暫不套用）；其餘帶全部條件。狀態「全部」不送 isActive（D6）
+              this.attnOnly()
+                ? { campusId: this.selectedCampusId() ?? undefined, pageSize: 0 }
+                : {
+                    search: this.searchQuery() || undefined,
+                    campusId: this.selectedCampusId() ?? undefined,
+                    subjectId: this.selectedSubjectId() || undefined,
+                    isActive: this.statusFilter() ?? undefined,
+                    page: this.currentPage(),
+                    pageSize: this.PAGE_SIZE,
+                  },
+            )
             // **`catchError` 必須在內層，不能掛在外層 `pipe` 上。**
             // 所有取數收進單一管線之後，內層的 error 會終止外層 ——
             // **一次網路錯誤就讓這一頁再也載入不了任何東西**，而畫面上只有一則
@@ -673,7 +725,14 @@ export class CoursesPage implements OnInit {
         this.viewTransition(
           () => {
             this.courses.set(res.data);
+            this.coursesLoaded.set(true);
             this.total.set(res.meta?.total ?? res.data.length);
+            // A1 的 N：沒有條件時就是這支的總數；有條件（或 C2）另打一支只帶分校的（④）
+            if (!this.hasActiveFilters() && !this.attnOnly()) {
+              this.campusTotal.set(this.total());
+            } else {
+              this.loadCampusTotal();
+            }
             this.subjectCounts.set(
               Object.fromEntries((res.summary?.bySubject ?? []).map((b) => [b.subjectId, b.count])),
             );
@@ -690,6 +749,16 @@ export class CoursesPage implements OnInit {
           { rows },
         );
       });
+  }
+
+  /** A1 的 N（有條件時）：只帶分校、一筆，拿 `meta.total`。讀不到就不寫數（結果行改不寫「共 N」） */
+  private loadCampusTotal(): void {
+    const campusId = this.selectedCampusId();
+    if (!campusId) return;
+    this.coursesService.list({ campusId, pageSize: 1 }).subscribe({
+      next: (res) => this.campusTotal.set(res.meta?.total ?? null),
+      error: () => this.campusTotal.set(null),
+    });
   }
 
   protected onSearchChange(value: string): void {
@@ -770,12 +839,12 @@ export class CoursesPage implements OnInit {
     menu: PopupMenuComponent,
   ): void {
     this.courseActionMenuItems.set([
-      ...(this.isMobile()
+      // 停用的課不能開班（D10）：不出現，不是 disabled
+      ...(this.isMobile() && course.isActive
         ? [
             {
-              label: course.isActive ? '新增班' : '新增班（課程已停用）',
+              label: '新增班',
               icon: 'pi pi-plus',
-              disabled: !course.isActive,
               command: () => this.openCreateClassDialog(course.id),
             },
           ]
@@ -785,17 +854,22 @@ export class CoursesPage implements OnInit {
         icon: 'pi pi-pencil',
         command: () => this.openEditCourseDialog(course),
       },
+      {
+        label: course.isActive ? '停用課程' : '啟用課程',
+        icon: course.isActive ? 'pi pi-ban' : 'pi pi-check-circle',
+        command: () => this.toggleCourseActive(course),
+      },
       // 手機的工具列放不下「⋯」，批次選取的入口收在這裡（桌機在工具列）
       ...(this.isMobile() && (this.selectionMode() || this.hasVisibleClasses())
         ? [
             this.selectionMode()
               ? {
-                  label: '結束批次選取',
+                  label: '結束批次處理',
                   icon: 'pi pi-times',
                   command: () => this.exitSelectionMode(),
                 }
               : {
-                  label: '批次選取班級',
+                  label: '批次處理',
                   icon: 'pi pi-check-square',
                   command: () => this.selectionMode.set(true),
                 },
@@ -803,7 +877,8 @@ export class CoursesPage implements OnInit {
         : []),
       { separator: true },
       {
-        label: hasClasses ? '此課程底下還有班級，無法刪除' : '刪除課程',
+        // D16：不可按時寫原因、帶數字（含已結束）。共用選單沒有小字列，原因寫在項目上（同現況）
+        label: hasClasses ? `有 ${this.classTotal(course)} 個班（含已結束），無法刪除` : '刪除課程',
         icon: 'pi pi-trash',
         disabled: hasClasses,
         danger: true,
@@ -814,41 +889,50 @@ export class CoursesPage implements OnInit {
   }
 
   protected openActionMenu(event: Event, cls: Class, menu: PopupMenuComponent): void {
-    const course = this.courses().find((item) => item.id === cls.courseId);
-    const canGenerateSessions =
-      Boolean(cls.scheduleCount) && cls.isActive && (course?.isActive ?? true);
-
     this.selectedClassForMenu.set(cls);
+    const detail: MenuItem = {
+      label: '班級詳情',
+      icon: 'pi pi-arrow-right',
+      command: () => this.navigateToClass(cls.courseId, cls.id),
+    };
+    const sessions: MenuItem = {
+      label: '課堂管理',
+      icon: 'pi pi-list',
+      command: () => this.navigateToSessionsList(cls),
+    };
+    // 已結束的班（D13）：只回頭看名冊與課堂
+    if (this.isHistorical(cls)) {
+      this.classActionMenuItems.set([detail, sessions]);
+      menu.toggle(event);
+      return;
+    }
+    // 產生課堂不能按的原因（E 選單）；課程停用讀班級列表的 courseIsActive，不拿這一頁的課程猜
+    const cannotGenerate = !cls.isActive
+      ? '班級沒有開班，不能產生'
+      : !cls.scheduleCount
+        ? '還沒有上課時段，不能產生'
+        : cls.courseIsActive === false
+          ? '課程已停用，不能產生'
+          : null;
+
     this.classActionMenuItems.set([
-      {
-        label: '班級詳情',
-        icon: 'pi pi-arrow-right',
-        command: () => this.navigateToClass(cls.courseId, cls.id),
-      },
-      {
-        separator: true,
-      },
+      detail,
+      { separator: true },
       {
         label: '編輯班級',
         icon: 'pi pi-pencil',
         command: () => this.openEditClassDialog(cls),
       },
       {
-        label: '產生課堂',
+        label: cannotGenerate ?? '產生課堂',
         icon: 'pi pi-calendar-plus',
-        disabled: !canGenerateSessions,
+        disabled: cannotGenerate !== null,
         command: () => this.openGenerateDialog(cls),
       },
+      sessions,
+      { separator: true },
       {
-        label: '課堂管理',
-        icon: 'pi pi-list',
-        command: () => this.navigateToSessionsList(cls),
-      },
-      {
-        separator: true,
-      },
-      {
-        label: cls.isActive ? '停用班級' : '啟用班級',
+        label: cls.isActive ? '停用班級' : '恢復開班',
         icon: cls.isActive ? 'pi pi-ban' : 'pi pi-check-circle',
         command: () => this.confirmToggleActive(cls),
       },
@@ -863,11 +947,30 @@ export class CoursesPage implements OnInit {
     menu.toggle(event);
   }
 
+  /** G4 的重試：重打分校清單（頂欄同一份） */
+  protected retryCampuses(): void {
+    this.refData.invalidate('campuses');
+    this.refData.loadCampuses();
+  }
+
+  /** C2：只看需介入的班 */
   protected onFilterIntervention(): void {
-    this.statusFilter.set('intervention');
-    this.currentPage.set(1);
+    this.attnOnly.set(true);
     this.loadCourses();
   }
+
+  /** 離開 C2：原條件與頁碼都還在，照原樣重查 */
+  protected exitIntervention(): void {
+    this.attnOnly.set(false);
+    this.loadCourses();
+  }
+
+  /** C2 中最後一個處理完（0 個）：自動回全部課程，不發 toast（C5） */
+  private readonly leaveEmptyIntervention = effect(() => {
+    if (this.attnOnly() && this.classesLoaded() && this.interventionCount() === 0) {
+      this.exitIntervention();
+    }
+  });
 
   /** 頂欄換了分校：老師篩選裡不在新分校的拿掉，回第一頁重查 */
   private onCampusChanged(): void {
@@ -875,7 +978,12 @@ export class CoursesPage implements OnInit {
       teacherIds.filter((teacherId) => this.validTeacherIdsForSelectedCampus().has(teacherId)),
     );
     this.currentPage.set(1);
-    this.loadCourses();
+    this.attnOnly.set(false);
+    this.expandedCourseIds.set(new Set());
+    this.campusTotal.set(null);
+    this.classesLoaded.set(false);
+    this.loadAll();
+    if (this.showHistorical()) this.loadHistoricalClasses();
   }
 
   /** 工具列與空狀態的「清除篩選」：搜尋與條件一起清 */
@@ -1104,6 +1212,9 @@ export class CoursesPage implements OnInit {
   }
 
   protected openCreateCourseDialog(): void {
+    // F1a：分校＝頂欄那一間（開窗當下）；沒有分校就不開（B6 本來就不出鈕）
+    const campus = formCampus(this.selectedCampusId(), this.campuses());
+    if (campus.kind !== 'locked') return;
     const ref = this.dialogService.open(CourseFormDialogComponent, {
       width: 'var(--dlg-w-md)',
       modal: true,
@@ -1113,14 +1224,44 @@ export class CoursesPage implements OnInit {
       appendTo: this.overlayContainer || 'body',
       data: {
         campuses: this.campuses(),
+        lockedCampus: campus.campus,
         subjects: this.subjects(),
       },
     });
 
     if (ref)
-      ref.onClose.subscribe((result) => {
-        if (result) this.loadAll({ rows: true });
+      ref.onClose.subscribe((result: Course | undefined) => {
+        if (result) this.showCreatedCourse(result);
       });
+  }
+
+  /**
+   * F1c：剛建的課要看得到。有條件就清掉（搜尋也清），讀一次這間分校全部課程的順序找出它在第幾頁，
+   * 跳過去並展開。順序與列表同一支 API、同一個排序。
+   */
+  private showCreatedCourse(course: Course): void {
+    if (this.hasActiveFilters() || this.attnOnly()) {
+      this.attnOnly.set(false);
+      this.searchQuery.set('');
+      if (this.showHistorical()) this.onToggleHistorical(false);
+      this.selectedSubjectId.set(null);
+      this.selectedTeacherIds.set([]);
+      this.statusFilter.set(null);
+      this.historicalDateFrom.set(null);
+      this.historicalDateTo.set(null);
+    }
+    this.expandedCourseIds.update((set) => new Set(set).add(course.id));
+    this.restoreExpanded = [...this.expandedCourseIds()];
+    const campusId = this.selectedCampusId();
+    if (!campusId) return;
+    this.coursesService.list({ campusId, pageSize: 0 }).subscribe({
+      next: (res) => {
+        const idx = res.data.findIndex((c) => c.id === course.id);
+        this.currentPage.set(idx < 0 ? 1 : Math.floor(idx / this.PAGE_SIZE) + 1);
+        this.loadAll();
+      },
+      error: () => this.loadAll({ rows: true }),
+    });
   }
 
   protected openEditCourseDialog(course: Course): void {
@@ -1146,6 +1287,56 @@ export class CoursesPage implements OnInit {
         if (!result && !coverChanged) return;
         this.loadAll({ rows: true });
       });
+  }
+
+  /** 這門課的班數 k（含已結束）：這間分校還沒結束的班＋列表給的已結束班數 */
+  protected classTotal(course: Course): number {
+    return (
+      this.classes().filter((cl) => cl.courseId === course.id).length +
+      (course.endedClassCount ?? 0)
+    );
+  }
+
+  /** 這門課開班中的班數 j */
+  protected openCount(course: Course): number {
+    const today = this.today();
+    return this.classes().filter((cl) => cl.courseId === course.id && isOpen(cl, today)).length;
+  }
+
+  /** 選單的停用／啟用課程（D15）：停用且有開班中的班先確認（F3）；其餘直接做 */
+  protected toggleCourseActive(course: Course): void {
+    const run = () =>
+      this.coursesService.update(course.id, { isActive: !course.isActive }).subscribe({
+        next: () => {
+          this.loadAll({ rows: true });
+          this.messageService.add({
+            severity: 'success',
+            summary: course.isActive ? '已停用' : '已啟用',
+            detail: `${course.isActive ? '已停用' : '已啟用'}「${course.name}」`,
+          });
+        },
+        error: (err) =>
+          this.messageService.add({
+            severity: 'error',
+            summary: course.isActive ? '停用失敗' : '啟用失敗',
+            detail: saveErrorText(err),
+          }),
+      });
+    const open = this.openCount(course);
+    if (!course.isActive || open === 0) {
+      run();
+      return;
+    }
+    this.openConfirmDialog(
+      `停用「${course.name}」`,
+      {
+        message: `這門課還有 ${open} 個班開班中。停用課程不會停掉這些班：它們照常上課、照常算需介入，只是這門課不能再開新班。`,
+        acceptLabel: '停用課程',
+        rejectLabel: '取消',
+        acceptSeverity: 'warn',
+      },
+      run,
+    );
   }
 
   protected confirmDeleteCourse(course: Course): void {
@@ -1410,10 +1601,10 @@ export class CoursesPage implements OnInit {
         });
     } else {
       this.openConfirmDialog(
-        '確認啟用',
+        '恢復開班',
         {
-          message: `確定要啟用班級「${cls.name}」嗎？`,
-          acceptLabel: '啟用',
+          message: `確定要讓「${cls.name}」恢復開班嗎？`,
+          acceptLabel: '恢復開班',
           rejectLabel: '取消',
           acceptSeverity: 'success',
         },
@@ -1423,8 +1614,8 @@ export class CoursesPage implements OnInit {
               this.loadAll({ rows: true });
               this.messageService.add({
                 severity: 'success',
-                summary: '啟用成功',
-                detail: `「${cls.name}」已啟用`,
+                summary: '已恢復開班',
+                detail: `「${cls.name}」恢復開班`,
               });
             },
             error: (err) => {
@@ -1577,15 +1768,9 @@ export class CoursesPage implements OnInit {
     });
   }
 
-  /**
-   * 課程列「N 個班」後面的「，開班中 M」／「，都沒有在開」（A6，#1314 (c)）。
-   * M 來自列表 API 的 `activeClassCount`（啟用且未結束、套分校範圍）—— **沒給（單筆、舊後端）就不寫**，
-   * 不要用前端列出的班數去猜；沒有班（0 個班）也不寫，「都沒有在開」對一個沒有班的課程是廢話。
-   */
+  /** 課程列「N 個班」後面的「，開班中 j」／「，都沒有在開」（D1–D3）；班級讀不到時整欄空白（D10） */
   protected openClassSuffix(group: CourseGroup): string {
-    const open = group.course.activeClassCount;
-    if (open === undefined || group.classes.length === 0) return '';
-    return open > 0 ? `，開班中 ${open}` : '，都沒有在開';
+    return classCountSuffix(this.classTotal(group.course), this.openCount(group.course));
   }
 
   /**
@@ -1597,34 +1782,9 @@ export class CoursesPage implements OnInit {
     return this.showHistorical() ? 0 : (group.course.endedClassCount ?? 0);
   }
 
-  protected hasCourseNeedsIntervention(group: CourseGroup): boolean {
-    const stats = this.getCourseInterventionStats(group);
-    return (
-      stats.noScheduleClassCount > 0 ||
-      stats.noUpcomingClassCount > 0 ||
-      stats.upcomingUnassignedCount > 0 ||
-      stats.upcomingConflictCount > 0
-    );
-  }
-
-  protected getCourseInterventionTooltip(group: CourseGroup): string {
-    const stats = this.getCourseInterventionStats(group);
-    const reasons: string[] = [];
-
-    if (stats.noScheduleClassCount > 0) {
-      reasons.push(`${stats.noScheduleClassCount} 個班級無時段`);
-    }
-    if (stats.noUpcomingClassCount > 0) {
-      reasons.push(`${stats.noUpcomingClassCount} 個班級無未來排程`);
-    }
-    if (stats.upcomingUnassignedCount > 0) {
-      reasons.push(`${stats.upcomingUnassignedCount} 堂課未指派老師`);
-    }
-    if (stats.upcomingConflictCount > 0) {
-      reasons.push(`${stats.upcomingConflictCount} 組時段衝突`);
-    }
-
-    return reasons.length > 0 ? `需介入：${reasons.join('、')}` : '目前無需介入';
+  /** 這門課需介入的班數（D5 的 ⚠） */
+  protected courseInterventionCount(group: CourseGroup): number {
+    return this.interventionClasses().filter((cl) => cl.courseId === group.course.id).length;
   }
 
   protected getWeekdayLabel(weekday: number): string {
@@ -1635,7 +1795,7 @@ export class CoursesPage implements OnInit {
     if (!schedules || schedules.length === 0) return '';
     const items = schedules.map(
       (s) =>
-        `${this.getWeekdayLabel(s.weekday)} ${s.startTime.substring(0, 5)}–${s.endTime.substring(0, 5)}${s.teacherName ? ` · ${s.teacherName}` : ''}`,
+        `${this.getWeekdayLabel(s.weekday)} ${s.startTime.substring(0, 5)}–${s.endTime.substring(0, 5)}${` · ${s.teacherName ?? '還沒排老師'}`}`,
     );
 
     const maxVisible = this.isMobile() ? 1 : 2;
@@ -1649,32 +1809,5 @@ export class CoursesPage implements OnInit {
 
   protected getCampusName(campusId: string): string {
     return this.campuses().find((c) => c.id === campusId)?.name ?? '未知分校';
-  }
-
-  private getCourseInterventionStats(group: CourseGroup): {
-    noScheduleClassCount: number;
-    noUpcomingClassCount: number;
-    upcomingUnassignedCount: number;
-    upcomingConflictCount: number;
-  } {
-    const activeClasses = group.classes.filter((cls) => cls.isActive);
-    return {
-      noScheduleClassCount: activeClasses.filter((cls) => (cls.scheduleCount ?? 0) === 0).length,
-      noUpcomingClassCount: activeClasses.filter(
-        (cls) =>
-          (cls.scheduleCount ?? 0) > 0 &&
-          !cls.hasUpcomingSessions &&
-          (cls.upcomingCancelledCount ?? 0) === 0,
-      ).length,
-      upcomingUnassignedCount: activeClasses.reduce(
-        (sum, cls) => sum + (cls.upcomingUnassignedCount ?? 0),
-        0,
-      ),
-      upcomingConflictCount: activeClasses.reduce(
-        (sum, cls) =>
-          sum + (cls.upcomingClassConflictCount ?? 0) + (cls.upcomingTeacherConflictCount ?? 0),
-        0,
-      ),
-    };
   }
 }

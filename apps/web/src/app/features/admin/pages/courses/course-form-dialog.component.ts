@@ -57,8 +57,14 @@ export class CourseFormDialogComponent {
   protected readonly campuses = signal<Campus[]>(this.config.data?.campuses ?? []);
   protected readonly subjects = signal<Subject[]>(this.config.data?.subjects ?? []);
 
+  /**
+   * 新增時的分校（課程管理 F1a）：頂欄那一間，鎖住不能改。**不再預設清單第一間**——
+   * 那正是「A 分校視角下建到 B 分校」（擁有者 12-05）。沒給（全部分校，日常頁不會發生）才回到下拉。
+   */
+  protected readonly lockedCampus = signal<Campus | null>(this.config.data?.lockedCampus ?? null);
+
   protected readonly formData = signal({
-    campusId: this.course()?.campusId ?? this.campuses()[0]?.id ?? '',
+    campusId: this.course()?.campusId ?? this.lockedCampus()?.id ?? '',
     name: this.course()?.name ?? '',
     // A6：新增時科目先空著（「選擇科目」），不替使用者挑第一個
     subjectId: this.course()?.subjectId ?? '',
@@ -69,6 +75,10 @@ export class CourseFormDialogComponent {
   });
 
   protected readonly isEditing = computed(() => this.course() !== null);
+  /** 送出失敗那一句（G6）：對話框不關，寫原因 */
+  protected readonly submitError = signal<string | null>(null);
+  /** 底部那一行：送出失敗優先，其次「還沒填：…」 */
+  protected readonly footHint = computed(() => this.submitError() ?? this.missingHint());
   protected readonly shouldShowDeactivateMode = computed(
     () => this.isEditing() && !!this.course()?.isActive && !this.formData().isActive,
   );
@@ -169,11 +179,7 @@ export class CourseFormDialogComponent {
           this.ref.close(res.data);
         },
         error: (err) => {
-          this.messageService.add({
-            severity: 'error',
-            summary: '更新失敗',
-            detail: err.error?.error || '請稍後再試',
-          });
+          this.submitError.set(saveErrorText(err));
           this.loading.set(false);
         },
       });
@@ -192,16 +198,12 @@ export class CourseFormDialogComponent {
           this.messageService.add({
             severity: 'success',
             summary: '新增成功',
-            detail: `「${form.name}」已建立`,
+            detail: `已建立「${form.name.trim()}」，接著在底下開班`,
           });
           this.ref.close(res.data);
         },
         error: (err) => {
-          this.messageService.add({
-            severity: 'error',
-            summary: '新增失敗',
-            detail: err.error?.error || '請稍後再試',
-          });
+          this.submitError.set(saveErrorText(err));
           this.loading.set(false);
         },
       });
@@ -229,6 +231,7 @@ export class CourseFormDialogComponent {
   }
 
   protected updateForm(field: keyof ReturnType<typeof this.formData>, value: any): void {
+    this.submitError.set(null);
     this.formData.update((f) => ({ ...f, [field]: value }));
   }
 
@@ -271,5 +274,19 @@ export class CourseFormDialogComponent {
     }
 
     return `「${courseName}」已更新`;
+  }
+}
+
+/** 送出失敗的原因（課程管理 G6）：連線、權限、不存在分開寫；409 照後端句（「此分校已有同名課程」） */
+export function saveErrorText(err: { status?: number; error?: { error?: string } | null }): string {
+  switch (err.status) {
+    case 403:
+      return '你沒有這個分校的權限。';
+    case 404:
+      return '這個分校或科目已經不在了，重新整理後再試。';
+    case 409:
+      return err.error?.error ?? '此分校已有同名課程';
+    default:
+      return '沒有送出，可能是連線問題，請再按一次。';
   }
 }
