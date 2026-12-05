@@ -53,6 +53,27 @@ describe('index.html 開站畫面', () => {
     expect(markup).toContain('載入中…');
   });
 
+  it('Logo 三面各有進場動畫，延遲遞增', () => {
+    const delay = (c: string) =>
+      parseFloat(
+        new RegExp(`\\.app-splash__face-${c}\\s*\\{[^}]*animation-delay:\\s*([\\d.]+)s`).exec(
+          style,
+        )![1],
+      );
+    for (const c of ['l', 'r', 'b']) {
+      expect(markup).toContain(`class="app-splash__face-${c}"`);
+      expect(style).toMatch(new RegExp(`\\.app-splash__face-${c}\\s*\\{[^}]*animation-name`));
+    }
+    expect(delay('l')).toBe(0.12);
+    expect(delay('l')).toBeLessThan(delay('r'));
+    expect(delay('r')).toBeLessThan(delay('b'));
+  });
+
+  it('減少動態：Logo 三面不動、直接畫成品', () => {
+    const rm = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n {6}\}/.exec(style)![1];
+    expect(rm).toMatch(/\.app-splash__brand polygon\s*\{\s*animation:\s*none/);
+  });
+
   // 4KB → 4.5KB（使用者 11-12 裁）：開站畫面放品牌 mark，三片面約 200 bytes，原上限只剩 88
   it('gzip 後 4.5KB 內（index.html 每次載入都要下載）', () => {
     expect(gzipSync(style + markup, { level: 9 }).length).toBeLessThanOrEqual(4608);
