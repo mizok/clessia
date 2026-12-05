@@ -174,7 +174,8 @@
       "apps/web/src/app/shared/components/student-autocomplete",
       "apps/web/src/app/shared/components/subject-manager",
       "apps/web/src/app/shared/components/toast",
-      "apps/web/src/app/shared/components/todo-banner"
+      "apps/web/src/app/shared/components/todo-banner",
+      "apps/web/src/app/shared/components/update-pill"
     ],
     "exts": [".html", ".ts"]
   },

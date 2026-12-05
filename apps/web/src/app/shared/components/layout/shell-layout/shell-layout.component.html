@@ -47,6 +47,10 @@
       <div
         class="ml-auto flex items-center gap-x-2 max-wide:min-w-0 max-wide:flex-[1_1_0] max-wide:justify-end wide:gap-x-4"
       >
+        <!-- 新版本藥丸（#2808 改版）：桌機在工具組最左、跟頂欄同列；手機掛在頂欄下緣的 36px 細條（absolute，不推主內容） -->
+        <app-update-pill
+          class="max-wide:absolute max-wide:inset-x-0 max-wide:top-full max-wide:h-9 max-wide:bg-zinc-800 max-wide:shadow-sm empty:hidden"
+        />
         @if (auth.activeRole() === 'admin') {
           <app-global-search class="flex shrink-0 items-center" />
         }

@@ -6,6 +6,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideHttpClient } from '@angular/common/http';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 
+import { AppVersionService } from '@core/app-version.service';
 import { PublicShellComponent } from './public-shell.component';
 
 @Component({ template: '' })
@@ -54,6 +55,17 @@ async function setup(mobile: boolean, providers: ('line' | 'google')[] = ['line'
 
 describe('PublicShellComponent', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('新版本藥丸（#2808 改版）：在殼層裡、固定右上角、不推版面；沒新版時是空的', async () => {
+    const { fixture } = await setup(false);
+    const el = fixture.nativeElement as HTMLElement;
+    const pill = el.querySelector('app-update-pill') as HTMLElement;
+    expect(pill.textContent?.trim()).toBe('');
+    expect(pill.classList).toContain('fixed');
+    TestBed.inject(AppVersionService).markStale('main-NEW222.js');
+    fixture.detectChanges();
+    expect(pill.textContent).toContain('有新版本 · 更新');
+  });
 
   it('手機第一屏是品牌面；#form 移到表單面', async () => {
     const { go, isRight } = await setup(true);

@@ -5,6 +5,7 @@ import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } fro
 import { filter, map, startWith } from 'rxjs';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { FlowFieldComponent } from '@shared/components/flow-field/flow-field.component';
+import { UpdatePillComponent } from '@shared/components/update-pill/update-pill.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
 import { enterOverlay } from '@shared/utils/overlay-enter.util';
 import { PublicFormsService } from './pages/application-form/public-forms.service';
@@ -32,6 +33,7 @@ const FORM_FRAGMENT = 'form';
     FlowFieldComponent,
     BrandMarkComponent,
     LoginButtonsComponent,
+    UpdatePillComponent,
   ],
   templateUrl: './public-shell.component.html',
 })
