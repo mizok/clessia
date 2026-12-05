@@ -387,6 +387,9 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       fixture.detectChanges();
       const pill = el.querySelector('header app-update-pill')!;
       expect(pill.textContent).toContain('有新版本 · 更新');
+      // 手機：底部置中的 fixed 小膠囊（不推版面、不蓋頂部標題），底部留 safe-area
+      expect(pill.classList).toContain('max-wide:fixed');
+      expect(pill.className).toContain('safe-area-inset-bottom');
       pill.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
       fixture.detectChanges();
       expect(el.querySelector('header app-update-pill')!.textContent).not.toContain('有新版本');
