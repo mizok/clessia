@@ -471,6 +471,10 @@ const createCourseRoute = createRoute({
         },
       },
     },
+    404: {
+      description: '分校不存在（含別機構的分校）',
+      content: { 'application/json': { schema: ErrorSchema } },
+    },
     409: {
       description: '課程名稱重複',
       content: {
@@ -493,6 +497,11 @@ app.openapi(createCourseRoute, async (c) => {
   // **而且建完自己看不到**（讀取被範圍過濾），沒有人會發現它是誰建的。
   if (!isCampusAllowed(getCampusScope(c), body.campusId)) {
     return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+  }
+  // c1：範圍檢查對不受限的管理員（scope null）直接放行，不看分校是哪個機構的 ——
+  // 沒有這段就能帶別機構的分校 id，把課程掛到別人的分校底下（courses.campus_id 只有 FK、不比 org）
+  if (!(await findInOrg(supabase, 'campuses', orgId, body.campusId))) {
+    return c.json({ error: '分校不存在', code: 'NOT_FOUND' }, 404);
   }
 
   const { data, error } = await supabase

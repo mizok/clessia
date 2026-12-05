@@ -244,4 +244,34 @@ run('#2493 課程單筆讀寫與價目表計數看分校範圍', () => {
     expect((await call('all', 'POST', '/api/courses', body(fx.c2, '別校課'))).status).toBe(201);
     expect(await stored('別校課')).toBe(1);
   });
+
+  it('POST /courses：不受限的管理員帶別機構的分校 id → 404，哪個機構都沒有建出課程（c1）', async () => {
+    const subject = (
+      await q<{ id: string }>('select id from subjects where org_id = $1', [ctx.orgId])
+    )[0]!.id;
+    const otherOrg = await one(
+      "insert into organizations (name) values ('#2493 契約：別機構')",
+      [],
+    );
+    try {
+      const otherCampus = await one("insert into campuses (org_id, name) values ($1, 'X')", [
+        otherOrg,
+      ]);
+      const res = await call('all', 'POST', '/api/courses', {
+        campusId: otherCampus,
+        name: '掛到別家',
+        subjectId: subject,
+        gradeLevels: ['J2'],
+      });
+      expect(res.status).toBe(404);
+      expect((await q("select 1 from courses where name = '掛到別家'", [])).length).toBe(0);
+    } finally {
+      await q(
+        'delete from courses where campus_id in (select id from campuses where org_id = $1)',
+        [otherOrg],
+      );
+      await q('delete from campuses where org_id = $1', [otherOrg]);
+      await q('delete from organizations where id = $1', [otherOrg]);
+    }
+  });
 });
