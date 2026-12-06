@@ -467,8 +467,9 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
   }
 
   // ── 課表：換天、換週、回到課表 ─────────────────────────────────────────────
+  /** 跟著 `pendingDay` 走：換週時日期條的數字立刻換，不等資料（12-06 擁有者） */
   protected readonly weekDays = computed(() => {
-    const monday = startOfWeek(this.day(), { weekStartsOn: 1 });
+    const monday = startOfWeek(this.pendingDay(), { weekStartsOn: 1 });
     return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
   });
 
@@ -508,7 +509,7 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
 
   /**
    * 週列橫向滑動換週（12-05 擁有者：太太第一次用想滑日期條；‹ › 同樣換週，留給不會滑的人；點格子才是選那天）。
-   * 往左滑＝下一週、往右滑＝上一週，停在同一個星期幾（shiftWeek 加減 7 天，帶方向淡入）。只吃手指／觸控筆，滑鼠不掛。
+   * 往左滑＝下一週、往右滑＝上一週，落在那週週一（shiftWeek，帶方向淡入）。只吃手指／觸控筆，滑鼠不掛。
    * 閾值 40px，垂直位移較大就當捲動不吃；日期條跟手指位移，放手回彈；減少動態時不跟手。
    */
   protected readonly swipeDx = signal(0);
@@ -518,8 +519,11 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
 
   /** 日期條每格的小字（手機）：幾堂、停課數或沒排老師；沒課寫「—」。資料是另外查的整週，不吃目前這天 */
   private readonly stripSessions = signal<readonly Session[]>([]);
+  /** 換週那一刻到小字回來之前：小字先空（佔一行高，不跳） */
+  private readonly stripLoading = signal(false);
   private stripKey = '';
   protected stripCaption(d: Date): readonly string[] {
+    if (this.stripLoading()) return ['\u3000'];
     const date = iso(d);
     const list = this.stripSessions().filter((x) => x.sessionDate === date);
     if (list.length === 0) return ['—'];
@@ -535,15 +539,21 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
     const q = { ...params, from: iso(monday), to: iso(addDays(monday, 6)) };
     const key = JSON.stringify(q);
     if (!quiet && key === this.stripKey) return;
+    if (!quiet) this.stripLoading.set(true);
     this.stripKey = key;
     this.stripSub?.unsubscribe();
     this.stripSub = this.sessionsService.list(q).subscribe({
       next: (res) => {
-        if (this.stripKey === key) this.stripSessions.set(res.data);
+        if (this.stripKey !== key) return;
+        this.stripSessions.set(res.data);
+        this.stripLoading.set(false);
       },
       error: () => {
         // ponytail: 查不到就沒有小字，日期條本身照常
-        if (this.stripKey === key) this.stripKey = '';
+        if (this.stripKey !== key) return;
+        this.stripKey = '';
+        this.stripSessions.set([]);
+        this.stripLoading.set(false);
       },
     });
   }
@@ -580,9 +590,9 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
     this.swipeDx.set(0);
   }
 
-  /** ‹ ›（桌機手機同，12-05 擁有者）：上一週／下一週，停在同一個星期幾 */
+  /** ‹ › 與滑動（桌機手機同）：上一週／下一週，選中落在那週週一（12-06 擁有者） */
   protected shiftWeek(weeks: number): void {
-    this.moveTo(addDays(this.pendingDay(), weeks * 7));
+    this.moveTo(startOfWeek(addDays(this.pendingDay(), weeks * 7), { weekStartsOn: 1 }));
   }
 
   /** 「本週」：回到本週並選今天 */
@@ -599,6 +609,14 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
     this.pendingDay.set(next);
     this.loadSessions();
   }
+
+  /**
+   * 使用者換週／換日、資料還沒回來（12-06 擁有者）：色面變灰、內容出骨架。
+   * 背景重讀是 quiet，不設 `loading`；篩選等重查 `pendingDay` 沒變 —— 兩者都不出骨架。
+   */
+  protected readonly switchingDay = computed(
+    () => this.loading() && this.pendingDay().getTime() !== this.day().getTime(),
+  );
 
   /** 日期條上被選中的那天（篩選結果沒有「選中的天」） */
   protected isSelectedDay(d: Date): boolean {
