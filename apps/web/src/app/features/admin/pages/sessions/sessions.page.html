@@ -30,15 +30,15 @@
   <app-live-refresh-controls [live]="live" />
 </app-page-open>
 
-<div class="bg-zinc-100" #toolbar>
+<div class="@container bg-zinc-100" #toolbar>
   <!--
     A6 工具列 `.sx`（#1620 使用者裁定）：桌機第一列 ‹ 本週 ›＋週列（`.dtabs`，永遠七格）；第二列左「週總覽」鈕、右
     篩選＋批次處理＋「⋯」同一列（12-04）。12-05 擁有者：日／週切換拿掉（週總覽獨立成頁）。A6 沒有換週，‹ › 是使用者保留的例外（a6-adoption-rules R2）；
     「回到今天」與日曆跳日照 A6 拿掉 —— 點「今天」那格就是回到今天。
-    手機（12-06 擁有者）：第一列＝篩選、批次處理靠左，「本週」與「⋯」靠右；第二列「‹ 週列 ›」（箭頭夾兩側，週列可橫向滑動換週）。
+    手機（12-06 擁有者，二版）：週列「‹ 七天 ›」在上（可橫向滑動換週）、分隔線、按鈕列在下（篩選、批次處理靠左，「本週」與「⋯」靠右）。
   -->
   <div
-    class="page-wrap flex flex-wrap items-center gap-x-5 gap-y-3 py-2 max-wide:gap-x-2 max-wide:gap-y-0"
+    class="page-wrap flex flex-wrap items-center gap-x-5 gap-y-3 py-2 max-wide:gap-x-2 max-wide:gap-y-0 max-wide:pb-0"
   >
     @if (mode() !== 'results') {
       <!-- 桌機第一列：‹ 本週 ›＋週列靠左（整列，擁有者 12-05）；手機拆開（contents）：分段鈕收掉、週列自成一列 -->
@@ -75,7 +75,7 @@
         </div>
         <!-- 手機「‹ 週列 ›」（12-06 擁有者）：箭頭 36px 寬、整格高可點，夾在七天兩側；桌機只有週列 -->
         <div
-          class="flex min-w-0 items-stretch max-wide:order-3 max-wide:mt-1 max-wide:basis-full"
+          class="flex min-w-0 items-stretch max-wide:order-1 max-wide:mb-2 max-wide:basis-full"
           data-part="week-row"
         >
           <button
@@ -159,10 +159,16 @@
         [queryParams]="weekPageQuery()"
         ><i class="pi pi-calendar text-sm" aria-hidden="true"></i>週總覽</a
       >
+      <!-- 手機週列與按鈕列之間的分隔線（12-06 擁有者）：1px、貼齊左右整寬（負邊距加寬度抵掉 page-wrap 的內距） -->
+      <div
+        class="h-px bg-zinc-200 max-wide:order-2 max-wide:-ml-[clamp(16px,4cqw,48px)] max-wide:w-[calc(100%+2*clamp(16px,4cqw,48px))] max-wide:shrink-0 wide:hidden"
+        data-part="toolbar-divider"
+        aria-hidden="true"
+      ></div>
     }
     <!-- A6 `.sx__tools`：篩選、批次處理（12-04 取代快速選取）＋（使用者保留的）⋯，上面沒有框線 -->
     <!-- 手機（12-06 擁有者）：整列，篩選、批次處理靠左，「本週」「⋯」靠右，四顆 44px -->
-    <div class="ml-auto flex items-center gap-2 max-wide:order-2 max-wide:w-full">
+    <div class="ml-auto flex items-center gap-2 max-wide:order-3 max-wide:w-full max-wide:py-2.5">
       <!-- 12-04 擁有者：篩選只留這一個入口（桌機手機同），有條件時帶數字 -->
       <button
         type="button"
