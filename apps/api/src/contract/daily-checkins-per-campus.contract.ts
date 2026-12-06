@@ -220,6 +220,15 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
     expect(await present(fx.ev2)).toBe(true);
   });
 
+  // 審核席 W2：不限分校的卡重刷要讀回那張（`is('campus_id', null)`），回 alreadyCheckedIn、不新增
+  it('不限分校的卡同日重刷 → alreadyCheckedIn，卡數不變', async () => {
+    const before = (await cards()).length;
+    const again = await post(undefined);
+    expect(again.status).toBe(201);
+    expect(again.body.alreadyCheckedIn).toBe(true);
+    expect(await cards()).toHaveLength(before);
+  });
+
   it('約束：同校同日第二筆衝突；不限分校（NULL）一天也只能一筆', async () => {
     const insert = (date: string, campusId: string | null) =>
       q(

@@ -552,6 +552,13 @@ describe('GET /api/me/sessions', () => {
         '2026-10-05T09:50:00Z',
       );
       expect(await at([other])).toBeNull();
+      // 審核席 PS2：兩張都蓋得到 → 取最早，跟讀回的順序無關
+      expect(
+        await at([
+          { campus_id: 'campus-xy', checked_in_at: '2026-10-05T09:50:00Z' },
+          { campus_id: null, checked_in_at: '2026-10-05T09:00:00Z' },
+        ]),
+      ).toBe('2026-10-05T09:00:00Z');
     });
 
     it('#2693 還沒點名但有假單蓋到 → on_leave（跟出缺席頁同判準）；停課不推；已有紀錄照紀錄；別的孩子的假不算', async () => {

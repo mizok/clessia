@@ -139,6 +139,27 @@ describe('GET /api/me/attendance/checkins（#1075）', () => {
     expect(body.data).toEqual([{ date: '2026-10-21', time: '14:00' }]);
   });
 
+  // 審核席 PA：較晚那張排在後面讀到時，也不能被它蓋掉
+  it('同一天另一張卡比較晚 → 時間仍是較早那張', async () => {
+    const { body } = await get(
+      `childId=${MINE}&dateFrom=2026-10-10&dateTo=2026-10-22`,
+      undefined,
+      undefined,
+      undefined,
+      [
+        {
+          id: 'k6',
+          org_id: ORG,
+          campus_id: 'c-session',
+          student_id: MINE,
+          checkin_date: '2026-10-21',
+          checked_in_at: '2026-10-21T10:00:00+00:00',
+        },
+      ],
+    );
+    expect(body.data).toEqual([{ date: '2026-10-21', time: '16:42' }]);
+  });
+
   it('dailyCheckinCampusIds：孩子報過名（含已退班）的分校裡，生效模式是日到班的', async () => {
     const { body } = await get(`childId=${MINE}&dateFrom=2026-10-10&dateTo=2026-10-22`);
 

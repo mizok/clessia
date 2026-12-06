@@ -99,6 +99,26 @@ describe('loadDailyAttendance', () => {
     expect(res.arrived.map((a) => a.checkinId)).toEqual(expected ? [expected] : []);
   });
 
+  // 審核席 T2：兩張都蓋得到 → 一人一列，取 SQL 排在前面（最早）那張
+  it('兩張都蓋得到（不限分校＋本校）→ 一人一列，取最早那張', async () => {
+    const raw = {
+      ...RAW,
+      checkins: [
+        { id: 'ck-n', campus_id: null, checked_in_at: '2026-06-01T08:00:00+00:00' },
+        { id: 'ck-b', campus_id: 'campus-1', checked_in_at: '2026-06-01T09:00:00+00:00' },
+      ].map((card) => ({ ...card, student_id: 'stu-1' })),
+    };
+    const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);
+    expect(res.arrived).toEqual([
+      { studentId: 'stu-1', checkedInAt: '2026-06-01T08:00:00+00:00', checkinId: 'ck-n' },
+    ]);
+  });
+
+  it('SQL 依打卡時間排序、帶分校', () => {
+    expect(DAILY_ATTENDANCE_SQL).toContain("'campus_id', dc.campus_id");
+    expect(DAILY_ATTENDANCE_SQL).toContain('order by dc.checked_in_at, dc.id');
+  });
+
   it('一支 SQL：org、日期、分校、班照呼叫端給的傳（null＝不篩，空陣列照樣傳 → 零筆）', async () => {
     const pool = poolReturning(RAW);
     await loadDailyAttendance(pool, 'org-1', DATE, SESSIONS, {

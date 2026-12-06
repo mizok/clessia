@@ -501,6 +501,23 @@ describe('GET /roster/{eventId} —— 分校範圍與到班時間', () => {
     expect(r.json?.students?.[0]?.checkedInAt).toBe('2026-04-06T08:12:00Z');
   });
 
+  // 審核席 A2：兩張都蓋得到 → 取最早，不是取最後讀到的那張
+  it('兩張都蓋得到（本校＋不限分校）→ 時間是最早那張', async () => {
+    const r = await call(
+      happy({
+        enrollments: [{ student_id: STUDENT, effective_from: '2026-01-01', effective_to: null }],
+        daily_checkins: [
+          { student_id: STUDENT, checked_in_at: '2026-04-06T09:00:00Z', campus_id: A },
+          { student_id: STUDENT, checked_in_at: '2026-04-06T08:00:00Z', campus_id: null },
+          { student_id: STUDENT, checked_in_at: '2026-04-06T10:00:00Z', campus_id: A },
+        ],
+      }),
+      { method: 'GET', path: `/roster/${EVENT}`, roles: ['admin'] },
+    );
+    expect(r.json?.students).toHaveLength(1);
+    expect(r.json?.students?.[0]?.checkedInAt).toBe('2026-04-06T08:00:00Z');
+  });
+
   it('不限分校的卡（NULL）→ 算到', async () => {
     const r = await call(
       happy({
