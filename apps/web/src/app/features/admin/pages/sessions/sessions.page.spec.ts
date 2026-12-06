@@ -410,7 +410,9 @@ describe('SessionsPage', () => {
     ).toEqual(['換週', 'week-row']);
     const tools = el.querySelector('[data-testid="toolbar-filter"]')!.parentElement!;
     expect(link.previousElementSibling).toBe(firstRow);
-    expect(link.nextElementSibling).toBe(tools);
+    // 中間夾手機專用的分隔線（桌機 hidden），其後才是工具
+    expect(link.nextElementSibling!.getAttribute('data-part')).toBe('toolbar-divider');
+    expect(link.nextElementSibling!.nextElementSibling).toBe(tools);
     expect(tools.classList.contains('ml-auto')).toBe(true);
     expect(link.classList.contains('tbar-control')).toBe(true);
     expect(link.querySelector('i.pi-calendar')).not.toBeNull();
@@ -2729,12 +2731,30 @@ describe('SessionsPage', () => {
     it('工具列上方沒有框線（#1620 使用者裁定 2）；手機工具在週列之前、整列', () => {
       const tools = el().querySelector('[data-testid="toolbar-filter"]')!.parentElement!;
       expect(tools.classList.contains('border-t')).toBe(false);
-      expect(tools.classList.contains('max-wide:order-2')).toBe(true);
       expect(tools.classList.contains('max-wide:w-full')).toBe(true);
       expect(tools.classList.contains('ml-auto')).toBe(true);
-      expect(
-        el().querySelector('[data-part="week-row"]')!.classList.contains('max-wide:order-3'),
-      ).toBe(true);
+    });
+
+    // 12-06 擁有者二版：手機 週列 → 分隔線 → 按鈕列（order 1/2/3）；桌機不分隔、順序不動
+    it('手機順序：週列在按鈕列之前、中間有分隔線；桌機沒有分隔線（wide:hidden）', () => {
+      const order = (n: Element) =>
+        Array.from(n.classList).find((c) => c.startsWith('max-wide:order-'));
+      const week = el().querySelector('[data-part="week-row"]')!;
+      const divider = el().querySelector('[data-part="toolbar-divider"]')!;
+      const tools = el().querySelector('[data-testid="toolbar-filter"]')!.parentElement!;
+      expect([week, divider, tools].map(order)).toEqual([
+        'max-wide:order-1',
+        'max-wide:order-2',
+        'max-wide:order-3',
+      ]);
+      expect(divider.classList).toContain('wide:hidden');
+      // 桌機：DOM 順序仍是 週列容器 → 週總覽 → 工具
+      const dom = [week, el().querySelector('[data-testid="week-page-link"]')!, tools];
+      for (let i = 1; i < dom.length; i++) {
+        expect(
+          dom[i - 1].compareDocumentPosition(dom[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
     });
   });
 
