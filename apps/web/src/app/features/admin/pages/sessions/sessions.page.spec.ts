@@ -2837,6 +2837,29 @@ describe('SessionsPage', () => {
       expect(k().stripCaption(new Date(2026, 3, 20))).toEqual(['—']);
     });
 
+    it('週小字查失敗：小字收成「—」，不卡在空白（審核席 N7）', async () => {
+      await fixture.whenStable();
+      k().isWide.set(false);
+      sessionsServiceMock.list
+        .mockReturnValueOnce(throwError(() => new Error('strip')) as never)
+        .mockReturnValueOnce(of(makeListResponse()) as never);
+      k().shiftWeek(1);
+      expect(md(k().day())).toBe('4/20');
+      expect(k().stripCaption(new Date(2026, 3, 20))).toEqual(['—']);
+    });
+
+    it('同一天的篩選重查（非安靜）不出骨架、色面不變灰（審核席 N8）', async () => {
+      await fixture.whenStable();
+      const gate = new Subject<ReturnType<typeof makeListResponse>>();
+      sessionsServiceMock.list.mockReturnValueOnce(gate as never);
+      (component as unknown as { loadSessions: () => void }).loadSessions();
+      fixture.detectChanges();
+      expect((component as unknown as { loading: () => boolean }).loading()).toBe(true);
+      expect(skeleton()).toBeNull();
+      expect(band().classList).not.toContain('grayscale');
+      gate.next(makeListResponse());
+    });
+
     it('換日（同一週點別天）也出骨架', async () => {
       await fixture.whenStable();
       sessionsServiceMock.list.mockReturnValueOnce(new Subject() as never);
