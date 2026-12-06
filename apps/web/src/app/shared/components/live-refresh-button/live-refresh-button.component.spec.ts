@@ -77,7 +77,7 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
     expect(q('refresh')!.getAttribute('aria-label')).toBe('每 30 秒自動更新，按一下立即更新');
   });
 
-  it('按下去：立刻重讀、倒數歸零重起；重讀中文字「更新中…」、圖示轉、鈕不能再按', async () => {
+  it('按下去：立刻重讀、倒數歸零重起；重讀中文字「更新中…」、圓環轉成 spinner、鈕不能再按', async () => {
     const { fixture, host, q, text, tick } = setup();
     const el: HTMLElement = fixture.nativeElement;
     await tick(10_000);
@@ -86,7 +86,7 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
     fixture.detectChanges();
     expect(host.runs).toBe(1);
     expect(text('label')).toBe('更新中…');
-    expect(q('icon')!.classList).toContain('pi-spin');
+    expect(q('ring')!.classList).toContain('animate-[spin_0.8s_linear_infinite]');
     expect((q('refresh') as HTMLButtonElement).disabled).toBe(true);
     host.reply.next({});
     host.reply.complete();
@@ -112,13 +112,14 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
     expect(text('label')).toBe('暫停');
   });
 
-  it('減少動態：沒有進度線；重讀中圖示不轉', async () => {
+  it('減少動態：不畫圈、只留文字；重讀中文字照換', async () => {
     const { host, q, text, tick } = setup(true);
-    expect(q('bar')).toBeNull();
+    expect(q('ring')).toBeNull();
     expect(text('label')).toContain('30 秒後更新');
     host.etag = 'W/"1"';
     q('refresh')!.dispatchEvent(new Event('click'));
     await tick(10);
+    expect(text('label')).toBe('更新中…');
     expect(q('icon')!.classList).not.toContain('pi-spin');
   });
 
@@ -160,24 +161,31 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
     expect(text('result')).toBe('');
   });
 
-  it('底緣進度線隨秒數走：scaleX 隨之變大', async () => {
+  it('圖示外圈的圓環隨秒數走：dashoffset 隨之變小（走滿＝0）', async () => {
     const { q, tick } = setup();
-    const x = () =>
-      Number(/scaleX\(([\d.]+)\)/.exec((q('bar') as HTMLElement).style.transform)![1]);
-    const start = x();
+    const off = () => Number(q('ring')!.getAttribute('stroke-dashoffset'));
+    const start = off();
     await tick(15_000);
-    expect(x()).toBeCloseTo(start + 0.5, 1);
+    expect(off()).toBeCloseTo(start / 2, 0);
   });
 
-  it('更新中：進度線歸零（不留著走到一半的長度）、不做過場動畫', async () => {
+  it('圓環一圈＝圓周長：dasharray 等於 2π·r（走滿剛好一整圈，不是半圈）', () => {
+    const { q } = setup();
+    const r = Number(q('ring')!.getAttribute('r'));
+    expect(Number(q('ring')!.getAttribute('stroke-dasharray'))).toBeCloseTo(2 * Math.PI * r, 3);
+  });
+
+  it('更新中：進度歸零成短弧轉圈（不留走到一半的長度）、不做過場動畫', async () => {
     const { q, tick } = setup();
     await tick(15_000);
-    const bar = () => q('bar') as HTMLElement;
-    expect(bar().style.transform).not.toBe('scaleX(0)');
+    const ring = () => q('ring') as SVGElement;
+    expect(ring().getAttribute('stroke-dashoffset')).not.toBe('0');
     q('refresh')!.dispatchEvent(new Event('click'));
-    await tick(3000); // 請求還沒回：倒數時鐘照走，線也不能跟著長
-    expect(bar().style.transform).toBe('scaleX(0)');
-    expect(bar().style.transition).toBe('none');
+    await tick(3000); // 請求還沒回：倒數時鐘照走，圈也不能跟著長
+    expect(ring().getAttribute('stroke-dashoffset')).toBe('0');
+    expect(ring().getAttribute('stroke-dasharray')).toBe('16 200');
+    expect(ring().classList).toContain('animate-[spin_0.8s_linear_infinite]');
+    expect(ring().style.transition).toBe('none');
   });
 
   it('按壓回饋：圓縮 .96 並加深底色（用 active，觸控也有，不只 hover）', () => {
