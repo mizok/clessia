@@ -38,7 +38,10 @@ const session = (
   ...extra,
 });
 
-function seed(teacherClassId: string | null = null, extraCheckins: string[] = []) {
+/** 字串＝不限分校的卡（campus_id 沒填）；物件可指定分校 */
+type ExtraCheckin = string | { checkin_date: string; campus_id: string | null };
+
+function seed(teacherClassId: string | null = null, extraCheckins: ExtraCheckin[] = []) {
   return createMultiOrgDb({
     staff: [{ id: 'staff-t', user_id: 'u-teacher', org_id: ORG }],
     schedules: teacherClassId
@@ -102,7 +105,11 @@ function seed(teacherClassId: string | null = null, extraCheckins: string[] = []
       { org_id: ORG, student_id: SID, checkin_date: '2026-03-02' },
       // 逐堂分校那天有打卡也不算到 —— 那個模式看出勤紀錄
       { org_id: ORG, student_id: SID, checkin_date: '2026-03-06' },
-      ...extraCheckins.map((checkin_date) => ({ org_id: ORG, student_id: SID, checkin_date })),
+      ...extraCheckins.map((extra) => ({
+        org_id: ORG,
+        student_id: SID,
+        ...(typeof extra === 'string' ? { checkin_date: extra } : extra),
+      })),
     ],
     attendance_records: [
       { org_id: ORG, student_id: SID, event_id: 'ev-s05', status: 'present' },
@@ -127,7 +134,7 @@ function request(
   path: string,
   campusScope: string[] | null = null,
   teacherClassId: string | null = null,
-  extraCheckins: string[] = [],
+  extraCheckins: ExtraCheckin[] = [],
 ) {
   const app = new Hono();
   app.use('*', async (c, next) => {
@@ -201,6 +208,31 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     ]);
     const body = (await res.json()) as { days: Array<{ state: string }> };
     expect(body.days.map((d) => d.state)).toEqual(['came']);
+  });
+
+  // 一人一校一天一筆（12-06）：要有一張蓋得到這堂分校的卡才算到
+  it.each([
+    ['別校的卡 → absent', [{ checkin_date: '2026-03-10', campus_id: 'campus-x' }], 'absent'],
+    ['這一校的卡 → came', [{ checkin_date: '2026-03-10', campus_id: 'campus-d' }], 'came'],
+    ['不限分校的卡（NULL）→ came', [{ checkin_date: '2026-03-10', campus_id: null }], 'came'],
+    [
+      '別校一張＋這一校一張 → came',
+      [
+        { checkin_date: '2026-03-10', campus_id: 'campus-x' },
+        { checkin_date: '2026-03-10', campus_id: 'campus-d' },
+      ],
+      'came',
+    ],
+  ])('日到班的課：%s', async (_label, cards, expected) => {
+    vi.setSystemTime(new Date('2026-03-10T15:30:00+08:00'));
+    const res = await request(
+      `/${SID}/attendance-days?from=2026-03-10&to=2026-03-10`,
+      null,
+      null,
+      cards,
+    );
+    const body = (await res.json()) as { days: Array<{ state: string }> };
+    expect(body.days.map((d) => d.state)).toEqual([expected]);
   });
 
   it('區間不合法 → 400；超過 366 天 → 400', async () => {

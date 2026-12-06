@@ -522,6 +522,45 @@ describe('GET /api/me/sessions', () => {
       expect(body.data[1].attendance).toBeNull();
     });
 
+    // 一人一校一天一筆（12-06）：一天兩張卡 → 這堂的到班時間取蓋得到它（同校或不限分校）的那張
+    it('同一天別校一張、這堂分校一張 → checkedInAt 是這堂分校那張；只有別校的 → null', async () => {
+      const at = async (cards: Array<Record<string, unknown>>) => {
+        const seed = baseSeed({
+          sessions: [
+            session({
+              id: id(301),
+              class_id: CLASS_A,
+              session_date: '2026-10-05',
+              event_id: 'ev-1',
+            }),
+          ],
+          attendance_records: [{ student_id: CHILD, event_id: 'ev-1', status: 'present' }],
+          daily_checkins: cards.map((card) => ({
+            student_id: CHILD,
+            checkin_date: '2026-10-05',
+            ...card,
+          })),
+        });
+        const { body } = await get(appWith(seed));
+        return body.data[0].attendance.checkedInAt;
+      };
+      const other = { campus_id: 'campus-zz', checked_in_at: '2026-10-05T08:00:00Z' };
+      expect(
+        await at([other, { campus_id: 'campus-xy', checked_in_at: '2026-10-05T09:50:00Z' }]),
+      ).toBe('2026-10-05T09:50:00Z');
+      expect(await at([other, { campus_id: null, checked_in_at: '2026-10-05T09:50:00Z' }])).toBe(
+        '2026-10-05T09:50:00Z',
+      );
+      expect(await at([other])).toBeNull();
+      // 審核席 PS2：兩張都蓋得到 → 取最早，跟讀回的順序無關
+      expect(
+        await at([
+          { campus_id: 'campus-xy', checked_in_at: '2026-10-05T09:50:00Z' },
+          { campus_id: null, checked_in_at: '2026-10-05T09:00:00Z' },
+        ]),
+      ).toBe('2026-10-05T09:00:00Z');
+    });
+
     it('#2693 還沒點名但有假單蓋到 → on_leave（跟出缺席頁同判準）；停課不推；已有紀錄照紀錄；別的孩子的假不算', async () => {
       const seed = baseSeed({
         sessions: [

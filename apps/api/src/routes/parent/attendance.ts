@@ -329,10 +329,17 @@ app.openapi(
 
     return c.json(
       {
-        data: ((checkins.data ?? []) as unknown as Row[]).map((r) => ({
-          date: r['checkin_date'] as string,
-          time: taipeiTime(r['checked_in_at'] as string),
-        })),
+        // 一人一校一天一筆（12-06）：跨校那天有兩張卡，這支是「那天幾點到班」—— 一天一列、取最早那張
+        data: [
+          ...((checkins.data ?? []) as unknown as Row[])
+            .reduce((earliest, r) => {
+              const date = r['checkin_date'] as string;
+              const at = r['checked_in_at'] as string;
+              if (!earliest.has(date) || at < earliest.get(date)!) earliest.set(date, at);
+              return earliest;
+            }, new Map<string, string>())
+            .entries(),
+        ].map(([date, at]) => ({ date, time: taipeiTime(at) })),
         dailyCheckinCampusIds: modes.ids,
       },
       200,

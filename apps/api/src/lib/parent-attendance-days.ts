@@ -130,7 +130,8 @@ export function buildAttendanceDays(input: {
       leaveReason: byParent ? (leave?.reason ?? null) : null,
     };
   };
-  const checkinOn = new Map(input.checkins.map((k) => [k.date, k]));
+  // 一人一校一天一筆（12-06）：同一天可能有好幾張卡，任一張蓋到這堂就算
+  const checkinsOn = (date: string) => input.checkins.filter((k) => k.date === date);
 
   const rows: AttendanceDayRow[] = [];
 
@@ -161,12 +162,11 @@ export function buildAttendanceDays(input: {
       if (leave) {
         derived = 'leave';
       } else {
-        const card = checkinOn.get(s.date);
+        const campusId = s.campusId;
         if (
-          card &&
-          s.campusId &&
-          input.dailyCampusIds.has(s.campusId) &&
-          checkinCoversSession(card.campusId, s.campusId)
+          campusId &&
+          input.dailyCampusIds.has(campusId) &&
+          checkinsOn(s.date).some((card) => checkinCoversSession(card.campusId, campusId))
         ) {
           derived = 'checkin';
         }

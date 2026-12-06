@@ -6,6 +6,7 @@ import {
   leaveCoversSession,
   toLeaveWindow,
 } from '../../lib/leave-covers-session';
+import { checkinCoversSession } from '../../lib/session-arrivals';
 import { countExamsBySession, sessionExamKey } from '../../lib/session-exams';
 import { countEnrolledOn, type EnrollmentRange } from '../../lib/session-roster';
 import { isSubstituteSession } from '../../lib/session-substitute';
@@ -197,7 +198,7 @@ app.openapi(
         .lte('academy_exams.exam_date', dateTo),
       childDb
         .from('daily_checkins', 'student_id')
-        .select('checkin_date, checked_in_at')
+        .select('checkin_date, checked_in_at, campus_id')
         .eq('student_id', childId)
         .gte('checkin_date', dateFrom)
         .lte('checkin_date', dateTo),
@@ -238,12 +239,16 @@ app.openapi(
     const attendanceByEvent = new Map(
       ((attendanceResult.data ?? []) as unknown as Row[]).map((r) => [r['event_id'], r['status']]),
     );
-    const checkinByDate = new Map(
-      ((checkinResult.data ?? []) as unknown as Row[]).map((r) => [
-        r['checkin_date'],
-        r['checked_in_at'] as string,
-      ]),
-    );
+    // 一人一校一天一筆（12-06）：一天可能有好幾張卡，這堂的到班時間取蓋得到它的最早那張
+    const checkinRows = ((checkinResult.data ?? []) as unknown as Row[])
+      .slice()
+      .sort((a, b) => String(a['checked_in_at']).localeCompare(String(b['checked_in_at'])));
+    const checkedInAtFor = (date: string, campusId: string | null) =>
+      (checkinRows.find(
+        (r) =>
+          r['checkin_date'] === date &&
+          checkinCoversSession((r['campus_id'] as string | null) ?? null, campusId),
+      )?.['checked_in_at'] as string | undefined) ?? null;
     const examRows = ((examResult.data ?? []) as unknown as Row[]).map((r) => ({
       class_id: r['class_id'] as string,
       exam_date: one(r['academy_exams'])?.['exam_date'] as string,
@@ -321,7 +326,10 @@ app.openapi(
         attendance: attendanceStatus
           ? {
               status: attendanceStatus as 'present' | 'absent' | 'on_leave',
-              checkedInAt: checkinByDate.get(date) ?? null,
+              checkedInAt: checkedInAtFor(
+                date,
+                (classRow?.['campus_id'] as string | undefined) ?? null,
+              ),
             }
           : null,
       };

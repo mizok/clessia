@@ -723,7 +723,7 @@ BEGIN
     FROM public.attendance_records ar JOIN public.events ev ON ev.id = ar.event_id
    WHERE ev.campus_id = v_wenshan AND ar.status = 'present' AND ev.event_date < v_today
    ORDER BY ar.student_id, ev.event_date, ev.start_time
-  ON CONFLICT (student_id, checkin_date) DO NOTHING;
+  ON CONFLICT (student_id, checkin_date, campus_id) DO NOTHING;
 
   v_k := 0;
   FOR s IN
@@ -750,7 +750,7 @@ BEGIN
                   now() - make_interval(mins => 2 + v_k)),
             CASE WHEN v_k = 2 THEN v_desk END,
             CASE WHEN v_k = 2 THEN 'manual' ELSE 'scan' END::public.daily_checkin_source)
-    ON CONFLICT (student_id, checkin_date) DO NOTHING;
+    ON CONFLICT (student_id, checkin_date, campus_id) DO NOTHING;
   END LOOP;
 
   -- ==========================================================================

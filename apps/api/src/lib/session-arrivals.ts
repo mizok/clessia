@@ -106,9 +106,12 @@ export async function annotateArrivals<T extends ArrivalSession>(
     campus_id: string | null;
   }>;
   const checkinKey = (studentId: string, date: string) => `${studentId}|${date}`;
-  const checkinCampus = new Map(
-    checkins.map((row) => [checkinKey(row.student_id, row.checkin_date), row.campus_id]),
-  );
+  // 一人一校一天一筆（12-06）：同一天可能有好幾張卡，任一張蓋到這堂就算到
+  const checkinCampuses = new Map<string, Array<string | null>>();
+  for (const row of checkins) {
+    const key = checkinKey(row.student_id, row.checkin_date);
+    checkinCampuses.set(key, [...(checkinCampuses.get(key) ?? []), row.campus_id]);
+  }
 
   return {
     data: withMode.map((s) => {
@@ -123,8 +126,8 @@ export async function annotateArrivals<T extends ArrivalSession>(
         )
           return false;
         const key = checkinKey(e.student_id, s.eventDate);
-        return (
-          checkinCampus.has(key) && checkinCoversSession(checkinCampus.get(key) ?? null, s.campusId)
+        return (checkinCampuses.get(key) ?? []).some((campus) =>
+          checkinCoversSession(campus, s.campusId),
         );
       });
       // 同一個學生在同一班有兩筆在籍報名時只算一次

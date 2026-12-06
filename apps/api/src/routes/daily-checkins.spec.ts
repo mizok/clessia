@@ -102,6 +102,11 @@ function createCheckinApp(
           eqs[column] = value;
           return query;
         },
+        // 重掃讀回同校那筆：沒指名分校時是 `.is('campus_id', null)`（一人一校一天一筆，12-06）
+        is: (column: string, value: unknown) => {
+          eqs[column] = value;
+          return query;
+        },
         // 受分校限制的人（機台）打卡時，events 會再帶一次 `.in('campus_id', scope)`
         in: (column: string, values: readonly string[]) => {
           if (column === 'class_id') classIdFilter = values;
@@ -606,6 +611,8 @@ describe('DELETE /api/daily-checkins/:id', () => {
             return query;
           },
           in: () => query,
+          // 同一天其餘的卡（一人一校一天一筆，12-06）：這裡沒有別張，`then` 回空陣列
+          neq: () => query,
           maybeSingle: () =>
             Promise.resolve({
               data:

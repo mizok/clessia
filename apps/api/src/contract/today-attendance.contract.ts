@@ -176,6 +176,58 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
     expect(res.arrived).toHaveLength(1100);
     expect(res.onLeave.map((l) => l.studentId)).toEqual([big.leaverId]);
   });
+  // 一人一校一天一筆（12-06）：同一天三張卡 —— 別校最早（不算）、不限分校 09:00、本校 10:00。
+  // 只算蓋得到這堂的卡、一人一列、取最早那張（NULL 09:00）。
+  // id 刻意讓「最早那張」排最小：SQL 若改依 id 倒序就會挑到 10:00 那張（審核席 C3）；
+  // SQL 若漏帶 campus_id，每張都當 NULL 卡，會挑到別校 08:00 那張（C2）
+  it('多張卡：只算蓋得到這堂的、一人一列、取最早', async () => {
+    const [{ id: studentId }] = await q<{ id: string }>(
+      "select id from students where org_id = $1 and name = '生0002'",
+      [small.orgId],
+    );
+    const [{ id: own }] = await q<{ id: string }>(
+      "select id from campuses where org_id = $1 and name = '總校'",
+      [small.orgId],
+    );
+    const other = await one(
+      "insert into campuses (org_id, name) values ($1, '別校') returning id",
+      [small.orgId],
+    );
+    const card = (id: string, campus: string | null, at: string) =>
+      q(
+        `insert into daily_checkins (id, org_id, student_id, checkin_date, campus_id, checked_in_at)
+         values ($1, $2, $3, $4, $5, $6)`,
+        [id, small.orgId, studentId, DATE, campus, at],
+      );
+    const NULL_CARD = '00000000-0000-4000-8000-00000000000a';
+    await card('00000000-0000-4000-8000-0000000000ff', own!, `${DATE}T10:00:00+08:00`);
+    await card(NULL_CARD, null, `${DATE}T09:00:00+08:00`);
+    await card('00000000-0000-4000-8000-000000000001', other, `${DATE}T08:00:00+08:00`);
+    try {
+      const res = await loadDailyAttendance(
+        pool!,
+        small.orgId,
+        DATE,
+        [
+          {
+            classId: small.todayClass,
+            className: '今天有課',
+            startTime: '16:00',
+            campusId: own!,
+            campusName: '總校',
+            status: 'scheduled',
+          },
+        ],
+        { campusIds: null, classIds: null },
+      );
+      const mine = res.arrived.filter((a) => a.studentId === studentId);
+      expect(mine.map((a) => a.checkinId)).toEqual([NULL_CARD]);
+    } finally {
+      await q('delete from daily_checkins where student_id = $1', [studentId]);
+      await q('delete from campuses where id = $1', [other]);
+    }
+  });
+
   // #2706：停用的學生不在應到名單（也不算已到）。放最後：改了列、測完還原，不影響上面兩條的人數
   it('停用的學生不進應到名單', async () => {
     const [{ id }] = await q<{ id: string }>(

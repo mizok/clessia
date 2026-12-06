@@ -198,9 +198,11 @@ export function restBackedSummaryPool(client: SupabaseLike) {
           classIds.length > 0 ? classIds : ['00000000-0000-0000-0000-000000000000'],
         );
       const checkins = await settle(
-        from('daily_checkins')['select']!('id, student_id, checked_in_at')['eq']!('org_id', orgId)[
-          'eq'
-        ]!('checkin_date', date)['order']!('id'),
+        // 形狀與排序照 DAILY_ATTENDANCE_SQL：帶 campus_id、依打卡時間再依 id（一人一校一天一筆，12-06）
+        from('daily_checkins')['select']!('id, student_id, checked_in_at, campus_id')['eq']!(
+          'org_id',
+          orgId,
+        )['eq']!('checkin_date', date)['order']!('checked_in_at')['order']!('id'),
       );
       const leaves = await settle(
         from('leave_requests')['select']!(
