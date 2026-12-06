@@ -64,16 +64,25 @@ describe('StudentDetailPage', () => {
     ),
   };
 
-  const attendance: StudentAttendanceDays = {
-    days: [
+  /** 只有一校（日到班）：出勤章直接是到班格，沒有分校 pill */
+  const oneDailyCampus = (
+    days: StudentAttendanceDays['days'],
+    summary: StudentAttendanceDays['summary'],
+  ): StudentAttendanceDays => ({
+    days,
+    summary,
+    today: null,
+    nextSession: { date: '2026-10-17', startTime: '15:00:00', className: '數學 A' },
+    campuses: [{ campusId: 'cp-a', name: 'A 校', mode: 'daily_checkin', days, summary }],
+  });
+  const attendance = oneDailyCampus(
+    [
       { date: '2026-09-05', state: 'came', dailyCheckin: false, sessions: [] },
       { date: '2026-09-12', state: 'absent', dailyCheckin: false, sessions: [] },
       { date: '2026-10-17', state: 'future', dailyCheckin: false, sessions: [] },
     ],
-    summary: { due: 2, came: 1, absentDates: ['2026-09-12'] },
-    today: null,
-    nextSession: { date: '2026-10-17', startTime: '15:00:00', className: '數學 A' },
-  };
+    { due: 2, came: 1, absentDates: ['2026-09-12'] },
+  );
   studentsServiceMock['attendanceDays'] = vi.fn(() => of(attendance));
   const scoresServiceMock = {
     getStudentSummary: vi.fn(() =>
@@ -404,14 +413,16 @@ describe('StudentDetailPage', () => {
 
       it('比最近 8 週更早的月份摺成一列：摘要看得到沒到，點開才有格子，再點收起', async () => {
         studentsServiceMock['attendanceDays'].mockReturnValueOnce(
-          of({
-            ...attendance,
-            days: [
-              { date: '2026-07-04', state: 'absent', dailyCheckin: false, sessions: [] },
-              { date: '2026-07-11', state: 'came', dailyCheckin: false, sessions: [] },
-              ...attendance.days,
-            ],
-          }),
+          of(
+            oneDailyCampus(
+              [
+                { date: '2026-07-04', state: 'absent', dailyCheckin: false, sessions: [] },
+                { date: '2026-07-11', state: 'came', dailyCheckin: false, sessions: [] },
+                ...attendance.days,
+              ],
+              attendance.summary,
+            ),
+          ),
         );
         const el = await renderWithEnrollment();
         const btn = el.querySelector<HTMLButtonElement>('[data-testid="att-month"] button')!;

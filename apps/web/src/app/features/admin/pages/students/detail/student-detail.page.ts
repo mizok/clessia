@@ -43,6 +43,7 @@ import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { StudentBillingChapterComponent } from './student-billing-chapter/student-billing-chapter.component';
 import { StudentFoldComponent } from './student-fold/student-fold.component';
+import { StudentAttendanceComponent } from './student-attendance/student-attendance.component';
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import {
   PageActionsComponent,
@@ -53,11 +54,6 @@ import {
   LeaveFormDialogComponent,
 } from '@shared/components/leave-form-dialog/leave-form-dialog.component';
 import {
-  ATTENDANCE_CELL_LABELS,
-  ATTENDANCE_STATE_LABELS,
-  absentLine,
-  absentTitle,
-  attendanceMonths,
   attendanceRange,
   buildLog,
   classesLabel,
@@ -115,6 +111,7 @@ interface ConflictPrompt {
     InlineNoticeComponent,
     StudentBillingChapterComponent,
     StudentFoldComponent,
+    StudentAttendanceComponent,
     PopupMenuComponent,
     PageActionsComponent,
   ],
@@ -174,9 +171,10 @@ export class StudentDetailPage implements OnInit {
     return parents.find((p) => p.isPrimary) ?? parents[0] ?? null;
   });
 
-  protected readonly ATTENDANCE_CELL_LABELS = ATTENDANCE_CELL_LABELS;
   protected readonly attendance = signal<StudentAttendanceDays | null>(null);
   protected readonly attendanceFailed = signal(false);
+  /** 到班格查的區間；隨堂清單的預設區間跟它同一段 */
+  protected readonly attendanceWindow = signal<{ from: string; to: string } | null>(null);
   protected readonly subjects = signal<SubjectAverage[]>([]);
   /** 最近一場有分數的校內考（hero 的「最近一次考試」與成績摘要列）；沒有 → null */
   protected readonly latestExam = signal<StudentSummary['latestAcademy']>(null);
@@ -187,14 +185,6 @@ export class StudentDetailPage implements OnInit {
   private readonly today = this.clock.todayTaipei;
 
   protected readonly situation = computed(() => situationLine(this.attendance()));
-  protected readonly absentSummary = computed(() => {
-    const att = this.attendance();
-    return att ? absentLine(att, this.today()) : '';
-  });
-  protected readonly absentTitleText = computed(() => {
-    const att = this.attendance();
-    return att ? absentTitle(att, this.today()) : null;
-  });
   protected readonly outstandingTotal = computed(() => this.billing()?.totalOutstanding() ?? 0);
 
   protected readonly subLine = computed(() => {
@@ -276,28 +266,6 @@ export class StudentDetailPage implements OnInit {
       .map((t) => `週${this.weekdayLabel(t.weekday)} ${hhmm(t.startTime)}–${hhmm(t.endTime)}`)
       .join('、');
     return [slots, e.teacherName ? `${e.teacherName} 老師` : ''].filter(Boolean).join(' · ');
-  }
-  protected cellTitle(d: StudentAttendanceDays['days'][number]): string {
-    return `${dateWithWeekday(d.date)} ${ATTENDANCE_STATE_LABELS[d.state]}`;
-  }
-  protected readonly cellLabels = ATTENDANCE_CELL_LABELS;
-  /** 到 黑格白字／沒到 紅框紅字／請假 細框／停課 虛線／未來 灰格（沒到、停課仍靠字不靠色） */
-  protected readonly cellClass = {
-    came: 'bg-zinc-900 text-white',
-    absent: 'bg-white text-error-700 shadow-[inset_0_0_0_1.5px_var(--error-600)]',
-    on_leave: 'bg-white text-zinc-700 shadow-[inset_0_0_0_1px_var(--zinc-400)]',
-    cancelled: 'border-[1.5px] border-dashed border-zinc-300 text-zinc-600',
-    future: 'bg-zinc-100 font-medium text-zinc-700',
-  } as const;
-  protected readonly attendanceMonths = computed(() =>
-    attendanceMonths(this.attendance()?.days ?? [], this.today()),
-  );
-  /** 使用者點開的舊月份；不記住（重整回預設，計畫席 12-03） */
-  protected readonly openMonths = signal<ReadonlySet<string>>(new Set());
-  protected toggleMonth(key: string): void {
-    const next = new Set(this.openMonths());
-    if (!next.delete(key)) next.add(key);
-    this.openMonths.set(next);
   }
   protected shortDate(date: string): string {
     return shortDate(date, this.today());
@@ -674,6 +642,7 @@ export class StudentDetailPage implements OnInit {
   private loadAttendance(studentId: string, effectiveFroms: readonly string[]): void {
     this.lastAttendanceArgs = [studentId, effectiveFroms];
     const range = attendanceRange(effectiveFroms, this.today());
+    this.attendanceWindow.set(range);
     this.attendanceFailed.set(false);
     if (!range) {
       this.attendance.set(null);
