@@ -86,6 +86,10 @@ function fakeDb(rows: Rows, failures: Failures | readonly string[] = {}) {
         eqs.push([c, v]);
         return builder;
       },
+      is: (c: string, v: unknown) => {
+        eqs.push([c, v]);
+        return builder;
+      },
       maybeSingle: () =>
         Promise.resolve(
           f.failingSingle?.includes(table)
@@ -106,11 +110,16 @@ function fakeDb(rows: Rows, failures: Failures | readonly string[] = {}) {
         if (f.failingWrites?.includes(table)) {
           return { select: () => Promise.resolve({ data: null, error: { message: '寫入失敗' } }) };
         }
-        // 已經有卡（UNIQUE student_id＋checkin_date 衝突）：ignoreDuplicates 回空陣列，lib 會回頭讀那一筆
-        const day = (payload as Record<string, unknown>)['checkin_date'];
+        // 同校已經有卡（UNIQUE student_id＋checkin_date＋campus_id 衝突，12-06）：
+        // ignoreDuplicates 回空陣列，lib 會回頭讀那一筆
+        const { checkin_date: day, campus_id: campus } = payload as Record<string, unknown>;
         if (
           table === 'daily_checkins' &&
-          data.some((r) => !('checkin_date' in r) || r['checkin_date'] === day)
+          data.some(
+            (r) =>
+              (!('checkin_date' in r) || r['checkin_date'] === day) &&
+              (!('campus_id' in r) || r['campus_id'] === campus),
+          )
         ) {
           return { select: () => Promise.resolve({ data: [], error: null }) };
         }
@@ -317,16 +326,16 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
     expect(r.writes).toHaveLength(0);
   });
 
-  // 計畫席 10-22 裁：卡已在別校，名單只認卡上的分校 —— 回 409、不寫出勤，免得三方不一致
-  it('他今天已在別校掃過卡 → 409 CHECKED_IN_ELSEWHERE，打卡與出勤都沒有寫入', async () => {
-    const r = await checkIn(
-      happy({ daily_checkins: [{ campus_id: B, campuses: { name: '景美分校' } }] }),
-    );
-    expect(r.status).toBe(409);
-    expect(r.json?.code).toBe('CHECKED_IN_ELSEWHERE');
-    expect(r.json?.error).toContain('景美分校');
-    // 擋在任何寫入之前：沒有打卡 upsert，也沒有 attendance_records
-    expect(r.writes).toHaveLength(0);
+  // 一人一校一天一筆（12-06）：卡在別校不擋，寫這一校自己的那筆
+  it('他今天已在別校掃過卡 → 201，寫這一校的卡與出勤', async () => {
+    const r = await checkIn(happy({ daily_checkins: [{ campus_id: B }] }));
+    expect(r.status).toBe(201);
+    expect(r.json?.alreadyCheckedIn).toBe(false);
+    expect(r.writes.find((w) => w.table === 'daily_checkins')?.payload).toMatchObject({
+      campus_id: A,
+      source: 'manual',
+    });
+    expect(r.writes.some((w) => w.table === 'attendance_records')).toBe(true);
   });
 
   // 審核席 E8：讀既有卡要限「當天」—— 前一天別校的卡不能擋今天
@@ -338,8 +347,8 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
     expect(r.json?.alreadyCheckedIn).toBe(false);
   });
 
-  it('卡在同一校（或卡沒帶分校）→ 照常回 alreadyCheckedIn，時間是第一次那筆', async () => {
-    for (const campus_id of [A, null]) {
+  it('卡在同一校 → 照常回 alreadyCheckedIn，時間是第一次那筆', async () => {
+    for (const campus_id of [A]) {
       const r = await checkIn(
         happy({ daily_checkins: [{ campus_id, checked_in_at: '2026-04-06T01:00:00Z' }] }),
       );
@@ -351,14 +360,14 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
     }
   });
 
-  it('讀既有到班紀錄失敗 → 500，不寫', async () => {
-    const r = await call(happy(), {
+  it('同校重記、讀回第一次那筆失敗 → 500', async () => {
+    const r = await call(happy({ daily_checkins: [{ campus_id: A }] }), {
       method: 'POST',
       path: `/roster/${EVENT}/check-in`,
       failingSingle: ['daily_checkins'],
     });
     expect(r.status).toBe(500);
-    expect(r.writes).toHaveLength(0);
+    expect(r.writes.some((w) => w.table === 'attendance_records')).toBe(false);
   });
 
   it('受限分校的管理員記範圍外的課 → 403，不寫', async () => {
@@ -469,6 +478,34 @@ describe('GET /roster/{eventId} —— 分校範圍與到班時間', () => {
       { method: 'GET', path: `/roster/${EVENT}`, roles: ['admin'] },
     );
     expect(r.json?.students?.[0]?.checkedInAt).toBeNull();
+  });
+
+  // 一人一校一天一筆（12-06）：A 校卡＋這堂（A）自己的卡／不限分校的卡 —— 任一張蓋到就算到，取最早
+  it('同一天別校一張、這一校一張 → 算到，時間是這一校那張', async () => {
+    const r = await call(
+      happy({
+        enrollments: [{ student_id: STUDENT, effective_from: '2026-01-01', effective_to: null }],
+        daily_checkins: [
+          { student_id: STUDENT, checked_in_at: '2026-04-06T01:00:00Z', campus_id: B },
+          { student_id: STUDENT, checked_in_at: '2026-04-06T08:12:00Z', campus_id: A },
+        ],
+      }),
+      { method: 'GET', path: `/roster/${EVENT}`, roles: ['admin'] },
+    );
+    expect(r.json?.students?.[0]?.checkedInAt).toBe('2026-04-06T08:12:00Z');
+  });
+
+  it('不限分校的卡（NULL）→ 算到', async () => {
+    const r = await call(
+      happy({
+        enrollments: [{ student_id: STUDENT, effective_from: '2026-01-01', effective_to: null }],
+        daily_checkins: [
+          { student_id: STUDENT, checked_in_at: '2026-04-06T08:12:00Z', campus_id: null },
+        ],
+      }),
+      { method: 'GET', path: `/roster/${EVENT}`, roles: ['admin'] },
+    );
+    expect(r.json?.students?.[0]?.checkedInAt).toBe('2026-04-06T08:12:00Z');
   });
 });
 
@@ -646,6 +683,22 @@ describe('annotateArrivals —— 查詢條件與計數', () => {
     ...over,
   });
 
+  // 一人一校一天一筆（12-06）：一天可能有好幾張卡，任一張蓋到這堂就算一個人
+  it.each([
+    ['只有別校的卡 → 0', [B], 0],
+    ['這一校的卡 → 1', [A], 1],
+    ['不限分校的卡（NULL）→ 1', [null], 1],
+    ['別校一張＋這一校一張 → 1（不重複算）', [B, A], 1],
+  ])('%s', async (_label, campuses, expected) => {
+    const db = filteringDb({
+      ...base,
+      enrollments: [enr('s1')],
+      daily_checkins: campuses.map((campus_id) => ({ ...chk('s1'), campus_id })),
+    });
+    const r = await annotateArrivals(db as never, poolOf(db), ORG, [sess()]);
+    expect(r.data?.[0]?.checkedInCount).toBe(expected);
+  });
+
   it('同一班兩筆在籍報名的學生只算一次', async () => {
     const db = filteringDb({
       ...base,
@@ -735,6 +788,31 @@ describe('DELETE /roster/{eventId}/check-in/{studentId} —— 復原「他到�
     expect(r.deletes).toEqual(['attendance_records', 'daily_checkins']);
     const audit = r.writes.find((w) => w.table === 'audit_logs');
     expect(audit?.payload).toMatchObject({ action: 'checkin_undo' });
+  });
+
+  // 一人一校一天一筆（12-06）：復原只找這堂分校那張，別校的卡不動
+  it('同一天別校還有一張掃碼卡 → 撤的是這一校自己標的那張', async () => {
+    const r = await undo(
+      happy({
+        daily_checkins: [
+          {
+            id: 'checkin-b',
+            student_id: STUDENT,
+            checkin_date: TODAY,
+            campus_id: B,
+            source: 'scan',
+          },
+          mine(),
+        ],
+      }),
+    );
+    expect(r.status).toBe(200);
+  });
+
+  it('只有別校的卡 → 404，不刪', async () => {
+    const r = await undo(happy({ daily_checkins: [mine({ campus_id: B })] }));
+    expect(r.status).toBe(404);
+    expect(r.deletes).toHaveLength(0);
   });
 
   it('掃碼的 → 403 NOT_YOURS，不刪', async () => {

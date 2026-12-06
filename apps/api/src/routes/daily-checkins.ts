@@ -28,7 +28,8 @@ const DailyCheckinSchema = z
 /** #1127：機台掃完給學生看的確認資訊 —— 只有剛打卡的那一位 */
 const CheckinConfirmationSchema = DailyCheckinSchema.extend({
   student: z.object({ name: z.string() }),
-  /** 這次是重掃（當天已經打過）—— 不是錯誤，畫面講第一次的時間（`checkedInAt` 就是那一次） */
+  /** 這次是同校重掃（今天已在這一校打過）—— 不是錯誤，畫面講第一次的時間（`checkedInAt` 就是那一次）。
+   * 在別校打過再來這一校是新的一筆，不算重掃（一人一校一天一筆，12-06） */
   alreadyCheckedIn: z.boolean(),
   /** 老師先標了到班、這次掃碼把它改成掃碼紀錄（#2708）；此時 `alreadyCheckedIn` 是 false，`checkedInAt` 仍是老師標的那一刻 */
   upgradedFromManual: z.boolean(),

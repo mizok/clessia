@@ -1485,19 +1485,23 @@ app.openapi(
         500,
       );
     }
-    const checkedInAtByStudent = new Map(
-      ((checkinRows ?? []) as Array<Record<string, unknown>>)
-        .filter((row) =>
-          checkinCoversSession((row['campus_id'] as string | null) ?? null, eventCampusId),
-        )
-        .map((row) => [
-          row['student_id'] as string,
-          {
-            at: row['checked_in_at'] as string,
-            source: (row['source'] as 'scan' | 'manual' | null | undefined) ?? null,
-          },
-        ]),
-    );
+    // 一人一校一天一筆（12-06）：同一天可能有好幾張卡，蓋得到這堂的取最早那張
+    const checkedInAtByStudent = new Map<
+      string,
+      { at: string; source: 'scan' | 'manual' | null }
+    >();
+    for (const row of ((checkinRows ?? []) as Array<Record<string, unknown>>)
+      .filter((row) =>
+        checkinCoversSession((row['campus_id'] as string | null) ?? null, eventCampusId),
+      )
+      .sort((a, b) => String(a['checked_in_at']).localeCompare(String(b['checked_in_at'])))) {
+      const studentId = row['student_id'] as string;
+      if (checkedInAtByStudent.has(studentId)) continue;
+      checkedInAtByStudent.set(studentId, {
+        at: row['checked_in_at'] as string,
+        source: (row['source'] as 'scan' | 'manual' | null | undefined) ?? null,
+      });
+    }
 
     const recordMap = new Map(
       ((records ?? []) as Array<{ id: string; student_id: string; status: string }>).map((r) => [
@@ -1909,28 +1913,7 @@ app.openapi(
       return c.json({ error: '這個學生不在這堂課的名單上', code: 'NOT_ENROLLED' }, 404);
     }
 
-    // 他今天已經在別校掃過卡（計畫席 10-22 裁）：`daily_checkins` 一人一天一筆，這裡寫不出這一校的卡，
-    // 而名單與卡片只認卡上的分校（`checkinCoversSession`）—— 硬寫出勤會變成「回成功、名單還是沒到、
-    // 出勤卻是出席」。擋在任何寫入之前。同一天跨兩校上課的人第二校記不了到班，是 UNIQUE 的既有限制。
-    const { data: existingCheckin, error: existingError } = await supabase
-      .from('daily_checkins')
-      .select('campus_id, campuses(name)')
-      .eq('org_id', orgId)
-      .eq('student_id', studentId)
-      .eq('checkin_date', eventDate)
-      .maybeSingle();
-    if (existingError) {
-      return c.json({ error: '讀取到班紀錄失敗', message: existingError.message }, 500);
-    }
-    const existing = existingCheckin as {
-      campus_id?: string | null;
-      campuses?: { name?: string } | { name?: string }[] | null;
-    } | null;
-    if (existing && !checkinCoversSession(existing.campus_id ?? null, eventCampusId)) {
-      const campusName = toSessionRows<{ name?: string }>(existing.campuses)[0]?.name ?? '別的分校';
-      return c.json({ error: `他今天已在${campusName}掃過卡`, code: 'CHECKED_IN_ELSEWHERE' }, 409);
-    }
-
+    // 他今天在別校掃過卡也照寫：一人一校一天一筆（12-06），這裡寫的是這一校的那筆
     const written = await writeDailyCheckin(supabase, {
       orgId,
       userId,
@@ -2045,13 +2028,16 @@ app.openapi(
       return c.json({ error: '這堂課的分校是隨堂點名，請用點名', code: 'NOT_DAILY_CHECKIN' }, 409);
     }
 
-    const { data: found, error: findError } = await supabase
+    const foundQuery = supabase
       .from('daily_checkins')
       .select('id, campus_id, source, checked_in_by')
       .eq('org_id', orgId)
       .eq('student_id', studentId)
-      .eq('checkin_date', eventDate)
-      .maybeSingle();
+      .eq('checkin_date', eventDate);
+    // 「他到了」寫的是這堂分校那筆（一人一校一天一筆，12-06）；別校的卡不是這裡撤的
+    const { data: found, error: findError } = await (
+      eventCampusId ? foundQuery.eq('campus_id', eventCampusId) : foundQuery.is('campus_id', null)
+    ).maybeSingle();
     if (findError) {
       return c.json({ error: '讀取到班紀錄失敗', message: findError.message }, 500);
     }

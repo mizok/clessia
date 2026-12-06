@@ -1,5 +1,6 @@
 import type { Queryable } from './identity-sql';
 import { leaveCoversSession, toLeaveWindow } from './leave-covers-session';
+import { checkinCoversSession } from './session-arrivals';
 
 /**
  * **日到班模式「今天該有誰、誰到了、誰請假」的判準只有一份，住在這裡**（#1314 SL1）。
@@ -116,8 +117,9 @@ select json_build_object(
   ), '[]'::json),
   'checkins', coalesce((
     select json_agg(json_build_object(
-      'id', dc.id, 'student_id', dc.student_id, 'checked_in_at', dc.checked_in_at
-    ) order by dc.id)
+      'id', dc.id, 'student_id', dc.student_id, 'checked_in_at', dc.checked_in_at,
+      'campus_id', dc.campus_id
+    ) order by dc.checked_in_at, dc.id)
     from public.daily_checkins dc
     where dc.org_id = $1 and dc.checkin_date = $2::date
   ), '[]'::json),
@@ -184,11 +186,16 @@ export async function loadDailyAttendance(
   // 一個學生可能在今天的兩個班都有課 —— 只列一次，`firstSession` 取最早那堂
   const sessionByClass = new Map(held.map((session) => [session.classId, session]));
   const byStudent = new Map<string, ExpectedStudent>();
+  /** 他今天每一堂課的分校 —— 判哪張卡算到（一人一校一天一筆，12-06） */
+  const sessionCampuses = new Map<string, Array<string | null>>();
 
   for (const row of enrollmentRows) {
     const studentId = row['student_id'] as string;
     const student = row['students'] as { name?: string; grade?: string | null } | null;
     const session = sessionByClass.get(row['class_id'] as string);
+    if (session) {
+      sessionCampuses.set(studentId, [...(sessionCampuses.get(studentId) ?? []), session.campusId]);
+    }
     const existing = byStudent.get(studentId);
 
     const candidate = session
@@ -221,11 +228,22 @@ export async function loadDailyAttendance(
     a.studentName.localeCompare(b.studentName, 'zh-Hant'),
   );
 
-  const arrived = checkinRows.map((row) => ({
-    studentId: row['student_id'] as string,
-    checkedInAt: row['checked_in_at'] as string,
-    checkinId: row['id'] as string,
-  }));
+  // 一天可能有好幾張卡（A 校刷完到 B 校再刷）：只算蓋得到他今天某一堂的卡（同 `checkinCoversSession`），
+  // 一人一列、取最早那張（SQL 依打卡時間排序）。今天沒課的人沒有課堂可比，照舊列出
+  const arrivedByStudent = new Map<string, DailyArrival>();
+  for (const row of checkinRows) {
+    const studentId = row['student_id'] as string;
+    if (arrivedByStudent.has(studentId)) continue;
+    const campuses = sessionCampuses.get(studentId);
+    const cardCampus = (row['campus_id'] as string | null | undefined) ?? null;
+    if (campuses && !campuses.some((campus) => checkinCoversSession(cardCampus, campus))) continue;
+    arrivedByStudent.set(studentId, {
+      studentId,
+      checkedInAt: row['checked_in_at'] as string,
+      checkinId: row['id'] as string,
+    });
+  }
+  const arrived = [...arrivedByStudent.values()];
 
   let onLeave: DailyLeave[] = [];
   if (expected.length > 0) {

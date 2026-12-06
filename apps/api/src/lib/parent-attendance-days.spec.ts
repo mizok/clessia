@@ -199,6 +199,22 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     ).toBeNull();
   });
 
+  // 一人一校一天一筆（12-06）：同一天兩張卡，任一張蓋到這堂就推導
+  it('同一天別校一張、這一校（或不限分校）一張 → derived=checkin', () => {
+    for (const own of [CAMPUS_A, null]) {
+      const rows = buildAttendanceDays({
+        ...base,
+        sessions: [session('s1', '2026-10-20')],
+        checkins: [
+          { date: '2026-10-20', campusId: CAMPUS_B },
+          { date: '2026-10-20', campusId: own },
+        ],
+        dailyCampusIds: new Set([CAMPUS_A]),
+      });
+      expect(rows[0]!.derived).toBe('checkin');
+    }
+  });
+
   it('有紀錄就不推導（推導只補「沒有紀錄」）', () => {
     const rows = buildAttendanceDays({
       ...base,

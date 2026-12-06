@@ -3,7 +3,7 @@ title: QR 到班打卡
 summary: 學生掃碼完成當日到班登記。#1127 起搬到登入後：門口機台用 kiosk 帳號開 /kiosk/checkin，行政開 /admin/checkin；/qr-checkin 轉登入。
 category: spec
 status: active
-updated: 2026-12-01
+updated: 2026-12-06
 tags: [specs, public, qr-checkin]
 ---
 
@@ -47,5 +47,7 @@ tags: [specs, public, qr-checkin]
 
 - 需處理相機權限請求
 - 需處理離線情境（顯示錯誤訊息）
-- 同一分校一天最多打卡一次
+- **一人一校一天一筆**（12-06）：同一分校一天最多一筆，同校重掃回第一次的時間（`alreadyCheckedIn`）；
+  在 A 校刷完再到 B 校刷是 B 校的新一筆，機台照常說歡迎。不限分校的打卡（行政掃碼站沒指名分校，`campus_id` NULL）
+  一天也只一筆（DB：`UNIQUE NULLS NOT DISTINCT (student_id, checkin_date, campus_id)`）
 - 打卡後系統自動推算當天各課堂的出席狀態

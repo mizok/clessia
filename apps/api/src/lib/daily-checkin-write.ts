@@ -64,8 +64,9 @@ export async function writeDailyCheckin(
 > {
   const { orgId, userId, studentId, campusId, checkinDate } = input;
 
-  // 1. 建立打卡紀錄。一天最多一次（specs/public/qr-checkin.md，UNIQUE: student_id, checkin_date）。
-  //    **重掃不覆寫**（#1127）：原本沒有 `ignoreDuplicates`，第二張卡會把 `checked_in_at`
+  // 1. 建立打卡紀錄。一人一校一天一筆（specs/public/qr-checkin.md，
+  //    UNIQUE NULLS NOT DISTINCT: student_id, checkin_date, campus_id；12-06）：A 校刷完到 B 校再刷是新的一筆，
+  //    同校重掃才算重複；不限分校（NULL）的卡一天也只一筆。**重掃不覆寫**（#1127）：原本沒有 `ignoreDuplicates`，第二張卡會把 `checked_in_at`
   //    改成重掃的時間。衝突時 PostgREST 回空陣列（不能接 `.single()`），讀回第一次那筆。
   const checkinKey = { student_id: studentId, checkin_date: checkinDate };
   const { data: inserted, error: insertError } = await supabase
@@ -79,7 +80,7 @@ export async function writeDailyCheckin(
         checked_in_by: userId,
         source: input.source,
       },
-      { onConflict: 'student_id,checkin_date', ignoreDuplicates: true },
+      { onConflict: 'student_id,checkin_date,campus_id', ignoreDuplicates: true },
     )
     .select();
   let checkin = inserted?.[0] as Record<string, unknown> | undefined;
@@ -87,13 +88,16 @@ export async function writeDailyCheckin(
   let upgradedFromManual = false;
   let error = insertError;
   if (!error && !checkin) {
-    const existing = await supabase
+    // 讀回的是**同校**那筆（升級 #2708 也只看它）：別校的卡是另一筆，不是這次的重掃
+    const sameCampus = supabase
       .from('daily_checkins')
       .select()
       .eq('org_id', orgId)
       .eq('student_id', checkinKey.student_id)
-      .eq('checkin_date', checkinKey.checkin_date)
-      .maybeSingle();
+      .eq('checkin_date', checkinKey.checkin_date);
+    const existing = await (
+      campusId ? sameCampus.eq('campus_id', campusId) : sameCampus.is('campus_id', null)
+    ).maybeSingle();
     checkin = (existing.data as Record<string, unknown> | null) ?? undefined;
     error = existing.error;
   }
@@ -256,7 +260,8 @@ export async function writeDailyCheckin(
  *
  * 衍生的出勤紀錄**刪掉，不改成 `absent`** —— `attendance-rules.md` 第 6 節：沒有紀錄 ≠ 缺席。
  * **只刪打卡寫出來的那些**（`recorded_by_role = 'system'` + `present`）—— 老師事後手動改過的不能被抹掉。
- * 事件範圍跟寫入時同一組條件（#178）：當天、打卡有記分校就只看那個分校。
+ * 事件範圍跟寫入時同一組條件（#178）：當天、打卡有記分校就只看那個分校 —— 同一天別校那筆卡
+ * 寫的 present 不動（一人一校一天一筆，12-06）。
  */
 export async function removeDailyCheckin(
   supabase: SupabaseClient,

@@ -15,7 +15,7 @@ const ORG = 'org-1';
 const MINE = '00000000-0000-0000-0000-000000000001';
 const SIBLING = '00000000-0000-0000-0000-000000000002';
 
-function seed() {
+function seed(extraCheckins: Array<Record<string, unknown>> = []) {
   return createMultiOrgDb({
     organizations: [{ id: ORG }],
     campuses: [
@@ -68,6 +68,7 @@ function seed() {
         checkin_date: '2026-10-21',
         checked_in_at: '2026-10-21T07:00:00+00:00',
       },
+      ...extraCheckins,
     ],
   });
 }
@@ -87,8 +88,9 @@ async function get(
   roles = ['parent'],
   scope: readonly string[] = [MINE, SIBLING],
   failTable?: string,
+  extraCheckins: Array<Record<string, unknown>> = [],
 ) {
-  const db = seed();
+  const db = seed(extraCheckins);
   if (failTable) {
     const client = db.client as unknown as { from: (t: string) => unknown };
     const from = client.from.bind(client);
@@ -114,6 +116,27 @@ describe('GET /api/me/attendance/checkins（#1075）', () => {
     expect(status).toBe(200);
     // 08:42Z = 台北 16:42；兄弟姊妹的、期間外的都不在（org 由孩子範圍隱含，同列表那支）
     expect(body.data).toEqual([{ date: '2026-10-21', time: '16:42' }]);
+  });
+
+  // 一人一校一天一筆（12-06）：跨校那天兩張卡 → 一天一列、取最早那張
+  it('同一天兩校各一張卡 → 只回一列，時間是較早那張', async () => {
+    const { body } = await get(
+      `childId=${MINE}&dateFrom=2026-10-10&dateTo=2026-10-22`,
+      undefined,
+      undefined,
+      undefined,
+      [
+        {
+          id: 'k5',
+          org_id: ORG,
+          campus_id: 'c-session',
+          student_id: MINE,
+          checkin_date: '2026-10-21',
+          checked_in_at: '2026-10-21T06:00:00+00:00',
+        },
+      ],
+    );
+    expect(body.data).toEqual([{ date: '2026-10-21', time: '14:00' }]);
   });
 
   it('dailyCheckinCampusIds：孩子報過名（含已退班）的分校裡，生效模式是日到班的', async () => {

@@ -10,6 +10,7 @@ import {
   type LeaveWindow,
 } from '../../lib/leave-covers-session';
 import { findInOrg } from '../../lib/org-scope';
+import { checkinCoversSession } from '../../lib/session-arrivals';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import {
@@ -234,7 +235,7 @@ app.openapi(
       resolveAttendanceModes(supabase, orgId, campusIds),
       supabase
         .from('daily_checkins')
-        .select('checkin_date')
+        .select('checkin_date, campus_id')
         .eq('org_id', orgId)
         .eq('student_id', id)
         .gte('checkin_date', from)
@@ -258,9 +259,15 @@ app.openapi(
     const queryError = [modes, checkins, records, leaves].find((r) => r.error)?.error;
     if (queryError) return fail(queryError.message);
     const modeOf = modes.modeOf!;
-    const checkinDates = new Set(
-      ((checkins.data ?? []) as Array<{ checkin_date: string }>).map((row) => row.checkin_date),
-    );
+    // 一人一校一天一筆（12-06）：一天可能有好幾張卡，要有一張蓋得到這堂的分校才算到
+    const checkinRows = (checkins.data ?? []) as Array<{
+      checkin_date: string;
+      campus_id: string | null;
+    }>;
+    const checkinCovers = (date: string, campusId: string | null) =>
+      checkinRows.some(
+        (row) => row.checkin_date === date && checkinCoversSession(row.campus_id ?? null, campusId),
+      );
     // 系統沒有遲到格（只有 present／absent／on_leave）；舊資料若有 late 也算到
     const presentEvents = new Set(
       ((records.data ?? []) as Array<{ event_id: string; status: string }>)
@@ -287,7 +294,7 @@ app.openapi(
         const pending = date === today && !held.some(started);
         const came = held.some((s) =>
           modeOf(s.campusId) === 'daily_checkin'
-            ? checkinDates.has(date)
+            ? checkinCovers(date, s.campusId)
             : s.eventId !== null && presentEvents.has(s.eventId),
         );
         if (came) return 'came';
