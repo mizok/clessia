@@ -47,39 +47,75 @@ const MAX_DAYS = 366;
 
 const DayStateSchema = z.enum(['came', 'absent', 'on_leave', 'cancelled', 'future']);
 
-const AttendanceDaysSchema = z
-  .object({
-    days: z.array(
+const DaySchema = z.object({
+  date: z.string(),
+  state: DayStateSchema,
+  /**
+   * 那天上的課全在日到班分校（#2500）：這種天的 `absent` 是「沒刷卡」，不是點過名的缺席 ——
+   * 老師端寫成灰字「無紀錄」（跟到班名單同一套），不寫紅字「沒到」。全停課的天是 false
+   */
+  dailyCheckin: z.boolean(),
+  sessions: z.array(
+    z.object({
+      sessionId: z.string(),
+      className: z.string(),
+      startTime: z.string().nullable(),
+      status: z.string(),
+    }),
+  ),
+});
+
+const SummarySchema = z.object({
+  /** 該到的天數（非停課、非未來）—— A6「到班 x／y 天」的 y */
+  due: z.number(),
+  came: z.number(),
+  absentDates: z.array(z.string()),
+});
+
+/**
+ * 按分校分組（擁有者 12-06）：學生頁出勤章先分分校、再依那校的點名方式呈現。
+ * 日到班分校給 `days`＋`summary`（同頂層的格子，只是母體限這一校的課、「到」限蓋得到這一校的卡）；
+ * 隨堂分校給 `sessions`（一堂一列，判定跟格子同一套，只是逐堂不合併）。
+ */
+const CampusSchema = z.discriminatedUnion('mode', [
+  z.object({
+    campusId: z.string(),
+    name: z.string(),
+    mode: z.literal('daily_checkin'),
+    days: z.array(DaySchema),
+    summary: SummarySchema,
+  }),
+  z.object({
+    campusId: z.string(),
+    name: z.string(),
+    mode: z.literal('per_session'),
+    sessions: z.array(
       z.object({
+        sessionId: z.string(),
         date: z.string(),
+        classId: z.string(),
+        className: z.string(),
+        startTime: z.string().nullable(),
+        endTime: z.string().nullable(),
         state: DayStateSchema,
-        /**
-         * 那天上的課全在日到班分校（#2500）：這種天的 `absent` 是「沒刷卡」，不是點過名的缺席 ——
-         * 老師端寫成灰字「無紀錄」（跟到班名單同一套），不寫紅字「沒到」。全停課的天是 false
-         */
-        dailyCheckin: z.boolean(),
-        sessions: z.array(
-          z.object({
-            sessionId: z.string(),
-            className: z.string(),
-            startTime: z.string().nullable(),
-            status: z.string(),
-          }),
-        ),
       }),
     ),
-    summary: z.object({
-      /** 該到的天數（非停課、非未來）—— A6「到班 x／y 天」的 y */
-      due: z.number(),
-      came: z.number(),
-      absentDates: z.array(z.string()),
-    }),
+  }),
+]);
+
+const AttendanceDaysSchema = z
+  .object({
+    /** 全學生一天一格（任一校有到就算那天）：色面「這學期到班」、紀錄時間軸、老師端學生卡讀這裡 */
+    days: z.array(DaySchema),
+    summary: SummarySchema,
     /** 今天有他的課（非停課）→ 最早那堂開始時間 */
     today: z.object({ startTime: z.string().nullable() }).nullable(),
     /** 區間內今天之後的第一堂（非停課）。區間外的不找 */
     nextSession: z
       .object({ date: z.string(), startTime: z.string().nullable(), className: z.string() })
       .nullable(),
+    /** 有他的課的分校（區間內、母體同上），依校名排 */
+    campuses: z.array(CampusSchema),
   })
   .openapi('StudentAttendanceDays');
 
@@ -231,8 +267,11 @@ app.openapi(
     const campusIds = [...new Set(sessions.flatMap((s) => (s.campusId ? [s.campusId] : [])))];
     const eventIds = sessions.flatMap((s) => (s.eventId ? [s.eventId] : []));
 
-    const [modes, checkins, records, leaves] = await Promise.all([
+    const [modes, campusRows, checkins, records, leaves] = await Promise.all([
       resolveAttendanceModes(supabase, orgId, campusIds),
+      campusIds.length === 0
+        ? Promise.resolve({ data: [], error: null })
+        : supabase.from('campuses').select('id, name').eq('org_id', orgId).in('id', campusIds),
       supabase
         .from('daily_checkins')
         .select('checkin_date, campus_id')
@@ -256,7 +295,7 @@ app.openapi(
         .lte('start_date', to)
         .gte('end_date', from),
     ]);
-    const queryError = [modes, checkins, records, leaves].find((r) => r.error)?.error;
+    const queryError = [modes, campusRows, checkins, records, leaves].find((r) => r.error)?.error;
     if (queryError) return fail(queryError.message);
     const modeOf = modes.modeOf!;
     // 一人一校一天一筆（12-06）：一天可能有好幾張卡，要有一張蓋得到這堂的分校才算到
@@ -281,65 +320,105 @@ app.openapi(
     const started = (s: DaySession) =>
       s.startTime !== null && new Date(`${s.date}T${s.startTime}:00+08:00`).getTime() <= now;
 
-    const byDate = new Map<string, DaySession[]>();
-    for (const session of sessions) {
-      byDate.set(session.date, [...(byDate.get(session.date) ?? []), session]);
-    }
-
-    const days = [...byDate].map(([date, list]) => {
-      const held = list.filter((s) => s.status !== 'cancelled');
-      const state = ((): z.infer<typeof DayStateSchema> => {
-        if (held.length === 0) return 'cancelled';
-        if (date > today) return 'future';
-        const pending = date === today && !held.some(started);
-        const came = held.some((s) =>
-          modeOf(s.campusId) === 'daily_checkin'
-            ? checkinCovers(date, s.campusId)
-            : s.eventId !== null && presentEvents.has(s.eventId),
-        );
-        if (came) return 'came';
-        const onLeave = held.some((s) =>
-          leaveWindows.some((leave) =>
-            leaveCoversSession(leave, {
-              sessionId: s.sessionId,
-              date,
-              startTime: s.startTime,
-              endTime: s.endTime,
-            }),
-          ),
-        );
-        if (onLeave) return 'on_leave';
-        return pending ? 'future' : 'absent';
-      })();
-      return {
-        date,
-        state,
-        dailyCheckin: held.length > 0 && held.every((s) => modeOf(s.campusId) === 'daily_checkin'),
-        sessions: list.map((s) => ({
+    const isPresent = (s: DaySession) =>
+      modeOf(s.campusId) === 'daily_checkin'
+        ? checkinCovers(s.date, s.campusId)
+        : s.eventId !== null && presentEvents.has(s.eventId);
+    const isOnLeave = (s: DaySession) =>
+      leaveWindows.some((leave) =>
+        leaveCoversSession(leave, {
           sessionId: s.sessionId,
-          className: s.className,
+          date: s.date,
           startTime: s.startTime,
-          status: s.status,
-        })),
-      };
-    });
+          endTime: s.endTime,
+        }),
+      );
 
-    const due = days.filter((d) => d.state !== 'cancelled' && d.state !== 'future');
-    const heldToday = (byDate.get(today) ?? []).filter((s) => s.status !== 'cancelled');
+    /** 一組課（一天的、或單獨一堂）的狀態：格子與隨堂清單同一套判定 */
+    const stateOf = (date: string, list: DaySession[]): z.infer<typeof DayStateSchema> => {
+      const held = list.filter((s) => s.status !== 'cancelled');
+      if (held.length === 0) return 'cancelled';
+      if (date > today) return 'future';
+      if (held.some(isPresent)) return 'came';
+      if (held.some(isOnLeave)) return 'on_leave';
+      return date === today && !held.some(started) ? 'future' : 'absent';
+    };
+
+    const buildDays = (list: DaySession[]) => {
+      const byDate = new Map<string, DaySession[]>();
+      for (const session of list) {
+        byDate.set(session.date, [...(byDate.get(session.date) ?? []), session]);
+      }
+      return [...byDate].map(([date, ds]) => {
+        const held = ds.filter((s) => s.status !== 'cancelled');
+        return {
+          date,
+          state: stateOf(date, ds),
+          dailyCheckin:
+            held.length > 0 && held.every((s) => modeOf(s.campusId) === 'daily_checkin'),
+          sessions: ds.map((s) => ({
+            sessionId: s.sessionId,
+            className: s.className,
+            startTime: s.startTime,
+            status: s.status,
+          })),
+        };
+      });
+    };
+    const summarize = (ds: ReturnType<typeof buildDays>) => {
+      const due = ds.filter((d) => d.state !== 'cancelled' && d.state !== 'future');
+      return {
+        due: due.length,
+        came: due.filter((d) => d.state === 'came').length,
+        absentDates: due.filter((d) => d.state === 'absent').map((d) => d.date),
+      };
+    };
+
+    const days = buildDays(sessions);
+    const heldToday = sessions.filter((s) => s.date === today && s.status !== 'cancelled');
     const next = sessions.find((s) => s.date > today && s.status !== 'cancelled');
+
+    const nameOf = new Map(
+      ((campusRows.data ?? []) as Array<{ id: string; name: string }>).map((r) => [r.id, r.name]),
+    );
+    const campuses = campusIds
+      .map((campusId) => {
+        const mine = sessions.filter((s) => s.campusId === campusId);
+        const head = { campusId, name: nameOf.get(campusId) ?? '' };
+        if (modeOf(campusId) === 'daily_checkin') {
+          const campusDays = buildDays(mine);
+          return {
+            ...head,
+            mode: 'daily_checkin' as const,
+            days: campusDays,
+            summary: summarize(campusDays),
+          };
+        }
+        return {
+          ...head,
+          mode: 'per_session' as const,
+          sessions: mine.map((s) => ({
+            sessionId: s.sessionId,
+            date: s.date,
+            classId: s.classId,
+            className: s.className,
+            startTime: s.startTime,
+            endTime: s.endTime,
+            state: stateOf(s.date, [s]),
+          })),
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
 
     return c.json(
       {
         days,
-        summary: {
-          due: due.length,
-          came: due.filter((d) => d.state === 'came').length,
-          absentDates: due.filter((d) => d.state === 'absent').map((d) => d.date),
-        },
+        summary: summarize(days),
         today: heldToday.length > 0 ? { startTime: heldToday[0]!.startTime } : null,
         nextSession: next
           ? { date: next.date, startTime: next.startTime, className: next.className }
           : null,
+        campuses,
       },
       200,
     );

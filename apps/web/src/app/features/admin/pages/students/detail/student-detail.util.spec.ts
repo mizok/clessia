@@ -19,6 +19,7 @@ const att = (over: Partial<StudentAttendanceDays> = {}): StudentAttendanceDays =
   summary: { due: 0, came: 0, absentDates: [] },
   today: null,
   nextSession: null,
+  campuses: [],
   ...over,
 });
 

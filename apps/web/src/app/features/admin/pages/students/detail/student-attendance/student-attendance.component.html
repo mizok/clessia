@@ -1,0 +1,280 @@
+<!-- 出勤章（擁有者 12-06）：先分分校（兩校以上才有 pill），日到班＝到班格、隨堂＝一堂一列 -->
+<section aria-labelledby="sd-att">
+  <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-surface-border pb-3">
+    <h2
+      id="sd-att"
+      class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] text-zinc-900 wide:text-3xl"
+    >
+      到班
+    </h2>
+    <span
+      class="text-md text-zinc-500 tabular-nums"
+      data-testid="absent-line"
+      [attr.title]="headline().title"
+      >{{ headline().text }}</span
+    >
+  </div>
+
+  @if (failed()) {
+    <app-load-failed
+      compact
+      description="沒有讀到到班資料，可能是連線問題"
+      (retry)="retry.emit()"
+    />
+  } @else if (attendance()) {
+    @if (campus(); as c) {
+      @if (campuses().length > 1) {
+        <div class="mt-4 flex flex-wrap gap-2" role="group" aria-label="分校">
+          @for (x of campuses(); track x.campusId) {
+            @let on = x.campusId === c.campusId;
+            <button
+              type="button"
+              class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-solid px-4 text-md font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500"
+              [class]="
+                on
+                  ? 'border-zinc-900 bg-zinc-900 text-white'
+                  : 'border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50'
+              "
+              [attr.aria-pressed]="on"
+              data-testid="att-campus"
+              (click)="pick(x.campusId)"
+            >
+              {{ x.name }}
+              <small class="text-sm font-medium opacity-80">{{ modeLabels[x.mode] }}</small>
+            </button>
+          }
+        </div>
+      }
+
+      @if (c.mode === 'daily_checkin') {
+        <!-- 按月分組（擁有者 12-03）：月份標頭常駐、旁邊摘要；更早的月份摺成一列，點開才展格（展開不記住） -->
+        <div class="mt-6 flex flex-col gap-4">
+          @for (m of dayMonths(); track m.key) {
+            @let open = !m.collapsed || openMonths().has(m.key);
+            <div data-testid="att-month">
+              <ng-container
+                [ngTemplateOutlet]="monthHead"
+                [ngTemplateOutletContext]="{ $implicit: m, open: open }"
+              />
+              @if (open) {
+                <div
+                  class="mt-1 grid grid-cols-8 gap-1 wide:grid-cols-16"
+                  role="list"
+                  [attr.aria-label]="m.label + '每個上課日的到班'"
+                >
+                  @for (d of m.days; track d.date) {
+                    <!-- 一格兩行（擁有者 12-03，同老師端學生面板）：上日期、下狀態字；未來的格只寫日期 -->
+                    <span
+                      class="flex h-11 flex-col items-center justify-center overflow-hidden rounded-sm text-xs leading-tight font-semibold whitespace-nowrap tabular-nums"
+                      [class]="cellClass[d.state]"
+                      role="listitem"
+                      [attr.title]="cellTitle(d)"
+                      [attr.aria-label]="cellTitle(d)"
+                      ><small class="text-xs font-normal opacity-75">{{ shortDate(d.date) }}</small>
+                      @if (d.state !== 'future') {
+                        <span>{{ cellLabels[d.state] }}</span>
+                      }
+                    </span>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+      } @else {
+        <!-- 隨堂分校：工具列（篩選、日期區間）→ 清單按月分組，新的在上 -->
+        <div class="mt-4 flex flex-wrap items-center gap-2">
+          <app-filter-toggle
+            class="tbar-control"
+            [always]="true"
+            [summary]="filterCount() > 0 ? '' + filterCount() : ''"
+            [active]="filterCount() > 0"
+            [open]="filterOpen()"
+            controls="att-filters"
+            (click)="filterPanel.toggle($event)"
+          />
+          <button
+            type="button"
+            class="tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-medium whitespace-nowrap text-zinc-900 tabular-nums hover:border-zinc-400"
+            [attr.aria-expanded]="rangeOpen()"
+            aria-controls="att-range"
+            data-testid="att-range"
+            (click)="rangePanel.toggle($event)"
+          >
+            <i class="pi pi-calendar text-sm" aria-hidden="true"></i>
+            {{ rangeText() }}
+            <i class="pi pi-chevron-down text-xs text-zinc-500" aria-hidden="true"></i>
+          </button>
+        </div>
+        @if (filterCount() > 0) {
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <app-active-filters [filters]="activeFilters()" (removed)="removeFilter($event)" />
+            <button
+              type="button"
+              class="min-h-11 cursor-pointer border-0 bg-transparent px-2 text-md font-semibold text-zinc-700 underline hover:text-zinc-900"
+              (click)="clearFilters()"
+            >
+              清除
+            </button>
+          </div>
+        }
+
+        <app-filter-panel
+          #filterPanel
+          [hasFilters]="filterCount() > 0"
+          (cleared)="clearFilters()"
+          (openChange)="filterOpen.set($event)"
+        >
+          <ng-template>
+            <div id="att-filters" class="flex flex-col gap-4">
+              <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
+                <legend class="mb-2 p-0 text-sm font-semibold text-zinc-600">結果</legend>
+                <div class="flex flex-wrap gap-2">
+                  @for (r of results; track r) {
+                    <app-filter-chip [active]="resultFilter().has(r)" (toggled)="toggleResult(r)">{{
+                      cellLabels[r]
+                    }}</app-filter-chip>
+                  }
+                </div>
+              </fieldset>
+              <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
+                <legend class="mb-2 p-0 text-sm font-semibold text-zinc-600">班級</legend>
+                <div class="flex flex-wrap gap-2">
+                  @for (k of classOptions(); track k.id) {
+                    <app-filter-chip
+                      [active]="classFilter().has(k.id)"
+                      (toggled)="toggleClass(k.id)"
+                      >{{ k.name }}</app-filter-chip
+                    >
+                  }
+                </div>
+              </fieldset>
+            </div>
+          </ng-template>
+        </app-filter-panel>
+
+        <app-filter-panel #rangePanel heading="日期區間" (openChange)="rangeOpen.set($event)">
+          <ng-template>
+            <div id="att-range" class="flex flex-col gap-3">
+              <div class="flex flex-wrap gap-2">
+                @for (q of quickRanges(); track q.label) {
+                  <app-filter-chip
+                    [active]="activeQuick() === q.label"
+                    (toggled)="setRange(q.range)"
+                    >{{ q.label }}</app-filter-chip
+                  >
+                }
+              </div>
+              <p-datepicker
+                [inline]="true"
+                selectionMode="range"
+                [ngModel]="pickerValue()"
+                (ngModelChange)="onPicker($event)"
+                ariaLabel="日期區間"
+              />
+            </div>
+          </ng-template>
+        </app-filter-panel>
+
+        <div class="mt-4 flex flex-col gap-4">
+          @for (m of sessionMonths(); track m.key) {
+            @let open = !m.collapsed || openMonths().has(m.key);
+            <div data-testid="att-month">
+              <ng-container
+                [ngTemplateOutlet]="monthHead"
+                [ngTemplateOutletContext]="{ $implicit: m, open: open }"
+              />
+              @if (open) {
+                <ul
+                  class="m-0 max-w-[720px] list-none border-0 border-t border-solid border-surface-border p-0"
+                  [attr.aria-label]="m.label + '每一堂的到班'"
+                >
+                  @for (s of m.days; track s.sessionId) {
+                    @let future = s.state === 'future';
+                    <li
+                      class="grid min-h-11 grid-cols-[3.5em_1fr_auto] items-baseline gap-3 border-0 border-b border-solid border-surface-border py-2"
+                      [class.text-zinc-500]="future"
+                      data-testid="att-row"
+                    >
+                      <span
+                        class="tabular-nums"
+                        [class.font-semibold]="!future"
+                        [class.text-zinc-900]="!future"
+                        >{{ shortDate(s.date) }}</span
+                      >
+                      <span class="min-w-0" [class.text-zinc-900]="!future">
+                        {{ s.className }}
+                        <small class="block text-sm text-zinc-500">{{ sessionTimeText(s) }}</small>
+                      </span>
+                      <span
+                        class="whitespace-nowrap"
+                        [class.font-semibold]="s.state === 'came' || s.state === 'absent'"
+                        [class.text-error-700]="s.state === 'absent'"
+                        [class.text-zinc-500]="s.state === 'cancelled'"
+                        [class.text-zinc-900]="s.state === 'came' || s.state === 'on_leave'"
+                        data-testid="att-result"
+                        >{{ resultLabel(s) }}</span
+                      >
+                    </li>
+                  }
+                </ul>
+              }
+            </div>
+          } @empty {
+            <p class="m-0 py-4 text-base text-zinc-700">這段區間沒有符合的堂。</p>
+          }
+        </div>
+        <p class="m-0 mt-3 text-sm text-zinc-500 tabular-nums" data-testid="att-count">
+          {{ countLine() }}
+        </p>
+      }
+    } @else {
+      <p class="m-0 py-6 text-base text-zinc-700">這段期間還沒有他的課。</p>
+    }
+  } @else if (settled()) {
+    <p class="m-0 py-6 text-base text-zinc-700">這學期還沒有他的課。</p>
+  }
+</section>
+
+<!-- 月份標頭（格子與清單共用）：近的月份常駐，舊的摺成一列可點開 -->
+<ng-template #monthHead let-m let-open="open">
+  @if (m.collapsed) {
+    <button
+      type="button"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-sm border-0 bg-transparent px-1 text-left hover:bg-zinc-50"
+      [attr.aria-expanded]="open"
+      (click)="toggleMonth(m.key)"
+    >
+      <span class="text-md font-semibold text-zinc-900">{{ m.label }}</span>
+      <ng-container
+        [ngTemplateOutlet]="monthSummary"
+        [ngTemplateOutletContext]="{ $implicit: m }"
+      />
+      <i
+        class="pi ml-auto text-sm text-zinc-500"
+        [class.pi-chevron-down]="!open"
+        [class.pi-chevron-up]="open"
+        aria-hidden="true"
+      ></i>
+    </button>
+  } @else {
+    <div class="flex min-h-11 items-center gap-3 px-1">
+      <span class="text-md font-semibold text-zinc-900">{{ m.label }}</span>
+      <ng-container
+        [ngTemplateOutlet]="monthSummary"
+        [ngTemplateOutletContext]="{ $implicit: m }"
+      />
+    </div>
+  }
+</ng-template>
+
+<ng-template #monthSummary let-m>
+  <span class="text-sm text-zinc-600" data-testid="att-month-summary">
+    @for (x of m.summary; track x.text; let last = $last) {
+      <span [class.text-error-700]="x.absent">{{ x.text }}</span>
+      @if (!last) {
+        ·
+      }
+    }
+  </span>
+</ng-template>

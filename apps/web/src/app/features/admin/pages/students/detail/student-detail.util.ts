@@ -1,4 +1,9 @@
-import type { StudentAttendanceDays } from '@core/students.service';
+import type {
+  AttendanceSessionRow,
+  AttendanceState,
+  AttendanceSummary,
+  StudentAttendanceDays,
+} from '@core/students.service';
 import type { StudentSummary, SubjectAverage } from '@core/scores.service';
 import { addDaysToDateString, taipeiDateString } from '@core/system-clock.service';
 
@@ -41,9 +46,7 @@ export function dateWithWeekday(date: string): string {
 /** 到班格最近幾天的月份預設展開（擁有者 12-03：一年後是整面「到」牆，更早的摺成摘要） */
 const OPEN_DAYS_BACK = 56;
 
-type AttendanceDay = StudentAttendanceDays['days'][number];
-
-export interface AttendanceMonth {
+export interface AttendanceMonth<T extends Dated = Dated> {
   /** `2026-10` */
   readonly key: string;
   /** `10 月`；不是今年寫 `2025 年 12 月` */
@@ -52,13 +55,24 @@ export interface AttendanceMonth {
   readonly summary: ReadonlyArray<{ readonly text: string; readonly absent: boolean }>;
   /** 整個月都在「今天往前 56 天」之前 → 預設摺起 */
   readonly collapsed: boolean;
-  readonly days: readonly AttendanceDay[];
+  readonly days: readonly T[];
 }
 
-/** 到班格按月分組（擁有者 12-03）：月份標頭常駐、摘要看得到沒到／停課，更早的月份預設摺起 */
-export function attendanceMonths(days: readonly AttendanceDay[], today: string): AttendanceMonth[] {
+interface Dated {
+  readonly date: string;
+  readonly state: AttendanceState;
+}
+
+/**
+ * 到班格按月分組（擁有者 12-03）：月份標頭常駐、摘要看得到沒到／停課，更早的月份預設摺起。
+ * 隨堂清單（12-06）一堂一列也走這支：月份順序跟著輸入（格子舊→新、清單新→舊）
+ */
+export function attendanceMonths<T extends Dated>(
+  days: readonly T[],
+  today: string,
+): AttendanceMonth<T>[] {
   const openFrom = addDaysToDateString(today, -OPEN_DAYS_BACK).slice(0, 7);
-  const byMonth = new Map<string, AttendanceDay[]>();
+  const byMonth = new Map<string, T[]>();
   for (const d of days) {
     const key = d.date.slice(0, 7);
     byMonth.set(key, [...(byMonth.get(key) ?? []), d]);
@@ -119,7 +133,7 @@ export const ATTENDANCE_STATE_LABELS = {
  * 「沒到 1 天：8/22」那句；沒有就寫「都有到」。
  * 超過 3 天只列最近 3 天、後面寫「等 N 天」（稿只畫過 1 天；完整日期給 `absentTitle` 放 title）。
  */
-export function absentLine(att: StudentAttendanceDays, today: string): string {
+export function absentLine(att: { summary: AttendanceSummary }, today: string): string {
   const dates = [...att.summary.absentDates].sort();
   if (dates.length === 0) return att.summary.due > 0 ? '這段期間該到的都有到' : '';
   const short = (ds: string[]) => ds.map((d) => shortDate(d, today)).join('、');
@@ -128,10 +142,29 @@ export function absentLine(att: StudentAttendanceDays, today: string): string {
 }
 
 /** `absentLine` 縮短時，完整日期放 title；沒縮短就不需要 */
-export function absentTitle(att: StudentAttendanceDays, today: string): string | null {
+export function absentTitle(att: { summary: AttendanceSummary }, today: string): string | null {
   const dates = [...att.summary.absentDates].sort();
   if (dates.length <= 3) return null;
   return `沒到 ${dates.length} 天：${dates.map((d) => shortDate(d, today)).join('、')}`;
+}
+
+/** 隨堂分校的章右句（12-06）：數堂不數天；沒有就寫「都有到」，還沒有該到的堂就空 */
+export function sessionAbsentLine(rows: readonly AttendanceSessionRow[]): string {
+  const absent = rows.filter((r) => r.state === 'absent').length;
+  if (absent > 0) return `沒到 ${absent} 堂`;
+  return rows.some((r) => r.state === 'came' || r.state === 'on_leave')
+    ? '這段期間該到的都有到'
+    : '';
+}
+
+/** 隨堂清單一列的小字：`週六 14:00–15:30` */
+export function sessionTimeText(row: AttendanceSessionRow): string {
+  const [y, m, d] = row.date.split('-').map(Number);
+  const wd = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  const time = row.startTime
+    ? `${hhmm(row.startTime)}${row.endTime ? '–' + hhmm(row.endTime) : ''}`
+    : '';
+  return [`週${wd}`, time].filter(Boolean).join(' ');
 }
 
 /** 副行的班級段：一個班寫班名；多個寫「班A 等 N 班」 */
