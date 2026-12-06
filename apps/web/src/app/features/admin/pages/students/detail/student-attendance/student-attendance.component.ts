@@ -174,13 +174,13 @@ export class StudentAttendanceComponent {
   });
   protected readonly quickRanges = computed(() => {
     const today = this.today();
+    // 計畫席 12-07：拿掉「這學期」（沒有學期概念，跟「全部」是同一段）
     return [
-      { label: '這學期', range: this.range() },
-      { label: '近 30 天', range: { from: addDaysToDateString(today, -29), to: today } },
       { label: '全部', range: this.fullRange() },
+      { label: '近 30 天', range: { from: addDaysToDateString(today, -29), to: today } },
     ].filter((q): q is { label: string; range: Range } => q.range !== null);
   });
-  /** 兩個快選同一段時（這學期＝全部）只亮第一個 */
+  /** 區間跟哪個快選同一段就亮哪個（同時符合時只亮第一個） */
   protected readonly activeQuick = computed(() => {
     const a = this.activeRange();
     return this.quickRanges().find((q) => q.range.from === a?.from && q.range.to === a.to)?.label;

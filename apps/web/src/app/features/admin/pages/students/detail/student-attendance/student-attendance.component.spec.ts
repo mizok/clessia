@@ -243,13 +243,13 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       await fixture.whenStable();
       expect(
         [...document.body.querySelectorAll('app-filter-chip button')].map((b) => text(b)),
-      ).toEqual(['這學期', '近 30 天', '全部']);
-      // 這學期＝全部（同一段）時只亮第一個
+      ).toEqual(['全部', '近 30 天']);
+      // 預設區間＝全部
       expect(
         [...document.body.querySelectorAll('app-filter-chip button')].map((b) =>
           b.getAttribute('aria-pressed'),
         ),
-      ).toEqual(['true', 'false', 'false']);
+      ).toEqual(['true', 'false']);
       chip('近 30 天').click();
       fixture.detectChanges();
 
