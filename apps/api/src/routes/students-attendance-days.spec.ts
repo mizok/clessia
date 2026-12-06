@@ -98,8 +98,9 @@ function seed(teacherClassId: string | null = null, extraCheckins: ExtraCheckin[
     ],
     organizations: [{ id: ORG }],
     campuses: [
-      { id: 'campus-d', org_id: ORG, name: 'A 校', attendance_mode: 'daily_checkin' },
-      { id: 'campus-s', org_id: ORG, name: 'B 校', attendance_mode: 'per_session' },
+      // 校名順序刻意跟課堂順序（日到班那校的課先出現）相反，才驗得到「依校名排」
+      { id: 'campus-d', org_id: ORG, name: 'B 校', attendance_mode: 'daily_checkin' },
+      { id: 'campus-s', org_id: ORG, name: 'A 校', attendance_mode: 'per_session' },
     ],
     daily_checkins: [
       { org_id: ORG, student_id: SID, checkin_date: '2026-03-02' },
@@ -330,10 +331,10 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     it('一校一組、依校名排；日到班那校只有它的課，隨堂那校逐堂一列（退班後的不算）', async () => {
       const campuses = await campusesOf(PATH);
       expect(campuses.map((c) => [c.name, c.mode])).toEqual([
-        ['A 校', 'daily_checkin'],
-        ['B 校', 'per_session'],
+        ['A 校', 'per_session'],
+        ['B 校', 'daily_checkin'],
       ]);
-      const [daily, perSession] = campuses;
+      const [perSession, daily] = campuses;
       if (daily?.mode !== 'daily_checkin' || perSession?.mode !== 'per_session')
         throw new Error('分組形狀不對');
       expect(Object.fromEntries(daily.days.map((d) => [d.date, d.state]))).toEqual({
@@ -363,10 +364,10 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
 
     it('日到班那校的「到」只認蓋得到這一校的卡：別校的卡不算', async () => {
       vi.setSystemTime(new Date('2026-03-10T15:30:00+08:00'));
-      const [daily] = await campusesOf(PATH, null, null, [
+      const [, daily] = await campusesOf(PATH, null, null, [
         { checkin_date: '2026-03-10', campus_id: 'campus-s' },
       ]);
-      if (daily?.mode !== 'daily_checkin') throw new Error('第一校應是日到班');
+      if (daily?.mode !== 'daily_checkin') throw new Error('第二校（B 校）應是日到班');
       expect(daily.days.find((d) => d.date === '2026-03-10')?.state).toBe('absent');
       expect(daily.summary.absentDates).toEqual(['2026-03-10']);
     });
@@ -380,7 +381,7 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
 
     it('老師只拿到自己任課那班的分校', async () => {
       const campuses = await campusesOf(PATH, null, 'c-sess');
-      expect(campuses.map((c) => c.name)).toEqual(['B 校']);
+      expect(campuses.map((c) => c.name)).toEqual(['A 校']);
     });
   });
 });

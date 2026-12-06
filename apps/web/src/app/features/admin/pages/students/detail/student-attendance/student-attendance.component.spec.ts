@@ -1,6 +1,8 @@
 import { signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
+import { DatePicker } from 'primeng/datepicker';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -263,6 +265,61 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
         '11/19',
       ]);
       expect(count()).toBe('區間內 6 堂。');
+    });
+
+    const openRange = async () => {
+      el().querySelector<HTMLButtonElement>('[data-testid="att-range"]')!.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+    };
+    const rangeText = () => text(el().querySelector('[data-testid="att-range"]'));
+
+    it('日期區間要選完起迄兩端才套：只選了起日不動清單', async () => {
+      render([perSessionB]);
+      await openRange();
+      const picker = fixture.debugElement.query(By.directive(DatePicker));
+      picker.triggerEventHandler('ngModelChange', [new Date('2026-12-01T00:00:00'), null]);
+      fixture.detectChanges();
+      expect(rangeText()).toBe('9/1 – 12/27');
+      expect(rows()).toHaveLength(7);
+
+      picker.triggerEventHandler('ngModelChange', [
+        new Date('2026-12-01T00:00:00'),
+        new Date('2026-12-06T00:00:00'),
+      ]);
+      fixture.detectChanges();
+      expect(rangeText()).toBe('12/1 – 12/6');
+      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6', '12/3']);
+    });
+
+    it('換校就回預設：日期區間也回到預設那段', async () => {
+      render([dailyA, perSessionB]);
+      await openRange();
+      chip('近 30 天').click();
+      fixture.detectChanges();
+      expect(rangeText()).toBe('11/7 – 12/6');
+
+      (pills()[0] as HTMLButtonElement).click();
+      fixture.detectChanges();
+      (pills()[1] as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(rangeText()).toBe('9/1 – 12/27');
+    });
+
+    it('點已選中的那顆分校：篩選與日期區間都留著', async () => {
+      render([dailyA, perSessionB]);
+      await openFilters();
+      chip('沒到').click();
+      fixture.detectChanges();
+      await openRange();
+      chip('近 30 天').click();
+      fixture.detectChanges();
+      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6', '11/19']);
+
+      (pills()[1] as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6', '11/19']);
+      expect(rangeText()).toBe('11/7 – 12/6');
     });
 
     it('換校就回預設（篩選不記住）', async () => {
