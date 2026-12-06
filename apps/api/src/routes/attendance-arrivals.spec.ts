@@ -81,6 +81,7 @@ function fakeDb(rows: Rows, failures: Failures | readonly string[] = {}) {
     // `maybeSingle` 照 eq 條件挑列 —— 只比列上有的欄位（多數 fixture 只填了要測的那幾欄）
     const eqs: Array<[string, unknown]> = [];
     const picked = () => data.filter((r) => eqs.every(([c, v]) => !(c in r) || r[c] === v));
+    const neqs: Array<[string, unknown]> = [];
     const terminal = {
       eq: (c: string, v: unknown) => {
         eqs.push([c, v]);
@@ -88,6 +89,11 @@ function fakeDb(rows: Rows, failures: Failures | readonly string[] = {}) {
       },
       is: (c: string, v: unknown) => {
         eqs.push([c, v]);
+        return builder;
+      },
+      // 取消時讀「同一天其餘的卡」（12-06）：清單讀取只照 neq 排除，其他條件照舊不過濾
+      neq: (c: string, v: unknown) => {
+        neqs.push([c, v]);
         return builder;
       },
       maybeSingle: () =>
@@ -131,7 +137,7 @@ function fakeDb(rows: Rows, failures: Failures | readonly string[] = {}) {
         Promise.resolve(
           failing.includes(table)
             ? { data: null, error: { message: `${table} 讀取失敗` } }
-            : { data, error: null },
+            : { data: data.filter((r) => neqs.every(([c, v]) => r[c] !== v)), error: null },
         ).then(resolve),
     };
     const builder: Record<string, unknown> = new Proxy(terminal, {

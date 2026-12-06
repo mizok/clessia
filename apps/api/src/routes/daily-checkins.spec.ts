@@ -611,6 +611,8 @@ describe('DELETE /api/daily-checkins/:id', () => {
             return query;
           },
           in: () => query,
+          // 同一天其餘的卡（一人一校一天一筆，12-06）：這裡沒有別張，`then` 回空陣列
+          neq: () => query,
           maybeSingle: () =>
             Promise.resolve({
               data:

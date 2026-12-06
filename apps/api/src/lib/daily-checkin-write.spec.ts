@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
 
-import { writeDailyCheckin } from './daily-checkin-write';
+import { removeDailyCheckin, writeDailyCheckin } from './daily-checkin-write';
 
 /**
  * #2708：老師先標「他到了」（manual）、學生之後掃碼（scan）→ 把那筆升級成掃碼紀錄，
@@ -183,5 +183,95 @@ describe('writeDailyCheckin —— 逐堂看分校的點名方式', () => {
     const out = await writeDailyCheckin(supabase, input('scan'));
     expect(out.error === null && out.eventIds).toEqual([]);
     expect(upserts.map((u) => u.table)).toEqual(['daily_checkins']);
+  });
+});
+
+/**
+ * 一人一校一天一筆（12-06）：取消一張卡時，同一天還留著的別張卡蓋得到的課堂不刪 present。
+ * 替身照 eq／neq 條件真的過濾，刪出勤時記下 `.in('event_id', …)` 的範圍。
+ */
+describe('removeDailyCheckin —— 同一天還有別張卡', () => {
+  const A = 'campus-a';
+  const B = 'campus-b';
+  function fakeRemove(cards: Array<{ id: string; campus_id: string | null }>) {
+    const tables: Record<string, Array<Record<string, unknown>>> = {
+      events: [
+        { id: 'ev-a', org_id: 'o1', event_date: '2026-12-03', campus_id: A },
+        { id: 'ev-b', org_id: 'o1', event_date: '2026-12-03', campus_id: B },
+      ],
+      daily_checkins: cards.map((c) => ({
+        ...c,
+        org_id: 'o1',
+        student_id: 's1',
+        checkin_date: '2026-12-03',
+      })),
+    };
+    const deletedEvents: string[] = [];
+    const supabase = {
+      from(table: string) {
+        const preds: Array<(r: Record<string, unknown>) => boolean> = [];
+        let deleting = false;
+        const q: Record<string, unknown> = {
+          select: () => q,
+          delete: () => ((deleting = true), q),
+          eq: (c: string, v: unknown) => (preds.push((r) => !(c in r) || r[c] === v), q),
+          neq: (c: string, v: unknown) => (preds.push((r) => r[c] !== v), q),
+          in: (c: string, v: unknown[]) => {
+            if (deleting && table === 'attendance_records') deletedEvents.push(...(v as string[]));
+            return q;
+          },
+          then: (ok: (v: unknown) => unknown) =>
+            Promise.resolve({
+              data: (tables[table] ?? []).filter((r) => preds.every((p) => p(r))),
+              error: null,
+            }).then(ok),
+        };
+        return q;
+      },
+    } as unknown as SupabaseClient;
+    return { supabase, deletedEvents };
+  }
+  const remove = (supabase: SupabaseClient, card: { id: string; campus_id: string | null }) =>
+    removeDailyCheckin(supabase, {
+      orgId: 'o1',
+      id: card.id,
+      studentId: 's1',
+      checkinDate: '2026-12-03',
+      campusId: card.campus_id,
+    });
+
+  it('NULL 卡＋A 校卡，取消 NULL 卡 → A 校課堂的 present 留著，只刪 B 校的', async () => {
+    const cards = [
+      { id: 'ck-null', campus_id: null },
+      { id: 'ck-a', campus_id: A },
+    ];
+    const { supabase, deletedEvents } = fakeRemove(cards);
+    await remove(supabase, cards[0]!);
+    expect(deletedEvents).toEqual(['ev-b']);
+  });
+
+  it('NULL 卡＋A 校卡，取消 A 校卡 → NULL 卡還蓋著 A 校，一筆都不刪', async () => {
+    const cards = [
+      { id: 'ck-null', campus_id: null },
+      { id: 'ck-a', campus_id: A },
+    ];
+    const { supabase, deletedEvents } = fakeRemove(cards);
+    await remove(supabase, cards[1]!);
+    expect(deletedEvents).toEqual([]);
+  });
+
+  it('A 校卡＋B 校卡，取消 A 校卡 → 只刪 A 校的；只剩一張卡時照舊', async () => {
+    const two = [
+      { id: 'ck-a', campus_id: A },
+      { id: 'ck-b', campus_id: B },
+    ];
+    const r1 = fakeRemove(two);
+    await remove(r1.supabase, two[0]!);
+    expect(r1.deletedEvents).toEqual(['ev-a']);
+
+    const alone = [{ id: 'ck-null', campus_id: null }];
+    const r2 = fakeRemove(alone);
+    await remove(r2.supabase, alone[0]!);
+    expect(r2.deletedEvents.sort()).toEqual(['ev-a', 'ev-b']);
   });
 });

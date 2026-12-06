@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AttendanceMode } from './attendance-mode';
 import type { CampusScope } from './campus-scope';
 import { enrolledEventIds } from './enrolled-events';
+import { checkinCoversSession } from './session-arrivals';
 import { toSessionRows } from './cancelled-session';
 import {
   LEAVE_WINDOW_COLUMNS,
@@ -261,7 +262,7 @@ export async function writeDailyCheckin(
  * 衍生的出勤紀錄**刪掉，不改成 `absent`** —— `attendance-rules.md` 第 6 節：沒有紀錄 ≠ 缺席。
  * **只刪打卡寫出來的那些**（`recorded_by_role = 'system'` + `present`）—— 老師事後手動改過的不能被抹掉。
  * 事件範圍跟寫入時同一組條件（#178）：當天、打卡有記分校就只看那個分校 —— 同一天別校那筆卡
- * 寫的 present 不動（一人一校一天一筆，12-06）。
+ * 寫的 present 不動，同一天還留著的別張卡蓋得到的課堂也不動（一人一校一天一筆，12-06）。
  */
 export async function removeDailyCheckin(
   supabase: SupabaseClient,
@@ -275,13 +276,31 @@ export async function removeDailyCheckin(
 ): Promise<{ attendanceRecordsRemoved: number }> {
   let eventsQuery = supabase
     .from('events')
-    .select('id')
+    .select('id, campus_id')
     .eq('org_id', input.orgId)
     .eq('event_date', input.checkinDate);
   if (input.campusId) eventsQuery = eventsQuery.eq('campus_id', input.campusId);
 
-  const { data: events } = await eventsQuery;
-  const eventIds = ((events ?? []) as Array<{ id: string }>).map((event) => event.id);
+  // 一人一校一天一筆（12-06）：同一天還留著的別張卡蓋得到的課堂，出席仍有依據，不刪 ——
+  // 取消不限分校（NULL）的卡不能連 A 校卡寫的一起刪；取消 A 校卡時 NULL 卡還蓋著 A 校的課
+  const [{ data: events }, { data: others }] = await Promise.all([
+    eventsQuery,
+    supabase
+      .from('daily_checkins')
+      .select('campus_id')
+      .eq('org_id', input.orgId)
+      .eq('student_id', input.studentId)
+      .eq('checkin_date', input.checkinDate)
+      .neq('id', input.id),
+  ]);
+  const remaining = ((others ?? []) as Array<{ campus_id: string | null }>).map(
+    (card) => card.campus_id ?? null,
+  );
+  const eventIds = ((events ?? []) as Array<{ id: string; campus_id?: string | null }>)
+    .filter(
+      (event) => !remaining.some((campus) => checkinCoversSession(campus, event.campus_id ?? null)),
+    )
+    .map((event) => event.id);
 
   let attendanceRecordsRemoved = 0;
   if (eventIds.length > 0) {

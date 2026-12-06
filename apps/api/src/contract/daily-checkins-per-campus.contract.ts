@@ -12,6 +12,7 @@ import { createServiceClientFromEnv } from '../lib/supabase';
  * - 同一學生同一天 C1、C2 各刷一次 → 兩筆都寫成功，兩校的課堂都補 present
  * - 同校再刷 → alreadyCheckedIn，不新增
  * - 取消 C1 那筆 → 只刪 C1 課堂的 present，C2 的不動
+ * - 取消一張卡時，同一天還留著的別張卡蓋得到的課堂 present 不刪（NULL 卡蓋全部）
  * - 約束本身：同校第二筆、不限分校（NULL）第二筆都衝突
  */
 
@@ -141,7 +142,7 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
     }
   }, 120_000);
 
-  const post = async (campusId: string) => {
+  const post = async (campusId: string | undefined) => {
     const res = await app.request(
       '/api/daily-checkins',
       {
@@ -196,6 +197,27 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
     expect(await present(fx.ev1)).toBe(false);
     expect(await present(fx.ev2)).toBe(true);
     expect((await cards()).map((c) => c.campus_id)).toEqual([fx.c2]);
+  });
+
+  const cancel = async (campusId: string | null) => {
+    const card = (await cards()).find((c) => c.campus_id === campusId)!;
+    const res = await app.request(`/api/daily-checkins/${card.id}`, { method: 'DELETE' }, env);
+    expect(res.status).toBe(200);
+  };
+
+  it('還留著的卡蓋得到的課堂不刪：取消 NULL 卡 → C2 卡的 present 留；取消 C1 卡 → NULL 卡蓋著，C1 present 留', async () => {
+    // 現況：只剩 C2 卡（上一支取消了 C1）。補一張不限分校的卡 → C1 課堂補 present
+    expect((await post(undefined)).status).toBe(201);
+    expect(await present(fx.ev1)).toBe(true);
+    await cancel(null);
+    expect(await present(fx.ev1)).toBe(false);
+    expect(await present(fx.ev2)).toBe(true);
+
+    expect((await post(fx.c1)).status).toBe(201);
+    expect((await post(undefined)).status).toBe(201);
+    await cancel(fx.c1);
+    expect(await present(fx.ev1)).toBe(true);
+    expect(await present(fx.ev2)).toBe(true);
   });
 
   it('約束：同校同日第二筆衝突；不限分校（NULL）一天也只能一筆', async () => {
