@@ -454,6 +454,32 @@ describe('GET /api/me/sessions', () => {
       expect(JSON.stringify(body)).not.toContain('行政小美');
     });
 
+    // #2750：改時間、補課照回給家長；建立課堂是後台建檔紀錄，API 端濾掉
+    it('changes[]：time_change、makeup 照回；creation 不回', async () => {
+      const seed = baseSeed({
+        sessions: [
+          session({
+            id: id(303),
+            class_id: CLASS_A,
+            session_date: '2026-10-05',
+            schedule_changes: [
+              { change_type: 'creation', created_at: '2026-09-01T00:00:00Z' },
+              {
+                change_type: 'time_change',
+                original_start_time: '17:00:00',
+                new_start_time: '18:00:00',
+                created_at: '2026-09-02T00:00:00Z',
+              },
+              { change_type: 'makeup', created_at: '2026-09-03T00:00:00Z' },
+            ],
+          }),
+        ],
+      });
+      const { body } = await get(appWith(seed));
+      const changes = body.data[0].changes as Array<{ changeType: string }>;
+      expect(changes.map((c) => c.changeType)).toEqual(['time_change', 'makeup']);
+    });
+
     // #2749 審核席：「以最後一筆停課／恢復為準」整個靠這裡依 created_at 排序 —— PostgREST 的嵌入不保證順序
     it('changes[] 依建立時間排序：替身故意亂序（後建的恢復上課排在前面），回應是停課在前、恢復在後', async () => {
       const seed = baseSeed({

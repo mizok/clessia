@@ -39,7 +39,14 @@ const SESSION_SELECT = `
 `;
 
 const ChangeSchema = z.object({
-  changeType: z.enum(['reschedule', 'substitute', 'cancellation', 'uncancel']),
+  changeType: z.enum([
+    'reschedule',
+    'substitute',
+    'cancellation',
+    'uncancel',
+    'time_change',
+    'makeup',
+  ]),
   originalDate: z.string().nullable(),
   originalStartTime: z.string().nullable(),
   originalEndTime: z.string().nullable(),
@@ -308,10 +315,11 @@ app.openapi(
         examCount: examCounts.get(sessionExamKey(s['class_id'] as string, date)) ?? 0,
         examNames: examNames.get(sessionExamKey(s['class_id'] as string, date)) ?? [],
         changes: many(s['schedule_changes'])
+          // 「建立課堂」是後台的建檔紀錄，家長不用看（#2750）
+          .filter((ch) => ch['change_type'] !== 'creation')
           .sort((a, b) => String(a['created_at']).localeCompare(String(b['created_at'])))
           .map((ch) => ({
-            changeType: ch['change_type'] as
-              'reschedule' | 'substitute' | 'cancellation' | 'uncancel',
+            changeType: ch['change_type'] as z.infer<typeof ChangeSchema>['changeType'],
             originalDate: (ch['original_session_date'] as string | null) ?? null,
             originalStartTime: hhmm(ch['original_start_time']),
             originalEndTime: hhmm(ch['original_end_time']),
