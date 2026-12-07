@@ -20,6 +20,7 @@ import { buildStudentDay, leavesTouchingSessions } from '../lib/student-day';
 import { requireRoles } from '../middleware/auth';
 import { toSessionRows } from '../lib/cancelled-session';
 import { isEnrolledOn, ENROLLED_STATUSES, ENROLLED_STATUS_OR } from '../lib/session-roster';
+import { trialStudentsOfSession } from '../lib/trial-roster';
 import { formatAuditSessionResourceName, logAudit } from '../utils/audit';
 import {
   teacherAttendanceWriteAccess,
@@ -222,6 +223,11 @@ const RosterStudentSchema = z
      * （不 backfill，名單上只寫時間，不猜）
      */
     checkInSource: z.enum(['scan', 'manual']).nullable(),
+    /**
+     * 試聽生（12-07 提案第二段 ④）：這堂是他排的試聽，不是在籍。名單標「試聽」、不算在籍人數；
+     * 只有出席／缺席（不能請假，裁定 2），所以 `hasLeaveRequest` 一律 false
+     */
+    trial: z.boolean(),
   })
   .openapi('RosterStudent');
 
@@ -680,9 +686,22 @@ app.openapi(
     const validIds = new Set(
       ((validEnrollments ?? []) as Array<{ student_id: string }>).map((e) => e.student_id),
     );
-    const invalidIds = updates.filter((u) => !validIds.has(u.studentId));
+    // 試聽生（④）：名單上有、可以點出席／缺席；不能請假（裁定 2），也不在下面補寫請假的範圍
+    const trialResult = await trialStudentsOfSession(supabase, orgId, ev.sessions?.[0]?.id);
+    if (trialResult.error) {
+      return c.json({ error: '讀取名單失敗', message: trialResult.error.message }, 500);
+    }
+    const trialIds = new Set(
+      trialResult.data.map((t) => t.studentId).filter((id) => !validIds.has(id)),
+    );
+    const invalidIds = updates.filter(
+      (u) => !validIds.has(u.studentId) && !trialIds.has(u.studentId),
+    );
     if (invalidIds.length > 0) {
       return c.json({ error: '部分學生不在此課堂修課名單中' }, 400);
+    }
+    if (updates.some((u) => trialIds.has(u.studentId) && u.status === 'on_leave')) {
+      return c.json({ error: '試聽生不能標請假，請標出席或缺席', code: 'TRIAL_NO_LEAVE' }, 400);
     }
 
     /**
@@ -1433,7 +1452,22 @@ app.openapi(
       ).values(),
     ];
 
-    const rosterIds = enrollments.map((e) => e.student_id);
+    // 試聽生（④）：掛在這堂的試聽；已經在籍的照在籍算，不重複
+    const trialResult = await trialStudentsOfSession(
+      supabase,
+      orgId,
+      toSessionRows(ev.sessions)[0]?.id,
+    );
+    if (trialResult.error) {
+      return c.json({ error: '讀取名單失敗', message: trialResult.error.message }, 500);
+    }
+    const enrolledIds = new Set(enrollments.map((e) => e.student_id));
+    const trialStudents = trialResult.data.filter((t) => !enrolledIds.has(t.studentId));
+
+    const rosterIds = [
+      ...enrollments.map((e) => e.student_id),
+      ...trialStudents.map((t) => t.studentId),
+    ];
     const [
       { data: records, error: recordsError },
       { data: checkinRows, error: checkinError },
@@ -1492,13 +1526,13 @@ app.openapi(
     // 這一天蓋到這堂課的請假單。**推導不查紀錄** —— 理由見 RosterStudentSchema
     // 的 `hasLeaveRequest`：請假連動寫不到「請假之後才生成」的 event。
     const { data: leaves } =
-      rosterIds.length === 0
+      enrolledIds.size === 0
         ? { data: [] as Array<Record<string, unknown>> }
         : await supabase
             .from('leave_requests')
             .select(`student_id, ${LEAVE_WINDOW_COLUMNS}`)
             .eq('org_id', orgId)
-            .in('student_id', rosterIds)
+            .in('student_id', [...enrolledIds])
             .lte('start_date', eventDate)
             .gte('end_date', eventDate);
 
@@ -1544,8 +1578,26 @@ app.openapi(
         leaveEndDate: leaveEndByStudent.get(e.student_id) ?? null,
         checkedInAt: checkedInAtByStudent.get(e.student_id)?.at ?? null,
         checkInSource: checkedInAtByStudent.get(e.student_id)?.source ?? null,
+        trial: false,
       };
     });
+    for (const t of trialStudents) {
+      const rec = recordMap.get(t.studentId);
+      students.push({
+        studentId: t.studentId,
+        studentName: t.name,
+        grade: t.grade,
+        school: t.school,
+        recordId: rec?.id ?? null,
+        status: rec?.status ?? null,
+        hasLeaveRequest: false,
+        leaveStartDate: null,
+        leaveEndDate: null,
+        checkedInAt: checkedInAtByStudent.get(t.studentId)?.at ?? null,
+        checkInSource: checkedInAtByStudent.get(t.studentId)?.source ?? null,
+        trial: true,
+      });
+    }
 
     return c.json(
       {
@@ -1616,7 +1668,7 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('id, event_date, campus_id, sessions(class_id)')
+      .select('id, event_date, campus_id, sessions(id, class_id)')
       .eq('id', eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<EventForCheckin>;
@@ -1667,7 +1719,18 @@ app.openapi(
       ),
     );
     if (!enrolled) {
-      return c.json({ error: '這個學生不在這堂課的名單上', code: 'NOT_ENROLLED' }, 404);
+      // 試聽生（④，裁定 3）：人工標到可以；機台掃碼不管
+      const trialResult = await trialStudentsOfSession(
+        supabase,
+        orgId,
+        toSessionRows(ev.sessions)[0]?.id,
+      );
+      if (trialResult.error) {
+        return c.json({ error: '讀取名單失敗', message: trialResult.error.message }, 500);
+      }
+      if (!trialResult.data.some((t) => t.studentId === studentId)) {
+        return c.json({ error: '這個學生不在這堂課的名單上', code: 'NOT_ENROLLED' }, 404);
+      }
     }
 
     // 他今天在別校掃過卡也照寫：一人一校一天一筆（12-06），這裡寫的是這一校的那筆

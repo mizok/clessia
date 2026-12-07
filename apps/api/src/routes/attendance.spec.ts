@@ -1625,6 +1625,7 @@ describe('GET /api/attendance/roster/{eventId} —— 請假推導', () => {
   function createRosterApp(
     leaveRows: Array<Record<string, unknown>>,
     enrollmentRows: Array<Record<string, unknown>> = DEFAULT_ENROLLMENTS,
+    trialRows: Array<Record<string, unknown>> = [],
   ) {
     const queriedTables: string[] = [];
 
@@ -1649,7 +1650,7 @@ describe('GET /api/attendance/roster/{eventId} —— 請假推導', () => {
                 start_time: '09:00',
                 end_time: '11:00',
                 attendance_taken_at: null,
-                sessions: [{ class_id: 'class-1' }],
+                sessions: [{ id: 'sess-1', class_id: 'class-1' }],
               },
               error: null,
             }),
@@ -1659,7 +1660,9 @@ describe('GET /api/attendance/roster/{eventId} —— 請假推導', () => {
                 ? enrollmentRows
                 : table === 'leave_requests'
                   ? leaveRows
-                  : [];
+                  : table === 'trial_sessions'
+                    ? trialRows
+                    : [];
             return Promise.resolve({ data }).then(onfulfilled ?? undefined);
           },
         };
@@ -1686,8 +1689,9 @@ describe('GET /api/attendance/roster/{eventId} —— 請假推導', () => {
   async function roster(
     leaveRows: Array<Record<string, unknown>>,
     enrollmentRows?: Array<Record<string, unknown>>,
+    trialRows?: Array<Record<string, unknown>>,
   ) {
-    const { app, queriedTables } = createRosterApp(leaveRows, enrollmentRows);
+    const { app, queriedTables } = createRosterApp(leaveRows, enrollmentRows, trialRows);
     const response = await app.request('/api/attendance/roster/event-1');
     const payload = (await response.json()) as {
       students: Array<{
@@ -1696,10 +1700,38 @@ describe('GET /api/attendance/roster/{eventId} —— 請假推導', () => {
         hasLeaveRequest: boolean;
         leaveStartDate: string | null;
         leaveEndDate: string | null;
+        trial: boolean;
+        studentName: string;
+        school: string | null;
       }>;
     };
     return { payload, queriedTables };
   }
+
+  // ④（12-07 提案第二段，計畫席 12-08）：掛在這堂的試聽生併進名單、標試聽；已在籍的照在籍算
+  it('試聽生併進名單、標 trial；已經在籍的不重複；試聽生不推請假', async () => {
+    const trial = (id: string, name: string) => ({
+      trial_requests: {
+        student_id: id,
+        students: { name, grade: 'E6', schools: { name: '大安國小', short_name: '大安' } },
+      },
+    });
+    const { payload } = await roster(
+      // 試聽生當天有假（別班請的）也不標請假：試聽只有出席／缺席
+      [{ student_id: 'stu-t', start_date: '2026-04-06', end_date: '2026-04-06' }],
+      undefined,
+      [trial('stu-t', '試聽生'), trial('stu-1', '王小明'), trial('stu-t', '試聽生')],
+    );
+    expect(payload.students.map((s) => [s.studentId, s.trial])).toEqual([
+      ['stu-1', false],
+      ['stu-t', true],
+    ]);
+    expect(payload.students[1]).toMatchObject({
+      studentName: '試聽生',
+      school: '大安',
+      hasLeaveRequest: false,
+    });
+  });
 
   // 在籍判定走 `isEnrolledOn`（#950）—— 跟課堂列表的在籍人數同一份規則。
   // 替身不套 DB 條件，所以區間外的列會原樣回來；名單得自己濾掉。

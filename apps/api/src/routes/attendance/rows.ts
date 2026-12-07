@@ -101,7 +101,7 @@ export interface EventForCheckin {
   id: string;
   event_date: string;
   campus_id: string | null;
-  sessions: Array<{ class_id: string }>;
+  sessions: Array<{ id?: string; class_id: string }>;
 }
 
 /** `extractAttendanceAuditContext` 讀的那幾個欄位：可以是帶 `events` embed 的紀錄，也可以是 event 本身 */
