@@ -16,6 +16,7 @@ import {
 import { DbUuidSchema } from '../lib/validation';
 import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus-scope';
 import { INVOICE_SCOPE_EMBED, invoiceInScope } from '../lib/invoice-campus-scope';
+import { monthRunNote, PERIOD_RUN_NOTE_LIKE, periodRunNote } from '../lib/billing-run-note';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { withTx } from '../lib/pg-tx';
@@ -342,6 +343,8 @@ interface RunPlan {
   readonly range: { start: string; end: string };
   readonly periodMonth: string | null;
   readonly billingPeriodId: string | null;
+  /** 這次開出的帳單備註（`lib/billing-run-note.ts`）；預覽數「開過幾張」也認它 */
+  readonly runNote: string;
   readonly plannedTuition: ReturnType<typeof planTuitionItems>;
   /** 有待開餐費的學生（已套分校範圍） */
   readonly mealStudents: Set<string>;
@@ -365,17 +368,19 @@ async function planRun(
   let billingPeriodId: string | null = null;
   let calendarId: string | null = null;
   let periodMonth: string | null = null;
+  let runNote: string;
 
   if (isMonthRun) {
     range = monthRange(body.periodMonth as string);
     periodMonth = range.start;
+    runNote = monthRunNote(periodMonth);
   } else {
     // 讀不到 ≠ 不存在：錯誤時丟 ReadFailed（500），不是 404
     const period = mustRead(
       '收費期間',
       await supabase
         .from('billing_periods')
-        .select('id, calendar_id, start_date, end_date')
+        .select('id, calendar_id, name, start_date, end_date')
         .eq('id', body.billingPeriodId as string)
         .eq('org_id', orgId)
         .maybeSingle(),
@@ -386,6 +391,7 @@ async function planRun(
     range = { start: row['start_date'] as string, end: row['end_date'] as string };
     billingPeriodId = row['id'] as string;
     calendarId = row['calendar_id'] as string;
+    runNote = periodRunNote(row['name'] as string);
   }
 
   // ── 學費候選 ────────────────────────────────────────────
@@ -466,6 +472,7 @@ async function planRun(
     range,
     periodMonth,
     billingPeriodId,
+    runNote,
     plannedTuition,
     mealStudents,
     tuitionBilledStudents,
@@ -504,9 +511,6 @@ const RunBodySchema = z
   .refine((v) => Boolean(v.periodMonth) !== Boolean(v.billingPeriodId), {
     message: 'periodMonth 與 billingPeriodId 二擇一',
   });
-
-/** 月 run 開出的帳單備註（`billStudent` 的 invoiceNote）—— 預覽數「這個月開過幾張」也認這條 */
-const monthRunNote = (periodMonth: string) => `${periodMonth.slice(0, 7)} 帳務作業`;
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -640,7 +644,7 @@ app.openapi(
             studentId,
             issuedAt,
             dueDate: dueDate as string,
-            invoiceNote: isMonthRun ? monthRunNote(periodMonth as string) : '期繳帳務作業',
+            invoiceNote: plan.runNote,
             periodMonth,
             billingPeriodId,
             range,
@@ -767,8 +771,8 @@ app.openapi(
               mealTotal: z.number(),
               /** 這個週期已經開過、這次不會再開的學生數 */
               alreadyBilledStudents: z.number(),
-              /** 月 run：這個月帳務作業已經開出的有效帳單張數；期 run 為 null */
-              invoicesAlreadyOpened: z.number().nullable(),
+              /** 這一筆（月／期）開帳已經開出的有效帳單張數；手動開的單不算 */
+              invoicesAlreadyOpened: z.number(),
               /** 這次會略過的學生（期 run：續課異動處理中） */
               skipped: z.array(
                 z.object({
@@ -825,7 +829,6 @@ app.openapi(
       );
 
       const billed = new Set(plan.tuitionBilledStudents);
-      let invoicesAlreadyOpened: number | null = null;
       if (plan.isMonthRun) {
         const mealBilled = new Set(
           await sqlRead(
@@ -835,20 +838,31 @@ app.openapi(
         );
         await keepInScope(db, orgId, scope, mealBilled);
         for (const studentId of mealBilled) billed.add(studentId);
-
-        // 手動開的單不算：只認月 run 的備註；受限者只數自己看得到的（invoiceInScope）
-        const opened = await mustReadAll('這個月開過的帳單', (from, to) =>
-          supabase
-            .from('invoices')
-            .select('id' + (scope === null ? '' : INVOICE_SCOPE_EMBED))
-            .eq('org_id', orgId)
-            .eq('note', monthRunNote(plan.periodMonth as string))
-            .is('voided_at', null)
-            .order('id')
-            .range(from, to),
-        );
-        invoicesAlreadyOpened = opened.filter((row) => invoiceInScope(row, scope)).length;
       }
+
+      // 手動開的單不算：月只認月 run 的備註；期認期 run 的備註＋明細掛這期（期改名也認得，
+      // 見 lib/billing-run-note.ts）。受限者只數自己看得到的（invoiceInScope）
+      const opened = await mustReadAll('這一筆開過的帳單', (from, to) => {
+        const select: string =
+          'id' +
+          (plan.isMonthRun ? '' : ', run_items:invoice_items!inner(billing_period_id)') +
+          (scope === null ? '' : INVOICE_SCOPE_EMBED);
+        const query = supabase
+          .from('invoices')
+          .select(select)
+          .eq('org_id', orgId)
+          .is('voided_at', null);
+        return (
+          plan.isMonthRun
+            ? query.eq('note', plan.runNote)
+            : query
+                .like('note', PERIOD_RUN_NOTE_LIKE)
+                .eq('run_items.billing_period_id', plan.billingPeriodId as string)
+        )
+          .order('id')
+          .range(from, to);
+      });
+      const invoicesAlreadyOpened = opened.filter((row) => invoiceInScope(row, scope)).length;
       for (const studentId of toBill) billed.delete(studentId);
 
       const skipped = (

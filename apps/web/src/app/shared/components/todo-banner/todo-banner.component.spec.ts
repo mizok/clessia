@@ -7,7 +7,13 @@ import { TodoBannerComponent } from './todo-banner.component';
   selector: 'app-todo-banner-host',
   imports: [TodoBannerComponent],
   template: `
-    <app-todo-banner [count]="count" [active]="active" [icon]="icon" (action)="onAction()">
+    <app-todo-banner
+      [count]="count"
+      [active]="active"
+      [icon]="icon"
+      [tone]="tone"
+      (action)="onAction()"
+    >
       有 <strong>{{ count }}</strong> 筆待處理
     </app-todo-banner>
   `,
@@ -16,6 +22,7 @@ class HostComponent {
   count = 0;
   active = false;
   icon = 'pi-exclamation-circle';
+  tone: 'high' | 'low' | 'warning' = 'high';
   actionCount = 0;
   onAction(): void {
     this.actionCount++;
@@ -55,8 +62,23 @@ describe('TodoBannerComponent', () => {
     expect(cls).toContain('bg-accent-50');
     expect(cls).toContain('border-accent-200');
     expect(cls).toContain('text-zinc-900');
-    expect(cls).not.toMatch(/warning-/);
+    // 只看實際套上的 utility（`[&.todo-banner--warning]:…` 是 warning tone 才生效的變體）
+    expect(cls).not.toMatch(/(^|\s)(bg|border|text)-warning-/);
+    expect(fixture.nativeElement.querySelector('button').classList).not.toContain(
+      'todo-banner--warning',
+    );
     expect(cls).not.toMatch(/text-accent-(5|6|7)00/);
+  });
+
+  // 開帳入口搬家④：時間到了還沒做（「已進入繳費期間，帳單還沒開」）→ 淡黃；預設不變
+  it('warning 色調：掛 todo-banner--warning（淡黃那組變體生效），不是 low', () => {
+    host.count = 1;
+    host.tone = 'warning';
+    fixture.detectChanges();
+    const button = fixture.nativeElement.querySelector('button') as HTMLElement;
+    expect(button.classList).toContain('todo-banner--warning');
+    expect(button.classList).not.toContain('todo-banner--low');
+    expect(button.className).toContain('[&.todo-banner--warning]:bg-warning-50');
   });
 
   it('點擊會發出 action 事件', () => {

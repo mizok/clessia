@@ -6,6 +6,7 @@ import { DbUuidSchema } from '../lib/validation';
 import { hasPermission } from '../lib/permissions';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { findInOrg } from '../lib/org-scope';
+import { PERIOD_RUN_NOTE_LIKE } from '../lib/billing-run-note';
 import {
   applyCampusFilter,
   campusFilterIds,
@@ -144,25 +145,27 @@ function countOverlappingEnrollments(
 }
 
 /**
- * 這期在範圍內開過單沒（作廢的帳單不算開過，同 billing-runs 的 alreadyBilled）。
+ * 這期在範圍內**開帳跑過**沒：期 run 開出的單（備註「〔期名〕帳務作業」、未作廢）上掛這期的明細。
+ * 手動開的單不算（計畫席 12-08）—— 手動開了幾張不代表這期的帳開完了。
  * invoice_items 沒有 org_id，經 invoices 篩；分校經明細的報名 → 班。
  * 期繳明細一定掛報名（`billing-runs.ts`），所以 inner join 不會漏掉該算的明細。
  */
-function countBilledItems(
+function countRunItems(
   supabase: AppEnv['Variables']['supabase'],
   orgId: string,
   periodId: string,
   scope: CampusScope,
 ) {
   const select: string = filtersCampus(scope)
-    ? 'id, invoices!inner(org_id, voided_at), enrollments!inner(classes!inner(campus_id))'
-    : 'id, invoices!inner(org_id, voided_at)';
+    ? 'id, invoices!inner(org_id, voided_at, note), enrollments!inner(classes!inner(campus_id))'
+    : 'id, invoices!inner(org_id, voided_at, note)';
   const query = supabase
     .from('invoice_items')
     .select(select, { count: 'exact', head: true })
     .eq('billing_period_id', periodId)
     .eq('invoices.org_id', orgId)
-    .is('invoices.voided_at', null);
+    .is('invoices.voided_at', null)
+    .like('invoices.note', PERIOD_RUN_NOTE_LIKE);
   return applyCampusFilter(query, 'enrollments.classes.campus_id', scope);
 }
 
@@ -254,9 +257,11 @@ app.openapi(
 // ============================================================
 //
 // 系統沒有排程、也沒有 `billing_runs` 表（開單是無狀態的，直接產出帳單），所以行政不會被提醒
-// 「下期快到了還沒開單」。這支在儀表板載入時算：
-//   今天 < 期的開始日 ≤ 今天 + N 天（N＝機構設定 `organizations.billing_reminder_days`，預設 14，#1305），**而且**有該開的（在讀的期繳報名與這期重疊 —— 同期 run 的
-//   `planTuitionItems` 撈的對象），**而且**還沒開（這期沒有任何一筆未作廢的學費明細）。
+// 「下期快到了還沒開單」。這支在儀表板／帳務頁載入時算：
+//   期的開始日 ≤ 今天 + N 天（N＝機構設定 `organizations.billing_reminder_days`，預設 14，#1305）——
+//   **已開始、已結束的也算**（開帳入口搬家④，計畫席 12-08：直到開帳跑過都要提醒），**而且**有該開的
+//   （在讀的期繳報名與這期重疊 —— 同期 run 的 `planTuitionItems` 撈的對象），**而且**開帳還沒跑過
+//   （`countRunItems`：手動開的單不算）。
 // 開過一次之後才有新報名的「增量」不在這支（#1100 billing-run 增量那條）。
 //
 // 讀不到設定（欄位還沒套、查詢失敗）退回原本的 14 天
@@ -267,8 +272,11 @@ const UpcomingUnbilledSchema = z
     periodId: DbUuidSchema,
     name: z.string(),
     startDate: z.string(),
-    /** 距離開始還有幾天（1 = 明天） */
+    endDate: z.string(),
+    /** 距離開始還有幾天（1 = 明天；0 或負數＝已開始） */
     daysUntil: z.number().int(),
+    /** upcoming：還沒開始；started：今天在期內（已進入繳費期間）；ended：已結束還沒開 */
+    stage: z.enum(['upcoming', 'started', 'ended']),
     /** 這期該開、還沒開的期繳報名數 */
     pendingEnrollmentCount: z.number().int(),
   })
@@ -287,7 +295,7 @@ app.openapi(
     method: 'get',
     path: '/upcoming-unbilled',
     tags: ['BillingPeriods'],
-    summary: '機構設定天數內開始、有期繳生卻還沒開單的期',
+    summary: '機構設定天數內開始（含已開始、已結束）、有期繳生卻還沒跑開帳的期',
     request: {
       query: z.object({
         // 指定分校＝跟受限範圍取交集（#1314 DB-campus）；不帶＝範圍內全部
@@ -296,7 +304,7 @@ app.openapi(
     },
     responses: {
       200: {
-        description: '待開單的期（通常 0 或 1 筆），依開始日排序',
+        description: '待開單的期，依開始日排序',
         content: {
           'application/json': { schema: z.object({ data: z.array(UpcomingUnbilledSchema) }) },
         },
@@ -332,7 +340,6 @@ app.openapi(
       .from('billing_periods')
       .select('id, calendar_id, name, start_date, end_date')
       .eq('org_id', orgId)
-      .gt('start_date', today)
       .lte('start_date', addDays(today, reminderDays))
       .order('start_date', { ascending: true });
     if (periodError) return failed();
@@ -351,7 +358,7 @@ app.openapi(
       periods.map((period) =>
         Promise.all([
           countOverlappingEnrollments(supabase, orgId, period, scope),
-          countBilledItems(supabase, orgId, period.id, scope),
+          countRunItems(supabase, orgId, period.id, scope),
         ]),
       ),
     );
@@ -367,7 +374,14 @@ app.openapi(
           periodId: period.id,
           name: period.name,
           startDate: period.start_date,
+          endDate: period.end_date,
           daysUntil: daysBetween(today, period.start_date),
+          stage:
+            period.start_date > today
+              ? ('upcoming' as const)
+              : period.end_date >= today
+                ? ('started' as const)
+                : ('ended' as const),
           pendingEnrollmentCount: pending,
         },
       ];
@@ -423,7 +437,8 @@ app.openapi(
     }
     const clash = await findOverlappingPeriod(supabase, orgId, body);
     if (clash.error) return c.json({ error: '查詢收費期間失敗', code: 'DB_ERROR' }, 500);
-    if (clash.overlap) return c.json({ error: overlapMessage(clash.overlap), code: 'OVERLAP' }, 409);
+    if (clash.overlap)
+      return c.json({ error: overlapMessage(clash.overlap), code: 'OVERLAP' }, 409);
 
     const { data, error } = await supabase
       .from('billing_periods')
@@ -481,7 +496,10 @@ app.openapi(
       },
       400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
       404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
-      409: { description: '名稱重複，或跟同期制的期重疊（code OVERLAP）', content: { 'application/json': { schema: ErrorSchema } } },
+      409: {
+        description: '名稱重複，或跟同期制的期重疊（code OVERLAP）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),

@@ -1,13 +1,14 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { addMonths, format, parseISO } from 'date-fns';
+import { addDays, addMonths, format, parseISO } from 'date-fns';
 
 import { ButtonModule } from 'primeng/button';
 import { SelectModule } from 'primeng/select';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
+import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
 import {
   BillingRunsService,
@@ -30,8 +31,9 @@ import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.
  * **`failedStudents` 非空最急**（#1943）：每位學生一筆交易，失敗的那位這次沒有帳單，其他人照開。
  * **`anomalies` 非空要人看**（餐費金額對不上便當紀錄），不能吞在成功裡。
  *
- * 清單這張只列月（本月與前兩個月）；期繳的清單項目等「期制」合入後另做。期 run 仍可從
- * 「其他月份或期…」選，儀表板待開單卡片帶 `{ mode: 'period', periodId }` 進來也會預選那一期（#1293）。
+ * 清單＝本月與前兩個月（月繳）＋ 14 天內開始或正在期內的期（開帳入口搬家④）。其他期從
+ * 「其他月份或期…」選（依期制分組），儀表板／帳務頁待開單帶 `{ mode: 'period', periodId }`
+ * 進來也會預選那一期（#1293）。
  */
 export interface BillingRunDialogData {
   readonly mode?: 'month' | 'period';
@@ -45,6 +47,8 @@ interface Choice {
   readonly label: string;
   readonly input: BillingRunInput;
   readonly kind: 'month' | 'period';
+  /** 期：開始日（還沒開始的期，狀態字寫「{M}/{D} 起繳費期間」） */
+  readonly startDate?: string;
 }
 
 type PreviewState = BillingRunPreview | 'loading' | 'error';
@@ -53,6 +57,20 @@ type PreviewState = BillingRunPreview | 'loading' | 'error';
 export function recentMonths(todayTaipei: string): string[] {
   const first = parseISO(`${todayTaipei.slice(0, 7)}-01`);
   return [0, -1, -2].map((n) => format(addMonths(first, n), 'yyyy-MM'));
+}
+
+/** 期列進清單的提前天數。ponytail: 固定 14，同機構設定 `billing_reminder_days` 的預設；要跟設定走再讀它 */
+const PERIOD_LEAD_DAYS = 14;
+
+/**
+ * 清單裡的期：開始日 ≤ 今天＋14 天、而且還沒結束（今天 ≤ 結束日），依開始日排。
+ * 已結束還沒開的不在清單（待辦會帶它進來、「其他月份或期…」也選得到）
+ */
+export function activePeriods(periods: readonly BillingPeriod[], todayTaipei: string) {
+  const lead = format(addDays(parseISO(todayTaipei), PERIOD_LEAD_DAYS), 'yyyy-MM-dd');
+  return periods
+    .filter((p) => p.startDate <= lead && p.endDate >= todayTaipei)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
 }
 
 /** 這筆還有沒有要開的（工具列「開帳單 N」的 N 數這個） */
@@ -73,6 +91,7 @@ export class BillingRunDialogComponent {
   private readonly router = inject(Router);
   private readonly clock = inject(SystemClockService);
   private readonly periodsService = inject(BillingPeriodsService);
+  private readonly calendarsService = inject(BillingCalendarsService);
   private readonly data = (inject(DynamicDialogConfig, { optional: true })?.data ??
     {}) as BillingRunDialogData;
 
@@ -80,12 +99,28 @@ export class BillingRunDialogComponent {
   protected readonly money = money;
 
   protected readonly periods = signal<BillingPeriod[]>([]);
+  private readonly calendarNames = signal<ReadonlyMap<string, string>>(new Map());
+  /** 「其他月份或期…」的期選單：依期制分組（期制名讀不到就寫「期制」） */
+  protected readonly periodGroups = computed(() => {
+    const names = this.calendarNames();
+    const groups = new Map<string, BillingPeriod[]>();
+    for (const p of this.periods())
+      groups.set(p.calendarId, [...(groups.get(p.calendarId) ?? []), p]);
+    return [...groups].map(([calendarId, items]) => ({
+      label: names.get(calendarId) ?? '期制',
+      items,
+    }));
+  });
   /** 清單外挑的那一筆（「其他月份或期…」或帶進來的期） */
   private readonly extra = signal<Choice | null>(null);
   protected readonly choices = computed<Choice[]>(() => {
-    const months = recentMonths(this.clock.todayTaipei()).map((m) => this.monthChoice(m));
+    const today = this.clock.todayTaipei();
+    const list = [
+      ...recentMonths(today).map((m) => this.monthChoice(m)),
+      ...activePeriods(this.periods(), today).map((p) => this.periodChoice(p)),
+    ];
     const extra = this.extra();
-    return extra && !months.some((c) => c.key === extra.key) ? [extra, ...months] : months;
+    return extra && !list.some((c) => c.key === extra.key) ? [extra, ...list] : list;
   });
   protected readonly previews = signal<ReadonlyMap<string, PreviewState>>(new Map());
   private readonly picked = signal<string | null>(null);
@@ -127,11 +162,19 @@ export class BillingRunDialogComponent {
     this.periodsService.list().subscribe({
       next: (res) => {
         this.periods.set(res.data);
-        // 儀表板待開單卡片帶期進來（#1293）：清單最上面放那一期、預選它
+        for (const choice of this.choices()) {
+          if (choice.kind === 'period' && !this.previews().has(choice.key))
+            this.loadPreview(choice);
+        }
+        // 待開單帶期進來（#1293）：清單外的放最上面、預選它
         const period = res.data.find((p) => p.id === this.data.periodId);
         if (period) this.pick(this.periodChoice(period));
       },
       error: () => this.periods.set([]),
+    });
+    this.calendarsService.list().subscribe({
+      next: (res) => this.calendarNames.set(new Map(res.data.map((c) => [c.id, c.name]))),
+      error: () => undefined, // 分組標題退回「期制」
     });
     for (const choice of this.choices()) this.loadPreview(choice);
     if (this.data.month) this.pick(this.monthChoice(this.data.month));
@@ -154,6 +197,7 @@ export class BillingRunDialogComponent {
       label: `${period.name} · 期繳學費`,
       input: { billingPeriodId: period.id },
       kind: 'period',
+      startDate: period.startDate,
     };
   }
 
@@ -197,14 +241,23 @@ export class BillingRunDialogComponent {
     const p = this.previews().get(choice.key);
     if (p === undefined || p === 'loading') return '讀取中…';
     if (p === 'error') return '沒有讀到';
-    // 月：數這個月開帳開出的張數（手動開的不算）；沒有那種帳單但學費／便當已經開過（期 run、
+    // 數這一筆開帳開出的張數（手動開的不算）；沒有那種帳單但學費／便當已經開過（別的 run、
     // 手動或核准時開的首期）就數人 —— 不然預覽說「N 位已經開過」、清單卻寫「還沒開」
     const opened = p.invoicesAlreadyOpened
       ? `已開 ${p.invoicesAlreadyOpened} 張`
       : p.alreadyBilledStudents > 0
         ? `已開過 ${p.alreadyBilledStudents} 位`
         : null;
-    if (!opened) return p.students > 0 ? '還沒開' : '沒有要開的';
+    if (!opened) {
+      if (p.students === 0) return '沒有要開的';
+      // 期還沒開始：先講什麼時候進入繳費期間（④）
+      const start = choice.startDate;
+      if (start && start > this.clock.todayTaipei()) {
+        const [, m, d] = start.split('-');
+        return `${Number(m)}/${Number(d)} 起繳費期間 · 還沒開`;
+      }
+      return '還沒開';
+    }
     return p.students > 0 ? `${opened} · 可補開 ${p.students} 張` : opened;
   }
 

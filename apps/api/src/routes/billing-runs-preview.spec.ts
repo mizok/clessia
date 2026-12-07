@@ -178,9 +178,20 @@ describe('POST /api/billing-runs/preview', () => {
       tuitionEnrollments: 1,
       mealRecords: 0,
       mealTotal: 0,
-      invoicesAlreadyOpened: null,
+      invoicesAlreadyOpened: 0,
       skipped: [{ studentId: 's-paused', studentName: null, reason: 'RENEWAL_PENDING' }],
     });
+  });
+
+  // ④（計畫席 12-08）：期也數「開帳開過幾張」—— 期 run 的單備註「〔期名〕帳務作業」
+  // 「開過 N 張」要反查明細掛這期，替身不做反向 embed —— 張數由契約 billing-run-preview-sql 釘
+  it('期 run 開出的單備註「〔期名〕帳務作業」；開完再預覽沒有要開的', async () => {
+    const db = seed();
+    const { body: r } = await preview(db, { billingPeriodId: PERIOD }, '/');
+    expect(r['invoicesCreated']).toBe(1);
+    expect(db.rows('invoices').at(-1)?.['note']).toBe('〔春〕帳務作業');
+    const { body: after } = await preview(db, { billingPeriodId: PERIOD });
+    expect(after).toMatchObject({ students: 0 });
   });
 
   it('期不存在 → 404', async () => {

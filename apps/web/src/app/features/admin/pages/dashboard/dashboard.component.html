@@ -127,7 +127,7 @@
             待處理
           </h2>
           <ul class="m-0 list-none border-t border-zinc-900 p-0">
-            @for (row of todoListed(); track row.key) {
+            @for (row of todoListed(); track row.id ?? row.key) {
               <li>
                 @if (row.value === 'error') {
                   <div class="border-b border-surface-border" data-testid="todo-failed">

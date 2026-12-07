@@ -135,7 +135,8 @@ run('#2493 待開單看分校範圍', () => {
       ])
     )[0]!.student_id;
     const invoice = await one(
-      'insert into invoices (org_id, student_id, issued_at, due_date, created_by) values ($1, $2, current_date, current_date + 14, $3)',
+      // 期 run 開出的單（備註「〔期名〕帳務作業」）才算開帳跑過（④：手動開的不算）
+      "insert into invoices (org_id, student_id, issued_at, due_date, created_by, note) values ($1, $2, current_date, current_date + 14, $3, '〔P2〕帳務作業')",
       [ctx.orgId, c2Student, ctx.userId],
     );
     await q(
