@@ -1,6 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { DbUuidSchema } from '../../lib/validation';
+import { canReadAsFamily } from '../../lib/child-scope';
 
 /**
  * 家長端專屬的檔案。**這裡不用 `c.get('supabase')`，一律用 `c.get('childDb')`**——
@@ -52,7 +53,7 @@ app.openapi(
   }),
   async (c) => {
     // 角色層擋不到這麼細（`/api/me` 對三個角色都開），這裡自己補一次。
-    if (!(c.get('roles') ?? []).includes('parent')) {
+    if (!canReadAsFamily(c.get('roles'))) {
       return c.json({ error: '不是家長身分', code: 'NOT_PARENT' }, 403);
     }
 

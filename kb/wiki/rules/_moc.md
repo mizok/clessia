@@ -58,6 +58,14 @@ sessions.status 目前只有 scheduled 與 cancelled 會被寫入，completed �
 
 Tags: `rules`, `sessions`, `attendance`, `classes`
 
+## [[rules/student-account-rules|學生帳號規則]]
+
+學生帳號 v1（擁有者 2026-12-07 裁）：學生只讀自己的課表、出缺席、成績、聯絡簿與教務日誌；請假、繳費、餐費、報名／試聽／續課申請、聯絡簿簽收都是家長的事。家長端每支 route 必須選 canReadAsFamily 或 isParentRole。通知只收課務異動（含停課），帳單類與公告不發。
+
+Tags: `rules`, `student-account`, `parent`, `authorization`
+
+Links to: [[architecture/parent-data-scope]]
+
 ## [[rules/teaching-log-rules|教務日誌與作業廣播規則]]
 
 訪談最大發現：各科老師的教務日誌（教學紀錄+作業安排）現靠紙本拍照進 LINE 相簿、行政再轉貼到年級群組，粒度錯誤導致沒修課的學生也收到作業；系統應以班級名冊為粒度，日誌發布即自動送達該班家長端＋推播。

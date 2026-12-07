@@ -201,6 +201,8 @@ export async function notifyScheduleChange(
  * - 收件人＝那幾堂**當天在籍**的學生（`isEnrolledOn`，作廢的報名不算）的家長：本 org、`status = 'active'`
  * - **一批一班一位家長一則**；同一位家長兩個孩子在同班 → 一則、兩個名字都列（計畫席 10-23）
  * - 去重鍵跟老師、管理員分開（`schedule_change:parent:…`），同一人兼兩種身分不會被吃掉
+ * - **學生帳號（v1，擁有者 12-07）**：有帳號、在籍且帳號啟用的學生本人也收一則（role `student`、
+ *   去重鍵 `schedule_change:student:…`），內文不寫名字（他就是本人）。帳單類不發給學生
  * - **v1 不推播**（計畫席 10-23）：寫成 `skipped`，排程不會撿；通知中心照樣看得到
  * - `payload.sessionIds`：展開「原本／改為」時用（即時從 `schedule_changes` 算，那支另做）
  * - 用**班級 id** 查在籍（URL 只有幾個班），不帶學生 id —— 整門課停課的學生可能上百位（`.in()` 414 坑）。
@@ -221,7 +223,7 @@ async function notifyParents(
     supabase
       .from('enrollments')
       .select(
-        'id, class_id, effective_from, effective_to, students(id, name, parent_student_relations(parents(user_id, org_id, status)))',
+        'id, class_id, effective_from, effective_to, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))',
       )
       .eq('org_id', orgId)
       .in('class_id', [...byClass.keys()])
@@ -241,6 +243,9 @@ async function notifyParents(
     students: {
       id: string;
       name: string;
+      user_id: string | null;
+      is_active: boolean;
+      account_active: boolean;
       parent_student_relations: { parents: Parent | null }[];
     } | null;
   };
@@ -248,10 +253,16 @@ async function notifyParents(
   for (const [classId, g] of byClass) {
     // 家長 user_id → 這一班裡他的孩子 id → 名字（同一位孩子多筆報名只算一次）
     const children = new Map<string, Map<string, string>>();
+    /** 學生本人的帳號（同一位學生多筆報名只算一次） */
+    const studentUsers = new Set<string>();
     for (const e of data as unknown as Row[]) {
       if (e.class_id !== classId || !e.students) continue;
       const range = { effectiveFrom: e.effective_from, effectiveTo: e.effective_to };
       if (!g.dates.some((d) => isEnrolledOn(range, d))) continue;
+      const st = e.students;
+      if (st.user_id && st.is_active && st.account_active && st.user_id !== actorUserId) {
+        studentUsers.add(st.user_id);
+      }
       for (const { parents: p } of e.students.parent_student_relations ?? []) {
         if (!p?.user_id || p.org_id !== orgId || p.status !== 'active') continue;
         if (p.user_id === actorUserId) continue;
@@ -275,7 +286,25 @@ async function notifyParents(
           title: `課務異動：${label}`,
           body: `${names.sort().join('、')} ${g.name} ${first}${count} ${label}`,
           // 只有一個孩子就帶他：點進去先切到這個孩子（#2497）；兩個以上不知道該切誰，維持目前選的
-          url: kids.size === 1 ? `/parent/schedule?child=${[...kids.keys()][0]}` : '/parent/schedule',
+          url:
+            kids.size === 1 ? `/parent/schedule?child=${[...kids.keys()][0]}` : '/parent/schedule',
+          sessionIds: g.sessionIds,
+        },
+        push_status: 'skipped',
+        push_error: 'KIND_PUSH_DISABLED',
+      });
+    }
+    for (const userId of studentUsers) {
+      rows.push({
+        org_id: orgId,
+        user_id: userId,
+        role: 'student',
+        kind: 'schedule_change',
+        dedupe_key: `schedule_change:student:${eventKey}:${classId}`,
+        payload: {
+          title: `課務異動：${label}`,
+          body: `${g.name} ${first}${count} ${label}`,
+          url: '/parent/schedule',
           sessionIds: g.sessionIds,
         },
         push_status: 'skipped',

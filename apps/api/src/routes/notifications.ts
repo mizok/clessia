@@ -265,7 +265,9 @@ app.openapi(
   async (c) => {
     const notFound = () => c.json({ error: '找不到這則通知', code: 'NOT_FOUND' }, 404);
     const failed = () => c.json({ error: '讀取失敗', code: 'DB_ERROR' }, 500);
-    if (notificationRoleFor(c.get('roles') ?? [], c.get('activeRole')) !== 'parent') {
+    // 學生帳號（v1）也收課務異動；範圍一樣由下面的 childDb 決定（學生＝只有自己）
+    const role = notificationRoleFor(c.get('roles') ?? [], c.get('activeRole'));
+    if (role !== 'parent' && role !== 'student') {
       return notFound();
     }
     const supabase = c.get('supabase');
@@ -278,7 +280,7 @@ app.openapi(
       .eq('id', id)
       .eq('user_id', c.get('userId'))
       .eq('org_id', orgId)
-      .eq('role', 'parent')
+      .eq('role', role)
       .eq('kind', 'schedule_change')
       .maybeSingle();
     if (noteError) return failed();

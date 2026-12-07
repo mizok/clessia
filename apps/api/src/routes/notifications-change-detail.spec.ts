@@ -236,6 +236,27 @@ describe('GET /api/notifications/{id}/schedule-change（#1100 #49）', () => {
     expect((await call(seed(), NOTE, ['teacher'])).status).toBe(404);
   });
 
+  // 學生帳號 v1：學生本人那則（role student）也能展開，範圍一樣只有 childDb 的 scope（學生＝自己）
+  it('學生身分：自己那則（role student）→ 200 同樣三堂；家長那則（role parent）→ 404', async () => {
+    const asStudentNote = (role: string) =>
+      seed({
+        notifications: [
+          {
+            id: NOTE,
+            user_id: 'me',
+            org_id: ORG,
+            role,
+            kind: 'schedule_change',
+            payload: { sessionIds: [S_RESCHED, S_SUB, S_CANCEL, S_OTHER_KID] },
+          },
+        ],
+      });
+    const ok = await call(asStudentNote('student'), NOTE, ['student']);
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { data: unknown[] }).data).toHaveLength(3);
+    expect((await call(asStudentNote('parent'), NOTE, ['student'])).status).toBe(404);
+  });
+
   it('不是課務異動那種（沒有 sessionIds）→ 404', async () => {
     const db = seed({
       notifications: [

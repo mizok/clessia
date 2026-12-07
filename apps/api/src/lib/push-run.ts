@@ -41,7 +41,7 @@ export const RECLAIM_AFTER_MINUTES = 10;
  * 不在名單裡的，在 `skipUnreachable` 一律標 `skipped`／`ROLE_PUSH_DISABLED`，認領也不會拿到。
  * 寫入端（`lib/notify.ts`）照舊寫 skipped，是第二道防線。**之後要開放其他角色推播，只改這一份。**
  */
-export const PUSH_ENABLED_ROLES: readonly string[] = ['parent'];
+export const PUSH_ENABLED_ROLES: readonly string[] = ['parent', 'student'];
 
 export interface PushRunOptions {
   /** 台北今天（`getCurrentTaipeiDateString()`），呼叫端決定 */
