@@ -432,7 +432,7 @@ function batchPlanError(
     case 'zero-amount-note-required':
       // 0 元要寫原因，批次沒有原因欄（個別議價事後走帳單調整）
       return c.json(
-        { error: '這個方案首期是 0 元，要逐筆報名寫原因', code: 'ZERO_AMOUNT_NOTE_REQUIRED' },
+        { error: '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因', code: 'ZERO_AMOUNT_NOTE_REQUIRED' },
         400,
       );
   }

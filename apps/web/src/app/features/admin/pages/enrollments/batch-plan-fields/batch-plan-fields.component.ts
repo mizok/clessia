@@ -158,7 +158,11 @@ export class BatchPlanFieldsComponent {
     const t = this.template();
     if (!t) return null;
     if (this.mode() === 'session_pack') return { amount: t.amount, note: '堂數制不按比例' };
-    return this.preview();
+    const p = this.preview();
+    // API 的說明是給逐筆報名的（「…比例試算，可調整」）；批次沒有可調的欄位，換成照方案價
+    return p?.note
+      ? { ...p, note: `${p.note.replace(/，比例試算，可調整$/, '')}，照方案價按天數比例試算` }
+      : p;
   });
 
   protected readonly firstText = computed(() => {
@@ -182,7 +186,7 @@ export class BatchPlanFieldsComponent {
       return '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
     }
     // 0 元要寫原因，批次沒有原因欄（API 也擋）
-    if (this.perHead()?.amount === 0) return '這個方案首期是 0 元，要逐筆報名寫原因';
+    if (this.perHead()?.amount === 0) return '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因';
     return null;
   });
 
