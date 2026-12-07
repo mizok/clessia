@@ -24,13 +24,16 @@ const childDb: unknown = new Proxy(() => undefined, {
   apply: () => childDb,
 });
 
-function appAs(role: 'parent' | 'student') {
+type Who = 'parent' | 'student' | 'parent+student';
+
+function appAs(who: Who) {
+  const roles = who.split('+');
   const app = new Hono();
   app.use('*', async (c, next) => {
     const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
-    set('roles', [role]);
-    set('allRoles', [role]);
-    set('activeRole', role);
+    set('roles', roles);
+    set('allRoles', roles);
+    set('activeRole', roles[0]);
     // scope 含這個孩子：越權檢查放行，兩者唯一的差別就是身分判斷
     set('studentScope', [U]);
     set('childDb', childDb);
@@ -42,7 +45,7 @@ function appAs(role: 'parent' | 'student') {
   return app;
 }
 
-const call = async (role: 'parent' | 'student', method: string, path: string, body?: unknown) => {
+const call = async (role: Who, method: string, path: string, body?: unknown) => {
   const res = await appAs(role).request(`/api/me${path}`, {
     method,
     headers: { 'content-type': 'application/json' },
@@ -122,6 +125,12 @@ describe('/api/me 本身：學生只讀', () => {
       status: 403,
       code: 'FORBIDDEN',
     });
+  });
+
+  it('同時有家長與學生身分（roles 兩個都在）→ 不被這道擋，跟純家長一樣', async () => {
+    const both = await call('parent+student', 'PATCH', '', { displayName: '改名' });
+    expect(both).toEqual(await call('parent', 'PATCH', '', { displayName: '改名' }));
+    expect(both.code).not.toBe('FORBIDDEN');
   });
 
   it('學生不能「把家長身分加到自己」', async () => {

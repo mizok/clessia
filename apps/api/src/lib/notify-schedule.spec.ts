@@ -419,10 +419,10 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
       .map((n) => `${n['user_id']}|${(n['payload'] as { body: string }).body}`)
       .sort();
 
-  const run = (db: ReturnType<typeof createMultiOrgDb>) =>
+  const run = (db: ReturnType<typeof createMultiOrgDb>, actorUserId = 'u-admin') =>
     notifyScheduleChange(db.client as SupabaseClient, {
       orgId: A,
-      actorUserId: 'u-admin',
+      actorUserId,
       rows: [
         { session_id: 'ses-1', change_type: 'reschedule', batch_id: 'b1' },
         { session_id: 'ses-2', change_type: 'reschedule', batch_id: 'b1' },
@@ -579,6 +579,12 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
         },
         push_status: 'skipped',
       });
+    });
+
+    it('動手的人就是學生本人 → 他不收（同家長、老師）', async () => {
+      const db = seedWithStudents();
+      await run(db, 'u-st');
+      expect(studentSent(db)).toEqual([]);
     });
 
     it('家長照收（學生那則是另外一則，不取代家長的）', async () => {
