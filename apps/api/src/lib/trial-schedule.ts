@@ -137,7 +137,12 @@ async function voidTrialInvoice(
       WHERE id = $1 AND org_id = $2 AND voided_at IS NULL`,
     [invoiceId, orgId, userId, VOID_REASON],
   );
-  await db.query('DELETE FROM trial_sessions WHERE trial_request_id = $1', [requestId]);
+  // c1：trial_sessions 沒有 org_id，經申請的 org 收 —— 不只靠 lockRequest 那一道（#2880 二讀 T13）
+  await db.query(
+    `DELETE FROM trial_sessions ts USING trial_requests tr
+      WHERE ts.trial_request_id = tr.id AND tr.id = $1 AND tr.org_id = $2`,
+    [requestId, orgId],
+  );
   return (rowCount ?? 0) > 0;
 }
 

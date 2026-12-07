@@ -36,6 +36,8 @@ run('安排試聽對真 DB', () => {
   let otherCourse = '';
   let klass = '';
   let otherClass = '';
+  /** 別的機構（c1：拿本機構的申請 id 從這裡進來，要跟不存在一樣） */
+  let strangerOrg = '';
   /** 這班今天以後的三堂（d+1、d+3、d+5）、昨天那堂、取消的那堂 */
   const se: Record<string, string> = {};
 
@@ -129,6 +131,9 @@ run('安排試聽對真 DB', () => {
     se['past'] = await session(klass, addDays(today, -1));
     se['cancelled'] = await session(klass, addDays(today, 2), 'cancelled');
     se['other'] = await session(otherClass, addDays(today, 1));
+    strangerOrg = await one(`INSERT INTO organizations (name) VALUES ($1)`, [
+      `c-trial-schedule-stranger-${Date.now()}`,
+    ]);
   }, 60_000);
 
   afterAll(async () => {
@@ -160,7 +165,9 @@ run('安排試聽對真 DB', () => {
         ]) {
           await db.query(`DELETE FROM ${t} WHERE org_id = $1`, [orgId]);
         }
-        await db.query('DELETE FROM organizations WHERE id = $1', [orgId]);
+        await db.query('DELETE FROM organizations WHERE id = ANY($1)', [
+          [orgId, strangerOrg].filter(Boolean),
+        ]);
         await db.query('COMMIT');
       } catch (err) {
         await db.query('ROLLBACK');
@@ -249,6 +256,47 @@ run('安排試聽對真 DB', () => {
   });
 
   // 分校範圍看課程的分校（同 PATCH，#2493）：受限別校、空範圍跟不存在一樣，什麼都沒寫；受限本校照常
+  // #2880 二讀 T13（c1）：別的機構拿這筆申請 id 走安排、取消、退回 —— 一律 not-found，
+  // 本機構的試聽堂、試聽單、申請都不動（作廢與刪試聽堂都帶 org，不只靠鎖申請那一道）
+  it('別的機構拿申請 id：安排、取消、退回都 not-found，試聽堂與試聽單原封不動', async () => {
+    const req = await request();
+    expect((await scheduleTrial(pool, input(req))).status).toBe('done');
+    const before = await stateOf(req);
+    expect(before.sessions).toHaveLength(2);
+
+    expect(await scheduleTrial(pool, { ...input(req), orgId: strangerOrg })).toEqual({
+      status: 'not-found',
+    });
+    for (const status of ['cancelled', 'pending'] as const) {
+      expect(
+        await unscheduleTrial(pool, {
+          orgId: strangerOrg,
+          userId,
+          requestId: req,
+          scope: null,
+          status,
+        }),
+      ).toEqual({ status: 'not-found' });
+    }
+    expect(await stateOf(req)).toEqual(before);
+    const [inv] = await q<{ voided_at: string | null }>(
+      'SELECT voided_at FROM invoices WHERE id = $1',
+      [before.invoice_id],
+    );
+    expect(inv!.voided_at).toBeNull();
+  });
+
+  // #2880 二讀 T12：同一堂送兩次照一堂算（不是 session-mismatch）
+  it('重複的堂 id 去重：照兩堂安排', async () => {
+    const req = await request();
+    const out = await scheduleTrial(pool, {
+      ...input(req),
+      sessionIds: [se['d1']!, se['d1']!, se['d3']!],
+    });
+    expect(out.status).toBe('done');
+    expect((await stateOf(req)).sessions).toHaveLength(2);
+  });
+
   it('範圍：別校、空範圍 not-found 沒寫；本校可以安排、取消', async () => {
     const req = await request();
     const elsewhere = '00000000-0000-0000-0000-00000000dead';
