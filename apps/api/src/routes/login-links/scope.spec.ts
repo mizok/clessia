@@ -103,6 +103,8 @@ describe('POST /api/login-links —— 分校範圍（#966 A 批）', () => {
     staffCampusIds?: string[];
     taughtClassCampusIds?: string[];
     childCampusIds?: string[];
+    /** 學生帳號本人報名過的班的分校 */
+    selfCampusIds?: string[];
   }
 
   /** 每張表回什麼由對象決定；`mint` 那一段打不到真的 auth，所以只斷言「是不是 403」 */
@@ -123,7 +125,10 @@ describe('POST /api/login-links —— 分校範圍（#966 A 批）', () => {
       parents: target.childCampusIds
         ? [{ id: 'parent-1', parent_student_relations: [{ student_id: 'stu-1' }] }]
         : [],
-      enrollments: (target.childCampusIds ?? []).map((campus_id) => ({ classes: { campus_id } })),
+      students: target.selfCampusIds ? [{ id: 'stu-self' }] : [],
+      enrollments: (target.childCampusIds ?? target.selfCampusIds ?? []).map((campus_id) => ({
+        classes: { campus_id },
+      })),
     };
     const make = (table: string) => {
       const builder: Record<string, unknown> = {};
@@ -187,6 +192,16 @@ describe('POST /api/login-links —— 分校範圍（#966 A 批）', () => {
   it('不能替孩子在 B 校報名的家長鑄連結', async () => {
     const res = await post(['A'], { roles: [{ role: 'parent' }], childCampusIds: ['B'] });
     expect(res.status).toBe(403);
+  });
+
+  it('不能替在 B 校報名的學生帳號鑄連結（學生＝孩子只有自己的家長）', async () => {
+    const res = await post(['A'], { roles: [{ role: 'student' }], selfCampusIds: ['B'] });
+    expect(res.status).toBe(403);
+  });
+
+  it('A 校的學生帳號可以', async () => {
+    const res = await post(['A'], { roles: [{ role: 'student' }], selfCampusIds: ['A'] });
+    expect(res.status).not.toBe(403);
   });
 
   // ── 反向對照：守衛不是無腦擋 ──

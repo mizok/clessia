@@ -3,7 +3,7 @@ title: 學生資料
 summary: 查詢、新增與編輯學生基本資料。學生資料有兩種來源： - 公開報名：家長透過報名頁填寫，繳費完成後自動建立 - 管理員手動新增：管理員直接在後台建立，適用於內部人員子女入學、現場報名等情境
 category: spec
 status: active
-updated: 2026-12-06
+updated: 2026-12-08
 tags: [specs, admin, student-affairs, students]
 ---
 
@@ -46,6 +46,7 @@ tags: [specs, admin, student-affairs, students]
 - **名冊不顯示出席**（擁有者 12-05，偏離 A6，見 [A6 採用規則](../../../architecture/a6-adoption-rules.md) R5 同日列）：色面只寫「N 位學生。」（篩選中「符合篩選的 N 位學生。」）＋下一行分校句；不寫今天幾位有課、沒有「該到沒到」連結；列上不寫到班（到班時間／還沒到／該到沒到／請假）；篩選面板沒有「今天」那列。清單請求帶 `withToday=false`，不算今日到班（API 的 `today` 參數與 `summary.today` 留給其他呼叫端）。出席看課表與儀表板
 - 年級章被分頁切斷時，章頭寫「48 位 · 本頁 19 位」，本頁最後一章的章尾「另外 29 位在下一頁 →」點了翻頁；第 2 頁以後開頭那章前面頁有幾位不知道，不寫章尾（#2621 C-28）
 - 手機：搜尋框與「篩選」同一列，整條灰工具列吸頂（#2621 C-27／C-48）
+- 學生自己有登入帳號的，名字旁標「有帳號」（跟待繳費／暫停等狀態小標並存；停用與否進詳情看。API 列表欄位 `hasAccount`）
 
 ### 新增 / 編輯學生表單
 
@@ -84,13 +85,18 @@ tags: [specs, admin, student-affairs, students]
     - 篩選與區間套在清單與月摘要上，沒符合的月份不出現，底下寫「區間內 N 堂，符合篩選 M 堂」（沒篩選只寫「區間內 N 堂」）；**不記住**，換校或離開就回預設
   - API：`GET /students/:id/attendance-days` 的 `campuses`（按校分組；日到班給 `days`＋`summary`、隨堂給逐堂 `sessions`）。頂層 `days`／`summary`／`today`／`nextSession` 照留，色面、情境句、紀錄時間軸與老師端學生卡讀它
 - 成績統計摘要（待實作）
+- **學生帳號**摺疊列（學生帳號 v1，只給 `manage_students`；規則見 `rules/student-account-rules.md`）
+  - 摘要：「還沒有」／「可以登入」／「已停用」（帳號停用）／「學生已停用，登不進來」（帳號沒停、學生本身停用）
+  - 沒有帳號：說明「讓學生用自己的手機看課表、出缺席、成績和聯絡簿。看不到繳費，也不能請假或報名。」＋ Email／手機（一點就帶入學生資料上的，填一個就好）＋「建立學生帳號」。建好當場開登入 QR（同家長的登入連結對話框）。用過的 Email／手機照實說、叫他換
+  - 有帳號：登入用（手機・Email，只有手機時不寫佔位 email）、狀態、「重發登入連結」（帳號停用時不能按）、「停用帳號」（先確認）／「啟用帳號」（不用確認）。改完就地換，不整頁重讀
+  - API：`POST /api/students/:id/account`（`{ email?, phone? }`，回 `{ data, loginUrl }`；已有帳號 409 `ACCOUNT_EXISTS`）、`PATCH /api/students/:id/account`（`{ active }`）、重發走 `POST /api/login-links`（學生要 `manage_students`、觸及分校＝自己報名過的班）。詳情的 `account` 欄位只對管理員有值
 
 ## 資料依賴
 
-| 操作 | 資料表                                                                                                                    |
-| ---- | ------------------------------------------------------------------------------------------------------------------------- |
-| 讀取 | `students`, `parents`, `parent_student_relations`, `enrollments`, `attendance_records`, `academy_scores`, `school_scores` |
-| 寫入 | `students`                                                                                                                |
+| 操作 | 資料表                                                                                                                       |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 讀取 | `students`, `parents`, `parent_student_relations`, `enrollments`, `attendance_records`, `academy_scores`, `school_scores`    |
+| 寫入 | `students`（含 `user_id`／`account_active`）、`user_roles`（`student`）；`ba_user` 只經 Better Auth `admin.createUser`（c2） |
 
 ## 相關規則與流程
 

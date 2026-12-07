@@ -331,6 +331,10 @@
         }
       </app-student-fold>
 
+      @if (canManageCards) {
+        <app-student-account-fold [student]="s" (changed)="setAccount($event)" />
+      }
+
       <app-student-fold title="基本資料" [meta]="basicMeta()">
         <div class="pb-3">
           <dl class="m-0 grid grid-cols-1 gap-x-8 gap-y-4 pt-5 md:grid-cols-2">

@@ -13,7 +13,8 @@ import type { Permission } from '../../lib/permissions';
 export function requiredPermissionsForTarget(targetRoles: readonly string[]): Permission[] {
   const required = new Set<Permission>();
 
-  if (targetRoles.includes('parent')) {
+  // 學生帳號 v1 ③：學生帳號在學生詳情建立，重發連結跟建立同一個門檻
+  if (targetRoles.includes('parent') || targetRoles.includes('student')) {
     required.add('manage_students');
   }
   // kiosk（#1127）：機台帳號在人員頁建立，重鑄登入 QR 跟建立同一個門檻

@@ -199,7 +199,7 @@ function rejectMessage(code: string, details?: Record<string, unknown>): string 
   }
 }
 
-function isDuplicateEmailError(message: string): boolean {
+export function isDuplicateEmailError(message: string): boolean {
   const normalized = message.toLowerCase();
   return (
     (normalized.includes('already') && normalized.includes('registered')) ||
@@ -208,7 +208,7 @@ function isDuplicateEmailError(message: string): boolean {
   );
 }
 
-function isDuplicateUsernameError(message: string): boolean {
+export function isDuplicateUsernameError(message: string): boolean {
   const normalized = message.toLowerCase();
   return (
     (normalized.includes('username') &&

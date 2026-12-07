@@ -1,0 +1,91 @@
+<app-student-fold title="學生帳號" [meta]="meta()">
+  @if (student().account; as account) {
+    <div class="flex flex-col gap-4 py-5">
+      <dl class="m-0 grid grid-cols-1 gap-x-8 gap-y-4 md:grid-cols-2">
+        <div class="flex flex-col gap-1">
+          <dt class="text-sm font-semibold text-zinc-600">登入用</dt>
+          <dd class="m-0 text-base text-zinc-900 tabular-nums" data-testid="account-login-with">
+            {{ loginWith() }}
+          </dd>
+        </div>
+        <div class="flex flex-col gap-1">
+          <dt class="text-sm font-semibold text-zinc-600">狀態</dt>
+          <dd class="m-0 text-base text-zinc-900" data-testid="account-state">{{ meta() }}</dd>
+        </div>
+      </dl>
+      <div class="flex flex-wrap gap-2">
+        <button
+          type="button"
+          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+          [disabled]="!account.active || busy()"
+          (click)="reissue()"
+        >
+          重發登入連結
+        </button>
+        <button
+          type="button"
+          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+          [disabled]="busy()"
+          (click)="toggle()"
+        >
+          {{ account.active ? '停用帳號' : '啟用帳號' }}
+        </button>
+      </div>
+    </div>
+  } @else {
+    <form class="flex flex-col gap-4 py-5" (submit)="$event.preventDefault(); create()">
+      <p class="m-0 text-base text-zinc-700">
+        讓學生用自己的手機看課表、出缺席、成績和聯絡簿。看不到繳費，也不能請假或報名。
+      </p>
+      <div class="grid grid-cols-1 gap-x-3 gap-y-4 md:grid-cols-2" (focusin)="prefill()">
+        <div class="min-w-0">
+          <label class="mb-1 block text-md font-semibold text-zinc-700" for="student-account-email"
+            >Email</label
+          >
+          <input
+            id="student-account-email"
+            type="email"
+            autocomplete="off"
+            class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+            [value]="email()"
+            (input)="email.set($any($event.target).value)"
+          />
+        </div>
+        <div class="min-w-0">
+          <label class="mb-1 block text-md font-semibold text-zinc-700" for="student-account-phone"
+            >手機</label
+          >
+          <input
+            id="student-account-phone"
+            type="tel"
+            autocomplete="off"
+            class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+            [value]="phone()"
+            (input)="phone.set($any($event.target).value)"
+          />
+        </div>
+      </div>
+      <p
+        class="m-0 text-sm"
+        [class.text-zinc-600]="!error()"
+        [class.text-error-700]="!!error()"
+        aria-live="polite"
+        data-testid="account-hint"
+      >
+        {{
+          error() ||
+            'Email 或手機填一個就好。建好會給一條登入連結，學生掃了綁 LINE，之後用 LINE 登入。'
+        }}
+      </p>
+      <div>
+        <button
+          type="submit"
+          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 disabled:cursor-not-allowed disabled:opacity-55 wide:h-9"
+          [disabled]="busy()"
+        >
+          建立學生帳號
+        </button>
+      </div>
+    </form>
+  }
+</app-student-fold>

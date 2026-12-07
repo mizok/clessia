@@ -14,6 +14,7 @@ import { DialogService } from 'primeng/dynamicdialog';
 import {
   StudentsService,
   StudentDetail,
+  type StudentAccount,
   GradeLevel,
   GRADE_LEVEL_LABELS,
   type StudentAttendanceDays,
@@ -43,6 +44,7 @@ import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { StudentBillingChapterComponent } from './student-billing-chapter/student-billing-chapter.component';
 import { StudentFoldComponent } from './student-fold/student-fold.component';
+import { StudentAccountFoldComponent } from './student-account-fold/student-account-fold.component';
 import { StudentAttendanceComponent } from './student-attendance/student-attendance.component';
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import {
@@ -107,6 +109,7 @@ interface InlineNoticeState {
     InlineNoticeComponent,
     StudentBillingChapterComponent,
     StudentFoldComponent,
+    StudentAccountFoldComponent,
     StudentAttendanceComponent,
     PopupMenuComponent,
     PageActionsComponent,
@@ -476,6 +479,11 @@ export class StudentDetailPage implements OnInit {
         this.loading.set(false);
       },
     });
+  }
+
+  /** 學生帳號建立／停用／啟用後就地換掉帳號區塊 —— 不整頁重讀（重讀會跳骨架、摺疊列被收起） */
+  protected setAccount(account: StudentAccount): void {
+    this.student.update((s) => (s ? { ...s, account } : s));
   }
 
   protected navigateToClass(e: Enrollment): void {

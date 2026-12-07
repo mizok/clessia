@@ -190,9 +190,21 @@ describe('StudentDetailPage', () => {
         'details.coll',
       ),
     ];
-    // 預設權限沒有 manage_finance：沒有帳單章（#2867）
-    expect(colls.length).toBe(4); // 成績、紀錄、家長、基本資料
+    // 預設權限沒有 manage_finance：沒有帳單章（#2867）；有 manage_students：有學生帳號列
+    expect(colls.length).toBe(5); // 成績、紀錄、家長、學生帳號、基本資料
     expect(new Set(colls.map((d) => d.getAttribute('name')))).toEqual(new Set(['student-folds']));
+  });
+
+  it('學生帳號列只給 manage_students（建帳號＝管理學生資料）', async () => {
+    const fold = (f: ComponentFixture<StudentDetailPage>) =>
+      (f.nativeElement as HTMLElement).querySelector('app-student-account-fold');
+    expect(fold(fixture)).not.toBeNull();
+    permissions = ['basic_operations'];
+    const other = TestBed.createComponent(StudentDetailPage);
+    other.detectChanges();
+    await other.whenStable();
+    expect(fold(other)).toBeNull();
+    permissions = ['manage_students'];
   });
 
   // #2867：帳單 API 要 manage_finance —— 沒有就整章不畫，不要畫一章「載入失敗」

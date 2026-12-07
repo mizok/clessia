@@ -18,6 +18,10 @@ describe('requiredPermissionsForTarget（#464）', () => {
     expect(requiredPermissionsForTarget(['parent'])).toEqual(['manage_students']);
   });
 
+  it('對象是學生帳號 → manage_students（跟在學生詳情建立同一個門檻，不是最嚴的 fallback）', () => {
+    expect(requiredPermissionsForTarget(['student'])).toEqual(['manage_students']);
+  });
+
   it('對象是老師 → manage_staff', () => {
     expect(requiredPermissionsForTarget(['teacher'])).toEqual(['manage_staff']);
   });

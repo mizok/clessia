@@ -306,6 +306,14 @@
                             >{{ flagLabels.withdrawal }}</span
                           >
                         }
+                        <!-- 學生帳號 v1：學生自己能登入（狀態旗標之外另標，停用與否在詳情看） -->
+                        @if (student.hasAccount) {
+                          <span
+                            class="flex-none rounded-full px-1.5 text-xs leading-[18px] font-medium whitespace-nowrap text-zinc-600 shadow-[inset_0_0_0_1px_var(--zinc-200)]"
+                            data-testid="student-has-account"
+                            >有帳號</span
+                          >
+                        }
                       </span>
                       <!-- 副行：平常寫學校（#2651，同名分得開）；搜尋或篩選時再帶家長與電話（#2621 C-13）。
                            手機平常也帶主要家長（#2735 R4-4：撥號前看得到打給誰）；桌機的家長名在號碼鈕上，這裡不擠 -->

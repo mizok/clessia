@@ -804,6 +804,19 @@ describe('StudentsPage', () => {
       expect(items[2].textContent).toContain('退班');
     });
 
+    it('學生有自己的帳號：名字旁標「有帳號」（跟狀態小標並存）；沒有就不標', () => {
+      respond([
+        row('a', '王一', 'J3', { hasAccount: true, enrollmentState: 'pending_payment' }),
+        row('b', '李二', 'J3', { hasAccount: false }),
+      ]);
+      const items = [...root().querySelectorAll('[data-chapter="J3"] li')];
+      expect(items[0].querySelector('[data-testid="student-has-account"]')?.textContent).toBe(
+        '有帳號',
+      );
+      expect(items[0].textContent).toContain('待繳費');
+      expect(items[1].querySelector('[data-testid="student-has-account"]')).toBeNull();
+    });
+
     // 擁有者 12-05：色面只講「N 位學生。」＋分校句，不寫今天幾位有課、沒有該到沒到連結
     describe('色面標題（擁有者 12-05）', () => {
       // 不刪空白：中文句子中間不能冒出排版斷行造成的空格
