@@ -1,0 +1,294 @@
+import type { Pool, PoolClient } from 'pg';
+
+import type { CampusScope } from './campus-scope';
+import { withTx } from './pg-tx';
+
+/**
+ * 安排試聽＝掛班、指定幾堂、開試聽單（擁有者 12-07「報名一律開單」提案第二段）。
+ *
+ * 一個交易：鎖申請 → 鎖班（要屬於申請的課程）→ 鎖那幾堂（要屬於那個班、沒取消、今天以後）
+ * → 已有試聽單就作廢（改安排）→ 開一張試聽單（一筆 `trial` 明細）→ 寫 `trial_sessions` → 申請轉 `scheduled`。
+ * 驗證全排在第一個寫入之前，不符就回 outcome、什麼都沒寫。
+ *
+ * 班與堂用 `FOR SHARE`（計畫席 12-08）：classes 沒有 (id, course_id) 的 UNIQUE 掛不了複合 FK，
+ * 交易中途被改掉（班換課程、堂被取消或搬班）就會寫出不一致的試聽。
+ *
+ * **試聽單作廢的例外**（計畫席 12-08，billing-rules）：作廢一般要 `manage_finance`；試聽單是安排試聽
+ * 自己開的，**沒收過任何一筆錢**時跟著 `manage_students` 作廢（改安排、取消、退回待處理）。
+ * 收過錢（有任何收款紀錄，含已退款）就是財務的事 → `paid`，到帳單頁處理。
+ */
+
+export interface ScheduleTrialInput {
+  readonly orgId: string;
+  readonly userId: string;
+  readonly requestId: string;
+  readonly scope: CampusScope;
+  readonly classId: string;
+  readonly sessionIds: readonly string[];
+  /** 試聽費；0 = 免費試聽（試聽單照開，淨額 0 就是繳清） */
+  readonly fee: number;
+  /** 開帳日（台北今天）；也是「今天以後的堂」的今天 */
+  readonly today: string;
+}
+
+export interface TrialSessionRow {
+  readonly id: string;
+  readonly date: string;
+  readonly startTime: string;
+  readonly endTime: string;
+}
+
+export type ScheduleTrialOutcome =
+  | { readonly status: 'not-found' }
+  /** 已完成或已取消的申請不能再安排 */
+  | { readonly status: 'not-schedulable' }
+  /** 班不存在、或不屬於申請的那門課 */
+  | { readonly status: 'class-mismatch' }
+  /** 有堂不屬於那個班、已取消、或已經過了 */
+  | { readonly status: 'session-mismatch' }
+  /** 改安排時，舊的試聽單收過錢 */
+  | { readonly status: 'paid' }
+  | {
+      readonly status: 'done';
+      readonly className: string;
+      readonly sessions: readonly TrialSessionRow[];
+      readonly invoiceId: string;
+      readonly invoiceNo: string | null;
+      readonly amount: number;
+      readonly dueDate: string;
+      /** 改安排時作廢的舊試聽單 */
+      readonly voidedInvoiceId: string | null;
+    };
+
+export type UnscheduleTrialOutcome =
+  | { readonly status: 'not-found' }
+  | { readonly status: 'paid' }
+  | {
+      readonly status: 'done';
+      readonly previousStatus: string;
+      readonly voidedInvoiceId: string | null;
+    };
+
+const VOID_REASON = '試聽取消';
+
+function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** 2026-12-09 → 12/9 */
+const md = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+
+/** 試聽單明細的備註：「試聽 2 堂 · 國一數學 A 班 · 12/9、12/11」 */
+export function trialItemNote(className: string, dates: readonly string[]): string {
+  return `試聽 ${dates.length} 堂 · ${className} · ${dates.map(md).join('、')}`;
+}
+
+interface LockedRequest {
+  status: string;
+  course_id: string;
+  student_id: string;
+  invoice_id: string | null;
+  campus_id: string;
+}
+
+async function lockRequest(
+  db: PoolClient,
+  orgId: string,
+  requestId: string,
+  scope: CampusScope,
+): Promise<LockedRequest | null> {
+  const { rows } = await db.query<LockedRequest>(
+    `SELECT tr.status::text, tr.course_id, tr.student_id, tr.invoice_id, co.campus_id
+       FROM trial_requests tr JOIN courses co ON co.id = tr.course_id
+      WHERE tr.id = $1 AND tr.org_id = $2
+        FOR UPDATE OF tr`,
+    [requestId, orgId],
+  );
+  const req = rows[0];
+  // 範圍外跟不存在一樣（c1；分校看課程的 campus_id，同 parent-requests 列表）
+  if (!req || (scope !== null && !scope.includes(req.campus_id))) return null;
+  return req;
+}
+
+/** 試聽單有沒有收過錢（任何一筆收款紀錄，含退款）；先鎖住單，免得驗完到作廢之間有人入帳 */
+async function invoicePaid(db: PoolClient, orgId: string, invoiceId: string): Promise<boolean> {
+  await db.query('SELECT 1 FROM invoices WHERE id = $1 AND org_id = $2 FOR UPDATE', [
+    invoiceId,
+    orgId,
+  ]);
+  const { rows } = await db.query<{ n: string }>(
+    'SELECT count(*) n FROM payment_records WHERE invoice_id = $1 AND org_id = $2',
+    [invoiceId, orgId],
+  );
+  return Number(rows[0]?.n ?? 0) > 0;
+}
+
+async function voidTrialInvoice(
+  db: PoolClient,
+  orgId: string,
+  userId: string,
+  invoiceId: string,
+  requestId: string,
+): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `UPDATE invoices SET voided_at = now(), voided_by = $3, void_reason = $4
+      WHERE id = $1 AND org_id = $2 AND voided_at IS NULL`,
+    [invoiceId, orgId, userId, VOID_REASON],
+  );
+  // c1：trial_sessions 沒有 org_id，經申請的 org 收 —— 不只靠 lockRequest 那一道（#2880 二讀 T13）
+  await db.query(
+    `DELETE FROM trial_sessions ts USING trial_requests tr
+      WHERE ts.trial_request_id = tr.id AND tr.id = $1 AND tr.org_id = $2`,
+    [requestId, orgId],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+export async function scheduleTrial(
+  pool: Pool,
+  input: ScheduleTrialInput,
+): Promise<ScheduleTrialOutcome> {
+  const { orgId } = input;
+  return withTx(pool, async (db): Promise<ScheduleTrialOutcome> => {
+    const req = await lockRequest(db, orgId, input.requestId, input.scope);
+    if (!req) return { status: 'not-found' };
+    if (req.status !== 'pending' && req.status !== 'scheduled') {
+      return { status: 'not-schedulable' };
+    }
+
+    const { rows: classes } = await db.query<{ name: string; course_id: string }>(
+      'SELECT name, course_id FROM classes WHERE id = $1 AND org_id = $2 FOR SHARE',
+      [input.classId, orgId],
+    );
+    const cls = classes[0];
+    if (!cls || cls.course_id !== req.course_id) return { status: 'class-mismatch' };
+
+    const ids = [...new Set(input.sessionIds)];
+    const { rows: sessions } = await db.query<{
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+    }>(
+      `SELECT id, session_date::text AS date, start_time::text, end_time::text
+         FROM sessions
+        WHERE id = ANY($1::uuid[]) AND org_id = $2 AND class_id = $3
+          AND status <> 'cancelled' AND session_date >= $4::date
+        ORDER BY session_date, start_time
+          FOR SHARE`,
+      [ids, orgId, input.classId, input.today],
+    );
+    if (ids.length === 0 || sessions.length !== ids.length) return { status: 'session-mismatch' };
+
+    // 改安排：舊單收過錢就停（還沒寫任何東西）
+    if (req.invoice_id && (await invoicePaid(db, orgId, req.invoice_id))) {
+      return { status: 'paid' };
+    }
+
+    let voidedInvoiceId: string | null = null;
+    if (req.invoice_id) {
+      const voided = await voidTrialInvoice(
+        db,
+        orgId,
+        input.userId,
+        req.invoice_id,
+        input.requestId,
+      );
+      if (voided) voidedInvoiceId = req.invoice_id;
+    }
+
+    const { rows: orgs } = await db.query<{ invoice_due_days: number | null }>(
+      'SELECT invoice_due_days FROM organizations WHERE id = $1',
+      [orgId],
+    );
+    const dueDate = addDays(input.today, Number(orgs[0]?.invoice_due_days ?? 14));
+    const { rows: invs } = await db.query<{ id: string; invoice_no: string | null }>(
+      `INSERT INTO invoices (org_id, student_id, issued_at, due_date, created_by)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id, invoice_no`,
+      [orgId, req.student_id, input.today, dueDate, input.userId],
+    );
+    const invoice = invs[0]!;
+    await db.query(
+      `INSERT INTO invoice_items (invoice_id, type, amount, note) VALUES ($1, 'trial', $2, $3)`,
+      [
+        invoice.id,
+        input.fee,
+        trialItemNote(
+          cls.name,
+          sessions.map((s) => s.date),
+        ),
+      ],
+    );
+    await db.query(
+      `INSERT INTO trial_sessions (trial_request_id, session_id)
+       SELECT $1, unnest($2::uuid[])`,
+      [input.requestId, sessions.map((s) => s.id)],
+    );
+    await db.query(
+      `UPDATE trial_requests SET status = 'scheduled', class_id = $3, invoice_id = $4
+        WHERE id = $1 AND org_id = $2`,
+      [input.requestId, orgId, input.classId, invoice.id],
+    );
+
+    return {
+      status: 'done',
+      className: cls.name,
+      sessions: sessions.map((s) => ({
+        id: s.id,
+        date: s.date,
+        startTime: s.start_time.slice(0, 5),
+        endTime: s.end_time.slice(0, 5),
+      })),
+      invoiceId: invoice.id,
+      invoiceNo: invoice.invoice_no,
+      amount: input.fee,
+      dueDate,
+      voidedInvoiceId,
+    };
+  });
+}
+
+/**
+ * 取消、退回待處理：作廢試聽單＋清掉試聽的堂，同一個交易（計畫席 12-08）。
+ * 退回待處理連班與單一起清（回到還沒安排）；取消留著班與作廢的單當紀錄。
+ */
+export async function unscheduleTrial(
+  pool: Pool,
+  input: {
+    readonly orgId: string;
+    readonly userId: string;
+    readonly requestId: string;
+    readonly scope: CampusScope;
+    readonly status: 'pending' | 'cancelled';
+  },
+): Promise<UnscheduleTrialOutcome> {
+  const { orgId } = input;
+  return withTx(pool, async (db): Promise<UnscheduleTrialOutcome> => {
+    const req = await lockRequest(db, orgId, input.requestId, input.scope);
+    if (!req) return { status: 'not-found' };
+    if (req.invoice_id && (await invoicePaid(db, orgId, req.invoice_id))) {
+      return { status: 'paid' };
+    }
+    let voidedInvoiceId: string | null = null;
+    if (req.invoice_id) {
+      const voided = await voidTrialInvoice(
+        db,
+        orgId,
+        input.userId,
+        req.invoice_id,
+        input.requestId,
+      );
+      if (voided) voidedInvoiceId = req.invoice_id;
+    }
+    await db.query(
+      input.status === 'pending'
+        ? `UPDATE trial_requests SET status = 'pending', class_id = NULL, invoice_id = NULL
+            WHERE id = $1 AND org_id = $2`
+        : `UPDATE trial_requests SET status = 'cancelled' WHERE id = $1 AND org_id = $2`,
+      [input.requestId, orgId],
+    );
+    return { status: 'done', previousStatus: req.status, voidedInvoiceId };
+  });
+}

@@ -118,13 +118,34 @@ run('申請提醒對真 DB（#1821）', () => {
     await publicApp('公開已聯絡', 'contacted', true);
     await publicApp('公開沒目標', 'new', false); // 找不到分校 → 沒有人收
 
+    // 試聽日＝試聽的最後一堂（12-07 提案第二段）：每筆掛兩堂＋一堂之後取消的；取消那堂比較晚，
+    // 有算進去的話「試聽後2天」會變成今天、不發 —— 守住「取消的堂不算」。
+    // 堂的 (class_id, date, start_time) 是 UNIQUE：每筆試聽用自己的開始時間
+    let slot = 0;
+    const session = async (date: string, start: string, status = 'scheduled') =>
+      one(
+        `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         VALUES ($1, $2, $3, $4::time, $4::time + interval '1 hour', $5, 'unassigned')`,
+        [orgId, klass, date, start, status],
+      );
     const trial = async (name: string, daysAgo: number, followUp?: 'enrolled' | 'requested') => {
       const s = await student(name);
       ids[name] = await one(
-        `INSERT INTO trial_requests (org_id, student_id, course_id, requested_by, status, scheduled_date, created_at)
-         VALUES ($1, $2, $3, $4, 'completed', $5, $6)`,
-        [orgId, s, course, userId, addDays(today, -daysAgo), sentAgo(daysAgo + 3)],
+        `INSERT INTO trial_requests (org_id, student_id, course_id, class_id, requested_by, status, created_at)
+         VALUES ($1, $2, $3, $4, $5, 'completed', $6)`,
+        [orgId, s, course, klass, userId, sentAgo(daysAgo + 3)],
       );
+      const start = `${String(8 + slot++).padStart(2, '0')}:00`;
+      for (const se of [
+        await session(addDays(today, -daysAgo - 2), start),
+        await session(addDays(today, -daysAgo), start),
+        await session(today, start, 'cancelled'),
+      ]) {
+        await q(`INSERT INTO trial_sessions (trial_request_id, session_id) VALUES ($1, $2)`, [
+          ids[name],
+          se,
+        ]);
+      }
       if (followUp === 'enrolled') {
         await q(
           `INSERT INTO enrollments (org_id, class_id, student_id, billing_mode, effective_from, status)
@@ -152,6 +173,7 @@ run('申請提醒對真 DB（#1821）', () => {
         'notifications',
         'enrollment_requests',
         'trial_requests',
+        'sessions',
         'public_applications',
         'enrollments',
         'classes',

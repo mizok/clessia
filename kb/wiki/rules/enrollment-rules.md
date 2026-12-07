@@ -24,7 +24,7 @@ tags: [rules, enrollment-rules]
      **核准**（下面第 2 點，#1726）：`POST /api/parent-requests/enrollment/{id}/approve`，要 `manage_students`
      （12-07 取代 10-21 的 Q6：照方案價核准不必財務權限；議價、免費、改首期金額才要 `manage_finance`，同第 6 節）；
      一個交易建報名、開帳單、轉待付款（0 元單直接 `active`、申請直接 `completed`），候補可核准、額滿 409（設計見
-     [[specs/admin/enrollment/approve-request]]）。管理端對話框尚未上線。試聽申請的狀態（排定／完成／取消）任意切換。都記稽核。
+     [[specs/admin/enrollment/approve-request]]）。試聽申請：**排定走「安排試聽」**（選班、勾堂、開試聽單，一個交易；規則見 [[specs/admin/enrollment/trials]]），完成手動標；取消、退回待處理會作廢試聽單（收過錢 409）。都記稽核。
    - **公開表單（沒登入的新家長，#1123）不走這張表**：寫進 `public_applications`（未驗證的申請，狀態是聯絡流程
      `new → contacted → converted／rejected／spam`），**不建家長、學生、帳號**（那是 1.4 首次收款時的事）。
      額滿判定與名額同公開目錄（`lib/catalog-class.ts` 的 `takenSeats`），額滿班記為候補。管理員聯絡後走既有建檔與報名。

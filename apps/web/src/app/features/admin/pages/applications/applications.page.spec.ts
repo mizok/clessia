@@ -18,6 +18,8 @@ import { BillingPeriodsService } from '@core/billing-periods.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
+import { ClassesService } from '@core/classes.service';
+import { SessionsService } from '@core/sessions.service';
 import { ApplicationsPage } from './applications.page';
 
 /**
@@ -59,9 +61,8 @@ const req = (extra: Partial<ParentRequest> = {}): ParentRequest => ({
   classId: 'cls-1',
   billingMode: 'monthly',
   defaultFeeTemplateId: null,
-  scheduledDate: null,
-  scheduledStartTime: null,
-  scheduledEndTime: null,
+  courseId: null,
+  trial: null,
   renewalKind: null,
   detail: null,
   resolutionNote: null,
@@ -83,8 +84,8 @@ async function setup(
     reject: vi.fn((id: string, reason: string) =>
       of({ data: req({ id, status: 'rejected', rejectReason: reason }) }),
     ),
-    setTrialStatus: vi.fn((id: string, status: string, schedule?: object) =>
-      of({ data: req({ id, kind: 'trial', status, ...schedule }) }),
+    setTrialStatus: vi.fn((id: string, status: string) =>
+      of({ data: req({ id, kind: 'trial', status }) }),
     ),
     resolveRenewal: vi.fn((id: string, note?: string) =>
       of({ data: req({ id, kind: 'renewal', status: 'resolved', resolutionNote: note ?? null }) }),
@@ -114,6 +115,9 @@ async function setup(
         useValue: { prorationPreview: () => of(null), list: () => of({ data: [] }) },
       },
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
+      // 安排試聽對話框：這頁只驗開關，選班勾堂在對話框自己的 spec
+      { provide: ClassesService, useValue: { list: () => of({ data: [] }) } },
+      { provide: SessionsService, useValue: { list: () => of({ data: [] }) } },
       ...(query
         ? [
             {
@@ -431,121 +435,121 @@ describe('ApplicationsPage：家長 App 的申請（#1707）', () => {
     page(fixture).setTrialStatus(trial, 'pending'); // 沒變不送
     expect(parents.setTrialStatus).not.toHaveBeenCalled();
     page(fixture).setTrialStatus(trial, 'completed');
-    expect(parents.setTrialStatus).toHaveBeenCalledWith('t1', 'completed', undefined);
+    expect(parents.setTrialStatus).toHaveBeenCalledWith('t1', 'completed');
   });
 
-  // ── #1747 試聽排定日期（計畫席 10-22：日期必填、時間選填）──────────────────
-  describe('試聽排定日期（#1747）', () => {
-    const input = (el: HTMLElement, label: string) =>
-      el.querySelector<HTMLInputElement>(`input[aria-label^="${label}"]`)!;
+  // ── 安排試聽（12-07 提案第二段）：選班勾堂開試聽單走對話框，行內面板拿掉 ──────────
+  describe('安排試聽', () => {
+    const dialogProto = HTMLDialogElement.prototype;
+    const originalDialog = { showModal: dialogProto.showModal, close: dialogProto.close };
+    beforeEach(() => {
+      dialogProto.showModal = function (this: HTMLDialogElement) {
+        this.open = true;
+      };
+      dialogProto.close = function (this: HTMLDialogElement) {
+        if (!this.open) return;
+        this.open = false;
+        this.dispatchEvent(new Event('close'));
+      };
+    });
+    afterEach(() => Object.assign(dialogProto, originalDialog));
+
     const button = (el: HTMLElement, text: string) =>
-      [...el.querySelectorAll('button')].find((b) => b.textContent?.includes(text))!;
+      [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
+    const plan = {
+      classId: 'cls-a',
+      className: '國二數學 A',
+      invoiceId: 'inv-1',
+      sessions: [
+        { id: 's1', date: '2026-11-04', startTime: '19:00', endTime: '20:30', cancelled: false },
+        { id: 's2', date: '2026-11-06', startTime: '19:00', endTime: '20:30', cancelled: true },
+        { id: 's3', date: '2026-11-11', startTime: '19:00', endTime: '20:30', cancelled: false },
+      ],
+    };
 
-    it('選「已排定」不直接送：下拉彈回原狀態，展開日期表單', async () => {
-      const trial = req({ id: 't1', kind: 'trial' });
-      const { fixture, parents, el } = await setup([trial]);
-      page(fixture).setTrialStatus(trial, 'scheduled');
+    it('待處理：「安排試聽」開對話框；選單沒有「改成已排定」', async () => {
+      const trial = req({ id: 't1', kind: 'trial', courseId: 'co-1' });
+      const { fixture, el } = await setup([trial]);
+      const p = page(fixture);
+      expect(
+        menuLabels(
+          p,
+          p.items().find((i: any) => i.source === 'parent'),
+        ),
+      ).not.toContain('改成「已排定」');
+      button(el, '安排試聽')!.click();
+      await Promise.resolve();
       fixture.detectChanges();
-
-      expect(parents.setTrialStatus).not.toHaveBeenCalled();
-      expect(page(fixture).requests()[0]!.status).toBe('pending');
-      expect(page(fixture).requests()[0]).not.toBe(trial);
-      expect(input(el, '試聽日期')).toBeTruthy();
+      const dialog = el.querySelector<HTMLDialogElement>('dialog:has(app-trial-schedule-dialog)')!;
+      expect(dialog.open).toBe(true);
+      expect(p.scheduling()).toBe(trial);
     });
 
-    it('填日期與時間按確定：送 scheduled＋三欄，成功收起表單、顯示日期', async () => {
-      const trial = req({ id: 't1', kind: 'trial' });
-      const { fixture, parents, el } = await setup([trial]);
-      page(fixture).setTrialStatus(trial, 'scheduled');
-      fixture.detectChanges();
-      input(el, '試聽日期').value = '2026-11-04';
-      input(el, '開始時間').value = '19:00';
-      input(el, '結束時間').value = '20:30';
-      button(el, '確定排定').click();
-      fixture.detectChanges();
-
-      expect(parents.setTrialStatus).toHaveBeenCalledWith('t1', 'scheduled', {
-        scheduledDate: '2026-11-04',
-        scheduledStartTime: '19:00',
-        scheduledEndTime: '20:30',
-      });
-      expect(page(fixture).schedulingId()).toBeNull();
+    it('已排定：列上寫班名與沒取消的堂，鈕寫「改安排」', async () => {
+      const trial = req({ id: 't1', kind: 'trial', status: 'scheduled', trial: plan });
+      const { el } = await setup([trial]);
       expect(
         el.querySelector('[data-testid="trial-schedule"]')!.textContent!.replace(/\s+/g, ''),
-      ).toBe('試聽：11/4（三）19:00–20:30');
+      ).toBe('試聽國二數學A：11/4（三）19:00、11/11（三）19:00');
+      expect(button(el, '改安排')).toBeTruthy();
+      expect(button(el, '安排試聽')).toBeUndefined();
     });
 
-    it('沒填日期不送；時間沒填就不帶（不送空字串）', async () => {
-      const trial = req({ id: 't1', kind: 'trial' });
-      const { fixture, parents } = await setup([trial]);
-      page(fixture).submitSchedule(trial, '', '19:00', '');
-      expect(parents.setTrialStatus).not.toHaveBeenCalled();
-
-      page(fixture).submitSchedule(trial, '2026-11-04', '', '');
-      expect(parents.setTrialStatus).toHaveBeenCalledWith('t1', 'scheduled', {
-        scheduledDate: '2026-11-04',
-      });
-    });
-
-    it('已排定：顯示日期與「改時間」，表單帶入原值', async () => {
-      const trial = req({
-        id: 't1',
-        kind: 'trial',
-        status: 'scheduled',
-        scheduledDate: '2026-11-04',
-        scheduledStartTime: '19:00',
-      });
-      const { fixture, el } = await setup([trial]);
+    it('堂都取消了：列上照實寫', async () => {
+      const allCancelled = { ...plan, sessions: [{ ...plan.sessions[1]! }] };
+      const { el } = await setup([
+        req({ id: 't1', kind: 'trial', status: 'scheduled', trial: allCancelled }),
+      ]);
       expect(el.querySelector('[data-testid="trial-schedule"]')!.textContent).toContain(
-        '11/4（三）',
+        '安排的堂都取消了',
       );
-      button(el, '改時間').click();
-      fixture.detectChanges();
-      expect(input(el, '試聽日期').value).toBe('2026-11-04');
-      expect(input(el, '開始時間').value).toBe('19:00');
     });
 
-    it.each([
-      [{ scheduledDate: '2026-11-04' }, '試聽：11/4（三）'],
-      [{ scheduledDate: '2026-11-04', scheduledStartTime: '19:00' }, '試聽：11/4（三）19:00'],
-    ])('只有日期、只有開始時間：不出現多餘的「–」或 null（%o）', async (extra, expected) => {
-      const trial = req({ id: 't1', kind: 'trial', status: 'scheduled', ...extra });
-      const { el } = await setup([trial]);
-      const text = el
-        .querySelector('[data-testid="trial-schedule"]')!
-        .textContent!.replace(/\s+/g, '');
-      expect(text).toBe(expected);
-    });
-
-    it('表單按「取消」：收起表單、不送出', async () => {
-      const trial = req({ id: 't1', kind: 'trial' });
-      const { fixture, parents, el } = await setup([trial]);
-      page(fixture).setTrialStatus(trial, 'scheduled');
-      fixture.detectChanges();
-      // 頁上別處也有「取消」（例：拒絕原因），要按的是日期表單裡那顆
-      button(input(el, '試聽日期').closest('div')!.parentElement as HTMLElement, '取消').click();
-      fixture.detectChanges();
-      expect(page(fixture).schedulingId()).toBeNull();
-      expect(input(el, '試聽日期')).toBeNull();
-      expect(parents.setTrialStatus).not.toHaveBeenCalled();
-    });
-
-    it('400（時間不合法）：說出後端原因，表單留著', async () => {
-      const trial = req({ id: 't1', kind: 'trial' });
+    it('安排成功：關對話框、toast 堂數與試聽單號、重抓；取消只關', async () => {
+      const trial = req({ id: 't1', kind: 'trial', courseId: 'co-1' });
       const { fixture, parents } = await setup([trial]);
-      const messages = TestBed.inject(MessageService) as unknown as {
-        add: ReturnType<typeof vi.fn>;
-      };
-      parents.setTrialStatus.mockReturnValueOnce(
-        throwError(() => ({ status: 400, error: { error: '結束時間要晚於開始時間' } })),
-      );
-      page(fixture).setTrialStatus(trial, 'scheduled');
-      page(fixture).submitSchedule(trial, '2026-11-04', '19:00', '18:00');
+      const p = page(fixture);
+      const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
+      p.openSchedule(trial);
+      await Promise.resolve();
+      parents.list.mockClear();
+      p.onScheduleClosed(null);
+      expect(toast).not.toHaveBeenCalled();
+      expect(parents.list).not.toHaveBeenCalled();
 
-      expect(messages.add).toHaveBeenCalledWith(
-        expect.objectContaining({ detail: '結束時間要晚於開始時間' }),
+      p.openSchedule(trial);
+      await Promise.resolve();
+      p.onScheduleClosed({
+        className: '國二數學 A',
+        sessions: plan.sessions.slice(0, 2),
+        invoiceId: 'inv-1',
+        invoiceNo: 'INV-0001',
+        amount: 0,
+        dueDate: '2026-11-18',
+      });
+      expect(p.scheduling()).toBeNull();
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '已安排試聽 2 堂，試聽單 INV-0001 已開' }),
       );
-      expect(page(fixture).schedulingId()).toBe('t1');
+      expect(parents.list).toHaveBeenCalledTimes(1);
+    });
+
+    it('取消試聽撞 409（試聽單收過錢）：照伺服器的話說，狀態彈回', async () => {
+      const trial = req({ id: 't1', kind: 'trial', status: 'scheduled', trial: plan });
+      const { fixture, parents } = await setup([trial]);
+      const p = page(fixture);
+      const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
+      parents.setTrialStatus.mockReturnValueOnce(
+        throwError(() => ({
+          status: 409,
+          error: { error: '這張試聽單收過錢，先到帳單處理退款再取消' },
+        })),
+      );
+      p.setTrialStatus(trial, 'cancelled');
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: '這張試聽單收過錢，先到帳單處理退款再取消' }),
+      );
+      expect(p.requests()[0]!.status).toBe('scheduled');
     });
   });
 
@@ -669,7 +673,7 @@ describe('ApplicationsPage：版面（#1874）', () => {
 
   it('色面句：待處理寫「N 筆申請等你處理」，有沒排的試聽再加一句；別的分頁寫「分頁名 N 筆」', async () => {
     // 二讀：已排定的試聽不算「還沒排」—— 只數 status === 'pending'
-    const scheduled = trial({ id: 't2', status: 'scheduled', scheduledDate: '2026-10-25' });
+    const scheduled = trial({ id: 't2', status: 'scheduled' });
     const { fixture, el } = await setup([req(), trial(), scheduled]);
     expect(title(el)).toBe('4筆申請等你處理，1堂試聽還沒排時間。');
     // 模板換行不能變成標點前的空白（實機截圖抓到「處理 ，」）
@@ -825,18 +829,6 @@ describe('ApplicationsPage：版面（#1874）', () => {
     p.submitNote(app(), '  ');
     expect(service.update).not.toHaveBeenCalled();
     expect(p.notingId()).toBeNull();
-  });
-
-  it('試聽列：待安排是「排時間」、已排定是「改時間」，按了展開日期表單', async () => {
-    const { fixture, el } = await setup([trial()]);
-    const btn = () =>
-      [...el.querySelectorAll('[data-testid="parent-request-card"] button')].find((b) =>
-        /排時間|改時間/.test(b.textContent ?? ''),
-      ) as HTMLButtonElement;
-    expect(btn().textContent?.trim()).toBe('排時間');
-    btn().click();
-    fixture.detectChanges();
-    expect(el.querySelector('input[aria-label^="試聽日期"]')).not.toBeNull();
   });
 });
 

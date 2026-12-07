@@ -65,6 +65,9 @@ DECLARE
   v_amt        numeric;
   v_paid       numeric;
   v_k          int;
+  v_trial      record;   -- 試聽掛班選堂（12-07 提案第二段）
+  v_trial_ids  uuid[];
+  v_trial_d    date[];
   r            record;
   s            record;
 BEGIN
@@ -1013,13 +1016,13 @@ BEGIN
     LEFT JOIN public.enrollments en ON en.student_id = st.id AND en.class_id = v_cls[x.cls]
      AND x.status IN ('awaiting_payment', 'completed');
 
-  INSERT INTO public.trial_requests (org_id, student_id, course_id, status, preferred_times, note, requested_by,
-                                     created_at, updated_at, scheduled_date, scheduled_start_time, scheduled_end_time)
-  SELECT v_org, st.id, cl.course_id, x.status::public.trial_request_status, x.pref, NULL, coalesce(u.id, v_admin),
-         now() - make_interval(hours => x.ago_h), now() - make_interval(hours => x.ago_h),
-         CASE WHEN x.status = 'scheduled' THEN v_today + 2 END,
-         CASE WHEN x.status = 'scheduled' THEN time '18:00' END,
-         CASE WHEN x.status = 'scheduled' THEN time '19:30' END
+  -- 已排定／已完成的試聽掛在想試聽的那班（class_id），下面再掛堂、開試聽單
+  INSERT INTO public.trial_requests (org_id, student_id, course_id, class_id, status, preferred_times, note, requested_by,
+                                     created_at, updated_at)
+  SELECT v_org, st.id, cl.course_id,
+         CASE WHEN x.status IN ('scheduled', 'completed') THEN cl.id END,
+         x.status::public.trial_request_status, x.pref, NULL, coalesce(u.id, v_admin),
+         now() - make_interval(hours => x.ago_h), now() - make_interval(hours => x.ago_h)
     FROM (VALUES ('張允澤', 5,  'pending',   '平日下午', 18),
                  ('潘俊傑', 3,  'scheduled', '週三晚上', 60),
                  ('盧安琪', 12, 'completed', NULL, 600),
@@ -1028,6 +1031,35 @@ BEGIN
     JOIN _demo_family f ON f.fam = st.fam
     LEFT JOIN public.ba_user u ON u.email = f.email
     JOIN public.classes cl ON cl.id = v_cls[x.cls];
+
+  -- 試聽的堂＋試聽單（12-07 提案第二段）：已排定的掛那班接下來兩堂、已完成的掛最近過去的一堂，
+  -- 各開一張 0 元試聽單（一筆 trial 明細，備註「試聽 N 堂 · 班名 · M/D」）。沒有堂就跳過（不 RAISE）
+  FOR v_trial IN
+    SELECT tr.id, tr.student_id, tr.status::text AS status, cl.id AS class_id, cl.name AS class_name
+      FROM public.trial_requests tr JOIN public.classes cl ON cl.id = tr.class_id
+     WHERE tr.org_id = v_org AND tr.class_id IS NOT NULL
+  LOOP
+    SELECT array_agg(pick.id ORDER BY pick.session_date, pick.start_time),
+           array_agg(pick.session_date ORDER BY pick.session_date, pick.start_time)
+      INTO v_trial_ids, v_trial_d
+      FROM (SELECT se.id, se.session_date, se.start_time FROM public.sessions se
+             WHERE se.class_id = v_trial.class_id AND se.status <> 'cancelled'
+               AND (CASE WHEN v_trial.status = 'scheduled' THEN se.session_date >= v_today
+                         ELSE se.session_date < v_today END)
+             ORDER BY CASE WHEN v_trial.status = 'scheduled' THEN se.session_date - v_today
+                           ELSE v_today - se.session_date END, se.start_time
+             LIMIT CASE WHEN v_trial.status = 'scheduled' THEN 2 ELSE 1 END) pick;
+    CONTINUE WHEN v_trial_ids IS NULL;
+    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, created_by)
+    VALUES (v_org, v_trial.student_id, least(v_today, v_trial_d[1]), least(v_today, v_trial_d[1]) + 14, v_desk)
+    RETURNING id INTO v_inv;
+    INSERT INTO public.invoice_items (invoice_id, type, amount, note)
+    VALUES (v_inv, 'trial', 0,
+            format('試聽 %s 堂 · %s · %s', cardinality(v_trial_ids), v_trial.class_name,
+                   (SELECT string_agg(to_char(d, 'FMMM/FMDD'), '、' ORDER BY d) FROM unnest(v_trial_d) d)));
+    INSERT INTO public.trial_sessions (trial_request_id, session_id) SELECT v_trial.id, unnest(v_trial_ids);
+    UPDATE public.trial_requests SET invoice_id = v_inv WHERE id = v_trial.id;
+  END LOOP;
 
   INSERT INTO public.renewal_requests (org_id, student_id, enrollment_id, kind, detail, status, requested_by,
                                        resolved_by, resolved_at, resolution_note, created_at, updated_at)

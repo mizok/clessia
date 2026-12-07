@@ -3,7 +3,7 @@ title: 試聽申請（家長）
 summary: 已有帳號的家長為孩子申請試聽其他課程。
 category: spec
 status: active
-updated: 2026-12-03
+updated: 2026-12-08
 tags: [specs, parent, trial]
 ---
 
@@ -43,7 +43,7 @@ tags: [specs, parent, trial]
   - 孩子姓名
   - 想試聽的課程
   - 申請狀態（以顏色標籤區分）
-  - 安排的試聽日期（若已安排）
+  - 安排的試聽日期（若已安排；12-08 起是補習班排的第一堂與「試聽 N 堂」，詳情列每一堂、取消的標「（已取消）」）
   - 提交日期
 
 ### 狀態標籤顏色

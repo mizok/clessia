@@ -3,7 +3,7 @@ title: 試聽管理
 summary: 管理試聽申請、安排試聽、跟進結果。
 category: spec
 status: active
-updated: 2026-03-17
+updated: 2026-12-08
 tags: [specs, admin, enrollment, trials]
 ---
 
@@ -12,6 +12,32 @@ tags: [specs, admin, enrollment, trials]
 **路徑**: `/admin/trials`
 **角色**: Admin
 **分組**: 報名管理
+
+> **2026-12-08 現況（「報名一律開單」提案第二段，計畫席 12-08 裁定）**：`/admin/trials` 沒做；家長 App 的試聽申請在
+> **`/admin/applications`** 處理（見 [[specs/admin/enrollment/enrollment-requests]]）。下面「安排試聽與試聽單」是現行規則，
+> 其後是 2026-03 的原始規格（試聽結果記錄、跟進任務未做）。
+
+## 安排試聽與試聽單（2026-12-08）
+
+試聽掛在**班的課堂**上，不再填日期：日期從 `trial_sessions`（試聽申請 × 課堂）推出來；
+`trial_requests.scheduled_date／scheduled_start_time／scheduled_end_time` 已 DROP（未上線，沒有相容路徑）。
+
+- **安排**（`POST /api/parent-requests/trial/{id}/schedule`，`manage_students`）：對話框選**這門課底下的班** →
+  勾那班今天起的 1～N 堂（預設勾第一堂、快選 1／2 堂）→ 試聽費（預設 0）→「安排並開試聽單」。**一個交易**：
+  寫 `trial_sessions`、開一張試聽單（一行 `trial` 明細，金額＝試聽費，備註「試聽 N 堂 · 班名 · 12/9、12/11」）、
+  申請轉 `scheduled` 並記 `class_id`、`invoice_id`。
+- **試聽費 > 0 要 `manage_finance`**（403 `FINANCE_REQUIRED`）；0 元單自動繳清（同 billing-rules §4）。
+- **驗證在交易裡**（`FOR SHARE` 鎖班與堂）：班屬於申請的課程（否則 400「這個班不是這門課的班，請重新選班」）、
+  堂屬於那個班、沒取消、今天以後（否則 400「有堂不在這個班、已經取消或已經過了，請重新勾選」）。
+  已完成／已取消的申請 409「這筆試聽已經完成或取消，不能再安排」。不符的一律什麼都沒寫。
+- **改安排**（已排定再按一次）：同一個交易**作廢舊試聽單**、換掉試聽的堂、**開新試聽單**。不做「換堂留舊單」。
+- **取消／退回待處理**（`PATCH` 狀態）：同一個交易作廢試聽單（作廢理由「試聽取消」）、刪 `trial_sessions`；
+  退回待處理另清 `class_id`、`invoice_id`，取消保留（看得出當初排了哪班）。
+- **收過錢就停**：試聽單上**有任何一筆收款紀錄**（含收了又退）→ 409「這張試聽單收過錢，先到帳單處理退款再取消
+  （再改安排）」，什麼都不動。收過錢的單是財務的事，走帳單頁（見 billing-rules §9 的試聽單例外）。
+- **完成**照舊手動標；PATCH 不能直接轉 `scheduled`（400 `USE_SCHEDULE`，要走安排）。
+- **試聽結束日**＝最後一堂沒取消的試聽堂；試聽跟進提醒、家長端時間軸都用它。
+- 公開表單的試聽（`public_applications`）**不在這次範圍**，照舊只走聯絡流程。
 
 ## 核心目的
 
