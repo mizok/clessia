@@ -1,6 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { Component } from '@angular/core';
 import { MultiSelectModule } from 'primeng/multiselect';
+import { DatePickerModule } from 'primeng/datepicker';
+import { FormsModule } from '@angular/forms';
 import { MessageService } from 'primeng/api';
 import { ApplicationInitStatus } from '@angular/core';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -79,5 +81,37 @@ describe('appConfig 的 PrimeNG 全域 pt', () => {
     expect(input.getAttribute('inputmode')).toBe('none');
     expect(input.getAttribute('role')).toBe('combobox');
     expect(input.tabIndex).toBe(0);
+  });
+});
+
+/**
+ * #2842：PrimeNG 的字全站繁中、週一起始。守的是**真的 `appConfig`** 渲染出來的月曆，
+ * 不是 translation 物件本身 —— 物件寫對了但沒接上 providePrimeNG，月曆照樣英文。
+ */
+describe('appConfig 的 PrimeNG 繁中化（#2842）', () => {
+  @Component({
+    imports: [DatePickerModule, FormsModule],
+    template: `<p-datepicker [inline]="true" [ngModel]="day" />`,
+  })
+  class Host {
+    day = new Date(2026, 11, 7); // 2026-12-07（週一）
+  }
+
+  it('月曆標題是「十二月」、星期列是「一…日」週一起始，沒有英文月份或星期', () => {
+    TestBed.configureTestingModule({
+      imports: [Host],
+      providers: [...appConfig.providers, provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(Host);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+
+    const month = el.querySelector('.p-datepicker-select-month')?.textContent?.trim();
+    expect(month).toBe('十二月');
+    const weekdays = [...el.querySelectorAll('.p-datepicker-weekday')].map((n) =>
+      n.textContent?.trim(),
+    );
+    expect(weekdays).toEqual(['一', '二', '三', '四', '五', '六', '日']);
+    expect(el.textContent).not.toMatch(/Dec|Mon|Sun|January/);
   });
 });
