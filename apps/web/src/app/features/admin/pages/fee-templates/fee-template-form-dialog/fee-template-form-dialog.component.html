@@ -1,8 +1,5 @@
 <!-- 共用殼（#2290） -->
-<app-dialog-frame
-  [title]="isEditing() ? '編輯價目表' : '新增價目表'"
-  (closed)="cancel()"
->
+<app-dialog-frame [title]="isEditing() ? '編輯價目表' : '新增價目表'" (closed)="cancel()">
   <div class="flex flex-col gap-4">
     <div class="flex flex-col gap-2">
       <label class="text-sm font-medium text-zinc-600" for="ft-name">方案名稱 *</label>
@@ -28,6 +25,33 @@
         (ngModelChange)="update('billingMode', $event)"
       />
     </div>
+
+    <!-- 期繳才有期制：報名照這個期制的期收（billing-rules 規則 1「期制」） -->
+    @if (form().billingMode === 'period') {
+      <div class="flex flex-col gap-2" data-testid="calendar-field">
+        <label class="text-sm font-medium text-zinc-600" for="ft-calendar">期制 *</label>
+        <p-select
+          inputId="ft-calendar"
+          optionLabel="name"
+          optionValue="id"
+          placeholder="選一個期制"
+          appendTo="body"
+          [options]="calendarOptions()"
+          [ariaLabel]="'期制'"
+          [ngModel]="form().calendarId"
+          (ngModelChange)="update('calendarId', $event)"
+        />
+        @if (calendarError()) {
+          <small class="text-sm text-error-700" role="alert" data-testid="calendar-error">{{
+            calendarError()
+          }}</small>
+        } @else {
+          <span class="m-0 text-xs text-zinc-600"
+            >用這個方案的報名，照這個期制的期收。期制在下方「收費期間」管理。</span
+          >
+        }
+      </div>
+    }
 
     <div class="flex flex-col gap-2">
       <label class="text-sm font-medium text-zinc-600" for="ft-amount">定價 *</label>

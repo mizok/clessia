@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { enrollWithSeatLock } from '../lib/class-seats';
 import { approveEnrollmentRequest, type ApproveInput } from '../lib/enrollment-approve';
 import {
   directEnrollWithFirstInvoice,
@@ -59,13 +58,16 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
       `INSERT INTO fee_templates (org_id, name, billing_mode, amount) VALUES ($1, 'p', 'session_pack', 6000)`,
       [orgId],
     );
+    const cal = await one(`INSERT INTO billing_calendars (org_id, name) VALUES ($1, '學期制')`, [
+      orgId,
+    ]);
     const period = await one(
-      `INSERT INTO fee_templates (org_id, name, billing_mode, amount) VALUES ($1, 'q', 'period', 15300)`,
-      [orgId],
+      `INSERT INTO fee_templates (org_id, name, billing_mode, amount, calendar_id) VALUES ($1, 'q', 'period', 15300, $2)`,
+      [orgId, cal],
     );
     await q(
-      `INSERT INTO billing_periods (org_id, name, start_date, end_date) VALUES ($1, 'x', '2026-09-01', '2027-01-31')`,
-      [orgId],
+      `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, $2, 'x', '2026-09-01', '2027-01-31')`,
+      [orgId, cal],
     );
     const studentId = await one(
       `INSERT INTO students (org_id, name, grade) VALUES ($1, 'x', 'J1')`,
@@ -89,6 +91,7 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
       dueDate: null,
       sessionCount: null,
       notes: null,
+      canSetPrice: true,
     };
     return { orgId, campusId, classId, studentId, monthly, pack, period, base };
   }
@@ -150,6 +153,7 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
           'enrollments',
           'fee_templates',
           'billing_periods',
+          'billing_calendars',
           'classes',
           'courses',
           'students',
@@ -252,6 +256,7 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
       scope: null,
       issuedAt: s.base.issuedAt,
       dueDate: null,
+      canSetPrice: true,
     };
     const approved = await approveEnrollmentRequest(pool, approveInput);
     expect(approved).toMatchObject({ status: 'done' });
@@ -278,25 +283,32 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
     expect(d.packs).toHaveLength(c.mode === 'session_pack' ? 1 : 0);
   });
 
-  it('契約 2：不建立 ＝ active、0 張帳單、0 列明細', async () => {
+  // 報名一律開單（擁有者 12-07）：「不建立」拿掉了；免收生開 0 元的單留紀錄
+  it('契約 2：0 元（談定 0＋原因）＝ active、1 張帳單、1 列 0 元明細，原因寫在明細上；沒原因什麼都沒寫', async () => {
     const s = await setup();
-    const r = await enrollWithSeatLock(pool, {
-      orgId: s.orgId,
-      scope: null,
-      classId: s.classId,
-      rows: [
-        {
-          studentId: s.studentId,
-          status: 'active',
-          effectiveFrom: '2026-10-22',
-          createdBy: userId,
-        },
-      ],
+    expect(
+      await directEnrollWithFirstInvoice(pool, {
+        ...s.base,
+        agreedAmount: 0,
+        adjustmentNote: null,
+      }),
+    ).toEqual({ status: 'zero-amount-note-required' });
+    expect(await written(s.orgId)).toEqual([0, 0, 0, 0]);
+
+    const r = await directEnrollWithFirstInvoice(pool, {
+      ...s.base,
+      agreedAmount: 0,
+      adjustmentNote: '老闆親戚，免學費',
     });
-    expect(r).toMatchObject({ status: 'done' });
-    expect(await written(s.orgId)).toEqual([1, 0, 0, 0]);
+    expect(r).toMatchObject({ status: 'done', enrollmentStatus: 'active', amount: 0 });
+    expect(await written(s.orgId)).toEqual([1, 1, 1, 0]);
     const [e] = await q(`SELECT status::text FROM enrollments WHERE org_id = $1`, [s.orgId]);
     expect(e).toEqual({ status: 'active' });
+    const [item] = await q(
+      `SELECT ii.amount, ii.note FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id WHERE i.org_id = $1`,
+      [s.orgId],
+    );
+    expect(item).toEqual({ amount: '0', note: '老闆親戚，免學費' });
   });
 
   it('契約 3：交易中途失敗（報名＋帳單＋明細寫完才炸）→ 什麼都沒寫', async () => {

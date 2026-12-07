@@ -29,7 +29,6 @@ import {
   type TrialRequestStatus,
   type TrialSchedule,
 } from '@core/parent-requests.service';
-import { AuthService } from '@core/auth.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import {
   CampusChipsComponent,
@@ -185,10 +184,6 @@ export class ApplicationsPage {
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
   private readonly approveDialog = viewChild<ElementRef<HTMLDialogElement>>('approveDialog');
-
-  /** 核准會開帳單：收件頁的 manage_students 之外還要 manage_finance（spec Q6） */
-  private readonly auth = inject(AuthService);
-  protected readonly canApprove = computed(() => this.auth.hasPermission('manage_finance'));
 
   protected readonly statusOptions = STATUS_OPTIONS;
   protected readonly filters = FILTERS;

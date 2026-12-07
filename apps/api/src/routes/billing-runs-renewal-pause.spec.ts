@@ -26,7 +26,8 @@ const enrollment = (student: string, billing_mode: 'monthly' | 'period') => ({
   effective_from: '2026-01-01',
   effective_to: null,
   agreed_amount: 3000,
-  fee_templates: null,
+  // 期繳方案在這期的期制（期 run 只收方案期制＝這期期制的報名）
+  fee_templates: billing_mode === 'period' ? { calendar_id: 'cal-1' } : null,
   classes: { campus_id: 'campus-1' },
 });
 
@@ -47,7 +48,14 @@ function seed(
     profiles: [],
     organizations: [{ id: ORG, invoice_due_days: 14 }],
     billing_periods: [
-      { id: PERIOD, org_id: ORG, start_date: '2026-02-01', end_date: '2026-07-31', name: '115 春' },
+      {
+        id: PERIOD,
+        org_id: ORG,
+        calendar_id: 'cal-1',
+        start_date: '2026-02-01',
+        end_date: '2026-07-31',
+        name: '115 春',
+      },
     ],
   });
 }

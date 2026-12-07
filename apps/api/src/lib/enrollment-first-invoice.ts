@@ -16,6 +16,10 @@ import { monthRange, prorateByDays } from './proration';
  * 首期：月繳 = 生效起那個月；期繳 = 涵蓋生效起的繳費期；堂數制不按比例。
  * 金額 = `agreedAmount ?? 價目表` 依生效起～生效迄比例試算（同 `proration-preview`、月結 run）；
  * 行政可改，改了要寫原因（billing-rules 規則 2、enrollment-rules 5.3）。
+ *
+ * **0 元單（免收）**：報名一律開單（擁有者 12-07），免費生開 0 元的單留紀錄。金額 0 要有原因
+ * （改過的首期金額附 `amountNote`，或談定金額附 `adjustmentNote`），原因寫在明細上；
+ * 0 元單沒有收款可觸發「第一筆收款轉正式」（`record-payment.ts`），所以**報名直接建成 `active`**。
  */
 
 export interface FirstInvoiceInput {
@@ -42,6 +46,11 @@ export interface FirstInvoiceInput {
   readonly sessionCount: number | null;
   /** 報名備註（直接報名表單的備註；核准沒有，給 null） */
   readonly notes: string | null;
+  /**
+   * 有沒有 `manage_finance`：議價、免費、改首期金額是錢的決定（計畫席 12-07）。沒有的話
+   * 談定金額只能留白或等於方案金額、不能覆寫首期金額 —— 照方案價開單
+   */
+  readonly canSetPrice: boolean;
 }
 
 export type FirstInvoiceOutcome =
@@ -49,10 +58,15 @@ export type FirstInvoiceOutcome =
   | { readonly status: 'invalid-fee-template' }
   | { readonly status: 'no-billing-period' }
   | { readonly status: 'amount-note-required'; readonly suggested: number }
-  | { readonly status: 'zero-amount' }
+  /** 金額 0 卻沒寫原因 */
+  | { readonly status: 'zero-amount-note-required' }
+  /** 沒有財務權限卻議價（談定 ≠ 方案，含 0）或改首期金額 */
+  | { readonly status: 'finance-required' }
   | {
       readonly status: 'done';
       readonly enrollmentId: string;
+      /** 0 元單 → `active`（直接正式）；其餘 `pending_payment` */
+      readonly enrollmentStatus: 'active' | 'pending_payment';
       readonly invoiceId: string;
       readonly invoiceNo: string | null;
       readonly amount: number;
@@ -70,13 +84,17 @@ export async function enrollWithFirstInvoice(
   input: FirstInvoiceInput,
 ): Promise<FirstInvoiceOutcome> {
   const { orgId } = input;
-  const { rows: tpls } = await db.query<{ amount: string }>(
-    `SELECT amount FROM fee_templates
+  const { rows: tpls } = await db.query<{ amount: string; calendar_id: string | null }>(
+    `SELECT amount, calendar_id FROM fee_templates
       WHERE id = $1 AND org_id = $2 AND is_active AND billing_mode::text = $3`,
     [input.feeTemplateId, orgId, input.billingMode],
   );
   const tpl = tpls[0];
   if (!tpl) return { status: 'invalid-fee-template' };
+  const negotiated = input.agreedAmount !== null && input.agreedAmount !== Number(tpl.amount);
+  if (!input.canSetPrice && (negotiated || input.amount !== null)) {
+    return { status: 'finance-required' };
+  }
   const fullAmount = input.agreedAmount ?? Number(tpl.amount);
   const active = { from: input.effectiveFrom, to: input.effectiveTo };
 
@@ -92,16 +110,16 @@ export async function enrollWithFirstInvoice(
       active,
     ));
   } else if (input.billingMode === 'period') {
-    // ponytail: 期間重疊時取最晚開始的那期；機構自建的期理論上不重疊
+    // 方案的期制裡、涵蓋開始日的那一期（同期制的期不重疊，所以最多一期；billing-rules 規則 1）
     const { rows: periods } = await db.query<{
       id: string;
       start_date: string;
       end_date: string;
     }>(
       `SELECT id, start_date::text, end_date::text FROM billing_periods
-        WHERE org_id = $1 AND start_date <= $2::date AND end_date >= $2::date
+        WHERE org_id = $1 AND calendar_id = $3 AND start_date <= $2::date AND end_date >= $2::date
         ORDER BY start_date DESC LIMIT 1`,
-      [orgId, input.effectiveFrom],
+      [orgId, input.effectiveFrom, tpl.calendar_id],
     );
     const period = periods[0];
     if (!period) return { status: 'no-billing-period' };
@@ -117,7 +135,9 @@ export async function enrollWithFirstInvoice(
   if (amount !== suggested && !input.amountNote?.trim()) {
     return { status: 'amount-note-required', suggested };
   }
-  if (amount <= 0) return { status: 'zero-amount' };
+  const reason = input.amountNote?.trim() || input.adjustmentNote?.trim() || null;
+  if (amount === 0 && !reason) return { status: 'zero-amount-note-required' };
+  const enrollmentStatus = amount === 0 ? 'active' : 'pending_payment';
 
   const inserted = await insertEnrollments(db, {
     orgId,
@@ -125,7 +145,7 @@ export async function enrollWithFirstInvoice(
     rows: [
       {
         studentId: input.studentId,
-        status: 'pending_payment',
+        status: enrollmentStatus,
         effectiveFrom: input.effectiveFrom,
         effectiveTo: input.effectiveTo,
         billingMode: input.billingMode,
@@ -166,7 +186,8 @@ export async function enrollWithFirstInvoice(
       amount,
       periodMonth,
       billingPeriodId,
-      input.amountNote?.trim() || suggestedNote,
+      // 0 元單：原因寫在明細上（帳本看得到為什麼不收）
+      input.amountNote?.trim() || (amount === 0 ? reason : null) || suggestedNote,
     ],
   );
 
@@ -181,6 +202,7 @@ export async function enrollWithFirstInvoice(
   return {
     status: 'done',
     enrollmentId: enrollment.id,
+    enrollmentStatus,
     invoiceId: invoice.id,
     invoiceNo: invoice.invoice_no,
     amount,

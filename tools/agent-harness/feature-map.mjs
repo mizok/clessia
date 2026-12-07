@@ -93,7 +93,12 @@ const AREAS = [
     routes: ['campuses'],
     specs: ['admin/system/campuses.md', 'admin/system/campus-classrooms.md'],
   },
-  { name: '學校', pages: ['admin/schools'], routes: ['schools', 'school-calendar-events'], specs: ['admin/system/school-calendar.md'] },
+  {
+    name: '學校',
+    pages: ['admin/schools'],
+    routes: ['schools', 'school-calendar-events'],
+    specs: ['admin/system/school-calendar.md'],
+  },
   { name: '科目', pages: ['admin/subjects'], routes: ['subjects'], specs: [] },
   {
     name: '課程與班級',
@@ -147,6 +152,7 @@ const AREAS = [
     name: '計費',
     pages: [],
     routes: [
+      'billing-calendars',
       'billing-periods',
       'fee-templates',
       'invoices',
@@ -200,7 +206,8 @@ const AREAS = [
     // 而 `routes.length === 0` 會在 wired 判斷之前就短路成「🚧 空殼」，
     // 於是一個已經接上後端的頁面被表宣告成空殼。
     //
-    //   admin/fee-templates → @core/fee-templates.service、@core/billing-periods.service
+    //   admin/fee-templates → @core/fee-templates.service、@core/billing-periods.service、
+    //                         @core/billing-calendars.service
     //   admin/payments      → @core/invoices.service
     //
     // **`students` 刻意不認領**，雖然 admin/payments 也走 `@core/students.service`：
@@ -210,7 +217,7 @@ const AREAS = [
     name: '繳費',
     pages: ['admin/payments', 'admin/fee-templates', 'parent/payments'],
     // leave-streaks（#1732）：連續請假可不收費的提醒，帳單頁與學生檔案帳單章讀它（設計稿在這區）
-    routes: ['fee-templates', 'billing-periods', 'invoices', 'leave-streaks'],
+    routes: ['fee-templates', 'billing-calendars', 'billing-periods', 'invoices', 'leave-streaks'],
     specs: [
       'admin/finance/payments.md',
       'admin/finance/fee-templates.md',

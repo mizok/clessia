@@ -76,6 +76,7 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
       issuedAt: '2026-10-21',
       dueDate: null,
       sessionCount: null,
+      canSetPrice: true,
     };
     return { orgId, campusId, courseId, classId, studentId, requestId, monthly, pack, base };
   }
@@ -122,6 +123,7 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
           'enrollments',
           'fee_templates',
           'billing_periods',
+          'billing_calendars',
           'classes',
           'courses',
           'students',
@@ -263,16 +265,28 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
 
   it('期繳：沒有涵蓋生效起的期 → no-billing-period；有就填 billing_period_id', async () => {
     const s = await setup();
+    const cal = await one(`INSERT INTO billing_calendars (org_id, name) VALUES ($1, '學期制')`, [
+      s.orgId,
+    ]);
     const periodTpl = await one(
-      `INSERT INTO fee_templates (org_id, name, billing_mode, amount) VALUES ($1, 'q', 'period', 20000)`,
-      [s.orgId],
+      `INSERT INTO fee_templates (org_id, name, billing_mode, amount, calendar_id) VALUES ($1, 'q', 'period', 20000, $2)`,
+      [s.orgId, cal],
     );
     const input = { ...s.base, billingMode: 'period' as const, feeTemplateId: periodTpl };
+    // 別的期制有涵蓋生效起的期也不算 —— 首期只找方案期制裡的期（billing-rules 規則 1「期制」）
+    const otherCal = await one(
+      `INSERT INTO billing_calendars (org_id, name) VALUES ($1, '衝刺制')`,
+      [s.orgId],
+    );
+    await q(
+      `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, $2, '衝刺', '2026-09-01', '2027-01-31')`,
+      [s.orgId, otherCal],
+    );
     expect(await approveEnrollmentRequest(pool, input)).toEqual({ status: 'no-billing-period' });
 
     const periodId = await one(
-      `INSERT INTO billing_periods (org_id, name, start_date, end_date) VALUES ($1, 'x', '2026-09-01', '2027-01-31')`,
-      [s.orgId],
+      `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, $2, 'x', '2026-09-01', '2027-01-31')`,
+      [s.orgId, cal],
     );
     const r = await approveEnrollmentRequest(pool, input);
     expect(r).toMatchObject({ status: 'done' });
@@ -286,13 +300,16 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
 
   it('期繳：生效起不在任何期內（只有更早結束的期）→ no-billing-period，不掛到最晚那期', async () => {
     const s = await setup();
+    const cal = await one(`INSERT INTO billing_calendars (org_id, name) VALUES ($1, '學期制')`, [
+      s.orgId,
+    ]);
     const periodTpl = await one(
-      `INSERT INTO fee_templates (org_id, name, billing_mode, amount) VALUES ($1, 'q', 'period', 20000)`,
-      [s.orgId],
+      `INSERT INTO fee_templates (org_id, name, billing_mode, amount, calendar_id) VALUES ($1, 'q', 'period', 20000, $2)`,
+      [s.orgId, cal],
     );
     await q(
-      `INSERT INTO billing_periods (org_id, name, start_date, end_date) VALUES ($1, 'old', '2026-01-01', '2026-06-30')`,
-      [s.orgId],
+      `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, $2, 'old', '2026-01-01', '2026-06-30')`,
+      [s.orgId, cal],
     );
     expect(
       await approveEnrollmentRequest(pool, {
@@ -312,11 +329,54 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
     });
   });
 
-  it('議定價 0 → zero-amount，什麼都沒寫', async () => {
+  // 報名一律開單（12-07）：0 元單沒有收款可等 —— 報名直接 active、申請直接 completed，明細寫原因
+  it('議定價 0＋原因 → 0 元單：報名 active、申請 completed、明細 0 元寫原因', async () => {
     const s = await setup();
+    const r = await approveEnrollmentRequest(pool, {
+      ...s.base,
+      agreedAmount: 0,
+      adjustmentNote: '免費',
+    });
+    expect(r).toMatchObject({ status: 'done', enrollmentStatus: 'active', amount: 0 });
+    if (r.status !== 'done') return;
+    expect(await written(s.orgId)).toEqual([1, 1, 1, 0]);
+    const [e] = await q(`SELECT status::text FROM enrollments WHERE id = $1`, [r.enrollmentId]);
+    expect(e).toEqual({ status: 'active' });
+    expect(await requestStatus(s.requestId)).toEqual({
+      status: 'completed',
+      enrollment_id: r.enrollmentId,
+    });
+    const [item] = await q(`SELECT amount, note FROM invoice_items WHERE invoice_id = $1`, [
+      r.invoiceId,
+    ]);
+    expect(item).toEqual({ amount: '0', note: '免費' });
+  });
+
+  // 12-07 計畫席：核准只要 manage_students；議價（談定 ≠ 方案，含 0）、改首期金額是錢的決定
+  it('沒有財務權限：議價／免費／改首期 → finance-required 什麼都沒寫；談定＝方案價照常核准', async () => {
+    const s = await setup();
+    const noFin = { ...s.base, canSetPrice: false };
+    for (const over of [
+      { agreedAmount: 2800, adjustmentNote: '兄弟檔' },
+      { agreedAmount: 0, adjustmentNote: '免費' },
+      { amount: 900, amountNote: '老生' },
+    ]) {
+      expect(await approveEnrollmentRequest(pool, { ...noFin, ...over })).toEqual({
+        status: 'finance-required',
+      });
+    }
+    expect(await written(s.orgId)).toEqual([0, 0, 0, 0]);
     expect(
-      await approveEnrollmentRequest(pool, { ...s.base, agreedAmount: 0, adjustmentNote: '免費' }),
-    ).toEqual({ status: 'zero-amount' });
+      await approveEnrollmentRequest(pool, { ...noFin, agreedAmount: 3100, adjustmentNote: null }),
+    ).toMatchObject({ status: 'done', amount: 1000 });
+  });
+
+  it('首期改成 0 卻沒寫原因 → zero-amount-note-required，什麼都沒寫', async () => {
+    const s = await setup();
+    expect(await approveEnrollmentRequest(pool, { ...s.base, amount: 0 })).toEqual({
+      status: 'amount-note-required',
+      suggested: 1000,
+    });
     expect(await written(s.orgId)).toEqual([0, 0, 0, 0]);
   });
 

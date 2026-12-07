@@ -25,6 +25,8 @@ type ResourceType =
   | 'class_log'
   | 'billing_period'
   | 'fee_template'
+  // 期制（migration 20261207195748 同時加進 CHECK）
+  | 'billing_calendar'
   | 'invoice'
   | 'payment_record'
   | 'session_pack'

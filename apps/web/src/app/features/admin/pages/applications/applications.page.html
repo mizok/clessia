@@ -226,9 +226,6 @@
                     @if (r.rejectReason) {
                       <p class="m-0 mt-0.5 text-sm text-zinc-700">拒絕原因：{{ r.rejectReason }}</p>
                     }
-                    @if (canReject(r) && !canApprove()) {
-                      <p class="m-0 mt-0.5 text-sm text-zinc-600">核准需要財務權限</p>
-                    }
                   </div>
 
                   <p class="m-0 self-center text-sm text-zinc-600 tabular-nums wide:text-right">
@@ -240,12 +237,10 @@
 
                   <div class="flex items-center gap-2 justify-self-end">
                     @if (r.kind === 'enrollment' && canReject(r)) {
-                      <!-- 核准＝開繳費單＋建報名（#1726）：這頁最重的一步，深色主鈕；沒有 manage_finance 看得到但停用（Q6） -->
+                      <!-- 核准＝開繳費單＋建報名（#1726）：這頁最重的一步，深色主鈕；manage_students 就能按（12-07 取代 Q6），議價才要財務 -->
                       <button
                         type="button"
                         class="inline-flex h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-900 bg-zinc-900 px-4 text-md font-semibold text-white hover:border-zinc-700 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50 wide:h-10"
-                        [disabled]="!canApprove()"
-                        [attr.title]="canApprove() ? null : '需要財務權限'"
                         (click)="openApprove(r)"
                       >
                         核准

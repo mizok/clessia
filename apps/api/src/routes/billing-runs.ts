@@ -41,7 +41,8 @@ import {
  *
  * **run 的參數決定計費對象**：
  *   - 月 run（`periodMonth`）→ `billing_mode = 'monthly'` 的報名 **+ 全體餐費**
- *   - 期 run（`billingPeriodId`）→ `billing_mode = 'period'` 且落在該期間的報名
+ *   - 期 run（`billingPeriodId`）→ `billing_mode = 'period'`、**方案的期制＝這期的期制**、且日期跟這期重疊的報名
+ *     （billing-rules 規則 1「期制」：同期制的期不重疊，所以同一筆報名同一天只會被一期收）
  *   - `session_pack` **永遠不進 run** —— 買包時開帳，不是週期性的
  *
  * 餐費跟著**月份**走，跟學費的週期無關（meal-rules 規則 2：月底加總）。所以期繳的
@@ -362,6 +363,7 @@ async function planRun(
   const isMonthRun = Boolean(body.periodMonth);
   let range: { start: string; end: string };
   let billingPeriodId: string | null = null;
+  let calendarId: string | null = null;
   let periodMonth: string | null = null;
 
   if (isMonthRun) {
@@ -373,7 +375,7 @@ async function planRun(
       '收費期間',
       await supabase
         .from('billing_periods')
-        .select('id, start_date, end_date')
+        .select('id, calendar_id, start_date, end_date')
         .eq('id', body.billingPeriodId as string)
         .eq('org_id', orgId)
         .maybeSingle(),
@@ -383,13 +385,14 @@ async function planRun(
     const row = period as Record<string, unknown>;
     range = { start: row['start_date'] as string, end: row['end_date'] as string };
     billingPeriodId = row['id'] as string;
+    calendarId = row['calendar_id'] as string;
   }
 
   // ── 學費候選 ────────────────────────────────────────────
   // 受限者只挑班在範圍內的報名（空範圍 → `in.()` 零筆，fail-closed）。
   // 撈到底：大校的 active 報名會超過 1000 筆（#1934），少撈的那些這個月就沒開到
   const enrollmentSelect: string =
-    'id, student_id, effective_from, effective_to, agreed_amount, fee_templates(amount)' +
+    'id, student_id, effective_from, effective_to, agreed_amount, adjustment_note, fee_templates(amount, calendar_id)' +
     (scope === null ? '' : ', classes!inner(campus_id)');
   const enrollmentRows = await mustReadAll('學費候選報名', (from, to) => {
     let enrollmentQuery = supabase
@@ -402,7 +405,12 @@ async function planRun(
     return enrollmentQuery.order('id').range(from, to);
   });
 
-  const candidates: TuitionCandidate[] = enrollmentRows.map((row) => ({
+  // 期 run：只收方案指到這期期制的報名。沒有方案（或方案沒有期制）的期繳報名不屬於任何期制，
+  // 不會被任何期 run 開（ponytail: 開帳後的掃描還沒涵蓋這種，見 PR 後續）
+  const inThisCalendar = (row: Record<string, unknown>) =>
+    isMonthRun ||
+    (row['fee_templates'] as { calendar_id?: string | null } | null)?.calendar_id === calendarId;
+  const candidates: TuitionCandidate[] = enrollmentRows.filter(inThisCalendar).map((row) => ({
     enrollmentId: row['id'] as string,
     studentId: row['student_id'] as string,
     // agreed_amount 優先 —— 議價是常態，價目表只是定價（規則 2）
@@ -411,6 +419,11 @@ async function planRun(
     ),
     effectiveFrom: row['effective_from'] as string,
     effectiveTo: (row['effective_to'] as string | null) ?? null,
+    // 談定 0 元（不是 null）＝免收生，照開 0 元明細；原因寫在明細上
+    waivedNote:
+      row['agreed_amount'] != null && Number(row['agreed_amount']) === 0
+        ? (row['adjustment_note'] as string | null)?.trim() || '免收'
+        : null,
   }));
 
   // ── 冪等：這個週期已經開過帳的報名 ──────────────────────

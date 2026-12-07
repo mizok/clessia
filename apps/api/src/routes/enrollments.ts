@@ -139,10 +139,8 @@ const CreateEnrollmentSchema = z
   .object({
     classId: DbUuidSchema,
     studentId: DbUuidSchema,
-    /** 不給 = `active`；有 `firstInvoice` 時一律 `pending_payment`，明給 `active` 是 400 */
-    status: z.enum(['pending_payment', 'active']).optional(),
-    billingMode: BillingModeSchema.optional(),
-    feeTemplateId: DbUuidSchema.optional(),
+    billingMode: BillingModeSchema,
+    feeTemplateId: DbUuidSchema,
     agreedAmount: z.number().int().min(0).optional(),
     adjustmentNote: z.string().optional(),
     effectiveFrom: z.string().date().optional(),
@@ -150,38 +148,23 @@ const CreateEnrollmentSchema = z
     notes: z.string().max(2000).optional(),
     skipConflictCheck: z.boolean().optional(),
     /**
-     * 「建立繳費單（待繳費）」（#2296 SD9，A6 直接報名最後一欄）：同一個交易開第一期帳單，
-     * 跟家長申請核准共用 `lib/enrollment-first-invoice.ts`。不給 = 「不建立」，建 `active`。
+     * **報名一律開單**（擁有者 12-07，#2801 後續）：同一個交易開第一期帳單，跟家長申請核准共用
+     * `lib/enrollment-first-invoice.ts`。報名＝`pending_payment`＋第一期帳單，收到錢才正式；
+     * 0 元單（免收）直接 `active`。原本「不建立繳費單、直接 active」那條拿掉了 —— 免費生、
+     * 先上再說、沒財務權限的櫃台都走那裡，之後誰該收錢系統不知道。
      */
-    firstInvoice: z
-      .object({
-        /** 行政改過的首期金額；不給 = 伺服器試算 */
-        amount: z.number().int().min(1).optional(),
-        /** 首期金額跟試算不同時必填 */
-        amountNote: z.string().max(500).optional(),
-        /** 不給 = 開帳日 + 機構預設天數 */
-        dueDate: z.string().date().optional(),
-        /** 堂數制必填 */
-        sessionCount: z.number().int().min(1).optional(),
-      })
-      .optional(),
+    firstInvoice: z.object({
+      /** 行政改過的首期金額；不給 = 伺服器試算。改了要 `manage_finance` */
+      amount: z.number().int().min(0).optional(),
+      /** 首期金額跟試算不同時必填 */
+      amountNote: z.string().max(500).optional(),
+      /** 不給 = 開帳日 + 機構預設天數 */
+      dueDate: z.string().date().optional(),
+      /** 堂數制必填 */
+      sessionCount: z.number().int().min(1).optional(),
+    }),
   })
   .superRefine((v, ctx) => {
-    if (!v.firstInvoice) return;
-    if (v.status === 'active') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['status'],
-        message: '建立繳費單時報名是待繳費，不能是 active',
-      });
-    }
-    if (!v.billingMode || !v.feeTemplateId) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['feeTemplateId'],
-        message: '建立繳費單要有計費模式與費用方案',
-      });
-    }
     if (v.billingMode === 'session_pack' && !v.firstInvoice.sessionCount) {
       ctx.addIssue({
         code: 'custom',
@@ -651,15 +634,13 @@ app.openapi(
             schema: z.object({
               data: EnrollmentSchema,
               warnings: z.array(ScheduleConflictWarningSchema).optional(),
-              /** 有 `firstInvoice` 時才有：開出來的第一期帳單 */
-              invoice: z
-                .object({
-                  id: z.string(),
-                  invoiceNo: z.string().nullable(),
-                  amount: z.number(),
-                  dueDate: z.string(),
-                })
-                .optional(),
+              /** 開出來的第一期帳單（0 元單 `amount` 是 0，報名已是 active） */
+              invoice: z.object({
+                id: z.string(),
+                invoiceNo: z.string().nullable(),
+                amount: z.number(),
+                dueDate: z.string(),
+              }),
             }),
           },
         },
@@ -667,11 +648,11 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: OverQuotaErrorSchema } },
-        description: '額滿；建立繳費單時：費用方案不符、金額改了沒寫原因、金額 0、期限早於開帳日',
+        description: '額滿；費用方案不符、金額改了沒寫原因、金額 0 沒寫原因、期限早於開帳日',
       },
       403: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: '建立繳費單需要財務權限',
+        description: '議價、免費或改首期金額需要財務權限',
       },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       409: {
@@ -698,14 +679,8 @@ app.openapi(
     const firstInvoice = body.firstInvoice;
     const issuedAt = getCurrentTaipeiDateString();
 
-    if (firstInvoice) {
-      // 會開帳單：manage_students 之外還要 manage_finance（同家長申請核准 Q6）
-      if (!hasPermission(c.get('permissions') ?? [], 'manage_finance')) {
-        return c.json({ error: '建立繳費單需要財務權限', code: 'FINANCE_REQUIRED' }, 403);
-      }
-      if (firstInvoice.dueDate && firstInvoice.dueDate < issuedAt) {
-        return c.json({ error: '繳費期限不能早於開帳日', code: 'DUE_BEFORE_ISSUE' }, 400);
-      }
+    if (firstInvoice.dueDate && firstInvoice.dueDate < issuedAt) {
+      return c.json({ error: '繳費期限不能早於開帳日', code: 'DUE_BEFORE_ISSUE' }, 400);
     }
 
     const preconditions = await checkEnrollmentPreconditions({
@@ -743,117 +718,86 @@ app.openapi(
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '建立報名失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
 
-    let createdId: string;
-    let invoice: { id: string; invoiceNo: string | null; amount: number; dueDate: string } | null =
-      null;
-    if (firstInvoice) {
-      let r: Awaited<ReturnType<typeof directEnrollWithFirstInvoice>>;
-      try {
-        r = await directEnrollWithFirstInvoice(pool, {
-          orgId,
-          userId,
-          studentId: body.studentId,
-          classId: body.classId,
-          // 範圍外跟不存在一樣（c1；不建立那條同 #2443）
-          scope: getCampusScope(c),
-          // superRefine 已擋掉缺的情況
-          billingMode: body.billingMode!,
-          feeTemplateId: body.feeTemplateId!,
-          agreedAmount: body.agreedAmount ?? null,
-          adjustmentNote: body.adjustmentNote ?? null,
-          effectiveFrom,
-          effectiveTo,
-          amount: firstInvoice.amount ?? null,
-          amountNote: firstInvoice.amountNote ?? null,
-          issuedAt,
-          dueDate: firstInvoice.dueDate ?? null,
-          sessionCount: firstInvoice.sessionCount ?? null,
-          notes: body.notes ?? null,
-        });
-      } catch (err) {
-        console.error('[enrollments] create with first invoice failed', err);
-        return c.json({ error: '建立報名失敗' }, 500);
-      }
-      switch (r.status) {
-        case 'not-found':
-          return c.json({ error: '班級不存在', code: 'CLASS_NOT_FOUND' }, 404);
-        case 'over-quota':
-          return c.json(
-            {
-              error: '班級人數已達上限',
-              code: 'OVER_QUOTA',
-              quota: r.quota,
-              currentActive: r.currentActive,
-            },
-            400,
-          );
-        case 'already-enrolled':
-          return c.json({ error: '此學生已在此班', code: 'ALREADY_ENROLLED' }, 409);
-        case 'no-billing-period':
-          return c.json({ error: '沒有涵蓋開始日期的繳費期', code: 'NO_BILLING_PERIOD' }, 409);
-        case 'invalid-fee-template':
-          return c.json(
-            { error: '費用方案不存在、已停用或計費方式不符', code: 'INVALID_FEE_TEMPLATE' },
-            400,
-          );
-        case 'amount-note-required':
-          return c.json(
-            {
-              error: '首期金額跟試算不同，要寫原因',
-              code: 'AMOUNT_NOTE_REQUIRED',
-              details: { suggested: r.suggested },
-            },
-            400,
-          );
-        case 'zero-amount':
-          return c.json({ error: '首期金額不能是 0', code: 'ZERO_AMOUNT' }, 400);
-      }
-      createdId = r.enrollmentId;
-      invoice = { id: r.invoiceId, invoiceNo: r.invoiceNo, amount: r.amount, dueDate: r.dueDate };
-    } else {
-      let outcome: Awaited<ReturnType<typeof enrollWithSeatLock>>;
-      try {
-        outcome = await enrollWithSeatLock(pool, {
-          orgId,
-          scope: getCampusScope(c),
-          classId: body.classId,
-          rows: [
-            {
-              studentId: body.studentId,
-              status: body.status ?? 'active',
-              effectiveFrom,
-              effectiveTo,
-              billingMode: body.billingMode ?? null,
-              feeTemplateId: body.feeTemplateId ?? null,
-              agreedAmount: body.agreedAmount ?? null,
-              adjustmentNote: body.adjustmentNote ?? null,
-              notes: body.notes ?? null,
-              createdBy: userId,
-            },
-          ],
-        });
-      } catch (err) {
-        console.error('[enrollments] create failed', err);
-        return c.json({ error: '建立報名失敗' }, 500);
-      }
-      if (outcome.status === 'not-found') {
+    let r: Awaited<ReturnType<typeof directEnrollWithFirstInvoice>>;
+    try {
+      r = await directEnrollWithFirstInvoice(pool, {
+        orgId,
+        userId,
+        studentId: body.studentId,
+        classId: body.classId,
+        // 範圍外跟不存在一樣（c1，同 #2443）
+        scope: getCampusScope(c),
+        billingMode: body.billingMode,
+        feeTemplateId: body.feeTemplateId,
+        agreedAmount: body.agreedAmount ?? null,
+        adjustmentNote: body.adjustmentNote ?? null,
+        effectiveFrom,
+        effectiveTo,
+        amount: firstInvoice.amount ?? null,
+        amountNote: firstInvoice.amountNote ?? null,
+        issuedAt,
+        // 開第一張單跟著報名走（manage_students）；議價／免費／改首期金額才要 manage_finance（12-07）
+        canSetPrice: hasPermission(c.get('permissions') ?? [], 'manage_finance'),
+        dueDate: firstInvoice.dueDate ?? null,
+        sessionCount: firstInvoice.sessionCount ?? null,
+        notes: body.notes ?? null,
+      });
+    } catch (err) {
+      console.error('[enrollments] create with first invoice failed', err);
+      return c.json({ error: '建立報名失敗' }, 500);
+    }
+    switch (r.status) {
+      case 'not-found':
         return c.json({ error: '班級不存在', code: 'CLASS_NOT_FOUND' }, 404);
-      }
-      if (outcome.status === 'over-quota') {
+      case 'over-quota':
         return c.json(
           {
             error: '班級人數已達上限',
             code: 'OVER_QUOTA',
-            quota: outcome.quota,
-            currentActive: outcome.currentActive,
+            quota: r.quota,
+            currentActive: r.currentActive,
           },
           400,
         );
-      }
-      const created = outcome.inserted[0];
-      if (!created) return c.json({ error: '此學生已在此班', code: 'ALREADY_ENROLLED' }, 409);
-      createdId = created.id;
+      case 'already-enrolled':
+        return c.json({ error: '此學生已在此班', code: 'ALREADY_ENROLLED' }, 409);
+      case 'no-billing-period':
+        return c.json(
+          { error: '這個方案的期制裡沒有涵蓋開始日期的期', code: 'NO_BILLING_PERIOD' },
+          409,
+        );
+      case 'invalid-fee-template':
+        return c.json(
+          { error: '費用方案不存在、已停用或計費方式不符', code: 'INVALID_FEE_TEMPLATE' },
+          400,
+        );
+      case 'amount-note-required':
+        return c.json(
+          {
+            error: '首期金額跟試算不同，要寫原因',
+            code: 'AMOUNT_NOTE_REQUIRED',
+            details: { suggested: r.suggested },
+          },
+          400,
+        );
+      case 'zero-amount-note-required':
+        return c.json(
+          { error: '0 元要寫原因（為什麼不收）', code: 'ZERO_AMOUNT_NOTE_REQUIRED' },
+          400,
+        );
+      case 'finance-required':
+        return c.json(
+          { error: '議價、免費或改首期金額需要財務權限', code: 'FINANCE_REQUIRED' },
+          403,
+        );
     }
+    const createdId = r.enrollmentId;
+    const invoice = {
+      id: r.invoiceId,
+      invoiceNo: r.invoiceNo,
+      amount: r.amount,
+      dueDate: r.dueDate,
+    };
 
     const { data, error } = await supabase
       .from('enrollments')
@@ -864,7 +808,8 @@ app.openapi(
 
     if (error) return c.json({ error: error.message }, 500);
 
-    if (!firstInvoice && (body.status ?? 'active') === 'active') {
+    // 0 元單直接 active（同收款轉正式），回補已請整天假的出勤
+    if (r.enrollmentStatus === 'active') {
       await syncLeaveAttendanceForEnrollment({
         supabase,
         orgId,
@@ -888,18 +833,16 @@ app.openapi(
         action: 'create',
         details: {
           ...buildEnrollmentCreateDetails(data as Record<string, unknown>),
-          ...(invoice && {
-            invoice_id: invoice.id,
-            invoice_no: invoice.invoiceNo,
-            amount: invoice.amount,
-            due_date: invoice.dueDate,
-          }),
+          invoice_id: invoice.id,
+          invoice_no: invoice.invoiceNo,
+          amount: invoice.amount,
+          due_date: invoice.dueDate,
         },
       },
       waitUntilFrom(c),
     );
 
-    return c.json({ data: toEnrollmentResponse(data), ...(invoice && { invoice }) }, 201);
+    return c.json({ data: toEnrollmentResponse(data), invoice }, 201);
   },
 );
 

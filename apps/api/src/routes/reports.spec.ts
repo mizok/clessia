@@ -115,6 +115,7 @@ interface Figures {
   billed: number;
   outstanding: number;
   overdueOutstanding: number;
+  waivedCount: number;
 }
 
 async function revenue(
@@ -338,6 +339,28 @@ describe('GET /api/reports/revenue —— 作廢單不算應收（#898）', () =
     expect(body.summary.billed).toBe(3000);
     expect(body.summary.outstanding).toBe(3000);
     expect(body.summary.overdueOutstanding).toBe(3000);
+  });
+});
+
+// 報名一律開單（12-07）：0 元單（有明細、應繳 0）算「免收」張數、不進營收；沒有明細的空帳單是壞資料，不算免收
+describe('GET /api/reports/revenue —— 免收張數只數有明細的 0 元單', () => {
+  it('0 元單算 1 張免收；空帳單（沒有明細）不算；都不進 billed', async () => {
+    const row = (id: string, amount: number) =>
+      invoiceRow({
+        id,
+        issuedAt: '2026-09-01',
+        dueDate: '2026-09-15',
+        amount,
+        paid: 0,
+        campusId: CAMPUS_MINE,
+        campusName: '中正分校',
+      });
+    const empty = { ...row('inv-empty', 0), invoice_items: [] };
+
+    const body = await revenue([row('inv-paying', 3000), row('inv-free', 0), empty]);
+
+    expect(body.summary.waivedCount).toBe(1);
+    expect(body.summary.billed).toBe(3000);
   });
 });
 

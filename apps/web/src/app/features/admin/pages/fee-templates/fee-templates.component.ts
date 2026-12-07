@@ -14,7 +14,7 @@ import {
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { injectOptimisticRemove } from '@shared/utils/optimistic-remove.util';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { EMPTY, Subject, catchError, concat, defer, switchMap, tap, toArray } from 'rxjs';
+import { EMPTY, Subject, catchError, concat, defer, forkJoin, switchMap, tap, toArray } from 'rxjs';
 import { DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
@@ -40,6 +40,7 @@ import {
   type BillingPeriod,
   type BillingPeriodListItem,
 } from '@core/billing-periods.service';
+import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 
 import {
   PageActionsComponent,
@@ -56,8 +57,9 @@ import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-he
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { FeeTemplateFormDialogComponent } from './fee-template-form-dialog/fee-template-form-dialog.component';
 import { BillingPeriodFormDialogComponent } from './billing-period-form-dialog/billing-period-form-dialog.component';
+import { BillingCalendarFormDialogComponent } from './billing-calendar-form-dialog/billing-calendar-form-dialog.component';
 import { FilterChipComponent } from '@shared/components/filter-chip/filter-chip.component';
-import { inUseLabel, periodUsageLabel, overlappingNames, amountUnit } from './fee-templates.util';
+import { inUseLabel, periodUsageLabel, amountUnit } from './fee-templates.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SystemClockService } from '@core/system-clock.service';
 import {
@@ -71,7 +73,8 @@ import { HeightFollowDirective } from '@shared/directives/height-follow.directiv
 /**
  * 費用方案管理 —— 見 kb/wiki/specs/admin/finance/fee-templates.md。
  *
- * 一頁兩個實體：**價目表**（org 層定價）與**收費期間**（機構自訂的具名日期區間）。
+ * 一頁兩個實體：**價目表**（org 層定價）與**收費期間**（機構自訂的具名日期區間，依**期制**分章 ——
+ * billing-rules 規則 1：同期制的期不重疊，不同期制互不影響）。
  * 收費期間是個位數到十幾筆、只有期繳用得到，另開一頁不划算，所以放在同一頁的第二區塊。
  *
  * 兩支 API 都**沒有分頁**（十幾筆的量級），所以這裡沒有 pagination 狀態，
@@ -110,6 +113,7 @@ export class FeeTemplatesComponent implements OnInit {
 
   private readonly feeTemplatesService = inject(FeeTemplatesService);
   private readonly billingPeriodsService = inject(BillingPeriodsService);
+  private readonly billingCalendarsService = inject(BillingCalendarsService);
   private readonly messageService = inject(MessageService);
   private readonly clock = inject(SystemClockService);
   private readonly dialogService = inject(DialogService);
@@ -122,7 +126,7 @@ export class FeeTemplatesComponent implements OnInit {
   protected readonly amountUnit = amountUnit;
 
   protected readonly primaryAction: PageAction = { label: '新增價目表', icon: 'pi pi-plus' };
-  protected readonly secondaryAction: PageAction = { label: '新增期間', icon: 'pi pi-plus' };
+  protected readonly secondaryAction: PageAction = { label: '新增期制', icon: 'pi pi-plus' };
 
   protected readonly templates = signal<FeeTemplateListItem[]>([]);
   protected readonly templatesLoading = signal(true);
@@ -180,6 +184,22 @@ export class FeeTemplatesComponent implements OnInit {
   });
 
   protected readonly periods = signal<BillingPeriodListItem[]>([]);
+  protected readonly calendars = signal<BillingCalendar[]>([]);
+
+  /** 期制分章：啟用的在前（再依名稱，API 已排）；章內的期照 API 的開始日新到舊 */
+  protected readonly calendarGroups = computed(() =>
+    [...this.calendars()]
+      .sort((a, b) => Number(b.isActive) - Number(a.isActive))
+      .map((calendar) => ({
+        calendar,
+        periods: this.periods().filter((p) => p.calendarId === calendar.id),
+      })),
+  );
+
+  /** 期繳方案列上帶期制名（其他模式沒有期制） */
+  protected calendarName(calendarId: string | null): string | null {
+    return this.calendars().find((c) => c.id === calendarId)?.name ?? null;
+  }
 
   /**
    * 用模板建立（#1100 #35③；使用者 11-02 從系統設定搬來、改成 radio＋送出鈕，R5）。
@@ -204,8 +224,11 @@ export class FeeTemplatesComponent implements OnInit {
    * 關了請求照跑完，成功／失敗 toast 照出；建立中主鈕寫「建立中…」就夠了
    */
   protected readonly periodTemplateDialogOpen = signal(false);
+  /** 模板建在哪個期制（從那個期制的章裡打開） */
+  protected readonly periodTemplateCalendar = signal<BillingCalendar | null>(null);
 
-  protected openPeriodTemplateDialog(): void {
+  protected openPeriodTemplateDialog(calendar: BillingCalendar): void {
+    this.periodTemplateCalendar.set(calendar);
     this.periodTemplatePick.set(null);
     this.periodTemplateDialogOpen.set(true);
   }
@@ -219,11 +242,6 @@ export class FeeTemplatesComponent implements OnInit {
     return pick ? pick.rows.filter((r) => !r.exists).length : 0;
   });
 
-  /** 這段期間跟哪些期間重疊（F5）。由已載入的列表算，不擋、不多一次請求 */
-  protected overlapsOf(period: BillingPeriodListItem): string[] {
-    return overlappingNames(period, this.periods());
-  }
-
   protected formatRange(period: Pick<BillingPeriod, 'startDate' | 'endDate'>): string {
     return `${period.startDate.replaceAll('-', '/')} — ${period.endDate.replaceAll('-', '/')}`;
   }
@@ -233,6 +251,23 @@ export class FeeTemplatesComponent implements OnInit {
   protected readonly selectedTemplate = signal<FeeTemplateListItem | null>(null);
   protected readonly periodMenu = viewChild.required<PopupMenuComponent>('periodMenu');
   protected readonly selectedPeriod = signal<BillingPeriod | null>(null);
+  protected readonly calendarMenu = viewChild.required<PopupMenuComponent>('calendarMenu');
+  protected readonly selectedCalendar = signal<BillingCalendar | null>(null);
+
+  /** 期制只改名與停用／啟用，不刪（期與方案都指著它） */
+  protected readonly calendarMenuItems = computed<MenuItem[]>(() => {
+    const target = this.selectedCalendar();
+    if (!target) return [];
+    return [
+      { label: '編輯', icon: 'pi pi-pencil', command: () => this.openCalendarDialog(target) },
+      { separator: true },
+      {
+        label: target.isActive ? '停用' : '啟用',
+        icon: target.isActive ? 'pi pi-lock' : 'pi pi-unlock',
+        command: () => this.setCalendarActive(target, !target.isActive),
+      },
+    ];
+  });
 
   protected readonly actionMenuItems = computed<MenuItem[]>(() => {
     const target = this.selectedTemplate();
@@ -488,9 +523,10 @@ export class FeeTemplatesComponent implements OnInit {
       this.loadPeriods({ quiet: true, rows: true });
     };
     this.creatingFromTemplate.set(true);
+    const calendarId = this.periodTemplateCalendar()!.id;
     concat(
       ...todo.map(({ name, startDate, endDate }) =>
-        defer(() => this.billingPeriodsService.create({ name, startDate, endDate })),
+        defer(() => this.billingPeriodsService.create({ calendarId, name, startDate, endDate })),
       ),
     )
       .pipe(
@@ -530,11 +566,13 @@ export class FeeTemplatesComponent implements OnInit {
   }: { quiet?: boolean; rows?: boolean } = {}): void {
     this.periodsReloadRows = rows;
     if (!quiet) this.periodsLoading.set(true);
-    this.billingPeriodsService.list().subscribe({
-      next: (res) => {
+    // 期制與期一起到：章靠期制、列靠期，只到一半會先畫出「這個期制還沒有期」
+    forkJoin([this.billingCalendarsService.list(), this.billingPeriodsService.list()]).subscribe({
+      next: ([calendars, periods]) => {
         this.viewTransition(
           () => {
-            this.periods.set(res.data);
+            this.calendars.set(calendars.data);
+            this.periods.set(periods.data);
             this.periodsLoading.set(false);
           },
           { rows: this.periodsReloadRows },
@@ -557,17 +595,60 @@ export class FeeTemplatesComponent implements OnInit {
     this.periodMenu().toggle(event);
   }
 
-  protected openPeriodDialog(target?: BillingPeriod): void {
+  /** 新增要帶期制（從期制的章裡開）；編輯沿用期的期制，期建了就不換期制 */
+  protected openPeriodDialog(target?: BillingPeriod, calendar?: BillingCalendar): void {
+    const calendarOf = calendar ?? this.calendars().find((c) => c.id === target?.calendarId);
     const ref = this.dialogService.open(BillingPeriodFormDialogComponent, {
       header: target ? '編輯收費期間' : '新增收費期間',
       width: 'var(--dlg-w-md)',
       modal: true,
       showHeader: false,
       appendTo: this.overlayContainer || 'body',
-      data: { period: target ?? null },
+      data: { period: target ?? null, calendar: calendarOf ?? null },
     });
     ref?.onClose.subscribe((saved) => {
       if (saved) this.loadPeriods({ rows: true });
+    });
+  }
+
+  protected openCalendarActionMenu(event: MouseEvent, target: BillingCalendar): void {
+    this.selectedCalendar.set(target);
+    this.calendarMenu().toggle(event);
+  }
+
+  protected openCalendarDialog(target?: BillingCalendar): void {
+    const ref = this.dialogService.open(BillingCalendarFormDialogComponent, {
+      header: target ? '編輯期制' : '新增期制',
+      width: 'var(--dlg-w-md)',
+      modal: true,
+      showHeader: false,
+      appendTo: this.overlayContainer || 'body',
+      data: { calendar: target ?? null },
+    });
+    ref?.onClose.subscribe((saved) => {
+      if (saved) this.loadPeriods({ rows: true });
+    });
+  }
+
+  private setCalendarActive(target: BillingCalendar, isActive: boolean): void {
+    this.billingCalendarsService.update(target.id, { isActive }).subscribe({
+      next: () => {
+        this.messageService.add({
+          severity: 'success',
+          summary: isActive ? '已啟用' : '已停用',
+          detail: isActive
+            ? `「${target.name}」可以再新增期、被新方案選`
+            : `「${target.name}」不能再新增期、不能被新方案選；已有的期與方案照舊`,
+        });
+        this.loadPeriods({ quiet: true, rows: true });
+      },
+      error: (err) => {
+        this.messageService.add({
+          severity: 'error',
+          summary: '操作失敗',
+          detail: err.error?.error || '請稍後再試',
+        });
+      },
     });
   }
 

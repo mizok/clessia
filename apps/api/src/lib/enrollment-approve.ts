@@ -37,6 +37,11 @@ export interface ApproveInput {
   readonly dueDate: string | null;
   /** 堂數制必填 */
   readonly sessionCount: number | null;
+  /**
+   * 有沒有 `manage_finance`：議價、免費、改首期金額是錢的決定（計畫席 12-07）。沒有的話
+   * 談定金額只能留白或等於方案金額、不能覆寫首期金額 —— 照方案價開單
+   */
+  readonly canSetPrice: boolean;
 }
 
 export type ApproveOutcome =
@@ -47,9 +52,12 @@ export type ApproveOutcome =
   | { readonly status: 'invalid-fee-template' }
   | { readonly status: 'no-billing-period' }
   | { readonly status: 'amount-note-required'; readonly suggested: number }
-  | { readonly status: 'zero-amount' }
+  | { readonly status: 'zero-amount-note-required' }
+  | { readonly status: 'finance-required' }
   | {
       readonly status: 'done';
+      /** 0 元單：報名直接 `active`、申請直接 `completed`（沒有收款可等） */
+      readonly enrollmentStatus: 'active' | 'pending_payment';
       readonly studentId: string;
       readonly classId: string;
       readonly enrollmentId: string;
@@ -104,13 +112,20 @@ export async function approveEnrollmentRequest(
       dueDate: input.dueDate,
       sessionCount: input.sessionCount,
       notes: null,
+      canSetPrice: input.canSetPrice,
     });
     if (r.status !== 'done') return r;
 
+    // 0 元單沒有收款可觸發「繳清 → completed」（record-payment.ts），核准當下就完成
     await db.query(
-      `UPDATE enrollment_requests SET status = 'awaiting_payment', enrollment_id = $1, updated_at = now()
+      `UPDATE enrollment_requests SET status = $4, enrollment_id = $1, updated_at = now()
         WHERE id = $2 AND org_id = $3`,
-      [r.enrollmentId, input.requestId, orgId],
+      [
+        r.enrollmentId,
+        input.requestId,
+        orgId,
+        r.enrollmentStatus === 'active' ? 'completed' : 'awaiting_payment',
+      ],
     );
 
     return { ...r, studentId: req.student_id, classId: req.class_id };

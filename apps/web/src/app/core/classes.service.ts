@@ -59,7 +59,10 @@ export interface Class {
    * 開 = 這個班用個人聯絡簿；關 = 走 class_logs 教務日誌。
    */
   usesContactBook: boolean;
-  /** 目錄參考價的範本（#1175）。只有 id —— 金額要 `manage_finance` 才讀得到 */
+  /**
+   * 目錄參考價的範本（#1175）。只有 id，金額去價目表讀。原本價目只給財務看；#2296 SD9 報名開單、
+   * 報名一律開單（12-07）後改成**有報名權限就看得到價目**（報名的人要跟家長講價錢）。設定它仍要 `manage_finance`
+   */
   defaultFeeTemplateId?: string | null;
   /** 家長端「推薦加選」的人工標記（#1118） */
   isRecommended?: boolean;

@@ -182,7 +182,11 @@ export async function notifyEnrollmentApproved(
         dedupe_key: `enrollment_approved:${input.requestId}`,
         payload: {
           title: '報名已核准',
-          body: `${input.studentName} 報名 ${input.className} 已核准，請在 ${Number(m)}/${Number(d)} 前繳 ${input.amount.toLocaleString('zh-TW')} 元`,
+          // 0 元單（免收）沒有要繳的錢，不叫家長繳 0 元
+          body:
+            input.amount === 0
+              ? `${input.studentName} 報名 ${input.className} 已核准，這期不用繳費，可以開始上課`
+              : `${input.studentName} 報名 ${input.className} 已核准，請在 ${Number(m)}/${Number(d)} 前繳 ${input.amount.toLocaleString('zh-TW')} 元`,
           url: `/parent/enrollment?child=${input.studentId}#records`,
         },
       })),
