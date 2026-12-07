@@ -153,30 +153,35 @@ export interface BatchCreateResultItem {
   studentId: string;
   status: 'enrolled' | 'already_exists' | 'error';
   enrollmentId?: string;
+  /** 同交易開的第一張（enrolled 才有） */
+  invoice?: FirstInvoiceResult;
   message?: string;
 }
 
-export interface BatchCreateInput {
+export interface FirstInvoiceResult {
+  id: string;
+  invoiceNo: string | null;
+  amount: number;
+  dueDate: string;
+}
+
+/**
+ * 批次報名／複製名單的計費（擁有者 12-07 ②）：**整批一個方案**、照方案價，同交易每人開第一張。
+ * 沒有談定金額 —— 個別議價事後走帳單調整。
+ */
+export interface BatchPlan {
+  billingMode: BillingMode;
+  feeTemplateId: string;
+  /** 堂數制必填 */
+  sessionCount?: number;
+}
+
+export interface BatchCreateInput extends BatchPlan {
   classId: string;
   studentIds: string[];
   skipConflictCheck?: boolean;
   /** 不給就是今天。名單補灌時往前調到開課日，過去的課堂名單才有人 */
   effectiveFrom?: string;
-  /**
-   * 計費設定 —— 整批同一組（同一班同一個價目表是常態）。
-   *
-   * API 從一開始就吃這三個欄位，理由寫在 `routes/enrollments.ts`：
-   * 「批次招生一次幾十筆，事後逐筆補計費設定是純粹的重工」。
-   * 但這裡的型別漏了，於是呼叫端也就沒人送 —— schema 有欄位不等於有人在用。
-   *
-   * `adjustmentNote` 由 PR #184 補齊（原本單筆吃、批次不吃）——
-   * **這支的合併必須排在 #184 之後**，否則改了價的原因會被後端 strip 掉，
-   * 而畫面上使用者剛填過它。
-   */
-  billingMode?: BillingMode;
-  feeTemplateId?: string;
-  agreedAmount?: number;
-  adjustmentNote?: string;
 }
 
 export interface BatchCreateResult {
@@ -188,7 +193,7 @@ export interface CreateEnrollmentResponse {
   data: Enrollment;
   warnings?: ScheduleConflictWarning[];
   /** 開出來的第一期帳單（0 元單 `amount` 是 0，報名已是正式） */
-  invoice: { id: string; invoiceNo: string | null; amount: number; dueDate: string };
+  invoice: FirstInvoiceResult;
 }
 
 export interface ProrationPreviewInput {
@@ -216,7 +221,7 @@ export interface ProrationPreview {
   periodEnd: string;
 }
 
-export interface CopyFromClassInput {
+export interface CopyFromClassInput extends BatchPlan {
   targetClassId: string;
   sourceClassId: string;
   statuses: EnrollmentStatus[];
@@ -225,6 +230,8 @@ export interface CopyFromClassInput {
 export interface CopyFromClassResult {
   copied: number;
   skipped: number;
+  /** 開出去的第一張帳單金額合計 */
+  invoicedTotal: number;
 }
 
 export interface BatchMatchItem {

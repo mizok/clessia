@@ -1,0 +1,229 @@
+import { Component, computed, effect, inject, input, model, signal } from '@angular/core';
+import { toObservable } from '@angular/core/rxjs-interop';
+import { FormsModule } from '@angular/forms';
+import { catchError, of, switchMap } from 'rxjs';
+
+import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
+import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
+import {
+  EnrollmentsService,
+  type BatchPlan,
+  type ProrationPreview,
+} from '@core/enrollments.service';
+import {
+  BILLING_MODE_LABELS,
+  FeeTemplatesService,
+  type BillingMode,
+  type FeeTemplate,
+} from '@core/fee-templates.service';
+import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
+
+import { coveringPeriod, feeTemplateOptions } from '../fee-template-options.util';
+
+/**
+ * 批次報名、Excel 匯入、複製名單共用的「整批一個方案」（擁有者 12-07 ②）：計費模式＋方案（必填）＋
+ * 堂數制的堂數，下面寫每人首期多少。照方案價、不議價 —— 個別議價事後走帳單調整。
+ *
+ * `plan` 只在填齊、首期算得出來時有值，其餘是 null；父層拿它決定能不能送出。
+ * `missing` 是還沒填齊的原因（父層顯示在送出鈕旁），填齊是 null。
+ */
+@Component({
+  selector: 'app-batch-plan-fields',
+  imports: [FormsModule, SelectFieldComponent],
+  template: `
+    <div class="grid gap-3">
+      <div class="min-w-0">
+        <span class="mb-1 block text-md font-semibold text-zinc-700" [id]="idPrefix() + '-mode'"
+          >計費模式</span
+        >
+        <div
+          class="flex flex-wrap gap-2"
+          role="radiogroup"
+          [attr.aria-labelledby]="idPrefix() + '-mode'"
+        >
+          @for (opt of modeOptions; track opt.value) {
+            <label
+              class="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 font-semibold has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset max-wide:h-11"
+            >
+              <input
+                type="radio"
+                class="m-0 accent-zinc-900"
+                [name]="idPrefix() + '-mode'"
+                [checked]="mode() === opt.value"
+                (change)="onMode(opt.value)"
+              />{{ opt.label }}
+            </label>
+          }
+        </div>
+      </div>
+      @if (mode()) {
+        <div class="min-w-0">
+          <app-select-field
+            label="費用方案"
+            labelSize="md"
+            placeholder="選一個方案"
+            [required]="true"
+            [options]="templateOptions()"
+            [value]="feeTemplateId()"
+            (valueChange)="feeTemplateId.set($event)"
+            [appendTo]="appendTo()"
+          />
+        </div>
+      }
+      @if (mode() === 'session_pack') {
+        <div class="min-w-0">
+          <label
+            class="mb-1 block text-md font-semibold text-zinc-700"
+            [for]="idPrefix() + '-sessions'"
+            >每人堂數 <span class="text-error-700" aria-hidden="true">*</span></label
+          >
+          <input
+            type="number"
+            min="1"
+            step="1"
+            inputmode="numeric"
+            class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] tabular-nums hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+            [id]="idPrefix() + '-sessions'"
+            [ngModel]="sessionCount()"
+            (ngModelChange)="sessionCount.set($event)"
+          />
+        </div>
+      }
+      @if (firstText(); as text) {
+        <p class="m-0 text-md text-zinc-700 tabular-nums" data-testid="batch-plan-first">
+          {{ text }}
+        </p>
+      }
+      @if (missing(); as text) {
+        <p class="m-0 text-md text-zinc-700" data-testid="batch-plan-missing" aria-live="polite">
+          {{ text }}
+        </p>
+      }
+      <p class="m-0 text-sm text-zinc-600">照方案價開單；個別議價、免費，報名後到帳單調整。</p>
+    </div>
+  `,
+})
+export class BatchPlanFieldsComponent {
+  private readonly enrollmentsService = inject(EnrollmentsService);
+
+  /** 生效起（yyyy-MM-dd）：月繳看它的月份、期繳看涵蓋它的期 */
+  readonly effectiveFrom = input.required<string>();
+  /** 幾個人 —— 首期寫合計 */
+  readonly count = input(1);
+  readonly idPrefix = input('batch-plan');
+  readonly appendTo = input<'body' | HTMLElement>('body');
+  /** 填齊才有值 */
+  readonly plan = model<BatchPlan | null>(null);
+
+  protected readonly modeOptions = (Object.keys(BILLING_MODE_LABELS) as BillingMode[]).map(
+    (value) => ({ label: BILLING_MODE_LABELS[value], value }),
+  );
+  protected readonly mode = signal<BillingMode | null>(null);
+  protected readonly feeTemplateId = signal<string | null>(null);
+  protected readonly sessionCount = signal<number | null>(null);
+
+  private readonly templates = signal<readonly FeeTemplate[]>([]);
+  private readonly calendars = signal<readonly BillingCalendar[]>([]);
+  private readonly periods = signal<readonly BillingPeriod[]>([]);
+  private readonly preview = signal<ProrationPreview | null>(null);
+
+  protected readonly templateOptions = computed(() =>
+    feeTemplateOptions(
+      this.templates(),
+      this.calendars(),
+      this.mode(),
+      (amount) => `$${amount.toLocaleString()}`,
+    ),
+  );
+  private readonly template = computed(() =>
+    this.templates().find((t) => t.id === this.feeTemplateId()),
+  );
+  private readonly covering = computed(() =>
+    coveringPeriod(this.periods(), this.template(), this.effectiveFrom()),
+  );
+
+  private readonly previewParams = computed(() => {
+    const feeTemplateId = this.feeTemplateId();
+    const effectiveFrom = this.effectiveFrom();
+    if (!feeTemplateId || !effectiveFrom) return null;
+    const range = { effectiveFrom, effectiveTo: null, feeTemplateId };
+    if (this.mode() === 'monthly') return { periodMonth: effectiveFrom.slice(0, 7), ...range };
+    const period = this.covering();
+    if (this.mode() === 'period' && period) return { billingPeriodId: period.id, ...range };
+    return null;
+  });
+
+  /** 每人首期（同一天生效、同一個方案，每人一樣） */
+  private readonly perHead = computed(() => {
+    const t = this.template();
+    if (!t) return null;
+    if (this.mode() === 'session_pack') return { amount: t.amount, note: '堂數制不按比例' };
+    return this.preview();
+  });
+
+  protected readonly firstText = computed(() => {
+    const p = this.perHead();
+    if (!p) return null;
+    const each = `每人首期 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
+    return this.count() > 1
+      ? `${each}，${this.count()} 人共 NT$${(p.amount * this.count()).toLocaleString()}`
+      : each;
+  });
+
+  /** 還沒填齊的原因；填齊是 null */
+  readonly missing = computed(() => {
+    const sessions = this.sessionCount();
+    const lacking = [
+      !this.feeTemplateId() && '費用方案',
+      this.mode() === 'session_pack' && !(Number.isInteger(sessions) && sessions! >= 1) && '堂數',
+    ].filter(Boolean);
+    if (lacking.length) return `還沒填：${lacking.join('、')}`;
+    if (this.mode() === 'period' && !this.covering()) {
+      return '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
+    }
+    // 0 元要寫原因，批次沒有原因欄（API 也擋）
+    if (this.perHead()?.amount === 0) return '這個方案首期是 0 元，要逐筆報名寫原因';
+    return null;
+  });
+
+  constructor() {
+    inject(FeeTemplatesService)
+      .list({ isActive: true })
+      .subscribe({ next: (res) => this.templates.set(res.data), error: () => undefined });
+    // 期制名只用來排、標方案；讀不到就不標
+    inject(BillingCalendarsService)
+      .list()
+      .subscribe({ next: (res) => this.calendars.set(res.data), error: () => undefined });
+    inject(BillingPeriodsService)
+      .list()
+      .subscribe({ next: (res) => this.periods.set(res.data), error: () => undefined });
+    toObservable(this.previewParams)
+      .pipe(
+        switchMap((params) =>
+          params
+            ? this.enrollmentsService.prorationPreview(params).pipe(catchError(() => of(null)))
+            : of(null),
+        ),
+      )
+      .subscribe((p) => this.preview.set(p));
+    effect(() => {
+      const id = this.feeTemplateId();
+      const mode = this.mode();
+      const sessions = this.sessionCount();
+      this.plan.set(
+        this.missing() === null && id && mode
+          ? {
+              billingMode: mode,
+              feeTemplateId: id,
+              ...(mode === 'session_pack' ? { sessionCount: sessions! } : {}),
+            }
+          : null,
+      );
+    });
+  }
+
+  protected onMode(mode: BillingMode): void {
+    this.mode.set(mode);
+    this.feeTemplateId.set(null);
+  }
+}
