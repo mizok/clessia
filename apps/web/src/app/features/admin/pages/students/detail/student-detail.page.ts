@@ -131,6 +131,8 @@ export class StudentDetailPage implements OnInit {
   /** 補發、作廢到班卡＝發放／收回身分憑證（#1100 #42，計畫席 10-28） */
   private readonly auth = inject(AuthService);
   protected readonly canManageCards = this.auth.hasPermission('manage_students');
+  /** 帳單 API 要 manage_finance：沒有就整章不畫（跟選單一致），不畫一章「載入失敗」（#2867） */
+  protected readonly canFinance = this.auth.hasPermission('manage_finance');
   /** 到班卡現況（計畫席 10-28：櫃台補發前要看得到）。API 只給後 4 碼，完整碼只在印卡時出現 */
   protected readonly canSeeCard =
     this.canManageCards || this.auth.hasPermission('basic_operations');
