@@ -2245,6 +2245,16 @@ describe('B3 —— 報名的計費 API', () => {
       });
     });
 
+    // 名單補灌把生效起往前調到開課日，帳單照樣是今天開的（開帳日不跟著生效起走）
+    it('生效起往前調：交易拿到的生效起是那天、開帳日仍是台北今天', async () => {
+      const { app } = createApp();
+      await post(app, { ...body, ...PLAN, effectiveFrom: '2026-06-01' });
+      expect(batchInvoice.calls[0]).toMatchObject({
+        effectiveFrom: '2026-06-01',
+        issuedAt: getCurrentTaipeiDateString(),
+      });
+    });
+
     it.each([
       ['invalid-fee-template', 400, 'INVALID_FEE_TEMPLATE'],
       ['no-billing-period', 409, 'NO_BILLING_PERIOD'],
