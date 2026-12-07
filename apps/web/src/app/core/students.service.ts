@@ -39,6 +39,8 @@ export interface Student {
   hasEnrollments: boolean;
   /** 列表才有（#2053）：有有效到班卡。false＝要發卡 */
   hasActiveCard?: boolean;
+  /** 列表才有（學生帳號 v1）：有登入帳號（不分停用與否） */
+  hasAccount?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -52,8 +54,19 @@ export interface StudentDetailParent {
   isPrimary: boolean;
 }
 
+/** 學生自己的登入帳號（學生帳號 v1）。只有手機時 email 是 null */
+export interface StudentAccount {
+  userId: string;
+  email: string | null;
+  phone: string | null;
+  /** 行政「停用帳號」；學生本身停用時一樣登不進來 */
+  active: boolean;
+}
+
 export interface StudentDetail extends Student {
   parents: StudentDetailParent[];
+  /** 沒有帳號 → null；老師端一律 null */
+  account: StudentAccount | null;
 }
 
 export interface StudentListResponse {
@@ -243,6 +256,23 @@ export class StudentsService {
 
   update(id: string, input: UpdateStudentInput): Observable<{ data: Student }> {
     return this.http.put<{ data: Student }>(`${this.endpoint}/${id}`, input);
+  }
+
+  /** 建立學生帳號：回帳號與一次性登入連結（櫃檯當場給 QR） */
+  createAccount(
+    id: string,
+    input: { email?: string; phone?: string },
+  ): Observable<{ data: StudentAccount; loginUrl: string | null }> {
+    return this.http.post<{ data: StudentAccount; loginUrl: string | null }>(
+      `${this.endpoint}/${id}/account`,
+      input,
+    );
+  }
+
+  setAccountActive(id: string, active: boolean): Observable<{ data: { active: boolean } }> {
+    return this.http.patch<{ data: { active: boolean } }>(`${this.endpoint}/${id}/account`, {
+      active,
+    });
   }
 
   delete(id: string): Observable<{ success: boolean }> {

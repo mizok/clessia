@@ -189,8 +189,20 @@ describe('StudentDetailPage', () => {
         'details.coll',
       ),
     ];
-    expect(colls.length).toBe(5); // 成績、帳單、紀錄、家長、基本資料
+    expect(colls.length).toBe(6); // 成績、帳單、紀錄、家長、學生帳號（manage_students）、基本資料
     expect(new Set(colls.map((d) => d.getAttribute('name')))).toEqual(new Set(['student-folds']));
+  });
+
+  it('學生帳號列只給 manage_students（建帳號＝管理學生資料）', async () => {
+    const fold = (f: ComponentFixture<StudentDetailPage>) =>
+      (f.nativeElement as HTMLElement).querySelector('app-student-account-fold');
+    expect(fold(fixture)).not.toBeNull();
+    permissions = ['basic_operations'];
+    const other = TestBed.createComponent(StudentDetailPage);
+    other.detectChanges();
+    await other.whenStable();
+    expect(fold(other)).toBeNull();
+    permissions = ['manage_students'];
   });
 
   it('loads student and enrollments from route params', () => {

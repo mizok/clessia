@@ -18,7 +18,7 @@ export interface TargetReachInput {
   readonly staffCampusIds: readonly string[];
   /** 對象固定任課班級（`taughtClassIds`）的分校 —— 老師的實際觸及範圍，不只指派 */
   readonly taughtCampusIds: readonly string[];
-  /** 對象的孩子報名過的班級的分校（任何狀態：退班的歷史也是那個分校的資料） */
+  /** 對象的孩子（學生帳號＝自己）報名過的班級的分校（任何狀態：退班的歷史也是那個分校的資料） */
   readonly childCampusIds: readonly string[];
 }
 
@@ -50,7 +50,8 @@ export function targetReach(input: TargetReachInput): CampusScope {
   if (input.roles.includes('kiosk')) {
     input.staffCampusIds.forEach((id) => reach.add(id));
   }
-  if (input.roles.includes('parent')) {
+  // 學生帳號 v1 ③：學生是「孩子只有自己」的家長，觸及範圍同一個算法
+  if (input.roles.includes('parent') || input.roles.includes('student')) {
     input.childCampusIds.forEach((id) => reach.add(id));
   }
 
@@ -85,7 +86,7 @@ export async function loadTargetReach(
     Array.isArray(row.permissions) ? (row.permissions as string[]) : [],
   );
 
-  const [staffResult, parentResult] = await Promise.all([
+  const [staffResult, parentResult, selfResult] = await Promise.all([
     supabase
       .from('staff')
       .select('id, staff_campuses(campus_id)')
@@ -96,8 +97,12 @@ export async function loadTargetReach(
       .select('id, parent_student_relations(student_id)')
       .eq('user_id', userId)
       .eq('org_id', orgId),
+    // 學生帳號：自己那一列
+    supabase.from('students').select('id').eq('user_id', userId).eq('org_id', orgId),
   ]);
-  if (staffResult.error || parentResult.error) throw new Error('查詢對象的分校失敗');
+  if (staffResult.error || parentResult.error || selfResult.error) {
+    throw new Error('查詢對象的分校失敗');
+  }
 
   const staffRows = (staffResult.data ?? []) as Array<{
     id: string;
@@ -125,7 +130,9 @@ export async function loadTargetReach(
     (parentResult.data ?? []) as Array<{
       parent_student_relations?: Array<{ student_id: string }> | null;
     }>
-  ).flatMap((row) => (row.parent_student_relations ?? []).map((link) => link.student_id));
+  )
+    .flatMap((row) => (row.parent_student_relations ?? []).map((link) => link.student_id))
+    .concat(((selfResult.data ?? []) as Array<{ id: string }>).map((row) => row.id));
   let childCampusIds: string[] = [];
   if (studentIds.length > 0) {
     // `classes!inner` 寫死：left join 的巢狀欄位會變成 null 留著（#815）

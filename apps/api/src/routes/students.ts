@@ -30,6 +30,8 @@ import {
   type TodayStatus,
 } from '../lib/today-attendance';
 import attendanceDaysRoute from './students/attendance-days';
+import accountRoute, { loadStudentAccount, StudentAccountSchema } from './students/account';
+import { invalidateIdentity } from '../lib/identity-cache';
 
 // ============================================================
 // Schemas
@@ -73,6 +75,8 @@ const StudentSchema = z
      * **只有列表回這欄、只有管理員有值**；老師一律 null —— 家長電話不進老師的學生名單。
      */
     primaryParentPhone: z.string().nullable().optional(),
+    /** 列表才有（學生帳號 v1 ③）：有登入帳號（不分停用與否） */
+    hasAccount: z.boolean().optional(),
     /** 列表才有（#2053）：有有效到班卡 */
     hasActiveCard: z.boolean().optional(),
     /** 列表才有（#1314 SL2）：見 `deriveEnrollmentState` */
@@ -116,6 +120,8 @@ const StudentDetailParentSchema = z
 
 const StudentDetailSchema = StudentSchema.extend({
   parents: z.array(StudentDetailParentSchema),
+  /** 學生帳號 v1 ③：沒有帳號 → null。老師一律 null（帳號是管理端的事） */
+  account: StudentAccountSchema.nullable(),
 }).openapi('StudentDetail');
 
 const StudentListResponseSchema = z
@@ -644,6 +650,7 @@ app.openapi(
         primaryParentPhone,
         /** 有有效到班卡（#2053）。沒有＝要發卡（舊卡、從沒發過、作廢沒補發） */
         hasActiveCard: ((row['active_card'] as unknown[] | null) ?? []).length > 0,
+        hasAccount: !!row['user_id'],
         // 跟 campusNames 一樣不依分校濾（enrollment-rules 第 8 節），但老師只算自己教的班：
         // 別人班的待繳費不是他的事，也不該讓他知道（計畫席 10-30）
         enrollmentState: deriveEnrollmentState(visibleRows.map((e) => e.status)),
@@ -846,7 +853,15 @@ app.openapi(
       .sort((a, b) => (b.isPrimary ? 1 : 0) - (a.isPrimary ? 1 : 0))
       .map((p) => p.name);
 
-    return c.json({ data: { ...toStudentResponse(row, parentNames), parents } }, 200);
+    // 帳號是管理端的事：老師的學生詳情一律 null
+    const { account, error: accountError } = (c.get('roles') ?? []).includes('admin')
+      ? await loadStudentAccount(supabase, row, c.env?.PLACEHOLDER_EMAIL_DOMAIN)
+      : { account: null, error: null };
+    if (accountError) {
+      return c.json({ error: '讀取學生帳號失敗', code: 'SERVER_ERROR' }, 500);
+    }
+
+    return c.json({ data: { ...toStudentResponse(row, parentNames), parents, account } }, 200);
   },
 );
 
@@ -911,6 +926,9 @@ app.openapi(
     }
 
     const updated = toStudentResponse(data as Record<string, unknown>);
+    // 學生停用＝帳號跟著停（身分查詢 is_active AND account_active）；清掉這個 isolate 的身分快取
+    const accountUserId = (data as Record<string, unknown>)['user_id'] as string | null;
+    if (body.isActive !== undefined && accountUserId) invalidateIdentity(accountUserId);
 
     logAudit(
       supabase,
@@ -1006,5 +1024,7 @@ app.openapi(
 
 // GET /api/students/:id/attendance-days（#1314 SD2）
 app.route('/', attendanceDaysRoute);
+// POST／PATCH /api/students/:id/account（學生帳號 v1 ③）
+app.route('/', accountRoute);
 
 export default app;
