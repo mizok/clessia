@@ -136,7 +136,9 @@ describe('PaymentsPage', () => {
     run: vi.fn(),
   };
 
-  async function mount(inputs: { due?: string; billingRun?: string; periodId?: string } = {}) {
+  async function mount(
+    inputs: { due?: string; billingRun?: string; periodId?: string; month?: string } = {},
+  ) {
     // 頂欄分校記在 localStorage —— 不清的話上一條選的分校會漏到下一條
     localStorage.removeItem('clessia.campusContext');
     localStorage.removeItem('clessia.campusContext.single');
@@ -2155,7 +2157,7 @@ describe('PaymentsPage', () => {
       expect(invoices.summary).toHaveBeenCalled();
     });
 
-    async function openedWith(inputs: { billingRun?: string; periodId?: string }) {
+    async function openedWith(inputs: { billingRun?: string; periodId?: string; month?: string }) {
       fixture.destroy();
       TestBed.resetTestingModule();
       const open = vi.spyOn(DialogService.prototype, 'open').mockReturnValue({
@@ -2171,6 +2173,14 @@ describe('PaymentsPage', () => {
       const calls = await openedWith({ billingRun: 'month' });
       expect(calls).toHaveLength(1);
       expect(calls[0][1]).toMatchObject({ data: {} });
+    });
+
+    it('?billingRun=month&month=…（餐費頁月摘要）→ 開並預選那個月；格式不對就不帶', async () => {
+      const calls = await openedWith({ billingRun: 'month', month: '2026-11' });
+      expect(calls[0][1]).toMatchObject({ data: { month: '2026-11' } });
+      const bad = await openedWith({ billingRun: 'month', month: 'x' });
+      expect(bad[0][1]).toMatchObject({ data: {} });
+      expect((bad[0][1] as { data: object }).data).not.toHaveProperty('month');
     });
 
     it('?billingRun=period&periodId=…（儀表板待開單，#1293）→ 開並預選那一期', async () => {

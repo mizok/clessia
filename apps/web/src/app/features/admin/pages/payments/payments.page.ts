@@ -208,6 +208,8 @@ export class PaymentsPage implements OnInit {
    */
   readonly billingRun = input<string | undefined>();
   readonly periodId = input<string | undefined>();
+  /** `?billingRun=month&month=yyyy-MM`（餐費頁月摘要）：預選那個月 */
+  readonly month = input<string | undefined>();
 
   private readonly service = inject(InvoicesService);
   /** 重抓的資料平滑換上；帳本變動造成的重抓帶 rows（#1641 5b） */
@@ -695,7 +697,10 @@ export class PaymentsPage implements OnInit {
       });
     const due = this.due();
     if (due === 'overdue' || due === 'outstanding' || due === 'dueSoon') this.listFilter.set(due);
-    if (this.billingRun() === 'month') this.openBillingRun();
+    if (this.billingRun() === 'month') {
+      const month = this.month();
+      this.openBillingRun(month && /^\d{4}-\d{2}$/.test(month) ? { month } : {});
+    }
     if (this.billingRun() === 'period') {
       this.openBillingRun({ mode: 'period', periodId: this.periodId() });
     }
