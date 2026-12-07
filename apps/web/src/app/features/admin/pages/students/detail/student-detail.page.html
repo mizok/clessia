@@ -261,107 +261,14 @@
       </app-reload-veil>
     </section>
 
-    <!-- 到班：一天一格（他有課的那天），格子自己寫字，不靠圖例 -->
-    <section aria-labelledby="sd-att">
-      <div
-        class="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-surface-border pb-3"
-      >
-        <h2
-          id="sd-att"
-          class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] text-zinc-900 wide:text-3xl"
-        >
-          到班
-        </h2>
-        <span
-          class="text-md text-zinc-500 tabular-nums"
-          data-testid="absent-line"
-          [attr.title]="absentTitleText()"
-          >{{ absentSummary() }}</span
-        >
-      </div>
-      @if (attendanceFailed()) {
-        <app-load-failed
-          compact
-          description="沒有讀到到班資料，可能是連線問題"
-          (retry)="retryAttendance()"
-        />
-      } @else if (attendance(); as att) {
-        @if (att.days.length === 0) {
-          <p class="m-0 py-6 text-base text-zinc-700">這段期間還沒有他的課。</p>
-        } @else {
-          <!-- 按月分組（擁有者 12-03）：月份標頭常駐、旁邊摘要；更早的月份摺成一列，點開才展格（展開不記住） -->
-          <div class="mt-6 flex flex-col gap-4">
-            @for (m of attendanceMonths(); track m.key) {
-              @let open = !m.collapsed || openMonths().has(m.key);
-              <div data-testid="att-month">
-                @if (m.collapsed) {
-                  <button
-                    type="button"
-                    class="flex min-h-11 w-full items-center gap-3 rounded-sm px-1 text-left hover:bg-zinc-50"
-                    [attr.aria-expanded]="open"
-                    (click)="toggleMonth(m.key)"
-                  >
-                    <span class="text-md font-semibold text-zinc-900">{{ m.label }}</span>
-                    <span class="text-sm text-zinc-600" data-testid="att-month-summary">
-                      @for (x of m.summary; track x.text; let last = $last) {
-                        <span [class.text-error-700]="x.absent">{{ x.text }}</span>
-                        @if (!last) {
-                          ·
-                        }
-                      }
-                    </span>
-                    <i
-                      class="pi ml-auto text-sm text-zinc-500"
-                      [class.pi-chevron-down]="!open"
-                      [class.pi-chevron-up]="open"
-                      aria-hidden="true"
-                    ></i>
-                  </button>
-                } @else {
-                  <div class="flex min-h-11 items-center gap-3 px-1">
-                    <span class="text-md font-semibold text-zinc-900">{{ m.label }}</span>
-                    <span class="text-sm text-zinc-600" data-testid="att-month-summary">
-                      @for (x of m.summary; track x.text; let last = $last) {
-                        <span [class.text-error-700]="x.absent">{{ x.text }}</span>
-                        @if (!last) {
-                          ·
-                        }
-                      }
-                    </span>
-                  </div>
-                }
-                @if (open) {
-                  <div
-                    class="mt-1 grid grid-cols-8 gap-1 wide:grid-cols-16"
-                    role="list"
-                    [attr.aria-label]="m.label + '每個上課日的到班'"
-                  >
-                    @for (d of m.days; track d.date) {
-                      <!-- 一格兩行（擁有者 12-03，同老師端學生面板）：上日期、下狀態字；未來的格只寫日期 -->
-                      <span
-                        class="flex h-11 flex-col items-center justify-center overflow-hidden rounded-sm text-xs leading-tight font-semibold whitespace-nowrap tabular-nums"
-                        [class]="cellClass[d.state]"
-                        role="listitem"
-                        [attr.title]="cellTitle(d)"
-                        [attr.aria-label]="cellTitle(d)"
-                        ><small class="text-xs font-normal opacity-75">{{
-                          shortDate(d.date)
-                        }}</small>
-                        @if (d.state !== 'future') {
-                          <span>{{ cellLabels[d.state] }}</span>
-                        }
-                      </span>
-                    }
-                  </div>
-                }
-              </div>
-            }
-          </div>
-        }
-      } @else if (!enrollmentsLoading()) {
-        <p class="m-0 py-6 text-base text-zinc-700">這學期還沒有他的課。</p>
-      }
-    </section>
+    <!-- 到班：先分分校，再依點名方式（日到班＝格子、隨堂＝清單），擁有者 12-06 -->
+    <app-student-attendance
+      [attendance]="attendance()"
+      [failed]="attendanceFailed()"
+      [settled]="!enrollmentsLoading()"
+      [range]="attendanceWindow()"
+      (retry)="retryAttendance()"
+    />
 
     <div class="colls">
       <app-student-fold title="成績" [meta]="scoreMeta()">

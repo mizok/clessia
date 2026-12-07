@@ -75,19 +75,54 @@ export interface StudentListResponse {
  * 學生檔案的到班格（#1314 SD2）：區間內他有課的每一天一格。
  * 日到班分校看打卡、逐堂分校看出勤紀錄（依班的分校判）；late 當到
  */
+export type AttendanceState = 'came' | 'absent' | 'on_leave' | 'cancelled' | 'future';
+
+export interface AttendanceDay {
+  date: string;
+  state: AttendanceState;
+  /** 那天的課全在日到班分校（#2500）：這種天的 absent 是「沒刷卡」，不是點過名的缺席 */
+  dailyCheckin: boolean;
+  sessions: { sessionId: string; className: string; startTime: string | null; status: string }[];
+}
+
+/** `due` = 非停課非未來的天數（「到班 came／due 天」） */
+export interface AttendanceSummary {
+  due: number;
+  came: number;
+  absentDates: string[];
+}
+
+/** 隨堂分校的一堂（判定同格子，逐堂不合併） */
+export interface AttendanceSessionRow {
+  sessionId: string;
+  date: string;
+  classId: string;
+  className: string;
+  startTime: string | null;
+  endTime: string | null;
+  state: AttendanceState;
+}
+
+/** 出勤章按分校分組（擁有者 12-06）：日到班給格子，隨堂給逐堂 */
+export type AttendanceCampus =
+  | {
+      campusId: string;
+      name: string;
+      mode: 'daily_checkin';
+      days: AttendanceDay[];
+      summary: AttendanceSummary;
+    }
+  | { campusId: string; name: string; mode: 'per_session'; sessions: AttendanceSessionRow[] };
+
 export interface StudentAttendanceDays {
-  days: {
-    date: string;
-    state: 'came' | 'absent' | 'on_leave' | 'cancelled' | 'future';
-    /** 那天的課全在日到班分校（#2500）：這種天的 absent 是「沒刷卡」，不是點過名的缺席 */
-    dailyCheckin: boolean;
-    sessions: { sessionId: string; className: string; startTime: string | null; status: string }[];
-  }[];
-  /** `due` = 非停課非未來的天數（「到班 came／due 天」） */
-  summary: { due: number; came: number; absentDates: string[] };
+  /** 全學生（任一校有到就算那天）：色面、紀錄時間軸、老師端學生卡讀這裡 */
+  days: AttendanceDay[];
+  summary: AttendanceSummary;
   today: { startTime: string | null } | null;
   /** 區間內今天之後的第一堂（區間外不找） */
   nextSession: { date: string; startTime: string | null; className: string } | null;
+  /** 有他的課的分校，依校名排 */
+  campuses: AttendanceCampus[];
 }
 
 /** 今日到班（#1314 SL1）。判準跟作業台同一份（後端 `lib/today-attendance.ts`） */

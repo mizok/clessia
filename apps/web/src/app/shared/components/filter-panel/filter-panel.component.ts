@@ -45,6 +45,8 @@ const NARROW = '(max-width: 860px)';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class FilterPanelComponent {
+  /** 手機抽屜的標題；同一個殼拿來裝別的條件（例：學生頁的日期區間）時換字 */
+  readonly heading = input('篩選');
   /** 有沒有生效中的條件：有才出「清除」 */
   readonly hasFilters = input(false);
   /** 抽屜的「清除」 */

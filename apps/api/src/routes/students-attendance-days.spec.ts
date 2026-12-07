@@ -98,8 +98,9 @@ function seed(teacherClassId: string | null = null, extraCheckins: ExtraCheckin[
     ],
     organizations: [{ id: ORG }],
     campuses: [
-      { id: 'campus-d', org_id: ORG, attendance_mode: 'daily_checkin' },
-      { id: 'campus-s', org_id: ORG, attendance_mode: 'per_session' },
+      // 校名順序刻意跟課堂順序（日到班那校的課先出現）相反，才驗得到「依校名排」
+      { id: 'campus-d', org_id: ORG, name: 'B 校', attendance_mode: 'daily_checkin' },
+      { id: 'campus-s', org_id: ORG, name: 'A 校', attendance_mode: 'per_session' },
     ],
     daily_checkins: [
       { org_id: ORG, student_id: SID, checkin_date: '2026-03-02' },
@@ -299,5 +300,88 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     const body = (await res.json()) as { days: Array<{ date: string }> };
     expect(body.days.map((d) => d.date)).toEqual(['2026-03-05', '2026-03-06']);
     expect(JSON.stringify(body)).not.toContain('數學');
+  });
+  // 擁有者 12-06：出勤章先分分校，再依那校的點名方式呈現
+  describe('campuses：按分校分組，日到班給格子、隨堂給逐堂', () => {
+    type Campus =
+      | {
+          campusId: string;
+          name: string;
+          mode: 'daily_checkin';
+          days: Array<{ date: string; state: string }>;
+          summary: { due: number; came: number; absentDates: string[] };
+        }
+      | {
+          campusId: string;
+          name: string;
+          mode: 'per_session';
+          sessions: Array<{
+            sessionId: string;
+            date: string;
+            classId: string;
+            className: string;
+            startTime: string | null;
+            state: string;
+          }>;
+        };
+    const campusesOf = async (...args: Parameters<typeof request>) =>
+      ((await (await request(...args)).json()) as { campuses: Campus[] }).campuses;
+    const PATH = `/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`;
+
+    it('一校一組、依校名排；日到班那校只有它的課，隨堂那校逐堂一列（退班後的不算）', async () => {
+      const campuses = await campusesOf(PATH);
+      expect(campuses.map((c) => [c.name, c.mode])).toEqual([
+        ['A 校', 'per_session'],
+        ['B 校', 'daily_checkin'],
+      ]);
+      const [perSession, daily] = campuses;
+      if (daily?.mode !== 'daily_checkin' || perSession?.mode !== 'per_session')
+        throw new Error('分組形狀不對');
+      expect(Object.fromEntries(daily.days.map((d) => [d.date, d.state]))).toEqual({
+        '2026-03-02': 'came',
+        '2026-03-03': 'on_leave',
+        '2026-03-04': 'cancelled',
+        '2026-03-10': 'future',
+        '2026-03-12': 'future',
+      });
+      expect(daily.summary).toEqual({ due: 2, came: 1, absentDates: [] });
+      expect(perSession.sessions).toEqual([
+        expect.objectContaining({
+          date: '2026-03-05',
+          className: '英文',
+          classId: 'c-sess',
+          startTime: '18:00',
+          state: 'came',
+        }),
+        expect.objectContaining({
+          date: '2026-03-06',
+          className: '英文',
+          classId: 'c-sess',
+          state: 'absent',
+        }),
+      ]);
+    });
+
+    it('日到班那校的「到」只認蓋得到這一校的卡：別校的卡不算', async () => {
+      vi.setSystemTime(new Date('2026-03-10T15:30:00+08:00'));
+      const [, daily] = await campusesOf(PATH, null, null, [
+        { checkin_date: '2026-03-10', campus_id: 'campus-s' },
+      ]);
+      if (daily?.mode !== 'daily_checkin') throw new Error('第二校（B 校）應是日到班');
+      expect(daily.days.find((d) => d.date === '2026-03-10')?.state).toBe('absent');
+      expect(daily.summary.absentDates).toEqual(['2026-03-10']);
+    });
+
+    it('頂層 days／summary 不變（色面與老師端學生卡讀它）', async () => {
+      const body = (await (await request(PATH)).json()) as {
+        summary: { due: number; came: number };
+      };
+      expect(body.summary).toMatchObject({ due: 4, came: 2 });
+    });
+
+    it('老師只拿到自己任課那班的分校', async () => {
+      const campuses = await campusesOf(PATH, null, 'c-sess');
+      expect(campuses.map((c) => c.name)).toEqual(['A 校']);
+    });
   });
 });
