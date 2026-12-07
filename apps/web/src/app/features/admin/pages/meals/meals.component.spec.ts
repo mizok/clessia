@@ -483,7 +483,7 @@ describe('MealsComponent', () => {
     const handled = (id: string, ordered: boolean) =>
       person(id, { recordId: `r-${id}`, ordered, chargeable: true, unitPrice: 65 });
 
-    it('當日色面句兩段：今天 N 份便當／還有 M 位沒處理；<br> 一個', async () => {
+    it('當日色面句兩段：今天 N 份便當／還有 M 位沒勾；<br> 一個', async () => {
       await load([
         person('a'), // 沒處理，預設訂
         handled('b', true),
@@ -492,18 +492,18 @@ describe('MealsComponent', () => {
 
       expect(component['headline']()).toEqual({
         first: '今天 2 份便當，',
-        second: '還有 1 位沒處理。',
+        second: '還有 1 位沒勾。',
       });
       expect(fixture.nativeElement.querySelectorAll('app-page-open br')).toHaveLength(1);
     });
 
-    it('沒處理 0／1／2 位（門檻 ±1）：0 位寫「全部處理完了」', async () => {
+    it('沒勾 0／1／2 位（門檻 ±1）：0 位寫「全部勾完了」', async () => {
       await load([handled('a', true), handled('b', true)]);
-      expect(component['headline']()!.second).toBe('全部處理完了。');
+      expect(component['headline']()!.second).toBe('全部勾完了。');
       await load([person('a'), handled('b', true)]);
-      expect(component['headline']()!.second).toBe('還有 1 位沒處理。');
+      expect(component['headline']()!.second).toBe('還有 1 位沒勾。');
       await load([person('a'), person('b'), handled('c', true)]);
-      expect(component['headline']()!.second).toBe('還有 2 位沒處理。');
+      expect(component['headline']()!.second).toBe('還有 2 位沒勾。');
     });
 
     describe('「未處理」點的色調（過去日期＝overdue、今天與之後＝pending）', () => {
@@ -1125,7 +1125,7 @@ describe('MealsComponent', () => {
         expect(lead()).toBe('改了 1 位');
       });
 
-      it('改了 1 位、另有 2 位沒處理 → 寫「改了 1 位」（改動優先）', async () => {
+      it('改了 1 位、另有 2 位沒勾 → 寫「改了 1 位」（改動優先）', async () => {
         await loadDay([handled('a'), person('u1'), person('u2')]);
         all('meal-ordered')[0].click();
         fixture.detectChanges();

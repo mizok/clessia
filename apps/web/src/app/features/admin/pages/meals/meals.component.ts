@@ -169,9 +169,9 @@ export class MealsComponent {
 
   protected readonly totals = computed(() => draftTotals(this.rows()));
   /**
-   * 色面句（A6）。當日：「今天 N 份便當，／還有 M 位沒處理。」（不是今天就把「今天」換成 M/D）；
+   * 色面句（A6）。當日：「今天 N 份便當，／還有 M 位沒勾。」（不是今天就把「今天」換成 M/D）；
    * 區間：「9/1–10/1／N 份便當，NT$ X。」數字取後端的 meta。還沒載到、失敗、空名單回 `null`，退回頁名。
-   * 「沒處理」＝這天還沒有記錄的人（`recordId === null`），跟「收不收費」的開關無關。
+   * 「沒勾」＝這天還沒有記錄的人（`recordId === null`），跟「收不收費」的開關無關。
    */
   protected readonly headline = computed<{ first: string; second: string } | null>(() => {
     if (this.loading() || this.failed() || this.rows().length === 0) return null;
@@ -188,7 +188,7 @@ export class MealsComponent {
     const unhandled = this.rows().filter((row) => row.recordId === null).length;
     return {
       first: `${day} ${this.totals().ordered} 份便當，`,
-      second: unhandled > 0 ? `還有 ${unhandled} 位沒處理。` : '全部處理完了。',
+      second: unhandled > 0 ? `還有 ${unhandled} 位沒勾。` : '全部勾完了。',
     };
   });
   protected readonly chapterOrdered = chapterOrdered;
