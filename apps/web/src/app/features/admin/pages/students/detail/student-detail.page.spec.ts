@@ -589,10 +589,14 @@ describe('StudentDetailPage', () => {
         ...over,
       }) as unknown as Enrollment;
 
-    async function render() {
+    async function render({
+      failed = false,
+      billingMode = 'monthly',
+    }: { failed?: boolean; billingMode?: string | null } = {}) {
       const ref = TestBed.inject(ReferenceDataService);
-      ref.campuses.set([{ id: 'cp-a', name: '文山分校' }] as never);
+      ref.campuses.set(failed ? [] : ([{ id: 'cp-a', name: '文山分校' }] as never));
       ref.campusesLoaded.set(true);
+      ref.campusesFailed.set(failed);
       enrollmentsServiceMock.list.mockReturnValue(
         of({
           data: [
@@ -602,6 +606,7 @@ describe('StudentDetailPage', () => {
               className: '國三數學 A 班',
               campusId: 'cp-a',
               campusName: '文山分校',
+              billingMode,
             }),
             row({
               id: 'e-b',
@@ -609,6 +614,7 @@ describe('StudentDetailPage', () => {
               className: '國三英文 B 班',
               campusId: 'cp-b',
               campusName: '景美分校',
+              billingMode,
             }),
           ],
           meta: { total: 2, page: 1, pageSize: 50, totalPages: 1 },
@@ -639,6 +645,17 @@ describe('StudentDetailPage', () => {
       ]);
       expect(rows[0].textContent).toContain('文山分校');
       expect(rows[1].textContent).toContain('景美分校');
+    });
+
+    it('沒有計費模式：範圍內的列有「設定計費」，範圍外的列沒有（寫入 API 會擋）', async () => {
+      const rows = await render({ billingMode: null });
+      expect(rows[0].textContent).toContain('設定計費');
+      expect(rows[1].textContent).not.toContain('設定計費');
+    });
+
+    it('分校清單讀失敗：判不出範圍就全當範圍內，列照常可點（讓 API 決定）', async () => {
+      const rows = await render({ failed: true });
+      expect(rows.map((r) => r.getAttribute('role'))).toEqual(['button', 'button']);
     });
 
     it('範圍外分校的班：不是按鈕、點了不導向；範圍內照常', async () => {
