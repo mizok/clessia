@@ -221,9 +221,25 @@ run('#2443 直接報名三條路看分校範圍', () => {
     expect(out.status).toBe(404);
     expect(await rowsIn(fx.x)).toBe(1);
 
+    const billedIn = async (classId: string) => {
+      const [r] = await q<{ n: string; total: string }>(
+        `select count(*) n, coalesce(sum(ii.amount), 0) total
+           from invoice_items ii join enrollments e on e.id = ii.enrollment_id
+          where e.class_id = $1 and e.status = 'pending_payment'`,
+        [classId],
+      );
+      return { n: Number(r!.n), total: Number(r!.total) };
+    };
+    const before = await billedIn(fx.b);
     const ok = await post('/copy-from-class', body(fx.b));
     expect(ok.status).toBe(200);
     expect(await rowsIn(fx.b)).toBeGreaterThan(1);
+    // 一律開單（12-07 ②）：複製進來的每人一筆 pending_payment＋一張單，回應的合計＝真的開出去的明細
+    const out2 = (await ok.json()) as { copied: number; invoicedTotal: number };
+    const after = await billedIn(fx.b);
+    expect(after.n - before.n).toBe(out2.copied);
+    expect(out2.invoicedTotal).toBe(after.total - before.total);
+    expect(out2.invoicedTotal).toBeGreaterThan(0);
   });
 
   it('範圍外且撞課：POST / 與 /batch 都是 404，不是 409（不帶出那班的時段）', async () => {
