@@ -106,6 +106,20 @@ describe('方案表單：期繳要選期制', () => {
     );
   });
 
+  it('編輯時原本的期制停用了：選單仍留著它（不然一打開就像沒選），其他停用的不列', () => {
+    const m = mount(FeeTemplateFormDialogComponent, {
+      template: {
+        id: 't',
+        name: '舊期繳',
+        billingMode: 'period',
+        calendarId: 'cal-2',
+        amount: 1,
+        isActive: true,
+      },
+    });
+    expect(m.c.calendarOptions().map((x: { id: string }) => x.id)).toEqual(['cal-1', 'cal-2']);
+  });
+
   it('月繳不顯示期制欄，送 calendarId null（從期繳改月繳時清掉）', () => {
     const m = mount(FeeTemplateFormDialogComponent, {});
     m.c.update('name', '月繳');

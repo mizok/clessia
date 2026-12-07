@@ -407,6 +407,18 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     );
   });
 
+  it('期繳還沒選方案：不報「沒有涵蓋的期」（期要看方案的期制才知道）', async () => {
+    const { c, el, render } = await setup(
+      req({ billingMode: 'period' }),
+      [],
+      [],
+      [...TEMPLATES, tpl('p2', 'period', 15000, 'cal-exam')],
+    );
+    await render();
+    expect(c.templateId()).toBeNull();
+    expect(el.querySelector('[data-testid="no-period"]')).toBeNull();
+  });
+
   it('期繳方案依期制排、標籤帶期制名（依期制名排，同期制內依金額）', async () => {
     const { c } = await setup(
       req({ billingMode: 'period' }),

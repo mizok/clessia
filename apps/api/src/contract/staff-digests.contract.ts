@@ -303,6 +303,21 @@ run('管理員每日摘要對真 DB（#1693）', () => {
     }
   });
 
+  it('待開單的期繳報名數：不分校（pending_all）跟分校清單同一組條件 —— 別的期制的報名兩邊都不算', async () => {
+    const db = await pool.connect();
+    try {
+      const periods = await fetchUpcomingPeriods(db, [orgId], today);
+      expect(periods.length).toBeGreaterThan(0);
+      for (const p of periods) {
+        // 分校 5 那筆「衝刺制方案、日期重疊、在讀」：pending_all 少了期制條件就會比清單多 1
+        expect(p.pending_all, p.name).toBe(p.pending_campus_ids.length);
+        expect(p.pending_campus_ids, p.name).not.toContain(campuses[5]);
+      }
+    } finally {
+      db.release();
+    }
+  });
+
   it('待開單：每個範圍都跟 GET /api/billing-periods/upcoming-unbilled 相同（第一期、期數）', async () => {
     const db = await pool.connect();
     try {

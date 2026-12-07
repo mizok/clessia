@@ -20,7 +20,7 @@
   {
     "file": "apps/api/src/routes/billing-calendars.ts",
     "reason": "只在寫稽核時明確帶 campusIds: []（機構層）—— audit_campus_ids() 不認 billing_calendar，不帶會落到 NULL、受限管理員看不到這筆紀錄；本身不查任何分校資料",
-    "evidence": "apps/api/src/routes/billing-calendars.ts:128、:191",
+    "evidence": "apps/api/src/routes/billing-calendars.ts:128-191",
     "ruling": "擁有者 12-07 期制裁定（機構層，表只有 org_id）；計畫席讀 diff 時確認"
   }
 ]

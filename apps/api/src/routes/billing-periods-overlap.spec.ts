@@ -91,6 +91,12 @@ describe('POST /api/billing-periods：同期制不得重疊', () => {
     expect((await create({ startDate: '2026-08-31' })).status).toBe(409);
   });
 
+  it('迄日＝別期起日（同一天）→ 算重疊；迄日是別期起日前一天 → 相鄰、可以', async () => {
+    const touch = await create({ startDate: '2026-01-01', endDate: '2026-02-01' });
+    expect([touch.status, touch.body['code']]).toEqual([409, 'OVERLAP']);
+    expect((await create({ startDate: '2026-01-01', endDate: '2026-01-31' })).status).toBe(201);
+  });
+
   it('不同期制、日期重疊 → 可以建（跨期制互不影響）', async () => {
     const res = await create({ calendarId: EXAM, startDate: '2026-03-01' });
     expect(res.status).toBe(201);
