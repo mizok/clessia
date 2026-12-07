@@ -50,7 +50,10 @@ run('身分 SQL 對真 Postgres（Hyperdrive A）', () => {
     const { rows: users } = await pool.query<{ user_id: string; org_id: string }>(`
       select distinct u.id as user_id, u."orgId"::text as org_id
       from public.ba_user u
-      where u."orgId" is not null
+      -- 只比 seed 機構、seed 寫死 id 的帳號（#2881）：別支契約暫建的帳號是 Better Auth 的隨機字串，
+      -- 迴圈跑到一半被對方清場刪掉，SQL 就回 null
+      where u."orgId" = '${SEED_ORG_ID}'
+        and u.id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-'
         and (exists (select 1 from public.user_roles r where r.user_id = u.id)
           or exists (select 1 from public.staff s where s.user_id = u.id)
           or exists (select 1 from public.parents p where p.user_id = u.id))`);
