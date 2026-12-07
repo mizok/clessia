@@ -383,7 +383,7 @@ app.use('/api/*', jsonEtag);
 const ANY_ROLE = ['admin', 'teacher', 'parent'];
 const ADMIN_ONLY = ['admin'];
 /** `/api/me`：機台要讀自己的身分才進得了掃碼頁（#2705）；route 內再收窄成只有 GET /。不放進 ANY_ROLE，免得其他掛載連帶放行 */
-const ME_ROLES = ['admin', 'teacher', 'parent', 'kiosk'];
+const ME_ROLES = ['admin', 'teacher', 'parent', 'kiosk', 'student'];
 
 /**
  * 細部權限要擋到什麼程度 —— 兩種形狀，因為真的有兩種。
@@ -485,7 +485,9 @@ mount('/api/scores', scoresRoute, ['admin', 'teacher'], { write: 'basic_operatio
 // 收件匣對 teacher/parent 開放；發布與管理端列表在 route 內另外要求 admin
 mount('/api/announcements', announcementsRoute, ANY_ROLE);
 // 通知中心的「通知」來源（#1688）：每人自己的；依 active role 過濾，老師／管理員回空清單
-mount('/api/notifications', notificationsRoute, ANY_ROLE);
+// 學生帳號 v1：學生只收自己的課務異動（role student）。**公告不開給學生**（擁有者裁：通知中心只收課務異動）。
+// 家長端子路徑在 `/api/me` 底下各自用 canReadAsFamily（唯讀，學生可）／isParentRole（寫入、錢、申請）把關
+mount('/api/notifications', notificationsRoute, ['admin', 'teacher', 'parent', 'student']);
 // 聯絡簿與教務日誌：admin 與 teacher 都寫得到，老師的範圍在 route 內縮限到
 // 自己固定任課的班（lib/teacher-scope）。家長端的簽收與已閱是 P4。
 mount('/api/contact-book', contactBookRoute, ['admin', 'teacher'], { write: 'basic_operations' });

@@ -33,7 +33,7 @@ export const TOUCHES_STUDENTS = /student_id|\.from\(\s*['"]students['"]\s*\)/;
 const ROLE_CONSTS = {
   ADMIN_ONLY: ['admin'],
   ANY_ROLE: ['admin', 'teacher', 'parent'],
-  ME_ROLES: ['admin', 'teacher', 'parent', 'kiosk'], // #2705：/api/me 多放行機台
+  ME_ROLES: ['admin', 'teacher', 'parent', 'kiosk', 'student'], // #2705：/api/me 多放行機台；學生帳號 v1
 };
 
 /**

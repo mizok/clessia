@@ -1,12 +1,9 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isCancelledSession } from '../../lib/cancelled-session';
-import { isChildAllowed } from '../../lib/child-scope';
+import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { buildLeaveAttendanceUpserts, getLeaveValidationError } from '../../lib/leave-attendance';
-import {
-  leaveCoversSession,
-  type LeaveWindow,
-} from '../../lib/leave-covers-session';
+import { leaveCoversSession, type LeaveWindow } from '../../lib/leave-covers-session';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
 
@@ -24,7 +21,6 @@ import { waitUntilFrom } from '../../lib/wait-until';
  * - 不勾堂次（Q6），不寫 `leave_request_sessions`
  */
 
-const isParent = (roles: readonly string[] | undefined) => (roles ?? []).includes('parent');
 const notParent = { error: '不是家長身分', code: 'NOT_PARENT' } as const;
 const ErrorSchema = z.object({ error: z.string(), code: z.string().optional() });
 
@@ -91,7 +87,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!isParent(c.get('roles'))) return c.json(notParent, 403);
+    if (!isParentRole(c.get('roles'))) return c.json(notParent, 403);
     const body = c.req.valid('json');
     const childDb = c.get('childDb');
     const userId = c.get('userId');

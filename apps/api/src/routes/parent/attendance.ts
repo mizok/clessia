@@ -1,6 +1,6 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
-import { isChildAllowed } from '../../lib/child-scope';
+import { isChildAllowed, canReadAsFamily } from '../../lib/child-scope';
 import {
   ATTENDANCE_SELECT,
   flattenAttendanceRow,
@@ -131,7 +131,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!(c.get('roles') ?? []).includes('parent')) {
+    if (!canReadAsFamily(c.get('roles'))) {
       return c.json({ error: '不是家長身分', code: 'NOT_PARENT' }, 403);
     }
 
@@ -281,7 +281,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!(c.get('roles') ?? []).includes('parent')) {
+    if (!canReadAsFamily(c.get('roles'))) {
       return c.json({ error: '不是家長身分', code: 'NOT_PARENT' }, 403);
     }
     const { childId, dateFrom, dateTo } = c.req.valid('query');
@@ -426,7 +426,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!(c.get('roles') ?? []).includes('parent')) {
+    if (!canReadAsFamily(c.get('roles'))) {
       return c.json({ error: '不是家長身分', code: 'NOT_PARENT' }, 403);
     }
     const { childId, dateFrom, dateTo } = c.req.valid('query');

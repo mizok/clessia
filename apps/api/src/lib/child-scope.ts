@@ -45,3 +45,20 @@ export function resolveStudentScope(input: StudentScopeInput): StudentScope {
 export function isChildAllowed(scope: StudentScope, childId: string): boolean {
   return scope !== null && scope.includes(childId);
 }
+
+/**
+ * 家長端**唯讀**頁的身分判斷（學生帳號 v1）：家長，或學生本人。
+ * 範圍不在這裡決定 —— 讀什麼一律走 `childDb`，它已經綁好 `studentScope`（學生＝[自己]）。
+ */
+export function canReadAsFamily(roles: readonly string[] | undefined): boolean {
+  return (roles ?? []).includes('parent') || (roles ?? []).includes('student');
+}
+
+/**
+ * 家長端**寫入、錢、申請**：只有家長（擁有者 12-07 裁 Q2／Q4／Q5：請假、繳費、餐費、報名／試聽／續課申請、
+ * 聯絡簿簽收都是家長的事，學生只看）。刻意跟 `canReadAsFamily` 分成兩支具名函式：
+ * 新增一支家長端 route 時要選一個，選的那一刻就是在決定學生能不能用。
+ */
+export function isParentRole(roles: readonly string[] | undefined): boolean {
+  return (roles ?? []).includes('parent');
+}
