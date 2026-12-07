@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+import { Component } from '@angular/core';
+import { MultiSelectModule } from 'primeng/multiselect';
 import { MessageService } from 'primeng/api';
 import { ApplicationInitStatus } from '@angular/core';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -54,5 +56,28 @@ describe('appConfig 載入時套上 PrimeNG autofocus 補丁（#2004）', () => 
     expect((AutoFocus.prototype as unknown as { __clessiaFixed?: boolean }).__clessiaFixed).toBe(
       true,
     );
+  });
+});
+
+/** 手機點 p-multiselect 不彈鍵盤：隱藏 combobox input 帶 inputmode=none，角色與可聚焦不變。 */
+@Component({
+  imports: [MultiSelectModule],
+  template: `<p-multiselect [options]="[]" />`,
+})
+class MultiselectHost {}
+
+describe('appConfig 的 PrimeNG 全域 pt', () => {
+  it('p-multiselect 隱藏 input 帶 inputmode=none，仍是 combobox、可聚焦', () => {
+    TestBed.configureTestingModule({
+      providers: [...appConfig.providers, provideHttpClientTesting()],
+    });
+    const f = TestBed.createComponent(MultiselectHost);
+    f.detectChanges();
+    const input = (f.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+      '.p-hidden-accessible input',
+    )!;
+    expect(input.getAttribute('inputmode')).toBe('none');
+    expect(input.getAttribute('role')).toBe('combobox');
+    expect(input.tabIndex).toBe(0);
   });
 });

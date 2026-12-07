@@ -197,6 +197,10 @@ export const appConfig: ApplicationConfig = {
         },
       },
       ripple: true,
+      // p-multiselect 的隱藏 combobox <input>（p-hidden-accessible 裡）是純文字 input，點容器會 focus 它，
+      // 手機就彈出鍵盤；p-select 用 <span> 所以沒事。inputmode=none 只關虛擬鍵盤：焦點、鍵盤導航、
+      // role=combobox 都不變。全域設一次，不要改各頁。
+      pt: { multiselect: { hiddenInput: { inputmode: 'none' } } },
     }),
     provideSystemClock(),
     // 全站唯一的 toast 通道（#1615）：出口是 App 的 <app-toast>。元件不要再自己 provide，
