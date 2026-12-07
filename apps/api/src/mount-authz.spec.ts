@@ -61,6 +61,7 @@ const EXPECTED: Record<string, Expected> = {
   '/api/class-logs': { roles: STAFF, write: 'basic_operations' },
   '/api/login-links': { roles: ADMIN },
   '/api/billing-periods': { roles: ADMIN, all: 'manage_finance' },
+  '/api/billing-calendars': { roles: ADMIN, all: 'manage_finance' },
   // #1820：讀寫都要 manage_students；all_campuses 在路由內擋
   '/api/grade-promotions': { roles: ADMIN, all: 'manage_students' },
   '/api/fee-templates': { roles: ADMIN, all: 'manage_finance' },

@@ -4,6 +4,7 @@ import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 import { DbUuidSchema } from '../lib/validation';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { findInOrg } from '../lib/org-scope';
 import {
   applyCampusFilter,
   campusFilterIds,
@@ -13,7 +14,10 @@ import {
 } from '../lib/campus-scope';
 
 /**
- * 收費期間：機構自訂的具名日期區間（「2026 上學期 + 暑假」）。
+ * 收費期間：機構自訂的具名日期區間（「2026 上學期 + 暑假」），**屬於一個期制**（`billing-calendars.ts`）。
+ *
+ * **同期制的期不得重疊，不同期制可以**（billing-rules 規則 1）：期 run 撈的是「方案的期制＝這期的
+ * 期制」且日期跟這期重疊的期繳報名 —— 同期制兩期重疊＝重疊那段被收兩次；不同期制收的是不同報名。
  *
  * **「期」不是 enum。** 受訪公司一年兩期，但別的機構可能一年一期或照學期制 ——
  * 寫死成 enum 等於把一家補習班的行事曆刻進 schema。見 kb/wiki/rules/billing-rules.md 規則 1。
@@ -30,6 +34,8 @@ const BillingPeriodSchema = z
   .object({
     id: DbUuidSchema,
     orgId: DbUuidSchema,
+    /** 所屬期制。建了就不能換 —— 換期制等於換掉這期要收的報名，要換就刪掉重建 */
+    calendarId: DbUuidSchema,
     name: z.string(),
     startDate: z.string(),
     endDate: z.string(),
@@ -40,8 +46,8 @@ const BillingPeriodSchema = z
 
 const BillingPeriodListItemSchema = BillingPeriodSchema.extend({
   /**
-   * 與這期日期重疊的在讀期繳報名數（#1314 F4，計畫席裁 (i)）。報名跟期間沒有 FK，
-   * 重疊條件同「待開單」（`upcoming-unbilled` 的 `pending`）。**它不代表刪不掉** ——
+   * 這期會收到的在讀期繳報名數（#1314 F4）：方案的期制＝這期的期制、日期重疊。報名跟期間沒有 FK，
+   * 條件同「待開單」（`upcoming-unbilled` 的 `pending`）與期 run。**它不代表刪不掉** ——
    * 擋刪除的是已開的帳單明細（`invoice_items`）。
    */
   overlappingEnrollmentCount: z.number().int(),
@@ -53,16 +59,44 @@ const ErrorSchema = z
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/**
- * 單一區間自己合不合理。**刻意只看這一筆** —— 期間之間可以重疊：過渡期間（舊制最後
- * 一期與新制第一期）重疊是真實情境，擋掉它只會讓行政去改日期硬湊。
- */
+/** 單一區間自己合不合理。跨期的關係（同期制不得重疊）由 `findOverlappingPeriod` 管 */
 export function isValidPeriodRange(startDate: string, endDate: string): boolean {
   return endDate >= startDate;
 }
 
+/**
+ * 同一個期制裡跟這段日期重疊的期（排除自己）。兩端都含：迄日＝下一期起日前一天才是相鄰。
+ *
+ * ponytail: 只在 API 擋，沒有 DB exclusion constraint —— 兩個人同時在同一期制建重疊的期會雙雙通過；
+ * 期一年建幾次，真的撞到再加 `EXCLUDE USING gist (calendar_id WITH =, daterange(start_date, end_date, '[]') WITH &&)`。
+ */
+async function findOverlappingPeriod(
+  supabase: AppEnv['Variables']['supabase'],
+  orgId: string,
+  p: { calendarId: string; startDate: string; endDate: string; excludeId?: string },
+) {
+  let query = supabase
+    .from('billing_periods')
+    .select('name, start_date, end_date')
+    .eq('org_id', orgId)
+    .eq('calendar_id', p.calendarId)
+    .lte('start_date', p.endDate)
+    .gte('end_date', p.startDate);
+  if (p.excludeId) query = query.neq('id', p.excludeId);
+  const { data, error } = await query.order('start_date', { ascending: true }).limit(1);
+  if (error) return { error };
+  const row = ((data ?? []) as Array<{ name: string; start_date: string; end_date: string }>)[0];
+  return { overlap: row ?? null };
+}
+
+/** 409 的訊息：說撞到哪一期（名字＋日期），前端原樣顯示在日期欄下 */
+export function overlapMessage(row: { name: string; start_date: string; end_date: string }) {
+  return `跟同一期制的「${row.name}」（${row.start_date} ～ ${row.end_date}）重疊。同一期制裡的期不能重疊`;
+}
+
 const CreateBillingPeriodSchema = z
   .object({
+    calendarId: DbUuidSchema,
     name: z.string().min(1).max(100).openapi({ example: '2026 上學期 + 暑假' }),
     startDate: z.string().regex(DATE).openapi({ example: '2026-02-01' }),
     endDate: z.string().regex(DATE).openapi({ example: '2026-08-31' }),
@@ -82,24 +116,27 @@ const UpdateBillingPeriodSchema = z
   .openapi('UpdateBillingPeriod');
 
 /**
- * 與這期日期重疊的在讀期繳報名數 —— 列表的 `overlappingEnrollmentCount` 與「待開單」的
- * `pending` 是**同一個判準**，所以只有這一份。head count 讓 DB 數：撈列回來數會被
- * `max_rows`（1000）靜默截斷（#1341／#1342）。
+ * 這期會收到的在讀期繳報名數：**方案的期制＝這期的期制**、日期重疊 —— 同期 run 挑報名的條件
+ * （`billing-runs.ts`）。列表的 `overlappingEnrollmentCount` 與「待開單」的 `pending` 是**同一個判準**，
+ * 所以只有這一份。head count 讓 DB 數：撈列回來數會被 `max_rows`（1000）靜默截斷（#1341／#1342）。
  */
 function countOverlappingEnrollments(
   supabase: AppEnv['Variables']['supabase'],
   orgId: string,
-  period: { start_date: string; end_date: string },
+  period: { calendar_id: string; start_date: string; end_date: string },
   scope: CampusScope = null,
 ) {
   // 分校條件走 classes 的巢狀欄位，要 inner join（#815：判準問 filtersCampus，不問有沒有傳參數）
-  const select: string = filtersCampus(scope) ? 'id, classes!inner(campus_id)' : 'id';
+  const select: string =
+    'id, fee_templates!inner(calendar_id)' +
+    (filtersCampus(scope) ? ', classes!inner(campus_id)' : '');
   const query = supabase
     .from('enrollments')
     .select(select, { count: 'exact', head: true })
     .eq('org_id', orgId)
     .eq('status', 'active')
     .eq('billing_mode', 'period')
+    .eq('fee_templates.calendar_id', period.calendar_id)
     .lte('effective_from', period.end_date)
     .or(`effective_to.is.null,effective_to.gte.${period.start_date}`);
   return applyCampusFilter(query, 'classes.campus_id', scope);
@@ -132,6 +169,7 @@ function mapBillingPeriod(row: Record<string, unknown>) {
   return {
     id: row['id'] as string,
     orgId: row['org_id'] as string,
+    calendarId: row['calendar_id'] as string,
     name: row['name'] as string,
     startDate: row['start_date'] as string,
     endDate: row['end_date'] as string,
@@ -184,7 +222,11 @@ app.openapi(
         countOverlappingEnrollments(
           supabase,
           orgId,
-          { start_date: row['start_date'] as string, end_date: row['end_date'] as string },
+          {
+            calendar_id: row['calendar_id'] as string,
+            start_date: row['start_date'] as string,
+            end_date: row['end_date'] as string,
+          },
           scope,
         ),
       ),
@@ -282,7 +324,7 @@ app.openapi(
 
     const { data: periodRows, error: periodError } = await supabase
       .from('billing_periods')
-      .select('id, name, start_date, end_date')
+      .select('id, calendar_id, name, start_date, end_date')
       .eq('org_id', orgId)
       .gt('start_date', today)
       .lte('start_date', addDays(today, reminderDays))
@@ -290,6 +332,7 @@ app.openapi(
     if (periodError) return failed();
     const periods = (periodRows ?? []) as Array<{
       id: string;
+      calendar_id: string;
       name: string;
       start_date: string;
       end_date: string;
@@ -345,8 +388,9 @@ app.openapi(
         description: '成功',
         content: { 'application/json': { schema: z.object({ data: BillingPeriodSchema }) } },
       },
+      404: { description: '期制不存在', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
-        description: '名稱重複',
+        description: '名稱重複，或跟同期制的期重疊（code OVERLAP）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
@@ -359,10 +403,27 @@ app.openapi(
     const userId = c.get('userId');
     const body = c.req.valid('json');
 
+    // 期制要是這個機構的、而且還在用（停用的期制不再長新的期）
+    const calendar = await findInOrg(
+      supabase,
+      'billing_calendars',
+      orgId,
+      body.calendarId,
+      'id, is_active',
+    );
+    if (!calendar) return c.json({ error: '期制不存在', code: 'CALENDAR_NOT_FOUND' }, 404);
+    if (!calendar['is_active']) {
+      return c.json({ error: '這個期制已停用，不能再新增期', code: 'CALENDAR_INACTIVE' }, 400);
+    }
+    const clash = await findOverlappingPeriod(supabase, orgId, body);
+    if (clash.error) return c.json({ error: '查詢收費期間失敗', code: 'DB_ERROR' }, 500);
+    if (clash.overlap) return c.json({ error: overlapMessage(clash.overlap), code: 'OVERLAP' }, 409);
+
     const { data, error } = await supabase
       .from('billing_periods')
       .insert({
         org_id: orgId,
+        calendar_id: body.calendarId,
         name: body.name,
         start_date: body.startDate,
         end_date: body.endDate,
@@ -414,7 +475,7 @@ app.openapi(
       },
       400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
       404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
-      409: { description: '名稱重複', content: { 'application/json': { schema: ErrorSchema } } },
+      409: { description: '名稱重複，或跟同期制的期重疊（code OVERLAP）', content: { 'application/json': { schema: ErrorSchema } } },
       500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
@@ -441,6 +502,20 @@ app.openapi(
     const endDate = body.endDate ?? (existing['end_date'] as string);
     if (!isValidPeriodRange(startDate, endDate)) {
       return c.json({ error: '結束日不得早於開始日', code: 'INVALID_RANGE' }, 400);
+    }
+
+    // 只改名不用查；動到日期才可能撞到同期制的別期（排除自己）
+    if (body.startDate !== undefined || body.endDate !== undefined) {
+      const clash = await findOverlappingPeriod(supabase, orgId, {
+        calendarId: existing['calendar_id'] as string,
+        startDate,
+        endDate,
+        excludeId: id,
+      });
+      if (clash.error) return c.json({ error: '查詢收費期間失敗', code: 'DB_ERROR' }, 500);
+      if (clash.overlap) {
+        return c.json({ error: overlapMessage(clash.overlap), code: 'OVERLAP' }, 409);
+      }
     }
 
     const updates: Record<string, unknown> = {};

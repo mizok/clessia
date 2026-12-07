@@ -17,6 +17,7 @@ import {
   type BillingPeriod,
   type BillingPeriodListItem,
 } from '@core/billing-periods.service';
+import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 
 import { FeeTemplatesComponent } from './fee-templates.component';
 
@@ -25,6 +26,7 @@ const template = (overrides?: Partial<FeeTemplateListItem>): FeeTemplateListItem
   orgId: 'org-1',
   name: '國中主科月繳',
   billingMode: 'monthly',
+  calendarId: null,
   amount: 4500,
   isActive: true,
   inUseCount: 0,
@@ -33,9 +35,19 @@ const template = (overrides?: Partial<FeeTemplateListItem>): FeeTemplateListItem
   ...overrides,
 });
 
+const CAL: BillingCalendar = {
+  id: 'cal-1',
+  name: '國中部學期制',
+  description: null,
+  isActive: true,
+  createdAt: '2026-08-01T00:00:00.000Z',
+  updatedAt: '2026-08-01T00:00:00.000Z',
+};
+
 const period = (overrides?: Partial<BillingPeriodListItem>): BillingPeriodListItem => ({
   id: 'bp-1',
   orgId: 'org-1',
+  calendarId: CAL.id,
   name: '2026 上學期 + 暑假',
   startDate: '2026-02-01',
   endDate: '2026-08-31',
@@ -62,7 +74,15 @@ describe('FeeTemplatesComponent', () => {
     delete: vi.fn(() => of({ success: true })),
   };
 
+  const billingCalendars = {
+    list: vi.fn(() => of({ data: [CAL] })),
+    create: vi.fn(),
+    update: vi.fn(),
+  };
+
   beforeEach(async () => {
+    billingCalendars.list.mockReset().mockReturnValue(of({ data: [CAL] }));
+    billingCalendars.update.mockReset();
     feeTemplates.list.mockReset().mockReturnValue(of({ data: [] }));
     feeTemplates.delete.mockReset().mockReturnValue(of({ success: true }));
     feeTemplates.update.mockReset().mockReturnValue(of({ data: template() }));
@@ -75,6 +95,7 @@ describe('FeeTemplatesComponent', () => {
         MessageService,
         { provide: FeeTemplatesService, useValue: feeTemplates },
         { provide: BillingPeriodsService, useValue: billingPeriods },
+        { provide: BillingCalendarsService, useValue: billingCalendars },
         { provide: OverlayContainerService, useValue: { getContainer: () => null } },
         // 模板預覽照「下一個學年」算：10/23 → 116 學年（2027-09 起）
         { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-23') } },
@@ -285,24 +306,18 @@ describe('FeeTemplatesComponent', () => {
         expect(spy).toHaveBeenCalledTimes(1);
       });
 
-      it('「新增期間」是純按鈕：只在桌機（hidden＋wide:inline-flex 兩個 class 都在）、白底框、點了開期間表單', () => {
+      it('「新增期間」在期制章節裡、是純按鈕、白底框，點了開「這個期制」的期間表單', () => {
         load(mixed());
         const b = btn('new-period-btn');
         expect(b.tagName).toBe('BUTTON');
+        expect(b.closest(`[data-calendar="${CAL.id}"]`)).not.toBeNull();
         expect([...b.classList]).toEqual(
-          expect.arrayContaining([
-            'hidden',
-            'wide:inline-flex',
-            'border-zinc-300',
-            'bg-white',
-            'h-11',
-            'wide:h-[30px]',
-          ]),
+          expect.arrayContaining(['border-zinc-300', 'bg-white', 'h-11', 'wide:h-[30px]']),
         );
         expect(b.querySelector('i')!.className).toContain('pi-plus');
         const spy = vi.spyOn(component_(), 'openPeriodDialog').mockImplementation(() => undefined);
         b.click();
-        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy).toHaveBeenCalledExactlyOnceWith(undefined, CAL);
       });
 
       it('chip 圖示是漏斗，開／關兩種狀態都一樣；標籤隨狀態換', () => {
@@ -382,25 +397,43 @@ describe('FeeTemplatesComponent', () => {
       expect(page.periodMenuItems().find((i) => i.label === '刪除')?.danger).toBe(true);
     });
 
-    it('F5 重疊期間：列上寫「跟「X」重疊」，不重疊的沒有', () => {
+    it('期制兩層：每個期制一個章節、期掛在自己期制底下；寫明「同一期制裡的期不重疊；不同期制互不影響」', () => {
+      const exam = { ...CAL, id: 'cal-2', name: '會考衝刺制' };
+      billingCalendars.list.mockReturnValue(of({ data: [CAL, exam] }));
       load(
         [],
         [
           period({ id: 'p1', name: '上學期', startDate: '2026-09-01', endDate: '2027-01-31' }),
-          period({
-            id: 'p2',
-            name: '上學期＋暑假',
-            startDate: '2026-07-01',
-            endDate: '2027-01-31',
-          }),
-          period({ id: 'p3', name: '去年', startDate: '2025-09-01', endDate: '2026-01-31' }),
+          period({ id: 'p2', calendarId: exam.id, name: '衝刺', startDate: '2026-11-01' }),
         ],
       );
-      const row = (id: string) => root().querySelector(`[data-period="${id}"]`)!.textContent!;
-      expect(row('p1')).toContain('跟「上學期＋暑假」重疊');
-      expect(row('p2')).toContain('跟「上學期」重疊');
-      expect(row('p3')).not.toContain('重疊');
-      expect(row('p1')).toContain('2026/09/01 — 2027/01/31');
+      const r = root();
+      expect(r.querySelector('[data-testid="period-rule"]')!.textContent).toContain(
+        '同一期制裡的期不重疊；不同期制互不影響',
+      );
+      const chapter = (id: string) => r.querySelector(`[data-calendar="${id}"]`)!;
+      expect(chapter(CAL.id).querySelector('[data-period="p1"]')).not.toBeNull();
+      expect(chapter(CAL.id).querySelector('[data-period="p2"]')).toBeNull();
+      expect(chapter(exam.id).querySelector('[data-period="p2"]')).not.toBeNull();
+      expect(chapter(CAL.id).textContent).toContain('2026/09/01 — 2027/01/31');
+      // 重疊提示拿掉了：同期制 API 擋、跨期制本來就可以
+      expect(r.textContent).not.toContain('重疊」');
+    });
+
+    it('停用的期制：寫明不能再新增期，沒有新增期間／用模板建立鈕', () => {
+      billingCalendars.list.mockReturnValue(of({ data: [{ ...CAL, isActive: false }] }));
+      load([], [period({ id: 'p1' })]);
+      const ch = root().querySelector(`[data-calendar="${CAL.id}"]`)!;
+      expect(ch.textContent).toContain('已停用 · 不能再新增期、不能被新方案選');
+      expect(ch.querySelector('[data-testid="new-period-btn"]')).toBeNull();
+      expect(ch.querySelector('[data-testid="open-period-template"]')).toBeNull();
+    });
+
+    it('還沒有期制：空狀態「尚未建立期制」', () => {
+      billingCalendars.list.mockReturnValue(of({ data: [] }));
+      load([], []);
+      expect(root().textContent).toContain('尚未建立期制');
+      expect(root().querySelector('[data-testid="new-period-btn"]')).toBeNull();
     });
   });
 
@@ -464,16 +497,18 @@ describe('FeeTemplatesComponent', () => {
       expect(dialogOpen()).toBe(true);
       const dlg = document.querySelector<HTMLElement>('[role="dialog"]')!;
       const labelled = dlg.getAttribute('aria-labelledby')!;
-      expect(document.getElementById(labelled)?.textContent?.trim()).toBe('用模板建立');
+      // 標題帶期制名：建出來的期都在這個期制裡
+      expect(document.getElementById(labelled)?.textContent?.trim()).toBe(
+        '用模板建立 · 國中部學期制',
+      );
       expect(dlg.querySelectorAll('[data-template]')).toHaveLength(3);
     });
 
-    it('列表是空的：空狀態也放同一顆鈕（第一次設定的人找得到，#2235）', async () => {
+    it('期制還沒有期：寫「這個期制還沒有期」，同一顆鈕就在旁邊（第一次設定的人找得到，#2235）', async () => {
       await load([]);
-      expect(openers().length).toBeGreaterThanOrEqual(1);
-      expect(
-        el().querySelector('app-empty-state [data-testid="open-period-template"]'),
-      ).not.toBeNull();
+      const ch = el().querySelector(`[data-calendar="${CAL.id}"]`)!;
+      expect(ch.textContent).toContain('這個期制還沒有期');
+      expect(ch.querySelector('[data-testid="open-period-template"]')).not.toBeNull();
     });
 
     it('三個模板各附預覽：建出哪幾個期間、哪幾天（照下一個學年）', async () => {
@@ -511,7 +546,7 @@ describe('FeeTemplatesComponent', () => {
       submit().click();
       fixture.detectChanges();
       expect(billingPeriods.create.mock.calls.map((c) => c[0])).toEqual([
-        { name: '116 下學期', startDate: '2028-02-01', endDate: '2028-06-30' },
+        { calendarId: CAL.id, name: '116 下學期', startDate: '2028-02-01', endDate: '2028-06-30' },
       ]);
       expect(submit().disabled).toBe(true);
       expect(submit().textContent).toContain('建立中…');

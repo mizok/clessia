@@ -59,13 +59,16 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
       `INSERT INTO fee_templates (org_id, name, billing_mode, amount) VALUES ($1, 'p', 'session_pack', 6000)`,
       [orgId],
     );
+    const cal = await one(`INSERT INTO billing_calendars (org_id, name) VALUES ($1, '學期制')`, [
+      orgId,
+    ]);
     const period = await one(
-      `INSERT INTO fee_templates (org_id, name, billing_mode, amount) VALUES ($1, 'q', 'period', 15300)`,
-      [orgId],
+      `INSERT INTO fee_templates (org_id, name, billing_mode, amount, calendar_id) VALUES ($1, 'q', 'period', 15300, $2)`,
+      [orgId, cal],
     );
     await q(
-      `INSERT INTO billing_periods (org_id, name, start_date, end_date) VALUES ($1, 'x', '2026-09-01', '2027-01-31')`,
-      [orgId],
+      `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, $2, 'x', '2026-09-01', '2027-01-31')`,
+      [orgId, cal],
     );
     const studentId = await one(
       `INSERT INTO students (org_id, name, grade) VALUES ($1, 'x', 'J1')`,
@@ -150,6 +153,7 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
           'enrollments',
           'fee_templates',
           'billing_periods',
+          'billing_calendars',
           'classes',
           'courses',
           'students',

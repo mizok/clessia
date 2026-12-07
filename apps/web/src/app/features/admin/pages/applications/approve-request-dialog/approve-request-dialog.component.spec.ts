@@ -4,6 +4,7 @@ import { of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BillingPeriodsService } from '@core/billing-periods.service';
+import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
 import { ParentRequestsService, type ParentRequest } from '@core/parent-requests.service';
@@ -39,11 +40,13 @@ const req = (extra: Partial<ParentRequest> = {}): ParentRequest => ({
   ...extra,
 });
 
-const tpl = (id: string, billingMode: string, amount: number) => ({
+const tpl = (id: string, billingMode: string, amount: number, calendarId = 'cal-term') => ({
   id,
   orgId: 'o1',
   name: id,
   billingMode,
+  // 期繳方案指一個期制（billing-rules 規則 1「期制」），其他模式沒有
+  calendarId: billingMode === 'period' ? calendarId : null,
   amount,
   isActive: true,
   createdAt: '',
@@ -57,9 +60,24 @@ const TEMPLATES = [
   tpl('p1', 'period', 20000),
   tpl('s1', 'session_pack', 4000),
 ];
-const PERIOD = { id: 'bp1', name: '上學期', startDate: '2026-09-01', endDate: '2027-01-31' };
+const PERIOD = {
+  id: 'bp1',
+  calendarId: 'cal-term',
+  name: '上學期',
+  startDate: '2026-09-01',
+  endDate: '2027-01-31',
+};
+const CALENDARS = [
+  { id: 'cal-term', name: '國中部學期制', description: null, isActive: true },
+  { id: 'cal-exam', name: '會考衝刺制', description: null, isActive: true },
+];
 
-async function setup(request: ParentRequest = req(), periods = [PERIOD]) {
+async function setup(
+  request: ParentRequest = req(),
+  periods: object[] = [PERIOD],
+  history: { feeTemplateId: string | null }[] = [],
+  templates: object[] = TEMPLATES,
+) {
   const parents = {
     approve: vi.fn().mockReturnValue(
       of({
@@ -73,8 +91,10 @@ async function setup(request: ParentRequest = req(), periods = [PERIOD]) {
       }),
     ),
   };
-  const fees = { list: vi.fn().mockReturnValue(of({ data: TEMPLATES })) };
+  const fees = { list: vi.fn().mockReturnValue(of({ data: templates })) };
   const enrollments = {
+    // 學生既有的報名（新到舊）：預選上次的方案
+    list: vi.fn().mockReturnValue(of({ data: history })),
     prorationPreview: vi.fn().mockReturnValue(
       of({
         fullAmount: 3000,
@@ -91,6 +111,7 @@ async function setup(request: ParentRequest = req(), periods = [PERIOD]) {
       { provide: ParentRequestsService, useValue: parents },
       { provide: FeeTemplatesService, useValue: fees },
       { provide: BillingPeriodsService, useValue: { list: () => of({ data: periods }) } },
+      { provide: BillingCalendarsService, useValue: { list: () => of({ data: CALENDARS }) } },
       { provide: EnrollmentsService, useValue: enrollments },
       { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-21') } },
     ],
@@ -187,7 +208,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     const b = await setup(req({ billingMode: 'period' }), []);
     await b.render();
     expect(b.el.querySelector('[data-testid="no-period"]')!.textContent).toContain(
-      '沒有涵蓋這天的繳費期，請先到設定建立',
+      '這個方案的期制裡沒有涵蓋這天的期',
     );
     expect(b.el.querySelector('[data-testid="submit"]')!.getAttribute('aria-disabled')).toBe(
       'true',
@@ -369,20 +390,64 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     expect(c.templateId()).toBe('s1');
   });
 
-  it('期繳：兩期都涵蓋生效起 → 取最晚開始那期（同 API ORDER BY start_date DESC）', async () => {
-    const early = { id: 'bp-early', name: '全年', startDate: '2026-08-01', endDate: '2027-07-31' };
-    const late = { id: 'bp-late', name: '上學期', startDate: '2026-09-01', endDate: '2027-01-31' };
-    for (const periods of [
-      [early, late],
-      [late, early],
-    ]) {
-      TestBed.resetTestingModule();
-      const { enrollments, render } = await setup(req({ billingMode: 'period' }), periods);
-      await render();
-      expect(enrollments.prorationPreview).toHaveBeenLastCalledWith(
-        expect.objectContaining({ billingPeriodId: 'bp-late' }),
-      );
-    }
+  it('期制：別的期制的期涵蓋生效起不算，只用方案期制裡的那期；方案期制沒有就寫請先建立', async () => {
+    const exam = { ...PERIOD, id: 'bp-exam', calendarId: 'cal-exam', name: '衝刺' };
+    const { enrollments, render, el } = await setup(req({ billingMode: 'period' }), [exam, PERIOD]);
+    await render();
+    expect(enrollments.prorationPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ billingPeriodId: 'bp1' }),
+    );
+    expect(el.querySelector('[data-testid="no-period"]')).toBeNull();
+
+    TestBed.resetTestingModule();
+    const only = await setup(req({ billingMode: 'period' }), [exam]);
+    await only.render();
+    expect(only.el.querySelector('[data-testid="no-period"]')!.textContent).toContain(
+      '這個方案的期制裡沒有涵蓋這天的期',
+    );
+  });
+
+  it('期繳還沒選方案：不報「沒有涵蓋的期」（期要看方案的期制才知道）', async () => {
+    const { c, el, render } = await setup(
+      req({ billingMode: 'period' }),
+      [],
+      [],
+      [...TEMPLATES, tpl('p2', 'period', 15000, 'cal-exam')],
+    );
+    await render();
+    expect(c.templateId()).toBeNull();
+    expect(el.querySelector('[data-testid="no-period"]')).toBeNull();
+  });
+
+  it('期繳方案依期制排、標籤帶期制名（依期制名排，同期制內依金額）', async () => {
+    const { c } = await setup(
+      req({ billingMode: 'period' }),
+      [PERIOD],
+      [],
+      [...TEMPLATES, tpl('p2', 'period', 15000, 'cal-exam')],
+    );
+    expect(c.templateOptions().map((o: { label: string }) => o.label)).toEqual([
+      '國中部學期制｜p1（20,000 元）',
+      '會考衝刺制｜p2（15,000 元）',
+    ]);
+  });
+
+  it('學生有既有報名：預選上次的方案與它的模式（家長沒選模式時）；上次的方案停用了就不預選', async () => {
+    const { c } = await setup(
+      req({ billingMode: null }),
+      [PERIOD],
+      [{ feeTemplateId: null }, { feeTemplateId: 'p1' }],
+    );
+    expect([c.mode(), c.templateId()]).toEqual(['period', 'p1']);
+
+    TestBed.resetTestingModule();
+    const gone = await setup(req({ billingMode: null }), [PERIOD], [{ feeTemplateId: 'retired' }]);
+    expect(gone.c.templateId()).toBeNull();
+  });
+
+  it('家長選了月繳、上次是月繳 m2：預選 m2（兩張月繳也不用自己挑）', async () => {
+    const { c } = await setup(req(), [PERIOD], [{ feeTemplateId: 'm2' }]);
+    expect([c.mode(), c.templateId()]).toEqual(['monthly', 'm2']);
   });
 
   const conflictError = () =>
@@ -455,7 +520,12 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     [409, 'CLASS_FULL', undefined, '這班已額滿'],
     [409, 'NOT_APPROVABLE', undefined, '這筆申請已經不是待審核（可能已被處理），請重新整理'],
     [409, 'ALREADY_ENROLLED', undefined, '孩子已經在這班了'],
-    [409, 'NO_BILLING_PERIOD', undefined, '沒有涵蓋這天的繳費期，請先到設定建立'],
+    [
+      409,
+      'NO_BILLING_PERIOD',
+      undefined,
+      '這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立',
+    ],
     [400, 'AMOUNT_NOTE_REQUIRED', { suggested: 1800 }, '首期金額跟試算（1800 元）不同，要寫原因'],
     [403, 'FINANCE_REQUIRED', undefined, '需要財務權限'],
     [0, undefined, undefined, '連線失敗，請檢查網路後再試'],
