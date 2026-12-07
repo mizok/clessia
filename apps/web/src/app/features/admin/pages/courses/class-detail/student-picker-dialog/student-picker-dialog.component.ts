@@ -10,7 +10,6 @@ import { SelectModule } from 'primeng/select';
 import { SkeletonModule } from 'primeng/skeleton';
 import { IconFieldModule } from 'primeng/iconfield';
 import { InputIconModule } from 'primeng/inputicon';
-import { CheckboxModule } from 'primeng/checkbox';
 import { DynamicDialogRef, DynamicDialogConfig } from 'primeng/dynamicdialog';
 import {
   StudentsService,
@@ -43,7 +42,6 @@ import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields
     SkeletonModule,
     IconFieldModule,
     InputIconModule,
-    CheckboxModule,
     InlineNoticeComponent,
     BatchPlanFieldsComponent,
   ],
