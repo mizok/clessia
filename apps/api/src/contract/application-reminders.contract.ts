@@ -124,8 +124,8 @@ run('申請提醒對真 DB（#1821）', () => {
     let slot = 0;
     const session = async (date: string, start: string, status = 'scheduled') =>
       one(
-        `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, status)
-         VALUES ($1, $2, $3, $4::time, $4::time + interval '1 hour', $5)`,
+        `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         VALUES ($1, $2, $3, $4::time, $4::time + interval '1 hour', $5, 'unassigned')`,
         [orgId, klass, date, start, status],
       );
     const trial = async (name: string, daysAgo: number, followUp?: 'enrolled' | 'requested') => {

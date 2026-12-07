@@ -324,12 +324,14 @@
           >{{ status[r.status][0] }}</span
         >
       </p>
-      @if (r.status === 'scheduled' && r.scheduledDate) {
+      @if (r.status === 'scheduled' && r.sessions.length) {
         <div class="rounded-md bg-zinc-100 p-4 text-base" data-arrangement>
-          <h3 class="m-0 mb-2 text-[13px] font-bold text-zinc-800">試聽安排</h3>
-          <p class="m-0">
-            <b class="tabular-nums">{{ arrangement(r) }}</b>
-          </p>
+          <h3 class="m-0 mb-2 text-[13px] font-bold text-zinc-800">試聽安排 · {{ r.className }}</h3>
+          @for (line of arrangement(r); track $index) {
+            <p class="m-0">
+              <b class="tabular-nums">{{ line }}</b>
+            </p>
+          }
           @if (r.campusName) {
             <p class="m-0 mt-1">{{ r.campusName }}</p>
           }

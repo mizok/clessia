@@ -72,6 +72,10 @@ interface CourseOption {
   meta: string;
 }
 
+type TrialSessionView = ParentTrialRequest['sessions'][number];
+/** 試聽的堂裡沒被取消的（已排序） */
+const live = (r: ParentTrialRequest): TrialSessionView[] => r.sessions.filter((x) => !x.cancelled);
+
 @Component({
   selector: 'app-trial',
   standalone: true,
@@ -119,30 +123,34 @@ export class TrialComponent {
   protected readonly status = STATUS;
   protected readonly tagClass = REQUEST_TAG_CLASS;
 
-  /** 排好日期、還沒過的試聽，最早的在前 */
+  /** 排好、下一堂還沒過的試聽，下一堂最早的在前（試聽的堂，12-07 提案第二段） */
   private readonly upcoming = computed(() => {
     const today = todayLocal();
     return this.requests()
-      .filter((r) => r.status === 'scheduled' && r.scheduledDate && r.scheduledDate >= today)
-      .sort((a, b) => a.scheduledDate!.localeCompare(b.scheduledDate!));
+      .filter((r) => r.status === 'scheduled')
+      .map((r) => ({ r, next: live(r).find((x) => x.date >= today) }))
+      .filter((x): x is { r: ParentTrialRequest; next: TrialSessionView } => !!x.next)
+      .sort((a, b) =>
+        (a.next.date + a.next.startTime).localeCompare(b.next.date + b.next.startTime),
+      );
   });
 
   protected readonly headline = computed(() => {
-    const [next, ...more] = this.upcoming();
+    const [first, ...more] = this.upcoming();
     const wait = this.requests().filter((r) => r.status === 'pending').length;
-    if (next) {
+    if (first) {
+      const { r: next, next: session } = first;
       const sub = more.length
         ? `另外還有 ${more.length} 筆試聽已排好${wait ? `、${wait} 筆在等安排` : ''}。`
         : wait
           ? `另外 ${wait} 筆在等補習班安排。`
           : '';
       return {
-        first: `${next.studentName ?? ''} ${this.mdw(next.scheduledDate)}`,
+        first: `${next.studentName ?? ''} ${this.mdw(session.date)}`,
         second: `去試聽${next.courseName ?? ''}。`,
         sub,
       };
     }
-    // 排日期要等 #1747（管理端填日期）；那之前已安排但沒日期的不上頁首
     if (wait) return { first: `${wait} 筆試聽在等補習班安排。`, second: null, sub: '' };
     return { first: '想讓孩子先上一堂看看？', second: null, sub: '' };
   });
@@ -288,30 +296,30 @@ export class TrialComponent {
   }
 
   // ── 紀錄與詳情 ──
-  /** 排好的試聽日期加粗（A6 `.rq__m b`） */
+  /** 排好的試聽：第一堂的日期時間加粗、幾堂（A6 `.rq__m b`） */
   protected meta(r: ParentTrialRequest): RequestMetaPart[] {
+    const sessions = live(r);
     const when: RequestMetaPart | null =
-      r.status === 'scheduled'
-        ? r.scheduledDate
-          ? {
-              text: [this.mdw(r.scheduledDate), r.scheduledStartTime, '試聽']
-                .filter(Boolean)
-                .join(' '),
-              strong: true,
-            }
-          : { text: '補習班會跟你聯絡時間' }
+      r.status === 'scheduled' && sessions[0]
+        ? {
+            text: [
+              this.mdw(sessions[0].date),
+              sessions[0].startTime,
+              sessions.length > 1 ? `試聽 ${sessions.length} 堂` : '試聽',
+            ].join(' '),
+            strong: true,
+          }
         : null;
     return [{ text: r.studentName ?? '' }, when, { text: `${this.md(r.createdAt)} 送出` }].filter(
       (p): p is RequestMetaPart => !!p && !!p.text,
     );
   }
 
-  /** `10/21（三） 18:30–20:00`，時間沒填就只寫日期 */
-  protected arrangement(r: ParentTrialRequest): string {
-    const time = r.scheduledStartTime
-      ? [r.scheduledStartTime, r.scheduledEndTime].filter(Boolean).join('–')
-      : '';
-    return [this.mdw(r.scheduledDate), time].filter(Boolean).join(' ');
+  /** 每堂一行：`10/21（三） 18:30–20:00`；之後被取消的堂標「已取消」 */
+  protected arrangement(r: ParentTrialRequest): string[] {
+    return r.sessions.map(
+      (x) => `${this.mdw(x.date)} ${x.startTime}–${x.endTime}${x.cancelled ? '（已取消）' : ''}`,
+    );
   }
 
   protected openDetail(r: ParentTrialRequest): void {
@@ -341,13 +349,15 @@ export class TrialComponent {
     switch (r.status) {
       case 'pending':
         return [sent, todo('補習班安排試聽時間（會打電話跟你確認）'), todo('試聽')];
-      case 'scheduled':
-        return [sent, set, todo(r.scheduledDate ? `${this.md(r.scheduledDate)} 試聽` : '試聽')];
+      case 'scheduled': {
+        const last = live(r).at(-1);
+        return [sent, set, todo(last ? `${this.md(last.date)} 試聽結束` : '試聽')];
+      }
       case 'completed':
         return [
           sent,
           set,
-          { text: '試聽完成', done: true, at: this.md(r.scheduledDate) || undefined },
+          { text: '試聽完成', done: true, at: this.md(live(r).at(-1)?.date ?? null) || undefined },
         ];
       case 'cancelled':
         return [sent, { text: '已取消', done: true }];

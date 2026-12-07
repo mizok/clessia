@@ -58,10 +58,10 @@ export interface ParentTrialRequest {
   preferredTimes: string | null;
   note: string | null;
   createdAt: string | null;
-  /** 排定的試聽日期與時間（`HH:MM`）；還沒排 → null（管理端填日期是 #1747） */
-  scheduledDate: string | null;
-  scheduledStartTime: string | null;
-  scheduledEndTime: string | null;
+  /** 安排好的試聽（12-07 提案第二段）：試聽哪一班；還沒安排 → null */
+  className: string | null;
+  /** 試聽哪幾堂（日期排序，時間 `HH:MM`）；還沒安排 → 空陣列。之後被取消的堂 `cancelled` 是 true */
+  sessions: { date: string; startTime: string; endTime: string; cancelled: boolean }[];
   /** 課程所屬分校（#1750）：要取消或改時間得打電話；讀不到或沒填 → null */
   campusName: string | null;
   campusPhone: string | null;

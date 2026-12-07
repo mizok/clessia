@@ -45,8 +45,8 @@ run('安排試聽對真 DB', () => {
 
   const session = (classId: string, date: string, status = 'scheduled') =>
     one(
-      `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, status)
-       VALUES ($1, $2, $3, '17:00', '19:00', $4)`,
+      `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       VALUES ($1, $2, $3, '17:00', '19:00', $4, 'unassigned')`,
       [orgId, classId, date, status],
     );
 
@@ -132,31 +132,41 @@ run('安排試聽對真 DB', () => {
 
   afterAll(async () => {
     if (orgId) {
-      await pool.query('DELETE FROM payment_records WHERE org_id = $1', [orgId]);
-      await pool.query(
-        'DELETE FROM trial_sessions WHERE trial_request_id IN (SELECT id FROM trial_requests WHERE org_id = $1)',
-        [orgId],
-      );
-      for (const t of [
-        'trial_requests',
-        'invoice_items',
-        'invoices',
-        'sessions',
-        'classes',
-        'courses',
-        'subjects',
-        'students',
-        'staff',
-        'campuses',
-      ]) {
-        await pool.query(
-          t === 'invoice_items'
-            ? 'DELETE FROM invoice_items WHERE invoice_id IN (SELECT id FROM invoices WHERE org_id = $1)'
-            : `DELETE FROM ${t} WHERE org_id = $1`,
+      // 作廢過的帳單不准刪明細（guard 觸發器）：清場關掉觸發器，同 enrollment-first-invoice 契約
+      const db = await pool.connect();
+      try {
+        await db.query('BEGIN');
+        await db.query('SET LOCAL session_replication_role = replica');
+        await db.query(
+          'DELETE FROM trial_sessions WHERE trial_request_id IN (SELECT id FROM trial_requests WHERE org_id = $1)',
           [orgId],
         );
+        await db.query(
+          'DELETE FROM invoice_items WHERE invoice_id IN (SELECT id FROM invoices WHERE org_id = $1)',
+          [orgId],
+        );
+        for (const t of [
+          'payment_records',
+          'trial_requests',
+          'invoices',
+          'sessions',
+          'classes',
+          'courses',
+          'subjects',
+          'students',
+          'staff',
+          'campuses',
+        ]) {
+          await db.query(`DELETE FROM ${t} WHERE org_id = $1`, [orgId]);
+        }
+        await db.query('DELETE FROM organizations WHERE id = $1', [orgId]);
+        await db.query('COMMIT');
+      } catch (err) {
+        await db.query('ROLLBACK');
+        throw err;
+      } finally {
+        db.release();
       }
-      await pool.query('DELETE FROM organizations WHERE id = $1', [orgId]);
     }
     await pool.end();
   });

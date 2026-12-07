@@ -26,8 +26,8 @@ import {
   ParentRequestsService,
   type ParentRequest,
   type ParentRequestGroup,
+  type ScheduleTrialResult,
   type TrialRequestStatus,
-  type TrialSchedule,
 } from '@core/parent-requests.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import {
@@ -47,6 +47,7 @@ import {
 } from '@shared/components/select-field/select-field.component';
 import { ParentFormDialogComponent } from '@shared/components/parent-form-dialog/parent-form-dialog.component';
 import { ApproveRequestDialogComponent } from './approve-request-dialog/approve-request-dialog.component';
+import { TrialScheduleDialogComponent } from './trial-schedule-dialog/trial-schedule-dialog.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 
@@ -172,6 +173,7 @@ const RELATION_LABELS = { father: '父親', mother: '母親', other: '其他' } 
     PopupMenuComponent,
     SelectFieldComponent,
     ApproveRequestDialogComponent,
+    TrialScheduleDialogComponent,
   ],
   providers: [DialogService],
   templateUrl: './applications.page.html',
@@ -184,6 +186,7 @@ export class ApplicationsPage {
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
   private readonly approveDialog = viewChild<ElementRef<HTMLDialogElement>>('approveDialog');
+  private readonly scheduleDialog = viewChild<ElementRef<HTMLDialogElement>>('scheduleDialog');
 
   protected readonly statusOptions = STATUS_OPTIONS;
   protected readonly filters = FILTERS;
@@ -290,10 +293,14 @@ export class ApplicationsPage {
     };
     if (r.kind === 'trial') {
       return [
-        // 已排定只走「排時間／改時間」（要填日期，#1747）
-        ...TRIAL_STATUS_OPTIONS.filter((o) => o.value !== r.status && o.value !== 'scheduled').map(
-          (o) => ({ label: `改成「${o.label}」`, command: () => this.setTrialStatus(r, o.value) }),
-        ),
+        // 已排定只走「安排試聽／改安排」（選班、勾堂、開試聽單）
+        ...TRIAL_STATUS_OPTIONS.filter(
+          (o): o is { label: string; value: Exclude<TrialRequestStatus, 'scheduled'> } =>
+            o.value !== r.status && o.value !== 'scheduled',
+        ).map((o) => ({
+          label: `改成「${o.label}」`,
+          command: () => this.setTrialStatus(r, o.value),
+        })),
         { separator: true },
         profile,
       ];
@@ -319,8 +326,8 @@ export class ApplicationsPage {
   protected readonly resolvingId = signal<string | null>(null);
   /** 正在填拒絕原因的那一筆 */
   protected readonly rejectingId = signal<string | null>(null);
-  /** 正在填試聽日期的那一筆（#1747：轉已排定、改時間都走這裡） */
-  protected readonly schedulingId = signal<string | null>(null);
+  /** 正在安排試聽的那一筆（對話框開著；已安排的＝改安排） */
+  protected readonly scheduling = signal<ParentRequest | null>(null);
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
 
@@ -520,45 +527,49 @@ export class ApplicationsPage {
     this.load();
   }
 
-  protected setTrialStatus(r: ParentRequest, status: TrialRequestStatus): void {
-    if (status === r.status) return;
-    if (status === 'scheduled') {
-      // 已排定要先填日期（#1747）：下拉先彈回原狀態，填完按確定才送
-      this.replaceRequest({ ...r });
-      this.schedulingId.set(r.id);
-      return;
-    }
-    this.sendTrialStatus(r, status);
-  }
-
-  /** 日期必填（後端也擋）；時間選填，空字串不送 */
-  protected submitSchedule(r: ParentRequest, date: string, start: string, end: string): void {
-    if (!date) return;
-    this.sendTrialStatus(r, 'scheduled', {
-      scheduledDate: date,
-      ...(start ? { scheduledStartTime: start } : {}),
-      ...(end ? { scheduledEndTime: end } : {}),
-    });
-  }
-
-  private sendTrialStatus(
+  protected setTrialStatus(
     r: ParentRequest,
-    status: TrialRequestStatus,
-    schedule?: TrialSchedule,
+    status: Exclude<TrialRequestStatus, 'scheduled'>,
   ): void {
-    this.parentRequests.setTrialStatus(r.id, status, schedule).subscribe({
-      next: (res) => {
-        this.replaceRequest(res.data);
-        this.schedulingId.set(null);
-      },
+    if (status === r.status) return;
+    this.parentRequests.setTrialStatus(r.id, status).subscribe({
+      next: (res) => this.replaceRequest(res.data),
       error: (err: { status?: number; error?: { error?: string } }) => {
         // 下拉已經在畫面上選了新值；換一個新物件讓它重畫回原本的狀態
         this.replaceRequest({ ...r });
-        // 400＝日期或時間不合法（例：結束早於開始），把後端的原因說出來；表單留著讓人改
-        const detail = err.status === 400 ? (err.error?.error ?? '日期或時間不合法') : '請稍後再試';
+        // 409＝試聽單收過錢（取消、退回待處理會作廢它），照伺服器的話說
+        const detail = err.status === 409 ? (err.error?.error ?? '請稍後再試') : '請稍後再試';
         this.messages.add({ severity: 'error', summary: '儲存失敗', detail });
       },
     });
+  }
+
+  protected openSchedule(r: ParentRequest): void {
+    this.scheduling.set(r);
+    queueMicrotask(() => this.scheduleDialog()?.nativeElement.showModal());
+  }
+
+  protected closeSchedule(): void {
+    this.scheduleDialog()?.nativeElement.close();
+  }
+
+  /** 成功：toast 試聽單、重抓（這筆移到「進行中」）；取消只關 */
+  protected onScheduleClosed(result: ScheduleTrialResult | null): void {
+    this.closeSchedule();
+    if (!result) return;
+    this.messages.add({
+      severity: 'success',
+      summary: `已安排試聽 ${result.sessions.length} 堂，試聽單 ${result.invoiceNo ?? ''} 已開`,
+    });
+    this.load();
+  }
+
+  /** 試聽的堂（沒取消的）：`12/9（二） 17:00、12/11（四） 17:00` */
+  protected trialLine(r: ParentRequest): string {
+    return (r.trial?.sessions ?? [])
+      .filter((x) => !x.cancelled)
+      .map((x) => `${this.mdw(x.date)} ${x.startTime}`)
+      .join('、');
   }
 
   /** `2026-11-04` → `11/4（三）`；本地時區解析，不會因 UTC 跨日 */
