@@ -161,17 +161,6 @@ export interface RosterStudent {
    * 理由見 `attendance-roster-panel.component.ts` 的 `isLocked`。
    */
   hasLeaveRequest: boolean;
-  /**
-   * 銷假會不會連坐取消後續日期 —— 會的話是**最後被取消的那一天**，不會就是 `null`（#265）。
-   *
-   * **伺服器端逐張假算，而且直接用銷假自己那支 `cancelLeaveForDate`** ——
-   * 預測與實際動作共用同一份實作，不會出現「預覽說會、按下去卻不會」。
-   *
-   * 在此之前前端拿的是 `leaveStartDate` / `leaveEndDate`（聚合的最早起日與最晚迄日），
-   * 用它們推導連坐會在「兩張假接力」時同形而無法分辨，文案因此只能說「可能」。
-   * 那兩個欄位 API 仍然回，但**前端沒有任何地方讀它們了**，所以不列在這個介面裡。
-   */
-  cancelDropsLeaveUntil: string | null;
   /** 當天到班打卡的時間；沒打卡是 null（日到班的到班名單用，#1314 TS3） */
   checkedInAt: string | null;
   /** 那筆到班的來源（#1100 #52）；這欄出現之前的紀錄是 null —— 名單上只寫時間 */
@@ -188,18 +177,6 @@ export interface AttendanceRoster {
 export interface AttendanceSessionListResponse {
   data: EventSessionSummary[];
   meta: { total: number; page: number; pageSize: number; totalPages: number };
-}
-
-export interface CancelLeaveResult {
-  leavesDeleted: number;
-  /** 跨日的假只拿掉這一天 —— 縮短範圍而不是整張刪掉 */
-  leavesTruncated: number;
-  attendanceRecordsRemoved: number;
-  /**
-   * 今天卡在請假區間中間時，後段被連坐取消到哪一天。`null` = 沒有連坐。
-   * 非 null 時前端**必須**告訴老師，那是「截斷而不是切成兩張」的代價。
-   */
-  droppedAfter: string | null;
 }
 
 export interface BatchAttendanceUpdate {
@@ -282,22 +259,6 @@ export class AttendanceService {
 
   roster(eventId: string): Observable<AttendanceRoster> {
     return this.http.get<AttendanceRoster>(`${this.baseUrl}/roster/${eventId}`);
-  }
-
-  /**
-   * 銷假：請假的學生今天出現了。
-   *
-   * **走 `/api/attendance` 而不是 `/api/leaves`** —— 後者掛 ADMIN_ONLY，
-   * 而且它的 DELETE 帶著 `mode=truncate|full` 的語意，老師站在點名面板前面
-   * 不該去理解那個。這支用 eventId 進去，班級（範圍檢查）、日期、學生一次到齊。
-   *
-   * `droppedAfter` 非 null 代表今天卡在請假區間中間、後段被連坐取消 ——
-   * **呼叫端必須把這件事講出來**，不能默默吃掉。
-   */
-  cancelLeave(eventId: string, studentId: string): Observable<CancelLeaveResult> {
-    return this.http.post<CancelLeaveResult>(`${this.baseUrl}/roster/${eventId}/cancel-leave`, {
-      studentId,
-    });
   }
 
   /**

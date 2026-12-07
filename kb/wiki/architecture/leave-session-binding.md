@@ -3,7 +3,7 @@ title: 請假綁定堂次（leave_request_sessions）
 summary: 請假單可以綁定「勾選的課堂」（規格 specs/admin/student-affairs/leave.md 多選課堂）。新增關聯表 leave_request_sessions（帶 org_id、PK (leave_request_id, session_id)、cascade）；沒有綁定列的假沿用舊語意（整天／單日時間窗），所以既有資料與 seed 不用遷移。判斷核心仍是 leaveCoversSession，加一條「有綁定就只比 id」。寫入面 create／update 收 sessionIds、server 驗在籍與非停課；update 以堂次 diff 做 revert／apply。cancel-leave、日到班 onLeave、報名回補、重疊 409 的新語意已由計畫席裁定（2026-10-03）。
 category: architecture
 status: developing
-updated: 2026-10-03
+updated: 2026-12-07
 tags: [architecture, attendance, leave, migration]
 ---
 
@@ -75,13 +75,13 @@ ALTER TABLE public.leave_request_sessions ENABLE ROW LEVEL SECURITY;  -- fail-cl
 
 ## 裁定（計畫席 2026-10-03，#1150 留言）
 
-1. **cancel-leave**：綁定型只移除**當天**的綁定列，區間收成剩下綁定堂的最早／最晚；別天不連坐。
-   剩零列就刪單（跟單日假銷假會刪單一致）。實作在 `cancelLeaveForDate` 的 `unbind`，roster 的連坐預測共用同一支。
+1. ~~cancel-leave~~：點名面板的銷假端點已於 #2752 刪除，綁定型「只拆當天」的邏輯（`cancelLeaveForDate`）一併移除；
+   撤銷整張假只剩管理端請假頁刪單。
 2. **日到班 `onLeave`**：當天任一堂被蓋到就算 —— `leaveCoversSession` 的 `sessionId: null`（日層級查詢）。
 3. **報名回補（#568）**：綁定型不回補（`buildEnrollmentLeaveAttendanceUpserts`）。
 4. **重疊 409**：`leavesConflict` —— 綁定型只在共用同一堂時衝突；與整天型同日衝突。
    於是**每一堂最多被一張假蓋到**，roster「一堂一張假」的前提不變。
-5. 綁定的堂被刪 → cascade；假單剩零列**不**自動刪（只管 cascade 那條，跟 1 的銷假刪單不衝突）。
+5. 綁定的堂被刪 → cascade；假單剩零列**不**自動刪（只管 cascade 那條，跟管理端刪單不衝突）。
 
 ## 實作備註
 

@@ -3,7 +3,7 @@ title: 請假管理
 summary: 建立和查詢請假紀錄。請假只能由管理員建立，支援事後補請。
 category: spec
 status: active
-updated: 2026-10-23
+updated: 2026-12-07
 tags: [specs, admin, student-affairs, leave]
 ---
 
@@ -28,8 +28,7 @@ tags: [specs, admin, student-affairs, leave]
    **已點過名的日子不動**（老師點的到課／缺席不會被刪）。
 
    > **2026-10-02 更正（#1004）**：這一條原本寫「出勤狀態不自動還原（需管理員手動修正出勤）」，
-   > 那是 2026-03 的舊規格，已被上述定案取代；程式照定案做（`leaves.ts` 的 DELETE 路徑、
-   > `attendance.ts` 點名名單的 cancel-leave 只刪 `on_leave`）。規則只寫在 attendance-rules 一處，
+   > 那是 2026-03 的舊規格，已被上述定案取代；程式照定案做（`leaves.ts` 的 DELETE 路徑只刪 `on_leave`）。規則只寫在 attendance-rules 一處，
    > 這裡不再複述細節 —— 兩頁各說各話正是這次矛盾的來源。
 
 ## MVP 功能
