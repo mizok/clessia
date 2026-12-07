@@ -1,4 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { NgModel } from '@angular/forms';
+import { By } from '@angular/platform-browser';
+import { AutoComplete } from 'primeng/autocomplete';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
@@ -21,6 +24,8 @@ describe('ParentFormDialogComponent', () => {
   // 預設不受分校限制（有 all_campuses）；#2801 的受限情境自己換
   let permissions: string[] = ['all_campuses'];
   const authMock = { hasPermission: (p: string) => permissions.includes(p) };
+  // 編輯模式的測試會換 data（元件建構時讀），afterEach 換回新增
+  const configMock: { data: { parent: unknown } } = { data: { parent: null } };
 
   beforeEach(async () => {
     closeMock.mockClear();
@@ -33,7 +38,7 @@ describe('ParentFormDialogComponent', () => {
         { provide: StudentsService, useValue: studentsServiceMock },
         { provide: AuthService, useValue: authMock },
         { provide: DynamicDialogRef, useValue: { close: closeMock } },
-        { provide: DynamicDialogConfig, useValue: { data: { parent: null } } },
+        { provide: DynamicDialogConfig, useValue: configMock },
       ],
     }).compileComponents();
 
@@ -144,6 +149,46 @@ describe('ParentFormDialogComponent', () => {
     });
     afterEach(() => {
       permissions = ['all_campuses'];
+      configMock.data = { parent: null };
+    });
+
+    it('編輯模式不要求孩子：沒選孩子也送得出去，不出現「還沒選：關聯學生」（孩子由詳情對話框管）', () => {
+      configMock.data = {
+        parent: { id: 'parent-1', name: '王媽媽', email: null, phone: '0912345678', notes: null },
+      };
+      fixture = TestBed.createComponent(ParentFormDialogComponent);
+      component = fixture.componentInstance;
+      fixture.detectChanges();
+      parentsServiceMock.update.mockClear();
+
+      (component as unknown as { save: () => void }).save();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).not.toContain('還沒選：關聯學生');
+      expect(parentsServiceMock.update).toHaveBeenCalledWith(
+        'parent-1',
+        expect.objectContaining({ name: '王媽媽' }),
+      );
+    });
+
+    it('送出失敗後選了孩子：錯誤訊息清掉', () => {
+      parentsServiceMock.create.mockReturnValueOnce(
+        throwError(() => ({ error: { error: '有孩子不在你的分校範圍內' } })) as never,
+      );
+      const c = fill();
+      c.selectedStudents.set([{ id: 's1', name: '小明' }] as Student[]);
+      c.save();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('有孩子不在你的分校範圍內');
+
+      // 走 template 的 ngModelChange（跟使用者在下拉選孩子同一條路）
+      fixture.debugElement
+        .query(By.directive(AutoComplete))
+        .injector.get(NgModel)
+        .viewToModelUpdate([{ id: 's2', name: '小華' }]);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).not.toContain('有孩子不在你的分校範圍內');
     });
 
     const fill = () => {

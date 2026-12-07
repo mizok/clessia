@@ -168,6 +168,8 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
   let baUserRows: Array<Record<string, unknown>> = [];
   // 孩子的報名（#2801 childrenUnenrolled）；預設有一筆
   let kidEnrollments: unknown[] = [{ id: 'enr-1' }];
+  // 關聯查詢失敗（#2801 二讀 P5）
+  let relFails = false;
 
   function fakeSupabase(queries: QueryRecord[]) {
     return {
@@ -242,6 +244,8 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
                             },
                           ]
                         : [];
+            if (table === 'parent_student_relations' && relFails)
+              return resolve({ data: null, count: 0, error: { message: 'boom' } } as never);
             return resolve({ data, count: data.length, error: null });
           },
         });
@@ -460,6 +464,13 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
   describe('childrenUnenrolled（列上「孩子未報名」，#2801）', () => {
     afterEach(() => {
       kidEnrollments = [{ id: 'enr-1' }];
+      relFails = false;
+    });
+
+    it('讀關聯失敗 → false（寧可漏報不誤報，不把每位家長都標成孩子未報名）', async () => {
+      relFails = true;
+      await listParents(null);
+      expect(lastBody.data[0]?.['childrenUnenrolled']).toBe(false);
     });
 
     it('孩子有報名 → false', async () => {
