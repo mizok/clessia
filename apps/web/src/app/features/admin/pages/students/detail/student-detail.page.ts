@@ -301,6 +301,8 @@ export class StudentDetailPage implements OnInit {
   protected readonly ENROLLMENT_STATUS_LABELS = ENROLLMENT_STATUS_LABELS;
 
   ngOnInit(): void {
+    // 範圍判斷要分校清單（#2864）；沒載到就全當範圍內，範圍外的班會變成點進去 404
+    this.refData.loadCampuses();
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const id = params.get('id');
       if (!id) {

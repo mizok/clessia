@@ -625,6 +625,12 @@ describe('StudentDetailPage', () => {
       ];
     }
 
+    it('進頁會載分校清單（範圍判斷要它）', () => {
+      const spy = vi.spyOn(TestBed.inject(ReferenceDataService), 'loadCampuses');
+      TestBed.createComponent(StudentDetailPage).detectChanges();
+      expect(spy).toHaveBeenCalled();
+    });
+
     it('兩個分校的班都列出，每列標分校名', async () => {
       const rows = await render();
       expect(rows.map((r) => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
