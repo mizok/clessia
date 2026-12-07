@@ -280,6 +280,7 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       expect(el().querySelector('.dashboard__pay')).toBeNull();
       expect(el().textContent).not.toContain('帳單');
       expect(el().textContent).not.toContain('待繳');
+      expect(el().querySelector('app-push-prompt')).toBeNull();
     });
 
     it('今天的課、聯絡簿、考試照常；沒有「請假」', () => {

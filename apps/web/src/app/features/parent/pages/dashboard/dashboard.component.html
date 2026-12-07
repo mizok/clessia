@@ -386,7 +386,10 @@
       }
 
       <!-- 推播提示卡（#1663）：只在「尚未決定」或「可安裝」時出現，關掉 30 天。排在今天的課之後（D13） -->
-      <app-push-prompt class="mt-8 block empty:hidden" />
+      <!-- 學生帳號 v1：目前沒有學生可開關的推播類型，提示卡講的是繳費提醒 → 不放 -->
+      @if (!isSelf()) {
+        <app-push-prompt class="mt-8 block empty:hidden" />
+      }
 
       @if (data(); as d) {
         <!-- ③E 最新聯絡簿：教務日誌的作業＋個人聯絡簿，各自讀 -->
