@@ -91,6 +91,11 @@ export const routes: Routes = [
     loadComponent: () =>
       import('@features/kiosk/pages/checkin/kiosk-checkin.page').then((m) => m.KioskCheckinPage),
   },
+  // 機台只有打卡一頁：`/kiosk`、打錯的子路徑都回打卡頁，不要掉進最下面的 wildcard（#2868）
+  {
+    path: 'kiosk',
+    children: [{ path: '**', redirectTo: RoutesCatalog.KIOSK_CHECKIN.absolutePath }],
+  },
   // Authenticated Shell (Admin / Teacher / Parent)
   {
     path: '',
