@@ -82,6 +82,14 @@ function record(overrides: Partial<ParentAttendanceDayRow> = {}): ParentAttendan
   };
 }
 
+/** 打卡 API 的替身：`cards` 由 `data` 推（卡都在第一個日到班分校），`campuses` 是那幾間日到班分校（#2863） */
+const ck = (data: Array<{ date: string; time: string }>, dailyCheckinCampusIds: string[]) => ({
+  data,
+  dailyCheckinCampusIds,
+  cards: data.map((k) => ({ ...k, campusId: dailyCheckinCampusIds[0] ?? null, campusName: null })),
+  campuses: dailyCheckinCampusIds.map((id) => ({ id, name: id, mode: 'daily_checkin' as const })),
+});
+
 describe('AttendancePage', () => {
   let fixture: ComponentFixture<AttendancePage>;
   let listMock: ReturnType<typeof vi.fn>;
@@ -115,7 +123,7 @@ describe('AttendancePage', () => {
     activeChildId = signal<string | null>(null);
     activeChild = signal<{ id: string; name: string } | null>(null);
     createLeaveMock = vi.fn(() => of({ data: { id: 'leave-1' } }));
-    checkinsMock = vi.fn(() => of({ data: [], dailyCheckinCampusIds: ['daily'] }));
+    checkinsMock = vi.fn(() => of(ck([], ['daily'])));
     todayMock = vi.fn(() => of({ data: [] as ParentSession[] }));
     toastMock = vi.fn();
     childScopeLoad = vi.fn();
@@ -321,9 +329,7 @@ describe('AttendancePage', () => {
         data: [record({ eventDate: daysAgoIso(1) })],
         meta: { monthlyAbsentCount: 0, monthlyOnLeaveCount: 0 },
       });
-      checkinsMock.mockReturnValue(
-        of({ data: [{ date: daysAgoIso(1), time: '16:42' }], dailyCheckinCampusIds: ['daily'] }),
-      );
+      checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(1), time: '16:42' }], ['daily'])));
       activeChildId.set('child-1');
       fixture.detectChanges();
 
@@ -335,9 +341,7 @@ describe('AttendancePage', () => {
         data: [record({ eventDate: daysAgoIso(0) })],
         meta: { monthlyAbsentCount: 0, monthlyOnLeaveCount: 0 },
       });
-      checkinsMock.mockReturnValue(
-        of({ data: [{ date: daysAgoIso(3), time: '14:05' }], dailyCheckinCampusIds: ['daily'] }),
-      );
+      checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(3), time: '14:05' }], ['daily'])));
       activeChildId.set('child-1');
       fixture.detectChanges();
 
@@ -367,9 +371,7 @@ describe('AttendancePage', () => {
     it('色面：孩子今天到了沒；副行只在有日到班分校時出現', () => {
       createComponent();
       activeChild.set({ id: 'child-1', name: '林子晴' });
-      checkinsMock.mockReturnValue(
-        of({ data: [{ date: daysAgoIso(0), time: '16:41' }], dailyCheckinCampusIds: ['daily'] }),
-      );
+      checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(0), time: '16:41' }], ['daily'])));
       todayMock.mockReturnValue(
         of({
           data: [{ campusId: 'daily', startTime: '17:00', status: 'scheduled', attendance: null }],
@@ -387,7 +389,7 @@ describe('AttendancePage', () => {
     it('今天的課都在隨堂點名分校：標題退回頁名、沒有副行', () => {
       createComponent();
       activeChild.set({ id: 'child-1', name: '林子晴' });
-      checkinsMock.mockReturnValue(of({ data: [], dailyCheckinCampusIds: [] }));
+      checkinsMock.mockReturnValue(of(ck([], [])));
       todayMock.mockReturnValue(
         of({
           data: [{ campusId: 'x', startTime: '17:00', status: 'scheduled', attendance: null }],
@@ -645,7 +647,7 @@ describe('AttendancePage', () => {
           provide: ParentAttendanceService,
           useValue: {
             days: listMock,
-            checkins: () => of({ data: [], dailyCheckinCampusIds: [] }),
+            checkins: () => of(ck([], [])),
           },
         },
         { provide: ParentSessionsService, useValue: { list: () => of({ data: [] }) } },

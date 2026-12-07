@@ -19,8 +19,8 @@ function seed(extraCheckins: Array<Record<string, unknown>> = []) {
   return createMultiOrgDb({
     organizations: [{ id: ORG }],
     campuses: [
-      { id: 'c-daily', org_id: ORG, attendance_mode: 'daily_checkin' },
-      { id: 'c-session', org_id: ORG, attendance_mode: 'per_session' },
+      { id: 'c-daily', org_id: ORG, name: '文山', attendance_mode: 'daily_checkin' },
+      { id: 'c-session', org_id: ORG, name: '景美', attendance_mode: 'per_session' },
     ],
     classes: [
       { id: 'cls-daily', org_id: ORG, campus_id: 'c-daily' },
@@ -137,6 +137,34 @@ describe('GET /api/me/attendance/checkins（#1075）', () => {
       ],
     );
     expect(body.data).toEqual([{ date: '2026-10-21', time: '14:00' }]);
+  });
+
+  // #2863 跨校：到班行要寫哪一校、說明句依分校分寫
+  it('cards 每張卡都回、帶分校；campuses 是報過名的分校與點名方式', async () => {
+    const { body } = await get(
+      `childId=${MINE}&dateFrom=2026-10-10&dateTo=2026-10-22`,
+      undefined,
+      undefined,
+      undefined,
+      [
+        {
+          id: 'k5',
+          org_id: ORG,
+          campus_id: 'c-session',
+          student_id: MINE,
+          checkin_date: '2026-10-21',
+          checked_in_at: '2026-10-21T06:00:00+00:00',
+        },
+      ],
+    );
+    expect(body.cards).toEqual([
+      { date: '2026-10-21', time: '14:00', campusId: 'c-session', campusName: '景美' },
+      { date: '2026-10-21', time: '16:42', campusId: 'c-daily', campusName: '文山' },
+    ]);
+    expect(body.campuses).toEqual([
+      { id: 'c-daily', name: '文山', mode: 'daily_checkin' },
+      { id: 'c-session', name: '景美', mode: 'per_session' },
+    ]);
   });
 
   // 審核席 PA：較晚那張排在後面讀到時，也不能被它蓋掉
