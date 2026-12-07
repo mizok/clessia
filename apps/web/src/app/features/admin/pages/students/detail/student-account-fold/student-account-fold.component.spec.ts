@@ -98,6 +98,37 @@ describe('StudentAccountFoldComponent（學生帳號 v1 ③）', () => {
       );
     });
 
+    it('建好但登入連結沒產生：不開 QR，警告叫他按「重發登入連結」', () => {
+      students.createAccount.mockReturnValue(
+        of({ data: { userId: 'u1', email: 'a@b.c', phone: null, active: true }, loginUrl: null }),
+      );
+      render({ email: null, phone: null });
+      type('student-account-email', 'a@b.c');
+      submit();
+      expect(emitted).toHaveLength(1);
+      expect(dialogOpen).not.toHaveBeenCalled();
+      expect(toast).toHaveBeenCalledWith({
+        severity: 'warn',
+        summary: '帳號已建立',
+        detail: '登入連結沒有產生，請按「重發登入連結」。',
+      });
+    });
+
+    it('Email 被用過 → 照實說、叫他換或改填手機', () => {
+      students.createAccount.mockReturnValue(
+        throwError(
+          () => new HttpErrorResponse({ status: 409, error: { code: 'DUPLICATE_EMAIL' } }),
+        ),
+      );
+      render({ email: null, phone: null });
+      type('student-account-email', 'taken@example.com');
+      submit();
+      expect(text('[data-testid="account-hint"]')).toBe(
+        '這個 Email 已經有人在用，換一個或改填手機。',
+      );
+      expect(emitted).toEqual([]);
+    });
+
     it('兩個都空 → 提示、不送', () => {
       render({ email: null, phone: null });
       submit();
@@ -153,6 +184,19 @@ describe('StudentAccountFoldComponent（學生帳號 v1 ③）', () => {
       closed.next(true);
       expect(students.setAccountActive).toHaveBeenCalledWith('s1', false);
       expect(emitted).toEqual([{ ...account, active: false }]);
+    });
+
+    it.each([
+      ['按「取消」', false],
+      ['點背景或 Esc 關掉', undefined],
+    ])('停用確認%s → 不停用、狀態不變', (_how, answer) => {
+      const closed = new Subject<unknown>();
+      dialogOpen.mockReturnValue({ onClose: closed });
+      render({ account });
+      button('停用帳號').click();
+      closed.next(answer);
+      expect(students.setAccountActive).not.toHaveBeenCalled();
+      expect(emitted).toEqual([]);
     });
 
     it('已停用：摘要「已停用」、不能重發連結；啟用不用確認', () => {
