@@ -164,9 +164,8 @@ export async function resolveScopedParentIds(
  * 跟既有的 `campusRequestGuard` 一致（`isCampusAllowed` 檔頭：默默回空會讓越權嘗試
  * 看起來像「那個分校那天沒有人」）。
  *
- * ⚠️ **一個範圍內沒有任何報名的家長會回 `false`** —— 包含「剛剛才被建立、
- * 孩子還沒報名」的那種。那不是這支函式的缺陷，是**分校歸屬由報名決定**的必然結果；
- * 受限管理員建得出家長，而在有報名之前他自己也看不到。見 #821 的說明。
+ * ⚠️ **孩子一筆報名都沒有的家長對受限者回 `false`**，刻意不開例外（#2801，判準同沒有報名的學生）。
+ * 受限管理員自己建不出這種家長 —— `POST /api/parents` 要他至少掛一位範圍內的孩子（`CHILDREN_REQUIRED`）。
  *
  * ponytail: 走 `resolveScopedParentIds` 再 `includes`，多兩支查詢換「判準只有一份」。
  * 反向查（從 `parentId` 往回找它孩子的報名分校）更省，但**那是第二個實作**，

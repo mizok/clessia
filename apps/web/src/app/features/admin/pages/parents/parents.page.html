@@ -258,6 +258,17 @@
                         >還沒有關聯學生</span
                       >
                     }
+                    <!-- #2801：孩子一筆報名都沒有＝「孩子未報名」chip 那群；沒孩子的列已經寫「還沒有關聯學生」，不重複標 -->
+                    @if (parent.childrenUnenrolled && parent.studentCount > 0) {
+                      <span
+                        data-part="unenrolled-flag"
+                        class="inline-flex min-h-11 items-center wide:min-h-0"
+                        ><span
+                          class="shrink-0 rounded-full border border-solid border-zinc-300 px-2 text-xs leading-5 whitespace-nowrap text-zinc-600"
+                          >孩子未報名</span
+                        ></span
+                      >
+                    }
                   </div>
                   <div
                     class="col-start-2 row-start-1 flex items-center wide:col-start-3 wide:justify-self-end"

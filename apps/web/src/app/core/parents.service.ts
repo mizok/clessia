@@ -28,6 +28,8 @@ export interface Parent {
    * 後端取自 `ba_user.emailVerified`（這個系統裡它的意思是「成功登入過」）；查不到就回 true
    */
   hasLoggedIn?: boolean;
+  /** 孩子一筆報名都沒有（含沒孩子；只有列表帶，#2801）。true＝列上標「孩子未報名」，同名 chip 收的那群 */
+  childrenUnenrolled?: boolean;
   notes: string | null;
   createdAt: string;
   updatedAt: string;

@@ -222,6 +222,18 @@ run('家長列表的分校範圍與 campusId（K4）', () => {
     expect((await as('c1', `/api/parents?campusIds=${fx.c1},${fx.c2}`)).status).toBe(403);
   });
 
+  it('列上的 childrenUnenrolled（#2801）：只有孩子沒報名的那位是 true（真 PostgREST 的巢狀報名）', async () => {
+    const all = (await get('all', '/api/parents?pageSize=100')) as unknown as {
+      data: Array<{ id: string; childrenUnenrolled: boolean }>;
+    };
+    expect(Object.fromEntries(all.data.map((p) => [p.id, p.childrenUnenrolled] as const))).toEqual({
+      [fx.pa]: false,
+      [fx.pb]: false,
+      [fx.pab]: false,
+      [fx.pn]: true,
+    });
+  });
+
   it('多選：勾 C1＋C2 是聯集（不含孩子沒報名的）', async () => {
     const both = await get('all', `/api/parents?pageSize=100&campusIds=${fx.c1},${fx.c2}`);
     expect(ids(both)).toEqual(new Set([fx.pa, fx.pb, fx.pab]));

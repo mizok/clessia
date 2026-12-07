@@ -20,6 +20,7 @@ import {
   UpdateParentInput,
 } from '@core/parents.service';
 import { StudentsService, type Student } from '@core/students.service';
+import { AuthService } from '@core/auth.service';
 
 @Component({
   selector: 'app-parent-form-dialog',
@@ -33,6 +34,7 @@ export class ParentFormDialogComponent {
   private readonly config = inject(DynamicDialogConfig);
   private readonly studentsService = inject(StudentsService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly auth = inject(AuthService);
 
   protected readonly loading = signal(false);
   protected readonly errorMessage = signal<string | null>(null);
@@ -44,6 +46,14 @@ export class ParentFormDialogComponent {
 
   protected readonly parent = signal<ParentDetail | null>(this.config.data?.parent ?? null);
   protected readonly isEditMode = computed(() => this.parent() !== null);
+
+  /**
+   * 受分校限制的管理員建家長一定要掛孩子（#2801）：家長的分校＝孩子報名的分校，沒掛孩子就不在他的範圍，
+   * 建完自己找不回來。判準同後端 `resolveCampusScope`（沒有 `all_campuses` 的 admin 受限）；後端 400 再守一次
+   */
+  protected readonly kidsRequired = computed(
+    () => !this.isEditMode() && !this.auth.hasPermission('all_campuses'),
+  );
 
   /**
    * 新增模式的預填（#1245：從公開申請建立家長）。**不是 `parent`** —— 有 `parent` 就是編輯模式。
@@ -63,6 +73,7 @@ export class ParentFormDialogComponent {
     const f = this.formData();
     if (!f.name.trim()) return '還沒填：姓名';
     if (!f.email.trim() && !f.phone.trim()) return 'Email 和手機至少填一個';
+    if (this.kidsRequired() && this.selectedStudents().length === 0) return '還沒選：關聯學生';
     return null;
   });
 
@@ -77,11 +88,11 @@ export class ParentFormDialogComponent {
     });
   }
 
-  protected selectedStudents: Student[] = [];
+  protected readonly selectedStudents = signal<Student[]>([]);
   protected readonly studentSuggestions = signal<Student[]>([]);
 
   protected searchStudents(event: AutoCompleteCompleteEvent): void {
-    const picked = new Set(this.selectedStudents.map((s) => s.id));
+    const picked = new Set(this.selectedStudents().map((s) => s.id));
     this.studentsService
       .list({ search: event.query, pageSize: 10 })
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -133,8 +144,8 @@ export class ParentFormDialogComponent {
         email: f.email.trim() || undefined,
         phone: f.phone.trim() || undefined,
         notes: f.notes.trim() || undefined,
-        studentIds: this.selectedStudents.length
-          ? this.selectedStudents.map((s) => s.id)
+        studentIds: this.selectedStudents().length
+          ? this.selectedStudents().map((s) => s.id)
           : undefined,
         ...(linkExistingUserId ? { linkExistingUserId } : {}),
       };

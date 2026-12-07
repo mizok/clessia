@@ -82,6 +82,11 @@ const ParentListItemSchema = ParentSchema.extend({
    * 寧可漏報不誤報。**只讀 `ba_*`（c2）**。
    */
   hasLoggedIn: z.boolean(),
+  /**
+   * 孩子一筆報名都沒有（含沒有孩子）＝「孩子未報名」chip 收的那群（#2801，判準同 `PARENT_ANY_ENROLLMENT_EMBED`）。
+   * 列上標「孩子未報名」。受限管理員看不到這群人，所以對他永遠是 false。讀不到報名時回 false，寧可漏報不誤報
+   */
+  childrenUnenrolled: z.boolean(),
   /** grade：列表孩子名旁的年級（#1314 (b)） */
   students: z.array(z.object({ id: DbUuidSchema, name: z.string(), grade: z.string().nullable() })),
 }).openapi('ParentListItem');
@@ -366,17 +371,28 @@ app.openapi(
       string,
       Array<{ id: string; name: string; grade: string | null }>
     >();
+    // 有孩子報名過的家長（#2801）
+    // ponytail: 本頁孩子的報名 id 全撈（一頁 ≤100 位家長）；量大時加 limit(1, { referencedTable: 'students.enrollments' })
+    const enrolledParents = new Set<string>();
+    let relFailed = false;
     if (parentIdList.length > 0) {
-      const { data: relRows } = await supabase
+      const { data: relRows, error: relError } = await supabase
         .from('parent_student_relations')
-        .select('parent_id, students(id, name, grade)')
+        .select('parent_id, students(id, name, grade, enrollments(id))')
         .in('parent_id', parentIdList);
+      relFailed = !!relError;
       for (const rel of relRows ?? []) {
         const r = rel as unknown as {
           parent_id: string;
-          students: { id: string; name: string; grade: string | null } | null;
+          students: {
+            id: string;
+            name: string;
+            grade: string | null;
+            enrollments?: unknown[] | null;
+          } | null;
         };
         if (!r.students) continue;
+        if (r.students.enrollments?.length) enrolledParents.add(r.parent_id);
         const existing = studentRelMap.get(r.parent_id) ?? [];
         existing.push({
           id: r.students.id,
@@ -420,6 +436,7 @@ app.openapi(
         ),
         students: parentStudents,
         hasLoggedIn: baUserMap.get(row['user_id'] as string)?.hasLoggedIn ?? true,
+        childrenUnenrolled: !relFailed && !enrolledParents.has(row['id'] as string),
       };
     });
 
@@ -482,7 +499,7 @@ app.openapi(
         },
       },
       400: {
-        description: '資料驗證錯誤',
+        description: '資料驗證錯誤；受限管理員沒掛孩子（CHILDREN_REQUIRED，#2801）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       403: {
@@ -503,22 +520,23 @@ app.openapi(
     const body = c.req.valid('json');
 
     /**
-     * **#821：這支端點刻意不套分校範圍，理由在這裡。**
+     * **受限管理員建家長一定要掛孩子（#2801，計畫席 12-07）。**
      *
-     * 建立一位家長時 `parent_student_relations` 與 `enrollments` 都還不存在，
-     * **所以沒有任何東西能說這位家長屬於哪個分校** —— 那不是實作疏漏，是
-     * 「分校歸屬由報名決定」（`AGENTS.md`：學生分校來自 enrollments）的必然結果。
-     *
-     * 守得住的層都不在這支端點裡：
-     *
-     * 1. **`staff_campuses` 那一層** —— 若要求「受限管理員建立的家長自動歸屬他的分校」，
-     *    那需要一個新的歸屬欄位或關聯表，是 schema 變更。
-     * 2. **報名那一層** —— 家長一旦有孩子報名就自動落入某個分校的範圍（現在就是這樣）。
-     *
-     * **後果（已知且被接受）**：受限管理員建得出家長，而那位家長在有報名之前
-     * **他自己也看不到**（清單濾掉、`GET /{id}` 回 403）。
-     * 那不是這支 PR 引入的 —— #816 的清單已經是這個行為。
+     * 家長身上沒有分校，歸屬由孩子的報名決定（`lib/parent-campus-scope.ts`）。沒掛孩子的家長
+     * 不在任何分校範圍內：受限管理員建完，清單看不到、點進去 403，連自己剛建的人都找不回來。
+     * 所以對受限者：`studentIds` 必填（空的 400 `CHILDREN_REQUIRED`）；孩子要在範圍內由下面的
+     * `checkChildren`（範圍外 403，#1843）擋。範圍內的孩子＝在他分校有報名，掛上之後家長就在範圍內。
+     * 不受分校限制的人照舊可以建沒孩子的家長 —— 他看得到「孩子未報名」那群。
      */
+    if (getCampusScope(c) !== null && !body.studentIds?.length) {
+      return c.json(
+        {
+          error: '你只看得到孩子在你分校有報名的家長，先掛上孩子才找得回來',
+          code: 'CHILDREN_REQUIRED',
+        },
+        400,
+      );
+    }
 
     if (!body.email && !body.phone) {
       return c.json({ error: 'Email 或手機號碼至少填一個', code: 'EMAIL_OR_PHONE_REQUIRED' }, 400);
