@@ -2,6 +2,8 @@
 // scope-contract: PUT /api/students/:id
 // scope-contract: DELETE /api/students/:id
 // scope-contract: GET /api/students/:id/attendance-days
+// scope-contract: POST /api/students/:id/account
+// scope-contract: PATCH /api/students/:id/account
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -238,5 +240,27 @@ run('#2493 學生單筆讀寫看分校範圍', () => {
     expect((await call('c1', 'GET', `/${fx.sA}/attendance-days${qs}`)).status).toBe(200);
     expect((await call('c1', 'GET', `/${fx.sBoth}/attendance-days${qs}`)).status).toBe(200);
     expect((await call('all', 'GET', `/${fx.sX}/attendance-days${qs}`)).status).toBe(200);
+  });
+
+  // 學生帳號 v1 ③：範圍外在建帳號**之前**就 404 —— 不會呼叫 createUser，不留任何 ba_user（不干擾 identity-sql 契約）。
+  // 範圍內的建立會真的建帳號，那條由 students-account.spec.ts 守
+  it('POST／PATCH /:id/account：受限 C1 對 C2 學生 → 404 且沒連上帳號（沒報名的那位已被 DELETE 那支刪掉）、帳號狀態不變；空範圍 404', async () => {
+    const account = async (id: string) =>
+      (
+        await q<{ user_id: string | null; account_active: boolean }>(
+          'select user_id, account_active from students where id = $1',
+          [id],
+        )
+      )[0];
+    for (const [scope, id] of [
+      ['c1', fx.sX],
+      ['none', fx.sA],
+    ] as const) {
+      expect((await call(scope, 'POST', `/${id}/account`, { phone: '0900000000' })).status).toBe(
+        404,
+      );
+      expect((await call(scope, 'PATCH', `/${id}/account`, { active: false })).status).toBe(404);
+      expect(await account(id)).toEqual({ user_id: null, account_active: true });
+    }
   });
 });
