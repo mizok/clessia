@@ -240,7 +240,9 @@
       </app-student-fold>
 
       <!-- 帳單：摘要列收著，展開看每張帳單；作廢與列印收費單在這裡（#1314 P3 前提）。工具列的「收款」也從這裡開 -->
-      <app-student-billing-chapter [studentId]="s.id" />
+      @if (canFinance) {
+        <app-student-billing-chapter [studentId]="s.id" />
+      }
 
       <app-student-fold title="紀錄" [meta]="logEntries().length + ' 筆'">
         <ul class="m-0 list-none p-0" data-testid="log">

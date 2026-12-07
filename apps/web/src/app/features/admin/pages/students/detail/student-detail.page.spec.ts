@@ -19,7 +19,7 @@ import { AuthService } from '@core/auth.service';
 import { CheckinCardsService } from '@core/checkin-cards.service';
 import { OrgSettingsService } from '@core/org-settings.service';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { MessageService } from 'primeng/api';
 
 describe('StudentDetailPage', () => {
@@ -189,8 +189,37 @@ describe('StudentDetailPage', () => {
         'details.coll',
       ),
     ];
-    expect(colls.length).toBe(5); // 成績、帳單、紀錄、家長、基本資料
+    // 預設權限沒有 manage_finance：沒有帳單章（#2867）
+    expect(colls.length).toBe(4); // 成績、紀錄、家長、基本資料
     expect(new Set(colls.map((d) => d.getAttribute('name')))).toEqual(new Set(['student-folds']));
+  });
+
+  // #2867：帳單 API 要 manage_finance —— 沒有就整章不畫，不要畫一章「載入失敗」
+  describe('帳單章跟財務權限走', () => {
+    const titles = (f: ComponentFixture<StudentDetailPage>) =>
+      [...(f.nativeElement as HTMLElement).querySelectorAll('details.coll h2')].map((h) =>
+        h.textContent?.trim(),
+      );
+
+    it('沒有 manage_finance：沒有帳單章、不打帳單 API、沒有「載入失敗」', () => {
+      const http = TestBed.inject(HttpTestingController);
+      expect(titles(fixture)).not.toContain('帳單');
+      expect(http.match((r) => r.url.includes('/api/invoices'))).toHaveLength(0);
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('載入失敗');
+    });
+
+    it('有 manage_finance：畫帳單章', async () => {
+      permissions = ['manage_students', 'manage_finance'];
+      try {
+        const other = TestBed.createComponent(StudentDetailPage);
+        other.detectChanges();
+        await other.whenStable();
+        other.detectChanges();
+        expect(titles(other)).toContain('帳單');
+      } finally {
+        permissions = ['manage_students'];
+      }
+    });
   });
 
   it('loads student and enrollments from route params', () => {
