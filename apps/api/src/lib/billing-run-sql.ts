@@ -137,3 +137,63 @@ export async function paidMealItemsViaSql(
   );
   return new Set((rows as Array<{ id: string }>).map((r) => r.id));
 }
+
+/**
+ * 預覽（`POST /billing-runs/preview`）：這些學生在這個月份區間「已訂、要收、還沒開帳」的餐記錄
+ * 份數與單價合計 —— 跟 `billStudent` 蓋章那句同一組條件，所以預覽的錢就是按下去會開的錢。
+ */
+export async function unbilledMealTotalsViaSql(
+  db: Queryable,
+  p: {
+    readonly orgId: string;
+    readonly studentIds: readonly string[];
+    readonly start: string;
+    readonly end: string;
+  },
+): Promise<{ records: number; total: number }> {
+  if (p.studentIds.length === 0) return { records: 0, total: 0 };
+  const { rows } = await db.query(
+    `select count(*)::int as records, coalesce(sum(m.unit_price), 0)::text as total
+       from public.meal_records m
+      where m.org_id = $1::uuid
+        and m.student_id = any($2::uuid[])
+        and m.meal_date between $3::date and $4::date
+        and m.ordered and m.chargeable
+        and m.invoice_item_id is null`,
+    [p.orgId, p.studentIds, p.start, p.end],
+  );
+  const row = rows[0] as { records: number; total: string } | undefined;
+  return { records: row?.records ?? 0, total: Number(row?.total ?? 0) };
+}
+
+/** 預覽的「已開過」：這個月份區間有餐記錄已經蓋章（開進帳單）的學生 */
+export async function billedMealStudentsViaSql(
+  db: Queryable,
+  p: { readonly orgId: string; readonly start: string; readonly end: string },
+): Promise<string[]> {
+  const { rows } = await db.query(
+    `select distinct m.student_id
+       from public.meal_records m
+      where m.org_id = $1::uuid
+        and m.meal_date between $2::date and $3::date
+        and m.invoice_item_id is not null`,
+    [p.orgId, p.start, p.end],
+  );
+  return (rows as Array<{ student_id: string }>).map((r) => r.student_id);
+}
+
+/** 預覽的「略過」：這些學生裡有處理中續課異動的（期 run 會整位略過，同 `billStudent` 的條件） */
+export async function pendingRenewalStudentsViaSql(
+  db: Queryable,
+  orgId: string,
+  studentIds: readonly string[],
+): Promise<Set<string>> {
+  if (studentIds.length === 0) return new Set();
+  const { rows } = await db.query(
+    `select distinct r.student_id
+       from public.renewal_requests r
+      where r.org_id = $1::uuid and r.student_id = any($2::uuid[]) and r.status = 'pending'`,
+    [orgId, studentIds],
+  );
+  return new Set((rows as Array<{ student_id: string }>).map((r) => r.student_id));
+}

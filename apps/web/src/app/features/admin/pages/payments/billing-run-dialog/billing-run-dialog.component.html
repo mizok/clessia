@@ -1,0 +1,195 @@
+<!-- 開帳單（開帳入口搬家 12-07）：挑一筆 → 預覽 → 確認。逐字文案見 specs/admin/finance/payments.md「開帳單」 -->
+<app-dialog-frame title="開帳單" (closed)="close()">
+  @if (result(); as done) {
+    <div class="flex flex-col gap-4" data-testid="run-result">
+      <p class="m-0 text-lg font-semibold text-zinc-900 tabular-nums" data-testid="run-done">
+        開了 {{ done.invoicesCreated }} 張，合計 {{ money(done.totalAmount) }} 元
+      </p>
+
+      @if (done.failedStudents.length > 0) {
+        <div
+          class="flex flex-col gap-2 rounded-lg border border-error-200 bg-error-100 p-4"
+          role="alert"
+        >
+          <h3 class="m-0 text-sm font-semibold text-error-700">
+            {{ done.failedStudents.length }} 位學生這次沒開成帳單
+          </h3>
+          <p class="m-0 text-xs leading-relaxed text-zinc-700">
+            其他人已經開好。<strong>再按一次會補開</strong>，已經開好的不會重開。
+          </p>
+          <ul class="m-0 flex list-none flex-col gap-1 p-0">
+            @for (student of done.failedStudents; track student.studentId) {
+              <li class="text-xs text-zinc-700">{{ student.studentName ?? '（讀不到姓名）' }}</li>
+            }
+          </ul>
+        </div>
+      }
+
+      @if (done.pausedStudents?.length) {
+        <!-- #1122：不是錯誤，是家長申請了續課異動、行政還沒處理 —— 用中性灰，不用紅 -->
+        <div class="flex flex-col gap-1 rounded-lg bg-zinc-100 p-4" data-testid="run-paused">
+          <h3 class="m-0 text-sm font-semibold text-zinc-900">
+            {{ done.pausedStudents!.length }} 位續課異動處理中，這次先不開
+          </h3>
+          <p class="m-0 text-xs leading-relaxed text-zinc-700">
+            {{ pausedNames(done) }}。到「申請」頁處理完，再按一次會補開。
+          </p>
+        </div>
+      }
+
+      @if (done.anomalies.length > 0) {
+        <div class="flex flex-col gap-2 rounded-lg bg-warning-100 p-4" data-testid="run-anomalies">
+          <h3 class="m-0 text-sm font-semibold text-warning-600">
+            這 {{ done.anomalies.length }} 張的餐費金額跟便當紀錄對不上，到帳單裡核對
+          </h3>
+          <ul class="m-0 flex list-none flex-col gap-1 p-0">
+            @for (anomaly of done.anomalies; track anomaly.invoiceItemId) {
+              <li class="text-xs text-zinc-700 tabular-nums">
+                帳單上 {{ money(anomaly.itemAmount) }} 元，便當紀錄合計
+                {{ money(anomaly.expectedAmount) }} 元
+              </li>
+            }
+          </ul>
+        </div>
+      }
+    </div>
+  } @else {
+    <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
+      <legend class="mb-2 p-0 text-sm font-medium text-zinc-600">要開哪一筆</legend>
+      @for (choice of choices(); track choice.key) {
+        <label
+          class="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-solid px-3 py-2"
+          [class.border-zinc-900]="selected().key === choice.key"
+          [class.border-zinc-200]="selected().key !== choice.key"
+          data-testid="run-choice"
+        >
+          <input
+            type="radio"
+            name="billing-run-choice"
+            class="m-0"
+            [checked]="selected().key === choice.key"
+            (change)="pickKey(choice.key)"
+          />
+          <span class="flex-1 text-base text-zinc-900">{{ choice.label }}</span>
+          <span class="text-sm text-zinc-600" data-testid="run-choice-status">{{
+            statusOf(choice)
+          }}</span>
+        </label>
+      }
+      @if (otherOpen()) {
+        <div class="flex flex-col gap-3 rounded-md bg-zinc-50 p-3" data-testid="run-other">
+          <label class="flex flex-col gap-1">
+            <span class="text-sm text-zinc-600">其他月份</span>
+            <input
+              type="month"
+              name="billing-run-other-month"
+              class="h-10 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font:inherit]"
+              [ngModel]="otherMonth"
+              (ngModelChange)="pickOtherMonth($event)"
+            />
+          </label>
+          @if (periods().length > 0) {
+            <div class="flex flex-col gap-1">
+              <label class="text-sm text-zinc-600" for="br-period">期繳</label>
+              <p-select
+                inputId="br-period"
+                [options]="periods()"
+                optionLabel="name"
+                optionValue="id"
+                placeholder="選擇期"
+                [ngModel]="otherPeriodId"
+                (ngModelChange)="pickOtherPeriod($event)"
+              />
+            </div>
+          }
+        </div>
+      } @else {
+        <button
+          type="button"
+          class="min-h-11 cursor-pointer self-start border-0 bg-transparent p-0 text-sm font-semibold text-zinc-700 underline underline-offset-2"
+          (click)="otherOpen.set(true)"
+        >
+          其他月份或期…
+        </button>
+      }
+    </fieldset>
+
+    <section class="flex flex-col gap-2 rounded-lg bg-zinc-50 p-4" data-testid="run-preview">
+      @if (selectedPreview() === 'error') {
+        <app-load-failed
+          compact
+          description="沒有讀到這次會開的帳單，可能是連線問題"
+          (retry)="loadPreview(selected())"
+        />
+      } @else if (readyPreview(); as p) {
+        @if (p.students > 0) {
+          <p class="m-0 flex items-baseline justify-between gap-3 text-base text-zinc-900">
+            <strong>會開 {{ p.students }} 張帳單給 {{ p.students }} 位學生</strong>
+            <strong class="tabular-nums">{{ money(p.tuitionTotal + p.mealTotal) }} 元</strong>
+          </p>
+          @if (p.tuitionEnrollments > 0) {
+            <p class="m-0 flex justify-between gap-3 text-sm text-zinc-700">
+              <span
+                >學費 · {{ p.tuitionEnrollments }} 個{{
+                  selected().kind === 'month' ? '月繳' : '期繳'
+                }}報名</span
+              >
+              <span class="tabular-nums">{{ money(p.tuitionTotal) }} 元</span>
+            </p>
+          }
+          @if (p.mealRecords > 0) {
+            <p class="m-0 flex justify-between gap-3 text-sm text-zinc-700">
+              <span>餐費 · {{ p.mealRecords }} 份便當</span>
+              <span class="tabular-nums">{{ money(p.mealTotal) }} 元</span>
+            </p>
+          }
+        } @else {
+          <p class="m-0 text-base text-zinc-900">沒有要開的帳單</p>
+        }
+        @if (p.alreadyBilledStudents > 0) {
+          <p class="m-0 text-sm text-zinc-700">
+            {{ p.alreadyBilledStudents }} 位{{
+              selected().kind === 'month' ? '這個月' : '這一期'
+            }}已經開過，不會重開
+          </p>
+        }
+        @if (p.skipped.length > 0) {
+          <p class="m-0 text-sm text-zinc-700">
+            {{ p.skipped.length }} 位續課異動處理中，這次先不開：{{ skippedNames(p) }}
+          </p>
+        }
+      } @else {
+        <p class="m-0 text-sm text-zinc-600">讀取中…</p>
+      }
+    </section>
+
+    <p class="m-0 text-xs leading-relaxed text-zinc-600">
+      可以重複按：已經開過帳單的不會再開，之後補登的便當下次會一起開。
+    </p>
+  }
+  <ng-container dialogFoot>
+    @if (result(); as done) {
+      @if (done.failedStudents.length > 0) {
+        <p-button label="再按一次" icon="pi pi-refresh" [loading]="running()" (onClick)="retry()" />
+      }
+      @if (done.invoicesCreated > 0) {
+        <p-button
+          label="看這批帳單"
+          icon="pi pi-arrow-right"
+          iconPos="right"
+          [outlined]="true"
+          (onClick)="goToInvoices()"
+        />
+      }
+      <p-button label="關閉" (onClick)="close()" />
+    } @else {
+      <p-button label="取消" [text]="true" severity="secondary" (onClick)="close()" />
+      <p-button
+        [label]="runLabel()"
+        [loading]="running()"
+        [disabled]="!canRun()"
+        (onClick)="run()"
+      />
+    }
+  </ng-container>
+</app-dialog-frame>

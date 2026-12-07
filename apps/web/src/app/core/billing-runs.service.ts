@@ -37,10 +37,27 @@ export interface BillingRunResult {
   tuitionItems: number;
   mealItems: number;
   mealRecordsSettled: number;
+  /** 這次開出的帳單合計（學費＋餐費） */
+  totalAmount: number;
   anomalies: BillingRunAnomaly[];
   failedStudents: BillingRunFailedStudent[];
   /** 期 run 因續課異動處理中略過的學生（#1122）；結案或家長撤回後重跑會補開 */
   pausedStudents?: Array<{ studentId: string; studentName: string | null }>;
+}
+
+/** 開帳預覽（`POST /billing-runs/preview`）：跟真的開帳同一套挑選邏輯，不寫入 */
+export interface BillingRunPreview {
+  /** 會開幾張＝幾位學生（一生一張） */
+  students: number;
+  tuitionEnrollments: number;
+  tuitionTotal: number;
+  mealRecords: number;
+  mealTotal: number;
+  /** 這個週期已經開過、這次不會再開的學生數 */
+  alreadyBilledStudents: number;
+  /** 月：這個月開帳已開出的有效帳單張數（手動開的不算）；期：null */
+  invoicesAlreadyOpened: number | null;
+  skipped: Array<{ studentId: string; studentName: string | null; reason: 'RENEWAL_PENDING' }>;
 }
 
 export interface BillingRunInput {
@@ -58,5 +75,9 @@ export class BillingRunsService {
 
   run(input: BillingRunInput): Observable<BillingRunResult> {
     return this.http.post<BillingRunResult>(this.endpoint, input);
+  }
+
+  preview(input: BillingRunInput): Observable<BillingRunPreview> {
+    return this.http.post<BillingRunPreview>(`${this.endpoint}/preview`, input);
   }
 }

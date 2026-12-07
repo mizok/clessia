@@ -217,7 +217,7 @@ export function fakeBillingPool(opts: {
           >
         )['eq']!('id', itemId),
       );
-      return { rows: [{ n: stamped.length }] };
+      return { rows: [{ n: stamped.length, total: String(total) }] };
     }
     if (sql.includes('delete from public.invoice_items')) {
       await run(
@@ -229,6 +229,49 @@ export function fakeBillingPool(opts: {
         )['eq']!('id', params[0]),
       );
       return { rows: [] };
+    }
+    // 預覽（POST /preview）：待開餐費的份數與合計、已蓋章的學生、有處理中續課異動的學生
+    if (sql.includes('count(*)::int as records')) {
+      const [, studentIds, start, end] = params as [string, string[], string, string];
+      const rows = opts
+        .rows('meal_records')
+        .filter(
+          (m) =>
+            studentIds.includes(m['student_id'] as string) &&
+            (m['meal_date'] as string) >= start &&
+            (m['meal_date'] as string) <= end &&
+            m['ordered'] &&
+            m['chargeable'] &&
+            m['invoice_item_id'] === null,
+        );
+      const total = rows.reduce((s, m) => s + Number(m['unit_price']), 0);
+      return { rows: [{ records: rows.length, total: String(total) }] };
+    }
+    if (sql.includes('m.invoice_item_id is not null')) {
+      const [, start, end] = params as [string, string, string];
+      const students = opts
+        .rows('meal_records')
+        .filter(
+          (m) =>
+            (m['meal_date'] as string) >= start &&
+            (m['meal_date'] as string) <= end &&
+            m['invoice_item_id'] !== null,
+        )
+        .map((m) => m['student_id']);
+      return { rows: [...new Set(students)].map((id) => ({ student_id: id })) };
+    }
+    if (sql.includes('select distinct r.student_id')) {
+      const [orgId, studentIds] = params as [string, string[]];
+      const students = opts
+        .rows('renewal_requests')
+        .filter(
+          (r) =>
+            r['org_id'] === orgId &&
+            studentIds.includes(r['student_id'] as string) &&
+            r['status'] === 'pending',
+        )
+        .map((r) => r['student_id']);
+      return { rows: [...new Set(students)].map((id) => ({ student_id: id })) };
     }
     // #1122：期 run 在交易裡查這位學生有沒有處理中的續課異動
     if (sql.includes('from public.renewal_requests')) {

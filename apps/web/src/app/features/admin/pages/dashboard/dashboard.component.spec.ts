@@ -481,6 +481,19 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(text('todo-tail')).toBe('沒有逾期帳單。');
     });
 
+    // 開帳入口搬家（12-07）：開帳單在帳務頁，點了開那一期
+    it('待開單一列連到帳務頁 ?billingRun=period&periodId=…', async () => {
+      await setup({
+        permissions: ALL,
+        unbilled: [
+          { periodId: 'p1', name: '一月', startDate: '2026-12-15' } as UpcomingUnbilledPeriod,
+        ],
+      });
+      expect(qa('todo-row')[0].getAttribute('href')).toBe(
+        '/admin/payments?billingRun=period&periodId=p1',
+      );
+    });
+
     it('C4：全 0 → 「沒有待處理的事：」開頭', async () => {
       await setup({ mode: 'per_session', permissions: ALL });
       expect(qa('todo-row')).toHaveLength(0);

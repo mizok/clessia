@@ -81,6 +81,7 @@ interface RunBody {
   tuitionItems: number;
   mealItems: number;
   mealRecordsSettled: number;
+  totalAmount: number;
   anomalies: unknown[];
 }
 
@@ -194,8 +195,29 @@ run('帳務作業在大校規模下（#1934）', () => {
     return { status: res.status, body: (await res.json()) as RunBody };
   };
 
+  const previewMonth = async (periodMonth = '2026-03') => {
+    const res = await app.request(
+      '/api/billing-runs/preview',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ periodMonth }),
+      },
+      env,
+    );
+    return { status: res.status, body: (await res.json()) as Record<string, number> };
+  };
+
   it('同一個月跑兩次：第一次開 1100 張，第二次一張都不開（學費冪等不受 id 數量與 1000 列影響）', async () => {
+    // 開帳入口搬家（12-07）：預覽在真 Postgres 上說的張數與金額＝按下去開的
+    const before = await previewMonth();
+    expect(before.status).toBe(200);
+    expect(before.body['students']).toBe(ENROLLMENTS);
+    expect(before.body['mealRecords']).toBe(MEAL_STUDENTS * MEAL_DAYS);
+    expect(before.body['invoicesAlreadyOpened']).toBe(0);
+
     const first = await runMonth();
+    expect(first.body.totalAmount).toBe(before.body['tuitionTotal']! + before.body['mealTotal']!);
     expect(first.status).toBe(200);
     expect(first.body.invoicesCreated).toBe(ENROLLMENTS);
     expect(first.body.tuitionItems).toBe(ENROLLMENTS);
@@ -203,6 +225,13 @@ run('帳務作業在大校規模下（#1934）', () => {
     expect(first.body.mealRecordsSettled).toBe(MEAL_STUDENTS * MEAL_DAYS);
     // 1600 列蓋章、80 筆 item：總額在 SQL 裡加，不會被截成「對不上」
     expect(first.body.anomalies).toEqual([]);
+
+    const after = await previewMonth();
+    expect(after.body).toMatchObject({
+      students: 0,
+      alreadyBilledStudents: ENROLLMENTS,
+      invoicesAlreadyOpened: ENROLLMENTS,
+    });
 
     const second = await runMonth();
     expect(second.status).toBe(200);

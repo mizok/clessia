@@ -37,6 +37,8 @@ export interface StudentBillResult {
   readonly tuitionItems: number;
   readonly mealItem: boolean;
   readonly mealRecords: number;
+  /** 這張帳單開了多少錢（學費＋蓋到的餐費）—— 結果畫面的「合計 X 元」 */
+  readonly amount: number;
 }
 
 /**
@@ -113,6 +115,7 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
 
   // 4. 餐費：開 item → 蓋章 → 金額＝蓋章總額，**一句做完**。同一筆交易裡不會再有「0 元＋已蓋章」的中間態
   let mealRecords = 0;
+  let mealTotal = 0;
   if (p.withMeal) {
     const { rows: itemRows } = await db.query(
       `insert into public.invoice_items (invoice_id, type, amount, period_month, note)
@@ -132,10 +135,13 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
        update public.invoice_items
           set amount = (select coalesce(sum(unit_price), 0) from stamped)
         where id = $1::uuid
-       returning (select count(*) from stamped)::int as n`,
+       returning (select count(*) from stamped)::int as n,
+                 (select coalesce(sum(unit_price), 0) from stamped)::text as total`,
       [mealItemId, p.orgId, p.studentId, p.range.start, p.range.end],
     );
-    mealRecords = (stampedRows[0] as { n: number }).n;
+    const stampedRow = stampedRows[0] as { n: number; total: string };
+    mealRecords = stampedRow.n;
+    mealTotal = Number(stampedRow.total);
     // 交易外看到有待開餐費、交易裡卻一筆都沒蓋到（別的 run 先蓋走了）→ 不留 0 元的餐費 item
     if (mealRecords === 0) {
       await db.query('delete from public.invoice_items where id = $1::uuid', [mealItemId]);
@@ -145,5 +151,10 @@ export async function billStudent(db: Queryable, p: StudentBillInput): Promise<S
   // 5. 不開空帳單
   if (tuition.length === 0 && mealRecords === 0) throw new NothingToBill();
 
-  return { tuitionItems: tuition.length, mealItem: mealRecords > 0, mealRecords };
+  return {
+    tuitionItems: tuition.length,
+    mealItem: mealRecords > 0,
+    mealRecords,
+    amount: tuition.reduce((sum, t) => sum + t.amount, 0) + mealTotal,
+  };
 }

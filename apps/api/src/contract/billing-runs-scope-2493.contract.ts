@@ -1,6 +1,7 @@
 // scope-contract: GET /api/billing-runs/anomalies
 // scope-contract: POST /api/billing-runs
 // scope-contract: POST /api/billing-runs/repair
+// scope-contract: POST /api/billing-runs/preview
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -270,6 +271,19 @@ run('帳務作業看分校範圍（#2493）', () => {
     expect(await amount(fx.itemX)).toBe(130);
   });
 
+  it('POST preview（開帳入口搬家 12-07）：受限 C1 只算甲；空範圍 0；不受限兩位；都不寫', async () => {
+    const c1 = await call('c1', 'POST', '/preview', { periodMonth: '2026-03' });
+    expect(c1.status).toBe(200);
+    expect(c1.body['students']).toBe(1);
+    const none = await call('none', 'POST', '/preview', { periodMonth: '2026-03' });
+    expect(none.body).toMatchObject({ students: 0, tuitionTotal: 0, mealTotal: 0 });
+    const all = await call('all', 'POST', '/preview', { periodMonth: '2026-03' });
+    expect(all.body['students']).toBe(2);
+    // 預覽不寫：兩位都還沒開
+    expect(await march(fx.sA)).toEqual([]);
+    expect(await march(fx.sX)).toEqual([]);
+  });
+
   it('POST run：受限 C1 只開甲（學費＋餐費）；乙沒被開、餐記錄沒被蓋章', async () => {
     const r = await call('c1', 'POST', '', { periodMonth: '2026-03' });
     expect(r.status).toBe(200);
@@ -277,6 +291,21 @@ run('帳務作業看分校範圍（#2493）', () => {
     expect(await march(fx.sA)).toEqual(['meal:1', 'tuition:1']);
     expect(await march(fx.sX)).toEqual([]);
     expect(await stamped(fx.sX)).toBe(0);
+  });
+
+  it('POST preview：甲開過之後，受限 C1 數到的「這個月開過」只有甲那張、乙仍是 0 張要開以外看不到', async () => {
+    const c1 = await call('c1', 'POST', '/preview', { periodMonth: '2026-03' });
+    expect(c1.body).toMatchObject({
+      students: 0,
+      invoicesAlreadyOpened: 1,
+      alreadyBilledStudents: 1,
+    });
+    const none = await call('none', 'POST', '/preview', { periodMonth: '2026-03' });
+    expect(none.body).toMatchObject({
+      students: 0,
+      invoicesAlreadyOpened: 0,
+      alreadyBilledStudents: 0,
+    });
   });
 
   it('POST run：空範圍什麼都不開', async () => {

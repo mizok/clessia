@@ -1,10 +1,9 @@
 import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { Subject, of, throwError } from 'rxjs';
 import { afterEach, vi } from 'vitest';
-import { DialogService } from 'primeng/dynamicdialog';
 
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
@@ -1380,34 +1379,15 @@ describe('MealsComponent', () => {
     });
   });
 
-  // #1293：儀表板「待開單」卡片帶 ?billingRun=period&periodId=… 過來 —— 一進頁就開 dialog、選好那一期
-  describe('從待開單卡片進來', () => {
-    async function create(inputs: Record<string, string | undefined>) {
-      const f = TestBed.createComponent(MealsComponent);
-      // DialogService 掛在元件層級（providers），要從元件的 injector 拿、在 ngOnInit 之前 spy
-      const dialog = f.debugElement.injector.get(DialogService);
-      const open = vi.spyOn(dialog, 'open').mockReturnValue({ onClose: of(false) } as never);
-      f.componentRef.setInput('page', { label: '餐費管理' });
-      for (const [key, value] of Object.entries(inputs)) f.componentRef.setInput(key, value);
-      await f.whenStable();
-      return open;
-    }
-
-    it('billingRun=period → 開單 dialog 帶 { mode: period, periodId }', async () => {
-      const open = await create({ billingRun: 'period', periodId: 'p-1' });
-      expect(open).toHaveBeenCalledTimes(1);
-      expect(open.mock.calls[0][1]).toMatchObject({ data: { mode: 'period', periodId: 'p-1' } });
-    });
-
-    it('billingRun=month（帳務頁開立帳單對話框過來，#2735 Q1）→ 開月結 dialog', async () => {
-      const open = await create({ billingRun: 'month' });
-      expect(open).toHaveBeenCalledTimes(1);
-      expect(open.mock.calls[0][1]).toMatchObject({ data: { mode: 'month' } });
-    });
-
-    it('沒帶 billingRun → 不自動開', async () => {
-      const open = await create({});
-      expect(open).not.toHaveBeenCalled();
+  // 開帳入口搬家（12-07）：開帳單在帳務頁，這顆鈕帶過去並打開開帳單對話框
+  it('月結鈕 → 帳務頁 ?billingRun=month', async () => {
+    const f = TestBed.createComponent(MealsComponent);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    f.componentRef.setInput('page', { label: '餐費管理' });
+    await f.whenStable();
+    (f.componentInstance as unknown as { openBillingRun: () => void }).openBillingRun();
+    expect(navigate).toHaveBeenCalledWith(['/admin/payments'], {
+      queryParams: { billingRun: 'month' },
     });
   });
 
