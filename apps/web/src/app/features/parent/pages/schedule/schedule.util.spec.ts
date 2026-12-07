@@ -85,6 +85,18 @@ describe('schedule.util', () => {
       expect(changeText(change('makeup'), session())).toBe('本堂為補課');
     });
 
+    // #2866：改時間、補課的堂卡片上也要有標籤，字跟詳情同
+    it('changeLabels：改時間、補課有標籤', () => {
+      expect(changeLabels(session({ changes: [change('time_change')] }))).toEqual(['改時間']);
+      expect(changeLabels(session({ changes: [change('makeup')] }))).toEqual(['補課']);
+    });
+
+    it('changeText：補課有原日期寫「補 M/D 那堂」', () => {
+      expect(changeText({ ...change('makeup'), originalDate: '2026-12-03' }, session())).toBe(
+        '補 12/3 那堂',
+      );
+    });
+
     it('changeText：恢復上課寫「本堂照常上課」', () => {
       expect(changeText(change('uncancel'), uncancelled)).toBe('本堂照常上課');
     });
