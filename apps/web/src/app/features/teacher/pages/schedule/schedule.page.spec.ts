@@ -335,6 +335,11 @@ describe('SchedulePage', () => {
         b.querySelector('.schedule-page__weekbar-count .wide\\:hidden')?.textContent?.trim(),
       );
       expect(counts).toEqual(Array(7).fill('—'));
+      // 桌機那份仍寫「沒課」
+      const desktop = weekButtons().map((b) =>
+        b.querySelector('.schedule-page__weekbar-count .wide\\:inline')?.textContent?.trim(),
+      );
+      expect(desktop).toEqual(Array(7).fill('沒課'));
     });
 
     it('有課的那天手機寫「N 堂」', async () => {
