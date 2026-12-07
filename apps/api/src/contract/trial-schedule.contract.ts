@@ -1,3 +1,4 @@
+// scope-contract: POST /api/parent-requests/trial/:id/schedule
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -247,12 +248,34 @@ run('安排試聽對真 DB', () => {
     expect(await invoiceCount()).toBe(before);
   });
 
-  it('範圍外跟不存在一樣：not-found，沒寫', async () => {
+  // 分校範圍看課程的分校（同 PATCH，#2493）：受限別校、空範圍跟不存在一樣，什麼都沒寫；受限本校照常
+  it('範圍：別校、空範圍 not-found 沒寫；本校可以安排、取消', async () => {
     const req = await request();
-    expect(await scheduleTrial(pool, { ...input(req), scope: [] })).toEqual({
-      status: 'not-found',
-    });
+    const elsewhere = '00000000-0000-0000-0000-00000000dead';
+    const before = await invoiceCount();
+    for (const scope of [[elsewhere], []]) {
+      expect(await scheduleTrial(pool, { ...input(req), scope })).toEqual({
+        status: 'not-found',
+      });
+      expect(
+        await unscheduleTrial(pool, { orgId, userId, requestId: req, scope, status: 'cancelled' }),
+      ).toEqual({ status: 'not-found' });
+    }
     expect((await stateOf(req)).status).toBe('pending');
+    expect(await invoiceCount()).toBe(before);
+
+    expect((await scheduleTrial(pool, { ...input(req), scope: [campus] })).status).toBe('done');
+    expect(
+      (
+        await unscheduleTrial(pool, {
+          orgId,
+          userId,
+          requestId: req,
+          scope: [campus],
+          status: 'cancelled',
+        })
+      ).status,
+    ).toBe('done');
   });
 
   it('已完成、已取消不能再安排', async () => {

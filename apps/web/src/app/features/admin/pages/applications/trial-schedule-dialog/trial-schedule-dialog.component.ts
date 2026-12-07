@@ -94,13 +94,7 @@ const MAX_LISTED = 12;
                 @for (n of quickCounts(); track n) {
                   <button
                     type="button"
-                    class="inline-flex h-11 cursor-pointer items-center rounded-md border border-solid px-4 text-md font-semibold wide:h-9"
-                    [class.border-zinc-900]="isQuick(n)"
-                    [class.bg-zinc-900]="isQuick(n)"
-                    [class.text-white]="isQuick(n)"
-                    [class.border-zinc-300]="!isQuick(n)"
-                    [class.bg-white]="!isQuick(n)"
-                    [class.text-zinc-900]="!isQuick(n)"
+                    class="inline-flex h-11 cursor-pointer items-center rounded-md border border-solid px-4 text-md font-semibold wide:h-9 aria-pressed:border-zinc-900 aria-pressed:bg-zinc-900 aria-pressed:text-white not-aria-pressed:border-zinc-300 not-aria-pressed:bg-white not-aria-pressed:text-zinc-900"
                     [attr.aria-pressed]="isQuick(n)"
                     [attr.data-testid]="'quick-' + n"
                     (click)="pickFirst(n)"
