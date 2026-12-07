@@ -318,6 +318,38 @@ describe('SchedulePage', () => {
       );
     });
 
+    // #2754：跨月那週 375 寬放大字時「11/30」「12/1」黏在一起；手機改跟管理端日期條同一條規則
+    it('手機週條：跨月那週只有 1 號寫 M/d', async () => {
+      const mobileDates = () =>
+        weekButtons().map((b) => b.querySelector('.wide\\:hidden')?.textContent?.trim());
+      await setup({ sessions: [], date: '2027-03-31' }); // 3/29–4/4，含 4/1
+      expect(mobileDates()).toEqual(['29', '30', '31', '4/1', '2', '3', '4']);
+    });
+
+    it('手機週條：這週沒有 1 號，第一格寫 M/d；沒課寫「—」', async () => {
+      const mobileDates = () =>
+        weekButtons().map((b) => b.querySelector('.wide\\:hidden')?.textContent?.trim());
+      await setup({ sessions: [], date: '2027-03-10' }); // 3/8–3/14，沒有 1 號
+      expect(mobileDates()).toEqual(['3/8', '9', '10', '11', '12', '13', '14']);
+      const counts = weekButtons().map((b) =>
+        b.querySelector('.schedule-page__weekbar-count .wide\\:hidden')?.textContent?.trim(),
+      );
+      expect(counts).toEqual(Array(7).fill('—'));
+      // 桌機那份仍寫「沒課」
+      const desktop = weekButtons().map((b) =>
+        b.querySelector('.schedule-page__weekbar-count .wide\\:inline')?.textContent?.trim(),
+      );
+      expect(desktop).toEqual(Array(7).fill('沒課'));
+    });
+
+    it('有課的那天手機寫「N 堂」', async () => {
+      await setup({ sessions: [s()] });
+      const today = weekButtons().find((b) => b.getAttribute('data-day') === '2027-03-05')!;
+      expect(today.querySelector('.schedule-page__weekbar-count')?.textContent?.trim()).toBe(
+        '1 堂',
+      );
+    });
+
     it('A9 待辦點了：換到最早那天、日標題拿到焦點', async () => {
       await setup({
         sessions: [s()],
