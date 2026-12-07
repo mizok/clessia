@@ -1122,9 +1122,35 @@ describe('改孩子的授權與交易（#1843）', () => {
   });
 
   it('PUT：已經掛著的範圍外孩子原樣存回 → 不擋（沒有新加的就不驗範圍）', async () => {
+    pgState.current = [KID, OTHER_ORG_KID];
+    pgState.inScope = [OTHER_ORG_KID];
+    const { res } = await call('PUT', { studentIds: [KID, OTHER_ORG_KID] }, ['campus-1']);
+    expect(res.status).toBe(200);
+  });
+
+  // #2801：同 POST —— 受限者改完範圍內一個孩子都不剩，家長會掉出他的範圍、找不回來
+  it('PUT：受限管理員把孩子清空、或只留範圍外的 → 400 CHILDREN_REQUIRED，沒有刪除、名字沒改', async () => {
+    for (const [current, studentIds] of [
+      [[KID], []],
+      [[KID, OTHER_ORG_KID], [OTHER_ORG_KID]],
+    ] as const) {
+      resetPg();
+      pgState.current = [...current];
+      pgState.inScope = [KID];
+      const { res, writes } = await call('PUT', { name: '改名', studentIds }, ['campus-1']);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: '你只看得到孩子在你分校有報名的家長，至少要留一位在你分校有報名的孩子',
+        code: 'CHILDREN_REQUIRED',
+      });
+      expect(pgState.sent.some((s) => /^DELETE/.test(s))).toBe(false);
+      expect(writes).toEqual([]);
+    }
+  });
+
+  it('PUT：不受限者把孩子清空照常（200）', async () => {
     pgState.current = [KID];
-    pgState.inScope = [];
-    const { res } = await call('PUT', { studentIds: [KID] }, ['campus-1']);
+    const { res } = await call('PUT', { studentIds: [] }, null);
     expect(res.status).toBe(200);
   });
 

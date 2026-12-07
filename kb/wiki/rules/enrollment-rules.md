@@ -156,3 +156,7 @@ tags: [rules, enrollment-rules]
 **受限管理員建家長一定要掛孩子**：不然他建完就是範圍外的人，清單看不到、點進去 403，連自己剛建的都找不回來。
 `POST /api/parents` 對受限者沒掛孩子回 400 `CHILDREN_REQUIRED`，孩子範圍外 403（#1843 的 `checkChildren`）；
 範圍內的孩子＝在他分校有報名，掛上之後家長就落在他的範圍。不受限的人照舊可以建沒孩子的家長（他看得到那群）。
+
+**改孩子同一條**：`PUT /api/parents/{id}` 的 `studentIds`（全量替換）由受限者送出時，改完至少要留一位範圍內的孩子
+—— 清空、或拆到只剩範圍外的孩子，都回 400 `CHILDREN_REQUIRED`，什麼都不動（判在 `lib/parent-children.ts` 的
+`replaceParentChildren` 交易裡，`children-required`）。不受限者照常可以清空。

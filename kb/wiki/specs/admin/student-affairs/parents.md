@@ -64,7 +64,8 @@ tags: [specs, admin, student-affairs, parents]
 - 新增時系統產生一次性登入連結
 - **受分校限制的管理員新增時至少要掛一位孩子**（#2801）：關聯學生欄標星號，欄位下寫「你只看得到孩子在你分校有報名的家長，
   先掛上孩子才找得回來」，沒選按建立時動作列寫「還沒選：關聯學生」。搜得到的孩子本來就只有他範圍內的（在他分校有報名）。
-  API 同一條：沒掛孩子 400 `CHILDREN_REQUIRED`、孩子在範圍外 403（#1843）。判準見
+  API 同一條：沒掛孩子 400 `CHILDREN_REQUIRED`、孩子在範圍外 403（#1843）；改孩子（`PUT` 的 `studentIds`）時受限者
+  改完範圍內一個都不剩也是 400 `CHILDREN_REQUIRED`。判準見
   [enrollment-rules](../../../rules/enrollment-rules.md) 第 8 節「家長的分校歸屬」
 
 **帳號建立流程（新增時）**：

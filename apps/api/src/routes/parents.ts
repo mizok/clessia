@@ -910,7 +910,10 @@ app.openapi(
         description: '更新成功',
         content: { 'application/json': { schema: z.object({ data: ParentSchema }) } },
       },
-      400: { description: '更新失敗', content: { 'application/json': { schema: ErrorSchema } } },
+      400: {
+        description: '更新失敗；受限管理員改完範圍內一個孩子都不剩（CHILDREN_REQUIRED，#2801）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       404: {
         description: '家長不存在，或要掛的孩子不屬於本機構',
         content: { 'application/json': { schema: ErrorSchema } },
@@ -961,6 +964,16 @@ app.openapi(
       }
       if (outcome.status === 'not-found') {
         return c.json({ error: '家長不存在', code: 'NOT_FOUND' }, 404);
+      }
+      // #2801：受限者把孩子拆到範圍內一個不剩 —— 同 POST，家長會掉出他的範圍
+      if (outcome.status === 'children-required') {
+        return c.json(
+          {
+            error: '你只看得到孩子在你分校有報名的家長，至少要留一位在你分校有報名的孩子',
+            code: 'CHILDREN_REQUIRED',
+          },
+          400,
+        );
       }
       if (outcome.status !== 'done') {
         return outcome.status === 'out-of-scope'
