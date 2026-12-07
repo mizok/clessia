@@ -5,7 +5,6 @@
 // scope-contract: POST /api/attendance
 // scope-contract: PATCH /api/attendance/batch
 // scope-contract: PATCH /api/attendance/:id
-// scope-contract: POST /api/attendance/roster/:eventId/cancel-leave
 // scope-contract: POST /api/attendance/roster/:eventId/check-in
 // scope-contract: DELETE /api/attendance/roster/:eventId/check-in/:studentId
 import { Pool } from 'pg';
@@ -228,19 +227,16 @@ run('#2493 出勤舊端點看分校範圍', () => {
     ['POST', '', { studentId: fresh, eventId: event, status: 'present' }],
     ['PATCH', '/batch', { eventId: event, updates: [{ studentId: who, status: 'present' }] }],
     ['PATCH', `/${record}`, { status: 'present', note: '改了' }],
-    ['POST', `/roster/${event}/cancel-leave`, { studentId: who }],
     ['POST', `/roster/${event}/check-in`, { studentId: who }],
     // #2651 N-14：復原剛才那一筆（同一個呼叫者標的人工到班）；範圍外同樣 403
     ['DELETE', `/roster/${event}/check-in/${who}`, undefined],
   ];
-  /** 過得了範圍：寫入 2xx；取消請假的正確結果是 404「這個學生當天沒有請假」（找到了課堂、他沒請假） */
+  /** 過得了範圍：寫入 2xx */
   const expectPasses = async (scope: 'all' | 'c1', writes: Array<[string, string, unknown]>) => {
     for (const [method, path, body] of writes) {
       const res = await call(scope, method, path, body);
       const got = `${scope} ${method} ${path} → ${res.status} ${JSON.stringify(await res.json())}`;
-      if (path.endsWith('/cancel-leave'))
-        expect(got).toContain('→ 404 {"error":"這個學生當天沒有請假"');
-      else expect(got).toMatch(/→ 20\d /);
+      expect(got).toMatch(/→ 20\d /);
     }
   };
 

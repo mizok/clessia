@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-11-05
+updated: 2026-12-07
 ---
 
 # 儀表板
@@ -297,23 +297,23 @@ updated: 2026-11-05
 
 ### 逐顆預期
 
-| #   | 鈕                        | 端點（推）                          | 寫哪張表（推）                          | `audit_logs`（推）                               | 反向動作（推）                                     |
-| --- | ------------------------- | ----------------------------------- | --------------------------------------- | ------------------------------------------------ | -------------------------------------------------- |
-| 1   | 儀表板 `到班打卡`         | `POST /api/daily-checkins`          | `daily_checkins` + `attendance_records` | 有（`daily-checkins.ts` 2 處 `logAudit`）        | ✅ 第 2 顆                                         |
-| 2   | 儀表板 `取消打卡`         | `DELETE /api/daily-checkins/{id}`   | 同上                                    | 有                                               | ✅ 互為反向                                        |
-| 3   | 通知中心 `發佈公告`       | `POST /api/announcements`           | `announcements`                         | **零** —— `announcements.ts` 全檔沒有 `logAudit` | 🔴 **無**（service 零 delete，API 只有 3 個 POST） |
-| 4   | 公告收件匣 `標記已讀`     | `POST /api/announcements/{id}/read` | `announcement_reads`                    | **零**                                           | 🔴 無                                              |
-| 5   | 公告收件匣 `全部標記已讀` | `POST /api/announcements/read-all`  | `announcement_reads`                    | **零**                                           | 🔴 無                                              |
-| 6   | 老師端日誌 `儲存`         | `PUT /api/class-logs`               | `class_logs`                            | 有（3 處）                                       | 🔴 **無 DELETE 端點**                              |
-| 7   | 老師端日誌 `發布`         | `POST /api/class-logs/{id}/publish` | `class_logs.published_at`               | 有                                               | 🔴 **不可逆**，見下                                |
-| 8   | 聯絡簿 `儲存`             | `PUT /api/contact-book`             | `contact_book_entries`                  | 有（2 處）                                       | 🔴 無 DELETE                                       |
-| 9   | 點名 `儲存出缺席`         | `PATCH /api/attendance`             | `attendance_records` + `events`         | 有（`attendance.ts` 8 處）                       | ✅ **來回**（改既有列，不新增）                    |
-| 10  | 點名 `取消請假`           | `POST /api/attendance/cancel-leave` | `attendance_records` + `leave_requests` | 有                                               | ⚠️ 反向是**跨頁**的 `leaves.create`（第 5 輪驗過） |
-| 11  | 新增家長 → 送出           | `POST /api/parents`                 | `ba_user` + `parents`                   | 有                                               | 🔴 **無**（第 5 輪已證：家長 UI 零刪除入口）       |
-| 12  | 編輯家長 → 送出           | `PUT /api/parents/{id}`             | 同上                                    | 有                                               | ✅ 來回                                            |
-| 13  | 科目 `新增`               | `POST /api/subjects`                | `subjects`                              | 有                                               | ✅ 第 15 顆                                        |
-| 14  | 科目 `改名`               | `PUT /api/subjects/{id}`            | `subjects`                              | 有                                               | ✅ 來回                                            |
-| 15  | 科目 `刪除`               | `DELETE /api/subjects/{id}`         | `subjects`                              | 有                                               | ✅ 反向本身（seed 備了「示範可刪科目」）           |
+| #   | 鈕                            | 端點（推）                          | 寫哪張表（推）                          | `audit_logs`（推）                               | 反向動作（推）                                     |
+| --- | ----------------------------- | ----------------------------------- | --------------------------------------- | ------------------------------------------------ | -------------------------------------------------- |
+| 1   | 儀表板 `到班打卡`             | `POST /api/daily-checkins`          | `daily_checkins` + `attendance_records` | 有（`daily-checkins.ts` 2 處 `logAudit`）        | ✅ 第 2 顆                                         |
+| 2   | 儀表板 `取消打卡`             | `DELETE /api/daily-checkins/{id}`   | 同上                                    | 有                                               | ✅ 互為反向                                        |
+| 3   | 通知中心 `發佈公告`           | `POST /api/announcements`           | `announcements`                         | **零** —— `announcements.ts` 全檔沒有 `logAudit` | 🔴 **無**（service 零 delete，API 只有 3 個 POST） |
+| 4   | 公告收件匣 `標記已讀`         | `POST /api/announcements/{id}/read` | `announcement_reads`                    | **零**                                           | 🔴 無                                              |
+| 5   | 公告收件匣 `全部標記已讀`     | `POST /api/announcements/read-all`  | `announcement_reads`                    | **零**                                           | 🔴 無                                              |
+| 6   | 老師端日誌 `儲存`             | `PUT /api/class-logs`               | `class_logs`                            | 有（3 處）                                       | 🔴 **無 DELETE 端點**                              |
+| 7   | 老師端日誌 `發布`             | `POST /api/class-logs/{id}/publish` | `class_logs.published_at`               | 有                                               | 🔴 **不可逆**，見下                                |
+| 8   | 聯絡簿 `儲存`                 | `PUT /api/contact-book`             | `contact_book_entries`                  | 有（2 處）                                       | 🔴 無 DELETE                                       |
+| 9   | 點名 `儲存出缺席`             | `PATCH /api/attendance`             | `attendance_records` + `events`         | 有（`attendance.ts` 8 處）                       | ✅ **來回**（改既有列，不新增）                    |
+| 10  | 點名 `取消請假`（#2752 已刪） | `POST /api/attendance/cancel-leave` | `attendance_records` + `leave_requests` | 有                                               | ⚠️ 反向是**跨頁**的 `leaves.create`（第 5 輪驗過） |
+| 11  | 新增家長 → 送出               | `POST /api/parents`                 | `ba_user` + `parents`                   | 有                                               | 🔴 **無**（第 5 輪已證：家長 UI 零刪除入口）       |
+| 12  | 編輯家長 → 送出               | `PUT /api/parents/{id}`             | 同上                                    | 有                                               | ✅ 來回                                            |
+| 13  | 科目 `新增`                   | `POST /api/subjects`                | `subjects`                              | 有                                               | ✅ 第 15 顆                                        |
+| 14  | 科目 `改名`                   | `PUT /api/subjects/{id}`            | `subjects`                              | 有                                               | ✅ 來回                                            |
+| 15  | 科目 `刪除`                   | `DELETE /api/subjects/{id}`         | `subjects`                              | 有                                               | ✅ 反向本身（seed 備了「示範可刪科目」）           |
 
 ### `class-logs.publish` 是這 15 顆裡唯一「不可逆」的
 

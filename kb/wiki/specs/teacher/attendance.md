@@ -3,7 +3,7 @@ title: 點名
 summary: 課表點進課堂即點名。狀態只有出席/缺席/請假三種（「遲到」從來不存在），可修改範圍是 org 設定的補登窗、由伺服器強制。
 category: spec
 status: active
-updated: 2026-12-03
+updated: 2026-12-07
 tags: [specs, teacher, attendance]
 ---
 
@@ -59,7 +59,7 @@ tags: [specs, teacher, attendance]
   （紀錄若是舊的 `absent` 也會被蓋回 `on_leave`）
 - 底部「已標記 N 人・M 人請假」：N 不含沒按「有來」的請假者，M 只算沒按的（關閉時回給呼叫端的 `onLeaveCount` 同 M）；「全部出席」跳過所有請假者
 - **整張假撤銷走管理端請假頁**（「完全刪除」）。面板上原本的「他來了」（呼叫 `cancel-leave`，會刪／截斷
-  假單並連坐後續日期）已拿掉 —— 它跟「假單不動」衝突；API 端點留著，存廢另開單
+  假單並連坐後續日期）已拿掉 —— 它跟「假單不動」衝突；API 端點與 roster 的 `cancelDropsLeaveUntil` 欄位也已刪（#2752）
 - 唯讀模式（行政負責點名）：請假列只顯示 chip，沒有按鈕
 
 > **狀態只有三種。** `attendance_status` enum 是

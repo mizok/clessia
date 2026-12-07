@@ -18,7 +18,6 @@ import {
 } from '../lib/leave-covers-session';
 import { buildStudentDay, leavesTouchingSessions } from '../lib/student-day';
 import { requireRoles } from '../middleware/auth';
-import { cancelLeaveForDate } from '../lib/cancel-leave-for-date';
 import { toSessionRows } from '../lib/cancelled-session';
 import { isEnrolledOn, ENROLLED_STATUSES, ENROLLED_STATUS_OR } from '../lib/session-roster';
 import { formatAuditSessionResourceName, logAudit } from '../utils/audit';
@@ -48,7 +47,6 @@ import {
   ensureAttendanceSessionEvents,
   type AttendanceSessionStatus,
 } from '../lib/attendance-session-events';
-import { inOrg } from '../lib/org-scope';
 import type { PostgrestSingleResponse } from '@supabase/supabase-js';
 import type {
   AttendanceRecordWithEmbeds,
@@ -213,25 +211,6 @@ const RosterStudentSchema = z
      */
     leaveStartDate: z.string().nullable(),
     leaveEndDate: z.string().nullable(),
-    /**
-     * 按下銷假**會連坐取消到哪一天**；`null` 代表不會損失任何後續日期。
-     *
-     * **這是預測值，不是聚合值。** `leaveStartDate` / `leaveEndDate` 是跨多張假的
-     * min/max，而 min/max **分不出「一張長假」與「兩張接力假」**：
-     * `[4/4~4/6] + [4/6~4/8]`（今天 4/6）聚合起來跟 `[4/4~4/8]` 完全同形，
-     * 但前者銷假的結果是**兩張各縮一天、零損失**，後者是**後段整段被取消**。
-     * 前端拿 min/max 算 `start < today && end > today` 會對接力假誤報
-     *（teacher-pages 用測試釘住了這個限制，文案因此只能說「可能」）。
-     *
-     * 所以這一欄在**伺服器端逐張假算**，而且**直接用銷假自己那支
-     * `cancelLeaveForDate`** —— 預測與實際動作共用同一份實作，
-     * 不會出現「預覽說會、按下去卻不會」。
-     *
-     * 為什麼不開一支 dry-run 端點：那會在每次銷假前多一次往返，
-     * 而延遲 ≈ 每請求固定成本 × 請求次數（查詢執行只佔 1 毫秒）。
-     * 這一欄是既有 roster 回應多一個欄位，**零往返**。
-     */
-    cancelDropsLeaveUntil: z.string().nullable(),
     /**
      * 當天到班打卡的時間（`daily_checkins.checked_in_at`）；沒打卡是 null。
      * 只算得到「這堂課」的卡：打卡指名了別的分校就不算（`checkinCoversSession`）。
@@ -1534,8 +1513,6 @@ app.openapi(
     // **每一張都涵蓋今天，所以聯集必然連續**，這一組數字是精確的不是包絡。
     const leaveStartByStudent = new Map<string, string>();
     const leaveEndByStudent = new Map<string, string>();
-    // 銷假的連坐預測 —— 逐張假算，不是從 min/max 推（見 schema 的說明）
-    const cancelDropsByStudent = new Map<string, string>();
     for (const row of (leaves ?? []) as Array<Record<string, unknown>>) {
       const leaveWindow = toLeaveWindow(row);
       if (!leaveCoversSession(leaveWindow, sessionWindow)) continue;
@@ -1551,16 +1528,6 @@ app.openapi(
 
       const existingEnd = leaveEndByStudent.get(studentKey);
       if (!existingEnd || endDate > existingEnd) leaveEndByStudent.set(studentKey, endDate);
-
-      // **用銷假自己那支算**：預測與動作共用一份實作，才不會「預覽說會、按下去卻不會」
-      const action = cancelLeaveForDate(leaveWindow, eventDate);
-      if (action.kind === 'shrink' && action.droppedAfter) {
-        const existingDrop = cancelDropsByStudent.get(studentKey);
-        // 多張都連坐時取最遠的那一天 —— 警告要說出最壞的情況
-        if (!existingDrop || action.droppedAfter > existingDrop) {
-          cancelDropsByStudent.set(studentKey, action.droppedAfter);
-        }
-      }
     }
 
     const students = (enrollments ?? []).map((e) => {
@@ -1575,7 +1542,6 @@ app.openapi(
         hasLeaveRequest: leaveEndByStudent.has(e.student_id),
         leaveStartDate: leaveStartByStudent.get(e.student_id) ?? null,
         leaveEndDate: leaveEndByStudent.get(e.student_id) ?? null,
-        cancelDropsLeaveUntil: cancelDropsByStudent.get(e.student_id) ?? null,
         checkedInAt: checkedInAtByStudent.get(e.student_id)?.at ?? null,
         checkInSource: checkedInAtByStudent.get(e.student_id)?.source ?? null,
       };
@@ -1590,215 +1556,6 @@ app.openapi(
       },
       200,
     );
-  },
-);
-
-// POST /api/attendance/roster/:eventId/cancel-leave
-//
-// **銷假：請假的學生今天出現了。**
-//
-// 業務決定（2026-09-03 使用者定案）：**銷假就是刪掉請假單，不留痕作廢** ——
-// 沒有「已取消」狀態。稽核紀錄是我們的底線，被刪掉的內容進 audit log 的 details，
-// 那不算「留痕作廢」（使用者看不到，是我們查事情用的）。
-//
-// **放在 /api/attendance 底下而不是 /api/leaves**：後者掛 ADMIN_ONLY，而且那支
-// DELETE 帶著 `mode=truncate|full` 的語意 —— 老師站在點名 dialog 前面不該去理解它。
-// 用 eventId 進來，班級（範圍檢查）、日期、學生一次到齊。
-const CancelLeaveResponseSchema = z
-  .object({
-    /** 整張刪掉的請假單數 */
-    leavesDeleted: z.number().int().nonnegative(),
-    /** 縮短範圍（而不是刪掉）的請假單數 —— 跨日的假只拿掉這一天 */
-    leavesTruncated: z.number().int().nonnegative(),
-    /** 一併清掉的 on_leave 出勤紀錄數 */
-    attendanceRecordsRemoved: z.number().int().nonnegative(),
-    /**
-     * 今天卡在請假區間中間時，後段被連坐取消到哪一天。
-     * **前端要把這件事告訴老師**（「後續日期的請假也一併取消，如需請假請重新申請」）——
-     * 這是「截斷而不是切成兩張」這個選擇的代價，不能默默吃掉。
-     */
-    droppedAfter: z.string().nullable(),
-  })
-  .openapi('CancelLeaveResponse');
-
-app.openapi(
-  createRoute({
-    method: 'post',
-    path: '/roster/{eventId}/cancel-leave',
-    tags: ['Attendance'],
-    summary: '銷假（請假的學生今天出現了）',
-    request: {
-      params: z.object({ eventId: z.string() }),
-      body: { content: { 'application/json': { schema: z.object({ studentId: z.string() }) } } },
-    },
-    responses: {
-      200: {
-        description: '已銷假',
-        content: { 'application/json': { schema: CancelLeaveResponseSchema } },
-      },
-      403: { description: '無權限' },
-      404: { description: '找不到課堂，或這個學生當天沒有假' },
-    },
-  }),
-  async (c) => {
-    const supabase = c.get('supabase');
-    const orgId = c.get('orgId');
-    const { eventId } = c.req.valid('param');
-    const { studentId } = c.req.valid('json');
-
-    // 範圍：跟點名同一條規則（含代課 —— 代課老師當天就是要點那堂課的名）
-    const writeAccess = await teacherAttendanceWriteAccess(supabase, {
-      orgId,
-      userId: c.get('userId'),
-      roles: c.get('roles') ?? [],
-      eventId,
-    });
-    if (writeAccess !== 'ok') return c.json(teacherWriteDenied(writeAccess), 403);
-
-    const { data: ev } = await supabase
-      .from('events')
-      .select('id, event_date, campus_id')
-      .eq('id', eventId)
-      .eq('org_id', orgId)
-      .single();
-
-    if (!ev) return c.json({ error: '找不到課堂' }, 404);
-
-    // 分校範圍（#966）：這支會刪／截斷請假單、清掉 on_leave —— 受限的管理員只能動自己分校的課堂
-    if (
-      !resourceCampusAllowed(getCampusScope(c), (ev as { campus_id?: string | null }).campus_id)
-    ) {
-      return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
-    }
-
-    const eventDate = (ev as { event_date: string }).event_date;
-
-    // 老師只能銷「今天」的假 —— 銷假的依據是「他人就在我面前」，那只有當天成立。
-    // 管理員不受限（他在處理事後的更正）。
-    const isAdmin = (c.get('roles') ?? []).includes('admin');
-    if (!isAdmin && eventDate !== getCurrentTaipeiDateString()) {
-      return c.json({ error: '只能銷當天的假' }, 403);
-    }
-
-    const { data: leaves } = await supabase
-      .from('leave_requests')
-      .select(`id, reason, submitted_by_role, ${LEAVE_WINDOW_COLUMNS}`)
-      .eq('org_id', orgId)
-      .eq('student_id', studentId)
-      .lte('start_date', eventDate)
-      .gte('end_date', eventDate);
-
-    const leaveRows = (leaves ?? []) as Array<Record<string, unknown>>;
-    if (leaveRows.length === 0) {
-      return c.json({ error: '這個學生當天沒有請假' }, 404);
-    }
-
-    let leavesDeleted = 0;
-    let leavesTruncated = 0;
-    let droppedAfter: string | null = null;
-
-    for (const row of leaveRows) {
-      const action = cancelLeaveForDate(toLeaveWindow(row), eventDate);
-
-      if (action.kind === 'delete') {
-        await inOrg(
-          supabase
-            .from('leave_requests')
-            .delete()
-            .eq('id', row['id'] as string),
-          orgId,
-        );
-        leavesDeleted += 1;
-      } else if (action.kind === 'shrink') {
-        await inOrg(
-          supabase
-            .from('leave_requests')
-            .update({ start_date: action.startDate, end_date: action.endDate })
-            .eq('id', row['id'] as string),
-          orgId,
-        );
-        leavesTruncated += 1;
-        // **取最遠的，不是最後一個** —— 多張假都連坐時，「最後處理到的那張」
-        // 取決於查詢回傳順序，那不是一個有意義的答案。
-        // roster 的 `cancelDropsLeaveUntil` 用同一條規則，兩邊才對得起來。
-        if (action.droppedAfter && (!droppedAfter || action.droppedAfter > droppedAfter)) {
-          droppedAfter = action.droppedAfter;
-        }
-      } else if (action.kind === 'unbind') {
-        // 綁定型（#1114 裁定 1）：只拆當天的綁定列，區間收成剩下的綁定堂；別天不連坐
-        await inOrg(
-          supabase
-            .from('leave_request_sessions')
-            .delete()
-            .eq('leave_request_id', row['id'] as string)
-            .in('session_id', action.sessionIds),
-          orgId,
-        );
-        await inOrg(
-          supabase
-            .from('leave_requests')
-            .update({ start_date: action.startDate, end_date: action.endDate })
-            .eq('id', row['id'] as string),
-          orgId,
-        );
-        leavesTruncated += 1;
-      }
-    }
-
-    // **當天所有課堂的 on_leave 紀錄一起清掉，而且是刪除不是改成 absent。**
-    //
-    // 刪除：老師銷假是因為學生就站在他面前，寫 absent 等於系統替他寫一個相反的謊。
-    // 「回到可標記狀態」的意思就是**沒有紀錄**（沒有紀錄 ≠ 缺席）。
-    //
-    // 當天全部：假已經不蓋到今天了，其他課堂還留著 on_leave 會變成
-    // 「有紀錄說請假、但沒有假」的矛盾態。
-    const { data: dayEvents } = await supabase
-      .from('events')
-      .select('id')
-      .eq('org_id', orgId)
-      .eq('event_date', eventDate);
-
-    const dayEventIds = ((dayEvents ?? []) as Array<{ id: string }>).map((row) => row.id);
-
-    let attendanceRecordsRemoved = 0;
-    if (dayEventIds.length > 0) {
-      const { data: removed } = await supabase
-        .from('attendance_records')
-        .delete()
-        .eq('org_id', orgId)
-        .eq('student_id', studentId)
-        .eq('status', 'on_leave')
-        .in('event_id', dayEventIds)
-        .select('id');
-
-      attendanceRecordsRemoved = ((removed ?? []) as unknown[]).length;
-    }
-
-    logAudit(
-      supabase,
-      {
-        orgId,
-        userId: c.get('userId'),
-        resourceType: 'leave',
-        resourceId: eventId,
-        resourceName: null,
-        action: 'cancel_leave',
-        details: {
-          studentId,
-          eventDate,
-          leavesDeleted,
-          leavesTruncated,
-          droppedAfter,
-          attendanceRecordsRemoved,
-          // **被刪掉的內容留在這裡。** 使用者選了「不留痕作廢」，但稽核是我們的底線 ——
-          // 沒有這一段，事後沒有任何辦法知道那張假原本是什麼。
-          removedLeaves: leaveRows,
-        },
-      },
-      waitUntilFrom(c),
-    );
-
-    return c.json({ leavesDeleted, leavesTruncated, attendanceRecordsRemoved, droppedAfter }, 200);
   },
 );
 

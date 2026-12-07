@@ -29,7 +29,6 @@ function student(id: string, name: string, over: Partial<RosterStudent> = {}): R
     recordId: null,
     status: null,
     hasLeaveRequest: false,
-    cancelDropsLeaveUntil: null,
     checkedInAt: null,
     ...over,
   };

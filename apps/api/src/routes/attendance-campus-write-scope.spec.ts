@@ -157,12 +157,6 @@ describe('出勤', () => {
     const r = await call(attendanceRoute, eventIn(B), 'PATCH', `/${ROW}`, { status: 'absent' });
     expect(r.scopeDenied).toBe(true);
   });
-  it('POST /api/attendance/roster/:eventId/cancel-leave —— B 校的課堂 → 403', async () => {
-    const r = await call(attendanceRoute, eventIn(B), 'POST', `/roster/${EVENT}/cancel-leave`, {
-      studentId: STUDENT,
-    });
-    expect(r.scopeDenied).toBe(true);
-  });
   it('課堂沒有 campus_id → 受限者拒絕（讀取面的 .in() 本來就看不到它）', async () => {
     const r = await call(attendanceRoute, eventIn(null), 'PATCH', '/batch', {
       eventId: EVENT,
