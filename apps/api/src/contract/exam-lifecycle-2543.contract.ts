@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2543 成績／考試生命週期**：close／reopen 的狀態機與誰能動、候選學生名單（`/:id/students`）、
@@ -91,9 +92,7 @@ run('#2543 考試 close／reopen 與學生名單', () => {
   };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     fx.adminId = admin!.user_id;
     ctx.userId = fx.adminId;
     ctx.orgId = await one(

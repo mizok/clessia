@@ -5,6 +5,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * #2232 ②：存成績（校內考、學校段考）一次超過 ~200 位學生就 414，對真的本機 PostgREST＋Postgres 跑。
@@ -73,9 +74,7 @@ run('存成績超過 200 位學生（#2232 ②）', () => {
   const fx = { subject: '', schoolExam: '', academyExam: '', students: [] as string[] };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one('insert into organizations (name) values ($1)', [
       '#2232 契約：存成績 260 位',

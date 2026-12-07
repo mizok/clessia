@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **排課衝突預檢（POST /api/classes/check-conflicts）在班很多的 org 也查得到撞課**（#1928）。
@@ -110,9 +111,7 @@ run('排課衝突預檢：1200 個班的 org（#1928）', () => {
   }
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select r.user_id from user_roles r where r.role = 'admin' limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     const mine = await seedOrg('#1928 契約：撞課預檢', CLASSES, TARGET);
     ctx.orgId = mine.orgId;

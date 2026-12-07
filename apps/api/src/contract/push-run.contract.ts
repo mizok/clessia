@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runPush } from '../lib/push-run';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { toB64u } from '../lib/web-push';
+import { SEED_PARENT_USER } from '../test-utils/seed-borrow';
 
 /**
  * #1661：通知排程對真 Postgres 跑 —— 收件人推導、去重、未繳清、push_status（含 skipped），這些是 SQL 語意。
@@ -89,7 +90,7 @@ run('推播排程對真 Postgres（#1661）', () => {
     };
     const users = await q<{ user_id: string }>(
       `SELECT DISTINCT ur.user_id FROM user_roles ur JOIN ba_user u ON u.id = ur.user_id
-       WHERE ur.role = 'parent' ORDER BY ur.user_id LIMIT 2`,
+       WHERE ur.role = 'parent' AND ur.${SEED_PARENT_USER} ORDER BY ur.user_id LIMIT 2`,
     );
     expect(users).toHaveLength(2); // seed 要有兩位家長帳號
     [mom, stranger] = users.map((u) => u.user_id) as [string, string];

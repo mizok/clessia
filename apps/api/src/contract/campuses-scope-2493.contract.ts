@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2493 R2／?2：分校單筆讀看範圍；受限管理員不能新增分校**（保留類：授權範圍），
@@ -86,9 +87,7 @@ run('#2493 分校單筆讀與新增看分校範圍', () => {
   const fx = { c1: '', c2: '', room2: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2493 契約：分校範圍')", []);
     fx.c1 = await one("insert into campuses (org_id, name) values ($1, 'C1')", [ctx.orgId]);

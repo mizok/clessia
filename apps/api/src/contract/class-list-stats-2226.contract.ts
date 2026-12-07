@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2226：班級列表的課堂與在籍統計在 DB 端數**（保留類：授權範圍、聚合口徑），對真的本機 Postgres 跑。
@@ -75,9 +76,7 @@ run('#2226 班級列表的統計在 DB 端數（GET /classes）', () => {
   const fx = { huge: '', clash: '', enrolled: '', other: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2226 契約：班級統計')", []);
     const subject = await one('insert into subjects (org_id, name) values ($1, $2)', [

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#1314 S3：課務異動列表以「一則」分頁＋分校範圍**（`GET /api/sessions/changes`，`lib/change-log-sql.ts`），
@@ -153,9 +154,7 @@ run('#1314 S3 課務異動：以「一則」分頁、分校範圍、搜尋', () 
     );
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     const mine = await makeOrg('#1314 S3 契約：異動分組');
     ctx.orgId = mine.orgId;

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2443：直接報名三條路（`POST /api/enrollments`、`/batch`、`/copy-from-class`）看分校範圍**
@@ -85,9 +86,7 @@ run('#2443 直接報名三條路看分校範圍', () => {
   };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2443 契約：報名範圍')", []);
     const subject = await one('insert into subjects (org_id, name) values ($1, $2)', [

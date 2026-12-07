@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
-import { SEED_STAFF_USER } from '../test-utils/seed-borrow';
+import { SEED_STAFF_USER, BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2230 ①：停用課程取消未來堂、班級批次啟用／停用改在 DB 端一次做完**（保留類：分校範圍），對真的本機 DB 跑。
@@ -112,11 +112,7 @@ run('#2230 ① 停用課程取消未來堂／班級批次啟用停用', () => {
     );
 
   beforeAll(async () => {
-    ctx.userId = (
-      await q<{ user_id: string }>(
-        "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-      )
-    )[0]!.user_id;
+    ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2230 契約：批次寫入')", []);
     fx.subject = await one('insert into subjects (org_id, name) values ($1, $2)', [
       ctx.orgId,

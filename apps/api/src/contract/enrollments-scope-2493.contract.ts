@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2493 W1／R9：報名的改、改狀態、刪與批次比對看分校範圍**（保留類：授權範圍＋金額＋扣堂上游），
@@ -81,9 +82,7 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
   const fx = { c1: '', c2: '', a: '', b: '', x: '', w1: '', w2: '', eA: '', eX: '', eX2: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2493 契約：報名範圍')", []);
     const subject = await one('insert into subjects (org_id, name) values ($1, $2)', [

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2551 衝突檢查：已點名（completed）的堂照樣佔時段**：改期撞同班、代課撞同老師，已點名的堂與 scheduled 一樣報衝突；已停課的不佔。
@@ -74,9 +75,7 @@ run('#2551 completed 的堂照樣佔時段', () => {
   const fx = { campus: '', klass: '', other: '', teacherA: '', teacherB: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2551 契約：衝突檢查')", []);
     fx.campus = await one("insert into campuses (org_id, name) values ($1, 'A 校')", [ctx.orgId]);

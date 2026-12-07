@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * #2267「今天發的卡」篩選，對真的本機 PostgREST 跑：條件是 embed `active_card`（沒作廢）＋發卡時間在
@@ -66,9 +67,7 @@ run('學生列表「今天發的卡」篩選（#2267）', () => {
   const fx = { campusA: '', campusB: '', todayA: '', yesterdayA: '', revokedA: '', todayB: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(
@@ -77,10 +76,10 @@ run('學生列表「今天發的卡」篩選（#2267）', () => {
     )[0]!.id;
     const campus = async (name: string) =>
       (
-        await q<{ id: string }>('insert into campuses (org_id, name) values ($1, $2) returning id', [
-          ctx.orgId,
-          name,
-        ])
+        await q<{ id: string }>(
+          'insert into campuses (org_id, name) values ($1, $2) returning id',
+          [ctx.orgId, name],
+        )
       )[0]!.id;
     fx.campusA = await campus('A 校');
     fx.campusB = await campus('B 校');
@@ -120,7 +119,8 @@ run('學生列表「今天發的卡」篩選（#2267）', () => {
         [ctx.orgId, studentId, code],
       );
     // 「今天」照台北：台北今天 00:00 就算今天、前一刻算昨天
-    const midnight = "(date_trunc('day', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei')";
+    const midnight =
+      "(date_trunc('day', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei')";
     await card(fx.todayA, 'CK1-AAAAAAAAAAAAAAA1', midnight);
     await card(fx.yesterdayA, 'CK1-AAAAAAAAAAAAAAA2', `${midnight} - interval '1 second'`);
     await card(fx.revokedA, 'CK1-AAAAAAAAAAAAAAA3', 'now()', true);

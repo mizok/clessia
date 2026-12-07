@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * #2735 B：學生名冊色面「19 位學生，今天 23 位有課」——今天有課的人數要跟名冊同一個母體。
@@ -71,9 +72,7 @@ run('學生名冊「今天 N 位有課」與名冊同一個母體（#2735 B）',
   const fx = { campusA: '', campusB: '', campusC: '', a1: '', a2: '', b1: '', c1: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(

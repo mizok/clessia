@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **稽核紀錄分分校**（#2496，保留類：授權面；#2493 R12），對真的本機 DB 跑 —— `campus_ids` 是
@@ -96,9 +97,7 @@ run('稽核紀錄的分校範圍（#2496）', () => {
   };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select r.user_id from user_roles r where r.role = 'admin' limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(

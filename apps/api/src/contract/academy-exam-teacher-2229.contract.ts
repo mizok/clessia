@@ -5,7 +5,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
-import { SEED_STAFF_USER } from '../test-utils/seed-borrow';
+import { SEED_STAFF_USER, BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2229：老師的校內考列表範圍在 DB 端篩（embed）、不吞錯**（保留類：授權範圍），對真的本機 PostgREST 跑。
@@ -97,11 +97,7 @@ run('#2229 老師的校內考列表（現任＋前任任期）', () => {
       )
     ).map((u) => u.user_id) as [string, string];
     ctx.userA = teacherA;
-    ctx.admin = (
-      await q<{ user_id: string }>(
-        "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-      )
-    )[0]!.user_id;
+    ctx.admin = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
     ctx.orgId = await one(
       "insert into organizations (name) values ('#2229 契約：老師考試列表')",
       [],

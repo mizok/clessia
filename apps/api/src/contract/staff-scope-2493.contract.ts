@@ -13,6 +13,7 @@ import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2493 W3／R3：人員的單筆讀、改、封存、停用、啟用看分校範圍**（保留類：授權範圍），
@@ -104,9 +105,7 @@ run('#2493 人員單筆讀寫看分校範圍', () => {
   const users: string[] = [];
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2493 契約：人員範圍')", []);
     fx.c1 = await one("insert into campuses (org_id, name) values ($1, 'C1')", [ctx.orgId]);

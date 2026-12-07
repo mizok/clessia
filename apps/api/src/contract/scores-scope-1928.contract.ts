@@ -7,7 +7,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
-import { SEED_STAFF_USER } from '../test-utils/seed-borrow';
+import { SEED_STAFF_USER, BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#1928：成績讀取的範圍在 DB 端篩，不把範圍內學生 id 塞進 URL**（保留類：授權範圍），對真的本機 PostgREST 跑。
@@ -94,9 +94,7 @@ run('#1928 成績讀取的範圍在 DB 端篩（GET /scores、/scores/students�
   const fx = { c1: '', c2: '', k1: '', k2: '', ab: '', b: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     const [teacher] = await q<{ user_id: string }>(
       `select r.user_id from user_roles r where r.role = 'teacher'
          and not exists (select 1 from user_roles a where a.user_id = r.user_id and a.role = 'admin')

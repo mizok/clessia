@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
-import { SEED_STAFF_USER } from '../test-utils/seed-borrow';
+import { SEED_STAFF_USER, BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * #2232（#1928 C 段）：課堂批次與「停掉班級未來的課」一次超過 ~200 堂就 414，對真的本機 PostgREST 跑。
@@ -74,9 +74,7 @@ run('課堂批次與停掉未來的課超過 200 堂（#2232）', () => {
   const fx = { klass: '', t1: '', t2: '', ids: [] as string[] };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(

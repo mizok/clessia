@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **課表月檢視（`GET /api/sessions`，一次 500 堂）的出勤、在籍、異動對真 DB 正確**（#1928）。
@@ -83,9 +84,7 @@ run('課表月檢視一次 500 堂（#1928）', () => {
     (await pool!.query(text, values)).rows as T[];
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select r.user_id from user_roles r where r.role = 'admin' limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(

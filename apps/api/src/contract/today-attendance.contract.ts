@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadDailyAttendance } from '../lib/today-attendance';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **日到班「今天誰請假」在應到人數很多時也對**（#1928）。
@@ -138,9 +139,7 @@ run('日到班：應到很多人時的請假、在籍、打卡（#1928）', () =
   let big: Seeded;
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select r.user_id from user_roles r where r.role = 'admin' limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     adminId = admin!.user_id;
     small = await seed(900, 850, 0);
     big = await seed(1200, 1150, 1100);

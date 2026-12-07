@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2230 ②：三支名單改 embed、撈齊**，對真的本機 PostgREST 跑。
@@ -83,11 +84,7 @@ run('#2230 ② 名單改 embed（家長搜尋、升年級預覽、家長申請�
   };
 
   beforeAll(async () => {
-    ctx.userId = (
-      await q<{ user_id: string }>(
-        "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-      )
-    )[0]!.user_id;
+    ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
     // 借種子裡一位有 email 的家長帳號（不寫 ba_*，c2）
     const [account] = await q<{ id: string; email: string; phone: string | null }>(
       `select u.id, u.email, u.phone from ba_user u

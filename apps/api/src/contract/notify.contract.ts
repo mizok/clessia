@@ -10,6 +10,7 @@ import {
   teachersForSessions,
 } from '../lib/notify';
 import { groupByClass } from '../lib/notify-schedule';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * #1693：收件人推導對**真的** PostgREST 跑，結果要跟「同一題用 SQL 獨立算一次」逐筆相同
@@ -71,7 +72,7 @@ run('站內通知的收件人推導對真 DB（#1693）', () => {
 
   it('每個分校：adminsForCampuses 與 SQL 逐筆相同（含 manage_finance 版）；有被指派分校的管理員才有鑑別力', async () => {
     // **只掃 seed 的 org**（同 #2059 對課堂的處理）：別的契約檔會同時建自己的 org，用 seed 裡 id 最小的
-    // 管理員（`role = 'admin' order by user_id limit 1`）建 staff、測完就刪。掃全庫會掃到那些暫時的 org，
+    // 管理員（`BORROW_SEED_ADMIN`）建 staff、測完就刪。掃全庫會掃到那些暫時的 org，
     // 而它在「lib 查一次、SQL 再查一次」之間被刪掉 → 兩邊對不上（main 1e916379 的 CI 紅；本機用
     // 「一直建 org＋staff 再刪」的壓力法重現得出來）
     const campuses = await q<{ id: string; org_id: string }>(
@@ -190,9 +191,7 @@ run('站內通知的收件人推導對真 DB（#1693）', () => {
       ])
     )[0]!.id;
     testOrgs.push(orgId);
-    const [user] = await q<{ user_id: string }>(
-      `SELECT user_id FROM user_roles WHERE role = 'admin' ORDER BY user_id LIMIT 1`,
-    );
+    const [user] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     const row = {
       orgId,
       userId: user!.user_id,

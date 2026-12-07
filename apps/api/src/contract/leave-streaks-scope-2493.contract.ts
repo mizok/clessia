@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2493：連續請假的帳單頁清單、學生明細、標為已處理、復原看分校範圍**（保留類：授權範圍；請假與帳單），
@@ -85,9 +86,7 @@ run('#2493 連續請假看分校範圍', () => {
   const THU = addDays(MON, 3);
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one(
       "insert into organizations (name, leave_waiver_days) values ('#2493 契約：連續請假範圍', 3)",
