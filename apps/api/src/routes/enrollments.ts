@@ -43,6 +43,7 @@ import {
   buildEnrollmentCreateDetails,
 } from '../lib/enrollment-audit';
 import { checkEnrollmentSessionPacks } from '../lib/enrollment-session-pack-guard';
+import { outOfCampusScope } from './students/read-scope';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
 
@@ -547,7 +548,18 @@ app.openapi(
     const supabase = c.get('supabase');
     // **select 的 inner join 與下面的 applyCampusFilter 必須同一個判準**（#815）——
     // 問「會不會下條件」，不是問「使用者有沒有傳 campusId」
-    const campusScope = getCampusScope(c);
+    let campusScope = getCampusScope(c);
+    // #2864（計畫席 12-08）：分校權限只決定能不能打開學生，打開後整個人都看得到 ——
+    // 查一位學生、而且他在範圍內（同 GET /students/{id} 的 outOfCampusScope），就給他全部分校的報名。
+    // 指定了 campusId 照舊只給那一間
+    if (
+      studentId &&
+      !campusId &&
+      campusScope !== null &&
+      !(await outOfCampusScope(supabase, orgId, studentId, campusScope))
+    ) {
+      campusScope = null;
+    }
 
     let query = supabase
       .from('enrollments')

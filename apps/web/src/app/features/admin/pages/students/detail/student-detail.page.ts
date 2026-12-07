@@ -1,5 +1,6 @@
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
+import { ReferenceDataService } from '@core/reference-data.service';
 import { Component, OnInit, inject, signal, computed, DestroyRef, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
@@ -263,7 +264,13 @@ export class StudentDetailPage implements OnInit {
     const slots = e.classSchedule
       .map((t) => `週${this.weekdayLabel(t.weekday)} ${hhmm(t.startTime)}–${hhmm(t.endTime)}`)
       .join('、');
-    return [slots, e.teacherName ? `${e.teacherName} 老師` : ''].filter(Boolean).join(' · ');
+    return [
+      slots,
+      e.teacherName ? `${e.teacherName} 老師` : '',
+      this.multiCampus() ? (e.campusName ?? '') : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
   }
   protected shortDate(date: string): string {
     return shortDate(date, this.today());
@@ -271,6 +278,19 @@ export class StudentDetailPage implements OnInit {
   protected readonly dateWithWeekday = dateWithWeekday;
   readonly loading = signal(true);
   protected readonly enrollments = signal<Enrollment[]>([]);
+  /**
+   * #2864：受限管理員打開學生後看得到他全部分校的班（分校權限只決定能不能打開學生）。
+   * 範圍外的班點不進去、不能設定計費（那兩邊的 API 照舊擋）；跨分校時每列標分校名。
+   * 範圍＝分校清單（API 依權限縮限過）；清單還沒到或讀失敗就當範圍內，讓 API 決定
+   */
+  private readonly refData = inject(ReferenceDataService);
+  protected inScope(e: Enrollment): boolean {
+    if (!this.refData.campusesLoaded() || this.refData.campusesFailed()) return true;
+    return this.refData.campuses().some((c) => c.id === e.campusId);
+  }
+  protected readonly multiCampus = computed(
+    () => new Set(this.enrollments().map((e) => e.campusId)).size > 1,
+  );
   /**
    * 初始是 true：`app-reload-veil` 把「第一次 loading 變 false」當成載入過一次，
    * 初始若是 false，第一次進頁就會跳過骨架、直接顯示空的「載入中」（#1641 5b）
@@ -283,6 +303,8 @@ export class StudentDetailPage implements OnInit {
   protected readonly ENROLLMENT_STATUS_LABELS = ENROLLMENT_STATUS_LABELS;
 
   ngOnInit(): void {
+    // 範圍判斷要分校清單（#2864）；沒載到就全當範圍內，範圍外的班會變成點進去 404
+    this.refData.loadCampuses();
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const id = params.get('id');
       if (!id) {
@@ -456,8 +478,9 @@ export class StudentDetailPage implements OnInit {
     });
   }
 
-  protected navigateToClass(courseId: string, classId: string): void {
-    this.router.navigate(['/admin/courses', courseId, 'classes', classId]);
+  protected navigateToClass(e: Enrollment): void {
+    if (!this.inScope(e)) return;
+    this.router.navigate(['/admin/courses', e.courseId, 'classes', e.classId]);
   }
 
   protected openClassPicker(): void {
@@ -499,7 +522,7 @@ export class StudentDetailPage implements OnInit {
    * 下一個人很可能想「補一個 session_pack 的特判」，而那會是錯的。
    */
   protected needsBillingSetup(enrollment: Enrollment): boolean {
-    return enrollment.billingMode === null;
+    return enrollment.billingMode === null && this.inScope(enrollment);
   }
 
   /** 補設定計費 —— 重用班級頁那支對話框，它吃 `{ enrollment }` */
