@@ -19,7 +19,8 @@ import { environment } from '@env/environment';
 /** `overrefunded`：淨額 < 0（退的比收的多，#1034）—— 不在等錢，跟後端同名狀態同一個定義 */
 export type InvoiceStatus = 'unpaid' | 'partial' | 'paid' | 'void' | 'overrefunded';
 
-export type InvoiceItemType = 'tuition' | 'meal' | 'session_pack' | 'adjustment';
+/** `trial`＝試聽單（④）：只由安排試聽開，手開與加明細不收 */
+export type InvoiceItemType = 'tuition' | 'meal' | 'session_pack' | 'adjustment' | 'trial';
 export type PaymentKind = 'payment' | 'refund';
 export type PaymentMethod = 'cash' | 'transfer';
 
@@ -46,6 +47,7 @@ export const INVOICE_ITEM_TYPE_LABELS: Readonly<Record<InvoiceItemType, string>>
   meal: '餐費',
   session_pack: '堂數包',
   adjustment: '調整',
+  trial: '試聽',
 };
 
 export const PAYMENT_METHOD_LABELS: Readonly<Record<PaymentMethod, string>> = {

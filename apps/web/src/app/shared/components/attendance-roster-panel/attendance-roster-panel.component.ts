@@ -194,6 +194,12 @@ export class AttendanceRosterPanelComponent implements OnInit {
    * 跟「都在請假中」這兩句，而兩句都是空話：他沒有標完任何東西，也沒有人請假。
    */
   protected readonly rosterEmpty = computed(() => (this.roster()?.students.length ?? 0) === 0);
+  /** 名單頭（④，計畫席 12-08）：有試聽生才寫「在籍 12 · 試聽 1」—— 試聽不算在籍 */
+  protected readonly headcount = computed(() => {
+    const students = this.roster()?.students ?? [];
+    const trial = students.filter((s) => s.trial).length;
+    return trial > 0 ? `在籍 ${students.length - trial} · 試聽 ${trial}` : null;
+  });
 
   /** 因為請假而不需要標記的人數 —— 講出來，讓豁免的結果在按鈕旁邊而不是只躺在列表裡 */
   protected readonly exemptCount = computed(

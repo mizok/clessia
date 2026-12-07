@@ -349,6 +349,7 @@ export class SchedulePage implements OnInit {
     const meta = [
       next.campusName,
       `${next.enrolledCount} 位學生`,
+      next.trialCount ? `試聽 ${next.trialCount}` : null,
       next.examCount > 0 ? '小考' : null,
     ].filter(Boolean);
     return {

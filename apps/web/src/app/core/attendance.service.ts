@@ -126,6 +126,8 @@ export interface EventSessionSummary {
   startTime: string | null;
   endTime: string | null;
   enrolledCount: number;
+  /** 掛在這堂的試聽生（④）：不算在籍、不算進出席／請假／缺席數 */
+  trialCount?: number;
   presentCount: number;
   onLeaveCount: number;
   absentCount: number;
@@ -165,6 +167,8 @@ export interface RosterStudent {
   checkedInAt: string | null;
   /** 那筆到班的來源（#1100 #52）；這欄出現之前的紀錄是 null —— 名單上只寫時間 */
   checkInSource?: 'scan' | 'manual' | null;
+  /** 試聽生（④）：這堂是他排的試聽，不是在籍。名單標「試聽」；只有出席／缺席，不能請假 */
+  trial?: boolean;
 }
 
 export interface AttendanceRoster {

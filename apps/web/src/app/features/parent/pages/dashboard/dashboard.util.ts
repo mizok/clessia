@@ -215,7 +215,10 @@ export function lessonCount(rows: readonly ParentSession[], today: string, nowMi
  */
 export function canAskLeave(s: ParentSession, today: string, nowMin: number): boolean {
   const phase = sessionPhase(s, today, nowMin);
-  return (phase === 'future' || phase === 'live') && s.attendance?.status !== 'on_leave';
+  // 試聽不能請假（④，計畫席 12-08 裁定 2）：要改走補習班
+  return (
+    !s.trial && (phase === 'future' || phase === 'live') && s.attendance?.status !== 'on_leave'
+  );
 }
 
 /** 列外「請假」的網址參數：出缺席頁開表單並預填那一堂的日期與時段（#2735 T2） */

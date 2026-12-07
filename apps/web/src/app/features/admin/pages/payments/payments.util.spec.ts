@@ -285,6 +285,14 @@ describe('invoicePeriodLabel（#2316）', () => {
     expect(invoicePeriodLabel({ items: [item({ note: '展示用' })] })).toBe('學費（展示用）');
     expect(invoicePeriodLabel({ items: [item({ type: 'session_pack' })] })).toBe('堂數包');
   });
+  it('試聽單（④）：只寫備註（備註自己就以「試聽」開頭），沒備註寫「試聽」', () => {
+    expect(
+      invoicePeriodLabel({
+        items: [item({ type: 'trial', note: '試聽 2 堂 · 國一數學 · 12/10' })],
+      }),
+    ).toBe('試聽 2 堂 · 國一數學 · 12/10');
+    expect(invoicePeriodLabel({ items: [item({ type: 'trial' })] })).toBe('試聽');
+  });
   it('沒有月份時補到期日（#2621 C-15）；有月份或沒到期日就不補', () => {
     expect(invoicePeriodLabel({ items: [item({ note: '展示用' })], dueDate: '2026-07-15' })).toBe(
       '學費（展示用） · 7/15 到期',
@@ -344,7 +352,9 @@ describe('家長回報已轉帳的字（R5-7）', () => {
   });
 
   it('對話框那塊：家長哪天回報多少 · 末五碼 · 備註', () => {
-    expect(parentReportBlock(r)).toBe('家長 12/4 回報已轉帳 4,800 元 · 末五碼 12345 · 用媽媽的帳戶');
+    expect(parentReportBlock(r)).toBe(
+      '家長 12/4 回報已轉帳 4,800 元 · 末五碼 12345 · 用媽媽的帳戶',
+    );
     expect(parentReportBlock({ ...r, amount: null, last5: null, note: null })).toBe(
       '家長 12/4 回報已轉帳',
     );

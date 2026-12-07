@@ -357,6 +357,7 @@ export class DashboardComponent implements OnInit {
       tone: label === '停課' ? 'warn' : 'quiet',
       label,
     }));
+    if (s.trial) tags.unshift({ tone: 'quiet', label: '試聽' });
     if (s.examCount > 0) tags.push({ tone: 'quiet', label: '有小考' });
     if (this.phase(s) === 'live') tags.push({ tone: 'live', label: '上課中' });
     const att = s.attendance?.status;

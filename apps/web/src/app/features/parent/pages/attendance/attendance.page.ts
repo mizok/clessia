@@ -327,7 +327,8 @@ export class AttendancePage implements OnInit {
           this.checkins.set(new Map((checkins?.data ?? []).map((k) => [k.date, k.time])));
           this.dailyCampusIds.set(new Set(checkins?.dailyCheckinCampusIds ?? []));
           this.todaySessions.set(
-            todays ? todays.data.filter((x) => x.status !== 'cancelled') : null,
+            // 試聽的堂不進出缺席頁（④，計畫席 12-08 裁定 4）
+            todays ? todays.data.filter((x) => x.status !== 'cancelled' && !x.trial) : null,
           );
           this.loading.set(false);
         },

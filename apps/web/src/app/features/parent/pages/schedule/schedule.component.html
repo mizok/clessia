@@ -135,8 +135,18 @@
                     · {{ s.campusName }}
                   }
                 </span>
-                @if (changeLabels(s).length > 0 || s.examCount > 0 || phase(s) === 'live') {
+                @if (
+                  s.trial || changeLabels(s).length > 0 || s.examCount > 0 || phase(s) === 'live'
+                ) {
                   <span class="flex flex-wrap gap-1">
+                    @if (s.trial) {
+                      <span
+                        class="inline-flex items-center gap-1 rounded-sm border border-zinc-300 px-1.5 text-xs leading-[18px] font-semibold text-zinc-800"
+                        data-part="chip"
+                        data-testid="trial-chip"
+                        >試聽</span
+                      >
+                    }
                     @for (label of changeLabels(s); track label) {
                       <span
                         class="inline-flex items-center gap-1 rounded-sm border border-zinc-900 px-1.5 text-xs leading-[18px] font-semibold text-zinc-800"

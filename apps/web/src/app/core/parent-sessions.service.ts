@@ -28,6 +28,8 @@ export interface ParentSession {
   startTime: string | null;
   endTime: string | null;
   status: ParentSessionStatus;
+  /** 孩子試聽的堂（④）：課表與首頁標「試聽」；不能請假、不進出缺席頁 */
+  trial?: boolean;
   classId: string;
   className: string | null;
   courseName: string | null;
