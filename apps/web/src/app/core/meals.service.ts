@@ -50,8 +50,11 @@ export interface MealRosterRow {
  */
 export interface MealSummary {
   total: number;
+  /** 有訂的份數 */
+  orderedCount: number;
   chargeableCount: number;
   totalAmount: number;
+  /** 已開進帳單的份數 */
   settledCount: number;
   page: number;
   pageSize: number;

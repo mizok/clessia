@@ -19,6 +19,7 @@ describe('summariseMealRecords', () => {
   it('加總要收費的餐記錄', () => {
     expect(summariseMealRecords([row(), row(), row({ unitPrice: 70 })])).toEqual({
       total: 3,
+      orderedCount: 3,
       chargeableCount: 3,
       totalAmount: 200,
       settledCount: 0,
@@ -30,6 +31,7 @@ describe('summariseMealRecords', () => {
     const summary = summariseMealRecords([row(), row({ ordered: false })]);
 
     expect(summary.total).toBe(2);
+    expect(summary.orderedCount).toBe(1);
     expect(summary.chargeableCount).toBe(1);
     expect(summary.totalAmount).toBe(65);
   });

@@ -193,11 +193,11 @@ export function mealRangeCsv(rows: readonly MealRosterRow[]): string {
         yn(r.ordered),
         yn(r.chargeable),
         r.unitPrice === null ? '' : String(r.unitPrice),
-        r.settled ? '已結算' : '未結算',
+        r.settled ? '已開帳單' : '還沒開帳單',
         r.note ?? '',
       ]
         .map(csvCell)
         .join(','),
     );
-  return '\uFEFF' + ['日期,學生,訂餐,收費,單價,結算,備註', ...body].join('\r\n');
+  return '\uFEFF' + ['日期,學生,訂餐,收費,單價,開帳單,備註', ...body].join('\r\n');
 }
