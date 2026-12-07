@@ -6,6 +6,7 @@ import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { SEED_ORG_ID } from '../test-utils/seed-borrow';
 
 /**
  * **`GET /api/staff` 的兩條路對真 DB 逐欄相同**（#1595 P2 第二刀，模式同 `course-list.contract.ts`）。
@@ -493,7 +494,8 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
         [org],
       );
       const [other] = await q<{ id: string }>(
-        'select id from ba_user where id <> $1 order by id limit 1',
+        // 只借 seed 機構的人（#2881）：全庫借會借到別支契約暫建、隨時被刪的帳號
+        `select id from ba_user where id <> $1 and id in (select user_id from staff where org_id = '${SEED_ORG_ID}') order by id limit 1`,
         [ctx.userId],
       );
       const [owner] = await q<{ id: string }>(
@@ -547,7 +549,8 @@ run('GET /api/staff：SQL 與 builder 對真 DB 逐欄相同（#1595 P2）', () 
         [org],
       );
       const [other] = await q<{ id: string }>(
-        'select id from ba_user where id <> $1 order by id limit 1',
+        // 只借 seed 機構的人（#2881）：全庫借會借到別支契約暫建、隨時被刪的帳號
+        `select id from ba_user where id <> $1 and id in (select user_id from staff where org_id = '${SEED_ORG_ID}') order by id limit 1`,
         [ctx.userId],
       );
       for (const [user, status] of [
