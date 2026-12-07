@@ -78,7 +78,7 @@ const AREAS = [
     pages: ['admin/students', 'teacher/students'],
     // contact-logs：聯絡紀錄（#1314 D2）—— 學生檔案的時間軸與儀表板「已聯絡」都吃它
     routes: ['students', 'contact-logs'],
-    specs: ['admin/student-affairs/students.md', 'teacher/students.md'],
+    specs: ['admin/student-affairs/students.md', 'teacher/students.md', 'student/home.md'],
   },
   {
     name: '家長',
@@ -262,9 +262,9 @@ const AREAS = [
     // 個人聯絡簿（學生 × 日期，國小模式）。P1 做了 schema + API，管理端頁是 P2、
     // 老師端的撰寫入口是 P3。規則見 kb/wiki/rules/contact-book-rules.md。
     name: '聯絡簿',
-    pages: ['admin/contact-book'],
+    pages: ['admin/contact-book', 'parent/contact-book'],
     routes: ['contact-book'],
-    specs: [],
+    specs: ['parent/contact-book.md'],
   },
   {
     // 教務日誌（班級 × 日期，國中模式）——「聯絡簿」的同名異物，粒度完全不同，

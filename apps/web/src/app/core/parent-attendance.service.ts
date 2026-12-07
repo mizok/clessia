@@ -74,8 +74,11 @@ export interface ParentAttendanceDayRow {
   sessionStatus: 'scheduled' | 'completed' | 'cancelled' | null;
   /** 出勤紀錄上寫的；`null`＝沒有紀錄 —— **不等於缺席** */
   status: ParentAttendanceStatus | null;
-  /** 沒紀錄時的推導：`leave` 有假單蓋到、`checkin` 日到班當天刷了卡 */
-  derived: 'leave' | 'checkin' | null;
+  /**
+   * 沒紀錄時的推導：`leave` 有假單蓋到、`checkin` 日到班當天有蓋到這堂的卡、
+   * `no_checkin` 日到班當天沒有蓋到這堂的卡（上完了才寫「沒到」，#2863）
+   */
+  derived: 'leave' | 'checkin' | 'no_checkin' | null;
   note: string | null;
   leaveSubmittedBy: 'parent' | 'school' | null;
   leaveReason: string | null;
@@ -95,6 +98,17 @@ export interface ParentCheckinsResponse {
   data: Array<{ date: string; time: string }>;
   /** 孩子報過名的分校裡，生效模式是日到班的那些 */
   dailyCheckinCampusIds: string[];
+  /** 每一張卡（跨校那天有兩張）；`campusId` null＝沒指名分校、蓋得到當天每一堂（#2863） */
+  cards: ParentCheckinCard[];
+  /** 孩子報過名的分校與點名方式，依名字排（#2863：說明句依分校分寫） */
+  campuses: Array<{ id: string; name: string; mode: 'daily_checkin' | 'per_session' }>;
+}
+
+export interface ParentCheckinCard {
+  date: string;
+  time: string;
+  campusId: string | null;
+  campusName: string | null;
 }
 
 export interface ParentAttendanceListParams {

@@ -162,14 +162,20 @@
                 class="vt-row border-b border-surface-border"
                 [style.view-transition-name]="'enrollment-' + enrollment.id"
               >
+                <!-- 範圍外分校的班（#2864）：看得到、點不進去 -->
                 <div
-                  class="group flex min-h-11 cursor-pointer items-center gap-4 py-5 select-none hover:bg-zinc-50 focus-visible:bg-zinc-50"
+                  class="flex min-h-11 items-center gap-4 py-5 select-none"
+                  [class]="
+                    inScope(enrollment)
+                      ? 'group cursor-pointer hover:bg-zinc-50 focus-visible:bg-zinc-50'
+                      : ''
+                  "
                   data-testid="enrollment-item"
-                  role="button"
-                  tabindex="0"
-                  (click)="navigateToClass(enrollment.courseId, enrollment.classId)"
-                  (keydown.enter)="navigateToClass(enrollment.courseId, enrollment.classId)"
-                  (keydown.space)="navigateToClass(enrollment.courseId, enrollment.classId)"
+                  [attr.role]="inScope(enrollment) ? 'button' : null"
+                  [attr.tabindex]="inScope(enrollment) ? 0 : null"
+                  (click)="navigateToClass(enrollment)"
+                  (keydown.enter)="navigateToClass(enrollment)"
+                  (keydown.space)="navigateToClass(enrollment)"
                 >
                   <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span
@@ -201,10 +207,12 @@
                         ENROLLMENT_STATUS_LABELS[enrollment.status]
                       }}</app-status-dot>
                     }
-                    <i
-                      class="pi pi-chevron-right text-[11px] text-zinc-600 transition-transform group-hover:translate-x-0.5"
-                      aria-hidden="true"
-                    ></i>
+                    @if (inScope(enrollment)) {
+                      <i
+                        class="pi pi-chevron-right text-[11px] text-zinc-600 transition-transform group-hover:translate-x-0.5"
+                        aria-hidden="true"
+                      ></i>
+                    }
                   </div>
                 </div>
               </li>
@@ -240,7 +248,9 @@
       </app-student-fold>
 
       <!-- 帳單：摘要列收著，展開看每張帳單；作廢與列印收費單在這裡（#1314 P3 前提）。工具列的「收款」也從這裡開 -->
-      <app-student-billing-chapter [studentId]="s.id" />
+      @if (canFinance) {
+        <app-student-billing-chapter [studentId]="s.id" />
+      }
 
       <app-student-fold title="紀錄" [meta]="logEntries().length + ' 筆'">
         <ul class="m-0 list-none p-0" data-testid="log">

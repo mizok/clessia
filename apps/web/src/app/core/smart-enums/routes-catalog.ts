@@ -599,6 +599,17 @@ export class RoutesCatalog {
     NavigationGroup.PARENT_LEARNING,
   );
 
+  // 作業／聯絡簿（學生帳號 v1，計畫席 12-08）：最近 30 天的作業與聯絡簿。學生放主選單、家長在「更多」
+  public static readonly PARENT_CONTACT_BOOK = this.register(
+    'contact-book',
+    '/parent/contact-book',
+    '作業／聯絡簿',
+    UserType.PARENT,
+    'pi-book',
+    true,
+    NavigationGroup.PARENT_LEARNING,
+  );
+
   // Group: 行政服務
   // 選單順序＝註冊順序：報名申請在試聽申請前面（A6 a6.js 家長「行政服務」，#2016 #6）
   public static readonly PARENT_ENROLLMENT = this.register(
@@ -657,6 +668,19 @@ export class RoutesCatalog {
     true,
     NavigationGroup.PARENT_LIFE_AND_PAYMENTS,
   );
+
+  /**
+   * 學生帳號 v1（擁有者 12-07 Q2／Q4）：錢與申請只給家長 —— 學生身分選單不出現、路由守衛擋。
+   * 請假在到班紀錄頁裡（頁上的鈕依身分收），不在這張表。
+   */
+  public static readonly PARENT_ONLY: readonly RouteObj[] = [
+    RoutesCatalog.PARENT_ENROLLMENT,
+    RoutesCatalog.PARENT_TRIAL,
+    RoutesCatalog.PARENT_ADD_COURSE,
+    RoutesCatalog.PARENT_RENEWAL,
+    RoutesCatalog.PARENT_MEALS,
+    RoutesCatalog.PARENT_PAYMENTS,
+  ];
 
   // Kiosk（#1127）：不掛 ShellLayout、沒有選單
   public static readonly KIOSK_CHECKIN = this.register(

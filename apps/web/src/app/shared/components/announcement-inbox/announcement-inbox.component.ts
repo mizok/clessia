@@ -371,11 +371,16 @@ export class AnnouncementInboxComponent {
   }
 
   private load(): void {
-    let pending = 2;
+    // 公告收件匣只有老師、家長（同角標的 hasInbox）；學生本人（學生帳號 v1）公告不發，
+    // 打了只會拿到錯誤、畫面寫「公告暫時讀不到」
+    const sources = this.badge.hasInbox()
+      ? (['announcement', 'notification'] as const)
+      : (['notification'] as const);
+    let pending = sources.length;
     const done = () => {
       if (--pending === 0) this.loading.set(false);
     };
-    for (const source of ['announcement', 'notification'] as const) {
+    for (const source of sources) {
       this.api[source]
         .inbox()
         .pipe(takeUntilDestroyed(this.destroyRef))

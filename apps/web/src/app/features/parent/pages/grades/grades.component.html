@@ -22,10 +22,16 @@
       ></span>
     } @else if (!loading() && records().length > 0) {
       @if (latest(); as last) {
-        {{ childName() }}<br />最近一次 {{ last.subjectName ?? last.examName }}
+        @if (childScope.bandName(); as name) {
+          {{ name }}<br />
+        }
+        最近一次 {{ last.subjectName ?? last.examName }}
         {{ last.score }} 分。
       } @else {
-        {{ childName() }}<br />還沒有成績。
+        @if (childScope.bandName(); as name) {
+          {{ name }}<br />
+        }
+        還沒有成績。
       }
     } @else {
       {{ page().label }}

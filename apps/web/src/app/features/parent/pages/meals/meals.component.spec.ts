@@ -61,6 +61,10 @@ describe('MealsComponent（A6 p-meals）', () => {
             activeChild: () => ({ id: 'child-1', name: '林子晴' }),
             status: () => 'ready' as const,
             canSwitch: () => false,
+            isSelf: () => false,
+            bandName() {
+              return this.activeChild()?.name ?? '';
+            },
             setActiveChild: vi.fn(),
             load: vi.fn(),
           },
@@ -247,6 +251,10 @@ describe('MealsComponent —— 舊回應不能蓋掉新的（#1834）', () => {
             },
             status: () => 'ready' as const,
             canSwitch: () => true,
+            isSelf: () => false,
+            bandName() {
+              return this.activeChild()?.name ?? '';
+            },
             setActiveChild: vi.fn(),
             load: vi.fn(),
           },

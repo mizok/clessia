@@ -76,9 +76,12 @@ export interface AttendanceDayRow {
   status: 'present' | 'absent' | 'on_leave' | null;
   /**
    * 沒紀錄時的推導（計畫席 10-22 裁定 2、3）：
-   * `leave`＝有假單蓋到這堂；`checkin`＝日到班分校、當天有涵蓋這堂的刷卡。有紀錄時一律 null
+   * `leave`＝有假單蓋到這堂；`checkin`＝日到班分校、當天有涵蓋這堂的刷卡；
+   * `no_checkin`＝日到班分校、當天沒有蓋到這堂的卡（#2863 甲：卡是機器留的紀錄，沒蓋到就是沒到，
+   * 同管理端出勤章的 checkinCovers）。隨堂分校沒點名照舊 null（§6：老師沒點名不寫成缺席）。
+   * 有紀錄時一律 null。時間到了沒（上完才算沒到）由呼叫端判
    */
-  derived: 'leave' | 'checkin' | null;
+  derived: 'leave' | 'checkin' | 'no_checkin' | null;
   note: string | null;
   leaveSubmittedBy: 'parent' | 'school' | null;
   leaveReason: string | null;
@@ -163,12 +166,10 @@ export function buildAttendanceDays(input: {
         derived = 'leave';
       } else {
         const campusId = s.campusId;
-        if (
-          campusId &&
-          input.dailyCampusIds.has(campusId) &&
-          checkinsOn(s.date).some((card) => checkinCoversSession(card.campusId, campusId))
-        ) {
-          derived = 'checkin';
+        if (campusId && input.dailyCampusIds.has(campusId)) {
+          derived = checkinsOn(s.date).some((card) => checkinCoversSession(card.campusId, campusId))
+            ? 'checkin'
+            : 'no_checkin';
         }
       }
     }
@@ -233,4 +234,34 @@ export function buildAttendanceDays(input: {
       ? b.eventDate.localeCompare(a.eventDate)
       : (a.startTime ?? '').localeCompare(b.startTime ?? ''),
   );
+}
+
+/** 這列上完了沒（台北牆上時鐘 `today`＋`HH:mm`）；沒有下課時間的當天不算上完 */
+export function sessionEnded(
+  row: Pick<AttendanceDayRow, 'eventDate' | 'endTime'>,
+  today: string,
+  nowHhmm: string,
+): boolean {
+  return (
+    row.eventDate < today || (row.eventDate === today && !!row.endTime && row.endTime <= nowHhmm)
+  );
+}
+
+/**
+ * 本月缺席（#2863 甲，照堂算）：點名寫缺席的堂，加上日到班分校上完了、沒有蓋到的卡的堂。
+ * 隨堂沒點名不算（§6）。`rows` 要涵蓋本月一號到今天
+ */
+export function monthlyAbsent(
+  rows: readonly AttendanceDayRow[],
+  monthStart: string,
+  today: string,
+  nowHhmm: string,
+): number {
+  return rows.filter(
+    (r) =>
+      r.eventDate >= monthStart &&
+      r.eventDate <= today &&
+      r.sessionStatus !== 'cancelled' &&
+      (r.status === 'absent' || (r.derived === 'no_checkin' && sessionEnded(r, today, nowHhmm))),
+  ).length;
 }

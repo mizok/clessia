@@ -3,7 +3,7 @@ title: 家長首頁
 summary: 家長從 LINE 點進來的那一頁：一屏回答「孩子今天有沒有課、到了沒、要繳多少、怎麼繳」，多孩子不必切換就看得到其他孩子今天與帳單結論。逐一列出每個狀態的畫面與文字、每個數字的唯一來源、桌機與手機的區塊順序。
 category: spec
 status: developing
-updated: 2026-12-05
+updated: 2026-12-08
 tags: [specs, parent, dashboard]
 ---
 
@@ -307,3 +307,8 @@ tags: [specs, parent, dashboard]
 - 逾期判準與待繳字（`dueState`、`overdueLabel`、`soonLabel`、`siblingBill`、`SOON_DAYS`）在 `features/parent/shared/pay-due.util.ts`，跟繳費頁共用一支（繳費頁重做 Q7，計畫席 12-04）。
 - 停課原因只有停課有值（`changes[].reason`，#1100 #46）。
 - 推薦卡價格的字重照 A6，不在這次改。
+
+## 學生本人（學生帳號 v1）
+
+同一頁，身分是 `student` 時：色面不寫名字（「還沒到，17:00 有課。」）、不打帳單與報名目錄、沒有待繳條與「請假」；
+今天的課、聯絡簿、考試與成績照常。逐頁對照見 [學生端](../student/home.md)。

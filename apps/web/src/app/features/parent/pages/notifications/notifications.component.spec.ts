@@ -6,6 +6,7 @@ import { vi } from 'vitest';
 
 import { AnnouncementsService } from '@core/announcements.service';
 import { NotificationsService } from '@core/notifications.service';
+import { AuthService } from '@core/auth.service';
 import { PushService, type PushState } from '@core/push.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 
@@ -61,6 +62,9 @@ describe('ParentNotificationsComponent', () => {
   const settingsBtn = () =>
     el().querySelector<HTMLButtonElement>('[data-testid="push-settings-open"]')!;
 
+  /** 學生帳號 v1：學生本人登入時改成 'student' */
+  const activeRole = signal('parent');
+
   beforeEach(async () => {
     announcementsServiceMock.inbox.mockClear();
     pushMock.enable.mockClear();
@@ -79,6 +83,7 @@ describe('ParentNotificationsComponent', () => {
       providers: [
         { provide: AnnouncementsService, useValue: announcementsServiceMock },
         { provide: PushService, useValue: pushMock },
+        { provide: AuthService, useValue: { activeRole } },
         { provide: MessageService, useValue: { add: vi.fn() } },
         // 通知那一支（#1683 第二段）：空的，這一層只驗接線
         {
@@ -167,6 +172,14 @@ describe('ParentNotificationsComponent', () => {
       expect(hint()).not.toBeNull();
       (hint() as HTMLButtonElement).click();
       expect(pushMock.enable).toHaveBeenCalledTimes(1);
+    });
+
+    it('學生本人：沒有繳費提醒的提示列、沒有通知設定鈕（沒有學生可開關的推播類型）', async () => {
+      activeRole.set('student');
+      await render('default');
+      expect(hint()).toBeNull();
+      expect(el().querySelector('[data-testid="push-settings-open"]')).toBeNull();
+      activeRole.set('parent');
     });
 
     it.each(['enabled', 'off', 'denied', 'unsupported', 'loading'] as const)(

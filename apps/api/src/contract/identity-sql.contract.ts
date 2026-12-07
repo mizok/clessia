@@ -10,6 +10,7 @@ import {
   type IdentityRows,
 } from '../lib/identity-sql';
 import { loadIdentity } from '../middleware/auth';
+import { SEED_ORG_ID } from '../test-utils/seed-borrow';
 
 /**
  * Hyperdrive A（#1595）：身分 SQL 對**真的** Postgres 跑，結果要跟 REST 那條（真的 PostgREST）
@@ -49,7 +50,10 @@ run('身分 SQL 對真 Postgres（Hyperdrive A）', () => {
     const { rows: users } = await pool.query<{ user_id: string; org_id: string }>(`
       select distinct u.id as user_id, u."orgId"::text as org_id
       from public.ba_user u
-      where u."orgId" is not null
+      -- 只比 seed 機構、seed 寫死 id 的帳號（#2881）：別支契約暫建的帳號是 Better Auth 的隨機字串，
+      -- 迴圈跑到一半被對方清場刪掉，SQL 就回 null
+      where u."orgId" = '${SEED_ORG_ID}'
+        and u.id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-'
         and (exists (select 1 from public.user_roles r where r.user_id = u.id)
           or exists (select 1 from public.staff s where s.user_id = u.id)
           or exists (select 1 from public.parents p where p.user_id = u.id))`);
@@ -99,11 +103,13 @@ run('身分 SQL 對真 Postgres（Hyperdrive A）', () => {
       select st.id::text as student_id, u.id as user_id, st.org_id::text as org_id
       from public.students st
       join public.ba_user u on u."orgId" = st.org_id
-      where st.user_id is null and st.is_active
+      where st.org_id = '${SEED_ORG_ID}' and st.user_id is null and st.is_active
+        -- 只借 seed 機構的人（#2881）：別支契約在拋棄式 org 暫建的帳號，對方清場一刪就紅
+        and u.id in (select user_id from public.staff where org_id = '${SEED_ORG_ID}')
         and not exists (select 1 from public.students x where x.user_id = u.id)
         -- roles 空的話 SQL 那條刻意回 null 走 REST（#1616），就比不到 SQL 了
         and exists (select 1 from public.user_roles r where r.user_id = u.id)
-      limit 1`);
+      order by st.id, u.id limit 1`);
     const fx = rows[0]!;
     expect(fx).toBeDefined();
     try {
@@ -132,9 +138,9 @@ run('身分 SQL 對真 Postgres（Hyperdrive A）', () => {
   it('只看本 org：別 org 的學生列指到這個帳號 → SQL 與 REST 都不撈進來', async () => {
     const { rows } = await pool.query<{ user_id: string; org_id: string }>(
       `select s.user_id, s.org_id::text from public.staff s
-        where s.status = 'active'
+        where s.org_id = '${SEED_ORG_ID}' and s.status = 'active'
           and not exists (select 1 from public.students x where x.user_id = s.user_id)
-        limit 1`,
+        order by s.user_id limit 1`,
     );
     const me = rows[0]!;
     const { rows: org } = await pool.query<{ id: string }>(
@@ -164,7 +170,9 @@ run('身分 SQL 對真 Postgres（Hyperdrive A）', () => {
       await client.query('begin');
       // 挑一個本 org 同時有 staff 身分的帳號；家長身分在交易裡另外建，別 org 那筆才有對照
       const { rows } = await client.query<{ user_id: string; org_id: string }>(
-        `select s.user_id, s.org_id::text from public.staff s where s.status = 'active' limit 1`,
+        // 只借 seed 機構的 staff（#2881）：全庫 limit 1 會借到別支契約拋棄式 org 暫建的 staff，對方清場一刪就紅
+        `select s.user_id, s.org_id::text from public.staff s
+          where s.org_id = '${SEED_ORG_ID}' and s.status = 'active' order by s.user_id limit 1`,
       );
       const me = rows[0]!;
       const { rows: org } = await client.query<{ id: string }>(

@@ -2,7 +2,7 @@
   "name": "學程管家",
   "short_name": "學程管家",
   "lang": "zh-TW",
-  "start_url": "/parent",
+  "start_url": "/select-role",
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",

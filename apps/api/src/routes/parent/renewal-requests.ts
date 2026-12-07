@@ -1,6 +1,6 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
-import { isChildAllowed } from '../../lib/child-scope';
+import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
 
@@ -86,7 +86,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!(c.get('roles') ?? []).includes('parent')) return c.json(notParent, 403);
+    if (!isParentRole(c.get('roles'))) return c.json(notParent, 403);
     const body = c.req.valid('json');
     if (!isChildAllowed(c.get('studentScope'), body.childId)) {
       return c.json({ error: '不是你的孩子', code: 'NOT_YOUR_CHILD' }, 403);
@@ -168,7 +168,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!(c.get('roles') ?? []).includes('parent')) return c.json(notParent, 403);
+    if (!isParentRole(c.get('roles'))) return c.json(notParent, 403);
     const { id } = c.req.valid('param');
     const table = c.get('childDb').from('renewal_requests', 'student_id');
 

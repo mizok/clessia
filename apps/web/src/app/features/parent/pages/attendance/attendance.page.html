@@ -6,14 +6,17 @@
   <app-child-switcher openBack class="mb-3 block" />
   <ng-container openTitle>
     @if (childName() && heroTail(); as tail) {
-      {{ childName() }}<br />{{ tail }}
+      <!-- 學生本人不寫名字（ChildScopeService.bandName） -->
+      @if (childScope.bandName(); as name) {
+        {{ name }}<br />
+      }
+      {{ tail }}
     } @else {
       {{ page().label }}
     }
   </ng-container>
-  <ng-container openSub>{{
-    childName() && dailyCampusIds().size > 0 ? '日到班：刷卡一次，當天所有的課都算到了。' : ''
-  }}</ng-container>
+  <!-- 依分校分寫點名方式（#2863：跨校的孩子兩校模式可能不同） -->
+  <ng-container openSub>{{ modeLine() }}</ng-container>
   <app-live-refresh-button openAction [live]="live" />
   <app-live-refresh-controls [live]="live" />
   <!-- 錨點：還沒載到不顯示（不是 0）；本月、只算缺席（規格「頁面錨點」） -->
@@ -70,8 +73,8 @@
           (change)="onMonthChange($any($event.target).value)"
         />
       }
-      <!-- A6 .tbar__act：只在有選中的孩子時出現（#1740） -->
-      @if (activeChild()) {
+      <!-- A6 .tbar__act：只在有選中的孩子時出現（#1740）；請假是家長的事（學生帳號 Q2） -->
+      @if (activeChild() && !childScope.isSelf()) {
         <button
           type="button"
           class="tbar-control attendance__leave inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:ml-auto"

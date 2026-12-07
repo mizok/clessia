@@ -312,3 +312,69 @@ describe('公開頁殼層（手機換頁不疊 VT）', () => {
     expect(shell?.data?.[NARROW_OWN_TRANSITION]).toBe(true);
   });
 });
+
+/**
+ * 學生帳號 v1：路由表的接線（不是守衛函式本身 —— 那個在 role.guard.spec）。
+ * 審核席 #2878：拿掉任一頁的 parentOnlyGuard、或 /parent 的 roleGuard 拿掉 student，函式 spec 照綠。
+ */
+describe('app.routes —— 學生身分走家長端，錢與申請只給家長', () => {
+  let router: Router;
+
+  function setup(role: UserRole) {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(routes),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: AuthService,
+          useValue: {
+            isAuthenticatedWhenReady: async () => true,
+            connectionError: () => false,
+            isAuthenticated: signal(true),
+            roles: signal<UserRole[]>([role]),
+            activeRole: signal<UserRole | null>(role),
+            hasPermission: () => false,
+            profile: signal({ id: 'u1', display_name: '張宇軒', branch_id: null }),
+            user: signal({ id: 'u1', email: 's@example.com' }),
+            navigateToRoleShell: vi.fn(),
+            signOut: vi.fn(),
+          },
+        },
+      ],
+    });
+    router = TestBed.inject(Router);
+  }
+
+  it('PARENT_ONLY 不是空的（否則下面是空跑）', () => {
+    expect(RoutesCatalog.PARENT_ONLY.length).toBeGreaterThan(0);
+  });
+
+  it.each(RoutesCatalog.PARENT_ONLY.map((r) => [r.absolutePath] as const))(
+    '學生開 %s：回家長端首頁（不去選身分）',
+    async (path) => {
+      setup('student');
+      await router.navigateByUrl(path);
+      expect(router.url).toBe(RoutesCatalog.PARENT_DASHBOARD.absolutePath);
+    },
+  );
+
+  it.each(RoutesCatalog.PARENT_ONLY.map((r) => [r.absolutePath] as const))(
+    '家長開 %s：停得住',
+    async (path) => {
+      setup('parent');
+      await router.navigateByUrl(path);
+      expect(router.url).toBe(path);
+    },
+  );
+
+  it.each([
+    RoutesCatalog.PARENT_DASHBOARD.absolutePath,
+    RoutesCatalog.PARENT_SCHEDULE.absolutePath,
+    RoutesCatalog.PARENT_CONTACT_BOOK.absolutePath,
+  ])('學生開 %s：停得住（/parent 的 roleGuard 放行 student）', async (path) => {
+    setup('student');
+    await router.navigateByUrl(path);
+    expect(router.url).toBe(path);
+  });
+});
