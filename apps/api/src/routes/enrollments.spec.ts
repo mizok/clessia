@@ -1862,6 +1862,8 @@ describe('B3 —— 報名的計費 API', () => {
       renewals?: Array<Record<string, unknown>>;
       /** renewal_requests 讀取失敗（D4） */
       renewalsError?: boolean;
+      /** `findInOrg('students')` 回的學生（#2864 受限管理員查單一學生）；預設 null＝範圍外 */
+      student?: Record<string, unknown> | null;
     } = {},
   ) {
     const filters: Array<[string, unknown]> = [];
@@ -1930,17 +1932,19 @@ describe('B3 —— 報名的計費 API', () => {
               data:
                 table === 'profiles'
                   ? null // logAudit 查 display_name
-                  : table === 'billing_periods'
-                    ? (fixture.period ?? { start_date: '2026-04-01', end_date: '2026-04-30' })
-                    : table === 'fee_templates'
-                      ? (fixture.template ?? { amount: 3000 })
-                      : table === 'classes'
-                        ? { id: 'class-1', max_students: null }
-                        : // #2493 W1：改／改狀態／刪先過 findEnrollmentInScope —— 範圍內就回一列
-                          table === 'enrollments' &&
-                            selects.at(-1) === 'id, classes!inner(campus_id)'
-                          ? { id: 'enrollment-1' }
-                          : null,
+                  : table === 'students'
+                    ? (fixture.student ?? null)
+                    : table === 'billing_periods'
+                      ? (fixture.period ?? { start_date: '2026-04-01', end_date: '2026-04-30' })
+                      : table === 'fee_templates'
+                        ? (fixture.template ?? { amount: 3000 })
+                        : table === 'classes'
+                          ? { id: 'class-1', max_students: null }
+                          : // #2493 W1：改／改狀態／刪先過 findEnrollmentInScope —— 範圍內就回一列
+                            table === 'enrollments' &&
+                              selects.at(-1) === 'id, classes!inner(campus_id)'
+                            ? { id: 'enrollment-1' }
+                            : null,
               error: null,
             }),
           // #846：audit 的 resource_name 是「學生 / 班級」，所以這裡要帶得出關聯名稱
@@ -2100,6 +2104,35 @@ describe('B3 —— 報名的計費 API', () => {
       await app.request(`/api/enrollments?campusId=${CAMPUS_08}`);
 
       expect(selects.some((select) => select.includes('classes!inner'))).toBe(true);
+      expect(filters).toContainEqual(['enrollments.in.classes.campus_id', [CAMPUS_08]]);
+    });
+
+    // #2864：分校權限只決定能不能打開學生，打開後整個人都看得到
+    const OTHER = '22222222-2222-4222-8222-222222222222';
+    const STUDENT = '33333333-3333-4333-8333-333333333333';
+    it('查範圍內的學生：給他全部分校的報名（不下分校條件）', async () => {
+      const { app, filters } = createApp({
+        campusScope: [CAMPUS_08],
+        student: {
+          id: STUDENT,
+          enrollments: [{ classes: { campus_id: CAMPUS_08 } }, { classes: { campus_id: OTHER } }],
+        },
+      });
+
+      await app.request(`/api/enrollments?studentId=${STUDENT}`);
+
+      expect(filters).toContainEqual(['enrollments.student_id', STUDENT]);
+      expect(filters.some(([key]) => key === 'enrollments.in.classes.campus_id')).toBe(false);
+    });
+
+    it('查範圍外的學生：照舊下分校條件（打不開的人看不到）', async () => {
+      const { app, filters } = createApp({
+        campusScope: [CAMPUS_08],
+        student: { id: STUDENT, enrollments: [{ classes: { campus_id: OTHER } }] },
+      });
+
+      await app.request(`/api/enrollments?studentId=${STUDENT}`);
+
       expect(filters).toContainEqual(['enrollments.in.classes.campus_id', [CAMPUS_08]]);
     });
 
