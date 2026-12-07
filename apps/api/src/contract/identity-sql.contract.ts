@@ -92,6 +92,41 @@ run('身分 SQL 對真 Postgres（Hyperdrive A）', () => {
     }
   });
 
+  // 學生帳號 v1：seed 沒有學生帳號，上面那條比不到 students 的折法。暫時把一位學生連到同 org 的一個帳號
+  // （REST 看不到未提交的交易，所以真的寫、finally 還原），在籍／帳號停用兩種狀態都比
+  it('學生帳號：students 列的 SQL 與 REST 逐列相同（is_active AND account_active 折法一致）', async () => {
+    const { rows } = await pool.query<{ student_id: string; user_id: string; org_id: string }>(`
+      select st.id::text as student_id, u.id as user_id, st.org_id::text as org_id
+      from public.students st
+      join public.ba_user u on u."orgId" = st.org_id
+      where st.user_id is null and st.is_active
+        and not exists (select 1 from public.students x where x.user_id = u.id)
+        -- roles 空的話 SQL 那條刻意回 null 走 REST（#1616），就比不到 SQL 了
+        and exists (select 1 from public.user_roles r where r.user_id = u.id)
+      limit 1`);
+    const fx = rows[0]!;
+    expect(fx).toBeDefined();
+    try {
+      for (const accountActive of [true, false]) {
+        await pool.query(
+          'update public.students set user_id = $1, account_active = $2 where id = $3::uuid',
+          [fx.user_id, accountActive, fx.student_id],
+        );
+        const viaSql = await loadIdentityViaSql(pool, fx.user_id, fx.org_id);
+        const viaRest = await loadIdentity(supabase, fx.user_id, fx.org_id);
+        expect(viaSql!.studentRows).toEqual([
+          { id: fx.student_id, status: accountActive ? 'active' : 'inactive' },
+        ]);
+        expect(normalize(viaSql!)).toEqual(normalize(viaRest!));
+      }
+    } finally {
+      await pool.query(
+        'update public.students set user_id = null, account_active = true where id = $1::uuid',
+        [fx.student_id],
+      );
+    }
+  });
+
   it('只看本 org：同一個人在別 org 的停用 staff 列、家長列（含關聯學生）都不會被撈進來（交易內建、最後 rollback）', async () => {
     const client = await pool.connect();
     try {

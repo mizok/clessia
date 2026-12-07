@@ -481,8 +481,8 @@ describe('authMiddleware 的身分快取：撤銷最遲 30 秒生效', () => {
     const callsAfterFirst = fromMock.mock.calls.length;
     await app.request('/admin-only');
 
-    expect(callsAfterFirst).toBe(3);
-    expect(fromMock.mock.calls.length).toBe(3);
+    expect(callsAfterFirst).toBe(4);
+    expect(fromMock.mock.calls.length).toBe(4);
   });
 
   it('撤銷角色：超過 TTL 後拒絕', async () => {
@@ -572,7 +572,7 @@ describe('authMiddleware 的身分快取：撤銷最遲 30 秒生效', () => {
 
     getSession.mockResolvedValue({ user: { id: 'user-b', orgId: 'org-1' } });
     expect((await app.request('/admin-only')).status).toBe(403);
-    expect(queriedUsers.filter((id) => id === 'user-b')).toHaveLength(3);
+    expect(queriedUsers.filter((id) => id === 'user-b')).toHaveLength(4);
   });
 
   it('查詢失敗不進快取：下一個請求重查', async () => {
@@ -794,9 +794,9 @@ describe('authMiddleware 的身分 SQL 路徑與 REST 退路（Hyperdrive A）',
 
   it('SQL 與 REST 給同一份資料 → 角色、權限、campusScope、studentScope、assignedCampusIds 完全相同', async () => {
     poolForTest = {
-      query: vi
-        .fn()
-        .mockResolvedValue({ rows: [{ roles: ROLES, staff: STAFF, parents: PARENTS }] }),
+      query: vi.fn().mockResolvedValue({
+        rows: [{ roles: ROLES, staff: STAFF, parents: PARENTS, students: [] }],
+      }),
     };
     const queried: string[] = [];
     restReturning({}, queried);
@@ -809,7 +809,7 @@ describe('authMiddleware 的身分 SQL 路徑與 REST 退路（Hyperdrive A）',
     const queriedRest: string[] = [];
     restReturning({ user_roles: ROLES, staff: STAFF, parents: PARENTS }, queriedRest);
     const viaRest = (await (await app().request('/')).json()) as Body;
-    expect(queriedRest.sort()).toEqual(['parents', 'staff', 'user_roles']); // 真的走了 REST
+    expect(queriedRest.sort()).toEqual(['parents', 'staff', 'students', 'user_roles']); // 真的走了 REST
 
     expect(viaSql).toEqual(viaRest);
     expect(viaSql.selfRows.assignedCampusIds).toEqual(['c-1', 'c-2']);
@@ -824,7 +824,7 @@ describe('authMiddleware 的身分 SQL 路徑與 REST 退路（Hyperdrive A）',
     const res = await app().request('/');
     expect(res.status).toBe(200);
     expect(((await res.json()) as Body).roles).toEqual(['admin']);
-    expect(queried.sort()).toEqual(['parents', 'staff', 'user_roles']);
+    expect(queried.sort()).toEqual(['parents', 'staff', 'students', 'user_roles']);
   });
 
   // 形狀不對時若拿來用：roles 是字串 → map 會丟錯或變空（＝「沒有角色」）；
@@ -853,7 +853,9 @@ describe('authMiddleware 的身分 SQL 路徑與 REST 退路（Hyperdrive A）',
   it('SQL 回三個空陣列（例如連線角色被 RLS 擋住）→ 走 REST；REST 有角色就照樣授權', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     poolForTest = {
-      query: vi.fn().mockResolvedValue({ rows: [{ roles: [], staff: [], parents: [] }] }),
+      query: vi
+        .fn()
+        .mockResolvedValue({ rows: [{ roles: [], staff: [], parents: [], students: [] }] }),
     };
     const queried: string[] = [];
     restReturning({ user_roles: ROLES, staff: STAFF }, queried);
@@ -867,7 +869,9 @@ describe('authMiddleware 的身分 SQL 路徑與 REST 退路（Hyperdrive A）',
   it('SQL 與 REST 都說沒有角色 → 照實拒絕（防線不會變成放行）', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     poolForTest = {
-      query: vi.fn().mockResolvedValue({ rows: [{ roles: [], staff: [], parents: [] }] }),
+      query: vi
+        .fn()
+        .mockResolvedValue({ rows: [{ roles: [], staff: [], parents: [], students: [] }] }),
     };
     restReturning({});
 
@@ -966,6 +970,97 @@ describe('authMiddleware：角色跟著身分資料的狀態走（#1846）', () 
  * 選「任課老師」身分後老師端顯示全校 13 班 40 位學生 —— 下游的範圍判斷都看
  * `roles.includes('admin')`，沒看 activeRole。選 teacher／parent 時這個請求只帶那一個角色。
  */
+/**
+ * 學生帳號 v1：學生＝家長的退化情形，scope 只含自己（parent-data-scope.md 擴充節）。
+ * 帳號狀態＝students.is_active AND account_active —— 學生停用或行政停用帳號都登不進來。
+ */
+describe('authMiddleware：學生帳號', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    getSession.mockReset();
+    fromMock.mockReset();
+    poolForTest = undefined;
+    clearIdentityCache();
+  });
+
+  function appWith(student: { is_active: boolean; account_active: boolean } | null) {
+    clearIdentityCache();
+    getSession.mockResolvedValue({ user: { id: 'user-st', orgId: 'org-1' } });
+    const results: Record<string, unknown[]> = {
+      user_roles: [{ role: 'student', permissions: [] }],
+      students: student ? [{ id: 'st-1', ...student }] : [],
+    };
+    fromMock.mockImplementation((table: string) => ({
+      select: () => ({
+        eq: () => eqChain(Promise.resolve({ data: results[table] ?? [], error: null })),
+      }),
+    }));
+    const app = new Hono<AppEnv>();
+    app.use('*', authMiddleware);
+    app.get('/parent', requireRoles('parent'), (c) => c.json({ ok: true }));
+    app.get('/whoami', (c) =>
+      c.json({
+        roles: c.get('roles'),
+        studentScope: c.get('studentScope'),
+        campusScope: c.get('campusScope'),
+      }),
+    );
+    return app;
+  }
+
+  it('在籍、帳號啟用 → 角色 student、範圍只有自己、不受分校限制', async () => {
+    const res = await appWith({ is_active: true, account_active: true }).request('/whoami');
+    expect(await res.json()).toEqual({
+      roles: ['student'],
+      studentScope: ['st-1'],
+      campusScope: null,
+    });
+  });
+
+  // fail-closed：mount 的角色清單還沒有 student（下一張 PR 才逐支開）
+  it('家長端路由（只收 parent）→ 403', async () => {
+    const res = await appWith({ is_active: true, account_active: true }).request('/parent');
+    expect(res.status).toBe(403);
+  });
+
+  it.each([
+    ['學生停用', { is_active: false, account_active: true }],
+    ['帳號停用', { is_active: true, account_active: false }],
+  ])('%s → 403 ACCOUNT_DISABLED', async (_label, student) => {
+    const res = await appWith(student).request('/whoami');
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: 'ACCOUNT_DISABLED' });
+  });
+
+  // 跟 staff／parents 不同：沒有列不算「沒停用」。角色拿掉 → 每支 mount 的 requireRoles 都擋
+  it('有 student 角色但沒有 students 列 → 沒有任何角色', async () => {
+    const res = await appWith(null).request('/whoami');
+    expect(((await res.json()) as { roles: string[] }).roles).toEqual([]);
+  });
+
+  it('SQL 與 REST 算出同一份（students 的 status 折法一致）', async () => {
+    poolForTest = {
+      query: vi.fn().mockResolvedValue({
+        rows: [
+          {
+            roles: [{ role: 'student', permissions: [] }],
+            staff: [],
+            parents: [],
+            students: [{ id: 'st-1', status: 'active' }],
+          },
+        ],
+      }),
+    };
+    const viaSql = await appWith({ is_active: true, account_active: true }).request('/whoami');
+    expect(fromMock).not.toHaveBeenCalled();
+    poolForTest = undefined;
+    const viaRest = await appWith({ is_active: true, account_active: true }).request('/whoami');
+    expect(fromMock).toHaveBeenCalledWith('students');
+    expect(viaSql.status).toBe(200);
+    expect(await viaSql.json()).toEqual(await viaRest.json());
+  });
+});
+
 describe('authMiddleware：選定老師或家長身分時只帶那一個角色的授權（#2694）', () => {
   afterEach(() => {
     getSession.mockReset();
