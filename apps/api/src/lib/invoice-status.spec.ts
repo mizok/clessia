@@ -70,6 +70,17 @@ describe('deriveInvoiceStatus', () => {
   it('沒有明細也沒有收款 → 未繳，不是繳清', () => {
     expect(deriveInvoiceStatus([], [], false)).toBe('unpaid');
   });
+
+  // 報名一律開單（12-07）：免收生的 0 元單開出來就是繳清，不進待收、不催繳
+  it('0 元單（有明細、應繳 0、沒收）→ 繳清，不是 open', () => {
+    const status = deriveInvoiceStatus([item(0)], [], false);
+    expect(status).toBe('paid');
+    expect(isOpenInvoice(status)).toBe(false);
+  });
+
+  it('0 元單作廢 → 作廢', () => {
+    expect(deriveInvoiceStatus([item(0)], [], true)).toBe('void');
+  });
 });
 
 // #898：作廢是**事實**（voided_at 欄位），不是從金額推出來的 —— 所以它蓋過其餘三態

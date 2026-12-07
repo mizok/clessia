@@ -2,6 +2,9 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { MessageService } from 'primeng/api';
 import { ParentsService, type ParentDetail } from '@core/parents.service';
 import { StudentsService } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
@@ -90,6 +93,9 @@ describe('ParentDetailDialogComponent', () => {
           provide: EnrollmentsService,
           useValue: enrollmentsServiceMock,
         },
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        MessageService,
         {
           provide: OverlayContainerService,
           useValue: {
@@ -111,88 +117,22 @@ describe('ParentDetailDialogComponent', () => {
     expect(text).toContain('報名班級');
   });
 
-  it('shows conflict prompt when enrollment API returns SCHEDULE_CONFLICT', () => {
-    enrollmentsServiceMock.create.mockReturnValueOnce(
-      throwError(() => ({
-        error: {
-          code: 'SCHEDULE_CONFLICT',
-          warnings: [
-            {
-              studentId: 'student-1',
-              conflictingClassId: 'class-conflict',
-              conflictingClassName: '英文 A',
-              conflictingCourseName: '英文',
-              weekday: 5,
-              startTime: '18:00:00',
-              endTime: '20:00:00',
-            },
-          ],
-        },
-      })),
-    );
-
-    (
-      fixture.componentInstance as unknown as {
-        enroll: (
-          student: ParentDetail['students'][number],
-          cls: { id: string; name: string },
-          force?: boolean,
-        ) => void;
-      }
-    ).enroll(parentDetail.students[0], { id: 'class-1', name: '數學 B' });
-
-    expect(fixture.componentInstance['conflictPrompt']()).toEqual({
-      student: parentDetail.students[0],
-      cls: { id: 'class-1', name: '數學 B' },
-      warnings: [
-        expect.objectContaining({
-          conflictingClassId: 'class-conflict',
-          weekday: 5,
-        }),
-      ],
-    });
-  });
-
-  it('shows quota notice when enrollment API returns OVER_QUOTA', () => {
-    enrollmentsServiceMock.create.mockReturnValueOnce(
-      throwError(() => ({
-        error: {
-          code: 'OVER_QUOTA',
-        },
-      })),
-    );
-
-    (
-      fixture.componentInstance as unknown as {
-        enroll: (
-          student: ParentDetail['students'][number],
-          cls: { id: string; name: string },
-          force?: boolean,
-        ) => void;
-      }
-    ).enroll(parentDetail.students[0], { id: 'class-1', name: '數學 B' });
-
-    expect(fixture.componentInstance['notice']()).toEqual({
-      severity: 'error',
-      summary: '班級人數已達上限',
-      detail: '無法加入，請聯絡管理員調整上限或改選其他班級',
-    });
-  });
-
-  it('retries with skipConflictCheck when confirming conflict enroll', () => {
-    fixture.componentInstance['conflictPrompt'].set({
-      student: parentDetail.students[0],
-      cls: { id: 'class-1', name: '數學 B' } as never,
-      warnings: [],
-    });
-
-    fixture.componentInstance['confirmConflictEnroll']();
-
-    expect(enrollmentsServiceMock.create).toHaveBeenLastCalledWith({
-      classId: 'class-1',
-      studentId: 'student-1',
-      skipConflictCheck: true,
-    });
+  // 報名一律開單（12-07）：選好班不再直接建報名，改開直接報名對話框（預填學生＋班）開單；
+  // 撞課、額滿由那支對話框處理
+  it('選好班 → 開直接報名對話框，預填學生與班，不自己打 create', () => {
+    const cmp = fixture.componentInstance as unknown as {
+      enroll: (
+        student: ParentDetail['students'][number],
+        cls: { id: string; name: string },
+      ) => void;
+      directEnroll: () => { open: (prefill: unknown) => void };
+      enrollClassOptions: () => unknown;
+    };
+    const open = vi.spyOn(cmp.directEnroll(), 'open').mockImplementation(() => undefined);
+    cmp.enroll(parentDetail.students[0], { id: 'class-1', name: '數學 B' });
+    expect(open).toHaveBeenCalledWith({ student: parentDetail.students[0], classId: 'class-1' });
+    expect(cmp.enrollClassOptions()).toEqual([{ label: '數學 B', value: 'class-1' }]);
+    expect(enrollmentsServiceMock.create).not.toHaveBeenCalled();
   });
 
   /**
@@ -251,32 +191,6 @@ describe('ParentDetailDialogComponent', () => {
       failed.detectChanges();
       expect(parentsServiceMock.get.mock.calls.length).toBe(before + 1);
       expect(failed.nativeElement.textContent).not.toContain('沒有讀到家長資料');
-    });
-
-    /**
-     * **反向對照**：擋住「把排課衝突提示那顆『取消』接到 `ref.close()`」那種修法。
-     *
-     * 那顆「取消」是**子流程**的取消（放棄這一次的衝突報名），
-     * 不是關閉對話框 —— 接錯的話使用者會在看衝突警告時整個視窗被關掉，
-     * 而他還沒決定要不要報名。
-     */
-    it('衝突提示的「取消」不得關掉對話框', () => {
-      fixture.componentInstance['conflictPrompt'].set({
-        student: parentDetail.students[0],
-        cls: { id: 'class-1', name: '數學 B' } as never,
-        warnings: [],
-      });
-      fixture.detectChanges();
-
-      const cancel = [...fixture.nativeElement.querySelectorAll('button')].find(
-        (b) => (b as HTMLElement).textContent?.trim() === '取消',
-      ) as HTMLButtonElement | undefined;
-      expect(cancel).toBeTruthy();
-
-      cancel!.click();
-
-      expect(dialogRefMock.close).not.toHaveBeenCalled();
-      expect(fixture.componentInstance['conflictPrompt']()).toBeNull();
     });
   });
 

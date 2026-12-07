@@ -1,7 +1,7 @@
 <!--
   A6 版（#991、#1314 F0／F2／F5）：色面（數字句）→ 灰工具列（搜尋、顯示停用方案、操作紀錄、新增）→
   價目表依計費模式分三章 → 收費期間。章＝左欄大字章頭（`app-chapter-head`）＋右側列，沒有表格、表頭。
-  價目表一次取全部、前端過濾（色面要含停用的數字；API 本來就沒分頁）。重疊期間只提醒、不擋。
+  價目表一次取全部、前端過濾（色面要含停用的數字；API 本來就沒分頁）。收費期間依期制分章（同期制不重疊，API 擋）。
 -->
 <app-page-open>
   <ng-container openTitle>
@@ -50,7 +50,7 @@
         [secondary]="secondaryAction"
         [secondaryOnDesktop]="false"
         (primaryClick)="openTemplateDialog()"
-        (secondaryClick)="openPeriodDialog()"
+        (secondaryClick)="openCalendarDialog()"
       >
         <app-audit-log-button (opened)="openAuditLog()" />
       </app-page-actions>
@@ -156,8 +156,11 @@
                       class="col-span-3 text-sm wide:col-auto wide:text-md"
                       [class.text-zinc-800]="item.isActive"
                       [class.text-zinc-600]="!item.isActive"
-                      >{{ item.isActive ? '啟用中' : '已停用 · 不出現在報名選單' }}</span
-                    >
+                      >{{ item.isActive ? '啟用中' : '已停用 · 不出現在報名選單' }}
+                      @if (calendarName(item.calendarId); as cal) {
+                        · {{ cal }}
+                      }
+                    </span>
                     <!-- 稿 `.ft__use a`：有人在用就連到報名進出、只看用這個方案的（#1314 F1b） -->
                     <span class="col-span-3 text-sm text-zinc-700 wide:col-auto wide:text-md">
                       @if (item.inUseCount > 0) {
@@ -193,6 +196,10 @@
   </section>
 
   <!-- ── 收費期間 ─────────────────────────────────────────────────────── -->
+  <!--
+    期制（billing-rules 規則 1）：兩層 —— 期制是章（左欄章頭＋章的動作），章裡列它的期。
+    期制是個位數，全部攤開不收合：收合要多按一下才看得到期，而這頁就是來看期的。
+  -->
   <section aria-labelledby="h-bp">
     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-zinc-200 pb-3">
       <h2
@@ -201,27 +208,17 @@
       >
         收費期間
       </h2>
-      <span class="text-md text-zinc-500">期繳用的具名日期區間</span>
-      <!-- 用模板建立（#2235）：一年用一次，收成一顆鈕開彈窗；手機也要有（新增期間在手機走底部托盤）。
-           兩顆包在同一個 items-center 裡：外層是 items-baseline（對齊標題），兩顆內容不同（一顆有圖示）會差幾 px -->
+      <span class="text-md text-zinc-500" data-testid="period-rule"
+        >同一期制裡的期不重疊；不同期制互不影響</span
+      >
       <div class="ml-auto flex items-center gap-2">
-        @if (periods().length > 0) {
-          <button
-            type="button"
-            class="inline-flex h-11 wide:h-[30px] items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 cursor-pointer enabled:hover:border-zinc-400 enabled:hover:bg-zinc-50 px-3 text-sm leading-normal font-semibold whitespace-nowrap"
-            data-testid="open-period-template"
-            (click)="openPeriodTemplateDialog()"
-          >
-            用模板建立
-          </button>
-        }
         <button
           type="button"
           class="hidden h-11 wide:h-[30px] items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 cursor-pointer enabled:hover:border-zinc-400 enabled:hover:bg-zinc-50 px-3 text-sm leading-normal font-semibold whitespace-nowrap wide:inline-flex"
-          data-testid="new-period-btn"
-          (click)="openPeriodDialog()"
+          data-testid="new-calendar-btn"
+          (click)="openCalendarDialog()"
         >
-          <i class="pi pi-plus text-lg" aria-hidden="true"></i>新增期間
+          <i class="pi pi-plus text-lg" aria-hidden="true"></i>新增期制
         </button>
       </div>
     </div>
@@ -229,66 +226,106 @@
     <!-- 第一次才是骨架；之後重抓保留舊內容並變淡（#1641 5b） -->
     <app-reload-veil [loading]="periodsLoading()">
       <app-skeleton reloadSkeleton label="收費期間載入中" [count]="2" />
-      @if (periods().length === 0) {
+      @if (calendarGroups().length === 0) {
         <app-empty-state
           icon="pi pi-calendar"
-          title="尚未建立收費期間"
-          description="一年兩期或照學期制都可以 —— 期間由你自己定義"
+          title="尚未建立期制"
+          description="期制是一組不重疊的期，例如「國中部學期制」。先建期制，再在底下建期"
         >
-          <div class="flex flex-wrap justify-center gap-2">
-            <p-button label="新增期間" icon="pi pi-plus" (onClick)="openPeriodDialog()" />
-            <button
-              type="button"
-              class="inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 cursor-pointer enabled:hover:border-zinc-400 enabled:hover:bg-zinc-50 px-4 text-md leading-normal font-semibold whitespace-nowrap"
-              data-testid="open-period-template"
-              (click)="openPeriodTemplateDialog()"
-            >
-              用模板建立
-            </button>
-          </div>
+          <p-button label="新增期制" icon="pi pi-plus" (onClick)="openCalendarDialog()" />
         </app-empty-state>
       } @else {
         <app-popup-menu #periodMenu [model]="periodMenuItems()" />
+        <app-popup-menu #calendarMenu [model]="calendarMenuItems()" />
 
-        <div>
-          @for (item of periods(); track item.id) {
-            <div
-              class="vt-row grid grid-cols-[minmax(0,1fr)_44px] items-center gap-x-3 gap-y-1 border-b border-zinc-200 py-3 wide:min-h-[60px] wide:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_minmax(0,1.2fr)_44px] wide:gap-x-6"
-              [attr.data-period]="item.id"
-              [style.view-transition-name]="'billing-period-' + item.id"
-            >
-              <!-- A6 `.bp__name`：期間名是字，編輯在列尾「⋯」 -->
-              <span
-                class="col-start-1 min-w-0 truncate text-lg font-bold text-zinc-900 wide:col-auto"
-                >{{ item.name }}</span
-              >
-              <span class="col-start-1 text-md text-zinc-800 tabular-nums wide:col-auto">
-                {{ formatRange(item) }}
-                @if (overlapsOf(item); as overlaps) {
-                  @if (overlaps.length > 0) {
-                    <small class="mt-0.5 block text-sm text-zinc-600"
-                      >跟「{{ overlaps.join('」「') }}」重疊（新舊制交接時本來就會，不影響）</small
-                    >
-                  }
+        @for (group of calendarGroups(); track group.calendar.id) {
+          <section
+            class="grid grid-cols-1 gap-2 border-b border-zinc-200 pt-6 pb-2 wide:grid-cols-[13rem_minmax(0,1fr)] wide:gap-8 wide:py-8"
+            [attr.aria-label]="group.calendar.name"
+            [attr.data-calendar]="group.calendar.id"
+          >
+            <div class="flex items-start gap-2">
+              <div class="min-w-0 flex-1">
+                <app-chapter-head
+                  class="block"
+                  [name]="group.calendar.name"
+                  [listRow]="true"
+                  [count]="group.periods.length"
+                  unit="期"
+                />
+                @if (!group.calendar.isActive) {
+                  <p class="m-0 mt-1 text-sm text-zinc-600">
+                    已停用 · 不能再新增期、不能被新方案選
+                  </p>
+                } @else if (group.calendar.description) {
+                  <p class="m-0 mt-1 text-sm text-zinc-600">{{ group.calendar.description }}</p>
                 }
-              </span>
-              <span class="col-start-1 text-md text-zinc-700 tabular-nums wide:col-auto">{{
-                periodUsageLabel(item.overlappingEnrollmentCount)
-              }}</span>
-              <div class="col-start-2 row-start-1 wide:col-auto wide:row-auto">
-                <!-- A6 `.more-btn`：40×40、圓角 md（手機 44，R3） -->
-                <button
-                  type="button"
-                  class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent px-1.5 py-px text-zinc-800 hover:bg-zinc-100 wide:size-10"
-                  [attr.aria-label]="item.name + ' 的更多動作'"
-                  (click)="openPeriodActionMenu($event, item)"
-                >
-                  <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
-                </button>
               </div>
+              <button
+                type="button"
+                class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent px-1.5 py-px text-zinc-800 hover:bg-zinc-100 wide:size-10"
+                [attr.aria-label]="group.calendar.name + ' 的更多動作'"
+                (click)="openCalendarActionMenu($event, group.calendar)"
+              >
+                <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
+              </button>
             </div>
-          }
-        </div>
+            <div>
+              @for (item of group.periods; track item.id) {
+                <div
+                  class="vt-row grid grid-cols-[minmax(0,1fr)_44px] items-center gap-x-3 gap-y-1 border-b border-zinc-200 py-3 wide:min-h-[60px] wide:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_minmax(0,1.2fr)_44px] wide:gap-x-6"
+                  [attr.data-period]="item.id"
+                  [style.view-transition-name]="'billing-period-' + item.id"
+                >
+                  <!-- A6 `.bp__name`：期間名是字，編輯在列尾「⋯」 -->
+                  <span
+                    class="col-start-1 min-w-0 truncate text-lg font-bold text-zinc-900 wide:col-auto"
+                    >{{ item.name }}</span
+                  >
+                  <span class="col-start-1 text-md text-zinc-800 tabular-nums wide:col-auto">{{
+                    formatRange(item)
+                  }}</span>
+                  <span class="col-start-1 text-md text-zinc-700 tabular-nums wide:col-auto">{{
+                    periodUsageLabel(item.overlappingEnrollmentCount)
+                  }}</span>
+                  <div class="col-start-2 row-start-1 wide:col-auto wide:row-auto">
+                    <!-- A6 `.more-btn`：40×40、圓角 md（手機 44，R3） -->
+                    <button
+                      type="button"
+                      class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent px-1.5 py-px text-zinc-800 hover:bg-zinc-100 wide:size-10"
+                      [attr.aria-label]="item.name + ' 的更多動作'"
+                      (click)="openPeriodActionMenu($event, item)"
+                    >
+                      <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                </div>
+              } @empty {
+                <p class="m-0 py-3 text-md text-zinc-600">這個期制還沒有期</p>
+              }
+              @if (group.calendar.isActive) {
+                <div class="flex flex-wrap gap-2 pt-3">
+                  <button
+                    type="button"
+                    class="inline-flex h-11 wide:h-[30px] items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 cursor-pointer enabled:hover:border-zinc-400 enabled:hover:bg-zinc-50 px-3 text-sm leading-normal font-semibold whitespace-nowrap"
+                    data-testid="new-period-btn"
+                    (click)="openPeriodDialog(undefined, group.calendar)"
+                  >
+                    <i class="pi pi-plus text-lg" aria-hidden="true"></i>新增期間
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex h-11 wide:h-[30px] items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 cursor-pointer enabled:hover:border-zinc-400 enabled:hover:bg-zinc-50 px-3 text-sm leading-normal font-semibold whitespace-nowrap"
+                    data-testid="open-period-template"
+                    (click)="openPeriodTemplateDialog(group.calendar)"
+                  >
+                    用模板建立
+                  </button>
+                </div>
+              }
+            </div>
+          </section>
+        }
       }
     </app-reload-veil>
 
@@ -312,14 +349,19 @@
         包 @if：投影的內容在頁面載入時就建好，那時還沒有 dialog 容器，名稱掛不上去 —— 打開時才建
       -->
       @if (periodTemplateDialogOpen()) {
-        <app-dialog-frame title="用模板建立" (closed)="setPeriodTemplateDialog(false)">
+        <app-dialog-frame
+          [title]="'用模板建立 · ' + (periodTemplateCalendar()?.name ?? '')"
+          (closed)="setPeriodTemplateDialog(false)"
+        >
           <fieldset
             class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0"
             data-testid="period-template"
           >
             <legend class="sr-only">選一個模板</legend>
             <p class="m-0 mb-1 text-md text-zinc-600">
-              照下一個學年一次建好一組期間，日期之後可以再改。
+              照下一個學年在「{{
+                periodTemplateCalendar()?.name
+              }}」一次建好一組期間，日期之後可以再改。
             </p>
             @for (t of templatePreviews(); track t.value) {
               <label

@@ -67,9 +67,12 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
     setCachedIdentity(session.user.id, loaded);
     identity = loaded;
   }
-  const { roleRows, staffRows, parentRows } = identity;
+  const { roleRows, staffRows, parentRows, studentRows } = identity;
 
-  const statuses = [...staffRows, ...parentRows].map((row) => (row as { status: string }).status);
+  // 學生帳號（students.user_id）也是一種身分：學生停用或帳號停用 → status 'inactive' → 登不進來
+  const statuses = [...staffRows, ...parentRows, ...studentRows].map(
+    (row) => (row as { status: string }).status,
+  );
 
   if (!isAccountUsable(statuses)) {
     return c.json({ error: '帳號已停用，請聯繫管理員', code: 'ACCOUNT_DISABLED' }, 403);
@@ -87,6 +90,7 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
     roleRows as Array<{ role: string; permissions?: unknown }>,
     staffRows as Array<{ status: string }>,
     parentRows as Array<{ status: string }>,
+    studentRows,
   );
   // 細部權限跟角色一樣**每個請求查表**（經 30 秒快取），不從 session 讀。
   // 一個人可以有多個角色，權限是它們的聯集。
@@ -105,7 +109,7 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   // `roles.includes('admin')` 都從這裡吃到縮過的值。選 admin 或沒帶 header → 不縮。
   // 「我是誰」（/api/me 的身分切換、推播偏好）讀 allRoles／allPermissions。
   const scopedRows =
-    activeRole === 'teacher' || activeRole === 'parent'
+    activeRole === 'teacher' || activeRole === 'parent' || activeRole === 'student'
       ? activeRoleRows.filter((row) => row.role === activeRole)
       : activeRoleRows;
   const roles = scopedRows.map((row) => row.role as string);
@@ -137,6 +141,7 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
         .parent_student_relations;
       return Array.isArray(links) ? links.map((link) => link.student_id) : [];
     }),
+    ownStudentIds: studentRows.filter((row) => row.status === 'active').map((row) => row.id),
   });
   c.set('studentScope', studentScope);
   // 家長端 route 只拿得到這個，拿不到原始 supabase（見 lib/child-db.ts）。
@@ -164,7 +169,7 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   return;
 });
 
-/** 身分三查。任何一支失敗回 null（呼叫端回 500），失敗原因印進 log。 */
+/** 身分四查。任何一支失敗回 null（呼叫端回 500），失敗原因印進 log。 */
 export async function loadIdentity(
   supabase: SupabaseClient,
   userId: string,
@@ -174,6 +179,7 @@ export async function loadIdentity(
     { data: roleRows, error: rolesError },
     { data: staffRows, error: staffError },
     { data: parentRows, error: parentError },
+    { data: studentRows, error: studentError },
   ] = await Promise.all([
     // `user_roles` 沒有 org_id 欄位：它的 org 由 `ba_user.orgId`（session）決定，一個 user 只屬於一個 org
     supabase.from('user_roles').select('role, permissions').eq('user_id', userId),
@@ -194,6 +200,12 @@ export async function loadIdentity(
       .select('status, name, parent_student_relations(student_id)')
       .eq('user_id', userId)
       .eq('org_id', orgId),
+    // 學生帳號（v1）：狀態＝學生在籍 AND 帳號沒被停用，形狀跟 identity-sql.ts 那條折成同一份
+    supabase
+      .from('students')
+      .select('id, is_active, account_active')
+      .eq('user_id', userId)
+      .eq('org_id', orgId),
   ]);
 
   // **失敗的原因要留下來。** 這三個 error 物件原本讀完就丟 —— 於是這條路只會在正式站
@@ -207,6 +219,7 @@ export async function loadIdentity(
       ['user_roles', rolesError],
       ['staff', staffError],
       ['parents', parentError],
+      ['students', studentError],
     ] as const
   ).filter(([, error]) => error);
 
@@ -220,7 +233,17 @@ export async function loadIdentity(
     return null;
   }
 
-  return { roleRows: roleRows ?? [], staffRows: staffRows ?? [], parentRows: parentRows ?? [] };
+  return {
+    roleRows: roleRows ?? [],
+    staffRows: staffRows ?? [],
+    parentRows: parentRows ?? [],
+    studentRows: (
+      (studentRows ?? []) as Array<{ id: string; is_active: boolean; account_active: boolean }>
+    ).map((row) => ({
+      id: row.id,
+      status: row.is_active && row.account_active ? 'active' : 'inactive',
+    })),
+  };
 }
 
 /**

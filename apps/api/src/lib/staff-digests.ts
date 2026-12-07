@@ -102,17 +102,19 @@ WHERE i.org_id = ANY($1) AND i.voided_at IS NULL AND i.due_date < $2::date`;
 
 /**
  * 待開單的期（同 upcoming-unbilled）：今天 < 開始日 ≤ 今天＋N 天。
- * 該開的＝在讀的期繳報名與這期重疊；已開的＝這期未作廢帳單的學費明細。
+ * 該開的＝在讀的期繳報名、方案的期制＝這期的期制、日期與這期重疊（同期 run）；已開的＝這期未作廢帳單的學費明細。
  * 不分校的數字（`*_all`）給全分校的人；分校清單（經班）給受限的人在 JS 數 —— 同路由的 inner join
  */
 const UNBILLED_SQL = `
 SELECT bp.org_id, bp.name, bp.start_date::text AS start_date,
        (SELECT count(*)::int FROM enrollments e
          WHERE e.org_id = bp.org_id AND e.status = 'active' AND e.billing_mode = 'period'
-           AND e.effective_from <= bp.end_date AND (e.effective_to IS NULL OR e.effective_to >= bp.start_date)) AS pending_all,
+           AND e.effective_from <= bp.end_date AND (e.effective_to IS NULL OR e.effective_to >= bp.start_date)
+           AND e.fee_template_id IN (SELECT ft.id FROM fee_templates ft WHERE ft.calendar_id = bp.calendar_id)) AS pending_all,
        COALESCE((SELECT array_agg(c.campus_id) FROM enrollments e JOIN classes c ON c.id = e.class_id
          WHERE e.org_id = bp.org_id AND e.status = 'active' AND e.billing_mode = 'period'
-           AND e.effective_from <= bp.end_date AND (e.effective_to IS NULL OR e.effective_to >= bp.start_date)), '{}') AS pending_campus_ids,
+           AND e.effective_from <= bp.end_date AND (e.effective_to IS NULL OR e.effective_to >= bp.start_date)
+           AND e.fee_template_id IN (SELECT ft.id FROM fee_templates ft WHERE ft.calendar_id = bp.calendar_id)), '{}') AS pending_campus_ids,
        (SELECT count(*)::int FROM invoice_items ii
           JOIN invoices i ON i.id = ii.invoice_id AND i.org_id = bp.org_id AND i.voided_at IS NULL
          WHERE ii.billing_period_id = bp.id) AS billed_all,

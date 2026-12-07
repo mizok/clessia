@@ -93,7 +93,7 @@ const ClassSchema = z
     /** 國小／國中模式的開關（kb/wiki/rules/contact-book-rules.md 規則 2）。
      *  開 = 用個人聯絡簿；關 = 走 class_logs 教務日誌 */
     usesContactBook: z.boolean(),
-    /** 目錄參考價的範本（#1175）。只回 id —— 金額要 `manage_finance` 才讀得到（`/api/fee-templates`） */
+    /** 目錄參考價的範本（#1175）。只回 id，金額去 `/api/fee-templates` 讀（12-07 起所有管理員都讀得到） */
     defaultFeeTemplateId: DbUuidSchema.nullable(),
     /** 家長端「推薦加選」的人工標記（#1118） */
     isRecommended: z.boolean(),
@@ -494,7 +494,7 @@ interface ClassExtras {
 
 /**
  * #1175：班級的目錄參考價。改它等於改家長在目錄上看到的價錢，所以門檻跟價目表同一個
- * （`/api/fee-templates` 是 `all: 'manage_finance'`），不是班級本身的 `manage_courses`。
+ * （`/api/fee-templates` 的寫入要 `manage_finance`），不是班級本身的 `manage_courses`。
  * 範本要屬於本 org（c1）且仍在使用 —— 停用的價目表不再對外報價（同報名挑範本只看 active）。
  * `undefined`（沒帶 key）＝不動，回 null 放行。
  */

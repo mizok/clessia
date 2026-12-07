@@ -6,6 +6,7 @@ import { MessageService } from 'primeng/api';
 
 import { AuthService } from '@core/auth.service';
 import { BillingPeriodsService } from '@core/billing-periods.service';
+import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
 import { StudentsService } from '@core/students.service';
@@ -13,16 +14,34 @@ import { SystemClockService } from '@core/system-clock.service';
 import { DirectEnrollDialogComponent } from './direct-enroll-dialog.component';
 
 const STUDENT = { id: 'stu-1', name: '陳大同' };
+// 期繳方案指一個期制（billing-rules 規則 1「期制」）
 const TEMPLATES = [
-  { id: 'ft-m', name: '國中月繳', billingMode: 'monthly', amount: 3000 },
-  { id: 'ft-p', name: '國中期繳', billingMode: 'period', amount: 15000 },
-  { id: 'ft-s', name: '堂數包', billingMode: 'session_pack', amount: 6000 },
+  { id: 'ft-m', name: '國中月繳', billingMode: 'monthly', calendarId: null, amount: 3000 },
+  { id: 'ft-p', name: '國中期繳', billingMode: 'period', calendarId: 'cal-term', amount: 15000 },
+  { id: 'ft-x', name: '會考衝刺', billingMode: 'period', calendarId: 'cal-exam', amount: 9000 },
+  { id: 'ft-s', name: '堂數包', billingMode: 'session_pack', calendarId: null, amount: 6000 },
 ];
-const PERIODS = [{ id: 'bp-1', startDate: '2027-02-01', endDate: '2027-06-30' }];
+const CALENDARS = [
+  { id: 'cal-term', name: '國中部學期制', isActive: true },
+  { id: 'cal-exam', name: '會考衝刺制', isActive: true },
+];
+const PERIODS = [
+  { id: 'bp-1', calendarId: 'cal-term', startDate: '2027-02-01', endDate: '2027-06-30' },
+  // 別的期制、日期涵蓋 8 月：學期制方案不能用它當首期
+  { id: 'bp-x', calendarId: 'cal-exam', startDate: '2027-07-01', endDate: '2027-09-30' },
+];
 
-/** 預設沒有財務權限（＝只能不建立，EN2 原本的行為）；SD9 的測試帶 manage_finance */
-function setup(permissions: readonly string[] = []) {
-  const create = vi.fn((_input: unknown) => of({ data: { id: 'enr-new' } }));
+/** 預設沒有財務權限（櫃台：照方案價開單）；議價／免費的測試帶 manage_finance */
+function setup(
+  permissions: readonly string[] = [],
+  history: { feeTemplateId: string | null }[] = [],
+) {
+  const create = vi.fn((_input: unknown) =>
+    of({
+      data: { id: 'enr-new' },
+      invoice: { id: 'inv-1', invoiceNo: 'INV-1', amount: 1700, dueDate: '2027-03-29' },
+    }),
+  );
   const prorationPreview = vi.fn((_input: unknown) =>
     of({
       fullAmount: 3100,
@@ -42,8 +61,13 @@ function setup(permissions: readonly string[] = []) {
   TestBed.configureTestingModule({
     imports: [DirectEnrollDialogComponent],
     providers: [
-      { provide: EnrollmentsService, useValue: { create, prorationPreview } },
+      {
+        provide: EnrollmentsService,
+        // list：學生既有的報名（新到舊），預選上次的方案
+        useValue: { create, prorationPreview, list: () => of({ data: history }) },
+      },
       { provide: BillingPeriodsService, useValue: { list: () => of({ data: PERIODS }) } },
+      { provide: BillingCalendarsService, useValue: { list: () => of({ data: CALENDARS }) } },
       {
         provide: AuthService,
         useValue: { hasPermission: (p: string) => permissions.includes(p) },
@@ -62,9 +86,11 @@ function setup(permissions: readonly string[] = []) {
   fixture.detectChanges();
   const cmp = fixture.componentInstance as any;
   const el = fixture.nativeElement as HTMLElement;
+  /** 學生、班、方案（一律開單：方案必填） */
   const fill = () => {
     cmp.onStudent(STUDENT);
     cmp.classId.set('class-1');
+    cmp.feeTemplateId.set('ft-m');
     fixture.detectChanges();
   };
   const hint = () => el.querySelector('[data-testid="direct-enroll-hint"]')?.textContent?.trim();
@@ -82,7 +108,7 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
 
   it('必填沒填：寫還差什麼、不送', () => {
     const { cmp, create, hint } = setup();
-    expect(hint()).toBe('還沒填：學生、開課班');
+    expect(hint()).toBe('還沒填：學生、開課班、費用方案');
     cmp.save();
     expect(create).not.toHaveBeenCalled();
   });
@@ -91,37 +117,51 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
     const { cmp, fixture, hint } = setup();
     cmp.onStudent('陳');
     cmp.classId.set('class-1');
+    cmp.feeTemplateId.set('ft-m');
     fixture.detectChanges();
     expect(hint()).toBe('還沒填：學生');
   });
 
-  it('送出建 active（計畫席 11-05 裁 (a)），模式預設月繳（稿選第一個），生效起預設台北今天，迄留白＝null', () => {
-    const { cmp, create, add, closed, fill } = setup();
+  // 報名一律開單（擁有者 12-07）：沒有「繳費單：建立／不建立」可選，一律帶 firstInvoice
+  it('一律開單：沒有繳費單選項，送 firstInvoice＋方案；模式預設月繳、生效起台北今天、迄留白＝null', () => {
+    const { cmp, create, add, closed, fill, el } = setup();
+    expect(el.querySelector('input[name="direct-enroll-invoice"]')).toBeNull();
+    expect(el.textContent).not.toContain('不建立');
     fill();
     cmp.save();
     expect(create).toHaveBeenCalledWith({
       classId: 'class-1',
       studentId: 'stu-1',
-      status: 'active',
+      firstInvoice: {},
       billingMode: 'monthly',
+      feeTemplateId: 'ft-m',
       effectiveFrom: '2027-03-15',
       effectiveTo: null,
       skipConflictCheck: false,
     });
-    expect(add).toHaveBeenCalledWith(
-      expect.objectContaining({ summary: '已幫 陳大同 報名 國二數學 A' }),
-    );
+    expect(add).toHaveBeenCalledWith({
+      severity: 'success',
+      summary: '已幫 陳大同 報名 國二數學 A',
+      detail: '開了第一期帳單 NT$1,700，收到錢才正式',
+    });
     expect(closed).toHaveBeenCalledWith({ id: 'enr-new' });
+  });
+
+  it('從學生頁／家長詳情開：預填學生與班，只差方案', () => {
+    const { fixture, cmp, hint } = setup();
+    fixture.componentInstance.open({ student: STUDENT, classId: 'class-1' });
+    fixture.detectChanges();
+    expect(cmp.pickedStudent()).toEqual(STUDENT);
+    expect(cmp.classId()).toBe('class-1');
+    expect(hint()).toBe('還沒填：費用方案');
   });
 
   it('計費模式與方案一起送；方案只列選定模式的，換模式清掉方案', () => {
     const { cmp, create, fill } = setup();
     fill();
     cmp.onMode('monthly');
-    expect(cmp.templateOptions().map((o: { value: string | null }) => o.value)).toEqual([
-      null,
-      'ft-m',
-    ]);
+    // 一律開單：沒有「未指定」
+    expect(cmp.templateOptions().map((o: { value: string | null }) => o.value)).toEqual(['ft-m']);
     cmp.feeTemplateId.set('ft-m');
     cmp.save();
     expect(create).toHaveBeenCalledWith(
@@ -129,6 +169,29 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
     );
     cmp.onMode('period');
     expect(cmp.feeTemplateId()).toBeNull();
+  });
+
+  // 一律開單：方案必填，沒有「未指定」
+  it('期繳方案依期制排、標籤帶期制名', () => {
+    const { cmp, fill } = setup();
+    fill();
+    cmp.onMode('period');
+    expect(cmp.templateOptions().map((o: { label: string }) => o.label)).toEqual([
+      '國中部學期制｜國中期繳（$15,000）',
+      '會考衝刺制｜會考衝刺（$9,000）',
+    ]);
+  });
+
+  it('選了有既有報名的學生：預選上次的方案與它的模式；已經選了方案就不蓋掉', () => {
+    const { cmp } = setup([], [{ feeTemplateId: null }, { feeTemplateId: 'ft-p' }]);
+    cmp.onStudent(STUDENT);
+    expect([cmp.mode(), cmp.feeTemplateId()]).toEqual(['period', 'ft-p']);
+
+    TestBed.resetTestingModule();
+    const picked = setup([], [{ feeTemplateId: 'ft-p' }]);
+    picked.cmp.feeTemplateId.set('ft-m');
+    picked.cmp.onStudent(STUDENT);
+    expect([picked.cmp.mode(), picked.cmp.feeTemplateId()]).toEqual(['monthly', 'ft-m']);
   });
 
   it('生效迄早於生效起：不送', () => {
@@ -183,21 +246,10 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
     expect(closed).not.toHaveBeenCalled();
   });
 
-  describe('繳費單（#2296 SD9）', () => {
-    it('有財務權限：預設「建立繳費單」（稿選第一個），方案必填、沒有「未指定」', () => {
-      const { cmp, fill, hint, create } = setup(['manage_finance']);
+  describe('首期帳單（#2296 SD9 → 報名一律開單 12-07）', () => {
+    it('底部唯讀首期試算（伺服器算，帶生效迄）', async () => {
+      const { cmp, fill, fixture, el, prorationPreview } = setup();
       fill();
-      expect(cmp.invoice()).toBe('create');
-      expect(cmp.templateOptions().map((o: { value: string | null }) => o.value)).toEqual(['ft-m']);
-      expect(hint()).toBe('還沒填：費用方案');
-      cmp.save();
-      expect(create).not.toHaveBeenCalled();
-    });
-
-    it('建立：送 pending_payment＋firstInvoice，底部唯讀首期試算（伺服器算，帶生效迄）', async () => {
-      const { cmp, fill, fixture, el, create, prorationPreview } = setup(['manage_finance']);
-      fill();
-      cmp.feeTemplateId.set('ft-m');
       cmp.to.set('2027-06-30');
       fixture.detectChanges();
       await fixture.whenStable();
@@ -211,19 +263,10 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
         '首期 NT$1,700（期間 31 天，實際 17 天（17/31），比例試算，可調整）',
       );
-      cmp.save();
-      expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          status: 'pending_payment',
-          billingMode: 'monthly',
-          feeTemplateId: 'ft-m',
-          firstInvoice: {},
-        }),
-      );
     });
 
     it('堂數制：要填堂數，送 sessionCount；首期＝方案金額不按比例', () => {
-      const { cmp, fill, fixture, el, hint, create } = setup(['manage_finance']);
+      const { cmp, fill, fixture, el, hint, create } = setup();
       fill();
       cmp.onMode('session_pack');
       cmp.feeTemplateId.set('ft-s');
@@ -235,49 +278,116 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       cmp.sessionCount.set(12);
       cmp.save();
       expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({ status: 'pending_payment', firstInvoice: { sessionCount: 12 } }),
+        expect.objectContaining({ feeTemplateId: 'ft-s', firstInvoice: { sessionCount: 12 } }),
+      );
+    });
+
+    it('期繳：首期用方案期制裡涵蓋生效起的那期試算', async () => {
+      const { cmp, fill, fixture, prorationPreview } = setup();
+      fill();
+      cmp.onMode('period');
+      cmp.feeTemplateId.set('ft-x');
+      cmp.from.set('2027-08-01');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(prorationPreview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ billingPeriodId: 'bp-x', feeTemplateId: 'ft-x' }),
       );
     });
 
     it('期繳：生效起沒有涵蓋的繳費期 → 不送，寫原因', () => {
-      const { cmp, fill, fixture, hint, create } = setup(['manage_finance']);
+      const { cmp, fill, fixture, hint, create } = setup();
       fill();
       cmp.onMode('period');
       cmp.feeTemplateId.set('ft-p');
       cmp.from.set('2027-08-01');
       fixture.detectChanges();
-      expect(hint()).toBe('沒有涵蓋生效起的繳費期，先到繳費期設定新增');
+      // 衝刺制的期涵蓋 8/1，但方案在學期制：不算
+      expect(hint()).toBe('這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增');
       cmp.save();
       expect(create).not.toHaveBeenCalled();
     });
+  });
 
-    it('不建立：送 active、不帶 firstInvoice、方案可不選', () => {
-      const { cmp, fill, create } = setup(['manage_finance']);
+  // 議價、免費是錢的決定（計畫席 12-07）：談定金額跟方案不同（含 0）要 manage_finance
+  describe('談定金額（議價／免費）', () => {
+    it('沒有財務權限：看不到談定金額欄，寫「照方案價開單」，送出不帶 agreedAmount', () => {
+      const { cmp, fill, el, create } = setup();
       fill();
-      cmp.invoice.set('none');
+      expect(el.querySelector('#direct-enroll-agreed')).toBeNull();
+      expect(
+        el.querySelector('[data-testid="direct-enroll-price-locked"]')?.textContent?.trim(),
+      ).toBe('照方案價開單；議價、免費要財務權限');
       cmp.save();
-      const body = create.mock.calls[0]![0] as Record<string, unknown>;
-      expect(body['status']).toBe('active');
-      expect(body).not.toHaveProperty('firstInvoice');
+      expect(create.mock.calls[0]![0]).not.toHaveProperty('agreedAmount');
     });
 
-    it('沒有財務權限：預設不建立，「建立」那顆 disabled', () => {
-      const { cmp, fixture, el } = setup();
+    it('免費（0）：原因必填；首期寫 0 元單；送 agreedAmount 0＋原因；成功寫「已繳清」', () => {
+      const { cmp, fill, fixture, el, hint, create, add } = setup(['manage_finance']);
+      create.mockReturnValueOnce(
+        of({
+          data: { id: 'enr-new' },
+          invoice: { id: 'inv-1', invoiceNo: 'INV-1', amount: 0, dueDate: '2027-03-29' },
+        }) as never,
+      );
+      fill();
+      cmp.onAgreed(0);
       fixture.detectChanges();
-      expect(cmp.invoice()).toBe('none');
-      const radios = el.querySelectorAll<HTMLInputElement>('input[name="direct-enroll-invoice"]');
-      expect([...radios].map((r) => r.disabled)).toEqual([true, false]);
-      expect(el.textContent).toContain('建立繳費單需要財務權限');
+      expect(hint()).toBe('還沒填：金額跟方案不同的原因');
+      expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
+        '首期 NT$0：開一張 0 元的帳單，直接繳清，原因寫在明細上',
+      );
+      cmp.save();
+      expect(create).not.toHaveBeenCalled();
+      cmp.note.set('老闆親戚，免學費');
+      fixture.detectChanges();
+      cmp.save();
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ agreedAmount: 0, adjustmentNote: '老闆親戚，免學費' }),
+      );
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: '開了一張 0 元的帳單，已繳清' }),
+      );
     });
 
-    it('伺服器回首期 0 元：對話框內叫人改選不建立、不關', () => {
+    it('談定＝方案價不用寫原因；清空談定欄回到照方案', () => {
+      const { cmp, fill, fixture, hint } = setup(['manage_finance']);
+      fill();
+      cmp.onAgreed(3000);
+      fixture.detectChanges();
+      expect(cmp.agreedDiffers()).toBe(false);
+      expect(hint()).toBe('');
+      cmp.onAgreed(2800);
+      expect(cmp.agreedDiffers()).toBe(true);
+      cmp.onAgreed('');
+      expect(cmp.agreed()).toBeNull();
+      expect(cmp.agreedDiffers()).toBe(false);
+    });
+
+    // 方案本身就是 0 元時「跟方案不同」不成立，但 0 元仍是免收、API 要原因 —— 不能只比方案金額
+    it('方案本身 0 元、談定 0：照樣要寫原因', () => {
+      const { cmp, fill, fixture, hint } = setup(['manage_finance']);
+      fill();
+      cmp.templates.set([
+        ...TEMPLATES,
+        { id: 'ft-0', name: '公益班', billingMode: 'monthly', amount: 0 },
+      ]);
+      cmp.feeTemplateId.set('ft-0');
+      cmp.onAgreed(0);
+      fixture.detectChanges();
+      expect(hint()).toBe('還沒填：金額跟方案不同的原因');
+    });
+
+    it.each([
+      ['ZERO_AMOUNT_NOTE_REQUIRED', '0 元要寫原因（為什麼不收）'],
+      ['FINANCE_REQUIRED', '議價、免費需要財務權限'],
+    ])('伺服器回 %s：對話框內寫「%s」、不關', (code, text) => {
       const { cmp, create, fill, fixture, hint, closed } = setup(['manage_finance']);
       fill();
-      cmp.feeTemplateId.set('ft-m');
-      create.mockReturnValueOnce(throwError(() => ({ error: { code: 'ZERO_AMOUNT' } })) as never);
+      create.mockReturnValueOnce(throwError(() => ({ error: { code } })) as never);
       cmp.save();
       fixture.detectChanges();
-      expect(hint()).toBe('首期金額是 0，免費請選「不建立」');
+      expect(hint()).toBe(text);
       expect(closed).not.toHaveBeenCalled();
     });
   });

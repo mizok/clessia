@@ -13,7 +13,13 @@ import billingRunsRoute from './billing-runs';
 const ORG = '00000000-0000-0000-0000-0000000000aa';
 const PERIOD = '00000000-0000-0000-0000-0000000000f1';
 
-const enrollment = (id: string, student: string, billing_mode: 'monthly' | 'period') => ({
+const CALENDAR = '00000000-0000-0000-0000-0000000000ca';
+const enrollment = (
+  id: string,
+  student: string,
+  billing_mode: 'monthly' | 'period',
+  calendar_id: string | null = billing_mode === 'period' ? CALENDAR : null,
+) => ({
   id,
   org_id: ORG,
   student_id: student,
@@ -23,7 +29,7 @@ const enrollment = (id: string, student: string, billing_mode: 'monthly' | 'peri
   effective_from: '2026-01-01',
   effective_to: null,
   agreed_amount: 3000,
-  fee_templates: null,
+  fee_templates: { amount: 3000, calendar_id },
   classes: { campus_id: 'campus-1' },
 });
 const meal = (id: string, student: string, date: string, stamped: string | null = null) => ({
@@ -44,6 +50,8 @@ function seed() {
       enrollment('e2', 's-billed', 'monthly'),
       enrollment('e3', 's-paused', 'period'),
       enrollment('e4', 's-new', 'period'),
+      // 期制（#2854）：別的期制的期繳報名不歸這期開
+      enrollment('e5', 's-other-cal', 'period', '00000000-0000-0000-0000-0000000000cb'),
     ],
     meal_records: [
       meal('m1', 's-new', '2026-03-02'),
@@ -82,7 +90,14 @@ function seed() {
     audit_logs: [],
     organizations: [{ id: ORG, invoice_due_days: 14 }],
     billing_periods: [
-      { id: PERIOD, org_id: ORG, start_date: '2026-02-01', end_date: '2026-07-31', name: '春' },
+      {
+        id: PERIOD,
+        org_id: ORG,
+        calendar_id: CALENDAR,
+        start_date: '2026-02-01',
+        end_date: '2026-07-31',
+        name: '春',
+      },
     ],
   });
 }
@@ -143,7 +158,7 @@ describe('POST /api/billing-runs/preview', () => {
     expect(pool.statements.some((s) => /insert|update|delete|BEGIN/i.test(s))).toBe(false);
   });
 
-  it('期：續課異動處理中的略過並列出，不算進張數與金額；沒有餐費', async () => {
+  it('期：續課異動處理中的略過並列出，不算進張數與金額；沒有餐費；別的期制的報名不算', async () => {
     const { body } = await preview(seed(), { billingPeriodId: PERIOD });
     expect(body).toMatchObject({
       students: 1,

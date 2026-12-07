@@ -16,10 +16,14 @@ import {
   type BillingMode,
   type FeeTemplate,
 } from '@core/fee-templates.service';
+import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 
 /**
  * 價目表表單。**沒有折扣欄位** —— 那是 billing-rules 規則 2 的刻意決定，不是漏掉的。
  * 實際談定的金額寫在每筆報名的 `agreedAmount` 上。
+ *
+ * **期繳方案必選一個期制**（billing-rules 規則 1「期制」）：報名的期制＝它方案的期制，期 run 靠它挑報名。
+ * 選單只列啟用中的期制（編輯時原本的期制就算停用了也留著）；有報名在用時換期制，API 回 409，訊息顯示在欄下。
  */
 @Component({
   selector: 'app-fee-template-form-dialog',
@@ -40,6 +44,7 @@ export class FeeTemplateFormDialogComponent {
   private readonly messageService = inject(MessageService);
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig);
+  private readonly calendarsService = inject(BillingCalendarsService);
 
   protected readonly template = signal<FeeTemplate | null>(this.config.data?.template ?? null);
   protected readonly isEditing = computed(() => this.template() !== null);
@@ -55,9 +60,24 @@ export class FeeTemplateFormDialogComponent {
     { label: '停用', value: false },
   ];
 
+  private readonly calendars = signal<BillingCalendar[]>([]);
+  protected readonly calendarOptions = computed(() =>
+    this.calendars().filter((c) => c.isActive || c.id === this.template()?.calendarId),
+  );
+  /** 期制欄下的錯誤（沒選、在用不能換、停用） */
+  protected readonly calendarError = signal<string | null>(null);
+
+  constructor() {
+    this.calendarsService.list().subscribe({
+      next: (res) => this.calendars.set(res.data),
+      error: () => this.calendarError.set('讀不到期制，請關掉再開一次'),
+    });
+  }
+
   protected readonly form = signal({
     name: this.template()?.name ?? '',
     billingMode: (this.template()?.billingMode ?? 'monthly') as BillingMode,
+    calendarId: this.template()?.calendarId ?? null,
     amount: this.template()?.amount ?? 0,
     isActive: this.template()?.isActive ?? true,
   });
@@ -67,6 +87,7 @@ export class FeeTemplateFormDialogComponent {
     value: ReturnType<typeof this.form>[K],
   ): void {
     this.form.update((f) => ({ ...f, [field]: value }));
+    if (field === 'billingMode' || field === 'calendarId') this.calendarError.set(null);
   }
 
   protected save(): void {
@@ -93,8 +114,21 @@ export class FeeTemplateFormDialogComponent {
       return;
     }
 
+    const isPeriod = form.billingMode === 'period';
+    if (isPeriod && !form.calendarId) {
+      this.calendarError.set('期繳方案要選一個期制');
+      return;
+    }
+
     this.saving.set(true);
-    const payload = { name, billingMode: form.billingMode, amount, isActive: form.isActive };
+    const payload = {
+      name,
+      billingMode: form.billingMode,
+      amount,
+      isActive: form.isActive,
+      // 非期繳一律送 null：從期繳改成月繳時期制跟著清掉
+      calendarId: isPeriod ? form.calendarId : null,
+    };
     const request = this.isEditing()
       ? this.service.update(this.template()!.id, payload)
       : this.service.create(payload);
@@ -109,6 +143,12 @@ export class FeeTemplateFormDialogComponent {
         this.ref.close(res.data);
       },
       error: (err) => {
+        const code = err.error?.code as string | undefined;
+        if (code?.startsWith('CALENDAR_')) {
+          this.calendarError.set(err.error.error);
+          this.saving.set(false);
+          return;
+        }
         this.messageService.add({
           severity: 'error',
           summary: this.isEditing() ? '更新失敗' : '新增失敗',

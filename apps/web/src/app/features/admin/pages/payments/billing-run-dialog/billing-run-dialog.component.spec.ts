@@ -180,6 +180,53 @@ describe('BillingRunDialogComponent', () => {
     expect(el.textContent).toContain('看這批帳單');
   });
 
+  // #2856 二讀 W7：開完重讀那一筆的預覽 —— 回到清單時狀態是「已開 N 張」，不是開帳前的「還沒開」
+  it('開完重讀那一筆的預覽', async () => {
+    await create({ '2026-12': preview({ students: 38 }) });
+    const calls = () =>
+      previewFn.mock.calls.filter((c) => (c[0] as BillingRunInput).periodMonth === '2026-12')
+        .length;
+    expect(calls()).toBe(1);
+    runButton()!.click();
+    fixture.detectChanges();
+    expect(calls()).toBe(2);
+  });
+
+  // W11：開帳失敗 → 收起「執行中」，鈕能再按（不卡死）
+  it('開帳失敗：toast 之外鈕回到可按，再按會再送一次', async () => {
+    await create({ '2026-12': preview({ students: 38 }) });
+    run.mockReturnValue(throwError(() => ({ error: { error: '壞了' } })));
+    runButton()!.click();
+    fixture.detectChanges();
+    expect(runButton()?.disabled).toBe(false);
+    expect(runButton()?.textContent?.trim()).toBe('開 38 張帳單');
+    runButton()!.click();
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  // W6：「其他月份」打到一半（不是 yyyy-MM）不拿去預覽、不換選取；打完整才換
+  it('其他月份：格式不完整不預覽不換；完整的才預選', async () => {
+    await create({ '2026-12': preview({ students: 1 }), '2026-05': preview({ students: 2 }) });
+    const cmp = (
+      fixture as unknown as { componentInstance: { pickOtherMonth: (m: string) => void } }
+    ).componentInstance;
+    previewFn.mockClear();
+    cmp.pickOtherMonth('2026-0');
+    fixture.detectChanges();
+    expect(previewFn).not.toHaveBeenCalled();
+    expect(runButton()?.textContent?.trim()).toBe('開 1 張帳單');
+    cmp.pickOtherMonth('2026-05');
+    fixture.detectChanges();
+    expect(previewFn).toHaveBeenCalledWith({ periodMonth: '2026-05' });
+    expect(runButton()?.textContent?.trim()).toBe('開 2 張帳單');
+  });
+
+  // W10：不是今年的月份要寫年（「11 月」會被讀成今年 11 月）
+  it('跨年的月份寫年：「2025 年 11 月」', async () => {
+    await create({ '2025-11': preview({ students: 2 }) }, { month: '2025-11' });
+    expect(statuses()[0]).toBe('2025 年 11 月 · 月繳學費＋餐費 還沒開');
+  });
+
   it('點別筆就換那一筆的預覽與送出', async () => {
     await create({
       '2026-12': preview({ students: 1 }),

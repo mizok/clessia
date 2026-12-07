@@ -1,9 +1,9 @@
 ---
 title: 家長端的資料範圍模型
-summary: 家長端引入第三個授權維度（org → 分校 → 學生）。範圍在 middleware 注入、家長端 route 拿不到原始 supabase、只拿得到已綁 scope 的 childDb（預審時修正，原本的「必填參數」推論守不住「根本沒呼叫」）；越權指名回 403 不回空；多重角色的身分判定改看 activeRole。拒絕每支 route 自己 join、RLS、前端過濾三種替代。學生帳號是家長的退化情形（scope 只含自己），模型天然相容、v1 不做。2026-10-03 起家長端寫入走 childDb.insert／update、機構參考資料走 orgRef（#1119）。
+summary: 家長端引入第三個授權維度（org → 分校 → 學生）。範圍在 middleware 注入、家長端 route 拿不到原始 supabase、只拿得到已綁 scope 的 childDb（預審時修正，原本的「必填參數」推論守不住「根本沒呼叫」）；越權指名回 403 不回空；多重角色的身分判定改看 activeRole。拒絕每支 route 自己 join、RLS、前端過濾三種替代。學生帳號是家長的退化情形（scope 只含自己）：2026-12-07 擁有者裁定做 v1，middleware 多查 students.user_id、範圍＝[自己]，route 不改模型。2026-10-03 起家長端寫入走 childDb.insert／update、機構參考資料走 orgRef（#1119）。
 category: architecture
 status: draft
-updated: 2026-10-23
+updated: 2026-12-08
 tags: [architecture, parent, authorization, security]
 ---
 
@@ -202,10 +202,25 @@ c1 的違反例就是這個：「僅靠前端不顯示按鈕來『限制』」�
 - **跨機構的家長**（同一個人在兩間補習班都有小孩）—— `org_id` 那層已經處理，
   不在這份設計的範圍
 
-## 擴充節：學生自己的帳號（v1 不做，但模型已經相容）
+## 擴充節：學生自己的帳號（2026-12-07 轉正）
 
-**使用者裁定 v1 不做學生帳號。** 這一節寫下來的原因是：**做的時候不需要改這個模型**，
-而知道這件事會影響現在的實作長什麼樣。
+> 2026-09-05 裁 v1 不做時留了一句「做的時候不需要改這個模型」。**2026-12-07 擁有者裁定做**
+> （七題全照建議：不限年級、學生不能請假、看成績、看不到帳單與餐費、聯絡簿簽收仍是家長、
+> 家長 App 不能替孩子開帳號、打卡不接帳號）—— 照那句走，模型沒有改。
+
+### 實際接法（資料層＋身分，第一張 PR）
+
+- `user_role` 加 `'student'`，照 kiosk 先例 **fail-closed**：mount 的角色清單一開始都不含它，
+  家長端唯讀路由再逐支打開；**寫入（請假、申請、簽收、餐費、帳單）一律只給 parent**。
+- `students.user_id`（可空、UNIQUE，引用 `ba_user`）＝這位學生的帳號；`students.account_active`
+  是行政「停用帳號」用，跟學生本身的 `is_active` 分開。
+- `authMiddleware` 的身分查詢（`lib/identity-sql.ts` 與 REST 退路 `loadIdentity`）多查 students，
+  狀態折成 `is_active AND account_active` → `'active'`／`'inactive'`，跟 staff／parents 一起進
+  `isAccountUsable`：**學生停用或帳號停用都登不進來**。
+- `usableRoleRows`：student 跟著 students 列走，而且**跟 staff／parents 刻意相反 —— 沒有列就沒有學生身分**
+  （bootstrap 例外只對 staff 有意義）。
+- `resolveStudentScope`：parent → 關聯的孩子；student → 自己那一列；兩者都有（建帳號時擋）以家長為準、不合併。
+  `campusScope` 對學生是 `null`（非管理員都不受分校限制，範圍由 studentScope 把關）。
 
 ### 為什麼天然相容
 

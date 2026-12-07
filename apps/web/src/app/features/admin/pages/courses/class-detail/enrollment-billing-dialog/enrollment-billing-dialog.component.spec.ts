@@ -20,6 +20,7 @@ const feeTemplate = (overrides?: Partial<FeeTemplate>): FeeTemplate => ({
   orgId: 'org-1',
   name: '國中主科月繳',
   billingMode: 'monthly',
+  calendarId: null,
   amount: 4500,
   isActive: true,
   createdAt: '2026-08-01T00:00:00.000Z',

@@ -167,13 +167,23 @@ const money = (n: number): string => n.toLocaleString('en-US');
  *
  * `billed <= 0`：「9 月還沒有開帳。」、沒有副行（`sub` 為 null，頁面退回預設副行）。
  * 沒有未收（`outstanding <= 0`）：「都收到了。」；沒有逾期：「沒有逾期。」
+ * 有 0 元單（免收，報名一律開單 12-07）：副行尾巴加「免收 N 張，不算營收。」—— 金額全是 0，
+ * 不動上面任何一個數字。
  */
 export function revenueHeadline(
-  figures: { billed: number; outstanding: number; overdueOutstanding: number },
+  figures: {
+    billed: number;
+    outstanding: number;
+    overdueOutstanding: number;
+    waivedCount?: number;
+  },
   periodShort: string,
 ): { first: string; second: string | null; sub: string | null } {
   const split = billedBreakdown(figures);
-  if (!split) return { first: `${periodShort}還沒有開帳。`, second: null, sub: null };
+  const waived = figures.waivedCount ? `免收 ${figures.waivedCount} 張，不算營收。` : '';
+  if (!split) {
+    return { first: `${periodShort}還沒有開帳。`, second: null, sub: waived || null };
+  }
   const owes = figures.outstanding > 0;
   const overdue =
     figures.overdueOutstanding > 0
@@ -182,7 +192,7 @@ export function revenueHeadline(
   return {
     first: `${periodShort}開帳 NT$ ${money(figures.billed)}，`,
     second: owes ? `還有 NT$ ${money(figures.outstanding)} 沒收到。` : '都收到了。',
-    sub: `已收回 ${split.collectedPctInt}%${owes ? `；${overdue}` : '。'}`,
+    sub: `已收回 ${split.collectedPctInt}%${owes ? `；${overdue}` : '。'}${waived}`,
   };
 }
 

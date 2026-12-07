@@ -50,6 +50,8 @@ DECLARE
   v_wenshan    uuid;
   v_jingmei    uuid;
   v_period_now uuid;
+  v_cal_term   uuid;     -- 期制：國中部學期制
+  v_cal_exam   uuid;     -- 期制：會考衝刺制
   v_t          uuid[];   -- 六位老師的 staff.id，順序同 kb 頁
   v_cls        uuid[] := ARRAY[]::uuid[];
   v_room       uuid;
@@ -94,6 +96,7 @@ BEGIN
   DELETE FROM public.schools             WHERE org_id = v_org;
   DELETE FROM public.fee_templates       WHERE org_id = v_org;
   DELETE FROM public.billing_periods     WHERE org_id = v_org;
+  DELETE FROM public.billing_calendars   WHERE org_id = v_org;  -- 期與方案都清掉之後才刪得動（RESTRICT）
   DELETE FROM public.notifications       WHERE org_id = v_org;
   DELETE FROM public.announcements       WHERE org_id = v_org;
   DELETE FROM public.grade_promotions    WHERE org_id = v_org;
@@ -329,22 +332,34 @@ BEGIN
   -- ==========================================================================
   -- 5. 收費範本、收費期間
   -- ==========================================================================
-  INSERT INTO public.fee_templates (org_id, name, billing_mode, amount, is_active) VALUES
-    (v_org, '國中月繳',         'monthly',      4800,  true),
-    (v_org, '國一月繳',         'monthly',      4200,  true),
-    (v_org, '國小月繳',         'monthly',      3600,  true),
-    (v_org, '國二英文期繳',     'period',       18000, true),
-    (v_org, '國三數學 12 堂',   'session_pack', 6000,  true),
-    (v_org, '舊版國中月繳',     'monthly',      4500,  false);
+  -- 期制（billing-rules 規則 1）：同期制的期不重疊；會考衝刺制的期跟學期制重疊，示範跨期制互不影響
+  INSERT INTO public.billing_calendars (org_id, name, description)
+  VALUES (v_org, '國中部學期制', '照學期收，一年三期')
+  RETURNING id INTO v_cal_term;
+  INSERT INTO public.billing_calendars (org_id, name, description)
+  VALUES (v_org, '會考衝刺制', '會考前的衝刺檔期，跟學期不同步')
+  RETURNING id INTO v_cal_exam;
 
-  INSERT INTO public.billing_periods (org_id, name, start_date, end_date)
-  VALUES (v_org, to_char(v_term_start, 'YYYY') || ' 年 ' || to_char(v_term_start, 'FMMM') || '–'
+  INSERT INTO public.fee_templates (org_id, name, billing_mode, amount, is_active, calendar_id) VALUES
+    (v_org, '國中月繳',         'monthly',      4800,  true,  NULL),
+    (v_org, '國一月繳',         'monthly',      4200,  true,  NULL),
+    (v_org, '國小月繳',         'monthly',      3600,  true,  NULL),
+    (v_org, '國二英文期繳',     'period',       18000, true,  v_cal_term),
+    (v_org, '國三會考衝刺期繳', 'period',       15000, true,  v_cal_exam),
+    (v_org, '國三數學 12 堂',   'session_pack', 6000,  true,  NULL),
+    (v_org, '舊版國中月繳',     'monthly',      4500,  false, NULL);
+
+  INSERT INTO public.billing_periods (org_id, calendar_id, name, start_date, end_date)
+  VALUES (v_org, v_cal_term, to_char(v_term_start, 'YYYY') || ' 年 ' || to_char(v_term_start, 'FMMM') || '–'
                  || to_char(v_term_end, 'FMMM') || ' 月期', v_term_start, v_term_end)
   RETURNING id INTO v_period_now;
-  INSERT INTO public.billing_periods (org_id, name, start_date, end_date)
-  SELECT v_org, to_char(s0, 'YYYY') || ' 年 ' || to_char(s0, 'FMMM') || '–' || to_char(s0 + 111, 'FMMM') || ' 月期',
+  INSERT INTO public.billing_periods (org_id, calendar_id, name, start_date, end_date)
+  SELECT v_org, v_cal_term, to_char(s0, 'YYYY') || ' 年 ' || to_char(s0, 'FMMM') || '–' || to_char(s0 + 111, 'FMMM') || ' 月期',
          s0, s0 + 111
     FROM (VALUES (v_term_end + 1), (v_term_end + 113)) AS x(s0);
+  -- 會考衝刺制：一期，跟學期制的下一期重疊（不同期制可以重疊）
+  INSERT INTO public.billing_periods (org_id, calendar_id, name, start_date, end_date)
+  VALUES (v_org, v_cal_exam, '會考衝刺 ' || to_char(v_term_end + 30, 'YYYY'), v_term_end + 30, v_term_end + 150);
 
   -- ==========================================================================
   -- 6. 課程、班級、時段

@@ -13,6 +13,7 @@ const candidate = (over: Partial<Parameters<typeof planTuitionItems>[0][number]>
   enrollmentId: 'e1',
   studentId: 's1',
   fullAmount: 4500,
+  waivedNote: null,
   effectiveFrom: '2026-01-01',
   effectiveTo: null,
   ...over,
@@ -53,8 +54,43 @@ describe('planTuitionItems', () => {
     ).toEqual([]);
   });
 
-  it('沒有金額可用的報名跳過（沒設價目表也沒談定金額）', () => {
+  it('沒有金額可用的報名跳過（談定金額 null、方案 0 元或沒方案）', () => {
     expect(planTuitionItems([candidate({ fullAmount: 0 })], new Set(), period)).toEqual([]);
+  });
+
+  // 報名一律開單（擁有者 12-07）：談定金額明確 0 的免收生照開 0 元明細，原因寫在明細上
+  it('免收生（談定 0 元）照開 0 元明細，備註是原因；插班也是 0、不寫比例', () => {
+    expect(
+      planTuitionItems(
+        [
+          candidate({ fullAmount: 0, waivedNote: '老闆親戚，免學費' }),
+          candidate({
+            enrollmentId: 'e2',
+            fullAmount: 0,
+            waivedNote: '清寒',
+            effectiveFrom: '2026-03-12',
+          }),
+        ],
+        new Set(),
+        period,
+      ),
+    ).toEqual([
+      { enrollmentId: 'e1', studentId: 's1', amount: 0, note: '老闆親戚，免學費' },
+      { enrollmentId: 'e2', studentId: 's1', amount: 0, note: '清寒' },
+    ]);
+  });
+
+  it('免收生：這期完全沒讀不開、已開過不重開', () => {
+    expect(
+      planTuitionItems(
+        [candidate({ fullAmount: 0, waivedNote: '免', effectiveFrom: '2026-04-01' })],
+        new Set(),
+        period,
+      ),
+    ).toEqual([]);
+    expect(
+      planTuitionItems([candidate({ fullAmount: 0, waivedNote: '免' })], new Set(['e1']), period),
+    ).toEqual([]);
   });
 });
 
@@ -135,9 +171,11 @@ describe('detectEnrollmentsWithoutBillingMode', () => {
 
   it('三種模式都不算異常 —— 包含永遠不進 run 的 session_pack', () => {
     for (const mode of ['monthly', 'period', 'session_pack'] as const) {
-      expect(detectEnrollmentsWithoutBillingMode([
-        { id: 'e1', studentId: 's1', classId: 'c1', billingMode: mode },
-      ])).toEqual([]);
+      expect(
+        detectEnrollmentsWithoutBillingMode([
+          { id: 'e1', studentId: 's1', classId: 'c1', billingMode: mode },
+        ]),
+      ).toEqual([]);
     }
   });
 

@@ -12,6 +12,8 @@ import { environment } from '@env/environment';
 export interface BillingPeriod {
   id: string;
   orgId: string;
+  /** 所屬期制；建了就不能換 */
+  calendarId: string;
   name: string;
   /** YYYY-MM-DD */
   startDate: string;
@@ -23,7 +25,7 @@ export interface BillingPeriod {
 
 /** `GET /billing-periods` 列表專用（#1341）：create／update 的回應不帶計數 */
 export interface BillingPeriodListItem extends BillingPeriod {
-  /** 與這期日期重疊的在讀期繳報名數。**不代表刪不掉** —— 擋刪除的是已開的帳單明細 */
+  /** 這期會收到的在讀期繳報名數（方案期制＝這期期制、日期重疊）。**不代表刪不掉** —— 擋刪除的是已開的帳單明細 */
   overlappingEnrollmentCount: number;
 }
 
@@ -38,6 +40,7 @@ export interface UpcomingUnbilledPeriod {
 }
 
 export interface CreateBillingPeriodInput {
+  calendarId: string;
   name: string;
   startDate: string;
   endDate: string;

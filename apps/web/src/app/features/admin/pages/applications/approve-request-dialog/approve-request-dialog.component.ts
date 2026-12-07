@@ -17,7 +17,14 @@ import { InputTextModule } from 'primeng/inputtext';
 import { SelectModule } from 'primeng/select';
 import { forkJoin, of, switchMap, catchError } from 'rxjs';
 
+import { AuthService } from '@core/auth.service';
 import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
+import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
+import {
+  coveringPeriod,
+  feeTemplateOptions,
+  lastUsedTemplate,
+} from '../../enrollments/fee-template-options.util';
 import {
   EnrollmentsService,
   type ProrationPreview,
@@ -48,11 +55,11 @@ const ERROR_MESSAGES: Record<string, string> = {
   CLASS_FULL: '這班已額滿；要多收請先調高班級人數上限',
   NOT_APPROVABLE: '這筆申請已經不是待審核（可能已被處理），請重新整理',
   ALREADY_ENROLLED: '孩子已經在這班了',
-  NO_BILLING_PERIOD: '沒有涵蓋這天的繳費期，請先到設定建立',
+  NO_BILLING_PERIOD: '這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立',
   INVALID_FEE_TEMPLATE: '這張價目表已停用或計費模式不符，請重新選',
-  ZERO_AMOUNT: '首期金額不能是 0',
+  ZERO_AMOUNT_NOTE_REQUIRED: '0 元要寫原因（為什麼不收）',
   DUE_BEFORE_ISSUE: '繳費期限不能早於今天',
-  FINANCE_REQUIRED: '核准會開帳單，需要財務權限',
+  FINANCE_REQUIRED: '議價、免費或改首期金額需要財務權限',
   NOT_FOUND: '找不到這筆申請（可能已被刪除），請重新整理',
 };
 
@@ -133,23 +140,30 @@ const ERROR_MESSAGES: Record<string, string> = {
             </div>
 
             <div class="grid grid-cols-1 gap-x-3 gap-y-4 wide:grid-cols-2">
-              <div class="flex min-w-0 flex-col gap-1">
-                <label class="text-md font-semibold text-zinc-700" for="approve-agreed"
-                  >議定金額（選填）</label
-                >
-                <input
-                  id="approve-agreed"
-                  type="number"
-                  min="0"
-                  step="1"
-                  inputmode="numeric"
-                  pInputText
-                  class="w-full"
-                  placeholder="不填照價目表"
-                  [ngModel]="agreedAmount()"
-                  (ngModelChange)="agreedAmount.set($event)"
-                />
-              </div>
+              <!-- 議價、免費是錢的決定（12-07）：沒財務權限照方案價開單，欄位不給 -->
+              @if (canSetPrice) {
+                <div class="flex min-w-0 flex-col gap-1">
+                  <label class="text-md font-semibold text-zinc-700" for="approve-agreed"
+                    >議定金額（選填）</label
+                  >
+                  <input
+                    id="approve-agreed"
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputmode="numeric"
+                    pInputText
+                    class="w-full"
+                    placeholder="不填照價目表；免費填 0"
+                    [ngModel]="agreedAmount()"
+                    (ngModelChange)="agreedAmount.set($event === '' ? null : $event)"
+                  />
+                </div>
+              } @else {
+                <p class="m-0 self-end text-sm text-zinc-600" data-testid="price-locked">
+                  照價目表開單；議價、免費要財務權限
+                </p>
+              }
               @if (agreedAmount() !== null) {
                 <div class="flex min-w-0 flex-col gap-1">
                   <label class="text-md font-semibold text-zinc-700" for="approve-adjust-note"
@@ -203,7 +217,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 
             @if (noPeriod()) {
               <p class="m-0 text-md text-error-700" role="alert" data-testid="no-period">
-                沒有涵蓋這天的繳費期，請先到設定建立
+                這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立
               </p>
             }
           </div>
@@ -217,7 +231,8 @@ const ERROR_MESSAGES: Record<string, string> = {
                 <input
                   id="approve-amount"
                   type="number"
-                  min="1"
+                  min="0"
+                  [readonly]="!canSetPrice"
                   step="1"
                   inputmode="numeric"
                   pInputText
@@ -374,6 +389,7 @@ export class ApproveRequestDialogComponent implements OnInit {
   private readonly parentRequests = inject(ParentRequestsService);
   private readonly feeTemplates = inject(FeeTemplatesService);
   private readonly billingPeriods = inject(BillingPeriodsService);
+  private readonly billingCalendars = inject(BillingCalendarsService);
   private readonly enrollments = inject(EnrollmentsService);
   private readonly clock = inject(SystemClockService);
 
@@ -384,10 +400,11 @@ export class ApproveRequestDialogComponent implements OnInit {
   readonly closed = output<{ invoiceNo: string | null } | null>();
 
   private readonly injector = inject(Injector);
+  /** 議價（談定 ≠ 方案，含 0）、改首期金額要 manage_finance；核准本身只要 manage_students（12-07） */
+  protected readonly canSetPrice = inject(AuthService).hasPermission('manage_finance');
 
   protected readonly subtitle = computed(
-    () =>
-      `${this.request().student.name} · ${this.request().target.name}`,
+    () => `${this.request().student.name} · ${this.request().target.name}`,
   );
   /** 手機分步（#2396）：1 計費、2 首期帳單。桌機一直是 1、兩段都顯示 */
   protected readonly step = signal<1 | 2>(1);
@@ -399,6 +416,9 @@ export class ApproveRequestDialogComponent implements OnInit {
   protected readonly loading = signal(true);
   protected readonly templates = signal<FeeTemplate[]>([]);
   protected readonly periods = signal<BillingPeriod[]>([]);
+  private readonly calendars = signal<BillingCalendar[]>([]);
+  /** 這位學生上次用的方案（還在用的），預選用 */
+  private readonly lastTemplate = signal<FeeTemplate | null>(null);
 
   protected readonly mode = signal<BillingMode | null>(null);
   protected readonly templateId = signal<string | null>(null);
@@ -415,10 +435,14 @@ export class ApproveRequestDialogComponent implements OnInit {
   protected readonly errorMessage = signal<string | null>(null);
   protected readonly conflicts = signal<ScheduleConflictWarning[]>([]);
 
+  /** 期繳依期制排、標籤帶期制名：報名的期制＝它方案的期制（billing-rules 規則 1「期制」） */
   protected readonly templateOptions = computed(() =>
-    this.templates()
-      .filter((t) => t.billingMode === this.mode())
-      .map((t) => ({ label: `${t.name}（${t.amount.toLocaleString()} 元）`, value: t.id })),
+    feeTemplateOptions(
+      this.templates(),
+      this.calendars(),
+      this.mode(),
+      (amount) => `${amount.toLocaleString()} 元`,
+    ),
   );
 
   /** 家長選的模式跟實際選的不同：琥珀字提醒、不擋（#1727 B (b)） */
@@ -427,19 +451,22 @@ export class ApproveRequestDialogComponent implements OnInit {
     return parentMode && this.mode() && parentMode !== this.mode() ? parentMode : null;
   });
 
-  /** 期繳的首期 = 涵蓋生效起的那期；重疊取最晚開始（同 API 的 ORDER BY start_date DESC） */
-  private readonly coveringPeriod = computed(() => {
-    const day = this.effectiveFrom();
-    if (!day) return null;
-    return (
-      this.periods()
-        .filter((p) => p.startDate <= day && day <= p.endDate)
-        .sort((a, b) => b.startDate.localeCompare(a.startDate))[0] ?? null
-    );
-  });
+  /** 期繳的首期 = 方案期制裡涵蓋生效起的那期（同 API `enrollment-first-invoice`） */
+  private readonly coveringPeriod = computed(() =>
+    coveringPeriod(
+      this.periods(),
+      this.templates().find((t) => t.id === this.templateId()),
+      this.effectiveFrom(),
+    ),
+  );
 
+  /** 選了期繳方案、有生效起，方案的期制裡卻沒有涵蓋那天的期 */
   protected readonly noPeriod = computed(
-    () => this.mode() === 'period' && !!this.effectiveFrom() && !this.coveringPeriod(),
+    () =>
+      this.mode() === 'period' &&
+      !!this.templateId() &&
+      !!this.effectiveFrom() &&
+      !this.coveringPeriod(),
   );
 
   /** 伺服器試算（月繳、期繳）；參數不齊或堂數制回 null */
@@ -541,13 +568,24 @@ export class ApproveRequestDialogComponent implements OnInit {
   ngOnInit(): void {
     const r = this.request();
     this.effectiveFrom.set(r.preferredStartDate ?? this.today());
-    forkJoin([this.feeTemplates.list({ isActive: true }), this.billingPeriods.list()]).subscribe({
-      next: ([templates, periods]) => {
+    forkJoin([
+      this.feeTemplates.list({ isActive: true }),
+      this.billingPeriods.list(),
+      this.billingCalendars.list(),
+      // 學生上次的方案（預選）；讀不到不擋核准
+      this.enrollments
+        .list({ studentId: r.student.id, pageSize: 20 })
+        .pipe(catchError(() => of({ data: [] }))),
+    ]).subscribe({
+      next: ([templates, periods, calendars, history]) => {
         this.templates.set(templates.data);
         this.periods.set(periods.data);
-        // 預設：家長選的 → 班級預設範本的模式 → 不預選
+        this.calendars.set(calendars.data);
+        this.lastTemplate.set(lastUsedTemplate(history.data, templates.data));
+        // 預設：家長選的 → 上次的方案的模式 → 班級預設範本的模式 → 不預選
         const classDefault = templates.data.find((t) => t.id === r.defaultFeeTemplateId);
-        const mode = r.billingMode ?? classDefault?.billingMode ?? null;
+        const mode =
+          r.billingMode ?? this.lastTemplate()?.billingMode ?? classDefault?.billingMode ?? null;
         if (mode) this.setMode(mode);
         this.loading.set(false);
       },
@@ -558,12 +596,15 @@ export class ApproveRequestDialogComponent implements OnInit {
     });
   }
 
-  /** 換模式就重新預選價目表：班級預設（模式相符）→ 該模式唯一一張 → 不預選 */
+  /** 換模式就重新預選價目表：學生上次的方案 → 班級預設（都要模式相符）→ 該模式唯一一張 → 不預選 */
   protected setMode(mode: BillingMode): void {
     this.mode.set(mode);
     const ofMode = this.templates().filter((t) => t.billingMode === mode);
+    const last = ofMode.find((t) => t.id === this.lastTemplate()?.id);
     const classDefault = ofMode.find((t) => t.id === this.request().defaultFeeTemplateId);
-    this.templateId.set(classDefault?.id ?? (ofMode.length === 1 ? ofMode[0]!.id : null));
+    this.templateId.set(
+      last?.id ?? classDefault?.id ?? (ofMode.length === 1 ? ofMode[0]!.id : null),
+    );
   }
 
   protected weekdayLabel(weekday: number): string {

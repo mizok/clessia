@@ -29,6 +29,8 @@ export interface RevenueFigures {
   outstanding: number;
   /** `outstanding` 裡面已經過了 `due_date` 的部分 */
   overdueOutstanding: number;
+  /** 區間內開出的 0 元單（免收）張數；不進營收，只是讓人看得到有幾位沒收錢 */
+  waivedCount: number;
 }
 
 /**
