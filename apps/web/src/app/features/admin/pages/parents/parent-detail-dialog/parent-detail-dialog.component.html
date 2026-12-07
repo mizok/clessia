@@ -10,50 +10,6 @@
       />
     }
 
-    @if (conflictPrompt(); as prompt) {
-      <div class="flex flex-col gap-3 p-3 border border-warning-200 rounded-[8px] bg-warning-50">
-        <app-inline-notice
-          severity="warning"
-          summary="與其他班級時段衝突"
-          [detail]="'此學生已報名以下時段衝突的班級'"
-          [dismissible]="false"
-        />
-        <ul class="m-0 pl-5 text-md text-zinc-700 leading-[1.6]">
-          @for (
-            warning of prompt.warnings;
-            track warning.studentId +
-              '-' +
-              warning.conflictingClassId +
-              '-' +
-              warning.weekday +
-              '-' +
-              warning.startTime
-          ) {
-            <li>
-              {{ warning.conflictingCourseName }} · {{ warning.conflictingClassName }} （週{{
-                weekdayLabel(warning.weekday)
-              }}
-              {{ warning.startTime.substring(0, 5) }}–{{ warning.endTime.substring(0, 5) }}）
-            </li>
-          }
-        </ul>
-        <div class="flex justify-end gap-2">
-          <p-button
-            label="取消"
-            severity="secondary"
-            [text]="true"
-            (onClick)="cancelConflictPrompt()"
-          />
-          <p-button
-            label="仍要報名"
-            severity="warn"
-            [loading]="enrollingStudentId() === prompt.student.id"
-            (onClick)="confirmConflictEnroll()"
-          />
-        </div>
-      </div>
-    }
-
     @if (loading()) {
       <div class="p-2">
         <p-skeleton height="20px" width="60%" />
@@ -142,3 +98,5 @@
     <p-button label="關閉" [text]="true" severity="secondary" (onClick)="close()" />
   </ng-container>
 </app-dialog-frame>
+
+<app-direct-enroll-dialog [classes]="enrollClassOptions()" (closed)="onEnrolled($event)" />

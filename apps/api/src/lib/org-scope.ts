@@ -18,6 +18,7 @@ export type OrgTable =
   | 'announcements'
   | 'attendance_records'
   | 'audit_logs'
+  | 'billing_calendars'
   | 'billing_periods'
   | 'campuses'
   | 'checkin_cards'

@@ -80,13 +80,22 @@ run('#2493 待開單看分校範圍', () => {
       '數學',
     ]);
     const today = "(now() at time zone 'Asia/Taipei')::date";
+    // 期與方案在同一個期制（待開單只算方案期制＝這期期制的報名）；同期制的期不重疊
+    const cal = await one('insert into billing_calendars (org_id, name) values ($1, $2)', [
+      ctx.orgId,
+      '學期制',
+    ]);
+    const tpl = await one(
+      "insert into fee_templates (org_id, name, billing_mode, amount, calendar_id) values ($1, '期繳', 'period', 1000, $2)",
+      [ctx.orgId, cal],
+    );
     const period = (name: string, from: number, to: number) =>
       one(
-        `insert into billing_periods (org_id, name, start_date, end_date)
-         values ($1, $2, ${today} + ${from}, ${today} + ${to})`,
-        [ctx.orgId, name],
+        `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+         values ($1, $3, $2, ${today} + ${from}, ${today} + ${to})`,
+        [ctx.orgId, name, cal],
       );
-    fx.p1 = await period('P1', 5, 35);
+    fx.p1 = await period('P1', 5, 9);
     fx.p2 = await period('P2', 10, 40);
     const enrollIds: Record<string, string[]> = { c1: [], c2: [] };
     for (const [key, n] of [
@@ -112,9 +121,9 @@ run('#2493 待開單看分校範圍', () => {
           [ctx.orgId, `${key}-${i}`],
         );
         const enrollment = await one(
-          `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
-           values ($1, $2, $3, 'active', 'period', 1000, '2026-01-01')`,
-          [ctx.orgId, klass, student],
+          `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id, agreed_amount, effective_from)
+           values ($1, $2, $3, 'active', 'period', $4, 1000, '2026-01-01')`,
+          [ctx.orgId, klass, student, tpl],
         );
         enrollIds[key]!.push(enrollment);
       }
@@ -144,6 +153,8 @@ run('#2493 待開單看分校範圍', () => {
       'delete from invoices where org_id = $1',
       'delete from billing_periods where org_id = $1',
       'delete from enrollments where org_id = $1',
+      'delete from fee_templates where org_id = $1',
+      'delete from billing_calendars where org_id = $1',
       'delete from students where org_id = $1',
       'delete from classes where org_id = $1',
       'delete from courses where org_id = $1',

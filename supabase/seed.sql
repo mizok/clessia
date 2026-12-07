@@ -724,18 +724,32 @@ BEGIN
 
   -- ===== 計費地基（P1）=====
   -- 「期」是機構自建的具名日期區間，不是 enum —— 見 kb/wiki/rules/billing-rules.md
-  INSERT INTO public.billing_periods (org_id, name, start_date, end_date)
+  -- 期屬於期制（billing-rules 規則 1）：同期制的期不重疊，不同期制可以重疊。
+  -- 兩個期制：學期制收國中主科；會考衝刺制的期跟學期制重疊 —— 示範「跨期制互不影響」
+  INSERT INTO public.billing_calendars (org_id, name, description)
   VALUES
-    (demo_org_id, '2026 上學期 + 暑假', DATE '2026-02-01', DATE '2026-08-31'),
-    (demo_org_id, '2026 下學期 + 寒假', DATE '2026-09-01', DATE '2027-01-31')
+    (demo_org_id, '國中部學期制', '上學期＋暑假、下學期＋寒假，一年兩期'),
+    (demo_org_id, '會考衝刺制', '會考前的衝刺檔期，跟學期不同步')
   ON CONFLICT (org_id, name) DO NOTHING;
 
-  -- 價目表只給定價。實際談定的金額在 enrollments.agreed_amount（議價是常態）
-  INSERT INTO public.fee_templates (org_id, name, billing_mode, amount)
+  INSERT INTO public.billing_periods (org_id, calendar_id, name, start_date, end_date)
+  SELECT demo_org_id, bc.id, p.name, p.start_date, p.end_date
+    FROM (VALUES
+      ('國中部學期制', '2026 上學期 + 暑假', DATE '2026-02-01', DATE '2026-08-31'),
+      ('國中部學期制', '2026 下學期 + 寒假', DATE '2026-09-01', DATE '2027-01-31'),
+      ('會考衝刺制', '2027 會考衝刺', DATE '2027-01-15', DATE '2027-05-20')
+    ) AS p(calendar_name, name, start_date, end_date)
+    JOIN public.billing_calendars bc ON bc.org_id = demo_org_id AND bc.name = p.calendar_name
+  ON CONFLICT (org_id, name) DO NOTHING;
+
+  -- 價目表只給定價。實際談定的金額在 enrollments.agreed_amount（議價是常態）。
+  -- 期繳方案一定指一個期制（fee_templates_calendar_mode_check），其他模式一定不指
+  INSERT INTO public.fee_templates (org_id, name, billing_mode, amount, calendar_id)
   VALUES
-    (demo_org_id, '國中主科月繳', 'monthly'::public.billing_mode, 4500),
-    (demo_org_id, '國中主科期繳', 'period'::public.billing_mode, 24000),
-    (demo_org_id, '才藝班 10 堂', 'session_pack'::public.billing_mode, 6000)
+    (demo_org_id, '國中主科月繳', 'monthly'::public.billing_mode, 4500, NULL),
+    (demo_org_id, '國中主科期繳', 'period'::public.billing_mode, 24000,
+      (SELECT id FROM public.billing_calendars WHERE org_id = demo_org_id AND name = '國中部學期制')),
+    (demo_org_id, '才藝班 10 堂', 'session_pack'::public.billing_mode, 6000, NULL)
   ON CONFLICT (org_id, name) DO NOTHING;
 
   -- 讓 demo 報名帶上計費資料：數學班月繳、英文班期繳（同一批學生兩種模式並存，

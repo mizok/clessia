@@ -15,6 +15,7 @@ import { AuthService } from '@core/auth.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { BillingPeriodsService } from '@core/billing-periods.service';
+import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
 import { ApplicationsPage } from './applications.page';
@@ -108,7 +109,11 @@ async function setup(
       // 核准對話框（#1726）開起來會讀這三支；這裡只驗頁面怎麼開、關、toast
       { provide: FeeTemplatesService, useValue: { list: () => of({ data: [] }) } },
       { provide: BillingPeriodsService, useValue: { list: () => of({ data: [] }) } },
-      { provide: EnrollmentsService, useValue: { prorationPreview: () => of(null) } },
+      {
+        provide: EnrollmentsService,
+        useValue: { prorationPreview: () => of(null), list: () => of({ data: [] }) },
+      },
+      { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
       ...(query
         ? [
             {
@@ -588,12 +593,13 @@ describe('ApplicationsPage：家長 App 的申請（#1707）', () => {
       expect(dialog.textContent).toContain('林小華');
     });
 
-    it('沒有 manage_finance：核准鈕停用、寫「需要財務權限」（Q6）', async () => {
+    // 12-07 取代 Q6：照方案價核准只要 manage_students；議價才要財務（在核准對話框裡鎖）
+    it('沒有 manage_finance：核准鈕照樣能按、不寫「需要財務權限」', async () => {
       TestBed.resetTestingModule();
       const { el } = await setup([req()], []);
-      expect(approveButton(el)!.disabled).toBe(true);
-      expect(el.querySelector('[data-testid="parent-request-card"]')!.textContent).toContain(
-        '需要財務權限',
+      expect(approveButton(el)!.disabled).toBe(false);
+      expect(el.querySelector('[data-testid="parent-request-card"]')!.textContent).not.toContain(
+        '財務權限',
       );
     });
 

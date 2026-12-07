@@ -1,5 +1,5 @@
 /**
- * 一個家長看得到哪些學生。三層授權維度的第三層（org → 分校 → 學生），
+ * 一個家長（或學生本人，學生帳號 v1）看得到哪些學生。三層授權維度的第三層（org → 分校 → 學生），
  * 形狀照抄 `campus-scope.ts` —— 見 kb/wiki/architecture/parent-data-scope.md。
  */
 
@@ -16,12 +16,19 @@ export interface StudentScopeInput {
   readonly roles: readonly string[];
   /** 這個人在 `parent_student_relations` 裡關聯到的 student id */
   readonly relatedStudentIds: readonly string[];
+  /** 學生帳號：`students.user_id` 是這個人的那一列（最多一列，UNIQUE），只算 active 的 */
+  readonly ownStudentIds: readonly string[];
 }
 
+/**
+ * 學生是家長的退化情形（parent-data-scope.md 擴充節）：scope 只含自己。
+ * 同一個人同時有 parent 與 student 角色（建帳號時擋，不該發生）→ 以家長那份為準、**不合併**：
+ * 合併等於讓兩份身分互相加寬。選了學生身分（X-Active-Role）時 roles 只剩 student，走第二條。
+ */
 export function resolveStudentScope(input: StudentScopeInput): StudentScope {
-  if (!input.roles.includes('parent')) return null;
-
-  return input.relatedStudentIds;
+  if (input.roles.includes('parent')) return input.relatedStudentIds;
+  if (input.roles.includes('student')) return input.ownStudentIds;
+  return null;
 }
 
 /**

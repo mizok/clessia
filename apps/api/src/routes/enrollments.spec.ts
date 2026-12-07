@@ -40,6 +40,24 @@ vi.mock('../lib/enrollment-first-invoice', () => ({
   },
 }));
 
+/**
+ * 0 元單直接 active 時回補請假出勤（同收款轉正式）—— 包住真的實作，其他路由（batch／copy）照常跑假 DB，
+ * 這裡只多記一筆「有沒有叫、帶什麼」
+ */
+const leaveSync = vi.hoisted(() => ({ calls: [] as Array<Record<string, unknown>> }));
+vi.mock('../lib/enrollment-leave-sync', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../lib/enrollment-leave-sync')>();
+  return {
+    ...real,
+    syncLeaveAttendanceForEnrollment: (
+      input: Parameters<typeof real.syncLeaveAttendanceForEnrollment>[0],
+    ) => {
+      leaveSync.calls.push(input as unknown as Record<string, unknown>);
+      return real.syncLeaveAttendanceForEnrollment(input);
+    },
+  };
+});
+
 /** NewEnrollment → supabase insert 的 snake_case 形狀（替身寫進假資料、斷言寫入內容用） */
 function seatRowPayload(input: SeatInput, r: NewEnrollment): Record<string, unknown> {
   return {
@@ -861,42 +879,29 @@ describe('checkEnrollmentPreconditions', () => {
   });
 });
 
+// 單筆的額滿／已在班改由開帳交易回（見下一個 describe 的 outcome 表）；這裡只剩衝堂那段（交易之前）
 describe('POST /api/enrollments route integration', () => {
   const classId = '11111111-1111-4111-8111-111111111111';
   const conflictingClassId = '22222222-2222-4222-8222-222222222222';
   const studentId = '33333333-3333-4333-8333-333333333333';
-
-  it('returns 400 OVER_QUOTA for single enrollment when class is full', async () => {
-    const app = createEnrollmentsTestApp({
-      classes: [{ id: classId, org_id: 'org-1', max_students: 1 }],
-      enrollments: [
-        {
-          org_id: 'org-1',
-          class_id: classId,
-          student_id: '55555555-5555-4555-8555-555555555555',
-          status: 'active',
-          effective_from: '2026-04-01',
-        },
-      ],
-    });
-
-    const response = await app.request('/api/enrollments', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ classId, studentId }),
-    });
-    const payload = (await response.json()) as {
-      code: string;
-      quota: number;
-      currentActive: number;
+  const createdId = '44444444-4444-4444-8444-444444444444';
+  // 報名一律開單：計費模式、費用方案、firstInvoice 必帶
+  const billing = {
+    billingMode: 'monthly',
+    feeTemplateId: '66666666-6666-4666-8666-666666666666',
+    firstInvoice: {},
+  };
+  beforeEach(() => {
+    firstInvoice.calls.length = 0;
+    firstInvoice.outcome = {
+      status: 'done',
+      enrollmentId: createdId,
+      enrollmentStatus: 'pending_payment',
+      invoiceId: 'inv-1',
+      invoiceNo: null,
+      amount: 1000,
+      dueDate: '2026-11-04',
     };
-
-    expect(response.status).toBe(400);
-    expect(payload).toMatchObject({
-      code: 'OVER_QUOTA',
-      quota: 1,
-      currentActive: 1,
-    });
   });
 
   it('returns 409 with warnings when single enrollment hits schedule conflict', async () => {
@@ -939,7 +944,7 @@ describe('POST /api/enrollments route integration', () => {
     const response = await app.request('/api/enrollments', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ classId, studentId }),
+      body: JSON.stringify({ classId, studentId, ...billing }),
     });
     const payload = (await response.json()) as {
       code: string;
@@ -969,6 +974,15 @@ describe('POST /api/enrollments route integration', () => {
         },
       ],
       enrollments: [
+        // 建完重讀回應的那一列（真的寫入在 contract 驗）
+        {
+          id: createdId,
+          org_id: 'org-1',
+          class_id: classId,
+          student_id: studentId,
+          status: 'pending_payment',
+          effective_from: '2026-04-01',
+        },
         {
           org_id: 'org-1',
           class_id: conflictingClassId,
@@ -1000,6 +1014,7 @@ describe('POST /api/enrollments route integration', () => {
         classId,
         studentId,
         skipConflictCheck: true,
+        ...billing,
       }),
     });
     const payload = (await response.json()) as { data: { classId: string; studentId: string } };
@@ -1008,26 +1023,6 @@ describe('POST /api/enrollments route integration', () => {
     expect(payload.data).toMatchObject({
       classId,
       studentId,
-    });
-  });
-
-  it('returns 409 ALREADY_ENROLLED when unique constraint is hit', async () => {
-    const app = createEnrollmentsTestApp({
-      classes: [{ id: classId, org_id: 'org-1', max_students: null }],
-      duplicateOnInsert: new Set([`${classId}|${studentId}`]),
-    });
-
-    const response = await app.request('/api/enrollments', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ classId, studentId }),
-    });
-    const payload = (await response.json()) as { code: string; error: string };
-
-    expect(response.status).toBe(409);
-    expect(payload).toMatchObject({
-      code: 'ALREADY_ENROLLED',
-      error: '此學生已在此班',
     });
   });
 });
@@ -1076,6 +1071,7 @@ describe('POST /api/enrollments 的 firstInvoice（#2296 SD9 建立繳費單）'
     firstInvoice.outcome = {
       status: 'done',
       enrollmentId,
+      enrollmentStatus: 'pending_payment',
       invoiceId: 'inv-1',
       invoiceNo: 'INV-001',
       amount: 1000,
@@ -1084,7 +1080,7 @@ describe('POST /api/enrollments 的 firstInvoice（#2296 SD9 建立繳費單）'
     seatLock.impl = null;
   });
 
-  it('有財務權限：走共用交易，帶生效迄、台北今天當開帳日、分校範圍；回應多帶 invoice', async () => {
+  it('改首期金額＋有財務權限：走共用交易，帶生效迄、台北今天當開帳日、分校範圍；回應帶 invoice', async () => {
     const res = await post(appWith(), {
       ...body,
       effectiveTo: '2026-12-31',
@@ -1117,15 +1113,60 @@ describe('POST /api/enrollments 的 firstInvoice（#2296 SD9 建立繳費單）'
     ]);
   });
 
-  it('沒有財務權限 → 403 FINANCE_REQUIRED，不進交易', async () => {
-    const res = await post(appWith([]), body);
+  // 報名一律開單（擁有者 12-07）：開第一張單跟著 manage_students 走；議價／免費／改首期金額才要
+  // manage_finance —— 要比對方案金額，判斷在交易裡（契約驗），這裡守「權限有傳進去、結果對成 403」
+  it('交易拿到 canSetPrice：有財務權限 true、沒有 false（沒有也照樣報名開單 201）', async () => {
+    expect((await post(appWith([]), body)).status).toBe(201);
+    expect((await post(appWith(['manage_finance']), body)).status).toBe(201);
+    expect(firstInvoice.calls.map((c) => c['canSetPrice'])).toEqual([false, true]);
+  });
+
+  it('交易回 finance-required → 403 FINANCE_REQUIRED', async () => {
+    firstInvoice.outcome = { status: 'finance-required' };
+    const res = await post(appWith([]), { ...body, agreedAmount: 0, adjustmentNote: '免' });
     expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ code: 'FINANCE_REQUIRED' });
-    expect(firstInvoice.calls).toHaveLength(0);
+    expect(await res.json()).toMatchObject({
+      error: '議價、免費或改首期金額需要財務權限',
+      code: 'FINANCE_REQUIRED',
+    });
+  });
+
+  it('0 元單：交易回報名 active → 201，回應的 invoice 金額 0', async () => {
+    firstInvoice.outcome = { ...firstInvoice.outcome, enrollmentStatus: 'active', amount: 0 };
+    const res = await post(appWith([]), { ...body, agreedAmount: 0, adjustmentNote: '老闆親戚' });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ invoice: { amount: 0 } });
+    expect(firstInvoice.calls[0]).toMatchObject({ agreedAmount: 0, adjustmentNote: '老闆親戚' });
+  });
+
+  // 0 元單直接正式（同收款轉正式）→ 回補已請整天假的出勤；待繳費的等收款那條再補，這裡不叫
+  it('0 元單 active → 回補請假出勤（帶學生、班、生效起迄、經手人）；待繳費不叫', async () => {
+    leaveSync.calls.length = 0;
+    await post(appWith([]), body);
+    expect(leaveSync.calls).toHaveLength(0);
+
+    firstInvoice.outcome = { ...firstInvoice.outcome, enrollmentStatus: 'active', amount: 0 };
+    const res = await post(appWith([]), {
+      ...body,
+      effectiveTo: '2026-12-31',
+      agreedAmount: 0,
+      adjustmentNote: '老闆親戚',
+    });
+    expect(res.status).toBe(201);
+    expect(leaveSync.calls).toHaveLength(1);
+    expect(leaveSync.calls[0]).toMatchObject({
+      orgId: 'org-1',
+      studentId: body['studentId'],
+      classId: body['classId'],
+      effectiveFrom: body['effectiveFrom'],
+      effectiveTo: '2026-12-31',
+      recordedBy: expect.any(String),
+    });
   });
 
   it.each([
-    ['status 明給 active', { ...body, status: 'active' }],
+    ['沒有 firstInvoice（「不建立繳費單」拿掉了）', { ...body, firstInvoice: undefined }],
+    ['缺計費模式', { ...body, billingMode: undefined }],
     ['缺費用方案', { ...body, feeTemplateId: undefined }],
     ['堂數制缺堂數', { ...body, billingMode: 'session_pack' }],
   ])('%s → 400，不進交易', async (_, b) => {
@@ -1147,26 +1188,12 @@ describe('POST /api/enrollments 的 firstInvoice（#2296 SD9 建立繳費單）'
     [{ status: 'no-billing-period' }, 409, 'NO_BILLING_PERIOD'],
     [{ status: 'invalid-fee-template' }, 400, 'INVALID_FEE_TEMPLATE'],
     [{ status: 'amount-note-required', suggested: 1000 }, 400, 'AMOUNT_NOTE_REQUIRED'],
-    [{ status: 'zero-amount' }, 400, 'ZERO_AMOUNT'],
+    [{ status: 'zero-amount-note-required' }, 400, 'ZERO_AMOUNT_NOTE_REQUIRED'],
   ])('交易回 %o → %i %s', async (outcome, status, code) => {
     firstInvoice.outcome = outcome;
     const res = await post(appWith(), body);
     expect(res.status).toBe(status);
     expect(await res.json()).toMatchObject({ code });
-  });
-
-  it('沒有 firstInvoice（不建立）：不走開帳交易，照舊建 active', async () => {
-    const seen: string[] = [];
-    const app = appWith([]); // 替身 app 會接上自己的 seatLock.impl，要在它之後蓋掉
-    seatLock.impl = (input) => {
-      seen.push(input.rows[0]!.status);
-      return Promise.resolve({ status: 'done', inserted: [{ id: enrollmentId, studentId }] });
-    };
-    const res = await post(app, { ...body, firstInvoice: undefined });
-    expect(res.status).toBe(201);
-    expect(seen).toEqual(['active']);
-    expect(firstInvoice.calls).toHaveLength(0);
-    expect(await res.json()).not.toHaveProperty('invoice');
   });
 });
 
@@ -2231,6 +2258,26 @@ describe('B3 —— 報名的計費 API', () => {
     const CLASS_ID = '11111111-1111-4111-8111-111111111111';
     const STUDENT_ID = '22222222-2222-4222-8222-222222222222';
 
+    // 報名一律開單：計費模式、費用方案、firstInvoice 必帶；開帳交易由替身回
+    const createBody = {
+      classId: CLASS_ID,
+      studentId: STUDENT_ID,
+      billingMode: 'monthly',
+      feeTemplateId: '66666666-6666-4666-8666-666666666666',
+      firstInvoice: {},
+    };
+    beforeEach(() => {
+      firstInvoice.outcome = {
+        status: 'done',
+        enrollmentId: 'enr-1',
+        enrollmentStatus: 'pending_payment',
+        invoiceId: 'inv-1',
+        invoiceNo: 'INV-001',
+        amount: 3000,
+        dueDate: '2026-11-04',
+      };
+    });
+
     /** fire-and-forget：讓 logAudit 的 microtask 跑完 */
     const flush = async () => {
       await Promise.resolve();
@@ -2243,7 +2290,7 @@ describe('B3 —— 報名的計費 API', () => {
       await app.request('/api/enrollments', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ classId: CLASS_ID, studentId: STUDENT_ID, status: 'active' }),
+        body: JSON.stringify(createBody),
       });
       await flush();
 
@@ -2266,7 +2313,7 @@ describe('B3 —— 報名的計費 API', () => {
       await app.request('/api/enrollments', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ classId: CLASS_ID, studentId: STUDENT_ID, status: 'active' }),
+        body: JSON.stringify(createBody),
       });
       await flush();
 
@@ -2274,6 +2321,8 @@ describe('B3 —— 報名的計費 API', () => {
         student_id: 'stu-1',
         class_id: 'cls-1',
         agreed_amount: 3000,
+        invoice_id: 'inv-1',
+        amount: 3000,
       });
     });
 

@@ -19,6 +19,11 @@ export interface TuitionCandidate {
   studentId: string;
   /** `agreed_amount` 優先，沒有才用價目表的定價 */
   fullAmount: number;
+  /**
+   * 談定金額**明確是 0**（`agreed_amount = 0`，不是 null）＝免收生：照樣開 0 元明細，帳本看得到他在上
+   * （報名一律開單，擁有者 12-07）。值是寫在明細上的原因（`adjustment_note`）；不是免收生給 `null`
+   */
+  waivedNote: string | null;
   effectiveFrom: string;
   effectiveTo: string | null;
 }
@@ -45,7 +50,24 @@ export function planTuitionItems(
 
   for (const candidate of candidates) {
     if (alreadyBilledEnrollmentIds.has(candidate.enrollmentId)) continue;
-    // 沒設價目表也沒談定金額 —— 開一列 0 元只會讓帳單多一行看不懂的東西
+    if (candidate.waivedNote !== null) {
+      // 這期完全沒讀（同 prorateByDays 的 from > to）就不開
+      const from = candidate.effectiveFrom > period.start ? candidate.effectiveFrom : period.start;
+      const to =
+        candidate.effectiveTo && candidate.effectiveTo < period.end
+          ? candidate.effectiveTo
+          : period.end;
+      if (from > to) continue;
+      planned.push({
+        enrollmentId: candidate.enrollmentId,
+        studentId: candidate.studentId,
+        amount: 0,
+        note: candidate.waivedNote,
+      });
+      continue;
+    }
+    // 沒設價目表也沒談定金額（agreed_amount null、方案 0 元或沒方案）—— 那不是免收生，
+    // 開一列 0 元只會讓帳單多一行看不懂的東西
     if (candidate.fullAmount <= 0) continue;
 
     const { amount, note } = prorateByDays(candidate.fullAmount, period, {

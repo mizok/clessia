@@ -9,13 +9,13 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
+import type { BillingCalendar } from '@core/billing-calendars.service';
 
 /**
- * 收費期間表單。
+ * 收費期間表單。期一定屬於一個期制（從期制的章裡開；編輯時沿用、不能換）。
  *
- * 驗證**只有一條**：結束日不得早於開始日。**期間之間可以重疊，不要擋** ——
- * 過渡期（舊制最後一期與新制第一期）是真實情境，擋掉只會逼行政去改日期硬湊。
- * 後端的 `isValidPeriodRange` 也刻意只看單筆。
+ * 前端只驗結束日不早於開始日；**同期制不得重疊**由 API 擋（409 `OVERLAP`，訊息說撞到哪一期），
+ * 訊息顯示在日期欄下，不是 toast —— 要改的就是日期（billing-rules 規則 1「期制」）。
  */
 @Component({
   selector: 'app-billing-period-form-dialog',
@@ -30,6 +30,9 @@ export class BillingPeriodFormDialogComponent {
   private readonly config = inject(DynamicDialogConfig);
 
   protected readonly period = signal<BillingPeriod | null>(this.config.data?.period ?? null);
+  protected readonly calendar = signal<BillingCalendar | null>(this.config.data?.calendar ?? null);
+  /** 日期欄下的錯誤：結束日早於開始日、或跟同期制的期重疊（API 409） */
+  protected readonly dateError = signal<string | null>(null);
   protected readonly isEditing = computed(() => this.period() !== null);
   protected readonly saving = signal(false);
 
@@ -44,6 +47,7 @@ export class BillingPeriodFormDialogComponent {
     value: ReturnType<typeof this.form>[K],
   ): void {
     this.form.update((f) => ({ ...f, [field]: value }));
+    if (field !== 'name') this.dateError.set(null);
   }
 
   protected save(): void {
@@ -63,11 +67,7 @@ export class BillingPeriodFormDialogComponent {
     const endDate = toIsoDate(form.endDate);
 
     if (endDate < startDate) {
-      this.messageService.add({
-        severity: 'warn',
-        summary: '日期不合理',
-        detail: '結束日不得早於開始日',
-      });
+      this.dateError.set('結束日不得早於開始日');
       return;
     }
 
@@ -75,7 +75,7 @@ export class BillingPeriodFormDialogComponent {
     const payload = { name, startDate, endDate };
     const request = this.isEditing()
       ? this.service.update(this.period()!.id, payload)
-      : this.service.create(payload);
+      : this.service.create({ ...payload, calendarId: this.calendar()!.id });
 
     request.subscribe({
       next: (res) => {
@@ -87,6 +87,11 @@ export class BillingPeriodFormDialogComponent {
         this.ref.close(res.data);
       },
       error: (err) => {
+        if (err.error?.code === 'OVERLAP') {
+          this.dateError.set(err.error.error);
+          this.saving.set(false);
+          return;
+        }
         this.messageService.add({
           severity: 'error',
           summary: this.isEditing() ? '更新失敗' : '新增失敗',

@@ -22,7 +22,9 @@ export function notificationRoleFor(
   activeRole: string | null | undefined,
 ): string | null {
   return (
-    activeRole ?? (['teacher', 'parent', 'admin'] as const).find((r) => roles.includes(r)) ?? null
+    activeRole ??
+    (['teacher', 'parent', 'student', 'admin'] as const).find((r) => roles.includes(r)) ??
+    null
   );
 }
 

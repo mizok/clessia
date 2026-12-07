@@ -60,10 +60,12 @@ const EXPECTED: Record<string, Expected> = {
   '/api/contact-book': { roles: STAFF, write: 'basic_operations' },
   '/api/class-logs': { roles: STAFF, write: 'basic_operations' },
   '/api/login-links': { roles: ADMIN },
-  '/api/billing-periods': { roles: ADMIN, all: 'manage_finance' },
+  // 報名一律開單（12-07）：讀放給所有管理員（報名要選方案、看期制），寫仍要財務
+  '/api/billing-periods': { roles: ADMIN, write: 'manage_finance' },
+  '/api/billing-calendars': { roles: ADMIN, write: 'manage_finance' },
   // #1820：讀寫都要 manage_students；all_campuses 在路由內擋
   '/api/grade-promotions': { roles: ADMIN, all: 'manage_students' },
-  '/api/fee-templates': { roles: ADMIN, all: 'manage_finance' },
+  '/api/fee-templates': { roles: ADMIN, write: 'manage_finance' },
   '/api/public-applications': { roles: ADMIN, all: 'manage_students' },
   '/api/parent-requests': { roles: ADMIN, all: 'manage_students' },
   '/api/invoices': { roles: ADMIN, all: 'manage_finance' },

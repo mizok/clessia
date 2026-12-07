@@ -233,6 +233,18 @@ describe('revenueHeadline —— 色面句', () => {
     });
   });
 
+  // 報名一律開單（12-07）：0 元單不進營收，只在副行尾巴報張數
+  it('有免收單：副行尾巴加「免收 N 張，不算營收。」；只有免收單時副行就是這句', () => {
+    expect(revenueHeadline({ ...fig(498600, 323500, 81350), waivedCount: 2 }, '9 月').sub).toBe(
+      '已收回 35%；沒收到的裡面，逾期 NT$ 81,350。免收 2 張，不算營收。',
+    );
+    expect(revenueHeadline({ ...fig(0, 0), waivedCount: 1 }, '9 月')).toEqual({
+      first: '9 月還沒有開帳。',
+      second: null,
+      sub: '免收 1 張，不算營收。',
+    });
+  });
+
   it('billed 0 → 「9 月還沒有開帳。」，沒有第二段與副行', () => {
     expect(revenueHeadline(fig(0, 0), '9 月')).toEqual({
       first: '9 月還沒有開帳。',

@@ -134,6 +134,15 @@ run('核准後通知家長對真 DB（#1726 拆單 6）', () => {
         },
       });
     }
+
+    // 0 元單（免收，12-07）：不叫家長「繳 0 元」
+    const free = { ...input, requestId: randomUUID(), amount: 0 };
+    await notifyEnrollmentApproved(supabase, free);
+    const [freeRow] = await q<{ payload: { body: string } }>(
+      `SELECT payload FROM notifications WHERE dedupe_key = $1 LIMIT 1`,
+      [`enrollment_approved:${free.requestId}`],
+    );
+    expect(freeRow?.payload.body).toBe('林小華 報名 國二數學 A 已核准，這期不用繳費，可以開始上課');
   });
 
   // #1778：繳清完成申請的通知 —— 新的列舉值 `enrollment_completed`（#1788）真的寫得進去，

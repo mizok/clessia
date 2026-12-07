@@ -136,7 +136,7 @@ updated: 2026-12-05
 | `manage_students` | `students` `parents` `enrollments` 的**寫入**；`contact-logs` 的寫入（與 `basic_operations` **任一**即可） |
 | `manage_staff` | `staff` 的**寫入**（讀取刻意開放：排課指派、代課、人員挑選器要讀；**進頁**由前端 `permissionGuard` 擋，#1059） |
 | `basic_operations` | `attendance` `leaves` `daily-checkins` `contact-book` `class-logs` 的**寫入**；`contact-logs` 的寫入（與 `manage_students` **任一**即可，#1314 D2 —— 第一個「陣列＝任一」的 mount） |
-| `manage_finance` | `billing-periods` `fee-templates` `invoices` `session-packs` `meals` `billing-runs` 的**全部**（讀也擋） |
+| `manage_finance` | `invoices` `session-packs` `meals` `billing-runs` 的**全部**（讀也擋）；`billing-periods` `fee-templates` 的**寫入**（讀放給所有管理員：報名一律開單要選方案、跟家長講價錢，12-07） |
 | `view_reports` | `reports` 的**全部** |
 | `manage_roles` | 不在 `mount()` 上 —— 在 `lib/role-assignment.ts:47` 與 `routes/staff.ts:875/1144` |
 | `manage_org_settings` | 不在 `mount()` 上 —— 在 `routes/org-settings.ts:84` 的 `writeRequiresAdmin` |

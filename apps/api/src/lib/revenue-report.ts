@@ -8,6 +8,7 @@
  * | 實收 | 區間內 `payment_records` 的正向金額總和 |
  * | 退款 | 區間內的 `refund` 總和，**單獨列不要淨額混算** |
  * | 應收未收 | 區間內開出的帳單應繳總額 − 已收；其中**逾期**的另外標出 |
+ * | 免收 | 區間內開出的 0 元帳單張數（免收生，報名一律開單 12-07）；不進營收，只讓老闆看得到 |
  *
  * 退款不淨額的理由：「這個月收了 10 萬、退了 3 萬」與「這個月收了 7 萬」是兩個不同的
  * 經營訊號，壓成一個數字就看不出退費在發生。
@@ -33,6 +34,8 @@ export interface RevenueInvoice {
   paid: number;
   dueDate: string | null;
   groupKey: string;
+  /** 0 元帳單（有明細、應繳 0）—— 算進「免收」張數，金額本來就是 0 */
+  waived: boolean;
 }
 
 export interface RevenueFigures {
@@ -41,6 +44,8 @@ export interface RevenueFigures {
   billed: number;
   outstanding: number;
   overdueOutstanding: number;
+  /** 免收（0 元）帳單張數 */
+  waivedCount: number;
 }
 
 export interface RevenueGroup extends RevenueFigures {
@@ -53,6 +58,7 @@ const zero = (): RevenueFigures => ({
   billed: 0,
   outstanding: 0,
   overdueOutstanding: 0,
+  waivedCount: 0,
 });
 
 export function aggregateRevenue(input: {
@@ -96,6 +102,10 @@ export function aggregateRevenue(input: {
     group.billed += invoice.billed;
     group.outstanding += unpaid;
     group.overdueOutstanding += overdue;
+    if (invoice.waived) {
+      summary.waivedCount += 1;
+      group.waivedCount += 1;
+    }
   }
 
   const groups = Array.from(byGroup.entries())
