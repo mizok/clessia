@@ -1448,6 +1448,16 @@ describe('MealsComponent', () => {
       expect(host().querySelector('[data-testid="meals-month-link"]')).not.toBeNull();
     });
 
+    it('先單日再切區間：月摘要不畫（只屬於單日名單）', async () => {
+      await reload(monthMeta());
+      expect(month()).not.toBeNull();
+      component['switchMode']('range');
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(month()).toBeNull();
+      expect(host().querySelector('[data-testid="meals-month-link"]')).toBeNull();
+    });
+
     it('月摘要讀不到：不畫那一行（名單照常）', async () => {
       await reload('fail');
       expect(month()).toBeNull();
