@@ -9,6 +9,9 @@
  * - `admin`／`teacher`／`kiosk` 跟著 **staff 列**（機台也是 staff 列，#1127）；`parent` 跟著 **parents 列**
  * - **列存在、而且沒有一列是 active**，才拿掉那一類角色。**沒有列不算停用** ——
  *   bootstrap 建的第一個管理員在兩張表都沒有列（同 `account-status.ts` 那條最容易寫錯的規則）
+ * - `student` 跟著 **students 列**（students.user_id，學生帳號 v1）——**跟上面那條刻意相反：沒有列就沒有學生身分**。
+ *   bootstrap 那個例外只對 staff 有意義；一個 student 角色卻連不到任何學生，scope 會是空的，留著它只會讓
+ *   人進到一個什麼都沒有的家長端
  * - 不認識的角色、未知的狀態值一律 fail-closed
  *
  * 權限（`user_roles.permissions`）跟著角色列走，所以拿掉 admin 也就拿掉了它的權限。
@@ -21,10 +24,18 @@ export function usableRoleRows<T extends { role: string }>(
   roleRows: readonly T[],
   staffRows: ReadonlyArray<{ status: string }>,
   parentRows: ReadonlyArray<{ status: string }>,
+  studentRows: ReadonlyArray<{ status: string }>,
 ): T[] {
   const staffOk = staffRows.length === 0 || staffRows.some((r) => r.status === 'active');
   const parentOk = parentRows.length === 0 || parentRows.some((r) => r.status === 'active');
+  const studentOk = studentRows.some((r) => r.status === 'active');
   return roleRows.filter((r) =>
-    r.role === 'parent' ? parentOk : STAFF_ROLES.has(r.role) ? staffOk : false,
+    r.role === 'parent'
+      ? parentOk
+      : r.role === 'student'
+        ? studentOk
+        : STAFF_ROLES.has(r.role)
+          ? staffOk
+          : false,
   );
 }
