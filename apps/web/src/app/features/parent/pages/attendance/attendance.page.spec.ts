@@ -96,7 +96,11 @@ describe('AttendancePage', () => {
   // jsdom 沒有 <dialog> 的 modal 行為：只補開關狀態與 close 事件（照 notifications.component.spec）
   const dialogProto = HTMLDialogElement.prototype;
   const originalDialog = { showModal: dialogProto.showModal, close: dialogProto.close };
+  /** 學生帳號 v1：學生本人登入 */
+  let self = false;
+
   beforeEach(() => {
+    self = false;
     dialogProto.showModal = function (this: HTMLDialogElement) {
       this.open = true;
     };
@@ -138,6 +142,10 @@ describe('AttendancePage', () => {
             activeChild: activeChild.asReadonly(),
             status: () => 'ready' as const,
             canSwitch: () => false,
+            isSelf: () => self,
+            bandName() {
+              return self ? '' : (this.activeChild()?.name ?? '');
+            },
             setActiveChild: vi.fn(),
             load: childScopeLoad,
           },
@@ -382,6 +390,24 @@ describe('AttendancePage', () => {
       expect(open).toContain('林子晴');
       expect(open).toContain('今天 16:41 到班。');
       expect(open).toContain('日到班：刷卡一次，當天所有的課都算到了。');
+    });
+
+    it('學生本人：色面不寫名字', () => {
+      self = true;
+      createComponent();
+      activeChild.set({ id: 'child-1', name: '林子晴' });
+      checkinsMock.mockReturnValue(
+        of({ data: [{ date: daysAgoIso(0), time: '16:41' }], dailyCheckinCampusIds: ['daily'] }),
+      );
+      todayMock.mockReturnValue(
+        of({
+          data: [{ campusId: 'daily', startTime: '17:00', status: 'scheduled', attendance: null }],
+        }),
+      );
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      const h1 = el().querySelector('app-page-open h1')!.textContent!.trim();
+      expect(h1).toBe('今天 16:41 到班。');
     });
 
     it('今天的課都在隨堂點名分校：標題退回頁名、沒有副行', () => {
@@ -637,6 +663,10 @@ describe('AttendancePage', () => {
             activeChild: () => null,
             status: () => 'ready' as const,
             canSwitch: () => false,
+            isSelf: () => false,
+            bandName() {
+              return '';
+            },
             setActiveChild: vi.fn(),
             load: childScopeLoad,
           },
@@ -733,6 +763,14 @@ describe('AttendancePage', () => {
       withChild();
       await Promise.resolve();
       expect(el().querySelector('dialog')!.open).toBeFalsy();
+    });
+
+    it('學生本人：不出現（請假是家長的事）', () => {
+      self = true;
+      createComponent();
+      activeChild.set({ id: 'child-1', name: '測試孩子' });
+      fixture.detectChanges();
+      expect(leaveButton()).toBeUndefined();
     });
 
     it('沒有選中的孩子時不出現；有就出現在工具列', () => {

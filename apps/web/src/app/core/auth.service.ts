@@ -9,7 +9,7 @@ import { CampusContextService } from './campus-context.service';
 import { PushService } from './push.service';
 import { returnUrlForRole, withReturnUrl } from './return-url';
 
-export type UserRole = 'admin' | 'teacher' | 'parent' | 'kiosk';
+export type UserRole = 'admin' | 'teacher' | 'parent' | 'kiosk' | 'student';
 
 /**
  * `auth.interceptor.ts` 也要讀這把鑰匙來組 `X-Active-Role` header —— 兩邊各寫一份
@@ -85,6 +85,8 @@ export class AuthService {
     admin: '/admin',
     teacher: '/teacher',
     parent: '/parent',
+    // 學生帳號 v1：學生＝「孩子只有自己」的家長，進同一個家長端
+    student: '/parent',
     // 機台沒有 shell：登入後直接是打卡頁（#1127）
     kiosk: '/kiosk/checkin',
   };

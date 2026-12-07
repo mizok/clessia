@@ -83,6 +83,8 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       billingFail?: (childId: string) => boolean;
       checkinFail?: boolean;
       sign?: () => Observable<unknown>;
+      /** 學生帳號 v1：學生本人登入 */
+      self?: boolean;
     } = {},
   ) {
     clockNow = NOW;
@@ -105,6 +107,10 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
             activeChild: () => ({ id: 'child-1', name: activeName() }),
             status: () => 'ready' as const,
             canSwitch: () => (opts.kids?.length ?? 1) > 1,
+            isSelf: () => !!opts.self,
+            bandName() {
+              return opts.self ? '' : (this.activeChild()?.name ?? '');
+            },
             setActiveChild,
           },
         },
@@ -259,6 +265,32 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
     TestBed.resetTestingModule();
     create({ checkin: '16:41' });
     expect(el().querySelector('h1')?.textContent).toContain('16:41 到班了。');
+  });
+
+  describe('學生本人（學生帳號 v1）', () => {
+    it('色面不寫名字，直接一句', () => {
+      create({ self: true });
+      expect(el().querySelector('h1')?.textContent?.trim()).toBe('還沒到，17:00 有課。');
+    });
+
+    it('不放錢、不打帳單與報名目錄（API 也只給家長）', () => {
+      create({ self: true });
+      expect(calls['invoices']).toBe(0);
+      expect(calls['catalog']).toBe(0);
+      expect(el().querySelector('.dashboard__pay')).toBeNull();
+      expect(el().textContent).not.toContain('帳單');
+      expect(el().textContent).not.toContain('待繳');
+    });
+
+    it('今天的課、聯絡簿、考試照常；沒有「請假」', () => {
+      create({ self: true });
+      expect(el().textContent).toContain('今天的課');
+      expect(el().textContent).toContain('最新聯絡簿');
+      expect(el().querySelector('.dashboard__exam')).not.toBeNull();
+      expect(
+        [...el().querySelectorAll('a')].some((a) => a.textContent?.trim().endsWith('請假')),
+      ).toBe(false);
+    });
   });
 
   it('C2 待繳條：金額、到期日、3 天內「N 天後到期」', () => {

@@ -1,6 +1,6 @@
 import { Routes } from '@angular/router';
 import { authGuard } from '@core/auth.guard';
-import { roleGuard } from '@core/role.guard';
+import { parentOnlyGuard, roleGuard } from '@core/role.guard';
 import { permissionGuard } from '@core/permission.guard';
 import { guestGuard } from '@core/guest.guard';
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
@@ -455,7 +455,8 @@ export const routes: Routes = [
       // Parent
       {
         path: RoutesCatalog.PARENT_ROOT.relativePath,
-        canActivate: [roleGuard('parent')],
+        // 學生帳號 v1：學生本人走同一套家長端；錢與申請那幾頁再掛 parentOnlyGuard
+        canActivate: [roleGuard('parent', 'student')],
         children: [
           {
             path: RoutesCatalog.PARENT_DASHBOARD.relativePath,
@@ -482,6 +483,14 @@ export const routes: Routes = [
             data: { page: RoutesCatalog.PARENT_SCHEDULE },
           },
           {
+            path: RoutesCatalog.PARENT_CONTACT_BOOK.relativePath,
+            loadComponent: () =>
+              import('@features/parent/pages/contact-book/contact-book.page').then(
+                (m) => m.ContactBookPage,
+              ),
+            data: { page: RoutesCatalog.PARENT_CONTACT_BOOK },
+          },
+          {
             path: RoutesCatalog.PARENT_GRADES.relativePath,
             loadComponent: () =>
               import('@features/parent/pages/grades/grades.component').then(
@@ -491,18 +500,21 @@ export const routes: Routes = [
           },
           {
             path: RoutesCatalog.PARENT_MEALS.relativePath,
+            canActivate: [parentOnlyGuard],
             loadComponent: () =>
               import('@features/parent/pages/meals/meals.component').then((m) => m.MealsComponent),
             data: { page: RoutesCatalog.PARENT_MEALS },
           },
           {
             path: RoutesCatalog.PARENT_TRIAL.relativePath,
+            canActivate: [parentOnlyGuard],
             loadComponent: () =>
               import('@features/parent/pages/trial/trial.component').then((m) => m.TrialComponent),
             data: { page: RoutesCatalog.PARENT_TRIAL },
           },
           {
             path: RoutesCatalog.PARENT_ENROLLMENT.relativePath,
+            canActivate: [parentOnlyGuard],
             loadComponent: () =>
               import('@features/parent/pages/enrollment/enrollment.component').then(
                 (m) => m.EnrollmentComponent,
@@ -511,6 +523,7 @@ export const routes: Routes = [
           },
           {
             path: RoutesCatalog.PARENT_ADD_COURSE.relativePath,
+            canActivate: [parentOnlyGuard],
             loadComponent: () =>
               import('@features/parent/pages/add-course/add-course.component').then(
                 (m) => m.AddCourseComponent,
@@ -519,12 +532,14 @@ export const routes: Routes = [
           },
           {
             path: RoutesCatalog.PARENT_PAYMENTS.relativePath,
+            canActivate: [parentOnlyGuard],
             loadComponent: () =>
               import('@features/parent/pages/payments/payments.page').then((m) => m.PaymentsPage),
             data: { page: RoutesCatalog.PARENT_PAYMENTS },
           },
           {
             path: RoutesCatalog.PARENT_RENEWAL.relativePath,
+            canActivate: [parentOnlyGuard],
             loadComponent: () =>
               import('@features/parent/pages/renewal/renewal.component').then(
                 (m) => m.RenewalComponent,

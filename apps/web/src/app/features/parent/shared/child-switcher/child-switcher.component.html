@@ -22,7 +22,8 @@
   <p
     class="child-switcher child-switcher--failed m-0 inline-flex min-h-11 items-center gap-2 text-base font-bold text-band-ink wide:min-h-10"
   >
-    <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>讀不到孩子資料
+    <i class="pi pi-exclamation-triangle" aria-hidden="true"></i
+    >{{ childScope.isSelf() ? '讀不到我的資料' : '讀不到孩子資料' }}
   </p>
 } @else if (childScope.activeChild(); as active) {
   @if (childScope.canSwitch()) {
@@ -64,7 +65,10 @@
     <p
       class="child-switcher m-0 inline-flex min-h-11 items-center gap-2 leading-[1.5] text-lg font-bold text-band-ink wide:min-h-10"
     >
-      <span class="child-switcher__name">{{ active.name }}</span>
+      <!-- 學生帳號 v1：學生身分只有自己 —— 靜態徽章「○○（本人）」 -->
+      <span class="child-switcher__name"
+        >{{ active.name }}{{ childScope.isSelf() ? '（本人）' : '' }}</span
+      >
       @if (gradeLabel(active.grade); as g) {
         <span class="child-switcher__grade text-md font-medium text-band-ink-muted">{{ g }}</span>
       }

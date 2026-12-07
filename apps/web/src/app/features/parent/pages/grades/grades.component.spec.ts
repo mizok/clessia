@@ -81,6 +81,10 @@ describe('GradesComponent', () => {
             activeChild: () => null,
             status: () => 'ready' as const,
             canSwitch: () => false,
+            isSelf: () => false,
+            bandName() {
+              return '';
+            },
             setActiveChild: vi.fn(),
             load: childScopeLoad,
           },

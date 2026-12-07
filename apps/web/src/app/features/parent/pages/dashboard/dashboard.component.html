@@ -6,11 +6,15 @@
 <app-page-open [appPullToRefresh]="live">
   <app-child-switcher openBack class="mb-3 block" />
   <ng-container openTitle>
-    @if (childName(); as name) {
-      {{ name }}
-      @if (status()?.title; as line) {
-        <br />{{ line }}
+    @if (childName()) {
+      <!-- 學生本人：不寫名字（他就是本人），直接一句 -->
+      @if (bandName(); as name) {
+        {{ name }}
+        @if (status()?.title) {
+          <br />
+        }
       }
+      {{ status()?.title ?? '' }}
     } @else {
       {{ page().label }}
     }
@@ -91,7 +95,9 @@
         class="mt-8 grid items-start gap-x-6 gap-y-5"
         [class]="others().length > 0 ? 'wide:grid-cols-[3fr_2fr]' : ''"
       >
-        @if (data(); as d) {
+        @if (isSelf()) {
+          <!-- 學生帳號 v1：錢是家長的事，學生首頁不放待繳 -->
+        } @else if (data(); as d) {
           @if (d.billing === null) {
             <app-load-failed
               compact

@@ -43,6 +43,13 @@ const TOP_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
   ],
   // 機台不掛 ShellLayout，沒有頂欄（#1127）
   kiosk: [],
+  // 學生帳號 v1（提案：首頁 課表 作業 成績 更多）：沒有繳費；作業／聯絡簿是學生最常看的
+  student: [
+    [RoutesCatalog.PARENT_DASHBOARD, '首頁'],
+    [RoutesCatalog.PARENT_SCHEDULE, '課表'],
+    [RoutesCatalog.PARENT_CONTACT_BOOK, '作業'],
+    [RoutesCatalog.PARENT_GRADES, '成績'],
+  ],
 };
 
 /**
@@ -54,6 +61,7 @@ const NOTIFICATIONS: Record<UserRole, RouteObj | null> = {
   teacher: RoutesCatalog.TEACHER_NOTIFICATIONS,
   parent: RoutesCatalog.PARENT_NOTIFICATIONS,
   kiosk: null,
+  student: RoutesCatalog.PARENT_NOTIFICATIONS,
 };
 
 @Injectable({
@@ -65,10 +73,14 @@ export class NavigationService {
   readonly navItems = computed<NavItem[]>(() => {
     const role = this.auth.activeRole();
     if (!role) return [];
+    // 學生帳號 v1：學生走家長端那一套頁，錢與申請除外
+    const menuRole = role === 'student' ? 'parent' : role;
+    const hidden = role === 'student' ? new Set(RoutesCatalog.PARENT_ONLY) : new Set<RouteObj>();
 
     return (
       RoutesCatalog.values
-        .filter((path) => !!path.role && path.role.role === role && path.showInMenu)
+        .filter((path) => !!path.role && path.role.role === menuRole && path.showInMenu)
+        .filter((path) => !hidden.has(path))
         // 細部權限：沒有的話連入口都不顯示。這不是安全邊界（那在 Hono middleware），
         // 只是不要讓人點到必然 403 的按鈕。路由上還有 permissionGuard 擋直接打網址。
         .filter((path) => !path.permission || this.auth.hasPermission(path.permission))

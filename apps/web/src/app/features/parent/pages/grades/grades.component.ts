@@ -79,14 +79,13 @@ const PAGE_SIZE = 100;
 export class GradesComponent implements OnInit {
   readonly page = input.required<RouteObj>();
 
-  private readonly childScope = inject(ChildScopeService);
+  protected readonly childScope = inject(ChildScopeService);
   private readonly gradesService = inject(ParentGradesService);
   /** 頁內模式切換的同文件 VT（#1641 項 4） */
   private readonly viewTransition = injectViewTransition();
   protected readonly today = inject(SystemClockService).todayTaipei;
   protected readonly rangeOptions = RANGE_OPTIONS;
   protected readonly monthDay = monthDay;
-  protected readonly childName = computed(() => this.childScope.activeChild()?.name ?? '孩子');
 
   protected readonly statusLabels = SCORE_STATUS_LABELS;
 

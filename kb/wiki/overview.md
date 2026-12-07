@@ -3,7 +3,7 @@ title: Clessia 系統總覽
 summary: 本文件整理 PRD 第 1-5 章，說明專案背景、系統目標、核心名詞與角色邊界，作為各流程與功能規格的共同語意基準。
 category: guide
 status: active
-updated: 2026-12-05
+updated: 2026-12-08
 tags: [overview]
 ---
 
@@ -188,9 +188,11 @@ Clessia 要解決補習班營運常見痛點：
 
 ### 3.1 Student（學生）
 
-- **不是登入角色，沒有帳號。**
 - **學生是資料實體**，用於承載學籍、出勤、成績、餐費等資料關聯。
-- 學生端唯一動作是到班掃碼（Check-in 事件）。
+- **學生帳號（v1，擁有者 2026-12-07 裁）**：管理員可替學生開帳號（`user_role = 'student'`），
+  學生登入後走家長端同一套畫面、範圍只有自己，**只讀**——請假、繳費、餐費、申請、聯絡簿簽收都是家長的事。
+  規則見 [學生帳號規則](rules/student-account-rules.md)，畫面見 [學生端](specs/student/home.md)。
+- 沒開帳號的學生唯一動作是到班掃碼（Check-in 事件）。
 
 ### 3.2 Parent（家長）
 

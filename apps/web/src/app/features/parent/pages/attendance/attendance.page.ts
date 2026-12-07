@@ -79,7 +79,7 @@ const DAYS_STEP = 14;
 export class AttendancePage implements OnInit {
   readonly page = input.required<RouteObj>();
 
-  private readonly childScope = inject(ChildScopeService);
+  protected readonly childScope = inject(ChildScopeService);
   private readonly attendanceService = inject(ParentAttendanceService);
   private readonly sessionsService = inject(ParentSessionsService);
   private readonly messageService = inject(MessageService);

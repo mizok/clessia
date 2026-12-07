@@ -157,6 +157,9 @@ export class DashboardComponent implements OnInit {
   private readonly detailDialog = viewChild<ElementRef<HTMLDialogElement>>('detailDialog');
 
   protected readonly childName = computed(() => this.childScope.activeChild()?.name ?? null);
+  /** 學生帳號 v1：學生本人看自己的首頁 —— 色面不寫名字、不放錢、不放加選、不能請假 */
+  protected readonly isSelf = computed(() => this.childScope.isSelf());
+  protected readonly bandName = computed(() => this.childScope.bandName());
   /** 推薦那節的「國三適合」 */
   protected readonly gradeLabel = computed(() => {
     const grade = this.childScope.activeChild()?.grade;
@@ -386,7 +389,8 @@ export class DashboardComponent implements OnInit {
   }
 
   protected canAskLeave(s: ParentSession): boolean {
-    return canAskLeave(s, this.today(), this.nowMin());
+    // 請假是家長的事（擁有者 12-07 Q2）
+    return !this.isSelf() && canAskLeave(s, this.today(), this.nowMin());
   }
 
   /** 「王老師 · 文山」／代課「林老師代課 · 文山」；停課有原因再接原因 */
@@ -501,9 +505,12 @@ export class DashboardComponent implements OnInit {
           })),
         ),
       ),
-      billing: safe(() =>
-        this.billingService.list({ childId, page: 1, pageSize: 50 }).pipe(map((r) => r.meta)),
-      ),
+      // 學生本人不看錢、不報名（Q4、申請＝家長權責）：不打，API 也會回 NOT_PARENT
+      billing: this.isSelf()
+        ? () => of(null)
+        : safe(() =>
+            this.billingService.list({ childId, page: 1, pageSize: 50 }).pipe(map((r) => r.meta)),
+          ),
       scores: safe(() =>
         this.gradesService
           .list({ childId, dateFrom: addDaysToDateString(today, -7), dateTo: today, pageSize: 50 })
@@ -515,7 +522,9 @@ export class DashboardComponent implements OnInit {
       book: safe(() =>
         this.sessionsService.contactBook(childId, from14, today).pipe(map((r) => r.data)),
       ),
-      catalog: safe(() => this.applicationsService.catalog(childId).pipe(map((r) => r.data))),
+      catalog: this.isSelf()
+        ? () => of(null)
+        : safe(() => this.applicationsService.catalog(childId).pipe(map((r) => r.data))),
     };
   }
 
