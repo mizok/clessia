@@ -73,7 +73,7 @@ Web Push 只需要「有一支註冊好的 service worker，而且它處理 `pus
 
 ### Manifest
 
-`display: standalone`（iOS 要求 `standalone` 或 `fullscreen` 才能推播，見 §4）、`start_url: /parent`、
+`display: standalone`（iOS 要求 `standalone` 或 `fullscreen` 才能推播，見 §4）、`start_url: /select-role`（學生帳號 v1 起改成依身分導向：家長、學生都進 `/parent`，兼管理員或老師的人會被問身分）、
 `scope: /`、`lang: zh-TW`、圖示 192／512 PNG＋`apple-touch-icon` 180。**圖示素材現在沒有** → Q6 裁定：設計席出一版字標，使用者看過再上（#1662）。
 
 ### 安裝提示

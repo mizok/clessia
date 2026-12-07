@@ -18,6 +18,7 @@ const ROLE_OPTIONS: RoleOption[] = [
   },
   { role: 'teacher', label: '任課老師', description: '課表、點名、學生學習紀錄' },
   { role: 'parent', label: '家長', description: '出缺席、學習進度、繳費' },
+  { role: 'student', label: '學生', description: '自己的課表、成績、聯絡簿' },
 ];
 
 /**

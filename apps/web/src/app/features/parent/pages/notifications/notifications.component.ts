@@ -9,6 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 
+import { AuthService } from '@core/auth.service';
 import { PushService } from '@core/push.service';
 import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { AnnouncementInboxComponent } from '@shared/components/announcement-inbox/announcement-inbox.component';
@@ -39,6 +40,8 @@ export class NotificationsComponent {
   readonly page = input.required<RouteObj>();
 
   protected readonly push = inject(PushService);
+  private readonly auth = inject(AuthService);
+  protected readonly isSelf = computed(() => this.auth.activeRole() === 'student');
   private readonly dialog = viewChild<ElementRef<HTMLDialogElement>>('settings');
 
   /** 彈窗開著才掛 push-settings：每次打開都重讀裝置與開關（它的 ngOnInit 會讀） */

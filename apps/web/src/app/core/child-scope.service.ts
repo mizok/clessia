@@ -67,6 +67,17 @@ export class ChildScopeService {
   /** 只有一個以上的孩子才有東西可切——跟角色徽章「單一角色不給互動」同一條規則 */
   readonly canSwitch = computed(() => this._children().length > 1);
 
+  /**
+   * 學生帳號 v1：登入的就是這個孩子本人（學生身分，範圍只有自己）。家長端文案的共用判斷點 ——
+   * 色面不寫名字（他就是本人）、「孩子」換「我的」、錢與申請不出現。
+   */
+  readonly isSelf = computed(() => this.auth.activeRole() === 'student');
+
+  /** 色面開頭的稱呼：家長看到孩子名字；學生本人不寫（空字串）。還沒讀到孩子也是空字串 */
+  readonly bandName = computed(() =>
+    this.isSelf() ? '' : (this.activeChild()?.name ?? ''),
+  );
+
   constructor() {
     // 第一次導頁時這支常常還沒建出來（頁面元件才 inject 它）：先看一次現在的網址，之後每次導頁再看
     this.takeChildParam();

@@ -332,3 +332,31 @@ describe('ChildScopeService', () => {
     });
   });
 });
+
+describe('ChildScopeService —— 學生本人（學生帳號 v1 的文案共用點）', () => {
+  const make = (role: string) => {
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ChildrenService, useValue: { list: () => of({ data: [CHILDREN[0]] }) } },
+        { provide: AuthService, useValue: { user: () => ({ id: 'u1' }), activeRole: () => role } },
+        { provide: FamilyDueService, useValue: NO_FAMILY },
+      ],
+    });
+    const service = TestBed.inject(ChildScopeService);
+    service.load();
+    return service;
+  };
+  afterEach(() => localStorage.clear());
+
+  it('學生身分：isSelf、色面不寫名字', () => {
+    const s = make('student');
+    expect(s.isSelf()).toBe(true);
+    expect(s.bandName()).toBe('');
+  });
+
+  it('家長身分：色面寫孩子名字', () => {
+    const s = make('parent');
+    expect(s.isSelf()).toBe(false);
+    expect(s.bandName()).toBe('王小明');
+  });
+});

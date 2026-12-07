@@ -9,7 +9,7 @@ import { CampusContextService } from './campus-context.service';
 import { PushService } from './push.service';
 import { returnUrlForRole, withReturnUrl } from './return-url';
 
-export type UserRole = 'admin' | 'teacher' | 'parent' | 'kiosk';
+export type UserRole = 'admin' | 'teacher' | 'parent' | 'kiosk' | 'student';
 
 /**
  * 每個角色登入後的落點。**不要用 `/${role}` 自己組** —— 機台沒有 shell，`/kiosk` 不是路由，
@@ -19,6 +19,8 @@ export const ROLE_HOME: Readonly<Record<UserRole, string>> = {
   admin: '/admin',
   teacher: '/teacher',
   parent: '/parent',
+  // 學生帳號 v1：學生＝「孩子只有自己」的家長，進同一個家長端
+  student: '/parent',
   // 機台沒有 shell：登入後直接是打卡頁（#1127）
   kiosk: '/kiosk/checkin',
 };

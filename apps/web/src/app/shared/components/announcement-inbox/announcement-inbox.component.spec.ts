@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { NEVER, Observable, of, throwError } from 'rxjs';
@@ -54,7 +55,13 @@ describe('AnnouncementInboxComponent（老師收件匣）', () => {
   const notifMarkReadMock = vi.fn();
   const notifMarkAllReadMock = vi.fn();
   const changeDetailMock = vi.fn();
-  const badge = { setAnnouncementsUnread: vi.fn(), setNotificationsUnread: vi.fn() };
+  /** 有沒有公告收件匣（老師、家長有；學生本人沒有） */
+  const hasInbox = signal(true);
+  const badge = {
+    setAnnouncementsUnread: vi.fn(),
+    setNotificationsUnread: vi.fn(),
+    hasInbox,
+  };
   const messages = { add: vi.fn() };
 
   /** 只設好 mock 的回傳，不建元件 —— 要改回傳的測試在 create() 前改 */
@@ -118,6 +125,18 @@ describe('AnnouncementInboxComponent（老師收件匣）', () => {
   const unread = () => component['unread']() as number;
   const toggle = (item: InboxItem) => component['toggle'](item);
   const markAllRead = () => component['markAllRead']();
+
+  it('沒有公告收件匣（學生本人）：不打公告、不寫讀不到，只列通知', async () => {
+    hasInbox.set(false);
+    try {
+      await setup([announcement({ id: 'a', isRead: false })]);
+      expect(inboxMock).not.toHaveBeenCalled();
+      expect(fixture.nativeElement.textContent).not.toContain('讀不到');
+      expect(items().map((i) => i.id)).toEqual([]);
+    } finally {
+      hasInbox.set(true);
+    }
+  });
 
   it('顯示未讀數', async () => {
     await setup([
