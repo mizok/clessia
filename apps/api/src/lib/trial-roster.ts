@@ -30,7 +30,7 @@ interface Row {
 }
 
 interface Client {
-  from(table: string): any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  from(table: string): any;  
 }
 
 /** 讀失敗回 error（呼叫端回 500）—— 不能當成「沒有試聽生」 */
@@ -61,4 +61,37 @@ export async function trialStudentsOfSession(
     });
   }
   return { data: [...seen.values()], error: null };
+}
+
+interface ChildClient {
+  from(table: string, studentIdColumn: string): { select(columns: string): any };  
+}
+
+/**
+ * 孩子試聽那幾堂的出勤事件 id（④，計畫席 12-08 裁定 4）：試聽的點名不進家長出勤頁、不算本月缺席。
+ * 走 childDb（家長範圍），再疊 `.eq('student_id', childId)` 縮到這個孩子。
+ */
+export async function trialEventIdsOfChild(
+  childDb: ChildClient,
+  childId: string,
+): Promise<{ data: string[]; error: { message: string } | null }> {
+  const { data, error } = await childDb
+    .from('trial_requests', 'student_id')
+    .select('trial_sessions(sessions(event_id))')
+    .eq('student_id', childId);
+  if (error) return { data: [], error };
+  const ids = new Set<string>();
+  for (const tr of (data ?? []) as Array<{
+    trial_sessions?: Array<{ sessions?: { event_id?: string | null } | null }> | null;
+  }>) {
+    for (const ts of tr.trial_sessions ?? []) {
+      if (ts.sessions?.event_id) ids.add(ts.sessions.event_id);
+    }
+  }
+  return { data: [...ids], error: null };
+}
+
+/** PostgREST `not.in` 的值：`(a,b)`；沒有就不下條件 */
+export function notInList(ids: readonly string[]): string {
+  return `(${ids.join(',')})`;
 }

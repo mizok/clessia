@@ -61,11 +61,48 @@ export async function attendanceCountsViaSql(
            from public.attendance_records ar
           where ar.org_id = $1::uuid
             and ar.event_id = any($2::uuid[])
+            -- 試聽生的點名不算出勤（④，計畫席 12-08 裁定 1：不算在籍、不稀釋出勤率）
+            and not exists (
+              select 1
+                from public.trial_sessions ts
+                join public.trial_requests tr on tr.id = ts.trial_request_id
+                join public.sessions se on se.id = ts.session_id
+               where tr.org_id = $1::uuid
+                 and tr.student_id = ar.student_id
+                 and se.event_id = ar.event_id
+            )
           group by ar.event_id, ar.status
        ) t`,
     [orgId, eventIds],
   );
   return expectArray(rows, '出勤') as Array<{ eventId: string; status: string; count: number }>;
+}
+
+/**
+ * 每堂掛了幾個試聽生（④，計畫席 12-08 裁定 1）：不算在籍，另回 `trialCount`。
+ * 只算申請已排定、已完成的（同 `lib/trial-roster.ts`）。
+ */
+export async function trialCountsViaSql(
+  db: Queryable,
+  orgId: string,
+  sessionIds: readonly string[],
+): Promise<Map<string, number>> {
+  if (sessionIds.length === 0) return new Map();
+  const { rows } = await db.query(
+    `select coalesce(json_agg(json_build_object('sessionId', t.session_id, 'count', t.n)), '[]'::json) as result
+       from (
+         select ts.session_id, count(distinct tr.student_id) as n
+           from public.trial_sessions ts
+           join public.trial_requests tr on tr.id = ts.trial_request_id
+          where tr.org_id = $1::uuid
+            and ts.session_id = any($2::uuid[])
+            and tr.status in ('scheduled', 'completed')
+          group by ts.session_id
+       ) t`,
+    [orgId, sessionIds],
+  );
+  const list = expectArray(rows, '試聽人數') as Array<{ sessionId: string; count: number }>;
+  return new Map(list.map((x) => [x.sessionId, Number(x.count)]));
 }
 
 /** 這些班 active＋withdrawal 報名的生效區間（#953；在籍人數由 `countEnrolledOn` 照舊在 TS 數） */

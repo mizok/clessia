@@ -786,6 +786,10 @@ function createMockSupabase(data: MockSupabaseData) {
       if (table === 'campuses' || table === 'daily_checkins') {
         return plainRows([]);
       }
+      // 試聽人數（④）：這組沒有試聽
+      if (table === 'trial_sessions') {
+        return plainRows([]);
+      }
 
       throw new Error(`Unsupported table: ${table}`);
     },
@@ -1440,6 +1444,7 @@ describe('PATCH /api/attendance/batch —— 未標記且有生效請假的學�
   function createBatchAppWithRoster(input: {
     enrolledStudentIds: string[];
     leaveRows: Array<Record<string, unknown>>;
+    trialStudentIds?: string[];
   }) {
     const upserted: Array<Record<string, unknown>> = [];
     const eventDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(
@@ -1477,7 +1482,9 @@ describe('PATCH /api/attendance/batch —— 未標記且有生效請假的學�
                 event_date: eventDate,
                 start_time: '09:00',
                 end_time: '10:00',
-                sessions: [{ class_id: 'class-1', classes: { name: 'Ｇ', courses: null } }],
+                sessions: [
+                  { id: 'sess-1', class_id: 'class-1', classes: { name: 'Ｇ', courses: null } },
+                ],
               },
               error: null,
             }),
@@ -1494,7 +1501,11 @@ describe('PATCH /api/attendance/batch —— 未標記且有生效請假的學�
                   ? input.leaveRows
                   : table === 'sessions'
                     ? [{ teacher_id: 'staff-1', schedules: { teacher_id: 'staff-1' } }]
-                    : [];
+                    : table === 'trial_sessions'
+                      ? (input.trialStudentIds ?? []).map((id) => ({
+                          trial_requests: { student_id: id, students: { name: id } },
+                        }))
+                      : [];
             return Promise.resolve({ data }).then(onfulfilled ?? undefined);
           },
         };
@@ -1521,7 +1532,8 @@ describe('PATCH /api/attendance/batch —— 未標記且有生效請假的學�
   async function save(input: {
     enrolledStudentIds: string[];
     leaveRows: Array<Record<string, unknown>>;
-    updates: Array<{ studentId: string; status: 'present' | 'absent' }>;
+    updates: Array<{ studentId: string; status: 'present' | 'absent' | 'on_leave' }>;
+    trialStudentIds?: string[];
   }) {
     const { app, upserted } = createBatchAppWithRoster(input);
     const response = await app.request(
@@ -1537,8 +1549,66 @@ describe('PATCH /api/attendance/batch —— 未標記且有生效請假的學�
       undefined,
       { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
     );
-    return { status: response.status, upserted };
+    return { status: response.status, upserted, body: await response.json() };
   }
+
+  // ④（計畫席 12-08 裁定 2）：試聽生可以點出席／缺席；不能請假，也不被補寫請假
+  it('試聽生：可標出席；當天有假也不補寫 on_leave', async () => {
+    const eventDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(
+      new Date(),
+    );
+    const ok = await save({
+      enrolledStudentIds: ['stu-1'],
+      trialStudentIds: ['stu-t'],
+      leaveRows: [],
+      updates: [
+        { studentId: 'stu-1', status: 'present' },
+        { studentId: 'stu-t', status: 'present' },
+      ],
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.upserted.map((r) => [r['student_id'], r['status']])).toContainEqual([
+      'stu-t',
+      'present',
+    ]);
+
+    const unmarked = await save({
+      enrolledStudentIds: ['stu-1'],
+      trialStudentIds: ['stu-t'],
+      leaveRows: [
+        {
+          student_id: 'stu-t',
+          start_date: eventDate,
+          end_date: eventDate,
+          start_time: null,
+          end_time: null,
+        },
+      ],
+      updates: [{ studentId: 'stu-1', status: 'present' }],
+    });
+    expect(unmarked.status).toBe(200);
+    expect(unmarked.upserted.some((r) => r['student_id'] === 'stu-t')).toBe(false);
+  });
+
+  it('試聽生標請假：400 TRIAL_NO_LEAVE，什麼都沒寫；不在名單也不是試聽生：照舊 400', async () => {
+    const leaveOnTrial = await save({
+      enrolledStudentIds: ['stu-1'],
+      trialStudentIds: ['stu-t'],
+      leaveRows: [],
+      updates: [{ studentId: 'stu-t', status: 'on_leave' }],
+    });
+    expect(leaveOnTrial.status).toBe(400);
+    expect(leaveOnTrial.body).toMatchObject({ code: 'TRIAL_NO_LEAVE' });
+    expect(leaveOnTrial.upserted).toHaveLength(0);
+
+    const stranger = await save({
+      enrolledStudentIds: ['stu-1'],
+      trialStudentIds: ['stu-t'],
+      leaveRows: [],
+      updates: [{ studentId: 'stu-x', status: 'present' }],
+    });
+    expect(stranger.status).toBe(400);
+  });
 
   it('一班 3 人、1 人有生效請假未套用，老師只標了另外兩人 —— 三筆紀錄都要在，第三筆是 on_leave', async () => {
     const eventDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(

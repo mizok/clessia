@@ -308,6 +308,35 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
     }
   });
 
+  // ④（計畫席 12-08 裁定 3）：試聽生可以人工標到（機台掃碼不管）
+  it('沒報名但這堂是他的試聽 → 201 照寫；試聽讀取失敗 → 500', async () => {
+    const trialRows = happy({
+      enrollments: [],
+      events: [
+        {
+          id: EVENT,
+          event_date: TODAY,
+          campus_id: A,
+          sessions: [{ id: 'sess-1', class_id: CLASS }],
+        },
+      ],
+      trial_sessions: [{ trial_requests: { student_id: STUDENT, students: { name: '試聽生' } } }],
+    });
+    const ok = await checkIn(trialRows);
+    expect(ok.status).toBe(201);
+    expect(ok.writes.find((w) => w.table === 'daily_checkins')?.payload).toMatchObject({
+      student_id: STUDENT,
+    });
+
+    const failed = await call(trialRows, {
+      method: 'POST',
+      path: `/roster/${EVENT}/check-in`,
+      failing: ['trial_sessions'],
+    });
+    expect(failed.status).toBe(500);
+    expect(failed.writes).toHaveLength(0);
+  });
+
   it('報名讀取失敗 → 500，不當成「不在籍」', async () => {
     const r = await call(happy(), {
       method: 'POST',

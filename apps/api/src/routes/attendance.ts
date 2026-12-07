@@ -136,6 +136,8 @@ const EventSessionSummarySchema = z
     startTime: z.string().nullable(),
     endTime: z.string().nullable(),
     enrolledCount: z.number(),
+    /** 掛在這堂的試聽生（④，計畫席 12-08）：不算在籍，也不算進出席／請假／缺席數 */
+    trialCount: z.number().int().nonnegative(),
     presentCount: z.number(),
     onLeaveCount: z.number(),
     absentCount: z.number(),
