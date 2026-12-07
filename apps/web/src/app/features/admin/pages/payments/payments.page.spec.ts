@@ -2213,6 +2213,15 @@ describe('PaymentsPage', () => {
         expect(banner()).toBeNull();
       });
 
+      it('出現過之後重讀失敗 → 收起（不留上一次的待辦）', () => {
+        withPreviews({ students: 38, invoicesAlreadyOpened: 0 }, { students: 0 }, { students: 0 });
+        expect(banner()).not.toBeNull();
+        billingRuns.preview.mockReset().mockReturnValue(throwError(() => new Error('x')));
+        (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
+        fixture.detectChanges();
+        expect(banner()).toBeNull();
+      });
+
       it('沒有要開的 → 不出現；讀不到 → 不出現', () => {
         withPreviews({ students: 0, invoicesAlreadyOpened: 0 }, { students: 0 }, { students: 0 });
         expect(banner()).toBeNull();

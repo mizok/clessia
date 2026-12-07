@@ -1010,10 +1010,11 @@ export class DashboardComponent {
         undefined,
         'unbilled',
       );
-      // 開帳的範圍跟權限走、不跟頂欄分校（同帳務頁「開帳單」），所以不帶 campusId
+      // 跟頂欄分校走（儀表板其他數字都是；計畫席 12-07 裁定）
       this.bind(
         () => this.monthRun.set(null),
-        (_campusId, date) => this.billingRunsService.preview({ periodMonth: date.slice(0, 7) }),
+        (campusId, date) =>
+          this.billingRunsService.preview({ periodMonth: date.slice(0, 7) }, campusId),
         (res) =>
           this.monthRun.set(
             res === FAILED

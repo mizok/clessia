@@ -513,7 +513,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       );
       expect(row.querySelector('[data-testid="todo-value"]')).toBeNull();
       expect(row.getAttribute('href')).toBe(`/admin/payments?billingRun=month&month=${month}`);
-      expect(previewMock).toHaveBeenCalledWith({ periodMonth: month });
+      expect(previewMock).toHaveBeenCalledWith({ periodMonth: month }, 'campus-a');
     });
 
     it.each([
