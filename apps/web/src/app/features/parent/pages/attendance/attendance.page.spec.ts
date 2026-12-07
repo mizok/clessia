@@ -336,6 +336,28 @@ describe('AttendancePage', () => {
       expect(arrival()).toBe('16:42 到班');
     });
 
+    // #2863 審核 U8：頁面要把「孩子跨校」傳給到班行，不然分校名永遠不出現
+    it('跨兩間分校：到班行寫哪一校（只有一校不寫，見上一條）', () => {
+      createComponent({
+        data: [record({ eventDate: daysAgoIso(1) })],
+        meta: { monthlyAbsentCount: 0, monthlyOnLeaveCount: 0 },
+      });
+      checkinsMock.mockReturnValue(
+        of({
+          ...ck([], ['daily']),
+          cards: [{ date: daysAgoIso(1), time: '16:42', campusId: 'daily', campusName: '文山' }],
+          campuses: [
+            { id: 'daily', name: '文山', mode: 'daily_checkin' as const },
+            { id: 'per-session', name: '景美', mode: 'per_session' as const },
+          ],
+        }),
+      );
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+
+      expect(arrival()).toBe('16:42 文山到班');
+    });
+
     it('沒課的日子有打卡：那一列寫「今日無課 · HH:mm 到班」；沒打卡的空日仍只有「今日無課」（#2710）', () => {
       createComponent({
         data: [record({ eventDate: daysAgoIso(0) })],

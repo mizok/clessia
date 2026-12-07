@@ -4,6 +4,7 @@ import {
   ATTENDANCE_STATUS_TONE,
   arrivalLine,
   buildDays,
+  earliestCheckins,
   heroLine,
   modeLine,
   rowStatus,
@@ -86,6 +87,17 @@ describe('attendance.util', () => {
         arrivalLine([record()], [card('16:42', undefined, null, null)], DAILY, false, true)?.text,
       ).toBe('16:42 到班');
     });
+  });
+
+  // #2863 審核 U5：跨校那天兩張卡，色面句要寫先刷的那次（卡依什麼順序回來都一樣）
+  it('earliestCheckins：同一天兩張卡取早的', () => {
+    const map = earliestCheckins([
+      card('18:10', '2026-12-07', 'b', '景美'),
+      card('15:45', '2026-12-07', 'daily', '文山'),
+      card('09:00', '2026-12-06'),
+    ]);
+    expect(map.get('2026-12-07')).toBe('15:45');
+    expect(map.get('2026-12-06')).toBe('09:00');
   });
 
   describe('modeLine（#2863 說明句依分校分寫）', () => {

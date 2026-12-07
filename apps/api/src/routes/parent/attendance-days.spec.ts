@@ -403,6 +403,15 @@ describe('GET /api/me/attendance/days —— 審核席補強', () => {
     expect(body.meta).toEqual({ monthlyAbsentCount: 2, monthlyOnLeaveCount: 0 });
   });
 
+  // #2863 審核 A8：看本月較早的一段（dateTo 早於今天）時，本月缺席仍要算到今天
+  it('範圍在本月內、dateTo 早於今天 → 本月缺席仍算到今天（r2 與 s4 都在窗外）', async () => {
+    const { body } = await get(`childId=${MINE}&dateFrom=2026-10-01&dateTo=2026-10-12`, {
+      extra: siblingData,
+    });
+    expect(body.data).toEqual([]);
+    expect(body.meta.monthlyAbsentCount).toBe(2);
+  });
+
   it('R5／R14／R16／R17：每一支查詢都下了窗的上下界（lib 會再過濾，回應看不出來）', async () => {
     const log: string[] = [];
     await get(WINDOW, { log });
