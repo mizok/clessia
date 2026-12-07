@@ -9,7 +9,7 @@ import { RECIPIENTS_SQL, type Recipient } from './staff-digests';
  *
  * - **申請放太久**（`application_overdue`）：家長端報名／試聽申請 `pending`、公開表單 `new`，
  *   送出（台北日期）已滿 `application_review_days` 天。候補（`waitlist`）不算（裁定 A）。
- * - **試聽後還沒報名**（`trial_followup`）：家長端試聽 `scheduled`／`completed`，試聽日已過 `trial_followup_days` 天，
+ * - **試聽後還沒報名**（`trial_followup`）：家長端試聽 `scheduled`／`completed`，試聽的最後一堂已過 `trial_followup_days` 天，
  *   而且這個學生在這門課底下沒有在讀／待繳費的報名、也沒有還在走的報名申請。公開表單的試聽沒有試聽日，不做（裁定 B）。
  * - 天數 0＝關（裁定 C）；每張申請每個階段一次（裁定 D），去重鍵帶階段＋來源表＋申請 id（§4）。
  * - 收件人同 `application_received`：申請所在分校、有 `manage_students` 的管理員。不推播、只進通知中心。
@@ -89,13 +89,17 @@ c AS (
   UNION ALL
   SELECT 'trial_followup', 'trial_followup:parent_request:' || tr.id, tr.org_id,
          'trial', s.name, (tr.created_at AT TIME ZONE 'Asia/Taipei')::date,
-         tr.scheduled_date, co.name, ARRAY[co.campus_id]
+         last.d, co.name, ARRAY[co.campus_id]
   FROM trial_requests tr
   JOIN o ON o.id = tr.org_id AND o.followup > 0
+  -- 試聽日＝試聽的最後一堂（取消的不算；12-07 提案第二段：最後一堂上完＝試聽結束）
+  CROSS JOIN LATERAL (SELECT max(se.session_date) AS d
+                        FROM trial_sessions ts JOIN sessions se ON se.id = ts.session_id
+                       WHERE ts.trial_request_id = tr.id AND se.status <> 'cancelled') last
   JOIN students s ON s.id = tr.student_id AND s.org_id = tr.org_id
   JOIN courses co ON co.id = tr.course_id AND co.org_id = tr.org_id
   WHERE tr.status IN ('scheduled', 'completed')
-    AND tr.scheduled_date BETWEEN $1::date - $3::int AND $1::date - o.followup
+    AND last.d BETWEEN $1::date - $3::int AND $1::date - o.followup
     AND NOT EXISTS (SELECT 1 FROM enrollments e JOIN classes cl ON cl.id = e.class_id
                     WHERE e.org_id = tr.org_id AND e.student_id = tr.student_id AND cl.course_id = tr.course_id
                       AND e.status IN ('active', 'pending_payment'))

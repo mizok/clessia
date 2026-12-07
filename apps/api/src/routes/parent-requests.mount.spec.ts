@@ -51,18 +51,27 @@ beforeAll(async () => {
   app = (await import('../index')).default as unknown as TestApp;
 }, 30_000);
 
-async function call(method: 'GET' | 'PATCH') {
-  return method === 'GET'
-    ? app.request('/api/parent-requests', {}, env)
-    : app.request(
-        `/api/parent-requests/trial/${REQ}`,
-        {
-          method,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ status: 'scheduled', scheduledDate: '2026-11-04' }),
-        },
-        env,
-      );
+async function call(method: 'GET' | 'PATCH' | 'POST') {
+  if (method === 'GET') return app.request('/api/parent-requests', {}, env);
+  // POST＝安排試聽（開試聽單）：同一個掛載點，一樣要 manage_students
+  return app.request(
+    method === 'PATCH'
+      ? `/api/parent-requests/trial/${REQ}`
+      : `/api/parent-requests/trial/${REQ}/schedule`,
+    {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(
+        method === 'PATCH'
+          ? { status: 'completed' }
+          : {
+              classId: '00000000-0000-0000-0000-0000000000c1',
+              sessionIds: ['00000000-0000-0000-0000-0000000000e1'],
+            },
+      ),
+    },
+    env,
+  );
 }
 
 describe('/api/parent-requests 的掛載授權：管理員＋manage_students（讀也擋）', () => {
@@ -93,11 +102,12 @@ describe('/api/parent-requests 的掛載授權：管理員＋manage_students（�
     ['老師', ['teacher'], []],
     ['老師帶了 manage_students（不是管理員就不行）', ['teacher'], ['manage_students']],
     ['家長', ['parent'], []],
-  ])('%s：GET、PATCH 都 403，沒寫入', async (_label, roles, permissions) => {
+  ])('%s：GET、PATCH、安排試聽都 403，沒寫入', async (_label, roles, permissions) => {
     ctx.roles = roles;
     ctx.permissions = permissions;
     expect((await call('GET')).status).toBe(403);
     expect((await call('PATCH')).status).toBe(403);
+    expect((await call('POST')).status).toBe(403);
     expect(ctx.db!.rows('trial_requests')[0]!['status']).toBe('pending');
   });
 
@@ -106,6 +116,6 @@ describe('/api/parent-requests 的掛載授權：管理員＋manage_students（�
     ctx.permissions = ['manage_students'];
     expect((await call('GET')).status).toBe(200);
     expect((await call('PATCH')).status).toBe(200);
-    expect(ctx.db!.rows('trial_requests')[0]!['status']).toBe('scheduled');
+    expect(ctx.db!.rows('trial_requests')[0]!['status']).toBe('completed');
   });
 });

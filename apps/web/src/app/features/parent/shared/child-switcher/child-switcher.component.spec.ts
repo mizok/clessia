@@ -30,6 +30,7 @@ describe('ChildSwitcherComponent', () => {
     activeId: string | null,
     status: 'unloaded' | 'ready' | 'failed' = 'ready',
     dues: Array<{ id: string; totalDue: number }> = [],
+    self = false,
   ) {
     const childrenSignal = signal(children);
     const activeIdSignal = signal(activeId);
@@ -41,6 +42,10 @@ describe('ChildSwitcherComponent', () => {
       activeChild: () => childrenSignal().find((c) => c.id === activeIdSignal()) ?? null,
       status: () => status,
       canSwitch: () => childrenSignal().length > 1,
+      isSelf: () => self,
+      bandName() {
+        return this.activeChild()?.name ?? '';
+      },
       setActiveChild: setActiveChildSpy,
     };
 
@@ -95,6 +100,20 @@ describe('ChildSwitcherComponent', () => {
     expect(fixture.nativeElement.querySelector('button')).toBeNull();
     expect(badge(fixture)?.querySelector('.child-switcher__name')?.textContent).toBe('王小明');
     expect(badge(fixture)?.querySelector('.child-switcher__grade')?.textContent).toBe('小四');
+  });
+
+  it('學生本人（學生帳號 v1）：靜態徽章「○○（本人）」＋年級，不是按鈕', async () => {
+    await createComponent([CHILDREN[0]], CHILDREN[0].id, 'ready', [], true);
+    const el = badge(fixture)!;
+    expect(el.tagName).toBe('P');
+    expect(el.querySelector('.child-switcher__name')?.textContent?.trim()).toBe(
+      `${CHILDREN[0].name}（本人）`,
+    );
+  });
+
+  it('學生本人讀不到資料：寫「讀不到我的資料」', async () => {
+    await createComponent([], null, 'failed', [], true);
+    expect(fixture.nativeElement.textContent).toContain('讀不到我的資料');
   });
 
   it('多個孩子時徽章是按鈕：名字＋年級，可及名稱「目前看的是 X，切換孩子」（A6 .kid--btn）', async () => {

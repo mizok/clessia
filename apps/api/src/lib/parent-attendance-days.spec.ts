@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildAttendanceDays,
+  monthlyAbsent,
+  type AttendanceDayRow,
   onRosterOn,
   type DaysEnrollment,
   type DaysRecord,
@@ -180,7 +182,8 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     expect(rows[0]).toMatchObject({ status: null, derived: 'checkin' });
   });
 
-  it('裁定 3 的邊界：卡在別校、分校是隨堂、別天的卡 → 都不推導', () => {
+  // #2863 甲：日到班分校沒有蓋到這堂的卡＝沒到（no_checkin，同管理端 checkinCovers）；隨堂分校沒點名照舊不推導（§6）
+  it('裁定 3 的邊界：卡在別校、別天的卡 → no_checkin；分校是隨堂 → 不推導', () => {
     const one = (over: Partial<typeof base>) =>
       buildAttendanceDays({ ...base, sessions: [session('s1', '2026-10-20')], ...over })[0]!
         .derived;
@@ -189,14 +192,36 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
         checkins: [{ date: '2026-10-20', campusId: CAMPUS_B }],
         dailyCampusIds: new Set([CAMPUS_A]),
       } as never),
-    ).toBeNull();
+    ).toBe('no_checkin');
     expect(one({ checkins: [{ date: '2026-10-20', campusId: CAMPUS_A }] } as never)).toBeNull();
     expect(
       one({
         checkins: [{ date: '2026-10-19', campusId: CAMPUS_A }],
         dailyCampusIds: new Set([CAMPUS_A]),
       } as never),
-    ).toBeNull();
+    ).toBe('no_checkin');
+  });
+
+  it('#2863 本月缺席照堂算：點名缺席＋日到班上完沒卡；隨堂沒點名、還沒下課、停課、上個月都不算', () => {
+    const row = (over: Partial<AttendanceDayRow>) =>
+      ({
+        eventDate: '2026-12-07',
+        endTime: '18:00',
+        sessionStatus: 'scheduled',
+        status: null,
+        derived: null,
+        ...over,
+      }) as AttendanceDayRow;
+    const rows = [
+      row({ status: 'absent' }),
+      row({ derived: 'no_checkin' }),
+      row({ derived: null }), // 隨堂沒點名
+      row({ eventDate: '2026-12-08', endTime: '20:00', derived: 'no_checkin' }), // 今天還沒下課
+      row({ derived: 'no_checkin', sessionStatus: 'cancelled' }),
+      row({ eventDate: '2026-11-30', status: 'absent' }),
+    ];
+    expect(monthlyAbsent(rows, '2026-12-01', '2026-12-08', '19:00')).toBe(2);
+    expect(monthlyAbsent(rows, '2026-12-01', '2026-12-08', '20:00')).toBe(3);
   });
 
   // 一人一校一天一筆（12-06）：同一天兩張卡，任一張蓋到這堂就推導

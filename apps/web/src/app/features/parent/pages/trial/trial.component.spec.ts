@@ -49,6 +49,14 @@ const cls = (over: Partial<ParentCatalogClass> = {}): ParentCatalogClass => ({
   ...over,
 });
 
+/** 試聽的一堂（12-07 提案第二段：試聽排的是班的課堂） */
+const ses = (date: string, cancelled = false) => ({
+  date,
+  startTime: '18:30',
+  endTime: '20:00',
+  cancelled,
+});
+
 const trial = (over: Partial<ParentTrialRequest> = {}): ParentTrialRequest => ({
   id: 't-1',
   studentId: KID.id,
@@ -59,9 +67,8 @@ const trial = (over: Partial<ParentTrialRequest> = {}): ParentTrialRequest => ({
   preferredTimes: null,
   note: null,
   createdAt: '2026-10-18T02:00:00Z',
-  scheduledDate: null,
-  scheduledStartTime: null,
-  scheduledEndTime: null,
+  className: null,
+  sessions: [],
   campusName: '總校',
   campusPhone: '02-2345-6789',
   ...over,
@@ -416,10 +423,28 @@ describe('TrialComponent（家長端試聽申請）', () => {
     it('有排好日期的：最早、還沒過的那一筆；另外寫其他筆數', async () => {
       await setup({
         requests: [
-          trial({ id: 'a', status: 'scheduled', scheduledDate: '2026-10-28', courseName: '英文' }),
-          trial({ id: 'b', status: 'scheduled', scheduledDate: '2026-10-21', courseName: '數學' }),
+          trial({
+            id: 'a',
+            status: 'scheduled',
+            className: 'A 班',
+            sessions: [ses('2026-10-28')],
+            courseName: '英文',
+          }),
+          trial({
+            id: 'b',
+            status: 'scheduled',
+            className: 'A 班',
+            sessions: [ses('2026-10-21')],
+            courseName: '數學',
+          }),
           // 已經過了的不上頁首
-          trial({ id: 'c', status: 'scheduled', scheduledDate: '2026-10-12', courseName: '國文' }),
+          trial({
+            id: 'c',
+            status: 'scheduled',
+            className: 'A 班',
+            sessions: [ses('2026-10-12')],
+            courseName: '國文',
+          }),
           trial({ id: 'd', status: 'pending' }),
         ],
       });
@@ -431,8 +456,20 @@ describe('TrialComponent（家長端試聽申請）', () => {
     it('排在今天的上頁首；排在昨天的不上', async () => {
       await setup({
         requests: [
-          trial({ id: 'y', status: 'scheduled', scheduledDate: '2026-10-18', courseName: '國文' }),
-          trial({ id: 't', status: 'scheduled', scheduledDate: '2026-10-19', courseName: '數學' }),
+          trial({
+            id: 'y',
+            status: 'scheduled',
+            className: 'A 班',
+            sessions: [ses('2026-10-18')],
+            courseName: '國文',
+          }),
+          trial({
+            id: 't',
+            status: 'scheduled',
+            className: 'A 班',
+            sessions: [ses('2026-10-19')],
+            courseName: '數學',
+          }),
         ],
       });
       expect(title()).toBe('林子晴 10/19（一） 去試聽數學。');
@@ -441,15 +478,24 @@ describe('TrialComponent（家長端試聽申請）', () => {
     it('只有排在昨天的：不上頁首', async () => {
       await setup({
         requests: [
-          trial({ id: 'y', status: 'scheduled', scheduledDate: '2026-10-18', courseName: '國文' }),
+          trial({
+            id: 'y',
+            status: 'scheduled',
+            className: 'A 班',
+            sessions: [ses('2026-10-18')],
+            courseName: '國文',
+          }),
         ],
       });
       expect(title()).toBe('想讓孩子先上一堂看看？');
     });
 
-    it('已安排但還沒日期的不上頁首；只有待處理 → 寫筆數', async () => {
+    it('已安排但堂都取消了的不上頁首；只有待處理 → 寫筆數', async () => {
       await setup({
-        requests: [trial({ id: 'a', status: 'scheduled' }), trial({ id: 'b', status: 'pending' })],
+        requests: [
+          trial({ id: 'a', status: 'scheduled', sessions: [ses('2026-10-21', true)] }),
+          trial({ id: 'b', status: 'pending' }),
+        ],
       });
       expect(title()).toBe('1 筆試聽在等補習班安排。');
     });
@@ -461,7 +507,7 @@ describe('TrialComponent（家長端試聽申請）', () => {
   });
 
   describe('申請紀錄', () => {
-    it('新到舊；已安排有日期寫「M/D（週）HH:MM 試聽」，沒日期寫「補習班會跟你聯絡時間」', async () => {
+    it('新到舊；已安排寫第一堂「M/D（週）HH:MM」與幾堂，堂都取消了就不寫', async () => {
       await setup({
         records: true,
         requests: [
@@ -469,20 +515,25 @@ describe('TrialComponent（家長端試聽申請）', () => {
           trial({
             id: 'dated',
             status: 'scheduled',
-            scheduledDate: '2026-10-21',
-            scheduledStartTime: '18:30',
+            // 取消的那堂不算
+            sessions: [ses('2026-10-21'), ses('2026-10-22', true), ses('2026-10-23')],
             createdAt: '2026-10-10T02:00:00Z',
           }),
-          trial({ id: 'nodate', status: 'scheduled', createdAt: '2026-10-15T02:00:00Z' }),
+          trial({
+            id: 'nodate',
+            status: 'scheduled',
+            sessions: [ses('2026-10-21', true)],
+            createdAt: '2026-10-15T02:00:00Z',
+          }),
         ],
       });
       const rows = [...el().querySelectorAll('[data-request]')];
       expect(rows.map((r) => r.getAttribute('data-request'))).toEqual(['nodate', 'dated', 'old']);
-      expect(rows[1].textContent).toContain('林子晴 · 10/21（三） 18:30 試聽 · 10/10 送出');
-      expect(rows[0].textContent).toContain('補習班會跟你聯絡時間');
+      expect(rows[1].textContent).toContain('林子晴 · 10/21（三） 18:30 試聽 2 堂 · 10/10 送出');
+      expect(rows[0].textContent).toContain('林子晴 · 10/15 送出');
       expect(rows[2].textContent).not.toContain('試聽 ·');
       // A6 `.rq__m b`：只有排好的日期加粗；列本身就是按鈕（div > button，#1314）
-      expect(rows[1].querySelector('b')?.textContent).toBe('10/21（三） 18:30 試聽');
+      expect(rows[1].querySelector('b')?.textContent).toBe('10/21（三） 18:30 試聽 2 堂');
       expect(rows[0].querySelector('b')).toBeNull();
       expect(rows.every((r) => r.tagName === 'BUTTON')).toBe(true);
     });
@@ -495,17 +546,18 @@ describe('TrialComponent（家長端試聽申請）', () => {
         requests: [
           trial({
             status: 'scheduled',
-            scheduledDate: '2026-10-21',
-            scheduledStartTime: '18:30',
-            scheduledEndTime: '20:00',
+            className: '國三理化 A 班',
+            sessions: [ses('2026-10-21'), ses('2026-10-23', true)],
             preferredTimes: '週六上午',
           }),
         ],
       });
       const dialog = open('t-1');
-      expect(dialog.querySelector('[data-arrangement]')!.textContent).toContain(
-        '10/21（三） 18:30–20:00',
-      );
+      const arrangement = dialog.querySelector('[data-arrangement]')!.textContent!;
+      expect(arrangement).toContain('試聽安排 · 國三理化 A 班');
+      expect(arrangement).toContain('10/21（三） 18:30–20:00');
+      // 之後被取消的堂照列、標出來（家長才知道那天不用去）
+      expect(arrangement).toContain('10/23（五） 18:30–20:00（已取消）');
       expect(dialog.textContent).toContain('週六上午');
       expect(dialog.querySelector('[data-call]')!.textContent).toContain('02-2345-6789');
       expect(btn(/取消/)).toBeUndefined();

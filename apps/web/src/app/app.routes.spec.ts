@@ -165,8 +165,7 @@ describe('app routes —— RouteObj.access 與實際 guard 必須同步', () =>
   const guardNamesOf = (route: Route) =>
     (route.canActivate ?? []).map((g) => (g as { name?: string }).name ?? '');
 
-  const catalogOf = (path: string) =>
-    RoutesCatalog.values.find((e) => e.relativePath === path);
+  const catalogOf = (path: string) => RoutesCatalog.values.find((e) => e.relativePath === path);
 
   it('公開殼子有子路由（否則下面兩組是空跑）', () => {
     expect(publicChildren.length).toBeGreaterThan(0);
@@ -202,7 +201,9 @@ describe('app routes —— RouteObj.access 與實際 guard 必須同步', () =>
       const guards = guardNamesOf(route).filter((n) => n in expected);
       const entry = catalogOf(route.path!);
       if (guards.length === 0) {
-        expect(entry?.access ?? 'public', `${route.path} 沒掛 guard 卻宣告了 access`).toBe('public');
+        expect(entry?.access ?? 'public', `${route.path} 沒掛 guard 卻宣告了 access`).toBe(
+          'public',
+        );
         continue;
       }
       expect(entry, `${route.path} 不在 RoutesCatalog 裡`).toBeDefined();
@@ -252,6 +253,47 @@ describe('app.routes —— /select-role 的可達性', () => {
   });
 });
 
+/**
+ * #2868：機台帳號開 `/kiosk`（或打錯子路徑）整頁卡死 —— guestGuard 把機台送去 `/kiosk`，
+ * 那不是路由，wildcard 收回 `/login`，guestGuard 再送去 `/kiosk`……無限轉址，主執行緒不回應。
+ */
+describe('app.routes —— 機台打錯網址不會卡死', () => {
+  let router: Router;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(routes),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: AuthService,
+          useValue: {
+            isAuthenticatedWhenReady: async () => true,
+            isAuthenticated: signal(true),
+            roles: signal<UserRole[]>(['kiosk']),
+            activeRole: signal<UserRole | null>('kiosk'),
+            profile: signal({ id: 'k1', display_name: '門口掃碼機台', branch_id: null }),
+            user: signal({ id: 'k1', email: 'k@example.com' }),
+            navigateToRoleShell: vi.fn(),
+            signOut: vi.fn(),
+          },
+        },
+      ],
+    });
+    router = TestBed.inject(Router);
+  });
+
+  it.each(['/kiosk', '/kiosk/', '/kiosk/nope', '/kiosk/a/b', '/login', '/nope'])(
+    '%s 落在打卡頁',
+    async (url) => {
+      await router.navigateByUrl(url);
+
+      expect(router.url).toBe('/kiosk/checkin');
+    },
+  );
+});
+
 // 擁有者 12-04：手機上公開頁換頁是殼層自己的兩面滑動，換頁 VT 不疊（core/route-transition.ts 讀這個旗標）。
 // route-transition.spec 用的是造的路由；這裡守真的路由表有掛。
 describe('公開頁殼層（手機換頁不疊 VT）', () => {
@@ -268,5 +310,71 @@ describe('公開頁殼層（手機換頁不疊 VT）', () => {
 
   it('殼層帶「窄螢幕自己有轉場」的旗標', () => {
     expect(shell?.data?.[NARROW_OWN_TRANSITION]).toBe(true);
+  });
+});
+
+/**
+ * 學生帳號 v1：路由表的接線（不是守衛函式本身 —— 那個在 role.guard.spec）。
+ * 審核席 #2878：拿掉任一頁的 parentOnlyGuard、或 /parent 的 roleGuard 拿掉 student，函式 spec 照綠。
+ */
+describe('app.routes —— 學生身分走家長端，錢與申請只給家長', () => {
+  let router: Router;
+
+  function setup(role: UserRole) {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(routes),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: AuthService,
+          useValue: {
+            isAuthenticatedWhenReady: async () => true,
+            connectionError: () => false,
+            isAuthenticated: signal(true),
+            roles: signal<UserRole[]>([role]),
+            activeRole: signal<UserRole | null>(role),
+            hasPermission: () => false,
+            profile: signal({ id: 'u1', display_name: '張宇軒', branch_id: null }),
+            user: signal({ id: 'u1', email: 's@example.com' }),
+            navigateToRoleShell: vi.fn(),
+            signOut: vi.fn(),
+          },
+        },
+      ],
+    });
+    router = TestBed.inject(Router);
+  }
+
+  it('PARENT_ONLY 不是空的（否則下面是空跑）', () => {
+    expect(RoutesCatalog.PARENT_ONLY.length).toBeGreaterThan(0);
+  });
+
+  it.each(RoutesCatalog.PARENT_ONLY.map((r) => [r.absolutePath] as const))(
+    '學生開 %s：回家長端首頁（不去選身分）',
+    async (path) => {
+      setup('student');
+      await router.navigateByUrl(path);
+      expect(router.url).toBe(RoutesCatalog.PARENT_DASHBOARD.absolutePath);
+    },
+  );
+
+  it.each(RoutesCatalog.PARENT_ONLY.map((r) => [r.absolutePath] as const))(
+    '家長開 %s：停得住',
+    async (path) => {
+      setup('parent');
+      await router.navigateByUrl(path);
+      expect(router.url).toBe(path);
+    },
+  );
+
+  it.each([
+    RoutesCatalog.PARENT_DASHBOARD.absolutePath,
+    RoutesCatalog.PARENT_SCHEDULE.absolutePath,
+    RoutesCatalog.PARENT_CONTACT_BOOK.absolutePath,
+  ])('學生開 %s：停得住（/parent 的 roleGuard 放行 student）', async (path) => {
+    setup('student');
+    await router.navigateByUrl(path);
+    expect(router.url).toBe(path);
   });
 });

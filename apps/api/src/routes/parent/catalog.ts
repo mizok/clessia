@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { classGradeLevels } from '../../lib/class-grade-levels';
-import { isChildAllowed } from '../../lib/child-scope';
+import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { countEnrolledOn, type EnrollmentRange } from '../../lib/session-roster';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { supabaseUrlOf } from '../../lib/media';
@@ -69,7 +69,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!(c.get('roles') ?? []).includes('parent')) {
+    if (!isParentRole(c.get('roles'))) {
       return c.json({ error: '不是家長身分', code: 'NOT_PARENT' }, 403);
     }
     const { childId } = c.req.valid('query');

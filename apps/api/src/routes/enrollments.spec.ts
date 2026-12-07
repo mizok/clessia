@@ -33,12 +33,68 @@ const firstInvoice = vi.hoisted(() => ({
   calls: [] as Array<Record<string, unknown>>,
   outcome: null as null | Record<string, unknown>,
 }));
+/**
+ * 批次／複製名單（12-07 ②）走 `batchEnrollWithFirstInvoices`（真 SQL 在 contract 驗）。替身預設接到
+ * 各組的 `seatLock.impl` 假資料上（照它的名額／寫入語意，每個寫進去的人回一張 1000 元的單），
+ * `batchInvoice.outcome` 給了就直接回它
+ */
+const batchInvoice = vi.hoisted(() => ({
+  calls: [] as Array<Record<string, unknown>>,
+  outcome: null as null | Record<string, unknown>,
+}));
 vi.mock('../lib/enrollment-first-invoice', () => ({
   directEnrollWithFirstInvoice: (_pool: unknown, input: Record<string, unknown>) => {
     firstInvoice.calls.push(input);
     return Promise.resolve(firstInvoice.outcome);
   },
+  batchEnrollWithFirstInvoices: async (
+    _pool: unknown,
+    input: {
+      orgId: string;
+      userId: string;
+      classId: string;
+      studentIds: string[];
+      billingMode: string;
+      feeTemplateId: string;
+      effectiveFrom: string;
+    },
+  ) => {
+    batchInvoice.calls.push(input as unknown as Record<string, unknown>);
+    if (batchInvoice.outcome) return batchInvoice.outcome;
+    const ids = [...new Set(input.studentIds)];
+    const r = (await (seatLock.impl
+      ? seatLock.impl({
+          orgId: input.orgId,
+          classId: input.classId,
+          rows: ids.map((studentId) => ({
+            studentId,
+            status: 'pending_payment' as const,
+            effectiveFrom: input.effectiveFrom,
+            billingMode: input.billingMode as 'monthly',
+            feeTemplateId: input.feeTemplateId,
+            createdBy: input.userId,
+          })),
+        })
+      : Promise.resolve({ status: 'done', inserted: [] }))) as {
+      status: string;
+      inserted?: Array<{ id: string; studentId: string }>;
+    };
+    if (r.status !== 'done') return r;
+    return {
+      status: 'done',
+      enrolled: (r.inserted ?? []).map((x, i) => ({
+        studentId: x.studentId,
+        enrollmentId: x.id,
+        invoiceId: `inv-${i + 1}`,
+        invoiceNo: `INV-${i + 1}`,
+        amount: 1000,
+        dueDate: '2026-11-04',
+      })),
+    };
+  },
 }));
+/** 批次／複製名單必帶的方案（12-07 ②） */
+const PLAN = { billingMode: 'monthly', feeTemplateId: '12121212-1212-4212-8212-121212121212' };
 
 /**
  * 0 元單直接 active 時回補請假出勤（同收款轉正式）—— 包住真的實作，其他路由（batch／copy）照常跑假 DB，
@@ -1243,7 +1299,7 @@ describe('POST /api/enrollments/batch route integration', () => {
     const response = await app.request('/api/enrollments/batch', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ classId, studentIds: [studentId, secondStudentId] }),
+      body: JSON.stringify({ classId, studentIds: [studentId, secondStudentId], ...PLAN }),
     });
     const payload = (await response.json()) as {
       code: string;
@@ -1299,6 +1355,7 @@ describe('POST /api/enrollments/batch route integration', () => {
         classId,
         studentIds: [studentId, secondStudentId],
         skipConflictCheck: true,
+        ...PLAN,
       }),
     });
     const payload = (await response.json()) as {
@@ -1324,7 +1381,12 @@ describe('POST /api/enrollments/batch route integration', () => {
     await app.request('/api/enrollments/batch', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ classId, studentIds: [studentId], effectiveFrom: '2026-06-01' }),
+      body: JSON.stringify({
+        classId,
+        studentIds: [studentId],
+        effectiveFrom: '2026-06-01',
+        ...PLAN,
+      }),
     });
 
     const listed = await app.request(`/api/enrollments?classId=${classId}`);
@@ -1351,7 +1413,7 @@ describe('POST /api/enrollments/batch route integration', () => {
     const response = await app.request('/api/enrollments/batch', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ classId, studentIds: [studentId, secondStudentId] }),
+      body: JSON.stringify({ classId, studentIds: [studentId, secondStudentId], ...PLAN }),
     });
     const payload = (await response.json()) as Record<string, unknown>;
 
@@ -1372,7 +1434,7 @@ describe('POST /api/enrollments/batch route integration', () => {
     await app.request('/api/enrollments/batch', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ classId, studentIds: [studentId] }),
+      body: JSON.stringify({ classId, studentIds: [studentId], ...PLAN }),
     });
 
     const listed = await app.request(`/api/enrollments?classId=${classId}`);
@@ -1422,7 +1484,7 @@ describe('POST /api/enrollments/batch route integration', () => {
       await app.request('/api/enrollments/batch', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ classId, studentIds: [studentId] }),
+        body: JSON.stringify({ classId, studentIds: [studentId], ...PLAN }),
       });
 
       const listed = await app.request(`/api/enrollments?classId=${classId}`);
@@ -1862,6 +1924,8 @@ describe('B3 —— 報名的計費 API', () => {
       renewals?: Array<Record<string, unknown>>;
       /** renewal_requests 讀取失敗（D4） */
       renewalsError?: boolean;
+      /** `findInOrg('students')` 回的學生（#2864 受限管理員查單一學生）；預設 null＝範圍外 */
+      student?: Record<string, unknown> | null;
     } = {},
   ) {
     const filters: Array<[string, unknown]> = [];
@@ -1930,17 +1994,19 @@ describe('B3 —— 報名的計費 API', () => {
               data:
                 table === 'profiles'
                   ? null // logAudit 查 display_name
-                  : table === 'billing_periods'
-                    ? (fixture.period ?? { start_date: '2026-04-01', end_date: '2026-04-30' })
-                    : table === 'fee_templates'
-                      ? (fixture.template ?? { amount: 3000 })
-                      : table === 'classes'
-                        ? { id: 'class-1', max_students: null }
-                        : // #2493 W1：改／改狀態／刪先過 findEnrollmentInScope —— 範圍內就回一列
-                          table === 'enrollments' &&
-                            selects.at(-1) === 'id, classes!inner(campus_id)'
-                          ? { id: 'enrollment-1' }
-                          : null,
+                  : table === 'students'
+                    ? (fixture.student ?? null)
+                    : table === 'billing_periods'
+                      ? (fixture.period ?? { start_date: '2026-04-01', end_date: '2026-04-30' })
+                      : table === 'fee_templates'
+                        ? (fixture.template ?? { amount: 3000 })
+                        : table === 'classes'
+                          ? { id: 'class-1', max_students: null }
+                          : // #2493 W1：改／改狀態／刪先過 findEnrollmentInScope —— 範圍內就回一列
+                            table === 'enrollments' &&
+                              selects.at(-1) === 'id, classes!inner(campus_id)'
+                            ? { id: 'enrollment-1' }
+                            : null,
               error: null,
             }),
           // #846：audit 的 resource_name 是「學生 / 班級」，所以這裡要帶得出關聯名稱
@@ -2103,6 +2169,35 @@ describe('B3 —— 報名的計費 API', () => {
       expect(filters).toContainEqual(['enrollments.in.classes.campus_id', [CAMPUS_08]]);
     });
 
+    // #2864：分校權限只決定能不能打開學生，打開後整個人都看得到
+    const OTHER = '22222222-2222-4222-8222-222222222222';
+    const STUDENT = '33333333-3333-4333-8333-333333333333';
+    it('查範圍內的學生：給他全部分校的報名（不下分校條件）', async () => {
+      const { app, filters } = createApp({
+        campusScope: [CAMPUS_08],
+        student: {
+          id: STUDENT,
+          enrollments: [{ classes: { campus_id: CAMPUS_08 } }, { classes: { campus_id: OTHER } }],
+        },
+      });
+
+      await app.request(`/api/enrollments?studentId=${STUDENT}`);
+
+      expect(filters).toContainEqual(['enrollments.student_id', STUDENT]);
+      expect(filters.some(([key]) => key === 'enrollments.in.classes.campus_id')).toBe(false);
+    });
+
+    it('查範圍外的學生：照舊下分校條件（打不開的人看不到）', async () => {
+      const { app, filters } = createApp({
+        campusScope: [CAMPUS_08],
+        student: { id: STUDENT, enrollments: [{ classes: { campus_id: OTHER } }] },
+      });
+
+      await app.request(`/api/enrollments?studentId=${STUDENT}`);
+
+      expect(filters).toContainEqual(['enrollments.in.classes.campus_id', [CAMPUS_08]]);
+    });
+
     it('不受分校限制又沒帶參數時維持 left join —— 沒有條件就不該縮限', async () => {
       const { app, filters, selects } = createApp();
 
@@ -2113,24 +2208,98 @@ describe('B3 —— 報名的計費 API', () => {
     });
   });
 
-  describe('POST /api/enrollments/batch 的 adjustmentNote', () => {
-    it('批次議價的理由要真的寫進去', async () => {
-      const { app, inserted } = createApp();
-
-      await app.request('/api/enrollments/batch', {
+  // 一律開單（擁有者 12-07 ②）：整批一個方案、照方案價（不議價），同交易每人開第一張
+  describe('POST /api/enrollments/batch 一律開單', () => {
+    const body = {
+      classId: '66666666-6666-4666-8666-666666666666',
+      studentIds: ['88888888-8888-4888-8888-888888888888'],
+      skipConflictCheck: true,
+    };
+    const post = (app: ReturnType<typeof createApp>['app'], b: object) =>
+      app.request('/api/enrollments/batch', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          classId: '66666666-6666-4666-8666-666666666666',
-          studentIds: ['88888888-8888-4888-8888-888888888888'],
-          skipConflictCheck: true,
-          agreedAmount: 2500,
-          adjustmentNote: '兄弟檔優惠',
-        }),
+        body: JSON.stringify(b),
       });
 
-      // 沒有這一欄的話，整批議價的報名全部沒有理由可查（billing-rules 規則 2）
-      expect(inserted[0]).toMatchObject({ agreed_amount: 2500, adjustment_note: '兄弟檔優惠' });
+    const flush = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+
+    beforeEach(() => {
+      batchInvoice.calls.length = 0;
+      batchInvoice.outcome = null;
+    });
+    afterEach(() => {
+      batchInvoice.outcome = null;
+    });
+
+    it('沒帶方案 → 400，交易沒被叫', async () => {
+      const { app } = createApp();
+      expect((await post(app, body)).status).toBe(400);
+      expect(batchInvoice.calls).toHaveLength(0);
+    });
+
+    it('堂數制沒帶堂數 → 400', async () => {
+      const { app } = createApp();
+      const res = await post(app, {
+        ...body,
+        billingMode: 'session_pack',
+        feeTemplateId: PLAN.feeTemplateId,
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('方案帶進交易（台北今天開帳）；談定金額與原因不收；每人回第一張', async () => {
+      const { app, inserted } = createApp();
+      const res = await post(app, {
+        ...body,
+        ...PLAN,
+        agreedAmount: 2500,
+        adjustmentNote: '兄弟檔優惠',
+      });
+      expect(res.status).toBe(200);
+      expect(batchInvoice.calls[0]).toMatchObject({
+        ...PLAN,
+        studentIds: body.studentIds,
+        issuedAt: getCurrentTaipeiDateString(),
+        sessionCount: null,
+      });
+      expect(batchInvoice.calls[0]).not.toHaveProperty('agreedAmount');
+      expect(inserted[0]).toMatchObject({ status: 'pending_payment', agreed_amount: null });
+      expect(await res.json()).toMatchObject({
+        results: [
+          {
+            status: 'enrolled',
+            invoice: { id: 'inv-1', invoiceNo: 'INV-1', amount: 1000, dueDate: '2026-11-04' },
+          },
+        ],
+      });
+    });
+
+    // 名單補灌把生效起往前調到開課日，帳單照樣是今天開的（開帳日不跟著生效起走）
+    it('生效起往前調：交易拿到的生效起是那天、開帳日仍是台北今天', async () => {
+      const { app } = createApp();
+      await post(app, { ...body, ...PLAN, effectiveFrom: '2026-06-01' });
+      expect(batchInvoice.calls[0]).toMatchObject({
+        effectiveFrom: '2026-06-01',
+        issuedAt: getCurrentTaipeiDateString(),
+      });
+    });
+
+    it.each([
+      ['invalid-fee-template', 400, 'INVALID_FEE_TEMPLATE'],
+      ['no-billing-period', 409, 'NO_BILLING_PERIOD'],
+      ['zero-amount-note-required', 400, 'ZERO_AMOUNT_NOTE_REQUIRED'],
+    ])('交易回 %s（整批沒寫）→ %i %s，不記稽核', async (status, http, code) => {
+      batchInvoice.outcome = { status };
+      const { app, auditRows } = createApp();
+      const res = await post(app, { ...body, ...PLAN });
+      expect(res.status).toBe(http);
+      expect(await res.json()).toMatchObject({ code });
+      await flush();
+      expect(auditRows.filter((r) => r['action'] === 'create')).toHaveLength(0);
     });
   });
 
@@ -2341,7 +2510,7 @@ describe('B3 —— 報名的計費 API', () => {
       await app.request('/api/enrollments/batch', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ classId: CLASS_ID, studentIds: [STUDENT_ID] }),
+        body: JSON.stringify({ classId: CLASS_ID, studentIds: [STUDENT_ID], ...PLAN }),
       });
       await flush();
 

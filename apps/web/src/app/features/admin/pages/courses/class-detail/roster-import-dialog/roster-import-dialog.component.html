@@ -106,6 +106,16 @@
           </span>
         </div>
 
+        <!-- 一律開單（擁有者 12-07 ②）：整批一個方案、照方案價，同交易每人開第一張 -->
+        <div class="rounded-md border border-zinc-200 bg-zinc-50 p-3">
+          <app-batch-plan-fields
+            idPrefix="roster-import-plan"
+            [effectiveFrom]="effectiveFromText()"
+            [count]="selectedStudentIds().length"
+            [(plan)]="plan"
+          />
+        </div>
+
         <div
           class="flex max-h-[calc(var(--window-height,720px)*0.4)] flex-col overflow-y-auto rounded-md border border-zinc-200"
           role="table"
@@ -193,6 +203,13 @@
       <div class="flex flex-1 flex-col items-center justify-center gap-3 py-10 text-center">
         <i class="pi pi-check-circle text-3xl text-success-600"></i>
         <p class="m-0 text-lg font-semibold text-zinc-900">已匯入 {{ enrolledCount() }} 人</p>
+        @if (enrolledCount() > 0) {
+          <p class="m-0 text-sm text-zinc-700" data-testid="roster-import-invoiced">
+            開了 {{ enrolledCount() }} 張帳單，合計 NT${{
+              invoicedTotal().toLocaleString()
+            }}，收到錢才正式
+          </p>
+        }
         @if (skippedCount() > 0) {
           <p class="m-0 text-sm text-zinc-500">{{ skippedCount() }} 人略過（已在班上或建立失敗）</p>
         }
@@ -220,7 +237,7 @@
         } @else {
           <p-button
             label="匯入"
-            [disabled]="selectedStudentIds().length === 0 || busy()"
+            [disabled]="selectedStudentIds().length === 0 || !plan() || busy()"
             [loading]="busy()"
             (onClick)="submit()"
           />

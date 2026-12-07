@@ -1,9 +1,9 @@
 ---
 title: 報名與繳費規則
-summary: 報名審核、繳費關聯與直接報名規範。2026-08-29 依訪談定案的 billing-rules 對齊：繳費狀態由收款推導（三態）、單一 due_date 無寬限期機制、金額調整是議價不是折扣類型。2026-09-06 新增第 8 節：學生的分校歸屬不隨退班消失；2026-12-07 補家長的分校歸屬（孩子沒報名的家長誰看得到、受限者建家長要掛孩子）。2026-12-07：報名一律開單（免費生開 0 元單、直接正式），議價／免費要財務權限。
+summary: 報名審核、繳費關聯與直接報名規範。2026-08-29 依訪談定案的 billing-rules 對齊：繳費狀態由收款推導（三態）、單一 due_date 無寬限期機制、金額調整是議價不是折扣類型。2026-09-06 新增第 8 節：學生的分校歸屬不隨退班消失；2026-12-07 補家長的分校歸屬（孩子沒報名的家長誰看得到、受限者建家長要掛孩子）。2026-12-07：報名一律開單（免費生開 0 元單、直接正式），議價／免費要財務權限；批次／匯入／複製名單整批一個方案、同交易每人開第一張。
 category: rule
 status: active
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [rules, enrollment-rules]
 ---
 
@@ -24,7 +24,7 @@ tags: [rules, enrollment-rules]
      **核准**（下面第 2 點，#1726）：`POST /api/parent-requests/enrollment/{id}/approve`，要 `manage_students`
      （12-07 取代 10-21 的 Q6：照方案價核准不必財務權限；議價、免費、改首期金額才要 `manage_finance`，同第 6 節）；
      一個交易建報名、開帳單、轉待付款（0 元單直接 `active`、申請直接 `completed`），候補可核准、額滿 409（設計見
-     [[specs/admin/enrollment/approve-request]]）。管理端對話框尚未上線。試聽申請的狀態（排定／完成／取消）任意切換。都記稽核。
+     [[specs/admin/enrollment/approve-request]]）。試聽申請：**排定走「安排試聽」**（選班、勾堂、開試聽單，一個交易；規則見 [[specs/admin/enrollment/trials]]），完成手動標；取消、退回待處理會作廢試聽單（收過錢 409）。都記稽核。
    - **公開表單（沒登入的新家長，#1123）不走這張表**：寫進 `public_applications`（未驗證的申請，狀態是聯絡流程
      `new → contacted → converted／rejected／spam`），**不建家長、學生、帳號**（那是 1.4 首次收款時的事）。
      額滿判定與名額同公開目錄（`lib/catalog-class.ts` 的 `takenSeats`），額滿班記為候補。管理員聯絡後走既有建檔與報名。
@@ -94,8 +94,13 @@ tags: [rules, enrollment-rules]
 4. 開第一張單只要 `manage_students`；**議價（談定金額跟方案不同，含 0）、改首期金額要 `manage_finance`**
    （計畫席 12-07：議價與免費是錢的決定，櫃台不能自己打折）—— 判斷在共用開單函式的交易裡比對方案金額，
    沒有就 403 `FINANCE_REQUIRED`、什麼都沒寫。價目表與繳費期的**讀**因此放給所有管理員（寫仍要財務）。
-5. ⚠️ 批次報名（`POST /enrollments/batch`）與複製名單（`/copy-from-class`）**還沒開單**（建 `active`）——
-   規則一樣適用，由下一張 PR 補（批次選一個方案套所有人、同交易每人開第一張）。
+5. **批次報名、Excel 匯入、複製名單也一律開單**（擁有者 12-07 ②，`POST /enrollments/batch`、`/copy-from-class`）：
+   **整批選一個方案**（計費模式＋方案，堂數制再加每人堂數），談定金額＝方案金額（不收談定金額與原因），
+   **同一個交易每人開第一張**（`batchEnrollWithFirstInvoices`，逐人走同一段共用開單）。名額不夠、方案不符、
+   期繳的方案期制裡沒有涵蓋生效起的期 → **整批不寫**；已在班上的跳過。要個別議價或免費，事後走帳單調整
+   （或逐筆直接報名）。因為不議價，所以只要 `manage_students`。
+   首期是 0 元（方案 0 元，或比例算到 0）要寫原因，批次沒有原因欄 → 400 `ZERO_AMOUNT_NOTE_REQUIRED`，逐筆報名。
+   報名＝`pending_payment`，請假出勤等收款轉正式那條回補。
 
 ## 7. 通知規則
 

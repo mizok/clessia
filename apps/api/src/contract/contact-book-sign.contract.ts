@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
+import { SEED_ORG_ID } from '../test-utils/seed-borrow';
 
 /**
  * #1100 #26 家長簽收的 SQL 對**真的** Postgres（替身不會跑 trigger，也不會判 `= any($3::uuid[])`）：
@@ -33,8 +34,7 @@ run('家長簽收聯絡簿的 SQL（#1100 #26）', () => {
         student_id: string;
       }>(`select distinct on (student_id) id, org_id::text, student_id::text
           from public.contact_book_entries
-          where org_id = (select org_id from public.contact_book_entries
-                          group by org_id having count(distinct student_id) > 1 limit 1)
+          where org_id = '${SEED_ORG_ID}' -- 只借 seed 機構（#2881），不借別支契約的拋棄式 org
           order by student_id, entry_date desc limit 2`);
       expect(entries.length).toBe(2); // seed 沒有就什麼都沒驗到
       const [mine, other] = entries;
@@ -43,7 +43,9 @@ run('家長簽收聯絡簿的 SQL（#1100 #26）', () => {
         [[mine.id, other.id]],
       );
       const { rows: users } = await client.query<{ id: string }>(
-        `select id from public.ba_user where "orgId" = $1 order by id limit 2`,
+        `select id from public.ba_user
+          where "orgId" = $1 and id in (select user_id from public.staff where org_id = $1)
+          order by id limit 2`,
         [mine.org_id],
       );
       expect(users.length).toBe(2);

@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { computed, signal } from '@angular/core';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
@@ -174,7 +174,10 @@ describe('家長端課表 ScheduleComponent', () => {
   );
   const toast = vi.fn();
 
-  beforeEach(async () => {
+  /** 學生帳號 v1：學生本人登入 */
+  let self = false;
+
+  async function build(url?: string) {
     contactBook.mockClear();
     signContactBook.mockClear();
     toast.mockClear();
@@ -214,16 +217,27 @@ describe('家長端課表 ScheduleComponent', () => {
             activeChild: computed(() => (activeChildId() === 'kid-1' ? child : other)),
             loading: signal(false),
             canSwitch: signal(true),
+            isSelf: () => self,
+            bandName() {
+              return self ? '' : (this.activeChild()?.name ?? '');
+            },
             load: vi.fn(),
             setActiveChild: vi.fn(),
           },
         },
       ],
     }).compileComponents();
+    // 作業／聯絡簿頁的深連結：先導到帶 query 的網址，元件建構時讀得到
+    if (url) await TestBed.inject(Router).navigateByUrl(url);
     fixture = TestBed.createComponent(ScheduleComponent);
     fixture.componentRef.setInput('page', PAGE);
     await fixture.whenStable();
     fixture.detectChanges();
+  }
+
+  beforeEach(async () => {
+    self = false;
+    await build();
   });
 
   const host = () => fixture.nativeElement as HTMLElement;
@@ -326,6 +340,60 @@ describe('家長端課表 ScheduleComponent', () => {
     expect(host().querySelector('[data-part="homework-history"]')!.textContent).toContain(
       '習作第 8 回',
     );
+  });
+
+  describe('學生本人（學生帳號 v1）', () => {
+    beforeEach(async () => {
+      TestBed.resetTestingModule();
+      self = true;
+      await build();
+    });
+
+    it('開場句不寫名字', () => {
+      const title = host().querySelector('h1')!.textContent!.replace(/\s+/g, ' ').trim();
+      expect(title.startsWith('正在上')).toBe(true);
+      expect(title).not.toContain('林子晴');
+    });
+
+    it('開聯絡簿的班：看得到聯絡簿，但沒有簽收鈕（簽收是家長的事），寫「家長還沒簽收」', () => {
+      list.mockImplementation((() =>
+        of({ data: [session({ sessionId: 'live', usesContactBook: true })] })) as never);
+      activeChildId.set('kid-2');
+      fixture.detectChanges();
+      card('live').click();
+      fixture.detectChanges();
+      expect(host().querySelector('[data-part="contact-book"]')!.textContent).toContain(
+        '單字小考 18／20',
+      );
+      expect(host().querySelector('[data-part="sign"] button')).toBeNull();
+      expect(host().querySelector('[data-testid="book-unsigned-self"]')!.textContent).toBe(
+        '家長還沒簽收',
+      );
+    });
+  });
+
+  describe('作業／聯絡簿頁點進來（?date=&classId=）', () => {
+    it('帶班：跳到那週、開那堂的詳情', async () => {
+      TestBed.resetTestingModule();
+      await build('/?date=2026-10-09&classId=c1');
+      fixture.detectChanges();
+      expect(host().querySelector('dialog')!.textContent).toContain('國三英文 A 班');
+    });
+
+    it('只帶日期、那天沒課：停在那週，不開詳情', async () => {
+      TestBed.resetTestingModule();
+      await build('/?date=2026-10-17');
+      fixture.detectChanges();
+      expect(host().querySelector('dialog [data-part="dialog-context"]')).toBeNull();
+    });
+
+    it('日期格式不對：照常開本週，不開詳情', async () => {
+      TestBed.resetTestingModule();
+      await build('/?date=abc');
+      fixture.detectChanges();
+      expect(list).toHaveBeenCalledWith('kid-1', '2026-10-05', '2026-10-18');
+      expect(host().querySelector('dialog [data-part="dialog-context"]')).toBeNull();
+    });
   });
 
   describe('#1100 #26 開聯絡簿的班：當天的聯絡簿＋已閱簽收', () => {

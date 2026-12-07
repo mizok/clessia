@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, UrlTree, provideRouter } from '@angular/router';
 
 import { AuthService, type UserRole } from './auth.service';
-import { roleGuard } from './role.guard';
+import { parentOnlyGuard, roleGuard } from './role.guard';
 
 function run(
   auth: { authed: boolean; roles?: UserRole[]; activeRole?: UserRole | null },
@@ -59,5 +59,40 @@ describe('roleGuard', () => {
     const result = await run({ authed: true, roles: [], activeRole: null }, '/parent', 'parent');
 
     expect(serialized(result)).toBe('/login');
+  });
+});
+
+describe('parentOnlyGuard（學生帳號 v1：錢與申請只給家長）', () => {
+  const check = (activeRole: UserRole) => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: { activeRole: signal<UserRole | null>(activeRole) } },
+      ],
+    });
+    return TestBed.runInInjectionContext(() => parentOnlyGuard({} as never, {} as never)) as
+      | boolean
+      | UrlTree;
+  };
+
+  it('家長：放行', () => {
+    expect(check('parent')).toBe(true);
+  });
+
+  it('學生：直接回家長端首頁，不去選身分（只有一個身分，returnUrl 又在 /parent 內 → 會無限轉址）', () => {
+    expect(serialized(check('student'))).toBe('/parent/dashboard');
+  });
+});
+
+describe('roleGuard(parent, student)：家長端根', () => {
+  it('學生身分放行', async () => {
+    expect(
+      await run(
+        { authed: true, roles: ['student'], activeRole: 'student' },
+        '/parent/schedule',
+        'parent',
+        'student',
+      ),
+    ).toBe(true);
   });
 });

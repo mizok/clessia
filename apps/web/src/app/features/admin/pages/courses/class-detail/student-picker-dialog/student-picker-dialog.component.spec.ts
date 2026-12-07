@@ -6,7 +6,8 @@ import { StudentPickerDialogComponent } from './student-picker-dialog.component'
 import { StudentsService } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
-import { InvoicesService } from '@core/invoices.service';
+import { BillingCalendarsService } from '@core/billing-calendars.service';
+import { BillingPeriodsService } from '@core/billing-periods.service';
 
 describe('StudentPickerDialogComponent', () => {
   let fixture: ComponentFixture<StudentPickerDialogComponent>;
@@ -64,13 +65,24 @@ describe('StudentPickerDialogComponent', () => {
     ),
   };
 
+  const INVOICE = { id: 'inv-1', invoiceNo: 'INV-1', amount: 4500, dueDate: '2026-05-15' };
   const enrollmentsServiceMock = {
     batchCreate: vi.fn(() =>
       of({
-        results: [{ studentId: 'student-1', status: 'enrolled', enrollmentId: 'enrollment-1' }],
+        results: [
+          {
+            studentId: 'student-1',
+            status: 'enrolled',
+            enrollmentId: 'enrollment-1',
+            invoice: INVOICE,
+          },
+        ],
       }),
     ),
+    prorationPreview: vi.fn(() => of({ fullAmount: 4500, amount: 4500, note: null })),
   };
+  /** 一律開單（12-07 ②）：整批一個方案 */
+  const PLAN = { billingMode: 'monthly', feeTemplateId: 'ft-1' } as const;
 
   const feeTemplatesServiceMock = {
     list: vi.fn(() =>
@@ -82,19 +94,21 @@ describe('StudentPickerDialogComponent', () => {
     ),
   };
 
-  const invoicesServiceMock = {
-    create: vi.fn(() => of({ data: { id: 'inv-1' } })),
-  };
-
   const dialogRefMock = {
     close: vi.fn(),
   };
 
-  /** 走完「選人 → 進確認頁」，因為開帳的預設值是在那個轉場決定的 */
+  /** 走完「選人 → 進確認頁」 */
   function pick(...ids: string[]): StudentPickerDialogComponent {
     const c = fixture.componentInstance;
     c['selectedIds'].set(new Set(ids));
     c['goToReview']();
+    return c;
+  }
+  /** 選人＋方案（填齊） */
+  function pickWithPlan(...ids: string[]): StudentPickerDialogComponent {
+    const c = pick(...ids);
+    c['plan'].set({ ...PLAN });
     return c;
   }
 
@@ -103,10 +117,16 @@ describe('StudentPickerDialogComponent', () => {
     enrollmentsServiceMock.batchCreate.mockClear();
     dialogRefMock.close.mockClear();
     feeTemplatesServiceMock.list.mockClear();
-    invoicesServiceMock.create.mockReset().mockReturnValue(of({ data: { id: 'inv-1' } }));
     enrollmentsServiceMock.batchCreate.mockReturnValue(
       of({
-        results: [{ studentId: 'student-1', status: 'enrolled', enrollmentId: 'enrollment-1' }],
+        results: [
+          {
+            studentId: 'student-1',
+            status: 'enrolled',
+            enrollmentId: 'enrollment-1',
+            invoice: INVOICE,
+          },
+        ],
       }),
     );
 
@@ -116,7 +136,8 @@ describe('StudentPickerDialogComponent', () => {
         { provide: StudentsService, useValue: studentsServiceMock },
         { provide: EnrollmentsService, useValue: enrollmentsServiceMock },
         { provide: FeeTemplatesService, useValue: feeTemplatesServiceMock },
-        { provide: InvoicesService, useValue: invoicesServiceMock },
+        { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
+        { provide: BillingPeriodsService, useValue: { list: () => of({ data: [] }) } },
         { provide: DynamicDialogRef, useValue: dialogRefMock },
         {
           provide: DynamicDialogConfig,
@@ -138,7 +159,7 @@ describe('StudentPickerDialogComponent', () => {
   });
 
   it('shows conflict warnings when batchCreate returns SCHEDULE_CONFLICT', () => {
-    fixture.componentInstance['selectedIds'].set(new Set(['student-1']));
+    pickWithPlan('student-1');
     enrollmentsServiceMock.batchCreate.mockReturnValueOnce(
       throwError(() => ({
         error: {
@@ -170,7 +191,7 @@ describe('StudentPickerDialogComponent', () => {
   });
 
   it('retries batchCreate with skipConflictCheck when forcing confirm', () => {
-    fixture.componentInstance['selectedIds'].set(new Set(['student-1', 'student-2']));
+    pickWithPlan('student-1', 'student-2');
 
     fixture.componentInstance['confirmForce']();
 
@@ -178,11 +199,13 @@ describe('StudentPickerDialogComponent', () => {
       classId: 'class-1',
       studentIds: ['student-1', 'student-2'],
       skipConflictCheck: true,
+      effectiveFrom: fixture.componentInstance['today'],
+      ...PLAN,
     });
   });
 
   it('shows quota message when batchCreate returns OVER_QUOTA', () => {
-    fixture.componentInstance['selectedIds'].set(new Set(['student-1']));
+    pickWithPlan('student-1');
     enrollmentsServiceMock.batchCreate.mockReturnValueOnce(
       throwError(() => ({
         error: {
@@ -230,285 +253,79 @@ describe('StudentPickerDialogComponent', () => {
     }
   });
 
-  describe('立即開帳的預設值 —— 看選了幾個人', () => {
-    // 選一個是櫃檯現場（那個人就站在前面，接下來就是收錢）
-    it('選一個人預設要開帳', () => {
-      expect(pick('student-1')['issueInvoice']()).toBe(true);
-    });
-
-    // 選一批是灌名單，金額多半還要逐筆議 —— 三十張開錯了要逐張作廢
-    it('選多個人預設不開帳', () => {
-      expect(pick('student-1', 'student-2')['issueInvoice']()).toBe(false);
-    });
-
-    // 他明確關掉之後又因為刪掉一個人自動打開，是最惱人的那種「聰明」
-    it('手動關掉之後不會因為人數變成 1 又自己打開', () => {
+  // 一律開單（擁有者 12-07 ②）：整批一個方案、照方案價，同交易每人開第一張
+  describe('一律開單', () => {
+    it('確認頁有整批方案欄；沒選方案時送出鈕停用、confirm 不打 API 並說缺什麼', () => {
       const c = pick('student-1', 'student-2');
-      c['onIssueInvoiceChange'](false);
-
-      c['removeFromReview']('student-2');
-      c['goToReview']();
-
-      expect(c['issueInvoice']()).toBe(false);
-    });
-  });
-
-  describe('計費設定跟著報名一起送', () => {
-    it('批次建立帶上計費欄位', () => {
-      const c = pick('student-1');
-      c['onIssueInvoiceChange'](false);
-      c['updateBilling']('billingMode', 'monthly');
-      c['updateBilling']('feeTemplateId', 'ft-1');
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('app-batch-plan-fields')).not.toBeNull();
+      const submit = [...el.querySelectorAll('.form-dialog__footer button')].find((b) =>
+        b.textContent?.includes('加入並開單'),
+      ) as HTMLButtonElement;
+      expect(submit.textContent).toContain('加入並開單 2 人');
+      expect(submit.disabled).toBe(true);
 
       c['confirm']();
-
-      expect(enrollmentsServiceMock.batchCreate).toHaveBeenLastCalledWith(
-        expect.objectContaining({ billingMode: 'monthly', feeTemplateId: 'ft-1' }),
-      );
-    });
-
-    // 規則 5.3：折數看老闆當下心情，所以系統不猜原因，只要求寫下來
-    it('議價沒填原因就擋住，連 API 都不打', () => {
-      const c = pick('student-1');
-      c['updateBilling']('feeTemplateId', 'ft-1');
-      c['updateBilling']('agreedAmount', 3800);
-
-      c['confirm']();
-
       expect(enrollmentsServiceMock.batchCreate).not.toHaveBeenCalled();
-      expect(c['confirmError']()).toContain('調整原因');
+      expect(c['confirmError']()).toBe('還沒填：費用方案');
     });
 
-    it('填了原因就送得出去', () => {
-      const c = pick('student-1');
-      c['updateBilling']('feeTemplateId', 'ft-1');
-      c['updateBilling']('agreedAmount', 3800);
-      c['updateBilling']('adjustmentNote', '舊生續報');
-
+    it('送出帶方案與生效起（今天），沒有談定金額', () => {
+      const c = pickWithPlan('student-1');
       c['confirm']();
+      const sent = (enrollmentsServiceMock.batchCreate.mock.calls[0] as unknown[])[0] as Record<
+        string,
+        unknown
+      >;
+      expect(sent).toMatchObject({ ...PLAN, effectiveFrom: c['today'] });
+      expect(sent).not.toHaveProperty('agreedAmount');
+      expect(sent).not.toHaveProperty('adjustmentNote');
+    });
 
-      expect(enrollmentsServiceMock.batchCreate).toHaveBeenLastCalledWith(
-        expect.objectContaining({ agreedAmount: 3800, adjustmentNote: '舊生續報' }),
+    it('結果頁：每人寫帳單金額，摘要寫張數與合計；按完成才把結果交回', () => {
+      enrollmentsServiceMock.batchCreate.mockReturnValueOnce(
+        of({
+          results: [
+            {
+              studentId: 'student-1',
+              status: 'enrolled',
+              enrollmentId: 'enrollment-1',
+              invoice: INVOICE,
+            },
+            { studentId: 'student-2', status: 'already_exists' },
+          ],
+        }) as never,
       );
-    });
-
-    // 與其開一張金額是猜的帳單，不如當場說清楚
-    it('要開帳卻沒有金額可用時擋住', () => {
-      const c = pick('student-1');
-
+      const c = pickWithPlan('student-1', 'student-2');
       c['confirm']();
-
-      expect(enrollmentsServiceMock.batchCreate).not.toHaveBeenCalled();
-      expect(c['confirmError']()).toContain('價目表');
-    });
-  });
-
-  describe('開帳：跟報名不同一個事務', () => {
-    function pickWithBilling(...ids: string[]) {
-      const c = pick(...ids);
-      c['updateBilling']('feeTemplateId', 'ft-1');
-      c['onIssueInvoiceChange'](true);
-      return c;
-    }
-
-    it('報名成功後逐筆開帳，金額照價目表', () => {
-      pickWithBilling('student-1')['confirm']();
-
-      expect(invoicesServiceMock.create).toHaveBeenCalledWith({
-        studentId: 'student-1',
-        items: [{ type: 'tuition', enrollmentId: 'enrollment-1', amount: 4500 }],
-      });
-    });
-
-    it('堂數制開的是 session_pack 不是 tuition', () => {
-      const c = pickWithBilling('student-1');
-      c['updateBilling']('billingMode', 'session_pack');
-
-      c['confirm']();
-
-      expect(invoicesServiceMock.create).toHaveBeenCalledWith(
-        expect.objectContaining({ items: [expect.objectContaining({ type: 'session_pack' })] }),
-      );
-    });
-
-    // 原本開完就關閉，只留一個 toast 摘要 —— 誰已在班、誰失敗一個字都看不到
-    it('開完停在結果頁，不自己關閉', () => {
-      const c = pickWithBilling('student-1');
-
-      c['confirm']();
+      fixture.detectChanges();
 
       expect(c['step']()).toBe('result');
-      expect(c['invoicesCreated']()).toBe(1);
+      expect(c['resultLabel']('student-1')).toBe('已加入 · 帳單 NT$4,500');
+      expect(c['resultLabel']('student-2')).toBe('已在班上，略過');
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+        '開了 1 張帳單，合計 NT$4,500，收到錢才正式',
+      );
       expect(dialogRefMock.close).not.toHaveBeenCalled();
-    });
-
-    it('按完成才關閉，並把開了幾張一起回報', () => {
-      const c = pickWithBilling('student-1');
-      c['confirm']();
 
       c['closeWithResult']();
-
-      expect(dialogRefMock.close).toHaveBeenCalledWith(
-        expect.objectContaining({ invoicesCreated: 1 }),
-      );
-    });
-
-    // 報名是既成事實 —— 人已經在教室裡了，不能因為帳單開不出來就退掉
-    it('帳單失敗時報名仍然成立，而且不關閉對話框', () => {
-      invoicesServiceMock.create.mockReturnValue(throwError(() => new Error('boom')));
-      const c = pickWithBilling('student-1');
-
-      c['confirm']();
-
-      expect(enrollmentsServiceMock.batchCreate).toHaveBeenCalled();
-      expect(dialogRefMock.close).not.toHaveBeenCalled();
-      expect(c['invoiceFailures']().length).toBe(1);
-    });
-
-    it('部分失敗時算得出成功幾張、失敗幾張', () => {
-      enrollmentsServiceMock.batchCreate.mockReturnValue(
-        of({
-          results: [
-            { studentId: 'student-1', status: 'enrolled', enrollmentId: 'e1' },
-            { studentId: 'student-2', status: 'enrolled', enrollmentId: 'e2' },
-          ],
-        }),
-      );
-      invoicesServiceMock.create
-        .mockReturnValueOnce(of({ data: { id: 'inv-1' } }))
-        .mockReturnValueOnce(throwError(() => new Error('boom')));
-
-      const c = pickWithBilling('student-1', 'student-2');
-      c['confirm']();
-
-      expect(c['invoicesCreated']()).toBe(1);
-      expect(c['invoiceFailures']().length).toBe(1);
-      expect(dialogRefMock.close).not.toHaveBeenCalled();
-    });
-
-    // 報名不能重報，已經開成的帳單也不該開第二張
-    it('重試只送沒開成的那幾筆', () => {
-      enrollmentsServiceMock.batchCreate.mockReturnValue(
-        of({
-          results: [
-            { studentId: 'student-1', status: 'enrolled', enrollmentId: 'e1' },
-            { studentId: 'student-2', status: 'enrolled', enrollmentId: 'e2' },
-          ],
-        }),
-      );
-      invoicesServiceMock.create
-        .mockReturnValueOnce(of({ data: { id: 'inv-1' } }))
-        .mockReturnValueOnce(throwError(() => new Error('boom')));
-
-      const c = pickWithBilling('student-1', 'student-2');
-      c['confirm']();
-      invoicesServiceMock.create.mockClear();
-      invoicesServiceMock.create.mockReturnValue(of({ data: { id: 'inv-2' } }));
-
-      c['retryInvoices']();
-
-      expect(invoicesServiceMock.create).toHaveBeenCalledTimes(1);
-      expect(invoicesServiceMock.create).toHaveBeenCalledWith(
-        expect.objectContaining({ studentId: 'student-2' }),
-      );
-      expect(enrollmentsServiceMock.batchCreate).toHaveBeenCalledTimes(1);
-    });
-
-    it('帳單沒開成也能離開，回傳的是已經成立的報名', () => {
-      invoicesServiceMock.create.mockReturnValue(throwError(() => new Error('boom')));
-      const c = pickWithBilling('student-1');
-      c['confirm']();
-
-      c['closeWithResult']();
-
       expect(dialogRefMock.close).toHaveBeenCalledWith(
         expect.objectContaining({ results: expect.any(Array) }),
       );
     });
-  });
 
-  // 沒勾立即開帳的批次，原本就這樣走掉了 —— 要開帳得切到繳費頁把那 30 個人再找一次
-  describe('結果頁的補開帳入口', () => {
-    function pickManyNoInvoice() {
-      const c = pick('student-1', 'student-2');
-      c['updateBilling']('feeTemplateId', 'ft-1');
-      c['onIssueInvoiceChange'](false);
-      enrollmentsServiceMock.batchCreate.mockReturnValue(
-        of({
-          results: [
-            { studentId: 'student-1', status: 'enrolled', enrollmentId: 'e1' },
-            { studentId: 'student-2', status: 'already_exists', enrollmentId: undefined },
-          ],
-        }) as never,
-      );
-      return c;
-    }
-
-    it('沒勾開帳也停在結果頁，不直接關掉', () => {
-      const c = pickManyNoInvoice();
-
-      c['confirm']();
-
-      expect(c['step']()).toBe('result');
-      expect(invoicesServiceMock.create).not.toHaveBeenCalled();
-      expect(dialogRefMock.close).not.toHaveBeenCalled();
-    });
-
-    // 已在班的那個不算 —— 他本來就有報名，不該被這批開帳
-    it('待開帳的數量只算這批真的加進去的人', () => {
-      const c = pickManyNoInvoice();
-      c['confirm']();
-
-      expect(c['uninvoicedCount']()).toBe(1);
-      expect(c['alreadyExistsCount']()).toBe(1);
-    });
-
-    it('按「為這 N 筆開帳」就地補開', () => {
-      const c = pickManyNoInvoice();
-      c['confirm']();
-
-      c['issueRemaining']();
-
-      expect(invoicesServiceMock.create).toHaveBeenCalledTimes(1);
-      expect(invoicesServiceMock.create).toHaveBeenCalledWith(
-        expect.objectContaining({ studentId: 'student-1' }),
-      );
-      expect(c['uninvoicedCount']()).toBe(0);
-    });
-
-    it('開過的人不會被開第二張', () => {
-      const c = pickManyNoInvoice();
-      c['confirm']();
-      c['issueRemaining']();
-      invoicesServiceMock.create.mockClear();
-
-      c['issueRemaining']();
-
-      expect(invoicesServiceMock.create).not.toHaveBeenCalled();
-    });
-
-    // 沒有價目表也沒有議定金額時，開帳的金額會是猜的
-    it('沒有金額可用時不開帳，說出為什麼', () => {
-      const c = pick('student-1');
-      c['onIssueInvoiceChange'](false);
-      c['confirm']();
-
-      c['issueRemaining']();
-
-      expect(invoicesServiceMock.create).not.toHaveBeenCalled();
-      expect(c['notice']()).toContain('價目表');
-    });
-
-    it('逐列說出這個人怎麼了', () => {
-      const c = pickManyNoInvoice();
-      c['confirm']();
-
-      expect(c['resultLabel']('student-1')).toBe('已加入');
-      expect(c['resultLabel']('student-2')).toBe('已在班上，略過');
-
-      c['issueRemaining']();
-
-      expect(c['resultLabel']('student-1')).toBe('已加入 · 帳單已開');
-    });
+    it.each(['NO_BILLING_PERIOD', 'ZERO_AMOUNT_NOTE_REQUIRED', 'INVALID_FEE_TEMPLATE'])(
+      '伺服器回 %s（整批沒寫）：照伺服器的話說，留在確認頁',
+      (code) => {
+        enrollmentsServiceMock.batchCreate.mockReturnValueOnce(
+          throwError(() => ({ error: { code, error: '伺服器說的下一步' } })) as never,
+        );
+        const c = pickWithPlan('student-1');
+        c['confirm']();
+        expect(c['confirmError']()).toBe('伺服器說的下一步');
+        expect(c['step']()).toBe('reviewing');
+      },
+    );
   });
 });

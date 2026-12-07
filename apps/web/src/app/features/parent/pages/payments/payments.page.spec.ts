@@ -209,6 +209,10 @@ function setup(o: Setup = {}) {
           activeChild: computed(() => kids().find((k) => k.id === activeId()) ?? null),
           status,
           canSwitch: () => kids().length > 1,
+          isSelf: () => false,
+          bandName() {
+            return this.activeChild()?.name ?? '';
+          },
           setActiveChild: vi.fn(),
           load: vi.fn(),
         },

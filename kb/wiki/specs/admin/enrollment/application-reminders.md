@@ -3,7 +3,7 @@ title: 報名審核時效與試聽跟進提醒
 summary: 申請超過 N 天沒處理、試聽後 N 天還沒報名，提醒分校範圍內有 manage_students 的管理員；天數是機構設定。
 category: spec
 status: active
-updated: 2026-10-22
+updated: 2026-12-08
 tags: [specs, admin, enrollment, trial, notifications]
 ---
 
@@ -19,7 +19,7 @@ tags: [specs, admin, enrollment, trial, notifications]
 | 表                                                   | 狀態                                                                                       | 分校從哪來                              |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------- |
 | `enrollment_requests`（家長端報名申請）              | `pending`、`waitlist`、`awaiting_payment`、`completed`、`rejected`、`cancelled`、`expired` | 班 `class_id` → `classes.campus_id`     |
-| `trial_requests`（家長端試聽申請）                   | `pending`、`scheduled`（有 `scheduled_date`）、`completed`、`cancelled`                    | 課程 `course_id` → `courses.campus_id`  |
+| `trial_requests`（家長端試聽申請）                   | `pending`、`scheduled`（試聽的堂在 `trial_sessions`）、`completed`、`cancelled`                    | 課程 `course_id` → `courses.campus_id`  |
 | `public_applications`（公開表單，`kind` 報名或試聽） | `new`、`contacted`、`converted`、`rejected`、`spam`                                        | `public_application_targets` 的班／課程 |
 
 - 新申請進來時已有通知：`application_received`（`lib/notify-events.ts`，收件人 = 分校範圍內有 `manage_students` 的管理員，`adminsForCampuses`）。
@@ -48,7 +48,7 @@ tags: [specs, admin, enrollment, trial, notifications]
 
 ## 3. 什麼算「試聽後要跟進」
 
-- `trial_requests` 的 `status in ('scheduled','completed')`，而且 `scheduled_date + trial_followup_days ≤ 今天`；
+- `trial_requests` 的 `status in ('scheduled','completed')`，而且**試聽結束日**（`trial_sessions` 裡最後一堂沒取消的課堂日期，12-08 起；沒有就不跟進）`+ trial_followup_days ≤ 今天`；
 - **而且**這個學生在這門課沒有後續報名：該課程底下的班沒有 `status in ('active','pending_payment')` 的報名、也沒有 `pending`／`waitlist`／`awaiting_payment` 的報名申請。
   （已經報了就不用跟進 —— 判準查得到，不讓行政收到一則「其實已經處理了」的提醒。）
 - 同樣只看最近 30 天：試聽日在 30 天內的才跟進（裁定 E；試聽跟進的起算點是試聽日）。

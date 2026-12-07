@@ -1,0 +1,137 @@
+import { TestBed } from '@angular/core/testing';
+import { of } from 'rxjs';
+
+import { BillingCalendarsService } from '@core/billing-calendars.service';
+import { BillingPeriodsService } from '@core/billing-periods.service';
+import { EnrollmentsService } from '@core/enrollments.service';
+import { FeeTemplatesService } from '@core/fee-templates.service';
+
+import { BatchPlanFieldsComponent } from './batch-plan-fields.component';
+
+const TEMPLATES = [
+  { id: 'ft-m', name: '國二月繳', billingMode: 'monthly', calendarId: null, amount: 3000 },
+  { id: 'ft-0', name: '公益班', billingMode: 'monthly', calendarId: null, amount: 0 },
+  { id: 'ft-p', name: '國中期繳', billingMode: 'period', calendarId: 'cal-a', amount: 15000 },
+  { id: 'ft-s', name: '十堂', billingMode: 'session_pack', calendarId: null, amount: 6000 },
+];
+const PERIODS = [
+  { id: 'bp-a', calendarId: 'cal-a', startDate: '2027-02-01', endDate: '2027-06-30' },
+];
+
+/** 擁有者 12-07 ②：批次／匯入／複製名單整批一個方案，照方案價 */
+function setup(effectiveFrom = '2027-03-15', count = 3) {
+  const prorationPreview = vi.fn((_p: unknown) =>
+    of({
+      fullAmount: 3000,
+      amount: 1700,
+      note: '期間 30 天，實際 17 天（17/30），比例試算，可調整',
+      periodStart: '',
+      periodEnd: '',
+    }),
+  );
+  TestBed.configureTestingModule({
+    imports: [BatchPlanFieldsComponent],
+    providers: [
+      { provide: FeeTemplatesService, useValue: { list: () => of({ data: TEMPLATES }) } },
+      { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
+      { provide: BillingPeriodsService, useValue: { list: () => of({ data: PERIODS }) } },
+      { provide: EnrollmentsService, useValue: { prorationPreview } },
+    ],
+  });
+  const fixture = TestBed.createComponent(BatchPlanFieldsComponent);
+  fixture.componentRef.setInput('effectiveFrom', effectiveFrom);
+  fixture.componentRef.setInput('count', count);
+  fixture.detectChanges();
+  const cmp = fixture.componentInstance as any;
+  const el = fixture.nativeElement as HTMLElement;
+  const pick = (mode: string, id: string) => {
+    cmp.onMode(mode);
+    cmp.feeTemplateId.set(id);
+    fixture.detectChanges();
+  };
+  const text = (id: string) => el.querySelector(`[data-testid="${id}"]`)?.textContent?.trim();
+  return { fixture, cmp, el, pick, text, prorationPreview };
+}
+
+describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
+  it('沒選方案：plan 是 null，寫「還沒填：費用方案」', () => {
+    const { cmp, text } = setup();
+    expect(cmp.plan()).toBeNull();
+    expect(text('batch-plan-missing')).toBe('還沒填：費用方案');
+  });
+
+  it('月繳：plan 帶模式與方案；首期用生效起當月試算，寫每人與合計', () => {
+    const { cmp, pick, text, prorationPreview } = setup();
+    pick('monthly', 'ft-m');
+    expect(cmp.plan()).toEqual({ billingMode: 'monthly', feeTemplateId: 'ft-m' });
+    expect(prorationPreview).toHaveBeenLastCalledWith({
+      periodMonth: '2027-03',
+      effectiveFrom: '2027-03-15',
+      effectiveTo: null,
+      feeTemplateId: 'ft-m',
+    });
+    expect(text('batch-plan-first')).toBe(
+      '每人首期 NT$1,700（期間 30 天，實際 17 天（17/30），照方案價按天數比例試算），3 人共 NT$5,100',
+    );
+    expect(text('batch-plan-missing')).toBeUndefined();
+  });
+
+  it('一個人不寫合計', () => {
+    const { pick, text } = setup('2027-03-15', 1);
+    pick('monthly', 'ft-m');
+    expect(text('batch-plan-first')).toBe(
+      '每人首期 NT$1,700（期間 30 天，實際 17 天（17/30），照方案價按天數比例試算）',
+    );
+  });
+
+  it('堂數制：要填每人堂數才算填齊，plan 帶 sessionCount；首期＝方案金額', () => {
+    const { cmp, pick, text, fixture } = setup();
+    pick('session_pack', 'ft-s');
+    expect(cmp.plan()).toBeNull();
+    expect(text('batch-plan-missing')).toBe('還沒填：堂數');
+    cmp.sessionCount.set(10);
+    fixture.detectChanges();
+    expect(cmp.plan()).toEqual({
+      billingMode: 'session_pack',
+      feeTemplateId: 'ft-s',
+      sessionCount: 10,
+    });
+    expect(text('batch-plan-first')).toBe('每人首期 NT$6,000（堂數制不按比例），3 人共 NT$18,000');
+  });
+
+  it('期繳：方案期制裡沒有涵蓋生效起的期 → 不算填齊，說去哪裡新增', () => {
+    const { cmp, pick, text } = setup('2027-08-01');
+    pick('period', 'ft-p');
+    expect(cmp.plan()).toBeNull();
+    expect(text('batch-plan-missing')).toBe(
+      '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增',
+    );
+  });
+
+  it('期繳：有涵蓋的期就用那期試算', () => {
+    const { cmp, pick, prorationPreview } = setup();
+    pick('period', 'ft-p');
+    expect(prorationPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ billingPeriodId: 'bp-a', feeTemplateId: 'ft-p' }),
+    );
+    expect(cmp.plan()).toEqual({ billingMode: 'period', feeTemplateId: 'ft-p' });
+  });
+
+  // 0 元要寫原因，批次沒有原因欄（API 也擋）—— 不能整批開 0 元單
+  it('首期 0 元：不算填齊，叫人逐筆報名寫原因', () => {
+    const { cmp, pick, text, prorationPreview } = setup();
+    prorationPreview.mockReturnValue(
+      of({ fullAmount: 0, amount: 0, note: null, periodStart: '', periodEnd: '' }) as never,
+    );
+    pick('monthly', 'ft-0');
+    expect(cmp.plan()).toBeNull();
+    expect(text('batch-plan-missing')).toBe('這個方案是 0 元（或算到 0 元），要逐筆報名寫原因');
+  });
+
+  it('換計費模式會清掉方案', () => {
+    const { cmp, pick } = setup();
+    pick('monthly', 'ft-m');
+    cmp.onMode('period');
+    expect(cmp.feeTemplateId()).toBeNull();
+  });
+});

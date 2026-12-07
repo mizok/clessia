@@ -19,8 +19,9 @@ import { AuthService } from '@core/auth.service';
 import { CheckinCardsService } from '@core/checkin-cards.service';
 import { OrgSettingsService } from '@core/org-settings.service';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { MessageService } from 'primeng/api';
+import { ReferenceDataService } from '@core/reference-data.service';
 
 describe('StudentDetailPage', () => {
   let fixture: ComponentFixture<StudentDetailPage>;
@@ -189,8 +190,37 @@ describe('StudentDetailPage', () => {
         'details.coll',
       ),
     ];
-    expect(colls.length).toBe(5); // 成績、帳單、紀錄、家長、基本資料
+    // 預設權限沒有 manage_finance：沒有帳單章（#2867）
+    expect(colls.length).toBe(4); // 成績、紀錄、家長、基本資料
     expect(new Set(colls.map((d) => d.getAttribute('name')))).toEqual(new Set(['student-folds']));
+  });
+
+  // #2867：帳單 API 要 manage_finance —— 沒有就整章不畫，不要畫一章「載入失敗」
+  describe('帳單章跟財務權限走', () => {
+    const titles = (f: ComponentFixture<StudentDetailPage>) =>
+      [...(f.nativeElement as HTMLElement).querySelectorAll('details.coll h2')].map((h) =>
+        h.textContent?.trim(),
+      );
+
+    it('沒有 manage_finance：沒有帳單章、不打帳單 API、沒有「載入失敗」', () => {
+      const http = TestBed.inject(HttpTestingController);
+      expect(titles(fixture)).not.toContain('帳單');
+      expect(http.match((r) => r.url.includes('/api/invoices'))).toHaveLength(0);
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('載入失敗');
+    });
+
+    it('有 manage_finance：畫帳單章', async () => {
+      permissions = ['manage_students', 'manage_finance'];
+      try {
+        const other = TestBed.createComponent(StudentDetailPage);
+        other.detectChanges();
+        await other.whenStable();
+        other.detectChanges();
+        expect(titles(other)).toContain('帳單');
+      } finally {
+        permissions = ['manage_students'];
+      }
+    });
   });
 
   it('loads student and enrollments from route params', () => {
@@ -572,6 +602,103 @@ describe('StudentDetailPage', () => {
    * 而這一列按 Space 什麼都不會發生（瀏覽器還會把頁面往下捲）。
    * repo 裡 `payments` 與 `contact-book` 的可點列都已經是 Enter + Space。
    */
+  // #2864：分校權限只決定能不能打開學生，打開後整個人都看得到（計畫席 12-08）
+  describe('受限管理員看跨分校學生的課', () => {
+    const row = (over: Record<string, unknown>) =>
+      ({
+        studentId: seedStudentId,
+        courseId: 'course-1',
+        courseName: '數學',
+        effectiveFrom: '2026-09-01',
+        status: 'active',
+        billingMode: 'monthly',
+        createdAt: '2026-09-01T02:00:00Z',
+        classSchedule: [],
+        teacherName: null,
+        ...over,
+      }) as unknown as Enrollment;
+
+    async function render({
+      failed = false,
+      billingMode = 'monthly',
+    }: { failed?: boolean; billingMode?: string | null } = {}) {
+      const ref = TestBed.inject(ReferenceDataService);
+      ref.campuses.set(failed ? [] : ([{ id: 'cp-a', name: '文山分校' }] as never));
+      ref.campusesLoaded.set(true);
+      ref.campusesFailed.set(failed);
+      enrollmentsServiceMock.list.mockReturnValue(
+        of({
+          data: [
+            row({
+              id: 'e-a',
+              classId: 'c-a',
+              className: '國三數學 A 班',
+              campusId: 'cp-a',
+              campusName: '文山分校',
+              billingMode,
+            }),
+            row({
+              id: 'e-b',
+              classId: 'c-b',
+              className: '國三英文 B 班',
+              campusId: 'cp-b',
+              campusName: '景美分校',
+              billingMode,
+            }),
+          ],
+          meta: { total: 2, page: 1, pageSize: 50, totalPages: 1 },
+        }),
+      );
+      fixture = TestBed.createComponent(StudentDetailPage);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      return [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(
+          '[data-testid="enrollment-item"]',
+        ),
+      ];
+    }
+
+    it('進頁會載分校清單（範圍判斷要它）', () => {
+      const spy = vi.spyOn(TestBed.inject(ReferenceDataService), 'loadCampuses');
+      TestBed.createComponent(StudentDetailPage).detectChanges();
+      expect(spy).toHaveBeenCalled();
+    });
+
+    it('兩個分校的班都列出，每列標分校名', async () => {
+      const rows = await render();
+      expect(rows.map((r) => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+        expect.stringContaining('國三數學 A 班'),
+        expect.stringContaining('國三英文 B 班'),
+      ]);
+      expect(rows[0].textContent).toContain('文山分校');
+      expect(rows[1].textContent).toContain('景美分校');
+    });
+
+    it('沒有計費模式：範圍內的列有「設定計費」，範圍外的列沒有（寫入 API 會擋）', async () => {
+      const rows = await render({ billingMode: null });
+      expect(rows[0].textContent).toContain('設定計費');
+      expect(rows[1].textContent).not.toContain('設定計費');
+    });
+
+    it('分校清單讀失敗：判不出範圍就全當範圍內，列照常可點（讓 API 決定）', async () => {
+      const rows = await render({ failed: true });
+      expect(rows.map((r) => r.getAttribute('role'))).toEqual(['button', 'button']);
+    });
+
+    it('範圍外分校的班：不是按鈕、點了不導向；範圍內照常', async () => {
+      const rows = await render();
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      expect(rows[1].getAttribute('role')).toBeNull();
+      rows[1].click();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(rows[0].getAttribute('role')).toBe('button');
+      rows[0].click();
+      expect(navigate).toHaveBeenCalledWith(['/admin/courses', 'course-1', 'classes', 'c-a']);
+    });
+  });
+
   describe('#722 在籍班級列的鍵盤操作', () => {
     const enrollmentRow = () =>
       fixture.nativeElement.querySelector('[data-testid="enrollment-item"]') as HTMLElement;

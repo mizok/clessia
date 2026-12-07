@@ -1,6 +1,6 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
-import { isChildAllowed } from '../../lib/child-scope';
+import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { INVOICE_SELECT, toInvoiceResponse, type InvoiceResponse } from '../../lib/invoice-query';
 import { isOpenInvoice } from '../../lib/invoice-status';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
@@ -306,7 +306,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!(c.get('roles') ?? []).includes('parent')) {
+    if (!isParentRole(c.get('roles'))) {
       return c.json({ error: '不是家長身分', code: 'NOT_PARENT' }, 403);
     }
 
@@ -479,7 +479,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!(c.get('roles') ?? []).includes('parent')) {
+    if (!isParentRole(c.get('roles'))) {
       return c.json({ error: '不是家長身分', code: 'NOT_PARENT' }, 403);
     }
     const { invoiceId } = c.req.valid('param');

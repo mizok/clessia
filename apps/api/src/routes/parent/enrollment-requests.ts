@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import type { ChildDb } from '../../lib/child-db';
-import { isChildAllowed } from '../../lib/child-scope';
+import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { INVOICE_SELECT, toInvoiceResponse } from '../../lib/invoice-query';
 import { pickPaymentInfo } from '../../lib/payment-info';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
@@ -193,7 +193,6 @@ async function attachPayment(
 }
 
 const notParent = { error: '不是家長身分', code: 'NOT_PARENT' } as const;
-const isParent = (roles: readonly string[] | undefined) => (roles ?? []).includes('parent');
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -216,7 +215,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!isParent(c.get('roles'))) return c.json(notParent, 403);
+    if (!isParentRole(c.get('roles'))) return c.json(notParent, 403);
 
     const { data, error } = await c
       .get('childDb')
@@ -266,7 +265,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!isParent(c.get('roles'))) return c.json(notParent, 403);
+    if (!isParentRole(c.get('roles'))) return c.json(notParent, 403);
     const body = c.req.valid('json');
     const childDb = c.get('childDb');
 
@@ -382,7 +381,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!isParent(c.get('roles'))) return c.json(notParent, 403);
+    if (!isParentRole(c.get('roles'))) return c.json(notParent, 403);
     const { id } = c.req.valid('param');
     const table = c.get('childDb').from('enrollment_requests', 'student_id');
 

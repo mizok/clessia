@@ -82,6 +82,14 @@ function record(overrides: Partial<ParentAttendanceDayRow> = {}): ParentAttendan
   };
 }
 
+/** 打卡 API 的替身：`cards` 由 `data` 推（卡都在第一個日到班分校），`campuses` 是那幾間日到班分校（#2863） */
+const ck = (data: Array<{ date: string; time: string }>, dailyCheckinCampusIds: string[]) => ({
+  data,
+  dailyCheckinCampusIds,
+  cards: data.map((k) => ({ ...k, campusId: dailyCheckinCampusIds[0] ?? null, campusName: null })),
+  campuses: dailyCheckinCampusIds.map((id) => ({ id, name: id, mode: 'daily_checkin' as const })),
+});
+
 describe('AttendancePage', () => {
   let fixture: ComponentFixture<AttendancePage>;
   let listMock: ReturnType<typeof vi.fn>;
@@ -96,7 +104,11 @@ describe('AttendancePage', () => {
   // jsdom 沒有 <dialog> 的 modal 行為：只補開關狀態與 close 事件（照 notifications.component.spec）
   const dialogProto = HTMLDialogElement.prototype;
   const originalDialog = { showModal: dialogProto.showModal, close: dialogProto.close };
+  /** 學生帳號 v1：學生本人登入 */
+  let self = false;
+
   beforeEach(() => {
+    self = false;
     dialogProto.showModal = function (this: HTMLDialogElement) {
       this.open = true;
     };
@@ -115,7 +127,7 @@ describe('AttendancePage', () => {
     activeChildId = signal<string | null>(null);
     activeChild = signal<{ id: string; name: string } | null>(null);
     createLeaveMock = vi.fn(() => of({ data: { id: 'leave-1' } }));
-    checkinsMock = vi.fn(() => of({ data: [], dailyCheckinCampusIds: ['daily'] }));
+    checkinsMock = vi.fn(() => of(ck([], ['daily'])));
     todayMock = vi.fn(() => of({ data: [] as ParentSession[] }));
     toastMock = vi.fn();
     childScopeLoad = vi.fn();
@@ -138,6 +150,10 @@ describe('AttendancePage', () => {
             activeChild: activeChild.asReadonly(),
             status: () => 'ready' as const,
             canSwitch: () => false,
+            isSelf: () => self,
+            bandName() {
+              return self ? '' : (this.activeChild()?.name ?? '');
+            },
             setActiveChild: vi.fn(),
             load: childScopeLoad,
           },
@@ -321,13 +337,33 @@ describe('AttendancePage', () => {
         data: [record({ eventDate: daysAgoIso(1) })],
         meta: { monthlyAbsentCount: 0, monthlyOnLeaveCount: 0 },
       });
-      checkinsMock.mockReturnValue(
-        of({ data: [{ date: daysAgoIso(1), time: '16:42' }], dailyCheckinCampusIds: ['daily'] }),
-      );
+      checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(1), time: '16:42' }], ['daily'])));
       activeChildId.set('child-1');
       fixture.detectChanges();
 
       expect(arrival()).toBe('16:42 到班');
+    });
+
+    // #2863 審核 U8：頁面要把「孩子跨校」傳給到班行，不然分校名永遠不出現
+    it('跨兩間分校：到班行寫哪一校（只有一校不寫，見上一條）', () => {
+      createComponent({
+        data: [record({ eventDate: daysAgoIso(1) })],
+        meta: { monthlyAbsentCount: 0, monthlyOnLeaveCount: 0 },
+      });
+      checkinsMock.mockReturnValue(
+        of({
+          ...ck([], ['daily']),
+          cards: [{ date: daysAgoIso(1), time: '16:42', campusId: 'daily', campusName: '文山' }],
+          campuses: [
+            { id: 'daily', name: '文山', mode: 'daily_checkin' as const },
+            { id: 'per-session', name: '景美', mode: 'per_session' as const },
+          ],
+        }),
+      );
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+
+      expect(arrival()).toBe('16:42 文山到班');
     });
 
     it('沒課的日子有打卡：那一列寫「今日無課 · HH:mm 到班」；沒打卡的空日仍只有「今日無課」（#2710）', () => {
@@ -335,9 +371,7 @@ describe('AttendancePage', () => {
         data: [record({ eventDate: daysAgoIso(0) })],
         meta: { monthlyAbsentCount: 0, monthlyOnLeaveCount: 0 },
       });
-      checkinsMock.mockReturnValue(
-        of({ data: [{ date: daysAgoIso(3), time: '14:05' }], dailyCheckinCampusIds: ['daily'] }),
-      );
+      checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(3), time: '14:05' }], ['daily'])));
       activeChildId.set('child-1');
       fixture.detectChanges();
 
@@ -367,9 +401,7 @@ describe('AttendancePage', () => {
     it('色面：孩子今天到了沒；副行只在有日到班分校時出現', () => {
       createComponent();
       activeChild.set({ id: 'child-1', name: '林子晴' });
-      checkinsMock.mockReturnValue(
-        of({ data: [{ date: daysAgoIso(0), time: '16:41' }], dailyCheckinCampusIds: ['daily'] }),
-      );
+      checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(0), time: '16:41' }], ['daily'])));
       todayMock.mockReturnValue(
         of({
           data: [{ campusId: 'daily', startTime: '17:00', status: 'scheduled', attendance: null }],
@@ -384,10 +416,26 @@ describe('AttendancePage', () => {
       expect(open).toContain('日到班：刷卡一次，當天所有的課都算到了。');
     });
 
+    it('學生本人：色面不寫名字', () => {
+      self = true;
+      createComponent();
+      activeChild.set({ id: 'child-1', name: '林子晴' });
+      checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(0), time: '16:41' }], ['daily'])));
+      todayMock.mockReturnValue(
+        of({
+          data: [{ campusId: 'daily', startTime: '17:00', status: 'scheduled', attendance: null }],
+        }),
+      );
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+      const h1 = el().querySelector('app-page-open h1')!.textContent!.trim();
+      expect(h1).toBe('今天 16:41 到班。');
+    });
+
     it('今天的課都在隨堂點名分校：標題退回頁名、沒有副行', () => {
       createComponent();
       activeChild.set({ id: 'child-1', name: '林子晴' });
-      checkinsMock.mockReturnValue(of({ data: [], dailyCheckinCampusIds: [] }));
+      checkinsMock.mockReturnValue(of(ck([], [])));
       todayMock.mockReturnValue(
         of({
           data: [{ campusId: 'x', startTime: '17:00', status: 'scheduled', attendance: null }],
@@ -637,6 +685,10 @@ describe('AttendancePage', () => {
             activeChild: () => null,
             status: () => 'ready' as const,
             canSwitch: () => false,
+            isSelf: () => false,
+            bandName() {
+              return '';
+            },
             setActiveChild: vi.fn(),
             load: childScopeLoad,
           },
@@ -645,7 +697,7 @@ describe('AttendancePage', () => {
           provide: ParentAttendanceService,
           useValue: {
             days: listMock,
-            checkins: () => of({ data: [], dailyCheckinCampusIds: [] }),
+            checkins: () => of(ck([], [])),
           },
         },
         { provide: ParentSessionsService, useValue: { list: () => of({ data: [] }) } },
@@ -733,6 +785,14 @@ describe('AttendancePage', () => {
       withChild();
       await Promise.resolve();
       expect(el().querySelector('dialog')!.open).toBeFalsy();
+    });
+
+    it('學生本人：不出現（請假是家長的事）', () => {
+      self = true;
+      createComponent();
+      activeChild.set({ id: 'child-1', name: '測試孩子' });
+      fixture.detectChanges();
+      expect(leaveButton()).toBeUndefined();
     });
 
     it('沒有選中的孩子時不出現；有就出現在工具列', () => {

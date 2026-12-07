@@ -30,21 +30,49 @@ export interface ParentRequest {
   billingMode: BillingMode | null;
   /** 班級預設價目表（只用於預選，#1727 B (b)） */
   defaultFeeTemplateId: string | null;
-  /** 試聽才有（#1747）：排定日期 YYYY-MM-DD、時間 HH:MM；還沒排或報名都是 null */
-  scheduledDate: string | null;
-  scheduledStartTime: string | null;
-  scheduledEndTime: string | null;
+  /** 試聽才有：申請的課程（安排對話框用它列班）；報名、續課是 null */
+  courseId: string | null;
+  /** 試聽安排過才有（12-07 提案第二段）：試聽哪一班、哪幾堂（日期排序）、試聽單 */
+  trial: TrialPlan | null;
   /** 續課異動才有（#1122）：轉班／停課（不續報）／變更繳費方式、想怎麼改、結案備註 */
   renewalKind: 'transfer' | 'stop' | 'billing_mode' | null;
   detail: string | null;
   resolutionNote: string | null;
 }
 
-/** 試聽轉「已排定」：日期必填、時間選填（後端也擋）；已排定再送一次＝改期 */
-export interface TrialSchedule {
-  scheduledDate: string;
-  scheduledStartTime?: string;
-  scheduledEndTime?: string;
+export interface TrialSession {
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  /** HH:MM */
+  startTime: string;
+  endTime: string;
+  /** 安排之後那堂被取消了（列還在） */
+  cancelled: boolean;
+}
+
+export interface TrialPlan {
+  classId: string;
+  className: string;
+  invoiceId: string | null;
+  sessions: TrialSession[];
+}
+
+/** `POST /trial/:id/schedule`：掛班、勾堂、開試聽單；已安排再送＝改安排（作廢舊單、開新單） */
+export interface ScheduleTrialInput {
+  classId: string;
+  sessionIds: string[];
+  /** 不給或 0 = 免費試聽；要收錢需要財務權限 */
+  fee?: number;
+}
+
+export interface ScheduleTrialResult {
+  className: string;
+  sessions: Omit<TrialSession, 'cancelled'>[];
+  invoiceId: string;
+  invoiceNo: string | null;
+  amount: number;
+  dueDate: string;
 }
 
 /** `POST /enrollment/:id/approve`（#1726）：沒給的欄位由伺服器決定（試算金額、機構預設期限） */
@@ -122,14 +150,19 @@ export class ParentRequestsService {
     );
   }
 
+  /** 完成（手動標）、取消、退回待處理；取消與退回待處理會作廢試聽單（收過錢 409）。排定走 scheduleTrial */
   setTrialStatus(
     id: string,
-    status: TrialRequestStatus,
-    schedule?: TrialSchedule,
+    status: Exclude<TrialRequestStatus, 'scheduled'>,
   ): Observable<{ data: ParentRequest }> {
-    return this.http.patch<{ data: ParentRequest }>(`${this.endpoint}/trial/${id}`, {
-      status,
-      ...schedule,
-    });
+    return this.http.patch<{ data: ParentRequest }>(`${this.endpoint}/trial/${id}`, { status });
+  }
+
+  /** 安排試聽＝一個交易掛班、勾堂、開試聽單、申請轉已排定 */
+  scheduleTrial(id: string, body: ScheduleTrialInput): Observable<{ data: ScheduleTrialResult }> {
+    return this.http.post<{ data: ScheduleTrialResult }>(
+      `${this.endpoint}/trial/${id}/schedule`,
+      body,
+    );
   }
 }

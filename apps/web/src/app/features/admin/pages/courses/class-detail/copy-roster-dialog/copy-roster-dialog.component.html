@@ -167,6 +167,16 @@
         <span class="text-sm text-zinc-500">位學生將被複製</span>
       </div>
 
+      <!-- 一律開單（擁有者 12-07 ②）：整批一個方案、照方案價，同交易每人開第一張；生效起＝今天 -->
+      <div class="rounded-md border border-zinc-200 bg-zinc-50 p-4">
+        <app-batch-plan-fields
+          idPrefix="copy-roster-plan"
+          [effectiveFrom]="today"
+          [count]="filteredCount()"
+          [(plan)]="plan"
+        />
+      </div>
+
       @if (copyError()) {
         <app-inline-notice severity="error" [detail]="copyError()" [dismissible]="false" />
       }
@@ -191,6 +201,13 @@
           {{ copyResult()!.skipped }} 位已在本班，已略過
         </p>
       }
+      @if ((copyResult()?.copied ?? 0) > 0) {
+        <p class="m-0 text-sm text-zinc-700" data-testid="copy-roster-invoiced">
+          開了 {{ copyResult()!.copied }} 張帳單，合計 NT${{
+            copyResult()!.invoicedTotal.toLocaleString()
+          }}，收到錢才正式
+        </p>
+      }
     </div>
   }
   <ng-container dialogFoot>
@@ -209,7 +226,7 @@
         label="複製"
         icon="pi pi-copy"
         [loading]="submitting()"
-        [disabled]="selectedStatuses().length === 0 || filteredCount() === 0"
+        [disabled]="selectedStatuses().length === 0 || filteredCount() === 0 || !plan()"
         (onClick)="submit()"
       />
     }

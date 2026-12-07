@@ -181,12 +181,7 @@
                         class="m-0 mt-0.5 font-semibold text-zinc-900 tabular-nums"
                         data-testid="trial-schedule"
                       >
-                        @if (r.scheduledDate) {
-                          試聽：{{ mdw(r.scheduledDate) }} {{ r.scheduledStartTime ?? ''
-                          }}{{ r.scheduledEndTime ? '–' + r.scheduledEndTime : '' }}
-                        } @else {
-                          還沒填試聽日期
-                        }
+                        試聽 {{ r.trial?.className }}：{{ trialLine(r) || '安排的堂都取消了' }}
                       </p>
                     }
                     <!-- 報名完成有兩條路：收款繳清、行政手動轉正式（後者不一定收過錢）→ 只寫兩條路都成立的
@@ -260,9 +255,9 @@
                       <button
                         type="button"
                         class="inline-flex h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-10"
-                        (click)="schedulingId.set(r.id)"
+                        (click)="openSchedule(r)"
                       >
-                        {{ r.status === 'scheduled' && r.scheduledDate ? '改時間' : '排時間' }}
+                        {{ r.trial ? '改安排' : '安排試聽' }}
                       </button>
                     }
                     <button
@@ -321,52 +316,6 @@
                       styleClass="h-11"
                       (onClick)="rejectingId.set(null)"
                     />
-                  </div>
-                }
-                <!-- #1747：已排定的日期給行政看、家長端也顯示同一份；地點用課程所在的分校 -->
-                @if (schedulingId() === r.id) {
-                  <div class="mt-3 flex flex-col gap-2">
-                    <div class="flex flex-col gap-2 wide:flex-row wide:flex-wrap wide:items-center">
-                      <input
-                        #sDate
-                        type="date"
-                        class="h-11 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font:inherit]"
-                        [attr.aria-label]="'試聽日期：' + r.student.name"
-                        [value]="r.scheduledDate ?? ''"
-                        required
-                      />
-                      <div class="flex items-center gap-2">
-                        <input
-                          #sStart
-                          type="time"
-                          class="h-11 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font:inherit]"
-                          [attr.aria-label]="'開始時間：' + r.student.name"
-                          [value]="r.scheduledStartTime ?? ''"
-                        />
-                        –
-                        <input
-                          #sEnd
-                          type="time"
-                          class="h-11 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font:inherit]"
-                          [attr.aria-label]="'結束時間：' + r.student.name"
-                          [value]="r.scheduledEndTime ?? ''"
-                        />
-                      </div>
-                      <p-button
-                        label="確定排定"
-                        styleClass="h-11"
-                        (onClick)="submitSchedule(r, sDate.value, sStart.value, sEnd.value)"
-                      />
-                      <p-button
-                        label="取消"
-                        [text]="true"
-                        styleClass="h-11"
-                        (onClick)="schedulingId.set(null)"
-                      />
-                    </div>
-                    <p class="m-0 text-sm text-zinc-600">
-                      日期必填，時間可以之後再補；家長端會看到
-                    </p>
                   </div>
                 }
               </li>
@@ -521,6 +470,25 @@
         [request]="r"
         [appendTo]="approveDialog"
         (closed)="onApproveClosed($event)"
+      />
+    </div>
+  }
+</dialog>
+
+<!-- 安排試聽（12-07 提案第二段）：選班、勾堂、試聽費、開試聽單。同核准的原生 <dialog>，每次打開都是新的 -->
+<dialog
+  #scheduleDialog
+  class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(560px,calc(100%-32px))] flex-col overflow-visible rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] backdrop:bg-zinc-900/40 max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:m-0 max-wide:max-h-[calc(100%-24px)] max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:rounded-t-xl max-wide:bg-(--sheet-bg) open:flex"
+  role="dialog"
+  (backdropClose)="closeSchedule()"
+  (close)="scheduling.set(null)"
+>
+  @if (scheduling(); as r) {
+    <div class="min-h-0 overflow-y-auto overscroll-contain">
+      <app-trial-schedule-dialog
+        [request]="r"
+        [appendTo]="scheduleDialog"
+        (closed)="onScheduleClosed($event)"
       />
     </div>
   }

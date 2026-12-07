@@ -67,6 +67,7 @@ export class ShellLayoutComponent {
     teacher: '任課老師',
     parent: '家長',
     kiosk: '掃碼機台',
+    student: '學生',
   };
   /** 跟 `/select-role` 的角色卡片用同一組圖示，兩個入口看起來是同一件事 */
   protected readonly roleIcons: Record<UserRole, string> = {
@@ -74,6 +75,7 @@ export class ShellLayoutComponent {
     teacher: 'pi-book',
     parent: 'pi-users',
     kiosk: 'pi-qrcode',
+    student: 'pi-user',
   };
 
   protected readonly displayName = computed(

@@ -11,6 +11,9 @@ import { RosterImportDialogComponent } from './roster-import-dialog.component';
 import type { RosterRow } from './roster-import.util';
 
 const CLASS_ID = 'class-1';
+/** 一律開單（12-07 ②）：整批一個方案 */
+const PLAN = { billingMode: 'monthly', feeTemplateId: 'ft-1' } as const;
+const INVOICE = { id: 'inv-1', invoiceNo: 'INV-1', amount: 3000, dueDate: '2026-06-15' };
 
 const SCHOOLS = [
   {
@@ -79,6 +82,7 @@ describe('RosterImportDialogComponent', () => {
     component['rows'].set(rows);
     component['schools'] = SCHOOLS.map((s) => ({ id: s.id, name: s.name, shortName: s.shortName }));
     component['prepareSchoolStep']();
+    component['plan'].set({ ...PLAN });
   }
 
   it('學校全部只有唯一解時直接跳過對照步驟', async () => {
@@ -205,7 +209,9 @@ describe('RosterImportDialogComponent', () => {
     batchMatchMock.mockReturnValue(
       of({ results: [{ index: 0, status: 'matched', studentId: 'stu-1' }] }),
     );
-    batchCreateMock.mockReturnValue(of({ results: [{ studentId: 'stu-1', status: 'enrolled' }] }));
+    batchCreateMock.mockReturnValue(
+      of({ results: [{ studentId: 'stu-1', status: 'enrolled', invoice: INVOICE }] }),
+    );
 
     seedRows([row(1, '陳大同', '文山國中')]);
     component['effectiveFrom'].set(new Date(2026, 5, 1));
@@ -216,10 +222,41 @@ describe('RosterImportDialogComponent', () => {
       studentIds: ['stu-1'],
       skipConflictCheck: false,
       effectiveFrom: '2026-06-01',
+      ...PLAN,
     });
     expect(component['step']()).toBe('done');
     expect(component['enrolledCount']()).toBe(1);
+    expect(component['invoicedTotal']()).toBe(3000);
   });
+
+  // 一律開單（擁有者 12-07 ②）：沒選方案不送
+  it('沒選方案時不打 API', async () => {
+    await setup();
+    batchMatchMock.mockReturnValue(
+      of({ results: [{ index: 0, status: 'matched', studentId: 'stu-1' }] }),
+    );
+    seedRows([row(1, '陳大同', '文山國中')]);
+    component['plan'].set(null);
+    component['submit']();
+    expect(batchCreateMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['NO_BILLING_PERIOD', 'ZERO_AMOUNT_NOTE_REQUIRED', 'INVALID_FEE_TEMPLATE'])(
+    '伺服器回 %s（整批沒寫）：照伺服器的話說，留在確認名單',
+    async (code) => {
+      await setup();
+      batchMatchMock.mockReturnValue(
+        of({ results: [{ index: 0, status: 'matched', studentId: 'stu-1' }] }),
+      );
+      batchCreateMock.mockReturnValue(
+        throwError(() => ({ error: { code, error: '伺服器說的下一步' } })),
+      );
+      seedRows([row(1, '陳大同', '文山國中')]);
+      component['submit']();
+      expect(component['submitError']()).toBe('伺服器說的下一步');
+      expect(component['step']()).toBe('review');
+    },
+  );
 
   it('衝堂時不寫入，攤開衝突讓人決定', async () => {
     await setup();

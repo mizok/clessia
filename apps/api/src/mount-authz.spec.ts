@@ -17,7 +17,7 @@ import { PERMISSIONS } from './lib/permissions';
  * 每一列驗：缺角色 403、（admin 的）缺權限 403、齊了不是 403；`write` 型另驗沒權限照樣讀得到。
  */
 
-type Role = 'admin' | 'teacher' | 'parent' | 'kiosk';
+type Role = 'admin' | 'teacher' | 'parent' | 'kiosk' | 'student';
 interface Expected {
   readonly roles: readonly Role[];
   /** 讀寫都要（`{ all }`）；陣列＝任一即可 */
@@ -32,7 +32,8 @@ const STAFF: readonly Role[] = ['admin', 'teacher'];
 
 const EXPECTED: Record<string, Expected> = {
   // #2705：機台讀自己的身分；route 內收窄成只有 GET /（見 me.spec.ts）
-  '/api/me': { roles: [...ANY, 'kiosk'] },
+  // 學生帳號 v1：家長端子路徑在 route 內各自判斷（canReadAsFamily／isParentRole，見 parent/student-access.spec.ts）
+  '/api/me': { roles: [...ANY, 'kiosk', 'student'] },
   '/api/courses': { roles: ADMIN, write: 'manage_courses' },
   '/api/campuses': { roles: ADMIN },
   '/api/schools': { roles: ADMIN, write: 'manage_courses' },
@@ -56,7 +57,8 @@ const EXPECTED: Record<string, Expected> = {
   '/api/school-exams': { roles: STAFF, write: 'basic_operations' },
   '/api/scores': { roles: STAFF, write: 'basic_operations' },
   '/api/announcements': { roles: ANY },
-  '/api/notifications': { roles: ANY },
+  // 學生帳號 v1：只收自己的課務異動（role student）；公告不開給學生
+  '/api/notifications': { roles: [...ANY, 'student'] },
   '/api/contact-book': { roles: STAFF, write: 'basic_operations' },
   '/api/class-logs': { roles: STAFF, write: 'basic_operations' },
   '/api/login-links': { roles: ADMIN },
@@ -121,7 +123,7 @@ const OUTSIDE_MOUNTS = [
   'POST /api/auth/*',
 ];
 
-const ALL_ROLES: readonly Role[] = ['admin', 'teacher', 'parent', 'kiosk'];
+const ALL_ROLES: readonly Role[] = ['admin', 'teacher', 'parent', 'kiosk', 'student'];
 
 const ctx: { roles: string[]; permissions: string[] } = { roles: [], permissions: [] };
 

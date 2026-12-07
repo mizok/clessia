@@ -1,6 +1,7 @@
 <div class="parent-notifications">
   <app-announcement-inbox [heading]="page().label">
-    @if (push.state() === 'default') {
+    <!-- 學生帳號 v1：目前沒有學生可開關的推播類型（student-account-rules §通知），不放繳費提醒的入口 -->
+    @if (!isSelf() && push.state() === 'default') {
       <div inboxOpen class="parent-notifications__hint mt-4 flex flex-wrap items-center gap-3">
         <p class="m-0 text-base font-medium text-band-ink">
           開啟繳費提醒，帳單快到期時手機會通知你。
@@ -23,17 +24,19 @@
       </div>
     }
 
-    <button
-      inboxTools
-      type="button"
-      class="parent-notifications__settings inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
-      data-testid="push-settings-open"
-      aria-haspopup="dialog"
-      (click)="openSettings()"
-    >
-      <i class="pi pi-bell" aria-hidden="true"></i>
-      {{ status() ? '通知設定：' + status() : '通知設定' }}
-    </button>
+    @if (!isSelf()) {
+      <button
+        inboxTools
+        type="button"
+        class="parent-notifications__settings inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+        data-testid="push-settings-open"
+        aria-haspopup="dialog"
+        (click)="openSettings()"
+      >
+        <i class="pi pi-bell" aria-hidden="true"></i>
+        {{ status() ? '通知設定：' + status() : '通知設定' }}
+      </button>
+    }
   </app-announcement-inbox>
 
   <!--

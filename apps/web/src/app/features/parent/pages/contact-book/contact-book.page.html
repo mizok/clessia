@@ -1,0 +1,65 @@
+<app-page-open>
+  <app-child-switcher openBack class="mb-3 block" />
+  <ng-container openTitle>
+    @if (childScope.activeChild()) {
+      {{ title() }}
+    } @else {
+      {{ page().label }}
+    }
+  </ng-container>
+  <ng-container openSub>最近 30 天 · 點一則看那天的課</ng-container>
+</app-page-open>
+
+<app-child-scope-gate>
+  <div class="page-wrap pt-6 pb-10 wide:pt-8">
+    @if (days(); as list) {
+      @if (failed()) {
+        <app-load-failed description="沒有讀到作業與聯絡簿，可能是連線問題" (retry)="retry()" />
+      } @else if (list.length === 0) {
+        <p class="m-0 text-md text-zinc-700" data-testid="contact-book-empty">
+          這 30 天老師還沒發作業或聯絡簿。
+        </p>
+      } @else {
+        @for (day of list; track day.date) {
+          <section class="mb-6" [attr.aria-labelledby]="'cb-' + day.date">
+            <h2
+              [id]="'cb-' + day.date"
+              class="m-0 border-b border-surface-border pb-2 text-md font-bold text-zinc-900 tabular-nums"
+            >
+              {{ dayLabel(day.date) }}
+            </h2>
+            <ul class="m-0 list-none p-0">
+              @for (row of day.rows; track row.key) {
+                <li class="border-b border-zinc-200 last:border-b-0">
+                  <a
+                    class="flex min-h-14 flex-col gap-1 py-3 text-inherit no-underline hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-zinc-900"
+                    [routerLink]="scheduleRoute"
+                    [queryParams]="
+                      row.classId ? { date: day.date, classId: row.classId } : { date: day.date }
+                    "
+                    data-testid="contact-book-row"
+                  >
+                    <span class="flex flex-wrap items-center gap-2">
+                      <span class="text-base font-bold text-zinc-900">{{ row.title }}</span>
+                      @if (row.unsigned && !childScope.isSelf()) {
+                        <span
+                          class="rounded-full bg-warning-50 px-1.5 text-xs leading-[18px] font-semibold text-warning-800 shadow-[inset_0_0_0_1px_var(--warning-200)]"
+                          >還沒簽收</span
+                        >
+                      }
+                    </span>
+                    <span class="line-clamp-2 text-md leading-relaxed text-zinc-800">{{
+                      row.text
+                    }}</span>
+                  </a>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+      }
+    } @else {
+      <app-skeleton label="作業與聯絡簿載入中" [count]="4" heading />
+    }
+  </div>
+</app-child-scope-gate>

@@ -156,3 +156,34 @@ describe('NavigationService —— 頂欄與「更多」', () => {
     );
   });
 });
+
+describe('NavigationService —— 學生身分（學生帳號 v1）', () => {
+  it('頂欄：首頁、課表、作業、成績；沒有繳費', () => {
+    const nav = setup([], 'student');
+    expect(nav.topItems().map((i) => i.label)).toEqual(['首頁', '課表', '作業', '成績']);
+  });
+
+  it('錢與申請不出現在任何地方（選單＝家長那套去掉 PARENT_ONLY）', () => {
+    const nav = setup([], 'student');
+    const routes = [
+      ...nav.topItems(),
+      ...nav.moreGroups().flatMap((g) => g.items),
+    ].map((i) => i.route);
+    for (const hidden of RoutesCatalog.PARENT_ONLY) {
+      expect(routes).not.toContain(hidden.absolutePath);
+    }
+    expect(routes).toContain(RoutesCatalog.PARENT_ATTENDANCE.absolutePath);
+  });
+
+  it('鈴鐺同家長的通知中心', () => {
+    expect(setup([], 'student').notificationsRoute()).toBe(
+      RoutesCatalog.PARENT_NOTIFICATIONS.absolutePath,
+    );
+  });
+
+  it('家長：作業／聯絡簿在「更多」，頂欄不變（首頁 到班 成績 繳費）', () => {
+    const nav = setup([], 'parent');
+    expect(nav.topItems().map((i) => i.label)).toEqual(['首頁', '到班', '成績', '繳費']);
+    expect(nav.moreGroups().flatMap((g) => g.items.map((i) => i.label))).toContain('作業／聯絡簿');
+  });
+});

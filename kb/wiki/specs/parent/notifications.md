@@ -3,7 +3,7 @@ title: 通知中心（家長）
 summary: 查看課務異動通知。
 category: spec
 status: active
-updated: 2026-10-03
+updated: 2026-12-08
 tags: [specs, parent, notifications]
 ---
 
@@ -44,6 +44,11 @@ tags: [specs, parent, notifications]
 - 點擊即標記為已讀
 - 「全部標為已讀」按鈕
 - 通知保留 90 天
+
+### 學生本人（學生帳號 v1）
+
+同一頁只列通知（課務異動）：公告不發給學生，收件匣不打公告（`InboxBadgeService.hasInbox` 同一條規則）；
+沒有「開啟繳費提醒」提示列與「通知設定」鈕。見 [學生端](../student/home.md)。
 
 ## 資料依賴
 

@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'teacher' | 'parent' | 'kiosk';
+export type UserRole = 'admin' | 'teacher' | 'parent' | 'kiosk' | 'student';
 
 export class UserType {
   public static readonly values: UserType[] = [];
@@ -20,4 +20,6 @@ export class UserType {
   public static readonly PARENT = new UserType('parent', '家長');
   /** 分校門口的打卡平板（#1127）。不走 ShellLayout、沒有選單 */
   public static readonly KIOSK = new UserType('kiosk', '掃碼機台');
+  /** 學生本人（學生帳號 v1）：走家長端同一套頁面，範圍只有自己；錢與申請不給 */
+  public static readonly STUDENT = new UserType('student', '學生');
 }

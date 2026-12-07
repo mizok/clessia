@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { Pool } from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 
+import { createAuth } from '../auth';
 import { notifyScheduleChange } from '../lib/notify-schedule';
 
 /**
@@ -74,4 +75,113 @@ run('課務異動 → 家長（#1100 #49）對真 DB', () => {
     expect(got.map((r) => r.user_id)).toEqual(expected.map((r) => r.user_id));
     expect(got.every((r) => r.payload.sessionIds.includes(sessionId))).toBe(true);
   });
+
+  // 學生帳號 v1：巢狀 embed 多帶 students.user_id／is_active／account_active，替身不驗欄位名。
+  // **全部自建**（機構、班、課、學生、帳號），不借 seed：借 seed 帳號掛學生、切 account_active 時，
+  // 並行的 identity-sql 契約會把那個帳號讀成停用（#2874 審核席退件）。帳號走 createUser、不給 orgId
+  // 也不給角色 —— identity-sql 只掃「有 orgId 且有角色／人員／家長列」的帳號，碰不到它。
+  it('在籍學生有帳號 → 本人也收一則（role student）；學生停用或帳號停用就不收', async () => {
+    const auth = createAuth(
+      {
+        DATABASE_URL: DB ?? '',
+        BETTER_AUTH_SECRET: 'contract-secret-at-least-32-characters-long',
+        BETTER_AUTH_URL: 'http://localhost:8787',
+        WEB_URL: 'http://localhost:4200',
+        ALLOWED_ORIGINS: '',
+        LINE_CLIENT_ID: '',
+        LINE_CLIENT_SECRET: '',
+      } as never,
+      () => undefined,
+    );
+    const q = async <T>(text: string, values: unknown[] = []) =>
+      (await pool.query(text, values)).rows as T[];
+    let orgId: string | undefined;
+    let userId: string | undefined;
+    try {
+      [{ id: orgId }] = await q<{ id: string }>(
+        "insert into organizations (name) values ('契約：課務異動給學生本人') returning id",
+      );
+      const [campus] = await q<{ id: string }>(
+        "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session') returning id",
+        [orgId],
+      );
+      const [subject] = await q<{ id: string }>(
+        "insert into subjects (org_id, name) values ($1, '數學') returning id",
+        [orgId],
+      );
+      const [course] = await q<{ id: string }>(
+        "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3) returning id",
+        [orgId, campus!.id, subject!.id],
+      );
+      const [klass] = await q<{ id: string }>(
+        "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '數學班') returning id",
+        [orgId, campus!.id, course!.id],
+      );
+      const [session] = await q<{ id: string }>(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, '2026-12-01', '18:00', '19:00', 'scheduled', 'unassigned') returning id`,
+        [orgId, klass!.id],
+      );
+      const { user } = (await auth.api.createUser({
+        body: { email: `c-student-notify-${randomUUID()}@example.com`, name: '學生本人' },
+      })) as { user: { id: string } };
+      userId = user.id;
+      const [student] = await q<{ id: string }>(
+        "insert into students (org_id, name, grade, user_id) values ($1, '學生本人', 'J1', $2) returning id",
+        [orgId, userId],
+      );
+      await q(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+         values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+        [orgId, klass!.id, student!.id],
+      );
+
+      const studentNotes = async (b: string) =>
+        (
+          await q<{ user_id: string }>(
+            `select user_id from notifications
+             where role = 'student' and kind = 'schedule_change' and dedupe_key like $1`,
+            [`schedule_change:student:${b}:%`],
+          )
+        ).map((r) => r.user_id);
+      for (const [isActive, accountActive, expected] of [
+        [true, true, [userId]],
+        [true, false, []],
+        [false, true, []],
+      ] as const) {
+        await q('update students set is_active = $1, account_active = $2 where id = $3', [
+          isActive,
+          accountActive,
+          student!.id,
+        ]);
+        const b = `${batch}-${isActive}-${accountActive}`;
+        await notifyScheduleChange(supabase, {
+          orgId: orgId!,
+          actorUserId: 'nobody',
+          rows: [{ session_id: session!.id, change_type: 'cancellation', batch_id: b }],
+        });
+        expect(
+          await studentNotes(b),
+          `is_active=${isActive} account_active=${accountActive}`,
+        ).toEqual(expected);
+      }
+    } finally {
+      if (orgId) {
+        for (const sql of [
+          'delete from notifications where org_id = $1',
+          'delete from sessions where org_id = $1',
+          'delete from enrollments where org_id = $1',
+          'delete from students where org_id = $1',
+          'delete from classes where org_id = $1',
+          'delete from courses where org_id = $1',
+          'delete from subjects where org_id = $1',
+          'delete from campuses where org_id = $1',
+          'delete from organizations where id = $1',
+        ]) {
+          await q(sql, [orgId]);
+        }
+      }
+      if (userId) await (await auth.$context).internalAdapter.deleteUser(userId);
+    }
+  }, 60_000);
 });

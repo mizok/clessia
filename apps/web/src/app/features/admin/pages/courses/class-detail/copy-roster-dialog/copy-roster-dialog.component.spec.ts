@@ -1,0 +1,97 @@
+import { TestBed } from '@angular/core/testing';
+import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+import { of, throwError } from 'rxjs';
+
+import { BillingCalendarsService } from '@core/billing-calendars.service';
+import { BillingPeriodsService } from '@core/billing-periods.service';
+import { ClassesService } from '@core/classes.service';
+import { EnrollmentsService } from '@core/enrollments.service';
+import { FeeTemplatesService } from '@core/fee-templates.service';
+
+import { CopyRosterDialogComponent } from './copy-roster-dialog.component';
+
+/** 一律開單（擁有者 12-07 ②）：整批一個方案 */
+const PLAN = { billingMode: 'monthly', feeTemplateId: 'ft-1' } as const;
+
+function setup() {
+  const copyFromClass = vi.fn((_input: unknown) =>
+    of({ copied: 2, skipped: 1, invoicedTotal: 6000 }),
+  );
+  const close = vi.fn();
+  TestBed.configureTestingModule({
+    imports: [CopyRosterDialogComponent],
+    providers: [
+      { provide: ClassesService, useValue: { list: () => of({ data: [] }) } },
+      {
+        provide: EnrollmentsService,
+        useValue: {
+          copyFromClass,
+          list: () => of({ data: [] }),
+          prorationPreview: () => of({ fullAmount: 3000, amount: 3000, note: null }),
+        },
+      },
+      { provide: FeeTemplatesService, useValue: { list: () => of({ data: [] }) } },
+      { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
+      { provide: BillingPeriodsService, useValue: { list: () => of({ data: [] }) } },
+      { provide: DynamicDialogRef, useValue: { close } },
+      { provide: DynamicDialogConfig, useValue: { data: { classId: 'class-target' } } },
+    ],
+  });
+  const fixture = TestBed.createComponent(CopyRosterDialogComponent);
+  fixture.detectChanges();
+  const cmp = fixture.componentInstance as any;
+  /** 已選來源班、在第 2 步 */
+  cmp.selectedClassId.set('class-src');
+  cmp.sourceEnrollments.set([
+    { id: 'e1', status: 'active' },
+    { id: 'e2', status: 'active' },
+    { id: 'e3', status: 'pending_payment' },
+  ]);
+  cmp.step.set(2);
+  fixture.detectChanges();
+  return { fixture, cmp, copyFromClass, close, el: fixture.nativeElement as HTMLElement };
+}
+
+describe('CopyRosterDialogComponent —— 一律開單（12-07 ②）', () => {
+  it('第 2 步有整批方案欄；沒選方案時複製鈕停用、submit 不打 API', () => {
+    const { cmp, el, copyFromClass } = setup();
+    expect(el.querySelector('app-batch-plan-fields')).not.toBeNull();
+    cmp.submit();
+    expect(copyFromClass).not.toHaveBeenCalled();
+  });
+
+  it('送出帶方案；結果頁寫開了幾張、合計多少', () => {
+    const { cmp, fixture, el, copyFromClass, close } = setup();
+    cmp.plan.set({ ...PLAN });
+    cmp.submit();
+    expect(copyFromClass).toHaveBeenCalledWith({
+      targetClassId: 'class-target',
+      sourceClassId: 'class-src',
+      statuses: ['active', 'pending_payment'],
+      ...PLAN,
+    });
+    fixture.detectChanges();
+    expect(
+      el
+        .querySelector('[data-testid="copy-roster-invoiced"]')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim(),
+    ).toBe('開了 2 張帳單，合計 NT$6,000，收到錢才正式');
+    cmp.done();
+    expect(close).toHaveBeenCalledWith('copied');
+  });
+
+  it.each(['NO_BILLING_PERIOD', 'ZERO_AMOUNT_NOTE_REQUIRED', 'INVALID_FEE_TEMPLATE'])(
+    '伺服器回 %s（整批沒寫）：照伺服器的話說，留在第 2 步',
+    (code) => {
+      const { cmp, copyFromClass } = setup();
+      copyFromClass.mockReturnValueOnce(
+        throwError(() => ({ error: { code, error: '伺服器說的下一步' } })) as never,
+      );
+      cmp.plan.set({ ...PLAN });
+      cmp.submit();
+      expect(cmp.copyError()).toBe('伺服器說的下一步');
+      expect(cmp.step()).toBe(2);
+    },
+  );
+});

@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import type { ChildDb } from '../../lib/child-db';
-import { isChildAllowed } from '../../lib/child-scope';
+import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
 
@@ -28,12 +28,18 @@ const TrialRequestSchema = z
     note: z.string().nullable(),
     createdAt: z.string().nullable(),
     /**
-     * 排定的試聽日期與時間（#1727 Q2 (b)，`20261019100312`）。還沒排 → null。
-     * 管理端填日期另開單；那之前家長端列表寫「已安排 · 補習班會跟你聯絡時間」
+     * 安排好的試聽（12-07 提案第二段）：試聽哪一班、哪幾堂（日期排序）。還沒安排 → 班 null、堂空陣列。
+     * 堂之後被取消的話 `cancelled` 是 true
      */
-    scheduledDate: z.string().nullable(),
-    scheduledStartTime: z.string().nullable(),
-    scheduledEndTime: z.string().nullable(),
+    className: z.string().nullable(),
+    sessions: z.array(
+      z.object({
+        date: z.string(),
+        startTime: z.string(),
+        endTime: z.string(),
+        cancelled: z.boolean(),
+      }),
+    ),
     /**
      * 課程所屬分校（#1727 Q-b）：試聽沒有取消鈕，要取消或改時間得打電話給分校。
      * 分校讀不到或沒填電話 → null，家長端寫「請打電話給補習班」不放號碼
@@ -57,7 +63,7 @@ const ErrorSchema = z
   .openapi('ParentTrialRequestError');
 
 export const SELECT =
-  'id, student_id, course_id, status, preferred_times, note, created_at, scheduled_date, scheduled_start_time, scheduled_end_time, students(name), courses(name, campus_id)';
+  'id, student_id, course_id, status, preferred_times, note, created_at, trial_class:classes(name), trial_sessions(sessions(session_date, start_time, end_time, status)), students(name), courses(name, campus_id)';
 
 /** 送出前查課程：停開檢查＋回應的分校（寫入回來的列不一定帶課程 embed） */
 export const COURSE_SELECT = 'id, is_active, campus_id';
@@ -105,19 +111,28 @@ function toResponse(row: Record<string, unknown>, campuses: Map<string, Campus>)
     preferredTimes: (row['preferred_times'] as string | null) ?? null,
     note: (row['note'] as string | null) ?? null,
     createdAt: (row['created_at'] as string | null) ?? null,
-    scheduledDate: (row['scheduled_date'] as string | null) ?? null,
-    scheduledStartTime: hhmm(row['scheduled_start_time']),
-    scheduledEndTime: hhmm(row['scheduled_end_time']),
+    className: embedName(row['trial_class'] as Embed),
+    sessions: ((row['trial_sessions'] as Array<{ sessions: unknown }> | null | undefined) ?? [])
+      .map((ts) => (Array.isArray(ts.sessions) ? ts.sessions[0] : ts.sessions) as Row | null)
+      .filter((x): x is Row => !!x)
+      .map((x) => ({
+        date: x['session_date'] as string,
+        startTime: hhmm(x['start_time']) ?? '',
+        endTime: hhmm(x['end_time']) ?? '',
+        cancelled: x['status'] === 'cancelled',
+      }))
+      .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime)),
     campusName: campus?.name ?? null,
     campusPhone: campus?.phone?.trim() || null,
   };
 }
 
+type Row = Record<string, unknown>;
+
 /** DB 的 time 是 `HH:MM:SS`，回 `HH:MM` */
 const hhmm = (t: unknown) => (typeof t === 'string' ? t.slice(0, 5) : null);
 
 const notParent = { error: '不是家長身分', code: 'NOT_PARENT' } as const;
-const isParent = (roles: readonly string[] | undefined) => (roles ?? []).includes('parent');
 const duplicate = { error: '這門課已經有一筆試聽在處理中', code: 'DUPLICATE_REQUEST' } as const;
 
 const app = new OpenAPIHono<AppEnv>();
@@ -141,7 +156,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!isParent(c.get('roles'))) return c.json(notParent, 403);
+    if (!isParentRole(c.get('roles'))) return c.json(notParent, 403);
 
     const { data, error } = await c
       .get('childDb')
@@ -188,7 +203,7 @@ app.openapi(
     },
   }),
   async (c) => {
-    if (!isParent(c.get('roles'))) return c.json(notParent, 403);
+    if (!isParentRole(c.get('roles'))) return c.json(notParent, 403);
     const body = c.req.valid('json');
     const childDb = c.get('childDb');
     const courseIds = [...new Set(body.courseIds)];
