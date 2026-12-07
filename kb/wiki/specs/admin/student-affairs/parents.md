@@ -3,7 +3,7 @@ title: 家長資料
 summary: 管理家長帳號，關聯學生，處理帳號相關操作。
 category: spec
 status: active
-updated: 2026-12-05
+updated: 2026-12-07
 tags: [specs, admin, student-affairs, parents]
 ---
 
@@ -40,6 +40,8 @@ tags: [specs, admin, student-affairs, parents]
 
 - 篩選：姓名/手機/Email 搜尋、帳號狀態（預設只顯示 `active / inactive`，封存需手動切換顯示）
 - 每筆顯示：姓名、識別帳號（Email 或手機）、關聯學生數、帳號狀態
+- 有掛孩子、但孩子一筆報名都沒有的家長，孩子名後面標「孩子未報名」（同名 chip 收的那群，#2801；
+  沒掛孩子的列已經寫「還沒有關聯學生」，不重複標）。只有不受分校限制的人看得到這群家長
   （API 與前端的欄位名還叫 `loginAccount`，那是密碼時代留下的命名，**沒有人用它登入**）
 - 點擊進入編輯或查看詳情
 
@@ -50,7 +52,7 @@ tags: [specs, admin, student-affairs, parents]
 | 姓名     | 文字   | 是     |                                                           |
 | Email    | 文字   | 二擇一 | 產生登入連結時的查人鍵；需通過 email 格式驗證             |
 | 手機     | 文字   | 二擇一 | 聯絡方式；無 Email 時另存入 `ba_user.username` 當唯一性鍵 |
-| 關聯學生 | 多選   | 否     | 可搜尋並選擇學生，支援多個                                |
+| 關聯學生 | 多選   | 見說明 | 可搜尋並選擇學生，支援多個；**受分校限制的管理員必填**    |
 | 備註     | 長文字 | 否     |                                                           |
 
 > 帳號狀態（active / inactive / archived）不在新增/編輯表單中設定，由列表頁的操作按鈕管理。
@@ -60,6 +62,11 @@ tags: [specs, admin, student-affairs, parents]
 - Email 和手機至少填一個，可同時填
 - Email/手機唯一性：若已被其他帳號使用，顯示「此 Email/手機已被使用」
 - 新增時系統產生一次性登入連結
+- **受分校限制的管理員新增時至少要掛一位孩子**（#2801）：關聯學生欄標星號，欄位下寫「你只看得到孩子在你分校有報名的家長，
+  先掛上孩子才找得回來」，沒選按建立時動作列寫「還沒選：關聯學生」。搜得到的孩子本來就只有他範圍內的（在他分校有報名）。
+  API 同一條：沒掛孩子 400 `CHILDREN_REQUIRED`、孩子在範圍外 403（#1843）；改孩子（`PUT` 的 `studentIds`）時受限者
+  改完範圍內一個都不剩也是 400 `CHILDREN_REQUIRED`。判準見
+  [enrollment-rules](../../../rules/enrollment-rules.md) 第 8 節「家長的分校歸屬」
 
 **帳號建立流程（新增時）**：
 

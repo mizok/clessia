@@ -1,10 +1,14 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { NgModel } from '@angular/forms';
+import { By } from '@angular/platform-browser';
+import { AutoComplete } from 'primeng/autocomplete';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
 import { ParentsService } from '@core/parents.service';
 import { StudentsService, type Student } from '@core/students.service';
+import { AuthService } from '@core/auth.service';
 import { ParentFormDialogComponent } from './parent-form-dialog.component';
 
 describe('ParentFormDialogComponent', () => {
@@ -17,6 +21,11 @@ describe('ParentFormDialogComponent', () => {
   };
 
   const studentsServiceMock = { list: vi.fn(() => of({ data: [] })) };
+  // 預設不受分校限制（有 all_campuses）；#2801 的受限情境自己換
+  let permissions: string[] = ['all_campuses'];
+  const authMock = { hasPermission: (p: string) => permissions.includes(p) };
+  // 編輯模式的測試會換 data（元件建構時讀），afterEach 換回新增
+  const configMock: { data: { parent: unknown } } = { data: { parent: null } };
 
   beforeEach(async () => {
     closeMock.mockClear();
@@ -27,8 +36,9 @@ describe('ParentFormDialogComponent', () => {
       providers: [
         { provide: ParentsService, useValue: parentsServiceMock },
         { provide: StudentsService, useValue: studentsServiceMock },
+        { provide: AuthService, useValue: authMock },
         { provide: DynamicDialogRef, useValue: { close: closeMock } },
-        { provide: DynamicDialogConfig, useValue: { data: { parent: null } } },
+        { provide: DynamicDialogConfig, useValue: configMock },
       ],
     }).compileComponents();
 
@@ -114,20 +124,116 @@ describe('ParentFormDialogComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('關聯學生');
     const c = component as unknown as {
       updateForm: (field: string, value: string) => void;
-      selectedStudents: Student[];
+      selectedStudents: { set: (v: Student[]) => void };
       save: () => void;
     };
     c.updateForm('name', '王媽媽');
     c.updateForm('phone', '0912345678');
-    c.selectedStudents = [
+    c.selectedStudents.set([
       { id: 's1', name: '小明' },
       { id: 's2', name: '小華' },
-    ] as Student[];
+    ] as Student[]);
     c.save();
 
     expect(parentsServiceMock.create).toHaveBeenCalledWith(
       expect.objectContaining({ studentIds: ['s1', 's2'] }),
     );
+  });
+
+  describe('受分校限制的管理員一定要掛孩子（#2801）', () => {
+    beforeEach(() => {
+      permissions = [];
+      fixture = TestBed.createComponent(ParentFormDialogComponent);
+      component = fixture.componentInstance;
+      fixture.detectChanges();
+    });
+    afterEach(() => {
+      permissions = ['all_campuses'];
+      configMock.data = { parent: null };
+    });
+
+    it('編輯模式不要求孩子：沒選孩子也送得出去，不出現「還沒選：關聯學生」（孩子由詳情對話框管）', () => {
+      configMock.data = {
+        parent: { id: 'parent-1', name: '王媽媽', email: null, phone: '0912345678', notes: null },
+      };
+      fixture = TestBed.createComponent(ParentFormDialogComponent);
+      component = fixture.componentInstance;
+      fixture.detectChanges();
+      parentsServiceMock.update.mockClear();
+
+      (component as unknown as { save: () => void }).save();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).not.toContain('還沒選：關聯學生');
+      expect(parentsServiceMock.update).toHaveBeenCalledWith(
+        'parent-1',
+        expect.objectContaining({ name: '王媽媽' }),
+      );
+    });
+
+    it('送出失敗後選了孩子：錯誤訊息清掉', () => {
+      parentsServiceMock.create.mockReturnValueOnce(
+        throwError(() => ({ error: { error: '有孩子不在你的分校範圍內' } })) as never,
+      );
+      const c = fill();
+      c.selectedStudents.set([{ id: 's1', name: '小明' }] as Student[]);
+      c.save();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('有孩子不在你的分校範圍內');
+
+      // 走 template 的 ngModelChange（跟使用者在下拉選孩子同一條路）
+      fixture.debugElement
+        .query(By.directive(AutoComplete))
+        .injector.get(NgModel)
+        .viewToModelUpdate([{ id: 's2', name: '小華' }]);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).not.toContain('有孩子不在你的分校範圍內');
+    });
+
+    const fill = () => {
+      const c = component as unknown as {
+        updateForm: (field: string, value: string) => void;
+        selectedStudents: { set: (v: Student[]) => void };
+        save: () => void;
+      };
+      c.updateForm('name', '王媽媽');
+      c.updateForm('phone', '0912345678');
+      return c;
+    };
+
+    it('關聯學生標必填，欄位下寫為什麼', () => {
+      const el = fixture.nativeElement as HTMLElement;
+      const kidsLabel = el.querySelector('label[for="parent-kids"]');
+      expect(kidsLabel?.querySelector('.text-error-700')).not.toBeNull();
+      expect(el.querySelector('[data-part="kids-required-hint"]')?.textContent?.trim()).toBe(
+        '你只看得到孩子在你分校有報名的家長，先掛上孩子才找得回來',
+      );
+    });
+
+    it('沒選孩子按建立：不送出，動作列寫「還沒選：關聯學生」', () => {
+      fill().save();
+      fixture.detectChanges();
+
+      expect(parentsServiceMock.create).not.toHaveBeenCalled();
+      expect(fixture.nativeElement.textContent).toContain('還沒選：關聯學生');
+    });
+
+    it('選了孩子就送出，帶 studentIds', () => {
+      const c = fill();
+      c.selectedStudents.set([{ id: 's1', name: '小明' }] as Student[]);
+      c.save();
+
+      expect(parentsServiceMock.create).toHaveBeenCalledWith(
+        expect.objectContaining({ studentIds: ['s1'] }),
+      );
+    });
+  });
+
+  it('不受限：關聯學生不是必填、沒有那行說明', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('label[for="parent-kids"] .text-error-700')).toBeNull();
+    expect(el.querySelector('[data-part="kids-required-hint"]')).toBeNull();
   });
 
   it('沒選學生時不送 studentIds', () => {

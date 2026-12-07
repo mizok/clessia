@@ -56,11 +56,31 @@ async function allInScope(
   return inScope.length === ids.length;
 }
 
+/** 這批學生裡**有沒有任何一位**在受限管理員的範圍內。`scope` 非 null */
+async function anyInScope(
+  db: Queryable,
+  orgId: string,
+  scope: readonly string[],
+  ids: readonly string[],
+): Promise<boolean> {
+  if (scope.length === 0 || ids.length === 0) return false;
+  const { rows } = await db.query<{ student_id: string }>(
+    `SELECT e.student_id FROM enrollments e
+       JOIN classes c ON c.id = e.class_id
+      WHERE e.student_id = ANY($1::uuid[]) AND e.org_id = $2 AND c.campus_id = ANY($3::uuid[])
+      LIMIT 1`,
+    [ids, orgId, [...scope]],
+  );
+  return rows.length > 0;
+}
+
 export type ReplaceChildrenOutcome =
   | { status: 'done'; added: string[]; removed: string[] }
   | { status: 'not-found' }
   | { status: 'student-not-found' }
-  | { status: 'out-of-scope' };
+  | { status: 'out-of-scope' }
+  /** 受限管理員改完之後，範圍內的孩子一個都不剩（#2801）—— 家長會掉出他的範圍、找不回來 */
+  | { status: 'children-required' };
 
 /** 全量替換這位家長的孩子：一個交易，任何一步失敗整批回滾 */
 export async function replaceParentChildren(
@@ -96,6 +116,11 @@ export async function replaceParentChildren(
     const check = await checkChildren(db, orgId, scope, added);
     if (check !== 'ok') return { status: check } as const;
     if (!(await allInScope(db, orgId, scope, removed))) return { status: 'out-of-scope' } as const;
+    // #2801：受限者改完至少要留一位範圍內的孩子（同 POST 的 CHILDREN_REQUIRED）。新加的都驗過在範圍內，
+    // 有新加的就成立；沒有的話看留下來的
+    if (scope !== null && added.length === 0 && !(await anyInScope(db, orgId, scope, next))) {
+      return { status: 'children-required' } as const;
+    }
 
     if (removed.length > 0) {
       await db.query(

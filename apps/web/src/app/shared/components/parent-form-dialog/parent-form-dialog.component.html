@@ -1,8 +1,5 @@
 <!-- 共用殼（#2290）：A6 `.fdlg` 標題列（parents.html parentForm）h2＋關閉（稿的副標說明句不放，#2396） -->
-<app-dialog-frame
-  [title]="isEditMode() ? '編輯家長' : '新增家長'"
-  (closed)="cancel()"
->
+<app-dialog-frame [title]="isEditMode() ? '編輯家長' : '新增家長'" (closed)="cancel()">
   <!-- A6 `.fdlg__body`：姓名整列、Email／手機各半欄；手機一欄 -->
   <form
     id="parent-form"
@@ -59,11 +56,15 @@
     @if (!isEditMode()) {
       <div class="col-span-full min-w-0">
         <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-kids"
-          >關聯學生</label
-        >
+          >關聯學生
+          @if (kidsRequired()) {
+            <span class="text-error-700" aria-hidden="true">*</span>
+          }
+        </label>
         <p-autocomplete
           inputId="parent-kids"
-          [(ngModel)]="selectedStudents"
+          [ngModel]="selectedStudents()"
+          (ngModelChange)="selectedStudents.set($event ?? []); errorMessage.set(null)"
           [suggestions]="studentSuggestions()"
           (completeMethod)="searchStudents($event)"
           [multiple]="true"
@@ -73,6 +74,12 @@
           [fluid]="true"
           appendTo="body"
         />
+        @if (kidsRequired()) {
+          <!-- #2801：受限管理員只看得到孩子在他分校有報名的家長 -->
+          <p class="mt-1 mb-0 text-sm text-zinc-600" data-part="kids-required-hint">
+            你只看得到孩子在你分校有報名的家長，先掛上孩子才找得回來
+          </p>
+        }
       </div>
     }
 
