@@ -239,3 +239,114 @@ export async function directEnrollWithFirstInvoice(
     return enrollWithFirstInvoice(db, input);
   });
 }
+
+export interface BatchFirstInvoiceInput {
+  readonly orgId: string;
+  readonly userId: string;
+  readonly classId: string;
+  readonly scope: CampusScope;
+  readonly studentIds: readonly string[];
+  readonly billingMode: FirstInvoiceInput['billingMode'];
+  readonly feeTemplateId: string;
+  readonly effectiveFrom: string;
+  readonly issuedAt: string;
+  /** 堂數制必填，整批同一個堂數 */
+  readonly sessionCount: number | null;
+}
+
+export interface BatchFirstInvoiceRow {
+  readonly studentId: string;
+  readonly enrollmentId: string;
+  readonly invoiceId: string;
+  readonly invoiceNo: string | null;
+  readonly amount: number;
+  readonly dueDate: string;
+}
+
+export type BatchFirstInvoiceOutcome =
+  | { readonly status: 'not-found' }
+  | {
+      readonly status: 'over-quota';
+      readonly quota: number;
+      readonly currentActive: number;
+      readonly adding: number;
+    }
+  | { readonly status: 'invalid-fee-template' }
+  | { readonly status: 'no-billing-period' }
+  /** 方案 0 元（或比例算到 0）：0 元要寫原因，批次沒有原因欄 → 逐筆報名 */
+  | { readonly status: 'zero-amount-note-required' }
+  /** `enrolled` 照送進來的順序；已在班上的不在裡面 */
+  | { readonly status: 'done'; readonly enrolled: readonly BatchFirstInvoiceRow[] };
+
+/** 交易中途某人不符 → 丟這個讓 `withTx` 回滾整批，外面再轉回 outcome */
+class BatchAbort extends Error {
+  constructor(readonly outcome: BatchFirstInvoiceOutcome) {
+    super(outcome.status);
+  }
+}
+
+/**
+ * 批次報名／複製名單（擁有者 12-07 ②）：整批**一個方案**、照方案價（不議價），
+ * **同一個交易**每人走一次共用段開第一張。一人不符整批不寫（名額本來就是整批判）。
+ * 已在班上的跳過。個別議價事後走帳單調整。
+ */
+export async function batchEnrollWithFirstInvoices(
+  pool: Pool,
+  input: BatchFirstInvoiceInput,
+): Promise<BatchFirstInvoiceOutcome> {
+  const ids = [...new Set(input.studentIds)];
+  try {
+    return await withTx(pool, async (db): Promise<BatchFirstInvoiceOutcome> => {
+      const seats = await lockClassSeats(db, {
+        orgId: input.orgId,
+        classId: input.classId,
+        studentIds: ids,
+      });
+      if (seats.status === 'not-found') return { status: 'not-found' };
+      if (input.scope !== null && !input.scope.includes(seats.campusId)) {
+        return { status: 'not-found' };
+      }
+      if (seats.status === 'over-quota') {
+        const { quota, currentActive, adding } = seats;
+        return { status: 'over-quota', quota, currentActive, adding };
+      }
+      const enrolled: BatchFirstInvoiceRow[] = [];
+      for (const studentId of ids) {
+        const r = await enrollWithFirstInvoice(db, {
+          orgId: input.orgId,
+          userId: input.userId,
+          studentId,
+          classId: input.classId,
+          billingMode: input.billingMode,
+          feeTemplateId: input.feeTemplateId,
+          // 照方案價：沒有議價、沒有改首期，所以也用不到財務權限
+          agreedAmount: null,
+          adjustmentNote: null,
+          effectiveFrom: input.effectiveFrom,
+          effectiveTo: null,
+          amount: null,
+          amountNote: null,
+          issuedAt: input.issuedAt,
+          dueDate: null,
+          sessionCount: input.sessionCount,
+          notes: null,
+          canSetPrice: false,
+        });
+        if (r.status === 'already-enrolled') continue;
+        if (r.status !== 'done') {
+          if (r.status === 'invalid-fee-template' || r.status === 'no-billing-period') {
+            throw new BatchAbort({ status: r.status });
+          }
+          // 照方案價時 amount-note-required／finance-required 不會發生；剩下的就是 0 元沒原因
+          throw new BatchAbort({ status: 'zero-amount-note-required' });
+        }
+        const { enrollmentId, invoiceId, invoiceNo, amount, dueDate } = r;
+        enrolled.push({ studentId, enrollmentId, invoiceId, invoiceNo, amount, dueDate });
+      }
+      return { status: 'done', enrolled };
+    });
+  } catch (err) {
+    if (err instanceof BatchAbort) return err.outcome;
+    throw err;
+  }
+}

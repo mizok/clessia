@@ -157,57 +157,15 @@
       }
     </div>
 
-    <!-- 計費：整批同一組（同一班同一個價目表是常態）。
-         填在這裡而不是事後逐筆補 —— 事後補是純粹的重工，而且沒有人會回來補 -->
-    <div class="mt-3 flex flex-col gap-3 rounded-md border border-zinc-200 bg-zinc-50 p-4">
-      <app-enrollment-billing-fields
-        [draft]="billing()"
-        [templates]="templates()"
-        [periods]="periods()"
-        [selectedPeriodId]="selectedPeriodId()"
-        [proration]="proration()"
-        (draftChange)="onBillingChange($event)"
-        (selectedPeriodIdChange)="onPeriodChange($event)"
-        (prorationApplied)="applyProration()"
+    <!-- 計費：一律開單（擁有者 12-07 ②）—— 整批一個方案、照方案價，同交易每人開第一張 -->
+    <div class="mt-3 rounded-md border border-zinc-200 bg-zinc-50 p-4">
+      <app-batch-plan-fields
+        idPrefix="spd-plan"
+        [effectiveFrom]="today"
+        [count]="selectedCount()"
+        [(plan)]="plan"
       />
-
-      <label
-        for="spd-issue-invoice"
-        class="flex min-h-11 cursor-pointer items-start gap-3 border-t border-zinc-200 pt-3"
-      >
-        <p-checkbox
-          [ngModel]="issueInvoice()"
-          (ngModelChange)="onIssueInvoiceChange($event)"
-          [binary]="true"
-          inputId="spd-issue-invoice"
-        />
-        <span class="flex flex-col gap-0.5">
-          <span class="text-sm font-medium">同時開立第一張帳單</span>
-          <span class="text-xs text-zinc-500">
-            @if (payable() !== null) {
-              每人 ${{ payable()!.toLocaleString() }}，共 {{ selectedCount() }} 張
-            } @else {
-              先選價目表或填議定金額才開得了
-            }
-          </span>
-        </span>
-      </label>
     </div>
-
-    @if (invoiceFailures().length > 0) {
-      <!-- 報名成立、帳單沒開成。兩件事分開講，因為它們真的是兩件事 -->
-      <app-inline-notice
-        severity="warning"
-        summary="已報名，但有帳單沒開成"
-        [detail]="
-          invoicesCreated() +
-          ' 張開好了，' +
-          invoiceFailures().length +
-          ' 張沒開成。報名都已經成立，這幾筆可以現在重試，或稍後從繳費頁補開。'
-        "
-        [dismissible]="false"
-      />
-    }
 
     @if (confirmError()) {
       <app-inline-notice severity="error" [detail]="confirmError()!" [dismissible]="false" />
@@ -273,28 +231,14 @@
       @if (enrollErrorCount() > 0) {
         <span>{{ enrollErrorCount() }} 人失敗</span>
       }
-      @if (invoicesCreated() > 0) {
+      @if (enrolledTargets().length > 0) {
         <span
-          >開了 <strong>{{ invoicesCreated() }}</strong> 張帳單</span
+          >開了 <strong>{{ enrolledTargets().length }}</strong> 張帳單，合計 NT${{
+            invoicedTotal().toLocaleString()
+          }}，收到錢才正式</span
         >
       }
     </div>
-
-    @if (invoiceFailures().length > 0) {
-      <app-inline-notice
-        severity="warning"
-        summary="有帳單沒開成"
-        [detail]="
-          invoiceFailures().length +
-          ' 張沒開成。報名都已經成立，這幾筆可以現在重試，或稍後從繳費頁補開。'
-        "
-        [dismissible]="false"
-      />
-    }
-
-    @if (notice()) {
-      <app-inline-notice severity="info" [detail]="notice()!" [dismissible]="false" />
-    }
 
     <div
       class="flex max-h-[340px] shrink-0 flex-col overflow-y-auto rounded-lg border border-zinc-200"
@@ -339,33 +283,13 @@
         (onClick)="goBack()"
       />
       <p-button
-        [label]="
-          confirming()
-            ? ''
-            : (issueInvoice() ? '加入並開帳 ' : '確認加入 ') + selectedCount() + ' 人'
-        "
+        [label]="confirming() ? '' : '加入並開單 ' + selectedCount() + ' 人'"
         [loading]="confirming()"
-        [disabled]="selectedCount() === 0 || overQuotaCount() > 0 || confirming()"
+        [disabled]="selectedCount() === 0 || overQuotaCount() > 0 || !plan() || confirming()"
         (onClick)="confirm()"
       />
     } @else {
-      <p-button
-        label="完成"
-        [text]="true"
-        severity="secondary"
-        [disabled]="issuing()"
-        (onClick)="closeWithResult()"
-      />
-      @if (uninvoicedCount() > 0) {
-        <p-button
-          [label]="
-            (invoiceFailures().length > 0 ? '重試 ' : '為這 ') + uninvoicedCount() + ' 筆開帳'
-          "
-          [icon]="invoiceFailures().length > 0 ? 'pi pi-refresh' : 'pi pi-file-edit'"
-          [loading]="issuing()"
-          (onClick)="issueRemaining()"
-        />
-      }
+      <p-button label="完成" (onClick)="closeWithResult()" />
     }
   </ng-container>
 </app-dialog-frame>
