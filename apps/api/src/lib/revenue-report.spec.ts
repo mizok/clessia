@@ -15,9 +15,29 @@ const invoice = (billed: number, paid: number, dueDate: string | null, groupKey 
   paid,
   dueDate,
   groupKey,
+  waived: false,
 });
 
 describe('aggregateRevenue', () => {
+  // 報名一律開單（12-07）：0 元帳單另列「免收 N 張」，不進營收、不算未收
+  it('免收（0 元）帳單：數張數、分組也數，應收與未收都不動', () => {
+    const result = aggregateRevenue({
+      payments: [],
+      invoices: [
+        { ...invoice(0, 0, '2026-03-01', 'A'), waived: true },
+        { ...invoice(0, 0, '2026-03-01', 'B'), waived: true },
+        invoice(5000, 0, '2026-03-01', 'A'),
+      ],
+      today: TODAY,
+    });
+
+    expect(result.summary).toMatchObject({ waivedCount: 2, billed: 5000, outstanding: 5000 });
+    expect(result.groups.map((g) => [g.key, g.waivedCount])).toEqual([
+      ['A', 1],
+      ['B', 1],
+    ]);
+  });
+
   /**
    * **退款單獨列，不淨額混算**（spec 的數字定義）。淨額的話「這個月收了 10 萬、退了
    * 3 萬」會顯示成「收了 7 萬」—— 那是兩個不同的經營訊號被壓成一個。
@@ -143,6 +163,7 @@ describe('aggregateRevenue', () => {
       billed: 0,
       outstanding: 0,
       overdueOutstanding: 0,
+      waivedCount: 0,
     });
     expect(result.groups).toEqual([]);
   });

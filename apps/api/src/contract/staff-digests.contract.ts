@@ -262,6 +262,8 @@ run('管理員每日摘要對真 DB（#1693）', () => {
       set('supabase', supabase);
       set('orgId', orgId);
       set('userId', 'contract');
+      // 摘要只寄有 manage_finance 的人；待開單端點也只給財務（12-07 mount 放讀後路由內擋）
+      set('permissions', ['manage_finance']);
       set('campusScope', scope);
       await next();
     });

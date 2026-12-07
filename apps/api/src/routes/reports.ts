@@ -45,6 +45,8 @@ const FiguresSchema = z.object({
   billed: z.number(),
   outstanding: z.number(),
   overdueOutstanding: z.number(),
+  /** 免收（0 元）帳單張數，不進營收 */
+  waivedCount: z.number(),
 });
 
 const app = new OpenAPIHono<AppEnv>();
@@ -216,8 +218,11 @@ app.openapi(
       const items = (row['invoice_items'] as Record<string, unknown>[] | null) ?? [];
       const records = (row['payment_records'] as Record<string, unknown>[] | null) ?? [];
 
+      const billed = items.reduce((sum, item) => sum + Number(item['amount']), 0);
       invoices.push({
-        billed: items.reduce((sum, item) => sum + Number(item['amount']), 0),
+        billed,
+        // 判準同 deriveInvoiceStatus 的 0 元單：有明細、應繳 0
+        waived: items.length > 0 && billed === 0,
         // 至今收到的**淨額**：退款要扣回去，否則退完款的帳單看起來還是繳清的
         paid: records.reduce(
           (sum, record) =>

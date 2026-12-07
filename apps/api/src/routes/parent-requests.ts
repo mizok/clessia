@@ -18,6 +18,7 @@ import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 import { approveEnrollmentRequest } from '../lib/enrollment-approve';
 import { notifyEnrollmentApproved } from '../lib/notify-events';
+import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { getAuth } from '../lib/get-auth';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { hasPermission } from '../lib/permissions';
@@ -37,7 +38,8 @@ import { checkEnrollmentPreconditions } from './enrollments/validation';
  *   列表用 `group` 把兩套對到同一組分頁（待處理／進行中／已完成／不受理／已取消）。
  * - **報名的拒絕**走 PATCH；已經 `awaiting_payment`（帳單開了）的不能拒絕，409。
  * - **報名的核准**走 `POST /enrollment/{id}/approve`（#1726，金額路徑）：建報名＋開帳單＋申請轉待付款，
- *   一個交易（`lib/enrollment-approve.ts`）。要 `manage_students` **且** `manage_finance`（使用者 10-21 裁 Q6）。
+ *   一個交易（`lib/enrollment-approve.ts`）。只要 `manage_students` 就能照方案價核准開單；議價（談定 ≠ 方案，
+ *   含 0）或改首期金額才要 `manage_finance`（12-07 取代 10-21 的 Q6，跟直接報名一致）。
  * - 試聽四個狀態任意切換（誤標要改得回來，同 public-applications）。
  */
 
@@ -494,11 +496,11 @@ app.openapi(
         },
       },
       400: {
-        description: '價目表不符、金額改了沒寫原因、金額 0、期限早於開帳日',
+        description: '價目表不符、金額改了沒寫原因、金額 0 沒寫原因、期限早於開帳日',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       403: {
-        description: '沒有財務權限',
+        description: '議價、免費或改首期金額需要財務權限',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       404: {
@@ -519,10 +521,6 @@ app.openapi(
     const { id } = c.req.valid('param');
     const body = c.req.valid('json');
 
-    // 會開帳單：收件頁的 manage_students 之外還要 manage_finance（Q6）
-    if (!hasPermission(c.get('permissions') ?? [], 'manage_finance')) {
-      return c.json({ error: '核准會開帳單，需要財務權限', code: 'FINANCE_REQUIRED' }, 403);
-    }
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '核准失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
 
@@ -587,6 +585,7 @@ app.openapi(
         issuedAt,
         dueDate: body.dueDate ?? null,
         sessionCount: body.sessionCount ?? null,
+        canSetPrice: hasPermission(c.get('permissions') ?? [], 'manage_finance'),
       });
     } catch (err) {
       console.error('[parent-requests] approve failed', err);
@@ -618,8 +617,29 @@ app.openapi(
           },
           400,
         );
-      case 'zero-amount':
-        return c.json({ error: '首期金額不能是 0', code: 'ZERO_AMOUNT' }, 400);
+      case 'zero-amount-note-required':
+        return c.json(
+          { error: '0 元要寫原因（為什麼不收）', code: 'ZERO_AMOUNT_NOTE_REQUIRED' },
+          400,
+        );
+      case 'finance-required':
+        return c.json(
+          { error: '議價、免費或改首期金額需要財務權限', code: 'FINANCE_REQUIRED' },
+          403,
+        );
+    }
+    const free = r.enrollmentStatus === 'active';
+    // 0 元單：報名直接正式（同收款轉正式），回補已請整天假的出勤
+    if (free) {
+      await syncLeaveAttendanceForEnrollment({
+        supabase,
+        orgId,
+        studentId: r.studentId,
+        classId: r.classId,
+        effectiveFrom: body.effectiveFrom,
+        effectiveTo: null,
+        recordedBy: userId,
+      });
     }
 
     logAudit(
@@ -633,7 +653,7 @@ app.openapi(
         action: 'approve',
         details: {
           before: { status: prev['status'] },
-          after: { status: 'awaiting_payment' },
+          after: { status: free ? 'completed' : 'awaiting_payment' },
           enrollment_id: r.enrollmentId,
           invoice_id: r.invoiceId,
           invoice_no: r.invoiceNo,

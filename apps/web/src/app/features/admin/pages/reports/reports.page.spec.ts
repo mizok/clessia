@@ -23,6 +23,7 @@ const figures = (overrides: Partial<RevenueResponse['summary']> = {}) => ({
   billed: 0,
   outstanding: 0,
   overdueOutstanding: 0,
+  waivedCount: 0,
   ...overrides,
 });
 

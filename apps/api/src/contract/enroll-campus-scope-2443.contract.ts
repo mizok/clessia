@@ -83,7 +83,10 @@ run('#2443 直接報名三條路看分校範圍', () => {
     solo: '',
     pair: [] as string[],
     busy: '',
+    fee: '',
   };
+  // 報名一律開單（12-07）：POST / 要計費模式＋方案＋firstInvoice
+  const billing = () => ({ billingMode: 'monthly', feeTemplateId: fx.fee, firstInvoice: {} });
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -135,12 +138,18 @@ run('#2443 直接報名三條路看分校範圍', () => {
        values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01'), ($1, $4, $5, 'active', 'monthly', 1000, '2026-01-01')`,
       [ctx.orgId, y, fx.busy, fx.x, students[6]],
     );
+    fx.fee = await one(
+      `insert into fee_templates (org_id, name, billing_mode, amount) values ($1, 'm', 'monthly', 3000)`,
+      [ctx.orgId],
+    );
     app = (await import('../index')).default as never;
   }, 120_000);
 
   afterAll(async () => {
     if (!ctx.orgId) return;
     for (const sql of [
+      'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
+      'delete from invoices where org_id = $1',
       'delete from enrollments where org_id = $1',
       'delete from schedules where class_id in (select id from classes where org_id = $1)',
       'delete from students where org_id = $1',
@@ -148,6 +157,7 @@ run('#2443 直接報名三條路看分校範圍', () => {
       'delete from courses where org_id = $1',
       'delete from subjects where org_id = $1',
       'delete from campuses where org_id = $1',
+      'delete from fee_templates where org_id = $1',
       'delete from audit_logs where org_id = $1',
       'delete from organizations where id = $1',
     ]) {
@@ -179,11 +189,11 @@ run('#2443 直接報名三條路看分校範圍', () => {
     );
 
   it('POST /：受限 C1 報進 C2 的班 → 404、沒寫；報進 C1 的班 → 201', async () => {
-    const out = await post('', { classId: fx.x, studentId: fx.solo });
+    const out = await post('', { classId: fx.x, studentId: fx.solo, ...billing() });
     expect(out.status).toBe(404);
     expect(await rowsIn(fx.x)).toBe(1);
 
-    const ok = await post('', { classId: fx.b, studentId: fx.solo });
+    const ok = await post('', { classId: fx.b, studentId: fx.solo, ...billing() });
     expect(ok.status).toBe(201);
     expect(await rowsIn(fx.b)).toBe(1);
   });
@@ -214,7 +224,7 @@ run('#2443 直接報名三條路看分校範圍', () => {
   });
 
   it('範圍外且撞課：POST / 與 /batch 都是 404，不是 409（不帶出那班的時段）', async () => {
-    const one = await post('', { classId: fx.x, studentId: fx.busy });
+    const one = await post('', { classId: fx.x, studentId: fx.busy, ...billing() });
     expect(one.status).toBe(404);
     const batch = await post('/batch', { classId: fx.x, studentIds: [fx.busy] });
     expect(batch.status).toBe(404);

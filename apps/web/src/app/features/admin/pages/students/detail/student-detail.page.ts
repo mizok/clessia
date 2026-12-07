@@ -25,7 +25,6 @@ import {
   EnrollmentsService,
   Enrollment,
   ENROLLMENT_STATUS_LABELS,
-  ScheduleConflictWarning,
   type EnrollmentStatus,
 } from '@core/enrollments.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -65,6 +64,7 @@ import {
   situationLine,
   subjectScoreText,
 } from './student-detail.util';
+import { DirectEnrollDialogComponent } from '../../enrollments/direct-enroll-dialog.component';
 import { ClassPickerDialogComponent } from '@shared/components/class-picker-dialog/class-picker-dialog.component';
 import {
   InlineNoticeComponent,
@@ -88,11 +88,6 @@ interface InlineNoticeState {
   readonly detail: string;
 }
 
-interface ConflictPrompt {
-  readonly cls: Class;
-  readonly warnings: readonly ScheduleConflictWarning[];
-}
-
 @Component({
   selector: 'app-student-detail',
   standalone: true,
@@ -114,6 +109,7 @@ interface ConflictPrompt {
     StudentAttendanceComponent,
     PopupMenuComponent,
     PageActionsComponent,
+    DirectEnrollDialogComponent,
   ],
   providers: [DialogService],
   templateUrl: './student-detail.page.html',
@@ -279,8 +275,9 @@ export class StudentDetailPage implements OnInit {
    */
   protected readonly enrollmentsLoading = signal(true);
   protected readonly notice = signal<InlineNoticeState | null>(null);
-  protected readonly conflictPrompt = signal<ConflictPrompt | null>(null);
-  protected readonly enrollingClassId = signal<string | null>(null);
+  /** 直接報名對話框的班級選單：只放剛選的那個班 */
+  protected readonly enrollClassOptions = signal<{ label: string; value: string }[]>([]);
+  private readonly directEnroll = viewChild.required(DirectEnrollDialogComponent);
   protected readonly ENROLLMENT_STATUS_LABELS = ENROLLMENT_STATUS_LABELS;
 
   ngOnInit(): void {
@@ -478,6 +475,12 @@ export class StudentDetailPage implements OnInit {
     });
   }
 
+  protected onEnrolled(saved: Enrollment | null): void {
+    if (!saved) return;
+    const id = this.route.snapshot.paramMap.get('id');
+    if (id) this.loadEnrollments(id, { rows: true });
+  }
+
   /**
    * **「沒有計費模式」才是問題，「還沒開帳」不是。**（#638 裁定，billing-api 堅持）
    *
@@ -525,85 +528,19 @@ export class StudentDetailPage implements OnInit {
     this.notice.set(null);
   }
 
-  protected confirmConflictEnroll(): void {
-    const prompt = this.conflictPrompt();
-    if (!prompt) {
-      return;
-    }
-
-    this.addToClass(prompt.cls, true);
-  }
-
-  protected cancelConflictPrompt(): void {
-    this.enrollingClassId.set(null);
-    this.conflictPrompt.set(null);
-  }
-
   protected weekdayLabel(weekday: number): string {
     return ['一', '二', '三', '四', '五', '六', '日'][weekday - 1] ?? `${weekday}`;
   }
 
-  private addToClass(cls: Class, force = false): void {
+  /**
+   * 加入班級＝報名＝開單（報名一律開單 12-07）：選好班就開直接報名對話框（預填學生與班），
+   * 計費、撞課、額滿都在對話框裡處理，這裡只等它關。
+   */
+  private addToClass(cls: Class): void {
     const s = this.student();
     if (!s) return;
-    this.enrollingClassId.set(cls.id);
-    this.enrollmentsService
-      .create({ classId: cls.id, studentId: s.id, skipConflictCheck: force })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: () => {
-          this.enrollingClassId.set(null);
-          this.conflictPrompt.set(null);
-          // **這條入口不問計費**（班級頁那條會問）—— 所以「沒有計費設定」是它的
-          // 常態結果，不是意外。用 `info` 不用 `warn`：**每次都出現的東西花不起
-          // 警示色**，否則行政一週內就學會略過它。真正要人動手的訊號放在下面
-          // 那一列的「未設定計費」標記上（那個只在真的缺模式時出現）。
-          this.notice.set({
-            severity: 'info',
-            summary: '已加入班級',
-            detail: `「${s.name}」已加入「${cls.name}」。這筆還沒有計費設定 —— 在下方該筆報名上點「設定計費」補上，否則不會產生帳單。`,
-          });
-          const id = this.route.snapshot.paramMap.get('id');
-          if (id) this.loadEnrollments(id, { rows: true });
-        },
-        error: (err) => {
-          this.enrollingClassId.set(null);
-          const code = err?.error?.code;
-          const warnings = err?.error?.warnings as ScheduleConflictWarning[] | undefined;
-
-          if (code === 'SCHEDULE_CONFLICT' && warnings?.length) {
-            this.conflictPrompt.set({ cls, warnings });
-            this.notice.set(null);
-            return;
-          }
-
-          this.conflictPrompt.set(null);
-
-          if (code === 'OVER_QUOTA') {
-            this.notice.set({
-              severity: 'error',
-              summary: '班級人數已達上限',
-              detail: '無法將學生加入班級，請調整人數上限或改選其他班級',
-            });
-            return;
-          }
-
-          if (code === 'ALREADY_ENROLLED') {
-            this.notice.set({
-              severity: 'warning',
-              summary: '已經在此班',
-              detail: `「${s.name}」已經是「${cls.name}」的成員`,
-            });
-            return;
-          }
-
-          this.notice.set({
-            severity: 'error',
-            summary: '加入失敗',
-            detail: '無法將學生加入班級，請稍後再試',
-          });
-        },
-      });
+    this.enrollClassOptions.set([{ label: cls.name, value: cls.id }]);
+    this.directEnroll().open({ student: s, classId: cls.id });
   }
 
   /** `rows`：加入班級／改報名／請假造成的重抓，那一列淡入、淡出或就地更新（#1641 5b） */

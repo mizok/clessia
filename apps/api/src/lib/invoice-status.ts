@@ -62,6 +62,8 @@ export function deriveInvoiceStatus(
   const { total, net } = invoiceTotals(items, payments);
 
   if (net < 0) return 'overrefunded';
+  // 0 元單（免收，#2801 報名一律開單）：有明細、應繳 0、沒收沒退 → 繳清。不進待收、不催繳
+  if (net === 0 && total === 0 && items.length > 0) return 'paid';
   // 先判 unpaid：這樣「還沒加明細的空帳單」會是未繳而不是繳清（`net >= total`
   // 在 0 >= 0 時會成立，顯示繳清會騙人 —— 什麼都還沒收）
   if (net === 0) return 'unpaid';

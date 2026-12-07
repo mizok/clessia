@@ -3,6 +3,7 @@ import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 import { DbUuidSchema } from '../lib/validation';
+import { hasPermission } from '../lib/permissions';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { findInOrg } from '../lib/org-scope';
 import {
@@ -300,10 +301,15 @@ app.openapi(
           'application/json': { schema: z.object({ data: z.array(UpcomingUnbilledSchema) }) },
         },
       },
+      403: { description: '要財務權限', content: { 'application/json': { schema: ErrorSchema } } },
       500: { description: '查詢失敗', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
   async (c) => {
+    // 12-07 起 mount 只擋寫（報名要讀期別）；「待開單」是財務的工作提醒，仍只給財務
+    if (!hasPermission(c.get('permissions') ?? [], 'manage_finance')) {
+      return c.json({ error: '需要財務權限', code: 'FORBIDDEN' }, 403);
+    }
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
     // 受限的管理員只看自己範圍：「範圍內有期繳生、範圍內還沒開單」（#1314 DB-campus PR-a）。

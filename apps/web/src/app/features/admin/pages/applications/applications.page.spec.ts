@@ -593,12 +593,13 @@ describe('ApplicationsPage：家長 App 的申請（#1707）', () => {
       expect(dialog.textContent).toContain('林小華');
     });
 
-    it('沒有 manage_finance：核准鈕停用、寫「需要財務權限」（Q6）', async () => {
+    // 12-07 取代 Q6：照方案價核准只要 manage_students；議價才要財務（在核准對話框裡鎖）
+    it('沒有 manage_finance：核准鈕照樣能按、不寫「需要財務權限」', async () => {
       TestBed.resetTestingModule();
       const { el } = await setup([req()], []);
-      expect(approveButton(el)!.disabled).toBe(true);
-      expect(el.querySelector('[data-testid="parent-request-card"]')!.textContent).toContain(
-        '需要財務權限',
+      expect(approveButton(el)!.disabled).toBe(false);
+      expect(el.querySelector('[data-testid="parent-request-card"]')!.textContent).not.toContain(
+        '財務權限',
       );
     });
 

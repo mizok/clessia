@@ -18,7 +18,9 @@ import { OverlayContainerService } from '@core/overlay-container.service';
 import { AuthService } from '@core/auth.service';
 import { CheckinCardsService } from '@core/checkin-cards.service';
 import { OrgSettingsService } from '@core/org-settings.service';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { MessageService } from 'primeng/api';
 
 describe('StudentDetailPage', () => {
   let fixture: ComponentFixture<StudentDetailPage>;
@@ -139,6 +141,10 @@ describe('StudentDetailPage', () => {
       imports: [StudentDetailPage],
       providers: [
         provideRouter([]),
+        // 頁上掛著直接報名對話框（加入班級＝開單，12-07）：它要 toast 與價目表／繳費期
+        MessageService,
+        provideHttpClient(),
+        provideHttpClientTesting(),
         { provide: StudentsService, useValue: studentsServiceMock },
         { provide: EnrollmentsService, useValue: enrollmentsServiceMock },
         { provide: ScoresService, useValue: scoresServiceMock },
@@ -195,79 +201,20 @@ describe('StudentDetailPage', () => {
     });
   });
 
-  it('shows conflict prompt when enrollment API returns SCHEDULE_CONFLICT', () => {
-    enrollmentsServiceMock.create.mockReturnValueOnce(
-      throwError(() => ({
-        error: {
-          code: 'SCHEDULE_CONFLICT',
-          warnings: [
-            {
-              studentId: seedStudentId,
-              conflictingClassId: 'class-conflict',
-              conflictingClassName: '英文 A',
-              conflictingCourseName: '英文',
-              weekday: 3,
-              startTime: '19:00:00',
-              endTime: '21:00:00',
-            },
-          ],
-        },
-      })),
-    );
-
-    (
-      fixture.componentInstance as unknown as {
-        addToClass: (cls: { id: string; name: string }, force?: boolean) => void;
-      }
-    ).addToClass({ id: 'class-1', name: '數學 B' });
-
-    expect(fixture.componentInstance['conflictPrompt']()).toEqual({
-      cls: { id: 'class-1', name: '數學 B' },
-      warnings: [
-        expect.objectContaining({
-          conflictingClassId: 'class-conflict',
-          conflictingClassName: '英文 A',
-        }),
-      ],
-    });
-    expect(fixture.componentInstance['notice']()).toBeNull();
-  });
-
-  it('shows warning notice when enrollment API returns ALREADY_ENROLLED', () => {
-    enrollmentsServiceMock.create.mockReturnValueOnce(
-      throwError(() => ({
-        error: {
-          code: 'ALREADY_ENROLLED',
-        },
-      })),
-    );
-
-    (
-      fixture.componentInstance as unknown as {
-        addToClass: (cls: { id: string; name: string }, force?: boolean) => void;
-      }
-    ).addToClass({ id: 'class-1', name: '數學 B' });
-
-    expect(fixture.componentInstance['notice']()).toEqual({
-      severity: 'warning',
-      summary: '已經在此班',
-      detail: '「出勤測試學生01」已經是「數學 B」的成員',
-    });
-  });
-
-  it('retries with skipConflictCheck when confirming conflict enroll', () => {
-    fixture.componentInstance['conflictPrompt'].set({
-      cls: { id: 'class-1', name: '數學 B' } as never,
-      warnings: [],
-    });
-
-    fixture.componentInstance['confirmConflictEnroll']();
-
-    expect(enrollmentsServiceMock.create).toHaveBeenLastCalledWith({
-      classId: 'class-1',
-      studentId: seedStudentId,
-      skipConflictCheck: true,
-    });
+  // 報名一律開單（12-07）：選好班不再直接建報名，改開直接報名對話框（預填學生＋班）開單；
+  // 撞課、額滿、已在班上由那支對話框處理
+  it('選好班 → 開直接報名對話框，預填學生與班，不自己打 create', () => {
+    const cmp = fixture.componentInstance as unknown as {
+      addToClass: (cls: { id: string; name: string }) => void;
+      directEnroll: () => { open: (prefill: unknown) => void };
+      enrollClassOptions: () => unknown;
+      student: () => unknown;
+    };
+    const open = vi.spyOn(cmp.directEnroll(), 'open').mockImplementation(() => undefined);
+    cmp.addToClass({ id: 'class-1', name: '數學 B' });
+    expect(open).toHaveBeenCalledWith({ student: cmp.student(), classId: 'class-1' });
+    expect(cmp.enrollClassOptions()).toEqual([{ label: '數學 B', value: 'class-1' }]);
+    expect(enrollmentsServiceMock.create).not.toHaveBeenCalled();
   });
 
   /**

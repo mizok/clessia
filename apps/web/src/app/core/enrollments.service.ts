@@ -76,17 +76,17 @@ export interface ScheduleConflictWarning {
 export interface CreateEnrollmentInput {
   classId: string;
   studentId: string;
-  status?: 'pending_payment' | 'active';
-  billingMode?: BillingMode;
-  feeTemplateId?: string;
+  billingMode: BillingMode;
+  feeTemplateId: string;
+  /** 0＝免收：要附 `adjustmentNote`，開 0 元的單、報名直接正式 */
   agreedAmount?: number;
   adjustmentNote?: string;
   effectiveFrom?: string;
   effectiveTo?: string | null;
   notes?: string;
   skipConflictCheck?: boolean;
-  /** 「建立繳費單（待繳費）」：同一個交易開第一期帳單（#2296）。要財務權限；不給＝不建立 */
-  firstInvoice?: {
+  /** 報名一律開單（12-07）：同一個交易開第一期帳單。改 `amount` 要財務權限 */
+  firstInvoice: {
     amount?: number;
     amountNote?: string;
     dueDate?: string;
@@ -187,8 +187,8 @@ export interface BatchCreateResult {
 export interface CreateEnrollmentResponse {
   data: Enrollment;
   warnings?: ScheduleConflictWarning[];
-  /** 有 `firstInvoice` 時才有 */
-  invoice?: { id: string; invoiceNo: string | null; amount: number; dueDate: string };
+  /** 開出來的第一期帳單（0 元單 `amount` 是 0，報名已是正式） */
+  invoice: { id: string; invoiceNo: string | null; amount: number; dueDate: string };
 }
 
 export interface ProrationPreviewInput {

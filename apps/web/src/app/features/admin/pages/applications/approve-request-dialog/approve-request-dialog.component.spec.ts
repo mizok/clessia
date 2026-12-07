@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
 import { BillingPeriodsService } from '@core/billing-periods.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { EnrollmentsService } from '@core/enrollments.service';
@@ -72,11 +73,13 @@ const CALENDARS = [
   { id: 'cal-exam', name: '會考衝刺制', description: null, isActive: true },
 ];
 
+/** 預設有財務權限（能議價）；`permissions` 給 [] 是只有 manage_students 的櫃台（12-07） */
 async function setup(
   request: ParentRequest = req(),
   periods: object[] = [PERIOD],
   history: { feeTemplateId: string | null }[] = [],
   templates: object[] = TEMPLATES,
+  permissions: readonly string[] = ['manage_finance'],
 ) {
   const parents = {
     approve: vi.fn().mockReturnValue(
@@ -114,6 +117,7 @@ async function setup(
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: CALENDARS }) } },
       { provide: EnrollmentsService, useValue: enrollments },
       { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-21') } },
+      { provide: AuthService, useValue: { hasPermission: (p: string) => permissions.includes(p) } },
     ],
   }).compileComponents();
   const fixture = TestBed.createComponent(ApproveRequestDialogComponent);
@@ -137,6 +141,23 @@ async function setup(
 }
 
 describe('ApproveRequestDialogComponent（#1726）', () => {
+  // 12-07：核准只要 manage_students；議價、免費、改首期金額要 manage_finance
+  it('沒有財務權限：沒有議定金額欄、首期金額唯讀，寫「照價目表開單」', async () => {
+    const { el } = await setup(req(), [PERIOD], [], TEMPLATES, []);
+    expect(el.querySelector('#approve-agreed')).toBeNull();
+    expect(el.querySelector('[data-testid="price-locked"]')?.textContent?.trim()).toBe(
+      '照價目表開單；議價、免費要財務權限',
+    );
+    expect(el.querySelector<HTMLInputElement>('#approve-amount')!.readOnly).toBe(true);
+  });
+
+  it('有財務權限：議定金額欄在、首期金額可改', async () => {
+    const { el } = await setup();
+    expect(el.querySelector('#approve-agreed')).not.toBeNull();
+    expect(el.querySelector('[data-testid="price-locked"]')).toBeNull();
+    expect(el.querySelector<HTMLInputElement>('#approve-amount')!.readOnly).toBe(false);
+  });
+
   it('只讀啟用中的價目表；生效起預設家長的希望開始', async () => {
     const { c, fees } = await setup();
     expect(fees.list).toHaveBeenCalledWith({ isActive: true });
@@ -527,7 +548,8 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       '這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立',
     ],
     [400, 'AMOUNT_NOTE_REQUIRED', { suggested: 1800 }, '首期金額跟試算（1800 元）不同，要寫原因'],
-    [403, 'FINANCE_REQUIRED', undefined, '需要財務權限'],
+    [403, 'FINANCE_REQUIRED', undefined, '議價、免費或改首期金額需要財務權限'],
+    [400, 'ZERO_AMOUNT_NOTE_REQUIRED', undefined, '0 元要寫原因（為什麼不收）'],
     [0, undefined, undefined, '連線失敗，請檢查網路後再試'],
     [500, 'SERVER_ERROR', undefined, '核准失敗，請稍後再試'],
   ])('%s %s：錯誤寫在表單、不關', async (status, code, details, message) => {
