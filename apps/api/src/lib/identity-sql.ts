@@ -22,6 +22,11 @@ export interface IdentityRows {
   roleRows: { role: string; permissions?: unknown }[];
   staffRows: unknown[];
   parentRows: unknown[];
+  /**
+   * 學生帳號（students.user_id）。`status` 是 `is_active AND account_active` 折成的
+   * 'active'／'inactive'，讓它跟 staff／parents 一起進 `isAccountUsable` 與 `usableRoleRows`。
+   */
+  studentRows: { id: string; status: string }[];
 }
 
 /** 給 `pg` 用的最小介面（Better Auth 的 Pool、測試替身都符合） */
@@ -62,7 +67,14 @@ select
       ), '[]'::json)))
     from public.parents p
     where p.user_id = $1 and p.org_id = $2::uuid
-  ), '[]'::json) as parents
+  ), '[]'::json) as parents,
+  coalesce((
+    select json_agg(json_build_object(
+      'id', st.id,
+      'status', case when st.is_active and st.account_active then 'active' else 'inactive' end))
+    from public.students st
+    where st.user_id = $1 and st.org_id = $2::uuid
+  ), '[]'::json) as students
 `;
 
 /** 驗形狀時會讀到的鍵（值一律 unknown，逐一檢查） */
@@ -71,6 +83,8 @@ type Loose = Partial<
     | 'roles'
     | 'staff'
     | 'parents'
+    | 'students'
+    | 'id'
     | 'role'
     | 'permissions'
     | 'status'
@@ -92,7 +106,7 @@ const listOf = (v: unknown, item: (x: unknown) => boolean) => Array.isArray(v) &
 /** SQL 回來的那一列 → IdentityRows；**任何一處形狀不對就回 null**（走 REST，不猜） */
 export function parseIdentityRow(rows: unknown[]): IdentityRows | null {
   if (rows.length !== 1 || !isObj(rows[0])) return null;
-  const { roles, staff, parents } = rows[0];
+  const { roles, staff, parents, students } = rows[0];
 
   const roleOk = (r: unknown) =>
     isObj(r) &&
@@ -110,11 +124,21 @@ export function parseIdentityRow(rows: unknown[]): IdentityRows | null {
     isStrOrNull(p.name) &&
     listOf(p.parent_student_relations, (x) => isObj(x) && typeof x.student_id === 'string');
 
-  if (!listOf(roles, roleOk) || !listOf(staff, staffOk) || !listOf(parents, parentOk)) return null;
+  const studentOk = (s: unknown) =>
+    isObj(s) && typeof s.id === 'string' && (s.status === 'active' || s.status === 'inactive');
+
+  if (
+    !listOf(roles, roleOk) ||
+    !listOf(staff, staffOk) ||
+    !listOf(parents, parentOk) ||
+    !listOf(students, studentOk)
+  )
+    return null;
   return {
     roleRows: roles as IdentityRows['roleRows'],
     staffRows: staff as unknown[],
     parentRows: parents as unknown[],
+    studentRows: students as IdentityRows['studentRows'],
   };
 }
 

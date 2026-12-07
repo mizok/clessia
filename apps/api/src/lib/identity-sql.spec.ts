@@ -20,6 +20,7 @@ const GOOD = {
   parents: [
     { status: 'active', name: '王媽媽', parent_student_relations: [{ student_id: 's-1' }] },
   ],
+  students: [{ id: 'st-1', status: 'active' }],
 };
 
 describe('parseIdentityRow', () => {
@@ -28,14 +29,16 @@ describe('parseIdentityRow', () => {
       roleRows: GOOD.roles,
       staffRows: GOOD.staff,
       parentRows: GOOD.parents,
+      studentRows: GOOD.students,
     });
   });
 
   it('全部是空陣列也是合法的（真的沒有角色）', () => {
-    expect(parseIdentityRow([{ roles: [], staff: [], parents: [] }])).toEqual({
+    expect(parseIdentityRow([{ roles: [], staff: [], parents: [], students: [] }])).toEqual({
       roleRows: [],
       staffRows: [],
       parentRows: [],
+      studentRows: [],
     });
   });
 
@@ -57,6 +60,13 @@ describe('parseIdentityRow', () => {
     [
       'student_id 不是字串',
       [{ ...GOOD, parents: [{ ...GOOD.parents[0], parent_student_relations: [{}] }] }],
+    ],
+    ['少了 students（舊 SQL）', [{ ...GOOD, students: undefined }]],
+    ['students 的 id 不是字串', [{ ...GOOD, students: [{ id: 1, status: 'active' }] }]],
+    // status 是 SQL 折出來的兩值之一；別的值代表 SQL 跟這裡對不上，不猜
+    [
+      'students 的 status 不是兩值之一',
+      [{ ...GOOD, students: [{ id: 'st-1', status: 'archived' }] }],
     ],
   ])('形狀不對 → null：%s', (_label, rows) => {
     expect(parseIdentityRow(rows as unknown[])).toBeNull();
@@ -90,7 +100,7 @@ describe('loadIdentityViaSql', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const db = {
       query: vi.fn().mockResolvedValue({
-        rows: [{ roles: [], staff: GOOD.staff, parents: GOOD.parents }],
+        rows: [{ roles: [], staff: GOOD.staff, parents: GOOD.parents, students: [] }],
       }),
     };
     expect(await loadIdentityViaSql(db, 'u', 'o')).toBeNull();
