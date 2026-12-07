@@ -289,6 +289,18 @@
       筆報名還沒開第一張帳單
     </app-todo-banner>
   </div>
+  <!-- 開帳入口搬家③：每月 1 日起，這個月的開帳還沒跑就一直在；點了開「開帳單」預選這個月 -->
+  <div appHeightFollow appHeightFollowGrow>
+    <app-todo-banner
+      class="block"
+      data-testid="month-run-banner"
+      icon="pi-receipt"
+      [count]="monthRunDue() ? 1 : 0"
+      (action)="openBillingRun({ month: monthRunDue()! })"
+    >
+      {{ monthRunLine() }}
+    </app-todo-banner>
+  </div>
   <!-- R5-7：家長按了「我已轉帳」、櫃檯還沒對的；點了只看那幾張 -->
   <div appHeightFollow appHeightFollowGrow>
     <app-todo-banner

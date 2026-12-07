@@ -119,6 +119,19 @@ async function preview(
 }
 
 describe('POST /api/billing-runs/preview', () => {
+  // 帳務頁色面「預計約」跟頂欄分校走：指名別的分校＝那間沒有要開的
+  it('?campusId= 縮小範圍：指名沒有報名的分校 → 0 張', async () => {
+    const db = seed();
+    const other = '00000000-0000-0000-0000-0000000000c2';
+    const { res, body } = await preview(
+      db,
+      { periodMonth: '2026-03' },
+      `/preview?campusId=${other}`,
+    );
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({ students: 0, tuitionTotal: 0, mealTotal: 0 });
+  });
+
   it('月：學費＋餐費的張數與合計、已開過的人與這個月開過的張數', async () => {
     const db = seed();
     const { res, body } = await preview(db, { periodMonth: '2026-03' });

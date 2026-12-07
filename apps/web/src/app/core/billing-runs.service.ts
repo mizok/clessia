@@ -77,7 +77,10 @@ export class BillingRunsService {
     return this.http.post<BillingRunResult>(this.endpoint, input);
   }
 
-  preview(input: BillingRunInput): Observable<BillingRunPreview> {
-    return this.http.post<BillingRunPreview>(`${this.endpoint}/preview`, input);
+  /** `campusId`：只看那間分校（帳務頁色面「預計約」跟頂欄走）；不帶＝自己的權限範圍 */
+  preview(input: BillingRunInput, campusId?: string): Observable<BillingRunPreview> {
+    return this.http.post<BillingRunPreview>(`${this.endpoint}/preview`, input, {
+      params: campusId ? { campusId } : {},
+    });
   }
 }

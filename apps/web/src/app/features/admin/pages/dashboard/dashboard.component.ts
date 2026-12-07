@@ -22,6 +22,7 @@ import { AttendanceService, type EventSessionSummary } from '@core/attendance.se
 import { AuthService } from '@core/auth.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { BillingPeriodsService, type UpcomingUnbilledPeriod } from '@core/billing-periods.service';
+import { BillingRunsService } from '@core/billing-runs.service';
 import { ContactLogsService } from '@core/contact-logs.service';
 import { DailyCheckinsService } from '@core/daily-checkins.service';
 import { InvoicesService } from '@core/invoices.service';
@@ -120,6 +121,8 @@ interface TodoRow {
   readonly action: string;
   readonly routerLink: string;
   readonly queryParams?: Readonly<Record<string, string>>;
+  /** 不標數字的一句話列（「12 月已進入繳費期間，帳單還沒開」）：讀到之前、讀不到都不畫 */
+  readonly bare?: boolean;
 }
 
 const STATUS_TONE: Record<RowState, StatusTone> = {
@@ -162,6 +165,7 @@ export class DashboardComponent {
   private readonly attendanceService = inject(AttendanceService);
   private readonly leaveService = inject(LeaveService);
   private readonly billingPeriodsService = inject(BillingPeriodsService);
+  private readonly billingRunsService = inject(BillingRunsService);
   private readonly invoicesService = inject(InvoicesService);
   private readonly sessionsService = inject(SessionsService);
   private readonly workbenchService = inject(WorkbenchService);
@@ -206,6 +210,8 @@ export class DashboardComponent {
   private readonly untakenCount = signal<TodoValue>(null);
   private readonly unbilled = signal<Load<readonly UpcomingUnbilledPeriod[]>>(null);
   private readonly overdue = signal<Load<{ count: number; amount: number }>>(null);
+  /** 這個月的開帳還沒跑、有要開的 → 那個月（`yyyy-MM`）；跑過或不用開是 `''` */
+  private readonly monthRun = signal<Load<string>>(null);
   private readonly leaves = signal<Load<{ data: LeaveRequest[]; total: number }>>(null);
   private readonly changes = signal<Load<ChangeLogEntry[]>>(null);
   private readonly nextSession = signal<Load<EventSessionSummary | 'none'>>(null);
@@ -810,6 +816,18 @@ export class DashboardComponent {
         routerLink: RoutesCatalog.ADMIN_PAYMENTS.absolutePath,
         queryParams: first ? { billingRun: 'period', periodId: first.periodId } : undefined,
       });
+      // 開帳入口搬家③：同帳務頁待辦一行（同一支預覽、同一個判斷）
+      const monthRun = this.monthRun();
+      rows.push({
+        key: 'monthRun',
+        bare: true,
+        label: monthRun ? `${Number(monthRun.slice(5, 7))} 月已進入繳費期間，帳單還沒開` : '',
+        unit: '',
+        value: monthRun === null || monthRun === FAILED ? monthRun : monthRun ? 1 : 0,
+        action: '去開',
+        routerLink: RoutesCatalog.ADMIN_PAYMENTS.absolutePath,
+        queryParams: monthRun ? { billingRun: 'month', month: monthRun } : undefined,
+      });
       const overdue = this.overdue();
       rows.push({
         key: 'overdue',
@@ -828,13 +846,18 @@ export class DashboardComponent {
     return rows;
   });
   /** 畫成一列的：不是 0 的（讀取中、讀不到也畫） */
-  protected readonly todoListed = computed(() => this.todoRows().filter((r) => r.value !== 0));
+  protected readonly todoListed = computed(() =>
+    this.todoRows().filter(
+      (r) => r.value !== 0 && !(r.bare && (r.value === null || r.value === FAILED)),
+    ),
+  );
   protected readonly todoTail = computed(() => todoTail(this.todoRows()));
 
   protected retryTodo(key: TodoKey): void {
     ({
       untaken: this.untakenRefresh,
       unbilled: this.unbilledRefresh,
+      monthRun: this.monthRunRefresh,
       overdue: this.overdueRefresh,
     })[key].update((n) => n + 1);
   }
@@ -884,6 +907,7 @@ export class DashboardComponent {
   private readonly untakenRefresh = signal(0);
   private readonly unbilledRefresh = signal(0);
   private readonly overdueRefresh = signal(0);
+  private readonly monthRunRefresh = signal(0);
   private readonly leavesRefresh = signal(0);
   private readonly changesRefresh = signal(0);
   /** 分頁回到前景超過 5 分鐘：整頁重讀、不清畫面 */
@@ -920,7 +944,7 @@ export class DashboardComponent {
    * 請假、下一堂是非核心：晚到，但落在固定高度的占位裡（異動區塊在最底、有資料才出現，不擠開誰）。
    */
   private readonly gate = new CoreGate(
-    new Set(['workbench', ...(this.canSeeFinance() ? ['unbilled', 'overdue'] : [])]),
+    new Set(['workbench', ...(this.canSeeFinance() ? ['unbilled', 'monthRun', 'overdue'] : [])]),
     CORE_WAIT_MS,
     (fn) => this.viewTransition(fn),
   );
@@ -985,6 +1009,22 @@ export class DashboardComponent {
         this.unbilledRefresh,
         undefined,
         'unbilled',
+      );
+      // 開帳的範圍跟權限走、不跟頂欄分校（同帳務頁「開帳單」），所以不帶 campusId
+      this.bind(
+        () => this.monthRun.set(null),
+        (_campusId, date) => this.billingRunsService.preview({ periodMonth: date.slice(0, 7) }),
+        (res) =>
+          this.monthRun.set(
+            res === FAILED
+              ? FAILED
+              : res.invoicesAlreadyOpened === 0 && res.students > 0
+                ? this.today().slice(0, 7)
+                : '',
+          ),
+        this.monthRunRefresh,
+        undefined,
+        'monthRun',
       );
       this.bind(
         () => this.overdue.set(null),

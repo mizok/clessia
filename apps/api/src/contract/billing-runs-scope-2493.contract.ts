@@ -284,6 +284,21 @@ run('帳務作業看分校範圍（#2493）', () => {
     expect(await march(fx.sX)).toEqual([]);
   });
 
+  // 開帳入口搬家③：色面「預計約」帶頂欄分校 —— 不受限的縮到那間；受限的指名別間是越權（auth middleware 統一 403）
+  it('POST preview?campusId=：不受限指 C1 只算甲；受限 C1 指 C2 → 403；都不寫', async () => {
+    const narrowed = await call('all', 'POST', `/preview?campusId=${fx.c1}`, {
+      periodMonth: '2026-03',
+    });
+    expect(narrowed.status).toBe(200);
+    expect(narrowed.body['students']).toBe(1);
+    const widened = await call('c1', 'POST', `/preview?campusId=${fx.c2}`, {
+      periodMonth: '2026-03',
+    });
+    expect(widened.status).toBe(403);
+    expect(await march(fx.sA)).toEqual([]);
+    expect(await march(fx.sX)).toEqual([]);
+  });
+
   it('POST run：受限 C1 只開甲（學費＋餐費）；乙沒被開、餐記錄沒被蓋章', async () => {
     const r = await call('c1', 'POST', '', { periodMonth: '2026-03' });
     expect(r.status).toBe(200);

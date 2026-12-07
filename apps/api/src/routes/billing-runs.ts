@@ -14,7 +14,7 @@ import {
   type TuitionCandidate,
 } from '../lib/billing-run';
 import { DbUuidSchema } from '../lib/validation';
-import { getCampusScope, type CampusScope } from '../lib/campus-scope';
+import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus-scope';
 import { INVOICE_SCOPE_EMBED, invoiceInScope } from '../lib/invoice-campus-scope';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { fetchAllPages } from '../lib/fetch-all-pages';
@@ -734,7 +734,11 @@ app.openapi(
     path: '/preview',
     tags: ['BillingRuns'],
     summary: '帳務作業預覽（月或期），不寫入',
-    request: { body: { content: { 'application/json': { schema: RunBodySchema } } } },
+    request: {
+      body: { content: { 'application/json': { schema: RunBodySchema } } },
+      // 帳務頁色面「預計約 NT$ X」跟頂欄分校走（色面的開出／已收也是）；只能縮小權限範圍，撐不大
+      query: z.object({ campusId: DbUuidSchema.optional() }),
+    },
     responses: {
       200: {
         description: '成功',
@@ -775,7 +779,7 @@ app.openapi(
   async (c) => {
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
-    const scope = getCampusScope(c);
+    const scope = campusFilterIds(getCampusScope(c), c.req.valid('query').campusId);
     const body = c.req.valid('json');
     const db = c.get('auth')?.pool;
     if (!db) {

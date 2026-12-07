@@ -10,6 +10,7 @@ import { vi } from 'vitest';
 import { AttendanceService, type EventSessionSummary } from '@core/attendance.service';
 import { AuthService } from '@core/auth.service';
 import { BillingPeriodsService, type UpcomingUnbilledPeriod } from '@core/billing-periods.service';
+import { BillingRunsService } from '@core/billing-runs.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ContactLogsService } from '@core/contact-logs.service';
 import { DailyCheckinsService } from '@core/daily-checkins.service';
@@ -131,6 +132,7 @@ interface Options {
   leavesTotal?: number;
   changes?: ChangeLogEntry[] | 'fail' | 'pending';
   untaken?: number | 'fail' | 'pending';
+  monthRun?: { students: number; invoicesAlreadyOpened: number } | 'fail';
   unbilled?: UpcomingUnbilledPeriod[] | 'fail';
   overdue?: { count: number; amount: number } | 'fail';
   next?: EventSessionSummary | null | 'fail' | 'pending';
@@ -154,6 +156,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
   const leavesMock = vi.fn();
   const changesMock = vi.fn();
   const unbilledMock = vi.fn();
+  const previewMock = vi.fn();
   const summaryMock = vi.fn();
   const checkInMock = vi.fn();
   const cancelMock = vi.fn();
@@ -171,6 +174,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       leavesMock,
       changesMock,
       unbilledMock,
+      previewMock,
       summaryMock,
       checkInMock,
       cancelMock,
@@ -220,6 +224,10 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       o.changes === 'fail' ? fail : o.changes === 'pending' ? NEVER : page(o.changes ?? []),
     );
     unbilledMock.mockReturnValue(o.unbilled === 'fail' ? fail : of({ data: o.unbilled ?? [] }));
+    // 預設：這個月的開帳跑過了（不出那一列）
+    previewMock.mockReturnValue(
+      o.monthRun === 'fail' ? fail : of(o.monthRun ?? { students: 0, invoicesAlreadyOpened: 30 }),
+    );
     summaryMock.mockReturnValue(
       o.overdue === 'fail'
         ? fail
@@ -245,6 +253,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         { provide: LeaveService, useValue: { list: leavesMock } },
         { provide: SessionsService, useValue: { listChanges: changesMock } },
         { provide: BillingPeriodsService, useValue: { upcomingUnbilled: unbilledMock } },
+        { provide: BillingRunsService, useValue: { preview: previewMock } },
         { provide: InvoicesService, useValue: { summary: summaryMock } },
         { provide: DailyCheckinsService, useValue: { checkIn: checkInMock, cancel: cancelMock } },
         { provide: ContactLogsService, useValue: { create: contactMock } },
@@ -492,6 +501,34 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(qa('todo-row')[0].getAttribute('href')).toBe(
         '/admin/payments?billingRun=period&periodId=p1',
       );
+    });
+
+    // 開帳入口搬家③：同帳務頁的待辦一行；一句話、不標數字，點了到帳務頁開帳並預選這個月
+    it('這個月開帳還沒跑、有要開的 → 一列「N 月已進入繳費期間，帳單還沒開」去開', async () => {
+      await setup({ permissions: ALL, monthRun: { students: 38, invoicesAlreadyOpened: 0 } });
+      const month = taipeiDateString(nowMs()).slice(0, 7);
+      const row = qa('todo-row').find((r) => r.textContent?.includes('繳費期間'))!;
+      expect(row.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+        `${Number(month.slice(5, 7))} 月已進入繳費期間，帳單還沒開 去開`,
+      );
+      expect(row.querySelector('[data-testid="todo-value"]')).toBeNull();
+      expect(row.getAttribute('href')).toBe(`/admin/payments?billingRun=month&month=${month}`);
+      expect(previewMock).toHaveBeenCalledWith({ periodMonth: month });
+    });
+
+    it.each([
+      ['開帳跑過', { students: 3, invoicesAlreadyOpened: 30 }],
+      ['沒有要開的', { students: 0, invoicesAlreadyOpened: 0 }],
+      ['讀不到', 'fail' as const],
+    ])('%s → 沒有那一列（也不入尾句、不出重試）', async (_label, monthRun) => {
+      await setup({ mode: 'per_session', permissions: ALL, monthRun });
+      expect(text('todo')).not.toContain('繳費期間');
+      expect(qa('todo-failed')).toHaveLength(0);
+    });
+
+    it('沒有財務權限 → 不查、不畫', async () => {
+      await setup({ monthRun: { students: 38, invoicesAlreadyOpened: 0 } });
+      expect(previewMock).not.toHaveBeenCalled();
     });
 
     it('C4：全 0 → 「沒有待處理的事：」開頭', async () => {
