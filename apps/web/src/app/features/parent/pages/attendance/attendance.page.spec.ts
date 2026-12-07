@@ -420,9 +420,7 @@ describe('AttendancePage', () => {
       self = true;
       createComponent();
       activeChild.set({ id: 'child-1', name: '林子晴' });
-      checkinsMock.mockReturnValue(
-        of({ data: [{ date: daysAgoIso(0), time: '16:41' }], dailyCheckinCampusIds: ['daily'] }),
-      );
+      checkinsMock.mockReturnValue(of(ck([{ date: daysAgoIso(0), time: '16:41' }], ['daily'])));
       todayMock.mockReturnValue(
         of({
           data: [{ campusId: 'daily', startTime: '17:00', status: 'scheduled', attendance: null }],
