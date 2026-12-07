@@ -165,8 +165,7 @@ describe('app routes —— RouteObj.access 與實際 guard 必須同步', () =>
   const guardNamesOf = (route: Route) =>
     (route.canActivate ?? []).map((g) => (g as { name?: string }).name ?? '');
 
-  const catalogOf = (path: string) =>
-    RoutesCatalog.values.find((e) => e.relativePath === path);
+  const catalogOf = (path: string) => RoutesCatalog.values.find((e) => e.relativePath === path);
 
   it('公開殼子有子路由（否則下面兩組是空跑）', () => {
     expect(publicChildren.length).toBeGreaterThan(0);
@@ -202,7 +201,9 @@ describe('app routes —— RouteObj.access 與實際 guard 必須同步', () =>
       const guards = guardNamesOf(route).filter((n) => n in expected);
       const entry = catalogOf(route.path!);
       if (guards.length === 0) {
-        expect(entry?.access ?? 'public', `${route.path} 沒掛 guard 卻宣告了 access`).toBe('public');
+        expect(entry?.access ?? 'public', `${route.path} 沒掛 guard 卻宣告了 access`).toBe(
+          'public',
+        );
         continue;
       }
       expect(entry, `${route.path} 不在 RoutesCatalog 裡`).toBeDefined();
@@ -250,6 +251,47 @@ describe('app.routes —— /select-role 的可達性', () => {
 
     expect(router.url).toBe('/select-role');
   });
+});
+
+/**
+ * #2868：機台帳號開 `/kiosk`（或打錯子路徑）整頁卡死 —— guestGuard 把機台送去 `/kiosk`，
+ * 那不是路由，wildcard 收回 `/login`，guestGuard 再送去 `/kiosk`……無限轉址，主執行緒不回應。
+ */
+describe('app.routes —— 機台打錯網址不會卡死', () => {
+  let router: Router;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(routes),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: AuthService,
+          useValue: {
+            isAuthenticatedWhenReady: async () => true,
+            isAuthenticated: signal(true),
+            roles: signal<UserRole[]>(['kiosk']),
+            activeRole: signal<UserRole | null>('kiosk'),
+            profile: signal({ id: 'k1', display_name: '門口掃碼機台', branch_id: null }),
+            user: signal({ id: 'k1', email: 'k@example.com' }),
+            navigateToRoleShell: vi.fn(),
+            signOut: vi.fn(),
+          },
+        },
+      ],
+    });
+    router = TestBed.inject(Router);
+  });
+
+  it.each(['/kiosk', '/kiosk/', '/kiosk/nope', '/kiosk/a/b', '/login', '/nope'])(
+    '%s 落在打卡頁',
+    async (url) => {
+      await router.navigateByUrl(url);
+
+      expect(router.url).toBe('/kiosk/checkin');
+    },
+  );
 });
 
 // 擁有者 12-04：手機上公開頁換頁是殼層自己的兩面滑動，換頁 VT 不疊（core/route-transition.ts 讀這個旗標）。

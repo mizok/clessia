@@ -44,6 +44,13 @@ describe('guestGuard —— 登入後該去哪', () => {
     expect(String(result)).toBe('/teacher');
   });
 
+  // #2868：機台沒有 shell，`/kiosk` 不是路由 —— 組成 `/${role}` 會被 wildcard 送回 /login，無限轉址
+  it('機台：進打卡頁 /kiosk/checkin，不是不存在的 /kiosk', async () => {
+    const result = await run(stubAuth({ authed: true, roles: ['kiosk'], activeRole: 'kiosk' }));
+
+    expect(String(result)).toBe('/kiosk/checkin');
+  });
+
   /**
    * 這條在 `/select-role` 還是 dialog 的時候是壞的：guard 導向一條沒有註冊的路由，
    * 被 wildcard 收去 `/login`，guestGuard 再把人送回 `/select-role` —— 無限重導向。

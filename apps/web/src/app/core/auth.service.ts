@@ -12,6 +12,18 @@ import { returnUrlForRole, withReturnUrl } from './return-url';
 export type UserRole = 'admin' | 'teacher' | 'parent' | 'kiosk';
 
 /**
+ * 每個角色登入後的落點。**不要用 `/${role}` 自己組** —— 機台沒有 shell，`/kiosk` 不是路由，
+ * 組出來會被 wildcard 送回 `/login`、guestGuard 再送回 `/kiosk`，無限轉址整頁卡死（#2868）。
+ */
+export const ROLE_HOME: Readonly<Record<UserRole, string>> = {
+  admin: '/admin',
+  teacher: '/teacher',
+  parent: '/parent',
+  // 機台沒有 shell：登入後直接是打卡頁（#1127）
+  kiosk: '/kiosk/checkin',
+};
+
+/**
  * `auth.interceptor.ts` 也要讀這把鑰匙來組 `X-Active-Role` header —— 兩邊各寫一份
  * 字面值的話，改名時漏改一處是不會報錯的那種漂移。
  */
@@ -80,14 +92,6 @@ export class AuthService {
    * 一定會 resolve，連線失敗也一樣：卡住的話整個 app 就進不去了。
    */
   readonly ready: Promise<void>;
-
-  private readonly shellMap: Record<UserRole, string> = {
-    admin: '/admin',
-    teacher: '/teacher',
-    parent: '/parent',
-    // 機台沒有 shell：登入後直接是打卡頁（#1127）
-    kiosk: '/kiosk/checkin',
-  };
 
   constructor() {
     this.ready = this.init();
@@ -380,7 +384,7 @@ export class AuthService {
   navigateToRoleShell(role: UserRole, returnUrl?: string | null): Promise<boolean> {
     this.setActiveRole(role);
     const back = returnUrlForRole(returnUrl, role);
-    return back ? this.router.navigateByUrl(back) : this.router.navigate([this.shellMap[role]]);
+    return back ? this.router.navigateByUrl(back) : this.router.navigate([ROLE_HOME[role]]);
   }
 
   /**
