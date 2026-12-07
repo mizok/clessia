@@ -77,6 +77,13 @@ import { BatchPaymentDialogComponent } from './batch-payment-dialog/batch-paymen
 import { InvoiceFormDialogComponent } from './invoice-form-dialog/invoice-form-dialog.component';
 import { UninvoicedDialogComponent } from './uninvoiced-dialog/uninvoiced-dialog.component';
 import {
+  BillingRunDialogComponent,
+  hasPending,
+  recentMonths,
+  type BillingRunDialogData,
+} from './billing-run-dialog/billing-run-dialog.component';
+import { BillingRunsService } from '@core/billing-runs.service';
+import {
   EXPORT_SCOPE_LABELS,
   invoiceExportRow,
   type ExportScope,
@@ -195,6 +202,12 @@ export class PaymentsPage implements OnInit {
   readonly page = input.required<RouteObj>();
   /** 營收報表的「看逾期帳單」帶過來的（#1314 RP3）：`?due=overdue|outstanding|dueSoon` */
   readonly due = input<string | undefined>();
+  /**
+   * 一進頁就打開「開帳單」（開帳入口搬家 12-07）：`?billingRun=month`（餐費頁月結鈕）、
+   * `?billingRun=period&periodId=…`（儀表板待開單卡片，#1293：卡片說的那一期就是點進來開的那一期）
+   */
+  readonly billingRun = input<string | undefined>();
+  readonly periodId = input<string | undefined>();
 
   private readonly service = inject(InvoicesService);
   /** 重抓的資料平滑換上；帳本變動造成的重抓帶 rows（#1641 5b） */
@@ -498,7 +511,7 @@ export class PaymentsPage implements OnInit {
   });
   /**
    * 色面副行（B）：本月**開出**的（開立日在台北本月，不是「12 月學費」—— X1），已收幾成。
-   * 不寫「還差」（跟頭條的待收是兩個「欠多少」並排）、不寫已收金額；句後不接動作（月結入口在開立帳單對話框）
+   * 不寫「還差」（跟頭條的待收是兩個「欠多少」並排）、不寫已收金額；句後不接動作（開帳單在工具列）
    */
   protected readonly monthLine = computed(() => {
     const month = this.sum()?.month;
@@ -615,6 +628,7 @@ export class PaymentsPage implements OnInit {
         this.loadSummary();
         this.loadUninvoicedCount();
       });
+    this.loadPendingRuns();
     // 跨午夜（I）：「今天」變了，逾期、快到期、本月全都換了 —— 重讀，不清畫面
     toObservable(this.today)
       .pipe(skip(1), distinctUntilChanged(), takeUntilDestroyed())
@@ -642,6 +656,7 @@ export class PaymentsPage implements OnInit {
   private rereadAll(): void {
     this.refreshAll();
     this.loadUninvoicedCount();
+    this.loadPendingRuns();
   }
 
   /** 上次讀帳本的時間（I：回到前景超過 5 分鐘重讀 —— 另一台櫃台可能剛收了錢） */
@@ -680,6 +695,10 @@ export class PaymentsPage implements OnInit {
       });
     const due = this.due();
     if (due === 'overdue' || due === 'outstanding' || due === 'dueSoon') this.listFilter.set(due);
+    if (this.billingRun() === 'month') this.openBillingRun();
+    if (this.billingRun() === 'period') {
+      this.openBillingRun({ mode: 'period', periodId: this.periodId() });
+    }
     // 第一輪請求等分校清單（建構子裡那條），這裡不發
   }
 
@@ -1208,6 +1227,36 @@ export class PaymentsPage implements OnInit {
     ref?.onClose.subscribe((updated: Invoice | undefined) => {
       // 只有真的動過才重新取數 —— 純瀏覽關掉不該讓整張表閃一次
       if (updated) this.refreshAll();
+    });
+  }
+
+  /**
+   * 工具列「開帳單 N」的 N：本月與前兩個月裡還有要開的筆數（同對話框「要開哪一筆」的清單）。
+   * 讀不到就不標數字（鈕照樣能按）。開帳的範圍跟權限走、不跟頂欄分校，所以換分校不重讀
+   */
+  protected readonly pendingRuns = signal<number | null>(null);
+  private readonly billingRuns = inject(BillingRunsService);
+  private loadPendingRuns(): void {
+    forkJoin(
+      recentMonths(this.today()).map((month) => this.billingRuns.preview({ periodMonth: month })),
+    ).subscribe({
+      next: (previews) => this.pendingRuns.set(previews.filter(hasPending).length),
+      error: () => this.pendingRuns.set(null),
+    });
+  }
+
+  protected openBillingRun(data: BillingRunDialogData = {}): void {
+    const ref = this.dialogService.open(BillingRunDialogComponent, {
+      data,
+      width: 'var(--dlg-w-md)',
+      modal: true,
+      showHeader: false,
+      appendTo: this.overlayContainer || 'body',
+    });
+    ref?.onClose.subscribe((ran: boolean | undefined) => {
+      if (!ran) return;
+      this.refreshAll();
+      this.loadPendingRuns();
     });
   }
 

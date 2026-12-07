@@ -1,18 +1,17 @@
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
-import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
+import { Component, computed, inject, input, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { Subject, catchError, filter, firstValueFrom, of, switchMap } from 'rxjs';
 
 import { ButtonModule } from 'primeng/button';
 import { TooltipModule } from 'primeng/tooltip';
 import { MessageService } from 'primeng/api';
-import { DialogService } from 'primeng/dynamicdialog';
 
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
-import { OverlayContainerService } from '@core/overlay-container.service';
+import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import {
   MealsService,
@@ -29,10 +28,6 @@ import {
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 
-import {
-  BillingRunDialogComponent,
-  type BillingRunDialogData,
-} from './billing-run-dialog/billing-run-dialog.component';
 import {
   changedCount,
   chapterOrdered,
@@ -95,25 +90,17 @@ const EXPORT_PAGE_SIZE = 100;
     EmptyStateComponent,
     StudentAutocompleteComponent,
   ],
-  providers: [DialogService],
   templateUrl: './meals.component.html',
 })
-export class MealsComponent implements OnInit {
+export class MealsComponent {
   readonly page = input.required<RouteObj>();
-  /**
-   * 儀表板「待開單」卡片帶過來的（#1293）：`?billingRun=period&periodId=…` 一進頁就打開開單 dialog、
-   * 選好那一期 —— 卡片說的那一期就是點進去開的那一期（admin-todo-alerts P1-6）
-   */
-  readonly billingRun = input<string | undefined>();
-  readonly periodId = input<string | undefined>();
 
   private readonly clock = inject(SystemClockService);
   private readonly campusCtx = inject(CampusContextService);
   private readonly service = inject(MealsService);
   private readonly studentsService = inject(StudentsService);
   private readonly messageService = inject(MessageService);
-  private readonly dialogService = inject(DialogService);
-  private readonly overlayContainerService = inject(OverlayContainerService);
+  private readonly router = inject(Router);
 
   protected readonly MEAL_BATCH_MAX_ROWS = MEAL_BATCH_MAX_ROWS;
   protected readonly primaryAction: PageAction = { label: '月結' };
@@ -254,19 +241,6 @@ export class MealsComponent implements OnInit {
     toObservable(this.campusCtx.id)
       .pipe(filter(Boolean), takeUntilDestroyed())
       .subscribe(() => this.load());
-  }
-
-  ngOnInit(): void {
-    if (this.billingRun() === 'period') {
-      this.openBillingRun({ mode: 'period', periodId: this.periodId() });
-    }
-    // 帳務頁「手動開立帳單」對話框的〔去餐費頁跑月結 →〕（#2735 Q1）
-    if (this.billingRun() === 'month') this.openBillingRun({ mode: 'month' });
-    // 第一次載入由頂欄分校觸發（constructor）
-  }
-
-  private get overlayContainer(): HTMLElement | null {
-    return this.overlayContainerService.getContainer();
   }
 
   private get dateString(): string {
@@ -542,20 +516,13 @@ export class MealsComponent implements OnInit {
     });
   }
 
-  protected openBillingRun(data: BillingRunDialogData = {}): void {
-    const ref = this.dialogService.open(BillingRunDialogComponent, {
-      data,
-      width: 'var(--dlg-w-md)',
-      modal: true,
-      showHeader: false,
-      appendTo: this.overlayContainer || 'body',
-    });
-
-    // 月結會把這天的餐記錄蓋上結算標記 —— 跑完重新取數才看得到鎖
-    ref?.onClose.subscribe((ran: boolean | undefined) => {
-      if (ran) this.load();
+  /** 開帳單搬到帳務頁了（開帳入口搬家 12-07）；這顆鈕在餐費頁重做時拿掉 */
+  protected openBillingRun(): void {
+    void this.router.navigate([RoutesCatalog.ADMIN_PAYMENTS.absolutePath], {
+      queryParams: { billingRun: 'month' },
     });
   }
+
   /**
    * 「未處理」= 這天還沒有人決定要不要收費（`recordId === null`）。
    *

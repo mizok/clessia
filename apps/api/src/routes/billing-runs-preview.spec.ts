@@ -1,0 +1,195 @@
+import { Hono } from 'hono';
+import { describe, expect, it } from 'vitest';
+
+import { fakeBillingPool } from '../test-utils/fake-billing-pool';
+import { createMultiOrgDb } from '../test-utils/multi-org-db';
+import billingRunsRoute from './billing-runs';
+
+/**
+ * 開帳預覽（POST /api/billing-runs/preview）：按之前先看會開多少錢給誰，**一筆都不寫**。
+ * 跟真的開帳走同一支 planRun，所以這裡對照的是「預覽說的 ＝ 按下去會開的」。
+ */
+
+const ORG = '00000000-0000-0000-0000-0000000000aa';
+const PERIOD = '00000000-0000-0000-0000-0000000000f1';
+
+const CALENDAR = '00000000-0000-0000-0000-0000000000ca';
+const enrollment = (
+  id: string,
+  student: string,
+  billing_mode: 'monthly' | 'period',
+  calendar_id: string | null = billing_mode === 'period' ? CALENDAR : null,
+) => ({
+  id,
+  org_id: ORG,
+  student_id: student,
+  class_id: 'class-1',
+  status: 'active',
+  billing_mode,
+  effective_from: '2026-01-01',
+  effective_to: null,
+  agreed_amount: 3000,
+  fee_templates: { amount: 3000, calendar_id },
+  classes: { campus_id: 'campus-1' },
+});
+const meal = (id: string, student: string, date: string, stamped: string | null = null) => ({
+  id,
+  org_id: ORG,
+  student_id: student,
+  meal_date: date,
+  ordered: true,
+  chargeable: true,
+  unit_price: 65,
+  invoice_item_id: stamped,
+});
+
+function seed() {
+  return createMultiOrgDb({
+    enrollments: [
+      enrollment('e1', 's-new', 'monthly'),
+      enrollment('e2', 's-billed', 'monthly'),
+      enrollment('e3', 's-paused', 'period'),
+      enrollment('e4', 's-new', 'period'),
+      // 期制（#2854）：別的期制的期繳報名不歸這期開
+      enrollment('e5', 's-other-cal', 'period', '00000000-0000-0000-0000-0000000000cb'),
+    ],
+    meal_records: [
+      meal('m1', 's-new', '2026-03-02'),
+      meal('m2', 's-new', '2026-03-03'),
+      // 只有餐費的學生也會開一張
+      meal('m3', 's-meal', '2026-03-03'),
+      // 別的月份不算
+      meal('m4', 's-meal', '2026-04-01'),
+      // 已蓋章＝已開過
+      meal('m5', 's-billed', '2026-03-02', 'item-old'),
+    ],
+    invoice_items: [
+      {
+        id: 'ii-1',
+        invoice_id: 'inv-1',
+        type: 'tuition',
+        enrollment_id: 'e2',
+        period_month: '2026-03-01',
+      },
+    ],
+    invoices: [
+      {
+        id: 'inv-1',
+        org_id: ORG,
+        student_id: 's-billed',
+        note: '2026-03 帳務作業',
+        voided_at: null,
+      },
+      // 手動開的不算「這個月開過」
+      { id: 'inv-2', org_id: ORG, student_id: 's-billed', note: '補繳講義', voided_at: null },
+      // 作廢的不算
+      { id: 'inv-3', org_id: ORG, student_id: 's-new', note: '2026-03 帳務作業', voided_at: 'x' },
+    ],
+    renewal_requests: [{ id: 'rr', org_id: ORG, student_id: 's-paused', status: 'pending' }],
+    students: [],
+    audit_logs: [],
+    organizations: [{ id: ORG, invoice_due_days: 14 }],
+    billing_periods: [
+      {
+        id: PERIOD,
+        org_id: ORG,
+        calendar_id: CALENDAR,
+        start_date: '2026-02-01',
+        end_date: '2026-07-31',
+        name: '春',
+      },
+    ],
+  });
+}
+
+async function preview(
+  db: ReturnType<typeof seed>,
+  body: Record<string, unknown>,
+  path = '/preview',
+) {
+  const pool = fakeBillingPool({ rows: (t) => db.rows(t), client: db.client as never });
+  const app = new Hono();
+  app.use('*', async (c, next) => {
+    const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+    set('supabase', db.client);
+    set('orgId', ORG);
+    set('userId', 'u1');
+    set('campusScope', null);
+    set('auth', { pool });
+    await next();
+  });
+  app.route('/', billingRunsRoute as unknown as Hono);
+  const background: Promise<unknown>[] = [];
+  const res = await app.request(
+    path,
+    { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+    {},
+    {
+      waitUntil: (p: Promise<unknown>) => background.push(p),
+      passThroughOnException: () => undefined,
+    } as never,
+  );
+  await Promise.all(background);
+  return { res, body: (await res.json()) as Record<string, unknown>, pool };
+}
+
+describe('POST /api/billing-runs/preview', () => {
+  it('月：學費＋餐費的張數與合計、已開過的人與這個月開過的張數', async () => {
+    const db = seed();
+    const { res, body } = await preview(db, { periodMonth: '2026-03' });
+    expect(res.status).toBe(200);
+    expect(body).toEqual({
+      students: 2, // s-new（學費＋餐費）、s-meal（只有餐費）
+      tuitionEnrollments: 1,
+      tuitionTotal: 3000,
+      mealRecords: 3,
+      mealTotal: 195,
+      alreadyBilledStudents: 1, // s-billed
+      invoicesAlreadyOpened: 1, // 手動的、作廢的不算
+      skipped: [],
+    });
+  });
+
+  it('一筆都不寫', async () => {
+    const db = seed();
+    const { pool } = await preview(db, { periodMonth: '2026-03' });
+    expect(db.rows('invoices')).toHaveLength(3);
+    expect(db.rows('meal_records').filter((m) => m['invoice_item_id'])).toHaveLength(1);
+    expect(pool.statements.some((s) => /insert|update|delete|BEGIN/i.test(s))).toBe(false);
+  });
+
+  it('期：續課異動處理中的略過並列出，不算進張數與金額；沒有餐費；別的期制的報名不算', async () => {
+    const { body } = await preview(seed(), { billingPeriodId: PERIOD });
+    expect(body).toMatchObject({
+      students: 1,
+      tuitionEnrollments: 1,
+      mealRecords: 0,
+      mealTotal: 0,
+      invoicesAlreadyOpened: null,
+      skipped: [{ studentId: 's-paused', studentName: null, reason: 'RENEWAL_PENDING' }],
+    });
+  });
+
+  it('期不存在 → 404', async () => {
+    const { res } = await preview(seed(), {
+      billingPeriodId: '00000000-0000-0000-0000-0000000000f9',
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it('預覽說的＝按下去開的：張數與合計金額對得上（月）', async () => {
+    const db = seed();
+    const { body: p } = await preview(db, { periodMonth: '2026-03' });
+    const { body: r } = await preview(db, { periodMonth: '2026-03' }, '/');
+    expect(r['invoicesCreated']).toBe(p['students']);
+    expect(r['totalAmount']).toBe(Number(p['tuitionTotal']) + Number(p['mealTotal']));
+    // 開完再預覽：沒有要開的，開過的張數變多
+    const { body: after } = await preview(db, { periodMonth: '2026-03' });
+    expect(after).toMatchObject({
+      students: 0,
+      tuitionTotal: 0,
+      mealTotal: 0,
+      invoicesAlreadyOpened: 3,
+    });
+  });
+});

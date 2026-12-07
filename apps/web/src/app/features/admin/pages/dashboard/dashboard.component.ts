@@ -806,7 +806,8 @@ export class DashboardComponent {
         value: unbilled === null || unbilled === FAILED ? unbilled : unbilled.length,
         sub: first ? `${first.name} ${formatMonthDay(first.startDate)}開始` : undefined,
         action: '去開單',
-        routerLink: RoutesCatalog.ADMIN_MEALS.absolutePath,
+        // 開帳單在帳務頁（開帳入口搬家 12-07）
+        routerLink: RoutesCatalog.ADMIN_PAYMENTS.absolutePath,
         queryParams: first ? { billingRun: 'period', periodId: first.periodId } : undefined,
       });
       const overdue = this.overdue();

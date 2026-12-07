@@ -12,6 +12,9 @@ import { OverlayContainerService } from '@core/overlay-container.service';
 import { InvoicesService, type Invoice, type InvoiceSummary } from '@core/invoices.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { CampusContextService } from '@core/campus-context.service';
+import { BillingRunsService } from '@core/billing-runs.service';
+import { DialogService } from 'primeng/dynamicdialog';
+import { BillingRunDialogComponent } from './billing-run-dialog/billing-run-dialog.component';
 import { LeaveStreaksService } from '@core/leave-streaks.service';
 import { CampusesService } from '@core/campuses.service';
 import { SystemClockService } from '@core/system-clock.service';
@@ -128,7 +131,12 @@ describe('PaymentsPage', () => {
   /** C2a 用：分校清單的回應（不給就是馬上回「沒有分校」） */
   let campusesOverride: Observable<unknown> | undefined;
 
-  async function mount(inputs: { due?: string } = {}) {
+  const billingRuns = {
+    preview: vi.fn((_input: unknown) => of({ students: 0 } as never)),
+    run: vi.fn(),
+  };
+
+  async function mount(inputs: { due?: string; billingRun?: string; periodId?: string } = {}) {
     // 頂欄分校記在 localStorage —— 不清的話上一條選的分校會漏到下一條
     localStorage.removeItem('clessia.campusContext');
     localStorage.removeItem('clessia.campusContext.single');
@@ -137,6 +145,7 @@ describe('PaymentsPage', () => {
     invoices.summary.mockReset().mockReturnValue(of(summary()));
     invoices.listByStudent.mockClear();
     invoices.countReported.mockReset().mockReturnValue(of(0));
+    billingRuns.preview.mockReset().mockReturnValue(of({ students: 0 } as never));
     campusesApi.list
       .mockReset()
       .mockReturnValue((campusesOverride ?? of({ data: [], meta: { total: 0 } })) as never);
@@ -152,12 +161,13 @@ describe('PaymentsPage', () => {
         { provide: LeaveStreaksService, useValue: leaveStreaks },
         // 分校清單（C2a：載到之前本頁不發請求）。預設機構沒有分校（C2b）→ 不帶 campusId
         { provide: CampusesService, useValue: campusesApi },
+        { provide: BillingRunsService, useValue: billingRuns },
       ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(PaymentsPage);
     fixture.componentRef.setInput('page', { label: '繳費紀錄' });
-    if (inputs.due) fixture.componentRef.setInput('due', inputs.due);
+    for (const [key, value] of Object.entries(inputs)) fixture.componentRef.setInput(key, value);
     component = fixture.componentInstance;
     await fixture.whenStable();
   }
@@ -171,7 +181,7 @@ describe('PaymentsPage', () => {
     TestBed.resetTestingModule();
   });
 
-  beforeEach(mount);
+  beforeEach(() => mount());
 
   it('日常頁：頂欄沒有「全部分校」（#1607）', () => {
     const ctx = TestBed.inject(CampusContextService);
@@ -628,7 +638,7 @@ describe('PaymentsPage', () => {
       expect(text()).not.toContain('-500');
     });
 
-    it('A5／L 一張帳單都沒有：h1「還沒有開過帳單。」，副行空、逾期章與摘要列不畫，空狀態只有插圖＋開立帳單（不放標題）', async () => {
+    it('A5／L 一張帳單都沒有：h1「還沒有開過帳單。」，副行空、逾期章與摘要列不畫，空狀態只有插圖＋開帳單（不放標題）', async () => {
       await withSummary({
         byStatus: zeroStatus,
         outstanding: 0,
@@ -643,7 +653,7 @@ describe('PaymentsPage', () => {
       expect(host.querySelector('.colls')).toBeNull();
       const empty = host.querySelector('[data-testid="never-billed"]')!;
       expect(empty.querySelector('h2, h3')).toBeNull();
-      expect(empty.textContent?.trim()).toBe('開立帳單');
+      expect(empty.textContent?.trim()).toBe('開帳單');
     });
 
     it('A-0／B-0 還沒回來：h1 不寫字（不退回頁名）、副行空、摘要列不畫', async () => {
@@ -1583,9 +1593,9 @@ describe('PaymentsPage', () => {
     });
 
     // #1903：工具列控制項全部同高（tbar-control：手機 44／桌機 40），不再各自寫 h-9／size-11
-    it('工具列：開立帳單＝橘底 13px 粗、高度 tbar-control；匯出＝白底框 zinc-300、方鈕 tbar-control-square；操作紀錄＝同框、高 tbar-control、帶字（#2651 H10）', () => {
+    it('工具列：開帳單＝橘底 13px 粗、高度 tbar-control；匯出＝白底框 zinc-300、方鈕 tbar-control-square；操作紀錄＝同框、高 tbar-control、帶字（#2651 H10）', () => {
       const create = Array.from(el().querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('開立帳單'),
+        b.textContent?.includes('開帳單'),
       )!;
       // #2621 C-47：手機也在工具列（方鈕、字給讀屏），桌機照稿帶字
       has(
@@ -2101,6 +2111,75 @@ describe('PaymentsPage', () => {
     it('篩「家長回報待確認」空了：說沒有', () => {
       component['setFilter']('reported');
       expect(component['emptyStateTitle']()).toBe('沒有家長回報待確認的帳單');
+    });
+  });
+
+  // 開帳入口搬家（12-07）：開帳單在帳務頁工具列，原本的「開立帳單」改叫「手動開一張」
+  describe('開帳單', () => {
+    const toolbarLabels = () =>
+      Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('app-page-actions button'))
+        .map((b) => b.getAttribute('title'))
+        .filter(Boolean);
+    const runButton = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="open-billing-run"]')!;
+
+    it('工具列：主鈕「開帳單」在前，手動開立叫「手動開一張」', () => {
+      expect(toolbarLabels().slice(0, 2)).toEqual(['開帳單', '手動開一張']);
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('開立帳單');
+    });
+
+    it('鈕上數字＝本月與前兩個月裡還有要開的筆數；沒有就不標', async () => {
+      expect(billingRuns.preview.mock.calls.map((c) => c[0])).toEqual([
+        { periodMonth: expect.stringMatching(/^\d{4}-\d{2}$/) },
+        { periodMonth: expect.stringMatching(/^\d{4}-\d{2}$/) },
+        { periodMonth: expect.stringMatching(/^\d{4}-\d{2}$/) },
+      ]);
+      expect(runButton().textContent?.trim()).toBe('開帳單');
+      billingRuns.preview
+        .mockReset()
+        .mockReturnValueOnce(of({ students: 38 } as never))
+        .mockReturnValueOnce(of({ students: 3 } as never))
+        .mockReturnValueOnce(of({ students: 0 } as never));
+      (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
+      fixture.detectChanges();
+      expect(runButton().textContent?.replace(/\s+/g, '')).toBe('開帳單2');
+    });
+
+    it('點「開帳單」開對話框；開過就重讀帳單', () => {
+      const internals = component as unknown as { dialogService: { open: () => unknown } };
+      const open = vi.fn(() => ({ onClose: of(true) }));
+      internals.dialogService.open = open;
+      invoices.summary.mockClear();
+      (runButton() as HTMLButtonElement).click();
+      expect(open).toHaveBeenCalledWith(BillingRunDialogComponent, expect.anything());
+      expect(invoices.summary).toHaveBeenCalled();
+    });
+
+    async function openedWith(inputs: { billingRun?: string; periodId?: string }) {
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      const open = vi.spyOn(DialogService.prototype, 'open').mockReturnValue({
+        onClose: of(false),
+      } as never);
+      await mount(inputs);
+      const calls = open.mock.calls.filter((c) => c[0] === BillingRunDialogComponent);
+      open.mockRestore();
+      return calls;
+    }
+
+    it('?billingRun=month（餐費頁過來）→ 一進頁就開', async () => {
+      const calls = await openedWith({ billingRun: 'month' });
+      expect(calls).toHaveLength(1);
+      expect(calls[0][1]).toMatchObject({ data: {} });
+    });
+
+    it('?billingRun=period&periodId=…（儀表板待開單，#1293）→ 開並預選那一期', async () => {
+      const calls = await openedWith({ billingRun: 'period', periodId: 'p-1' });
+      expect(calls[0][1]).toMatchObject({ data: { mode: 'period', periodId: 'p-1' } });
+    });
+
+    it('沒帶 → 不自動開', async () => {
+      expect(await openedWith({})).toHaveLength(0);
     });
   });
 });

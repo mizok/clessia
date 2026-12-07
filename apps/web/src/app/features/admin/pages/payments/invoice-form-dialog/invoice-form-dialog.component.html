@@ -1,16 +1,6 @@
 <!-- 共用殼（#2290） -->
 <app-dialog-frame title="手動開立帳單" (closed)="cancel()">
   <div class="flex flex-col gap-4">
-    <!-- 月結入口（#2735 Q1／D15）：月結只在餐費頁，櫃台月底在帳務頁找不到；取代稿那句不成立的「走自動排程」 -->
-    <p class="m-0 text-md text-zinc-700" data-testid="month-end-link">
-      要一次開這個月的學費和餐費：<button
-        type="button"
-        class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-accent-700 underline underline-offset-2 wide:min-h-0"
-        (click)="goToMonthEnd()"
-      >
-        去餐費頁跑月結 →
-      </button>
-    </p>
     <div class="flex flex-col gap-2">
       <label class="text-sm font-medium text-zinc-600" for="invoice-form-student">學生 *</label>
       <app-student-autocomplete

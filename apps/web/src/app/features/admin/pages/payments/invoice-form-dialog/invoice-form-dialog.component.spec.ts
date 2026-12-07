@@ -6,7 +6,7 @@ import { InvoicesService } from '@core/invoices.service';
 import { StudentsService } from '@core/students.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { format } from 'date-fns';
-import { Router, provideRouter } from '@angular/router';
+import { provideRouter } from '@angular/router';
 import { InvoiceFormDialogComponent } from './invoice-form-dialog.component';
 import { accessibleName, studentInput } from '../../../../../../testing/accessible-name';
 
@@ -77,8 +77,8 @@ describe('InvoiceFormDialogComponent', () => {
     expect(format(c.issuedAt(), 'yyyy-MM-dd')).toBe('2026-12-01');
   });
 
-  it('第一行是月結入口：關掉這個對話框、到餐費頁 ?billingRun=month（#2735 Q1）', async () => {
-    const close = vi.fn();
+  // 開帳入口搬家（12-07）：開帳單是帳務頁工具列的主鈕，這裡不再指路去餐費頁
+  it('沒有「去餐費頁跑月結」那一行', async () => {
     await TestBed.configureTestingModule({
       imports: [InvoiceFormDialogComponent],
       providers: [
@@ -87,22 +87,11 @@ describe('InvoiceFormDialogComponent', () => {
         { provide: StudentsService, useValue: { list: vi.fn() } },
         { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
         { provide: MessageService, useValue: { add: vi.fn() } },
-        { provide: DynamicDialogRef, useValue: { close } },
+        { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
       ],
     }).compileComponents();
-    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
     fixture.detectChanges();
-    const line = (fixture.nativeElement as HTMLElement).querySelector(
-      '[data-testid="month-end-link"]',
-    )!;
-    expect(line.textContent?.replace(/\s+/g, '')).toBe(
-      '要一次開這個月的學費和餐費：去餐費頁跑月結→',
-    );
-    line.querySelector('button')!.click();
-    expect(close).toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledWith(['/admin/meals'], {
-      queryParams: { billingRun: 'month' },
-    });
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('月結');
   });
 });

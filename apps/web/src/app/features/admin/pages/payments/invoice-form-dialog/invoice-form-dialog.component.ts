@@ -11,8 +11,6 @@ import { InputTextModule } from 'primeng/inputtext';
 import { SelectModule } from 'primeng/select';
 import { MessageService } from 'primeng/api';
 import { SystemClockService } from '@core/system-clock.service';
-import { Router } from '@angular/router';
-import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { DynamicDialogRef } from 'primeng/dynamicdialog';
 
@@ -70,7 +68,6 @@ export class InvoiceFormDialogComponent {
   private readonly messageService = inject(MessageService);
   private readonly ref = inject(DynamicDialogRef);
   private readonly clock = inject(SystemClockService);
-  private readonly router = inject(Router);
 
   protected readonly saving = signal(false);
 
@@ -197,14 +194,6 @@ export class InvoiceFormDialogComponent {
           this.saving.set(false);
         },
       });
-  }
-
-  /** 關掉這個對話框再走（Q1）：月結在餐費頁一進頁就打開「月結」對話框 */
-  protected goToMonthEnd(): void {
-    this.ref.close();
-    void this.router.navigate([RoutesCatalog.ADMIN_MEALS.absolutePath], {
-      queryParams: { billingRun: 'month' },
-    });
   }
 
   protected cancel(): void {
