@@ -546,6 +546,39 @@ describe('ParentsPage', () => {
       expect(pillOf('丁')).toBe(false);
     });
 
+    it('「孩子未報名」（#2801）：只對孩子一筆報名都沒有、而且有掛孩子的列；沒孩子的列只寫「還沒有關聯學生」', () => {
+      const base = mixed().data[0];
+      const data = [
+        { ...base, id: 'u1', name: '甲', childrenUnenrolled: true },
+        { ...base, id: 'u2', name: '乙', childrenUnenrolled: false },
+        { ...base, id: 'u3', name: '丙' },
+        {
+          ...base,
+          id: 'u4',
+          name: '丁',
+          childrenUnenrolled: true,
+          studentCount: 0,
+          studentNames: [],
+          students: [],
+        },
+      ];
+      pending[0].subject.next({ ...mixed(), data } as unknown as ParentListResponse);
+      pending[0].subject.complete();
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      const rowOf = (name: string) =>
+        [...el.querySelectorAll('li')].find((li) =>
+          li.querySelector(`button[aria-label="${name} 的詳情"]`),
+        );
+      const flagOf = (name: string) =>
+        rowOf(name)?.querySelector('[data-part="unenrolled-flag"]')?.textContent?.trim() ?? null;
+      expect(flagOf('甲')).toBe('孩子未報名');
+      expect(flagOf('乙')).toBeNull();
+      expect(flagOf('丙')).toBeNull();
+      expect(flagOf('丁')).toBeNull();
+      expect(rowOf('丁')?.textContent).toContain('還沒有關聯學生');
+    });
+
     it('孩子名帶淡底線（A6，看得出可點）；章頭手機也堆疊', () => {
       const el = load();
       const link = el.querySelector('a[href="/admin/students/s1"]') as HTMLElement;

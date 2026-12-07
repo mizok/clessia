@@ -224,7 +224,7 @@ run('家長改孩子的交易對真 Postgres（#1843）', () => {
     ).toEqual({ status: 'done', added: [], removed: [] });
   });
 
-  it('受限管理員拿掉範圍外的孩子：out-of-scope，關聯還在；拿掉範圍內的照常', async () => {
+  it('受限管理員拿掉範圍外的孩子：out-of-scope，關聯還在；拿掉範圍內的照常（還留一位範圍內的）', async () => {
     const a = await org();
     const inside = await a.student(a.c1);
     const outside = await a.student(a.c2);
@@ -236,9 +236,41 @@ run('家長改孩子的交易對真 Postgres（#1843）', () => {
     ).toEqual({ status: 'out-of-scope' });
     expect(await children(parentId)).toEqual([inside, outside].sort());
 
+    // #2801：拿掉唯一範圍內的孩子、只剩範圍外的 → 家長會掉出他的範圍，擋下，關聯還在
     expect(
       await replaceParentChildren(pool, { orgId: a.orgId, parentId, studentIds: [outside], scope }),
+    ).toEqual({ status: 'children-required' });
+    expect(await children(parentId)).toEqual([inside, outside].sort());
+
+    const inside2 = await a.student(a.c1);
+    expect(
+      await replaceParentChildren(pool, {
+        orgId: a.orgId,
+        parentId,
+        studentIds: [inside2, outside],
+        scope,
+      }),
+    ).toEqual({ status: 'done', added: [inside2], removed: [inside] });
+    expect(await children(parentId)).toEqual([inside2, outside].sort());
+  });
+
+  it('受限管理員把孩子清空：children-required（#2801）；不受限的照常清空', async () => {
+    const a = await org();
+    const inside = await a.student(a.c1);
+    const parentId = await a.parent([inside]);
+
+    expect(
+      await replaceParentChildren(pool, {
+        orgId: a.orgId,
+        parentId,
+        studentIds: [],
+        scope: [a.c1.campusId],
+      }),
+    ).toEqual({ status: 'children-required' });
+    expect(await children(parentId)).toEqual([inside]);
+
+    expect(
+      await replaceParentChildren(pool, { orgId: a.orgId, parentId, studentIds: [], scope: null }),
     ).toEqual({ status: 'done', added: [], removed: [inside] });
-    expect(await children(parentId)).toEqual([outside]);
   });
 });

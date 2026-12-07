@@ -166,6 +166,10 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
 
   // ba_user 的 fixture（每條 spec 自己設；預設空＝查不到 user）
   let baUserRows: Array<Record<string, unknown>> = [];
+  // 孩子的報名（#2801 childrenUnenrolled）；預設有一筆
+  let kidEnrollments: unknown[] = [{ id: 'enr-1' }];
+  // 關聯查詢失敗（#2801 二讀 P5）
+  let relFails = false;
 
   function fakeSupabase(queries: QueryRecord[]) {
     return {
@@ -231,10 +235,17 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
                         ? [
                             {
                               parent_id: 'parent-1',
-                              students: { id: 'student-1', name: '學生一', grade: 'J1' },
+                              students: {
+                                id: 'student-1',
+                                name: '學生一',
+                                grade: 'J1',
+                                enrollments: kidEnrollments,
+                              },
                             },
                           ]
                         : [];
+            if (table === 'parent_student_relations' && relFails)
+              return resolve({ data: null, count: 0, error: { message: 'boom' } } as never);
             return resolve({ data, count: data.length, error: null });
           },
         });
@@ -447,6 +458,37 @@ describe('GET /api/parents —— 分校範圍（#816）', () => {
       const queries = await listParents(null);
       expect(queries.find((q) => q.table === 'ba_user')?.columns).toContain('emailVerified');
       expect(queries.some((q) => q.table === 'ba_session' || q.table === 'ba_account')).toBe(false);
+    });
+  });
+
+  describe('childrenUnenrolled（列上「孩子未報名」，#2801）', () => {
+    afterEach(() => {
+      kidEnrollments = [{ id: 'enr-1' }];
+      relFails = false;
+    });
+
+    it('讀關聯失敗 → false（寧可漏報不誤報，不把每位家長都標成孩子未報名）', async () => {
+      relFails = true;
+      await listParents(null);
+      expect(lastBody.data[0]?.['childrenUnenrolled']).toBe(false);
+    });
+
+    it('孩子有報名 → false', async () => {
+      await listParents(null);
+      expect(lastBody.data[0]?.['childrenUnenrolled']).toBe(false);
+    });
+
+    it('孩子一筆報名都沒有 → true', async () => {
+      kidEnrollments = [];
+      await listParents(null);
+      expect(lastBody.data[0]?.['childrenUnenrolled']).toBe(true);
+    });
+
+    it('撈關聯時連孩子的報名一起撈（同一支查詢）', async () => {
+      const queries = await listParents(null);
+      expect(
+        queries.find((q) => q.table === 'parent_student_relations' && q.ins.length)?.columns,
+      ).toContain('enrollments(id)');
     });
   });
 
@@ -837,7 +879,10 @@ describe('建立家長要一併給 parent 角色（#877）', () => {
     };
   }
 
-  function appWith(inserts: Array<{ table: string; rows: unknown }>) {
+  function appWith(
+    inserts: Array<{ table: string; rows: unknown }>,
+    campusScope: readonly string[] | null = null,
+  ) {
     const app = new Hono();
     app.use('*', async (c, next) => {
       const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
@@ -845,7 +890,7 @@ describe('建立家長要一併給 parent 角色（#877）', () => {
       set('orgId', 'org-1');
       set('userId', 'user-1');
       set('roles', ['admin']);
-      set('campusScope', null);
+      set('campusScope', campusScope);
       await next();
     });
     app.route('/', parentsRoute as unknown as Hono);
@@ -923,6 +968,43 @@ describe('建立家長要一併給 parent 角色（#877）', () => {
     const { data } = (await res.json()) as any;
 
     expect(data).toMatchObject({ email: 'qa-1198@example.test', phone: null, studentCount: 0 });
+  });
+
+  // #2801：沒掛孩子的家長不在任何分校範圍內，受限管理員建完自己就找不回來
+  describe('受限管理員沒掛孩子不給建（#2801）', () => {
+    const post = (
+      campusScope: readonly string[] | null,
+      inserts: Array<{ table: string; rows: unknown }>,
+    ) =>
+      appWith(inserts, campusScope).request(
+        '/',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: '林媽媽', email: 'qa-2801@example.test', studentIds: [] }),
+        },
+        { PLACEHOLDER_EMAIL_DOMAIN: 'placeholder.invalid', WEB_URL: 'http://localhost:4200' },
+      );
+
+    it('受限者：400 CHILDREN_REQUIRED，寫給人看的理由，什麼都沒建', async () => {
+      const inserts: Array<{ table: string; rows: unknown }> = [];
+      const res = await post(['campus-1'], inserts);
+
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: '你只看得到孩子在你分校有報名的家長，先掛上孩子才找得回來',
+        code: 'CHILDREN_REQUIRED',
+      });
+      expect(inserts).toEqual([]);
+    });
+
+    it('不受限者：沒孩子照樣建得出來（201）', async () => {
+      const inserts: Array<{ table: string; rows: unknown }> = [];
+      const res = await post(null, inserts);
+
+      expect(res.status).toBe(201);
+      expect(roleRowsIn(inserts)).toHaveLength(1);
+    });
   });
 
   it('批次匯入：每建一個新家長就寫一列 user_roles(parent)', async () => {
@@ -1051,9 +1133,35 @@ describe('改孩子的授權與交易（#1843）', () => {
   });
 
   it('PUT：已經掛著的範圍外孩子原樣存回 → 不擋（沒有新加的就不驗範圍）', async () => {
+    pgState.current = [KID, OTHER_ORG_KID];
+    pgState.inScope = [OTHER_ORG_KID];
+    const { res } = await call('PUT', { studentIds: [KID, OTHER_ORG_KID] }, ['campus-1']);
+    expect(res.status).toBe(200);
+  });
+
+  // #2801：同 POST —— 受限者改完範圍內一個孩子都不剩，家長會掉出他的範圍、找不回來
+  it('PUT：受限管理員把孩子清空、或只留範圍外的 → 400 CHILDREN_REQUIRED，沒有刪除、名字沒改', async () => {
+    for (const [current, studentIds] of [
+      [[KID], []],
+      [[KID, OTHER_ORG_KID], [OTHER_ORG_KID]],
+    ] as const) {
+      resetPg();
+      pgState.current = [...current];
+      pgState.inScope = [KID];
+      const { res, writes } = await call('PUT', { name: '改名', studentIds }, ['campus-1']);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: '你只看得到孩子在你分校有報名的家長，至少要留一位在你分校有報名的孩子',
+        code: 'CHILDREN_REQUIRED',
+      });
+      expect(pgState.sent.some((s) => /^DELETE/.test(s))).toBe(false);
+      expect(writes).toEqual([]);
+    }
+  });
+
+  it('PUT：不受限者把孩子清空照常（200）', async () => {
     pgState.current = [KID];
-    pgState.inScope = [];
-    const { res } = await call('PUT', { studentIds: [KID] }, ['campus-1']);
+    const { res } = await call('PUT', { studentIds: [] }, null);
     expect(res.status).toBe(200);
   });
 
