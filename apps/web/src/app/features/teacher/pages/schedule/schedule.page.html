@@ -135,8 +135,15 @@
                 } @else {
                   <span
                     class="schedule-page__weekbar-count text-sm font-medium text-zinc-600 tabular-nums"
-                    >{{ day.cell.label }}</span
                   >
+                    @if (day.cell.state === 'B2') {
+                      <!-- 手機沒課寫「—」（跟管理端日期條同一寫法），桌機照舊「沒課」 -->
+                      <span class="wide:hidden">—</span
+                      ><span class="hidden wide:inline">{{ day.cell.label }}</span>
+                    } @else {
+                      {{ day.cell.label }}
+                    }
+                  </span>
                 }
                 @if (day.missing > 0) {
                   <!-- ✎N：近黑；讀屏念在按鈕的 aria-label 裡 -->

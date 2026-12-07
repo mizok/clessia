@@ -244,8 +244,10 @@ export class SchedulePage implements OnInit {
   protected readonly weekBar = computed(() => {
     const shown = this.shown();
     const changes = this.shownChanges() ?? null;
-    return Array.from({ length: 7 }, (_, i) => {
-      const dateStr = addDaysToDateString(this.weekStart(), i);
+    const dates = Array.from({ length: 7 }, (_, i) => addDaysToDateString(this.weekStart(), i));
+    // 跟管理端課表同一條（stripDateShort）：1 號寫 M/d；這週沒有 1 號才由第一格寫 M/d，其餘只寫日
+    const weekHasFirst = dates.some((x) => x.endsWith('-01'));
+    return dates.map((dateStr, i) => {
       const mine = (shown ?? []).filter((s) => s.eventDate === dateStr);
       const handed = asideRows(changes, dateStr).filter((r) => r.kind === 'handed').length;
       const [, m, d] = dateStr.split('-').map(Number);
@@ -255,9 +257,9 @@ export class SchedulePage implements OnInit {
       return {
         dateStr,
         label: weekdayLabel(dateStr),
-        /** 桌機每格 M/D；手機只有 1 號寫 M/D（B6） */
+        /** 桌機每格 M/D；手機見 `weekHasFirst`（B6） */
         md: `${m}/${d}`,
-        shortDate: d === 1 ? `${m}/${d}` : `${d}`,
+        shortDate: d === 1 || (i === 0 && !weekHasFirst) ? `${m}/${d}` : `${d}`,
         isToday,
         isSelected: dateStr === this.selectedDate(),
         cell,
