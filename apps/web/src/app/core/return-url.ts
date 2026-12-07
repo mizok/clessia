@@ -34,7 +34,8 @@ export function safeReturnUrl(raw: string | null | undefined): string | null {
 export function returnUrlForRole(raw: string | null | undefined, role: string): string | null {
   const safe = safeReturnUrl(raw);
   if (!safe) return null;
-  const area = `/${role}`;
+  // 學生本人走家長端（學生帳號 v1），他的範圍是 /parent/…
+  const area = `/${role === 'student' ? 'parent' : role}`;
   const path = new URL(safe, 'http://clessia.invalid').pathname;
   return path === area || path.startsWith(area + '/') ? safe : null;
 }

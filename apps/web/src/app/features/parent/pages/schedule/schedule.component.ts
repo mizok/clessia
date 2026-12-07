@@ -15,7 +15,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subject, catchError, forkJoin, map, of, switchMap, tap, type Observable } from 'rxjs';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { MessageService } from 'primeng/api';
 
@@ -87,7 +87,7 @@ import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-c
 export class ScheduleComponent implements OnInit {
   readonly page = input.required<RouteObj>();
 
-  private readonly childScope = inject(ChildScopeService);
+  protected readonly childScope = inject(ChildScopeService);
   private readonly sessionsService = inject(ParentSessionsService);
   private readonly clock = inject(SystemClockService);
   private readonly destroyRef = inject(DestroyRef);
@@ -177,18 +177,20 @@ export class ScheduleComponent implements OnInit {
   );
 
   protected readonly heroTitle = computed(() => {
-    const name = this.childName();
+    // 學生本人不寫名字（bandName 是空字串）：「下一堂」直接起頭
+    const who = this.childScope.bandName();
+    const name = who ? who + ' ' : '';
     const h = this.hero();
     if (h.kind === 'live')
-      return { head: `${name} 正在上`, tail: `${h.session.className ?? '這堂課'}。` };
+      return { head: `${name}正在上`, tail: `${h.session.className ?? '這堂課'}。` };
     if (h.kind === 'next') {
       const day =
         h.session.date === this.today()
           ? '今天'
           : `${formatMd(h.session.date)}（${WEEKDAY_LABELS[weekdayIndex(h.session.date)].replace('週', '')}）`;
-      return { head: `${name} 下一堂`, tail: `${day} ${hhmm(h.session.startTime)}。` };
+      return { head: `${name}下一堂`, tail: `${day} ${hhmm(h.session.startTime)}。` };
     }
-    return { head: `${name} 接下來兩週`, tail: '沒有課。' };
+    return { head: `${name}接下來兩週`, tail: '沒有課。' };
   });
 
   protected readonly heroSub = computed(() => {
@@ -324,6 +326,29 @@ export class ScheduleComponent implements OnInit {
       if (!childId) return;
       untracked(() => this.requestWeek(childId, monday, thisMonday));
     });
+
+    // 作業／聯絡簿頁點進來（`?date=&classId=`）：跳到那一週，資料回來就開那堂的詳情。
+    // 帶班就開那班那堂；只帶日期（個人聯絡簿）開那天有聯絡簿的那堂，沒有就第一堂；那天沒課就只停在那週
+    const query = inject(ActivatedRoute).snapshot.queryParamMap;
+    const date = query.get('date');
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      this.pickedMonday.set(mondayOf(date));
+      let pending: { date: string; classId: string | null } | null = {
+        date,
+        classId: query.get('classId'),
+      };
+      effect(() => {
+        const sessions = this.weekSessions();
+        if (!pending || this.loading() || !this.days().includes(pending.date)) return;
+        const target = pending;
+        pending = null;
+        const sameDay = sessions.filter((x) => x.date === target.date);
+        const hit = target.classId
+          ? sameDay.find((x) => x.classId === target.classId)
+          : (sameDay.find((x) => x.usesContactBook) ?? sameDay[0]);
+        if (hit) untracked(() => this.open(hit));
+      });
+    }
   }
 
   ngOnInit(): void {

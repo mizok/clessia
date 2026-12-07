@@ -35,6 +35,13 @@ describe('returnUrlForRole', () => {
     expect(returnUrlForRole('/parent', 'parent')).toBe('/parent');
   });
 
+  it('學生本人的範圍是家長端（/parent/…），不是 /student', () => {
+    expect(returnUrlForRole('/parent/schedule?date=2026-12-01', 'student')).toBe(
+      '/parent/schedule?date=2026-12-01',
+    );
+    expect(returnUrlForRole('/student', 'student')).toBeNull();
+  });
+
   it('別的角色的頁、或只是前綴相同的路徑：不回去', () => {
     expect(returnUrlForRole('/admin/billing', 'parent')).toBeNull();
     expect(returnUrlForRole('/parents-guide', 'parent')).toBeNull();

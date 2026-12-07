@@ -9,7 +9,9 @@
     @if (childName() && heroReady()) {
       {{ heroTitle().head }}<br />{{ heroTitle().tail }}
     } @else if (childName()) {
-      {{ childName() }}<br />{{ failed() ? '的課表' : '的課表載入中…' }}
+      {{ childScope.isSelf() ? '我' : childName() }}<br />{{
+        failed() ? '的課表' : '的課表載入中…'
+      }}
     } @else {
       {{ page().label }}
     }
@@ -290,6 +292,11 @@
                       >有更新</span
                     >
                   }
+                } @else if (childScope.isSelf()) {
+                  <!-- 學生帳號 v1：簽收是家長的事（擁有者 12-07 Q5），學生只看 -->
+                  <span class="text-sm text-zinc-600" data-testid="book-unsigned-self"
+                    >家長還沒簽收</span
+                  >
                 } @else {
                   <button
                     type="button"

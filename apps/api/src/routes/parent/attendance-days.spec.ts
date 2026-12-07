@@ -392,26 +392,38 @@ describe('GET /api/me/attendance/days —— 審核席補強', () => {
     const { body } = await get(WINDOW, { extra: siblingData });
     const byId = Object.fromEntries(body.data.map((r: { id: string }) => [r.id, r]));
     expect(byId['s3']).toMatchObject({ status: null, derived: null, leaveSubmittedBy: null });
-    expect(byId['s4']).toMatchObject({ status: null, derived: null });
+    // 兄弟姊妹的卡不算：日到班分校這堂沒有他自己的卡＝沒到（#2863 甲）
+    expect(byId['s4']).toMatchObject({ status: null, derived: 'no_checkin' });
   });
 
   it('R9／R10：本月缺席與請假只算這個孩子的', async () => {
     const { body } = await get(WINDOW, { extra: siblingData });
-    // MINE 本月：缺席 1（r2）、請假 0；兄弟姊妹的缺席 r-sib、請假 r-sib-leave 都不能算進來
-    expect(body.meta).toEqual({ monthlyAbsentCount: 1, monthlyOnLeaveCount: 0 });
+    // MINE 本月：缺席 2（r2，加上 s4：日到班上完了、只有兄弟姊妹的卡＝沒到，#2863 甲）、請假 0；
+    // 兄弟姊妹的缺席 r-sib、請假 r-sib-leave 都不能算進來
+    expect(body.meta).toEqual({ monthlyAbsentCount: 2, monthlyOnLeaveCount: 0 });
+  });
+
+  // #2863 審核 A8：看本月較早的一段（dateTo 早於今天）時，本月缺席仍要算到今天
+  it('範圍在本月內、dateTo 早於今天 → 本月缺席仍算到今天（r2 與 s4 都在窗外）', async () => {
+    const { body } = await get(`childId=${MINE}&dateFrom=2026-10-01&dateTo=2026-10-12`, {
+      extra: siblingData,
+    });
+    expect(body.data).toEqual([]);
+    expect(body.meta.monthlyAbsentCount).toBe(2);
   });
 
   it('R5／R14／R16／R17：每一支查詢都下了窗的上下界（lib 會再過濾，回應看不出來）', async () => {
     const log: string[] = [];
     await get(WINDOW, { log });
+    // 下界是本月一號（10-01）：本月缺席照堂算，要本月至今的堂（#2863）；回應仍只有畫面窗（下一條）
     for (const expected of [
-      'sessions.gte(session_date,2026-10-13)',
+      'sessions.gte(session_date,2026-10-01)',
       'sessions.lte(session_date,2026-10-22)',
-      'attendance_records.gte(events.event_date,2026-10-13)',
+      'attendance_records.gte(events.event_date,2026-10-01)',
       'attendance_records.lte(events.event_date,2026-10-22)',
       'leave_requests.lte(start_date,2026-10-22)',
-      'leave_requests.gte(end_date,2026-10-13)',
-      'daily_checkins.gte(checkin_date,2026-10-13)',
+      'leave_requests.gte(end_date,2026-10-01)',
+      'daily_checkins.gte(checkin_date,2026-10-01)',
       'daily_checkins.lte(checkin_date,2026-10-22)',
     ]) {
       expect(log, expected).toContain(expected);
