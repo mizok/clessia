@@ -217,7 +217,7 @@ export function sessionSubline(s: {
 
 // ── 待處理（③C）───────────────────────────────────────────────────────────
 
-export type TodoKey = 'untaken' | 'unbilled' | 'overdue';
+export type TodoKey = 'untaken' | 'unbilled' | 'monthRun' | 'overdue';
 /** `null` 還不知道、`'error'` 讀不到 */
 export type TodoValue = number | 'error' | null;
 
@@ -226,6 +226,8 @@ const ZERO_TEXT: Record<TodoKey, string | null> = {
   untaken: '今天和前 7 天上完的課都點了名',
   // 待開單是季節性的，0 不入句
   unbilled: null,
+  // 這個月的開帳跑過了是常態，不入句
+  monthRun: null,
 };
 
 /**

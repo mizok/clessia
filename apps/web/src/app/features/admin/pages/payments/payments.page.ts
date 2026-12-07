@@ -25,6 +25,7 @@ import {
   distinctUntilChanged,
   filter,
   map,
+  combineLatest,
   forkJoin,
   of,
   skip,
@@ -448,6 +449,8 @@ export class PaymentsPage implements OnInit {
     return s === null || s === 'error' ? null : s;
   });
   protected readonly summaryFailed = computed(() => this.summary() === 'error');
+  /** 本月開帳預計會開多少（學費＋餐費）；跟彙總一起讀、一起到，色面不會晚一拍補字 */
+  private readonly monthEstimate = signal<number | null>(null);
   /** A5／L：這間分校一張帳單都沒開過（五態張數全 0）—— 跟「都收齊了」分開說 */
   protected readonly neverBilled = computed(() => {
     const b = this.sum()?.byStatus;
@@ -518,7 +521,11 @@ export class PaymentsPage implements OnInit {
   protected readonly monthLine = computed(() => {
     const month = this.sum()?.month;
     if (!month || this.neverBilled()) return '';
-    if (month.billed <= 0) return `${this.monthLabel()}還沒開出帳單`;
+    if (month.billed <= 0) {
+      // 開帳入口搬家③：還沒開的月份多接「預計約」（預覽端點，跟頂欄分校）；0 或讀不到就不接
+      const est = this.monthEstimate();
+      return `${this.monthLabel()}還沒開出帳單${est ? `，預計約 ${money(est)}` : ''}`;
+    }
     return `${this.monthLabel()}開出 ${money(month.billed)}，已收 ${this.receivedPct()}%`;
   });
   /**
@@ -643,6 +650,8 @@ export class PaymentsPage implements OnInit {
    */
   private clearForCampus(): void {
     this.summary.set(null);
+    this.monthRunDue.set(null);
+    this.monthEstimate.set(null);
     this.uninvoicedCount.set(null);
     this.reportedCount.set(null);
     this.overdueTally.set(null);
@@ -962,14 +971,30 @@ export class PaymentsPage implements OnInit {
     this.summaryRequests
       .pipe(
         switchMap(() =>
-          this.service.summary({ campusId: this.campusId() }).pipe(
-            // 讀不到 ≠ 還沒回來（K）：'error' 讓色面說「沒有讀到」，不是空著或說成沒有
-            catchError(() => of('error' as const)),
-          ),
+          // combineLatest 不是 forkJoin：兩支都發第一筆就畫（HTTP 只發一筆，等同 forkJoin 但不等 complete）
+          combineLatest({
+            sum: this.service.summary({ campusId: this.campusId() }).pipe(
+              // 讀不到 ≠ 還沒回來（K）：'error' 讓色面說「沒有讀到」，不是空著或說成沒有
+              catchError(() => of('error' as const)),
+            ),
+            // 本月預覽（帶頂欄分校）一支算兩件：B2「預計約」、待辦「帳單還沒開」
+            month: this.billingRuns
+              .preview({ periodMonth: this.today().slice(0, 7) }, this.campusId())
+              .pipe(catchError(() => of(null))),
+          }),
         ),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe((res) => this.summary.set(res));
+      .subscribe(({ sum, month }) => {
+        this.monthEstimate.set(month ? month.tuitionTotal + month.mealTotal : null);
+        // 這間分校這個月的開帳還沒跑過（只認開帳開出的單，手動的不算）而且有要開的 → 待辦一行
+        this.monthRunDue.set(
+          month && month.invoicesAlreadyOpened === 0 && hasPending(month)
+            ? this.today().slice(0, 7)
+            : null,
+        );
+        this.summary.set(sum);
+      });
 
     this.uninvoicedRequests
       .pipe(
@@ -1240,6 +1265,16 @@ export class PaymentsPage implements OnInit {
    * 讀不到就不標數字（鈕照樣能按）。開帳的範圍跟權限走、不跟頂欄分校，所以換分校不重讀
    */
   protected readonly pendingRuns = signal<number | null>(null);
+  /**
+   * 待辦「12 月已進入繳費期間，帳單還沒開」：還沒開的那個月（`yyyy-MM`），開過或不用開是 null。
+   * **跟頂欄分校**（計畫席 12-07 裁定，同儀表板）：跟彙總一起讀（`setupLoadPipeline`）、換分校同一拍清掉；
+   * 對話框本身照舊按權限範圍開整批
+   */
+  protected readonly monthRunDue = signal<string | null>(null);
+  protected readonly monthRunLine = computed(() => {
+    const m = this.monthRunDue();
+    return m ? `${Number(m.slice(5, 7))} 月已進入繳費期間，帳單還沒開` : '';
+  });
   private readonly billingRuns = inject(BillingRunsService);
   private loadPendingRuns(): void {
     forkJoin(

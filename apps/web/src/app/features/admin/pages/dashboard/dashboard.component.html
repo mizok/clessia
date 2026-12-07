@@ -144,24 +144,26 @@
                     [routerLink]="row.routerLink"
                     [queryParams]="row.queryParams ?? {}"
                   >
-                    <span class="flex items-baseline gap-1.5">
-                      <span
-                        class="min-w-[2ch] text-xl leading-none font-bold tracking-[-0.03em] tabular-nums wide:text-2xl"
-                        data-testid="todo-value"
-                      >
-                        @if (row.value === null) {
-                          <span
-                            class="p-skeleton inline-block h-[1em] w-[2ch] rounded-sm align-middle"
-                            data-testid="value-skeleton"
-                            aria-hidden="true"
-                          ></span>
-                          <span class="sr-only">載入中</span>
-                        } @else {
-                          <span [appValueArrive]="row.value">{{ row.value }}</span>
-                        }
+                    @if (!row.bare) {
+                      <span class="flex items-baseline gap-1.5">
+                        <span
+                          class="min-w-[2ch] text-xl leading-none font-bold tracking-[-0.03em] tabular-nums wide:text-2xl"
+                          data-testid="todo-value"
+                        >
+                          @if (row.value === null) {
+                            <span
+                              class="p-skeleton inline-block h-[1em] w-[2ch] rounded-sm align-middle"
+                              data-testid="value-skeleton"
+                              aria-hidden="true"
+                            ></span>
+                            <span class="sr-only">載入中</span>
+                          } @else {
+                            <span [appValueArrive]="row.value">{{ row.value }}</span>
+                          }
+                        </span>
+                        <span class="text-md text-zinc-700">{{ row.unit }}</span>
                       </span>
-                      <span class="text-md text-zinc-700">{{ row.unit }}</span>
-                    </span>
+                    }
                     <span class="min-w-0">
                       <span class="block text-lg font-semibold" data-label>{{ row.label }}</span>
                       @if (row.sub) {

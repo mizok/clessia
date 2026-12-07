@@ -14,7 +14,10 @@ import { EnrollmentsService } from '@core/enrollments.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { BillingRunsService } from '@core/billing-runs.service';
 import { DialogService } from 'primeng/dynamicdialog';
-import { BillingRunDialogComponent } from './billing-run-dialog/billing-run-dialog.component';
+import {
+  BillingRunDialogComponent,
+  recentMonths,
+} from './billing-run-dialog/billing-run-dialog.component';
 import { LeaveStreaksService } from '@core/leave-streaks.service';
 import { CampusesService } from '@core/campuses.service';
 import { SystemClockService } from '@core/system-clock.service';
@@ -132,7 +135,7 @@ describe('PaymentsPage', () => {
   let campusesOverride: Observable<unknown> | undefined;
 
   const billingRuns = {
-    preview: vi.fn((_input: unknown) => of({ students: 0 } as never)),
+    preview: vi.fn((_input: unknown, _campusId?: string) => of({ students: 0 } as never)),
     run: vi.fn(),
   };
 
@@ -667,6 +670,35 @@ describe('PaymentsPage', () => {
       expect(h1()).toBe('');
       expect(text()).not.toContain('繳費紀錄');
       expect((fixture.nativeElement as HTMLElement).querySelector('.colls')).toBeNull();
+    });
+
+    it('B2 還沒開出＋預覽有要開的：接「預計約 NT$ X」（學費＋餐費，帶頂欄分校）；讀不到或 0 不接', async () => {
+      billingRuns.preview.mockReturnValue(
+        of({ students: 40, tuitionTotal: 150000, mealTotal: 11750 } as never),
+      );
+      await withSummary({ month: { month: '2026-12', billed: 0, received: 0 } });
+      expect(text()).toContain('12 月還沒開出帳單，預計約 NT$ 161,750');
+      const est = billingRuns.preview.mock.calls.at(-1)!;
+      expect(est[0]).toEqual({ periodMonth: component['today']().slice(0, 7) });
+      expect(est[1]).toBe(component['campusId']());
+
+      billingRuns.preview.mockReturnValue(throwError(() => new Error('x')));
+      await withSummary({ month: { month: '2026-12', billed: 0, received: 0 } });
+      expect(text()).toContain('12 月還沒開出帳單');
+      expect(text()).not.toContain('預計約');
+
+      billingRuns.preview.mockReturnValue(
+        of({ students: 0, tuitionTotal: 0, mealTotal: 0 } as never),
+      );
+      await withSummary({ month: { month: '2026-12', billed: 0, received: 0 } });
+      expect(text()).not.toContain('預計約');
+
+      // 開出了就回到「開出 X，已收 N%」，不接預計
+      billingRuns.preview.mockReturnValue(
+        of({ students: 3, tuitionTotal: 9000, mealTotal: 0 } as never),
+      );
+      await withSummary({ month: { month: '2026-12', billed: 100000, received: 37000 } });
+      expect(text()).not.toContain('預計約');
     });
 
     it('B2 本月還沒開出：「12 月還沒開出帳單」，句後不接動作、不除', async () => {
@@ -1478,6 +1510,40 @@ describe('PaymentsPage', () => {
       expect(component['pageIndex']()).toBe(1);
     });
 
+    // 待辦「帳單還沒開」跟頂欄分校（計畫席 12-07）：換分校同一拍收起，以新分校的本月預覽重判
+    it('換分校：待辦「帳單還沒開」同一拍收起、帶新分校重讀；新分校沒有要開的就不出現', async () => {
+      const banner = () =>
+        (fixture.nativeElement as HTMLElement).querySelector(
+          '[data-testid="month-run-banner"] button',
+        );
+      const due = { students: 5, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 };
+      billingRuns.preview.mockImplementation(((...args: unknown[]) =>
+        args[1] === 'c1' ? of(due as never) : of({ students: 0 } as never)) as never);
+      await pick('c1');
+      expect(banner()).not.toBeNull();
+      expect(billingRuns.preview).toHaveBeenLastCalledWith(
+        { periodMonth: component['today']().slice(0, 7) },
+        'c1',
+      );
+
+      // 新分校還沒回來：同一拍收起，不留上一間的
+      billingRuns.preview.mockImplementation(((...args: unknown[]) =>
+        args.length === 2 ? NEVER : of({ students: 0 } as never)) as never);
+      invoices.summary.mockReturnValue(NEVER);
+      await pick('c2');
+      expect(banner()).toBeNull();
+
+      // 新分校回來、沒有要開的 → 仍不出現
+      billingRuns.preview.mockImplementation(((...args: unknown[]) =>
+        args[1] === 'c2'
+          ? of({ students: 0, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 } as never)
+          : of(due as never)) as never);
+      invoices.summary.mockReturnValue(of(summary({})));
+      component['loadSummary']();
+      fixture.detectChanges();
+      expect(banner()).toBeNull();
+    });
+
     it('日常頁沒有「全部分校」（#1607）：選擇被清成 null 仍帶上次那間', async () => {
       await pick('c1');
       await pick(null);
@@ -2131,11 +2197,11 @@ describe('PaymentsPage', () => {
     });
 
     it('鈕上數字＝本月與前兩個月裡還有要開的筆數；沒有就不標', async () => {
-      expect(billingRuns.preview.mock.calls.map((c) => c[0])).toEqual([
-        { periodMonth: expect.stringMatching(/^\d{4}-\d{2}$/) },
-        { periodMonth: expect.stringMatching(/^\d{4}-\d{2}$/) },
-        { periodMonth: expect.stringMatching(/^\d{4}-\d{2}$/) },
-      ]);
+      // 不帶分校的三支＝工具列（跟權限範圍）；帶頂欄分校的那支是色面「預計約」
+      const months = billingRuns.preview.mock.calls
+        .filter((c) => c.length === 1)
+        .map((c) => (c[0] as { periodMonth: string }).periodMonth);
+      expect(months).toEqual(recentMonths(component['today']()));
       expect(runButton().textContent?.trim()).toBe('開帳單');
       billingRuns.preview
         .mockReset()
@@ -2145,6 +2211,64 @@ describe('PaymentsPage', () => {
       (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
       fixture.detectChanges();
       expect(runButton().textContent?.replace(/\s+/g, '')).toBe('開帳單2');
+    });
+
+    // 開帳入口搬家③：月繳每月 1 日起，這個月的開帳還沒跑（手動開的不算）就一直有一行待辦
+    // 跟頂欄分校（計畫席 12-07 裁定）：用彙總那支帶分校的本月預覽，不用工具列那三支（權限範圍）
+    describe('待辦「N 月已進入繳費期間，帳單還沒開」', () => {
+      const banner = () =>
+        (fixture.nativeElement as HTMLElement).querySelector(
+          '[data-testid="month-run-banner"] button',
+        );
+      /** 帶分校那支（兩個引數）回 `month`；工具列那三支（一個引數）都說有要開，證明它們不影響待辦 */
+      const withMonth = (month: object | 'fail') => {
+        billingRuns.preview
+          .mockReset()
+          .mockImplementation(((...args: unknown[]) =>
+            args.length === 2
+              ? month === 'fail'
+                ? throwError(() => new Error('x'))
+                : of(month as never)
+              : of({ students: 9, invoicesAlreadyOpened: 0 } as never)) as never);
+        component['loadSummary']();
+        (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
+        fixture.detectChanges();
+      };
+      const thisMonth = () => recentMonths(component['today']())[0];
+
+      it('這個月還沒開過、有要開的 → 出現；點了開「開帳單」預選這個月', () => {
+        withMonth({ students: 38, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
+        expect(banner()?.textContent?.trim()).toBe(
+          `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開`,
+        );
+        const open = vi.fn(() => ({ onClose: of(false) }));
+        (component as unknown as { dialogService: { open: () => unknown } }).dialogService.open =
+          open;
+        (banner() as HTMLButtonElement).click();
+        expect(open).toHaveBeenCalledWith(
+          BillingRunDialogComponent,
+          expect.objectContaining({ data: { month: thisMonth() } }),
+        );
+      });
+
+      it('這個月開帳跑過（開出 ≥ 1 張）→ 不出現，即使還有補登的要補開', () => {
+        withMonth({ students: 2, invoicesAlreadyOpened: 30, tuitionTotal: 0, mealTotal: 0 });
+        expect(banner()).toBeNull();
+      });
+
+      it('這間分校沒有要開的 → 不出現（別間有要開也一樣）；讀不到 → 不出現', () => {
+        withMonth({ students: 0, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
+        expect(banner()).toBeNull();
+        withMonth('fail');
+        expect(banner()).toBeNull();
+      });
+
+      it('出現過之後重讀失敗 → 收起（不留上一次的待辦）', () => {
+        withMonth({ students: 38, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
+        expect(banner()).not.toBeNull();
+        withMonth('fail');
+        expect(banner()).toBeNull();
+      });
     });
 
     it('點「開帳單」開對話框；開過就重讀帳單', () => {
