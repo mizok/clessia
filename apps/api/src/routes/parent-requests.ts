@@ -23,6 +23,7 @@ import { getAuth } from '../lib/get-auth';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { hasPermission } from '../lib/permissions';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { scheduleTrial, unscheduleTrial } from '../lib/trial-schedule';
 import { checkEnrollmentPreconditions } from './enrollments/validation';
 
 /**
@@ -40,7 +41,10 @@ import { checkEnrollmentPreconditions } from './enrollments/validation';
  * - **報名的核准**走 `POST /enrollment/{id}/approve`（#1726，金額路徑）：建報名＋開帳單＋申請轉待付款，
  *   一個交易（`lib/enrollment-approve.ts`）。只要 `manage_students` 就能照方案價核准開單；議價（談定 ≠ 方案，
  *   含 0）或改首期金額才要 `manage_finance`（12-07 取代 10-21 的 Q6，跟直接報名一致）。
- * - 試聽四個狀態任意切換（誤標要改得回來，同 public-applications）。
+ * - **試聽**（12-07 提案第二段）：安排＝掛班、勾那個班的 1～N 堂、開試聽單，走
+ *   `POST /trial/{id}/schedule`（`lib/trial-schedule.ts`，一個交易）；已安排再送一次＝改安排（作廢舊單、開新單）。
+ *   PATCH 只管完成（手動標）、取消、退回待處理；取消與退回待處理同一個交易作廢試聽單。
+ *   試聽單收過錢就不動（409），到帳單頁處理。
  */
 
 const TRIAL_STATUSES = ['pending', 'scheduled', 'completed', 'cancelled'] as const;
@@ -72,7 +76,8 @@ export const SELECT = {
     student_id, class_id, billing_mode, students(name),
     classes(name, campus_id, default_fee_template_id, campuses(name)), ${REQUESTER}`,
   trial: `id, status, preferred_times, note, requested_by, created_at,
-    scheduled_date, scheduled_start_time, scheduled_end_time,
+    course_id, class_id, invoice_id, trial_class:classes(name),
+    trial_sessions(sessions(id, session_date, start_time, end_time, status)),
     student_id, students(name), courses(name, campus_id, campuses(name)), ${REQUESTER}`,
   // #1122 續課異動：目標是那筆報名的班（分校範圍同報名申請看班的 campus_id）
   renewal: `id, status, kind, detail, note, resolution_note, requested_by, created_at,
@@ -84,6 +89,22 @@ const TABLE = {
   renewal: 'renewal_requests',
 } as const;
 type Kind = keyof typeof TABLE;
+
+const TrialSessionSchema = z.object({
+  id: z.string(),
+  date: z.string(),
+  startTime: z.string(),
+  endTime: z.string(),
+  cancelled: z.boolean(),
+});
+const TrialPlanSchema = z
+  .object({
+    classId: z.string(),
+    className: z.string(),
+    invoiceId: z.string().nullable(),
+    sessions: z.array(TrialSessionSchema),
+  })
+  .openapi('TrialPlan');
 
 const RequestSchema = z
   .object({
@@ -105,10 +126,13 @@ const RequestSchema = z
     classId: z.string().nullable(),
     billingMode: z.enum(['monthly', 'period', 'session_pack']).nullable(),
     defaultFeeTemplateId: z.string().nullable(),
-    /** 試聽才有（#1747）：排定的日期（YYYY-MM-DD）與時間（HH:MM）；報名、還沒排都是 null */
-    scheduledDate: z.string().nullable(),
-    scheduledStartTime: z.string().nullable(),
-    scheduledEndTime: z.string().nullable(),
+    /** 試聽才有：申請的課程（安排對話框用它列班）；報名、續課是 null */
+    courseId: z.string().nullable(),
+    /**
+     * 試聽才有、安排過才有（12-07 提案第二段）：試聽哪一班、哪幾堂（日期排序）、試聽單。
+     * 堂之後被取消的話 `cancelled` 是 true（列還在）。還沒安排、報名、續課都是 null
+     */
+    trial: TrialPlanSchema.nullable(),
     /** 續課異動才有（#1122）：轉班／停課（不續報）／變更繳費方式、想怎麼改、結案備註 */
     renewalKind: z.enum(['transfer', 'stop', 'billing_mode']).nullable(),
     detail: z.string().nullable(),
@@ -127,15 +151,27 @@ const targetOf = (kind: Kind, row: Row) =>
     ? one(one(row['enrollments'])?.['classes'])
     : one(kind === 'enrollment' ? row['classes'] : row['courses']);
 
-/** 稽核用：試聽才帶排定的日期與時間 */
-const scheduleOf = (kind: Kind, row: Row) =>
-  kind === 'trial'
-    ? {
-        scheduledDate: row['scheduled_date'] ?? null,
-        scheduledStartTime: hhmm(row['scheduled_start_time']),
-        scheduledEndTime: hhmm(row['scheduled_end_time']),
-      }
-    : {};
+/** 試聽安排過的班、堂、單；沒安排是 null */
+function trialPlanOf(kind: Kind, row: Row) {
+  if (kind !== 'trial' || !row['class_id']) return null;
+  const sessions = ((row['trial_sessions'] as Row[] | null | undefined) ?? [])
+    .map((ts) => one(ts['sessions']))
+    .filter((x): x is Row => x !== null)
+    .map((x) => ({
+      id: x['id'] as string,
+      date: x['session_date'] as string,
+      startTime: hhmm(x['start_time']) ?? '',
+      endTime: hhmm(x['end_time']) ?? '',
+      cancelled: x['status'] === 'cancelled',
+    }))
+    .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime));
+  return {
+    classId: row['class_id'] as string,
+    className: (one(row['trial_class'])?.['name'] as string | undefined) ?? '',
+    invoiceId: (row['invoice_id'] as string | null | undefined) ?? null,
+    sessions,
+  };
+}
 
 /** 這筆申請的分校（目標班／課程所在分校；CASCADE 刪，所以一定有） */
 const campusIdsOf = (kind: Kind, row: Row): string[] => {
@@ -190,18 +226,29 @@ function toResponse(kind: Kind, row: Row, orgId: string) {
       (row['billing_mode'] as 'monthly' | 'period' | 'session_pack' | null | undefined) ?? null,
     defaultFeeTemplateId:
       (target?.['default_fee_template_id'] as string | null | undefined) ?? null,
-    scheduledDate: (row['scheduled_date'] as string | null | undefined) ?? null,
-    scheduledStartTime: hhmm(row['scheduled_start_time']),
-    scheduledEndTime: hhmm(row['scheduled_end_time']),
+    courseId: kind === 'trial' ? ((row['course_id'] as string | undefined) ?? null) : null,
+    trial: trialPlanOf(kind, row),
     renewalKind: kind === 'renewal' ? (row['kind'] as 'transfer' | 'stop' | 'billing_mode') : null,
     detail: (row['detail'] as string | null | undefined) ?? null,
     resolutionNote: (row['resolution_note'] as string | null | undefined) ?? null,
   };
 }
 
+/** 稽核用：試聽帶班與堂的日期 */
+const trialAuditOf = (kind: Kind, row: Row) => {
+  const plan = trialPlanOf(kind, row);
+  return kind === 'trial'
+    ? { classId: plan?.classId ?? null, sessionDates: plan?.sessions.map((x) => x.date) ?? [] }
+    : {};
+};
+
+const TRIAL_PAID = {
+  error: '這張試聽單收過錢，先到帳單處理退款再取消',
+  code: 'TRIAL_INVOICE_PAID',
+} as const;
+
 /** DB 的 time 是 `HH:MM:SS`，回 `HH:MM`（同 routes/parent/trial-requests.ts） */
 const hhmm = (t: unknown) => (typeof t === 'string' ? t.slice(0, 5) : null);
-const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -288,7 +335,7 @@ app.openapi(
     method: 'patch',
     path: '/{kind}/{id}',
     tags: ['ParentRequests'],
-    summary: '改家長申請的狀態（報名只能拒絕＋原因；試聽排定／完成／取消）',
+    summary: '改家長申請的狀態（報名只能拒絕＋原因；試聽完成／取消／退回待處理）',
     request: {
       params: z.object({ kind: z.enum(['enrollment', 'trial', 'renewal']), id: DbUuidSchema }),
       body: {
@@ -298,10 +345,6 @@ app.openapi(
               status: z.string(),
               /** 報名拒絕時必填，家長看得到 */
               rejectReason: z.string().trim().max(500).optional(),
-              /** 試聽轉「已排定」時必填（#1747）；時間選填。已排定再送一次＝改期，整組換掉 */
-              scheduledDate: z.string().date().optional(),
-              scheduledStartTime: HHMM.optional(),
-              scheduledEndTime: HHMM.optional(),
               /** 續課異動結案時的備註（選填，#1122） */
               resolutionNote: z.string().trim().max(200).optional(),
             }),
@@ -315,7 +358,7 @@ app.openapi(
         content: { 'application/json': { schema: z.object({ data: RequestSchema }) } },
       },
       400: {
-        description: '狀態不合法、缺拒絕原因，或試聽排定缺日期／時間不合法',
+        description: '狀態不合法、缺拒絕原因，或用 PATCH 排試聽（要走安排試聽）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       404: {
@@ -323,7 +366,7 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       409: {
-        description: '已核准待繳費，不能拒絕',
+        description: '已核准待繳費，不能拒絕；試聽單收過錢，不能取消',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
@@ -350,24 +393,9 @@ app.openapi(
       patch['resolved_at'] = new Date().toISOString();
     } else if (!(TRIAL_STATUSES as readonly string[]).includes(body.status)) {
       return invalid('試聽狀態不合法');
-    } else {
-      // #1747（計畫席 10-22）：轉已排定日期必填、時間選填；轉回待處理清空；完成／取消保留。
-      // 時間的規則跟 DB CHECK 同一套，這裡先擋成 400，不讓 CHECK 噴 500
-      const { scheduledDate: date, scheduledStartTime: start, scheduledEndTime: end } = body;
-      const badSchedule = (error: string) => c.json({ error, code: 'INVALID_SCHEDULE' }, 400);
-      if (body.status === 'scheduled') {
-        if (!date) return badSchedule('排定試聽要填日期');
-        if (end && (!start || end <= start)) return badSchedule('結束時間要晚於開始時間');
-        patch['scheduled_date'] = date;
-        patch['scheduled_start_time'] = start ?? null;
-        patch['scheduled_end_time'] = end ?? null;
-      } else if (date || start || end) {
-        return badSchedule('日期與時間只在排定時填');
-      } else if (body.status === 'pending') {
-        patch['scheduled_date'] = null;
-        patch['scheduled_start_time'] = null;
-        patch['scheduled_end_time'] = null;
-      }
+    } else if (body.status === 'scheduled') {
+      // 排試聽要選班、勾堂、開試聽單 —— 走 POST /trial/{id}/schedule
+      return c.json({ error: '排試聽請用「安排試聽」選班和堂', code: 'USE_SCHEDULE' }, 400);
     }
 
     const { data: before } = await supabase
@@ -384,27 +412,59 @@ app.openapi(
       return c.json({ error: '這筆申請已經不是待審核，不能拒絕', code: 'NOT_REJECTABLE' }, 409);
     }
 
-    // 報名的拒絕帶上「狀態還是可拒絕」當條件：讀完到寫入之間別人可能已經核准了（#1726 上線後就會發生），
-    // 沒寫到任何一列就是被搶先了 → 409，不蓋掉已經開了帳單的那一筆（審核席 #1728 建議）
-    // 直接 `.eq('org_id')` 不經 `inOrg`：條件式的 builder 交給 inOrg 會撞 TS2589（同上面的讀取）
-    const update = supabase.from(TABLE[kind]).update(patch).eq('org_id', orgId).eq('id', id);
-    const { data: written, error } = await (
-      kind === 'enrollment'
-        ? update.in('status', REJECTABLE)
-        : kind === 'renewal'
-          ? update.eq('status', 'pending') // 家長同時撤回的話不蓋掉
-          : update
-    ).select('id');
-    if (error) return c.json({ error: '更新失敗', code: 'UPDATE_FAILED' }, 500);
-    if (!written || (written as unknown[]).length === 0) {
-      // 續課異動：已結案、已撤回、或讀完到寫之間家長撤回了 —— 一律以 update 的狀態條件為準
-      if (kind === 'renewal') {
-        return c.json({ error: '這筆續課異動已經結案或被撤回', code: 'NOT_PENDING' }, 409);
+    let after: Row = { ...prev, ...patch };
+    let voidedInvoiceId: string | null = null;
+    if (kind === 'trial' && (body.status === 'pending' || body.status === 'cancelled')) {
+      // 取消／退回待處理：作廢試聽單＋清掉試聽的堂，一個交易（計畫席 12-08）
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: '更新失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+      let r: Awaited<ReturnType<typeof unscheduleTrial>>;
+      try {
+        r = await unscheduleTrial(pool, {
+          orgId,
+          userId: c.get('userId'),
+          requestId: id,
+          scope: getCampusScope(c),
+          status: body.status,
+        });
+      } catch (err) {
+        console.error('[parent-requests] unschedule trial failed', err);
+        return c.json({ error: '更新失敗', code: 'UPDATE_FAILED' }, 500);
       }
-      return c.json({ error: '這筆申請已經不是待審核，不能拒絕', code: 'NOT_REJECTABLE' }, 409);
+      if (r.status === 'not-found') {
+        return c.json({ error: '找不到這筆申請', code: 'NOT_FOUND' }, 404);
+      }
+      if (r.status === 'paid') return c.json(TRIAL_PAID, 409);
+      voidedInvoiceId = r.voidedInvoiceId;
+      const { data: fresh } = await supabase
+        .from(TABLE.trial)
+        .select(SELECT.trial)
+        .eq('org_id', orgId)
+        .eq('id', id)
+        .maybeSingle();
+      if (fresh) after = fresh as Row;
+    } else {
+      // 報名的拒絕帶上「狀態還是可拒絕」當條件：讀完到寫入之間別人可能已經核准了（#1726 上線後就會發生），
+      // 沒寫到任何一列就是被搶先了 → 409，不蓋掉已經開了帳單的那一筆（審核席 #1728 建議）
+      // 直接 `.eq('org_id')` 不經 `inOrg`：條件式的 builder 交給 inOrg 會撞 TS2589（同上面的讀取）
+      const update = supabase.from(TABLE[kind]).update(patch).eq('org_id', orgId).eq('id', id);
+      const { data: written, error } = await (
+        kind === 'enrollment'
+          ? update.in('status', REJECTABLE)
+          : kind === 'renewal'
+            ? update.eq('status', 'pending') // 家長同時撤回的話不蓋掉
+            : update
+      ).select('id');
+      if (error) return c.json({ error: '更新失敗', code: 'UPDATE_FAILED' }, 500);
+      if (!written || (written as unknown[]).length === 0) {
+        // 續課異動：已結案、已撤回、或讀完到寫之間家長撤回了 —— 一律以 update 的狀態條件為準
+        if (kind === 'renewal') {
+          return c.json({ error: '這筆續課異動已經結案或被撤回', code: 'NOT_PENDING' }, 409);
+        }
+        return c.json({ error: '這筆申請已經不是待審核，不能拒絕', code: 'NOT_REJECTABLE' }, 409);
+      }
     }
 
-    const after = { ...prev, ...patch };
     logAudit(
       supabase,
       {
@@ -425,13 +485,14 @@ app.openapi(
           before: {
             status: prev['status'],
             rejectReason: prev['reject_reason'] ?? null,
-            ...scheduleOf(kind, prev),
+            ...trialAuditOf(kind, prev),
           },
           after: {
             status: after['status'],
             rejectReason: after['reject_reason'] ?? null,
-            ...scheduleOf(kind, after),
+            ...trialAuditOf(kind, after),
           },
+          ...(voidedInvoiceId ? { voidedInvoiceId } : {}),
         },
       },
       waitUntilFrom(c),
@@ -684,6 +745,162 @@ app.openapi(
       {
         data: {
           enrollmentId: r.enrollmentId,
+          invoiceId: r.invoiceId,
+          invoiceNo: r.invoiceNo,
+          amount: r.amount,
+          dueDate: r.dueDate,
+        },
+      },
+      200,
+    );
+  },
+);
+
+// POST /api/parent-requests/trial/{id}/schedule —— 安排試聽：掛班、勾堂、開試聽單（12-07 提案第二段）
+const ScheduleTrialSchema = z.object({
+  classId: DbUuidSchema,
+  /** 那個班今天以後、沒取消的堂；1～20 堂 */
+  sessionIds: z.array(DbUuidSchema).min(1).max(20),
+  /** 試聽費；不給或 0 = 免費試聽（照樣開一張 0 元的試聽單）。要收錢需要財務權限 */
+  fee: z.number().int().min(0).max(1_000_000).optional(),
+});
+
+app.openapi(
+  createRoute({
+    method: 'post',
+    path: '/trial/{id}/schedule',
+    tags: ['ParentRequests'],
+    summary: '安排試聽：掛班、勾 1～N 堂、開試聽單、申請轉已排定（一個交易）；已安排再送＝改安排',
+    request: {
+      params: z.object({ id: DbUuidSchema }),
+      body: { content: { 'application/json': { schema: ScheduleTrialSchema } } },
+    },
+    responses: {
+      200: {
+        description: '已安排',
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.object({
+                className: z.string(),
+                sessions: z.array(TrialSessionSchema.omit({ cancelled: true })),
+                invoiceId: z.string(),
+                invoiceNo: z.string().nullable(),
+                amount: z.number(),
+                dueDate: z.string(),
+              }),
+            }),
+          },
+        },
+      },
+      400: {
+        description: '班不屬於這門課、堂不屬於這個班或已取消／已過',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      403: {
+        description: '收試聽費需要財務權限',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: {
+        description: '不存在或不在範圍內',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      409: {
+        description: '已完成或已取消；改安排時舊的試聽單收過錢',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const supabase = c.get('supabase');
+    const orgId = c.get('orgId');
+    const userId = c.get('userId');
+    const { id } = c.req.valid('param');
+    const body = c.req.valid('json');
+    const fee = body.fee ?? 0;
+
+    // 收試聽費是錢的決定（提案「權限」：改金額、試聽費、作廢仍要 manage_finance）
+    if (fee > 0 && !hasPermission(c.get('permissions') ?? [], 'manage_finance')) {
+      return c.json({ error: '收試聽費需要財務權限', code: 'FINANCE_REQUIRED' }, 403);
+    }
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '安排失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+
+    let r: Awaited<ReturnType<typeof scheduleTrial>>;
+    try {
+      r = await scheduleTrial(pool, {
+        orgId,
+        userId,
+        requestId: id,
+        scope: getCampusScope(c),
+        classId: body.classId,
+        sessionIds: body.sessionIds,
+        fee,
+        today: getCurrentTaipeiDateString(),
+      });
+    } catch (err) {
+      console.error('[parent-requests] schedule trial failed', err);
+      return c.json({ error: '安排失敗', code: 'SERVER_ERROR' }, 500);
+    }
+
+    switch (r.status) {
+      case 'not-found':
+        return c.json({ error: '找不到這筆申請', code: 'NOT_FOUND' }, 404);
+      case 'not-schedulable':
+        return c.json(
+          { error: '這筆試聽已經完成或取消，不能再安排', code: 'NOT_SCHEDULABLE' },
+          409,
+        );
+      case 'class-mismatch':
+        return c.json({ error: '這個班不是這門課的班，請重新選班', code: 'CLASS_MISMATCH' }, 400);
+      case 'session-mismatch':
+        return c.json(
+          {
+            error: '有堂不在這個班、已經取消或已經過了，請重新勾選',
+            code: 'SESSION_MISMATCH',
+          },
+          400,
+        );
+      case 'paid':
+        return c.json(
+          {
+            error: '這張試聽單收過錢，先到帳單處理退款再改安排',
+            code: 'TRIAL_INVOICE_PAID',
+          },
+          409,
+        );
+    }
+
+    logAudit(
+      supabase,
+      {
+        orgId,
+        userId,
+        resourceType: 'trial_request',
+        resourceId: id,
+        resourceName: r.className,
+        action: 'update',
+        details: {
+          after: {
+            status: 'scheduled',
+            classId: body.classId,
+            sessionDates: r.sessions.map((x) => x.date),
+          },
+          invoice_id: r.invoiceId,
+          invoice_no: r.invoiceNo,
+          amount: r.amount,
+          ...(r.voidedInvoiceId ? { voidedInvoiceId: r.voidedInvoiceId } : {}),
+        },
+      },
+      waitUntilFrom(c),
+    );
+
+    return c.json(
+      {
+        data: {
+          className: r.className,
+          sessions: [...r.sessions],
           invoiceId: r.invoiceId,
           invoiceNo: r.invoiceNo,
           amount: r.amount,

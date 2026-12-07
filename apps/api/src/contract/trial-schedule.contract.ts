@@ -1,0 +1,344 @@
+import { Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { scheduleTrial, unscheduleTrial, trialItemNote } from '../lib/trial-schedule';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+/**
+ * 安排試聽對真 DB（12-07 提案第二段、計畫席 12-08）：一個交易掛班、勾堂、開試聽單；
+ * 班要屬於申請的課程、堂要屬於那個班（今天以後、沒取消）；改安排作廢舊單開新單；
+ * 取消／退回待處理作廢試聽單；收過錢就停。不符的一律什麼都沒寫。
+ *
+ * 自己建 org；管理員**借 seed 既有的使用者**（只建 staff 列，c2），跑完刪掉。
+ */
+
+const DB = process.env['DATABASE_URL'];
+if (!DB && process.env['CONTRACT_REQUIRED']) {
+  throw new Error('[contract] CONTRACT_REQUIRED 但沒有 DATABASE_URL');
+}
+const run = DB ? describe : describe.skip;
+
+const addDays = (date: string, days: number) => {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+
+run('安排試聽對真 DB', () => {
+  const pool = new Pool({ connectionString: DB });
+  const today = getCurrentTaipeiDateString();
+  let orgId = '';
+  let userId = '';
+  let campus = '';
+  let course = '';
+  let otherCourse = '';
+  let klass = '';
+  let otherClass = '';
+  /** 這班今天以後的三堂（d+1、d+3、d+5）、昨天那堂、取消的那堂 */
+  const se: Record<string, string> = {};
+
+  const q = async <T extends Record<string, unknown>>(sql: string, params: unknown[] = []) =>
+    (await pool.query<T>(sql, params)).rows;
+  const one = async (sql: string, params: unknown[]) =>
+    (await q<{ id: string }>(`${sql} RETURNING id`, params))[0]!.id;
+
+  const session = (classId: string, date: string, status = 'scheduled') =>
+    one(
+      `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, status)
+       VALUES ($1, $2, $3, '17:00', '19:00', $4)`,
+      [orgId, classId, date, status],
+    );
+
+  let n = 0;
+  /** 一位新學生的一筆待處理試聽（同學生同課只能一筆進行中） */
+  const request = async () => {
+    const student = await one(`INSERT INTO students (org_id, name, grade) VALUES ($1, $2, 'J1')`, [
+      orgId,
+      `試聽生${++n}`,
+    ]);
+    return one(
+      `INSERT INTO trial_requests (org_id, student_id, course_id, requested_by, status)
+       VALUES ($1, $2, $3, $4, 'pending')`,
+      [orgId, student, course, userId],
+    );
+  };
+
+  const input = (requestId: string, extra: Record<string, unknown> = {}) => ({
+    orgId,
+    userId,
+    requestId,
+    scope: null,
+    classId: klass,
+    sessionIds: [se['d1']!, se['d3']!],
+    fee: 0,
+    today,
+    ...extra,
+  });
+
+  /** 這筆申請現在的樣子（狀態、班、單、哪幾堂） */
+  const stateOf = async (requestId: string) => {
+    const [r] = await q<{ status: string; class_id: string | null; invoice_id: string | null }>(
+      'SELECT status::text, class_id, invoice_id FROM trial_requests WHERE id = $1',
+      [requestId],
+    );
+    const sessions = (
+      await q<{ session_id: string }>(
+        'SELECT session_id FROM trial_sessions WHERE trial_request_id = $1 ORDER BY session_id',
+        [requestId],
+      )
+    ).map((x) => x.session_id);
+    return { ...r!, sessions };
+  };
+  const invoiceCount = async () =>
+    Number(
+      (await q<{ n: string }>('SELECT count(*) n FROM invoices WHERE org_id = $1', [orgId]))[0]!.n,
+    );
+
+  beforeAll(async () => {
+    orgId = await one(`INSERT INTO organizations (name, invoice_due_days) VALUES ($1, 7)`, [
+      `c-trial-schedule-${Date.now()}`,
+    ]);
+    [{ user_id: userId }] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
+    await q(
+      `INSERT INTO staff (org_id, user_id, status, display_name) VALUES ($1, $2, 'active', '測試管理員')`,
+      [orgId, userId],
+    );
+    campus = await one(`INSERT INTO campuses (org_id, name) VALUES ($1, '分校')`, [orgId]);
+    const subject = await one(`INSERT INTO subjects (org_id, name) VALUES ($1, '數學')`, [orgId]);
+    course = await one(
+      `INSERT INTO courses (org_id, campus_id, name, subject_id) VALUES ($1, $2, '國一數學', $3)`,
+      [orgId, campus, subject],
+    );
+    otherCourse = await one(
+      `INSERT INTO courses (org_id, campus_id, name, subject_id) VALUES ($1, $2, '國一英文', $3)`,
+      [orgId, campus, subject],
+    );
+    klass = await one(
+      `INSERT INTO classes (org_id, campus_id, course_id, name) VALUES ($1, $2, $3, '國一數學 A 班')`,
+      [orgId, campus, course],
+    );
+    otherClass = await one(
+      `INSERT INTO classes (org_id, campus_id, course_id, name) VALUES ($1, $2, $3, '國一英文 A 班')`,
+      [orgId, campus, otherCourse],
+    );
+    se['d1'] = await session(klass, addDays(today, 1));
+    se['d3'] = await session(klass, addDays(today, 3));
+    se['d5'] = await session(klass, addDays(today, 5));
+    se['past'] = await session(klass, addDays(today, -1));
+    se['cancelled'] = await session(klass, addDays(today, 2), 'cancelled');
+    se['other'] = await session(otherClass, addDays(today, 1));
+  }, 60_000);
+
+  afterAll(async () => {
+    if (orgId) {
+      await pool.query('DELETE FROM payment_records WHERE org_id = $1', [orgId]);
+      await pool.query(
+        'DELETE FROM trial_sessions WHERE trial_request_id IN (SELECT id FROM trial_requests WHERE org_id = $1)',
+        [orgId],
+      );
+      for (const t of [
+        'trial_requests',
+        'invoice_items',
+        'invoices',
+        'sessions',
+        'classes',
+        'courses',
+        'subjects',
+        'students',
+        'staff',
+        'campuses',
+      ]) {
+        await pool.query(
+          t === 'invoice_items'
+            ? 'DELETE FROM invoice_items WHERE invoice_id IN (SELECT id FROM invoices WHERE org_id = $1)'
+            : `DELETE FROM ${t} WHERE org_id = $1`,
+          [orgId],
+        );
+      }
+      await pool.query('DELETE FROM organizations WHERE id = $1', [orgId]);
+    }
+    await pool.end();
+  });
+
+  it('安排：一張試聽單一筆 trial 明細（金額、備註「試聽 N 堂 · 班名 · 日期」）、兩堂、申請轉已排定', async () => {
+    const req = await request();
+    const r = await scheduleTrial(
+      pool,
+      input(req, { sessionIds: [se['d3']!, se['d1']!], fee: 300 }),
+    );
+    expect(r).toMatchObject({
+      status: 'done',
+      className: '國一數學 A 班',
+      amount: 300,
+      dueDate: addDays(today, 7),
+      voidedInvoiceId: null,
+    });
+    if (r.status !== 'done') throw new Error(r.status);
+    // 堂照日期排
+    expect(r.sessions.map((s) => s.date)).toEqual([addDays(today, 1), addDays(today, 3)]);
+    expect(r.sessions[0]).toMatchObject({ startTime: '17:00', endTime: '19:00' });
+
+    expect(await stateOf(req)).toEqual({
+      status: 'scheduled',
+      class_id: klass,
+      invoice_id: r.invoiceId,
+      sessions: [se['d1']!, se['d3']!].sort(),
+    });
+    const [inv] = await q<{ student_id: string; issued_at: string; voided_at: string | null }>(
+      'SELECT student_id, issued_at::text, voided_at FROM invoices WHERE id = $1',
+      [r.invoiceId],
+    );
+    expect(inv).toMatchObject({ issued_at: today, voided_at: null });
+    const items = await q<{
+      type: string;
+      amount: string;
+      note: string;
+      enrollment_id: string | null;
+    }>(
+      'SELECT type::text, amount::text, note, enrollment_id FROM invoice_items WHERE invoice_id = $1',
+      [r.invoiceId],
+    );
+    expect(items).toEqual([
+      {
+        type: 'trial',
+        amount: '300',
+        note: trialItemNote('國一數學 A 班', [addDays(today, 1), addDays(today, 3)]),
+        enrollment_id: null,
+      },
+    ]);
+  });
+
+  it('備註的日期是 M/D（不補零）', () => {
+    expect(trialItemNote('國一數學 A 班', ['2026-12-09', '2026-12-11'])).toBe(
+      '試聽 2 堂 · 國一數學 A 班 · 12/9、12/11',
+    );
+  });
+
+  it.each([
+    ['班不屬於申請的課程', { classId: 'other' }, 'class-mismatch'],
+    ['堂不屬於這個班', { sessionIds: ['other'] }, 'session-mismatch'],
+    ['堂已取消', { sessionIds: ['d1', 'cancelled'] }, 'session-mismatch'],
+    ['堂已經過了', { sessionIds: ['past'] }, 'session-mismatch'],
+  ] as const)('%s → %s，什麼都沒寫', async (_label, bad, expected) => {
+    const req = await request();
+    const before = await invoiceCount();
+    const extra =
+      'classId' in bad
+        ? { classId: otherClass }
+        : { sessionIds: bad.sessionIds.map((k) => se[k]!) };
+    expect(await scheduleTrial(pool, input(req, extra))).toEqual({ status: expected });
+    expect(await stateOf(req)).toEqual({
+      status: 'pending',
+      class_id: null,
+      invoice_id: null,
+      sessions: [],
+    });
+    expect(await invoiceCount()).toBe(before);
+  });
+
+  it('範圍外跟不存在一樣：not-found，沒寫', async () => {
+    const req = await request();
+    expect(await scheduleTrial(pool, { ...input(req), scope: [] })).toEqual({
+      status: 'not-found',
+    });
+    expect((await stateOf(req)).status).toBe('pending');
+  });
+
+  it('已完成、已取消不能再安排', async () => {
+    const req = await request();
+    for (const status of ['completed', 'cancelled']) {
+      await q('UPDATE trial_requests SET status = $2 WHERE id = $1', [req, status]);
+      expect(await scheduleTrial(pool, input(req))).toEqual({ status: 'not-schedulable' });
+    }
+  });
+
+  it('改安排：作廢舊單（試聽取消）、換堂、開新單', async () => {
+    const req = await request();
+    const first = await scheduleTrial(pool, input(req));
+    if (first.status !== 'done') throw new Error(first.status);
+    const second = await scheduleTrial(pool, input(req, { sessionIds: [se['d5']!] }));
+    if (second.status !== 'done') throw new Error(second.status);
+    expect(second.voidedInvoiceId).toBe(first.invoiceId);
+    expect(await stateOf(req)).toEqual({
+      status: 'scheduled',
+      class_id: klass,
+      invoice_id: second.invoiceId,
+      sessions: [se['d5']!],
+    });
+    const [old] = await q<{ void_reason: string | null; voided_by: string | null }>(
+      'SELECT void_reason, voided_by FROM invoices WHERE id = $1',
+      [first.invoiceId],
+    );
+    expect(old).toEqual({ void_reason: '試聽取消', voided_by: userId });
+  });
+
+  it.each(['pending', 'cancelled'] as const)('%s：作廢試聽單、清掉試聽的堂', async (status) => {
+    const req = await request();
+    const s = await scheduleTrial(pool, input(req));
+    if (s.status !== 'done') throw new Error(s.status);
+    expect(
+      await unscheduleTrial(pool, { orgId, userId, requestId: req, scope: null, status }),
+    ).toEqual({
+      status: 'done',
+      previousStatus: 'scheduled',
+      voidedInvoiceId: s.invoiceId,
+    });
+    expect(await stateOf(req)).toEqual(
+      status === 'pending'
+        ? { status, class_id: null, invoice_id: null, sessions: [] }
+        : // 取消留著班與作廢的單當紀錄
+          { status, class_id: klass, invoice_id: s.invoiceId, sessions: [] },
+    );
+    const [inv] = await q<{ void_reason: string | null }>(
+      'SELECT void_reason FROM invoices WHERE id = $1',
+      [s.invoiceId],
+    );
+    expect(inv!.void_reason).toBe('試聽取消');
+  });
+
+  it('沒安排過的取消：不作廢任何單', async () => {
+    const req = await request();
+    expect(
+      await unscheduleTrial(pool, {
+        orgId,
+        userId,
+        requestId: req,
+        scope: null,
+        status: 'cancelled',
+      }),
+    ).toEqual({ status: 'done', previousStatus: 'pending', voidedInvoiceId: null });
+  });
+
+  // 計畫席 12-08：收過任何一筆錢（含之後退掉、淨額 0）就是財務的事
+  it('試聽單收過錢（即使退回淨額 0）：改安排、取消都 paid，什麼都沒動', async () => {
+    const req = await request();
+    const s = await scheduleTrial(pool, input(req, { fee: 300 }));
+    if (s.status !== 'done') throw new Error(s.status);
+    for (const kind of ['payment', 'refund']) {
+      await q(
+        `INSERT INTO payment_records (org_id, invoice_id, kind, amount, method) VALUES ($1, $2, $3, 300, 'cash')`,
+        [orgId, s.invoiceId, kind],
+      );
+    }
+    const before = await stateOf(req);
+    expect(await scheduleTrial(pool, input(req, { sessionIds: [se['d5']!] }))).toEqual({
+      status: 'paid',
+    });
+    expect(
+      await unscheduleTrial(pool, {
+        orgId,
+        userId,
+        requestId: req,
+        scope: null,
+        status: 'cancelled',
+      }),
+    ).toEqual({ status: 'paid' });
+    expect(await stateOf(req)).toEqual(before);
+    const [inv] = await q<{ voided_at: string | null }>(
+      'SELECT voided_at FROM invoices WHERE id = $1',
+      [s.invoiceId],
+    );
+    expect(inv!.voided_at).toBeNull();
+  });
+});

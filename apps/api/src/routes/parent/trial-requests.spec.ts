@@ -237,8 +237,11 @@ describe('GET /api/me/trial-requests', () => {
     expect(body.data.map((r) => r.id)).toEqual(['t-mine']);
   });
 
-  // #1727 Q2 (b)：已排定的試聽帶日期與時間（時間去掉秒）；還沒排的都是 null
-  it('帶排定的日期與時間', async () => {
+  // 12-07 提案第二段：安排好的試聽帶班與哪幾堂（照日期排、時間去掉秒、取消的標出來）；還沒安排是 null／空
+  it('帶試聽的班與堂', async () => {
+    const se = (date: string, status = 'scheduled') => ({
+      sessions: { session_date: date, start_time: '18:30:00', end_time: '20:00:00', status },
+    });
     const db = seed({
       trial_requests: [
         {
@@ -247,9 +250,9 @@ describe('GET /api/me/trial-requests', () => {
           student_id: MY_CHILD,
           course_id: MATH,
           status: 'scheduled',
-          scheduled_date: '2026-10-21',
-          scheduled_start_time: '18:30:00',
-          scheduled_end_time: '20:00:00',
+          trial_class: { name: '國一數學 A 班' },
+          // 替身不排序：倒過來放
+          trial_sessions: [se('2026-10-23'), se('2026-10-21', 'cancelled')],
         },
         { id: 't-wait', org_id: ORG, student_id: MY_CHILD, course_id: ENGLISH, status: 'pending' },
       ],
@@ -259,10 +262,16 @@ describe('GET /api/me/trial-requests', () => {
     };
     const pick = (id: string) => {
       const r = body.data.find((x) => x['id'] === id)!;
-      return [r['scheduledDate'], r['scheduledStartTime'], r['scheduledEndTime']];
+      return [r['className'], r['sessions']];
     };
-    expect(pick('t-done')).toEqual(['2026-10-21', '18:30', '20:00']);
-    expect(pick('t-wait')).toEqual([null, null, null]);
+    expect(pick('t-done')).toEqual([
+      '國一數學 A 班',
+      [
+        { date: '2026-10-21', startTime: '18:30', endTime: '20:00', cancelled: true },
+        { date: '2026-10-23', startTime: '18:30', endTime: '20:00', cancelled: false },
+      ],
+    ]);
+    expect(pick('t-wait')).toEqual([null, []]);
   });
 
   // #1727 Q-b：試聽沒有取消鈕，詳情要放分校電話。課程的分校讀不到（別 org、沒這間）或沒填電話 → null
@@ -325,10 +334,12 @@ describe('GET /api/me/trial-requests', () => {
 
 // 替身不看 select 欄位（一律回整列），上面的 spec 守不住「select 有沒有撈」—— 直接斷言（同 #1742 的做法）
 describe('試聽申請的 select', () => {
-  it('有撈 scheduled_date、scheduled_start_time、scheduled_end_time', () => {
-    expect(SELECT).toContain('scheduled_date');
-    expect(SELECT).toContain('scheduled_start_time');
-    expect(SELECT).toContain('scheduled_end_time');
+  it('有撈試聽的班與堂，不再撈舊的排定三欄', () => {
+    expect(SELECT).toContain('trial_class:classes(name)');
+    expect(SELECT).toContain(
+      'trial_sessions(sessions(session_date, start_time, end_time, status))',
+    );
+    expect(SELECT).not.toContain('scheduled_');
   });
 
   it('送出前的課程查詢有撈 campus_id（送出回應的分校靠它，審核席 T4）', () => {
