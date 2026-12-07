@@ -20,10 +20,6 @@ export interface BillingDraft {
   adjustmentNote: string;
 }
 
-export function emptyBillingDraft(): BillingDraft {
-  return { billingMode: null, feeTemplateId: null, agreedAmount: null, adjustmentNote: '' };
-}
-
 export function billingModeOptions(): Array<{ label: string; value: BillingMode | null }> {
   return [
     { label: '未設定', value: null },

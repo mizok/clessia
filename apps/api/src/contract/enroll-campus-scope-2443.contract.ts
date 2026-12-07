@@ -87,6 +87,8 @@ run('#2443 直接報名三條路看分校範圍', () => {
   };
   // 報名一律開單（12-07）：POST / 要計費模式＋方案＋firstInvoice
   const billing = () => ({ billingMode: 'monthly', feeTemplateId: fx.fee, firstInvoice: {} });
+  /** 批次／複製名單：整批一個方案（12-07 ②） */
+  const plan = () => ({ billingMode: 'monthly', feeTemplateId: fx.fee });
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -199,11 +201,11 @@ run('#2443 直接報名三條路看分校範圍', () => {
   });
 
   it('POST /batch：受限 C1 報進 C2 的班 → 404、沒寫；報進 C1 的班 → 200 兩位', async () => {
-    const out = await post('/batch', { classId: fx.x, studentIds: fx.pair });
+    const out = await post('/batch', { classId: fx.x, studentIds: fx.pair, ...plan() });
     expect(out.status).toBe(404);
     expect(await rowsIn(fx.x)).toBe(1);
 
-    const ok = await post('/batch', { classId: fx.a, studentIds: fx.pair });
+    const ok = await post('/batch', { classId: fx.a, studentIds: fx.pair, ...plan() });
     expect(ok.status).toBe(200);
     expect(await rowsIn(fx.a)).toBe(4);
   });
@@ -213,6 +215,7 @@ run('#2443 直接報名三條路看分校範圍', () => {
       sourceClassId: fx.a,
       targetClassId,
       statuses: ['active'],
+      ...plan(),
     });
     const out = await post('/copy-from-class', body(fx.x));
     expect(out.status).toBe(404);
@@ -226,7 +229,7 @@ run('#2443 直接報名三條路看分校範圍', () => {
   it('範圍外且撞課：POST / 與 /batch 都是 404，不是 409（不帶出那班的時段）', async () => {
     const one = await post('', { classId: fx.x, studentId: fx.busy, ...billing() });
     expect(one.status).toBe(404);
-    const batch = await post('/batch', { classId: fx.x, studentIds: [fx.busy] });
+    const batch = await post('/batch', { classId: fx.x, studentIds: [fx.busy], ...plan() });
     expect(batch.status).toBe(404);
     expect(await rowsIn(fx.x)).toBe(1);
   });
@@ -237,6 +240,7 @@ run('#2443 直接報名三條路看分校範圍', () => {
       sourceClassId: fx.x,
       targetClassId: fx.b,
       statuses: ['active'],
+      ...plan(),
     });
     expect(res.status).toBe(404);
     expect(await rowsIn(fx.b)).toBe(before);

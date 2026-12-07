@@ -3,7 +3,7 @@ title: 學生報名
 summary: 管理員直接將學生加入開課班（跳過申請流程），適用現場報名、老生加報、特殊例外。
 category: spec
 status: active
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [specs, admin, enrollment]
 ---
 
@@ -43,7 +43,14 @@ tags: [specs, admin, enrollment]
 7. 確認 → 系統建立 Enrollment，學生立即進入課堂名單（若 `active`）
 
 **其他入口**：學生詳情「加入班級」、家長詳情「報名班級」選好班後開**同一支**直接報名對話框（預填學生與班），
-不另做表單。批次報名與複製名單暫時仍建 `active` 不開單，下一張 PR 補。
+不另做表單。
+
+**批次入口**（班級頁的「加入學生」「Excel 匯入」「複製名單」）：同一個「整批一個方案」欄位
+（`features/admin/pages/enrollments/batch-plan-fields`）——計費模式、費用方案（必填）、堂數制的每人堂數，
+下面寫「每人首期 NT$N，K 人共 NT$M」。照方案價、沒有談定金額欄（寫「個別議價、免費，報名後到帳單調整」）。
+沒填齊時送出鈕停用、寫還沒填什麼；方案期制沒有涵蓋生效起的期、首期 0 元都不算填齊。送出後同一個交易每人一筆
+`pending_payment`＋第一張帳單；結果寫「開了 N 張帳單，合計 NT$M，收到錢才正式」，加入學生的結果頁逐列寫
+「已加入 · 帳單 NT$N」。規則見 [[rules/enrollment-rules]] §6.5。
 
 ## 報名狀態與轉換條件
 
