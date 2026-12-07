@@ -53,9 +53,20 @@ describe('summariseMealRecords', () => {
     expect(summary.settledCount).toBe(1);
   });
 
+  // 餐費頁月摘要「訂 N 份」：訂了但不收費的也算訂了（開帳入口搬家 12-07）
+  it('orderedCount 數有訂的，不管收不收費', () => {
+    const summary = summariseMealRecords([
+      row(),
+      row({ chargeable: false }),
+      row({ ordered: false }),
+    ]);
+    expect(summary.orderedCount).toBe(2);
+  });
+
   it('空區間', () => {
     expect(summariseMealRecords([])).toEqual({
       total: 0,
+      orderedCount: 0,
       chargeableCount: 0,
       totalAmount: 0,
       settledCount: 0,
