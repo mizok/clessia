@@ -17,6 +17,7 @@ import { InputTextModule } from 'primeng/inputtext';
 import { SelectModule } from 'primeng/select';
 import { forkJoin, of, switchMap, catchError } from 'rxjs';
 
+import { AuthService } from '@core/auth.service';
 import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
 import {
   EnrollmentsService,
@@ -50,9 +51,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   ALREADY_ENROLLED: '孩子已經在這班了',
   NO_BILLING_PERIOD: '沒有涵蓋這天的繳費期，請先到設定建立',
   INVALID_FEE_TEMPLATE: '這張價目表已停用或計費模式不符，請重新選',
-  ZERO_AMOUNT: '首期金額不能是 0',
+  ZERO_AMOUNT_NOTE_REQUIRED: '0 元要寫原因（為什麼不收）',
   DUE_BEFORE_ISSUE: '繳費期限不能早於今天',
-  FINANCE_REQUIRED: '核准會開帳單，需要財務權限',
+  FINANCE_REQUIRED: '議價、免費或改首期金額需要財務權限',
   NOT_FOUND: '找不到這筆申請（可能已被刪除），請重新整理',
 };
 
@@ -133,23 +134,30 @@ const ERROR_MESSAGES: Record<string, string> = {
             </div>
 
             <div class="grid grid-cols-1 gap-x-3 gap-y-4 wide:grid-cols-2">
-              <div class="flex min-w-0 flex-col gap-1">
-                <label class="text-md font-semibold text-zinc-700" for="approve-agreed"
-                  >議定金額（選填）</label
-                >
-                <input
-                  id="approve-agreed"
-                  type="number"
-                  min="0"
-                  step="1"
-                  inputmode="numeric"
-                  pInputText
-                  class="w-full"
-                  placeholder="不填照價目表"
-                  [ngModel]="agreedAmount()"
-                  (ngModelChange)="agreedAmount.set($event)"
-                />
-              </div>
+              <!-- 議價、免費是錢的決定（12-07）：沒財務權限照方案價開單，欄位不給 -->
+              @if (canSetPrice) {
+                <div class="flex min-w-0 flex-col gap-1">
+                  <label class="text-md font-semibold text-zinc-700" for="approve-agreed"
+                    >議定金額（選填）</label
+                  >
+                  <input
+                    id="approve-agreed"
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputmode="numeric"
+                    pInputText
+                    class="w-full"
+                    placeholder="不填照價目表；免費填 0"
+                    [ngModel]="agreedAmount()"
+                    (ngModelChange)="agreedAmount.set($event === '' ? null : $event)"
+                  />
+                </div>
+              } @else {
+                <p class="m-0 self-end text-sm text-zinc-600" data-testid="price-locked">
+                  照價目表開單；議價、免費要財務權限
+                </p>
+              }
               @if (agreedAmount() !== null) {
                 <div class="flex min-w-0 flex-col gap-1">
                   <label class="text-md font-semibold text-zinc-700" for="approve-adjust-note"
@@ -217,7 +225,8 @@ const ERROR_MESSAGES: Record<string, string> = {
                 <input
                   id="approve-amount"
                   type="number"
-                  min="1"
+                  min="0"
+                  [readonly]="!canSetPrice"
                   step="1"
                   inputmode="numeric"
                   pInputText
@@ -384,10 +393,11 @@ export class ApproveRequestDialogComponent implements OnInit {
   readonly closed = output<{ invoiceNo: string | null } | null>();
 
   private readonly injector = inject(Injector);
+  /** 議價（談定 ≠ 方案，含 0）、改首期金額要 manage_finance；核准本身只要 manage_students（12-07） */
+  protected readonly canSetPrice = inject(AuthService).hasPermission('manage_finance');
 
   protected readonly subtitle = computed(
-    () =>
-      `${this.request().student.name} · ${this.request().target.name}`,
+    () => `${this.request().student.name} · ${this.request().target.name}`,
   );
   /** 手機分步（#2396）：1 計費、2 首期帳單。桌機一直是 1、兩段都顯示 */
   protected readonly step = signal<1 | 2>(1);

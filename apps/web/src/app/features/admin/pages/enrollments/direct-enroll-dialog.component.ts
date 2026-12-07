@@ -42,17 +42,16 @@ import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-c
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
-type InvoiceChoice = 'create' | 'none';
-
 /**
  * 直接報名（#1314 EN2，A6 enrollments.html `[data-direct]` 的 `A2.form`）。
  *
- * 寫入只有 `POST /api/enrollments`。稿最後一欄「繳費單」（#2296 SD9）：
- * - 建立繳費單（待繳費）：帶 `firstInvoice`，報名建 `pending_payment`、同一個交易開第一期帳單
- *   （跟家長申請核准共用同一段算法）。費用方案必填；底部一行唯讀的首期試算（`proration-preview`，
- *   同核准對話框的取法）；堂數制多一欄堂數。這裡不給改金額／期限 —— 要改走帳單頁。要財務權限。
- * - 不建立（已收款或免費）：建 `active`，帳單由月結 run／「未開單名單」照常接手。
- * 稿只有計費模式；費用方案一起選，月結才算得出金額（議定金額之後在列尾 ⋯ 的計費設定改）。
+ * 寫入只有 `POST /api/enrollments`。**報名一律開單**（擁有者 12-07）：一律帶 `firstInvoice`，
+ * 報名建 `pending_payment`、同一個交易開第一期帳單（跟家長申請核准共用同一段算法），收到錢才正式。
+ * 原本的「繳費單：建立／不建立」那欄拿掉了 —— 免費生、先上再說、沒財務權限的櫃台都走「不建立」，
+ * 之後誰該收錢系統不知道。免費生＝談定金額 0（要寫原因）：開 0 元的單、直接繳清、報名直接正式。
+ * 開第一張單只要能報名（manage_students）；談定金額跟方案不同（議價、免費）要 manage_finance，
+ * 沒有的人看不到那欄、照方案價開。這裡不給改首期金額／期限 —— 要改走帳單頁（要財務權限）。
+ * 費用方案必填；底部一行唯讀的首期試算（`proration-preview`，同核准對話框的取法）；堂數制多一欄堂數。
  *
  * 原生 `<dialog>` 裡放共用殼 app-dialog-frame（#2290）。
  */
@@ -175,30 +174,55 @@ type InvoiceChoice = 'create' | 'none';
               />
               <p class="m-0 mt-1 text-sm text-zinc-600">留白＝讀到退班為止</p>
             </div>
-            <!-- radio 群組用 fieldset＋legend（同核准對話框）；稿是 label（R7） -->
-            <fieldset class="col-span-full m-0 min-w-0 border-0 p-0">
-              <legend class="mb-1 w-full p-0 text-md font-semibold text-zinc-700">繳費單</legend>
-              <div class="flex flex-wrap gap-2">
-                @for (opt of invoiceOptions; track opt.value) {
-                  <label
-                    class="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 font-semibold has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset has-disabled:cursor-not-allowed has-disabled:opacity-55 max-wide:h-11"
-                  >
-                    <input
-                      type="radio"
-                      name="direct-enroll-invoice"
-                      class="m-0 accent-zinc-900"
-                      [checked]="invoice() === opt.value"
-                      [disabled]="opt.value === 'create' && !canInvoice"
-                      (change)="invoice.set(opt.value); clearOutcome()"
-                    />{{ opt.label }}
-                  </label>
-                }
+            <!-- 議價、免費是錢的決定（12-07）：沒財務權限照方案價開單，欄位不給 -->
+            @if (canSetPrice) {
+              <div class="min-w-0">
+                <label
+                  class="mb-1 block text-md font-semibold text-zinc-700"
+                  for="direct-enroll-agreed"
+                  >談定金額</label
+                >
+                <input
+                  id="direct-enroll-agreed"
+                  type="number"
+                  min="0"
+                  step="1"
+                  inputmode="numeric"
+                  placeholder="照方案"
+                  class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg tabular-nums"
+                  [ngModel]="agreed()"
+                  (ngModelChange)="onAgreed($event)"
+                />
+                <p class="m-0 mt-1 text-sm text-zinc-600">留白＝照方案；免費填 0</p>
               </div>
-              @if (!canInvoice) {
-                <p class="m-0 mt-1 text-sm text-zinc-600">建立繳費單需要財務權限</p>
-              }
-            </fieldset>
-            @if (invoice() === 'create' && mode() === 'session_pack') {
+            } @else {
+              <p
+                class="m-0 self-end text-sm text-zinc-600"
+                data-testid="direct-enroll-price-locked"
+              >
+                照方案價開單；議價、免費要財務權限
+              </p>
+            }
+            @if (agreedDiffers()) {
+              <div class="col-span-full min-w-0">
+                <label
+                  class="mb-1 block text-md font-semibold text-zinc-700"
+                  for="direct-enroll-note"
+                  >金額跟方案不同的原因
+                  <span class="text-error-700" aria-hidden="true">*</span></label
+                >
+                <input
+                  id="direct-enroll-note"
+                  type="text"
+                  autocomplete="off"
+                  placeholder="例如：老闆親戚，免學費"
+                  class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+                  [ngModel]="note()"
+                  (ngModelChange)="note.set($event); clearOutcome()"
+                />
+              </div>
+            }
+            @if (mode() === 'session_pack') {
               <div class="min-w-0">
                 <label
                   class="mb-1 block text-md font-semibold text-zinc-700"
@@ -292,13 +316,6 @@ export class DirectEnrollDialogComponent {
   /** 報名成功帶那一筆，取消帶 null */
   readonly closed = output<Enrollment | null>();
 
-  /** 會開帳單：同家長申請核准，要財務權限（API 也擋，403） */
-  protected readonly canInvoice = inject(AuthService).hasPermission('manage_finance');
-  protected readonly invoiceOptions: readonly { label: string; value: InvoiceChoice }[] = [
-    { label: '建立繳費單（待繳費）', value: 'create' },
-    { label: '不建立（已收款或免費）', value: 'none' },
-  ];
-
   protected readonly modeOptions = (Object.keys(BILLING_MODE_LABELS) as BillingMode[]).map(
     (value) => ({ label: BILLING_MODE_LABELS[value], value }),
   );
@@ -317,7 +334,11 @@ export class DirectEnrollDialogComponent {
   protected readonly conflicts = signal<readonly ScheduleConflictWarning[]>([]);
   private readonly templates = signal<readonly FeeTemplate[]>([]);
   private readonly periods = signal<readonly BillingPeriod[]>([]);
-  protected readonly invoice = signal<InvoiceChoice>('none');
+  /** 議價／免費要 manage_finance（API 在交易裡比對方案金額也擋，403） */
+  protected readonly canSetPrice = inject(AuthService).hasPermission('manage_finance');
+  /** 談定金額；null＝照方案。0＝免收（要寫原因） */
+  protected readonly agreed = signal<number | null>(null);
+  protected readonly note = signal('');
   protected readonly sessionCount = signal<number | null>(null);
   /** 伺服器試算（月繳、期繳）；參數不齊、堂數制回 null */
   private readonly preview = signal<ProrationPreview | null>(null);
@@ -325,12 +346,19 @@ export class DirectEnrollDialogComponent {
 
   /** 方案只列選定模式的（月繳的方案套在期繳生身上，月結會算錯錢） */
   protected readonly templateOptions = computed<SelectFieldOption<string | null>[]>(() => [
-    // 開帳單要有方案才算得出首期
-    ...(this.invoice() === 'create' ? [] : [{ label: '未指定', value: null }]),
+    // 一律開單：要有方案才算得出首期
     ...this.templates()
       .filter((t) => t.billingMode === this.mode())
       .map((t) => ({ label: `${t.name}（$${t.amount.toLocaleString()}）`, value: t.id })),
   ]);
+
+  /** 談定金額跟方案不同（含 0）＝要寫原因（enrollment-rules 5.3；0 元 API 也擋） */
+  protected readonly agreedDiffers = computed(() => {
+    const agreed = this.agreed();
+    if (agreed === null) return false;
+    const t = this.templates().find((x) => x.id === this.feeTemplateId());
+    return agreed === 0 || !t || t.amount !== agreed;
+  });
 
   private readonly pickedStudent = computed(() => {
     const s = this.student();
@@ -351,8 +379,14 @@ export class DirectEnrollDialogComponent {
   private readonly previewParams = computed(() => {
     const feeTemplateId = this.feeTemplateId();
     const effectiveFrom = this.from();
-    if (this.invoice() !== 'create' || !feeTemplateId || !effectiveFrom) return null;
-    const range = { effectiveFrom, effectiveTo: this.to() || null, feeTemplateId };
+    if (!feeTemplateId || !effectiveFrom) return null;
+    const agreed = this.agreed();
+    const range = {
+      effectiveFrom,
+      effectiveTo: this.to() || null,
+      feeTemplateId,
+      ...(agreed !== null ? { agreedAmount: agreed } : {}),
+    };
     if (this.mode() === 'monthly') return { periodMonth: effectiveFrom.slice(0, 7), ...range };
     const period = this.coveringPeriod();
     if (this.mode() === 'period' && period) return { billingPeriodId: period.id, ...range };
@@ -361,7 +395,8 @@ export class DirectEnrollDialogComponent {
 
   /** 唯讀的首期試算；金額只由伺服器算（堂數制不按比例＝方案金額） */
   protected readonly firstPeriodText = computed(() => {
-    if (this.invoice() !== 'create' || !this.feeTemplateId()) return null;
+    if (!this.feeTemplateId()) return null;
+    if (this.agreed() === 0) return '首期 NT$0：開一張 0 元的帳單，直接繳清，原因寫在明細上';
     if (this.mode() === 'session_pack') {
       const t = this.templates().find((x) => x.id === this.feeTemplateId());
       return t ? `首期 NT$${t.amount.toLocaleString()}（堂數制不按比例）` : null;
@@ -372,21 +407,18 @@ export class DirectEnrollDialogComponent {
   });
 
   protected readonly missingHint = computed(() => {
-    const creating = this.invoice() === 'create';
     const sessions = this.sessionCount();
     const missing = [
       !this.pickedStudent() && '學生',
       !this.classId() && '開課班',
       !this.from() && '生效起',
-      creating && !this.feeTemplateId() && '費用方案',
-      creating &&
-        this.mode() === 'session_pack' &&
-        !(Number.isInteger(sessions) && sessions! >= 1) &&
-        '堂數',
+      !this.feeTemplateId() && '費用方案',
+      this.agreedDiffers() && !this.note().trim() && '金額跟方案不同的原因',
+      this.mode() === 'session_pack' && !(Number.isInteger(sessions) && sessions! >= 1) && '堂數',
     ].filter(Boolean);
     if (missing.length) return `還沒填：${missing.join('、')}`;
     if (this.to() && this.to() < this.from()) return '生效迄不能早於生效起';
-    if (creating && this.mode() === 'period' && !this.coveringPeriod()) {
+    if (this.mode() === 'period' && !this.coveringPeriod()) {
       return '沒有涵蓋生效起的繳費期，先到繳費期設定新增';
     }
     return null;
@@ -405,15 +437,19 @@ export class DirectEnrollDialogComponent {
       .subscribe((p) => this.preview.set(p));
   }
 
-  open(): void {
-    this.student.set(null);
+  /**
+   * `prefill`：學生頁／家長詳情的「加入班級」選好學生與班才開（12-07 報名一律開單：不另做表單，
+   * 一律走這支對話框開單）
+   */
+  open(prefill?: { student: Pick<Student, 'id' | 'name'>; classId: string }): void {
+    this.student.set((prefill?.student as Student | undefined) ?? null);
     this.studentSuggestions.set([]);
-    this.classId.set(null);
+    this.classId.set(prefill?.classId ?? null);
     // 稿的 radio 預設選第一個（月繳）
     this.mode.set('monthly');
     this.feeTemplateId.set(null);
-    // 稿的 radio 預設第一個（建立）；沒財務權限只能不建立
-    this.invoice.set(this.canInvoice ? 'create' : 'none');
+    this.agreed.set(null);
+    this.note.set('');
     this.sessionCount.set(null);
     this.from.set(this.today());
     this.to.set('');
@@ -426,12 +462,10 @@ export class DirectEnrollDialogComponent {
       // 方案載不到只是少一個選單，報名照樣能送（之後在 ⋯ 的計費設定補）
       error: () => this.templates.set([]),
     });
-    if (this.canInvoice) {
-      this.billingPeriodsService.list().subscribe({
-        next: (res) => this.periods.set(res.data),
-        error: () => this.periods.set([]),
-      });
-    }
+    this.billingPeriodsService.list().subscribe({
+      next: (res) => this.periods.set(res.data),
+      error: () => this.periods.set([]),
+    });
     this.isOpen.set(true);
     afterNextRender(() => this.dialog().nativeElement.showModal(), { injector: this.injector });
   }
@@ -452,6 +486,12 @@ export class DirectEnrollDialogComponent {
 
   protected onStudent(value: Student | string | null): void {
     this.student.set(value);
+    this.clearOutcome();
+  }
+
+  /** number input 清空時 ngModel 給 null／''，都當「照方案」 */
+  protected onAgreed(value: number | string | null): void {
+    this.agreed.set(value === null || value === '' ? null : Number(value));
     this.clearOutcome();
   }
 
@@ -476,22 +516,19 @@ export class DirectEnrollDialogComponent {
     const classId = this.classId();
     if (this.loading() || this.missingHint() || !student || !classId) return;
     const className = this.classes().find((c) => c.value === classId)?.label ?? '';
-    const creating = this.invoice() === 'create';
+    const agreed = this.agreed();
     this.loading.set(true);
     this.error.set(null);
     this.enrollmentsService
       .create({
         classId,
         studentId: student.id,
-        status: creating ? 'pending_payment' : 'active',
-        ...(creating
-          ? {
-              firstInvoice:
-                this.mode() === 'session_pack' ? { sessionCount: this.sessionCount()! } : {},
-            }
+        firstInvoice: this.mode() === 'session_pack' ? { sessionCount: this.sessionCount()! } : {},
+        billingMode: this.mode()!,
+        feeTemplateId: this.feeTemplateId()!,
+        ...(agreed !== null
+          ? { agreedAmount: agreed, adjustmentNote: this.note().trim() || undefined }
           : {}),
-        ...(this.mode() ? { billingMode: this.mode()! } : {}),
-        ...(this.feeTemplateId() ? { feeTemplateId: this.feeTemplateId()! } : {}),
         effectiveFrom: this.from(),
         effectiveTo: this.to() || null,
         skipConflictCheck: this.conflicts().length > 0,
@@ -501,6 +538,11 @@ export class DirectEnrollDialogComponent {
           this.messageService.add({
             severity: 'success',
             summary: `已幫 ${student.name} 報名 ${className}`,
+            // 報名＝開單：0 元直接繳清、報名正式；其餘待繳費，收到錢才正式
+            detail:
+              res.invoice.amount === 0
+                ? '開了一張 0 元的帳單，已繳清'
+                : `開了第一期帳單 NT$${res.invoice.amount.toLocaleString()}，收到錢才正式`,
           });
           this.saved = res.data;
           this.loading.set(false);
@@ -517,10 +559,10 @@ export class DirectEnrollDialogComponent {
           const messages: Record<string, string> = {
             OVER_QUOTA: '這個班已經額滿',
             ALREADY_ENROLLED: `${student.name} 已經在這個班`,
-            FINANCE_REQUIRED: '建立繳費單需要財務權限',
+            FINANCE_REQUIRED: '議價、免費需要財務權限',
             NO_BILLING_PERIOD: '沒有涵蓋生效起的繳費期，先到繳費期設定新增',
             INVALID_FEE_TEMPLATE: '費用方案已停用或計費模式不符，換一個方案',
-            ZERO_AMOUNT: '首期金額是 0，免費請選「不建立」',
+            ZERO_AMOUNT_NOTE_REQUIRED: '0 元要寫原因（為什麼不收）',
           };
           this.error.set(messages[code as string] ?? '沒有報名成功，請再試一次');
         },

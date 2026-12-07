@@ -57,7 +57,8 @@ sources: [https://github.com/mizok/clessia/issues/1726]
 
 ## 2. 後端：`POST /api/parent-requests/enrollment/:id/approve`
 
-`manage_students` **且** `manage_finance`（開帳單是金流動作，見 Q6）。一個 `withTx`，順序：
+`manage_students`（12-07 起；議價——談定金額跟方案不同，含 0——或改首期金額才要 `manage_finance`，交易裡比對方案，
+沒有回 403 `FINANCE_REQUIRED`）。0 元單（談定 0＋原因）報名直接 `active`、申請直接 `completed`。一個 `withTx`，順序：
 
 1. `SELECT … FROM enrollment_requests WHERE id=$1 AND org_id=$2 FOR UPDATE` —— 不在、或班不在 campusScope → 404；
    status 不是 `pending`／`waitlist` → 409 `REQUEST_NOT_APPROVABLE`（併發的拒絕／取消／重複核准都落在這）。
@@ -124,18 +125,18 @@ paymentInfo: PaymentInfo | null; // pickPaymentInfo(班級分校, org)
 
 ## 6. 裁定（使用者 2026-10-21，計畫席轉記於 #1758；Q9 計畫席代裁）
 
-| 題                     | 裁定                                                                                      |
-| ---------------------- | ----------------------------------------------------------------------------------------- |
-| Q1 通知家長            | (b) 站內＋推播；新 `notification_kind`，migration 獨立 PR                                 |
-| Q2 金額來源            | 必選價目表、預選班級預設範本；首期試算可改，改了寫原因                                    |
-| Q3 候補／額滿          | 候補可直接核准；交易裡重數名額，額滿 409 `CLASS_FULL`，不硬塞                             |
-| Q4 堂數制              | (a) 這版支援：對話框多一欄堂數，交易多插一列 `session_packs`                              |
-| Q5 申請加 `invoice_id` | 不加，從報名追                                                                            |
-| Q6 核准權限            | `manage_students` **且** `manage_finance`                                                 |
-| Q7 付清後轉正式        | 另開單                                                                                    |
-| Q8 核准可不開帳單      | 不行，核准一定開帳單                                                                      |
-| Q9 直接報名不拿鎖      | （計畫席代裁）(a) 拆單 1b：直接報名三條路的名額判斷進交易、共用鎖班函式（保留類）         |
-| A6 申請自動過期        | 這版不做，維持規則「不自動失效」，登記為 A6 偏離（[[architecture/a6-adoption-rules]] R5） |
+| 題                     | 裁定                                                                                                            |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Q1 通知家長            | (b) 站內＋推播；新 `notification_kind`，migration 獨立 PR                                                       |
+| Q2 金額來源            | 必選價目表、預選班級預設範本；首期試算可改，改了寫原因                                                          |
+| Q3 候補／額滿          | 候補可直接核准；交易裡重數名額，額滿 409 `CLASS_FULL`，不硬塞                                                   |
+| Q4 堂數制              | (a) 這版支援：對話框多一欄堂數，交易多插一列 `session_packs`                                                    |
+| Q5 申請加 `invoice_id` | 不加，從報名追                                                                                                  |
+| Q6 核准權限            | ~~`manage_students` **且** `manage_finance`~~ → 12-07：`manage_students`；議價／免費／改首期要 `manage_finance` |
+| Q7 付清後轉正式        | 另開單                                                                                                          |
+| Q8 核准可不開帳單      | 不行，核准一定開帳單                                                                                            |
+| Q9 直接報名不拿鎖      | （計畫席代裁）(a) 拆單 1b：直接報名三條路的名額判斷進交易、共用鎖班函式（保留類）                               |
+| A6 申請自動過期        | 這版不做，維持規則「不自動失效」，登記為 A6 偏離（[[architecture/a6-adoption-rules]] R5）                       |
 
 ## 6.1 原題與建議（留存）
 

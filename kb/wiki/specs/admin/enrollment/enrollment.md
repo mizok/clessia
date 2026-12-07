@@ -3,7 +3,7 @@ title: 學生報名
 summary: 管理員直接將學生加入開課班（跳過申請流程），適用現場報名、老生加報、特殊例外。
 category: spec
 status: active
-updated: 2026-11-12
+updated: 2026-12-07
 tags: [specs, admin, enrollment]
 ---
 
@@ -25,27 +25,32 @@ tags: [specs, admin, enrollment]
 
 1. 選擇學生（可搜尋）
 2. 選擇開課班
-3. 設定計費模式 `billing_mode`（現行值與規則見 [[rules/enrollment-rules]] 的「計費模式規則」，這裡不複述）
+3. 設定計費模式 `billing_mode`（現行值與規則見 [[rules/enrollment-rules]] 的「計費模式規則」，這裡不複述）與費用方案（必填）
 4. 設定生效起迄日期
-5. 選擇是否建立繳費單：
-   - **是**：Enrollment 建成 `pending_payment`，**同一個交易**開第一期帳單（明細綁 `enrollment_id`），
+5. 談定金額（選填，只有 `manage_finance` 看得到）：留白＝照方案；跟方案不同（含免費填 0）要寫原因
+6. **一律開單**（擁有者 12-07，[[rules/enrollment-rules]] §6）—— 原本的「繳費單：建立／不建立」拿掉了：
+   - Enrollment 建成 `pending_payment`，**同一個交易**開第一期帳單（明細綁 `enrollment_id`），
      收第一筆款時轉 `active`（[[specs/admin/enrollment/payment-activation]]）。第一期金額跟家長申請核准
      **共用同一段**（`apps/api/src/lib/enrollment-first-invoice.ts`，#2296）：月繳＝生效起當月、期繳＝涵蓋
      生效起的繳費期，依生效起～生效迄比例試算；堂數制不按比例、多一列堂數包。同一學生同一班同一天從兩個
-     入口進來，第一期逐欄相同（contract 釘住）。要 `manage_finance`；受限管理員範圍外的班當作不存在。
-     帳單狀態不存欄位，由收款推導（[[rules/enrollment-rules]] §3）
-   - **否**：直接建立 Enrollment，狀態設為 `active`（現場已收款或特殊免費情況）；帳單由月結 run／未開單名單照常接手
-6. 確認 → 系統建立 Enrollment，學生立即進入課堂名單（若 `active`）
+     入口進來，第一期逐欄相同（contract 釘住）。開單只要 `manage_students`；議價、免費要 `manage_finance`。
+     受限管理員範圍外的班當作不存在。帳單狀態不存欄位，由收款推導（[[rules/enrollment-rules]] §3）
+   - 談定 0（免費生）：開 0 元的單＝繳清，報名**直接 `active`**；成功提示寫「開了一張 0 元的帳單，已繳清」，
+     其餘寫「開了第一期帳單 NT$N，收到錢才正式」
+7. 確認 → 系統建立 Enrollment，學生立即進入課堂名單（若 `active`）
+
+**其他入口**：學生詳情「加入班級」、家長詳情「報名班級」選好班後開**同一支**直接報名對話框（預填學生與班），
+不另做表單。批次報名與複製名單暫時仍建 `active` 不開單，下一張 PR 補。
 
 ## 報名狀態與轉換條件
 
-| 狀態              | 說明     | 轉換條件                                        |
-| ----------------- | -------- | ----------------------------------------------- |
-| `pending_payment` | 待付款   | 建立時選擇「建立繳費單」；收款確認後轉 `active` |
-| `active`          | 正式生效 | 直接報名不建繳費單，或確認收款後                |
-| `suspended`       | 停權     | 管理員手動操作，需填寫原因                      |
-| `withdrawal`      | 退選     | 學生退出，需填寫原因                            |
-| `void`            | 失效     | 繳費期限 + 寬限期到期未繳，或管理員操作         |
+| 狀態              | 說明     | 轉換條件                                    |
+| ----------------- | -------- | ------------------------------------------- |
+| `pending_payment` | 待付款   | 報名開單（金額 > 0）；收款確認後轉 `active` |
+| `active`          | 正式生效 | 確認收款後，或報名開的是 0 元單（免費生）   |
+| `suspended`       | 停權     | 管理員手動操作，需填寫原因                  |
+| `withdrawal`      | 退選     | 學生退出，需填寫原因                        |
+| `void`            | 失效     | 繳費期限 + 寬限期到期未繳，或管理員操作     |
 
 **狀態變更規則**：
 

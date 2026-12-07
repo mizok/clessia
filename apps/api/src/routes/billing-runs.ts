@@ -450,7 +450,7 @@ app.openapi(
       // 受限者只挑班在範圍內的報名（空範圍 → `in.()` 零筆，fail-closed）。
       // 撈到底：大校的 active 報名會超過 1000 筆（#1934），少撈的那些這個月就沒開到
       const enrollmentSelect: string =
-        'id, student_id, effective_from, effective_to, agreed_amount, fee_templates(amount)' +
+        'id, student_id, effective_from, effective_to, agreed_amount, adjustment_note, fee_templates(amount)' +
         (scope === null ? '' : ', classes!inner(campus_id)');
       const enrollmentRows = await mustReadAll('學費候選報名', (from, to) => {
         let enrollmentQuery = supabase
@@ -472,6 +472,11 @@ app.openapi(
         ),
         effectiveFrom: row['effective_from'] as string,
         effectiveTo: (row['effective_to'] as string | null) ?? null,
+        // 談定 0 元（不是 null）＝免收生，照開 0 元明細；原因寫在明細上
+        waivedNote:
+          row['agreed_amount'] != null && Number(row['agreed_amount']) === 0
+            ? (row['adjustment_note'] as string | null)?.trim() || '免收'
+            : null,
       }));
 
       // ── 冪等：這個週期已經開過帳的報名 ──────────────────────

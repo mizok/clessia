@@ -1,9 +1,9 @@
 ---
 title: 報名與繳費規則
-summary: 報名審核、繳費關聯與直接報名規範。2026-08-29 依訪談定案的 billing-rules 對齊：繳費狀態由收款推導（三態）、單一 due_date 無寬限期機制、金額調整是議價不是折扣類型。2026-09-06 新增第 8 節：學生的分校歸屬不隨退班消失。
+summary: 報名審核、繳費關聯與直接報名規範。2026-08-29 依訪談定案的 billing-rules 對齊：繳費狀態由收款推導（三態）、單一 due_date 無寬限期機制、金額調整是議價不是折扣類型。2026-09-06 新增第 8 節：學生的分校歸屬不隨退班消失。2026-12-07：報名一律開單（免費生開 0 元單、直接正式），議價／免費要財務權限。
 category: rule
 status: active
-updated: 2026-10-21
+updated: 2026-12-07
 tags: [rules, enrollment-rules]
 ---
 
@@ -21,8 +21,9 @@ tags: [rules, enrollment-rules]
    - **管理端在 `/admin/applications` 處理**（#1707，跟公開表單的申請同一頁）：API `/api/parent-requests`，
      `manage_students`、讀也擋；分校範圍看**班**的分校（試聽看**課程**的分校）—— 學生的分校來自 enrollment，送申請時還沒有。
      **拒絕**必填原因（家長看得到 `rejectReason`），`awaiting_payment` 之後不能拒絕（帳單已開）。
-     **核准**（下面第 2 點，#1726）：`POST /api/parent-requests/enrollment/{id}/approve`，要 `manage_students` **且**
-     `manage_finance`；一個交易建報名、開帳單、轉待付款，候補可核准、額滿 409（設計見
+     **核准**（下面第 2 點，#1726）：`POST /api/parent-requests/enrollment/{id}/approve`，要 `manage_students`
+     （12-07 取代 10-21 的 Q6：照方案價核准不必財務權限；議價、免費、改首期金額才要 `manage_finance`，同第 6 節）；
+     一個交易建報名、開帳單、轉待付款（0 元單直接 `active`、申請直接 `completed`），候補可核准、額滿 409（設計見
      [[specs/admin/enrollment/approve-request]]）。管理端對話框尚未上線。試聽申請的狀態（排定／完成／取消）任意切換。都記稽核。
    - **公開表單（沒登入的新家長，#1123）不走這張表**：寫進 `public_applications`（未驗證的申請，狀態是聯絡流程
      `new → contacted → converted／rejected／spam`），**不建家長、學生、帳號**（那是 1.4 首次收款時的事）。
@@ -82,9 +83,19 @@ tags: [rules, enrollment-rules]
 
 ## 6. 管理員直接報名規則
 
-1. 管理員可跳過申請流程直接建 Enrollment。
-2. 可同時指定計費模式與議定金額，並決定是否立即開帳。
-3. 適用現場報名、老生加報、特殊例外案件。
+1. 管理員可跳過申請流程直接建 Enrollment。適用現場報名、老生加報、特殊例外案件。
+2. **報名一律開單**（擁有者 2026-12-07）：沒有「不建立繳費單」這個選項。報名＝`pending_payment`＋同一個交易開
+   第一期帳單（跟家長申請核准共用 `lib/enrollment-first-invoice.ts`），收到第一筆錢才轉 `active`。
+   理由：原本的「不建立（已收款或免費）」被拿來裝免費生、先上再說、沒財務權限的櫃台，之後誰該收錢系統不知道。
+   計費模式與費用方案必填。學生頁、家長詳情的「加入班級／報名班級」選好班後開同一支直接報名對話框（預填），不另做表單。
+3. **免費生＝談定金額 0，原因必填**（`adjustment_note`，寫在明細上）：開一張 0 元的帳單，它淨額 0＝繳清
+   （[[rules/billing-rules]] §4），所以報名**同一個交易直接轉 `active`**，不等收款。0 元沒寫原因 400
+   `ZERO_AMOUNT_NOTE_REQUIRED`。之後月結／期結照開 0 元明細（見 billing-rules）。
+4. 開第一張單只要 `manage_students`；**議價（談定金額跟方案不同，含 0）、改首期金額要 `manage_finance`**
+   （計畫席 12-07：議價與免費是錢的決定，櫃台不能自己打折）—— 判斷在共用開單函式的交易裡比對方案金額，
+   沒有就 403 `FINANCE_REQUIRED`、什麼都沒寫。價目表與繳費期的**讀**因此放給所有管理員（寫仍要財務）。
+5. ⚠️ 批次報名（`POST /enrollments/batch`）與複製名單（`/copy-from-class`）**還沒開單**（建 `active`）——
+   規則一樣適用，由下一張 PR 補（批次選一個方案套所有人、同交易每人開第一張）。
 
 ## 7. 通知規則
 

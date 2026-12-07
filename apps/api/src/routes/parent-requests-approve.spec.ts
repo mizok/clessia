@@ -48,6 +48,7 @@ const DONE = {
   studentId: 'stu-1',
   classId: 'cls-1',
   enrollmentId: 'enr-1',
+  enrollmentStatus: 'pending_payment',
   invoiceId: 'inv-1',
   invoiceNo: 'INV-0001',
   amount: 3100,
@@ -178,11 +179,38 @@ describe('POST /api/parent-requests/enrollment/{id}/approve（#1726）', () => {
     expect(rows[0]!['details']).toMatchObject({ invoice_id: 'inv-1', amount: 3100 });
   });
 
-  it('沒有 manage_finance → 403，不碰交易（Q6）', async () => {
+  // 報名一律開單（12-07）：0 元單沒有收款可等，報名直接正式、申請直接完成
+  it('0 元單：稽核記申請 completed、照樣通知家長（金額 0）', async () => {
+    h.notify.mockClear();
+    h.approve.mockResolvedValue({ ...DONE, enrollmentStatus: 'active', amount: 0 });
+    const { res, db } = call({
+      body: { ...BODY, agreedAmount: 0, adjustmentNote: '清寒，免學費' },
+    });
+    expect((await res).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 0));
+    const rows = db.rows('audit_logs') as Array<Record<string, any>>;
+    expect(rows[0]!['details']).toMatchObject({ after: { status: 'completed' }, amount: 0 });
+    expect(h.notify).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ amount: 0 }),
+    );
+  });
+
+  // 12-07 取代 Q6：照方案價核准只要 manage_students；議價／免費／改首期金額由交易比對方案後擋
+  it('沒有 manage_finance 也能核准，交易拿到 canSetPrice false；有就 true', async () => {
+    h.approve.mockClear();
+    expect((await call({ permissions: ['manage_students'] }).res).status).toBe(200);
+    expect((await call({ permissions: ['manage_finance'] }).res).status).toBe(200);
+    expect(h.approve.mock.calls.map((c) => (c[1] as { canSetPrice: boolean }).canSetPrice)).toEqual(
+      [false, true],
+    );
+  });
+
+  it('交易回 finance-required → 403 FINANCE_REQUIRED', async () => {
+    h.approve.mockResolvedValue({ status: 'finance-required' });
     const { status, body } = await json(call({ permissions: ['manage_students'] }).res);
     expect(status).toBe(403);
     expect(body.code).toBe('FINANCE_REQUIRED');
-    expect(h.approve).not.toHaveBeenCalled();
   });
 
   it('pg 池不在 → 500，不退回沒有交易的寫法', async () => {
@@ -223,7 +251,7 @@ describe('POST /api/parent-requests/enrollment/{id}/approve（#1726）', () => {
     [{ status: 'already-enrolled' }, 409, 'ALREADY_ENROLLED'],
     [{ status: 'no-billing-period' }, 409, 'NO_BILLING_PERIOD'],
     [{ status: 'invalid-fee-template' }, 400, 'INVALID_FEE_TEMPLATE'],
-    [{ status: 'zero-amount' }, 400, 'ZERO_AMOUNT'],
+    [{ status: 'zero-amount-note-required' }, 400, 'ZERO_AMOUNT_NOTE_REQUIRED'],
   ])('交易結果 %o → %i %s', async (outcome, http, code) => {
     h.approve.mockResolvedValue(outcome);
     const { status, body } = await json(call().res);

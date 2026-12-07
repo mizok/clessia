@@ -5,6 +5,7 @@ import {
   inject,
   OnInit,
   signal,
+  viewChild,
 } from '@angular/core';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -16,7 +17,8 @@ import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dy
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { SkeletonModule } from 'primeng/skeleton';
 import { ParentsService, type ParentDetail, type ParentDetailStudent } from '@core/parents.service';
-import { EnrollmentsService, type ScheduleConflictWarning } from '@core/enrollments.service';
+import type { Enrollment } from '@core/enrollments.service';
+import { DirectEnrollDialogComponent } from '../../enrollments/direct-enroll-dialog.component';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import {
   GRADE_LEVEL_LABELS,
@@ -38,12 +40,6 @@ interface InlineNoticeState {
   readonly detail: string;
 }
 
-interface ConflictPrompt {
-  readonly student: ParentDetailStudent;
-  readonly cls: Class;
-  readonly warnings: readonly ScheduleConflictWarning[];
-}
-
 @Component({
   selector: 'app-parent-detail-dialog',
   standalone: true,
@@ -55,6 +51,7 @@ interface ConflictPrompt {
     SkeletonModule,
     InlineNoticeComponent,
     DialogFrameComponent,
+    DirectEnrollDialogComponent,
   ],
   providers: [DialogService],
   templateUrl: './parent-detail-dialog.component.html',
@@ -68,7 +65,6 @@ export class ParentDetailDialogComponent implements OnInit {
   private readonly viewTransition = injectViewTransition();
   private readonly ref = inject(DynamicDialogRef);
   private readonly parentsService = inject(ParentsService);
-  private readonly enrollmentsService = inject(EnrollmentsService);
   private readonly dialogService = inject(DialogService);
   private readonly overlayContainerService = inject(OverlayContainerService);
   private readonly studentsService = inject(StudentsService);
@@ -78,7 +74,9 @@ export class ParentDetailDialogComponent implements OnInit {
   protected readonly loading = signal(true);
   protected readonly enrollingStudentId = signal<string | null>(null);
   protected readonly notice = signal<InlineNoticeState | null>(null);
-  protected readonly conflictPrompt = signal<ConflictPrompt | null>(null);
+  /** 直接報名對話框的班級選單：只放剛選的那個班 */
+  protected readonly enrollClassOptions = signal<{ label: string; value: string }[]>([]);
+  private readonly directEnroll = viewChild.required(DirectEnrollDialogComponent);
   protected readonly gradeLevelLabels = GRADE_LEVEL_LABELS;
 
   protected readonly studentSuggestions = signal<Student[]>([]);
@@ -201,11 +199,8 @@ export class ParentDetailDialogComponent implements OnInit {
     });
 
     ref?.onClose.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((cls: Class | undefined) => {
-      if (cls) {
-        this.enroll(student, cls);
-      } else {
-        this.enrollingStudentId.set(null);
-      }
+      this.enrollingStudentId.set(null);
+      if (cls) this.enroll(student, cls);
     });
   }
 
@@ -213,78 +208,20 @@ export class ParentDetailDialogComponent implements OnInit {
     this.notice.set(null);
   }
 
-  protected confirmConflictEnroll(): void {
-    const prompt = this.conflictPrompt();
-    if (!prompt) {
-      return;
-    }
-
-    this.enroll(prompt.student, prompt.cls, true);
+  /**
+   * 加入班級＝報名＝開單（報名一律開單 12-07）：選好班就開直接報名對話框（預填學生與班），
+   * 計費、撞課、額滿都在對話框裡處理，這裡只等它關。
+   */
+  private enroll(student: ParentDetailStudent, cls: Class): void {
+    this.enrollClassOptions.set([{ label: cls.name, value: cls.id }]);
+    this.directEnroll().open({ student, classId: cls.id });
   }
 
-  protected cancelConflictPrompt(): void {
-    this.enrollingStudentId.set(null);
-    this.conflictPrompt.set(null);
+  protected onEnrolled(saved: Enrollment | null): void {
+    // 成功的提示由對話框的 toast 給；這裡只把頁內那行舊提示清掉
+    if (saved) this.notice.set(null);
   }
 
-  protected weekdayLabel(weekday: number): string {
-    return ['一', '二', '三', '四', '五', '六', '日'][weekday - 1] ?? `${weekday}`;
-  }
-
-  private enroll(student: ParentDetailStudent, cls: Class, force = false): void {
-    this.enrollingStudentId.set(student.id);
-    this.enrollmentsService
-      .create({ classId: cls.id, studentId: student.id, skipConflictCheck: force })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: () => {
-          this.enrollingStudentId.set(null);
-          this.conflictPrompt.set(null);
-          this.notice.set({
-            severity: 'success',
-            summary: '報名成功',
-            detail: `「${student.name}」已加入「${cls.name}」`,
-          });
-        },
-        error: (err) => {
-          this.enrollingStudentId.set(null);
-          const code = err?.error?.code;
-          const warnings = err?.error?.warnings as ScheduleConflictWarning[] | undefined;
-
-          if (code === 'SCHEDULE_CONFLICT' && warnings?.length) {
-            this.conflictPrompt.set({ student, cls, warnings });
-            this.notice.set(null);
-            return;
-          }
-
-          this.conflictPrompt.set(null);
-
-          if (code === 'OVER_QUOTA') {
-            this.notice.set({
-              severity: 'error',
-              summary: '班級人數已達上限',
-              detail: '無法加入，請聯絡管理員調整上限或改選其他班級',
-            });
-            return;
-          }
-
-          if (code === 'ALREADY_ENROLLED') {
-            this.notice.set({
-              severity: 'warning',
-              summary: '已經在此班',
-              detail: `「${student.name}」已經是「${cls.name}」的成員`,
-            });
-            return;
-          }
-
-          this.notice.set({
-            severity: 'error',
-            summary: '報名失敗',
-            detail: '無法完成報名，請稍後再試',
-          });
-        },
-      });
-  }
   /**
    * **這支對話框原本沒有任何關閉入口**（#714）。
    *
