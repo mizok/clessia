@@ -34,6 +34,7 @@ import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-sco
 import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switcher.component';
 import {
   WEEKDAY_LABELS,
+  CHANGE_LABELS,
   changeLabels,
   changeText,
   formatMd,
@@ -57,13 +58,6 @@ import {
 } from '@shared/directives/step-motion.directive';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
-
-const CHANGE_KIND_LABEL = {
-  reschedule: '調課',
-  substitute: '代課',
-  cancellation: '停課',
-  uncancel: '恢復上課',
-} as const;
 
 /**
  * 家長端課表（A6 p-schedule.html，#1314）。資料全來自既有 `GET /api/me/sessions`（範圍、轉班防線、
@@ -105,7 +99,7 @@ export class ScheduleComponent implements OnInit {
   protected readonly formatMd = formatMd;
   protected readonly hhmm = hhmm;
   protected readonly taipeiStamp = taipeiStamp;
-  protected readonly changeKindLabel = CHANGE_KIND_LABEL;
+  protected readonly changeKindLabel = CHANGE_LABELS;
   protected weekdayOf(date: string): string {
     return WEEKDAY_LABELS[weekdayIndex(date)];
   }

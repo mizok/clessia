@@ -483,6 +483,45 @@ describe('家長端課表 ScheduleComponent', () => {
     expect(host().querySelector('dialog')!.textContent).not.toContain('停課，不用到班');
   });
 
+  // #2750：time_change／makeup 以前在詳情畫出空字
+  it('詳情課務異動：改時間、補課各寫出字，不是空的', () => {
+    const ch = (changeType: 'time_change' | 'makeup', over = {}) => ({
+      changeType,
+      originalDate: null,
+      originalStartTime: null,
+      originalEndTime: null,
+      newDate: null,
+      newStartTime: null,
+      newEndTime: null,
+      reason: null,
+      ...over,
+    });
+    list.mockImplementation((() =>
+      of({
+        data: [
+          session({
+            sessionId: 'tc',
+            date: '2026-10-13',
+            className: '國三理化 A 班',
+            changes: [
+              ch('time_change', { originalStartTime: '17:00', newStartTime: '18:00' }),
+              ch('makeup'),
+            ],
+          }),
+        ],
+      })) as never);
+    (host().querySelector('[aria-label="下一週"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    cards()
+      .find((el) => el.textContent?.includes('國三理化 A 班'))!
+      .click();
+    fixture.detectChanges();
+    const lines = [...host().querySelector('[data-part="changes"]')!.querySelectorAll('p.m-0')].map(
+      (p) => p.textContent!.replace(/\s+/g, ' ').trim(),
+    );
+    expect(lines.slice(1)).toEqual(['改時間 · 上課時間從 17:00 改到 18:00', '補課 · 本堂為補課']);
+  });
+
   // 這兩條是 #1523 讀 diff 抓到的：回應要綁孩子／週，不能「後回來的就贏」
   describe('切孩子、切週的資料歸屬', () => {
     const flush = async () => {

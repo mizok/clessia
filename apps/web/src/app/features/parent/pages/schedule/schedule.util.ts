@@ -103,11 +103,13 @@ export function heroOf(sessions: readonly ParentSession[], today: string, nowMin
   return next ? { kind: 'next', session: next } : { kind: 'none' };
 }
 
-const CHANGE_LABELS: Record<ParentSessionChange['changeType'], string> = {
+export const CHANGE_LABELS: Record<ParentSessionChange['changeType'], string> = {
   reschedule: '調課',
   substitute: '代課',
   cancellation: '停課',
   uncancel: '恢復上課',
+  time_change: '改時間',
+  makeup: '補課',
 };
 
 /** 卡片上的異動 chip：改期、代課、停課各一個（代課旗標與 substitute 異動只留一個） */
@@ -135,5 +137,16 @@ export function changeText(c: ParentSessionChange, s: ParentSession): string {
       return '本堂停課';
     case 'uncancel':
       return '本堂照常上課';
+    case 'time_change': {
+      const from = hhmm(c.originalStartTime);
+      const to = hhmm(c.newStartTime);
+      return from && to ? `上課時間從 ${from} 改到 ${to}` : '本堂上課時間有調整';
+    }
+    case 'makeup':
+      return '本堂為補課';
+    default: {
+      const unreachable: never = c.changeType;
+      return unreachable;
+    }
   }
 }
