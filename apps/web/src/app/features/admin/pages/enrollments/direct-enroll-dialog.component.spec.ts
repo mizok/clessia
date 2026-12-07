@@ -308,6 +308,20 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       expect(cmp.agreedDiffers()).toBe(false);
     });
 
+    // 方案本身就是 0 元時「跟方案不同」不成立，但 0 元仍是免收、API 要原因 —— 不能只比方案金額
+    it('方案本身 0 元、談定 0：照樣要寫原因', () => {
+      const { cmp, fill, fixture, hint } = setup(['manage_finance']);
+      fill();
+      cmp.templates.set([
+        ...TEMPLATES,
+        { id: 'ft-0', name: '公益班', billingMode: 'monthly', amount: 0 },
+      ]);
+      cmp.feeTemplateId.set('ft-0');
+      cmp.onAgreed(0);
+      fixture.detectChanges();
+      expect(hint()).toBe('還沒填：金額跟方案不同的原因');
+    });
+
     it.each([
       ['ZERO_AMOUNT_NOTE_REQUIRED', '0 元要寫原因（為什麼不收）'],
       ['FINANCE_REQUIRED', '議價、免費需要財務權限'],

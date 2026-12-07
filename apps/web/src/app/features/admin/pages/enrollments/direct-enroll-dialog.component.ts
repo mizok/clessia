@@ -142,6 +142,8 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
                 <app-select-field
                   label="費用方案"
                   labelSize="md"
+                  placeholder="選一個方案"
+                  [required]="true"
                   [options]="templateOptions()"
                   [value]="feeTemplateId()"
                   (valueChange)="feeTemplateId.set($event)"
