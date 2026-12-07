@@ -19,7 +19,8 @@ import type { ChildDb } from '../../lib/child-db';
 const ParentInvoiceItemSchema = z
   .object({
     id: DbUuidSchema,
-    type: z.enum(['tuition', 'meal', 'session_pack', 'adjustment']),
+    /** `trial`＝試聽單（④）：安排試聽開的，0 元或試聽費 */
+    type: z.enum(['tuition', 'meal', 'session_pack', 'adjustment', 'trial']),
     amount: z.number(),
     periodMonth: z.string().nullable(),
     /** 班名（#1314 PP2）：掛在報名的明細才有；餐費等沒報名的 → null */
@@ -143,6 +144,8 @@ function toParentInvoice(
   classNames: ReadonlyMap<string, string>,
   periodNames: ReadonlyMap<string, string>,
   reports: ReadonlyMap<string, ParentReport>,
+  /** 試聽單 id → 試聽的班名（④）：試聽明細沒有報名，明細的 note 又不外流 */
+  trialClassNames: ReadonlyMap<string, string> = new Map(),
 ) {
   return {
     id: invoice.id,
@@ -158,7 +161,10 @@ function toParentInvoice(
       type: item.type,
       amount: item.amount,
       periodMonth: item.periodMonth,
-      className: (item.enrollmentId && classNames.get(item.enrollmentId)) || null,
+      className:
+        (item.type === 'trial'
+          ? trialClassNames.get(invoice.id)
+          : item.enrollmentId && classNames.get(item.enrollmentId)) || null,
       billingPeriodName: (item.billingPeriodId && periodNames.get(item.billingPeriodId)) || null,
     })),
     payments: invoice.payments.map((payment) => ({
@@ -323,7 +329,7 @@ app.openapi(
     // 分頁截斷不能拿來算；而排序是「待繳依期限」，DB 單一 order 排不出這種分組順序。
     // ponytail: 一個孩子幾十到幾百張；真的上千張再改成 DB 端分組排序。
     const today = getCurrentTaipeiDateString();
-    const [allResult, paymentInfo, termResult, enrollmentNames, periodRows, reportRows] =
+    const [allResult, paymentInfo, termResult, enrollmentNames, periodRows, reportRows, trialRows] =
       await Promise.all([
         childDb.from('invoices', 'student_id').select(INVOICE_SELECT).eq('student_id', childId),
         readPaymentInfo(childDb, childId),
@@ -344,6 +350,11 @@ app.openapi(
           .select('invoice_id, status, last5, amount, created_at')
           .eq('student_id', childId)
           .order('created_at', { ascending: false }),
+        // 試聽單 → 試聽的班名（④）。改安排作廢的舊單不再連著申請，那張就只寫「試聽」
+        childDb
+          .from('trial_requests', 'student_id')
+          .select('invoice_id, classes(name)')
+          .eq('student_id', childId),
       ]);
 
     if (
@@ -352,7 +363,8 @@ app.openapi(
       termResult.error ||
       enrollmentNames.error ||
       periodRows.error ||
-      reportRows.error
+      reportRows.error ||
+      trialRows.error
     ) {
       return c.json({ error: '讀取帳單失敗', code: 'FETCH_BILLING_FAILED' }, 500);
     }
@@ -363,6 +375,11 @@ app.openapi(
     for (const row of enrollmentNames.rows) {
       const name = (row['classes'] as { name?: string } | null)?.name;
       if (name) classNames.set(row['id'] as string, name);
+    }
+    const trialClassNames = new Map<string, string>();
+    for (const row of (trialRows.data ?? []) as unknown as Array<Record<string, unknown>>) {
+      const name = (row['classes'] as { name?: string } | null)?.name;
+      if (row['invoice_id'] && name) trialClassNames.set(row['invoice_id'] as string, name);
     }
     const periodNames = new Map(
       ((periodRows.data ?? []) as unknown as Array<{ id: string; name: string }>).map((r) => [
@@ -376,7 +393,9 @@ app.openapi(
     const allInvoices = sortForParent(allRows.map((row) => toInvoiceResponse(row)));
     const mapped = allInvoices
       .slice(from, from + pageSize)
-      .map((invoice) => toParentInvoice(invoice, classNames, periodNames, reports));
+      .map((invoice) =>
+        toParentInvoice(invoice, classNames, periodNames, reports, trialClassNames),
+      );
     const pendingDues = allInvoices
       .filter((invoice) => isOpenInvoice(invoice.status) && invoice.dueDate !== null)
       .map((invoice) => invoice.dueDate!); // 已依期限升冪

@@ -216,6 +216,39 @@ describe('GET /api/me/billing', () => {
     expect(items[0]['className']).toBe('國三數學');
   });
 
+  // ④：試聽單的明細沒有報名、note 不外流 → 班名從試聽申請反查（申請連著的那張單才有）
+  it('試聽明細：type trial、className 是試聽的班；改安排作廢的舊單沒有班名', async () => {
+    const trialInv = (id: string) => ({
+      ...UNPAID_INVOICE,
+      id,
+      invoice_items: [
+        { ...UNPAID_INVOICE.invoice_items[0], id: `item-${id}`, type: 'trial', amount: 0 },
+      ],
+    });
+    const current = trialInv('11111111-1111-1111-1111-111111111111');
+    const old = trialInv('22222222-2222-2222-2222-222222222222');
+    const childDb = fakeChildDb([current, old], [current, old]);
+    childDb.from = ((table: string) => ({
+      pluck: async () => ({ rows: [], ids: [], error: null }),
+      select: () =>
+        chainable(() =>
+          table === 'trial_requests'
+            ? {
+                data: [{ invoice_id: current.id, classes: { name: '國一數學 A 班' } }],
+                error: null,
+              }
+            : { data: [current, old], error: null, count: 2 },
+        ),
+    })) as never;
+    const res = await appWith(['parent'], [CHILD_ID], childDb).request(`/?childId=${CHILD_ID}`);
+    const body = (await res.json()) as {
+      data: Array<{ id: string; items: Array<Record<string, unknown>> }>;
+    };
+    const byId = new Map(body.data.map((inv) => [inv.id, inv.items[0]!]));
+    expect(byId.get(current.id)).toMatchObject({ type: 'trial', className: '國一數學 A 班' });
+    expect(byId.get(old.id)).toMatchObject({ type: 'trial', className: null });
+  });
+
   // 家長繳費重做 Q3：期繳明細只有 billing_period_id，家長端要看得到是哪一期（只回名稱、不回 id）
   it('期繳明細帶收費期間名；月繳明細 null；不回 billingPeriodId', async () => {
     const periodItem = {

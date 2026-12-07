@@ -1,3 +1,4 @@
+import { TRIAL_ROSTER_STATUSES } from '../../lib/trial-roster';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed } from '../../lib/child-scope';
@@ -68,6 +69,8 @@ const ParentSessionSchema = z
     endTime: z.string().nullable(),
     /** 停課的堂照樣回（家長最需要知道的就是「這堂不上了」） */
     status: z.enum(['scheduled', 'completed', 'cancelled']),
+    /** 這堂是孩子的試聽（④，計畫席 12-08）：課表標「試聽」；不推請假（試聽不能請假） */
+    trial: z.boolean(),
     classId: DbUuidSchema,
     className: z.string().nullable(),
     courseName: z.string().nullable(),
@@ -184,7 +187,21 @@ app.openapi(
       .from('enrollments', 'student_id')
       .pluck('class_id, effective_from, effective_to', 'class_id', childId);
     if (enrollmentError) return failed();
-    if (classIds.length === 0) return c.json({ data: [] }, 200);
+
+    // 試聽的堂（④）：孩子已排定／已完成的試聽掛的那幾堂。試聽生多半還沒報名，所以不能先看報名就收工
+    const trialResult = await childDb
+      .from('trial_requests', 'student_id')
+      .select(`status, trial_sessions(sessions(${SESSION_SELECT}))`)
+      .eq('student_id', childId)
+      .in('status', TRIAL_ROSTER_STATUSES);
+    if (trialResult.error) return failed();
+    const trialSessions = ((trialResult.data ?? []) as unknown as Row[])
+      .flatMap((tr) => many(tr['trial_sessions']).map((ts) => one(ts['sessions'])))
+      .filter((se): se is Row => {
+        const date = se?.['session_date'] as string | undefined;
+        return !!date && date >= dateFrom && date <= dateTo;
+      });
+    if (classIds.length === 0 && trialSessions.length === 0) return c.json({ data: [] }, 200);
 
     const ranges: EnrollmentRange[] = enrollmentRows.map((row) => ({
       classId: row['class_id'] as string,
@@ -192,17 +209,22 @@ app.openapi(
       effectiveTo: (row['effective_to'] as string | null) ?? null,
     }));
 
+    const none = Promise.resolve({ data: [] as unknown[], error: null });
     const [sessionResult, examResult, checkinResult, leaveResult] = await Promise.all([
-      childDb
-        .fromScopedIds('sessions', 'class_id', classIds)
-        .select(SESSION_SELECT)
-        .gte('session_date', dateFrom)
-        .lte('session_date', dateTo),
-      childDb
-        .fromScopedIds('academy_exam_classes', 'class_id', classIds)
-        .select('class_id, academy_exams!inner(exam_date, name)')
-        .gte('academy_exams.exam_date', dateFrom)
-        .lte('academy_exams.exam_date', dateTo),
+      classIds.length === 0
+        ? none
+        : childDb
+            .fromScopedIds('sessions', 'class_id', classIds)
+            .select(SESSION_SELECT)
+            .gte('session_date', dateFrom)
+            .lte('session_date', dateTo),
+      classIds.length === 0
+        ? none
+        : childDb
+            .fromScopedIds('academy_exam_classes', 'class_id', classIds)
+            .select('class_id, academy_exams!inner(exam_date, name)')
+            .gte('academy_exams.exam_date', dateFrom)
+            .lte('academy_exams.exam_date', dateTo),
       childDb
         .from('daily_checkins', 'student_id')
         .select('checkin_date, checked_in_at, campus_id')
@@ -222,10 +244,20 @@ app.openapi(
     const leaves = ((leaveResult.data ?? []) as unknown as Row[]).map(toLeaveWindow);
 
     // 轉班防線：只用「讀過的班」查到的堂，要再落在那個班的在籍區間內
-    const sessions = ((sessionResult.data ?? []) as unknown as Row[])
-      .filter(
-        (s) => countEnrolledOn(ranges, s['class_id'] as string, s['session_date'] as string) > 0,
-      )
+    const enrolledSessions = ((sessionResult.data ?? []) as unknown as Row[]).filter(
+      (s) => countEnrolledOn(ranges, s['class_id'] as string, s['session_date'] as string) > 0,
+    );
+    // 在籍的堂優先（同一堂又是試聽 → 照在籍算，不標試聽）
+    const enrolledIds = new Set(enrolledSessions.map((s) => s['id'] as string));
+    const trialIds = new Set<string>();
+    for (const s of trialSessions)
+      if (!enrolledIds.has(s['id'] as string)) trialIds.add(s['id'] as string);
+    const sessions = [
+      ...enrolledSessions,
+      ...[...new Map(trialSessions.map((s) => [s['id'] as string, s])).values()].filter((s) =>
+        trialIds.has(s['id'] as string),
+      ),
+    ]
       // ponytail: 記憶體排序 —— 窗最多 42 天、一個孩子的堂數是個位到兩位數
       .sort((a, b) =>
         `${a['session_date']} ${a['start_time']}`.localeCompare(
@@ -278,9 +310,11 @@ app.openapi(
       });
       // 有紀錄照紀錄；沒紀錄、沒停課、有假單蓋到 → 請假（#2693）。不推的話首頁、課表會在
       // 點名前把請假的堂說成「有課」「還沒上課」，跟出缺席頁的「請假」矛盾
+      const trial = trialIds.has(s['id'] as string);
       const attendanceStatus =
         attendanceByEvent.get(s['event_id']) ??
-        (s['status'] !== 'cancelled' &&
+        (!trial &&
+        s['status'] !== 'cancelled' &&
         leaves.some((l) =>
           leaveCoversSession(l, {
             sessionId: s['id'] as string,
@@ -298,6 +332,7 @@ app.openapi(
         startTime: hhmm(s['start_time']),
         endTime: hhmm(s['end_time']),
         status: s['status'] as 'scheduled' | 'completed' | 'cancelled',
+        trial,
         classId: s['class_id'] as string,
         className: (classRow?.['name'] as string | undefined) ?? null,
         courseName: (one(classRow?.['courses'])?.['name'] as string | undefined) ?? null,
