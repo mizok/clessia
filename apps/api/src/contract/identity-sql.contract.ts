@@ -127,6 +127,37 @@ run('身分 SQL 對真 Postgres（Hyperdrive A）', () => {
     }
   });
 
+  // #2861 審核 S2／S7：c1 的 org 過濾也要套在學生列上。user_id 雖然 UNIQUE，DB 仍允許別 org 的學生指到這個帳號。
+  // REST 看不到未提交的交易，所以真的寫一筆別 org 的學生、finally 刪掉（連同那個 org）
+  it('只看本 org：別 org 的學生列指到這個帳號 → SQL 與 REST 都不撈進來', async () => {
+    const { rows } = await pool.query<{ user_id: string; org_id: string }>(
+      `select s.user_id, s.org_id::text from public.staff s
+        where s.status = 'active'
+          and not exists (select 1 from public.students x where x.user_id = s.user_id)
+        limit 1`,
+    );
+    const me = rows[0]!;
+    const { rows: org } = await pool.query<{ id: string }>(
+      `insert into public.organizations (name) values ('別的補習班（#2861 contract）') returning id::text`,
+    );
+    const otherOrg = org[0]!.id;
+    try {
+      await pool.query(
+        `insert into public.students (org_id, name, grade, user_id) values ($1::uuid, '別 org 的學生帳號', 'J1', $2)`,
+        [otherOrg, me.user_id],
+      );
+      const viaSql = await loadIdentityViaSql(pool, me.user_id, me.org_id);
+      const viaRest = await loadIdentity(supabase, me.user_id, me.org_id);
+      expect(viaSql!.studentRows).toEqual([]);
+      expect(viaRest!.studentRows).toEqual([]);
+      // 對照：用那個 org 查得到，證明這筆真的寫進去、是 org 條件擋掉的
+      expect((await loadIdentity(supabase, me.user_id, otherOrg))!.studentRows).toHaveLength(1);
+    } finally {
+      await pool.query('delete from public.students where org_id = $1::uuid', [otherOrg]);
+      await pool.query('delete from public.organizations where id = $1::uuid', [otherOrg]);
+    }
+  });
+
   it('只看本 org：同一個人在別 org 的停用 staff 列、家長列（含關聯學生）都不會被撈進來（交易內建、最後 rollback）', async () => {
     const client = await pool.connect();
     try {

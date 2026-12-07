@@ -1038,6 +1038,32 @@ describe('authMiddleware：學生帳號', () => {
     expect(((await res.json()) as { roles: string[] }).roles).toEqual([]);
   });
 
+  // 同時有 parent 與 student 角色（不該發生，建帳號時擋）：選了學生身分 → 這個請求只帶學生的授權與範圍
+  it('parent＋student 選了學生身分（X-Active-Role: student）→ roles 只剩 student、scope 只有自己', async () => {
+    clearIdentityCache();
+    getSession.mockResolvedValue({ user: { id: 'user-both', orgId: 'org-1' } });
+    const results: Record<string, unknown[]> = {
+      user_roles: [
+        { role: 'parent', permissions: [] },
+        { role: 'student', permissions: [] },
+      ],
+      parents: [{ status: 'active', parent_student_relations: [{ student_id: 'kid-1' }] }],
+      students: [{ id: 'st-1', is_active: true, account_active: true }],
+    };
+    fromMock.mockImplementation((table: string) => ({
+      select: () => ({
+        eq: () => eqChain(Promise.resolve({ data: results[table] ?? [], error: null })),
+      }),
+    }));
+    const app = new Hono<AppEnv>();
+    app.use('*', authMiddleware);
+    app.get('/whoami', (c) =>
+      c.json({ roles: c.get('roles'), studentScope: c.get('studentScope') }),
+    );
+    const res = await app.request('/whoami', { headers: { 'X-Active-Role': 'student' } });
+    expect(await res.json()).toEqual({ roles: ['student'], studentScope: ['st-1'] });
+  });
+
   it('SQL 與 REST 算出同一份（students 的 status 折法一致）', async () => {
     poolForTest = {
       query: vi.fn().mockResolvedValue({

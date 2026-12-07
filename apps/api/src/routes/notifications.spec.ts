@@ -87,6 +87,8 @@ describe('notificationRoleFor', () => {
     expect(notificationRoleFor(['teacher', 'parent'], null)).toBe('teacher');
     expect(notificationRoleFor(['parent'], null)).toBe('parent');
     expect(notificationRoleFor(['admin'], null)).toBe('admin');
+    // 學生帳號 v1：只有學生身分、沒帶 X-Active-Role → 看學生自己的通知，不是 null（空收件匣）
+    expect(notificationRoleFor(['student'], null)).toBe('student');
     expect(notificationRoleFor([], null)).toBeNull();
   });
 });

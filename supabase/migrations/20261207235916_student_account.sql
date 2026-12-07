@@ -13,8 +13,10 @@
 --    學生還在讀、只是先不讓他登入。身分查詢把兩者 AND 起來當成這個帳號的狀態
 --    （學生停用 → 帳號跟著停）。
 --
--- 純加值加欄，「套完才部署」與「部署完才套」都安全：舊程式碼不讀這兩欄、不寫這個值；
--- 新程式碼在套之前不會有人被指派成 student（建帳號的 UI 在第三張 PR）。
+-- **schema 類：要先套完才能部署**（deploying.md「檔頭寫『都安全』要自己核」）——同一張 PR 的
+-- auth middleware 身分查詢（identity-sql.ts、loadIdentity）會讀 students.user_id／account_active，
+-- 欄位不存在時每一個登入請求都 500。CI 的 migrate → deploy 順序天然滿足；手動先部署 api 就會壞。
+-- 反方向（套了、舊程式碼還在跑）安全：舊程式碼不讀這兩欄、不寫這個值。
 -- ADD VALUE 不能跟「使用這個新值」放在同一個交易 —— 這支只加值、不用它。
 -- ============================================================
 ALTER TYPE public.user_role ADD VALUE IF NOT EXISTS 'student';
