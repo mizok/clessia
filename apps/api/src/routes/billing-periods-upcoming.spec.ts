@@ -49,9 +49,11 @@ async function get(
   return { res, body: (await res.json()) as { data: Array<Record<string, unknown>> }, queried };
 }
 
-const period = (id: string, start: string, end: string) => ({
+// 期與報名的方案都在「學期制」—— 期 run 只收方案期制＝這期期制的報名（billing-rules 規則 1「期制」）
+const period = (id: string, start: string, end: string, calendar_id = 'cal-term') => ({
   id,
   org_id: 'org-1',
+  calendar_id,
   name: `期 ${id}`,
   start_date: start,
   end_date: end,
@@ -62,6 +64,7 @@ const enrollment = (over: Row = {}) => ({
   billing_mode: 'period',
   effective_from: '2026-09-01',
   effective_to: null,
+  fee_templates: { calendar_id: 'cal-term' },
   ...over,
 });
 
@@ -125,6 +128,26 @@ describe('GET /api/billing-periods/upcoming-unbilled（#1293）', () => {
       ],
     });
     expect(body.data.map((d) => d['periodId'])).toEqual(['voided']);
+  });
+
+  it('只數方案期制＝這期期制的報名：別期制、沒方案的期繳報名不算（期制）', async () => {
+    const { body } = await get({
+      billing_periods: [
+        period('term', '2026-10-15', '2027-01-31'),
+        period('exam', '2026-10-16', '2027-01-31', 'cal-exam'),
+      ],
+      enrollments: [
+        enrollment(),
+        enrollment(),
+        enrollment({ fee_templates: { calendar_id: 'cal-exam' } }),
+        enrollment({ fee_templates: null }),
+      ],
+      invoice_items: [],
+    });
+    expect(body.data.map((d) => [d['periodId'], d['pendingEnrollmentCount']])).toEqual([
+      ['term', 2],
+      ['exam', 1],
+    ]);
   });
 
   it('沒有該開的（沒有在讀的期繳報名與這期重疊）→ 不列', async () => {

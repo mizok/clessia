@@ -1,9 +1,11 @@
 <!-- 共用殼（#2290） -->
-<app-dialog-frame
-  [title]="isEditing() ? '編輯收費期間' : '新增收費期間'"
-  (closed)="cancel()"
->
+<app-dialog-frame [title]="isEditing() ? '編輯收費期間' : '新增收費期間'" (closed)="cancel()">
   <div class="flex flex-col gap-4">
+    <!-- 期制在這裡只是字：期從期制的章裡建，建了就不換期制 -->
+    <p class="m-0 text-md text-zinc-600" data-testid="period-calendar">
+      期制：<span class="font-semibold text-zinc-900">{{ calendar()?.name }}</span
+      >　同一期制裡的期不能重疊
+    </p>
     <div class="flex flex-col gap-2">
       <label class="text-sm font-medium text-zinc-600" for="bp-name">期間名稱 *</label>
       <input
@@ -37,6 +39,12 @@
         [ngModel]="form().endDate"
         (ngModelChange)="update('endDate', $event)"
       />
+      <!-- 日期的錯（結束日早於開始日、跟同期制的期重疊）放在日期欄下：要改的就是日期 -->
+      @if (dateError()) {
+        <small class="text-sm text-error-700" role="alert" data-testid="date-error">{{
+          dateError()
+        }}</small>
+      }
     </div>
   </div>
 

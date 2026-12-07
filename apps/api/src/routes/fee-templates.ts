@@ -4,6 +4,7 @@ import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 import { DbUuidSchema } from '../lib/validation';
+import { findInOrg } from '../lib/org-scope';
 
 /**
  * 價目表：org 層的定價，報名時挑選。
@@ -16,6 +17,10 @@ import { DbUuidSchema } from '../lib/validation';
  * 看得懂當初引用的是什麼。真的要刪的話 FK 是 RESTRICT，被引用過就刪不掉。
  *
  * 沒有分頁 —— 一個機構的價目表是十幾筆的量級，同 billing-periods。
+ *
+ * **期繳方案指一個期制**（`calendar_id`，DB CHECK：period 非空、其他模式為空）：報名的期制＝它方案的期制，
+ * 期 run 靠它挑報名（billing-rules 規則 1「期制」）。有報名在用的方案不能換期制 —— 那等於把那些
+ * 報名搬到另一組期去收；要換就建新方案。
  */
 
 const BILLING_MODES = ['monthly', 'period', 'session_pack'] as const;
@@ -26,6 +31,8 @@ const FeeTemplateSchema = z
     orgId: DbUuidSchema,
     name: z.string(),
     billingMode: z.enum(BILLING_MODES),
+    /** 期繳方案的期制；其他模式一定是 null */
+    calendarId: DbUuidSchema.nullable(),
     amount: z.number(),
     isActive: z.boolean(),
     createdAt: z.string(),
@@ -52,6 +59,8 @@ const CreateFeeTemplateSchema = z
     // 台幣沒有小數 —— 整數存，避免「1000.00 vs 1000.0」的比對問題
     amount: z.number().int().min(0).openapi({ example: 4500 }),
     isActive: z.boolean().optional(),
+    /** 期繳必填、其他模式不給 */
+    calendarId: DbUuidSchema.nullable().optional(),
   })
   .openapi('CreateFeeTemplate');
 
@@ -61,6 +70,7 @@ const UpdateFeeTemplateSchema = z
     billingMode: z.enum(BILLING_MODES).optional(),
     amount: z.number().int().min(0).optional(),
     isActive: z.boolean().optional(),
+    calendarId: DbUuidSchema.nullable().optional(),
   })
   .openapi('UpdateFeeTemplate');
 
@@ -96,12 +106,37 @@ function mapFeeTemplate(row: Record<string, unknown>) {
     orgId: row['org_id'] as string,
     name: row['name'] as string,
     billingMode: row['billing_mode'] as (typeof BILLING_MODES)[number],
+    calendarId: (row['calendar_id'] as string | null) ?? null,
     // numeric 從 postgrest 回來是字串
     amount: Number(row['amount']),
     isActive: row['is_active'] as boolean,
     createdAt: row['created_at'] as string,
     updatedAt: row['updated_at'] as string,
   };
+}
+
+/**
+ * 模式與期制要配得起來（DB CHECK 的同一條，在這裡先回 400 講人話）。期繳的期制要是這個機構、還在用的。
+ * 回 null＝沒問題。
+ */
+async function calendarProblem(
+  supabase: AppEnv['Variables']['supabase'],
+  orgId: string,
+  billingMode: string,
+  calendarId: string | null,
+): Promise<{ status: 400 | 404; error: string; code: string } | null> {
+  if (billingMode !== 'period') {
+    return calendarId
+      ? { status: 400, error: '只有期繳方案要選期制', code: 'CALENDAR_NOT_ALLOWED' }
+      : null;
+  }
+  if (!calendarId) return { status: 400, error: '期繳方案要選一個期制', code: 'CALENDAR_REQUIRED' };
+  const calendar = await findInOrg(supabase, 'billing_calendars', orgId, calendarId, 'id, is_active');
+  if (!calendar) return { status: 404, error: '期制不存在', code: 'CALENDAR_NOT_FOUND' };
+  if (!calendar['is_active']) {
+    return { status: 400, error: '這個期制已停用，請選別的期制', code: 'CALENDAR_INACTIVE' };
+  }
+  return null;
 }
 
 const app = new OpenAPIHono<AppEnv>();
@@ -200,7 +235,11 @@ app.openapi(
         description: '成功',
         content: { 'application/json': { schema: z.object({ data: FeeTemplateSchema }) } },
       },
-      400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      400: {
+        description: '驗證錯誤（含期制跟模式配不起來）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: { description: '期制不存在', content: { 'application/json': { schema: ErrorSchema } } },
       409: { description: '名稱重複', content: { 'application/json': { schema: ErrorSchema } } },
       500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
@@ -211,10 +250,15 @@ app.openapi(
     const userId = c.get('userId');
     const body = c.req.valid('json');
 
+    const calendarId = body.calendarId ?? null;
+    const problem = await calendarProblem(supabase, orgId, body.billingMode, calendarId);
+    if (problem) return c.json({ error: problem.error, code: problem.code }, problem.status);
+
     const insert: Record<string, unknown> = {
       org_id: orgId,
       name: body.name,
       billing_mode: body.billingMode,
+      calendar_id: calendarId,
       amount: body.amount,
     };
     if (body.isActive !== undefined) insert['is_active'] = body.isActive;
@@ -269,7 +313,10 @@ app.openapi(
       },
       400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
       404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
-      409: { description: '名稱重複', content: { 'application/json': { schema: ErrorSchema } } },
+      409: {
+        description: '名稱重複，或有報名在用時換期制（code CALENDAR_IN_USE）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
@@ -280,9 +327,45 @@ app.openapi(
     const { id } = c.req.valid('param');
     const body = c.req.valid('json');
 
+    const existing = await findInOrg(supabase, 'fee_templates', orgId, id, 'billing_mode, calendar_id');
+    if (!existing) return c.json({ error: '價目表不存在', code: 'NOT_FOUND' }, 404);
+
+    // 改成非期繳＝期制跟著清掉；期繳沒給就沿用原本的
+    const mode = body.billingMode ?? (existing['billing_mode'] as string);
+    const calendarId =
+      mode !== 'period'
+        ? (body.calendarId ?? null)
+        : body.calendarId !== undefined
+          ? body.calendarId
+          : ((existing['calendar_id'] as string | null) ?? null);
+    const calendarChanged = calendarId !== ((existing['calendar_id'] as string | null) ?? null);
+    if (calendarChanged || mode !== existing['billing_mode']) {
+      const problem = await calendarProblem(supabase, orgId, mode, calendarId);
+      if (problem) return c.json({ error: problem.error, code: problem.code }, problem.status);
+    }
+    if (calendarChanged) {
+      // 換期制＝把在用的報名搬去另一組期收，不讓它悄悄發生
+      const { count, error: countError } = await supabase
+        .from('enrollments')
+        .select('id', { count: 'exact', head: true })
+        .eq('org_id', orgId)
+        .eq('fee_template_id', id);
+      if (countError) return c.json({ error: '查詢引用數失敗', code: 'DB_ERROR' }, 500);
+      if ((count ?? 0) > 0) {
+        return c.json(
+          {
+            error: `已有 ${count} 筆報名用這個方案，不能換期制或計費模式。要換請建一個新方案`,
+            code: 'CALENDAR_IN_USE',
+          },
+          409,
+        );
+      }
+    }
+
     const updates: Record<string, unknown> = {};
     if (body.name !== undefined) updates['name'] = body.name;
     if (body.billingMode !== undefined) updates['billing_mode'] = body.billingMode;
+    if (calendarChanged) updates['calendar_id'] = calendarId;
     if (body.amount !== undefined) updates['amount'] = body.amount;
     if (body.isActive !== undefined) updates['is_active'] = body.isActive;
 

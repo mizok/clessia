@@ -17,6 +17,7 @@ import { catchError, of, switchMap } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
 import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
+import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 
 import {
   EnrollmentsService,
@@ -39,6 +40,7 @@ import {
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { coveringPeriod, feeTemplateOptions, lastUsedTemplate } from './fee-template-options.util';
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -282,6 +284,7 @@ export class DirectEnrollDialogComponent {
   private readonly studentsService = inject(StudentsService);
   private readonly feeTemplatesService = inject(FeeTemplatesService);
   private readonly billingPeriodsService = inject(BillingPeriodsService);
+  private readonly billingCalendarsService = inject(BillingCalendarsService);
   private readonly messageService = inject(MessageService);
   private readonly today = inject(SystemClockService).todayTaipei;
   private readonly injector = inject(Injector);
@@ -317,19 +320,26 @@ export class DirectEnrollDialogComponent {
   protected readonly conflicts = signal<readonly ScheduleConflictWarning[]>([]);
   private readonly templates = signal<readonly FeeTemplate[]>([]);
   private readonly periods = signal<readonly BillingPeriod[]>([]);
+  private readonly calendars = signal<readonly BillingCalendar[]>([]);
   protected readonly invoice = signal<InvoiceChoice>('none');
   protected readonly sessionCount = signal<number | null>(null);
   /** 伺服器試算（月繳、期繳）；參數不齊、堂數制回 null */
   private readonly preview = signal<ProrationPreview | null>(null);
   private saved: Enrollment | null = null;
 
-  /** 方案只列選定模式的（月繳的方案套在期繳生身上，月結會算錯錢） */
+  /**
+   * 方案只列選定模式的（月繳的方案套在期繳生身上，月結會算錯錢）。期繳依期制排、標籤帶期制名：
+   * 報名的期制＝它方案的期制（billing-rules 規則 1「期制」）
+   */
   protected readonly templateOptions = computed<SelectFieldOption<string | null>[]>(() => [
     // 開帳單要有方案才算得出首期
     ...(this.invoice() === 'create' ? [] : [{ label: '未指定', value: null }]),
-    ...this.templates()
-      .filter((t) => t.billingMode === this.mode())
-      .map((t) => ({ label: `${t.name}（$${t.amount.toLocaleString()}）`, value: t.id })),
+    ...feeTemplateOptions(
+      this.templates(),
+      this.calendars(),
+      this.mode(),
+      (amount) => `$${amount.toLocaleString()}`,
+    ),
   ]);
 
   private readonly pickedStudent = computed(() => {
@@ -337,16 +347,14 @@ export class DirectEnrollDialogComponent {
     return s && typeof s === 'object' ? s : null;
   });
 
-  /** 期繳的首期 = 涵蓋生效起的那期；重疊取最晚開始（同 API 的 ORDER BY start_date DESC） */
-  private readonly coveringPeriod = computed(() => {
-    const day = this.from();
-    if (!day) return null;
-    return (
-      this.periods()
-        .filter((p) => p.startDate <= day && day <= p.endDate)
-        .sort((a, b) => b.startDate.localeCompare(a.startDate))[0] ?? null
-    );
-  });
+  /** 期繳的首期 = 方案期制裡涵蓋生效起的那期（同 API `enrollment-first-invoice`） */
+  private readonly coveringPeriod = computed(() =>
+    coveringPeriod(
+      this.periods(),
+      this.templates().find((t) => t.id === this.feeTemplateId()),
+      this.from(),
+    ),
+  );
 
   private readonly previewParams = computed(() => {
     const feeTemplateId = this.feeTemplateId();
@@ -387,7 +395,7 @@ export class DirectEnrollDialogComponent {
     if (missing.length) return `還沒填：${missing.join('、')}`;
     if (this.to() && this.to() < this.from()) return '生效迄不能早於生效起';
     if (creating && this.mode() === 'period' && !this.coveringPeriod()) {
-      return '沒有涵蓋生效起的繳費期，先到繳費期設定新增';
+      return '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
     }
     return null;
   });
@@ -426,6 +434,11 @@ export class DirectEnrollDialogComponent {
       // 方案載不到只是少一個選單，報名照樣能送（之後在 ⋯ 的計費設定補）
       error: () => this.templates.set([]),
     });
+    // 期制名只用來排、標方案；讀不到就不標
+    this.billingCalendarsService.list().subscribe({
+      next: (res) => this.calendars.set(res.data),
+      error: () => this.calendars.set([]),
+    });
     if (this.canInvoice) {
       this.billingPeriodsService.list().subscribe({
         next: (res) => this.periods.set(res.data),
@@ -453,6 +466,24 @@ export class DirectEnrollDialogComponent {
   protected onStudent(value: Student | string | null): void {
     this.student.set(value);
     this.clearOutcome();
+    if (value && typeof value === 'object') this.preselectLastTemplate(value.id);
+  }
+
+  /**
+   * 學生有既有報名：預選上次的方案（連同它的計費模式）。只在還沒選方案時套 ——
+   * 行政已經選了就不蓋掉；讀不到就算了，不擋報名。
+   */
+  private preselectLastTemplate(studentId: string): void {
+    this.enrollmentsService.list({ studentId, pageSize: 20 }).subscribe({
+      next: (res) => {
+        if (this.feeTemplateId() || this.pickedStudent()?.id !== studentId) return;
+        const last = lastUsedTemplate(res.data, this.templates());
+        if (!last) return;
+        this.mode.set(last.billingMode);
+        this.feeTemplateId.set(last.id);
+      },
+      error: () => undefined,
+    });
   }
 
   protected onMode(mode: BillingMode): void {

@@ -1,0 +1,61 @@
+<!-- 共用殼（#2290） -->
+<app-dialog-frame [title]="isEditing() ? '編輯期制' : '新增期制'" (closed)="cancel()">
+  <form id="bc-form" class="flex flex-col gap-4" (ngSubmit)="save()">
+    <p class="m-0 text-md text-zinc-600">
+      期制是一組不重疊的期，例如「國中部學期制」「會考衝刺制」。期繳方案選一個期制，報名就照它的期收。
+    </p>
+    <div class="flex flex-col gap-2">
+      <label class="text-sm font-medium text-zinc-600" for="bc-name">期制名稱 *</label>
+      <input
+        id="bc-name"
+        name="name"
+        type="text"
+        pInputText
+        maxlength="100"
+        placeholder="如：國中部學期制"
+        [attr.aria-invalid]="nameError() ? true : null"
+        [attr.aria-describedby]="nameError() ? 'bc-name-error' : null"
+        [ngModel]="name()"
+        (ngModelChange)="name.set($event); nameError.set(null)"
+      />
+      @if (nameError()) {
+        <small id="bc-name-error" class="text-sm text-error-700" data-testid="name-error">{{
+          nameError()
+        }}</small>
+      }
+    </div>
+    <div class="flex flex-col gap-2">
+      <label class="text-sm font-medium text-zinc-600" for="bc-desc">說明</label>
+      <input
+        id="bc-desc"
+        name="description"
+        type="text"
+        pInputText
+        maxlength="500"
+        placeholder="如：上學期＋暑假、下學期＋寒假，一年兩期"
+        [ngModel]="description()"
+        (ngModelChange)="description.set($event)"
+      />
+    </div>
+  </form>
+
+  <ng-container dialogFoot>
+    <button
+      type="button"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+      [disabled]="saving()"
+      (click)="cancel()"
+    >
+      取消
+    </button>
+    <!-- 送出鈕在殼的底部列（form 外）：type=submit＋form 指回表單，只走 form 的 submit 一條路（dialog-frame.md） -->
+    <button
+      type="submit"
+      form="bc-form"
+      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 wide:h-9"
+      [attr.aria-disabled]="saving()"
+    >
+      {{ saving() ? '儲存中…' : '儲存' }}
+    </button>
+  </ng-container>
+</app-dialog-frame>
