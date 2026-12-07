@@ -14,7 +14,9 @@ const h = vi.hoisted(() => ({
   approve: vi.fn(),
   conflicts: [] as unknown[],
   notify: vi.fn(async () => undefined),
+  sync: vi.fn(async (_input: Record<string, unknown>) => undefined),
 }));
+vi.mock('../lib/enrollment-leave-sync', () => ({ syncLeaveAttendanceForEnrollment: h.sync }));
 vi.mock('../lib/notify-events', () => ({ notifyEnrollmentApproved: h.notify }));
 vi.mock('../lib/get-auth', () => ({ getAuth: () => ({ pool: h.pool }) }));
 vi.mock('../lib/enrollment-approve', () => ({ approveEnrollmentRequest: h.approve }));
@@ -180,6 +182,26 @@ describe('POST /api/parent-requests/enrollment/{id}/approve（#1726）', () => {
   });
 
   // 報名一律開單（12-07）：0 元單沒有收款可等，報名直接正式、申請直接完成
+  // 0 元單報名直接正式（同收款轉正式）→ 回補已請整天假的出勤；待繳費的不叫（等收款那條）
+  it('0 元單核准 → 回補請假出勤（帶學生、班、生效起、經手人）；待繳費不叫', async () => {
+    h.sync.mockClear();
+    expect((await call().res).status).toBe(200);
+    expect(h.sync).not.toHaveBeenCalled();
+
+    h.approve.mockResolvedValue({ ...DONE, enrollmentStatus: 'active', amount: 0 });
+    const res = await call({ body: { ...BODY, agreedAmount: 0, adjustmentNote: '清寒' } }).res;
+    expect(res.status).toBe(200);
+    expect(h.sync).toHaveBeenCalledTimes(1);
+    expect(h.sync.mock.calls[0]![0]).toMatchObject({
+      orgId: ORG,
+      studentId: 'stu-1',
+      classId: 'cls-1',
+      effectiveFrom: '2026-11-01',
+      effectiveTo: null,
+      recordedBy: expect.any(String),
+    });
+  });
+
   it('0 元單：稽核記申請 completed、照樣通知家長（金額 0）', async () => {
     h.notify.mockClear();
     h.approve.mockResolvedValue({ ...DONE, enrollmentStatus: 'active', amount: 0 });

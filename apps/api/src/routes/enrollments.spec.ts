@@ -40,6 +40,24 @@ vi.mock('../lib/enrollment-first-invoice', () => ({
   },
 }));
 
+/**
+ * 0 元單直接 active 時回補請假出勤（同收款轉正式）—— 包住真的實作，其他路由（batch／copy）照常跑假 DB，
+ * 這裡只多記一筆「有沒有叫、帶什麼」
+ */
+const leaveSync = vi.hoisted(() => ({ calls: [] as Array<Record<string, unknown>> }));
+vi.mock('../lib/enrollment-leave-sync', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../lib/enrollment-leave-sync')>();
+  return {
+    ...real,
+    syncLeaveAttendanceForEnrollment: (
+      input: Parameters<typeof real.syncLeaveAttendanceForEnrollment>[0],
+    ) => {
+      leaveSync.calls.push(input as unknown as Record<string, unknown>);
+      return real.syncLeaveAttendanceForEnrollment(input);
+    },
+  };
+});
+
 /** NewEnrollment → supabase insert 的 snake_case 形狀（替身寫進假資料、斷言寫入內容用） */
 function seatRowPayload(input: SeatInput, r: NewEnrollment): Record<string, unknown> {
   return {
@@ -1119,6 +1137,31 @@ describe('POST /api/enrollments 的 firstInvoice（#2296 SD9 建立繳費單）'
     expect(res.status).toBe(201);
     expect(await res.json()).toMatchObject({ invoice: { amount: 0 } });
     expect(firstInvoice.calls[0]).toMatchObject({ agreedAmount: 0, adjustmentNote: '老闆親戚' });
+  });
+
+  // 0 元單直接正式（同收款轉正式）→ 回補已請整天假的出勤；待繳費的等收款那條再補，這裡不叫
+  it('0 元單 active → 回補請假出勤（帶學生、班、生效起迄、經手人）；待繳費不叫', async () => {
+    leaveSync.calls.length = 0;
+    await post(appWith([]), body);
+    expect(leaveSync.calls).toHaveLength(0);
+
+    firstInvoice.outcome = { ...firstInvoice.outcome, enrollmentStatus: 'active', amount: 0 };
+    const res = await post(appWith([]), {
+      ...body,
+      effectiveTo: '2026-12-31',
+      agreedAmount: 0,
+      adjustmentNote: '老闆親戚',
+    });
+    expect(res.status).toBe(201);
+    expect(leaveSync.calls).toHaveLength(1);
+    expect(leaveSync.calls[0]).toMatchObject({
+      orgId: 'org-1',
+      studentId: body['studentId'],
+      classId: body['classId'],
+      effectiveFrom: body['effectiveFrom'],
+      effectiveTo: '2026-12-31',
+      recordedBy: expect.any(String),
+    });
   });
 
   it.each([
