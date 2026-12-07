@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2493：學年升級四支端點只准「所有分校」的管理員**（保留類：授權；批次改寫學生資料），
@@ -76,9 +77,7 @@ run('#2493 學年升級只准所有分校的管理員', () => {
   const fx = { sJ: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2493 契約：學年升級')", []);
     ctx.c1 = await one("insert into campuses (org_id, name) values ($1, 'C1')", [ctx.orgId]);

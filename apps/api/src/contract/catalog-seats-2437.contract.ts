@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { SEED_PARENT_USER } from '../test-utils/seed-borrow';
 
 /**
  * **#2437 (3)：開課班目錄的名額在班數多時照樣算得出來**，對真的本機 PostgREST 跑。
@@ -68,7 +69,7 @@ run('#2437 (3) 開課班目錄的名額（班數破 200、報名列破 1000）',
 
   beforeAll(async () => {
     const [parent] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'parent' order by user_id limit 1",
+      `select user_id from user_roles where role = 'parent' and ${SEED_PARENT_USER} order by user_id limit 1`,
     );
     ctx.userId = parent!.user_id;
     ctx.orgId = await one('insert into organizations (name, slug) values ($1, $2)', [

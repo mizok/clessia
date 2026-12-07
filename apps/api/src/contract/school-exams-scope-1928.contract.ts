@@ -5,6 +5,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#1928 第 2 張：學校段考的分校範圍在 DB 端篩**（保留類：授權範圍），對真的本機 PostgREST 跑。
@@ -70,9 +71,7 @@ run('#1928 學校段考的分校範圍在 DB 端篩（GET /school-exams/{id}、/
   const fx = { c1: '', c2: '', exam: '', ab: '', b: '', school: '', subject: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#1928 契約：段考範圍')", []);
     const subject = await one('insert into subjects (org_id, name) values ($1, $2)', [

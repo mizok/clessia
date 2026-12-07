@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2228：校內考待登錄的 N／M 在 DB 端撈齊、不吞錯**（保留類：授權範圍、分母口徑），對真的本機 Postgres 跑。
@@ -81,9 +82,7 @@ run('#2228 校內考待登錄 N／M（todo-count、todo、todo-by-class）', () 
   const fx = { full: '', none: '', partial: '', other: '', bigClass: '', smallClass: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one(
       "insert into organizations (name) values ('#2228 契約：校內考待登錄')",

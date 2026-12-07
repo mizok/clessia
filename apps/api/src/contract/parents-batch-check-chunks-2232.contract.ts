@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN, SEED_PARENT_USER } from '../test-utils/seed-borrow';
 
 /**
  * #2232 ②：家長 Excel 匯入的預檢（`POST /parents/batch-check`）一次幾百列就 414，對真的本機 PostgREST 跑。
@@ -64,9 +65,7 @@ run('家長匯入預檢 300 列（#2232 ②）', () => {
     (await pool!.query(text, values)).rows as T[];
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(
@@ -75,7 +74,7 @@ run('家長匯入預檢 300 列（#2232 ②）', () => {
     )[0]!.id;
     // 既有家長借一個現成的帳號（c2：不寫 ba_*）
     const users = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'parent' order by user_id limit 2",
+      `select user_id from user_roles where role = 'parent' and ${SEED_PARENT_USER} order by user_id limit 2`,
     );
     for (const [i, n] of [5, 250].entries()) {
       await q("insert into parents (org_id, name, user_id, status) values ($1, $2, $3, 'active')", [

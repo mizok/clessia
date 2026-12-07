@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#1928：成績總覽不把窗內考試 id／班 id 塞進 URL**（保留類：分校範圍），對真的本機 PostgREST 跑。
@@ -67,9 +68,7 @@ run('#1928 成績總覽：窗內考試破 200 場不再 414', () => {
   const fx = { c1: '', c2: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.adminUser = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#1928 契約：成績總覽')", []);
     const subject = await one('insert into subjects (org_id, name) values ($1, $2)', [

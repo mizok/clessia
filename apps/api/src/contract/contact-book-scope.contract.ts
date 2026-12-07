@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
-import { SEED_STAFF_USER } from '../test-utils/seed-borrow';
+import { SEED_STAFF_USER, BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **聯絡簿三支 GET 套分校範圍**（#1994），對真的本機 PostgREST 跑 —— 範圍條件在 join 裡
@@ -88,9 +88,7 @@ run('聯絡簿三支 GET 的分校範圍（#1994）', () => {
   };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select r.user_id from user_roles r where r.role = 'admin' limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     fx.adminUser = admin!.user_id;
     // #2080-1：老師身分（只任教 C1 的班）—— 借 seed 裡一位有 teacher 角色、但不是管理員的使用者
@@ -183,7 +181,7 @@ run('聯絡簿三支 GET 的分校範圍（#1994）', () => {
     // 二讀（#2180）：c2 那堂也排一位老師 —— 受限 C1 不能看到這個名字
     const [other] = await q<{ user_id: string }>(
       // 不能跟上面兩位（管理員、#2080-1 的一校老師）同人：staff 的 (org_id, user_id) 唯一
-      'select user_id from user_roles where user_id <> all($1::text[]) order by user_id limit 1',
+      `select user_id from user_roles where user_id <> all($1::text[]) and ${SEED_STAFF_USER} order by user_id limit 1`,
       [[ctx.userId, fx.teacherUser]],
     );
     fx.otherUser = other!.user_id;

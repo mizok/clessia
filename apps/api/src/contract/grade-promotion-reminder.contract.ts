@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { academicYearOf } from '../lib/grade-promotion';
 import { enqueueGradePromotionReminders } from '../lib/staff-digests';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * #1820 學年升級前提醒對真 DB：兩句 SQL 的形狀（`notification_kind` 新值、鍵、`grade_promotions` 判斷）。
@@ -53,11 +54,7 @@ run('學年升級前提醒對真 DB（#1820）', () => {
       [`c1820-remind-${Date.now()}`, upgradeDate.slice(5)],
     );
     // 能代表全機構按升級的管理員：`*` 或 manage_students＋all_campuses
-    const [admin] = await q<{ user_id: string }>(
-      `SELECT user_id FROM user_roles WHERE role = 'admin'
-         AND (permissions ? '*' OR (permissions ? 'manage_students' AND permissions ? 'all_campuses'))
-       ORDER BY user_id LIMIT 1`,
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     userId = admin!.user_id;
     await q(
       `INSERT INTO staff (org_id, user_id, status, display_name) VALUES ($1, $2, 'active', '測試管理員')`,

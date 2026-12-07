@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2493：到班打卡的新增與刪除看分校範圍**（保留類：授權範圍；連動出勤），對真的本機 PostgREST＋Postgres 跑。
@@ -74,9 +75,7 @@ run('#2493 到班打卡看分校範圍', () => {
   const day = new Date().toISOString().slice(0, 10);
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one(
       "insert into organizations (name) values ('#2493 契約：到班打卡範圍')",

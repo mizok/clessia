@@ -14,6 +14,7 @@ import {
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import billingPeriodsRoute from '../routes/billing-periods';
 import invoicesRoute from '../routes/invoices';
+import { SEED_ADMIN_USER } from '../test-utils/seed-borrow';
 
 /**
  * #1693 管理員每日摘要對真 DB：SQL 撈回來的候選，經既有 JS 判準算出的張數，要跟**儀表板兩支真路由**
@@ -355,19 +356,20 @@ run('管理員每日摘要對真 DB（#1693）', () => {
   it('端到端：只給在職、有 manage_finance 的管理員，照範圍算；同一天第二次 run 整段跳過', async () => {
     const [finance] = await q<{ user_id: string }>(
       `SELECT user_id FROM user_roles WHERE role = 'admin' AND permissions ? 'manage_finance'
-         AND NOT permissions ? '*' AND NOT permissions ? 'all_campuses' ORDER BY user_id LIMIT 1`,
+         AND NOT permissions ? '*' AND NOT permissions ? 'all_campuses' AND ${SEED_ADMIN_USER} ORDER BY user_id LIMIT 1`,
     );
     const [noFinance] = await q<{ user_id: string }>(
       `SELECT ur.user_id FROM user_roles ur WHERE ur.role = 'admin'
          AND NOT EXISTS (SELECT 1 FROM user_roles u2 WHERE u2.user_id = ur.user_id
                          AND (u2.permissions ? 'manage_finance' OR u2.permissions ? '*'))
+         AND ur.${SEED_ADMIN_USER}
        ORDER BY ur.user_id LIMIT 1`,
     );
     // 停用的財務管理員（保留類，二讀 @9eaffd9e）：有 manage_finance、範圍也對，但離職或停用了就收不到
     const [inactive] = await q<{ user_id: string }>(
       `SELECT user_id FROM user_roles WHERE role = 'admin'
          AND (permissions ? 'manage_finance' OR permissions ? '*')
-         AND user_id <> $1 ORDER BY user_id LIMIT 1`,
+         AND user_id <> $1 AND ${SEED_ADMIN_USER} ORDER BY user_id LIMIT 1`,
       [finance?.user_id],
     );
     expect(finance && noFinance && inactive).toBeTruthy();

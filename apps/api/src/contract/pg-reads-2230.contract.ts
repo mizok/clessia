@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2230 ③：課堂列表的日到班人數、工作台該到沒到的家長與聯絡，改走 pg**，對真的本機 DB 跑。
@@ -80,11 +81,7 @@ run('#2230 ③ 到班數與工作台家長走 pg', () => {
   const fx = { campus: '', parentPhone: null as string | null, contacted: '' };
 
   beforeAll(async () => {
-    ctx.userId = (
-      await q<{ user_id: string }>(
-        "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-      )
-    )[0]!.user_id;
+    ctx.userId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
     // 家長帳號用 seed 的管理員：**不能挑「全庫任一個 ba_user」**—— 平行跑時會挑到別的契約檔剛建、
     // 等一下要刪的暫時帳號（auth-google 因此撞 parents_user_id_fkey）。`parents.user_id` 必填、不寫 ba_*（c2）
     const [account] = await q<{ id: string; phone: string | null }>(

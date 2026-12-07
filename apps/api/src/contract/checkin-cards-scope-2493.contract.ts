@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2493：到班卡的讀、印、補發、作廢看分校範圍**（保留類：授權範圍；發放或收回身分憑證），
@@ -76,9 +77,7 @@ run('#2493 到班卡看分校範圍', () => {
   const CODE = 'CK1-0123456789ABCDEF';
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2493 契約：到班卡範圍')", []);
     const subject = await one('insert into subjects (org_id, name) values ($1, $2)', [

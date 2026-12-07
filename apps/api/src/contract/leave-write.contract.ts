@@ -11,6 +11,7 @@ import {
 } from '../lib/leave-covers-session';
 import { findConflictingLeaveViaSql } from '../lib/leave-write';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **請假不重複**（#1957），對真的本機 PostgREST＋Postgres 跑。
@@ -131,9 +132,7 @@ run('請假不重複（#1957）', () => {
     );
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select r.user_id from user_roles r where r.role = 'admin' limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(

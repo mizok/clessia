@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadLeaveStreaks, notifyLeaveStreaks } from '../lib/leave-streak';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import leaveStreaksRoute from '../routes/leave-streaks';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * #1732 連續請假偵測對真 DB：替身不解析 select，`events!inner` 上的日期條件、`classes!inner`、
@@ -88,11 +89,7 @@ run('連續請假偵測對真 DB（#1732）', () => {
     await session(eng, THU);
     await session(math, NEXT_MON); // 沒請假：斷開
 
-    adminUserId = (
-      await q<{ user_id: string }>(
-        `SELECT user_id FROM user_roles WHERE role = 'admin' AND permissions ? '*' ORDER BY user_id LIMIT 1`,
-      )
-    )[0]!.user_id;
+    adminUserId = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
     const staff = await one(
       `INSERT INTO staff (org_id, user_id, display_name, status) VALUES ($1, $2, '王主任', 'active')`,
       [orgId, adminUserId],

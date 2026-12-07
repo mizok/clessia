@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2437：段考待登錄（`GET /school-exams?todo=true`、`/todo-count`）受分校範圍限制、不帶 id 清單**
@@ -72,9 +73,7 @@ run('#2437 段考待登錄受分校範圍限制、不帶 id 清單', () => {
   const fx = { c1: '', c2: '', e1: '', e2: '', e3: '', e4: '', closed: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2437 契約：段考待登錄')", []);
     const subject = await one('insert into subjects (org_id, name) values ($1, $2)', [

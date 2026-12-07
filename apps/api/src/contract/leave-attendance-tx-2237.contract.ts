@@ -5,6 +5,7 @@ import { createChildDb } from '../lib/child-db';
 import { deleteLeaveAttendance } from '../lib/leave-write';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2237：請假與它的出勤連動同一筆交易**，對真的本機 Postgres／PostgREST 跑。
@@ -91,9 +92,7 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
   };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(

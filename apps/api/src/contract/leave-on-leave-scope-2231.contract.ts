@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2231：請假寫 on_leave／撤銷 on_leave 只看這位學生的班**，對真的本機 PostgREST 跑。
@@ -73,9 +74,7 @@ run('#2231 請假的 on_leave 只看這位學生的班（POST／DELETE /leaves�
   const fx = { student: '', mine: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(
@@ -171,11 +170,7 @@ run('#2231 請假的 on_leave 只看這位學生的班（POST／DELETE /leaves�
     expect((await onLeave()).map((r) => r.class_id)).toEqual([fx.mine]);
 
     const { id } = (await created.json()) as { id: string };
-    const removed = await app.request(
-      `/api/leaves/${id}?mode=full`,
-      { method: 'DELETE' },
-      env,
-    );
+    const removed = await app.request(`/api/leaves/${id}?mode=full`, { method: 'DELETE' }, env);
     expect(removed.status).toBe(204);
     expect(await onLeave()).toEqual([]);
   });

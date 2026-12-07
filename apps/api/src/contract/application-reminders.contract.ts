@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { enqueueApplicationReminders } from '../lib/application-reminders';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * #1821 申請提醒對真 DB：第一句 SQL 的判準（日期門檻含邊界、只看 30 天內、候補不算、
@@ -63,9 +64,7 @@ run('申請提醒對真 DB（#1821）', () => {
       `INSERT INTO organizations (name, application_review_days, trial_followup_days) VALUES ($1, 3, 2)`,
       [`c1821-remind-${Date.now()}`],
     );
-    [{ user_id: userId }] = await q<{ user_id: string }>(
-      `SELECT user_id FROM user_roles WHERE role = 'admin' AND permissions ? '*' ORDER BY user_id LIMIT 1`,
-    );
+    [{ user_id: userId }] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     await q(
       `INSERT INTO staff (org_id, user_id, status, display_name) VALUES ($1, $2, 'active', '測試管理員')`,
       [orgId, userId],

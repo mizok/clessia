@@ -8,6 +8,7 @@ import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2493 上半：成績匯出、學生摘要、單班單考的分校範圍契約認領**（保留類：授權範圍），
@@ -76,9 +77,7 @@ run('#2493 成績匯出、摘要、單班單考看分校範圍', () => {
   const fx = { c1: '', c2: '', class2: '', s2: '', exam: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2493 契約：成績範圍')", []);
     const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [

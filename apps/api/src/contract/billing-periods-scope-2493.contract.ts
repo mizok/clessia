@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2493：待開單（upcoming-unbilled）只算受限者自己分校的期繳生與已開單**（保留類：授權範圍），
@@ -68,9 +69,7 @@ run('#2493 待開單看分校範圍', () => {
   const fx = { c1: '', c2: '', p1: '', p2: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one(
       "insert into organizations (name, billing_reminder_days) values ('#2493 契約：待開單範圍', 30)",

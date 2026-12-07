@@ -14,6 +14,7 @@ import { createAuth } from '../auth';
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2493 R10：家長匯入的電話／Email 反查不能帶出範圍外家長的姓名**（保留類：授權範圍），
@@ -108,9 +109,7 @@ run('家長匯入的反查不帶出範圍外家長姓名（#2493 R10）', () => 
   const fx = { c1: '', c2: '', parent: '', parentUser: '', student: '', createdUser: '' };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select r.user_id from user_roles r where r.role = 'admin' limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(

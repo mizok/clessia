@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
 
 /**
  * **#2240：班級列表的「最新考試」欄走 pg、不吞錯**，對真的本機 PostgREST／Postgres 跑。
@@ -74,9 +75,7 @@ run('#2240 班級列表的最新考試在 DB 端撈（GET /classes）', () => {
   const fx = { exam: '', first: '', scoreByClass: new Map<string, number>() };
 
   beforeAll(async () => {
-    const [admin] = await q<{ user_id: string }>(
-      "select user_id from user_roles where role = 'admin' order by user_id limit 1",
-    );
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = (
       await q<{ id: string }>(
