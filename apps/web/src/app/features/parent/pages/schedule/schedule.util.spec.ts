@@ -77,6 +77,11 @@ describe('schedule.util', () => {
       const tc = { ...change('time_change'), originalStartTime: '17:00', newStartTime: '18:00' };
       expect(changeText(tc, session())).toBe('上課時間從 17:00 改到 18:00');
       expect(changeText(change('time_change'), session())).toBe('本堂上課時間有調整');
+      // 只有一端有時間：不能畫出「從 17:00 改到 」
+      const onlyFrom = { ...change('time_change'), originalStartTime: '17:00' };
+      const onlyTo = { ...change('time_change'), newStartTime: '18:00' };
+      expect(changeText(onlyFrom, session())).toBe('本堂上課時間有調整');
+      expect(changeText(onlyTo, session())).toBe('本堂上課時間有調整');
       expect(changeText(change('makeup'), session())).toBe('本堂為補課');
     });
 
