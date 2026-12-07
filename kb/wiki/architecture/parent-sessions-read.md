@@ -3,7 +3,7 @@ title: 家長端讀取孩子的課堂（課表三頁的共用 API）
 summary: GET /api/me/sessions —— 給 p-schedule／p-dashboard 今日課／p-attendance 用。範圍走 childDb：pluck 孩子的 enrollments 得班級 ScopedIds，fromScopedIds 查 sessions，再用 countEnrolledOn 把在籍區間外的堂濾掉（同 class-logs 的轉班防線）。回老師（代課露實際老師＋原任課老師）、分校、小考數、課務異動（不帶原因）、停課照回、這個孩子那堂的出勤。日期窗必填、上限 42 天。pluck 改成必填 studentId（scope 含兄弟姊妹）。admin 的 summariseSessions 吃原始 supabase，不能複用，只複用純函式。
 category: architecture
 status: developing
-updated: 2026-12-03
+updated: 2026-12-08
 tags: [architecture, parent, authorization, sessions, schedule]
 ---
 
@@ -51,6 +51,11 @@ tags: [architecture, parent, authorization, sessions, schedule]
 3. **在籍區間過濾**：`countEnrolledOn(ranges, classId, date) > 0`（`lib/session-roster.ts`，底層是
    `isEnrolledOn`，規則在 `rules/attendance-rules.md` 的在籍判定）。**這一層是轉班防線**：只用「讀過的班」
    查 sessions，會看到 A 班在他離開之後、B 班在他加入之前的堂（規格：「只顯示學生報名生效期間內的課堂」）。
+
+4. **試聽的堂（2026-12-08 ④）**：`childDb.from('trial_requests', 'student_id')` 撈這個孩子 `scheduled`／`completed`
+   的申請，巢狀帶 `trial_sessions(sessions(SESSION_SELECT))`，窗內的堂併進來、回 `trial: true`。
+   **試聽生多半還沒報名**，所以「沒有報名就回空」改成「沒報名也沒試聽才回空」；同一堂又在籍 → 照在籍（`trial: false`）。
+   試聽堂不推請假（試聽不能請假）。規則見 [[specs/admin/enrollment/trials]]「試聽顯示」。
 
 報名的狀態：**不濾 status，只看生效區間** —— 跟 `countEnrolledOn` 現有呼叫端一致（退班的人
 `effective_to` 已經填了，區間本身就把他切掉）。
