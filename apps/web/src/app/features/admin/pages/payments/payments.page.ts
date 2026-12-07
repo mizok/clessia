@@ -650,6 +650,8 @@ export class PaymentsPage implements OnInit {
    */
   private clearForCampus(): void {
     this.summary.set(null);
+    this.monthRunDue.set(null);
+    this.monthEstimate.set(null);
     this.uninvoicedCount.set(null);
     this.reportedCount.set(null);
     this.overdueTally.set(null);
@@ -975,18 +977,22 @@ export class PaymentsPage implements OnInit {
               // 讀不到 ≠ 還沒回來（K）：'error' 讓色面說「沒有讀到」，不是空著或說成沒有
               catchError(() => of('error' as const)),
             ),
-            est: this.billingRuns
+            // 本月預覽（帶頂欄分校）一支算兩件：B2「預計約」、待辦「帳單還沒開」
+            month: this.billingRuns
               .preview({ periodMonth: this.today().slice(0, 7) }, this.campusId())
-              .pipe(
-                map((p) => p.tuitionTotal + p.mealTotal),
-                catchError(() => of(null)),
-              ),
+              .pipe(catchError(() => of(null))),
           }),
         ),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe(({ sum, est }) => {
-        this.monthEstimate.set(est);
+      .subscribe(({ sum, month }) => {
+        this.monthEstimate.set(month ? month.tuitionTotal + month.mealTotal : null);
+        // 這間分校這個月的開帳還沒跑過（只認開帳開出的單，手動的不算）而且有要開的 → 待辦一行
+        this.monthRunDue.set(
+          month && month.invoicesAlreadyOpened === 0 && hasPending(month)
+            ? this.today().slice(0, 7)
+            : null,
+        );
         this.summary.set(sum);
       });
 
@@ -1259,7 +1265,11 @@ export class PaymentsPage implements OnInit {
    * 讀不到就不標數字（鈕照樣能按）。開帳的範圍跟權限走、不跟頂欄分校，所以換分校不重讀
    */
   protected readonly pendingRuns = signal<number | null>(null);
-  /** 待辦「12 月已進入繳費期間，帳單還沒開」：還沒開的那個月（`yyyy-MM`），開過或不用開是 null */
+  /**
+   * 待辦「12 月已進入繳費期間，帳單還沒開」：還沒開的那個月（`yyyy-MM`），開過或不用開是 null。
+   * **跟頂欄分校**（計畫席 12-07 裁定，同儀表板）：跟彙總一起讀（`setupLoadPipeline`）、換分校同一拍清掉；
+   * 對話框本身照舊按權限範圍開整批
+   */
   protected readonly monthRunDue = signal<string | null>(null);
   protected readonly monthRunLine = computed(() => {
     const m = this.monthRunDue();
@@ -1270,20 +1280,8 @@ export class PaymentsPage implements OnInit {
     forkJoin(
       recentMonths(this.today()).map((month) => this.billingRuns.preview({ periodMonth: month })),
     ).subscribe({
-      next: (previews) => {
-        this.pendingRuns.set(previews.filter(hasPending).length);
-        // 這個月的開帳還沒跑過（只認開帳開出的單，手動的不算）而且有要開的 → 待辦一行
-        const [thisMonth] = previews;
-        this.monthRunDue.set(
-          thisMonth.invoicesAlreadyOpened === 0 && hasPending(thisMonth)
-            ? recentMonths(this.today())[0]
-            : null,
-        );
-      },
-      error: () => {
-        this.pendingRuns.set(null);
-        this.monthRunDue.set(null);
-      },
+      next: (previews) => this.pendingRuns.set(previews.filter(hasPending).length),
+      error: () => this.pendingRuns.set(null),
     });
   }
 

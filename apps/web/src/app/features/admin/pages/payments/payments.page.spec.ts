@@ -1510,6 +1510,40 @@ describe('PaymentsPage', () => {
       expect(component['pageIndex']()).toBe(1);
     });
 
+    // 待辦「帳單還沒開」跟頂欄分校（計畫席 12-07）：換分校同一拍收起，以新分校的本月預覽重判
+    it('換分校：待辦「帳單還沒開」同一拍收起、帶新分校重讀；新分校沒有要開的就不出現', async () => {
+      const banner = () =>
+        (fixture.nativeElement as HTMLElement).querySelector(
+          '[data-testid="month-run-banner"] button',
+        );
+      const due = { students: 5, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 };
+      billingRuns.preview.mockImplementation(((...args: unknown[]) =>
+        args[1] === 'c1' ? of(due as never) : of({ students: 0 } as never)) as never);
+      await pick('c1');
+      expect(banner()).not.toBeNull();
+      expect(billingRuns.preview).toHaveBeenLastCalledWith(
+        { periodMonth: component['today']().slice(0, 7) },
+        'c1',
+      );
+
+      // 新分校還沒回來：同一拍收起，不留上一間的
+      billingRuns.preview.mockImplementation(((...args: unknown[]) =>
+        args.length === 2 ? NEVER : of({ students: 0 } as never)) as never);
+      invoices.summary.mockReturnValue(NEVER);
+      await pick('c2');
+      expect(banner()).toBeNull();
+
+      // 新分校回來、沒有要開的 → 仍不出現
+      billingRuns.preview.mockImplementation(((...args: unknown[]) =>
+        args[1] === 'c2'
+          ? of({ students: 0, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 } as never)
+          : of(due as never)) as never);
+      invoices.summary.mockReturnValue(of(summary({})));
+      component['loadSummary']();
+      fixture.detectChanges();
+      expect(banner()).toBeNull();
+    });
+
     it('日常頁沒有「全部分校」（#1607）：選擇被清成 null 仍帶上次那間', async () => {
       await pick('c1');
       await pick(null);
@@ -2180,21 +2214,30 @@ describe('PaymentsPage', () => {
     });
 
     // 開帳入口搬家③：月繳每月 1 日起，這個月的開帳還沒跑（手動開的不算）就一直有一行待辦
+    // 跟頂欄分校（計畫席 12-07 裁定）：用彙總那支帶分校的本月預覽，不用工具列那三支（權限範圍）
     describe('待辦「N 月已進入繳費期間，帳單還沒開」', () => {
       const banner = () =>
         (fixture.nativeElement as HTMLElement).querySelector(
           '[data-testid="month-run-banner"] button',
         );
-      const withPreviews = (...ps: object[]) => {
-        billingRuns.preview.mockReset();
-        for (const p of ps) billingRuns.preview.mockReturnValueOnce(of(p as never));
+      /** 帶分校那支（兩個引數）回 `month`；工具列那三支（一個引數）都說有要開，證明它們不影響待辦 */
+      const withMonth = (month: object | 'fail') => {
+        billingRuns.preview
+          .mockReset()
+          .mockImplementation(((...args: unknown[]) =>
+            args.length === 2
+              ? month === 'fail'
+                ? throwError(() => new Error('x'))
+                : of(month as never)
+              : of({ students: 9, invoicesAlreadyOpened: 0 } as never)) as never);
+        component['loadSummary']();
         (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
         fixture.detectChanges();
       };
       const thisMonth = () => recentMonths(component['today']())[0];
 
       it('這個月還沒開過、有要開的 → 出現；點了開「開帳單」預選這個月', () => {
-        withPreviews({ students: 38, invoicesAlreadyOpened: 0 }, { students: 0 }, { students: 0 });
+        withMonth({ students: 38, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
         expect(banner()?.textContent?.trim()).toBe(
           `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開`,
         );
@@ -2209,25 +2252,21 @@ describe('PaymentsPage', () => {
       });
 
       it('這個月開帳跑過（開出 ≥ 1 張）→ 不出現，即使還有補登的要補開', () => {
-        withPreviews({ students: 2, invoicesAlreadyOpened: 30 }, { students: 0 }, { students: 0 });
+        withMonth({ students: 2, invoicesAlreadyOpened: 30, tuitionTotal: 0, mealTotal: 0 });
+        expect(banner()).toBeNull();
+      });
+
+      it('這間分校沒有要開的 → 不出現（別間有要開也一樣）；讀不到 → 不出現', () => {
+        withMonth({ students: 0, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
+        expect(banner()).toBeNull();
+        withMonth('fail');
         expect(banner()).toBeNull();
       });
 
       it('出現過之後重讀失敗 → 收起（不留上一次的待辦）', () => {
-        withPreviews({ students: 38, invoicesAlreadyOpened: 0 }, { students: 0 }, { students: 0 });
+        withMonth({ students: 38, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
         expect(banner()).not.toBeNull();
-        billingRuns.preview.mockReset().mockReturnValue(throwError(() => new Error('x')));
-        (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
-        fixture.detectChanges();
-        expect(banner()).toBeNull();
-      });
-
-      it('沒有要開的 → 不出現；讀不到 → 不出現', () => {
-        withPreviews({ students: 0, invoicesAlreadyOpened: 0 }, { students: 0 }, { students: 0 });
-        expect(banner()).toBeNull();
-        billingRuns.preview.mockReset().mockReturnValue(throwError(() => new Error('x')));
-        (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
-        fixture.detectChanges();
+        withMonth('fail');
         expect(banner()).toBeNull();
       });
     });
