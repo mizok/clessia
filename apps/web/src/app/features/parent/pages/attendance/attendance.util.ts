@@ -3,6 +3,8 @@ import type { ParentSession } from '@core/parent-sessions.service';
 import type {
   ParentAttendanceDayRow,
   ParentAttendanceStatus,
+  ParentCheckinCard,
+  ParentCheckinsResponse,
 } from '@core/parent-attendance.service';
 import { hasSessionEnded, hasSessionStarted } from '@shared/utils/session-time.util';
 
@@ -70,6 +72,9 @@ export function rowStatus(row: ParentAttendanceDayRow, now: Date): RowStatus {
   const window = { date: row.eventDate, startTime: row.startTime, endTime: row.endTime };
   if (!hasSessionStarted(window, now)) return { label: '還沒上', tone: 'muted' };
   if (!hasSessionEnded(window, now)) return { label: '上課中', tone: 'muted' };
+  // 日到班分校上完了、沒有蓋到這堂的卡：卡是機器留的紀錄，沒蓋到就是沒到（#2863 甲，同管理端）。
+  // 隨堂分校沒點名照舊「沒有紀錄」—— 老師沒點名不能讓家長以為孩子缺席（§6）
+  if (row.derived === 'no_checkin') return { label: '沒到', tone: 'alert' };
   return { label: '沒有紀錄', tone: 'muted' };
 }
 
@@ -102,12 +107,23 @@ export interface ArrivalLine {
  */
 export function arrivalLine(
   records: readonly ParentAttendanceDayRow[],
-  time: string | undefined,
+  cards: readonly ParentCheckinCard[],
   dailyCampusIds: ReadonlySet<string>,
   isToday: boolean,
+  showCampus = false,
 ): ArrivalLine | null {
-  if (!records.some((r) => r.campusId !== null && dailyCampusIds.has(r.campusId))) return null;
-  if (time) return { text: `${time} 到班`, missing: false };
+  const daily = records.filter((r) => r.campusId !== null && dailyCampusIds.has(r.campusId));
+  if (daily.length === 0) return null;
+  // 只算蓋得到這天日到班那校課的卡（#2863，同 API 的 checkinCoversSession）；跨校的孩子寫是哪一校
+  const covering = cards.filter((k) =>
+    daily.some((r) => k.campusId === null || k.campusId === r.campusId),
+  );
+  if (covering.length > 0) {
+    const text = covering
+      .map((k) => (showCampus && k.campusName ? `${k.time} ${k.campusName}到班` : `${k.time} 到班`))
+      .join('、');
+    return { text, missing: false };
+  }
   const allOff = records.every(
     (r) => r.status === 'on_leave' || r.derived === 'leave' || r.sessionStatus === 'cancelled',
   );
@@ -134,12 +150,14 @@ export interface AttendanceDay {
  */
 export function buildDays(
   records: readonly ParentAttendanceDayRow[],
-  checkins: ReadonlyMap<string, string>,
+  cards: readonly ParentCheckinCard[],
   dailyCampusIds: ReadonlySet<string>,
   from: string,
   to: string,
   today: string,
+  showCampus = false,
 ): AttendanceDay[] {
+  const checkins = earliestCheckins(cards);
   const byDate = new Map<string, ParentAttendanceDayRow[]>();
   for (const r of records) byDate.set(r.eventDate, [...(byDate.get(r.eventDate) ?? []), r]);
   const days: AttendanceDay[] = [];
@@ -154,7 +172,13 @@ export function buildDays(
       isToday: d === today,
       records: list,
       arrival: list.length
-        ? arrivalLine(list, checkins.get(d), dailyCampusIds, d === today)
+        ? arrivalLine(
+            list,
+            cards.filter((k) => k.date === d),
+            dailyCampusIds,
+            d === today,
+            showCampus,
+          )
         : // 沒課的日子有打卡（補課、自習）：照寫「今日無課 · HH:MM 到班」，不藏（#2710）
           checkins.has(d)
           ? { text: `${checkins.get(d)} 到班`, missing: false }
@@ -180,4 +204,30 @@ export function heroLine(
   if (sessions.every((s) => s.attendance?.status === 'on_leave')) return '今天請假。';
   const first = [...sessions].map((s) => s.startTime ?? '').sort()[0]!;
   return first && first > now ? `今天還沒到，${first} 上課。` : '今天還沒到班。';
+}
+
+/** 日期 → 那天最早一張卡的 `HH:mm`（色面句、沒課那天的到班行用） */
+export function earliestCheckins(cards: readonly ParentCheckinCard[]): ReadonlyMap<string, string> {
+  const map = new Map<string, string>();
+  for (const k of cards) {
+    const t = map.get(k.date);
+    if (!t || k.time < t) map.set(k.date, k.time);
+  }
+  return map;
+}
+
+/**
+ * 色面下方的說明句（#2863）：孩子有課的分校只有一間就照舊一句；跨校就每一校各寫它的點名方式。
+ * 沒有任何日到班分校＝不寫（隨堂點名沒什麼要特別說明）
+ */
+export function modeLine(campuses: ParentCheckinsResponse['campuses']): string {
+  if (!campuses.some((c) => c.mode === 'daily_checkin')) return '';
+  if (campuses.length === 1) return '日到班：刷卡一次，當天所有的課都算到了。';
+  return campuses
+    .map((c) =>
+      c.mode === 'daily_checkin'
+        ? `${c.name}日到班：刷卡一次，當天在這校的課都算到了。`
+        : `${c.name}隨堂點名：每堂由老師點名。`,
+    )
+    .join('');
 }

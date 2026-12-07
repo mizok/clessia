@@ -24,6 +24,8 @@ import { LIVE_REFRESH_PARENT_MS, liveRefresh, type LiveRefresh } from '@core/liv
 import {
   ParentAttendanceService,
   type ParentAttendanceDayRow,
+  type ParentCheckinCard,
+  type ParentCheckinsResponse,
 } from '@core/parent-attendance.service';
 import { SystemClockService, taipeiDateString, taipeiWallClock } from '@core/system-clock.service';
 import { ParentSessionsService, type ParentSession } from '@core/parent-sessions.service';
@@ -38,7 +40,9 @@ import {
   ATTENDANCE_STATUS_LABELS,
   addDays,
   buildDays,
+  earliestCheckins,
   heroLine,
+  modeLine,
   monthDay,
   rowStatus,
   sessionChipLabel,
@@ -102,8 +106,13 @@ export class AttendancePage implements OnInit {
 
   /** 窗內每一堂（#1810 起是課堂，不是出勤紀錄 —— 沒點名的堂也在） */
   protected readonly records = signal<ParentAttendanceDayRow[]>([]);
-  /** 日期 → 台北 `HH:mm`（#1075 每日到班） */
-  protected readonly checkins = signal<ReadonlyMap<string, string>>(new Map());
+  /** 每一張到班卡（#1075；#2863 起帶分校，跨校那天有兩張） */
+  protected readonly cards = signal<readonly ParentCheckinCard[]>([]);
+  /** 日期 → 那天最早一張卡的台北 `HH:mm`（色面句用） */
+  protected readonly checkins = computed(() => earliestCheckins(this.cards()));
+  /** 孩子報過名的分校與點名方式（#2863：說明句依分校分寫、跨校時到班行寫哪一校） */
+  protected readonly campuses = signal<ParentCheckinsResponse['campuses']>([]);
+  protected readonly modeLine = computed(() => (this.childName() ? modeLine(this.campuses()) : ''));
   protected readonly dailyCampusIds = signal<ReadonlySet<string>>(new Set());
   /** 今天、沒停課的堂（色面句要知道今天有沒有課，出勤紀錄要點完名才有） */
   private readonly todaySessions = signal<ParentSession[] | null>(null);
@@ -156,11 +165,12 @@ export class AttendancePage implements OnInit {
     const { dateFrom, dateTo } = this.dateRange();
     return buildDays(
       this.records(),
-      this.checkins(),
+      this.cards(),
       this.dailyCampusIds(),
       dateFrom,
       dateTo,
       this.today,
+      this.campuses().length > 1,
     );
   });
   protected readonly visibleDays = computed(() =>
@@ -307,8 +317,9 @@ export class AttendancePage implements OnInit {
             map(([range, now]) =>
               range && now
                 ? {
+                    ...range,
                     data: [...range.data, ...now.data],
-                    dailyCheckinCampusIds: range.dailyCheckinCampusIds,
+                    cards: [...range.cards, ...now.cards],
                   }
                 : null,
             ),
@@ -324,7 +335,8 @@ export class AttendancePage implements OnInit {
         next: ([records, checkins, todays]) => {
           this.records.set(records.data);
           this.monthlyAbsent.set(records.monthlyAbsent);
-          this.checkins.set(new Map((checkins?.data ?? []).map((k) => [k.date, k.time])));
+          this.cards.set(checkins?.cards ?? []);
+          this.campuses.set(checkins?.campuses ?? []);
           this.dailyCampusIds.set(new Set(checkins?.dailyCheckinCampusIds ?? []));
           this.todaySessions.set(
             todays ? todays.data.filter((x) => x.status !== 'cancelled') : null,

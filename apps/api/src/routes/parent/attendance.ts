@@ -13,7 +13,7 @@ import {
 } from '../../lib/leave-covers-session';
 import { DbUuidSchema } from '../../lib/validation';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
-import { buildAttendanceDays } from '../../lib/parent-attendance-days';
+import { buildAttendanceDays, monthlyAbsent } from '../../lib/parent-attendance-days';
 
 /**
  * 家長端的出缺席列表。複用 `routes/attendance.ts`（admin）的 select 與 mapper
@@ -242,6 +242,26 @@ const CheckinsResponseSchema = z
      * 前端拿它對出勤紀錄的 `campusId`：那天有任何一堂在這些分校才畫到班行（設計稿 §1）
      */
     dailyCheckinCampusIds: z.array(z.string()),
+    /**
+     * 每一張卡（#2863 跨校）：一人一校一天一筆，跨校那天有兩張 —— 到班行要寫「幾點到哪一校」。
+     * `campusId` null＝沒指名分校的卡（蓋得到當天每一堂，同 `checkinCoversSession`）
+     */
+    cards: z.array(
+      z.object({
+        date: z.string(),
+        time: z.string(),
+        campusId: z.string().nullable(),
+        campusName: z.string().nullable(),
+      }),
+    ),
+    /** 孩子報過名的班所在分校與各自的點名方式（#2863：說明句依分校分寫），依名字排 */
+    campuses: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        mode: z.enum(['daily_checkin', 'per_session']),
+      }),
+    ),
   })
   .openapi('ParentCheckinsResponse');
 
@@ -300,7 +320,7 @@ app.openapi(
     const [checkins, enrollments] = await Promise.all([
       childDb
         .from('daily_checkins', 'student_id')
-        .select('checkin_date, checked_in_at')
+        .select('checkin_date, checked_in_at, campus_id')
         .eq('student_id', childId)
         .gte('checkin_date', dateFrom)
         .lte('checkin_date', dateTo)
@@ -324,11 +344,47 @@ app.openapi(
           .filter((id): id is string => !!id),
       ),
     ];
-    const modes = await childDb.dailyCheckinCampusIds(campusIds);
-    if (modes.error) return fail();
+    const cardRows = (checkins.data ?? []) as unknown as Row[];
+    const nameIds = [
+      ...new Set([
+        ...campusIds,
+        ...cardRows.map((r) => r['campus_id'] as string | null).filter((id): id is string => !!id),
+      ]),
+    ];
+    const [modes, names] = await Promise.all([
+      childDb.dailyCheckinCampusIds(campusIds),
+      nameIds.length === 0
+        ? Promise.resolve({ data: [], error: null })
+        : childDb.orgRef('campuses').select('id, name').in('id', nameIds),
+    ]);
+    if (modes.error || names.error) return fail();
+    const nameOf = new Map(
+      ((names.data ?? []) as unknown as Array<{ id: string; name: string }>).map((r) => [
+        r.id,
+        r.name,
+      ]),
+    );
 
     return c.json(
       {
+        cards: cardRows
+          .map((r) => {
+            const campusId = (r['campus_id'] as string | null) ?? null;
+            return {
+              date: r['checkin_date'] as string,
+              time: taipeiTime(r['checked_in_at'] as string),
+              campusId,
+              campusName: campusId ? (nameOf.get(campusId) ?? null) : null,
+            };
+          })
+          .sort((a, b) => b.date.localeCompare(a.date) || a.time.localeCompare(b.time)),
+        campuses: campusIds
+          .map((id) => ({
+            id,
+            name: nameOf.get(id) ?? '',
+            mode: modes.ids.includes(id) ? ('daily_checkin' as const) : ('per_session' as const),
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')),
         // 一人一校一天一筆（12-06）：跨校那天有兩張卡，這支是「那天幾點到班」—— 一天一列、取最早那張
         data: [
           ...((checkins.data ?? []) as unknown as Row[])
@@ -366,8 +422,11 @@ const AttendanceDayRowSchema = z
     sessionStatus: z.enum(['scheduled', 'completed', 'cancelled']).nullable(),
     /** 出勤紀錄上寫的；`null`＝沒有紀錄 —— **不等於缺席**（rules/attendance-rules §6） */
     status: z.enum(['present', 'absent', 'on_leave']).nullable(),
-    /** 沒紀錄時的推導：`leave` 有假單蓋到、`checkin` 日到班當天刷了卡（計畫席 10-22 裁定 2、3） */
-    derived: z.enum(['leave', 'checkin']).nullable(),
+    /**
+     * 沒紀錄時的推導：`leave` 有假單蓋到、`checkin` 日到班當天有蓋到這堂的卡（計畫席 10-22 裁定 2、3）、
+     * `no_checkin` 日到班當天沒有蓋到這堂的卡（#2863 甲；上完了才寫「沒到」，前端判時間）
+     */
+    derived: z.enum(['leave', 'checkin', 'no_checkin']).nullable(),
     note: z.string().nullable(),
     leaveSubmittedBy: z.enum(['parent', 'school']).nullable(),
     leaveReason: z.string().nullable(),
@@ -453,40 +512,40 @@ app.openapi(
       );
     if (enrollments.error) return fail();
 
+    // 本月缺席照堂算（#2863 甲）：資料要涵蓋本月一號到今天，所以查詢窗是「畫面窗 ∪ 本月至今」。
+    // ponytail: 看很久以前的月份時窗會拉到那個月～今天（一個孩子一年約幾百堂）；嫌重再把本月另外查
+    const today = getCurrentTaipeiDateString();
+    const month = monthStart();
+    const qFrom = dateFrom < month ? dateFrom : month;
+    const qTo = dateTo > today ? dateTo : today;
     // 以下都疊 `.eq('student_id', childId)`：childDb 的範圍是這個家長的全部孩子（兄弟姊妹不混）
-    const [sessions, records, leaves, checkins, absent, onLeave] = await Promise.all([
+    const [sessions, records, leaves, checkins, onLeave] = await Promise.all([
       enrollments.ids.length === 0
         ? Promise.resolve({ data: [] as Row[], error: null })
         : childDb
             .fromScopedIds('sessions', 'class_id', enrollments.ids)
             .select(DAYS_SESSION_SELECT)
-            .gte('session_date', dateFrom)
-            .lte('session_date', dateTo),
+            .gte('session_date', qFrom)
+            .lte('session_date', qTo),
       // 依課堂日期篩（不是 created_at）—— 回來的每一筆都落在窗內
       childDb
         .from('attendance_records', 'student_id')
         .select(ATTENDANCE_SELECT)
         .eq('student_id', childId)
-        .gte('events.event_date', dateFrom)
-        .lte('events.event_date', dateTo),
+        .gte('events.event_date', qFrom)
+        .lte('events.event_date', qTo),
       childDb
         .from('leave_requests', 'student_id')
         .select(`reason, submitted_by_role, ${LEAVE_WINDOW_COLUMNS}`)
         .eq('student_id', childId)
-        .lte('start_date', dateTo)
-        .gte('end_date', dateFrom),
+        .lte('start_date', qTo)
+        .gte('end_date', qFrom),
       childDb
         .from('daily_checkins', 'student_id')
         .select('checkin_date, campus_id')
         .eq('student_id', childId)
-        .gte('checkin_date', dateFrom)
-        .lte('checkin_date', dateTo),
-      childDb
-        .from('attendance_records', 'student_id')
-        .select('id, events!inner(event_date)', { count: 'exact', head: true })
-        .eq('student_id', childId)
-        .eq('status', 'absent')
-        .gte('events.event_date', monthStart()),
+        .gte('checkin_date', qFrom)
+        .lte('checkin_date', qTo),
       childDb
         .from('attendance_records', 'student_id')
         .select('id, events!inner(event_date)', { count: 'exact', head: true })
@@ -494,14 +553,7 @@ app.openapi(
         .eq('status', 'on_leave')
         .gte('events.event_date', monthStart()),
     ]);
-    if (
-      sessions.error ||
-      records.error ||
-      leaves.error ||
-      checkins.error ||
-      absent.error ||
-      onLeave.error
-    ) {
+    if (sessions.error || records.error || leaves.error || checkins.error || onLeave.error) {
       return fail();
     }
 
@@ -516,9 +568,9 @@ app.openapi(
     const modes = await childDb.dailyCheckinCampusIds(campusIds);
     if (modes.error) return fail();
 
-    const rows = buildAttendanceDays({
-      dateFrom,
-      dateTo,
+    const allRows = buildAttendanceDays({
+      dateFrom: qFrom,
+      dateTo: qTo,
       enrollments: enrollments.rows.map((e) => ({
         classId: e['class_id'] as string,
         status: e['status'] as string,
@@ -579,11 +631,18 @@ app.openapi(
       dailyCampusIds: new Set(modes.ids),
     });
 
+    const rows = allRows.filter((r) => r.eventDate >= dateFrom && r.eventDate <= dateTo);
+
     return c.json(
       {
         data: rows,
         meta: {
-          monthlyAbsentCount: absent.count ?? 0,
+          monthlyAbsentCount: monthlyAbsent(
+            allRows,
+            month,
+            today,
+            taipeiTime(new Date().toISOString()),
+          ),
           monthlyOnLeaveCount: onLeave.count ?? 0,
         },
       },
