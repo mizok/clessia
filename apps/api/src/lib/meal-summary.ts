@@ -19,21 +19,25 @@ export interface MealAmountRow {
 export interface MealSummary {
   /** 區間內的餐記錄筆數（含沒訂的 —— 「沒訂」跟「沒人處理」要分得出來） */
   total: number;
+  /** 其中有訂的份數（餐費頁月摘要「訂 N 份」） */
+  orderedCount: number;
   /** 其中要收費的筆數 */
   chargeableCount: number;
   /** 要收費的金額加總 */
   totalAmount: number;
-  /** 其中已經結算進帳單的筆數。那幾筆的「收不收費」開關是鎖住的 */
+  /** 其中已經開進帳單的份數（月摘要「K 份已開進帳單」）。那幾筆的「收不收費」開關是鎖住的 */
   settledCount: number;
 }
 
 export function summariseMealRecords(rows: MealAmountRow[]): MealSummary {
+  let orderedCount = 0;
   let chargeableCount = 0;
   let totalAmount = 0;
   let settledCount = 0;
 
   for (const row of rows) {
     if (row.settled) settledCount += 1;
+    if (row.ordered) orderedCount += 1;
     // 已結算的照樣算進總額 —— 區間金額問的是「這段期間吃了多少錢」，
     // 不是「還有多少沒收」
     if (row.ordered && row.chargeable) {
@@ -42,5 +46,5 @@ export function summariseMealRecords(rows: MealAmountRow[]): MealSummary {
     }
   }
 
-  return { total: rows.length, chargeableCount, totalAmount, settledCount };
+  return { total: rows.length, orderedCount, chargeableCount, totalAmount, settledCount };
 }

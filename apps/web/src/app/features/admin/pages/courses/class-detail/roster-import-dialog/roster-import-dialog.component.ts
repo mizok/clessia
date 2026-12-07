@@ -20,8 +20,10 @@ type XLSXModule = typeof import('xlsx');
 import {
   EnrollmentsService,
   type BatchMatchResultItem,
+  type BatchPlan,
   type ScheduleConflictWarning,
 } from '@core/enrollments.service';
+import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields/batch-plan-fields.component';
 import { SchoolsService } from '@core/schools.service';
 import { AppVersionService } from '@core/app-version.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
@@ -64,6 +66,7 @@ function isBlocked(result: BatchMatchResultItem | null): boolean {
     SelectModule,
     TagModule,
     InlineNoticeComponent,
+    BatchPlanFieldsComponent,
   ],
   templateUrl: './roster-import-dialog.component.html',
 })
@@ -106,6 +109,10 @@ export class RosterImportDialogComponent {
   protected readonly ambiguousChoice = signal<Record<number, string>>({});
 
   protected readonly effectiveFrom = signal<Date>(new Date());
+  protected readonly effectiveFromText = computed(() => format(this.effectiveFrom(), 'yyyy-MM-dd'));
+  /** 一律開單（擁有者 12-07 ②）：整批一個方案；填齊才有值 */
+  protected readonly plan = signal<BatchPlan | null>(null);
+  protected readonly invoicedTotal = signal(0);
   protected readonly conflicts = signal<ScheduleConflictWarning[]>([]);
   protected readonly enrolledCount = signal(0);
   protected readonly skippedCount = signal(0);
@@ -339,7 +346,8 @@ export class RosterImportDialogComponent {
   // ── 送出 ──────────────────────────────────────────────────────────────
   protected submit(force = false): void {
     const studentIds = this.selectedStudentIds();
-    if (studentIds.length === 0) return;
+    const plan = this.plan();
+    if (studentIds.length === 0 || !plan) return;
 
     this.busy.set(true);
     this.submitError.set(null);
@@ -350,7 +358,8 @@ export class RosterImportDialogComponent {
         classId: this.classId,
         studentIds,
         skipConflictCheck: force,
-        effectiveFrom: format(this.effectiveFrom(), 'yyyy-MM-dd'),
+        effectiveFrom: this.effectiveFromText(),
+        ...plan,
       })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
@@ -358,6 +367,7 @@ export class RosterImportDialogComponent {
           this.busy.set(false);
           this.enrolledCount.set(res.results.filter((r) => r.status === 'enrolled').length);
           this.skippedCount.set(res.results.filter((r) => r.status !== 'enrolled').length);
+          this.invoicedTotal.set(res.results.reduce((sum, r) => sum + (r.invoice?.amount ?? 0), 0));
           this.step.set('done');
         },
         error: (err: unknown) => {
@@ -389,6 +399,16 @@ export class RosterImportDialogComponent {
           ? '超過班級人數上限'
           : `這個班上限 ${quota} 人、目前 ${current} 人，這次要匯入 ${adding} 人。請先到班級設定調高上限，或減少匯入人數`,
       );
+      return;
+    }
+
+    // 方案不符（整批沒寫）：伺服器的訊息說得出下一步
+    if (
+      code === 'NO_BILLING_PERIOD' ||
+      code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
+      code === 'INVALID_FEE_TEMPLATE'
+    ) {
+      this.submitError.set(String(body['error']));
       return;
     }
 

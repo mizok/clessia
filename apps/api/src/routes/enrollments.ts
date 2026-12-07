@@ -1,4 +1,5 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import type { Context } from 'hono';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { requireAdminMiddleware } from '../middleware/auth';
 import type { AppEnv } from '../index';
@@ -10,8 +11,10 @@ import {
   findClassInScope,
   findEnrollmentInScope,
 } from './enrollments/validation';
-import { enrollWithSeatLock } from '../lib/class-seats';
-import { directEnrollWithFirstInvoice } from '../lib/enrollment-first-invoice';
+import {
+  batchEnrollWithFirstInvoices,
+  directEnrollWithFirstInvoice,
+} from '../lib/enrollment-first-invoice';
 import { hasPermission } from '../lib/permissions';
 import { getAuth } from '../lib/get-auth';
 import {
@@ -195,6 +198,31 @@ const UpdateEnrollmentStatusSchema = z
   })
   .openapi('UpdateEnrollmentStatus');
 
+/**
+ * 批次報名／複製名單的計費（擁有者 12-07 ②）：**整批一個方案**、照方案價，同一個交易每人開第一張。
+ * 沒有談定金額 —— 個別議價事後走帳單調整，所以也不需要 `manage_finance`。
+ */
+const BatchPlanFields = {
+  billingMode: BillingModeSchema,
+  feeTemplateId: DbUuidSchema,
+  /** 堂數制必填，整批同一個堂數 */
+  sessionCount: z.number().int().min(1).optional(),
+};
+function requireBatchSessionCount(
+  v: { billingMode: string; sessionCount?: number },
+  ctx: z.RefinementCtx,
+): void {
+  if (v.billingMode === 'session_pack' && !v.sessionCount) {
+    ctx.addIssue({ code: 'custom', path: ['sessionCount'], message: '堂數制要有堂數' });
+  }
+}
+const FirstInvoiceResultSchema = z.object({
+  id: DbUuidSchema,
+  invoiceNo: z.string().nullable(),
+  amount: z.number(),
+  dueDate: z.string(),
+});
+
 const BatchCreateEnrollmentSchema = z
   .object({
     classId: DbUuidSchema,
@@ -202,21 +230,17 @@ const BatchCreateEnrollmentSchema = z
     skipConflictCheck: z.boolean().optional(),
     // 不給就是今天。名單補灌時要往前調到開課日，否則過去的課堂名單會是空的
     effectiveFrom: z.string().date().optional(),
-    // 計費欄位跟單筆 create 對齊 —— 批次招生一次幾十筆，事後逐筆補計費設定是
-    // 純粹的重工。整批同一個計費方式是常態（同一班同一個價目表）
-    billingMode: BillingModeSchema.optional(),
-    feeTemplateId: DbUuidSchema.optional(),
-    agreedAmount: z.number().int().min(0).optional(),
-    // billing-rules 規則 2：金額永遠可人工覆寫，而覆寫要留**調整原因**。
-    // 單筆 create 一直收這個欄位，批次卻沒有 —— 於是整批議價的報名全部沒有理由可查。
-    adjustmentNote: z.string().optional(),
+    ...BatchPlanFields,
   })
+  .superRefine(requireBatchSessionCount)
   .openapi('BatchCreateEnrollment');
 
 const BatchCreateResultItemSchema = z.object({
   studentId: DbUuidSchema,
   status: z.enum(['enrolled', 'already_exists', 'error']),
   enrollmentId: DbUuidSchema.optional(),
+  /** 同交易開的第一張（enrolled 才有） */
+  invoice: FirstInvoiceResultSchema.optional(),
   message: z.string().optional(),
 });
 
@@ -274,13 +298,17 @@ const CopyFromClassBodySchema = z
     statuses: z
       .array(z.enum(['pending_payment', 'active', 'suspended', 'withdrawal', 'void']))
       .min(1),
+    ...BatchPlanFields,
   })
+  .superRefine(requireBatchSessionCount)
   .openapi('CopyFromClassBody');
 
 const CopyFromClassResponseSchema = z
   .object({
     copied: z.number().int().min(0),
     skipped: z.number().int().min(0),
+    /** 開出去的第一張帳單金額合計（0 元單不會有：批次不收 0 元方案） */
+    invoicedTotal: z.number().int().min(0),
   })
   .openapi('CopyFromClassResponse');
 
@@ -384,6 +412,31 @@ const OverQuotaErrorSchema = ErrorSchema.extend({
 const ScheduleConflictErrorSchema = ErrorSchema.extend({
   warnings: z.array(ScheduleConflictWarningSchema).optional(),
 });
+
+/** 批次／複製名單的方案不符（整批沒寫）→ 回應。文案說得出下一步 */
+function batchPlanError(
+  c: Context<AppEnv>,
+  status: 'invalid-fee-template' | 'no-billing-period' | 'zero-amount-note-required',
+) {
+  switch (status) {
+    case 'invalid-fee-template':
+      return c.json(
+        { error: '費用方案不存在、已停用或計費方式不符', code: 'INVALID_FEE_TEMPLATE' },
+        400,
+      );
+    case 'no-billing-period':
+      return c.json(
+        { error: '這個方案的期制裡沒有涵蓋開始日期的期', code: 'NO_BILLING_PERIOD' },
+        409,
+      );
+    case 'zero-amount-note-required':
+      // 0 元要寫原因，批次沒有原因欄（個別議價事後走帳單調整）
+      return c.json(
+        { error: '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因', code: 'ZERO_AMOUNT_NOTE_REQUIRED' },
+        400,
+      );
+  }
+}
 
 // ============================================================
 // Routes
@@ -1248,7 +1301,7 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: OverQuotaErrorSchema } },
-        description: 'Bad Request (over_quota)',
+        description: 'Bad Request (OVER_QUOTA / INVALID_FEE_TEMPLATE / ZERO_AMOUNT_NOTE_REQUIRED)',
       },
       404: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -1272,8 +1325,7 @@ app.openapi(
       effectiveFrom,
       billingMode,
       feeTemplateId,
-      agreedAmount,
-      adjustmentNote,
+      sessionCount,
     } = c.req.valid('json');
     const orgId = c.get('orgId');
     const userId = c.get('userId');
@@ -1313,67 +1365,68 @@ app.openapi(
       );
     }
 
-    // 名額與寫入同一個交易（#1726 Q9）；名額不夠整批不寫，已在班上的跳過
+    // 名額、寫入、開單同一個交易（#1726 Q9；擁有者 12-07 ②）：名額不夠或方案不符整批不寫，已在班上的跳過。
+    // 報名＝pending_payment＋第一張，收到錢才正式，請假出勤由收款轉正式那條回補
     const pool = getAuth(c).pool;
     if (!pool) return c.json({ error: '伺服器錯誤', code: 'DB_POOL_UNAVAILABLE' }, 500);
-    let outcome: Awaited<ReturnType<typeof enrollWithSeatLock>>;
+    let outcome: Awaited<ReturnType<typeof batchEnrollWithFirstInvoices>>;
     try {
-      outcome = await enrollWithSeatLock(pool, {
+      outcome = await batchEnrollWithFirstInvoices(pool, {
         orgId,
-        scope: getCampusScope(c),
+        userId,
         classId,
-        rows: uniqueStudentIds.map((studentId) => ({
-          studentId,
-          status: 'active' as const,
-          effectiveFrom: startDate,
-          billingMode: billingMode ?? null,
-          feeTemplateId: feeTemplateId ?? null,
-          agreedAmount: agreedAmount ?? null,
-          adjustmentNote: adjustmentNote ?? null,
-          createdBy: userId,
-        })),
+        scope: getCampusScope(c),
+        studentIds: uniqueStudentIds,
+        billingMode,
+        feeTemplateId,
+        effectiveFrom: startDate,
+        issuedAt: getCurrentTaipeiDateString(),
+        sessionCount: sessionCount ?? null,
       });
     } catch (err) {
       console.error('[enrollments] batch create failed', err);
       return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
     }
-    if (outcome.status === 'not-found') {
-      return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
-    }
-    if (outcome.status === 'over-quota') {
-      // 帶數字才有辦法告訴使用者超了幾個 —— 只說「已達上限」等於要他自己去數
-      return c.json(
-        {
-          error: '班級人數已達上限',
-          code: 'OVER_QUOTA',
-          quota: outcome.quota,
-          currentActive: outcome.currentActive,
-          adding: outcome.adding,
-        },
-        400,
-      );
+    switch (outcome.status) {
+      case 'not-found':
+        return c.json({ error: 'CLASS_NOT_FOUND', code: 'CLASS_NOT_FOUND' }, 404);
+      case 'over-quota':
+        // 帶數字才有辦法告訴使用者超了幾個 —— 只說「已達上限」等於要他自己去數
+        return c.json(
+          {
+            error: '班級人數已達上限',
+            code: 'OVER_QUOTA',
+            quota: outcome.quota,
+            currentActive: outcome.currentActive,
+            adding: outcome.adding,
+          },
+          400,
+        );
+      case 'invalid-fee-template':
+      case 'no-billing-period':
+      case 'zero-amount-note-required':
+        return batchPlanError(c, outcome.status);
     }
 
-    const insertedBy = new Map(outcome.inserted.map((r) => [r.studentId, r.id]));
+    const enrolledBy = new Map(outcome.enrolled.map((r) => [r.studentId, r]));
     const results: z.infer<typeof BatchCreateResultItemSchema>[] = uniqueStudentIds.map(
       (studentId) => {
-        const enrollmentId = insertedBy.get(studentId);
-        return enrollmentId
-          ? { studentId, status: 'enrolled' as const, enrollmentId }
+        const r = enrolledBy.get(studentId);
+        return r
+          ? {
+              studentId,
+              status: 'enrolled' as const,
+              enrollmentId: r.enrollmentId,
+              invoice: {
+                id: r.invoiceId,
+                invoiceNo: r.invoiceNo,
+                amount: r.amount,
+                dueDate: r.dueDate,
+              },
+            }
           : { studentId, status: 'already_exists' as const };
       },
     );
-    for (const { studentId } of outcome.inserted) {
-      await syncLeaveAttendanceForEnrollment({
-        supabase,
-        orgId,
-        studentId,
-        classId,
-        effectiveFrom: startDate,
-        effectiveTo: null,
-        recordedBy: userId,
-      });
-    }
 
     /**
      * **批次記一筆，不是每個學生一筆**（#846）。
@@ -1532,7 +1585,12 @@ app.openapi(
       },
       400: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: 'Bad Request (SAME_CLASS / OVER_QUOTA / invalid statuses)',
+        description:
+          'Bad Request (SAME_CLASS / OVER_QUOTA / INVALID_FEE_TEMPLATE / ZERO_AMOUNT_NOTE_REQUIRED)',
+      },
+      409: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: 'Conflict (NO_BILLING_PERIOD)',
       },
       404: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -1545,7 +1603,8 @@ app.openapi(
     },
   }),
   async (c) => {
-    const { targetClassId, sourceClassId, statuses } = c.req.valid('json');
+    const { targetClassId, sourceClassId, statuses, billingMode, feeTemplateId, sessionCount } =
+      c.req.valid('json');
     const orgId = c.get('orgId');
     const userId = c.get('userId');
     const supabase = c.get('supabase');
@@ -1587,7 +1646,7 @@ app.openapi(
 
     const sourceRows = (sourceEnrollments ?? []) as Array<CopyFromClassStudentRow>;
     if (sourceRows.length === 0) {
-      return c.json({ copied: 0, skipped: 0 }, 200);
+      return c.json({ copied: 0, skipped: 0, invoicedTotal: 0 }, 200);
     }
 
     const { data: activeEnrollments, error: activeEnrollmentsError } = await supabase
@@ -1603,7 +1662,7 @@ app.openapi(
     const { toInsertStudentIds, skipped } = buildCopyFromClassPlan(sourceRows, activeRows);
 
     if (toInsertStudentIds.length === 0) {
-      return c.json({ copied: 0, skipped }, 200);
+      return c.json({ copied: 0, skipped, invoicedTotal: 0 }, 200);
     }
 
     // 名額與寫入同一個交易、鎖住目標班（#1726 Q9）
@@ -1611,44 +1670,39 @@ app.openapi(
     if (!pool) return c.json({ error: '伺服器錯誤', code: 'DB_POOL_UNAVAILABLE' }, 500);
     // 台北時間，不是 UTC —— 同一個理由：見上面單筆建立那處的說明
     const today = getCurrentTaipeiDateString();
-    let outcome: Awaited<ReturnType<typeof enrollWithSeatLock>>;
+    // 同 `POST /batch`：一個方案套所有人、同交易每人開第一張（擁有者 12-07 ②）
+    let outcome: Awaited<ReturnType<typeof batchEnrollWithFirstInvoices>>;
     try {
-      outcome = await enrollWithSeatLock(pool, {
+      outcome = await batchEnrollWithFirstInvoices(pool, {
         orgId,
-        scope: getCampusScope(c),
+        userId,
         classId: targetClassId,
-        rows: toInsertStudentIds.map((studentId) => ({
-          studentId,
-          status: 'active' as const,
-          effectiveFrom: today,
-          createdBy: userId,
-        })),
+        scope: getCampusScope(c),
+        studentIds: toInsertStudentIds,
+        billingMode,
+        feeTemplateId,
+        effectiveFrom: today,
+        issuedAt: today,
+        sessionCount: sessionCount ?? null,
       });
     } catch (err) {
       console.error('[enrollments] copy-from-class failed', err);
       return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
     }
-    if (outcome.status === 'not-found') return c.json({ error: 'TARGET_CLASS_NOT_FOUND' }, 404);
-    if (outcome.status === 'over-quota') {
-      return c.json({ error: '人數已達上限', code: 'OVER_QUOTA' }, 400);
+    switch (outcome.status) {
+      case 'not-found':
+        return c.json({ error: 'TARGET_CLASS_NOT_FOUND' }, 404);
+      case 'over-quota':
+        return c.json({ error: '人數已達上限', code: 'OVER_QUOTA' }, 400);
+      case 'invalid-fee-template':
+      case 'no-billing-period':
+      case 'zero-amount-note-required':
+        return batchPlanError(c, outcome.status);
     }
     // 跟 plan 之間有人搶先報進來的，ON CONFLICT 跳過 —— 算進 skipped
-    const copiedIds = outcome.inserted.map((r) => r.studentId);
+    const copiedIds = outcome.enrolled.map((r) => r.studentId);
     const totalSkipped = skipped + toInsertStudentIds.length - copiedIds.length;
-
-    await Promise.all(
-      copiedIds.map((studentId) =>
-        syncLeaveAttendanceForEnrollment({
-          supabase,
-          orgId,
-          studentId,
-          classId: targetClassId,
-          effectiveFrom: today,
-          effectiveTo: null,
-          recordedBy: userId,
-        }),
-      ),
-    );
+    const invoicedTotal = outcome.enrolled.reduce((sum, r) => sum + r.amount, 0);
 
     // 批次記一筆（理由同 `POST /batch`）：追問的是「那一批是誰複製的」，
     // 而名單放在 details 裡仍然追得到（#846）
@@ -1672,7 +1726,7 @@ app.openapi(
       waitUntilFrom(c),
     );
 
-    return c.json({ copied: copiedIds.length, skipped: totalSkipped }, 200);
+    return c.json({ copied: copiedIds.length, skipped: totalSkipped, invoicedTotal }, 200);
   },
 );
 

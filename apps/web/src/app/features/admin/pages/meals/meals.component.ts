@@ -2,16 +2,16 @@ import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { Subject, catchError, filter, firstValueFrom, of, switchMap } from 'rxjs';
+import { Subject, catchError, filter, firstValueFrom, map, of, switchMap } from 'rxjs';
+import { endOfMonth, format, parseISO } from 'date-fns';
 
 import { ButtonModule } from 'primeng/button';
 import { TooltipModule } from 'primeng/tooltip';
 import { MessageService } from 'primeng/api';
 
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
-import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import {
   MealsService,
@@ -21,10 +21,6 @@ import {
 } from '@core/meals.service';
 import { StudentsService, type Student } from '@core/students.service';
 
-import {
-  PageActionsComponent,
-  type PageAction,
-} from '@shared/components/page-actions/page-actions.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 
@@ -86,7 +82,6 @@ const EXPORT_PAGE_SIZE = 100;
     FormsModule,
     ButtonModule,
     TooltipModule,
-    PageActionsComponent,
     EmptyStateComponent,
     StudentAutocompleteComponent,
   ],
@@ -100,10 +95,8 @@ export class MealsComponent {
   private readonly service = inject(MealsService);
   private readonly studentsService = inject(StudentsService);
   private readonly messageService = inject(MessageService);
-  private readonly router = inject(Router);
 
   protected readonly MEAL_BATCH_MAX_ROWS = MEAL_BATCH_MAX_ROWS;
-  protected readonly primaryAction: PageAction = { label: '月結' };
 
   protected readonly modeOptions = [
     { value: 'day' as const, label: '當日名單' },
@@ -116,6 +109,28 @@ export class MealsComponent {
   protected readonly saving = signal(false);
   protected readonly defaultUnitPrice = signal(0);
   protected readonly summary = signal<MealSummary | null>(null);
+
+  /**
+   * 單日名單頂上的月摘要（開帳入口搬家 12-07）：名單日期那個月訂幾份、幾份要收費、合計、幾份已開進帳單，
+   * 帶去帳務頁開帳單。數字取區間 API 的 meta（整個月算的，不是當頁）；讀不到就不畫這行（提示，不擋勾選）
+   */
+  protected readonly monthSummary = signal<{ month: string; meta: MealSummary } | null>(null);
+  private readonly monthRequest$ = new Subject<{ month: string; campusId?: string }>();
+  /** 還有要收費、沒開進帳單的份數 —— 有才接「去帳務頁開帳單」 */
+  protected readonly monthUnbilled = computed(() => {
+    const m = this.monthSummary()?.meta;
+    return m ? m.chargeableCount - m.settledCount : 0;
+  });
+  /** 存檔鈕：「存今天的名單」；名單日期不是今天就寫那天（「存今天」會說錯） */
+  protected readonly saveLabel = computed(() => {
+    const date = this.dateStr();
+    if (date === this.clock.todayTaipei()) return '存今天的名單';
+    return `存 ${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} 的名單`;
+  });
+  protected readonly monthLabel = computed(() => {
+    const month = this.monthSummary()?.month;
+    return month ? `${Number(month.slice(5, 7))} 月` : '';
+  });
 
   /** `day` 可編輯、`range` 唯讀 —— 見類別註解 */
   protected readonly mode = signal<'day' | 'range'>('day');
@@ -154,9 +169,9 @@ export class MealsComponent {
 
   protected readonly totals = computed(() => draftTotals(this.rows()));
   /**
-   * 色面句（A6）。當日：「今天 N 份便當，／還有 M 位沒處理。」（不是今天就把「今天」換成 M/D）；
+   * 色面句（A6）。當日：「今天 N 份便當，／還有 M 位沒勾。」（不是今天就把「今天」換成 M/D）；
    * 區間：「9/1–10/1／N 份便當，NT$ X。」數字取後端的 meta。還沒載到、失敗、空名單回 `null`，退回頁名。
-   * 「沒處理」＝這天還沒有記錄的人（`recordId === null`），跟「收不收費」的開關無關。
+   * 「沒勾」＝這天還沒有記錄的人（`recordId === null`），跟「收不收費」的開關無關。
    */
   protected readonly headline = computed<{ first: string; second: string } | null>(() => {
     if (this.loading() || this.failed() || this.rows().length === 0) return null;
@@ -173,7 +188,7 @@ export class MealsComponent {
     const unhandled = this.rows().filter((row) => row.recordId === null).length;
     return {
       first: `${day} ${this.totals().ordered} 份便當，`,
-      second: unhandled > 0 ? `還有 ${unhandled} 位沒處理。` : '全部處理完了。',
+      second: unhandled > 0 ? `還有 ${unhandled} 位沒勾。` : '全部勾完了。',
     };
   });
   protected readonly chapterOrdered = chapterOrdered;
@@ -234,6 +249,27 @@ export class MealsComponent {
         this.loading.set(false);
       });
 
+    this.monthRequest$
+      .pipe(
+        switchMap(({ month, campusId }) => {
+          const first = parseISO(`${month}-01`);
+          return this.service
+            .range({
+              dateFrom: `${month}-01`,
+              dateTo: format(endOfMonth(first), 'yyyy-MM-dd'),
+              campusId,
+              page: 1,
+              pageSize: 1,
+            })
+            .pipe(
+              map((res) => ({ month, meta: res.meta })),
+              catchError(() => of(null)),
+            );
+        }),
+        takeUntilDestroyed(),
+      )
+      .subscribe((summary) => this.monthSummary.set(summary));
+
     // 頂欄分校（K4，#1314 盤點）：分校定下來（頂欄選的或預設那間）才載，頂欄換了重載（同成績總覽）。
     // ponytail: 換分校跟換日期一樣不攔未儲存的勾選 —— 兩者都會丟掉草稿；要攔的話一起加
     this.campusCtx.use();
@@ -267,6 +303,7 @@ export class MealsComponent {
     } else {
       this.queriedRange.set(null);
       request = this.service.roster(this.dateString, campusId);
+      this.monthRequest$.next({ month: this.dateString.slice(0, 7), campusId });
     }
 
     this.loadRequest$.next(request);
@@ -458,7 +495,7 @@ export class MealsComponent {
       this.messageService.add({
         severity: 'warn',
         summary: '沒有可以寫入的列',
-        detail: '這天的名單全部已結算，或候選名單是空的',
+        detail: '這天的名單全部已開帳單，或候選名單是空的',
       });
       return;
     }
@@ -486,13 +523,13 @@ export class MealsComponent {
           this.messageService.add({
             severity: 'warn',
             summary: `已寫入 ${res.updated} 筆，${res.lockedStudentIds.length} 筆沒改到`,
-            detail: `${names} 已經結算，要改得走帳單作廢或下期調整`,
+            detail: `${names} 已經開進帳單，要改得走帳單作廢或下期調整`,
             life: 8000,
           });
         } else {
           this.messageService.add({
             severity: 'success',
-            summary: '名單已確認',
+            summary: '名單已存',
             detail: `${this.dateString} 寫入 ${res.updated} 筆`,
           });
         }
@@ -506,20 +543,13 @@ export class MealsComponent {
         // 單純 typeof 檢查只接得住第一種，Zod 那條路徑照樣會塞出 [object Object]。
         this.messageService.add({
           severity: 'error',
-          summary: '名單沒有確認',
+          summary: '名單沒有存',
           detail: extractErrorMessage(err, '請稍後再試，或聯絡系統管理員'),
           // 失敗訊息不能幾秒後自己消失——使用者要有時間看到並決定要不要重試
           sticky: true,
         });
         this.saving.set(false);
       },
-    });
-  }
-
-  /** 開帳單搬到帳務頁了（開帳入口搬家 12-07）；這顆鈕在餐費頁重做時拿掉 */
-  protected openBillingRun(): void {
-    void this.router.navigate([RoutesCatalog.ADMIN_PAYMENTS.absolutePath], {
-      queryParams: { billingRun: 'month' },
     });
   }
 

@@ -13,12 +13,15 @@ import { GRADE_LEVELS, GRADE_LEVEL_LABELS } from '@core/students.service';
 import {
   ENROLLMENT_STATUS_LABELS,
   EnrollmentsService,
+  type BatchPlan,
   type CopyFromClassInput,
+  type CopyFromClassResult,
   type Enrollment,
   type EnrollmentStatus,
 } from '@core/enrollments.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { todayLocal } from '@shared/utils/session-time.util';
+import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields/batch-plan-fields.component';
 
 interface ClassOption {
   label: string;
@@ -52,6 +55,7 @@ interface GradeLevelOption {
     CheckboxModule,
     SkeletonModule,
     InlineNoticeComponent,
+    BatchPlanFieldsComponent,
   ],
   templateUrl: './copy-roster-dialog.component.html',
 })
@@ -123,7 +127,11 @@ export class CopyRosterDialogComponent implements OnInit {
     return this.sourceEnrollments().filter((e) => statuses.includes(e.status)).length;
   });
 
-  protected readonly copyResult = signal<{ copied: number; skipped: number } | null>(null);
+  protected readonly copyResult = signal<CopyFromClassResult | null>(null);
+  /** 複製進來的報名從今天生效（API 同） */
+  protected readonly today = todayLocal();
+  /** 一律開單（擁有者 12-07 ②）：整批一個方案；填齊才有值 */
+  protected readonly plan = signal<BatchPlan | null>(null);
   protected readonly copyError = signal<string | null>(null);
 
   protected readonly statusOptions: ReadonlyArray<{ label: string; value: EnrollmentStatus }> = [
@@ -222,7 +230,8 @@ export class CopyRosterDialogComponent implements OnInit {
 
   protected submit(): void {
     const sourceClassId = this.selectedClassId();
-    if (!sourceClassId || this.selectedStatuses().length === 0) return;
+    const plan = this.plan();
+    if (!sourceClassId || this.selectedStatuses().length === 0 || !plan) return;
 
     this.submitting.set(true);
     this.copyError.set(null);
@@ -231,6 +240,7 @@ export class CopyRosterDialogComponent implements OnInit {
       targetClassId: this.targetClassId,
       sourceClassId,
       statuses: this.selectedStatuses(),
+      ...plan,
     };
 
     this.enrollmentsService
@@ -242,10 +252,20 @@ export class CopyRosterDialogComponent implements OnInit {
           this.copyResult.set(result);
           this.step.set(3);
         },
-        error: (err: { error?: { code?: string } }) => {
+        error: (err: { error?: { code?: string; error?: string } }) => {
           this.submitting.set(false);
-          if (err?.error?.code === 'OVER_QUOTA') {
+          const code = err?.error?.code;
+          if (code === 'OVER_QUOTA') {
             this.copyError.set('人數已達上限，請縮減篩選的學生狀態後重試。');
+            return;
+          }
+          // 方案不符（整批沒寫）：伺服器的訊息說得出下一步
+          if (
+            code === 'NO_BILLING_PERIOD' ||
+            code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
+            code === 'INVALID_FEE_TEMPLATE'
+          ) {
+            this.copyError.set(err.error!.error ?? '複製失敗，請稍後再試。');
             return;
           }
           this.copyError.set('複製失敗，請稍後再試。');

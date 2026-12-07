@@ -1,6 +1,6 @@
 import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
+import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { Subject, of, throwError } from 'rxjs';
 import { afterEach, vi } from 'vitest';
@@ -483,7 +483,7 @@ describe('MealsComponent', () => {
     const handled = (id: string, ordered: boolean) =>
       person(id, { recordId: `r-${id}`, ordered, chargeable: true, unitPrice: 65 });
 
-    it('當日色面句兩段：今天 N 份便當／還有 M 位沒處理；<br> 一個', async () => {
+    it('當日色面句兩段：今天 N 份便當／還有 M 位沒勾；<br> 一個', async () => {
       await load([
         person('a'), // 沒處理，預設訂
         handled('b', true),
@@ -492,18 +492,18 @@ describe('MealsComponent', () => {
 
       expect(component['headline']()).toEqual({
         first: '今天 2 份便當，',
-        second: '還有 1 位沒處理。',
+        second: '還有 1 位沒勾。',
       });
       expect(fixture.nativeElement.querySelectorAll('app-page-open br')).toHaveLength(1);
     });
 
-    it('沒處理 0／1／2 位（門檻 ±1）：0 位寫「全部處理完了」', async () => {
+    it('沒勾 0／1／2 位（門檻 ±1）：0 位寫「全部勾完了」', async () => {
       await load([handled('a', true), handled('b', true)]);
-      expect(component['headline']()!.second).toBe('全部處理完了。');
+      expect(component['headline']()!.second).toBe('全部勾完了。');
       await load([person('a'), handled('b', true)]);
-      expect(component['headline']()!.second).toBe('還有 1 位沒處理。');
+      expect(component['headline']()!.second).toBe('還有 1 位沒勾。');
       await load([person('a'), person('b'), handled('c', true)]);
-      expect(component['headline']()!.second).toBe('還有 2 位沒處理。');
+      expect(component['headline']()!.second).toBe('還有 2 位沒勾。');
     });
 
     describe('「未處理」點的色調（過去日期＝overdue、今天與之後＝pending）', () => {
@@ -532,9 +532,9 @@ describe('MealsComponent', () => {
             fixture.nativeElement.querySelector('[data-testid="meal-state"]') as HTMLElement
           ).textContent!.trim();
         await toneOn('2027-03-04');
-        expect(state()).toBe('未處理（過期）');
+        expect(state()).toBe('還沒勾（過期）');
         await toneOn('2027-03-05');
-        expect(state()).toBe('未處理');
+        expect(state()).toBe('還沒勾');
       });
 
       it('台北時鐘跨過午夜：同一天先是 pending、過了午夜變 overdue', async () => {
@@ -696,13 +696,13 @@ describe('MealsComponent', () => {
       expect(text).toContain('訂 2 份');
       expect(text).toContain('要收費 NT$ 65');
       expect(text).not.toContain('（1 份）');
-      expect(text).not.toContain('已結算');
+      expect(text).not.toContain('已開帳單');
 
       await load([
         handled('a', true),
         person('s', { recordId: 'r-s', ordered: true, settled: true }),
       ]);
-      expect(q('meals-summary').textContent).toContain('（1 筆已結算，鎖住不能改）');
+      expect(q('meals-summary').textContent).toContain('（1 筆已開帳單，鎖住不能改）');
     });
 
     it('「全部訂／全部不訂」在摘要列，不在工具列；已結算的不動', async () => {
@@ -725,7 +725,7 @@ describe('MealsComponent', () => {
       expect(q('meals-note').textContent).toContain('人工判斷');
       expect(q('meals-note').closest('[class*="sticky"]')).toBeNull();
       // 指名底部確認列：章頭（桌機 wide:sticky）也是 sticky
-      const bar = fixture.nativeElement.querySelector('[aria-label="確認名單"]') as HTMLElement;
+      const bar = fixture.nativeElement.querySelector('[data-testid="save-bar"]') as HTMLElement;
       expect(bar.className).toContain('sticky');
       expect(bar.textContent).not.toContain('人工判斷');
       expect(bar.textContent).toContain('共 1 位');
@@ -775,7 +775,10 @@ describe('MealsComponent', () => {
   describe('區間查詢', () => {
     it('預設是當日模式，走 roster 不走 range', () => {
       expect(meals.roster).toHaveBeenCalled();
-      expect(meals.range).not.toHaveBeenCalled();
+      // range 只剩月摘要那支（整月、pageSize 1），名單本身不走 range
+      expect(
+        meals.range.mock.calls.every((c) => (c[0] as { pageSize?: number }).pageSize === 1),
+      ).toBe(true);
     });
 
     it('切到區間模式改打 range', () => {
@@ -803,7 +806,10 @@ describe('MealsComponent', () => {
       component['switchMode']('day');
 
       expect(meals.roster).toHaveBeenCalled();
-      expect(meals.range).not.toHaveBeenCalled();
+      // range 只剩月摘要那支（整月、pageSize 1），名單本身不走 range
+      expect(
+        meals.range.mock.calls.every((c) => (c[0] as { pageSize?: number }).pageSize === 1),
+      ).toBe(true);
     });
 
     it('同一個模式再切一次不重打', () => {
@@ -1085,9 +1091,9 @@ describe('MealsComponent', () => {
         expect(q('save-bar')).toBeNull();
       });
 
-      it.each([1, 2])('%s 位還沒處理 → 出現，寫「N 位還沒處理」（門檻 ±1）', async (n) => {
+      it.each([1, 2])('%s 位還沒勾 → 出現，寫「N 位還沒勾」（門檻 ±1）', async (n) => {
         await loadDay([handled('h'), ...Array.from({ length: n }, (_, i) => person(`u${i}`))]);
-        expect(lead()).toBe(`${n} 位還沒處理`);
+        expect(lead()).toBe(`${n} 位還沒勾`);
       });
 
       it('改 1 位 → 出現「改了 1 位」；改 2 位 → 「改了 2 位」', async () => {
@@ -1119,7 +1125,7 @@ describe('MealsComponent', () => {
         expect(lead()).toBe('改了 1 位');
       });
 
-      it('改了 1 位、另有 2 位沒處理 → 寫「改了 1 位」（改動優先）', async () => {
+      it('改了 1 位、另有 2 位沒勾 → 寫「改了 1 位」（改動優先）', async () => {
         await loadDay([handled('a'), person('u1'), person('u2')]);
         all('meal-ordered')[0].click();
         fixture.detectChanges();
@@ -1289,9 +1295,9 @@ describe('MealsComponent', () => {
           rangeRow('c', '2026-10-14', { recordId: null }),
         ]);
         expect(all('range-state').map((e) => e.textContent!.trim())).toEqual([
-          '已結算',
-          '已確認',
-          '未處理',
+          '已開帳單',
+          '已存',
+          '還沒勾',
         ]);
       });
 
@@ -1379,15 +1385,96 @@ describe('MealsComponent', () => {
     });
   });
 
-  // 開帳入口搬家（12-07）：開帳單在帳務頁，這顆鈕帶過去並打開開帳單對話框
-  it('月結鈕 → 帳務頁 ?billingRun=month', async () => {
-    const f = TestBed.createComponent(MealsComponent);
-    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-    f.componentRef.setInput('page', { label: '餐費管理' });
-    await f.whenStable();
-    (f.componentInstance as unknown as { openBillingRun: () => void }).openBillingRun();
-    expect(navigate).toHaveBeenCalledWith(['/admin/payments'], {
-      queryParams: { billingRun: 'month' },
+  // 開帳入口搬家②（12-07）：月結鈕拿掉，頂上一行月摘要帶去帳務頁開帳單；狀態詞說人話
+  describe('月摘要與開帳入口', () => {
+    const monthMeta = (over: Record<string, number> = {}) => ({
+      ...roster([]),
+      meta: {
+        total: 200,
+        orderedCount: 180,
+        chargeableCount: 150,
+        totalAmount: 9750,
+        settledCount: 120,
+        page: 1,
+        pageSize: 1,
+        ...over,
+      },
+    });
+    const host = () => fixture.nativeElement as HTMLElement;
+    const month = () => host().querySelector('[data-testid="meals-month"]');
+    async function reload(res: ReturnType<typeof monthMeta> | 'fail') {
+      meals.range
+        .mockReset()
+        .mockReturnValue(res === 'fail' ? throwError(() => new Error('x')) : of(res));
+      component['load']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    }
+
+    it('沒有月結鈕；副標「每天勾誰要訂便當；帳單月底在帳務頁一起開。」', () => {
+      fixture.detectChanges();
+      const buttons = [...host().querySelectorAll('button')].map((b) => b.textContent?.trim());
+      expect(buttons).not.toContain('月結');
+      expect(host().textContent).not.toContain('月結');
+      expect(host().textContent).toContain('每天勾誰要訂便當；帳單月底在帳務頁一起開。');
+    });
+
+    it('讀名單日期那個月整月的 meta（帶頂欄分校）', async () => {
+      await reload(monthMeta());
+      expect(meals.range).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dateFrom: '2026-10-01',
+          dateTo: '2026-10-31',
+          campusId: 'campus-1',
+        }),
+      );
+    });
+
+    it('「10 月：訂 N 份，M 份要收費，合計 X 元 · K 份已開進帳單」＋去帳務頁開帳單（預選那個月）', async () => {
+      await reload(monthMeta());
+      expect(month()?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+        '10 月：訂 180 份，150 份要收費，合計 9,750 元 · 120 份已開進帳單 去帳務頁開帳單 →',
+      );
+      expect(host().querySelector('[data-testid="meals-month-link"]')?.getAttribute('href')).toBe(
+        '/admin/payments?billingRun=month&month=2026-10',
+      );
+    });
+
+    it('全部開進帳單了：不接「去帳務頁開帳單」；一份都沒開：不寫「0 份已開進帳單」', async () => {
+      await reload(monthMeta({ settledCount: 150 }));
+      expect(host().querySelector('[data-testid="meals-month-link"]')).toBeNull();
+      await reload(monthMeta({ settledCount: 0 }));
+      expect(month()?.textContent).not.toContain('已開進帳單');
+      expect(host().querySelector('[data-testid="meals-month-link"]')).not.toBeNull();
+    });
+
+    it('先單日再切區間：月摘要不畫（只屬於單日名單）', async () => {
+      await reload(monthMeta());
+      expect(month()).not.toBeNull();
+      component['switchMode']('range');
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(month()).toBeNull();
+      expect(host().querySelector('[data-testid="meals-month-link"]')).toBeNull();
+    });
+
+    it('月摘要讀不到：不畫那一行（名單照常）', async () => {
+      await reload('fail');
+      expect(month()).toBeNull();
+    });
+
+    it('存檔鈕：今天「存今天的名單」，別天「存 M/D 的名單」', async () => {
+      meals.roster.mockReturnValue(of(roster([row()])));
+      component['load']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const bar = () =>
+        host().querySelector('[data-testid="save-bar"] button')?.textContent?.trim();
+      expect(bar()).toBe('存今天的名單');
+      component['onDateChange']('2026-10-12');
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(bar()).toBe('存 10/12 的名單');
     });
   });
 

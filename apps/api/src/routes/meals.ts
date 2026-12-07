@@ -97,9 +97,12 @@ const MealRosterRowSchema = z
 const MealSummarySchema = z
   .object({
     total: z.number(),
+    /** 有訂的份數 */
+    orderedCount: z.number(),
     chargeableCount: z.number(),
     /** 區間內要收費的金額加總。**後端算的** —— 不要抓單頁明細自己加 */
     totalAmount: z.number(),
+    /** 已開進帳單的份數 */
     settledCount: z.number(),
   })
   .openapi('MealSummary');

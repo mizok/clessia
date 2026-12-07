@@ -66,6 +66,10 @@ const app = new OpenAPIHono<AppEnv>();
 const isKioskOnly = (roles: readonly string[] | undefined) =>
   (roles ?? []).includes('kiosk') && !(roles ?? []).includes('admin');
 
+/** 學生帳號（v1）：選了學生身分，或只有學生身分 */
+const isStudentOnly = (roles: readonly string[] | undefined) =>
+  (roles ?? []).length > 0 && (roles ?? []).every((r) => r === 'student');
+
 /**
  * #2705：機台要讀自己的身分才進得了掃碼頁，所以掛載層（`index.ts` 的 `ME_ROLES`）放行 kiosk；
  * 但這支 route 底下掛了家長的一整串子路徑與寫入，掛載層分不出方法與路徑，所以在這裡收窄成「只有 GET /」。
@@ -76,6 +80,15 @@ app.use('*', async (c, next) => {
     !(c.req.method === 'GET' && /\/api\/me\/?$/.test(c.req.path))
   ) {
     return c.json({ error: '掃碼機台只能讀自己的身分', code: 'FORBIDDEN' }, 403);
+  }
+  // 學生帳號 v1：個人資料是行政在學生詳情維護的（姓名、聯絡方式），學生不自己改；
+  // 「把家長身分加到自己」是教職員用的。家長端子路徑各自判斷（canReadAsFamily／isParentRole）
+  if (
+    isStudentOnly(c.get('roles')) &&
+    ((c.req.method === 'PATCH' && /\/api\/me\/?$/.test(c.req.path)) ||
+      /\/api\/me\/parent-identity\/?$/.test(c.req.path))
+  ) {
+    return c.json({ error: '學生帳號不能修改這項資料', code: 'FORBIDDEN' }, 403);
   }
   return next();
 });

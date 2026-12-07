@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { approveEnrollmentRequest, type ApproveInput } from '../lib/enrollment-approve';
 import {
+  batchEnrollWithFirstInvoices,
   directEnrollWithFirstInvoice,
   type FirstInvoiceInput,
 } from '../lib/enrollment-first-invoice';
@@ -392,5 +393,121 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
       currentActive: 0,
     });
     expect(await written(s.orgId)).toEqual([0, 0, 0, 0]);
+  });
+
+  // ── 批次報名／複製名單（擁有者 12-07 ②）：整批一個方案、照方案價，同交易每人開第一張 ──────
+  describe('batchEnrollWithFirstInvoices', () => {
+    async function batchSetup(opts: { max?: number } = {}) {
+      const s = await setup(opts);
+      const second = await one(
+        `INSERT INTO students (org_id, name, grade) VALUES ($1, 'y', 'J1')`,
+        [s.orgId],
+      );
+      const batch = {
+        orgId: s.orgId,
+        userId,
+        classId: s.classId,
+        scope: null,
+        studentIds: [s.studentId, second],
+        billingMode: 'monthly' as const,
+        feeTemplateId: s.monthly,
+        effectiveFrom: '2026-10-22',
+        issuedAt: '2026-10-21',
+        sessionCount: null,
+      };
+      return { ...s, second, batch };
+    }
+
+    it('每人一筆 pending_payment＋一張單；跟直接報名同條件的第一期逐欄相同；已在班上的跳過', async () => {
+      const s = await batchSetup();
+      // 第一位已經用直接報名進來（照方案價）：批次要跳過他，只開第二位
+      const direct = await directEnrollWithFirstInvoice(pool, { ...s.base, canSetPrice: false });
+      expect(direct).toMatchObject({ status: 'done', amount: 1000 });
+      if (direct.status !== 'done') return;
+
+      const r = await batchEnrollWithFirstInvoices(pool, s.batch);
+      expect(r).toMatchObject({
+        status: 'done',
+        enrolled: [{ studentId: s.second, amount: 1000, dueDate: '2026-11-04' }],
+      });
+      if (r.status !== 'done') return;
+      expect(await written(s.orgId)).toEqual([2, 2, 2, 0]);
+
+      const a = await firstPeriod(direct.enrollmentId);
+      const b = await firstPeriod(r.enrolled[0]!.enrollmentId);
+      const strip = (x: Awaited<ReturnType<typeof firstPeriod>>) => ({
+        ...x,
+        enrollment: { ...x.enrollment, student_id: null },
+        items: x.items.map((i) => ({ ...i, student_id: null })),
+      });
+      expect(strip(b)).toEqual(strip(a));
+      expect(b.enrollment).toMatchObject({ status: 'pending_payment', agreed_amount: null });
+    });
+
+    it('堂數制：每人一張單＋一個堂數包', async () => {
+      const s = await batchSetup();
+      const r = await batchEnrollWithFirstInvoices(pool, {
+        ...s.batch,
+        billingMode: 'session_pack',
+        feeTemplateId: s.pack,
+        sessionCount: 10,
+      });
+      expect(r).toMatchObject({ status: 'done', enrolled: [{ amount: 6000 }, { amount: 6000 }] });
+      expect(await written(s.orgId)).toEqual([2, 2, 2, 2]);
+    });
+
+    it('期繳：方案期制裡沒有涵蓋開始日的期 → no-billing-period，整批什麼都沒寫', async () => {
+      const s = await batchSetup();
+      expect(
+        await batchEnrollWithFirstInvoices(pool, {
+          ...s.batch,
+          billingMode: 'period',
+          feeTemplateId: s.period,
+          effectiveFrom: '2027-03-01',
+        }),
+      ).toEqual({ status: 'no-billing-period' });
+      expect(await written(s.orgId)).toEqual([0, 0, 0, 0]);
+    });
+
+    it('方案 0 元 → zero-amount-note-required（批次沒有原因欄），整批什麼都沒寫', async () => {
+      const s = await batchSetup();
+      const free = await one(
+        `INSERT INTO fee_templates (org_id, name, billing_mode, amount) VALUES ($1, 'f', 'monthly', 0)`,
+        [s.orgId],
+      );
+      expect(await batchEnrollWithFirstInvoices(pool, { ...s.batch, feeTemplateId: free })).toEqual(
+        {
+          status: 'zero-amount-note-required',
+        },
+      );
+      expect(await written(s.orgId)).toEqual([0, 0, 0, 0]);
+    });
+
+    it('方案跟計費模式不符 → invalid-fee-template，整批什麼都沒寫', async () => {
+      const s = await batchSetup();
+      expect(
+        await batchEnrollWithFirstInvoices(pool, { ...s.batch, feeTemplateId: s.pack }),
+      ).toEqual({ status: 'invalid-fee-template' });
+      expect(await written(s.orgId)).toEqual([0, 0, 0, 0]);
+    });
+
+    it('名額不夠整批不寫，回 quota／目前人數／這次加幾個', async () => {
+      const s = await batchSetup({ max: 1 });
+      expect(await batchEnrollWithFirstInvoices(pool, s.batch)).toEqual({
+        status: 'over-quota',
+        quota: 1,
+        currentActive: 0,
+        adding: 2,
+      });
+      expect(await written(s.orgId)).toEqual([0, 0, 0, 0]);
+    });
+
+    it('範圍外的班跟不存在一樣（c1），什麼都沒寫', async () => {
+      const s = await batchSetup();
+      expect(
+        await batchEnrollWithFirstInvoices(pool, { ...s.batch, scope: [randomUUID()] }),
+      ).toEqual({ status: 'not-found' });
+      expect(await written(s.orgId)).toEqual([0, 0, 0, 0]);
+    });
   });
 });

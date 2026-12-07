@@ -1,6 +1,6 @@
 import { inject } from '@angular/core';
 import { Router, type CanActivateFn } from '@angular/router';
-import { AuthService } from './auth.service';
+import { AuthService, ROLE_HOME } from './auth.service';
 import { RETURN_URL_PARAM, returnUrlForRole, safeReturnUrl } from './return-url';
 
 export const guestGuard: CanActivateFn = async (route) => {
@@ -18,7 +18,7 @@ export const guestGuard: CanActivateFn = async (route) => {
   const raw = route.queryParamMap.get(RETURN_URL_PARAM);
   const back = activeRole ? returnUrlForRole(raw, activeRole) : null;
   if (back) return router.parseUrl(back);
-  if (activeRole) return router.createUrlTree([`/${activeRole}`]);
+  if (activeRole) return router.parseUrl(ROLE_HOME[activeRole]);
   const returnUrl = safeReturnUrl(raw);
   return router.createUrlTree(['/select-role'], {
     queryParams: returnUrl ? { [RETURN_URL_PARAM]: returnUrl } : {},

@@ -112,18 +112,18 @@ export const CHANGE_LABELS: Record<ParentSessionChange['changeType'], string> = 
   makeup: '補課',
 };
 
-/** 卡片上的異動 chip：改期、代課、停課各一個（代課旗標與 substitute 異動只留一個） */
+/** 卡片上的異動 chip：調課、改時間、補課、代課、停課各一個，字跟詳情同（代課旗標與 substitute 異動只留一個；#2866） */
 export function changeLabels(s: ParentSession): string[] {
   const kinds = new Set(s.changes.map((c) => c.changeType));
   if (s.isSubstitute) kinds.add('substitute');
   kinds.delete('cancellation');
   if (isCancelled(s)) kinds.add('cancellation');
-  return (['reschedule', 'substitute', 'cancellation'] as const)
+  return (['reschedule', 'time_change', 'makeup', 'substitute', 'cancellation'] as const)
     .filter((k) => kinds.has(k))
     .map((k) => CHANGE_LABELS[k]);
 }
 
-/** 詳情的異動說明（API 不回原因，只描述發生了什麼） */
+/** 詳情的異動說明：只描述發生了什麼；原因只有停課有（API 只回停課的，#1100 #46），另一行 */
 export function changeText(c: ParentSessionChange, s: ParentSession): string {
   switch (c.changeType) {
     case 'reschedule': {
@@ -143,7 +143,8 @@ export function changeText(c: ParentSessionChange, s: ParentSession): string {
       return from && to ? `上課時間從 ${from} 改到 ${to}` : '本堂上課時間有調整';
     }
     case 'makeup':
-      return '本堂為補課';
+      // 補哪一堂：資料有原日期才寫（#2866）
+      return c.originalDate ? `補 ${formatMd(c.originalDate)} 那堂` : '本堂為補課';
     default: {
       const unreachable: never = c.changeType;
       return unreachable;

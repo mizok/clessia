@@ -419,10 +419,10 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
       .map((n) => `${n['user_id']}|${(n['payload'] as { body: string }).body}`)
       .sort();
 
-  const run = (db: ReturnType<typeof createMultiOrgDb>) =>
+  const run = (db: ReturnType<typeof createMultiOrgDb>, actorUserId = 'u-admin') =>
     notifyScheduleChange(db.client as SupabaseClient, {
       orgId: A,
-      actorUserId: 'u-admin',
+      actorUserId,
       rows: [
         { session_id: 'ses-1', change_type: 'reschedule', batch_id: 'b1' },
         { session_id: 'ses-2', change_type: 'reschedule', batch_id: 'b1' },
@@ -519,5 +519,83 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
     expect(db.rows('notifications').some((n) => n['role'] === 'teacher')).toBe(true);
     expect(parentSent(db)).toEqual([]);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('[notify]'), 'boom');
+  });
+
+  // 學生帳號 v1（擁有者 12-07）：有帳號、在籍、帳號啟用的學生本人也收一則；內文不寫名字
+  describe('學生本人', () => {
+    const stu = (
+      class_id: string,
+      name: string,
+      student: Record<string, unknown>,
+      over: Record<string, unknown> = {},
+    ) => {
+      const e = enr(class_id, name, [par(`u-p-${name}`)], over);
+      return {
+        ...e,
+        students: { ...e.students, is_active: true, account_active: true, ...student },
+      };
+    };
+    const seedWithStudents = () => {
+      const db = seed();
+      return createMultiOrgDb({
+        ...Object.fromEntries(
+          ['sessions', 'schedules', 'staff', 'user_roles', 'notifications'].map((t) => [
+            t,
+            [...db.rows(t)],
+          ]),
+        ),
+        enrollments: [
+          stu('k1', '有帳號', { user_id: 'u-st' }),
+          // 同一位學生兩筆報名（同班）→ 只一則
+          stu('k1', '有帳號', { user_id: 'u-st' }),
+          stu('k1', '沒帳號', { user_id: null }),
+          stu('k1', '帳號停用', { user_id: 'u-st-off', account_active: false }),
+          stu('k1', '學生停用', { user_id: 'u-st-gone', is_active: false }),
+          stu('k1', '已退班', { user_id: 'u-st-left' }, { effective_to: '2026-10-01' }),
+        ],
+      });
+    };
+    const studentSent = (db: ReturnType<typeof createMultiOrgDb>) =>
+      db.rows('notifications').filter((n) => n['role'] === 'student');
+
+    it('只有在籍、帳號啟用的那一位；同一位多筆報名只一則', async () => {
+      const db = seedWithStudents();
+      await run(db);
+      expect(studentSent(db).map((n) => n['user_id'])).toEqual(['u-st']);
+    });
+
+    it('role student、去重鍵 student: 前綴、內文不寫名字、連課表、不推播', async () => {
+      const db = seedWithStudents();
+      await run(db);
+      expect(studentSent(db)[0]).toMatchObject({
+        org_id: A,
+        kind: 'schedule_change',
+        dedupe_key: 'schedule_change:student:b1:k1',
+        payload: {
+          title: '課務異動：調課',
+          body: '數學 A 班 10/20 等 2 堂 調課',
+          url: '/parent/schedule',
+          sessionIds: ['ses-1', 'ses-2'],
+        },
+        push_status: 'skipped',
+      });
+    });
+
+    it('動手的人就是學生本人 → 他不收（同家長、老師）', async () => {
+      const db = seedWithStudents();
+      await run(db, 'u-st');
+      expect(studentSent(db)).toEqual([]);
+    });
+
+    it('家長照收（學生那則是另外一則，不取代家長的）', async () => {
+      const db = seedWithStudents();
+      await run(db);
+      expect(
+        db
+          .rows('notifications')
+          .filter((n) => n['role'] === 'parent')
+          .map((n) => n['user_id']),
+      ).toContain('u-p-有帳號');
+    });
   });
 });

@@ -290,6 +290,23 @@ describe('通知偏好', () => {
     expect(get.status).toBe(403);
   });
 
+  // 學生帳號 v1：可以讀自己的偏好（目前沒有可開關的類型），但帳單類不給（Q4）
+  it('學生：role=student → 200 空清單；想開帳單提醒 → 400', async () => {
+    const db = memoryDb();
+    const get = await app(db, { roles: ['student'] })(
+      'GET',
+      '/notification-preferences?role=student',
+    );
+    expect(get.status).toBe(200);
+    expect(await get.json()).toEqual({ role: 'student', preferences: [] });
+    const put = await app(db, { roles: ['student'] })('PUT', '/notification-preferences', {
+      role: 'student',
+      preferences: [{ kind: 'invoice_due', enabled: true }],
+    });
+    expect(put.status).toBe(400);
+    expect(db.tables['notification_preferences']).toEqual([]);
+  });
+
   it('第一版只開家長：role=teacher → 400（即使本人是老師）', async () => {
     const res = await app(memoryDb(), { roles: ['teacher'] })(
       'GET',

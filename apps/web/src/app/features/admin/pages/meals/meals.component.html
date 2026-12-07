@@ -6,9 +6,7 @@
       {{ page().label }}
     }
   </ng-container>
-  <ng-container openSub>
-    每日勾選誰要訂餐，月底一次結算成帳單。有上課不一定訂餐 —— 課表只給候選名單。
-  </ng-container>
+  <ng-container openSub> 每天勾誰要訂便當；帳單月底在帳務頁一起開。 </ng-container>
 </app-page-open>
 
 <div class="bg-zinc-100">
@@ -84,13 +82,31 @@
         />
       </label>
     }
-    <div class="wide:ml-auto">
-      <app-page-actions [primary]="primaryAction" (primaryClick)="openBillingRun()" />
-    </div>
   </div>
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-6 pb-12 wide:pt-8">
+  <!-- 月摘要（開帳入口搬家 12-07）：這個月的便當開到帳單了沒，帶去帳務頁開。讀不到就不畫 -->
+  @if (!isRange() && monthSummary(); as ms) {
+    <p class="m-0 text-base text-zinc-700" data-testid="meals-month">
+      {{ monthLabel() }}：訂 {{ ms.meta.orderedCount }} 份，{{
+        ms.meta.chargeableCount
+      }}
+      份要收費，合計 {{ ms.meta.totalAmount | number }} 元
+      @if (ms.meta.settledCount > 0) {
+        · {{ ms.meta.settledCount }} 份已開進帳單
+      }
+      @if (monthUnbilled() > 0) {
+        <a
+          routerLink="/admin/payments"
+          [queryParams]="{ billingRun: 'month', month: ms.month }"
+          class="ml-2 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2 wide:min-h-0"
+          data-testid="meals-month-link"
+          >去帳務頁開帳單 →</a
+        >
+      }
+    </p>
+  }
   @if (!loading() && !failed() && rows().length > 0) {
     @if (isRange()) {
       <!--
@@ -114,7 +130,7 @@
             >NT$ {{ summary()?.totalAmount ?? 0 | number }}</b
           ></span
         >
-        <span>{{ summary()?.settledCount ?? 0 }} 筆已結算</span>
+        <span>{{ summary()?.settledCount ?? 0 }} 筆已開帳單</span>
         <!-- #1314 ME3（A6 `.sum__acts`）：匯出目前篩選的餐記錄，先開說明面板再按匯出 -->
         <span class="ml-auto">
           <button
@@ -176,7 +192,7 @@
         </div>
       </div>
     } @else {
-      <!-- A6 `p.sum`：已結算那一段帶括號；整天都結算了就沒有可勾的，批次鈕不出現 -->
+      <!-- A6 `p.sum`：已開帳單那一段帶括號；整天都開了就沒有可勾的，批次鈕不出現 -->
       <p
         class="m-0 flex flex-wrap items-baseline gap-x-6 gap-y-2 text-base text-zinc-700"
         data-testid="meals-summary"
@@ -201,7 +217,7 @@
           ></span
         >
         @if (settledCount() > 0) {
-          <span>（{{ settledCount() }} 筆已結算，鎖住不能改）</span>
+          <span>（{{ settledCount() }} 筆已開帳單，鎖住不能改）</span>
         }
         @if (settledCount() < rows().length) {
           <span class="flex gap-2 wide:ml-auto">
@@ -314,7 +330,7 @@
                       }}</span
                     >
                     <span class="text-sm text-zinc-700" data-testid="range-state">{{
-                      row.settled ? '已結算' : row.recordId === null ? '未處理' : '已確認'
+                      row.settled ? '已開帳單' : row.recordId === null ? '還沒勾' : '已存'
                     }}</span>
                     @if (row.note) {
                       <span class="col-span-2 text-sm text-zinc-600 wide:col-span-1">{{
@@ -466,7 +482,7 @@
                       <span
                         class="col-start-2 row-start-1 text-right text-sm text-zinc-600 wide:col-auto wide:row-auto wide:text-left"
                         data-testid="meal-state"
-                        >已結算 ·
+                        >已開帳單 ·
                         <a
                           routerLink="/admin/payments"
                           class="inline-flex min-h-11 items-center text-inherit underline wide:inline wide:min-h-0"
@@ -477,13 +493,13 @@
                       <span
                         class="col-start-2 row-start-1 text-right text-sm font-semibold text-zinc-900 wide:col-auto wide:row-auto wide:text-left"
                         data-testid="meal-state"
-                        >{{ unhandledTone() === 'overdue' ? '未處理（過期）' : '未處理' }}</span
+                        >{{ unhandledTone() === 'overdue' ? '還沒勾（過期）' : '還沒勾' }}</span
                       >
                     } @else {
                       <span
                         class="col-start-2 row-start-1 text-right text-sm text-zinc-700 wide:col-auto wide:row-auto wide:text-left"
                         data-testid="meal-state"
-                        >已確認</span
+                        >已存</span
                       >
                     }
                   </div>
@@ -499,12 +515,12 @@
             data-toast-dock
             class="sticky bottom-4 z-[1] mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-zinc-900 px-4 py-3 text-white shadow-[0_16px_36px_-14px_rgb(26_22_20/45%)]"
             role="region"
-            aria-label="確認名單"
+            [attr.aria-label]="saveLabel()"
             data-testid="save-bar"
           >
             <!-- A6 `.savebar p`：句子是 p 自己的字、小字在裡面；按鈕照 `.btn--cta`（同成績登錄的儲存列） -->
             <p class="m-0 mr-auto text-base tabular-nums" data-testid="save-bar-lead">
-              {{ changed() > 0 ? '改了 ' + changed() + ' 位' : unhandled() + ' 位還沒處理' }}
+              {{ changed() > 0 ? '改了 ' + changed() + ' 位' : unhandled() + ' 位還沒勾' }}
               <small class="meals__actions-count block text-sm text-[rgb(255_255_255/72%)]"
                 >共 {{ rows().length }} 位 · 訂 {{ totals().ordered }} 份 · 要收費 NT$
                 {{ totals().amount | number }}</small
@@ -517,9 +533,9 @@
               (click)="save()"
             >
               @if (saving()) {
-                <i class="pi pi-spinner pi-spin text-sm" aria-hidden="true"></i>確認中…
+                <i class="pi pi-spinner pi-spin text-sm" aria-hidden="true"></i>存檔中…
               } @else {
-                確認名單
+                {{ saveLabel() }}
               }
             </button>
           </div>
