@@ -89,170 +89,171 @@
   <app-child-scope-gate>
     <div class="dashboard__content page-wrap pb-12">
       <!-- 首屏：待繳＋其他孩子（桌機並排 3:2，D12）。資料回來才出現的，用 appHeightFollow 滑出來 -->
-      <div
-        appHeightFollow
-        appHeightFollowGrow
-        class="mt-8 grid items-start gap-x-6 gap-y-5"
-        [class]="others().length > 0 ? 'wide:grid-cols-[3fr_2fr]' : ''"
-      >
-        @if (isSelf()) {
-          <!-- 學生帳號 v1：錢是家長的事，學生首頁不放待繳 -->
-        } @else if (data(); as d) {
-          @if (d.billing === null) {
-            <app-load-failed
-              compact
-              description="沒有讀到帳單，可能是連線問題"
-              (retry)="retry('billing')"
-            />
-          } @else if (pay() === 'none') {
-            <p
-              class="dashboard__no-due m-0 flex flex-wrap items-baseline gap-x-4 text-md text-zinc-700"
-            >
-              <span>目前沒有待繳的帳單。</span>
-              <a
-                routerLink="/parent/payments"
-                class="inline-flex min-h-11 items-center gap-1 font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
-                >看帳單<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
-              ></a>
-            </p>
-          } @else if (pay(); as p) {
-            @if (p !== 'none') {
-              <div
-                class="dashboard__pay flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-zinc-100 px-5 py-4"
-                [attr.data-level]="p.level"
+      <!-- 學生帳號 v1：錢是家長的事，學生首頁整塊不放（連空的外框都不留，不然多一段空白） -->
+      @if (!isSelf()) {
+        <div
+          appHeightFollow
+          appHeightFollowGrow
+          class="mt-8 grid items-start gap-x-6 gap-y-5"
+          [class]="others().length > 0 ? 'wide:grid-cols-[3fr_2fr]' : ''"
+        >
+          @if (data(); as d) {
+            @if (d.billing === null) {
+              <app-load-failed
+                compact
+                description="沒有讀到帳單，可能是連線問題"
+                (retry)="retry('billing')"
+              />
+            } @else if (pay() === 'none') {
+              <p
+                class="dashboard__no-due m-0 flex flex-wrap items-baseline gap-x-4 text-md text-zinc-700"
               >
-                <span class="text-2xl font-bold tracking-[-0.02em] tabular-nums"
-                  >{{ p.amount | number
-                  }}<small class="ml-1 text-md font-medium tracking-normal text-zinc-700"
-                    >元待繳</small
-                  ></span
-                >
-                @if (p.due) {
-                  <span class="text-base text-zinc-800 tabular-nums"
-                    >{{ dayLabel(p.due) }}到期</span
-                  >
-                }
-                @if (p.tag) {
-                  <ng-container
-                    [ngTemplateOutlet]="tagTpl"
-                    [ngTemplateOutletContext]="{ $implicit: p.tag }"
-                  />
-                }
+                <span>目前沒有待繳的帳單。</span>
                 <a
                   routerLink="/parent/payments"
-                  class="dashboard__pay-go inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-accent-vivid bg-accent-vivid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 no-underline hover:border-accent-vivid-2 hover:bg-accent-vivid-2 max-wide:w-full wide:ml-auto wide:h-9"
+                  class="inline-flex min-h-11 items-center gap-1 font-medium text-zinc-900 no-underline hover:underline hover:underline-offset-[3px]"
                   >看帳單<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
                 ></a>
+              </p>
+            } @else if (pay(); as p) {
+              @if (p !== 'none') {
                 <div
-                  class="dashboard__how basis-full text-md text-zinc-700"
-                  data-testid="how-to-pay"
+                  class="dashboard__pay flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-zinc-100 px-5 py-4"
+                  [attr.data-level]="p.level"
                 >
-                  @if (p.level === 'later') {
-                    <!-- C1：還早，收成一行；點開是全文（B2：每天來看到班的人不必天天捲過帳號） -->
-                    <details class="group">
-                      <summary
-                        class="inline-flex min-h-11 cursor-pointer list-none items-center gap-1 font-medium text-zinc-900 wide:min-h-0 [&::-webkit-details-marker]:hidden"
-                      >
-                        怎麼繳<i
-                          class="pi pi-chevron-right text-[12px] transition-transform group-open:rotate-90 motion-reduce:transition-none"
-                          aria-hidden="true"
-                        ></i>
-                      </summary>
-                      <div class="mt-1">
-                        <ng-container
-                          [ngTemplateOutlet]="howToPay"
-                          [ngTemplateOutletContext]="{ label: false }"
-                        />
-                      </div>
-                    </details>
-                  } @else {
-                    <ng-container
-                      [ngTemplateOutlet]="howToPay"
-                      [ngTemplateOutletContext]="{ label: true }"
-                    />
-                    @if (
-                      p.level === 'overdue' && payInfo().length > 0 && payContacts().length > 0
-                    ) {
-                      <p class="m-0" data-testid="pay-call">
-                        有疑問打給
-                        @for (c of payContacts(); track c.phone; let last = $last) {
-                          {{ c.campusName }}
-                          <a
-                            class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px] wide:min-h-0"
-                            [href]="'tel:' + c.phone"
-                            >{{ c.phone }}</a
-                          >{{ last ? '' : '、' }}
-                        }
-                      </p>
-                    }
+                  <span class="text-2xl font-bold tracking-[-0.02em] tabular-nums"
+                    >{{ p.amount | number
+                    }}<small class="ml-1 text-md font-medium tracking-normal text-zinc-700"
+                      >元待繳</small
+                    ></span
+                  >
+                  @if (p.due) {
+                    <span class="text-base text-zinc-800 tabular-nums"
+                      >{{ dayLabel(p.due) }}到期</span
+                    >
                   }
+                  @if (p.tag) {
+                    <ng-container
+                      [ngTemplateOutlet]="tagTpl"
+                      [ngTemplateOutletContext]="{ $implicit: p.tag }"
+                    />
+                  }
+                  <a
+                    routerLink="/parent/payments"
+                    class="dashboard__pay-go inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-accent-vivid bg-accent-vivid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 no-underline hover:border-accent-vivid-2 hover:bg-accent-vivid-2 max-wide:w-full wide:ml-auto wide:h-9"
+                    >看帳單<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+                  ></a>
+                  <div
+                    class="dashboard__how basis-full text-md text-zinc-700"
+                    data-testid="how-to-pay"
+                  >
+                    @if (p.level === 'later') {
+                      <!-- C1：還早，收成一行；點開是全文（B2：每天來看到班的人不必天天捲過帳號） -->
+                      <details class="group">
+                        <summary
+                          class="inline-flex min-h-11 cursor-pointer list-none items-center gap-1 font-medium text-zinc-900 wide:min-h-0 [&::-webkit-details-marker]:hidden"
+                        >
+                          怎麼繳<i
+                            class="pi pi-chevron-right text-[12px] transition-transform group-open:rotate-90 motion-reduce:transition-none"
+                            aria-hidden="true"
+                          ></i>
+                        </summary>
+                        <div class="mt-1">
+                          <ng-container
+                            [ngTemplateOutlet]="howToPay"
+                            [ngTemplateOutletContext]="{ label: false }"
+                          />
+                        </div>
+                      </details>
+                    } @else {
+                      <ng-container
+                        [ngTemplateOutlet]="howToPay"
+                        [ngTemplateOutletContext]="{ label: true }"
+                      />
+                      @if (
+                        p.level === 'overdue' && payInfo().length > 0 && payContacts().length > 0
+                      ) {
+                        <p class="m-0" data-testid="pay-call">
+                          有疑問打給
+                          @for (c of payContacts(); track c.phone; let last = $last) {
+                            {{ c.campusName }}
+                            <a
+                              class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px] wide:min-h-0"
+                              [href]="'tel:' + c.phone"
+                              >{{ c.phone }}</a
+                            >{{ last ? '' : '、' }}
+                          }
+                        </p>
+                      }
+                    }
+                  </div>
                 </div>
-              </div>
+              }
             }
           }
-        }
-        @if (others().length > 0) {
-          <!-- ③D 其他孩子：一個孩子一列，今天＋帳單結論，點了換成看他（取代 family-today／sibling-dues／pay-note 結論句） -->
-          <section class="dashboard__others" aria-labelledby="dash-others">
-            <h2 id="dash-others" class="m-0 text-md font-semibold text-zinc-900">其他孩子</h2>
-            <ul class="m-0 mt-1 list-none p-0">
-              @for (k of others(); track k.id) {
-                <li>
-                  <button
-                    type="button"
-                    class="dashboard__other group grid min-h-11 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 border-0 border-b border-surface-border bg-transparent py-2 text-left text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
-                    [attr.aria-label]="
-                      '換到 ' +
-                      k.name +
-                      '：今天 ' +
-                      (k.today ?? '讀取中') +
-                      '，' +
-                      (k.bill?.text ?? '帳單讀取中')
-                    "
-                    (click)="switchTo(k.id)"
-                  >
-                    <span class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                      <span
-                        class="text-base font-semibold group-hover:underline group-hover:underline-offset-[3px]"
-                        >{{ k.name }}</span
-                      >
-                      <span class="text-md text-zinc-700 tabular-nums" data-part="other-status">
-                        @if (k.today; as t) {
-                          {{ t }}
-                        } @else {
-                          <span
-                            class="inline-block h-3.5 w-14 rounded bg-zinc-200 align-middle"
-                          ></span>
-                        }
-                        ·
-                        @if (k.bill; as b) {
-                          <span
-                            [class.font-semibold]="b.overdue"
-                            [class.text-error-700]="b.overdue"
-                          >
-                            @if (b.overdue) {
-                              <i
-                                class="pi pi-exclamation-circle mr-0.5 text-sm"
-                                aria-hidden="true"
-                              ></i>
-                            }
-                            {{ b.text }}</span
-                          >
-                        } @else {
-                          <span
-                            class="inline-block h-3.5 w-14 rounded bg-zinc-200 align-middle"
-                          ></span>
-                        }
+          @if (others().length > 0) {
+            <!-- ③D 其他孩子：一個孩子一列，今天＋帳單結論，點了換成看他（取代 family-today／sibling-dues／pay-note 結論句） -->
+            <section class="dashboard__others" aria-labelledby="dash-others">
+              <h2 id="dash-others" class="m-0 text-md font-semibold text-zinc-900">其他孩子</h2>
+              <ul class="m-0 mt-1 list-none p-0">
+                @for (k of others(); track k.id) {
+                  <li>
+                    <button
+                      type="button"
+                      class="dashboard__other group grid min-h-11 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 border-0 border-b border-surface-border bg-transparent py-2 text-left text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+                      [attr.aria-label]="
+                        '換到 ' +
+                        k.name +
+                        '：今天 ' +
+                        (k.today ?? '讀取中') +
+                        '，' +
+                        (k.bill?.text ?? '帳單讀取中')
+                      "
+                      (click)="switchTo(k.id)"
+                    >
+                      <span class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                        <span
+                          class="text-base font-semibold group-hover:underline group-hover:underline-offset-[3px]"
+                          >{{ k.name }}</span
+                        >
+                        <span class="text-md text-zinc-700 tabular-nums" data-part="other-status">
+                          @if (k.today; as t) {
+                            {{ t }}
+                          } @else {
+                            <span
+                              class="inline-block h-3.5 w-14 rounded bg-zinc-200 align-middle"
+                            ></span>
+                          }
+                          ·
+                          @if (k.bill; as b) {
+                            <span
+                              [class.font-semibold]="b.overdue"
+                              [class.text-error-700]="b.overdue"
+                            >
+                              @if (b.overdue) {
+                                <i
+                                  class="pi pi-exclamation-circle mr-0.5 text-sm"
+                                  aria-hidden="true"
+                                ></i>
+                              }
+                              {{ b.text }}</span
+                            >
+                          } @else {
+                            <span
+                              class="inline-block h-3.5 w-14 rounded bg-zinc-200 align-middle"
+                            ></span>
+                          }
+                        </span>
                       </span>
-                    </span>
-                    <i class="pi pi-chevron-right text-sm text-zinc-600" aria-hidden="true"></i>
-                  </button>
-                </li>
-              }
-            </ul>
-          </section>
-        }
-      </div>
+                      <i class="pi pi-chevron-right text-sm text-zinc-600" aria-hidden="true"></i>
+                    </button>
+                  </li>
+                }
+              </ul>
+            </section>
+          }
+        </div>
+      }
 
       @if (quietEmpty()) {
         <!-- 課與考試都空：一行安靜摘要，不各佔一整套標題列（#2621 C-36、C-41） -->
