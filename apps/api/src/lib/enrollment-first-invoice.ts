@@ -84,8 +84,8 @@ export async function enrollWithFirstInvoice(
   input: FirstInvoiceInput,
 ): Promise<FirstInvoiceOutcome> {
   const { orgId } = input;
-  const { rows: tpls } = await db.query<{ amount: string }>(
-    `SELECT amount FROM fee_templates
+  const { rows: tpls } = await db.query<{ amount: string; calendar_id: string | null }>(
+    `SELECT amount, calendar_id FROM fee_templates
       WHERE id = $1 AND org_id = $2 AND is_active AND billing_mode::text = $3`,
     [input.feeTemplateId, orgId, input.billingMode],
   );
@@ -110,16 +110,16 @@ export async function enrollWithFirstInvoice(
       active,
     ));
   } else if (input.billingMode === 'period') {
-    // ponytail: 期間重疊時取最晚開始的那期；機構自建的期理論上不重疊
+    // 方案的期制裡、涵蓋開始日的那一期（同期制的期不重疊，所以最多一期；billing-rules 規則 1）
     const { rows: periods } = await db.query<{
       id: string;
       start_date: string;
       end_date: string;
     }>(
       `SELECT id, start_date::text, end_date::text FROM billing_periods
-        WHERE org_id = $1 AND start_date <= $2::date AND end_date >= $2::date
+        WHERE org_id = $1 AND calendar_id = $3 AND start_date <= $2::date AND end_date >= $2::date
         ORDER BY start_date DESC LIMIT 1`,
-      [orgId, input.effectiveFrom],
+      [orgId, input.effectiveFrom, tpl.calendar_id],
     );
     const period = periods[0];
     if (!period) return { status: 'no-billing-period' };

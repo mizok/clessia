@@ -40,7 +40,7 @@ export function nextAcademicYear(today: string): number {
 export function periodsFromTemplate(
   key: PeriodTemplateKey,
   today: string,
-): CreateBillingPeriodInput[] {
+): Omit<CreateBillingPeriodInput, 'calendarId'>[] {
   const year = nextAcademicYear(today);
   const roc = year - 1911;
   const date = (md: string) =>

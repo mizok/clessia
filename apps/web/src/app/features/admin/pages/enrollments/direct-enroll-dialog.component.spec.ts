@@ -6,6 +6,7 @@ import { MessageService } from 'primeng/api';
 
 import { AuthService } from '@core/auth.service';
 import { BillingPeriodsService } from '@core/billing-periods.service';
+import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
 import { StudentsService } from '@core/students.service';
@@ -13,15 +14,28 @@ import { SystemClockService } from '@core/system-clock.service';
 import { DirectEnrollDialogComponent } from './direct-enroll-dialog.component';
 
 const STUDENT = { id: 'stu-1', name: '陳大同' };
+// 期繳方案指一個期制（billing-rules 規則 1「期制」）
 const TEMPLATES = [
-  { id: 'ft-m', name: '國中月繳', billingMode: 'monthly', amount: 3000 },
-  { id: 'ft-p', name: '國中期繳', billingMode: 'period', amount: 15000 },
-  { id: 'ft-s', name: '堂數包', billingMode: 'session_pack', amount: 6000 },
+  { id: 'ft-m', name: '國中月繳', billingMode: 'monthly', calendarId: null, amount: 3000 },
+  { id: 'ft-p', name: '國中期繳', billingMode: 'period', calendarId: 'cal-term', amount: 15000 },
+  { id: 'ft-x', name: '會考衝刺', billingMode: 'period', calendarId: 'cal-exam', amount: 9000 },
+  { id: 'ft-s', name: '堂數包', billingMode: 'session_pack', calendarId: null, amount: 6000 },
 ];
-const PERIODS = [{ id: 'bp-1', startDate: '2027-02-01', endDate: '2027-06-30' }];
+const CALENDARS = [
+  { id: 'cal-term', name: '國中部學期制', isActive: true },
+  { id: 'cal-exam', name: '會考衝刺制', isActive: true },
+];
+const PERIODS = [
+  { id: 'bp-1', calendarId: 'cal-term', startDate: '2027-02-01', endDate: '2027-06-30' },
+  // 別的期制、日期涵蓋 8 月：學期制方案不能用它當首期
+  { id: 'bp-x', calendarId: 'cal-exam', startDate: '2027-07-01', endDate: '2027-09-30' },
+];
 
 /** 預設沒有財務權限（櫃台：照方案價開單）；議價／免費的測試帶 manage_finance */
-function setup(permissions: readonly string[] = []) {
+function setup(
+  permissions: readonly string[] = [],
+  history: { feeTemplateId: string | null }[] = [],
+) {
   const create = vi.fn((_input: unknown) =>
     of({
       data: { id: 'enr-new' },
@@ -47,8 +61,13 @@ function setup(permissions: readonly string[] = []) {
   TestBed.configureTestingModule({
     imports: [DirectEnrollDialogComponent],
     providers: [
-      { provide: EnrollmentsService, useValue: { create, prorationPreview } },
+      {
+        provide: EnrollmentsService,
+        // list：學生既有的報名（新到舊），預選上次的方案
+        useValue: { create, prorationPreview, list: () => of({ data: history }) },
+      },
       { provide: BillingPeriodsService, useValue: { list: () => of({ data: PERIODS }) } },
+      { provide: BillingCalendarsService, useValue: { list: () => of({ data: CALENDARS }) } },
       {
         provide: AuthService,
         useValue: { hasPermission: (p: string) => permissions.includes(p) },
@@ -152,6 +171,29 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
     expect(cmp.feeTemplateId()).toBeNull();
   });
 
+  // 一律開單：方案必填，沒有「未指定」
+  it('期繳方案依期制排、標籤帶期制名', () => {
+    const { cmp, fill } = setup();
+    fill();
+    cmp.onMode('period');
+    expect(cmp.templateOptions().map((o: { label: string }) => o.label)).toEqual([
+      '國中部學期制｜國中期繳（$15,000）',
+      '會考衝刺制｜會考衝刺（$9,000）',
+    ]);
+  });
+
+  it('選了有既有報名的學生：預選上次的方案與它的模式；已經選了方案就不蓋掉', () => {
+    const { cmp } = setup([], [{ feeTemplateId: null }, { feeTemplateId: 'ft-p' }]);
+    cmp.onStudent(STUDENT);
+    expect([cmp.mode(), cmp.feeTemplateId()]).toEqual(['period', 'ft-p']);
+
+    TestBed.resetTestingModule();
+    const picked = setup([], [{ feeTemplateId: 'ft-p' }]);
+    picked.cmp.feeTemplateId.set('ft-m');
+    picked.cmp.onStudent(STUDENT);
+    expect([picked.cmp.mode(), picked.cmp.feeTemplateId()]).toEqual(['monthly', 'ft-m']);
+  });
+
   it('生效迄早於生效起：不送', () => {
     const { cmp, create, fill, fixture, hint } = setup();
     fill();
@@ -240,6 +282,19 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       );
     });
 
+    it('期繳：首期用方案期制裡涵蓋生效起的那期試算', async () => {
+      const { cmp, fill, fixture, prorationPreview } = setup();
+      fill();
+      cmp.onMode('period');
+      cmp.feeTemplateId.set('ft-x');
+      cmp.from.set('2027-08-01');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(prorationPreview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ billingPeriodId: 'bp-x', feeTemplateId: 'ft-x' }),
+      );
+    });
+
     it('期繳：生效起沒有涵蓋的繳費期 → 不送，寫原因', () => {
       const { cmp, fill, fixture, hint, create } = setup();
       fill();
@@ -247,7 +302,8 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       cmp.feeTemplateId.set('ft-p');
       cmp.from.set('2027-08-01');
       fixture.detectChanges();
-      expect(hint()).toBe('沒有涵蓋生效起的繳費期，先到繳費期設定新增');
+      // 衝刺制的期涵蓋 8/1，但方案在學期制：不算
+      expect(hint()).toBe('這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增');
       cmp.save();
       expect(create).not.toHaveBeenCalled();
     });

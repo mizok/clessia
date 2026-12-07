@@ -57,6 +57,18 @@ run('管理員每日摘要對真 DB（#1693）', () => {
       `c1693-digest-${Date.now()}`,
     ]);
     const subject = await one(`INSERT INTO subjects (org_id, name) VALUES ($1, '數學')`, [orgId]);
+    // 期與期繳方案都在「學期制」；另一個期制的方案只用在分校 5（不該算進待開單）
+    const calendar = (name: string) =>
+      one(`INSERT INTO billing_calendars (org_id, name) VALUES ($1, $2)`, [orgId, name]);
+    const termCal = await calendar('學期制');
+    const examCal = await calendar('衝刺制');
+    const periodTpl = (calendarId: string) =>
+      one(
+        `INSERT INTO fee_templates (org_id, name, billing_mode, amount, calendar_id) VALUES ($1, $2, 'period', 1000, $3)`,
+        [orgId, `期繳-${calendarId}`, calendarId],
+      );
+    const termTpl = await periodTpl(termCal);
+    const examTpl = await periodTpl(examCal);
     const classes: string[] = [];
     for (let i = 0; i < 5; i++) {
       const campus = await one(`INSERT INTO campuses (org_id, name) VALUES ($1, $2)`, [
@@ -87,9 +99,9 @@ run('管理員每日摘要對真 DB（#1693）', () => {
       for (const k of mine) {
         enrollmentsOf[s]!.push(
           await one(
-            `INSERT INTO enrollments (org_id, class_id, student_id, billing_mode, effective_from, status)
-             VALUES ($1, $2, $3, 'period', '2026-01-01', 'active')`,
-            [orgId, classes[k], student],
+            `INSERT INTO enrollments (org_id, class_id, student_id, billing_mode, fee_template_id, effective_from, status)
+             VALUES ($1, $2, $3, 'period', $4, '2026-01-01', 'active')`,
+            [orgId, classes[k], student, termTpl],
           ),
         );
       }
@@ -137,24 +149,26 @@ run('管理員每日摘要對真 DB（#1693）', () => {
       `INSERT INTO classes (org_id, campus_id, course_id, name) VALUES ($1, $2, $3, '班5')`,
       [orgId, c5, course5],
     );
-    for (const [mode, status, to] of [
-      ['monthly', 'active', null],
-      ['period', 'withdrawal', null],
-      ['period', 'active', addDays(today, 1)],
+    for (const [mode, status, to, tpl] of [
+      ['monthly', 'active', null, null],
+      ['period', 'withdrawal', null, termTpl],
+      ['period', 'active', addDays(today, 1), termTpl],
+      // 在讀、日期重疊，但方案在別的期制（期制：期 run 不收它）
+      ['period', 'active', null, examTpl],
     ] as const) {
       const st = await one(
         `INSERT INTO students (org_id, name, grade) VALUES ($1, '分校5的學生', 'J1')`,
         [orgId],
       );
       await q(
-        `INSERT INTO enrollments (org_id, class_id, student_id, billing_mode, effective_from, effective_to, status)
-         VALUES ($1, $2, $3, $4, '2026-01-01', $5, $6)`,
-        [orgId, k5, st, mode, to, status],
+        `INSERT INTO enrollments (org_id, class_id, student_id, billing_mode, fee_template_id, effective_from, effective_to, status)
+         VALUES ($1, $2, $3, $4, $7, '2026-01-01', $5, $6)`,
+        [orgId, k5, st, mode, to, status, tpl],
       );
     }
     // 三期：3 天後（都沒開）、5 天後（只開了分校 0 的）、40 天後（超過 14 天，不算）
     const p1 = await one(
-      `INSERT INTO billing_periods (org_id, name, start_date, end_date) VALUES ($1, '近期', $2, $3)`,
+      `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, (SELECT id FROM billing_calendars WHERE org_id = $1 AND name = '學期制'), '近期', $2, $3)`,
       [orgId, addDays(today, 3), addDays(today, 33)],
     );
     // 「近期」開過一張、又作廢了（分校 3 的學生）：作廢的不算開過，「近期」仍然待開
@@ -171,11 +185,11 @@ run('管理員每日摘要對真 DB（#1693）', () => {
       voided,
     ]);
     const p2 = await one(
-      `INSERT INTO billing_periods (org_id, name, start_date, end_date) VALUES ($1, '下一期', $2, $3)`,
+      `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, (SELECT id FROM billing_calendars WHERE org_id = $1 AND name = '學期制'), '下一期', $2, $3)`,
       [orgId, addDays(today, 5), addDays(today, 35)],
     );
     await q(
-      `INSERT INTO billing_periods (org_id, name, start_date, end_date) VALUES ($1, '遠期', $2, $3)`,
+      `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, (SELECT id FROM billing_calendars WHERE org_id = $1 AND name = '學期制'), '遠期', $2, $3)`,
       [orgId, addDays(today, 40), addDays(today, 70)],
     );
     // 日期窗的兩端（N＝14）：今天開始的不算（開始日 > 今天）、第 14 天開始的算（≤ 今天＋N）
@@ -185,7 +199,7 @@ run('管理員每日摘要對真 DB（#1693）', () => {
       ['第15天', 15],
     ] as const) {
       await q(
-        `INSERT INTO billing_periods (org_id, name, start_date, end_date) VALUES ($1, $2, $3, $4)`,
+        `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, (SELECT id FROM billing_calendars WHERE org_id = $1 AND name = '學期制'), $2, $3, $4)`,
         [orgId, name, addDays(today, offset), addDays(today, offset + 30)],
       );
     }
@@ -220,6 +234,8 @@ run('管理員每日摘要對真 DB（#1693）', () => {
           'invoices',
           'billing_periods',
           'enrollments',
+          'fee_templates',
+          'billing_calendars',
           'students',
           'staff',
           'classes',
@@ -284,6 +300,21 @@ run('管理員每日摘要對真 DB（#1693）', () => {
         if (ours > 0) nonZero++;
       }
       expect(nonZero).toBeGreaterThan(1); // 全是 0 的話什麼都沒比到
+    } finally {
+      db.release();
+    }
+  });
+
+  it('待開單的期繳報名數：不分校（pending_all）跟分校清單同一組條件 —— 別的期制的報名兩邊都不算', async () => {
+    const db = await pool.connect();
+    try {
+      const periods = await fetchUpcomingPeriods(db, [orgId], today);
+      expect(periods.length).toBeGreaterThan(0);
+      for (const p of periods) {
+        // 分校 5 那筆「衝刺制方案、日期重疊、在讀」：pending_all 少了期制條件就會比清單多 1
+        expect(p.pending_all, p.name).toBe(p.pending_campus_ids.length);
+        expect(p.pending_campus_ids, p.name).not.toContain(campuses[5]);
+      }
     } finally {
       db.release();
     }

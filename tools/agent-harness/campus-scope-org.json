@@ -84,6 +84,12 @@
     "ruling": "計畫席 11-13（#2493 第一類）"
   },
   {
+    "prefix": "/api/billing-calendars",
+    "reason": "期制是機構層（表無 campus_id，只有 org_id）；底下的期與方案也是機構層",
+    "evidence": "apps/api/src/routes/billing-calendars.ts:78-83；supabase/migrations/20261207195748_billing_calendars.sql:17-29",
+    "ruling": "擁有者 12-07 期制裁定（機構層，表只有 org_id）；計畫席讀 diff 時確認"
+  },
+  {
     "endpoint": "POST /api/fee-templates",
     "reason": "價目表是機構層（表無 campus_id）",
     "evidence": "apps/api/src/routes/fee-templates.ts:214",

@@ -22,6 +22,7 @@ import internalPushRoute from './routes/internal-push';
 import { allowedOrigins, resolveCorsOrigin } from './lib/origins';
 import loginLinksRoute from './routes/login-links';
 import billingPeriodsRoute from './routes/billing-periods';
+import billingCalendarsRoute from './routes/billing-calendars';
 import gradePromotionsRoute from './routes/grade-promotions';
 import feeTemplatesRoute from './routes/fee-templates';
 import publicCaptchaRoute from './routes/public/captcha';
@@ -493,9 +494,10 @@ mount('/api/class-logs', classLogsRoute, ['admin', 'teacher'], { write: 'basic_o
 mount('/api/login-links', loginLinksRoute, ADMIN_ONLY);
 
 // 金流：admin 角色之外還要 manage_finance（見 kb/wiki/rules/billing-rules.md）
-// 價目表與繳費期：讀放給所有管理員、寫仍要財務（報名一律開單 12-07）—— 報名的人要選方案、
+// 價目表、繳費期、期制：讀放給所有管理員、寫仍要財務（報名一律開單 12-07）—— 報名的人要選方案、
 // 跟家長講價錢；改價目才是錢的決定
 mount('/api/billing-periods', billingPeriodsRoute, ADMIN_ONLY, { write: 'manage_finance' });
+mount('/api/billing-calendars', billingCalendarsRoute, ADMIN_ONLY, { write: 'manage_finance' });
 // 學年升級（#1820）：讀寫都要 manage_students；受分校範圍限制的管理員在路由內 403（要 all_campuses）
 mount('/api/grade-promotions', gradePromotionsRoute, ADMIN_ONLY, { all: 'manage_students' });
 mount('/api/fee-templates', feeTemplatesRoute, ADMIN_ONLY, { write: 'manage_finance' });

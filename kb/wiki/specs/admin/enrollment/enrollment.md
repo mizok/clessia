@@ -25,16 +25,19 @@ tags: [specs, admin, enrollment]
 
 1. 選擇學生（可搜尋）
 2. 選擇開課班
-3. 設定計費模式 `billing_mode`（現行值與規則見 [[rules/enrollment-rules]] 的「計費模式規則」，這裡不複述）與費用方案（必填）
+3. 設定計費模式 `billing_mode`（現行值與規則見 [[rules/enrollment-rules]] 的「計費模式規則」，這裡不複述）與費用方案（必填）。
+   期繳方案依期制排、標籤寫「期制名｜方案名（$金額）」—— 報名的期制＝方案的期制（[[rules/billing-rules]] 規則 1「期制」）。
+   選了有既有報名的學生、而且還沒選方案時，**預選他上次用的方案**（最新一筆有方案、方案還啟用中的報名）連同它的模式
 4. 設定生效起迄日期
 5. 談定金額（選填，只有 `manage_finance` 看得到）：留白＝照方案；跟方案不同（含免費填 0）要寫原因
 6. **一律開單**（擁有者 12-07，[[rules/enrollment-rules]] §6）—— 原本的「繳費單：建立／不建立」拿掉了：
    - Enrollment 建成 `pending_payment`，**同一個交易**開第一期帳單（明細綁 `enrollment_id`），
      收第一筆款時轉 `active`（[[specs/admin/enrollment/payment-activation]]）。第一期金額跟家長申請核准
-     **共用同一段**（`apps/api/src/lib/enrollment-first-invoice.ts`，#2296）：月繳＝生效起當月、期繳＝涵蓋
-     生效起的繳費期，依生效起～生效迄比例試算；堂數制不按比例、多一列堂數包。同一學生同一班同一天從兩個
-     入口進來，第一期逐欄相同（contract 釘住）。開單只要 `manage_students`；議價、免費要 `manage_finance`。
-     受限管理員範圍外的班當作不存在。帳單狀態不存欄位，由收款推導（[[rules/enrollment-rules]] §3）
+     **共用同一段**（`apps/api/src/lib/enrollment-first-invoice.ts`，#2296）：月繳＝生效起當月、期繳＝**方案期制裡**涵蓋
+     生效起的那一期（別的期制的期不算；沒有就寫「這個方案的期制裡沒有涵蓋生效起的期」、不送），依生效起～生效迄比例試算；
+     堂數制不按比例、多一列堂數包。同一學生同一班同一天從兩個入口進來，第一期逐欄相同（contract 釘住）。
+     開單只要 `manage_students`；議價、免費要 `manage_finance`。受限管理員範圍外的班當作不存在。
+     帳單狀態不存欄位，由收款推導（[[rules/enrollment-rules]] §3）
    - 談定 0（免費生）：開 0 元的單＝繳清，報名**直接 `active`**；成功提示寫「開了一張 0 元的帳單，已繳清」，
      其餘寫「開了第一期帳單 NT$N，收到錢才正式」
 7. 確認 → 系統建立 Enrollment，學生立即進入課堂名單（若 `active`）

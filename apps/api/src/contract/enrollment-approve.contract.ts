@@ -123,6 +123,7 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
           'enrollments',
           'fee_templates',
           'billing_periods',
+          'billing_calendars',
           'classes',
           'courses',
           'students',
@@ -264,16 +265,28 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
 
   it('期繳：沒有涵蓋生效起的期 → no-billing-period；有就填 billing_period_id', async () => {
     const s = await setup();
+    const cal = await one(`INSERT INTO billing_calendars (org_id, name) VALUES ($1, '學期制')`, [
+      s.orgId,
+    ]);
     const periodTpl = await one(
-      `INSERT INTO fee_templates (org_id, name, billing_mode, amount) VALUES ($1, 'q', 'period', 20000)`,
-      [s.orgId],
+      `INSERT INTO fee_templates (org_id, name, billing_mode, amount, calendar_id) VALUES ($1, 'q', 'period', 20000, $2)`,
+      [s.orgId, cal],
     );
     const input = { ...s.base, billingMode: 'period' as const, feeTemplateId: periodTpl };
+    // 別的期制有涵蓋生效起的期也不算 —— 首期只找方案期制裡的期（billing-rules 規則 1「期制」）
+    const otherCal = await one(
+      `INSERT INTO billing_calendars (org_id, name) VALUES ($1, '衝刺制')`,
+      [s.orgId],
+    );
+    await q(
+      `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, $2, '衝刺', '2026-09-01', '2027-01-31')`,
+      [s.orgId, otherCal],
+    );
     expect(await approveEnrollmentRequest(pool, input)).toEqual({ status: 'no-billing-period' });
 
     const periodId = await one(
-      `INSERT INTO billing_periods (org_id, name, start_date, end_date) VALUES ($1, 'x', '2026-09-01', '2027-01-31')`,
-      [s.orgId],
+      `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, $2, 'x', '2026-09-01', '2027-01-31')`,
+      [s.orgId, cal],
     );
     const r = await approveEnrollmentRequest(pool, input);
     expect(r).toMatchObject({ status: 'done' });
@@ -287,13 +300,16 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
 
   it('期繳：生效起不在任何期內（只有更早結束的期）→ no-billing-period，不掛到最晚那期', async () => {
     const s = await setup();
+    const cal = await one(`INSERT INTO billing_calendars (org_id, name) VALUES ($1, '學期制')`, [
+      s.orgId,
+    ]);
     const periodTpl = await one(
-      `INSERT INTO fee_templates (org_id, name, billing_mode, amount) VALUES ($1, 'q', 'period', 20000)`,
-      [s.orgId],
+      `INSERT INTO fee_templates (org_id, name, billing_mode, amount, calendar_id) VALUES ($1, 'q', 'period', 20000, $2)`,
+      [s.orgId, cal],
     );
     await q(
-      `INSERT INTO billing_periods (org_id, name, start_date, end_date) VALUES ($1, 'old', '2026-01-01', '2026-06-30')`,
-      [s.orgId],
+      `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, $2, 'old', '2026-01-01', '2026-06-30')`,
+      [s.orgId, cal],
     );
     expect(
       await approveEnrollmentRequest(pool, {
