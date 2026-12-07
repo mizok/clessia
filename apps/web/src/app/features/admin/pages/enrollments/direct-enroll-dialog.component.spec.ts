@@ -156,6 +156,15 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
     expect(hint()).toBe('還沒填：費用方案');
   });
 
+  // #2865：從學生頁「報名新班」開（預填學生）也要預選上次的方案 —— 原本只有自己選學生才會
+  it('從學生頁開、學生有既有報名：預選上次的方案與模式，什麼都不缺', () => {
+    const { fixture, cmp, hint } = setup([], [{ feeTemplateId: null }, { feeTemplateId: 'ft-p' }]);
+    fixture.componentInstance.open({ student: STUDENT, classId: 'class-1' });
+    fixture.detectChanges();
+    expect([cmp.mode(), cmp.feeTemplateId()]).toEqual(['period', 'ft-p']);
+    expect(hint() ?? '').not.toContain('費用方案');
+  });
+
   it('計費模式與方案一起送；方案只列選定模式的，換模式清掉方案', () => {
     const { cmp, create, fill } = setup();
     fill();
