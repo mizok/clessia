@@ -1,8 +1,10 @@
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
 import { AnnouncementsService } from '@core/announcements.service';
 import { NotificationsService } from '@core/notifications.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
@@ -44,6 +46,8 @@ describe('TeacherNotificationsComponent', () => {
       imports: [NotificationsComponent],
       providers: [
         { provide: AnnouncementsService, useValue: announcementsServiceMock },
+        // 公告收件匣看身分（老師、家長才有，InboxBadgeService.hasInbox）
+        { provide: AuthService, useValue: { activeRole: signal('teacher') } },
         { provide: MessageService, useValue: { add: vi.fn() } },
         // 通知那一支（#1683 第二段）：空的，這一層只驗接線
         {
