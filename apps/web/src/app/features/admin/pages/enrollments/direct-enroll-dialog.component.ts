@@ -468,7 +468,11 @@ export class DirectEnrollDialogComponent {
     this.loading.set(false);
     this.saved = null;
     this.feeTemplatesService.list({ isActive: true }).subscribe({
-      next: (res) => this.templates.set(res.data),
+      next: (res) => {
+        this.templates.set(res.data);
+        // 預填學生不經過 onStudent：方案到了才預選上次的方案（#2865；比對要有方案清單）
+        if (prefill) this.preselectLastTemplate(prefill.student.id);
+      },
       // 方案載不到只是少一個選單，報名照樣能送（之後在 ⋯ 的計費設定補）
       error: () => this.templates.set([]),
     });
