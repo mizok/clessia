@@ -15,8 +15,8 @@ import { resolve } from 'node:path';
 import { Pool } from 'pg';
 import { createAuth } from '../auth';
 import {
-  keepDemoParents,
-  parseKeepParentIds,
+  keepDemoUsers,
+  parseKeepUserIds,
   planDemoUsers,
   resolveDemoTarget,
   type FamilyRow,
@@ -147,18 +147,18 @@ async function main() {
       );
     }
 
-    // 保留帳號（#2894）：seed-demo 清場會刪掉擁有者自己加的家長身分，這裡補回
+    // 保留帳號（#2894、#2909）：seed-demo 清場會刪掉擁有者自己加的家長身分與人員列，這裡補回
     const keepFile = resolve(__dirname, '../../../../supabase/demo-keep-parents.json');
-    const keepIds = parseKeepParentIds(
-      process.env['DEMO_KEEP_PARENT_USER_IDS'],
+    const keepIds = parseKeepUserIds(
+      process.env['DEMO_KEEP_USER_IDS'],
       existsSync(keepFile) ? readFileSync(keepFile, 'utf8') : null,
     );
     if (keepIds.length) {
-      await keepDemoParents(pool, DEMO_ORG_ID, keepIds, async (id) => {
+      await keepDemoUsers(pool, DEMO_ORG_ID, keepIds, async (id) => {
         const u = await ctx.internalAdapter.findUserById(id);
         return u?.name ?? null;
       });
-      console.log(`✓ 保留帳號：補回 ${keepIds.length} 個家長身分`);
+      console.log(`✓ 保留帳號：補回 ${keepIds.length} 個帳號的家長身分與人員列`);
     } else {
       console.log('保留帳號清單是空的，略過');
     }

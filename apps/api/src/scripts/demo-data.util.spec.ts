@@ -7,8 +7,8 @@ import {
   LOCAL_DATABASE_URL,
   assertLocalDatabaseUrl,
   KEEP_PARENT_STUDENT_IDS,
-  keepDemoParents,
-  parseKeepParentIds,
+  keepDemoUsers,
+  parseKeepUserIds,
   planDemoUsers,
   resolveDemoTarget,
 } from './demo-data.util';
@@ -129,23 +129,28 @@ describe('seed-demo.sql', () => {
   });
 });
 
-describe('保留帳號（#2894）', () => {
+describe('保留帳號（#2894、#2909）', () => {
   it('清單：env 優先、去空白去重；env 沒設讀檔；都沒有＝空', () => {
-    expect(parseKeepParentIds(' a, b ,a,', '["z"]')).toEqual(['a', 'b']);
-    expect(parseKeepParentIds(undefined, '["z", "y"]')).toEqual(['z', 'y']);
-    expect(parseKeepParentIds('  ', null)).toEqual([]);
+    expect(parseKeepUserIds(' a, b ,a,', '["z"]')).toEqual(['a', 'b']);
+    expect(parseKeepUserIds(undefined, '["z", "y"]')).toEqual(['z', 'y']);
+    expect(parseKeepUserIds('  ', null)).toEqual([]);
   });
 
-  /** 迷你替身：記 parents、關聯、角色三份狀態 */
-  function fakeDb(existingParents: Record<string, string> = {}) {
+  /** 迷你替身：記 parents、關聯、角色、人員四份狀態 */
+  function fakeDb(existingParents: Record<string, string> = {}, existingStaff: string[] = []) {
     const parents = new Map(Object.entries(existingParents));
     const relations = new Set<string>();
     const roles = new Set<string>();
+    /** user id → 人員列（org、顯示名、狀態）；`on conflict (user_id, org_id) do nothing` */
+    const staff = new Map<string, unknown[]>(
+      existingStaff.map((u) => [u, ['org', '舊名', 'active']]),
+    );
     let seq = 0;
     return {
       parents,
       relations,
       roles,
+      staff,
       query: async (sql: string, p: unknown[] = []) => {
         if (sql.startsWith('select id from public.parents'))
           return {
@@ -159,6 +164,12 @@ describe('保留帳號（#2894）', () => {
         if (sql.includes('parent_student_relations'))
           for (const s of p[1] as string[]) relations.add(`${p[0]}|${s}`);
         if (sql.includes('user_roles')) roles.add(p[0] as string);
+        if (sql.includes('insert into public.staff')) {
+          expect(sql).toMatch(/on conflict \(user_id, org_id\) do nothing/);
+          // 狀態寫在 SQL 字面上：照 SQL 讀，不由替身代填（D2）
+          const status = /values \(\$1, \$2, \$3, '(\w+)'\)/.exec(sql)?.[1] ?? null;
+          if (!staff.has(p[1] as string)) staff.set(p[1] as string, [p[0], p[2], status]);
+        }
         return { rows: [] };
       },
     };
@@ -167,24 +178,33 @@ describe('保留帳號（#2894）', () => {
 
   it('沒列的補（含孩子與角色）；已列的不重複建 parents', async () => {
     const db = fakeDb({ u2: 'p-old' });
-    await keepDemoParents(db, 'org', ['u1', 'u2'], nameOf);
+    await keepDemoUsers(db, 'org', ['u1', 'u2'], nameOf);
     expect([...db.parents.keys()].sort()).toEqual(['u1', 'u2']);
     expect(db.parents.get('u2')).toBe('p-old');
     expect(db.relations.size).toBe(2 * KEEP_PARENT_STUDENT_IDS.length);
     expect([...db.roles].sort()).toEqual(['u1', 'u2']);
-    await keepDemoParents(db, 'org', ['u1', 'u2'], nameOf);
+    await keepDemoUsers(db, 'org', ['u1', 'u2'], nameOf);
     expect(db.parents.size).toBe(2);
     expect(db.relations.size).toBe(2 * KEEP_PARENT_STUDENT_IDS.length);
+  });
+
+  it('#2909 人員列：沒有就補（demo 機構、名字取帳號名、active）；已有的不動；重跑不重複', async () => {
+    const db = fakeDb({}, ['u2']);
+    await keepDemoUsers(db, 'org', ['u1', 'u2'], nameOf);
+    expect(db.staff.get('u1')).toEqual(['org', '名-u1', 'active']);
+    expect(db.staff.get('u2')).toEqual(['org', '舊名', 'active']);
+    await keepDemoUsers(db, 'org', ['u1', 'u2'], nameOf);
+    expect(db.staff.size).toBe(2);
   });
 
   it('清單空：一個查詢都不下', async () => {
     const db = fakeDb();
     const spy = vi.spyOn(db, 'query');
-    await keepDemoParents(db, 'org', [], nameOf);
+    await keepDemoUsers(db, 'org', [], nameOf);
     expect(spy).not.toHaveBeenCalled();
   });
 
   it('找不到使用者：拋錯', async () => {
-    await expect(keepDemoParents(fakeDb(), 'org', ['x'], async () => null)).rejects.toThrow('x');
+    await expect(keepDemoUsers(fakeDb(), 'org', ['x'], async () => null)).rejects.toThrow('x');
   });
 });
