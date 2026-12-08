@@ -958,16 +958,20 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         expect(text('absent-title')).toBe('點名缺席的都聯絡過了');
       });
 
-      it('今天已聯絡過（lastContact）→ 進來就寫已聯絡；沒有人缺席 → 整塊不畫', async () => {
+      it('今天已聯絡過（lastContact）→ 進來就寫已聯絡', async () => {
         await setup({
           mode: 'per_session',
           sessions: day,
           absent: [absentee({ lastContact: { at: `${TODAY}T06:30:00Z`, channel: 'phone' } })],
         });
         expect(text('absent-why')).toBe('已聯絡 14:30');
-        TestBed.resetTestingModule();
+        expect(q('absent-record-contact')).toBeNull();
+      });
+
+      it('沒有人缺席 → 整塊不畫', async () => {
         await setup({ mode: 'per_session', sessions: day });
         expect(q('absent-today')).toBeNull();
+        expect(page_()).not.toContain('點名缺席');
       });
 
       it('沒有 basic_operations、manage_students → 不畫記下已聯絡，撥號照有', async () => {
