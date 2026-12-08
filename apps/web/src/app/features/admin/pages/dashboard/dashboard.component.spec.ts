@@ -128,6 +128,7 @@ interface Options {
   expected?: WorkbenchExpectedStudent[];
   arrived?: { studentId: string; checkedInAt: string; checkinId: string }[];
   onLeave?: WorkbenchToday['onLeave'];
+  absent?: WorkbenchToday['absent'];
   leaves?: LeaveRequest[] | 'fail';
   leavesTotal?: number;
   changes?: ChangeLogEntry[] | 'fail' | 'pending';
@@ -196,6 +197,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
               sessions: o.sessions ?? [session({ startTime: '14:00', endTime: '15:30' })],
               rosters: [],
               expected: o.expected ?? [],
+              absent: o.absent ?? [],
               arrived: o.arrived ?? [],
               onLeave: o.onLeave ?? [],
             }),
@@ -919,6 +921,101 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       const items = [...el().querySelectorAll('ul li')].map((li) => li.textContent ?? '');
       const nowAt = items.findIndex((t) => t.includes('現在 15:00'));
       expect(items[nowAt + 1]).toContain('丁班');
+    });
+
+    // 計畫席 12-08 裁：已點名列直接寫「缺 N」（0 不寫）
+    it('已點名有缺席 → 列寫「已點名 · 到 p／e · 缺 N」', async () => {
+      await setup({
+        mode: 'per_session',
+        sessions: [
+          day[0]!,
+          { ...day[0]!, sessionId: 'z', className: '己班', presentCount: 6, absentCount: 2 },
+        ],
+      });
+      expect(qa('row-label').map((r) => r.textContent?.trim())).toEqual([
+        '已點名 · 到 7／8',
+        '已點名 · 到 6／8 · 缺 2',
+      ]);
+    });
+
+    // #2758：點名缺席，打給家長（用字跟日到班的「該到沒到」分開）
+    describe('點名缺席（#2758）', () => {
+      const absentee = (over: Partial<WorkbenchToday['absent'][number]> = {}) => ({
+        studentId: 'ab-1',
+        studentName: '陳小華',
+        grade: 'J2',
+        sessions: [{ sessionId: 'a', startTime: '13:00', className: '甲班' }],
+        primaryParent: { name: '陳媽媽', relation: '母親', phone: '0933111222' },
+        lastContact: null,
+        ...over,
+      });
+
+      it('有人 → 標題「點名缺席的 N 位，打給家長」、列寫哪堂＋「點名缺席」、撥號與記下已聯絡；沒有代刷、請假', async () => {
+        await setup({
+          mode: 'per_session',
+          sessions: day,
+          absent: [
+            absentee(),
+            absentee({
+              studentId: 'ab-2',
+              studentName: '林小安',
+              sessions: [
+                { sessionId: 'a', startTime: '13:00', className: '甲班' },
+                { sessionId: 'b', startTime: '13:10', className: '乙班' },
+              ],
+              primaryParent: null,
+            }),
+          ],
+        });
+        expect(text('absent-title')).toBe('點名缺席的 2 位，打給家長');
+        const rows = qa('absent-row').map((r) => r.textContent?.replace(/\s+/g, ' ') ?? '');
+        expect(rows[0]).toContain('13:00 甲班');
+        expect(rows[0]).toContain('點名缺席');
+        expect(rows[1]).toContain('13:00 甲班、13:10 乙班');
+        expect(rows[1]).toContain('還沒登記家長');
+        expect(page_()).not.toContain('該到沒到');
+        expect(qa('absent-call').map((a) => a.getAttribute('href'))).toEqual(['tel:0933111222']);
+        expect(qa('absent-record-contact')).toHaveLength(2);
+        expect(q('board-action')).toBeNull();
+        expect(q('leave-action')).toBeNull();
+        // 今日課表照舊在下面
+        expect(el().querySelector('#dashboard-main-title')?.textContent?.trim()).toBe('今日課表');
+      });
+
+      it('記下已聯絡 → 那列換成「已聯絡 HH:mm」、標題數字減一；全聯絡過 → 「點名缺席的都聯絡過了」', async () => {
+        await setup({ mode: 'per_session', sessions: day, absent: [absentee()] });
+        contactMock.mockReturnValue(
+          of({ data: { createdAt: `${TODAY}T07:05:00Z`, channel: 'phone' } }),
+        );
+        (q('absent-record-contact') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        expect(contactMock).toHaveBeenCalledWith({ studentId: 'ab-1', channel: 'phone' });
+        expect(text('absent-why')).toBe('已聯絡 15:05');
+        expect(q('absent-record-contact')).toBeNull();
+        expect(text('absent-title')).toBe('點名缺席的都聯絡過了');
+      });
+
+      it('今天已聯絡過（lastContact）→ 進來就寫已聯絡', async () => {
+        await setup({
+          mode: 'per_session',
+          sessions: day,
+          absent: [absentee({ lastContact: { at: `${TODAY}T06:30:00Z`, channel: 'phone' } })],
+        });
+        expect(text('absent-why')).toBe('已聯絡 14:30');
+        expect(q('absent-record-contact')).toBeNull();
+      });
+
+      it('沒有人缺席 → 整塊不畫', async () => {
+        await setup({ mode: 'per_session', sessions: day });
+        expect(q('absent-today')).toBeNull();
+        expect(page_()).not.toContain('點名缺席');
+      });
+
+      it('沒有 basic_operations、manage_students → 不畫記下已聯絡，撥號照有', async () => {
+        await setup({ mode: 'per_session', sessions: day, absent: [absentee()], permissions: [] });
+        expect(q('absent-record-contact')).toBeNull();
+        expect(q('absent-call')).not.toBeNull();
+      });
     });
 
     it('可及名稱帶動詞；停課列不可點', async () => {
