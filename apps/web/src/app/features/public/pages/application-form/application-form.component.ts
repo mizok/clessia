@@ -23,8 +23,8 @@ import { AppVersionService } from '@core/app-version.service';
 import {
   RELATION_OPTIONS,
   classGroups,
-  courseGroups,
   emptyValues,
+  firstEnding,
   gradeLabel,
   missingSummary,
   retryMinutes,
@@ -39,7 +39,7 @@ import {
 import { PublicFormsService, type CaptchaConfig } from './public-forms.service';
 import { BackdropCloseDirective } from '@shared/directives/backdrop-close.directive';
 
-type View = 'loading' | 'form' | 'done' | 'disabled' | 'load-failed';
+type View = 'form' | 'done' | 'disabled' | 'load-failed';
 
 interface Failure {
   message: string;
@@ -53,6 +53,8 @@ interface DoneSummary {
   lines: string[];
   waitlistNames: string[];
   allWaitlist: boolean;
+  /** 7 天內送過同樣的班：API 回 200、沒有新增（擁有者 12-08） */
+  alreadyReceived: boolean;
   campuses: CampusContact[];
 }
 
@@ -106,7 +108,9 @@ export class ApplicationFormComponent {
   /** 跟伺服器同步過的台北日期（不信瀏覽器的時鐘）；`min` 與「不能早於今天」都用它 */
   protected readonly today = inject(SystemClockService).todayTaipei;
 
-  protected readonly view = signal<View>('loading');
+  protected readonly view = signal<View>('form');
+  /** 目錄還在路上：班清單畫 skeleton 列（擁有者 12-08），表單其他欄位照樣能填 */
+  protected readonly catalogPending = signal(true);
   protected readonly catalog = signal<PublicCatalog | null>(null);
   protected readonly values = signal<FormValues>(emptyValues());
   /** 按過送出之後才顯示錯誤；之後每次輸入即時重驗 */
@@ -120,14 +124,36 @@ export class ApplicationFormComponent {
   protected readonly captchaProvider = signal<CaptchaConfig['provider'] | null>(null);
 
   protected readonly errors = computed(() =>
-    this.tried() ? validate(this.kind(), this.values(), this.today()) : {},
+    this.tried()
+      ? validate(
+          this.kind(),
+          this.values(),
+          this.today(),
+          firstEnding(this.catalog()?.data ?? [], this.values().targets),
+        )
+      : {},
   );
-  protected readonly courseGroups = computed(() => courseGroups(this.catalog()?.data ?? []));
-  protected readonly classGroups = computed(() => classGroups(this.catalog()?.data ?? []));
-  /** 補習班電話：失敗訊息、聲明、結果畫面用。多分校時取第一個有電話的 */
-  protected readonly phone = computed(
-    () => this.catalog()?.campuses.find((c) => c.phone)?.phone ?? null,
+  protected readonly classGroups = computed(() =>
+    classGroups(this.kind(), this.catalog()?.data ?? []),
   );
+  /**
+   * 補習班電話：失敗訊息、聲明、結果畫面用。多分校時**用家長選的班所屬分校**（擁有者 12-08），
+   * 還沒選班、或選的班那校沒填電話，才退回第一個有電話的分校
+   */
+  protected readonly phone = computed(() => {
+    const catalog = this.catalog();
+    if (!catalog) return null;
+    const picked = new Set(
+      catalog.data
+        .filter((c) => this.values().targets.includes(c.classId))
+        .map((c) => c.campusName),
+    );
+    return (
+      catalog.campuses.find((c) => c.phone && picked.has(c.name))?.phone ??
+      catalog.campuses.find((c) => c.phone)?.phone ??
+      null
+    );
+  });
 
   private readonly why$ = viewChild<ElementRef<HTMLElement>>('whyEl');
   private readonly privacy = viewChild<ElementRef<HTMLDialogElement>>('privacy');
@@ -143,20 +169,24 @@ export class ApplicationFormComponent {
   constructor() {
     this.destroyRef.onDestroy(() => (this.destroyed = true));
     void this.load();
+    this.startCaptcha();
   }
 
+  /** 每次都重抓（擁有者 12-08）：首次、重試、再幫另一個孩子 */
   private async load(): Promise<void> {
+    this.catalogPending.set(true);
     try {
       this.catalog.set(await this.api.catalog());
-      this.view.set('form');
-      this.startCaptcha();
     } catch (err) {
       this.view.set(this.isDisabled(err) ? 'disabled' : 'load-failed');
+    } finally {
+      this.catalogPending.set(false);
     }
   }
 
   protected reload(): void {
-    this.view.set('loading');
+    this.view.set('form');
+    this.startCaptcha();
     void this.load();
   }
 
@@ -300,7 +330,7 @@ export class ApplicationFormComponent {
     this.failure.set(null);
     try {
       const result = await this.sendWithCaptcha();
-      this.showDone(result.waitlistClassIds ?? []);
+      this.showDone(result.waitlistClassIds ?? [], result.alreadyReceived === true);
     } catch (err) {
       this.failure.set(this.describe(err));
       if (this.isDisabled(err)) this.view.set('disabled');
@@ -394,23 +424,18 @@ export class ApplicationFormComponent {
     });
   }
 
-  private showDone(waitlistIds: string[]): void {
+  private showDone(waitlistIds: string[], alreadyReceived: boolean): void {
     const v = this.values();
     const data = this.catalog()?.data ?? [];
-    const picked = data.filter((c) =>
-      this.kind() === 'trial'
-        ? v.targets.includes(c.courseId ?? '')
-        : v.targets.includes(c.classId),
-    );
+    const picked = data.filter((c) => v.targets.includes(c.classId));
     const campusNames = new Set(picked.map((c) => c.campusName));
     const campuses = (this.catalog()?.campuses ?? []).filter((c) => campusNames.has(c.name));
     let lines: string[];
     if (this.kind() === 'trial') {
-      const names = this.courseGroups()
+      lines = this.classGroups()
         .flatMap((g) => g.options)
         .filter((o) => v.targets.includes(o.id))
-        .map((o) => o.name);
-      lines = [`想試聽：${names.join('、')}`];
+        .map((o) => [o.name, o.start].filter(Boolean).join(' · '));
     } else {
       lines = this.classGroups()
         .flatMap((g) => g.options)
@@ -430,13 +455,15 @@ export class ApplicationFormComponent {
       lines,
       waitlistNames,
       allWaitlist: waitlistIds.length > 0 && waitlistIds.length === v.targets.length,
+      alreadyReceived,
       campuses: campuses.length ? campuses : (this.catalog()?.campuses ?? []).slice(0, 1),
     });
     this.view.set('done');
     this.messages.add({
       severity: 'success',
-      summary:
-        this.kind() === 'trial'
+      summary: alreadyReceived
+        ? '已收到你的申請，補習班會主動聯絡'
+        : this.kind() === 'trial'
           ? '試聽申請已送出'
           : this.done()!.allWaitlist
             ? '已額滿，已為您登記候補，補習班會主動聯絡'
@@ -465,6 +492,7 @@ export class ApplicationFormComponent {
     this.done.set(null);
     this.view.set('form');
     this.startCaptcha();
+    void this.load();
     this.messages.add({ severity: 'info', summary: '已保留家長資訊，填孩子的部分就好' });
     requestAnimationFrame(() => {
       const host = this.host.nativeElement as HTMLElement;

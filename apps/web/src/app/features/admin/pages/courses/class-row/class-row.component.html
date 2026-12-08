@@ -68,6 +68,9 @@
       @if (cls().isPublicEnrollment === false) {
         <span data-part="not-public" class="text-sm font-semibold text-zinc-600">不公開</span>
       }
+      @if (cls().isTrialOpen === false) {
+        <span data-part="no-trial" class="text-sm font-semibold text-zinc-600">不開放試聽</span>
+      }
       @if ((cls().upcomingUnassignedCount ?? 0) > 0) {
         <button
           type="button"

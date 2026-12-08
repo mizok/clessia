@@ -68,6 +68,8 @@ export interface Class {
   isRecommended?: boolean;
   /** 出現在匿名的公開報名／試聽表單（#1665 Q5）；DB 預設 true。家長端不受影響 */
   isPublicEnrollment?: boolean;
+  /** 開放試聽（擁有者 12-08）：公開與家長端都看它；DB 預設 true */
+  isTrialOpen?: boolean;
   scheduleCount?: number;
   scheduleTeacherIds?: string[];
   hasUpcomingSessions?: boolean;
@@ -119,6 +121,7 @@ export interface CreateClassInput {
   defaultFeeTemplateId?: string | null;
   isRecommended?: boolean;
   isPublicEnrollment?: boolean;
+  isTrialOpen?: boolean;
   /** 不給＝DB 預設啟用 */
   isActive?: boolean;
   startDate?: string | null;
@@ -135,6 +138,7 @@ export interface UpdateClassInput {
   defaultFeeTemplateId?: string | null;
   isRecommended?: boolean;
   isPublicEnrollment?: boolean;
+  isTrialOpen?: boolean;
   startDate?: string | null;
   endDate?: string | null;
   isActive?: boolean;

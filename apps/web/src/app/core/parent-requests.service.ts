@@ -24,7 +24,7 @@ export interface ParentRequest {
   preferredTimes: string | null;
   note: string | null;
   rejectReason: string | null;
-  /** 報名才有：申請的班（試聽是 null） */
+  /** 報名：申請的班；試聽：家長申請時選的班（擁有者 12-08，安排時可改）；續課 null */
   classId: string | null;
   /** 家長在 app 選的計費模式（#1745）；沒選 null */
   billingMode: BillingMode | null;

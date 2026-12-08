@@ -303,6 +303,26 @@
         </p>
       </div>
 
+      <!-- 擁有者 12-08：開放試聽，跟公開報名並排；公開表單與家長端都看它 -->
+      <div class="min-w-0">
+        <p class="mt-0 mb-1 block text-md font-semibold text-zinc-700">試聽</p>
+        <label
+          class="inline-flex min-h-10 cursor-pointer items-center gap-2 font-semibold text-zinc-900"
+        >
+          <input
+            type="checkbox"
+            class="m-0 size-[18px] accent-zinc-900"
+            data-testid="trial-open"
+            [ngModel]="isTrialOpen()"
+            (ngModelChange)="isTrialOpen.set($event)"
+            [disabled]="loading()"
+          />開放試聽
+        </label>
+        <p class="m-0 mt-1 text-sm text-zinc-600">
+          關掉之後，公開表單和家長端都不能申請試聽這一班；已送來的申請不受影響
+        </p>
+      </div>
+
       <!-- 稿沒畫（舊有新無 R2，#1175，要 manage_finance；#2089 使用者裁定保留） -->
       @if (canSetFee) {
         <div class="col-span-full min-w-0">

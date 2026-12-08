@@ -242,14 +242,19 @@ describe('ApplicationsPage（#1245）', () => {
     expect(service.update).toHaveBeenCalledWith('a1', { staffNote: '10/4 打過電話' });
   });
 
-  it('「建立家長」開新增家長表單、預填申請人；不改狀態', async () => {
+  it('「建立家長」開新增家長表單、預填申請人；關係與學生寫進備註（擁有者 12-08）；不改狀態', async () => {
     const { fixture, service, dialog } = await setup();
 
     (fixture.componentInstance as any).createParent(app());
 
     expect(dialog.open.mock.calls[0][1].data).toEqual({
       parent: null,
-      prefill: { name: '王媽媽', email: null, phone: '0912345678' },
+      prefill: {
+        name: '王媽媽',
+        email: null,
+        phone: '0912345678',
+        notes: '公開申請：母親；學生 王小明（國二・信義國中）',
+      },
     });
     expect(service.update).not.toHaveBeenCalled();
   });

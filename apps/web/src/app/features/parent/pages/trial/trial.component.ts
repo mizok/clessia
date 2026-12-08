@@ -33,7 +33,7 @@ import {
   type RequestMetaPart,
   type RequestTagTone,
 } from '../../shared/request-row/request-row.component';
-import { effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
+import { dateRange, effectiveFromSuffix, mergeSlots } from '@shared/utils/schedule-effective.util';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 
@@ -41,8 +41,8 @@ import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-c
  * 家長端試聽申請（#1727 ④，A6 p-trial，設計稿 kb/wiki/specs/parent/applications.md）。
  *
  * - 兩分頁「新增申請／申請紀錄」（`#records`），表單裡選孩子、紀錄混列所有孩子（同報名頁）
- * - **一門課一列**（A6 偏離 R5：稿一列一班、送 cids；API 是 `courseIds`，一門一筆）。
- *   勾了課之後列出這門課各班的時段 chip，勾的寫進 `preferredTimes`，讓行政知道想上哪個時段（計畫席 Q-a）
+ * - **一班一列、送 `classIds`**（擁有者 12-08：試聽選班不選課程，回到 A6 稿）。只列開放試聽的班；
+ *   同一門課只能勾一班（勾另一班就換過去，API 也會回 SAME_COURSE）
  * - 孩子已在上的課不出現；同門課已有待處理／已安排的試聽列出但不能選
  * - 額滿也可以申請試聽（Q4 待使用者，未回覆前不擋）
  * - 沒有取消鈕（A6）：待處理、已安排的詳情放分校電話＋複製（#1750 的 `campusPhone`）
@@ -60,15 +60,15 @@ const STATUS: Record<TrialRequestStatus, [string, RequestTagTone]> = {
 const WEEKDAY = ['', '一', '二', '三', '四', '五', '六', '日'];
 const DAY = ['日', '一', '二', '三', '四', '五', '六'];
 
-interface CourseOption {
+interface ClassOption {
+  classId: string;
   courseId: string;
   name: string;
   subject: string;
   recommended: boolean;
-  /** 課程封面（#2695）；null = 沒圖 */
-  coverUrl: string | null;
-  /** 這門課各班的時段，`國三數學 A 班 週二 18:00–20:00` */
-  slots: string[];
+  /** 「週二 18:00–20:00、週五 18:00–20:00（11/1 起）」：同時間的段合併 */
+  slots: string;
+  /** 上課期間、分校、老師 */
   meta: string;
 }
 
@@ -106,7 +106,6 @@ export class TrialComponent {
   // linkedSignal：直接打開這頁時孩子名單還沒載完，activeChildId 晚到 —— 跟著它走，家長自己選了才固定
   protected readonly sid = linkedSignal<string>(() => this.childScope.activeChildId() ?? '');
   protected readonly picked = signal<string[]>([]);
-  protected readonly times = signal<string[]>([]);
   protected readonly slot = signal('');
   protected readonly note = signal('');
   protected readonly classes = signal<ParentCatalogClass[]>([]);
@@ -159,37 +158,41 @@ export class TrialComponent {
     [...this.requests()].sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? '')),
   );
 
-  /** 目錄的班收成課程；孩子已在上的課整門不出現（A6） */
-  private readonly courses = computed<CourseOption[]>(() => {
+  /** 開放試聽的班一班一列；孩子已在上的課整門不出現（A6） */
+  private readonly options = computed<ClassOption[]>(() => {
     const list = this.classes().filter((c) => c.courseId);
     const enrolled = new Set(list.filter((c) => c.enrolled).map((c) => c.courseId));
-    const byCourse = new Map<string, ParentCatalogClass[]>();
-    for (const c of list) {
-      if (enrolled.has(c.courseId)) continue;
-      byCourse.set(c.courseId!, [...(byCourse.get(c.courseId!) ?? []), c]);
-    }
-    return [...byCourse].map(([courseId, cs]) => ({
-      courseId,
-      name: cs[0].courseName ?? cs[0].className,
-      subject: cs[0].subject ?? cs[0].courseName ?? '其他',
-      recommended: cs.some((c) => c.isRecommended),
-      coverUrl: cs[0].coverUrl,
-      slots: cs.flatMap((c) =>
-        c.slots.map(
-          (s) =>
-            `${c.className} 週${WEEKDAY[s.weekday]} ${s.startTime}–${s.endTime}${effectiveFromSuffix(s.effectiveFrom)}`,
-        ),
-      ),
-      meta: [
-        `${cs.length} 個班`,
-        ...new Set(cs.flatMap((c) => c.teacherNames).map((t) => `${t} 老師`)),
-      ].join(' · '),
-    }));
+    const campuses = new Set(list.map((c) => c.campusName));
+    return list
+      .filter((c) => c.trialOpen && !enrolled.has(c.courseId))
+      .map((c) => {
+        const dates = dateRange(c.startDate, c.endDate);
+        return {
+          classId: c.classId,
+          courseId: c.courseId!,
+          name: c.className,
+          subject: c.subject ?? c.courseName ?? '其他',
+          recommended: c.isRecommended,
+          slots: mergeSlots(c.slots)
+            .map(
+              (s) =>
+                `週${WEEKDAY[s.weekday]} ${s.startTime}–${s.endTime}${effectiveFromSuffix(s.effectiveFrom)}`,
+            )
+            .join('、'),
+          meta: [
+            dates && `上課期間 ${dates}`,
+            campuses.size > 1 ? c.campusName : '',
+            ...c.teacherNames.map((t) => `${t} 老師`),
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        };
+      });
   });
 
   /** 推薦的一組放最前，其餘依科目（A6） */
   protected readonly groups = computed(() => {
-    const all = this.courses();
+    const all = this.options();
     const rest = all.filter((c) => !c.recommended);
     const groups = [...new Set(rest.map((c) => c.subject))].map((subject) => ({
       title: subject,
@@ -200,7 +203,7 @@ export class TrialComponent {
   });
 
   protected readonly missing = computed(() =>
-    [!this.sid() && '孩子', !this.picked().length && '想試聽的課'].filter((m): m is string => !!m),
+    [!this.sid() && '孩子', !this.picked().length && '想試聽的班'].filter((m): m is string => !!m),
   );
 
   constructor() {
@@ -234,11 +237,10 @@ export class TrialComponent {
   protected pickKid(id: string): void {
     this.sid.set(id);
     this.picked.set([]);
-    this.times.set([]);
   }
 
   /** 同門課已有進行中的試聽 → 不能選（API 也會回 DUPLICATE_REQUEST） */
-  protected busy(c: CourseOption): string | null {
+  protected busy(c: ClassOption): string | null {
     const open = this.requests().find(
       (r) =>
         r.studentId === this.sid() &&
@@ -249,29 +251,30 @@ export class TrialComponent {
     return open.status === 'scheduled' ? '已安排試聽' : '試聽申請處理中';
   }
 
-  protected toggleCourse(c: CourseOption, on: boolean): void {
-    this.picked.update((ids) =>
-      on ? [...ids, c.courseId] : ids.filter((id) => id !== c.courseId),
+  /** 同一門課只能一班：勾另一班就把同課的那班換掉 */
+  protected toggleClass(c: ClassOption, on: boolean): void {
+    const sameCourse = new Set(
+      this.options()
+        .filter((o) => o.courseId === c.courseId)
+        .map((o) => o.classId),
     );
-    // 取消勾課，這門課勾過的時段也一起拿掉
-    if (!on) this.times.update((ts) => ts.filter((t) => !c.slots.includes(t)));
-  }
-
-  protected toggleTime(t: string, on: boolean): void {
-    this.times.update((ts) => (on ? [...ts, t] : ts.filter((x) => x !== t)));
+    this.picked.update((ids) => [
+      ...ids.filter((id) => !sameCourse.has(id)),
+      ...(on ? [c.classId] : []),
+    ]);
   }
 
   protected submit(): void {
     if (this.sending() || this.missing().length) return;
     const kid = this.kids().find((k) => k.id === this.sid());
     const n = this.picked().length;
-    const preferredTimes = [...this.times(), this.slot().trim()].filter(Boolean).join('、');
+    const preferredTimes = this.slot().trim();
     this.sending.set(true);
     this.sendError.set(null);
     this.api
       .createTrialRequests({
         studentId: this.sid(),
-        courseIds: this.picked(),
+        classIds: this.picked(),
         preferredTimes: preferredTimes || undefined,
         note: this.note().trim() || undefined,
       })
@@ -281,10 +284,9 @@ export class TrialComponent {
         next: () => {
           this.messages.add({
             severity: 'success',
-            summary: `已送出 ${kid?.name ?? ''} 的試聽申請（${n} 門），補習班會打電話跟你約時間`,
+            summary: `已送出 ${kid?.name ?? ''} 的試聽申請（${n} 班），補習班會打電話跟你約時間`,
           });
           this.picked.set([]);
-          this.times.set([]);
           this.slot.set('');
           this.note.set('');
           this.loadRequests();

@@ -10,26 +10,25 @@ export type CaptchaConfig =
   | { provider: 'altcha'; challenge: { parameters: Record<string, unknown>; signature?: string } }
   | { provider: 'turnstile'; siteKey: string };
 
+/** 送出結果；`alreadyReceived`＝7 天內送過同樣的班，API 回 200 沒新增（擁有者 12-08） */
+export interface SubmitResult {
+  id: string;
+  waitlistClassIds?: string[];
+  alreadyReceived?: boolean;
+}
+
 /** 公開表單的匿名 API（`/api/public/*`）。沒有登入態，所以不經 AuthService */
 @Injectable({ providedIn: 'root' })
 export class PublicFormsService {
   private readonly http = inject(HttpClient);
   private readonly base = `${environment.apiUrl}/api/public`;
-  private catalogReq: Promise<PublicCatalog> | null = null;
 
   /**
-   * 同一次造訪共用一份（擁有者 12-04：手機點「試聽申請」先看到「載入中…」再整塊跳出表單）。
-   * 公開頁殼層一掛載就先要（`PublicShellComponent`），點進表單時多半已經回來。失敗不留，下次重要。
-   * ponytail: 整次造訪不重抓；名額／候補以送出時伺服器判定為準，要即時再加 TTL。
+   * 每次打開表單都重抓（擁有者 12-08）：名額、開放報名／試聽要是現在的；錯誤重試也重抓。
+   * API 端 `Cache-Control: no-store`，瀏覽器也不留。
    */
   catalog(): Promise<PublicCatalog> {
-    this.catalogReq ??= firstValueFrom(this.http.get<PublicCatalog>(`${this.base}/catalog`)).catch(
-      (err: unknown) => {
-        this.catalogReq = null;
-        throw err;
-      },
-    );
-    return this.catalogReq;
+    return firstValueFrom(this.http.get<PublicCatalog>(`${this.base}/catalog`));
   }
 
   /** 部署那間補習班的名稱（#1858）。沒設 PUBLIC_ORG_SLUG 是 404 —— 呼叫端當作「沒有名稱」 */
@@ -41,11 +40,9 @@ export class PublicFormsService {
     return firstValueFrom(this.http.get<CaptchaConfig>(`${this.base}/captcha`));
   }
 
-  submit(kind: FormKind, body: unknown): Promise<{ id: string; waitlistClassIds?: string[] }> {
+  submit(kind: FormKind, body: unknown): Promise<SubmitResult> {
     const path = kind === 'trial' ? 'trial-applications' : 'enrollment-applications';
-    return firstValueFrom(
-      this.http.post<{ id: string; waitlistClassIds?: string[] }>(`${this.base}/${path}`, body),
-    );
+    return firstValueFrom(this.http.post<SubmitResult>(`${this.base}/${path}`, body));
   }
 
   /**

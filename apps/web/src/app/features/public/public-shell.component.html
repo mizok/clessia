@@ -52,7 +52,7 @@
       <p
         class="m-0 mb-8 text-md font-medium opacity-78 max-[1024px]:mb-auto max-[1024px]:text-lg max-[1024px]:opacity-85"
       >
-        出缺席、聯絡簿、成績，都在這裡看
+        讓學習旅程更輕鬆
       </p>
     </div>
 
@@ -115,7 +115,10 @@
         (toggle)="onSheetToggle($event)"
       >
         <div class="flex items-center gap-2 pt-4 pr-3 pb-2 pl-5">
-          <h2 id="login-sheet-title" class="m-0 text-lg font-bold">登入</h2>
+          <div>
+            <h2 id="login-sheet-title" class="m-0 text-lg font-bold">登入</h2>
+            <p class="m-0 text-md text-zinc-600">請選擇登入方式</p>
+          </div>
           <button
             type="button"
             class="ml-auto grid h-11 w-9 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-900 hover:bg-zinc-100"
@@ -128,6 +131,7 @@
         </div>
         @if (loginSheetOpen()) {
           <div class="grid gap-4 px-5 pt-2 pb-8">
+            <hr class="m-0 border-0 border-t border-solid border-zinc-200" />
             <app-login-buttons />
             @if (hasProviders()) {
               <p class="m-0 text-sm leading-relaxed text-zinc-600">

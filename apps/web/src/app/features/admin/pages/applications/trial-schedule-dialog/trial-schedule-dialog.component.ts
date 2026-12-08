@@ -289,8 +289,9 @@ export class TrialScheduleDialogComponent {
       next: (res) => {
         this.classes.set(res.data);
         this.classesLoaded.set(true);
-        // 改安排預選原本的班；只有一班就直接選它
-        const preset = r.trial?.classId ?? (res.data.length === 1 ? res.data[0]!.id : null);
+        // 改安排預選原本的班；還沒安排預選家長申請時選的班（擁有者 12-08）；只有一班就直接選它
+        const preset =
+          r.trial?.classId ?? r.classId ?? (res.data.length === 1 ? res.data[0]!.id : null);
         if (preset && res.data.some((c) => c.id === preset)) this.classId.set(preset);
       },
       error: () => {

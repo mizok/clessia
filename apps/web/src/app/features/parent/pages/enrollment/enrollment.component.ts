@@ -46,7 +46,7 @@ import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-c
  *
  * - 兩分頁「新增申請／申請紀錄」（`#records`）。**不用頁首孩子切換器**：表單裡選孩子、紀錄混列所有孩子（A6）
  * - 選班：依科目分組、可搜尋；已在班上（目錄 `enrolled`）、申請中、已登記候補的列出但不能選、寫原因
- * - 額滿的班送出鈕變「登記候補」（使用者 10/03 裁），送 `waitlist: true`
+ * - 額滿的班送出鈕變「登記候補」（使用者 10/03 裁）；候補與否由 API 數（擁有者 12-08：額滿自動候補），看回來的 status
  * - 待付款：詳情顯示這筆申請自己的帳單（金額、期限、已收）與申請班級分校的帳戶（A6，#1726 §3）；
  *   帳單被作廢沒重開時退回「請到繳費頁」
  * - 取消：待審核、候補都可以（Q8）。API 的取消不能復原，所以 toast 沒有「復原」
@@ -222,7 +222,6 @@ export class EnrollmentComponent {
     if (this.sending() || this.missing().length) return;
     const kid = this.kids().find((k) => k.id === this.sid());
     const c = this.selected()!;
-    const waitlist = this.isFull();
     this.sending.set(true);
     this.sendError.set(null);
     this.api
@@ -231,30 +230,25 @@ export class EnrollmentComponent {
         classId: this.cid(),
         preferredStartDate: this.start(),
         note: this.note().trim() || undefined,
-        waitlist,
       })
       // finalize：成功、失敗都解除「送出中」（kb/wiki/lessons/submit-busy-flag-finalize.md）
       .pipe(finalize(() => this.sending.set(false)))
       .subscribe({
-        next: () => {
+        next: (res) => {
           this.messages.add({
             severity: 'success',
-            summary: waitlist
-              ? '已額滿，已為您登記候補，補習班會主動聯絡'
-              : `已送出 ${kid?.name ?? ''}「${c.className}」的申請，補習班審核後會通知你`,
+            summary:
+              res.status === 'waitlist'
+                ? '已額滿，已為您登記候補，補習班會主動聯絡'
+                : `已送出 ${kid?.name ?? ''}「${c.className}」的申請，補習班審核後會通知你`,
           });
           this.cid.set('');
           this.q.set('');
           this.loadRequests();
           this.setTab('records');
         },
-        error: (err) => {
-          // 錯誤留在表單、填的不清（CLASS_FULL：剛好被搶走最後一個位子 → 重抓目錄，按鈕會變「登記候補」）
-          this.sendError.set(err?.error?.error ?? '送出失敗，請檢查網路後再試');
-          if (err?.error?.code === 'CLASS_FULL') {
-            this.api.catalog(this.sid()).subscribe({ next: (res) => this.classes.set(res.data) });
-          }
-        },
+        // 錯誤留在表單、填的不清
+        error: (err) => this.sendError.set(err?.error?.error ?? '送出失敗，請檢查網路後再試'),
       });
   }
 

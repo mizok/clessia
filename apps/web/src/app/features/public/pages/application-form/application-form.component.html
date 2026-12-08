@@ -4,9 +4,6 @@
   `data-invalid` 是「捲到第一個錯的欄位」的掛點。
 -->
 @switch (view()) {
-  @case ('loading') {
-    <p class="m-0 w-full max-w-[560px] py-8 text-base text-zinc-600" role="status">載入中…</p>
-  }
   @case ('disabled') {
     <div class="w-full max-w-[560px] pb-12">
       <h1
@@ -132,9 +129,7 @@
             }
           </div>
           <div class="mb-4" [attr.data-invalid]="!!error('phone')">
-            <label class="mb-1 block text-md font-semibold text-zinc-700" for="f-phone"
-              >手機號碼</label
-            >
+            <label class="mb-1 block text-md font-semibold text-zinc-700" for="f-phone">電話</label>
             <input
               id="f-phone"
               class="h-11 w-full min-w-0 rounded-md border border-zinc-300 bg-white px-3 font-[inherit] text-lg text-zinc-900 focus:border-zinc-900 focus:outline-none wide:text-base"
@@ -158,7 +153,9 @@
             }
           </div>
         </div>
-        <p class="-mt-2 mb-0 text-md text-zinc-600">Email 和手機至少填一個，補習班才聯絡得到你。</p>
+        <p class="-mt-2 mb-0 text-md text-zinc-600">
+          Email 和電話至少填一個，補習班才聯絡得到你。手機、市話（含區碼）都可以，不用填分機。
+        </p>
         <!-- 與學生的關係：報名稿的那一欄；試聽稿沒有，Q1 裁定補上（a6-adoption-rules R5） -->
         <div
           class="mt-4 mb-4"
@@ -289,7 +286,7 @@
           id="h-targets"
           class="mt-0 mb-4 border-b border-zinc-200 pb-2 text-[13px] font-bold text-zinc-800"
         >
-          {{ kind() === 'trial' ? '想試聽的課程' : '想報名的開課班'
+          {{ kind() === 'trial' ? '想試聽的班' : '想報名的開課班'
           }}<small class="ml-2 font-medium text-zinc-600">可以選好幾個</small>
         </h2>
         <div
@@ -299,52 +296,22 @@
           aria-describedby="e-targets"
           [attr.data-invalid]="!!error('targets')"
         >
-          @if (kind() === 'trial') {
-            @for (group of courseGroups(); track group.subject) {
-              <div class="mt-4 first:mt-0">
-                <p class="mt-0 mb-2 text-md font-semibold text-zinc-700">{{ group.subject }}</p>
-                @for (o of group.options; track o.id) {
-                  <label
-                    class="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-zinc-200 p-3 hover:border-zinc-400 has-checked:border-zinc-900 has-checked:shadow-[inset_0_0_0_1px_var(--zinc-900)] [&+&]:mt-2"
-                    [class.border-error-700!]="!!error('targets')"
-                  >
-                    <input
-                      class="m-0 mt-0.5 size-[18px] flex-none accent-zinc-900"
-                      type="checkbox"
-                      [checked]="checked(o.id)"
-                      (change)="toggleTarget(o.id, $any($event.target).checked)"
-                    />
-                    <!-- #2695：有封面才多一張 48px 方圖；沒封面照原樣 -->
-                    @if (o.coverUrl) {
-                      <img
-                        class="size-12 flex-none rounded-md border border-solid border-zinc-200 object-cover"
-                        [src]="o.coverUrl"
-                        alt=""
-                        loading="lazy"
-                        width="48"
-                        height="48"
-                        data-part="cover"
-                      />
-                    }
-                    <span>
-                      <span class="text-base font-semibold">{{ o.name }}</span>
-                      <!-- A6 `.pick__fitbox`：容器永遠在，符合年級才放徽章 -->
-                      <span>
-                        @if (fits(o.gradeLevels)) {
-                          <span
-                            class="ml-2 inline-flex rounded-sm border border-zinc-900 px-1.5 align-[1px] text-xs leading-[18px] font-semibold"
-                            >適合{{ gradeLabel(values().grade) }}</span
-                          >
-                        }
-                      </span>
-                      <span class="mt-0.5 block text-md text-zinc-600">{{ o.detail }}</span>
-                    </span>
-                  </label>
-                }
-              </div>
-            } @empty {
-              <p class="m-0 text-base text-zinc-600">目前沒有開放試聽的課程，請直接來電。</p>
-            }
+          @if (catalogPending()) {
+            <!-- 目錄還在路上（擁有者 12-08）：同結構的 skeleton 列，讀到再換成清單；同家長端試聽頁 #2441 -->
+            <div aria-hidden="true" data-testid="catalog-skeleton">
+              <span class="skeleton mb-2 block h-[1.4em] w-[6ch] rounded-sm text-md"></span>
+              @for (i of [1, 2, 3, 4, 5]; track i) {
+                <div
+                  class="flex min-h-11 items-start gap-3 rounded-md border border-zinc-200 p-3 [&+&]:mt-2"
+                >
+                  <span class="skeleton mt-0.5 size-[18px] flex-none rounded-sm"></span>
+                  <span class="grid flex-1 gap-1">
+                    <span class="skeleton block h-[1.5em] w-[12ch] rounded-sm text-base"></span>
+                    <span class="skeleton block h-[1.5em] w-[22ch] rounded-sm text-md"></span>
+                  </span>
+                </div>
+              }
+            </div>
           } @else {
             @for (group of classGroups(); track group.subject) {
               <div class="mt-4 first:mt-0">
@@ -360,18 +327,6 @@
                       [checked]="checked(o.id)"
                       (change)="toggleTarget(o.id, $any($event.target).checked)"
                     />
-                    <!-- #2695：有封面才多一張 48px 方圖；沒封面照原樣 -->
-                    @if (o.coverUrl) {
-                      <img
-                        class="size-12 flex-none rounded-md border border-solid border-zinc-200 object-cover"
-                        [src]="o.coverUrl"
-                        alt=""
-                        loading="lazy"
-                        width="48"
-                        height="48"
-                        data-part="cover"
-                      />
-                    }
                     <span class="min-w-0 flex-1">
                       <span class="flex flex-wrap justify-between gap-x-3 gap-y-0.5">
                         <span>
@@ -386,24 +341,38 @@
                             }
                           </span>
                         </span>
-                        @if (o.fee) {
+                        @if (kind() === 'enrollment' && o.fee) {
                           <span class="text-base font-semibold whitespace-nowrap tabular-nums">{{
                             o.fee
                           }}</span>
                         }
                       </span>
-                      <span class="mt-0.5 block text-md text-zinc-600"
-                        >{{ o.detail }}{{ o.detail ? ' · ' : ''
-                        }}<span class="font-semibold text-zinc-900">{{
-                          o.full ? '已額滿 · 勾選即登記候補' : '剩 ' + o.seats + ' 位'
-                        }}</span></span
-                      >
+                      <span class="mt-0.5 block text-md text-zinc-600" data-part="detail">{{
+                        o.detail
+                      }}</span>
+                      @if (o.dates || kind() === 'enrollment') {
+                        <span class="mt-0.5 block text-md text-zinc-600" data-part="dates"
+                          >{{ o.dates ? '上課期間 ' + o.dates : '' }}
+                          @if (kind() === 'enrollment') {
+                            {{ o.dates ? ' · ' : ''
+                            }}<span class="font-semibold text-zinc-900">{{
+                              o.full ? '已額滿 · 勾選即登記候補' : '剩 ' + o.seats + ' 位'
+                            }}</span>
+                          }
+                        </span>
+                      }
                     </span>
                   </label>
                 }
               </div>
             } @empty {
-              <p class="m-0 text-base text-zinc-600">目前沒有開放報名的班級，請直接來電。</p>
+              <p class="m-0 text-base text-zinc-600">
+                {{
+                  kind() === 'trial'
+                    ? '目前沒有開放試聽的班，請直接來電。'
+                    : '目前沒有開放報名的班級，請直接來電。'
+                }}
+              </p>
             }
           }
           @if (error('targets'); as msg) {
@@ -612,14 +581,18 @@
         <h1
           class="mt-4 mb-0 text-[28px] leading-[1.2] font-bold tracking-[-0.03em] min-[1025px]:text-[32px]"
         >
-          @if (kind() === 'trial') {
+          @if (d.alreadyReceived) {
+            已收到你的申請
+          } @else if (kind() === 'trial') {
             試聽申請已送出
           } @else {
             {{ d.allWaitlist ? '已登記候補' : '申請已送出' }}
           }
         </h1>
         <p class="mt-2 mb-0 text-lg text-zinc-700">
-          @if (kind() === 'trial') {
+          @if (d.alreadyReceived) {
+            這幾天已經收過你這份申請了，不用再送一次，補習班會主動聯絡。
+          } @else if (kind() === 'trial') {
             謝謝你，我們收到了。
           } @else if (d.allWaitlist) {
             已額滿，已為您登記候補，補習班會主動聯絡。
@@ -656,7 +629,7 @@
               <li>
                 補習班會在 1–2 個工作天內{{
                   d.values.phone ? '打 ' + d.values.phone : '寄信到 ' + d.values.email
-                }}，跟你約試聽的日期與班級。
+                }}，跟你約試聽的日期。
               </li>
               <li>試聽當天直接到 {{ campusText(d.campuses) }} 找櫃台。</li>
               <li>
@@ -665,6 +638,22 @@
                   [routerLink]="enrollmentPath"
                   >填報名表</a
                 >，或請櫃台幫你登記。
+              </li>
+            } @else if (d.allWaitlist) {
+              <!-- 全部候補（擁有者 12-08）：還沒有位子，不寫審核與繳費單 -->
+              <li>你選的班目前都額滿，已經幫你排進候補名單。</li>
+              <li>
+                有空位時，補習班會{{
+                  d.values.phone ? '打 ' + d.values.phone : '寄信到 ' + d.values.email
+                }}
+                聯絡你，確認還要不要上。
+              </li>
+              <li>
+                等的時候也可以<a
+                  class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline-offset-[3px] wide:inline wide:min-h-0"
+                  [routerLink]="trialPath"
+                  >先申請試聽</a
+                >，或打電話問有沒有別的班。
               </li>
             } @else {
               <li>

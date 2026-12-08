@@ -334,12 +334,13 @@ describe('PublicShellComponent', () => {
       expect(cls).toContain('[--mark-base:var(--zinc-900)]');
     });
 
-    it('tagline 寫家長關心的事；版權行是「© 今年 補習班名」，名稱沒到就印 Clessia', async () => {
+    // 擁有者 12-08：tagline 改回 A6 原句（取代 12-01 的「出缺席、聯絡簿、成績，都在這裡看」）
+    it('tagline 是 A6 原句；版權行是「© 今年 補習班名」，名稱沒到就印 Clessia', async () => {
       const h = await setup(false);
       await h.go('/login');
       const year = new Date().getFullYear();
-      expect(aside(h).textContent).toContain('出缺席、聯絡簿、成績，都在這裡看');
-      expect(aside(h).textContent).not.toContain('讓學習旅程更輕鬆');
+      expect(aside(h).textContent).toContain('讓學習旅程更輕鬆');
+      expect(aside(h).textContent).not.toContain('出缺席、聯絡簿、成績，都在這裡看');
       expect(aside(h).textContent).toContain(`© ${year} Clessia`);
       expect(aside(h).textContent).not.toContain('Clessia Academy');
 
@@ -352,22 +353,16 @@ describe('PublicShellComponent', () => {
     });
   });
 
-  // 擁有者 12-04：手機點「試聽申請」先「載入中…」再整塊跳出表單 —— 殼層一掛載就先抓表單要的課程目錄
-  describe('手機先抓課程目錄', () => {
-    const catalogReqs = () =>
-      TestBed.inject(HttpTestingController).match((r) => r.url.endsWith('/api/public/catalog'));
-
-    it('手機：一進公開頁就抓一次', async () => {
-      const { go } = await setup(true);
-      await go('/login');
-      expect(catalogReqs().length).toBe(1);
-    });
-
-    it('桌機：不先抓（表單就在右邊，自己載）', async () => {
-      const { go } = await setup(false);
-      await go('/login');
-      expect(catalogReqs().length).toBe(0);
-    });
+  // 擁有者 12-08：表單每次打開自己重抓目錄，殼層不預抓（取代 12-04 的手機預抓）
+  it.each([
+    ['手機', true],
+    ['桌機', false],
+  ])('%s：殼層不抓課程目錄', async (_label, mobile) => {
+    const { go } = await setup(mobile);
+    await go('/login');
+    expect(
+      TestBed.inject(HttpTestingController).match((r) => r.url.endsWith('/api/public/catalog')),
+    ).toHaveLength(0);
   });
 
   describe('補習班名稱', () => {

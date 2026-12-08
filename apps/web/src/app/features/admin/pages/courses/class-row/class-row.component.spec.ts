@@ -263,6 +263,19 @@ describe('ClassRowComponent', () => {
     }
   });
 
+  // 擁有者 12-08：關掉試聽的班標「不開放試聽」；沒帶旗標照 DB 預設當作開放
+  it('關掉試聽的班才標「不開放試聽」', async () => {
+    await setup(makeClass({ isTrialOpen: false }));
+    expect(fixture.nativeElement.querySelector('[data-part=no-trial]')?.textContent).toContain(
+      '不開放試聽',
+    );
+    for (const flag of [true, undefined]) {
+      fixture.componentRef.setInput('cls', makeClass({ isTrialOpen: flag }));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('[data-part=no-trial]')).toBeNull();
+    }
+  });
+
   // 課程管理 E3／E5／E6／E8：標籤用他們的話（ui-wording）；開班中不寫狀態字
   describe('標籤文案', () => {
     const text = () => (fixture.nativeElement.textContent as string).replace(/\s+/g, ' ');

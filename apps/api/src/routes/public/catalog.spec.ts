@@ -297,6 +297,24 @@ describe('GET /api/public/catalog', () => {
     expect(json.campuses[0].businessHours).toBe('週一至週五 14:00–21:00');
   });
 
+  // 擁有者 12-08：「適合」標籤同家長端 —— 班有填用班的，沒填退回課程的
+  it('gradeLevels：班有填用班的、沒填用課程的', async () => {
+    const db = createMultiOrgDb({
+      organizations: [{ id: ORG, slug: 'demo' }],
+      classes: [
+        cls(id(11), { grade_levels: ['J1'], courses: course({ grade_levels: ['J2', 'J3'] }) }),
+        cls(id(12), { grade_levels: [], courses: course({ grade_levels: ['J2', 'J3'] }) }),
+      ],
+      enrollments: [],
+    });
+    const byId = new Map(
+      ((await (await call(db, 'demo')).json()) as any).data.map(
+        (c: { classId: string; gradeLevels: string[] }) => [c.classId, c.gradeLevels],
+      ),
+    );
+    expect([byId.get(id(11)), byId.get(id(12))]).toEqual([['J1'], ['J2', 'J3']]);
+  });
+
   // 擁有者 12-08：表單每次打開都要看到現在的名額與開放狀態
   it('不快取', async () => {
     const res = await call(seed(), 'demo');
