@@ -32,6 +32,9 @@ export interface PublicApplication {
     campusName: string | null;
     isWaitlist: boolean;
     deleted: boolean;
+    /** 轉入預填（#2899）：班目標帶班，課程＝班的課程或目標課程；被刪了是 null */
+    classId: string | null;
+    courseId: string | null;
   }>;
 }
 

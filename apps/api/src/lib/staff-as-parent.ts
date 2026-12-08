@@ -7,7 +7,6 @@ import {
 } from './parent-create';
 import type { Pool } from 'pg';
 
-import type { CampusScope } from './campus-scope';
 import { resolveDisplayName } from './display-name';
 import { checkChildren } from './parent-children';
 import { hasPermission, WILDCARD_PERMISSION } from './permissions';

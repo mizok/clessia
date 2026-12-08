@@ -24,7 +24,7 @@ import { ApplicationsPage } from './applications.page';
 
 /**
  * #1245：管理端看公開申請。預設只列待處理（new＋contacted）；改狀態、寫備註；
- * 「建立家長」開既有的新增家長表單並預填 —— 不自動改狀態、不自動建學生或報名。
+ * 「建立家長」＝一鍵轉入（#2899）：預填家長與新學生，報名類同時報名、試聽類建試聽申請；建好才標已轉入。
  */
 
 const app = (extra: Partial<PublicApplication> = {}): PublicApplication => ({
@@ -39,8 +39,24 @@ const app = (extra: Partial<PublicApplication> = {}): PublicApplication => ({
   note: '想週三上課',
   staffNote: null,
   targets: [
-    { type: 'class', name: '國二數學 A', campusName: '信義校', isWaitlist: true, deleted: false },
-    { type: 'class', name: null, campusName: null, isWaitlist: false, deleted: true },
+    {
+      type: 'class',
+      name: '國二數學 A',
+      campusName: '信義校',
+      isWaitlist: true,
+      deleted: false,
+      classId: 'class-a',
+      courseId: 'course-a',
+    },
+    {
+      type: 'class',
+      name: null,
+      campusName: null,
+      isWaitlist: false,
+      deleted: true,
+      classId: null,
+      courseId: null,
+    },
   ],
   ...extra,
 });
@@ -242,7 +258,8 @@ describe('ApplicationsPage（#1245）', () => {
     expect(service.update).toHaveBeenCalledWith('a1', { staffNote: '10/4 打過電話' });
   });
 
-  it('「建立家長」開新增家長表單、預填申請人；關係與學生寫進備註（擁有者 12-08）；不改狀態', async () => {
+  // #2899 一鍵轉入：家長、關係、新學生預填；報名類帶申請的班（候補也帶），學校名字給表單去比對
+  it('「建立家長」報名類：預填家長、關係（mother→母）、新學生、申請的班；沒按送出不改狀態', async () => {
     const { fixture, service, dialog } = await setup();
 
     (fixture.componentInstance as any).createParent(app());
@@ -253,9 +270,67 @@ describe('ApplicationsPage（#1245）', () => {
         name: '王媽媽',
         email: null,
         phone: '0912345678',
-        notes: '公開申請：母親；學生 王小明（國二・信義國中）',
+        relation: '母',
+        newStudent: { name: '王小明', grade: 'J2', schoolName: '信義國中' },
+        enroll: { classId: 'class-a', label: '國二數學 A（信義校）', isWaitlist: true },
       },
     });
+    expect(service.update).not.toHaveBeenCalled();
+  });
+
+  it('「建立家長」試聽類：帶課程與班、方便時段、留言，不帶報名；中文關係字照收', async () => {
+    const { fixture, dialog } = await setup();
+
+    (fixture.componentInstance as any).createParent(
+      app({
+        kind: 'trial',
+        preferredTimes: '週三晚上',
+        parent: { name: '王爸爸', email: null, phone: '0912345678', relation: '父' as never },
+      }),
+    );
+
+    const prefill = dialog.open.mock.calls[0][1].data.prefill;
+    expect(prefill.relation).toBe('父');
+    expect(prefill.enroll).toBeUndefined();
+    expect(prefill.trial).toEqual({
+      courseId: 'course-a',
+      classId: 'class-a',
+      label: '國二數學 A（信義校）',
+      preferredTimes: '週三晚上',
+      note: '想週三上課',
+    });
+  });
+
+  it('轉入成功：申請改「已轉入」，備註保留原文再補一行「已轉入」', async () => {
+    const { fixture, service, dialog } = await setup();
+    dialog.open.mockReturnValueOnce({ onClose: of({ type: 'created', trialRequestId: null }) });
+
+    (fixture.componentInstance as any).createParent(app({ staffNote: '10/4 打過電話' }));
+
+    expect(service.update).toHaveBeenCalledWith('a1', {
+      status: 'converted',
+      staffNote: '10/4 打過電話\n已轉入',
+    });
+  });
+
+  it('試聽類轉入成功：找到剛建的試聽申請，直接開「安排試聽」', async () => {
+    const { fixture, service, parents, dialog } = await setup();
+    const trial = req({ id: 'tr-new', kind: 'trial', status: 'pending' });
+    parents.list.mockReturnValue(of({ data: [trial], campusCounts: null }));
+    dialog.open.mockReturnValueOnce({ onClose: of({ type: 'created', trialRequestId: 'tr-new' }) });
+    const page = fixture.componentInstance as any;
+    const openSchedule = vi.spyOn(page, 'openSchedule').mockImplementation(() => undefined);
+
+    page.createParent(app({ kind: 'trial' }));
+
+    expect(service.update).toHaveBeenCalledWith('a1', { status: 'converted', staffNote: '已轉入' });
+    expect(parents.list).toHaveBeenCalledWith({ group: 'pending', kind: 'trial' });
+    expect(openSchedule).toHaveBeenCalledWith(trial);
+  });
+
+  it('取消（沒建）：不改申請', async () => {
+    const { fixture, service } = await setup();
+    (fixture.componentInstance as any).createParent(app());
     expect(service.update).not.toHaveBeenCalled();
   });
 });

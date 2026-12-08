@@ -45,7 +45,11 @@ import {
   SelectFieldComponent,
   type SelectFieldOption,
 } from '@shared/components/select-field/select-field.component';
-import { ParentFormDialogComponent } from '@shared/components/parent-form-dialog/parent-form-dialog.component';
+import {
+  ParentFormDialogComponent,
+  type ParentFormPrefill,
+} from '../parents/parent-form-dialog/parent-form-dialog.component';
+import type { ParentRelation } from '@core/parents.service';
 import { ApproveRequestDialogComponent } from './approve-request-dialog/approve-request-dialog.component';
 import { TrialScheduleDialogComponent } from './trial-schedule-dialog/trial-schedule-dialog.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
@@ -144,6 +148,15 @@ const chapterOf = (item: Item): ChapterKey =>
 type KindFilter = 'enrollment' | 'trial' | 'renewal' | null;
 
 const RELATION_LABELS = { father: '父親', mother: '母親', other: '其他' } as const;
+/** 申請的關係字 → 家長關聯存的字（API 寫英文、舊 demo 資料寫中文，兩種都收） */
+const RELATION_VALUES: Record<string, ParentRelation> = {
+  father: '父',
+  mother: '母',
+  other: '其他',
+  父: '父',
+  母: '母',
+  其他: '其他',
+};
 
 /**
  * 公開申請（#1245）：公開報名／試聽表單（#1123、#1124）送進來的、還沒建檔的人。
@@ -432,8 +445,16 @@ export class ApplicationsPage {
     this.patch(app, { staffNote: note });
   }
 
+  /**
+   * 一鍵轉入（#2899）：家長、關係、新學生預填；報名類帶申請的班（同交易報名＋第一張），
+   * 試聽類帶課程（同交易建試聽申請，建完接著安排試聽）。轉入成功申請標「已轉入」。
+   */
   protected createParent(app: PublicApplication): void {
-    this.dialog.open(ParentFormDialogComponent, {
+    const target = app.targets.find((t) => !t.deleted);
+    const label = target
+      ? `${target.name}${target.campusName ? `（${target.campusName}）` : ''}`
+      : '';
+    const ref = this.dialog.open(ParentFormDialogComponent, {
       width: 'var(--dlg-w-md)',
       modal: true,
       showHeader: false,
@@ -446,10 +467,64 @@ export class ApplicationsPage {
           name: app.parent.name,
           email: app.parent.email,
           phone: app.parent.phone,
-          // 擁有者 12-08：關係與學生資料也帶過去；家長表單沒這些欄，寫進備註讓行政建學生時照抄
-          notes: `公開申請：${RELATION_LABELS[app.parent.relation]}；學生 ${app.student.name}（${GRADE_LEVEL_LABELS[app.student.grade] ?? app.student.grade}・${app.student.school}）`,
-        },
+          relation: RELATION_VALUES[app.parent.relation as string],
+          newStudent: {
+            name: app.student.name,
+            grade: app.student.grade,
+            schoolName: app.student.school,
+          },
+          ...(app.kind === 'enrollment' && target?.classId
+            ? { enroll: { classId: target.classId, label, isWaitlist: target.isWaitlist } }
+            : {}),
+          ...(app.kind === 'trial' && target?.courseId
+            ? {
+                trial: {
+                  courseId: target.courseId,
+                  classId: target.classId,
+                  label,
+                  preferredTimes: app.preferredTimes,
+                  note: app.note,
+                },
+              }
+            : {}),
+        } satisfies ParentFormPrefill,
       },
+    });
+    ref?.onClose
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result?: { type?: string; trialRequestId?: string | null }) => {
+        if (result?.type !== 'created') return;
+        this.markConverted(app);
+        if (result.trialRequestId) this.scheduleNewTrial(result.trialRequestId);
+      });
+  }
+
+  /** 轉入成功：申請標 converted，備註補一行「已轉入」（原本的備註留著） */
+  private markConverted(app: PublicApplication): void {
+    const staffNote = app.staffNote?.trim() ? `${app.staffNote.trim()}\n已轉入` : '已轉入';
+    this.service.update(app.id, { status: 'converted', staffNote }).subscribe({
+      next: (res) => {
+        this.messages.add({ severity: 'success', summary: `已轉入 ${app.parent.name}` });
+        this.applications.update((list) => list.map((a) => (a.id === app.id ? res.data : a)));
+        this.load();
+      },
+      error: () =>
+        this.messages.add({
+          severity: 'warn',
+          summary: '家長建好了，但申請沒標成已轉入',
+          detail: '請在這筆申請上手動改狀態',
+        }),
+    });
+  }
+
+  /** 試聽類：剛建的試聽申請直接開「安排試聽」 */
+  private scheduleNewTrial(id: string): void {
+    this.parentRequests.list({ group: 'pending', kind: 'trial' }).subscribe({
+      next: (res) => {
+        const r = res.data.find((x) => x.id === id);
+        if (r) this.openSchedule(r);
+      },
+      error: () => undefined,
     });
   }
 

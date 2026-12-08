@@ -83,6 +83,108 @@
       </div>
     }
 
+    <!-- #2899：同一次送出新建一位學生（申請轉入時預填並打開）＋與學生的關係 -->
+    @if (!isEditMode()) {
+      @if (newStudentOpen()) {
+        <fieldset
+          class="col-span-full m-0 grid min-w-0 grid-cols-2 gap-x-3 gap-y-4 rounded-md border border-solid border-zinc-200 p-4 max-wide:grid-cols-1"
+          data-part="new-student"
+        >
+          <legend class="px-1 text-md font-semibold text-zinc-900">新建學生</legend>
+          <div class="col-span-full min-w-0">
+            <label class="mb-1 block text-md font-semibold text-zinc-700" for="new-student-name"
+              >學生姓名 <span class="text-error-700" aria-hidden="true">*</span></label
+            >
+            <input
+              id="new-student-name"
+              type="text"
+              autocomplete="off"
+              class="h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg"
+              [ngModel]="newStudent().name"
+              (ngModelChange)="updateNewStudent({ name: $event })"
+              [disabled]="loading()"
+            />
+          </div>
+          <div class="min-w-0">
+            <app-select-field
+              label="年級"
+              labelSize="md"
+              placeholder="選年級"
+              [required]="true"
+              [options]="gradeOptions"
+              [value]="newStudent().grade"
+              (valueChange)="updateNewStudent({ grade: $event })"
+            />
+          </div>
+          <div class="min-w-0">
+            <app-select-field
+              label="學校"
+              labelSize="md"
+              placeholder="不填"
+              [options]="schoolOptions()"
+              [value]="newStudent().schoolId"
+              (valueChange)="updateNewStudent({ schoolId: $event })"
+            />
+          </div>
+          @if (enrollTarget; as target) {
+            <div class="col-span-full grid min-w-0 gap-3" data-part="new-student-enroll">
+              <p class="m-0 text-base text-zinc-900">
+                報名到 <b>{{ target.label }}</b
+                >，同時開第一張帳單
+              </p>
+              @if (target.isWaitlist) {
+                <p class="m-0 text-sm text-zinc-700">
+                  申請時這班已經滿了（候補）；還是滿的話會擋下來。
+                </p>
+              }
+              <app-batch-plan-fields
+                idPrefix="parent-plan"
+                [effectiveFrom]="today"
+                [(plan)]="plan"
+              />
+            </div>
+          } @else if (trialTarget; as target) {
+            <p class="col-span-full m-0 text-sm text-zinc-700" data-part="new-student-trial">
+              建好後接著安排試聽：{{ target.label }}
+            </p>
+          } @else {
+            <div class="col-span-full">
+              <button
+                type="button"
+                class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+                [disabled]="loading()"
+                (click)="newStudentOpen.set(false)"
+              >
+                不建學生
+              </button>
+            </div>
+          }
+        </fieldset>
+      } @else {
+        <div class="col-span-full">
+          <button
+            type="button"
+            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+            data-part="open-new-student"
+            [disabled]="loading()"
+            (click)="newStudentOpen.set(true)"
+          >
+            ＋ 新建學生
+          </button>
+        </div>
+      }
+      <div class="col-span-full min-w-0 wide:max-w-[calc(50%-6px)]">
+        <app-select-field
+          label="與學生的關係"
+          labelSize="md"
+          placeholder="不填"
+          [options]="relationOptions"
+          [value]="relation()"
+          (valueChange)="relation.set($event)"
+        />
+      </div>
+    }
+
     <div class="col-span-full min-w-0">
       <label class="mb-1 block text-md font-semibold text-zinc-700" for="parent-notes">備註</label>
       <input

@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
 import { environment } from '@env/environment';
 import type { CampusCounts } from './campus-context.service';
+import type { BatchPlan } from './enrollments.service';
 
 export type ParentStatus = 'active' | 'inactive' | 'archived';
 
@@ -81,6 +82,31 @@ export interface CreateParentInput {
   studentIds?: string[];
   /** #1844：確認「把這位教職員設為家長」後帶回 409 `STAFF_ACCOUNT_EXISTS` 給的 userId */
   linkExistingUserId?: string;
+  /** #2899：與學生的關係，套在這次掛上的孩子（既有＋新建） */
+  relation?: ParentRelation;
+  /** #2899：同一個交易新建一位學生並掛上 */
+  newStudent?: { name: string; grade: string; schoolId?: string | null };
+  /** 報名類申請轉入：新學生報名到這個班＋開第一張（照方案價） */
+  enroll?: BatchPlan & { classId: string };
+  /** 試聽類申請轉入：新學生建一筆待處理的試聽申請 */
+  trial?: {
+    courseId: string;
+    classId?: string | null;
+    preferredTimes?: string | null;
+    note?: string | null;
+  };
+}
+
+/** 存在關聯上的字，跟既有資料同一組 */
+export const PARENT_RELATIONS = ['父', '母', '其他'] as const;
+export type ParentRelation = (typeof PARENT_RELATIONS)[number];
+
+export interface CreateParentResponse {
+  data: Parent;
+  loginUrl: string | null;
+  newStudentId: string | null;
+  invoice: { invoiceNo: string | null; amount: number } | null;
+  trialRequestId: string | null;
 }
 
 export interface UpdateParentInput {
@@ -175,8 +201,8 @@ export class ParentsService {
     return this.http.get<{ data: ParentDetail }>(`${this.endpoint}/${id}`);
   }
 
-  create(input: CreateParentInput): Observable<{ data: Parent; loginUrl: string | null }> {
-    return this.http.post<{ data: Parent; loginUrl: string | null }>(this.endpoint, input);
+  create(input: CreateParentInput): Observable<CreateParentResponse> {
+    return this.http.post<CreateParentResponse>(this.endpoint, input);
   }
 
   update(id: string, input: UpdateParentInput): Observable<{ data: Parent }> {

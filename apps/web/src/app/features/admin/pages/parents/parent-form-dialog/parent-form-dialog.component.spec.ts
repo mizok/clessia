@@ -9,6 +9,11 @@ import { vi } from 'vitest';
 import { ParentsService } from '@core/parents.service';
 import { StudentsService, type Student } from '@core/students.service';
 import { AuthService } from '@core/auth.service';
+import { SchoolsService } from '@core/schools.service';
+import { FeeTemplatesService } from '@core/fee-templates.service';
+import { BillingCalendarsService } from '@core/billing-calendars.service';
+import { BillingPeriodsService } from '@core/billing-periods.service';
+import { EnrollmentsService } from '@core/enrollments.service';
 import { ParentFormDialogComponent } from './parent-form-dialog.component';
 
 describe('ParentFormDialogComponent', () => {
@@ -25,7 +30,11 @@ describe('ParentFormDialogComponent', () => {
   let permissions: string[] = ['all_campuses'];
   const authMock = { hasPermission: (p: string) => permissions.includes(p) };
   // 編輯模式的測試會換 data（元件建構時讀），afterEach 換回新增
-  const configMock: { data: { parent: unknown } } = { data: { parent: null } };
+  const configMock: { data: { parent: unknown; prefill?: unknown } } = { data: { parent: null } };
+  const schools = [
+    { id: 'sch-1', name: '信義國中', shortName: '信義' },
+    { id: 'sch-2', name: '大安國中', shortName: null },
+  ];
 
   beforeEach(async () => {
     closeMock.mockClear();
@@ -39,6 +48,12 @@ describe('ParentFormDialogComponent', () => {
         { provide: AuthService, useValue: authMock },
         { provide: DynamicDialogRef, useValue: { close: closeMock } },
         { provide: DynamicDialogConfig, useValue: configMock },
+        { provide: SchoolsService, useValue: { list: () => of({ data: schools }) } },
+        // 報名類轉入的方案欄（#2899）；方案欄自己的行為在它的 spec
+        { provide: FeeTemplatesService, useValue: { list: () => of({ data: [] }) } },
+        { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
+        { provide: BillingPeriodsService, useValue: { list: () => of({ data: [] }) } },
+        { provide: EnrollmentsService, useValue: { prorationPreview: () => of(null) } },
       ],
     }).compileComponents();
 
@@ -138,6 +153,185 @@ describe('ParentFormDialogComponent', () => {
     expect(parentsServiceMock.create).toHaveBeenCalledWith(
       expect.objectContaining({ studentIds: ['s1', 's2'] }),
     );
+  });
+
+  // #2899：新增家長時順便新建學生；公開申請轉入時預填
+  describe('新建學生、關係、轉入（#2899）', () => {
+    type C = {
+      updateForm: (field: string, value: string) => void;
+      updateNewStudent: (p: object) => void;
+      newStudentOpen: { set: (v: boolean) => void };
+      newStudent: () => { name: string; grade: string | null; schoolId: string | null };
+      relation: { set: (v: string) => void };
+      plan: { set: (v: unknown) => void };
+      selectedStudents: { set: (v: Student[]) => void };
+      save: () => void;
+    };
+    const make = (prefill?: object) => {
+      configMock.data = { parent: null, ...(prefill ? { prefill } : {}) };
+      fixture = TestBed.createComponent(ParentFormDialogComponent);
+      component = fixture.componentInstance;
+      fixture.detectChanges();
+      parentsServiceMock.create.mockClear();
+      return component as unknown as C;
+    };
+    const text = () => (fixture.nativeElement as HTMLElement).textContent!;
+    afterEach(() => {
+      permissions = ['all_campuses'];
+      configMock.data = { parent: null };
+    });
+
+    it('一般新增：預設不建學生，只帶關係；按〔＋ 新建學生〕才出現新學生欄', () => {
+      const c = make();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('[data-part="new-student"]')).toBeNull();
+      c.updateForm('name', '王媽媽');
+      c.updateForm('phone', '0912345678');
+      c.relation.set('母');
+      c.save();
+      expect(parentsServiceMock.create).toHaveBeenCalledWith(
+        expect.objectContaining({ relation: '母' }),
+      );
+      expect(parentsServiceMock.create.mock.calls[0]).not.toContainEqual(
+        expect.objectContaining({ newStudent: expect.anything() }),
+      );
+
+      el.querySelector<HTMLButtonElement>('[data-part="open-new-student"]')!.click();
+      fixture.detectChanges();
+      expect(el.querySelector('[data-part="new-student"]')).not.toBeNull();
+    });
+
+    it('打開新學生：姓名、年級沒填說出來；填了就跟家長一起送', () => {
+      const c = make();
+      c.updateForm('name', '王媽媽');
+      c.updateForm('phone', '0912345678');
+      c.newStudentOpen.set(true);
+      c.save();
+      fixture.detectChanges();
+      expect(text()).toContain('還沒填：學生姓名');
+
+      c.updateNewStudent({ name: '王小明' });
+      c.save();
+      fixture.detectChanges();
+      expect(text()).toContain('還沒選：學生年級');
+
+      c.updateNewStudent({ grade: 'J2', schoolId: 'sch-2' });
+      c.save();
+      expect(parentsServiceMock.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          newStudent: { name: '王小明', grade: 'J2', schoolId: 'sch-2' },
+        }),
+      );
+    });
+
+    it('申請預填：學校用名字（或簡稱）比對；比不到留空', () => {
+      expect(
+        make({ newStudent: { name: '王小明', grade: 'J2', schoolName: '信義' } }).newStudent(),
+      ).toEqual({ name: '王小明', grade: 'J2', schoolId: 'sch-1' });
+      expect(
+        make({ newStudent: { name: '王小明', grade: 'J2', schoolName: '不存在國中' } }).newStudent()
+          .schoolId,
+      ).toBeNull();
+    });
+
+    const ENROLL = { classId: 'class-a', label: '國二數學 A（信義校）', isWaitlist: true };
+    const PLAN = { billingMode: 'monthly', feeTemplateId: 'fee-1' };
+
+    it('報名類轉入：寫出報到哪班、候補提醒；方案沒填好擋下；填好帶 enroll 送', () => {
+      const c = make({
+        name: '王媽媽',
+        phone: '0912345678',
+        relation: '母',
+        newStudent: { name: '王小明', grade: 'J2', schoolName: null },
+        enroll: ENROLL,
+      });
+      expect(text()).toContain('報名到 國二數學 A（信義校），同時開第一張帳單');
+      expect(text()).toContain('候補');
+      c.save();
+      fixture.detectChanges();
+      expect(parentsServiceMock.create).not.toHaveBeenCalled();
+      expect(text()).toContain('還沒填好報名方案');
+
+      c.plan.set(PLAN);
+      c.save();
+      expect(parentsServiceMock.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          relation: '母',
+          newStudent: { name: '王小明', grade: 'J2', schoolId: null },
+          enroll: { classId: 'class-a', ...PLAN },
+        }),
+      );
+    });
+
+    it('受限管理員、報名類轉入：不用另掛孩子（新學生報到他分校的班）', () => {
+      permissions = [];
+      const c = make({
+        name: '王媽媽',
+        phone: '0912345678',
+        newStudent: { name: '王小明', grade: 'J2' },
+        enroll: ENROLL,
+      });
+      c.plan.set(PLAN);
+      c.save();
+      expect(parentsServiceMock.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('受限管理員、試聽類轉入：要另掛一位在他分校有報名的孩子，說清楚為什麼', () => {
+      permissions = [];
+      const c = make({
+        name: '王媽媽',
+        phone: '0912345678',
+        newStudent: { name: '王小明', grade: 'J2' },
+        trial: {
+          courseId: 'course-a',
+          classId: 'class-a',
+          label: '國二數學 A',
+          preferredTimes: '週三晚上',
+          note: null,
+        },
+      });
+      expect(text()).toContain('建好後接著安排試聽：國二數學 A');
+      c.save();
+      fixture.detectChanges();
+      expect(parentsServiceMock.create).not.toHaveBeenCalled();
+      expect(text()).toContain('新學生報名後才算你的分校：還要選一位在你分校有報名的孩子');
+
+      c.selectedStudents.set([{ id: 's1', name: '小明' }] as Student[]);
+      c.save();
+      expect(parentsServiceMock.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          studentIds: ['s1'],
+          trial: {
+            courseId: 'course-a',
+            classId: 'class-a',
+            preferredTimes: '週三晚上',
+            note: null,
+          },
+        }),
+      );
+    });
+
+    it('建好：關閉帶回新學生、帳單、試聽申請（申請頁接著標已轉入、開安排試聽）', () => {
+      const c = make({ name: '王媽媽', phone: '0912345678' });
+      parentsServiceMock.create.mockReturnValueOnce(
+        of({
+          data: { id: 'parent-1' },
+          loginUrl: null,
+          newStudentId: 'stu-new',
+          invoice: null,
+          trialRequestId: 'tr-1',
+        }) as never,
+      );
+      closeMock.mockClear();
+      c.save();
+      expect(closeMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'created',
+          newStudentId: 'stu-new',
+          trialRequestId: 'tr-1',
+        }),
+      );
+    });
   });
 
   describe('受分校限制的管理員一定要掛孩子（#2801）', () => {
