@@ -1,7 +1,7 @@
 import { convertToParamMap, provideRouter, Router, type ParamMap } from '@angular/router';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { NEVER, Subject, of, throwError } from 'rxjs';
+import { NEVER, Observable, Subject, of, throwError } from 'rxjs';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { CampusesService } from '@core/campuses.service';
 import { CampusContextService } from '@core/campus-context.service';
@@ -314,13 +314,18 @@ describe('StaffPage', () => {
     const page = component as unknown as {
       staffService: { get: typeof get };
       route: { snapshot: { queryParamMap: ParamMap } };
-      openFromLink: () => void;
+      openFromLink: (ready?: Observable<unknown>) => void;
     };
     page.staffService.get = get;
     page.route = { snapshot: { queryParamMap: convertToParamMap({ open: 'staff-9' }) } };
     dialogServiceMock.open.mockClear();
-    page.openFromLink();
+    // 分校、科目選項還沒回來就先不開（表單的選單是開的那一刻帶進去的）
+    const ready = new Subject<null>();
+    page.openFromLink(ready);
     expect(get).toHaveBeenCalledWith('staff-9');
+    expect(dialogServiceMock.open).not.toHaveBeenCalled();
+    ready.next(null);
+    ready.complete();
     expect(nav).toHaveBeenCalledWith([], { queryParams: { open: null }, replaceUrl: true });
     expect(dialogServiceMock.open).toHaveBeenCalledWith(
       StaffFormDialogComponent,

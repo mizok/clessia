@@ -5,7 +5,19 @@ import { injectOptimisticRemove } from '@shared/utils/optimistic-remove.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 // `Subject` 這個名字被 `@core/subjects.service` 的科目型別佔走了，所以 rxjs 的取別名。
-import { EMPTY, Subject as RxSubject, catchError, debounceTime, skip, switchMap, tap } from 'rxjs';
+import {
+  EMPTY,
+  Observable,
+  Subject as RxSubject,
+  catchError,
+  debounceTime,
+  forkJoin,
+  of,
+  shareReplay,
+  skip,
+  switchMap,
+  tap,
+} from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -482,7 +494,6 @@ export class StaffPage implements OnInit {
 
   ngOnInit(): void {
     this.setupLoadPipeline();
-    this.openFromLink();
 
     // 搜尋：節流 + 去重，然後才觸發取數。
     // 去重擋的是「同一個字重複送」——中文輸入法組字過程中送出同樣的中間值，
@@ -501,20 +512,24 @@ export class StaffPage implements OnInit {
         this.loadStaff();
       });
 
-    this.loadFilterOptions();
+    this.openFromLink(this.loadFilterOptions());
     this.loadStaff();
   }
 
-  private loadFilterOptions(): void {
-    this.campusesService.list({ pageSize: 100 }).subscribe({
-      next: (res: { data: Campus[] }) => this.campuses.set(res.data),
-      error: (err: any) => console.error('Failed to load campuses', err),
-    });
-
-    this.subjectsService.list().subscribe({
-      next: (res: { data: Subject[] }) => this.subjects.set(res.data),
-      error: (err: any) => console.error('Failed to load subjects', err),
-    });
+  /** 回傳「兩份都回來了（成功或失敗）」：編輯表單要拿分校、科目選項，`?open=` 要等它（#2920） */
+  private loadFilterOptions(): Observable<unknown> {
+    const done = forkJoin([
+      this.campusesService.list({ pageSize: 100 }).pipe(
+        tap((res: { data: Campus[] }) => this.campuses.set(res.data)),
+        catchError((err: unknown) => (console.error('Failed to load campuses', err), of(null))),
+      ),
+      this.subjectsService.list().pipe(
+        tap((res: { data: Subject[] }) => this.subjects.set(res.data)),
+        catchError((err: unknown) => (console.error('Failed to load subjects', err), of(null))),
+      ),
+    ]).pipe(shareReplay(1));
+    done.subscribe();
+    return done;
   }
 
   /**
@@ -721,13 +736,15 @@ export class StaffPage implements OnInit {
    * `?open=<人員 id>`：家長那邊的「也是人員」連過來，直接打開那一位（#2920）。
    * 打開後把參數拿掉，重新整理不會再開一次；查不到（含範圍外）就只停在列表
    */
-  private openFromLink(): void {
+  private openFromLink(optionsReady: Observable<unknown> = of(null)): void {
     const id = this.route.snapshot.queryParamMap.get('open');
     if (!id) return;
     void this.router.navigate([], { queryParams: { open: null }, replaceUrl: true });
-    this.staffService
-      .get(id)
-      .subscribe({ next: (res) => this.openEdit(res.data), error: () => {} });
+    // 表單的分校、科目選項是開的那一刻帶進去的：先等它們回來，不然選單是空的
+    forkJoin([this.staffService.get(id), optionsReady]).subscribe({
+      next: ([res]) => this.openEdit(res.data),
+      error: () => {},
+    });
   }
 
   /** 姓名＝編輯入口（A6 / 規格「點擊進入編輯」） */
