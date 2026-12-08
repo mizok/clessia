@@ -97,7 +97,7 @@ tags: [architecture, seed, demo, verification]
   （計畫席 12-02 裁）。spec 守腳本的 SQL 字串裡沒有 `ba_`。
 - **保留帳號（#2894、#2909）**：`seed-demo.sql` 清場會刪掉擁有者自己加的 `parents` 列與 `staff` 列（帳號與 `user_roles` 還在；
   `staff` 只留 seed 固定 id 的，擁有者會從人員頁消失，權限 `["*"]` 不受影響）。
-  清單來源擇一：env `DEMO_KEEP_USER_IDS`（逗號分隔 user id，優先；舊名 `DEMO_KEEP_PARENT_USER_IDS` 也讀），或 gitignored 的
+  清單來源擇一：env `DEMO_KEEP_USER_IDS`（逗號分隔 user id，優先；舊名 `DEMO_KEEP_PARENT_USER_IDS` 已不讀），或 gitignored 的
   `supabase/demo-keep-parents.json`（user id 的 JSON 陣列）。對每個帳號：`parents` 沒列就補（demo 機構、active、
   名字取 Better Auth 的使用者名字）、掛上 `61000000-…0001`／`…0002` 兩個孩子（已掛跳過、非主要家長）、
   `user_roles` 沒 parent 就補、`staff` 沒列就補（demo 機構、名字取帳號名、active；已有不動）。可重跑，本機與 `DEMO_ALLOW_REMOTE=1` 都走；清單空印一行就略過。

@@ -134,9 +134,8 @@ export const KEEP_PARENT_STUDENT_IDS = [
 ];
 
 /**
- * 重置後要補回身分的帳號清單（#2894、#2909）：env `DEMO_KEEP_USER_IDS`（逗號分隔；舊名
- * `DEMO_KEEP_PARENT_USER_IDS` 也讀，新名優先）優先，沒設才讀 gitignored 的
- * supabase/demo-keep-parents.json（user id 的 JSON 陣列）。呼叫端把兩個 env 用 `??` 接好再傳進來。
+ * 重置後要補回身分的帳號清單（#2894、#2909）：env `DEMO_KEEP_USER_IDS`（逗號分隔）優先，
+ * 沒設才讀 gitignored 的 supabase/demo-keep-parents.json（user id 的 JSON 陣列）。
  */
 export function parseKeepUserIds(envValue: string | undefined, fileText: string | null): string[] {
   const raw = filled(envValue)

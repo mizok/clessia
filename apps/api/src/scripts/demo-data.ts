@@ -150,7 +150,7 @@ async function main() {
     // 保留帳號（#2894、#2909）：seed-demo 清場會刪掉擁有者自己加的家長身分與人員列，這裡補回
     const keepFile = resolve(__dirname, '../../../../supabase/demo-keep-parents.json');
     const keepIds = parseKeepUserIds(
-      process.env['DEMO_KEEP_USER_IDS'] ?? process.env['DEMO_KEEP_PARENT_USER_IDS'],
+      process.env['DEMO_KEEP_USER_IDS'],
       existsSync(keepFile) ? readFileSync(keepFile, 'utf8') : null,
     );
     if (keepIds.length) {

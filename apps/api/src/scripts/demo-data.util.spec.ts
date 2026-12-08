@@ -166,7 +166,9 @@ describe('保留帳號（#2894、#2909）', () => {
         if (sql.includes('user_roles')) roles.add(p[0] as string);
         if (sql.includes('insert into public.staff')) {
           expect(sql).toMatch(/on conflict \(user_id, org_id\) do nothing/);
-          if (!staff.has(p[1] as string)) staff.set(p[1] as string, [p[0], p[2], 'active']);
+          // 狀態寫在 SQL 字面上：照 SQL 讀，不由替身代填（D2）
+          const status = /values \(\$1, \$2, \$3, '(\w+)'\)/.exec(sql)?.[1] ?? null;
+          if (!staff.has(p[1] as string)) staff.set(p[1] as string, [p[0], p[2], status]);
         }
         return { rows: [] };
       },
