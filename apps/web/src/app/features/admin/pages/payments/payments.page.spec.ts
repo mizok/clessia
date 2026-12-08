@@ -27,6 +27,7 @@ import { LeaveStreaksService } from '@core/leave-streaks.service';
 import { CampusesService } from '@core/campuses.service';
 import { SystemClockService } from '@core/system-clock.service';
 
+import { InvoiceDetailDialogComponent } from './invoice-detail-dialog/invoice-detail-dialog.component';
 import { PaymentsPage } from './payments.page';
 
 const invoice = (overrides?: Partial<Invoice>): Invoice => ({
@@ -1222,14 +1223,17 @@ describe('PaymentsPage', () => {
     };
     const toasts: { severity: string; detail?: string }[] = [];
     let dialogData: unknown[] = [];
+    let dialogComponents: unknown[] = [];
     let dialogResult: unknown = undefined;
 
     beforeEach(() => {
       toasts.length = 0;
       dialogData = [];
+      dialogComponents = [];
       dialogResult = undefined;
       internals().messageService.add = (m) => toasts.push(m);
-      internals().dialogService.open = (_c, cfg) => {
+      internals().dialogService.open = (c, cfg) => {
+        dialogComponents.push(c);
         dialogData.push(cfg?.data);
         return { onClose: of(dialogResult) };
       };
@@ -1372,7 +1376,12 @@ describe('PaymentsPage', () => {
       // 合併列展開的 2 張＋林小美 1 張；合併列自己的那一列沒有（它不是一張帳單）
       expect(buttons).toHaveLength(3);
       dialogData.length = 0;
+      dialogComponents.length = 0;
       buttons.forEach((b) => b.click());
+      // 開的是帳單詳情（不是收款表單：收款也會帶同一張帳單，所以要驗對話框本身）
+      expect(dialogComponents).toHaveLength(3);
+      expect(dialogComponents.every((c) => c === InvoiceDetailDialogComponent)).toBe(true);
+      expect(dialogData.every((d) => !('kind' in (d as object)))).toBe(true);
       expect(dialogData.map((d) => (d as { invoice: Invoice }).invoice.id).sort()).toEqual([
         'a-1',
         'a-2',
