@@ -79,7 +79,7 @@ describe('InvoiceFormDialogComponent', () => {
   });
 
   // 開帳入口搬家（12-07）：開帳單是帳務頁工具列的主鈕，這裡不再指路去餐費頁
-  it('沒有「去餐費頁跑月結」那一行', async () => {
+  it('沒有「去餐費頁跑月結」那一行；標題「新增帳單」（擁有者 12-08 定名）', async () => {
     await TestBed.configureTestingModule({
       imports: [InvoiceFormDialogComponent],
       providers: [
@@ -94,6 +94,9 @@ describe('InvoiceFormDialogComponent', () => {
     const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('月結');
+    expect((fixture.nativeElement as HTMLElement).querySelector('h2')?.textContent?.trim()).toBe(
+      '新增帳單',
+    );
   });
 
   // 擁有者 12-08：「調整」拆成「折扣」（存負數）／「補收」（存正數），只填正數；加「雜項」

@@ -492,7 +492,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         ],
       });
       expect(qa('todo-row').map((r) => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-        '一月 12/15 起進入繳費期間，帳單還沒開 去開',
+        '一月 12/15 起進入繳費期間，帳單還沒開 去整批開帳',
       ]);
       expect(text('todo-tail')).toBe('沒有逾期帳單。');
     });
@@ -509,9 +509,9 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       });
       const unbilledRows = qa('todo-row').filter((r) => r.textContent?.includes('帳單還沒開'));
       expect(unbilledRows.map((r) => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-        '下學期 2/1 起進入繳費期間，帳單還沒開 去開',
-        '寒假班 已進入繳費期間，帳單還沒開 去開',
-        '秋季 已結束，帳單還沒開 去開',
+        '下學期 2/1 起進入繳費期間，帳單還沒開 去整批開帳',
+        '寒假班 已進入繳費期間，帳單還沒開 去整批開帳',
+        '秋季 已結束，帳單還沒開 去整批開帳',
       ]);
       expect(unbilledRows.map((r) => r.getAttribute('href'))).toEqual([
         '/admin/payments?billingRun=period&periodId=a',
@@ -531,15 +531,17 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(qa('todo-row')[0].getAttribute('href')).toBe(
         '/admin/payments?billingRun=period&periodId=p1',
       );
+      // 擁有者 12-08：動作字對齊帳務頁主鈕「整批開帳」
+      expect(qa('todo-row')[0].textContent).toContain('去整批開帳');
     });
 
     // 開帳入口搬家③：同帳務頁的待辦一行；一句話、不標數字，點了到帳務頁開帳並預選這個月
-    it('這個月開帳還沒跑、有要開的 → 一列「N 月已進入繳費期間，帳單還沒開」去開', async () => {
+    it('這個月開帳還沒跑、有要開的 → 一列「N 月已進入繳費期間，帳單還沒開」去整批開帳', async () => {
       await setup({ permissions: ALL, monthRun: { students: 38, invoicesAlreadyOpened: 0 } });
       const month = taipeiDateString(nowMs()).slice(0, 7);
       const row = qa('todo-row').find((r) => r.textContent?.includes('繳費期間'))!;
       expect(row.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-        `${Number(month.slice(5, 7))} 月已進入繳費期間，帳單還沒開 去開`,
+        `${Number(month.slice(5, 7))} 月已進入繳費期間，帳單還沒開 去整批開帳`,
       );
       expect(row.querySelector('[data-testid="todo-value"]')).toBeNull();
       expect(row.getAttribute('href')).toBe(`/admin/payments?billingRun=month&month=${month}`);
