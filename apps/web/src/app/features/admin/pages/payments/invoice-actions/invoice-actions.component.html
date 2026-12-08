@@ -1,4 +1,14 @@
-<div class="invoice-actions flex items-center gap-2">
+<div class="invoice-actions flex flex-wrap items-center justify-end gap-2">
+  <!-- 詳情：每一列都有（含已作廢），最左；開的是跟期別鈕同一個帳單詳情 -->
+  <button
+    type="button"
+    class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-transparent px-2 text-md font-semibold whitespace-nowrap text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-accent-500 wide:h-[30px] wide:text-sm"
+    data-testid="invoice-detail"
+    [attr.aria-label]="'詳情：' + name() + ' 的帳單'"
+    (click)="detail.emit()"
+  >
+    <i class="pi pi-file text-sm" aria-hidden="true"></i>詳情
+  </button>
   @if (contactable()) {
     <!-- #2651 N-10：次要鈕（無框文字鈕，主鈕仍是收款）。手機寫短字「聯絡」，讀屏名有完整的「聯絡 X 的家長」 -->
     <button

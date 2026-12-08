@@ -55,24 +55,24 @@ describe('InvoiceActionsComponent', () => {
   const labels = () =>
     Array.from(host.querySelectorAll('button')).map((b) => b.textContent?.trim());
 
-  it('未繳清：只有收款，沒有收據（「提醒」在 #1625 拿掉）', async () => {
+  it('未繳清：詳情＋收款，沒有收據（「提醒」在 #1625 拿掉）', async () => {
     await setup(invoice());
-    expect(labels()).toEqual(['收款']);
+    expect(labels()).toEqual(['詳情', '收款']);
   });
 
-  it('繳清：只有收據', async () => {
+  it('繳清：詳情＋收據', async () => {
     await setup(invoice({ status: 'paid', netPaid: 3000, payments: [payment] }));
-    expect(labels()).toEqual(['收據']);
+    expect(labels()).toEqual(['詳情', '收據']);
   });
 
-  it('部分繳：收款、收據都在', async () => {
+  it('部分繳：詳情、收款、收據都在', async () => {
     await setup(invoice({ status: 'partial', netPaid: 1000, payments: [payment] }));
-    expect(labels()).toEqual(['收款', '收據']);
+    expect(labels()).toEqual(['詳情', '收款', '收據']);
   });
 
-  it('作廢：一顆都沒有', async () => {
+  it('作廢：只剩詳情（看得到作廢原因、列印還在）', async () => {
     await setup(invoice({ status: 'void', payments: [payment] }));
-    expect(labels()).toEqual([]);
+    expect(labels()).toEqual(['詳情']);
   });
 
   it('每顆鈕的 aria-label 帶學生名（列表上有很多顆「收款」，要分得出是誰的）', async () => {
@@ -80,7 +80,7 @@ describe('InvoiceActionsComponent', () => {
     const names = Array.from(host.querySelectorAll('button')).map((b) =>
       b.getAttribute('aria-label'),
     );
-    expect(names).toEqual(['記錄 王小明 的收款']);
+    expect(names).toEqual(['詳情：王小明 的帳單', '記錄 王小明 的收款']);
   });
 
   it('收款、收據各發自己的事件', async () => {
@@ -89,9 +89,17 @@ describe('InvoiceActionsComponent', () => {
     fixture.componentInstance.collect.subscribe(() => events.push('collect'));
     fixture.componentInstance.receipt.subscribe(() => events.push('receipt'));
 
-    for (const b of Array.from(host.querySelectorAll('button'))) b.click();
+    for (const b of Array.from(host.querySelectorAll('button')).slice(1)) b.click();
 
     expect(events).toEqual(['collect', 'receipt']);
+  });
+
+  it('詳情發 detail 事件（含已作廢的單）', async () => {
+    await setup(invoice({ status: 'void', payments: [payment] }));
+    const events: string[] = [];
+    fixture.componentInstance.detail.subscribe(() => events.push('detail'));
+    host.querySelector<HTMLButtonElement>('[data-testid="invoice-detail"]')!.click();
+    expect(events).toEqual(['detail']);
   });
 
   it('鈕高 ≥44px（A27 的 class 版）', async () => {
@@ -121,14 +129,14 @@ describe('InvoiceActionsComponent', () => {
 
     it('未繳清：主要鈕是「收款」，沒有其他動作所以沒有 ⋯', async () => {
       await setupCompact(invoice());
-      expect(labels()).toEqual(['收款']);
+      expect(labels()).toEqual(['詳情', '收款']);
       expect(host.querySelector('button[aria-label^="更多"]')).toBeNull();
       expect(overflow()).toEqual([]);
     });
 
     it('部分繳：收款為主，收據在 ⋯；選單項目發自己的事件', async () => {
       await setupCompact(invoice({ status: 'partial', netPaid: 1000, payments: [payment] }));
-      expect(labels()).toEqual(['收款', '']);
+      expect(labels()).toEqual(['詳情', '收款', '']);
       expect(overflow().map((i) => i.label)).toEqual(['收據']);
       const events: string[] = [];
       fixture.componentInstance.collect.subscribe(() => events.push('collect'));
@@ -139,7 +147,7 @@ describe('InvoiceActionsComponent', () => {
 
     it('繳清：只有「收據」一顆，沒有 ⋯', async () => {
       await setupCompact(invoice({ status: 'paid', netPaid: 3000, payments: [payment] }));
-      expect(labels()).toEqual(['收據']);
+      expect(labels()).toEqual(['詳情', '收據']);
       expect(host.querySelector('button[aria-label^="更多"]')).toBeNull();
     });
   });

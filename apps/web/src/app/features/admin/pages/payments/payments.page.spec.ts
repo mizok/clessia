@@ -27,6 +27,7 @@ import { LeaveStreaksService } from '@core/leave-streaks.service';
 import { CampusesService } from '@core/campuses.service';
 import { SystemClockService } from '@core/system-clock.service';
 
+import { InvoiceDetailDialogComponent } from './invoice-detail-dialog/invoice-detail-dialog.component';
 import { PaymentsPage } from './payments.page';
 
 const invoice = (overrides?: Partial<Invoice>): Invoice => ({
@@ -958,6 +959,12 @@ describe('PaymentsPage', () => {
       )!.textContent!;
       expect(row).toContain('已作廢');
       expect(row).toContain('3,600');
+      // 已作廢的列也有〔詳情〕（看作廢原因、列印）
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector(
+          '[data-testid="filtered-list"] li [data-testid="invoice-detail"]',
+        ),
+      ).not.toBeNull();
       expect(row).not.toContain('逾期');
     });
   });
@@ -1216,14 +1223,17 @@ describe('PaymentsPage', () => {
     };
     const toasts: { severity: string; detail?: string }[] = [];
     let dialogData: unknown[] = [];
+    let dialogComponents: unknown[] = [];
     let dialogResult: unknown = undefined;
 
     beforeEach(() => {
       toasts.length = 0;
       dialogData = [];
+      dialogComponents = [];
       dialogResult = undefined;
       internals().messageService.add = (m) => toasts.push(m);
-      internals().dialogService.open = (_c, cfg) => {
+      internals().dialogService.open = (c, cfg) => {
+        dialogComponents.push(c);
         dialogData.push(cfg?.data);
         return { onClose: of(dialogResult) };
       };
@@ -1344,7 +1354,7 @@ describe('PaymentsPage', () => {
       const buttons = Array.from(el().querySelectorAll('li app-invoice-actions button')).map((b) =>
         b.getAttribute('aria-label'),
       );
-      expect(buttons).toEqual(['聯絡 陳小明 的家長', '記錄 陳小明 的收款']);
+      expect(buttons).toEqual(['詳情：陳小明 的帳單', '聯絡 陳小明 的家長', '記錄 陳小明 的收款']);
     });
 
     it('年級不認得就不顯示原始代碼', async () => {
@@ -1356,6 +1366,27 @@ describe('PaymentsPage', () => {
       await loadOverdue();
       expect(text()).not.toContain('提醒');
       expect(el().querySelector('.page-actions__dock')).toBeNull();
+    });
+
+    it('每一列都有〔詳情〕：單張列與合併列展開後的各張，點了開那張帳單的詳情', async () => {
+      await loadOverdue(twoOfOne());
+      const buttons = [
+        ...el().querySelectorAll<HTMLButtonElement>('[data-testid="invoice-detail"]'),
+      ];
+      // 合併列展開的 2 張＋林小美 1 張；合併列自己的那一列沒有（它不是一張帳單）
+      expect(buttons).toHaveLength(3);
+      dialogData.length = 0;
+      dialogComponents.length = 0;
+      buttons.forEach((b) => b.click());
+      // 開的是帳單詳情（不是收款表單：收款也會帶同一張帳單，所以要驗對話框本身）
+      expect(dialogComponents).toHaveLength(3);
+      expect(dialogComponents.every((c) => c === InvoiceDetailDialogComponent)).toBe(true);
+      expect(dialogData.every((d) => !('kind' in (d as object)))).toBe(true);
+      expect(dialogData.map((d) => (d as { invoice: Invoice }).invoice.id).sort()).toEqual([
+        'a-1',
+        'a-2',
+        'b-1',
+      ]);
     });
 
     it('收款：直接開收款表單（kind=payment），收完重取列表', async () => {

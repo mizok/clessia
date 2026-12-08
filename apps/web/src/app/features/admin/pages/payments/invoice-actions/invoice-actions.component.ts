@@ -7,7 +7,7 @@ import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.com
 import { canCollect, canReceipt } from '../payments.util';
 
 /**
- * 帳單列尾的鈕（A6）：收款／收據。**各自只在做得了的時候出現**
+ * 帳單列尾的鈕（A6）：詳情（每列都有）／收款／收據。**各自只在做得了的時候出現**
  * （條件在 `payments.util` 的 `canCollect`／`canReceipt`，有單元測試）。
  * 「提醒」（記一次催繳）在 #1625 拿掉：聯絡家長在帳單詳情；#2651 N-10 起逾期列有一顆看得見的「聯絡家長」直達那一區。
  *
@@ -29,6 +29,7 @@ export class InvoiceActionsComponent {
   /** #2651 N-10：逾期列多一顆看得見的「聯絡家長」（頁面判逾期，這裡不知道今天） */
   readonly contactable = input(false);
 
+  readonly detail = output<void>();
   readonly collect = output<void>();
   readonly receipt = output<void>();
   readonly contact = output<void>();

@@ -803,6 +803,7 @@
       class="col-start-2 row-start-2 justify-self-end wide:col-start-4 wide:row-start-1"
       [invoice]="invoice"
       [contactable]="isOverdue(invoice)"
+      (detail)="openDetail(invoice)"
       (collect)="collect(invoice)"
       (receipt)="openDetail(invoice)"
       (contact)="openDetail(invoice, true)"
