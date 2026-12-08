@@ -899,6 +899,51 @@ describe('③G 明細', () => {
       expect(txt(meals)).toBe('訂餐表 訂餐表讀不到，請稍後再打開一次。');
     });
 
+    // #2890 二讀 W10／W12：詳情開著時換一張（openReport 換張走 openDetail、不經 closeDetail）
+    describe('換一張', () => {
+      const second = () =>
+        inv({
+          id: 'm2',
+          items: [item({ id: 'mi2', type: 'meal', className: null, amount: 65 })],
+          total: 65,
+          netPaid: 0,
+          status: 'unpaid',
+          payments: [],
+        });
+      const switchTo = (target: ReturnType<typeof second>) =>
+        (fixture.componentInstance as unknown as { openDetail(i: unknown): void }).openDetail(
+          target,
+        );
+      const meals = () => txt(el().querySelector('[data-part="detail-meals"]'));
+
+      it('前一張的表先收掉，不先畫前一張的（W12）', () => {
+        const pending = new Subject<unknown>();
+        let call = 0;
+        open({
+          mealRecords: () =>
+            call++ === 0 ? of({ data: [{ date: '2026-11-03', unitPrice: 70 }] }) : pending,
+        });
+        expect(meals()).toContain('11/3（二）');
+        switchTo(second());
+        rerender();
+        expect(el().querySelector('[data-part="detail-meals"]')).toBeNull();
+      });
+
+      it('前一張的回應晚到，不蓋掉這張的（W10）', () => {
+        const first = new Subject<unknown>();
+        let call = 0;
+        open({
+          mealRecords: () =>
+            call++ === 0 ? first : of({ data: [{ date: '2026-11-20', unitPrice: 65 }] }),
+        });
+        switchTo(second());
+        first.next({ data: [{ date: '2026-11-03', unitPrice: 70 }] });
+        rerender();
+        expect(meals()).toContain('11/20（五）');
+        expect(meals()).not.toContain('11/3');
+      });
+    });
+
     it('沒有餐費明細：不讀、不畫', () => {
       setup();
       openDialog(rows('pending')[0]);
