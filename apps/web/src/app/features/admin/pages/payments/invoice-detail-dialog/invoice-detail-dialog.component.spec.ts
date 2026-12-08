@@ -2,7 +2,7 @@ import { ApplicationRef, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
 import { ContactLogsService } from '@core/contact-logs.service';
@@ -138,7 +138,9 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
   function mount(over: Partial<Invoice> = {}, canManage = true) {
     const inv = { ...invoice, ...over } as Invoice;
     const voidInvoice = vi.fn(() => of({ data: { ...inv, status: 'void' } }));
-    const open = vi.fn();
+    const onClose = new Subject<unknown>();
+    const open = vi.fn((_c?: unknown, _o?: unknown) => ({ onClose }));
+    const closeRef = vi.fn();
     TestBed.configureTestingModule({
       imports: [InvoiceDetailDialogComponent],
       providers: [
@@ -149,7 +151,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
           useValue: { get: vi.fn(() => of({ data: { ...detail, ...over } })), voidInvoice },
         },
         { provide: DialogService, useValue: { open } },
-        { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        { provide: DynamicDialogRef, useValue: { close: closeRef } },
         { provide: DynamicDialogConfig, useValue: { data: { invoice: inv } } },
         { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
         { provide: AuthService, useValue: { hasPermission: () => canManage } },
@@ -164,7 +166,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
       [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
         b.textContent!.includes(label),
       );
-    return { fixture, el, foot, item, voidInvoice, open };
+    return { fixture, el, foot, item, voidInvoice, open, onClose, closeRef };
   }
 
   it('底部列只有「關閉」＋「記錄收款」；記錄收款不再放在收款記錄那一段', () => {
@@ -262,8 +264,8 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     expect(foot()).toEqual(['關閉', '記錄收款']);
   });
 
-  it('按「作廢帳單」開確認對話框（不直接作廢）；成功後換成已作廢並提示', () => {
-    const { fixture, el, item, open, voidInvoice } = mount();
+  it('按「作廢帳單」開確認對話框（不直接作廢）', () => {
+    const { el, item, open, voidInvoice } = mount();
     item('作廢帳單')!.click();
     expect(open).toHaveBeenCalledTimes(1);
     expect(open.mock.calls[0][1]).toEqual(
@@ -271,7 +273,34 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     );
     expect(voidInvoice).not.toHaveBeenCalled();
     expect(el.querySelector('#invoice-void-reason')).toBeNull();
+  });
+
+  it('作廢對話框帶回新帳單：詳情換成已作廢、跳 toast、關詳情時要整頁重讀', () => {
+    const { fixture, el, foot, item, onClose, closeRef } = mount();
+    const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
+    item('作廢帳單')!.click();
+    onClose.next({ ...invoice, status: 'void' });
     fixture.detectChanges();
+    expect(foot()).toEqual(['關閉']);
+    expect(item('作廢帳單')).toBeUndefined();
+    expect(el.textContent).toContain('這張帳單已作廢');
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: 'success', summary: '帳單已作廢' }),
+    );
+    [...el.querySelectorAll<HTMLButtonElement>('.form-dialog__footer button')][0].click();
+    expect(closeRef).toHaveBeenCalledWith(expect.objectContaining({ status: 'void' }));
+  });
+
+  it('作廢對話框取消（沒帶回帳單）：詳情不變、沒有 toast、關詳情不重讀', () => {
+    const { fixture, foot, item, onClose, closeRef } = mount();
+    const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
+    item('作廢帳單')!.click();
+    onClose.next(undefined);
+    fixture.detectChanges();
+    expect(foot()).toEqual(['作廢帳單', '關閉', '記錄收款']);
+    expect(toast).not.toHaveBeenCalled();
+    item('關閉')!.click();
+    expect(closeRef).toHaveBeenCalledWith(undefined);
   });
 });
 
