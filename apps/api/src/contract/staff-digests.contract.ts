@@ -152,7 +152,8 @@ run('管理員每日摘要對真 DB（#1693）', () => {
     for (const [mode, status, to, tpl] of [
       ['monthly', 'active', null, null],
       ['period', 'withdrawal', null, termTpl],
-      ['period', 'active', addDays(today, 1), termTpl],
+      // 昨天就結束：今天開始的期也不重疊（④ 起今天開始的期也算待開單）
+      ['period', 'active', addDays(today, -1), termTpl],
       // 在讀、日期重疊，但方案在別的期制（期制：期 run 不收它）
       ['period', 'active', null, examTpl],
     ] as const) {
@@ -192,7 +193,7 @@ run('管理員每日摘要對真 DB（#1693）', () => {
       `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, (SELECT id FROM billing_calendars WHERE org_id = $1 AND name = '學期制'), '遠期', $2, $3)`,
       [orgId, addDays(today, 40), addDays(today, 70)],
     );
-    // 日期窗的兩端（N＝14）：今天開始的不算（開始日 > 今天）、第 14 天開始的算（≤ 今天＋N）
+    // 日期窗（N＝14）：今天開始的算（已進入繳費期間，④）、第 14 天開始的算（≤ 今天＋N）、第 15 天的不算
     for (const [name, offset] of [
       ['今天開始', 0],
       ['第14天', 14],
@@ -203,8 +204,9 @@ run('管理員每日摘要對真 DB（#1693）', () => {
         [orgId, name, addDays(today, offset), addDays(today, offset + 30)],
       );
     }
+    // 期 run 開出的單（備註「〔期名〕帳務作業」）才算跑過 —— 手動開的不算（④）
     const inv = await one(
-      `INSERT INTO invoices (org_id, student_id, due_date) VALUES ($1, $2, $3)`,
+      `INSERT INTO invoices (org_id, student_id, due_date, note) VALUES ($1, $2, $3, '〔下一期〕帳務作業')`,
       [orgId, enrollmentsOf[0]![0], addDays(today, 30)],
     );
     await q(
@@ -343,8 +345,8 @@ run('管理員每日摘要對真 DB（#1693）', () => {
         );
         seen.add(route.data.length);
       }
-      // 分校 0：近期＋第14天；其他：近期＋下一期＋第14天；分校 5 沒有該開的：三種都比到
-      expect([...seen].sort()).toEqual([0, 2, 3]);
+      // 分校 0：今天開始＋近期＋第14天；其他：再加下一期；分校 5 沒有該開的：三種都比到
+      expect([...seen].sort()).toEqual([0, 3, 4]);
     } finally {
       db.release();
     }

@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import { resolveCampusScope, type CampusScope } from './campus-scope';
+import { PERIOD_RUN_NOTE_LIKE } from './billing-run-note';
 import { invoiceInScope } from './invoice-campus-scope';
 import { isOverdueOn } from './invoice-overdue';
 import { deriveInvoiceStatus, isOpenInvoice, type PaymentRow } from './invoice-status';
@@ -46,6 +47,7 @@ export interface UpcomingPeriod {
   org_id: string;
   name: string;
   start_date: string;
+  end_date: string;
   pending_all: number;
   pending_campus_ids: string[];
   billed_all: number;
@@ -101,12 +103,13 @@ FROM invoices i
 WHERE i.org_id = ANY($1) AND i.voided_at IS NULL AND i.due_date < $2::date`;
 
 /**
- * 待開單的期（同 upcoming-unbilled）：今天 < 開始日 ≤ 今天＋N 天。
- * 該開的＝在讀的期繳報名、方案的期制＝這期的期制、日期與這期重疊（同期 run）；已開的＝這期未作廢帳單的學費明細。
+ * 待開單的期（同 upcoming-unbilled）：開始日 ≤ 今天＋N 天（已開始、已結束的也算，直到開帳跑過；開帳入口搬家④）。
+ * 該開的＝在讀的期繳報名、方案的期制＝這期的期制、日期與這期重疊（同期 run）；
+ * 跑過＝這期有期 run 開出的單（備註「〔期名〕帳務作業」、未作廢）上的明細 —— 手動開的不算。
  * 不分校的數字（`*_all`）給全分校的人；分校清單（經班）給受限的人在 JS 數 —— 同路由的 inner join
  */
 const UNBILLED_SQL = `
-SELECT bp.org_id, bp.name, bp.start_date::text AS start_date,
+SELECT bp.org_id, bp.name, bp.start_date::text AS start_date, bp.end_date::text AS end_date,
        (SELECT count(*)::int FROM enrollments e
          WHERE e.org_id = bp.org_id AND e.status = 'active' AND e.billing_mode = 'period'
            AND e.effective_from <= bp.end_date AND (e.effective_to IS NULL OR e.effective_to >= bp.start_date)
@@ -117,14 +120,16 @@ SELECT bp.org_id, bp.name, bp.start_date::text AS start_date,
            AND e.fee_template_id IN (SELECT ft.id FROM fee_templates ft WHERE ft.calendar_id = bp.calendar_id)), '{}') AS pending_campus_ids,
        (SELECT count(*)::int FROM invoice_items ii
           JOIN invoices i ON i.id = ii.invoice_id AND i.org_id = bp.org_id AND i.voided_at IS NULL
+           AND i.note LIKE '${PERIOD_RUN_NOTE_LIKE}'
          WHERE ii.billing_period_id = bp.id) AS billed_all,
        COALESCE((SELECT array_agg(c.campus_id) FROM invoice_items ii
           JOIN invoices i ON i.id = ii.invoice_id AND i.org_id = bp.org_id AND i.voided_at IS NULL
+           AND i.note LIKE '${PERIOD_RUN_NOTE_LIKE}'
           JOIN enrollments e ON e.id = ii.enrollment_id JOIN classes c ON c.id = e.class_id
          WHERE ii.billing_period_id = bp.id), '{}') AS billed_campus_ids
 FROM billing_periods bp
 JOIN organizations o ON o.id = bp.org_id
-WHERE bp.org_id = ANY($1) AND bp.start_date > $2::date
+WHERE bp.org_id = ANY($1)
   AND bp.start_date <= $2::date + COALESCE(NULLIF(o.billing_reminder_days, 0), ${DEFAULT_REMINDER_DAYS})
 ORDER BY bp.org_id, bp.start_date`;
 
@@ -185,7 +190,7 @@ export function overdueDigests(
   });
 }
 
-/** 各管理員範圍內「快開始、有該開的、還沒開」的期（同 upcoming-unbilled） */
+/** 各管理員範圍內「快開始或已開始／已結束、有該開的、開帳還沒跑」的期（同 upcoming-unbilled） */
 export function unbilledDigests(
   periods: readonly UpcomingPeriod[],
   recipients: ReadonlyArray<{ org_id: string; user_id: string; scope: CampusScope }>,
@@ -208,7 +213,13 @@ export function unbilledDigests(
         kind: 'unbilled_reminder' as const,
         payload: {
           title: '待開單',
-          body: `「${first.name}」${daysBetween(today, first.start_date)} 天後開始，還沒開單${more}`,
+          body: `「${first.name}」${
+            first.start_date > today
+              ? `${daysBetween(today, first.start_date)} 天後開始，還沒開單`
+              : first.end_date >= today
+                ? '已進入繳費期間，帳單還沒開'
+                : '已結束，帳單還沒開'
+          }${more}`,
           url: '/admin/dashboard',
         },
       },
