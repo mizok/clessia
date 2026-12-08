@@ -1,4 +1,4 @@
-<!-- 標題「繳費提醒通知」在開它的對話框殼上（#2290） -->
+<!-- 標題「通知設定」在開它的對話框殼上（#2290）-->
 <section
   class="push-settings flex flex-col gap-3"
   data-testid="push-settings"
@@ -112,13 +112,33 @@
     <p class="m-0 text-md text-error-700" role="alert">沒有設定成功，請再試一次。</p>
   }
 
-  @if (available(push.state()) && preferences().length > 0) {
+  @for (pref of inboxPreferences(); track pref.kind) {
+    <!-- #2862：這一種關掉連通知中心都不會有（不是只有手機不跳），文案要講清楚 -->
+    <div class="flex flex-col gap-1" data-testid="inbox-kinds">
+      <label
+        class="flex min-h-11 items-center justify-between gap-4 text-md font-semibold text-zinc-900"
+        [for]="'inbox-pref-' + pref.kind"
+      >
+        {{ kindLabels[pref.kind] }}
+        <p-toggleswitch
+          [inputId]="'inbox-pref-' + pref.kind"
+          [ngModel]="pref.enabled"
+          (ngModelChange)="togglePreference(pref.kind, $event)"
+        />
+      </label>
+      <p class="m-0 text-sm text-zinc-600" data-testid="inbox-kinds-note">
+        老師發布聯絡簿時通知你。關掉就完全收不到：通知中心也不會有，要自己到聯絡簿看。
+      </p>
+    </div>
+  }
+
+  @if (available(push.state()) && pushPreferences().length > 0) {
     <fieldset class="m-0 flex flex-col gap-1 border-0 p-0" data-testid="push-kinds">
       <legend class="mb-1 p-0 text-md font-semibold text-zinc-900">要通知哪些事</legend>
       <p class="m-0 mb-1 text-sm text-zinc-600" data-testid="push-kinds-note">
         你所有已開啟通知的裝置都會一起套用。關掉只是手機不跳通知，通知中心照樣會有、照樣算未讀。
       </p>
-      @for (pref of preferences(); track pref.kind) {
+      @for (pref of pushPreferences(); track pref.kind) {
         <label
           class="flex min-h-11 items-center justify-between gap-4 text-md text-zinc-900"
           [for]="'push-pref-' + pref.kind"

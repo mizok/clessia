@@ -31,7 +31,10 @@ export type PushState =
    */
   | 'push-blocked';
 
-export type NotificationKind = 'invoice_due' | 'invoice_overdue';
+export type NotificationKind = 'invoice_due' | 'invoice_overdue' | 'contact_book_published';
+/** 偏好關掉＝連通知中心都不寫的種類（#2862）；其他種類的偏好只管手機跳不跳 */
+export const INBOX_GATED_KINDS: readonly NotificationKind[] = ['contact_book_published'];
+export type PreferenceRole = 'parent' | 'student';
 
 export interface PushDevice {
   readonly id: string;
@@ -157,19 +160,19 @@ export class PushService {
   }
 
   preferences(
-    role: 'parent',
-  ): Observable<{ role: 'parent'; preferences: NotificationPreference[] }> {
-    return this.http.get<{ role: 'parent'; preferences: NotificationPreference[] }>(
+    role: PreferenceRole,
+  ): Observable<{ role: PreferenceRole; preferences: NotificationPreference[] }> {
+    return this.http.get<{ role: PreferenceRole; preferences: NotificationPreference[] }>(
       `${this.base}/notification-preferences`,
       { params: { role } },
     );
   }
 
   savePreferences(
-    role: 'parent',
+    role: PreferenceRole,
     preferences: NotificationPreference[],
-  ): Observable<{ role: 'parent'; preferences: NotificationPreference[] }> {
-    return this.http.put<{ role: 'parent'; preferences: NotificationPreference[] }>(
+  ): Observable<{ role: PreferenceRole; preferences: NotificationPreference[] }> {
+    return this.http.put<{ role: PreferenceRole; preferences: NotificationPreference[] }>(
       `${this.base}/notification-preferences`,
       { role, preferences },
     );

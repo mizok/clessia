@@ -1,0 +1,150 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Context } from 'hono';
+
+import type { AppEnv } from '../index';
+import { fetchAllPages } from './fetch-all-pages';
+import { shortDate } from './notify-schedule';
+import { isEnrolledOn } from './session-roster';
+import { waitUntilFrom } from './wait-until';
+
+/**
+ * 聯絡簿（教務日誌，一班一天）**第一次發布** → 家長與學生本人的站內通知（#2862，計畫席 12-08）。
+ *
+ * - 收件人：那天在籍（`isEnrolledOn`、不算 void）的每位學生 ——
+ *   他的 active 家長各一則（**一位孩子一則**，去重鍵＝班＋日期＋學生），有帳號且啟用的學生本人一則
+ * - 文案「〔班名〕12/8 的聯絡簿已發布」；家長那則帶孩子名、點進去切到那個孩子
+ * - **v1 不推播**（同 schedule_change）：寫成 skipped
+ * - **偏好關掉＝不寫**（計畫席 12-08 (a)，只有這一種這樣；其他種類的偏好照舊只管推播）
+ * - 做發布的人自己不收；不丟例外：發布已成功，失敗只記 `[notify]` log
+ * - 在 `waitUntil` 背景跑，請求的 pg pool 已經關了 —— 走 supabase，用班級 id 查在籍、翻到底
+ */
+export const CONTACT_BOOK_PUBLISHED = 'contact_book_published';
+
+export async function notifyContactBookPublished(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly actorUserId: string;
+    readonly classId: string;
+    readonly className: string;
+    readonly date: string;
+  },
+): Promise<void> {
+  const { orgId, classId, date } = input;
+  const { rows: data, error } = await fetchAllPages((from, to) =>
+    supabase
+      .from('enrollments')
+      .select(
+        'id, effective_from, effective_to, students(id, name, user_id, is_active, account_active, parent_student_relations(parents(user_id, org_id, status)))',
+      )
+      .eq('org_id', orgId)
+      .eq('class_id', classId)
+      .neq('status', 'void')
+      .lte('effective_from', date)
+      .or(`effective_to.is.null,effective_to.gte.${date}`)
+      .order('id')
+      .range(from, to),
+  );
+  if (error) throw new Error((error as { message?: string }).message ?? String(error));
+
+  type Row = {
+    effective_from: string;
+    effective_to: string | null;
+    students: {
+      id: string;
+      name: string;
+      user_id: string | null;
+      is_active: boolean;
+      account_active: boolean;
+      parent_student_relations: {
+        parents: { user_id: string | null; org_id: string; status: string } | null;
+      }[];
+    } | null;
+  };
+  const title = `${input.className} ${shortDate(date)} 的聯絡簿已發布`;
+  const detail = `/parent/schedule?date=${date}&classId=${classId}`;
+  const rows = new Map<string, Record<string, unknown>>();
+  const push = (
+    userId: string,
+    role: 'parent' | 'student',
+    key: string,
+    body: string,
+    url: string,
+  ) =>
+    rows.set(`${userId}|${key}`, {
+      org_id: orgId,
+      user_id: userId,
+      role,
+      kind: CONTACT_BOOK_PUBLISHED,
+      dedupe_key: key,
+      payload: { title, body, url },
+      push_status: 'skipped',
+      push_error: 'KIND_PUSH_DISABLED',
+    });
+  for (const e of data as unknown as Row[]) {
+    const st = e.students;
+    if (
+      !st ||
+      !isEnrolledOn({ effectiveFrom: e.effective_from, effectiveTo: e.effective_to }, date)
+    ) {
+      continue;
+    }
+    if (st.user_id && st.is_active && st.account_active && st.user_id !== input.actorUserId) {
+      push(
+        st.user_id,
+        'student',
+        `${CONTACT_BOOK_PUBLISHED}:student:${classId}:${date}`,
+        title,
+        detail,
+      );
+    }
+    for (const { parents: p } of st.parent_student_relations ?? []) {
+      if (!p?.user_id || p.org_id !== orgId || p.status !== 'active') continue;
+      if (p.user_id === input.actorUserId) continue;
+      push(
+        p.user_id,
+        'parent',
+        `${CONTACT_BOOK_PUBLISHED}:parent:${classId}:${date}:${st.id}`,
+        `${st.name}：${title}`,
+        `${detail}&child=${st.id}`,
+      );
+    }
+  }
+  if (rows.size === 0) return;
+
+  // 關掉這一種的人（沒有列＝開）。只撈 enabled=false 的列：量小，不帶收件人 id（`.in()` 414 坑）
+  const { data: off, error: prefError } = await supabase
+    .from('notification_preferences')
+    .select('user_id, role')
+    .eq('org_id', orgId)
+    .eq('kind', CONTACT_BOOK_PUBLISHED)
+    .eq('enabled', false);
+  if (prefError) throw new Error(prefError.message);
+  const muted = new Set(
+    ((off ?? []) as Array<{ user_id: string; role: string }>).map((r) => `${r.user_id}|${r.role}`),
+  );
+  const out = [...rows.values()].filter((r) => !muted.has(`${r['user_id']}|${r['role']}`));
+  if (out.length === 0) return;
+  const { error: writeError } = await supabase
+    .from('notifications')
+    .upsert(out, { onConflict: 'user_id,dedupe_key', ignoreDuplicates: true });
+  if (writeError) throw new Error(writeError.message);
+}
+
+/** 路由用：發布成功之後背景跑；沒有 ExecutionContext（測試）時等它跑完。不丟例外 */
+export function queueContactBookPublished(
+  c: Context<AppEnv>,
+  input: Omit<Parameters<typeof notifyContactBookPublished>[1], 'orgId' | 'actorUserId'>,
+): Promise<void> {
+  const job = notifyContactBookPublished(c.get('supabase'), {
+    ...input,
+    orgId: c.get('orgId'),
+    actorUserId: c.get('userId'),
+  }).catch((err: unknown) => {
+    console.error('[notify] 聯絡簿發布通知失敗（發布已成功）:', err);
+  });
+  const wu = waitUntilFrom(c);
+  if (!wu) return job;
+  wu(job);
+  return Promise.resolve();
+}

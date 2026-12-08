@@ -3,12 +3,17 @@ import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
+import { AuthService } from '@core/auth.service';
 import { PushService, type PushState } from '@core/push.service';
 import { PushSettingsComponent } from './push-settings.component';
 
 /** 設計稿 web-push.md §4 狀態表：每一種狀態的畫面（#1663 要守住的測試） */
 describe('PushSettingsComponent', () => {
-  function setup(state: PushState, overrides: Partial<Record<string, unknown>> = {}) {
+  function setup(
+    state: PushState,
+    overrides: Partial<Record<string, unknown>> = {},
+    activeRole: 'parent' | 'student' = 'parent',
+  ) {
     const push = {
       state: signal<PushState>(state),
       refresh: vi.fn(async () => undefined),
@@ -41,7 +46,10 @@ describe('PushSettingsComponent', () => {
     };
     TestBed.configureTestingModule({
       imports: [PushSettingsComponent],
-      providers: [{ provide: PushService, useValue: push }],
+      providers: [
+        { provide: PushService, useValue: push },
+        { provide: AuthService, useValue: { activeRole: () => activeRole } },
+      ],
     });
     const fixture = TestBed.createComponent(PushSettingsComponent);
     fixture.detectChanges();
@@ -155,5 +163,65 @@ describe('PushSettingsComponent', () => {
     cmp.togglePreference('invoice_due', false);
     expect(push.savePreferences).toHaveBeenCalled();
     expect(cmp.preferences().find((p) => p.kind === 'invoice_due')?.enabled).toBe(true);
+  });
+
+  // #2862：聯絡簿發布關掉＝通知中心也不會有 —— 跟推播無關，推播用不了也要看得到、文案講清楚
+  describe('聯絡簿發布的開關（#2862）', () => {
+    const withBook = (role: 'parent' | 'student', enabled = true) =>
+      vi.fn(() =>
+        of({
+          role,
+          preferences: [
+            ...(role === 'parent'
+              ? [
+                  { kind: 'invoice_due', enabled: true },
+                  { kind: 'invoice_overdue', enabled: true },
+                ]
+              : []),
+            { kind: 'contact_book_published', enabled },
+          ],
+        }),
+      );
+
+    it('推播用不了（不支援）也顯示，寫明關掉就完全收不到；推播類開關照舊不顯示', async () => {
+      const { fixture, el } = setup('unsupported', { preferences: withBook('parent') });
+      await settle(fixture);
+      expect(el.querySelector('[data-testid="inbox-kinds"]')).not.toBeNull();
+      expect(text(el)).toContain('聯絡簿發布');
+      expect(el.querySelector('[data-testid="inbox-kinds-note"]')!.textContent).toContain(
+        '關掉就完全收不到：通知中心也不會有',
+      );
+      expect(el.querySelector('[data-testid="push-kinds"]')).toBeNull();
+    });
+
+    it('推播開著：聯絡簿發布不混進「只是手機不跳」那組', async () => {
+      const { fixture, el } = setup('enabled', { preferences: withBook('parent') });
+      await settle(fixture);
+      const pushKinds = el.querySelector('[data-testid="push-kinds"]')!;
+      expect(pushKinds.textContent).toContain('帳單即將到期');
+      expect(pushKinds.textContent).not.toContain('聯絡簿發布');
+    });
+
+    it('學生本人：讀寫 student 那組偏好', async () => {
+      const save = vi.fn(() =>
+        of({ role: 'student', preferences: [{ kind: 'contact_book_published', enabled: false }] }),
+      );
+      const { fixture, el, push } = setup(
+        'unsupported',
+        { preferences: withBook('student'), savePreferences: save },
+        'student',
+      );
+      await settle(fixture);
+      expect(push.preferences).toHaveBeenCalledWith('student');
+      (
+        fixture.componentInstance as unknown as {
+          togglePreference: (k: string, v: boolean) => void;
+        }
+      ).togglePreference('contact_book_published', false);
+      expect(save).toHaveBeenCalledWith('student', [
+        { kind: 'contact_book_published', enabled: false },
+      ]);
+      expect(el.querySelector('[data-testid="inbox-kinds"]')).not.toBeNull();
+    });
   });
 });
