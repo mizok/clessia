@@ -11,7 +11,7 @@ import { DbUuidSchema } from './validation';
 import { waitUntilFrom } from './wait-until';
 
 /**
- * 分校照片與課程封面（#2695）。物件放 public bucket `media`，DB 欄位只存路徑，網址由這裡組。
+ * 分校照片（#2695；課程封面 12-08 拆掉）。物件放 public bucket `media`，DB 欄位只存路徑，網址由這裡組。
  * bucket 本身也限 5 MB、png/jpeg（migration 20261202224727）—— 這裡擋是為了回人話，不是唯一防線。
  */
 export const MEDIA_BUCKET = 'media';
@@ -55,8 +55,8 @@ export type MediaResult =
 export async function replaceMedia(
   supabase: SupabaseClient,
   target: {
-    table: 'campuses' | 'courses';
-    column: 'photo_path' | 'cover_path';
+    table: 'campuses';
+    column: 'photo_path';
     orgId: string;
     id: string;
     oldPath: string | null;
@@ -104,11 +104,10 @@ export async function replaceMedia(
 
 const TARGETS = {
   campus: { table: 'campuses', column: 'photo_path', label: '分校', campusOf: 'id' },
-  course: { table: 'courses', column: 'cover_path', label: '課程', campusOf: 'campus_id' },
 } as const;
 
 /**
- * `PUT /{id}/photo|cover`（multipart `file`）與 `DELETE` 同一支。授權同那張表的其他寫入：
+ * `PUT /{id}/photo`（multipart `file`）與 `DELETE` 同一支。授權同那張表的其他寫入：
  * 角色與 write 權限在 index.ts 的 mount 擋；這裡擋 org（別 org 的 id 回 404，c1）與分校範圍（403，#1133）。
  * 回 `{ data: { url } }`，url 為 null ＝ 已拿掉。
  */
@@ -123,10 +122,8 @@ export async function handleMediaWrite(c: Context<AppEnv>, kind: keyof typeof TA
   const row = await findInOrg(supabase, table, orgId, id, '*');
   if (!row) return notFound();
   if (!resourceCampusAllowed(getCampusScope(c), row[campusOf] as string | null)) {
-    // 跟同表其他寫入一致：分校回 403（#1133），課程範圍外跟不存在一樣回 404（#2493 W2）
-    return kind === 'course'
-      ? notFound()
-      : c.json({ error: `沒有這個${label}的權限`, code: 'FORBIDDEN' }, 403);
+    // 跟同表其他寫入一致：分校回 403（#1133）
+    return c.json({ error: `沒有這個${label}的權限`, code: 'FORBIDDEN' }, 403);
   }
 
   let file: File | null = null;

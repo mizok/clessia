@@ -3,24 +3,18 @@
  *
  *   1. 人員與家長的 ba_user 補上名字、電話（seed-demo 只能寫業務表，c2）
  *   2. 沒有帳號的 7 戶家長：建帳號＋寫 parents、parent_student_relations、user_roles
- *
- *   3. 課程封面（#2695）：六張傳進 Storage（固定路徑 upsert），對得到課程名的寫 `cover_path`
- *
+ * *
  * **預設只連本機**：連線字串預設 127.0.0.1:54322，可用 DEMO_DATABASE_URL 換，但主機不是
  * 127.0.0.1／localhost 就拒跑。**刻意不讀 DATABASE_URL** —— 那個名字在 ~/.zshenv 是正式站。
- * 擁有者重灌正式 demo 站：`DEMO_ALLOW_REMOTE=1` 加 DEMO_DATABASE_URL、DEMO_SUPABASE_URL、
- * DEMO_SUPABASE_SECRET_KEY 三個（缺一拒跑，#2696）。機構用 slug = 'demo' 查，不寫死 id。
+ * 擁有者重灌正式 demo 站：`DEMO_ALLOW_REMOTE=1` 加 DEMO_DATABASE_URL（#2696）。機構用 slug = 'demo' 查，不寫死 id。
  *
  * BETTER_AUTH_SECRET／URL 從 apps/api/.dev.vars 讀（跟 wrangler dev 同一份）。
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createClient } from '@supabase/supabase-js';
 import { Pool } from 'pg';
 import { createAuth } from '../auth';
 import {
-  DEMO_COVERS,
-  demoCoverPath,
   keepDemoParents,
   parseKeepParentIds,
   planDemoUsers,
@@ -28,9 +22,6 @@ import {
   type FamilyRow,
   type StaffRow,
 } from './demo-data.util';
-
-/** 封面原圖（512px JPG，#2695）；從 tmp/images 的 512 版轉的 */
-const COVER_DIR = resolve(__dirname, '../../../../supabase/demo-media/courses');
 
 function devVars(): Record<string, string> {
   const file = resolve(__dirname, '../../.dev.vars');
@@ -45,7 +36,7 @@ function devVars(): Record<string, string> {
 
 async function main() {
   const vars = devVars();
-  const target = resolveDemoTarget(process.env, vars);
+  const target = resolveDemoTarget(process.env);
   const dbUrl = target.databaseUrl;
   console.log(`${target.remote ? '⚠ 遠端' : '本機'}目標：${new URL(dbUrl).hostname}`);
   const auth = createAuth({
@@ -172,30 +163,8 @@ async function main() {
       console.log('保留帳號清單是空的，略過');
     }
 
-    // 課程封面（#2695）
-    const storage = createClient(target.supabaseUrl, target.supabaseKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    }).storage.from('media');
-    let covered = 0;
-    for (const { file, course } of DEMO_COVERS) {
-      const path = demoCoverPath(DEMO_ORG_ID, file);
-      const { error } = await storage.upload(path, readFileSync(resolve(COVER_DIR, file)), {
-        contentType: 'image/jpeg',
-        upsert: true,
-      });
-      if (error) throw new Error(`封面上傳失敗 ${file}：${error.message}`);
-      if (!course) continue;
-      covered +=
-        (
-          await pool.query(
-            `update public.courses set cover_path = $3 where org_id = $1 and name = $2`,
-            [DEMO_ORG_ID, course, path],
-          )
-        ).rowCount ?? 0;
-    }
-
     console.log(
-      `✓ 補名字／電話 ${updates.length} 個帳號；家長帳號新建 ${created}、共 ${creates.length} 戶；封面 ${DEMO_COVERS.length} 張、寫進 ${covered} 門課`,
+      `✓ 補名字／電話 ${updates.length} 個帳號；家長帳號新建 ${created}、共 ${creates.length} 戶`,
     );
   } finally {
     await pool.end();

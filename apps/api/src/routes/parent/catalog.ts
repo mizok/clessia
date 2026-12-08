@@ -4,7 +4,6 @@ import { classGradeLevels } from '../../lib/class-grade-levels';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { countEnrolledOn, type EnrollmentRange } from '../../lib/session-roster';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
-import { supabaseUrlOf } from '../../lib/media';
 import { DbUuidSchema } from '../../lib/validation';
 import {
   CatalogClassSchema,
@@ -135,7 +134,7 @@ app.openapi(
           (one(row['courses'])?.['grade_levels'] as string[] | undefined) ?? undefined,
         );
         return {
-          ...toCatalogClass(row, counts.get(row['id']) ?? 0, today, supabaseUrlOf(c)),
+          ...toCatalogClass(row, counts.get(row['id']) ?? 0, today),
           teacherNames: [
             ...new Set(
               liveSchedules(row, today)

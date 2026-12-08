@@ -124,7 +124,7 @@ app.openapi(
       {
         data: classes
           .map((row) => ({
-            ...toCatalogClass(row, taken.get(row['id']) ?? 0, today, supabaseUrlOf(c)),
+            ...toCatalogClass(row, taken.get(row['id']) ?? 0, today),
             teacherNicknames: [
               ...new Set(
                 liveSchedules(row, today)

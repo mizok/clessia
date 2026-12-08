@@ -3,7 +3,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { classGradeLevels } from './class-grade-levels';
 import { fetchAllPages } from './fetch-all-pages';
-import { mediaUrl } from './media';
 import { isScheduleCurrentOrUpcoming, scheduleRangeOf } from './schedule-effective';
 import { DbUuidSchema } from './validation';
 
@@ -19,7 +18,7 @@ import { DbUuidSchema } from './validation';
 export const catalogClassSelect = (scheduleExtra = '') => `
   id, name, grade_levels, max_students, is_active, start_date, end_date, is_recommended,
   is_public_enrollment, is_trial_open,
-  courses(id, name, description, is_active, grade_levels, cover_path, subjects(name)),
+  courses(id, name, description, is_active, grade_levels, subjects(name)),
   campuses(name, phone, address, photo_path, business_hours),
   schedules(weekday, start_time, end_time, effective_from, effective_to${scheduleExtra}),
   fee_template:fee_templates!default_fee_template_id(amount, billing_mode, is_active)
@@ -34,8 +33,6 @@ export const CatalogClassSchema = z.object({
   /** 科目名（`courses.subject_id → subjects.name`） */
   subject: z.string().nullable(),
   courseDescription: z.string().nullable(),
-  /** 課程封面網址（#2695）；null = 沒圖 */
-  coverUrl: z.string().nullable(),
   campusName: z.string().nullable(),
   /** 班的起訖日（擁有者 12-08）；沒設 → null */
   startDate: z.string().nullable(),
@@ -105,7 +102,7 @@ export const isTrialClass = (row: Row, today: string, publicOnly: boolean): bool
 export const ENROLLABLE_CLASS_SELECT =
   'id, name, course_id, max_students, is_active, end_date, is_public_enrollment, is_trial_open, courses(is_active), schedules(effective_from, effective_to)';
 
-export function toCatalogClass(row: Row, takenSeats: number, today: string, supabaseUrl: string) {
+export function toCatalogClass(row: Row, takenSeats: number, today: string) {
   const course = one(row['courses']);
   const feeTemplate = one(row['fee_template']);
   const maxStudents = row['max_students'] as number;
@@ -121,8 +118,6 @@ export function toCatalogClass(row: Row, takenSeats: number, today: string, supa
     courseName: (course?.['name'] as string | undefined) ?? null,
     subject: (one(course?.['subjects'])?.['name'] as string | undefined) ?? null,
     courseDescription: (course?.['description'] as string | null | undefined) ?? null,
-    /** 課程封面（#2695）；null = 沒圖，卡片照原樣 */
-    coverUrl: mediaUrl(supabaseUrl, course?.['cover_path']),
     campusName: (one(row['campuses'])?.['name'] as string | undefined) ?? null,
     startDate: (row['start_date'] as string | null | undefined) ?? null,
     endDate: (row['end_date'] as string | null | undefined) ?? null,

@@ -3,7 +3,7 @@ title: 報名申請（家長）
 summary: 已有帳號的家長為孩子加報課程、查看申請狀態。
 category: spec
 status: active
-updated: 2026-12-03
+updated: 2026-12-08
 tags: [specs, parent, enrollment]
 ---
 
@@ -34,7 +34,7 @@ tags: [specs, parent, enrollment]
 4. 填寫備註（可選）
 5. 確認提交
 
-**課程封面（#2695）**：課程有封面時，開課班列在選取鈕右邊多一張 48px 方圖（`loading="lazy"`、`alt=""`，課名就在旁邊）；沒封面照原樣，不留空框。
+**不顯示課程封面**（擁有者 12-08 拆掉課程封面）。
 
 ### 申請紀錄列表
 

@@ -287,7 +287,6 @@ describe('GET /api/me/catalog', () => {
         courseName: '國中數學',
         subject: '數學',
         courseDescription: '會考衝刺',
-        coverUrl: null,
         campusName: '信義校',
         startDate: '2026-09-01',
         endDate: null,

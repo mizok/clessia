@@ -110,22 +110,6 @@
       />
     </div>
 
-    <!-- #2695：圖片是獨立端點，選了就傳；新增時還沒有 id，只留一行 -->
-    <div class="col-span-full min-w-0">
-      @if (course(); as c) {
-        <app-image-upload-field
-          label="課程封面"
-          hint="家長選課時看得到"
-          aspect="square"
-          [endpoint]="coverEndpoint(c.id)"
-          [url]="c.coverUrl"
-          (urlChange)="onCoverChanged($event)"
-        />
-      } @else {
-        <p class="m-0 text-sm text-zinc-600" data-part="cover-later">建立之後就能上傳照片</p>
-      }
-    </div>
-
     <div class="col-span-full min-w-0">
       <span class="mb-1 block text-md font-semibold text-zinc-700" id="course-status">狀態</span>
       <!-- A6 .fdlg__seg／.fdlg__opt：radio 包成框，選中的框加深 -->

@@ -22,23 +22,15 @@ describe('toCatalogClass —— 時段生效日', () => {
         slot(5, '2026-01-01', '2026-08-31'),
       ],
     };
-    expect(toCatalogClass(row, 0, '2026-10-28', 'http://sb').slots).toEqual([
+    expect(toCatalogClass(row, 0, '2026-10-28').slots).toEqual([
       { weekday: 1, startTime: '18:00', endTime: '20:00', effectiveFrom: null },
       { weekday: 3, startTime: '18:00', endTime: '20:00', effectiveFrom: '2026-11-01' },
     ]);
   });
 
-  it('#2695 課程有封面 → coverUrl 是 public 網址；沒有 → null（卡片照原樣）', () => {
-    const withCover = {
-      id: 'c',
-      name: 'x',
-      max_students: 1,
-      courses: { cover_path: 'o/courses/k/a.jpg' },
-    };
-    expect(toCatalogClass(withCover, 0, '2026-10-28', 'http://sb').coverUrl).toBe(
-      'http://sb/storage/v1/object/public/media/o/courses/k/a.jpg',
-    );
-    const without = { id: 'c', name: 'x', max_students: 1, courses: { cover_path: null } };
-    expect(toCatalogClass(without, 0, '2026-10-28', 'http://sb').coverUrl).toBeNull();
+  it('擁有者 12-08：課程封面拆掉 → 目錄沒有 coverUrl', () => {
+    expect(
+      toCatalogClass({ id: 'c', name: 'x', max_students: 1 }, 0, '2026-10-28'),
+    ).not.toHaveProperty('coverUrl');
   });
 });

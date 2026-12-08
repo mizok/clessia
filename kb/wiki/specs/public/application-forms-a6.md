@@ -69,7 +69,7 @@ tags: [specs, public, trial, enrollment, a6, security, privacy, migration]
 
 **A6 偏離（Q1，使用者指定）**：A6 的試聽稿沒有「與學生的關係」，這裡補上，版面照報名稿的同一欄。API／DB 本來就規定必填，後端不用改；行政頁本來就顯示關係（`applications.page.html:59`），也不用改。登記到 [[architecture/a6-adoption-rules]] R5。
 
-**不顯示課程封面**（擁有者 12-08；封面機制整個拆掉另開一張）。
+**不顯示課程封面**（擁有者 12-08；封面機制整個拆掉，`courses.cover_path` 已 DROP）。
 
 **目錄每次打開都重抓**（擁有者 12-08，取代 12-04 的殼層預抓與整次造訪共用一份）：名額、開放報名／試聽要是現在的；API `Cache-Control: no-store`。
 抓的時候表單照樣畫、班清單區塊畫 5 列 skeleton（同家長端試聽頁 #2441 的款），讀到換成清單；錯誤重試、「再幫另一個孩子」也重抓、也出 skeleton。
