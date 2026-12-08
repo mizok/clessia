@@ -12,6 +12,12 @@ import {
 import { notifyEnrollmentCompleted } from '../lib/notify-events';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { INVOICE_SELECT, toInvoiceResponse } from '../lib/invoice-query';
+import {
+  InvoiceMealRecordSchema,
+  MEAL_RECORD_COLUMNS,
+  mealItemIdsOf,
+  toMealRecords,
+} from '../lib/invoice-meal-records';
 import { sliceDerivedPage } from '../lib/derived-page';
 import { waitUntilFrom } from '../lib/wait-until';
 import { DbUuidSchema } from '../lib/validation';
@@ -809,6 +815,45 @@ function toSummaryInvoice(row: Record<string, unknown>) {
     ),
   };
 }
+
+// ============================================================
+// GET /api/invoices/:id/meal-records —— 收費單附的整月訂餐表（擁有者 12-08）
+// 帳單範圍同 GET /:id（看不到這張就 404、不查餐）；餐從這張的餐費明細反查 meal_records.invoice_item_id
+// ============================================================
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/meal-records',
+    tags: ['Invoices'],
+    summary: '帳單的訂餐表（餐費明細開進去的那幾天）',
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '成功；沒有餐費明細回空陣列',
+        content: {
+          'application/json': { schema: z.object({ data: z.array(InvoiceMealRecordSchema) }) },
+        },
+      },
+      404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const invoice = await findScopedInvoice(c, id, 'id, invoice_items(id, type)');
+    if (!invoice) return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    const itemIds = mealItemIdsOf(invoice);
+    if (itemIds.length === 0) return c.json({ data: [] }, 200);
+    const { data, error } = await c
+      .get('supabase')
+      .from('meal_records')
+      .select(MEAL_RECORD_COLUMNS)
+      .eq('org_id', c.get('orgId'))
+      .in('invoice_item_id', itemIds);
+    if (error) return c.json({ error: '讀取訂餐表失敗', code: 'SERVER_ERROR' }, 500);
+    return c.json({ data: toMealRecords((data ?? []) as Record<string, unknown>[]) }, 200);
+  },
+);
 
 // ============================================================
 // GET /api/invoices/:id

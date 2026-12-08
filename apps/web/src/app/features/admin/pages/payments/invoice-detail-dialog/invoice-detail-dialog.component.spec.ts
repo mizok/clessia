@@ -2,7 +2,7 @@ import { ApplicationRef, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError } from 'rxjs';
 
 import { ContactLogsService } from '@core/contact-logs.service';
 import { InvoicesService, type Invoice, type InvoiceDetail } from '@core/invoices.service';
@@ -411,5 +411,117 @@ describe('R5-7 家長回報已轉帳', () => {
     expect(el.querySelector('[data-testid="parent-report-block"]')).toBeNull();
     [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === '關閉')?.click();
     expect(ref.close).toHaveBeenCalledWith(expect.objectContaining({ parentReport: null }));
+  });
+});
+
+// 擁有者 12-08：帳單有餐費明細時，收費單在明細下附整月訂餐表；沒餐費明細不讀也不畫
+describe('InvoiceDetailDialog 收費單的訂餐表', () => {
+  const mealItem = {
+    id: 'it-meal',
+    type: 'meal',
+    enrollmentId: null,
+    amount: 135,
+    billingPeriodId: null,
+    periodMonth: '2026-11-01',
+    note: null,
+  };
+  function mount(items: unknown[], mealRecords: ReturnType<typeof vi.fn>) {
+    const inv = { ...invoice, items } as Invoice;
+    const add = vi.fn();
+    TestBed.configureTestingModule({
+      imports: [InvoiceDetailDialogComponent],
+      providers: [
+        { provide: MessageService, useValue: { add } },
+        {
+          provide: InvoicesService,
+          useValue: { get: vi.fn(() => of({ data: { ...detail, items } })), mealRecords },
+        },
+        { provide: DialogService, useValue: { open: vi.fn() } },
+        { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        { provide: DynamicDialogConfig, useValue: { data: { invoice: inv } } },
+        { provide: ContactLogsService, useValue: contactLogs },
+        { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
+      ],
+    });
+    const fixture = TestBed.createComponent(InvoiceDetailDialogComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const printMenu = () =>
+      [...el.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')].find((b) =>
+        b.textContent!.includes('列印收費單'),
+      )!;
+    return { fixture, el, add, printMenu };
+  }
+  const captureWindow = () => {
+    const docs: Document[] = [];
+    const open = vi.spyOn(window, 'open').mockImplementation(() => {
+      const document = window.document.implementation.createHTMLDocument('');
+      docs.push(document);
+      return { document, setTimeout: () => 0 } as unknown as Window;
+    });
+    return { docs, open };
+  };
+
+  it('有餐費明細：讀這張的訂餐表，印出來的收費單附日期（週幾）、單價、小計、份數與合計', () => {
+    const mealRecords = vi.fn(() =>
+      of({
+        data: [
+          { date: '2026-11-20', unitPrice: 65 },
+          { date: '2026-11-03', unitPrice: 70 },
+        ],
+      }),
+    );
+    const { printMenu } = mount([mealItem], mealRecords);
+    expect(mealRecords).toHaveBeenCalledWith('inv-1');
+    const { docs, open } = captureWindow();
+    printMenu().click();
+    const sheet = docs[0]!.querySelector('[data-testid="print-meal-sheet"]')!;
+    expect(
+      [...sheet.querySelectorAll('tbody tr')].map((tr) =>
+        [...tr.querySelectorAll('td')].map((td) => td.textContent!.trim()),
+      ),
+    ).toEqual([
+      ['11/3（二）', '70', '70'],
+      ['11/20（五）', '65', '65'],
+    ]);
+    expect(docs[0]!.body.textContent).toContain('共 2 份 · 合計 135 元');
+    open.mockRestore();
+  });
+
+  it('沒有餐費明細：不讀、收費單沒有訂餐表', () => {
+    const mealRecords = vi.fn();
+    const { printMenu } = mount(
+      [{ ...mealItem, id: 'it-t', type: 'tuition', amount: 3000 }],
+      mealRecords,
+    );
+    expect(mealRecords).not.toHaveBeenCalled();
+    const { docs, open } = captureWindow();
+    printMenu().click();
+    expect(docs[0]!.body.textContent).not.toContain('訂餐表');
+    open.mockRestore();
+  });
+
+  it('讀不到：收費單寫一行沒附上（不悄悄少印）', () => {
+    const { printMenu } = mount(
+      [mealItem],
+      vi.fn(() => throwError(() => new Error('x'))),
+    );
+    const { docs, open } = captureWindow();
+    printMenu().click();
+    expect(docs[0]!.querySelector('[data-testid="print-meal-sheet"]')).toBeNull();
+    expect(docs[0]!.body.textContent).toContain('訂餐表讀不到，這張收費單沒有附上');
+    open.mockRestore();
+  });
+
+  it('還在讀：不開列印視窗，提示稍候再印', () => {
+    const { printMenu, add } = mount(
+      [mealItem],
+      vi.fn(() => NEVER),
+    );
+    const { open } = captureWindow();
+    printMenu().click();
+    expect(open).not.toHaveBeenCalled();
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '訂餐表還在讀取' }));
+    open.mockRestore();
   });
 });

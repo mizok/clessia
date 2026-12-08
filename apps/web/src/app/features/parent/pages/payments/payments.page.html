@@ -541,6 +541,41 @@
           </div>
         </div>
 
+        <!-- 2b 訂餐表（擁有者 12-08，同管理端收費單）：有餐費明細才畫 -->
+        @if (mealSheet(); as ms) {
+          <section class="mt-4" data-part="detail-meals" aria-labelledby="pp-meals-title">
+            <h3 id="pp-meals-title" class="m-0 text-md font-semibold text-zinc-900">訂餐表</h3>
+            @if (ms === 'failed') {
+              <p class="m-0 mt-1 text-md text-zinc-600">訂餐表讀不到，請稍後再打開一次。</p>
+            } @else {
+              <table class="mt-1 w-full border-collapse text-md text-zinc-700">
+                <thead>
+                  <tr class="text-sm text-zinc-600">
+                    <th class="py-1 text-left font-medium">日期</th>
+                    <th class="py-1 text-right font-medium">單價</th>
+                    <th class="py-1 text-right font-medium">小計</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of ms.rows; track row.date) {
+                    <tr class="border-t border-solid border-zinc-200">
+                      <td class="py-1">{{ row.label }}</td>
+                      <td class="py-1 text-right tabular-nums">{{ row.unitPrice | number }}</td>
+                      <td class="py-1 text-right tabular-nums">{{ row.subtotal | number }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+              <p
+                class="m-0 mt-1 flex justify-between border-t border-solid border-zinc-300 pt-1 text-md font-semibold text-zinc-900"
+              >
+                <span>共 {{ ms.count }} 份</span
+                ><span class="tabular-nums">合計 {{ ms.total | number }} 元</span>
+              </p>
+            }
+          </section>
+        }
+
         <!-- 3 欄位 -->
         <dl
           class="m-0 mt-4 grid grid-cols-[6em_minmax(0,1fr)] gap-x-3 gap-y-2 text-md"
