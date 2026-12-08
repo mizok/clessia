@@ -88,7 +88,19 @@ run('建家長時新建學生、報名、試聽（#2899）', () => {
     } as never,
     () => undefined,
   );
-  const fx = { c1: '', c2: '', course1: '', class1: '', class2: '', fee: '', kid: '', school: '' };
+  const fx = {
+    c1: '',
+    c2: '',
+    course1: '',
+    course2: '',
+    class1: '',
+    class2: '',
+    fee: '',
+    kid: '',
+    school: '',
+    otherOrg: '',
+    otherSchool: '',
+  };
   const email = () => `c2899-${crypto.randomUUID()}@example.com`;
 
   beforeAll(async () => {
@@ -113,7 +125,7 @@ run('建家長時新建學生、報名、試聽（#2899）', () => {
         'insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, $3, $4) returning id',
         [ctx.orgId, campus!.id, `數學 c${key}`, subject!.id],
       );
-      if (key === '1') fx.course1 = course!.id;
+      fx[`course${key}`] = course!.id;
       const [klass] = await q<{ id: string }>(
         'insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4) returning id',
         [ctx.orgId, campus!.id, course!.id, `班 c${key}`],
@@ -132,6 +144,18 @@ run('建家長時新建學生、報名、試聽（#2899）', () => {
         [ctx.orgId],
       )
     )[0]!.id;
+    // 別的機構的學校（P7：不屬於本機構的學校當作沒填）
+    fx.otherOrg = (
+      await q<{ id: string }>(
+        "insert into organizations (name) values ('#2899 契約：別的機構') returning id",
+      )
+    )[0]!.id;
+    fx.otherSchool = (
+      await q<{ id: string }>(
+        "insert into schools (org_id, name) values ($1, '別人的國中') returning id",
+        [fx.otherOrg],
+      )
+    )[0]!.id;
     fx.kid = (
       await q<{ id: string }>(
         "insert into students (org_id, name, grade) values ($1, '既有的孩子', 'J1') returning id",
@@ -147,6 +171,10 @@ run('建家長時新建學生、報名、試聽（#2899）', () => {
   }, 120_000);
 
   afterAll(async () => {
+    if (fx.otherOrg) {
+      await q('delete from schools where org_id = $1', [fx.otherOrg]);
+      await q('delete from organizations where id = $1', [fx.otherOrg]);
+    }
     if (!ctx.orgId) return;
     const users = await q<{ user_id: string }>('select user_id from parents where org_id = $1', [
       ctx.orgId,
@@ -329,5 +357,52 @@ run('建家長時新建學生、報名、試聽（#2899）', () => {
     expect(status).toBe(400);
     expect(body['code']).toBe('CHILDREN_REQUIRED');
     expect(await accounts(mail)).toBe(0);
+  });
+
+  // ── 審核突變補強（#2912 二讀）──
+  it('受限 C1、試聽類指到二校的課程：404 COURSE_NOT_FOUND，帳號、學生、試聽申請都沒建（c1）', async () => {
+    const mail = email();
+    const { status, body } = await post('c1', {
+      email: mail,
+      studentIds: [fx.kid],
+      newStudent: newStudent('新來的庚'),
+      trial: { courseId: fx.course2 },
+    });
+    expect(status).toBe(404);
+    expect(body['code']).toBe('COURSE_NOT_FOUND');
+    expect(await accounts(mail)).toBe(0);
+    const [n] = await q<{ s: number; t: number }>(
+      `select (select count(*)::int from students where org_id = $1 and name = '新來的庚') s,
+              (select count(*)::int from trial_requests where org_id = $1 and course_id = $2) t`,
+      [ctx.orgId, fx.course2],
+    );
+    expect(n).toEqual({ s: 0, t: 0 });
+  });
+
+  it('新學生的學校是別的機構的：當作沒填（school_id null）', async () => {
+    const { status, body } = await post('all', {
+      email: email(),
+      newStudent: { name: '新來的辛', grade: 'J2', schoolId: fx.otherSchool },
+    });
+    expect(status).toBe(201);
+    const [s] = await q<{ school_id: string | null }>(
+      'select school_id from students where id = $1',
+      [body['newStudentId']],
+    );
+    expect(s!.school_id).toBeNull();
+  });
+
+  it('試聽的班不屬於那門課：試聽申請照建，班留空（class_id null）', async () => {
+    const { status, body } = await post('all', {
+      email: email(),
+      newStudent: newStudent('新來的壬'),
+      trial: { courseId: fx.course1, classId: fx.class2 },
+    });
+    expect(status).toBe(201);
+    const [t] = await q<{ course_id: string; class_id: string | null }>(
+      'select course_id, class_id from trial_requests where id = $1',
+      [body['trialRequestId']],
+    );
+    expect(t).toEqual({ course_id: fx.course1, class_id: null });
   });
 });

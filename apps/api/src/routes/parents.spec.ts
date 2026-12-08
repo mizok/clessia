@@ -67,6 +67,31 @@ const fakePgPool = {
     release: () => undefined,
   }),
 };
+/** #2899：依呼叫順序改寫鎖座位／開單的結果（空＝走真的，對 pg 替身） —— 例：試跑過了、正式那次額滿（競態） */
+const enrollQueue = vi.hoisted(() => ({
+  seats: [] as Array<Record<string, unknown>>,
+  invoice: [] as Array<Record<string, unknown>>,
+}));
+vi.mock('../lib/class-seats', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../lib/class-seats')>();
+  return {
+    ...orig,
+    lockClassSeats: (...args: Parameters<typeof orig.lockClassSeats>) =>
+      enrollQueue.seats.length
+        ? Promise.resolve(enrollQueue.seats.shift() as never)
+        : orig.lockClassSeats(...args),
+  };
+});
+vi.mock('../lib/enrollment-first-invoice', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../lib/enrollment-first-invoice')>();
+  return {
+    ...orig,
+    enrollWithFirstInvoice: (...args: Parameters<typeof orig.enrollWithFirstInvoice>) =>
+      enrollQueue.invoice.length
+        ? Promise.resolve(enrollQueue.invoice.shift() as never)
+        : orig.enrollWithFirstInvoice(...args),
+  };
+});
 vi.mock('../lib/get-auth', () => ({
   getAuth: () => ({
     // #1845：noPool＝連線池不在（pg-pool-writes 規則 6）
@@ -1030,6 +1055,33 @@ describe('建立家長要一併給 parent 角色（#877）', () => {
       ]);
     });
 
+    it('同時帶報名和試聽 → 400（只能擇一），沒建帳號', async () => {
+      const res = await send(null, {
+        newStudent: NEW_STUDENT,
+        enroll: ENROLL,
+        trial: { courseId: '66666666-6666-4666-8666-666666666666' },
+      });
+      expect(res.status).toBe(400);
+      expect(createdUsers).toEqual([]);
+      expect(pgState.sent).toEqual([]);
+    });
+
+    it('試跑過了、正式寫入時才額滿（跟別人同時報）→ 400 OVER_QUOTA，家長、學生、關聯、報名整個回滾', async () => {
+      enrollQueue.seats = [
+        { status: 'ok', campusId: 'campus-1' },
+        { status: 'over-quota', quota: 1, currentActive: 1, adding: 1 },
+      ];
+      enrollQueue.invoice = [{ status: 'done', invoiceNo: 'INV-1', amount: 3100 }];
+      const res = await send(null, { newStudent: NEW_STUDENT, enroll: ENROLL });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { code: string }).code).toBe('OVER_QUOTA');
+      expect(enrollQueue.seats).toEqual([]);
+      // 試跑一段回滾；正式那段寫到一半也回滾，沒有 COMMIT
+      expect(pgState.sent).not.toContain('COMMIT');
+      expect(pgState.sent.at(-1)).toBe('ROLLBACK');
+      expect(pgState.sent).toContain('INSERT INTO parents');
+    });
+
     it('不受限、新學生＋關係：家長、角色、學生、關聯一個交易', async () => {
       const res = await send(null, { newStudent: NEW_STUDENT, relation: '父' });
       expect(res.status).toBe(201);
@@ -1461,6 +1513,19 @@ describe('POST /api/parents —— 把本機構教職員設為家長（#1844）'
     expect(pgState.sent).toContain('INSERT INTO user_roles');
     expect(pgState.sent).toContain('INSERT INTO parent_student_relations');
     expect(pgState.sent.at(-1)).toBe('COMMIT');
+  });
+
+  it('#2899 帶確認＋新建學生 → 孩子數含新學生（既有 1＋新 1）', async () => {
+    teacher();
+    const { res, json } = await post({
+      studentIds: [KID],
+      linkExistingUserId: TEACHER,
+      newStudent: { name: '新來的', grade: 'J1' },
+    });
+    expect(res.status).toBe(201);
+    expect(json['data']).toMatchObject({ studentCount: 2 });
+    expect(json['newStudentId']).toBe('new-student');
+    expect(pgState.sent).toContain('INSERT INTO students');
   });
 
   it('確認的 id 跟現在對到的人不一樣 → 409 LINK_TARGET_CHANGED，沒寫', async () => {

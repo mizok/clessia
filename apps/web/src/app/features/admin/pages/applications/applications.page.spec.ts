@@ -301,6 +301,20 @@ describe('ApplicationsPage（#1245）', () => {
     });
   });
 
+  it.each([
+    ['father', '父'],
+    ['mother', '母'],
+    ['other', '其他'],
+  ])('關係照申請預填：%s → %s', async (from, to) => {
+    const { fixture, dialog } = await setup();
+    (fixture.componentInstance as any).createParent(
+      app({
+        parent: { name: '王家長', email: null, phone: '0912345678', relation: from as never },
+      }),
+    );
+    expect(dialog.open.mock.calls[0][1].data.prefill.relation).toBe(to);
+  });
+
   it('轉入成功：申請改「已轉入」，備註保留原文再補一行「已轉入」', async () => {
     const { fixture, service, dialog } = await setup();
     dialog.open.mockReturnValueOnce({ onClose: of({ type: 'created', trialRequestId: null }) });
