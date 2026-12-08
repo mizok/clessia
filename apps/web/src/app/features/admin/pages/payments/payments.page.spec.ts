@@ -958,6 +958,12 @@ describe('PaymentsPage', () => {
       )!.textContent!;
       expect(row).toContain('已作廢');
       expect(row).toContain('3,600');
+      // 已作廢的列也有〔詳情〕（看作廢原因、列印）
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector(
+          '[data-testid="filtered-list"] li [data-testid="invoice-detail"]',
+        ),
+      ).not.toBeNull();
       expect(row).not.toContain('逾期');
     });
   });
@@ -1344,7 +1350,7 @@ describe('PaymentsPage', () => {
       const buttons = Array.from(el().querySelectorAll('li app-invoice-actions button')).map((b) =>
         b.getAttribute('aria-label'),
       );
-      expect(buttons).toEqual(['聯絡 陳小明 的家長', '記錄 陳小明 的收款']);
+      expect(buttons).toEqual(['詳情：陳小明 的帳單', '聯絡 陳小明 的家長', '記錄 陳小明 的收款']);
     });
 
     it('年級不認得就不顯示原始代碼', async () => {
@@ -1356,6 +1362,22 @@ describe('PaymentsPage', () => {
       await loadOverdue();
       expect(text()).not.toContain('提醒');
       expect(el().querySelector('.page-actions__dock')).toBeNull();
+    });
+
+    it('每一列都有〔詳情〕：單張列與合併列展開後的各張，點了開那張帳單的詳情', async () => {
+      await loadOverdue(twoOfOne());
+      const buttons = [
+        ...el().querySelectorAll<HTMLButtonElement>('[data-testid="invoice-detail"]'),
+      ];
+      // 合併列展開的 2 張＋林小美 1 張；合併列自己的那一列沒有（它不是一張帳單）
+      expect(buttons).toHaveLength(3);
+      dialogData.length = 0;
+      buttons.forEach((b) => b.click());
+      expect(dialogData.map((d) => (d as { invoice: Invoice }).invoice.id).sort()).toEqual([
+        'a-1',
+        'a-2',
+        'b-1',
+      ]);
     });
 
     it('收款：直接開收款表單（kind=payment），收完重取列表', async () => {
