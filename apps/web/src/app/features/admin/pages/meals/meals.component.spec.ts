@@ -1,4 +1,5 @@
 import { MessageService } from 'primeng/api';
+import { DialogService } from 'primeng/dynamicdialog';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
@@ -9,6 +10,7 @@ import { OverlayContainerService } from '@core/overlay-container.service';
 import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
 import { MealsService, type MealBatchRow, type MealRosterRow } from '@core/meals.service';
 import { BillingRunsService } from '@core/billing-runs.service';
+import { SessionsService } from '@core/sessions.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 
@@ -66,11 +68,15 @@ describe('MealsComponent', () => {
     ),
   };
   const billingRuns = { run: vi.fn() };
+  const dialogOpen = vi.fn((_c?: unknown, _o?: unknown) => ({ onClose: of(undefined) }));
+  const sessions = { list: vi.fn((_p?: unknown) => of({ data: [] as { sessionDate: string }[] })) };
 
   beforeEach(async () => {
     meals.roster.mockReset().mockReturnValue(of(roster([])));
     meals.batch.mockReset().mockReturnValue(of({ updated: 0, lockedStudentIds: [] }));
     meals.range.mockReset().mockReturnValue(of(roster([])));
+    sessions.list.mockReset().mockReturnValue(of({ data: [] }));
+    dialogOpen.mockReset().mockReturnValue({ onClose: of(undefined) });
     today.set('2026-10-14');
     campusId.set('campus-1');
     campusUse.mockReset();
@@ -82,6 +88,8 @@ describe('MealsComponent', () => {
         provideRouter([]),
         { provide: MealsService, useValue: meals },
         { provide: BillingRunsService, useValue: billingRuns },
+        { provide: SessionsService, useValue: sessions },
+        { provide: DialogService, useValue: { open: dialogOpen } },
         { provide: OverlayContainerService, useValue: { getContainer: () => null } },
         ...campusProviders,
         { provide: SystemClockService, useValue: { todayTaipei: today } },
@@ -92,14 +100,9 @@ describe('MealsComponent', () => {
     fixture.componentRef.setInput('page', { label: '餐費管理' });
     component = fixture.componentInstance;
     await fixture.whenStable();
-  });
-
-  // #1314 ME3：匯出目前篩選的全部餐記錄（逐頁撈完才下載）
-  // #2468：學生欄的可及名稱要落在真正的 input 上（placeholder 不算名稱）
-  it('#2468：學生篩選欄（區間查詢）有可及名稱', async () => {
-    component['switchMode']('range');
+    // 進頁預設是月總覽；既有的「當日名單」測試從點進今天那天開始
+    component['openDay']('2026-10-14');
     await fixture.whenStable();
-    expect(accessibleName(studentInput(fixture.nativeElement))).toBe('篩選學生');
   });
 
   describe('區間匯出 CSV（#1314 ME3）', () => {
@@ -218,17 +221,9 @@ describe('MealsComponent', () => {
   it('換日期會重新取名單', () => {
     meals.roster.mockClear();
 
-    component['onDateChange']('2026-08-20');
+    component['openDay']('2026-08-20');
 
     expect(meals.roster).toHaveBeenCalledWith('2026-08-20', 'campus-1');
-  });
-
-  it('清掉日期時不查 —— 沒有日期就沒有名單', () => {
-    meals.roster.mockClear();
-
-    component['onDateChange']('');
-
-    expect(meals.roster).not.toHaveBeenCalled();
   });
 
   describe('候選名單的預設值', () => {
@@ -512,7 +507,7 @@ describe('MealsComponent', () => {
       const FAKE_TODAY = '2027-03-05';
       const toneOn = async (day: string) => {
         meals.roster.mockReturnValue(of(roster([person('a')]))); // recordId null＝未處理
-        component['onDateChange'](day);
+        component['openDay'](day);
         await fixture.whenStable();
         fixture.detectChanges();
         return component['unhandledTone']();
@@ -573,7 +568,7 @@ describe('MealsComponent', () => {
       expect(component['headline']()!.first).toBe('今天 1 份便當，');
       today.set('2026-10-15'); // 台北過了午夜，頁面上的 10/14 就不是今天了
       expect(component['headline']()!.first).toBe('10/14 1 份便當，');
-      component['onDateChange']('2026-10-15');
+      component['openDay']('2026-10-15');
       await fixture.whenStable();
       expect(component['headline']()!.first).toBe('今天 1 份便當，');
     });
@@ -615,9 +610,9 @@ describe('MealsComponent', () => {
 
     it('分頁是文字連結：目前這個 aria-current＝page，點另一個切模式', async () => {
       await load([person('a')]);
-      expect(q('mode-day').getAttribute('aria-current')).toBe('page');
+      expect(q('mode-month').getAttribute('aria-current')).toBe('page');
       expect(q('mode-range').getAttribute('aria-current')).toBeNull();
-      expect(q('mode-day').classList).toContain('border-zinc-900');
+      expect(q('mode-month').classList).toContain('border-zinc-900');
       expect(q('mode-range').classList).toContain('border-transparent');
       expect(fixture.nativeElement.querySelector('p-selectbutton')).toBeNull();
 
@@ -625,47 +620,38 @@ describe('MealsComponent', () => {
       fixture.detectChanges();
       expect(meals.range).toHaveBeenCalled();
       expect(q('mode-range').getAttribute('aria-current')).toBe('page');
-      expect(q('mode-day').getAttribute('aria-current')).toBeNull();
+      expect(q('mode-month').getAttribute('aria-current')).toBeNull();
     });
 
-    describe('名單日期（原生日期欄，台北日期字串）', () => {
-      const input = () => q('meals-date') as HTMLInputElement;
-      const change = (value: string) => {
-        input().value = value;
-        input().dispatchEvent(new Event('change'));
-      };
-
-      it('是 type=date、有「名單日期」標籤，預設值是台北的今天', () => {
-        expect(input().type).toBe('date');
-        expect(input().value).toBe('2026-10-14');
-        expect(input().closest('label')!.textContent).toContain('名單日期');
-        expect(fixture.nativeElement.querySelector('p-datepicker')).toBeNull();
+    describe('當日名單的頂列：回月總覽、那天、日曆鈕（沒有原生日期欄）', () => {
+      it('沒有原生日期欄；寫「← 回 10 月總覽」與「10/14（三）」，日曆鈕在旁', () => {
+        expect(fixture.nativeElement.querySelector('input[type="date"]')).toBeNull();
+        expect(q('back-to-month').textContent!.replace(/\s+/g, ' ')).toContain('回 10 月總覽');
+        expect(q('day-title').textContent).toContain('10/14（三）');
+        expect(q('open-calendar').textContent).toContain('日曆');
       });
 
-      it('改日期 → 用那個字串查（不經 Date，不會偏一天）', () => {
+      it('點「回 N 月總覽」→ 回到總覽、打整月，不打 roster', async () => {
         meals.roster.mockClear();
-        change('2026-09-30');
-        expect(meals.roster).toHaveBeenCalledWith('2026-09-30', 'campus-1');
-        expect(meals.roster).toHaveBeenCalledTimes(1);
-      });
-
-      it('清空（或只打一半）→ 不查，欄位還原成目前日期', () => {
-        meals.roster.mockClear();
-        change('');
+        sessions.list.mockClear();
+        (q('back-to-month') as HTMLButtonElement).click();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(sessions.list).toHaveBeenCalledTimes(1);
         expect(meals.roster).not.toHaveBeenCalled();
-        expect(input().value).toBe('2026-10-14');
+        expect(q('month-title').textContent).toContain('10 月');
       });
     });
 
-    it('預設日期取台北日界線：15:59Z 是當天、16:00Z 是隔天', async () => {
+    it('預設月份取台北日界線：月底 15:59Z 還是這個月、16:00Z 已是下個月', async () => {
       // 替身用真正的台北日算法算「現在」，不靠固定字串 —— 這樣才測得到元件有沒有拿它當初值
       const taipei = (iso: string) => taipeiDateString(Date.parse(iso));
       for (const [now, expected] of [
-        ['2026-10-14T15:59:00Z', '2026-10-14'],
-        ['2026-10-14T16:00:00Z', '2026-10-15'],
+        ['2026-10-31T15:59:00Z', '10 月'],
+        ['2026-10-31T16:00:00Z', '11 月'],
       ] as const) {
         TestBed.resetTestingModule();
-        meals.roster.mockReset().mockReturnValue(of(roster([])));
+        meals.range.mockReset().mockReturnValue(of(roster([])));
         await TestBed.configureTestingModule({
           imports: [MealsComponent],
           providers: [
@@ -673,6 +659,8 @@ describe('MealsComponent', () => {
             provideRouter([]),
             { provide: MealsService, useValue: meals },
             { provide: BillingRunsService, useValue: billingRuns },
+            { provide: SessionsService, useValue: sessions },
+            { provide: DialogService, useValue: { open: dialogOpen } },
             { provide: OverlayContainerService, useValue: { getContainer: () => null } },
             ...campusProviders,
             { provide: SystemClockService, useValue: { todayTaipei: () => taipei(now) } },
@@ -681,7 +669,11 @@ describe('MealsComponent', () => {
         const f = TestBed.createComponent(MealsComponent);
         f.componentRef.setInput('page', { label: '餐費管理' });
         await f.whenStable();
-        expect(meals.roster).toHaveBeenCalledWith(expected, 'campus-1');
+        f.detectChanges();
+        expect(
+          (f.nativeElement as HTMLElement).querySelector('[data-testid="month-title"]')!
+            .textContent,
+        ).toContain(expected);
       }
     });
 
@@ -773,7 +765,7 @@ describe('MealsComponent', () => {
   });
 
   describe('區間查詢', () => {
-    it('預設是當日模式，走 roster 不走 range', () => {
+    it('點進一天走 roster；整頁名單不走 range', () => {
       expect(meals.roster).toHaveBeenCalled();
       // range 只剩月摘要那支（整月、pageSize 1），名單本身不走 range
       expect(
@@ -799,25 +791,26 @@ describe('MealsComponent', () => {
       expect(params.dateTo).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     });
 
-    it('切回當日模式改打 roster', () => {
+    it('從區間切回月總覽：打整月的區間 API（逐頁）與課表，不打 roster', () => {
       component['switchMode']('range');
       meals.range.mockClear();
+      meals.roster.mockClear();
+      sessions.list.mockClear();
 
-      component['switchMode']('day');
+      component['switchMode']('month');
 
-      expect(meals.roster).toHaveBeenCalled();
-      // range 只剩月摘要那支（整月、pageSize 1），名單本身不走 range
-      expect(
-        meals.range.mock.calls.every((c) => (c[0] as { pageSize?: number }).pageSize === 1),
-      ).toBe(true);
+      expect(meals.roster).not.toHaveBeenCalled();
+      expect(sessions.list).toHaveBeenCalledTimes(1);
+      expect(meals.range).toHaveBeenCalled();
     });
 
     it('同一個模式再切一次不重打', () => {
-      meals.roster.mockClear();
+      component['switchMode']('range');
+      meals.range.mockClear();
 
-      component['switchMode']('day');
+      component['switchMode']('range');
 
-      expect(meals.roster).not.toHaveBeenCalled();
+      expect(meals.range).not.toHaveBeenCalled();
     });
 
     // 區間的數字要取後端的 meta —— 前端手上只有當頁
@@ -887,19 +880,13 @@ describe('MealsComponent', () => {
    * **兩件事。**
    */
   describe('#710 區間查詢的空狀態', () => {
-    /** 驅動畫面上真正的原生起訖欄（change 事件），不呼叫元件方法 */
+    /** 走「查詢條件」對話框：它關窗帶回條件，頁面據以重查 */
     const setRange = (from: string, to: string) => {
+      dialogOpen.mockReturnValue({
+        onClose: of({ dateFrom: from, dateTo: to, student: null }),
+      });
+      component['openRangeFilter']();
       fixture.detectChanges();
-      for (const [id, value] of [
-        ['meals-from', from],
-        ['meals-to', to],
-      ]) {
-        const input = fixture.nativeElement.querySelector(
-          `[data-testid="${id}"]`,
-        ) as HTMLInputElement;
-        input.value = value;
-        input.dispatchEvent(new Event('change'));
-      }
     };
     const emptyStateText = () =>
       (fixture.nativeElement.querySelector('app-empty-state')?.textContent ?? '').replace(
@@ -929,27 +916,20 @@ describe('MealsComponent', () => {
       expect(text).toContain('2026-09-12');
     });
 
-    /**
-     * **區間講的必須是「送出去的那一段」，不是「欄位現在顯示什麼」。**
-     * 起日被清空（或只打一半）時不查、欄位還原，空狀態仍講上一次實際查的那一段。
-     */
-    it('起日被清空（還沒送出）時，不查、欄位還原，空狀態仍講上一次實際查的區間', async () => {
+    /** 對話框取消（沒帶回條件）：不查，空狀態仍講上一次實際查的區間 */
+    it('取消查詢條件對話框：不查，空狀態仍講上一次實際查的區間', async () => {
       component['switchMode']('range');
       setRange('2026-09-01', '2026-09-12');
       await fixture.whenStable();
       fixture.detectChanges();
 
       meals.range.mockClear();
-      const from = fixture.nativeElement.querySelector(
-        '[data-testid="meals-from"]',
-      ) as HTMLInputElement;
-      from.value = '';
-      from.dispatchEvent(new Event('change'));
+      dialogOpen.mockReturnValue({ onClose: of(undefined) });
+      component['openRangeFilter']();
       await fixture.whenStable();
       fixture.detectChanges();
 
       expect(meals.range).not.toHaveBeenCalled();
-      expect(from.value).toBe('2026-09-01');
       expect(component['queriedRange']()).toEqual({
         dateFrom: '2026-09-01',
         dateTo: '2026-09-12',
@@ -1191,63 +1171,36 @@ describe('MealsComponent', () => {
         component['switchMode']('range');
         await settle();
       };
-      const setInput = (id: string, value: string) => {
-        const input = q(id) as HTMLInputElement;
-        input.value = value;
-        input.dispatchEvent(new Event('change'));
-        return input;
-      };
       const lastRange = () => meals.range.mock.calls.at(-1)![0] as Record<string, unknown>;
 
-      it('起訖是原生 type=date（有「從」「到」標籤），預設是當月 1 日到今天', async () => {
+      it('沒有原生起訖欄；工具列是一顆「查詢條件」鈕，帶目前條件的摘要', async () => {
         await goRange([]);
-        const from = q('meals-from') as HTMLInputElement;
-        const to = q('meals-to') as HTMLInputElement;
-        expect([from.type, to.type]).toEqual(['date', 'date']);
-        expect([from.value, to.value]).toEqual(['2026-10-01', '2026-10-14']);
-        expect(from.closest('label')!.textContent).toContain('從');
-        expect(to.closest('label')!.textContent).toContain('到');
-        expect(fixture.nativeElement.querySelector('p-datepicker')).toBeNull();
+        expect(q('meals-from')).toBeNull();
+        expect(q('meals-to')).toBeNull();
+        expect(q('range-filter').textContent!.replace(/\s+/g, ' ')).toContain(
+          '查詢條件：10/1–10/14 · 全部學生',
+        );
       });
 
-      it('改起日／迄日 → 用字串查，回到第 1 頁', async () => {
+      it('按鈕開對話框；送出帶回的起訖與學生 → 用字串查、回第 1 頁、摘要跟著變', async () => {
         await goRange([]);
-        setInput('meals-from', '2026-09-30');
+        dialogOpen.mockReturnValue({
+          onClose: of({
+            dateFrom: '2026-09-30',
+            dateTo: '2026-10-05',
+            student: { id: 'stu-7', name: '陳小明' },
+          }),
+        });
+        (q('range-filter') as HTMLButtonElement).click();
+        expect(dialogOpen).toHaveBeenCalledTimes(1);
         expect(lastRange()).toMatchObject({
           dateFrom: '2026-09-30',
-          dateTo: '2026-10-14',
+          dateTo: '2026-10-05',
+          studentId: 'stu-7',
           page: 1,
         });
-        setInput('meals-to', '2026-10-05');
-        expect(lastRange()).toMatchObject({ dateFrom: '2026-09-30', dateTo: '2026-10-05' });
-      });
-
-      it('起訖同一天合法（不被調整）', async () => {
-        await goRange([]);
-        setInput('meals-to', '2026-10-01');
-        expect(lastRange()).toMatchObject({ dateFrom: '2026-10-01', dateTo: '2026-10-01' });
-      });
-
-      it('起日晚於迄日（差 1 天）→ 迄日被拉到起日；迄日早於起日（差 1 天）→ 起日被拉到迄日', async () => {
-        await goRange([]);
-        setInput('meals-from', '2026-10-15');
-        expect(lastRange()).toMatchObject({ dateFrom: '2026-10-15', dateTo: '2026-10-15' });
         fixture.detectChanges();
-        expect((q('meals-to') as HTMLInputElement).value).toBe('2026-10-15');
-
-        setInput('meals-to', '2026-10-14');
-        expect(lastRange()).toMatchObject({ dateFrom: '2026-10-14', dateTo: '2026-10-14' });
-        fixture.detectChanges();
-        expect((q('meals-from') as HTMLInputElement).value).toBe('2026-10-14');
-      });
-
-      it.each(['meals-from', 'meals-to'])('%s 清空 → 不查、欄位還原', async (id) => {
-        await goRange([]);
-        const before = (q(id) as HTMLInputElement).value;
-        meals.range.mockClear();
-        const input = setInput(id, '');
-        expect(meals.range).not.toHaveBeenCalled();
-        expect(input.value).toBe(before);
+        expect(q('range-filter').textContent!.replace(/\s+/g, ' ')).toContain('9/30–10/5 · 陳小明');
       });
 
       it('依日期分章，新的在上；章頭寫 M/D、份數與週幾', async () => {
@@ -1360,8 +1313,8 @@ describe('MealsComponent', () => {
         const fast = new Subject<ReturnType<typeof roster>>();
         meals.roster.mockReset().mockReturnValueOnce(slow).mockReturnValueOnce(fast);
 
-        component['onDateChange']('2026-09-01');
-        component['onDateChange']('2026-09-02');
+        component['openDay']('2026-09-01');
+        component['openDay']('2026-09-02');
         fast.next(roster([person('new')]));
         slow.next(roster([person('old1'), person('old2')]));
 
@@ -1374,8 +1327,8 @@ describe('MealsComponent', () => {
         const fast = new Subject<ReturnType<typeof roster>>();
         meals.roster.mockReset().mockReturnValueOnce(slow).mockReturnValueOnce(fast);
 
-        component['onDateChange']('2026-09-01');
-        component['onDateChange']('2026-09-02');
+        component['openDay']('2026-09-01');
+        component['openDay']('2026-09-02');
         fast.next(roster([person('new')]));
         slow.error(new Error('late'));
 
@@ -1471,7 +1424,7 @@ describe('MealsComponent', () => {
       const bar = () =>
         host().querySelector('[data-testid="save-bar"] button')?.textContent?.trim();
       expect(bar()).toBe('存今天的名單');
-      component['onDateChange']('2026-10-12');
+      component['openDay']('2026-10-12');
       await fixture.whenStable();
       fixture.detectChanges();
       expect(bar()).toBe('存 10/12 的名單');
