@@ -77,6 +77,10 @@ export class VoidInvoiceDialogComponent {
     if (net < 0) {
       return `退款比收款多 ${(-net).toLocaleString('en-US')} 元 —— 淨額要歸零才能作廢。`;
     }
+    // 後端 409 留著當第二道；這裡先判，確認鈕一開始就是停用的
+    if (this.invoice.items.some((item) => item.type === 'session_pack')) {
+      return '這張帳單連到堂數包，先處理堂數包才能作廢';
+    }
     return null;
   });
   protected readonly canConfirm = computed(() => !this.blocked() && this.reason().trim() !== '');

@@ -6,8 +6,8 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { InvoicesService } from '@core/invoices.service';
 import { VoidInvoiceDialogComponent } from './void-invoice-dialog.component';
 
-function mount(netPaid: number) {
-  const inv = { id: 'inv-1', netPaid, items: [] };
+function mount(netPaid: number, items: { type: string }[] = []) {
+  const inv = { id: 'inv-1', netPaid, items };
   const voidInvoice = vi.fn(() => of({ data: { ...inv, status: 'void' } }));
   const close = vi.fn();
   TestBed.configureTestingModule({
@@ -78,5 +78,15 @@ describe('VoidInvoiceDialog', () => {
       '退款比收款多 500 元',
     );
     expect(btn('確認作廢').disabled).toBe(true);
+  });
+
+  it('明細有堂數包：先寫「先處理堂數包」，確認鈕停用，填了原因也不能送', () => {
+    const { el, btn, type, voidInvoice } = mount(0, [{ type: 'session_pack' }]);
+    expect(el.querySelector('[data-testid="void-blocked"]')!.textContent).toContain(
+      '這張帳單連到堂數包，先處理堂數包才能作廢',
+    );
+    type('開錯');
+    expect(btn('確認作廢').disabled).toBe(true);
+    expect(voidInvoice).not.toHaveBeenCalled();
   });
 });
