@@ -2892,6 +2892,87 @@ describe('SessionsPage', () => {
       expect(band().classList).not.toContain('grayscale');
     });
 
+    it('門檻：換週後 200ms 還在讀，色面不灰、不出骨架、標題照舊；回來一拍換', async () => {
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const before = headline();
+      const gate = new Subject<ReturnType<typeof makeListResponse>>();
+      sessionsServiceMock.list.mockReturnValueOnce(gate as never);
+      k().shiftWeek(1);
+      await new Promise((r) => setTimeout(r, 200));
+      fixture.detectChanges();
+      expect(skeleton()).toBeNull();
+      expect(band().classList).not.toContain('grayscale');
+      expect(headline()).toBe(before);
+      gate.next(makeListResponse());
+      fixture.detectChanges();
+      expect(headline()).toContain('4/20');
+      expect(skeleton()).toBeNull();
+    });
+
+    it('換週失敗、新週小字已先到：作廢，之後重查成功也不套那份', async () => {
+      await fixture.whenStable();
+      k().isWide.set(false);
+      const strip = new Subject<ReturnType<typeof makeListResponse>>();
+      const gate = new Subject<ReturnType<typeof makeListResponse>>();
+      sessionsServiceMock.list
+        .mockReturnValueOnce(strip as never)
+        .mockReturnValueOnce(gate as never);
+      k().shiftWeek(1);
+      // 先到的新週小字（日期故意落在舊週，套錯了才看得到）
+      strip.next(
+        makeListResponse([
+          { id: 'stale', sessionDate: '2026-04-15', status: 'scheduled' } as Session,
+        ]),
+      );
+      gate.error(new Error('x'));
+      expect(md(k().day())).toBe('4/15');
+      sessionsServiceMock.list
+        .mockReturnValueOnce(new Subject() as never) // 舊週小字重查，還在路上
+        .mockReturnValueOnce(of(makeListResponse()) as never);
+      (component as unknown as { loadSessions: () => void }).loadSessions();
+      expect(k().stripCaption(new Date(2026, 3, 15))).not.toContain('1 堂');
+    });
+
+    it('換週失敗、小字還在路上：日期條不停在讀取中，留舊週的小字', async () => {
+      await fixture.whenStable();
+      k().isWide.set(false);
+      sessionsServiceMock.list
+        .mockReturnValueOnce(new Subject() as never)
+        .mockReturnValueOnce(throwError(() => new Error('x')) as never);
+      k().shiftWeek(1);
+      expect(md(k().pendingDay())).toBe('4/15');
+      expect(k().stripCaption(new Date(2026, 3, 15))).toEqual(['—']);
+    });
+
+    it('換週慢、標題兩行：佔位也是兩行高（色面不縮）', async () => {
+      await fixture.whenStable();
+      (component as unknown as { sessions: { set: (v: Session[]) => void } }).sessions.set([
+        {
+          id: 's1',
+          classId: 'c1',
+          className: '數學A',
+          courseId: 'co',
+          campusId: 'ca',
+          sessionDate: '2026-04-15',
+          startTime: '17:00',
+          endTime: '18:00',
+          teacherId: 't1',
+          teacherName: '林',
+          status: 'scheduled',
+          assignmentStatus: 'assigned',
+          hasChanges: false,
+        } as Session,
+      ]);
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="headline"] br')).not.toBeNull();
+      sessionsServiceMock.list.mockReturnValueOnce(new Subject() as never);
+      k().shiftWeek(1);
+      await pastSlow();
+      const ph = el().querySelector('[data-testid="headline-placeholder"]')!;
+      expect(ph.querySelectorAll('br')).toHaveLength(1);
+    });
+
     it('換週慢：h1 換字只播新句淡入，不出現舊句的複本（鬼影）', async () => {
       const calls: HTMLElement[] = [];
       vi.stubGlobal('matchMedia', () => ({ matches: false }));
