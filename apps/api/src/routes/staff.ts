@@ -1,6 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { waitUntilFrom } from '../lib/wait-until';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Context } from 'hono';
 import { getAuth } from '../lib/get-auth';
 import { mintLoginLinkForRequest } from './login-links/mint';
 import type { AppEnv } from '../index';
@@ -26,6 +27,7 @@ import {
 import { findInOrg, inOrg } from '../lib/org-scope';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { loadStaffListViaSql } from '../lib/staff-list-sql';
+import { parentIdentities } from '../lib/dual-identity';
 import type { CampusCounts } from '../lib/campus-scope';
 import { generatePlaceholderEmail } from './parents';
 
@@ -83,6 +85,10 @@ const StaffSchema = z
     permissions: z.array(HeldPermissionSchema),
     /** 機構擁有者（`lib/permissions.ts` 的 `isOwner`）：他的角色與權限任何人都不能改 */
     isOwner: z.boolean(),
+    /** 同一個帳號也是家長（#2920）：那位家長的 id；不是就 null */
+    parentId: DbUuidSchema.nullable(),
+    /** 呼叫者看不看得到那位家長（受限管理員看不到就只標字、不連） */
+    parentInScope: z.boolean(),
   })
   .openapi('Staff');
 
@@ -364,6 +370,23 @@ function mapStaff(
     permissions: roleInfo.permissions,
     isOwner: isOwner(roleInfo.roles, roleInfo.permissions),
   };
+}
+
+/** 補「也是家長」（#2920）；列表兩條路與單筆共用，兩條路才不會分岔 */
+async function withParentIdentity<T extends { userId: string }>(
+  c: Context<AppEnv>,
+  list: T[],
+): Promise<Array<T & { parentId: string | null; parentInScope: boolean }>> {
+  const parents = await parentIdentities(
+    c.get('supabase'),
+    c.get('orgId'),
+    getCampusScope(c),
+    list.map((s) => s.userId),
+  );
+  return list.map((s) => {
+    const p = parents.get(s.userId);
+    return { ...s, parentId: p?.id ?? null, parentInScope: p?.inScope ?? false };
+  });
 }
 
 export function buildStaffSummary(
@@ -863,8 +886,9 @@ app.openapi(listRoute, async (c) => {
     };
     return c.json(
       {
-        data: viaSql.rows.map((row) =>
-          mapStaff(row, campusMap, subjectMap, roleInfoMap, baUserMap),
+        data: await withParentIdentity(
+          c,
+          viaSql.rows.map((row) => mapStaff(row, campusMap, subjectMap, roleInfoMap, baUserMap)),
         ),
         summary,
         meta: {
@@ -1061,8 +1085,9 @@ app.openapi(listRoute, async (c) => {
           }),
     ]);
 
-  const staffList = staffRows.map((row) =>
-    mapStaff(row, campusMap, subjectMap, roleInfoMap, baUserMap),
+  const staffList = await withParentIdentity(
+    c,
+    staffRows.map((row) => mapStaff(row, campusMap, subjectMap, roleInfoMap, baUserMap)),
   );
   const total = count || 0;
 
@@ -1158,7 +1183,10 @@ app.openapi(getRoute, async (c) => {
   const { campusMap, subjectMap, roleInfoMap, baUserMap } = await loadStaffRelations(supabase, [
     staffRow,
   ]);
-  return c.json({ data: mapStaff(staffRow, campusMap, subjectMap, roleInfoMap, baUserMap) }, 200);
+  const [data] = await withParentIdentity(c, [
+    mapStaff(staffRow, campusMap, subjectMap, roleInfoMap, baUserMap),
+  ]);
+  return c.json({ data: data! }, 200);
 });
 
 // POST /api/staff
@@ -1508,7 +1536,11 @@ app.openapi(createRouteDef, async (c) => {
 
   return c.json(
     {
-      data: mapStaff(freshStaffRow, campusMap, subjectMap, roleInfoMap, baUserMap),
+      data: (
+        await withParentIdentity(c, [
+          mapStaff(freshStaffRow, campusMap, subjectMap, roleInfoMap, baUserMap),
+        ])
+      )[0]!,
       // 取代原本的 initialPassword：把連結變成 QR 給對方當場掃，是綁定成功率最高的時刻
       loginUrl,
     },
@@ -1883,7 +1915,13 @@ app.openapi(updateRoute, async (c) => {
     freshStaffRow,
   ]);
   return c.json(
-    { data: mapStaff(freshStaffRow, campusMap, subjectMap, roleInfoMap, baUserMap) },
+    {
+      data: (
+        await withParentIdentity(c, [
+          mapStaff(freshStaffRow, campusMap, subjectMap, roleInfoMap, baUserMap),
+        ])
+      )[0]!,
+    },
     200,
   );
 });
