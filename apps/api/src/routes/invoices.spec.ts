@@ -664,6 +664,38 @@ describe('作廢單上的寫入 → 409 INVOICE_VOIDED', () => {
   }
 });
 
+// ④：試聽單只由安排試聽開、跟著試聽作廢（billing-rules §9）—— 手動不能加也不能刪試聽明細
+describe('試聽明細不能手動加刪', () => {
+  const live = voidableRow({});
+
+  it('刪除試聽明細：409 TRIAL_ITEM，沒有刪', async () => {
+    const fake = chainFake((chain) =>
+      chain.table === 'invoices'
+        ? { data: live }
+        : chain.table === 'invoice_items'
+          ? { data: { type: 'trial' } }
+          : {},
+    );
+    const res = await appWith(fake.client).request(
+      `/${VOID_ID}/items/00000000-0000-0000-0000-000000000077`,
+      { method: 'DELETE' },
+    );
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe('TRIAL_ITEM');
+    expect(fake.chains.filter((c) => fake.has(c, 'delete'))).toEqual([]);
+  });
+
+  it('新增明細帶 type trial：400（不收）', async () => {
+    const fake = chainFake((chain) => (chain.table === 'invoices' ? { data: live } : {}));
+    const res = await appWith(fake.client).request(`/${VOID_ID}/items`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'trial', amount: 100 }),
+    });
+    expect(res.status).toBe(400);
+  });
+});
+
 describe('GET /api/invoices —— 作廢單', () => {
   const rows = [
     invoiceRow({ id: '00000000-0000-0000-0000-000000000001', amount: 1000, paid: 0 }),

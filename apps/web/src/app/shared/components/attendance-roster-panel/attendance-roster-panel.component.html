@@ -20,6 +20,14 @@
       <div
         class="roster-panel__list max-h-[calc(var(--window-height,100dvh)*0.55)] overflow-y-auto px-0 py-2"
       >
+        @if (headcount(); as text) {
+          <p
+            class="m-0 px-4 pb-2 text-sm text-zinc-600 tabular-nums"
+            data-testid="roster-headcount"
+          >
+            {{ text }}
+          </p>
+        }
         @if (rosterEmpty()) {
           <p class="roster-panel__empty m-0 px-4 py-6 text-center text-sm text-zinc-500">
             這個班還沒有學生，先到班級名單加人。
@@ -42,6 +50,9 @@
                 <span class="roster-panel__name text-[0.9rem] font-medium text-zinc-800">{{
                   student.studentName
                 }}</span>
+                @if (student.trial) {
+                  <app-data-chip data-testid="trial-chip">試聽</app-data-chip>
+                }
                 @if (onLeave) {
                   <app-data-chip>{{ came(student) ? '請假 · 有來' : '請假' }}</app-data-chip>
                 }

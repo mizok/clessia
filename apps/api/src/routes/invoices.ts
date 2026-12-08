@@ -51,7 +51,10 @@ import {
  * 業務規則見 kb/wiki/rules/billing-rules.md。
  */
 
-const ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'adjustment'] as const;
+/** 回應看得到的明細型別；`trial`（試聽單，④）只由安排試聽開（`lib/trial-schedule.ts`） */
+const ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'adjustment', 'trial'] as const;
+/** 手開帳單、加明細收的型別：不收 `trial` —— 試聽單跟著試聽走（billing-rules §9） */
+const WRITE_ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'adjustment'] as const;
 const PAYMENT_KINDS = ['payment', 'refund'] as const;
 const PAYMENT_METHODS = ['cash', 'transfer'] as const;
 const INVOICE_STATUSES = ['unpaid', 'partial', 'paid', 'void', 'overrefunded'] as const;
@@ -925,7 +928,7 @@ const CreateInvoiceSchema = z
     items: z
       .array(
         z.object({
-          type: z.enum(ITEM_TYPES),
+          type: z.enum(WRITE_ITEM_TYPES),
           enrollmentId: DbUuidSchema.optional(),
           amount: z.number().int(),
           billingPeriodId: DbUuidSchema.optional(),
@@ -1074,7 +1077,7 @@ app.openapi(
         content: {
           'application/json': {
             schema: z.object({
-              type: z.enum(ITEM_TYPES),
+              type: z.enum(WRITE_ITEM_TYPES),
               enrollmentId: DbUuidSchema.optional(),
               amount: z.number().int(),
               billingPeriodId: DbUuidSchema.optional(),
@@ -1165,7 +1168,10 @@ app.openapi(
         content: { 'application/json': { schema: z.object({ data: InvoiceSchema }) } },
       },
       404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
-      409: { description: '帳單已作廢', content: { 'application/json': { schema: ErrorSchema } } },
+      409: {
+        description: '帳單已作廢，或是試聽明細',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
     },
   }),
   async (c) => {
@@ -1180,6 +1186,20 @@ app.openapi(
       return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
     }
     if (invoice['voided_at']) return c.json(VOIDED, 409);
+
+    // 試聽明細跟著試聽走（④；billing-rules §9）：刪了帳單就跟試聽的堂對不上
+    const { data: item } = await supabase
+      .from('invoice_items')
+      .select('type')
+      .eq('id', itemId)
+      .eq('invoice_id', id)
+      .maybeSingle();
+    if ((item as { type?: string } | null)?.type === 'trial') {
+      return c.json(
+        { error: '試聽明細跟著試聽走，要改請到申請頁改安排或取消', code: 'TRIAL_ITEM' },
+        409,
+      );
+    }
 
     await supabase.from('invoice_items').delete().eq('id', itemId).eq('invoice_id', id);
 

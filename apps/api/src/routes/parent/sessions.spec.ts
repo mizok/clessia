@@ -264,6 +264,7 @@ describe('GET /api/me/sessions', () => {
         startTime: '18:00',
         endTime: '19:30',
         status: 'scheduled',
+        trial: false,
         classId: CLASS_A,
         className: '班 101',
         courseName: '國中數學',
@@ -635,5 +636,57 @@ describe('GET /api/me/sessions', () => {
         expect(keys).not.toContain(leaked);
       }
     });
+  });
+});
+
+// ④（計畫席 12-08）：孩子試聽的堂上課表、標試聽；試聽生多半還沒報名
+describe('GET /api/me/sessions —— 試聽的堂', () => {
+  const CLASS_T = '00000000-0000-0000-0000-000000000777';
+  const trialReq = (status: string, sessions: Record<string, unknown>[]) => ({
+    student_id: CHILD,
+    status,
+    trial_sessions: sessions.map((se) => ({ sessions: se })),
+  });
+  const tA = session({ id: id(901), class_id: CLASS_T, session_date: '2026-10-07' });
+  const tB = session({ id: id(902), class_id: CLASS_T, session_date: '2026-10-09' });
+  const outside = session({ id: id(903), class_id: CLASS_T, session_date: '2026-11-20' });
+
+  it('沒報名也看得到試聽的堂：標 trial、窗外的不回、當天有假也不推請假', async () => {
+    const { body } = await get(
+      appWith(
+        baseSeed({
+          enrollments: [],
+          trial_requests: [trialReq('scheduled', [tB, tA, outside])],
+          leave_requests: [{ student_id: CHILD, start_date: '2026-10-07', end_date: '2026-10-07' }],
+        }),
+      ),
+    );
+    expect(body.data.map((d: any) => [d.sessionId, d.trial, d.attendance])).toEqual([
+      [id(901), true, null],
+      [id(902), true, null],
+    ]);
+  });
+
+  it('取消、退回待處理的試聽不上課表', async () => {
+    const { body } = await get(
+      appWith(
+        baseSeed({
+          enrollments: [],
+          trial_requests: [trialReq('cancelled', [tA]), trialReq('pending', [tB])],
+        }),
+      ),
+    );
+    expect(body.data).toEqual([]);
+  });
+
+  it('在籍的堂同時是試聽：只出現一次、照在籍（不標試聽）', async () => {
+    const enrolled = session({ id: id(301), class_id: CLASS_A, session_date: '2026-10-05' });
+    const { body } = await get(
+      appWith(baseSeed({ trial_requests: [trialReq('completed', [enrolled, tA])] })),
+    );
+    expect(body.data.map((d: any) => [d.sessionId, d.trial])).toEqual([
+      [id(301), false],
+      [id(901), true],
+    ]);
   });
 });

@@ -26,6 +26,7 @@ export const INVOICE_ITEM_TYPE_LABELS: Record<ParentInvoiceItemType, string> = {
   meal: '餐費',
   session_pack: '堂數包',
   adjustment: '調整',
+  trial: '試聽',
 };
 
 export const PAYMENT_METHOD_LABELS: Record<ParentPaymentMethod, string> = {

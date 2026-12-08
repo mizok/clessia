@@ -103,6 +103,30 @@ describe('AttendanceRosterPanelComponent', () => {
     fixture.detectChanges();
   });
 
+  // ④（計畫席 12-08）：試聽生標「試聽」、名單頭寫在籍與試聽人數；沒有試聽生就不多一行
+  it('試聽生：列上標試聽，名單頭「在籍 2 · 試聽 1」；沒有試聽生不顯示名單頭', async () => {
+    const el = () => fixture.nativeElement as HTMLElement;
+    expect(el().querySelector('[data-testid="roster-headcount"]')).toBeNull();
+
+    await render([
+      ...DEFAULT_STUDENTS,
+      {
+        studentId: 'student-trial',
+        studentName: '陳試聽',
+        grade: 'J1',
+        school: null,
+        recordId: null,
+        status: null,
+        hasLeaveRequest: false,
+        trial: true,
+      },
+    ]);
+    expect(el().querySelector('[data-testid="roster-headcount"]')?.textContent?.trim()).toBe(
+      '在籍 2 · 試聽 1',
+    );
+    expect(el().querySelectorAll('[data-testid="trial-chip"]').length).toBe(1);
+  });
+
   /**
    * #920：行政負責點名的機構，老師端看名單用唯讀模式。
    * 只是畫面上不給按 —— 真正的擋在 API（老師寫入一律 403），這裡守的是「不要給一顆必然失敗的按鈕」。

@@ -3,6 +3,7 @@ import {
   attendanceCountsViaSql,
   enrollmentRangesViaSql,
   examDatesViaSql,
+  trialCountsViaSql,
 } from './session-list-sql';
 import { countEnrolledOn, tallyAttendanceCounts, type EnrollmentRange } from './session-roster';
 import { countExamsBySession, sessionExamKey } from './session-exams';
@@ -85,6 +86,8 @@ export interface SessionSummary {
   startTime: string | null;
   endTime: string | null;
   enrolledCount: number;
+  /** 掛在這堂的試聽生（④）：不算在籍，名單頭寫「在籍 12 · 試聽 1」 */
+  trialCount: number;
   presentCount: number;
   onLeaveCount: number;
   absentCount: number;
@@ -139,7 +142,8 @@ export async function summariseSessions(
     .filter((date): date is string => Boolean(date))
     .sort();
 
-  const [attendanceCounts, enrollmentRows, examRows] = await Promise.all([
+  const sessionIds = sessionRows.map((session) => session.id as string).filter(Boolean);
+  const [attendanceCounts, enrollmentRows, examRows, trialCounts] = await Promise.all([
     attendanceCountsViaSql(db, orgId, eventIds),
     enrollmentRangesViaSql(db, orgId, rosterClassIds),
     sessionDates.length > 0
@@ -151,6 +155,7 @@ export async function summariseSessions(
           sessionDates[sessionDates.length - 1]!,
         )
       : Promise.resolve([]),
+    trialCountsViaSql(db, orgId, sessionIds),
   ]);
 
   const examCounts = countExamsBySession(examRows);
@@ -207,6 +212,7 @@ export async function summariseSessions(
       startTime: (eventRow?.start_time ?? session.start_time)?.slice(0, 5) ?? null,
       endTime: (eventRow?.end_time ?? session.end_time)?.slice(0, 5) ?? null,
       enrolledCount: classId ? countEnrolledOn(enrollmentRanges, classId, sessionDate) : 0,
+      trialCount: trialCounts.get(session.id as string) ?? 0,
       presentCount: counts.presentCount,
       onLeaveCount: counts.onLeaveCount,
       absentCount: counts.absentCount,

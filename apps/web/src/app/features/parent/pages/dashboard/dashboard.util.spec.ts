@@ -350,6 +350,8 @@ describe('dashboard.util', () => {
       expect(canAskLeave(ses(TODAY), TODAY, at('17:30'))).toBe(true);
       expect(canAskLeave(ses(TODAY), TODAY, at('19:30'))).toBe(false);
       expect(canAskLeave(ses(TODAY, cancelled), TODAY, at('15:00'))).toBe(false);
+      // 試聽不能請假（④）
+      expect(canAskLeave({ ...ses(TODAY), trial: true }, TODAY, at('15:00'))).toBe(false);
       // 停課後又恢復（以最後一筆為準）：照常上課，要能請假（#2756 二讀）
       expect(
         canAskLeave(
@@ -364,9 +366,7 @@ describe('dashboard.util', () => {
       // R5-4：明天的課也能請假；明天停課、已請假的不給；過去的不給
       expect(canAskLeave(ses('2026-10-23'), TODAY, at('22:00'))).toBe(true);
       expect(canAskLeave(ses('2026-10-23', cancelled), TODAY, at('15:00'))).toBe(false);
-      expect(canAskLeave(ses('2026-10-23', { attendance: leave }), TODAY, at('15:00'))).toBe(
-        false,
-      );
+      expect(canAskLeave(ses('2026-10-23', { attendance: leave }), TODAY, at('15:00'))).toBe(false);
       expect(canAskLeave(ses('2026-10-21'), TODAY, at('15:00'))).toBe(false);
       expect(leaveQuery(ses(TODAY))).toEqual({
         leave: 1,
@@ -417,7 +417,11 @@ describe('dashboard.util', () => {
       ],
       [
         'C3 逾期：不寫到期日',
-        meta({ overdueSince: '2026-10-12', nextDue: '2026-11-05', counts: { pending: 2, paid: 0, voided: 0 } }),
+        meta({
+          overdueSince: '2026-10-12',
+          nextDue: '2026-11-05',
+          counts: { pending: 2, paid: 0, voided: 0 },
+        }),
         {
           amount: 4800,
           due: null,

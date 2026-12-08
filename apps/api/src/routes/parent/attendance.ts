@@ -12,8 +12,18 @@ import {
   toLeaveWindow,
 } from '../../lib/leave-covers-session';
 import { DbUuidSchema } from '../../lib/validation';
+import { notInList, trialEventIdsOfChild } from '../../lib/trial-roster';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { buildAttendanceDays, monthlyAbsent } from '../../lib/parent-attendance-days';
+
+type Notable = { not: (...args: any[]) => any };
+/**
+ * 試聽那幾堂的點名不算（④，計畫席 12-08 裁定 4）：不進出勤頁、不算本月缺席與請假。
+ * ponytail: 同一個孩子在籍又試聽同一堂（不會發生的組合）會被一起排除
+ */
+function skipEvents<Q extends Notable>(q: Q, eventIds: readonly string[]): Q {
+  return eventIds.length ? q.not('event_id', 'in', notInList(eventIds)) : q;
+}
 
 /**
  * 家長端的出缺席列表。複用 `routes/attendance.ts`（admin）的 select 與 mapper
@@ -144,6 +154,13 @@ app.openapi(
     const childDb = c.get('childDb');
     const from = (page - 1) * pageSize;
 
+    // 試聽那幾堂的點名不算（④，計畫席 12-08 裁定 4）：不進列表、不算本月缺席與請假
+    const trialEvents = await trialEventIdsOfChild(childDb, childId);
+    if (trialEvents.error) {
+      return c.json({ error: '讀取出缺席紀錄失敗', code: 'FETCH_ATTENDANCE_FAILED' }, 500);
+    }
+    const skipTrial = <Q extends Notable>(q: Q): Q => skipEvents(q, trialEvents.data);
+
     // `childDb` 的 `.in(idColumn, scope)` 只保證「這個家長全部孩子的範圍內」——
     // 一個家長有兩個孩子時，還要疊一層 `.eq()` 縮到這次要看的那一個，
     // 不然 childId=c1 會連 c2 的資料一起撈回來。
@@ -151,6 +168,7 @@ app.openapi(
       .from('attendance_records', 'student_id')
       .select(ATTENDANCE_SELECT, { count: 'exact' })
       .eq('student_id', childId);
+    query = skipTrial(query);
     if (dateFrom) query = query.gte('events.event_date', dateFrom);
     if (dateTo) query = query.lte('events.event_date', dateTo);
     query = query.range(from, from + pageSize - 1).order('created_at', { ascending: false });
@@ -164,18 +182,22 @@ app.openapi(
       // **`!inner` 不是裝飾**：少了它，條件會靜靜地什麼都不篩（見 lib/session-summary.ts
       // 的實測表）。同一個知識點的兩種失敗方向 —— 沒 embed 是大聲的 400，
       // 有 embed 沒 `!inner` 是安靜的全回。
-      childDb
-        .from('attendance_records', 'student_id')
-        .select('id, events!inner(event_date)', { count: 'exact', head: true })
-        .eq('student_id', childId)
-        .eq('status', 'absent')
-        .gte('events.event_date', monthStart()),
-      childDb
-        .from('attendance_records', 'student_id')
-        .select('id, events!inner(event_date)', { count: 'exact', head: true })
-        .eq('student_id', childId)
-        .eq('status', 'on_leave')
-        .gte('events.event_date', monthStart()),
+      skipTrial(
+        childDb
+          .from('attendance_records', 'student_id')
+          .select('id, events!inner(event_date)', { count: 'exact', head: true })
+          .eq('student_id', childId)
+          .eq('status', 'absent')
+          .gte('events.event_date', monthStart()),
+      ),
+      skipTrial(
+        childDb
+          .from('attendance_records', 'student_id')
+          .select('id, events!inner(event_date)', { count: 'exact', head: true })
+          .eq('student_id', childId)
+          .eq('status', 'on_leave')
+          .gte('events.event_date', monthStart()),
+      ),
     ]);
 
     if (error || absentResult.error || onLeaveResult.error) {
@@ -511,6 +533,9 @@ app.openapi(
         childId,
       );
     if (enrollments.error) return fail();
+    const trialEvents = await trialEventIdsOfChild(childDb, childId);
+    if (trialEvents.error) return fail();
+    const skipTrial = <Q extends Notable>(q: Q): Q => skipEvents(q, trialEvents.data);
 
     // 本月缺席照堂算（#2863 甲）：資料要涵蓋本月一號到今天，所以查詢窗是「畫面窗 ∪ 本月至今」。
     // ponytail: 看很久以前的月份時窗會拉到那個月～今天（一個孩子一年約幾百堂）；嫌重再把本月另外查
@@ -528,12 +553,14 @@ app.openapi(
             .gte('session_date', qFrom)
             .lte('session_date', qTo),
       // 依課堂日期篩（不是 created_at）—— 回來的每一筆都落在窗內
-      childDb
-        .from('attendance_records', 'student_id')
-        .select(ATTENDANCE_SELECT)
-        .eq('student_id', childId)
-        .gte('events.event_date', qFrom)
-        .lte('events.event_date', qTo),
+      skipTrial(
+        childDb
+          .from('attendance_records', 'student_id')
+          .select(ATTENDANCE_SELECT)
+          .eq('student_id', childId)
+          .gte('events.event_date', qFrom)
+          .lte('events.event_date', qTo),
+      ),
       childDb
         .from('leave_requests', 'student_id')
         .select(`reason, submitted_by_role, ${LEAVE_WINDOW_COLUMNS}`)
@@ -546,12 +573,14 @@ app.openapi(
         .eq('student_id', childId)
         .gte('checkin_date', qFrom)
         .lte('checkin_date', qTo),
-      childDb
-        .from('attendance_records', 'student_id')
-        .select('id, events!inner(event_date)', { count: 'exact', head: true })
-        .eq('student_id', childId)
-        .eq('status', 'on_leave')
-        .gte('events.event_date', monthStart()),
+      skipTrial(
+        childDb
+          .from('attendance_records', 'student_id')
+          .select('id, events!inner(event_date)', { count: 'exact', head: true })
+          .eq('student_id', childId)
+          .eq('status', 'on_leave')
+          .gte('events.event_date', monthStart()),
+      ),
     ]);
     if (sessions.error || records.error || leaves.error || checkins.error || onLeave.error) {
       return fail();

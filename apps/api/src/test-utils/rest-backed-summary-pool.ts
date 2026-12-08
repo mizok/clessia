@@ -235,6 +235,23 @@ export function restBackedSummaryPool(client: SupabaseLike) {
       }
       return result([...counts.values()]);
     }
+    // 試聽人數（④ `trialCountsViaSql`）：翻成 REST 撈 trial_sessions × 申請，在這裡數（狀態照 SQL 的條件濾）
+    if (sql.includes('from public.trial_sessions ts') && !sql.includes('attendance_records')) {
+      const [orgId, sessionIds] = params as [string, string[]];
+      const rows = await settle(
+        from('trial_sessions')['select']!(
+          'session_id, trial_requests!inner(student_id, status, org_id)',
+        )['in']!('session_id', sessionIds)['eq']!('trial_requests.org_id', orgId),
+      );
+      const bySession = new Map<string, Set<string>>();
+      for (const r of rows) {
+        const tr = r['trial_requests'] as Row | null;
+        if (!tr || !['scheduled', 'completed'].includes(tr['status'] as string)) continue;
+        const key = r['session_id'] as string;
+        bySession.set(key, (bySession.get(key) ?? new Set()).add(tr['student_id'] as string));
+      }
+      return result([...bySession].map(([sessionId, ids]) => ({ sessionId, count: ids.size })));
+    }
     if (sql.includes('from public.enrollments e')) {
       const [orgId, classIds] = params as [string, string[]];
       return result(

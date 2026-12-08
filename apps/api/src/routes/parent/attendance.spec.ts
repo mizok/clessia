@@ -35,6 +35,10 @@ function chainable(
       calls[`in:${col}`] = value;
       return obj;
     },
+    not: (col: string, op: string, value: unknown) => {
+      calls[`not:${col}:${op}`] = value;
+      return obj;
+    },
     range: () => obj,
     order: () => obj,
     then: (onfulfilled: (value: unknown) => unknown) =>
@@ -43,14 +47,24 @@ function chainable(
   return obj;
 }
 
-function fakeChildDb(rows: unknown[], monthlyCounts: { absent: number; onLeave: number }) {
+function fakeChildDb(
+  rows: unknown[],
+  monthlyCounts: { absent: number; onLeave: number },
+  /** 孩子的試聽申請（④：試聽那幾堂的點名不算） */
+  trialRows: unknown[] = [],
+) {
   const selects: Array<{ table: string; cols: string; head: boolean }> = [];
+  const attendanceCalls: Array<Record<string, unknown>> = [];
 
   const db = {
     selects,
+    attendanceCalls,
     from: (table: string) => ({
       select: (cols: string, opts?: { head?: boolean }) => {
         selects.push({ table, cols, head: Boolean(opts?.head) });
+        if (table === 'trial_requests') {
+          return chainable(() => ({ data: trialRows, error: null }));
+        }
         if (opts?.head) {
           // 缺席與請假現在是兩支獨立查詢 —— 依 `.eq('status', ...)` 分流，
           // 不然這個假 DB 會讓兩支查詢回同一個數字，測不出「真的分開回」。
@@ -62,10 +76,14 @@ function fakeChildDb(rows: unknown[], monthlyCounts: { absent: number; onLeave: 
                 : status === 'on_leave'
                   ? monthlyCounts.onLeave
                   : 0;
+            attendanceCalls.push(calls);
             return { data: null, error: null, count };
           });
         }
-        return chainable(() => ({ data: rows, error: null, count: rows.length }));
+        return chainable((calls) => {
+          attendanceCalls.push(calls);
+          return { data: rows, error: null, count: rows.length };
+        });
       },
     }),
   };
@@ -156,6 +174,35 @@ describe('GET /api/me/attendance', () => {
     // 月度統計走獨立查詢，不是從當頁筆數算出來的；缺席與請假分開回
     // （不合計），兩個數字刻意不同，證明真的是兩支查詢而不是同一個數字複製兩份
     expect(body.meta).toMatchObject({ monthlyAbsentCount: 3, monthlyOnLeaveCount: 2 });
+  });
+});
+
+// ④（計畫席 12-08 裁定 4）：試聽那幾堂的點名不進出勤頁、不算本月缺席與請假
+describe('GET /api/me/attendance —— 試聽的堂不算', () => {
+  const childId = '00000000-0000-0000-0000-000000000001';
+
+  it('孩子有試聽：列表與兩支本月統計都排除試聽那幾堂的 event', async () => {
+    const childDb = fakeChildDb([ROW], { absent: 1, onLeave: 0 }, [
+      {
+        trial_sessions: [{ sessions: { event_id: 'ev-t1' } }, { sessions: { event_id: 'ev-t2' } }],
+      },
+      { trial_sessions: [{ sessions: { event_id: 'ev-t1' } }, { sessions: null }] },
+    ]);
+    const res = await appWith(['parent'], [childId], childDb).request(`/?childId=${childId}`);
+    expect(res.status).toBe(200);
+    expect(childDb.attendanceCalls).toHaveLength(3);
+    for (const calls of childDb.attendanceCalls) {
+      expect(calls['not:event_id:in']).toBe('(ev-t1,ev-t2)');
+    }
+  });
+
+  it('沒有試聽：不下 not 條件（空的 not.in 會是語法錯）', async () => {
+    const childDb = fakeChildDb([ROW], { absent: 1, onLeave: 0 }, []);
+    const res = await appWith(['parent'], [childId], childDb).request(`/?childId=${childId}`);
+    expect(res.status).toBe(200);
+    for (const calls of childDb.attendanceCalls) {
+      expect(calls).not.toHaveProperty('not:event_id:in');
+    }
   });
 });
 

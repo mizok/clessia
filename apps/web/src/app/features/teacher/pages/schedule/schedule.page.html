@@ -298,7 +298,11 @@
                   @if (s.campusName) {
                     <span>{{ s.campusName }}</span>
                   }
-                  <span class="schedule-page__students">{{ s.enrolledCount }} 位學生</span>
+                  <span class="schedule-page__students"
+                    >{{ s.enrolledCount }} 位學生{{
+                      s.trialCount ? ' · 試聽 ' + s.trialCount : ''
+                    }}</span
+                  >
                 </p>
                 @if (v.att; as att) {
                   <div

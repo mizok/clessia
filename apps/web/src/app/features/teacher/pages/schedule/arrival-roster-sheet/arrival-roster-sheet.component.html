@@ -25,7 +25,14 @@
           class="flex min-h-11 items-center justify-between gap-3 border-b border-b-surface-border p-2"
         >
           <p class="m-0 flex flex-col">
-            <span class="text-md">{{ s.studentName }}</span>
+            <span class="text-md"
+              >{{ s.studentName }}
+              @if (s.trial) {
+                <span class="ml-1 text-sm font-semibold text-zinc-700" data-testid="trial-mark"
+                  >試聽</span
+                >
+              }
+            </span>
             <small class="text-sm text-muted tabular-nums">
               @if (s.checkedInAt) {
                 {{ s.checkedInAt | date: 'HH:mm' : '+0800' }}{{ arrivalLabel(s) }}

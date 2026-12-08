@@ -82,9 +82,10 @@ export class InvoiceFormDialogComponent {
   private nextItemKey = 0;
   protected readonly items = signal<DraftItem[]>([this.newItem()]);
 
-  protected readonly itemTypeOptions = (
-    Object.keys(INVOICE_ITEM_TYPE_LABELS) as InvoiceItemType[]
-  ).map((value) => ({ value, label: INVOICE_ITEM_TYPE_LABELS[value] }));
+  protected readonly itemTypeOptions = (Object.keys(INVOICE_ITEM_TYPE_LABELS) as InvoiceItemType[])
+    // 試聽單只由安排試聽開（④；API 也不收）
+    .filter((value) => value !== 'trial')
+    .map((value) => ({ value, label: INVOICE_ITEM_TYPE_LABELS[value] }));
 
   /** 調整列可以是負數，所以總額用加的不用絕對值 */
   protected readonly total = computed(() =>
