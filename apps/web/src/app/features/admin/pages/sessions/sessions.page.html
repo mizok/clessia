@@ -6,21 +6,33 @@
   別頁帶範圍條件進來（儀表板未點名、開課班整期、色面計數）時切「篩選結果」：依日期分章的清單。
   缺資料的（代課原老師、調課細節、跑馬燈）課塊先標「有異動」，見 #1174 後續項。
 -->
-<!-- 換週／換日資料還沒回來（12-06 擁有者）：色面變灰、標題先不寫（invisible 留著高度） -->
+<!--
+  換週／換日資料超過 300ms 還沒回來（12-06 擁有者）：色面變灰、標題先拿掉（同高的全形空白佔位，色面不縮）。
+  標題要真的拿掉文字節點，不能只 invisible：h1 的 appTextSwap 會拿看不見前的舊句當複本，回來時舊句鬼影淡出。
+-->
 <app-page-open
   class="transition-[filter] duration-200"
-  [class.grayscale]="switchingDay()"
+  [class.grayscale]="slowSwitch()"
   [compact]="true"
   [appPullToRefresh]="live"
 >
   <ng-container openTitle>
     @if (loadedOnce() && !loadFailed()) {
-      <span [class.invisible]="switchingDay()" data-testid="headline"
-        >{{ headlineLines()[0] }}
-        @if (headlineLines()[1]; as second) {
-          <br />{{ second }}
-        }
-      </span>
+      @if (slowSwitch()) {
+        <span class="invisible" aria-hidden="true" data-testid="headline-placeholder"
+          >&#12288;
+          @if (headlineLines()[1]) {
+            <br />&#12288;
+          }
+        </span>
+      } @else {
+        <span data-testid="headline"
+          >{{ headlineLines()[0] }}
+          @if (headlineLines()[1]; as second) {
+            <br />{{ second }}
+          }
+        </span>
+      }
     } @else {
       {{ page().label }}
     }
@@ -275,7 +287,7 @@
   <div [appStepMotion]="contentMotion()">
     @if (loadFailed()) {
       <app-load-failed description="沒有讀到課堂資料，可能是連線問題" (retry)="loadSessions()" />
-    } @else if (loading() && (!loadedOnce() || switchingDay())) {
+    } @else if (loading() && (!loadedOnce() || slowSwitch())) {
       <app-skeleton label="課表載入中" [count]="5" />
     } @else if (mode() === 'results') {
       <div
