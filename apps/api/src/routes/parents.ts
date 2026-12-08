@@ -27,6 +27,14 @@ import { checkChildren, replaceParentChildren } from '../lib/parent-children';
 import { invalidateIdentity } from '../lib/identity-cache';
 import { withTx } from '../lib/pg-tx';
 import {
+  PARENT_RELATIONS,
+  ParentRowsAbort,
+  dryRunNewStudentEnroll,
+  writeParentRows,
+  type EnrollFailure,
+  type ParentRowsInput,
+} from '../lib/parent-create';
+import {
   BatchAbort,
   batchEnrollInTx,
   type BatchFirstInvoiceOutcome,
@@ -131,7 +139,36 @@ const CreateParentSchema = z
      * 表示「把這位教職員設為家長」。後端會重新判斷，只在仍然是同一個人時才做。
      */
     linkExistingUserId: z.string().min(1).optional(),
+    /** 與學生的關係（#2899），套在這次掛上的孩子（`studentIds` 與 `newStudent`） */
+    relation: z.enum(PARENT_RELATIONS).optional(),
+    /** 同一個交易新建一位學生並掛上（#2899：公開申請一鍵轉入；一般新增家長也能用） */
+    newStudent: z
+      .object({
+        name: z.string().trim().min(1).max(50),
+        grade: z.enum(['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'J1', 'J2', 'J3', 'S1', 'S2', 'S3']),
+        schoolId: DbUuidSchema.nullable().optional(),
+      })
+      .optional(),
+    /** 報名類申請轉入：新學生報名到這個班＋開第一張（照方案價，同批次報名） */
+    enroll: z
+      .object({ classId: DbUuidSchema, ...BatchPlanFields })
+      .superRefine(requireBatchSessionCount)
+      .optional(),
+    /** 試聽類申請轉入：新學生建一筆待處理的試聽申請（之後走「安排試聽」） */
+    trial: z
+      .object({
+        courseId: DbUuidSchema,
+        classId: DbUuidSchema.nullable().optional(),
+        preferredTimes: z.string().max(500).nullable().optional(),
+        note: z.string().max(2000).nullable().optional(),
+      })
+      .optional(),
   })
+  .refine((v) => (!v.enroll && !v.trial) || !!v.newStudent, {
+    message: '報名或試聽要搭配新學生',
+    path: ['newStudent'],
+  })
+  .refine((v) => !(v.enroll && v.trial), { message: '報名與試聽只能擇一', path: ['trial'] })
   .openapi('CreateParent');
 
 const UpdateParentSchema = z
@@ -488,6 +525,46 @@ app.openapi(
   },
 );
 
+/** 新學生報名不成（#2899）→ 回應；同批次報名的錯誤碼 */
+function enrollFailureResponse(
+  c: Context<AppEnv>,
+  outcome: EnrollFailure | { readonly status: 'course-not-found' },
+) {
+  switch (outcome.status) {
+    case 'class-not-found':
+      return c.json({ error: '找不到這個班', code: 'CLASS_NOT_FOUND' }, 404);
+    case 'course-not-found':
+      return c.json({ error: '找不到這個課程', code: 'COURSE_NOT_FOUND' }, 404);
+    case 'over-quota':
+      return c.json(
+        {
+          error: `這個班滿了（上限 ${outcome.quota} 人、已報 ${outcome.currentActive} 人），換一個班或先排候補`,
+          code: 'OVER_QUOTA',
+        },
+        400,
+      );
+    case 'invalid-fee-template':
+      return c.json(
+        { error: '費用方案不存在、已停用或計費方式不符', code: 'INVALID_FEE_TEMPLATE' },
+        400,
+      );
+    case 'no-billing-period':
+      return c.json(
+        { error: '這個方案的期制裡沒有涵蓋開始日期的期', code: 'NO_BILLING_PERIOD' },
+        409,
+      );
+    default:
+      // 照方案價時只剩 0 元沒原因（amount-note／finance 不會發生）
+      return c.json(
+        {
+          error: '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因',
+          code: 'ZERO_AMOUNT_NOTE_REQUIRED',
+        },
+        400,
+      );
+  }
+}
+
 // POST /api/parents
 app.openapi(
   createRoute({
@@ -503,12 +580,22 @@ app.openapi(
         description: '建立成功',
         content: {
           'application/json': {
-            schema: z.object({ data: ParentSchema, loginUrl: z.string().nullable() }),
+            schema: z.object({
+              data: ParentSchema,
+              loginUrl: z.string().nullable(),
+              /** #2899：新建的學生、報名開的第一張、試聽申請（沒有就 null） */
+              newStudentId: z.string().nullable(),
+              invoice: z
+                .object({ invoiceNo: z.string().nullable(), amount: z.number() })
+                .nullable(),
+              trialRequestId: z.string().nullable(),
+            }),
           },
         },
       },
       400: {
-        description: '資料驗證錯誤；受限管理員沒掛孩子（CHILDREN_REQUIRED，#2801）',
+        description:
+          '資料驗證錯誤；受限管理員沒掛孩子（CHILDREN_REQUIRED，#2801）；新學生報名不成（OVER_QUOTA／INVALID_FEE_TEMPLATE／ZERO_AMOUNT_NOTE_REQUIRED，#2899）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       403: {
@@ -516,10 +603,14 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       404: {
-        description: '要掛的孩子不屬於本機構（#1843）',
+        description:
+          '要掛的孩子不屬於本機構（#1843）；報名的班、試聽的課程找不到或不在範圍內（#2899）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
-      409: { description: '重複帳號', content: { 'application/json': { schema: ErrorSchema } } },
+      409: {
+        description: '重複帳號；NO_BILLING_PERIOD（#2899）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
@@ -537,10 +628,17 @@ app.openapi(
      * `checkChildren`（範圍外 403，#1843）擋。範圍內的孩子＝在他分校有報名，掛上之後家長就在範圍內。
      * 不受分校限制的人照舊可以建沒孩子的家長 —— 他看得到「孩子未報名」那群。
      */
-    if (getCampusScope(c) !== null && !body.studentIds?.length) {
+    const scope = getCampusScope(c);
+    /**
+     * #2899：新學生剛建、沒報名＝不在任何分校，所以**只有報名到範圍內的班才算掛上範圍內的孩子**
+     * （班的範圍由下面的試跑判）；試聽類轉入、單純新建學生，受限者還是要另掛一位範圍內既有孩子
+     */
+    if (scope !== null && !body.studentIds?.length && !body.enroll) {
       return c.json(
         {
-          error: '你只看得到孩子在你分校有報名的家長，先掛上孩子才找得回來',
+          error: body.newStudent
+            ? '新學生報名後才算你的分校：先另外掛一位在你分校有報名的孩子，不然建完你找不回這位家長'
+            : '你只看得到孩子在你分校有報名的家長，先掛上孩子才找得回來',
           code: 'CHILDREN_REQUIRED',
         },
         400,
@@ -549,6 +647,48 @@ app.openapi(
 
     if (!body.email && !body.phone) {
       return c.json({ error: 'Email 或手機號碼至少填一個', code: 'EMAIL_OR_PHONE_REQUIRED' }, 400);
+    }
+
+    // #2899：新學生、報名、試聽 —— 兩條建立路（新帳號、教職員設為家長）共用同一組
+    const extra = {
+      actorId: c.get('userId'),
+      relation: body.relation ?? null,
+      newStudent: body.newStudent ?? null,
+      enroll: body.enroll ?? null,
+      trial: body.trial ?? null,
+      scope,
+      today: getCurrentTaipeiDateString(),
+    } satisfies Partial<ParentRowsInput>;
+    // 名額、方案、期、0 元、班在範圍外 —— 帳號建了收不回，所以在建帳號前試跑（lib/parent-create.ts）
+    if (body.enroll) {
+      const pool = getAuth(c).pool;
+      if (!pool) return c.json({ error: '建立家長失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+      const dry = await dryRunNewStudentEnroll(pool, {
+        orgId,
+        userId: '',
+        name: '',
+        notes: null,
+        studentIds: [],
+        ...extra,
+      }).catch((err: unknown) => {
+        console.error('[parents] 報名試跑失敗:', err);
+        return null;
+      });
+      if (!dry) return c.json({ error: '建立家長失敗', code: 'SERVER_ERROR' }, 500);
+      if (dry.status !== 'ok') return enrollFailureResponse(c, dry);
+    }
+    // 試聽的課程：本機構、範圍內（範圍外跟不存在一樣）
+    if (body.trial) {
+      const { data: course } = await supabase
+        .from('courses')
+        .select('id, campus_id')
+        .eq('id', body.trial.courseId)
+        .eq('org_id', orgId)
+        .maybeSingle();
+      const campusId = (course as { campus_id: string } | null)?.campus_id;
+      if (!course || (scope !== null && !scope.includes(campusId ?? ''))) {
+        return c.json({ error: '找不到這個課程', code: 'COURSE_NOT_FOUND' }, 404);
+      }
     }
 
     // #1844：Email／手機已經是某個帳號 —— 能不能把那位教職員設為家長（規格 parents.md 那張表）。
@@ -595,7 +735,7 @@ app.openapi(
         name: staffName,
         notes: body.notes ?? null,
         studentIds: body.studentIds ?? [],
-        scope: getCampusScope(c),
+        ...extra,
       }).catch((err: unknown) => {
         console.error('[parents] 設為家長失敗:', err);
         return null;
@@ -613,6 +753,7 @@ app.openapi(
           409,
         );
       }
+      if (out.status !== 'done') return enrollFailureResponse(c, out);
 
       // 只清得到當下這個 isolate：對方最遲 30 秒才看得到家長身分（lib/identity-cache.ts）
       invalidateIdentity(userId);
@@ -632,12 +773,16 @@ app.openapi(
       );
       return c.json(
         {
-          data: toParentResponse(out.parent, new Set(body.studentIds ?? []).size, {
-            email: body.email ?? null,
-            phone: body.phone ?? null,
-          }),
+          data: toParentResponse(
+            out.parent,
+            new Set(body.studentIds ?? []).size + (out.newStudentId ? 1 : 0),
+            { email: body.email ?? null, phone: body.phone ?? null },
+          ),
           // 對方已經有帳號、平常怎麼登入就怎麼登入，不發新的登入連結
           loginUrl: null,
+          newStudentId: out.newStudentId,
+          invoice: out.invoice,
+          trialRequestId: out.trialRequestId,
         },
         201,
       );
@@ -718,59 +863,35 @@ app.openapi(
       return c.json({ error: updateOrgError.message, code: 'UPDATE_USER_ORG_FAILED' }, 400);
     }
 
-    // INSERT parents
-    const { data: parentRow, error: insertError } = await supabase
-      .from('parents')
-      .insert({
-        user_id: createdUserId,
-        org_id: orgId,
-        name: body.name,
-        notes: body.notes ?? null,
-        status: 'active',
-      })
-      .select('*')
-      .single();
-
-    if (insertError || !parentRow) {
-      await rollback();
-      return c.json({ error: '建立家長資料失敗', code: 'CREATE_PARENT_FAILED' }, 400);
-    }
-
-    const { error: insertRoleError } = await insertParentRole(supabase, createdUserId!);
-
-    if (insertRoleError) {
-      await inOrg(
-        supabase
-          .from('parents')
-          .delete()
-          .eq('id', (parentRow as Record<string, unknown>)['id'] as string),
-        orgId,
-      );
-      await rollback();
-      return c.json({ error: insertRoleError.message, code: 'CREATE_PARENT_ROLE_FAILED' }, 400);
-    }
-
-    // INSERT parent_student_relations
-    if (body.studentIds?.length) {
-      const relations = body.studentIds.map((sid) => ({
-        parent_id: (parentRow as Record<string, unknown>)['id'] as string,
-        student_id: sid,
-        is_primary: false,
-        relation: null,
-      }));
-      const { error: relError } = await supabase.from('parent_student_relations').insert(relations);
-      if (relError) {
-        await inOrg(
-          supabase
-            .from('parents')
-            .delete()
-            .eq('id', (parentRow as Record<string, unknown>)['id'] as string),
+    // 家長列、角色、新學生、關聯、報名＋第一張或試聽申請：一個交易（#2899；原本三個 PostgREST 請求）
+    const pool = getAuth(c).pool;
+    let written: Awaited<ReturnType<typeof writeParentRows>> | null = null;
+    if (pool) {
+      written = await withTx(pool, async (db) => {
+        const r = await writeParentRows(db, {
           orgId,
-        );
-        await rollback();
-        return c.json({ error: relError.message, code: 'CREATE_RELATIONS_FAILED' }, 400);
-      }
+          userId: createdUserId!,
+          name: body.name,
+          notes: body.notes ?? null,
+          studentIds: [...new Set(body.studentIds ?? [])],
+          ...extra,
+        });
+        if (r.status !== 'done') throw new ParentRowsAbort(r);
+        return r;
+      }).catch((err: unknown) => {
+        if (err instanceof ParentRowsAbort) return err.outcome;
+        console.error('[parents] 建立家長資料失敗:', err);
+        return null;
+      });
     }
+    if (written?.status !== 'done') {
+      await rollback();
+      // 試跑過了還不成＝跟別人同時報滿（競態）；其餘照原本的錯誤
+      return written
+        ? enrollFailureResponse(c, written)
+        : c.json({ error: '建立家長資料失敗', code: 'CREATE_PARENT_FAILED' }, 400);
+    }
+    const parentRow = written.parent;
 
     logAudit(
       supabase,
@@ -790,12 +911,16 @@ app.openapi(
         // 回應是**建立後**的狀態（#1198）：ba_user 已經寫了 email／手機、關聯表已經寫了孩子。
         // 原本 `toParentResponse(row, 0)` 回 `phone: null`、`studentCount: 0`。
         // email 只回使用者填的那個 —— 只有手機時 ba_user 的 email 是佔位字串，不外露（同 GET）。
-        data: toParentResponse(parentRow as Record<string, unknown>, body.studentIds?.length ?? 0, {
-          email: body.email ?? null,
-          phone: body.phone ?? null,
-        }),
+        data: toParentResponse(
+          parentRow,
+          new Set(body.studentIds ?? []).size + (written.newStudentId ? 1 : 0),
+          { email: body.email ?? null, phone: body.phone ?? null },
+        ),
         // 取代 initialPassword：櫃檯把它變成 QR 給家長當場掃
         loginUrl: await mintLoginLinkForRequest(c, authEmail),
+        newStudentId: written.newStudentId,
+        invoice: written.invoice,
+        trialRequestId: written.trialRequestId,
       },
       201,
     );
@@ -1698,9 +1823,10 @@ async function insertStudent(
   return created[0]!.id;
 }
 
-type EnrollFailure = Exclude<BatchFirstInvoiceOutcome, { status: 'done' }>;
+/** 匯入時批次報名不成（#2849）；跟建家長的 `enrollFailureResponse`（#2899）是不同的失敗型別 */
+type BatchEnrollFailure = Exclude<BatchFirstInvoiceOutcome, { status: 'done' }>;
 
-function enrollFailureResponse(c: Context<AppEnv>, outcome: EnrollFailure) {
+function batchEnrollFailureResponse(c: Context<AppEnv>, outcome: BatchEnrollFailure) {
   switch (outcome.status) {
     case 'not-found':
       return c.json({ error: '找不到這個班', code: 'CLASS_NOT_FOUND' }, 404);
@@ -1860,7 +1986,7 @@ app.openapi(
         }
         dry = err.outcome;
       }
-      if (dry.status !== 'done') return enrollFailureResponse(c, dry);
+      if (dry.status !== 'done') return batchEnrollFailureResponse(c, dry);
     }
 
     /**
@@ -2286,7 +2412,7 @@ app.openapi(
         outcome = err.outcome;
       }
       // 試跑過了還不成＝跟別人同時報滿（競態）：孩子沒建，這次新建的家長留著（收不回，見上）
-      if (outcome.status !== 'done') return enrollFailureResponse(c, outcome);
+      if (outcome.status !== 'done') return batchEnrollFailureResponse(c, outcome);
       pendingStudents.forEach((p, k) =>
         results.push({
           rowIndex: p.rowIndex,

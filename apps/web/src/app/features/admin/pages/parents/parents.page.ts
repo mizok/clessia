@@ -55,7 +55,7 @@ import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.
 import { ConfirmDialogComponent } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import type { ConfirmDialogData } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { LoginLinkDialogComponent } from '@shared/components/login-link-dialog/login-link-dialog.component';
-import { ParentFormDialogComponent } from '@shared/components/parent-form-dialog/parent-form-dialog.component';
+import { ParentFormDialogComponent } from './parent-form-dialog/parent-form-dialog.component';
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import { StudentFormDialogComponent } from '@features/admin/pages/students/student-form-dialog.component';
 import { ParentImportDialogComponent } from './parent-import-dialog/parent-import-dialog.component';

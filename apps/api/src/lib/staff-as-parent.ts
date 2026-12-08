@@ -1,7 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  ParentRowsAbort,
+  writeParentRows,
+  type ParentRowsInput,
+  type ParentRowsOutcome,
+} from './parent-create';
 import type { Pool } from 'pg';
 
-import type { CampusScope } from './campus-scope';
 import { resolveDisplayName } from './display-name';
 import { checkChildren } from './parent-children';
 import { hasPermission, WILDCARD_PERMISSION } from './permissions';
@@ -183,52 +188,28 @@ export async function findExistingAccounts(
 const quote = (value: string) => `"${value.replace(/"/g, '\\"')}"`;
 
 export type LinkOutcome =
-  | { readonly status: 'done'; readonly parent: Record<string, unknown> }
+  | ParentRowsOutcome
   | { readonly status: 'already-parent' }
   | { readonly status: 'student-not-found' }
   | { readonly status: 'out-of-scope' };
 
 /**
- * 一個交易：驗孩子（#1843 的 `checkChildren`）→ 建 parents 列 → 加 parent 角色 → 建關聯。
- * 任一步失敗整筆 ROLLBACK。同時兩個人設同一個帳號：後到的撞 (user_id, org_id) 唯一鍵 → `already-parent`。
+ * 一個交易：驗孩子（#1843 的 `checkChildren`）→ 建 parents 列、加 parent 角色、建關聯（含 #2899 的新學生、
+ * 報名或試聽申請，`writeParentRows`）。任一步失敗整筆 ROLLBACK。
+ * 同時兩個人設同一個帳號：後到的撞 (user_id, org_id) 唯一鍵 → `already-parent`。
  */
-export async function linkStaffAsParent(
-  pool: Pool,
-  input: {
-    readonly orgId: string;
-    readonly userId: string;
-    readonly name: string;
-    readonly notes: string | null;
-    readonly studentIds: readonly string[];
-    readonly scope: CampusScope;
-  },
-): Promise<LinkOutcome> {
+export async function linkStaffAsParent(pool: Pool, input: ParentRowsInput): Promise<LinkOutcome> {
   const studentIds = [...new Set(input.studentIds)];
   try {
     return await withTx<LinkOutcome>(pool, async (db) => {
       const check = await checkChildren(db, input.orgId, input.scope, studentIds);
       if (check !== 'ok') return { status: check };
-
-      const { rows } = await db.query<Record<string, unknown>>(
-        `INSERT INTO parents (user_id, org_id, name, notes, status)
-         VALUES ($1, $2, $3, $4, 'active') RETURNING *`,
-        [input.userId, input.orgId, input.name, input.notes],
-      );
-      await db.query(
-        `INSERT INTO user_roles (user_id, role, permissions) VALUES ($1, 'parent', '[]'::jsonb)
-         ON CONFLICT (user_id, role) DO NOTHING`,
-        [input.userId],
-      );
-      if (studentIds.length > 0) {
-        await db.query(
-          `INSERT INTO parent_student_relations (parent_id, student_id, is_primary, relation)
-           SELECT $1, unnest($2::uuid[]), false, NULL`,
-          [rows[0]!['id'], studentIds],
-        );
-      }
-      return { status: 'done', parent: rows[0]! };
+      const r = await writeParentRows(db, { ...input, studentIds });
+      if (r.status !== 'done') throw new ParentRowsAbort(r);
+      return r;
     });
   } catch (err) {
+    if (err instanceof ParentRowsAbort) return err.outcome;
     // 23505 = 唯一鍵衝突：parents (user_id, org_id) 已經被另一個請求建了
     if ((err as { code?: unknown } | null)?.code === '23505') return { status: 'already-parent' };
     throw err;

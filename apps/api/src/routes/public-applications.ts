@@ -36,7 +36,7 @@ const SELECT: string = `
   note, staff_note, created_at,
   public_application_targets(
     class_id, course_id, is_waitlist,
-    classes(name, campus_id, campuses(name)),
+    classes(name, course_id, campus_id, campuses(name)),
     courses(name, campus_id, campuses(name))
   )
 `;
@@ -66,6 +66,9 @@ const ApplicationSchema = z
         campusName: z.string().nullable(),
         isWaitlist: z.boolean(),
         deleted: z.boolean(),
+        /** 轉入時預填（#2899）：報名類帶班、試聽類帶課程（班目標的課程＝班的課程）；被刪了是 null */
+        classId: z.string().nullable(),
+        courseId: z.string().nullable(),
       }),
     ),
   })
@@ -131,6 +134,11 @@ function toResponse(row: Row) {
         campusName: (one(entity?.['campuses'])?.['name'] as string | undefined) ?? null,
         isWaitlist: t['is_waitlist'] === true,
         deleted: !entity,
+        classId: (t['class_id'] as string | null) ?? null,
+        courseId:
+          (t['course_id'] as string | null) ??
+          (one(t['classes'])?.['course_id'] as string | undefined) ??
+          null,
       };
     }),
   };

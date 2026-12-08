@@ -18,14 +18,54 @@ import {
   ParentDetail,
   CreateParentInput,
   UpdateParentInput,
+  PARENT_RELATIONS,
+  type ParentRelation,
 } from '@core/parents.service';
-import { StudentsService, type Student } from '@core/students.service';
+import {
+  GRADE_LEVEL_LABELS,
+  StudentsService,
+  type GradeLevel,
+  type Student,
+} from '@core/students.service';
 import { AuthService } from '@core/auth.service';
+import type { BatchPlan } from '@core/enrollments.service';
+import { SchoolsService, type School } from '@core/schools.service';
+import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
+import { todayLocal } from '@shared/utils/session-time.util';
+import { BatchPlanFieldsComponent } from '../../enrollments/batch-plan-fields/batch-plan-fields.component';
 
+/**
+ * 新增模式的預填（#1245：從公開申請建立家長；#2899 一鍵轉入）。**不是 `parent`** —— 有 `parent` 就是編輯模式。
+ */
+export interface ParentFormPrefill {
+  name?: string;
+  email?: string | null;
+  phone?: string | null;
+  notes?: string;
+  relation?: ParentRelation;
+  /** 申請表上的孩子：學校是自由文字，用名字比對學校清單，比不到留空 */
+  newStudent?: { name: string; grade: string; schoolName?: string | null };
+  /** 報名類申請：申請指到的班，轉入時同時報名＋開第一張（方案必選） */
+  enroll?: { classId: string; label: string; isWaitlist: boolean };
+  /** 試聽類申請：建一筆待處理的試聽申請，建完接著安排試聽 */
+  trial?: {
+    courseId: string;
+    classId: string | null;
+    label: string;
+    preferredTimes: string | null;
+    note: string | null;
+  };
+}
 @Component({
   selector: 'app-parent-form-dialog',
   standalone: true,
-  imports: [FormsModule, AutoCompleteModule, DialogFrameComponent],
+  imports: [
+    FormsModule,
+    AutoCompleteModule,
+    DialogFrameComponent,
+    SelectFieldComponent,
+    BatchPlanFieldsComponent,
+  ],
   templateUrl: './parent-form-dialog.component.html',
 })
 export class ParentFormDialogComponent {
@@ -51,19 +91,37 @@ export class ParentFormDialogComponent {
    * 受分校限制的管理員建家長一定要掛孩子（#2801）：家長的分校＝孩子報名的分校，沒掛孩子就不在他的範圍，
    * 建完自己找不回來。判準同後端 `resolveCampusScope`（沒有 `all_campuses` 的 admin 受限）；後端 400 再守一次
    */
-  protected readonly kidsRequired = computed(
-    () => !this.isEditMode() && !this.auth.hasPermission('all_campuses'),
-  );
+  private readonly prefill: ParentFormPrefill = this.config.data?.prefill ?? {};
 
   /**
-   * 新增模式的預填（#1245：從公開申請建立家長）。**不是 `parent`** —— 有 `parent` 就是編輯模式。
+   * #2899：報名類轉入時新學生報名到範圍內的班，家長就在受限者的範圍內，不用另掛孩子（後端試跑驗班的範圍）。
+   * 新學生沒報名（一般新建、試聽類）不算 —— 剛建的學生不屬於任何分校
    */
-  private readonly prefill: {
-    name?: string;
-    email?: string | null;
-    phone?: string | null;
-    notes?: string;
-  } = this.config.data?.prefill ?? {};
+  protected readonly enrollTarget = this.prefill.enroll ?? null;
+  protected readonly trialTarget = this.prefill.trial ?? null;
+  protected readonly kidsRequired = computed(
+    () => !this.isEditMode() && !this.enrollTarget && !this.auth.hasPermission('all_campuses'),
+  );
+
+  // ── 新建學生（#2899）：申請轉入時預填並打開；一般新增家長可以自己打開 ──
+  protected readonly newStudentOpen = signal(!!this.prefill.newStudent || !!this.enrollTarget);
+  protected readonly newStudent = signal({
+    name: this.prefill.newStudent?.name ?? '',
+    grade: (this.prefill.newStudent?.grade ?? null) as string | null,
+    schoolId: null as string | null,
+  });
+  protected readonly relation = signal<ParentRelation | null>(this.prefill.relation ?? null);
+  protected readonly relationOptions = PARENT_RELATIONS.map((value) => ({ label: value, value }));
+  protected readonly gradeOptions = (Object.keys(GRADE_LEVEL_LABELS) as GradeLevel[]).map(
+    (value) => ({ label: GRADE_LEVEL_LABELS[value], value: value as string }),
+  );
+  private readonly schools = signal<readonly School[]>([]);
+  protected readonly schoolOptions = computed(() =>
+    this.schools().map((s) => ({ label: s.name, value: s.id })),
+  );
+  /** 報名類轉入的方案（批次方案欄填齊才有值） */
+  protected readonly plan = signal<BatchPlan | null>(null);
+  protected readonly today = todayLocal();
 
   protected readonly formData = signal({
     name: this.config.data?.parent?.name ?? this.prefill.name ?? '',
@@ -77,13 +135,40 @@ export class ParentFormDialogComponent {
     const f = this.formData();
     if (!f.name.trim()) return '還沒填：姓名';
     if (!f.email.trim() && !f.phone.trim()) return 'Email 和手機至少填一個';
-    if (this.kidsRequired() && this.selectedStudents().length === 0) return '還沒選：關聯學生';
+    if (this.newStudentOpen()) {
+      const n = this.newStudent();
+      if (!n.name.trim()) return '還沒填：學生姓名';
+      if (!n.grade) return '還沒選：學生年級';
+    }
+    if (this.enrollTarget && !this.plan()) return '還沒填好報名方案';
+    if (this.kidsRequired() && this.selectedStudents().length === 0) {
+      return this.newStudentOpen()
+        ? '新學生報名後才算你的分校：還要選一位在你分校有報名的孩子'
+        : '還沒選：關聯學生';
+    }
     return null;
   });
 
   private readonly nameInput = viewChild.required<ElementRef<HTMLInputElement>>('nameInput');
 
   constructor() {
+    if (!this.isEditMode()) {
+      // 申請表的學校是自由文字：全名或簡稱對得上就選好，對不到留空讓行政選
+      const want = this.prefill.newStudent?.schoolName?.trim();
+      inject(SchoolsService)
+        .list({ isActive: true })
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({
+          next: (res) => {
+            this.schools.set(res.data);
+            const hit = want && res.data.find((s) => s.name === want || s.shortName === want);
+            if (hit && !this.newStudent().schoolId) {
+              this.newStudent.update((n) => ({ ...n, schoolId: hit.id }));
+            }
+          },
+          error: () => undefined,
+        });
+    }
     // 稿：桌機聚焦第一個欄位（姓名）、手機不聚焦（不要一開就彈鍵盤）
     afterNextRender(() => {
       if (globalThis.matchMedia?.('(min-width: 861px)').matches) {
@@ -104,6 +189,11 @@ export class ParentFormDialogComponent {
         next: (res) => this.studentSuggestions.set(res.data.filter((s) => !picked.has(s.id))),
         error: () => this.studentSuggestions.set([]),
       });
+  }
+
+  protected updateNewStudent(patch: Partial<ReturnType<typeof this.newStudent>>): void {
+    this.newStudent.update((n) => ({ ...n, ...patch }));
+    this.errorMessage.set(null);
   }
 
   protected updateForm<K extends keyof ReturnType<typeof this.formData>>(
@@ -152,6 +242,7 @@ export class ParentFormDialogComponent {
           ? this.selectedStudents().map((s) => s.id)
           : undefined,
         ...(linkExistingUserId ? { linkExistingUserId } : {}),
+        ...this.newStudentInput(),
       };
 
       this.parentsService.create(input).subscribe({
@@ -162,10 +253,39 @@ export class ParentFormDialogComponent {
             loginUrl: res.loginUrl,
             // 設為家長：對方已經有帳號，不發登入連結（loginUrl 是 null）
             linkedStaff: !!linkExistingUserId,
+            newStudentId: res.newStudentId,
+            invoice: res.invoice,
+            trialRequestId: res.trialRequestId,
           }),
         error: (err) => this.handleError(err),
       });
     }
+  }
+
+  /** #2899：關係、新學生、報名或試聽 —— 沒開新學生就只帶關係 */
+  private newStudentInput(): Partial<CreateParentInput> {
+    const relation = this.relation() ?? undefined;
+    if (!this.newStudentOpen()) return relation ? { relation } : {};
+    const n = this.newStudent();
+    const plan = this.plan();
+    const t = this.trialTarget;
+    return {
+      ...(relation ? { relation } : {}),
+      newStudent: { name: n.name.trim(), grade: n.grade!, schoolId: n.schoolId },
+      ...(this.enrollTarget && plan
+        ? { enroll: { classId: this.enrollTarget.classId, ...plan } }
+        : {}),
+      ...(t
+        ? {
+            trial: {
+              courseId: t.courseId,
+              classId: t.classId,
+              preferredTimes: t.preferredTimes,
+              note: t.note,
+            },
+          }
+        : {}),
+    };
   }
 
   protected cancel(): void {
