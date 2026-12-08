@@ -155,6 +155,11 @@ describe('unbilledDigests（待開單，同 upcoming-unbilled）', () => {
       '「十一月」已結束，帳單還沒開',
     );
     expect(body({ start_date: '2026-10-20' })).toBe('「十一月」1 天後開始，還沒開單');
+    // #2888 二讀 S4：結束日＝今天還在期內（同路由的 stage）；開始日＝今天已進入
+    expect(body({ start_date: '2026-09-01', end_date: '2026-10-19' })).toBe(
+      '「十一月」已進入繳費期間，帳單還沒開',
+    );
+    expect(body({ start_date: '2026-10-19' })).toBe('「十一月」已進入繳費期間，帳單還沒開');
   });
 
   it('標題、連結到儀表板（待開單沒有獨立頁面）', () => {

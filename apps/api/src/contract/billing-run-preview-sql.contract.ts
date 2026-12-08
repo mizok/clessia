@@ -314,5 +314,12 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
     await q("update billing_periods set name = '春（改名）' where id = $1", [fx.period]);
     expect(await upcoming()).toEqual([]);
     expect((await preview({ billingPeriodId: fx.period })).body['invoicesAlreadyOpened']).toBe(1);
+    // #2888 二讀 R1：同一期制的別一期（秋）沒跑過 —— 春的期 run 單不能數進秋的「已開」
+    const autumn = await one(
+      `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+       select org_id, calendar_id, '秋', '2026-08-01', '2027-01-31' from billing_periods where id = $1`,
+      [fx.period],
+    );
+    expect((await preview({ billingPeriodId: autumn })).body['invoicesAlreadyOpened']).toBe(0);
   });
 });

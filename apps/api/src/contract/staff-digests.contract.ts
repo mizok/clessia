@@ -185,6 +185,17 @@ run('管理員每日摘要對真 DB（#1693）', () => {
     await q(`UPDATE invoices SET voided_at = now(), void_reason = '測試作廢' WHERE id = $1`, [
       voided,
     ]);
+    // #2888 二讀 S1／S2：「近期」另有一張**手動開**的單（分校 1 的學生）—— 不是期 run 開的，「近期」仍然待開
+    // （不分校的 billed_all 與分校清單 billed_campus_ids 兩條路都要認備註）
+    const manual = await one(
+      `INSERT INTO invoices (org_id, student_id, due_date, note) VALUES ($1, $2, $3, '補開學費')`,
+      [orgId, enrollmentsOf[1]![0], addDays(today, 30)],
+    );
+    await q(
+      `INSERT INTO invoice_items (invoice_id, type, amount, enrollment_id, billing_period_id)
+       VALUES ($1, 'tuition', 1000, $2, $3)`,
+      [manual, enrollmentsOf[1]![1], p1],
+    );
     const p2 = await one(
       `INSERT INTO billing_periods (org_id, calendar_id, name, start_date, end_date) VALUES ($1, (SELECT id FROM billing_calendars WHERE org_id = $1 AND name = '學期制'), '下一期', $2, $3)`,
       [orgId, addDays(today, 5), addDays(today, 35)],
