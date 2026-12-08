@@ -34,6 +34,17 @@ export interface WorkbenchExpectedStudent {
   lastContact: { at: string; channel: ContactChannel } | null;
 }
 
+/** 逐堂點名分校：今天點名標缺席的學生（#2758）。沒點名的不在這裡（§6） */
+export interface WorkbenchAbsentStudent {
+  studentId: string;
+  studentName: string;
+  grade: string | null;
+  /** 缺的那幾堂，依開始時間 */
+  sessions: { sessionId: string; startTime: string | null; className: string }[];
+  primaryParent: WorkbenchExpectedStudent['primaryParent'];
+  lastContact: WorkbenchExpectedStudent['lastContact'];
+}
+
 export interface WorkbenchArrival {
   studentId: string;
   checkedInAt: string;
@@ -67,6 +78,8 @@ export interface WorkbenchToday {
     takenAt: string | null;
   }[];
   expected: WorkbenchExpectedStudent[];
+  /** 逐堂模式用（#2758）；日到班是空陣列 */
+  absent: WorkbenchAbsentStudent[];
   arrived: WorkbenchArrival[];
   onLeave: WorkbenchLeave[];
 }

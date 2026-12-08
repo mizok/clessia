@@ -48,6 +48,67 @@ describe('ChangeLogListComponent', () => {
     expect(label('')).toBe('未排日期');
   });
 
+  // #2759：家長通知那一句與〔重發〕（清單只發事件，打 API 在呼叫端）
+  describe('家長通知（#2759）', () => {
+    const notices = (el: HTMLElement) =>
+      [...el.querySelectorAll('[data-testid="change-notice"]')].map((n) =>
+        n.textContent?.replace(/\s+/g, ' ').trim(),
+      );
+
+    it('單堂寫回了 → 已通知 N 位家長（已讀 M）；批次依班加總；還沒寫回不寫', () => {
+      const el = render([
+        entry({ id: 'one', notifiedCount: 3, readCount: 1 }),
+        entry({
+          id: 'b1',
+          isBatch: true,
+          batchId: 'X',
+          classId: 'k1',
+          notifiedCount: 4,
+          readCount: 2,
+        }),
+        entry({
+          id: 'b2',
+          isBatch: true,
+          batchId: 'X',
+          classId: 'k1',
+          notifiedCount: 4,
+          readCount: 2,
+        }),
+        entry({
+          id: 'b3',
+          isBatch: true,
+          batchId: 'X',
+          classId: 'k2',
+          notifiedCount: 1,
+          readCount: 0,
+        }),
+        entry({ id: 'pending', sessionDate: '2026-08-16' }),
+      ]);
+      expect(notices(el)).toEqual(['已通知 3 位家長（已讀 1）', '已通知 5 位家長（已讀 2）']);
+      expect(el.textContent).not.toContain('已通知 0');
+    });
+
+    it('失敗 → 通知沒發出去；canRetry 才有〔重發〕，按了送出那則的 key 與異動 id', () => {
+      const el = render([entry({ id: 'bad', notifyError: 'boom' })]);
+      expect(notices(el)).toEqual(['通知沒發出去']);
+      expect(el.querySelector('[data-testid="change-notice-retry"]')).toBeNull();
+
+      const emitted: unknown[] = [];
+      component.retryNotice.subscribe((v) => emitted.push(v));
+      fixture.componentRef.setInput('canRetry', true);
+      fixture.detectChanges();
+      const btn = el.querySelector<HTMLButtonElement>('[data-testid="change-notice-retry"]')!;
+      expect(btn.textContent?.trim()).toBe('重發');
+      btn.click();
+      expect(emitted).toEqual([{ key: 'bad', changeId: 'bad' }]);
+
+      fixture.componentRef.setInput('retryingKey', 'bad');
+      fixture.detectChanges();
+      expect(btn.textContent?.trim()).toBe('重發中…');
+      expect(btn.disabled).toBe(true);
+    });
+  });
+
   it('單堂一列、批次收成一則並可展開看是哪幾堂', () => {
     const el = render([
       entry({ id: 'one' }),

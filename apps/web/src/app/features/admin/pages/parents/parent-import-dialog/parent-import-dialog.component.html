@@ -69,6 +69,42 @@
         </div>
       }
 
+      <!-- #2849：受限者一定要選班（孩子報名後才找得到）；不受限的可以先不報名 -->
+      <section class="mb-4 grid gap-3" data-testid="import-enroll">
+        <app-select-field
+          label="報名到哪個班"
+          labelSize="md"
+          [placeholder]="classRequired ? '選一個班' : '先不報名，只建家長和孩子'"
+          [required]="classRequired"
+          [options]="classOptions()"
+          [value]="classId()"
+          (valueChange)="classId.set($event)"
+        />
+        @if (classRequired) {
+          <p class="m-0 text-md text-zinc-700">
+            你只管部分分校：孩子要報名到班上，匯入後你才找得到他們。
+          </p>
+        }
+        @if (classId()) {
+          <app-batch-plan-fields
+            idPrefix="import-plan"
+            [effectiveFrom]="today"
+            [count]="importableCount()"
+            [(plan)]="plan"
+          />
+        } @else if (enrollMissing(); as text) {
+          <p class="m-0 text-md text-zinc-700" data-testid="import-enroll-missing">{{ text }}</p>
+        }
+        @if (submitError(); as text) {
+          <app-inline-notice
+            severity="error"
+            [detail]="text"
+            data-testid="import-submit-error"
+            (dismissed)="submitError.set(null)"
+          />
+        }
+      </section>
+
       <p-table [value]="rows()" [scrollable]="true" scrollHeight="400px">
         <ng-template pTemplate="header">
           <tr>
@@ -158,6 +194,12 @@
               </div>
             }
           </div>
+          @if (result.enrolledCount > 0) {
+            <p class="m-0 text-base text-zinc-700 tabular-nums" data-testid="import-enrolled">
+              {{ result.enrolledCount }} 位孩子已報名，開了 {{ result.enrolledCount }} 張帳單，合計
+              NT${{ result.invoicedTotal.toLocaleString() }}
+            </p>
+          }
           @if (failedCount() > 0) {
             <div
               class="w-full flex flex-col gap-2 bg-error-100 border border-[#fecaca] rounded-md py-3 px-4 text-left"
@@ -176,8 +218,38 @@
           }
         }
 
+        @if (importedParents().length > 0) {
+          <ul class="m-0 w-full list-none p-0 text-left" data-testid="import-parents">
+            @for (p of importedParents(); track p.id) {
+              <li
+                class="flex items-center justify-between gap-3 border-b border-zinc-200 py-2 last:border-b-0"
+              >
+                <button
+                  type="button"
+                  class="inline-flex min-h-11 min-w-0 flex-col items-start justify-center border-0 bg-transparent p-0 text-left [font-family:inherit] cursor-pointer"
+                  (click)="openParent(p)"
+                >
+                  <span
+                    class="text-base font-semibold text-zinc-900 underline underline-offset-2"
+                    >{{ p.name }}</span
+                  >
+                  <span class="text-sm text-zinc-600">{{ p.children.join('、') }}</span>
+                </button>
+                <button
+                  pButton
+                  type="button"
+                  class="min-h-11 shrink-0"
+                  severity="secondary"
+                  (click)="issueLoginLink(p)"
+                >
+                  登入連結
+                </button>
+              </li>
+            }
+          </ul>
+        }
         <p class="mt-2 text-zinc-500 text-sm leading-relaxed text-center">
-          各帳號已建立。請到家長管理頁，對每一位家長使用「產生登入連結」，把 QR 或連結交給對方。
+          用〔登入連結〕產生 QR 或連結交給家長；點名字看家長資料。
         </p>
       </div>
     }
@@ -197,10 +269,10 @@
           pButton
           type="button"
           class="min-h-11"
-          [disabled]="importableCount() === 0 || submitting()"
+          [disabled]="importableCount() === 0 || submitting() || !!enrollMissing()"
           (click)="onSubmit()"
         >
-          確認匯入 {{ importableCount() }} 筆
+          {{ classId() ? '匯入並報名' : '確認匯入' }} {{ importableCount() }} 筆
         </button>
       }
       @case (4) {

@@ -90,6 +90,7 @@ import {
   type TodoKey,
   type TodoValue,
 } from './dashboard.util';
+import { noticeText } from '@shared/components/change-log-list/change-log.util';
 
 const FAILED = 'error' as const;
 /** 讀取狀態：`null` 還不知道、`'error'` 讀不到（型別不讓讀不到被當成空陣列） */
@@ -127,7 +128,10 @@ interface TodoRow {
   readonly action: string;
   readonly routerLink: string;
   readonly queryParams?: Readonly<Record<string, string>>;
-  /** 不標數字的一句話列（「12 月已進入繳費期間，帳單還沒開」）：讀到之前、讀不到都不畫 */
+  /**
+   * 不標數字的一句話列（「12 月已進入繳費期間，帳單還沒開」）：讀取中畫同高骨架佔位（晚到原地換字、不插列，
+   * kb/wiki/lessons/render-once-principle.md）；讀不到不畫、讀到確定沒有才收掉
+   */
   readonly bare?: boolean;
 }
 
@@ -355,6 +359,23 @@ export class DashboardComponent {
   protected readonly unsettledCount = computed(
     () => this.missingRows().filter((r) => r.done === null).length,
   );
+
+  // ── D 主段：點名缺席（逐堂點名，#2758）──────────────────────────────────
+  /**
+   * 判準是「點名標缺席」，跟日到班的「該到沒到」（還沒刷卡）不同，用字分開。
+   * 動作同日到班那一列的撥號、記下已聯絡；沒有代刷、請假（點名已經記下他缺了）
+   */
+  protected readonly absentRows = computed(() =>
+    (this.mode() === 'per_session' ? (this.board()?.absent ?? []) : []).map((a) => ({
+      student: a,
+      when: a.sessions.map((s) => `${s.startTime ?? ''} ${s.className}`.trim()).join('、'),
+      parent: a.primaryParent,
+      contactedAt: a.lastContact ? taipeiClock(a.lastContact.at) : null,
+    })),
+  );
+  protected readonly absentUncontacted = computed(
+    () => this.absentRows().filter((r) => r.contactedAt === null).length,
+  );
   /** D-D3／D-D4 那一行；D-D7 回 null */
   protected readonly rosterLine = computed(() =>
     rosterLine(this.rosterPeople().map((p) => p.state)),
@@ -402,7 +423,7 @@ export class DashboardComponent {
   }
 
   /** 記下已聯絡（#2621 C-04）：記成功才換成「已聯絡 HH:mm」，用回應的時間 */
-  protected recordCall(student: WorkbenchExpectedStudent): void {
+  protected recordCall(student: { studentId: string; studentName: string }): void {
     if (this.boardBusy() !== null) return;
     this.boardBusy.set(student.studentId);
     this.boardError.set(null);
@@ -411,12 +432,14 @@ export class DashboardComponent {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: ({ data }) => {
+          const lastContact = { at: data.createdAt, channel: data.channel };
           this.patchBoard((b) => ({
             ...b,
             expected: b.expected.map((s) =>
-              s.studentId === student.studentId
-                ? { ...s, lastContact: { at: data.createdAt, channel: data.channel } }
-                : s,
+              s.studentId === student.studentId ? { ...s, lastContact } : s,
+            ),
+            absent: b.absent.map((s) =>
+              s.studentId === student.studentId ? { ...s, lastContact } : s,
             ),
           }));
           this.boardBusy.set(null);
@@ -653,7 +676,7 @@ export class DashboardComponent {
   protected rowLabel(s: EventSessionSummary): string {
     const state = this.rowState(s);
     return state === 'done'
-      ? `已點名 · 到 ${s.presentCount}／${s.enrolledCount}`
+      ? `已點名 · 到 ${s.presentCount}／${s.enrolledCount}${s.absentCount > 0 ? ` · 缺 ${s.absentCount}` : ''}`
       : ROW_LABEL[state];
   }
   protected rowTone(s: EventSessionSummary): StatusTone {
@@ -771,11 +794,42 @@ export class DashboardComponent {
   protected readonly cancelledRows = computed(() => {
     if (!this.allCancelled()) return [];
     const changes = this.changes();
-    return (this.sessions() ?? []).map((s) => ({
-      session: s,
-      reason: Array.isArray(changes) ? cancelReason(changes, s.sessionId) : null,
-    }));
+    return (this.sessions() ?? []).map((s) => {
+      // #2759：這堂的停課那一列帶家長通知數；還沒寫回就不寫（不得寫「已通知家長」）
+      const change = Array.isArray(changes)
+        ? changes.find((e) => e.sessionId === s.sessionId && e.changeType === 'cancellation')
+        : undefined;
+      return {
+        session: s,
+        reason: Array.isArray(changes) ? cancelReason(changes, s.sessionId) : null,
+        changeId: change?.id ?? null,
+        notice: change ? noticeText([change]) : null,
+      };
+    });
   });
+
+  /** 重發家長通知要做異動的權限（同 API mount，#2759） */
+  protected readonly canRetryNotice = computed(() => this.auth.hasPermission('manage_courses'));
+  protected readonly retryingNoticeId = signal<string | null>(null);
+
+  /** #2759：重發後就地換掉那一列的數字與錯誤（不重抓整塊，停課原因不閃） */
+  protected retryNotice(changeId: string): void {
+    this.retryingNoticeId.set(changeId);
+    this.sessionsService
+      .retryChangeNotice(changeId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ data }) => {
+          this.retryingNoticeId.set(null);
+          this.changes.update((list) =>
+            Array.isArray(list)
+              ? list.map((e) => (e.id === changeId ? { ...e, ...data } : e))
+              : list,
+          );
+        },
+        error: () => this.retryingNoticeId.set(null),
+      });
+  }
 
   protected readonly nextSessionText = computed(() => {
     const next = this.nextSession();
@@ -810,7 +864,7 @@ export class DashboardComponent {
     }
     if (this.canSeeFinance()) {
       // 開帳入口搬家④：待開單一期一列一句話（同帳務頁待辦）；開帳單在帳務頁。
-      // 讀不到照舊畫「沒有讀到「待開單」」那列（不能當成沒有）；讀取中、沒有就不畫
+      // 讀不到照舊畫「沒有讀到「待開單」」那列（不能當成沒有）；讀取中佔位、沒有就不畫
       const unbilled = this.unbilled();
       const toPayments = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
       if (Array.isArray(unbilled) && unbilled.length > 0) {
@@ -867,11 +921,9 @@ export class DashboardComponent {
     }
     return rows;
   });
-  /** 畫成一列的：不是 0 的（讀取中、讀不到也畫） */
+  /** 畫成一列的：不是 0 的（讀取中也畫；讀不到也畫，bare 列除外） */
   protected readonly todoListed = computed(() =>
-    this.todoRows().filter(
-      (r) => r.value !== 0 && !(r.bare && (r.value === null || r.value === FAILED)),
-    ),
+    this.todoRows().filter((r) => r.value !== 0 && !(r.bare && r.value === FAILED)),
   );
   protected readonly todoTail = computed(() => todoTail(this.todoRows()));
 

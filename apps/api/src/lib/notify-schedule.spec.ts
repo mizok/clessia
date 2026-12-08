@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createMultiOrgDb, withMaxRows } from '../test-utils/multi-org-db';
-import { notifyScheduleChange } from './notify-schedule';
+import { notifyScheduleChange, retryParentNotice } from './notify-schedule';
 
 /**
  * #1693 課務異動 → 任課老師。替身真的套條件（`createMultiOrgDb`）：拿掉 org 條件或分組，
@@ -519,6 +519,196 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
     expect(db.rows('notifications').some((n) => n['role'] === 'teacher')).toBe(true);
     expect(parentSent(db)).toEqual([]);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('[notify]'), 'boom');
+  });
+
+  // #2759：家長那段的結果寫回 schedule_changes，畫面靠它寫「已通知 N 位家長」／「通知沒發出去」
+  describe('寫回通知數（#2759）', () => {
+    const withChanges = (
+      changes: Record<string, unknown>[],
+      notifications: Record<string, unknown>[] = [],
+    ) => {
+      const base = seedWithParents();
+      return createMultiOrgDb({
+        ...Object.fromEntries(
+          ['sessions', 'schedules', 'staff', 'user_roles', 'enrollments'].map((t) => [
+            t,
+            [...base.rows(t)],
+          ]),
+        ),
+        notifications,
+        schedule_changes: changes,
+      });
+    };
+    const change = (id: string, session_id: string, over: Record<string, unknown> = {}) => ({
+      id,
+      org_id: A,
+      session_id,
+      change_type: 'reschedule',
+      batch_id: 'b1',
+      notified_count: null,
+      notify_error: null,
+      created_at: '2026-10-19T00:00:00Z',
+      ...over,
+    });
+    const counts = (db: ReturnType<typeof createMultiOrgDb>) =>
+      db
+        .rows('schedule_changes')
+        .map((r) => `${r['id']}|${r['notified_count']}|${r['notify_error']}`)
+        .sort();
+
+    it('批次：每列寫該列課堂所屬班的家長數（k1 王、林兩位；k2 林一位），別 org 同 batch 的列不動', async () => {
+      const db = withChanges([
+        change('c1', 'ses-1'),
+        change('c2', 'ses-2'),
+        change('c3', 'ses-3'),
+        change('cx', 'ses-x', { org_id: B }),
+      ]);
+      await run(db);
+      expect(counts(db)).toEqual(['c1|2|null', 'c2|2|null', 'c3|1|null', 'cx|null|null']);
+    });
+
+    it('家長那段失敗：寫進 notify_error（不吞），通知數不動', async () => {
+      const db = withChanges([change('c1', 'ses-1'), change('c3', 'ses-3')]);
+      const client = db.client as unknown as { from: (t: string) => Record<string, unknown> };
+      const from = client.from.bind(client);
+      client.from = (t: string) => {
+        if (t === 'enrollments') throw new Error('boom');
+        return from(t);
+      };
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await run(db);
+      expect(counts(db)).toEqual(['c1|null|boom', 'c3|null|boom']);
+    });
+
+    it('老師／管理員那段失敗：家長照收、通知數照寫回（不擋家長）', async () => {
+      const db = withChanges([change('c1', 'ses-1'), change('c3', 'ses-3')]);
+      const client = db.client as unknown as { from: (t: string) => Record<string, unknown> };
+      const from = client.from.bind(client);
+      client.from = (t: string) => {
+        if (t === 'schedules') throw new Error('staff boom');
+        return from(t);
+      };
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await run(db);
+      expect(db.rows('notifications').some((n) => n['role'] === 'teacher')).toBe(false);
+      expect(parentSent(db)).toHaveLength(3);
+      expect(counts(db)).toEqual(['c1|2|null', 'c3|1|null']);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('老師／管理員失敗'), 'staff boom');
+    });
+
+    it('重發時發送那段失敗：那幾列寫進 notify_error、丟例外給路由（回 500）', async () => {
+      const db = withChanges([change('c1', 'ses-1'), change('c3', 'ses-3')]);
+      const client = db.client as unknown as { from: (t: string) => Record<string, unknown> };
+      const from = client.from.bind(client);
+      client.from = (t: string) => {
+        if (t === 'enrollments') throw new Error('boom');
+        return from(t);
+      };
+      await expect(
+        retryParentNotice(db.client as SupabaseClient, {
+          orgId: A,
+          actorUserId: 'u-admin',
+          changeId: 'c1',
+          campusScope: null,
+        }),
+      ).rejects.toThrow('boom');
+      expect(counts(db)).toEqual(['c1|null|boom', 'c3|null|boom']);
+    });
+
+    it('單堂：去重鍵用那一列的 id（重發才算得出同一把鍵），寫回那一列', async () => {
+      const db = withChanges([
+        change('c-old', 'ses-3', { batch_id: null, change_type: 'cancellation' }),
+        change('c-new', 'ses-3', {
+          batch_id: null,
+          change_type: 'cancellation',
+          created_at: '2026-10-20T00:00:00Z',
+        }),
+      ]);
+      await notifyScheduleChange(db.client as SupabaseClient, {
+        orgId: A,
+        actorUserId: 'u-admin',
+        rows: [{ session_id: 'ses-3', change_type: 'cancellation' }],
+      });
+      expect(
+        db
+          .rows('notifications')
+          .filter((n) => n['role'] === 'parent')
+          .map((n) => n['dedupe_key']),
+      ).toEqual(['schedule_change:parent:c-new:k2']);
+      expect(counts(db)).toEqual(['c-new|1|null', 'c-old|null|null']);
+    });
+
+    it('重發：只補沒收到的人（已收到的不再一則），整批寫回新的數、清掉錯誤；老師不重發', async () => {
+      const db = withChanges(
+        [
+          change('c1', 'ses-1', { notify_error: 'boom' }),
+          change('c2', 'ses-2', { notify_error: 'boom' }),
+          change('c3', 'ses-3', { notify_error: 'boom' }),
+        ],
+        // 上次只寫進王家那則
+        [
+          {
+            org_id: A,
+            user_id: 'u-wang',
+            role: 'parent',
+            kind: 'schedule_change',
+            dedupe_key: 'schedule_change:parent:b1:k1',
+            payload: { body: '舊的那則' },
+          },
+        ],
+      );
+      const result = await retryParentNotice(db.client as SupabaseClient, {
+        orgId: A,
+        actorUserId: 'u-admin',
+        changeId: 'c3',
+        campusScope: null,
+      });
+      expect(result).toBe('ok');
+      expect(parentSent(db)).toEqual([
+        'u-lin|林大同 數學 A 班 10/20 等 2 堂 調課',
+        'u-lin|林小同 英文 B 班 10/21 調課',
+        'u-wang|舊的那則',
+      ]);
+      expect(db.rows('notifications').some((n) => n['role'] === 'teacher')).toBe(false);
+      expect(counts(db)).toEqual(['c1|2|null', 'c2|2|null', 'c3|1|null']);
+    });
+
+    it('受限管理員重發一批跨分校的異動：只補自己分校那班，別分校那班的人與數都不動；點別分校的列 → out-of-scope', async () => {
+      const db = withChanges([
+        change('c1', 'ses-1', { notify_error: 'boom' }),
+        change('c3', 'ses-3', { notify_error: 'boom' }),
+      ]);
+      const client = db.client as unknown as { from: (t: string) => Record<string, unknown> };
+      // 替身的 sessions 沒有分校：k1 放 c1、k2 放 c2（只改這支查詢的結果）
+      for (const s of db.rows('sessions') as Record<string, unknown>[]) {
+        (s['classes'] as Record<string, unknown>)['campus_id'] =
+          s['class_id'] === 'k1' ? 'c1' : 'c2';
+      }
+      const scoped = (changeId: string) =>
+        retryParentNotice(client as unknown as SupabaseClient, {
+          orgId: A,
+          actorUserId: 'u-admin',
+          changeId,
+          campusScope: ['c2'],
+        });
+      expect(await scoped('c1')).toBe('out-of-scope');
+      expect(parentSent(db)).toEqual([]);
+      expect(await scoped('c3')).toBe('ok');
+      expect(parentSent(db)).toEqual(['u-lin|林小同 英文 B 班 10/21 調課']);
+      expect(counts(db)).toEqual(['c1|null|boom', 'c3|1|null']);
+    });
+
+    it('重發別 org 的異動：找不到，不發', async () => {
+      const db = withChanges([change('cx', 'ses-x', { org_id: B })]);
+      const result = await retryParentNotice(db.client as SupabaseClient, {
+        orgId: A,
+        actorUserId: 'u-admin',
+        changeId: 'cx',
+        campusScope: null,
+      });
+      expect(result).toBe('not-found');
+      expect(db.rows('notifications')).toEqual([]);
+    });
   });
 
   // 學生帳號 v1（擁有者 12-07）：有帳號、在籍、帳號啟用的學生本人也收一則；內文不寫名字

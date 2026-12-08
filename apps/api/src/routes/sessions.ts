@@ -3,7 +3,7 @@ import { completeTakenSessions } from '../lib/session-completion';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { loadDisplayName } from '../lib/display-name';
 import { waitUntilFrom } from '../lib/wait-until';
-import { queueScheduleChangeNotice } from '../lib/notify-schedule';
+import { queueScheduleChangeNotice, retryParentNotice } from '../lib/notify-schedule';
 import type { AppEnv } from '../index';
 import { DbUuidSchema } from '../lib/validation';
 import { buildSubstitutedAwayEntries, type SubstitutedAwayRow } from './sessions/substituted-away';
@@ -1213,14 +1213,15 @@ app.openapi(listSessionsRoute, async (c) => {
 
   const sideCounts = {
     monthUnassignedCount: monthUnassignedCount ?? 0,
-    todayPendingAttendanceCount: ((todayPendingRows ?? []) as unknown as Record<string, unknown>[])
-      .filter((row) =>
-        hasSessionEndedByNow({
-          date: row['session_date'] as string,
-          startTime: toHHmm(row['start_time'] as string | null),
-          endTime: toHHmm(row['end_time'] as string | null),
-        }),
-      ).length,
+    todayPendingAttendanceCount: (
+      (todayPendingRows ?? []) as unknown as Record<string, unknown>[]
+    ).filter((row) =>
+      hasSessionEndedByNow({
+        date: row['session_date'] as string,
+        startTime: toHHmm(row['start_time'] as string | null),
+        endTime: toHHmm(row['end_time'] as string | null),
+      }),
+    ).length,
     hiddenCancelledCount,
   };
 
@@ -1621,6 +1622,14 @@ const ChangeLogEntrySchema = z
     isBatch: z.boolean(),
     /** 同一批共用（#1195）—— 前端用它把「停課 14 堂」收成一則；單堂與舊資料為 null */
     batchId: z.string().nullable(),
+    /** 該堂的班（#2759：一批跨班時依班加總通知數） */
+    classId: z.string().nullable(),
+    /** 通知到幾位家長（該堂所屬班）；null＝還沒寫回（#2759） */
+    notifiedCount: z.number().int().nullable(),
+    /** 其中已讀幾位（從 notifications 聚合）；notifiedCount 為 null 時也是 null */
+    readCount: z.number().int().nullable(),
+    /** 最後一次發家長通知失敗；null＝沒有失敗。畫面寫「通知沒發出去」＋〔重發〕 */
+    notifyError: z.string().nullable(),
   })
   .openapi('ChangeLogEntry');
 
@@ -1698,6 +1707,80 @@ app.openapi(listChangeLogRoute, async (c) => {
     {
       data: (result.rows as unknown as ChangeLogRow[]).map(describeChange),
       meta: { total: result.total, rowTotal: result.rowTotal, page, pageSize },
+    },
+    200,
+  );
+});
+
+const retryChangeNoticeRoute = createRoute({
+  method: 'post',
+  path: '/changes/{id}/notify-retry',
+  tags: ['Sessions'],
+  summary: '重發課務異動的家長通知（只補沒收到的人）',
+  description:
+    '#2759：重跑同一個事件的家長通知，去重鍵跟第一次相同，已收到的人不會再收一則。' +
+    '一批的話整批重發（受限管理員只發自己分校的班）。權限同做異動（mount 擋 manage_courses）。',
+  request: { params: z.object({ id: DbUuidSchema }) },
+  responses: {
+    200: {
+      description: '重發完成；回這筆異動最新的通知數',
+      content: {
+        'application/json': {
+          schema: z.object({
+            data: z.object({
+              notifiedCount: z.number().int().nullable(),
+              notifyError: z.string().nullable(),
+            }),
+          }),
+        },
+      },
+    },
+    403: { description: '不在分校範圍', content: { 'application/json': { schema: ErrorSchema } } },
+    404: {
+      description: '找不到這筆異動',
+      content: { 'application/json': { schema: ErrorSchema } },
+    },
+    500: { description: '發送失敗', content: { 'application/json': { schema: ErrorSchema } } },
+  },
+});
+
+app.openapi(retryChangeNoticeRoute, async (c) => {
+  const supabase = c.get('supabase');
+  const orgId = c.get('orgId');
+  const { id } = c.req.valid('param');
+  const scope = getCampusScope(c);
+  let result: Awaited<ReturnType<typeof retryParentNotice>>;
+  try {
+    result = await retryParentNotice(supabase, {
+      orgId,
+      actorUserId: c.get('userId'),
+      changeId: id,
+      campusScope: scope ? [...scope] : null,
+    });
+  } catch (err) {
+    console.error(
+      '[sessions/changes] 重發家長通知失敗：',
+      err instanceof Error ? err.message : err,
+    );
+    return c.json({ error: '通知沒發出去', code: 'NOTIFY_FAILED' }, 500);
+  }
+  if (result === 'not-found') return c.json({ error: '找不到這筆異動', code: 'NOT_FOUND' }, 404);
+  if (result === 'out-of-scope') {
+    return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+  }
+  const { data, error } = await supabase
+    .from('schedule_changes')
+    .select('notified_count, notify_error')
+    .eq('org_id', orgId)
+    .eq('id', id)
+    .single();
+  if (error) return c.json({ error: '查詢異動失敗', code: 'DB_ERROR' }, 500);
+  return c.json(
+    {
+      data: {
+        notifiedCount: (data.notified_count as number | null) ?? null,
+        notifyError: (data.notify_error as string | null) ?? null,
+      },
     },
     200,
   );

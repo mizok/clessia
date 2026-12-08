@@ -111,6 +111,7 @@
 - [[lessons/merged-does-not-mean-main]] — 疊 PR 的下層先合併之後，上層的 base 不會自動轉回 main —— 它會靜靜地合進一條已經死掉的分支，GitHub 標成 MERGED、CI 照樣綠，而那份工作從此不在 main 上。
 - [[lessons/messageservice-instance-per-component]] — 元件宣告 `providers: [MessageService]` 就拿到自己的實例，而 `<p-toast>` 訂閱的是注入它的那一層 —— 兩者不同層時，`messageService.add()` 的每一則都沒有訂閱者，畫面上零訊號而原始碼看起來完全正確（#809，四支元件）。附從原始碼查到的兩條注入鏈事實，供將來要把出口收斂成一處時當依據。
 - [[lessons/new-field-branches-are-born-untested]] — 接上 API 新回的欄位、加一個判斷分支之後，989 支測試裡有 986 支照樣全綠 —— 因為舊 fixture 沒有那個欄位，全部走 null 落進舊路徑。全綠在這種改動裡是警訊，不是好消息。
+- [[lessons/render-once-principle]] — 課表切日（#2804）與儀表板核心閘（#2807）立下「只重畫一次」，之後換週骨架（#2836）與開帳提醒列（#2858／#2888）各自加了一拍又把它抵消；12-08 以 300ms 骨架門檻與 bare 列佔位修回。
 - [[lessons/rls-backstop-drift]] — 業務表該一律啟用 RLS 當 fail-closed 後盾，但 30 張裡有 16 張沒開——早期的都有、後期新增的都沒有，而沒有任何東西會提醒。
 - [[lessons/root-component-pins-the-bundle]] — 一個只有多重角色使用者看得到的角色選擇 dialog，把 PrimeNG 整棵 dialog 依賴樹釘在初始 bundle 上，佔 756 kB 中的 140 kB。順帶記錄 angular.json 其實不生效這個會再踩一次的坑。
 - [[lessons/shared-git-config-push-default]] — 所有席位 worktree 共用同一份 .git/config；有席位為了推到不同名的上游下了 push.default=upstream，另一席從 origin/main 開的分支追蹤 main，裸 git push 就把 charter 直接推上 main（0c0652ed）。對策是不准改共用 git config、開分支加 --no-track、推送寫全。

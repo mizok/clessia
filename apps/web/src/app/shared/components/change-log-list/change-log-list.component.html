@@ -47,7 +47,13 @@
                   >
                 }
               </span>
-              <span class="text-md tabular-nums text-zinc-900">{{ e.summary }}</span>
+              <span class="text-md tabular-nums text-zinc-900"
+                >{{ e.summary }}
+                <ng-container
+                  [ngTemplateOutlet]="notice"
+                  [ngTemplateOutletContext]="{ $implicit: item.rows, key: item.key }"
+                />
+              </span>
               <ng-container [ngTemplateOutlet]="why" [ngTemplateOutletContext]="{ $implicit: e }" />
               @if (!compact() && e.sessionDate) {
                 <a
@@ -86,7 +92,13 @@
                     >批次</span
                   >
                 </span>
-                <span class="text-md text-zinc-900">{{ classCount(item.rows) }} 個班</span>
+                <span class="text-md text-zinc-900"
+                  >{{ classCount(item.rows) }} 個班
+                  <ng-container
+                    [ngTemplateOutlet]="notice"
+                    [ngTemplateOutletContext]="{ $implicit: item.rows, key: item.key }"
+                  />
+                </span>
                 <ng-container
                   [ngTemplateOutlet]="why"
                   [ngTemplateOutletContext]="{ $implicit: e }"
@@ -125,6 +137,33 @@
   >
     <i class="pi {{ typeIcon(type) }} text-[10px]" aria-hidden="true"></i>{{ label }}
   </span>
+</ng-template>
+
+<!-- #2759 家長通知：還沒寫回不寫任何話；失敗寫「通知沒發出去」＋〔重發〕 -->
+<ng-template #notice let-rows let-key="key">
+  @let n = noticeOf(rows);
+  @if (n) {
+    <span
+      class="mt-0.5 flex flex-wrap items-center gap-x-2 text-sm"
+      [class.text-zinc-600]="!n.failed"
+      [class.font-semibold]="n.failed"
+      [class.text-error-700]="n.failed"
+      data-testid="change-notice"
+    >
+      {{ n.text }}
+      @if (n.failed && canRetry()) {
+        <button
+          type="button"
+          class="inline-flex h-11 cursor-pointer items-center rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-60 wide:h-8"
+          data-testid="change-notice-retry"
+          [disabled]="retryingKey() === key"
+          (click)="$event.preventDefault(); retryNotice.emit({ key, changeId: rows[0].id })"
+        >
+          {{ retryingKey() === key ? '重發中…' : '重發' }}
+        </button>
+      }
+    </span>
+  }
 </ng-template>
 
 <ng-template #why let-e>

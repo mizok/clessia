@@ -137,6 +137,20 @@
                       (retry)="retryTodo(row.key)"
                     />
                   </div>
+                } @else if (row.bare && row.value === null) {
+                  <!-- 一句話列讀取中：同高佔位，晚到原地換字、不插列（render-once） -->
+                  <div
+                    class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4"
+                    data-testid="todo-row-pending"
+                  >
+                    <span class="block min-w-0 flex-1 text-lg font-semibold">
+                      <span
+                        class="p-skeleton inline-block h-[1em] w-[16em] max-w-full rounded-sm align-middle"
+                        aria-hidden="true"
+                      ></span>
+                      <span class="sr-only">載入中</span>
+                    </span>
+                  </div>
                 } @else {
                   <a
                     class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4 text-zinc-900 no-underline hover:[&_[data-label]]:underline hover:[&_[data-label]]:underline-offset-4"
@@ -234,6 +248,28 @@
                     >
                   </span>
                 </a>
+                @if (row.notice; as n) {
+                  <p
+                    class="m-0 flex flex-wrap items-center gap-x-2 pb-3 pl-[68px] text-sm"
+                    [class.text-zinc-600]="!n.failed"
+                    [class.font-semibold]="n.failed"
+                    [class.text-error-700]="n.failed"
+                    data-testid="cancelled-notice"
+                  >
+                    {{ n.text }}
+                    @if (n.failed && canRetryNotice() && row.changeId) {
+                      <button
+                        type="button"
+                        class="inline-flex h-11 cursor-pointer items-center rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-60 wide:h-8"
+                        data-testid="cancelled-notice-retry"
+                        [disabled]="retryingNoticeId() === row.changeId"
+                        (click)="retryNotice(row.changeId)"
+                      >
+                        {{ retryingNoticeId() === row.changeId ? '重發中…' : '重發' }}
+                      </button>
+                    }
+                  </p>
+                }
               </li>
             }
           </ul>
@@ -440,6 +476,108 @@
         }
         <!-- D-D7：名冊 0 人、全請假時主段不畫 -->
       } @else {
+        <!-- #2758 逐堂點名：點名標缺席的人（不是「該到沒到」——那是日到班還沒刷卡）。動作只有撥號、記下已聯絡 -->
+        @if (absentRows().length > 0) {
+          <section aria-labelledby="dashboard-absent-title" data-testid="absent-today">
+            <div class="border-b border-surface-border pb-3">
+              <h2
+                appTextSwap
+                id="dashboard-absent-title"
+                class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] text-zinc-900 wide:text-3xl"
+                data-testid="absent-title"
+              >
+                @if (absentUncontacted() > 0) {
+                  點名缺席的 {{ absentUncontacted() }} 位，打給家長
+                } @else {
+                  點名缺席的都聯絡過了
+                }
+              </h2>
+            </div>
+            @if (boardError(); as message) {
+              <p class="m-0 pt-4 text-md font-semibold text-error-700" data-testid="board-error">
+                {{ message }}
+              </p>
+            }
+            @for (row of absentRows(); track row.student.studentId) {
+              <article
+                class="grid gap-x-8 gap-y-1 border-b border-surface-border py-5 wide:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)_auto] wide:items-center wide:gap-y-2 wide:py-6"
+                data-testid="absent-row"
+              >
+                <a
+                  class="inline-flex min-h-11 items-center text-2xl leading-[1.1] font-bold tracking-[-0.03em] no-underline hover:underline hover:decoration-2 hover:underline-offset-4 wide:text-3xl"
+                  [class.text-zinc-600]="row.contactedAt !== null"
+                  [class.text-zinc-900]="row.contactedAt === null"
+                  data-testid="absent-name"
+                  [routerLink]="studentLink(row.student.studentId)"
+                  >{{ row.student.studentName }}</a
+                >
+                <div>
+                  <p
+                    class="m-0 text-base font-semibold tabular-nums wide:text-lg"
+                    [class.text-zinc-600]="row.contactedAt !== null"
+                  >
+                    {{ row.when }}
+                  </p>
+                  <p class="mt-2 mb-0 text-sm leading-[1.4] font-semibold" data-testid="absent-why">
+                    @if (row.contactedAt; as at) {
+                      <span class="text-success-600">已聯絡 {{ at }}</span>
+                    } @else {
+                      <span class="text-error-700"
+                        ><i class="pi pi-exclamation-circle mr-1 text-sm" aria-hidden="true"></i
+                        >點名缺席</span
+                      >
+                    }
+                  </p>
+                </div>
+                <div class="hidden wide:block">
+                  @if (row.parent; as parent) {
+                    @if (parent.phone) {
+                      <p class="m-0 text-md text-zinc-600">{{ parentLabel(parent) }}</p>
+                      <a
+                        class="flex min-h-11 items-center text-xl font-semibold tracking-[-0.01em] text-zinc-900 tabular-nums underline decoration-zinc-300 underline-offset-4"
+                        [href]="'tel:' + parent.phone"
+                        >{{ parent.phone }}</a
+                      >
+                    } @else {
+                      <p class="m-0 text-md text-zinc-600">{{ parentLabel(parent) }}沒有留電話</p>
+                    }
+                  } @else {
+                    <p class="m-0 text-md text-zinc-600">還沒登記家長</p>
+                  }
+                </div>
+                <div class="mt-3 flex flex-wrap items-center gap-2 wide:mt-0">
+                  @if (row.parent?.phone; as phone) {
+                    <a
+                      class="h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-accent-vivid px-4 text-base font-semibold whitespace-nowrap text-zinc-900 no-underline hover:bg-accent-vivid-2 max-wide:w-full wide:h-9 wide:text-md"
+                      [class]="dialClass(row)"
+                      data-testid="absent-call"
+                      [href]="'tel:' + phone"
+                      (click)="dial(row.student.studentId)"
+                    >
+                      <i class="pi pi-phone text-lg" aria-hidden="true"></i>
+                      <span class="hidden wide:inline">打電話</span>
+                      <span class="tabular-nums wide:hidden"
+                        >打給{{ parentLabel(row.parent) }} {{ phone }}</span
+                      >
+                    </a>
+                  }
+                  @if (row.contactedAt === null && canRecordContact()) {
+                    <button
+                      type="button"
+                      class="h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:inline-flex wide:h-9 wide:text-md"
+                      [class]="recordClass(row)"
+                      data-testid="absent-record-contact"
+                      [attr.aria-disabled]="boardBusy() !== null"
+                      (click)="recordCall(row.student)"
+                    >
+                      <i class="pi pi-check text-lg" aria-hidden="true"></i>記下已聯絡
+                    </button>
+                  }
+                </div>
+              </article>
+            }
+          </section>
+        }
         <section aria-labelledby="dashboard-main-title">
           <div
             class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3"

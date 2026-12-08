@@ -80,6 +80,11 @@ interface Body {
   expected: Array<{ studentId: string; studentName: string; campusName: string | null }>;
   arrived: Array<{ studentId: string }>;
   onLeave: Array<{ studentId: string; studentName: string }>;
+  absent: Array<{
+    studentId: string;
+    studentName: string;
+    sessions: Array<{ className: string; startTime: string | null }>;
+  }>;
 }
 
 run('作業台今天：整支走 pg，內容與範圍照舊（#1595 P2 ①）', () => {
@@ -196,6 +201,17 @@ run('作業台今天：整支走 pg，內容與範圍照舊（#1595 P2 ①）', 
       `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'present')`,
       [ctx.orgId, fx.events['KA1'], fx.students['KA1']![0]],
     );
+    // #2758 點名缺席：KA1、KB 的第 2 位標 absent；停課的 KA2 第 1 位也標 absent（停課那堂不算）
+    for (const [name, k] of [
+      ['KA1', 1],
+      ['KB', 1],
+      ['KA2', 0],
+    ] as const) {
+      await q(
+        `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'absent')`,
+        [ctx.orgId, fx.events[name], fx.students[name]![k]],
+      );
+    }
     for (const name of ['KA1', 'KB'] as const) {
       await q(
         `insert into daily_checkins (org_id, campus_id, student_id, checkin_date, checked_in_at)
@@ -332,14 +348,21 @@ run('作業台今天：整支走 pg，內容與範圍照舊（#1595 P2 ①）', 
       [fx.events['KA1'], fx.events['KA2'], fx.events['KB']].sort(),
     );
     expect(body.expected).toEqual([]);
+    // #2758：點名標缺席的人，帶哪一堂；停課那堂（KA2）的缺席不算；出席的、沒點名的不算
+    expect(body.absent.map((a) => [a.studentName, a.sessions])).toEqual([
+      ['KA1-2', [{ sessionId: expect.any(String), startTime: '09:00', className: 'KA1' }]],
+      ['KB-2', [{ sessionId: expect.any(String), startTime: '11:00', className: 'KB' }]],
+    ]);
   });
 
   it('逐堂點名（受限：只管 A 校）：B 校的課不在；沒被指派任何分校：一堂都沒有', async () => {
     const a = await today('per_session', [fx.campusA]);
     expect(a.body.sessions.map((s) => s['className'])).toEqual(['KA1', 'KA2']);
+    expect(names(a.body.absent)).toEqual(['KA1-2']); // #2758：B 校的缺席不混進來
     const none = await today('per_session', []);
     expect(none.status).toBe(200);
     expect(none.body.sessions).toEqual([]);
+    expect(none.body.absent).toEqual([]);
   });
 
   it('日到班（不受限）：應到＝有課（沒停課）班的學生；請假的照列；別 org 的人不在', async () => {
@@ -351,6 +374,7 @@ run('作業台今天：整支走 pg，內容與範圍照舊（#1595 P2 ①）', 
     expect(names(body.onLeave)).toEqual(['KA1-2', 'KB-2']);
     expect(JSON.stringify(body)).not.toContain(fx.otherStudent);
     expect(body.rosters).toEqual([]);
+    expect(body.absent).toEqual([]); // #2758 只在逐堂模式
   });
 
   it('日到班（受限：只管 A 校）：應到與請假只剩 A 校；停課班的學生不該到', async () => {

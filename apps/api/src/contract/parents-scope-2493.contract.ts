@@ -106,7 +106,17 @@ run('家長匯入的反查不帶出範圍外家長姓名（#2493 R10）', () => 
   );
   // 每次跑換一支電話：ba_user 的電話全域唯一，上一次沒收乾淨也不會撞
   const PHONE = `09${String(Date.now()).slice(-8)}`;
-  const fx = { c1: '', c2: '', parent: '', parentUser: '', student: '', createdUser: '' };
+  const fx = {
+    c1: '',
+    c2: '',
+    class1: '',
+    class2: '',
+    fee: '',
+    parent: '',
+    parentUser: '',
+    student: '',
+    createdUser: '',
+  };
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -137,6 +147,14 @@ run('家長匯入的反查不帶出範圍外家長姓名（#2493 R10）', () => 
       );
       classIn[key] = klass!.id;
     }
+    fx.class1 = classIn['1'];
+    fx.class2 = classIn['2'];
+    fx.fee = (
+      await q<{ id: string }>(
+        "insert into fee_templates (org_id, name, billing_mode, amount) values ($1, 'm', 'monthly', 3100) returning id",
+        [ctx.orgId],
+      )
+    )[0]!.id;
     const [student] = await q<{ id: string }>(
       "insert into students (org_id, name, grade) values ($1, '只在二校的孩子', 'P5') returning id",
       [ctx.orgId],
@@ -169,11 +187,19 @@ run('家長匯入的反查不帶出範圍外家長姓名（#2493 R10）', () => 
 
   afterAll(async () => {
     if (!ctx.orgId) return;
+    // #2849 匯入建的家長帳號（不是 fixture 建的）：先記下來，刪完業務列再走 better-auth 刪
+    const importedUsers = await q<{ user_id: string }>(
+      'select user_id from parents where org_id = $1 and user_id <> $2',
+      [ctx.orgId, fx.parentUser],
+    );
     for (const sql of [
+      'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
+      'delete from invoices where org_id = $1',
       'delete from parent_student_relations where parent_id in (select id from parents where org_id = $1)',
       'delete from parents where org_id = $1',
       'delete from enrollments where org_id = $1',
       'delete from students where org_id = $1',
+      'delete from fee_templates where org_id = $1',
       'delete from classes where org_id = $1',
       'delete from courses where org_id = $1',
       'delete from subjects where org_id = $1',
@@ -184,13 +210,31 @@ run('家長匯入的反查不帶出範圍外家長姓名（#2493 R10）', () => 
       await q(sql, [ctx.orgId]);
     }
     const authCtx = await auth.$context;
-    for (const userId of [fx.parentUser, fx.createdUser]) {
+    for (const userId of [fx.parentUser, fx.createdUser, ...importedUsers.map((u) => u.user_id)]) {
       if (!userId) continue;
       await q('delete from user_roles where user_id = $1', [userId]);
       await authCtx.internalAdapter.deleteUser(userId);
     }
   }, 120_000);
 
+  const send = async (scope: 'all' | 'c1', path: string, body: unknown) => {
+    ctx.campusScope = scope === 'all' ? null : [fx.c1];
+    try {
+      return await app.request(
+        path,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        env,
+      );
+    } finally {
+      ctx.campusScope = null;
+    }
+  };
+  /** 受限者匯入一定要選班（#2849）：報到 C1 的班 */
+  const enrollC1 = () => ({ classId: fx.class1, billingMode: 'monthly', feeTemplateId: fx.fee });
   const post = async (scope: 'all' | 'c1', path: string, rows: unknown[]) => {
     ctx.campusScope = scope === 'all' ? null : [fx.c1];
     try {
@@ -199,7 +243,11 @@ run('家長匯入的反查不帶出範圍外家長姓名（#2493 R10）', () => 
         {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ rows }),
+          body: JSON.stringify(
+            path.endsWith('batch-import') && scope === 'c1'
+              ? { rows, enroll: enrollC1() }
+              : { rows },
+          ),
         },
         env,
       );
@@ -290,6 +338,129 @@ run('家長匯入的反查不帶出範圍外家長姓名（#2493 R10）', () => 
       ctx.campusScope = null;
     }
   };
+  /**
+   * **#2849：受限管理員匯入的家長與孩子，匯入完自己看得到。** 孩子沒報名就不屬於任何分校，
+   * 所以受限者匯入一定要選他範圍內的班：每位新孩子報名並開第一張，同一個交易；報名不成整批不建，
+   * 這次新建的家長帳號也收回（不然留下沒孩子的家長，重匯會撞「不在範圍內」）。
+   */
+  describe('POST /api/parents/batch-import 匯入時報名（#2849）', () => {
+    const newRow = (phone: string, studentName: string) => ({
+      parentName: `匯入家長${phone.slice(-4)}`,
+      parentPhone: phone,
+      studentName,
+      studentGrade: 'P5',
+      studentSchool: '某國小',
+    });
+    const phone = () => `09${String(Date.now() + Math.floor(Math.random() * 1e6)).slice(-8)}`;
+    const parentsWithPhone = async (p: string) =>
+      (
+        await q<{ n: number }>(
+          `select count(*)::int n from parents pa join ba_user u on u.id = pa.user_id
+            where pa.org_id = $1 and u.phone = $2`,
+          [ctx.orgId, p],
+        )
+      )[0]!.n;
+
+    it('受限 C1 沒選班：400 CLASS_REQUIRED，沒建任何家長', async () => {
+      const p = phone();
+      const res = await send('c1', '/api/parents/batch-import', { rows: [newRow(p, '甲')] });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { code: string }).code).toBe('CLASS_REQUIRED');
+      expect(await parentsWithPhone(p)).toBe(0);
+    });
+
+    it('受限 C1 選了二校的班：404，沒建任何家長', async () => {
+      const p = phone();
+      const res = await send('c1', '/api/parents/batch-import', {
+        rows: [newRow(p, '乙')],
+        enroll: { ...enrollC1(), classId: fx.class2 },
+      });
+      expect(res.status).toBe(404);
+      expect(await parentsWithPhone(p)).toBe(0);
+    });
+
+    it('受限 C1 選 C1 的班：孩子報名＋開第一張，匯入完列得到、點得進去', async () => {
+      const p = phone();
+      const res = await send('c1', '/api/parents/batch-import', {
+        rows: [newRow(p, '丙'), newRow(p, '丁')],
+        enroll: enrollC1(),
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        parentsCreated: number;
+        studentsCreated: number;
+        enrolledCount: number;
+        invoicedTotal: number;
+        results: { status: string; parentId: string; studentId: string }[];
+      };
+      expect(body.results.map((r) => r.status)).toEqual(['success', 'success']);
+      expect([body.parentsCreated, body.studentsCreated, body.enrolledCount]).toEqual([1, 2, 2]);
+      const rows = await q<{ status: string; amount: string }>(
+        `select e.status, ii.amount from enrollments e
+           join invoice_items ii on ii.enrollment_id = e.id
+          where e.class_id = $1 and e.student_id = any($2::uuid[])`,
+        [fx.class1, body.results.map((r) => r.studentId)],
+      );
+      expect(rows.map((r) => r.status)).toEqual(['pending_payment', 'pending_payment']);
+      // 選班這條路徑的孩子也照 Excel 寫學校（跟不選班那條同一個比對）
+      const schools = await q<{ name: string | null }>(
+        `select sc.name from students s left join schools sc on sc.id = s.school_id
+          where s.id = any($1::uuid[])`,
+        [body.results.map((r) => r.studentId)],
+      );
+      expect(schools.map((r) => r.name)).toEqual(['某國小', '某國小']);
+      expect(body.invoicedTotal).toBe(rows.reduce((s, r) => s + Number(r.amount), 0));
+      expect(body.invoicedTotal).toBeGreaterThan(0);
+      // 症狀本身：受限者自己匯入的人找得到
+      const parentId = body.results[0]!.parentId;
+      expect((await call('c1', 'GET', `/${parentId}`)).status).toBe(200);
+      const list = JSON.stringify(await (await call('c1', 'GET', '?pageSize=100')).json());
+      expect(list).toContain(parentId);
+    });
+
+    it('名額不夠：400 OVER_QUOTA，學生、報名都沒建，這次新建的家長帳號收回', async () => {
+      await q('update classes set max_students = 0 where id = $1', [fx.class1]);
+      try {
+        const p = phone();
+        const res = await send('c1', '/api/parents/batch-import', {
+          rows: [newRow(p, '戊')],
+          enroll: enrollC1(),
+        });
+        expect(res.status).toBe(400);
+        expect(((await res.json()) as { code: string }).code).toBe('OVER_QUOTA');
+        expect(await parentsWithPhone(p)).toBe(0);
+        const [u] = await q<{ n: number }>('select count(*)::int n from ba_user where phone = $1', [
+          p,
+        ]);
+        expect(u!.n).toBe(0);
+        const [st] = await q<{ n: number }>(
+          "select count(*)::int n from students where org_id = $1 and name = '戊'",
+          [ctx.orgId],
+        );
+        expect(st!.n).toBe(0);
+      } finally {
+        await q('update classes set max_students = 20 where id = $1', [fx.class1]);
+      }
+    });
+
+    it('不受限可以不選班：只建人，孩子沒有報名（照舊）', async () => {
+      const p = phone();
+      const res = await send('all', '/api/parents/batch-import', { rows: [newRow(p, '己')] });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        enrolledCount: number;
+        results: { status: string; studentId: string }[];
+      };
+      expect(body.results[0]!.status).toBe('success');
+      expect(body.enrolledCount).toBe(0);
+      const [e] = await q<{ n: number }>(
+        'select count(*)::int n from enrollments where student_id = $1',
+        [body.results[0]!.studentId],
+      );
+      expect(e!.n).toBe(0);
+    });
+  });
+
   const row = async () =>
     (
       await q<{ status: string; notes: string | null }>(

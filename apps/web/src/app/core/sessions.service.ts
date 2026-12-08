@@ -170,6 +170,14 @@ export interface ChangeLogEntry {
   isBatch: boolean;
   /** 同一次批次共用（#1195）；單堂與 #1195 之前的舊資料為 null。分組優先用它 */
   batchId: string | null;
+  /** 該堂的班；一批跨班時依班加總通知數（#2759） */
+  classId?: string | null;
+  /** 通知到幾位家長（該堂所屬班）；null／缺＝還沒寫回，不寫任何話（#2759） */
+  notifiedCount?: number | null;
+  /** 其中已讀幾位 */
+  readCount?: number | null;
+  /** 最後一次發家長通知失敗；有值時寫「通知沒發出去」＋〔重發〕 */
+  notifyError?: string | null;
 }
 
 export interface ChangeLogParams {
@@ -272,6 +280,14 @@ export interface BatchActionResult {
 export class SessionsService {
   private readonly http = inject(HttpClient);
   private readonly endpoint = `${environment.apiUrl}/api/sessions`;
+
+  /** 重發這筆課務異動的家長通知，只補沒收到的人（#2759；一批會整批重發） */
+  retryChangeNotice(changeId: string) {
+    return this.http.post<{ data: { notifiedCount: number | null; notifyError: string | null } }>(
+      `${this.endpoint}/changes/${changeId}/notify-retry`,
+      {},
+    );
+  }
 
   list(params: SessionQueryParams): Observable<{
     data: Session[];

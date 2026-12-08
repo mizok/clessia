@@ -15,6 +15,7 @@ import { PageOpenComponent } from '@shared/components/page-open/page-open.compon
 import { endOfMonth, format, parseISO, startOfMonth, subMonths } from 'date-fns';
 import { PagerComponent } from '@shared/components/pager/pager.component';
 
+import { AuthService } from '@core/auth.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { CampusScopeNoteComponent } from '@shared/components/campus-scope-note/campus-scope-note.component';
 import { SessionsService, type ChangeLogEntry } from '@core/sessions.service';
@@ -70,6 +71,9 @@ export class ChangesComponent {
   private readonly campusCtx = inject(CampusContextService);
   private readonly clock = inject(SystemClockService);
   private readonly destroyRef = inject(DestroyRef);
+  /** 重發家長通知要做異動的權限（同 API mount，#2759） */
+  protected readonly canRetryNotice = inject(AuthService).hasPermission('manage_courses');
+  protected readonly retryingKey = signal<string | null>(null);
 
   protected readonly scheduleLink = RoutesCatalog.ADMIN_SESSIONS.absolutePath;
 
@@ -170,8 +174,20 @@ export class ChangesComponent {
     };
   }
 
-  private load(): void {
-    this.loading.set(true);
+  /** #2759：重發完安靜重抓這一頁（不閃骨架），那一則換成新的通知數或仍寫「通知沒發出去」 */
+  protected retryNotice({ key, changeId }: { key: string; changeId: string }): void {
+    this.retryingKey.set(key);
+    this.sessionsService
+      .retryChangeNotice(changeId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => this.load(true),
+        error: () => this.load(true),
+      });
+  }
+
+  private load(quiet = false): void {
+    if (!quiet) this.loading.set(true);
     this.loadError.set(false);
 
     this.sessionsService
@@ -189,8 +205,10 @@ export class ChangesComponent {
           this.entries.set(res.data);
           this.total.set(res.meta.total);
           this.loading.set(false);
+          this.retryingKey.set(null);
         },
         error: () => {
+          this.retryingKey.set(null);
           this.entries.set([]);
           this.total.set(0);
           this.loadError.set(true);

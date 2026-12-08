@@ -279,7 +279,7 @@ export type BatchFirstInvoiceOutcome =
   | { readonly status: 'done'; readonly enrolled: readonly BatchFirstInvoiceRow[] };
 
 /** 交易中途某人不符 → 丟這個讓 `withTx` 回滾整批，外面再轉回 outcome */
-class BatchAbort extends Error {
+export class BatchAbort extends Error {
   constructor(readonly outcome: BatchFirstInvoiceOutcome) {
     super(outcome.status);
   }
@@ -294,59 +294,72 @@ export async function batchEnrollWithFirstInvoices(
   pool: Pool,
   input: BatchFirstInvoiceInput,
 ): Promise<BatchFirstInvoiceOutcome> {
-  const ids = [...new Set(input.studentIds)];
   try {
-    return await withTx(pool, async (db): Promise<BatchFirstInvoiceOutcome> => {
-      const seats = await lockClassSeats(db, {
-        orgId: input.orgId,
-        classId: input.classId,
-        studentIds: ids,
-      });
-      if (seats.status === 'not-found') return { status: 'not-found' };
-      if (input.scope !== null && !input.scope.includes(seats.campusId)) {
-        return { status: 'not-found' };
-      }
-      if (seats.status === 'over-quota') {
-        const { quota, currentActive, adding } = seats;
-        return { status: 'over-quota', quota, currentActive, adding };
-      }
-      const enrolled: BatchFirstInvoiceRow[] = [];
-      for (const studentId of ids) {
-        const r = await enrollWithFirstInvoice(db, {
-          orgId: input.orgId,
-          userId: input.userId,
-          studentId,
-          classId: input.classId,
-          billingMode: input.billingMode,
-          feeTemplateId: input.feeTemplateId,
-          // 照方案價：沒有議價、沒有改首期，所以也用不到財務權限
-          agreedAmount: null,
-          adjustmentNote: null,
-          effectiveFrom: input.effectiveFrom,
-          effectiveTo: null,
-          amount: null,
-          amountNote: null,
-          issuedAt: input.issuedAt,
-          dueDate: null,
-          sessionCount: input.sessionCount,
-          notes: null,
-          canSetPrice: false,
-        });
-        if (r.status === 'already-enrolled') continue;
-        if (r.status !== 'done') {
-          if (r.status === 'invalid-fee-template' || r.status === 'no-billing-period') {
-            throw new BatchAbort({ status: r.status });
-          }
-          // 照方案價時 amount-note-required／finance-required 不會發生；剩下的就是 0 元沒原因
-          throw new BatchAbort({ status: 'zero-amount-note-required' });
-        }
-        const { enrollmentId, invoiceId, invoiceNo, amount, dueDate } = r;
-        enrolled.push({ studentId, enrollmentId, invoiceId, invoiceNo, amount, dueDate });
-      }
-      return { status: 'done', enrolled };
+    return await withTx(pool, async (db) => {
+      const r = await batchEnrollInTx(db, input);
+      if (r.status !== 'done') throw new BatchAbort(r);
+      return r;
     });
   } catch (err) {
     if (err instanceof BatchAbort) return err.outcome;
     throw err;
   }
+}
+
+/**
+ * 同上，在**呼叫端的交易**裡跑（家長匯入要跟建學生同一個交易，#2849）。
+ * 回 `done` 以外時前面幾人可能已經寫入：呼叫端**一定要丟例外回滾**（可丟 `BatchAbort`）。
+ */
+export async function batchEnrollInTx(
+  db: PoolClient,
+  input: BatchFirstInvoiceInput,
+): Promise<BatchFirstInvoiceOutcome> {
+  const ids = [...new Set(input.studentIds)];
+  const seats = await lockClassSeats(db, {
+    orgId: input.orgId,
+    classId: input.classId,
+    studentIds: ids,
+  });
+  if (seats.status === 'not-found') return { status: 'not-found' };
+  if (input.scope !== null && !input.scope.includes(seats.campusId)) {
+    return { status: 'not-found' };
+  }
+  if (seats.status === 'over-quota') {
+    const { quota, currentActive, adding } = seats;
+    return { status: 'over-quota', quota, currentActive, adding };
+  }
+  const enrolled: BatchFirstInvoiceRow[] = [];
+  for (const studentId of ids) {
+    const r = await enrollWithFirstInvoice(db, {
+      orgId: input.orgId,
+      userId: input.userId,
+      studentId,
+      classId: input.classId,
+      billingMode: input.billingMode,
+      feeTemplateId: input.feeTemplateId,
+      // 照方案價：沒有議價、沒有改首期，所以也用不到財務權限
+      agreedAmount: null,
+      adjustmentNote: null,
+      effectiveFrom: input.effectiveFrom,
+      effectiveTo: null,
+      amount: null,
+      amountNote: null,
+      issuedAt: input.issuedAt,
+      dueDate: null,
+      sessionCount: input.sessionCount,
+      notes: null,
+      canSetPrice: false,
+    });
+    if (r.status === 'already-enrolled') continue;
+    if (r.status !== 'done') {
+      if (r.status === 'invalid-fee-template' || r.status === 'no-billing-period') {
+        return { status: r.status };
+      }
+      // 照方案價時 amount-note-required／finance-required 不會發生；剩下的就是 0 元沒原因
+      return { status: 'zero-amount-note-required' };
+    }
+    const { enrollmentId, invoiceId, invoiceNo, amount, dueDate } = r;
+    enrolled.push({ studentId, enrollmentId, invoiceId, invoiceNo, amount, dueDate });
+  }
+  return { status: 'done', enrolled };
 }
