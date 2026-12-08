@@ -153,7 +153,7 @@ describe('billStudent —— 擋點在「已開過濾」之後（C5）', () => {
     studentId: 's-paused',
     issuedAt: '2026-01-20',
     dueDate: '2026-02-03',
-    invoiceNote: '期繳帳務作業',
+    invoiceNote: '〔春〕帳務作業',
     periodMonth: null,
     billingPeriodId: PERIOD,
     range: { start: '2026-02-01', end: '2026-07-31' },

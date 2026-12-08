@@ -483,11 +483,41 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       await setup({
         permissions: ALL,
         unbilled: [
-          { periodId: 'p1', name: '一月', startDate: '2026-12-15' } as UpcomingUnbilledPeriod,
+          {
+            periodId: 'p1',
+            name: '一月',
+            startDate: '2026-12-15',
+            stage: 'upcoming',
+          } as UpcomingUnbilledPeriod,
         ],
       });
-      expect(qa('todo-row').map((r) => r.textContent)).toEqual([expect.stringContaining('待開單')]);
+      expect(qa('todo-row').map((r) => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+        '一月 12/15 起進入繳費期間，帳單還沒開 去開',
+      ]);
       expect(text('todo-tail')).toBe('沒有逾期帳單。');
+    });
+
+    // 開帳入口搬家④：一期一列一句話、不標數字（同帳務頁待辦）
+    it('待開單一期一列：還沒開始／已開始／已結束各一句', async () => {
+      await setup({
+        permissions: ALL,
+        unbilled: [
+          { periodId: 'a', name: '下學期', startDate: '2027-02-01', stage: 'upcoming' },
+          { periodId: 'b', name: '寒假班', startDate: '2026-12-01', stage: 'started' },
+          { periodId: 'c', name: '秋季', startDate: '2026-09-01', stage: 'ended' },
+        ] as UpcomingUnbilledPeriod[],
+      });
+      const unbilledRows = qa('todo-row').filter((r) => r.textContent?.includes('帳單還沒開'));
+      expect(unbilledRows.map((r) => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+        '下學期 2/1 起進入繳費期間，帳單還沒開 去開',
+        '寒假班 已進入繳費期間，帳單還沒開 去開',
+        '秋季 已結束，帳單還沒開 去開',
+      ]);
+      expect(unbilledRows.map((r) => r.getAttribute('href'))).toEqual([
+        '/admin/payments?billingRun=period&periodId=a',
+        '/admin/payments?billingRun=period&periodId=b',
+        '/admin/payments?billingRun=period&periodId=c',
+      ]);
     });
 
     // 開帳入口搬家（12-07）：開帳單在帳務頁，點了開那一期
