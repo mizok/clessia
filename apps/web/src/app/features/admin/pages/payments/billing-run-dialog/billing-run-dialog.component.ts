@@ -23,7 +23,7 @@ import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.
 
 /**
  * 開帳單（原餐費頁的「月結」，開帳入口搬家 12-07）：先挑「要開哪一筆」→ 看預覽（會開幾張、多少錢、
- * 誰不開）→ 按「開 N 張帳單」。規格見 kb/wiki/specs/admin/finance/payments.md「開帳單」。
+ * 誰不開）→ 按「開 N 張帳單」。規格見 kb/wiki/specs/admin/finance/payments.md「整批開帳」（J11）。
  *
  * **開帳是冪等的**：已經開過的不會再開，之後補登的便當下次會一起開 —— 所以同一筆可以重複按，
  * 畫面上要講出來（「這個月到底開過沒」正是行政會猶豫的地方）。
@@ -73,7 +73,7 @@ export function activePeriods(periods: readonly BillingPeriod[], todayTaipei: st
     .sort((a, b) => a.startDate.localeCompare(b.startDate));
 }
 
-/** 這筆還有沒有要開的（工具列「開帳單 N」的 N 數這個） */
+/** 這筆還有沒有要開的（工具列「整批開帳 N」的 N 數這個） */
 export const hasPending = (p: BillingRunPreview): boolean => p.students > 0;
 
 const money = (n: number) => n.toLocaleString('en-US');

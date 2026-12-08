@@ -187,6 +187,11 @@ describe('BillingRunDialogComponent', () => {
     );
   });
 
+  it('標題「整批開帳」（擁有者 12-08 定名）', async () => {
+    await create({});
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('整批開帳');
+  });
+
   it('沒有要開的：寫出來、鈕不能按、不送', async () => {
     await create({});
     expect(text('[data-testid="run-preview"]')).toContain('沒有要開的帳單');

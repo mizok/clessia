@@ -210,7 +210,7 @@ export class PaymentsPage implements OnInit {
   /** 營收報表的「看逾期帳單」帶過來的（#1314 RP3）：`?due=overdue|outstanding|dueSoon` */
   readonly due = input<string | undefined>();
   /**
-   * 一進頁就打開「開帳單」（開帳入口搬家 12-07）：`?billingRun=month`（餐費頁月結鈕）、
+   * 一進頁就打開「整批開帳」（開帳入口搬家 12-07）：`?billingRun=month`（餐費頁月結鈕）、
    * `?billingRun=period&periodId=…`（儀表板待開單卡片，#1293：卡片說的那一期就是點進來開的那一期）
    */
   readonly billingRun = input<string | undefined>();
@@ -1274,7 +1274,7 @@ export class PaymentsPage implements OnInit {
   }
 
   /**
-   * 工具列「開帳單 N」的 N：對話框「要開哪一筆」清單（本月與前兩個月＋清單裡的期）還有要開的筆數。
+   * 工具列「整批開帳 N」的 N：對話框「要開哪一筆」清單（本月與前兩個月＋清單裡的期）還有要開的筆數。
    * 讀不到就不標數字（鈕照樣能按）。開帳的範圍跟權限走、不跟頂欄分校，所以換分校不重讀
    */
   protected readonly pendingRuns = signal<number | null>(null);
