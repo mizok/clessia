@@ -20,7 +20,7 @@ import { ContactLogsService, type ContactChannel } from '@core/contact-logs.serv
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { SystemClockService } from '@core/system-clock.service';
 import {
-  INVOICE_ITEM_TYPE_LABELS,
+  invoiceItemLabel,
   INVOICE_STATUS_LABELS,
   InvoicesService,
   PAYMENT_METHOD_LABELS,
@@ -92,7 +92,7 @@ export class InvoiceDetailDialogComponent {
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig);
 
-  protected readonly INVOICE_ITEM_TYPE_LABELS = INVOICE_ITEM_TYPE_LABELS;
+  protected readonly invoiceItemLabel = invoiceItemLabel;
   protected readonly INVOICE_STATUS_LABELS = INVOICE_STATUS_LABELS;
   protected readonly PAYMENT_METHOD_LABELS = PAYMENT_METHOD_LABELS;
 

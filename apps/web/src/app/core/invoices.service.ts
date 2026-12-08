@@ -20,7 +20,13 @@ import { environment } from '@env/environment';
 export type InvoiceStatus = 'unpaid' | 'partial' | 'paid' | 'void' | 'overrefunded';
 
 /** `trial`＝試聽單（④）：只由安排試聽開，手開與加明細不收 */
-export type InvoiceItemType = 'tuition' | 'meal' | 'session_pack' | 'adjustment' | 'trial';
+export type InvoiceItemType =
+  | 'tuition'
+  | 'meal'
+  | 'session_pack'
+  | 'misc'
+  | 'adjustment'
+  | 'trial';
 export type PaymentKind = 'payment' | 'refund';
 export type PaymentMethod = 'cash' | 'transfer';
 
@@ -42,13 +48,20 @@ export function isOpenInvoice(status: InvoiceStatus): boolean {
   return status === 'unpaid' || status === 'partial';
 }
 
-export const INVOICE_ITEM_TYPE_LABELS: Readonly<Record<InvoiceItemType, string>> = {
+/** 「調整」不在這裡 —— 依正負寫「折扣」／「補收」（擁有者 12-08），一律走 `invoiceItemLabel` */
+export const INVOICE_ITEM_TYPE_LABELS: Readonly<Record<Exclude<InvoiceItemType, 'adjustment'>, string>> = {
   tuition: '學費',
   meal: '餐費',
   session_pack: '堂數包',
-  adjustment: '調整',
+  misc: '雜項',
   trial: '試聽',
 };
+
+/** 明細類型的字：調整（DB 的 adjustment）負數寫「折扣」、正數寫「補收」（擁有者 12-08） */
+export function invoiceItemLabel(item: { type: InvoiceItemType; amount: number }): string {
+  if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
+  return INVOICE_ITEM_TYPE_LABELS[item.type];
+}
 
 export const PAYMENT_METHOD_LABELS: Readonly<Record<PaymentMethod, string>> = {
   cash: '現金',
