@@ -10,6 +10,12 @@ import { ProgressSpinnerModule } from 'primeng/progressspinner';
 import { TableModule } from 'primeng/table';
 import { TagModule } from 'primeng/tag';
 import { AppVersionService } from '@core/app-version.service';
+import { AuthService } from '@core/auth.service';
+import { ClassesService, type Class } from '@core/classes.service';
+import type { BatchPlan } from '@core/enrollments.service';
+import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
+import { todayLocal } from '@shared/utils/session-time.util';
+import { BatchPlanFieldsComponent } from '../../enrollments/batch-plan-fields/batch-plan-fields.component';
 import { importFileTooLarge } from '@shared/utils/import-file-limit.util';
 /**
  * **`xlsx` 只在真的要解析檔案時才載入。**
@@ -86,6 +92,8 @@ interface ParsedRow {
     TagModule,
     ProgressSpinnerModule,
     InlineNoticeComponent,
+    SelectFieldComponent,
+    BatchPlanFieldsComponent,
   ],
   templateUrl: './parent-import-dialog.component.html',
 })
@@ -97,9 +105,67 @@ export class ParentImportDialogComponent {
   /** 頁面傳進來的 `onImported`（#1007）。可選：對話框單獨測試時沒有 */
   private readonly config = inject(DynamicDialogConfig, { optional: true }) as DynamicDialogConfig<{
     onImported?: () => void;
+    /** 結果頁點家長名字（#2849）：頁面開家長詳情 */
+    openParent?: (parent: { id: string; name: string }) => void;
+    /** 結果頁〔登入連結〕：頁面產生 QR／連結 */
+    issueLoginLink?: (parent: { id: string; name: string }) => void;
   }> | null;
   private readonly parentsService = inject(ParentsService);
   private readonly version = inject(AppVersionService);
+
+  /**
+   * #2849：孩子沒報名就不屬於任何分校 —— 受分校限制的人匯入完自己找不回來，所以他們**一定要選班**
+   * （判準同後端：沒有 `all_campuses` 的管理員受限；後端 400 CLASS_REQUIRED 再守一次）。
+   * 不受限的人可以不選，孩子在學生頁「未報名」、家長在「孩子未報名」找得到。
+   */
+  protected readonly classRequired = !inject(AuthService).hasPermission('all_campuses');
+  /** '' ＝ 先不報名（只有不受限的人有這個選項） */
+  protected readonly classId = signal<string | null>(null);
+  protected readonly plan = signal<BatchPlan | null>(null);
+  protected readonly today = todayLocal();
+  private readonly classes = signal<readonly Class[]>([]);
+  protected readonly classOptions = computed(() => [
+    ...(this.classRequired ? [] : [{ label: '先不報名，只建家長和孩子', value: '' }]),
+    ...this.classes().map((c) => ({
+      label:
+        [c.courseName, c.name].filter(Boolean).join(' ') +
+        (c.campusName ? `（${c.campusName}）` : ''),
+      value: c.id,
+    })),
+  ]);
+  /** 還差什麼才能送出；null＝可以送 */
+  protected readonly enrollMissing = computed(() => {
+    const id = this.classId();
+    if (!id) return this.classRequired ? '還沒選班' : null;
+    return this.plan() ? null : '還沒填好方案';
+  });
+  /** 伺服器擋下整批（名額、方案…）的原因，照原文顯示 */
+  protected readonly submitError = signal<string | null>(null);
+  /** 結果頁：這次匯入到的家長（去重、照 Excel 順序） */
+  protected readonly importedParents = computed(() => {
+    const result = this.submitResult();
+    if (!result) return [];
+    const seen = new Map<string, { id: string; name: string; children: string[] }>();
+    for (const r of result.results) {
+      if (r.status !== 'success' || !r.parentId) continue;
+      const row = this.submittedRows()[r.rowIndex];
+      const entry = seen.get(r.parentId) ?? {
+        id: r.parentId,
+        name: row?.parentName ?? '',
+        children: [],
+      };
+      if (row) entry.children.push(row.studentName);
+      seen.set(r.parentId, entry);
+    }
+    return [...seen.values()];
+  });
+  private readonly submittedRows = signal<BatchImportRow[]>([]);
+
+  constructor() {
+    inject(ClassesService)
+      .list({ isActive: true, pageSize: 0 })
+      .subscribe({ next: (res) => this.classes.set(res.data), error: () => undefined });
+  }
 
   /** 殼的標題：開窗端的 header（開窗端 `showHeader: false`） */
   protected readonly title = this.config?.header ?? '匯入家長';
@@ -254,14 +320,19 @@ export class ParentImportDialogComponent {
       };
     });
     this.submittedIndexes.set(importableRows.map((row) => row.index));
+    this.submittedRows.set(batchRows);
 
-    if (batchRows.length === 0) return;
+    if (batchRows.length === 0 || this.enrollMissing()) return;
+    const classId = this.classId();
+    const plan = this.plan();
+    const enroll = classId && plan ? { classId, ...plan } : undefined;
 
     this.submitting.set(true);
+    this.submitError.set(null);
     this.step.set(3);
 
     this.parentsService
-      .batchImport(batchRows)
+      .batchImport(batchRows, enroll)
       .pipe(finalize(() => this.submitting.set(false)))
       .subscribe({
         next: (result) => {
@@ -279,9 +350,20 @@ export class ParentImportDialogComponent {
         },
         error: (error: unknown) => {
           console.error('[batch-import] HTTP error:', error);
+          // 整批沒建（名額不夠、方案不符…）：伺服器的原因照原文，對話框留在名單這一步
+          const message = (error as { error?: { error?: string } })?.error?.error;
+          this.submitError.set(message ?? '匯入沒有完成，請再試一次');
           this.step.set(2);
         },
       });
+  }
+
+  protected openParent(parent: { id: string; name: string }): void {
+    this.config?.data?.openParent?.(parent);
+  }
+
+  protected issueLoginLink(parent: { id: string; name: string }): void {
+    this.config?.data?.issueLoginLink?.(parent);
   }
 
   protected onClose(): void {

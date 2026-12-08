@@ -1,6 +1,8 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { chunkByUrlLength, inChunks } from '../lib/in-chunks';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Context } from 'hono';
+import type { PoolClient } from 'pg';
 import { getAuth } from '../lib/get-auth';
 import { mintLoginLinkForRequest } from './login-links/mint';
 import { requireAdminMiddleware } from '../middleware/auth';
@@ -24,6 +26,13 @@ import { inOrg } from '../lib/org-scope';
 import { checkChildren, replaceParentChildren } from '../lib/parent-children';
 import { invalidateIdentity } from '../lib/identity-cache';
 import { withTx } from '../lib/pg-tx';
+import {
+  BatchAbort,
+  batchEnrollInTx,
+  type BatchFirstInvoiceOutcome,
+} from '../lib/enrollment-first-invoice';
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { BatchPlanFields, batchPlanError, requireBatchSessionCount } from './enrollments';
 import {
   decideExistingAccount,
   findExistingAccounts,
@@ -1651,6 +1660,63 @@ app.openapi(
   },
 );
 
+/** 建一位學生＋掛到家長（主要聯絡人），在呼叫端的交易裡 */
+async function insertStudentWithParent(
+  db: PoolClient,
+  orgId: string,
+  parentId: string,
+  row: z.infer<typeof BatchImportRowSchema>,
+  schoolId: string | null,
+): Promise<string> {
+  const id = await insertStudent(db, orgId, row, schoolId);
+  await db.query(
+    `INSERT INTO parent_student_relations (parent_id, student_id, is_primary, relation)
+     VALUES ($1, $2, true, NULL)`,
+    [parentId, id],
+  );
+  return id;
+}
+
+async function insertStudent(
+  db: PoolClient,
+  orgId: string,
+  row: z.infer<typeof BatchImportRowSchema>,
+  schoolId: string | null,
+): Promise<string> {
+  const { rows: created } = await db.query<{ id: string }>(
+    `INSERT INTO students (org_id, name, grade, school_id, birthday, gender, is_active)
+     VALUES ($1, $2, $3, $4, $5, $6, true) RETURNING id`,
+    [
+      orgId,
+      row.studentName,
+      row.studentGrade,
+      schoolId,
+      row.studentBirthday ?? null,
+      row.studentGender ?? null,
+    ],
+  );
+  return created[0]!.id;
+}
+
+type EnrollFailure = Exclude<BatchFirstInvoiceOutcome, { status: 'done' }>;
+
+function enrollFailureResponse(c: Context<AppEnv>, outcome: EnrollFailure) {
+  switch (outcome.status) {
+    case 'not-found':
+      return c.json({ error: '找不到這個班', code: 'CLASS_NOT_FOUND' }, 404);
+    case 'over-quota':
+      return c.json(
+        {
+          error: `班級名額不夠：上限 ${outcome.quota} 人、已報 ${outcome.currentActive} 人、這次 ${outcome.adding} 人`,
+          code: 'OVER_QUOTA',
+        },
+        400,
+      );
+    default:
+      return batchPlanError(c, outcome.status);
+  }
+}
+
 // ============================================================
 // POST /api/parents/batch-import
 // ============================================================
@@ -1672,9 +1738,19 @@ const BatchImportRowSchema = z
   })
   .openapi('BatchImportRow');
 
+/**
+ * 匯入時順便報名到一個班（#2849）：每位**新建的孩子**報名並開第一張，整批一個方案、照方案價
+ * （同批次報名 #2870）。**受分校限制的人必填**：孩子沒報名就不屬於任何分校，受限者匯入完自己找不回來
+ */
+const BatchImportEnrollSchema = z
+  .object({ classId: DbUuidSchema, ...BatchPlanFields })
+  .superRefine(requireBatchSessionCount)
+  .openapi('BatchImportEnroll');
+
 const BatchImportBodySchema = z
   .object({
     rows: z.array(BatchImportRowSchema).min(1).max(500),
+    enroll: BatchImportEnrollSchema.optional(),
   })
   .openapi('BatchImportBody');
 
@@ -1692,6 +1768,9 @@ const BatchImportResponseSchema = z
   .object({
     parentsCreated: z.number(),
     studentsCreated: z.number(),
+    /** 有帶 `enroll` 時：報名幾人（＝開幾張）、首期合計 */
+    enrolledCount: z.number(),
+    invoicedTotal: z.number(),
     results: z.array(BatchImportResultItemSchema),
   })
   .openapi('BatchImportResponse');
@@ -1712,17 +1791,77 @@ app.openapi(
         content: { 'application/json': { schema: BatchImportResponseSchema } },
       },
       400: {
-        description: '請求格式錯誤',
+        description:
+          '請求格式錯誤；CLASS_REQUIRED（受限者沒選班）；報名不成（OVER_QUOTA／INVALID_FEE_TEMPLATE／ZERO_AMOUNT_NOTE_REQUIRED）時整批沒建',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       403: { description: '權限不足', content: { 'application/json': { schema: ErrorSchema } } },
+      404: {
+        description: 'CLASS_NOT_FOUND（班不存在或不在範圍內）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      409: {
+        description: 'NO_BILLING_PERIOD：整批沒建',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
   async (c) => {
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
     const body = c.req.valid('json');
-    const { rows } = body;
+    const { rows, enroll } = body;
+    const scope = getCampusScope(c);
+
+    // #2849：受限者匯入的孩子一定要報名到他範圍內的班，否則匯入完自己看不到（家長、學生都不屬於任何分校）。
+    // 班的範圍由下面的試跑驗（`batchEnrollInTx` 鎖班時判，範圍外跟不存在一樣，c1）
+    if (scope !== null && !enroll) {
+      return c.json(
+        {
+          error: '你只管部分分校：匯入時要選一個班，孩子報名後你才找得到他們',
+          code: 'CLASS_REQUIRED',
+        },
+        400,
+      );
+    }
+    const pool = getAuth(c).pool;
+    const enrollInput = (studentIds: string[]) => ({
+      orgId,
+      userId: c.get('userId'),
+      classId: enroll!.classId,
+      scope,
+      studentIds,
+      billingMode: enroll!.billingMode,
+      feeTemplateId: enroll!.feeTemplateId,
+      effectiveFrom: getCurrentTaipeiDateString(),
+      issuedAt: getCurrentTaipeiDateString(),
+      sessionCount: enroll!.sessionCount ?? null,
+    });
+    if (enroll) {
+      if (!pool) return c.json({ error: '伺服器錯誤', code: 'DB_POOL_UNAVAILABLE' }, 500);
+      /**
+       * **報名試跑，在建任何家長帳號之前**：名額、方案、期、0 元不符要整批不建 —— 但家長帳號建了就收不回
+       * （`removeUser` 在本專案必定 403，見 `lib/orphan-auth-user.ts`），留下沒孩子的家長，受限者重匯會撞
+       * 「不在範圍內」。所以用同一套開單算法在交易裡跑一次，再整個回滾（單號是計數表，回滾不跳號）。
+       * ponytail: 名額用列數估（含之後才發現重複、失敗的列），少數情況會多擋；要精準得等 Step 3 再判
+       */
+      let dry: BatchFirstInvoiceOutcome;
+      try {
+        dry = await withTx(pool, async (db) => {
+          const ids: string[] = [];
+          for (const row of rows) ids.push(await insertStudent(db, orgId, row, null));
+          throw new BatchAbort(await batchEnrollInTx(db, enrollInput(ids)));
+        });
+      } catch (err) {
+        if (!(err instanceof BatchAbort)) {
+          console.error('[batch-import] 報名試跑失敗', err);
+          return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
+        }
+        dry = err.outcome;
+      }
+      if (dry.status !== 'done') return enrollFailureResponse(c, dry);
+    }
 
     /**
      * **#821：這支端點不只建立新家長 —— 同名同聯絡時會 match 到既有家長，
@@ -1732,7 +1871,7 @@ app.openapi(
      * 在迴圈外算一次（不是每一筆各算一次）—— 50 列的匯入會變成 100 支查詢。
      * `null` = 不受分校限制。
      */
-    const scopedParentIds = await resolveScopedParentIds(supabase, getCampusScope(c));
+    const scopedParentIds = await resolveScopedParentIds(supabase, scope);
 
     // 結果陣列
     const results: Array<{
@@ -2040,6 +2179,12 @@ app.openapi(
       }
     }
 
+    const pendingStudents: Array<{
+      rowIndex: number;
+      parentId: string;
+      row: (typeof rows)[number];
+      schoolId: string | null;
+    }> = [];
     for (let i = 0; i < rows.length; i++) {
       // 已處理過（失敗的）rows 跳過
       if (results.find((r) => r.rowIndex === i)) continue;
@@ -2090,31 +2235,18 @@ app.openapi(
           }
         }
 
+        const studentSchoolId = schoolIdByName.get(row.studentSchool.trim()) ?? null;
+        // 要報名：孩子留到下面跟報名同一個交易建（一人不符整批不寫）
+        if (enroll) {
+          pendingStudents.push({ rowIndex: i, parentId, row, schoolId: studentSchoolId });
+          continue;
+        }
         // INSERT students ＋ parent_student_relations：一個交易（#1845）。原本兩個 PostgREST 請求，
         // 關聯失敗時靠 best-effort 刪學生回滾 —— 刪失敗就留下一個沒有家長的學生
-        const studentSchoolId = schoolIdByName.get(row.studentSchool.trim()) ?? null;
-        const pool = getAuth(c).pool;
         if (!pool) throw new Error('建立學生失敗，請稍後再試');
-        const studentId = await withTx(pool, async (db) => {
-          const { rows: created } = await db.query<{ id: string }>(
-            `INSERT INTO students (org_id, name, grade, school_id, birthday, gender, is_active)
-             VALUES ($1, $2, $3, $4, $5, $6, true) RETURNING id`,
-            [
-              orgId,
-              row.studentName,
-              row.studentGrade,
-              studentSchoolId,
-              row.studentBirthday ?? null,
-              row.studentGender ?? null,
-            ],
-          );
-          await db.query(
-            `INSERT INTO parent_student_relations (parent_id, student_id, is_primary, relation)
-             VALUES ($1, $2, true, NULL)`,
-            [parentId, created[0]!.id],
-          );
-          return created[0]!.id;
-        }).catch((err: unknown) => {
+        const studentId = await withTx(pool, (db) =>
+          insertStudentWithParent(db, orgId, parentId, row, studentSchoolId),
+        ).catch((err: unknown) => {
           console.error(`[batch-import] Step3 row=${i} INSERT student/relation error:`, err);
           throw new Error('建立學生失敗，請稍後再試');
         });
@@ -2128,10 +2260,67 @@ app.openapi(
       }
     }
 
+    // ────────────────────────────────────────────────────────
+    // Step 4（#2849，有選班時）：新孩子＋關係＋報名＋第一張，同一個交易
+    // ────────────────────────────────────────────────────────
+    let enrolledCount = 0;
+    let invoicedTotal = 0;
+    if (enroll && pendingStudents.length > 0) {
+      let outcome: BatchFirstInvoiceOutcome;
+      let created: string[] = [];
+      try {
+        ({ outcome, created } = await withTx(pool!, async (db) => {
+          const ids: string[] = [];
+          for (const p of pendingStudents) {
+            ids.push(await insertStudentWithParent(db, orgId, p.parentId, p.row, p.schoolId));
+          }
+          const r = await batchEnrollInTx(db, enrollInput(ids));
+          if (r.status !== 'done') throw new BatchAbort(r);
+          return { outcome: r, created: ids };
+        }));
+      } catch (err) {
+        if (!(err instanceof BatchAbort)) {
+          console.error('[batch-import] Step4 enroll failed', err);
+          return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
+        }
+        outcome = err.outcome;
+      }
+      // 試跑過了還不成＝跟別人同時報滿（競態）：孩子沒建，這次新建的家長留著（收不回，見上）
+      if (outcome.status !== 'done') return enrollFailureResponse(c, outcome);
+      pendingStudents.forEach((p, k) =>
+        results.push({
+          rowIndex: p.rowIndex,
+          status: 'success',
+          parentId: p.parentId,
+          studentId: created[k],
+        }),
+      );
+      studentsCreated += created.length;
+      enrolledCount = outcome.enrolled.length;
+      invoicedTotal = outcome.enrolled.reduce((sum, r) => sum + r.amount, 0);
+      logAudit(
+        supabase,
+        {
+          orgId,
+          userId: c.get('userId'),
+          resourceType: 'enrollment',
+          resourceId: enroll.classId,
+          resourceName: `家長匯入報名 / ${enrolledCount} 人`,
+          action: 'create',
+          details: {
+            class_id: enroll.classId,
+            student_ids: outcome.enrolled.map((r) => r.studentId),
+            count: enrolledCount,
+          },
+        },
+        waitUntilFrom(c),
+      );
+    }
+
     // 依 rowIndex 排序
     results.sort((a, b) => a.rowIndex - b.rowIndex);
 
-    return c.json({ parentsCreated, studentsCreated, results }, 200);
+    return c.json({ parentsCreated, studentsCreated, enrolledCount, invoicedTotal, results }, 200);
   },
 );
 

@@ -67,6 +67,34 @@ const fakePgPool = {
     release: () => undefined,
   }),
 };
+/**
+ * #2849：匯入時報名走 `batchEnrollInTx`（開單算法與名額判斷在 `contract/parents-scope-2493` 對真 DB 驗）。
+ * 這裡替成可設的結果，驗「試跑在建帳號之前、不成就什麼都不建」
+ */
+const enrollState = {
+  outcome: null as null | { status: string },
+  calls: 0,
+};
+vi.mock('../lib/enrollment-first-invoice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/enrollment-first-invoice')>()),
+  batchEnrollInTx: async (_db: unknown, input: { studentIds: string[] }) => {
+    enrollState.calls++;
+    return (
+      enrollState.outcome ?? {
+        status: 'done',
+        enrolled: input.studentIds.map((studentId) => ({
+          studentId,
+          enrollmentId: 'e',
+          invoiceId: 'i',
+          invoiceNo: null,
+          amount: 1000,
+          dueDate: '2026-12-22',
+        })),
+      }
+    );
+  },
+}));
+
 vi.mock('../lib/get-auth', () => ({
   getAuth: () => ({
     // #1845：noPool＝連線池不在（pg-pool-writes 規則 6）
@@ -614,6 +642,13 @@ describe('parents 的單筆端點 —— 越權回 403（#821）', () => {
  * 處置：**該筆失敗，不是整批失敗**。批次匯入既有的語意是逐筆
  * `results.push({ status })`，整批擋掉會讓一個越權列把其餘合法的列關在外面。
  */
+/** 受限者匯入一定要選班（#2849） */
+const ENROLL = {
+  classId: '77777777-7777-4777-8777-777777777777',
+  billingMode: 'monthly',
+  feeTemplateId: '55555555-5555-4555-8555-555555555555',
+};
+
 describe('POST /batch-import —— matched 到別校既有家長時該筆失敗（#821）', () => {
   const OTHER_PARENT = '88888888-8888-4888-8888-888888888888';
 
@@ -684,6 +719,7 @@ describe('POST /batch-import —— matched 到別校既有家長時該筆失敗
               studentSchool: '大安國中',
             },
           ],
+          ...(campusScope ? { enroll: ENROLL } : {}),
         }),
       },
       { PLACEHOLDER_EMAIL_DOMAIN: 'placeholder.invalid' },
@@ -1498,6 +1534,7 @@ describe('POST /batch-import —— retry 路徑驗範圍、學生＋關聯一�
     baCalls = 0;
     eqs = [];
     existingKid = false;
+    Object.assign(enrollState, { outcome: null, calls: 0 });
     authState.createUserError = 'User already registered';
     Object.assign(pgState, { throwOn: null, sent: [] });
   });
@@ -1547,7 +1584,10 @@ describe('POST /batch-import —— retry 路徑驗範圍、學生＋關聯一�
     };
   }
 
-  async function importOne(campusScope: readonly string[] | null) {
+  async function importOne(
+    campusScope: readonly string[] | null,
+    enroll: unknown = campusScope ? ENROLL : undefined,
+  ) {
     const writes: string[] = [];
     const app = new Hono();
     app.use('*', async (c, next) => {
@@ -1575,16 +1615,66 @@ describe('POST /batch-import —— retry 路徑驗範圍、學生＋關聯一�
               studentSchool: '大安國中',
             },
           ],
+          ...(enroll ? { enroll } : {}),
         }),
       },
       { PLACEHOLDER_EMAIL_DOMAIN: 'placeholder.invalid' },
     );
     const body = (await res.json()) as {
       studentsCreated: number;
+      code?: string;
       results: Array<{ status: string; error?: string; parentId?: string }>;
     };
-    return { body, writes };
+    return { status: res.status, body, writes };
   }
+
+  // #2849：受限者匯入的孩子沒報名，匯入完自己找不回來 —— 一定要選他範圍內的班
+  it('受限管理員沒選班 → 400 CLASS_REQUIRED，什麼都沒查、沒建', async () => {
+    const { status, body, writes } = await importOne(['campus-1'], null);
+    expect(status).toBe(400);
+    expect(body.code).toBe('CLASS_REQUIRED');
+    expect(baCalls).toBe(0);
+    expect(enrollState.calls).toBe(0);
+    expect(writes).toEqual([]);
+    expect(pgState.sent).toEqual([]);
+  });
+
+  it.each([
+    [{ status: 'not-found' }, 404, 'CLASS_NOT_FOUND'],
+    [{ status: 'over-quota', quota: 1, currentActive: 1, adding: 1 }, 400, 'OVER_QUOTA'],
+    [{ status: 'no-billing-period' }, 409, 'NO_BILLING_PERIOD'],
+  ])('報名試跑不成（%o）→ %i，在建任何帳號之前、試跑整個回滾', async (outcome, code, errCode) => {
+    enrollState.outcome = outcome;
+    const { status, body, writes } = await importOne(['campus-1']);
+    expect(status).toBe(code);
+    expect(body.code).toBe(errCode);
+    expect(baCalls).toBe(0);
+    expect(writes).toEqual([]);
+    expect(pgState.sent).toEqual(['BEGIN', 'INSERT INTO students', 'ROLLBACK']);
+  });
+
+  it('試跑成了：試跑回滾，之後孩子＋關係＋報名在同一個交易，回報名人數與合計', async () => {
+    // 不受限也可以選班：retry 對到既有家長 → 孩子走報名那條
+    const { status, body } = await importOne(null, ENROLL);
+    expect(status).toBe(200);
+    expect(enrollState.calls).toBe(2);
+    expect(pgState.sent).toEqual([
+      'BEGIN',
+      'INSERT INTO students',
+      'ROLLBACK',
+      'BEGIN',
+      'INSERT INTO students',
+      'INSERT INTO parent_student_relations',
+      'COMMIT',
+    ]);
+    expect(body).toMatchObject({ studentsCreated: 1, enrolledCount: 1, invoicedTotal: 1000 });
+  });
+
+  it('不受限可以不選班（只建人）', async () => {
+    const { status, body } = await importOne(null, null);
+    expect(status).toBe(200);
+    expect(body.studentsCreated).toBe(1);
+  });
 
   it('受限管理員：retry 對到範圍外的既有家長 → 該筆 failed，什麼都沒寫', async () => {
     const { body, writes } = await importOne(['campus-1']);
@@ -1596,7 +1686,8 @@ describe('POST /batch-import —— retry 路徑驗範圍、學生＋關聯一�
     ]);
     expect(body.studentsCreated).toBe(0);
     expect(writes).toEqual([]);
-    expect(pgState.sent.some((s) => /^INSERT/.test(s))).toBe(false);
+    // 只有報名試跑（整個回滾）
+    expect(pgState.sent).toEqual(['BEGIN', 'INSERT INTO students', 'ROLLBACK']);
   });
 
   it('不受限：retry 對到既有家長 → 學生與關聯在同一個交易裡建，不經 PostgREST', async () => {

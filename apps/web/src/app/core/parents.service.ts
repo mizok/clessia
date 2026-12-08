@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
 import { environment } from '@env/environment';
 import type { CampusCounts } from './campus-context.service';
+import type { BatchPlan } from './enrollments.service';
 
 export type ParentStatus = 'active' | 'inactive' | 'archived';
 
@@ -127,7 +128,15 @@ export interface BatchImportResultItem {
 export interface BatchImportResponse {
   parentsCreated: number;
   studentsCreated: number;
+  /** 有選班時：報名幾人（＝開幾張帳單）、首期合計 */
+  enrolledCount: number;
+  invoicedTotal: number;
   results: BatchImportResultItem[];
+}
+
+/** 匯入時順便報名到一個班（#2849）：受分校限制的人必填 */
+export interface BatchImportEnroll extends BatchPlan {
+  classId: string;
 }
 
 export interface BatchCheckRow {
@@ -203,8 +212,11 @@ export class ParentsService {
     return this.http.patch<{ success: boolean }>(`${this.endpoint}/${id}/archive`, {});
   }
 
-  batchImport(rows: BatchImportRow[]): Observable<BatchImportResponse> {
-    return this.http.post<BatchImportResponse>(`${this.endpoint}/batch-import`, { rows });
+  batchImport(rows: BatchImportRow[], enroll?: BatchImportEnroll): Observable<BatchImportResponse> {
+    return this.http.post<BatchImportResponse>(`${this.endpoint}/batch-import`, {
+      rows,
+      ...(enroll ? { enroll } : {}),
+    });
   }
 
   batchCheck(rows: BatchCheckRow[]): Observable<BatchCheckResponse> {
