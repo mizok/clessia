@@ -3,6 +3,7 @@ import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef, DialogService } from 'primeng/dynamicdialog';
 import { NEVER, of } from 'rxjs';
 import { vi } from 'vitest';
+import { provideRouter, Router } from '@angular/router';
 
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { StaffService } from '@core/staff.service';
@@ -235,15 +236,20 @@ describe('StaffFormDialogComponent —— 編輯', () => {
   const update = vi.fn((_id: string, _input: unknown) => of({ data: { id: 'staff-1' } }));
 
   /** 預設被改的人是一般管理員；`owner: true`＝機構擁有者（`*`、isOwner） */
-  function setup(me: { id?: string; perms?: string[] } = {}, target: { owner?: boolean } = {}) {
+  function setup(
+    me: { id?: string; perms?: string[] } = {},
+    target: { owner?: boolean; parentId?: string | null; parentInScope?: boolean } = {},
+  ) {
     update.mockClear();
+    const close = vi.fn();
     const perms = me.perms ?? ['*'];
     TestBed.configureTestingModule({
       imports: [StaffFormDialogComponent],
       providers: [
         { provide: StaffService, useValue: { update } },
         { provide: MessageService, useValue: { add: vi.fn() } },
-        { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        { provide: DynamicDialogRef, useValue: { close } },
+        provideRouter([]),
         {
           provide: AuthService,
           useValue: {
@@ -267,6 +273,8 @@ describe('StaffFormDialogComponent —— 編輯', () => {
                 roles: ['admin'],
                 permissions: target.owner ? ['*'] : ['manage_courses'],
                 isOwner: !!target.owner,
+                parentId: target.parentId ?? null,
+                parentInScope: target.parentInScope ?? false,
               },
               campuses: [{ id: 'campus-1', name: '示範分校' }],
               subjects: [],
@@ -279,12 +287,44 @@ describe('StaffFormDialogComponent —— 編輯', () => {
     fixture.detectChanges();
     return {
       fixture,
+      close,
       c: fixture.componentInstance as unknown as {
         save: () => void;
         toggleRole: (r: string, checked: boolean) => void;
       },
     };
   }
+
+  // #2920（審核 W5–W7）：標題旁「也是家長」。看得到那位家長才連、點了關掉表單；看不到只標字；不是家長不標
+  describe('也是家長', () => {
+    const chip = (el: HTMLElement) =>
+      el.querySelector<HTMLElement>('[data-testid="identity-chip"]');
+
+    it('看得到：連到家長頁並打開他，點了關掉表單', () => {
+      const { fixture, close } = setup({}, { parentId: 'p-1', parentInScope: true });
+      const a = chip(fixture.nativeElement)!;
+      expect(a.textContent?.trim()).toBe('也是家長');
+      expect(a.getAttribute('href')).toBe('/admin/parents?open=p-1');
+      // 不真的換頁：測試沒有那條路由
+      const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+      a.click();
+      expect(close).toHaveBeenCalled();
+      expect(String(nav.mock.calls[0]![0])).toBe('/admin/parents?open=p-1');
+    });
+
+    it('看不到那位家長（受限管理員）：只標字、不連', () => {
+      const { fixture } = setup({}, { parentId: 'p-1', parentInScope: false });
+      const span = chip(fixture.nativeElement)!;
+      expect(span.textContent?.trim()).toBe('也是家長');
+      expect(span.tagName).toBe('SPAN');
+      expect(span.getAttribute('href')).toBeNull();
+    });
+
+    it('不是家長：沒有 chip', () => {
+      const { fixture } = setup({}, { parentId: null });
+      expect(chip(fixture.nativeElement)).toBeNull();
+    });
+  });
 
   it('編輯沒有電話的人員：照樣存得了，電話欄下面提示補上', () => {
     const { fixture } = setup();
