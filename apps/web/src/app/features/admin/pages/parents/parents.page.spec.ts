@@ -434,6 +434,50 @@ describe('ParentsPage', () => {
 
       expect(parentsServiceMock.list.mock.calls.length).toBe(listCalls + 1);
     });
+
+    // #2849：匯入結果頁每位家長一列 —— 點名字開詳情、〔登入連結〕直接產生（不用回列表一個個找）
+    describe('匯入結果頁的家長列（#2849）', () => {
+      type ImportData = {
+        openParent: (p: { id: string; name: string }) => void;
+        issueLoginLink: (p: { id: string; name: string }) => void;
+      };
+      const importData = (open: ReturnType<typeof vi.spyOn>) => {
+        (component as unknown as { openImportDialog: () => void }).openImportDialog();
+        return (open.mock.calls.at(-1)![1] as { data: ImportData }).data;
+      };
+
+      it('點名字 → 開那位家長的詳情', () => {
+        const open = vi.spyOn(injected(DialogService), 'open').mockReturnValue(null as never);
+        const data = importData(open);
+        open.mockClear();
+
+        data.openParent({ id: 'p9', name: '李大華' });
+
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(open.mock.calls[0]![1]).toMatchObject({
+          header: '李大華',
+          data: { parentId: 'p9' },
+        });
+      });
+
+      it('〔登入連結〕→ 讀那位家長拿帳號，產生連結並打開 QR／連結', () => {
+        const open = vi.spyOn(injected(DialogService), 'open').mockReturnValue(null as never);
+        const data = importData(open);
+        open.mockClear();
+        parentsServiceMock.get.mockReturnValueOnce(
+          of({ data: { id: 'p9', name: '李大華', userId: 'u9' } }) as never,
+        );
+        parentsServiceMock.createLoginLink.mockClear();
+
+        data.issueLoginLink({ id: 'p9', name: '李大華' });
+
+        expect(parentsServiceMock.get).toHaveBeenCalledWith('p9');
+        expect(parentsServiceMock.createLoginLink).toHaveBeenCalledWith('u9');
+        expect(open.mock.calls.at(-1)![1]).toMatchObject({
+          data: { loginUrl: 'https://x', personName: '李大華' },
+        });
+      });
+    });
   });
   describe('#1314 PA1／PA2 分章與識別帳號', () => {
     const mixed = (): ParentListResponse =>

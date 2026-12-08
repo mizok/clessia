@@ -23,7 +23,8 @@ import { ID_CHUNK } from './org-scope';
  * - **也發給管理員**（#1023，使用者 10-23）：範圍涵蓋該班分校、有 `basic_operations` 的管理員
  *   （同請假通知 leave_received，計畫席裁），種類跟老師同一組。設計見 kb/wiki/architecture/admin-schedule-change-notice.md
  * - **也發給該班家長**（#1100 #49，使用者 10-23）：見 `notifyParents`
- * - 不丟例外：業務寫入已經成功了，失敗只記 `[notify]` log
+ * - 不丟例外：業務寫入已經成功了。家長那段的結果寫回 `schedule_changes.notified_count`／`notify_error`
+ *   （#2759，畫面寫「已通知 N 位家長」或「通知沒發出去」＋〔重發〕）；老師、管理員失敗只記 log
  */
 
 export type ScheduleNoticeKind = ChangeType | 'assign_teacher';
@@ -122,77 +123,285 @@ export async function notifyScheduleChange(
     readonly rows: readonly ScheduleChangeNoticeRow[];
   },
 ): Promise<void> {
+  const { rows } = input;
+  if (rows.length === 0) return;
+  let changeIds: readonly string[] = [];
   try {
-    const { rows } = input;
-    if (rows.length === 0) return;
-    const eventKey = rows[0]!.batch_id ?? crypto.randomUUID();
+    // 對不到異動列（查詢失敗）不擋通知：通知照發，只是沒有列可寫回
+    const link = await linkChangeRows(supabase, input.orgId, rows).catch((err: unknown) => {
+      console.error(
+        '[notify] 找不到課務異動列，通知數不寫回:',
+        err instanceof Error ? err.message : err,
+      );
+      const first = rows[0]!;
+      return { eventKey: first.batch_id ?? crypto.randomUUID(), ids: [] as string[] };
+    });
+    changeIds = link.ids;
+    const eventKey = link.eventKey;
     const label = LABEL[rows[0]!.change_type];
 
     const byClass = await groupByClass(supabase, input.orgId, rows);
     if (byClass.size === 0) return;
 
-    const bodyOf = (g: ScheduleChangeClassGroup) => {
-      const first = shortDate([...g.dates].sort()[0]!);
-      const count = g.dates.length > 1 ? ` 等 ${g.dates.length} 堂` : '';
-      return `${g.name} ${first}${count || ' '}${label}`;
-    };
-
-    const recipients = await teachersForSessionGroups(supabase, input.orgId, byClass, {
-      excludeUserId: input.actorUserId,
-    });
-    await notify(
-      supabase,
-      [...byClass].flatMap(([classId, g]) =>
-        (recipients.get(classId) ?? []).map((userId) => ({
-          orgId: input.orgId,
-          userId,
-          role: 'teacher' as const,
-          kind: 'schedule_change' as const,
-          dedupeKey: `schedule_change:${eventKey}:${classId}`,
-          title: `課務異動：${label}`,
-          body: bodyOf(g),
-          url: '/teacher/schedule',
-        })),
-      ),
-    );
-
-    // 管理員那批排在老師之後：這裡失敗由外層 catch 記 log，老師那批已經寫進去了
-    // 一間分校查一次（整門課停課會跨很多班，每班查一次是 N 倍的查詢）
-    const adminsByCampus = new Map<string, string[]>();
-    for (const campusId of new Set([...byClass.values()].flatMap((g) => g.campusId ?? []))) {
-      adminsByCampus.set(
-        campusId,
-        await adminsForCampuses(supabase, input.orgId, [campusId], {
-          permission: 'basic_operations',
-          excludeUserId: input.actorUserId,
-        }),
+    // 老師、管理員失敗不擋家長（#2759）：家長那段要寫回 schedule_changes，畫面靠它講「通知了幾位」
+    try {
+      await notifyStaff(supabase, input, eventKey, label, byClass);
+    } catch (err) {
+      console.error(
+        '[notify] 課務異動通知老師／管理員失敗（異動已寫入）:',
+        err instanceof Error ? err.message : err,
       );
     }
-    const rowsForAdmins: StaffNotification[] = [];
-    for (const [classId, g] of byClass) {
-      for (const userId of g.campusId ? (adminsByCampus.get(g.campusId) ?? []) : []) {
-        rowsForAdmins.push({
-          orgId: input.orgId,
-          userId,
-          role: 'admin' as const,
-          kind: 'schedule_change' as const,
-          // ⚠️ 要跟老師那則不同：UNIQUE(user_id, dedupe_key)，同時是老師和管理員的人會被吃掉一則
-          dedupeKey: `schedule_change:admin:${eventKey}:${classId}`,
-          title: `課務異動：${label}`,
-          body: bodyOf(g),
-          url: '/admin/changes',
-        });
-      }
-    }
-    await notify(supabase, rowsForAdmins);
 
-    await notifyParents(supabase, input.orgId, input.actorUserId, eventKey, label, byClass);
+    const counts = await notifyParents(
+      supabase,
+      input.orgId,
+      input.actorUserId,
+      eventKey,
+      label,
+      byClass,
+    );
+    await recordParentNotice(supabase, input.orgId, byClass, changeIds, counts);
   } catch (err) {
-    console.error(
-      '[notify] 課務異動通知失敗（異動已寫入）:',
-      err instanceof Error ? err.message : err,
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('[notify] 課務異動通知失敗（異動已寫入）:', message);
+    // 不吞（#2759）：失敗寫進那幾列，畫面寫「通知沒發出去」＋〔重發〕
+    await recordParentNoticeError(supabase, input.orgId, changeIds, message);
+  }
+}
+
+async function notifyStaff(
+  supabase: SupabaseClient,
+  input: { readonly orgId: string; readonly actorUserId: string },
+  eventKey: string,
+  label: string,
+  byClass: ReadonlyMap<string, ScheduleChangeClassGroup>,
+): Promise<void> {
+  const bodyOf = (g: ScheduleChangeClassGroup) => {
+    const first = shortDate([...g.dates].sort()[0]!);
+    const count = g.dates.length > 1 ? ` 等 ${g.dates.length} 堂` : '';
+    return `${g.name} ${first}${count || ' '}${label}`;
+  };
+
+  const recipients = await teachersForSessionGroups(supabase, input.orgId, byClass, {
+    excludeUserId: input.actorUserId,
+  });
+  await notify(
+    supabase,
+    [...byClass].flatMap(([classId, g]) =>
+      (recipients.get(classId) ?? []).map((userId) => ({
+        orgId: input.orgId,
+        userId,
+        role: 'teacher' as const,
+        kind: 'schedule_change' as const,
+        dedupeKey: `schedule_change:${eventKey}:${classId}`,
+        title: `課務異動：${label}`,
+        body: bodyOf(g),
+        url: '/teacher/schedule',
+      })),
+    ),
+  );
+
+  // 管理員那批排在老師之後：這裡失敗由呼叫端記 log，老師那批已經寫進去了
+  // 一間分校查一次（整門課停課會跨很多班，每班查一次是 N 倍的查詢）
+  const adminsByCampus = new Map<string, string[]>();
+  for (const campusId of new Set([...byClass.values()].flatMap((g) => g.campusId ?? []))) {
+    adminsByCampus.set(
+      campusId,
+      await adminsForCampuses(supabase, input.orgId, [campusId], {
+        permission: 'basic_operations',
+        excludeUserId: input.actorUserId,
+      }),
     );
   }
+  const rowsForAdmins: StaffNotification[] = [];
+  for (const [classId, g] of byClass) {
+    for (const userId of g.campusId ? (adminsByCampus.get(g.campusId) ?? []) : []) {
+      rowsForAdmins.push({
+        orgId: input.orgId,
+        userId,
+        role: 'admin' as const,
+        kind: 'schedule_change' as const,
+        // ⚠️ 要跟老師那則不同：UNIQUE(user_id, dedupe_key)，同時是老師和管理員的人會被吃掉一則
+        dedupeKey: `schedule_change:admin:${eventKey}:${classId}`,
+        title: `課務異動：${label}`,
+        body: bodyOf(g),
+        url: '/admin/changes',
+      });
+    }
+  }
+  await notify(supabase, rowsForAdmins);
+}
+
+/**
+ * 這次通知對應的 `schedule_changes` 列與事件鍵（#2759）。
+ *
+ * - 批次：`batch_id` 就是事件鍵，那一批的每一列都算
+ * - 單堂：剛寫進去的那一列（同堂同類型、沒有 batch_id、最新一筆），**事件鍵用它的 id** ——
+ *   重發要算得出同一把去重鍵才擋得住重複；以前單堂用隨機 uuid，重發會讓家長收兩則
+ * - 換老師（`assign_teacher`）不寫流水：沒有列可寫回，事件鍵照舊隨機
+ */
+async function linkChangeRows(
+  supabase: SupabaseClient,
+  orgId: string,
+  rows: readonly ScheduleChangeNoticeRow[],
+): Promise<{ eventKey: string; ids: string[] }> {
+  const first = rows[0]!;
+  if (first.batch_id) {
+    if (first.change_type === 'assign_teacher') return { eventKey: first.batch_id, ids: [] };
+    const { data, error } = await supabase
+      .from('schedule_changes')
+      .select('id')
+      .eq('org_id', orgId)
+      .eq('batch_id', first.batch_id);
+    if (error) throw new Error(error.message);
+    return { eventKey: first.batch_id, ids: (data ?? []).map((r) => r.id as string) };
+  }
+  if (first.change_type === 'assign_teacher') return { eventKey: crypto.randomUUID(), ids: [] };
+  const { data, error } = await supabase
+    .from('schedule_changes')
+    .select('id')
+    .eq('org_id', orgId)
+    .eq('session_id', first.session_id)
+    .eq('change_type', first.change_type)
+    .is('batch_id', null)
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error) throw new Error(error.message);
+  const id = data?.[0]?.id as string | undefined;
+  return id ? { eventKey: id, ids: [id] } : { eventKey: crypto.randomUUID(), ids: [] };
+}
+
+/** 寫回每列的家長數（以該列課堂所屬班為準），清掉上次的錯誤 */
+async function recordParentNotice(
+  supabase: SupabaseClient,
+  orgId: string,
+  byClass: ReadonlyMap<string, ScheduleChangeClassGroup>,
+  changeIds: readonly string[],
+  counts: ReadonlyMap<string, number>,
+): Promise<void> {
+  if (changeIds.length === 0) return;
+  const { data, error } = await supabase
+    .from('schedule_changes')
+    .select('id, session_id')
+    .eq('org_id', orgId)
+    .in('id', [...changeIds]);
+  if (error) throw new Error(error.message);
+  const classOfSession = new Map<string, string>();
+  for (const [classId, g] of byClass) for (const s of g.sessionIds) classOfSession.set(s, classId);
+  // 同一個數字的列一起寫：一批通常一兩個班，就是一兩次更新
+  const idsByCount = new Map<number, string[]>();
+  for (const r of (data ?? []) as { id: string; session_id: string }[]) {
+    const classId = classOfSession.get(r.session_id);
+    // 不在這次發送範圍的班（受限管理員重發一批跨分校的異動）：不動它的數
+    if (!classId) continue;
+    const n = counts.get(classId) ?? 0;
+    idsByCount.set(n, [...(idsByCount.get(n) ?? []), r.id]);
+  }
+  for (const [n, ids] of idsByCount) {
+    for (let i = 0; i < ids.length; i += ID_CHUNK) {
+      const { error: updateError } = await supabase
+        .from('schedule_changes')
+        .update({ notified_count: n, notify_error: null })
+        .eq('org_id', orgId)
+        .in('id', ids.slice(i, i + ID_CHUNK));
+      if (updateError) throw new Error(updateError.message);
+    }
+  }
+}
+
+/** 失敗寫進那幾列；這裡再失敗就只剩 log 了 */
+async function recordParentNoticeError(
+  supabase: SupabaseClient,
+  orgId: string,
+  changeIds: readonly string[],
+  message: string,
+): Promise<void> {
+  for (let i = 0; i < changeIds.length; i += ID_CHUNK) {
+    const { error } = await supabase
+      .from('schedule_changes')
+      .update({ notify_error: message.slice(0, 500) })
+      .eq('org_id', orgId)
+      .in('id', changeIds.slice(i, i + ID_CHUNK));
+    if (error) console.error('[notify] 寫回通知失敗狀態也失敗:', error.message);
+  }
+}
+
+/**
+ * 重發家長通知（#2759，`POST /api/sessions/changes/:id/notify-retry`）：重跑同一個事件的家長那段。
+ * 去重鍵跟第一次一樣（`schedule_change:parent:<事件>:<班>`），`ignoreDuplicates` 讓已經收到的人
+ * 不會再收一則，只補沒收到的。老師、管理員不重發。結果寫回同幾列；失敗丟例外（路由回 500），
+ * 也寫進 notify_error。
+ */
+export async function retryParentNotice(
+  supabase: SupabaseClient,
+  input: {
+    readonly orgId: string;
+    readonly actorUserId: string;
+    readonly changeId: string;
+    /** 呼叫者的分校範圍（null＝不限）：一批跨分校時，受限管理員只重發自己分校那幾班 */
+    readonly campusScope: readonly string[] | null;
+  },
+): Promise<'ok' | 'not-found' | 'out-of-scope'> {
+  const { data: change, error } = await supabase
+    .from('schedule_changes')
+    .select('id, session_id, change_type, batch_id')
+    .eq('org_id', input.orgId)
+    .eq('id', input.changeId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!change) return 'not-found';
+  const batchId = change.batch_id as string | null;
+  let rows: (ScheduleChangeNoticeRow & { id: string })[] = [
+    {
+      id: change.id as string,
+      session_id: change.session_id as string,
+      change_type: change.change_type as ChangeType,
+    },
+  ];
+  if (batchId) {
+    const { data: batch, error: batchError } = await supabase
+      .from('schedule_changes')
+      .select('id, session_id, change_type')
+      .eq('org_id', input.orgId)
+      .eq('batch_id', batchId);
+    if (batchError) throw new Error(batchError.message);
+    rows = (batch ?? []).map((r) => ({
+      id: r.id as string,
+      session_id: r.session_id as string,
+      change_type: r.change_type as ChangeType,
+    }));
+  }
+  const byClass = await groupByClass(supabase, input.orgId, rows);
+  const scope = input.campusScope;
+  const ownClass = [...byClass].find(([, g]) => g.sessionIds.includes(change.session_id as string));
+  if (!ownClass) return 'not-found';
+  if (scope && !(ownClass[1].campusId && scope.includes(ownClass[1].campusId))) {
+    return 'out-of-scope';
+  }
+  if (scope) {
+    for (const [classId, g] of byClass) {
+      if (!g.campusId || !scope.includes(g.campusId)) byClass.delete(classId);
+    }
+  }
+  const inScope = new Set([...byClass.values()].flatMap((g) => g.sessionIds));
+  const changeIds = rows.filter((r) => inScope.has(r.session_id)).map((r) => r.id);
+  try {
+    const counts = await notifyParents(
+      supabase,
+      input.orgId,
+      input.actorUserId,
+      batchId ?? (change.id as string),
+      LABEL[change.change_type as ChangeType],
+      byClass,
+    );
+    await recordParentNotice(supabase, input.orgId, byClass, changeIds, counts);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await recordParentNoticeError(supabase, input.orgId, changeIds, message);
+    throw err;
+  }
+  return 'ok';
 }
 
 /**
@@ -215,9 +424,11 @@ async function notifyParents(
   eventKey: string,
   label: string,
   byClass: ReadonlyMap<string, ScheduleChangeClassGroup>,
-): Promise<void> {
+): Promise<Map<string, number>> {
+  /** 班 id → 這次通知到的家長數（#2759 寫回 schedule_changes.notified_count） */
+  const counts = new Map<string, number>();
   const dates = [...byClass.values()].flatMap((g) => g.dates).sort();
-  if (dates.length === 0) return;
+  if (dates.length === 0) return counts;
   // 翻到底：一批（整門課停課）超過 PostgREST max_rows 1000 筆在籍時，一次撈會靜默截掉後面的家長（計畫席 10-23）
   const { rows: data, error } = await fetchAllPages((from, to) =>
     supabase
@@ -272,6 +483,7 @@ async function notifyParents(
         );
       }
     }
+    counts.set(classId, children.size);
     const first = shortDate([...g.dates].sort()[0]!);
     const count = g.dates.length > 1 ? ` 等 ${g.dates.length} 堂` : '';
     for (const [userId, kids] of children) {
@@ -312,11 +524,12 @@ async function notifyParents(
       });
     }
   }
-  if (rows.length === 0) return;
+  if (rows.length === 0) return counts;
   const { error: writeError } = await supabase
     .from('notifications')
     .upsert(rows, { onConflict: 'user_id,dedupe_key', ignoreDuplicates: true });
   if (writeError) throw new Error(writeError.message);
+  return counts;
 }
 
 /**

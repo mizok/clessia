@@ -77,3 +77,31 @@ export function groupChanges(entries: readonly ChangeLogEntry[], today: string):
   }
   return [...chapters.values()];
 }
+
+/**
+ * 家長通知那一句（#2759）：「已通知 N 位家長（已讀 M）」；失敗寫「通知沒發出去」。
+ *
+ * - 一則可能是一批跨班：同一班的列數字一樣（記的是那班的家長數），**依班取一次再加總**
+ * - 任一列失敗就算失敗（重發整批）
+ * - 都還沒寫回（背景在跑、或這個功能之前的舊列）→ null，不寫任何話：
+ *   沒有寫回就不能說「已通知」（#2735 裁定：資料不能保證有發時，任何地方不得寫「已通知家長」）
+ */
+export function noticeText(
+  rows: readonly ChangeLogEntry[],
+): { readonly text: string; readonly failed: boolean } | null {
+  if (rows.some((r) => r.notifyError)) return { text: '通知沒發出去', failed: true };
+  const byClass = new Map<string, ChangeLogEntry>();
+  for (const r of rows) {
+    if (r.notifiedCount == null) continue;
+    byClass.set(r.classId ?? r.id, r);
+  }
+  if (byClass.size === 0) return null;
+  let notified = 0;
+  let read = 0;
+  for (const r of byClass.values()) {
+    notified += r.notifiedCount ?? 0;
+    read += r.readCount ?? 0;
+  }
+  if (notified === 0) return { text: '沒有要通知的家長', failed: false };
+  return { text: `已通知 ${notified} 位家長（已讀 ${read}）`, failed: false };
+}

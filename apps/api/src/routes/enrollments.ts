@@ -203,13 +203,13 @@ const UpdateEnrollmentStatusSchema = z
  * 批次報名／複製名單的計費（擁有者 12-07 ②）：**整批一個方案**、照方案價，同一個交易每人開第一張。
  * 沒有談定金額 —— 個別議價事後走帳單調整，所以也不需要 `manage_finance`。
  */
-const BatchPlanFields = {
+export const BatchPlanFields = {
   billingMode: BillingModeSchema,
   feeTemplateId: DbUuidSchema,
   /** 堂數制必填，整批同一個堂數 */
   sessionCount: z.number().int().min(1).optional(),
 };
-function requireBatchSessionCount(
+export function requireBatchSessionCount(
   v: { billingMode: string; sessionCount?: number },
   ctx: z.RefinementCtx,
 ): void {
@@ -415,7 +415,7 @@ const ScheduleConflictErrorSchema = ErrorSchema.extend({
 });
 
 /** 批次／複製名單的方案不符（整批沒寫）→ 回應。文案說得出下一步 */
-function batchPlanError(
+export function batchPlanError(
   c: Context<AppEnv>,
   status: 'invalid-fee-template' | 'no-billing-period' | 'zero-amount-note-required',
 ) {
@@ -433,7 +433,10 @@ function batchPlanError(
     case 'zero-amount-note-required':
       // 0 元要寫原因，批次沒有原因欄（個別議價事後走帳單調整）
       return c.json(
-        { error: '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因', code: 'ZERO_AMOUNT_NOTE_REQUIRED' },
+        {
+          error: '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因',
+          code: 'ZERO_AMOUNT_NOTE_REQUIRED',
+        },
         400,
       );
   }

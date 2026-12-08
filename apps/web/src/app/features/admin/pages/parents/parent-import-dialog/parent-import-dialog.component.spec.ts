@@ -5,6 +5,8 @@ import * as XLSX from 'xlsx';
 
 import { ParentsService } from '@core/parents.service';
 import { AppVersionService } from '@core/app-version.service';
+import { AuthService } from '@core/auth.service';
+import { ClassesService } from '@core/classes.service';
 
 import { ParentImportDialogComponent } from './parent-import-dialog.component';
 
@@ -43,6 +45,10 @@ describe('ParentImportDialogComponent', () => {
     batchImport: vi.fn(),
   };
   const onImported = vi.fn();
+  const openParent = vi.fn();
+  const issueLoginLink = vi.fn();
+  /** 預設不受分校限制；#2849 的受限案例改成 false */
+  let allCampuses = true;
 
   async function parse(file: File) {
     await (component as never as { processFile(f: File): Promise<void> }).processFile(file);
@@ -51,20 +57,42 @@ describe('ParentImportDialogComponent', () => {
 
   beforeEach(async () => {
     parentsServiceMock.batchCheck.mockClear();
+    parentsServiceMock.batchImport.mockReset();
     onImported.mockClear();
+    openParent.mockClear();
+    issueLoginLink.mockClear();
+    allCampuses = true;
+    await setup();
+  });
+
+  async function setup() {
+    TestBed.resetTestingModule();
 
     await TestBed.configureTestingModule({
       imports: [ParentImportDialogComponent],
       providers: [
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
-        { provide: DynamicDialogConfig, useValue: { data: { onImported } } },
+        {
+          provide: DynamicDialogConfig,
+          useValue: { data: { onImported, openParent, issueLoginLink } },
+        },
         { provide: ParentsService, useValue: parentsServiceMock },
+        { provide: AuthService, useValue: { hasPermission: () => allCampuses } },
+        {
+          provide: ClassesService,
+          useValue: {
+            list: () =>
+              of({
+                data: [{ id: 'class-1', name: 'A 班', courseName: '國一數學', campusName: '景美' }],
+              }),
+          },
+        },
       ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(ParentImportDialogComponent);
     component = fixture.componentInstance;
-  });
+  }
 
   describe('真的 .xlsx', () => {
     it('讀得出每一欄，而且對到正確的欄位', async () => {
@@ -254,6 +282,159 @@ describe('ParentImportDialogComponent', () => {
 
       expect(rows.length).toBe(2000);
       expect(fileError()).toBeNull();
+    });
+  });
+  /** #2849：受分校限制的人匯入一定要選班（孩子報名後他才找得到）；不受限的可以先不報名 */
+  describe('匯入時報名到哪個班（#2849）', () => {
+    const csv = () =>
+      csvFile([
+        ['家長姓名', '家長電話', '家長Email', '備註', '學生姓名', '年級', '學校', '生日', '性別'],
+        ['必填', '', '', '', '必填', '必填', '必填', '', ''],
+        ['李大華', '0987654321', '', '', '李小華', '國二', '示範國中', '', ''],
+        ['李大華', '0987654321', '', '', '李小明', '國一', '示範國中', '', ''],
+      ]);
+    const PLAN = { billingMode: 'monthly' as const, feeTemplateId: 'fee-1' };
+    type Internals = {
+      onSubmit(): void;
+      classId: { set(v: string | null): void };
+      plan: { set(v: unknown): void };
+      classOptions(): Array<{ label: string; value: string }>;
+      step(): number;
+    };
+    const internals = () => component as never as Internals;
+    const text = () => (fixture.nativeElement as HTMLElement).textContent ?? '';
+    const submitButton = () =>
+      [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')].find((b) =>
+        /匯入/.test(b.textContent ?? ''),
+      )!;
+
+    it('受限：沒選班不能送，寫「還沒選班」；選項裡沒有「先不報名」', async () => {
+      allCampuses = false;
+      await setup();
+      await parse(csv());
+      fixture.detectChanges();
+      expect(text()).toContain('還沒選班');
+      expect(text()).toContain('孩子要報名到班上，匯入後你才找得到他們');
+      expect(submitButton().disabled).toBe(true);
+      expect(
+        internals()
+          .classOptions()
+          .map((o) => o.label),
+      ).toEqual(['國一數學 A 班（景美）']);
+      internals().onSubmit();
+      expect(parentsServiceMock.batchImport).not.toHaveBeenCalled();
+    });
+
+    it('受限：選了班、方案填齊 → 帶 enroll 送，鈕寫「匯入並報名 2 筆」', async () => {
+      allCampuses = false;
+      await setup();
+      await parse(csv());
+      internals().classId.set('class-1');
+      // 方案欄（子元件）先畫出來，再當作它填齊了回報方案
+      fixture.detectChanges();
+      internals().plan.set(PLAN);
+      fixture.detectChanges();
+      expect(submitButton().textContent).toContain('匯入並報名 2 筆');
+      expect(submitButton().disabled).toBe(false);
+      parentsServiceMock.batchImport.mockReturnValueOnce(
+        of({
+          parentsCreated: 1,
+          studentsCreated: 2,
+          enrolledCount: 2,
+          invoicedTotal: 0,
+          results: [],
+        }),
+      );
+      internals().onSubmit();
+      expect(parentsServiceMock.batchImport).toHaveBeenCalledWith(expect.any(Array), {
+        classId: 'class-1',
+        ...PLAN,
+      });
+    });
+
+    it('選了班但方案沒填齊 → 不能送', async () => {
+      await parse(csv());
+      internals().classId.set('class-1');
+      fixture.detectChanges();
+      expect(submitButton().disabled).toBe(true);
+    });
+
+    it('不受限：可以先不報名，不帶 enroll 送', async () => {
+      await parse(csv());
+      fixture.detectChanges();
+      expect(internals().classOptions()[0]!.label).toBe('先不報名，只建家長和孩子');
+      expect(submitButton().textContent).toContain('確認匯入 2 筆');
+      parentsServiceMock.batchImport.mockReturnValueOnce(
+        of({
+          parentsCreated: 1,
+          studentsCreated: 2,
+          enrolledCount: 0,
+          invoicedTotal: 0,
+          results: [],
+        }),
+      );
+      internals().onSubmit();
+      expect(parentsServiceMock.batchImport).toHaveBeenCalledWith(expect.any(Array), undefined);
+    });
+
+    it('伺服器整批擋下 → 留在名單這一步，原因照原文', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await parse(csv());
+      parentsServiceMock.batchImport.mockReturnValueOnce(
+        throwError(() => ({ error: { error: '班級名額不夠：上限 20 人、已報 20 人、這次 2 人' } })),
+      );
+      internals().onSubmit();
+      fixture.detectChanges();
+      expect(internals().step()).toBe(2);
+      expect(text()).toContain('班級名額不夠：上限 20 人、已報 20 人、這次 2 人');
+    });
+
+    it('結果頁：寫報名與帳單合計，每位家長一列（孩子合在一起），名字與〔登入連結〕交給頁面', async () => {
+      await parse(csv());
+      parentsServiceMock.batchImport.mockReturnValueOnce(
+        of({
+          parentsCreated: 1,
+          studentsCreated: 2,
+          enrolledCount: 2,
+          invoicedTotal: 6200,
+          results: [
+            { rowIndex: 0, status: 'success', parentId: 'p-1', studentId: 's-1' },
+            { rowIndex: 1, status: 'success', parentId: 'p-1', studentId: 's-2' },
+          ],
+        }),
+      );
+      internals().onSubmit();
+      fixture.detectChanges();
+      expect(text()).toContain('2 位孩子已報名，開了 2 張帳單，合計 NT$6,200');
+      const items = (fixture.nativeElement as HTMLElement).querySelectorAll(
+        '[data-testid="import-parents"] li',
+      );
+      expect(items.length).toBe(1);
+      expect(items[0]!.textContent).toContain('李大華');
+      expect(items[0]!.textContent).toContain('李小華、李小明');
+      const [nameBtn, linkBtn] = [...items[0]!.querySelectorAll('button')];
+      nameBtn!.click();
+      linkBtn!.click();
+      expect(openParent).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'p-1', name: '李大華' }),
+      );
+      expect(issueLoginLink).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
+    });
+
+    it('沒報名的匯入：不寫報名那一行', async () => {
+      await parse(csv());
+      parentsServiceMock.batchImport.mockReturnValueOnce(
+        of({
+          parentsCreated: 1,
+          studentsCreated: 1,
+          enrolledCount: 0,
+          invoicedTotal: 0,
+          results: [{ rowIndex: 0, status: 'success', parentId: 'p-1' }],
+        }),
+      );
+      internals().onSubmit();
+      fixture.detectChanges();
+      expect(text()).not.toContain('已報名');
     });
   });
 });

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { addDays, format, parseISO } from 'date-fns';
@@ -10,6 +10,7 @@ import {
   CHANGE_TYPE_ICONS,
   CHANGE_TYPE_LABELS,
   groupChanges,
+  noticeText,
   type ChangeChapter,
 } from './change-log.util';
 
@@ -67,6 +68,15 @@ export class ChangeLogListComponent {
   readonly compact = input(false);
   /** 要預先展開的那一批（`ChangeItem.key`）；沒有就都收著 */
   readonly expandKey = input<string | null>(null);
+  /**
+   * 通知沒發出去時給〔重發〕（#2759）：呼叫端有權限（manage_courses）而且接了 `retryNotice` 才開。
+   * 清單只負責畫與發事件，打 API、重抓在呼叫端
+   */
+  readonly canRetry = input(false);
+  /** 正在重發的那則（`ChangeItem.key`）：鈕寫「重發中…」並停用 */
+  readonly retryingKey = input<string | null>(null);
+  /** 按〔重發〕：送出那則的 key 與第一列的異動 id（一批會整批重發） */
+  readonly retryNotice = output<{ key: string; changeId: string }>();
 
   protected readonly sessionsPath = RoutesCatalog.ADMIN_SESSIONS.absolutePath;
 
@@ -103,6 +113,10 @@ export class ChangeLogListComponent {
     const d = parseISO(date);
     const weekday = `週${WEEKDAYS[d.getDay()]}`;
     return this.dayLabel(date).includes('/') ? weekday : `${format(d, 'M/d')} ${weekday}`;
+  }
+
+  protected noticeOf(rows: readonly ChangeLogEntry[]) {
+    return noticeText(rows);
   }
 
   protected classCount(rows: readonly ChangeLogEntry[]): number {

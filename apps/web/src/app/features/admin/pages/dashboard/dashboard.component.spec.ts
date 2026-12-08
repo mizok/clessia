@@ -162,6 +162,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
   const checkInMock = vi.fn();
   const cancelMock = vi.fn();
   const contactMock = vi.fn();
+  const retryNoticeMock = vi.fn();
 
   /** attendance/sessions 有三種用途，依參數分 */
   const kind = (p: { endedOnly?: boolean; classIds?: string[] }) =>
@@ -253,7 +254,10 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         { provide: WorkbenchService, useValue: { today: workbenchMock } },
         { provide: AttendanceService, useValue: { sessions: sessionsMock } },
         { provide: LeaveService, useValue: { list: leavesMock } },
-        { provide: SessionsService, useValue: { listChanges: changesMock } },
+        {
+          provide: SessionsService,
+          useValue: { listChanges: changesMock, retryChangeNotice: retryNoticeMock },
+        },
         { provide: BillingPeriodsService, useValue: { upcomingUnbilled: unbilledMock } },
         { provide: BillingRunsService, useValue: { preview: previewMock } },
         { provide: InvoicesService, useValue: { summary: summaryMock } },
@@ -809,6 +813,39 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(page_()).not.toContain('已通知');
     });
 
+    // #2759：寫回了才寫「已通知 N 位家長（已讀 M）」；失敗寫「通知沒發出去」＋〔重發〕（要 manage_courses）
+    it('D-D5：停課那列有寫回 → 已通知 N 位家長（已讀 M）；沒有〔重發〕', async () => {
+      await setup({
+        sessions: [session({ status: 'cancelled', eventId: null })],
+        changes: [change({ changeType: 'cancellation', notifiedCount: 12, readCount: 5 })],
+      });
+      expect(text('cancelled-notice')).toBe('已通知 12 位家長（已讀 5）');
+      expect(q('cancelled-notice-retry')).toBeNull();
+    });
+
+    it('D-D5：通知失敗 → 通知沒發出去＋〔重發〕；按了就地換成新的數', async () => {
+      retryNoticeMock.mockReturnValue(of({ data: { notifiedCount: 12, notifyError: null } }));
+      await setup({
+        permissions: ['basic_operations', 'manage_courses'],
+        sessions: [session({ status: 'cancelled', eventId: null })],
+        changes: [change({ id: 'c9', changeType: 'cancellation', notifyError: 'boom' })],
+      });
+      expect(text('cancelled-notice')).toContain('通知沒發出去');
+      (q('cancelled-notice-retry') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(retryNoticeMock).toHaveBeenCalledWith('c9');
+      expect(text('cancelled-notice')).toBe('已通知 12 位家長（已讀 0）');
+    });
+
+    it('D-D5：通知失敗但沒有 manage_courses → 只寫通知沒發出去，不給〔重發〕', async () => {
+      await setup({
+        sessions: [session({ status: 'cancelled', eventId: null })],
+        changes: [change({ changeType: 'cancellation', notifyError: 'boom' })],
+      });
+      expect(text('cancelled-notice')).toBe('通知沒發出去');
+      expect(q('cancelled-notice-retry')).toBeNull();
+    });
+
     it('D-D5：異動讀不到 → 列上不寫原因', async () => {
       await setup({ sessions: [session({ status: 'cancelled' })], changes: 'fail' });
       expect(text('cancelled-row')).toMatch(/數學 · 王老師$/);
@@ -1338,6 +1375,49 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('開帳預覽晚到（>400ms）：先畫時那列已是佔位，晚到原地換字、列數不變；確定沒有才收', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await setup({ permissions: ALL, overdue: { count: 2, amount: 500 } });
+        const late = new Subject<{ students: number; invoicesAlreadyOpened: number }>();
+        previewMock.mockReturnValue(late);
+        campuses.set([
+          { id: 'campus-a', name: '文山' },
+          { id: 'campus-b', name: '信義' },
+        ]);
+        TestBed.inject(CampusContextService).select('campus-b');
+        fixture.detectChanges();
+        vi.advanceTimersByTime(400);
+        fixture.detectChanges();
+        expect(text('headline')).not.toBe('');
+        const before = qa('todo-row').length + qa('todo-row-pending').length;
+        expect(qa('todo-row-pending')).toHaveLength(1);
+        late.next({ students: 38, invoicesAlreadyOpened: 0 });
+        fixture.detectChanges();
+        expect(qa('todo-row-pending')).toHaveLength(0);
+        expect(qa('todo-row')).toHaveLength(before);
+        expect(qa('todo-row').some((r) => r.textContent?.includes('帳單還沒開'))).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('開帳預覽晚到、確定沒有要開：佔位收掉', async () => {
+      await setup({ permissions: ALL });
+      const late = new Subject<{ students: number; invoicesAlreadyOpened: number }>();
+      previewMock.mockReturnValue(late);
+      campuses.set([
+        { id: 'campus-a', name: '文山' },
+        { id: 'campus-b', name: '信義' },
+      ]);
+      TestBed.inject(CampusContextService).select('campus-b');
+      fixture.detectChanges();
+      late.next({ students: 0, invoicesAlreadyOpened: 30 });
+      fixture.detectChanges();
+      expect(qa('todo-row-pending')).toHaveLength(0);
+      expect(qa('todo-row').some((r) => r.textContent?.includes('帳單還沒開'))).toBe(false);
     });
 
     it('下一堂晚到：先有一行同高的占位，來了換掉它', async () => {

@@ -137,6 +137,20 @@
                       (retry)="retryTodo(row.key)"
                     />
                   </div>
+                } @else if (row.bare && row.value === null) {
+                  <!-- 一句話列讀取中：同高佔位，晚到原地換字、不插列（render-once） -->
+                  <div
+                    class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4"
+                    data-testid="todo-row-pending"
+                  >
+                    <span class="block min-w-0 flex-1 text-lg font-semibold">
+                      <span
+                        class="p-skeleton inline-block h-[1em] w-[16em] max-w-full rounded-sm align-middle"
+                        aria-hidden="true"
+                      ></span>
+                      <span class="sr-only">載入中</span>
+                    </span>
+                  </div>
                 } @else {
                   <a
                     class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4 text-zinc-900 no-underline hover:[&_[data-label]]:underline hover:[&_[data-label]]:underline-offset-4"
@@ -234,6 +248,28 @@
                     >
                   </span>
                 </a>
+                @if (row.notice; as n) {
+                  <p
+                    class="m-0 flex flex-wrap items-center gap-x-2 pb-3 pl-[68px] text-sm"
+                    [class.text-zinc-600]="!n.failed"
+                    [class.font-semibold]="n.failed"
+                    [class.text-error-700]="n.failed"
+                    data-testid="cancelled-notice"
+                  >
+                    {{ n.text }}
+                    @if (n.failed && canRetryNotice() && row.changeId) {
+                      <button
+                        type="button"
+                        class="inline-flex h-11 cursor-pointer items-center rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-60 wide:h-8"
+                        data-testid="cancelled-notice-retry"
+                        [disabled]="retryingNoticeId() === row.changeId"
+                        (click)="retryNotice(row.changeId)"
+                      >
+                        {{ retryingNoticeId() === row.changeId ? '重發中…' : '重發' }}
+                      </button>
+                    }
+                  </p>
+                }
               </li>
             }
           </ul>

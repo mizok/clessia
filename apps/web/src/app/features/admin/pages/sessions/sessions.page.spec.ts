@@ -2775,6 +2775,12 @@ describe('SessionsPage', () => {
     const autoTick = () => document.dispatchEvent(new Event('visibilitychange'));
     const skeleton = () => el().querySelector('app-skeleton');
     const band = () => el().querySelector('app-page-open') as HTMLElement;
+    /** 換週／換日超過 300ms 才出骨架（render-once）；用真的 setTimeout 等過門檻 */
+    const pastSlow = async () => {
+      await new Promise((r) => setTimeout(r, 320));
+      fixture.detectChanges();
+    };
+    const headline = () => el().querySelector('[data-testid="headline"]')?.textContent?.trim();
 
     it('手機第一列四顆：篩選、批次處理、本週、⋯；分段鈕只在桌機', async () => {
       await fixture.whenStable();
@@ -2827,7 +2833,7 @@ describe('SessionsPage', () => {
       expect(md(k().day())).toBe('4/13');
     });
 
-    it('換週當下：日期條數字先換、小字先空、色面變灰、內容出骨架；資料到了才收', async () => {
+    it('換週慢（過 300ms）：日期條數字先換、小字先空、色面變灰、內容出骨架；資料到了才收', async () => {
       await fixture.whenStable();
       k().isWide.set(false);
       const gate = new Subject<ReturnType<typeof makeListResponse>>();
@@ -2844,17 +2850,161 @@ describe('SessionsPage', () => {
       expect(nums()).toEqual(['4/20', '21', '22', '23', '24', '25', '26']);
       expect(md(k().day())).toBe('4/15'); // 內容還是舊的那天
       expect(k().stripCaption(new Date(2026, 3, 20))).toEqual(['\u3000']);
+      await pastSlow();
       expect(skeleton()).not.toBeNull();
       expect(band().classList).toContain('grayscale');
-      // 標題先不寫，但留著高度（色面不縮）
-      expect(el().querySelector('[data-testid="headline"]')!.classList).toContain('invisible');
+      // 標題文字拿掉，留同高的空白佔位（色面不縮）
+      expect(headline()).toBeUndefined();
+      expect(el().querySelector('[data-testid="headline-placeholder"]')!.classList).toContain(
+        'invisible',
+      );
       strip.next(makeListResponse());
+      // 小字先回來也不先換：跟課表同一拍
+      expect(k().stripCaption(new Date(2026, 3, 20))).toEqual(['\u3000']);
       gate.next(makeListResponse());
       fixture.detectChanges();
       expect(skeleton()).toBeNull();
       expect(band().classList).not.toContain('grayscale');
-      expect(el().querySelector('[data-testid="headline"]')!.classList).not.toContain('invisible');
+      expect(headline()).toContain('4/20');
+      expect(el().querySelector('[data-testid="headline-placeholder"]')).toBeNull();
       expect(k().stripCaption(new Date(2026, 3, 20))).toEqual(['—']);
+    });
+
+    it('換週快（300ms 內回來）：不出骨架、色面不變灰，標題舊句直接換新句（只重畫一次）', async () => {
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const before = headline();
+      const gate = new Subject<ReturnType<typeof makeListResponse>>();
+      sessionsServiceMock.list.mockReturnValueOnce(gate as never);
+      k().shiftWeek(1);
+      fixture.detectChanges();
+      // 點下去到資料回來：畫面維持舊的
+      expect(skeleton()).toBeNull();
+      expect(band().classList).not.toContain('grayscale');
+      expect(headline()).toBe(before);
+      gate.next(makeListResponse());
+      fixture.detectChanges();
+      expect(headline()).not.toBe(before);
+      expect(headline()).toContain('4/20');
+      // 門檻時間過了也不補出骨架
+      await pastSlow();
+      expect(skeleton()).toBeNull();
+      expect(band().classList).not.toContain('grayscale');
+    });
+
+    it('門檻：換週後 200ms 還在讀，色面不灰、不出骨架、標題照舊；回來一拍換', async () => {
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const before = headline();
+      const gate = new Subject<ReturnType<typeof makeListResponse>>();
+      sessionsServiceMock.list.mockReturnValueOnce(gate as never);
+      k().shiftWeek(1);
+      await new Promise((r) => setTimeout(r, 200));
+      fixture.detectChanges();
+      expect(skeleton()).toBeNull();
+      expect(band().classList).not.toContain('grayscale');
+      expect(headline()).toBe(before);
+      gate.next(makeListResponse());
+      fixture.detectChanges();
+      expect(headline()).toContain('4/20');
+      expect(skeleton()).toBeNull();
+    });
+
+    it('換週失敗、新週小字已先到：作廢，之後重查成功也不套那份', async () => {
+      await fixture.whenStable();
+      k().isWide.set(false);
+      const strip = new Subject<ReturnType<typeof makeListResponse>>();
+      const gate = new Subject<ReturnType<typeof makeListResponse>>();
+      sessionsServiceMock.list
+        .mockReturnValueOnce(strip as never)
+        .mockReturnValueOnce(gate as never);
+      k().shiftWeek(1);
+      // 先到的新週小字（日期故意落在舊週，套錯了才看得到）
+      strip.next(
+        makeListResponse([
+          { id: 'stale', sessionDate: '2026-04-15', status: 'scheduled' } as Session,
+        ]),
+      );
+      gate.error(new Error('x'));
+      expect(md(k().day())).toBe('4/15');
+      sessionsServiceMock.list
+        .mockReturnValueOnce(new Subject() as never) // 舊週小字重查，還在路上
+        .mockReturnValueOnce(of(makeListResponse()) as never);
+      (component as unknown as { loadSessions: () => void }).loadSessions();
+      expect(k().stripCaption(new Date(2026, 3, 15))).not.toContain('1 堂');
+    });
+
+    it('換週失敗、小字還在路上：日期條不停在讀取中，留舊週的小字', async () => {
+      await fixture.whenStable();
+      k().isWide.set(false);
+      sessionsServiceMock.list
+        .mockReturnValueOnce(new Subject() as never)
+        .mockReturnValueOnce(throwError(() => new Error('x')) as never);
+      k().shiftWeek(1);
+      expect(md(k().pendingDay())).toBe('4/15');
+      expect(k().stripCaption(new Date(2026, 3, 15))).toEqual(['—']);
+    });
+
+    it('換週慢、標題兩行：佔位也是兩行高（色面不縮）', async () => {
+      await fixture.whenStable();
+      (component as unknown as { sessions: { set: (v: Session[]) => void } }).sessions.set([
+        {
+          id: 's1',
+          classId: 'c1',
+          className: '數學A',
+          courseId: 'co',
+          campusId: 'ca',
+          sessionDate: '2026-04-15',
+          startTime: '17:00',
+          endTime: '18:00',
+          teacherId: 't1',
+          teacherName: '林',
+          status: 'scheduled',
+          assignmentStatus: 'assigned',
+          hasChanges: false,
+        } as Session,
+      ]);
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="headline"] br')).not.toBeNull();
+      sessionsServiceMock.list.mockReturnValueOnce(new Subject() as never);
+      k().shiftWeek(1);
+      await pastSlow();
+      const ph = el().querySelector('[data-testid="headline-placeholder"]')!;
+      expect(ph.querySelectorAll('br')).toHaveLength(1);
+    });
+
+    it('換週慢：h1 換字只播新句淡入，不出現舊句的複本（鬼影）', async () => {
+      const calls: HTMLElement[] = [];
+      vi.stubGlobal('matchMedia', () => ({ matches: false }));
+      const proto = HTMLElement.prototype as unknown as { animate?: unknown };
+      proto.animate = function (this: HTMLElement) {
+        calls.push(this);
+        return { cancel: () => undefined, finished: new Promise(() => undefined) };
+      };
+      try {
+        await fixture.whenStable();
+        fixture.detectChanges();
+        const h1 = el().querySelector('app-page-open h1') as HTMLElement;
+        const old = headline()!;
+        const gate = new Subject<ReturnType<typeof makeListResponse>>();
+        sessionsServiceMock.list.mockReturnValueOnce(gate as never);
+        k().shiftWeek(1);
+        await pastSlow();
+        await Promise.resolve();
+        await Promise.resolve();
+        gate.next(makeListResponse());
+        fixture.detectChanges();
+        await Promise.resolve();
+        await Promise.resolve();
+        const copies = [...h1.parentElement!.children].filter(
+          (n) => n !== h1 && n.textContent!.includes(old.slice(0, 4)),
+        );
+        expect(copies).toHaveLength(0);
+        expect(calls).toContain(h1); // 新句照常淡入
+      } finally {
+        delete proto.animate;
+        vi.unstubAllGlobals();
+      }
     });
 
     it('週小字查失敗：小字收成「—」，不卡在空白（審核席 N7）', async () => {
@@ -2880,11 +3030,13 @@ describe('SessionsPage', () => {
       gate.next(makeListResponse());
     });
 
-    it('換日（同一週點別天）也出骨架', async () => {
+    it('換日（同一週點別天）慢的也出骨架', async () => {
       await fixture.whenStable();
       sessionsServiceMock.list.mockReturnValueOnce(new Subject() as never);
       k().setDay(new Date(2026, 3, 16));
       fixture.detectChanges();
+      expect(skeleton()).toBeNull();
+      await pastSlow();
       expect(skeleton()).not.toBeNull();
       expect(band().classList).toContain('grayscale');
     });
