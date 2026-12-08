@@ -548,24 +548,31 @@
             @if (ms === 'failed') {
               <p class="m-0 mt-1 text-md text-zinc-600">訂餐表讀不到，請稍後再打開一次。</p>
             } @else {
-              <table class="mt-1 w-full border-collapse text-md text-zinc-700">
-                <thead>
-                  <tr class="text-sm text-zinc-600">
-                    <th class="py-1 text-left font-medium">日期</th>
-                    <th class="py-1 text-right font-medium">單價</th>
-                    <th class="py-1 text-right font-medium">小計</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (row of ms.rows; track row.date) {
-                    <tr class="border-t border-solid border-zinc-200">
-                      <td class="py-1">{{ row.label }}</td>
-                      <td class="py-1 text-right tabular-nums">{{ row.unitPrice | number }}</td>
-                      <td class="py-1 text-right tabular-nums">{{ row.subtotal | number }}</td>
-                    </tr>
-                  }
-                </tbody>
-              </table>
+              <div
+                class="mt-1 flex flex-col text-md text-zinc-700"
+                role="table"
+                aria-labelledby="pp-meals-title"
+              >
+                <div
+                  class="grid grid-cols-[minmax(0,1fr)_5em_5em] gap-x-3 py-1 text-sm text-zinc-600"
+                  role="row"
+                >
+                  <span role="columnheader">日期</span>
+                  <span class="text-right" role="columnheader">單價</span>
+                  <span class="text-right" role="columnheader">小計</span>
+                </div>
+                @for (row of ms.rows; track row.date) {
+                  <div class="grid grid-cols-[minmax(0,1fr)_5em_5em] gap-x-3 py-1" role="row">
+                    <span role="cell">{{ row.label }}</span>
+                    <span class="text-right tabular-nums" role="cell">{{
+                      row.unitPrice | number
+                    }}</span>
+                    <span class="text-right tabular-nums" role="cell">{{
+                      row.subtotal | number
+                    }}</span>
+                  </div>
+                }
+              </div>
               <p
                 class="m-0 mt-1 flex justify-between border-t border-solid border-zinc-300 pt-1 text-md font-semibold text-zinc-900"
               >
