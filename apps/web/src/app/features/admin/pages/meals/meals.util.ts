@@ -201,3 +201,67 @@ export function mealRangeCsv(rows: readonly MealRosterRow[]): string {
     );
   return '\uFEFF' + ['日期,學生,訂餐,收費,單價,開帳單,備註', ...body].join('\r\n');
 }
+
+/** 月總覽的一天（一天一列） */
+export interface MonthDayRow {
+  date: string;
+  /** 訂幾份 */
+  ordered: number;
+  /** 要收費幾份（訂了且收費） */
+  chargeable: number;
+  /** 小計：要收費那些的單價加總 */
+  amount: number;
+  /** 這天有幾筆餐記錄（含沒訂的） */
+  recorded: number;
+  /** 其中已開進帳單的筆數 */
+  settled: number;
+  /** 還沒勾＝這天一筆記錄都沒有；已開帳單＝記錄全部已結算；其餘是已存 */
+  state: 'unhandled' | 'saved' | 'billed';
+}
+
+/**
+ * 一整個月的餐記錄 → 一天一列。**有課的日子才列**：`sessionDates` 是這個月有課的日期（課表那支），
+ * 再併上有餐記錄的日子（沒課但記過餐的日子不能憑空消失）。依日期由早到晚。
+ *
+ * 「還沒勾」＝這天沒有任何記錄。沒有精確的候選數可比（課表回的是每堂在籍人數，同一學生兩堂會重複），
+ * 所以不判「部分沒勾」—— 進那天的名單才看得到誰沒勾。
+ */
+export function aggregateMonth(
+  records: readonly MealRosterRow[],
+  sessionDates: Iterable<string>,
+): MonthDayRow[] {
+  const byDate = new Map<string, MonthDayRow>();
+  const row = (date: string): MonthDayRow => {
+    let r = byDate.get(date);
+    if (!r) {
+      r = {
+        date,
+        ordered: 0,
+        chargeable: 0,
+        amount: 0,
+        recorded: 0,
+        settled: 0,
+        state: 'unhandled',
+      };
+      byDate.set(date, r);
+    }
+    return r;
+  };
+  for (const date of sessionDates) row(date);
+  for (const rec of records) {
+    const r = row(rec.mealDate);
+    r.recorded += 1;
+    if (rec.settled) r.settled += 1;
+    if (rec.ordered === true) {
+      r.ordered += 1;
+      if (rec.chargeable === true) {
+        r.chargeable += 1;
+        r.amount += rec.unitPrice ?? 0;
+      }
+    }
+  }
+  for (const r of byDate.values()) {
+    r.state = r.recorded === 0 ? 'unhandled' : r.settled === r.recorded ? 'billed' : 'saved';
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}

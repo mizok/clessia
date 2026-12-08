@@ -1,4 +1,5 @@
 import {
+  aggregateMonth,
   changedCount,
   mealRangeCsv,
   chapterOrdered,
@@ -427,5 +428,68 @@ describe('mealRangeCsv', () => {
     expect(csv.split('\r\n')[1]).toBe(
       '2026-10-02,陳小明,是,是,60,還沒開帳單,"少飯, 加""湯""\n改天"',
     );
+  });
+});
+
+describe('aggregateMonth', () => {
+  const rec = (over: Partial<MealRosterRow>): MealRosterRow => ({
+    studentId: 's1',
+    studentName: 'A',
+    classNames: [],
+    mealDate: '2026-12-02',
+    mealDefault: false,
+    recordId: 'r',
+    ordered: true,
+    chargeable: true,
+    unitPrice: 100,
+    note: null,
+    settled: false,
+    onLeave: null,
+    ...over,
+  });
+
+  it('一天一列：訂幾份、要收費幾份、小計；沒訂與不收費不進小計', () => {
+    const rows = aggregateMonth(
+      [
+        rec({ studentId: 'a' }),
+        rec({ studentId: 'b', unitPrice: 80 }),
+        rec({ studentId: 'c', chargeable: false }),
+        rec({ studentId: 'd', ordered: false, chargeable: false }),
+      ],
+      [],
+    );
+    expect(rows).toEqual([
+      expect.objectContaining({
+        date: '2026-12-02',
+        ordered: 3,
+        chargeable: 2,
+        amount: 180,
+        recorded: 4,
+        state: 'saved',
+      }),
+    ]);
+  });
+
+  it('有課但沒記錄的日子＝還沒勾；沒課但有記錄的日子也列；依日期排序', () => {
+    const rows = aggregateMonth([rec({ mealDate: '2026-12-09' })], ['2026-12-05', '2026-12-01']);
+    expect(rows.map((r) => [r.date, r.state])).toEqual([
+      ['2026-12-01', 'unhandled'],
+      ['2026-12-05', 'unhandled'],
+      ['2026-12-09', 'saved'],
+    ]);
+  });
+
+  it('記錄全部已結算＝已開帳單；只結算一部分仍是已存', () => {
+    const all = aggregateMonth(
+      [rec({ settled: true }), rec({ studentId: 'b', settled: true })],
+      [],
+    );
+    expect(all[0]!.state).toBe('billed');
+    const some = aggregateMonth([rec({ settled: true }), rec({ studentId: 'b' })], []);
+    expect(some[0]!.state).toBe('saved');
+  });
+
+  it('單價 0 是合法的免費餐，小計照加', () => {
+    expect(aggregateMonth([rec({ unitPrice: 0 })], [])[0]!.amount).toBe(0);
   });
 });

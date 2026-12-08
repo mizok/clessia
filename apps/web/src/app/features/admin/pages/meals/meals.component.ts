@@ -4,12 +4,13 @@ import { DecimalPipe } from '@angular/common';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { Subject, catchError, filter, firstValueFrom, map, of, switchMap } from 'rxjs';
-import { endOfMonth, format, parseISO } from 'date-fns';
+import { Observable, Subject, catchError, filter, firstValueFrom, map, of, switchMap } from 'rxjs';
+import { addMonths, endOfMonth, format, parseISO } from 'date-fns';
 
 import { ButtonModule } from 'primeng/button';
 import { TooltipModule } from 'primeng/tooltip';
 import { MessageService } from 'primeng/api';
+import { DialogService } from 'primeng/dynamicdialog';
 
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
@@ -19,12 +20,15 @@ import {
   type MealRosterRow,
   type MealSummary,
 } from '@core/meals.service';
-import { StudentsService, type Student } from '@core/students.service';
+import type { Student } from '@core/students.service';
+import { SessionsService } from '@core/sessions.service';
+import { OverlayContainerService } from '@core/overlay-container.service';
 
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
-import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 
 import {
+  aggregateMonth,
+  type MonthDayRow,
   changedCount,
   chapterOrdered,
   draftSnapshot,
@@ -44,12 +48,32 @@ import { SystemClockService } from '@core/system-clock.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { extractErrorMessage } from '@shared/utils/api-error.util';
+import { MealDateDialogComponent } from './meal-date-dialog/meal-date-dialog.component';
+import {
+  MealRangeDialogComponent,
+  type MealRangeFilter,
+} from './meal-range-dialog/meal-range-dialog.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 
 /** 區間模式的每頁筆數。後端 pageSize 上限 100 */
 const RANGE_PAGE_SIZE = 50;
 /** 匯出逐頁撈：後端 pageSize 上限 */
 const EXPORT_PAGE_SIZE = 100;
+
+const SESSION_PAGE_SIZE = 500;
+
+/** 逐頁撈到滿：一頁不滿、或已撈到 `meta.total` 就停（餐記錄與課表共用，月份再大也不漏） */
+async function fetchAllPages<T>(
+  pageSize: number,
+  fetch: (page: number) => Observable<{ data: T[]; meta: { total: number } }>,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let page = 1; ; page++) {
+    const res = await firstValueFrom(fetch(page));
+    all.push(...res.data);
+    if (res.data.length < pageSize || all.length >= res.meta.total) return all;
+  }
+}
 
 /**
  * 餐費管理 —— 見 kb/wiki/rules/meal-rules.md 與 kb/wiki/specs/admin/finance/meals.md。
@@ -83,7 +107,6 @@ const EXPORT_PAGE_SIZE = 100;
     ButtonModule,
     TooltipModule,
     EmptyStateComponent,
-    StudentAutocompleteComponent,
   ],
   templateUrl: './meals.component.html',
 })
@@ -93,13 +116,16 @@ export class MealsComponent {
   private readonly clock = inject(SystemClockService);
   private readonly campusCtx = inject(CampusContextService);
   private readonly service = inject(MealsService);
-  private readonly studentsService = inject(StudentsService);
   private readonly messageService = inject(MessageService);
+  private readonly dialogService = inject(DialogService);
+  private readonly sessionsService = inject(SessionsService);
+  private readonly overlayContainerService = inject(OverlayContainerService);
 
   protected readonly MEAL_BATCH_MAX_ROWS = MEAL_BATCH_MAX_ROWS;
 
+  /** 頁籤只有兩個；「當日名單」是從月總覽點某一天進去的畫面，頁籤停在月總覽 */
   protected readonly modeOptions = [
-    { value: 'day' as const, label: '當日名單' },
+    { value: 'month' as const, label: '月總覽' },
     { value: 'range' as const, label: '區間查詢' },
   ];
 
@@ -132,9 +158,38 @@ export class MealsComponent {
     return month ? `${Number(month.slice(5, 7))} 月` : '';
   });
 
-  /** `day` 可編輯、`range` 唯讀 —— 見類別註解 */
-  protected readonly mode = signal<'day' | 'range'>('day');
+  /**
+   * `month`（進頁預設）是當月總覽、一天一列；點某一列進 `day`（可編輯的當日名單）；`range` 唯讀 —— 見類別註解。
+   */
+  protected readonly mode = signal<'month' | 'day' | 'range'>('month');
   protected readonly isRange = computed(() => this.mode() === 'range');
+  protected readonly isMonth = computed(() => this.mode() === 'month');
+  protected readonly isDay = computed(() => this.mode() === 'day');
+  /** 頁籤高亮：當日名單屬於月總覽那一頭 */
+  protected readonly activeTab = computed(() => (this.mode() === 'range' ? 'range' : 'month'));
+
+  // ── 月總覽 ─────────────────────────────────────────────────────────
+  /** 總覽看的月份，`yyyy-MM` */
+  protected readonly monthStr = signal(this.clock.todayTaipei().slice(0, 7));
+  protected readonly monthTitle = computed(() => `${Number(this.monthStr().slice(5, 7))} 月`);
+  /** 當日名單頂上「← 回 12 月總覽」的月份（名單那天所在的月） */
+  protected readonly dayMonthLabel = computed(() => `${Number(this.dateStr().slice(5, 7))} 月`);
+  protected readonly monthDays = signal<MonthDayRow[]>([]);
+  protected readonly monthLoading = signal(true);
+  protected readonly monthFailed = signal(false);
+  private monthToken = 0;
+  protected readonly today = computed(() => this.clock.todayTaipei());
+  /** 這個月有餐記錄的日子：日曆對話框在格子上畫小點 */
+  private readonly markedDates = computed(() =>
+    this.monthDays()
+      .filter((d) => d.recorded > 0)
+      .map((d) => d.date),
+  );
+  /** 區間查詢條件鈕上的摘要，例「12/1–12/8 · 全部學生」 */
+  protected readonly rangeSummary = computed(
+    () =>
+      `${monthDay(this.dateFrom())}–${monthDay(this.dateTo())} · ${this.selectedStudent()?.name ?? '全部學生'}`,
+  );
 
   /**
    * **這一次實際送出去的區間**（#710）。
@@ -150,7 +205,6 @@ export class MealsComponent {
   protected readonly dateFrom = signal('');
   protected readonly dateTo = signal('');
   protected readonly student = signal<Student | string | null>(null);
-  protected readonly studentSuggestions = signal<Student[]>([]);
   protected readonly currentPage = signal(1);
 
   protected readonly selectedStudent = computed(() => {
@@ -284,10 +338,16 @@ export class MealsComponent {
   }
 
   protected load(): void {
+    const campusId = this.campusCtx.id() ?? undefined;
+    if (this.isMonth()) {
+      this.queriedRange.set(null);
+      this.monthRequest$.next({ month: this.monthStr(), campusId });
+      void this.loadMonthDays(campusId);
+      return;
+    }
     this.loading.set(true);
     this.failed.set(false);
 
-    const campusId = this.campusCtx.id() ?? undefined;
     let request;
     if (this.isRange()) {
       const range = { dateFrom: this.dateFrom(), dateTo: this.dateTo() };
@@ -309,22 +369,123 @@ export class MealsComponent {
     this.loadRequest$.next(request);
   }
 
-  /**
-   * 原生日期欄的 `change`。**空值（清掉、或只打了一半）要把欄位還原成目前的日期** ——
-   * 否則畫面上的欄位是空的、底下卻還是上一天的名單。
-   */
-  protected onDateInput(input: HTMLInputElement): void {
-    if (!input.value) {
-      input.value = this.dateStr();
-      return;
-    }
-    this.onDateChange(input.value);
+  private get overlayContainer(): HTMLElement | null {
+    return this.overlayContainerService.getContainer();
   }
 
-  protected onDateChange(value: string): void {
-    if (!value) return;
-    this.dateStr.set(value);
+  /**
+   * 整個月的餐記錄＋有課的日子 → 一天一列（`aggregateMonth`）。區間 API 一頁最多 100 筆，逐頁撈完在前端聚合
+   * （同匯出 CSV；ponytail: 一個月幾千筆以內夠用，量大再請後端出按日彙總）。
+   * 後發蓋先發：切月連按時，慢回來的舊月份不能蓋掉新的。
+   */
+  private async loadMonthDays(campusId: string | undefined): Promise<void> {
+    const token = ++this.monthToken;
+    const dateFrom = `${this.monthStr()}-01`;
+    const dateTo = format(endOfMonth(parseISO(dateFrom)), 'yyyy-MM-dd');
+    this.monthLoading.set(true);
+    this.monthFailed.set(false);
+    try {
+      const records = await fetchAllPages(EXPORT_PAGE_SIZE, (page) =>
+        this.service.range({ dateFrom, dateTo, campusId, page, pageSize: EXPORT_PAGE_SIZE }),
+      );
+      const sessions = await fetchAllPages(SESSION_PAGE_SIZE, (page) =>
+        this.sessionsService.list({
+          from: dateFrom,
+          to: dateTo,
+          campusIds: campusId ? [campusId] : undefined,
+          statuses: ['scheduled', 'completed'],
+          page,
+          pageSize: SESSION_PAGE_SIZE,
+        }),
+      );
+      if (token !== this.monthToken) return;
+      this.monthDays.set(
+        aggregateMonth(
+          records,
+          sessions.map((s) => s.sessionDate),
+        ),
+      );
+    } catch {
+      if (token !== this.monthToken) return;
+      this.monthDays.set([]);
+      this.monthFailed.set(true);
+    } finally {
+      if (token === this.monthToken) this.monthLoading.set(false);
+    }
+  }
+
+  protected shiftMonth(delta: -1 | 1): void {
+    this.monthStr.set(format(addMonths(parseISO(`${this.monthStr()}-01`), delta), 'yyyy-MM'));
     this.load();
+  }
+
+  /** 點某一天（總覽的列、或日曆對話框）→ 那天的勾選名單 */
+  protected openDay(date: string): void {
+    this.dateStr.set(date);
+    this.monthStr.set(date.slice(0, 7));
+    this.mode.set('day');
+    this.load();
+  }
+
+  protected backToMonth(): void {
+    this.monthStr.set(this.dateStr().slice(0, 7));
+    this.mode.set('month');
+    this.load();
+  }
+
+  /** 日曆鈕：月曆對話框跳任一天，有餐記錄的日子畫小點 */
+  protected openCalendar(): void {
+    const ref = this.dialogService.open(MealDateDialogComponent, {
+      header: '選日期',
+      width: 'var(--dlg-w-md)',
+      modal: true,
+      showHeader: false,
+      closable: true,
+      closeOnEscape: true,
+      dismissableMask: true,
+      appendTo: this.overlayContainer ?? 'body',
+      data: {
+        date: this.isDay() ? this.dateStr() : `${this.monthStr()}-01`,
+        markedDates: this.markedDates(),
+      },
+    });
+    ref?.onClose.subscribe((date?: string) => {
+      if (date) this.openDay(date);
+    });
+  }
+
+  /** 區間查詢條件：開對話框，送出（或清除）帶回條件重查 */
+  protected openRangeFilter(): void {
+    const ref = this.dialogService.open(MealRangeDialogComponent, {
+      header: '查詢條件',
+      width: 'var(--dlg-w-md)',
+      modal: true,
+      showHeader: false,
+      closable: true,
+      closeOnEscape: true,
+      dismissableMask: true,
+      appendTo: this.overlayContainer ?? 'body',
+      data: {
+        dateFrom: this.dateFrom(),
+        dateTo: this.dateTo(),
+        student: this.selectedStudent(),
+        defaults: this.defaultRange(),
+      },
+    });
+    ref?.onClose.subscribe((filter?: MealRangeFilter) => {
+      if (!filter) return;
+      this.dateFrom.set(filter.dateFrom);
+      this.dateTo.set(filter.dateTo);
+      this.student.set(filter.student);
+      this.currentPage.set(1);
+      this.load();
+    });
+  }
+
+  /** 預設區間：本月 1 日～今天（切到區間時的預設，也是〔清除〕回到的樣子） */
+  private defaultRange(): { dateFrom: string; dateTo: string } {
+    const today = this.clock.todayTaipei();
+    return { dateFrom: `${today.slice(0, 7)}-01`, dateTo: today };
   }
 
   /** 匯出中（逐頁撈完才下載）：鈕轉圈、不能連按 */
@@ -395,41 +556,18 @@ export class MealsComponent {
     });
   }
 
-  protected switchMode(mode: 'day' | 'range'): void {
+  protected switchMode(mode: 'month' | 'range'): void {
+    // 當日名單算月總覽那一頭：在當日名單按「月總覽」＝回總覽
     if (this.mode() === mode) return;
     this.mode.set(mode);
     this.currentPage.set(1);
     // 切到區間時給一個預設區間 —— 不給的話後端會回 400
     if (mode === 'range' && !this.dateFrom()) {
-      this.dateFrom.set(`${this.dateStr().slice(0, 7)}-01`);
-      this.dateTo.set(this.dateStr());
+      const d = this.defaultRange();
+      this.dateFrom.set(d.dateFrom);
+      this.dateTo.set(d.dateTo);
     }
-    this.load();
-  }
-
-  /**
-   * 區間起訖的原生日期欄。空值要還原成目前的值；起日晚於迄日時，把另一端拉到同一天
-   * （起訖同一天是合法的單日區間）。
-   */
-  protected onFromInput(input: HTMLInputElement): void {
-    if (!input.value) {
-      input.value = this.dateFrom();
-      return;
-    }
-    this.dateFrom.set(input.value);
-    if (input.value > this.dateTo()) this.dateTo.set(input.value);
-    this.currentPage.set(1);
-    this.load();
-  }
-
-  protected onToInput(input: HTMLInputElement): void {
-    if (!input.value) {
-      input.value = this.dateTo();
-      return;
-    }
-    this.dateTo.set(input.value);
-    if (input.value < this.dateFrom()) this.dateFrom.set(input.value);
-    this.currentPage.set(1);
+    if (mode === 'month') this.monthStr.set(this.dateStr().slice(0, 7));
     this.load();
   }
 
@@ -443,27 +581,6 @@ export class MealsComponent {
     const price = Number(digits);
     input.value = String(price);
     this.updateRow(row.studentId, 'unitPrice', price);
-  }
-
-  protected onStudentChange(value: Student | string | null): void {
-    this.student.set(value);
-    if (typeof value === 'string') return;
-    this.currentPage.set(1);
-    this.load();
-  }
-
-  protected onStudentQuery(query: string): void {
-    if (!query.trim()) {
-      this.studentSuggestions.set([]);
-      return;
-    }
-
-    this.studentsService
-      .list({ search: query, searchScope: 'student_name', pageSize: 20 })
-      .subscribe({
-        next: (res) => this.studentSuggestions.set(res.data),
-        error: () => this.studentSuggestions.set([]),
-      });
   }
 
   protected goPage(delta: -1 | 1): void {
