@@ -13,6 +13,7 @@ import { classWriteScope } from '../lib/campus-write-guard';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 import { CLASS_LOG_SELECT, toClassLogResponse } from '../lib/class-log-query';
+import { queueContactBookPublished } from '../lib/notify-contact-book';
 
 /**
  * 教務日誌（國中模式）：班級 × 日期，一班一天一篇 —— 教學紀錄 + 作業安排。
@@ -411,6 +412,15 @@ app.openapi(
       },
       waitUntilFrom(c),
     );
+
+    // #2862：第一次發布才通知家長與學生（重按發布不再發；去重鍵也擋）
+    if (!existing['published_at']) {
+      await queueContactBookPublished(c, {
+        classId: response.classId,
+        className: response.className ?? '',
+        date: response.logDate,
+      });
+    }
 
     return c.json(response, 200);
   },

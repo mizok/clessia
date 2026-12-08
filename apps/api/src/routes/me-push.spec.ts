@@ -253,6 +253,8 @@ describe('通知偏好', () => {
       preferences: [
         { kind: 'invoice_due', enabled: false },
         { kind: 'invoice_overdue', enabled: true },
+        // #2862：聯絡簿發布也能關（關掉連站內都不寫）
+        { kind: 'contact_book_published', enabled: true },
       ],
     });
   });
@@ -291,14 +293,17 @@ describe('通知偏好', () => {
   });
 
   // 學生帳號 v1：可以讀自己的偏好（目前沒有可開關的類型），但帳單類不給（Q4）
-  it('學生：role=student → 200 空清單；想開帳單提醒 → 400', async () => {
+  it('學生：role=student → 只有聯絡簿發布能開關（#2862）；想開帳單提醒 → 400', async () => {
     const db = memoryDb();
     const get = await app(db, { roles: ['student'] })(
       'GET',
       '/notification-preferences?role=student',
     );
     expect(get.status).toBe(200);
-    expect(await get.json()).toEqual({ role: 'student', preferences: [] });
+    expect(await get.json()).toEqual({
+      role: 'student',
+      preferences: [{ kind: 'contact_book_published', enabled: true }],
+    });
     const put = await app(db, { roles: ['student'] })('PUT', '/notification-preferences', {
       role: 'student',
       preferences: [{ kind: 'invoice_due', enabled: true }],

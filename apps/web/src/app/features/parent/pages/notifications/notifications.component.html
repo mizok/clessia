@@ -51,7 +51,7 @@
     (backdropClose)="closeSettings()"
     (close)="settingsOpen.set(false)"
   >
-    <app-dialog-frame title="繳費提醒通知" (closed)="closeSettings()">
+    <app-dialog-frame title="通知設定" (closed)="closeSettings()">
       @if (settingsOpen()) {
         <app-push-settings />
       }

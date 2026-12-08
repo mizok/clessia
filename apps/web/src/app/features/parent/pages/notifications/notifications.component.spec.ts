@@ -145,12 +145,13 @@ describe('ParentNotificationsComponent', () => {
       expect(el().querySelector('app-push-settings')).toBeNull();
     });
 
-    it('共用殼：h2「繳費提醒通知」是彈窗的可及名稱，✕ 關掉（#2290）', async () => {
+    it('共用殼：h2「通知設定」是彈窗的可及名稱，✕ 關掉（#2290）', async () => {
       settingsBtn().click();
       fixture.detectChanges();
       const dialog = el().querySelector<HTMLDialogElement>('[data-testid="push-settings-dialog"]')!;
       const h2 = dialog.querySelector('h2')!;
-      expect(h2.textContent?.trim()).toBe('繳費提醒通知');
+      // #2862 起不只繳費提醒（多了聯絡簿發布），標題改「通知設定」
+      expect(h2.textContent?.trim()).toBe('通知設定');
       expect(dialog.getAttribute('aria-labelledby')).toBe(h2.id);
       dialog.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
       expect(dialog.open).toBe(false);

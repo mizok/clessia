@@ -15,14 +15,15 @@ import { DbUuidSchema } from '../lib/validation';
  * 不改 schema（preferences 已帶 role）。
  */
 export const ROLE_NOTIFICATION_KINDS = {
-  parent: ['invoice_due', 'invoice_overdue'],
+  // contact_book_published（#2862）：v1 不推播，**關掉＝連站內通知都不寫**（計畫席 12-08，只有這一種這樣）
+  parent: ['invoice_due', 'invoice_overdue', 'contact_book_published'],
   // 學生帳號 v1：可以訂閱推播（`PUSH_ENABLED_ROLES` 有它），但帳單類不給（Q4）；
-  // 它收的課務異動 v1 跟家長一樣不推播（寫成 skipped），所以這裡目前沒有可開關的類型
-  student: [],
+  // 它收的課務異動 v1 跟家長一樣不推播（寫成 skipped），不能開關
+  student: ['contact_book_published'],
 } as const satisfies Record<string, readonly string[]>;
 type PushRole = keyof typeof ROLE_NOTIFICATION_KINDS;
 const PushRoleSchema = z.enum(Object.keys(ROLE_NOTIFICATION_KINDS) as [PushRole]);
-const KindSchema = z.enum(['invoice_due', 'invoice_overdue']);
+const KindSchema = z.enum(['invoice_due', 'invoice_overdue', 'contact_book_published']);
 
 const ErrorSchema = z.object({ error: z.string(), code: z.string() });
 
