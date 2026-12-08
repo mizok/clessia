@@ -295,12 +295,28 @@
       class="block"
       data-testid="month-run-banner"
       icon="pi-receipt"
+      tone="warning"
       [count]="monthRunDue() ? 1 : 0"
       (action)="openBillingRun({ month: monthRunDue()! })"
     >
       {{ monthRunLine() }}
     </app-todo-banner>
   </div>
+  <!-- ④：期繳一期一行（開始前 N 天起；已開始、已結束還沒開的轉黃），點了預選那一期 -->
+  @for (p of periodRunsDue(); track p.periodId) {
+    <div appHeightFollow appHeightFollowGrow>
+      <app-todo-banner
+        class="block"
+        data-testid="period-run-banner"
+        icon="pi-receipt"
+        [tone]="p.stage === 'upcoming' ? 'high' : 'warning'"
+        [count]="1"
+        (action)="openBillingRun({ mode: 'period', periodId: p.periodId })"
+      >
+        {{ periodRunLine(p) }}
+      </app-todo-banner>
+    </div>
+  }
   <!-- R5-7：家長按了「我已轉帳」、櫃檯還沒對的；點了只看那幾張 -->
   <div appHeightFollow appHeightFollowGrow>
     <app-todo-banner

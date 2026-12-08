@@ -55,8 +55,8 @@ export interface BillingRunPreview {
   mealTotal: number;
   /** 這個週期已經開過、這次不會再開的學生數 */
   alreadyBilledStudents: number;
-  /** 月：這個月開帳已開出的有效帳單張數（手動開的不算）；期：null */
-  invoicesAlreadyOpened: number | null;
+  /** 這一筆（月／期）開帳已開出的有效帳單張數（手動開的不算） */
+  invoicesAlreadyOpened: number;
   skipped: Array<{ studentId: string; studentName: string | null; reason: 'RENEWAL_PENDING' }>;
 }
 

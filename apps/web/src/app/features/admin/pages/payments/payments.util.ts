@@ -1,5 +1,5 @@
 import {
-  INVOICE_ITEM_TYPE_LABELS,
+  invoiceItemLabel,
   INVOICE_STATUS_LABELS,
   isOpenInvoice,
   type Invoice,
@@ -160,7 +160,7 @@ export function invoicePeriodLabel(
   const labels = [
     ...new Set(
       invoice.items.map((item) => {
-        const type = INVOICE_ITEM_TYPE_LABELS[item.type];
+        const type = invoiceItemLabel(item);
         if (item.periodMonth) return `${Number(item.periodMonth.slice(5, 7))} 月${type}`;
         // 試聽明細的 note 本身就是「試聽 2 堂 · 班名 · 12/10」（④），再包一層會「試聽（試聽…）」
         if (item.type === 'trial') return item.note ?? type;

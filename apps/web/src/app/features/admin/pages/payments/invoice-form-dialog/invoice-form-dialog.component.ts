@@ -29,16 +29,39 @@ interface DraftItem {
    * 不能 track 物件本身 —— `updateItem` 每次輸入都換新物件，會讓輸入框重建而失焦。不送 API。
    */
   key: number;
-  type: InvoiceItemType;
+  kind: ItemKind;
+  /** 一律正數；折扣送出時才變負 */
   amount: number;
   note: string;
+}
+
+/**
+ * 下拉的選項（擁有者 12-08）：DB 的「調整」拆成「折扣」（存負數）與「補收」（存正數），使用者只填正數。
+ * 試聽不在這裡 —— 試聽單只由安排試聽開（④；API 也不收）。
+ */
+type ItemKind = Exclude<InvoiceItemType, 'adjustment' | 'trial'> | 'discount' | 'surcharge';
+const ITEM_KIND_OPTIONS: { value: ItemKind; label: string }[] = [
+  { value: 'tuition', label: INVOICE_ITEM_TYPE_LABELS.tuition },
+  { value: 'meal', label: INVOICE_ITEM_TYPE_LABELS.meal },
+  { value: 'session_pack', label: INVOICE_ITEM_TYPE_LABELS.session_pack },
+  { value: 'misc', label: INVOICE_ITEM_TYPE_LABELS.misc },
+  { value: 'discount', label: '折扣' },
+  { value: 'surcharge', label: '補收' },
+];
+
+/** 送 API 的類型與帶正負的金額 */
+function toApiItem(item: DraftItem): { type: InvoiceItemType; amount: number } {
+  const amount = Math.round(item.amount || 0);
+  if (item.kind === 'discount') return { type: 'adjustment', amount: -amount };
+  if (item.kind === 'surcharge') return { type: 'adjustment', amount };
+  return { type: item.kind, amount };
 }
 
 /**
  * 手動開帳。
  *
  * **這是行政的例外路徑**，不是主要路徑 —— 月繳/期繳的批次開帳走 run（A3）。
- * 手動開帳處理的是 run 涵蓋不到的個案：補開、雜費、人工調整。
+ * 手動開帳處理的是 run 涵蓋不到的個案：補開、雜項、折扣、補收。
  *
  * `dueDate` 不填就由後端用 org 的 `invoice_due_days` 算（預設 14 天，對齊
  * 「發袋後兩三週沒回音才催」的節奏）。這裡刻意不預先算好顯示 ——
@@ -82,14 +105,11 @@ export class InvoiceFormDialogComponent {
   private nextItemKey = 0;
   protected readonly items = signal<DraftItem[]>([this.newItem()]);
 
-  protected readonly itemTypeOptions = (Object.keys(INVOICE_ITEM_TYPE_LABELS) as InvoiceItemType[])
-    // 試聽單只由安排試聽開（④；API 也不收）
-    .filter((value) => value !== 'trial')
-    .map((value) => ({ value, label: INVOICE_ITEM_TYPE_LABELS[value] }));
+  protected readonly itemTypeOptions = ITEM_KIND_OPTIONS;
 
-  /** 調整列可以是負數，所以總額用加的不用絕對值 */
+  /** 折扣列算負的 */
   protected readonly total = computed(() =>
-    this.items().reduce((sum, item) => sum + Math.round(item.amount || 0), 0),
+    this.items().reduce((sum, item) => sum + toApiItem(item).amount, 0),
   );
 
   protected readonly selectedStudent = computed(() => {
@@ -112,7 +132,7 @@ export class InvoiceFormDialogComponent {
   }
 
   private newItem(): DraftItem {
-    return { key: this.nextItemKey++, type: 'tuition', amount: 0, note: '' };
+    return { key: this.nextItemKey++, kind: 'tuition', amount: 0, note: '' };
   }
 
   protected addItem(): void {
@@ -151,11 +171,7 @@ export class InvoiceFormDialogComponent {
     // 金額 0 的列是使用者按了「新增明細」卻沒填 —— 丟掉比開出一張含 0 元列的帳單好
     const items: CreateInvoiceItemInput[] = this.items()
       .filter((item) => Math.round(item.amount || 0) !== 0)
-      .map((item) => ({
-        type: item.type,
-        amount: Math.round(item.amount),
-        note: item.note.trim() || undefined,
-      }));
+      .map((item) => ({ ...toApiItem(item), note: item.note.trim() || undefined }));
 
     if (items.length === 0) {
       this.messageService.add({

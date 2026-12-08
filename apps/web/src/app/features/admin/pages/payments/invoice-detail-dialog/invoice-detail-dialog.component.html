@@ -176,7 +176,7 @@
           <ng-template #itemBody>
             @for (item of invoice().items; track item.id) {
               <tr appRtRow [appRtRow]="item" [appRtRowId]="item.id">
-                <td appRtColCell="type">{{ INVOICE_ITEM_TYPE_LABELS[item.type] }}</td>
+                <td appRtColCell="type">{{ invoiceItemLabel(item) }}</td>
                 <td appRtColCell="amount" class="text-right tabular-nums">
                   {{ item.amount | number }}
                 </td>
@@ -513,7 +513,7 @@
       <tbody>
         @for (item of invoice().items; track item.id) {
           <tr>
-            <td>{{ INVOICE_ITEM_TYPE_LABELS[item.type] }}</td>
+            <td>{{ invoiceItemLabel(item) }}</td>
             <td>{{ item.note ?? item.periodMonth ?? '' }}</td>
             <td class="print-doc__amount">{{ item.amount | number }}</td>
           </tr>

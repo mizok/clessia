@@ -39,7 +39,7 @@ import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-sco
 import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switcher.component';
 import { dayLabel, siblingBill } from '../../shared/pay-due.util';
 import {
-  INVOICE_ITEM_TYPE_LABELS,
+  itemTypeLabel,
   PAYMENT_METHOD_LABELS,
   REPORTED_TAG,
   accountNumber,
@@ -235,7 +235,7 @@ export class PaymentsPage implements OnInit {
   protected readonly reportedTag = REPORTED_TAG;
   protected readonly canReport = canReport;
   protected readonly reportNotice = reportNotice;
-  protected readonly itemTypeLabels = INVOICE_ITEM_TYPE_LABELS;
+  protected readonly itemTypeLabel = itemTypeLabel;
   protected readonly paymentMethodLabels = PAYMENT_METHOD_LABELS;
   protected readonly accountNumber = accountNumber;
   protected readonly monthDay = monthDay;

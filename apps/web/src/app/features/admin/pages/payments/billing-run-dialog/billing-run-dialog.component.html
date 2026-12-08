@@ -93,7 +93,10 @@
               <label class="text-sm text-zinc-600" for="br-period">期繳</label>
               <p-select
                 inputId="br-period"
-                [options]="periods()"
+                [options]="periodGroups()"
+                [group]="true"
+                optionGroupLabel="label"
+                optionGroupChildren="items"
                 optionLabel="name"
                 optionValue="id"
                 placeholder="選擇期"

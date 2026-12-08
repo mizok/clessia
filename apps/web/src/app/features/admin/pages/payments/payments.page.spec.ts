@@ -13,6 +13,11 @@ import { InvoicesService, type Invoice, type InvoiceSummary } from '@core/invoic
 import { EnrollmentsService } from '@core/enrollments.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { BillingRunsService } from '@core/billing-runs.service';
+import {
+  BillingPeriodsService,
+  type BillingPeriod,
+  type UpcomingUnbilledPeriod,
+} from '@core/billing-periods.service';
 import { DialogService } from 'primeng/dynamicdialog';
 import {
   BillingRunDialogComponent,
@@ -138,6 +143,12 @@ describe('PaymentsPage', () => {
     preview: vi.fn((_input: unknown, _campusId?: string) => of({ students: 0 } as never)),
     run: vi.fn(),
   };
+  const billingPeriods = {
+    upcomingUnbilled: vi.fn((_params?: { campusId?: string }) =>
+      of({ data: [] as UpcomingUnbilledPeriod[] }),
+    ),
+    list: vi.fn(() => of({ data: [] as BillingPeriod[] })),
+  };
 
   async function mount(
     inputs: { due?: string; billingRun?: string; periodId?: string; month?: string } = {},
@@ -151,6 +162,8 @@ describe('PaymentsPage', () => {
     invoices.listByStudent.mockClear();
     invoices.countReported.mockReset().mockReturnValue(of(0));
     billingRuns.preview.mockReset().mockReturnValue(of({ students: 0 } as never));
+    billingPeriods.upcomingUnbilled.mockReset().mockReturnValue(of({ data: [] }));
+    billingPeriods.list.mockReset().mockReturnValue(of({ data: [] }));
     campusesApi.list
       .mockReset()
       .mockReturnValue((campusesOverride ?? of({ data: [], meta: { total: 0 } })) as never);
@@ -167,6 +180,7 @@ describe('PaymentsPage', () => {
         // 分校清單（C2a：載到之前本頁不發請求）。預設機構沒有分校（C2b）→ 不帶 campusId
         { provide: CampusesService, useValue: campusesApi },
         { provide: BillingRunsService, useValue: billingRuns },
+        { provide: BillingPeriodsService, useValue: billingPeriods },
       ],
     }).compileComponents();
 
@@ -2213,6 +2227,27 @@ describe('PaymentsPage', () => {
       expect(runButton().textContent?.replace(/\s+/g, '')).toBe('開帳單2');
     });
 
+    // ④：清單裡的期（14 天內開始或正在期內）也算；太遠、已結束的不數
+    it('鈕上數字也數清單裡的期', () => {
+      billingPeriods.list.mockReturnValue(
+        of({
+          data: [
+            { id: 'now', startDate: '2000-01-01', endDate: '2999-12-31' },
+            { id: 'gone', startDate: '2000-01-01', endDate: '2000-06-30' },
+          ] as BillingPeriod[],
+        }),
+      );
+      billingRuns.preview
+        .mockReset()
+        .mockImplementation(((input: { billingPeriodId?: string }) =>
+          of({ students: input.billingPeriodId ? 4 : 0 } as never)) as never);
+      (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
+      fixture.detectChanges();
+      expect(billingRuns.preview).toHaveBeenCalledWith({ billingPeriodId: 'now' });
+      expect(billingRuns.preview).not.toHaveBeenCalledWith({ billingPeriodId: 'gone' });
+      expect(runButton().textContent?.replace(/\s+/g, '')).toBe('開帳單1');
+    });
+
     // 開帳入口搬家③：月繳每月 1 日起，這個月的開帳還沒跑（手動開的不算）就一直有一行待辦
     // 跟頂欄分校（計畫席 12-07 裁定）：用彙總那支帶分校的本月預覽，不用工具列那三支（權限範圍）
     describe('待辦「N 月已進入繳費期間，帳單還沒開」', () => {
@@ -2241,6 +2276,8 @@ describe('PaymentsPage', () => {
         expect(banner()?.textContent?.trim()).toBe(
           `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開`,
         );
+        // 已經到了該開的時候 → warning（淡黃，④）
+        expect(banner()?.classList).toContain('todo-banner--warning');
         const open = vi.fn(() => ({ onClose: of(false) }));
         (component as unknown as { dialogService: { open: () => unknown } }).dialogService.open =
           open;
@@ -2268,6 +2305,73 @@ describe('PaymentsPage', () => {
         expect(banner()).not.toBeNull();
         withMonth('fail');
         expect(banner()).toBeNull();
+      });
+    });
+
+    // 開帳入口搬家④：期繳一期一行；已開始、已結束還沒開的轉黃（warning）；跟頂欄分校
+    describe('待辦「期繳一期一行」', () => {
+      const rows = () =>
+        [
+          ...(fixture.nativeElement as HTMLElement).querySelectorAll(
+            '[data-testid="period-run-banner"] button',
+          ),
+        ] as HTMLButtonElement[];
+      const period = (over: Partial<UpcomingUnbilledPeriod>): UpcomingUnbilledPeriod => ({
+        periodId: 'p',
+        name: '期',
+        startDate: '2026-12-15',
+        endDate: '2027-01-31',
+        daysUntil: 7,
+        stage: 'upcoming',
+        pendingEnrollmentCount: 3,
+        ...over,
+      });
+      const withPeriods = (data: UpcomingUnbilledPeriod[] | 'fail') => {
+        billingPeriods.upcomingUnbilled
+          .mockReset()
+          .mockReturnValue(data === 'fail' ? throwError(() => new Error('x')) : of({ data }));
+        component['loadSummary']();
+        fixture.detectChanges();
+      };
+
+      it('還沒開始／已開始／已結束各一行，字照階段；已開始、已結束是 warning', () => {
+        withPeriods([
+          period({ periodId: 'a', name: '下學期', startDate: '2027-02-01', stage: 'upcoming' }),
+          period({ periodId: 'b', name: '寒假班', stage: 'started' }),
+          period({ periodId: 'c', name: '秋季', stage: 'ended' }),
+        ]);
+        expect(rows().map((b) => b.textContent?.trim())).toEqual([
+          '下學期 2/1 起進入繳費期間，帳單還沒開',
+          '寒假班 已進入繳費期間，帳單還沒開',
+          '秋季 已結束，帳單還沒開',
+        ]);
+        expect(rows().map((b) => b.classList.contains('todo-banner--warning'))).toEqual([
+          false,
+          true,
+          true,
+        ]);
+      });
+
+      it('點那一行開「開帳單」預選那一期', () => {
+        withPeriods([period({ periodId: 'p-9', stage: 'started' })]);
+        const open = vi.fn(() => ({ onClose: of(false) }));
+        (component as unknown as { dialogService: { open: () => unknown } }).dialogService.open =
+          open;
+        rows()[0]!.click();
+        expect(open).toHaveBeenCalledWith(
+          BillingRunDialogComponent,
+          expect.objectContaining({ data: { mode: 'period', periodId: 'p-9' } }),
+        );
+      });
+
+      it('帶頂欄分校讀；出現過之後重讀失敗 → 收起', () => {
+        withPeriods([period({})]);
+        expect(billingPeriods.upcomingUnbilled).toHaveBeenLastCalledWith({
+          campusId: component['campusId'](),
+        });
+        expect(rows()).toHaveLength(1);
+        withPeriods('fail');
+        expect(rows()).toHaveLength(0);
       });
     });
 

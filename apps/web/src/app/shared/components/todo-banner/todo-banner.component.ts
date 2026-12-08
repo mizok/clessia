@@ -32,7 +32,11 @@ export class TodoBannerComponent {
    * 淡化**不能**用 `opacity`：harness 的對比 gate 看的是 `color` 與
    * `background` 的配對，`opacity` 之後的實際對比它算不到。要淡就換 token。
    */
-  readonly tone = input<'high' | 'low'>('high');
+  /**
+   * `warning`（開帳入口搬家④，計畫席 12-08）是**淡黃**：時間到了還沒做（「已進入繳費期間，帳單還沒開」）。
+   * 只給「已經過了該做的時間點」的待辦用 —— 預告型的（「12/15 起…」）照舊 `high`
+   */
+  readonly tone = input<'high' | 'low' | 'warning'>('high');
   readonly icon = input('pi-exclamation-circle');
   readonly action = output<void>();
 }

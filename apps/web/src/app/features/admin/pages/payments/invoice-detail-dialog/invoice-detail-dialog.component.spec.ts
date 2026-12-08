@@ -525,3 +525,47 @@ describe('InvoiceDetailDialog 收費單的訂餐表', () => {
     open.mockRestore();
   });
 });
+
+// 擁有者 12-08：明細表與收費單的類型欄，調整依正負寫「折扣」／「補收」，雜項寫「雜項」
+describe('InvoiceDetailDialog 明細類型的字', () => {
+  it('折扣／補收／雜項（畫面明細與收費單同一個字）', () => {
+    const items = [
+      {
+        id: 'i1',
+        type: 'misc',
+        enrollmentId: null,
+        amount: 800,
+        billingPeriodId: null,
+        periodMonth: null,
+        note: '教材',
+      },
+      {
+        id: 'i2',
+        type: 'adjustment',
+        enrollmentId: null,
+        amount: -300,
+        billingPeriodId: null,
+        periodMonth: null,
+        note: null,
+      },
+      {
+        id: 'i3',
+        type: 'adjustment',
+        enrollmentId: null,
+        amount: 50,
+        billingPeriodId: null,
+        periodMonth: null,
+        note: null,
+      },
+    ];
+    const el = setup(() => of({ data: { ...detail, items } }), { invoice: { ...invoice, items } });
+    const cells = [...el.querySelectorAll('[appRtColCell="type"]')].map((td) =>
+      td.textContent?.trim(),
+    );
+    expect(cells).toEqual(['雜項', '折扣', '補收']);
+    const printed = [...el.querySelectorAll('.print-doc__table tbody tr td:first-child')].map(
+      (td) => td.textContent?.trim(),
+    );
+    expect(printed).toEqual(['雜項', '折扣', '補收']);
+  });
+});

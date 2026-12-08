@@ -524,10 +524,10 @@
                     routerLink="/parent/meals"
                     class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
                     (click)="closeDetail()"
-                    >{{ itemTypeLabels[item.type] }}</a
+                    >{{ itemTypeLabel(item) }}</a
                   >
                 } @else {
-                  {{ item.className ?? itemTypeLabels[item.type] }}
+                  {{ item.className ?? itemTypeLabel(item) }}
                 }
                 @if (itemPeriod(item); as p) {
                   <small class="ml-1 text-sm text-zinc-600">{{ p }}</small>
