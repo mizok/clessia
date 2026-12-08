@@ -213,6 +213,29 @@ export function restBackedSummaryPool(client: SupabaseLike) {
         rows: [{ result: { enrollments: await settle(en['order']!('id')), checkins, leaves } }],
       };
     }
+    // 作業台的點名缺席名單（`routes/workbench.ts` absentByEvent，#2758）：翻成 REST＋學生 embed
+    if (sql.includes('from public.attendance_records ar') && sql.includes("ar.status = 'absent'")) {
+      const [orgId, eventIds] = params as [string, string[]];
+      const data = await settle(
+        from('attendance_records')['select']!(
+          'event_id, student_id, status, students(name, grade, org_id)',
+        )['eq']!('org_id', orgId)['in']!('event_id', eventIds),
+      );
+      return {
+        rows: data.flatMap((r) => {
+          const st = r['students'] as Row | null;
+          if (r['status'] !== 'absent' || !st || st['org_id'] !== orgId) return [];
+          return [
+            {
+              event_id: r['event_id'],
+              student_id: r['student_id'],
+              name: st['name'],
+              grade: st['grade'] ?? null,
+            },
+          ];
+        }),
+      };
+    }
     if (sql.includes('from public.attendance_records ar')) {
       const [orgId, eventIds] = params as [string, string[]];
       const data = await settle(

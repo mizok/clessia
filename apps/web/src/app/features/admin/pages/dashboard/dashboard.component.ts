@@ -355,6 +355,23 @@ export class DashboardComponent {
   protected readonly unsettledCount = computed(
     () => this.missingRows().filter((r) => r.done === null).length,
   );
+
+  // ── D 主段：點名缺席（逐堂點名，#2758）──────────────────────────────────
+  /**
+   * 判準是「點名標缺席」，跟日到班的「該到沒到」（還沒刷卡）不同，用字分開。
+   * 動作同日到班那一列的撥號、記下已聯絡；沒有代刷、請假（點名已經記下他缺了）
+   */
+  protected readonly absentRows = computed(() =>
+    (this.mode() === 'per_session' ? (this.board()?.absent ?? []) : []).map((a) => ({
+      student: a,
+      when: a.sessions.map((s) => `${s.startTime ?? ''} ${s.className}`.trim()).join('、'),
+      parent: a.primaryParent,
+      contactedAt: a.lastContact ? taipeiClock(a.lastContact.at) : null,
+    })),
+  );
+  protected readonly absentUncontacted = computed(
+    () => this.absentRows().filter((r) => r.contactedAt === null).length,
+  );
   /** D-D3／D-D4 那一行；D-D7 回 null */
   protected readonly rosterLine = computed(() =>
     rosterLine(this.rosterPeople().map((p) => p.state)),
@@ -402,7 +419,7 @@ export class DashboardComponent {
   }
 
   /** 記下已聯絡（#2621 C-04）：記成功才換成「已聯絡 HH:mm」，用回應的時間 */
-  protected recordCall(student: WorkbenchExpectedStudent): void {
+  protected recordCall(student: { studentId: string; studentName: string }): void {
     if (this.boardBusy() !== null) return;
     this.boardBusy.set(student.studentId);
     this.boardError.set(null);
@@ -411,12 +428,14 @@ export class DashboardComponent {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: ({ data }) => {
+          const lastContact = { at: data.createdAt, channel: data.channel };
           this.patchBoard((b) => ({
             ...b,
             expected: b.expected.map((s) =>
-              s.studentId === student.studentId
-                ? { ...s, lastContact: { at: data.createdAt, channel: data.channel } }
-                : s,
+              s.studentId === student.studentId ? { ...s, lastContact } : s,
+            ),
+            absent: b.absent.map((s) =>
+              s.studentId === student.studentId ? { ...s, lastContact } : s,
             ),
           }));
           this.boardBusy.set(null);
@@ -653,7 +672,7 @@ export class DashboardComponent {
   protected rowLabel(s: EventSessionSummary): string {
     const state = this.rowState(s);
     return state === 'done'
-      ? `已點名 · 到 ${s.presentCount}／${s.enrolledCount}`
+      ? `已點名 · 到 ${s.presentCount}／${s.enrolledCount}${s.absentCount > 0 ? ` · 缺 ${s.absentCount}` : ''}`
       : ROW_LABEL[state];
   }
   protected rowTone(s: EventSessionSummary): StatusTone {

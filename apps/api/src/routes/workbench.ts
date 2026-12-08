@@ -97,7 +97,42 @@ export async function lastContactByStudent(
   );
 }
 
+/**
+ * 今天這幾堂**點名標缺席**的學生（#2758，逐堂點名分校的「點名缺席，打給家長」）。
+ * 只看 `absent`：沒有紀錄是「還沒點名」，不是缺席（`attendance-rules.md` §6）。
+ * event id 是呼叫端已授權（分校範圍）的課堂事件；學生限本 org。失敗丟例外（路由回 500）。
+ */
+async function absentByEvent(
+  db: Queryable,
+  orgId: string,
+  eventIds: string[],
+): Promise<Array<{ event_id: string; student_id: string; name: string; grade: string | null }>> {
+  if (eventIds.length === 0) return [];
+  const { rows } = await db.query(
+    `select ar.event_id, ar.student_id, st.name, st.grade
+       from public.attendance_records ar
+       join public.students st on st.id = ar.student_id and st.org_id = $1::uuid
+      where ar.org_id = $1::uuid
+        and ar.event_id = any($2::uuid[])
+        and ar.status = 'absent'`,
+    [orgId, eventIds],
+  );
+  return rows as Array<{
+    event_id: string;
+    student_id: string;
+    name: string;
+    grade: string | null;
+  }>;
+}
+
 const app = new OpenAPIHono<AppEnv>();
+
+const PrimaryParentSchema = z
+  .object({ name: z.string(), relation: z.string().nullable(), phone: z.string().nullable() })
+  .nullable();
+const LastContactSchema = z
+  .object({ at: z.string(), channel: z.enum(['phone', 'line', 'other']) })
+  .nullable();
 
 const SessionSummarySchema = z
   .object({
@@ -159,17 +194,29 @@ const WorkbenchTodaySchema = z
           .object({ startTime: z.string().nullable(), className: z.string() })
           .nullable(),
         /** 主要家長（#1314 D1）：該到沒到的列直接撥電話，不必逐筆打 `/students/{id}`。沒有家長 → null */
-        primaryParent: z
-          .object({
-            name: z.string(),
-            relation: z.string().nullable(),
-            phone: z.string().nullable(),
-          })
-          .nullable(),
+        primaryParent: PrimaryParentSchema,
         /** 這一天（台北）最近一筆聯絡（#1314 D2）—— 「已聯絡 17:42」。這天沒聯絡過 → null */
-        lastContact: z
-          .object({ at: z.string(), channel: z.enum(['phone', 'line', 'other']) })
-          .nullable(),
+        lastContact: LastContactSchema,
+      }),
+    ),
+    /**
+     * 逐堂點名模式用（#2758）：今天點名**標缺席**的學生，一人一列、帶缺的那幾堂（依開始時間）。
+     * 沒點名的不算（§6）；停課的堂不算。日到班模式是空陣列
+     */
+    absent: z.array(
+      z.object({
+        studentId: z.string(),
+        studentName: z.string(),
+        grade: z.string().nullable(),
+        sessions: z.array(
+          z.object({
+            sessionId: z.string(),
+            startTime: z.string().nullable(),
+            className: z.string(),
+          }),
+        ),
+        primaryParent: PrimaryParentSchema,
+        lastContact: LastContactSchema,
       }),
     ),
     arrived: z.array(
@@ -273,16 +320,67 @@ app.openapi(
           })
         : { expected: [], arrived: [], onLeave: [] };
 
-    // 主要家長（#1314 D1）：該到沒到的列直接撥
-    // 與這一天最近一筆聯絡（#1314 D2）同一輪發出
-    const expectedIds = daily.expected.map((student) => student.studentId);
+    // 逐堂點名的缺席（#2758）：停課的堂不算（#2546 停課保留出勤紀錄，那不是要打電話的缺席）
+    const sessionByEvent = new Map(
+      mode === 'per_session'
+        ? sessions
+            .filter((session) => session.eventId && session.status !== 'cancelled')
+            .map((session) => [session.eventId as string, session])
+        : [],
+    );
+    const absentRecords = await absentByEvent(pool, orgId, [...sessionByEvent.keys()]);
+    const absentByStudent = new Map<
+      string,
+      { studentId: string; studentName: string; grade: string | null; sessions: typeof sessions }
+    >();
+    for (const r of absentRecords) {
+      const session = sessionByEvent.get(r.event_id);
+      if (!session) continue;
+      const entry = absentByStudent.get(r.student_id) ?? {
+        studentId: r.student_id,
+        studentName: r.name,
+        grade: r.grade,
+        sessions: [],
+      };
+      entry.sessions.push(session);
+      absentByStudent.set(r.student_id, entry);
+    }
+
+    // 主要家長（#1314 D1）：該到沒到／點名缺席的列直接撥
+    // 與這一天最近一筆聯絡（#1314 D2）同一輪發出。兩種模式互斥，兩份名單只會有一份有人
+    const callIds = [
+      ...daily.expected.map((student) => student.studentId),
+      ...absentByStudent.keys(),
+    ];
     const [primaryParents, lastContacts] =
-      expectedIds.length > 0
+      callIds.length > 0
         ? await Promise.all([
-            primaryParentByStudent(pool, orgId, expectedIds),
-            lastContactByStudent(pool, orgId, expectedIds, targetDate),
+            primaryParentByStudent(pool, orgId, callIds),
+            lastContactByStudent(pool, orgId, callIds, targetDate),
           ])
         : [new Map(), new Map()];
+    const byStart = (a: string | null, b: string | null) =>
+      (a ?? '99:99').localeCompare(b ?? '99:99');
+    const absent = [...absentByStudent.values()]
+      .map((student) => ({
+        studentId: student.studentId,
+        studentName: student.studentName,
+        grade: student.grade,
+        sessions: student.sessions
+          .sort((a, b) => byStart(a.startTime, b.startTime))
+          .map((session) => ({
+            sessionId: session.sessionId,
+            startTime: session.startTime,
+            className: session.className,
+          })),
+        primaryParent: primaryParents.get(student.studentId) ?? null,
+        lastContact: lastContacts.get(student.studentId) ?? null,
+      }))
+      .sort(
+        (a, b) =>
+          byStart(a.sessions[0]?.startTime ?? null, b.sessions[0]?.startTime ?? null) ||
+          a.studentName.localeCompare(b.studentName, 'zh-Hant'),
+      );
     const expected = daily.expected.map((student) => ({
       ...student,
       primaryParent: primaryParents.get(student.studentId) ?? null,
@@ -290,7 +388,10 @@ app.openapi(
     }));
     const { arrived, onLeave } = daily;
 
-    return c.json({ date: targetDate, mode, sessions, rosters, expected, arrived, onLeave }, 200);
+    return c.json(
+      { date: targetDate, mode, sessions, rosters, expected, absent, arrived, onLeave },
+      200,
+    );
   },
 );
 

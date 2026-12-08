@@ -20,6 +20,8 @@ function createWorkbenchApp(fixture: {
   leaves?: Array<Record<string, unknown>>;
   relations?: Array<Record<string, unknown>>;
   baUsers?: Array<Record<string, unknown>>;
+  /** 出勤紀錄（點名數字與 #2758 的缺席名單共用） */
+  attendance?: Array<Record<string, unknown>>;
   /** 這個請求的分校範圍。預設 null = 不受分校限制（多數測試的主題不是分校） */
   campusScope?: readonly string[] | null;
 }) {
@@ -72,7 +74,9 @@ function createWorkbenchApp(fixture: {
                         ? (fixture.relations ?? [])
                         : table === 'ba_user'
                           ? (fixture.baUsers ?? [])
-                          : [];
+                          : table === 'attendance_records'
+                            ? (fixture.attendance ?? [])
+                            : [];
           return Promise.resolve({ data, error: null }).then(onfulfilled ?? undefined);
         },
       };
@@ -133,6 +137,74 @@ async function today(fixture: Parameters<typeof createWorkbenchApp>[0], query = 
 }
 
 describe('GET /api/workbench/today', () => {
+  // #2758：逐堂點名分校的「點名缺席，打給家長」—— 只列標 absent 的（沒點名不算，§6），停課的堂不算
+  it('逐堂：absent 列點名標缺席的學生（一人一列、缺的堂依時間）＋主要家長；出席、請假、停課那堂、別 org 的學生不列', async () => {
+    const ev = (id: string, start: string) => ({
+      id,
+      event_date: '2026-04-06',
+      start_time: start,
+      end_time: '23:00:00',
+      attendance_taken_at: '2026-04-06T08:00:00Z',
+      campus_id: 'campus-1',
+      campuses: { name: '中正' },
+    });
+    const rec = (event_id: string, student_id: string, status: string, org_id = 'org-1') => ({
+      event_id,
+      student_id,
+      status,
+      students: { name: `生-${student_id}`, grade: 'J2', org_id },
+    });
+    const { body } = await today({
+      mode: 'per_session',
+      sessions: [
+        sessionRow({
+          id: 'ses-late',
+          event_id: 'ev-late',
+          start_time: '14:00:00',
+          events: ev('ev-late', '14:00:00'),
+        }),
+        sessionRow({ id: 'ses-early', event_id: 'ev-early', events: ev('ev-early', '09:00:00') }),
+        sessionRow({
+          id: 'ses-off',
+          event_id: 'ev-off',
+          status: 'cancelled',
+          events: ev('ev-off', '16:00:00'),
+        }),
+      ],
+      attendance: [
+        rec('ev-late', 'a', 'absent'),
+        rec('ev-early', 'a', 'absent'),
+        rec('ev-early', 'b', 'present'),
+        rec('ev-early', 'c', 'on_leave'),
+        rec('ev-off', 'd', 'absent'),
+        rec('ev-early', 'x', 'absent', 'org-2'),
+      ],
+      relations: [
+        {
+          student_id: 'a',
+          relation: '父親',
+          is_primary: true,
+          parents: { name: '甲爸爸', user_id: 'u-a', org_id: 'org-1' },
+        },
+      ],
+      baUsers: [{ id: 'u-a', phone: '0922000111' }],
+    });
+    expect(body.absent).toEqual([
+      {
+        studentId: 'a',
+        studentName: '生-a',
+        grade: 'J2',
+        sessions: [
+          { sessionId: 'ses-early', startTime: '09:00', className: '數學 A' },
+          { sessionId: 'ses-late', startTime: '14:00', className: '數學 A' },
+        ],
+        primaryParent: { name: '甲爸爸', relation: '父親', phone: '0922000111' },
+        lastContact: null,
+      },
+    ]);
+    expect(body.expected).toEqual([]);
+  });
+
   it('逐堂點名機構：mode 正確、rosters 有值、其餘是空陣列（不是缺欄位）', async () => {
     const { status, body } = await today({ mode: 'per_session', sessions: [sessionRow()] });
 
@@ -180,6 +252,7 @@ describe('GET /api/workbench/today', () => {
 
     expect(body.mode).toBe('daily_checkin');
     expect(body.rosters).toEqual([]);
+    expect(body.absent).toEqual([]); // #2758 點名缺席只在逐堂模式
     expect(body.expected).toEqual([
       {
         studentId: 'stu-1',
