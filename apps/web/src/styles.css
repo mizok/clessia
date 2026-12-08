@@ -1440,6 +1440,11 @@
     background: var(--zinc-100);
     border-radius: var(--radius-lg);
   }
+  /* ::details-content 是 overflow: clip（高度過渡用），clip 不建立排版環境 —— 內容區的下方 margin 會穿出去，
+     白底就貼死在灰卡底邊（12-08 截圖）。flow-root 把 margin 關在灰卡裡 */
+  .coll::details-content {
+    display: flow-root;
+  }
   .coll__sum {
     display: flex;
     align-items: center;
