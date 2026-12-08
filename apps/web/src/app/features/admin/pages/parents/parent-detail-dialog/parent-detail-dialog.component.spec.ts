@@ -3,7 +3,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { provideHttpClient } from '@angular/common/http';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { MessageService } from 'primeng/api';
 import { ParentsService, type ParentDetail } from '@core/parents.service';
@@ -161,8 +161,11 @@ describe('ParentDetailDialogComponent', () => {
       )!;
       expect(chip.textContent?.trim()).toBe('也是人員');
       expect(chip.getAttribute('href')).toBe('/admin/staff?open=staff-1');
+      // 不真的換頁：測試沒有 /admin/staff 這條路由，導航失敗會在拆掉 TestBed 後才拋出來
+      const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
       chip.click();
       expect(dialogRefMock.close).toHaveBeenCalled();
+      expect(String(nav.mock.calls[0]![0])).toBe('/admin/staff?open=staff-1');
     });
 
     it('看不到那位人員（受限管理員）：只標字、不連', () => {

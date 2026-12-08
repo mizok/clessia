@@ -86,7 +86,13 @@ const AREAS = [
     routes: ['parents'],
     specs: ['admin/student-affairs/parents.md'],
   },
-  { name: '人員', pages: ['admin/staff'], routes: ['staff'], specs: ['admin/system/staff.md'] },
+  {
+    name: '人員',
+    // identity-chip：「也是家長／也是人員」（#2920），人員與家長兩頁共用，記在人員這區
+    pages: ['admin/staff', 'admin/identity-chip'],
+    routes: ['staff'],
+    specs: ['admin/system/staff.md'],
+  },
   {
     name: '分校',
     pages: ['admin/campuses'],

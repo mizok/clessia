@@ -14,14 +14,17 @@ import { RouterLink } from '@angular/router';
   template: `
     @if (id(); as targetId) {
       @if (linkable()) {
+        <!-- 點擊區 ≥44px（手機）；寬版回到膠囊高度，同人員列姓名鈕的 min-h-11 wide:min-h-0 -->
         <a
-          class="inline-flex h-[22px] items-center gap-1 rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800 no-underline hover:bg-zinc-200 hover:underline focus-visible:outline-2 focus-visible:outline-accent-500"
+          class="group/chip inline-flex min-h-11 items-center align-middle no-underline focus-visible:outline-2 focus-visible:outline-accent-500 wide:min-h-0"
           data-testid="identity-chip"
           [routerLink]="path()"
           [queryParams]="{ open: targetId }"
           [attr.aria-label]="label() + '：打開' + target() + '詳情'"
           (click)="navigated.emit()"
-          >{{ label() }}<i class="pi pi-arrow-right text-[10px]" aria-hidden="true"></i
+          ><span
+            class="inline-flex h-[22px] items-center gap-1 rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800 group-hover/chip:bg-zinc-200 group-hover/chip:underline"
+            >{{ label() }}<i class="pi pi-arrow-right text-[10px]" aria-hidden="true"></i></span
         ></a>
       } @else {
         <span
