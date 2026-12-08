@@ -72,6 +72,8 @@ const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
 
 /** 跑馬燈點單堂後那一堂的標示時間；要跟 styles.css 的 `session-flash` 動畫長度一致 */
 const SESSION_FLASH_MS = 1600;
+/** 換週／換日超過這麼久沒回來才出骨架；快的一拍換（render-once） */
+const SLOW_SWITCH_MS = 300;
 
 const iso = (d: Date) => format(d, 'yyyy-MM-dd');
 
@@ -545,8 +547,9 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
     this.stripSub = this.sessionsService.list(q).subscribe({
       next: (res) => {
         if (this.stripKey !== key) return;
-        this.stripSessions.set(res.data);
-        this.stripLoading.set(false);
+        // 主請求還在路上：先收著，跟課表同一拍換（onSuccess 收）
+        if (this.loading()) this.stripArrived = res.data;
+        else this.applyStrip(res.data);
       },
       error: () => {
         // ponytail: 查不到就沒有小字，日期條本身照常
@@ -558,6 +561,13 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
     });
   }
   private stripSub?: Subscription;
+  /** 週小字比主請求早回來時先放這裡，主請求成功那一拍一起換 */
+  private stripArrived: readonly Session[] | null = null;
+  private applyStrip(data: readonly Session[]): void {
+    this.stripArrived = null;
+    this.stripSessions.set(data);
+    this.stripLoading.set(false);
+  }
   private swipeFrom: { id: number; x: number; y: number } | null = null;
   private swipedAt = 0;
 
@@ -607,16 +617,23 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
     this.pendingStep =
       !isStep || next.getTime() === current ? null : next.getTime() > current ? 'forward' : 'back';
     this.pendingDay.set(next);
+    clearTimeout(this.slowTimer);
+    this.slowSwitch.set(false);
+    this.slowTimer = setTimeout(() => this.slowSwitch.set(this.loading()), SLOW_SWITCH_MS);
     this.loadSessions();
   }
 
   /**
-   * 使用者換週／換日、資料還沒回來（12-06 擁有者）：色面變灰、內容出骨架。
-   * 背景重讀是 quiet，不設 `loading`；篩選等重查 `pendingDay` 沒變 —— 兩者都不出骨架。
+   * 換週／換日的請求超過 `SLOW_SWITCH_MS` 還沒回來（12-06 擁有者要的骨架，只給慢的）：色面變灰、標題拿掉、內容出骨架。
+   * 快的直接「舊→新」一拍換（render-once，kb/wiki/lessons/render-once-principle.md）。
+   * 背景重讀是 quiet、篩選等重查不經 `moveTo` —— 都不會設它。
    */
-  protected readonly switchingDay = computed(
-    () => this.loading() && this.pendingDay().getTime() !== this.day().getTime(),
-  );
+  protected readonly slowSwitch = signal(false);
+  private slowTimer?: ReturnType<typeof setTimeout>;
+  private endSwitch(): void {
+    clearTimeout(this.slowTimer);
+    this.slowSwitch.set(false);
+  }
 
   /** 日期條上被選中的那天（篩選結果沒有「選中的天」） */
   protected isSelectedDay(d: Date): boolean {
@@ -678,11 +695,21 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
         if (day && !this.isWide()) this.loadStrip(params, target, false);
       },
       onSuccess: () => {
+        this.endSwitch();
+        if (this.stripArrived) this.applyStrip(this.stripArrived);
         this.commitDay(target);
         if (this.pendingStep) this.contentMotion.set(stepMotion(this.pendingStep));
         this.pendingStep = null;
       },
       onError: () => {
+        this.endSwitch();
+        // 退回原本那週：新週的小字作廢，日期條留著舊週的小字
+        if (this.stripLoading()) {
+          this.stripSub?.unsubscribe();
+          this.stripArrived = null;
+          this.stripKey = '';
+          this.stripLoading.set(false);
+        }
         this.pendingStep = null;
         this.pendingDay.set(this.day());
       },
