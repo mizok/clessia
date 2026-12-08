@@ -101,6 +101,24 @@ export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrg
     const sortBy: { column: string; ascending: boolean }[] = [];
     let selected: string | null = null;
 
+    /**
+     * like／ilike 照 Postgres 的語意：整串比對；`%`＝任意長度、`_`＝任一字元、`\` 跳脫下一個字元
+     * （#1335：Email 限流比對要分得出 `a\_b` 與 `axb`）。ilike 另外不分大小寫
+     */
+    function likeFilter(column: string, pattern: string, flags: string) {
+      let source = '';
+      for (let i = 0; i < pattern.length; i++) {
+        const ch = pattern[i]!;
+        if (ch === '\\' && i + 1 < pattern.length) source += escapeRegExp(pattern[++i]!);
+        else if (ch === '%') source += '.*';
+        else if (ch === '_') source += '.';
+        else source += escapeRegExp(ch);
+      }
+      const re = new RegExp(`^${source}$`, flags);
+      filters.push((row) => re.test(String(field(row, column) ?? '')));
+      return proxy;
+    }
+
     function run(): Result {
       const all = tableOf(table);
       const matched = all.filter((row) => filters.every((f) => f(row)));
@@ -252,22 +270,13 @@ export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrg
         filters.push((row) => fieldValues(row, column).some((v) => v === value));
         return proxy;
       },
-      /**
-       * ilike 照 Postgres 的語意：不分大小寫、整串比對；`%`＝任意長度、`_`＝任一字元、`\` 跳脫下一個字元
-       * （#1335：Email 限流比對要分得出 `a\_b` 與 `axb`）
-       */
+      /** 見 likeFilter */
       ilike(column: string, pattern: string) {
-        let source = '';
-        for (let i = 0; i < pattern.length; i++) {
-          const ch = pattern[i]!;
-          if (ch === '\\' && i + 1 < pattern.length) source += escapeRegExp(pattern[++i]!);
-          else if (ch === '%') source += '.*';
-          else if (ch === '_') source += '.';
-          else source += escapeRegExp(ch);
-        }
-        const re = new RegExp(`^${source}$`, 'is');
-        filters.push((row) => re.test(String(field(row, column) ?? '')));
-        return proxy;
+        return likeFilter(column, pattern, 'is');
+      },
+      /** like：同 ilike，但分大小寫（開帳單備註「〔期名〕帳務作業」，#2856④） */
+      like(column: string, pattern: string) {
+        return likeFilter(column, pattern, 's');
       },
       neq(column: string, value: unknown) {
         // 巢狀欄位同 `in`：任一筆子列不等於就留（`classes.sessions.status` 這種 `!inner` 條件，#2227）

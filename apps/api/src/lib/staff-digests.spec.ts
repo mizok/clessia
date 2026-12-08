@@ -109,6 +109,7 @@ describe('unbilledDigests（待開單，同 upcoming-unbilled）', () => {
     org_id: A,
     name: '十一月',
     start_date: '2026-10-19',
+    end_date: '2026-11-30',
     pending_all: 3,
     pending_campus_ids: ['c1', 'c1', 'c2'],
     billed_all: 0,
@@ -142,6 +143,23 @@ describe('unbilledDigests（待開單，同 upcoming-unbilled）', () => {
       c1: '「十一月」3 天後開始，還沒開單',
       c2: '「十一月」3 天後開始，還沒開單（另有 1 期）',
     });
+  });
+
+  // 開帳入口搬家④：已開始、已結束還沒跑的也提醒，字照階段
+  it('已開始寫「已進入繳費期間，帳單還沒開」、已結束寫「已結束，帳單還沒開」', () => {
+    const body = (over: Partial<UpcomingPeriod>) =>
+      unbilledDigests([period(over)], [{ org_id: A, user_id: 'u', scope: null }], '2026-10-19')[0]
+        ?.payload.body;
+    expect(body({})).toBe('「十一月」已進入繳費期間，帳單還沒開');
+    expect(body({ start_date: '2026-09-01', end_date: '2026-10-18' })).toBe(
+      '「十一月」已結束，帳單還沒開',
+    );
+    expect(body({ start_date: '2026-10-20' })).toBe('「十一月」1 天後開始，還沒開單');
+    // #2888 二讀 S4：結束日＝今天還在期內（同路由的 stage）；開始日＝今天已進入
+    expect(body({ start_date: '2026-09-01', end_date: '2026-10-19' })).toBe(
+      '「十一月」已進入繳費期間，帳單還沒開',
+    );
+    expect(body({ start_date: '2026-10-19' })).toBe('「十一月」已進入繳費期間，帳單還沒開');
   });
 
   it('標題、連結到儀表板（待開單沒有獨立頁面）', () => {

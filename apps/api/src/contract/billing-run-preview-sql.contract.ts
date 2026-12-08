@@ -191,6 +191,20 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
     fx.resolved = await student('期繳已處理');
     await renewal(fx.resolved, await enroll(fx.resolved, 'period'), 'resolved');
 
+    // ④：這期有一張手動開的學費單（掛這期的明細）—— 不算「開帳跑過」，待開單照樣提醒
+    const manualStudent = await student('期繳手動戊');
+    const manualEnrollment = await enroll(manualStudent, 'period');
+    const manualPeriodInvoice = await one(
+      `insert into invoices (org_id, student_id, issued_at, due_date, created_by, note)
+       values ($1, $2, '2026-02-01', '2026-02-15', $3, '補開學費')`,
+      [ctx.orgId, manualStudent, ctx.userId],
+    );
+    await q(
+      `insert into invoice_items (invoice_id, type, amount, enrollment_id, billing_period_id)
+       values ($1, 'tuition', 5000, $2, $3)`,
+      [manualPeriodInvoice, manualEnrollment, fx.period],
+    );
+
     app = (await import('../index')).default as never;
   }, 120_000);
 
@@ -254,5 +268,58 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
     expect(body['skipped']).toEqual([
       { studentId: fx.paused, studentName: '期繳暫停', reason: 'RENEWAL_PENDING' },
     ]);
+  });
+
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await app.request(
+      path,
+      {
+        method,
+        headers: { 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      },
+      env,
+    );
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+  const upcoming = async () =>
+    (
+      (await call('GET', '/api/billing-periods/upcoming-unbilled')).body['data'] as Array<
+        Record<string, unknown>
+      >
+    ).filter((d) => d['periodId'] === fx.period);
+
+  // 開帳入口搬家④（計畫席 12-08）：期「跑過沒」只認期 run 開出的單（備註「〔期名〕帳務作業」＋明細掛這期）
+  it('期：手動單不算跑過、已結束照樣提醒；開帳跑過就不提醒、預覽數得到開過的張數；期改名也認得', async () => {
+    expect(await upcoming()).toEqual([
+      expect.objectContaining({ stage: 'ended', pendingEnrollmentCount: 3 }),
+    ]);
+    expect((await preview({ billingPeriodId: fx.period })).body['invoicesAlreadyOpened']).toBe(0);
+
+    const run = await call('POST', '/api/billing-runs', { billingPeriodId: fx.period });
+    expect(run.status).toBe(200);
+    expect(run.body['invoicesCreated']).toBe(1);
+    const [opened] = await q<{ note: string }>(
+      "select note from invoices where org_id = $1 and note like '〔%〕帳務作業'",
+      [ctx.orgId],
+    );
+    expect(opened?.note).toBe('〔春〕帳務作業');
+
+    expect(await upcoming()).toEqual([]);
+    expect((await preview({ billingPeriodId: fx.period })).body).toMatchObject({
+      students: 0,
+      invoicesAlreadyOpened: 1,
+    });
+
+    await q("update billing_periods set name = '春（改名）' where id = $1", [fx.period]);
+    expect(await upcoming()).toEqual([]);
+    expect((await preview({ billingPeriodId: fx.period })).body['invoicesAlreadyOpened']).toBe(1);
+    // #2888 二讀 R1：同一期制的別一期（秋）沒跑過 —— 春的期 run 單不能數進秋的「已開」
+    const autumn = await one(
+      `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+       select org_id, calendar_id, '秋', '2026-08-01', '2027-01-31' from billing_periods where id = $1`,
+      [fx.period],
+    );
+    expect((await preview({ billingPeriodId: autumn })).body['invoicesAlreadyOpened']).toBe(0);
   });
 });

@@ -5,7 +5,8 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
-import { BillingPeriodsService } from '@core/billing-periods.service';
+import { BillingCalendarsService } from '@core/billing-calendars.service';
+import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
 import {
   BillingRunsService,
   type BillingRunInput,
@@ -53,6 +54,25 @@ describe('recentMonths', () => {
   });
 });
 
+/** 期（清單看開始日、結束日；分組看期制） */
+const period = (
+  id: string,
+  name: string,
+  startDate: string,
+  endDate: string,
+  calendarId = 'cal-term',
+): BillingPeriod => ({
+  id,
+  orgId: 'o',
+  calendarId,
+  name,
+  startDate,
+  endDate,
+  createdAt: '',
+  updatedAt: '',
+});
+const NEXT_TERM = period('p-1', '下學期', '2027-02-01', '2027-07-31');
+
 describe('BillingRunDialogComponent', () => {
   const run = vi.fn();
   const previewFn = vi.fn();
@@ -67,6 +87,7 @@ describe('BillingRunDialogComponent', () => {
     previews: Record<string, BillingRunPreview | 'error'>,
     data?: BillingRunDialogData,
     res: BillingRunResult = result,
+    periods: BillingPeriod[] = [NEXT_TERM],
   ) {
     run.mockReset().mockReturnValue(of(res));
     previewFn.mockReset().mockImplementation((input: BillingRunInput) => {
@@ -85,10 +106,17 @@ describe('BillingRunDialogComponent', () => {
         {
           provide: BillingPeriodsService,
           useValue: {
+            list: () => of({ data: periods }),
+          },
+        },
+        {
+          provide: BillingCalendarsService,
+          useValue: {
             list: () =>
               of({
                 data: [
-                  { id: 'p-1', name: '下學期', startDate: '2027-02-01', endDate: '2027-07-31' },
+                  { id: 'cal-term', name: '學期制' },
+                  { id: 'cal-exam', name: '會考衝刺' },
                 ],
               }),
           },
@@ -247,13 +275,55 @@ describe('BillingRunDialogComponent', () => {
   });
 
   it('儀表板待開單帶期進來（#1293）→ 預選那一期、送 billingPeriodId', async () => {
-    await create(
-      { 'p-1': preview({ students: 5, invoicesAlreadyOpened: null }) },
-      { mode: 'period', periodId: 'p-1' },
-    );
-    expect(statuses()[0]).toBe('下學期 · 期繳學費 還沒開');
+    await create({ 'p-1': preview({ students: 5 }) }, { mode: 'period', periodId: 'p-1' });
+    // 還沒開始的期：先講什麼時候進入繳費期間（④）
+    expect(statuses()[0]).toBe('下學期 · 期繳學費 2/1 起繳費期間 · 還沒開');
     runButton()!.click();
     expect(run).toHaveBeenCalledWith({ billingPeriodId: 'p-1' });
+  });
+
+  // 開帳入口搬家④：清單＝本月與前兩月＋ 14 天內開始或正在期內的期；期的狀態字
+  it('清單列 14 天內開始或正在期內的期（依開始日）；已結束、太遠的不列', async () => {
+    await create(
+      {
+        'p-now': preview({ students: 3 }),
+        'p-soon': preview({ students: 7 }),
+        'p-done': preview({ invoicesAlreadyOpened: 12 }),
+      },
+      undefined,
+      result,
+      [
+        period('p-soon', '寒假班', '2026-12-21', '2027-02-10'), // 今天 12/07 ＋14 天＝最後一天
+        period('p-now', '秋季', '2026-09-01', '2027-01-31'),
+        period('p-done', '冬令營', '2026-12-01', '2026-12-07'), // 今天結束：還在期內
+        period('p-ended', '暑期', '2026-07-01', '2026-12-06'),
+        period('p-far', '春季', '2026-12-22', '2027-06-30'),
+      ],
+    );
+    expect(statuses().slice(3)).toEqual([
+      '秋季 · 期繳學費 還沒開',
+      '冬令營 · 期繳學費 已開 12 張',
+      '寒假班 · 期繳學費 12/21 起繳費期間 · 還沒開',
+    ]);
+  });
+
+  it('其他月份或期…：期依期制分組（期制名讀不到寫「期制」）', async () => {
+    await create({}, undefined, result, [
+      period('a', '上學期', '2026-09-01', '2027-01-31'),
+      period('b', '會考班', '2027-03-01', '2027-05-31', 'cal-exam'),
+      period('c', '下學期', '2027-02-01', '2027-07-31'),
+      period('d', '舊的', '2025-01-01', '2025-06-30', 'cal-gone'),
+    ]);
+    const groups = (
+      fixture as unknown as {
+        componentInstance: { periodGroups: () => { label: string; items: BillingPeriod[] }[] };
+      }
+    ).componentInstance.periodGroups();
+    expect(groups.map((g) => [g.label, g.items.map((p) => p.name)])).toEqual([
+      ['學期制', ['上學期', '下學期']],
+      ['會考衝刺', ['會考班']],
+      ['期制', ['舊的']],
+    ]);
   });
 
   describe('有學生沒開成（#1943）', () => {
