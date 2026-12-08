@@ -24,7 +24,6 @@ const campusProviders = [
 
 import { MealsComponent } from './meals.component';
 import { rosterToDraft } from './meals.util';
-import { accessibleName, studentInput } from '../../../../../testing/accessible-name';
 
 const row = (overrides?: Partial<MealRosterRow>): MealRosterRow => ({
   studentId: 's1',
