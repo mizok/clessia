@@ -102,6 +102,14 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
                 (valueChange)="onStudent($event)"
               />
             </div>
+            @if (employeeChild()) {
+              <p
+                class="col-span-full m-0 rounded-md bg-zinc-100 px-3 py-2 text-md text-zinc-800"
+                data-testid="employee-child"
+              >
+                這位家長也是人員（員工子女）
+              </p>
+            }
             <div class="col-span-full min-w-0">
               <app-select-field
                 label="開課班"
@@ -326,6 +334,7 @@ export class DirectEnrollDialogComponent {
   );
 
   protected readonly isOpen = signal(false);
+  protected readonly employeeChild = signal(false);
   protected readonly loading = signal(false);
   protected readonly error = signal<string | null>(null);
   protected readonly student = signal<Student | string | null>(null);
@@ -451,7 +460,13 @@ export class DirectEnrollDialogComponent {
    * `prefill`：學生頁／家長詳情的「加入班級」選好學生與班才開（12-07 報名一律開單：不另做表單，
    * 一律走這支對話框開單）
    */
-  open(prefill?: { student: Pick<Student, 'id' | 'name'>; classId: string }): void {
+  open(prefill?: {
+    student: Pick<Student, 'id' | 'name'>;
+    classId: string;
+    /** 家長詳情開的、而那位家長也是人員（#2920）：開單議價時看得出是員工子女 */
+    employeeChild?: boolean;
+  }): void {
+    this.employeeChild.set(prefill?.employeeChild ?? false);
     this.student.set((prefill?.student as Student | undefined) ?? null);
     this.studentSuggestions.set([]);
     this.classId.set(prefill?.classId ?? null);

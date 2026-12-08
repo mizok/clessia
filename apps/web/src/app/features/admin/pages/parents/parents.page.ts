@@ -14,7 +14,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { EMPTY, Subject, catchError, debounceTime, distinctUntilChanged, switchMap } from 'rxjs';
 
 // PrimeNG
@@ -75,11 +75,13 @@ import {
   type PageAction,
 } from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { IdentityChipComponent } from '../identity-chip/identity-chip.component';
 
 @Component({
   selector: 'app-parents',
   standalone: true,
   imports: [
+    IdentityChipComponent,
     TextSwapDirective,
     SkeletonComponent,
     ReloadVeilComponent,
@@ -119,6 +121,7 @@ export class ParentsPage implements OnInit {
   private readonly overlayContainerService = inject(OverlayContainerService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly refData = inject(ReferenceDataService);
 
   constructor() {
@@ -299,6 +302,7 @@ export class ParentsPage implements OnInit {
 
   ngOnInit(): void {
     this.setupLoadPipeline();
+    this.openFromLink();
 
     this.searchSubject
       .pipe(debounceTime(300), distinctUntilChanged(), takeUntilDestroyed(this.destroyRef))
@@ -579,6 +583,19 @@ export class ParentsPage implements OnInit {
         this.loadParents({ rows: true });
       }
     });
+  }
+
+  /**
+   * `?open=<家長 id>`：人員那邊的「也是家長」連過來，直接打開那一位的詳情（#2920）。
+   * 打開後把參數拿掉，重新整理不會再開一次；查不到（含範圍外）就只停在列表
+   */
+  private openFromLink(): void {
+    const id = this.route.snapshot.queryParamMap.get('open');
+    if (!id) return;
+    void this.router.navigate([], { queryParams: { open: null }, replaceUrl: true });
+    this.parentsService
+      .get(id)
+      .subscribe({ next: (res) => this.openDetailDialog(res.data), error: () => {} });
   }
 
   protected openDetailDialog(parent: Parent): void {

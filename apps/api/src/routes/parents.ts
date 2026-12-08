@@ -26,6 +26,7 @@ import { inOrg } from '../lib/org-scope';
 import { checkChildren, replaceParentChildren } from '../lib/parent-children';
 import { invalidateIdentity } from '../lib/identity-cache';
 import { withTx } from '../lib/pg-tx';
+import { staffIdentities } from '../lib/dual-identity';
 import {
   PARENT_RELATIONS,
   ParentRowsAbort,
@@ -86,6 +87,12 @@ const ParentDetailStudentSchema = z
 
 const ParentDetailSchema = ParentSchema.extend({
   students: z.array(ParentDetailStudentSchema),
+  /**
+   * 同一個帳號也是人員（#2920）：那位人員的 id；不是就 null。議價、開單時看得出是員工子女（擁有者 12-08）
+   */
+  staffId: DbUuidSchema.nullable(),
+  /** 呼叫者看不看得到那位人員（受限管理員看不到就只標字、不連） */
+  staffInScope: z.boolean(),
 }).openapi('ParentDetail');
 
 /** 列表多帶孩子的 id，名字才能點進學生檔案（#1314 PA2）。只在列表 —— 單筆有更完整的 `students` */
@@ -106,6 +113,12 @@ const ParentListItemSchema = ParentSchema.extend({
   childrenUnenrolled: z.boolean(),
   /** grade：列表孩子名旁的年級（#1314 (b)） */
   students: z.array(z.object({ id: DbUuidSchema, name: z.string(), grade: z.string().nullable() })),
+  /**
+   * 同一個帳號也是人員（#2920）：那位人員的 id；不是就 null。議價、開單時看得出是員工子女（擁有者 12-08）
+   */
+  staffId: DbUuidSchema.nullable(),
+  /** 呼叫者看不看得到那位人員（受限管理員看不到就只標字、不連） */
+  staffInScope: z.boolean(),
 }).openapi('ParentListItem');
 
 const ParentListResponseSchema = z
@@ -470,6 +483,12 @@ app.openapi(
       }
     }
     const total = count ?? 0;
+    const staffOf = await staffIdentities(
+      supabase,
+      orgId,
+      campusScope,
+      rows.map((r) => r['user_id'] as string),
+    );
 
     const parents = rows.map((row) => {
       const parentStudents = studentRelMap.get(row['id'] as string) ?? [];
@@ -483,6 +502,8 @@ app.openapi(
         students: parentStudents,
         hasLoggedIn: baUserMap.get(row['user_id'] as string)?.hasLoggedIn ?? true,
         childrenUnenrolled: !relFailed && !enrolledParents.has(row['id'] as string),
+        staffId: staffOf.get(row['user_id'] as string)?.id ?? null,
+        staffInScope: staffOf.get(row['user_id'] as string)?.inScope ?? false,
       };
     });
 
@@ -997,6 +1018,10 @@ app.openapi(
         students: { id: string; name: string; grade: string } | null;
       }>) ?? [];
 
+    const staff = (
+      await staffIdentities(supabase, orgId, getCampusScope(c), [row['user_id'] as string])
+    ).get(row['user_id'] as string);
+
     const students = relations
       .filter((r) => r.students)
       .map((r) => ({
@@ -1017,6 +1042,8 @@ app.openapi(
             students.map((s) => s.name),
           ),
           students,
+          staffId: staff?.id ?? null,
+          staffInScope: staff?.inScope ?? false,
         },
       },
       200,

@@ -43,6 +43,8 @@ const SQL_RESULT: StaffListSqlResult = {
     { id: STAFF, campusIds: [CA] },
     { id: 'owner', campusIds: [] },
   ],
+  // #2920：這位老師也是家長（SQL 一起撈，不多打 REST）
+  parentRows: [{ id: '00000000-0000-0000-0000-0000000000f1', user_id: USER }],
 };
 
 /** 記錄 REST 支數的 supabase 替身：builder 那條會回一位名字不同的人 */
@@ -89,7 +91,7 @@ describe('GET /api/staff 先走 SQL（#1595 P2）', () => {
 
     const res = await app.request('/?role=teacher&search=老師');
     const body = (await res.json()) as {
-      data: Array<{ displayName: string; campusIds: string[]; roles: string[]; email: string }>;
+      data: Array<Record<string, unknown>>;
       summary: { teacherCount: number; byRole: Record<string, number> };
     };
 
@@ -99,6 +101,8 @@ describe('GET /api/staff 先走 SQL（#1595 P2）', () => {
       campusIds: [CA],
       roles: ['teacher'],
       email: 't@example.test',
+      parentId: '00000000-0000-0000-0000-0000000000f1',
+      parentInScope: true,
     });
     expect(body.summary.teacherCount).toBe(1);
     expect(body.summary.byRole).toEqual({ admin: 0, teacher: 1, kiosk: 0, inactiveOrArchived: 0 });

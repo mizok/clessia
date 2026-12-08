@@ -1,7 +1,7 @@
-import { provideRouter } from '@angular/router';
+import { convertToParamMap, provideRouter, Router, type ParamMap } from '@angular/router';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { NEVER, Subject, of, throwError } from 'rxjs';
+import { NEVER, Observable, Subject, of, throwError } from 'rxjs';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { CampusesService } from '@core/campuses.service';
 import { CampusContextService } from '@core/campus-context.service';
@@ -302,6 +302,44 @@ describe('StaffPage', () => {
     expect(calls.at(-1)![0]).not.toHaveProperty('page');
   });
 
+  // #2920：家長那邊的「也是人員」連過來帶 ?open=<id>：直接打開那一位，打開後把參數拿掉
+  it('?open=：查那一位、打開他的編輯，網址拿掉 open；查不到只停在列表', async () => {
+    const router = TestBed.inject(Router);
+    const nav = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    const get = vi.fn((id: string) =>
+      id === 'staff-9'
+        ? of({ data: { id: 'staff-9', displayName: '王老師', roles: ['teacher'] } })
+        : throwError(() => new Error('404')),
+    );
+    const page = component as unknown as {
+      staffService: { get: typeof get };
+      route: { snapshot: { queryParamMap: ParamMap } };
+      openFromLink: (ready?: Observable<unknown>) => void;
+    };
+    page.staffService.get = get;
+    page.route = { snapshot: { queryParamMap: convertToParamMap({ open: 'staff-9' }) } };
+    dialogServiceMock.open.mockClear();
+    // 分校、科目選項還沒回來就先不開（表單的選單是開的那一刻帶進去的）
+    const ready = new Subject<null>();
+    page.openFromLink(ready);
+    expect(get).toHaveBeenCalledWith('staff-9');
+    expect(dialogServiceMock.open).not.toHaveBeenCalled();
+    ready.next(null);
+    ready.complete();
+    expect(nav).toHaveBeenCalledWith([], { queryParams: { open: null }, replaceUrl: true });
+    expect(dialogServiceMock.open).toHaveBeenCalledWith(
+      StaffFormDialogComponent,
+      expect.objectContaining({
+        data: expect.objectContaining({ staff: expect.objectContaining({ id: 'staff-9' }) }),
+      }),
+    );
+
+    dialogServiceMock.open.mockClear();
+    page.route = { snapshot: { queryParamMap: convertToParamMap({ open: 'gone' }) } };
+    page.openFromLink();
+    expect(dialogServiceMock.open).not.toHaveBeenCalled();
+  });
+
   describe('依角色分章（#1314 ST1）', () => {
     const person = (id: string, over: Partial<Staff>): Staff => ({
       id,
@@ -398,6 +436,27 @@ describe('StaffPage', () => {
         .filter((row) => row.textContent?.includes('還沒登入過'))
         .map((row) => row.getAttribute('data-staff'));
       expect(tagged).toEqual(['新老師']);
+    });
+
+    // #2920：也是家長。看得到那位家長才連（連過去直接打開他），看不到只標字；不是家長不標
+    it('「也是家長」：看得到就連到家長頁並打開他，看不到只標字，不是家長不標', () => {
+      show(
+        [
+          person('連得到', { parentId: 'p-1', parentInScope: true }),
+          person('看不到', { parentId: 'p-2', parentInScope: false }),
+          person('只是老師', { parentId: null, parentInScope: false }),
+        ],
+        { teacher: 3 },
+      );
+      const chipOf = (name: string) =>
+        (fixture.nativeElement as HTMLElement).querySelector(
+          `[data-staff="${name}"] [data-testid="identity-chip"]`,
+        );
+      expect(chipOf('連得到')?.textContent?.trim()).toBe('也是家長');
+      expect(chipOf('連得到')?.getAttribute('href')).toBe('/admin/parents?open=p-1');
+      expect(chipOf('看不到')?.textContent?.trim()).toBe('也是家長');
+      expect(chipOf('看不到')?.getAttribute('href')).toBeNull();
+      expect(chipOf('只是老師')).toBeNull();
     });
 
     it('四桶互斥：兼任歸管理員章、停用與封存同一章；章名張數讀 byRole', () => {

@@ -61,6 +61,11 @@ export interface StaffListSqlResult {
   readonly summaryRoleRows: Array<{ user_id: string; role: string; permissions: unknown }>;
   /** 分校 chip 人數的原料：本機構、不含封存的每一位與他的分校（不套任何篩選；範圍由 `campusChipCounts` 套） */
   readonly chipRows: Array<{ id: string; campusIds: string[] }>;
+  /**
+   * 這一頁的人裡「也是家長」的（#2920）：同 org、同 user_id 的家長列。**只給 id**，
+   * 呼叫者看不看得到那位家長不在 SQL 算（`resolveScopedParentIds` 是唯一判準，#815）
+   */
+  readonly parentRows: Array<{ id: string; user_id: string }>;
 }
 
 /**
@@ -157,6 +162,11 @@ select json_build_object(
       from public.staff_campuses sc join public.campuses cp on cp.id = sc.campus_id
       where sc.staff_id = s.id), '[]'::json)) order by s.id)
     from public.staff s where s.org_id = $1::uuid and s.status <> 'archived'
+  ), '[]'::json),
+  'parentRows', coalesce((
+    select json_agg(json_build_object('id', pa.id, 'user_id', pa.user_id) order by pa.user_id)
+    from public.parents pa
+    where pa.org_id = $1::uuid and pa.user_id in (select user_id from page)
   ), '[]'::json)
 ) as result
 `;
@@ -197,7 +207,8 @@ export async function loadStaffListViaSql(
       isArrayOf(r['baUserRows'], 'id') &&
       isArrayOf(r['summaryRows'], 'user_id') &&
       isArrayOf(r['summaryRoleRows'], 'user_id') &&
-      isArrayOf(r['chipRows'], 'id');
+      isArrayOf(r['chipRows'], 'id') &&
+      isArrayOf(r['parentRows'], 'user_id');
     // **失敗不退回 builder**（#2230 ③，計畫席裁定 c）：builder 那條在多分校＋角色篩選時 414、
     // 關聯查詢吞錯（分校／科目／角色欄空白）。同 workbench #2227「沒有池就回 500，不退回」
     if (!ok) throw new Error('[staff-sql] /api/staff 結果形狀不對');

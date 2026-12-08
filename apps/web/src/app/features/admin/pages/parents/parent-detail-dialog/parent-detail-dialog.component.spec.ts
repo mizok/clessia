@@ -3,6 +3,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { provideHttpClient } from '@angular/common/http';
+import { provideRouter, Router } from '@angular/router';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { MessageService } from 'primeng/api';
 import { ParentsService, type ParentDetail } from '@core/parents.service';
@@ -95,6 +96,7 @@ describe('ParentDetailDialogComponent', () => {
         },
         provideHttpClient(),
         provideHttpClientTesting(),
+        provideRouter([]),
         MessageService,
         {
           provide: OverlayContainerService,
@@ -130,9 +132,59 @@ describe('ParentDetailDialogComponent', () => {
     };
     const open = vi.spyOn(cmp.directEnroll(), 'open').mockImplementation(() => undefined);
     cmp.enroll(parentDetail.students[0], { id: 'class-1', name: '數學 B' });
-    expect(open).toHaveBeenCalledWith({ student: parentDetail.students[0], classId: 'class-1' });
+    expect(open).toHaveBeenCalledWith({
+      student: parentDetail.students[0],
+      classId: 'class-1',
+      employeeChild: false,
+    });
     expect(cmp.enrollClassOptions()).toEqual([{ label: '數學 B', value: 'class-1' }]);
     expect(enrollmentsServiceMock.create).not.toHaveBeenCalled();
+  });
+
+  describe('也是人員（#2920）', () => {
+    const reload = (staffId: string | null, staffInScope: boolean) => {
+      parentsServiceMock.get.mockReturnValue(
+        of({ data: { ...parentDetail, staffId, staffInScope } }),
+      );
+      fixture = TestBed.createComponent(ParentDetailDialogComponent);
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    };
+
+    it('不是人員：標題旁沒有 chip', () => {
+      expect(reload(null, false).querySelector('[data-testid="identity-chip"]')).toBeNull();
+    });
+
+    it('看得到那位人員：標題旁「也是人員」連到人員頁並打開他；點了關掉詳情', () => {
+      const chip = reload('staff-1', true).querySelector<HTMLAnchorElement>(
+        '[data-testid="identity-chip"]',
+      )!;
+      expect(chip.textContent?.trim()).toBe('也是人員');
+      expect(chip.getAttribute('href')).toBe('/admin/staff?open=staff-1');
+      // 不真的換頁：測試沒有 /admin/staff 這條路由，導航失敗會在拆掉 TestBed 後才拋出來
+      const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+      chip.click();
+      expect(dialogRefMock.close).toHaveBeenCalled();
+      expect(String(nav.mock.calls[0]![0])).toBe('/admin/staff?open=staff-1');
+    });
+
+    it('看不到那位人員（受限管理員）：只標字、不連', () => {
+      const chip = reload('staff-1', false).querySelector('[data-testid="identity-chip"]')!;
+      expect(chip.textContent?.trim()).toBe('也是人員');
+      expect(chip.tagName).toBe('SPAN');
+      expect(chip.getAttribute('href')).toBeNull();
+    });
+
+    it('開單時帶「員工子女」給報名對話框（議價看得到）', () => {
+      reload('staff-1', false);
+      const cmp = fixture.componentInstance as unknown as {
+        enroll: (s: ParentDetail['students'][number], c: { id: string; name: string }) => void;
+        directEnroll: () => { open: (prefill: unknown) => void };
+      };
+      const open = vi.spyOn(cmp.directEnroll(), 'open').mockImplementation(() => undefined);
+      cmp.enroll(parentDetail.students[0], { id: 'class-1', name: '數學 B' });
+      expect(open).toHaveBeenCalledWith(expect.objectContaining({ employeeChild: true }));
+    });
   });
 
   /**

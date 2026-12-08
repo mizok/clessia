@@ -3,6 +3,14 @@
   [title]="isEditing() ? '編輯 ' + staff()!.displayName : '新增人員'"
   (closed)="cancel()"
 >
+  <!-- #2920：同一個帳號也是家長 -->
+  <app-identity-chip
+    dialogHeadActions
+    kind="parent"
+    [id]="staff()?.parentId"
+    [linkable]="staff()?.parentInScope"
+    (navigated)="cancel()"
+  />
   <!-- A6 `.fdlg__body`：兩欄 grid；手機一欄 -->
   <form
     id="staff-form"
