@@ -1,5 +1,10 @@
 import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
-import { effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
+import {
+  dateRange,
+  effectiveFromSuffix,
+  mergeSlots,
+  shortDate,
+} from '@shared/utils/schedule-effective.util';
 
 /**
  * 公開試聽／報名表單的純邏輯（#1665 PR-4，設計稿 `specs/public/application-forms-a6.md` §1）。
@@ -24,7 +29,7 @@ export interface FormValues {
   studentName: string;
   grade: GradeLevel | '';
   school: string;
-  /** 試聽是 courseId，報名是 classId */
+  /** 選的班（classId）；試聽也選班不選課程（擁有者 12-08） */
   targets: string[];
   preferredTimes: string;
   startDate: string;
@@ -64,26 +69,59 @@ export type FieldKey =
 export type FieldErrors = Partial<Record<FieldKey, string>>;
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const normalizePhone = (v: string) => v.replace(/[-\s]/g, '');
 
-/** 鍵的順序就是「還沒填好：…」的順序，也是捲過去的第一個欄位（照 A6 check()） */
-export function validate(kind: FormKind, v: FormValues, today: string): FieldErrors {
+/**
+ * 電話正規化，**跟 API 同一套**（`apps/api/src/routes/public/application-common.ts` 的 normalizePhone，擁有者 12-08）：
+ * 09 手機、0X 市話（含區碼）、`+` 國際號碼；分機不收。回 null＝格式不對
+ */
+export function normalizePhone(raw: string): string | null {
+  let v = raw.replace(/[\s\-()]/g, '');
+  if (v.startsWith('+886')) v = '0' + v.slice(4).replace(/^0/, '');
+  if (/^09\d{8}$/.test(v) || /^0[2-8]\d{7,8}$/.test(v) || /^\+[1-9]\d{6,14}$/.test(v)) return v;
+  return null;
+}
+
+/** 所選班裡最早結束的那班（期望開始日的上限）；都沒設結束日回 null */
+export function firstEnding(
+  classes: PublicCatalogClass[],
+  ids: string[],
+): { name: string; endDate: string } | null {
+  const ending = classes
+    .filter((c) => ids.includes(c.classId) && c.endDate)
+    .sort((a, b) => a.endDate!.localeCompare(b.endDate!))[0];
+  return ending ? { name: ending.className, endDate: ending.endDate! } : null;
+}
+
+/**
+ * 鍵的順序就是「還沒填好：…」的順序，也是捲過去的第一個欄位（照 A6 check()）。
+ * `ending`：所選班裡最早結束的那班 —— 期望開始日不能晚於它（同 API 的 INVALID_START_DATE）
+ */
+export function validate(
+  kind: FormKind,
+  v: FormValues,
+  today: string,
+  ending: { name: string; endDate: string } | null = null,
+): FieldErrors {
   const e: FieldErrors = {};
   const email = v.email.trim();
   const phone = v.phone.trim();
   if (!v.parentName.trim()) e.parentName = '還沒填家長姓名';
-  if (!email && !phone) e.email = e.phone = 'Email 和手機至少填一個';
+  if (!email && !phone) e.email = e.phone = 'Email 和電話至少填一個';
   if (email && !EMAIL.test(email)) e.email = 'Email 格式不對，例：name@example.com';
-  if (phone && !/^09\d{8}$/.test(normalizePhone(phone))) e.phone = '手機要是 09 開頭的 10 碼數字';
+  if (phone && !normalizePhone(phone)) {
+    e.phone = '電話格式不對：手機、市話（含區碼）或 + 開頭的國際號碼，不用填分機';
+  }
   if (!v.relation) e.relation = '還沒選與學生的關係';
   if (!v.studentName.trim()) e.studentName = '還沒填學生姓名';
   if (!v.grade) e.grade = '還沒選年級';
   if (!v.school.trim()) e.school = '還沒填就讀學校';
   if (!v.targets.length) {
-    e.targets = kind === 'trial' ? '至少選一個想試聽的課程' : '至少選一個開課班';
+    e.targets = kind === 'trial' ? '至少選一個想試聽的班' : '至少選一個開課班';
   }
   if (kind === 'enrollment' && v.startDate && v.startDate < today) {
     e.startDate = '開始日期不能早於今天';
+  } else if (kind === 'enrollment' && v.startDate && ending && v.startDate > ending.endDate) {
+    e.startDate = `「${ending.name}」${shortDate(ending.endDate)} 就結束了，期望開始日請選在這之前`;
   }
   if (!v.consent) e.consent = '要先同意個資使用聲明，補習班才能聯絡你';
   return e;
@@ -91,13 +129,13 @@ export function validate(kind: FormKind, v: FormValues, today: string): FieldErr
 
 const LABELS: Record<FieldKey, string> = {
   parentName: '家長姓名',
-  email: 'Email 或手機',
-  phone: 'Email 或手機',
+  email: 'Email 或電話',
+  phone: 'Email 或電話',
   relation: '與學生的關係',
   studentName: '學生姓名',
   grade: '年級',
   school: '就讀學校',
-  targets: '課程',
+  targets: '班',
   startDate: '開始日期',
   consent: '同意聲明',
 };
@@ -116,7 +154,7 @@ export function toPayload(kind: FormKind, v: FormValues, captchaToken: string | 
     parent: {
       name: v.parentName.trim(),
       email: optional(v.email),
-      phone: v.phone.trim() ? normalizePhone(v.phone.trim()) : undefined,
+      phone: v.phone.trim() ? (normalizePhone(v.phone.trim()) ?? v.phone.trim()) : undefined,
       relation: v.relation,
     },
     student: { name: v.studentName.trim(), grade: v.grade, school: v.school.trim() },
@@ -126,7 +164,7 @@ export function toPayload(kind: FormKind, v: FormValues, captchaToken: string | 
     captchaToken: captchaToken ?? undefined,
   };
   return kind === 'trial'
-    ? { ...base, courseIds: v.targets, preferredTimes: optional(v.preferredTimes) }
+    ? { ...base, classIds: v.targets, preferredTimes: optional(v.preferredTimes) }
     : { ...base, classIds: v.targets, preferredStartDate: optional(v.startDate) };
 }
 
@@ -145,9 +183,12 @@ export interface PublicCatalogClass {
   courseId: string | null;
   courseName: string | null;
   subject: string | null;
-  /** 課程封面（#2695）；null = 沒圖 */
-  coverUrl: string | null;
   campusName: string | null;
+  /** 班的起訖日（擁有者 12-08）；沒設 → null */
+  startDate: string | null;
+  endDate: string | null;
+  /** 開放試聽；試聽頁只列 true 的班 */
+  trialOpen: boolean;
   slots: Array<{
     weekday: number;
     startTime: string;
@@ -176,9 +217,9 @@ export interface PublicCatalog {
 
 const WEEKDAY = ['', '一', '二', '三', '四', '五', '六', '日'];
 export const gradeLabel = (g: string) => GRADE_LEVEL_LABELS[g as GradeLevel] ?? g;
-const slotStart = (s: PublicCatalogClass['slots'][number]) =>
-  `週${WEEKDAY[s.weekday]} ${s.startTime}`;
-const slotRange = (s: PublicCatalogClass['slots'][number]) =>
+type Slot = PublicCatalogClass['slots'][number];
+const slotStart = (s: Slot) => `週${WEEKDAY[s.weekday]} ${s.startTime}`;
+const slotRange = (s: Slot) =>
   `${slotStart(s)}–${s.endTime}${effectiveFromSuffix(s.effectiveFrom)}`;
 
 export function feeLabel(fee: PublicCatalogClass['fee']): string | null {
@@ -187,25 +228,15 @@ export function feeLabel(fee: PublicCatalogClass['fee']): string | null {
   return `${fee.amount.toLocaleString('zh-TW')} 元／${unit}`;
 }
 
-export interface CourseOption {
-  /** 課程封面（#2695）；null = 沒圖，勾選卡照原樣 */
-  coverUrl: string | null;
-  id: string;
-  name: string;
-  gradeLevels: string[];
-  /** 「小五、小六 · 週三 18:30、週六 09:00 · 2 個班可選」 */
-  detail: string;
-}
-
 export interface ClassOption {
-  /** 所屬課程的封面（#2695）；null = 沒圖 */
-  coverUrl: string | null;
   id: string;
   name: string;
   gradeLevels: string[];
   fee: string | null;
   /** 「週三 18:30–20:30 · 信義校 · 大文老師」（分校只在多分校時、老師只在有暱稱時） */
   detail: string;
+  /** 班的起訖「9/1–1/31」；沒設是空字串 */
+  dates: string;
   full: boolean;
   seats: number;
   /** 結果畫面用：「週三 18:30」 */
@@ -231,43 +262,9 @@ function bySubject<T>(items: Array<{ subject: string | null; option: T }>): Grou
 const multiCampus = (classes: PublicCatalogClass[]) =>
   new Set(classes.map((c) => c.campusName).filter(Boolean)).size > 1;
 
-/** 試聽：依 courseId 合併成課程、依科目分組（目錄已依課程名排好） */
-export function courseGroups(classes: PublicCatalogClass[]): Group<CourseOption>[] {
-  const showCampus = multiCampus(classes);
-  const courses = new Map<string, { subject: string | null; classes: PublicCatalogClass[] }>();
-  for (const c of classes) {
-    if (!c.courseId) continue;
-    const entry = courses.get(c.courseId) ?? { subject: c.subject, classes: [] };
-    entry.classes.push(c);
-    courses.set(c.courseId, entry);
-  }
-  return bySubject(
-    [...courses.entries()].map(([id, { subject, classes: list }]) => {
-      const grades = [...new Set(list.flatMap((c) => c.gradeLevels))];
-      const slots = list.flatMap((c) => c.slots.map(slotStart));
-      const campuses = [...new Set(list.map((c) => c.campusName).filter(Boolean))];
-      const parts = [
-        grades.map(gradeLabel).join('、'),
-        slots.join('、'),
-        list.length > 1 ? `${list.length} 個班可選` : '',
-        showCampus ? campuses.join('、') : '',
-      ].filter(Boolean);
-      return {
-        subject,
-        option: {
-          id,
-          name: list[0]!.courseName ?? '',
-          coverUrl: list[0]!.coverUrl,
-          gradeLevels: grades,
-          detail: parts.join(' · '),
-        },
-      };
-    }),
-  );
-}
-
-/** 報名：每個開課班一列、依科目分組 */
-export function classGroups(classes: PublicCatalogClass[]): Group<ClassOption>[] {
+/** 每個開課班一列、依科目分組。試聽只列開放試聽的班（擁有者 12-08：試聽選班不選課程） */
+export function classGroups(kind: FormKind, all: PublicCatalogClass[]): Group<ClassOption>[] {
+  const classes = kind === 'trial' ? all.filter((c) => c.trialOpen) : all;
   const showCampus = multiCampus(classes);
   return bySubject(
     classes.map((c) => ({
@@ -275,11 +272,11 @@ export function classGroups(classes: PublicCatalogClass[]): Group<ClassOption>[]
       option: {
         id: c.classId,
         name: c.className,
-        coverUrl: c.coverUrl,
         gradeLevels: c.gradeLevels,
         fee: feeLabel(c.fee),
+        dates: dateRange(c.startDate, c.endDate),
         detail: [
-          c.slots.map(slotRange).join('、'),
+          mergeSlots(c.slots).map(slotRange).join('、'),
           showCampus ? c.campusName : '',
           c.teacherNicknames.join('、'),
         ]
@@ -287,7 +284,7 @@ export function classGroups(classes: PublicCatalogClass[]): Group<ClassOption>[]
           .join(' · '),
         full: c.remainingSeats <= 0,
         seats: c.remainingSeats,
-        start: c.slots.map(slotStart).join('、'),
+        start: mergeSlots(c.slots).map(slotStart).join('、'),
       },
     })),
   );

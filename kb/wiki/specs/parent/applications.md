@@ -17,22 +17,22 @@ sources:
 
 ## 0. 現況（2026-10-19 查）
 
-| 項目     | 現況                                                                                                                                                                                 | 出處                                                  |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
-| 三頁前端 | **空殼**：只有「這個功能還在準備中」，不打任何 API                                                                                                                                   | `features/parent/pages/{enrollment,trial,add-course}` |
-| 報名 API | 有：列表、送出（`waitlist` 同意＋伺服器數名額，額滿回 409 `CLASS_FULL`）、取消（`pending`／`waitlist`）。錯誤碼 `ALREADY_ENROLLED`、`DUPLICATE_REQUEST`、`CLASS_NOT_OPEN`            | `routes/parent/enrollment-requests.ts`                |
-| 試聽 API | 有：列表、送出（多門課、一門一筆）。**沒有取消**（A6：打電話）。錯誤碼 `ALREADY_ENROLLED`、`DUPLICATE_REQUEST`、`COURSE_NOT_OPEN`                                                    | `routes/parent/trial-requests.ts`                     |
-| 目錄 API | 有：`GET /api/me/catalog?childId=`，班名、課程、科目、分校、每週時段、名額、參考價（含月繳／期繳／堂數）、推薦、`matchesGrade`、老師名。**沒有**「孩子已在這班」「跟孩子哪班撞時間」 | `routes/parent/catalog.ts`、`lib/catalog-class.ts`    |
-| 資料表   | `enrollment_requests` **沒有繳費週期欄**；`trial_requests` **沒有試聽日期／時間／地點欄**（只有 status `scheduled`）                                                                 | DB 查                                                 |
-| 管理端   | #1707 已上線：`/admin/applications` 看得到、處理得了家長 App 的申請                                                                                                                  | `features/admin/pages/applications`                   |
-| 通知     | 公開表單的申請送出後通知分校管理員（#1711，`notifyNewApplication`，`manage_students`，去重鍵寫死 `application:<id>`）。**家長 App 送的沒有通知**（#1731）                            | `lib/notify-events.ts`                                |
+| 項目     | 現況                                                                                                                                                                                                                          | 出處                                                  |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| 三頁前端 | **空殼**：只有「這個功能還在準備中」，不打任何 API                                                                                                                                                                            | `features/parent/pages/{enrollment,trial,add-course}` |
+| 報名 API | 有：列表、送出（伺服器數名額，額滿**自動候補**、回 201 status=waitlist；擁有者 12-08 拿掉 `waitlist` 欄與 409 `CLASS_FULL`）、取消（`pending`／`waitlist`）。錯誤碼 `ALREADY_ENROLLED`、`DUPLICATE_REQUEST`、`CLASS_NOT_OPEN` | `routes/parent/enrollment-requests.ts`                |
+| 試聽 API | 有：列表、送出（多門課、一門一筆）。**沒有取消**（A6：打電話）。錯誤碼 `ALREADY_ENROLLED`、`DUPLICATE_REQUEST`、`COURSE_NOT_OPEN`                                                                                             | `routes/parent/trial-requests.ts`                     |
+| 目錄 API | 有：`GET /api/me/catalog?childId=`，班名、課程、科目、分校、每週時段、名額、參考價（含月繳／期繳／堂數）、推薦、`matchesGrade`、老師名。**沒有**「孩子已在這班」「跟孩子哪班撞時間」                                          | `routes/parent/catalog.ts`、`lib/catalog-class.ts`    |
+| 資料表   | `enrollment_requests` **沒有繳費週期欄**；`trial_requests` **沒有試聽日期／時間／地點欄**（只有 status `scheduled`）                                                                                                          | DB 查                                                 |
+| 管理端   | #1707 已上線：`/admin/applications` 看得到、處理得了家長 App 的申請                                                                                                                                                           | `features/admin/pages/applications`                   |
+| 通知     | 公開表單的申請送出後通知分校管理員（#1711，`notifyNewApplication`，`manage_students`，去重鍵寫死 `application:<id>`）。**家長 App 送的沒有通知**（#1731）                                                                     | `lib/notify-events.ts`                                |
 
 ## 1. A6 長什麼樣（A6 全採）
 
 三頁 A6 都畫了完整頁（計畫席已裁 A）。重點：
 
 - **報名（p-enrollment）**：分頁「新增申請／申請紀錄」。**不用頁首孩子切換器**：表單裡選孩子（1 個孩子只顯示名字）、紀錄混列所有孩子。選班依課程分組、可搜尋；孩子已在班上、已在申請中的**列出但不能選、寫原因**；剩 3 位以下紅字；額滿的班送出鈕變「登記候補」。狀態色只編碼嚴重度：待付款琥珀、已拒絕紅字無底、已完成綠字、其餘灰。詳情有時間軸（沒到的步驟空心點）；待付款顯示繳費資訊；已拒絕顯示原因；取消有 toast＋復原。
-- **試聽（p-trial）**：同樣兩分頁、表單選孩子。選課程可多選；推薦的一組放最前；**孩子已在上的課不出現**；額滿的班仍可申請試聽（業務規則待使用者裁，A6 先畫可申請）。已安排不用藍，灰框標籤＋把日期寫在列上。取消：詳情放分校電話＋複製，沒有取消按鈕。
+- **試聽（p-trial）**：同樣兩分頁、表單選孩子。選班可多選（擁有者 12-08：選班不選課程，同一門課一班）；推薦的一組放最前；**孩子已在上的課不出現**；額滿的班仍可申請試聽（業務規則待使用者裁，A6 先畫可申請）。已安排不用藍，灰框標籤＋把日期寫在列上。取消：詳情放分校電話＋複製，沒有取消按鈕。
 - **加選（p-add-course）**：用家長端共用的**孩子切換器**（不加「新增孩子」，新孩子走公開報名頁）。工具列：科目、星期幾、關鍵字；**直接標出撞時間的班**（琥珀字「跟 ○○ 班撞時間」）；依年級篩、排除已報名、推薦優先；0 筆寫「目前沒有適合的可加選課程」＋清除篩選。卡片：推薦、課程與班名、時間、老師、剩餘名額、費用；額滿寫「已額滿 · 可登記候補」。詳情 →「加選此課程」→ 繳費週期、開始日期、備註 → 送出；送出後對話框「繼續瀏覽／查看申請狀態」（→ 報名頁的紀錄分頁）。
 
 「我的申請」（#1727 的說法）**就是報名、試聽兩頁的「申請紀錄」分頁**，A6 沒有獨立的一頁（Q6）。
@@ -43,7 +43,7 @@ sources:
 
 - 三頁照 A6 結構，conformance 工具登記 `p-enrollment`／`p-trial`／`p-add-course`（家長登入態），PR 附 `compare`。
 - 送出表單沿用 A6 `form()` 的形狀（#1740 的共用請假表單已建立這個模式：原生 `<dialog>`＋`overlay-motion`、「還沒填：…」、錯誤留在表單）。
-- 錯誤碼一律留在表單或就地顯示：`CLASS_FULL`（改問要不要登記候補）、`ALREADY_ENROLLED`、`DUPLICATE_REQUEST`、`CLASS_NOT_OPEN`／`COURSE_NOT_OPEN`、網路失敗。
+- 錯誤碼一律留在表單或就地顯示：額滿不是錯誤（自動候補，畫面看回來的 status 寫「已登記候補」）、`ALREADY_ENROLLED`、`DUPLICATE_REQUEST`、`CLASS_NOT_OPEN`／`COURSE_NOT_OPEN`、網路失敗。
 - 「已在申請中」由前端用申請列表算（同一個孩子、同一班、`pending`／`waitlist`／`awaiting_payment`）。
 
 ### 2.2 後端

@@ -35,7 +35,7 @@ import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-c
  * - 依孩子年級（目錄 `matchesGrade`）、排除已在班上（`enrolled`）、推薦優先；工具列科目／星期／關鍵字
  * - 撞時間（目錄 `conflictsWith`）琥珀字標在卡片與詳情
  * - 詳情 →「加選此課程」→ 繳費週期、開始日期、備註 → 送報名申請（帶 `billingMode`）→「繼續瀏覽／查看申請狀態」
- * - 額滿 →「登記候補」（只問備註，送 `waitlist: true`）
+ * - 額滿 →「登記候補」（只問備註）；候補與否由 API 數（擁有者 12-08：額滿自動候補），看回來的 status
  * - 已送出／已登記候補：由報名申請列表算（同一個孩子、同一班、還在處理中）
  */
 
@@ -256,28 +256,17 @@ export class AddCourseComponent {
         preferredStartDate: waitlist ? undefined : this.start(),
         note: this.note().trim() || undefined,
         billingMode: waitlist ? undefined : (this.mode() ?? undefined),
-        waitlist,
       })
       // finalize：成功、失敗都解除「送出中」（kb/wiki/lessons/submit-busy-flag-finalize.md）
       .pipe(finalize(() => this.sending.set(false)))
       .subscribe({
-        next: () => {
-          this.wasWaitlist.set(waitlist);
+        next: (res) => {
+          this.wasWaitlist.set(res.status === 'waitlist');
           this.step.set('done');
           this.loadRequests();
         },
-        error: (err) => {
-          // 錯誤留在表單、填的不清（CLASS_FULL：剛好被搶走最後一位 → 重抓目錄，按鈕會變「登記候補」）
-          this.sendError.set(err?.error?.error ?? '送出失敗，請檢查網路後再試');
-          if (err?.error?.code === 'CLASS_FULL') {
-            this.api.catalog(kid.id).subscribe({
-              next: (res) => {
-                this.classes.set(res.data);
-                this.open.set(res.data.find((x) => x.classId === c.classId) ?? c);
-              },
-            });
-          }
-        },
+        // 錯誤留在表單、填的不清
+        error: (err) => this.sendError.set(err?.error?.error ?? '送出失敗，請檢查網路後再試'),
       });
   }
 

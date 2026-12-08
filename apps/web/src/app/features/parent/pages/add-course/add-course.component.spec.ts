@@ -35,7 +35,9 @@ const cls = (over: Partial<ParentCatalogClass> = {}): ParentCatalogClass => ({
   courseName: '國三數學',
   subject: '數學',
   courseDescription: '照學校進度先講觀念',
-  coverUrl: null,
+  startDate: null,
+  endDate: null,
+  trialOpen: true,
   campusName: '本校',
   slots: [{ weekday: 2, startTime: '18:00', endTime: '20:00' }],
   maxStudents: 20,
@@ -163,24 +165,9 @@ describe('AddCourseComponent（家長端加選課程）', () => {
   };
 
   describe('卡片', () => {
-    it('#2695 有課程封面的班卡多一張圖（src 是封面網址）；沒封面的卡沒有 img', async () => {
-      await setup({
-        classes: [
-          cls({
-            classId: 'c-on',
-            coverUrl: 'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
-          }),
-          cls({ classId: 'c-off', className: '國三數學 B 班', coverUrl: null }),
-        ],
-      });
-      const img = el().querySelector('[data-class="c-on"] img[data-part=cover]');
-      expect(img?.getAttribute('src')).toBe(
-        'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
-      );
-      expect(img?.getAttribute('alt')).toBe('');
-      expect(img?.getAttribute('loading')).toBe('lazy');
-      expect([img?.getAttribute('width'), img?.getAttribute('height')]).toEqual(['64', '64']);
-      expect(el().querySelector('[data-class="c-off"] img')).toBeNull();
+    it('不顯示課程封面（擁有者 12-08）', async () => {
+      await setup();
+      expect(el().querySelector('[data-class] img')).toBeNull();
     });
 
     it('只列年級對、還沒在班上的；推薦的排前面；頁首寫可加選幾個班', async () => {
@@ -409,7 +396,6 @@ describe('AddCourseComponent（家長端加選課程）', () => {
         preferredStartDate: '2026-11-01',
         note: '想先試聽',
         billingMode: 'monthly',
-        waitlist: false,
       });
       expect(api.enrollmentRequests).toHaveBeenCalled();
       expect(dialog().textContent).toContain('已送出加選申請');
@@ -431,8 +417,10 @@ describe('AddCourseComponent（家長端加選課程）', () => {
       );
     });
 
-    it('額滿：詳情鈕變「登記候補」，只問備註，送 waitlist: true，完成畫面寫已登記候補', async () => {
+    // 擁有者 12-08：額滿由 API 自動候補，完成畫面看回來的 status
+    it('額滿：詳情鈕變「登記候補」，只問備註，API 回 waitlist → 完成畫面寫已登記候補', async () => {
       await setup({ classes: [cls({ remainingSeats: 0 })] });
+      api.createEnrollmentRequest.mockReturnValue(of(req({ id: 'r-new', status: 'waitlist' })));
       await openCard('c-math');
       expect(btn(/加選此課程/, dialog())).toBeUndefined();
       tap(btn(/登記候補/, dialog()));
@@ -441,7 +429,6 @@ describe('AddCourseComponent（家長端加選課程）', () => {
       tap(btn(/登記候補/, dialog().querySelector('form')!));
       expect(api.createEnrollmentRequest).toHaveBeenCalledWith(
         expect.objectContaining({
-          waitlist: true,
           preferredStartDate: undefined,
           billingMode: undefined,
         }),
@@ -528,20 +515,14 @@ describe('AddCourseComponent（家長端加選課程）', () => {
       expect(cards()).toEqual(['c-sun']);
     });
 
-    it('CLASS_FULL（剛好被搶走最後一位）：重抓目錄，按鈕變「登記候補」', async () => {
+    it('名額剛被搶走（畫面還是有位子、API 回 waitlist）：完成畫面照 API 寫已登記候補', async () => {
       await setup();
-      api.createEnrollmentRequest.mockReturnValue(
-        throwError(() => ({ status: 409, error: { error: '這個班已額滿', code: 'CLASS_FULL' } })),
-      );
+      api.createEnrollmentRequest.mockReturnValue(of(req({ id: 'r-new', status: 'waitlist' })));
       await openCard('c-math');
       tap(btn(/加選此課程/, dialog()));
       setDate('2026-11-01');
-      api.catalog.mockClear();
-      api.catalog.mockReturnValue(of({ data: [cls({ remainingSeats: 0 })] }));
       tap(btn(/送出加選申請/, dialog()));
-      expect(api.catalog).toHaveBeenCalledTimes(1);
-      expect(text()).toContain('這個班已額滿');
-      expect(btn(/登記候補/, dialog().querySelector('form')!)).toBeDefined();
+      expect(dialog().textContent).toContain('這班已額滿，已為您登記候補，補習班會主動聯絡。');
     });
   });
 

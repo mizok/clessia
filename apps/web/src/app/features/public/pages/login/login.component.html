@@ -19,10 +19,12 @@
         (focus)="focusShow()"
         (blur)="focusHide()"
       >
+        <!-- 擁有者 12-08：小的灰底圓形白字「i」（點擊區仍是 44px 的按鈕） -->
         <span
-          class="inline-grid size-7 place-items-center rounded-full border-[1.5px] border-solid border-zinc-300 text-zinc-600 group-hover:border-zinc-900 group-hover:text-zinc-900"
+          class="inline-grid size-[18px] place-items-center rounded-full bg-zinc-500 text-white group-hover:bg-zinc-700"
           aria-hidden="true"
-          ><i class="pi pi-info text-[11px]"></i
+          data-part="info-dot"
+          ><i class="pi pi-info text-[9px]"></i
         ></span>
       </button>
       <!-- 桌機：深色 tooltip（hover／focus）；手機：白色小卡，粗體標題一行，右上 ✕（點外面也收） -->
@@ -52,6 +54,9 @@
       </div>
     }
   </div>
+  <!-- 擁有者 12-08：標題下小副標、再一條分隔線隔開兩顆登入鈕 -->
+  <p class="m-0 text-md text-zinc-600" data-testid="login-subtitle">請選擇登入方式</p>
+  <hr class="mx-0 mt-5 mb-0 border-0 border-t border-solid border-zinc-200" />
 
   @if (error()) {
     <app-inline-notice severity="error" [detail]="error()" (dismissed)="error.set(null)" />

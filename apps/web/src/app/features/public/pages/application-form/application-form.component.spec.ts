@@ -27,7 +27,9 @@ const CATALOG: PublicCatalog = {
       courseName: '國小數學',
       subject: '數學',
       campusName: '信義校',
-      coverUrl: null,
+      startDate: '2026-09-01',
+      endDate: '2027-01-31',
+      trialOpen: true,
       slots: [{ weekday: 3, startTime: '18:30', endTime: '20:00' }],
       remainingSeats: 2,
       fee: { amount: 4800, billingMode: 'monthly' },
@@ -41,7 +43,10 @@ const CATALOG: PublicCatalog = {
       courseName: '國小數學',
       subject: '數學',
       campusName: '信義校',
-      coverUrl: null,
+      startDate: null,
+      endDate: null,
+      // 關了試聽：試聽頁不列，報名頁照列
+      trialOpen: false,
       slots: [{ weekday: 6, startTime: '09:00', endTime: '11:00' }],
       remainingSeats: 0,
       fee: null,
@@ -110,7 +115,9 @@ async function setup(
   };
   const fill = (extra: Partial<FormValues> = {}) =>
     c.values.update((v) => ({ ...v, ...FILLED, ...extra }));
-  const text = () => (fixture.nativeElement as HTMLElement).textContent ?? '';
+  // 連續空白收成一格：模板換行不影響斷言
+  const text = () =>
+    ((fixture.nativeElement as HTMLElement).textContent ?? '').replace(/\s+/g, ' ');
   return { fixture, c, api, messages, fill, text, settle };
 }
 
@@ -134,59 +141,78 @@ describe('ApplicationFormComponent', () => {
     expect(dialog.close).toHaveBeenCalled();
   });
 
-  it('試聽：課程依 courseId 合併成一列、依科目分組；也有「與學生的關係」（Q1）', async () => {
+  // 擁有者 12-08：試聽選班不選課程，只列開放試聽的班；不顯示課程封面
+  it('試聽：一班一列、只列開放試聽的班、帶上課期間；也有「與學生的關係」（Q1）', async () => {
     const { text, fixture } = await setup('trial');
 
     expect(text()).toContain('試聽申請');
     expect(text()).toContain('與學生的關係');
-    expect(text()).toContain('週三 18:30、週六 09:00 · 2 個班可選');
+    expect(text()).toContain('想試聽的班');
+    expect(text()).toContain('國小數學 A 班');
+    expect(text()).not.toContain('國小數學 B 班');
+    expect(text()).toContain('上課期間 9/1–1/31');
     expect(
       (fixture.nativeElement as HTMLElement).querySelectorAll('input[type=checkbox]').length,
     ).toBe(
-      2, // 一門課＋同意
+      2, // 一個班＋同意
     );
+    // 試聽不寫學費與名額
+    expect(text()).not.toContain('剩 2 位');
   });
 
-  it('#2695 課程有封面：勾選卡多一張圖；沒封面的卡沒有 img（試聽與報名都是）', async () => {
-    const withCover = {
-      ...CATALOG,
-      data: [
-        ...CATALOG.data.map((c) =>
-          c.classId === 'c1'
-            ? { ...c, coverUrl: 'http://sb/storage/v1/object/public/media/o/courses/k/a.png' }
-            : c,
-        ),
-        // 另一門沒封面的課：試聽合成課程後也要有一列沒有 img（#2700 退件）
-        {
-          ...CATALOG.data[0]!,
-          classId: 'c9',
-          className: '國小英文 A 班',
-          courseId: 'co9',
-          courseName: '國小英文',
-          subject: '英文',
-          coverUrl: null,
-        },
-      ],
-    };
+  it('不顯示課程封面（擁有者 12-08，試聽與報名都是）', async () => {
     for (const kind of ['trial', 'enrollment'] as const) {
       TestBed.resetTestingModule();
-      const { fixture } = await setup(kind, { catalog: vi.fn().mockResolvedValue(withCover) });
-      const labels = [
-        ...(fixture.nativeElement as HTMLElement).querySelectorAll(
-          'label:has(input[type=checkbox])',
-        ),
-      ].filter((l) => !l.textContent!.includes('同意'));
-      const srcs = labels.map((l) => l.querySelector('img')?.getAttribute('src') ?? null);
-      // 試聽：c1、c2 同一門課合成一列（取第一個班的封面）、國小英文一列沒圖；報名：c1 有圖、c2 與 c9 沒有
-      expect(srcs).toEqual(
-        kind === 'trial'
-          ? ['http://sb/storage/v1/object/public/media/o/courses/k/a.png', null]
-          : ['http://sb/storage/v1/object/public/media/o/courses/k/a.png', null, null],
-      );
-      const img = labels.find((l) => l.querySelector('img'))!.querySelector('img');
-      expect(img?.getAttribute('loading')).toBe('lazy');
-      expect([img?.getAttribute('width'), img?.getAttribute('height')]).toEqual(['48', '48']);
+      const { fixture } = await setup(kind);
+      expect((fixture.nativeElement as HTMLElement).querySelector('label img')).toBeNull();
     }
+  });
+
+  // 擁有者 12-08：每次打開重抓（拿掉整次造訪只抓一次的快取），錯誤重試也重抓
+  it('目錄每次載入都打 API；讀失敗按重試再打一次', async () => {
+    const catalog = vi.fn().mockRejectedValueOnce(httpError(500, {})).mockResolvedValue(CATALOG);
+    const { fixture, settle, text } = await setup('enrollment', { catalog });
+    expect(catalog).toHaveBeenCalledTimes(1);
+    (fixture.componentInstance as unknown as { reload(): void }).reload();
+    await settle();
+    expect(catalog).toHaveBeenCalledTimes(2);
+    expect(text()).toContain('國小數學 A 班');
+  });
+
+  // 擁有者 12-08：目錄載入中班清單畫 skeleton 列，讀到換成清單；表單其他欄位先出來
+  it('載入中：班清單是 skeleton、表單欄位已在；目錄到了 skeleton 消失換成清單', async () => {
+    let arrive!: (c: PublicCatalog) => void;
+    const catalog = vi.fn(() => new Promise<PublicCatalog>((r) => (arrive = r)));
+    const { fixture, settle, text } = await setup('trial', { catalog });
+    const skeleton = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="catalog-skeleton"]');
+    expect(skeleton()).not.toBeNull();
+    expect(skeleton()!.children.length).toBeGreaterThanOrEqual(5);
+    expect(text()).toContain('學生姓名');
+    expect(text()).not.toContain('目前沒有開放試聽的班');
+    arrive(CATALOG);
+    await settle();
+    expect(skeleton()).toBeNull();
+    expect(text()).toContain('國小數學 A 班');
+  });
+
+  it('「再幫另一個孩子申請」：重抓目錄，抓的時候也是 skeleton', async () => {
+    const { c, api, fill, settle, fixture } = await setup('trial');
+    fill();
+    c.toggleTarget('c1', true);
+    await c.submit();
+    await settle();
+    let arrive!: (v: PublicCatalog) => void;
+    api.catalog.mockImplementation(() => new Promise<PublicCatalog>((r) => (arrive = r)));
+    c.again();
+    await settle();
+    const skeleton = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="catalog-skeleton"]');
+    expect(api.catalog).toHaveBeenCalledTimes(2);
+    expect(skeleton()).not.toBeNull();
+    arrive(CATALOG);
+    await settle();
+    expect(skeleton()).toBeNull();
   });
 
   it('報名：每班一列；老師暱稱有才寫；額滿寫「已額滿 · 勾選即登記候補」', async () => {
@@ -196,9 +222,10 @@ describe('ApplicationFormComponent', () => {
     expect(text()).toContain('剩 2 位');
     expect(text()).toContain('4,800 元／月');
     expect(text()).toContain('已額滿 · 勾選即登記候補');
+    expect(text()).toContain('上課期間 9/1–1/31 · 剩 2 位');
   });
 
-  it('選了年級，適合的課程標「適合小五」', async () => {
+  it('選了年級，適合的班標「適合小五」', async () => {
     const { c, settle, text } = await setup('trial');
     expect(text()).not.toContain('適合小五');
     c.values.update((v) => ({ ...v, grade: 'P5' }));
@@ -217,8 +244,8 @@ describe('ApplicationFormComponent', () => {
     await settle();
 
     expect(api.submit).not.toHaveBeenCalled();
-    expect(text()).toContain('還沒填好：家長姓名、Email 或手機、與學生的關係');
-    expect(text()).toContain('至少選一個想試聽的課程');
+    expect(text()).toContain('還沒填好：家長姓名、Email 或電話、與學生的關係');
+    expect(text()).toContain('至少選一個想試聽的班');
     expect(
       (fixture.nativeElement as HTMLElement).querySelectorAll('[data-invalid="true"]').length,
     ).toBeGreaterThan(3);
@@ -231,7 +258,7 @@ describe('ApplicationFormComponent', () => {
     };
     const first = await setup('trial', { catalog: vi.fn().mockResolvedValue(withHours) });
     first.fill({ preferredTimes: '週六下午' });
-    first.c.toggleTarget('co1', true);
+    first.c.toggleTarget('c1', true);
     await first.c.submit();
     await first.settle();
     expect(first.text()).toContain('週一至週五 14:00–21:00');
@@ -244,7 +271,7 @@ describe('ApplicationFormComponent', () => {
 
     const second = await setup('trial');
     second.fill({ preferredTimes: '週六下午' });
-    second.c.toggleTarget('co1', true);
+    second.c.toggleTarget('c1', true);
     await second.c.submit();
     await second.settle();
     expect(second.text()).toContain('02-2345-6789');
@@ -258,7 +285,7 @@ describe('ApplicationFormComponent', () => {
   it('填好送出：帶 ALTCHA 解答送出，換成結果畫面（摘要、電話、地址）', async () => {
     const { c, api, fill, settle, text, messages } = await setup('trial');
     fill({ preferredTimes: '週六下午' });
-    c.toggleTarget('co1', true);
+    c.toggleTarget('c1', true);
 
     await c.submit();
     await settle();
@@ -266,13 +293,14 @@ describe('ApplicationFormComponent', () => {
     expect(api.submit).toHaveBeenCalledWith(
       'trial',
       expect.objectContaining({
-        courseIds: ['co1'],
+        classIds: ['c1'],
         captchaToken: 'payload-1',
         preferredTimes: '週六下午',
       }),
     );
     expect(text()).toContain('試聽申請已送出');
-    expect(text()).toContain('想試聽：國小數學');
+    expect(text()).toContain('國小數學 A 班 · 週三 18:30');
+    expect(text()).toContain('跟你約試聽的日期。');
     expect(text()).toContain('打 0912345678');
     expect(text()).toContain('信義校（台北市信義區松仁路 1 號）');
     expect(text()).toContain('02-2345-6789');
@@ -288,7 +316,7 @@ describe('ApplicationFormComponent', () => {
         .mockRejectedValue(httpError(429, { code: 'RATE_LIMITED' }, { 'Retry-After': '3600' })),
     });
     fill();
-    c.toggleTarget('co1', true);
+    c.toggleTarget('c1', true);
 
     await c.submit();
     await settle();
@@ -304,7 +332,7 @@ describe('ApplicationFormComponent', () => {
       submit: vi.fn().mockRejectedValue(httpError(429, { code: 'RATE_LIMITED' })),
     });
     fill();
-    c.toggleTarget('co1', true);
+    c.toggleTarget('c1', true);
     await c.submit();
     await settle();
     expect(text()).toContain('送出太多次了，請稍後再試');
@@ -318,7 +346,7 @@ describe('ApplicationFormComponent', () => {
     const solveAltcha = vi.fn().mockResolvedValueOnce('old').mockResolvedValueOnce('fresh');
     const { c, api, fill, settle, text } = await setup('trial', { submit, solveAltcha });
     fill();
-    c.toggleTarget('co1', true);
+    c.toggleTarget('c1', true);
 
     await c.submit();
     await settle();
@@ -333,7 +361,7 @@ describe('ApplicationFormComponent', () => {
       submit: vi.fn().mockRejectedValue(httpError(400, { code: 'CAPTCHA_FAILED' })),
     });
     fill();
-    c.toggleTarget('co1', true);
+    c.toggleTarget('c1', true);
     await c.submit();
     await settle();
     expect(text()).toContain('驗證沒通過，請再按一次送出');
@@ -344,7 +372,7 @@ describe('ApplicationFormComponent', () => {
       submit: vi.fn().mockRejectedValue(httpError(500, { code: 'SUBMIT_FAILED' })),
     });
     fill();
-    c.toggleTarget('co1', true);
+    c.toggleTarget('c1', true);
     await c.submit();
     await settle();
     expect(text()).toContain('沒送出去，請再試一次');
@@ -369,6 +397,50 @@ describe('ApplicationFormComponent', () => {
     await settle();
     expect(text()).toContain('已登記候補');
     expect(text()).toContain('國小數學 B 班 · 週六 09:00 · 已額滿 · 登記候補');
+    // 擁有者 12-08：全部候補的「接下來」講候補，不寫審核與繳費單
+    expect(text()).toContain('你選的班目前都額滿，已經幫你排進候補名單');
+    expect(text()).toContain('有空位時，補習班會打 0912345678聯絡你');
+    const next = text().split('接下來')[1]!.split('有問題直接打給我們')[0]!;
+    expect(next).not.toContain('繳費單');
+  });
+
+  it('7 天內送過同樣的班（API 200 alreadyReceived）：結果寫「已收到你的申請」', async () => {
+    const { c, fill, settle, text, messages } = await setup('enrollment', {
+      submit: vi.fn().mockResolvedValue({ id: 'old', waitlistClassIds: [], alreadyReceived: true }),
+    });
+    fill();
+    c.toggleTarget('c1', true);
+    await c.submit();
+    await settle();
+    expect(text()).toContain('已收到你的申請');
+    expect(text()).toContain('不用再送一次');
+    expect(messages.add).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: '已收到你的申請，補習班會主動聯絡' }),
+    );
+  });
+
+  // 擁有者 12-08：多分校時，錯誤訊息的電話用家長選的班所屬分校
+  it('多分校：失敗訊息的電話是所選班那一校的', async () => {
+    const two: PublicCatalog = {
+      data: [
+        CATALOG.data[0]!,
+        { ...CATALOG.data[0]!, classId: 'c3', className: '文山 A 班', campusName: '文山校' },
+      ],
+      campuses: [
+        { ...CATALOG.campuses[0]! },
+        { name: '文山校', phone: '02-8888-0000', address: null, businessHours: null },
+      ],
+    };
+    const { c, fill, settle, text } = await setup('enrollment', {
+      catalog: vi.fn().mockResolvedValue(two),
+      submit: vi.fn().mockRejectedValue(httpError(429, { code: 'RATE_LIMITED' })),
+    });
+    fill();
+    c.toggleTarget('c3', true);
+    await c.submit();
+    await settle();
+    expect(text()).toContain('直接打 02-8888-0000');
+    expect(text()).not.toContain('直接打 02-2345-6789');
   });
 
   it('報名部分額滿：寫「其中 X 已額滿，已為您登記候補」', async () => {
@@ -387,7 +459,7 @@ describe('ApplicationFormComponent', () => {
   it('「再幫另一個孩子申請」：保留家長、清掉孩子與課程', async () => {
     const { c, fill, settle } = await setup('trial');
     fill();
-    c.toggleTarget('co1', true);
+    c.toggleTarget('c1', true);
     await c.submit();
     await settle();
 
@@ -437,7 +509,7 @@ describe('ApplicationFormComponent', () => {
       expect(text()).toContain('已通過機器人驗證');
 
       fill();
-      c.toggleTarget('co1', true);
+      c.toggleTarget('c1', true);
       await c.submit();
       expect(api.submit.mock.calls[0]![1]).toMatchObject({ captchaToken: 'ts-token' });
     });
@@ -475,7 +547,7 @@ describe('ApplicationFormComponent', () => {
       expect(el.querySelector('[data-part=captcha-failed]')).not.toBeNull();
 
       fill();
-      c.toggleTarget('co1', true);
+      c.toggleTarget('c1', true);
       await c.submit();
       await settle();
       expect(api.submit).not.toHaveBeenCalled();
@@ -499,7 +571,7 @@ describe('ApplicationFormComponent', () => {
       expect(text()).toContain('機器人驗證沒有完成');
 
       fill();
-      c.toggleTarget('co1', true);
+      c.toggleTarget('c1', true);
       await c.submit();
       expect(api.submit).not.toHaveBeenCalled();
 

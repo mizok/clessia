@@ -780,6 +780,17 @@ describe('ClassFormDialogComponent', () => {
       TestBed.inject(DynamicDialogConfig).data.cls = null;
     });
 
+    // 擁有者 12-08：編輯帶出班現在的開放試聽；切掉算改過、送出帶 false
+    it('編輯：帶出 isTrialOpen=false；切回開算改過、送出帶 true', () => {
+      recreate({ ...existing, isTrialOpen: false });
+      expect((component as any).isTrialOpen()).toBe(false);
+      expect(component.hasChanges()).toBe(false);
+      (component as any).isTrialOpen.set(true);
+      expect(component.hasChanges()).toBe(true);
+      (component as any).save();
+      expect((classesServiceMock.update as any).mock.calls[0][1].isTrialOpen).toBe(true);
+    });
+
     it('新增：一開沒改過；改班名、改時段各算改過', () => {
       recreate(null);
       expect(component.hasChanges()).toBe(false);
@@ -880,6 +891,25 @@ describe('ClassFormDialogComponent', () => {
     (component as any).save();
 
     expect((classesServiceMock.create as any).mock.calls[0][0].isPublicEnrollment).toBe(false);
+  });
+
+  /** 擁有者 12-08：開放試聽跟公開報名並排；預設開、關掉後送出帶 false */
+  it('開放試聽：預設開、有說明文字，關掉後送出帶 isTrialOpen: false', () => {
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('開放試聽');
+    expect(text).toContain('關掉之後，公開表單和家長端都不能申請試聽這一班');
+    expect(fixture.nativeElement.querySelector('[data-testid=trial-open]')).not.toBeNull();
+    expect((component as any).isTrialOpen()).toBe(true);
+    (component as any).formData.set({
+      name: '測試班級',
+      maxStudents: 20,
+      nextClassId: null,
+      isActive: true,
+    });
+    (component as any).isTrialOpen.set(false);
+    (component as any).save();
+
+    expect((classesServiceMock.create as any).mock.calls[0][0].isTrialOpen).toBe(false);
   });
 
   // #1641 項 5：原本 track $index —— 刪中間一列時 Angular 移掉的是最後一個節點，

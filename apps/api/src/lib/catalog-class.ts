@@ -1,6 +1,7 @@
 import { z } from '@hono/zod-openapi';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { classGradeLevels } from './class-grade-levels';
 import { fetchAllPages } from './fetch-all-pages';
 import { mediaUrl } from './media';
 import { isScheduleCurrentOrUpcoming, scheduleRangeOf } from './schedule-effective';
@@ -111,7 +112,11 @@ export function toCatalogClass(row: Row, takenSeats: number, today: string, supa
   return {
     classId: row['id'] as string,
     className: row['name'] as string,
-    gradeLevels: (row['grade_levels'] ?? []) as string[],
+    // 班有填用班的、沒填用課程的、都沒填＝不限（擁有者 12-08：公開表單的「適合」標籤同家長端）
+    gradeLevels: classGradeLevels(
+      row['grade_levels'],
+      (course?.['grade_levels'] as string[] | undefined) ?? undefined,
+    ),
     courseId: (course?.['id'] as string | undefined) ?? null,
     courseName: (course?.['name'] as string | undefined) ?? null,
     subject: (one(course?.['subjects'])?.['name'] as string | undefined) ?? null,

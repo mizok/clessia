@@ -376,7 +376,7 @@ describe('LoginComponent × 登入方式清單', () => {
 
   // 12-05 擁有者：說明收進標題旁的 ⓘ（login-help-proposal）；標題下、鍵下的說明段落與分隔線全拿掉
   describe('ⓘ 說明', () => {
-    it('標題下與按鈕下的說明段落、分隔線都不在 DOM', () => {
+    it('標題下與按鈕下的說明段落都不在 DOM', () => {
       const { el, text } = render(['line', 'google']);
       for (const cls of [
         '.login__route',
@@ -385,9 +385,31 @@ describe('LoginComponent × 登入方式清單', () => {
         '.login__staff-hint',
       ])
         expect(el.querySelector(cls)).toBeNull();
-      expect(el.querySelector('.border-t')).toBeNull();
       expect(text()).not.toContain('家長第一次使用：先點');
       expect(text()).not.toContain('老師、行政第一次使用：請向管理者索取專屬連結。');
+    });
+
+    // 擁有者 12-08：標題下小副標「請選擇登入方式」，再一條分隔線，才是登入鍵
+    it('標題下是副標「請選擇登入方式」、接一條分隔線，分隔線在登入鍵之前', () => {
+      const { el } = render(['line', 'google']);
+      const sub = el.querySelector('[data-testid="login-subtitle"]')!;
+      expect(sub.textContent!.trim()).toBe('請選擇登入方式');
+      const hr = el.querySelectorAll('hr');
+      expect(hr).toHaveLength(1);
+      expect(sub.nextElementSibling).toBe(hr[0]);
+      const buttons = el.querySelector('app-login-buttons')!;
+      expect(
+        hr[0]!.compareDocumentPosition(buttons) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it('ⓘ 是小的灰底圓形白字「i」（擁有者 12-08）', () => {
+      const { el } = render(['line', 'google']);
+      const dot = el.querySelector('[data-testid="login-info"] [data-part="info-dot"]')!;
+      expect([...dot.classList]).toEqual(
+        expect.arrayContaining(['rounded-full', 'bg-zinc-500', 'text-white']),
+      );
+      expect(dot.querySelector('.pi-info')).not.toBeNull();
     });
 
     it('標題旁有 ⓘ 鈕：aria-label「第一次使用？」、可點區 44px、指向說明卡', () => {

@@ -442,7 +442,13 @@ export class ApplicationsPage {
       appendTo: 'body',
       data: {
         parent: null,
-        prefill: { name: app.parent.name, email: app.parent.email, phone: app.parent.phone },
+        prefill: {
+          name: app.parent.name,
+          email: app.parent.email,
+          phone: app.parent.phone,
+          // 擁有者 12-08：關係與學生資料也帶過去；家長表單沒這些欄，寫進備註讓行政建學生時照抄
+          notes: `公開申請：${RELATION_LABELS[app.parent.relation]}；學生 ${app.student.name}（${GRADE_LEVEL_LABELS[app.student.grade] ?? app.student.grade}・${app.student.school}）`,
+        },
       },
     });
   }

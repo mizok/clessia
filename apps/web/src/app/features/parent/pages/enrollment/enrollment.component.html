@@ -149,29 +149,15 @@
                     <label
                       class="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-md border border-solid border-zinc-300 bg-white px-4 py-3 hover:border-zinc-500 has-[input:checked]:border-zinc-900 has-[input:checked]:shadow-[inset_0_0_0_1px_var(--zinc-900)] has-[input:disabled]:cursor-default has-[input:disabled]:bg-zinc-50 has-[input:disabled]:text-zinc-600 max-wide:grid-cols-[auto_minmax(0,1fr)] [&+&]:mt-2"
                     >
-                      <!-- #2695：有封面時選取鈕右邊多一張 48px 方圖（同一格、跨兩列）；沒封面照原樣 -->
-                      <span class="flex items-center gap-3" [class.row-span-2]="!!c.coverUrl">
-                        <input
-                          type="radio"
-                          name="cid"
-                          class="m-0 size-[18px] accent-zinc-900"
-                          [value]="c.classId"
-                          [checked]="cid() === c.classId"
-                          [disabled]="!!why"
-                          (change)="cid.set(c.classId)"
-                        />
-                        @if (c.coverUrl) {
-                          <img
-                            class="size-12 flex-none rounded-md border border-solid border-zinc-200 object-cover"
-                            [src]="c.coverUrl"
-                            alt=""
-                            loading="lazy"
-                            width="48"
-                            height="48"
-                            data-part="cover"
-                          />
-                        }
-                      </span>
+                      <input
+                        type="radio"
+                        name="cid"
+                        class="m-0 size-[18px] accent-zinc-900"
+                        [value]="c.classId"
+                        [checked]="cid() === c.classId"
+                        [disabled]="!!why"
+                        (change)="cid.set(c.classId)"
+                      />
                       <span class="text-base font-semibold">{{ c.className }}</span>
                       <span
                         class="col-start-3 row-span-2 row-start-1 text-right text-md tabular-nums max-wide:col-start-2 max-wide:row-span-1 max-wide:row-start-auto max-wide:text-left"

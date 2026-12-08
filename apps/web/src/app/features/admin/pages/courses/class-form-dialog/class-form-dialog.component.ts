@@ -140,6 +140,8 @@ export class ClassFormDialogComponent {
   }
   /** #1665 Q5′：新班預設開放，跟 DB 預設一致 */
   protected readonly isPublicEnrollment = signal(this.cls()?.isPublicEnrollment ?? true);
+  /** 開放試聽（擁有者 12-08），跟公開報名並排 */
+  protected readonly isTrialOpen = signal(this.cls()?.isTrialOpen ?? true);
 
   /**
    * 整頁宿主的離開保護用（#2396 L4，`class-form.page.ts`）：跟開窗當下比有沒有改過。
@@ -158,6 +160,7 @@ export class ClassFormDialogComponent {
       this.customGrades(),
       this.gradeLevels(),
       this.isPublicEnrollment(),
+      this.isTrialOpen(),
     ]);
   }
   private schedulesSnapshot(): string {
@@ -630,6 +633,7 @@ export class ClassFormDialogComponent {
         isActive: form.isActive,
         isRecommended: this.isRecommended(),
         isPublicEnrollment: this.isPublicEnrollment(),
+        isTrialOpen: this.isTrialOpen(),
         ...this.feeTemplatePatch(),
       };
       this.classesService.update(this.cls()!.id, updateInput).subscribe({
@@ -653,6 +657,7 @@ export class ClassFormDialogComponent {
         isActive: form.isActive,
         isRecommended: this.isRecommended(),
         isPublicEnrollment: this.isPublicEnrollment(),
+        isTrialOpen: this.isTrialOpen(),
         ...this.feeTemplatePatch(),
       };
       this.classesService.create(input).subscribe({

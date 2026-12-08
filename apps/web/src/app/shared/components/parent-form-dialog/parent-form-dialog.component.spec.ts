@@ -394,21 +394,26 @@ describe('ParentFormDialogComponent', () => {
   it('prefill：新增模式、欄位預填，送出走 create', () => {
     TestBed.inject(DynamicDialogConfig).data = {
       parent: null,
-      prefill: { name: '王媽媽', email: null, phone: '0912345678' },
+      prefill: { name: '王媽媽', email: null, phone: '0912345678', notes: '公開申請：母親' },
     };
     const other = TestBed.createComponent(ParentFormDialogComponent);
     other.detectChanges();
     const c = other.componentInstance as unknown as {
-      formData: () => { name: string; email: string; phone: string };
+      formData: () => { name: string; email: string; phone: string; notes: string };
       isEditMode: () => boolean;
       save: () => void;
     };
 
     expect(c.isEditMode()).toBe(false);
-    expect(c.formData()).toMatchObject({ name: '王媽媽', email: '', phone: '0912345678' });
+    expect(c.formData()).toMatchObject({
+      name: '王媽媽',
+      email: '',
+      phone: '0912345678',
+      notes: '公開申請：母親',
+    });
     c.save();
     expect(parentsServiceMock.create).toHaveBeenCalledWith(
-      expect.objectContaining({ name: '王媽媽', phone: '0912345678' }),
+      expect.objectContaining({ name: '王媽媽', phone: '0912345678', notes: '公開申請：母親' }),
     );
     TestBed.inject(DynamicDialogConfig).data = { parent: null };
   });

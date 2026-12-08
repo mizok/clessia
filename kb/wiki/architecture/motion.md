@@ -3,7 +3,7 @@ title: 全站動態規則（設計稿：換頁方向、頁內切換、列表補�
 summary: 設計稿（#1635，未批准）。2026-10-16 在本機實跑盤點：頁內的狀態變化（換週、換日、日／週、篩選切換、tab）全部是瞬間替換；換頁只有內容區淡入淡出，而且沒有處理「減少動態」。提案：換頁依網址深度給方向（往深從右進、返回從左、同層從右 12px 淡入（#1849 使用者 10-22 改））；低頻的模式切換用同文件 view transition；連點型控制項（換週箭頭）不能用 VT —— 實測 VT 動畫期間的第二下點擊會被吞掉（規格：期間點擊一律打到 document element），改成內容層的 animate.enter；新增／刪除列照 A6 的 row-new，補位只在刪除時用 VT。曲線沿用 #1634 的 --arrive／--leave，不另訂。
 category: architecture
 status: draft
-updated: 2026-12-04
+updated: 2026-12-08
 tags: [architecture, motion, view-transition, a6, accessibility, performance]
 ---
 
@@ -102,7 +102,7 @@ iOS Safari 聚焦字級小於 16px 的輸入框會自動放大整頁（#1817 之
 - **公開頁殼層在手機（≤1024）不跑換頁 VT**（擁有者 12-04）：點「登入／試聽申請／我要報名」是整條軌道從品牌面滑到白面，
   VT 同時把整頁凍成快照再交叉淡化，兩段打架（錄幀看得到字疊影、白面閃一下舊頁）。殼層路由帶 `data.narrowOwnTransition`，
   `core/route-transition.ts` 看到前後都在殼層裡就 `skipTransition()`。白面上的表單到的時候自己淡入＋上移 8px；
-  表單要的課程目錄由殼層一掛載就先抓（`PublicFormsService.catalog()` 同一次造訪共用一份），滑到時就是表單、不是「載入中…」。桌機照常走 VT。
+  表單一進來就畫（不再先「載入中…」），只有班清單區塊在目錄回來前畫 skeleton 列（擁有者 12-08：目錄每次打開都重抓，取代殼層預抓與整次造訪共用一份）。桌機照常走 VT。
 
 ### 頁內模式切換：同文件 VT
 

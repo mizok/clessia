@@ -41,8 +41,6 @@ export interface CreateEnrollmentRequest {
   classId: string;
   preferredStartDate?: string;
   note?: string;
-  /** 額滿時明確同意登記候補（額滿與否由伺服器數） */
-  waitlist?: boolean;
   billingMode?: 'monthly' | 'period';
 }
 
@@ -54,6 +52,8 @@ export interface ParentTrialRequest {
   studentName: string | null;
   courseId: string;
   courseName: string | null;
+  /** 申請時選的班（擁有者 12-08：試聽選班不選課程）；行政安排時可改 */
+  classId: string | null;
   status: TrialRequestStatus;
   preferredTimes: string | null;
   note: string | null;
@@ -69,7 +69,8 @@ export interface ParentTrialRequest {
 
 export interface CreateTrialRequest {
   studentId: string;
-  courseIds: string[];
+  /** 選班不選課程（擁有者 12-08）；同一門課只能一班 */
+  classIds: string[];
   preferredTimes?: string;
   note?: string;
 }
@@ -82,9 +83,12 @@ export interface ParentCatalogClass {
   courseName: string | null;
   subject: string | null;
   courseDescription: string | null;
-  /** 課程封面（#2695）；null = 沒圖，卡片照原樣 */
-  coverUrl: string | null;
   campusName: string | null;
+  /** 班的起訖日（擁有者 12-08）；沒設 → null */
+  startDate: string | null;
+  endDate: string | null;
+  /** 開放試聽：試聽頁只列 true 的班 */
+  trialOpen: boolean;
   /** 1=週一 … 7=週日 */
   slots: Array<{
     weekday: number;

@@ -177,6 +177,18 @@ describe('TrialScheduleDialogComponent', () => {
     expect(box('s1').checked).toBe(true);
   });
 
+  // 擁有者 12-08：試聽選班 —— 還沒安排時預選家長申請時選的班（有好幾班也一樣）
+  it('待處理：預選家長申請時選的班，抓那班的堂', async () => {
+    const { fixture, sessions } = await setup(req({ classId: 'cls-b' }), {
+      classes: [
+        { id: 'cls-a', name: 'A 班' },
+        { id: 'cls-b', name: 'B 班' },
+      ],
+    });
+    expect((fixture.componentInstance as any).classId()).toBe('cls-b');
+    expect(sessions.list).toHaveBeenCalledWith(expect.objectContaining({ classId: 'cls-b' }));
+  });
+
   it('改安排：預選原本的班與還在清單上的堂；鈕寫「改安排並重開試聽單」、提醒舊單作廢', async () => {
     const { el, box } = await setup(
       req({

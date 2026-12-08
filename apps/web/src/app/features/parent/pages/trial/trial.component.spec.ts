@@ -35,8 +35,10 @@ const cls = (over: Partial<ParentCatalogClass> = {}): ParentCatalogClass => ({
   courseName: '國三數學',
   subject: '數學',
   courseDescription: null,
-  coverUrl: null,
   campusName: '本校',
+  startDate: null,
+  endDate: null,
+  trialOpen: true,
   slots: [{ weekday: 2, startTime: '18:00', endTime: '20:00' }],
   maxStudents: 20,
   remainingSeats: 8,
@@ -62,6 +64,7 @@ const trial = (over: Partial<ParentTrialRequest> = {}): ParentTrialRequest => ({
   studentId: KID.id,
   studentName: KID.name,
   courseId: 'co-x',
+  classId: null,
   courseName: '國三理化',
   status: 'pending',
   preferredTimes: null,
@@ -160,12 +163,8 @@ describe('TrialComponent（家長端試聽申請）', () => {
     [...el().querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       label.test(b.textContent ?? ''),
     );
-  const course = (id: string) =>
-    el().querySelector<HTMLInputElement>(`input[name="courseId"][value="${id}"]`);
-  const chip = (label: string) =>
-    [...el().querySelectorAll<HTMLLabelElement>('[data-course] label')]
-      .find((l) => l.textContent!.trim() === label)
-      ?.querySelector('input') as HTMLInputElement | undefined;
+  const pick = (id: string) =>
+    el().querySelector<HTMLInputElement>(`input[name="classId"][value="${id}"]`);
   const type = (selector: string, v: string) => {
     const input = el().querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
     input.value = v;
@@ -183,7 +182,7 @@ describe('TrialComponent（家長端試聽申請）', () => {
   };
 
   describe('新增申請', () => {
-    it('#2441 孩子名單與目錄回來之前：孩子欄、課程欄是骨架，不先說「目前沒有開放試聽的課程」', async () => {
+    it('#2441 孩子名單與目錄回來之前：孩子欄、班欄是骨架，不先說「目前沒有開放試聽的班」', async () => {
       const reply = new Subject<{ data: ParentCatalogClass[] }>();
       await setup({ lateKids: true });
       api.catalog.mockReturnValue(reply);
@@ -198,35 +197,21 @@ describe('TrialComponent（家長端試聽申請）', () => {
       fixture.detectChanges();
       expect(q('kids-skeleton')).toBeNull();
       expect(q('catalog-skeleton')).not.toBeNull();
-      expect(text()).not.toContain('目前沒有開放試聽的課程');
+      expect(text()).not.toContain('目前沒有開放試聽的班');
 
       reply.next({ data: [] });
       fixture.detectChanges();
       expect(q('catalog-skeleton')).toBeNull();
-      expect(text()).toContain('目前沒有開放試聽的課程');
+      expect(text()).toContain('目前沒有開放試聽的班');
     });
 
-    it('#2695 有封面的課程勾選列多一張圖；沒封面的列沒有 img', async () => {
+    // 擁有者 12-08：試聽選班不選課程、不顯示課程封面
+    it('一班一列：只列開放試聽的班；推薦的一組在最前；孩子已在上的課整門不出現；沒有封面', async () => {
       await setup({
         classes: [
-          cls({ coverUrl: 'http://sb/storage/v1/object/public/media/o/courses/k/a.png' }),
-          cls({ classId: 'c-eng', courseId: 'co-eng', courseName: '國三英文', subject: '英文' }),
-        ],
-      });
-      const img = el().querySelector('[data-course="co-math"] img[data-part=cover]');
-      expect(img?.getAttribute('src')).toBe(
-        'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
-      );
-      expect(img?.getAttribute('loading')).toBe('lazy');
-      expect([img?.getAttribute('width'), img?.getAttribute('height')]).toEqual(['48', '48']);
-      expect(el().querySelector('[data-course="co-eng"] img')).toBeNull();
-    });
-
-    it('一門課一列：同課程的班合成一列；推薦的一組在最前；孩子已在上的課整門不出現', async () => {
-      await setup({
-        classes: [
-          cls(),
+          cls({ startDate: '2026-09-01', endDate: '2027-01-31' }),
           cls({ classId: 'c-math-b', className: '國三數學 B 班' }),
+          cls({ classId: 'c-math-c', className: '國三數學 C 班', trialOpen: false }),
           cls({
             classId: 'c-eng',
             courseId: 'co-eng',
@@ -239,22 +224,43 @@ describe('TrialComponent（家長端試聽申請）', () => {
           cls({ classId: 'c-sci-b', courseId: 'co-sci', courseName: '國三理化' }),
         ],
       });
-      expect(el().querySelectorAll('input[name="courseId"]')).toHaveLength(2);
-      expect(course('co-sci')).toBeNull();
+      expect(
+        [...el().querySelectorAll<HTMLInputElement>('input[name="classId"]')].map((i) => i.value),
+      ).toEqual(['c-eng', 'c-math-a', 'c-math-b']);
       expect([...el().querySelectorAll('h3')].map((h) => h.textContent!.trim())).toEqual([
         '推薦加選',
         '數學',
       ]);
-      expect(el().querySelector('[data-course="co-math"]')!.textContent).toContain('2 個班');
+      const row = el().querySelector('[data-class="c-math-a"]')!.textContent!.replace(/\s+/g, ' ');
+      expect(row).toContain('週二 18:00–20:00');
+      expect(row).toContain('上課期間 9/1–1/31 · 王老師 老師');
+      expect(el().querySelector('[data-class] img')).toBeNull();
+    });
+
+    it('同一門課只能一班：勾 B 班就換掉 A 班；別門課不受影響', async () => {
+      await setup({
+        classes: [
+          cls(),
+          cls({ classId: 'c-math-b', className: '國三數學 B 班' }),
+          cls({ classId: 'c-eng', courseId: 'co-eng', subject: '英文' }),
+        ],
+      });
+      click(pick('c-math-a')!);
+      click(pick('c-eng')!);
+      click(pick('c-math-b')!);
+      expect(pick('c-math-a')!.checked).toBe(false);
+      expect(pick('c-math-b')!.checked).toBe(true);
+      expect(pick('c-eng')!.checked).toBe(true);
+      expect(text()).toContain('已選 2 班');
     });
 
     it('同門課有待處理或已安排的試聽：列出但不能選、寫原因；已完成的、別的孩子的不影響', async () => {
       await setup({
         classes: [
-          cls({ courseId: 'co-a', courseName: 'A 課' }),
-          cls({ courseId: 'co-b', courseName: 'B 課' }),
-          cls({ courseId: 'co-c', courseName: 'C 課' }),
-          cls({ courseId: 'co-d', courseName: 'D 課' }),
+          cls({ classId: 'a', courseId: 'co-a', courseName: 'A 課' }),
+          cls({ classId: 'b', courseId: 'co-b', courseName: 'B 課' }),
+          cls({ classId: 'c', courseId: 'co-c', courseName: 'C 課' }),
+          cls({ classId: 'd', courseId: 'co-d', courseName: 'D 課' }),
         ],
         requests: [
           trial({ id: 'r1', courseId: 'co-a', status: 'pending' }),
@@ -263,10 +269,10 @@ describe('TrialComponent（家長端試聽申請）', () => {
           trial({ id: 'r4', courseId: 'co-d', status: 'pending', studentId: 'kid-2' }),
         ],
       });
-      expect(course('co-a')!.disabled).toBe(true);
-      expect(course('co-b')!.disabled).toBe(true);
-      expect(course('co-c')!.disabled).toBe(false);
-      expect(course('co-d')!.disabled).toBe(false);
+      expect(pick('a')!.disabled).toBe(true);
+      expect(pick('b')!.disabled).toBe(true);
+      expect(pick('c')!.disabled).toBe(false);
+      expect(pick('d')!.disabled).toBe(false);
       expect(text()).toContain('試聽申請處理中');
       expect(text()).toContain('已安排試聽');
     });
@@ -281,7 +287,7 @@ describe('TrialComponent（家長端試聽申請）', () => {
       await fixture.whenStable();
       fixture.detectChanges();
       expect(api.catalog).toHaveBeenCalledWith(KID.id);
-      expect(text()).toContain('還沒填：想試聽的課');
+      expect(text()).toContain('還沒填：想試聽的班');
       expect(text()).not.toContain('還沒填：孩子');
     });
 
@@ -300,23 +306,13 @@ describe('TrialComponent（家長端試聽申請）', () => {
       expect(opt('kid-2')).toBe('林子安國一');
     });
 
-    it('還沒填：想試聽的課（孩子只有一個時預設選好）', async () => {
+    it('還沒填：想試聽的班（孩子只有一個時預設選好）', async () => {
       await setup();
-      expect(text()).toContain('還沒填：想試聽的課');
+      expect(text()).toContain('還沒填：想試聽的班');
       expect(btn(/送出試聽申請/)!.getAttribute('aria-disabled')).toBe('true');
     });
 
-    it('勾了課才出時段 chip；取消勾課，那門課勾過的時段一起拿掉', async () => {
-      await setup({ classes: [cls(), cls({ classId: 'c-b', className: '國三數學 B 班' })] });
-      expect(chip('國三數學 A 班 週二 18:00–20:00')).toBeUndefined();
-      click(course('co-math')!);
-      click(chip('國三數學 B 班 週二 18:00–20:00')!);
-      click(course('co-math')!);
-      click(course('co-math')!);
-      expect(chip('國三數學 B 班 週二 18:00–20:00')!.checked).toBe(false);
-    });
-
-    it('送出：一次兩門課；勾的時段＋自己寫的時段寫進 preferredTimes；成功 → toast、切到紀錄、重抓', async () => {
+    it('送出：一次兩班、送 classIds；自己寫的時段寫進 preferredTimes；成功 → toast、切到紀錄、重抓', async () => {
       await setup({
         classes: [
           cls(),
@@ -328,9 +324,8 @@ describe('TrialComponent（家長端試聽申請）', () => {
           }),
         ],
       });
-      click(course('co-math')!);
-      click(course('co-eng')!);
-      click(chip('國三數學 A 班 週二 18:00–20:00')!);
+      click(pick('c-math-a')!);
+      click(pick('c-eng')!);
       type('#trial-slot', ' 週六上午 ');
       type('#trial-note', '想看進度');
       api.trialRequests.mockClear();
@@ -338,22 +333,22 @@ describe('TrialComponent（家長端試聽申請）', () => {
       fixture.detectChanges();
       expect(api.createTrialRequests).toHaveBeenCalledWith({
         studentId: KID.id,
-        courseIds: ['co-math', 'co-eng'],
-        preferredTimes: '國三數學 A 班 週二 18:00–20:00、週六上午',
+        classIds: ['c-math-a', 'c-eng'],
+        preferredTimes: '週六上午',
         note: '想看進度',
       });
       expect(toast).toHaveBeenCalledWith(
         expect.objectContaining({
-          summary: '已送出 林子晴 的試聽申請（2 門），補習班會打電話跟你約時間',
+          summary: '已送出 林子晴 的試聽申請（2 班），補習班會打電話跟你約時間',
         }),
       );
       expect(api.trialRequests).toHaveBeenCalled();
       expect((fixture.componentInstance as any).tab()).toBe('records');
     });
 
-    it('沒勾時段也沒寫：不帶 preferredTimes', async () => {
+    it('沒寫時段：不帶 preferredTimes', async () => {
       await setup();
-      click(course('co-math')!);
+      click(pick('c-math-a')!);
       btn(/送出試聽申請/)!.click();
       expect(api.createTrialRequests).toHaveBeenCalledWith(
         expect.objectContaining({ preferredTimes: undefined, note: undefined }),
@@ -368,11 +363,11 @@ describe('TrialComponent（家長端試聽申請）', () => {
           error: { error: '這門課已經有一筆試聽在處理中', code: 'DUPLICATE_REQUEST' },
         })),
       );
-      click(course('co-math')!);
+      click(pick('c-math-a')!);
       btn(/送出試聽申請/)!.click();
       fixture.detectChanges();
       expect(text()).toContain('這門課已經有一筆試聽在處理中');
-      expect(course('co-math')!.checked).toBe(true);
+      expect(pick('c-math-a')!.checked).toBe(true);
       expect((fixture.componentInstance as any).tab()).toBe('new');
       const again = btn(/送出試聽申請/)!;
       expect(again.getAttribute('aria-disabled')).toBe('false');
@@ -383,7 +378,7 @@ describe('TrialComponent（家長端試聽申請）', () => {
     it('網路失敗（沒有伺服器訊息）：寫通用訊息', async () => {
       await setup();
       api.createTrialRequests.mockReturnValue(throwError(() => ({ status: 0 })));
-      click(course('co-math')!);
+      click(pick('c-math-a')!);
       btn(/送出試聽申請/)!.click();
       fixture.detectChanges();
       expect(text()).toContain('送出失敗，請檢查網路後再試');
@@ -391,13 +386,13 @@ describe('TrialComponent（家長端試聽申請）', () => {
 
     it('換孩子：清掉勾的課、重抓那個孩子的目錄', async () => {
       await setup({ kids: [KID, KID2] });
-      click(course('co-math')!);
+      click(pick('c-math-a')!);
       click(el().querySelector<HTMLInputElement>('input[name="sid"][value="kid-2"]')!);
       await fixture.whenStable();
       fixture.detectChanges();
       expect(api.catalog).toHaveBeenLastCalledWith('kid-2');
-      expect(course('co-math')!.checked).toBe(false);
-      expect(text()).toContain('還沒填：想試聽的課');
+      expect(pick('c-math-a')!.checked).toBe(false);
+      expect(text()).toContain('還沒填：想試聽的班');
     });
 
     it('快速換孩子：A 晚回來不蓋掉 B 的目錄', async () => {
@@ -411,11 +406,11 @@ describe('TrialComponent（家長端試聽申請）', () => {
         click(el().querySelector<HTMLInputElement>(`input[name="sid"][value="${id}"]`)!);
         await fixture.whenStable();
       }
-      replies['kid-2'].next({ data: [cls({ courseId: 'co-b' })] });
-      replies['kid-1'].next({ data: [cls({ courseId: 'co-a' })] });
+      replies['kid-2'].next({ data: [cls({ classId: 'c-b', courseId: 'co-b' })] });
+      replies['kid-1'].next({ data: [cls({ classId: 'c-a', courseId: 'co-a' })] });
       fixture.detectChanges();
-      expect(course('co-b')).not.toBeNull();
-      expect(course('co-a')).toBeNull();
+      expect(pick('c-b')).not.toBeNull();
+      expect(pick('c-a')).toBeNull();
     });
   });
 

@@ -36,7 +36,9 @@ const cls = (over: Partial<ParentCatalogClass> = {}): ParentCatalogClass => ({
   courseName: '國三數學',
   subject: '數學',
   courseDescription: null,
-  coverUrl: null,
+  startDate: null,
+  endDate: null,
+  trialOpen: true,
   campusName: '本校',
   slots: [{ weekday: 2, startTime: '18:00', endTime: '20:00' }],
   maxStudents: 20,
@@ -227,28 +229,14 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
       ).toContain('剩 2 位');
     });
 
-    // 班名裡沒有「英文」「會話」：只有比對科目／課程名才搜得到（審核席突變：只比班名）
-    it('#2695 有封面的開課班列多一張圖；沒封面的列沒有 img', async () => {
-      await setup({
-        classes: [
-          cls({
-            classId: 'c-on',
-            coverUrl: 'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
-          }),
-          cls({ classId: 'c-off', className: '國三數學 B 班' }),
-        ],
-      });
-      const row = (id: string) =>
-        el().querySelector(`input[name="cid"][value="${id}"]`)!.closest('label')!;
-      const img = row('c-on').querySelector('img[data-part=cover]');
-      expect(img?.getAttribute('src')).toBe(
-        'http://sb/storage/v1/object/public/media/o/courses/k/a.png',
-      );
-      expect(img?.getAttribute('loading')).toBe('lazy');
-      expect([img?.getAttribute('width'), img?.getAttribute('height')]).toEqual(['48', '48']);
-      expect(row('c-off').querySelector('img')).toBeNull();
+    it('不顯示課程封面（擁有者 12-08）', async () => {
+      await setup();
+      expect(
+        el().querySelector('input[name="cid"]')!.closest('label')!.querySelector('img'),
+      ).toBeNull();
     });
 
+    // 班名裡沒有「英文」「會話」：只有比對科目／課程名才搜得到（審核席突變：只比班名）
     it('搜尋班名、科目、課程名', async () => {
       await setup({
         classes: [
@@ -359,7 +347,6 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
         classId: 'c-open',
         preferredStartDate: '2026-11-01',
         note: '週六上午可以',
-        waitlist: false,
       });
       expect(toast).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -370,14 +357,16 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
       expect((fixture.componentInstance as any).tab()).toBe('records');
     });
 
-    it('選了額滿的班：按鈕變「登記候補」，送 waitlist: true，toast 寫已登記候補', async () => {
+    // 擁有者 12-08：額滿由 API 自動候補，畫面看回來的 status
+    it('選了額滿的班：按鈕變「登記候補」，API 回 waitlist → toast 寫已登記候補', async () => {
       await setup({ classes: [cls({ classId: 'c-full', remainingSeats: 0 })] });
+      api.createEnrollmentRequest.mockReturnValue(of(req({ id: 'r-new', status: 'waitlist' })));
       expect(text()).toContain('已額滿 · 可登記候補');
       pick('c-full').click();
       setDate('2026-11-01');
       btn(/登記候補/)!.click();
       expect(api.createEnrollmentRequest).toHaveBeenCalledWith(
-        expect.objectContaining({ classId: 'c-full', waitlist: true }),
+        expect.not.objectContaining({ waitlist: expect.anything() }),
       );
       expect(toast).toHaveBeenCalledWith(
         expect.objectContaining({ summary: '已額滿，已為您登記候補，補習班會主動聯絡' }),
@@ -404,21 +393,6 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
       expect(again.getAttribute('aria-disabled')).toBe('false');
       again.click();
       expect(api.createEnrollmentRequest).toHaveBeenCalledTimes(2);
-    });
-
-    it('CLASS_FULL（剛好被搶走最後一位）：重抓目錄，按鈕變「登記候補」', async () => {
-      await setup();
-      api.createEnrollmentRequest.mockReturnValue(
-        throwError(() => ({ status: 409, error: { error: '這個班已額滿', code: 'CLASS_FULL' } })),
-      );
-      pick('c-open').click();
-      setDate('2026-11-01');
-      api.catalog.mockClear();
-      api.catalog.mockReturnValue(of({ data: [cls({ remainingSeats: 0 })] }));
-      btn(/送出申請/)!.click();
-      fixture.detectChanges();
-      expect(api.catalog).toHaveBeenCalledTimes(1);
-      expect(btn(/登記候補/)).toBeDefined();
     });
   });
 

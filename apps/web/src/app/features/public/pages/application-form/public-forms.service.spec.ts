@@ -4,7 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 
 import { PublicFormsService } from './public-forms.service';
 
-describe('PublicFormsService.catalog（同一次造訪共用一份，擁有者 12-04）', () => {
+describe('PublicFormsService.catalog（每次都重抓，擁有者 12-08）', () => {
   function setup() {
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting()],
@@ -14,22 +14,10 @@ describe('PublicFormsService.catalog（同一次造訪共用一份，擁有者 1
     return { api: TestBed.inject(PublicFormsService), reqs };
   }
 
-  it('殼層先抓、表單再要：只打一次，表單拿到同一份', async () => {
+  it('呼叫兩次就打兩次：不共用快取（名額、開放試聽要是現在的）', () => {
     const { api, reqs } = setup();
-    const first = api.catalog();
-    const second = api.catalog();
-    const sent = reqs();
-    expect(sent.length).toBe(1);
-    sent[0].flush({ data: [], campuses: [] });
-    expect(await second).toEqual(await first);
-  });
-
-  it('失敗不留：下一次（表單的「重新載入」）會重打', async () => {
-    const { api, reqs } = setup();
-    const failed = api.catalog();
-    reqs()[0].error(new ProgressEvent('error'));
-    await expect(failed).rejects.toBeTruthy();
     void api.catalog();
-    expect(reqs().length).toBe(1);
+    void api.catalog();
+    expect(reqs().length).toBe(2);
   });
 });

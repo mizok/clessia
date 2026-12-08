@@ -151,8 +151,7 @@ export class PublicShellComponent {
     const mq = matchMedia('(max-width: 1024px)');
     const sync = () => this.isMobile.set(mq.matches);
     sync();
-    // 手機上點試聽／報名是整面滑過去：表單要的課程目錄先抓好，滑到時就是表單，不是「載入中…」（擁有者 12-04）
-    if (mq.matches) forms.catalog().catch(() => undefined);
+    // 不預抓課程目錄：表單每次打開都重抓（擁有者 12-08 取代 12-04 的預抓），預抓只會多打一次
     mq.addEventListener('change', sync);
     inject(DestroyRef).onDestroy(() => mq.removeEventListener('change', sync));
   }
