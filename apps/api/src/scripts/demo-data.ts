@@ -13,7 +13,7 @@
  *
  * BETTER_AUTH_SECRET／URL 從 apps/api/.dev.vars 讀（跟 wrangler dev 同一份）。
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 import { Pool } from 'pg';
@@ -21,6 +21,8 @@ import { createAuth } from '../auth';
 import {
   DEMO_COVERS,
   demoCoverPath,
+  keepDemoParents,
+  parseKeepParentIds,
   planDemoUsers,
   resolveDemoTarget,
   type FamilyRow,
@@ -152,6 +154,22 @@ async function main() {
                              where parent_id = $1 and student_id = s)`,
         [parentId, c.studentIds],
       );
+    }
+
+    // 保留帳號（#2894）：seed-demo 清場會刪掉擁有者自己加的家長身分，這裡補回
+    const keepFile = resolve(__dirname, '../../../../supabase/demo-keep-parents.json');
+    const keepIds = parseKeepParentIds(
+      process.env['DEMO_KEEP_PARENT_USER_IDS'],
+      existsSync(keepFile) ? readFileSync(keepFile, 'utf8') : null,
+    );
+    if (keepIds.length) {
+      await keepDemoParents(pool, DEMO_ORG_ID, keepIds, async (id) => {
+        const u = await ctx.internalAdapter.findUserById(id);
+        return u?.name ?? null;
+      });
+      console.log(`✓ 保留帳號：補回 ${keepIds.length} 個家長身分`);
+    } else {
+      console.log('保留帳號清單是空的，略過');
     }
 
     // 課程封面（#2695）

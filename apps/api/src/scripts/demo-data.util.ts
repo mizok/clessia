@@ -172,3 +172,68 @@ export function planDemoUsers(
   }
   return { updates: [...updates.values()], creates };
 }
+
+/** 保留帳號掛的 demo 孩子（seed-demo 的固定 id 前兩位，#2894） */
+export const KEEP_PARENT_STUDENT_IDS = [
+  '61000000-0000-0000-0000-000000000001',
+  '61000000-0000-0000-0000-000000000002',
+];
+
+/**
+ * 重置後要補回家長身分的帳號清單（#2894）：env `DEMO_KEEP_PARENT_USER_IDS`（逗號分隔）優先，
+ * 沒設才讀 gitignored 的 supabase/demo-keep-parents.json（user id 的 JSON 陣列）。
+ */
+export function parseKeepParentIds(
+  envValue: string | undefined,
+  fileText: string | null,
+): string[] {
+  const raw = filled(envValue)
+    ? envValue.split(',')
+    : fileText
+      ? (JSON.parse(fileText) as string[])
+      : [];
+  return [...new Set(raw.map((s) => s.trim()).filter(Boolean))];
+}
+
+export interface Queryable {
+  query: (sql: string, params?: unknown[]) => Promise<{ rows: Array<{ id: string }> }>;
+}
+
+/** 對每個帳號：parents 沒列就補、掛上 demo 孩子（已掛跳過）、user_roles 沒 parent 就補。可重跑。 */
+export async function keepDemoParents(
+  db: Queryable,
+  orgId: string,
+  userIds: string[],
+  nameOf: (userId: string) => Promise<string | null>,
+): Promise<number> {
+  for (const userId of userIds) {
+    const name = await nameOf(userId);
+    if (!name) throw new Error(`保留帳號 ${userId} 找不到使用者`);
+    const found = await db.query(
+      `select id from public.parents where org_id = $1 and user_id = $2`,
+      [orgId, userId],
+    );
+    const parentId =
+      found.rows[0]?.id ??
+      (
+        await db.query(
+          `insert into public.parents (org_id, user_id, name, status) values ($1, $2, $3, 'active') returning id`,
+          [orgId, userId, name],
+        )
+      ).rows[0].id;
+    await db.query(
+      `insert into public.parent_student_relations (parent_id, student_id, relation, is_primary)
+       select $1, s, '家長', false from unnest($2::uuid[]) s
+        where exists (select 1 from public.students where id = s and org_id = $3)
+       on conflict (parent_id, student_id) do nothing`,
+      [parentId, KEEP_PARENT_STUDENT_IDS, orgId],
+    );
+    await db.query(
+      `insert into public.user_roles (user_id, role, permissions)
+       select $1, 'parent', '[]'::jsonb
+        where not exists (select 1 from public.user_roles where user_id = $1 and role = 'parent')`,
+      [userId],
+    );
+  }
+  return userIds.length;
+}

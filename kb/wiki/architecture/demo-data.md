@@ -100,6 +100,11 @@ tags: [architecture, seed, demo, verification]
 - **c2 的走法**：`ba_user` 的兩個欄位走 Better Auth 的 `internalAdapter.updateUser`（經它的 adapter 與 schema）。
   不用 `adminUpdateUser`，因為它要 BA 管理員 session（BA 自己的 role 欄位，我們的角色在 `user_roles`），腳本拿不到
   （計畫席 12-02 裁）。spec 守腳本的 SQL 字串裡沒有 `ba_`。
+- **保留帳號（#2894）**：`seed-demo.sql` 清場會刪掉擁有者自己加的 `parents` 列（帳號與 `user_roles.parent` 還在）。
+  清單來源擇一：env `DEMO_KEEP_PARENT_USER_IDS`（逗號分隔 user id，優先），或 gitignored 的
+  `supabase/demo-keep-parents.json`（user id 的 JSON 陣列）。對每個帳號：`parents` 沒列就補（demo 機構、active、
+  名字取 Better Auth 的使用者名字）、掛上 `61000000-…0001`／`…0002` 兩個孩子（已掛跳過、非主要家長）、
+  `user_roles` 沒 parent 就補。可重跑，本機與 `DEMO_ALLOW_REMOTE=1` 都走；清單空印一行就略過。
 - **重套 `seed-demo.sql` 會清掉那 7 戶的家長資料**（帳號留著），要再跑一次 db:demo。契約 `demo-accounts` 在跑過之後守
   「每位 active 家長有電話、每位學生有家長」，沒跑過就 skip（CI 不跑 db:demo）。
 
