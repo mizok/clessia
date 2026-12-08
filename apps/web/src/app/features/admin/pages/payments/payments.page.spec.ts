@@ -2210,6 +2210,22 @@ describe('PaymentsPage', () => {
       expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('開立帳單');
     });
 
+    // #2891 二讀 T4：讀屏念的是按鈕的無障礙名稱（aria-label，否則內文），title 只是後備 —— 斷言名稱，不看 title
+    it('工具列次鈕的無障礙名稱是「新增帳單」', () => {
+      const name = (b: Element) => {
+        const aria = b.getAttribute('aria-label');
+        if (aria) return aria.trim();
+        const clone = b.cloneNode(true) as Element;
+        clone.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+        return clone.textContent!.replace(/\s+/g, '').trim();
+      };
+      const names = Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll('app-page-actions button'),
+      ).map(name);
+      expect(names).toContain('新增帳單');
+      expect(names.join('|')).not.toContain('手動開一張');
+    });
+
     it('鈕上數字＝本月與前兩個月裡還有要開的筆數；沒有就不標', async () => {
       // 不帶分校的三支＝工具列（跟權限範圍）；帶頂欄分校的那支是色面「預計約」
       const months = billingRuns.preview.mock.calls
