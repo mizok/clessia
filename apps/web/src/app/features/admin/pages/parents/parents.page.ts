@@ -495,7 +495,21 @@ export class ParentsPage implements OnInit {
       modal: true,
       showHeader: false,
       appendTo: this.overlayContainer || 'body',
-      data: { onImported: () => this.loadParents({ rows: true }) },
+      data: {
+        onImported: () => this.loadParents({ rows: true }),
+        // #2849：結果頁每位家長點名字看詳情、〔登入連結〕直接產生（不用回列表一個個找）
+        openParent: (p: { id: string; name: string }) => this.openDetailDialog(p as Parent),
+        issueLoginLink: (p: { id: string }) =>
+          this.parentsService.get(p.id).subscribe({
+            next: (res) => this.issueLoginLink(res.data),
+            error: (err) =>
+              this.messageService.add({
+                severity: 'error',
+                summary: '產生失敗',
+                detail: loginLinkErrorDetail(err, '家長'),
+              }),
+          }),
+      },
     });
   }
 

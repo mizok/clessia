@@ -221,8 +221,8 @@ updated: 2026-10-02
 > **重掃環境**：390 × 844 ／ 前端 `fix/848-mobile-layout-390`（4201，自己的 worktree）
 > ／ 身分 `admin@demo.clessia.app`。展開鍵那一欄一樣是**把 `(pointer: coarse)` 注進去量的**。
 
-| 症狀 | 修前 | 修後 |
-| --- | --- | --- |
+| 症狀           | 修前                 | 修後                      |
+| -------------- | -------------------- | ------------------------- |
 | 展開鍵（觸控） | 44×44／列 65 ＝ 0.68 | 視覺 24px chevron、無邊框 |
 
 表格首欄本來就是 `name`（✓），水平內距在門檻內。
@@ -241,43 +241,44 @@ updated: 2026-10-02
 
 ### 載入中（3 秒延遲）
 
-| skeleton | spinner | `<main>` 互動元素 | 判定 |
-| --- | --- | --- | --- |
-| **6**（`div.skeleton-list 332×192`） | 0 | 6 → 42 | ✅ 誠實 |
+| skeleton                             | spinner | `<main>` 互動元素 | 判定    |
+| ------------------------------------ | ------- | ----------------- | ------- |
+| **6**（`div.skeleton-list 332×192`） | 0       | 6 → 42            | ✅ 誠實 |
 
 ⚠️ 骨架的 `animation-name` 是 `skeleton-wave`、`opacity` 是 `1` —— **看得見，只是波紋不會動**（坑 12）。
 
 ### 錯誤（所有 API 都失敗）
 
-| 判定 | 重試鈕 | toast | 攔到的請求數 |
-| --- | --- | --- | --- |
-| 🔴 謊稱沒資料 | 否 | 1 | 1 |
+| 判定          | 重試鈕 | toast | 攔到的請求數 |
+| ------------- | ------ | ----- | ------------ |
+| 🔴 謊稱沒資料 | 否     | 1     | 1            |
 
 空狀態說「**尚未有家長資料**／點選「新增家長」來建立第一位家長帳號」。
 
 ### 未驗與原因
 
-| 項目 | 原因 |
-| --- | --- |
+| 項目                      | 原因                                                                |
+| ------------------------- | ------------------------------------------------------------------- |
 | **`Escape` / 真滑鼠重試** | 需要前景分頁（方法頁坑 12）。**「重試鈕按了會不會真的重打」沒有驗** |
-| 其他寬度 | 錯誤態與寬度無關（是狀態不是版面），只量 390 |
+| 其他寬度                  | 錯誤態與寬度無關（是狀態不是版面），只量 390                        |
 
 ## 寫入實按（Phase 2-B 第 5 輪，2026-09-13）
 
 環境與基線見 [[specs/sitemap/admin/students]] 同名一節（同一輪、同一組）。開按前
 `parents=29`（啟用 27 · 停用 1 · 封存 1）、`parent_student_relations=51`。
 
-| 鈕 | 端點 | 結果 |
-| --- | --- | --- |
-| 列選單 `停用帳號` → `停用` | `PATCH /api/parents/{id}/deactivate` | ✅ `status=inactive`；留 `parent/deactivate`（`details` 空 `{}`） |
-| 列選單 `啟用帳號` → `啟用` | `PATCH /api/parents/{id}/activate` | ✅ 回 `active`，統計回到 27/1；留 `parent/activate` |
-| 列選單 `編輯` → `儲存` | `PUT /api/parents/{id}` | ✅ 電話落地，**寫的是 `ba_user.phone`**（見下）；**成功無 toast**（2026-10-02 #1007 已修：成功會給「已儲存」toast）；留 `parent/update`（`details` 空） |
-| 列選單 `新增學生` → `建立學生` | `POST /api/students`（帶 `presetParentId`） | ✅ `students` +1、`parent_student_relations` +1（`is_primary=true`）；toast「學生已建立…已關聯至」 |
-| 詳情對話框的 `報名班級` | `POST /api/enrollments` | ✅ `enrollments` +1；**成功訊息是對話框內的 inline notice，不是 toast** |
-| `匯入` → 上傳 → 檢查 | `POST /api/parents/batch-check` | ✅ 解析 + 逐列狀態（「可匯入」） |
-| `匯入` → `確認匯入 N 筆` | `POST /api/parents/batch-import` | ✅ `parents` +1、`students` +1、`psr` +1 |
-| 列選單 `產生登入連結` | `POST /api/login-links` | 🔴 **422，對 UI 建立的家長必然失敗**，見下 |
-| 列選單 `封存帳號` → `封存` | `PATCH /api/parents/{id}/archive` | ✅ `status=archived`；留 `parent/archive`。**不可逆** —— 對自建的 QA 家長按（輪末有 reset），不碰 seed |
+| 鈕                                               | 端點                                            | 結果                                                                                                                                                    |
+| ------------------------------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 列選單 `停用帳號` → `停用`                       | `PATCH /api/parents/{id}/deactivate`            | ✅ `status=inactive`；留 `parent/deactivate`（`details` 空 `{}`）                                                                                       |
+| 列選單 `啟用帳號` → `啟用`                       | `PATCH /api/parents/{id}/activate`              | ✅ 回 `active`，統計回到 27/1；留 `parent/activate`                                                                                                     |
+| 列選單 `編輯` → `儲存`                           | `PUT /api/parents/{id}`                         | ✅ 電話落地，**寫的是 `ba_user.phone`**（見下）；**成功無 toast**（2026-10-02 #1007 已修：成功會給「已儲存」toast）；留 `parent/update`（`details` 空） |
+| 列選單 `新增學生` → `建立學生`                   | `POST /api/students`（帶 `presetParentId`）     | ✅ `students` +1、`parent_student_relations` +1（`is_primary=true`）；toast「學生已建立…已關聯至」                                                      |
+| 詳情對話框的 `報名班級`                          | `POST /api/enrollments`                         | ✅ `enrollments` +1；**成功訊息是對話框內的 inline notice，不是 toast**                                                                                 |
+| `匯入` → 上傳 → 檢查                             | `POST /api/parents/batch-check`                 | ✅ 解析 + 逐列狀態（「可匯入」）                                                                                                                        |
+| `匯入` → `確認匯入 N 筆`                         | `POST /api/parents/batch-import`                | ✅ `parents` +1、`students` +1、`psr` +1                                                                                                                |
+| `匯入` → 選班＋方案 → `匯入並報名 N 筆`（#2849） | `POST /api/parents/batch-import`（帶 `enroll`） | 另加每位新孩子一筆 `pending_payment` 報名＋第一張帳單；受限者必選班                                                                                     |
+| 列選單 `產生登入連結`                            | `POST /api/login-links`                         | 🔴 **422，對 UI 建立的家長必然失敗**，見下                                                                                                              |
+| 列選單 `封存帳號` → `封存`                       | `PATCH /api/parents/{id}/archive`               | ✅ `status=archived`；留 `parent/archive`。**不可逆** —— 對自建的 QA 家長按（輪末有 reset），不碰 seed                                                  |
 
 ### ✅ 已修（#877）—— 原：🔴 UI 建立的家長沒有 `parent` 角色，登入連結永遠產不出來
 
