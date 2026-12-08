@@ -21,7 +21,12 @@ const classTarget = (campus: string, extra: Record<string, unknown> = {}) => ({
   class_id: 'c1',
   course_id: null,
   is_waitlist: false,
-  classes: { name: '國二數學 A', campus_id: campus, campuses: { name: `分校 ${campus}` } },
+  classes: {
+    name: '國二數學 A',
+    course_id: 'k2',
+    campus_id: campus,
+    campuses: { name: `分校 ${campus}` },
+  },
   courses: null,
   ...extra,
 });
@@ -122,11 +127,27 @@ describe('GET /api/public-applications', () => {
           campusName: `分校 ${CAMPUS_A}`,
           isWaitlist: false,
           deleted: false,
+          // #2899 轉入預填：班目標帶班與班的課程
+          classId: 'c1',
+          courseId: 'k2',
         },
       ],
     });
+    // 課程目標（試聽）：沒有班，課程照目標
+    expect(body.data.find((a: { id: string }) => a.id === id(2)).targets[0]).toMatchObject({
+      classId: null,
+      courseId: 'k1',
+    });
     expect(body.data.find((a: { id: string }) => a.id === id(3)).targets).toEqual([
-      { type: 'class', name: null, campusName: null, isWaitlist: false, deleted: true },
+      {
+        type: 'class',
+        name: null,
+        campusName: null,
+        isWaitlist: false,
+        deleted: true,
+        classId: null,
+        courseId: null,
+      },
     ]);
   });
 

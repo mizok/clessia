@@ -203,13 +203,13 @@ const UpdateEnrollmentStatusSchema = z
  * 批次報名／複製名單的計費（擁有者 12-07 ②）：**整批一個方案**、照方案價，同一個交易每人開第一張。
  * 沒有談定金額 —— 個別議價事後走帳單調整，所以也不需要 `manage_finance`。
  */
-const BatchPlanFields = {
+export const BatchPlanFields = {
   billingMode: BillingModeSchema,
   feeTemplateId: DbUuidSchema,
   /** 堂數制必填，整批同一個堂數 */
   sessionCount: z.number().int().min(1).optional(),
 };
-function requireBatchSessionCount(
+export function requireBatchSessionCount(
   v: { billingMode: string; sessionCount?: number },
   ctx: z.RefinementCtx,
 ): void {

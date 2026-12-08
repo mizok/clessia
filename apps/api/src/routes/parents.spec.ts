@@ -900,8 +900,10 @@ describe('建立家長要一併給 parent 角色（#877）', () => {
   const roleRowsIn = (inserts: Array<{ table: string; rows: unknown }>) =>
     inserts.filter((i) => i.table === 'user_roles').map((i) => i.rows);
 
-  it('單筆新增：建完帳號寫入 user_roles(parent)', async () => {
+  // #2899：單筆新增的家長列、角色、關聯改成一個交易（`lib/parent-create.ts`），角色不再經 PostgREST
+  it('單筆新增：建完帳號寫入 user_roles(parent)，跟家長列同一個交易', async () => {
     const inserts: Array<{ table: string; rows: unknown }> = [];
+    pgState.sent = [];
 
     await appWith(inserts).request(
       '/',
@@ -913,9 +915,13 @@ describe('建立家長要一併給 parent 角色（#877）', () => {
       { PLACEHOLDER_EMAIL_DOMAIN: 'placeholder.invalid' },
     );
 
-    expect(roleRowsIn(inserts)).toEqual([
-      { user_id: expect.stringMatching(/^ba-new-/), role: 'parent', permissions: [] },
+    expect(pgState.sent).toEqual([
+      'BEGIN',
+      'INSERT INTO parents',
+      'INSERT INTO user_roles',
+      'COMMIT',
     ]);
+    expect(roleRowsIn(inserts)).toEqual([]);
   });
 
   /**
@@ -970,6 +976,75 @@ describe('建立家長要一併給 parent 角色（#877）', () => {
     expect(data).toMatchObject({ email: 'qa-1198@example.test', phone: null, studentCount: 0 });
   });
 
+  /**
+   * #2899：建家長時同一個交易新建學生（公開申請一鍵轉入）。真 DB 的寫入（關係字、報名＋第一張、試聽申請、
+   * 同交易回滾）在 `contract/parent-create-2899.contract.ts`；這裡釘入口的擋法
+   */
+  describe('新建學生、報名、試聽（#2899）', () => {
+    const NEW_STUDENT = { name: '林小華', grade: 'J1' };
+    const ENROLL = {
+      classId: '77777777-7777-4777-8777-777777777777',
+      billingMode: 'monthly',
+      feeTemplateId: '55555555-5555-4555-8555-555555555555',
+    };
+    const send = (campusScope: readonly string[] | null, extra: Record<string, unknown>) =>
+      appWith([], campusScope).request(
+        '/',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: '林媽媽', email: 'qa-2899@example.test', ...extra }),
+        },
+        { PLACEHOLDER_EMAIL_DOMAIN: 'placeholder.invalid', WEB_URL: 'http://localhost:4200' },
+      );
+    beforeEach(() => {
+      createdUsers.length = 0;
+      pgState.sent = [];
+    });
+
+    it('報名沒帶新學生 → 400，沒建帳號', async () => {
+      const res = await send(null, { enroll: ENROLL });
+      expect(res.status).toBe(400);
+      expect(createdUsers).toEqual([]);
+    });
+
+    it('受限者只帶新學生（沒報名）→ 400 CHILDREN_REQUIRED，說新學生報名後才算他的分校', async () => {
+      const res = await send(['campus-1'], { newStudent: NEW_STUDENT, relation: '母' });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { code: string; error: string };
+      expect(body.code).toBe('CHILDREN_REQUIRED');
+      expect(body.error).toContain('新學生報名後才算你的分校');
+      expect(createdUsers).toEqual([]);
+    });
+
+    it('受限者帶報名：過了孩子必填；班查不到（範圍外）→ 試跑擋下 404，沒建帳號、試跑回滾', async () => {
+      const res = await send(['campus-1'], { newStudent: NEW_STUDENT, enroll: ENROLL });
+      expect(res.status).toBe(404);
+      expect(((await res.json()) as { code: string }).code).toBe('CLASS_NOT_FOUND');
+      expect(createdUsers).toEqual([]);
+      expect(pgState.sent).toEqual([
+        'BEGIN',
+        'INSERT INTO students',
+        'SELECT max_students, campus_id',
+        'ROLLBACK',
+      ]);
+    });
+
+    it('不受限、新學生＋關係：家長、角色、學生、關聯一個交易', async () => {
+      const res = await send(null, { newStudent: NEW_STUDENT, relation: '父' });
+      expect(res.status).toBe(201);
+      expect(pgState.sent).toEqual([
+        'BEGIN',
+        'INSERT INTO parents',
+        'INSERT INTO user_roles',
+        'INSERT INTO students',
+        'INSERT INTO parent_student_relations',
+        'COMMIT',
+      ]);
+      expect(((await res.json()) as { newStudentId: string }).newStudentId).toBe('new-student');
+    });
+  });
+
   // #2801：沒掛孩子的家長不在任何分校範圍內，受限管理員建完自己就找不回來
   describe('受限管理員沒掛孩子不給建（#2801）', () => {
     const post = (
@@ -1000,10 +1075,11 @@ describe('建立家長要一併給 parent 角色（#877）', () => {
 
     it('不受限者：沒孩子照樣建得出來（201）', async () => {
       const inserts: Array<{ table: string; rows: unknown }> = [];
+      pgState.sent = [];
       const res = await post(null, inserts);
 
       expect(res.status).toBe(201);
-      expect(roleRowsIn(inserts)).toHaveLength(1);
+      expect(pgState.sent).toContain('INSERT INTO user_roles');
     });
   });
 
@@ -1467,7 +1543,8 @@ describe('POST /api/parents —— 把本機構教職員設為家長（#1844）'
       // 有退回原本流程：叫了 createUser（真環境裡它會對既有帳號回 409）。之後的步驟是這個替身做不完的，不在這支驗
       expect(createdUsers).toEqual(['wang@example.com']);
       expect(json['code']).not.toBe('STAFF_ACCOUNT_EXISTS');
-      expect(pgState.sent).not.toContain('INSERT INTO parents');
+      // 設為家長那條不建帳號；叫了 createUser 就是走新帳號那條（#2899 起兩條都在交易裡寫 parents）
+      expect(createdUsers).toHaveLength(1);
     },
   );
 
