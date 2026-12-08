@@ -1997,9 +1997,34 @@ describe('PaymentsPage', () => {
       await render();
       expect(invoices.list).toHaveBeenCalledTimes(1);
       expect(invoices.summary).not.toHaveBeenCalled();
-      expect(sec.querySelector('[data-testid="overdue-empty"]')?.textContent?.trim()).toBe(
-        '沒有逾期的帳單。',
+      expect(host().querySelector('[data-testid="overdue-empty"]')?.textContent?.trim()).toBe(
+        '目前沒有逾期的帳單。',
       );
+    });
+
+    it('E0 讀到、0 位：沒有紅色大標「逾期」與 tally，只有一行「目前沒有逾期的帳單。」；三條摘要列照畫', async () => {
+      invoices.list.mockReturnValue(of(listResponse([])));
+      component['load']();
+      await render();
+      expect(host().querySelector('section[aria-label="逾期"]')).toBeNull();
+      expect(host().querySelector('[data-testid="chapter-head"]')).toBeNull();
+      expect(host().querySelector('[data-testid="overdue-tally"]')).toBeNull();
+      const headings = [...host().querySelectorAll('h2')].map((h) => h.textContent!.trim());
+      expect(headings).not.toContain('逾期');
+      expect(host().querySelector('[data-testid="overdue-empty"]')?.textContent?.trim()).toBe(
+        '目前沒有逾期的帳單。',
+      );
+      expect(host().querySelectorAll('.colls details.coll')).toHaveLength(3);
+    });
+
+    it('E-0 列表還沒回來：照舊畫逾期章頭（紅標）與骨架，不先說「沒有逾期」', async () => {
+      invoices.list.mockReturnValue(NEVER);
+      component['load']();
+      await render();
+      expect(host().querySelector('section[aria-label="逾期"] h2')?.textContent?.trim()).toBe(
+        '逾期',
+      );
+      expect(host().querySelector('[data-testid="overdue-empty"]')).toBeNull();
     });
 
     it('H3 篩選列表讀不到：app-load-failed「沒有讀到帳單，可能是連線問題」，不寫空狀態句', async () => {

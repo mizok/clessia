@@ -477,6 +477,10 @@ export class PaymentsPage implements OnInit {
    * （開立日、已收兩欄的檢視由匯出承擔；部分繳的列寫「已收 X / Y」）。
    */
   protected readonly chapterMode = computed(() => !this.hasFilters());
+  /** 逾期章 E0：讀完、沒讀壞、0 筆。載入中與讀不到不算（照舊畫章頭） */
+  protected readonly overdueEmpty = computed(
+    () => !this.loading() && !this.failed() && this.invoices().length === 0,
+  );
   /**
    * 依學生分組的時候（#2651 N-9）：逾期章、篩「逾期」「未繳清」—— 催繳與收款都是對一位學生（家長）。
    * 搜尋時不分組：找的是某一張。
