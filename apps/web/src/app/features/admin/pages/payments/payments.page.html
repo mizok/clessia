@@ -355,78 +355,84 @@
     } @else if (chapterMode()) {
       <!-- 桌機手機都是逾期章在前、三條摘要列在後（D2：依學生合併後逾期清單變短，N-11 的前提不在了） -->
       <div class="flex flex-col">
-        <!-- 逾期章：永遠攤開（A6）。這張清單就是 `overdue=true` 的第 N 頁 -->
-        <section
-          class="grid grid-cols-1 gap-x-3 gap-y-3 border-0 border-b border-solid border-zinc-200 py-6 wide:grid-cols-[13rem_minmax(0,1fr)] wide:gap-x-8 wide:gap-y-8 wide:py-8"
-          aria-label="逾期"
-        >
-          <!-- 章頭（E）：名字（紅、大字）→「N 位 · M 張」→「NT$ …」。三個數同一支 by-student 回應（meta） -->
-          <div
-            class="flex flex-wrap items-baseline gap-x-3 wide:sticky wide:top-sticky-chapter wide:block wide:self-start"
-            data-testid="chapter-head"
+        <!-- 讀到、0 位（E0）：不畫紅色大標與 tally，一行中性灰字（不留章頭高度）。載入中、讀不到照舊走下面的章 -->
+        @if (overdueEmpty()) {
+          <p
+            class="m-0 border-0 border-b border-solid border-zinc-200 py-4 text-base text-zinc-500"
+            data-testid="overdue-empty"
           >
-            <h2
-              #overdueHeading
-              tabindex="-1"
-              class="m-0 text-[32px] leading-none font-bold tracking-[-0.04em] text-error-700 focus:outline-none wide:text-[44px]"
+            目前沒有逾期的帳單。
+          </p>
+        } @else {
+          <!-- 逾期章：永遠攤開（A6）。這張清單就是 `overdue=true` 的第 N 頁 -->
+          <section
+            class="grid grid-cols-1 gap-x-3 gap-y-3 border-0 border-b border-solid border-zinc-200 py-6 wide:grid-cols-[13rem_minmax(0,1fr)] wide:gap-x-8 wide:gap-y-8 wide:py-8"
+            aria-label="逾期"
+          >
+            <!-- 章頭（E）：名字（紅、大字）→「N 位 · M 張」→「NT$ …」。三個數同一支 by-student 回應（meta） -->
+            <div
+              class="flex flex-wrap items-baseline gap-x-3 wide:sticky wide:top-sticky-chapter wide:block wide:self-start"
+              data-testid="chapter-head"
             >
-              逾期
-            </h2>
-            @if (overdueTally(); as t) {
-              @if (t.students > 0) {
-                <p
-                  class="m-0 text-xl font-bold tracking-[-0.02em] tabular-nums wide:mt-3"
-                  data-testid="overdue-tally"
-                >
-                  {{ t.students }} 位 · {{ t.invoices }} 張<span class="wide:hidden">
-                    · NT$ {{ t.outstanding | number }}</span
+              <h2
+                #overdueHeading
+                tabindex="-1"
+                class="m-0 text-[32px] leading-none font-bold tracking-[-0.04em] text-error-700 focus:outline-none wide:text-[44px]"
+              >
+                逾期
+              </h2>
+              @if (overdueTally(); as t) {
+                @if (t.students > 0) {
+                  <p
+                    class="m-0 text-xl font-bold tracking-[-0.02em] tabular-nums wide:mt-3"
+                    data-testid="overdue-tally"
                   >
-                </p>
-                <p
-                  class="m-0 text-xl font-bold tracking-[-0.02em] tabular-nums max-wide:hidden"
-                  data-testid="overdue-tally-amount"
-                >
-                  NT$ {{ t.outstanding | number }}
-                </p>
+                    {{ t.students }} 位 · {{ t.invoices }} 張<span class="wide:hidden">
+                      · NT$ {{ t.outstanding | number }}</span
+                    >
+                  </p>
+                  <p
+                    class="m-0 text-xl font-bold tracking-[-0.02em] tabular-nums max-wide:hidden"
+                    data-testid="overdue-tally-amount"
+                  >
+                    NT$ {{ t.outstanding | number }}
+                  </p>
+                }
               }
-            }
-          </div>
-          <div class="flex min-w-0 flex-col gap-3">
-            @if (failed()) {
-              <!-- E-x：只有逾期章說讀不到，三條摘要列照畫（D11） -->
-              <app-load-failed
-                compact
-                description="沒有讀到逾期的帳單，可能是連線問題"
-                (retry)="load()"
-              />
-            } @else if (invoices().length === 0) {
-              <p class="m-0 text-base text-zinc-700" data-testid="overdue-empty">
-                沒有逾期的帳單。
-              </p>
-            } @else {
-              <ul class="m-0 flex list-none flex-col p-0">
-                <!-- 逾期天數多→少：API 整份排好再分頁（#2447），這裡不再頁內排 -->
-                @for (group of groups(); track group.studentId + group.invoices[0].id) {
-                  <ng-container
-                    [ngTemplateOutlet]="groupRow"
-                    [ngTemplateOutletContext]="{ $implicit: group }"
+            </div>
+            <div class="flex min-w-0 flex-col gap-3">
+              @if (failed()) {
+                <!-- E-x：只有逾期章說讀不到，三條摘要列照畫（D11） -->
+                <app-load-failed
+                  compact
+                  description="沒有讀到逾期的帳單，可能是連線問題"
+                  (retry)="load()"
+                />
+              } @else {
+                <ul class="m-0 flex list-none flex-col p-0">
+                  <!-- 逾期天數多→少：API 整份排好再分頁（#2447），這裡不再頁內排 -->
+                  @for (group of groups(); track group.studentId + group.invoices[0].id) {
+                    <ng-container
+                      [ngTemplateOutlet]="groupRow"
+                      [ngTemplateOutletContext]="{ $implicit: group }"
+                    />
+                  }
+                </ul>
+                @if (totalRecords() > PAGE_SIZE) {
+                  <app-pager
+                    class="mt-6"
+                    [total]="totalRecords()"
+                    [pageSize]="PAGE_SIZE"
+                    [page]="pageIndex()"
+                    [unit]="grouped() ? '位' : '張'"
+                    [attr.aria-busy]="loading() || null"
+                    (pageChange)="onChapterPage($event)"
                   />
                 }
-              </ul>
-              @if (totalRecords() > PAGE_SIZE) {
-                <app-pager
-                  class="mt-6"
-                  [total]="totalRecords()"
-                  [pageSize]="PAGE_SIZE"
-                  [page]="pageIndex()"
-                  [unit]="grouped() ? '位' : '張'"
-                  [attr.aria-busy]="loading() || null"
-                  (pageChange)="onChapterPage($event)"
-                />
               }
-            }
-          </div>
-        </section>
+            </div>
+          </section>
+        }
 
         <!--
         其餘三章（A6 `.colls`）：收成摘要列，展開才抓；已繳清章的多退併在最前面。
