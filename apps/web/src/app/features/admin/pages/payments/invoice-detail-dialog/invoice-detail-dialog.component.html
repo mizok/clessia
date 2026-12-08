@@ -1,70 +1,35 @@
 <!-- 共用殼（#2290）：h2 當可及名稱；狀態點原本在標頭，移到內容區第一行 -->
 <app-dialog-frame [title]="(invoice().studentName ?? '未知學生') + ' 的帳單'" (closed)="close()">
-  <!-- #2396 拆單 4（dialog-frame.md「操作量分級」）：底部列只留 1 主＋1 次，其餘動作收進標題旁「⋯」。
-       原生 popover（top layer）：開在 p-dialog 裡，CDK overlay 的 popup-menu 會被對話框蓋住 -->
-  <div dialogHeadActions class="contents">
-    <button
-      #moreButton
-      type="button"
-      class="dialog-header-inline__close size-11 wide:size-10"
-      aria-label="帳單的更多動作"
-      aria-haspopup="menu"
-      [attr.aria-expanded]="moreOpen()"
-      data-testid="invoice-more"
-      (click)="toggleMore()"
-    >
-      <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
-    </button>
-    <div
-      #moreMenu
-      popover
-      role="menu"
-      aria-label="帳單的更多動作"
-      (toggle)="moreOpen.set($any($event).newState === 'open')"
-      class="m-0 min-w-40 rounded-lg border border-solid border-zinc-200 bg-white p-1 text-md text-zinc-900 shadow-[0_10px_15px_-3px_rgba(0,0,0,0.08)]"
-    >
-      @if (!isVoided()) {
-        <button
-          type="button"
-          role="menuitem"
-          class="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-3 text-left [font:inherit] hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 wide:min-h-9"
-          [disabled]="invoice().payments.length === 0"
-          (click)="runMore('refund')"
-        >
-          <i class="pi pi-reply text-sm" aria-hidden="true"></i>記錄退費
-        </button>
-      }
-      <button
-        type="button"
-        role="menuitem"
-        class="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-3 text-left [font:inherit] hover:bg-zinc-100 wide:min-h-9"
-        (click)="runMore('printInvoice')"
-      >
-        <i class="pi pi-print text-sm" aria-hidden="true"></i>列印收費單
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        class="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-3 text-left [font:inherit] hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 wide:min-h-9"
+  <div class="flex flex-col gap-4">
+    <!-- 次要動作直接擺出來（不收進「⋯」）：窄螢幕自己換行 -->
+    <div class="flex flex-wrap gap-2" data-testid="invoice-secondary-actions">
+      <p-button
+        label="列印收費單"
+        icon="pi pi-print"
+        severity="secondary"
+        [outlined]="true"
+        (onClick)="printInvoice()"
+      />
+      <p-button
+        label="列印收據"
+        icon="pi pi-receipt"
+        severity="secondary"
+        [outlined]="true"
         [disabled]="receiptNo() === null"
         [attr.title]="receiptNo() === null ? '還沒有收款，沒有收據可印' : null"
-        (click)="runMore('printReceipt')"
-      >
-        <i class="pi pi-receipt text-sm" aria-hidden="true"></i>列印收據
-      </button>
-      @if (!isVoided() && !voidFormOpen()) {
-        <button
-          type="button"
-          role="menuitem"
-          class="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-3 text-left text-error-700 [font:inherit] hover:bg-zinc-100 wide:min-h-9"
-          (click)="runMore('void')"
-        >
-          <i class="pi pi-ban text-sm" aria-hidden="true"></i>作廢帳單
-        </button>
+        (onClick)="printReceipt()"
+      />
+      @if (!isVoided()) {
+        <p-button
+          label="記錄退費"
+          icon="pi pi-reply"
+          severity="secondary"
+          [outlined]="true"
+          [disabled]="invoice().payments.length === 0"
+          (onClick)="openPaymentDialog('refund')"
+        />
       }
     </div>
-  </div>
-  <div class="flex flex-col gap-4">
     <div class="flex flex-wrap gap-2">
       <app-status-dot [tone]="statusTone()">{{
         INVOICE_STATUS_LABELS[invoice().status]
@@ -389,97 +354,34 @@
         }
       </section>
     </div>
-
-    @if (voidFormOpen()) {
-      <!--
-      作廢確認（#898）。放在 body 與 footer 之間：按鈕在 footer，面板就長在它正上方，
-      不會因為 body 捲動而出現在看不到的地方。
-    -->
-      <section
-        class="flex flex-col gap-2 rounded-md border border-error-200 p-4"
-        aria-labelledby="invoice-void-title"
-      >
-        <h3 id="invoice-void-title" class="m-0 text-base font-semibold text-error-700">
-          作廢這張帳單
-        </h3>
-        @if (invoice().netPaid !== 0) {
-          <!-- 淨額歸零才能作廢（使用者裁決）—— 擋在前端是為了直接給下一步，後端另有一層 -->
-          <p class="m-0 text-sm text-zinc-700">
-            @if (invoice().netPaid > 0) {
-              已收淨額 {{ invoice().netPaid | number }} 元 —— 先記一筆退款把淨額歸零，才能作廢。
-            } @else {
-              退款比收款多 {{ -invoice().netPaid | number }} 元 —— 淨額要歸零才能作廢。
-            }
-          </p>
-        } @else {
-          <p class="m-0 text-sm text-zinc-700">
-            作廢後<strong>無法復原</strong>，帳單會留著但不再計入任何應收與催繳。要重新收費請另開一張新帳單。
-          </p>
-          @if (mealItemCount() > 0) {
-            <p class="m-0 text-sm text-zinc-700">
-              這張帳單的餐費會回到未結算，下次帳務作業會重新計入。
-            </p>
-          }
-          <label class="text-sm font-medium text-zinc-900" for="invoice-void-reason"
-            >作廢理由（必填）</label
-          >
-          <textarea
-            id="invoice-void-reason"
-            class="w-full"
-            pTextarea
-            rows="2"
-            maxlength="500"
-            placeholder="例如：開錯月份、重複開帳"
-            [ngModel]="voidReason()"
-            (ngModelChange)="voidReason.set($event)"
-          ></textarea>
-          @if (voidError()) {
-            <p class="m-0 text-sm text-error-700" role="alert">{{ voidError() }}</p>
-          }
-        }
-      </section>
-    }
   </div>
-  <!-- 底部列最多 1 主＋1 次（dialog-frame.md「操作量分級」）：平常是 關閉＋記錄收款；
-       作廢面板開著時換成那個流程的 取消＋下一步（淨額沒歸零＝記錄退費，歸零＝確認作廢） -->
+  <!-- 底部列：左「作廢帳單」（紅字文字鈕，與主鈕分兩端）、右 關閉＋主鈕（D10：依狀態） -->
   <ng-container dialogFoot>
-    @if (voidFormOpen()) {
-      <p-button label="取消" [text]="true" severity="secondary" (onClick)="cancelVoid()" />
-      @if (invoice().netPaid > 0) {
-        <p-button
-          label="記錄退費"
-          icon="pi pi-reply"
-          severity="danger"
-          [outlined]="true"
-          (onClick)="openPaymentDialog('refund')"
-        />
-      } @else if (invoice().netPaid === 0) {
-        <p-button
-          label="確認作廢"
-          severity="danger"
-          [loading]="voiding()"
-          [disabled]="!voidReason().trim()"
-          (onClick)="confirmVoid()"
-        />
-      }
-    } @else {
-      <p-button label="關閉" [text]="true" severity="secondary" (onClick)="close()" />
-      <!-- 底部主鈕依狀態（D10）：未繳清記錄收款、已繳清列印收據；多退（補習班欠家長）與作廢沒有主鈕 -->
-      @if (invoice().status === 'paid' && receiptNo() !== null) {
-        <p-button
-          label="列印收據"
-          icon="pi pi-print"
-          data-testid="invoice-print-receipt"
-          (onClick)="printReceipt()"
-        />
-      } @else if (invoice().status === 'unpaid' || invoice().status === 'partial') {
-        <p-button
-          label="記錄收款"
-          icon="pi pi-plus"
-          data-testid="invoice-record-payment"
-          (onClick)="openPaymentDialog('payment')"
-        />
-      }
+    @if (canVoid()) {
+      <p-button
+        class="mr-auto"
+        label="作廢帳單"
+        [text]="true"
+        severity="danger"
+        data-testid="invoice-void"
+        (onClick)="openVoidDialog()"
+      />
+    }
+    <p-button label="關閉" [text]="true" severity="secondary" (onClick)="close()" />
+    @if (invoice().status === 'paid' && receiptNo() !== null) {
+      <p-button
+        label="列印收據"
+        icon="pi pi-print"
+        data-testid="invoice-print-receipt"
+        (onClick)="printReceipt()"
+      />
+    } @else if (invoice().status === 'unpaid' || invoice().status === 'partial') {
+      <p-button
+        label="記錄收款"
+        icon="pi pi-plus"
+        data-testid="invoice-record-payment"
+        (onClick)="openPaymentDialog('payment')"
+      />
     }
   </ng-container>
 </app-dialog-frame>
