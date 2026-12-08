@@ -665,6 +665,22 @@ describe('作廢單上的寫入 → 409 INVOICE_VOIDED', () => {
 });
 
 // ④：試聽單只由安排試聽開、跟著試聽作廢（billing-rules §9）—— 手動不能加也不能刪試聽明細
+// 收費單附訂餐表（擁有者 12-08）：讀餐失敗要回 500，不能吞成空陣列 —— 否則前端會印一張「共 0 份」的表
+describe('GET /api/invoices/:id/meal-records', () => {
+  it('讀 meal_records 失敗：500，不回空陣列（#2890 二讀 M7）', async () => {
+    const fake = chainFake((chain) =>
+      chain.table === 'invoices'
+        ? { data: voidableRow({}) }
+        : chain.table === 'meal_records'
+          ? { error: { message: 'boom' } }
+          : {},
+    );
+    const res = await appWith(fake.client).request(`/${VOID_ID}/meal-records`);
+    expect(res.status).toBe(500);
+    expect(fake.chains.some((c) => c.table === 'meal_records')).toBe(true);
+  });
+});
+
 describe('試聽明細不能手動加刪', () => {
   const live = voidableRow({});
 

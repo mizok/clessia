@@ -68,6 +68,12 @@ export const PAYMENT_METHOD_LABELS: Readonly<Record<PaymentMethod, string>> = {
   transfer: '轉帳',
 };
 
+/** 訂餐表的一天（`GET /api/invoices/:id/meal-records`） */
+export interface InvoiceMealRecord {
+  date: string;
+  unitPrice: number;
+}
+
 export interface InvoiceItem {
   id: string;
   type: InvoiceItemType;
@@ -366,6 +372,11 @@ export class InvoicesService {
 
   get(id: string): Observable<{ data: InvoiceDetail }> {
     return this.http.get<{ data: InvoiceDetail }>(`${this.endpoint}/${id}`);
+  }
+
+  /** 收費單附的訂餐表：這張餐費明細開進去的那幾天（擁有者 12-08） */
+  mealRecords(id: string): Observable<{ data: InvoiceMealRecord[] }> {
+    return this.http.get<{ data: InvoiceMealRecord[] }>(`${this.endpoint}/${id}/meal-records`);
   }
 
   create(input: CreateInvoiceInput): Observable<{ data: Invoice }> {

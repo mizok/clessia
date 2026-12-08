@@ -528,6 +528,34 @@
       </p>
     }
 
+    <!-- 整月訂餐表（擁有者 12-08）：有餐費明細才附；讀不到寫一行，不悄悄少印 -->
+    @if (mealSheet(); as ms) {
+      @if (ms === 'failed') {
+        <p class="print-doc__note">訂餐表讀不到，這張收費單沒有附上；請重新打開帳單再印。</p>
+      } @else if (ms !== 'loading') {
+        <h2 class="print-doc__section">訂餐表</h2>
+        <table class="print-doc__table" data-testid="print-meal-sheet">
+          <thead>
+            <tr>
+              <th>日期</th>
+              <th class="print-doc__amount">單價</th>
+              <th class="print-doc__amount">小計</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of ms.rows; track row.date) {
+              <tr>
+                <td>{{ row.label }}</td>
+                <td class="print-doc__amount">{{ row.unitPrice | number }}</td>
+                <td class="print-doc__amount">{{ row.subtotal | number }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+        <p class="print-doc__subtotal">共 {{ ms.count }} 份 · 合計 {{ ms.total | number }} 元</p>
+      }
+    }
+
     @if (invoice().note) {
       <p class="print-doc__note">備註：{{ invoice().note }}</p>
     }

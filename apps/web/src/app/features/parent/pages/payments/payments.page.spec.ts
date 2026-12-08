@@ -143,6 +143,7 @@ let failedIds: ReturnType<typeof signal<ReadonlySet<string>>>;
 let refresh: ReturnType<typeof vi.fn>;
 let toast: ReturnType<typeof vi.fn>;
 let report: ReturnType<typeof vi.fn>;
+let mealRecords: ReturnType<typeof vi.fn>;
 
 interface Setup {
   response?:
@@ -156,6 +157,8 @@ interface Setup {
   active?: string | null;
   /** 「我已轉帳」送出的回應；不給＝成功 */
   report?: () => Observable<unknown>;
+  /** 訂餐表的回應；不給＝空 */
+  mealRecords?: () => Observable<unknown>;
 }
 
 function setup(o: Setup = {}) {
@@ -193,6 +196,7 @@ function setup(o: Setup = {}) {
         },
       }),
   );
+  mealRecords = vi.fn(() => o.mealRecords?.() ?? of({ data: [] }));
   TestBed.configureTestingModule({
     imports: [PaymentsPage],
     providers: [
@@ -217,7 +221,7 @@ function setup(o: Setup = {}) {
           load: vi.fn(),
         },
       },
-      { provide: ParentBillingService, useValue: { list, report } },
+      { provide: ParentBillingService, useValue: { list, report, mealRecords } },
       { provide: FamilyDueService, useValue: { dues, failedIds, refresh } },
       {
         provide: SystemClockService,
@@ -851,6 +855,102 @@ describe('③G 明細', () => {
     expect(el().querySelector('app-dialog-frame')).toBeNull();
     expect(document.activeElement?.id).toBe('payments-how');
     expect(scroll).toHaveBeenCalled();
+  });
+
+  // 擁有者 12-08：有餐費明細的帳單，詳情附整月訂餐表（同管理端收費單）
+  describe('訂餐表', () => {
+    const mealInv = () =>
+      inv({
+        id: 'm',
+        items: [item({ id: 'mi', type: 'meal', className: null, amount: 135 })],
+        total: 135,
+        netPaid: 0,
+        status: 'unpaid',
+        payments: [],
+      });
+    const open = (o: Setup) => {
+      setup({
+        response: res([mealInv()], { total: 1, counts: { pending: 1, paid: 0, voided: 0 } }),
+        ...o,
+      });
+      openDialog(rows('pending')[0]);
+      rerender();
+      return el().querySelector('dialog')!.querySelector('[data-part="detail-meals"]');
+    };
+
+    it('日期（週幾）、單價、小計，底下份數與合計；讀的是這張', () => {
+      const meals = open({
+        mealRecords: () =>
+          of({
+            data: [
+              { date: '2026-11-20', unitPrice: 65 },
+              { date: '2026-11-03', unitPrice: 70 },
+            ],
+          }),
+      });
+      expect(mealRecords).toHaveBeenCalledWith('m');
+      expect(txt(meals)).toBe(
+        '訂餐表 日期 單價 小計 11/3（二） 70 70 11/20（五） 65 65 共 2 份 合計 135 元',
+      );
+    });
+
+    it('讀不到：寫出來', () => {
+      const meals = open({ mealRecords: () => throwError(() => new Error('x')) });
+      expect(txt(meals)).toBe('訂餐表 訂餐表讀不到，請稍後再打開一次。');
+    });
+
+    // #2890 二讀 W10／W12：詳情開著時換一張（openReport 換張走 openDetail、不經 closeDetail）
+    describe('換一張', () => {
+      const second = () =>
+        inv({
+          id: 'm2',
+          items: [item({ id: 'mi2', type: 'meal', className: null, amount: 65 })],
+          total: 65,
+          netPaid: 0,
+          status: 'unpaid',
+          payments: [],
+        });
+      const switchTo = (target: ReturnType<typeof second>) =>
+        (fixture.componentInstance as unknown as { openDetail(i: unknown): void }).openDetail(
+          target,
+        );
+      const meals = () => txt(el().querySelector('[data-part="detail-meals"]'));
+
+      it('前一張的表先收掉，不先畫前一張的（W12）', () => {
+        const pending = new Subject<unknown>();
+        let call = 0;
+        open({
+          mealRecords: () =>
+            call++ === 0 ? of({ data: [{ date: '2026-11-03', unitPrice: 70 }] }) : pending,
+        });
+        expect(meals()).toContain('11/3（二）');
+        switchTo(second());
+        rerender();
+        expect(el().querySelector('[data-part="detail-meals"]')).toBeNull();
+      });
+
+      it('前一張的回應晚到，不蓋掉這張的（W10）', () => {
+        const first = new Subject<unknown>();
+        let call = 0;
+        open({
+          mealRecords: () =>
+            call++ === 0 ? first : of({ data: [{ date: '2026-11-20', unitPrice: 65 }] }),
+        });
+        switchTo(second());
+        first.next({ data: [{ date: '2026-11-03', unitPrice: 70 }] });
+        rerender();
+        expect(meals()).toContain('11/20（五）');
+        expect(meals()).not.toContain('11/3');
+      });
+    });
+
+    it('沒有餐費明細：不讀、不畫', () => {
+      setup();
+      openDialog(rows('pending')[0]);
+      rerender();
+      expect(mealRecords).not.toHaveBeenCalled();
+      expect(el().querySelector('[data-part="detail-meals"]')).toBeNull();
+    });
   });
 
   it('作廢：作廢日期（不用繳）＋「有疑問請洽補習班櫃檯。」，不給看怎麼繳', () => {

@@ -199,6 +199,9 @@ tags: [specs, parent, payments]
 
 1. **狀態**：同列上的標籤字（B1–B5、`已繳清`、`多退 {N} 元`、`已作廢`）；B4 沒標籤時寫 `待繳`。
 2. **費用明細**：一項一行 `{班名或種類}`（餐費連到 `/parent/meals`，點了關對話框）＋小字期別（`{n} 月`／`{期間名}`，有才寫）｜`{金額} 元`；負數寫 `−{N} 元`（U+2212）。下面一行粗體 `應繳　{total} 元`。
+   - **訂餐表**（有餐費明細才有，擁有者 12-08，同管理端收費單）：小標 `訂餐表`；表 `日期`（`11/3（二）`）｜`單價`｜`小計`，
+     依日期排；底下一行 `共 {N} 份`｜`合計 {X} 元`。打開明細才讀（`GET /api/me/billing/{invoiceId}/meal-records`），
+     讀不到寫 `訂餐表讀不到，請稍後再打開一次。`
 3. **欄位**（左標右值）：
    - 待繳／部分繳：`繳費期限 {md}`（有才寫）、`已收 {netPaid} 元`、`還要繳 {total − netPaid} 元`（粗體）、`開立日期 {md}`
    - 已繳清／多退：`繳費期限 {md}`（有才寫）、`已收 {netPaid} 元`、`開立日期 {md}`
@@ -376,6 +379,7 @@ tags: [specs, parent, payments]
 | 操作 | 端點                                                                | 資料表                                                                                                            |
 | ---- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | 讀取 | `GET /api/me/billing`（目前孩子 pageSize 100、其他孩子 pageSize 1） | `invoices`、`invoice_items`、`payment_records`、`billing_periods`、`campuses`、`organizations`、`payment_reports` |
+| 讀取 | `GET /api/me/billing/{invoiceId}/meal-records`（明細的訂餐表）      | `invoices`、`invoice_items`、`meal_records`                                                                       |
 | 寫入 | `POST /api/me/billing/{invoiceId}/reports`（R5-7「我已轉帳」）      | `payment_reports`                                                                                                 |
 
 ## PRD 參考

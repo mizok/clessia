@@ -119,4 +119,11 @@ export class ParentBillingService {
   ): Observable<{ data: ParentPaymentReport }> {
     return this.http.post<{ data: ParentPaymentReport }>(`${this.base}/${invoiceId}/reports`, body);
   }
+
+  /** 帳單詳情的訂餐表（同管理端收費單，擁有者 12-08）；沒餐費明細回空 */
+  mealRecords(invoiceId: string): Observable<{ data: { date: string; unitPrice: number }[] }> {
+    return this.http.get<{ data: { date: string; unitPrice: number }[] }>(
+      `${this.base}/${invoiceId}/meal-records`,
+    );
+  }
 }

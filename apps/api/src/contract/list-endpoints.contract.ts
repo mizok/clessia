@@ -174,6 +174,8 @@ const PARAMS: Record<string, string> = {
   '/api/scores/class/{classId}/exam/{examId} classId': '{examClass}',
   '/api/scores/class/{classId}/exam/{examId} examId': '{academyExam}',
   '/api/invoices/{id} id': '{invoice}',
+  '/api/invoices/{id}/meal-records id': '{invoice}',
+  '/api/me/billing/{invoiceId}/meal-records invoiceId': '{childInvoice}',
   '/api/leaves/{id}/impact id': '{leave}',
   // #1100 #49：beforeAll 替 seed 的家長插一則課務異動通知（指到他孩子班上的一堂），afterAll 刪
   '/api/notifications/{id}/schedule-change id': '{changeNote}',
@@ -404,6 +406,19 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
       (r) => r.student_id,
     );
     ids['{child}'] = parentUser.children[0]!;
+    // 家長端帳單的訂餐表（擁有者 12-08）：要是這個孩子自己的帳單，別人孩子的是 404
+    const { data: childInvoice, error: childInvoiceError } = await supabase
+      .from('invoices')
+      .select('id')
+      .eq('org_id', ctx.orgId)
+      .eq('student_id', ids['{child}'])
+      .order('created_at')
+      .order('id')
+      .limit(1)
+      .single();
+    if (childInvoiceError || !childInvoice)
+      throw new Error(`seed 裡這個孩子沒有帳單：${childInvoiceError?.message}`);
+    ids['{childInvoice}'] = childInvoice.id as string;
     // 家長的課務異動通知（#1100 #49）：孩子在籍班上的一堂，一則 role=parent 的通知帶它的 sessionId
     const { data: childEnrollments } = await supabase
       .from('enrollments')

@@ -35,6 +35,7 @@ import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-n
 
 import { PaymentFormDialogComponent } from '../payment-form-dialog/payment-form-dialog.component';
 import { daysOverdue, isOverdue, outstanding, overRefunded, receiptNoOf } from '../payments.util';
+import { mealSheet, type MealSheet } from '@shared/utils/meal-sheet.util';
 import { PRINT_BLOCKED_TOAST, printDoc } from '../print-doc';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 import { ParentReportBlockComponent } from '../parent-report-block/parent-report-block.component';
@@ -137,6 +138,11 @@ export class InvoiceDetailDialogComponent {
   protected readonly mealItemCount = computed(
     () => this.invoice().items.filter((item) => item.type === 'meal').length,
   );
+  /**
+   * 收費單附的整月訂餐表（擁有者 12-08）：有餐費明細才讀；`loading` 時不讓印（印出來會少一張表），
+   * `failed` 印一行說沒附上 —— 不悄悄少印
+   */
+  protected readonly mealSheet = signal<MealSheet | 'loading' | 'failed' | null>(null);
   protected readonly voidFormOpen = signal(false);
   /** 標題旁「⋯」開著沒（原生 popover 的 toggle 事件回寫，給 aria-expanded） */
   protected readonly moreOpen = signal(false);
@@ -218,6 +224,7 @@ export class InvoiceDetailDialogComponent {
 
   constructor() {
     this.loadContacts();
+    this.loadMealSheet();
     // 從列上「聯絡家長」進來（#2651 N-10）：焦點直接落在聯絡區，瀏覽器會把它捲進視野
     if (this.config.data.focusContacts) {
       afterNextRender(() => this.contactSection()?.nativeElement.focus());
@@ -240,6 +247,15 @@ export class InvoiceDetailDialogComponent {
         this.contactsFailed.set(true);
         this.contactsLoading.set(false);
       },
+    });
+  }
+
+  private loadMealSheet(): void {
+    if (this.mealItemCount() === 0) return;
+    this.mealSheet.set('loading');
+    this.service.mealRecords(this.invoice().id).subscribe({
+      next: (res) => this.mealSheet.set(mealSheet(res.data)),
+      error: () => this.mealSheet.set('failed'),
     });
   }
 
@@ -341,6 +357,14 @@ export class InvoiceDetailDialogComponent {
   }
 
   protected printInvoice(): void {
+    if (this.mealSheet() === 'loading') {
+      this.messageService.add({
+        severity: 'info',
+        summary: '訂餐表還在讀取',
+        detail: '收費單要附上整月訂餐表，請稍候再印',
+      });
+      return;
+    }
     const ok = printDoc(
       this.invoicePrintArea().nativeElement,
       `收費單 — ${this.invoice().studentName ?? ''}`,
