@@ -70,7 +70,9 @@ describe('MealsComponent', () => {
   const dialogOpen = vi.fn((_c?: unknown, _o?: unknown) => ({
     onClose: of(undefined) as Observable<unknown>,
   }));
-  const sessions = { list: vi.fn((_p?: unknown) => of({ data: [] as { sessionDate: string }[] })) };
+  const sessions = {
+    list: vi.fn((_p?: unknown) => of({ data: [] as { sessionDate: string }[] } as unknown)),
+  };
 
   beforeEach(async () => {
     meals.roster.mockReset().mockReturnValue(of(roster([])));
@@ -214,6 +216,90 @@ describe('MealsComponent', () => {
         expect(unhandled!.querySelector(`[data-testid="${id}"]`)).toBeNull();
       }
       expect(unhandled!.textContent).not.toContain('NT$');
+    });
+
+    // 切月連按：慢回來的舊月份不能蓋掉新月份
+    it('切月連按：先發的 10 月晚回來，不蓋掉已經在看的 11 月', async () => {
+      await enter([], []);
+      const late = new Subject<ReturnType<typeof roster>>();
+      meals.range.mockImplementation((params?: unknown) => {
+        const q = params as { dateFrom: string; pageSize: number };
+        if (q.pageSize === 100 && q.dateFrom === '2026-10-01') return late;
+        return of(roster(q.pageSize === 100 ? [rec('2026-11-05')] : []));
+      });
+      sessions.list.mockReturnValue(of({ data: [] }));
+
+      component['load']();
+      await Promise.resolve();
+      (q('month-next') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(all('month-day').map((r) => r.getAttribute('data-date'))).toEqual(['2026-11-05']);
+
+      late.next(roster([rec('2026-10-09')]));
+      late.complete();
+      await new Promise((r) => setTimeout(r)); // 讓舊請求的後續 await 全部跑完
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(q('month-title')!.textContent).toContain('11 月');
+      expect(all('month-day').map((r) => r.getAttribute('data-date'))).toEqual(['2026-11-05']);
+    });
+
+    // 一個月的記錄超過一頁：要逐頁撈完，數字算到全部
+    it('整月記錄超過一頁（150 筆）：撈第 2 頁，總覽訂份數算到 150', async () => {
+      const mk = (from: number, n: number) =>
+        Array.from({ length: n }, (_, i) => rec('2026-10-12', { studentId: `s${from + i}` }));
+      meals.range.mockImplementation((params?: unknown) => {
+        const q = params as { page: number; pageSize: number };
+        if (q.pageSize !== 100) return of(roster([]));
+        const rows = q.page === 1 ? mk(0, 100) : mk(100, 50);
+        return of({ ...roster(rows), meta: { ...roster(rows).meta, total: 150, page: q.page } });
+      });
+      sessions.list.mockReturnValue(of({ data: [] }));
+      const before = meals.range.mock.calls.length;
+      component['backToMonth']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const pages = meals.range.mock.calls
+        .slice(before)
+        .map((c) => c[0] as { page: number; pageSize: number })
+        .filter((c) => c.pageSize === 100)
+        .map((c) => c.page);
+      expect(pages).toEqual([1, 2]);
+      expect(q('month-day-state')!.textContent).toContain('勾了 150 份');
+    });
+
+    // 在總覽切到別的月，日曆要停在正在看的那個月
+    it('總覽切到 11 月再開日曆：月曆停在 11 月（不是上次點的那天所在的月）', async () => {
+      await enter([], ['2026-10-12']);
+      (q('month-next') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      (q('open-calendar') as HTMLButtonElement).click();
+
+      expect(dialogOpen.mock.calls.at(-1)![1]).toMatchObject({ data: { date: '2026-11-01' } });
+    });
+
+    // 課表一個月超過 500 堂：要翻頁，不漏掉後面的日子
+    it('課表超過一頁（600 堂）：撈第 2 頁，後面的日子也列出來', async () => {
+      const day = (n: number) => `2026-10-${String(n).padStart(2, '0')}`;
+      const full = Array.from({ length: 500 }, () => ({ sessionDate: day(1) }));
+      sessions.list.mockImplementation((params?: unknown) => {
+        const page = (params as { page: number }).page;
+        const data =
+          page === 1 ? full : Array.from({ length: 100 }, () => ({ sessionDate: day(20) }));
+        return of({ data, meta: { total: 600 } } as never);
+      });
+      component['backToMonth']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(
+        sessions.list.mock.calls.map((c) => (c[0] as { page: number }).page).slice(-2),
+      ).toEqual([1, 2]);
+      expect(all('month-day').map((r) => r.getAttribute('data-date'))).toEqual([day(1), day(20)]);
     });
 
     it('換月：上一個月／下一個月重打那個月；標題跟著變', async () => {

@@ -4,7 +4,7 @@ import { DecimalPipe } from '@angular/common';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { Subject, catchError, filter, firstValueFrom, map, of, switchMap } from 'rxjs';
+import { Observable, Subject, catchError, filter, firstValueFrom, map, of, switchMap } from 'rxjs';
 import { addMonths, endOfMonth, format, parseISO } from 'date-fns';
 
 import { ButtonModule } from 'primeng/button';
@@ -59,6 +59,21 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 const RANGE_PAGE_SIZE = 50;
 /** 匯出逐頁撈：後端 pageSize 上限 */
 const EXPORT_PAGE_SIZE = 100;
+
+const SESSION_PAGE_SIZE = 500;
+
+/** 逐頁撈到滿：一頁不滿、或已撈到 `meta.total` 就停（餐記錄與課表共用，月份再大也不漏） */
+async function fetchAllPages<T>(
+  pageSize: number,
+  fetch: (page: number) => Observable<{ data: T[]; meta: { total: number } }>,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let page = 1; ; page++) {
+    const res = await firstValueFrom(fetch(page));
+    all.push(...res.data);
+    if (res.data.length < pageSize || all.length >= res.meta.total) return all;
+  }
+}
 
 /**
  * 餐費管理 —— 見 kb/wiki/rules/meal-rules.md 與 kb/wiki/specs/admin/finance/meals.md。
@@ -370,28 +385,24 @@ export class MealsComponent {
     this.monthLoading.set(true);
     this.monthFailed.set(false);
     try {
-      const records: MealRosterRow[] = [];
-      for (let page = 1; ; page++) {
-        const res = await firstValueFrom(
-          this.service.range({ dateFrom, dateTo, campusId, page, pageSize: EXPORT_PAGE_SIZE }),
-        );
-        records.push(...res.data);
-        if (res.data.length < EXPORT_PAGE_SIZE || records.length >= res.meta.total) break;
-      }
-      const sessions = await firstValueFrom(
+      const records = await fetchAllPages(EXPORT_PAGE_SIZE, (page) =>
+        this.service.range({ dateFrom, dateTo, campusId, page, pageSize: EXPORT_PAGE_SIZE }),
+      );
+      const sessions = await fetchAllPages(SESSION_PAGE_SIZE, (page) =>
         this.sessionsService.list({
           from: dateFrom,
           to: dateTo,
           campusIds: campusId ? [campusId] : undefined,
           statuses: ['scheduled', 'completed'],
-          pageSize: 500,
+          page,
+          pageSize: SESSION_PAGE_SIZE,
         }),
       );
       if (token !== this.monthToken) return;
       this.monthDays.set(
         aggregateMonth(
           records,
-          sessions.data.map((s) => s.sessionDate),
+          sessions.map((s) => s.sessionDate),
         ),
       );
     } catch {

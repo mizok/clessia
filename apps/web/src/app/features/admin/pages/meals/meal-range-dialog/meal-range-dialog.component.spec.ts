@@ -45,6 +45,13 @@ describe('MealRangeDialogComponent', () => {
     });
   });
 
+  it('學生欄只打了字、沒選中任何人：帶回 student: null（全部學生），不是那串字', async () => {
+    const f = await setup();
+    f.componentInstance['student'].set('王');
+    f.componentInstance['go']();
+    expect(close).toHaveBeenCalledWith(expect.objectContaining({ student: null }));
+  });
+
   it('清除：帶回預設區間、全部學生', async () => {
     const f = await setup();
     (f.nativeElement.querySelector('[data-testid="range-clear"]') as HTMLButtonElement).click();
