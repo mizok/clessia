@@ -16,7 +16,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { DialogService } from 'primeng/dynamicdialog';
 
 import {
-  INVOICE_ITEM_TYPE_LABELS,
+  invoiceItemLabel,
   INVOICE_STATUS_LABELS,
   InvoicesService,
   isOpenInvoice,
@@ -145,7 +145,7 @@ export class StudentBillingChapterComponent implements OnInit {
   }
 
   protected itemLabel(item: Invoice['items'][number]): string {
-    const base = INVOICE_ITEM_TYPE_LABELS[item.type];
+    const base = invoiceItemLabel(item);
     return item.note ? `${base}（${item.note}）` : base;
   }
 

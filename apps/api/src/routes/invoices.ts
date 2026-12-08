@@ -52,9 +52,9 @@ import {
  */
 
 /** 回應看得到的明細型別；`trial`（試聽單，④）只由安排試聽開（`lib/trial-schedule.ts`） */
-const ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'adjustment', 'trial'] as const;
+const ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'misc', 'adjustment', 'trial'] as const;
 /** 手開帳單、加明細收的型別：不收 `trial` —— 試聽單跟著試聽走（billing-rules §9） */
-const WRITE_ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'adjustment'] as const;
+const WRITE_ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'misc', 'adjustment'] as const;
 const PAYMENT_KINDS = ['payment', 'refund'] as const;
 const PAYMENT_METHODS = ['cash', 'transfer'] as const;
 const INVOICE_STATUSES = ['unpaid', 'partial', 'paid', 'void', 'overrefunded'] as const;
@@ -919,24 +919,29 @@ app.openapi(
 // due_date 沒給就用 org 的 invoice_due_days 算（規則 7：對齊「發袋後兩三週沒回音才催」
 // 的節奏）。每張都可以再改。
 // ============================================================
+/** 手開帳單與加明細共用。雜項只收正數（擁有者 12-08）；調整照舊可正可負 */
+const WriteItemSchema = z
+  .object({
+    type: z.enum(WRITE_ITEM_TYPES),
+    enrollmentId: DbUuidSchema.optional(),
+    amount: z.number().int(),
+    billingPeriodId: DbUuidSchema.optional(),
+    periodMonth: z.string().regex(DATE).optional(),
+    note: z.string().optional(),
+  })
+  .refine((v) => v.type !== 'misc' || v.amount > 0, {
+    message: '雜項金額要大於 0',
+    path: ['amount'],
+  })
+  .openapi('WriteInvoiceItem');
+
 const CreateInvoiceSchema = z
   .object({
     studentId: DbUuidSchema,
     issuedAt: z.string().regex(DATE).optional(),
     dueDate: z.string().regex(DATE).nullable().optional(),
     note: z.string().optional(),
-    items: z
-      .array(
-        z.object({
-          type: z.enum(WRITE_ITEM_TYPES),
-          enrollmentId: DbUuidSchema.optional(),
-          amount: z.number().int(),
-          billingPeriodId: DbUuidSchema.optional(),
-          periodMonth: z.string().regex(DATE).optional(),
-          note: z.string().optional(),
-        }),
-      )
-      .optional(),
+    items: z.array(WriteItemSchema).optional(),
   })
   .openapi('CreateInvoice');
 
@@ -1076,14 +1081,7 @@ app.openapi(
       body: {
         content: {
           'application/json': {
-            schema: z.object({
-              type: z.enum(WRITE_ITEM_TYPES),
-              enrollmentId: DbUuidSchema.optional(),
-              amount: z.number().int(),
-              billingPeriodId: DbUuidSchema.optional(),
-              periodMonth: z.string().regex(DATE).optional(),
-              note: z.string().optional(),
-            }),
+            schema: WriteItemSchema,
           },
         },
       },

@@ -110,9 +110,24 @@ describe('invoiceTitle／invoicePeriodLabel', () => {
         invoice({ items: [item(), item({ type: 'adjustment', className: null, amount: -2400 })] }),
       ),
     ).toBe('國二數學 A 班');
-    expect(invoiceTitle(invoice({ items: [item({ type: 'adjustment', className: null })] }))).toBe(
-      '調整',
-    );
+    // 擁有者 12-08：調整依正負寫「折扣」／「補收」；雜項寫「雜項」
+    expect(
+      invoiceTitle(
+        invoice({ items: [item({ type: 'adjustment', className: null, amount: 500 })] }),
+      ),
+    ).toBe('補收');
+    expect(
+      invoiceTitle(
+        invoice({ items: [item({ type: 'adjustment', className: null, amount: -500 })] }),
+      ),
+    ).toBe('折扣');
+    expect(
+      invoicePeriodLabel(
+        invoice({
+          items: [item({ type: 'misc', className: null, periodMonth: null, amount: 300 })],
+        }),
+      ),
+    ).toBe('雜項');
   });
   it('月繳「11 月學費」；期繳「{期間名}學費」（Q3）；超過兩種「X 等 N 項」', () => {
     expect(invoicePeriodLabel(invoice())).toBe('11 月學費');

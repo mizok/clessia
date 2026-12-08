@@ -20,7 +20,7 @@ const ParentInvoiceItemSchema = z
   .object({
     id: DbUuidSchema,
     /** `trial`＝試聽單（④）：安排試聽開的，0 元或試聽費 */
-    type: z.enum(['tuition', 'meal', 'session_pack', 'adjustment', 'trial']),
+    type: z.enum(['tuition', 'meal', 'session_pack', 'misc', 'adjustment', 'trial']),
     amount: z.number(),
     periodMonth: z.string().nullable(),
     /** 班名（#1314 PP2）：掛在報名的明細才有；餐費等沒報名的 → null */

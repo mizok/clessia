@@ -16,7 +16,7 @@ export const INVOICE_SELECT =
   ' invoice_items(id, type, enrollment_id, amount, billing_period_id, period_month, note, created_at),' +
   ' payment_records(id, kind, amount, method, paid_at, proof_path, receipt_no, note, recorded_by, created_at)';
 
-type ItemType = 'tuition' | 'meal' | 'session_pack' | 'adjustment' | 'trial';
+type ItemType = 'tuition' | 'meal' | 'session_pack' | 'misc' | 'adjustment' | 'trial';
 type PaymentKind = 'payment' | 'refund';
 type PaymentMethod = 'cash' | 'transfer';
 

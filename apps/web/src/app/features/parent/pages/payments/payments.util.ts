@@ -21,13 +21,19 @@ import {
 
 export { monthDay };
 
-export const INVOICE_ITEM_TYPE_LABELS: Record<ParentInvoiceItemType, string> = {
+export const INVOICE_ITEM_TYPE_LABELS: Record<Exclude<ParentInvoiceItemType, 'adjustment'>, string> = {
   tuition: '學費',
   meal: '餐費',
   session_pack: '堂數包',
-  adjustment: '調整',
+  misc: '雜項',
   trial: '試聽',
 };
+
+/** 明細類型的字（同管理端 `invoiceItemLabel`）：調整負數寫「折扣」、正數寫「補收」（擁有者 12-08） */
+export function itemTypeLabel(item: { type: ParentInvoiceItemType; amount: number }): string {
+  if (item.type === 'adjustment') return item.amount < 0 ? '折扣' : '補收';
+  return INVOICE_ITEM_TYPE_LABELS[item.type];
+}
 
 export const PAYMENT_METHOD_LABELS: Record<ParentPaymentMethod, string> = {
   cash: '現金',
@@ -71,12 +77,12 @@ export function voidedOn(invoice: ParentInvoice): string | null {
 
 /**
  * 列的主行（PP2）：班名（去重）；沒有就退回項目種類（餐費、堂數包…）。
- * 調整項（退費、減免）不進標題 ——「國二數學 A 班、調整」讀起來像兩個班；整張只有調整項時才寫「調整」
+ * 折扣／補收（DB 的調整）不進標題 ——「國二數學 A 班、折扣」讀起來像兩個班；整張只有它們時才寫「折扣」／「補收」
  */
 export function invoiceTitle(invoice: ParentInvoice): string {
   const main = invoice.items.filter((i) => i.type !== 'adjustment');
   const names = (main.length ? main : invoice.items).map(
-    (i) => i.className ?? INVOICE_ITEM_TYPE_LABELS[i.type],
+    (i) => i.className ?? itemTypeLabel(i),
   );
   return [...new Set(names)].join('、');
 }
@@ -94,7 +100,7 @@ export function itemPeriod(item: ParentInvoice['items'][number]): string | null 
 export function invoicePeriodLabel(invoice: Pick<ParentInvoice, 'items'>): string {
   const labels = [
     ...new Set(
-      invoice.items.map((item) => (itemPeriod(item) ?? '') + INVOICE_ITEM_TYPE_LABELS[item.type]),
+      invoice.items.map((item) => (itemPeriod(item) ?? '') + itemTypeLabel(item)),
     ),
   ];
   return labels.length <= 2 ? labels.join('、') : `${labels[0]} 等 ${labels.length} 項`;
