@@ -35,7 +35,6 @@ tags: [specs, admin, dashboard]
 **這一版不回答的**（另開 issue，不在首頁承諾）：
 
 - **逐堂點名分校的缺席**：點完名有人沒到，首頁看不到是誰、也沒有家長電話；已點名那一列寫「到 `{p}`／`{e}`」，點了開名冊，1 個動作看得到是誰。要做得 workbench 回缺席名單＋主要家長（新 API）。
-- **停課有沒有通知到家長**：停課會自動發站內通知（`lib/notify-schedule.ts`），但發送失敗只記 log、沒有記錄發了幾位。**這一版任何地方都不寫「已通知家長」**——通知可能靜默失敗，寫了就可能說謊。
 
 ## ② 首屏順序與理由
 
@@ -163,7 +162,7 @@ tags: [specs, admin, dashboard]
 | D-D2 | 該到沒到的都處理了              | 列都已代刷或已登記請假                     | h2「該到沒到的都處理好了」；列留在原處退灰                                                                                                                                                                                 |
 | D-D3 | 沒有該到沒到、有人還沒到時間    | 沒有該到沒到；有「還沒到」的人             | 一行灰字（h2 降級樣式）：「現在沒有該到沒到的人。課開始後還沒掃碼的學生會出現在這裡。」                                                                                                                                    |
 | D-D4 | 該到的都處理了                  | 沒有該到沒到、沒有還沒到；**至少一人到了** | 一行灰字：沒有人請假「今天該到的都到了。」；有人請假「今天該到的都到了，其他請假。」（原本寫在灰帶「…，不用代刷」，搬來這裡，D4）                                                                                          |
-| D-D5 | 全部停課                        | AD3                                        | h2「今天停的課」（不帶數字，色面已講）；列：`{時}`／`{班}`／小字（課程 · 老師，見 ④ 組字規則），有停課原因時接「 · `{原因}`」（F 取最後一筆停課，#2749）；整列連到課務異動頁；段尾「到課表看異動 →」。**不寫任何通知狀態** |
+| D-D5 | 全部停課                        | AD3                                        | h2「今天停的課」（不帶數字，色面已講）；列：`{時}`／`{班}`／小字（課程 · 老師，見 ④ 組字規則），有停課原因時接「 · `{原因}`」（F 取最後一筆停課，#2749）；整列連到課務異動頁；段尾「到課表看異動 →」。列下小字寫家長通知（#2759）：寫回了寫「已通知 `{N}` 位家長（已讀 `{M}`）」、班上沒有家長帳號寫「沒有要通知的家長」、失敗寫「通知沒發出去」＋〔重發〕（要 `manage_courses`，按了就地換成新的數）；**還沒寫回（背景在跑）什麼都不寫**——沒有寫回就不能說「已通知」 |
 | D-D6 | 沒排課                          | AD2                                        | 安靜日插圖（#2701），不加標題（色面已講「今天沒有排課」）；插圖下一行「下一堂 `{日} {時} {班}`。」；兩週內沒有：「接下來兩週也沒有課。」＋「到課程頁看開課班 →」（第一次沒資料也落在這裡，見 J）；下一堂讀不到：只畫插圖   |
 | D-D7 | 名冊 0 人（AD4）／全請假（AD5） |                                            | 主段不畫（色面已講原因，#2651 N-2）                                                                                                                                                                                        |
 
@@ -284,7 +283,7 @@ E2 與名冊「請假」是兩個問題：E2＝今天所有蓋到今天的假（
 | 逾期張數、逾期 NT$                      | `GET /api/invoices/summary?campusId` → `overdue.count`／`overdue.outstanding`（`lib/invoice-overdue`）                                                                 | 帳單頁 `?due=overdue` 同一支 lib；`manage_finance`                                                                                 |
 | 今天的請假（E2）                        | `GET /api/leaves?coverDate={todayTaipei}&pageSize=100&campusId` → `data[]`、`meta.total`                                                                               |                                                                                                                                    |
 | E2「今天沒有課」                        | 今天 0 堂（`noSessions`）→ 全標；否則 `leave.studentId ∉ workbench.expected[].studentId`（只有 M1）                                                                    |                                                                                                                                    |
-| 課務異動（E3）、停課原因（D-D5）        | `GET /api/sessions/changes?from={today}&to={today}&campusId&pageSize=20` → `data[]`、`meta.total`；摘要用 `groupChanges`＋類型名稱＋列數                               | **新增呼叫**；停課原因取同 `sessionId` 依 `createdAt` 最新的一筆停課（#2749），且只在那堂 `status === 'cancelled'` 時用            |
+| 課務異動（E3）、停課原因（D-D5）        | `GET /api/sessions/changes?from={today}&to={today}&campusId&pageSize=20` → `data[]`、`meta.total`；摘要用 `groupChanges`＋類型名稱＋列數                               | **新增呼叫**；停課原因取同 `sessionId` 依 `createdAt` 最新的一筆停課（#2749），且只在那堂 `status === 'cancelled'` 時用；同一筆的 `notifiedCount`／`readCount`／`notifyError` 是家長通知那一句（#2759），〔重發〕打 `POST /api/sessions/changes/{id}/notify-retry`            |
 | 下一堂（D-D6）                          | `GET /api/attendance/sessions?dateFrom=明天&dateTo=明天+13&statuses=scheduled&pageSize=1&campusId` → `data[0]`（升冪）                                                 | **新增呼叫**；只在今天 0 堂時打；**這支讀取會替未來 14 天補建出勤事件**（受分校範圍限制，同 C1 對過去的行為）                      |
 | 日期與時刻                              | `SystemClockService`                                                                                                                                                   |                                                                                                                                    |
 | 每顆鈕看不看得到                        | `AuthService.hasPermission(...)`：寫入動作 `basic_operations`（代刷、請假、取消到班、點名）；記下已聯絡 `basic_operations` 或 `manage_students`；財務 `manage_finance` | 系統沒有 `view_revenue`；儀表板沒有營收類內容                                                                                      |

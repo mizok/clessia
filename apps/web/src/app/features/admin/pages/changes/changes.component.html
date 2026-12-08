@@ -110,7 +110,13 @@
       }
     </p>
 
-    <app-change-log-list [entries]="entries()" [today]="todayStr" />
+    <app-change-log-list
+      [entries]="entries()"
+      [today]="todayStr"
+      [canRetry]="canRetryNotice"
+      [retryingKey]="retryingKey()"
+      (retryNotice)="retryNotice($event)"
+    />
 
     @if (total() > pageSize) {
       <app-pager

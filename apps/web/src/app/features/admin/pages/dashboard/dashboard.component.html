@@ -234,6 +234,28 @@
                     >
                   </span>
                 </a>
+                @if (row.notice; as n) {
+                  <p
+                    class="m-0 flex flex-wrap items-center gap-x-2 pb-3 pl-[68px] text-sm"
+                    [class.text-zinc-600]="!n.failed"
+                    [class.font-semibold]="n.failed"
+                    [class.text-error-700]="n.failed"
+                    data-testid="cancelled-notice"
+                  >
+                    {{ n.text }}
+                    @if (n.failed && canRetryNotice() && row.changeId) {
+                      <button
+                        type="button"
+                        class="inline-flex h-11 cursor-pointer items-center rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-60 wide:h-8"
+                        data-testid="cancelled-notice-retry"
+                        [disabled]="retryingNoticeId() === row.changeId"
+                        (click)="retryNotice(row.changeId)"
+                      >
+                        {{ retryingNoticeId() === row.changeId ? '重發中…' : '重發' }}
+                      </button>
+                    }
+                  </p>
+                }
               </li>
             }
           </ul>
