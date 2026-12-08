@@ -73,6 +73,8 @@ const fakePgPool = {
  */
 const enrollState = {
   outcome: null as null | { status: string },
+  /** 依呼叫順序回（null＝照預設）；用完退回 `outcome` —— 例：試跑成、正式那次失敗（競態） */
+  queue: [] as Array<null | Record<string, unknown>>,
   calls: 0,
 };
 vi.mock('../lib/enrollment-first-invoice', async (importOriginal) => ({
@@ -80,6 +82,7 @@ vi.mock('../lib/enrollment-first-invoice', async (importOriginal) => ({
   batchEnrollInTx: async (_db: unknown, input: { studentIds: string[] }) => {
     enrollState.calls++;
     return (
+      enrollState.queue.shift() ??
       enrollState.outcome ?? {
         status: 'done',
         enrolled: input.studentIds.map((studentId) => ({
@@ -1534,7 +1537,7 @@ describe('POST /batch-import —— retry 路徑驗範圍、學生＋關聯一�
     baCalls = 0;
     eqs = [];
     existingKid = false;
-    Object.assign(enrollState, { outcome: null, calls: 0 });
+    Object.assign(enrollState, { outcome: null, queue: [], calls: 0 });
     authState.createUserError = 'User already registered';
     Object.assign(pgState, { throwOn: null, sent: [] });
   });
@@ -1651,6 +1654,23 @@ describe('POST /batch-import —— retry 路徑驗範圍、學生＋關聯一�
     expect(baCalls).toBe(0);
     expect(writes).toEqual([]);
     expect(pgState.sent).toEqual(['BEGIN', 'INSERT INTO students', 'ROLLBACK']);
+  });
+
+  it('試跑過了、正式報名才不成（跟別人同時報滿）→ 400，孩子、關係、報名都回滾', async () => {
+    enrollState.queue = [null, { status: 'over-quota', quota: 1, currentActive: 1, adding: 1 }];
+    const { status, body } = await importOne(null, ENROLL);
+    expect(status).toBe(400);
+    expect(body.code).toBe('OVER_QUOTA');
+    expect(enrollState.calls).toBe(2);
+    expect(pgState.sent).toEqual([
+      'BEGIN',
+      'INSERT INTO students',
+      'ROLLBACK',
+      'BEGIN',
+      'INSERT INTO students',
+      'INSERT INTO parent_student_relations',
+      'ROLLBACK',
+    ]);
   });
 
   it('試跑成了：試跑回滾，之後孩子＋關係＋報名在同一個交易，回報名人數與合計', async () => {

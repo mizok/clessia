@@ -402,6 +402,13 @@ run('家長匯入的反查不帶出範圍外家長姓名（#2493 R10）', () => 
         [fx.class1, body.results.map((r) => r.studentId)],
       );
       expect(rows.map((r) => r.status)).toEqual(['pending_payment', 'pending_payment']);
+      // 選班這條路徑的孩子也照 Excel 寫學校（跟不選班那條同一個比對）
+      const schools = await q<{ name: string | null }>(
+        `select sc.name from students s left join schools sc on sc.id = s.school_id
+          where s.id = any($1::uuid[])`,
+        [body.results.map((r) => r.studentId)],
+      );
+      expect(schools.map((r) => r.name)).toEqual(['某國小', '某國小']);
       expect(body.invoicedTotal).toBe(rows.reduce((s, r) => s + Number(r.amount), 0));
       expect(body.invoicedTotal).toBeGreaterThan(0);
       // 症狀本身：受限者自己匯入的人找得到
