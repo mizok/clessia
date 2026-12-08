@@ -18,6 +18,7 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import { SkeletonModule } from 'primeng/skeleton';
 import { ParentsService, type ParentDetail, type ParentDetailStudent } from '@core/parents.service';
 import type { Enrollment } from '@core/enrollments.service';
+import { IdentityChipComponent } from '../../identity-chip/identity-chip.component';
 import { DirectEnrollDialogComponent } from '../../enrollments/direct-enroll-dialog.component';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import {
@@ -52,6 +53,7 @@ interface InlineNoticeState {
     InlineNoticeComponent,
     DialogFrameComponent,
     DirectEnrollDialogComponent,
+    IdentityChipComponent,
   ],
   providers: [DialogService],
   templateUrl: './parent-detail-dialog.component.html',
@@ -214,7 +216,11 @@ export class ParentDetailDialogComponent implements OnInit {
    */
   private enroll(student: ParentDetailStudent, cls: Class): void {
     this.enrollClassOptions.set([{ label: cls.name, value: cls.id }]);
-    this.directEnroll().open({ student, classId: cls.id });
+    this.directEnroll().open({
+      student,
+      classId: cls.id,
+      employeeChild: !!this.parent()?.staffId,
+    });
   }
 
   protected onEnrolled(saved: Enrollment | null): void {

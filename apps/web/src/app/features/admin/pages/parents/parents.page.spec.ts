@@ -1,10 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Router } from '@angular/router';
 import { By } from '@angular/platform-browser';
 import { Popover } from 'primeng/popover';
 import { FilterPanelComponent } from '@shared/components/filter-panel/filter-panel.component';
 import { HttpErrorResponse } from '@angular/common/http';
-import { provideRouter } from '@angular/router';
+import { convertToParamMap, provideRouter, Router, type ParamMap } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 import { Subject, of, throwError } from 'rxjs';
@@ -17,6 +16,7 @@ import { signal } from '@angular/core';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
+import { ParentDetailDialogComponent } from './parent-detail-dialog/parent-detail-dialog.component';
 import { ParentsPage } from './parents.page';
 
 /** 分校 chip 的選項（授權過的分校） */
@@ -110,6 +110,31 @@ describe('ParentsPage', () => {
       showInMenu: true,
     });
     fixture.detectChanges();
+  });
+
+  // #2920：人員那邊的「也是家長」連過來帶 ?open=<id>：直接打開那一位的詳情，打開後把參數拿掉
+  it('?open=：查那一位、打開他的詳情（標題是家長名），網址拿掉 open；查不到只停在列表', () => {
+    const nav = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const page = component as unknown as {
+      dialogService: { open: ReturnType<typeof vi.fn> };
+      route: { snapshot: { queryParamMap: ParamMap } };
+      openFromLink: () => void;
+    };
+    const open = vi.spyOn(page.dialogService, 'open').mockReturnValue(null as never);
+    page.route = { snapshot: { queryParamMap: convertToParamMap({ open: 'parent-9' }) } };
+    page.openFromLink();
+    expect(parentsServiceMock.get).toHaveBeenCalledWith('parent-9');
+    expect(nav).toHaveBeenCalledWith([], { queryParams: { open: null }, replaceUrl: true });
+    expect(open).toHaveBeenCalledWith(
+      ParentDetailDialogComponent,
+      expect.objectContaining({ header: '王媽媽', data: { parentId: 'parent-9' } }),
+    );
+
+    open.mockClear();
+    parentsServiceMock.get.mockReturnValueOnce(throwError(() => new Error('404')) as never);
+    page.route = { snapshot: { queryParamMap: convertToParamMap({ open: 'gone' }) } };
+    page.openFromLink();
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('should create', () => {
@@ -588,6 +613,29 @@ describe('ParentsPage', () => {
       expect(pillOf('乙')).toBe(false);
       expect(pillOf('丙')).toBe(false);
       expect(pillOf('丁')).toBe(false);
+    });
+
+    // #2920：也是人員＝員工子女。看得到那位人員才連（連過去直接打開他），看不到只標字；不是人員不標
+    it('「也是人員」：看得到就連到人員頁並打開他，看不到只標字，不是人員不標', () => {
+      const base = mixed().data[0];
+      const data = [
+        { ...base, id: 's1', name: '甲', staffId: 'st-1', staffInScope: true },
+        { ...base, id: 's2', name: '乙', staffId: 'st-2', staffInScope: false },
+        { ...base, id: 's3', name: '丙', staffId: null, staffInScope: false },
+      ];
+      pending[0].subject.next({ ...mixed(), data } as unknown as ParentListResponse);
+      pending[0].subject.complete();
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      const chipOf = (name: string) =>
+        [...el.querySelectorAll('li')]
+          .find((li) => li.querySelector(`button[aria-label="${name} 的詳情"]`))
+          ?.querySelector('[data-testid="identity-chip"]');
+      expect(chipOf('甲')?.textContent?.trim()).toBe('也是人員');
+      expect(chipOf('甲')?.getAttribute('href')).toBe('/admin/staff?open=st-1');
+      expect(chipOf('乙')?.textContent?.trim()).toBe('也是人員');
+      expect(chipOf('乙')?.getAttribute('href')).toBeNull();
+      expect(chipOf('丙')).toBeNull();
     });
 
     it('「孩子未報名」（#2801）：只對孩子一筆報名都沒有、而且有掛孩子的列；沒孩子的列只寫「還沒有關聯學生」', () => {

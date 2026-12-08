@@ -1,5 +1,13 @@
 <!-- 共用殼（#2290）：標題是開窗端給的 header（家長姓名） -->
 <app-dialog-frame [title]="title" (closed)="close()">
+  <!-- #2920：也是人員＝員工子女，議價、開單時要看得到，所以放標題旁 -->
+  <app-identity-chip
+    dialogHeadActions
+    kind="staff"
+    [id]="parent()?.staffId"
+    [linkable]="parent()?.staffInScope"
+    (navigated)="close()"
+  />
   <div class="flex flex-col gap-4">
     @if (notice(); as n) {
       <app-inline-notice

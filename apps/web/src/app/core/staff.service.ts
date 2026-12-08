@@ -71,6 +71,10 @@ export interface Staff {
    * 狀態誰都不能改；畫面上那列標「機構擁有者」、編輯鎖住、批次操作排除他
    */
   isOwner: boolean;
+  /** 同一個帳號也是家長（#2920）：那位家長的 id；不是就 null */
+  parentId?: string | null;
+  /** 看得到那位家長那頁才連（受限管理員看不到就只標字） */
+  parentInScope?: boolean;
 }
 
 export interface StaffListResponse {

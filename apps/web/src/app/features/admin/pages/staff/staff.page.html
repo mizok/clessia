@@ -236,6 +236,12 @@
                         >還沒登入過</span
                       >
                     }
+                    <app-identity-chip
+                      class="ml-1"
+                      kind="parent"
+                      [id]="staff.parentId"
+                      [linkable]="staff.parentInScope"
+                    />
                     <span class="mt-0.5 block text-sm [overflow-wrap:anywhere] text-zinc-600">{{
                       staff.email
                     }}</span>

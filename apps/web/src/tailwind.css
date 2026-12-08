@@ -66,6 +66,7 @@
 @source './app/features/admin/pages/reports';
 @source './app/features/admin/pages/campuses';
 @source './app/features/admin/pages/grades';
+@source './app/features/admin/pages/identity-chip';
 @source './app/features/admin/pages/leave';
 @source './app/features/admin/pages/meals';
 @source './app/features/admin/pages/notifications';

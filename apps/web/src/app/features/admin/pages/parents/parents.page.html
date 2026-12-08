@@ -229,6 +229,12 @@
                         }
                       </span>
                     </button>
+                    <!-- #2920：連結不能放在按鈕裡，所以在姓名鈕下面 -->
+                    <app-identity-chip
+                      kind="staff"
+                      [id]="parent.staffId"
+                      [linkable]="parent.staffInScope"
+                    />
                   </div>
                   <div
                     class="col-start-1 row-start-2 flex min-w-0 flex-wrap gap-x-3 gap-y-0 wide:col-start-2 wide:row-start-1"

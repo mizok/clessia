@@ -27,6 +27,7 @@ import {
 import { Campus } from '@core/campuses.service';
 import { Subject } from '@core/subjects.service';
 import { SubjectManagerComponent } from '@shared/components/subject-manager/subject-manager.component';
+import { IdentityChipComponent } from '../identity-chip/identity-chip.component';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { AuthService } from '@core/auth.service';
 import { roleLock } from './permission-rules';
@@ -70,6 +71,7 @@ const ROLE_OPTIONS: { value: StaffRole; label: string }[] = [
   imports: [
     CommonModule,
     DialogFrameComponent,
+    IdentityChipComponent,
     FormsModule,
     ButtonModule,
     MultiSelectModule,

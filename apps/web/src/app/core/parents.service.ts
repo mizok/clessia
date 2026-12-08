@@ -31,6 +31,10 @@ export interface Parent {
   hasLoggedIn?: boolean;
   /** 孩子一筆報名都沒有（含沒孩子；只有列表帶，#2801）。true＝列上標「孩子未報名」，同名 chip 收的那群 */
   childrenUnenrolled?: boolean;
+  /** 同一個帳號也是人員（#2920，列表與單筆帶）：那位人員的 id；不是就 null。議價、開單時看得出是員工子女 */
+  staffId?: string | null;
+  /** 看得到那位人員那頁才連（受限管理員看不到就只標字） */
+  staffInScope?: boolean;
   notes: string | null;
   createdAt: string;
   updatedAt: string;

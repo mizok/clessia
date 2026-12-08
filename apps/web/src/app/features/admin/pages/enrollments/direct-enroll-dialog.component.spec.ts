@@ -156,6 +156,19 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
     expect(hint()).toBe('還沒填：費用方案');
   });
 
+  // #2920：家長也是人員＝員工子女，開單議價時要看得到；下一次從別處開要消失
+  it('員工子女：家長詳情帶 employeeChild 開才寫「這位家長也是人員（員工子女）」', () => {
+    const { fixture, el } = setup();
+    const line = () => el.querySelector('[data-testid="employee-child"]')?.textContent?.trim();
+    expect(line()).toBeUndefined();
+    fixture.componentInstance.open({ student: STUDENT, classId: 'class-1', employeeChild: true });
+    fixture.detectChanges();
+    expect(line()).toBe('這位家長也是人員（員工子女）');
+    fixture.componentInstance.open({ student: STUDENT, classId: 'class-1' });
+    fixture.detectChanges();
+    expect(line()).toBeUndefined();
+  });
+
   // #2865：從學生頁「報名新班」開（預填學生）也要預選上次的方案 —— 原本只有自己選學生才會
   it('從學生頁開、學生有既有報名：預選上次的方案與模式，什麼都不缺', () => {
     const { fixture, cmp, hint } = setup([], [{ feeTemplateId: null }, { feeTemplateId: 'ft-p' }]);

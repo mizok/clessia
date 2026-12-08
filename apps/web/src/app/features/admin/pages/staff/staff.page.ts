@@ -8,7 +8,7 @@ import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { EMPTY, Subject as RxSubject, catchError, debounceTime, skip, switchMap, tap } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 // PrimeNG
 import { ButtonModule } from 'primeng/button';
@@ -65,6 +65,7 @@ import {
   type PageAction,
 } from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { IdentityChipComponent } from '../identity-chip/identity-chip.component';
 
 interface RoleOption {
   value: StaffRole;
@@ -126,6 +127,7 @@ const isKiosk = (staff: Staff) => staff.roles.includes('kiosk');
   selector: 'app-staff',
   standalone: true,
   imports: [
+    IdentityChipComponent,
     AuditLogButtonComponent,
     SkeletonComponent,
     ReloadVeilComponent,
@@ -162,6 +164,8 @@ export class StaffPage implements OnInit {
   private reloadRows = false;
   private readonly dialogService = inject(DialogService);
   private readonly staffService = inject(StaffService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
 
   /** 搜尋輸入 —— 節流 + 去重之後才進 `loadStaff()`（#661） */
   private readonly searchInput = new RxSubject<string>();
@@ -478,6 +482,7 @@ export class StaffPage implements OnInit {
 
   ngOnInit(): void {
     this.setupLoadPipeline();
+    this.openFromLink();
 
     // 搜尋：節流 + 去重，然後才觸發取數。
     // 去重擋的是「同一個字重複送」——中文輸入法組字過程中送出同樣的中間值，
@@ -710,6 +715,19 @@ export class StaffPage implements OnInit {
       ?.onClose.subscribe((result) => {
         if (result) this.loadStaff({ rows: true });
       });
+  }
+
+  /**
+   * `?open=<人員 id>`：家長那邊的「也是人員」連過來，直接打開那一位（#2920）。
+   * 打開後把參數拿掉，重新整理不會再開一次；查不到（含範圍外）就只停在列表
+   */
+  private openFromLink(): void {
+    const id = this.route.snapshot.queryParamMap.get('open');
+    if (!id) return;
+    void this.router.navigate([], { queryParams: { open: null }, replaceUrl: true });
+    this.staffService
+      .get(id)
+      .subscribe({ next: (res) => this.openEdit(res.data), error: () => {} });
   }
 
   /** 姓名＝編輯入口（A6 / 規格「點擊進入編輯」） */
