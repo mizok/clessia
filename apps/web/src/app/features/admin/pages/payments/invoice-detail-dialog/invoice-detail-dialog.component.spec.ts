@@ -106,6 +106,59 @@ describe('InvoiceDetailDialog 聯絡家長（#1625）', () => {
     );
   });
 
+  describe('簡訊內文框（可改）', () => {
+    const box = (el: HTMLElement) =>
+      el.querySelector<HTMLTextAreaElement>('[data-testid="sms-body"]')!;
+    const edit = (el: HTMLElement, value: string) => {
+      const t = box(el);
+      t.value = value;
+      t.dispatchEvent(new Event('input'));
+    };
+
+    it('先看得到：有「簡訊內文」標籤，預填預帶的內文（含匯款資訊）', async () => {
+      const el = setup(() => of({ data: detail }));
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(el.querySelector('label[for="invoice-sms-body"]')?.textContent?.trim()).toBe(
+        '簡訊內文',
+      );
+      expect(box(el).value).toContain('王小明 家長您好');
+      expect(box(el).value).toContain('NT$4,500');
+      expect(box(el).value).toContain('總校帳戶 012-3456');
+    });
+
+    it('改了之後：簡訊連結與複製都用改過的字', async () => {
+      const el = setup(() => of({ data: detail }));
+      await TestBed.inject(ApplicationRef).whenStable();
+      edit(el, '王媽媽您好，改過的內文');
+      TestBed.inject(ApplicationRef).tick();
+      const sms = el.querySelector('a[href^="sms:"]')!.getAttribute('href')!;
+      expect(decodeURIComponent(sms.split('body=')[1])).toBe('王媽媽您好，改過的內文');
+      const writeText = vi.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      el.querySelector<HTMLButtonElement>('[data-testid="copy-sms-body"]')!.click();
+      expect(writeText).toHaveBeenCalledWith('王媽媽您好，改過的內文');
+    });
+
+    it('沒改過：複製的是預帶的內文', async () => {
+      const el = setup(() => of({ data: detail }));
+      await TestBed.inject(ApplicationRef).whenStable();
+      const writeText = vi.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      el.querySelector<HTMLButtonElement>('[data-testid="copy-sms-body"]')!.click();
+      expect(writeText).toHaveBeenCalledWith(box(el).value);
+    });
+
+    it('家長清單讀不到、或沒有家長：內文框照樣顯示（內文不靠家長）', async () => {
+      const failed = setup(() => throwError(() => new Error('boom')));
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(box(failed)).toBeTruthy();
+      expect(box(failed).value).toContain('王小明 家長您好');
+      TestBed.resetTestingModule();
+      const none = setup(() => of({ data: { ...detail, parents: [] } }));
+      expect(box(none)).toBeTruthy();
+    });
+  });
+
   it('沒有催繳表單與紀錄了', () => {
     const el = setup(() => of({ data: detail }));
     expect(el.textContent).not.toContain('催繳記錄');

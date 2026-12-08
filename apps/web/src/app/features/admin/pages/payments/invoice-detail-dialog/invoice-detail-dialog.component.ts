@@ -9,6 +9,8 @@ import {
 } from '@angular/core';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { DecimalPipe } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { TextareaModule } from 'primeng/textarea';
 
 import { ButtonModule } from 'primeng/button';
 import { MessageService } from 'primeng/api';
@@ -76,6 +78,8 @@ import { RtRowDirective } from '@shared/components/responsive-table/rt-row.direc
     RtRowDirective,
     StatusDotComponent,
     DecimalPipe,
+    FormsModule,
+    TextareaModule,
     ButtonModule,
     InlineNoticeComponent,
     ParentReportBlockComponent,
@@ -153,7 +157,9 @@ export class InvoiceDetailDialogComponent {
   protected readonly contactsLoading = signal(true);
   protected readonly contactsFailed = signal(false);
 
-  private readonly message = computed(() =>
+  /** 行政在簡訊內文框裡改過的字；沒改（null）就用預帶的 */
+  protected readonly messageDraft = signal<string | null>(null);
+  private readonly generatedMessage = computed(() =>
     contactMessage({
       studentName: this.invoice().studentName ?? '貴子弟',
       outstanding: this.outstandingAmount(),
@@ -161,6 +167,8 @@ export class InvoiceDetailDialogComponent {
       paymentInfo: this.paymentInfo(),
     }),
   );
+  /** 簡訊連結、email 內文、複製鈕都用這一份（改過的優先） */
+  protected readonly message = computed(() => this.messageDraft() ?? this.generatedMessage());
   protected readonly telHref = telHref;
   protected readonly smsHrefOf = (phone: string) => smsHref(phone, this.message());
   protected readonly mailtoHrefOf = (email: string) =>
