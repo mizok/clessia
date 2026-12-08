@@ -45,6 +45,7 @@ function seed(extra: Record<string, Array<Record<string, unknown>>> = {}) {
       cls(id(17), { is_public_enrollment: false }),
       cls(id(18), { schedules: [{ effective_from: '2026-09-01', effective_to: '2026-10-03' }] }),
       cls(id(19), { name: '秋季衝刺班', end_date: '2026-11-30' }),
+      cls(id(20), { name: '冬季班', end_date: '2027-01-31' }),
     ],
     enrollments: [
       { org_id: ORG, class_id: id(12), student_id: 's1', status: 'active' },
@@ -214,6 +215,23 @@ describe('POST /api/public/enrollment-applications', () => {
 
     expect(res.status).toBe(400);
     expect(json).toEqual({ error: message, code: 'INVALID_START_DATE' });
+    expect(db.rows('public_applications')).toHaveLength(0);
+  });
+
+  // 審核席 L10：兩個班結束日不同，取**最早**結束的那班（不是最晚的）
+  it('選兩個班、開始日落在兩班結束日之間：400，講的是先結束的那班', async () => {
+    const db = seed();
+    // 晚結束的排前面：排序方向錯就會挑到冬季班、收下
+    const { res, json } = await post(
+      db,
+      body({ classIds: [id(20), id(19)], preferredStartDate: '2026-12-15' }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(json).toEqual({
+      error: '「秋季衝刺班」11/30 就結束了，期望開始日請選在這之前',
+      code: 'INVALID_START_DATE',
+    });
     expect(db.rows('public_applications')).toHaveLength(0);
   });
 
