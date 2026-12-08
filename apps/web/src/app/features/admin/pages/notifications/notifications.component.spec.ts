@@ -461,6 +461,15 @@ describe('NotificationsComponent（管理端發布）', () => {
       expect(f.nativeElement.textContent).not.toContain('還沒有發布過公告');
     });
 
+    // 藥丸固定高度 22px：字要靠 flex 置中；行高小於高度時字會貼上緣
+    it('對象 pill 用 flex 垂直置中字，不靠行高硬湊', async () => {
+      await setup([announcement({ audience: 'all_parents' })]);
+
+      const cls = q('audience')!.classList;
+      expect(cls).toContain('inline-flex');
+      expect(cls).toContain('items-center');
+    });
+
     it('列：標題、時間·分校、對象 pill；沒有舊的副標', async () => {
       await setup([announcement({ campusName: '本校', audience: 'all_parents' })]);
 
