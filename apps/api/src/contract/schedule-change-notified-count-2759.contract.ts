@@ -28,7 +28,11 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: 'contract-2759-actor' };
+const ctx: { orgId: string; userId: string; campusScope: string[] | null } = {
+  orgId: '',
+  userId: 'contract-2759-actor',
+  campusScope: null,
+};
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -48,7 +52,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('permissions', [...PERMISSIONS]);
       set('activeRole', 'admin');
       set('studentScope', null);
-      set('campusScope', null);
+      set('campusScope', ctx.campusScope);
       set('auth', {
         pool: {
           query: pool!.query.bind(pool),
@@ -56,7 +60,7 @@ vi.mock('../middleware/auth', async (importOriginal) => {
           end: async () => undefined,
         },
       });
-      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: ctx.campusScope ?? [] });
       await next();
     }),
   };
@@ -80,7 +84,7 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
     (await pool!.query(text, values)).rows as T[];
   let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
   const users: string[] = [];
-  const fx = { sessionId: '', changeId: '' };
+  const fx = { sessionId: '', changeId: '', campusA: '', campusB: '', changeB: '' };
 
   beforeAll(async () => {
     app = (await import('../index')).default as typeof app;
@@ -88,10 +92,12 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
       "insert into organizations (name) values ('#2759 契約：停課通知數') returning id",
     );
     ctx.orgId = org!.id;
-    const [campus] = await q<{ id: string }>(
-      "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session') returning id",
+    const [campus, campusB] = await q<{ id: string }>(
+      "insert into campuses (org_id, name, attendance_mode) values ($1, 'A 校', 'per_session'), ($1, 'B 校', 'per_session') returning id",
       [ctx.orgId],
     );
+    fx.campusA = campus!.id;
+    fx.campusB = campusB!.id;
     const [subject] = await q<{ id: string }>(
       "insert into subjects (org_id, name) values ($1, '數學') returning id",
       [ctx.orgId],
@@ -139,6 +145,23 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
       [ctx.orgId, fx.sessionId],
     );
     fx.changeId = change!.id;
+
+    // B 校的班與一筆停課（分校範圍用；沒有家長，重發也不會發給誰）
+    const [klassB] = await q<{ id: string }>(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, 'B 校班') returning id",
+      [ctx.orgId, fx.campusB, course!.id],
+    );
+    const [sessionB] = await q<{ id: string }>(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, '2026-10-16', '18:00', '19:00', 'cancelled', 'unassigned') returning id`,
+      [ctx.orgId, klassB!.id],
+    );
+    const [changeB] = await q<{ id: string }>(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source, notify_error)
+       values ($1, $2, 'cancellation', 'single', 'boom') returning id`,
+      [ctx.orgId, sessionB!.id],
+    );
+    fx.changeB = changeB!.id;
   }, 60_000);
 
   afterAll(async () => {
@@ -224,6 +247,28 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
     await app.request(`/api/sessions/changes/${fx.changeId}/notify-retry`, { method: 'POST' }, env);
     expect(await parentNotes()).toHaveLength(2);
     expect(await listed()).toMatchObject({ notifiedCount: 2, readCount: 1, notifyError: null });
+  });
+
+  // scope-contract: POST /api/sessions/changes/:id/notify-retry
+  it('分校範圍：受限 A 校重發 B 校的異動 → 403、B 校那列不動；空範圍 → 403；A 校的照常 200', async () => {
+    const retry = (id: string) =>
+      app.request(`/api/sessions/changes/${id}/notify-retry`, { method: 'POST' }, env);
+    try {
+      ctx.campusScope = [fx.campusA];
+      expect((await retry(fx.changeB)).status).toBe(403);
+      const [rowB] = await q<{ notified_count: number | null; notify_error: string | null }>(
+        'select notified_count, notify_error from schedule_changes where id = $1',
+        [fx.changeB],
+      );
+      expect(rowB).toEqual({ notified_count: null, notify_error: 'boom' });
+      expect((await retry(fx.changeId)).status).toBe(200);
+
+      ctx.campusScope = [];
+      expect((await retry(fx.changeId)).status).toBe(403);
+      expect((await retry(fx.changeB)).status).toBe(403);
+    } finally {
+      ctx.campusScope = null;
+    }
   });
 
   it('別 org 的異動 id：404', async () => {
