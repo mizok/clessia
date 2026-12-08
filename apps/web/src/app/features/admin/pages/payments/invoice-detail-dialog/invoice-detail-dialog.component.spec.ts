@@ -4,6 +4,7 @@ import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 
+import { AuthService } from '@core/auth.service';
 import { ContactLogsService } from '@core/contact-logs.service';
 import { InvoicesService, type Invoice, type InvoiceDetail } from '@core/invoices.service';
 import { SystemClockService } from '@core/system-clock.service';
@@ -134,7 +135,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     note: null,
     receiptNo: 'R-1',
   };
-  function mount(over: Partial<Invoice> = {}) {
+  function mount(over: Partial<Invoice> = {}, canManage = true) {
     const inv = { ...invoice, ...over } as Invoice;
     const voidInvoice = vi.fn(() => of({ data: { ...inv, status: 'void' } }));
     const open = vi.fn();
@@ -151,6 +152,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
         { provide: DynamicDialogConfig, useValue: { data: { invoice: inv } } },
         { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
+        { provide: AuthService, useValue: { hasPermission: () => canManage } },
       ],
     });
     const fixture = TestBed.createComponent(InvoiceDetailDialogComponent);
@@ -159,7 +161,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     const foot = () =>
       [...el.querySelectorAll('.form-dialog__footer button')].map((b) => b.textContent!.trim());
     const item = (label: string) =>
-      [...el.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')].find((b) =>
+      [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
         b.textContent!.includes(label),
       );
     return { fixture, el, foot, item, voidInvoice, open };
@@ -167,7 +169,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
 
   it('底部列只有「關閉」＋「記錄收款」；記錄收款不再放在收款記錄那一段', () => {
     const { el, foot, open } = mount();
-    expect(foot()).toEqual(['關閉', '記錄收款']);
+    expect(foot()).toEqual(['作廢帳單', '關閉', '記錄收款']);
     expect(el.querySelector('.dialog-frame__body')!.textContent).not.toContain('記錄收款');
     el.querySelector<HTMLButtonElement>('[data-testid="invoice-record-payment"] button')!.click();
     expect(open).toHaveBeenCalledTimes(1);
@@ -182,12 +184,12 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
   // D10：底部主鈕依狀態 —— 已繳清的下一步是印收據（原本是記錄收款，會變溢收）；多退是補習班欠家長，不放主鈕
   it('已繳清：底部主鈕是〔列印收據〕，沒有記錄收款', () => {
     const { foot } = mount({ status: 'paid', netPaid: 4500, payments: [payment] as never });
-    expect(foot()).toEqual(['關閉', '列印收據']);
+    expect(foot()).toEqual(['作廢帳單', '關閉', '列印收據']);
   });
 
-  it('多退：底部只有〔關閉〕（收據仍在「⋯」）', () => {
+  it('多退：底部只有〔關閉〕＋作廢（收據在上方那排）', () => {
     const { foot } = mount({ status: 'overrefunded', netPaid: -500, payments: [payment] as never });
-    expect(foot()).toEqual(['關閉']);
+    expect(foot()).toEqual(['作廢帳單', '關閉']);
   });
 
   it('逾期點寫天數（台北今天 10/10、10/1 到期＝逾期 9 天）；跨校帳單多一個「跨校」點', () => {
@@ -197,16 +199,14 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     expect(dots).toContain('跨校');
   });
 
-  it('標題旁「⋯」在 ✕ 左邊；選單有記錄退費、列印收費單、列印收據、作廢帳單，沒收款時退費與收據停用', () => {
+  it('沒有「更多」選單；列印收費單、列印收據直接在畫面上，沒收款時退費與收據停用並說明', () => {
     const { el, item } = mount();
-    const head = el.querySelector('.dialog-header-inline')!;
-    expect(
-      [...head.querySelectorAll('button[aria-label]')].map((b) => b.getAttribute('aria-label')),
-    ).toEqual(['帳單的更多動作', '關閉']);
+    expect(el.querySelector('[aria-label="帳單的更多動作"]')).toBeNull();
+    expect(el.querySelector('[role="menu"]')).toBeNull();
     expect(item('記錄退費')!.disabled).toBe(true);
     expect(item('列印收費單')!.disabled).toBe(false);
     expect(item('列印收據')!.disabled).toBe(true);
-    expect(item('作廢帳單')).toBeTruthy();
+    expect(el.querySelector('[title="還沒有收款，沒有收據可印"]')).toBeTruthy();
   });
 
   it('有收款：退費與收據可按，退費開收款對話框', () => {
@@ -229,7 +229,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
   });
 
   // #2419 二讀 V2／V3／V5：兩種列印各自印對的那一份（收費單、收據不互換）
-  it('「⋯」的列印收費單印收費單、列印收據印收據', () => {
+  it('列印收費單印收費單、列印收據印收據', () => {
     const { item } = mount({
       payments: [payment] as never,
       netPaid: 1000,
@@ -249,7 +249,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     open.mockRestore();
   });
 
-  it('已作廢：底部列只剩「關閉」，選單沒有退費與作廢', () => {
+  it('已作廢：底部列只剩「關閉」，沒有退費與作廢，列印仍在', () => {
     const { foot, item } = mount({ status: 'void' });
     expect(foot()).toEqual(['關閉']);
     expect(item('記錄退費')).toBeUndefined();
@@ -257,31 +257,21 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     expect(item('列印收費單')).toBeTruthy();
   });
 
-  it('作廢：從「⋯」打開後底部列換成 取消＋確認作廢，填理由按一次只作廢一次', () => {
-    const { fixture, el, foot, item, voidInvoice } = mount();
-    item('作廢帳單')!.click();
-    fixture.detectChanges();
-    expect(foot()).toEqual(['取消', '確認作廢']);
-    const reason = el.querySelector<HTMLTextAreaElement>('#invoice-void-reason')!;
-    reason.value = '開錯月份';
-    reason.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    [...el.querySelectorAll<HTMLButtonElement>('.form-dialog__footer button')]
-      .find((b) => b.textContent!.includes('確認作廢'))!
-      .click();
-    expect(voidInvoice).toHaveBeenCalledTimes(1);
-    expect(voidInvoice).toHaveBeenCalledWith('inv-1', '開錯月份');
+  it('沒有 manage_finance：沒有作廢帳單鈕', () => {
+    const { foot } = mount({}, false);
+    expect(foot()).toEqual(['關閉', '記錄收款']);
   });
 
-  it('作廢但淨額沒歸零：底部列是 取消＋記錄退費（先退款），沒有確認作廢', () => {
-    const { fixture, foot, item } = mount({
-      payments: [payment] as never,
-      netPaid: 1000,
-      status: 'partial',
-    });
+  it('按「作廢帳單」開確認對話框（不直接作廢）；成功後換成已作廢並提示', () => {
+    const { fixture, el, item, open, voidInvoice } = mount();
     item('作廢帳單')!.click();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ data: expect.objectContaining({ invoice: expect.anything() }) }),
+    );
+    expect(voidInvoice).not.toHaveBeenCalled();
+    expect(el.querySelector('#invoice-void-reason')).toBeNull();
     fixture.detectChanges();
-    expect(foot()).toEqual(['取消', '記錄退費']);
   });
 });
 

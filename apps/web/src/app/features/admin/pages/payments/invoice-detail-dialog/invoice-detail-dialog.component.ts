@@ -8,14 +8,13 @@ import {
   type ElementRef,
 } from '@angular/core';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
-import { DecimalPipe, SlicePipe } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { DecimalPipe } from '@angular/common';
 
 import { ButtonModule } from 'primeng/button';
-import { TextareaModule } from 'primeng/textarea';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
+import { AuthService } from '@core/auth.service';
 import { ContactLogsService, type ContactChannel } from '@core/contact-logs.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { SystemClockService } from '@core/system-clock.service';
@@ -33,6 +32,7 @@ import { contactMessage, contactSubject, mailtoHref, smsHref, telHref } from '..
 
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 
+import { VoidInvoiceDialogComponent } from './void-invoice-dialog.component';
 import { PaymentFormDialogComponent } from '../payment-form-dialog/payment-form-dialog.component';
 import { daysOverdue, isOverdue, outstanding, overRefunded, receiptNoOf } from '../payments.util';
 import { PRINT_BLOCKED_TOAST, printDoc } from '../print-doc';
@@ -75,10 +75,7 @@ import { RtRowDirective } from '@shared/components/responsive-table/rt-row.direc
     RtRowDirective,
     StatusDotComponent,
     DecimalPipe,
-    SlicePipe,
-    FormsModule,
     ButtonModule,
-    TextareaModule,
     InlineNoticeComponent,
     ParentReportBlockComponent,
   ],
@@ -133,18 +130,11 @@ export class InvoiceDetailDialogComponent {
     const at = voidedAt ? voidedAt.slice(0, 16).replace('T', ' ') : '';
     return `${at} 作廢 · 理由：${voidReason ?? '—'}`;
   });
-  /** 作廢後會回到未結算的餐費筆數提示 —— 行政要知道下次帳務作業會重新計入 */
-  protected readonly mealItemCount = computed(
-    () => this.invoice().items.filter((item) => item.type === 'meal').length,
+  private readonly auth = inject(AuthService);
+  /** 作廢入口：有 manage_finance 且還沒作廢才畫 */
+  protected readonly canVoid = computed(
+    () => !this.isVoided() && this.auth.hasPermission('manage_finance'),
   );
-  protected readonly voidFormOpen = signal(false);
-  /** 標題旁「⋯」開著沒（原生 popover 的 toggle 事件回寫，給 aria-expanded） */
-  protected readonly moreOpen = signal(false);
-  private readonly moreButton = viewChild.required<ElementRef<HTMLElement>>('moreButton');
-  private readonly moreMenu = viewChild.required<ElementRef<HTMLElement>>('moreMenu');
-  protected readonly voidReason = signal('');
-  protected readonly voiding = signal(false);
-  protected readonly voidError = signal<string | null>(null);
 
   // ── 聯絡家長（#1625）──────────────────────────────────────────────
   // 列表帶進來的帳單沒有家長個資，開啟時打一次單張 GET
@@ -279,64 +269,25 @@ export class InvoiceDetailDialogComponent {
     this.dirty.set(true);
   }
 
-  /** 「⋯」：原生 popover，定位在按鈕下緣、右緣對齊（同教室對話框） */
-  protected toggleMore(): void {
-    const menu = this.moreMenu().nativeElement;
-    if (this.moreOpen()) {
-      menu.hidePopover?.();
-      return;
-    }
-    const rect = this.moreButton().nativeElement.getBoundingClientRect();
-    menu.style.position = 'fixed';
-    menu.style.inset = 'auto';
-    menu.style.top = `${rect.bottom + 4}px`;
-    menu.style.right = `${document.documentElement.clientWidth - rect.right}px`;
-    menu.showPopover?.();
-  }
-
-  /** 選單項目傳 key 由這裡分派（ng-template／@for 裡傳方法參考會丟 this） */
-  protected runMore(action: 'refund' | 'printInvoice' | 'printReceipt' | 'void'): void {
-    // jsdom 沒有 hidePopover
-    this.moreMenu().nativeElement.hidePopover?.();
-    if (action === 'refund') this.openPaymentDialog('refund');
-    else if (action === 'printInvoice') this.printInvoice();
-    else if (action === 'printReceipt') this.printReceipt();
-    else this.openVoidForm();
-  }
-
-  protected openVoidForm(): void {
-    this.voidReason.set('');
-    this.voidError.set(null);
-    this.voidFormOpen.set(true);
-  }
-
-  protected cancelVoid(): void {
-    this.voidFormOpen.set(false);
-  }
-
-  protected confirmVoid(): void {
-    const reason = this.voidReason().trim();
-    if (!reason) return;
-
-    this.voiding.set(true);
-    this.voidError.set(null);
-    this.service.voidInvoice(this.invoice().id, reason).subscribe({
-      next: (res) => {
-        this.invoice.set(res.data);
-        this.dirty.set(true);
-        this.voiding.set(false);
-        this.voidFormOpen.set(false);
-        this.messageService.add({
-          severity: 'success',
-          summary: '帳單已作廢',
-          detail: '要重新收費請另開一張新帳單',
-        });
-      },
-      // 409 的訊息是後端寫好的完整句子（淨額、堂數包、已作廢），原樣顯示在面板裡
-      error: (err) => {
-        this.voidError.set(err.error?.error || '作廢失敗，請稍後再試');
-        this.voiding.set(false);
-      },
+  /** 作廢確認：疊在詳情上的確認對話框，成功回整張新帳單 */
+  protected openVoidDialog(): void {
+    const ref = this.dialogService.open(VoidInvoiceDialogComponent, {
+      header: '作廢這張帳單？',
+      width: 'var(--dlg-w-md)',
+      modal: true,
+      showHeader: false,
+      appendTo: this.overlayContainer || 'body',
+      data: { invoice: this.invoice() },
+    });
+    ref?.onClose.subscribe((updated: Invoice | undefined) => {
+      if (!updated) return;
+      this.invoice.set(updated);
+      this.dirty.set(true);
+      this.messageService.add({
+        severity: 'success',
+        summary: '帳單已作廢',
+        detail: '要重新收費請另開一張新帳單',
+      });
     });
   }
 
