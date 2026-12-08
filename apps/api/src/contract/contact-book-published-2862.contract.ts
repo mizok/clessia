@@ -211,4 +211,70 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
     });
     expect((await notes()).map((n) => n.user_id)).toEqual([fx.users.self]);
   });
+
+  // ── 審核突變補強（#2914 二讀）──
+  const studentNotes = async () =>
+    (await notes()).filter((n) => n.role === 'student').map((n) => n.user_id);
+  const reset = () =>
+    q("delete from notifications where org_id = $1 and kind = 'contact_book_published'", [
+      fx.orgId,
+    ]);
+
+  it.each([
+    [false, true, '學生停用'],
+    [true, false, '學生帳號停用'],
+  ])('%s／%s（%s）：本人不收，家長照收', async (isActive, accountActive) => {
+    await reset();
+    await q('update students set is_active = $1, account_active = $2 where id = $3', [
+      isActive,
+      accountActive,
+      fx.kids.甲,
+    ]);
+    try {
+      await publish();
+      expect(await studentNotes()).toEqual([]);
+      expect((await notes()).filter((n) => n.role === 'parent')).toHaveLength(2);
+    } finally {
+      await q('update students set is_active = true, account_active = true where id = $1', [
+        fx.kids.甲,
+      ]);
+    }
+  });
+
+  it('發布的人是學生本人：本人不收，家長照收', async () => {
+    await reset();
+    await notifyContactBookPublished(supabase, {
+      orgId: fx.orgId,
+      actorUserId: fx.users.self,
+      classId: fx.classId,
+      className: '國二數學',
+      date: DATE,
+    });
+    expect(await studentNotes()).toEqual([]);
+    expect((await notes()).filter((n) => n.role === 'parent')).toHaveLength(2);
+  });
+
+  it('偏好分角色：學生本人關掉（role student）→ 本人不收；家長 A 不受影響', async () => {
+    await reset();
+    await q(
+      `insert into notification_preferences (user_id, org_id, role, kind, enabled)
+       values ($1, $2, 'student', 'contact_book_published', false)`,
+      [fx.users.self, fx.orgId],
+    );
+    // 同一個帳號的 parent 偏好關掉，不影響他以學生身分收（反向：偏好不能跨角色套）
+    await q(
+      `insert into notification_preferences (user_id, org_id, role, kind, enabled)
+       values ($1, $2, 'student', 'contact_book_published', false)`,
+      [fx.users.A, fx.orgId],
+    );
+    try {
+      await publish();
+      expect(await studentNotes()).toEqual([]);
+      expect((await notes()).filter((n) => n.role === 'parent')).toHaveLength(2);
+    } finally {
+      await q("delete from notification_preferences where org_id = $1 and role = 'student'", [
+        fx.orgId,
+      ]);
+    }
+  });
 });
