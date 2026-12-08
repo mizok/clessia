@@ -138,6 +138,24 @@ async function today(fixture: Parameters<typeof createWorkbenchApp>[0], query = 
 
 describe('GET /api/workbench/today', () => {
   // #2758：逐堂點名分校的「點名缺席，打給家長」—— 只列標 absent 的（沒點名不算，§6），停課的堂不算
+  // 審核席 A5：同一個開始時間的缺席學生依姓名排（fixture 故意倒序：拿掉姓名排序就照插入順序、轉紅）
+  it('逐堂：absent 同一堂的人依姓名排', async () => {
+    const rec = (student_id: string, name: string) => ({
+      event_id: 'event-1',
+      student_id,
+      status: 'absent',
+      students: { name, grade: null, org_id: 'org-1' },
+    });
+    const { body } = await today({
+      mode: 'per_session',
+      sessions: [sessionRow()],
+      attendance: [rec('s-c', '陳丙'), rec('s-a', '王甲'), rec('s-b', '林乙')],
+    });
+    const expected = ['陳丙', '王甲', '林乙'].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+    expect(expected).not.toEqual(['陳丙', '王甲', '林乙']); // 確認 fixture 真的是亂序
+    expect(body.absent.map((a: { studentName: string }) => a.studentName)).toEqual(expected);
+  });
+
   it('逐堂：absent 列點名標缺席的學生（一人一列、缺的堂依時間）＋主要家長；出席、請假、停課那堂、別 org 的學生不列', async () => {
     const ev = (id: string, start: string) => ({
       id,
