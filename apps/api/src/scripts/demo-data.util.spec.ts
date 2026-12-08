@@ -1,12 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEMO_ADMIN_NAME,
   DEMO_ADMIN_USER_ID,
   DEMO_COVERS,
   LOCAL_DATABASE_URL,
   assertLocalDatabaseUrl,
+  KEEP_PARENT_STUDENT_IDS,
+  keepDemoParents,
+  parseKeepParentIds,
   planDemoUsers,
   resolveDemoTarget,
 } from './demo-data.util';
@@ -169,5 +172,65 @@ describe('展示資料的課程封面（#2695）', () => {
     expect(seedDemo).toMatch(/SELECT id INTO v_org FROM public\.organizations WHERE slug = 'demo'/);
     // 註解不算（那行註解本身就寫著「不 RAISE EXCEPTION」）
     expect(seedDemo.replace(/--.*$/gm, '')).not.toMatch(/RAISE\s+EXCEPTION/i);
+  });
+});
+
+describe('保留帳號（#2894）', () => {
+  it('清單：env 優先、去空白去重；env 沒設讀檔；都沒有＝空', () => {
+    expect(parseKeepParentIds(' a, b ,a,', '["z"]')).toEqual(['a', 'b']);
+    expect(parseKeepParentIds(undefined, '["z", "y"]')).toEqual(['z', 'y']);
+    expect(parseKeepParentIds('  ', null)).toEqual([]);
+  });
+
+  /** 迷你替身：記 parents、關聯、角色三份狀態 */
+  function fakeDb(existingParents: Record<string, string> = {}) {
+    const parents = new Map(Object.entries(existingParents));
+    const relations = new Set<string>();
+    const roles = new Set<string>();
+    let seq = 0;
+    return {
+      parents,
+      relations,
+      roles,
+      query: async (sql: string, p: unknown[] = []) => {
+        if (sql.startsWith('select id from public.parents'))
+          return {
+            rows: parents.has(p[1] as string) ? [{ id: parents.get(p[1] as string)! }] : [],
+          };
+        if (sql.includes('insert into public.parents')) {
+          const id = `p${++seq}`;
+          parents.set(p[1] as string, id);
+          return { rows: [{ id }] };
+        }
+        if (sql.includes('parent_student_relations'))
+          for (const s of p[1] as string[]) relations.add(`${p[0]}|${s}`);
+        if (sql.includes('user_roles')) roles.add(p[0] as string);
+        return { rows: [] };
+      },
+    };
+  }
+  const nameOf = async (id: string) => `名-${id}`;
+
+  it('沒列的補（含孩子與角色）；已列的不重複建 parents', async () => {
+    const db = fakeDb({ u2: 'p-old' });
+    await keepDemoParents(db, 'org', ['u1', 'u2'], nameOf);
+    expect([...db.parents.keys()].sort()).toEqual(['u1', 'u2']);
+    expect(db.parents.get('u2')).toBe('p-old');
+    expect(db.relations.size).toBe(2 * KEEP_PARENT_STUDENT_IDS.length);
+    expect([...db.roles].sort()).toEqual(['u1', 'u2']);
+    await keepDemoParents(db, 'org', ['u1', 'u2'], nameOf);
+    expect(db.parents.size).toBe(2);
+    expect(db.relations.size).toBe(2 * KEEP_PARENT_STUDENT_IDS.length);
+  });
+
+  it('清單空：一個查詢都不下', async () => {
+    const db = fakeDb();
+    const spy = vi.spyOn(db, 'query');
+    await keepDemoParents(db, 'org', [], nameOf);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('找不到使用者：拋錯', async () => {
+    await expect(keepDemoParents(fakeDb(), 'org', ['x'], async () => null)).rejects.toThrow('x');
   });
 });
