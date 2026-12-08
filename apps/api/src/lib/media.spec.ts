@@ -7,7 +7,7 @@ import { createMultiOrgDb } from '../test-utils/multi-org-db';
 import { MEDIA_MAX_BYTES, sniffImage } from './media';
 
 /**
- * #2695 分校照片與課程封面的上傳／拿掉。替身：表用 createMultiOrgDb（真的照 org 過濾），
+ * #2695 分校照片的上傳／拿掉（課程封面 12-08 拆掉，只守端點已不在）。替身：表用 createMultiOrgDb（真的照 org 過濾），
  * Storage 用記憶體 Map，可設定上傳或刪除失敗。
  */
 
@@ -17,10 +17,8 @@ const MINE = '00000000-0000-0000-0000-0000000000c1';
 const THEIRS = '00000000-0000-0000-0000-0000000000c2';
 const FOREIGN = '00000000-0000-0000-0000-0000000000c3';
 const COURSE = '00000000-0000-0000-0000-0000000000d1';
-const COURSE_THEIRS = '00000000-0000-0000-0000-0000000000d2';
-/** 沒有課程的分校、沒有班的課程：刪得掉，用來守「刪掉時順手刪圖」 */
+/** 沒有課程的分校：刪得掉，用來守「刪掉時順手刪圖」 */
 const EMPTY_CAMPUS = '00000000-0000-0000-0000-0000000000c4';
-const BARE_COURSE = '00000000-0000-0000-0000-0000000000d3';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
@@ -34,17 +32,7 @@ function setup(opts: { uploadFails?: boolean; removeFails?: boolean; updateFails
       { id: FOREIGN, org_id: OTHER_ORG, name: '別家', photo_path: null },
       { id: EMPTY_CAMPUS, org_id: ORG, name: '木柵', photo_path: 'old/empty.png' },
     ],
-    courses: [
-      { id: COURSE, org_id: ORG, campus_id: MINE, name: '國中數學', cover_path: null },
-      { id: COURSE_THEIRS, org_id: ORG, campus_id: THEIRS, name: '國中英文', cover_path: null },
-      {
-        id: BARE_COURSE,
-        org_id: ORG,
-        campus_id: MINE,
-        name: '國小作文',
-        cover_path: 'old/cover.png',
-      },
-    ],
+    courses: [{ id: COURSE, org_id: ORG, campus_id: MINE, name: '國中數學' }],
     classes: [],
     audit_logs: [],
   });
@@ -85,7 +73,7 @@ function setup(opts: { uploadFails?: boolean; removeFails?: boolean; updateFails
   const client = {
     from: (table: string) => {
       const b = dbClient.from(table) as Record<string, unknown>;
-      return opts.updateFails && (table === 'campuses' || table === 'courses')
+      return opts.updateFails && table === 'campuses'
         ? Object.assign(b, { update: failingUpdate })
         : b;
     },
@@ -209,17 +197,13 @@ describe('DELETE /campuses/:id/photo', () => {
   });
 });
 
-describe('PUT /courses/:id/cover', () => {
-  it('自己分校的課程 → 寫 cover_path', async () => {
+describe('課程封面已拆（擁有者 12-08）', () => {
+  it.each(['PUT', 'DELETE'] as const)('%s /courses/:id/cover → 404，沒碰 Storage', async (m) => {
     const t = setup();
-    expect((await t.send(`/courses/${COURSE}/cover`, PNG, [MINE])).status).toBe(200);
-    expect(t.db.rows('courses').find((r) => r['id'] === COURSE)?.['cover_path']).toMatch(/\.png$/);
-  });
-
-  it('範圍外分校的課程 → 404（跟課程其他寫入一致，#2493 W2）', async () => {
-    const t = setup();
-    expect((await t.send(`/courses/${COURSE_THEIRS}/cover`, PNG, [MINE])).status).toBe(404);
-    expect(t.db.rows('courses').find((r) => r['id'] === COURSE_THEIRS)?.['cover_path']).toBeNull();
+    expect(
+      (await t.send(`/courses/${COURSE}/cover`, m === 'PUT' ? PNG : null, [MINE])).status,
+    ).toBe(404);
+    expect(t.ops).toEqual([]);
   });
 });
 
@@ -246,12 +230,5 @@ describe('#2697 退件補：換圖與刪除時 Storage 的順序', () => {
     const res = await t.request(`/campuses/${EMPTY_CAMPUS}`, { method: 'DELETE' });
     expect(res.status).toBe(200);
     expect(t.ops).toEqual(['remove old/empty.png']);
-  });
-
-  it('刪課程 → 順手刪封面', async () => {
-    const t = setup();
-    const res = await t.request(`/courses/${BARE_COURSE}`, { method: 'DELETE' });
-    expect(res.status).toBe(200);
-    expect(t.ops).toEqual(['remove old/cover.png']);
   });
 });

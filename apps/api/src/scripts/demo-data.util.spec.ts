@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DEMO_ADMIN_NAME,
   DEMO_ADMIN_USER_ID,
-  DEMO_COVERS,
   LOCAL_DATABASE_URL,
   assertLocalDatabaseUrl,
   KEEP_PARENT_STUDENT_IDS,
@@ -80,92 +79,47 @@ describe('demo-data.ts 不對 ba_* 下 SQL（c2）', () => {
 describe('resolveDemoTarget（#2696 遠端旗標）', () => {
   const PROD_DB =
     'postgresql://postgres.abc:pw@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres';
-  const LOCAL_VARS = {
-    SUPABASE_URL: 'http://127.0.0.1:54321',
-    SUPABASE_SECRET_KEY: 'sb_secret_local',
-  };
-  const REMOTE = {
-    DEMO_ALLOW_REMOTE: '1',
-    DEMO_DATABASE_URL: PROD_DB,
-    DEMO_SUPABASE_URL: 'https://abc.supabase.co',
-    DEMO_SUPABASE_SECRET_KEY: 'sb_secret_prod',
-  };
+  const REMOTE = { DEMO_ALLOW_REMOTE: '1', DEMO_DATABASE_URL: PROD_DB };
 
-  it('什麼都沒給：本機 54322＋.dev.vars 的本機 Storage', () => {
-    expect(resolveDemoTarget({}, LOCAL_VARS)).toEqual({
-      databaseUrl: LOCAL_DATABASE_URL,
-      supabaseUrl: 'http://127.0.0.1:54321',
-      supabaseKey: 'sb_secret_local',
-      remote: false,
-    });
+  it('什麼都沒給：本機 54322', () => {
+    expect(resolveDemoTarget({})).toEqual({ databaseUrl: LOCAL_DATABASE_URL, remote: false });
   });
 
   it('沒旗標仍拒非本機：DEMO_DATABASE_URL 指正式站 → 拒', () => {
-    expect(() => resolveDemoTarget({ DEMO_DATABASE_URL: PROD_DB }, LOCAL_VARS)).toThrow();
+    expect(() => resolveDemoTarget({ DEMO_DATABASE_URL: PROD_DB })).toThrow();
   });
 
   it('旗標不是 1（true、yes）一律當沒給 → 照樣拒非本機', () => {
     for (const flag of ['true', 'yes', '0', '']) {
-      expect(() => resolveDemoTarget({ ...REMOTE, DEMO_ALLOW_REMOTE: flag }, LOCAL_VARS)).toThrow();
+      expect(() => resolveDemoTarget({ ...REMOTE, DEMO_ALLOW_REMOTE: flag })).toThrow();
     }
   });
 
   it('不讀 DATABASE_URL：shell 裡有正式站的 DATABASE_URL 也照樣連本機', () => {
-    expect(resolveDemoTarget({ DATABASE_URL: PROD_DB }, LOCAL_VARS).databaseUrl).toBe(
-      LOCAL_DATABASE_URL,
-    );
+    expect(resolveDemoTarget({ DATABASE_URL: PROD_DB }).databaseUrl).toBe(LOCAL_DATABASE_URL);
   });
 
-  it('沒旗標時 .dev.vars 的 SUPABASE_URL 不是本機 → 拒（不會 DB 本機、圖傳正式）', () => {
-    expect(() =>
-      resolveDemoTarget({}, { ...LOCAL_VARS, SUPABASE_URL: 'https://abc.supabase.co' }),
-    ).toThrow(/不是本機/);
+  it('有旗標＋DEMO_DATABASE_URL：放行，remote = true', () => {
+    expect(resolveDemoTarget(REMOTE)).toEqual({ databaseUrl: PROD_DB, remote: true });
   });
 
-  it('有旗標＋三個都給：放行，remote = true', () => {
-    expect(resolveDemoTarget(REMOTE, LOCAL_VARS)).toEqual({
-      databaseUrl: PROD_DB,
-      supabaseUrl: 'https://abc.supabase.co',
-      supabaseKey: 'sb_secret_prod',
-      remote: true,
-    });
+  it('有旗標但 DEMO_DATABASE_URL 是空的（未設、空字串、只有空白）→ 拒，訊息寫缺哪個', () => {
+    for (const v of [undefined, '', '   ']) {
+      expect(() => resolveDemoTarget({ ...REMOTE, DEMO_DATABASE_URL: v })).toThrow(
+        'DEMO_DATABASE_URL',
+      );
+    }
   });
-
-  it.each(['DEMO_DATABASE_URL', 'DEMO_SUPABASE_URL', 'DEMO_SUPABASE_SECRET_KEY'])(
-    '有旗標但 %s 是空的（未設、空字串、只有空白）→ 拒，訊息寫缺哪個',
-    (name) => {
-      for (const v of [undefined, '', '   ']) {
-        expect(() => resolveDemoTarget({ ...REMOTE, [name]: v }, LOCAL_VARS)).toThrow(name);
-      }
-    },
-  );
 
   it('有旗標也不拿 DATABASE_URL 補 DEMO_DATABASE_URL 的缺', () => {
     expect(() =>
-      resolveDemoTarget({ ...REMOTE, DEMO_DATABASE_URL: undefined, DATABASE_URL: PROD_DB }, {}),
+      resolveDemoTarget({ ...REMOTE, DEMO_DATABASE_URL: undefined, DATABASE_URL: PROD_DB }),
     ).toThrow('DEMO_DATABASE_URL');
   });
 });
 
-describe('展示資料的課程封面（#2695）', () => {
+describe('seed-demo.sql', () => {
   const seedDemo = readFileSync(resolve(__dirname, '../../../../supabase/seed-demo.sql'), 'utf8');
-
-  it('六張檔案都在 supabase/demo-media/courses', () => {
-    expect(DEMO_COVERS).toHaveLength(6);
-    for (const { file } of DEMO_COVERS) {
-      expect(() =>
-        readFileSync(resolve(__dirname, '../../../../supabase/demo-media/courses', file)),
-      ).not.toThrow();
-    }
-  });
-
-  it('寫進欄位的四門課，seed-demo 真的有這個課名；國小數學／英文刻意沒配', () => {
-    const courses = DEMO_COVERS.map((c) => c.course).filter(Boolean);
-    expect(courses).toEqual(['國中數學', '國中英文', '國中國文', '國中自然']);
-    for (const name of courses) expect(seedDemo).toContain(`'${name}'`);
-    expect(courses).not.toContain('國小數學');
-    expect(courses).not.toContain('國小英文');
-  });
 
   it('seed-demo 不寫死機構 id，用 slug = demo 查；找不到只 NOTICE 不 RAISE EXCEPTION（#838）', () => {
     expect(seedDemo).not.toContain('11111111-1111-1111-1111-111111111111');

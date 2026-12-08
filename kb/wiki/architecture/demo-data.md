@@ -3,7 +3,7 @@ title: 展示資料 v2：資料故事與逐頁狀態表
 summary: seed-demo.sql 與 db:demo 造出來的那間補習班長什麼樣、相對今天怎麼排，以及每一頁打開時應該看到哪些狀態與筆數；這張表同時是 #2673 的驗收清單。
 category: architecture
 status: active
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [architecture, seed, demo, verification]
 ---
 
@@ -83,16 +83,11 @@ tags: [architecture, seed, demo, verification]
 - **預設只連本機**：預設 `127.0.0.1:54322`，可用 `DEMO_DATABASE_URL` 換，主機不是 `127.0.0.1`／`localhost` 一律拒跑；
   Storage 用 `.dev.vars` 的 `SUPABASE_URL`，也要是本機。**不讀 `DATABASE_URL`**（有些機器的 shell 全域變數裡那個名字是正式站）。
   BETTER_AUTH_SECRET 從 `apps/api/.dev.vars` 讀。
-- **重灌正式 demo 站（擁有者用，#2696）**：`DEMO_ALLOW_REMOTE=1` 加 `DEMO_DATABASE_URL`、`DEMO_SUPABASE_URL`、
-  `DEMO_SUPABASE_SECRET_KEY` **三個都要給**，缺一（含空白）拒跑 —— 只給 DB 會「資料寫正式、圖傳本機」半套。
+- **重灌正式 demo 站（擁有者用，#2696）**：`DEMO_ALLOW_REMOTE=1` 加 `DEMO_DATABASE_URL`（含空白算沒給，拒跑）。
+  db:demo 不碰 Storage（12-08 課程封面拆掉後，原本也要給的 `DEMO_SUPABASE_URL`／`DEMO_SUPABASE_SECRET_KEY` 一起拿掉）。
   旗標只認 `1`。跑之前印一行「⚠ 遠端目標：<主機>」。
 - **機構用 `slug = 'demo'` 查**，不寫死 id：正式 demo 站的 demo 機構 id（`8883bb44-…`）跟本機 `seed.sql` 的
   `11111111-…` 不同。`seed-demo.sql` 同樣用 slug 查，找不到只 `RAISE NOTICE` 後整段略過（不 RAISE EXCEPTION，#838）。
-- **課程封面（#2695）**：`supabase/demo-media/courses/` 六張 512px JPG 傳進 bucket `media`，固定路徑
-  `<org>/courses/demo/<檔名>`（upsert，重跑不會越傳越多），對得到課名的寫 `courses.cover_path`：
-  國中數學／英文／國文／自然。國小作文、高中數學展示資料沒有這兩門課（圖只傳不寫）；國小數學／英文**刻意不配圖**，
-  留著當「沒封面」的樣子（計畫席 12-03）。分校門口照暫不用（擁有者 12-02 晚）。重套 `seed-demo.sql` 會清掉課程，
-  封面欄位跟著沒了，要再跑一次 db:demo。
 - 人員、主任（固定名林文哲）、28 戶既有家長補 `ba_user.name`／`phone`；家長電話＝主要孩子的
   `students.emergency_contact_phone`（seed-demo 寫在那裡給它讀），老師兼家長的游佩珊用家長電話。
 - 7 戶沒帳號的：admin plugin `createUser`（不給密碼），email `demo-parent-<電話>@demo.clessia.app`，

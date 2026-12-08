@@ -14,8 +14,6 @@ export interface Course {
   description: string | null;
   isActive: boolean;
   gradeLevels: string[];
-  /** 課程封面網址（#2695）。null = 沒圖 */
-  coverUrl: string | null;
   createdAt: string;
   updatedAt: string;
   /** 列表才有（#1314 (c)）：進行中的班數（啟用且未結束，套分校範圍）。單筆不帶 */
@@ -77,11 +75,6 @@ export class CoursesService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = environment.apiUrl;
   private readonly endpoint = `${this.baseUrl}/api/courses`;
-
-  /** 封面的上傳／移除端點（#2695，給 image-upload-field） */
-  coverEndpoint(id: string): string {
-    return `${this.endpoint}/${id}/cover`;
-  }
 
   list(params?: CourseQueryParams): Observable<CourseListResponse> {
     return this.http.get<CourseListResponse>(this.endpoint, {
