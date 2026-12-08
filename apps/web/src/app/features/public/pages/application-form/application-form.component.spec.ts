@@ -203,7 +203,7 @@ describe('ApplicationFormComponent', () => {
     await c.submit();
     await settle();
     let arrive!: (v: PublicCatalog) => void;
-    api.catalog.mockImplementation(() => new Promise<PublicCatalog>((r) => (arrive = r)));
+    api.catalog.mockReturnValue(new Promise<PublicCatalog>((r) => (arrive = r)));
     c.again();
     await settle();
     const skeleton = () =>
@@ -399,7 +399,7 @@ describe('ApplicationFormComponent', () => {
     expect(text()).toContain('國小數學 B 班 · 週六 09:00 · 已額滿 · 登記候補');
     // 擁有者 12-08：全部候補的「接下來」講候補，不寫審核與繳費單
     expect(text()).toContain('你選的班目前都額滿，已經幫你排進候補名單');
-    expect(text()).toContain('有空位時，補習班會打 0912345678聯絡你');
+    expect(text()).toContain('有空位時，補習班會打 0912345678 聯絡你');
     const next = text().split('接下來')[1]!.split('有問題直接打給我們')[0]!;
     expect(next).not.toContain('繳費單');
   });
