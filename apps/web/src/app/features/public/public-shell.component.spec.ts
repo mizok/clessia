@@ -354,15 +354,15 @@ describe('PublicShellComponent', () => {
   });
 
   // 擁有者 12-08：表單每次打開自己重抓目錄，殼層不預抓（取代 12-04 的手機預抓）
-  it('殼層不抓課程目錄（手機、桌機都是）', async () => {
-    for (const mobile of [true, false]) {
-      const { go } = await setup(mobile);
-      await go('/login');
-      expect(
-        TestBed.inject(HttpTestingController).match((r) => r.url.endsWith('/api/public/catalog')),
-      ).toHaveLength(0);
-      TestBed.resetTestingModule();
-    }
+  it.each([
+    ['手機', true],
+    ['桌機', false],
+  ])('%s：殼層不抓課程目錄', async (_label, mobile) => {
+    const { go } = await setup(mobile);
+    await go('/login');
+    expect(
+      TestBed.inject(HttpTestingController).match((r) => r.url.endsWith('/api/public/catalog')),
+    ).toHaveLength(0);
   });
 
   describe('補習班名稱', () => {
