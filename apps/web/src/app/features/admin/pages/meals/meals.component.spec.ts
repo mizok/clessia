@@ -3,7 +3,7 @@ import { DialogService } from 'primeng/dynamicdialog';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
-import { Subject, of, throwError } from 'rxjs';
+import { Subject, of, throwError, type Observable } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -68,7 +68,9 @@ describe('MealsComponent', () => {
     ),
   };
   const billingRuns = { run: vi.fn() };
-  const dialogOpen = vi.fn((_c?: unknown, _o?: unknown) => ({ onClose: of(undefined) }));
+  const dialogOpen = vi.fn((_c?: unknown, _o?: unknown) => ({
+    onClose: of(undefined) as Observable<unknown>,
+  }));
   const sessions = { list: vi.fn((_p?: unknown) => of({ data: [] as { sessionDate: string }[] })) };
 
   beforeEach(async () => {
@@ -103,6 +105,168 @@ describe('MealsComponent', () => {
     // 進頁預設是月總覽；既有的「當日名單」測試從點進今天那天開始
     component['openDay']('2026-10-14');
     await fixture.whenStable();
+  });
+
+  describe('月總覽（進頁預設）', () => {
+    const rec = (date: string, over: Partial<MealRosterRow> = {}) =>
+      row({
+        mealDate: date,
+        recordId: `r-${date}-${over.studentId ?? 's1'}`,
+        ordered: true,
+        chargeable: true,
+        unitPrice: 65,
+        ...over,
+      });
+    const q = (id: string) =>
+      fixture.nativeElement.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
+    const all = (id: string) =>
+      Array.from(fixture.nativeElement.querySelectorAll(`[data-testid="${id}"]`)) as HTMLElement[];
+    const enter = async (records: MealRosterRow[], sessionDates: string[]) => {
+      meals.range.mockReturnValue(of(roster(records)));
+      sessions.list.mockReturnValue(
+        of({ data: sessionDates.map((sessionDate) => ({ sessionDate })) }),
+      );
+      component['backToMonth']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+
+    it('新開頁面是月總覽：不打 roster，打整月區間與課表（頂欄分校、scheduled+completed）', async () => {
+      TestBed.resetTestingModule();
+      meals.roster.mockClear();
+      meals.range.mockClear();
+      sessions.list.mockClear();
+      await TestBed.configureTestingModule({
+        imports: [MealsComponent],
+        providers: [
+          MessageService,
+          provideRouter([]),
+          { provide: MealsService, useValue: meals },
+          { provide: BillingRunsService, useValue: billingRuns },
+          { provide: SessionsService, useValue: sessions },
+          { provide: DialogService, useValue: { open: dialogOpen } },
+          { provide: OverlayContainerService, useValue: { getContainer: () => null } },
+          ...campusProviders,
+          { provide: SystemClockService, useValue: { todayTaipei: today } },
+        ],
+      }).compileComponents();
+      const f = TestBed.createComponent(MealsComponent);
+      f.componentRef.setInput('page', { label: '餐費管理' });
+      await f.whenStable();
+      f.detectChanges();
+
+      expect(meals.roster).not.toHaveBeenCalled();
+      expect(meals.range.mock.calls.map((c) => c[0])).toContainEqual(
+        expect.objectContaining({
+          dateFrom: '2026-10-01',
+          dateTo: '2026-10-31',
+          campusId: 'campus-1',
+          pageSize: 100,
+        }),
+      );
+      expect(sessions.list.mock.calls[0]![0]).toMatchObject({
+        from: '2026-10-01',
+        to: '2026-10-31',
+        campusIds: ['campus-1'],
+        statuses: ['scheduled', 'completed'],
+      });
+      expect(f.nativeElement.querySelector('[data-testid="month-title"]').textContent).toContain(
+        '10 月',
+      );
+    });
+
+    it('一天一列：只列有課或有記錄的日子；三種狀態＋訂／收費份數＋小計，今天有標記', async () => {
+      await enter(
+        [
+          rec('2026-10-12'),
+          rec('2026-10-12', { studentId: 's2', chargeable: false }),
+          rec('2026-10-13', { settled: true }),
+        ],
+        ['2026-10-12', '2026-10-13', '2026-10-14', '2026-10-15'],
+      );
+
+      const rows = all('month-day');
+      expect(rows.map((r) => r.getAttribute('data-date'))).toEqual([
+        '2026-10-12',
+        '2026-10-13',
+        '2026-10-14',
+        '2026-10-15',
+      ]);
+      const states = all('month-day-state').map((e) => e.textContent!.trim());
+      expect(states).toEqual(['勾了 2 份', '已開帳單', '還沒勾', '還沒勾']);
+      expect(states.join()).not.toContain('部分');
+      const first = rows[0]!.textContent!.replace(/\s+/g, ' ');
+      expect(first).toContain('訂 2 份');
+      expect(first).toContain('要收費 1 份');
+      expect(first).toContain('NT$ 65');
+      expect(all('month-today')).toHaveLength(1);
+      expect(rows[2]!.contains(q('month-today'))).toBe(true);
+    });
+
+    it('換月：上一個月／下一個月重打那個月；標題跟著變', async () => {
+      await enter([], []);
+      meals.range.mockClear();
+      (q('month-prev') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(q('month-title')!.textContent).toContain('9 月');
+      expect(meals.range.mock.calls[0]![0]).toMatchObject({
+        dateFrom: '2026-09-01',
+        dateTo: '2026-09-30',
+      });
+
+      (q('month-next') as HTMLButtonElement).click();
+      (q('month-next') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(q('month-title')!.textContent).toContain('11 月');
+    });
+
+    it('點一列：進那天的勾選名單，頂上「回 10 月總覽」；點回去又是總覽', async () => {
+      await enter([rec('2026-10-12')], ['2026-10-12']);
+      meals.roster.mockClear();
+
+      (q('month-day') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(meals.roster).toHaveBeenCalledWith('2026-10-12', 'campus-1');
+      expect(q('month-days')).toBeNull();
+      expect(q('back-to-month')!.textContent).toContain('回 10 月總覽');
+
+      (q('back-to-month') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(q('month-days')).not.toBeNull();
+    });
+
+    it('日曆鈕開對話框（帶有記錄的日子），選了日期就進那天的名單', async () => {
+      await enter([rec('2026-10-12')], ['2026-10-12', '2026-10-20']);
+      dialogOpen.mockReturnValue({ onClose: of('2026-10-20') });
+      meals.roster.mockClear();
+
+      (q('open-calendar') as HTMLButtonElement).click();
+
+      expect(dialogOpen).toHaveBeenCalledTimes(1);
+      expect(dialogOpen.mock.calls[0]![1]).toMatchObject({ data: { markedDates: ['2026-10-12'] } });
+      expect(meals.roster).toHaveBeenCalledWith('2026-10-20', 'campus-1');
+    });
+
+    it('日曆對話框取消：留在總覽，不打 roster', async () => {
+      await enter([], ['2026-10-12']);
+      meals.roster.mockClear();
+      (q('open-calendar') as HTMLButtonElement).click();
+      expect(meals.roster).not.toHaveBeenCalled();
+      expect(q('month-days')).not.toBeNull();
+    });
+
+    it('讀不到：顯示載入失敗，不是空月份', async () => {
+      meals.range.mockReturnValue(throwError(() => new Error('x')));
+      component['backToMonth']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('載入失敗');
+    });
   });
 
   describe('區間匯出 CSV（#1314 ME3）', () => {
@@ -766,6 +930,9 @@ describe('MealsComponent', () => {
 
   describe('區間查詢', () => {
     it('點進一天走 roster；整頁名單不走 range', () => {
+      meals.roster.mockClear();
+      meals.range.mockClear();
+      component['openDay']('2026-10-15');
       expect(meals.roster).toHaveBeenCalled();
       // range 只剩月摘要那支（整月、pageSize 1），名單本身不走 range
       expect(
@@ -791,13 +958,14 @@ describe('MealsComponent', () => {
       expect(params.dateTo).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     });
 
-    it('從區間切回月總覽：打整月的區間 API（逐頁）與課表，不打 roster', () => {
+    it('從區間切回月總覽：打整月的區間 API（逐頁）與課表，不打 roster', async () => {
       component['switchMode']('range');
       meals.range.mockClear();
       meals.roster.mockClear();
       sessions.list.mockClear();
 
       component['switchMode']('month');
+      await fixture.whenStable();
 
       expect(meals.roster).not.toHaveBeenCalled();
       expect(sessions.list).toHaveBeenCalledTimes(1);
