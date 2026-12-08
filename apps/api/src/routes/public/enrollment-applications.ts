@@ -3,7 +3,12 @@ import { notifyNewApplication } from '../../lib/notify-events';
 import { waitUntilFrom } from '../../lib/wait-until';
 
 import type { AppEnv } from '../../index';
-import { isOpenClass, takenSeats, type Row } from '../../lib/catalog-class';
+import {
+  ENROLLABLE_CLASS_SELECT,
+  isEnrollableClass,
+  takenSeats,
+  type Row,
+} from '../../lib/catalog-class';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import {
@@ -13,6 +18,7 @@ import {
   guardSubmission,
   hasContact,
   insertApplication,
+  recentTargets,
 } from './application-common';
 
 /**
@@ -22,8 +28,10 @@ import {
  * 那是首次收款時的事（rules/enrollment-rules.md 1.4），而且讓匿名請求建帳號是最大的濫用面。
  * 管理員在審核頁（#1245）聯絡過才走既有的建檔與報名流程。
  *
- * **班與額滿一律伺服器判定**：班要是部署 org 的、開放中的（同公開目錄），任一不符整筆不寫；
+ * **班與額滿一律伺服器判定**：班要是部署 org 的「可報名班」（`isEnrollableClass`，同公開目錄），任一不符整筆不寫；
  * 額滿（同目錄的名額算法）的那幾班記成候補（使用者 10-03 裁）。
+ * 期望開始日要在今天～所選班最早的結束日之間（擁有者 12-08）。
+ * 同一聯絡方式 7 天內對同一班重送 → 200「已收到」、不新增；有新的班只寫新的（擁有者 12-08）。
  *
  * 防濫用（Turnstile／rate limit／honeypot）在 #1126；正式環境 `PUBLIC_ORG_SLUG` 沒設之前這支是關著的。
  */
@@ -44,6 +52,8 @@ const CreatedSchema = z
     id: DbUuidSchema,
     /** 送出當下額滿、記成候補的班 —— 成功頁要講清楚 */
     waitlistClassIds: z.array(DbUuidSchema),
+    /** true＝這些班 7 天內已經收過同一聯絡方式的申請，這次沒有新增（回 200） */
+    alreadyReceived: z.boolean(),
   })
   .openapi('PublicEnrollmentApplicationCreated');
 
@@ -58,9 +68,13 @@ app.openapi(
     summary: '公開報名送出（免登入；寫成待聯絡的申請，不建帳號）',
     request: { body: { content: { 'application/json': { schema: CreateApplicationSchema } } } },
     responses: {
+      200: {
+        description: '7 天內已收過（不新增）',
+        content: { 'application/json': { schema: CreatedSchema } },
+      },
       201: { description: '已送出', content: { 'application/json': { schema: CreatedSchema } } },
       400: {
-        description: '班不開放／聯絡方式缺',
+        description: '班不開放／聯絡方式缺／期望開始日不在範圍',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       429: {
@@ -88,7 +102,7 @@ app.openapi(
     const guard = await guardSubmission(c, body, 'enrollment');
     // honeypot：回假成功、不寫 —— 不讓機器人知道被擋
     if (guard.kind === 'honeypot')
-      return c.json({ id: crypto.randomUUID(), waitlistClassIds: [] }, 201);
+      return c.json({ id: crypto.randomUUID(), waitlistClassIds: [], alreadyReceived: false }, 201);
     if (guard.kind === 'reject') {
       if (guard.status === 429) {
         c.header('Retry-After', String(guard.retryAfterSeconds));
@@ -104,14 +118,13 @@ app.openapi(
     const today = getCurrentTaipeiDateString();
     const { data: rows, error } = await supabase
       .from('classes')
-      .select('id, max_students, is_active, end_date, is_public_enrollment, courses(is_active)')
+      .select(ENROLLABLE_CLASS_SELECT)
       .eq('org_id', orgId)
       .in('id', classIds);
     if (error) return failed();
     const open = new Map(
       ((rows ?? []) as Row[])
-        // #1665 Q5：行政關掉公開報名的班，公開端跟「沒有這個班」一樣
-        .filter((row) => isOpenClass(row, today) && row['is_public_enrollment'] === true)
+        .filter((row) => isEnrollableClass(row, today, true))
         .map((row) => [row['id'] as string, row]),
     );
     // 別 org、不存在、停用、已結束、課程停用 —— 都跟「沒有這個班」一樣回（不透露哪一種）
@@ -122,10 +135,48 @@ app.openapi(
       );
     }
 
+    const start = body.preferredStartDate;
+    if (start && start < today) {
+      return c.json(
+        { error: '期望開始日已經過了，請選今天或之後的日期', code: 'INVALID_START_DATE' },
+        400,
+      );
+    }
+    // 所選班裡最早結束的那班：開始日不能晚於它的結束日
+    const firstEnding = classIds
+      .map((cid) => open.get(cid)!)
+      .filter((row) => !!row['end_date'])
+      .sort((a, b) => (a['end_date'] as string).localeCompare(b['end_date'] as string))[0];
+    if (start && firstEnding && start > firstEnding['end_date']) {
+      const [, m, d] = (firstEnding['end_date'] as string).split('-').map(Number);
+      return c.json(
+        {
+          error: `「${firstEnding['name']}」${m}/${d} 就結束了，期望開始日請選在這之前`,
+          code: 'INVALID_START_DATE',
+        },
+        400,
+      );
+    }
+
     const { taken, error: countError } = await takenSeats(supabase, orgId, classIds);
     if (countError) return failed();
     const isFull = (cid: string) =>
       (taken.get(cid) ?? 0) >= (open.get(cid)!['max_students'] as number);
+
+    const recent = await recentTargets(supabase, orgId, 'enrollment', body.parent);
+    if (!recent) return failed();
+    const fresh = classIds.filter((cid) => !recent.has(cid));
+    // 全部 7 天內都送過 → 回「已收到」那筆，不新增
+    if (fresh.length === 0) {
+      return c.json(
+        {
+          id: recent.get(classIds[0]!)!,
+          waitlistClassIds: classIds.filter(isFull),
+          alreadyReceived: true,
+        },
+        200,
+      );
+    }
 
     const applicationId = await insertApplication(
       supabase,
@@ -133,7 +184,7 @@ app.openapi(
       'enrollment',
       body,
       { preferred_start_date: body.preferredStartDate ?? null, client_ip_hash: guard.ipHash },
-      classIds.map((cid) => ({ class_id: cid, is_waitlist: isFull(cid) })),
+      fresh.map((cid) => ({ class_id: cid, is_waitlist: isFull(cid) })),
     );
     if (!applicationId) return failed();
 
@@ -143,13 +194,16 @@ app.openapi(
       applicationId,
       kind: 'enrollment',
       studentName: body.student.name,
-      classIds: classIds,
+      classIds: fresh,
     });
     const wu = waitUntilFrom(c);
     if (wu) wu(job);
     else await job;
 
-    return c.json({ id: applicationId, waitlistClassIds: classIds.filter(isFull) }, 201);
+    return c.json(
+      { id: applicationId, waitlistClassIds: classIds.filter(isFull), alreadyReceived: false },
+      201,
+    );
   },
 );
 

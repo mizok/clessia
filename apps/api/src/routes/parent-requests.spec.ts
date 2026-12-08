@@ -129,6 +129,7 @@ beforeEach(() => {
 function seed(
   extraEnrollments: Record<string, unknown>[] = [],
   renewals: Record<string, unknown>[] = [],
+  extraTrials: Record<string, unknown>[] = [],
 ) {
   const db = createMultiOrgDb({
     renewal_requests: renewals,
@@ -141,6 +142,7 @@ function seed(
       ...extraEnrollments,
     ],
     trial_requests: [
+      ...extraTrials,
       trial(6),
       trial(7, {
         status: 'scheduled',
@@ -269,6 +271,18 @@ describe('GET /api/parent-requests', () => {
       ],
     });
     expect(body.data.find((a: { id: string }) => a.id === id(3)).trial).toBeNull();
+  });
+
+  // 擁有者 12-08：家長申請時就選班 —— 待處理也有 class_id。「已安排」看試聽單，列表寫班名
+  it('待處理、已選班、還沒開試聽單：trial 是 null、classId 是那班、列表寫班名', async () => {
+    const pending = trial(8, { class_id: 'cls-3', trial_class: { name: '國小英文 B 班' } });
+    const body = (await (await call(seed([], [], [pending]), '/')).json()) as any;
+    expect(body.data.find((a: { id: string }) => a.id === id(8))).toMatchObject({
+      status: 'pending',
+      classId: 'cls-3',
+      trial: null,
+      target: { name: '國小英文 B 班', campusName: '大安分校' },
+    });
   });
 
   // 替身不解析 select 字串：拿掉這幾段替身照樣回 fixture 上的值，要直接攔字串

@@ -13,11 +13,31 @@ import type { AppEnv } from '../../index';
 
 const GRADES = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'J1', 'J2', 'J3', 'S1', 'S2', 'S3'] as const;
 
-/** 台灣手機：去掉空白與連字號後是 09 開頭 10 碼 */
-const MobileSchema = z
-  .string()
-  .transform((v) => v.replace(/[\s-]/g, ''))
-  .pipe(z.string().regex(/^09\d{8}$/, '手機號碼格式不正確'));
+/**
+ * 電話正規化（擁有者 12-08）：收 09 手機、0X 市話、+ 開頭國際碼；**分機不收**（#、ext、轉 都不是合法字元）。
+ * 去掉空白、連字號、括號；`+886` 換回國內格式（`+886 912…` ＝ `0912…`），同一支電話不管怎麼寫都存成同一個字串
+ * —— 限流與去重靠它比對。回 null＝格式不對。
+ */
+export function normalizePhone(raw: string): string | null {
+  let v = raw.replace(/[\s\-()]/g, '');
+  if (v.startsWith('+886')) v = '0' + v.slice(4).replace(/^0/, '');
+  if (/^09\d{8}$/.test(v)) return v; // 手機
+  if (/^0[2-8]\d{7,8}$/.test(v)) return v; // 市話：區碼＋號碼共 9–10 碼
+  if (/^\+[1-9]\d{6,14}$/.test(v)) return v; // 其他國家（E.164）
+  return null;
+}
+
+export const PHONE_FORMAT_ERROR =
+  '電話格式不正確：請填手機、市話（含區碼）或 + 開頭的國際號碼，不用填分機';
+
+const PhoneSchema = z.string().transform((v, ctx) => {
+  const phone = normalizePhone(v);
+  if (!phone) {
+    ctx.addIssue({ code: 'custom', message: PHONE_FORMAT_ERROR });
+    return z.NEVER;
+  }
+  return phone;
+});
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 
@@ -27,7 +47,7 @@ export const ApplicantFields = {
     name: text(50),
     // 轉小寫（#1335，使用者 10-23 裁）：寫入與限流比對同源。舊資料不 backfill，比對端用 ilike 接住
     email: z.string().trim().toLowerCase().email().max(254).optional(),
-    phone: MobileSchema.optional(),
+    phone: PhoneSchema.optional(),
     relation: z.enum(['father', 'mother', 'other']),
   }),
   student: z.object({
@@ -52,11 +72,14 @@ export const ApplicantFields = {
  * c12 不准用 Workers KV／Durable Objects／Cloudflare Rate Limiting。
  */
 export const RATE_LIMITS = {
-  /** 同一來源（IP hash）一小時內，報名＋試聽合計 */
-  perSourcePerHour: 5,
-  /** 同一聯絡方式（手機或 Email）24 小時內，同類型 */
-  perContactPerDay: 3,
+  /** 同一來源（IP hash）一小時內，報名＋試聽合計（擁有者 12-08 放寬：5 → 20） */
+  perSourcePerHour: 20,
+  /** 同一聯絡方式（手機或 Email）24 小時內，同類型（擁有者 12-08 放寬：3 → 10） */
+  perContactPerDay: 10,
 } as const;
+
+/** 去重窗（擁有者 12-08）：同一聯絡方式 7 天內對同一班／同一課程重送，不再新增 */
+export const DEDUPE_DAYS = 7;
 
 /** 只存 HMAC：數得出「同一個來源」，表裡沒有可還原的 IP（個資） */
 export async function hashClientIp(ip: string, secret: string): Promise<string> {
@@ -143,7 +166,7 @@ export async function createAltchaChallenge(c: Context<AppEnv>): Promise<Challen
  * —— altcha 3.2.4 widget 原始碼 `dist/main/altcha.js` 的 verify()。過期、簽章不符、解錯都由
  * `verifySolution` 判；格式壞掉（含 widget test 模式的 `challenge: null`）一律當沒通過。
  *
- * ponytail: 沒有重放防護 —— 同一份解答 10 分鐘內可重送；速率限制（來源每小時 5、聯絡方式每天 3）
+ * ponytail: 沒有重放防護 —— 同一份解答 10 分鐘內可重送；速率限制（來源每小時 20、聯絡方式每天 10）
  * 已經壓住重送能拿到的額度。出現濫用時加一張 Postgres 表記用過的 signature、過期就刪（不用 KV，c12）。
  */
 export async function verifyAltchaPayload(c: Context<AppEnv>, payload: string): Promise<boolean> {
@@ -270,12 +293,7 @@ export async function guardSubmission(
       .select('id', { count: 'exact', head: true })
       .eq('org_id', orgId);
     let query =
-      column === 'parent_email'
-        ? base.ilike(
-            column,
-            value.replace(/[\\%_]/g, (ch) => `\\${ch}`),
-          )
-        : base.eq(column, value);
+      column === 'parent_email' ? base.ilike(column, escapeIlike(value)) : base.eq(column, value);
     query = query.gte('created_at', new Date(now - sinceMs).toISOString());
     if (sameKind) query = query.eq('kind', kind);
     const { count: n, error } = await query;
@@ -308,6 +326,57 @@ export async function guardSubmission(
   if (captcha) return captcha;
 
   return { kind: 'pass', ipHash };
+}
+
+/** ilike 的萬用字元（\ % _）要跳脫，不然 a_b@x.test 會連 axb@x.test 一起算 */
+const escapeIlike = (value: string) => value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+
+/**
+ * 去重（擁有者 12-08）：同一支電話或同一個 Email，近 7 天、同類型送過的申請已經指到哪些班（`class_id`）
+ * 或課程（`course_id`）。回 `{ targets: id → 那筆申請 id }`；查不出來回 null（呼叫端當 500）。
+ */
+export async function recentTargets(
+  supabase: SupabaseClient,
+  orgId: string,
+  kind: 'enrollment' | 'trial',
+  contact: { phone?: string; email?: string },
+): Promise<Map<string, string> | null> {
+  const since = new Date(Date.now() - DEDUPE_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const appIds = new Set<string>();
+  for (const [column, value] of [
+    ['parent_phone', contact.phone],
+    ['parent_email', contact.email],
+  ] as const) {
+    if (!value) continue;
+    const base = supabase
+      .from('public_applications')
+      .select('id')
+      .eq('org_id', orgId)
+      .eq('kind', kind)
+      .gte('created_at', since);
+    const { data, error } = await (column === 'parent_email'
+      ? base.ilike(column, escapeIlike(value))
+      : base.eq(column, value));
+    if (error) return null;
+    for (const row of (data ?? []) as Array<{ id: string }>) appIds.add(row.id);
+  }
+  const targets = new Map<string, string>();
+  if (appIds.size === 0) return targets;
+  // ponytail: 一個聯絡方式 7 天內的申請受每天 10 筆限流壓著，最多七十筆，`.in` 不會 414
+  const { data, error } = await supabase
+    .from('public_application_targets')
+    .select('application_id, class_id, course_id')
+    .in('application_id', [...appIds]);
+  if (error) return null;
+  for (const t of (data ?? []) as Array<{
+    application_id: string;
+    class_id: string | null;
+    course_id: string | null;
+  }>) {
+    const id = t.class_id ?? t.course_id;
+    if (id) targets.set(id, t.application_id);
+  }
+  return targets;
 }
 
 export const ApplicationErrorSchema = z

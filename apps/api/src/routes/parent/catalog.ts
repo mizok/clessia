@@ -10,7 +10,7 @@ import {
   CatalogClassSchema,
   byCourseThenClass,
   catalogClassSelect,
-  isOpenClass,
+  isEnrollableClass,
   liveSchedules,
   one,
   toCatalogClass,
@@ -100,7 +100,10 @@ app.openapi(
 
     // ponytail: 結束日與「今天在籍」在記憶體算 —— 一間補習班的開課班是幾十到幾百班
     const isEnrolled = (row: Row) => countEnrolledOn(ranges, row['id'], today) > 0;
-    const classes = ((classResult.data ?? []) as Row[]).filter((row) => isOpenClass(row, today));
+    // 可報名班（擁有者 12-08，家長端不看 is_public_enrollment）
+    const classes = ((classResult.data ?? []) as Row[]).filter((row) =>
+      isEnrollableClass(row, today, false),
+    );
     // 撞時間：拿孩子今天在籍的班（不管還開不開放）今天仍有效的時段比；同一天、時間區間有重疊才算（接著上不算）
     const mySlots = ((classResult.data ?? []) as Row[]).filter(isEnrolled).flatMap((row) =>
       liveSchedules(row, today).map((s) => ({

@@ -1941,7 +1941,7 @@ WEB_URL=http://localhost:4200 LOGIN_EMAIL=admin@demo.clessia.app \
 - [[specs/sitemap/admin/sessions]] —— 最複雜的一頁，7 支對話框、依列狀態而異的選單
 - [[specs/sitemap/parent/attendance]] —— 另一個角色
 - [[specs/sitemap/public/login]] —— 條件式元素最多的一頁（五種狀態各量一次，全靠網址參數切換）
-- [[specs/sitemap/public/trial]] —— **佔位殼**長什麼樣、怎麼寫（`<main>` 內 0 個互動元素）
+- [[specs/sitemap/public/qr-checkin]] —— **佔位殼**長什麼樣、怎麼寫（`<main>` 內 0 個互動元素；/trial、/enrollment 12-08 起已是真表單）
 - [[specs/sitemap/_shared/shell-layout]]（登入後三角色共用）／
   [[specs/sitemap/_shared/public-shell]]（公開六頁共用，**跟前者是兩個不同的外框**）／
   [[specs/sitemap/_shared/attendance-roster-panel]]

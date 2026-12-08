@@ -26,8 +26,9 @@ tags: [specs, parent, trial]
 ### 新增申請流程
 
 1. 選擇孩子（若有多個）
-2. 選擇想試聽的課程（可多選）
-   - 以課程分組顯示可試聽的開課班
+2. 選擇想試聽的班（可多選；擁有者 2026-12-08 起**選班不選課程**）
+   - 以課程分組顯示**可試聽班**（可報名、班開放試聽，見 [[rules/enrollment-rules]] §1）
+   - 同一門課一次選一個班（API 400 `SAME_COURSE`「同一門課選一個班試聽就好」）
    - 排除孩子已報名的課程
    - 標記為「推薦加選」的課程優先顯示
 3. 填寫方便的時段（可選）
@@ -64,10 +65,10 @@ tags: [specs, parent, trial]
 
 ## 資料依賴
 
-| 操作 | 資料表                                                            |
-| ---- | ----------------------------------------------------------------- |
-| 讀取 | `trial_requests`, `students`, `courses`, `classes`, `enrollments` |
-| 寫入 | `trial_requests`                                                  |
+| 操作 | 資料表                                                                                                                 |
+| ---- | ---------------------------------------------------------------------------------------------------------------------- |
+| 讀取 | `trial_requests`, `students`, `courses`, `classes`, `enrollments`                                                      |
+| 寫入 | `trial_requests`（`POST /api/me/trial-requests` 的 body 是 `classIds`，一班一筆，寫 `class_id`＋由班推的 `course_id`） |
 
 ## PRD 參考
 

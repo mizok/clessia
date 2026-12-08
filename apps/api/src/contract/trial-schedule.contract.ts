@@ -367,7 +367,8 @@ run('安排試聽對真 DB', () => {
     });
     expect(await stateOf(req)).toEqual(
       status === 'pending'
-        ? { status, class_id: null, invoice_id: null, sessions: [] }
+        ? // 退回待處理留著班（擁有者 12-08：班是申請時選的）
+          { status, class_id: klass, invoice_id: null, sessions: [] }
         : // 取消留著班與作廢的單當紀錄
           { status, class_id: klass, invoice_id: s.invoiceId, sessions: [] },
     );

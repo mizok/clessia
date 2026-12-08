@@ -3,7 +3,7 @@ title: 公開試聽申請、我要報名表單照 A6（設計稿）
 summary: 公開試聽申請、我要報名表單照 A6，已全部實作上線（#1637；實作單 #1665 於 10-22 結案）：/trial、/enrollment 前端頁（#1677）、public_applications 與 /api/public/*、機器人驗證預設自架 ALTCHA 可切 Turnstile（#1669）、班級「開放公開報名」旗標與老師暱稱（#1672）、申請保存 6 個月由 pg_cron 刪除（#1670）、送出後通知管理員（#1711）、行政收件頁照 A6（#1894）。本頁保留裁定（Q1–Q6、Q5′、Q6′、Q4′）與 §7 明列不做的項目。
 category: spec
 status: active
-updated: 2026-12-03
+updated: 2026-12-08
 tags: [specs, public, trial, enrollment, a6, security, privacy, migration]
 ---
 
@@ -188,7 +188,7 @@ A6 的個資聲明（`D/pub-trial.html:174-177`）寫「保存 6 個月，可以
 - **widget payload 格式**：altcha 3.2.4 `dist/main/altcha.js` 的 `verify()` 交出 `btoa(JSON.stringify({ challenge: { parameters, signature }, solution }))`；只有題目帶 `_version: 1` 時才改出 v1 格式。test 模式交 `{ challenge: null, … }`，API 拒收。
 - **widget 3.x 解的是不是 lib v2 題目**：是。widget 內建的就是 lib v2 的 `createChallenge`／`solveChallengeWorkers`（`dist/lib/index.js`），counterMode `uint32`。
 
-**刻意不做重放防護表**：同一份解答在 10 分鐘有效期內可以重送。不另建「用過的題目」表，因為速率限制已經把同一來源壓在每小時 5 筆、同一聯絡方式每天 3 筆，重送拿不到更多額度。（Email 不分大小寫：寫入時轉小寫、比對用跳脫過萬用字元的 `ilike`，舊資料不 backfill 也算得到，#1335。）程式碼用 `ponytail:` 註解寫明這個上限與升級路徑：出現濫用時，加一張 Postgres 表記錄用過的 signature，過期就刪。（README 有 `/docs/store.md`，可以參考它的介面，但儲存一律放 Postgres，不用 KV，c12。）
+**刻意不做重放防護表**：同一份解答在 10 分鐘有效期內可以重送。不另建「用過的題目」表，因為速率限制已經把同一來源壓在每小時 20 筆、同一聯絡方式每天 10 筆（擁有者 12-08 從 5／3 放寬），重送拿不到更多額度。（Email 不分大小寫：寫入時轉小寫、比對用跳脫過萬用字元的 `ilike`，舊資料不 backfill 也算得到，#1335。）程式碼用 `ponytail:` 註解寫明這個上限與升級路徑：出現濫用時，加一張 Postgres 表記錄用過的 signature，過期就刪。（README 有 `/docs/store.md`，可以參考它的介面，但儲存一律放 Postgres，不用 KV，c12。）
 
 **載入**：widget（ALTCHA 或 Turnstile 擇一）只在 `/trial`、`/enrollment` lazy 載入，不進主 bundle。
 

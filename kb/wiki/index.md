@@ -246,13 +246,13 @@
 - [[specs/sitemap/parent/renewal]] — /parent/renewal 的實際 UI 地圖：目前是 EmptyState 佔位頁，<main> 內零互動元素。
 - [[specs/sitemap/parent/schedule]] — /parent/schedule 的實際 UI 地圖：目前是 EmptyState 佔位頁，<main> 內零互動元素。
 - [[specs/sitemap/parent/trial]] — /parent/trial 的實際 UI 地圖：目前是 EmptyState 佔位頁，<main> 內零互動元素。
-- [[specs/sitemap/public/enrollment]] — /enrollment 的實際 UI 地圖：目前是純佔位殼，<main> 內零互動元素，只有標題與「開發中」提示。
+- [[specs/sitemap/public/enrollment]] — /enrollment 的實際 UI 地圖：公開我要報名表單（application-form 元件，kind=enrollment），欄位與文案照 A6，細節不在這裡抄，見 specs/public/application-forms-a6。
 - [[specs/sitemap/public/join]] — /join 是一次性登入連結的落點（QR 指這裡）：一般瀏覽器立刻導去兌換；LINE 內建瀏覽器蓋一張「即將轉至系統瀏覽器」＋「繼續」的卡，不進分頁列。
 - [[specs/sitemap/public/link-line]] — /link-line 的實際 UI 地圖：一次性連結兌換後的落地頁，兩顆按鈕（綁定 LINE / 稍後再說）。需要登入。
 - [[specs/sitemap/public/login]] — /login 的實際 UI 地圖：只有一顆 LINE 登入鍵，加上三種由網址參數驅動的條件式元素（錯誤提示、報名連結、重試）。
 - [[specs/sitemap/public/qr-checkin]] — /qr-checkin 的實際 UI 地圖：目前是純佔位殼，<main> 內零互動元素，沒有相機也沒有掃碼器。
 - [[specs/sitemap/public/select-role]] — /select-role 的實際 UI 地圖：一個薄殼路由，長相在彈窗裡；單一角色會直接轉走、零角色只留一句說明。
-- [[specs/sitemap/public/trial]] — /trial 的實際 UI 地圖：目前是純佔位殼，<main> 內零互動元素，只有標題與「開發中」提示。
+- [[specs/sitemap/public/trial]] — /trial 的實際 UI 地圖：公開試聽申請表單（application-form 元件，kind=trial），欄位與文案照 A6，細節不在這裡抄，見 specs/public/application-forms-a6。
 - [[specs/sitemap/README]] — 怎麼畫一頁 UI 地圖、怎麼用瀏覽器兩向比對驗證它，以及十二個會讓驗證靜靜失效的坑。
 - [[specs/sitemap/teacher/dashboard]] — 這一頁已經被刪掉了；路由留著把舊書籤導到課表。元件檔案不存在，不是孤兒程式碼。
 - [[specs/sitemap/teacher/index]] — /teacher 沒有畫面 —— 它是 roleGuard 底下的一個容器，pathMatch full 直接 redirect 到課表。

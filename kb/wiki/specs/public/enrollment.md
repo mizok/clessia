@@ -3,7 +3,7 @@ title: 新生報名表單
 summary: 新家長為孩子提交報名申請。
 category: spec
 status: active
-updated: 2026-11-05
+updated: 2026-12-08
 tags: [specs, public, enrollment]
 ---
 
@@ -40,9 +40,9 @@ tags: [specs, public, enrollment]
 
 - **報名資訊區塊**
   - 想報名的開課班（必填，可多選）
-    - 以課程分類顯示可報名的開課班
-    - 每個開課班顯示：班名、上課時間、學費、剩餘名額
-  - 期望開始日期（選填）
+    - 以課程分類顯示**可報名班**（啟用、未結束、課程啟用、有今天以後的時段、開放線上報名；[[rules/enrollment-rules]] §1）
+    - 每個開課班顯示：班名、起訖日、上課時間、學費、剩餘名額
+  - 期望開始日期（選填；要在今天～所選班最早的結束日之間，API 400 `INVALID_START_DATE` 講人話）
   - 備註（選填）
 
 - **提示文字**：表單頂部顯示「若想先試聽再決定，請填寫試聽申請表單」
@@ -57,7 +57,7 @@ tags: [specs, public, enrollment]
 
 ### 表單驗證
 
-- 手機號碼格式驗證
+- 電話格式驗證：09 手機、0X 市話（含區碼）、`+` 國際號碼，不收分機；正規化後存（[[rules/enrollment-rules]] §1）
 - 必填欄位驗證
 - 至少選擇一個開課班
 
@@ -71,10 +71,10 @@ tags: [specs, public, enrollment]
 
 ## 資料依賴
 
-| 操作 | 資料表                                                                                               |
-| ---- | ---------------------------------------------------------------------------------------------------- |
-| 讀取 | `GET /api/public/catalog`（`classes`, `courses`, `fee_templates`；只列開放公開報名的開課班，#1665）  |
-| 寫入 | `public_applications`（`kind='enrollment'`）＋`public_application_targets`（每班一列，額滿的標候補） |
+| 操作 | 資料表                                                                                                                |
+| ---- | --------------------------------------------------------------------------------------------------------------------- |
+| 讀取 | `GET /api/public/catalog`（`classes`, `courses`, `fee_templates`；只列可報名班，帶起訖日；`Cache-Control: no-store`） |
+| 寫入 | `public_applications`（`kind='enrollment'`）＋`public_application_targets`（每班一列，額滿的標候補）                  |
 
 > 2026-10-16 訂正：這裡原本寫 `enrollment_requests`，那是**家長端（登入後）**的報名申請表。
 > 公開表單從 #1123 起就寫 `public_applications`；行政在 `/admin/applications` 收件。
@@ -88,5 +88,6 @@ tags: [specs, public, enrollment]
 ## 實作註記
 
 - 顯示剩餘名額（「剩 N 位」）；額滿的照樣可勾，送出後登記候補
+- 同一支電話或 Email 7 天內再送同一班 → 200「已收到你的申請」，不新增（擁有者 2026-12-08）
 - 老師**有暱稱顯示暱稱，沒填就顯示本名**（#1637 Q6；11-05 改判，原本「沒設就不顯示、絕不退回本名」作廢，#1665 最新留言）
 - 申請保存 6 個月，pg_cron 每天刪（#1637 Q2、Q3）

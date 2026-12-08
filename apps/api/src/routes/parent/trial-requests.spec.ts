@@ -19,6 +19,25 @@ const MATH = '00000000-0000-4000-8000-0000000000d1';
 const ENGLISH = '00000000-0000-4000-8000-0000000000d2';
 const CLOSED = '00000000-0000-4000-8000-0000000000d3';
 const FOREIGN = '00000000-0000-4000-8000-0000000000d9';
+const NO_TRIAL = '00000000-0000-4000-8000-0000000000d4';
+const NO_SLOT = '00000000-0000-4000-8000-0000000000d5';
+const PRIVATE = '00000000-0000-4000-8000-0000000000d6';
+
+/** 可試聽課程＝底下有可報名且開放試聽的班（擁有者 12-08）。替身回整列，課程與時段直接掛在列上 */
+/** 班 id（試聽選班不選課程，擁有者 12-08） */
+const C = (n: number) => `00000000-0000-4000-8000-0000000000e${n}`;
+const cls = (n: number, course_id: string, extra: Record<string, unknown> = {}) => ({
+  id: C(n),
+  org_id: ORG,
+  course_id,
+  is_active: true,
+  end_date: null,
+  is_public_enrollment: true,
+  is_trial_open: true,
+  courses: { is_active: true },
+  schedules: [{ effective_from: '2026-01-01', effective_to: null }],
+  ...extra,
+});
 
 function seed(extra: Record<string, Array<Record<string, unknown>>> = {}) {
   return createMultiOrgDb({
@@ -27,6 +46,19 @@ function seed(extra: Record<string, Array<Record<string, unknown>>> = {}) {
       { id: ENGLISH, org_id: ORG, is_active: true },
       { id: CLOSED, org_id: ORG, is_active: false },
       { id: FOREIGN, org_id: 'org-2', is_active: true },
+      { id: NO_TRIAL, org_id: ORG, is_active: true },
+      { id: NO_SLOT, org_id: ORG, is_active: true },
+      { id: PRIVATE, org_id: ORG, is_active: true },
+    ],
+    classes: [
+      cls(1, MATH),
+      cls(2, ENGLISH),
+      cls(3, CLOSED, { courses: { is_active: false } }),
+      cls(4, NO_TRIAL, { is_trial_open: false }),
+      cls(5, NO_SLOT, { schedules: [] }),
+      cls(6, PRIVATE, { is_public_enrollment: false }),
+      cls(7, MATH), // 同一門課的第二個班
+      cls(8, FOREIGN, { org_id: 'org-2' }),
     ],
     ...extra,
   });
@@ -81,62 +113,83 @@ async function submit(body: Record<string, unknown>, db = seed(), roles?: string
 }
 
 describe('POST /api/me/trial-requests', () => {
-  it('一次兩門課：拆成兩筆 pending，org 與送出者取 session', async () => {
+  // 擁有者 12-08：選班不選課程 —— 寫 class_id＋由班推的 course_id
+  it('一次兩個班：拆成兩筆 pending，班與課程都寫，org 與送出者取 session', async () => {
     const { status, body, rows } = await submit({
-      courseIds: [MATH, ENGLISH],
+      classIds: [C(1), C(2)],
       preferredTimes: '週六上午',
     });
 
     expect(status).toBe(201);
-    expect(body.data).toHaveLength(2);
-    expect(rows.map((r) => [r['course_id'], r['status'], r['org_id'], r['requested_by']])).toEqual([
-      [MATH, 'pending', ORG, 'parent-user'],
-      [ENGLISH, 'pending', ORG, 'parent-user'],
+    expect(body.data.map((r: { classId: string }) => r.classId)).toEqual([C(1), C(2)]);
+    expect(
+      rows.map((r) => [r['class_id'], r['course_id'], r['status'], r['org_id'], r['requested_by']]),
+    ).toEqual([
+      [C(1), MATH, 'pending', ORG, 'parent-user'],
+      [C(2), ENGLISH, 'pending', ORG, 'parent-user'],
     ]);
   });
 
-  // #1731（計畫席 10-19 Q7 (b)）：一次送多門課＝同一次送出，管理員只收一則
-  it('一次兩門課：只通知一次，兩門課都帶、筆數 2', async () => {
-    const { rows } = await submit({ courseIds: [MATH, ENGLISH] });
+  // #1731（計畫席 10-19 Q7 (b)）：一次送多個班＝同一次送出，管理員只收一則
+  it('一次兩個班：只通知一次，兩門課都帶、筆數 2', async () => {
+    const { rows } = await submit({ classIds: [C(1), C(2)] });
     expect(notifyNewApplication).toHaveBeenCalledTimes(1);
     const call = vi.mocked(notifyNewApplication).mock.calls[0]![1];
     expect(call).toMatchObject({ orgId: ORG, source: 'parent', kind: 'trial', requestCount: 2 });
-    expect([...call.courseIds!].sort()).toEqual([ENGLISH, MATH].sort());
     expect(call.applicationId).toBe(rows.map((r) => r['id'] as string).sort()[0]);
   });
 
-  it('被擋下的（停開的課、別人孩子）：不通知', async () => {
-    await submit({ courseIds: [CLOSED] });
+  it('被擋下的（停開的課的班、別人孩子）：不通知', async () => {
+    await submit({ classIds: [C(3)] });
     expect(notifyNewApplication).not.toHaveBeenCalled();
-    await submit({ studentId: OTHER_CHILD, courseIds: [MATH] });
+    await submit({ studentId: OTHER_CHILD, classIds: [C(1)] });
     expect(notifyNewApplication).not.toHaveBeenCalled();
   });
 
-  it('同一門課送兩次（陣列重複）只建一筆', async () => {
-    const { rows } = await submit({ courseIds: [MATH, MATH] });
+  it('同一個班送兩次（陣列重複）只建一筆', async () => {
+    const { rows } = await submit({ classIds: [C(1), C(1)] });
 
     expect(rows).toHaveLength(1);
   });
 
+  // 進行中的試聽一門課一筆（partial unique）：同一門課的兩個班一次送，直接講人話
+  it('同一門課選了兩個班：400 SAME_COURSE，沒寫', async () => {
+    const { status, body, rows } = await submit({ classIds: [C(1), C(7)] });
+
+    expect(status).toBe(400);
+    expect(body).toEqual({ error: '同一門課選一個班試聽就好', code: 'SAME_COURSE' });
+    expect(rows).toHaveLength(0);
+  });
+
   it('別人的孩子：403，沒寫', async () => {
-    const { status, rows } = await submit({ studentId: OTHER_CHILD, courseIds: [MATH] });
+    const { status, rows } = await submit({ studentId: OTHER_CHILD, classIds: [C(1)] });
 
     expect(status).toBe(403);
     expect(rows).toHaveLength(0);
   });
 
-  it('混了別 org 的課：404，整批不寫', async () => {
-    const { status, rows } = await submit({ courseIds: [MATH, FOREIGN] });
+  it('混了別 org 的班：404，整批不寫', async () => {
+    const { status, rows } = await submit({ classIds: [C(1), C(8)] });
 
     expect(status).toBe(404);
     expect(rows).toHaveLength(0);
   });
 
-  it('停開的課：409 COURSE_NOT_OPEN', async () => {
-    const { status, body } = await submit({ courseIds: [CLOSED] });
+  // 可試聽班＝可報名（課程啟用、有今天以後的時段）且開放試聽；家長端不看開放線上報名
+  it.each([
+    ['關了試聽', C(4)],
+    ['沒排時段', C(5)],
+    ['課程停開', C(3)],
+  ])('%s的班：409 CLASS_NOT_OPEN，整批不寫', async (_label, classId) => {
+    const { status, body, rows } = await submit({ classIds: [C(1), classId] });
 
     expect(status).toBe(409);
-    expect(body.code).toBe('COURSE_NOT_OPEN');
+    expect(body).toEqual({ error: '有班目前不開放試聽', code: 'CLASS_NOT_OPEN' });
+    expect(rows).toHaveLength(0);
+  });
+
+  it('班沒開放線上報名：家長端照收試聽', async () => {
+    expect((await submit({ classIds: [C(6)] })).status).toBe(201);
   });
 
   // 規格：「排除孩子已報名的課程」
@@ -152,20 +205,20 @@ describe('POST /api/me/trial-requests', () => {
         },
       ],
     });
-    const { status, body, rows } = await submit({ courseIds: [MATH, ENGLISH] }, db);
+    const { status, body, rows } = await submit({ classIds: [C(1), C(2)] }, db);
 
     expect(status).toBe(409);
     expect(body.code).toBe('ALREADY_ENROLLED');
     expect(rows).toHaveLength(0);
   });
 
-  it('同門課已有進行中的試聽：409 DUPLICATE_REQUEST', async () => {
+  it('同門課已有進行中的試聽（另一個班也算）：409 DUPLICATE_REQUEST', async () => {
     const db = seed({
       trial_requests: [
         { id: 't1', org_id: ORG, student_id: MY_CHILD, course_id: MATH, status: 'scheduled' },
       ],
     });
-    const { status, body, rows } = await submit({ courseIds: [MATH] }, db);
+    const { status, body, rows } = await submit({ classIds: [C(7)] }, db);
 
     expect(status).toBe(409);
     expect(body.code).toBe('DUPLICATE_REQUEST');
@@ -179,7 +232,7 @@ describe('POST /api/me/trial-requests', () => {
       ],
     });
 
-    expect((await submit({ courseIds: [MATH] }, db)).status).toBe(201);
+    expect((await submit({ classIds: [C(1)] }, db)).status).toBe(201);
   });
 
   // 審核席 T1：送出成功的回應也帶分校名稱與電話（課程沒分校 → null）
@@ -190,7 +243,7 @@ describe('POST /api/me/trial-requests', () => {
         { id: ENGLISH, org_id: ORG, is_active: true, campus_id: null },
       ],
     });
-    const { status, body } = await submit({ courseIds: [MATH, ENGLISH] }, db);
+    const { status, body } = await submit({ classIds: [C(1), C(2)] }, db);
 
     expect(status).toBe(201);
     const by = (id: string) => body.data.find((r: { courseId: string }) => r.courseId === id);
@@ -203,19 +256,19 @@ describe('POST /api/me/trial-requests', () => {
     const db = failCampuses(
       withCampus({ courses: [{ id: MATH, org_id: ORG, is_active: true, campus_id: 'cp-main' }] }),
     );
-    const { status, body, rows } = await submit({ courseIds: [MATH] }, db);
+    const { status, body, rows } = await submit({ classIds: [C(1)] }, db);
 
     expect(status).toBe(201);
     expect(rows).toHaveLength(1);
     expect([body.data[0].campusName, body.data[0].campusPhone]).toEqual([null, null]);
   });
 
-  it('沒選課：400', async () => {
-    expect((await submit({ courseIds: [] })).status).toBe(400);
+  it('沒選班：400', async () => {
+    expect((await submit({ classIds: [] })).status).toBe(400);
   });
 
   it('不是家長身分：403 NOT_PARENT', async () => {
-    const { status, body } = await submit({ courseIds: [MATH] }, seed(), ['teacher']);
+    const { status, body } = await submit({ classIds: [C(1)] }, seed(), ['teacher']);
 
     expect(status).toBe(403);
     expect(body.code).toBe('NOT_PARENT');

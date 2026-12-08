@@ -32,8 +32,10 @@ function cls(cid: string, extra: Record<string, unknown> = {}) {
     grade_levels: ['junior_2'],
     max_students: 3,
     is_active: true,
+    start_date: '2026-09-01',
     end_date: null,
     is_public_enrollment: true,
+    is_trial_open: true,
     courses: course(),
     campuses: { name: '信義校', phone: '02-2345-6789', address: '台北市信義區松仁路 1 號' },
     schedules: [
@@ -73,6 +75,14 @@ function seed() {
       cls(id(15), { courses: course({ is_active: false }) }),
       cls(id(16), { org_id: ORG_B }),
       cls(id(17), { is_public_enrollment: false }),
+      cls(id(18), { schedules: [] }), // 沒排時段
+      // 時段都已結束
+      cls(id(19), {
+        schedules: [
+          { weekday: 2, start_time: '18:00:00', end_time: '20:00:00', effective_to: '2026-10-03' },
+        ],
+      }),
+      cls(id(20), { is_trial_open: false, end_date: '2026-12-31' }),
     ],
     enrollments: [
       enrollment(id(11), 'active'),
@@ -116,12 +126,33 @@ describe('GET /api/public/catalog', () => {
     expect(((await res.json()) as any).code).toBe('PUBLIC_DISABLED');
   });
 
-  it('只回部署那個 org、啟用中、未結束、課程啟用中的班', async () => {
+  // 擁有者 12-08：可報名班＝啟用、未結束、課程啟用、有今天以後的時段、開放線上報名
+  it('只回部署那個 org、啟用中、未結束、課程啟用中、有今天以後時段的班', async () => {
     const res = await call(seed(), 'demo');
     const ids = ((await res.json()) as any).data.map((c: { classId: string }) => c.classId);
 
     expect(res.status).toBe(200);
-    expect(ids.sort()).toEqual([id(11), id(12)]);
+    expect(ids.sort()).toEqual([id(11), id(12), id(20)]);
+  });
+
+  it('每班帶起訖日與開放試聽（試聽頁只拿 trialOpen 的班）', async () => {
+    const byId = new Map(
+      ((await (await call(seed(), 'demo')).json()) as any).data.map((c: { classId: string }) => [
+        c.classId,
+        c,
+      ]),
+    );
+
+    expect(byId.get(id(11))).toMatchObject({
+      startDate: '2026-09-01',
+      endDate: null,
+      trialOpen: true,
+    });
+    expect(byId.get(id(20))).toMatchObject({
+      startDate: '2026-09-01',
+      endDate: '2026-12-31',
+      trialOpen: false,
+    });
   });
 
   it('名額＝上限 − active／pending_payment（不算 withdrawn、不算別 org）；費用停用回 null', async () => {
@@ -266,9 +297,10 @@ describe('GET /api/public/catalog', () => {
     expect(json.campuses[0].businessHours).toBe('週一至週五 14:00–21:00');
   });
 
-  it('可快取一分鐘', async () => {
+  // 擁有者 12-08：表單每次打開都要看到現在的名額與開放狀態
+  it('不快取', async () => {
     const res = await call(seed(), 'demo');
 
-    expect(res.headers.get('cache-control')).toBe('public, max-age=60');
+    expect(res.headers.get('cache-control')).toBe('no-store');
   });
 });

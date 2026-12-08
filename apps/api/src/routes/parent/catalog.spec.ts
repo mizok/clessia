@@ -36,7 +36,9 @@ function cls(cid: string, extra: Record<string, unknown> = {}) {
     grade_levels: [],
     max_students: 10,
     is_active: true,
+    start_date: '2026-09-01',
     end_date: null,
+    is_trial_open: true,
     next_class_id: null,
     courses: {
       id: 'course-1',
@@ -176,6 +178,30 @@ describe('GET /api/me/catalog', () => {
         [CLS_MATH, CLS_ENG, CLS_ENROLLED].sort(),
       );
     });
+
+    // 擁有者 12-08：可報名班要有今天以後的時段；沒排、或都已結束的班不列。家長端不看開放線上報名
+    it('沒有今天以後時段的班不回；沒開放線上報名的照回', async () => {
+      const { body } = await get(
+        appWith(
+          seed({
+            [CLS_OLD]: { schedules: [] },
+            [CLS_ENG]: { is_public_enrollment: false },
+          }),
+        ),
+      );
+
+      expect(body.data.map((c: { classId: string }) => c.classId).sort()).toEqual(
+        [CLS_MATH, CLS_ENG, CLS_ENROLLED].sort(),
+      );
+    });
+
+    it('trialOpen 照班的開放試聽回', async () => {
+      const { body } = await get(appWith(seed({ [CLS_ENG]: { is_trial_open: false } })));
+      const byId = new Map(
+        body.data.map((c: { classId: string; trialOpen: boolean }) => [c.classId, c.trialOpen]),
+      );
+      expect([byId.get(CLS_MATH), byId.get(CLS_ENG)]).toEqual([true, false]);
+    });
   });
 
   // #1727 Q5 (a)：A6 p-add-course「直接標出撞時間的班」—— 用孩子今天在籍的班、今天仍有效的時段算
@@ -263,6 +289,9 @@ describe('GET /api/me/catalog', () => {
         courseDescription: '會考衝刺',
         coverUrl: null,
         campusName: '信義校',
+        startDate: '2026-09-01',
+        endDate: null,
+        trialOpen: true,
         slots: [{ weekday: 2, startTime: '18:00', endTime: '20:00', effectiveFrom: null }],
         teacherNames: ['王老師'],
         maxStudents: 10,

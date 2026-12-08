@@ -151,9 +151,12 @@ const targetOf = (kind: Kind, row: Row) =>
     ? one(one(row['enrollments'])?.['classes'])
     : one(kind === 'enrollment' ? row['classes'] : row['courses']);
 
-/** 試聽安排過的班、堂、單；沒安排是 null */
+/**
+ * 試聽安排過的班、堂、單；沒安排是 null。**看試聽單不看班**：擁有者 12-08 起班是申請時就選好的，
+ * 待處理的申請也有 `class_id`；安排一定開單（0 元也開），退回待處理清掉單
+ */
 function trialPlanOf(kind: Kind, row: Row) {
-  if (kind !== 'trial' || !row['class_id']) return null;
+  if (kind !== 'trial' || !row['invoice_id']) return null;
   const sessions = ((row['trial_sessions'] as Row[] | null | undefined) ?? [])
     .map((ts) => one(ts['sessions']))
     .filter((x): x is Row => x !== null)
@@ -214,7 +217,11 @@ function toResponse(kind: Kind, row: Row, orgId: string) {
     },
     parent: contactOf(row, orgId),
     target: {
-      name: (target?.['name'] as string | undefined) ?? '',
+      // 試聽申請時就選班（擁有者 12-08）：有班寫班名，班被刪了退回課程名
+      name:
+        ((kind === 'trial' ? one(row['trial_class'])?.['name'] : null) as string | undefined) ??
+        (target?.['name'] as string | undefined) ??
+        '',
       campusName: (one(target?.['campuses'])?.['name'] as string | undefined) ?? null,
     },
     preferredStartDate: (row['preferred_start_date'] as string | null) ?? null,

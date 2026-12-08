@@ -5,7 +5,7 @@ import {
   CatalogClassSchema,
   byCourseThenClass,
   catalogClassSelect,
-  isOpenClass,
+  isEnrollableClass,
   liveSchedules,
   one,
   orgTakenSeats,
@@ -23,7 +23,8 @@ import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
  * `public_applications`（公開申請）是審核前，不佔名額。
  *
  * #1665（#1637 Q5、Q6）：
- * - 只列 `is_public_enrollment` 的班（行政可以把班藏起來；家長目錄不受影響）
+ * - 只列「可報名班」（`isEnrollableClass`，擁有者 12-08：含開放線上報名、有今天以後的時段）；
+ *   每班帶 `trialOpen`，試聽頁只拿開放試聽的班組課程
  * - 老師**有暱稱用暱稱，沒填（或只有空白）就顯示本名**（使用者 11-05 改判 #1637 Q6，#1665 最新留言；
  *   原本的「沒設就不露、絕不退回本名」作廢）。家長目錄本來就顯示本名，不受影響
  * - `campuses`：有開放班的分校的對外聯絡資訊，成功畫面與失敗訊息要用
@@ -88,14 +89,14 @@ app.openapi(
       .eq('is_public_enrollment', true);
     if (error) return failed();
 
-    // ponytail: 結束日與課程停用在記憶體濾 —— 一間補習班的開課班是幾十到幾百班
-    const classes = ((data ?? []) as Row[]).filter((row) => isOpenClass(row, today));
+    // ponytail: 結束日、課程停用、時段在記憶體濾 —— 一間補習班的開課班是幾十到幾百班
+    const classes = ((data ?? []) as Row[]).filter((row) => isEnrollableClass(row, today, true));
 
     const { taken, error: countError } = await orgTakenSeats(supabase, orgId);
     if (countError) return failed();
 
-    // 名額晚一分鐘可接受；免登入讀取最便宜的防刷（正式的防濫用在 #1126）
-    c.header('Cache-Control', 'public, max-age=60');
+    // 不快取（擁有者 12-08）：表單每次打開都要看到現在的名額與開放狀態
+    c.header('Cache-Control', 'no-store');
     const campuses = new Map<
       string,
       {

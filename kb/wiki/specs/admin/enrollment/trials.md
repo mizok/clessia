@@ -22,7 +22,9 @@ tags: [specs, admin, enrollment, trials]
 試聽掛在**班的課堂**上，不再填日期：日期從 `trial_sessions`（試聽申請 × 課堂）推出來；
 `trial_requests.scheduled_date／scheduled_start_time／scheduled_end_time` 已 DROP（未上線，沒有相容路徑）。
 
-- **安排**（`POST /api/parent-requests/trial/{id}/schedule`，`manage_students`）：對話框選**這門課底下的班** →
+- **班在申請時就定了**（擁有者 2026-12-08）：家長端與公開表單的試聽都**選班不選課程**，`trial_requests.class_id` 送出時就有值，
+  所以**安排只剩勾堂**（對話框預選申請的班，仍可改成同一門課的別班）。「已安排」看試聽單（`invoice_id`），不看 `class_id`。
+- **安排**（`POST /api/parent-requests/trial/{id}/schedule`，`manage_students`）：對話框（預選申請的班、可改這門課底下的別班） →
   勾那班今天起的 1～N 堂（預設勾第一堂、快選 1／2 堂）→ 試聽費（預設 0）→「安排並開試聽單」。**一個交易**：
   寫 `trial_sessions`、開一張試聽單（一行 `trial` 明細，金額＝試聽費，備註「試聽 N 堂 · 班名 · 12/9、12/11」）、
   申請轉 `scheduled` 並記 `class_id`、`invoice_id`。
@@ -32,7 +34,7 @@ tags: [specs, admin, enrollment, trials]
   已完成／已取消的申請 409「這筆試聽已經完成或取消，不能再安排」。不符的一律什麼都沒寫。
 - **改安排**（已排定再按一次）：同一個交易**作廢舊試聽單**、換掉試聽的堂、**開新試聽單**。不做「換堂留舊單」。
 - **取消／退回待處理**（`PATCH` 狀態）：同一個交易作廢試聽單（作廢理由「試聽取消」）、刪 `trial_sessions`；
-  退回待處理另清 `class_id`、`invoice_id`，取消保留（看得出當初排了哪班）。
+  退回待處理另清 `invoice_id`、**留著 `class_id`**（班是家長選的，擁有者 12-08），取消兩欄都保留（看得出當初排了哪班）。
 - **收過錢就停**：試聽單上**有任何一筆收款紀錄**（含收了又退）→ 409「這張試聽單收過錢，先到帳單處理退款再取消
   （再改安排）」，什麼都不動。收過錢的單是財務的事，走帳單頁（見 billing-rules §9 的試聽單例外）。
 - **完成**照舊手動標；PATCH 不能直接轉 `scheduled`（400 `USE_SCHEDULE`，要走安排）。

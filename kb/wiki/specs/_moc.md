@@ -792,7 +792,7 @@ Links to: [[specs/sitemap/_shared/shell-layout]], [[specs/sitemap/_shared/parent
 
 ## [[specs/sitemap/public/enrollment|我要報名（/enrollment）]]
 
-/enrollment 的實際 UI 地圖：目前是純佔位殼，<main> 內零互動元素，只有標題與「開發中」提示。
+/enrollment 的實際 UI 地圖：公開我要報名表單（application-form 元件，kind=enrollment），欄位與文案照 A6，細節不在這裡抄，見 specs/public/application-forms-a6。
 
 Tags: `sitemap`, `public`
 
@@ -832,7 +832,7 @@ Links to: [[specs/sitemap/_shared/public-shell]], [[specs/sitemap/public/link-li
 
 ## [[specs/sitemap/public/trial|試聽申請（/trial）]]
 
-/trial 的實際 UI 地圖：目前是純佔位殼，<main> 內零互動元素，只有標題與「開發中」提示。
+/trial 的實際 UI 地圖：公開試聽申請表單（application-form 元件，kind=trial），欄位與文案照 A6，細節不在這裡抄，見 specs/public/application-forms-a6。
 
 Tags: `sitemap`, `public`
 
