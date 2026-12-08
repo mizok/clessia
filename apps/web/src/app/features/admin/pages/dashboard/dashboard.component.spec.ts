@@ -1280,6 +1280,49 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       }
     });
 
+    it('開帳預覽晚到（>400ms）：先畫時那列已是佔位，晚到原地換字、列數不變；確定沒有才收', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await setup({ permissions: ALL, overdue: { count: 2, amount: 500 } });
+        const late = new Subject<{ students: number; invoicesAlreadyOpened: number }>();
+        previewMock.mockReturnValue(late);
+        campuses.set([
+          { id: 'campus-a', name: '文山' },
+          { id: 'campus-b', name: '信義' },
+        ]);
+        TestBed.inject(CampusContextService).select('campus-b');
+        fixture.detectChanges();
+        vi.advanceTimersByTime(400);
+        fixture.detectChanges();
+        expect(text('headline')).not.toBe('');
+        const before = qa('todo-row').length + qa('todo-row-pending').length;
+        expect(qa('todo-row-pending')).toHaveLength(1);
+        late.next({ students: 38, invoicesAlreadyOpened: 0 });
+        fixture.detectChanges();
+        expect(qa('todo-row-pending')).toHaveLength(0);
+        expect(qa('todo-row')).toHaveLength(before);
+        expect(qa('todo-row').some((r) => r.textContent?.includes('帳單還沒開'))).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('開帳預覽晚到、確定沒有要開：佔位收掉', async () => {
+      await setup({ permissions: ALL });
+      const late = new Subject<{ students: number; invoicesAlreadyOpened: number }>();
+      previewMock.mockReturnValue(late);
+      campuses.set([
+        { id: 'campus-a', name: '文山' },
+        { id: 'campus-b', name: '信義' },
+      ]);
+      TestBed.inject(CampusContextService).select('campus-b');
+      fixture.detectChanges();
+      late.next({ students: 0, invoicesAlreadyOpened: 30 });
+      fixture.detectChanges();
+      expect(qa('todo-row-pending')).toHaveLength(0);
+      expect(qa('todo-row').some((r) => r.textContent?.includes('帳單還沒開'))).toBe(false);
+    });
+
     it('下一堂晚到：先有一行同高的占位，來了換掉它', async () => {
       await setup({ sessions: [], next: 'pending' });
       expect(q('next-session-slot')).not.toBeNull();

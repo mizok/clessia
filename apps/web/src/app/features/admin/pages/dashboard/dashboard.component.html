@@ -137,6 +137,20 @@
                       (retry)="retryTodo(row.key)"
                     />
                   </div>
+                } @else if (row.bare && row.value === null) {
+                  <!-- 一句話列讀取中：同高佔位，晚到原地換字、不插列（render-once） -->
+                  <div
+                    class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4"
+                    data-testid="todo-row-pending"
+                  >
+                    <span class="block min-w-0 flex-1 text-lg font-semibold">
+                      <span
+                        class="p-skeleton inline-block h-[1em] w-[16em] max-w-full rounded-sm align-middle"
+                        aria-hidden="true"
+                      ></span>
+                      <span class="sr-only">載入中</span>
+                    </span>
+                  </div>
                 } @else {
                   <a
                     class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4 text-zinc-900 no-underline hover:[&_[data-label]]:underline hover:[&_[data-label]]:underline-offset-4"
