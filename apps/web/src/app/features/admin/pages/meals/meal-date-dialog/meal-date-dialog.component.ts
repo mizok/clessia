@@ -16,8 +16,10 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
   imports: [DialogFrameComponent, DatePickerModule, FormsModule],
   template: `
     <app-dialog-frame title="選日期" (closed)="cancel()">
-      <div class="flex justify-center" data-testid="meal-calendar">
+      <div class="flex" data-testid="meal-calendar">
         <p-datepicker
+          class="block w-full"
+          styleClass="w-full"
           [inline]="true"
           [ngModel]="selected()"
           [defaultDate]="selected()"

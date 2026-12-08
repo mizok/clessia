@@ -32,8 +32,10 @@ export interface MealRangeFilter {
   template: `
     <app-dialog-frame title="查詢條件" (closed)="cancel()">
       <div class="flex flex-col gap-4">
-        <div class="flex justify-center" data-testid="range-calendar">
+        <div class="flex" data-testid="range-calendar">
           <p-datepicker
+            class="block w-full"
+            styleClass="w-full"
             selectionMode="range"
             [inline]="true"
             [ngModel]="range()"
