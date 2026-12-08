@@ -19,14 +19,36 @@ const CLASS_OPEN = '00000000-0000-4000-8000-0000000000c1';
 const CLASS_FULL = '00000000-0000-4000-8000-0000000000c2';
 const CLASS_FOREIGN = '00000000-0000-4000-8000-0000000000c9';
 const CLASS_CLOSED = '00000000-0000-4000-8000-0000000000c3';
+const CLASS_NO_SLOT = '00000000-0000-4000-8000-0000000000c4';
+const CLASS_COURSE_OFF = '00000000-0000-4000-8000-0000000000c5';
+const CLASS_PRIVATE = '00000000-0000-4000-8000-0000000000c6';
+
+/** 可報名班要有今天以後的時段（擁有者 12-08）；替身回整列，時段直接掛在列上 */
+const LIVE = [{ effective_from: '2026-01-01', effective_to: null }];
+const cls = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  org_id: ORG,
+  max_students: 2,
+  is_active: true,
+  end_date: null,
+  is_public_enrollment: true,
+  courses: { is_active: true },
+  schedules: LIVE,
+  ...extra,
+});
 
 function seed(extra: Record<string, Array<Record<string, unknown>>> = {}) {
   return createMultiOrgDb({
     classes: [
-      { id: CLASS_OPEN, org_id: ORG, max_students: 2, is_active: true, end_date: null },
-      { id: CLASS_FULL, org_id: ORG, max_students: 1, is_active: true, end_date: null },
-      { id: CLASS_CLOSED, org_id: ORG, max_students: 9, is_active: false, end_date: null },
-      { id: CLASS_FOREIGN, org_id: 'org-2', max_students: 9, is_active: true, end_date: null },
+      cls(CLASS_OPEN),
+      cls(CLASS_FULL, { max_students: 1 }),
+      cls(CLASS_CLOSED, { max_students: 9, is_active: false }),
+      cls(CLASS_FOREIGN, { org_id: 'org-2', max_students: 9 }),
+      cls(CLASS_NO_SLOT, {
+        schedules: [{ effective_from: '2026-01-01', effective_to: '2026-02-01' }],
+      }),
+      cls(CLASS_COURSE_OFF, { courses: { is_active: false } }),
+      cls(CLASS_PRIVATE, { is_public_enrollment: false }),
     ],
     enrollments: [
       { org_id: ORG, class_id: CLASS_FULL, student_id: 'someone', status: 'active' },
@@ -114,37 +136,45 @@ describe('POST /api/me/enrollment-requests', () => {
   });
 
   it('登記候補也通知（行政要知道有人在排）', async () => {
-    await submit({ classId: CLASS_FULL, waitlist: true });
+    await submit({ classId: CLASS_FULL });
     expect(notifyNewApplication).toHaveBeenCalledTimes(1);
   });
 
-  it('被擋下的（額滿沒說候補、別人孩子）：不通知', async () => {
-    await submit({ classId: CLASS_FULL });
-    expect(notifyNewApplication).not.toHaveBeenCalled();
+  it('被擋下的（別人孩子）：不通知', async () => {
     await submit({ classId: CLASS_OPEN, studentId: OTHER_CHILD });
     expect(notifyNewApplication).not.toHaveBeenCalled();
   });
 
-  it('額滿、沒說要候補：409 CLASS_FULL，沒寫', async () => {
+  // 擁有者 12-08：額滿＝自動候補，同公開報名（原本要家長勾候補、否則 409 CLASS_FULL）
+  it('額滿：不用家長勾，直接建一筆 waitlist（201、狀態 waitlist）', async () => {
     const { status, body, rows } = await submit({ classId: CLASS_FULL });
-
-    expect(status).toBe(409);
-    expect(body.code).toBe('CLASS_FULL');
-    expect(rows).toHaveLength(0);
-  });
-
-  it('額滿、選擇登記候補：建一筆 waitlist', async () => {
-    const { status, body } = await submit({ classId: CLASS_FULL, waitlist: true });
 
     expect(status).toBe(201);
     expect(body.status).toBe('waitlist');
+    expect(rows.map((r) => r['status'])).toEqual(['waitlist']);
   });
 
-  // 約束 (3)：額滿判斷在 server，body 說要候補也不能把有位子的班變成候補
+  // 額滿判斷在 server，body 帶什麼都不能把有位子的班變成候補
   it('有位子卻送 waitlist: true：照樣是 pending', async () => {
     const { body } = await submit({ classId: CLASS_OPEN, waitlist: true });
 
     expect(body.status).toBe('pending');
+  });
+
+  // 可報名班（擁有者 12-08，同目錄）：課程停用、沒有今天以後的時段都不收；家長端不看開放線上報名
+  it.each([
+    ['課程停用', CLASS_COURSE_OFF],
+    ['時段都已結束', CLASS_NO_SLOT],
+  ])('%s的班：409 CLASS_NOT_OPEN，沒寫', async (_label, classId) => {
+    const { status, body, rows } = await submit({ classId });
+
+    expect(status).toBe(409);
+    expect(body.code).toBe('CLASS_NOT_OPEN');
+    expect(rows).toHaveLength(0);
+  });
+
+  it('沒開放線上報名的班：家長端照收（只有公開表單看這個開關）', async () => {
+    expect((await submit({ classId: CLASS_PRIVATE })).status).toBe(201);
   });
 
   it('別人的孩子：403，沒寫', async () => {

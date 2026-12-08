@@ -284,7 +284,8 @@ export async function unscheduleTrial(
     }
     await db.query(
       input.status === 'pending'
-        ? `UPDATE trial_requests SET status = 'pending', class_id = NULL, invoice_id = NULL
+        ? // 退回待處理留著班：班是申請時家長選的（擁有者 12-08），不是安排的產物
+          `UPDATE trial_requests SET status = 'pending', invoice_id = NULL
             WHERE id = $1 AND org_id = $2`
         : `UPDATE trial_requests SET status = 'cancelled' WHERE id = $1 AND org_id = $2`,
       [input.requestId, orgId],

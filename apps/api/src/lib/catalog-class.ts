@@ -16,7 +16,8 @@ import { DbUuidSchema } from './validation';
 
 /** 兩邊都要的欄位。老師名只有家長目錄要，所以 `schedules` 的 teacher 由呼叫端決定要不要接 */
 export const catalogClassSelect = (scheduleExtra = '') => `
-  id, name, grade_levels, max_students, is_active, end_date, is_recommended,
+  id, name, grade_levels, max_students, is_active, start_date, end_date, is_recommended,
+  is_public_enrollment, is_trial_open,
   courses(id, name, description, is_active, grade_levels, cover_path, subjects(name)),
   campuses(name, phone, address, photo_path, business_hours),
   schedules(weekday, start_time, end_time, effective_from, effective_to${scheduleExtra}),
@@ -35,6 +36,11 @@ export const CatalogClassSchema = z.object({
   /** 課程封面網址（#2695）；null = 沒圖 */
   coverUrl: z.string().nullable(),
   campusName: z.string().nullable(),
+  /** 班的起訖日（擁有者 12-08）；沒設 → null */
+  startDate: z.string().nullable(),
+  endDate: z.string().nullable(),
+  /** 這班開放試聽（`classes.is_trial_open`）。試聽頁只拿開放試聽的班組課程 */
+  trialOpen: z.boolean(),
   /** 今天有效與還沒生效的每週時段（1=週一 … 7=週日；已結束的舊段不列，#1100 #22） */
   slots: z.array(
     z.object({
@@ -74,12 +80,29 @@ export function liveSchedules(row: Row, today: string): Row[] {
     .sort((a, b) => a['weekday'] - b['weekday'] || a['start_time'].localeCompare(b['start_time']));
 }
 
-/** 開放中的班：班啟用、還沒結束（`end_date` 當天仍算）、課程沒停用。家長目錄與公開目錄同一條 */
-export const isOpenClass = (row: Row, today: string): boolean =>
+/**
+ * **可報名班**（擁有者 12-08，六處共用：公開目錄、公開試聽、公開報名、家長目錄、家長試聽、家長報名；試聽另加 `isTrialClass`）：
+ * 班啟用、還沒結束（`end_date` 當天仍算）、課程沒停用、**有今天以後的時段**（沒排時段的班不列）；
+ * 公開端（`publicOnly`）另外要「開放線上報名」`is_public_enrollment`，家長端不看它。
+ *
+ * row 要帶 `is_active, end_date, is_public_enrollment, courses(is_active), schedules(effective_from, effective_to)`
+ * —— 少撈 `schedules` 會被當成沒時段，整班不列（fail-closed）。
+ */
+export const isEnrollableClass = (row: Row, today: string, publicOnly: boolean): boolean =>
   row['is_active'] === true &&
   (!row['end_date'] || row['end_date'] >= today) &&
   // 課程停用＝正在收掉（不能再開新班、排未來課），目錄不推它底下的班（#1243）
-  one(row['courses'])?.['is_active'] !== false;
+  one(row['courses'])?.['is_active'] !== false &&
+  many(row['schedules']).some((s) => isScheduleCurrentOrUpcoming(scheduleRangeOf(s), today)) &&
+  (!publicOnly || row['is_public_enrollment'] === true);
+
+/** **可試聽班**（擁有者 12-08：試聽選班不選課程）：可報名班、且開放試聽（`is_trial_open`） */
+export const isTrialClass = (row: Row, today: string, publicOnly: boolean): boolean =>
+  row['is_trial_open'] === true && isEnrollableClass(row, today, publicOnly);
+
+/** 判準要的欄位（送出端用；目錄用 `catalogClassSelect` 已涵蓋） */
+export const ENROLLABLE_CLASS_SELECT =
+  'id, name, course_id, max_students, is_active, end_date, is_public_enrollment, is_trial_open, courses(is_active), schedules(effective_from, effective_to)';
 
 export function toCatalogClass(row: Row, takenSeats: number, today: string, supabaseUrl: string) {
   const course = one(row['courses']);
@@ -96,6 +119,9 @@ export function toCatalogClass(row: Row, takenSeats: number, today: string, supa
     /** 課程封面（#2695）；null = 沒圖，卡片照原樣 */
     coverUrl: mediaUrl(supabaseUrl, course?.['cover_path']),
     campusName: (one(row['campuses'])?.['name'] as string | undefined) ?? null,
+    startDate: (row['start_date'] as string | null | undefined) ?? null,
+    endDate: (row['end_date'] as string | null | undefined) ?? null,
+    trialOpen: row['is_trial_open'] === true,
     slots: liveSchedules(row, today).map((s) => ({
       weekday: s['weekday'] as number,
       startTime: (s['start_time'] as string).slice(0, 5),

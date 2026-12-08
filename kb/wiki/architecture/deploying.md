@@ -4,7 +4,7 @@ summary: 三個元件（Supabase / Workers / Pages）、哪些步驟只有人能
 category: architecture
 tags: [architecture, deployment, cloudflare, supabase]
 status: active
-updated: 2026-11-05
+updated: 2026-12-08
 ---
 
 # 部署
@@ -162,7 +162,7 @@ Worker route 的優先權高於 Pages，所以 `/api/*` 會被 Worker 接走，�
 | `TURNSTILE_SITE_KEY`   | 非機密（`--var`）                 | `CAPTCHA_PROVIDER=turnstile` 時必填；前端從 `GET /api/public/captcha` 拿，不寫死在 web 的 environment                          |
 
 - **速率限制的計數存在自己的 Postgres**（`public_applications.client_ip_hash`，只存 HMAC），不用 KV／Durable Objects（c12）。
-  數字在 `routes/public/application-common.ts` 的 `RATE_LIMITS`（同來源 1 小時 5 筆、同聯絡方式 24 小時同類 3 筆）。
+  數字在 `routes/public/application-common.ts` 的 `RATE_LIMITS`（同來源 1 小時 20 筆、同聯絡方式 24 小時同類 10 筆；擁有者 2026-12-08 從 5／3 放寬）。
 - 來源 IP 依序讀 `CF-Connecting-IP` → `X-Real-IP` → `X-Forwarded-For`。**Node 自架時必須放在會覆寫這些標頭的反向代理後面**，
   否則對方自己帶標頭就能換「來源」繞過 IP 那條（聯絡方式那條仍在）。
 - **守門順序** honeypot → 速率限制 → 機器人驗證（`guardSubmission`）。ALTCHA 沒有重放防護表：同一份解答 10 分鐘內可重送，

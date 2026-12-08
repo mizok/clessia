@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { altchaPayload } from '../../test-utils/altcha-payload';
 import { createMultiOrgDb } from '../../test-utils/multi-org-db';
 import { publicOrgMiddleware } from '../../lib/public-org';
-import { hashClientIp } from './application-common';
+import { RATE_LIMITS, hashClientIp } from './application-common';
 import captchaRoute from './captcha';
 import enrollmentRoute from './enrollment-applications';
 import trialRoute from './trial-applications';
@@ -19,14 +19,13 @@ vi.mock('altcha-lib', async (importOriginal) => {
 /**
  * #1126：公開表單的防濫用。順序 honeypot → rate limit → CAPTCHA → 原本的驗證與寫入（便宜的先擋）。
  * - honeypot 有值：回 201 假 id、不寫（不讓機器人知道被擋）
- * - 同來源 1 小時 5 筆、同聯絡方式 24 小時同類 3 筆 → 429；計數存在自己的 DB（c12）
+ * - 同來源 1 小時 20 筆、同聯絡方式 24 小時同類 10 筆 → 429（擁有者 12-08 從 5／3 放寬）；計數存在自己的 DB（c12）
  * - 機器人驗證（#1665）：預設 ALTCHA；`CAPTCHA_PROVIDER=turnstile` 改走 Turnstile；
  *   **兩種都不能被略過** —— 沒帶、驗不過 → 400，設定不完整或驗證服務打不通 → 503（fail-closed）
  */
 
 const ORG = '00000000-0000-0000-0000-00000000000a';
 const CLASS = '00000000-0000-0000-0000-000000000011';
-const COURSE = '00000000-0000-0000-0000-000000000021';
 const SECRET = 'test-secret';
 const IP = '203.0.113.7';
 const NOW = '2026-10-04T04:00:00Z';
@@ -39,12 +38,14 @@ function seed(existing: Array<Record<string, unknown>> = []) {
       {
         id: CLASS,
         org_id: ORG,
-        course_id: COURSE,
+        course_id: '00000000-0000-0000-0000-000000000021',
         max_students: 20,
         is_active: true,
         end_date: null,
         is_public_enrollment: true,
+        is_trial_open: true,
         courses: { is_active: true },
+        schedules: [{ effective_from: '2026-09-01', effective_to: null }],
       },
     ],
     enrollments: [],
@@ -131,7 +132,7 @@ describe('honeypot', () => {
       {
         parent: { name: '林爸爸', phone: '0912345678', relation: 'father' },
         student: { name: '林小美', grade: 'P5', school: '信義國小' },
-        courseIds: [COURSE],
+        classIds: [CLASS],
         consent: true,
         website: 'http://spam.example',
       },
@@ -146,11 +147,16 @@ describe('honeypot', () => {
 });
 
 describe('rate limit', () => {
+  // 擁有者 12-08：同一聯絡方式每天 10 筆、同一 IP 每小時 20 筆
+  it('上限：來源每小時 20、聯絡方式每天 10', () => {
+    expect(RATE_LIMITS).toEqual({ perSourcePerHour: 20, perContactPerDay: 10 });
+  });
+
   // 便宜的先擋（#1126 的順序 honeypot → rate limit → CAPTCHA）：被限速的人不必、也不該先跑一次驗證。
   // 「帶錯」用簽章不符的 payload —— 格式壞掉的在呼叫 verifySolution 之前就被拒，順序調換也看不出來
-  it('限速在機器人驗證之前：同來源第 6 筆，沒帶或帶錯 token 都回 429（不是 400），也沒去驗', async () => {
+  it('限速在機器人驗證之前：同來源第 21 筆，沒帶或帶錯 token 都回 429（不是 400），也沒去驗', async () => {
     const hash = await hashClientIp(IP, SECRET);
-    const recent = Array.from({ length: 5 }, (_, i) => ({
+    const recent = Array.from({ length: RATE_LIMITS.perSourcePerHour }, (_, i) => ({
       client_ip_hash: hash,
       parent_phone: `09000000${10 + i}`,
     }));
@@ -174,18 +180,20 @@ describe('rate limit', () => {
 
   // #1950：計數要限本 org。拿掉 `.eq('org_id')` 是「更嚴」（跨 org 一起算、多擋），不會外洩，
   // 但多 org 部署時 A 補習班的申請會吃掉 B 補習班的額度 —— 原本沒有任何 spec 守這條
-  it('別的 org 的申請不算進本 org 的額度：同 Email 兩邊各 2 筆、同來源別 org 5 筆，本 org 照常 201', async () => {
+  it('別的 org 的申請不算進本 org 的額度：同 Email 本 org 2 筆、別 org 10 筆、同來源別 org 20 筆，本 org 照常 201', async () => {
     const OTHER = '00000000-0000-0000-0000-00000000000b';
     const hash = await hashClientIp(IP, SECRET);
     const email = 'same@example.test';
     const db = seed([
-      // 本 org 2 筆同 Email（上限 3，第 3 筆該過）
+      // 本 org 2 筆同 Email（上限 10，第 3 筆該過）
       { parent_email: email },
       { parent_email: email },
-      // 別 org：同 Email 2 筆＋同來源 5 筆 —— 跨 org 一起算的話 Email 4 筆、來源 5 筆都會擋
-      { org_id: OTHER, parent_email: email },
-      { org_id: OTHER, parent_email: email },
-      ...Array.from({ length: 5 }, (_, i) => ({
+      // 別 org：同 Email 10 筆＋同來源 20 筆 —— 跨 org 一起算的話 Email 12 筆、來源 20 筆都會擋
+      ...Array.from({ length: RATE_LIMITS.perContactPerDay }, () => ({
+        org_id: OTHER,
+        parent_email: email,
+      })),
+      ...Array.from({ length: RATE_LIMITS.perSourcePerHour }, (_, i) => ({
         org_id: OTHER,
         client_ip_hash: hash,
         parent_phone: `09100000${10 + i}`,
@@ -209,9 +217,9 @@ describe('rate limit', () => {
     expect(hash).not.toContain(IP);
   });
 
-  it('同來源 1 小時內第 6 筆：429 RATE_LIMITED＋Retry-After，不寫；超過 1 小時的不算', async () => {
+  it('同來源 1 小時內第 21 筆：429 RATE_LIMITED＋Retry-After，不寫；超過 1 小時的不算', async () => {
     const hash = await hashClientIp(IP, SECRET);
-    const recent = Array.from({ length: 5 }, (_, i) => ({
+    const recent = Array.from({ length: RATE_LIMITS.perSourcePerHour }, (_, i) => ({
       client_ip_hash: hash,
       parent_phone: `09000000${10 + i}`,
     }));
@@ -227,8 +235,10 @@ describe('rate limit', () => {
     expect((await post(old, enrollmentBody())).res.status).toBe(201);
   });
 
-  it('同手機 24 小時內同類第 4 筆：429；換手機可過；試聽不算進報名', async () => {
-    const samePhone = Array.from({ length: 3 }, () => ({ parent_phone: '0912345678' }));
+  it('同手機 24 小時內同類第 11 筆：429；換手機可過；試聽不算進報名', async () => {
+    const samePhone = Array.from({ length: RATE_LIMITS.perContactPerDay }, () => ({
+      parent_phone: '0912345678',
+    }));
 
     expect((await post(seed(samePhone), enrollmentBody(), { ip: null })).res.status).toBe(429);
     expect(
@@ -293,13 +303,16 @@ describe('rate limit', () => {
   const trialBody = (email: string) => ({
     parent: { name: '林爸爸', email, relation: 'father' },
     student: { name: '林小美', grade: 'P5', school: '信義國小' },
-    courseIds: [COURSE],
+    classIds: [CLASS],
     consent: true,
   });
   const existingTrials = (email: string) =>
-    Array.from({ length: 3 }, () => ({ kind: 'trial', parent_email: email }));
+    Array.from({ length: RATE_LIMITS.perContactPerDay }, () => ({
+      kind: 'trial',
+      parent_email: email,
+    }));
 
-  it('同 Email 換大小寫也算同一個聯絡方式：舊資料是大寫、這次小寫 → 第 4 筆 429', async () => {
+  it('同 Email 換大小寫也算同一個聯絡方式：舊資料是大寫、這次小寫 → 第 11 筆 429', async () => {
     const { res } = await post(
       seed(existingTrials('A@Example.Test')),
       trialBody('a@example.test'),
@@ -340,8 +353,8 @@ describe('rate limit', () => {
     expect(res.status).toBe(201);
   });
 
-  it('試聽端點走同一套（同 Email 第 4 筆 429）', async () => {
-    const sameEmail = Array.from({ length: 3 }, () => ({
+  it('試聽端點走同一套（同 Email 第 11 筆 429）', async () => {
+    const sameEmail = Array.from({ length: RATE_LIMITS.perContactPerDay }, () => ({
       kind: 'trial',
       parent_email: 'a@example.test',
     }));
@@ -350,7 +363,7 @@ describe('rate limit', () => {
       {
         parent: { name: '林爸爸', email: 'a@example.test', relation: 'father' },
         student: { name: '林小美', grade: 'P5', school: '信義國小' },
-        courseIds: [COURSE],
+        classIds: [CLASS],
         consent: true,
       },
       { route: 'trial', ip: null },
@@ -445,7 +458,7 @@ describe('機器人驗證：預設 ALTCHA', () => {
       {
         parent: { name: '林爸爸', phone: '0912345678', relation: 'father' },
         student: { name: '林小美', grade: 'P5', school: '信義國小' },
-        courseIds: [COURSE],
+        classIds: [CLASS],
         consent: true,
       },
       { route: 'trial', captcha: false },

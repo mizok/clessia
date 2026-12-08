@@ -197,6 +197,41 @@ describe('PUT /api/classes/:id —— isPublicEnrollment（#1665）', () => {
   });
 });
 
+/** 擁有者 12-08：管理端「開放試聽」開關，跟「開放線上報名」並排 */
+describe('classes —— isTrialOpen（擁有者 12-08）', () => {
+  it('PUT 帶 false：寫進 is_trial_open=false、回應 false；沒帶 key 不動', async () => {
+    const db = seed();
+    const first = await call(db, 'PUT', `/${CLASS_A}`, { name: '改名' }, ['manage_courses']);
+    expect(((await first.json()) as any).data.isTrialOpen).toBe(true);
+
+    const res = await call(db, 'PUT', `/${CLASS_A}`, { isTrialOpen: false }, ['manage_courses']);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).data.isTrialOpen).toBe(false);
+    expect(db.rows('classes')[0]!['is_trial_open']).toBe(false);
+
+    await call(db, 'PUT', `/${CLASS_A}`, { name: '再改名' }, ['manage_courses']);
+    expect(db.rows('classes')[0]!['is_trial_open']).toBe(false);
+  });
+
+  it('POST 帶 false：insert 帶 is_trial_open=false；不帶：不寫（DB 預設 true）', async () => {
+    const db = seed();
+    const off = await call(
+      db,
+      'POST',
+      '/',
+      { courseId: COURSE_A, name: '不試聽班', isTrialOpen: false },
+      ['manage_courses'],
+    );
+    expect(off.status).toBe(201);
+    expect(db.rows('classes').find((r) => r['name'] === '不試聽班')?.['is_trial_open']).toBe(false);
+
+    await call(db, 'POST', '/', { courseId: COURSE_A, name: '預設班' }, ['manage_courses']);
+    expect(db.rows('classes').find((r) => r['name'] === '預設班')).not.toHaveProperty(
+      'is_trial_open',
+    );
+  });
+});
+
 /** A6 新增班級表單有「狀態」：建班時可以直接建成停用；不帶就不寫（DB 預設 true） */
 describe('POST /api/classes —— isActive', () => {
   it('帶 false：建成停用；不帶：不寫這個欄位', async () => {

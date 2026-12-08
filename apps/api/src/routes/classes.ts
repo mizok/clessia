@@ -99,6 +99,8 @@ const ClassSchema = z
     isRecommended: z.boolean(),
     /** 出現在匿名的公開報名／試聽表單（#1665 Q5）；家長端不受影響 */
     isPublicEnrollment: z.boolean(),
+    /** 開放試聽（擁有者 12-08）：關掉的班不算進「可試聽課程」（公開與家長端都是） */
+    isTrialOpen: z.boolean(),
     scheduleCount: z.number().optional(),
     scheduleTeacherIds: z.array(z.string()).optional(),
     hasUpcomingSessions: z.boolean().optional(),
@@ -157,6 +159,7 @@ const CreateClassSchema = z
     defaultFeeTemplateId: DbUuidSchema.nullable().optional(),
     isRecommended: z.boolean().optional(),
     isPublicEnrollment: z.boolean().optional(),
+    isTrialOpen: z.boolean().optional(),
     /** A6 新增班級表單有「狀態」（啟用／停用）；不給就用 DB 的 default true */
     isActive: z.boolean().optional(),
     // 不給就用 DB 的 default false（現況全是紙本）
@@ -185,6 +188,7 @@ const UpdateClassSchema = z
     defaultFeeTemplateId: DbUuidSchema.nullable().optional(),
     isRecommended: z.boolean().optional(),
     isPublicEnrollment: z.boolean().optional(),
+    isTrialOpen: z.boolean().optional(),
     isActive: z.boolean().optional(),
     usesContactBook: z.boolean().optional(),
     startDate: z
@@ -559,6 +563,7 @@ export function mapClass(row: Record<string, unknown>, extras?: ClassExtras) {
     isRecommended: (row['is_recommended'] as boolean | undefined) ?? false,
     // DB 是 NOT NULL DEFAULT true（Q5′）；沒撈到就照 DB 預設
     isPublicEnrollment: (row['is_public_enrollment'] as boolean | undefined) ?? true,
+    isTrialOpen: (row['is_trial_open'] as boolean | undefined) ?? true,
     scheduleCount: extras?.scheduleCount,
     scheduleTeacherIds: extras?.scheduleTeacherIds,
     hasUpcomingSessions: extras?.hasUpcomingSessions,
@@ -1284,6 +1289,7 @@ app.openapi(
         ...(body.isPublicEnrollment === undefined
           ? {}
           : { is_public_enrollment: body.isPublicEnrollment }),
+        ...(body.isTrialOpen === undefined ? {} : { is_trial_open: body.isTrialOpen }),
         ...(body.usesContactBook === undefined ? {} : { uses_contact_book: body.usesContactBook }),
         ...(body.isActive === undefined ? {} : { is_active: body.isActive }),
         start_date: body.startDate ?? null,
@@ -1388,6 +1394,7 @@ app.openapi(
     if (body.isPublicEnrollment !== undefined) {
       updateData['is_public_enrollment'] = body.isPublicEnrollment;
     }
+    if (body.isTrialOpen !== undefined) updateData['is_trial_open'] = body.isTrialOpen;
     if (body.startDate !== undefined) updateData['start_date'] = body.startDate;
     if (body.endDate !== undefined) updateData['end_date'] = body.endDate;
 

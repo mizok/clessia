@@ -3,7 +3,7 @@ title: 試聽申請表單
 summary: 新家長為孩子申請課程試聽。
 category: spec
 status: active
-updated: 2026-10-16
+updated: 2026-12-08
 tags: [specs, public, trial]
 ---
 
@@ -39,7 +39,7 @@ tags: [specs, public, trial]
   - 就讀學校（必填）
 
 - **試聽資訊區塊**
-  - 想試聽的課程（必填，可多選）
+  - 想試聽的班（必填，可多選；擁有者 2026-12-08 起選班不選課程，只列可試聽班：可報名、開放線上報名、班開放試聽）
   - 方便的時段（選填，如「週三晚上」）
   - 備註（選填）
 
@@ -61,10 +61,10 @@ tags: [specs, public, trial]
 
 ## 資料依賴
 
-| 操作 | 資料表                                                                              |
-| ---- | ----------------------------------------------------------------------------------- |
-| 讀取 | `GET /api/public/catalog`（`classes`＋`courses`，只列開放公開報名的開課班，#1665）  |
-| 寫入 | `public_applications`（`kind='trial'`）＋`public_application_targets`（每門課一列） |
+| 操作 | 資料表                                                                                           |
+| ---- | ------------------------------------------------------------------------------------------------ |
+| 讀取 | `GET /api/public/catalog`（只列可報名班，每班帶 `trialOpen`；試聽頁只拿 `trialOpen` 的班）       |
+| 寫入 | `public_applications`（`kind='trial'`）＋`public_application_targets`（每班一列，寫 `class_id`） |
 
 > 2026-10-16 訂正：這裡原本寫 `trial_requests`，那是**家長端（登入後）**的試聽申請表。
 > 公開表單從 #1124 起就寫 `public_applications`；行政在 `/admin/applications` 收件。
@@ -77,5 +77,5 @@ tags: [specs, public, trial]
 
 ## 實作註記
 
-- 課程依 courseId 合併、依科目分組；每列寫適合的年級、上課時段、有幾個班（A6）
+- 收件規則（判準、7 天去重、限流、電話格式）見 [[rules/enrollment-rules]] §1；同一聯絡方式 7 天內再送同一班回「已收到你的申請」
 - 申請保存 6 個月，pg_cron 每天刪（#1637 Q2、Q3）

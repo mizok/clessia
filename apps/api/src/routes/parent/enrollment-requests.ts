@@ -1,6 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import type { ChildDb } from '../../lib/child-db';
+import { ENROLLABLE_CLASS_SELECT, isEnrollableClass, type Row } from '../../lib/catalog-class';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { INVOICE_SELECT, toInvoiceResponse } from '../../lib/invoice-query';
 import { pickPaymentInfo } from '../../lib/payment-info';
@@ -76,11 +77,6 @@ const CreateSchema = z
      * 不對照班級的預設範本：`default_fee_template_id` 只用於顯示（20261003122743），行政核准時再對
      */
     billingMode: z.enum(['monthly', 'period']).optional(),
-    /**
-     * 額滿時家長**明確選擇**登記候補（使用者 10-03 裁）。只是「同意」，不是「宣告額滿」——
-     * 額滿與否由伺服器數，有位子時送 true 照樣是 pending。
-     */
-    waitlist: z.boolean().optional(),
   })
   .openapi('CreateParentEnrollmentRequest');
 
@@ -249,7 +245,8 @@ app.openapi(
     request: { body: { content: { 'application/json': { schema: CreateSchema } } } },
     responses: {
       201: {
-        description: '已送出（pending）或已登記候補（waitlist）',
+        description:
+          '已送出（pending）；送出當下額滿 → 自動登記候補（status=waitlist，擁有者 12-08）',
         content: { 'application/json': { schema: EnrollmentRequestSchema } },
       },
       403: {
@@ -258,7 +255,7 @@ app.openapi(
       },
       404: { description: '班級不存在', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
-        description: 'CLASS_FULL／CLASS_NOT_OPEN／ALREADY_ENROLLED／DUPLICATE_REQUEST',
+        description: 'CLASS_NOT_OPEN／ALREADY_ENROLLED／DUPLICATE_REQUEST',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
@@ -276,19 +273,15 @@ app.openapi(
 
     const { data: cls, error: classError } = await childDb
       .orgRef('classes')
-      .select('id, max_students, is_active, end_date')
+      .select(ENROLLABLE_CLASS_SELECT)
       .eq('id', body.classId)
       .maybeSingle();
     if (classError) return c.json({ error: '讀取班級失敗', code: 'SERVER_ERROR' }, 500);
     if (!cls) return c.json({ error: '班級不存在', code: 'CLASS_NOT_FOUND' }, 404);
 
-    const klass = cls as unknown as {
-      max_students: number | null;
-      is_active: boolean;
-      end_date: string | null;
-    };
-    // 停用、或已經結束（歸檔 = end_date 設成過去）的班不收申請
-    if (!klass.is_active || (klass.end_date && klass.end_date < getCurrentTaipeiDateString())) {
+    const klass = cls as unknown as Row & { max_students: number | null };
+    // 可報名班（擁有者 12-08，同目錄）：停用、已結束、課程停用、沒有今天以後的時段都不收；家長端不看開放線上報名
+    if (!isEnrollableClass(klass, getCurrentTaipeiDateString(), false)) {
       return c.json({ error: '這個班目前不開放報名', code: 'CLASS_NOT_OPEN' }, 409);
     }
 
@@ -317,11 +310,8 @@ app.openapi(
       return c.json({ error: '這個班已經有一筆申請在處理中', code: 'DUPLICATE_REQUEST' }, 409);
     }
 
-    // 額滿在伺服器數（約束：不信 body）。家長沒選候補就不收 —— 前端據此問他要不要登記候補
+    // 額滿在伺服器數（約束：不信 body）。額滿＝自動登記候補，同公開報名（擁有者 12-08，原本要家長勾、否則 409）
     const full = seats.count >= (klass.max_students ?? Number.MAX_SAFE_INTEGER);
-    if (full && body.waitlist !== true) {
-      return c.json({ error: '這個班已額滿，可以登記候補', code: 'CLASS_FULL' }, 409);
-    }
 
     const { data, error, outOfScope } = await childDb
       .from('enrollment_requests', 'student_id')

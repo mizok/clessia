@@ -1,7 +1,9 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import type { ChildDb } from '../../lib/child-db';
+import { ENROLLABLE_CLASS_SELECT, isTrialClass } from '../../lib/catalog-class';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
+import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
 
@@ -12,6 +14,9 @@ import { waitUntilFrom } from '../../lib/wait-until';
  * - **一列一門課**：一次可選多門，拆成多列整批寫（`insertMany`，任一列越權整批不送）。
  * - **不扣名額、不檢查額滿**：試聽算不算名額使用者尚未裁（#1120）。
  * - **沒有取消端點**：規格寫「若需取消，請電話聯繫補習班」，由管理員代標。
+ * - **選班不選課程**（擁有者 12-08）：班要是「可試聽班」（`isTrialClass`：可報名且開放試聽；家長端不看開放線上報名），
+ *   寫 `class_id`＋由班推的 `course_id`。行政安排試聽時班已經定了，只剩選堂。同一門課一次只能選一個班
+ *   （進行中的試聽一門課一筆，migration 的 partial unique）。
  */
 
 const StatusSchema = z.enum(['pending', 'scheduled', 'completed', 'cancelled']);
@@ -22,6 +27,8 @@ const TrialRequestSchema = z
     studentId: DbUuidSchema,
     studentName: z.string().nullable(),
     courseId: DbUuidSchema,
+    /** 申請的班（擁有者 12-08 起家長選班）；班被刪了是 null */
+    classId: DbUuidSchema.nullable(),
     courseName: z.string().nullable(),
     status: StatusSchema,
     preferredTimes: z.string().nullable(),
@@ -52,7 +59,7 @@ const TrialRequestSchema = z
 const CreateSchema = z
   .object({
     studentId: DbUuidSchema,
-    courseIds: z.array(DbUuidSchema).min(1).max(10),
+    classIds: z.array(DbUuidSchema).min(1).max(10),
     preferredTimes: z.string().max(200).optional(),
     note: z.string().max(500).optional(),
   })
@@ -63,7 +70,7 @@ const ErrorSchema = z
   .openapi('ParentTrialRequestError');
 
 export const SELECT =
-  'id, student_id, course_id, status, preferred_times, note, created_at, trial_class:classes(name), trial_sessions(sessions(session_date, start_time, end_time, status)), students(name), courses(name, campus_id)';
+  'id, student_id, course_id, class_id, status, preferred_times, note, created_at, trial_class:classes(name), trial_sessions(sessions(session_date, start_time, end_time, status)), students(name), courses(name, campus_id)';
 
 /** 送出前查課程：停開檢查＋回應的分校（寫入回來的列不一定帶課程 embed） */
 export const COURSE_SELECT = 'id, is_active, campus_id';
@@ -106,6 +113,7 @@ function toResponse(row: Record<string, unknown>, campuses: Map<string, Campus>)
     studentId: row['student_id'] as string,
     studentName: embedName(row['students'] as Embed),
     courseId: row['course_id'] as string,
+    classId: (row['class_id'] as string | null) ?? null,
     courseName: embedName(row['courses'] as Embed),
     status: row['status'] as z.infer<typeof StatusSchema>,
     preferredTimes: (row['preferred_times'] as string | null) ?? null,
@@ -194,9 +202,13 @@ app.openapi(
         description: '不是家長、或不是自己的孩子',
         content: { 'application/json': { schema: ErrorSchema } },
       },
-      404: { description: '課程不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      400: {
+        description: 'SAME_COURSE：同一門課選了兩個班',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: { description: '班級不存在', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
-        description: 'COURSE_NOT_OPEN／ALREADY_ENROLLED／DUPLICATE_REQUEST',
+        description: 'CLASS_NOT_OPEN／ALREADY_ENROLLED／DUPLICATE_REQUEST',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
@@ -206,10 +218,31 @@ app.openapi(
     if (!isParentRole(c.get('roles'))) return c.json(notParent, 403);
     const body = c.req.valid('json');
     const childDb = c.get('childDb');
-    const courseIds = [...new Set(body.courseIds)];
+    const classIds = [...new Set(body.classIds)];
 
     if (!isChildAllowed(c.get('studentScope'), body.studentId)) {
       return c.json({ error: '不是你的孩子', code: 'NOT_YOUR_CHILD' }, 403);
+    }
+
+    const classes = await childDb
+      .orgRef('classes')
+      .select(ENROLLABLE_CLASS_SELECT)
+      .in('id', classIds);
+    if (classes.error) return c.json({ error: '讀取班級失敗', code: 'SERVER_ERROR' }, 500);
+    const classRows = (classes.data ?? []) as unknown as Row[];
+    if (classRows.length !== classIds.length) {
+      return c.json({ error: '班級不存在', code: 'CLASS_NOT_FOUND' }, 404);
+    }
+    const today = getCurrentTaipeiDateString();
+    if (classRows.some((row) => !isTrialClass(row, today, false))) {
+      return c.json({ error: '有班目前不開放試聽', code: 'CLASS_NOT_OPEN' }, 409);
+    }
+    const courseOf = new Map(
+      classRows.map((row) => [row['id'] as string, row['course_id'] as string]),
+    );
+    const courseIds = [...new Set(courseOf.values())];
+    if (courseIds.length !== classIds.length) {
+      return c.json({ error: '同一門課選一個班試聽就好', code: 'SAME_COURSE' }, 400);
     }
 
     const [courses, enrolled, open] = await Promise.all([
@@ -230,18 +263,12 @@ app.openapi(
     if (courses.error || enrolled.error || open.error) {
       return c.json({ error: '讀取課程狀態失敗', code: 'SERVER_ERROR' }, 500);
     }
-
+    // 分校用（課程在不在、停不停用已經由「可試聽班」判過）
     const found = (courses.data ?? []) as unknown as Array<{
       id: string;
       is_active: boolean;
       campus_id: string | null;
     }>;
-    if (found.length !== courseIds.length) {
-      return c.json({ error: '課程不存在', code: 'COURSE_NOT_FOUND' }, 404);
-    }
-    if (found.some((course) => !course.is_active)) {
-      return c.json({ error: '有課程目前不開放試聽', code: 'COURSE_NOT_OPEN' }, 409);
-    }
 
     const enrolledCourseIds = new Set(
       (
@@ -260,9 +287,10 @@ app.openapi(
     const { data, error, outOfScope } = await childDb
       .from('trial_requests', 'student_id')
       .insertMany(
-        courseIds.map((courseId) => ({
+        classIds.map((classId) => ({
           student_id: body.studentId,
-          course_id: courseId,
+          class_id: classId,
+          course_id: courseOf.get(classId)!,
           status: 'pending',
           preferred_times: body.preferredTimes ?? null,
           note: body.note ?? null,

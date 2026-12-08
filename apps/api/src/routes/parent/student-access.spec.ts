@@ -76,7 +76,7 @@ const PARENT_ONLY: Array<[string, string, string, unknown?]> = [
   ['送報名申請', 'POST', '/enrollment-requests', { studentId: U, classId: U }],
   ['撤回報名申請', 'POST', `/enrollment-requests/${U}/cancel`],
   ['試聽申請清單', 'GET', '/trial-requests'],
-  ['送試聽申請', 'POST', '/trial-requests', { studentId: U, courseIds: [U] }],
+  ['送試聽申請', 'POST', '/trial-requests', { studentId: U, classIds: [U] }],
   [
     '送續課申請',
     'POST',

@@ -96,6 +96,12 @@ run('#2437 (3) 開課班目錄的名額（班數破 200、報名列破 1000）',
         [ctx.orgId, campus, course],
       )
     ).map((r) => r.id);
+    // 可報名班要有今天以後的時段（擁有者 12-08），沒時段的班目錄不列
+    await q(
+      `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
+       select c, 3, '18:00', '20:00', '2026-01-01' from unnest($1::uuid[]) c`,
+      [classIds],
+    );
     const students = (
       await q<{ id: string }>(
         `insert into students (org_id, name, grade) select $1, '生 ' || n, 'J2'
@@ -120,6 +126,7 @@ run('#2437 (3) 開課班目錄的名額（班數破 200、報名列破 1000）',
     if (!ctx.orgId) return;
     for (const sql of [
       'delete from enrollments where org_id = $1',
+      'delete from schedules where class_id in (select id from classes where org_id = $1)',
       'delete from students where org_id = $1',
       'delete from classes where org_id = $1',
       'delete from courses where org_id = $1',
