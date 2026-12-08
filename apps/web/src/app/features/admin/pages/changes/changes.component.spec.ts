@@ -1,12 +1,13 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { NEVER, of, throwError } from 'rxjs';
+import { NEVER, Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { provideRouter } from '@angular/router';
 
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { SessionsService, type ChangeLogEntry } from '@core/sessions.service';
 import { CampusContextService } from '@core/campus-context.service';
+import { AuthService } from '@core/auth.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { SystemClockService } from '@core/system-clock.service';
 
@@ -34,6 +35,7 @@ describe('ChangesComponent', () => {
   let component: ChangesComponent;
 
   const listChangesMock = vi.fn();
+  const retryNoticeMock = vi.fn();
   const refDataMock = { campuses: signal<unknown[]>([]), loadCampuses: vi.fn() };
 
   // 頂欄分校記在 localStorage —— 不清的話上一條選的分校會漏到下一條
@@ -42,16 +44,25 @@ describe('ChangesComponent', () => {
     localStorage.removeItem('clessia.campusContext.single');
   });
 
-  async function setup() {
+  async function setup(o: { entries?: ChangeLogEntry[]; permissions?: string[] } = {}) {
     listChangesMock.mockReset();
+    retryNoticeMock.mockReset();
     listChangesMock.mockReturnValue(
-      of({ data: [entry()], meta: { total: 1, page: 1, pageSize: 20 } }),
+      of({ data: o.entries ?? [entry()], meta: { total: 1, page: 1, pageSize: 20 } }),
     );
+    const permissions = o.permissions ?? [];
 
     await TestBed.configureTestingModule({
       imports: [ChangesComponent],
       providers: [
-        { provide: SessionsService, useValue: { listChanges: listChangesMock } },
+        {
+          provide: SessionsService,
+          useValue: { listChanges: listChangesMock, retryChangeNotice: retryNoticeMock },
+        },
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        },
         { provide: ReferenceDataService, useValue: refDataMock },
         { provide: SystemClockService, useValue: { todayTaipei: signal('2026-08-15') } },
         provideRouter([]),
@@ -93,6 +104,73 @@ describe('ChangesComponent', () => {
 
     expect(f.nativeElement.querySelector('.skeleton-list')).not.toBeNull();
     expect(f.nativeElement.querySelectorAll('.skeleton-list .skeleton').length).toBeGreaterThan(0);
+  });
+
+  // #2759（審核席 C1–C3）：通知沒發出去 →〔重發〕要 manage_courses；成功後安靜重抓、鈕回到「重發」
+  describe('家長通知〔重發〕（#2759）', () => {
+    const failed = entry({ id: 'chg-bad', notifyError: 'boom' });
+    const retryBtn = () =>
+      fixture.nativeElement.querySelector(
+        '[data-testid="change-notice-retry"]',
+      ) as HTMLButtonElement | null;
+
+    it('沒有 manage_courses：寫「通知沒發出去」，沒有〔重發〕', async () => {
+      await setup({ entries: [failed], permissions: ['basic_operations'] });
+      expect(fixture.nativeElement.textContent).toContain('通知沒發出去');
+      expect(retryBtn()).toBeNull();
+    });
+
+    it('有 manage_courses：按〔重發〕→ 打那則的 id，成功後重抓清單、換成新的數，鈕回到可按', async () => {
+      await setup({
+        entries: [failed, entry({ id: 'chg-ok', sessionDate: '2026-08-13' })],
+        permissions: ['manage_courses'],
+      });
+      expect(retryBtn()?.textContent?.trim()).toBe('重發');
+      const result = new Subject<{ data: { notifiedCount: number; notifyError: null } }>();
+      retryNoticeMock.mockReturnValue(result);
+      retryBtn()!.click();
+      fixture.detectChanges();
+      expect(retryNoticeMock).toHaveBeenCalledWith('chg-bad');
+      expect(retryBtn()?.textContent?.trim()).toBe('重發中…');
+      expect(retryBtn()?.disabled).toBe(true);
+
+      const before = listChangesMock.mock.calls.length;
+      // 重抓回來仍失敗（還有人沒收到）：鈕要回到「重發」、可再按，不能停在「重發中…」
+      listChangesMock.mockReturnValue(
+        of({ data: [failed], meta: { total: 1, page: 1, pageSize: 20 } }),
+      );
+      result.next({ data: { notifiedCount: 3, notifyError: null } });
+      result.complete();
+      fixture.detectChanges();
+      expect(listChangesMock.mock.calls.length).toBe(before + 1);
+      expect(retryBtn()?.textContent?.trim()).toBe('重發');
+      expect(retryBtn()?.disabled).toBe(false);
+      // 重抓時不閃骨架
+      expect(fixture.nativeElement.querySelector('.skeleton-list')).toBeNull();
+
+      // 重抓到新的數 → 換成「已通知」
+      listChangesMock.mockReturnValue(
+        of({
+          data: [entry({ id: 'chg-bad', notifiedCount: 3, readCount: 0 })],
+          meta: { total: 1, page: 1, pageSize: 20 },
+        }),
+      );
+      retryNoticeMock.mockReturnValue(of({ data: { notifiedCount: 3, notifyError: null } }));
+      retryBtn()!.click();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('已通知 3 位家長（已讀 0）');
+      expect(retryBtn()).toBeNull();
+    });
+
+    it('重發失敗：照樣重抓（那則仍寫「通知沒發出去」），鈕回到可按', async () => {
+      await setup({ entries: [failed], permissions: ['manage_courses'] });
+      retryNoticeMock.mockReturnValue(throwError(() => new Error('x')));
+      const before = listChangesMock.mock.calls.length;
+      retryBtn()!.click();
+      fixture.detectChanges();
+      expect(listChangesMock.mock.calls.length).toBe(before + 1);
+      expect(retryBtn()?.textContent?.trim()).toBe('重發');
+    });
   });
 
   it('預設查當月', async () => {

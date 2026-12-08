@@ -580,6 +580,41 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
       expect(counts(db)).toEqual(['c1|null|boom', 'c3|null|boom']);
     });
 
+    it('老師／管理員那段失敗：家長照收、通知數照寫回（不擋家長）', async () => {
+      const db = withChanges([change('c1', 'ses-1'), change('c3', 'ses-3')]);
+      const client = db.client as unknown as { from: (t: string) => Record<string, unknown> };
+      const from = client.from.bind(client);
+      client.from = (t: string) => {
+        if (t === 'schedules') throw new Error('staff boom');
+        return from(t);
+      };
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await run(db);
+      expect(db.rows('notifications').some((n) => n['role'] === 'teacher')).toBe(false);
+      expect(parentSent(db)).toHaveLength(3);
+      expect(counts(db)).toEqual(['c1|2|null', 'c3|1|null']);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('老師／管理員失敗'), 'staff boom');
+    });
+
+    it('重發時發送那段失敗：那幾列寫進 notify_error、丟例外給路由（回 500）', async () => {
+      const db = withChanges([change('c1', 'ses-1'), change('c3', 'ses-3')]);
+      const client = db.client as unknown as { from: (t: string) => Record<string, unknown> };
+      const from = client.from.bind(client);
+      client.from = (t: string) => {
+        if (t === 'enrollments') throw new Error('boom');
+        return from(t);
+      };
+      await expect(
+        retryParentNotice(db.client as SupabaseClient, {
+          orgId: A,
+          actorUserId: 'u-admin',
+          changeId: 'c1',
+          campusScope: null,
+        }),
+      ).rejects.toThrow('boom');
+      expect(counts(db)).toEqual(['c1|null|boom', 'c3|null|boom']);
+    });
+
     it('單堂：去重鍵用那一列的 id（重發才算得出同一把鍵），寫回那一列', async () => {
       const db = withChanges([
         change('c-old', 'ses-3', { batch_id: null, change_type: 'cancellation' }),

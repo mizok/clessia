@@ -84,7 +84,7 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
     (await pool!.query(text, values)).rows as T[];
   let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
   const users: string[] = [];
-  const fx = { sessionId: '', changeId: '', campusA: '', campusB: '', changeB: '' };
+  const fx = { sessionId: '', changeId: '', campusA: '', campusB: '', changeB: '', classId: '' };
 
   beforeAll(async () => {
     app = (await import('../index')).default as typeof app;
@@ -116,6 +116,7 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
       [ctx.orgId, klass!.id],
     );
     fx.sessionId = session!.id;
+    fx.classId = klass!.id;
     for (const name of ['王小明', '林小美']) {
       const { user } = (await auth.api.createUser({
         body: { email: `c-2759-${randomUUID()}@example.com`, name: `${name}家長` },
@@ -192,6 +193,15 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
       "select user_id, dedupe_key from notifications where org_id = $1 and role = 'parent' order by user_id",
       [ctx.orgId],
     );
+  const listAll = async () => {
+    const res = await app.request('/api/sessions/changes?from=2026-10-01&to=2026-10-31', {}, env);
+    expect(res.status).toBe(200);
+    return (
+      (await res.json()) as {
+        data: { id: string; notifiedCount: number | null; readCount: number | null }[];
+      }
+    ).data;
+  };
   const listed = async () => {
     const res = await app.request('/api/sessions/changes?from=2026-10-01&to=2026-10-31', {}, env);
     expect(res.status).toBe(200);
@@ -269,6 +279,48 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
     } finally {
       ctx.campusScope = null;
     }
+  });
+
+  // 審核席 Q2：已讀數的去重鍵一批要用 batch_id（單堂才用列 id）
+  it('一批：每列 notifiedCount＝班上家長數，家長讀了批次那則 → 那批每列 readCount 1', async () => {
+    const batch = randomUUID();
+    const ids: string[] = [];
+    const sessionIds: string[] = [];
+    for (const d of ['2026-10-20', '2026-10-21']) {
+      const [s] = await q<{ id: string }>(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         values ($1, $2, $3, '18:00', '19:00', 'cancelled', 'unassigned') returning id`,
+        [ctx.orgId, fx.classId, d],
+      );
+      sessionIds.push(s!.id);
+      const [c] = await q<{ id: string }>(
+        `insert into schedule_changes (org_id, session_id, change_type, operation_source, batch_id)
+         values ($1, $2, 'cancellation', 'batch', $3) returning id`,
+        [ctx.orgId, s!.id, batch],
+      );
+      ids.push(c!.id);
+    }
+    await notifyScheduleChange(
+      createServiceClientFromEnv({ SUPABASE_URL: URL!, SUPABASE_SECRET_KEY: KEY! } as never),
+      {
+        orgId: ctx.orgId,
+        actorUserId: ctx.userId,
+        rows: sessionIds.map((session_id) => ({
+          session_id,
+          change_type: 'cancellation' as const,
+          batch_id: batch,
+        })),
+      },
+    );
+    await q(
+      'update notifications set read_at = now() where org_id = $1 and user_id = $2 and dedupe_key like $3',
+      [ctx.orgId, users[1], `schedule_change:parent:${batch}:%`],
+    );
+    const rows = (await listAll()).filter((e) => ids.includes(e.id));
+    expect(rows.map((r) => [r.notifiedCount, r.readCount])).toEqual([
+      [2, 1],
+      [2, 1],
+    ]);
   });
 
   it('別 org 的異動 id：404', async () => {
