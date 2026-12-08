@@ -5,7 +5,13 @@ import { environment } from '@env/environment';
 
 /** `void` 來自作廢（#898），不是推導。家長端看得到作廢單但不計應繳 */
 export type ParentInvoiceStatus = 'unpaid' | 'partial' | 'paid' | 'void' | 'overrefunded';
-export type ParentInvoiceItemType = 'tuition' | 'meal' | 'session_pack' | 'adjustment' | 'trial';
+export type ParentInvoiceItemType =
+  | 'tuition'
+  | 'meal'
+  | 'session_pack'
+  | 'misc'
+  | 'adjustment'
+  | 'trial';
 export type ParentPaymentKind = 'payment' | 'refund';
 export type ParentPaymentMethod = 'cash' | 'transfer';
 
@@ -112,5 +118,12 @@ export class ParentBillingService {
     body: ParentPaymentReportInput,
   ): Observable<{ data: ParentPaymentReport }> {
     return this.http.post<{ data: ParentPaymentReport }>(`${this.base}/${invoiceId}/reports`, body);
+  }
+
+  /** 帳單詳情的訂餐表（同管理端收費單，擁有者 12-08）；沒餐費明細回空 */
+  mealRecords(invoiceId: string): Observable<{ data: { date: string; unitPrice: number }[] }> {
+    return this.http.get<{ data: { date: string; unitPrice: number }[] }>(
+      `${this.base}/${invoiceId}/meal-records`,
+    );
   }
 }

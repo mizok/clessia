@@ -35,8 +35,24 @@ export interface UpcomingUnbilledPeriod {
   name: string;
   /** YYYY-MM-DD */
   startDate: string;
+  endDate: string;
+  /** 1＝明天開始；0 或負數＝已開始 */
   daysUntil: number;
+  /** upcoming：還沒開始；started：已進入繳費期間；ended：已結束還沒開（開帳入口搬家④） */
+  stage: 'upcoming' | 'started' | 'ended';
   pendingEnrollmentCount: number;
+}
+
+/**
+ * 待開單的期那一行（儀表板、帳務頁共用，同一句話不各寫一份）：
+ * 還沒開始「{期名} {M}/{D} 起進入繳費期間，帳單還沒開」、已開始「{期名} 已進入繳費期間，帳單還沒開」、
+ * 已結束「{期名} 已結束，帳單還沒開」
+ */
+export function periodRunLine(p: Pick<UpcomingUnbilledPeriod, 'name' | 'startDate' | 'stage'>) {
+  if (p.stage === 'ended') return `${p.name} 已結束，帳單還沒開`;
+  if (p.stage === 'started') return `${p.name} 已進入繳費期間，帳單還沒開`;
+  const [, m, d] = p.startDate.split('-');
+  return `${p.name} ${Number(m)}/${Number(d)} 起進入繳費期間，帳單還沒開`;
 }
 
 export interface CreateBillingPeriodInput {

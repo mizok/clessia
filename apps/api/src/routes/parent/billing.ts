@@ -7,6 +7,12 @@ import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import { paymentInfoEntries } from '../../lib/payment-info';
 import type { ChildDb } from '../../lib/child-db';
+import {
+  InvoiceMealRecordSchema,
+  MEAL_RECORD_COLUMNS,
+  mealItemIdsOf,
+  toMealRecords,
+} from '../../lib/invoice-meal-records';
 
 /**
  * 家長端的帳單列表。複用 `routes/invoices.ts`（admin）的 select 與 mapper
@@ -20,7 +26,7 @@ const ParentInvoiceItemSchema = z
   .object({
     id: DbUuidSchema,
     /** `trial`＝試聽單（④）：安排試聽開的，0 元或試聽費 */
-    type: z.enum(['tuition', 'meal', 'session_pack', 'adjustment', 'trial']),
+    type: z.enum(['tuition', 'meal', 'session_pack', 'misc', 'adjustment', 'trial']),
     amount: z.number(),
     periodMonth: z.string().nullable(),
     /** 班名（#1314 PP2）：掛在報名的明細才有；餐費等沒報名的 → null */
@@ -443,6 +449,60 @@ app.openapi(
           term,
         },
       },
+      200,
+    );
+  },
+);
+
+// GET /api/me/billing/{invoiceId}/meal-records —— 帳單詳情的訂餐表（擁有者 12-08，同管理端收費單）
+// 帳單與餐都走 childDb：不是自己孩子的帳單＝404，餐也只讀得到自己孩子的
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{invoiceId}/meal-records',
+    tags: ['Me'],
+    summary: '家長看帳單的訂餐表',
+    request: { params: z.object({ invoiceId: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '成功；沒有餐費明細回空陣列',
+        content: {
+          'application/json': { schema: z.object({ data: z.array(InvoiceMealRecordSchema) }) },
+        },
+      },
+      403: {
+        description: '不是家長身分',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      404: {
+        description: '帳單不存在或不在這個家長的孩子範圍內',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
+      500: { description: '伺服器錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    if (!isParentRole(c.get('roles'))) {
+      return c.json({ error: '不是家長身分', code: 'NOT_PARENT' }, 403);
+    }
+    const { invoiceId } = c.req.valid('param');
+    const childDb = c.get('childDb');
+    const found = await childDb
+      .from('invoices', 'student_id')
+      .select('id, invoice_items(id, type)')
+      .eq('id', invoiceId)
+      .maybeSingle();
+    if (found.error) return c.json({ error: '讀取失敗', code: 'SERVER_ERROR' }, 500);
+    if (!found.data) return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    const itemIds = mealItemIdsOf(found.data as unknown as Record<string, unknown>);
+    if (itemIds.length === 0) return c.json({ data: [] }, 200);
+    const { data, error } = await childDb
+      .from('meal_records', 'student_id')
+      .select(MEAL_RECORD_COLUMNS)
+      .in('invoice_item_id', itemIds);
+    if (error) return c.json({ error: '讀取失敗', code: 'SERVER_ERROR' }, 500);
+    return c.json(
+      { data: toMealRecords((data ?? []) as unknown as Record<string, unknown>[]) },
       200,
     );
   },

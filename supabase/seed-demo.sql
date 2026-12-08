@@ -861,8 +861,12 @@ BEGIN
      WHERE en.org_id = v_org AND en.billing_mode IN ('session_pack', 'period') AND en.status = 'active'
   LOOP
     v_amt := CASE WHEN s.billing_mode = 'period' THEN s.agreed_amount ELSE 500 * s.purchased_count END;
-    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, created_by)
-    VALUES (v_org, s.student_id, v_term_start, v_term_start + 14, v_desk) RETURNING id INTO v_inv;
+    -- 期繳那張是期 run 開的：備註「〔期名〕帳務作業」—— 待開單只認這種單（手動的不算，開帳入口搬家④）
+    INSERT INTO public.invoices (org_id, student_id, issued_at, due_date, created_by, note)
+    VALUES (v_org, s.student_id, v_term_start, v_term_start + 14, v_desk,
+            CASE WHEN s.billing_mode = 'period'
+                 THEN (SELECT '〔' || bp.name || '〕帳務作業' FROM public.billing_periods bp WHERE bp.id = v_period_now) END)
+    RETURNING id INTO v_inv;
     INSERT INTO public.invoice_items (invoice_id, type, enrollment_id, amount, billing_period_id, note)
     VALUES (v_inv, CASE WHEN s.billing_mode = 'period' THEN 'tuition' ELSE 'session_pack' END::public.invoice_item_type,
             s.enr, v_amt, CASE WHEN s.billing_mode = 'period' THEN v_period_now END,

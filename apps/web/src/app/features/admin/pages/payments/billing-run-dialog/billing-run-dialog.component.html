@@ -1,5 +1,5 @@
-<!-- 開帳單（開帳入口搬家 12-07）：挑一筆 → 預覽 → 確認。逐字文案見 specs/admin/finance/payments.md「開帳單」 -->
-<app-dialog-frame title="開帳單" (closed)="close()">
+<!-- 整批開帳（開帳入口搬家 12-07；擁有者 12-08 定名）：挑一筆 → 預覽 → 確認。逐字文案見 specs/admin/finance/payments.md「開帳單」 -->
+<app-dialog-frame title="整批開帳" (closed)="close()">
   @if (result(); as done) {
     <div class="flex flex-col gap-4" data-testid="run-result">
       <p class="m-0 text-lg font-semibold text-zinc-900 tabular-nums" data-testid="run-done">
@@ -93,7 +93,10 @@
               <label class="text-sm text-zinc-600" for="br-period">期繳</label>
               <p-select
                 inputId="br-period"
-                [options]="periods()"
+                [options]="periodGroups()"
+                [group]="true"
+                optionGroupLabel="label"
+                optionGroupChildren="items"
                 optionLabel="name"
                 optionValue="id"
                 placeholder="選擇期"

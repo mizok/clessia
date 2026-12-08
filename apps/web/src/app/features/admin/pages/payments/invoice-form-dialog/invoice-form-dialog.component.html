@@ -1,5 +1,5 @@
 <!-- 共用殼（#2290） -->
-<app-dialog-frame title="手動開立帳單" (closed)="cancel()">
+<app-dialog-frame title="新增帳單" (closed)="cancel()">
   <div class="flex flex-col gap-4">
     <div class="flex flex-col gap-2">
       <label class="text-sm font-medium text-zinc-600" for="invoice-form-student">學生 *</label>
@@ -51,8 +51,8 @@
             [options]="itemTypeOptions"
             optionLabel="label"
             optionValue="value"
-            [ngModel]="item.type"
-            (ngModelChange)="updateItem($index, 'type', $event)"
+            [ngModel]="item.kind"
+            (ngModelChange)="updateItem($index, 'kind', $event)"
             [ariaLabel]="'第 ' + ($index + 1) + ' 筆明細的類型'"
           />
           <p-inputnumber
@@ -60,6 +60,7 @@
             currency="TWD"
             locale="zh-TW"
             [maxFractionDigits]="0"
+            [min]="0"
             [ngModel]="item.amount"
             (ngModelChange)="updateItem($index, 'amount', $event)"
             [ariaLabel]="'第 ' + ($index + 1) + ' 筆明細的金額'"
@@ -98,7 +99,7 @@
       </div>
 
       <span class="text-xs text-zinc-500">
-        「調整」可以填負數 —— 折讓與補償走這一列，並在說明裡寫原因。
+        金額一律填正數：「折扣」會從合計扣掉，「補收」加上去，原因寫在說明裡。教材、活動這類收費選「雜項」。
       </span>
     </div>
 

@@ -21,7 +21,11 @@ import { EMPTY, catchError, filter, of, switchMap, tap, type Observable } from '
 import { AttendanceService, type EventSessionSummary } from '@core/attendance.service';
 import { AuthService } from '@core/auth.service';
 import { CampusContextService } from '@core/campus-context.service';
-import { BillingPeriodsService, type UpcomingUnbilledPeriod } from '@core/billing-periods.service';
+import {
+  BillingPeriodsService,
+  periodRunLine,
+  type UpcomingUnbilledPeriod,
+} from '@core/billing-periods.service';
 import { BillingRunsService } from '@core/billing-runs.service';
 import { ContactLogsService } from '@core/contact-logs.service';
 import { DailyCheckinsService } from '@core/daily-checkins.service';
@@ -114,6 +118,8 @@ interface RosterPerson {
 
 interface TodoRow {
   readonly key: TodoKey;
+  /** 同一個 key 畫好幾列時分辨用（待開單一期一列）；沒有就用 key */
+  readonly id?: string;
   readonly label: string;
   readonly unit: string;
   readonly value: TodoValue;
@@ -803,19 +809,35 @@ export class DashboardComponent {
       });
     }
     if (this.canSeeFinance()) {
+      // 開帳入口搬家④：待開單一期一列一句話（同帳務頁待辦）；開帳單在帳務頁。
+      // 讀不到照舊畫「沒有讀到「待開單」」那列（不能當成沒有）；讀取中、沒有就不畫
       const unbilled = this.unbilled();
-      const first = Array.isArray(unbilled) ? unbilled[0] : undefined;
-      rows.push({
-        key: 'unbilled',
-        label: '待開單',
-        unit: '期',
-        value: unbilled === null || unbilled === FAILED ? unbilled : unbilled.length,
-        sub: first ? `${first.name} ${formatMonthDay(first.startDate)}開始` : undefined,
-        action: '去開單',
-        // 開帳單在帳務頁（開帳入口搬家 12-07）
-        routerLink: RoutesCatalog.ADMIN_PAYMENTS.absolutePath,
-        queryParams: first ? { billingRun: 'period', periodId: first.periodId } : undefined,
-      });
+      const toPayments = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
+      if (Array.isArray(unbilled) && unbilled.length > 0) {
+        for (const p of unbilled) {
+          rows.push({
+            key: 'unbilled',
+            id: `unbilled-${p.periodId}`,
+            bare: true,
+            label: periodRunLine(p),
+            unit: '',
+            value: 1,
+            action: '去整批開帳',
+            routerLink: toPayments,
+            queryParams: { billingRun: 'period', periodId: p.periodId },
+          });
+        }
+      } else {
+        rows.push({
+          key: 'unbilled',
+          bare: unbilled !== FAILED,
+          label: '待開單',
+          unit: '',
+          value: unbilled === null || unbilled === FAILED ? unbilled : 0,
+          action: '去整批開帳',
+          routerLink: toPayments,
+        });
+      }
       // 開帳入口搬家③：同帳務頁待辦一行（同一支預覽、同一個判斷）
       const monthRun = this.monthRun();
       rows.push({
@@ -824,7 +846,7 @@ export class DashboardComponent {
         label: monthRun ? `${Number(monthRun.slice(5, 7))} 月已進入繳費期間，帳單還沒開` : '',
         unit: '',
         value: monthRun === null || monthRun === FAILED ? monthRun : monthRun ? 1 : 0,
-        action: '去開',
+        action: '去整批開帳',
         routerLink: RoutesCatalog.ADMIN_PAYMENTS.absolutePath,
         queryParams: monthRun ? { billingRun: 'month', month: monthRun } : undefined,
       });
@@ -1121,10 +1143,4 @@ export class DashboardComponent {
         else run();
       });
   }
-}
-
-/** `2026-10-15` → `10 月 15 日` */
-function formatMonthDay(date: string): string {
-  const [, month, day] = date.split('-');
-  return `${Number(month)} 月 ${Number(day)} 日`;
 }

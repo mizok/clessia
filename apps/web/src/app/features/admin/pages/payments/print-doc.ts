@@ -45,8 +45,11 @@ const PRINT_STYLES = `
   .print-doc__table { width: 100%; border-collapse: collapse; font-size: 13px; }
   .print-doc__table th, .print-doc__table td { border-bottom: 1px solid #e4e4e7; padding: 8px 4px; text-align: left; }
   .print-doc__table th { font-weight: 600; }
-  .print-doc__amount { text-align: right; font-variant-numeric: tabular-nums; }
+  /* 要壓過上面 th／td 的 text-align: left（原本金額欄其實靠左） */
+  .print-doc__table .print-doc__amount { text-align: right; font-variant-numeric: tabular-nums; }
   .print-doc__total { font-size: 15px; font-weight: 700; text-align: right; margin-top: 16px; }
+  .print-doc__section { font-size: 14px; font-weight: 700; margin: 28px 0 8px; }
+  .print-doc__subtotal { font-size: 13px; font-weight: 600; text-align: right; margin-top: 8px; }
   .print-doc__note { font-size: 12px; color: #71717a; margin-top: 24px; }
   .print-doc__sign { margin-top: 48px; font-size: 13px; display: flex; justify-content: space-between; }
 `;

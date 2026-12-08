@@ -665,6 +665,22 @@ describe('作廢單上的寫入 → 409 INVOICE_VOIDED', () => {
 });
 
 // ④：試聽單只由安排試聽開、跟著試聽作廢（billing-rules §9）—— 手動不能加也不能刪試聽明細
+// 收費單附訂餐表（擁有者 12-08）：讀餐失敗要回 500，不能吞成空陣列 —— 否則前端會印一張「共 0 份」的表
+describe('GET /api/invoices/:id/meal-records', () => {
+  it('讀 meal_records 失敗：500，不回空陣列（#2890 二讀 M7）', async () => {
+    const fake = chainFake((chain) =>
+      chain.table === 'invoices'
+        ? { data: voidableRow({}) }
+        : chain.table === 'meal_records'
+          ? { error: { message: 'boom' } }
+          : {},
+    );
+    const res = await appWith(fake.client).request(`/${VOID_ID}/meal-records`);
+    expect(res.status).toBe(500);
+    expect(fake.chains.some((c) => c.table === 'meal_records')).toBe(true);
+  });
+});
+
 describe('試聽明細不能手動加刪', () => {
   const live = voidableRow({});
 
@@ -691,6 +707,51 @@ describe('試聽明細不能手動加刪', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ type: 'trial', amount: 100 }),
+    });
+    expect(res.status).toBe(400);
+  });
+});
+
+// 擁有者 12-08：明細加「雜項」（只收正數）；調整照舊可正可負（介面拆成折扣／補收）
+describe('雜項明細', () => {
+  const live = voidableRow({});
+  async function post(path: string, body: unknown) {
+    const fake = chainFake((chain) => (chain.table === 'invoices' ? { data: live } : {}));
+    const res = await appWith(fake.client).request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const inserted = fake.chains.filter(
+      (c) => c.table === 'invoice_items' && fake.has(c, 'insert'),
+    );
+    return { res, inserted };
+  }
+
+  it.each([
+    ['負數', -300],
+    ['0', 0],
+  ])('加明細：雜項 %s → 400，沒寫', async (_label, amount) => {
+    const { res, inserted } = await post(`/${VOID_ID}/items`, { type: 'misc', amount });
+    expect(res.status).toBe(400);
+    expect(inserted).toEqual([]);
+  });
+
+  it('加明細：雜項正數、調整負數都寫進去', async () => {
+    for (const body of [
+      { type: 'misc', amount: 300 },
+      { type: 'adjustment', amount: -300 },
+    ]) {
+      const { res, inserted } = await post(`/${VOID_ID}/items`, body);
+      expect(res.status).not.toBe(400);
+      expect(inserted).toHaveLength(1);
+    }
+  });
+
+  it('開帳單：雜項負數 → 400', async () => {
+    const { res } = await post('/', {
+      studentId: '00000000-0000-0000-0000-000000000099',
+      items: [{ type: 'misc', amount: -1 }],
     });
     expect(res.status).toBe(400);
   });

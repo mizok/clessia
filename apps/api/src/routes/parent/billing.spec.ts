@@ -129,6 +129,19 @@ function appWith(roles: string[], studentScope: readonly string[] | null, childD
   return app;
 }
 
+// 家長端帳單的訂餐表（擁有者 12-08）：同檔其他端點，不是家長身分 403（#2890 二讀 M5）
+describe('GET /api/me/billing/:invoiceId/meal-records', () => {
+  it('不是家長身分回 403 NOT_PARENT，不讀帳單', async () => {
+    const from = vi.fn();
+    const res = await appWith(['teacher'], [CHILD_ID], { from }).request(
+      '/00000000-0000-0000-0000-0000000000f1/meal-records',
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()) as { code: string }).toMatchObject({ code: 'NOT_PARENT' });
+    expect(from).not.toHaveBeenCalled();
+  });
+});
+
 describe('GET /api/me/billing', () => {
   it('不是家長身分回 403', async () => {
     const res = await appWith(['teacher'], [CHILD_ID], fakeChildDb([], [])).request(

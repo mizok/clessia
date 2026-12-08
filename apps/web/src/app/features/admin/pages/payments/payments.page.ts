@@ -79,11 +79,17 @@ import { InvoiceFormDialogComponent } from './invoice-form-dialog/invoice-form-d
 import { UninvoicedDialogComponent } from './uninvoiced-dialog/uninvoiced-dialog.component';
 import {
   BillingRunDialogComponent,
+  activePeriods,
   hasPending,
   recentMonths,
   type BillingRunDialogData,
 } from './billing-run-dialog/billing-run-dialog.component';
 import { BillingRunsService } from '@core/billing-runs.service';
+import {
+  BillingPeriodsService,
+  periodRunLine,
+  type UpcomingUnbilledPeriod,
+} from '@core/billing-periods.service';
 import {
   EXPORT_SCOPE_LABELS,
   invoiceExportRow,
@@ -204,7 +210,7 @@ export class PaymentsPage implements OnInit {
   /** 營收報表的「看逾期帳單」帶過來的（#1314 RP3）：`?due=overdue|outstanding|dueSoon` */
   readonly due = input<string | undefined>();
   /**
-   * 一進頁就打開「開帳單」（開帳入口搬家 12-07）：`?billingRun=month`（餐費頁月結鈕）、
+   * 一進頁就打開「整批開帳」（開帳入口搬家 12-07）：`?billingRun=month`（餐費頁月結鈕）、
    * `?billingRun=period&periodId=…`（儀表板待開單卡片，#1293：卡片說的那一期就是點進來開的那一期）
    */
   readonly billingRun = input<string | undefined>();
@@ -651,6 +657,7 @@ export class PaymentsPage implements OnInit {
   private clearForCampus(): void {
     this.summary.set(null);
     this.monthRunDue.set(null);
+    this.periodRunsDue.set([]);
     this.monthEstimate.set(null);
     this.uninvoicedCount.set(null);
     this.reportedCount.set(null);
@@ -981,11 +988,17 @@ export class PaymentsPage implements OnInit {
             month: this.billingRuns
               .preview({ periodMonth: this.today().slice(0, 7) }, this.campusId())
               .pipe(catchError(() => of(null))),
+            // 期繳待開單（④）：同一拍到、換分校同一拍清；讀不到就不列（不是「沒有待辦」的保證）
+            periods: this.billingPeriods.upcomingUnbilled({ campusId: this.campusId() }).pipe(
+              map((res) => res.data),
+              catchError(() => of([] as UpcomingUnbilledPeriod[])),
+            ),
           }),
         ),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe(({ sum, month }) => {
+      .subscribe(({ sum, month, periods }) => {
+        this.periodRunsDue.set(periods);
         this.monthEstimate.set(month ? month.tuitionTotal + month.mealTotal : null);
         // 這間分校這個月的開帳還沒跑過（只認開帳開出的單，手動的不算）而且有要開的 → 待辦一行
         this.monthRunDue.set(
@@ -1261,7 +1274,7 @@ export class PaymentsPage implements OnInit {
   }
 
   /**
-   * 工具列「開帳單 N」的 N：本月與前兩個月裡還有要開的筆數（同對話框「要開哪一筆」的清單）。
+   * 工具列「整批開帳 N」的 N：對話框「要開哪一筆」清單（本月與前兩個月＋清單裡的期）還有要開的筆數。
    * 讀不到就不標數字（鈕照樣能按）。開帳的範圍跟權限走、不跟頂欄分校，所以換分校不重讀
    */
   protected readonly pendingRuns = signal<number | null>(null);
@@ -1275,14 +1288,35 @@ export class PaymentsPage implements OnInit {
     const m = this.monthRunDue();
     return m ? `${Number(m.slice(5, 7))} 月已進入繳費期間，帳單還沒開` : '';
   });
+  /**
+   * 待辦「每期一行」（開帳入口搬家④）：開始前 N 天起到開帳跑過為止（含已結束還沒開的）。
+   * 跟頂欄分校，同 `monthRunDue`
+   */
+  protected readonly periodRunsDue = signal<UpcomingUnbilledPeriod[]>([]);
+  protected readonly periodRunLine = periodRunLine;
   private readonly billingRuns = inject(BillingRunsService);
+  private readonly billingPeriods = inject(BillingPeriodsService);
   private loadPendingRuns(): void {
-    forkJoin(
-      recentMonths(this.today()).map((month) => this.billingRuns.preview({ periodMonth: month })),
-    ).subscribe({
-      next: (previews) => this.pendingRuns.set(previews.filter(hasPending).length),
-      error: () => this.pendingRuns.set(null),
-    });
+    // 同對話框的清單：本月與前兩個月＋ 14 天內開始或正在期內的期（④）；期讀不到就只數月
+    this.billingPeriods
+      .list()
+      .pipe(
+        catchError(() => of({ data: [] })),
+        switchMap((res) =>
+          forkJoin([
+            ...recentMonths(this.today()).map((month) =>
+              this.billingRuns.preview({ periodMonth: month }),
+            ),
+            ...activePeriods(res.data, this.today()).map((p) =>
+              this.billingRuns.preview({ billingPeriodId: p.id }),
+            ),
+          ]),
+        ),
+      )
+      .subscribe({
+        next: (previews) => this.pendingRuns.set(previews.filter(hasPending).length),
+        error: () => this.pendingRuns.set(null),
+      });
   }
 
   protected openBillingRun(data: BillingRunDialogData = {}): void {

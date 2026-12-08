@@ -34,11 +34,12 @@ import { StatusDotComponent } from '@shared/components/status/status-dot/status-
 import { BackdropCloseDirective } from '@shared/directives/backdrop-close.directive';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
+import { mealSheet, type MealSheet } from '@shared/utils/meal-sheet.util';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switcher.component';
 import { dayLabel, siblingBill } from '../../shared/pay-due.util';
 import {
-  INVOICE_ITEM_TYPE_LABELS,
+  itemTypeLabel,
   PAYMENT_METHOD_LABELS,
   REPORTED_TAG,
   accountNumber,
@@ -137,6 +138,9 @@ export class PaymentsPage implements OnInit {
   protected readonly copiedWhat = signal('');
 
   protected readonly selected = signal<ParentInvoice | null>(null);
+  /** 打開的這張的訂餐表（擁有者 12-08）：沒餐費明細不讀也不畫；`failed`＝讀不到 */
+  protected readonly mealSheet = signal<MealSheet | 'failed' | null>(null);
+  private mealSheetSub: Subscription | null = null;
   /** R5-7：明細裡打開「我已轉帳」表單；null＝看明細 */
   protected readonly reportForm = signal<ReportForm | null>(null);
   protected readonly reportError = signal<string | null>(null);
@@ -231,7 +235,7 @@ export class PaymentsPage implements OnInit {
   protected readonly reportedTag = REPORTED_TAG;
   protected readonly canReport = canReport;
   protected readonly reportNotice = reportNotice;
-  protected readonly itemTypeLabels = INVOICE_ITEM_TYPE_LABELS;
+  protected readonly itemTypeLabel = itemTypeLabel;
   protected readonly paymentMethodLabels = PAYMENT_METHOD_LABELS;
   protected readonly accountNumber = accountNumber;
   protected readonly monthDay = monthDay;
@@ -322,6 +326,7 @@ export class PaymentsPage implements OnInit {
 
   protected openDetail(invoice: ParentInvoice): void {
     this.selected.set(invoice);
+    this.loadMealSheet(invoice);
     queueMicrotask(() => this.detailDialog()?.nativeElement.showModal());
   }
 
@@ -329,7 +334,19 @@ export class PaymentsPage implements OnInit {
     const dialog = this.detailDialog()?.nativeElement;
     if (dialog?.open) dialog.close();
     this.selected.set(null);
+    this.mealSheetSub?.unsubscribe();
+    this.mealSheet.set(null);
     this.cancelReport();
+  }
+
+  private loadMealSheet(invoice: ParentInvoice): void {
+    this.mealSheetSub?.unsubscribe();
+    this.mealSheet.set(null);
+    if (!invoice.items.some((item) => item.type === 'meal')) return;
+    this.mealSheetSub = this.billingService.mealRecords(invoice.id).subscribe({
+      next: (res) => this.mealSheet.set(mealSheet(res.data)),
+      error: () => this.mealSheet.set('failed'),
+    });
   }
 
   /** R5-7「我已轉帳」：在明細對話框裡換成表單，金額預填這張還要繳的 */

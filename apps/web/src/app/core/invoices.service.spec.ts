@@ -1,4 +1,4 @@
-import { INVOICE_STATUS_LABELS } from './invoices.service';
+import { INVOICE_STATUS_LABELS, invoiceItemLabel } from './invoices.service';
 
 /** #2621 C-39：管理端與家長端同一組帳單狀態字（rules/ui-wording「帳單狀態」） */
 describe('INVOICE_STATUS_LABELS', () => {
@@ -10,5 +10,15 @@ describe('INVOICE_STATUS_LABELS', () => {
       void: '已作廢',
       overrefunded: '多退',
     });
+  });
+});
+
+// 擁有者 12-08：DB 的 adjustment 不再寫「調整」，依正負寫「折扣」／「補收」；雜項寫「雜項」
+describe('invoiceItemLabel', () => {
+  it('調整負數＝折扣、正數＝補收；其餘照類型', () => {
+    expect(invoiceItemLabel({ type: 'adjustment', amount: -300 })).toBe('折扣');
+    expect(invoiceItemLabel({ type: 'adjustment', amount: 300 })).toBe('補收');
+    expect(invoiceItemLabel({ type: 'misc', amount: 800 })).toBe('雜項');
+    expect(invoiceItemLabel({ type: 'tuition', amount: 3000 })).toBe('學費');
   });
 });

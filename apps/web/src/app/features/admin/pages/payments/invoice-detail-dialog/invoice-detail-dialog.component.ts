@@ -19,7 +19,7 @@ import { ContactLogsService, type ContactChannel } from '@core/contact-logs.serv
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { SystemClockService } from '@core/system-clock.service';
 import {
-  INVOICE_ITEM_TYPE_LABELS,
+  invoiceItemLabel,
   INVOICE_STATUS_LABELS,
   InvoicesService,
   PAYMENT_METHOD_LABELS,
@@ -35,6 +35,7 @@ import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-n
 import { VoidInvoiceDialogComponent } from './void-invoice-dialog.component';
 import { PaymentFormDialogComponent } from '../payment-form-dialog/payment-form-dialog.component';
 import { daysOverdue, isOverdue, outstanding, overRefunded, receiptNoOf } from '../payments.util';
+import { mealSheet, type MealSheet } from '@shared/utils/meal-sheet.util';
 import { PRINT_BLOCKED_TOAST, printDoc } from '../print-doc';
 import { ReceiptPrintComponent } from '../receipt-print/receipt-print.component';
 import { ParentReportBlockComponent } from '../parent-report-block/parent-report-block.component';
@@ -89,7 +90,7 @@ export class InvoiceDetailDialogComponent {
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig);
 
-  protected readonly INVOICE_ITEM_TYPE_LABELS = INVOICE_ITEM_TYPE_LABELS;
+  protected readonly invoiceItemLabel = invoiceItemLabel;
   protected readonly INVOICE_STATUS_LABELS = INVOICE_STATUS_LABELS;
   protected readonly PAYMENT_METHOD_LABELS = PAYMENT_METHOD_LABELS;
 
@@ -130,11 +131,20 @@ export class InvoiceDetailDialogComponent {
     const at = voidedAt ? voidedAt.slice(0, 16).replace('T', ' ') : '';
     return `${at} 作廢 · 理由：${voidReason ?? '—'}`;
   });
+  /** 有幾筆餐費明細：決定要不要讀整月訂餐表（收費單附表） */
+  private readonly mealItemCount = computed(
+    () => this.invoice().items.filter((item) => item.type === 'meal').length,
+  );
   private readonly auth = inject(AuthService);
   /** 作廢入口：有 manage_finance 且還沒作廢才畫 */
   protected readonly canVoid = computed(
     () => !this.isVoided() && this.auth.hasPermission('manage_finance'),
   );
+  /**
+   * 收費單附的整月訂餐表（擁有者 12-08）：有餐費明細才讀；`loading` 時不讓印（印出來會少一張表），
+   * `failed` 印一行說沒附上 —— 不悄悄少印
+   */
+  protected readonly mealSheet = signal<MealSheet | 'loading' | 'failed' | null>(null);
 
   // ── 聯絡家長（#1625）──────────────────────────────────────────────
   // 列表帶進來的帳單沒有家長個資，開啟時打一次單張 GET
@@ -208,6 +218,7 @@ export class InvoiceDetailDialogComponent {
 
   constructor() {
     this.loadContacts();
+    this.loadMealSheet();
     // 從列上「聯絡家長」進來（#2651 N-10）：焦點直接落在聯絡區，瀏覽器會把它捲進視野
     if (this.config.data.focusContacts) {
       afterNextRender(() => this.contactSection()?.nativeElement.focus());
@@ -230,6 +241,15 @@ export class InvoiceDetailDialogComponent {
         this.contactsFailed.set(true);
         this.contactsLoading.set(false);
       },
+    });
+  }
+
+  private loadMealSheet(): void {
+    if (this.mealItemCount() === 0) return;
+    this.mealSheet.set('loading');
+    this.service.mealRecords(this.invoice().id).subscribe({
+      next: (res) => this.mealSheet.set(mealSheet(res.data)),
+      error: () => this.mealSheet.set('failed'),
     });
   }
 
@@ -292,6 +312,14 @@ export class InvoiceDetailDialogComponent {
   }
 
   protected printInvoice(): void {
+    if (this.mealSheet() === 'loading') {
+      this.messageService.add({
+        severity: 'info',
+        summary: '訂餐表還在讀取',
+        detail: '收費單要附上整月訂餐表，請稍候再印',
+      });
+      return;
+    }
     const ok = printDoc(
       this.invoicePrintArea().nativeElement,
       `收費單 — ${this.invoice().studentName ?? ''}`,

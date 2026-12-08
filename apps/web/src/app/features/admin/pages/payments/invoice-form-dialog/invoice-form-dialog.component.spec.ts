@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogRef } from 'primeng/dynamicdialog';
 import { describe, expect, it, vi } from 'vitest';
+import { NEVER } from 'rxjs';
 import { InvoicesService } from '@core/invoices.service';
 import { StudentsService } from '@core/students.service';
 import { SystemClockService } from '@core/system-clock.service';
@@ -78,7 +79,7 @@ describe('InvoiceFormDialogComponent', () => {
   });
 
   // 開帳入口搬家（12-07）：開帳單是帳務頁工具列的主鈕，這裡不再指路去餐費頁
-  it('沒有「去餐費頁跑月結」那一行', async () => {
+  it('沒有「去餐費頁跑月結」那一行；標題「新增帳單」（擁有者 12-08 定名）', async () => {
     await TestBed.configureTestingModule({
       imports: [InvoiceFormDialogComponent],
       providers: [
@@ -93,5 +94,81 @@ describe('InvoiceFormDialogComponent', () => {
     const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('月結');
+    expect((fixture.nativeElement as HTMLElement).querySelector('h2')?.textContent?.trim()).toBe(
+      '新增帳單',
+    );
+  });
+
+  // 擁有者 12-08：「調整」拆成「折扣」（存負數）／「補收」（存正數），只填正數；加「雜項」
+  describe('明細類型', () => {
+    async function setup() {
+      const create = vi.fn(() => NEVER);
+      await TestBed.configureTestingModule({
+        imports: [InvoiceFormDialogComponent],
+        providers: [
+          provideRouter([]),
+          { provide: InvoicesService, useValue: { create } },
+          { provide: StudentsService, useValue: { list: vi.fn() } },
+          { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
+          { provide: MessageService, useValue: { add: vi.fn() } },
+          { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        ],
+      }).compileComponents();
+      const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
+      fixture.detectChanges();
+      const c = fixture.componentInstance as unknown as {
+        itemTypeOptions: { value: string; label: string }[];
+        student: { set(v: unknown): void };
+        addItem(): void;
+        updateItem(i: number, field: string, value: unknown): void;
+        total(): number;
+        save(): void;
+      };
+      return { fixture, c, create };
+    }
+
+    it('下拉：學費、餐費、堂數包、雜項、折扣、補收（沒有「調整」「試聽」）', async () => {
+      const { c } = await setup();
+      expect(c.itemTypeOptions.map((o) => o.label)).toEqual([
+        '學費',
+        '餐費',
+        '堂數包',
+        '雜項',
+        '折扣',
+        '補收',
+      ]);
+    });
+
+    it('折扣送負數的 adjustment、補收送正數的 adjustment、雜項送 misc；合計扣掉折扣', async () => {
+      const { c, create } = await setup();
+      c.student.set({ id: 'stu-1', name: '王小明' });
+      c.updateItem(0, 'kind', 'misc');
+      c.updateItem(0, 'amount', 800);
+      c.addItem();
+      c.updateItem(1, 'kind', 'discount');
+      c.updateItem(1, 'amount', 300);
+      c.addItem();
+      c.updateItem(2, 'kind', 'surcharge');
+      c.updateItem(2, 'amount', 50);
+      expect(c.total()).toBe(550);
+      c.save();
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          items: [
+            { type: 'misc', amount: 800, note: undefined },
+            { type: 'adjustment', amount: -300, note: undefined },
+            { type: 'adjustment', amount: 50, note: undefined },
+          ],
+        }),
+      );
+    });
+
+    it('金額欄不收負數（min 0）', async () => {
+      const { fixture } = await setup();
+      const input = (fixture.nativeElement as HTMLElement).querySelector(
+        'p-inputnumber input',
+      ) as HTMLInputElement;
+      expect(input.getAttribute('aria-valuemin')).toBe('0');
+    });
   });
 });

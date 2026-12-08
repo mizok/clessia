@@ -12,6 +12,12 @@ import {
 import { notifyEnrollmentCompleted } from '../lib/notify-events';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { INVOICE_SELECT, toInvoiceResponse } from '../lib/invoice-query';
+import {
+  InvoiceMealRecordSchema,
+  MEAL_RECORD_COLUMNS,
+  mealItemIdsOf,
+  toMealRecords,
+} from '../lib/invoice-meal-records';
 import { sliceDerivedPage } from '../lib/derived-page';
 import { waitUntilFrom } from '../lib/wait-until';
 import { DbUuidSchema } from '../lib/validation';
@@ -52,9 +58,9 @@ import {
  */
 
 /** 回應看得到的明細型別；`trial`（試聽單，④）只由安排試聽開（`lib/trial-schedule.ts`） */
-const ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'adjustment', 'trial'] as const;
+const ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'misc', 'adjustment', 'trial'] as const;
 /** 手開帳單、加明細收的型別：不收 `trial` —— 試聽單跟著試聽走（billing-rules §9） */
-const WRITE_ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'adjustment'] as const;
+const WRITE_ITEM_TYPES = ['tuition', 'meal', 'session_pack', 'misc', 'adjustment'] as const;
 const PAYMENT_KINDS = ['payment', 'refund'] as const;
 const PAYMENT_METHODS = ['cash', 'transfer'] as const;
 const INVOICE_STATUSES = ['unpaid', 'partial', 'paid', 'void', 'overrefunded'] as const;
@@ -811,6 +817,45 @@ function toSummaryInvoice(row: Record<string, unknown>) {
 }
 
 // ============================================================
+// GET /api/invoices/:id/meal-records —— 收費單附的整月訂餐表（擁有者 12-08）
+// 帳單範圍同 GET /:id（看不到這張就 404、不查餐）；餐從這張的餐費明細反查 meal_records.invoice_item_id
+// ============================================================
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/{id}/meal-records',
+    tags: ['Invoices'],
+    summary: '帳單的訂餐表（餐費明細開進去的那幾天）',
+    request: { params: z.object({ id: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '成功；沒有餐費明細回空陣列',
+        content: {
+          'application/json': { schema: z.object({ data: z.array(InvoiceMealRecordSchema) }) },
+        },
+      },
+      404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
+      500: { description: '讀取失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const { id } = c.req.valid('param');
+    const invoice = await findScopedInvoice(c, id, 'id, invoice_items(id, type)');
+    if (!invoice) return c.json({ error: '帳單不存在', code: 'NOT_FOUND' }, 404);
+    const itemIds = mealItemIdsOf(invoice);
+    if (itemIds.length === 0) return c.json({ data: [] }, 200);
+    const { data, error } = await c
+      .get('supabase')
+      .from('meal_records')
+      .select(MEAL_RECORD_COLUMNS)
+      .eq('org_id', c.get('orgId'))
+      .in('invoice_item_id', itemIds);
+    if (error) return c.json({ error: '讀取訂餐表失敗', code: 'SERVER_ERROR' }, 500);
+    return c.json({ data: toMealRecords((data ?? []) as Record<string, unknown>[]) }, 200);
+  },
+);
+
+// ============================================================
 // GET /api/invoices/:id
 // ============================================================
 app.openapi(
@@ -919,24 +964,29 @@ app.openapi(
 // due_date 沒給就用 org 的 invoice_due_days 算（規則 7：對齊「發袋後兩三週沒回音才催」
 // 的節奏）。每張都可以再改。
 // ============================================================
+/** 手開帳單與加明細共用。雜項只收正數（擁有者 12-08）；調整照舊可正可負 */
+const WriteItemSchema = z
+  .object({
+    type: z.enum(WRITE_ITEM_TYPES),
+    enrollmentId: DbUuidSchema.optional(),
+    amount: z.number().int(),
+    billingPeriodId: DbUuidSchema.optional(),
+    periodMonth: z.string().regex(DATE).optional(),
+    note: z.string().optional(),
+  })
+  .refine((v) => v.type !== 'misc' || v.amount > 0, {
+    message: '雜項金額要大於 0',
+    path: ['amount'],
+  })
+  .openapi('WriteInvoiceItem');
+
 const CreateInvoiceSchema = z
   .object({
     studentId: DbUuidSchema,
     issuedAt: z.string().regex(DATE).optional(),
     dueDate: z.string().regex(DATE).nullable().optional(),
     note: z.string().optional(),
-    items: z
-      .array(
-        z.object({
-          type: z.enum(WRITE_ITEM_TYPES),
-          enrollmentId: DbUuidSchema.optional(),
-          amount: z.number().int(),
-          billingPeriodId: DbUuidSchema.optional(),
-          periodMonth: z.string().regex(DATE).optional(),
-          note: z.string().optional(),
-        }),
-      )
-      .optional(),
+    items: z.array(WriteItemSchema).optional(),
   })
   .openapi('CreateInvoice');
 
@@ -1076,14 +1126,7 @@ app.openapi(
       body: {
         content: {
           'application/json': {
-            schema: z.object({
-              type: z.enum(WRITE_ITEM_TYPES),
-              enrollmentId: DbUuidSchema.optional(),
-              amount: z.number().int(),
-              billingPeriodId: DbUuidSchema.optional(),
-              periodMonth: z.string().regex(DATE).optional(),
-              note: z.string().optional(),
-            }),
+            schema: WriteItemSchema,
           },
         },
       },

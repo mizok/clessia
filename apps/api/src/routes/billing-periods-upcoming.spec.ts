@@ -19,6 +19,8 @@ import billingPeriodsApp from './billing-periods';
 type Row = Record<string, unknown>;
 
 const OTHER_ORG = 'org-2';
+/** 期 run 開出的帳單備註（`lib/billing-run-note.ts`）；只有這種單算「開帳跑過」 */
+const RUN_NOTE = '〔期 x〕帳務作業';
 
 async function get(
   tables: Record<string, Row[]>,
@@ -94,23 +96,55 @@ describe('GET /api/billing-periods/upcoming-unbilled（#1293）', () => {
         periodId: 'p1',
         name: '期 p1',
         startDate: '2026-10-15',
+        endDate: '2027-01-31',
         daysUntil: 11,
+        stage: 'upcoming',
         pendingEnrollmentCount: 2,
       },
     ]);
   });
 
-  it('窗口外不列：今天開始的（已經開始了）與 15 天後才開始的', async () => {
+  // 開帳入口搬家④（計畫席 12-08）：已開始、已結束的期，開帳沒跑過就一直提醒；15 天後才開始的不列
+  it('已開始、已結束還沒跑的也列（stage）；15 天後才開始的不列', async () => {
     const { body } = await get({
       billing_periods: [
+        period('ended', '2026-06-01', '2026-10-03'),
         period('today', '2026-10-04', '2027-01-31'),
+        period('endsToday', '2026-09-01', '2026-10-04'),
         period('edge', '2026-10-18', '2027-01-31'),
         period('far', '2026-10-19', '2027-01-31'),
       ],
-      enrollments: [enrollment()],
+      enrollments: [enrollment({ effective_from: '2026-05-01' })],
       invoice_items: [],
     });
-    expect(body.data.map((d) => d['periodId'])).toEqual(['edge']);
+    expect(body.data.map((d) => [d['periodId'], d['stage'], d['daysUntil']])).toEqual([
+      ['ended', 'ended', -125],
+      ['endsToday', 'started', -33],
+      ['today', 'started', 0],
+      ['edge', 'upcoming', 14],
+    ]);
+  });
+
+  it('手動開的單不算跑過：只有期 run 的備註才算', async () => {
+    const { body } = await get({
+      billing_periods: [
+        period('manual', '2026-10-10', '2027-01-31'),
+        period('run', '2026-10-11', '2027-01-31'),
+      ],
+      enrollments: [enrollment()],
+      invoice_items: [
+        {
+          billing_period_id: 'manual',
+          invoices: { org_id: 'org-1', voided_at: null, note: '補開學費' },
+        },
+        { billing_period_id: 'manual', invoices: { org_id: 'org-1', voided_at: null, note: null } },
+        {
+          billing_period_id: 'run',
+          invoices: { org_id: 'org-1', voided_at: null, note: RUN_NOTE },
+        },
+      ],
+    });
+    expect(body.data.map((d) => d['periodId'])).toEqual(['manual']);
   });
 
   /** #1305：提前天數是機構設定（預設 14）。設 7 天：10 天後開始的不列、5 天後的列 */
@@ -136,8 +170,14 @@ describe('GET /api/billing-periods/upcoming-unbilled（#1293）', () => {
       ],
       enrollments: [enrollment()],
       invoice_items: [
-        { billing_period_id: 'billed', invoices: { org_id: 'org-1', voided_at: null } },
-        { billing_period_id: 'voided', invoices: { org_id: 'org-1', voided_at: '2026-10-01' } },
+        {
+          billing_period_id: 'billed',
+          invoices: { org_id: 'org-1', voided_at: null, note: RUN_NOTE },
+        },
+        {
+          billing_period_id: 'voided',
+          invoices: { org_id: 'org-1', voided_at: '2026-10-01', note: RUN_NOTE },
+        },
       ],
     });
     expect(body.data.map((d) => d['periodId'])).toEqual(['voided']);
@@ -189,7 +229,10 @@ describe('GET /api/billing-periods/upcoming-unbilled（#1293）', () => {
       billing_periods: [period('p1', '2026-10-15', '2027-01-31')],
       enrollments: [enrollment()],
       invoice_items: [
-        { billing_period_id: 'p1', invoices: { org_id: OTHER_ORG, voided_at: null } },
+        {
+          billing_period_id: 'p1',
+          invoices: { org_id: OTHER_ORG, voided_at: null, note: RUN_NOTE },
+        },
       ],
     });
     expect(body.data.map((d) => d['periodId'])).toEqual(['p1']);
@@ -228,9 +271,12 @@ describe('GET /api/billing-periods/upcoming-unbilled（#1293）', () => {
         invoice_items: [
           ...Array.from({ length: 1000 }, () => ({
             billing_period_id: 'a',
-            invoices: { org_id: 'org-1', voided_at: '2026-10-01' },
+            invoices: { org_id: 'org-1', voided_at: '2026-10-01', note: RUN_NOTE },
           })),
-          { billing_period_id: 'b', invoices: { org_id: 'org-1', voided_at: null } },
+          {
+            billing_period_id: 'b',
+            invoices: { org_id: 'org-1', voided_at: null, note: RUN_NOTE },
+          },
         ],
       },
       { maxRows: 1000 },
@@ -253,7 +299,7 @@ describe('upcoming-unbilled 的分校範圍', () => {
           {
             id: 'it-1',
             billing_period_id: 'p1',
-            invoices: { org_id: 'org-1', voided_at: null },
+            invoices: { org_id: 'org-1', voided_at: null, note: RUN_NOTE },
             enrollments: inCampus(billedCampus),
           },
         ]

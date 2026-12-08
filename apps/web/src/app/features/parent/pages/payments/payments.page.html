@@ -524,10 +524,10 @@
                     routerLink="/parent/meals"
                     class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
                     (click)="closeDetail()"
-                    >{{ itemTypeLabels[item.type] }}</a
+                    >{{ itemTypeLabel(item) }}</a
                   >
                 } @else {
-                  {{ item.className ?? itemTypeLabels[item.type] }}
+                  {{ item.className ?? itemTypeLabel(item) }}
                 }
                 @if (itemPeriod(item); as p) {
                   <small class="ml-1 text-sm text-zinc-600">{{ p }}</small>
@@ -540,6 +540,48 @@
             <span>應繳</span><span class="tabular-nums">{{ inv.total | number }} 元</span>
           </div>
         </div>
+
+        <!-- 2b 訂餐表（擁有者 12-08，同管理端收費單）：有餐費明細才畫 -->
+        @if (mealSheet(); as ms) {
+          <section class="mt-4" data-part="detail-meals" aria-labelledby="pp-meals-title">
+            <h3 id="pp-meals-title" class="m-0 text-md font-semibold text-zinc-900">訂餐表</h3>
+            @if (ms === 'failed') {
+              <p class="m-0 mt-1 text-md text-zinc-600">訂餐表讀不到，請稍後再打開一次。</p>
+            } @else {
+              <div
+                class="mt-1 flex flex-col text-md text-zinc-700"
+                role="table"
+                aria-labelledby="pp-meals-title"
+              >
+                <div
+                  class="grid grid-cols-[minmax(0,1fr)_5em_5em] gap-x-3 py-1 text-sm text-zinc-600"
+                  role="row"
+                >
+                  <span role="columnheader">日期</span>
+                  <span class="text-right" role="columnheader">單價</span>
+                  <span class="text-right" role="columnheader">小計</span>
+                </div>
+                @for (row of ms.rows; track row.date) {
+                  <div class="grid grid-cols-[minmax(0,1fr)_5em_5em] gap-x-3 py-1" role="row">
+                    <span role="cell">{{ row.label }}</span>
+                    <span class="text-right tabular-nums" role="cell">{{
+                      row.unitPrice | number
+                    }}</span>
+                    <span class="text-right tabular-nums" role="cell">{{
+                      row.subtotal | number
+                    }}</span>
+                  </div>
+                }
+              </div>
+              <p
+                class="m-0 mt-1 flex justify-between border-t border-solid border-zinc-300 pt-1 text-md font-semibold text-zinc-900"
+              >
+                <span>共 {{ ms.count }} 份</span
+                ><span class="tabular-nums">合計 {{ ms.total | number }} 元</span>
+              </p>
+            }
+          </section>
+        }
 
         <!-- 3 欄位 -->
         <dl
