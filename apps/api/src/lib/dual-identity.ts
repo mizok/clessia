@@ -17,21 +17,31 @@ export interface OtherIdentity {
   readonly inScope: boolean;
 }
 
-/** 這些人員帳號的家長身分：user_id → 家長 */
+/**
+ * 這些人員帳號的家長身分：user_id → 家長。`known`：已經查好的家長列（人員列表 SQL 一起撈了，#2920），
+ * 給了就不再查 —— 不受限的人那條路維持 0 支 REST；受限的人有家長身分時才多查範圍
+ */
 export async function parentIdentities(
   supabase: SupabaseClient,
   orgId: string,
   scope: CampusScope,
   userIds: readonly string[],
+  known?: ReadonlyArray<{ id: string; user_id: string }>,
 ): Promise<Map<string, OtherIdentity>> {
   const out = new Map<string, OtherIdentity>();
   const ids = [...new Set(userIds.filter(Boolean))];
   if (ids.length === 0) return out;
-  const { data, error } = await inChunks(ids, (chunk) =>
-    supabase.from('parents').select('id, user_id').eq('org_id', orgId).in('user_id', chunk),
-  );
-  if (error || !data?.length) return out;
-  const rows = data as Array<{ id: string; user_id: string }>;
+  let rows: Array<{ id: string; user_id: string }>;
+  if (known) {
+    rows = [...known];
+  } else {
+    const { data, error } = await inChunks(ids, (chunk) =>
+      supabase.from('parents').select('id, user_id').eq('org_id', orgId).in('user_id', chunk),
+    );
+    if (error) return out;
+    rows = (data ?? []) as Array<{ id: string; user_id: string }>;
+  }
+  if (rows.length === 0) return out;
   let visible: Set<string> | null = null;
   if (scope !== null) {
     try {

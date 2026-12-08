@@ -376,12 +376,14 @@ function mapStaff(
 async function withParentIdentity<T extends { userId: string }>(
   c: Context<AppEnv>,
   list: T[],
+  known?: ReadonlyArray<{ id: string; user_id: string }>,
 ): Promise<Array<T & { parentId: string | null; parentInScope: boolean }>> {
   const parents = await parentIdentities(
     c.get('supabase'),
     c.get('orgId'),
     getCampusScope(c),
     list.map((s) => s.userId),
+    known,
   );
   return list.map((s) => {
     const p = parents.get(s.userId);
@@ -889,6 +891,7 @@ app.openapi(listRoute, async (c) => {
         data: await withParentIdentity(
           c,
           viaSql.rows.map((row) => mapStaff(row, campusMap, subjectMap, roleInfoMap, baUserMap)),
+          viaSql.parentRows,
         ),
         summary,
         meta: {
