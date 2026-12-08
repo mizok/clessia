@@ -1,6 +1,6 @@
 import type { ChangeLogEntry } from '@core/sessions.service';
 
-import { groupChanges } from './change-log.util';
+import { groupChanges, noticeText } from './change-log.util';
 
 function entry(overrides: Partial<ChangeLogEntry> = {}): ChangeLogEntry {
   return {
@@ -100,5 +100,42 @@ describe('groupChanges', () => {
     const input = [entry({ id: 'a', sessionDate: '2026-08-10' }), entry({ id: 'b' })];
     groupChanges(input, TODAY);
     expect(input.map((e) => e.id)).toEqual(['a', 'b']);
+  });
+});
+
+// #2759：通知那一句。資料不能保證有發時不得寫「已通知」
+describe('noticeText', () => {
+  it('還沒寫回（null／缺）→ 不寫任何話', () => {
+    expect(noticeText([entry()])).toBeNull();
+    expect(noticeText([entry({ notifiedCount: null })])).toBeNull();
+  });
+
+  it('單堂：已通知 N 位家長（已讀 M）', () => {
+    expect(noticeText([entry({ notifiedCount: 3, readCount: 1 })])).toEqual({
+      text: '已通知 3 位家長（已讀 1）',
+      failed: false,
+    });
+  });
+
+  it('一批跨班：同班的列只算一次，各班加總', () => {
+    const rows = [
+      entry({ id: 'a', classId: 'k1', notifiedCount: 3, readCount: 1 }),
+      entry({ id: 'b', classId: 'k1', notifiedCount: 3, readCount: 1 }),
+      entry({ id: 'c', classId: 'k2', notifiedCount: 2, readCount: 2 }),
+    ];
+    expect(noticeText(rows)?.text).toBe('已通知 5 位家長（已讀 3）');
+  });
+
+  it('任一列失敗 → 通知沒發出去（failed）', () => {
+    expect(
+      noticeText([
+        entry({ id: 'a', classId: 'k1', notifiedCount: 3, readCount: 1 }),
+        entry({ id: 'b', classId: 'k2', notifyError: 'boom' }),
+      ]),
+    ).toEqual({ text: '通知沒發出去', failed: true });
+  });
+
+  it('班上沒有家長帳號 → 沒有要通知的家長', () => {
+    expect(noticeText([entry({ notifiedCount: 0, readCount: 0 })])?.text).toBe('沒有要通知的家長');
   });
 });

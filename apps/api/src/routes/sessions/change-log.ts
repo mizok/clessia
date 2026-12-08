@@ -46,6 +46,11 @@ export interface ChangeLogRow {
   readonly original_teacher_name: string | null;
   readonly operation_source: string;
   readonly batch_id?: string | null;
+  /** #2759：只有 `GET /changes`（change-log-sql）帶；其他查詢沒選就是 undefined */
+  readonly class_id?: string | null;
+  readonly notified_count?: number | null;
+  readonly read_count?: number | null;
+  readonly notify_error?: string | null;
   readonly reason: string | null;
   readonly created_by_name: string | null;
   readonly created_at: string;
@@ -68,6 +73,14 @@ export interface ChangeLogEntry {
   readonly isBatch: boolean;
   /** 同一批共用（#1195）；單堂與舊資料為 null */
   readonly batchId: string | null;
+  /** 該堂的班（#2759：一批跨班時，前端依班加總通知數） */
+  readonly classId: string | null;
+  /** 通知到幾位家長（該堂所屬班）；null＝還沒寫回（背景在跑）或查詢沒帶（#2759） */
+  readonly notifiedCount: number | null;
+  /** 其中已讀幾位；notifiedCount 為 null 時也是 null */
+  readonly readCount: number | null;
+  /** 最後一次發家長通知失敗的原因；null＝沒有失敗 */
+  readonly notifyError: string | null;
 }
 
 function firstRelation(value: unknown): Record<string, unknown> | null {
@@ -155,5 +168,9 @@ export function describeChange(row: ChangeLogRow): ChangeLogEntry {
     createdAt: row.created_at,
     isBatch: row.operation_source === 'batch',
     batchId: row.batch_id ?? null,
+    classId: row.class_id ?? null,
+    notifiedCount: row.notified_count ?? null,
+    readCount: row.read_count ?? null,
+    notifyError: row.notify_error ?? null,
   };
 }
