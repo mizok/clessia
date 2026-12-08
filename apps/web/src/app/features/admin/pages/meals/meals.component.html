@@ -176,17 +176,20 @@
                       : '勾了 ' + day.ordered + ' 份'
                 }}</span
               >
-              <span
-                class="col-span-2 flex gap-x-4 text-sm text-zinc-600 tabular-nums wide:contents"
-              >
-                <span class="wide:order-none" data-testid="month-day-ordered"
-                  >訂 {{ day.ordered }} 份</span
+              <!-- 還沒勾的日子只留狀態字，不印三個零 -->
+              @if (day.state !== 'unhandled') {
+                <span
+                  class="col-span-2 flex gap-x-4 text-sm text-zinc-600 tabular-nums wide:contents"
                 >
-                <span data-testid="month-day-chargeable">要收費 {{ day.chargeable }} 份</span>
-                <span class="wide:text-right" data-testid="month-day-amount"
-                  >NT$ {{ day.amount | number }}</span
-                >
-              </span>
+                  <span class="wide:order-none" data-testid="month-day-ordered"
+                    >訂 {{ day.ordered }} 份</span
+                  >
+                  <span data-testid="month-day-chargeable">要收費 {{ day.chargeable }} 份</span>
+                  <span class="wide:text-right" data-testid="month-day-amount"
+                    >NT$ {{ day.amount | number }}</span
+                  >
+                </span>
+              }
             </button>
           </li>
         }

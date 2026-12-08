@@ -202,6 +202,20 @@ describe('MealsComponent', () => {
       expect(rows[2]!.contains(q('month-today'))).toBe(true);
     });
 
+    it('還沒勾的列只留「還沒勾」，不印訂／收費／小計的零；有勾的照印', async () => {
+      await enter([rec('2026-10-12')], ['2026-10-12', '2026-10-13']);
+
+      const [handled, unhandled] = all('month-day');
+      expect(handled!.querySelector('[data-testid="month-day-ordered"]')).not.toBeNull();
+      expect(unhandled!.querySelector('[data-testid="month-day-state"]')!.textContent).toContain(
+        '還沒勾',
+      );
+      for (const id of ['month-day-ordered', 'month-day-chargeable', 'month-day-amount']) {
+        expect(unhandled!.querySelector(`[data-testid="${id}"]`)).toBeNull();
+      }
+      expect(unhandled!.textContent).not.toContain('NT$');
+    });
+
     it('換月：上一個月／下一個月重打那個月；標題跟著變', async () => {
       await enter([], []);
       meals.range.mockClear();
