@@ -134,13 +134,11 @@ export const KEEP_PARENT_STUDENT_IDS = [
 ];
 
 /**
- * 重置後要補回家長身分的帳號清單（#2894）：env `DEMO_KEEP_PARENT_USER_IDS`（逗號分隔）優先，
- * 沒設才讀 gitignored 的 supabase/demo-keep-parents.json（user id 的 JSON 陣列）。
+ * 重置後要補回身分的帳號清單（#2894、#2909）：env `DEMO_KEEP_USER_IDS`（逗號分隔；舊名
+ * `DEMO_KEEP_PARENT_USER_IDS` 也讀，新名優先）優先，沒設才讀 gitignored 的
+ * supabase/demo-keep-parents.json（user id 的 JSON 陣列）。呼叫端把兩個 env 用 `??` 接好再傳進來。
  */
-export function parseKeepParentIds(
-  envValue: string | undefined,
-  fileText: string | null,
-): string[] {
+export function parseKeepUserIds(envValue: string | undefined, fileText: string | null): string[] {
   const raw = filled(envValue)
     ? envValue.split(',')
     : fileText
@@ -153,8 +151,11 @@ export interface Queryable {
   query: (sql: string, params?: unknown[]) => Promise<{ rows: Array<{ id: string }> }>;
 }
 
-/** 對每個帳號：parents 沒列就補、掛上 demo 孩子（已掛跳過）、user_roles 沒 parent 就補。可重跑。 */
-export async function keepDemoParents(
+/**
+ * 對每個帳號：parents 沒列就補、掛上 demo 孩子（已掛跳過）、user_roles 沒 parent 就補；
+ * **staff 沒列也補**（#2909：seed-demo 清場只留 seed 固定 id 的人員，擁有者會從人員頁消失）。可重跑。
+ */
+export async function keepDemoUsers(
   db: Queryable,
   orgId: string,
   userIds: string[],
@@ -187,6 +188,12 @@ export async function keepDemoParents(
        select $1, 'parent', '[]'::jsonb
         where not exists (select 1 from public.user_roles where user_id = $1 and role = 'parent')`,
       [userId],
+    );
+    await db.query(
+      `insert into public.staff (org_id, user_id, display_name, status)
+       values ($1, $2, $3, 'active')
+       on conflict (user_id, org_id) do nothing`,
+      [orgId, userId, name],
     );
   }
   return userIds.length;
