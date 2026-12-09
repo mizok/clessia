@@ -2833,7 +2833,7 @@ describe('SessionsPage', () => {
       expect(md(k().day())).toBe('4/13');
     });
 
-    it('換週慢（過 300ms）：日期條數字先換、小字先空、色面變灰、內容出骨架；資料到了才收', async () => {
+    it('換週慢（過 300ms）：過門檻才換日期條數字、小字先空、色面變灰、內容出骨架；資料到了才收', async () => {
       await fixture.whenStable();
       k().isWide.set(false);
       const gate = new Subject<ReturnType<typeof makeListResponse>>();
@@ -2847,10 +2847,12 @@ describe('SessionsPage', () => {
         Array.from(el().querySelectorAll('[data-part="dtabs"] button b.wide\\:hidden')).map((b) =>
           b.textContent!.trim(),
         );
-      expect(nums()).toEqual(['4/20', '21', '22', '23', '24', '25', '26']);
+      // #2925：門檻內日期條還是舊週（快的話跟資料同一拍換）
+      expect(nums()).toEqual(['4/13', '14', '15', '16', '17', '18', '19']);
       expect(md(k().day())).toBe('4/15'); // 內容還是舊的那天
-      expect(k().stripCaption(new Date(2026, 3, 20))).toEqual(['\u3000']);
       await pastSlow();
+      expect(nums()).toEqual(['4/20', '21', '22', '23', '24', '25', '26']);
+      expect(k().stripCaption(new Date(2026, 3, 20))).toEqual(['\u3000']);
       expect(skeleton()).not.toBeNull();
       expect(band().classList).toContain('grayscale');
       // 標題文字拿掉，留同高的空白佔位（色面不縮）
@@ -2890,6 +2892,91 @@ describe('SessionsPage', () => {
       await pastSlow();
       expect(skeleton()).toBeNull();
       expect(band().classList).not.toContain('grayscale');
+    });
+
+    // #2925：快的換週（本機 60～95ms）——資料回來的同一個 change detection 裡，h1、最滿那行、
+    // 手機日期條數字與小字全部已是新週；沒有舊字的複本、不對 h1／最滿那行跑任何動畫；小字不出現空白那一拍
+    it('換週快：資料回來同一拍 h1、最滿那行、日期條、小字都換成新週，沒有舊字節點、不播換字動畫', async () => {
+      const animated: HTMLElement[] = [];
+      vi.stubGlobal('matchMedia', () => ({ matches: false }));
+      const proto = HTMLElement.prototype as unknown as { animate?: unknown };
+      proto.animate = function (this: HTMLElement) {
+        animated.push(this);
+        return { cancel: () => undefined, finished: new Promise(() => undefined) };
+      };
+      try {
+        await fixture.whenStable();
+        k().isWide.set(false);
+        const week = (monday: string, n: number) =>
+          makeListResponse(
+            Array.from(
+              { length: n },
+              (_, i) =>
+                ({
+                  id: `${monday}-${i}`,
+                  classId: 'c1',
+                  className: '數學A',
+                  courseId: 'co',
+                  campusId: 'ca',
+                  sessionDate: monday,
+                  startTime: '17:00',
+                  endTime: '18:00',
+                  teacherId: 't1',
+                  teacherName: '林',
+                  status: 'scheduled',
+                  assignmentStatus: 'assigned',
+                  hasChanges: false,
+                }) as Session,
+            ),
+          );
+        // 先讓舊週（4/13）的小字定下來
+        sessionsServiceMock.list.mockReturnValueOnce(of(week('2026-04-13', 2)) as never);
+        (component as unknown as { loadSessions: (q?: boolean) => void }).loadSessions(true);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(k().stripCaption(new Date(2026, 3, 13))[0]).toBe('2 堂');
+        const h1 = el().querySelector('app-page-open h1') as HTMLElement;
+        const oldTitle = headline()!;
+        const nums = () =>
+          Array.from(el().querySelectorAll('[data-part="dtabs"] button b.wide\\:hidden')).map((b) =>
+            b.textContent!.trim(),
+          );
+
+        const strip = new Subject<ReturnType<typeof makeListResponse>>();
+        const gate = new Subject<ReturnType<typeof makeListResponse>>();
+        sessionsServiceMock.list
+          .mockReturnValueOnce(strip as never)
+          .mockReturnValueOnce(gate as never);
+        k().shiftWeek(1);
+        fixture.detectChanges();
+        // 點下去到資料回來：舊週原封不動（日期條、小字、標題）
+        expect(nums()[0]).toBe('4/13');
+        expect(k().stripCaption(new Date(2026, 3, 13))[0]).toBe('2 堂');
+        expect(headline()).toBe(oldTitle);
+
+        strip.next(week('2026-04-20', 3));
+        fixture.detectChanges();
+        expect(nums()[0]).toBe('4/13'); // 小字先到也不先換
+        gate.next(week('2026-04-20', 1));
+        fixture.detectChanges();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(nums()).toEqual(['4/20', '21', '22', '23', '24', '25', '26']);
+        expect(k().stripCaption(new Date(2026, 3, 20))[0]).toBe('3 堂');
+        expect(headline()).toContain('4/20');
+        expect(el().querySelector('[data-testid="peak-line"]')?.textContent).toContain('4/20');
+        // 沒有舊字節點：h1 旁、最滿那行裡都沒有舊週字的複本
+        const all = el().querySelector('app-page-open')!.textContent!;
+        expect(all).not.toContain(oldTitle.slice(0, 8));
+        expect(el().querySelector('[data-testid="peak-line"]')!.textContent).not.toContain('4/15');
+        expect(animated).not.toContain(h1);
+        expect(animated.some((n) => n.closest('[data-testid="peak-line"]') !== null)).toBe(false);
+      } finally {
+        delete proto.animate;
+        vi.unstubAllGlobals();
+      }
     });
 
     it('門檻：換週後 200ms 還在讀，色面不灰、不出骨架、標題照舊；回來一拍換', async () => {
@@ -2973,7 +3060,7 @@ describe('SessionsPage', () => {
       expect(ph.querySelectorAll('br')).toHaveLength(1);
     });
 
-    it('換週慢：h1 換字只播新句淡入，不出現舊句的複本（鬼影）', async () => {
+    it('換週慢：h1 直接換字，不出現舊句的複本（鬼影）、不播淡入', async () => {
       const calls: HTMLElement[] = [];
       vi.stubGlobal('matchMedia', () => ({ matches: false }));
       const proto = HTMLElement.prototype as unknown as { animate?: unknown };
@@ -3000,7 +3087,8 @@ describe('SessionsPage', () => {
           (n) => n !== h1 && n.textContent!.includes(old.slice(0, 4)),
         );
         expect(copies).toHaveLength(0);
-        expect(calls).toContain(h1); // 新句照常淡入
+        // #2925：換週是同一頁的導航，標題不走 appTextSwap（連淡入都不播）
+        expect(calls).not.toContain(h1);
       } finally {
         delete proto.animate;
         vi.unstubAllGlobals();

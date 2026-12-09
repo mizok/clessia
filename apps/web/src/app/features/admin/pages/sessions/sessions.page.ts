@@ -23,6 +23,7 @@ import {
   endOfMonth,
   format,
   isSameDay,
+  isSameWeek,
   isValid,
   parseISO,
   startOfDay,
@@ -470,8 +471,19 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
 
   // ── 課表：換天、換週、回到課表 ─────────────────────────────────────────────
   /** 跟著 `pendingDay` 走：換週時日期條的數字立刻換，不等資料（12-06 擁有者） */
+  /**
+   * 日期條與選中底線畫的那天（#2925）。同一週切日：點了立刻跟（`pendingDay`）；
+   * **跨週要等資料**：快的時候日期格、小字、標題、內容同一拍換（render-once），
+   * 超過 `SLOW_SWITCH_MS` 還沒回來才先換成新週（小字空、出骨架）。
+   */
+  private readonly shownDay = computed(() => {
+    const pending = this.pendingDay();
+    const day = this.day();
+    return this.slowSwitch() || isSameWeek(pending, day, { weekStartsOn: 1 }) ? pending : day;
+  });
+
   protected readonly weekDays = computed(() => {
-    const monday = startOfWeek(this.pendingDay(), { weekStartsOn: 1 });
+    const monday = startOfWeek(this.shownDay(), { weekStartsOn: 1 });
     return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
   });
 
@@ -521,11 +533,16 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
 
   /** 日期條每格的小字（手機）：幾堂、停課數或沒排老師；沒課寫「—」。資料是另外查的整週，不吃目前這天 */
   private readonly stripSessions = signal<readonly Session[]>([]);
-  /** 換週那一刻到小字回來之前：小字先空（佔一行高，不跳） */
+  /** 小字請求還在路上（換週失敗時要作廢它） */
   private readonly stripLoading = signal(false);
+  /**
+   * `stripSessions` 是哪一週（週一 yyyy-MM-dd）。日期條畫的週跟它不同、而新週的小字還在路上時先空（佔一行高，不跳）——
+   * 只發生在慢的換週（日期格先換）或小字比課表晚回來；快的換週舊週的小字留著，跟課表同一拍換（#2925）
+   */
+  private readonly stripWeek = signal('');
   private stripKey = '';
   protected stripCaption(d: Date): readonly string[] {
-    if (this.stripLoading()) return ['\u3000'];
+    if (this.stripLoading() && this.stripWeek() !== iso(this.weekDays()[0])) return ['\u3000'];
     const date = iso(d);
     const list = this.stripSessions().filter((x) => x.sessionDate === date);
     if (list.length === 0) return ['—'];
@@ -548,24 +565,27 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
       next: (res) => {
         if (this.stripKey !== key) return;
         // 主請求還在路上：先收著，跟課表同一拍換（onSuccess 收）
-        if (this.loading()) this.stripArrived = res.data;
-        else this.applyStrip(res.data);
+        if (this.loading()) this.stripArrived = { week: q.from, data: res.data };
+        else this.applyStrip(q.from, res.data);
       },
       error: () => {
         // ponytail: 查不到就沒有小字，日期條本身照常
         if (this.stripKey !== key) return;
         this.stripKey = '';
+        this.stripArrived = null;
         this.stripSessions.set([]);
+        this.stripWeek.set(q.from);
         this.stripLoading.set(false);
       },
     });
   }
   private stripSub?: Subscription;
   /** 週小字比主請求早回來時先放這裡，主請求成功那一拍一起換 */
-  private stripArrived: readonly Session[] | null = null;
-  private applyStrip(data: readonly Session[]): void {
+  private stripArrived: { week: string; data: readonly Session[] } | null = null;
+  private applyStrip(week: string, data: readonly Session[]): void {
     this.stripArrived = null;
     this.stripSessions.set(data);
+    this.stripWeek.set(week);
     this.stripLoading.set(false);
   }
   private swipeFrom: { id: number; x: number; y: number } | null = null;
@@ -637,12 +657,12 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
 
   /** 日期條上被選中的那天（篩選結果沒有「選中的天」） */
   protected isSelectedDay(d: Date): boolean {
-    return this.mode() === 'day' && isSameDay(d, this.pendingDay());
+    return this.mode() === 'day' && isSameDay(d, this.shownDay());
   }
 
   /** 選中底線的重量時機：換天、進出篩選結果 */
   protected readonly isSelectedDayKey = computed(
-    () => `${this.mode()}|${this.pendingDay().getTime()}`,
+    () => `${this.mode()}|${this.shownDay().getTime()}`,
   );
 
   /** 換週／換日的方向淡入（#1641 項 3）。資料套上的那一刻才給 —— 點擊當下畫面還是舊的 */
@@ -696,7 +716,7 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
       },
       onSuccess: () => {
         this.endSwitch();
-        if (this.stripArrived) this.applyStrip(this.stripArrived);
+        if (this.stripArrived) this.applyStrip(this.stripArrived.week, this.stripArrived.data);
         this.commitDay(target);
         if (this.pendingStep) this.contentMotion.set(stepMotion(this.pendingStep));
         this.pendingStep = null;

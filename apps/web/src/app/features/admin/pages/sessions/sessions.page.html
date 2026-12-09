@@ -10,9 +10,14 @@
   換週／換日資料超過 300ms 還沒回來（12-06 擁有者）：色面變灰、標題先拿掉（同高的全形空白佔位，色面不縮）。
   標題要真的拿掉文字節點，不能只 invisible：h1 的 appTextSwap 會拿看不見前的舊句當複本，回來時舊句鬼影淡出。
 -->
+<!--
+  #2925：標題不走 appTextSwap —— 換週／切日是同一頁的導航，標題跟資料同一拍直接換字
+  （模糊淡出 350ms＋淡入 650ms 就是使用者看到的「多拍」）。內容區那行「最滿」同理。
+-->
 <app-page-open
   class="transition-[filter] duration-200"
   [class.grayscale]="slowSwitch()"
+  [titleSwap]="false"
   [compact]="true"
   [appPullToRefresh]="live"
 >
@@ -340,7 +345,7 @@
           class="m-0 mt-4 mb-2 text-md font-normal text-zinc-700 tabular-nums"
           data-testid="peak-line"
         >
-          <span appTextSwap
+          <span
             >{{ dayName() }}{{ isToday() ? '' : ' ' }}最滿
             <b class="text-zinc-900">{{ peak.from }}–{{ peak.to }}</b> · 同時
             {{ peak.count }} 班</span
