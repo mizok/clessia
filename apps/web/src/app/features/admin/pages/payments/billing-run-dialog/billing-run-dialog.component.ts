@@ -59,6 +59,18 @@ export function recentMonths(todayTaipei: string): string[] {
   return [0, -1, -2].map((n) => format(addMonths(first, n), 'yyyy-MM'));
 }
 
+/** 「其他月份」最多挑到下個月（後端同一條：超過回 400「還沒到可以開帳的月份」） */
+export function maxBillableMonth(todayTaipei: string): string {
+  return format(addMonths(parseISO(`${todayTaipei.slice(0, 7)}-01`), 1), 'yyyy-MM');
+}
+
+/** 「其他」期選單只列開始日在今天起 45 天內的期（後端同一條） */
+const PERIOD_PICK_LEAD_DAYS = 45;
+export function pickablePeriods(periods: readonly BillingPeriod[], todayTaipei: string) {
+  const lead = format(addDays(parseISO(todayTaipei), PERIOD_PICK_LEAD_DAYS), 'yyyy-MM-dd');
+  return periods.filter((p) => p.startDate <= lead);
+}
+
 /** 期列進清單的提前天數。ponytail: 固定 14，同機構設定 `billing_reminder_days` 的預設；要跟設定走再讀它 */
 const PERIOD_LEAD_DAYS = 14;
 
@@ -97,6 +109,7 @@ export class BillingRunDialogComponent {
 
   private readonly thisYear = this.clock.todayTaipei().slice(0, 4);
   protected readonly money = money;
+  protected readonly maxMonth = maxBillableMonth(this.clock.todayTaipei());
 
   protected readonly periods = signal<BillingPeriod[]>([]);
   private readonly calendarNames = signal<ReadonlyMap<string, string>>(new Map());
@@ -104,7 +117,7 @@ export class BillingRunDialogComponent {
   protected readonly periodGroups = computed(() => {
     const names = this.calendarNames();
     const groups = new Map<string, BillingPeriod[]>();
-    for (const p of this.periods())
+    for (const p of pickablePeriods(this.periods(), this.clock.todayTaipei()))
       groups.set(p.calendarId, [...(groups.get(p.calendarId) ?? []), p]);
     return [...groups].map(([calendarId, items]) => ({
       label: names.get(calendarId) ?? '期制',
@@ -215,7 +228,7 @@ export class BillingRunDialogComponent {
 
   protected pickOtherMonth(month: string): void {
     this.otherMonth = month;
-    if (/^\d{4}-\d{2}$/.test(month)) this.pick(this.monthChoice(month));
+    if (/^\d{4}-\d{2}$/.test(month) && month <= this.maxMonth) this.pick(this.monthChoice(month));
   }
 
   protected pickOtherPeriod(id: string | null): void {

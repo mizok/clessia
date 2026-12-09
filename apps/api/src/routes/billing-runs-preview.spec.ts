@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeBillingPool } from '../test-utils/fake-billing-pool';
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
@@ -42,6 +42,14 @@ const meal = (id: string, student: string, date: string, stamped: string | null 
   unit_price: 65,
   invoice_item_id: stamped,
 });
+
+const P_EDGE_OK = '00000000-0000-0000-0000-0000000000f2';
+const P_EDGE_LATE = '00000000-0000-0000-0000-0000000000f3';
+const PERIOD_BASE = {
+  org_id: ORG,
+  calendar_id: CALENDAR,
+  end_date: '2027-12-31',
+};
 
 function seed() {
   return createMultiOrgDb({
@@ -98,6 +106,9 @@ function seed() {
         end_date: '2026-07-31',
         name: '春',
       },
+      // 開帳窗（#第六張）：今天設 2026-12-08 時，45 天內的期最晚是 2027-01-22 開始
+      { ...PERIOD_BASE, id: P_EDGE_OK, start_date: '2027-01-22', name: '邊界內' },
+      { ...PERIOD_BASE, id: P_EDGE_LATE, start_date: '2027-01-23', name: '邊界外' },
     ],
   });
 }
@@ -214,6 +225,38 @@ describe('POST /api/billing-runs/preview', () => {
       tuitionTotal: 0,
       mealTotal: 0,
       invoicesAlreadyOpened: 3,
+    });
+  });
+
+  // 開帳窗：月最多到下個月、期開始日 45 天內。預覽與真的開帳走同一支 planRun，兩個入口各釘一次
+  describe('開帳窗（月最多到下個月、期 45 天內）', () => {
+    afterEach(() => vi.useRealTimers());
+    const at = (iso: string) => vi.useFakeTimers({ toFake: ['Date'], now: new Date(iso) });
+
+    it.each(['/preview', '/'])('%s：月超過下個月 → 400「還沒到可以開帳的月份」', async (path) => {
+      at('2026-12-08T04:00:00Z');
+      const { res, body } = await preview(seed(), { periodMonth: '2027-02' }, path);
+      expect(res.status).toBe(400);
+      expect(body['error']).toBe('還沒到可以開帳的月份');
+      expect(body['code']).toBe('TOO_EARLY');
+    });
+
+    it.each(['/preview', '/'])('%s：下個月（跨年）與本月不擋', async (path) => {
+      at('2026-12-08T04:00:00Z');
+      for (const periodMonth of ['2027-01', '2026-12']) {
+        const { res } = await preview(seed(), { periodMonth }, path);
+        expect(res.status).toBe(200);
+      }
+    });
+
+    it.each(['/preview', '/'])('%s：期開始日第 46 天 → 400；第 45 天不擋', async (path) => {
+      at('2026-12-08T04:00:00Z');
+      const late = await preview(seed(), { billingPeriodId: P_EDGE_LATE }, path);
+      expect(late.res.status).toBe(400);
+      expect(late.body['code']).toBe('TOO_EARLY');
+      expect(late.body['error']).toBe('這一期還沒到可以開帳的時候（開始日前 45 天內才能開）');
+      const ok = await preview(seed(), { billingPeriodId: P_EDGE_OK }, path);
+      expect(ok.res.status).toBe(200);
     });
   });
 });

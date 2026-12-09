@@ -83,12 +83,13 @@
             <input
               type="month"
               name="billing-run-other-month"
+              [max]="maxMonth"
               class="h-10 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font:inherit]"
               [ngModel]="otherMonth"
               (ngModelChange)="pickOtherMonth($event)"
             />
           </label>
-          @if (periods().length > 0) {
+          @if (periodGroups().length > 0) {
             <div class="flex flex-col gap-1">
               <label class="text-sm text-zinc-600" for="br-period">期繳</label>
               <p-select
