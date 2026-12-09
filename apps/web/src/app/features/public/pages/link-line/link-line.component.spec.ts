@@ -151,6 +151,16 @@ describe('LinkLineComponent × 登入方式清單', () => {
     expect(el.querySelector('header + p')?.textContent?.trim()).toMatch(/^你已經登入了。/);
   });
 
+  // #2924 S12：自架沒設登入方式時，原本句子空掉成「綁定 之後，以後用 就能直接登入」
+  it('部署沒有任何登入方式：不出綁定鈕、不出空句子，說下次找櫃檯索取連結', async () => {
+    const { title, buttons, el } = await view(setup(null, ['parent'], []).fixture);
+    expect(title).toBe('已經登入');
+    expect(buttons).toEqual(['進入系統']);
+    expect(el.querySelector('header + p')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      '王小明，你已經登入了。下次要登入，請再向補習班櫃檯索取連結。',
+    );
+  });
+
   it('只有 LINE：標題只寫「綁定」（擁有者 12-04）', async () => {
     const { title, buttons } = await view(setup(null).fixture);
     expect(title).toBe('綁定');
@@ -317,10 +327,10 @@ describe('LinkLineComponent × 已經綁了什麼', () => {
   });
 
   // 審核席二讀：部署沒掛任何登入方式時 every() 對空陣列是 true —— 不能因此說「都綁好了」
-  it('零家 provider：不算全綁，標題照舊「綁定」、只有先進入系統', async () => {
+  it('零家 provider：不算全綁，是「已經登入」那一版、只有進入系統（#2924 S12）', async () => {
     const { title, buttons } = await render([], ['credential']);
-    expect(title).toBe('綁定');
-    expect(buttons).toEqual(['先進入系統']);
+    expect(title).toBe('已經登入');
+    expect(buttons).toEqual(['進入系統']);
   });
 
   it('綁定清單還沒回來：不出任何鈕（不先畫再換掉）', async () => {
