@@ -7,6 +7,7 @@ import { MessageService } from 'primeng/api';
 import { AuthService } from '@core/auth.service';
 import { BillingPeriodsService } from '@core/billing-periods.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
+import { ClassesService } from '@core/classes.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
 import { StudentsService } from '@core/students.service';
@@ -14,6 +15,11 @@ import { SystemClockService } from '@core/system-clock.service';
 import { DirectEnrollDialogComponent } from './direct-enroll-dialog.component';
 
 const STUDENT = { id: 'stu-1', name: '陳大同' };
+const CLASS_GRADES: Record<string, string[]> = {
+  'class-1': ['J2'],
+  'class-old': ['J2'],
+  'class-j1': ['J1'],
+};
 // 期繳方案指一個期制（billing-rules 規則 1「期制」）
 const TEMPLATES = [
   { id: 'ft-m', name: '國中月繳', billingMode: 'monthly', calendarId: null, amount: 3000 },
@@ -34,7 +40,7 @@ const PERIODS = [
 /** 預設沒有財務權限（櫃台：照方案價開單）；議價／免費的測試帶 manage_finance */
 function setup(
   permissions: readonly string[] = [],
-  history: { feeTemplateId: string | null }[] = [],
+  history: { feeTemplateId: string | null; classId?: string }[] = [],
 ) {
   const create = vi.fn((_input: unknown) =>
     of({
@@ -64,7 +70,19 @@ function setup(
       {
         provide: EnrollmentsService,
         // list：學生既有的報名（新到舊），預選上次的方案
-        useValue: { create, prorationPreview, list: () => of({ data: history }) },
+        useValue: {
+          create,
+          prorationPreview,
+          list: () => of({ data: history.map((h) => ({ classId: 'class-old', ...h })) }),
+        },
+      },
+      // 預選上次方案要比年級（#2924 A14）：這次的班與上次的班都是國二，class-j1 是國一
+      {
+        provide: ClassesService,
+        useValue: {
+          get: (id: string) =>
+            of({ data: { id, gradeLevels: CLASS_GRADES[id] ?? [] } }),
+        },
       },
       { provide: BillingPeriodsService, useValue: { list: () => of({ data: PERIODS }) } },
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: CALENDARS }) } },
@@ -204,16 +222,63 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
     ]);
   });
 
-  it('選了有既有報名的學生：預選上次的方案與它的模式；已經選了方案就不蓋掉', () => {
+  it('選了有既有報名的學生：選了班才預選上次的方案與它的模式；已經選了方案就不蓋掉', () => {
     const { cmp } = setup([], [{ feeTemplateId: null }, { feeTemplateId: 'ft-p' }]);
     cmp.onStudent(STUDENT);
+    expect(cmp.feeTemplateId()).toBeNull(); // 還不知道報哪一班，判不出合不合
+    cmp.onClass('class-1');
     expect([cmp.mode(), cmp.feeTemplateId()]).toEqual(['period', 'ft-p']);
 
     TestBed.resetTestingModule();
     const picked = setup([], [{ feeTemplateId: 'ft-p' }]);
     picked.cmp.feeTemplateId.set('ft-m');
     picked.cmp.onStudent(STUDENT);
+    picked.cmp.onClass('class-1');
     expect([picked.cmp.mode(), picked.cmp.feeTemplateId()]).toEqual(['monthly', 'ft-m']);
+  });
+
+  // #2924 A14：上次方案只在合得上時預選 —— 年級有交集、期繳方案的期制涵蓋生效起
+  describe('預選上次方案只拿合得上的（#2924 A14）', () => {
+    it('上次那班是國一、這次報國二：跳過那筆，往前找國二的', () => {
+      const { cmp } = setup(
+        [],
+        [
+          { feeTemplateId: 'ft-m', classId: 'class-j1' },
+          { feeTemplateId: 'ft-p', classId: 'class-old' },
+        ],
+      );
+      cmp.onStudent(STUDENT);
+      cmp.onClass('class-1');
+      expect([cmp.mode(), cmp.feeTemplateId()]).toEqual(['period', 'ft-p']);
+    });
+
+    it('都是別的年級：不預選，方案留空', () => {
+      const { cmp, fixture, hint } = setup([], [{ feeTemplateId: 'ft-m', classId: 'class-j1' }]);
+      cmp.onStudent(STUDENT);
+      cmp.onClass('class-1');
+      fixture.detectChanges();
+      expect(cmp.feeTemplateId()).toBeNull();
+      expect(hint()).toContain('費用方案');
+    });
+
+    it('期繳方案的期制沒有涵蓋生效起的期（寒假過了）：不預選', () => {
+      const { cmp } = setup([], [{ feeTemplateId: 'ft-x' }]);
+      cmp.onStudent(STUDENT);
+      cmp.onClass('class-1');
+      expect(cmp.feeTemplateId()).toBeNull();
+    });
+
+    it('預選後換到年級合不上的班：清掉預選；自己挑的方案換班不動', () => {
+      const { cmp } = setup([], [{ feeTemplateId: 'ft-p' }]);
+      cmp.onStudent(STUDENT);
+      cmp.onClass('class-1');
+      expect(cmp.feeTemplateId()).toBe('ft-p');
+      cmp.onClass('class-j1');
+      expect(cmp.feeTemplateId()).toBeNull();
+      cmp.onTemplate('ft-m');
+      cmp.onClass('class-1');
+      expect(cmp.feeTemplateId()).toBe('ft-m');
+    });
   });
 
   it('生效迄早於生效起：不送', () => {
@@ -299,6 +364,18 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
         effectiveTo: '2027-06-30',
         feeTemplateId: 'ft-m',
       });
+      expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
+        // #2924 A13：沒財務權限沒有可調的欄位，不寫「可調整」
+        '首期 NT$1,700（期間 31 天，實際 17 天（17/31），照方案價按天數比例試算）',
+      );
+    });
+
+    it('有財務權限（看得到談定金額）才寫「比例試算，可調整」', async () => {
+      const { fill, fixture, el } = setup(['manage_finance']);
+      fill();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
         '首期 NT$1,700（期間 31 天，實際 17 天（17/31），比例試算，可調整）',
       );

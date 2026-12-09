@@ -57,3 +57,28 @@ export function lastUsedTemplate(
   }
   return null;
 }
+
+/**
+ * 直接報名預選上次的方案（#2924 A14）：同 `lastUsedTemplate` 取最新一筆，但**只拿跟這次合得上的**——
+ * ①那筆報名的班跟這次的班**年級有交集**（國一學生報國二數學不預選「國一月繳」；任一班沒標年級就不算合）；
+ * ②期繳方案的期制裡要有涵蓋生效起的期（「走查寒假期繳」過了寒假就不預選；選了也送不出）。
+ * 都不合就 null，方案留空。
+ */
+export function lastFittingTemplate(
+  enrollments: readonly { feeTemplateId: string | null; classId: string }[],
+  templates: readonly FeeTemplate[],
+  gradesOf: ReadonlyMap<string, readonly string[]>,
+  targetClassId: string,
+  periods: readonly BillingPeriod[],
+  day: string,
+): FeeTemplate | null {
+  const target = gradesOf.get(targetClassId) ?? [];
+  for (const e of enrollments) {
+    const t = e.feeTemplateId ? templates.find((x) => x.id === e.feeTemplateId) : undefined;
+    if (!t) continue;
+    if (!(gradesOf.get(e.classId) ?? []).some((g) => target.includes(g))) continue;
+    if (t.billingMode === 'period' && !coveringPeriod(periods, t, day)) continue;
+    return t;
+  }
+  return null;
+}

@@ -14,9 +14,10 @@ import { operationErrorMessage } from '@shared/utils/api-error.util';
 import { toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MessageService } from 'primeng/api';
-import { catchError, of, switchMap } from 'rxjs';
+import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
+import { ClassesService } from '@core/classes.service';
 import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
 import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 
@@ -41,7 +42,7 @@ import {
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
-import { coveringPeriod, feeTemplateOptions, lastUsedTemplate } from './fee-template-options.util';
+import { coveringPeriod, feeTemplateOptions, lastFittingTemplate } from './fee-template-options.util';
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -119,7 +120,7 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
                 [required]="true"
                 [options]="classes()"
                 [value]="classId()"
-                (valueChange)="classId.set($event); clearOutcome()"
+                (valueChange)="onClass($event)"
                 [appendTo]="dialog"
               />
             </div>
@@ -157,7 +158,7 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
                   [required]="true"
                   [options]="templateOptions()"
                   [value]="feeTemplateId()"
-                  (valueChange)="feeTemplateId.set($event)"
+                  (valueChange)="onTemplate($event)"
                   [appendTo]="dialog"
                 />
               </div>
@@ -316,6 +317,7 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 })
 export class DirectEnrollDialogComponent {
   private readonly enrollmentsService = inject(EnrollmentsService);
+  private readonly classesService = inject(ClassesService);
   private readonly studentsService = inject(StudentsService);
   private readonly feeTemplatesService = inject(FeeTemplatesService);
   private readonly billingPeriodsService = inject(BillingPeriodsService);
@@ -423,7 +425,12 @@ export class DirectEnrollDialogComponent {
     }
     const p = this.preview();
     if (!p) return null;
-    return `首期 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
+    // #2924 A13：API 寫「…比例試算，可調整」；沒財務權限就沒有可調的欄位，同批次報名改寫照方案價
+    const note =
+      p.note && !this.canSetPrice
+        ? p.note.replace('，比例試算，可調整', '，照方案價按天數比例試算')
+        : p.note;
+    return `首期 NT$${p.amount.toLocaleString()}${note ? `（${note}）` : ''}`;
   });
 
   protected readonly missingHint = computed(() => {
@@ -474,6 +481,7 @@ export class DirectEnrollDialogComponent {
     // 稿的 radio 預設選第一個（月繳）
     this.mode.set('monthly');
     this.feeTemplateId.set(null);
+    this.autoPicked = false;
     this.agreed.set(null);
     this.note.set('');
     this.sessionCount.set(null);
@@ -487,7 +495,7 @@ export class DirectEnrollDialogComponent {
       next: (res) => {
         this.templates.set(res.data);
         // 預填學生不經過 onStudent：方案到了才預選上次的方案（#2865；比對要有方案清單）
-        if (prefill) this.preselectLastTemplate(prefill.student.id);
+        if (prefill) this.preselectLastTemplate();
       },
       // 方案載不到只是少一個選單，報名照樣能送（之後在 ⋯ 的計費設定補）
       error: () => this.templates.set([]),
@@ -522,24 +530,71 @@ export class DirectEnrollDialogComponent {
   protected onStudent(value: Student | string | null): void {
     this.student.set(value);
     this.clearOutcome();
-    if (value && typeof value === 'object') this.preselectLastTemplate(value.id);
+    if (value && typeof value === 'object') this.preselectLastTemplate();
   }
 
   /**
    * 學生有既有報名：預選上次的方案（連同它的計費模式）。只在還沒選方案時套 ——
    * 行政已經選了就不蓋掉；讀不到就算了，不擋報名。
    */
-  private preselectLastTemplate(studentId: string): void {
-    this.enrollmentsService.list({ studentId, pageSize: 20 }).subscribe({
-      next: (res) => {
-        if (this.feeTemplateId() || this.pickedStudent()?.id !== studentId) return;
-        const last = lastUsedTemplate(res.data, this.templates());
-        if (!last) return;
-        this.mode.set(last.billingMode);
-        this.feeTemplateId.set(last.id);
-      },
-      error: () => undefined,
-    });
+  private preselectLastTemplate(): void {
+    const studentId = this.pickedStudent()?.id;
+    const classId = this.classId();
+    // #2924 A14：要知道這次報哪一班才判得出合不合（年級、期制），學生與班都有了才預選
+    if (!studentId || !classId || this.feeTemplateId()) return;
+    const stillSame = () =>
+      !this.feeTemplateId() && this.pickedStudent()?.id === studentId && this.classId() === classId;
+    this.enrollmentsService
+      .list({ studentId, pageSize: 20 })
+      .pipe(
+        switchMap((res) => {
+          const withPlan = res.data.filter((e) => e.feeTemplateId);
+          const ids = [...new Set([classId, ...withPlan.map((e) => e.classId)])];
+          return forkJoin(ids.map((id) => this.classesService.get(id))).pipe(
+            map((classes) => ({
+              enrollments: withPlan,
+              grades: new Map(classes.map(({ data }) => [data.id, data.gradeLevels ?? []])),
+            })),
+          );
+        }),
+      )
+      .subscribe({
+        next: ({ enrollments, grades }) => {
+          if (!stillSame()) return;
+          const last = lastFittingTemplate(
+            enrollments,
+            this.templates(),
+            grades,
+            classId,
+            this.periods(),
+            this.from(),
+          );
+          if (!last) return;
+          this.mode.set(last.billingMode);
+          this.feeTemplateId.set(last.id);
+          this.autoPicked = true;
+        },
+        // 讀不到就不預選，不擋報名
+        error: () => undefined,
+      });
+  }
+
+  /** 方案是預選的（不是行政自己挑的）：換班要重判，合不上就清掉 */
+  private autoPicked = false;
+
+  protected onClass(classId: string | null): void {
+    this.classId.set(classId);
+    this.clearOutcome();
+    if (this.autoPicked) {
+      this.feeTemplateId.set(null);
+      this.autoPicked = false;
+    }
+    this.preselectLastTemplate();
+  }
+
+  protected onTemplate(id: string | null): void {
+    this.feeTemplateId.set(id);
+    this.autoPicked = false;
   }
 
   /** number input 清空時 ngModel 給 null／''，都當「照方案」 */
@@ -551,6 +606,7 @@ export class DirectEnrollDialogComponent {
   protected onMode(mode: BillingMode): void {
     this.mode.set(mode);
     this.feeTemplateId.set(null);
+    this.autoPicked = false;
   }
 
   /** 改了學生、班、日期，上一次的撞課與錯誤就不算數了 */
