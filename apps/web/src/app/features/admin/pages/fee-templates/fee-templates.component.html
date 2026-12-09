@@ -244,11 +244,14 @@
             [attr.aria-label]="group.calendar.name"
             [attr.data-calendar]="group.calendar.id"
           >
-            <div class="flex items-start gap-2">
-              <div class="min-w-0 flex-1">
+            <!-- #2924 A23：期制名在 13rem 左欄配 44px、旁邊又讓出 ⋯ 鈕，五六個字就在詞中斷行（「走查寒／假制」）
+                 → 桌機章名 32px、⋯ 鈕排到下面，名字吃滿整欄，6 字內一行 -->
+            <div class="flex items-start gap-2 wide:flex-col wide:gap-1">
+              <div class="min-w-0 flex-1 wide:w-full wide:flex-none">
                 <app-chapter-head
                   class="block"
                   [name]="group.calendar.name"
+                  [compact]="true"
                   [listRow]="true"
                   [count]="group.periods.length"
                   unit="期"
@@ -263,7 +266,7 @@
               </div>
               <button
                 type="button"
-                class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent px-1.5 py-px text-zinc-800 hover:bg-zinc-100 wide:size-10"
+                class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent px-1.5 py-px text-zinc-800 hover:bg-zinc-100 wide:-ml-2.5 wide:size-10"
                 [attr.aria-label]="group.calendar.name + ' 的更多動作'"
                 (click)="openCalendarActionMenu($event, group.calendar)"
               >
