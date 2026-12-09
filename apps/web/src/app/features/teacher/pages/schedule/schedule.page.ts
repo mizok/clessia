@@ -376,7 +376,7 @@ export class SchedulePage implements OnInit {
       (!this.shownInRecent() && this.summaryShown() === null) ||
       this.missingDay() === null;
     if (summaryFailed) out.push('聯絡簿沒寫幾則');
-    if (this.logs() === null) out.push('日誌');
+    if (this.logs() === null) out.push('聯絡簿');
     if (this.exams() === null) out.push('成績登了沒');
     if (this.changesRecent() === null || (!this.shownInRecent() && this.changesShown() === null)) {
       out.push('課務異動');

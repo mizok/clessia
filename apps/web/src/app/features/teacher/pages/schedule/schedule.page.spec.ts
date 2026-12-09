@@ -268,7 +268,7 @@ describe('SchedulePage', () => {
     it.each<[Fail, string, string[]]>([
       ['summary', '聯絡簿沒寫幾則', ['聯絡簿沒寫']],
       ['missing', '聯絡簿沒寫幾則', ['位還沒寫']],
-      ['logs', '日誌', ['日誌沒寫', '日誌寫了']],
+      ['logs', '聯絡簿', ['還沒寫聯絡簿', '聯絡簿寫了']],
       ['exams', '成績登了沒', ['成績未登錄']],
       ['changes', '課務異動', ['這週你的課務異動', '交給']],
     ])('E2 %s 讀不到：列「%s」、不出現禁句、重試只重打那一支', async (key, word, banned) => {
@@ -305,7 +305,7 @@ describe('SchedulePage', () => {
         ],
       });
       expect(text()).toContain('已發布 · 通知了 12 位');
-      expect(text()).not.toContain('日誌寫了，還沒發布');
+      expect(text()).not.toContain('聯絡簿寫了，還沒發布');
     });
 
     it('E3 誰負責點名讀不到：列「誰負責點名」、沒有漏點名與點名鈕；重試只重讀設定', async () => {

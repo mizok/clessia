@@ -129,22 +129,30 @@ describe('ClassLogSheetComponent', () => {
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('h2')!.textContent?.trim()).toBe(INPUT.className);
     expect(host.querySelector('[data-part="dialog-context"]')!.textContent?.trim()).toBe(
-      INPUT.logDate,
+      '9/5（六）',
     );
     expect(host.querySelector('.form-dialog__footer')!.textContent).toContain('存檔');
     host.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
     expect(closeMock).toHaveBeenCalledWith(false);
   });
 
+  // #2924 T3：副標日期不寫 ISO
+  it('副標寫「9/5（六）」，不是 2026-09-05', async () => {
+    await render();
+    expect(
+      fixture.nativeElement.querySelector('[data-part="dialog-context"]')?.textContent?.trim(),
+    ).toBe('9/5（六）');
+  });
+
   it('本來就有日誌 → 明說是在編輯', async () => {
     await render([log()]);
-    expect(fixture.nativeElement.textContent).toContain('本日已有日誌');
+    expect(fixture.nativeElement.textContent).toContain('這天已經有聯絡簿');
   });
 
   it('本來沒有 → 不出現那句，也不預填任何東西', async () => {
     await render();
 
-    expect(fixture.nativeElement.textContent).not.toContain('本日已有日誌');
+    expect(fixture.nativeElement.textContent).not.toContain('這天已經有聯絡簿');
     expect(read<string>('teachingRecord')).toBe('');
   });
 
@@ -175,7 +183,7 @@ describe('ClassLogSheetComponent', () => {
       .find((b) => b.textContent?.trim() === '發布')!
       .click();
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('家長就會看到');
+    expect(fixture.nativeElement.textContent).toContain('家長和學生就會看到');
     [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
       .find((b) => b.textContent?.trim() === '確定發布')!
       .click();
@@ -197,7 +205,7 @@ describe('ClassLogSheetComponent', () => {
   it('已發布 → 不再出現發布按鈕，改說家長看得到什麼', async () => {
     await render([log({ publishedAt: '2026-09-05T01:00:00Z' })]);
     const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('家長看得到');
+    expect(text).toContain('已發布，家長和學生看得到「作業安排」這一欄');
     expect(read<boolean>('canPublish')).toBe(false);
   });
 
@@ -214,7 +222,7 @@ describe('ClassLogSheetComponent', () => {
     fixture.detectChanges();
     const text = fixture.nativeElement.textContent as string;
 
-    expect(text).toContain('家長就會看到');
+    expect(text).toContain('家長和學生就會看到');
     expect(text).toContain('收不回');
     expect(text).not.toContain('LINE');
   });
@@ -254,8 +262,8 @@ describe('ClassLogSheetComponent', () => {
     await render();
     const text = fixture.nativeElement.textContent as string;
 
-    expect(text).toContain('家長看不到');
-    expect(text).toContain('家長會看到');
+    expect(text).toContain('家長和學生看不到');
+    expect(text).toContain('家長和學生會看到');
   });
 
   it('存檔用 upsert，帶上班級與日期', async () => {

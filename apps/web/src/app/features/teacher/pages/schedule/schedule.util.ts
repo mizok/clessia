@@ -415,7 +415,8 @@ const DAY_TONE_PRIORITY: readonly StatusTone[] = ['overdue', 'pending', 'done'];
 export function attendanceToneOf(s: Session, ctx: ScheduleCtx): StatusTone | null {
   if (isCancelled(s) || isDailyCheckin(s) || !isEnded(s, ctx.now)) return null;
   if (s.takenAt) return 'done';
-  if (!led(ctx)) return 'pending';
+  // 行政點名：老師沒事可做，不畫待點名的空心圓（#2924 T5：有圓沒字，像半個催；E3 本意是不催老師）
+  if (!led(ctx)) return null;
   return retroLocked(s, ctx) ? null : 'overdue';
 }
 
@@ -629,9 +630,11 @@ export function cardView(input: CardInput): CardView {
       });
     }
   } else {
-    if (ended && input.log === null) todos.push('日誌沒寫');
-    if (input.log && !input.log.published) todos.push('日誌寫了，還沒發布');
-    actions.push({ kind: 'log', label: input.log ? '改日誌' : '寫日誌', primary: false });
+    // #2924 T2：老師端也叫「聯絡簿」（家長收到的是「聯絡簿已發布」，同一件事一個說法）
+    // 「還沒寫聯絡簿」不寫成「聯絡簿沒寫」：橘帶的「N 則聯絡簿沒寫」是個人聯絡簿（學生），兩句要分得開
+    if (ended && input.log === null) todos.push('還沒寫聯絡簿');
+    if (input.log && !input.log.published) todos.push('聯絡簿寫了，還沒發布');
+    actions.push({ kind: 'log', label: input.log ? '改聯絡簿' : '寫聯絡簿', primary: false });
   }
   for (const name of input.examTodos) todos.push(`${name}成績未登錄`);
 
