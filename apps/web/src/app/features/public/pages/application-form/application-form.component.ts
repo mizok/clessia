@@ -23,6 +23,7 @@ import { AppVersionService } from '@core/app-version.service';
 import {
   RELATION_OPTIONS,
   classGroups,
+  gradeFiltered,
   emptyValues,
   firstEnding,
   gradeLabel,
@@ -132,6 +133,13 @@ export class ApplicationFormComponent {
           firstEnding(this.catalog()?.data ?? [], this.values().targets),
         )
       : {},
+  );
+  /** 「看其他年級的班」按了之後全列（#2924 U3） */
+  protected readonly showAllGrades = signal(false);
+  protected readonly shownClasses = computed(() =>
+    this.showAllGrades()
+      ? { groups: this.classGroups(), hidden: 0 }
+      : gradeFiltered(this.classGroups(), this.values().grade, this.values().targets),
   );
   protected readonly classGroups = computed(() =>
     classGroups(this.kind(), this.catalog()?.data ?? []),

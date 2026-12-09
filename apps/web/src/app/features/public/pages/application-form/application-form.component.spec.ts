@@ -109,6 +109,7 @@ async function setup(
   await settle();
   const c = fixture.componentInstance as unknown as {
     values: { update(fn: (v: FormValues) => FormValues): void; (): FormValues };
+    catalog: { set(v: PublicCatalog): void };
     toggleTarget(id: string, checked: boolean): void;
     submit(): Promise<void>;
     again(): void;
@@ -259,6 +260,33 @@ describe('ApplicationFormComponent', () => {
     c.values.update((v) => ({ ...v, grade: 'P5' }));
     await settle();
     expect(text()).toContain('適合小五');
+  });
+
+  // #2924 U3：選了年級，別的年級的班收起來，按「看其他年級的班」全列
+  it('報名選了別的年級（沒有適合的班）全列；有適合的就收起別年級、按鈕全列', async () => {
+    const { c, settle, text, fixture } = await setup('enrollment');
+    c.values.update((v) => ({ ...v, grade: 'J3' }));
+    await settle();
+    expect(text()).toContain('國小數學 A 班');
+    expect(fixture.nativeElement.querySelector('[data-testid="show-all-grades"]')).toBeNull();
+
+    c.catalog.set({
+      ...CATALOG,
+      data: [
+        ...CATALOG.data,
+        { ...CATALOG.data[0], classId: 'c3', className: '國三數學', gradeLevels: ['J3'] },
+      ],
+    });
+    await settle();
+    expect(text()).toContain('國三數學');
+    expect(text()).not.toContain('國小數學 A 班');
+    const more = fixture.nativeElement.querySelector(
+      '[data-testid="show-all-grades"]',
+    ) as HTMLButtonElement;
+    expect(more.textContent?.trim()).toBe('看其他年級的班（2 班）');
+    more.click();
+    await settle();
+    expect(text()).toContain('國小數學 A 班');
   });
 
   it('空表單按送出：不送、按鈕旁寫「還沒填好：…」、逐欄標錯（送出鈕不停用）', async () => {

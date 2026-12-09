@@ -224,8 +224,10 @@ const slotRange = (s: Slot) =>
 
 export function feeLabel(fee: PublicCatalogClass['fee']): string | null {
   if (!fee) return null;
-  const unit = { monthly: '月', period: '期', session_pack: '堂數包' }[fee.billingMode];
-  return `${fee.amount.toLocaleString('zh-TW')} 元／${unit}`;
+  const amount = `${fee.amount.toLocaleString('zh-TW')} 元`;
+  // 「元／堂數包」讀起來像有固定堂數，但費用範本沒有堂數（堂數是報名時才填，#2924 U5）
+  if (fee.billingMode === 'session_pack') return `堂數包 ${amount}（堂數請洽櫃檯）`;
+  return `${amount}／${{ monthly: '月', period: '期' }[fee.billingMode]}`;
 }
 
 export interface ClassOption {
@@ -262,9 +264,20 @@ function bySubject<T>(items: Array<{ subject: string | null; option: T }>): Grou
 const multiCampus = (classes: PublicCatalogClass[]) =>
   new Set(classes.map((c) => c.campusName).filter(Boolean)).size > 1;
 
-/** 每個開課班一列、依科目分組。試聽只列開放試聽的班（擁有者 12-08：試聽選班不選課程） */
+const GRADE_ORDER = Object.keys(GRADE_LEVEL_LABELS);
+/** 班的年級排序鍵：最低的那個年級；沒標年級的排最後 */
+const gradeRank = (levels: readonly string[]) =>
+  Math.min(...levels.map((g) => GRADE_ORDER.indexOf(g)).filter((i) => i >= 0), GRADE_ORDER.length);
+
+/**
+ * 每個開課班一列、依科目分組。試聽只列開放試聽的班（擁有者 12-08：試聽選班不選課程）。
+ * 科目內照年級排（小→高），同年級照班名（#2924 U3：原本是「國一、國三 A、國三 B、國二、國小六」）。
+ */
 export function classGroups(kind: FormKind, all: PublicCatalogClass[]): Group<ClassOption>[] {
-  const classes = kind === 'trial' ? all.filter((c) => c.trialOpen) : all;
+  const classes = (kind === 'trial' ? all.filter((c) => c.trialOpen) : all)
+    .map((c) => ({ c, rank: gradeRank(c.gradeLevels) }))
+    .sort((a, b) => a.rank - b.rank || a.c.className.localeCompare(b.c.className, 'zh-Hant'))
+    .map(({ c }) => c);
   const showCampus = multiCampus(classes);
   return bySubject(
     classes.map((c) => ({
@@ -288,4 +301,25 @@ export function classGroups(kind: FormKind, all: PublicCatalogClass[]): Group<Cl
       },
     })),
   );
+}
+
+/**
+ * 選了年級之後只列適合那個年級的班（#2924 U3）；已勾的班照樣列（不然勾了看不到）。
+ * 一個都不適合就全列（不給一張空清單）。回傳藏起來幾班，給「看其他年級的班」那顆鈕用。
+ */
+export function gradeFiltered(
+  groups: Group<ClassOption>[],
+  grade: string | null | undefined,
+  checked: readonly string[],
+): { groups: Group<ClassOption>[]; hidden: number } {
+  if (!grade) return { groups, hidden: 0 };
+  const keep = (o: ClassOption) => o.gradeLevels.includes(grade) || checked.includes(o.id);
+  if (!groups.some((g) => g.options.some((o) => o.gradeLevels.includes(grade)))) {
+    return { groups, hidden: 0 };
+  }
+  const shown = groups
+    .map((g) => ({ ...g, options: g.options.filter(keep) }))
+    .filter((g) => g.options.length > 0);
+  const total = groups.reduce((n, g) => n + g.options.length, 0);
+  return { groups: shown, hidden: total - shown.reduce((n, g) => n + g.options.length, 0) };
 }

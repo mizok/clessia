@@ -1,4 +1,5 @@
 import {
+  gradeFiltered,
   classGroups,
   emptyValues,
   firstEnding,
@@ -244,6 +245,52 @@ describe('classGroups（每班一列；試聽只列開放試聽的班）', () =>
       cls({ classId: 'c2', campusName: '文山校', fee: { amount: 9000, billingMode: 'period' } }),
     ]);
     expect(group!.options[0]!.detail).toBe('週三 18:30–20:00 · 信義校');
-    expect(group!.options.map((o) => o.fee)).toEqual(['12,000 元／堂數包', '9,000 元／期']);
+    expect(group!.options.map((o) => o.fee)).toEqual([
+      '堂數包 12,000 元（堂數請洽櫃檯）',
+      '9,000 元／期',
+    ]);
+  });
+});
+
+// #2924 U3：選了年級，清單要篩、要排，不是只多一個「適合」小字
+describe('classGroups／gradeFiltered —— 年級排序與篩選', () => {
+  const names = (gs: { options: { name: string }[] }[]) =>
+    gs.flatMap((g) => g.options.map((o) => o.name));
+  const all = [
+    cls({ classId: 'a', className: '國一數學', gradeLevels: ['J1'] }),
+    cls({ classId: 'b', className: '國三數學 B 班', gradeLevels: ['J3'] }),
+    cls({ classId: 'c', className: '國三數學 A 班', gradeLevels: ['J3'] }),
+    cls({ classId: 'd', className: '國二數學', gradeLevels: ['J2'] }),
+    cls({ classId: 'e', className: '國小六數學', gradeLevels: ['P6'] }),
+  ];
+
+  it('科目內照年級（小→高）、同年級照班名', () => {
+    expect(names(classGroups('trial', all))).toEqual([
+      '國小六數學',
+      '國一數學',
+      '國二數學',
+      '國三數學 A 班',
+      '國三數學 B 班',
+    ]);
+  });
+
+  it('選了國三：只列國三的班，回報藏了幾班；已勾的別年級班照列', () => {
+    const groups = classGroups('trial', all);
+    expect(gradeFiltered(groups, 'J3', [])).toMatchObject({ hidden: 3 });
+    expect(names(gradeFiltered(groups, 'J3', []).groups)).toEqual([
+      '國三數學 A 班',
+      '國三數學 B 班',
+    ]);
+    expect(names(gradeFiltered(groups, 'J3', ['a']).groups)).toEqual([
+      '國一數學',
+      '國三數學 A 班',
+      '國三數學 B 班',
+    ]);
+  });
+
+  it('沒選年級、或沒有任何適合的班：全列、不藏', () => {
+    const groups = classGroups('trial', all);
+    expect(gradeFiltered(groups, '', [])).toEqual({ groups, hidden: 0 });
+    expect(gradeFiltered(groups, 'S1', [])).toEqual({ groups, hidden: 0 });
   });
 });
