@@ -87,6 +87,36 @@ describe('ClassPickerDialogComponent', () => {
       .filteredClasses()
       .map((c) => c.name);
 
+  // #2924 A15：被年級篩選濾空 → 講出是哪個年級沒有，給一顆清掉篩選的鈕
+  it('年級篩選把班濾光：寫「國一沒有可加入的班級」＋〔看全部年級的班〕，按了就列出來', () => {
+    (component as unknown as { gradeFilter: { set: (g: string | null) => void } }).gradeFilter.set(
+      'J1',
+    );
+    pending.at(-1)!.subject.next(res(['國二數學 A 班']));
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-testid="class-picker-empty"]')?.textContent?.trim()).toBe(
+      '國一沒有可加入的班級',
+    );
+    const clear = [...el.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('看全部年級的班'),
+    );
+    clear!.click();
+    fixture.detectChanges();
+    expect(shownNames()).toEqual(['國二數學 A 班']);
+    expect(el.querySelector('[data-testid="class-picker-empty"]')).toBeNull();
+  });
+
+  it('沒有年級篩選時照舊「目前沒有可加入的班級」，沒有清篩選的鈕', () => {
+    pending.at(-1)!.subject.next(res([]));
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-testid="class-picker-empty"]')?.textContent?.trim()).toBe(
+      '目前沒有可加入的班級',
+    );
+    expect(el.textContent).not.toContain('看全部年級的班');
+  });
+
   it('連續打字只送出一次請求（最後那個字）', () => {
     classesServiceMock.list.mockClear();
     pending.length = 0;

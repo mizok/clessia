@@ -34,7 +34,22 @@
   } @else if (filteredClasses().length === 0) {
     <div class="class-picker__empty flex flex-col items-center gap-3 px-0 py-10 text-zinc-500">
       <i class="pi pi-inbox text-[2rem]"></i>
-      <span class="text-sm">{{ searchQuery() ? '找不到符合的班級' : '目前沒有可加入的班級' }}</span>
+      <!-- #2924 A15：被年級篩選濾空時講出來，給一顆清掉篩選的鈕（學生已報完同年級的班很常見） -->
+      @if (gradeFilter(); as grade) {
+        <span class="text-sm" data-testid="class-picker-empty">
+          {{ gradeLabel(grade) }}{{ searchQuery() ? '找不到符合的班級' : '沒有可加入的班級' }}
+        </span>
+        <p-button
+          label="看全部年級的班"
+          [text]="true"
+          size="small"
+          (onClick)="gradeFilter.set(null)"
+        />
+      } @else {
+        <span class="text-sm" data-testid="class-picker-empty">{{
+          searchQuery() ? '找不到符合的班級' : '目前沒有可加入的班級'
+        }}</span>
+      }
     </div>
   } @else {
     <div class="class-picker__list flex max-h-[380px] flex-col gap-2 overflow-y-auto px-1 py-0">

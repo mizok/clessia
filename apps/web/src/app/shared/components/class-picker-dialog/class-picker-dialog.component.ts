@@ -68,6 +68,11 @@ export class ClassPickerDialogComponent implements OnInit {
     ...GRADE_LEVELS.map((g) => ({ label: GRADE_LEVEL_LABELS[g], value: g })),
   ];
 
+  /** 「國一」→ 空狀態「國一沒有可加入的班級」 */
+  protected gradeLabel(grade: GradeLevel): string {
+    return GRADE_LEVEL_LABELS[grade];
+  }
+
   protected readonly filteredClasses = computed(() => {
     const grade = this.gradeFilter();
     return this.classes()
