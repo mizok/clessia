@@ -141,6 +141,13 @@ app.openapi(
       if (isDuplicateUsernameError(msg)) {
         return c.json({ error: '此手機已被使用', code: 'DUPLICATE_PHONE' }, 409);
       }
+      // Better Auth 撞到既有 email 回「User already exists」（#2924 S3）。只填手機時 email 是手機產生的佔位，
+      // 撞到＝這支手機已經有帳號（帶 email 時不設 username，所以這句只會是 email 撞）
+      if (/user already exists/i.test(msg)) {
+        return isPhoneOnly
+          ? c.json({ error: '這支手機已經有帳號，換一支', code: 'DUPLICATE_PHONE' }, 409)
+          : c.json({ error: '這個 Email 已經有帳號，換一個', code: 'DUPLICATE_EMAIL' }, 409);
+      }
       console.error('[students/account] 建立帳號失敗（非預期）:', error);
       return c.json({ error: '建立帳號失敗', code: 'CREATE_AUTH_USER_FAILED' }, 400);
     }

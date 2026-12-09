@@ -174,6 +174,25 @@ describe('POST /api/students/:id/account —— 建立學生帳號', () => {
     ]);
   });
 
+  // #2924 S3：Better Auth 實際回的是「User already exists」—— 原本落到 400「建立帳號失敗」，畫面只寫稍後再試
+  it('Better Auth「User already exists」→ 409，照實說換一個（填 Email／只填手機各一句）', async () => {
+    const { send } = setup();
+    authApi.createUser.mockRejectedValueOnce(new Error('User already exists. Use another email.'));
+    const byEmail = await send('POST', `/${SID}/account`, { email: 'teacher0005@example.com' });
+    expect(byEmail.status).toBe(409);
+    expect(await byEmail.json()).toEqual({
+      error: '這個 Email 已經有帳號，換一個',
+      code: 'DUPLICATE_EMAIL',
+    });
+    authApi.createUser.mockRejectedValueOnce(new Error('User already exists. Use another email.'));
+    const byPhone = await send('POST', `/${SID}/account`, { phone: '0941141139' });
+    expect(byPhone.status).toBe(409);
+    expect(await byPhone.json()).toEqual({
+      error: '這支手機已經有帳號，換一支',
+      code: 'DUPLICATE_PHONE',
+    });
+  });
+
   it('連到學生那步失敗（別人搶先建好）→ 收掉剛建的帳號與角色，不留孤兒', async () => {
     const { db, send, student } = setup();
     // 兩個行政同時按：createUser 回來之前，學生已經被連上另一個帳號

@@ -10,6 +10,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { operationErrorMessage } from '@shared/utils/api-error.util';
 import { toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MessageService } from 'primeng/api';
@@ -616,7 +617,8 @@ export class DirectEnrollDialogComponent {
             INVALID_FEE_TEMPLATE: '費用方案已停用或計費模式不符，換一個方案',
             ZERO_AMOUNT_NOTE_REQUIRED: '0 元要寫原因（為什麼不收）',
           };
-          this.error.set(messages[code as string] ?? '沒有報名成功，請再試一次');
+          // 沒對到代碼的照伺服器那句說（#2924 A3／S3：403、額滿以外的業務錯誤不再一律「請再試一次」）
+          this.error.set(messages[code as string] ?? operationErrorMessage(err, '報名'));
         },
       });
   }

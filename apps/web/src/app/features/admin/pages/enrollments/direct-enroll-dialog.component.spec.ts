@@ -268,6 +268,23 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
     expect(closed).not.toHaveBeenCalled();
   });
 
+  // #2924 A3／S3：沒對到代碼的錯誤不再一律「沒有報名成功，請再試一次」—— 有伺服器那句就說那句，403 講權限
+  it.each([
+    [
+      { status: 400, error: { error: '這個班已經結束，不能再報名', code: 'X' } },
+      '這個班已經結束，不能再報名',
+    ],
+    [{ status: 403, error: { error: 'Forbidden' } }, '你沒有報名的權限，請找有權限的管理員。'],
+    [{ status: 0, error: null }, '連不上伺服器，報名沒有完成。檢查網路後再試一次。'],
+  ])('沒對到代碼的錯誤照實說（%o）', (err, text) => {
+    const { cmp, create, fill, fixture, hint } = setup();
+    fill();
+    create.mockReturnValueOnce(throwError(() => err) as never);
+    cmp.save();
+    fixture.detectChanges();
+    expect(hint()).toBe(text);
+  });
+
   describe('首期帳單（#2296 SD9 → 報名一律開單 12-07）', () => {
     it('底部唯讀首期試算（伺服器算，帶生效迄）', async () => {
       const { cmp, fill, fixture, el, prorationPreview } = setup();

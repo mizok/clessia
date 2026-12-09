@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
@@ -195,6 +196,22 @@ describe('ParentImportDialogComponent', () => {
     fixture.detectChanges();
     expect(parentsServiceMock.batchCheck).toHaveBeenCalledTimes(1);
     expect(notice()).toBeNull();
+  });
+
+  // #2924 A4：403 原本也寫成「連線出了問題」—— 原因照實說
+  it('衝突預檢 403：寫沒有權限，不寫連線出了問題', async () => {
+    parentsServiceMock.batchCheck.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 403, error: { error: 'Forbidden' } })),
+    );
+    await parse(
+      xlsxFile([...HEADER, ['王大明', '0912345678', '', '', '王小明', '國一', '測試國中', '', '']]),
+    );
+    fixture.detectChanges();
+    const notice = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="db-check-failed"]',
+    );
+    expect(notice?.textContent).toContain('你沒有檢查重複的權限，請找有權限的管理員。');
+    expect(notice?.textContent).not.toContain('連線出了問題');
   });
 
   /**

@@ -61,7 +61,9 @@
             severity="warning"
             [dismissible]="false"
             summary="沒檢查到跟系統裡既有的家長是否重複"
-            detail="連線出了問題，下面的預覽沒有標出跟系統既有資料重複的列。建議重新檢查再匯入。"
+            [detail]="
+              dbCheckReason() + '下面的預覽沒有標出跟系統既有資料重複的列，建議重新檢查再匯入。'
+            "
           />
           <button pButton type="button" class="min-h-11" severity="secondary" (click)="recheck()">
             重新檢查
