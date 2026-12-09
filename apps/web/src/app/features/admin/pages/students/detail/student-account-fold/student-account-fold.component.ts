@@ -92,7 +92,7 @@ export class StudentAccountFoldComponent {
         next: (res) => {
           this.busy.set(false);
           this.changed.emit(res.data);
-          if (res.loginUrl) this.openLink(res.loginUrl);
+          if (res.loginUrl) this.openLink(res.loginUrl, '學生帳號已建立');
           else
             this.messageService.add({
               severity: 'warn',
@@ -111,7 +111,7 @@ export class StudentAccountFoldComponent {
     const account = this.student().account;
     if (!account) return;
     this.parents.createLoginLink(account.userId).subscribe({
-      next: (res) => this.openLink(res.url),
+      next: (res) => this.openLink(res.url, '學生帳號的登入連結'),
       error: (err) =>
         this.messageService.add({
           severity: 'error',
@@ -165,13 +165,13 @@ export class StudentAccountFoldComponent {
     });
   }
 
-  private openLink(loginUrl: string): void {
+  private openLink(loginUrl: string, title: string): void {
     this.dialogService.open(LoginLinkDialogComponent, {
       width: '480px',
       modal: true,
       showHeader: false,
       appendTo: this.overlayContainer.getContainer() || 'body',
-      data: { loginUrl, personName: this.student().name },
+      data: { loginUrl, personName: this.student().name, title },
     });
   }
 }

@@ -52,6 +52,8 @@ export class LoginLinkDialogComponent {
 
   protected readonly loginUrl = () => (this.config.data?.loginUrl ?? '') as string;
   protected readonly personName = () => (this.config.data?.personName ?? '') as string;
+  /** 標題：呼叫端可講明是誰的帳號、是新建還是重發（#2924 S2 學生帳號）；沒傳維持「帳號已建立」 */
+  protected readonly title = () => (this.config.data?.title ?? '帳號已建立') as string;
 
   /**
    * 兩套措辭只差在「要請誰做什麼」那一句。

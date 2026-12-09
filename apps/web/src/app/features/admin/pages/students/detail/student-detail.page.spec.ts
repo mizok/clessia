@@ -235,6 +235,23 @@ describe('StudentDetailPage', () => {
     });
   });
 
+  // #2924 A22：範圍外／不存在的網址只出一組字（原本另有「載入失敗／無法載入學生資料」notice 同時出）
+  it.each([
+    [404, '找不到學生資料', '可能已刪除，或不在你管理的分校', '無法載入'],
+    [500, '無法載入學生資料', '請稍後再試', '找不到'],
+  ])('讀學生 %s：空狀態「%s」，不另起載入失敗的提示', async (status, title, desc, absent) => {
+    studentsServiceMock['get'].mockReturnValueOnce(throwError(() => ({ status })));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const f = TestBed.createComponent(StudentDetailPage);
+    f.detectChanges();
+    await f.whenStable();
+    const text = (f.nativeElement as HTMLElement).textContent!.replace(/\s+/g, '');
+    expect(text).toContain(title);
+    expect(text).toContain(desc.replace(/\s+/g, ''));
+    expect(text).not.toContain('載入失敗');
+    expect(text).not.toContain(absent);
+  });
+
   it('loads student and enrollments from route params', () => {
     expect(studentsServiceMock['get']).toHaveBeenCalledWith(seedStudentId);
     expect(enrollmentsServiceMock.list).toHaveBeenCalledWith({

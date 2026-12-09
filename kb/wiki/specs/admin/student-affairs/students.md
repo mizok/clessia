@@ -66,6 +66,7 @@ tags: [specs, admin, student-affairs, students]
 
 ### 學生詳情頁
 
+- 讀不到學生時只出一組字（#2924 A22）：404（不存在、已刪或不在你管理的分校）寫「找不到學生資料／可能已刪除，或不在你管理的分校」；其他錯誤寫「無法載入學生資料／請稍後再試」。不另起「載入失敗」提示
 - 基本資料（點「編輯資料」開啟表單）
 - 關聯家長列表
 - **在籍班級**：顯示 `active` / `pending_payment` 的 enrollments，含課程名稱、班級名稱、狀態
@@ -87,7 +88,7 @@ tags: [specs, admin, student-affairs, students]
 - 成績統計摘要（待實作）
 - **學生帳號**摺疊列（學生帳號 v1，只給 `manage_students`；規則見 `rules/student-account-rules.md`）
   - 摘要：「還沒有」／「可以登入」／「已停用」（帳號停用）／「學生已停用，登不進來」（帳號沒停、學生本身停用）
-  - 沒有帳號：說明「讓學生用自己的手機看課表、出缺席、成績和聯絡簿。看不到繳費，也不能請假或報名。」＋ Email／手機（一點就帶入學生資料上的，填一個就好）＋「建立學生帳號」。建好當場開登入 QR（同家長的登入連結對話框）。用過的 Email／手機照實說、叫他換（Better Auth 回「User already exists」也算：API 回 409 `DUPLICATE_EMAIL`／只填手機時 `DUPLICATE_PHONE`，#2924 S3；其他失敗照伺服器那句說，連不上／沒權限各有固定句，走 `operationErrorMessage`）
+  - 沒有帳號：說明「讓學生用自己的手機看課表、出缺席、成績和聯絡簿。看不到繳費，也不能請假或報名。」＋ Email／手機（欄位先以灰字露出學生資料上的值、一點就帶入，填一個就好，#2924 S1）＋「建立學生帳號」。建好當場開登入 QR（同家長的登入連結對話框，標題「學生帳號已建立」；重發時「學生帳號的登入連結」，#2924 S2）。用過的 Email／手機照實說、叫他換（Better Auth 回「User already exists」也算：API 回 409 `DUPLICATE_EMAIL`／只填手機時 `DUPLICATE_PHONE`，#2924 S3；其他失敗照伺服器那句說，連不上／沒權限各有固定句，走 `operationErrorMessage`）
   - 有帳號：登入用（手機・Email，只有手機時不寫佔位 email）、狀態、「重發登入連結」（帳號停用時不能按）、「停用帳號」（先確認）／「啟用帳號」（不用確認）。改完就地換，不整頁重讀
   - API：`POST /api/students/:id/account`（`{ email?, phone? }`，回 `{ data, loginUrl }`；已有帳號 409 `ACCOUNT_EXISTS`）、`PATCH /api/students/:id/account`（`{ active }`）、重發走 `POST /api/login-links`（學生要 `manage_students`、觸及分校＝自己報名過的班）。詳情的 `account` 欄位只對管理員有值
 
