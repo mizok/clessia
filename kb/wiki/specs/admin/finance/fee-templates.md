@@ -3,7 +3,7 @@ title: 費用方案管理
 summary: 價目表是 org 層的定價（三種計費模式、只給定價不給折扣、停用不刪除），與機構自訂的收費期間同頁管理。折扣引擎與班級層級生效期間已於 2026-08-29 訪談否定。
 category: spec
 status: active
-updated: 2026-12-07
+updated: 2026-12-09
 tags: [specs, admin, finance, fee-templates, billing-periods]
 ---
 
@@ -82,6 +82,7 @@ tags: [specs, admin, finance, fee-templates, billing-periods]
 ### 期制
 
 - 一組彼此不重疊的期（「國中部學期制」「會考衝刺制」）。欄位：名稱（同機構不重複）、說明、啟用。
+- 章頭（#2924 A23）：桌機章名 32px、⋯ 鈕排在說明下面，名字吃滿 13rem 左欄 —— 6 個字內一行；原本 44px 又讓位給 ⋯，五六個字就在詞中斷行（「走查寒／假制」）。
 - **只停用不刪**：期與方案都有 FK 指著它。停用＝不能再新增期、不能被新方案選。
 - 期繳方案一定指一個期制，其他模式一定不指（DB CHECK）。已有報名用的方案不能換期制或換模式（409）。
 

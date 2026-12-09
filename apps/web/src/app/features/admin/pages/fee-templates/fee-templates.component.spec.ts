@@ -429,6 +429,14 @@ describe('FeeTemplatesComponent', () => {
       expect(ch.querySelector('[data-testid="open-period-template"]')).toBeNull();
     });
 
+    // #2924 A23：期制名在 13rem 左欄配 44px 會在詞中斷行 → 桌機章名 32px（jsdom 量不到排版，只能看字級）
+    it('期制章頭桌機 32px，不用 44px', () => {
+      load([], [period({ id: 'p1' })]);
+      const name = root().querySelector(`[data-calendar="${CAL.id}"] .chapter-head__name`)!;
+      expect(name.classList).toContain('wide:text-[32px]');
+      expect(name.classList).not.toContain('wide:text-[44px]');
+    });
+
     it('還沒有期制：空狀態「尚未建立期制」', () => {
       billingCalendars.list.mockReturnValue(of({ data: [] }));
       load([], []);
