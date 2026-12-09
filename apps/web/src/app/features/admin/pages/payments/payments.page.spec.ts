@@ -1610,6 +1610,20 @@ describe('PaymentsPage', () => {
       );
     });
 
+    // #2948 二讀 J7：只有一間分校、頂欄也選了它 —— 沒有「別的分校」可找，只出原本那句
+    it('搜尋沒中：只有一間分校（頂欄選了它）→ 不提「可能在別的分校」', async () => {
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      campusesOverride = of({ data: [{ id: 'c1', name: '景美' }], meta: { total: 1 } });
+      await mount();
+      campusesOverride = undefined;
+      await pick('c1');
+      component['searchQuery'].set('INV-2612-1293');
+      expect(component['searchMissDescription']()).toBe(
+        '沒有學生、家長或帳單編號符合「INV-2612-1293」',
+      );
+    });
+
     // #2924 A2：整批開帳只開頂欄那間 —— 對話框拿到分校、工具列「整批開帳 N」的預覽帶分校、換分校重讀
     describe('整批開帳跟頂欄分校（#2924 A2）', () => {
       const remount = async () => {
