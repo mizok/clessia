@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { MessageService } from 'primeng/api';
 
@@ -278,6 +278,36 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       cmp.onTemplate('ft-m');
       cmp.onClass('class-1');
       expect(cmp.feeTemplateId()).toBe('ft-m');
+    });
+
+    // #2947 二讀 E8：預選帶進來之後行政自己改了方案，就不再是預選 —— 換班不清
+    it('預選後手動改方案 → 換到合不上的班：方案仍是手動挑的', () => {
+      const { cmp } = setup([], [{ feeTemplateId: 'ft-p' }]);
+      cmp.onStudent(STUDENT);
+      cmp.onClass('class-1');
+      expect(cmp.feeTemplateId()).toBe('ft-p');
+      cmp.onTemplate('ft-x'); // 同模式改挑另一個期繳方案（換模式本身就會清掉預選，測不到這條）
+      cmp.onClass('class-j1');
+      expect(cmp.feeTemplateId()).toBe('ft-x');
+    });
+
+    // #2947 二讀 E9：先選班 X、預選請求還在路上就換成班 Y —— X 的回應晚到不能拿 X 的年級套到 Y
+    it('預選回應晚到、班已換：不套上', () => {
+      const { cmp } = setup();
+      const replies: Subject<unknown>[] = [];
+      (TestBed.inject(EnrollmentsService) as unknown as { list: unknown }).list = () => {
+        const r = new Subject<unknown>();
+        replies.push(r);
+        return r;
+      };
+      const history = { data: [{ feeTemplateId: 'ft-p', classId: 'class-old' }] };
+      cmp.onStudent(STUDENT);
+      cmp.onClass('class-1'); // 國二：上次的國中期繳合得上
+      cmp.onClass('class-j1'); // 還沒回來就換成國一班
+      expect(replies).toHaveLength(2);
+      replies[1]!.next(history); // 國一班的回應：合不上
+      replies[0]!.next(history); // 國二班的回應晚到
+      expect(cmp.feeTemplateId()).toBeNull();
     });
   });
 
