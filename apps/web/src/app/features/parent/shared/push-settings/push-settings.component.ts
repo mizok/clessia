@@ -59,6 +59,11 @@ export class PushSettingsComponent implements OnInit {
   protected readonly preferences = signal<NotificationPreference[]>([]);
   /** 學生本人（帳號 v1）用 student 那組偏好 */
   private readonly role = inject(AuthService).activeRole() === 'student' ? 'student' : 'parent';
+  /**
+   * 手機推播那段：學生沒有任何會推播的種類（課務異動、聯絡簿 v1 都不推播），整段不放（#2924 S11）。
+   * 家長才有帳單提醒要開。
+   */
+  protected readonly showPush = this.role === 'parent';
   /** 只管手機跳不跳的種類：推播能用才顯示 */
   protected readonly pushPreferences = computed(() =>
     this.preferences().filter((p) => !INBOX_GATED_KINDS.includes(p.kind)),
@@ -144,6 +149,7 @@ export class PushSettingsComponent implements OnInit {
     this.push.preferences(this.role).subscribe({
       next: (res) => this.preferences.set(res.preferences),
     });
+    if (!this.showPush) return;
     await this.run(() => this.push.refresh());
     if (!this.available(this.push.state())) return;
     this.loadDevices();

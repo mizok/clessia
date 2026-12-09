@@ -92,7 +92,8 @@ describe('notifyScheduleChange（#1693：課務異動 → 任課老師，一批�
       role: 'teacher',
       kind: 'schedule_change',
       dedupe_key: 'schedule_change:b1:k1',
-      payload: { title: '課務異動：停課', url: '/teacher/schedule' },
+      // #2924 P2：標題寫班、日期、異動（收合時看得出哪班哪天）
+      payload: { title: '數學 A 班 10/20 等 2 堂 停課', url: '/teacher/schedule' },
       push_status: 'skipped',
       push_error: 'ROLE_PUSH_DISABLED',
     });
@@ -109,17 +110,24 @@ describe('notifyScheduleChange（#1693：課務異動 → 任課老師，一批�
     ['makeup', '補課'],
     ['creation', '加開課堂'],
     ['assign_teacher', '換老師'],
-  ] as const)('%s → 標題「課務異動：%s」，內文帶班名、日期與種類', async (kind, label) => {
-    const db = seed();
-    await notifyScheduleChange(db.client as SupabaseClient, {
-      orgId: A,
-      actorUserId: 'u-admin',
-      rows: [{ session_id: 'ses-3', change_type: kind }],
-    });
-    expect(db.rows('notifications').map((n) => n['payload'])).toEqual([
-      { title: `課務異動：${label}`, body: `英文 B 班 10/21 ${label}`, url: '/teacher/schedule' },
-    ]);
-  });
+  ] as const)(
+    '%s → 標題「英文 B 班 10/21 %s」（#2924 P2），內文帶班名、日期與種類',
+    async (kind, label) => {
+      const db = seed();
+      await notifyScheduleChange(db.client as SupabaseClient, {
+        orgId: A,
+        actorUserId: 'u-admin',
+        rows: [{ session_id: 'ses-3', change_type: kind }],
+      });
+      expect(db.rows('notifications').map((n) => n['payload'])).toEqual([
+        {
+          title: `英文 B 班 10/21 ${label}`,
+          body: `英文 B 班 10/21 ${label}`,
+          url: '/teacher/schedule',
+        },
+      ]);
+    },
+  );
 
   it('代課：原老師與代課老師都收（代課老師不是任課老師也收）', async () => {
     const db = seed();
@@ -307,7 +315,7 @@ describe('notifyScheduleChange → 管理員（#1023：依班的分校範圍）'
       role: 'admin',
       kind: 'schedule_change',
       dedupe_key: 'schedule_change:admin:b1:k1',
-      payload: { title: '課務異動：停課', url: '/admin/changes' },
+      payload: { title: '數學 A 班 10/27 停課', url: '/admin/changes' },
       push_status: 'skipped',
       push_error: 'ROLE_PUSH_DISABLED',
     });
@@ -450,7 +458,7 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
       kind: 'schedule_change',
       dedupe_key: 'schedule_change:parent:b1:k1',
       payload: {
-        title: '課務異動：調課',
+        title: '數學 A 班 10/20 等 2 堂 調課',
         url: '/parent/schedule',
         sessionIds: ['ses-1', 'ses-2'],
       },
@@ -762,7 +770,7 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
         kind: 'schedule_change',
         dedupe_key: 'schedule_change:student:b1:k1',
         payload: {
-          title: '課務異動：調課',
+          title: '數學 A 班 10/20 等 2 堂 調課',
           body: '數學 A 班 10/20 等 2 堂 調課',
           url: '/parent/schedule',
           sessionIds: ['ses-1', 'ses-2'],

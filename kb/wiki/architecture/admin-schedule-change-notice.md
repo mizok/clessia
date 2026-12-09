@@ -6,7 +6,7 @@ tags: [architecture, notifications, schedule-changes, campus-scope]
 status: active
 sources: [https://github.com/mizok/clessia/issues/1023]
 created: 2026-10-23
-updated: 2026-10-23
+updated: 2026-12-09
 ---
 
 # 課務異動通知發給管理員（依分校範圍）
@@ -33,7 +33,7 @@ updated: 2026-10-23
 - **收件人**：每個受影響的班 → 它的 `classes.campus_id` → `adminsForCampuses(org, [campus], { permission: 'basic_operations' })`，也就是範圍是全分校（`null`）或包含這間分校、在職、有 admin 角色且有 `basic_operations` 的人。**做這個異動的人自己不收**（同老師）。一間分校只查一次（整門課停課會跨很多班）。
 - **粒度**：跟老師一樣，**一批一班一則**（`batch_id` 依班分組）。一次停掉整門課的 12 堂只會收到一則「等 12 堂」。
 - **去重鍵**：`schedule_change:admin:<batch>:<class>`。⚠️ **不能沿用老師的鍵**：`notifications` 是 `UNIQUE(user_id, dedupe_key)`，同一個人同時是老師和管理員時，第二則會被當成重複略過，管理員收件匣就收不到。加了 `admin:` 之後，兩個收件匣各收一則（收件匣本來就依身分分開）。
-- **內容**：標題、內文跟老師那則相同（「課務異動：停課」／「國一數學 A 班 10/20 等 3 堂停課」）；`role = 'admin'`；連結 `/admin/changes`（課務異動頁）。
+- **內容**：標題、內文跟老師那則相同（標題「國一數學 A 班 10/20 等 3 堂 停課」——#2924 P2 起四種收件人的標題都寫班、日期、異動，原本「課務異動：停課」收合時看不出哪班哪天；內文「國一數學 A 班 10/20 等 3 堂停課」）；`role = 'admin'`；連結 `/admin/changes`（課務異動頁）。
 - **不推播**：寫入時 `push_status='skipped'`（`notify()` 現有行為，管理員第一版只進通知中心）。
 - **失敗不影響業務**：沿用 `notifyScheduleChange` 的 try/catch 只記 log；管理員那批失敗也不擋老師那批（分兩次 `notify()`）。
 

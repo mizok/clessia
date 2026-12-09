@@ -29,7 +29,7 @@ tags: [specs, student-account, parent]
 | ---- | -------- |
 | 頂欄（手機底欄） | 首頁、課表、作業（作業／聯絡簿）、成績 |
 | 更多 | 家長那套去掉 `RoutesCatalog.PARENT_ONLY`（報名、試聽、加選、續課、餐費、繳費） |
-| 鈴鐺 | 通知中心（只收課務異動，見規則）；沒有公告（不打公告 API，角標同 `InboxBadgeService.hasInbox`）、沒有「開啟繳費提醒」與通知設定鈕——目前沒有學生可開關的推播類型 |
+| 鈴鐺 | 通知中心（只收課務異動，見規則）；沒有公告（不打公告 API，角標同 `InboxBadgeService.hasInbox`）、沒有「開啟繳費提醒」；有通知設定鈕，只能關「聯絡簿發布」（站內通知，#2924 S11），沒有推播段 |
 
 直接打 `PARENT_ONLY` 的網址：`parentOnlyGuard` 導回首頁（不去選身分——只有一個身分，會無限轉址）。
 

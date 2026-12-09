@@ -170,6 +170,19 @@ export async function notifyScheduleChange(
   }
 }
 
+/**
+ * 課務異動通知的標題（#2924 P2：收合時只看得到標題，原本「課務異動：停課」看不出哪班哪天；四種收件人同一句）：「國三英文 A 班 12/20 停課」、
+ * 多堂「國三英文 A 班 12/20 等 3 堂 停課」。孩子名留在家長那則的內文。
+ */
+export function scheduleChangeTitle(
+  g: Pick<ScheduleChangeClassGroup, 'name' | 'dates'>,
+  label: string,
+): string {
+  const first = shortDate([...g.dates].sort()[0]!);
+  const count = g.dates.length > 1 ? ` 等 ${g.dates.length} 堂` : '';
+  return `${g.name} ${first}${count} ${label}`;
+}
+
 async function notifyStaff(
   supabase: SupabaseClient,
   input: { readonly orgId: string; readonly actorUserId: string },
@@ -195,7 +208,7 @@ async function notifyStaff(
         role: 'teacher' as const,
         kind: 'schedule_change' as const,
         dedupeKey: `schedule_change:${eventKey}:${classId}`,
-        title: `課務異動：${label}`,
+        title: scheduleChangeTitle(g, label),
         body: bodyOf(g),
         url: '/teacher/schedule',
       })),
@@ -224,7 +237,7 @@ async function notifyStaff(
         kind: 'schedule_change' as const,
         // ⚠️ 要跟老師那則不同：UNIQUE(user_id, dedupe_key)，同時是老師和管理員的人會被吃掉一則
         dedupeKey: `schedule_change:admin:${eventKey}:${classId}`,
-        title: `課務異動：${label}`,
+        title: scheduleChangeTitle(g, label),
         body: bodyOf(g),
         url: '/admin/changes',
       });
@@ -495,7 +508,7 @@ async function notifyParents(
         kind: 'schedule_change',
         dedupe_key: `schedule_change:parent:${eventKey}:${classId}`,
         payload: {
-          title: `課務異動：${label}`,
+          title: scheduleChangeTitle(g, label),
           body: `${names.sort().join('、')} ${g.name} ${first}${count} ${label}`,
           // 只有一個孩子就帶他：點進去先切到這個孩子（#2497）；兩個以上不知道該切誰，維持目前選的
           url:
@@ -514,7 +527,7 @@ async function notifyParents(
         kind: 'schedule_change',
         dedupe_key: `schedule_change:student:${eventKey}:${classId}`,
         payload: {
-          title: `課務異動：${label}`,
+          title: scheduleChangeTitle(g, label),
           body: `${g.name} ${first}${count} ${label}`,
           url: '/parent/schedule',
           sessionIds: g.sessionIds,
