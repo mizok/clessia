@@ -21,6 +21,7 @@ import { ContactLogsService, type ContactChannel } from '@core/contact-logs.serv
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { SystemClockService } from '@core/system-clock.service';
 import {
+  invoiceItemDescription,
   invoiceItemLabel,
   INVOICE_STATUS_LABELS,
   InvoicesService,
@@ -95,6 +96,7 @@ export class InvoiceDetailDialogComponent {
   private readonly config = inject(DynamicDialogConfig);
 
   protected readonly invoiceItemLabel = invoiceItemLabel;
+  protected readonly invoiceItemDescription = invoiceItemDescription;
   protected readonly INVOICE_STATUS_LABELS = INVOICE_STATUS_LABELS;
   protected readonly PAYMENT_METHOD_LABELS = PAYMENT_METHOD_LABELS;
 
@@ -299,6 +301,8 @@ export class InvoiceDetailDialogComponent {
 
   /** 作廢確認：疊在詳情上的確認對話框，成功回整張新帳單 */
   protected openVoidDialog(): void {
+    // #2924 A18：確認框關掉後焦點掉到 body，詳情的 Esc（掛在 dialog-frame 上）就收不到了 —— 還給原來那顆鈕
+    const trigger = document.activeElement as HTMLElement | null;
     const ref = this.dialogService.open(VoidInvoiceDialogComponent, {
       header: '作廢這張帳單？',
       width: 'var(--dlg-w-md)',
@@ -308,7 +312,10 @@ export class InvoiceDetailDialogComponent {
       data: { invoice: this.invoice() },
     });
     ref?.onClose.subscribe((updated: Invoice | undefined) => {
-      if (!updated) return;
+      if (!updated) {
+        if (trigger?.isConnected) trigger.focus();
+        return;
+      }
       this.invoice.set(updated);
       this.dirty.set(true);
       this.messageService.add({

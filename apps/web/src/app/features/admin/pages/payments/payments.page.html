@@ -563,7 +563,7 @@
           icon="pi pi-search"
           illustration="no-results"
           title="找不到符合的帳單"
-          [description]="'沒有學生、家長或帳單編號符合「' + searchQuery() + '」'"
+          [description]="searchMissDescription()"
         >
           <p-button
             label="清除篩選"

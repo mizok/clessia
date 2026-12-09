@@ -1,3 +1,5 @@
+import { By } from '@angular/platform-browser';
+import { Select } from 'primeng/select';
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -137,6 +139,14 @@ describe('InvoiceFormDialogComponent', () => {
         '折扣',
         '補收',
       ]);
+    });
+
+    // #2924 A17：下拉掛在對話框裡會被對話框底邊裁掉，「補收」要捲才看得到 —— 掛到 body、六項一次攤開
+    it('種類下拉不被對話框裁掉：浮層掛 body，高度給到六項都看得到（同共用 select-field 的 360px）', async () => {
+      const { fixture } = await setup();
+      const select = fixture.debugElement.query(By.directive(Select)).componentInstance as Select;
+      expect(select.appendTo()).toBe('body');
+      expect(select.scrollHeight).toBe('360px');
     });
 
     it('折扣送負數的 adjustment、補收送正數的 adjustment、雜項送 misc；合計扣掉折扣', async () => {

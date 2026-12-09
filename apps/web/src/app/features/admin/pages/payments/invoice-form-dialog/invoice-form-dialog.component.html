@@ -52,6 +52,8 @@
             optionLabel="label"
             optionValue="value"
             [ngModel]="item.kind"
+            scrollHeight="360px"
+            appendTo="body"
             (ngModelChange)="updateItem($index, 'kind', $event)"
             [ariaLabel]="'第 ' + ($index + 1) + ' 筆明細的類型'"
           />
