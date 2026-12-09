@@ -30,6 +30,7 @@ describe('toClassLogResponse', () => {
       lastEditedByName: '林老師',
       publishedAt: null,
       isPublished: false,
+      notifiedCount: null,
     });
   });
 

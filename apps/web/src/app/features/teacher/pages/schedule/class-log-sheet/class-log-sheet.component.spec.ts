@@ -23,6 +23,7 @@ function log(overrides: Partial<ClassLog> = {}): ClassLog {
     homework: '習作 p.42-45',
     lastEditedByName: '王老師',
     publishedAt: null,
+    notifiedCount: null,
     ...overrides,
   };
 }
@@ -42,8 +43,8 @@ describe('ClassLogSheetComponent', () => {
     publishMock.mockReset();
     closeMock.mockReset();
     listMock.mockReturnValue(of({ data: existing, meta: { total: existing.length } }));
-    upsertMock.mockReturnValue(of({ data: log() }));
-    publishMock.mockReturnValue(of({ data: log() }));
+    upsertMock.mockReturnValue(of(log()));
+    publishMock.mockReturnValue(of(log()));
 
     await TestBed.configureTestingModule({
       imports: [ClassLogSheetComponent],
@@ -153,9 +154,34 @@ describe('ClassLogSheetComponent', () => {
    * 它守的東西沒變：**按鈕不存在，不是 disabled** —— 灰著的按鈕仍然在承諾功能存在。
    * 只是條件從「永遠不放」變成「沒有東西可發的時候不放」。
    */
-  it('還沒存過（沒有既有日誌）→ 不出現發布按鈕，也不是灰的', async () => {
+  it('還沒存過、兩欄都空 → 不出現發布按鈕，也不是灰的', async () => {
     await render();
     expect(fixture.nativeElement.textContent).not.toContain('發布');
+  });
+
+  // #2924 第五輪 T1：以前要存完再打開一次才有「發布」，第一次用的老師以為存了就是發了
+  it('第一次寫：打了字就同時有「存檔」與「發布」；確定發布＝先存、再用存回來的那篇發布', async () => {
+    await render();
+    (component as never as { homework: { set(v: string): void } }).homework.set('習作 p.10');
+    fixture.detectChanges();
+    const labels = () =>
+      [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')].map((b) =>
+        b.textContent?.trim(),
+      );
+    expect(labels()).toEqual(expect.arrayContaining(['存檔', '發布']));
+
+    upsertMock.mockReturnValue(of(log({ id: 'new-1', homework: '習作 p.10' })));
+    [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
+      .find((b) => b.textContent?.trim() === '發布')!
+      .click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('家長就會看到');
+    [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
+      .find((b) => b.textContent?.trim() === '確定發布')!
+      .click();
+    expect(upsertMock).toHaveBeenCalledTimes(1);
+    expect(publishMock).toHaveBeenCalledWith('new-1');
+    expect(closeMock).toHaveBeenCalledWith(true);
   });
 
   it('有既有日誌但兩欄都空 → 不出現發布（發一篇空的對家長是純雜訊）', async () => {

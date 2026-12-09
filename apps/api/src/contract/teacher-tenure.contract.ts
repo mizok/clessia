@@ -357,9 +357,18 @@ run('任課判定看日期：現任不少、前任只限任期且唯讀（#2049�
       expect([200, 201]).toContain((await putLog('C', fx.klass, SUB)).status);
       const id = await logId(fx.klass, SUB);
       expect(id).toBeTruthy();
-      expect((await as('C', `/api/class-logs/${id}/publish`, { method: 'POST' })).status).toBe(200);
+      const published = await as('C', `/api/class-logs/${id}/publish`, { method: 'POST' });
+      expect(published.status).toBe(200);
       const list = await as('C', `/api/class-logs?${range}`);
       expect(list.body.data.map((r: { logDate: string }) => r.logDate)).toEqual([SUB]);
+      // #2924 T1（審核 N5）：第一次發布把通知人數寫回 DB，重新整理（再讀列表）也讀得到同一個數字
+      expect(typeof published.body.notifiedCount).toBe('number');
+      const [row] = await q<{ notified_count: number | null }>(
+        'select notified_count from class_logs where id = $1',
+        [id],
+      );
+      expect(row!.notified_count).toBe(published.body.notifiedCount);
+      expect(list.body.data[0].notifiedCount).toBe(published.body.notifiedCount);
       const one = await as('C', `/api/class-logs?classId=${fx.klass}`);
       expect(one.body.data.map((r: { logDate: string }) => r.logDate)).toEqual([SUB]);
     });

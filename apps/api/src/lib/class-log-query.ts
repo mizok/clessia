@@ -4,7 +4,7 @@
  * 的先例（查詢條件可以不一樣，形狀不行）。
  */
 export const CLASS_LOG_SELECT =
-  'id, class_id, log_date, teaching_record, homework, last_edited_by, published_at, ' +
+  'id, class_id, log_date, teaching_record, homework, last_edited_by, published_at, notified_count, ' +
   'classes(name), editor:ba_user!last_edited_by(name)';
 
 interface ClassLogRow {
@@ -15,6 +15,7 @@ interface ClassLogRow {
   homework: string;
   last_edited_by: string | null;
   published_at: string | null;
+  notified_count?: number | null;
   classes?: { name: string } | null;
   editor?: { name: string } | null;
 }
@@ -31,5 +32,6 @@ export function toClassLogResponse(row: Record<string, unknown>) {
     lastEditedByName: typed.editor?.name ?? null,
     publishedAt: typed.published_at,
     isPublished: Boolean(typed.published_at),
+    notifiedCount: typed.notified_count ?? null,
   };
 }

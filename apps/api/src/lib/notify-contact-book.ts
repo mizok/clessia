@@ -5,7 +5,6 @@ import type { AppEnv } from '../index';
 import { fetchAllPages } from './fetch-all-pages';
 import { shortDate } from './notify-schedule';
 import { isEnrolledOn } from './session-roster';
-import { waitUntilFrom } from './wait-until';
 
 /**
  * 聯絡簿（教務日誌，一班一天）**第一次發布** → 家長與學生本人的站內通知（#2862，計畫席 12-08）。
@@ -16,7 +15,9 @@ import { waitUntilFrom } from './wait-until';
  * - **v1 不推播**（同 schedule_change）：寫成 skipped
  * - **偏好關掉＝不寫**（計畫席 12-08 (a)，只有這一種這樣；其他種類的偏好照舊只管推播）
  * - 做發布的人自己不收；不丟例外：發布已成功，失敗只記 `[notify]` log
- * - 在 `waitUntil` 背景跑，請求的 pg pool 已經關了 —— 走 supabase，用班級 id 查在籍、翻到底
+ * - 走 supabase，用班級 id 查在籍、翻到底
+ * - 回寫了通知的**人數**（同一位家長兩個孩子算一位）——老師發布完卡片寫「已發布・通知了 N 位」
+ *   （#2924 第五輪 T1），所以路由等它寫完才回應，不丟背景
  */
 export const CONTACT_BOOK_PUBLISHED = 'contact_book_published';
 
@@ -29,7 +30,7 @@ export async function notifyContactBookPublished(
     readonly className: string;
     readonly date: string;
   },
-): Promise<void> {
+): Promise<number> {
   const { orgId, classId, date } = input;
   const { rows: data, error } = await fetchAllPages((from, to) =>
     supabase
@@ -110,7 +111,7 @@ export async function notifyContactBookPublished(
       );
     }
   }
-  if (rows.size === 0) return;
+  if (rows.size === 0) return 0;
 
   // 關掉這一種的人（沒有列＝開）。只撈 enabled=false 的列：量小，不帶收件人 id（`.in()` 414 坑）
   const { data: off, error: prefError } = await supabase
@@ -124,27 +125,25 @@ export async function notifyContactBookPublished(
     ((off ?? []) as Array<{ user_id: string; role: string }>).map((r) => `${r.user_id}|${r.role}`),
   );
   const out = [...rows.values()].filter((r) => !muted.has(`${r['user_id']}|${r['role']}`));
-  if (out.length === 0) return;
+  if (out.length === 0) return 0;
   const { error: writeError } = await supabase
     .from('notifications')
     .upsert(out, { onConflict: 'user_id,dedupe_key', ignoreDuplicates: true });
   if (writeError) throw new Error(writeError.message);
+  return new Set(out.map((r) => r['user_id'])).size;
 }
 
-/** 路由用：發布成功之後背景跑；沒有 ExecutionContext（測試）時等它跑完。不丟例外 */
-export function queueContactBookPublished(
+/** 路由用：發布成功之後等它寫完，回通知了幾位。不丟例外：發布已成功，失敗回 null、只記 log */
+export function sendContactBookPublished(
   c: Context<AppEnv>,
   input: Omit<Parameters<typeof notifyContactBookPublished>[1], 'orgId' | 'actorUserId'>,
-): Promise<void> {
-  const job = notifyContactBookPublished(c.get('supabase'), {
+): Promise<number | null> {
+  return notifyContactBookPublished(c.get('supabase'), {
     ...input,
     orgId: c.get('orgId'),
     actorUserId: c.get('userId'),
   }).catch((err: unknown) => {
     console.error('[notify] 聯絡簿發布通知失敗（發布已成功）:', err);
+    return null;
   });
-  const wu = waitUntilFrom(c);
-  if (!wu) return job;
-  wu(job);
-  return Promise.resolve();
 }

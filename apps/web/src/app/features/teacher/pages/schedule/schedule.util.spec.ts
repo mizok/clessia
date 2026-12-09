@@ -624,12 +624,36 @@ describe('C8／C9 待辦句與寫入鈕', () => {
     const draft = card({ session: past, log: { published: false } });
     expect(draft.todos).toEqual(['日誌寫了，還沒發布']);
     expect(draft.actions.at(-1)?.label).toBe('改日誌');
+    expect(draft.logNote).toBeNull();
     const done = card({ session: past, log: { published: true } });
     expect(done.todos).toEqual([]);
+    expect(done.logNote).toBe('已發布');
     expect(done.actions.at(-1)?.label).toBe('改日誌');
     const unknown = card({ session: past, log: undefined });
     expect(unknown.todos).toEqual([]);
     expect(unknown.actions.at(-1)?.label).toBe('寫日誌');
+  });
+
+  it('#2924 T1：日誌已發布卡片寫「已發布 · 通知了 N 位」；開聯絡簿的班不寫', () => {
+    const past = s({ eventDate: YESTERDAY });
+    expect(card({ session: past, log: { published: true, notifiedCount: 12 } }).logNote).toBe(
+      '已發布 · 通知了 12 位',
+    );
+    expect(card({ session: past, log: { published: true, notifiedCount: 0 } }).logNote).toBe(
+      '已發布 · 通知了 0 位',
+    );
+    expect(card({ session: past, log: null }).logNote).toBeNull();
+    // 審核 L3：人數是 null（通知失敗）只寫已發布，不能變成「通知了 null 位」
+    expect(card({ session: past, log: { published: true, notifiedCount: null } }).logNote).toBe(
+      '已發布',
+    );
+    // 審核 L4：開聯絡簿的班（國小模式）不出日誌那句
+    expect(
+      card({
+        session: s({ eventDate: YESTERDAY, usesContactBook: true }),
+        log: { published: true, notifiedCount: 5 },
+      }).logNote,
+    ).toBeNull();
   });
 
   it('C9a 還沒上完不寫「日誌沒寫」，但給寫日誌（老師會先寫作業）', () => {
