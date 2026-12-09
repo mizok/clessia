@@ -112,7 +112,11 @@ export class AttendancePage implements OnInit {
   protected readonly checkins = computed(() => earliestCheckins(this.cards()));
   /** 孩子報過名的分校與點名方式（#2863：說明句依分校分寫、跨校時到班行寫哪一校） */
   protected readonly campuses = signal<ParentCheckinsResponse['campuses']>([]);
-  protected readonly modeLine = computed(() => (this.childName() ? modeLine(this.campuses()) : ''));
+  private readonly attendanceResponsible =
+    signal<ParentCheckinsResponse['attendanceResponsible']>('admin');
+  protected readonly modeLine = computed(() =>
+    this.childName() ? modeLine(this.campuses(), this.attendanceResponsible()) : '',
+  );
   protected readonly dailyCampusIds = signal<ReadonlySet<string>>(new Set());
   /** 今天、沒停課的堂（色面句要知道今天有沒有課，出勤紀錄要點完名才有） */
   private readonly todaySessions = signal<ParentSession[] | null>(null);
@@ -337,6 +341,7 @@ export class AttendancePage implements OnInit {
           this.monthlyAbsent.set(records.monthlyAbsent);
           this.cards.set(checkins?.cards ?? []);
           this.campuses.set(checkins?.campuses ?? []);
+          this.attendanceResponsible.set(checkins?.attendanceResponsible ?? 'admin');
           this.dailyCampusIds.set(new Set(checkins?.dailyCheckinCampusIds ?? []));
           this.todaySessions.set(
             // 試聽的堂不進出缺席頁（④，計畫席 12-08 裁定 4）

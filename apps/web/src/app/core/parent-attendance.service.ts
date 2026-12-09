@@ -102,6 +102,8 @@ export interface ParentCheckinsResponse {
   cards: ParentCheckinCard[];
   /** 孩子報過名的分校與點名方式，依名字排（#2863：說明句依分校分寫） */
   campuses: Array<{ id: string; name: string; mode: 'daily_checkin' | 'per_session' }>;
+  /** 機構的「誰負責點名」（#920）：隨堂分校說明句寫誰點名（#2924 第五輪 T6） */
+  attendanceResponsible: 'admin' | 'teacher';
 }
 
 export interface ParentCheckinCard {

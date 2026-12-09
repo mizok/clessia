@@ -3,7 +3,7 @@ title: 到班紀錄
 summary: 查看孩子的到班歷史。
 category: spec
 status: active
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [specs, parent, attendance]
 ---
 
@@ -132,7 +132,7 @@ tags: [specs, parent, attendance]
 跟管理端學生檔案的出勤章（`routes/students/attendance-days.ts` 的 `checkinCovers`）同一條 `checkinCoversSession`：
 
 - **說明句依分校分寫**（`modeLine`）：孩子報過名的分校只有一間 → 照舊「日到班：刷卡一次，當天所有的課都算到了。」；
-  跨校 → 每一校寫它的方式，例「文山旗艦校日到班：刷卡一次，當天在這校的課都算到了。景美分校隨堂點名：每堂由老師點名。」；
+  跨校 → 每一校寫它的方式，例「文山旗艦校日到班：刷卡一次，當天在這校的課都算到了。景美分校隨堂點名：每堂由行政人員點名。」；隨堂那句的「誰點名」照機構「誰負責點名」（#920，`/api/me/attendance/checkins` 的 `attendanceResponsible`）：行政→「由行政人員點名」、老師→「由老師點名」，跟老師端名單「由行政人員點名，這裡只能查看」同一個判準（#2924 第五輪 T6）；
   全是隨堂 → 不寫。資料：`/checkins` 的 `campuses`（id、名字、模式）。
 - **到班行寫哪一校**：只算蓋得到這天日到班那校課的卡（卡沒指名分校＝蓋得到當天每一堂）；跨校的孩子寫「00:41 文山旗艦校到班」，
   一天兩張就用「、」接。資料：`/checkins` 的 `cards`（每張卡帶 `campusId`、`campusName`；原本的 `data` 一天一列最早那張照舊，首頁在用）。

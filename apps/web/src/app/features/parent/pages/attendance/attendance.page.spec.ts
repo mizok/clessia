@@ -88,6 +88,7 @@ const ck = (data: Array<{ date: string; time: string }>, dailyCheckinCampusIds: 
   dailyCheckinCampusIds,
   cards: data.map((k) => ({ ...k, campusId: dailyCheckinCampusIds[0] ?? null, campusName: null })),
   campuses: dailyCheckinCampusIds.map((id) => ({ id, name: id, mode: 'daily_checkin' as const })),
+  attendanceResponsible: 'admin' as const,
 });
 
 describe('AttendancePage', () => {

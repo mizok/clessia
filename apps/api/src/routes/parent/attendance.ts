@@ -284,6 +284,11 @@ const CheckinsResponseSchema = z
         mode: z.enum(['daily_checkin', 'per_session']),
       }),
     ),
+    /**
+     * 機構的「誰負責點名」（#920）：隨堂點名的分校，說明句寫「每堂由老師點名」還是
+     * 「每堂由行政人員點名」（#2924 第五輪 T6：以前寫死老師，跟老師端「由行政人員點名」對不上）
+     */
+    attendanceResponsible: z.enum(['admin', 'teacher']),
   })
   .openapi('ParentCheckinsResponse');
 
@@ -373,13 +378,14 @@ app.openapi(
         ...cardRows.map((r) => r['campus_id'] as string | null).filter((id): id is string => !!id),
       ]),
     ];
-    const [modes, names] = await Promise.all([
+    const [modes, names, responsible] = await Promise.all([
       childDb.dailyCheckinCampusIds(campusIds),
       nameIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : childDb.orgRef('campuses').select('id, name').in('id', nameIds),
+      childDb.orgAttendanceResponsible(),
     ]);
-    if (modes.error || names.error) return fail();
+    if (modes.error || names.error || responsible.error) return fail();
     const nameOf = new Map(
       ((names.data ?? []) as unknown as Array<{ id: string; name: string }>).map((r) => [
         r.id,
@@ -419,6 +425,7 @@ app.openapi(
             .entries(),
         ].map(([date, at]) => ({ date, time: taipeiTime(at) })),
         dailyCheckinCampusIds: modes.ids,
+        attendanceResponsible: responsible.responsible,
       },
       200,
     );
