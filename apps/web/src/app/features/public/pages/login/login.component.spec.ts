@@ -435,7 +435,7 @@ describe('LoginComponent × 登入方式清單', () => {
       const pop = el.querySelector('[data-testid="login-info-popover"]')!;
       const lines = [...pop.querySelectorAll('p')].map((p) => p.textContent!.replace(/\s+/g, ''));
       expect(lines).toEqual([
-        '第一次使用？家長請點櫃檯給的專屬連結完成綁定；老師、行政請向管理者索取。',
+        '第一次使用？家長、學生請點櫃檯給的專屬連結完成綁定；老師、行政請向管理者索取。',
         '綁定過的人，按你當時選的那一個登入。',
       ]);
       // 手機小卡有 ✕

@@ -317,7 +317,7 @@
               }
             </div>
           } @else {
-            @for (group of classGroups(); track group.subject) {
+            @for (group of shownClasses().groups; track group.subject) {
               <div class="mt-4 first:mt-0">
                 <p class="mt-0 mb-2 text-md font-semibold text-zinc-700">{{ group.subject }}</p>
                 @for (o of group.options; track o.id) {
@@ -377,6 +377,17 @@
                     : '目前沒有開放報名的班級，請直接來電。'
                 }}
               </p>
+            }
+            <!-- #2924 U3：選了年級只列適合的班；其他年級的收起來，按了全列 -->
+            @if (shownClasses().hidden > 0) {
+              <button
+                type="button"
+                class="mt-3 min-h-11 cursor-pointer border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-4 hover:text-zinc-700"
+                data-testid="show-all-grades"
+                (click)="showAllGrades.set(true)"
+              >
+                看其他年級的班（{{ shownClasses().hidden }} 班）
+              </button>
             }
           }
           @if (error('targets'); as msg) {
