@@ -160,6 +160,22 @@ describe('ApplicationFormComponent', () => {
     expect(text()).not.toContain('剩 2 位');
   });
 
+  // #2924 第五輪 U2：互跳的連結帶 #form，手機點了直接是那頁的表單面
+  it('試聽表單的「填報名表」、報名表單的「試聽申請表單」都帶 #form', async () => {
+    const trial = await setup('trial');
+    const link = (label: string) =>
+      [...(trial.fixture.nativeElement as HTMLElement).querySelectorAll('a')].find((a) =>
+        a.textContent?.includes(label),
+      )!;
+    expect(link('填報名表').getAttribute('href')).toBe('/enrollment#form');
+    TestBed.resetTestingModule();
+    const enroll = await setup('enrollment');
+    const a = [...(enroll.fixture.nativeElement as HTMLElement).querySelectorAll('a')].find((x) =>
+      x.textContent?.includes('試聽申請表單'),
+    )!;
+    expect(a.getAttribute('href')).toBe('/trial#form');
+  });
+
   it('不顯示課程封面（擁有者 12-08，試聽與報名都是）', async () => {
     for (const kind of ['trial', 'enrollment'] as const) {
       TestBed.resetTestingModule();

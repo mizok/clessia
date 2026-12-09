@@ -27,6 +27,7 @@ async function setup(mobile: boolean, providers: ('line' | 'google')[] = ['line'
       provideRouter([
         { path: 'login', component: BlankComponent },
         { path: 'trial', component: BlankComponent },
+        { path: 'enrollment', component: BlankComponent },
         { path: 'select-role', component: BlankComponent },
         { path: 'join', component: BlankComponent },
         { path: 'link-line', component: BlankComponent },
@@ -72,12 +73,31 @@ describe('PublicShellComponent', () => {
   it('手機第一屏是品牌面；#form 移到表單面', async () => {
     const { go, isRight } = await setup(true);
 
-    await go('/trial');
+    await go('/login');
     expect(isRight()).toBe(false);
 
-    await go('/trial#form');
+    await go('/login#form');
     expect(isRight()).toBe(true);
   });
+
+  // #2924 第五輪 U2：分享出去的連結、試聽表單裡的「填報名表」沒帶 #form，以前只看到主視覺
+  it.each(['/trial', '/enrollment'])(
+    '手機直接開 %s（沒帶 #form）就落在表單面；按返回到品牌面、停得住',
+    async (url) => {
+      const { go, isRight, fixture } = await setup(true);
+
+      await go(url);
+      expect(isRight()).toBe(true);
+
+      [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
+        .find((b) => b.textContent?.includes('返回'))!
+        .click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(isRight()).toBe(false);
+      expect(TestBed.inject(Router).url).toBe(url);
+    },
+  );
 
   it('登入失敗被導回來（?error=）直接落在表單面，錯誤訊息才看得到', async () => {
     const { go, isRight } = await setup(true);
