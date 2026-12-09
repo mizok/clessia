@@ -42,6 +42,39 @@ export async function alreadyBilledViaSql(
   return new Set((rows as Array<{ enrollment_id: string }>).map((r) => r.enrollment_id));
 }
 
+/**
+ * 期 run 預覽的「已開過」補數（#2924 A10）：報名還在**待繳費**（`pending_payment`，核准／直接報名開了首期單、
+ * 還沒收）而首期單的學費明細已經掛這一期的學生。期 run 只挑 active 報名，這些人不是候選、也不會被開，
+ * 但「這一期開過了嗎」的答案是開過 —— 只拿來算 `alreadyBilledStudents`，**不進開帳候選**。
+ * `scope` 是受限者的分校（班所在分校），null＝不限。
+ */
+export async function pendingFirstBilledStudentsViaSql(
+  db: Queryable,
+  p: {
+    readonly orgId: string;
+    readonly billingPeriodId: string;
+    readonly scope: readonly string[] | null;
+  },
+): Promise<Set<string>> {
+  if (p.scope !== null && p.scope.length === 0) return new Set();
+  const { rows } = await db.query(
+    `select distinct e.student_id
+       from public.enrollments e
+       join public.classes c on c.id = e.class_id
+       join public.invoice_items ii on ii.enrollment_id = e.id
+       join public.invoices i on i.id = ii.invoice_id
+      where e.org_id = $1::uuid
+        and e.status = 'pending_payment'
+        and i.org_id = $1::uuid
+        and i.voided_at is null
+        and ii.type = 'tuition'
+        and ii.billing_period_id = $2::uuid
+        and ($3::uuid[] is null or c.campus_id = any($3::uuid[]))`,
+    [p.orgId, p.billingPeriodId, p.scope],
+  );
+  return new Set((rows as Array<{ student_id: string }>).map((r) => r.student_id));
+}
+
 /** 這個月份區間有「已訂、要收、還沒開帳」餐記錄的學生（distinct；原本一天一列撈回來會被截在 1000） */
 export async function unbilledMealStudentsViaSql(
   db: Queryable,

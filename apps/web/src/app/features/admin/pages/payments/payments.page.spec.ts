@@ -2433,6 +2433,59 @@ describe('PaymentsPage', () => {
         expect(banner()).toBeNull();
       });
 
+      // #2924 A12：未開單報名全是月繳＝月開帳那批，兩條提醒指同一件事 → 收成一條
+      describe('跟「N 筆報名還沒開第一張帳單」合併', () => {
+        const uninvoicedBanner = () =>
+          [...(fixture.nativeElement as HTMLElement).querySelectorAll('app-todo-banner button')].find(
+            (b) => b.textContent?.includes('還沒開第一張帳單'),
+          );
+        const withUninvoiced = (modes: string[]) => {
+          enrollments.list.mockImplementation((() =>
+            of({
+              data: modes.map((billingMode) => ({ billingMode })),
+              meta: { total: modes.length },
+            })) as never);
+          (component as unknown as { loadUninvoicedCount: () => void }).loadUninvoicedCount();
+          fixture.detectChanges();
+        };
+        afterEach(() =>
+          enrollments.list.mockImplementation(() => of({ data: [], meta: { total: 0 } })),
+        );
+
+        it('全是月繳、這個月還沒開 → 只剩月待辦一條，句尾帶筆數', () => {
+          withUninvoiced(['monthly', 'monthly']);
+          withMonth({ students: 2, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
+          expect(banner()?.textContent?.trim()).toBe(
+            `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開（含 2 筆還沒開過帳單的報名）`,
+          );
+          expect(uninvoicedBanner()).toBeUndefined();
+        });
+
+        it('未開單超過拿回來的筆數（> 100 筆沒看全）→ 不合併，兩條都留', () => {
+          enrollments.list.mockImplementation((() =>
+            of({ data: [{ billingMode: 'monthly' }], meta: { total: 101 } })) as never);
+          (component as unknown as { loadUninvoicedCount: () => void }).loadUninvoicedCount();
+          withMonth({ students: 2, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
+          expect(banner()?.textContent?.trim()).toBe(
+            `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開`,
+          );
+          expect(uninvoicedBanner()?.textContent).toContain('101');
+        });
+
+        it('有期繳 → 兩條都留；這個月已開過 → 未開單那條照出', () => {
+          withUninvoiced(['monthly', 'period']);
+          withMonth({ students: 2, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
+          expect(banner()?.textContent?.trim()).toBe(
+            `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開`,
+          );
+          expect(uninvoicedBanner()?.textContent).toContain('2');
+          withUninvoiced(['monthly']);
+          withMonth({ students: 1, invoicesAlreadyOpened: 30, tuitionTotal: 0, mealTotal: 0 });
+          expect(banner()).toBeNull();
+          expect(uninvoicedBanner()?.textContent).toContain('1');
+        });
+      });
+
       it('出現過之後重讀失敗 → 收起（不留上一次的待辦）', () => {
         withMonth({ students: 38, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
         expect(banner()).not.toBeNull();

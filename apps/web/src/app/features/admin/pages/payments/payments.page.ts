@@ -412,7 +412,17 @@ export class PaymentsPage implements OnInit {
   protected readonly uninvoicedCount = signal<number | 'error' | null>(null);
   protected readonly uninvoicedShown = computed(() => {
     const n = this.uninvoicedCount();
-    return typeof n === 'number' ? n : 0;
+    return typeof n === 'number' && !this.uninvoicedInMonthRun() ? n : 0;
+  });
+  /** 未開單報名是不是全是月繳（只看前 100 筆；超過 100 筆當不是，兩條都留） */
+  private readonly uninvoicedAllMonthly = signal(false);
+  /**
+   * #2924 A12：未開單報名全是月繳、這個月的開帳又還沒跑 → 它們就是月開帳那批（開帳會開出它們的第一張），
+   * 兩條提醒指同一件事：收成月待辦一條，句尾帶「（含 N 筆還沒開過帳單的報名）」。有期繳的兩條都留
+   */
+  private readonly uninvoicedInMonthRun = computed(() => {
+    const n = this.uninvoicedCount();
+    return typeof n === 'number' && n > 0 && this.uninvoicedAllMonthly() && !!this.monthRunDue();
   });
 
   /**
@@ -1018,15 +1028,24 @@ export class PaymentsPage implements OnInit {
       .pipe(
         switchMap(() =>
           this.enrollmentsService
-            .list({ hasInvoice: false, status: 'active', campusId: this.campusId(), pageSize: 1 })
+            .list({ hasInvoice: false, status: 'active', campusId: this.campusId(), pageSize: 100 })
             .pipe(
-              map((res) => res.meta.total as number | 'error'),
-              catchError(() => of('error' as const)),
+              map((res) => ({
+                n: res.meta.total as number | 'error',
+                // A12：要判斷是不是全是月繳才拿 100 筆；超過 100 筆沒看全，不合併
+                allMonthly:
+                  res.meta.total <= res.data.length &&
+                  res.data.every((e) => e.billingMode === 'monthly'),
+              })),
+              catchError(() => of({ n: 'error' as const, allMonthly: false })),
             ),
         ),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe((n) => this.uninvoicedCount.set(n));
+      .subscribe(({ n, allMonthly }) => {
+        this.uninvoicedAllMonthly.set(allMonthly);
+        this.uninvoicedCount.set(n);
+      });
 
     this.reportedRequests
       .pipe(
@@ -1291,7 +1310,11 @@ export class PaymentsPage implements OnInit {
   protected readonly monthRunDue = signal<string | null>(null);
   protected readonly monthRunLine = computed(() => {
     const m = this.monthRunDue();
-    return m ? `${Number(m.slice(5, 7))} 月已進入繳費期間，帳單還沒開` : '';
+    if (!m) return '';
+    const line = `${Number(m.slice(5, 7))} 月已進入繳費期間，帳單還沒開`;
+    return this.uninvoicedInMonthRun()
+      ? `${line}（含 ${this.uninvoicedCount()} 筆還沒開過帳單的報名）`
+      : line;
   });
   /**
    * 待辦「每期一行」（開帳入口搬家④）：開始前 N 天起到開帳跑過為止（含已結束還沒開的）。

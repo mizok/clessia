@@ -76,7 +76,7 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { period: '', month: '', stamped: '', paused: '', resolved: '' };
+  const fx = { period: '', month: '', stamped: '', paused: '', resolved: '', klass: '', campus: '' };
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -96,6 +96,8 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
       "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '班')",
       [ctx.orgId, campus, course],
     );
+    fx.klass = klass;
+    fx.campus = campus;
     const calendar = await one(
       "insert into billing_calendars (org_id, name) values ($1, '學期制')",
       [ctx.orgId],
@@ -210,6 +212,10 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
 
   afterAll(async () => {
     if (!ctx.orgId) return;
+    // 作廢單的明細有觸發器擋刪（#2924 A10 那筆作廢首期單）：清理時關觸發器，同其他契約
+    const db = await pool!.connect();
+    await db.query('BEGIN');
+    await db.query('SET LOCAL session_replication_role = replica');
     for (const sql of [
       'update meal_records set invoice_item_id = null where org_id = $1',
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
@@ -228,8 +234,10 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
       'delete from audit_logs where org_id = $1',
       'delete from organizations where id = $1',
     ]) {
-      await q(sql, [ctx.orgId]);
+      await db.query(sql, [ctx.orgId]);
     }
+    await db.query('COMMIT');
+    db.release();
   }, 120_000);
 
   const preview = async (body: unknown) => {
@@ -268,6 +276,104 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
     expect(body['skipped']).toEqual([
       { studentId: fx.paused, studentName: '期繳暫停', reason: 'RENEWAL_PENDING' },
     ]);
+  });
+
+  // #2924 A10：報名還在待繳費、首期單已掛這期 → 預覽算「已開過」，但不進開帳候選（不會再開一張）；
+  // 首期單作廢了就不算
+  it('期：待繳費報名的首期單掛這期算已開過、不進候選；作廢、非待繳費、非學費、別期、範圍外的不算', async () => {
+    const calendar = await one("insert into billing_calendars (org_id, name) values ($1, '寒假制')", [
+      ctx.orgId,
+    ]);
+    const template = await one(
+      "insert into fee_templates (org_id, name, billing_mode, amount, calendar_id) values ($1, '寒假期繳', 'period', 3000, $2)",
+      [ctx.orgId, calendar],
+    );
+    const winter = await one(
+      `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+       values ($1, $2, '寒假', '2026-02-01', '2026-02-28')`,
+      [ctx.orgId, calendar],
+    );
+    // 別期（同期制的下一期）：首期單掛那期的，這期不算（B5）
+    const spring = await one(
+      `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+       values ($1, $2, '寒假後', '2026-03-01', '2026-03-31')`,
+      [ctx.orgId, calendar],
+    );
+    // 另一間分校的班（B6／B7：受限者只數自己分校的）
+    const otherCampus = await one("insert into campuses (org_id, name) values ($1, '分校')", [
+      ctx.orgId,
+    ]);
+    const otherSubject = await one("insert into subjects (org_id, name) values ($1, '英文')", [
+      ctx.orgId,
+    ]);
+    const otherCourse = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '英文', $3)",
+      [ctx.orgId, otherCampus, otherSubject],
+    );
+    const otherClass = await one(
+      "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '分校班')",
+      [ctx.orgId, otherCampus, otherCourse],
+    );
+    const pendingWithFirst = async (
+      name: string,
+      over: {
+        voided?: boolean;
+        status?: string;
+        type?: string;
+        period?: string;
+        klass?: string;
+      } = {},
+    ) => {
+      const studentId = await one(
+        "insert into students (org_id, name, grade) values ($1, $2, 'J2')",
+        [ctx.orgId, name],
+      );
+      const enrollmentId = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id, effective_from)
+         values ($1, $2, $3, $4, 'period', $5, '2026-02-01')`,
+        [ctx.orgId, over.klass ?? fx.klass, studentId, over.status ?? 'pending_payment', template],
+      );
+      const invoice = await one(
+        `insert into invoices (org_id, student_id, issued_at, due_date, created_by, note)
+         values ($1, $2, '2026-01-20', '2026-02-03', $3, '首期')`,
+        [ctx.orgId, studentId, ctx.userId],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, amount, enrollment_id, billing_period_id)
+         values ($1, $2, 3000, $3, $4)`,
+        [invoice, over.type ?? 'tuition', enrollmentId, over.period ?? winter],
+      );
+      // 作廢單不能再加明細（觸發器擋），先開再作廢
+      if (over.voided)
+        await q(
+          "update invoices set voided_at = now(), void_reason = '契約：作廢' where id = $1",
+          [invoice],
+        );
+    };
+    await pendingWithFirst('待繳費己', {});
+    // 以下每一筆都**不該**算進這期的「已開過」，各守 SQL 一個條件（#2944 二讀）
+    await pendingWithFirst('待繳費作廢庚', { voided: true }); // B3 作廢單
+    await pendingWithFirst('退班辛', { status: 'withdrawal' }); // B2 不是待繳費
+    await pendingWithFirst('雜項壬', { type: 'misc' }); // B4 不是學費
+    await pendingWithFirst('別期癸', { period: spring }); // B5 掛別期
+    await pendingWithFirst('分校子', { klass: otherClass }); // B6／B7 別校（不受限時算）
+
+    const { status, body } = await preview({ billingPeriodId: winter });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({
+      students: 0, // 待繳費報名不進候選
+      tuitionEnrollments: 0,
+      alreadyBilledStudents: 2, // 己＋分校子（不受限）；庚辛壬癸都不算
+      invoicesAlreadyOpened: 0, // 首期單不是開帳開的
+    });
+
+    // 受限只管本校：別校的分校子不算（SQL 的分校條件與 route 傳 scope 兩處）
+    ctx.campusScope = [fx.campus];
+    try {
+      expect((await preview({ billingPeriodId: winter })).body['alreadyBilledStudents']).toBe(1);
+    } finally {
+      ctx.campusScope = null;
+    }
   });
 
   const call = async (method: string, path: string, body?: unknown) => {
