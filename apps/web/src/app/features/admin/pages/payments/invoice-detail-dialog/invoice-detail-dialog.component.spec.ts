@@ -312,6 +312,22 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     expect(item('列印收費單')).toBeTruthy();
   });
 
+  // #2924 A7：作廢的單仍能複製「尚有 NT$0 未繳」簡訊、記已聯絡 —— 整塊不出，改一行字
+  it('已作廢：不出聯絡家長區（簡訊框、記已聯絡），只寫「已作廢，不需催繳」', () => {
+    const { el } = mount({ status: 'void' });
+    expect(el.querySelector('[data-testid="voided-no-contact"]')?.textContent?.trim()).toBe(
+      '已作廢，不需催繳',
+    );
+    expect(el.querySelector('[data-testid="sms-body"]')).toBeNull();
+    expect(el.querySelector('#invoice-contact-title')).toBeNull();
+  });
+
+  it('沒作廢：聯絡家長區照常，沒有那行字', () => {
+    const { el } = mount({});
+    expect(el.querySelector('[data-testid="sms-body"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="voided-no-contact"]')).toBeNull();
+  });
+
   it('沒有 manage_finance：沒有作廢帳單鈕', () => {
     const { foot } = mount({}, false);
     expect(foot()).toEqual(['關閉', '記錄收款']);
