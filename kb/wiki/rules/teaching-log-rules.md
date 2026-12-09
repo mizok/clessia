@@ -3,7 +3,7 @@ title: 教務日誌與作業廣播規則
 summary: 訪談最大發現：教務日誌（教學紀錄+作業安排）現靠紙本拍照與行政人工轉貼到 LINE 年級群組，粒度錯誤導致沒修課的學生也收到作業；系統發布一次、雙通道送達 —— 站內以班級名冊精準投放，LINE 群組由系統自動組稿發送（保留不取代，學生自己看群組）。
 category: rule
 status: active
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [rules, teaching-log, homework, notifications]
 ---
 
@@ -50,7 +50,7 @@ tags: [rules, teaching-log, homework, notifications]
 - `published_at` 是廣播扳機：NULL = 草稿；發布觸發家長端可見 + LINE 推播。
 - **發布通知（#2862，計畫席 12-08）**：**第一次**發布（`published_at` 從 NULL 變有值）時寫站內通知
   `contact_book_published`：那天在籍（非作廢、`isEnrolledOn`）每位學生的 active 家長各一則（去重鍵＝班＋日期＋學生，
-  文案「{孩子}：〔班名〕12/8 的聯絡簿已發布」，連到 `/parent/schedule?date=…&classId=…&child=…`），
+  標題「{孩子} 〔班名〕12/8 的聯絡簿已發布」（#2924 P2：標題就帶孩子名）、內文「{孩子}：〔班名〕12/8 的聯絡簿已發布」，連到 `/parent/schedule?date=…&classId=…&child=…`），
   有帳號且啟用的學生本人一則；做發布的人自己不收。**v1 不推播**（skipped，同 schedule_change）。
   **通知偏好關掉這一種＝不寫站內通知**（只有這一種這樣，其他種類的偏好只管推播）；設定頁開關寫明「關掉就完全收不到」。
   實作 `lib/notify-contact-book.ts`，收件人與去重釘在 `contract/contact-book-published-2862`。

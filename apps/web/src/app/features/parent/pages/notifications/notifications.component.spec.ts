@@ -175,11 +175,14 @@ describe('ParentNotificationsComponent', () => {
       expect(pushMock.enable).toHaveBeenCalledTimes(1);
     });
 
-    it('學生本人：沒有繳費提醒的提示列、沒有通知設定鈕（沒有學生可開關的推播類型）', async () => {
+    // #2924 S11：學生可以關「聯絡簿發布」，所以有設定鈕；沒有推播，鈕上不寫推播狀態
+    it('學生本人：沒有繳費提醒的提示列；有「通知設定」鈕、不寫推播狀態', async () => {
       activeRole.set('student');
       await render('default');
       expect(hint()).toBeNull();
-      expect(el().querySelector('[data-testid="push-settings-open"]')).toBeNull();
+      expect(
+        el().querySelector('[data-testid="push-settings-open"]')?.textContent?.trim(),
+      ).toBe('通知設定');
       activeRole.set('parent');
     });
 

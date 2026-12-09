@@ -188,7 +188,8 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
     expect(got.every((n) => n.push_status === 'skipped')).toBe(true);
     const forKid = got.find((n) => n.dedupe_key.endsWith(fx.kids.乙))!;
     expect(forKid.payload).toEqual({
-      title: '國二數學 12/8 的聯絡簿已發布',
+      // #2924 P2：家長那則標題就帶孩子名
+      title: '乙 國二數學 12/8 的聯絡簿已發布',
       body: '乙：國二數學 12/8 的聯絡簿已發布',
       url: `/parent/schedule?date=${DATE}&classId=${fx.classId}&child=${fx.kids.乙}`,
     });

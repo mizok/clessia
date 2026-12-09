@@ -138,6 +138,21 @@ describe('AnnouncementInboxComponent（老師收件匣）', () => {
     }
   });
 
+  // #2924 S11：學生收不到公告，頁尾就不提公告
+  it('沒有公告收件匣（學生本人）：頁尾只寫「通知保留 90 天。」', async () => {
+    hasInbox.set(false);
+    try {
+      await setup(
+        [],
+        [notification({ kind: 'schedule_change', title: '國三英文 A 班 12/20 停課' })],
+      );
+      expect(fixture.nativeElement.textContent).toContain('通知保留 90 天。');
+      expect(fixture.nativeElement.textContent).not.toContain('公告會一直留著');
+    } finally {
+      hasInbox.set(true);
+    }
+  });
+
   it('顯示未讀數', async () => {
     await setup([
       announcement({ id: 'a', isRead: false }),

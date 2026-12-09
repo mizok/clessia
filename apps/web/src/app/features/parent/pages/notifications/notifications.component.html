@@ -24,19 +24,18 @@
       </div>
     }
 
-    @if (!isSelf()) {
-      <button
-        inboxTools
-        type="button"
-        class="parent-notifications__settings inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
-        data-testid="push-settings-open"
-        aria-haspopup="dialog"
-        (click)="openSettings()"
-      >
-        <i class="pi pi-bell" aria-hidden="true"></i>
-        {{ status() ? '通知設定：' + status() : '通知設定' }}
-      </button>
-    }
+    <!-- 學生也有（#2924 S11）：可以關「聯絡簿發布」；學生沒有推播，鈕上不寫推播狀態 -->
+    <button
+      inboxTools
+      type="button"
+      class="parent-notifications__settings inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+      data-testid="push-settings-open"
+      aria-haspopup="dialog"
+      (click)="openSettings()"
+    >
+      <i class="pi pi-bell" aria-hidden="true"></i>
+      {{ !isSelf() && status() ? '通知設定：' + status() : '通知設定' }}
+    </button>
   </app-announcement-inbox>
 
   <!--

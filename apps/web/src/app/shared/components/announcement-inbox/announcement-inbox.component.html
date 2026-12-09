@@ -188,7 +188,7 @@
           </section>
         }
         <p class="announcement-inbox__keep m-0 py-6 text-sm text-zinc-600">
-          通知保留 90 天，公告會一直留著。
+          通知保留 90 天{{ hasAnnouncements() ? '，公告會一直留著' : '' }}。
         </p>
       }
     }

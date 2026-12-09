@@ -223,5 +223,56 @@ describe('PushSettingsComponent', () => {
       ]);
       expect(el.querySelector('[data-testid="inbox-kinds"]')).not.toBeNull();
     });
+
+    // #2924 S11：學生沒有會推播的種類 —— 只有站內那段，不問裝置、不放推播段
+    it('學生本人：只有「站內通知」一段，沒有「手機推播」、不讀裝置狀態', async () => {
+      const { fixture, el, push } = setup(
+        'default',
+        { preferences: withBook('student') },
+        'student',
+      );
+      await settle(fixture);
+      expect(el.querySelector('[data-testid="inbox-section"] h3')?.textContent).toBe('站內通知');
+      expect(el.querySelector('[data-testid="push-section"]')).toBeNull();
+      expect(buttons(el)).not.toContain('開啟繳費提醒');
+      expect(push.refresh).not.toHaveBeenCalled();
+    });
+  });
+
+  // #2924 P3：一個彈窗兩種意思，分兩段寫；推播還沒開時不擺看起來「開著」的開關
+  describe('站內通知／手機推播分兩段', () => {
+    const both = vi.fn(() =>
+      of({
+        role: 'parent',
+        preferences: [
+          { kind: 'invoice_due', enabled: true },
+          { kind: 'invoice_overdue', enabled: true },
+          { kind: 'contact_book_published', enabled: true },
+        ],
+      }),
+    );
+
+    it('家長：先「站內通知」（聯絡簿發布）、再「手機推播」（帳單）', async () => {
+      const { fixture, el } = setup('enabled', { preferences: both });
+      await settle(fixture);
+      const heads = Array.from(el.querySelectorAll('h3')).map((h) => h.textContent?.trim());
+      expect(heads.slice(0, 2)).toEqual(['站內通知', '手機推播']);
+      expect(el.querySelector('[data-testid="inbox-section"]')!.textContent).toContain(
+        '聯絡簿發布',
+      );
+      expect(el.querySelector('[data-testid="push-section"]')!.textContent).toContain(
+        '帳單即將到期',
+      );
+    });
+
+    it.each(['default', 'off', 'denied', 'push-blocked'] as const)(
+      '推播沒開（%s）：帳單開關不出現（不然看起來是開著的）',
+      async (state) => {
+        const { fixture, el } = setup(state, { preferences: both });
+        await settle(fixture);
+        expect(el.querySelector('[data-testid="push-kinds"]')).toBeNull();
+        expect(el.querySelector('[data-testid="inbox-kinds"]')).not.toBeNull();
+      },
+    );
   });
 });

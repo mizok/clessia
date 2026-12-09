@@ -11,7 +11,7 @@ import { isEnrolledOn } from './session-roster';
  *
  * - 收件人：那天在籍（`isEnrolledOn`、不算 void）的每位學生 ——
  *   他的 active 家長各一則（**一位孩子一則**，去重鍵＝班＋日期＋學生），有帳號且啟用的學生本人一則
- * - 文案「〔班名〕12/8 的聯絡簿已發布」；家長那則帶孩子名、點進去切到那個孩子
+ * - 文案「〔班名〕12/8 的聯絡簿已發布」；家長那則標題前面加孩子名（#2924 P2：兩個孩子時收合就看得出是誰的）、點進去切到那個孩子
  * - **v1 不推播**（同 schedule_change）：寫成 skipped
  * - **偏好關掉＝不寫**（計畫席 12-08 (a)，只有這一種這樣；其他種類的偏好照舊只管推播）
  * - 做發布的人自己不收；不丟例外：發布已成功，失敗只記 `[notify]` log
@@ -69,6 +69,7 @@ export async function notifyContactBookPublished(
     userId: string,
     role: 'parent' | 'student',
     key: string,
+    title: string,
     body: string,
     url: string,
   ) =>
@@ -96,6 +97,7 @@ export async function notifyContactBookPublished(
         'student',
         `${CONTACT_BOOK_PUBLISHED}:student:${classId}:${date}`,
         title,
+        title,
         detail,
       );
     }
@@ -106,6 +108,8 @@ export async function notifyContactBookPublished(
         p.user_id,
         'parent',
         `${CONTACT_BOOK_PUBLISHED}:parent:${classId}:${date}:${st.id}`,
+        // #2924 P2：一個家長兩個孩子時，收合的標題就要看得出是誰的
+        `${st.name} ${title}`,
         `${st.name}：${title}`,
         `${detail}&child=${st.id}`,
       );

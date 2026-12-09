@@ -142,6 +142,8 @@ export class AnnouncementInboxComponent {
   private readonly announcementsService = inject(AnnouncementsService);
   private readonly notificationsService = inject(NotificationsService);
   private readonly badge = inject(InboxBadgeService);
+  /** 有沒有公告（學生本人沒有）：頁尾不提收不到的公告（#2924 S11） */
+  protected readonly hasAnnouncements = this.badge.hasInbox;
   private readonly router = inject(Router);
   private readonly messageService = inject(MessageService);
   private readonly destroyRef = inject(DestroyRef);
