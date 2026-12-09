@@ -12,7 +12,7 @@ import { AuthService } from './auth.service';
  * guard 只透過 `isAuthenticatedWhenReady()` 問結果 —— 它自己保證「等首次載入完成」。
  * 這個 stub 刻意讓 promise 晚一拍 resolve：guard 若不等就會讀到還沒填好的狀態。
  */
-function stubAuth(authed: boolean, connectionError = false) {
+function stubAuth(authed: boolean, connectionError = false, accountDisabled = false) {
   let settled = false;
   return {
     settledWhenAsked: () => settled,
@@ -22,6 +22,7 @@ function stubAuth(authed: boolean, connectionError = false) {
       return authed;
     },
     connectionError: () => connectionError,
+    accountDisabled: () => accountDisabled,
   };
 }
 
@@ -59,6 +60,13 @@ describe('authGuard', () => {
     const result = await run(auth);
 
     expect(String(result)).toBe('/login?reason=connection-error');
+  });
+
+  // #2924 S4：被停用的人回登入頁要看得到原因，不是默默被登出
+  it('帳號被停用（403 ACCOUNT_DISABLED）時，導向 /login 帶 reason=account-disabled', async () => {
+    const result = await run(stubAuth(false, false, true));
+
+    expect(String(result)).toBe('/login?reason=account-disabled');
   });
 });
 

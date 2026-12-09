@@ -54,6 +54,7 @@ describe('permissionGuard', () => {
           useValue: {
             isAuthenticatedWhenReady: () => Promise.resolve(false),
             connectionError: () => false,
+            accountDisabled: () => false,
           },
         },
       ],

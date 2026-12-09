@@ -959,14 +959,15 @@ BEGIN
     LOOP
       v_k := v_k + 1;
       CONTINUE WHEN r.status = 'active' AND v_k > 3;    -- 進行中那場：前 3 人已登，其餘未登
-      INSERT INTO public.academy_scores (exam_id, student_id, score, status, notes, created_by)
+      -- 登錄日＝考後兩天（#2924 S8）：預設 now() 會讓兩個月前的考試在家長端也標 NEW
+      INSERT INTO public.academy_scores (exam_id, student_id, score, status, notes, created_by, created_at)
       VALUES (v_id, s.student_id,
               CASE WHEN r.n IN (6, 7) AND v_k = 2 THEN NULL
                    ELSE 30 + (abs(hashtext(s.name || r.n)) % 71) END,
               CASE WHEN r.n IN (6, 7) AND v_k = 2 THEN 'absent'
                    WHEN r.n IN (2, 7) AND v_k = 3 THEN 'makeup' ELSE 'scored' END::public.score_status,
               CASE WHEN r.n IN (6, 7) AND v_k = 2 THEN '當天發燒請假' WHEN r.n IN (2, 7) AND v_k = 3 THEN '隔週補考' END,
-              v_admin);
+              v_admin, (LEAST(v_today + r.d + 2, v_today) + time '09:00') AT TIME ZONE 'Asia/Taipei');
     END LOOP;
   END LOOP;
 
@@ -985,12 +986,12 @@ BEGIN
            'term_exam', r.label, v_today + r.d, r.status::public.school_exam_status
       FROM public.schools sc WHERE sc.org_id = v_org AND sc.short_name = r.school
     RETURNING id INTO v_id;
-    INSERT INTO public.school_scores (school_exam_id, student_id, subject_id, score, status, created_by)
+    INSERT INTO public.school_scores (school_exam_id, student_id, subject_id, score, status, created_by, created_at)
     SELECT v_id, st.id, sj.id,
            CASE WHEN st.name = '溫柏勛' AND sj.name = '自然' THEN NULL
                 ELSE 35 + (abs(hashtext(st.name || sj.name)) % 66) END,
            CASE WHEN st.name = '溫柏勛' AND sj.name = '自然' THEN 'absent' ELSE 'scored' END::public.score_status,
-           v_admin
+           v_admin, (LEAST(v_today + r.d + 2, v_today) + time '09:00') AT TIME ZONE 'Asia/Taipei'
       FROM public.students st
       JOIN public.schools sc ON sc.id = st.school_id AND sc.short_name = r.school
       JOIN public.subjects sj ON sj.org_id = v_org AND sj.name = ANY(r.subjects)

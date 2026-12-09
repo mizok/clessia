@@ -870,9 +870,13 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
         c.textContent?.includes('今天練習很認真'),
       ) as HTMLButtonElement;
       expect(card.textContent).toContain('還沒簽收');
+      // #2924 S7：跟班名卡並排時要看得出是個人聯絡簿
+      expect(card.textContent).toContain('個人聯絡簿');
       card.click();
       (el().querySelector('dialog') as HTMLDialogElement).showModal = vi.fn();
       fixture.detectChanges();
+      // 審核 #2943 A8：抽屜標題同卡片
+      expect(el().querySelector('dialog h2')?.textContent?.trim()).toBe('個人聯絡簿');
       const add = vi.spyOn(TestBed.inject(MessageService), 'add');
       el().querySelector<HTMLButtonElement>('.dashboard__sign')!.click();
       fixture.detectChanges();

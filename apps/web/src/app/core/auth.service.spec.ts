@@ -192,6 +192,48 @@ describe('AuthService — 500 vs 401', () => {
     http.verify();
   });
 
+  // #2924 S4：停用是確定沒登入，但要記下原因給登入頁說
+  it('開站時 403 ACCOUNT_DISABLED：accountDisabled 為 true；一般 401 不是', async () => {
+    const { service, http } = setup();
+
+    http
+      .expectOne(ME_URL)
+      .flush({ code: 'ACCOUNT_DISABLED' }, { status: 403, statusText: 'Forbidden' });
+    await service.ready;
+
+    expect(service.isAuthenticated()).toBe(false);
+    expect(service.connectionError()).toBe(false);
+    expect(service.accountDisabled()).toBe(true);
+    http.verify();
+  });
+
+  it('403 但不是停用（例如權限不足）：accountDisabled 維持 false', async () => {
+    const { service, http } = setup();
+
+    http.expectOne(ME_URL).flush({ code: 'FORBIDDEN' }, { status: 403, statusText: 'Forbidden' });
+    await service.ready;
+
+    expect(service.isAuthenticated()).toBe(false);
+    expect(service.accountDisabled()).toBe(false);
+    http.verify();
+  });
+
+  // 審核 #2943：共用平板上被停用的學生之後，下一位登入成功要把旗標清掉
+  it('被停用之後同一台換人登入成功：accountDisabled 清掉', async () => {
+    const { service, http } = setup();
+    http
+      .expectOne(ME_URL)
+      .flush({ code: 'ACCOUNT_DISABLED' }, { status: 403, statusText: 'Forbidden' });
+    await service.ready;
+    expect(service.accountDisabled()).toBe(true);
+
+    const result = service.refreshRoles();
+    http.expectOne(ME_URL).flush(ME);
+    expect(await result).toBe(true);
+    expect(service.accountDisabled()).toBe(false);
+    http.verify();
+  });
+
   it('網路中斷（status 0）也算暫時性錯誤，不是確定沒登入', async () => {
     const { service, http } = setup();
 
@@ -268,6 +310,18 @@ describe('AuthService — 開站先發的 /api/me', () => {
 
     expect(service.isAuthenticated()).toBe(false);
     expect(service.connectionError()).toBe(false);
+    http.expectNone(ME_URL);
+  });
+
+  // 停用的人第一次載入走的就是這條（審核 #2943 A3）：要讀 body 的 code
+  it('403 ACCOUNT_DISABLED：accountDisabled 為 true，不再多問一趟', async () => {
+    const { service, http } = setupWithEarly(
+      Promise.resolve(json({ code: 'ACCOUNT_DISABLED' }, 403)),
+    );
+    await service.ready;
+
+    expect(service.isAuthenticated()).toBe(false);
+    expect(service.accountDisabled()).toBe(true);
     http.expectNone(ME_URL);
   });
 

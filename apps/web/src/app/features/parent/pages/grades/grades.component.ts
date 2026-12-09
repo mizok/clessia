@@ -37,6 +37,7 @@ import {
   filterByRange,
   groupByClass,
   isNewRecord,
+  latestExamLabel,
   recordedOn,
   type RangeFilter,
   periodOptions,
@@ -86,6 +87,7 @@ export class GradesComponent implements OnInit {
   protected readonly today = inject(SystemClockService).todayTaipei;
   protected readonly rangeOptions = RANGE_OPTIONS;
   protected readonly monthDay = monthDay;
+  protected readonly latestExamLabel = latestExamLabel;
 
   protected readonly statusLabels = SCORE_STATUS_LABELS;
 

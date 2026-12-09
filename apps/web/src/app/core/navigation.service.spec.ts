@@ -158,9 +158,14 @@ describe('NavigationService —— 頂欄與「更多」', () => {
 });
 
 describe('NavigationService —— 學生身分（學生帳號 v1）', () => {
-  it('頂欄：首頁、課表、作業、成績；沒有繳費', () => {
+  it('頂欄：首頁、課表、作業、到班、成績；沒有繳費', () => {
     const nav = setup([], 'student');
-    expect(nav.topItems().map((i) => i.label)).toEqual(['首頁', '課表', '作業', '成績']);
+    expect(nav.topItems().map((i) => i.label)).toEqual(['首頁', '課表', '作業', '到班', '成績']);
+  });
+
+  // #2924 S6：原本「更多」只剩到班紀錄一項、還掛著群組標題
+  it('「更多」沒有東西（所以不出「更多」鈕）', () => {
+    expect(setup([], 'student').moreGroups()).toEqual([]);
   });
 
   it('錢與申請不出現在任何地方（選單＝家長那套去掉 PARENT_ONLY）', () => {

@@ -133,3 +133,13 @@ export function isNewRecord(record: ParentScoreRecord, today: string): boolean {
 
 /** `YYYY-MM-DD`（或帶時間的 ISO 字串）→ `M/D` */
 export const monthDay = (date: string): string => `${+date.slice(5, 7)}/${+date.slice(8, 10)}`;
+
+/**
+ * 色面「最近一次 ＿ N 分」的那個＿（#2924 S8）：校內考寫考試名（跨班的模擬考只寫「數學」看不出是哪一場），
+ * 段考的名字是「第一次段考」、科目才分得出來，所以接科目。
+ */
+export function latestExamLabel(record: ParentScoreRecord): string {
+  return record.type === 'school' && record.subjectName
+    ? `${record.examName}${record.subjectName}`
+    : record.examName;
+}

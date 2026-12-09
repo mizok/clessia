@@ -875,7 +875,7 @@ describe('SessionsPage', () => {
       const label = (p: HTMLElement) =>
         p.querySelector('[data-testid="label"] .wide\\:hidden')?.textContent?.trim();
       expect(label(band)).toBe(label(bar));
-      expect(label(band)).toMatch(/^\d+s$/);
+      expect(label(band)).toMatch(/^\d+ 秒$/);
     });
 
     it('批次模式中不自動重讀（勾選不被清掉），倒數顯示「—」', () => {
