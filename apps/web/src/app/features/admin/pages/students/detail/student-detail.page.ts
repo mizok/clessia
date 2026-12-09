@@ -132,7 +132,7 @@ export class StudentDetailPage implements OnInit {
   private readonly clock = inject(SystemClockService);
   private readonly checkinCards = inject(CheckinCardsService);
   private readonly orgSettings = inject(OrgSettingsService);
-  /** 補發、作廢到班卡＝發放／收回身分憑證（#1100 #42，計畫席 10-28） */
+  /** 補發、作廢到班卡＝發放／收回身分憑證（#1100 #42，計畫席 10-28）；報名新班也看它（API 掛載同一條，#2924 A3） */
   private readonly auth = inject(AuthService);
   protected readonly canManageCards = this.auth.hasPermission('manage_students');
   /** 帳單 API 要 manage_finance：沒有就整章不畫（跟選單一致），不畫一章「載入失敗」（#2867） */
@@ -215,7 +215,8 @@ export class StudentDetailPage implements OnInit {
 
   protected readonly menuItems = computed<MenuItem[]>(() => [
     { label: '編輯資料', icon: 'pi pi-pencil', command: () => this.openEditDialog() },
-    ...(this.student()?.isActive
+    // 報名 API 要 manage_students（#2924 A3）：沒有就不畫，不讓人填完才 403
+    ...(this.student()?.isActive && this.canManageCards
       ? [{ label: '報名新班', icon: 'pi pi-plus', command: () => this.openClassPicker() }]
       : []),
     ...(this.canManageCards

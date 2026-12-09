@@ -65,13 +65,15 @@
         (primaryClick)="openCreateDialog()"
       >
         <!-- A6 `.btn only-d`：匯入只在桌機（手機的底部動作列只有「新增家長」） -->
-        <p-button
-          class="max-wide:hidden"
-          label="匯入"
-          severity="secondary"
-          [outlined]="true"
-          (onClick)="openImportDialog()"
-        />
+        @if (canManage) {
+          <p-button
+            class="max-wide:hidden"
+            label="匯入"
+            severity="secondary"
+            [outlined]="true"
+            (onClick)="openImportDialog()"
+          />
+        }
       </app-page-actions>
     </div>
     <!-- 已套用的條件（#2206：只在手機），點 × 拿掉 -->
@@ -140,9 +142,11 @@
         <app-empty-state
           icon="pi pi-users"
           title="尚未有家長資料"
-          description="點選「新增家長」來建立第一位家長帳號"
+          [description]="canManage ? '點選「新增家長」來建立第一位家長帳號' : ''"
         >
-          <p-button label="新增家長" icon="pi pi-plus" (onClick)="openCreateDialog()" />
+          @if (canManage) {
+            <p-button label="新增家長" icon="pi pi-plus" (onClick)="openCreateDialog()" />
+          }
         </app-empty-state>
       }
     } @else {

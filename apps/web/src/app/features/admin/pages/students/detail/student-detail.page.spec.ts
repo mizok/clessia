@@ -876,6 +876,23 @@ describe('StudentDetailPage', () => {
       expect(labels).not.toContain('作廢到班卡');
     });
 
+    // #2924 A3：報名 API 要 manage_students；只有 basic_operations 的不畫「報名新班」（不讓人填完才 403）
+    it('報名新班：有 manage_students 才有；只有 basic_operations 沒有', () => {
+      expect(
+        page()
+          .menuItems()
+          .map((i) => i.label),
+      ).toContain('報名新班');
+      permissions = ['basic_operations'];
+      const other = TestBed.createComponent(StudentDetailPage);
+      other.detectChanges();
+      expect(
+        page(other)
+          .menuItems()
+          .map((i) => i.label),
+      ).not.toContain('報名新班');
+    });
+
     it('補發：帶理由呼叫 API，新卡直接進列印', async () => {
       const doc = document.implementation.createHTMLDocument('');
       vi.spyOn(window, 'open').mockReturnValue({

@@ -53,7 +53,12 @@ describe('ParentsPage', () => {
 
   /** 每次呼叫都記下 search 參數，並回一個我們自己控制何時完成的 Subject */
   const pending: Array<{ search: string | undefined; subject: Subject<ParentListResponse> }> = [];
-  const authMock = { user: () => ({ id: 'me' }), refreshRoles: vi.fn(async () => true) };
+  let permissions = ['manage_students'];
+  const authMock = {
+    user: () => ({ id: 'me' }),
+    refreshRoles: vi.fn(async () => true),
+    hasPermission: (p: string) => permissions.includes(p),
+  };
   const parentsServiceMock = {
     list: vi.fn((params: { search?: string }) => {
       const subject = new Subject<ParentListResponse>();
@@ -72,6 +77,7 @@ describe('ParentsPage', () => {
 
   afterEach(() => {
     authMock.refreshRoles.mockClear();
+    permissions = ['manage_students'];
     vi.useRealTimers();
   });
 
@@ -139,6 +145,28 @@ describe('ParentsPage', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  // #2924 A4：新增、匯入家長的 API 要 manage_students；沒有就不畫那兩顆（不讓人選完檔才 403）
+  it('工具列：有 manage_students 才有「新增家長」「匯入」；只有 basic_operations 都沒有', () => {
+    const labels = (f: typeof fixture) =>
+      Array.from((f.nativeElement as HTMLElement).querySelectorAll('button')).map((b) =>
+        b.textContent!.replace(/\s+/g, ''),
+      );
+    expect(labels(fixture)).toEqual(expect.arrayContaining(['新增家長', '匯入']));
+    permissions = ['basic_operations'];
+    const other = TestBed.createComponent(ParentsPage);
+    other.componentRef.setInput('page', {
+      label: 'Test',
+      relativePath: '',
+      absolutePath: '',
+      role: undefined,
+      icon: '',
+      showInMenu: true,
+    });
+    other.detectChanges();
+    expect(labels(other)).not.toContain('新增家長');
+    expect(labels(other)).not.toContain('匯入');
   });
 
   const type = (text: string) =>

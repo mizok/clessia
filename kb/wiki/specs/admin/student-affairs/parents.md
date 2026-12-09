@@ -3,7 +3,7 @@ title: 家長資料
 summary: 管理家長帳號，關聯學生，處理帳號相關操作。
 category: spec
 status: active
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [specs, admin, student-affairs, parents]
 ---
 
@@ -38,6 +38,7 @@ tags: [specs, admin, student-affairs, parents]
 
 ### 家長列表
 
+- 工具列「新增家長」「匯入」（含空狀態的「新增家長」）**只有 `manage_students` 才畫**——寫入 API 掛在同一條（#2924 A4），不讓人選完檔才看到失敗
 - 篩選：姓名/手機/Email 搜尋、帳號狀態（預設只顯示 `active / inactive`，封存需手動切換顯示）
 - 每筆顯示：姓名、識別帳號（Email 或手機）、關聯學生數、帳號狀態
 - 有掛孩子、但孩子一筆報名都沒有的家長，孩子名後面標「孩子未報名」（同名 chip 收的那群，#2801；
