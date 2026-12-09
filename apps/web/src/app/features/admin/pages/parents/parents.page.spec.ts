@@ -282,6 +282,42 @@ describe('ParentsPage', () => {
     ).toBe('/illustrations/empty/no-results-256.png');
   });
 
+  // #2924 A4（#2935 二讀 E5／E6）：沒有家長的空狀態也一樣 —— 沒權限不出〔新增家長〕，說明也不叫人去點它
+  it('空名單的空狀態：有 manage_students 有〔新增家長〕與說明；只有 basic_operations 兩者都沒有', () => {
+    const emptyState = (f: typeof fixture) => {
+      pending.at(-1)!.subject.next(res([]));
+      f.detectChanges();
+      const el = (f.nativeElement as HTMLElement).querySelector('app-empty-state')!;
+      return {
+        title: el.textContent!,
+        buttons: Array.from(el.querySelectorAll('button')).map((b) =>
+          b.textContent!.replace(/\s+/g, ''),
+        ),
+        description: el.querySelector('.empty-state__description')?.textContent?.trim() ?? null,
+      };
+    };
+    const allowed = emptyState(fixture);
+    expect(allowed.title).toContain('尚未有家長資料');
+    expect(allowed.buttons).toContain('新增家長');
+    expect(allowed.description).toBe('點選「新增家長」來建立第一位家長帳號');
+
+    permissions = ['basic_operations'];
+    const other = TestBed.createComponent(ParentsPage);
+    other.componentRef.setInput('page', {
+      label: 'Test',
+      relativePath: '',
+      absolutePath: '',
+      role: undefined,
+      icon: '',
+      showInMenu: true,
+    });
+    other.detectChanges();
+    const denied = emptyState(other);
+    expect(denied.title).toContain('尚未有家長資料');
+    expect(denied.buttons).not.toContain('新增家長');
+    expect(denied.description).toBeNull();
+  });
+
   it('取數失敗時渲染「載入失敗」而不是「尚未有家長資料」', () => {
     parentsServiceMock.list.mockReturnValueOnce(throwError(() => new Error('boom')));
     (component as unknown as { loadParents: () => void }).loadParents();
