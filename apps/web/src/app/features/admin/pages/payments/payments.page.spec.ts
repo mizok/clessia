@@ -2461,6 +2461,17 @@ describe('PaymentsPage', () => {
           expect(uninvoicedBanner()).toBeUndefined();
         });
 
+        it('未開單超過拿回來的筆數（> 100 筆沒看全）→ 不合併，兩條都留', () => {
+          enrollments.list.mockImplementation((() =>
+            of({ data: [{ billingMode: 'monthly' }], meta: { total: 101 } })) as never);
+          (component as unknown as { loadUninvoicedCount: () => void }).loadUninvoicedCount();
+          withMonth({ students: 2, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
+          expect(banner()?.textContent?.trim()).toBe(
+            `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開`,
+          );
+          expect(uninvoicedBanner()?.textContent).toContain('101');
+        });
+
         it('有期繳 → 兩條都留；這個月已開過 → 未開單那條照出', () => {
           withUninvoiced(['monthly', 'period']);
           withMonth({ students: 2, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
