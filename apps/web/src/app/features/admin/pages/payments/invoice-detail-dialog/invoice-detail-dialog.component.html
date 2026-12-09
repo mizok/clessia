@@ -145,7 +145,7 @@
                 <td appRtColCell="amount" class="text-right tabular-nums">
                   {{ item.amount | number }}
                 </td>
-                <td appRtColCell="note">{{ item.note ?? item.periodMonth ?? '—' }}</td>
+                <td appRtColCell="note">{{ invoiceItemDescription(item) ?? '—' }}</td>
               </tr>
             }
           </ng-template>
@@ -415,6 +415,11 @@
     <p class="print-doc__subtitle">請於期限前繳回，謝謝。</p>
 
     <dl class="print-doc__meta">
+      <!-- #2924 A16：對得上紙本的是單號 -->
+      @if (invoice().invoiceNo) {
+        <dt>帳單編號</dt>
+        <dd>{{ invoice().invoiceNo }}</dd>
+      }
       <dt>學生</dt>
       <dd>{{ invoice().studentName ?? '—' }}</dd>
       <dt>開立日期</dt>
@@ -435,7 +440,7 @@
         @for (item of invoice().items; track item.id) {
           <tr>
             <td>{{ invoiceItemLabel(item) }}</td>
-            <td>{{ item.note ?? item.periodMonth ?? '' }}</td>
+            <td>{{ invoiceItemDescription(item) ?? '' }}</td>
             <td class="print-doc__amount">{{ item.amount | number }}</td>
           </tr>
         }

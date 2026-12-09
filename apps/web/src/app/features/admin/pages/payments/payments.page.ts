@@ -227,6 +227,16 @@ export class PaymentsPage implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly enrollmentsService = inject(EnrollmentsService);
   private readonly campusCtx = inject(CampusContextService);
+  /**
+   * 搜尋沒中（#2924 A19）：帳單跟頂欄分校走，搜別分校的帳單編號會落空 —— 有兩間以上分校時講出只找了哪一間
+   */
+  protected readonly searchMissDescription = computed(() => {
+    const line = `沒有學生、家長或帳單編號符合「${this.searchQuery()}」`;
+    const campus = this.campusCtx.name();
+    return campus && this.campusCtx.campuses().length > 1
+      ? `${line}。這裡只找${campus}的帳單，可能在別的分校：切換頂欄分校再找`
+      : line;
+  });
   private readonly refData = inject(ReferenceDataService);
 
   /**

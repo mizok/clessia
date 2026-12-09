@@ -63,6 +63,15 @@ export function invoiceItemLabel(item: { type: InvoiceItemType; amount: number }
   return INVOICE_ITEM_TYPE_LABELS[item.type];
 }
 
+/**
+ * 明細的「說明」：班名 · 備註或月份（#2924 A16：同一張兩班學費「學費 4,800 · 2026-11-01」一模一樣，靠班名分）。
+ * 詳情的明細表與收費單同一個寫法；都沒有回 null
+ */
+export function invoiceItemDescription(item: Pick<InvoiceItem, 'className' | 'note' | 'periodMonth'>): string | null {
+  const parts = [item.className, item.note ?? item.periodMonth].filter(Boolean);
+  return parts.length ? parts.join(' · ') : null;
+}
+
 export const PAYMENT_METHOD_LABELS: Readonly<Record<PaymentMethod, string>> = {
   cash: '現金',
   transfer: '轉帳',
@@ -83,6 +92,8 @@ export interface InvoiceItem {
   billingPeriodId: string | null;
   periodMonth: string | null;
   note: string | null;
+  /** 明細所屬報名的班名（#2924 A16）；沒有報名（餐費、雜項、折扣…）是 null */
+  className?: string | null;
 }
 
 export interface PaymentRecord {

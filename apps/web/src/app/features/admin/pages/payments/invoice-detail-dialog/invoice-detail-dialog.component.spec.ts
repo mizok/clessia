@@ -304,6 +304,55 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     open.mockRestore();
   });
 
+  // #2924 A16：兩班學費「學費 4,800 · 2026-11-01」一模一樣 —— 明細與收費單都帶班名，收費單抬頭有帳單編號
+  it('明細說明欄與收費單寫「班名 · 月份」，收費單有帳單編號', () => {
+    const tuition = (id: string, className: string) => ({
+      id,
+      type: 'tuition',
+      enrollmentId: `e-${id}`,
+      amount: 4800,
+      billingPeriodId: null,
+      periodMonth: '2026-11-01',
+      note: null,
+      className,
+    });
+    const { el, item } = mount({
+      invoiceNo: 'INV-2611-0042',
+      items: [tuition('a', '國二數學 A 班'), tuition('b', '國二英文 B 班')] as never,
+    });
+    const rows = [...el.querySelectorAll('td[appRtColCell="note"]')].map((td) =>
+      td.textContent!.trim(),
+    );
+    expect(rows).toEqual(['國二數學 A 班 · 2026-11-01', '國二英文 B 班 · 2026-11-01']);
+    const docs: Document[] = [];
+    const open = vi.spyOn(window, 'open').mockImplementation(() => {
+      const document = window.document.implementation.createHTMLDocument('');
+      docs.push(document);
+      return { document, setTimeout: () => 0 } as unknown as Window;
+    });
+    item('列印收費單')!.click();
+    const text = docs[0]!.body.textContent!.replace(/\s+/g, ' ');
+    expect(text).toContain('帳單編號INV-2611-0042');
+    expect(text).toContain('國二數學 A 班 · 2026-11-01');
+    expect(text).toContain('國二英文 B 班 · 2026-11-01');
+    open.mockRestore();
+  });
+
+  // #2924 A18：確認框按「取消」後焦點回到〔作廢帳單〕，Esc 才關得掉詳情（Esc 掛在 dialog-frame 上）
+  it('作廢確認框取消：焦點回到〔作廢帳單〕，接著按 Esc 關詳情', () => {
+    const { el, item, onClose, closeRef } = mount();
+    document.body.appendChild(el);
+    const voidBtn = item('作廢帳單')!;
+    voidBtn.focus();
+    voidBtn.click();
+    (document.activeElement as HTMLElement | null)?.blur(); // 確認框開著時焦點不在詳情
+    onClose.next(undefined);
+    expect(document.activeElement).toBe(voidBtn);
+    voidBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(closeRef).toHaveBeenCalled();
+    el.remove();
+  });
+
   it('已作廢：底部列只剩「關閉」，沒有退費與作廢，列印仍在', () => {
     const { foot, item } = mount({ status: 'void' });
     expect(foot()).toEqual(['關閉']);

@@ -1589,6 +1589,27 @@ describe('PaymentsPage', () => {
       expect(banner()).toBeNull();
     });
 
+    // #2924 A19：搜別分校的帳單編號落空 —— 兩間以上分校時講出只找了哪一間
+    it('搜尋沒中：有兩間分校時寫「這裡只找景美的帳單，可能在別的分校」；只有一間照舊', async () => {
+      expect(component['searchMissDescription']()).not.toContain('別的分校');
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      campusesOverride = of({
+        data: [
+          { id: 'c1', name: '景美' },
+          { id: 'c2', name: '文山' },
+        ],
+        meta: { total: 2 },
+      });
+      await mount();
+      campusesOverride = undefined;
+      await pick('c1');
+      component['searchQuery'].set('INV-2612-1293');
+      expect(component['searchMissDescription']()).toBe(
+        '沒有學生、家長或帳單編號符合「INV-2612-1293」。這裡只找景美的帳單，可能在別的分校：切換頂欄分校再找',
+      );
+    });
+
     // #2924 A2：整批開帳只開頂欄那間 —— 對話框拿到分校、工具列「整批開帳 N」的預覽帶分校、換分校重讀
     describe('整批開帳跟頂欄分校（#2924 A2）', () => {
       const remount = async () => {
