@@ -470,13 +470,15 @@ describe('家長端課表 ScheduleComponent', () => {
     expect(d.hasAttribute('open')).toBe(false);
   });
 
-  it('還沒上的課與停課：不顯示作業區、不去查作業；代課寫原任課老師；停課寫「不用到班」', () => {
+  it('還沒上的課沒發布作業：不顯示作業區；停課不去查作業；代課寫原任課老師；停課寫「不用到班」', () => {
     homework.mockClear();
     cards()
       .find((c) => c.textContent?.includes('國三英文 A 班'))!
       .click();
     fixture.detectChanges();
+    expect(homework).toHaveBeenCalledTimes(1);
     expect(host().querySelector('[data-part="homework"]')).toBeNull();
+    homework.mockClear();
     expect(host().querySelector('dialog')!.textContent).toContain('代課，原任課 簡志明');
     expect(host().querySelector('[data-part="changes"]')!.textContent).toContain(
       '本堂由 蕭立恆 老師代課',
@@ -501,6 +503,46 @@ describe('家長端課表 ScheduleComponent', () => {
       '停課，不用到班',
     );
     expect(homework).not.toHaveBeenCalled();
+  });
+
+  // #2924 第五輪 P1：「聯絡簿已發布」通知連到今天還沒上／未來的課，已發布的作業要看得到
+  it('還沒上的課：老師已經發布了 → 詳情有「這堂的作業」', () => {
+    homework.mockReturnValueOnce(
+      of({
+        data: [
+          {
+            id: 'l-fri',
+            classId: 'c1',
+            className: '國三英文 A 班',
+            logDate: '2026-10-09',
+            homework: '先預習 Unit 5',
+          },
+        ],
+      }) as never,
+    );
+    cards()
+      .find((c) => c.textContent?.includes('國三英文 A 班'))!
+      .click();
+    fixture.detectChanges();
+    expect(homework).toHaveBeenCalledWith('kid-1', '2026-06-11', '2026-10-09');
+    const hw = host().querySelector('[data-part="homework"]')!.textContent!;
+    expect(hw).toContain('這堂的作業');
+    expect(hw).toContain('先預習 Unit 5');
+  });
+
+  it('還沒上的課（開聯絡簿的班）：那天的聯絡簿已發布 → 詳情看得到', () => {
+    list.mockImplementation((() =>
+      of({
+        data: [session({ sessionId: 'tmr', date: '2026-10-09', usesContactBook: true })],
+      })) as never);
+    contactBook.mockReturnValueOnce(
+      of({ data: [entry({ id: 'e-tmr', entryDate: '2026-10-09', content: '明天帶直笛' })] }) as never,
+    );
+    activeChildId.set('kid-2');
+    fixture.detectChanges();
+    card('future').click();
+    fixture.detectChanges();
+    expect(host().querySelector('[data-part="contact-book"]')!.textContent).toContain('明天帶直笛');
   });
 
   // #2749 審核席：停課後又恢復的堂，詳情「課務異動」要寫「恢復上課 · 本堂照常上課」，卡片與詳情都不再標停課

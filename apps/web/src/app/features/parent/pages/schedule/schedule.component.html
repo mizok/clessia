@@ -276,7 +276,7 @@
         </div>
       }
 
-      @if ((selectedPhase() === 'past' || selectedPhase() === 'live') && s.usesContactBook) {
+      @if (showClassNotes() && s.usesContactBook) {
         <!-- 開聯絡簿的班（國小模式）：當天的聯絡簿＋已閱簽收（A6 .sd elemBook；#1100 #26） -->
         <div data-part="contact-book">
           <p class="m-0 mb-2 text-sm font-bold text-zinc-800">{{ formatMd(s.date) }} 的聯絡簿</p>
@@ -348,7 +348,7 @@
             </ul>
           </details>
         }
-      } @else if (selectedPhase() === 'past' || selectedPhase() === 'live') {
+      } @else if (showClassNotes()) {
         <div data-part="homework">
           <p class="m-0 mb-2 text-sm font-bold text-zinc-800">這堂的作業</p>
           <div class="rounded-md bg-zinc-100 p-4 text-base">
