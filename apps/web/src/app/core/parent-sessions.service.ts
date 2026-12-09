@@ -7,7 +7,14 @@ import { environment } from '@env/environment';
 export type ParentSessionStatus = 'scheduled' | 'completed' | 'cancelled';
 /** `uncancel`＝停課後恢復上課（#2735 計畫席）：停不停課以最後一筆 cancellation／uncancel 為準，見 `isCancelled()` */
 export type ParentChangeType =
-  'reschedule' | 'substitute' | 'cancellation' | 'uncancel' | 'time_change' | 'makeup';
+  | 'reschedule'
+  | 'substitute'
+  | 'cancellation'
+  | 'uncancel'
+  | 'time_change'
+  | 'makeup'
+  /** 行政手動加開的那堂（#2924 P5） */
+  | 'creation';
 
 export interface ParentSessionChange {
   changeType: ParentChangeType;
@@ -17,7 +24,7 @@ export interface ParentSessionChange {
   newDate: string | null;
   newStartTime: string | null;
   newEndTime: string | null;
-  /** 只有停課有值（#1100 #46）；改期、代課一律 null */
+  /** 只有停課與加開有值（#1100 #46、#2924 P5）；改期、代課一律 null */
   reason: string | null;
 }
 

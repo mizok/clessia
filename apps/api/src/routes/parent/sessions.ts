@@ -47,6 +47,8 @@ const ChangeSchema = z.object({
     'uncancel',
     'time_change',
     'makeup',
+    // 行政手動加開的那堂（#2924 P5）：孩子平常那天沒課，家長要知道是加開的、為什麼
+    'creation',
   ]),
   originalDate: z.string().nullable(),
   originalStartTime: z.string().nullable(),
@@ -55,7 +57,8 @@ const ChangeSchema = z.object({
   newStartTime: z.string().nullable(),
   newEndTime: z.string().nullable(),
   /**
-   * **只有停課回原因**（#1100 #46，使用者 10-23 裁定）：多半是颱風、老師請假這類，家長本來就想知道。
+   * **只有停課與加開回原因**（#1100 #46，使用者 10-23 裁定；加開 #2924 P5）：多半是颱風、老師請假、
+   * 段考前加課這類，家長本來就想知道。
    * 改期、代課的原因照舊不回（null）；經手人（created_by_name）一律不回
    */
   reason: z.string().nullable(),
@@ -350,8 +353,8 @@ app.openapi(
         examCount: examCounts.get(sessionExamKey(s['class_id'] as string, date)) ?? 0,
         examNames: examNames.get(sessionExamKey(s['class_id'] as string, date)) ?? [],
         changes: many(s['schedule_changes'])
-          // 「建立課堂」是後台的建檔紀錄，家長不用看（#2750）
-          .filter((ch) => ch['change_type'] !== 'creation')
+          // 'creation' 只在行政手動加開時寫（migration 20261003124241）：回給家長，標「加開」（#2924 P5，
+          // 推翻 #2750 當成建檔紀錄濾掉的做法）
           .sort((a, b) => String(a['created_at']).localeCompare(String(b['created_at'])))
           .map((ch) => ({
             changeType: ch['change_type'] as z.infer<typeof ChangeSchema>['changeType'],
@@ -362,7 +365,7 @@ app.openapi(
             newStartTime: hhmm(ch['new_start_time']),
             newEndTime: hhmm(ch['new_end_time']),
             reason:
-              ch['change_type'] === 'cancellation'
+              ch['change_type'] === 'cancellation' || ch['change_type'] === 'creation'
                 ? ((ch['reason'] as string | null) ?? null)
                 : null,
           })),
