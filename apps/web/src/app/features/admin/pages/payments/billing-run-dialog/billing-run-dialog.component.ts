@@ -140,7 +140,8 @@ export class BillingRunDialogComponent {
       ...activePeriods(this.periods(), today).map((p) => this.periodChoice(p)),
     ];
     const extra = this.extra();
-    return extra && !list.some((c) => c.key === extra.key) ? [extra, ...list] : list;
+    // #2924 A8：接在清單尾（緊貼「其他月份或期…」），不插最上面把整串往下推
+    return extra && !list.some((c) => c.key === extra.key) ? [...list, extra] : list;
   });
   protected readonly previews = signal<ReadonlyMap<string, PreviewState>>(new Map());
   private readonly picked = signal<string | null>(null);
@@ -186,7 +187,7 @@ export class BillingRunDialogComponent {
           if (choice.kind === 'period' && !this.previews().has(choice.key))
             this.loadPreview(choice);
         }
-        // 待開單帶期進來（#1293）：清單外的放最上面、預選它
+        // 待開單帶期進來（#1293）：清單外的接在清單尾、預選它
         const period = res.data.find((p) => p.id === this.data.periodId);
         if (period) this.pick(this.periodChoice(period));
       },
@@ -221,7 +222,7 @@ export class BillingRunDialogComponent {
     };
   }
 
-  /** 挑一筆：清單外的放到清單最上面，沒預覽過就去拿 */
+  /** 挑一筆：清單外的接在清單尾，沒預覽過就去拿 */
   protected pick(choice: Choice): void {
     if (!this.choices().some((c) => c.key === choice.key)) this.extra.set(choice);
     this.picked.set(choice.key);
@@ -230,16 +231,24 @@ export class BillingRunDialogComponent {
 
   protected pickKey(key: string): void {
     const choice = this.choices().find((c) => c.key === key);
-    if (choice) this.pick(choice);
+    if (!choice) return;
+    // #2924 A8：改點清單裡別筆 →「其他」欄位清空，畫面上只剩一個在用的值
+    if (choice.key !== this.extra()?.key) {
+      this.otherMonth = '';
+      this.otherPeriodId = null;
+    }
+    this.pick(choice);
   }
 
   protected pickOtherMonth(month: string): void {
     this.otherMonth = month;
+    this.otherPeriodId = null; // #2924 A8：月份跟期繳只留一個
     if (/^\d{4}-\d{2}$/.test(month) && month <= this.maxMonth) this.pick(this.monthChoice(month));
   }
 
   protected pickOtherPeriod(id: string | null): void {
     this.otherPeriodId = id;
+    this.otherMonth = ''; // #2924 A8：月份跟期繳只留一個
     const period = this.periods().find((p) => p.id === id);
     if (period) this.pick(this.periodChoice(period));
   }

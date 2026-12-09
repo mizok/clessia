@@ -76,7 +76,7 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { period: '', month: '', stamped: '', paused: '', resolved: '' };
+  const fx = { period: '', month: '', stamped: '', paused: '', resolved: '', klass: '' };
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -96,6 +96,7 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
       "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '班')",
       [ctx.orgId, campus, course],
     );
+    fx.klass = klass;
     const calendar = await one(
       "insert into billing_calendars (org_id, name) values ($1, '學期制')",
       [ctx.orgId],
@@ -210,6 +211,10 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
 
   afterAll(async () => {
     if (!ctx.orgId) return;
+    // 作廢單的明細有觸發器擋刪（#2924 A10 那筆作廢首期單）：清理時關觸發器，同其他契約
+    const db = await pool!.connect();
+    await db.query('BEGIN');
+    await db.query('SET LOCAL session_replication_role = replica');
     for (const sql of [
       'update meal_records set invoice_item_id = null where org_id = $1',
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
@@ -228,8 +233,10 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
       'delete from audit_logs where org_id = $1',
       'delete from organizations where id = $1',
     ]) {
-      await q(sql, [ctx.orgId]);
+      await db.query(sql, [ctx.orgId]);
     }
+    await db.query('COMMIT');
+    db.release();
   }, 120_000);
 
   const preview = async (body: unknown) => {
@@ -268,6 +275,61 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
     expect(body['skipped']).toEqual([
       { studentId: fx.paused, studentName: '期繳暫停', reason: 'RENEWAL_PENDING' },
     ]);
+  });
+
+  // #2924 A10：報名還在待繳費、首期單已掛這期 → 預覽算「已開過」，但不進開帳候選（不會再開一張）；
+  // 首期單作廢了就不算
+  it('期：待繳費報名的首期單掛這期算已開過、不進候選；作廢的首期單不算', async () => {
+    const calendar = await one("insert into billing_calendars (org_id, name) values ($1, '寒假制')", [
+      ctx.orgId,
+    ]);
+    const template = await one(
+      "insert into fee_templates (org_id, name, billing_mode, amount, calendar_id) values ($1, '寒假期繳', 'period', 3000, $2)",
+      [ctx.orgId, calendar],
+    );
+    const winter = await one(
+      `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+       values ($1, $2, '寒假', '2026-02-01', '2026-02-28')`,
+      [ctx.orgId, calendar],
+    );
+    const pendingWithFirst = async (name: string, voided: boolean) => {
+      const studentId = await one(
+        "insert into students (org_id, name, grade) values ($1, $2, 'J2')",
+        [ctx.orgId, name],
+      );
+      const enrollmentId = await one(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, fee_template_id, effective_from)
+         values ($1, $2, $3, 'pending_payment', 'period', $4, '2026-02-01')`,
+        [ctx.orgId, fx.klass, studentId, template],
+      );
+      const invoice = await one(
+        `insert into invoices (org_id, student_id, issued_at, due_date, created_by, note)
+         values ($1, $2, '2026-01-20', '2026-02-03', $3, '首期')`,
+        [ctx.orgId, studentId, ctx.userId],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, amount, enrollment_id, billing_period_id)
+         values ($1, 'tuition', 3000, $2, $3)`,
+        [invoice, enrollmentId, winter],
+      );
+      // 作廢單不能再加明細（觸發器擋），先開再作廢
+      if (voided)
+        await q(
+          "update invoices set voided_at = now(), void_reason = '契約：作廢' where id = $1",
+          [invoice],
+        );
+    };
+    await pendingWithFirst('待繳費己', false);
+    await pendingWithFirst('待繳費作廢庚', true);
+
+    const { status, body } = await preview({ billingPeriodId: winter });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({
+      students: 0, // 待繳費報名不進候選
+      tuitionEnrollments: 0,
+      alreadyBilledStudents: 1, // 只有己；庚的首期單作廢了
+      invoicesAlreadyOpened: 0, // 首期單不是開帳開的
+    });
   });
 
   const call = async (method: string, path: string, body?: unknown) => {

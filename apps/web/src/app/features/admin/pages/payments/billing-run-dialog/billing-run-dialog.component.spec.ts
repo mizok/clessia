@@ -272,6 +272,41 @@ describe('BillingRunDialogComponent', () => {
     expect(runButton()?.textContent?.trim()).toBe('開 2 張帳單');
   });
 
+  // #2924 A8：先填「其他月份」再選期 → 月份清掉（兩欄都有值看不出用哪個）；新挑的接在清單尾
+  it('其他月份與期繳只留一個；改點清單裡別筆兩個都清', async () => {
+    await create(
+      { '2026-12': preview({ students: 1 }), '2026-05': preview({ students: 2 }) },
+      undefined,
+      result,
+      [NEXT_TERM, period('p-old', '上學期', '2026-02-01', '2026-07-31')],
+    );
+    const cmp = (
+      fixture as unknown as {
+        componentInstance: {
+          pickOtherMonth: (m: string) => void;
+          pickOtherPeriod: (id: string) => void;
+          otherMonth: string;
+          otherPeriodId: string | null;
+        };
+      }
+    ).componentInstance;
+    const before = statuses().length;
+    cmp.pickOtherMonth('2026-05');
+    fixture.detectChanges();
+    expect(statuses()[0]).toBe('12 月 · 月繳學費＋餐費 還沒開');
+    expect(statuses().at(-1)).toBe('5 月 · 月繳學費＋餐費 還沒開');
+    cmp.pickOtherPeriod('p-old');
+    fixture.detectChanges();
+    expect(cmp.otherMonth).toBe('');
+    expect(statuses().length).toBe(before + 1);
+    expect(statuses().at(-1)).toContain('上學期 · 期繳學費');
+    cmp.pickOtherMonth('2026-05');
+    expect(cmp.otherPeriodId).toBeNull();
+    (el.querySelectorAll('[data-testid="run-choice"] input')[1] as HTMLInputElement).click();
+    expect(cmp.otherMonth).toBe('');
+    expect(cmp.otherPeriodId).toBeNull();
+  });
+
   // 開帳窗：月最多到下個月（今天 2026-12-07 → 2027-01）
   it('其他月份：輸入框 max 是下個月；超過下個月的值不預覽不換', async () => {
     await create({ '2026-12': preview({ students: 1 }) });
@@ -321,7 +356,7 @@ describe('BillingRunDialogComponent', () => {
   // W10：不是今年的月份要寫年（「11 月」會被讀成今年 11 月）
   it('跨年的月份寫年：「2025 年 11 月」', async () => {
     await create({ '2025-11': preview({ students: 2 }) }, { month: '2025-11' });
-    expect(statuses()[0]).toBe('2025 年 11 月 · 月繳學費＋餐費 還沒開');
+    expect(statuses().at(-1)).toBe('2025 年 11 月 · 月繳學費＋餐費 還沒開');
   });
 
   it('點別筆就換那一筆的預覽與送出', async () => {
@@ -336,9 +371,11 @@ describe('BillingRunDialogComponent', () => {
     expect(run).toHaveBeenCalledWith({ periodMonth: '2026-10' }, undefined);
   });
 
-  it('帶 { month } 進來預選那個月；清單外的月份放最上面', async () => {
+  // #2924 A8：清單外的接在清單尾，不插最上面把整串往下推
+  it('帶 { month } 進來預選那個月；清單外的月份接在清單尾', async () => {
     await create({ '2026-06': preview({ students: 2 }) }, { month: '2026-06' });
-    expect(statuses()[0]).toBe('6 月 · 月繳學費＋餐費 還沒開');
+    expect(statuses()[0]).toBe('12 月 · 月繳學費＋餐費 沒有要開的');
+    expect(statuses().at(-1)).toBe('6 月 · 月繳學費＋餐費 還沒開');
     runButton()!.click();
     expect(run).toHaveBeenCalledWith({ periodMonth: '2026-06' }, undefined);
   });
@@ -346,7 +383,7 @@ describe('BillingRunDialogComponent', () => {
   it('儀表板待開單帶期進來（#1293）→ 預選那一期、送 billingPeriodId', async () => {
     await create({ 'p-1': preview({ students: 5 }) }, { mode: 'period', periodId: 'p-1' });
     // 還沒開始的期：先講什麼時候進入繳費期間（④）
-    expect(statuses()[0]).toBe('下學期 · 期繳學費 2/1 起繳費期間 · 還沒開');
+    expect(statuses().at(-1)).toBe('下學期 · 期繳學費 2/1 起繳費期間 · 還沒開');
     runButton()!.click();
     expect(run).toHaveBeenCalledWith({ billingPeriodId: 'p-1' }, undefined);
   });

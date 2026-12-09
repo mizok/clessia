@@ -28,6 +28,7 @@ import {
   billedMealStudentsViaSql,
   mealStudentsInScopeViaSql,
   paidMealItemsViaSql,
+  pendingFirstBilledStudentsViaSql,
   pendingRenewalStudentsViaSql,
   stampedTotalsViaSql,
   unbilledMealTotalsViaSql,
@@ -848,6 +849,18 @@ app.openapi(
       );
 
       const billed = new Set(plan.tuitionBilledStudents);
+      if (!plan.isMonthRun) {
+        // #2924 A10：待繳費報名的首期單已掛這期＝這期開過了（只算數，不進候選）
+        const pendingFirst = await sqlRead(
+          '待繳費報名的首期單',
+          pendingFirstBilledStudentsViaSql(db, {
+            orgId,
+            billingPeriodId: plan.billingPeriodId as string,
+            scope: scope === null ? null : [...scope],
+          }),
+        );
+        for (const studentId of pendingFirst) billed.add(studentId);
+      }
       if (plan.isMonthRun) {
         const mealBilled = new Set(
           await sqlRead(

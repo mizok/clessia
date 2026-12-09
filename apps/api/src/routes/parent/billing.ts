@@ -32,7 +32,7 @@ const ParentInvoiceItemSchema = z
     /** 班名（#1314 PP2）：掛在報名的明細才有；餐費等沒報名的 → null */
     className: z.string().nullable(),
     /**
-     * 期繳明細的收費期間名（家長繳費重做 Q3）：「2026 年 9–1 月期」；月繳、餐費等 → null。
+     * 期繳明細的收費期間名（家長繳費重做 Q3）：「2026 年 9 月–2027 年 1 月期」；月繳、餐費等 → null。
      * 只回名稱，不回 `billingPeriodId`（allowlist）
      */
     billingPeriodName: z.string().nullable(),

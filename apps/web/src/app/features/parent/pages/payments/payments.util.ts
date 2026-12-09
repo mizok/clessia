@@ -87,7 +87,7 @@ export function invoiceTitle(invoice: ParentInvoice): string {
   return [...new Set(names)].join('、');
 }
 
-/** 一項的期別：月繳「11 月」、期繳「2026 年 9–1 月期」（Q3）、都沒有 null */
+/** 一項的期別：月繳「11 月」、期繳「2026 年 9 月–2027 年 1 月期」（Q3）、都沒有 null */
 export function itemPeriod(item: ParentInvoice['items'][number]): string | null {
   if (item.periodMonth) return `${Number(item.periodMonth.slice(5, 7))} 月`;
   return item.billingPeriodName;
@@ -95,7 +95,7 @@ export function itemPeriod(item: ParentInvoice['items'][number]): string | null 
 
 /**
  * 這張帳單收的是哪一期（#2446）：字同管理端 `invoicePeriodLabel`（#2316）——
- * 「11 月學費」、期繳「2026 年 9–1 月期學費」（Q3），去重，超過兩種「X 等 N 項」。
+ * 「11 月學費」、期繳「2026 年 9 月–2027 年 1 月期學費」（Q3），去重，超過兩種「X 等 N 項」。
  */
 export function invoicePeriodLabel(invoice: Pick<ParentInvoice, 'items'>): string {
   const labels = [
