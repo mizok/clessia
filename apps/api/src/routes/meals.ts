@@ -326,6 +326,18 @@ app.openapi(
       }
     }
 
+    // #2924 A5：這天有餐記錄、但當天沒課的學生（行政另外幫他訂的）也要在名單上 —— 不然月總覽寫「勾了 4 份」、
+    // 點進來只看到 1 份，那 3 筆改不了也取消不了。classNames 空陣列＝前端排在尾段「沒課但有訂」
+    for (const record of records) {
+      if (candidates.has(record.studentId)) continue;
+      candidates.set(record.studentId, {
+        studentId: record.studentId,
+        studentName: record.studentName,
+        mealDefault: false,
+        classNames: [],
+      });
+    }
+
     // ME1：這天的假。一次撈全 org 當天有效的（一天通常幾十張，分頁撈齊防 max_rows），
     // 下面只對候選看 —— 候選已套過分校範圍，名單外的假不會出現在回應裡。不分段 `.in()` 候選（URL 414、subrequest 數）
     let onLeave: Set<string> | null = null;

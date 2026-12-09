@@ -466,7 +466,7 @@
               <section
                 class="grid grid-cols-1 gap-2 border-b border-zinc-200 pt-6 pb-2 wide:py-8"
                 [class]="chapterGrid"
-                [attr.aria-label]="table.name || '未分班'"
+                [attr.aria-label]="table.name || '沒課但有訂'"
                 data-chapter
               >
                 <!-- 章頭（A6 `.chap__side`，餐費自己的 24px 變體）：班名＋「訂 N／M」；手機橫排 -->
@@ -477,7 +477,7 @@
                   <h2
                     class="m-0 text-[24px] leading-none font-bold tracking-[-0.02em] text-zinc-900"
                   >
-                    {{ table.name || '未分班' }}
+                    {{ table.name || '沒課但有訂' }}
                   </h2>
                   <p
                     class="m-0 text-base font-bold tracking-[-0.02em] tabular-nums wide:mt-3 wide:text-xl"

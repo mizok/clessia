@@ -224,10 +224,19 @@ export class MealsComponent {
   protected readonly totals = computed(() => draftTotals(this.rows()));
   /**
    * 色面句（A6）。當日：「今天 N 份便當，／還有 M 位沒勾。」（不是今天就把「今天」換成 M/D）；
-   * 區間：「9/1–10/1／N 份便當，NT$ X。」數字取後端的 meta。還沒載到、失敗、空名單回 `null`，退回頁名。
+   * 區間：「9/1–10/1／N 份便當，NT$ X。」月總覽：「12 月 N 份便當，／NT$ X。」數字取後端的 meta。還沒載到、失敗、空名單回 `null`，退回頁名。
    * 「沒勾」＝這天還沒有記錄的人（`recordId === null`），跟「收不收費」的開關無關。
    */
   protected readonly headline = computed<{ first: string; second: string } | null>(() => {
+    // 月總覽用月的數字（#2924 A6）：rows 是上一個畫面（當日／區間）留下的，不能拿來講這個月
+    if (this.isMonth()) {
+      const sum = this.monthSummary();
+      if (!sum || sum.month !== this.monthStr()) return null;
+      return {
+        first: `${this.monthTitle()} ${sum.meta.orderedCount} 份便當，`,
+        second: `NT$ ${sum.meta.totalAmount.toLocaleString('en-US')}。`,
+      };
+    }
     if (this.loading() || this.failed() || this.rows().length === 0) return null;
     if (this.isRange()) {
       const range = this.queriedRange();

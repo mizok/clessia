@@ -226,3 +226,81 @@ describe('GET /api/meals 單日 —— 候選讀不到要失敗（#2227）', () 
     expect(res.status).toBe(500);
   });
 });
+
+describe('GET /api/meals 單日 —— 沒課但有訂（#2924 A5）', () => {
+  // 月總覽寫「勾了 4 份」、點進那天只看到 1 份：名單只列當天有課的，另外有餐記錄的學生看不到也改不了
+  it('當天有餐記錄、但沒課的學生也在名單上（classNames 空陣列），帶著他的記錄', async () => {
+    const tables: Record<string, unknown[]> = {
+      enrollments: [
+        {
+          id: 'e1',
+          student_id: 's-class',
+          students: { name: '有課生', meal_default: true },
+          classes: { name: '國二數學', campus_id: 'c1', sessions: [{ session_date: '2026-12-08' }] },
+        },
+      ],
+      meal_records: [
+        {
+          id: 'r-class',
+          student_id: 's-class',
+          meal_date: '2026-12-08',
+          ordered: true,
+          chargeable: true,
+          unit_price: 70,
+          note: null,
+          invoice_item_id: null,
+          students: { name: '有課生' },
+        },
+        {
+          id: 'r-extra',
+          student_id: 's-extra',
+          meal_date: '2026-12-08',
+          ordered: true,
+          chargeable: true,
+          unit_price: 70,
+          note: '週二另訂',
+          invoice_item_id: null,
+          students: { name: '張允澤' },
+        },
+      ],
+      leave_requests: [],
+    };
+    const supabase = {
+      from(table: string) {
+        const proxy: Record<string, unknown> = new Proxy(
+          {},
+          {
+            get(_t, prop: string) {
+              if (prop === 'then')
+                return (ok: (v: unknown) => unknown) =>
+                  ok({ data: tables[table] ?? [], error: null, count: null });
+              if (prop === 'maybeSingle' || prop === 'single')
+                return () => Promise.resolve({ data: { meal_default_price: 70 }, error: null });
+              return () => proxy;
+            },
+          },
+        );
+        return proxy;
+      },
+    };
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', 'org-1');
+      set('userId', 'u1');
+      set('roles', ['admin']);
+      set('campusScope', null);
+      await next();
+    });
+    app.route('/', mealsRoute as unknown as Hono);
+    const res = await app.request('/?date=2026-12-08');
+    expect(res.status).toBe(200);
+    const { data } = (await res.json()) as {
+      data: Array<{ studentId: string; classNames: string[]; recordId: string | null; note: string }>;
+    };
+    expect(data.map((r) => r.studentId).sort()).toEqual(['s-class', 's-extra']);
+    const extra = data.find((r) => r.studentId === 's-extra')!;
+    expect(extra).toMatchObject({ classNames: [], recordId: 'r-extra', note: '週二另訂' });
+  });
+});
