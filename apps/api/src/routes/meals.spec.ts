@@ -236,7 +236,11 @@ describe('GET /api/meals 單日 —— 沒課但有訂（#2924 A5）', () => {
           id: 'e1',
           student_id: 's-class',
           students: { name: '有課生', meal_default: true },
-          classes: { name: '國二數學', campus_id: 'c1', sessions: [{ session_date: '2026-12-08' }] },
+          classes: {
+            name: '國二數學',
+            campus_id: 'c1',
+            sessions: [{ session_date: '2026-12-08' }],
+          },
         },
       ],
       meal_records: [
@@ -297,9 +301,18 @@ describe('GET /api/meals 單日 —— 沒課但有訂（#2924 A5）', () => {
     const res = await app.request('/?date=2026-12-08');
     expect(res.status).toBe(200);
     const { data } = (await res.json()) as {
-      data: Array<{ studentId: string; classNames: string[]; recordId: string | null; note: string }>;
+      data: Array<{
+        studentId: string;
+        classNames: string[];
+        recordId: string | null;
+        note: string;
+      }>;
     };
     expect(data.map((r) => r.studentId).sort()).toEqual(['s-class', 's-extra']);
+    // 有課又有記錄的學生不被覆寫成「沒課」：班名與預設訂餐都還在
+    expect(
+      (data as Array<Record<string, unknown>>).find((r) => r['studentId'] === 's-class'),
+    ).toMatchObject({ classNames: ['國二數學'], mealDefault: true, recordId: 'r-class' });
     const extra = data.find((r) => r.studentId === 's-extra')!;
     expect(extra).toMatchObject({ classNames: [], recordId: 'r-extra', note: '週二另訂' });
   });

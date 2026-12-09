@@ -3,7 +3,7 @@ import { DialogService } from 'primeng/dynamicdialog';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
-import { Subject, of, throwError, type Observable } from 'rxjs';
+import { NEVER, Subject, of, throwError, type Observable } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -345,8 +345,8 @@ describe('MealsComponent', () => {
       meta: { ...roster([]).meta, total: ordered, orderedCount: ordered, totalAmount: amount },
     });
     const hero = () =>
-      (fixture.nativeElement.querySelector('app-page-open') as HTMLElement).textContent!
-        .replace(/\s+/g, ' ')
+      (fixture.nativeElement.querySelector('app-page-open') as HTMLElement)
+        .textContent!.replace(/\s+/g, ' ')
         .trim();
 
     it('當日 →「回 10 月總覽」：色面換成這個月的份數與金額，不留那天的字', async () => {
@@ -376,6 +376,21 @@ describe('MealsComponent', () => {
       fixture.detectChanges();
       expect(hero()).toContain('10 月 24 份便當，');
       expect(hero()).not.toMatch(/\d+\/\d+/);
+    });
+
+    it('切月：新月摘要回來之前，色面不講上個月的份數（退回頁名）', async () => {
+      meals.range.mockReturnValue(of(monthMeta(24, 1680)));
+      component['backToMonth']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(hero()).toContain('10 月 24 份便當，');
+      meals.range.mockReturnValue(NEVER as never);
+      (q('month-next') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(component['headline']()).toBeNull();
+      expect(hero()).not.toContain('24 份便當');
+      expect(hero()).toContain('餐費管理');
     });
 
     it('日曆鈕開對話框（帶有記錄的日子），選了日期就進那天的名單', async () => {
@@ -876,6 +891,7 @@ describe('MealsComponent', () => {
       );
       expect(sections.map((sec) => sec.getAttribute('aria-label'))).toEqual(['數學', '沒課但有訂']);
       expect(sections.at(-1)!.textContent).toContain('張允澤');
+      expect(sections.at(-1)!.querySelector('h2')!.textContent!.trim()).toBe('沒課但有訂');
       expect(component['headline']()!.first).toBe('今天 2 份便當，');
       const extra = component['rows']().find((r) => r.studentId === '張允澤')!;
       extra.ordered = false;
