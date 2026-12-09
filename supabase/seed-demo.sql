@@ -353,17 +353,11 @@ BEGIN
     (v_org, '舊版國中月繳',     'monthly',      4500,  false, NULL);
 
   INSERT INTO public.billing_periods (org_id, calendar_id, name, start_date, end_date)
-  -- 期名跨年要寫兩個年份（#2924 S8：「2026 年 9–1 月期」讀起來像倒著走）
-  VALUES (v_org, v_cal_term, to_char(v_term_start, 'YYYY') || ' 年 ' || to_char(v_term_start, 'FMMM') || ' 月–'
-                 || CASE WHEN extract(year FROM v_term_end) <> extract(year FROM v_term_start)
-                         THEN to_char(v_term_end, 'YYYY') || ' 年 ' ELSE '' END
-                 || to_char(v_term_end, 'FMMM') || ' 月', v_term_start, v_term_end)
+  VALUES (v_org, v_cal_term, to_char(v_term_start, 'YYYY') || ' 年 ' || to_char(v_term_start, 'FMMM') || '–'
+                 || to_char(v_term_end, 'FMMM') || ' 月期', v_term_start, v_term_end)
   RETURNING id INTO v_period_now;
   INSERT INTO public.billing_periods (org_id, calendar_id, name, start_date, end_date)
-  SELECT v_org, v_cal_term, to_char(s0, 'YYYY') || ' 年 ' || to_char(s0, 'FMMM') || ' 月–'
-         || CASE WHEN extract(year FROM s0 + 111) <> extract(year FROM s0)
-                 THEN to_char(s0 + 111, 'YYYY') || ' 年 ' ELSE '' END
-         || to_char(s0 + 111, 'FMMM') || ' 月',
+  SELECT v_org, v_cal_term, to_char(s0, 'YYYY') || ' 年 ' || to_char(s0, 'FMMM') || '–' || to_char(s0 + 111, 'FMMM') || ' 月期',
          s0, s0 + 111
     FROM (VALUES (v_term_end + 1), (v_term_end + 113)) AS x(s0);
   -- 會考衝刺制：一期，跟學期制的下一期重疊（不同期制可以重疊）
