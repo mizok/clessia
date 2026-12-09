@@ -438,7 +438,11 @@ async function notifyParents(
   label: string,
   byClass: ReadonlyMap<string, ScheduleChangeClassGroup>,
 ): Promise<Map<string, number>> {
-  /** 班 id → 這次通知到的家長數（#2759 寫回 schedule_changes.notified_count） */
+  /**
+   * 班 id → 這次通知到的**人數＝家長＋學生本人**（#2759 寫回 schedule_changes.notified_count）。
+   * #2924 A1（計畫席 12-09 裁 b）：學生本人也收一則，只數家長會讓「已通知 7 位家長」少算學生。
+   * migration 上那欄的 COMMENT 寫「家長數」改不了（c3），以這裡為準；第一次發與重發都走這支
+   */
   const counts = new Map<string, number>();
   const dates = [...byClass.values()].flatMap((g) => g.dates).sort();
   if (dates.length === 0) return counts;
@@ -496,7 +500,7 @@ async function notifyParents(
         );
       }
     }
-    counts.set(classId, children.size);
+    counts.set(classId, children.size + studentUsers.size);
     const first = shortDate([...g.dates].sort()[0]!);
     const count = g.dates.length > 1 ? ` 等 ${g.dates.length} 堂` : '';
     for (const [userId, kids] of children) {

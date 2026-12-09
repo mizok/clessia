@@ -83,7 +83,7 @@ export class ChangesComponent {
   protected readonly total = signal(0);
   protected readonly currentPage = signal(1);
 
-  /** 開場標題用：這個月（不看類型／分校篩選）總共幾則、其中停課幾堂 */
+  /** 開場標題用：頂欄這間分校這個月（不看類型、搜尋篩選）總共幾則、其中停課幾堂 */
   protected readonly monthTotal = signal<number | null>(null);
   protected readonly monthCancelled = signal<number | null>(null);
 
@@ -124,10 +124,14 @@ export class ChangesComponent {
 
   constructor() {
     this.campusCtx.use();
-    // 初次載入在下面；這裡只管之後頂欄換分校（開場的月總數不看分校，不用重查）
+    // 初次載入在下面；這裡只管之後頂欄換分校。開場的月總數也跟分校走（#2924 A21／A1：
+    // 原本數全機構，清單數頂欄這間，「11 則異動」對「共 3 則」）
     toObservable(this.campusId)
       .pipe(skip(1), takeUntilDestroyed())
-      .subscribe(() => this.resetToFirstPage());
+      .subscribe(() => {
+        this.resetToFirstPage();
+        this.loadMonthSummary();
+      });
 
     this.load();
     this.loadMonthSummary();
@@ -230,7 +234,13 @@ export class ChangesComponent {
       ['cancellation', this.monthCancelled],
     ] as const) {
       this.sessionsService
-        .listChanges({ ...range, changeType, page: 1, pageSize: 1 })
+        .listChanges({
+          ...range,
+          changeType,
+          campusId: this.campusId() ?? undefined,
+          page: 1,
+          pageSize: 1,
+        })
         .pipe(takeUntilDestroyed(this.destroyRef))
         // 「N 則異動」數則、「停課 N 堂」數堂（#1314 S3：分頁改以則計之後兩者不同）
         .subscribe({

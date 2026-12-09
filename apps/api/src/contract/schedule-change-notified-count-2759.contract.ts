@@ -323,6 +323,49 @@ run('#2759 課務異動的家長通知數（對真 DB）', () => {
     ]);
   });
 
+  // #2924 A1（計畫席 12-09 裁 b）：學生本人也收一則 → 通知數＝家長＋學生，已讀也算學生讀的；重發同一個數
+  it('王小明有學生帳號：notifiedCount 3（兩位家長＋他），他讀了 → readCount 1；重發仍 3', async () => {
+    const { user } = (await auth.api.createUser({
+      body: { email: `c-2759-st-${randomUUID()}@example.com`, name: '王小明' },
+    })) as { user: { id: string } };
+    users.push(user.id);
+    await q("update students set user_id = $2 where org_id = $1 and name = '王小明'", [
+      ctx.orgId,
+      user.id,
+    ]);
+    const [s] = await q<{ id: string }>(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, '2026-10-22', '18:00', '19:00', 'cancelled', 'unassigned') returning id`,
+      [ctx.orgId, fx.classId],
+    );
+    const [c] = await q<{ id: string }>(
+      `insert into schedule_changes (org_id, session_id, change_type, operation_source)
+       values ($1, $2, 'cancellation', 'single') returning id`,
+      [ctx.orgId, s!.id],
+    );
+    await notifyScheduleChange(
+      createServiceClientFromEnv({ SUPABASE_URL: URL!, SUPABASE_SECRET_KEY: KEY! } as never),
+      {
+        orgId: ctx.orgId,
+        actorUserId: ctx.userId,
+        rows: [{ session_id: s!.id, change_type: 'cancellation' }],
+      },
+    );
+    const row = async () => (await listAll()).find((e) => e.id === c!.id);
+    expect(await row()).toMatchObject({ notifiedCount: 3, readCount: 0 });
+    await q(
+      "update notifications set read_at = now() where org_id = $1 and user_id = $2 and role = 'student'",
+      [ctx.orgId, user.id],
+    );
+    expect(await row()).toMatchObject({ notifiedCount: 3, readCount: 1 });
+    const res = await app.request(
+      `/api/sessions/changes/${c!.id}/notify-retry`,
+      { method: 'POST' },
+      env,
+    );
+    expect(await res.json()).toEqual({ data: { notifiedCount: 3, notifyError: null } });
+  });
+
   it('別 org 的異動 id：404', async () => {
     const res = await app.request(
       `/api/sessions/changes/${randomUUID()}/notify-retry`,

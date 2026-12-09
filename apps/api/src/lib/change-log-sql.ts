@@ -72,15 +72,16 @@ export async function changeLogViaSql(
                 'new_session_date', f.new_session_date,
                 'new_start_time', f.new_start_time, 'new_end_time', f.new_end_time,
                 'original_teacher_name', f.original_teacher_name,
-                -- #2759 家長通知：數與錯誤是寫回的；已讀從 notifications 依同一把去重鍵聚合
-                --（schedule_change:parent:<batch_id 或單堂列 id>:<班>，見 lib/notify-schedule.ts）
+                -- #2759 通知：數與錯誤是寫回的（家長＋學生本人，#2924 A1）；已讀從 notifications 依同一把
+                -- 去重鍵聚合（schedule_change:{parent|student}:<batch_id 或單堂列 id>:<班>，見 lib/notify-schedule.ts）
                 'class_id', f.class_id,
                 'notified_count', f.notified_count, 'notify_error', f.notify_error,
                 'read_count', case when f.notified_count is null then null else (
                   select count(*)::int from public.notifications n
-                   where n.org_id = f.org_id and n.role = 'parent' and n.read_at is not null
-                     and n.dedupe_key = 'schedule_change:parent:'
-                         || coalesce(f.batch_id::text, f.id::text) || ':' || f.class_id::text
+                   where n.org_id = f.org_id and n.role in ('parent', 'student') and n.read_at is not null
+                     and n.dedupe_key in (
+                       'schedule_change:parent:' || coalesce(f.batch_id::text, f.id::text) || ':' || f.class_id::text,
+                       'schedule_change:student:' || coalesce(f.batch_id::text, f.id::text) || ':' || f.class_id::text)
                 ) end,
                 'sessions', json_build_object('session_date', f.s_date, 'start_time', f.s_start,
                                               'classes', json_build_object('name', f.class_name)),

@@ -84,6 +84,11 @@ export class ScheduleChangesTickerComponent {
 
   private readonly entries = signal<ChangeLogEntry[]>([]);
   protected readonly total = signal(0);
+  /**
+   * 灰條寫明窗口（#2924 A2）：色面「這週 4 堂有異動」含今天與這週已過的日子，灰條只數明天起，
+   * 只寫「明天起 1 則」像算錯；寫出「明天起 7 天內」兩邊各說各的範圍
+   */
+  protected readonly windowDays = WINDOW_DAYS;
   private inFlight: Subscription | null = null;
 
   /**

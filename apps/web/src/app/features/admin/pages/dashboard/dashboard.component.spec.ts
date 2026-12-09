@@ -813,13 +813,13 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(page_()).not.toContain('已通知');
     });
 
-    // #2759：寫回了才寫「已通知 N 位家長（已讀 M）」；失敗寫「通知沒發出去」＋〔重發〕（要 manage_courses）
-    it('D-D5：停課那列有寫回 → 已通知 N 位家長（已讀 M）；沒有〔重發〕', async () => {
+    // #2759：寫回了才寫「已通知 N 人（家長與學生，已讀 M）」；失敗寫「通知沒發出去」＋〔重發〕（要 manage_courses）
+    it('D-D5：停課那列有寫回 → 已通知 N 人（家長與學生，已讀 M）；沒有〔重發〕', async () => {
       await setup({
         sessions: [session({ status: 'cancelled', eventId: null })],
         changes: [change({ changeType: 'cancellation', notifiedCount: 12, readCount: 5 })],
       });
-      expect(text('cancelled-notice')).toBe('已通知 12 位家長（已讀 5）');
+      expect(text('cancelled-notice')).toBe('已通知 12 人（家長與學生，已讀 5）');
       expect(q('cancelled-notice-retry')).toBeNull();
     });
 
@@ -834,7 +834,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       (q('cancelled-notice-retry') as HTMLButtonElement).click();
       fixture.detectChanges();
       expect(retryNoticeMock).toHaveBeenCalledWith('c9');
-      expect(text('cancelled-notice')).toBe('已通知 12 位家長（已讀 0）');
+      expect(text('cancelled-notice')).toBe('已通知 12 人（家長與學生，已讀 0）');
     });
 
     it('D-D5：通知失敗但沒有 manage_courses → 只寫通知沒發出去，不給〔重發〕', async () => {
