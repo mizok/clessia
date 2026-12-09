@@ -3,7 +3,7 @@ import { DialogService } from 'primeng/dynamicdialog';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
-import { Subject, of, throwError, type Observable } from 'rxjs';
+import { NEVER, Subject, of, throwError, type Observable } from 'rxjs';
 import { afterEach, vi } from 'vitest';
 
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -337,6 +337,60 @@ describe('MealsComponent', () => {
       await fixture.whenStable();
       fixture.detectChanges();
       expect(q('month-days')).not.toBeNull();
+    });
+
+    // #2924 A6：回月總覽、或從區間查詢切回，色面講的是這個月，不是留著上一個畫面的那天
+    const monthMeta = (ordered: number, amount: number) => ({
+      ...roster([]),
+      meta: { ...roster([]).meta, total: ordered, orderedCount: ordered, totalAmount: amount },
+    });
+    const hero = () =>
+      (fixture.nativeElement.querySelector('app-page-open') as HTMLElement)
+        .textContent!.replace(/\s+/g, ' ')
+        .trim();
+
+    it('當日 →「回 10 月總覽」：色面換成這個月的份數與金額，不留那天的字', async () => {
+      meals.roster.mockReturnValue(of(roster([row({ mealDate: '2026-10-14' })])));
+      component['openDay']('2026-10-14');
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(hero()).toContain('今天 1 份便當');
+      meals.range.mockReturnValue(of(monthMeta(24, 1680)));
+      component['backToMonth']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(hero()).toContain('10 月 24 份便當，');
+      expect(hero()).toContain('NT$ 1,680。');
+      expect(hero()).not.toContain('今天');
+      expect(hero()).not.toContain('沒勾');
+    });
+
+    it('區間查詢 → 切回月總覽：色面是月的字，不是「日期＋區間份數」混在一起', async () => {
+      meals.range.mockReturnValue(of({ ...roster([row()]), meta: { ...monthMeta(4, 280).meta } }));
+      component['switchMode']('range');
+      await fixture.whenStable();
+      fixture.detectChanges();
+      meals.range.mockReturnValue(of(monthMeta(24, 1680)));
+      component['switchMode']('month');
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(hero()).toContain('10 月 24 份便當，');
+      expect(hero()).not.toMatch(/\d+\/\d+/);
+    });
+
+    it('切月：新月摘要回來之前，色面不講上個月的份數（退回頁名）', async () => {
+      meals.range.mockReturnValue(of(monthMeta(24, 1680)));
+      component['backToMonth']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(hero()).toContain('10 月 24 份便當，');
+      meals.range.mockReturnValue(NEVER as never);
+      (q('month-next') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(component['headline']()).toBeNull();
+      expect(hero()).not.toContain('24 份便當');
+      expect(hero()).toContain('餐費管理');
     });
 
     it('日曆鈕開對話框（帶有記錄的日子），選了日期就進那天的名單', async () => {
@@ -824,6 +878,25 @@ describe('MealsComponent', () => {
         英文: '英文訂0／1',
         國文: '國文訂2／2',
       });
+    });
+
+    // #2924 A5：當天沒課但有訂餐紀錄的學生排在最後一章「沒課但有訂」，可以改、可以取消
+    it('沒課但有訂：最後一章「沒課但有訂」，帶著他的記錄、勾選可改', async () => {
+      await load([
+        person('a', { classNames: ['數學'], recordId: 'r1', ordered: true }),
+        person('張允澤', { classNames: [], recordId: 'r2', ordered: true, chargeable: true }),
+      ]);
+      const sections = Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll('section[data-chapter]'),
+      );
+      expect(sections.map((sec) => sec.getAttribute('aria-label'))).toEqual(['數學', '沒課但有訂']);
+      expect(sections.at(-1)!.textContent).toContain('張允澤');
+      expect(sections.at(-1)!.querySelector('h2')!.textContent!.trim()).toBe('沒課但有訂');
+      expect(component['headline']()!.first).toBe('今天 2 份便當，');
+      const extra = component['rows']().find((r) => r.studentId === '張允澤')!;
+      extra.ordered = false;
+      component['rows'].set([...component['rows']()]);
+      expect(component['changed']()).toBe(1);
     });
 
     it('不是今天就把「今天」換成 M/D；時鐘跨過午夜時跟著變', async () => {
