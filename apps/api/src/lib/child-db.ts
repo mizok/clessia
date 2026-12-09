@@ -478,6 +478,23 @@ export function createChildDb(
     },
 
     /**
+     * 機構的「誰負責點名」（#920 `attendance_responsible`）：家長到班頁說明句寫「由老師點名」還是
+     * 「由行政人員點名」（#2924 第五輪 T6）。**只回這一欄**；讀不到照全 repo 同一個預設 `'admin'`。
+     */
+    async orgAttendanceResponsible(): Promise<{
+      responsible: 'admin' | 'teacher';
+      error: unknown;
+    }> {
+      const { data, error } = await supabase
+        .from('organizations')
+        .select('attendance_responsible')
+        .eq('id', orgId)
+        .maybeSingle();
+      const v = (data as { attendance_responsible?: string } | null)?.attendance_responsible;
+      return { responsible: v === 'teacher' ? 'teacher' : 'admin', error };
+    },
+
+    /**
      * 這些分校裡，生效出勤模式是日到班的那些（#1075，家長到班頁決定要不要畫到班行）。
      * 判斷走 `resolveAttendanceMode`（只看分校）—— 家長端 route 碰不到原始
      * `supabase`，所以在這裡呼叫。**只回 id**，不把分校或機構的其他設定開給家長。

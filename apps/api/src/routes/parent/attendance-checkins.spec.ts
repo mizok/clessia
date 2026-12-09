@@ -15,9 +15,12 @@ const ORG = 'org-1';
 const MINE = '00000000-0000-0000-0000-000000000001';
 const SIBLING = '00000000-0000-0000-0000-000000000002';
 
-function seed(extraCheckins: Array<Record<string, unknown>> = []) {
+function seed(
+  extraCheckins: Array<Record<string, unknown>> = [],
+  responsible: 'admin' | 'teacher' = 'admin',
+) {
   return createMultiOrgDb({
-    organizations: [{ id: ORG }],
+    organizations: [{ id: ORG, attendance_responsible: responsible }],
     campuses: [
       { id: 'c-daily', org_id: ORG, name: '文山', attendance_mode: 'daily_checkin' },
       { id: 'c-session', org_id: ORG, name: '景美', attendance_mode: 'per_session' },
@@ -89,8 +92,9 @@ async function get(
   scope: readonly string[] = [MINE, SIBLING],
   failTable?: string,
   extraCheckins: Array<Record<string, unknown>> = [],
+  responsible: 'admin' | 'teacher' = 'admin',
 ) {
-  const db = seed(extraCheckins);
+  const db = seed(extraCheckins, responsible);
   if (failTable) {
     const client = db.client as unknown as { from: (t: string) => unknown };
     const from = client.from.bind(client);
@@ -186,6 +190,32 @@ describe('GET /api/me/attendance/checkins（#1075）', () => {
       ],
     );
     expect(body.data).toEqual([{ date: '2026-10-21', time: '16:42' }]);
+  });
+
+  // #2924 第五輪 T6：隨堂分校的說明句照機構的「誰負責點名」寫，不寫死老師
+  it.each(['admin', 'teacher'] as const)(
+    'attendanceResponsible：回機構的誰負責點名（%s）',
+    async (who) => {
+      const { body } = await get(
+        `childId=${MINE}&dateFrom=2026-10-10&dateTo=2026-10-22`,
+        undefined,
+        undefined,
+        undefined,
+        [],
+        who,
+      );
+      expect(body.attendanceResponsible).toBe(who);
+    },
+  );
+
+  it('機構設定讀失敗 → 500，不猜誰點名', async () => {
+    const { status } = await get(
+      `childId=${MINE}&dateFrom=2026-10-10&dateTo=2026-10-22`,
+      undefined,
+      undefined,
+      'organizations',
+    );
+    expect(status).toBe(500);
   });
 
   it('dailyCheckinCampusIds：孩子報過名（含已退班）的分校裡，生效模式是日到班的', async () => {

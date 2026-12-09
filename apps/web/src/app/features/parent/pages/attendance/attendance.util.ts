@@ -218,16 +218,21 @@ export function earliestCheckins(cards: readonly ParentCheckinCard[]): ReadonlyM
 
 /**
  * 色面下方的說明句（#2863）：孩子有課的分校只有一間就照舊一句；跨校就每一校各寫它的點名方式。
- * 沒有任何日到班分校＝不寫（隨堂點名沒什麼要特別說明）
+ * 沒有任何日到班分校＝不寫（隨堂點名沒什麼要特別說明）。隨堂那句的「誰點名」照機構的誰負責點名
  */
-export function modeLine(campuses: ParentCheckinsResponse['campuses']): string {
+export function modeLine(
+  campuses: ParentCheckinsResponse['campuses'],
+  responsible: ParentCheckinsResponse['attendanceResponsible'],
+): string {
   if (!campuses.some((c) => c.mode === 'daily_checkin')) return '';
   if (campuses.length === 1) return '日到班：刷卡一次，當天所有的課都算到了。';
+  // 誰點名照機構的「誰負責點名」（#920）——以前寫死老師，跟老師端「由行政人員點名」對不上（#2924 第五輪 T6）
+  const who = responsible === 'teacher' ? '老師' : '行政人員';
   return campuses
     .map((c) =>
       c.mode === 'daily_checkin'
         ? `${c.name}日到班：刷卡一次，當天在這校的課都算到了。`
-        : `${c.name}隨堂點名：每堂由老師點名。`,
+        : `${c.name}隨堂點名：每堂由${who}點名。`,
     )
     .join('');
 }

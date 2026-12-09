@@ -101,17 +101,25 @@ describe('attendance.util', () => {
   });
 
   describe('modeLine（#2863 說明句依分校分寫）', () => {
+    const both = [
+      { id: 'a', name: '文山', mode: 'daily_checkin' as const },
+      { id: 'b', name: '景美', mode: 'per_session' as const },
+    ];
     it('一校照舊一句；跨校每校寫它的點名方式；全隨堂不寫', () => {
-      expect(modeLine([{ id: 'a', name: '文山', mode: 'daily_checkin' }])).toBe(
+      expect(modeLine([{ id: 'a', name: '文山', mode: 'daily_checkin' }], 'teacher')).toBe(
         '日到班：刷卡一次，當天所有的課都算到了。',
       );
-      expect(
-        modeLine([
-          { id: 'a', name: '文山', mode: 'daily_checkin' },
-          { id: 'b', name: '景美', mode: 'per_session' },
-        ]),
-      ).toBe('文山日到班：刷卡一次，當天在這校的課都算到了。景美隨堂點名：每堂由老師點名。');
-      expect(modeLine([{ id: 'b', name: '景美', mode: 'per_session' }])).toBe('');
+      expect(modeLine(both, 'teacher')).toBe(
+        '文山日到班：刷卡一次，當天在這校的課都算到了。景美隨堂點名：每堂由老師點名。',
+      );
+      expect(modeLine([{ id: 'b', name: '景美', mode: 'per_session' }], 'teacher')).toBe('');
+    });
+
+    // #2924 第五輪 T6：機構「誰負責點名」是行政時，老師端寫「由行政人員點名」，家長端不能說老師會點
+    it('機構由行政負責點名：隨堂分校寫「每堂由行政人員點名」', () => {
+      expect(modeLine(both, 'admin')).toBe(
+        '文山日到班：刷卡一次，當天在這校的課都算到了。景美隨堂點名：每堂由行政人員點名。',
+      );
     });
   });
 
