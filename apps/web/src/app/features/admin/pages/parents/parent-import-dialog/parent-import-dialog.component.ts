@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { operationErrorMessage } from '@shared/utils/api-error.util';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { Component, computed, inject, signal } from '@angular/core';
 import { finalize, firstValueFrom } from 'rxjs';
@@ -226,6 +227,7 @@ export class ParentImportDialogComponent {
    * 已存在的學生，畫面卻看不出少了這一步。現在照樣讓人看預覽，但上方明說、可以重新檢查
    */
   protected readonly dbCheckFailed = signal(false);
+  protected readonly dbCheckReason = signal('');
   private lastFile: File | null = null;
 
   /** 重新跑一次（從同一個檔案重新解析＋預檢） */
@@ -268,7 +270,11 @@ export class ParentImportDialogComponent {
 
       const checked: BatchCheckResponse | null =
         checkRows.length > 0
-          ? await firstValueFrom(this.parentsService.batchCheck(checkRows)).catch(() => null)
+          ? await firstValueFrom(this.parentsService.batchCheck(checkRows)).catch((err) => {
+              // 沒檢查成的原因照實說（#2924 A4：403 原本也寫成「連線出了問題」）
+              this.dbCheckReason.set(operationErrorMessage(err, '檢查重複'));
+              return null;
+            })
           : { warnings: [], errors: [] };
       this.dbCheckFailed.set(checked === null);
       const dbResult: BatchCheckResponse = checked ?? { warnings: [], errors: [] };

@@ -129,6 +129,30 @@ describe('StudentAccountFoldComponent（學生帳號 v1 ③）', () => {
       expect(emitted).toEqual([]);
     });
 
+    // #2924 S3：沒對到代碼的 4xx 照伺服器那句說，不是一律「建立失敗，請稍後再試」
+    it('其他錯誤 → 顯示伺服器那句；沒權限講權限', () => {
+      students.createAccount.mockReturnValue(
+        throwError(
+          () =>
+            new HttpErrorResponse({
+              status: 400,
+              error: { error: '這位學生已停用，先啟用再建帳號', code: 'X' },
+            }),
+        ),
+      );
+      render({ email: null, phone: null });
+      type('student-account-email', 'a@b.c');
+      submit();
+      expect(text('[data-testid="account-hint"]')).toBe('這位學生已停用，先啟用再建帳號');
+      students.createAccount.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 403, error: { error: 'Forbidden' } })),
+      );
+      submit();
+      expect(text('[data-testid="account-hint"]')).toBe(
+        '你沒有建立帳號的權限，請找有權限的管理員。',
+      );
+    });
+
     it('兩個都空 → 提示、不送', () => {
       render({ email: null, phone: null });
       submit();

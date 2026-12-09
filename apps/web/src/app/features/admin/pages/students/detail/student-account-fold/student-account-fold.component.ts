@@ -1,4 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
+import { operationErrorMessage } from '@shared/utils/api-error.util';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -186,6 +187,7 @@ function createErrorText(err: unknown): string {
     case 'ACCOUNT_EXISTS':
       return '這位學生已經有帳號了，重新整理看看。';
     default:
-      return '建立失敗，請稍後再試。';
+      // 其他 4xx 照伺服器那句說；連不上、沒權限各有固定句（#2924 S3）
+      return operationErrorMessage(err, '建立帳號');
   }
 }

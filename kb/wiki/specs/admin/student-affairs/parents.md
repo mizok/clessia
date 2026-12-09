@@ -3,7 +3,7 @@ title: 家長資料
 summary: 管理家長帳號，關聯學生，處理帳號相關操作。
 category: spec
 status: active
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [specs, admin, student-affairs, parents]
 ---
 
@@ -147,6 +147,10 @@ tags: [specs, admin, student-affairs, parents]
 - **Q4 既有建立／編輯家長沒驗證孩子** → 不在這張補，由 #1843 補（`checkChildren`、交易）；#1844 疊在 #1843 上直接用它。
 - **Q5 教職員帳號已停用** → 擋下。登入判定是「任一身分 active 就放行」（`middleware/account-status.ts`），而角色不看身分資料的狀態
   （`middleware/auth.ts:71-79`）—— 停用的老師被設成家長後會重新登入得了、還切得到老師身分。那個洞本身是 #1846（保留類）。
+
+### 批次匯入：重複預檢沒做成（#2232、#2924 A4）
+
+預檢失敗時預覽上方警示「沒檢查到跟系統裡既有的家長是否重複」，內文先講**原因**（`operationErrorMessage`：連不上、沒權限各一句，其他照伺服器那句），再接「下面的預覽沒有標出跟系統既有資料重複的列，建議重新檢查再匯入。」＋〔重新檢查〕。
 
 ### 批次匯入：報名到哪個班（#2849）
 
