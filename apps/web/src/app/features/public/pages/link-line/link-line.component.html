@@ -1,5 +1,20 @@
 <div class="m-auto w-full max-w-[480px] py-4">
-  @if (allLinked()) {
+  @if (providers().length === 0) {
+    <!-- 部署沒掛任何登入方式（#2924 S12：原本句子空掉成「綁定 之後，以後用 就能直接登入」）：沒有可綁的 -->
+    <header class="mb-6">
+      <h1 class="mx-0 mb-2 mt-0 text-2xl font-bold leading-tight text-zinc-900">已經登入</h1>
+    </header>
+    <p class="mt-2 text-sm leading-relaxed text-zinc-500" data-testid="link-line-no-provider">
+      {{ name() ? name() + '，' : '' }}你已經登入了。下次要登入，請再向補習班櫃檯索取連結。
+    </p>
+    <button
+      type="button"
+      class="mt-4 flex h-11 w-full cursor-pointer items-center justify-center rounded-md border-0 bg-accent-500 text-md font-semibold text-white hover:bg-accent-600"
+      (click)="skip()"
+    >
+      進入系統
+    </button>
+  } @else if (allLinked()) {
     <!-- 部署掛的每一家都綁好了（擁有者 12-04）：沒有可綁的，只剩進系統 -->
     <header class="mb-6">
       <h1 class="mx-0 mb-2 mt-0 text-2xl font-bold leading-tight text-zinc-900">都綁好了</h1>
