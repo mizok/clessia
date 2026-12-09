@@ -647,9 +647,13 @@ async function validateSubjectIdsInOrg(
   return (data || []).length === uniqueSubjectIds.length;
 }
 
-function isDuplicateEmailError(message: string): boolean {
+export function isDuplicateEmailError(message: string): boolean {
   const normalized = message.toLowerCase();
-  return normalized.includes('already') && normalized.includes('registered');
+  // Better Auth 撞到既有 email 實際回的是「User already exists」（#2924 S3 同一個洞）
+  return (
+    (normalized.includes('already') && normalized.includes('registered')) ||
+    normalized.includes('user already exists')
+  );
 }
 
 async function loadStaffRelations(

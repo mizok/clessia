@@ -951,3 +951,12 @@ describe('#2493 人員範圍 —— staff_campuses 讀取失敗時 fail-closed',
     expect((await appWith(null).request(`/${STAFF}`)).status).not.toBe(404);
   });
 });
+
+// #2924 S3 同一個洞：Better Auth 撞到既有 email 實際回「User already exists」——要當成 Email 重複（409），不是 400 建立失敗
+describe('isDuplicateEmailError', () => {
+  it('「User already exists」與舊的「already registered」都算 Email 重複；其他錯誤不算', () => {
+    expect(staffRoute.isDuplicateEmailError('User already exists. Use another email.')).toBe(true);
+    expect(staffRoute.isDuplicateEmailError('User already registered')).toBe(true);
+    expect(staffRoute.isDuplicateEmailError('Failed to create user')).toBe(false);
+  });
+});
