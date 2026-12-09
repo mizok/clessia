@@ -455,8 +455,8 @@ describe('GET /api/me/sessions', () => {
       expect(JSON.stringify(body)).not.toContain('行政小美');
     });
 
-    // #2750：改時間、補課照回給家長；建立課堂是後台建檔紀錄，API 端濾掉
-    it('changes[]：time_change、makeup 照回；creation 不回', async () => {
+    // #2750：改時間、補課照回給家長。creation 只在行政手動加開時寫，#2924 P5 起也回（標「加開」、帶原因）
+    it('changes[]：time_change、makeup、creation 照回；creation 帶原因，其他（非停課）不帶', async () => {
       const seed = baseSeed({
         sessions: [
           session({
@@ -464,11 +464,16 @@ describe('GET /api/me/sessions', () => {
             class_id: CLASS_A,
             session_date: '2026-10-05',
             schedule_changes: [
-              { change_type: 'creation', created_at: '2026-09-01T00:00:00Z' },
+              {
+                change_type: 'creation',
+                reason: '段考前加開一堂總複習',
+                created_at: '2026-09-01T00:00:00Z',
+              },
               {
                 change_type: 'time_change',
                 original_start_time: '17:00:00',
                 new_start_time: '18:00:00',
+                reason: '老師的私事',
                 created_at: '2026-09-02T00:00:00Z',
               },
               { change_type: 'makeup', created_at: '2026-09-03T00:00:00Z' },
@@ -477,8 +482,12 @@ describe('GET /api/me/sessions', () => {
         ],
       });
       const { body } = await get(appWith(seed));
-      const changes = body.data[0].changes as Array<{ changeType: string }>;
-      expect(changes.map((c) => c.changeType)).toEqual(['time_change', 'makeup']);
+      const changes = body.data[0].changes as Array<{ changeType: string; reason: string | null }>;
+      expect(changes.map((c) => [c.changeType, c.reason])).toEqual([
+        ['creation', '段考前加開一堂總複習'],
+        ['time_change', null],
+        ['makeup', null],
+      ]);
     });
 
     // #2749 審核席：「以最後一筆停課／恢復為準」整個靠這裡依 created_at 排序 —— PostgREST 的嵌入不保證順序

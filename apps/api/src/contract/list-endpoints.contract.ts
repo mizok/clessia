@@ -276,6 +276,8 @@ const ids: Record<string, string> = {};
 let changeUser = '';
 /** beforeAll 插的家長課務異動通知（#1100 #49），afterAll 刪 */
 let changeNoteId = '';
+/** 家長孩子班上的一堂（#2924 P5 的加開契約用） */
+let childSessionRef = { id: '', date: '' };
 const parentUser: { userId: string; children: string[] } = { userId: '', children: [] };
 let publicSlug = '';
 const fill = (value: string) => value.replace(/\{\w+\}/g, (token) => ids[token] ?? token);
@@ -427,7 +429,7 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
       .neq('status', 'void');
     const { data: childSession } = await supabase
       .from('sessions')
-      .select('id')
+      .select('id, session_date')
       .in(
         'class_id',
         (childEnrollments ?? []).map((e) => e['class_id'] as string),
@@ -437,6 +439,10 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
       .limit(1)
       .maybeSingle();
     if (!childSession) throw new Error('seed 裡家長的孩子沒有課堂，課務異動通知的契約驗不到');
+    childSessionRef = {
+      id: childSession['id'] as string,
+      date: childSession['session_date'] as string,
+    };
     const { data: note, error: noteError } = await supabase
       .from('notifications')
       .insert({
@@ -562,6 +568,50 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
   // #1455：頁數超出結果（PostgREST 416 PGRST103）要是空頁 200、total 照實，不是 500／400
   // 只斷言 200：有的端點收 page 但某些模式不分頁（例：/api/meals 的單日名冊），回的就不是空的。
   // 「空頁＋total 照實」由 lib/empty-page-on-416.spec 用真的 supabase-js 驗
+  // #2924 P5：行政加開的那堂（schedule_changes 'creation'）家長收得到，原因也一起回
+  it('家長課表：加開（creation）與原因回得到', async () => {
+    const supabase = createClient(URL!, KEY!);
+    const { data: row, error } = await supabase
+      .from('schedule_changes')
+      .insert({
+        org_id: ctx.orgId,
+        session_id: childSessionRef.id,
+        change_type: 'creation',
+        reason: '契約：段考前加開',
+      })
+      .select('id')
+      .single();
+    if (error || !row) throw new Error(`插 creation 失敗：${error?.message}`);
+    const staffUser = ctx.userId;
+    ctx.userId = parentUser.userId;
+    ctx.studentScope = parentUser.children;
+    ctx.role = 'parent';
+    try {
+      const d = childSessionRef.date;
+      const res = await app.request(
+        `/api/me/sessions?childId=${ids['{child}']}&dateFrom=${d}&dateTo=${d}`,
+        {},
+        env,
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        data: Array<{
+          sessionId: string;
+          changes: Array<{ changeType: string; reason: string | null }>;
+        }>;
+      };
+      const s = body.data.find((x) => x.sessionId === childSessionRef.id);
+      expect(s?.changes).toContainEqual(
+        expect.objectContaining({ changeType: 'creation', reason: '契約：段考前加開' }),
+      );
+    } finally {
+      ctx.userId = staffUser;
+      ctx.studentScope = null;
+      ctx.role = 'admin';
+      await supabase.from('schedule_changes').delete().eq('id', row['id']).eq('org_id', ctx.orgId);
+    }
+  });
+
   it('有 page 參數的列表：page=999 也 200（不是 500／400）', async () => {
     ctx.campusScope = null;
     const paged = Object.entries(doc.paths)

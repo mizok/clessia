@@ -97,6 +97,13 @@ describe('schedule.util', () => {
       );
     });
 
+    // #2924 P5：行政加開的那堂，卡片標「加開」、詳情寫「本堂為加開的課」（原因另一行，由模板的 c.reason 出）
+    it('加開：chip「加開」排第一、詳情「本堂為加開的課」', () => {
+      const added = session({ changes: [change('creation'), change('substitute')] });
+      expect(changeLabels(added)).toEqual(['加開', '代課']);
+      expect(changeText(change('creation'), added)).toBe('本堂為加開的課');
+    });
+
     it('changeText：恢復上課寫「本堂照常上課」', () => {
       expect(changeText(change('uncancel'), uncancelled)).toBe('本堂照常上課');
     });
