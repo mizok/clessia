@@ -50,6 +50,7 @@ import {
   type ParentFormPrefill,
 } from '../parents/parent-form-dialog/parent-form-dialog.component';
 import type { ParentRelation } from '@core/parents.service';
+import { LoginLinkDialogComponent } from '@shared/components/login-link-dialog/login-link-dialog.component';
 import { ApproveRequestDialogComponent } from './approve-request-dialog/approve-request-dialog.component';
 import { TrialScheduleDialogComponent } from './trial-schedule-dialog/trial-schedule-dialog.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
@@ -148,14 +149,11 @@ const chapterOf = (item: Item): ChapterKey =>
 type KindFilter = 'enrollment' | 'trial' | 'renewal' | null;
 
 const RELATION_LABELS = { father: '父親', mother: '母親', other: '其他' } as const;
-/** 申請的關係字 → 家長關聯存的字（API 寫英文、舊 demo 資料寫中文，兩種都收） */
+/** 申請的關係字（API 寫英文）→ 家長關聯存的字 */
 const RELATION_VALUES: Record<string, ParentRelation> = {
   father: '父',
   mother: '母',
   other: '其他',
-  父: '父',
-  母: '母',
-  其他: '其他',
 };
 
 /**
@@ -492,11 +490,36 @@ export class ApplicationsPage {
     });
     ref?.onClose
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((result?: { type?: string; trialRequestId?: string | null }) => {
-        if (result?.type !== 'created') return;
-        this.markConverted(app);
-        if (result.trialRequestId) this.scheduleNewTrial(result.trialRequestId);
-      });
+      .subscribe(
+        (result?: {
+          type?: string;
+          trialRequestId?: string | null;
+          data?: { name: string };
+          loginUrl?: string | null;
+        }) => {
+          if (result?.type !== 'created') return;
+          this.markConverted(app);
+          const schedule = () => {
+            if (result.trialRequestId) this.scheduleNewTrial(result.trialRequestId);
+          };
+          // #2924 A20：同一般新增家長，建好就給登入連結／QR（設為家長的人員沒有新連結）；
+          // 試聽類關掉連結畫面再接「安排試聽」
+          if (result.loginUrl && result.data) this.openLoginLink(result.data.name, result.loginUrl, schedule);
+          else schedule();
+        },
+      );
+  }
+
+  private openLoginLink(personName: string, loginUrl: string, then: () => void): void {
+    const ref = this.dialog.open(LoginLinkDialogComponent, {
+      width: '480px',
+      modal: true,
+      showHeader: false,
+      appendTo: 'body',
+      data: { loginUrl, personName },
+    });
+    if (ref) ref.onClose.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => then());
+    else then();
   }
 
   /** 轉入成功：申請標 converted，備註補一行「已轉入」（原本的備註留著） */
