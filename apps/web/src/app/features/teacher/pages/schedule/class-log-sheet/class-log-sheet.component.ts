@@ -15,6 +15,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { ClassLogsService, type ClassLog } from '@core/class-logs.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
+import { fmtDay } from '../schedule.util';
 
 /** 開啟這個面板需要的最小資料 —— 課堂卡上都有 */
 export interface ClassLogSheetInput {
@@ -46,6 +47,8 @@ export class ClassLogSheetComponent {
   private readonly destroyRef = inject(DestroyRef);
 
   protected readonly input = this.config.data as ClassLogSheetInput;
+  /** 副標的日期：「12/9（三）」，不寫 ISO（#2924 T3） */
+  protected readonly day = fmtDay(this.input.logDate);
 
   protected readonly loading = signal(true);
   protected readonly saving = signal(false);

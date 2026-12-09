@@ -350,11 +350,18 @@ describe('A8／A9 色面待辦', () => {
 
 describe('B 週條', () => {
   const c = ctx({ now: at(21) });
-  it('B1 N 堂；已上完沒點＝漏點名點、點過＝已點名、行政負責＝未點名、還沒上完不畫', () => {
+  it('B1 N 堂；已上完沒點＝漏點名點、點過＝已點名、還沒上完不畫', () => {
     expect(weekCell([s()], 0, c)).toMatchObject({ label: '1 堂', tone: 'overdue', state: 'B1' });
     expect(weekCell([s({ takenAt: 'x' })], 0, c).tone).toBe('done');
-    expect(weekCell([s()], 0, ctx({ now: at(21), teacherLed: false })).tone).toBe('pending');
     expect(weekCell([s()], 0, ctx({ now: at(12) })).tone).toBeNull();
+  });
+  // #2924 T5（計畫席選 A）：老師負責點名才畫待點名的圓；行政點名時老師沒事可做，不放假待辦
+  it('B1 行政點名：沒點的不畫圓（不是 pending）；行政點過的照畫已點名', () => {
+    const admin = ctx({ now: at(21), teacherLed: false });
+    expect(weekCell([s()], 0, admin).tone).toBeNull();
+    expect(weekCell([s({ takenAt: 'x' })], 0, admin).tone).toBe('done');
+    // 設定讀不到（null）同行政負責
+    expect(weekCell([s()], 0, ctx({ now: at(21), teacherLed: null })).tone).toBeNull();
   });
   it('B1 補登窗外的不畫點；漏點名優先於已點名', () => {
     expect(weekCell([s({ eventDate: '2027-03-01' })], 0, c).tone).toBeNull();
@@ -411,7 +418,7 @@ describe('C 卡片', () => {
     expect(v.state).toBe('C1');
     expect(v.stateText).toBe('16 分後開始');
     expect(v.att).toBeNull();
-    expect(v.actions.map((a) => a.label)).toEqual(['寫日誌']);
+    expect(v.actions.map((a) => a.label)).toEqual(['寫聯絡簿']);
     expect(card({ session: s(), isNext: true, ctx: ctx({ now: at(18, 44) }) }).stateText).toBe(
       '還沒開始',
     );
@@ -491,7 +498,7 @@ describe('C 卡片', () => {
     expect(v.state).toBe('C4');
     expect(v.stateText).toBe('還沒開始');
     expect(v.att).toBeNull();
-    expect(v.actions.map((a) => a.label)).toEqual(['寫日誌']);
+    expect(v.actions.map((a) => a.label)).toEqual(['寫聯絡簿']);
     expect(
       card({ session: s({ eventDate: '2027-03-08', usesContactBook: true }) }).actions,
     ).toEqual([]);
@@ -620,18 +627,18 @@ describe('C8／C9 待辦句與寫入鈕', () => {
 
   it('C9a 日誌沒寫；C9b 寫了沒發布；C9c 已發布不寫、鈕「改日誌」；C9d 讀不到不寫、鈕「寫日誌」', () => {
     const past = s({ eventDate: YESTERDAY });
-    expect(card({ session: past, log: null }).todos).toEqual(['日誌沒寫']);
+    expect(card({ session: past, log: null }).todos).toEqual(['還沒寫聯絡簿']);
     const draft = card({ session: past, log: { published: false } });
-    expect(draft.todos).toEqual(['日誌寫了，還沒發布']);
-    expect(draft.actions.at(-1)?.label).toBe('改日誌');
+    expect(draft.todos).toEqual(['聯絡簿寫了，還沒發布']);
+    expect(draft.actions.at(-1)?.label).toBe('改聯絡簿');
     expect(draft.logNote).toBeNull();
     const done = card({ session: past, log: { published: true } });
     expect(done.todos).toEqual([]);
     expect(done.logNote).toBe('已發布');
-    expect(done.actions.at(-1)?.label).toBe('改日誌');
+    expect(done.actions.at(-1)?.label).toBe('改聯絡簿');
     const unknown = card({ session: past, log: undefined });
     expect(unknown.todos).toEqual([]);
-    expect(unknown.actions.at(-1)?.label).toBe('寫日誌');
+    expect(unknown.actions.at(-1)?.label).toBe('寫聯絡簿');
   });
 
   it('#2924 T1：日誌已發布卡片寫「已發布 · 通知了 N 位」；開聯絡簿的班不寫', () => {
@@ -659,7 +666,7 @@ describe('C8／C9 待辦句與寫入鈕', () => {
   it('C9a 還沒上完不寫「日誌沒寫」，但給寫日誌（老師會先寫作業）', () => {
     const v = card({ session: s({ eventDate: '2027-03-08' }), log: null });
     expect(v.todos).toEqual([]);
-    expect(v.actions.map((a) => a.label)).toEqual(['寫日誌']);
+    expect(v.actions.map((a) => a.label)).toEqual(['寫聯絡簿']);
   });
 
   it('代課進來的堂照樣給寫入鈕（前置 ①②）', () => {

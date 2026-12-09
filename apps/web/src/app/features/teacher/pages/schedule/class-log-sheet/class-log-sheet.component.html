@@ -1,14 +1,14 @@
 <!-- 共用殼 app-dialog-frame（#2290）：A6 t-schedule `dlg()`（h2＋✕；副標進內容區第一行（#2396）、sticky 底部） -->
 <app-dialog-frame [title]="input.className" (closed)="close()">
   <!-- #2396 B：哪天 -->
-  <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">{{ input.logDate }}</p>
+  <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">{{ day }}</p>
   <!--
     同一班同一天兩場課會開到同一篇（class_logs 的鍵不含時段）。
     第二場的老師必須知道自己在編輯既有內容 —— 但真正的防線是上面已經
     把內容預載進輸入框了，這句只是把它說出來。
   -->
   @if (existing()) {
-    <p class="m-0 text-[0.8rem] text-muted">本日已有日誌，你正在編輯它</p>
+    <p class="m-0 text-[0.8rem] text-muted">這天已經有聯絡簿，你正在編輯它</p>
   }
 
   @if (loading()) {
@@ -32,7 +32,7 @@
       <span class="flex items-baseline gap-2 text-[0.875rem] font-medium">
         教學紀錄
         <span class="rounded-full bg-zinc-100 px-2 py-[2px] text-[0.7rem] font-normal text-zinc-600"
-          >內部，家長看不到</span
+          >內部，家長和學生看不到</span
         >
       </span>
       <textarea
@@ -50,7 +50,7 @@
         <span
           class="rounded-full bg-warning-50 px-2 py-[2px] text-[0.7rem] font-normal text-warning-800"
         >
-          家長會看到
+          家長和學生會看到
         </span>
       </span>
       <textarea
@@ -67,7 +67,7 @@
     }
 
     @if (published()) {
-      <p class="m-0 text-[0.8rem] text-zinc-600">已發布，家長看得到「作業安排」這一欄</p>
+      <p class="m-0 text-[0.8rem] text-zinc-600">已發布，家長和學生看得到「作業安排」這一欄</p>
     }
 
     @if (confirmingDiscard()) {
@@ -93,8 +93,8 @@
         class="flex flex-col gap-3 rounded-md border border-solid border-warning-200 bg-warning-50 p-3"
       >
         <p class="m-0 text-[0.85rem] leading-[1.6] text-warning-800">
-          發布之後，<strong>家長就會看到「作業安排」這一欄</strong>，而且<strong>收不回</strong>。
-          教學紀錄不會給家長看。
+          發布之後，<strong>家長和學生就會看到「作業安排」這一欄</strong>，而且<strong>收不回</strong>。
+          教學紀錄不會給他們看。
         </p>
         <div class="flex justify-end gap-2">
           <p-button label="再想想" [text]="true" size="small" (onClick)="cancelPublish()" />
