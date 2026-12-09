@@ -33,7 +33,7 @@ describe('contactBookDays', () => {
     );
     expect(days.map((d) => [d.date, d.rows.map((r) => r.title)])).toEqual([
       ['2026-12-03', ['數學']],
-      ['2026-12-01', ['國一 A 班', '國一 B 班', '聯絡簿']],
+      ['2026-12-01', ['國一 A 班', '國一 B 班', '個人聯絡簿']],
     ]);
   });
 
@@ -44,7 +44,7 @@ describe('contactBookDays', () => {
     );
     expect(day!.rows).toEqual([
       { key: 'log:a', title: '英文', text: '背單字', classId: 'k-英文', unsigned: false },
-      { key: 'book:e1', title: '聯絡簿', text: '聯絡簿 e1', classId: null, unsigned: true },
+      { key: 'book:e1', title: '個人聯絡簿', text: '聯絡簿 e1', classId: null, unsigned: true },
     ]);
   });
 

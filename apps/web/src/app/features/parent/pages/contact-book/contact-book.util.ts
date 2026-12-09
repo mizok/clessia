@@ -5,7 +5,7 @@ export const CONTACT_BOOK_DAYS = 30;
 
 export interface ContactBookRow {
   readonly key: string;
-  /** 班名；個人聯絡簿一個孩子一本、不分班，寫「聯絡簿」 */
+  /** 班名；個人聯絡簿一個孩子一本、不分班，寫「個人聯絡簿」（#2924 S7：只寫「聯絡簿」跟班名並排看不出差在哪） */
   readonly title: string;
   readonly text: string;
   /** 點列去課表那天：作業帶班（直接開那堂），聯絡簿只帶日期 */
@@ -41,7 +41,7 @@ export function contactBookDays(
   for (const entry of book) {
     add(entry.entryDate, {
       key: `book:${entry.id}`,
-      title: '聯絡簿',
+      title: '個人聯絡簿',
       text: entry.content,
       classId: null,
       unsigned: !entry.signedAt,

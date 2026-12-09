@@ -66,14 +66,14 @@ describe('LiveRefreshButtonComponent（倒數重整鈕）', () => {
   const desktop = (el: HTMLElement) => el.querySelector('[data-testid="label"] .max-wide\\:hidden');
   const mobile = (el: HTMLElement) => el.querySelector('[data-testid="label"] .wide\\:hidden');
 
-  it('文字依秒數：桌機「25 秒後更新」、手機「25s」，每秒變；aria-label 講清楚用途', async () => {
+  it('文字依秒數：桌機「25 秒後更新」、手機「25 秒」，每秒變；aria-label 講清楚用途', async () => {
     const { fixture, q, tick } = setup();
     const el: HTMLElement = fixture.nativeElement;
     expect(desktop(el)!.textContent).toBe('30 秒後更新');
-    expect(mobile(el)!.textContent).toBe('30s');
+    expect(mobile(el)!.textContent).toBe('30 秒');
     await tick(5000);
     expect(desktop(el)!.textContent).toBe('25 秒後更新');
-    expect(mobile(el)!.textContent).toBe('25s');
+    expect(mobile(el)!.textContent).toBe('25 秒');
     expect(q('refresh')!.getAttribute('aria-label')).toBe('每 30 秒自動更新，按一下立即更新');
   });
 

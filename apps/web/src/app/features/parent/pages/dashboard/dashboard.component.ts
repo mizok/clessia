@@ -348,7 +348,7 @@ export class DashboardComponent implements OnInit {
       case 'card':
         return d.card.kind === 'log'
           ? { title: `${d.card.log.className ?? ''} 聯絡簿`, sub: dayLabel(d.card.date) }
-          : { title: '聯絡簿', sub: dayLabel(d.card.date) };
+          : { title: '個人聯絡簿', sub: dayLabel(d.card.date) };
       case 'class':
         return { title: d.cls.className, sub: slotsLabel(d.cls) };
     }

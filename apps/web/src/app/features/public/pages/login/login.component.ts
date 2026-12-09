@@ -86,6 +86,10 @@ export class LoginComponent {
       this.error.set('連線異常，請重試。若持續發生請聯繫補習班。');
       this.showRetry.set(true);
     }
+    // #2924 S4：被停用的人下一次換頁就回到這裡，要說為什麼
+    if (this.route.snapshot.queryParamMap.get('reason') === 'account-disabled') {
+      this.error.set('這個帳號已停用。需要再使用請聯絡補習班櫃檯。');
+    }
   }
 
   /** 重新整理讓 AuthService 重跑一次 /api/me —— 通常是後端偶發性的 5xx，重試就好 */

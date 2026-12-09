@@ -71,6 +71,7 @@ export class AuthService {
   private readonly _activeRole = signal<UserRole | null>(null);
   private readonly _loading = signal(true);
   private readonly _connectionError = signal(false);
+  private readonly _accountDisabled = signal(false);
 
   readonly user = this._user.asReadonly();
   readonly profile = this._profile.asReadonly();
@@ -86,6 +87,12 @@ export class AuthService {
    * 這個是 true 的話要留在原地顯示「連線異常，請重試」（見 auth.guard.ts）。
    */
   readonly connectionError = this._connectionError.asReadonly();
+
+  /**
+   * `/api/me` 回 403 `ACCOUNT_DISABLED`（帳號被行政停用，#2924 S4）。也是「確定沒登入」，
+   * 但 guard 要帶 `reason=account-disabled`，登入頁才說得出為什麼被登出，不是默默回登入頁。
+   */
+  readonly accountDisabled = this._accountDisabled.asReadonly();
 
   /**
    * 首次載入完成的訊號。**guard 靠它取代輪詢** —— 在這之前 `isAuthenticated()` 還是
@@ -157,6 +164,8 @@ export class AuthService {
         ));
 
       this._connectionError.set(false);
+      // 共用平板：上一位被停用、下一位登入成功 —— 不清的話之後登出再回來會看到「帳號已停用」
+      this._accountDisabled.set(false);
       this._user.set({ id: me.userId, email: me.email, name: me.displayName });
       this._profile.set({
         id: me.userId,
@@ -181,8 +190,11 @@ export class AuthService {
     } catch (err) {
       const status = err instanceof HttpErrorResponse ? err.status : 0;
       const confirmedUnauthenticated = status === 401 || status === 403;
+      const code =
+        err instanceof HttpErrorResponse ? (err.error as { code?: string } | null)?.code : null;
 
       this._connectionError.set(!confirmedUnauthenticated);
+      this._accountDisabled.set(status === 403 && code === 'ACCOUNT_DISABLED');
 
       if (confirmedUnauthenticated) {
         this._profile.set(null);
@@ -208,7 +220,9 @@ export class AuthService {
         new Promise<never>((_, reject) => (timer = setTimeout(reject, EARLY_ME_TIMEOUT_MS))),
       ]);
       if (res.status === 401 || res.status === 403) {
-        throw new HttpErrorResponse({ status: res.status, url: res.url });
+        // 403 的 body 帶 code（ACCOUNT_DISABLED），登入頁要靠它說明
+        const error: unknown = await res.json().catch(() => null);
+        throw new HttpErrorResponse({ status: res.status, url: res.url, error });
       }
       if (!res.ok) return null;
       return (await res.json()) as MeResponse;
@@ -414,6 +428,7 @@ export class AuthService {
     this._permissions.set([]);
     this.campusCtx.setAssigned([]);
     this._activeRole.set(null);
+    this._accountDisabled.set(false);
     localStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);
     this.router.navigate(['/login']);
   }

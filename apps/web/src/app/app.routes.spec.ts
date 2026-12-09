@@ -1,3 +1,4 @@
+import { MessageService } from 'primeng/api';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
@@ -326,11 +327,13 @@ describe('app.routes —— 學生身分走家長端，錢與申請只給家長'
         provideRouter(routes),
         provideHttpClient(),
         provideHttpClientTesting(),
+        MessageService,
         {
           provide: AuthService,
           useValue: {
             isAuthenticatedWhenReady: async () => true,
             connectionError: () => false,
+            accountDisabled: () => false,
             isAuthenticated: signal(true),
             roles: signal<UserRole[]>([role]),
             activeRole: signal<UserRole | null>(role),
