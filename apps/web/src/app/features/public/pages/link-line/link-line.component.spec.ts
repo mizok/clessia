@@ -328,9 +328,13 @@ describe('LinkLineComponent × 已經綁了什麼', () => {
 
   // 審核席二讀：部署沒掛任何登入方式時 every() 對空陣列是 true —— 不能因此說「都綁好了」
   it('零家 provider：不算全綁，是「已經登入」那一版、只有進入系統（#2924 S12）', async () => {
-    const { title, buttons } = await render([], ['credential']);
+    const { title, buttons, el } = await render([], ['credential']);
     expect(title).toBe('已經登入');
     expect(buttons).toEqual(['進入系統']);
+    // 零登入方式時這顆是唯一的出口（審核席 K3）：要真的點得出去
+    const spy = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    el.querySelector('button')!.click();
+    expect(spy).toHaveBeenCalledWith(['/select-role'], { queryParams: {} });
   });
 
   it('綁定清單還沒回來：不出任何鈕（不先畫再換掉）', async () => {
