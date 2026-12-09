@@ -24,6 +24,8 @@ export interface ClassLog {
   readonly lastEditedByName: string | null;
   /** 已發布的時間；`null` = 草稿。v1a 不寫它，只讀 */
   readonly publishedAt: string | null;
+  /** 第一次發布時通知到幾位（家長＋學生本人）；null＝未發布或通知失敗（#2924 T1） */
+  readonly notifiedCount: number | null;
 }
 
 export interface ClassLogListResponse {
@@ -65,12 +67,12 @@ export class ClassLogsService {
    * 發布之後家長端 `GET /api/me/class-logs` 就查得到這一篇的 `homework`
    * （`teachingRecord` 一律不回，那是內部的）。
    */
-  publish(id: string): Observable<{ data: ClassLog }> {
-    return this.http.post<{ data: ClassLog }>(`${this.base}/${id}/publish`, {});
+  publish(id: string): Observable<ClassLog> {
+    return this.http.post<ClassLog>(`${this.base}/${id}/publish`, {});
   }
 
   /** `PUT` 是 upsert（`onConflict: class_id,log_date`）—— 同一天存第二次是編輯不是新增 */
-  upsert(input: UpsertClassLogInput): Observable<{ data: ClassLog }> {
-    return this.http.put<{ data: ClassLog }>(this.base, input);
+  upsert(input: UpsertClassLogInput): Observable<ClassLog> {
+    return this.http.put<ClassLog>(this.base, input);
   }
 }

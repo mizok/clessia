@@ -479,6 +479,8 @@ export interface CardView {
   } | null;
   readonly tags: readonly string[];
   readonly todos: readonly string[];
+  /** 日誌已發布那句（「已發布 · 通知了 N 位」，#2924 第五輪 T1）；沒發布 `null` */
+  readonly logNote: string | null;
   readonly actions: readonly CardAction[];
 }
 
@@ -492,7 +494,8 @@ export interface CardInput {
   /** 那班那天還沒寫聯絡簿的人數；`null`＝讀不到、`undefined`＝不是選中那天 */
   readonly missing: number | null | undefined;
   /** 那班那天的日誌；`null`＝沒有、`undefined`＝讀不到 */
-  readonly log: { readonly published: boolean } | null | undefined;
+  readonly log:
+    { readonly published: boolean; readonly notifiedCount?: number | null } | null | undefined;
   /** 成績還沒登完的考試名 */
   readonly examTodos: readonly string[];
 }
@@ -563,7 +566,7 @@ export function cardView(input: CardInput): CardView {
   const tags = tagsOf(s, input.changes);
 
   if (isCancelled(s)) {
-    return { state: 'C6', stateText, att: null, tags, todos: [], actions: [] };
+    return { state: 'C6', stateText, att: null, tags, todos: [], logNote: null, actions: [] };
   }
 
   const actions: CardAction[] = [];
@@ -635,7 +638,14 @@ export function cardView(input: CardInput): CardView {
   // 沒有出勤事件就開不了名單（後端讀取時補建；停課刻意不建）：誠實關掉入口，不送 null 進去
   const usable =
     s.eventId === null ? actions.filter((a) => a.kind === 'log' || a.kind === 'book') : actions;
-  return { state, stateText, att, tags, todos, actions: usable };
+  // 通知人數讀不到（通知失敗）就只寫已發布，不寫成「通知了 0 位」
+  const logNote =
+    !s.usesContactBook && input.log?.published
+      ? typeof input.log.notifiedCount === 'number'
+        ? `已發布 · 通知了 ${input.log.notifiedCount} 位`
+        : '已發布'
+      : null;
+  return { state, stateText, att, tags, todos, logNote, actions: usable };
 }
 
 // ────────────────────────────── D 異動 ──────────────────────────────

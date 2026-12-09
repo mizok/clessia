@@ -164,7 +164,8 @@ run('聯絡簿發布通知（#2862）對真 DB', () => {
     );
 
   it('收件人：A 一位孩子一則（甲、乙），甲本人一則；B 停用、C 關掉、D 已結束、E 作廢都不收', async () => {
-    await publish();
+    // #2924 T1：回「通知了幾位」——A 兩個孩子算一位，加甲本人＝2
+    expect(await publish()).toBe(2);
     const got = await notes();
     const who = Object.fromEntries(Object.entries(fx.users).map(([k, v]) => [v, k]));
     expect(got.map((n) => [who[n.user_id], n.role])).toEqual(

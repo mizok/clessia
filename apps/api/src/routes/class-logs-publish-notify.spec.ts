@@ -1,13 +1,16 @@
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const queued = vi.hoisted(() => vi.fn(async (_c: unknown, _input: unknown) => undefined));
-vi.mock('../lib/notify-contact-book', () => ({ queueContactBookPublished: queued }));
+const queued = vi.hoisted(() =>
+  vi.fn(async (_c: unknown, _input: unknown): Promise<number | null> => 3),
+);
+vi.mock('../lib/notify-contact-book', () => ({ sendContactBookPublished: queued }));
 
 import classLogsRoute from './class-logs';
 
 /**
  * #2862：教務日誌（聯絡簿，一班一天）**第一次**發布才排通知；已發布再按一次不再排。
+ * #2924 第五輪 T1：第一次發布回 notifiedCount（通知了幾位），卡片寫「已發布・通知了 N 位」。
  * 收件人、去重、偏好在契約 contact-book-published-2862（真 DB）。
  */
 const ORG = '00000000-0000-0000-0000-0000000000aa';
@@ -77,6 +80,14 @@ describe('POST /api/class-logs/:id/publish 的發布通知（#2862）', () => {
       className: '國二數學',
       date: '2026-12-08',
     });
+    expect(((await res.json()) as { notifiedCount: number | null }).notifiedCount).toBe(3);
+  });
+
+  it('通知失敗：發布照樣成功，notifiedCount 是 null（不寫成通知了 0 位）', async () => {
+    queued.mockResolvedValueOnce(null);
+    const res = await publish(null);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { notifiedCount: number | null }).notifiedCount).toBeNull();
   });
 
   it('已經發布過再按：不再排通知', async () => {

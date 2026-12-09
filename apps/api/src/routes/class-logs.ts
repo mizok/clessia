@@ -13,7 +13,7 @@ import { classWriteScope } from '../lib/campus-write-guard';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
 import { CLASS_LOG_SELECT, toClassLogResponse } from '../lib/class-log-query';
-import { queueContactBookPublished } from '../lib/notify-contact-book';
+import { sendContactBookPublished } from '../lib/notify-contact-book';
 
 /**
  * 教務日誌（國中模式）：班級 × 日期，一班一天一篇 —— 教學紀錄 + 作業安排。
@@ -93,6 +93,8 @@ const ClassLogSchema = z
     lastEditedByName: z.string().nullable(),
     publishedAt: z.string().nullable(),
     isPublished: z.boolean(),
+    /** 第一次發布時通知到幾位（家長＋學生本人）；null＝未發布或通知失敗（#2924 T1） */
+    notifiedCount: z.number().int().nullable(),
   })
   .openapi('ClassLog');
 
@@ -413,13 +415,23 @@ app.openapi(
       waitUntilFrom(c),
     );
 
-    // #2862：第一次發布才通知家長與學生（重按發布不再發；去重鍵也擋）
+    // #2862：第一次發布才通知家長與學生（重按發布不再發；去重鍵也擋）。
+    // #2924 第五輪 T1：等它寫完，把通知了幾位寫回 notified_count（卡片「已發布・通知了 N 位」）
     if (!existing['published_at']) {
-      await queueContactBookPublished(c, {
+      const notifiedCount = await sendContactBookPublished(c, {
         classId: response.classId,
         className: response.className ?? '',
         date: response.logDate,
       });
+      if (notifiedCount !== null) {
+        const { error: countError } = await supabase
+          .from('class_logs')
+          .update({ notified_count: notifiedCount })
+          .eq('id', id)
+          .eq('org_id', orgId);
+        if (countError) console.error('[notify] 寫回 notified_count 失敗:', countError.message);
+        else return c.json({ ...response, notifiedCount }, 200);
+      }
     }
 
     return c.json(response, 200);

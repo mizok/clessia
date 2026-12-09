@@ -135,10 +135,12 @@ export class ClassLogSheetComponent {
   /** 已發布的不能再發一次（也沒必要）——後端重複呼叫會保留第一次的時間 */
   protected readonly published = computed(() => this.existing()?.publishedAt != null);
 
-  /** 要求至少一欄有內容：發布一篇空日誌對家長是純雜訊 */
+  /**
+   * 要求至少一欄有內容：發布一篇空日誌對家長是純雜訊。
+   * **第一次寫就能發**（#2924 第五輪 T1）——以前要存完再打開一次才有，老師以為存了就是發了
+   */
   protected readonly canPublish = computed(
     () =>
-      !!this.existing() &&
       !this.published() &&
       (this.teachingRecord().trim().length > 0 || this.homework().trim().length > 0),
   );
@@ -156,11 +158,11 @@ export class ClassLogSheetComponent {
 
   /**
    * 發布。**先存再發** —— 老師可能改了字才按發布，
-   * 不先存的話發出去的是他剛剛編輯前的版本，而畫面上看到的是編輯後的。
+   * 不先存的話發出去的是他剛剛編輯前的版本，而畫面上看到的是編輯後的；
+   * 第一次寫的也靠這一步才有 id。
    */
   protected confirmPublish(): void {
-    const log = this.existing();
-    if (this.saving() || !log || !this.canPublish()) return;
+    if (this.saving() || !this.canPublish()) return;
     this.saving.set(true);
     this.saveError.set(null);
 
@@ -172,7 +174,8 @@ export class ClassLogSheetComponent {
         homework: this.homework(),
       })
       .pipe(
-        switchMap(() => this.classLogs.publish(log.id)),
+        // 第一次寫的還沒有 id —— 用存檔回來的那篇
+        switchMap((saved) => this.classLogs.publish(saved.id)),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({

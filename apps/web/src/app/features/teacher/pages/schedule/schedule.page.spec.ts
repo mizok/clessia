@@ -70,6 +70,12 @@ interface Opts {
   responsible?: 'admin' | 'teacher';
   settingsFail?: boolean;
   date?: string;
+  logs?: {
+    classId: string;
+    logDate: string;
+    publishedAt: string | null;
+    notifiedCount: number | null;
+  }[];
 }
 
 describe('SchedulePage', () => {
@@ -102,7 +108,7 @@ describe('SchedulePage', () => {
     );
     spies.summary = or('summary', () => of({ data: o.summary ?? [], meta: { total: 0 } }));
     spies.missing = or('missing', () => of({ data: [] }));
-    spies.logs = or('logs', () => of({ data: [] }));
+    spies.logs = or('logs', () => of({ data: o.logs ?? [] }));
     spies.exams = or('exams', () => of({ data: [], meta: { total: 0 } }));
     spies.changes = or('changes', () =>
       of({
@@ -282,6 +288,24 @@ describe('SchedulePage', () => {
         if (k === key) expect(v.mock.calls.length, k).toBe(counts[k]! + 1);
         else expect(v.mock.calls.length, k).toBe(counts[k]);
       }
+    });
+
+    // #2924 第五輪 T1：發布後卡片寫「已發布 · 通知了 N 位」，重整後也看得到（讀 class_logs.notified_count）
+    it('日誌已發布：卡片寫「已發布 · 通知了 N 位」，不列「日誌寫了，還沒發布」', async () => {
+      await setup({
+        sessions: [s({ eventDate: '2027-03-04', usesContactBook: false })],
+        date: '2027-03-04',
+        logs: [
+          {
+            classId: 'c1',
+            logDate: '2027-03-04',
+            publishedAt: '2027-03-04T10:00:00Z',
+            notifiedCount: 12,
+          },
+        ],
+      });
+      expect(text()).toContain('已發布 · 通知了 12 位');
+      expect(text()).not.toContain('日誌寫了，還沒發布');
     });
 
     it('E3 誰負責點名讀不到：列「誰負責點名」、沒有漏點名與點名鈕；重試只重讀設定', async () => {

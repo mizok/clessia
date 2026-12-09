@@ -336,6 +336,9 @@
                     }
                   </p>
                 }
+                @if (v.logNote; as note) {
+                  <p class="m-0 mt-2 text-md text-zinc-600" data-part="log-note">{{ note }}</p>
+                }
               </div>
               @if (v.actions.length > 0) {
                 <div

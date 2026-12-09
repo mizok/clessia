@@ -111,10 +111,6 @@
   }
   <ng-container dialogFoot>
     @if (!loading() && !loadError()) {
-      <!--
-        v1a 只有存檔。**沒有發布按鈕，也不是 disabled** —— 發布不可逆，
-        而家長端讀取與 LINE 推播在 v1b 之前都不存在。
-      -->
       <p-button label="取消" [text]="true" size="small" (onClick)="close()" />
       <p-button
         label="存檔"

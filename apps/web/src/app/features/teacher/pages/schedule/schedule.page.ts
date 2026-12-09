@@ -325,7 +325,9 @@ export class SchedulePage implements OnInit {
             ? undefined
             : (() => {
                 const log = logs.find((l) => l.classId === session.classId && l.logDate === date);
-                return log ? { published: !!log.publishedAt } : null;
+                return log
+                  ? { published: !!log.publishedAt, notifiedCount: log.notifiedCount }
+                  : null;
               })(),
         examTodos: exams?.get(`${session.classId}|${date}`) ?? [],
       }),
