@@ -643,6 +643,17 @@ describe('C8／C9 待辦句與寫入鈕', () => {
       '已發布 · 通知了 0 位',
     );
     expect(card({ session: past, log: null }).logNote).toBeNull();
+    // 審核 L3：人數是 null（通知失敗）只寫已發布，不能變成「通知了 null 位」
+    expect(card({ session: past, log: { published: true, notifiedCount: null } }).logNote).toBe(
+      '已發布',
+    );
+    // 審核 L4：開聯絡簿的班（國小模式）不出日誌那句
+    expect(
+      card({
+        session: s({ eventDate: YESTERDAY, usesContactBook: true }),
+        log: { published: true, notifiedCount: 5 },
+      }).logNote,
+    ).toBeNull();
   });
 
   it('C9a 還沒上完不寫「日誌沒寫」，但給寫日誌（老師會先寫作業）', () => {

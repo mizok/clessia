@@ -18,6 +18,9 @@ const CAMPUS = '00000000-0000-0000-0000-0000000000c1';
 const CLASS = '00000000-0000-0000-0000-0000000000e3';
 const ROW = '00000000-0000-0000-0000-0000000000e4';
 
+/** 每次 `.update(payload)` 記下來：通知失敗時不能寫回 notified_count（審核 N4） */
+const updates: Array<Record<string, unknown>> = [];
+
 function fakeDb(rows: Record<string, Array<Record<string, unknown>>>) {
   const make = (table: string) => {
     const data = rows[table] ?? [];
@@ -30,6 +33,11 @@ function fakeDb(rows: Record<string, Array<Record<string, unknown>>>) {
     const builder: Record<string, unknown> = new Proxy(terminal, {
       get(target, prop: string) {
         if (prop in target) return (target as Record<string, unknown>)[prop];
+        if (prop === 'update')
+          return (payload: Record<string, unknown>) => {
+            updates.push(payload);
+            return builder;
+          };
         return () => builder;
       },
     });
@@ -69,7 +77,10 @@ async function publish(publishedAt: string | null) {
 }
 
 describe('POST /api/class-logs/:id/publish 的發布通知（#2862）', () => {
-  beforeEach(() => queued.mockClear());
+  beforeEach(() => {
+    queued.mockClear();
+    updates.length = 0;
+  });
 
   it('草稿第一次發布：排一次通知，帶班、班名、日期', async () => {
     const res = await publish(null);
@@ -81,6 +92,7 @@ describe('POST /api/class-logs/:id/publish 的發布通知（#2862）', () => {
       date: '2026-12-08',
     });
     expect(((await res.json()) as { notifiedCount: number | null }).notifiedCount).toBe(3);
+    expect(updates).toContainEqual({ notified_count: 3 });
   });
 
   it('通知失敗：發布照樣成功，notifiedCount 是 null（不寫成通知了 0 位）', async () => {
@@ -88,6 +100,7 @@ describe('POST /api/class-logs/:id/publish 的發布通知（#2862）', () => {
     const res = await publish(null);
     expect(res.status).toBe(200);
     expect(((await res.json()) as { notifiedCount: number | null }).notifiedCount).toBeNull();
+    expect(updates.some((u) => 'notified_count' in u)).toBe(false);
   });
 
   it('已經發布過再按：不再排通知', async () => {
