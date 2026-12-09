@@ -2929,13 +2929,18 @@ describe('SessionsPage', () => {
                 }) as Session,
             ),
           );
-        // 先讓舊週（4/13）的小字定下來
-        sessionsServiceMock.list.mockReturnValueOnce(of(week('2026-04-13', 2)) as never);
+        // 先讓舊週的小字與「最滿」那行定下來（選中的是 4/15，課也排在 4/15）
+        sessionsServiceMock.list
+          .mockReturnValueOnce(of(week('2026-04-15', 2)) as never) // 小字（整週）
+          .mockReturnValueOnce(of(week('2026-04-15', 2)) as never); // 課表（那天）
         (component as unknown as { loadSessions: (q?: boolean) => void }).loadSessions(true);
         fixture.detectChanges();
         await fixture.whenStable();
         fixture.detectChanges();
-        expect(k().stripCaption(new Date(2026, 3, 13))[0]).toBe('2 堂');
+        expect(k().stripCaption(new Date(2026, 3, 15))[0]).toBe('2 堂');
+        // 審核 S7：「最滿」那行換週前就在（同一個元素換字），而且沒掛 appTextSwap
+        expect(el().querySelector('[data-testid="peak-line"]')?.textContent).toContain('今天最滿');
+        expect(el().querySelector('[data-testid="peak-line"] [apptextswap]')).toBeNull();
         const h1 = el().querySelector('app-page-open h1') as HTMLElement;
         const oldTitle = headline()!;
         const nums = () =>
@@ -2952,7 +2957,7 @@ describe('SessionsPage', () => {
         fixture.detectChanges();
         // 點下去到資料回來：舊週原封不動（日期條、小字、標題）
         expect(nums()[0]).toBe('4/13');
-        expect(k().stripCaption(new Date(2026, 3, 13))[0]).toBe('2 堂');
+        expect(k().stripCaption(new Date(2026, 3, 15))[0]).toBe('2 堂');
         expect(headline()).toBe(oldTitle);
 
         strip.next(week('2026-04-20', 3));
@@ -2970,13 +2975,36 @@ describe('SessionsPage', () => {
         // 沒有舊字節點：h1 旁、最滿那行裡都沒有舊週字的複本
         const all = el().querySelector('app-page-open')!.textContent!;
         expect(all).not.toContain(oldTitle.slice(0, 8));
-        expect(el().querySelector('[data-testid="peak-line"]')!.textContent).not.toContain('4/15');
+        expect(el().querySelector('[data-testid="peak-line"]')!.textContent).not.toContain('今天');
         expect(animated).not.toContain(h1);
         expect(animated.some((n) => n.closest('[data-testid="peak-line"]') !== null)).toBe(false);
       } finally {
         delete proto.animate;
         vi.unstubAllGlobals();
       }
+    });
+
+    // #2925 審核 S2／S8：選中底線——同一週切日點了立刻跟；跨週要等資料（或過 300ms）才跳到新週那天
+    it('選中格：同週切日立刻換到點的那天；跨週資料回來前還在舊週那天', async () => {
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const selected = () =>
+        el()
+          .querySelector('[data-part="dtabs"] button[aria-current="date"] b.max-wide\\:hidden')
+          ?.textContent?.trim();
+      expect(selected()).toBe('4/15');
+
+      sessionsServiceMock.list.mockReturnValueOnce(new Subject() as never);
+      k().setDay(new Date(2026, 3, 17));
+      fixture.detectChanges();
+      expect(md(k().day())).toBe('4/15'); // 資料還沒回來
+      expect(selected()).toBe('4/17');
+
+      sessionsServiceMock.list.mockReturnValueOnce(new Subject() as never);
+      k().shiftWeek(1);
+      fixture.detectChanges();
+      expect(md(k().pendingDay())).toBe('4/20');
+      expect(selected()).toBe('4/15');
     });
 
     it('門檻：換週後 200ms 還在讀，色面不灰、不出骨架、標題照舊；回來一拍換', async () => {
@@ -3103,6 +3131,13 @@ describe('SessionsPage', () => {
         .mockReturnValueOnce(of(makeListResponse()) as never);
       k().shiftWeek(1);
       expect(md(k().day())).toBe('4/20');
+      expect(k().stripCaption(new Date(2026, 3, 20))).toEqual(['—']);
+      // #2925 審核 S9：失敗那週也要記成「小字是這週的」——下一次換週資料回來前，日期條還是這週，
+      // 小字照舊是「—」，不能因為以為小字是更早那週的而變成空白
+      sessionsServiceMock.list
+        .mockReturnValueOnce(new Subject() as never)
+        .mockReturnValueOnce(new Subject() as never);
+      k().shiftWeek(1);
       expect(k().stripCaption(new Date(2026, 3, 20))).toEqual(['—']);
     });
 
