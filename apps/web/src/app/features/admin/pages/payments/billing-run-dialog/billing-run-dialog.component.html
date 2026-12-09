@@ -1,5 +1,5 @@
 <!-- 整批開帳（開帳入口搬家 12-07；擁有者 12-08 定名）：挑一筆 → 預覽 → 確認。逐字文案見 specs/admin/finance/payments.md「開帳單」 -->
-<app-dialog-frame title="整批開帳" (closed)="close()">
+<app-dialog-frame [title]="title" (closed)="close()">
   @if (result(); as done) {
     <div class="flex flex-col gap-4" data-testid="run-result">
       <p class="m-0 text-lg font-semibold text-zinc-900 tabular-nums" data-testid="run-done">
@@ -170,6 +170,15 @@
     <p class="m-0 text-xs leading-relaxed text-zinc-600">
       可以重複按：已經開過帳單的不會再開，之後補登的便當下次會一起開。
     </p>
+    @if (campusName) {
+      <!-- #2924 A2：只開頂欄這間分校（學費與餐費），按鈕正上方講清楚 -->
+      <app-inline-notice
+        severity="warning"
+        [dismissible]="false"
+        [summary]="campusLine"
+        data-testid="run-campus"
+      />
+    }
   }
   <ng-container dialogFoot>
     @if (result(); as done) {

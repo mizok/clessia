@@ -330,6 +330,36 @@ run('帳務作業看分校範圍（#2493）', () => {
     expect(await march(fx.sX)).toEqual([]);
   });
 
+  // #2924 A2（擁有者 12-09 裁）：整批開帳只開頂欄那間分校。不受限管理員帶 ?campusId= 也只開那間的學費與餐費
+  it('POST run?campusId=：不受限指 C2 只開乙（學費＋餐費），甲的帳單與便當沒被動；再指 C1 才開甲', async () => {
+    const may = async (studentId: string) =>
+      (
+        await q<{ type: string; n: number }>(
+          `select ii.type, count(*)::int n from invoice_items ii join invoices i on i.id = ii.invoice_id
+            where i.student_id = $1 and ii.period_month = '2026-05-01' group by ii.type`,
+          [studentId],
+        )
+      )
+        .map((r) => `${r.type}:${r.n}`)
+        .sort();
+    await q(
+      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, s, date '2026-05-04', true, true, 65 from unnest($2::uuid[]) s`,
+      [ctx.orgId, [fx.sA, fx.sX]],
+    );
+    const c2 = await call('all', 'POST', `?campusId=${fx.c2}`, { periodMonth: '2026-05' });
+    expect(c2.status).toBe(200);
+    expect(c2.body['invoicesCreated']).toBe(1);
+    expect(await may(fx.sX)).toEqual(['meal:1', 'tuition:1']);
+    expect(await may(fx.sA)).toEqual([]);
+    const c1 = await call('all', 'POST', `?campusId=${fx.c1}`, { periodMonth: '2026-05' });
+    expect(c1.body['invoicesCreated']).toBe(1);
+    expect(await may(fx.sA)).toEqual(['meal:1', 'tuition:1']);
+    // 受限 C1 指名 C2 是越權
+    const widened = await call('c1', 'POST', `?campusId=${fx.c2}`, { periodMonth: '2026-05' });
+    expect(widened.status).toBe(403);
+  });
+
   it('POST run：不受限補開乙；甲不重複開（防過度擋、冪等）', async () => {
     const r = await call('all', 'POST', '', { periodMonth: '2026-03' });
     expect(r.status).toBe(200);

@@ -546,6 +546,8 @@ app.openapi(
           },
         },
       },
+      // 整批開帳只開頂欄那間分校（#2924 A2，擁有者 12-09 裁）：同 preview，只能縮小權限範圍
+      query: z.object({ campusId: DbUuidSchema.optional() }),
     },
     responses: {
       200: {
@@ -591,7 +593,7 @@ app.openapi(
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
     const userId = c.get('userId');
-    const scope = getCampusScope(c);
+    const scope = campusFilterIds(getCampusScope(c), c.req.valid('query').campusId);
     const body = c.req.valid('json');
 
     // 開帳的寫入一律經 pool（每位學生一筆交易，#1943）。pool 不在就 500，**不退回沒有交易的舊寫法**
