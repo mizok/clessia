@@ -77,14 +77,16 @@
                   <span class="text-[15px] font-medium text-zinc-900">{{ student.name }}</span>
                   <span class="text-sm text-zinc-500">{{ getGradeLabel(student.grade) }}</span>
                 </div>
-                <p-button
-                  label="報名班級"
-                  icon="pi pi-plus"
-                  severity="secondary"
-                  size="small"
-                  [loading]="enrollingStudentId() === student.id"
-                  (onClick)="openClassPicker(student)"
-                />
+                @if (canEnroll) {
+                  <p-button
+                    label="報名班級"
+                    icon="pi pi-plus"
+                    severity="secondary"
+                    size="small"
+                    [loading]="enrollingStudentId() === student.id"
+                    (onClick)="openClassPicker(student)"
+                  />
+                }
               </li>
             }
           </ul>

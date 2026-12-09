@@ -1,4 +1,5 @@
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
+import { AuthService } from '@core/auth.service';
 import { DatePipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
@@ -109,6 +110,8 @@ export class EnrollmentsPage {
   readonly page = input.required<RouteObj>();
 
   private readonly enrollmentsService = inject(EnrollmentsService);
+  /** 報名 API 要 manage_students（#2924 A3）：沒有就不畫「直接報名」 */
+  protected readonly canEnroll = inject(AuthService).hasPermission('manage_students');
   /** 分校跟頂欄走（#1138）：頁內分校下拉拿掉 */
   private readonly campusCtx = inject(CampusContextService);
   private readonly router = inject(Router);

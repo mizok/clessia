@@ -7,6 +7,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { AuthService } from '@core/auth.service';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AutoCompleteModule, type AutoCompleteCompleteEvent } from 'primeng/autocomplete';
@@ -67,6 +68,8 @@ export class ParentDetailDialogComponent implements OnInit {
   private readonly viewTransition = injectViewTransition();
   private readonly ref = inject(DynamicDialogRef);
   private readonly parentsService = inject(ParentsService);
+  /** 報名 API 要 manage_students（#2924 A3）：沒有就不畫「報名班級」 */
+  protected readonly canEnroll = inject(AuthService).hasPermission('manage_students');
   private readonly dialogService = inject(DialogService);
   private readonly overlayContainerService = inject(OverlayContainerService);
   private readonly studentsService = inject(StudentsService);

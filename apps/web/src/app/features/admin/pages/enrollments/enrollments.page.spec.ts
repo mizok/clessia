@@ -5,6 +5,7 @@ import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { FeeTemplatesService } from '@core/fee-templates.service';
 import { NEVER, Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
+import { AuthService } from '@core/auth.service';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 
@@ -58,7 +59,15 @@ function enrollment(overrides: Partial<Enrollment> = {}): Enrollment {
   };
 }
 
+/** 報名入口依 manage_students 畫不畫（#2924 A3） */
+let permissions = ['manage_students'];
+const authStub = { hasPermission: (p: string) => permissions.includes(p) };
+
 describe('EnrollmentsPage', () => {
+  afterEach(() => {
+    permissions = ['manage_students'];
+  });
+
   let fixture: ComponentFixture<EnrollmentsPage>;
   let component: EnrollmentsPage;
 
@@ -119,6 +128,7 @@ describe('EnrollmentsPage', () => {
     await TestBed.configureTestingModule({
       imports: [EnrollmentsPage],
       providers: [
+        { provide: AuthService, useValue: authStub },
         {
           provide: EnrollmentsService,
           useValue: { list: listMock, getEventCounts: countsMock, updateStatus: updateStatusMock },
@@ -177,6 +187,7 @@ describe('EnrollmentsPage', () => {
     await TestBed.configureTestingModule({
       imports: [EnrollmentsPage],
       providers: [
+        { provide: AuthService, useValue: authStub },
         { provide: EnrollmentsService, useValue: { list: listMock, getEventCounts: countsMock } },
         { provide: MessageService, useValue: { add: messageAdd } },
         { provide: StudentsService, useValue: { list: studentsListMock } },
@@ -368,6 +379,7 @@ describe('EnrollmentsPage', () => {
     await TestBed.configureTestingModule({
       imports: [EnrollmentsPage],
       providers: [
+        { provide: AuthService, useValue: authStub },
         { provide: EnrollmentsService, useValue: { list: listMock, getEventCounts: countsMock } },
         { provide: MessageService, useValue: { add: messageAdd } },
         { provide: StudentsService, useValue: { list: studentsListMock } },
@@ -949,6 +961,13 @@ describe('EnrollmentsPage', () => {
       items()[1].command!();
       expect(updateStatusMock).not.toHaveBeenCalled();
     });
+  });
+
+  // #2924 A3：報名 API 要 manage_students，只有 basic_operations 的不畫「直接報名」
+  it('沒有 manage_students：不畫「直接報名」', async () => {
+    permissions = ['basic_operations'];
+    await setup();
+    expect(q('direct-enroll')).toBeNull();
   });
 
   it('直接報名（#1314 EN2）：工具列的按鈕打開對話框，報名成功回第一頁重抓', async () => {

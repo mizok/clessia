@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
+import { AuthService } from '@core/auth.service';
 import { provideHttpClient } from '@angular/common/http';
 import { provideRouter, Router } from '@angular/router';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -13,7 +14,15 @@ import { OverlayContainerService } from '@core/overlay-container.service';
 
 import { ParentDetailDialogComponent } from './parent-detail-dialog.component';
 
+/** 報名入口依 manage_students 畫不畫（#2924 A3） */
+let permissions = ['manage_students'];
+const authStub = { hasPermission: (p: string) => permissions.includes(p) };
+
 describe('ParentDetailDialogComponent', () => {
+  afterEach(() => {
+    permissions = ['manage_students'];
+  });
+
   let fixture: ComponentFixture<ParentDetailDialogComponent>;
 
   const parentDetail: ParentDetail = {
@@ -70,6 +79,7 @@ describe('ParentDetailDialogComponent', () => {
     await TestBed.configureTestingModule({
       imports: [ParentDetailDialogComponent],
       providers: [
+        { provide: AuthService, useValue: authStub },
         {
           provide: DynamicDialogConfig,
           useValue: {
@@ -117,6 +127,16 @@ describe('ParentDetailDialogComponent', () => {
     expect(text).toContain('王小明');
     expect(text).toContain('小五');
     expect(text).toContain('報名班級');
+  });
+
+  // #2924 A3：報名 API 要 manage_students，只有 basic_operations 的不畫「報名班級」
+  it('沒有 manage_students：孩子列上沒有「報名班級」', () => {
+    permissions = ['basic_operations'];
+    const other = TestBed.createComponent(ParentDetailDialogComponent);
+    other.detectChanges();
+    const text = other.nativeElement.textContent as string;
+    expect(text).toContain('王小明');
+    expect(text).not.toContain('報名班級');
   });
 
   // 報名一律開單（12-07）：選好班不再直接建報名，改開直接報名對話框（預填學生＋班）開單；

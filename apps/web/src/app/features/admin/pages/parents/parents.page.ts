@@ -112,7 +112,11 @@ import { IdentityChipComponent } from '../identity-chip/identity-chip.component'
 export class ParentsPage implements OnInit {
   /** 主要行動。**寫成 readonly property 不是模板裡的物件字面量** ——
    *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
-  protected readonly primaryAction: PageAction = { label: '新增家長', icon: 'pi pi-plus' };
+  /** 新增、匯入家長的 API 要 manage_students（#2924 A4）：沒有就不畫那兩顆，同 #2867 */
+  protected readonly canManage = inject(AuthService).hasPermission('manage_students');
+  protected readonly primaryAction: PageAction | null = this.canManage
+    ? { label: '新增家長', icon: 'pi pi-plus' }
+    : null;
 
   private readonly parentsService = inject(ParentsService);
   private readonly auth = inject(AuthService);
