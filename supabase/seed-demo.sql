@@ -1083,12 +1083,13 @@ BEGIN
     JOIN public.enrollments en ON en.student_id = st.id AND en.class_id = v_cls[2];
 
   FOR r IN SELECT * FROM (VALUES
-      ('enrollment', 'new',       '江小姐', '0912-345-678', '母', '江品希', 'J1', '實踐國中', 8,    NULL::text, 3),
-      ('trial',      'new',       '謝先生', '0921-765-432', '父', '謝語辰', 'P6', '興隆國小', 5,    NULL, 30),
-      ('trial',      'contacted', '蔡太太', '0933-222-111', '母', '蔡亦安', 'J3', '景美國中', 12,   '已電話聯絡，週六來試聽', 70),
-      ('enrollment', 'converted', '彭國峰', '0955-888-777', '父', '彭立宇', 'J1', '木柵國中', 10,   '已建立報名', 200),
-      ('enrollment', 'rejected',  '吳小姐', '0966-101-202', '母', '吳品妤', 'J3', '景美國中', 1,    '名額已滿，已介紹候補', 260),
-      ('trial',      'spam',      'test',   'aaa@aaa.aa',   '其他', 'aaa',  'J1', 'aaa',      NULL, NULL, 400)
+      ('enrollment', 'new',       '江小姐', '0912-345-678', 'mother', '江品希', 'J1', '實踐國中', 8,    NULL::text, 3),
+      ('trial',      'new',       '謝先生', '0921-765-432', 'father', '謝語辰', 'P6', '興隆國小', 5,    NULL, 30),
+      ('trial',      'contacted', '蔡太太', '0933-222-111', 'mother', '蔡亦安', 'J3', '景美國中', 12,   '已電話聯絡，週六來試聽', 70),
+      ('enrollment', 'converted', '彭國峰', '0955-888-777', 'father', '彭立宇', 'J1', '木柵國中', 10,   '已建立報名', 200),
+      ('enrollment', 'rejected',  '吳小姐', '0966-101-202', 'mother', '吳品妤', 'J3', '景美國中', 1,    '名額已滿，已介紹候補', 260),
+      ('trial',      'spam',      'test',   'aaa@aaa.aa',   'other', 'aaa',  'J1', 'aaa',      NULL, NULL, 400)
+    -- rel 寫 API 存的英文值（father／mother／other）；寫中文的話申請卡變「江小姐（）」（#2924 A20）
     ) AS x(kind, status, pname, contact, rel, sname, grade, school, cls, staff_note, ago_h) LOOP
     INSERT INTO public.public_applications (org_id, kind, status, parent_name, parent_email, parent_phone,
                                             parent_relation, student_name, student_grade, student_school,

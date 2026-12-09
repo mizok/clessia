@@ -12,6 +12,7 @@ import {
 } from '@core/public-applications.service';
 import { ParentRequestsService, type ParentRequest } from '@core/parent-requests.service';
 import { AuthService } from '@core/auth.service';
+import { LoginLinkDialogComponent } from '@shared/components/login-link-dialog/login-link-dialog.component';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { BillingPeriodsService } from '@core/billing-periods.service';
@@ -278,14 +279,14 @@ describe('ApplicationsPage（#1245）', () => {
     expect(service.update).not.toHaveBeenCalled();
   });
 
-  it('「建立家長」試聽類：帶課程與班、方便時段、留言，不帶報名；中文關係字照收', async () => {
+  it('「建立家長」試聽類：帶課程與班、方便時段、留言，不帶報名', async () => {
     const { fixture, dialog } = await setup();
 
     (fixture.componentInstance as any).createParent(
       app({
         kind: 'trial',
         preferredTimes: '週三晚上',
-        parent: { name: '王爸爸', email: null, phone: '0912345678', relation: '父' as never },
+        parent: { name: '王爸爸', email: null, phone: '0912345678', relation: 'father' },
       }),
     );
 
@@ -340,6 +341,47 @@ describe('ApplicationsPage（#1245）', () => {
     expect(service.update).toHaveBeenCalledWith('a1', { status: 'converted', staffNote: '已轉入' });
     expect(parents.list).toHaveBeenCalledWith({ group: 'pending', kind: 'trial' });
     expect(openSchedule).toHaveBeenCalledWith(trial);
+  });
+
+  // #2924 A20：轉入完同一般新增家長，給登入連結／QR；試聽類關掉連結畫面才接「安排試聽」
+  it('轉入成功有登入連結：開登入連結畫面（帶家長名）；試聽類關掉它才開「安排試聽」', async () => {
+    const { fixture, parents, dialog } = await setup();
+    const trial = req({ id: 'tr-new', kind: 'trial', status: 'pending' });
+    parents.list.mockReturnValue(of({ data: [trial], campusCounts: null }));
+    const linkClosed = new Subject<void>();
+    dialog.open
+      .mockReturnValueOnce({
+        onClose: of({
+          type: 'created',
+          trialRequestId: 'tr-new',
+          data: { name: '江小姐' },
+          loginUrl: 'https://x/join?t=1',
+        }),
+      })
+      .mockReturnValueOnce({ onClose: linkClosed });
+    const page = fixture.componentInstance as any;
+    const openSchedule = vi.spyOn(page, 'openSchedule').mockImplementation(() => undefined);
+
+    page.createParent(app({ kind: 'trial' }));
+
+    expect(dialog.open).toHaveBeenCalledTimes(2);
+    expect(dialog.open.mock.calls[1][0]).toBe(LoginLinkDialogComponent);
+    expect(dialog.open.mock.calls[1][1].data).toEqual({
+      loginUrl: 'https://x/join?t=1',
+      personName: '江小姐',
+    });
+    expect(openSchedule).not.toHaveBeenCalled();
+    linkClosed.next();
+    expect(openSchedule).toHaveBeenCalledWith(trial);
+  });
+
+  it('設為家長的人員（沒有新連結）：不開登入連結畫面', async () => {
+    const { fixture, dialog } = await setup();
+    dialog.open.mockReturnValueOnce({
+      onClose: of({ type: 'created', trialRequestId: null, data: { name: '王媽媽' }, loginUrl: null }),
+    });
+    (fixture.componentInstance as any).createParent(app());
+    expect(dialog.open).toHaveBeenCalledTimes(1);
   });
 
   it('取消（沒建）：不改申請', async () => {
