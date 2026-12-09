@@ -1651,6 +1651,27 @@ describe('POST /api/parents —— 把本機構教職員設為家長（#1844）'
     },
   );
 
+  // #2924 S3 同一個洞：Better Auth 實際回「User already exists」，原本落到 400「建立帳號失敗」
+  it('沒對到既有帳號、createUser 回「User already exists」→ 409：填 Email／只填手機各一句', async () => {
+    authState.createUserError = 'User already exists. Use another email.';
+    try {
+      const byEmail = await post({});
+      expect(byEmail.res.status).toBe(409);
+      expect(byEmail.json).toMatchObject({
+        error: '這個 Email 已經有帳號，換一個',
+        code: 'DUPLICATE_EMAIL',
+      });
+      const byPhone = await post({ email: undefined, phone: '0912345678' });
+      expect(byPhone.res.status).toBe(409);
+      expect(byPhone.json).toMatchObject({
+        error: '這支手機已經有帳號，換一支',
+        code: 'DUPLICATE_PHONE',
+      });
+    } finally {
+      authState.createUserError = null;
+    }
+  });
+
   it('兩個人同時把同一個帳號設為家長：後到的撞唯一鍵 → 409 PARENT_ALREADY_EXISTS，不是 500', async () => {
     teacher();
     pgState.parentInsert23505 = true;
@@ -1864,6 +1885,15 @@ describe('POST /batch-import —— retry 路徑驗範圍、學生＋關聯一�
       'COMMIT',
     ]);
     expect(writes.filter((w) => /students|parent_student_relations/.test(w))).toEqual([]);
+  });
+
+  // #2924 S3 同一個洞：Better Auth 實際回「User already exists」也要走 retry 對既有家長，不是整筆失敗
+  it('createUser 回「User already exists」→ 一樣走 retry 對到既有家長', async () => {
+    authState.createUserError = 'User already exists. Use another email.';
+    const { body } = await importOne(null);
+    expect(body.results).toEqual([
+      expect.objectContaining({ status: 'success', parentId: EXISTING }),
+    ]);
   });
 
   it('查重複學生只查本 org 的學生（#1845 順手修）', async () => {

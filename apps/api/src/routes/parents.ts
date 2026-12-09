@@ -860,6 +860,13 @@ app.openapi(
       if (isDuplicateUsernameError(msg)) {
         return c.json({ error: '此手機已被使用', code: 'DUPLICATE_PHONE' }, 409);
       }
+      // Better Auth 撞到既有 email 回「User already exists」（#2924 S3 同一個洞）。只填手機時 email 是手機產生的佔位，
+      // 撞到＝這支手機已經有帳號
+      if (/user already exists/i.test(msg)) {
+        return isPhoneOnly
+          ? c.json({ error: '這支手機已經有帳號，換一支', code: 'DUPLICATE_PHONE' }, 409)
+          : c.json({ error: '這個 Email 已經有帳號，換一個', code: 'DUPLICATE_EMAIL' }, 409);
+      }
       console.error('[parents] 建立帳號失敗（非預期）:', error);
       return c.json({ error: msg || '建立帳號失敗', code: 'CREATE_AUTH_USER_FAILED' }, 400);
     }
@@ -2173,7 +2180,11 @@ app.openapi(
           } catch (authErr) {
             const msg = authErr instanceof Error ? authErr.message : String(authErr);
             // Better Auth 可能因為 duplicate 拋錯，嘗試再查一次
-            if (isDuplicateEmailError(msg) || isDuplicateUsernameError(msg)) {
+            if (
+              isDuplicateEmailError(msg) ||
+              isDuplicateUsernameError(msg) ||
+              /user already exists/i.test(msg) // Better Auth 實際的說法（#2924 S3）
+            ) {
               const orParts: string[] = [];
               // rowAuthEmail 涵蓋真實 email 或 placeholder（phone@phone.internal）
               orParts.push(buildPostgrestEq('email', rowAuthEmail));
