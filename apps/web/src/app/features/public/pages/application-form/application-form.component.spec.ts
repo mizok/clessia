@@ -1,7 +1,7 @@
 import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { vi } from 'vitest';
 
@@ -158,6 +158,34 @@ describe('ApplicationFormComponent', () => {
     );
     // 試聽不寫學費與名額
     expect(text()).not.toContain('剩 2 位');
+  });
+
+  // #2924 第五輪 U2：互跳的連結帶 #form，手機點了直接是那頁的表單面
+  it('試聽表單的「填報名表」、報名表單的「試聽申請表單」都帶 #form', async () => {
+    const trial = await setup('trial');
+    const link = (label: string) =>
+      [...(trial.fixture.nativeElement as HTMLElement).querySelectorAll('a')].find((a) =>
+        a.textContent?.includes(label),
+      )!;
+    expect(link('填報名表').getAttribute('href')).toBe('/enrollment#form');
+    TestBed.resetTestingModule();
+    const enroll = await setup('enrollment');
+    const a = [...(enroll.fixture.nativeElement as HTMLElement).querySelectorAll('a')].find((x) =>
+      x.textContent?.includes('試聽申請表單'),
+    )!;
+    expect(a.getAttribute('href')).toBe('/trial#form');
+  });
+
+  // 審核 U7：互跳連結要帶 publicForm state，返回列才會 location.back() 回到剛剛那張表單
+  it('點試聽表單的「填報名表」：導航帶 publicForm state（返回回到原表單）', async () => {
+    const { fixture } = await setup('trial');
+    const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    [...(fixture.nativeElement as HTMLElement).querySelectorAll('a')]
+      .find((a) => a.textContent?.includes('填報名表'))!
+      .click();
+    expect(nav).toHaveBeenCalledTimes(1);
+    expect(String(nav.mock.calls[0]![0])).toBe('/enrollment#form');
+    expect(nav.mock.calls[0]![1]).toMatchObject({ state: { publicForm: true } });
   });
 
   it('不顯示課程封面（擁有者 12-08，試聽與報名都是）', async () => {

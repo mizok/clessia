@@ -3,7 +3,7 @@ title: 公開試聽申請、我要報名表單照 A6（設計稿）
 summary: 公開試聽申請、我要報名表單照 A6，已全部實作上線（#1637；實作單 #1665 於 10-22 結案）：/trial、/enrollment 前端頁（#1677）、public_applications 與 /api/public/*、機器人驗證預設自架 ALTCHA 可切 Turnstile（#1669）、班級「開放公開報名」旗標與老師暱稱（#1672）、申請保存 6 個月由 pg_cron 刪除（#1670）、送出後通知管理員（#1711）、行政收件頁照 A6（#1894）。本頁保留裁定（Q1–Q6、Q5′、Q6′、Q4′）與 §7 明列不做的項目。
 category: spec
 status: active
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [specs, public, trial, enrollment, a6, security, privacy, migration]
 ---
 
@@ -44,7 +44,7 @@ tags: [specs, public, trial, enrollment, a6, security, privacy, migration]
 
 ## 1. 表單內容（照 A6）
 
-兩頁共用同一套版面（A6 `.pf`），掛在既有的 `PublicShellComponent` 右面；手機 ≤1024px 是 A6 的兩面切換（`.ps`，左面品牌、右面表單，`#form` 直接落在右面）。
+兩頁共用同一套版面（A6 `.pf`），掛在既有的 `PublicShellComponent` 右面；手機 ≤1024px 是 A6 的兩面切換（`.ps`，左面品牌、右面表單，`#form` 直接落在右面）。**`/trial`、`/enrollment` 沒帶 `#form` 直接開也落在表單面**（分享出去的連結、表單裡互跳的連結；#2924 第五輪 U2）；品牌面靠「← 返回」回去（帶 `publicBrand` history state，重整停得住）。兩頁互跳的連結（「填報名表」「試聽申請表單」「先申請試聽」「看報名表」）一律帶 `#form`。
 
 ### 共同欄位
 

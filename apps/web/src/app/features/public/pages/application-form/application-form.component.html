@@ -54,12 +54,16 @@
           已經想好要上哪一班？可以直接<a
             class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline-offset-[3px] wide:inline wide:min-h-0"
             [routerLink]="enrollmentPath"
+            fragment="form"
+            [state]="{ publicForm: true }"
             >填報名表</a
           >。
         } @else {
           若想先試聽再決定，請填寫<a
             class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline-offset-[3px] wide:inline wide:min-h-0"
             [routerLink]="trialPath"
+            fragment="form"
+            [state]="{ publicForm: true }"
             >試聽申請表單</a
           >。
         }
@@ -636,6 +640,8 @@
                 試聽後想報名，可以<a
                   class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline-offset-[3px] wide:inline wide:min-h-0"
                   [routerLink]="enrollmentPath"
+                  fragment="form"
+                  [state]="{ publicForm: true }"
                   >填報名表</a
                 >，或請櫃台幫你登記。
               </li>
@@ -652,6 +658,8 @@
                 等的時候也可以<a
                   class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline-offset-[3px] wide:inline wide:min-h-0"
                   [routerLink]="trialPath"
+                  fragment="form"
+                  [state]="{ publicForm: true }"
                   >先申請試聽</a
                 >，或打電話問有沒有別的班。
               </li>
@@ -711,6 +719,8 @@
           <a
             class="inline-flex h-11 items-center justify-center rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold whitespace-nowrap text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50 active:bg-zinc-100"
             [routerLink]="kind() === 'trial' ? enrollmentPath : trialPath"
+            fragment="form"
+            [state]="{ publicForm: true }"
             >{{ kind() === 'trial' ? '看報名表' : '先申請試聽' }}</a
           >
         </div>

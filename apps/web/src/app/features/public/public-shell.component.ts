@@ -125,6 +125,29 @@ export class PublicShellComponent {
   /** 沒有任何登入方式時不印「第一次使用…」（那句在講綁定，沒有可綁的就是誤導） */
   protected readonly hasProviders = computed(() => this.authProviders.providers().length > 0);
   private readonly authProviders = inject(AuthProvidersService);
+  /**
+   * 試聽、報名：連結直接打開（分享出去的、表單裡「填報名表」）就落在表單面（#2924 第五輪 U2）——
+   * 人點連結是來填表的，不是來看主視覺的。品牌面要靠返回列回去：返回時帶 `publicBrand` 這筆
+   * history state，同一個網址才分得出「剛打開」與「按了返回」，重新整理也停在原面。
+   */
+  private readonly isFormLanding = computed(() =>
+    [
+      RoutesCatalog.PUBLIC_TRIAL.absolutePath,
+      RoutesCatalog.PUBLIC_ENROLLMENT.absolutePath,
+    ].includes(this.path()),
+  );
+  private readonly brandRequested = toSignal(
+    this.router.events.pipe(
+      filter((e) => e instanceof NavigationEnd),
+      map(() => this.readBrandState()),
+      startWith(this.readBrandState()),
+    ),
+    { requireSync: true },
+  );
+  private readBrandState(): boolean {
+    return !!(this.location.getState() as { publicBrand?: boolean } | null)?.publicBrand;
+  }
+
   protected readonly isRight = computed(() => {
     if (!this.isMobile()) return false;
     const url = this.url();
@@ -132,6 +155,7 @@ export class PublicShellComponent {
     return (
       this.isLocked() ||
       url.fragment === FORM_FRAGMENT ||
+      (this.isFormLanding() && !this.brandRequested()) ||
       (this.isLogin() && ('error' in url.queryParams || 'reason' in url.queryParams))
     );
   });
@@ -162,6 +186,11 @@ export class PublicShellComponent {
       return;
     }
     // 深連結進來的（含登入錯誤的查詢參數）：換掉網址，移回品牌面
-    void this.router.navigateByUrl(this.path(), { replaceUrl: true });
+    // 試聽／報名直接開時網址本來就沒有 #form：同網址導航 router 預設會忽略，要 reload 才換 state
+    void this.router.navigateByUrl(this.path(), {
+      replaceUrl: true,
+      state: { publicBrand: true },
+      onSameUrlNavigation: 'reload',
+    });
   }
 }
