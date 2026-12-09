@@ -238,6 +238,7 @@ describe('POST /api/billing-runs/preview', () => {
       const { res, body } = await preview(seed(), { periodMonth: '2027-02' }, path);
       expect(res.status).toBe(400);
       expect(body['error']).toBe('還沒到可以開帳的月份');
+      expect(body['code']).toBe('TOO_EARLY');
     });
 
     it.each(['/preview', '/'])('%s：下個月（跨年）與本月不擋', async (path) => {
@@ -252,6 +253,7 @@ describe('POST /api/billing-runs/preview', () => {
       at('2026-12-08T04:00:00Z');
       const late = await preview(seed(), { billingPeriodId: P_EDGE_LATE }, path);
       expect(late.res.status).toBe(400);
+      expect(late.body['code']).toBe('TOO_EARLY');
       expect(late.body['error']).toBe('這一期還沒到可以開帳的時候（開始日前 45 天內才能開）');
       const ok = await preview(seed(), { billingPeriodId: P_EDGE_OK }, path);
       expect(ok.res.status).toBe(200);

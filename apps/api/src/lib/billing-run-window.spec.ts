@@ -13,6 +13,10 @@ describe('monthTooFarAhead：月繳最多開到下個月', () => {
     ['2026-12', '2026-11-30', false],
     ['2027-01', '2026-11-30', true],
     ['2027-12', '2026-12-08', true],
+    // 年中：下個月放行、下下個月要擋（防「加 2 個月」）
+    ['2026-06', '2026-05-15', false],
+    ['2026-07', '2026-05-15', true],
+    ['2026-09', '2026-07-31', true],
   ])('%s（今天 %s）→ 太早 %s', (month, today, expected) => {
     expect(monthTooFarAhead(month, today)).toBe(expected);
   });

@@ -304,6 +304,20 @@ describe('BillingRunDialogComponent', () => {
     expect(previewFn).toHaveBeenCalledWith({ periodMonth: '2027-01' });
   });
 
+  // 期全在 45 天外：「其他」裡不出現期繳下拉（不是一個空的下拉）
+  it('其他月份或期…：期全都在 45 天外 → 沒有期繳下拉', async () => {
+    await create({ '2026-12': preview({ students: 1 }) }, undefined, result, [
+      period('far', '下學期', '2027-03-01', '2027-07-31'),
+    ]);
+    const open = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('其他月份或期'),
+    );
+    open!.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('input[type="month"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('p-select')).toBeNull();
+  });
+
   // W10：不是今年的月份要寫年（「11 月」會被讀成今年 11 月）
   it('跨年的月份寫年：「2025 年 11 月」', async () => {
     await create({ '2025-11': preview({ students: 2 }) }, { month: '2025-11' });
