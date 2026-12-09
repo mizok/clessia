@@ -1589,6 +1589,66 @@ describe('PaymentsPage', () => {
       expect(banner()).toBeNull();
     });
 
+    // #2924 A2：整批開帳只開頂欄那間 —— 對話框拿到分校、工具列「整批開帳 N」的預覽帶分校、換分校重讀
+    describe('整批開帳跟頂欄分校（#2924 A2）', () => {
+      const remount = async () => {
+        fixture.destroy();
+        TestBed.resetTestingModule();
+        campusesOverride = of({
+          data: [
+            { id: 'c1', name: '景美' },
+            { id: 'c2', name: '文山' },
+          ],
+          meta: { total: 2 },
+        });
+        await mount();
+        campusesOverride = undefined;
+        await pick('c1');
+      };
+      /** recentMonths 那幾支預覽，各自帶的第二個參數（分校） */
+      const monthCampuses = () => {
+        const months = recentMonths(component['today']());
+        return months.map((m) =>
+          billingRuns.preview.mock.calls
+            .filter((c) => (c[0] as { periodMonth?: string }).periodMonth === m)
+            .map((c) => c[1]),
+        );
+      };
+
+      it('開對話框：data 帶頂欄分校的 id 與名字', async () => {
+        await remount();
+        const page = component as unknown as {
+          dialogService: { open: (c: unknown, cfg: { data?: unknown }) => unknown };
+        };
+        const opened: unknown[] = [];
+        const originalOpen = page.dialogService.open.bind(page.dialogService);
+        page.dialogService.open = (_c: unknown, cfg: { data?: unknown }) => {
+          opened.push(cfg?.data);
+          return { onClose: of(undefined) };
+        };
+        (component as unknown as { openBillingRun: () => void }).openBillingRun();
+        expect(opened[0]).toMatchObject({ campusId: 'c1', campusName: '景美' });
+        page.dialogService.open = originalOpen;
+      });
+
+      it('工具列「整批開帳 N」：本月與前兩個月的預覽都帶頂欄分校', async () => {
+        await remount();
+        for (const campuses of monthCampuses()) {
+          expect(campuses.length).toBeGreaterThan(0);
+          expect(campuses.at(-1)).toBe('c1');
+        }
+      });
+
+      it('換分校：工具列那幾支預覽帶新分校重讀', async () => {
+        await remount();
+        billingRuns.preview.mockClear();
+        await pick('c2');
+        for (const campuses of monthCampuses()) expect(campuses).toContain('c2');
+        // 不只色面「預計約」那一支（本月）：前兩個月也重讀了
+        expect(monthCampuses().every((c) => c.length > 0)).toBe(true);
+      });
+    });
+
     it('日常頁沒有「全部分校」（#1607）：選擇被清成 null 仍帶上次那間', async () => {
       await pick('c1');
       await pick(null);
