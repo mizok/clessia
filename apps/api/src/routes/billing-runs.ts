@@ -333,7 +333,14 @@ async function scanEnrollmentsWithoutBillingMode(
   );
 }
 
-const TOO_EARLY_BODY = { error: '還沒到可以開帳的月份', code: 'TOO_EARLY' } as const;
+/** 月與期各講各的：月說月份，期說開始日前 45 天內才能開 */
+const tooEarlyBody = (body: { periodMonth?: string }) =>
+  ({
+    error: body.periodMonth
+      ? '還沒到可以開帳的月份'
+      : '這一期還沒到可以開帳的時候（開始日前 45 天內才能開）',
+    code: 'TOO_EARLY',
+  }) as const;
 
 interface RunBody {
   readonly periodMonth?: string;
@@ -603,7 +610,7 @@ app.openapi(
       if (planned === 'NOT_FOUND') {
         return c.json({ error: '收費期間不存在', code: 'NOT_FOUND' }, 404);
       }
-      if (planned === 'TOO_EARLY') return c.json(TOO_EARLY_BODY, 400);
+      if (planned === 'TOO_EARLY') return c.json(tooEarlyBody(body), 400);
       plan = planned;
     } catch (err) {
       if (!(err instanceof ReadFailed)) throw err;
@@ -818,7 +825,7 @@ app.openapi(
       if (plan === 'NOT_FOUND') {
         return c.json({ error: '收費期間不存在', code: 'NOT_FOUND' }, 404);
       }
-      if (plan === 'TOO_EARLY') return c.json(TOO_EARLY_BODY, 400);
+      if (plan === 'TOO_EARLY') return c.json(tooEarlyBody(body), 400);
 
       // 期 run 有處理中續課異動的學生整位略過（同 billStudent，只擋期 run 的學費）
       const tuitionStudents = [...new Set(plan.plannedTuition.map((t) => t.studentId))];
