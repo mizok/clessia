@@ -301,6 +301,8 @@ export class StudentDetailPage implements OnInit {
    */
   protected readonly enrollmentsLoading = signal(true);
   protected readonly notice = signal<InlineNoticeState | null>(null);
+  /** 讀學生失敗且不是 404（網路、伺服器）：空狀態改說「無法載入」 */
+  protected readonly loadFailed = signal(false);
   /** 直接報名對話框的班級選單：只放剛選的那個班 */
   protected readonly enrollClassOptions = signal<{ label: string; value: string }[]>([]);
   private readonly directEnroll = viewChild.required(DirectEnrollDialogComponent);
@@ -470,13 +472,11 @@ export class StudentDetailPage implements OnInit {
         this.student.set(res.data);
         this.loading.set(false);
       },
-      error: (err) => {
+      // #2924 A22：只留下面空狀態一組字（原本另起一條「載入失敗」notice，兩組字同時出）。
+      // 404＝不存在、已刪或不在你管的分校；其他錯誤才說載不進來
+      error: (err: { status?: number }) => {
         console.error('Failed to load student', err);
-        this.notice.set({
-          severity: 'error',
-          summary: '載入失敗',
-          detail: '無法載入學生資料',
-        });
+        this.loadFailed.set(err?.status !== 404);
         this.loading.set(false);
       },
     });

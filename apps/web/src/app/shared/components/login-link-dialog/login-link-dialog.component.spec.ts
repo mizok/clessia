@@ -95,6 +95,16 @@ describe('LoginLinkDialogComponent 的對象措辭（#666）', () => {
    *
    * 那不是措辭是**事實** —— 拿掉它，職員不會知道這條連結 24 小時後就沒用了。
    */
+  // #2924 S2：呼叫端可講明是誰的帳號；沒傳維持「帳號已建立」
+  const h2 = async (data: Record<string, unknown>) =>
+    ((await render(data)).nativeElement as HTMLElement).querySelector('h2')!.textContent!.trim();
+  it('標題：沒傳是「帳號已建立」', async () => {
+    expect(await h2({})).toBe('帳號已建立');
+  });
+  it('標題：傳了用呼叫端的（學生帳號）', async () => {
+    expect(await h2({ title: '學生帳號已建立' })).toBe('學生帳號已建立');
+  });
+
   it('家長版保留「24 小時 / 只能使用一次」', async () => {
     const f = await render({ audience: 'parent' });
 

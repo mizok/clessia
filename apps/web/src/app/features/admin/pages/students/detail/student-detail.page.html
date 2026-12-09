@@ -20,7 +20,7 @@
         aria-label="學生資料載入中"
       ></span>
     } @else {
-      找不到學生資料
+      {{ loadFailed() ? '無法載入學生資料' : '找不到學生資料' }}
     }
   </ng-container>
   <ng-container openSub>{{ subLine() }}</ng-container>
@@ -131,8 +131,8 @@
   } @else if (!student()) {
     <app-empty-state
       icon="pi pi-user"
-      title="找不到學生資料"
-      description="該學生資料不存在或已被刪除"
+      [title]="loadFailed() ? '無法載入學生資料' : '找不到學生資料'"
+      [description]="loadFailed() ? '請稍後再試' : '可能已刪除，或不在你管理的分校'"
     >
       <p-button label="返回列表" icon="pi pi-arrow-left" (onClick)="goBack()" />
     </app-empty-state>

@@ -1,5 +1,5 @@
 <!-- 共用殼（#2290）：h2 當可及名稱，內距與底部照殼 -->
-<app-dialog-frame title="帳號已建立" (closed)="onHide()">
+<app-dialog-frame [title]="title()" (closed)="onHide()">
   <app-inline-notice severity="info" [detail]="noticeDetail()" [dismissible]="false" />
 
   <div

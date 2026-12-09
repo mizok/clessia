@@ -68,6 +68,13 @@ describe('StudentAccountFoldComponent（學生帳號 v1 ③）', () => {
     it('摘要「還沒有」；表單一點就帶入學生資料上的 email 與手機', () => {
       render();
       expect(text('.coll__m')).toBe('還沒有');
+      // #2924 S1：還沒點之前，欄位就以 placeholder 露出會帶入的值
+      expect(el().querySelector<HTMLInputElement>('#student-account-phone')!.placeholder).toBe(
+        '0912345678',
+      );
+      expect(el().querySelector<HTMLInputElement>('#student-account-email')!.placeholder).toBe(
+        'ming@example.com',
+      );
       el()
         .querySelector('#student-account-email')!
         .dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
@@ -94,7 +101,10 @@ describe('StudentAccountFoldComponent（學生帳號 v1 ③）', () => {
       expect(emitted).toEqual([{ userId: 'u1', email: null, phone: '0911', active: true }]);
       expect(dialogOpen).toHaveBeenCalledWith(
         LoginLinkDialogComponent,
-        expect.objectContaining({ data: { loginUrl: 'https://l', personName: '王小明' } }),
+        // #2924 S2：標題講明是學生帳號
+        expect.objectContaining({
+          data: { loginUrl: 'https://l', personName: '王小明', title: '學生帳號已建立' },
+        }),
       );
     });
 
@@ -194,7 +204,9 @@ describe('StudentAccountFoldComponent（學生帳號 v1 ③）', () => {
       expect(parents.createLoginLink).toHaveBeenCalledWith('u1');
       expect(dialogOpen).toHaveBeenCalledWith(
         LoginLinkDialogComponent,
-        expect.objectContaining({ data: { loginUrl: 'https://again', personName: '王小明' } }),
+        expect.objectContaining({
+          data: { loginUrl: 'https://again', personName: '王小明', title: '學生帳號的登入連結' },
+        }),
       );
     });
 
