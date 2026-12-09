@@ -220,6 +220,18 @@ export class ScheduleComponent implements OnInit {
     return s ? this.phase(s) : null;
   });
 
+  /**
+   * 作業／聯絡簿區塊要不要出現。過去與上課中一律出現（沒有就寫「還沒有發布」）；
+   * 今天還沒上、未來的課**有已發布的才出現**——老師常在課前先發，家長從「聯絡簿已發布」
+   * 通知點進來就是這種堂（#2924 第五輪 P1）。沒發布的未來課不放一句「還沒有發布」當雜訊。
+   */
+  protected readonly showClassNotes = computed(() => {
+    const phase = this.selectedPhase();
+    if (phase === 'past' || phase === 'live') return true;
+    if (phase !== 'future') return false;
+    return !!(this.selected()?.usesContactBook ? this.selectedEntry() : this.selectedHomework());
+  });
+
   protected readonly selectedHomework = computed(() => {
     const s = this.selected();
     if (!s) return null;
@@ -431,7 +443,7 @@ export class ScheduleComponent implements OnInit {
     this.homeworkFailed.set(false);
     this.dialog()?.nativeElement.showModal();
     const childId = this.childScope.activeChildId();
-    if (!childId || this.phase(s) === 'future' || this.phase(s) === 'off') return;
+    if (!childId || this.phase(s) === 'off') return;
     this.homeworkLoading.set(true);
     this.homework$.next({ childId, date: s.date, usesContactBook: s.usesContactBook });
   }
