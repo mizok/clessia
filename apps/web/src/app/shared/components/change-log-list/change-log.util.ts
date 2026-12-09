@@ -79,7 +79,7 @@ export function groupChanges(entries: readonly ChangeLogEntry[], today: string):
 }
 
 /**
- * 家長通知那一句（#2759）：「已通知 N 位家長（已讀 M）」；失敗寫「通知沒發出去」。
+ * 通知那一句（#2759）：「已通知 N 人（家長與學生，已讀 M）」（#2924 A1）；失敗寫「通知沒發出去」。
  *
  * - 一則可能是一批跨班：同一班的列數字一樣（記的是那班的家長數），**依班取一次再加總**
  * - 任一列失敗就算失敗（重發整批）
@@ -102,6 +102,7 @@ export function noticeText(
     notified += r.notifiedCount ?? 0;
     read += r.readCount ?? 0;
   }
-  if (notified === 0) return { text: '沒有要通知的家長', failed: false };
-  return { text: `已通知 ${notified} 位家長（已讀 ${read}）`, failed: false };
+  if (notified === 0) return { text: '沒有要通知的家長或學生', failed: false };
+  // #2924 A1：數的是家長＋有帳號的學生本人（學生也收一則）
+  return { text: `已通知 ${notified} 人（家長與學生，已讀 ${read}）`, failed: false };
 }

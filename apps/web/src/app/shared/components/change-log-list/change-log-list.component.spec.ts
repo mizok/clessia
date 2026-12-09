@@ -55,7 +55,7 @@ describe('ChangeLogListComponent', () => {
         n.textContent?.replace(/\s+/g, ' ').trim(),
       );
 
-    it('單堂寫回了 → 已通知 N 位家長（已讀 M）；批次依班加總；還沒寫回不寫', () => {
+    it('單堂寫回了 → 已通知 N 人（家長與學生，已讀 M）；批次依班加總；還沒寫回不寫', () => {
       const el = render([
         entry({ id: 'one', notifiedCount: 3, readCount: 1 }),
         entry({
@@ -84,7 +84,7 @@ describe('ChangeLogListComponent', () => {
         }),
         entry({ id: 'pending', sessionDate: '2026-08-16' }),
       ]);
-      expect(notices(el)).toEqual(['已通知 3 位家長（已讀 1）', '已通知 5 位家長（已讀 2）']);
+      expect(notices(el)).toEqual(['已通知 3 人（家長與學生，已讀 1）', '已通知 5 人（家長與學生，已讀 2）']);
       expect(el.textContent).not.toContain('已通知 0');
     });
 

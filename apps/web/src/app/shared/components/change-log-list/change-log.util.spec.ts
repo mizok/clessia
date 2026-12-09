@@ -110,9 +110,9 @@ describe('noticeText', () => {
     expect(noticeText([entry({ notifiedCount: null })])).toBeNull();
   });
 
-  it('單堂：已通知 N 位家長（已讀 M）', () => {
+  it('單堂：已通知 N 人（家長與學生，已讀 M）', () => {
     expect(noticeText([entry({ notifiedCount: 3, readCount: 1 })])).toEqual({
-      text: '已通知 3 位家長（已讀 1）',
+      text: '已通知 3 人（家長與學生，已讀 1）',
       failed: false,
     });
   });
@@ -123,7 +123,7 @@ describe('noticeText', () => {
       entry({ id: 'b', classId: 'k1', notifiedCount: 3, readCount: 1 }),
       entry({ id: 'c', classId: 'k2', notifiedCount: 2, readCount: 2 }),
     ];
-    expect(noticeText(rows)?.text).toBe('已通知 5 位家長（已讀 3）');
+    expect(noticeText(rows)?.text).toBe('已通知 5 人（家長與學生，已讀 3）');
   });
 
   it('任一列失敗 → 通知沒發出去（failed）', () => {
@@ -135,7 +135,7 @@ describe('noticeText', () => {
     ).toEqual({ text: '通知沒發出去', failed: true });
   });
 
-  it('班上沒有家長帳號 → 沒有要通知的家長', () => {
-    expect(noticeText([entry({ notifiedCount: 0, readCount: 0 })])?.text).toBe('沒有要通知的家長');
+  it('班上沒有家長帳號 → 沒有要通知的家長或學生', () => {
+    expect(noticeText([entry({ notifiedCount: 0, readCount: 0 })])?.text).toBe('沒有要通知的家長或學生');
   });
 });

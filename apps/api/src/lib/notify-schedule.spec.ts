@@ -521,7 +521,7 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('[notify]'), 'boom');
   });
 
-  // #2759：家長那段的結果寫回 schedule_changes，畫面靠它寫「已通知 N 位家長」／「通知沒發出去」
+  // #2759：家長那段的結果寫回 schedule_changes，畫面靠它寫「已通知 N 人（家長與學生…）」／「通知沒發出去」
   describe('寫回通知數（#2759）', () => {
     const withChanges = (
       changes: Record<string, unknown>[],
@@ -775,6 +775,25 @@ describe('notifyScheduleChange → 家長（#1100 #49）', () => {
       const db = seedWithStudents();
       await run(db, 'u-st');
       expect(studentSent(db)).toEqual([]);
+    });
+
+    // #2924 A1（計畫席 12-09 裁 b）：寫回的通知數＝家長＋學生本人，畫面寫「已通知 N 人（家長與學生…）」
+    it('寫回的通知數含學生本人：k1 四位家長＋一位學生＝5', async () => {
+      const base = seedWithStudents();
+      const db = createMultiOrgDb({
+        ...Object.fromEntries(
+          ['sessions', 'schedules', 'staff', 'user_roles', 'notifications', 'enrollments'].map(
+            (t) => [t, [...base.rows(t)]],
+          ),
+        ),
+        schedule_changes: [
+          { id: 'c1', org_id: A, session_id: 'ses-1', batch_id: 'b1', notified_count: null },
+        ],
+      });
+      await run(db);
+      const parents = db.rows('notifications').filter((n) => n['role'] === 'parent').length;
+      expect(parents).toBe(4);
+      expect(db.rows('schedule_changes')[0]!['notified_count']).toBe(parents + 1);
     });
 
     it('家長照收（學生那則是另外一則，不取代家長的）', async () => {

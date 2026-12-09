@@ -158,7 +158,7 @@ describe('ChangesComponent', () => {
       retryNoticeMock.mockReturnValue(of({ data: { notifiedCount: 3, notifyError: null } }));
       retryBtn()!.click();
       fixture.detectChanges();
-      expect(fixture.nativeElement.textContent).toContain('已通知 3 位家長（已讀 0）');
+      expect(fixture.nativeElement.textContent).toContain('已通知 3 人（家長與學生，已讀 0）');
       expect(retryBtn()).toBeNull();
     });
 
@@ -221,7 +221,8 @@ describe('ChangesComponent', () => {
     expect(call.page).toBe(1);
   });
 
-  it('分校跟頂欄走：換分校回第一頁重查，月總數不重查；清除篩選不動分校（#1138）', async () => {
+  // #2924 A21／A1：開場月總數原本數全機構、清單數頂欄這間（「11 則異動」對「共 3 則」）→ 兩者都跟頂欄
+  it('分校跟頂欄走：換分校回第一頁重查，開場月總數（則數、停課堂數）也帶分校重查；清除篩選不動分校（#1138）', async () => {
     await setup();
     component['onPageChange'](3);
     listChangesMock.mockClear();
@@ -229,10 +230,16 @@ describe('ChangesComponent', () => {
     TestBed.inject(CampusContextService).select('campus-1');
     fixture.detectChanges();
 
-    expect(listChangesMock).toHaveBeenCalledTimes(1);
-    const call = listChangesMock.mock.calls[0][0];
+    const lists = listChangesMock.mock.calls.filter(([p]) => p.pageSize !== 1);
+    const summaries = listChangesMock.mock.calls.filter(([p]) => p.pageSize === 1);
+    expect(lists).toHaveLength(1);
+    const call = lists[0][0];
     expect(call.campusId).toBe('campus-1');
     expect(call.page).toBe(1);
+    expect(summaries.map(([p]) => [p.changeType, p.campusId])).toEqual([
+      [undefined, 'campus-1'],
+      ['cancellation', 'campus-1'],
+    ]);
 
     listChangesMock.mockClear();
     component['resetFilters']();
