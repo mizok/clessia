@@ -875,6 +875,8 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
       card.click();
       (el().querySelector('dialog') as HTMLDialogElement).showModal = vi.fn();
       fixture.detectChanges();
+      // 審核 #2943 A8：抽屜標題同卡片
+      expect(el().querySelector('dialog h2')?.textContent?.trim()).toBe('個人聯絡簿');
       const add = vi.spyOn(TestBed.inject(MessageService), 'add');
       el().querySelector<HTMLButtonElement>('.dashboard__sign')!.click();
       fixture.detectChanges();

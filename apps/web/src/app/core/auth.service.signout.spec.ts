@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { environment } from '@env/environment';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthService } from './auth.service';
@@ -49,6 +50,32 @@ describe('AuthService.signOut：推播訂閱（#1663）', () => {
     finish();
     await out;
     expect(navigate).toHaveBeenCalledWith(['/login']);
+  });
+
+  // 審核 #2943：被停用的人之後，下一位登出也不能帶著「帳號已停用」的旗標
+  it('登出清掉 accountDisabled', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { headers: { 'content-type': 'application/json' } })),
+    );
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: PushService, useValue: { forgetThisDevice: vi.fn(async () => undefined) } },
+      ],
+    });
+    const service = TestBed.inject(AuthService);
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    TestBed.inject(HttpTestingController)
+      .expectOne(`${environment.apiUrl}/api/me`)
+      .flush({ code: 'ACCOUNT_DISABLED' }, { status: 403, statusText: 'Forbidden' });
+    await service.ready;
+    expect(service.accountDisabled()).toBe(true);
+
+    await service.signOut();
+    expect(service.accountDisabled()).toBe(false);
   });
 });
 

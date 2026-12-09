@@ -164,6 +164,8 @@ export class AuthService {
         ));
 
       this._connectionError.set(false);
+      // 共用平板：上一位被停用、下一位登入成功 —— 不清的話之後登出再回來會看到「帳號已停用」
+      this._accountDisabled.set(false);
       this._user.set({ id: me.userId, email: me.email, name: me.displayName });
       this._profile.set({
         id: me.userId,
@@ -426,6 +428,7 @@ export class AuthService {
     this._permissions.set([]);
     this.campusCtx.setAssigned([]);
     this._activeRole.set(null);
+    this._accountDisabled.set(false);
     localStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);
     this.router.navigate(['/login']);
   }
