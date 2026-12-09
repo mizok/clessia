@@ -345,6 +345,34 @@ describe('AttendancePage', () => {
       expect(arrival()).toBe('16:42 到班');
     });
 
+    // #2924 T6（審核 T6／T7）：頁面要把回應的 attendanceResponsible 套進說明句，兩個方向都釘
+    it.each([
+      ['teacher', '景美隨堂點名：每堂由老師點名。', '行政人員'],
+      ['admin', '景美隨堂點名：每堂由行政人員點名。', '由老師點名'],
+    ] as const)('跨校有隨堂分校、機構「誰負責點名」＝%s：說明句照它寫', (who, line, banned) => {
+      createComponent({
+        data: [record({ eventDate: daysAgoIso(1) })],
+        meta: { monthlyAbsentCount: 0, monthlyOnLeaveCount: 0 },
+      });
+      checkinsMock.mockReturnValue(
+        of({
+          ...ck([], ['daily']),
+          campuses: [
+            { id: 'daily', name: '文山', mode: 'daily_checkin' as const },
+            { id: 'per-session', name: '景美', mode: 'per_session' as const },
+          ],
+          attendanceResponsible: who,
+        }),
+      );
+      activeChild.set({ id: 'child-1', name: '林子晴' });
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+
+      const text = el().querySelector('app-page-open')!.textContent!;
+      expect(text).toContain(line);
+      expect(text).not.toContain(banned);
+    });
+
     // #2863 審核 U8：頁面要把「孩子跨校」傳給到班行，不然分校名永遠不出現
     it('跨兩間分校：到班行寫哪一校（只有一校不寫，見上一條）', () => {
       createComponent({
