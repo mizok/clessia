@@ -213,6 +213,14 @@ describe('LoginComponent 讀網址上的連線異常標記', () => {
     expect(retryBtn()).not.toBeNull();
   });
 
+  // #2924 S4：帳號被停用的人下一次換頁回到這裡，要說為什麼，且不是給「重試」
+  it('reason=account-disabled：說帳號已停用、找補習班櫃檯，沒有重試按鈕', () => {
+    const { c, retryBtn } = setupWithQueryParams([['reason', 'account-disabled']]);
+
+    expect(c.error()).toBe('這個帳號已停用。需要再使用請聯絡補習班櫃檯。');
+    expect(retryBtn()).toBeNull();
+  });
+
   it('一般進站（沒有任何 query）不顯示重試按鈕', () => {
     const { c, retryBtn } = setupWithQueryParams([]);
 

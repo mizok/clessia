@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, UrlTree, provideRouter } from '@angular/router';
 
 import { AuthService, type UserRole } from './auth.service';
+import { MessageService } from 'primeng/api';
 import { parentOnlyGuard, roleGuard } from './role.guard';
 
 function run(
@@ -18,6 +19,7 @@ function run(
         useValue: {
           isAuthenticatedWhenReady: () => Promise.resolve(auth.authed),
           connectionError: () => false,
+          accountDisabled: () => false,
           roles: signal<UserRole[]>(auth.roles ?? []),
           activeRole: signal<UserRole | null>(auth.activeRole ?? null),
         },
@@ -63,11 +65,14 @@ describe('roleGuard', () => {
 });
 
 describe('parentOnlyGuard（學生帳號 v1：錢與申請只給家長）', () => {
+  const add = vi.fn();
   const check = (activeRole: UserRole) => {
+    add.mockClear();
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
         { provide: AuthService, useValue: { activeRole: signal<UserRole | null>(activeRole) } },
+        { provide: MessageService, useValue: { add } },
       ],
     });
     return TestBed.runInInjectionContext(() => parentOnlyGuard({} as never, {} as never)) as
@@ -75,12 +80,19 @@ describe('parentOnlyGuard（學生帳號 v1：錢與申請只給家長）', () =
       | UrlTree;
   };
 
-  it('家長：放行', () => {
+  it('家長：放行，不跳提示', () => {
     expect(check('parent')).toBe(true);
+    expect(add).not.toHaveBeenCalled();
   });
 
   it('學生：直接回家長端首頁，不去選身分（只有一個身分，returnUrl 又在 /parent 內 → 會無限轉址）', () => {
     expect(serialized(check('student'))).toBe('/parent/dashboard');
+  });
+
+  // #2924 S5：回首頁時要說為什麼，不是默默換頁
+  it('學生：回首頁時跳一句「這一頁只有家長看得到」', () => {
+    check('student');
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '這一頁只有家長看得到' }));
   });
 });
 

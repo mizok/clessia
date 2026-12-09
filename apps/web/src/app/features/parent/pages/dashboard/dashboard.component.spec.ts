@@ -870,6 +870,8 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
         c.textContent?.includes('今天練習很認真'),
       ) as HTMLButtonElement;
       expect(card.textContent).toContain('還沒簽收');
+      // #2924 S7：跟班名卡並排時要看得出是個人聯絡簿
+      expect(card.textContent).toContain('個人聯絡簿');
       card.click();
       (el().querySelector('dialog') as HTMLDialogElement).showModal = vi.fn();
       fixture.detectChanges();

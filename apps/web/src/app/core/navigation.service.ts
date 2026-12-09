@@ -43,11 +43,13 @@ const TOP_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
   ],
   // 機台不掛 ShellLayout，沒有頂欄（#1127）
   kiosk: [],
-  // 學生帳號 v1（提案：首頁 課表 作業 成績 更多）：沒有繳費；作業／聯絡簿是學生最常看的
+  // 學生帳號 v1：沒有繳費；作業／聯絡簿是學生最常看的。
+  // 到班也放頂欄（#2924 S6）：拿掉錢與申請後「更多」只剩它一項，還掛著群組標題，像沒做完
   student: [
     [RoutesCatalog.PARENT_DASHBOARD, '首頁'],
     [RoutesCatalog.PARENT_SCHEDULE, '課表'],
     [RoutesCatalog.PARENT_CONTACT_BOOK, '作業'],
+    [RoutesCatalog.PARENT_ATTENDANCE, '到班'],
     [RoutesCatalog.PARENT_GRADES, '成績'],
   ],
 };

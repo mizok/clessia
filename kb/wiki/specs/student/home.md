@@ -3,7 +3,7 @@ title: 學生端（學生本人登入）
 summary: 學生帳號 v1 的 web 端：身分 student 走家長端同一套頁面（/parent/**），範圍只有自己；選單去掉錢與申請、主選單多「作業」；切換器是靜態「○○（本人）」；文案不寫名字。逐頁列出學生看得到什麼。
 category: spec
 status: active
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [specs, student-account, parent]
 ---
 
@@ -27,11 +27,11 @@ tags: [specs, student-account, parent]
 
 | 位置 | 學生看到 |
 | ---- | -------- |
-| 頂欄（手機底欄） | 首頁、課表、作業（作業／聯絡簿）、成績 |
-| 更多 | 家長那套去掉 `RoutesCatalog.PARENT_ONLY`（報名、試聽、加選、續課、餐費、繳費） |
+| 頂欄（手機底欄） | 首頁、課表、作業（作業／聯絡簿）、到班、成績 |
+| 更多 | 沒有（#2924 S6：家長那套去掉 `RoutesCatalog.PARENT_ONLY` 後只剩到班一項、還掛群組標題，所以到班上頂欄、「更多」鈕不出） |
 | 鈴鐺 | 通知中心（只收課務異動，見規則）；沒有公告（不打公告 API，角標同 `InboxBadgeService.hasInbox`）、沒有「開啟繳費提醒」與通知設定鈕——目前沒有學生可開關的推播類型 |
 
-直接打 `PARENT_ONLY` 的網址：`parentOnlyGuard` 導回首頁（不去選身分——只有一個身分，會無限轉址）。
+直接打 `PARENT_ONLY` 的網址：`parentOnlyGuard` 導回首頁（不去選身分——只有一個身分，會無限轉址），並跳一句「這一頁只有家長看得到」（#2924 S5）。
 
 ## 逐頁
 

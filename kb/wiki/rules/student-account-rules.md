@@ -3,7 +3,7 @@ title: 學生帳號規則
 summary: 學生帳號 v1（擁有者 2026-12-07 裁）：學生只讀自己的課表、出缺席、成績、聯絡簿與教務日誌；請假、繳費、餐費、報名／試聽／續課申請、聯絡簿簽收都是家長的事。家長端每支 route 必須選 canReadAsFamily 或 isParentRole。通知只收課務異動（含停課），帳單類與公告不發。
 category: rule
 status: active
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [rules, student-account, parent, authorization]
 ---
 
@@ -56,3 +56,5 @@ tags: [rules, student-account, parent, authorization]
 
 學生帳號能不能登入＝ `students.is_active AND students.account_active`。學生停用帳號就跟著停；
 行政也可以只停帳號、學生照常在籍。
+已登入的學生被停用後，下一次讀 `/api/me` 回 403 `ACCOUNT_DISABLED`，前端導去 `/login?reason=account-disabled`，
+登入頁寫「這個帳號已停用。需要再使用請聯絡補習班櫃檯。」（#2924 S4；家長、員工被停用也走同一條）。

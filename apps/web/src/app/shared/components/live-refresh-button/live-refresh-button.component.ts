@@ -5,7 +5,7 @@ import type { LiveRefresh } from '@core/live-refresh';
 /**
  * 看現況頁的倒數重整鈕（擁有者 12-05，#2800 後改藥丸：「看不懂用途」）：⟳ 圖示＋文字，圖示外圍一圈 2px 進度環走滿。
  *
- * - 桌機「25 秒後更新」、手機「25s」，每秒變；按下＝立刻重讀、倒數歸零重起
+ * - 桌機「25 秒後更新」、手機「25 秒」（#2924 S10：「s」不是他們的話），每秒變；按下＝立刻重讀、倒數歸零重起
  * - 重讀中圖示轉、文字「更新中…」（至少 400ms，由 `liveRefresh` 保證）；分頁隱藏／離線／暫停「暫停」
  * - 「已是最新／已更新」在藥丸正下方、靠右對齊，absolute 不推擠版面，1.5 秒淡出
  * - `prefers-reduced-motion`：沒有圈、不轉
@@ -75,7 +75,7 @@ const C = 2 * Math.PI * R;
             暫停
           } @else {
             <span class="max-wide:hidden">{{ live().remaining() }} 秒後更新</span
-            ><span class="wide:hidden">{{ live().remaining() }}s</span>
+            ><span class="wide:hidden">{{ live().remaining() }} 秒</span>
           }
         </span>
       </span>

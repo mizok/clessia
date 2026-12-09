@@ -192,6 +192,21 @@ describe('AuthService — 500 vs 401', () => {
     http.verify();
   });
 
+  // #2924 S4：停用是確定沒登入，但要記下原因給登入頁說
+  it('開站時 403 ACCOUNT_DISABLED：accountDisabled 為 true；一般 401 不是', async () => {
+    const { service, http } = setup();
+
+    http
+      .expectOne(ME_URL)
+      .flush({ code: 'ACCOUNT_DISABLED' }, { status: 403, statusText: 'Forbidden' });
+    await service.ready;
+
+    expect(service.isAuthenticated()).toBe(false);
+    expect(service.connectionError()).toBe(false);
+    expect(service.accountDisabled()).toBe(true);
+    http.verify();
+  });
+
   it('網路中斷（status 0）也算暫時性錯誤，不是確定沒登入', async () => {
     const { service, http } = setup();
 

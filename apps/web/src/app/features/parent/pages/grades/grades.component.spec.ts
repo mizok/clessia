@@ -322,7 +322,21 @@ describe('GradesComponent', () => {
     expect(items[0].querySelector('.grades__new')).not.toBeNull();
     expect(items[1].querySelector('.grades__new')).toBeNull();
     expect(fixture.nativeElement.querySelector('h1').textContent).toContain(
-      '最近一次 數學 77 分。',
+      '最近一次 新的 77 分。',
+    );
+  });
+
+  // #2924 S8：跨班的模擬考只寫「數學」看不出是哪一場；段考名字＋科目
+  it('開場標題句：校內考寫考試名，段考寫段考名接科目', () => {
+    createComponent({
+      data: [record({ type: 'school', examName: '第一次段考', subjectName: '英文', score: 81 })],
+      meta: { total: 1, page: 1, pageSize: 100, recentCount: 0, periods: [] },
+    });
+    activeChildId.set('child-1');
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('h1').textContent).toContain(
+      '最近一次 第一次段考英文 81 分。',
     );
   });
 

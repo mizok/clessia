@@ -20,6 +20,7 @@ export function unauthenticatedRedirect(auth: AuthService, router: Router, url?:
   const returnUrl = safeReturnUrl(url);
   const queryParams: Record<string, string> = returnUrl ? { [RETURN_URL_PARAM]: returnUrl } : {};
   if (auth.connectionError()) queryParams['reason'] = 'connection-error';
+  else if (auth.accountDisabled()) queryParams['reason'] = 'account-disabled';
   return router.createUrlTree(['/login'], { queryParams });
 }
 
