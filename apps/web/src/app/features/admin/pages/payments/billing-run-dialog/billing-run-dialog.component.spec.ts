@@ -17,6 +17,8 @@ import { SystemClockService } from '@core/system-clock.service';
 
 import {
   BillingRunDialogComponent,
+  maxBillableMonth,
+  pickablePeriods,
   recentMonths,
   type BillingRunDialogData,
 } from './billing-run-dialog.component';
@@ -51,6 +53,22 @@ describe('recentMonths', () => {
   it('本月與前兩個月，跨年也對', () => {
     expect(recentMonths('2026-12-07')).toEqual(['2026-12', '2026-11', '2026-10']);
     expect(recentMonths('2027-01-05')).toEqual(['2027-01', '2026-12', '2026-11']);
+  });
+});
+
+describe('開帳窗（月最多到下個月、期開始日 45 天內）', () => {
+  it('maxBillableMonth：今天所在月的下個月，跨年也對', () => {
+    expect(maxBillableMonth('2026-12-07')).toBe('2027-01');
+    expect(maxBillableMonth('2026-05-31')).toBe('2026-06');
+  });
+
+  it('pickablePeriods：開始日 ≤ 今天＋45 天（含第 45 天），過去的期照列', () => {
+    const ps = [
+      period('in', '第 45 天', '2027-01-21', '2027-06-30'),
+      period('out', '第 46 天', '2027-01-22', '2027-06-30'),
+      period('past', '舊的', '2025-01-01', '2025-06-30'),
+    ];
+    expect(pickablePeriods(ps, '2026-12-07').map((p) => p.id)).toEqual(['in', 'past']);
   });
 });
 
@@ -254,6 +272,38 @@ describe('BillingRunDialogComponent', () => {
     expect(runButton()?.textContent?.trim()).toBe('開 2 張帳單');
   });
 
+  // 開帳窗：月最多到下個月（今天 2026-12-07 → 2027-01）
+  it('其他月份：輸入框 max 是下個月；超過下個月的值不預覽不換', async () => {
+    await create({ '2026-12': preview({ students: 1 }) });
+    // 「其他月份或期…」收著時沒有輸入框，先展開
+    const open = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('其他月份或期'),
+    );
+    open!.click();
+    fixture.detectChanges();
+    const input = (fixture.nativeElement as HTMLElement).querySelector('input[type="month"]');
+    const cmp = (
+      fixture as unknown as {
+        componentInstance: { pickOtherMonth: (m: string) => void; maxMonth: string };
+      }
+    ).componentInstance;
+    expect(cmp.maxMonth).toBe('2027-01');
+    expect(input!.getAttribute('max')).toBe('2027-01');
+    previewFn.mockClear();
+    // 手打超過下個月（瀏覽器的 max 只擋選單、不擋手打）
+    (input as HTMLInputElement).value = '2027-02';
+    input!.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(previewFn).not.toHaveBeenCalled();
+    expect(runButton()?.textContent?.trim()).toBe('開 1 張帳單');
+    // 下個月本身可以
+    (input as HTMLInputElement).value = '2027-01';
+    input!.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    expect(previewFn).toHaveBeenCalledWith({ periodMonth: '2027-01' });
+  });
+
   // W10：不是今年的月份要寫年（「11 月」會被讀成今年 11 月）
   it('跨年的月份寫年：「2025 年 11 月」', async () => {
     await create({ '2025-11': preview({ students: 2 }) }, { month: '2025-11' });
@@ -315,8 +365,8 @@ describe('BillingRunDialogComponent', () => {
   it('其他月份或期…：期依期制分組（期制名讀不到寫「期制」）', async () => {
     await create({}, undefined, result, [
       period('a', '上學期', '2026-09-01', '2027-01-31'),
-      period('b', '會考班', '2027-03-01', '2027-05-31', 'cal-exam'),
-      period('c', '下學期', '2027-02-01', '2027-07-31'),
+      period('b', '會考班', '2027-01-10', '2027-05-31', 'cal-exam'),
+      period('c', '下學期', '2027-02-01', '2027-07-31'), // 開始日超過 45 天：不列
       period('d', '舊的', '2025-01-01', '2025-06-30', 'cal-gone'),
     ]);
     const groups = (
@@ -325,7 +375,7 @@ describe('BillingRunDialogComponent', () => {
       }
     ).componentInstance.periodGroups();
     expect(groups.map((g) => [g.label, g.items.map((p) => p.name)])).toEqual([
-      ['學期制', ['上學期', '下學期']],
+      ['學期制', ['上學期']],
       ['會考衝刺', ['會考班']],
       ['期制', ['舊的']],
     ]);

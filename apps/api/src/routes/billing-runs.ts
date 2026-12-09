@@ -18,6 +18,7 @@ import { campusFilterIds, getCampusScope, type CampusScope } from '../lib/campus
 import { INVOICE_SCOPE_EMBED, invoiceInScope } from '../lib/invoice-campus-scope';
 import { monthRunNote, PERIOD_RUN_NOTE_LIKE, periodRunNote } from '../lib/billing-run-note';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { monthTooFarAhead, periodTooFarAhead } from '../lib/billing-run-window';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { withTx } from '../lib/pg-tx';
 import { billStudent, NothingToBill, PausedForRenewal } from '../lib/billing-run-write';
@@ -332,6 +333,8 @@ async function scanEnrollmentsWithoutBillingMode(
   );
 }
 
+const TOO_EARLY_BODY = { error: '還沒到可以開帳的月份', code: 'TOO_EARLY' } as const;
+
 interface RunBody {
   readonly periodMonth?: string;
   readonly billingPeriodId?: string;
@@ -354,7 +357,7 @@ interface RunPlan {
 }
 
 /**
- * 開帳前的讀取與規劃。讀取失敗丟 `ReadFailed`（呼叫端在寫入前中止）；期不存在回 `'NOT_FOUND'`。
+ * 開帳前的讀取與規劃。讀取失敗丟 `ReadFailed`（呼叫端在寫入前中止）；期不存在回 `'NOT_FOUND'`；月／期還沒到可以開帳的時候回 `'TOO_EARLY'`（月最多到下個月、期開始日 45 天內）。
  */
 async function planRun(
   supabase: SupabaseClient,
@@ -362,7 +365,7 @@ async function planRun(
   orgId: string,
   scope: CampusScope,
   body: RunBody,
-): Promise<RunPlan | 'NOT_FOUND'> {
+): Promise<RunPlan | 'NOT_FOUND' | 'TOO_EARLY'> {
   const isMonthRun = Boolean(body.periodMonth);
   let range: { start: string; end: string };
   let billingPeriodId: string | null = null;
@@ -370,7 +373,9 @@ async function planRun(
   let periodMonth: string | null = null;
   let runNote: string;
 
+  const today = getCurrentTaipeiDateString();
   if (isMonthRun) {
+    if (monthTooFarAhead(body.periodMonth as string, today)) return 'TOO_EARLY';
     range = monthRange(body.periodMonth as string);
     periodMonth = range.start;
     runNote = monthRunNote(periodMonth);
@@ -386,6 +391,9 @@ async function planRun(
         .maybeSingle(),
     );
     if (!period) return 'NOT_FOUND';
+    if (periodTooFarAhead((period as Record<string, unknown>)['start_date'] as string, today)) {
+      return 'TOO_EARLY';
+    }
 
     const row = period as Record<string, unknown>;
     range = { start: row['start_date'] as string, end: row['end_date'] as string };
@@ -595,6 +603,7 @@ app.openapi(
       if (planned === 'NOT_FOUND') {
         return c.json({ error: '收費期間不存在', code: 'NOT_FOUND' }, 404);
       }
+      if (planned === 'TOO_EARLY') return c.json(TOO_EARLY_BODY, 400);
       plan = planned;
     } catch (err) {
       if (!(err instanceof ReadFailed)) throw err;
@@ -809,6 +818,7 @@ app.openapi(
       if (plan === 'NOT_FOUND') {
         return c.json({ error: '收費期間不存在', code: 'NOT_FOUND' }, 404);
       }
+      if (plan === 'TOO_EARLY') return c.json(TOO_EARLY_BODY, 400);
 
       // 期 run 有處理中續課異動的學生整位略過（同 billStudent，只擋期 run 的學費）
       const tuitionStudents = [...new Set(plan.plannedTuition.map((t) => t.studentId))];
