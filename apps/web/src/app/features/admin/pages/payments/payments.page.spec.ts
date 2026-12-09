@@ -1566,7 +1566,7 @@ describe('PaymentsPage', () => {
         args[1] === 'c1' ? of(due as never) : of({ students: 0 } as never)) as never);
       await pick('c1');
       expect(banner()).not.toBeNull();
-      expect(billingRuns.preview).toHaveBeenLastCalledWith(
+      expect(billingRuns.preview).toHaveBeenCalledWith(
         { periodMonth: component['today']().slice(0, 7) },
         'c1',
       );
@@ -1587,6 +1587,66 @@ describe('PaymentsPage', () => {
       component['loadSummary']();
       fixture.detectChanges();
       expect(banner()).toBeNull();
+    });
+
+    // #2924 A2：整批開帳只開頂欄那間 —— 對話框拿到分校、工具列「整批開帳 N」的預覽帶分校、換分校重讀
+    describe('整批開帳跟頂欄分校（#2924 A2）', () => {
+      const remount = async () => {
+        fixture.destroy();
+        TestBed.resetTestingModule();
+        campusesOverride = of({
+          data: [
+            { id: 'c1', name: '景美' },
+            { id: 'c2', name: '文山' },
+          ],
+          meta: { total: 2 },
+        });
+        await mount();
+        campusesOverride = undefined;
+        await pick('c1');
+      };
+      /** recentMonths 那幾支預覽，各自帶的第二個參數（分校） */
+      const monthCampuses = () => {
+        const months = recentMonths(component['today']());
+        return months.map((m) =>
+          billingRuns.preview.mock.calls
+            .filter((c) => (c[0] as { periodMonth?: string }).periodMonth === m)
+            .map((c) => c[1]),
+        );
+      };
+
+      it('開對話框：data 帶頂欄分校的 id 與名字', async () => {
+        await remount();
+        const page = component as unknown as {
+          dialogService: { open: (c: unknown, cfg: { data?: unknown }) => unknown };
+        };
+        const opened: unknown[] = [];
+        const originalOpen = page.dialogService.open.bind(page.dialogService);
+        page.dialogService.open = (_c: unknown, cfg: { data?: unknown }) => {
+          opened.push(cfg?.data);
+          return { onClose: of(undefined) };
+        };
+        (component as unknown as { openBillingRun: () => void }).openBillingRun();
+        expect(opened[0]).toMatchObject({ campusId: 'c1', campusName: '景美' });
+        page.dialogService.open = originalOpen;
+      });
+
+      it('工具列「整批開帳 N」：本月與前兩個月的預覽都帶頂欄分校', async () => {
+        await remount();
+        for (const campuses of monthCampuses()) {
+          expect(campuses.length).toBeGreaterThan(0);
+          expect(campuses.at(-1)).toBe('c1');
+        }
+      });
+
+      it('換分校：工具列那幾支預覽帶新分校重讀', async () => {
+        await remount();
+        billingRuns.preview.mockClear();
+        await pick('c2');
+        for (const campuses of monthCampuses()) expect(campuses).toContain('c2');
+        // 不只色面「預計約」那一支（本月）：前兩個月也重讀了
+        expect(monthCampuses().every((c) => c.length > 0)).toBe(true);
+      });
     });
 
     it('日常頁沒有「全部分校」（#1607）：選擇被清成 null 仍帶上次那間', async () => {
@@ -2283,11 +2343,11 @@ describe('PaymentsPage', () => {
     });
 
     it('鈕上數字＝本月與前兩個月裡還有要開的筆數；沒有就不標', async () => {
-      // 不帶分校的三支＝工具列（跟權限範圍）；帶頂欄分校的那支是色面「預計約」
-      const months = billingRuns.preview.mock.calls
-        .filter((c) => c.length === 1)
-        .map((c) => (c[0] as { periodMonth: string }).periodMonth);
+      // 工具列三支（本月與前兩個月）與色面「預計約」都帶頂欄分校（#2924 A2：整批開帳只開這間）
+      const calls = billingRuns.preview.mock.calls;
+      const months = [...new Set(calls.map((c) => (c[0] as { periodMonth: string }).periodMonth))];
       expect(months).toEqual(recentMonths(component['today']()));
+      expect(calls.every((c) => c[1] === component['campusId']())).toBe(true);
       expect(runButton().textContent?.trim()).toBe('整批開帳');
       billingRuns.preview
         .mockReset()
@@ -2315,19 +2375,20 @@ describe('PaymentsPage', () => {
           of({ students: input.billingPeriodId ? 4 : 0 } as never)) as never);
       (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
       fixture.detectChanges();
-      expect(billingRuns.preview).toHaveBeenCalledWith({ billingPeriodId: 'now' });
-      expect(billingRuns.preview).not.toHaveBeenCalledWith({ billingPeriodId: 'gone' });
+      const campusId = component['campusId']();
+      expect(billingRuns.preview).toHaveBeenCalledWith({ billingPeriodId: 'now' }, campusId);
+      expect(billingRuns.preview).not.toHaveBeenCalledWith({ billingPeriodId: 'gone' }, campusId);
       expect(runButton().textContent?.replace(/\s+/g, '')).toBe('整批開帳1');
     });
 
     // 開帳入口搬家③：月繳每月 1 日起，這個月的開帳還沒跑（手動開的不算）就一直有一行待辦
-    // 跟頂欄分校（計畫席 12-07 裁定）：用彙總那支帶分校的本月預覽，不用工具列那三支（權限範圍）
+    // 跟頂欄分校（計畫席 12-07 裁定）：用彙總那支帶分校的本月預覽
     describe('待辦「N 月已進入繳費期間，帳單還沒開」', () => {
       const banner = () =>
         (fixture.nativeElement as HTMLElement).querySelector(
           '[data-testid="month-run-banner"] button',
         );
-      /** 帶分校那支（兩個引數）回 `month`；工具列那三支（一個引數）都說有要開，證明它們不影響待辦 */
+      /** 帶分校的預覽（#2924 A2 起工具列也帶）都回 `month` */
       const withMonth = (month: object | 'fail') => {
         billingRuns.preview
           .mockReset()

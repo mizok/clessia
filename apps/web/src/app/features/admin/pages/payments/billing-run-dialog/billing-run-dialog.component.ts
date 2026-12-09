@@ -19,6 +19,7 @@ import {
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { SystemClockService } from '@core/system-clock.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
 /**
@@ -40,6 +41,9 @@ export interface BillingRunDialogData {
   readonly periodId?: string;
   /** `yyyy-MM`：預選這個月 */
   readonly month?: string;
+  /** 頂欄分校（#2924 A2）：預覽與開帳都只算這間的學生（學費與餐費）。不帶＝權限範圍全部 */
+  readonly campusId?: string;
+  readonly campusName?: string;
 }
 
 interface Choice {
@@ -93,7 +97,7 @@ const money = (n: number) => n.toLocaleString('en-US');
 @Component({
   selector: 'app-billing-run-dialog',
   standalone: true,
-  imports: [DialogFrameComponent, LoadFailedComponent, FormsModule, ButtonModule, SelectModule],
+  imports: [DialogFrameComponent, InlineNoticeComponent, LoadFailedComponent, FormsModule, ButtonModule, SelectModule],
   templateUrl: './billing-run-dialog.component.html',
 })
 export class BillingRunDialogComponent {
@@ -110,6 +114,9 @@ export class BillingRunDialogComponent {
   private readonly thisYear = this.clock.todayTaipei().slice(0, 4);
   protected readonly money = money;
   protected readonly maxMonth = maxBillableMonth(this.clock.todayTaipei());
+  protected readonly campusName = this.data.campusName ?? null;
+  protected readonly title = this.campusName ? `整批開帳 · ${this.campusName}` : '整批開帳';
+  protected readonly campusLine = `這次只開${this.campusName}的帳單，其他分校請切換後再開`;
 
   protected readonly periods = signal<BillingPeriod[]>([]);
   private readonly calendarNames = signal<ReadonlyMap<string, string>>(new Map());
@@ -239,7 +246,7 @@ export class BillingRunDialogComponent {
 
   protected loadPreview(choice: Choice): void {
     this.setPreview(choice.key, 'loading');
-    this.service.preview(choice.input).subscribe({
+    this.service.preview(choice.input, this.data.campusId).subscribe({
       next: (p) => this.setPreview(choice.key, p),
       error: () => this.setPreview(choice.key, 'error'),
     });
@@ -291,7 +298,7 @@ export class BillingRunDialogComponent {
   private submit(): void {
     const choice = this.selected();
     this.running.set(true);
-    this.service.run(choice.input).subscribe({
+    this.service.run(choice.input, this.data.campusId).subscribe({
       next: (res) => {
         this.result.set(res);
         this.running.set(false);

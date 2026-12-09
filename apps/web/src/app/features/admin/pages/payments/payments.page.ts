@@ -646,8 +646,9 @@ export class PaymentsPage implements OnInit {
         this.load();
         this.loadSummary();
         this.loadUninvoicedCount();
+        // 工具列「整批開帳 N」也跟頂欄分校（#2924 A2：對話框只開這間）
+        this.loadPendingRuns();
       });
-    this.loadPendingRuns();
     // 跨午夜（I）：「今天」變了，逾期、快到期、本月全都換了 —— 重讀，不清畫面
     toObservable(this.today)
       .pipe(skip(1), distinctUntilChanged(), takeUntilDestroyed())
@@ -1309,10 +1310,10 @@ export class PaymentsPage implements OnInit {
         switchMap((res) =>
           forkJoin([
             ...recentMonths(this.today()).map((month) =>
-              this.billingRuns.preview({ periodMonth: month }),
+              this.billingRuns.preview({ periodMonth: month }, this.campusId()),
             ),
             ...activePeriods(res.data, this.today()).map((p) =>
-              this.billingRuns.preview({ billingPeriodId: p.id }),
+              this.billingRuns.preview({ billingPeriodId: p.id }, this.campusId()),
             ),
           ]),
         ),
@@ -1325,7 +1326,11 @@ export class PaymentsPage implements OnInit {
 
   protected openBillingRun(data: BillingRunDialogData = {}): void {
     const ref = this.dialogService.open(BillingRunDialogComponent, {
-      data,
+      data: {
+        ...data,
+        campusId: this.campusId(),
+        campusName: this.campusCtx.name() ?? undefined,
+      } satisfies BillingRunDialogData,
       width: 'var(--dlg-w-md)',
       modal: true,
       showHeader: false,

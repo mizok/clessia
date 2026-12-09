@@ -226,7 +226,7 @@ describe('BillingRunDialogComponent', () => {
     await create({ '2026-12': preview({ students: 38, tuitionTotal: 161750 }) });
     runButton()!.click();
     fixture.detectChanges();
-    expect(run).toHaveBeenCalledWith({ periodMonth: '2026-12' });
+    expect(run).toHaveBeenCalledWith({ periodMonth: '2026-12' }, undefined);
     expect(text('[data-testid="run-done"]')).toBe('開了 38 張，合計 161,750 元');
     expect(el.textContent).toContain('看這批帳單');
   });
@@ -268,7 +268,7 @@ describe('BillingRunDialogComponent', () => {
     expect(runButton()?.textContent?.trim()).toBe('開 1 張帳單');
     cmp.pickOtherMonth('2026-05');
     fixture.detectChanges();
-    expect(previewFn).toHaveBeenCalledWith({ periodMonth: '2026-05' });
+    expect(previewFn).toHaveBeenCalledWith({ periodMonth: '2026-05' }, undefined);
     expect(runButton()?.textContent?.trim()).toBe('開 2 張帳單');
   });
 
@@ -301,7 +301,7 @@ describe('BillingRunDialogComponent', () => {
     (input as HTMLInputElement).value = '2027-01';
     input!.dispatchEvent(new Event('input'));
     await fixture.whenStable();
-    expect(previewFn).toHaveBeenCalledWith({ periodMonth: '2027-01' });
+    expect(previewFn).toHaveBeenCalledWith({ periodMonth: '2027-01' }, undefined);
   });
 
   // 期全在 45 天外：「其他」裡不出現期繳下拉（不是一個空的下拉）
@@ -333,14 +333,14 @@ describe('BillingRunDialogComponent', () => {
     fixture.detectChanges();
     expect(runButton()?.textContent?.trim()).toBe('開 4 張帳單');
     runButton()!.click();
-    expect(run).toHaveBeenCalledWith({ periodMonth: '2026-10' });
+    expect(run).toHaveBeenCalledWith({ periodMonth: '2026-10' }, undefined);
   });
 
   it('帶 { month } 進來預選那個月；清單外的月份放最上面', async () => {
     await create({ '2026-06': preview({ students: 2 }) }, { month: '2026-06' });
     expect(statuses()[0]).toBe('6 月 · 月繳學費＋餐費 還沒開');
     runButton()!.click();
-    expect(run).toHaveBeenCalledWith({ periodMonth: '2026-06' });
+    expect(run).toHaveBeenCalledWith({ periodMonth: '2026-06' }, undefined);
   });
 
   it('儀表板待開單帶期進來（#1293）→ 預選那一期、送 billingPeriodId', async () => {
@@ -348,7 +348,7 @@ describe('BillingRunDialogComponent', () => {
     // 還沒開始的期：先講什麼時候進入繳費期間（④）
     expect(statuses()[0]).toBe('下學期 · 期繳學費 2/1 起繳費期間 · 還沒開');
     runButton()!.click();
-    expect(run).toHaveBeenCalledWith({ billingPeriodId: 'p-1' });
+    expect(run).toHaveBeenCalledWith({ billingPeriodId: 'p-1' }, undefined);
   });
 
   // 開帳入口搬家④：清單＝本月與前兩月＋ 14 天內開始或正在期內的期；期的狀態字
@@ -442,5 +442,29 @@ describe('BillingRunDialogComponent', () => {
     expect(text('[data-testid="run-paused"]')).toContain('1 位續課異動處理中，這次先不開');
     expect(text('[data-testid="run-paused"]')).toContain('林子晴');
     expect(el.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  // #2924 A2（擁有者 12-09 裁）：整批開帳只開頂欄那間分校，標題與按鈕上方都講出來
+  it('帶分校：標題寫分校名、按鈕上方寫「這次只開…其他分校請切換後再開」；預覽與開帳都帶那間', async () => {
+    await create(
+      { '2026-12': preview({ students: 6 }) },
+      { campusId: 'c-jm', campusName: '景美' },
+    );
+    expect(el.querySelector('h2')?.textContent).toContain(
+      '整批開帳 · 景美',
+    );
+    expect(text('[data-testid="run-campus"]')).toContain(
+      '這次只開景美的帳單，其他分校請切換後再開',
+    );
+    expect(previewFn).toHaveBeenCalledWith({ periodMonth: '2026-12' }, 'c-jm');
+    runButton()!.click();
+    fixture.detectChanges();
+    expect(run).toHaveBeenCalledWith({ periodMonth: '2026-12' }, 'c-jm');
+  });
+
+  it('沒分校（機構沒有分校）：不出那句，標題照舊', async () => {
+    await create({ '2026-12': preview({ students: 6 }) });
+    expect(el.querySelector('[data-testid="run-campus"]')).toBeNull();
+    expect(el.textContent).not.toContain('其他分校請切換後再開');
   });
 });
