@@ -61,6 +61,7 @@ describe('SettingsShellPage', () => {
     subjects: WritableSignal<number>;
   };
   let schoolList: ReturnType<typeof vi.fn>;
+  let subjectList: ReturnType<typeof vi.fn>;
 
   async function setup(
     currentPath: string | null = 'campuses',
@@ -72,6 +73,7 @@ describe('SettingsShellPage', () => {
     routerMock.navigate.mockReset();
     changed = { campuses: signal(0), schools: signal(0), subjects: signal(0) };
     schoolList = vi.fn(() => of({ data: [], meta: { total: 128 } }));
+    subjectList = vi.fn(() => of({ data: [{}, {}, {}] }));
     campusList = vi.fn(() =>
       data
         ? of({ data, summary: { total: data.length, activeCount: 0, inactiveCount: 0 }, meta: {} })
@@ -87,7 +89,7 @@ describe('SettingsShellPage', () => {
         { provide: SchoolsService, useValue: { list: schoolList, changed: changed.schools } },
         {
           provide: SubjectsService,
-          useValue: { list: () => of({ data: [{}, {}, {}] }), changed: changed.subjects },
+          useValue: { list: subjectList, changed: changed.subjects },
         },
       ],
     }).compileComponents();
@@ -239,6 +241,12 @@ describe('SettingsShellPage', () => {
       TestBed.tick();
       fixture.detectChanges();
       expect(link('schools').textContent!.replace(/\s+/g, '')).toBe('學校129');
+
+      subjectList.mockReturnValue(of({ data: [{}, {}, {}, {}] }));
+      changed.subjects.update((n) => n + 1);
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(link('subjects').textContent!.replace(/\s+/g, '')).toBe('科目4');
     });
   });
 
