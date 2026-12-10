@@ -3,7 +3,7 @@ title: 家長資料
 summary: 管理家長帳號，關聯學生，處理帳號相關操作。
 category: spec
 status: active
-updated: 2026-12-09
+updated: 2026-12-10
 tags: [specs, admin, student-affairs, parents]
 ---
 
@@ -237,3 +237,10 @@ tags: [specs, admin, student-affairs, parents]
 
 - 5.2 家長
 - 7.5 管理員頁面
+
+## 匯入學生與家長（2026-12-10，易用性策略 A）
+
+- 入口改名「匯入學生與家長」，**學生頁與家長頁同一顆、同一個對話框**（`parent-import-dialog/open-parent-import.ts`）；
+  學生頁另把它放在空狀態的第一個動作。都要 `manage_students`，只在桌機。
+- Excel 不放「班」「方案」欄（計畫席 12-10 裁）：一次匯入的人報同一個班、同一個費用方案，在對話框下一步整批選；
+  不同班分次匯入。對話框第一步與範本的「說明」頁都寫明這件事，範本說明頁也提醒「資料」頁第 3 列是範例要刪。

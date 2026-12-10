@@ -40,6 +40,7 @@ import {
   type ActiveFilter,
 } from '@shared/components/active-filters/active-filters.component';
 import { MessageService } from 'primeng/api';
+import { injectOpenParentImport } from '../parents/parent-import-dialog/open-parent-import';
 import { AuthService } from '@core/auth.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { OrgSettingsService } from '@core/org-settings.service';
@@ -197,6 +198,11 @@ export class StudentsPage implements OnInit {
   }
   /** 新開卡（含批次發卡，#2053）：`manage_students` */
   protected readonly canIssueCards = this.auth.hasPermission('manage_students');
+  // 匯入學生與家長（易用性策略 A）：家長頁同一顆、同一個對話框，API 要 manage_students → canManageStudents
+  private readonly openParentImport = injectOpenParentImport();
+  protected openImportDialog(): void {
+    this.openParentImport(() => this.loadStudents());
+  }
 
   protected get overlayContainer(): HTMLElement | null {
     return this.overlayContainerService.getContainer();

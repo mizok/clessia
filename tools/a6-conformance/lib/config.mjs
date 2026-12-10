@@ -1287,7 +1287,7 @@ export const PAGES = {
     appOpen: opensOf('parents', 'appOpen'),
     deviations: [
       // #2396 ④：匯入家長的欄位順序從副標搬進內容區（C，準備檔案要用）
-      ...noSubDeviations('import', '匯入家長', 'Excel[^\\]]*'),
+      ...noSubDeviations('import', '匯入學生與家長', 'Excel[^\\]]*'),
       // #2396 ③：新增家長的說明句刪（A）
       ...noSubDeviations('new-parent', '新增家長', '建立後[^\\]]*', { deleted: true }),
       // 家長詳情、匯入（#2290 換殼）：標頭是共用殼的（h2 20px＋✕ 桌機 40），稿各對話框的標頭高低不一
@@ -1325,7 +1325,7 @@ export const PAGES = {
       })),
       {
         status: '位置',
-        a6: '^>control:button\\[(篩選|匯入)\\]$',
+        a6: '^>control:button\\[(篩選|匯入學生與家長)\\]$',
         reason: '連帶：頁面搜尋框全站同款，寬度不同，「篩選」「匯入」跟著位移',
         source: '全站共用 .clessia-filter-search（p-iconfield）',
       },

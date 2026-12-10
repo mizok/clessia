@@ -153,7 +153,7 @@ describe('ParentsPage', () => {
       Array.from((f.nativeElement as HTMLElement).querySelectorAll('button')).map((b) =>
         b.textContent!.replace(/\s+/g, ''),
       );
-    expect(labels(fixture)).toEqual(expect.arrayContaining(['新增家長', '匯入']));
+    expect(labels(fixture)).toEqual(expect.arrayContaining(['新增家長', '匯入學生與家長']));
     permissions = ['basic_operations'];
     const other = TestBed.createComponent(ParentsPage);
     other.componentRef.setInput('page', {
@@ -166,7 +166,7 @@ describe('ParentsPage', () => {
     });
     other.detectChanges();
     expect(labels(other)).not.toContain('新增家長');
-    expect(labels(other)).not.toContain('匯入');
+    expect(labels(other)).not.toContain('匯入學生與家長');
   });
 
   const type = (text: string) =>
@@ -770,7 +770,7 @@ describe('ParentsPage', () => {
       expect(input.placeholder).toBe('找姓名、Email 或手機');
       // A6 `.btn only-d`：可及名稱就是「匯入」，手機不顯示
       const imp = [...el.querySelectorAll('button')].find(
-        (b) => b.textContent?.trim() === '匯入',
+        (b) => b.textContent?.trim() === '匯入學生與家長',
       ) as HTMLButtonElement;
       expect(imp.classList.contains('p-button-outlined')).toBe(true);
       expect(imp.closest('p-button')?.classList.contains('max-wide:hidden')).toBe(true);

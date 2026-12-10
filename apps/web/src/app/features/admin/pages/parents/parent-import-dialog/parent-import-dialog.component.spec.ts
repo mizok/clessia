@@ -95,6 +95,16 @@ describe('ParentImportDialogComponent', () => {
     component = fixture.componentInstance;
   }
 
+  // 易用性策略 A（計畫席 12-10）：入口叫「匯入學生與家長」；班與方案不進 Excel，說清楚一次一班一方案
+  it('預設標題「匯入學生與家長」；第一步寫明一次匯入報同一班同一方案、不同班分次匯', () => {
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('匯入學生與家長');
+    expect(el.querySelector('[data-testid="import-enroll-note"]')!.textContent).toContain(
+      '一次匯入的人報同一個班、同一個費用方案（下一步選）；不同班請分次匯入。',
+    );
+  });
+
   describe('真的 .xlsx', () => {
     it('讀得出每一欄，而且對到正確的欄位', async () => {
       const rows = await parse(
