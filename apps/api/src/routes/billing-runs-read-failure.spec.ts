@@ -77,7 +77,7 @@ function tableFake(fail: (table: string, ops: string[]) => boolean) {
     from(table: string) {
       const ops: string[] = [];
       const query: Record<string, unknown> = {};
-      for (const method of ['select', 'eq', 'is', 'in', 'gte', 'lte', 'order', 'range']) {
+      for (const method of ['select', 'eq', 'is', 'in', 'gte', 'lte', 'neq', 'order', 'range']) {
         query[method] = () => {
           ops.push(method);
           return query;
@@ -168,7 +168,9 @@ describe('POST /api/billing-runs：開帳前的每一段讀取失敗 → 5xx、�
       '學費候選（enrollments）',
       (t: string, o: string[]) => t === 'enrollments' && !o.includes('is') && !o.includes('in'),
     ],
-    ['帳單期限（organizations）', (t: string) => t === 'organizations'],
+    ['折算依據與帳單期限（organizations）', (t: string) => t === 'organizations'],
+    // #2961：按堂折算撈的課堂少一頁＝有人被多收或少收
+    ['折算用課堂（sessions）', (t: string) => t === 'sessions'],
   ] as const)('月 run：%s 讀取失敗（REST）', async (_label, fail) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const fake = tableFake(fail);
@@ -309,7 +311,7 @@ describe('repair 的比例防呆（#1934）：對不上的太多就不修', () =
       from(table: string) {
         const ops: string[] = [];
         const query: Record<string, unknown> = {};
-        for (const method of ['select', 'eq', 'is', 'in', 'gte', 'lte', 'order', 'range']) {
+        for (const method of ['select', 'eq', 'is', 'in', 'gte', 'lte', 'neq', 'order', 'range']) {
           query[method] = () => {
             ops.push(method);
             return query;

@@ -66,7 +66,7 @@ export class CopyRosterDialogComponent implements OnInit {
   private readonly config = inject(DynamicDialogConfig);
   private readonly destroyRef = inject(DestroyRef);
 
-  private readonly targetClassId: string = this.config.data?.classId ?? '';
+  protected readonly targetClassId: string = this.config.data?.classId ?? '';
   protected readonly campusId: string = this.config.data?.campusId ?? '';
   protected readonly campusName: string = this.config.data?.campusName ?? '';
 

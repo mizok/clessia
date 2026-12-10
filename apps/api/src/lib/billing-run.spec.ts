@@ -16,10 +16,26 @@ const candidate = (over: Partial<Parameters<typeof planTuitionItems>[0][number]>
   waivedNote: null,
   effectiveFrom: '2026-01-01',
   effectiveTo: null,
+  sessionDates: [] as readonly string[],
   ...over,
 });
 
 describe('planTuitionItems', () => {
+  // #2961：機構按堂折算時，月結的插班也照該班課表算
+  it('按堂：插班生依剩餘堂數；note 寫堂數算式', () => {
+    const sessionDates = ['2026-03-03', '2026-03-10', '2026-03-17', '2026-03-24'];
+    const planned = planTuitionItems(
+      [candidate({ fullAmount: 3000, effectiveFrom: '2026-03-15', sessionDates })],
+      new Set(),
+      period,
+      'sessions',
+    );
+    expect(planned[0]).toMatchObject({
+      amount: 1500,
+      note: '依剩餘堂數折算：3 月 4 堂中上 2 堂，3,000 × 2 ÷ 4 ＝ 1,500',
+    });
+  });
+
   it('沒開過的報名會被排進來', () => {
     const planned = planTuitionItems([candidate()], new Set(), period);
 

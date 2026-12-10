@@ -115,7 +115,8 @@ describe('toOrgSettingsResponse', () => {
       billingReminderDays: 14,
       leaveWaiverDays: 3,
       mealDefaultPrice: 0,
-      prorationBasis: 'days',
+      // #2961：欄位不在 → 跟 DB 預設一樣按堂
+      prorationBasis: 'sessions',
       // #1073：還沒設定帳戶資訊 → null（家長頁退回「請洽行政人員」）
       paymentInfo: null,
       // #1660：欄位不在（migration 還沒套）→ 設計稿的預設時間點

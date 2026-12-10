@@ -60,9 +60,7 @@ export class SettingsShellPage {
       schools: '學校',
       subjects: '科目',
       setup: '建置進度',
-    }[
-      r.relativePath
-    ]!,
+    }[r.relativePath]!,
     href: r.absolutePath,
   }));
 

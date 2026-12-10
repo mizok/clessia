@@ -1937,6 +1937,9 @@ describe('B3 —— 報名的計費 API', () => {
       renewalsError?: boolean;
       /** `findInOrg('students')` 回的學生（#2864 受限管理員查單一學生）；預設 null＝範圍外 */
       student?: Record<string, unknown> | null;
+      /** 機構折算依據（#2961）與 sessions 回的課堂日期 */
+      basis?: 'days' | 'sessions';
+      sessions?: string[];
     } = {},
   ) {
     const filters: Array<[string, unknown]> = [];
@@ -2011,13 +2014,15 @@ describe('B3 —— 報名的計費 API', () => {
                       ? (fixture.period ?? { start_date: '2026-04-01', end_date: '2026-04-30' })
                       : table === 'fee_templates'
                         ? (fixture.template ?? { amount: 3000 })
-                        : table === 'classes'
-                          ? { id: 'class-1', max_students: null }
-                          : // #2493 W1：改／改狀態／刪先過 findEnrollmentInScope —— 範圍內就回一列
-                            table === 'enrollments' &&
-                              selects.at(-1) === 'id, classes!inner(campus_id)'
-                            ? { id: 'enrollment-1' }
-                            : null,
+                        : table === 'organizations'
+                          ? { proration_basis: fixture.basis ?? 'days' }
+                          : table === 'classes'
+                            ? { id: 'class-1', max_students: null }
+                            : // #2493 W1：改／改狀態／刪先過 findEnrollmentInScope —— 範圍內就回一列
+                              table === 'enrollments' &&
+                                selects.at(-1) === 'id, classes!inner(campus_id)'
+                              ? { id: 'enrollment-1' }
+                              : null,
               error: null,
             }),
           // #846：audit 的 resource_name 是「學生 / 班級」，所以這裡要帶得出關聯名稱
@@ -2048,7 +2053,9 @@ describe('B3 —— 報名的計費 API', () => {
                   ? (fixture.list ?? [])
                   : table === 'renewal_requests'
                     ? (fixture.renewals ?? [])
-                    : [];
+                    : table === 'sessions'
+                      ? (fixture.sessions ?? []).map((d) => ({ session_date: d }))
+                      : [];
             const error =
               table === 'renewal_requests' && fixture.renewalsError ? { message: 'boom' } : null;
             return Promise.resolve({ data, count: 0, error }).then(
@@ -2340,6 +2347,26 @@ describe('B3 —— 報名的計費 API', () => {
       expect((body as { note: string }).note).toBe(
         '依剩餘天數折算：30 天中讀 15 天，3,000 × 15 ÷ 30 ＝ 1,500',
       );
+    });
+
+    // #2961：機構按堂折算 → 依該班課表；沒帶 classId 只能按天
+    it('按堂：帶 classId 依該班課表折算；沒帶 classId 按天', async () => {
+      const sessions = ['2026-04-02', '2026-04-09', '2026-04-16', '2026-04-23', '2026-04-30'];
+      const { app } = createApp({ basis: 'sessions', sessions });
+      const base = {
+        billingPeriodId: '11111111-1111-4111-8111-111111111111',
+        effectiveFrom: '2026-04-16',
+        agreedAmount: 3000,
+      };
+      const bySessions = await preview(app, {
+        ...base,
+        classId: '22222222-2222-4222-8222-222222222222',
+      });
+      expect(bySessions.body).toMatchObject({
+        amount: 1800,
+        note: '依剩餘堂數折算：4 月 5 堂中上 3 堂，3,000 × 3 ÷ 5 ＝ 1,800',
+      });
+      expect((await preview(app, base)).body).toMatchObject({ amount: 1500 });
     });
 
     it('整期都在讀就是原價，沒有算式要解釋', async () => {

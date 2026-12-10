@@ -147,6 +147,12 @@ export class SettingsPage implements OnInit {
 
   /** #1732：連續請假可不收費的門檻。財務設定，同上 */
   protected leaveWaiverDaysValue = 3;
+  /** 插班退班的折算依據（#2961，預設按堂數）。財務設定，跟繳費那組一起存 */
+  protected prorationBasisValue: 'days' | 'sessions' = 'sessions';
+  protected readonly prorationBasisOptions = [
+    { label: '按堂數（預設）', value: 'sessions' },
+    { label: '按天數', value: 'days' },
+  ];
   /** 不同期制的期可否重疊（易用性第 2 線④）。財務設定，跟繳費那組一起存 */
   protected allowCrossCalendarOverlapValue = false;
 
@@ -189,6 +195,7 @@ export class SettingsPage implements OnInit {
         this.paymentInfoValue = s.paymentInfo ?? '';
         this.billingReminderDaysValue = s.billingReminderDays ?? 14;
         this.leaveWaiverDaysValue = s.leaveWaiverDays ?? 3;
+        this.prorationBasisValue = s.prorationBasis ?? 'sessions';
         this.allowCrossCalendarOverlapValue = s.allowCrossCalendarOverlap ?? false;
         this.reminderOffsets.set(s.invoiceReminderOffsets ?? []);
         this.invoiceDueDaysValue = s.invoiceDueDays ?? 14;
@@ -294,6 +301,7 @@ export class SettingsPage implements OnInit {
     if (s?.billingReminderDays !== undefined)
       input.billingReminderDays = this.billingReminderDaysValue;
     if (s?.leaveWaiverDays !== undefined) input.leaveWaiverDays = this.leaveWaiverDaysValue;
+    if (s?.prorationBasis !== undefined) input.prorationBasis = this.prorationBasisValue;
     if (s?.allowCrossCalendarOverlap !== undefined)
       input.allowCrossCalendarOverlap = this.allowCrossCalendarOverlapValue;
     this.savingFinanceBasics.set(true);
@@ -303,6 +311,7 @@ export class SettingsPage implements OnInit {
         this.invoiceDueDaysValue = saved.invoiceDueDays ?? 14;
         this.billingReminderDaysValue = saved.billingReminderDays ?? 14;
         this.leaveWaiverDaysValue = saved.leaveWaiverDays ?? 3;
+        this.prorationBasisValue = saved.prorationBasis ?? 'sessions';
         this.allowCrossCalendarOverlapValue = saved.allowCrossCalendarOverlap ?? false;
         this.savingFinanceBasics.set(false);
         this.messageService.add({

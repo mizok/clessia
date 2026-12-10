@@ -202,6 +202,8 @@ export interface ProrationPreviewInput {
   billingPeriodId?: string;
   effectiveFrom: string;
   effectiveTo?: string | null;
+  /** 哪一班 —— 機構按堂折算（預設）時照這班的課表算（#2961）；沒給只能按天 */
+  classId?: string;
   /** 兩者擇一，`agreedAmount` 優先（議價是常態，價目表只是定價） */
   feeTemplateId?: string;
   agreedAmount?: number;

@@ -209,6 +209,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       periodMonth: '2026-11',
       effectiveFrom: '2026-11-11',
       feeTemplateId: 'm1',
+      classId: 'cls-1',
     });
     expect(c.finalAmount()).toBe(2000);
     expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('試算 2000 元');
@@ -222,6 +223,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       billingPeriodId: 'bp1',
       effectiveFrom: '2026-11-11',
       feeTemplateId: 'p1',
+      classId: 'cls-1',
     });
 
     TestBed.resetTestingModule();
@@ -386,6 +388,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       periodMonth: '2026-11',
       effectiveFrom: '2026-11-11',
       agreedAmount: 2700,
+      classId: 'cls-1',
     });
     expect(c.finalAmount()).toBe(1800);
     expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('試算 1800 元');

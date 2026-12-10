@@ -128,6 +128,8 @@ export class BatchPlanFieldsComponent {
   readonly effectiveFrom = input.required<string>();
   /** 幾個人 —— 首期寫合計 */
   readonly count = input(1);
+  /** 報進哪一班：按堂折算（#2961）照這班課表試算；還沒選班就按天 */
+  readonly classId = input<string | null>(null);
   readonly idPrefix = input('batch-plan');
   readonly appendTo = input<'body' | HTMLElement>('body');
   /** 填齊才有值 */
@@ -164,7 +166,13 @@ export class BatchPlanFieldsComponent {
     const feeTemplateId = this.feeTemplateId();
     const effectiveFrom = this.effectiveFrom();
     if (!feeTemplateId || !effectiveFrom) return null;
-    const range = { effectiveFrom, effectiveTo: null, feeTemplateId };
+    const classId = this.classId();
+    const range = {
+      effectiveFrom,
+      effectiveTo: null,
+      ...(classId ? { classId } : {}),
+      feeTemplateId,
+    };
     if (this.mode() === 'monthly') return { periodMonth: effectiveFrom.slice(0, 7), ...range };
     const period = this.covering();
     if (this.mode() === 'period' && period) return { billingPeriodId: period.id, ...range };

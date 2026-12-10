@@ -12,7 +12,7 @@
  * 蓋章式的附帶好處是 meal-rules 明講的：**遲補的舊餐記錄下次自動撈進、不會重複收**。
  */
 
-import { prorateByDays, type DateRange } from './proration';
+import { prorate, type DateRange, type ProrationBasis } from './proration';
 
 export interface TuitionCandidate {
   enrollmentId: string;
@@ -26,6 +26,8 @@ export interface TuitionCandidate {
   waivedNote: string | null;
   effectiveFrom: string;
   effectiveTo: string | null;
+  /** 該班這段期間沒停課的課堂日期（按堂折算用；按天時給空陣列） */
+  sessionDates: readonly string[];
 }
 
 export interface PlannedTuitionItem {
@@ -45,13 +47,14 @@ export function planTuitionItems(
   candidates: TuitionCandidate[],
   alreadyBilledEnrollmentIds: Set<string>,
   period: DateRange,
+  basis: ProrationBasis = 'days',
 ): PlannedTuitionItem[] {
   const planned: PlannedTuitionItem[] = [];
 
   for (const candidate of candidates) {
     if (alreadyBilledEnrollmentIds.has(candidate.enrollmentId)) continue;
     if (candidate.waivedNote !== null) {
-      // 這期完全沒讀（同 prorateByDays 的 from > to）就不開
+      // 這期完全沒讀（同 prorate 的 from > to）就不開
       const from = candidate.effectiveFrom > period.start ? candidate.effectiveFrom : period.start;
       const to =
         candidate.effectiveTo && candidate.effectiveTo < period.end
@@ -70,10 +73,13 @@ export function planTuitionItems(
     // 開一列 0 元只會讓帳單多一行看不懂的東西
     if (candidate.fullAmount <= 0) continue;
 
-    const { amount, note } = prorateByDays(candidate.fullAmount, period, {
-      from: candidate.effectiveFrom,
-      to: candidate.effectiveTo,
-    });
+    const { amount, note } = prorate(
+      basis,
+      candidate.fullAmount,
+      period,
+      { from: candidate.effectiveFrom, to: candidate.effectiveTo },
+      candidate.sessionDates,
+    );
 
     if (amount <= 0) continue;
 

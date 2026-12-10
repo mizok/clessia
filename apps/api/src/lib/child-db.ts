@@ -453,7 +453,7 @@ export function createChildDb(
      * 傳不進來（型別錯誤）。
      * `enrollments` 不在這裡：家長只該知道「還有沒有位子」，見 `activeEnrollmentCount`。
      */
-    orgRef(table: 'classes' | 'courses' | 'billing_periods' | 'campuses') {
+    orgRef(table: 'classes' | 'courses' | 'billing_periods' | 'campuses' | 'sessions') {
       return {
         select(columns: string) {
           return supabase.from(table).select(columns).eq('org_id', orgId);
@@ -475,6 +475,19 @@ export function createChildDb(
         paymentInfo: (data as { payment_info?: string | null } | null)?.payment_info ?? null,
         error,
       };
+    },
+
+    /**
+     * 機構的插班退班折算依據（#2961，續課預估跟期 run 同一套）。**只回這一欄**；讀不到照預設堂數
+     */
+    async orgProrationBasis(): Promise<{ basis: 'days' | 'sessions'; error: unknown }> {
+      const { data, error } = await supabase
+        .from('organizations')
+        .select('proration_basis')
+        .eq('id', orgId)
+        .maybeSingle();
+      const v = (data as { proration_basis?: string } | null)?.proration_basis;
+      return { basis: v === 'days' ? 'days' : 'sessions', error };
     },
 
     /**

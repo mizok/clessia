@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { CampusScope } from './campus-scope';
 import { insertEnrollments, lockClassSeats } from './class-seats';
 import { withTx } from './pg-tx';
-import { monthRange, prorateByDays } from './proration';
+import { monthRange, prorate, type DateRange, type ProrationBasis } from './proration';
 
 /**
  * 建 `pending_payment` 報名＋開第一期帳單 —— 「家長申請核准」與「直接報名＋建立繳費單」（#2296 SD9）
@@ -98,17 +98,36 @@ export async function enrollWithFirstInvoice(
   const fullAmount = input.agreedAmount ?? Number(tpl.amount);
   const active = { from: input.effectiveFrom, to: input.effectiveTo };
 
+  // 折算依據（#2961）：按堂＝該班這段期間沒停課的課堂（補課是一般課堂，算）
+  const { rows: orgRows } = await db.query<{ proration_basis: ProrationBasis }>(
+    'SELECT proration_basis FROM organizations WHERE id = $1',
+    [orgId],
+  );
+  const basis: ProrationBasis = orgRows[0]?.proration_basis === 'days' ? 'days' : 'sessions';
+  const prorateFor = async (range: DateRange) => {
+    if (basis === 'days') return prorate(basis, fullAmount, range, active);
+    const { rows } = await db.query<{ d: string }>(
+      `SELECT session_date::text AS d FROM sessions
+        WHERE org_id = $1 AND class_id = $2 AND session_date BETWEEN $3::date AND $4::date
+          AND status <> 'cancelled'`,
+      [orgId, input.classId, range.start, range.end],
+    );
+    return prorate(
+      basis,
+      fullAmount,
+      range,
+      active,
+      rows.map((x) => x.d),
+    );
+  };
+
   let periodMonth: string | null = null;
   let billingPeriodId: string | null = null;
   let suggested = fullAmount;
   let suggestedNote: string | null = null;
   if (input.billingMode === 'monthly') {
     periodMonth = `${input.effectiveFrom.slice(0, 7)}-01`;
-    ({ amount: suggested, note: suggestedNote } = prorateByDays(
-      fullAmount,
-      monthRange(periodMonth),
-      active,
-    ));
+    ({ amount: suggested, note: suggestedNote } = await prorateFor(monthRange(periodMonth)));
   } else if (input.billingMode === 'period') {
     // 方案的期制裡、涵蓋開始日的那一期（同期制的期不重疊，所以最多一期；billing-rules 規則 1）
     const { rows: periods } = await db.query<{
@@ -124,11 +143,10 @@ export async function enrollWithFirstInvoice(
     const period = periods[0];
     if (!period) return { status: 'no-billing-period' };
     billingPeriodId = period.id;
-    ({ amount: suggested, note: suggestedNote } = prorateByDays(
-      fullAmount,
-      { start: period.start_date, end: period.end_date },
-      active,
-    ));
+    ({ amount: suggested, note: suggestedNote } = await prorateFor({
+      start: period.start_date,
+      end: period.end_date,
+    }));
   }
 
   const amount = input.amount ?? suggested;
