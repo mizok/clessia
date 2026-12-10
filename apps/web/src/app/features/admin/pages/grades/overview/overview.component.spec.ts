@@ -55,7 +55,8 @@ describe('OverviewComponent（#991 grades G3）', () => {
     use.mockReset();
   });
 
-  it('標題用近 30 天的場數與還沒登完的場數；清單寫還差幾人', () => {
+  // #2962 第 10 列：場數是近 30 天、還沒登完的不限日期 —— 同一句裡兩個窗，句子要寫出來
+  it('標題用近 30 天的場數與不限日期的還沒登完場數，範圍寫在句子裡；清單寫還差幾人', () => {
     list.mockReturnValue(
       of({ data: [exam('a', 3, 9)], meta: { total: 1, page: 1, pageSize: 50 } }),
     );
@@ -63,7 +64,7 @@ describe('OverviewComponent（#991 grades G3）', () => {
 
     expect(overview).toHaveBeenCalledWith({ days: 30, campusId: 'campus-1' });
     expect(host.querySelector('h1')!.textContent!.replace(/\s+/g, '')).toBe(
-      '近一個月7場考試，1場還沒登錄完。',
+      '近一個月7場考試；不限日期，還有1場沒登錄完。',
     );
     expect(host.textContent).toContain('這 7 場的平均是 73 分。');
     expect(host.textContent).toContain('6人還沒登錄');

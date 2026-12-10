@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-09-13
+updated: 2026-12-10
 ---
 
 # 成績總覽
@@ -26,6 +26,11 @@ updated: 2026-09-13
 **外框**見 [[specs/sitemap/_shared/shell-layout]]。
 
 ## 畫面區塊
+
+> **12-10 補（#2962 第 10 列）**：現在進頁是色面句「近一個月 N 場考試；／不限日期，還有 M 場沒登錄完。」——
+> N 是 `GET /api/scores/overview?days=30` 的場數，M 是待登錄清單（`/academy-exams?todo=true`，不限日期）的 `meta.total`，
+> 跟下面「還沒登錄完」清單同一次回應。兩個數的窗不同，句子把範圍寫出來（[[rules/single-source-numbers]] 第 4 條）。
+> 下面是 09 月的舊版紀錄。
 
 麵包屑 `成績總覽`，標題 `成績總覽` + 副標 `選擇檢視模式`，底下兩張並排的大卡片。
 
