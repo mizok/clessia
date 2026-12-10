@@ -1756,6 +1756,43 @@ describe('MealsComponent', () => {
       expect(month()).toBeNull();
     });
 
+    // #2962 第 4 列：換月份／換分校，新月摘要回來前不能露出上個月／別間的數字
+    describe('換範圍時新回應回來前不畫舊數字', () => {
+      let pending: Subject<ReturnType<typeof monthMeta>>;
+      beforeEach(async () => {
+        await reload(monthMeta());
+        pending = new Subject();
+        meals.range.mockReset().mockReturnValue(pending);
+      });
+
+      it('換到別的月份那天：舊月份的行先收掉，新回應回來才畫新月份', async () => {
+        component['openDay']('2026-11-03');
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(month()).toBeNull();
+        pending.next(monthMeta({ orderedCount: 7 }));
+        fixture.detectChanges();
+        expect(month()?.textContent).toContain('11 月：訂 7 份');
+      });
+
+      it('換分校：別間的數字先收掉', async () => {
+        campusId.set('campus-2');
+        TestBed.tick();
+        fixture.detectChanges();
+        expect(month()).toBeNull();
+        pending.next(monthMeta({ orderedCount: 9 }));
+        fixture.detectChanges();
+        expect(month()?.textContent).toContain('10 月：訂 9 份');
+      });
+
+      it('同月同分校重抓（例如存檔後）：舊數字留著不閃', async () => {
+        component['load']();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(month()?.textContent).toContain('10 月：訂 180 份');
+      });
+    });
+
     it('存檔鈕：今天「存今天的名單」，別天「存 M/D 的名單」', async () => {
       meals.roster.mockReturnValue(of(roster([row()])));
       component['load']();

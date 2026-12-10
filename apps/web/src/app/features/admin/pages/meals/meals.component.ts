@@ -140,7 +140,11 @@ export class MealsComponent {
    * 單日名單頂上的月摘要（開帳入口搬家 12-07）：名單日期那個月訂幾份、幾份要收費、合計、幾份已開進帳單，
    * 帶去帳務頁開帳單。數字取區間 API 的 meta（整個月算的，不是當頁）；讀不到就不畫這行（提示，不擋勾選）
    */
-  protected readonly monthSummary = signal<{ month: string; meta: MealSummary } | null>(null);
+  protected readonly monthSummary = signal<{
+    month: string;
+    campusId?: string;
+    meta: MealSummary;
+  } | null>(null);
   private readonly monthRequest$ = new Subject<{ month: string; campusId?: string }>();
   /** 還有要收費、沒開進帳單的份數 —— 有才接「去帳務頁開帳單」 */
   protected readonly monthUnbilled = computed(() => {
@@ -325,7 +329,7 @@ export class MealsComponent {
               pageSize: 1,
             })
             .pipe(
-              map((res) => ({ month, meta: res.meta })),
+              map((res) => ({ month, campusId, meta: res.meta })),
               catchError(() => of(null)),
             );
         }),
@@ -346,11 +350,21 @@ export class MealsComponent {
     return this.dateStr();
   }
 
+  /**
+   * 換月份或換分校：舊的月摘要先清掉，新回應回來前不畫那行（不然露出上個月／別間的數字，#2962 第 4 列）。
+   * 同月同分校重抓（存檔後）保留舊數字，不閃。
+   */
+  private requestMonthSummary(month: string, campusId?: string): void {
+    const cur = this.monthSummary();
+    if (cur && (cur.month !== month || cur.campusId !== campusId)) this.monthSummary.set(null);
+    this.monthRequest$.next({ month, campusId });
+  }
+
   protected load(): void {
     const campusId = this.campusCtx.id() ?? undefined;
     if (this.isMonth()) {
       this.queriedRange.set(null);
-      this.monthRequest$.next({ month: this.monthStr(), campusId });
+      this.requestMonthSummary(this.monthStr(), campusId);
       void this.loadMonthDays(campusId);
       return;
     }
@@ -372,7 +386,7 @@ export class MealsComponent {
     } else {
       this.queriedRange.set(null);
       request = this.service.roster(this.dateString, campusId);
-      this.monthRequest$.next({ month: this.dateString.slice(0, 7), campusId });
+      this.requestMonthSummary(this.dateString.slice(0, 7), campusId);
     }
 
     this.loadRequest$.next(request);
