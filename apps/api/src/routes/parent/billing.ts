@@ -123,8 +123,8 @@ const ListResponseSchema = z
        * 本學期已繳（#1314 PP1）。本學期＝涵蓋台北今天的收費期間（重疊取開始日最晚）；沒有 → null。
        * `paid`＝非作廢帳單裡**屬於這一期的明細**（期繳掛本期，或月繳的月份落在期內，#2735）已收的部分 ——
        * 不是收款日落在期內：開學前先繳的要算、期內補繳上一期欠款的不算。
-       * 每張取「淨收（收款－退款）× 本期明細金額 ÷ 整張金額」，不超過淨收：跨期合開的單只算本期那份，
-       * 部分繳照比例分攤（#2962 第 14 列，計畫席 12-10 裁）。
+       * 每張取「淨收（收款－退款）× 本期正項明細 ÷ 整張正項明細合計」，不超過淨收：跨期合開的單只算本期那份，
+       * 部分繳照比例分攤，折扣（負項）按比例攤到各期（#2962 第 14 列，計畫席 12-10 裁）。
        */
       term: z
         .object({
@@ -431,11 +431,11 @@ app.openapi(
           paid: allInvoices
             .filter((invoice) => invoice.status !== 'void')
             .reduce((sum, invoice) => {
-              const termAmount = invoice.items
-                .filter(inTerm)
-                .reduce((acc, item) => acc + item.amount, 0);
-              if (termAmount <= 0 || invoice.total <= 0 || invoice.netPaid <= 0) return sum;
-              const share = Math.round((invoice.netPaid * termAmount) / invoice.total);
+              const charges = invoice.items.filter((item) => item.amount > 0);
+              const chargeTotal = charges.reduce((acc, item) => acc + item.amount, 0);
+              const termAmount = charges.filter(inTerm).reduce((acc, item) => acc + item.amount, 0);
+              if (termAmount === 0 || invoice.netPaid <= 0) return sum;
+              const share = Math.round((invoice.netPaid * termAmount) / chargeTotal);
               return sum + Math.min(share, invoice.netPaid);
             }, 0),
         }

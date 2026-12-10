@@ -573,7 +573,7 @@ describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
   });
 
   // #2962 第 14 列：「本期已繳」只算屬於本期的明細，整張部分繳按本期明細佔整張的比例分攤
-  it('跨期合開：繳清只算本期明細那份；部分繳照比例；折扣讓比例超過淨收時以淨收為上限', async () => {
+  it('跨期合開：繳清只算本期明細那份；部分繳照比例；折扣按正項明細比例攤到各期', async () => {
     const result = await term({
       billing_periods: [
         period('now', '2026-09-01', '2027-01-31'),
@@ -584,16 +584,24 @@ describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
         invoice(['now', 'prev'], [{ kind: 'payment', amount: 10000 }]),
         // 本期 5000＋上期 5000＋上期 5000，部分繳 3000 → 3000 × 5000／15000＝1000
         invoice(['now', 'prev', 'prev'], [{ kind: 'payment', amount: 3000 }]),
-        // 本期 5000、折扣 −1000（不屬任何期），繳清 4000 → 比例 5000，上限淨收 4000
+        // 本期 5000、折扣 −1000（不屬任何期），繳清 4000 → 4000 × 5000／5000＝4000
         invoice([], [{ kind: 'payment', amount: 4000 }], {
           invoice_items: [
             { amount: 5000, billing_period_id: 'now' },
             { amount: -1000, billing_period_id: null },
           ],
         }),
+        // 跨期＋折扣：本期 5000、上期 5000、折扣 −1000，繳清 9000 → 9000 × 5000／10000＝4500（折扣攤一半）
+        invoice([], [{ kind: 'payment', amount: 9000 }], {
+          invoice_items: [
+            { amount: 5000, billing_period_id: 'now' },
+            { amount: 5000, billing_period_id: 'prev' },
+            { amount: -1000, billing_period_id: null },
+          ],
+        }),
       ],
     });
-    expect(result).toMatchObject({ name: '期 now', paid: 5000 + 1000 + 4000 });
+    expect(result).toMatchObject({ name: '期 now', paid: 5000 + 1000 + 4000 + 4500 });
   });
 
   it('月繳明細（period_month）落在本期月份也算（#2735 C）；上一期、期末之後的月份不算', async () => {

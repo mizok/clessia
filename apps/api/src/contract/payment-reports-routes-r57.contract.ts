@@ -359,7 +359,7 @@ run('R5-7 家長回報已轉帳的路由', () => {
   });
 
   // #2962 第 14 列：家長端「本期已繳」只算屬於本期的明細；跨期合開那張不整張算進來。**放最後**：會多一張單
-  it('跨期合開繳清：meta.term.paid 只算本期明細那份（5000 不是 10000）', async () => {
+  it('跨期合開＋折扣繳清：meta.term.paid 按正項明細比例只算本期那份（4500，不是整張 9000）', async () => {
     const calendar = await one(
       "insert into billing_calendars (org_id, name) values ($1, '學期制')",
       [ctx.orgId],
@@ -382,8 +382,11 @@ run('R5-7 家長回報已轉帳的路由', () => {
        values ($1, 'tuition', $2, 5000, $3), ($1, 'tuition', $2, 5000, $4)`,
       [inv, fx.s2Enrollment, now, prev],
     );
+    await q(`insert into invoice_items (invoice_id, type, amount) values ($1, 'adjustment', -1000)`, [
+      inv,
+    ]);
     await q(
-      `insert into payment_records (org_id, invoice_id, amount, method) values ($1, $2, 10000, 'cash')`,
+      `insert into payment_records (org_id, invoice_id, amount, method) values ($1, $2, 9000, 'cash')`,
       [ctx.orgId, inv],
     );
     const res = await call('parent', 'GET', `/api/me/billing?childId=${fx.s2}&pageSize=100`);
@@ -391,6 +394,6 @@ run('R5-7 家長回報已轉帳的路由', () => {
     const { meta } = (await res.json()) as {
       meta: { term: { name: string; paid: number } | null };
     };
-    expect(meta.term).toMatchObject({ name: '本學期', paid: 5000 });
+    expect(meta.term).toMatchObject({ name: '本學期', paid: 4500 });
   });
 });
