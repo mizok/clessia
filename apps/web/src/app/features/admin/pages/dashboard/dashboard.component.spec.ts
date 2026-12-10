@@ -1293,6 +1293,27 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(text('changes-summary')).toBe('代課 3 堂、停課 25 堂');
     });
 
+    // #2976 二讀 D2：換範圍（分校）新回應未到前，不能留著上一間的堂數（single-source-numbers 第 5 條）
+    it('E3：換分校、新回應還沒到：摘要不是上一間的「停課 2 堂」', async () => {
+      await setup({
+        changes: [change({ changeType: 'cancellation' })],
+        changeTypeRows: { cancellation: 2 },
+      });
+      expect(text('changes-summary')).toBe('停課 2 堂');
+      changesMock.mockReturnValue(NEVER);
+      campuses.set([
+        { id: 'campus-a', name: '文山' },
+        { id: 'campus-b', name: '景美' },
+      ]);
+      TestBed.inject(CampusContextService).select('campus-b');
+      fixture.detectChanges();
+      expect(changesMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ campusId: 'campus-b' }),
+      );
+      expect(component['changesSummaryText']()).not.toBe('停課 2 堂');
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('停課 2 堂');
+    });
+
     it('E3：0 則不畫；讀不到照畫、摘要「沒有讀到」', async () => {
       await setup({ changes: [] });
       expect(q('coll-changes')).toBeNull();
