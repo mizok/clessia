@@ -174,6 +174,8 @@ const PARAMS: Record<string, string> = {
   '/api/scores/class/{classId}/exam/{examId} classId': '{examClass}',
   '/api/scores/class/{classId}/exam/{examId} examId': '{academyExam}',
   '/api/invoices/{id} id': '{invoice}',
+  // #2962 第 6 列：學生檔案帳單章（清單＋同一份加總的摘要）
+  '/api/invoices/student/{studentId} studentId': '{student}',
   '/api/invoices/{id}/meal-records id': '{invoice}',
   '/api/me/billing/{invoiceId}/meal-records invoiceId': '{childInvoice}',
   '/api/leaves/{id}/impact id': '{leave}',
