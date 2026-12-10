@@ -92,6 +92,7 @@
             idPrefix="import-plan"
             [effectiveFrom]="today"
             [count]="importableCount()"
+            [classId]="classId()"
             [(plan)]="plan"
           />
         } @else if (enrollMissing(); as text) {

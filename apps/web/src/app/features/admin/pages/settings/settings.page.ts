@@ -144,6 +144,12 @@ export class SettingsPage implements OnInit {
 
   /** #1732：連續請假可不收費的門檻。財務設定，同上 */
   protected leaveWaiverDaysValue = 3;
+  /** 插班退班的折算依據（#2961，預設按堂數）。財務設定，跟繳費那組一起存 */
+  protected prorationBasisValue: 'days' | 'sessions' = 'sessions';
+  protected readonly prorationBasisOptions = [
+    { label: '按堂數（預設）', value: 'sessions' },
+    { label: '按天數', value: 'days' },
+  ];
 
   /**
    * #1660：家長繳費提醒時間點（負＝到期前、0＝當天、正＝逾期第 N 天）。同帳戶資訊：只在回應帶了這個 key
@@ -184,6 +190,7 @@ export class SettingsPage implements OnInit {
         this.paymentInfoValue = s.paymentInfo ?? '';
         this.billingReminderDaysValue = s.billingReminderDays ?? 14;
         this.leaveWaiverDaysValue = s.leaveWaiverDays ?? 3;
+        this.prorationBasisValue = s.prorationBasis ?? 'sessions';
         this.reminderOffsets.set(s.invoiceReminderOffsets ?? []);
         this.invoiceDueDaysValue = s.invoiceDueDays ?? 14;
         this.gradePromotionDayValue = this.toDisplayDay(s.gradePromotionMonthDay);
@@ -288,6 +295,7 @@ export class SettingsPage implements OnInit {
     if (s?.billingReminderDays !== undefined)
       input.billingReminderDays = this.billingReminderDaysValue;
     if (s?.leaveWaiverDays !== undefined) input.leaveWaiverDays = this.leaveWaiverDaysValue;
+    if (s?.prorationBasis !== undefined) input.prorationBasis = this.prorationBasisValue;
     this.savingFinanceBasics.set(true);
     this.orgSettingsService.updateSettings(input).subscribe({
       next: (saved) => {
@@ -295,6 +303,7 @@ export class SettingsPage implements OnInit {
         this.invoiceDueDaysValue = saved.invoiceDueDays ?? 14;
         this.billingReminderDaysValue = saved.billingReminderDays ?? 14;
         this.leaveWaiverDaysValue = saved.leaveWaiverDays ?? 3;
+        this.prorationBasisValue = saved.prorationBasis ?? 'sessions';
         this.savingFinanceBasics.set(false);
         this.messageService.add({
           severity: 'success',

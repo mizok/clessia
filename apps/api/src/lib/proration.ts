@@ -7,8 +7,8 @@
  * 所以這裡回傳的 `note` 跟金額一樣重要：只給一個數字的話沒有人知道它怎麼來的，
  * 也就沒有人敢改它。
  *
- * 基準二選一（天數／堂數）由 `organizations.proration_basis` 決定，**預設天數** ——
- * 按天永遠算得出來，按堂依賴 sessions 已經生成，而學期中段可能還沒排完。
+ * 基準二選一（天數／堂數）由 `organizations.proration_basis` 決定，**預設堂數**（擁有者 12-10，#2961）。
+ * 按堂依賴該班課表已經排出來；這段期間一堂都沒排時退回按天，note 寫明（計畫席 12-10）。
  */
 
 export interface DateRange {
@@ -67,10 +67,56 @@ export function prorateByDays(
   }
 
   const amount = Math.round((fullAmount * activeDays) / totalDays);
-  const money = (n: number) => n.toLocaleString('en-US');
   return {
     amount,
-    // 算式永遠印出來（易用性第 2 線）：按天是實況，按堂沒實作（#2961）
+    // 算式永遠印出來（易用性第 2 線）
     note: `依剩餘天數折算：${totalDays} 天中讀 ${activeDays} 天，${money(fullAmount)} × ${activeDays} ÷ ${totalDays} ＝ ${money(amount)}`,
   };
+}
+
+const money = (n: number) => n.toLocaleString('en-US');
+
+export type ProrationBasis = 'days' | 'sessions';
+
+/**
+ * 按機構的折算依據分派 —— 試算、第一張帳單、月結／期 run、續課預估都走這支，
+ * 同一位學生不會在兩個地方算出兩種金額。
+ *
+ * `sessionDates`：該班在 `period` 內**沒停課**的每一堂的日期（補課是一般課堂，算；
+ * 同一天兩堂就出現兩次）。按天時不用給。
+ */
+export function prorate(
+  basis: ProrationBasis,
+  fullAmount: number,
+  period: DateRange,
+  active: ActiveRange,
+  sessionDates: readonly string[] = [],
+): { amount: number; note: string | null } {
+  if (basis === 'days') return prorateByDays(fullAmount, period, active);
+
+  if (sessionDates.length === 0) {
+    // 課表還沒排出來：退回按天，不擋開單
+    const byDays = prorateByDays(fullAmount, period, active);
+    return byDays.note ? { ...byDays, note: `這段期間還沒排課，${byDays.note}` } : byDays;
+  }
+
+  const from = active.from > period.start ? active.from : period.start;
+  const to = active.to && active.to < period.end ? active.to : period.end;
+  if (from > to) return { amount: 0, note: null };
+
+  const total = sessionDates.length;
+  const attended = sessionDates.filter((d) => d >= from && d <= to).length;
+  if (attended >= total) return { amount: fullAmount, note: null };
+
+  const amount = Math.round((fullAmount * attended) / total);
+  const label = isWholeMonth(period) ? `${Number(period.start.slice(5, 7))} 月` : '這期';
+  return {
+    amount,
+    note: `依剩餘堂數折算：${label} ${total} 堂中上 ${attended} 堂，${money(fullAmount)} × ${attended} ÷ ${total} ＝ ${money(amount)}`,
+  };
+}
+
+function isWholeMonth(period: DateRange): boolean {
+  const month = monthRange(period.start);
+  return month.start === period.start && month.end === period.end;
 }

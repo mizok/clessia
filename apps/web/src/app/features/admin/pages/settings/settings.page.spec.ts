@@ -469,6 +469,32 @@ describe('SettingsPage', () => {
     expect(bodyText()).not.toContain('連續請假可不收費');
   });
 
+  // #2961（擁有者 12-10）：插班退班的折算依據，預設按堂數
+  it('有 prorationBasis → 畫「插班退班怎麼折算」與說明；改按天數儲存送 days', async () => {
+    orgSettingsServiceMock.getSettings.mockReturnValue(
+      of({ ...DAILY_CHECKIN, leaveWaiverDays: 3, prorationBasis: 'sessions' }),
+    );
+    await setup();
+    const box = fixture.nativeElement.querySelector(
+      '[data-testid="proration-basis"]',
+    ) as HTMLElement;
+    expect(box.textContent).toContain('插班退班怎麼折算');
+    expect(box.textContent).toContain('按堂數（預設）');
+    expect(box.textContent).toContain('按天數');
+    expect(box.textContent).toContain('堂數照該班當月課表算，停課不算、補課算');
+    component['prorationBasisValue'] = 'days';
+    component['saveFinanceBasics']();
+    expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({
+      leaveWaiverDays: 3,
+      prorationBasis: 'days',
+    });
+  });
+
+  it('沒有財務權限（回應沒有 prorationBasis）→ 不畫', async () => {
+    await setup();
+    expect(fixture.nativeElement.querySelector('[data-testid="proration-basis"]')).toBeNull();
+  });
+
   // #1660（#1626 Q2）：家長繳費提醒時間點
   describe('家長繳費提醒（#1660）', () => {
     const WITH_FINANCE: OrgSettings = { ...DAILY_CHECKIN, invoiceReminderOffsets: [-3, 0, 1, 7] };

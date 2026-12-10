@@ -209,6 +209,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       periodMonth: '2026-11',
       effectiveFrom: '2026-11-11',
       feeTemplateId: 'm1',
+      classId: 'cls-1',
     });
     expect(c.finalAmount()).toBe(2000);
     expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('試算 2000 元');
@@ -222,6 +223,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       billingPeriodId: 'bp1',
       effectiveFrom: '2026-11-11',
       feeTemplateId: 'p1',
+      classId: 'cls-1',
     });
 
     TestBed.resetTestingModule();
@@ -377,6 +379,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       periodMonth: '2026-11',
       effectiveFrom: '2026-11-11',
       agreedAmount: 2700,
+      classId: 'cls-1',
     });
     expect(c.finalAmount()).toBe(1800);
     expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('試算 1800 元');
@@ -546,7 +549,12 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       undefined,
       '這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立',
     ],
-    [400, 'AMOUNT_NOTE_REQUIRED', { suggested: 1800 }, '第一張帳單金額跟試算（1800 元）不同，要寫原因'],
+    [
+      400,
+      'AMOUNT_NOTE_REQUIRED',
+      { suggested: 1800 },
+      '第一張帳單金額跟試算（1800 元）不同，要寫原因',
+    ],
     [403, 'FINANCE_REQUIRED', undefined, '議價、免費或改第一張帳單金額需要財務權限'],
     [400, 'ZERO_AMOUNT_NOTE_REQUIRED', undefined, '0 元要寫原因（為什麼不收）'],
     [0, undefined, undefined, '連線失敗，請檢查網路後再試'],

@@ -131,7 +131,7 @@ export function toOrgSettingsResponse(row: Record<string, unknown>, includeFinan
     billingReminderDays: (row['billing_reminder_days'] as number | undefined) ?? 14,
     leaveWaiverDays: (row['leave_waiver_days'] as number | undefined) ?? 3,
     mealDefaultPrice: Number(row['meal_default_price'] ?? 0),
-    prorationBasis: (row['proration_basis'] as 'days' | 'sessions') ?? 'days',
+    prorationBasis: (row['proration_basis'] as 'days' | 'sessions') ?? 'sessions',
     paymentInfo: normalizePaymentInfo(row['payment_info']),
     invoiceReminderOffsets:
       (row['invoice_reminder_offsets'] as number[] | undefined) ?? DEFAULT_INVOICE_REMINDER_OFFSETS,

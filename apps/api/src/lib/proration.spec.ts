@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { prorateByDays, monthRange } from './proration';
+import { prorate, prorateByDays, monthRange } from './proration';
 
 const march = { start: '2026-03-01', end: '2026-03-31' };
 
@@ -77,5 +77,58 @@ describe('monthRange', () => {
 
   it('帶完整日期時取那個月，不是從那天算起', () => {
     expect(monthRange('2026-03-17')).toEqual({ start: '2026-03-01', end: '2026-03-31' });
+  });
+});
+
+/**
+ * #2961（擁有者 12-10 裁 B）：按堂折算。`sessionDates` 是呼叫端撈好的「該班這段期間沒停課的課堂」，
+ * 停課由呼叫端排除（SQL `status <> 'cancelled'`，契約釘），補課是一般課堂、本來就在裡面。
+ */
+describe('prorate', () => {
+  const dec = { start: '2026-12-01', end: '2026-12-31' };
+  // 12 月 9 堂
+  const nine = ['02', '05', '09', '12', '16', '19', '23', '26', '30'].map((d) => `2026-12-${d}`);
+
+  it('按堂：12/16 插班 → 12 月 9 堂中上 4 堂，3,100 × 4 ÷ 9 ＝ 1,378（四捨五入）', () => {
+    expect(prorate('sessions', 3100, dec, { from: '2026-12-17', to: null }, nine)).toEqual({
+      amount: 1378,
+      note: '依剩餘堂數折算：12 月 9 堂中上 4 堂，3,100 × 4 ÷ 9 ＝ 1,378',
+    });
+  });
+
+  it('按堂：退班只算到退班日（含）；同一天兩堂算兩堂', () => {
+    const two = [...nine, '2026-12-02'];
+    expect(prorate('sessions', 3000, dec, { from: '2026-11-01', to: '2026-12-05' }, two)).toEqual({
+      amount: 900,
+      note: '依剩餘堂數折算：12 月 10 堂中上 3 堂，3,000 × 3 ÷ 10 ＝ 900',
+    });
+  });
+
+  it('按堂：整期都在 → 全額不加註；剩 0 堂 → 0 元（呼叫端要原因）', () => {
+    expect(prorate('sessions', 3100, dec, { from: '2026-11-01', to: null }, nine)).toEqual({
+      amount: 3100,
+      note: null,
+    });
+    expect(prorate('sessions', 3100, dec, { from: '2026-12-31', to: null }, nine).amount).toBe(0);
+  });
+
+  it('按堂、期繳：不是整月就寫「這期」', () => {
+    const term = { start: '2026-09-01', end: '2027-01-31' };
+    expect(prorate('sessions', 18000, term, { from: '2026-12-17', to: null }, nine).note).toBe(
+      '依剩餘堂數折算：這期 9 堂中上 4 堂，18,000 × 4 ÷ 9 ＝ 8,000',
+    );
+  });
+
+  it('按堂但這段期間還沒排課 → 退回按天，note 寫明', () => {
+    expect(prorate('sessions', 3100, dec, { from: '2026-12-12', to: null }, [])).toEqual({
+      amount: 2000,
+      note: '這段期間還沒排課，依剩餘天數折算：31 天中讀 20 天，3,100 × 20 ÷ 31 ＝ 2,000',
+    });
+  });
+
+  it('按天：不看課堂，同 prorateByDays', () => {
+    expect(prorate('days', 3100, dec, { from: '2026-12-12', to: null }, nine)).toEqual(
+      prorateByDays(3100, dec, { from: '2026-12-12', to: null }),
+    );
   });
 });

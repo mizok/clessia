@@ -21,6 +21,9 @@ function fakeChildDb(fixture: {
   enrollments: Row[];
   classes: Row[];
   requests?: Row[];
+  /** 機構折算依據；舊案例都是按天寫的，預設 days */
+  basis?: 'days' | 'sessions';
+  sessions?: Row[];
 }) {
   const chain = (rows: Row[]) => {
     const filters: Array<[string, unknown]> = [];
@@ -30,6 +33,9 @@ function fakeChildDb(fixture: {
       order: () => q,
       limit: () => q,
       in: () => q,
+      gte: () => q,
+      lte: () => q,
+      neq: () => q,
       then: (onfulfilled: (value: unknown) => unknown) =>
         Promise.resolve({
           data: rows.filter((row) => filters.every(([col, val]) => row[col] === val)),
@@ -56,9 +62,12 @@ function fakeChildDb(fixture: {
             ? fixture.periods
             : table === 'classes'
               ? fixture.classes
-              : [],
+              : table === 'sessions'
+                ? (fixture.sessions ?? [])
+                : [],
         ),
     }),
+    orgProrationBasis: async () => ({ basis: fixture.basis ?? 'days', error: null }),
   };
 }
 
@@ -223,6 +232,40 @@ describe('GET /api/me/renewal-preview（#1121）', () => {
     expect(item['estimateSource']).toBe('enrollment');
     expect(item['estimatedAmount']).toBeGreaterThan(0);
     expect(item['estimatedAmount']).toBeLessThan(18100);
+  });
+
+  // #2961：機構按堂折算時，預估跟期 run 同一套（下期 10 堂、4/30 前上 4 堂）
+  it('按堂折算：期中才結束 → 18,100 × 4 ÷ 10；下期還沒排課 → 退回按天', async () => {
+    const dates = [
+      '02-04',
+      '02-18',
+      '03-04',
+      '04-15',
+      '05-06',
+      '05-20',
+      '06-03',
+      '06-17',
+      '07-01',
+      '07-15',
+    ];
+    const half = [enrollment('e-half', 'stay', { effective_to: '2027-04-30' })];
+    const amountOf = async (sessions: Row[]) => {
+      const res = await request(
+        fakeChildDb({
+          periods: [PERIOD],
+          enrollments: half,
+          classes: CLASSES,
+          basis: 'sessions',
+          sessions,
+        }),
+      );
+      return ((await res.json()) as { data: { items: Row[] } }).data.items[0]?.['estimatedAmount'];
+    };
+    expect(
+      await amountOf(dates.map((d) => ({ class_id: 'stay', session_date: `2027-${d}` }))),
+    ).toBe(7240);
+    // 2/1–4/30 共 89 天，整期 181 天：18,100 × 89 ÷ 181 ＝ 8,900
+    expect(await amountOf([])).toBe(8900);
   });
 
   it('有設下一班、但原班下期還在上 → 不升班，照原班與這筆報名的價格', async () => {

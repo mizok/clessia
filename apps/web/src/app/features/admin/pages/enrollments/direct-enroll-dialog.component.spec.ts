@@ -80,8 +80,7 @@ function setup(
       {
         provide: ClassesService,
         useValue: {
-          get: (id: string) =>
-            of({ data: { id, gradeLevels: CLASS_GRADES[id] ?? [] } }),
+          get: (id: string) => of({ data: { id, gradeLevels: CLASS_GRADES[id] ?? [] } }),
         },
       },
       { provide: BillingPeriodsService, useValue: { list: () => of({ data: PERIODS }) } },
@@ -392,6 +391,8 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
         periodMonth: '2027-03',
         effectiveFrom: '2027-03-15',
         effectiveTo: '2027-06-30',
+        // 按堂折算（#2961）照這班的課表試算
+        classId: 'class-1',
         feeTemplateId: 'ft-m',
       });
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(

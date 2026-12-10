@@ -3,7 +3,7 @@ import { waitUntilFrom } from '../lib/wait-until';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AppEnv } from '../index';
 import { logAudit } from '../utils/audit';
-import { monthRange } from '../lib/proration';
+import { monthRange, type ProrationBasis } from '../lib/proration';
 import {
   detectEnrollmentsWithoutBillingMode,
   detectMealItemAnomalies,
@@ -414,7 +414,7 @@ async function planRun(
   // 受限者只挑班在範圍內的報名（空範圍 → `in.()` 零筆，fail-closed）。
   // 撈到底：大校的 active 報名會超過 1000 筆（#1934），少撈的那些這個月就沒開到
   const enrollmentSelect: string =
-    'id, student_id, effective_from, effective_to, agreed_amount, adjustment_note, fee_templates(amount, calendar_id)' +
+    'id, student_id, class_id, effective_from, effective_to, agreed_amount, adjustment_note, fee_templates(amount, calendar_id)' +
     (scope === null ? '' : ', classes!inner(campus_id)');
   const enrollmentRows = await mustReadAll('學費候選報名', (from, to) => {
     let enrollmentQuery = supabase
@@ -432,8 +432,41 @@ async function planRun(
   const inThisCalendar = (row: Record<string, unknown>) =>
     isMonthRun ||
     (row['fee_templates'] as { calendar_id?: string | null } | null)?.calendar_id === calendarId;
+  // ── 折算依據（#2961）：按堂時撈這段期間全機構沒停課的課堂，依班分組 ──
+  // ponytail: 不帶 class_id 過濾（上千個 id 放網址會 414），整個機構一期的課堂翻頁撈完；
+  // 大校一學期上萬列時改成 SQL 端依班 count
+  const org = mustRead(
+    '折算依據與帳單期限設定',
+    await supabase
+      .from('organizations')
+      .select('proration_basis, invoice_due_days')
+      .eq('id', orgId)
+      .maybeSingle(),
+  ) as { proration_basis?: ProrationBasis; invoice_due_days?: number } | null;
+  const basis: ProrationBasis = org?.proration_basis === 'days' ? 'days' : 'sessions';
+  const sessionDates = new Map<string, string[]>();
+  if (basis === 'sessions') {
+    const sessionRows = await mustReadAll('折算用課堂', (from, to) =>
+      supabase
+        .from('sessions')
+        .select('id, class_id, session_date')
+        .eq('org_id', orgId)
+        .gte('session_date', range.start)
+        .lte('session_date', range.end)
+        .neq('status', 'cancelled')
+        .order('id')
+        .range(from, to),
+    );
+    for (const s of sessionRows) {
+      const list = sessionDates.get(s['class_id'] as string) ?? [];
+      list.push(s['session_date'] as string);
+      sessionDates.set(s['class_id'] as string, list);
+    }
+  }
+
   const candidates: TuitionCandidate[] = enrollmentRows.filter(inThisCalendar).map((row) => ({
     enrollmentId: row['id'] as string,
+    sessionDates: sessionDates.get(row['class_id'] as string) ?? [],
     studentId: row['student_id'] as string,
     // agreed_amount 優先 —— 議價是常態，價目表只是定價（規則 2）
     fullAmount: Number(
@@ -460,7 +493,7 @@ async function planRun(
     );
   }
 
-  const plannedTuition = planTuitionItems(candidates, alreadyBilled, range);
+  const plannedTuition = planTuitionItems(candidates, alreadyBilled, range, basis);
   const tuitionBilledStudents = new Set(
     candidates.filter((x) => alreadyBilled.has(x.enrollmentId)).map((x) => x.studentId),
   );
@@ -477,11 +510,7 @@ async function planRun(
     await keepInScope(db, orgId, scope, mealStudents);
   }
 
-  const org = mustRead(
-    '帳單期限設定',
-    await supabase.from('organizations').select('invoice_due_days').eq('id', orgId).maybeSingle(),
-  );
-  const dueDays = Number((org as { invoice_due_days?: number } | null)?.invoice_due_days ?? 14);
+  const dueDays = Number(org?.invoice_due_days ?? 14);
 
   return {
     isMonthRun,

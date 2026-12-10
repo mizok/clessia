@@ -42,7 +42,11 @@ import {
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
-import { coveringPeriod, feeTemplateOptions, lastFittingTemplate } from './fee-template-options.util';
+import {
+  coveringPeriod,
+  feeTemplateOptions,
+  lastFittingTemplate,
+} from './fee-template-options.util';
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -403,9 +407,11 @@ export class DirectEnrollDialogComponent {
     const effectiveFrom = this.from();
     if (!feeTemplateId || !effectiveFrom) return null;
     const agreed = this.agreed();
+    const classId = this.classId();
     const range = {
       effectiveFrom,
       effectiveTo: this.to() || null,
+      ...(classId ? { classId } : {}),
       feeTemplateId,
       ...(agreed !== null ? { agreedAmount: agreed } : {}),
     };

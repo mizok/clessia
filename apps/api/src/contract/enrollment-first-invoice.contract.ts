@@ -155,6 +155,8 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
           'fee_templates',
           'billing_periods',
           'billing_calendars',
+          'sessions',
+          'staff',
           'classes',
           'courses',
           'students',
@@ -374,6 +376,73 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
       r.enrollmentId,
     ]);
     expect(e).toEqual({ effective_to: '2026-10-26' });
+  });
+
+  // #2961（擁有者 12-10 裁 B）：折算依據跟機構設定走；新機構預設按堂
+  describe('契約 7：插班折算依據', () => {
+    const noteOf = async (enrollmentId: string) =>
+      (
+        await q<{ amount: string; note: string | null }>(
+          `SELECT amount, note FROM invoice_items WHERE enrollment_id = $1`,
+          [enrollmentId],
+        )
+      )[0];
+
+    it('按堂（新機構預設）：照該班 10 月課表，停課不算、補課算', async () => {
+      const s = await setup();
+      const [org] = await q(`SELECT proration_basis::text FROM organizations WHERE id = $1`, [
+        s.orgId,
+      ]);
+      expect(org).toEqual({ proration_basis: 'sessions' });
+      const teacher = await one(
+        `INSERT INTO staff (org_id, user_id, status, display_name) VALUES ($1, $2, 'active', '老師')`,
+        [s.orgId, userId],
+      );
+      // 10/1、8、15、22、29 照常；10/26 停課（不算）；10/27 補課（一般課堂，算）→ 6 堂，10/22 起上 3 堂
+      for (const [date, status] of [
+        ['2026-10-01', 'completed'],
+        ['2026-10-08', 'completed'],
+        ['2026-10-15', 'completed'],
+        ['2026-10-22', 'scheduled'],
+        ['2026-10-26', 'cancelled'],
+        ['2026-10-27', 'scheduled'],
+        ['2026-10-29', 'scheduled'],
+      ]) {
+        await q(
+          `INSERT INTO sessions (org_id, class_id, session_date, start_time, end_time, teacher_id, status)
+           VALUES ($1, $2, $3, '18:00', '20:00', $4, $5)`,
+          [s.orgId, s.classId, date, teacher, status],
+        );
+      }
+      const r = await directEnrollWithFirstInvoice(pool, s.base);
+      expect(r).toMatchObject({ status: 'done', amount: 1550 });
+      if (r.status !== 'done') return;
+      expect(await noteOf(r.enrollmentId)).toEqual({
+        amount: '1550',
+        note: '依剩餘堂數折算：10 月 6 堂中上 3 堂，3,100 × 3 ÷ 6 ＝ 1,550',
+      });
+    });
+
+    it('按堂但那個月還沒排課 → 退回按天，note 寫明', async () => {
+      const s = await setup();
+      const r = await directEnrollWithFirstInvoice(pool, s.base);
+      expect(r).toMatchObject({ status: 'done', amount: 1000 });
+      if (r.status !== 'done') return;
+      expect((await noteOf(r.enrollmentId))?.note).toBe(
+        '這段期間還沒排課，依剩餘天數折算：31 天中讀 10 天，3,100 × 10 ÷ 31 ＝ 1,000',
+      );
+    });
+
+    it('按天：機構選了 days → 依剩餘天數', async () => {
+      const s = await setup();
+      await q(`UPDATE organizations SET proration_basis = 'days' WHERE id = $1`, [s.orgId]);
+      const r = await directEnrollWithFirstInvoice(pool, s.base);
+      expect(r).toMatchObject({ status: 'done', amount: 1000 });
+      if (r.status !== 'done') return;
+      expect((await noteOf(r.enrollmentId))?.note).toBe(
+        '依剩餘天數折算：31 天中讀 10 天，3,100 × 10 ÷ 31 ＝ 1,000',
+      );
+    });
   });
 
   it('建立分支的備註有寫進 enrollments.notes（審核席二讀 #2451）', async () => {

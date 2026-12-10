@@ -25,7 +25,7 @@ import {
   sortColumn,
   studentNamePattern,
 } from './enrollments/list-query';
-import { monthRange, prorateByDays } from '../lib/proration';
+import { monthRange, prorate, type ProrationBasis } from '../lib/proration';
 import {
   applyCampusFilter,
   filtersCampus,
@@ -1186,7 +1186,7 @@ app.openapi(
 // 這支**不寫任何東西**，也不要求報名已經存在 —— 行政在建立報名的當下就要看到
 // 「這個月只讀半個月，第一張帳單是多少」。
 //
-// 算法本身跟月結批次共用 `lib/proration.ts` 的 `prorateByDays`：試算跟真的開帳
+// 算法本身跟月結批次共用 `lib/proration.ts` 的 `prorate`（依機構折算依據分派）：試算跟真的開帳
 // 用不同實作的話，畫面上的預覽跟隔天出來的帳單會對不起來。
 const ProrationPreviewSchema = z
   .object({
@@ -1202,6 +1202,8 @@ const ProrationPreviewSchema = z
     billingPeriodId: DbUuidSchema.optional(),
     effectiveFrom: z.string().date(),
     effectiveTo: z.string().date().nullable().optional(),
+    /** 按堂折算（#2961）要知道是哪一班的課表；不給就只能按天（試算會跟開帳對不上，前端一律帶） */
+    classId: DbUuidSchema.optional(),
     // 兩者擇一；**agreedAmount 優先**，跟月結批次同一個優先序
     //（議價是常態，價目表只是定價 —— billing-rules 規則 2）
     feeTemplateId: DbUuidSchema.optional(),
@@ -1245,6 +1247,7 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
         description: '找不到計費期間或價目表',
       },
+      500: { content: { 'application/json': { schema: ErrorSchema } }, description: '讀取課表失敗' },
     },
   }),
   async (c) => {
@@ -1292,10 +1295,35 @@ app.openapi(
       fullAmount = Number((template as { amount?: number }).amount ?? 0);
     }
 
-    const { amount, note } = prorateByDays(
+    const { data: org } = await supabase
+      .from('organizations')
+      .select('proration_basis')
+      .eq('id', orgId)
+      .maybeSingle();
+    const basis: ProrationBasis =
+      (org as { proration_basis?: string } | null)?.proration_basis === 'days' || !body.classId
+        ? 'days'
+        : 'sessions';
+    let sessionDates: string[] = [];
+    if (basis === 'sessions') {
+      const { data: sessions, error } = await supabase
+        .from('sessions')
+        .select('session_date')
+        .eq('org_id', orgId)
+        .eq('class_id', body.classId as string)
+        .gte('session_date', periodStart)
+        .lte('session_date', periodEnd)
+        .neq('status', 'cancelled');
+      if (error) return c.json({ error: '讀取課表失敗' }, 500);
+      sessionDates = (sessions ?? []).map((x) => (x as { session_date: string }).session_date);
+    }
+
+    const { amount, note } = prorate(
+      basis,
       fullAmount,
       { start: periodStart, end: periodEnd },
       { from: body.effectiveFrom, to: body.effectiveTo ?? null },
+      sessionDates,
     );
 
     return c.json({ fullAmount, amount, note, periodStart, periodEnd }, 200);

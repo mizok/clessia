@@ -42,7 +42,7 @@ export interface OrgSettings {
   leaveWaiverDays?: number;
   /** 餐費預設單價（單價實際存在每一筆餐記錄上） */
   mealDefaultPrice?: number;
-  /** 插班／退班比例試算的基準，預設 days */
+  /** 插班／退班的折算依據（#2961），預設 sessions（按該班課表堂數；那段期間沒排課退回按天） */
   prorationBasis?: 'days' | 'sessions';
   /**
    * 補習班帳戶資訊的機構預設（#1073，多行文字），家長待付款頁會看到。`null` = 還沒設定。

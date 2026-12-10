@@ -477,7 +477,11 @@ export class ApproveRequestDialogComponent implements OnInit {
     const effectiveFrom = this.effectiveFrom();
     if (!feeTemplateId || !effectiveFrom) return null;
     const agreed = this.agreedAmount();
-    const amountPart = agreed !== null ? { agreedAmount: agreed } : { feeTemplateId };
+    const classId = this.request().classId;
+    const amountPart = {
+      ...(agreed !== null ? { agreedAmount: agreed } : { feeTemplateId }),
+      ...(classId ? { classId } : {}),
+    };
     if (mode === 'monthly') {
       return { periodMonth: effectiveFrom.slice(0, 7), effectiveFrom, ...amountPart };
     }

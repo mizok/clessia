@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
-import { prorateByDays } from '../../lib/proration';
+import { prorate } from '../../lib/proration';
 import { getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import { scheduleOverlaps, scheduleRangeOf } from '../../lib/schedule-effective';
@@ -20,7 +20,7 @@ import {
  * - 「下期」= 機構 `billing_periods` 裡開始日晚於今天（台北）的最近一期；沒有就回 `nextPeriod: null`
  * - **只列期繳**（`billing_mode = 'period'`）—— 月繳每月照開沒有「續」；堂數制不進 run
  * - 原班在下期開始前就結束、而且有 `next_class_id` → 下期是那個班（`upgraded`）
- * - 預估費用：沿用原班 → `agreed_amount ?? 報名的範本定價` 再 `prorateByDays`（跟期 run 的
+ * - 預估費用：沿用原班 → `agreed_amount ?? 報名的範本定價` 再 `prorate`（跟期 run 的
  *   `planTuitionItems` 同一條，預覽的數字就是 run 會開的數字）；升班 → 新班的預設範本整期，
  *   沒設就 `null`（前端顯示「待確認」）—— 原報名的議定價不一定適用新班
  * - **不回自動開單日**：系統給不出真的值
@@ -194,6 +194,29 @@ app.openapi(
       ((classRows ?? []) as unknown as Row[]).map((row) => [row['id'] as string, row]),
     );
 
+    // 折算依據（#2961）：按堂時撈這些班在下期沒停課的課堂（下期還沒排課＝空，prorate 退回按天）
+    const { basis, error: basisError } = await childDb.orgProrationBasis();
+    if (basisError) return failed();
+    const sessionDates = new Map<string, string[]>();
+    if (basis === 'sessions') {
+      const { data: sessionRows, error: sessionError } = await childDb
+        .orgRef('sessions')
+        .select('class_id, session_date')
+        .in(
+          'class_id',
+          enrollments.map((row) => row['class_id'] as string),
+        )
+        .gte('session_date', nextPeriod.startDate)
+        .lte('session_date', nextPeriod.endDate)
+        .neq('status', 'cancelled');
+      if (sessionError) return failed();
+      for (const s of (sessionRows ?? []) as unknown as Row[]) {
+        const list = sessionDates.get(s['class_id'] as string) ?? [];
+        list.push(s['session_date'] as string);
+        sessionDates.set(s['class_id'] as string, list);
+      }
+    }
+
     const liveInPeriod = (classRow: Row | null) =>
       many(classRow?.['schedules'])
         // 跟「下期」這段期間有交集的時段（#1100 #22：下期才生效的新段要列、下期開始前就換掉的舊段不列）
@@ -234,13 +257,15 @@ app.openapi(
         const full = Number(
           enrollment['agreed_amount'] ?? one(enrollment['fee_templates'])?.['amount'] ?? 0,
         );
-        const { amount } = prorateByDays(
+        const { amount } = prorate(
+          basis,
           full,
           { start: nextPeriod.startDate, end: nextPeriod.endDate },
           {
             from: enrollment['effective_from'] as string,
             to: (enrollment['effective_to'] as string | null) ?? null,
           },
+          sessionDates.get(enrollment['class_id'] as string),
         );
         if (amount > 0) {
           estimatedAmount = amount;

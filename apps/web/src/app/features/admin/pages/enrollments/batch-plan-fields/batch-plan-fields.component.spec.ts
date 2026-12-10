@@ -76,6 +76,16 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     expect(text('batch-plan-missing')).toBeUndefined();
   });
 
+  // #2961：知道報進哪一班就帶 classId，伺服器照該班課表按堂試算
+  it('有 classId → 試算帶 classId', () => {
+    const { fixture, pick, prorationPreview } = setup();
+    fixture.componentRef.setInput('classId', 'cls-9');
+    pick('monthly', 'ft-m');
+    expect(prorationPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ classId: 'cls-9', periodMonth: '2027-03' }),
+    );
+  });
+
   it('一個人不寫合計', () => {
     const { pick, text } = setup('2027-03-15', 1);
     pick('monthly', 'ft-m');
@@ -96,7 +106,9 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
       feeTemplateId: 'ft-s',
       sessionCount: 10,
     });
-    expect(text('batch-plan-first')).toBe('每人第一張帳單 NT$6,000（堂數制不按比例），3 人共 NT$18,000');
+    expect(text('batch-plan-first')).toBe(
+      '每人第一張帳單 NT$6,000（堂數制不按比例），3 人共 NT$18,000',
+    );
   });
 
   it('期繳：方案期制裡沒有涵蓋生效起的期 → 不算填齊，說去哪裡新增', () => {

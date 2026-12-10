@@ -190,6 +190,22 @@
               </label>
             }
           </div>
+          <!-- #2961（擁有者 12-10）：插班退班第一張／月結的折算依據，預設按堂數 -->
+          @if (settings()?.prorationBasis !== undefined) {
+            <div class="mt-4 flex max-w-[640px] flex-col gap-1" data-testid="proration-basis">
+              <span id="settings-proration-title" class="text-sm font-semibold text-zinc-700"
+                >插班退班怎麼折算</span
+              >
+              <p-selectbutton
+                [options]="prorationBasisOptions"
+                [(ngModel)]="prorationBasisValue"
+                optionLabel="label"
+                optionValue="value"
+                ariaLabelledBy="settings-proration-title"
+              />
+              <small class="text-sm text-zinc-600">堂數照該班當月課表算，停課不算、補課算</small>
+            </div>
+          }
           <div class="mt-4 flex">
             <p-button
               label="儲存"
