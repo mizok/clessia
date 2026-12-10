@@ -10,7 +10,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { filter, finalize, switchMap } from 'rxjs';
+import { catchError, filter, finalize, of, switchMap, tap } from 'rxjs';
 
 import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { ChildScopeService } from '@core/child-scope.service';
@@ -69,7 +69,8 @@ export class AddCourseComponent {
 
   protected readonly kid = this.childScope.activeChild;
   protected readonly today = todayLocal();
-  protected readonly classes = signal<ParentCatalogClass[]>([]);
+  /** `null`＝這個孩子的目錄還沒到或讀不到（未知，不是 0 個班）—— 換孩子先清成 null（#2962 第 17 列） */
+  protected readonly classes = signal<ParentCatalogClass[] | null>(null);
   private readonly requests = signal<ParentEnrollmentRequest[]>([]);
 
   // ── 工具列 ──
@@ -96,7 +97,7 @@ export class AddCourseComponent {
 
   /** 這個孩子能加選的班：年級對、還沒在班上；推薦的排前面 */
   protected readonly pool = computed(() =>
-    this.classes()
+    (this.classes() ?? [])
       .filter((c) => c.matchesGrade && !c.enrolled)
       .sort((a, b) => Number(b.isRecommended) - Number(a.isRecommended)),
   );
@@ -140,14 +141,15 @@ export class AddCourseComponent {
     toObservable(this.childScope.activeChildId)
       .pipe(
         filter((id): id is string => !!id),
-        switchMap((id) => this.api.catalog(id)),
+        // 換孩子：新孩子的目錄到之前，色面不能寫著新名字＋上一個孩子的班數
+        tap(() => this.classes.set(null)),
+        switchMap((id) => this.api.catalog(id).pipe(catchError(() => of(null)))),
         takeUntilDestroyed(),
       )
-      .subscribe({
-        next: (res) => {
-          this.classes.set(res.data);
-          this.preselect(res.data);
-        },
+      .subscribe((res) => {
+        if (!res) return;
+        this.classes.set(res.data);
+        this.preselect(res.data);
       });
   }
 

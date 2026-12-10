@@ -298,6 +298,40 @@ describe('AddCourseComponent（家長端加選課程）', () => {
       expect(cards()).toEqual(['c-b']);
       expect(api.catalog).toHaveBeenLastCalledWith('kid-2');
     });
+
+    // #2962 第 17 列：新孩子的目錄到之前，色面不能是新名字＋舊孩子的班數，清單也不能說「沒有」
+    it('新孩子的目錄回來前：色面退回頁名、不說「沒有」；回來後是新孩子的數字', async () => {
+      await setup({ classes: [cls({ classId: 'c-1' }), cls({ classId: 'c-2' })] });
+      expect(title()).toBe('林子晴可以加選2 個班。');
+      const reply = new Subject<{ data: ParentCatalogClass[] }>();
+      api.catalog.mockReturnValue(reply);
+      activeId.set(KID2.id);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(title()).toBe(PAGE.label);
+      expect(text()).not.toContain('目前沒有適合');
+      reply.next({ data: [cls({ classId: 'c-9' })] });
+      fixture.detectChanges();
+      expect(title()).toBe('林子安可以加選1 個班。');
+    });
+
+    it('讀不到目錄：色面退回頁名、不說「沒有」；之後換孩子還會再抓', async () => {
+      await setup();
+      api.catalog.mockReturnValue(throwError(() => new Error('500')));
+      activeId.set(KID2.id);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(title()).toBe(PAGE.label);
+      expect(text()).not.toContain('目前沒有適合');
+      api.catalog.mockReturnValue(of({ data: [cls()] }));
+      activeId.set(KID.id);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(title()).toBe('林子晴可以加選1 個班。');
+    });
   });
 
   describe('?classId= 預選（#2621 C-42）', () => {
