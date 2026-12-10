@@ -9,11 +9,7 @@ import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { BillingCalendarsService } from '@core/billing-calendars.service';
-import {
-  BillingPeriodsService,
-  runTitle,
-  type BillingPeriod,
-} from '@core/billing-periods.service';
+import { BillingPeriodsService, runTitle, type BillingPeriod } from '@core/billing-periods.service';
 import {
   BillingRunsService,
   type BillingRunInput,
@@ -104,7 +100,14 @@ const money = (n: number) => n.toLocaleString('en-US');
 @Component({
   selector: 'app-billing-run-dialog',
   standalone: true,
-  imports: [DialogFrameComponent, InlineNoticeComponent, LoadFailedComponent, FormsModule, ButtonModule, SelectModule],
+  imports: [
+    DialogFrameComponent,
+    InlineNoticeComponent,
+    LoadFailedComponent,
+    FormsModule,
+    ButtonModule,
+    SelectModule,
+  ],
   templateUrl: './billing-run-dialog.component.html',
 })
 export class BillingRunDialogComponent {
@@ -286,29 +289,27 @@ export class BillingRunDialogComponent {
     this.previews.update((map) => new Map(map).set(key, state));
   }
 
-  /** 清單每一筆右邊那句：還沒開／已開 N 張（· 可補開 M 張）／沒有要開的 */
+  /**
+   * 清單每一筆右邊那句：還沒開／已開過 N 位（· 可補開 M 位）／可補開 M 位／沒有要開的。
+   * **數位不數張、跟下面預覽同一次回應同一個數**（#2962 第 3 列，計畫席 12-10）：N＝預覽的「N 位已經開過，不會重開」
+   * （`alreadyBilledStudents`，含別的 run、手動、首期單），M＝預覽的「會開 M 張給 M 位」（`students`）。
+   * 開帳開過、但那些人這次都要補開（N＝0）時寫「可補開 M 位」，不寫「還沒開」
+   */
   protected statusOf(choice: Choice): string {
     const p = this.previews().get(choice.key);
     if (p === undefined || p === 'loading') return '讀取中…';
     if (p === 'error') return '沒有讀到';
-    // 數這一筆開帳開出的張數（手動開的不算）；沒有那種帳單但學費／便當已經開過（別的 run、
-    // 手動或核准時開的首期）就數人 —— 不然預覽說「N 位已經開過」、清單卻寫「還沒開」
-    const opened = p.invoicesAlreadyOpened
-      ? `已開 ${p.invoicesAlreadyOpened} 張`
-      : p.alreadyBilledStudents > 0
-        ? `已開過 ${p.alreadyBilledStudents} 位`
-        : null;
-    if (!opened) {
-      if (p.students === 0) return '沒有要開的';
-      // 期還沒開始：先講什麼時候進入繳費期間（④）
-      const start = choice.startDate;
-      if (start && start > this.clock.todayTaipei()) {
-        const [, m, d] = start.split('-');
-        return `${Number(m)}/${Number(d)} 起繳費期間 · 還沒開`;
-      }
-      return '還沒開';
+    const opened = p.alreadyBilledStudents > 0 ? `已開過 ${p.alreadyBilledStudents} 位` : null;
+    if (opened) return p.students > 0 ? `${opened} · 可補開 ${p.students} 位` : opened;
+    if (p.students === 0) return '沒有要開的';
+    if (p.invoicesAlreadyOpened > 0) return `可補開 ${p.students} 位`;
+    // 期還沒開始：先講什麼時候進入繳費期間（④）
+    const start = choice.startDate;
+    if (start && start > this.clock.todayTaipei()) {
+      const [, m, d] = start.split('-');
+      return `${Number(m)}/${Number(d)} 起繳費期間 · 還沒開`;
     }
-    return p.students > 0 ? `${opened} · 可補開 ${p.students} 張` : opened;
+    return '還沒開';
   }
 
   protected skippedNames(p: BillingRunPreview): string {

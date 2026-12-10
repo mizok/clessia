@@ -160,15 +160,15 @@ describe('BillingRunDialogComponent', () => {
     [...el.querySelectorAll('button')].find((b) => /開.*帳單/.test(b.textContent ?? ''));
 
   // 易用性第 2 線③（擁有者 12-10）：預設只給這個月；前兩個月還有要開的（補開）才列，其他收進「進階」
-  it('清單：這個月一定列；前兩個月只列還有要開的；各標還沒開／已開 N 張（· 可補開）', async () => {
+  it('清單：這個月一定列；前兩個月只列還有要開的；各標還沒開／已開過 N 位（· 可補開 M 位）', async () => {
     await create({
       '2026-12': preview({ students: 38 }),
-      '2026-11': preview({ students: 3, invoicesAlreadyOpened: 36 }),
+      '2026-11': preview({ students: 3, invoicesAlreadyOpened: 36, alreadyBilledStudents: 33 }),
       '2026-10': preview({ invoicesAlreadyOpened: 35 }),
     });
     expect(statuses()).toEqual([
       '12 月 · 月繳學費＋餐費 還沒開',
-      '11 月 · 月繳學費＋餐費 已開 36 張 · 可補開 3 張',
+      '11 月 · 月繳學費＋餐費 已開過 33 位 · 可補開 3 位',
     ]);
     expect(previewFn).toHaveBeenCalledWith({ periodMonth: '2026-10' }, undefined);
     expect(el.querySelector('[data-testid="run-advanced"]')?.textContent?.trim()).toBe(
@@ -203,7 +203,22 @@ describe('BillingRunDialogComponent', () => {
 
   it('沒有開帳開的帳單、但有人已經開過：寫「已開過 N 位」，不寫「還沒開」', async () => {
     await create({ '2026-12': preview({ students: 6, alreadyBilledStudents: 32 }) });
-    expect(statuses()[0]).toBe('12 月 · 月繳學費＋餐費 已開過 32 位 · 可補開 6 張');
+    expect(statuses()[0]).toBe('12 月 · 月繳學費＋餐費 已開過 32 位 · 可補開 6 位');
+  });
+
+  // #2962 第 3 列（計畫席 12-10）：列尾跟預覽同單位（位）、同一次回應同一個數
+  it('列尾「已開過 N 位」的 N＝預覽「N 位…已經開過，不會重開」的 N；手動開的也算', async () => {
+    await create({
+      '2026-12': preview({ students: 4, invoicesAlreadyOpened: 10, alreadyBilledStudents: 12 }),
+    });
+    expect(statuses()[0]).toBe('12 月 · 月繳學費＋餐費 已開過 12 位 · 可補開 4 位');
+    expect(el.textContent).toMatch(/12 位.*已經開過，不會重開/);
+    expect(statuses()[0]).not.toContain('張');
+  });
+
+  it('開帳開過、但那些人這次都要補開（已開過 0 位）：寫「可補開 M 位」，不寫「還沒開」', async () => {
+    await create({ '2026-12': preview({ students: 5, invoicesAlreadyOpened: 5 }) });
+    expect(statuses()[0]).toBe('12 月 · 月繳學費＋餐費 可補開 5 位');
   });
 
   it('預選第一筆還有要開的，預覽寫張數、學費、餐費、已開過、略過的人', async () => {
@@ -264,7 +279,7 @@ describe('BillingRunDialogComponent', () => {
     expect(el.textContent).toContain('看這批帳單');
   });
 
-  // #2856 二讀 W7：開完重讀那一筆的預覽 —— 回到清單時狀態是「已開 N 張」，不是開帳前的「還沒開」
+  // #2856 二讀 W7：開完重讀那一筆的預覽 —— 回到清單時狀態是「已開過 N 位」，不是開帳前的「還沒開」
   it('開完重讀那一筆的預覽', async () => {
     await create({ '2026-12': preview({ students: 38 }) });
     const calls = () =>
@@ -429,7 +444,7 @@ describe('BillingRunDialogComponent', () => {
       {
         'p-now': preview({ students: 3 }),
         'p-soon': preview({ students: 7 }),
-        'p-done': preview({ invoicesAlreadyOpened: 12 }),
+        'p-done': preview({ invoicesAlreadyOpened: 12, alreadyBilledStudents: 12 }),
       },
       undefined,
       result,
@@ -444,7 +459,7 @@ describe('BillingRunDialogComponent', () => {
     // 前兩個月沒有要開的不列（③）：清單第一筆是這個月，接著是期
     expect(statuses().slice(1)).toEqual([
       '秋季 · 期繳學費 還沒開',
-      '冬令營 · 期繳學費 已開 12 張',
+      '冬令營 · 期繳學費 已開過 12 位',
       '寒假班 · 期繳學費 1/21 起繳費期間 · 還沒開',
     ]);
   });
@@ -519,10 +534,7 @@ describe('BillingRunDialogComponent', () => {
 
   // #2924 A2（擁有者 12-09 裁）：開帳只開頂欄那間分校，標題與按鈕上方都講出來
   it('帶分校：標題寫分校名、按鈕上方寫「這次只開…其他分校請切換後再開」；預覽與開帳都帶那間', async () => {
-    await create(
-      { '2026-12': preview({ students: 6 }) },
-      { campusId: 'c-jm', campusName: '景美' },
-    );
+    await create({ '2026-12': preview({ students: 6 }) }, { campusId: 'c-jm', campusName: '景美' });
     expect(el.querySelector('h2')?.textContent?.trim()).toBe('開 12 月的帳單 · 景美');
     expect(text('[data-testid="run-campus"]')).toContain(
       '這次只開景美的帳單，其他分校請切換後再開',
