@@ -386,4 +386,36 @@ run('餐費的分校範圍（#2138）', () => {
     expect(res.status).toBe(200);
     expect(((await res.json()) as { updated: number }).updated).toBe(300);
   });
+
+  // #2962（single-source-numbers）：摘要原本單支查詢，超過 max_rows 1000 會安靜截斷、金額少算。
+  // 一位學生 1100 天的記錄：摘要的筆數與金額＝逐頁撈完 items 的聚合
+  it('區間摘要超過 1000 筆不截斷：meta.total／totalAmount＝逐頁 items 的聚合', async () => {
+    const [stu] = await q<{ id: string }>(
+      `with s as (insert into students (org_id, name, grade) values ($1, '千日生', 'P5') returning id),
+         e as (insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+               select $1, $2, id, 'active', 'monthly', 1000, '2020-01-01' from s)
+       select id from s`,
+      [ctx.orgId, fx.k1],
+    );
+    await q(
+      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, $2, date '2020-01-01' + g, true, g % 2 = 0, 80 from generate_series(0, 1099) g`,
+      [ctx.orgId, stu!.id],
+    );
+    const base = `/api/meals?dateFrom=2020-01-01&dateTo=2023-12-31&studentId=${stu!.id}`;
+    const first = await get('all', `${base}&page=1&pageSize=100`);
+    type Row = { ordered: boolean; chargeable: boolean; unitPrice: number };
+    const items: Row[] = [];
+    for (let page = 1; page <= Math.ceil(first.meta.total / 100); page++) {
+      const res = await get('all', `${base}&page=${page}&pageSize=100`);
+      items.push(...(res.data as unknown as Row[]));
+    }
+    expect(first.meta.total).toBe(1100);
+    expect(items).toHaveLength(first.meta.total);
+    const amount = items
+      .filter((r) => r.ordered && r.chargeable)
+      .reduce((sum, r) => sum + r.unitPrice, 0);
+    expect(first.meta.totalAmount).toBe(amount);
+    expect(amount).toBe(550 * 80);
+  });
 });
