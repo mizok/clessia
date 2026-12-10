@@ -18,7 +18,11 @@ import { SelectModule } from 'primeng/select';
 import { forkJoin, of, switchMap, catchError } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
-import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
+import {
+  BillingPeriodsService,
+  PERIODS_TAB_URL,
+  type BillingPeriod,
+} from '@core/billing-periods.service';
 import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 import {
   coveringPeriod,
@@ -218,6 +222,16 @@ const ERROR_MESSAGES: Record<string, string> = {
             @if (noPeriod()) {
               <p class="m-0 text-md text-error-700" role="alert" data-testid="no-period">
                 這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立
+                @if (canSetPrice) {
+                  <a
+                    class="ml-1 font-semibold text-zinc-900 underline underline-offset-2"
+                    [href]="periodsTabUrl"
+                    target="_blank"
+                    rel="noopener"
+                    data-testid="periods-tab-link"
+                    >開收費期間（新分頁）</a
+                  >
+                }
               </p>
             }
           </div>
@@ -402,6 +416,7 @@ export class ApproveRequestDialogComponent implements OnInit {
   private readonly injector = inject(Injector);
   /** 議價（談定 ≠ 方案，含 0）、改首期金額要 manage_finance；核准本身只要 manage_students（12-07） */
   protected readonly canSetPrice = inject(AuthService).hasPermission('manage_finance');
+  protected readonly periodsTabUrl = PERIODS_TAB_URL;
 
   protected readonly subtitle = computed(
     () => `${this.request().student.name} · ${this.request().target.name}`,

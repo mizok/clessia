@@ -55,6 +55,13 @@ export function periodRunLine(p: Pick<UpcomingUnbilledPeriod, 'name' | 'startDat
   return `${p.name} ${Number(m)}/${Number(d)} 起進入繳費期間，帳單還沒開`;
 }
 
+/**
+ * 「期制裡沒有涵蓋這天的期」提示旁的連結（易用性第 2 線②）：直連費用方案頁的收費期間分頁。
+ * 開新分頁（target=_blank）—— 提示都在填到一半的對話框裡，換頁會把填好的丟掉。
+ * 只給有 `manage_finance` 的人看（那頁的權限）
+ */
+export const PERIODS_TAB_URL = '/admin/fee-templates?tab=periods';
+
 export interface CreateBillingPeriodInput {
   calendarId: string;
   name: string;

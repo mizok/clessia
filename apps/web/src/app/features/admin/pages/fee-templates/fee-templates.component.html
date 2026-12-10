@@ -21,7 +21,11 @@
     aria-label="篩選價目表"
   >
     <div class="flex w-full flex-wrap items-center gap-2 wide:contents">
-      <div class="clessia-filter-search order-1 min-w-0 flex-1 wide:w-80 wide:flex-none">
+      <!-- 搜尋與「顯示停用方案」只管價目表：收費期間分頁不畫 -->
+      <div
+        class="clessia-filter-search order-1 min-w-0 flex-1 wide:w-80 wide:flex-none"
+        [class.invisible]="activeTab() !== 'prices'"
+      >
         <p-iconfield iconPosition="left">
           <p-inputicon styleClass="pi pi-search" />
           <input
@@ -35,7 +39,7 @@
           />
         </p-iconfield>
       </div>
-      <div class="order-3 w-full wide:order-2 wide:w-auto">
+      <div class="order-3 w-full wide:order-2 wide:w-auto" [hidden]="activeTab() !== 'prices'">
         <app-filter-chip
           [active]="showInactive()"
           icon="pi-filter"
@@ -58,9 +62,55 @@
   </div>
 </div>
 
-<div class="page-wrap flex flex-col gap-12 pt-6 pb-28 wide:pt-8 wide:pb-32">
+<div class="page-wrap flex flex-col gap-8 pt-6 pb-28 wide:pt-8 wide:pb-32">
+  <!--
+    三種繳費制的固定說明（易用性第 2 線②，擁有者 12-10）：每制一句＋同一位學生三種制各開幾張、何時開。
+    原生 details：鍵盤、讀屏都免費；收合狀態記在這台瀏覽器（GUIDE_KEY）
+  -->
+  <details
+    class="rounded-lg border border-solid border-zinc-200 bg-zinc-50 px-4 py-3 wide:px-6"
+    data-testid="billing-guide"
+    [open]="guideOpen()"
+    (toggle)="onGuideToggle($event)"
+  >
+    <summary class="min-h-11 cursor-pointer content-center text-base font-semibold text-zinc-900">
+      三種繳費制，帳單各怎麼開
+    </summary>
+    <dl class="m-0 mt-2 grid grid-cols-1 gap-x-6 gap-y-2 wide:grid-cols-[5rem_minmax(0,1fr)]">
+      <dt class="text-md font-semibold text-zinc-900">月繳</dt>
+      <dd class="m-0 text-md text-zinc-700">
+        每個月一張。報名時開第一張（加入的那個月按剩下的部分折算），之後每月在帳單頁按「開 12
+        月的帳單」。
+      </dd>
+      <dt class="text-md font-semibold text-zinc-900">期繳</dt>
+      <dd class="m-0 text-md text-zinc-700">
+        每一期一張。期由「收費期間」分頁的期制決定；報名時開當期那張（按剩下的部分折算），下一期在帳單頁按「開〔期名〕的帳單」。
+      </dd>
+      <dt class="text-md font-semibold text-zinc-900">堂數制</dt>
+      <dd class="m-0 text-md text-zinc-700">
+        買一包堂數開一張，不跟月份或期走。報名時開，上完要續買時再開下一張。
+      </dd>
+    </dl>
+    <div class="mt-3 border-t border-zinc-200 pt-3" data-testid="billing-guide-example">
+      <p class="m-0 text-md font-semibold text-zinc-900">例：小明 9/15 報名，讀到 1 月底</p>
+      <ul class="m-0 mt-1 flex list-disc flex-col gap-1 pl-5 text-md text-zinc-700">
+        <li>月繳：報名時開 9 月那張（折算），10、11、12、1 月各一張，共 5 張</li>
+        <li>期繳（上學期 9/1–1/31）：報名時開上學期那張（折算），共 1 張</li>
+        <li>堂數制（一包 20 堂）：報名時開 1 張；20 堂上完續買，再開 1 張</li>
+      </ul>
+    </div>
+  </details>
+
+  <!-- 價目表｜收費期間 兩個分頁（易用性第 2 線②）：?tab=periods 直連；兩區都留在 DOM（[hidden]），切換不重抓 -->
+  <p-tabs [value]="activeTab()" (valueChange)="selectTab($event)">
+    <p-tablist>
+      <p-tab value="prices">價目表</p-tab>
+      <p-tab value="periods">收費期間</p-tab>
+    </p-tablist>
+  </p-tabs>
+
   <!-- ── 價目表 ───────────────────────────────────────────────────────── -->
-  <section aria-labelledby="h-ft">
+  <section aria-labelledby="h-ft" [hidden]="activeTab() !== 'prices'">
     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-zinc-200 pb-3">
       <h2
         id="h-ft"
@@ -200,7 +250,7 @@
     期制（billing-rules 規則 1）：兩層 —— 期制是章（左欄章頭＋章的動作），章裡列它的期。
     期制是個位數，全部攤開不收合：收合要多按一下才看得到期，而這頁就是來看期的。
   -->
-  <section aria-labelledby="h-bp">
+  <section aria-labelledby="h-bp" [hidden]="activeTab() !== 'periods'">
     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-zinc-200 pb-3">
       <h2
         id="h-bp"
@@ -222,6 +272,16 @@
         </button>
       </div>
     </div>
+
+    <!-- 時間軸（易用性第 2 線②）：每個期制一條軌，不同期制的期重疊時對齊看得出來、下面一句講出來 -->
+    @if (!periodsLoading()) {
+      <app-period-timeline
+        class="block pt-6"
+        [calendars]="calendarTimelineOrder()"
+        [periods]="periods()"
+        [today]="today()"
+      />
+    }
 
     <!-- 第一次才是骨架；之後重抓保留舊內容並變淡（#1641 5b） -->
     <app-reload-veil [loading]="periodsLoading()">
