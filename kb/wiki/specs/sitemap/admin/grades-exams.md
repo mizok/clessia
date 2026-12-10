@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-10-02
+updated: 2026-12-10
 ---
 
 # 考試管理
@@ -42,7 +42,10 @@ updated: 2026-10-02
 > ✅ **已修（#457，`exams.component.html:45-51`）**：現在有第三條「有 N 場**進行中**的學校考試尚未登錄成績」。
 > 上面兩行是 2026-09-30 實測當時的修前觀察，保留不刪；下方互動元素計數同樣是當時的量測。
 
-資料來源：`GET /api/academy-exams/todo-count`、`GET /api/school-exams/todo-count`
+資料來源：`GET /api/academy-exams/todo-count?campus_id=<頂欄分校>`、`GET /api/school-exams/todo-count`
+
+> 補習班的待登錄數帶頂欄分校、換分校重打（#2962）：原本不帶、只在進頁打一次，全機構管理員看到全機構的數、清單只列頂欄這間。
+> 契約釘「todo-count（campus_id）＝同一分校列表 `todo=true` 的 total」（[[rules/single-source-numbers]]）。學校考試跟著學校走、不分分校。
 
 ### 3. 篩選列
 
@@ -70,7 +73,7 @@ GET /api/me
 GET /api/campuses?pageSize=0&isActive=true
 GET /api/subjects
 GET /api/schools?isActive=true
-GET /api/academy-exams/todo-count
+GET /api/academy-exams/todo-count?campus_id=
 GET /api/school-exams/todo-count
 GET /api/academy-exams?page=1&pageSize=20
 ```

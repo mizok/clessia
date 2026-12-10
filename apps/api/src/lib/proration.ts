@@ -66,8 +66,11 @@ export function prorateByDays(
     return { amount: fullAmount, note: null };
   }
 
+  const amount = Math.round((fullAmount * activeDays) / totalDays);
+  const money = (n: number) => n.toLocaleString('en-US');
   return {
-    amount: Math.round((fullAmount * activeDays) / totalDays),
-    note: `期間 ${totalDays} 天，實際 ${activeDays} 天（${activeDays}/${totalDays}），比例試算，可調整`,
+    amount,
+    // 算式永遠印出來（易用性第 2 線）：按天是實況，按堂沒實作（#2961）
+    note: `依剩餘天數折算：${totalDays} 天中讀 ${activeDays} 天，${money(fullAmount)} × ${activeDays} ÷ ${totalDays} ＝ ${money(amount)}`,
   };
 }

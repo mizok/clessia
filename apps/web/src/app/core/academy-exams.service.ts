@@ -171,8 +171,11 @@ export class AcademyExamsService {
     });
   }
 
-  getTodoCount(): Observable<ExamTodoCountResponse> {
-    return this.http.get<ExamTodoCountResponse>(`${this.base}/todo-count`);
+  /** campusId：跟列表同一個頂欄分校（#2962），開場數字才跟清單對得上 */
+  getTodoCount(campusId?: string): Observable<ExamTodoCountResponse> {
+    return this.http.get<ExamTodoCountResponse>(`${this.base}/todo-count`, {
+      params: campusId ? { campus_id: campusId } : {},
+    });
   }
 
   get(id: string): Observable<{ data: AcademyExamDetail }> {

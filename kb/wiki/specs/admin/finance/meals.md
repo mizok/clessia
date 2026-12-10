@@ -1,9 +1,9 @@
 ---
 title: 餐費管理
-summary: 每日名單勾選：每生每日一筆餐記錄（單價在筆上、訂了沒、收不收費是人工開關），月底在帳務頁「整批開帳」把還沒開的便當一起開進帳單；本頁只留月摘要帶過去。餐別維度與逐筆手動輸入金額已於 2026-08-29 訪談否定。
+summary: 每日名單勾選：每生每日一筆餐記錄（單價在筆上、訂了沒、收不收費是人工開關），月底在帳務頁「開 `{M}` 月的帳單」把還沒開的便當一起開進帳單；本頁只留月摘要帶過去。餐別維度與逐筆手動輸入金額已於 2026-08-29 訪談否定。
 category: spec
 status: active
-updated: 2026-12-09
+updated: 2026-12-10
 tags: [specs, admin, finance, meals]
 ---
 
@@ -61,7 +61,7 @@ tags: [specs, admin, finance, meals]
 
 ### 開帳單（在帳務頁，不在這頁）
 
-- **入口在 [[specs/admin/finance/payments|帳務頁]] 工具列「整批開帳」**（J11）：同一次把月繳學費和全體餐費開成帳單。
+- **入口在 [[specs/admin/finance/payments|帳務頁]] 工具列「開 `{M}` 月的帳單」**（J11）：同一次把月繳學費和全體餐費開成帳單。
   原本這頁頁首的「月結」鈕已拿掉 —— 它其實是全機構開帳，放在餐費頁是放錯地方（開帳入口搬家 12-07）。
 - 動作：加總「要收費且**還沒開進帳單**」的餐記錄 → 生成 `invoice_item`，
   同一 transaction 內把這些餐記錄標上 `invoice_item_id`。
@@ -74,7 +74,7 @@ tags: [specs, admin, finance, meals]
 - 「`{M}` 月：訂 `{N}` 份，`{C}` 份要收費，合計 `{X}` 元 · `{K}` 份已開進帳單〔去帳務頁開帳單 →〕」
   - `{M}` 是名單日期那個月；數字取區間 API 的 `meta`（整個月、套頂欄分校）：`orderedCount`、`chargeableCount`、
     `totalAmount`、`settledCount`。`{K}` = 0 不寫那段；`{C}` − `{K}` = 0（都開了）不接連結。
-  - 連結到 `/admin/payments?billingRun=month&month=yyyy-MM`，帳務頁一進頁開「整批開帳」並預選那個月。
+  - 連結到 `/admin/payments?billingRun=month&month=yyyy-MM`，帳務頁一進頁開開帳對話框並預選那個月。
   - 讀不到就不畫這一行（提示，不擋勾選）。
 - 副標「每天勾誰要訂便當；帳單月底在帳務頁一起開。」
 

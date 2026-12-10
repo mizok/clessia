@@ -1,5 +1,5 @@
-<!-- 整批開帳（開帳入口搬家 12-07；擁有者 12-08 定名）：挑一筆 → 預覽 → 確認。逐字文案見 specs/admin/finance/payments.md「開帳單」 -->
-<app-dialog-frame [title]="title" (closed)="close()">
+<!-- 開帳單（開帳入口搬家 12-07；標題「開 12 月的帳單」跟著選的那筆，擁有者 12-10）：挑一筆 → 預覽 → 確認。逐字文案見 specs/admin/finance/payments.md「開帳單」 -->
+<app-dialog-frame [title]="title()" (closed)="close()">
   @if (result(); as done) {
     <div class="flex flex-col gap-4" data-testid="run-result">
       <p class="m-0 text-lg font-semibold text-zinc-900 tabular-nums" data-testid="run-done">
