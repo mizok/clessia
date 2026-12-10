@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 
+import { AuthService } from '@core/auth.service';
 import { BillingCalendarsService } from '@core/billing-calendars.service';
 import { BillingPeriodsService } from '@core/billing-periods.service';
 import { EnrollmentsService } from '@core/enrollments.service';
@@ -19,12 +20,12 @@ const PERIODS = [
 ];
 
 /** 擁有者 12-07 ②：批次／匯入／複製名單整批一個方案，照方案價 */
-function setup(effectiveFrom = '2027-03-15', count = 3) {
+function setup(effectiveFrom = '2027-03-15', count = 3, permissions: readonly string[] = []) {
   const prorationPreview = vi.fn((_p: unknown) =>
     of({
       fullAmount: 3000,
       amount: 1700,
-      note: '期間 30 天，實際 17 天（17/30），比例試算，可調整',
+      note: '依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700',
       periodStart: '',
       periodEnd: '',
     }),
@@ -36,6 +37,7 @@ function setup(effectiveFrom = '2027-03-15', count = 3) {
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
       { provide: BillingPeriodsService, useValue: { list: () => of({ data: PERIODS }) } },
       { provide: EnrollmentsService, useValue: { prorationPreview } },
+      { provide: AuthService, useValue: { hasPermission: (x: string) => permissions.includes(x) } },
     ],
   });
   const fixture = TestBed.createComponent(BatchPlanFieldsComponent);
@@ -71,7 +73,7 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
       feeTemplateId: 'ft-m',
     });
     expect(text('batch-plan-first')).toBe(
-      '每人首期 NT$1,700（期間 30 天，實際 17 天（17/30），照方案價按天數比例試算），3 人共 NT$5,100',
+      '每人第一張帳單 NT$1,700（依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700），3 人共 NT$5,100',
     );
     expect(text('batch-plan-missing')).toBeUndefined();
   });
@@ -80,7 +82,7 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     const { pick, text } = setup('2027-03-15', 1);
     pick('monthly', 'ft-m');
     expect(text('batch-plan-first')).toBe(
-      '每人首期 NT$1,700（期間 30 天，實際 17 天（17/30），照方案價按天數比例試算）',
+      '每人第一張帳單 NT$1,700（依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700）',
     );
   });
 
@@ -96,7 +98,9 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
       feeTemplateId: 'ft-s',
       sessionCount: 10,
     });
-    expect(text('batch-plan-first')).toBe('每人首期 NT$6,000（堂數制不按比例），3 人共 NT$18,000');
+    expect(text('batch-plan-first')).toBe(
+      '每人第一張帳單 NT$6,000（堂數制不按比例），3 人共 NT$18,000',
+    );
   });
 
   it('期繳：方案期制裡沒有涵蓋生效起的期 → 不算填齊，說去哪裡新增', () => {
@@ -106,6 +110,22 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     expect(text('batch-plan-missing')).toBe(
       '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增',
     );
+  });
+
+  // 易用性第 2 線②：只有「沒涵蓋的期」這句後面、而且有財務權限才給連結
+  it('沒涵蓋的期＋財務權限 → 連結；別的提示或沒權限 → 沒連結', () => {
+    const link = (el: HTMLElement) => el.querySelector('[data-testid="periods-tab-link"]');
+    const a = setup('2027-08-01', 3, ['manage_finance']);
+    a.pick('period', 'ft-p');
+    expect(link(a.el)?.getAttribute('href')).toBe('/admin/fee-templates?tab=periods');
+    a.cmp.onMode('monthly');
+    a.fixture.detectChanges();
+    expect(a.text('batch-plan-missing')).toBe('還沒填：費用方案');
+    expect(link(a.el)).toBeNull();
+    TestBed.resetTestingModule();
+    const b = setup('2027-08-01');
+    b.pick('period', 'ft-p');
+    expect(link(b.el)).toBeNull();
   });
 
   it('期繳：有涵蓋的期就用那期試算', () => {

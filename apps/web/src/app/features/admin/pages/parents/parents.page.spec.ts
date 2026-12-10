@@ -283,7 +283,7 @@ describe('ParentsPage', () => {
   });
 
   // #2924 A4（#2935 二讀 E5／E6）：沒有家長的空狀態也一樣 —— 沒權限不出〔新增家長〕，說明也不叫人去點它
-  it('空名單的空狀態：有 manage_students 有〔新增家長〕與說明；只有 basic_operations 兩者都沒有', () => {
+  it('空名單的空狀態：說明與上一步都有；有 manage_students 才有〔新增家長〕，說明不叫人點它', () => {
     const emptyState = (f: typeof fixture) => {
       pending.at(-1)!.subject.next(res([]));
       f.detectChanges();
@@ -294,12 +294,30 @@ describe('ParentsPage', () => {
           b.textContent!.replace(/\s+/g, ''),
         ),
         description: el.querySelector('.empty-state__description')?.textContent?.trim() ?? null,
+        prev: el.querySelector('[data-testid="empty-prev"]')?.textContent?.trim() ?? null,
+        prevHref: el.querySelector('[data-testid="empty-prev"]')?.getAttribute('href') ?? null,
+        who: el.querySelector('[data-testid="empty-who"]')?.textContent?.trim() ?? null,
       };
     };
     const allowed = emptyState(fixture);
-    expect(allowed.title).toContain('尚未有家長資料');
+    expect(allowed.title).toContain('還沒有家長');
     expect(allowed.buttons).toContain('新增家長');
-    expect(allowed.description).toBe('點選「新增家長」來建立第一位家長帳號');
+    // 空狀態的主鈕開的是同一個新增（同工具列）
+    const openCreate = vi
+      .spyOn(
+        fixture.componentInstance as unknown as { openCreateDialog: () => void },
+        'openCreateDialog',
+      )
+      .mockImplementation(() => {});
+    (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('app-empty-state button')!
+      .click();
+    expect(openCreate).toHaveBeenCalledTimes(1);
+    openCreate.mockRestore();
+    // 三要素：為什麼空（說明不叫人點鈕，沒權限的人也看得懂）＋上一步
+    expect(allowed.description).toBe('家長和孩子一起建：孩子報名到班上，家長才看得到課表與帳單。');
+    expect(allowed.prev).toBe('上一步：學生');
+    expect(allowed.prevHref).toBe('/admin/students');
 
     permissions = ['basic_operations'];
     const other = TestBed.createComponent(ParentsPage);
@@ -313,12 +331,15 @@ describe('ParentsPage', () => {
     });
     other.detectChanges();
     const denied = emptyState(other);
-    expect(denied.title).toContain('尚未有家長資料');
+    expect(denied.title).toContain('還沒有家長');
     expect(denied.buttons).not.toContain('新增家長');
-    expect(denied.description).toBeNull();
+    expect(denied.description).not.toContain('新增家長');
+    // 沒權限：不放鈕，寫誰可以做（interaction-conventions 四-3）
+    expect(denied.who).toContain('需要「學生管理」權限的管理員才能新增家長');
+    expect(allowed.who).toBeNull();
   });
 
-  it('取數失敗時渲染「載入失敗」而不是「尚未有家長資料」', () => {
+  it('取數失敗時渲染「載入失敗」而不是「還沒有家長」', () => {
     parentsServiceMock.list.mockReturnValueOnce(throwError(() => new Error('boom')));
     (component as unknown as { loadParents: () => void }).loadParents();
     if (vi.isFakeTimers()) vi.advanceTimersByTime(1000);
@@ -326,7 +347,7 @@ describe('ParentsPage', () => {
 
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(text).toContain('載入失敗');
-    expect(text).not.toContain('尚未有家長資料');
+    expect(text).not.toContain('還沒有家長');
   });
 
   /**

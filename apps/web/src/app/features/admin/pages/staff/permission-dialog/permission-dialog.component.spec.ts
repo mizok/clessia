@@ -63,7 +63,6 @@ describe('PermissionDialogComponent', () => {
     return { fixture, el, box, click, save };
   }
 
-
   it('整張詞彙表都有一格，每格有中文名稱與說明（#772：manage_org_settings 授得出來）', () => {
     const { el } = setup([]);
     const items = [...el.querySelectorAll<HTMLElement>('[data-permission]')];

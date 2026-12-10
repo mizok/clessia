@@ -193,15 +193,19 @@ app.openapi(
       (org as { meal_default_price?: number } | null)?.meal_default_price ?? 0,
     );
 
-    // 整段的統計：只取算得到金額的三個欄位，不撈明細
-    let summaryQuery = supabase
-      .from('meal_records')
-      .select('ordered, chargeable, unit_price, invoice_item_id' + scopeEmbed)
-      .eq('org_id', orgId)
-      .gte('meal_date', from)
-      .lte('meal_date', to);
-    if (params.studentId) summaryQuery = summaryQuery.eq('student_id', params.studentId);
-    if (campusIds) summaryQuery = summaryQuery.in(SCOPE_FILTER, campusIds);
+    // 整段的統計：只取算得到金額的三個欄位，不撈明細。
+    // 翻頁撈齊（#2962）：一個月 50 位 × 22 天就破 max_rows 1000，單支查詢會安靜截斷、金額少算
+    const summaryPage = (rangeFrom: number, rangeTo: number) => {
+      let query = supabase
+        .from('meal_records')
+        .select('id, ordered, chargeable, unit_price, invoice_item_id' + scopeEmbed)
+        .eq('org_id', orgId)
+        .gte('meal_date', from)
+        .lte('meal_date', to);
+      if (params.studentId) query = query.eq('student_id', params.studentId);
+      if (campusIds) query = query.in(SCOPE_FILTER, campusIds);
+      return query.order('id').range(rangeFrom, rangeTo);
+    };
 
     // 明細
     let recordQuery = supabase
@@ -214,13 +218,19 @@ app.openapi(
     if (campusIds) recordQuery = recordQuery.in(SCOPE_FILTER, campusIds);
     if (rangeMode) recordQuery = recordQuery.range((page - 1) * pageSize, page * pageSize - 1);
 
-    const [{ data: summaryRows }, { data: recordRows }] = await Promise.all([
-      summaryQuery,
-      recordQuery.order('meal_date', { ascending: false }),
-    ]);
+    const [{ rows: summaryRows, error: summaryError }, { data: recordRows, error: recordError }] =
+      await Promise.all([
+        fetchAllPages(summaryPage),
+        recordQuery.order('meal_date', { ascending: false }),
+      ]);
+    // 兩支的錯誤都要看（#2962）：原本丟掉，讀失敗回 200＋「0 份便當，NT$ 0」，行政會當成真的沒訂
+    if (summaryError || recordError) {
+      console.error('[meals] 讀取餐記錄失敗:', summaryError ?? recordError);
+      return c.json({ error: '讀取餐費紀錄失敗', code: 'DB_ERROR' }, 500);
+    }
 
     const summary = summariseMealRecords(
-      ((summaryRows ?? []) as unknown as Record<string, unknown>[]).map((row): MealAmountRow => ({
+      (summaryRows as unknown as Record<string, unknown>[]).map((row): MealAmountRow => ({
         ordered: Boolean(row['ordered']),
         chargeable: Boolean(row['chargeable']),
         unitPrice: Number(row['unit_price']),

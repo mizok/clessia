@@ -49,7 +49,7 @@
     role="search"
     aria-label="帳單搜尋與篩選"
   >
-    <!-- A6 單列：搜尋｜篩選｜（右）整批開帳、新增帳單、匯出、⋯。手機搜尋獨佔一列，其餘在第二列（D7） -->
+    <!-- A6 單列：搜尋｜篩選｜（右）開帳單、手動開一張、匯出、⋯。手機搜尋獨佔一列，其餘在第二列（D7） -->
     <div class="flex w-full flex-wrap items-center gap-2 wide:contents">
       <div class="clessia-filter-search min-w-0 flex-1 wide:w-80 wide:flex-none">
         <p-iconfield iconPosition="left">
@@ -77,20 +77,20 @@
         (click)="filterPanel.toggle($event)"
         controls="payments-filters"
       />
-      <!-- 手機：搜尋獨佔第一列（D7），整批開帳／新增帳單／匯出／操作紀錄跟「篩選」同在第二列右邊 -->
+      <!-- 手機：搜尋獨佔第一列（D7），開帳單／手動開一張／匯出／操作紀錄跟「篩選」同在第二列右邊 -->
       <app-page-actions class="order-2 ml-auto wide:order-3">
         <!-- A6 `.btn--cta` 13px/600、padding 0 16；高度走 tbar-control（#1903）。
              #2621 C-47：手機不再有底部托盤（它蓋住最後一列的「收款」），這顆在手機縮成方鈕留在工具列。
-             開帳入口搬家（12-07）：主鈕是「整批開帳」（數字＝還有要開的筆數），「新增帳單」是次鈕（擁有者 12-08 定名） -->
+             開帳入口搬家（12-07）：主鈕「開 12 月的帳單」（數字＝還有要開的筆數），次鈕「手動開一張」（擁有者 12-10 易用性第 2 線改名） -->
         <button
           type="button"
           class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid text-md leading-[1.5] font-semibold text-zinc-900 hover:bg-accent-vivid-2 wide:w-auto wide:px-4"
-          title="整批開帳"
+          [title]="runTitle()"
           data-testid="open-billing-run"
           (click)="openBillingRun()"
         >
           <i class="pi pi-receipt" aria-hidden="true"></i
-          ><span class="max-wide:sr-only">整批開帳</span>
+          ><span class="max-wide:sr-only">{{ runTitle() }}</span>
           @if (pendingRuns(); as n) {
             <span
               class="inline-grid min-w-5 place-items-center rounded-full bg-zinc-900 px-1.5 text-xs leading-5 font-semibold text-white tabular-nums"
@@ -102,11 +102,11 @@
         <button
           type="button"
           class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-md leading-[1.5] font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:w-auto wide:px-4"
-          title="新增帳單"
+          title="手動開一張"
           (click)="openCreateDialog()"
         >
           <i class="pi pi-plus" aria-hidden="true"></i
-          ><span class="max-wide:sr-only">新增帳單</span>
+          ><span class="max-wide:sr-only">手動開一張</span>
         </button>
         <button
           type="button"
@@ -289,7 +289,7 @@
       筆報名還沒開第一張帳單
     </app-todo-banner>
   </div>
-  <!-- 開帳入口搬家③：每月 1 日起，這個月的開帳還沒跑就一直在；點了開「整批開帳」預選這個月 -->
+  <!-- 開帳入口搬家③：每月 1 日起，這個月的開帳還沒跑就一直在；點了開開帳對話框預選這個月 -->
   <div appHeightFollow appHeightFollowGrow>
     <app-todo-banner
       class="block"
@@ -350,7 +350,7 @@
           alt=""
           decoding="async"
         />
-        <p-button label="整批開帳" icon="pi pi-receipt" (onClick)="openBillingRun()" />
+        <p-button [label]="runTitle()" icon="pi pi-receipt" (onClick)="openBillingRun()" />
       </div>
     } @else if (chapterMode()) {
       <!-- 桌機手機都是逾期章在前、三條摘要列在後（D2：依學生合併後逾期清單變短，N-11 的前提不在了） -->

@@ -3,7 +3,7 @@ title: 系統設定
 summary: 全域系統參數設定。
 category: spec
 status: active
-updated: 2026-12-05
+updated: 2026-12-10
 tags: [specs, admin, system, settings]
 ---
 
@@ -27,6 +27,12 @@ tags: [specs, admin, system, settings]
 > 與**學期與繳費週期**（只列，增刪改在費用方案頁）。下面的「報名流程」「續課」「學年升級」是 PRD 原規格，
 > **系統沒有那些行為**，所以不畫設定（偏離登記在 a6-adoption-rules）：學年升級 #1820、報名審核時效＋試聽跟進 #1821
 > 另案；自動續課不做（使用者 10-22 裁）。
+
+### 建置進度（2026-12-10，易用性策略第 1 線）
+
+第五個分頁「建置進度」：分校 → 課程 → 班與上課時間 → 費用方案 → 學校（可略過）→ 人員（可略過）→
+學生與家長 → 第一筆報名。完成由全機構資料判斷，略過存在機構上；建置未完成時，有 `manage_org_settings`
+的管理員進首頁會被導到這頁（擁有者裁 E）。細節見 [[specs/sitemap/admin/settings-setup]]。
 
 ### 報名流程設定
 

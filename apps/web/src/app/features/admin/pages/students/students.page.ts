@@ -168,6 +168,8 @@ export class StudentsPage implements OnInit {
   private readonly overlayContainerService = inject(OverlayContainerService);
   private readonly router = inject(Router);
   private readonly auth = inject(AuthService);
+  /** 新增學生要 manage_students（API 寫入門檻） */
+  protected readonly canManageStudents = this.auth.hasPermission('manage_students');
   private readonly orgSettings = inject(OrgSettingsService);
   private readonly refData = inject(ReferenceDataService);
 

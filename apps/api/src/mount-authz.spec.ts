@@ -47,6 +47,7 @@ const EXPECTED: Record<string, Expected> = {
   '/api/parents': { roles: ADMIN, write: 'manage_students' },
   '/api/enrollments': { roles: ADMIN, write: 'manage_students' },
   '/api/org': { roles: STAFF },
+  '/api/setup-progress': { roles: ADMIN, write: 'manage_org_settings' },
   '/api/attendance': { roles: STAFF, write: 'basic_operations' },
   '/api/leaves': { roles: ADMIN, write: 'basic_operations' },
   '/api/daily-checkins': { roles: ['admin', 'kiosk'], write: 'basic_operations' },

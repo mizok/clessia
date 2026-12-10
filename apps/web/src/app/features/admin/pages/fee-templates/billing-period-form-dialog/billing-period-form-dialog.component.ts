@@ -15,6 +15,7 @@ import type { BillingCalendar } from '@core/billing-calendars.service';
  * 收費期間表單。期一定屬於一個期制（從期制的章裡開；編輯時沿用、不能換）。
  *
  * 前端只驗結束日不早於開始日；**同期制不得重疊**由 API 擋（409 `OVERLAP`，訊息說撞到哪一期），
+ * 跨期制重疊在機構沒開允許時也擋（400 `CROSS_CALENDAR_OVERLAP`，訊息帶「到系統設定打開」），
  * 訊息顯示在日期欄下，不是 toast —— 要改的就是日期（billing-rules 規則 1「期制」）。
  */
 @Component({
@@ -87,7 +88,8 @@ export class BillingPeriodFormDialogComponent {
         this.ref.close(res.data);
       },
       error: (err) => {
-        if (err.error?.code === 'OVERLAP') {
+        // 同期制 409、跨期制 400（機構沒開允許，易用性第 2 線④）都是日期的問題：寫在日期欄下
+        if (err.error?.code === 'OVERLAP' || err.error?.code === 'CROSS_CALENDAR_OVERLAP') {
           this.dateError.set(err.error.error);
           this.saving.set(false);
           return;

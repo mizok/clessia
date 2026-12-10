@@ -88,16 +88,28 @@ describe('SchoolsPage', () => {
   });
 
   /**
-   * **#812：取數失敗時畫面不能說「尚無學校」。** 實際有 24 所。
+   * **#812：取數失敗時畫面不能說「還沒有學校」。** 實際有 24 所。
    * 斷言畫面主體，不是某個 signal —— 使用者看到的是畫面。
    */
-  it('取數失敗時渲染「載入失敗」，不說「尚無學校」', () => {
+  it('取數失敗時渲染「載入失敗」，不說「還沒有學校」', () => {
     pending[0].subject.error(new Error('boom'));
     fixture.detectChanges();
 
     const host = fixture.nativeElement as HTMLElement;
     expect(host.textContent).toContain('載入失敗');
-    expect(host.textContent).not.toContain('尚無學校');
+    expect(host.textContent).not.toContain('還沒有學校');
+  });
+
+  it('沒有學校：說用途與可以之後再補，給〔新增學校〕與「看建置順序」', () => {
+    pending[0].subject.next(res([]));
+    fixture.detectChanges();
+    const el = (fixture.nativeElement as HTMLElement).querySelector('app-empty-state')!;
+    expect(el.textContent).toContain('還沒有學校');
+    expect(el.textContent).toContain('可以之後再補');
+    expect(el.querySelector('button')!.textContent!.trim()).toBe('新增學校');
+    expect(el.querySelector('[data-testid="empty-prev"]')!.getAttribute('href')).toBe(
+      '/admin/settings/setup',
+    );
   });
 
   it('重試鈕真的重打，成功後清單回來', () => {

@@ -36,7 +36,7 @@ describe('BillingRunsService.preview', () => {
   });
 });
 
-// #2924 A2：整批開帳只開頂欄那間 —— 開帳打的就是這支，分校要真的送到後端
+// #2924 A2：開帳只開頂欄那間 —— 開帳打的就是這支，分校要真的送到後端
 describe('BillingRunsService.run', () => {
   const runUrl = `${environment.apiUrl}/api/billing-runs`;
 
