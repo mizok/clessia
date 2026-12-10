@@ -454,6 +454,29 @@ describe('ChangesComponent', () => {
     expect(h1()).toBe('8月1則異動，停課0堂。');
   });
 
+  // 二讀 W3：換月份／分校會先清，但篩選、翻頁不清 —— 那條路上失敗也要退回頁名，不能留「8 月 6 則異動，停課 — 堂」
+  it.each([
+    ['篩選', (c: ChangesComponent) => c['onChangeTypeChange']('substitute')],
+    ['翻頁', (c: ChangesComponent) => c['onPageChange'](2)],
+  ] as const)('開場標題：%s後讀取失敗 → 退回頁名，不留舊數字', async (_label, act) => {
+    await setup();
+    listChangesMock.mockReturnValue(
+      of({
+        data: [entry()],
+        meta: { ...META, total: 6, monthTotal: 6, monthCancelledSessions: 3 },
+      }),
+    );
+    component['onMonthChange']('2026-08');
+    fixture.detectChanges();
+    const h1 = () => fixture.nativeElement.querySelector('h1').textContent.replace(/\s+/g, '');
+    expect(h1()).toBe('8月6則異動，停課3堂。');
+
+    listChangesMock.mockReturnValue(throwError(() => new Error('boom')));
+    act(component);
+    fixture.detectChanges();
+    expect(h1()).toBe(RoutesCatalog.ADMIN_CHANGES.label.replace(/\s+/g, ''));
+  });
+
   it('開場標題：讀取失敗時退回頁名，不留上一次的數字', async () => {
     await setup();
     listChangesMock.mockReturnValue(throwError(() => new Error('boom')));
