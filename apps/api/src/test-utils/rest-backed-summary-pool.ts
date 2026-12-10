@@ -38,6 +38,56 @@ export function restBackedSummaryPool(client: SupabaseLike) {
   const result = (rows: unknown[]) => ({ rows: [{ result: rows }] });
 
   const query = async (sql: string, params: unknown[] = []) => {
+    // 「請假、不用到」的材料（`excusedMaterialViaSql`，#2962 第 15 列）：放最前面，兩句都會撞到下面的通用分支
+    if (sql.includes("ar.status in ('on_leave', 'present')")) {
+      const [orgId, eventIds] = params as [string, string[]];
+      const data = await settle(
+        from('attendance_records')['select']!('event_id, student_id, status')['eq']!(
+          'org_id',
+          orgId,
+        )['in']!('event_id', eventIds),
+      );
+      return result(
+        data
+          .filter((r) => r['status'] === 'on_leave' || r['status'] === 'present')
+          .map((r) => ({
+            eventId: r['event_id'],
+            studentId: r['student_id'],
+            status: r['status'],
+          })),
+      );
+    }
+    if (sql.includes('from public.leave_requests lr') && sql.includes("'bound'")) {
+      const [orgId, studentIds, dateFrom, dateTo] = params as [string, string[], string, string];
+      const data = await settle(
+        from('leave_requests')['select']!(`student_id, ${LEAVE_WINDOW_COLUMNS}`)['eq']!(
+          'org_id',
+          orgId,
+        )['in']!('student_id', studentIds)['lte']!('start_date', dateTo)['gte']!(
+          'end_date',
+          dateFrom,
+        ),
+      );
+      return result(
+        data.map((r) => {
+          const bound = (r['leave_request_sessions'] ?? []) as Array<{
+            session_id: string;
+            sessions: { session_date: string } | Array<{ session_date: string }> | null;
+          }>;
+          return {
+            studentId: r['student_id'],
+            startDate: r['start_date'],
+            endDate: r['end_date'],
+            startTime: r['start_time'] ?? null,
+            endTime: r['end_time'] ?? null,
+            bound: bound.map((b) => ({
+              sessionId: b.session_id,
+              date: (Array.isArray(b.sessions) ? b.sessions[0] : b.sessions)?.session_date ?? '',
+            })),
+          };
+        }),
+      );
+    }
     // 學生名冊（`lib/student-list-sql.ts`，#1595 P2 ②）：同一組參數交給 builder 版（`lib/student-list-builder.ts`），
     // 就是改寫前的那條 REST 鏈。參數順序見 `STUDENT_LIST_SQL` 的註解
     // 名冊的老師範圍前置（`lib/teacher-roster-sql.ts`，刀 2）：翻回改寫前的三支 REST
