@@ -5,7 +5,8 @@
 -- 「系統設定 › 繳費」打開。true＝照舊允許（billing-rules 規則 1：不同期制各收各的報名）。
 -- 同一期制的期不重疊照舊由 API 擋（409），跟這個開關無關。
 --
--- 純加欄位（NOT NULL DEFAULT false），不依賴資料，「套完才部署」或「部署完才套」都安全。
+-- 純加欄位（NOT NULL DEFAULT false），不依賴資料。**必須套完才部署**：api 的 org-settings 讀取與
+-- 建期檢查直接選這個欄位，api 先上線會讓 GET /api/org/settings 與建期都 500（migrate.yml 本來就是先套）。
 -- 既有已重疊的期不動（只擋之後的新建／改日期）。
 -- ============================================================
 ALTER TABLE public.organizations
