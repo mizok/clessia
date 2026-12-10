@@ -155,6 +155,7 @@ run('#2493 帳單舊端點看分校範圍', () => {
     await db.query('BEGIN');
     await db.query('SET LOCAL session_replication_role = replica');
     for (const sql of [
+      'delete from payment_reports where org_id = $1',
       'delete from payment_records where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoices where org_id = $1',
@@ -362,6 +363,7 @@ run('#2493 帳單舊端點看分校範圍', () => {
   describe('GET /student/:studentId：清單＋同一份加總的摘要', () => {
     type Inv = {
       id: string;
+      parentReport: { last5: string | null } | null;
       status: string;
       total: number;
       netPaid: number;
@@ -375,6 +377,7 @@ run('#2493 帳單舊端點看分校範圍', () => {
       };
     };
     let big = '';
+    let reported = '';
     beforeAll(async () => {
       big = await one("insert into students (org_id, name, grade) values ($1, '多單生', 'J2')", [
         ctx.orgId,
@@ -408,6 +411,18 @@ run('#2493 帳單舊端點看分校範圍', () => {
       await q("update invoices set voided_at = now(), void_reason = '開錯' where id = $1", [
         voided,
       ]);
+      // 家長回報掛在依 id 排第 150 張（分批查每批 100 個 id：落在第二批，審核席 #2980）
+      reported = (
+        await q<{ id: string }>(
+          `select id from invoices where org_id = $1 and student_id = $2 and voided_at is null
+            order by id offset 149 limit 1`,
+          [ctx.orgId, big],
+        )
+      )[0]!.id;
+      await q(
+        `insert into payment_reports (org_id, invoice_id, student_id, last5) values ($1, $2, $3, '15015')`,
+        [ctx.orgId, reported, big],
+      );
     }, 120_000);
 
     it('206 張全回（含 1 張作廢）；summary.outstanding＝未作廢逐張（total − netPaid）加總', async () => {
@@ -421,6 +436,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
       expect(body.summary.outstanding).toBe(sum);
       expect(sum).toBe(205 * 100 - 5 * 40);
       expect(body.summary.byStatus.void.count).toBe(1);
+      // 第二批（第 101 個 id 以後）的家長回報也要帶回來，不是只查第一批
+      expect(
+        body.data.filter((i) => i.parentReport).map((i) => [i.id, i.parentReport!.last5]),
+      ).toEqual([[reported, '15015']]);
       expect(body.summary.byStatus.unpaid.count).toBe(
         body.data.filter((i) => i.status === 'unpaid').length,
       );
