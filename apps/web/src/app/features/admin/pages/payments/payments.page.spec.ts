@@ -673,7 +673,7 @@ describe('PaymentsPage', () => {
       expect(host.querySelector('.colls')).toBeNull();
       const empty = host.querySelector('[data-testid="never-billed"]')!;
       expect(empty.querySelector('h2, h3')).toBeNull();
-      expect(empty.textContent?.trim()).toBe('整批開帳');
+      expect(empty.textContent?.trim()).toMatch(/^開 \d{1,2} 月的帳單$/);
     });
 
     it('A-0／B-0 還沒回來：h1 不寫字（不退回頁名）、副行空、摘要列不畫', async () => {
@@ -1624,8 +1624,8 @@ describe('PaymentsPage', () => {
       );
     });
 
-    // #2924 A2：整批開帳只開頂欄那間 —— 對話框拿到分校、工具列「整批開帳 N」的預覽帶分校、換分校重讀
-    describe('整批開帳跟頂欄分校（#2924 A2）', () => {
+    // #2924 A2：開帳只開頂欄那間 —— 對話框拿到分校、工具列「開帳 N」的預覽帶分校、換分校重讀
+    describe('開帳跟頂欄分校（#2924 A2）', () => {
       const remount = async () => {
         fixture.destroy();
         TestBed.resetTestingModule();
@@ -1666,7 +1666,7 @@ describe('PaymentsPage', () => {
         page.dialogService.open = originalOpen;
       });
 
-      it('工具列「整批開帳 N」：本月與前兩個月的預覽都帶頂欄分校', async () => {
+      it('工具列「開帳 N」：本月與前兩個月的預覽都帶頂欄分校', async () => {
         await remount();
         for (const campuses of monthCampuses()) {
           expect(campuses.length).toBeGreaterThan(0);
@@ -1803,7 +1803,7 @@ describe('PaymentsPage', () => {
     // #1903：工具列控制項全部同高（tbar-control：手機 44／桌機 40），不再各自寫 h-9／size-11
     it('工具列：開帳單＝橘底 13px 粗、高度 tbar-control；匯出＝白底框 zinc-300、方鈕 tbar-control-square；操作紀錄＝同框、高 tbar-control、帶字（#2651 H10）', () => {
       const create = Array.from(el().querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('整批開帳'),
+        b.textContent?.includes('月的帳單'),
       )!;
       // #2621 C-47：手機也在工具列（方鈕、字給讀屏），桌機照稿帶字
       has(
@@ -2347,7 +2347,7 @@ describe('PaymentsPage', () => {
     });
   });
 
-  // 開帳入口搬家（12-07）：整批開帳在帳務頁工具列；擁有者 12-08 定名「整批開帳」「新增帳單」
+  // 開帳入口搬家（12-07）：開帳在帳務頁工具列；擁有者 12-10 改名「開 12 月的帳單」「手動開一張」（易用性第 2 線）
   describe('開帳單', () => {
     const toolbarLabels = () =>
       Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('app-page-actions button'))
@@ -2356,13 +2356,16 @@ describe('PaymentsPage', () => {
     const runButton = () =>
       (fixture.nativeElement as HTMLElement).querySelector('[data-testid="open-billing-run"]')!;
 
-    it('工具列：主鈕「整批開帳」在前，次鈕「新增帳單」', () => {
-      expect(toolbarLabels().slice(0, 2)).toEqual(['整批開帳', '新增帳單']);
+    it('工具列：主鈕「開〔這個月〕的帳單」在前，次鈕「手動開一張」', () => {
+      const month = Number(component['today']().slice(5, 7));
+      expect(toolbarLabels().slice(0, 2)).toEqual([`開 ${month} 月的帳單`, '手動開一張']);
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('開帳');
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('新增帳單');
       expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('開立帳單');
     });
 
     // #2891 二讀 T4：讀屏念的是按鈕的無障礙名稱（aria-label，否則內文），title 只是後備 —— 斷言名稱，不看 title
-    it('工具列次鈕的無障礙名稱是「新增帳單」', () => {
+    it('工具列次鈕的無障礙名稱是「手動開一張」', () => {
       const name = (b: Element) => {
         const aria = b.getAttribute('aria-label');
         if (aria) return aria.trim();
@@ -2373,17 +2376,17 @@ describe('PaymentsPage', () => {
       const names = Array.from(
         (fixture.nativeElement as HTMLElement).querySelectorAll('app-page-actions button'),
       ).map(name);
-      expect(names).toContain('新增帳單');
-      expect(names.join('|')).not.toContain('手動開一張');
+      expect(names).toContain('手動開一張');
     });
 
     it('鈕上數字＝本月與前兩個月裡還有要開的筆數；沒有就不標', async () => {
-      // 工具列三支（本月與前兩個月）與色面「預計約」都帶頂欄分校（#2924 A2：整批開帳只開這間）
+      // 工具列三支（本月與前兩個月）與色面「預計約」都帶頂欄分校（#2924 A2：開帳只開這間）
       const calls = billingRuns.preview.mock.calls;
       const months = [...new Set(calls.map((c) => (c[0] as { periodMonth: string }).periodMonth))];
       expect(months).toEqual(recentMonths(component['today']()));
       expect(calls.every((c) => c[1] === component['campusId']())).toBe(true);
-      expect(runButton().textContent?.trim()).toBe('整批開帳');
+      const title = `開 ${Number(component['today']().slice(5, 7))} 月的帳單`;
+      expect(runButton().textContent?.trim()).toBe(title);
       billingRuns.preview
         .mockReset()
         .mockReturnValueOnce(of({ students: 38 } as never))
@@ -2391,7 +2394,7 @@ describe('PaymentsPage', () => {
         .mockReturnValueOnce(of({ students: 0 } as never));
       (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
       fixture.detectChanges();
-      expect(runButton().textContent?.replace(/\s+/g, '')).toBe('整批開帳2');
+      expect(runButton().textContent?.replace(/\s+/g, '')).toBe(`${title.replace(/\s+/g, '')}2`);
     });
 
     // ④：清單裡的期（14 天內開始或正在期內）也算；太遠、已結束的不數
@@ -2413,7 +2416,7 @@ describe('PaymentsPage', () => {
       const campusId = component['campusId']();
       expect(billingRuns.preview).toHaveBeenCalledWith({ billingPeriodId: 'now' }, campusId);
       expect(billingRuns.preview).not.toHaveBeenCalledWith({ billingPeriodId: 'gone' }, campusId);
-      expect(runButton().textContent?.replace(/\s+/g, '')).toBe('整批開帳1');
+      expect(runButton().textContent?.replace(/\s+/g, '')).toMatch(/^開\d{1,2}月的帳單1$/);
     });
 
     // 開帳入口搬家③：月繳每月 1 日起，這個月的開帳還沒跑（手動開的不算）就一直有一行待辦
@@ -2439,7 +2442,7 @@ describe('PaymentsPage', () => {
       };
       const thisMonth = () => recentMonths(component['today']())[0];
 
-      it('這個月還沒開過、有要開的 → 出現；點了開「整批開帳」預選這個月', () => {
+      it('這個月還沒開過、有要開的 → 出現；點了開「開帳」預選這個月', () => {
         withMonth({ students: 38, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
         expect(banner()?.textContent?.trim()).toBe(
           `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開`,
@@ -2573,7 +2576,7 @@ describe('PaymentsPage', () => {
         ]);
       });
 
-      it('點那一行開「整批開帳」預選那一期', () => {
+      it('點那一行開「開帳」預選那一期', () => {
         withPeriods([period({ periodId: 'p-9', stage: 'started' })]);
         const open = vi.fn(() => ({ onClose: of(false) }));
         (component as unknown as { dialogService: { open: () => unknown } }).dialogService.open =
@@ -2596,7 +2599,7 @@ describe('PaymentsPage', () => {
       });
     });
 
-    it('點「整批開帳」開對話框；開過就重讀帳單', () => {
+    it('點「開帳」開對話框；開過就重讀帳單', () => {
       const internals = component as unknown as { dialogService: { open: () => unknown } };
       const open = vi.fn(() => ({ onClose: of(true) }));
       internals.dialogService.open = open;

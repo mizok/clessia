@@ -263,6 +263,20 @@ run('#2228 校內考待登錄 N／M（todo-count、todo、todo-by-class）', () 
     expect(seen.size).toBe(MANY + 3);
   });
 
+  // 數字單一來源（kb/wiki/rules/single-source-numbers.md）：開場的待登錄數＝同一分校的列表 todo total
+  it('todo-count 帶 campus_id：數字＝同一分校列表 todo 的 total（不受限管理員也只數那一校）', async () => {
+    const counts = await json<Counts>('admin', `/todo-count?campus_id=${ctx.c1}`);
+    const none = await json<List>('admin', `?todo=true&todoLevel=none&campus_id=${ctx.c1}`);
+    const partial = await json<List>('admin', `?todo=true&todoLevel=partial&campus_id=${ctx.c1}`);
+    const all = await json<List>('admin', `?todo=true&campus_id=${ctx.c1}`);
+    expect(counts).toEqual({
+      count: all.meta.total,
+      none: none.meta.total,
+      partial: partial.meta.total,
+    });
+    expect(counts).toEqual({ count: 2, none: 1, partial: 1 });
+  });
+
   it('列表 todo 受限 C1：候選集也收在範圍內（todoLevel 也一樣）', async () => {
     const all = await json<List>('c1', '?todo=true&pageSize=200');
     expect(all.meta.total).toBe(2);

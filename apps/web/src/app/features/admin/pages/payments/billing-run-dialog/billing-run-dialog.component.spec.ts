@@ -233,9 +233,14 @@ describe('BillingRunDialogComponent', () => {
     );
   });
 
-  it('標題「整批開帳」（擁有者 12-08 定名）', async () => {
-    await create({});
-    expect(el.querySelector('h2')?.textContent?.trim()).toBe('整批開帳');
+  // 易用性第 2 線（擁有者 12-10）：標題跟著選的那一筆，同工具列鈕、儀表板待辦
+  it('標題「開 12 月的帳單」；點別月跟著換、跨年寫年', async () => {
+    await create({ '2025-11': preview({ students: 2 }) }, { month: '2025-11' });
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('開 2025 年 11 月的帳單');
+    (el.querySelectorAll('[data-testid="run-choice"] input')[0] as HTMLInputElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('開 12 月的帳單');
+    expect(el.textContent).not.toContain('整批開帳');
   });
 
   it('沒有要開的：寫出來、鈕不能按、不送', async () => {
@@ -413,6 +418,7 @@ describe('BillingRunDialogComponent', () => {
     await create({ 'p-1': preview({ students: 5 }) }, { mode: 'period', periodId: 'p-1' });
     // 還沒開始的期：先講什麼時候進入繳費期間（④）
     expect(statuses().at(-1)).toBe('下學期 · 期繳學費 2/1 起繳費期間 · 還沒開');
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('開下學期的帳單');
     runButton()!.click();
     expect(run).toHaveBeenCalledWith({ billingPeriodId: 'p-1' }, undefined);
   });
@@ -511,15 +517,13 @@ describe('BillingRunDialogComponent', () => {
     expect(el.querySelector('[role="alert"]')).toBeNull();
   });
 
-  // #2924 A2（擁有者 12-09 裁）：整批開帳只開頂欄那間分校，標題與按鈕上方都講出來
+  // #2924 A2（擁有者 12-09 裁）：開帳只開頂欄那間分校，標題與按鈕上方都講出來
   it('帶分校：標題寫分校名、按鈕上方寫「這次只開…其他分校請切換後再開」；預覽與開帳都帶那間', async () => {
     await create(
       { '2026-12': preview({ students: 6 }) },
       { campusId: 'c-jm', campusName: '景美' },
     );
-    expect(el.querySelector('h2')?.textContent).toContain(
-      '整批開帳 · 景美',
-    );
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('開 12 月的帳單 · 景美');
     expect(text('[data-testid="run-campus"]')).toContain(
       '這次只開景美的帳單，其他分校請切換後再開',
     );

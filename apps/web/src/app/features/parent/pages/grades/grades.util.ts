@@ -83,9 +83,22 @@ export interface ClassGroup {
   readonly records: ParentScoreRecord[];
 }
 
-export const classOf = (record: ParentScoreRecord): string => record.className ?? SCHOOL_GROUP;
+/**
+ * 補習班的考試對不上孩子報名的班（跨班模擬考，className null）歸在這一組，排在學校段考之前。
+ * 原本也落進「學校段考」，色面寫「最近一次 模擬考 32 分」、清單卻在段考底下（#2924 S8、#2962）
+ */
+export const CROSS_CLASS_GROUP = '補習班考試（跨班）';
 
-/** 依課程分組（A6：照規格按課程），組內保持原順序（API 已新到舊）；學校段考放最後 */
+/** 不是「班」的組：「N 個班」不數它們 */
+export const NON_CLASS_GROUPS: ReadonlySet<string> = new Set([CROSS_CLASS_GROUP, SCHOOL_GROUP]);
+
+export const classOf = (record: ParentScoreRecord): string =>
+  record.className ?? (record.type === 'school' ? SCHOOL_GROUP : CROSS_CLASS_GROUP);
+
+const groupRank = (name: string): number =>
+  name === SCHOOL_GROUP ? 2 : name === CROSS_CLASS_GROUP ? 1 : 0;
+
+/** 依課程分組（A6：照規格按課程），組內保持原順序（API 已新到舊）；補習班考試（跨班）、學校段考放最後 */
 export function groupByClass(records: readonly ParentScoreRecord[]): ClassGroup[] {
   const byName = new Map<string, ParentScoreRecord[]>();
   for (const record of records) {
@@ -99,7 +112,7 @@ export function groupByClass(records: readonly ParentScoreRecord[]): ClassGroup[
       teacher: rs.find((r) => r.teacherName)?.teacherName ?? null,
       records: rs,
     }))
-    .sort((a, b) => Number(a.name === SCHOOL_GROUP) - Number(b.name === SCHOOL_GROUP));
+    .sort((a, b) => groupRank(a.name) - groupRank(b.name));
 }
 
 export type RangeFilter = 'all' | '1' | '3' | '6';

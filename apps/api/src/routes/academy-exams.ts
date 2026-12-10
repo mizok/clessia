@@ -845,6 +845,10 @@ const todoCountRoute = createRoute({
   path: '/todo-count',
   tags: ['AcademyExams'],
   summary: '取得補習班考試待登錄數量',
+  request: {
+    // 跟列表同一個分校參數：考試管理頁的開場與「待登錄」分頁數要跟頂欄分校走（#2962 第 2 列）
+    query: z.object({ campus_id: DbUuidSchema.optional() }),
+  },
   responses: {
     200: {
       description: '成功',
@@ -883,7 +887,10 @@ app.openapi(todoCountRoute, async (c) => {
   // **分校範圍要跟列表一致。** 橫幅原本數的是全機構，而列表套 `applyCampusFilter`
   // —— 被指派單一分校的管理員因此會看到「有 5 場尚未登錄」然後點進去只有 2 場。
   // 這跟這支工單要修的「告警數字跟落地頁對不上」是同一族，順手收掉。
-  const active = await loadActiveExams(supabase, orgId, getCampusScope(c), undefined);
+  // 頂欄分校（`campus_id`，只能縮小範圍）也要跟列表一樣帶進來：只套權限範圍時，全機構管理員在
+  // 景美頁看到的是全機構的「N 場還沒登成績」，清單卻只列景美（#2962，同 #2924 A21 一族）
+  const { campus_id: campusId } = c.req.valid('query');
+  const active = await loadActiveExams(supabase, orgId, getCampusScope(c), campusId);
   if (active.error) {
     return c.json({ error: (active.error as Error).message, code: 'DB_ERROR' }, 500);
   }
