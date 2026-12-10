@@ -256,7 +256,8 @@ run('#2227 課堂摘要的計數在 DB 端數（GET /workbench/today、/attendan
     as(['admin'], null);
     const studs = await q<{ id: string; name: string }>(
       `insert into students (org_id, name, grade)
-       values ($1, '假單沒紀錄', 'J1'), ($1, '假單但有來', 'J1'), ($1, '只有 on_leave', 'J1')
+       values ($1, '假單沒紀錄', 'J1'), ($1, '假單但有來', 'J1'), ($1, '只有 on_leave', 'J1'),
+              ($1, '下個月才插班', 'J1'), ($1, '假綁別堂', 'J1')
        returning id, name`,
       [ctx.orgId],
     );
@@ -264,12 +265,29 @@ run('#2227 課堂摘要的計數在 DB 端數（GET /workbench/today、/attendan
     await q(
       `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
        select $1, $2, s, 'active', 'monthly', 1000, '2027-01-01' from unnest($3::uuid[]) s`,
-      [ctx.orgId, fx.mine, studs.map((r) => r.id)],
+      [ctx.orgId, fx.mine, studs.filter((r) => r.name !== '下個月才插班').map((r) => r.id)],
+    );
+    // 審核 E3：課堂日（D）還沒在籍 —— 有整天的假也不算這堂請假
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, 'active', 'monthly', 1000, '2027-04-01')`,
+      [ctx.orgId, fx.mine, id('下個月才插班')],
     );
     await q(
       `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
        select $1, s, $3, $3, $4, 'admin' from unnest($2::uuid[]) s`,
-      [ctx.orgId, [id('假單沒紀錄'), id('假單但有來')], D, ctx.userId],
+      [ctx.orgId, [id('假單沒紀錄'), id('假單但有來'), id('下個月才插班')], D, ctx.userId],
+    );
+    // 審核 E6：同一天的假，但綁定的是別堂（fx.first 那堂）—— 不蓋這堂
+    const [bound] = await q<{ id: string }>(
+      `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
+       values ($1, $2, $3, $3, $4, 'admin') returning id`,
+      [ctx.orgId, id('假綁別堂'), D, ctx.userId],
+    );
+    await q(
+      `insert into leave_request_sessions (leave_request_id, session_id, org_id)
+       select $1, s.id, $2 from sessions s where s.org_id = $2 and s.class_id = $3`,
+      [bound!.id, ctx.orgId, fx.first],
     );
     const [ev] = await q<{ event_id: string }>(
       'select event_id from sessions where org_id = $1 and class_id = $2',
