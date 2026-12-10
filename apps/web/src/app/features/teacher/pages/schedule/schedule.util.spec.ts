@@ -55,6 +55,7 @@ function s(over: Partial<EventSessionSummary> = {}): EventSessionSummary {
     enrolledCount: 9,
     presentCount: 0,
     onLeaveCount: 0,
+    excusedCount: 0,
     absentCount: 0,
     takenAt: null,
     attendanceMode: 'per_session',
@@ -457,7 +458,7 @@ describe('C 卡片', () => {
 
   it('C2 日到班：到班名單是主鈕；出勤句同 C1', () => {
     const v = card({
-      session: daily({ checkedInCount: 5, onLeaveCount: 1 }),
+      session: daily({ checkedInCount: 5, onLeaveCount: 1, excusedCount: 1 }),
       ctx: ctx({ now: at(19, 30) }),
     });
     expect(v.att?.text).toBe('已掃碼到班 5／9 · 還沒到 3 · 請假 1');
@@ -491,6 +492,10 @@ describe('C 卡片', () => {
 
   it('C1 日到班今天：沒人到「還沒有人掃碼到班（0／n）」', () => {
     expect(arrivalLine(daily({ checkedInCount: 0 }), TODAY)).toBe('還沒有人掃碼到班（0／9）');
+    // #2962 第 15 列：假單核准在先、event 後生成 → 出缺席沒有 on_leave，但點名名單算他請假；卡片要同一個數
+    expect(arrivalLine(daily({ checkedInCount: 5, onLeaveCount: 0, excusedCount: 1 }), TODAY)).toBe(
+      '已掃碼到班 5／9 · 還沒到 3 · 請假 1',
+    );
   });
 
   it('C4 別天還沒到：「還沒開始」、不印出勤句（D24）、只有寫日誌；聯絡簿模式沒有鈕', () => {

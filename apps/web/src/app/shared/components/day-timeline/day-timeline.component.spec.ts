@@ -22,6 +22,7 @@ function session(over: Partial<EventSessionSummary> = {}): EventSessionSummary {
     enrolledCount: 0,
     presentCount: 0,
     onLeaveCount: 0,
+    excusedCount: 0,
     absentCount: 0,
     takenAt: null,
     attendanceMode: 'per_session',
@@ -225,7 +226,12 @@ describe('DayTimelineComponent', () => {
   /** 對照組：前一根「有課但未點名 = 0」時**不能**接 —— 那是 run 的開頭 */
   it('前一根有課但未點名為 0 時不接（run 的開頭要保留左框）', async () => {
     const el = await render([
-      session({ eventId: 'a', startTime: '17:00', endTime: '17:30', takenAt: '2026-08-30T09:00:00Z' }),
+      session({
+        eventId: 'a',
+        startTime: '17:00',
+        endTime: '17:30',
+        takenAt: '2026-08-30T09:00:00Z',
+      }),
       session({ eventId: 'b', startTime: '17:30', endTime: '18:00', takenAt: null }),
     ]);
     const joined = [...el.querySelectorAll('.day-timeline__seg--untaken')].map((seg) =>

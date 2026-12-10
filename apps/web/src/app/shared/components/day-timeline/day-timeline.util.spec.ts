@@ -37,6 +37,7 @@ function session(
     enrolledCount: 0,
     presentCount: 0,
     onLeaveCount: 0,
+    excusedCount: 0,
     absentCount: 0,
     takenAt,
     attendanceMode: 'per_session',

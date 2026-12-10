@@ -46,6 +46,7 @@ function s(over: Partial<EventSessionSummary> = {}): EventSessionSummary {
     enrolledCount: 9,
     presentCount: 0,
     onLeaveCount: 0,
+    excusedCount: 0,
     absentCount: 0,
     takenAt: null,
     attendanceMode: 'per_session',

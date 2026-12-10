@@ -157,3 +157,65 @@ function expectArray(rows: unknown[], what: string): Record<string, unknown>[] {
   }
   return result as Record<string, unknown>[];
 }
+
+/**
+ * 「請假、不用到」的判定材料（#2962 第 15 列，計畫席 12-10 定 (a)）：跟點名名單同一條規則
+ * （`attendance-roster-panel` 的 `hasLeave && !came`）——出缺席是 `on_leave`，**或**有假單蓋到這堂；
+ * 但這堂記了 `present`（請假又來了）不算。假單蓋不蓋得到在 TS 用 `leaveCoversSession` 判（規則只有一份）。
+ *
+ * 回：這些 event 上每位學生的 on_leave／present 紀錄，與這些學生在日期區間內的假單（含綁定堂次）。
+ */
+export async function excusedMaterialViaSql(
+  db: Queryable,
+  orgId: string,
+  eventIds: readonly string[],
+  studentIds: readonly string[],
+  dateFrom: string,
+  dateTo: string,
+): Promise<{
+  marks: Array<{ eventId: string; studentId: string; status: 'on_leave' | 'present' }>;
+  leaves: Array<{
+    studentId: string;
+    startDate: string;
+    endDate: string;
+    startTime: string | null;
+    endTime: string | null;
+    bound: Array<{ sessionId: string; date: string }>;
+  }>;
+}> {
+  const [marks, leaves] = await Promise.all([
+    eventIds.length === 0
+      ? Promise.resolve({ rows: [{ result: [] }] })
+      : db.query(
+          `select coalesce(json_agg(json_build_object(
+              'eventId', ar.event_id, 'studentId', ar.student_id, 'status', ar.status)), '[]'::json) as result
+             from public.attendance_records ar
+            where ar.org_id = $1::uuid
+              and ar.event_id = any($2::uuid[])
+              and ar.status in ('on_leave', 'present')`,
+          [orgId, eventIds],
+        ),
+    studentIds.length === 0
+      ? Promise.resolve({ rows: [{ result: [] }] })
+      : db.query(
+          `select coalesce(json_agg(json_build_object(
+              'studentId', lr.student_id, 'startDate', lr.start_date, 'endDate', lr.end_date,
+              'startTime', lr.start_time, 'endTime', lr.end_time,
+              'bound', coalesce((
+                select json_agg(json_build_object('sessionId', lrs.session_id, 'date', s.session_date))
+                  from public.leave_request_sessions lrs
+                  join public.sessions s on s.id = lrs.session_id
+                 where lrs.leave_request_id = lr.id), '[]'::json))), '[]'::json) as result
+             from public.leave_requests lr
+            where lr.org_id = $1::uuid
+              and lr.student_id = any($2::uuid[])
+              and lr.start_date <= $4::date
+              and lr.end_date >= $3::date`,
+          [orgId, studentIds, dateFrom, dateTo],
+        ),
+  ]);
+  return {
+    marks: expectArray(marks.rows, '請假出缺席') as never,
+    leaves: expectArray(leaves.rows, '請假單') as never,
+  };
+}

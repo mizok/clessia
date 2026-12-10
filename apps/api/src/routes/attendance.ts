@@ -141,6 +141,11 @@ const EventSessionSummarySchema = z
     presentCount: z.number(),
     onLeaveCount: z.number(),
     absentCount: z.number(),
+    /**
+     * 請假、這堂不用到的在籍生（#2962 第 15 列）：on_leave **或**假單蓋到、且沒記 present ——
+     * 跟點名名單「N 人請假」同一條規則；`onLeaveCount` 只數 on_leave 紀錄
+     */
+    excusedCount: z.number().int().nonnegative(),
     takenAt: z.string().nullable(),
     /**
      * 這堂課所在分校實際生效的出勤模式（#1314 TS3，判準 `lib/attendance-mode.ts`）。

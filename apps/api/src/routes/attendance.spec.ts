@@ -790,6 +790,10 @@ function createMockSupabase(data: MockSupabaseData) {
       if (table === 'trial_sessions') {
         return plainRows([]);
       }
+      // 請假、不用到（excusedCount，#2962 第 15 列）：這組沒有假單，靠 on_leave 紀錄
+      if (table === 'leave_requests') {
+        return plainRows([]);
+      }
 
       throw new Error(`Unsupported table: ${table}`);
     },
