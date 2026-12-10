@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { RouterLink } from '@angular/router';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
@@ -111,6 +112,8 @@ import { HeightFollowDirective } from '@shared/directives/height-follow.directiv
 export class FeeTemplatesComponent implements OnInit {
   readonly page = input.required<RouteObj>();
 
+  /** 新增價目表要 manage_finance（API 寫入門檻） */
+  protected readonly canManageFinance = inject(AuthService).hasPermission('manage_finance');
   private readonly feeTemplatesService = inject(FeeTemplatesService);
   private readonly billingPeriodsService = inject(BillingPeriodsService);
   private readonly billingCalendarsService = inject(BillingCalendarsService);

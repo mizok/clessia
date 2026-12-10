@@ -196,7 +196,11 @@
           title="還沒有課程，所以也還沒有班"
           description="課程是科目加年級，例如「國二數學」。班開在課程底下，排好上課時間，課表才會出現。"
         >
-          @if (canCreateCourse()) {
+          @if (!canManageCourses) {
+            <p class="m-0 text-md text-zinc-600" data-testid="empty-who">
+              需要「課程管理」權限的管理員才能新增課程。
+            </p>
+          } @else if (canCreateCourse()) {
             <p-button label="新增課程" icon="pi pi-plus" (onClick)="openCreateCourseDialog()" />
           }
           <a

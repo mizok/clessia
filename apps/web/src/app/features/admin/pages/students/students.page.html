@@ -215,7 +215,13 @@
           title="還沒有學生"
           description="學生要報名到班上才會出現在點名與帳單。報名前要先開好班和費用方案。"
         >
-          <p-button label="新增學生" icon="pi pi-plus" (onClick)="openCreateDialog()" />
+          @if (canManageStudents) {
+            <p-button label="新增學生" icon="pi pi-plus" (onClick)="openCreateDialog()" />
+          } @else {
+            <p class="m-0 text-md text-zinc-600" data-testid="empty-who">
+              需要「學生管理」權限的管理員才能新增學生。
+            </p>
+          }
           <a
             class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
             routerLink="/admin/courses"

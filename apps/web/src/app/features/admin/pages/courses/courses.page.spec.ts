@@ -1803,6 +1803,30 @@ describe('CoursesPage', () => {
       expect(text()).not.toContain('還沒有班');
     });
 
+    it('J1 沒有「課程管理」：不放〔新增課程〕，寫誰可以做（interaction-conventions 四-3）', () => {
+      page()['canManageCourses'] = false;
+      loadCourses([]);
+      const empty = el().querySelector('app-empty-state')!;
+      expect(empty.querySelector('button')).toBeNull();
+      expect(empty.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
+        '需要「課程管理」權限的管理員才能新增課程',
+      );
+    });
+
+    it('J1 有「課程管理」：空狀態主鈕〔新增課程〕開的是同一個新增', () => {
+      page()['canManageCourses'] = true;
+      loadCourses([]);
+      const empty = el().querySelector('app-empty-state')!;
+      expect(empty.querySelector('[data-testid="empty-who"]')).toBeNull();
+      const btn = empty.querySelector('button');
+      expect(btn?.textContent?.trim()).toBe('新增課程');
+      const open = vi
+        .spyOn(page() as { openCreateCourseDialog: () => void }, 'openCreateCourseDialog')
+        .mockImplementation(() => {});
+      btn!.click();
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+
     it('A2／J1 這間分校沒有課程：色面「{校}還沒有課程。」、清單說原因（班開在課程底下）＋上一步', () => {
       loadCourses([]);
       expect(el().querySelector('h1')?.textContent?.trim()).toBe('本校還沒有課程。');

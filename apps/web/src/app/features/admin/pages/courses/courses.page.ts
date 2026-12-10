@@ -143,6 +143,8 @@ export class CoursesPage implements OnInit {
 
   readonly page = input.required<RouteObj>();
 
+  /** 新增課程要 manage_courses（API 寫入門檻）；沒有就不放鈕，寫誰可以做 */
+  protected readonly canManageCourses = inject(AuthService).hasPermission('manage_courses');
   private readonly dialogService = inject(DialogService);
   private readonly router = inject(Router);
   private readonly coursesService = inject(CoursesService);

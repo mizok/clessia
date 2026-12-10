@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { RouterLink } from '@angular/router';
 import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
@@ -74,6 +75,8 @@ export class CampusesPage implements OnInit {
     activeCount: 0,
     inactiveCount: 0,
   });
+  /** 新增分校是機構層的事：受分校限制的管理員 API 一律 403（#2493） */
+  protected readonly canCreateCampus = inject(AuthService).hasPermission('all_campuses');
   private readonly campusesService = inject(CampusesService);
   /** 重抓的資料平滑換上；新增／刪除造成的重抓帶 rows，那一列淡入或淡出（#1641 5b） */
   private readonly viewTransition = injectViewTransition();

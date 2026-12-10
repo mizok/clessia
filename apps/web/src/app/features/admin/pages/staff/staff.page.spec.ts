@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { convertToParamMap, provideRouter, Router, type ParamMap } from '@angular/router';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -138,6 +139,35 @@ describe('StaffPage', () => {
     again.detectChanges();
     expect(ctx.inUse()).toBe(false);
     expect(localStorage.getItem('clessia.campusContext')).toBe('campus-2');
+  });
+
+  describe('空狀態的第一個動作依權限（interaction-conventions 四-3）', () => {
+    const make = async (perms: string[]) => {
+      vi.spyOn(TestBed.inject(AuthService), 'hasPermission').mockImplementation((p) =>
+        perms.includes(p),
+      );
+      const f = TestBed.createComponent(StaffPage);
+      await f.whenStable();
+      f.detectChanges();
+      return { f, empty: (f.nativeElement as HTMLElement).querySelector('app-empty-state')! };
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it('有「帳號管理」：主鈕〔新增人員〕開的是同一個新增', async () => {
+      const { f, empty } = await make(['manage_staff']);
+      expect(empty.textContent).toContain('還沒有人員');
+      const open = vi.spyOn(f.componentInstance, 'openCreateDialog').mockImplementation(() => {});
+      empty.querySelector('button')!.click();
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+
+    it('沒有「帳號管理」：不放鈕，寫誰可以做', async () => {
+      const { empty } = await make([]);
+      expect(empty.querySelector('button')).toBeNull();
+      expect(empty.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
+        '需要「帳號管理」權限的管理員才能新增人員',
+      );
+    });
   });
 
   it('should create', () => {

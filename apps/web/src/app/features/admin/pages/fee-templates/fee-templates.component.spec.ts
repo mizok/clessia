@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -154,18 +155,47 @@ describe('FeeTemplatesComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('沒有價目表：說報名要選方案、期繳先排期，給〔新增價目表〕與「看建置順序」', () => {
-    internals().templates.set([]);
-    fixture.detectChanges();
-    const el = (fixture.nativeElement as HTMLElement).querySelector(
+  const emptyWith = (perms: string[]) => {
+    vi.spyOn(TestBed.inject(AuthService), 'hasPermission').mockImplementation((p) =>
+      perms.includes(p),
+    );
+    const f = TestBed.createComponent(FeeTemplatesComponent);
+    f.componentRef.setInput('page', { label: '費用方案管理' });
+    f.detectChanges();
+    (f.componentInstance as unknown as Internals).templates.set([]);
+    f.detectChanges();
+    const el = (f.nativeElement as HTMLElement).querySelector(
       'app-empty-state[icon="pi pi-wallet"]',
     )!;
+    return { f, el };
+  };
+
+  it('沒有價目表、沒有「財務管理」：不放鈕，寫誰可以做', () => {
+    const { el } = emptyWith([]);
+    expect(el.querySelector('button')).toBeNull();
+    expect(el.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
+      '需要「財務管理」權限的管理員才能新增價目表',
+    );
+    vi.restoreAllMocks();
+  });
+
+  it('沒有價目表：說報名要選方案、期繳先排期，給〔新增價目表〕（同工具列的新增）與「看建置順序」', () => {
+    const { f, el } = emptyWith(['manage_finance']);
+    const open = vi
+      .spyOn(
+        f.componentInstance as unknown as { openTemplateDialog: () => void },
+        'openTemplateDialog',
+      )
+      .mockImplementation(() => {});
     expect(el.textContent).toContain('還沒有價目表');
     expect(el.textContent).toContain('期繳要先在「期制」排好期');
     expect(el.querySelector('button')!.textContent!.trim()).toBe('新增價目表');
+    el.querySelector('button')!.click();
+    expect(open).toHaveBeenCalledTimes(1);
     expect(el.querySelector('[data-testid="empty-prev"]')!.getAttribute('href')).toBe(
       '/admin/settings/setup',
     );
+    vi.restoreAllMocks();
   });
 
   it('兩個區塊各自取數 —— 價目表與收費期間都會載入', () => {

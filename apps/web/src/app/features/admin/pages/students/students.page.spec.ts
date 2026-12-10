@@ -264,6 +264,44 @@ describe('StudentsPage', () => {
     expect(text).not.toContain('還沒有學生');
   });
 
+  describe('空狀態的第一個動作依權限（interaction-conventions 四-3）', () => {
+    afterEach(() => {
+      permissions = ['manage_students'];
+    });
+    const emptyFor = (perms: string[]) => {
+      permissions = perms;
+      const f = TestBed.createComponent(StudentsPage);
+      f.componentRef.setInput('page', {
+        label: 'Test',
+        relativePath: '',
+        absolutePath: '',
+        role: undefined,
+        icon: '',
+        showInMenu: true,
+      });
+      f.detectChanges();
+      pending.at(-1)!.subject.next(emptyRes([]));
+      f.detectChanges();
+      return { f, empty: (f.nativeElement as HTMLElement).querySelector('app-empty-state')! };
+    };
+
+    it('有「學生管理」：主鈕〔新增學生〕開的是同一個新增', () => {
+      const { f, empty } = emptyFor(['manage_students']);
+      const open = vi.spyOn(f.componentInstance, 'openCreateDialog').mockImplementation(() => {});
+      empty.querySelector('button')!.click();
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(empty.querySelector('[data-testid="empty-who"]')).toBeNull();
+    });
+
+    it('只有日常行政：不放鈕，寫誰可以做', () => {
+      const { empty } = emptyFor(['basic_operations']);
+      expect(empty.querySelector('button')).toBeNull();
+      expect(empty.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
+        '需要「學生管理」權限的管理員才能新增學生',
+      );
+    });
+  });
+
   it('完全沒有學生：空狀態有圖（#2701 b1）', () => {
     pending[0].subject.next(emptyRes([]));
     fixture.detectChanges();

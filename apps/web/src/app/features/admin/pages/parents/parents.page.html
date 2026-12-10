@@ -146,6 +146,10 @@
         >
           @if (canManage) {
             <p-button label="新增家長" icon="pi pi-plus" (onClick)="openCreateDialog()" />
+          } @else {
+            <p class="m-0 text-md text-zinc-600" data-testid="empty-who">
+              需要「學生管理」權限的管理員才能新增家長。
+            </p>
           }
           <a
             class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
