@@ -37,6 +37,16 @@ describe('grades.util', () => {
       expect(groups[0].records.map((r) => r.id)).toEqual(['r2', 'r3']);
     });
 
+    it('補習班考試對不上孩子的班（跨班模擬考）歸「補習班考試（跨班）」，不是「學校段考」；排在段考前（#2962）', () => {
+      const groups = groupByClass([
+        record({ id: 'r1', className: null, type: 'school' }),
+        record({ id: 'r2', className: null, type: 'academy', examName: '模擬考' }),
+        record({ id: 'r3', className: '英文班' }),
+      ]);
+      expect(groups.map((g) => g.name)).toEqual(['英文班', '補習班考試（跨班）', '學校段考']);
+      expect(groups[1].records.map((r) => r.id)).toEqual(['r2']);
+    });
+
     it('章的老師＝章裡第一筆有老師的；都沒有 → null（#1926，A6「X 老師 · N 場」）', () => {
       const groups = groupByClass([
         record({ id: 'r1', className: '英文班', teacherName: null }),
