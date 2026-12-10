@@ -51,9 +51,16 @@ export class SettingsShellPage {
     RoutesCatalog.ADMIN_CAMPUSES,
     RoutesCatalog.ADMIN_SCHOOLS,
     RoutesCatalog.ADMIN_SUBJECTS,
+    RoutesCatalog.ADMIN_SETTINGS_SETUP,
   ].map((r) => ({
     value: r.relativePath,
-    label: { general: '一般', campuses: '分校', schools: '學校', subjects: '科目' }[
+    label: {
+      general: '一般',
+      campuses: '分校',
+      schools: '學校',
+      subjects: '科目',
+      setup: '建置進度',
+    }[
       r.relativePath
     ]!,
     href: r.absolutePath,
