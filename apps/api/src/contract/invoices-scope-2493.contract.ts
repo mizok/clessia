@@ -1,6 +1,7 @@
 // scope-contract: GET /api/invoices
 // scope-contract: GET /api/invoices/summary
 // scope-contract: GET /api/invoices/by-student
+// scope-contract: GET /api/invoices/student/:studentId
 // scope-contract: GET /api/invoices/:id
 // scope-contract: POST /api/invoices
 // scope-contract: POST /api/invoices/:id/items
@@ -149,7 +150,12 @@ run('#2493 帳單舊端點看分校範圍', () => {
 
   afterAll(async () => {
     if (!ctx.orgId) return;
+    // 作廢單的明細有觸發器擋刪 —— 清場用 replica 關掉觸發器（同 record-payments-batch.contract）
+    const db = await pool!.connect();
+    await db.query('BEGIN');
+    await db.query('SET LOCAL session_replication_role = replica');
     for (const sql of [
+      'delete from payment_reports where org_id = $1',
       'delete from payment_records where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoices where org_id = $1',
@@ -162,8 +168,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
       'delete from audit_logs where org_id = $1',
       'delete from organizations where id = $1',
     ]) {
-      await q(sql, [ctx.orgId]);
+      await db.query(sql, [ctx.orgId]);
     }
+    await db.query('COMMIT');
+    db.release();
   }, 120_000);
 
   const call = async (scope: 'all' | 'c1', method: string, path: string, body?: unknown) => {
@@ -349,5 +357,109 @@ run('#2493 帳單舊端點看分校範圍', () => {
       own.s1,
     ]);
     expect((await call('c1', 'POST', `/${bare}/void`, { reason: '契約作廢' })).status).toBe(200);
+  });
+
+  // #2962 第 6 列（計畫席 12-10）：學生檔案帳單章的清單與摘要同一次回應；summary＝data 聚合、不設 200 張上限
+  describe('GET /student/:studentId：清單＋同一份加總的摘要', () => {
+    type Inv = {
+      id: string;
+      parentReport: { last5: string | null } | null;
+      status: string;
+      total: number;
+      netPaid: number;
+      dueDate: string | null;
+    };
+    type Body = {
+      data: Inv[];
+      summary: {
+        outstanding: number;
+        byStatus: { unpaid: { count: number }; void: { count: number } };
+      };
+    };
+    let big = '';
+    let reported = '';
+    beforeAll(async () => {
+      big = await one("insert into students (org_id, name, grade) values ($1, '多單生', 'J2')", [
+        ctx.orgId,
+      ]);
+      // 同一位 205 張（超過舊的 pageSize 200），每張 C2 學費 100、其中 5 張收了 40
+      await q(
+        `with inv as (
+           insert into invoices (org_id, student_id, due_date)
+           select $1, $2, date '2026-01-10' from generate_series(1, 205) returning id
+         )
+         insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
+         select id, 'tuition', $3, 100, '2026-01-01' from inv`,
+        [ctx.orgId, big, fx.e2],
+      );
+      await q(
+        `insert into payment_records (org_id, invoice_id, kind, amount, method)
+         select $1, id, 'payment', 40, 'cash' from invoices
+          where org_id = $1 and student_id = $2 order by id limit 5`,
+        [ctx.orgId, big],
+      );
+      // 再一張作廢的（學費 777，金額獨一）：待繳不算它（#898），byStatus.void 數到它（審核 B3）
+      const voided = await one(
+        "insert into invoices (org_id, student_id, due_date) values ($1, $2, date '2026-01-10')",
+        [ctx.orgId, big],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
+         values ($1, 'tuition', $2, 777, '2026-01-01')`,
+        [voided, fx.e2],
+      );
+      await q("update invoices set voided_at = now(), void_reason = '開錯' where id = $1", [
+        voided,
+      ]);
+      // 家長回報掛在依 id 排第 150 張（分批查每批 100 個 id：落在第二批，審核席 #2980）
+      reported = (
+        await q<{ id: string }>(
+          `select id from invoices where org_id = $1 and student_id = $2 and voided_at is null
+            order by id offset 149 limit 1`,
+          [ctx.orgId, big],
+        )
+      )[0]!.id;
+      await q(
+        `insert into payment_reports (org_id, invoice_id, student_id, last5) values ($1, $2, $3, '15015')`,
+        [ctx.orgId, reported, big],
+      );
+    }, 120_000);
+
+    it('206 張全回（含 1 張作廢）；summary.outstanding＝未作廢逐張（total − netPaid）加總', async () => {
+      const res = await call('all', 'GET', `/student/${big}`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Body;
+      expect(body.data).toHaveLength(206);
+      const sum = body.data
+        .filter((i) => i.status !== 'void')
+        .reduce((a, i) => a + Math.max(0, i.total - i.netPaid), 0);
+      expect(body.summary.outstanding).toBe(sum);
+      expect(sum).toBe(205 * 100 - 5 * 40);
+      expect(body.summary.byStatus.void.count).toBe(1);
+      // 第二批（第 101 個 id 以後）的家長回報也要帶回來，不是只查第一批
+      expect(
+        body.data.filter((i) => i.parentReport).map((i) => [i.id, i.parentReport!.last5]),
+      ).toEqual([[reported, '15015']]);
+      expect(body.summary.byStatus.unpaid.count).toBe(
+        body.data.filter((i) => i.status === 'unpaid').length,
+      );
+    });
+
+    it('跟 /summary?studentId= 同一個數（判準同一支）', async () => {
+      const one = (await (await call('all', 'GET', `/student/${big}`)).json()) as Body;
+      const sep = (await (await call('all', 'GET', `/summary?studentId=${big}`)).json()) as {
+        outstanding: number;
+      };
+      expect(one.summary.outstanding).toBe(sep.outstanding);
+      expect(one.summary.outstanding).toBe(205 * 100 - 5 * 40);
+    });
+
+    it('受限 C1 看別校生：清單空、摘要 0（不透露）', async () => {
+      const res = await call('c1', 'GET', `/student/${big}`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Body;
+      expect(body.data).toEqual([]);
+      expect(body.summary.outstanding).toBe(0);
+    });
   });
 });

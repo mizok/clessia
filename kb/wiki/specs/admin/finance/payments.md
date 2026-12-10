@@ -477,6 +477,8 @@ A5「還沒有開過帳單。」；副行空；逾期章、三條摘要列、作
 
 API：`apps/api/src/routes/invoices.ts`（掛 `/api/invoices`，`ADMIN_ONLY`＋`manage_finance`）；狀態推導 `lib/invoice-status.ts`、
 彙總 `lib/invoice-summary.ts`、到期三章 `lib/invoice-overdue.ts`、分校範圍 `lib/invoice-campus-scope.ts`。
+學生檔案帳單章（與檔案 hero「收款 NT$ N」）讀 `GET /api/invoices/student/{studentId}`：這位學生的全部帳單（不設 200 張上限）＋
+由同一份清單加總的 `summary`（同 `/summary` 的判準），一次回應；契約 `invoices-scope-2493.contract.ts` 釘 summary＝data 聚合（#2962 第 6 列）。
 舊版頁面設計的理由見 [[architecture/admin-payments-page]]（2026-08 的 API 缺口已補：狀態、日期、分校篩選與 `meta.total` 都有了）。
 
 ## 相關

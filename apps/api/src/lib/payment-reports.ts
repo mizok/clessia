@@ -24,14 +24,21 @@ export async function pendingReportsByInvoice(
   const map = new Map<string, PendingReport>();
   const ids = [...new Set(invoiceIds)];
   if (ids.length === 0) return { map, error: null };
-  const { data, error } = await supabase
-    .from('payment_reports')
-    .select('id, invoice_id, last5, amount, note, created_at')
-    .eq('org_id', orgId)
-    .eq('status', 'pending')
-    .in('invoice_id', ids);
-  if (error) return { map, error };
-  for (const row of (data ?? []) as Array<Record<string, unknown>>) {
+  // 分批 `.in()`：學生檔案帳單章一次是這位學生的全部帳單（#2962 第 6 列），兩百多個 id 一次塞進網址
+  // 會超過 PostgREST 的網址長度（契約 invoices-scope-2493 206 張那案實打 500）
+  // ponytail: 每批 100 個 id 是循序查；一位學生上千張才需要改成 pg 陣列參數
+  const rows: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await supabase
+      .from('payment_reports')
+      .select('id, invoice_id, last5, amount, note, created_at')
+      .eq('org_id', orgId)
+      .eq('status', 'pending')
+      .in('invoice_id', ids.slice(i, i + 100));
+    if (error) return { map, error };
+    rows.push(...((data ?? []) as Array<Record<string, unknown>>));
+  }
+  for (const row of rows) {
     map.set(row['invoice_id'] as string, {
       id: row['id'] as string,
       last5: (row['last5'] as string | null) ?? null,

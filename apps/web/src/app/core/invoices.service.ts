@@ -20,13 +20,7 @@ import { environment } from '@env/environment';
 export type InvoiceStatus = 'unpaid' | 'partial' | 'paid' | 'void' | 'overrefunded';
 
 /** `trial`＝試聽單（④）：只由安排試聽開，手開與加明細不收 */
-export type InvoiceItemType =
-  | 'tuition'
-  | 'meal'
-  | 'session_pack'
-  | 'misc'
-  | 'adjustment'
-  | 'trial';
+export type InvoiceItemType = 'tuition' | 'meal' | 'session_pack' | 'misc' | 'adjustment' | 'trial';
 export type PaymentKind = 'payment' | 'refund';
 export type PaymentMethod = 'cash' | 'transfer';
 
@@ -49,7 +43,9 @@ export function isOpenInvoice(status: InvoiceStatus): boolean {
 }
 
 /** 「調整」不在這裡 —— 依正負寫「折扣」／「補收」（擁有者 12-08），一律走 `invoiceItemLabel` */
-export const INVOICE_ITEM_TYPE_LABELS: Readonly<Record<Exclude<InvoiceItemType, 'adjustment'>, string>> = {
+export const INVOICE_ITEM_TYPE_LABELS: Readonly<
+  Record<Exclude<InvoiceItemType, 'adjustment'>, string>
+> = {
   tuition: '學費',
   meal: '餐費',
   session_pack: '堂數包',
@@ -67,7 +63,9 @@ export function invoiceItemLabel(item: { type: InvoiceItemType; amount: number }
  * 明細的「說明」：班名 · 備註或月份（#2924 A16：同一張兩班學費「學費 4,800 · 2026-11-01」一模一樣，靠班名分）。
  * 詳情的明細表與收費單同一個寫法；都沒有回 null
  */
-export function invoiceItemDescription(item: Pick<InvoiceItem, 'className' | 'note' | 'periodMonth'>): string | null {
+export function invoiceItemDescription(
+  item: Pick<InvoiceItem, 'className' | 'note' | 'periodMonth'>,
+): string | null {
   const parts = [item.className, item.note ?? item.periodMonth].filter(Boolean);
   return parts.length ? parts.join(' · ') : null;
 }
@@ -371,6 +369,16 @@ export class InvoicesService {
     return this.http.get<InvoiceByStudentResponse>(`${this.endpoint}/by-student`, {
       params: toQuery(params),
     });
+  }
+
+  /**
+   * 學生檔案帳單章（#2962 第 6 列）：這位學生的全部帳單＋由同一份清單加總的摘要，一次回應（不設 200 張上限）。
+   * 契約釘 summary＝data 聚合（kb/wiki/rules/single-source-numbers.md）
+   */
+  forStudent(studentId: string): Observable<{ data: Invoice[]; summary: InvoiceSummary }> {
+    return this.http.get<{ data: Invoice[]; summary: InvoiceSummary }>(
+      `${this.endpoint}/student/${studentId}`,
+    );
   }
 
   /** 帶 `studentId` 只算該生（學生檔案帳單章，#1314 P3）；`campusId` 同列表 */
