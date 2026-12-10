@@ -269,9 +269,25 @@ export class ApplicationsPage {
     () => this.requests().filter((r) => r.kind === 'trial' && r.status === 'pending').length,
   );
 
-  /** 待處理分頁的色面句：第一句、（有沒排的試聽才有的）第二句 */
+  /** 搜尋後畫出來的筆數（清單畫的就是這些） */
+  private readonly shownCount = computed(() => this.shown().length);
+
+  /**
+   * 色面句：第一句、（可有可無的）第二句。待處理：「N 筆申請等你處理，／M 堂試聽還沒排時間。」；
+   * 別的分頁：「已轉入 N 筆。」。有搜尋字時跟著清單走（#2962 第 9 列，計畫席 12-10 定 (a)）：
+   * 「符合「王」的 K 筆，／共 N 筆等你處理。」（別的分頁「已轉入共 N 筆。」）—— 兩個數同一份已載入清單
+   */
   protected readonly headline = computed<[string, string | null]>(() => {
     const n = this.total();
+    const label = this.filter().label;
+    const q = this.query().trim();
+    if (q && n > 0) {
+      return [
+        `符合「${q}」的 ${this.shownCount()} 筆，`,
+        label === '待處理' ? `共 ${n} 筆等你處理。` : `${label}共 ${n} 筆。`,
+      ];
+    }
+    if (label !== '待處理') return [`${label} ${n} 筆。`, null];
     const m = this.unscheduledTrials();
     if (n === 0) return ['沒有待處理的申請。', null];
     return m > 0
@@ -504,7 +520,8 @@ export class ApplicationsPage {
           };
           // #2924 A20：同一般新增家長，建好就給登入連結／QR（設為家長的人員沒有新連結）；
           // 試聽類關掉連結畫面再接「安排試聽」
-          if (result.loginUrl && result.data) this.openLoginLink(result.data.name, result.loginUrl, schedule);
+          if (result.loginUrl && result.data)
+            this.openLoginLink(result.data.name, result.loginUrl, schedule);
           else schedule();
         },
       );

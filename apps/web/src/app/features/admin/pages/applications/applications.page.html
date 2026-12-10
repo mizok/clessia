@@ -8,14 +8,12 @@
   <ng-container openTitle>
     @if (loading() || failed()) {
       公開申請
-    } @else if (filter().label === '待處理') {
+    } @else {
       <!-- 兩句算好再放：模板裡 @if 前後的換行會變成標點前的空白 -->
       {{ headline()[0] }}
       @if (headline()[1]; as second) {
         <br />{{ second }}
       }
-    } @else {
-      {{ filter().label }} {{ total() }} 筆。
     }
   </ng-container>
   <ng-container openSub

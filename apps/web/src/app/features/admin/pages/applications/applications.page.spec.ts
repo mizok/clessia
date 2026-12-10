@@ -378,7 +378,12 @@ describe('ApplicationsPage（#1245）', () => {
   it('設為家長的人員（沒有新連結）：不開登入連結畫面', async () => {
     const { fixture, dialog } = await setup();
     dialog.open.mockReturnValueOnce({
-      onClose: of({ type: 'created', trialRequestId: null, data: { name: '王媽媽' }, loginUrl: null }),
+      onClose: of({
+        type: 'created',
+        trialRequestId: null,
+        data: { name: '王媽媽' },
+        loginUrl: null,
+      }),
     });
     (fixture.componentInstance as any).createParent(app());
     expect(dialog.open).toHaveBeenCalledTimes(1);
@@ -834,6 +839,34 @@ describe('ApplicationsPage：版面（#1874）', () => {
       '已完成',
     );
     expect(el.textContent).not.toContain('已繳清');
+  });
+
+  // #2962 第 9 列（計畫席 12-10 定 (a)）：搜尋時色面跟清單走，兩個數都寫
+  it('有搜尋字：色面寫「符合「X」的 K 筆，／共 N 筆等你處理。」；別的分頁「分頁名共 N 筆」；清掉回原句', async () => {
+    const { fixture, el } = await setup([req(), trial()]);
+    const p = page(fixture);
+    const cards = () =>
+      el.querySelectorAll('[data-testid="parent-request-card"], [data-testid="application-card"]')
+        .length;
+    p.query.set('沒這個人');
+    fixture.detectChanges();
+    expect(title(el)).toBe('符合「沒這個人」的0筆，共3筆等你處理。');
+
+    p.query.set(p.items()[0].value.student.name);
+    fixture.detectChanges();
+    const k = p.shown().length;
+    expect(k).toBeGreaterThan(0);
+    expect(k).toBeLessThan(3);
+    expect(title(el)).toBe(`符合「${p.items()[0].value.student.name}」的${k}筆，共3筆等你處理。`);
+    expect(cards()).toBe(k);
+
+    p.setFilter(p.filters.find((f: { label: string }) => f.label === '已轉入'));
+    fixture.detectChanges();
+    expect(title(el)).toMatch(/^符合「.+」的\d+筆，已轉入共\d+筆。$/);
+
+    p.query.set('');
+    fixture.detectChanges();
+    expect(title(el)).toMatch(/^已轉入\d+筆。$/);
   });
 
   it('沒有沒排的試聽：色面只有第一句', async () => {
