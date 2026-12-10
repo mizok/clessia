@@ -131,7 +131,7 @@ type Item =
  */
 type ChapterKey = 'enroll' | 'trial' | 'renewal' | 'lead';
 const CHAPTERS: ReadonlyArray<{ key: ChapterKey; name: string; sub: string }> = [
-  { key: 'enroll', name: '報名', sub: '家長在 app 送的。核准會建報名並開首期帳單' },
+  { key: 'enroll', name: '報名', sub: '家長在 app 送的。核准會建報名並開報名時的第一張帳單' },
   { key: 'trial', name: '試聽', sub: '排好時間家長端會看到' },
   // #1122（gate Q5 (a)：A6 沒畫管理端，併進這頁；R5）
   { key: 'renewal', name: '續課異動', sub: '處理完標為已處理，該生下期才會照常開單' },

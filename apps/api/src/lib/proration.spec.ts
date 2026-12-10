@@ -21,7 +21,7 @@ describe('prorateByDays', () => {
 
     // 3/12–3/31 共 20 天，當月 31 天
     expect(result.amount).toBe(2000);
-    expect(result.note).toContain('20/31');
+    expect(result.note).toBe('依剩餘天數折算：31 天中讀 20 天，3,100 × 20 ÷ 31 ＝ 2,000');
   });
 
   it('期中退班按已讀天數收', () => {
@@ -29,7 +29,7 @@ describe('prorateByDays', () => {
 
     // 3/1–3/10 共 10 天
     expect(result.amount).toBe(1000);
-    expect(result.note).toContain('10/31');
+    expect(result.note).toBe('依剩餘天數折算：31 天中讀 10 天，3,100 × 10 ÷ 31 ＝ 1,000');
   });
 
   it('插班又退班：只算中間那段', () => {

@@ -36,7 +36,7 @@ export interface FirstInvoiceInput {
   readonly effectiveTo: string | null;
   /** 行政改過的首期金額；null = 用試算值 */
   readonly amount: number | null;
-  /** 首期金額跟試算不同時必填 */
+  /** 第一張帳單金額跟試算不同時必填 */
   readonly amountNote: string | null;
   /** 開帳日（台北今天），由呼叫端給 —— 這裡不碰時鐘 */
   readonly issuedAt: string;

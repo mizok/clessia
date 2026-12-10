@@ -55,6 +55,14 @@ export function periodRunLine(p: Pick<UpcomingUnbilledPeriod, 'name' | 'startDat
   return `${p.name} ${Number(m)}/${Number(d)} 起進入繳費期間，帳單還沒開`;
 }
 
+/**
+ * 開帳的說法（易用性第 2 線，擁有者 12-10）：「開 12 月的帳單」「開寒假班的帳單」——
+ * 對話框標題、帳務頁工具列鈕、儀表板待辦動作同一句。數字前後留空白（全站「12 月」寫法）
+ */
+export const runTitle = (name: string) => `開${/^\d/.test(name) ? ' ' : ''}${name}的帳單`;
+/** 這個月的說法（工具列鈕、空狀態、儀表板本月待辦）：`yyyy-MM` →「開 12 月的帳單」 */
+export const monthRunTitle = (month: string) => runTitle(`${Number(month.slice(5, 7))} 月`);
+
 export interface CreateBillingPeriodInput {
   calendarId: string;
   name: string;

@@ -24,7 +24,7 @@ function setup(effectiveFrom = '2027-03-15', count = 3) {
     of({
       fullAmount: 3000,
       amount: 1700,
-      note: '期間 30 天，實際 17 天（17/30），比例試算，可調整',
+      note: '依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700',
       periodStart: '',
       periodEnd: '',
     }),
@@ -71,7 +71,7 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
       feeTemplateId: 'ft-m',
     });
     expect(text('batch-plan-first')).toBe(
-      '每人首期 NT$1,700（期間 30 天，實際 17 天（17/30），照方案價按天數比例試算），3 人共 NT$5,100',
+      '每人第一張帳單 NT$1,700（依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700），3 人共 NT$5,100',
     );
     expect(text('batch-plan-missing')).toBeUndefined();
   });
@@ -80,7 +80,7 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     const { pick, text } = setup('2027-03-15', 1);
     pick('monthly', 'ft-m');
     expect(text('batch-plan-first')).toBe(
-      '每人首期 NT$1,700（期間 30 天，實際 17 天（17/30），照方案價按天數比例試算）',
+      '每人第一張帳單 NT$1,700（依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700）',
     );
   });
 
@@ -96,7 +96,7 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
       feeTemplateId: 'ft-s',
       sessionCount: 10,
     });
-    expect(text('batch-plan-first')).toBe('每人首期 NT$6,000（堂數制不按比例），3 人共 NT$18,000');
+    expect(text('batch-plan-first')).toBe('每人第一張帳單 NT$6,000（堂數制不按比例），3 人共 NT$18,000');
   });
 
   it('期繳：方案期制裡沒有涵蓋生效起的期 → 不算填齊，說去哪裡新增', () => {

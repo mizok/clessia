@@ -1182,7 +1182,7 @@ describe('POST /api/enrollments 的 firstInvoice（#2296 SD9 建立繳費單）'
     const res = await post(appWith([]), { ...body, agreedAmount: 0, adjustmentNote: '免' });
     expect(res.status).toBe(403);
     expect(await res.json()).toMatchObject({
-      error: '議價、免費或改首期金額需要財務權限',
+      error: '議價、免費或改第一張帳單金額需要財務權限',
       code: 'FINANCE_REQUIRED',
     });
   });
@@ -2326,7 +2326,7 @@ describe('B3 —— 報名的計費 API', () => {
       // 4/16–4/30 含頭含尾是 15 天，整期 30 天 → 一半
       expect(body).toMatchObject({ fullAmount: 3000, amount: 1500 });
       // 只給數字沒有人敢改它 —— 而規則 2 說金額永遠可以人工覆寫
-      expect((body as { note: string }).note).toContain('15/30');
+      expect((body as { note: string }).note).toBe('依剩餘天數折算：30 天中讀 15 天，3,000 × 15 ÷ 30 ＝ 1,500');
     });
 
     it('整期都在讀就是原價，沒有算式要解釋', async () => {

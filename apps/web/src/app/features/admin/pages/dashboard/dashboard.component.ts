@@ -23,7 +23,9 @@ import { AuthService } from '@core/auth.service';
 import { CampusContextService } from '@core/campus-context.service';
 import {
   BillingPeriodsService,
+  monthRunTitle,
   periodRunLine,
+  runTitle,
   type UpcomingUnbilledPeriod,
 } from '@core/billing-periods.service';
 import { BillingRunsService } from '@core/billing-runs.service';
@@ -876,7 +878,7 @@ export class DashboardComponent {
             label: periodRunLine(p),
             unit: '',
             value: 1,
-            action: '去整批開帳',
+            action: runTitle(p.name),
             routerLink: toPayments,
             queryParams: { billingRun: 'period', periodId: p.periodId },
           });
@@ -888,7 +890,7 @@ export class DashboardComponent {
           label: '待開單',
           unit: '',
           value: unbilled === null || unbilled === FAILED ? unbilled : 0,
-          action: '去整批開帳',
+          action: '去開帳單',
           routerLink: toPayments,
         });
       }
@@ -900,7 +902,7 @@ export class DashboardComponent {
         label: monthRun ? `${Number(monthRun.slice(5, 7))} 月已進入繳費期間，帳單還沒開` : '',
         unit: '',
         value: monthRun === null || monthRun === FAILED ? monthRun : monthRun ? 1 : 0,
-        action: '去整批開帳',
+        action: monthRun && monthRun !== FAILED ? monthRunTitle(monthRun) : '去開帳單',
         routerLink: RoutesCatalog.ADMIN_PAYMENTS.absolutePath,
         queryParams: monthRun ? { billingRun: 'month', month: monthRun } : undefined,
       });
