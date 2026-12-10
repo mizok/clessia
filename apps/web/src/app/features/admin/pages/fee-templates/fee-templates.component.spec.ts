@@ -1,4 +1,4 @@
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NEVER, Subject, of, throwError } from 'rxjs';
@@ -55,6 +55,16 @@ const period = (overrides?: Partial<BillingPeriodListItem>): BillingPeriodListIt
   createdAt: '2026-08-01T00:00:00.000Z',
   updatedAt: '2026-08-01T00:00:00.000Z',
   ...overrides,
+});
+
+// jsdom 沒有 ResizeObserver，而 p-tablist 在 ngAfterViewInit 就會 new 一個（同 settings-shell 的 spec）；
+// 價目表／收費期間的分頁列永遠在（易用性第 2 線②）
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  } as never;
 });
 
 describe('FeeTemplatesComponent', () => {
@@ -630,6 +640,82 @@ describe('FeeTemplatesComponent', () => {
       choose('terms-with-breaks');
       expect(submit().disabled).toBe(true);
       expect(submit().textContent).toContain('這個模板的期間都已經有了');
+    });
+  });
+
+  // 易用性第 2 線②（擁有者 12-10）：最上方三種繳費制說明（可收合、記住）＋價目表／收費期間兩個分頁
+  describe('繳費制說明與分頁', () => {
+    const host = () => fixture.nativeElement as HTMLElement;
+    const guide = () => host().querySelector<HTMLDetailsElement>('[data-testid="billing-guide"]')!;
+    afterEach(() => localStorage.removeItem('clessia.feeTemplates.guideCollapsed'));
+
+    it('說明區預設打開：三種制各一句＋同一位學生的例子', () => {
+      fixture.detectChanges();
+      expect(guide().open).toBe(true);
+      const terms = [...guide().querySelectorAll('dt')].map((d) => d.textContent?.trim());
+      expect(terms).toEqual(['月繳', '期繳', '堂數制']);
+      const example = [...guide().querySelectorAll('[data-testid="billing-guide-example"] li')].map(
+        (li) => li.textContent?.replace(/\s+/g, ' ').trim(),
+      );
+      expect(example).toEqual([
+        '月繳：報名時開 9 月那張（折算），10、11、12、1 月各一張，共 5 張',
+        '期繳（上學期 9/1–1/31）：報名時開上學期那張（折算），共 1 張',
+        '堂數制（一包 20 堂）：報名時開 1 張；20 堂上完續買，再開 1 張',
+      ]);
+    });
+
+    it('收合後記住：下次進頁是收著的；再打開就忘掉', async () => {
+      fixture.detectChanges();
+      guide().open = false;
+      guide().dispatchEvent(new Event('toggle'));
+      expect(localStorage.getItem('clessia.feeTemplates.guideCollapsed')).toBe('1');
+
+      const again = TestBed.createComponent(FeeTemplatesComponent);
+      again.componentRef.setInput('page', { label: '費用方案管理' });
+      again.detectChanges();
+      const g = (again.nativeElement as HTMLElement).querySelector<HTMLDetailsElement>(
+        '[data-testid="billing-guide"]',
+      )!;
+      expect(g.open).toBe(false);
+      g.open = true;
+      g.dispatchEvent(new Event('toggle'));
+      expect(localStorage.getItem('clessia.feeTemplates.guideCollapsed')).toBeNull();
+    });
+
+    it('預設是價目表分頁；?tab=periods 直連收費期間分頁', () => {
+      fixture.detectChanges();
+      const ft = () => host().querySelector<HTMLElement>('section[aria-labelledby="h-ft"]')!;
+      const bp = () => host().querySelector<HTMLElement>('section[aria-labelledby="h-bp"]')!;
+      expect([ft().hidden, bp().hidden]).toEqual([false, true]);
+      fixture.componentRef.setInput('tab', 'periods');
+      fixture.detectChanges();
+      expect([ft().hidden, bp().hidden]).toEqual([true, false]);
+      const selected = host().querySelector('[role="tab"][aria-selected="true"]');
+      expect(selected?.textContent?.trim()).toBe('收費期間');
+    });
+
+    it('點分頁改網址（?tab=periods；回價目表拿掉參數），不另開歷史紀錄', () => {
+      const router = TestBed.inject(Router);
+      const nav = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+      (component as unknown as { selectTab: (v: string) => void }).selectTab('periods');
+      expect(nav).toHaveBeenLastCalledWith([], {
+        queryParams: { tab: 'periods' },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      });
+      (component as unknown as { selectTab: (v: string) => void }).selectTab('prices');
+      expect(nav.mock.lastCall?.[1]?.queryParams).toEqual({ tab: null });
+    });
+
+    it('收費期間分頁上方有時間軸，每個期制一條軌', () => {
+      billingPeriods.list.mockReturnValue(of({ data: [period()] }));
+      (component as unknown as { loadPeriods: () => void }).loadPeriods();
+      fixture.componentRef.setInput('tab', 'periods');
+      fixture.detectChanges();
+      expect(host().querySelectorAll('[data-testid="timeline-lane"]')).toHaveLength(1);
+      expect(host().querySelector('[data-testid="timeline-bar"]')?.textContent?.trim()).toBe(
+        '2026 上學期 + 暑假',
+      );
     });
   });
 });

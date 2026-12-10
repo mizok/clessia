@@ -18,7 +18,11 @@ import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
 import { ClassesService } from '@core/classes.service';
-import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
+import {
+  BillingPeriodsService,
+  PERIODS_TAB_URL,
+  type BillingPeriod,
+} from '@core/billing-periods.service';
 import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 
 import {
@@ -291,6 +295,16 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
               data-testid="direct-enroll-hint"
             >
               {{ error() ?? missingHint() }}
+              @if (!error() && missingHint() === noPeriodHint && canSetPrice) {
+                <a
+                class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
+                [href]="periodsTabUrl"
+                target="_blank"
+                rel="noopener"
+                data-testid="periods-tab-link"
+                >開收費期間（新分頁）</a
+              >
+              }
             </p>
             <button
               type="button"
@@ -428,6 +442,8 @@ export class DirectEnrollDialogComponent {
     return `第一張帳單 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
   });
 
+  protected readonly noPeriodHint = '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
+  protected readonly periodsTabUrl = PERIODS_TAB_URL;
   protected readonly missingHint = computed(() => {
     const sessions = this.sessionCount();
     const missing = [
@@ -441,7 +457,7 @@ export class DirectEnrollDialogComponent {
     if (missing.length) return `還沒填：${missing.join('、')}`;
     if (this.to() && this.to() < this.from()) return '生效迄不能早於生效起';
     if (this.mode() === 'period' && !this.coveringPeriod()) {
-      return '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
+      return this.noPeriodHint;
     }
     return null;
   });
