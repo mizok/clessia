@@ -1,8 +1,5 @@
 <!-- 共用殼（#2290）。A6 沒畫掃碼機台（#1127，舊有新無 R2），外框照全站表單 -->
-<app-dialog-frame
-  [title]="isEditing ? '編輯掃碼機台' : '新增掃碼機台'"
-  (closed)="cancel()"
->
+<app-dialog-frame [title]="isEditing ? '編輯掃碼機台' : '新增掃碼機台'" (closed)="cancel()">
   <div class="flex flex-col gap-4">
     <div class="flex flex-col gap-2">
       <label for="kiosk-name" class="text-sm font-medium text-zinc-700">名稱</label>

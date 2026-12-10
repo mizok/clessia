@@ -142,7 +142,7 @@ describe('SettingsShellPage', () => {
     expect(routerMock.navigate).not.toHaveBeenCalled();
   });
 
-  it('A6 順序「一般、分校、學校、科目」；當前分頁 aria-current；分校／學校／科目帶筆數', async () => {
+  it('A6 順序「一般、分校、學校、科目」，建置進度排最後；當前分頁 aria-current；分校／學校／科目帶筆數', async () => {
     await setup('schools', true, [campus({ id: 'a' }), campus({ id: 'b' })]);
 
     const tabs = [
@@ -153,6 +153,7 @@ describe('SettingsShellPage', () => {
       '分校2',
       '學校128',
       '科目3',
+      '建置進度',
     ]);
     expect(link('schools').getAttribute('aria-current')).toBe('page');
     expect(link('general').getAttribute('aria-current')).toBeNull();
@@ -218,7 +219,7 @@ describe('SettingsShellPage', () => {
     expect(component['activeTab']()).toBe('general');
   });
 
-  it('四個 tab 的 value 對得上 RoutesCatalog 的 relativePath', async () => {
+  it('五個 tab 的 value 對得上 RoutesCatalog 的 relativePath', async () => {
     await setup();
 
     expect(component['tabs'].map((t) => t.value)).toEqual([
@@ -226,6 +227,7 @@ describe('SettingsShellPage', () => {
       RoutesCatalog.ADMIN_CAMPUSES.relativePath,
       RoutesCatalog.ADMIN_SCHOOLS.relativePath,
       RoutesCatalog.ADMIN_SUBJECTS.relativePath,
+      RoutesCatalog.ADMIN_SETTINGS_SETUP.relativePath,
     ]);
   });
 });

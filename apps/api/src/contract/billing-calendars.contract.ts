@@ -10,7 +10,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * **期制**（billing-rules 規則 1，擁有者 12-07）對真的本機 PostgREST＋Postgres 跑（保留類：金額）。
  *
  * - DB：期繳方案一定指期制、其他模式一定不指（CHECK）；期制要是同機構的（複合 FK）
- * - API：同期制的期重疊 → 409 並說撞到哪一期；跨期制重疊、相鄰 → 可以
+ * - API：同期制的期重疊 → 409 並說撞到哪一期；相鄰 → 可以；跨期制重疊跟機構開關走（預設 400，開了 201）
  * - 期列表的報名數與期 run：只算／只收方案期制＝這期期制的報名（真的 PostgREST embed 篩選）
  * - 期制的稽核寫得進去（audit_logs 的 resource_type CHECK 有 'billing_calendar'）
  *
@@ -220,8 +220,34 @@ run('期制（billing_calendars）', () => {
       );
     });
 
-    it('相鄰（迄日＝下一期起日前一天）→ 201；跨期制重疊 → 201', async () => {
+    it('相鄰（迄日＝下一期起日前一天）→ 201', async () => {
       expect((await create(fx.term, '下學期', '2026-08-01', '2027-01-31')).status).toBe(201);
+    });
+
+    // 易用性第 2 線④（擁有者 12-10）：跨期制重疊跟機構開關走；新機構的預設（migration DEFAULT false）＝不允許
+    it('跨期制重疊：開關關著（預設）→ 400 講撞到哪一期、去哪裡開；打開後 → 201', async () => {
+      const [org] = await q<{ allow_cross_calendar_overlap: boolean }>(
+        'select allow_cross_calendar_overlap from organizations where id = $1',
+        [ctx.orgId],
+      );
+      expect(org!.allow_cross_calendar_overlap).toBe(false);
+      const blocked = await create(fx.exam, '暑期衝刺', '2026-07-01', '2026-08-31');
+      expect([blocked.status, blocked.body['code']]).toEqual([400, 'CROSS_CALENDAR_OVERLAP']);
+      expect(blocked.body['error']).toBe(
+        '跟「學期制」的「上學期」（2026-02-01 ～ 2026-07-31）重疊。不同期制的期預設不能重疊；真的要重疊，請到「系統設定 › 繳費」打開「允許不同期制的期重疊」',
+      );
+
+      // 兩端都含（SQL 條件只有契約驗得到）：只撞一天也擋；相鄰可以
+      const endEdge = await create(fx.exam, '寒假衝刺', '2027-01-31', '2027-02-10');
+      expect([endEdge.status, endEdge.body['code']]).toEqual([400, 'CROSS_CALENDAR_OVERLAP']);
+      expect(endEdge.body['error']).toContain('「下學期」（2026-08-01 ～ 2027-01-31）');
+      const startEdge = await create(fx.exam, '春前衝刺', '2026-01-15', '2026-02-01');
+      expect([startEdge.status, startEdge.body['code']]).toEqual([400, 'CROSS_CALENDAR_OVERLAP']);
+      expect(startEdge.body['error']).toContain('「上學期」（2026-02-01 ～ 2026-07-31）');
+      expect((await create(fx.exam, '寒假衝刺', '2027-02-01', '2027-02-28')).status).toBe(201);
+
+      const put = await call('PATCH', '/api/org/settings', { allowCrossCalendarOverlap: true });
+      expect([put.status, put.body['allowCrossCalendarOverlap']]).toEqual([200, true]);
       expect((await create(fx.exam, '暑期衝刺', '2026-07-01', '2026-08-31')).status).toBe(201);
     });
   });

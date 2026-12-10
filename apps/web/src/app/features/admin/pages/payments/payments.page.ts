@@ -1309,7 +1309,7 @@ export class PaymentsPage implements OnInit {
   }
 
   /**
-   * 工具列「開 12 月的帳單 N」的 N：對話框「要開哪一筆」清單（本月與前兩個月＋清單裡的期）還有要開的筆數。
+   * 工具列「開 12 月的帳單 N」的 N：對話框「要開哪一筆」清單（這個月與前兩個月＋ 45 天內的期，清單只列有要開的前兩月）還有要開的筆數。
    * 讀不到就不標數字（鈕照樣能按）。開帳的範圍跟權限走、不跟頂欄分校，所以換分校不重讀
    */
   protected readonly pendingRuns = signal<number | null>(null);
@@ -1338,7 +1338,7 @@ export class PaymentsPage implements OnInit {
   private readonly billingRuns = inject(BillingRunsService);
   private readonly billingPeriods = inject(BillingPeriodsService);
   private loadPendingRuns(): void {
-    // 同對話框的清單：本月與前兩個月＋ 14 天內開始或正在期內的期（④）；期讀不到就只數月
+    // 同對話框的清單：本月與前兩個月＋ 45 天內開始或正在期內的期（④；易用性第 2 線③）；期讀不到就只數月
     this.billingPeriods
       .list()
       .pipe(

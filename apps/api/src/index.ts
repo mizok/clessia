@@ -54,6 +54,7 @@ import parentsRoute from './routes/parents';
 import enrollmentsRoute from './routes/enrollments';
 import meRoute from './routes/me';
 import orgSettingsRoute from './routes/org-settings';
+import setupProgressRoute from './routes/setup-progress';
 import attendanceRoute from './routes/attendance';
 import leavesRoute from './routes/leaves';
 import dailyCheckinsRoute from './routes/daily-checkins';
@@ -448,6 +449,8 @@ mount('/api/students', studentsRoute, ['admin', 'teacher'], { write: 'manage_stu
 mount('/api/parents', parentsRoute, ADMIN_ONLY, { write: 'manage_students' });
 mount('/api/enrollments', enrollmentsRoute, ADMIN_ONLY, { write: 'manage_students' });
 mount('/api/org', orgSettingsRoute, ['admin', 'teacher']);
+// 建置進度：讀給所有管理員（數全機構），略過要 manage_org_settings
+mount('/api/setup-progress', setupProgressRoute, ADMIN_ONLY, { write: 'manage_org_settings' });
 mount('/api/attendance', attendanceRoute, ['admin', 'teacher'], { write: 'basic_operations' });
 mount('/api/leaves', leavesRoute, ADMIN_ONLY, { write: 'basic_operations' });
 // #1127：掃碼機台（kiosk）只開這一支，而且在 route 內只放行 POST、分校與日期強制

@@ -36,8 +36,8 @@ import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.
  * **`failedStudents` 非空最急**（#1943）：每位學生一筆交易，失敗的那位這次沒有帳單，其他人照開。
  * **`anomalies` 非空要人看**（餐費金額對不上便當紀錄），不能吞在成功裡。
  *
- * 清單＝本月與前兩個月（月繳）＋ 14 天內開始或正在期內的期（開帳入口搬家④）。其他期從
- * 「其他月份或期…」選（依期制分組），儀表板／帳務頁待開單帶 `{ mode: 'period', periodId }`
+ * 清單（易用性第 2 線③，擁有者 12-10）＝這個月＋前兩個月裡還有要開的＋ 45 天內開始或正在期內的期。其他月份與期從
+ * 「進階：其他月份或期…」選（依期制分組），儀表板／帳務頁待開單帶 `{ mode: 'period', periodId }`
  * 進來也會預選那一期（#1293）。
  */
 export interface BillingRunDialogData {
@@ -63,7 +63,10 @@ interface Choice {
 
 type PreviewState = BillingRunPreview | 'loading' | 'error';
 
-/** 「要開哪一筆」的月份：本月與前兩個月（台北的今天，yyyy-MM，新到舊） */
+/**
+ * 要看預覽的月份：本月與前兩個月（台北的今天，yyyy-MM，新到舊）。工具列鈕的 N 數這三個；
+ * 清單預設只列本月，前兩個月**還有要開的才列**（易用性第 2 線③，擁有者 12-10）
+ */
 export function recentMonths(todayTaipei: string): string[] {
   const first = parseISO(`${todayTaipei.slice(0, 7)}-01`);
   return [0, -1, -2].map((n) => format(addMonths(first, n), 'yyyy-MM'));
@@ -81,15 +84,13 @@ export function pickablePeriods(periods: readonly BillingPeriod[], todayTaipei: 
   return periods.filter((p) => p.startDate <= lead);
 }
 
-/** 期列進清單的提前天數。ponytail: 固定 14，同機構設定 `billing_reminder_days` 的預設；要跟設定走再讀它 */
-const PERIOD_LEAD_DAYS = 14;
-
 /**
- * 清單裡的期：開始日 ≤ 今天＋14 天、而且還沒結束（今天 ≤ 結束日），依開始日排。
- * 已結束還沒開的不在清單（待辦會帶它進來、「其他月份或期…」也選得到）
+ * 清單裡的期（易用性第 2 線③，擁有者 12-10：原 14 天改成跟「進階」期選單同一條 45 天）：
+ * 開始日 ≤ 今天＋45 天、而且還沒結束（今天 ≤ 結束日），依開始日排。
+ * 已結束還沒開的不在清單（待辦會帶它進來、「進階」也選得到）
  */
 export function activePeriods(periods: readonly BillingPeriod[], todayTaipei: string) {
-  const lead = format(addDays(parseISO(todayTaipei), PERIOD_LEAD_DAYS), 'yyyy-MM-dd');
+  const lead = format(addDays(parseISO(todayTaipei), PERIOD_PICK_LEAD_DAYS), 'yyyy-MM-dd');
   return periods
     .filter((p) => p.startDate <= lead && p.endDate >= todayTaipei)
     .sort((a, b) => a.startDate.localeCompare(b.startDate));
@@ -125,7 +126,7 @@ export class BillingRunDialogComponent {
 
   protected readonly periods = signal<BillingPeriod[]>([]);
   private readonly calendarNames = signal<ReadonlyMap<string, string>>(new Map());
-  /** 「其他月份或期…」的期選單：依期制分組（期制名讀不到就寫「期制」） */
+  /** 「進階」的期選單：依期制分組（期制名讀不到就寫「期制」） */
   protected readonly periodGroups = computed(() => {
     const names = this.calendarNames();
     const groups = new Map<string, BillingPeriod[]>();
@@ -136,16 +137,23 @@ export class BillingRunDialogComponent {
       items,
     }));
   });
-  /** 清單外挑的那一筆（「其他月份或期…」或帶進來的期） */
+  /** 清單外挑的那一筆（「進階」或帶進來的月／期） */
   private readonly extra = signal<Choice | null>(null);
   protected readonly choices = computed<Choice[]>(() => {
     const today = this.clock.todayTaipei();
+    const [thisMonth, ...earlier] = recentMonths(today);
+    const pending = (m: string) => {
+      const p = this.previews().get(`m:${m}`);
+      return typeof p === 'object' && hasPending(p);
+    };
+    // 預設只給「這個月」與到期／45 天內的期；前兩個月還有要開的（補開）才列，其他收進「進階」
     const list = [
-      ...recentMonths(today).map((m) => this.monthChoice(m)),
+      this.monthChoice(thisMonth!),
+      ...earlier.filter(pending).map((m) => this.monthChoice(m)),
       ...activePeriods(this.periods(), today).map((p) => this.periodChoice(p)),
     ];
     const extra = this.extra();
-    // #2924 A8：接在清單尾（緊貼「其他月份或期…」），不插最上面把整串往下推
+    // #2924 A8：接在清單尾（緊貼「進階」），不插最上面把整串往下推
     return extra && !list.some((c) => c.key === extra.key) ? [...list, extra] : list;
   });
   protected readonly previews = signal<ReadonlyMap<string, PreviewState>>(new Map());
@@ -207,7 +215,8 @@ export class BillingRunDialogComponent {
       next: (res) => this.calendarNames.set(new Map(res.data.map((c) => [c.id, c.name]))),
       error: () => undefined, // 分組標題退回「期制」
     });
-    for (const choice of this.choices()) this.loadPreview(choice);
+    // 前兩個月不一定在清單裡，但要先看預覽才知道列不列（工具列 N 也數它們）
+    for (const m of recentMonths(this.clock.todayTaipei())) this.loadPreview(this.monthChoice(m));
     if (this.data.month) this.pick(this.monthChoice(this.data.month));
   }
 

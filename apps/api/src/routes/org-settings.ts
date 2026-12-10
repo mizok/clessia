@@ -61,6 +61,8 @@ const OrgSettingsSchema = z
     paymentInfo: z.string().nullable().optional(),
     /** 家長繳費提醒時間點（#1660），由小到大 */
     invoiceReminderOffsets: z.array(z.number().int()).optional(),
+    /** 不同期制的期可否重疊（易用性第 2 線④）；false＝建期／改日期撞到別期制的期回 400 */
+    allowCrossCalendarOverlap: z.boolean().optional(),
   })
   .openapi('OrgSettings');
 
@@ -86,6 +88,7 @@ const UpdateOrgSettingsSchema = z
     paymentInfo: z.string().max(PAYMENT_INFO_MAX).nullable().optional(),
     /** 存的時候排序；空陣列 = 不推任何繳費提醒 */
     invoiceReminderOffsets: InvoiceReminderOffsetsSchema.optional(),
+    allowCrossCalendarOverlap: z.boolean().optional(),
   })
   .strict()
   .openapi('UpdateOrgSettings');
@@ -109,6 +112,7 @@ export const FINANCE_SETTING_KEYS = [
   'prorationBasis',
   'paymentInfo',
   'invoiceReminderOffsets',
+  'allowCrossCalendarOverlap',
 ] as const;
 
 export function toOrgSettingsResponse(row: Record<string, unknown>, includeFinance = true) {
@@ -135,6 +139,7 @@ export function toOrgSettingsResponse(row: Record<string, unknown>, includeFinan
     paymentInfo: normalizePaymentInfo(row['payment_info']),
     invoiceReminderOffsets:
       (row['invoice_reminder_offsets'] as number[] | undefined) ?? DEFAULT_INVOICE_REMINDER_OFFSETS,
+    allowCrossCalendarOverlap: row['allow_cross_calendar_overlap'] === true,
   };
 }
 
@@ -151,7 +156,7 @@ const app = new OpenAPIHono<AppEnv>();
 app.use('/settings', writeRequiresAdmin('manage_org_settings'));
 
 const SELECT_FIELDS =
-  'id, name, attendance_responsible, attendance_retroactive_days, invoice_due_days, billing_reminder_days, leave_waiver_days, meal_default_price, proration_basis, payment_info, invoice_reminder_offsets, grade_promotion_month_day, grade_promotion_reminder_days, application_review_days, trial_followup_days';
+  'id, name, attendance_responsible, attendance_retroactive_days, invoice_due_days, billing_reminder_days, leave_waiver_days, meal_default_price, proration_basis, payment_info, invoice_reminder_offsets, allow_cross_calendar_overlap, grade_promotion_month_day, grade_promotion_reminder_days, application_review_days, trial_followup_days';
 
 // GET /api/org/settings
 app.openapi(
@@ -245,6 +250,8 @@ app.openapi(
     if (body.prorationBasis !== undefined) updates['proration_basis'] = body.prorationBasis;
     if (body.paymentInfo !== undefined)
       updates['payment_info'] = normalizePaymentInfo(body.paymentInfo);
+    if (body.allowCrossCalendarOverlap !== undefined)
+      updates['allow_cross_calendar_overlap'] = body.allowCrossCalendarOverlap;
     if (body.invoiceReminderOffsets !== undefined) {
       updates['invoice_reminder_offsets'] = [...body.invoiceReminderOffsets].sort((a, b) => a - b);
     }

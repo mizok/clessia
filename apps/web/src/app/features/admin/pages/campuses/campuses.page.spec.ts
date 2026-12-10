@@ -1,3 +1,5 @@
+import { AuthService } from '@core/auth.service';
+import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NEVER, Subject, of, throwError } from 'rxjs';
@@ -38,6 +40,7 @@ describe('CampusesPage', () => {
     await TestBed.configureTestingModule({
       imports: [CampusesPage],
       providers: [
+        provideRouter([]),
         MessageService,
         {
           provide: CampusesService,
@@ -86,6 +89,51 @@ describe('CampusesPage', () => {
 
     expect(campusesServiceMock.list.mock.calls.length).toBe(callsBefore + 1);
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('載入失敗');
+  });
+
+  it('沒有分校：說為什麼從這裡開始、給〔新增分校〕與「看建置順序」', async () => {
+    vi.spyOn(TestBed.inject(AuthService), 'hasPermission').mockReturnValue(true);
+    fixture = TestBed.createComponent(CampusesPage);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el = (fixture.nativeElement as HTMLElement).querySelector('app-empty-state')!;
+    expect(el.textContent).toContain('還沒有分校');
+    expect(el.textContent).toContain('課程、班級、學生報名都掛在分校底下');
+    expect([...el.querySelectorAll('button')].map((b) => b.textContent!.trim())).toEqual([
+      '新增分校',
+    ]);
+    expect(el.querySelector('[data-testid="empty-prev"]')!.getAttribute('href')).toBe(
+      '/admin/settings/setup',
+    );
+  });
+
+  describe('空狀態的第一個動作依權限（interaction-conventions 四-3）', () => {
+    const make = async (perms: string[]) => {
+      vi.spyOn(TestBed.inject(AuthService), 'hasPermission').mockImplementation((p) =>
+        perms.includes(p),
+      );
+      const f = TestBed.createComponent(CampusesPage);
+      await f.whenStable();
+      f.detectChanges();
+      return { f, empty: (f.nativeElement as HTMLElement).querySelector('app-empty-state')! };
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it('有「跨分校」：主鈕〔新增分校〕開的是同一個新增', async () => {
+      const { f, empty } = await make(['all_campuses']);
+      const open = vi.spyOn(f.componentInstance, 'openCreateDialog').mockImplementation(() => {});
+      empty.querySelector('button')!.click();
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(empty.querySelector('[data-testid="empty-who"]')).toBeNull();
+    });
+
+    it('沒有「跨分校」：不放鈕，寫誰可以做', async () => {
+      const { empty } = await make([]);
+      expect(empty.querySelector('button')).toBeNull();
+      expect(empty.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
+        '需要「跨分校」權限的管理員才能新增分校',
+      );
+    });
   });
 
   it('should create', () => {

@@ -130,5 +130,11 @@
     "reason": "老師跨校衝突偵測本來就要看別校時段（R11 裁不修）",
     "evidence": "apps/api/src/routes/classes.ts:858-864",
     "ruling": "計畫席 11-13（#2493 R11）"
+  },
+  {
+    "prefix": "/api/setup-progress",
+    "reason": "建置進度數的是全機構（只回八個是否有資料的布林，不回任何列）；略過存在 organizations 上（manage_org_settings）。受限管理員若照分校範圍數，會把已建好的機構判成未完成",
+    "evidence": "apps/api/src/routes/setup-progress.ts readProgress",
+    "ruling": "計畫席 12-10（易用性策略第 1 線，設計乙）"
   }
 ]

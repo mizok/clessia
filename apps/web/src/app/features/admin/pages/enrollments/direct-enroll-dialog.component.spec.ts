@@ -453,6 +453,33 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       cmp.save();
       expect(create).not.toHaveBeenCalled();
     });
+
+    // 易用性第 2 線②：有財務權限才給直連收費期間分頁的連結，開新分頁（不丟掉填到一半的對話框）
+    it('期繳沒有涵蓋的期：有財務權限多一個「開收費期間（新分頁）」連到 ?tab=periods', () => {
+      const link = (s: { el: HTMLElement }) =>
+        s.el.querySelector<HTMLAnchorElement>('[data-testid="periods-tab-link"]');
+      const go = (perms?: string[]) => {
+        const s = setup(perms);
+        s.fill();
+        s.cmp.onMode('period');
+        s.cmp.feeTemplateId.set('ft-p');
+        s.cmp.from.set('2027-08-01');
+        s.fixture.detectChanges();
+        return s;
+      };
+      expect(link(go())).toBeNull();
+      TestBed.resetTestingModule();
+      const a = link(go(['manage_finance']));
+      expect(a?.getAttribute('href')).toBe('/admin/fee-templates?tab=periods');
+      expect(a?.target).toBe('_blank');
+      expect(a?.textContent?.trim()).toBe('開收費期間（新分頁）');
+      // 有錯誤訊息（例：送出失敗）時那行換成錯誤，不給連結
+      TestBed.resetTestingModule();
+      const s = go(['manage_finance']);
+      s.cmp.error.set('送出失敗，請稍後再試');
+      s.fixture.detectChanges();
+      expect(link(s)).toBeNull();
+    });
   });
 
   // 議價、免費是錢的決定（計畫席 12-07）：談定金額跟方案不同（含 0）要 manage_finance

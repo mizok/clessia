@@ -232,6 +232,15 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     expect(b.el.querySelector('[data-testid="no-period"]')!.textContent).toContain(
       '這個方案的期制裡沒有涵蓋這天的期',
     );
+    // 易用性第 2 線②：有財務權限才給「開收費期間」連結（沒權限那頁進不去）
+    expect(b.el.querySelector('[data-testid="periods-tab-link"]')?.getAttribute('href')).toBe(
+      '/admin/fee-templates?tab=periods',
+    );
+    TestBed.resetTestingModule();
+    const noFinance = await setup(req({ billingMode: 'period' }), [], [], TEMPLATES, []);
+    await noFinance.render();
+    expect(noFinance.el.querySelector('[data-testid="no-period"]')).not.toBeNull();
+    expect(noFinance.el.querySelector('[data-testid="periods-tab-link"]')).toBeNull();
     expect(b.el.querySelector('[data-testid="submit"]')!.getAttribute('aria-disabled')).toBe(
       'true',
     );

@@ -63,6 +63,13 @@ export const runTitle = (name: string) => `開${/^\d/.test(name) ? ' ' : ''}${na
 /** 這個月的說法（工具列鈕、空狀態、儀表板本月待辦）：`yyyy-MM` →「開 12 月的帳單」 */
 export const monthRunTitle = (month: string) => runTitle(`${Number(month.slice(5, 7))} 月`);
 
+/**
+ * 「期制裡沒有涵蓋這天的期」提示旁的連結（易用性第 2 線②）：直連費用方案頁的收費期間分頁。
+ * 開新分頁（target=_blank）—— 提示都在填到一半的對話框裡，換頁會把填好的丟掉。
+ * 只給有 `manage_finance` 的人看（那頁的權限）
+ */
+export const PERIODS_TAB_URL = '/admin/fee-templates?tab=periods';
+
 export interface CreateBillingPeriodInput {
   calendarId: string;
   name: string;

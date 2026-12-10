@@ -217,11 +217,11 @@ describe('StudentsPage', () => {
       expect(line()).toBe('只顯示 東區分校 的學生');
     });
 
-    it('勾了分校而沒有學生：不是「尚未有學生資料」，清除篩選把 chip 放回全部', () => {
+    it('勾了分校而沒有學生：不是「還沒有學生」，清除篩選把 chip 放回全部', () => {
       answer(open);
       press('西區分校');
       answer(open, []);
-      expect(el().textContent).not.toContain('尚未有學生資料');
+      expect(el().textContent).not.toContain('還沒有學生');
       expect(el().textContent).toContain('清除篩選');
       (component as unknown as { clearFilters: () => void }).clearFilters();
       TestBed.tick();
@@ -247,7 +247,7 @@ describe('StudentsPage', () => {
   });
 
   /**
-   * **#788：取數失敗時畫面不能渲染成「尚未有學生資料」。**
+   * **#788：取數失敗時畫面不能渲染成「還沒有學生」。**
    *
    * `catchError` 回 `EMPTY` 之後（那是 #689 的修法，不能拆），`students()` 維持初始的
    * `[]` —— 於是「失敗」與「成功但沒有資料」在狀態上完全相同，畫面走空狀態分支，
@@ -255,13 +255,51 @@ describe('StudentsPage', () => {
    *
    * 這裡斷言**畫面主體**，不是斷言某個 signal —— 使用者看到的是畫面。
    */
-  it('取數失敗時渲染「載入失敗」而不是「尚未有學生資料」', () => {
+  it('取數失敗時渲染「載入失敗」而不是「還沒有學生」', () => {
     pending[0].subject.error(new Error('boom'));
     fixture.detectChanges();
 
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(text).toContain('載入失敗');
-    expect(text).not.toContain('尚未有學生資料');
+    expect(text).not.toContain('還沒有學生');
+  });
+
+  describe('空狀態的第一個動作依權限（interaction-conventions 四-3）', () => {
+    afterEach(() => {
+      permissions = ['manage_students'];
+    });
+    const emptyFor = (perms: string[]) => {
+      permissions = perms;
+      const f = TestBed.createComponent(StudentsPage);
+      f.componentRef.setInput('page', {
+        label: 'Test',
+        relativePath: '',
+        absolutePath: '',
+        role: undefined,
+        icon: '',
+        showInMenu: true,
+      });
+      f.detectChanges();
+      pending.at(-1)!.subject.next(emptyRes([]));
+      f.detectChanges();
+      return { f, empty: (f.nativeElement as HTMLElement).querySelector('app-empty-state')! };
+    };
+
+    it('有「學生管理」：主鈕〔新增學生〕開的是同一個新增', () => {
+      const { f, empty } = emptyFor(['manage_students']);
+      const open = vi.spyOn(f.componentInstance, 'openCreateDialog').mockImplementation(() => {});
+      empty.querySelector('button')!.click();
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(empty.querySelector('[data-testid="empty-who"]')).toBeNull();
+    });
+
+    it('只有日常行政：不放鈕，寫誰可以做', () => {
+      const { empty } = emptyFor(['basic_operations']);
+      expect(empty.querySelector('button')).toBeNull();
+      expect(empty.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
+        '需要「學生管理」權限的管理員才能新增學生',
+      );
+    });
   });
 
   it('完全沒有學生：空狀態有圖（#2701 b1）', () => {
@@ -269,7 +307,11 @@ describe('StudentsPage', () => {
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('尚未有學生資料');
+    expect(el.textContent).toContain('還沒有學生');
+    expect(el.textContent).toContain('報名前要先開好班和費用方案');
+    expect(el.querySelector('[data-testid="empty-prev"]')?.getAttribute('href')).toBe(
+      '/admin/courses',
+    );
     expect(
       el.querySelector('[data-testid="empty-state-illustration"]')?.getAttribute('src'),
     ).toContain('no-students');

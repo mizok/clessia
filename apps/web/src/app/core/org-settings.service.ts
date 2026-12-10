@@ -54,6 +54,8 @@ export interface OrgSettings {
    * 財務設定：沒有 `manage_finance` 時這個 key 不存在。不是 `billingReminderDays`（行政的待開單提醒）
    */
   invoiceReminderOffsets?: number[];
+  /** 不同期制的期可否重疊（易用性第 2 線④，預設 false）。財務設定 */
+  allowCrossCalendarOverlap?: boolean;
 }
 
 export interface UpdateOrgSettingsInput {
@@ -73,6 +75,8 @@ export interface UpdateOrgSettingsInput {
   paymentInfo?: string | null;
   /** 最多 6 個、不重複、[-30, 60]。要 `manage_finance` */
   invoiceReminderOffsets?: number[];
+  /** 不同期制的期可否重疊（易用性第 2 線④，預設 false）。財務設定 */
+  allowCrossCalendarOverlap?: boolean;
 }
 
 @Injectable({ providedIn: 'root' })

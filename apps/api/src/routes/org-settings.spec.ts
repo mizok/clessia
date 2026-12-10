@@ -121,6 +121,8 @@ describe('toOrgSettingsResponse', () => {
       paymentInfo: null,
       // #1660：欄位不在（migration 還沒套）→ 設計稿的預設時間點
       invoiceReminderOffsets: [-3, 0, 1, 7],
+      // 易用性第 2 線④：欄位不在 → 不允許不同期制的期重疊（同 migration 預設）
+      allowCrossCalendarOverlap: false,
     });
   });
 
