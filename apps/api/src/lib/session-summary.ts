@@ -3,9 +3,16 @@ import {
   attendanceCountsViaSql,
   enrollmentRangesViaSql,
   examDatesViaSql,
+  excusedMaterialViaSql,
   trialCountsViaSql,
 } from './session-list-sql';
-import { countEnrolledOn, tallyAttendanceCounts, type EnrollmentRange } from './session-roster';
+import {
+  countEnrolledOn,
+  isEnrolledOn,
+  tallyAttendanceCounts,
+  type EnrollmentRange,
+} from './session-roster';
+import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 import { countExamsBySession, sessionExamKey } from './session-exams';
 import { isSubstituteSession } from './session-substitute';
 
@@ -91,6 +98,12 @@ export interface SessionSummary {
   presentCount: number;
   onLeaveCount: number;
   absentCount: number;
+  /**
+   * 請假、這堂不用到的在籍生（#2962 第 15 列）：跟點名名單「N 人請假」同一條規則 —— 出缺席是 on_leave
+   * **或**有假單蓋到這堂，且這堂沒記 present。`onLeaveCount` 只數 on_leave 紀錄（跟 present／absent 是三分帳，
+   * 先請假、後生成 event 時是 0），老師卡片的「請假 W」「還沒到」讀這個
+   */
+  excusedCount: number;
   takenAt: string | null;
 }
 
@@ -158,6 +171,35 @@ export async function summariseSessions(
     trialCountsViaSql(db, orgId, sessionIds),
   ]);
 
+  // 請假（#2962 第 15 列）：這些班在這段日期的在籍生 → 他們的假單與 on_leave／present 紀錄，一支批次
+  const studentIds = [...new Set(enrollmentRows.map((row) => row['student_id'] as string))];
+  const excusedMaterial =
+    sessionDates.length > 0
+      ? await excusedMaterialViaSql(
+          db,
+          orgId,
+          eventIds,
+          studentIds,
+          sessionDates[0]!,
+          sessionDates[sessionDates.length - 1]!,
+        )
+      : { marks: [], leaves: [] };
+  const markOf = new Map(
+    excusedMaterial.marks.map((m) => [`${m.eventId}|${m.studentId}`, m.status] as const),
+  );
+  const leavesOf = new Map<string, LeaveWindow[]>();
+  for (const l of excusedMaterial.leaves) {
+    const list = leavesOf.get(l.studentId) ?? [];
+    list.push({
+      startDate: l.startDate,
+      endDate: l.endDate,
+      startTime: l.startTime,
+      endTime: l.endTime,
+      boundSessions: l.bound,
+    });
+    leavesOf.set(l.studentId, list);
+  }
+
   const examCounts = countExamsBySession(examRows);
   const tally = tallyAttendanceCounts(attendanceCounts);
   const enrollmentRanges: EnrollmentRange[] = enrollmentRows.map((row) => ({
@@ -216,6 +258,31 @@ export async function summariseSessions(
       presentCount: counts.presentCount,
       onLeaveCount: counts.onLeaveCount,
       absentCount: counts.absentCount,
+      excusedCount: (() => {
+        if (!classId) return 0;
+        const window = {
+          sessionId: session.id as string,
+          date: sessionDate ?? '',
+          startTime: eventRow?.start_time ?? session.start_time ?? null,
+          endTime: eventRow?.end_time ?? session.end_time ?? null,
+        };
+        const enrolled = new Set(
+          enrollmentRanges
+            .filter((r) => r.classId === classId && isEnrolledOn(r, sessionDate))
+            .map((r) => r.studentId)
+            .filter((id): id is string => Boolean(id)),
+        );
+        let n = 0;
+        for (const studentId of enrolled) {
+          const mark = eventId ? markOf.get(`${eventId}|${studentId}`) : undefined;
+          if (mark === 'present') continue;
+          const covered =
+            mark === 'on_leave' ||
+            (leavesOf.get(studentId) ?? []).some((l) => leaveCoversSession(l, window));
+          if (covered) n += 1;
+        }
+        return n;
+      })(),
       takenAt: eventRow?.attendance_taken_at ?? null,
     };
   });

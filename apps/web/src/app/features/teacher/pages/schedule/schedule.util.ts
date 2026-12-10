@@ -510,9 +510,10 @@ export function arrivalLine(s: Session, today: string): string | null {
   const arrived = s.checkedInCount ?? 0;
   const ratio = `${arrived}／${s.enrolledCount}`;
   if (s.eventDate < today) return `到班 ${ratio}`;
-  const leave = s.onLeaveCount > 0 ? ` · 請假 ${s.onLeaveCount}` : '';
+  // 請假數跟點名名單「N 人請假」同一條規則（excusedCount：on_leave 或假單蓋到、沒記有來，#2962 第 15 列）
+  const leave = s.excusedCount > 0 ? ` · 請假 ${s.excusedCount}` : '';
   if (arrived === 0) return `還沒有人掃碼到班（${ratio}）${leave}`;
-  const notYet = Math.max(0, s.enrolledCount - arrived - s.onLeaveCount);
+  const notYet = Math.max(0, s.enrolledCount - arrived - s.excusedCount);
   return `已掃碼到班 ${ratio} · 還沒到 ${notYet}${leave}`;
 }
 

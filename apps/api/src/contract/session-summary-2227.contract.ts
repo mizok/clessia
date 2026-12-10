@@ -77,6 +77,8 @@ interface Summary {
   enrolledCount: number;
   presentCount: number;
   examCount: number;
+  excusedCount: number;
+  eventId: string;
 }
 
 run('#2227 課堂摘要的計數在 DB 端數（GET /workbench/today、/attendance/sessions）', () => {
@@ -176,6 +178,7 @@ run('#2227 課堂摘要的計數在 DB 端數（GET /workbench/today、/attendan
   afterAll(async () => {
     if (!ctx.orgId) return;
     for (const sql of [
+      'delete from leave_requests where org_id = $1',
       'delete from academy_exam_classes where exam_id in (select id from academy_exams where org_id = $1)',
       'delete from academy_exams where org_id = $1',
       'delete from attendance_records where org_id = $1',
@@ -246,5 +249,49 @@ run('#2227 課堂摘要的計數在 DB 端數（GET /workbench/today、/attendan
     ctx.failPool = true;
     const res = await app.request(`/api/workbench/today?date=${D}`, {}, env);
     expect(res.status).toBe(500);
+  });
+
+  // #2962 第 15 列：老師卡片「請假 W」跟點名名單「N 人請假」同一條規則。**放最後**：會多加三個在籍生。
+  it('excusedCount＝點名名單判請假且沒來的人數（假單蓋到、on_leave 紀錄都算；請假又來了不算）', async () => {
+    as(['admin'], null);
+    const studs = await q<{ id: string; name: string }>(
+      `insert into students (org_id, name, grade)
+       values ($1, '假單沒紀錄', 'J1'), ($1, '假單但有來', 'J1'), ($1, '只有 on_leave', 'J1')
+       returning id, name`,
+      [ctx.orgId],
+    );
+    const id = (n: string) => studs.find((r) => r.name === n)!.id;
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       select $1, $2, s, 'active', 'monthly', 1000, '2027-01-01' from unnest($3::uuid[]) s`,
+      [ctx.orgId, fx.mine, studs.map((r) => r.id)],
+    );
+    await q(
+      `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
+       select $1, s, $3, $3, $4, 'admin' from unnest($2::uuid[]) s`,
+      [ctx.orgId, [id('假單沒紀錄'), id('假單但有來')], D, ctx.userId],
+    );
+    const [ev] = await q<{ event_id: string }>(
+      'select event_id from sessions where org_id = $1 and class_id = $2',
+      [ctx.orgId, fx.mine],
+    );
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status)
+       values ($1, $2, $3, 'present'), ($1, $2, $4, 'on_leave')`,
+      [ctx.orgId, ev!.event_id, id('假單但有來'), id('只有 on_leave')],
+    );
+
+    const { body } = await workbench();
+    const mine = body.sessions.find((s) => s.classId === fx.mine)!;
+    const roster = (await (
+      await app.request(`/api/attendance/roster/${ev!.event_id}`, {}, env)
+    ).json()) as { students: Array<{ status: string | null; hasLeaveRequest: boolean }> };
+    const rosterExcused = roster.students.filter(
+      (s) => (s.status === 'on_leave' || s.hasLeaveRequest) && s.status !== 'present',
+    ).length;
+    expect(rosterExcused).toBe(2);
+    expect(mine.excusedCount).toBe(rosterExcused);
+    // 別堂沒有假：0
+    expect(body.sessions.find((s) => s.classId === fx.first)!.excusedCount).toBe(0);
   });
 });

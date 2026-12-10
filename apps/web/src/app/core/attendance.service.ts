@@ -130,6 +130,8 @@ export interface EventSessionSummary {
   trialCount?: number;
   presentCount: number;
   onLeaveCount: number;
+  /** 請假、這堂不用到的在籍生（on_leave 或假單蓋到、且沒記 present；同點名名單「N 人請假」，#2962 第 15 列） */
+  excusedCount: number;
   absentCount: number;
   takenAt: string | null;
   /**
