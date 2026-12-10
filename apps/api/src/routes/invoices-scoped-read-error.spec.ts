@@ -78,3 +78,50 @@ describe('findScopedInvoice 讀取失敗 → 500，不是 404（#1630）', () =>
     expect(writes).toEqual([]);
   });
 });
+
+// #2962 第 6 列：學生檔案帳單章一次回清單＋summary。撈到一半（第二頁）失敗不回半套 —— 少一頁的 summary 會是錯的待繳
+describe('GET /student/:studentId 撈一半失敗 → 500 LIST_FAILED，不回 data／summary', () => {
+  it('第一頁滿 1000 張、第二頁回錯', async () => {
+    const ranges: number[] = [];
+    const builder: Record<string, unknown> = new Proxy(
+      {
+        range: (from: number) => {
+          ranges.push(from);
+          return Promise.resolve(
+            from === 0
+              ? { data: Array.from({ length: 1000 }, (_, i) => ({ id: String(i) })), error: null }
+              : { data: null, error: { message: 'boom' } },
+          );
+        },
+        then: (resolve: (v: unknown) => unknown) =>
+          Promise.resolve({ data: [], error: null }).then(resolve),
+      },
+      {
+        get(target, prop: string) {
+          if (prop in target) return (target as Record<string, unknown>)[prop];
+          return () => builder;
+        },
+      },
+    );
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', { from: () => builder });
+      set('orgId', 'org-1');
+      set('userId', 'admin-a');
+      set('roles', ['admin']);
+      set('permissions', ['manage_finance']);
+      set('campusScope', null);
+      await next();
+    });
+    app.route('/', invoicesRoute as unknown as Hono);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await app.request(`/student/${ID}`);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(ranges).toEqual([0, 1000]);
+    expect(res.status).toBe(500);
+    expect(body['code']).toBe('LIST_FAILED');
+    expect(body).not.toHaveProperty('data');
+    expect(body).not.toHaveProperty('summary');
+  });
+});
