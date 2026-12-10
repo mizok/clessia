@@ -132,6 +132,8 @@ interface Options {
   leaves?: LeaveRequest[] | 'fail';
   leavesTotal?: number;
   changes?: ChangeLogEntry[] | 'fail' | 'pending';
+  /** 不給就照 changes 逐筆數（＝整天都在這一頁） */
+  changeTypeRows?: Record<string, number>;
   untaken?: number | 'fail' | 'pending';
   monthRun?: { students: number; invoicesAlreadyOpened: number } | 'fail';
   unbilled?: UpcomingUnbilledPeriod[] | 'fail';
@@ -224,7 +226,24 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       o.leaves === 'fail' ? fail : page(o.leaves ?? [], o.leavesTotal ?? o.leaves?.length ?? 0),
     );
     changesMock.mockReturnValue(
-      o.changes === 'fail' ? fail : o.changes === 'pending' ? NEVER : page(o.changes ?? []),
+      o.changes === 'fail'
+        ? fail
+        : o.changes === 'pending'
+          ? NEVER
+          : of({
+              data: o.changes ?? [],
+              meta: {
+                total: o.changes?.length ?? 0,
+                page: 1,
+                pageSize: 20,
+                typeRows:
+                  o.changeTypeRows ??
+                  (o.changes ?? []).reduce<Record<string, number>>((acc, e) => {
+                    acc[e.changeType] = (acc[e.changeType] ?? 0) + 1;
+                    return acc;
+                  }, {}),
+              },
+            }),
     );
     unbilledMock.mockReturnValue(o.unbilled === 'fail' ? fail : of({ data: o.unbilled ?? [] }));
     // 預設：這個月的開帳跑過了（不出那一列）
@@ -1263,6 +1282,15 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         campusId: 'campus-a',
         pageSize: 20,
       });
+    });
+
+    // #2962 第 7 列：清單只拿前 20 則，摘要要講整天的堂數（同一次回應的 meta.typeRows）
+    it('E3：摘要用整天的堂數，不數清單這一頁', async () => {
+      await setup({
+        changes: [change(), change({ id: 'x2', changeType: 'cancellation', sessionId: 's2' })],
+        changeTypeRows: { substitute: 3, cancellation: 25 },
+      });
+      expect(text('changes-summary')).toBe('代課 3 堂、停課 25 堂');
     });
 
     it('E3：0 則不畫；讀不到照畫、摘要「沒有讀到」', async () => {

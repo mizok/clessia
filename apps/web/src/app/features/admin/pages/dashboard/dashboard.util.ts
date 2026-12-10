@@ -254,13 +254,14 @@ export function leaveSummary(names: readonly string[], total: number): string {
   return `${people[0]}${people.length > 1 ? ` 等 ${people.length} 位` : ''} · ${total} 筆`;
 }
 
-/** E3 摘要：依種類加總堂數，「停課 1 堂、代課 1 堂」；種類順序照 `CHANGE_TYPE_LABELS` */
-export function changeSummary(entries: readonly ChangeLogEntry[]): string {
-  const count = new Map<string, number>();
-  for (const e of entries) count.set(e.changeType, (count.get(e.changeType) ?? 0) + 1);
+/**
+ * E3 摘要：依種類的堂數，「停課 1 堂、代課 1 堂」；種類順序照 `CHANGE_TYPE_LABELS`。
+ * 數字是 API 的 `meta.typeRows`（整天、跟清單同一次回應），不是當頁 —— 清單只拿前 20 則（#2962 第 7 列）
+ */
+export function changeSummary(typeRows: Readonly<Record<string, number>>): string {
   return Object.entries(CHANGE_TYPE_LABELS)
-    .filter(([type]) => count.has(type))
-    .map(([type, label]) => `${label} ${count.get(type)} 堂`)
+    .filter(([type]) => (typeRows[type] ?? 0) > 0)
+    .map(([type, label]) => `${label} ${typeRows[type]} 堂`)
     .join('、');
 }
 
