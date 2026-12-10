@@ -248,15 +248,55 @@ run('#1314 S3 課務異動：以「一則」分頁、分校範圍、搜尋', () 
     const res = await app.request(`/api/sessions/changes?from=${from}&to=${to}&${params}`, {}, env);
     const body = (await res.json()) as {
       data?: Entry[];
-      meta?: { total: number; rowTotal: number };
+      meta?: {
+        total: number;
+        rowTotal: number;
+        monthTotal: number;
+        monthCancelledSessions: number;
+      };
     };
     return {
       status: res.status,
       data: body.data ?? [],
       total: body.meta?.total,
       rowTotal: body.meta?.rowTotal,
+      monthTotal: body.meta?.monthTotal,
+      monthCancelledSessions: body.meta?.monthCancelledSessions,
     };
   };
+
+  // 開場的月總數跟清單同一次回應（kb/wiki/rules/single-source-numbers.md）：summary＝items 聚合
+  describe('月總數（開場）＝同一日期窗＋分校的清單聚合，不看類型與搜尋', () => {
+    it('不篩時 monthTotal＝total；monthCancelledSessions＝停課清單的 rowTotal', async () => {
+      const all = await list('pageSize=1');
+      const cancelled = await list('pageSize=100&changeType=cancellation');
+      expect(all.monthTotal).toBe(all.total);
+      expect(all.monthCancelledSessions).toBe(cancelled.rowTotal);
+      // 聚合自 items：停課清單逐則數列
+      expect(all.monthCancelledSessions).toBe(cancelled.data.length);
+      expect({ monthTotal: all.monthTotal, cancelled: all.monthCancelledSessions }).toEqual({
+        monthTotal: 5,
+        cancelled: 6,
+      });
+    });
+
+    it.each([
+      ['changeType=substitute', 1],
+      [`q=${encodeURIComponent('林')}`, 1],
+      [`q=${encodeURIComponent('()')}`, 0],
+    ])('%s 只收斂清單（total %i），月總數不變', async (params, total) => {
+      const res = await list(`pageSize=100&${params}`);
+      expect({ status: res.status, total: res.total }).toEqual({ status: 200, total });
+      expect({ m: res.monthTotal, c: res.monthCancelledSessions }).toEqual({ m: 5, c: 6 });
+    });
+
+    it('跟分校走：指名 A 校時月總數＝A 校不篩清單的 total', async () => {
+      const a = await list(`pageSize=100&campusId=${fx.campusA}`);
+      expect(a.monthTotal).toBe(a.total);
+      expect(a.monthTotal).toBe(4);
+      expect(a.monthCancelledSessions).toBe(5);
+    });
+  });
 
   it('分頁單位是「一則」：一批不會被切到兩頁；total 數的是則', async () => {
     const p1 = await list('pageSize=2&page=1');

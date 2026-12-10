@@ -227,6 +227,56 @@ describe('GET /api/meals 單日 —— 候選讀不到要失敗（#2227）', () 
   });
 });
 
+describe('GET /api/meals 區間 —— 摘要讀不到要失敗（#2962）', () => {
+  // 原本 Promise.all 只取 data、丟掉 error：摘要讀失敗回 200＋「0 份便當，NT$ 0」
+  it.each([
+    ['摘要', 'id, ordered'],
+    ['明細', '*, students'],
+  ])('%s（meal_records）讀取失敗 → 500，不回 0 元', async (_label, failSelect) => {
+    const supabase = {
+      from(table: string) {
+        let select = '';
+        const proxy: Record<string, unknown> = new Proxy(
+          {},
+          {
+            get(_t, prop: string) {
+              if (prop === 'then')
+                return (ok: (v: unknown) => unknown) =>
+                  ok(
+                    table === 'meal_records' && select.startsWith(failSelect)
+                      ? { data: null, error: { message: 'boom' } }
+                      : { data: [], error: null, count: 0 },
+                  );
+              if (prop === 'maybeSingle' || prop === 'single')
+                return () => Promise.resolve({ data: null, error: null });
+              if (prop === 'select')
+                return (cols: string) => {
+                  select = cols;
+                  return proxy;
+                };
+              return () => proxy;
+            },
+          },
+        );
+        return proxy;
+      },
+    };
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', 'org-1');
+      set('userId', 'u1');
+      set('roles', ['admin']);
+      set('campusScope', null);
+      await next();
+    });
+    app.route('/', mealsRoute as unknown as Hono);
+    const res = await app.request('/?dateFrom=2026-06-01&dateTo=2026-06-30');
+    expect(res.status).toBe(500);
+  });
+});
+
 describe('GET /api/meals 單日 —— 沒課但有訂（#2924 A5）', () => {
   // 月總覽寫「勾了 4 份」、點進那天只看到 1 份：名單只列當天有課的，另外有餐記錄的學生看不到也改不了
   it('當天有餐記錄、但沒課的學生也在名單上（classNames 空陣列），帶著他的記錄', async () => {

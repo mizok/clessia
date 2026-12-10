@@ -34,6 +34,7 @@ import {
   RANGE_OPTIONS,
   monthDay,
   classOf,
+  NON_CLASS_GROUPS,
   filterByRange,
   groupByClass,
   isNewRecord,
@@ -154,7 +155,10 @@ export class GradesComponent implements OnInit {
   protected readonly latest = computed(
     () => this.records().find((r) => r.status === 'scored' && r.score !== null) ?? null,
   );
-  protected readonly classCount = computed(() => groupByClass(this.records()).length);
+  /** 「N 個班」只數真的班：學校段考、跨班考試不是班（#2962） */
+  protected readonly classCount = computed(
+    () => groupByClass(this.records()).filter((g) => !NON_CLASS_GROUPS.has(g.name)).length,
+  );
 
   constructor() {
     effect(() => {

@@ -232,7 +232,10 @@ describe('POST /api/parent-requests/enrollment/{id}/approve（#1726）', () => {
     h.approve.mockResolvedValue({ status: 'finance-required' });
     const { status, body } = await json(call({ permissions: ['manage_students'] }).res);
     expect(status).toBe(403);
-    expect(body.code).toBe('FINANCE_REQUIRED');
+    expect(body).toMatchObject({
+      error: '議價、免費或改第一張帳單金額需要財務權限',
+      code: 'FINANCE_REQUIRED',
+    });
   });
 
   it('pg 池不在 → 500，不退回沒有交易的寫法', async () => {
@@ -285,7 +288,11 @@ describe('POST /api/parent-requests/enrollment/{id}/approve（#1726）', () => {
     h.approve.mockResolvedValue({ status: 'amount-note-required', suggested: 1000 });
     const { status, body } = await json(call({ body: { ...BODY, amount: 900 } }).res);
     expect(status).toBe(400);
-    expect(body).toMatchObject({ code: 'AMOUNT_NOTE_REQUIRED', details: { suggested: 1000 } });
+    expect(body).toMatchObject({
+      error: '第一張帳單金額跟試算不同，要寫原因',
+      code: 'AMOUNT_NOTE_REQUIRED',
+      details: { suggested: 1000 },
+    });
   });
 
   it('交易丟例外 → 500，不是 404', async () => {
