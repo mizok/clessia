@@ -150,6 +150,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
 
   afterAll(async () => {
     if (!ctx.orgId) return;
+    // 作廢單的明細有觸發器擋刪 —— 清場用 replica 關掉觸發器（同 record-payments-batch.contract）
+    const db = await pool!.connect();
+    await db.query('BEGIN');
+    await db.query('SET LOCAL session_replication_role = replica');
     for (const sql of [
       'delete from payment_records where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
@@ -163,8 +167,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
       'delete from audit_logs where org_id = $1',
       'delete from organizations where id = $1',
     ]) {
-      await q(sql, [ctx.orgId]);
+      await db.query(sql, [ctx.orgId]);
     }
+    await db.query('COMMIT');
+    db.release();
   }, 120_000);
 
   const call = async (scope: 'all' | 'c1', method: string, path: string, body?: unknown) => {
@@ -363,7 +369,10 @@ run('#2493 帳單舊端點看分校範圍', () => {
     };
     type Body = {
       data: Inv[];
-      summary: { outstanding: number; byStatus: { unpaid: { count: number } } };
+      summary: {
+        outstanding: number;
+        byStatus: { unpaid: { count: number }; void: { count: number } };
+      };
     };
     let big = '';
     beforeAll(async () => {
@@ -386,16 +395,32 @@ run('#2493 帳單舊端點看分校範圍', () => {
           where org_id = $1 and student_id = $2 order by id limit 5`,
         [ctx.orgId, big],
       );
+      // 再一張作廢的（學費 777，金額獨一）：待繳不算它（#898），byStatus.void 數到它（審核 B3）
+      const voided = await one(
+        "insert into invoices (org_id, student_id, due_date) values ($1, $2, date '2026-01-10')",
+        [ctx.orgId, big],
+      );
+      await q(
+        `insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
+         values ($1, 'tuition', $2, 777, '2026-01-01')`,
+        [voided, fx.e2],
+      );
+      await q("update invoices set voided_at = now(), void_reason = '開錯' where id = $1", [
+        voided,
+      ]);
     }, 120_000);
 
-    it('205 張全回；summary.outstanding＝逐張（total − netPaid）加總', async () => {
+    it('206 張全回（含 1 張作廢）；summary.outstanding＝未作廢逐張（total − netPaid）加總', async () => {
       const res = await call('all', 'GET', `/student/${big}`);
       expect(res.status).toBe(200);
       const body = (await res.json()) as Body;
-      expect(body.data).toHaveLength(205);
-      const sum = body.data.reduce((a, i) => a + Math.max(0, i.total - i.netPaid), 0);
+      expect(body.data).toHaveLength(206);
+      const sum = body.data
+        .filter((i) => i.status !== 'void')
+        .reduce((a, i) => a + Math.max(0, i.total - i.netPaid), 0);
       expect(body.summary.outstanding).toBe(sum);
       expect(sum).toBe(205 * 100 - 5 * 40);
+      expect(body.summary.byStatus.void.count).toBe(1);
       expect(body.summary.byStatus.unpaid.count).toBe(
         body.data.filter((i) => i.status === 'unpaid').length,
       );
@@ -407,6 +432,7 @@ run('#2493 帳單舊端點看分校範圍', () => {
         outstanding: number;
       };
       expect(one.summary.outstanding).toBe(sep.outstanding);
+      expect(one.summary.outstanding).toBe(205 * 100 - 5 * 40);
     });
 
     it('受限 C1 看別校生：清單空、摘要 0（不透露）', async () => {

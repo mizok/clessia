@@ -132,6 +132,17 @@ describe('StudentBillingChapterComponent', () => {
     expect(summary()).toBe('NT$ 4,050 · 10/20 到期');
   });
 
+  // 審核 W1：帳單動過後 load() 重跑；重跑失敗不能留著上一次的待繳（摘要與 hero「收款 NT$ N」都讀它）
+  it('先成功待繳 500、重新載入失敗：待繳變未知（null），摘要寫載入失敗', () => {
+    setup([invoice({})], 500);
+    expect(fixture.componentInstance.totalOutstanding()).toBe(500);
+    service.forStudent.mockReturnValue(throwError(() => new Error('x')));
+    (fixture.componentInstance as unknown as { load: () => void }).load();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.totalOutstanding()).toBeNull();
+    expect(summary()).toBe('載入失敗');
+  });
+
   it('摘要列：逾期寫逾期天數', () => {
     setup([invoice({ dueDate: '2026-10-04' })], 4050);
     expect(summary()).toBe('NT$ 4,050 · 逾期 5 天');
