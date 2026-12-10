@@ -261,7 +261,7 @@ const AREAS = [
   {
     name: '系統設定',
     pages: ['admin/settings'],
-    routes: ['org-settings', 'grade-promotions'],
+    routes: ['org-settings', 'grade-promotions', 'setup-progress'],
     specs: ['admin/system/settings.md', 'admin/system/grade-promotion.md'],
   },
   {

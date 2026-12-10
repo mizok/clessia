@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-09-13
+updated: 2026-12-10
 ---
 
 # 系統設定（tab 殼）
@@ -35,6 +35,7 @@ updated: 2026-09-13
 | 分校 | `/admin/settings/campuses` | [[specs/sitemap/admin/settings-campuses]] |
 | 學校 | `/admin/settings/schools`  | [[specs/sitemap/admin/settings-schools]]  |
 | 科目 | `/admin/settings/subjects` | [[specs/sitemap/admin/settings-subjects]] |
+| 建置進度（12-10，排最後） | `/admin/settings/setup` | [[specs/sitemap/admin/settings-setup]] |
 | 一般 | `/admin/settings/general`  | [[specs/sitemap/admin/settings-general]]  |
 
 **`/admin/settings` 本身是 `redirectTo` 到 `campuses`** —— 打裸網址會停在
