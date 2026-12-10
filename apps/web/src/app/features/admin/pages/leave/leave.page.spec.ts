@@ -386,6 +386,47 @@ describe('LeavePage', () => {
       expect(params).toContainEqual(expect.objectContaining({ coverDate: '2026-04-10' }));
     });
 
+    // #2962 第 8 列：「全部 N」跟清單「共 N 筆」同一組篩選、同一次回應
+    describe('「全部 N」吃篩選', () => {
+      const tabAll = () => q('tab-all')!.textContent!.replace(/\s+/g, ' ').trim();
+
+      it('全部分頁選了課程：分頁數字＝清單回應的 total；另取的張數也帶同一組篩選', async () => {
+        component['setTab']('all');
+        vi.runAllTimers();
+        respond([rec({ id: 'a' }), rec({ id: 'b' })], 2);
+        leaveServiceMock.list.mockClear();
+        component['courseId'].set('course-1');
+        component['onFilterChange']();
+        vi.runAllTimers();
+        fixture.detectChanges();
+        expect(tabAll()).toBe('全部 2');
+
+        leaveServiceMock.list.mockClear();
+        component['loadCounts']();
+        const countCall = calls()
+          .map((c) => c[0])
+          .find((p) => p['pageSize'] === 1 && p['endFrom'] === undefined);
+        expect(countCall).toEqual(expect.objectContaining({ courseId: 'course-1' }));
+      });
+
+      it('篩選換了、新回應回來前：不顯示舊的數字', () => {
+        component['setTab']('all');
+        vi.runAllTimers();
+        respond([rec({ id: 'a' })], 7);
+        component['onFilterChange']();
+        vi.runAllTimers();
+        fixture.detectChanges();
+        expect(tabAll()).toBe('全部 7');
+
+        leaveServiceMock.list.mockReturnValue(NEVER);
+        component['classId'].set('class-1');
+        component['onFilterChange']();
+        vi.runAllTimers();
+        fixture.detectChanges();
+        expect(tabAll()).toBe('全部');
+      });
+    });
+
     it('切到「全部」：不帶 endFrom，依開始日由新到舊，並回到第一頁', () => {
       component['currentPage'].set(3);
       leaveServiceMock.list.mockClear();
