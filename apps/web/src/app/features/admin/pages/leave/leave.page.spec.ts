@@ -409,6 +409,19 @@ describe('LeavePage', () => {
         expect(countCall).toEqual(expect.objectContaining({ courseId: 'course-1' }));
       });
 
+      it('待處理分頁的清單 total 跟計數不同：「全部 N」仍是計數值，不被待處理的 total 蓋掉', () => {
+        respond([], 9);
+        component['loadCounts']();
+        fixture.detectChanges();
+        expect(tabAll()).toBe('全部 9');
+
+        respond([rec({ id: 'a' })], 3);
+        component['loadRecords']();
+        vi.runAllTimers();
+        fixture.detectChanges();
+        expect(tabAll()).toBe('全部 9');
+      });
+
       it('篩選換了、新回應回來前：不顯示舊的數字', () => {
         component['setTab']('all');
         vi.runAllTimers();
