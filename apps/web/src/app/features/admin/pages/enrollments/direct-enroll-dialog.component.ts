@@ -297,7 +297,7 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
               {{ error() ?? missingHint() }}
               @if (!error() && missingHint() === noPeriodHint && canSetPrice) {
                 <a
-                class="ml-1 font-semibold text-zinc-900 underline underline-offset-2"
+                class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
                 [href]="periodsTabUrl"
                 target="_blank"
                 rel="noopener"

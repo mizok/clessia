@@ -224,7 +224,7 @@ const ERROR_MESSAGES: Record<string, string> = {
                 這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立
                 @if (canSetPrice) {
                   <a
-                    class="ml-1 font-semibold text-zinc-900 underline underline-offset-2"
+                    class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
                     [href]="periodsTabUrl"
                     target="_blank"
                     rel="noopener"

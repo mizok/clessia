@@ -104,7 +104,7 @@ import { coveringPeriod, feeTemplateOptions } from '../fee-template-options.util
           {{ text }}
           @if (text === noPeriodHint && canOpenPeriods) {
             <a
-              class="ml-1 font-semibold text-zinc-900 underline underline-offset-2"
+              class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
               [href]="periodsTabUrl"
               target="_blank"
               rel="noopener"
