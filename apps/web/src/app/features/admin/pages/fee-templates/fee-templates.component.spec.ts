@@ -397,7 +397,7 @@ describe('FeeTemplatesComponent', () => {
       expect(page.periodMenuItems().find((i) => i.label === '刪除')?.danger).toBe(true);
     });
 
-    it('期制兩層：每個期制一個章節、期掛在自己期制底下；寫明「同一期制裡的期不重疊；不同期制互不影響」', () => {
+    it('期制兩層：每個期制一個章節、期掛在自己期制底下；寫明「同一期制裡的期不重疊；不同期制預設也不重疊（系統設定可打開）」（易用性第 2 線④）', () => {
       const exam = { ...CAL, id: 'cal-2', name: '會考衝刺制' };
       billingCalendars.list.mockReturnValue(of({ data: [CAL, exam] }));
       load(
@@ -409,7 +409,7 @@ describe('FeeTemplatesComponent', () => {
       );
       const r = root();
       expect(r.querySelector('[data-testid="period-rule"]')!.textContent).toContain(
-        '同一期制裡的期不重疊；不同期制互不影響',
+        '同一期制裡的期不重疊；不同期制預設也不重疊（系統設定可打開）',
       );
       const chapter = (id: string) => r.querySelector(`[data-calendar="${id}"]`)!;
       expect(chapter(CAL.id).querySelector('[data-period="p1"]')).not.toBeNull();

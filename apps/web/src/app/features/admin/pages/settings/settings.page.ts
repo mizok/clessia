@@ -30,6 +30,7 @@ import {
   type GradePromotionRevertResult,
 } from '@core/grade-promotions.service';
 import { GradePromotionDialogComponent } from './grade-promotion-dialog/grade-promotion-dialog.component';
+import { ToggleSwitchModule } from 'primeng/toggleswitch';
 
 @Component({
   selector: 'app-settings',
@@ -42,6 +43,7 @@ import { GradePromotionDialogComponent } from './grade-promotion-dialog/grade-pr
     TextareaModule,
     InputNumberModule,
     InputTextModule,
+    ToggleSwitchModule,
     LoadFailedComponent,
     RouterLink,
     DatePipe,
@@ -127,6 +129,7 @@ export class SettingsPage implements OnInit {
         s.leaveWaiverDays,
         s.invoiceReminderOffsets,
         s.paymentInfo,
+        s.allowCrossCalendarOverlap,
       ].some((v) => v !== undefined)
     );
   });
@@ -144,6 +147,8 @@ export class SettingsPage implements OnInit {
 
   /** #1732：連續請假可不收費的門檻。財務設定，同上 */
   protected leaveWaiverDaysValue = 3;
+  /** 不同期制的期可否重疊（易用性第 2 線④）。財務設定，跟繳費那組一起存 */
+  protected allowCrossCalendarOverlapValue = false;
 
   /**
    * #1660：家長繳費提醒時間點（負＝到期前、0＝當天、正＝逾期第 N 天）。同帳戶資訊：只在回應帶了這個 key
@@ -184,6 +189,7 @@ export class SettingsPage implements OnInit {
         this.paymentInfoValue = s.paymentInfo ?? '';
         this.billingReminderDaysValue = s.billingReminderDays ?? 14;
         this.leaveWaiverDaysValue = s.leaveWaiverDays ?? 3;
+        this.allowCrossCalendarOverlapValue = s.allowCrossCalendarOverlap ?? false;
         this.reminderOffsets.set(s.invoiceReminderOffsets ?? []);
         this.invoiceDueDaysValue = s.invoiceDueDays ?? 14;
         this.gradePromotionDayValue = this.toDisplayDay(s.gradePromotionMonthDay);
@@ -288,6 +294,8 @@ export class SettingsPage implements OnInit {
     if (s?.billingReminderDays !== undefined)
       input.billingReminderDays = this.billingReminderDaysValue;
     if (s?.leaveWaiverDays !== undefined) input.leaveWaiverDays = this.leaveWaiverDaysValue;
+    if (s?.allowCrossCalendarOverlap !== undefined)
+      input.allowCrossCalendarOverlap = this.allowCrossCalendarOverlapValue;
     this.savingFinanceBasics.set(true);
     this.orgSettingsService.updateSettings(input).subscribe({
       next: (saved) => {
@@ -295,6 +303,7 @@ export class SettingsPage implements OnInit {
         this.invoiceDueDaysValue = saved.invoiceDueDays ?? 14;
         this.billingReminderDaysValue = saved.billingReminderDays ?? 14;
         this.leaveWaiverDaysValue = saved.leaveWaiverDays ?? 3;
+        this.allowCrossCalendarOverlapValue = saved.allowCrossCalendarOverlap ?? false;
         this.savingFinanceBasics.set(false);
         this.messageService.add({
           severity: 'success',

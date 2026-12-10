@@ -469,6 +469,30 @@ describe('SettingsPage', () => {
     expect(bodyText()).not.toContain('連續請假可不收費');
   });
 
+  // 易用性第 2 線④（擁有者 12-10）：不同期制的期重疊預設不允許，開關在繳費那組
+  it('有 allowCrossCalendarOverlap → 畫開關（關著、寫清楚關掉會怎樣）；打開後儲存送 true', async () => {
+    orgSettingsServiceMock.getSettings.mockReturnValue(
+      of({ ...DAILY_CHECKIN, allowCrossCalendarOverlap: false }),
+    );
+    await setup();
+    const box = fixture.nativeElement.querySelector('[data-testid="cross-overlap"]') as HTMLElement;
+    expect(box.textContent).toContain('允許不同期制的期重疊');
+    expect(box.textContent).toContain('跟別的期制的期重疊會被擋下來');
+    expect((box.querySelector('input') as HTMLInputElement).checked).toBe(false);
+    component['allowCrossCalendarOverlapValue'] = true;
+    component['saveFinanceBasics']();
+    expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({
+      allowCrossCalendarOverlap: true,
+    });
+  });
+
+  it('回應裡沒有 allowCrossCalendarOverlap（沒有財務權限）→ 不畫、不送', async () => {
+    await setup();
+    expect(fixture.nativeElement.querySelector('[data-testid="cross-overlap"]')).toBeNull();
+    component['saveFinanceBasics']();
+    expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({});
+  });
+
   // #1660（#1626 Q2）：家長繳費提醒時間點
   describe('家長繳費提醒（#1660）', () => {
     const WITH_FINANCE: OrgSettings = { ...DAILY_CHECKIN, invoiceReminderOffsets: [-3, 0, 1, 7] };

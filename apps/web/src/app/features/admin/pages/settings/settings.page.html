@@ -190,6 +190,24 @@
               </label>
             }
           </div>
+          <!-- 易用性第 2 線④（擁有者 12-10）：預設關；建期撞到別期制的期，API 的 400 會叫人來這裡開 -->
+          @if (settings()?.allowCrossCalendarOverlap !== undefined) {
+            <div class="mt-4 flex max-w-[640px] flex-col gap-1" data-testid="cross-overlap">
+              <label
+                for="settings-cross-overlap"
+                class="flex cursor-pointer items-center gap-2 text-sm font-semibold text-zinc-700"
+              >
+                <p-toggleswitch
+                  inputId="settings-cross-overlap"
+                  [(ngModel)]="allowCrossCalendarOverlapValue"
+                />
+                允許不同期制的期重疊
+              </label>
+              <small class="text-sm text-zinc-600"
+                >關著：新增或改期的日期時，跟別的期制的期重疊會被擋下來。打開：可以重疊，每個期制只收自己方案的報名，不會收兩次。已經重疊的期不受影響。</small
+              >
+            </div>
+          }
           <div class="mt-4 flex">
             <p-button
               label="儲存"

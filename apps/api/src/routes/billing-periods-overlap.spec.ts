@@ -36,8 +36,20 @@ async function call(
   path: string,
   body: Row,
   periods: Row[] = [existing()],
+  allowCrossCalendarOverlap = true,
 ) {
-  const db = createMultiOrgDb({ billing_calendars: calendars, billing_periods: periods });
+  const db = createMultiOrgDb({
+    organizations: [
+      { id: 'org-1', allow_cross_calendar_overlap: allowCrossCalendarOverlap },
+      { id: 'org-2', allow_cross_calendar_overlap: false },
+    ],
+    billing_calendars: calendars,
+    // 跨期制的 400 訊息要期制名：假 DB 不做 embed，列上直接帶 billing_calendars(name)
+    billing_periods: periods.map((p) => ({
+      billing_calendars: { name: calendars.find((c) => c.id === p['calendar_id'])?.name ?? null },
+      ...p,
+    })),
+  });
   const app = new Hono();
   app.use('/api/*', async (c, next) => {
     const ctx = c as unknown as { set: (k: string, v: unknown) => void };
@@ -56,7 +68,7 @@ async function call(
   return { status: res.status, body: (await res.json()) as Row, rows: db.rows('billing_periods') };
 }
 
-const create = (over: Row, periods?: Row[]) =>
+const create = (over: Row, periods?: Row[], allowCross = true) =>
   call(
     'POST',
     '',
@@ -68,6 +80,7 @@ const create = (over: Row, periods?: Row[]) =>
       ...over,
     },
     periods,
+    allowCross,
   );
 
 describe('POST /api/billing-periods：同期制不得重疊', () => {
@@ -156,5 +169,62 @@ describe('PUT /api/billing-periods/:id：改日期撞到同期制的期', () => 
     ];
     const res = await call('PUT', `/${UP}`, { name: '改名' }, overlapping);
     expect(res.status).toBe(200);
+  });
+});
+
+/**
+ * 易用性第 2 線④（擁有者 12-10）：不同期制的期重疊預設不允許 —— 機構設定
+ * `allow_cross_calendar_overlap` 關（預設）時建期／改日期撞到別期制的期回 400，講人話＋去哪裡開；
+ * 開著照舊可以。既有已重疊的期不動（只改名不檢查）。
+ */
+describe('不同期制的期重疊：跟機構開關走', () => {
+  it('開關關著（預設）：建期撞到別期制的期 → 400 CROSS_CALENDAR_OVERLAP，說撞到哪個期制哪一期、去哪裡開，沒有寫入', async () => {
+    const res = await create({ calendarId: EXAM, startDate: '2026-03-01' }, undefined, false);
+    expect([res.status, res.body['code']]).toEqual([400, 'CROSS_CALENDAR_OVERLAP']);
+    expect(res.body['error']).toBe(
+      '跟「國中部學期制」的「2026 上學期」（2026-02-01 ～ 2026-08-31）重疊。不同期制的期預設不能重疊；真的要重疊，請到「系統設定 › 繳費」打開「允許不同期制的期重疊」',
+    );
+    expect(res.rows).toHaveLength(1);
+  });
+
+  it('開關關著：不重疊照常建；相鄰（隔天開始）也可以', async () => {
+    const res = await create({ calendarId: EXAM, startDate: '2026-09-01' }, undefined, false);
+    expect(res.status).toBe(201);
+  });
+
+  it('開關開著：建期跟別期制重疊 → 可以（同期制仍 409）', async () => {
+    const ok = await create({ calendarId: EXAM, startDate: '2026-03-01' }, undefined, true);
+    expect(ok.status).toBe(201);
+    const same = await create({ startDate: '2026-03-01' }, undefined, true);
+    expect([same.status, same.body['code']]).toEqual([409, 'OVERLAP']);
+  });
+
+  it('開關關著：改日期撞到別期制的期 → 400、日期沒變；只改名不檢查（既有重疊不動）', async () => {
+    const both = [
+      existing(),
+      existing({
+        id: DOWN,
+        calendar_id: EXAM,
+        name: '衝刺期',
+        start_date: '2026-09-01',
+        end_date: '2026-12-31',
+      }),
+    ];
+    const moved = await call('PUT', `/${UP}`, { endDate: '2026-09-15' }, both, false);
+    expect([moved.status, moved.body['code']]).toEqual([400, 'CROSS_CALENDAR_OVERLAP']);
+    expect(moved.rows.find((r) => r['id'] === UP)!['end_date']).toBe('2026-08-31');
+
+    const already = [existing(), existing({ id: DOWN, calendar_id: EXAM, name: '衝刺期' })];
+    const renamed = await call('PUT', `/${UP}`, { name: '改名' }, already, false);
+    expect(renamed.status).toBe(200);
+  });
+
+  it('別機構的期不算（別家的開關、別家的期都不影響）', async () => {
+    const res = await create(
+      { calendarId: EXAM, startDate: '2026-03-01' },
+      [existing({ org_id: 'org-2' })],
+      false,
+    );
+    expect(res.status).toBe(201);
   });
 });
