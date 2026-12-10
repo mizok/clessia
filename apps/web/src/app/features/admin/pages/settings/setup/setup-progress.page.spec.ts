@@ -88,7 +88,7 @@ describe('建置進度頁', () => {
   });
 
   it('只有學校、人員可以略過；按了存起來、狀態變「已略過」、算進完成數', () => {
-    const { buttons, fixture, api, status, el } = render(progress(KEYS.slice(0, 4)));
+    const { buttons, fixture, api, status, el, step } = render(progress(KEYS.slice(0, 4)));
     expect(buttons('schools')).toEqual(['新增學校', '略過']);
     expect(buttons('staff')).toEqual(['新增人員', '略過']);
     expect(buttons('students')).toEqual(['匯入學生與家長']);
@@ -99,6 +99,10 @@ describe('建置進度頁', () => {
     fixture.detectChanges();
     expect(api.setSkipped).toHaveBeenCalledWith('schools', true);
     expect(status('schools')).toBe('已略過');
+    // 略過的步驟不算「下一步」：跳到人員（審核席 #2970 P1）
+    expect(status('staff')).toBe('下一步');
+    expect(step('schools').getAttribute('aria-current')).toBeNull();
+    expect(step('staff').getAttribute('aria-current')).toBe('step');
     expect(buttons('schools')).toEqual(['取消略過']);
     expect(el.querySelector('[data-testid="setup-lede"]')!.textContent).toContain(
       '已完成 5 / 8 步',
