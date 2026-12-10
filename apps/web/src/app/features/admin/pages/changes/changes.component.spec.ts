@@ -405,6 +405,55 @@ describe('ChangesComponent', () => {
     expect(h1()).toBe('8月6則異動，停課3堂。');
   });
 
+  it('開場標題：換月份／換分校後新回應回來前退回頁名，回來才換新數；篩選不清', async () => {
+    await setup();
+    const h1 = () => fixture.nativeElement.querySelector('h1').textContent.replace(/\s+/g, '');
+    const label = RoutesCatalog.ADMIN_CHANGES.label.replace(/\s+/g, '');
+    listChangesMock.mockReturnValue(
+      of({
+        data: [entry()],
+        meta: { ...META, total: 6, monthTotal: 6, monthCancelledSessions: 3 },
+      }),
+    );
+    component['onMonthChange']('2026-07');
+    fixture.detectChanges();
+    expect(h1()).toBe('7月6則異動，停課3堂。');
+
+    // 換月份：新回應還沒回來
+    let pending = new Subject<unknown>();
+    listChangesMock.mockReturnValue(pending);
+    component['onMonthChange']('2026-08');
+    fixture.detectChanges();
+    expect(h1()).toBe(label);
+    pending.next({
+      data: [entry()],
+      meta: { ...META, total: 2, monthTotal: 2, monthCancelledSessions: 1 },
+    });
+    pending.complete();
+    fixture.detectChanges();
+    expect(h1()).toBe('8月2則異動，停課1堂。');
+
+    // 換分校：同上
+    pending = new Subject<unknown>();
+    listChangesMock.mockReturnValue(pending);
+    TestBed.inject(CampusContextService).select('campus-1');
+    fixture.detectChanges();
+    expect(h1()).toBe(label);
+    pending.next({
+      data: [entry()],
+      meta: { ...META, total: 1, monthTotal: 1, monthCancelledSessions: 0 },
+    });
+    pending.complete();
+    fixture.detectChanges();
+    expect(h1()).toBe('8月1則異動，停課0堂。');
+
+    // 篩選：還沒回來時開場照舊（開場不隨篩選）
+    listChangesMock.mockReturnValue(new Subject<unknown>());
+    component['onChangeTypeChange']('substitute');
+    fixture.detectChanges();
+    expect(h1()).toBe('8月1則異動，停課0堂。');
+  });
+
   it('開場標題：讀取失敗時退回頁名，不留上一次的數字', async () => {
     await setup();
     listChangesMock.mockReturnValue(throwError(() => new Error('boom')));

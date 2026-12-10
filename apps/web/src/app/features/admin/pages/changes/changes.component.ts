@@ -130,14 +130,27 @@ export class ChangesComponent {
     // 初次載入在下面；這裡只管之後頂欄換分校
     toObservable(this.campusId)
       .pipe(skip(1), takeUntilDestroyed())
-      .subscribe(() => this.resetToFirstPage());
+      .subscribe(() => {
+        this.clearMonthSummary();
+        this.resetToFirstPage();
+      });
 
     this.load();
   }
 
   protected onMonthChange(value: string): void {
     this.month.set(value);
+    this.clearMonthSummary();
     this.resetToFirstPage();
+  }
+
+  /**
+   * 換月份／分校：開場的數字屬於上一個範圍，新回應回來前退回頁名，不能顯示「新月份＋舊數字」
+   * （single-source-numbers 第 5 條）。篩選、搜尋、翻頁不清 —— 開場本來就不隨它們變，清了只會閃頁名
+   */
+  private clearMonthSummary(): void {
+    this.monthTotal.set(null);
+    this.monthCancelled.set(null);
   }
 
   protected onChangeTypeChange(value: string | null): void {
