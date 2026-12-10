@@ -159,7 +159,7 @@ describe('SubjectManagerComponent', () => {
         '[data-testid="fill-common-subjects"] button',
       );
 
-    it('中途失敗後清單不空，仍有〔補上常見科目〕；再按只建缺的，不重建已有的', async () => {
+    it('中途失敗後出〔補上常見科目〕；再按只建缺的，補完消失——之後刪掉一個也不再出現', async () => {
       const f = await emptyFixture();
       let i = 0;
       subjectsServiceMock.create
@@ -181,6 +181,15 @@ describe('SubjectManagerComponent', () => {
       expect(names).toHaveLength(12);
       expect(names).not.toContain('國語');
       expect(fillButton(f)).toBeNull();
+
+      // 補完後照提示刪掉用不到的：鈕不回來（不能靠「缺常見科目」判斷）
+      (
+        f.componentInstance as unknown as {
+          subjects: { update: (fn: (l: Subject[]) => Subject[]) => void };
+        }
+      ).subjects.update((l) => l.filter((x) => x.name !== '作文'));
+      f.detectChanges();
+      expect(fillButton(f)).toBeNull();
     });
 
     it('建完：通知外層重讀科目（invalidate＋changed），訊息的數字是實際建的筆數', async () => {
@@ -190,7 +199,7 @@ describe('SubjectManagerComponent', () => {
       const { invalidate, emitted } = watch(f);
       let i = 10;
       subjectsServiceMock.create.mockImplementation((name: string) => created(name, i++));
-      fillButton(f)!.click();
+      (f.componentInstance as unknown as { loadCommonSubjects: () => void }).loadCommonSubjects();
       f.detectChanges();
 
       expect(subjectsServiceMock.create).toHaveBeenCalledTimes(11);
@@ -211,6 +220,12 @@ describe('SubjectManagerComponent', () => {
       expect(invalidate).toHaveBeenCalledWith('subjects');
       expect(emitted.at(-1)!.map((s) => s.name)).toEqual(['國語']);
       expect((f.componentInstance as unknown as Internals).loadingCommon()).toBe(false);
+    });
+
+    it('有科目、缺常見科目但沒載入失敗過（例：刪掉用不到的）：不出〔補上常見科目〕', async () => {
+      const have = { id: 'h-0', name: '國語', sortOrder: 0, courseCount: 0, academyExamCount: 0 };
+      const f = await emptyFixture([have]);
+      expect(fillButton(f)).toBeNull();
     });
 
     it('依序建：前一個還沒回來，不送下一個（後端用筆數當排序）', async () => {

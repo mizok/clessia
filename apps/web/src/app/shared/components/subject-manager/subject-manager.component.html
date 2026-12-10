@@ -145,8 +145,8 @@
           </div>
         }
 
-        @if (subjects().length > 0 && missingCommon().length > 0) {
-          <!-- 已有科目但還缺常見的（例：上次載到一半失敗）：留一顆補上的鈕 -->
+        @if (commonLoadFailed() && missingCommon().length > 0) {
+          <!-- 這次載入中途失敗：留一顆補上的鈕（「再按一次會從缺的補上」）；補完就消失 -->
           <p-button
             styleClass="mt-3"
             [label]="'補上常見科目（還缺 ' + missingCommon().length + ' 個）'"

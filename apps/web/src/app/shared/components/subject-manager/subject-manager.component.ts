@@ -261,8 +261,10 @@ export class SubjectManagerComponent implements OnInit, OnDestroy {
   /** 國小、國中補習班常見科目（易用性策略 ⑤）：一鍵建好，用不到的逐筆刪（沒被課程用到的都能刪） */
   protected readonly commonSubjects = COMMON_SUBJECTS;
   protected readonly loadingCommon = signal(false);
+  /** 這次載入中途失敗：才留〔補上常見科目〕。不看「缺常見科目」——照提示刪掉用不到的之後鈕會常駐、按了又建回來 */
+  protected readonly commonLoadFailed = signal(false);
 
-  /** 還沒建的常見科目：中途失敗後清單不空，鈕要靠這個留著（「再按一次會從缺的補上」才做得到） */
+  /** 還沒建的常見科目（重按時只建這些；鈕上的「還缺 N 個」） */
   protected readonly missingCommon = computed(() =>
     COMMON_SUBJECTS.filter((n) => !this.subjects().some((s) => s.name === n)),
   );
@@ -287,6 +289,7 @@ export class SubjectManagerComponent implements OnInit, OnDestroy {
         },
         error: () => {
           this.loadingCommon.set(false);
+          this.commonLoadFailed.set(true);
           this.refData.invalidate('subjects');
           this.changed.emit(this.subjects());
           this.showNotice({
@@ -297,6 +300,7 @@ export class SubjectManagerComponent implements OnInit, OnDestroy {
         },
         complete: () => {
           this.loadingCommon.set(false);
+          this.commonLoadFailed.set(false);
           this.refData.invalidate('subjects');
           this.changed.emit(this.subjects());
           this.showNotice({
