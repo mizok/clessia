@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Injectable, inject, signal } from '@angular/core';
+import { Observable, tap } from 'rxjs';
 import { environment } from '@env/environment';
 
 export interface Campus {
@@ -92,6 +92,13 @@ export interface UpdateCampusInput {
 })
 export class CampusesService {
   private readonly http = inject(HttpClient);
+  /**
+   * 寫入成功（新增、修改、刪除）就 +1：設定殼的標題與分頁筆數靠它重抓，不等切分頁（#2962 第 18 列）
+   */
+  private readonly _changed = signal(0);
+  readonly changed = this._changed.asReadonly();
+  private readonly bump = <T>() => tap<T>(() => this._changed.update((n) => n + 1));
+
   private readonly baseUrl = environment.apiUrl;
   private readonly endpoint = `${this.baseUrl}/api/campuses`;
 
@@ -111,15 +118,15 @@ export class CampusesService {
   }
 
   create(input: CreateCampusInput): Observable<{ data: Campus }> {
-    return this.http.post<{ data: Campus }>(this.endpoint, input);
+    return this.http.post<{ data: Campus }>(this.endpoint, input).pipe(this.bump());
   }
 
   update(id: string, input: UpdateCampusInput): Observable<{ data: Campus }> {
-    return this.http.put<{ data: Campus }>(`${this.endpoint}/${id}`, input);
+    return this.http.put<{ data: Campus }>(`${this.endpoint}/${id}`, input).pipe(this.bump());
   }
 
   delete(id: string): Observable<{ success: boolean }> {
-    return this.http.delete<{ success: boolean }>(`${this.endpoint}/${id}`);
+    return this.http.delete<{ success: boolean }>(`${this.endpoint}/${id}`).pipe(this.bump());
   }
 
   listClassrooms(campusId: string): Observable<{ data: Classroom[] }> {

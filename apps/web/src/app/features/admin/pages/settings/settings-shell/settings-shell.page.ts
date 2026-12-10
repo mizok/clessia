@@ -1,7 +1,7 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterOutlet, NavigationEnd } from '@angular/router';
-import { filter, map, startWith } from 'rxjs';
+import { filter, map, merge, skip, startWith } from 'rxjs';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 
 import { CampusesService, type Campus } from '@core/campuses.service';
@@ -92,9 +92,14 @@ export class SettingsShellPage {
   });
 
   constructor() {
-    // 每次切分頁重抓：在分校／學校／科目分頁新增、停用之後，標題與筆數跟著對
-    // ponytail: 三支輕量清單一起重抓；分頁裡的寫入改成通知殼之前，這樣最省事
-    this.navEnd.pipe(startWith(null), takeUntilDestroyed()).subscribe(() => this.loadSummary());
+    // 切分頁重抓；分頁裡新增、修改、停用、刪除成功（三支服務的 changed）也重抓 —— 不然 h1 的分校數、
+    // 分頁筆數停在寫入前（#2962 第 18 列）
+    const written = computed(
+      () => this.campusesApi.changed() + this.schoolsApi.changed() + this.subjectsApi.changed(),
+    );
+    merge(this.navEnd.pipe(startWith(null)), toObservable(written).pipe(skip(1)))
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => this.loadSummary());
   }
 
   protected count(tab: string): number | null {
