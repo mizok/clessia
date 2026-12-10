@@ -91,6 +91,40 @@ describe('CampusesPage', () => {
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('載入失敗');
   });
 
+  it('建好第一間分校：提示下一步是科目，連到科目分頁；之後再建不提示', () => {
+    const el = () => fixture.nativeElement as HTMLElement;
+    const close = (c: unknown) =>
+      (component as unknown as { onCampusFormClosed: (c: unknown) => void }).onCampusFormClosed(c);
+    close({ id: 'c1', name: '總校' });
+    fixture.detectChanges();
+    const tip = el().querySelector('[data-testid="first-campus-tip"]')!;
+    expect(tip.textContent).toContain('下一步是科目');
+    expect(tip.querySelector('a')!.getAttribute('href')).toBe('/admin/settings/subjects');
+
+    // 已經有分校時再建：不提示
+    const other = TestBed.createComponent(CampusesPage);
+    (other.componentInstance as unknown as { summary: { set: (v: unknown) => void } }).summary.set({
+      total: 1,
+      activeCount: 1,
+      inactiveCount: 0,
+    });
+    (
+      other.componentInstance as unknown as { onCampusFormClosed: (c: unknown) => void }
+    ).onCampusFormClosed({ id: 'c2' });
+    other.detectChanges();
+    expect(
+      (other.nativeElement as HTMLElement).querySelector('[data-testid="first-campus-tip"]'),
+    ).toBeNull();
+  });
+
+  it('分校表單取消（沒有建）：不提示下一步', () => {
+    (component as unknown as { onCampusFormClosed: (c: unknown) => void }).onCampusFormClosed(null);
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="first-campus-tip"]'),
+    ).toBeNull();
+  });
+
   it('沒有分校：說為什麼從這裡開始、給〔新增分校〕與「看建置順序」', async () => {
     vi.spyOn(TestBed.inject(AuthService), 'hasPermission').mockReturnValue(true);
     fixture = TestBed.createComponent(CampusesPage);

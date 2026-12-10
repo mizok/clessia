@@ -268,8 +268,14 @@ export class CampusesPage implements OnInit {
     this.campusForm().open(campus);
   }
 
+  /** 剛建好第一間分校：提示下一步（科目）。只在這次開頁看得到，不存 */
+  protected readonly firstCampusTip = signal(false);
+
   protected onCampusFormClosed(saved: Campus | null): void {
-    if (saved) this.loadCampuses({ rows: true });
+    if (!saved) return;
+    // 存之前一間都沒有（summary 還是重抓前的）＝這是第一間
+    if (this.summary().total === 0) this.firstCampusTip.set(true);
+    this.loadCampuses({ rows: true });
   }
 
   /** 教室對話框（#1314 SE3）。有改過才重抓（安靜重抓：列上的教室數） */

@@ -1,8 +1,10 @@
+import { concatMap, from } from 'rxjs';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { NgTemplateOutlet } from '@angular/common';
 import {
   afterNextRender,
   Component,
+  computed,
   ElementRef,
   inject,
   Injector,
@@ -37,6 +39,23 @@ interface SubjectManagerNotice {
   readonly summary: string;
   readonly detail: string;
 }
+
+/** 國小＋國中常見科目，順序照課表上常見的排法 */
+export const COMMON_SUBJECTS = [
+  '國語',
+  '國文',
+  '英文',
+  '數學',
+  '自然',
+  '社會',
+  '理化',
+  '生物',
+  '地科',
+  '歷史',
+  '地理',
+  '公民',
+  '作文',
+] as const;
 
 @Component({
   selector: 'app-subject-manager',
@@ -237,6 +256,60 @@ export class SubjectManagerComponent implements OnInit, OnDestroy {
         },
       });
     });
+  }
+
+  /** 國小、國中補習班常見科目（易用性策略 ⑤）：一鍵建好，用不到的逐筆刪（沒被課程用到的都能刪） */
+  protected readonly commonSubjects = COMMON_SUBJECTS;
+  protected readonly loadingCommon = signal(false);
+  /** 這次載入中途失敗：才留〔補上常見科目〕。不看「缺常見科目」——照提示刪掉用不到的之後鈕會常駐、按了又建回來 */
+  protected readonly commonLoadFailed = signal(false);
+
+  /** 還沒建的常見科目（重按時只建這些；鈕上的「還缺 N 個」） */
+  protected readonly missingCommon = computed(() =>
+    COMMON_SUBJECTS.filter((n) => !this.subjects().some((s) => s.name === n)),
+  );
+
+  /**
+   * 依序建（不並行）：後端用目前筆數當 sort_order，並行會撞成同一個順序。
+   * 已經有的名字跳過；中途失敗就停，已建的留著（重按會從缺的補）。
+   */
+  protected loadCommonSubjects(): void {
+    const missing = this.missingCommon();
+    if (missing.length === 0) return;
+    let created = 0;
+    this.loadingCommon.set(true);
+    from(missing)
+      .pipe(concatMap((name) => this.subjectsService.create(name)))
+      .subscribe({
+        next: (res) => {
+          created++;
+          this.viewTransition(() => this.subjects.update((list) => [...list, res.data]), {
+            rows: true,
+          });
+        },
+        error: () => {
+          this.loadingCommon.set(false);
+          this.commonLoadFailed.set(true);
+          this.refData.invalidate('subjects');
+          this.changed.emit(this.subjects());
+          this.showNotice({
+            severity: 'error',
+            summary: '沒有載完',
+            detail: '有些科目沒有建到，再按一次會從缺的補上',
+          });
+        },
+        complete: () => {
+          this.loadingCommon.set(false);
+          this.commonLoadFailed.set(false);
+          this.refData.invalidate('subjects');
+          this.changed.emit(this.subjects());
+          this.showNotice({
+            severity: 'success',
+            summary: `已載入 ${created} 個科目`,
+            detail: '用不到的按垃圾桶刪掉',
+          });
+        },
+      });
   }
 
   protected addSubject(): void {

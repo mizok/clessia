@@ -126,9 +126,37 @@
         }
 
         @if (subjects().length === 0) {
-          <p class="subject-manager__empty px-0 py-4 text-center text-[0.875rem] text-zinc-500">
-            尚無科目，請新增
-          </p>
+          <!-- 三要素（12-10）：為什麼要有科目、第一個動作（載入常見科目），也可以自己打 -->
+          <div
+            class="subject-manager__empty flex flex-col items-start gap-3 py-4"
+            data-testid="subjects-empty"
+          >
+            <p class="m-0 max-w-[64ch] text-base text-zinc-700">
+              還沒有科目。每門課程都要掛一個科目，可以先載入國小、國中常見的科目，用不到的再刪；也可以在下面自己打。
+            </p>
+            <p class="m-0 text-sm text-zinc-600">{{ commonSubjects.join('、') }}</p>
+            <p-button
+              label="載入常見科目"
+              icon="pi pi-download"
+              data-testid="load-common-subjects"
+              [loading]="loadingCommon()"
+              (onClick)="loadCommonSubjects()"
+            />
+          </div>
+        }
+
+        @if (commonLoadFailed() && missingCommon().length > 0) {
+          <!-- 這次載入中途失敗：留一顆補上的鈕（「再按一次會從缺的補上」）；補完就消失 -->
+          <p-button
+            styleClass="mt-3"
+            [label]="'補上常見科目（還缺 ' + missingCommon().length + ' 個）'"
+            icon="pi pi-download"
+            severity="secondary"
+            [text]="true"
+            data-testid="fill-common-subjects"
+            [loading]="loadingCommon()"
+            (onClick)="loadCommonSubjects()"
+          />
         }
 
         <!-- Add new：A6 `.addrow`（輸入框 `.acset__in` 40 高、zinc-300 框；鈕是 `.btn` 白底框 13px／600、0 16px）。
