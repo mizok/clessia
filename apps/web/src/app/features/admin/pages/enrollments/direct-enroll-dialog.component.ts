@@ -418,19 +418,14 @@ export class DirectEnrollDialogComponent {
   /** 唯讀的首期試算；金額只由伺服器算（堂數制不按比例＝方案金額） */
   protected readonly firstPeriodText = computed(() => {
     if (!this.feeTemplateId()) return null;
-    if (this.agreed() === 0) return '首期 NT$0：開一張 0 元的帳單，直接繳清，原因寫在明細上';
+    if (this.agreed() === 0) return '第一張帳單 NT$0：開一張 0 元的帳單，直接繳清，原因寫在明細上';
     if (this.mode() === 'session_pack') {
       const t = this.templates().find((x) => x.id === this.feeTemplateId());
-      return t ? `首期 NT$${t.amount.toLocaleString()}（堂數制不按比例）` : null;
+      return t ? `第一張帳單 NT$${t.amount.toLocaleString()}（堂數制不按比例）` : null;
     }
     const p = this.preview();
     if (!p) return null;
-    // #2924 A13：API 寫「…比例試算，可調整」；沒財務權限就沒有可調的欄位，同批次報名改寫照方案價
-    const note =
-      p.note && !this.canSetPrice
-        ? p.note.replace('，比例試算，可調整', '，照方案價按天數比例試算')
-        : p.note;
-    return `首期 NT$${p.amount.toLocaleString()}${note ? `（${note}）` : ''}`;
+    return `第一張帳單 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
   });
 
   protected readonly missingHint = computed(() => {
