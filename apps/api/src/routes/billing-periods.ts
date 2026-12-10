@@ -91,6 +91,55 @@ async function findOverlappingPeriod(
   return { overlap: row ?? null };
 }
 
+/**
+ * 別的期制裡跟這段日期重疊的期（易用性第 2 線④，擁有者 12-10）—— 機構設定
+ * `allow_cross_calendar_overlap` 關著（預設）才查；開著回 null。兩端都含、排除自己。
+ * 既有已重疊的期不動：只在建期、改日期時擋。
+ */
+async function findCrossCalendarOverlap(
+  supabase: AppEnv['Variables']['supabase'],
+  orgId: string,
+  p: { calendarId: string; startDate: string; endDate: string; excludeId?: string },
+) {
+  const { data: org, error: orgError } = await supabase
+    .from('organizations')
+    .select('allow_cross_calendar_overlap')
+    .eq('id', orgId)
+    .single();
+  if (orgError) return { error: orgError };
+  if (org?.['allow_cross_calendar_overlap'] === true) return { overlap: null };
+  let query = supabase
+    .from('billing_periods')
+    .select('name, start_date, end_date, billing_calendars(name)')
+    .eq('org_id', orgId)
+    .neq('calendar_id', p.calendarId)
+    .lte('start_date', p.endDate)
+    .gte('end_date', p.startDate);
+  if (p.excludeId) query = query.neq('id', p.excludeId);
+  const { data, error } = await query.order('start_date', { ascending: true }).limit(1);
+  if (error) return { error };
+  const row = (
+    (data ?? []) as unknown as Array<{
+      name: string;
+      start_date: string;
+      end_date: string;
+      billing_calendars: { name: string } | null;
+    }>
+  )[0];
+  return { overlap: row ?? null };
+}
+
+/** 400 的訊息：撞到哪個期制的哪一期，下一步去哪裡開 */
+export function crossCalendarOverlapMessage(row: {
+  name: string;
+  start_date: string;
+  end_date: string;
+  billing_calendars: { name: string } | null;
+}) {
+  const cal = row.billing_calendars?.name ?? '另一個期制';
+  return `跟「${cal}」的「${row.name}」（${row.start_date} ～ ${row.end_date}）重疊。不同期制的期預設不能重疊；真的要重疊，請到「系統設定 › 繳費」打開「允許不同期制的期重疊」`;
+}
+
 /** 409 的訊息：說撞到哪一期（名字＋日期），前端原樣顯示在日期欄下 */
 export function overlapMessage(row: { name: string; start_date: string; end_date: string }) {
   return `跟同一期制的「${row.name}」（${row.start_date} ～ ${row.end_date}）重疊。同一期制裡的期不能重疊`;
@@ -413,7 +462,10 @@ app.openapi(
         description: '名稱重複，或跟同期制的期重疊（code OVERLAP）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
-      400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      400: {
+        description: '驗證錯誤，或跟別的期制的期重疊而機構沒開允許（code CROSS_CALENDAR_OVERLAP）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       500: { description: 'DB 錯誤', content: { 'application/json': { schema: ErrorSchema } } },
     },
   }),
@@ -439,6 +491,14 @@ app.openapi(
     if (clash.error) return c.json({ error: '查詢收費期間失敗', code: 'DB_ERROR' }, 500);
     if (clash.overlap)
       return c.json({ error: overlapMessage(clash.overlap), code: 'OVERLAP' }, 409);
+    const cross = await findCrossCalendarOverlap(supabase, orgId, body);
+    if (cross.error) return c.json({ error: '查詢收費期間失敗', code: 'DB_ERROR' }, 500);
+    if (cross.overlap) {
+      return c.json(
+        { error: crossCalendarOverlapMessage(cross.overlap), code: 'CROSS_CALENDAR_OVERLAP' },
+        400,
+      );
+    }
 
     const { data, error } = await supabase
       .from('billing_periods')
@@ -494,7 +554,11 @@ app.openapi(
         description: '成功',
         content: { 'application/json': { schema: z.object({ data: BillingPeriodSchema }) } },
       },
-      400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      400: {
+        description:
+          '驗證錯誤，或改日期後跟別的期制的期重疊而機構沒開允許（code CROSS_CALENDAR_OVERLAP）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
         description: '名稱重複，或跟同期制的期重疊（code OVERLAP）',
@@ -539,6 +603,19 @@ app.openapi(
       if (clash.error) return c.json({ error: '查詢收費期間失敗', code: 'DB_ERROR' }, 500);
       if (clash.overlap) {
         return c.json({ error: overlapMessage(clash.overlap), code: 'OVERLAP' }, 409);
+      }
+      const cross = await findCrossCalendarOverlap(supabase, orgId, {
+        calendarId: existing['calendar_id'] as string,
+        startDate,
+        endDate,
+        excludeId: id,
+      });
+      if (cross.error) return c.json({ error: '查詢收費期間失敗', code: 'DB_ERROR' }, 500);
+      if (cross.overlap) {
+        return c.json(
+          { error: crossCalendarOverlapMessage(cross.overlap), code: 'CROSS_CALENDAR_OVERLAP' },
+          400,
+        );
       }
     }
 
