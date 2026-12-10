@@ -248,11 +248,15 @@ export class ExamsComponent implements OnInit {
    * `currentRows` 設成 `[]`，於是失敗與「查無資料」在狀態上完全相同（#788）。
    */
   protected readonly loadFailed = signal(false);
-  protected readonly academyTodoCount = signal(0);
+  /**
+   * 補習班考試的待登錄數。null＝還不知道（讀取中、換分校後新回應還沒回來、讀取失敗）——
+   * 不能當 0，0 會讓開場說「成績都登完了」（#2964）
+   */
+  protected readonly academyTodoCount = signal<number | null>(null);
   /** 一筆都沒有（高） */
-  protected readonly academyTodoNone = signal(0);
+  protected readonly academyTodoNone = signal<number | null>(null);
   /** 登到一半（低）。school 沒有這一級 */
-  protected readonly academyTodoPartial = signal(0);
+  protected readonly academyTodoPartial = signal<number | null>(null);
   protected readonly schoolTodoCount = signal(0);
 
   // Filters
@@ -490,21 +494,21 @@ export class ExamsComponent implements OnInit {
   private loadAcademyTodoCount(campusId: string | null): void {
     // 換分校時前一支還沒回來就取消，舊分校的數字不能蓋掉新的
     this.academyTodoSub?.unsubscribe();
+    this.setAcademyTodo(null);
     this.academyTodoSub = this.academyExamsService
       .getTodoCount(campusId ?? undefined)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (res) => {
-          this.academyTodoCount.set(res.count);
-          this.academyTodoNone.set(res.none);
-          this.academyTodoPartial.set(res.partial);
-        },
-        error: () => {
-          this.academyTodoCount.set(0);
-          this.academyTodoNone.set(0);
-          this.academyTodoPartial.set(0);
-        },
+        next: (res) => this.setAcademyTodo(res),
+        // 讀不到＝不知道，不是「都登完了」
+        error: () => this.setAcademyTodo(null),
       });
+  }
+
+  private setAcademyTodo(res: { count: number; none: number; partial: number } | null): void {
+    this.academyTodoCount.set(res?.count ?? null);
+    this.academyTodoNone.set(res?.none ?? null);
+    this.academyTodoPartial.set(res?.partial ?? null);
   }
 
   /** 學校考試不分分校（學校段考跟著學校走），進頁打一次 */

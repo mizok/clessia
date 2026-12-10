@@ -286,6 +286,10 @@ describe('ExamsComponent', () => {
       (req) => req.url === `${environment.apiUrl}/api/academy-exams/todo-count`,
     );
     expect(todo.map((r) => r.request.params.get('campus_id'))).toEqual(['c9']);
+    // 新回應回來前是「不知道」：不能說「都登完了」，也不留上一校的數
+    const h1Pending = (fixture.nativeElement as HTMLElement).querySelector('h1')!.textContent!;
+    expect(h1Pending).not.toContain('都登完了');
+    expect(h1Pending).not.toMatch(/\d+ 場/);
     todo[0].flush({ count: 5, none: 3, partial: 2 });
     fixture.detectChanges();
 
@@ -293,6 +297,21 @@ describe('ExamsComponent', () => {
       .querySelector('h1')!
       .textContent!.replace(/\s+/g, '');
     expect(h1).toContain('3場還沒開始登成績，2場登到一半。');
+    http
+      .match(() => true)
+      .forEach((r) => r.flush({ data: [], meta: { total: 0, page: 1, pageSize: 1 } }));
+  });
+
+  it('待登錄數讀取失敗：開場不說「都登完了」（未知不是 0，#2964）', () => {
+    TestBed.inject(CampusContextService).select('c8');
+    fixture.detectChanges();
+    http
+      .expectOne((req) => req.url.endsWith('/academy-exams/todo-count'))
+      .flush({ error: 'boom' }, { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+    const h1 = (fixture.nativeElement as HTMLElement).querySelector('h1')!.textContent!;
+    expect(h1).not.toContain('都登完了');
+    expect(h1).not.toMatch(/\d+ 場/);
     http
       .match(() => true)
       .forEach((r) => r.flush({ data: [], meta: { total: 0, page: 1, pageSize: 1 } }));
