@@ -3,7 +3,9 @@
     @if (loading() || loadFailed()) {
       成績總覽
     } @else {
-      近一個月 {{ overview()?.exams?.count ?? 0 }} 場考試，<br />{{ pendingCount() }} 場還沒登錄完。
+      <!-- 兩個數的窗不同（#2962 第 10 列，規則第 4 條）：場數是近 30 天，還沒登完的不限日期 —— 句子寫出來 -->
+      近一個月 {{ overview()?.exams?.count ?? 0 }} 場考試；<br />不限日期，還有
+      {{ pendingCount() }} 場沒登錄完。
     }
   </ng-container>
   <!-- @if 包在投影槽裡面：包在外面的話內容會落到預設槽（page-open 的 div），不是副標的 p -->
