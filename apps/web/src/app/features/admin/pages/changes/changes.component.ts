@@ -83,7 +83,10 @@ export class ChangesComponent {
   protected readonly total = signal(0);
   protected readonly currentPage = signal(1);
 
-  /** 開場標題用：頂欄這間分校這個月（不看類型、搜尋篩選）總共幾則、其中停課幾堂 */
+  /**
+   * 開場標題用：頂欄這間分校這個月（不看類型、搜尋篩選）總共幾則、其中停課幾堂。
+   * 跟清單同一次回應（meta.monthTotal／monthCancelledSessions，single-source-numbers）
+   */
   protected readonly monthTotal = signal<number | null>(null);
   protected readonly monthCancelled = signal<number | null>(null);
 
@@ -124,23 +127,17 @@ export class ChangesComponent {
 
   constructor() {
     this.campusCtx.use();
-    // 初次載入在下面；這裡只管之後頂欄換分校。開場的月總數也跟分校走（#2924 A21／A1：
-    // 原本數全機構，清單數頂欄這間，「11 則異動」對「共 3 則」）
+    // 初次載入在下面；這裡只管之後頂欄換分校
     toObservable(this.campusId)
       .pipe(skip(1), takeUntilDestroyed())
-      .subscribe(() => {
-        this.resetToFirstPage();
-        this.loadMonthSummary();
-      });
+      .subscribe(() => this.resetToFirstPage());
 
     this.load();
-    this.loadMonthSummary();
   }
 
   protected onMonthChange(value: string): void {
     this.month.set(value);
     this.resetToFirstPage();
-    this.loadMonthSummary();
   }
 
   protected onChangeTypeChange(value: string | null): void {
@@ -208,6 +205,9 @@ export class ChangesComponent {
         next: (res) => {
           this.entries.set(res.data);
           this.total.set(res.meta.total);
+          // 「N 則異動」數則、「停課 N 堂」數堂（#1314 S3）
+          this.monthTotal.set(res.meta.monthTotal);
+          this.monthCancelled.set(res.meta.monthCancelledSessions);
           this.loading.set(false);
           this.retryingKey.set(null);
         },
@@ -215,39 +215,12 @@ export class ChangesComponent {
           this.retryingKey.set(null);
           this.entries.set([]);
           this.total.set(0);
+          // 失敗就不顯示數字（標題退回頁名）
+          this.monthTotal.set(null);
+          this.monthCancelled.set(null);
           this.loadError.set(true);
           this.loading.set(false);
         },
       });
-  }
-
-  /**
-   * 開場標題的兩個數字。只要 total，所以 pageSize 1。
-   * 失敗就不顯示數字（標題退回頁名），不影響列表。
-   */
-  private loadMonthSummary(): void {
-    this.monthTotal.set(null);
-    this.monthCancelled.set(null);
-    const range = this.monthRange();
-    for (const [changeType, target] of [
-      [undefined, this.monthTotal],
-      ['cancellation', this.monthCancelled],
-    ] as const) {
-      this.sessionsService
-        .listChanges({
-          ...range,
-          changeType,
-          campusId: this.campusId() ?? undefined,
-          page: 1,
-          pageSize: 1,
-        })
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        // 「N 則異動」數則、「停課 N 堂」數堂（#1314 S3：分頁改以則計之後兩者不同）
-        .subscribe({
-          next: (res) =>
-            target.set(changeType === 'cancellation' ? res.meta.rowTotal : res.meta.total),
-          error: () => target.set(null),
-        });
-    }
   }
 }

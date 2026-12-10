@@ -30,6 +30,15 @@ function entry(overrides: Partial<ChangeLogEntry> = {}): ChangeLogEntry {
   };
 }
 
+const META = {
+  total: 1,
+  rowTotal: 1,
+  page: 1,
+  pageSize: 20,
+  monthTotal: 1,
+  monthCancelledSessions: 1,
+};
+
 describe('ChangesComponent', () => {
   let fixture: ComponentFixture<ChangesComponent>;
   let component: ChangesComponent;
@@ -47,9 +56,7 @@ describe('ChangesComponent', () => {
   async function setup(o: { entries?: ChangeLogEntry[]; permissions?: string[] } = {}) {
     listChangesMock.mockReset();
     retryNoticeMock.mockReset();
-    listChangesMock.mockReturnValue(
-      of({ data: o.entries ?? [entry()], meta: { total: 1, page: 1, pageSize: 20 } }),
-    );
+    listChangesMock.mockReturnValue(of({ data: o.entries ?? [entry()], meta: META }));
     const permissions = o.permissions ?? [];
 
     await TestBed.configureTestingModule({
@@ -136,9 +143,7 @@ describe('ChangesComponent', () => {
 
       const before = listChangesMock.mock.calls.length;
       // 重抓回來仍失敗（還有人沒收到）：鈕要回到「重發」、可再按，不能停在「重發中…」
-      listChangesMock.mockReturnValue(
-        of({ data: [failed], meta: { total: 1, page: 1, pageSize: 20 } }),
-      );
+      listChangesMock.mockReturnValue(of({ data: [failed], meta: META }));
       result.next({ data: { notifiedCount: 3, notifyError: null } });
       result.complete();
       fixture.detectChanges();
@@ -152,7 +157,7 @@ describe('ChangesComponent', () => {
       listChangesMock.mockReturnValue(
         of({
           data: [entry({ id: 'chg-bad', notifiedCount: 3, readCount: 0 })],
-          meta: { total: 1, page: 1, pageSize: 20 },
+          meta: META,
         }),
       );
       retryNoticeMock.mockReturnValue(of({ data: { notifiedCount: 3, notifyError: null } }));
@@ -221,25 +226,28 @@ describe('ChangesComponent', () => {
     expect(call.page).toBe(1);
   });
 
-  // #2924 A21／A1：開場月總數原本數全機構、清單數頂欄這間（「11 則異動」對「共 3 則」）→ 兩者都跟頂欄
-  it('分校跟頂欄走：換分校回第一頁重查，開場月總數（則數、停課堂數）也帶分校重查；清除篩選不動分校（#1138）', async () => {
+  // #2924 A21／A1：開場月總數原本另打兩支 summary，漏帶分校就跟清單對不上（「11 則異動」對「共 3 則」）。
+  // 現在跟清單同一次回應（single-source-numbers）：換分校只打一支，開場數字換成那支回來的
+  it('分校跟頂欄走：換分校回第一頁重查（只打一支），開場月總數換成同一次回應的數；清除篩選不動分校（#1138）', async () => {
     await setup();
     component['onPageChange'](3);
     listChangesMock.mockClear();
+    listChangesMock.mockReturnValue(
+      of({
+        data: [entry()],
+        meta: { ...META, total: 3, monthTotal: 3, monthCancelledSessions: 2 },
+      }),
+    );
 
     TestBed.inject(CampusContextService).select('campus-1');
     fixture.detectChanges();
 
-    const lists = listChangesMock.mock.calls.filter(([p]) => p.pageSize !== 1);
-    const summaries = listChangesMock.mock.calls.filter(([p]) => p.pageSize === 1);
-    expect(lists).toHaveLength(1);
-    const call = lists[0][0];
+    expect(listChangesMock).toHaveBeenCalledTimes(1);
+    const call = listChangesMock.mock.calls[0][0];
     expect(call.campusId).toBe('campus-1');
     expect(call.page).toBe(1);
-    expect(summaries.map(([p]) => [p.changeType, p.campusId])).toEqual([
-      [undefined, 'campus-1'],
-      ['cancellation', 'campus-1'],
-    ]);
+    const h1 = fixture.nativeElement.querySelector('h1').textContent.replace(/\s+/g, '');
+    expect(h1).toBe('8月3則異動，停課2堂。');
 
     listChangesMock.mockClear();
     component['resetFilters']();
@@ -247,7 +255,7 @@ describe('ChangesComponent', () => {
     expect(fixture.nativeElement.textContent).not.toContain('全部分校');
   });
 
-  it('搜尋「老師或班級」：帶 q 重查、回第一頁；開場月總數不帶 q；清除篩選連搜尋框一起清', async () => {
+  it('搜尋「老師或班級」：帶 q 重查、回第一頁（只打一支）；清除篩選連搜尋框一起清', async () => {
     await setup();
     component['onPageChange'](3);
     listChangesMock.mockClear();
@@ -258,7 +266,7 @@ describe('ChangesComponent', () => {
     const list = listChangesMock.mock.calls[0][0];
     expect(list.q).toBe('王老師');
     expect(list.page).toBe(1);
-    expect(listChangesMock.mock.calls.every(([c]) => c.pageSize !== 1)).toBe(true);
+    expect(listChangesMock).toHaveBeenCalledTimes(1);
     expect(
       (fixture.nativeElement.querySelector('input[type=search]') as HTMLInputElement).value,
     ).toBe('王老師');
@@ -283,9 +291,7 @@ describe('ChangesComponent', () => {
 
   it('批次操作要標記出來', async () => {
     listChangesMock.mockReset();
-    listChangesMock.mockReturnValue(
-      of({ data: [entry({ isBatch: true })], meta: { total: 1, page: 1, pageSize: 20 } }),
-    );
+    listChangesMock.mockReturnValue(of({ data: [entry({ isBatch: true })], meta: META }));
 
     await TestBed.configureTestingModule({
       imports: [ChangesComponent],
@@ -374,37 +380,39 @@ describe('ChangesComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('看是哪 2 堂');
   });
 
-  // #1314 S3：分頁改以「則」計後，total 是則、rowTotal 是堂 ——「N 則異動」用則、「停課 N 堂」用堂
-  it('開場標題：這個月總共幾則、停課幾堂（不看類型與分校篩選）', async () => {
-    listChangesMock.mockReset();
-    listChangesMock.mockImplementation((p: { changeType?: string; pageSize: number }) =>
+  // #1314 S3：「N 則異動」用則、「停課 N 堂」用堂。兩個數都在清單同一次回應的 meta 裡（single-source-numbers）
+  it('開場標題：這個月總共幾則、停課幾堂，取自清單同一次回應；篩選後清單變少，開場不變', async () => {
+    await setup();
+    listChangesMock.mockReturnValue(
       of({
-        data: p.pageSize === 1 ? [] : [entry()],
-        meta:
-          p.changeType === 'cancellation'
-            ? { total: 2, rowTotal: 3, page: 1, pageSize: p.pageSize }
-            : { total: 6, rowTotal: 9, page: 1, pageSize: p.pageSize },
+        data: [entry()],
+        meta: { ...META, total: 6, monthTotal: 6, monthCancelledSessions: 3 },
       }),
     );
+    component['onMonthChange']('2026-08');
+    fixture.detectChanges();
+    const h1 = () => fixture.nativeElement.querySelector('h1').textContent.replace(/\s+/g, '');
+    expect(h1()).toBe('8月6則異動，停課3堂。');
 
-    await TestBed.configureTestingModule({
-      imports: [ChangesComponent],
-      providers: [
-        { provide: SessionsService, useValue: { listChanges: listChangesMock } },
-        { provide: ReferenceDataService, useValue: refDataMock },
-        { provide: SystemClockService, useValue: { todayTaipei: signal('2026-08-15') } },
-        provideRouter([]),
-      ],
-    }).compileComponents();
+    listChangesMock.mockReturnValue(
+      of({
+        data: [entry()],
+        meta: { ...META, total: 1, monthTotal: 6, monthCancelledSessions: 3 },
+      }),
+    );
+    component['onChangeTypeChange']('substitute');
+    fixture.detectChanges();
+    expect(h1()).toBe('8月6則異動，停課3堂。');
+  });
 
-    const f = TestBed.createComponent(ChangesComponent);
-    f.componentRef.setInput('page', RoutesCatalog.ADMIN_CHANGES);
-    f.detectChanges();
-
-    const h1 = f.nativeElement.querySelector('h1').textContent.replace(/\s+/g, '');
-    expect(h1).toBe('8月6則異動，停課3堂。');
-    const summaryCalls = listChangesMock.mock.calls.filter(([p]) => p.pageSize === 1);
-    expect(summaryCalls.map(([p]) => p.campusId)).toEqual([undefined, undefined]);
+  it('開場標題：讀取失敗時退回頁名，不留上一次的數字', async () => {
+    await setup();
+    listChangesMock.mockReturnValue(throwError(() => new Error('boom')));
+    component['onMonthChange']('2026-07');
+    fixture.detectChanges();
+    const h1 = fixture.nativeElement.querySelector('h1').textContent.trim();
+    expect(h1).not.toMatch(/\d+ 則異動/);
+    expect(h1).toBe(RoutesCatalog.ADMIN_CHANGES.label);
   });
 
   /**
