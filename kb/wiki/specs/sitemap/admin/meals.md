@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-08
+updated: 2026-12-10
 ---
 
 # 餐費管理
@@ -55,6 +55,7 @@ updated: 2026-12-08
 
 單日模式內容區最上面一行月摘要（`data-testid="meals-month"`）：「`{M}` 月：訂 N 份，C 份要收費，合計 X 元 · K 份已開進帳單〔去帳務頁開帳單 →〕」，
 連到 `/admin/payments?billingRun=month&month=yyyy-MM`。規則見 [[specs/admin/finance/meals]]「月摘要」。
+換到別的月份那天或換頂欄分校：舊那行先收掉，新月份的回應回來才畫（不露上個月／別間的數字，#2962 第 4 列）；同月同分校重抓（存檔後）留著不閃；讀不到不畫。
 
 ### 2. 工具列
 
