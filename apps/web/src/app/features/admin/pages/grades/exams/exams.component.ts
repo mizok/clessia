@@ -16,7 +16,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { map, type Observable, skip } from 'rxjs';
+import { map, type Observable, skip, type Subscription } from 'rxjs';
 import { CampusContextService } from '@core/campus-context.service';
 import { format, subMonths } from 'date-fns';
 
@@ -435,6 +435,12 @@ export class ExamsComponent implements OnInit {
       this.reloadToken();
       untracked(() => this.loadAllCount(examType, campusId));
     });
+    // 開場與「待登錄」分頁數跟頂欄分校走（#2962：原本只在進頁時打一次、不帶分校，數的是全機構）
+    effect(() => {
+      const campusId = this.campusId();
+      this.reloadToken();
+      untracked(() => this.loadAcademyTodoCount(campusId));
+    });
   }
 
   /** 「全部」分頁鈕上的場數（A6 `全部 #`）：只要列表 API 的 total，取 1 筆 */
@@ -457,7 +463,7 @@ export class ExamsComponent implements OnInit {
     this.refData.loadCampuses();
     this.refData.loadSubjects();
     this.loadSchools();
-    this.loadTodoCounts();
+    this.loadSchoolTodoCount();
   }
 
   // ── Loaders ───────────────────────────────────────────────────────────
@@ -479,9 +485,13 @@ export class ExamsComponent implements OnInit {
       });
   }
 
-  private loadTodoCounts(): void {
-    this.academyExamsService
-      .getTodoCount()
+  private academyTodoSub?: Subscription;
+
+  private loadAcademyTodoCount(campusId: string | null): void {
+    // 換分校時前一支還沒回來就取消，舊分校的數字不能蓋掉新的
+    this.academyTodoSub?.unsubscribe();
+    this.academyTodoSub = this.academyExamsService
+      .getTodoCount(campusId ?? undefined)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (res) => {
@@ -495,7 +505,10 @@ export class ExamsComponent implements OnInit {
           this.academyTodoPartial.set(0);
         },
       });
+  }
 
+  /** 學校考試不分分校（學校段考跟著學校走），進頁打一次 */
+  private loadSchoolTodoCount(): void {
     this.schoolExamsService
       .getTodoCount()
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -775,7 +788,7 @@ export class ExamsComponent implements OnInit {
     this.reloadMode = { quiet, rows };
     this.loadFailed.set(false);
     this.reloadToken.update((v) => v + 1);
-    this.loadTodoCounts();
+    this.loadSchoolTodoCount(); // 補習班的待登錄數由 reloadToken 的 effect 重打
   }
 
   // ── Row helpers ───────────────────────────────────────────────────────

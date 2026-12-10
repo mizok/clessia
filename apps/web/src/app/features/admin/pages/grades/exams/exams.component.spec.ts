@@ -263,6 +263,7 @@ describe('ExamsComponent', () => {
     const reqs = http.match(
       (req) =>
         req.url.startsWith(`${environment.apiUrl}/api/academy-exams`) &&
+        !req.url.endsWith('/todo-count') &&
         req.params.get('pageSize') !== '1',
     );
     expect(
@@ -271,6 +272,30 @@ describe('ExamsComponent', () => {
     reqs.forEach((r) =>
       r.flush({ data: [], meta: { total: 0, page: 1, pageSize: LIST_PAGE_SIZE } }),
     );
+    http
+      .expectOne((req) => req.url.endsWith('/todo-count') && req.params.get('campus_id') === 'c9')
+      .flush({ count: 0, none: 0, partial: 0 });
+  });
+
+  // #2962（single-source-numbers）：開場「N 場還沒開始登成績」原本不帶分校、只在進頁打一次，數的是全機構
+  it('開場的待登錄數跟頂欄分校走：換分校重打 todo-count 帶 campus_id，開場換成那一校的數', () => {
+    TestBed.inject(CampusContextService).select('c9');
+    fixture.detectChanges();
+
+    const todo = http.match(
+      (req) => req.url === `${environment.apiUrl}/api/academy-exams/todo-count`,
+    );
+    expect(todo.map((r) => r.request.params.get('campus_id'))).toEqual(['c9']);
+    todo[0].flush({ count: 5, none: 3, partial: 2 });
+    fixture.detectChanges();
+
+    const h1 = (fixture.nativeElement as HTMLElement)
+      .querySelector('h1')!
+      .textContent!.replace(/\s+/g, '');
+    expect(h1).toContain('3場還沒開始登成績，2場登到一半。');
+    http
+      .match(() => true)
+      .forEach((r) => r.flush({ data: [], meta: { total: 0, page: 1, pageSize: 1 } }));
   });
 
   it('uses todo=true query when status filter is todo', () => {
