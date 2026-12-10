@@ -1,3 +1,4 @@
+import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NEVER, Subject, of, throwError } from 'rxjs';
@@ -38,6 +39,7 @@ describe('CampusesPage', () => {
     await TestBed.configureTestingModule({
       imports: [CampusesPage],
       providers: [
+        provideRouter([]),
         MessageService,
         {
           provide: CampusesService,
@@ -86,6 +88,32 @@ describe('CampusesPage', () => {
 
     expect(campusesServiceMock.list.mock.calls.length).toBe(callsBefore + 1);
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('載入失敗');
+  });
+
+  it('建好第一間分校：提示下一步是科目，連到科目分頁；之後再建不提示', () => {
+    const el = () => fixture.nativeElement as HTMLElement;
+    const close = (c: unknown) =>
+      (component as unknown as { onCampusFormClosed: (c: unknown) => void }).onCampusFormClosed(c);
+    close({ id: 'c1', name: '總校' });
+    fixture.detectChanges();
+    const tip = el().querySelector('[data-testid="first-campus-tip"]')!;
+    expect(tip.textContent).toContain('下一步是科目');
+    expect(tip.querySelector('a')!.getAttribute('href')).toBe('/admin/settings/subjects');
+
+    // 已經有分校時再建：不提示
+    const other = TestBed.createComponent(CampusesPage);
+    (other.componentInstance as unknown as { summary: { set: (v: unknown) => void } }).summary.set({
+      total: 1,
+      activeCount: 1,
+      inactiveCount: 0,
+    });
+    (
+      other.componentInstance as unknown as { onCampusFormClosed: (c: unknown) => void }
+    ).onCampusFormClosed({ id: 'c2' });
+    other.detectChanges();
+    expect(
+      (other.nativeElement as HTMLElement).querySelector('[data-testid="first-campus-tip"]'),
+    ).toBeNull();
   });
 
   it('should create', () => {

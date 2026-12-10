@@ -64,14 +64,14 @@ describe('SubjectManagerComponent', () => {
     expect(TestBed.inject(DynamicDialogRef).close).toHaveBeenCalled();
   });
 
-  it('取數失敗時渲染「載入失敗」，不說「尚無科目」也不給新增欄位', async () => {
+  it('取數失敗時渲染「載入失敗」，不說「還沒有科目」也不給新增欄位', async () => {
     subjectsServiceMock.list.mockReturnValue(throwError(() => new Error('boom')));
     (component as unknown as { loadSubjects: () => void }).loadSubjects();
     fixture.detectChanges();
 
     const host = fixture.nativeElement as HTMLElement;
     expect(host.textContent).toContain('載入失敗');
-    expect(host.textContent).not.toContain('尚無科目');
+    expect(host.textContent).not.toContain('還沒有科目');
     expect(host.querySelector('.subject-manager__add')).toBeNull();
   });
 
@@ -89,6 +89,62 @@ describe('SubjectManagerComponent', () => {
 
     expect(subjectsServiceMock.list.mock.calls.length).toBe(callsBefore + 1);
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('載入失敗');
+  });
+
+  describe('沒有科目：載入常見科目（12-10 ⑤）', () => {
+    const emptyFixture = async () => {
+      subjectsServiceMock.list.mockReturnValue(of({ data: [] }));
+      const f = TestBed.createComponent(SubjectManagerComponent);
+      f.detectChanges();
+      await f.whenStable();
+      f.detectChanges();
+      return f;
+    };
+    const created = (name: string, i: number) =>
+      of({ data: { id: `s-${i}`, name, sortOrder: i, courseCount: 0, academyExamCount: 0 } });
+
+    it('說為什麼要有科目、列出會載入哪些；按了依序建好每一個', async () => {
+      const f = await emptyFixture();
+      const el = f.nativeElement as HTMLElement;
+      const empty = el.querySelector('[data-testid="subjects-empty"]')!;
+      expect(empty.textContent).toContain('每門課程都要掛一個科目');
+      expect(empty.textContent).toContain('國語、國文、英文、數學');
+      let i = 0;
+      subjectsServiceMock.create.mockImplementation((name: string) => created(name, i++));
+
+      empty
+        .querySelector<HTMLButtonElement>('[data-testid="load-common-subjects"] button')!
+        .click();
+      f.detectChanges();
+
+      expect(subjectsServiceMock.create.mock.calls.map((c) => c[0])).toEqual([
+        '國語',
+        '國文',
+        '英文',
+        '數學',
+        '自然',
+        '社會',
+        '理化',
+        '生物',
+        '地科',
+        '歷史',
+        '地理',
+        '公民',
+        '作文',
+      ]);
+      expect(el.querySelector('[data-testid="subjects-empty"]')).toBeNull();
+    });
+
+    it('中途失敗：停下、已建的留著，告訴人再按會補缺的', async () => {
+      const f = await emptyFixture();
+      subjectsServiceMock.create
+        .mockReturnValueOnce(created('國語', 0))
+        .mockReturnValueOnce(throwError(() => new Error('boom')));
+      (f.componentInstance as unknown as { loadCommonSubjects: () => void }).loadCommonSubjects();
+      f.detectChanges();
+      expect(subjectsServiceMock.create).toHaveBeenCalledTimes(2);
+      expect((f.nativeElement as HTMLElement).textContent).toContain('再按一次會從缺的補上');
+    });
   });
 
   it('點刪除會先跳確認對話框，取消就不呼叫刪除 API', () => {

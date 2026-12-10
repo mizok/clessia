@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-09-13
+updated: 2026-12-10
 ---
 
 # 分校設定
@@ -53,6 +53,8 @@ updated: 2026-09-13
 - 有分頁（`pagination()`），本機 12 筆未觸發
 
 資料來源：`GET /api/campuses`。
+
+> **12-10（⑤）**：在這次開頁建好**第一間**分校（存之前 summary.total＝0）後，清單上方出現提示「第一間分校建好了。下一步是科目：課程要掛科目，可以一鍵載入國小、國中常見的科目。」＋「去載入常見科目」（連科目分頁）。不存狀態，重整就沒了。
 
 ## 互動元素
 

@@ -44,6 +44,24 @@
   </p>
 }
 
+@if (firstCampusTip()) {
+  <!-- ⑤（12-10）：第一間分校建好，下一步是科目（課程要掛科目）；科目可一鍵載入常見的 -->
+  <div
+    class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-solid border-zinc-200 bg-zinc-50 px-4 py-3"
+    role="status"
+    data-testid="first-campus-tip"
+  >
+    <p class="m-0 flex-1 text-base text-zinc-700">
+      第一間分校建好了。下一步是科目：課程要掛科目，可以一鍵載入國小、國中常見的科目。
+    </p>
+    <a
+      class="inline-flex min-h-11 items-center text-md font-semibold text-zinc-900 underline underline-offset-[3px]"
+      routerLink="/admin/settings/subjects"
+      >去載入常見科目</a
+    >
+  </div>
+}
+
 <div class="mt-2">
   <!-- 第一次才是骨架；之後重抓保留舊內容並變淡（#1641 5b） -->
   <app-reload-veil [loading]="loading()">
