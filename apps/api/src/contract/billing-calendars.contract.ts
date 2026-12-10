@@ -237,6 +237,15 @@ run('期制（billing_calendars）', () => {
         '跟「學期制」的「上學期」（2026-02-01 ～ 2026-07-31）重疊。不同期制的期預設不能重疊；真的要重疊，請到「系統設定 › 繳費」打開「允許不同期制的期重疊」',
       );
 
+      // 兩端都含（SQL 條件只有契約驗得到）：只撞一天也擋；相鄰可以
+      const endEdge = await create(fx.exam, '寒假衝刺', '2027-01-31', '2027-02-10');
+      expect([endEdge.status, endEdge.body['code']]).toEqual([400, 'CROSS_CALENDAR_OVERLAP']);
+      expect(endEdge.body['error']).toContain('「下學期」（2026-08-01 ～ 2027-01-31）');
+      const startEdge = await create(fx.exam, '春前衝刺', '2026-01-15', '2026-02-01');
+      expect([startEdge.status, startEdge.body['code']]).toEqual([400, 'CROSS_CALENDAR_OVERLAP']);
+      expect(startEdge.body['error']).toContain('「上學期」（2026-02-01 ～ 2026-07-31）');
+      expect((await create(fx.exam, '寒假衝刺', '2027-02-01', '2027-02-28')).status).toBe(201);
+
       const put = await call('PATCH', '/api/org/settings', { allowCrossCalendarOverlap: true });
       expect([put.status, put.body['allowCrossCalendarOverlap']]).toEqual([200, true]);
       expect((await create(fx.exam, '暑期衝刺', '2026-07-01', '2026-08-31')).status).toBe(201);

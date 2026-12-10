@@ -36,11 +36,14 @@ async function call(
   path: string,
   body: Row,
   periods: Row[] = [existing()],
-  allowCrossCalendarOverlap = true,
+  /** `'unreadable'`＝讀不到這家機構（單筆查詢回 error） */
+  allowCrossCalendarOverlap: boolean | 'unreadable' = true,
 ) {
   const db = createMultiOrgDb({
     organizations: [
-      { id: 'org-1', allow_cross_calendar_overlap: allowCrossCalendarOverlap },
+      ...(allowCrossCalendarOverlap === 'unreadable'
+        ? []
+        : [{ id: 'org-1', allow_cross_calendar_overlap: allowCrossCalendarOverlap }]),
       { id: 'org-2', allow_cross_calendar_overlap: false },
     ],
     billing_calendars: calendars,
@@ -68,7 +71,7 @@ async function call(
   return { status: res.status, body: (await res.json()) as Row, rows: db.rows('billing_periods') };
 }
 
-const create = (over: Row, periods?: Row[], allowCross = true) =>
+const create = (over: Row, periods?: Row[], allowCross: boolean | 'unreadable' = true) =>
   call(
     'POST',
     '',
@@ -184,6 +187,17 @@ describe('不同期制的期重疊：跟機構開關走', () => {
     expect(res.body['error']).toBe(
       '跟「國中部學期制」的「2026 上學期」（2026-02-01 ～ 2026-08-31）重疊。不同期制的期預設不能重疊；真的要重疊，請到「系統設定 › 繳費」打開「允許不同期制的期重疊」',
     );
+    expect(res.rows).toHaveLength(1);
+  });
+
+  // 讀不到開關不能當成「關著」去擋（也不能當開著放行）：500，一筆不寫
+  it('讀機構開關失敗 → 500 DB_ERROR，沒有寫入', async () => {
+    const res = await create(
+      { calendarId: EXAM, startDate: '2026-03-01' },
+      undefined,
+      'unreadable',
+    );
+    expect([res.status, res.body['code']]).toEqual([500, 'DB_ERROR']);
     expect(res.rows).toHaveLength(1);
   });
 

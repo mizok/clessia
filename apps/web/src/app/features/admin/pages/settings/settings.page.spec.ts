@@ -486,6 +486,22 @@ describe('SettingsPage', () => {
     });
   });
 
+  // 載入要帶現值：不然機構開著、頁面顯示關著，改別的財務設定一存就把開關悄悄關回去
+  it('GET 回 allowCrossCalendarOverlap: true → 開關是開的；只改別欄存檔仍送 true', async () => {
+    orgSettingsServiceMock.getSettings.mockReturnValue(
+      of({ ...DAILY_CHECKIN, leaveWaiverDays: 3, allowCrossCalendarOverlap: true }),
+    );
+    await setup();
+    const box = fixture.nativeElement.querySelector('[data-testid="cross-overlap"]') as HTMLElement;
+    expect((box.querySelector('input') as HTMLInputElement).checked).toBe(true);
+    component['leaveWaiverDaysValue'] = 5;
+    component['saveFinanceBasics']();
+    expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({
+      leaveWaiverDays: 5,
+      allowCrossCalendarOverlap: true,
+    });
+  });
+
   it('回應裡沒有 allowCrossCalendarOverlap（沒有財務權限）→ 不畫、不送', async () => {
     await setup();
     expect(fixture.nativeElement.querySelector('[data-testid="cross-overlap"]')).toBeNull();
