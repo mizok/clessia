@@ -302,6 +302,50 @@ describe('ExamsComponent', () => {
       .forEach((r) => r.flush({ data: [], meta: { total: 0, page: 1, pageSize: 1 } }));
   });
 
+  // 二讀 W3：連換兩校，先發的舊請求晚到不能蓋掉新的數
+  it('連換兩校：舊分校的 todo-count 被取消，開場是最後那一校的數', () => {
+    const ctx = TestBed.inject(CampusContextService);
+    ctx.select('c8');
+    fixture.detectChanges();
+    ctx.select('c9');
+    fixture.detectChanges();
+
+    const todo = http.match((req) => req.url.endsWith('/academy-exams/todo-count'));
+    const old = todo.find((r) => r.request.params.get('campus_id') === 'c8')!;
+    const latest = todo.find((r) => r.request.params.get('campus_id') === 'c9')!;
+    expect(old.cancelled).toBe(true);
+    latest.flush({ count: 5, none: 3, partial: 2 });
+    if (!old.cancelled) old.flush({ count: 9, none: 9, partial: 0 });
+    fixture.detectChanges();
+
+    const h1 = (fixture.nativeElement as HTMLElement)
+      .querySelector('h1')!
+      .textContent!.replace(/\s+/g, '');
+    expect(h1).toContain('3場還沒開始登成績，2場登到一半。');
+    http
+      .match(() => true)
+      .forEach((r) => r.flush({ data: [], meta: { total: 0, page: 1, pageSize: 1 } }));
+  });
+
+  // 二讀 W4：存檔、刪除後的重抓（reloadListAndCounts）也要重打 todo-count，開場換新數
+  it('重抓清單時也重打 todo-count，開場換成新回應的數', () => {
+    component['reloadListAndCounts']();
+    fixture.detectChanges();
+
+    const todo = http.match((req) => req.url.endsWith('/academy-exams/todo-count'));
+    expect(todo).toHaveLength(1);
+    todo[0].flush({ count: 1, none: 0, partial: 1 });
+    fixture.detectChanges();
+
+    const h1 = (fixture.nativeElement as HTMLElement)
+      .querySelector('h1')!
+      .textContent!.replace(/\s+/g, '');
+    expect(h1).toContain('0場還沒開始登成績，1場登到一半。');
+    http
+      .match(() => true)
+      .forEach((r) => r.flush({ data: [], meta: { total: 0, page: 1, pageSize: 1 } }));
+  });
+
   it('待登錄數讀取失敗：開場不說「都登完了」（未知不是 0，#2964）', () => {
     TestBed.inject(CampusContextService).select('c8');
     fixture.detectChanges();
