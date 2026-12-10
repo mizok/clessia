@@ -37,7 +37,8 @@ updated: 2026-12-10
 > 「11 則異動」對「12 月共 3 則」。類型與搜尋篩選仍不影響開場數字。
 > 開場兩個數字跟清單**同一次回應**（`GET /api/sessions/changes` 的 `meta.monthTotal`／`monthCancelledSessions`，
 > 同一日期窗＋分校、不看類型與搜尋），不另打 summary；契約釘「不篩時 monthTotal＝total」
-> （[[rules/single-source-numbers]]）。
+> （[[rules/single-source-numbers]]）。同一個回應另帶 `meta.typeRows`（依類型的堂數，跟清單同一組篩選、
+> 不數當頁，加總＝`rowTotal`），儀表板 E3「停課 N 堂、代課 N 堂」用它。
 
 ### 2. 篩選列
 

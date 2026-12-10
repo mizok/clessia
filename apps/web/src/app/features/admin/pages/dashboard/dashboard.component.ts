@@ -226,6 +226,8 @@ export class DashboardComponent {
   private readonly monthRun = signal<Load<string>>(null);
   private readonly leaves = signal<Load<{ data: LeaveRequest[]; total: number }>>(null);
   private readonly changes = signal<Load<ChangeLogEntry[]>>(null);
+  /** E3 摘要的堂數：同一次回應的 `meta.typeRows`（不數當頁的 20 則） */
+  private readonly changeTypeRows = signal<Record<string, number> | null>(null);
   private readonly nextSession = signal<Load<EventSessionSummary | 'none'>>(null);
 
   private readonly board = computed(() => {
@@ -970,8 +972,9 @@ export class DashboardComponent {
     return Array.isArray(c) ? c : null;
   });
   protected readonly changesSummaryText = computed(() => {
-    const c = this.changes();
-    return c === FAILED ? '沒有讀到' : Array.isArray(c) ? changeSummary(c) : null;
+    if (this.changes() === FAILED) return '沒有讀到';
+    const rows = this.changeTypeRows();
+    return rows ? changeSummary(rows) : null;
   });
   /** E3：讀到 ≥1 則、或讀不到才畫；讀取中不畫 */
   protected readonly showChanges = computed(
@@ -1124,10 +1127,16 @@ export class DashboardComponent {
     );
 
     this.bind(
-      () => this.changes.set(null),
+      () => {
+        this.changes.set(null);
+        this.changeTypeRows.set(null);
+      },
       (campusId, date) =>
         this.sessionsService.listChanges({ from: date, to: date, campusId, pageSize: 20 }),
-      (res) => this.changes.set(res === FAILED ? FAILED : res.data),
+      (res) => {
+        this.changes.set(res === FAILED ? FAILED : res.data);
+        this.changeTypeRows.set(res === FAILED ? null : res.meta.typeRows);
+      },
       this.changesRefresh,
     );
 

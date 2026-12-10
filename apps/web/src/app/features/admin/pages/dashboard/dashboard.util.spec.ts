@@ -360,14 +360,10 @@ describe('摺疊列摘要', () => {
     ...over,
   });
 
-  it('E3：依種類加總，順序照 CHANGE_TYPE_LABELS', () => {
-    expect(
-      changeSummary([
-        change({ changeType: 'cancellation' }),
-        change({ changeType: 'substitute' }),
-        change({ changeType: 'cancellation' }),
-      ]),
-    ).toBe('代課 1 堂、停課 2 堂');
+  it('E3：依種類的堂數（meta.typeRows），順序照 CHANGE_TYPE_LABELS；0 堂不寫', () => {
+    expect(changeSummary({ cancellation: 2, substitute: 1, reschedule: 0 })).toBe(
+      '代課 1 堂、停課 2 堂',
+    );
   });
 
   it('D-D5 停課原因：同一堂取最新一筆停課（API 是 created_at desc，#2749）', () => {

@@ -253,6 +253,7 @@ run('#1314 S3 課務異動：以「一則」分頁、分校範圍、搜尋', () 
         rowTotal: number;
         monthTotal: number;
         monthCancelledSessions: number;
+        typeRows: Record<string, number>;
       };
     };
     return {
@@ -262,6 +263,7 @@ run('#1314 S3 課務異動：以「一則」分頁、分校範圍、搜尋', () 
       rowTotal: body.meta?.rowTotal,
       monthTotal: body.meta?.monthTotal,
       monthCancelledSessions: body.meta?.monthCancelledSessions,
+      typeRows: body.meta?.typeRows,
     };
   };
 
@@ -295,6 +297,27 @@ run('#1314 S3 課務異動：以「一則」分頁、分校範圍、搜尋', () 
       expect(a.monthTotal).toBe(a.total);
       expect(a.monthTotal).toBe(4);
       expect(a.monthCancelledSessions).toBe(5);
+    });
+  });
+
+  // 儀表板 E3「停課 N 堂、代課 N 堂」（#2962 第 7 列）：依類型的堂數跟清單同一次回應、不數當頁
+  describe('typeRows＝篩過清單逐列依類型聚合，不受分頁影響', () => {
+    it('pageSize=1 也是整個範圍的數；加總＝rowTotal＝全部列數', async () => {
+      const one = await list('pageSize=1');
+      const all = await list('pageSize=100');
+      const tally: Record<string, number> = {};
+      for (const e of all.data) tally[e.changeType] = (tally[e.changeType] ?? 0) + 1;
+      expect(one.typeRows).toEqual(tally);
+      const sum = Object.values(one.typeRows ?? {}).reduce((a, b) => a + b, 0);
+      expect(sum).toBe(one.rowTotal);
+      expect(one.typeRows?.['cancellation']).toBe(one.monthCancelledSessions);
+    });
+
+    it('跟著類型與分校篩選走', async () => {
+      expect((await list('pageSize=1&changeType=substitute')).typeRows).toEqual({ substitute: 1 });
+      const a = await list(`pageSize=100&campusId=${fx.campusA}`);
+      const sum = Object.values(a.typeRows ?? {}).reduce((x, y) => x + y, 0);
+      expect(sum).toBe(a.data.length);
     });
   });
 

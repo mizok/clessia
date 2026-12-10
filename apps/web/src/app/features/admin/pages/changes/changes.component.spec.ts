@@ -37,6 +37,7 @@ const META = {
   pageSize: 20,
   monthTotal: 1,
   monthCancelledSessions: 1,
+  typeRows: { cancellation: 1 },
 };
 
 describe('ChangesComponent', () => {

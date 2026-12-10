@@ -37,6 +37,7 @@ export async function changeLogViaSql(
   rowTotal: number;
   monthTotal: number;
   monthCancelledSessions: number;
+  typeRows: Record<string, number>;
 }> {
   const { rows } = await db.query(
     `with base as (
@@ -74,6 +75,10 @@ export async function changeLogViaSql(
      select (select count(*) from g)::int as total, (select count(*) from f)::int as row_total,
             (select count(distinct grp) from base)::int as month_total,
             (select count(*) from base where change_type::text = 'cancellation')::int as month_cancelled,
+            -- 依類型的列數（＝堂次），篩過的 f：加總＝row_total（契約釘）；「停課 N 堂、代課 N 堂」用它，不數當頁
+            coalesce((select json_object_agg(t, n) from (
+              select change_type::text as t, count(*)::int as n from f group by change_type
+            ) tc), '{}'::json) as type_rows,
             coalesce((
               select json_agg(json_build_object(
                 'id', f.id, 'session_id', f.session_id, 'change_type', f.change_type,
@@ -119,6 +124,7 @@ export async function changeLogViaSql(
         row_total?: unknown;
         month_total?: unknown;
         month_cancelled?: unknown;
+        type_rows?: unknown;
         result?: unknown;
       }
     | undefined;
@@ -128,7 +134,9 @@ export async function changeLogViaSql(
     typeof row?.total !== 'number' ||
     typeof row?.row_total !== 'number' ||
     typeof row?.month_total !== 'number' ||
-    typeof row?.month_cancelled !== 'number'
+    typeof row?.month_cancelled !== 'number' ||
+    typeof row?.type_rows !== 'object' ||
+    row.type_rows === null
   ) {
     throw new Error('[change-log-sql] 結果形狀不對');
   }
@@ -138,5 +146,6 @@ export async function changeLogViaSql(
     rowTotal: row.row_total,
     monthTotal: row.month_total,
     monthCancelledSessions: row.month_cancelled,
+    typeRows: row.type_rows as Record<string, number>,
   };
 }

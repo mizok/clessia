@@ -1661,6 +1661,8 @@ const listChangeLogRoute = createRoute({
                */
               monthTotal: z.number(),
               monthCancelledSessions: z.number(),
+              /** 依類型的列數（堂次），跟清單同一組篩選；加總＝rowTotal。不數當頁（#2962 第 7 列） */
+              typeRows: z.record(z.string(), z.number()),
             }),
           }),
         },
@@ -1719,6 +1721,7 @@ app.openapi(listChangeLogRoute, async (c) => {
         pageSize,
         monthTotal: result.monthTotal,
         monthCancelledSessions: result.monthCancelledSessions,
+        typeRows: result.typeRows,
       },
     },
     200,

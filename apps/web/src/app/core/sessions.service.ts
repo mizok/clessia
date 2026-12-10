@@ -376,6 +376,8 @@ export class SessionsService {
       /** 同一日期窗＋分校、不看類型與搜尋的則數／停課堂數（開場用，跟清單同一次回應） */
       monthTotal: number;
       monthCancelledSessions: number;
+      /** 依類型的列數（堂次），跟清單同一組篩選、不數當頁；加總＝rowTotal */
+      typeRows: Record<string, number>;
     };
   }> {
     const query: Record<string, string> = { from: params.from, to: params.to };
@@ -396,6 +398,7 @@ export class SessionsService {
         pageSize: number;
         monthTotal: number;
         monthCancelledSessions: number;
+        typeRows: Record<string, number>;
       };
     }>(`${this.endpoint}/changes`, { params: query });
   }
