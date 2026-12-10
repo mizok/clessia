@@ -159,7 +159,7 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
       [r.invoiceId],
     );
     expect(item).toMatchObject({ type: 'tuition', amount: '1000', period_month: '2026-10-01' });
-    expect(item!.note).toContain('10/31');
+    expect(item!.note).toContain('31 天中讀 10 天');
     expect(await requestStatus(s.requestId)).toEqual({
       status: 'awaiting_payment',
       enrollment_id: r.enrollmentId,

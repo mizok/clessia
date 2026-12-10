@@ -84,6 +84,7 @@ import {
   recentMonths,
   type BillingRunDialogData,
 } from './billing-run-dialog/billing-run-dialog.component';
+import { monthRunTitle } from '@core/billing-periods.service';
 import { BillingRunsService } from '@core/billing-runs.service';
 import {
   BillingPeriodsService,
@@ -210,7 +211,7 @@ export class PaymentsPage implements OnInit {
   /** 營收報表的「看逾期帳單」帶過來的（#1314 RP3）：`?due=overdue|outstanding|dueSoon` */
   readonly due = input<string | undefined>();
   /**
-   * 一進頁就打開「整批開帳」（開帳入口搬家 12-07）：`?billingRun=month`（餐費頁月結鈕）、
+   * 一進頁就打開開帳對話框（開帳入口搬家 12-07）：`?billingRun=month`（餐費頁月結鈕）、
    * `?billingRun=period&periodId=…`（儀表板待開單卡片，#1293：卡片說的那一期就是點進來開的那一期）
    */
   readonly billingRun = input<string | undefined>();
@@ -666,7 +667,7 @@ export class PaymentsPage implements OnInit {
         this.load();
         this.loadSummary();
         this.loadUninvoicedCount();
-        // 工具列「整批開帳 N」也跟頂欄分校（#2924 A2：對話框只開這間）
+        // 工具列開帳鈕的 N 也跟頂欄分校（#2924 A2：對話框只開這間）
         this.loadPendingRuns();
       });
     // 跨午夜（I）：「今天」變了，逾期、快到期、本月全都換了 —— 重讀，不清畫面
@@ -1308,10 +1309,12 @@ export class PaymentsPage implements OnInit {
   }
 
   /**
-   * 工具列「整批開帳 N」的 N：對話框「要開哪一筆」清單（本月與前兩個月＋清單裡的期）還有要開的筆數。
+   * 工具列「開 12 月的帳單 N」的 N：對話框「要開哪一筆」清單（本月與前兩個月＋清單裡的期）還有要開的筆數。
    * 讀不到就不標數字（鈕照樣能按）。開帳的範圍跟權限走、不跟頂欄分校，所以換分校不重讀
    */
   protected readonly pendingRuns = signal<number | null>(null);
+  /** 工具列鈕、空狀態鈕：「開 12 月的帳單」（易用性第 2 線，擁有者 12-10） */
+  protected readonly runTitle = computed(() => monthRunTitle(this.today()));
   /**
    * 待辦「12 月已進入繳費期間，帳單還沒開」：還沒開的那個月（`yyyy-MM`），開過或不用開是 null。
    * **跟頂欄分校**（計畫席 12-07 裁定，同儀表板）：跟彙總一起讀（`setupLoadPipeline`）、換分校同一拍清掉；

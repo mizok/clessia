@@ -176,17 +176,13 @@ export class BatchPlanFieldsComponent {
     const t = this.template();
     if (!t) return null;
     if (this.mode() === 'session_pack') return { amount: t.amount, note: '堂數制不按比例' };
-    const p = this.preview();
-    // API 的說明是給逐筆報名的（「…比例試算，可調整」）；批次沒有可調的欄位，換成照方案價
-    return p?.note
-      ? { ...p, note: `${p.note.replace(/，比例試算，可調整$/, '')}，照方案價按天數比例試算` }
-      : p;
+    return this.preview();
   });
 
   protected readonly firstText = computed(() => {
     const p = this.perHead();
     if (!p) return null;
-    const each = `每人首期 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
+    const each = `每人第一張帳單 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
     return this.count() > 1
       ? `${each}，${this.count()} 人共 NT$${(p.amount * this.count()).toLocaleString()}`
       : each;

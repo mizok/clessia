@@ -160,7 +160,7 @@ const CreateEnrollmentSchema = z
     firstInvoice: z.object({
       /** 行政改過的首期金額；不給 = 伺服器試算。改了要 `manage_finance` */
       amount: z.number().int().min(0).optional(),
-      /** 首期金額跟試算不同時必填 */
+      /** 第一張帳單金額跟試算不同時必填 */
       amountNote: z.string().max(500).optional(),
       /** 不給 = 開帳日 + 機構預設天數 */
       dueDate: z.string().date().optional(),
@@ -720,7 +720,7 @@ app.openapi(
       },
       403: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: '議價、免費或改首期金額需要財務權限',
+        description: '議價、免費或改第一張帳單金額需要財務權限',
       },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       409: {
@@ -842,7 +842,7 @@ app.openapi(
       case 'amount-note-required':
         return c.json(
           {
-            error: '首期金額跟試算不同，要寫原因',
+            error: '第一張帳單金額跟試算不同，要寫原因',
             code: 'AMOUNT_NOTE_REQUIRED',
             details: { suggested: r.suggested },
           },
@@ -855,7 +855,7 @@ app.openapi(
         );
       case 'finance-required':
         return c.json(
-          { error: '議價、免費或改首期金額需要財務權限', code: 'FINANCE_REQUIRED' },
+          { error: '議價、免費或改第一張帳單金額需要財務權限', code: 'FINANCE_REQUIRED' },
           403,
         );
     }
@@ -1218,7 +1218,7 @@ const ProrationPreviewResultSchema = z
     fullAmount: z.number().int(),
     amount: z.number().int(),
     /**
-     * 算式的說明（「期間 31 天，實際 12 天…」）。**跟金額一樣重要**：
+     * 算式的說明（「依剩餘天數折算：31 天中讀 12 天，3,100 × 12 ÷ 31 ＝ 1,200」）。**跟金額一樣重要**：
      * 只給一個數字的話沒有人知道它怎麼來的，也就沒有人敢改它 ——
      * 而規則 2 說金額永遠可以人工覆寫。整期都在讀時是 null（沒有東西要解釋）。
      */

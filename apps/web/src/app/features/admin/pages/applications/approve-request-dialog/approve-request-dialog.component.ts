@@ -63,7 +63,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   INVALID_FEE_TEMPLATE: '這張價目表已停用或計費模式不符，請重新選',
   ZERO_AMOUNT_NOTE_REQUIRED: '0 元要寫原因（為什麼不收）',
   DUE_BEFORE_ISSUE: '繳費期限不能早於今天',
-  FINANCE_REQUIRED: '議價、免費或改首期金額需要財務權限',
+  FINANCE_REQUIRED: '議價、免費或改第一張帳單金額需要財務權限',
   NOT_FOUND: '找不到這筆申請（可能已被刪除），請重新整理',
 };
 
@@ -94,7 +94,7 @@ const ERROR_MESSAGES: Record<string, string> = {
           <app-dialog-steps
             [current]="step()"
             [total]="2"
-            [label]="step() === 1 ? '計費' : '首期帳單'"
+            [label]="step() === 1 ? '計費' : '第一張帳單'"
           />
           <!-- #2396 B：是誰、報哪個，緊接步驟標示（dialog-frame.md 內容區第一行的先後）；尾句「核准會建報名並開首期帳單」A 類刪 -->
           <p class="m-0 text-sm text-zinc-600" data-part="dialog-context">{{ subtitle() }}</p>
@@ -240,7 +240,7 @@ const ERROR_MESSAGES: Record<string, string> = {
             <div class="grid grid-cols-1 gap-x-3 gap-y-4 wide:grid-cols-2">
               <div class="flex min-w-0 flex-col gap-1">
                 <label class="text-md font-semibold text-zinc-700" for="approve-amount"
-                  >首期金額</label
+                  >第一張帳單金額</label
                 >
                 <input
                   id="approve-amount"
@@ -531,7 +531,7 @@ export class ApproveRequestDialogComponent implements OnInit {
 
   protected readonly missingHint = computed(() => {
     if (this.missing().length) return `還沒填：${this.missing().join('、')}`;
-    if (this.finalAmount() === 0) return '首期金額不能是 0';
+    if (this.finalAmount() === 0) return '第一張帳單金額不能是 0';
     if (this.dueDate() && this.dueDate() < this.today()) return '繳費期限不能早於今天';
     return '';
   });
@@ -686,7 +686,7 @@ export class ApproveRequestDialogComponent implements OnInit {
         this.conflicts.set([]);
         if (code === 'AMOUNT_NOTE_REQUIRED') {
           this.errorMessage.set(
-            `首期金額跟試算（${err.error?.details?.suggested ?? '?'} 元）不同，要寫原因`,
+            `第一張帳單金額跟試算（${err.error?.details?.suggested ?? '?'} 元）不同，要寫原因`,
           );
           return;
         }

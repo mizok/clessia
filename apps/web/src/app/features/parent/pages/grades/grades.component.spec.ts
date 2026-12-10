@@ -247,6 +247,34 @@ describe('GradesComponent', () => {
     expect(titles.length).toBe(2);
   });
 
+  // #2962：「N 個班」原本把「學校段考」也算一班；跨班模擬考也不是孩子的班
+  it('副行「N 個班」只數真的班，不數學校段考與補習班考試（跨班）', () => {
+    createComponent({
+      data: [
+        record({ id: 'r1', className: '數學班' }),
+        record({ id: 'r2', className: null, type: 'school' }),
+        record({ id: 'r3', className: null, type: 'academy', examName: '模擬考' }),
+      ],
+      meta: { total: 3, page: 1, pageSize: 100, recentCount: 0, periods: [] },
+    });
+    activeChildId.set('child-1');
+    fixture.detectChanges();
+    const text = (fixture.nativeElement as HTMLElement).textContent!.replace(/\s+/g, '');
+    expect(text).toContain('1個班、3場考試。');
+  });
+
+  it('只有段考、沒有班：副行不寫「0 個班」', () => {
+    createComponent({
+      data: [record({ id: 'r1', className: null, type: 'school' })],
+      meta: { total: 1, page: 1, pageSize: 100, recentCount: 0, periods: [] },
+    });
+    activeChildId.set('child-1');
+    fixture.detectChanges();
+    const text = (fixture.nativeElement as HTMLElement).textContent!.replace(/\s+/g, '');
+    expect(text).not.toContain('0個班');
+    expect(text).toContain('1場考試。');
+  });
+
   // #1076（規格「學期篩選，預設當學期」）：學期＝機構的期，預設含今天的那一期
   it('預設只顯示今天所在那一期的考試，換到「全部」才看得到別期的', () => {
     vi.useFakeTimers({ toFake: ['Date'] });

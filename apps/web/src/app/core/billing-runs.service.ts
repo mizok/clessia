@@ -73,7 +73,7 @@ export class BillingRunsService {
   private readonly http = inject(HttpClient);
   private readonly endpoint = `${environment.apiUrl}/api/billing-runs`;
 
-  /** `campusId`：只開那間分校的學生（整批開帳跟頂欄，#2924 A2）；不帶＝自己的權限範圍 */
+  /** `campusId`：只開那間分校的學生（開帳跟頂欄，#2924 A2）；不帶＝自己的權限範圍 */
   run(input: BillingRunInput, campusId?: string): Observable<BillingRunResult> {
     return this.http.post<BillingRunResult>(this.endpoint, input, {
       params: campusId ? { campusId } : {},

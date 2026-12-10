@@ -1655,6 +1655,12 @@ const listChangeLogRoute = createRoute({
               rowTotal: z.number(),
               page: z.number(),
               pageSize: z.number(),
+              /**
+               * 開場用：同一個日期窗＋分校、**不看類型與搜尋**的則數與停課堂數。跟清單同一次查詢
+               * （kb/wiki/rules/single-source-numbers.md）；不篩時 monthTotal＝total（契約釘）
+               */
+              monthTotal: z.number(),
+              monthCancelledSessions: z.number(),
             }),
           }),
         },
@@ -1678,9 +1684,9 @@ app.openapi(listChangeLogRoute, async (c) => {
   const campusScope = getCampusScope(c);
   const campusIds = campusId ? [campusId] : campusScope ? [...campusScope] : null;
 
-  // 搜尋（#1412）：剝掉保留字元後空了＝什麼都比不到，回空，不能變成「不篩」
-  const term = q?.replace(CHANGE_SEARCH_RESERVED, '');
-  if (q && !term) return c.json({ data: [], meta: { total: 0, rowTotal: 0, page, pageSize } }, 200);
+  // 搜尋（#1412）：剝掉保留字元後空了＝什麼都比不到，清單回空，不能變成「不篩」——
+  // 傳 '' 給 SQL（不是提早回），月總數照算
+  const term = q ? q.replace(CHANGE_SEARCH_RESERVED, '') : null;
 
   // 分頁單位是「一則」（一批或一筆，#1314 S3）：在 SQL 裡分組後分頁，見 lib/change-log-sql.ts。
   // 排序用各組最新的 created_at：這是 log 檢視，關心的是「最近發生了什麼」。
@@ -1694,7 +1700,7 @@ app.openapi(listChangeLogRoute, async (c) => {
       to,
       changeType: changeType ?? null,
       campusIds,
-      term: term || null,
+      term,
       page,
       pageSize,
     });
@@ -1706,7 +1712,14 @@ app.openapi(listChangeLogRoute, async (c) => {
   return c.json(
     {
       data: (result.rows as unknown as ChangeLogRow[]).map(describeChange),
-      meta: { total: result.total, rowTotal: result.rowTotal, page, pageSize },
+      meta: {
+        total: result.total,
+        rowTotal: result.rowTotal,
+        page,
+        pageSize,
+        monthTotal: result.monthTotal,
+        monthCancelledSessions: result.monthCancelledSessions,
+      },
     },
     200,
   );
