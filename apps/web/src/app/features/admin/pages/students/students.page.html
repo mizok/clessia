@@ -79,6 +79,17 @@
             <i class="pi pi-qrcode" aria-hidden="true"></i>{{ action.short }}
           </button>
         }
+        <!-- 同家長頁：匯入只在桌機（手機的底部動作列只有「新增學生」） -->
+        @if (canImport) {
+          <p-button
+            class="max-wide:hidden"
+            label="匯入學生與家長"
+            severity="secondary"
+            [outlined]="true"
+            data-testid="import-students"
+            (onClick)="openImportDialog()"
+          />
+        }
       </app-page-actions>
     </div>
     <!-- 已套用的條件（#2206：只在手機），點 × 拿掉 -->
@@ -215,7 +226,20 @@
           title="尚未有學生資料"
           description="學生資料可能由報名流程自動建立，也可以直接在這裡手動新增"
         >
-          <p-button label="新增學生" icon="pi pi-plus" (onClick)="openCreateDialog()" />
+          @if (canImport) {
+            <p-button
+              label="匯入學生與家長"
+              icon="pi pi-upload"
+              data-testid="empty-import"
+              (onClick)="openImportDialog()"
+            />
+          }
+          <p-button
+            label="新增學生"
+            icon="pi pi-plus"
+            [outlined]="canImport"
+            (onClick)="openCreateDialog()"
+          />
         </app-empty-state>
       }
     } @else {

@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-02
+updated: 2026-12-10
 ---
 
 # 學生管理
@@ -86,6 +86,8 @@ updated: 2026-12-02
 
 `StudentsService.list({ search, grade, page, pageSize, isActive })` —— 一支，
 **所有取數（換頁、換篩選、搜尋）都走同一條 `switchMap` 管線**。
+
+> **12-10**：工具列（桌機、`manage_students`）多一顆〔匯入學生與家長〕，跟家長頁同一個對話框（見 [[specs/admin/student-affairs/parents]]「匯入學生與家長」）；完全沒有學生的空狀態第一個動作也是它。
 
 ## 互動元素
 

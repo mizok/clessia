@@ -275,6 +275,43 @@ describe('StudentsPage', () => {
     ).toContain('no-students');
   });
 
+  // 易用性策略 A：匯入學生與家長掛在學生頁（家長頁同一個對話框）
+  it('完全沒有學生：空狀態第一個動作是〔匯入學生與家長〕，按了開匯入對話框', () => {
+    pending[0].subject.next(emptyRes([]));
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const empty = el.querySelector('app-empty-state')!;
+    expect([...empty.querySelectorAll('button')].map((b) => b.textContent!.trim())).toEqual([
+      '匯入學生與家長',
+      '新增學生',
+    ]);
+    const open = vi
+      .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+      .mockReturnValue(null as never);
+    empty.querySelector<HTMLButtonElement>('[data-testid="empty-import"] button')!.click();
+    const cfg = open.mock.calls.at(-1)![1] as { header: string; data: { onImported: () => void } };
+    expect(cfg.header).toBe('匯入學生與家長');
+    // 匯入成功當下就重抓學生
+    const calls = studentsServiceMock.list.mock.calls.length;
+    cfg.data.onImported();
+    expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
+  });
+
+  it('工具列有〔匯入學生與家長〕；沒有 manage_students 不畫（同家長頁）', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-testid="import-students"]')?.textContent?.trim()).toBe(
+      '匯入學生與家長',
+    );
+    permissions = ['basic_operations'];
+    const other = TestBed.createComponent(StudentsPage);
+    other.componentRef.setInput('page', fixture.componentRef.instance['page']());
+    other.detectChanges();
+    expect(
+      (other.nativeElement as HTMLElement).querySelector('[data-testid="import-students"]'),
+    ).toBeNull();
+    permissions = ['manage_students'];
+  });
+
   it('取數失敗時給得出重試 —— 按下去要重新打一次', () => {
     const callsBefore = studentsServiceMock.list.mock.calls.length;
     pending[0].subject.error(new Error('boom'));

@@ -58,7 +58,7 @@ import { LoginLinkDialogComponent } from '@shared/components/login-link-dialog/l
 import { ParentFormDialogComponent } from './parent-form-dialog/parent-form-dialog.component';
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import { StudentFormDialogComponent } from '@features/admin/pages/students/student-form-dialog.component';
-import { ParentImportDialogComponent } from './parent-import-dialog/parent-import-dialog.component';
+import { injectOpenParentImport } from './parent-import-dialog/open-parent-import';
 import { ParentDetailDialogComponent } from './parent-detail-dialog/parent-detail-dialog.component';
 import {
   CampusChipsComponent,
@@ -494,32 +494,11 @@ export class ParentsPage implements OnInit {
       );
   }
 
+  private readonly openParentImport = injectOpenParentImport();
   protected openImportDialog(): void {
-    // #1007：匯入**成功的當下**就刷新，不等關閉時的回傳值 —— 關窗的路不只「完成」一條
-    // （右上 ✕、Esc），只靠回傳值的話，沒按「完成」的人會一直看到舊列表與舊統計
-    this.dialogService.open(ParentImportDialogComponent, {
-      header: '匯入家長',
-      width: 'var(--dlg-w-md)',
-      modal: true,
-      showHeader: false,
-      appendTo: this.overlayContainer || 'body',
-      data: {
-        onImported: () => this.loadParents({ rows: true }),
-        // #2849：結果頁每位家長點名字看詳情、〔登入連結〕直接產生（不用回列表一個個找）
-        openParent: (p: { id: string; name: string }) => this.openDetailDialog(p as Parent),
-        issueLoginLink: (p: { id: string }) =>
-          this.parentsService.get(p.id).subscribe({
-            next: (res) => this.issueLoginLink(res.data),
-            error: (err) =>
-              this.messageService.add({
-                severity: 'error',
-                summary: '產生失敗',
-                detail: loginLinkErrorDetail(err, '家長'),
-              }),
-          }),
-      },
-    });
+    this.openParentImport(() => this.loadParents({ rows: true }));
   }
+
 
   protected openEditDialog(parent: Parent): void {
     // Load full detail first then open dialog
