@@ -81,3 +81,19 @@ Links to: [[summaries/interview-insider-2026-08-29]], [[rules/contact-book-rules
 Tags: `rules`, `ui-wording`, `copy`, `i18n`
 
 Links to: [[architecture/a6-adoption-rules]]
+
+## [[rules/single-source-numbers|頁面數字單一來源]]
+
+頁面 hero／標題的數字必須跟下方清單出自同一次 API 回應；API 同時回 summary 與 items 時契約釘 summary＝items 聚合；禁止另打一支 summary 各算各的。
+
+Tags: `rules`, `ux`, `api-contract`
+
+Links to: [[rules/interaction-conventions]], [[rules/ui-wording]]
+
+## [[rules/interaction-conventions|互動規範]]
+
+對話框主鈕右下、取消在左、Esc 一律能關、危險動作二次確認並講後果；表格列一個主要動作可見、次要收進 ⋯；chip 顏色只代表嚴重度且文字永遠在；空狀態三要素；4xx 照實顯示並帶下一步。
+
+Tags: `rules`, `ux`, `dialog`, `empty-state`
+
+Links to: [[architecture/dialog-frame]], [[rules/ui-wording]], [[rules/single-source-numbers]], [[rules/boolean-controls]]

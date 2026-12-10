@@ -1027,3 +1027,8 @@ G-1B（`auth-google.contract.ts`）還沒開 PR，進來時要完整二讀（保
 
 13. **骨架佔位類 PR 的固定反例**：資料「讀取失敗」的分支常被漏掉 —— 骨架條件只看「還沒回來」，失敗時永遠轉（#2459）；「沒有資料」時佔位縮回是已知取捨，看 PR 有沒有寫出來。
 14. **自己動手改別人的 PR**（作者退場、計畫席授權）：暫存 worktree detach 到 head、改、commit、`git push origin HEAD:<分支>`，PR 留言寫新 SHA 與只動了哪幾行，跑完立刻移除 worktree。
+
+## 12-10 起二讀清單加兩條（易用性策略第 3／4 線，計畫席轉）
+
+15. **hero 數字來源**：PR 動到頁面標題／hero 的數字時，查它跟下方清單是不是同一次 API 回應算的。另打一支 summary／count 端點各帶參數＝退件；API 同時回 summary＋items 時要有「summary ＝ items 聚合」的契約測試。hero 與清單範圍本來就不同，句子要寫出範圍。規則全文 `kb/wiki/rules/single-source-numbers.md`。
+16. **對話框規範**：主鈕右下、取消在左；Esc 能關（巢狀時關完上層，下層的 Esc 仍有效）；危險動作（作廢、刪除、停用、退款、停課）有確認框，且確認框寫出後果、主鈕寫動作名。spec 要數行為（Esc 後 `closed` 有發、確認字含後果），不數 class。全文 `kb/wiki/rules/interaction-conventions.md`。
