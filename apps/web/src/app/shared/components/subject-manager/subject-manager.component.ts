@@ -4,6 +4,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import {
   afterNextRender,
   Component,
+  computed,
   ElementRef,
   inject,
   Injector,
@@ -261,21 +262,29 @@ export class SubjectManagerComponent implements OnInit, OnDestroy {
   protected readonly commonSubjects = COMMON_SUBJECTS;
   protected readonly loadingCommon = signal(false);
 
+  /** 還沒建的常見科目：中途失敗後清單不空，鈕要靠這個留著（「再按一次會從缺的補上」才做得到） */
+  protected readonly missingCommon = computed(() =>
+    COMMON_SUBJECTS.filter((n) => !this.subjects().some((s) => s.name === n)),
+  );
+
   /**
    * 依序建（不並行）：後端用目前筆數當 sort_order，並行會撞成同一個順序。
    * 已經有的名字跳過；中途失敗就停，已建的留著（重按會從缺的補）。
    */
   protected loadCommonSubjects(): void {
-    const missing = COMMON_SUBJECTS.filter((n) => !this.subjects().some((s) => s.name === n));
+    const missing = this.missingCommon();
     if (missing.length === 0) return;
+    let created = 0;
     this.loadingCommon.set(true);
     from(missing)
       .pipe(concatMap((name) => this.subjectsService.create(name)))
       .subscribe({
-        next: (res) =>
+        next: (res) => {
+          created++;
           this.viewTransition(() => this.subjects.update((list) => [...list, res.data]), {
             rows: true,
-          }),
+          });
+        },
         error: () => {
           this.loadingCommon.set(false);
           this.refData.invalidate('subjects');
@@ -292,7 +301,7 @@ export class SubjectManagerComponent implements OnInit, OnDestroy {
           this.changed.emit(this.subjects());
           this.showNotice({
             severity: 'success',
-            summary: `已載入 ${missing.length} 個科目`,
+            summary: `已載入 ${created} 個科目`,
             detail: '用不到的按垃圾桶刪掉',
           });
         },

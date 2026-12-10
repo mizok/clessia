@@ -116,6 +116,14 @@ describe('CampusesPage', () => {
     ).toBeNull();
   });
 
+  it('分校表單取消（沒有建）：不提示下一步', () => {
+    (component as unknown as { onCampusFormClosed: (c: unknown) => void }).onCampusFormClosed(null);
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="first-campus-tip"]'),
+    ).toBeNull();
+  });
+
   it('should create', () => {
     expect(component).toBeTruthy();
   });

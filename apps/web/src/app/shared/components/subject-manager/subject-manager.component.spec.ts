@@ -1,8 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of, throwError } from 'rxjs';
+import { Subject as RxSubject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
+import { ReferenceDataService } from '@core/reference-data.service';
 import { SubjectsService } from '@core/subjects.service';
 import type { Subject } from '@core/subjects.service';
 import { SubjectManagerComponent } from './subject-manager.component';
@@ -92,8 +93,8 @@ describe('SubjectManagerComponent', () => {
   });
 
   describe('沒有科目：載入常見科目（12-10 ⑤）', () => {
-    const emptyFixture = async () => {
-      subjectsServiceMock.list.mockReturnValue(of({ data: [] }));
+    const emptyFixture = async (data: Subject[] = []) => {
+      subjectsServiceMock.list.mockReturnValue(of({ data }));
       const f = TestBed.createComponent(SubjectManagerComponent);
       f.detectChanges();
       await f.whenStable();
@@ -144,6 +145,91 @@ describe('SubjectManagerComponent', () => {
       f.detectChanges();
       expect(subjectsServiceMock.create).toHaveBeenCalledTimes(2);
       expect((f.nativeElement as HTMLElement).textContent).toContain('再按一次會從缺的補上');
+    });
+
+    type Internals = { loadingCommon: () => boolean };
+    const watch = (f: ComponentFixture<SubjectManagerComponent>) => {
+      const invalidate = vi.spyOn(TestBed.inject(ReferenceDataService), 'invalidate');
+      const emitted: Subject[][] = [];
+      f.componentInstance.changed.subscribe((list) => emitted.push(list));
+      return { invalidate, emitted };
+    };
+    const fillButton = (f: ComponentFixture<SubjectManagerComponent>) =>
+      (f.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+        '[data-testid="fill-common-subjects"] button',
+      );
+
+    it('中途失敗後清單不空，仍有〔補上常見科目〕；再按只建缺的，不重建已有的', async () => {
+      const f = await emptyFixture();
+      let i = 0;
+      subjectsServiceMock.create
+        .mockReturnValueOnce(created('國語', i++))
+        .mockReturnValueOnce(throwError(() => new Error('boom')));
+      (f.nativeElement as HTMLElement)
+        .querySelector<HTMLButtonElement>('[data-testid="load-common-subjects"] button')!
+        .click();
+      f.detectChanges();
+
+      const btn = fillButton(f)!;
+      expect(btn.textContent).toContain('還缺 12 個');
+      subjectsServiceMock.create.mockReset();
+      subjectsServiceMock.create.mockImplementation((name: string) => created(name, i++));
+      btn.click();
+      f.detectChanges();
+
+      const names = subjectsServiceMock.create.mock.calls.map((c) => c[0]);
+      expect(names).toHaveLength(12);
+      expect(names).not.toContain('國語');
+      expect(fillButton(f)).toBeNull();
+    });
+
+    it('建完：通知外層重讀科目（invalidate＋changed），訊息的數字是實際建的筆數', async () => {
+      const have = (name: string, i: number) =>
+        ({ id: `h-${i}`, name, sortOrder: i, courseCount: 0, academyExamCount: 0 }) as Subject;
+      const f = await emptyFixture([have('國語', 0), have('國文', 1)]);
+      const { invalidate, emitted } = watch(f);
+      let i = 10;
+      subjectsServiceMock.create.mockImplementation((name: string) => created(name, i++));
+      fillButton(f)!.click();
+      f.detectChanges();
+
+      expect(subjectsServiceMock.create).toHaveBeenCalledTimes(11);
+      expect((f.nativeElement as HTMLElement).textContent).toContain('已載入 11 個科目');
+      expect(invalidate).toHaveBeenCalledWith('subjects');
+      expect(emitted.at(-1)).toHaveLength(13);
+    });
+
+    it('失敗：一樣通知外層（已建的要讓課程表單看得到），按鈕不卡在載入中', async () => {
+      const f = await emptyFixture();
+      const { invalidate, emitted } = watch(f);
+      subjectsServiceMock.create
+        .mockReturnValueOnce(created('國語', 0))
+        .mockReturnValueOnce(throwError(() => new Error('boom')));
+      (f.componentInstance as unknown as { loadCommonSubjects: () => void }).loadCommonSubjects();
+      f.detectChanges();
+
+      expect(invalidate).toHaveBeenCalledWith('subjects');
+      expect(emitted.at(-1)!.map((s) => s.name)).toEqual(['國語']);
+      expect((f.componentInstance as unknown as Internals).loadingCommon()).toBe(false);
+    });
+
+    it('依序建：前一個還沒回來，不送下一個（後端用筆數當排序）', async () => {
+      const f = await emptyFixture();
+      const pending: RxSubject<unknown>[] = [];
+      subjectsServiceMock.create.mockImplementation(() => {
+        const s = new RxSubject<unknown>();
+        pending.push(s);
+        return s;
+      });
+      (f.componentInstance as unknown as { loadCommonSubjects: () => void }).loadCommonSubjects();
+      expect(subjectsServiceMock.create).toHaveBeenCalledTimes(1);
+
+      pending[0]!.next({
+        data: { id: 's-0', name: '國語', sortOrder: 0, courseCount: 0, academyExamCount: 0 },
+      });
+      pending[0]!.complete();
+      expect(subjectsServiceMock.create).toHaveBeenCalledTimes(2);
+      expect(subjectsServiceMock.create.mock.calls[1]![0]).toBe('國文');
     });
   });
 
