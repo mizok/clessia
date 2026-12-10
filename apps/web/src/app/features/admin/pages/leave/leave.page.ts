@@ -323,7 +323,9 @@ export class LeavePage implements OnInit {
       studentId: this.studentId() ?? undefined,
       courseId: this.courseId() ?? undefined,
       classId: this.classId() ?? undefined,
-      dateFrom: this.filterDateRange?.[0] ? format(this.filterDateRange[0], 'yyyy-MM-dd') : undefined,
+      dateFrom: this.filterDateRange?.[0]
+        ? format(this.filterDateRange[0], 'yyyy-MM-dd')
+        : undefined,
       dateTo: this.filterDateRange?.[1] ? format(this.filterDateRange[1], 'yyyy-MM-dd') : undefined,
     };
   }
