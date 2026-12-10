@@ -226,30 +226,35 @@
           title="還沒有學生"
           description="學生要報名到班上才會出現在點名與帳單。報名前要先開好班和費用方案。"
         >
-          @if (canManageStudents) {
-            <p-button
-              label="匯入學生與家長"
-              icon="pi pi-upload"
-              data-testid="empty-import"
-              (onClick)="openImportDialog()"
-            />
-            <p-button
-              label="新增學生"
-              icon="pi pi-plus"
-              [outlined]="true"
-              (onClick)="openCreateDialog()"
-            />
-          } @else {
-            <p class="m-0 text-md text-zinc-600" data-testid="empty-who">
-              需要「學生管理」權限的管理員才能新增學生。
-            </p>
-          }
-          <a
-            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
-            routerLink="/admin/courses"
-            data-testid="empty-prev"
-            >上一步：開班</a
-          >
+          <div class="flex flex-col items-center gap-2">
+            @if (canManageStudents) {
+              <!-- 窄螢幕：兩顆鈕一列（不夠就換行），「上一步」在下一行；共用 empty-state 的槽是不換行的 flex -->
+              <div class="flex flex-wrap justify-center gap-3">
+                <p-button
+                  label="匯入學生與家長"
+                  icon="pi pi-upload"
+                  data-testid="empty-import"
+                  (onClick)="openImportDialog()"
+                />
+                <p-button
+                  label="新增學生"
+                  icon="pi pi-plus"
+                  [outlined]="true"
+                  (onClick)="openCreateDialog()"
+                />
+              </div>
+            } @else {
+              <p class="m-0 text-md text-zinc-600" data-testid="empty-who">
+                需要「學生管理」權限的管理員才能新增學生。
+              </p>
+            }
+            <a
+              class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+              routerLink="/admin/courses"
+              data-testid="empty-prev"
+              >上一步：開班</a
+            >
+          </div>
         </app-empty-state>
       }
     } @else {
