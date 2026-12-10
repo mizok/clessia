@@ -1589,6 +1589,36 @@ describe('PaymentsPage', () => {
       expect(banner()).toBeNull();
     });
 
+    // #2962 第 19 列：工具列「開 N 月的帳單 N」的 N 跟頂欄分校 —— 換分校先清、慢回來的上一間不蓋掉這一間
+    it('換分校：開帳鈕的 N 先清成未知；上一間的預覽晚到也不蓋掉這一間', async () => {
+      const due = { students: 5, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 };
+      const none = { students: 0, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 };
+      billingRuns.preview.mockImplementation(((...args: unknown[]) =>
+        args[1] === 'c1' ? of(due as never) : of(none as never)) as never);
+      await pick('c1');
+      expect(component['pendingRuns']()).toBeGreaterThan(0);
+
+      // 換到 c2、還沒回來：不是 c1 的數字
+      const slowC2 = new Subject<never>();
+      billingRuns.preview.mockImplementation(((...args: unknown[]) =>
+        args[1] === 'c2' ? slowC2 : of(none as never)) as never);
+      invoices.summary.mockReturnValue(NEVER);
+      await pick('c2');
+      expect(component['pendingRuns']()).toBeNull();
+
+      // 再換回 c1（慢）又馬上換到 c2（快）：c1 晚到不能蓋掉 c2
+      const slowC1 = new Subject<never>();
+      billingRuns.preview.mockImplementation(((...args: unknown[]) =>
+        args[1] === 'c1' ? slowC1 : of(none as never)) as never);
+      await pick('c1');
+      await pick('c2');
+      expect(component['pendingRuns']()).toBe(0);
+      expect(slowC1.observed).toBe(false);
+      slowC1.next(due as never);
+      slowC1.complete();
+      expect(component['pendingRuns']()).toBe(0);
+    });
+
     // #2924 A19：搜別分校的帳單編號落空 —— 兩間以上分校時講出只找了哪一間
     it('搜尋沒中：有兩間分校時寫「這裡只找景美的帳單，可能在別的分校」；只有一間照舊', async () => {
       expect(component['searchMissDescription']()).not.toContain('別的分校');
@@ -2474,9 +2504,9 @@ describe('PaymentsPage', () => {
       // #2924 A12：未開單報名全是月繳＝月開帳那批，兩條提醒指同一件事 → 收成一條
       describe('跟「N 筆報名還沒開第一張帳單」合併', () => {
         const uninvoicedBanner = () =>
-          [...(fixture.nativeElement as HTMLElement).querySelectorAll('app-todo-banner button')].find(
-            (b) => b.textContent?.includes('還沒開第一張帳單'),
-          );
+          [
+            ...(fixture.nativeElement as HTMLElement).querySelectorAll('app-todo-banner button'),
+          ].find((b) => b.textContent?.includes('還沒開第一張帳單'));
         const withUninvoiced = (modes: string[]) => {
           enrollments.list.mockImplementation((() =>
             of({

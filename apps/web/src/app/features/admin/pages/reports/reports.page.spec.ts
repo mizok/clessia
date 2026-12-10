@@ -1,7 +1,7 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { MessageService } from 'primeng/api';
 
@@ -197,6 +197,21 @@ describe('ReportsPage', () => {
   });
 
   describe('篩選與分組', () => {
+    // #2962 第 19 列：快速換條件，慢回來的上一組不能蓋掉這一組
+    it('換條件時舊請求取消：舊回應晚到也不會蓋掉新條件的數字', async () => {
+      const old = new Subject<RevenueResponse>();
+      const fresh = new Subject<RevenueResponse>();
+      reports.revenue.mockReturnValueOnce(old).mockReturnValueOnce(fresh);
+      component['onCourseChange']('course-a');
+      component['onCourseChange']('course-b');
+      fresh.next(response({ summary: figures({ received: 200 }) }));
+      await fixture.whenStable();
+      old.next(response({ summary: figures({ received: 999 }) }));
+      await fixture.whenStable();
+      expect(old.observed).toBe(false);
+      expect(component['summary']()?.received).toBe(200);
+    });
+
     it('換分組方式會重打', () => {
       reports.revenue.mockClear();
 
