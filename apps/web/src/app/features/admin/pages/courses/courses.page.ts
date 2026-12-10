@@ -19,6 +19,7 @@ import { CampusContextService } from '@core/campus-context.service';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
+import { AuthService } from '@core/auth.service';
 import { format } from 'date-fns';
 
 // PrimeNG
@@ -142,11 +143,15 @@ export class CoursesPage implements OnInit {
 
   readonly page = input.required<RouteObj>();
 
+  /** 新增課程要 manage_courses（API 寫入門檻）；沒有就不放鈕，寫誰可以做 */
+  protected readonly canManageCourses = inject(AuthService).hasPermission('manage_courses');
   private readonly dialogService = inject(DialogService);
   private readonly router = inject(Router);
   private readonly coursesService = inject(CoursesService);
   private readonly classesService = inject(ClassesService);
   private readonly refData = inject(ReferenceDataService);
+  /** 看得到全部分校的人沒有分校＝機構還沒建分校（不是「沒被加到分校」） */
+  protected readonly seesAllCampuses = inject(AuthService).hasPermission('all_campuses');
   private readonly sessionsService = inject(SessionsService);
   private readonly messageService = inject(MessageService);
   private readonly overlayContainerService = inject(OverlayContainerService);

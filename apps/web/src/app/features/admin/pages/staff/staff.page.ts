@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
 import { Component, DestroyRef, OnInit, inject, signal, computed, viewChild } from '@angular/core';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
@@ -168,6 +169,8 @@ export class StaffPage implements OnInit {
    *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
   protected readonly primaryAction: PageAction = { label: '新增人員', icon: 'pi pi-plus' };
 
+  /** 新增人員要 manage_staff（API 寫入門檻） */
+  protected readonly canManageStaff = inject(AuthService).hasPermission('manage_staff');
   private readonly destroyRef = inject(DestroyRef);
   /** 重抓的資料平滑換上；新增／刪除造成的重抓帶 rows，那一列淡入或淡出（#1641 5b） */
   private readonly viewTransition = injectViewTransition();

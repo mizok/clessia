@@ -52,7 +52,7 @@ function setup(
     of({
       fullAmount: 3100,
       amount: 1700,
-      note: '期間 31 天，實際 17 天（17/31），比例試算，可調整',
+      note: '依剩餘天數折算：31 天中讀 17 天，3,100 × 17 ÷ 31 ＝ 1,700',
     }),
   );
   const add = vi.fn();
@@ -80,8 +80,7 @@ function setup(
       {
         provide: ClassesService,
         useValue: {
-          get: (id: string) =>
-            of({ data: { id, gradeLevels: CLASS_GRADES[id] ?? [] } }),
+          get: (id: string) => of({ data: { id, gradeLevels: CLASS_GRADES[id] ?? [] } }),
         },
       },
       { provide: BillingPeriodsService, useValue: { list: () => of({ data: PERIODS }) } },
@@ -395,19 +394,18 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
         feeTemplateId: 'ft-m',
       });
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
-        // #2924 A13：沒財務權限沒有可調的欄位，不寫「可調整」
-        '首期 NT$1,700（期間 31 天，實際 17 天（17/31），照方案價按天數比例試算）',
+        '第一張帳單 NT$1,700（依剩餘天數折算：31 天中讀 17 天，3,100 × 17 ÷ 31 ＝ 1,700）',
       );
     });
 
-    it('有財務權限（看得到談定金額）才寫「比例試算，可調整」', async () => {
+    it('有沒有財務權限都印同一條算式（易用性第 2 線：算式是實況，不分權限改寫）', async () => {
       const { fill, fixture, el } = setup(['manage_finance']);
       fill();
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
-        '首期 NT$1,700（期間 31 天，實際 17 天（17/31），比例試算，可調整）',
+        '第一張帳單 NT$1,700（依剩餘天數折算：31 天中讀 17 天，3,100 × 17 ÷ 31 ＝ 1,700）',
       );
     });
 
@@ -419,7 +417,7 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       fixture.detectChanges();
       expect(hint()).toBe('還沒填：堂數');
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
-        '首期 NT$6,000（堂數制不按比例）',
+        '第一張帳單 NT$6,000（堂數制不按比例）',
       );
       cmp.sessionCount.set(12);
       cmp.save();
@@ -453,6 +451,33 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       cmp.save();
       expect(create).not.toHaveBeenCalled();
     });
+
+    // 易用性第 2 線②：有財務權限才給直連收費期間分頁的連結，開新分頁（不丟掉填到一半的對話框）
+    it('期繳沒有涵蓋的期：有財務權限多一個「開收費期間（新分頁）」連到 ?tab=periods', () => {
+      const link = (s: { el: HTMLElement }) =>
+        s.el.querySelector<HTMLAnchorElement>('[data-testid="periods-tab-link"]');
+      const go = (perms?: string[]) => {
+        const s = setup(perms);
+        s.fill();
+        s.cmp.onMode('period');
+        s.cmp.feeTemplateId.set('ft-p');
+        s.cmp.from.set('2027-08-01');
+        s.fixture.detectChanges();
+        return s;
+      };
+      expect(link(go())).toBeNull();
+      TestBed.resetTestingModule();
+      const a = link(go(['manage_finance']));
+      expect(a?.getAttribute('href')).toBe('/admin/fee-templates?tab=periods');
+      expect(a?.target).toBe('_blank');
+      expect(a?.textContent?.trim()).toBe('開收費期間（新分頁）');
+      // 有錯誤訊息（例：送出失敗）時那行換成錯誤，不給連結
+      TestBed.resetTestingModule();
+      const s = go(['manage_finance']);
+      s.cmp.error.set('送出失敗，請稍後再試');
+      s.fixture.detectChanges();
+      expect(link(s)).toBeNull();
+    });
   });
 
   // 議價、免費是錢的決定（計畫席 12-07）：談定金額跟方案不同（含 0）要 manage_finance
@@ -481,7 +506,7 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       fixture.detectChanges();
       expect(hint()).toBe('還沒填：金額跟方案不同的原因');
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
-        '首期 NT$0：開一張 0 元的帳單，直接繳清，原因寫在明細上',
+        '第一張帳單 NT$0：開一張 0 元的帳單，直接繳清，原因寫在明細上',
       );
       cmp.save();
       expect(create).not.toHaveBeenCalled();

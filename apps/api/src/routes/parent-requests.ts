@@ -568,7 +568,7 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
       },
       403: {
-        description: '議價、免費或改首期金額需要財務權限',
+        description: '議價、免費或改第一張帳單金額需要財務權限',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       404: {
@@ -679,7 +679,7 @@ app.openapi(
       case 'amount-note-required':
         return c.json(
           {
-            error: '首期金額跟試算不同，要寫原因',
+            error: '第一張帳單金額跟試算不同，要寫原因',
             code: 'AMOUNT_NOTE_REQUIRED',
             details: { suggested: r.suggested },
           },
@@ -692,7 +692,7 @@ app.openapi(
         );
       case 'finance-required':
         return c.json(
-          { error: '議價、免費或改首期金額需要財務權限', code: 'FINANCE_REQUIRED' },
+          { error: '議價、免費或改第一張帳單金額需要財務權限', code: 'FINANCE_REQUIRED' },
           403,
         );
     }

@@ -80,7 +80,7 @@
           </button>
         }
         <!-- 同家長頁：匯入只在桌機（手機的底部動作列只有「新增學生」） -->
-        @if (canImport) {
+        @if (canManageStudents) {
           <p-button
             class="max-wide:hidden"
             label="匯入學生與家長"
@@ -223,23 +223,33 @@
         <app-empty-state
           icon="pi pi-users"
           illustration="no-students"
-          title="尚未有學生資料"
-          description="學生資料可能由報名流程自動建立，也可以直接在這裡手動新增"
+          title="還沒有學生"
+          description="學生要報名到班上才會出現在點名與帳單。報名前要先開好班和費用方案。"
         >
-          @if (canImport) {
+          @if (canManageStudents) {
             <p-button
               label="匯入學生與家長"
               icon="pi pi-upload"
               data-testid="empty-import"
               (onClick)="openImportDialog()"
             />
+            <p-button
+              label="新增學生"
+              icon="pi pi-plus"
+              [outlined]="true"
+              (onClick)="openCreateDialog()"
+            />
+          } @else {
+            <p class="m-0 text-md text-zinc-600" data-testid="empty-who">
+              需要「學生管理」權限的管理員才能新增學生。
+            </p>
           }
-          <p-button
-            label="新增學生"
-            icon="pi pi-plus"
-            [outlined]="canImport"
-            (onClick)="openCreateDialog()"
-          />
+          <a
+            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+            routerLink="/admin/courses"
+            data-testid="empty-prev"
+            >上一步：開班</a
+          >
         </app-empty-state>
       }
     } @else {

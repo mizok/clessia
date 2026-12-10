@@ -83,6 +83,22 @@ describe('收費期間表單：期屬於從哪個期制開的', () => {
     m.render();
     expect(m.text('date-error')).toBeUndefined();
   });
+
+  // 易用性第 2 線④：跨期制重疊、機構沒開允許 → 400，一樣寫在日期欄下（訊息帶去哪裡開）
+  it('400 CROSS_CALENDAR_OVERLAP：伺服器訊息寫在日期欄下、不 toast、不關', () => {
+    const m = mount(BillingPeriodFormDialogComponent, { calendar: CAL });
+    const msg =
+      '跟「會考衝刺制」的「衝刺期」（2027-03-01 ～ 2027-05-31）重疊。不同期制的期預設不能重疊；真的要重疊，請到「系統設定 › 繳費」打開「允許不同期制的期重疊」';
+    m.periods.create.mockReturnValue(
+      throwError(() => ({ status: 400, error: { code: 'CROSS_CALENDAR_OVERLAP', error: msg } })),
+    );
+    fill(m.c);
+    m.c.save();
+    m.render();
+    expect(m.text('date-error')).toBe(msg);
+    expect(m.toast).not.toHaveBeenCalled();
+    expect(m.close).not.toHaveBeenCalled();
+  });
 });
 
 describe('方案表單：期繳要選期制', () => {

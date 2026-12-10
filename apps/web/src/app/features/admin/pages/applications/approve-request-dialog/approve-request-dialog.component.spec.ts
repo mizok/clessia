@@ -230,6 +230,15 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     expect(b.el.querySelector('[data-testid="no-period"]')!.textContent).toContain(
       '這個方案的期制裡沒有涵蓋這天的期',
     );
+    // 易用性第 2 線②：有財務權限才給「開收費期間」連結（沒權限那頁進不去）
+    expect(b.el.querySelector('[data-testid="periods-tab-link"]')?.getAttribute('href')).toBe(
+      '/admin/fee-templates?tab=periods',
+    );
+    TestBed.resetTestingModule();
+    const noFinance = await setup(req({ billingMode: 'period' }), [], [], TEMPLATES, []);
+    await noFinance.render();
+    expect(noFinance.el.querySelector('[data-testid="no-period"]')).not.toBeNull();
+    expect(noFinance.el.querySelector('[data-testid="periods-tab-link"]')).toBeNull();
     expect(b.el.querySelector('[data-testid="submit"]')!.getAttribute('aria-disabled')).toBe(
       'true',
     );
@@ -266,7 +275,7 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     c.amountInput.set(0);
     c.amountNote.set('免費');
     await render();
-    expect(hint()).toBe('首期金額不能是 0');
+    expect(hint()).toBe('第一張帳單金額不能是 0');
     expect(c.canSubmit()).toBe(false);
   });
 
@@ -546,8 +555,13 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       undefined,
       '這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立',
     ],
-    [400, 'AMOUNT_NOTE_REQUIRED', { suggested: 1800 }, '首期金額跟試算（1800 元）不同，要寫原因'],
-    [403, 'FINANCE_REQUIRED', undefined, '議價、免費或改首期金額需要財務權限'],
+    [
+      400,
+      'AMOUNT_NOTE_REQUIRED',
+      { suggested: 1800 },
+      '第一張帳單金額跟試算（1800 元）不同，要寫原因',
+    ],
+    [403, 'FINANCE_REQUIRED', undefined, '議價、免費或改第一張帳單金額需要財務權限'],
     [400, 'ZERO_AMOUNT_NOTE_REQUIRED', undefined, '0 元要寫原因（為什麼不收）'],
     [0, undefined, undefined, '連線失敗，請檢查網路後再試'],
     [500, 'SERVER_ERROR', undefined, '核准失敗，請稍後再試'],
@@ -612,7 +626,7 @@ describe('核准報名：手機分步（#2396）', () => {
     expect(s.c.step()).toBe(2);
     expect(step(s.el, 1).classList).toContain('max-wide:hidden');
     expect(step(s.el, 2).classList).not.toContain('max-wide:hidden');
-    expect(s.el.textContent).toContain('第 2／2 步 · 首期帳單');
+    expect(s.el.textContent).toContain('第 2／2 步 · 第一張帳單');
     expect(s.parents.approve).not.toHaveBeenCalled();
 
     s.click('back');

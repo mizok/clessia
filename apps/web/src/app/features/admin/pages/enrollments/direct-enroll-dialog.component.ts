@@ -18,7 +18,11 @@ import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
 import { ClassesService } from '@core/classes.service';
-import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
+import {
+  BillingPeriodsService,
+  PERIODS_TAB_URL,
+  type BillingPeriod,
+} from '@core/billing-periods.service';
 import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 
 import {
@@ -291,6 +295,16 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
               data-testid="direct-enroll-hint"
             >
               {{ error() ?? missingHint() }}
+              @if (!error() && missingHint() === noPeriodHint && canSetPrice) {
+                <a
+                class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
+                [href]="periodsTabUrl"
+                target="_blank"
+                rel="noopener"
+                data-testid="periods-tab-link"
+                >開收費期間（新分頁）</a
+              >
+              }
             </p>
             <button
               type="button"
@@ -418,21 +432,18 @@ export class DirectEnrollDialogComponent {
   /** 唯讀的首期試算；金額只由伺服器算（堂數制不按比例＝方案金額） */
   protected readonly firstPeriodText = computed(() => {
     if (!this.feeTemplateId()) return null;
-    if (this.agreed() === 0) return '首期 NT$0：開一張 0 元的帳單，直接繳清，原因寫在明細上';
+    if (this.agreed() === 0) return '第一張帳單 NT$0：開一張 0 元的帳單，直接繳清，原因寫在明細上';
     if (this.mode() === 'session_pack') {
       const t = this.templates().find((x) => x.id === this.feeTemplateId());
-      return t ? `首期 NT$${t.amount.toLocaleString()}（堂數制不按比例）` : null;
+      return t ? `第一張帳單 NT$${t.amount.toLocaleString()}（堂數制不按比例）` : null;
     }
     const p = this.preview();
     if (!p) return null;
-    // #2924 A13：API 寫「…比例試算，可調整」；沒財務權限就沒有可調的欄位，同批次報名改寫照方案價
-    const note =
-      p.note && !this.canSetPrice
-        ? p.note.replace('，比例試算，可調整', '，照方案價按天數比例試算')
-        : p.note;
-    return `首期 NT$${p.amount.toLocaleString()}${note ? `（${note}）` : ''}`;
+    return `第一張帳單 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
   });
 
+  protected readonly noPeriodHint = '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
+  protected readonly periodsTabUrl = PERIODS_TAB_URL;
   protected readonly missingHint = computed(() => {
     const sessions = this.sessionCount();
     const missing = [
@@ -446,7 +457,7 @@ export class DirectEnrollDialogComponent {
     if (missing.length) return `還沒填：${missing.join('、')}`;
     if (this.to() && this.to() < this.from()) return '生效迄不能早於生效起';
     if (this.mode() === 'period' && !this.coveringPeriod()) {
-      return '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
+      return this.noPeriodHint;
     }
     return null;
   });

@@ -14,11 +14,7 @@ import { DialogService } from 'primeng/dynamicdialog';
 
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { ParentsService } from '@core/parents.service';
-import {
-  StudentsService,
-  type StudentAccount,
-  type StudentDetail,
-} from '@core/students.service';
+import { StudentsService, type StudentAccount, type StudentDetail } from '@core/students.service';
 import {
   ConfirmDialogComponent,
   type ConfirmDialogData,

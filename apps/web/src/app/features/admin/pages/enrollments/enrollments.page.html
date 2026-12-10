@@ -182,6 +182,18 @@
           清除篩選
         </button>
       }
+      @if (!hasFilter()) {
+        <!-- 三要素：報名從哪裡來、要先有什麼（班和費用方案） -->
+        <p class="m-0 pb-4 text-md text-zinc-600" data-testid="empty-how">
+          報名要先有班和費用方案：到班級頁按「加入學生」，或匯入學生與家長時一起報名。
+        </p>
+        <a
+          class="inline-flex h-11 items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50"
+          routerLink="/admin/courses"
+          data-testid="empty-prev"
+          >去課程與班級</a
+        >
+      }
     </div>
     <app-campus-scope-note />
   } @else {

@@ -169,6 +169,8 @@ export class StudentsPage implements OnInit {
   private readonly overlayContainerService = inject(OverlayContainerService);
   private readonly router = inject(Router);
   private readonly auth = inject(AuthService);
+  /** 新增學生要 manage_students（API 寫入門檻） */
+  protected readonly canManageStudents = this.auth.hasPermission('manage_students');
   private readonly orgSettings = inject(OrgSettingsService);
   private readonly refData = inject(ReferenceDataService);
 
@@ -196,8 +198,7 @@ export class StudentsPage implements OnInit {
   }
   /** 新開卡（含批次發卡，#2053）：`manage_students` */
   protected readonly canIssueCards = this.auth.hasPermission('manage_students');
-  /** 匯入學生與家長（易用性策略 A）：家長頁同一顆、同一個對話框，API 要 manage_students */
-  protected readonly canImport = this.auth.hasPermission('manage_students');
+  // 匯入學生與家長（易用性策略 A）：家長頁同一顆、同一個對話框，API 要 manage_students → canManageStudents
   private readonly openParentImport = injectOpenParentImport();
   protected openImportDialog(): void {
     this.openParentImport(() => this.loadStudents());

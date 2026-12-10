@@ -159,7 +159,8 @@ describe('BillingRunDialogComponent', () => {
   const runButton = () =>
     [...el.querySelectorAll('button')].find((b) => /開.*帳單/.test(b.textContent ?? ''));
 
-  it('清單列本月與前兩個月，各標還沒開／已開 N 張（· 可補開）／沒有要開的', async () => {
+  // 易用性第 2 線③（擁有者 12-10）：預設只給這個月；前兩個月還有要開的（補開）才列，其他收進「進階」
+  it('清單：這個月一定列；前兩個月只列還有要開的；各標還沒開／已開 N 張（· 可補開）', async () => {
     await create({
       '2026-12': preview({ students: 38 }),
       '2026-11': preview({ students: 3, invoicesAlreadyOpened: 36 }),
@@ -168,9 +169,36 @@ describe('BillingRunDialogComponent', () => {
     expect(statuses()).toEqual([
       '12 月 · 月繳學費＋餐費 還沒開',
       '11 月 · 月繳學費＋餐費 已開 36 張 · 可補開 3 張',
-      '10 月 · 月繳學費＋餐費 已開 35 張',
     ]);
-    expect(el.textContent).toContain('其他月份或期…');
+    expect(previewFn).toHaveBeenCalledWith({ periodMonth: '2026-10' }, undefined);
+    expect(el.querySelector('[data-testid="run-advanced"]')?.textContent?.trim()).toBe(
+      '進階：其他月份或期…',
+    );
+  });
+
+  it('這個月沒有要開的也照列（預選它），前兩個月都開完就只剩它', async () => {
+    await create({
+      '2026-11': preview({ invoicesAlreadyOpened: 36 }),
+      '2026-10': preview({ invoicesAlreadyOpened: 35 }),
+    });
+    expect(statuses()).toEqual(['12 月 · 月繳學費＋餐費 沒有要開的']);
+    expect(runButton()?.textContent?.trim()).toBe('開帳單');
+  });
+
+  it('進階：點開才有其他月份與期繳；挑了接在清單尾、預覽與開帳照舊', async () => {
+    await create({ '2026-10': preview({ students: 0 }), '2026-09': preview({ students: 4 }) });
+    expect(el.querySelector('[data-testid="run-other"]')).toBeNull();
+    (el.querySelector('[data-testid="run-advanced"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="run-other"]')).not.toBeNull();
+    const cmp = (
+      fixture as unknown as { componentInstance: { pickOtherMonth: (m: string) => void } }
+    ).componentInstance;
+    cmp.pickOtherMonth('2026-09');
+    fixture.detectChanges();
+    expect(statuses().at(-1)).toBe('9 月 · 月繳學費＋餐費 還沒開');
+    runButton()!.click();
+    expect(run).toHaveBeenCalledWith({ periodMonth: '2026-09' }, undefined);
   });
 
   it('沒有開帳開的帳單、但有人已經開過：寫「已開過 N 位」，不寫「還沒開」', async () => {
@@ -205,9 +233,14 @@ describe('BillingRunDialogComponent', () => {
     );
   });
 
-  it('標題「整批開帳」（擁有者 12-08 定名）', async () => {
-    await create({});
-    expect(el.querySelector('h2')?.textContent?.trim()).toBe('整批開帳');
+  // 易用性第 2 線（擁有者 12-10）：標題跟著選的那一筆，同工具列鈕、儀表板待辦
+  it('標題「開 12 月的帳單」；點別月跟著換、跨年寫年', async () => {
+    await create({ '2025-11': preview({ students: 2 }) }, { month: '2025-11' });
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('開 2025 年 11 月的帳單');
+    (el.querySelectorAll('[data-testid="run-choice"] input')[0] as HTMLInputElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('開 12 月的帳單');
+    expect(el.textContent).not.toContain('整批開帳');
   });
 
   it('沒有要開的：寫出來、鈕不能按、不送', async () => {
@@ -302,7 +335,7 @@ describe('BillingRunDialogComponent', () => {
     expect(statuses().at(-1)).toContain('上學期 · 期繳學費');
     cmp.pickOtherMonth('2026-05');
     expect(cmp.otherPeriodId).toBeNull();
-    (el.querySelectorAll('[data-testid="run-choice"] input')[1] as HTMLInputElement).click();
+    (el.querySelectorAll('[data-testid="run-choice"] input')[0] as HTMLInputElement).click();
     expect(cmp.otherMonth).toBe('');
     expect(cmp.otherPeriodId).toBeNull();
   });
@@ -364,7 +397,8 @@ describe('BillingRunDialogComponent', () => {
       '2026-12': preview({ students: 1 }),
       '2026-10': preview({ students: 4 }),
     });
-    (el.querySelectorAll('[data-testid="run-choice"] input')[2] as HTMLInputElement).click();
+    // 10 月還有要開的才列（③），排在這個月後面
+    (el.querySelectorAll('[data-testid="run-choice"] input')[1] as HTMLInputElement).click();
     fixture.detectChanges();
     expect(runButton()?.textContent?.trim()).toBe('開 4 張帳單');
     runButton()!.click();
@@ -384,12 +418,13 @@ describe('BillingRunDialogComponent', () => {
     await create({ 'p-1': preview({ students: 5 }) }, { mode: 'period', periodId: 'p-1' });
     // 還沒開始的期：先講什麼時候進入繳費期間（④）
     expect(statuses().at(-1)).toBe('下學期 · 期繳學費 2/1 起繳費期間 · 還沒開');
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('開下學期的帳單');
     runButton()!.click();
     expect(run).toHaveBeenCalledWith({ billingPeriodId: 'p-1' }, undefined);
   });
 
-  // 開帳入口搬家④：清單＝本月與前兩月＋ 14 天內開始或正在期內的期；期的狀態字
-  it('清單列 14 天內開始或正在期內的期（依開始日）；已結束、太遠的不列', async () => {
+  // 開帳入口搬家④＋易用性第 2 線③：清單的期＝ 45 天內開始或正在期內（跟「進階」期選單同一條）
+  it('清單列 45 天內開始或正在期內的期（依開始日）；已結束、太遠的不列', async () => {
     await create(
       {
         'p-now': preview({ students: 3 }),
@@ -399,17 +434,18 @@ describe('BillingRunDialogComponent', () => {
       undefined,
       result,
       [
-        period('p-soon', '寒假班', '2026-12-21', '2027-02-10'), // 今天 12/07 ＋14 天＝最後一天
+        period('p-soon', '寒假班', '2027-01-21', '2027-02-10'), // 今天 12/07 ＋45 天＝最後一天
         period('p-now', '秋季', '2026-09-01', '2027-01-31'),
         period('p-done', '冬令營', '2026-12-01', '2026-12-07'), // 今天結束：還在期內
         period('p-ended', '暑期', '2026-07-01', '2026-12-06'),
-        period('p-far', '春季', '2026-12-22', '2027-06-30'),
+        period('p-far', '春季', '2027-01-22', '2027-06-30'),
       ],
     );
-    expect(statuses().slice(3)).toEqual([
+    // 前兩個月沒有要開的不列（③）：清單第一筆是這個月，接著是期
+    expect(statuses().slice(1)).toEqual([
       '秋季 · 期繳學費 還沒開',
       '冬令營 · 期繳學費 已開 12 張',
-      '寒假班 · 期繳學費 12/21 起繳費期間 · 還沒開',
+      '寒假班 · 期繳學費 1/21 起繳費期間 · 還沒開',
     ]);
   });
 
@@ -481,15 +517,13 @@ describe('BillingRunDialogComponent', () => {
     expect(el.querySelector('[role="alert"]')).toBeNull();
   });
 
-  // #2924 A2（擁有者 12-09 裁）：整批開帳只開頂欄那間分校，標題與按鈕上方都講出來
+  // #2924 A2（擁有者 12-09 裁）：開帳只開頂欄那間分校，標題與按鈕上方都講出來
   it('帶分校：標題寫分校名、按鈕上方寫「這次只開…其他分校請切換後再開」；預覽與開帳都帶那間', async () => {
     await create(
       { '2026-12': preview({ students: 6 }) },
       { campusId: 'c-jm', campusName: '景美' },
     );
-    expect(el.querySelector('h2')?.textContent).toContain(
-      '整批開帳 · 景美',
-    );
+    expect(el.querySelector('h2')?.textContent?.trim()).toBe('開 12 月的帳單 · 景美');
     expect(text('[data-testid="run-campus"]')).toContain(
       '這次只開景美的帳單，其他分校請切換後再開',
     );

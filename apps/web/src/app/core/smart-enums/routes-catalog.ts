@@ -495,6 +495,17 @@ export class RoutesCatalog {
     NavigationGroup.ADMIN_SETTINGS,
   );
 
+  /** 建置進度（易用性策略第 1 線）：新機構從零建到第一筆報名；未完成時管理端首頁導來這裡 */
+  public static readonly ADMIN_SETTINGS_SETUP = this.register(
+    'setup',
+    '/admin/settings/setup',
+    '建置進度',
+    UserType.ADMIN,
+    'pi-check-square',
+    false,
+    NavigationGroup.ADMIN_SETTINGS,
+  );
+
   // Teacher
   public static readonly TEACHER_ROOT = this.register(
     'teacher',
