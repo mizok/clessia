@@ -471,6 +471,12 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       expect(a?.getAttribute('href')).toBe('/admin/fee-templates?tab=periods');
       expect(a?.target).toBe('_blank');
       expect(a?.textContent?.trim()).toBe('開收費期間（新分頁）');
+      // 有錯誤訊息（例：送出失敗）時那行換成錯誤，不給連結
+      TestBed.resetTestingModule();
+      const s = go(['manage_finance']);
+      s.cmp.error.set('送出失敗，請稍後再試');
+      s.fixture.detectChanges();
+      expect(link(s)).toBeNull();
     });
   });
 

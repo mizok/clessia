@@ -230,6 +230,15 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     expect(b.el.querySelector('[data-testid="no-period"]')!.textContent).toContain(
       '這個方案的期制裡沒有涵蓋這天的期',
     );
+    // 易用性第 2 線②：有財務權限才給「開收費期間」連結（沒權限那頁進不去）
+    expect(b.el.querySelector('[data-testid="periods-tab-link"]')?.getAttribute('href')).toBe(
+      '/admin/fee-templates?tab=periods',
+    );
+    TestBed.resetTestingModule();
+    const noFinance = await setup(req({ billingMode: 'period' }), [], [], TEMPLATES, []);
+    await noFinance.render();
+    expect(noFinance.el.querySelector('[data-testid="no-period"]')).not.toBeNull();
+    expect(noFinance.el.querySelector('[data-testid="periods-tab-link"]')).toBeNull();
     expect(b.el.querySelector('[data-testid="submit"]')!.getAttribute('aria-disabled')).toBe(
       'true',
     );
@@ -546,7 +555,12 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
       undefined,
       '這個方案的期制裡沒有涵蓋這天的期，請先到費用方案頁的收費期間建立',
     ],
-    [400, 'AMOUNT_NOTE_REQUIRED', { suggested: 1800 }, '第一張帳單金額跟試算（1800 元）不同，要寫原因'],
+    [
+      400,
+      'AMOUNT_NOTE_REQUIRED',
+      { suggested: 1800 },
+      '第一張帳單金額跟試算（1800 元）不同，要寫原因',
+    ],
     [403, 'FINANCE_REQUIRED', undefined, '議價、免費或改第一張帳單金額需要財務權限'],
     [400, 'ZERO_AMOUNT_NOTE_REQUIRED', undefined, '0 元要寫原因（為什麼不收）'],
     [0, undefined, undefined, '連線失敗，請檢查網路後再試'],

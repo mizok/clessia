@@ -80,6 +80,26 @@ describe('periodTimeline（收費期間時間軸，易用性第 2 線②）', ()
     expect(l.today).toBeNull();
   });
 
+  // 端點也算：1/31 結束的期跟 1/31 開始的別期制的期撞一天
+  it('只撞一天（一邊的迄日＝另一邊的起日）也是重疊', () => {
+    const l = periodTimeline(
+      [term, rush],
+      [
+        p('a', 't', '上學期', '2026-09-01', '2027-01-31'),
+        p('c', 'r', '衝刺期', '2027-01-31', '2027-03-31'),
+      ],
+      '2028-01-01',
+    )!;
+    expect(l.overlaps).toEqual([
+      {
+        a: { calendar: '學期制', period: '上學期' },
+        b: { calendar: '會考衝刺制', period: '衝刺期' },
+        start: '2027-01-31',
+        end: '2027-01-31',
+      },
+    ]);
+  });
+
   it('不在傳入期制裡的期不畫', () => {
     expect(
       periodTimeline([term], [p('x', 'other', '別的', '2026-09-01', '2026-09-30')], '2026-09-10'),
