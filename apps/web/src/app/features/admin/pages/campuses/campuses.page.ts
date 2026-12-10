@@ -1,3 +1,4 @@
+import { RouterLink } from '@angular/router';
 import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { Component, DestroyRef, OnInit, inject, signal, computed, viewChild } from '@angular/core';
@@ -45,6 +46,7 @@ const MODE: Record<AttendanceMode, string> = { per_session: '隨堂點名', dail
   selector: 'app-campuses',
   standalone: true,
   imports: [
+    RouterLink,
     AuditLogButtonComponent,
     TextSwapDirective,
     SkeletonComponent,

@@ -892,7 +892,7 @@ describe('StaffPage', () => {
    * **#788：取數失敗時畫面不能渲染成「尚未有資料」。**
    * 斷言**畫面主體**而不是某個 signal —— 使用者看到的是畫面。
    */
-  it('取數失敗時渲染「載入失敗」而不是「尚未建立人員」', () => {
+  it('取數失敗時渲染「載入失敗」而不是「還沒有人員」', () => {
     staffServiceMock.list.mockReturnValueOnce(throwError(() => new Error('boom')));
     (component as unknown as { loadStaff: () => void }).loadStaff();
     if (vi.isFakeTimers()) vi.advanceTimersByTime(1000);
@@ -900,7 +900,7 @@ describe('StaffPage', () => {
 
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(text).toContain('載入失敗');
-    expect(text).not.toContain('尚未建立人員');
+    expect(text).not.toContain('還沒有人員');
   });
   describe('A6 人員列（#1314 ST）', () => {
     const person = (id: string, over: Partial<Staff>): Staff => ({

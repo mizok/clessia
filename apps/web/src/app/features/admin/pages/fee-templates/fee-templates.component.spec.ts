@@ -154,6 +154,20 @@ describe('FeeTemplatesComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  it('沒有價目表：說報名要選方案、期繳先排期，給〔新增價目表〕與「看建置順序」', () => {
+    internals().templates.set([]);
+    fixture.detectChanges();
+    const el = (fixture.nativeElement as HTMLElement).querySelector(
+      'app-empty-state[icon="pi pi-wallet"]',
+    )!;
+    expect(el.textContent).toContain('還沒有價目表');
+    expect(el.textContent).toContain('期繳要先在「期制」排好期');
+    expect(el.querySelector('button')!.textContent!.trim()).toBe('新增價目表');
+    expect(el.querySelector('[data-testid="empty-prev"]')!.getAttribute('href')).toBe(
+      '/admin/settings/setup',
+    );
+  });
+
   it('兩個區塊各自取數 —— 價目表與收費期間都會載入', () => {
     expect(feeTemplates.list).toHaveBeenCalled();
     expect(billingPeriods.list).toHaveBeenCalled();

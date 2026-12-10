@@ -1733,6 +1733,17 @@ describe('CoursesPage', () => {
       expect(page()['canCreateCourse']()).toBe(false);
     });
 
+    it('V5 看得到全部分校的人沒有分校＝機構還沒建：說原因、給「上一步：分校」', () => {
+      page()['seesAllCampuses'] = true;
+      refDataMock.campuses.set([]);
+      fixture.detectChanges();
+      expect(text()).toContain('還沒有分校，課程要開在分校底下');
+      expect(text()).not.toContain('請洽補習班的管理者');
+      const prev = el().querySelector('[data-testid="empty-prev"]')!;
+      expect(prev.textContent!.trim()).toBe('上一步：分校');
+      expect(prev.getAttribute('href')).toBe('/admin/settings/campuses');
+    });
+
     it('G4 分校清單讀不到：說讀不到、不說「沒有可以管理的分校」、沒有新增課程', () => {
       refDataMock.campuses.set([]);
       refDataMock.campusesFailed.set(true);
@@ -1792,10 +1803,14 @@ describe('CoursesPage', () => {
       expect(text()).not.toContain('還沒有班');
     });
 
-    it('A2／J1 這間分校沒有課程：色面「{校}還沒有課程。」、清單只留指示句', () => {
+    it('A2／J1 這間分校沒有課程：色面「{校}還沒有課程。」、清單說原因（班開在課程底下）＋上一步', () => {
       loadCourses([]);
       expect(el().querySelector('h1')?.textContent?.trim()).toBe('本校還沒有課程。');
-      expect(text()).toContain('按「新增課程」建立第一門課，再在課程底下開班。');
+      expect(text()).toContain('還沒有課程，所以也還沒有班');
+      expect(text()).toContain('班開在課程底下');
+      expect(el().querySelector('[data-testid="empty-prev"]')!.textContent!.trim()).toBe(
+        '上一步：分校',
+      );
       expect(text()).not.toContain('尚未建立');
     });
 

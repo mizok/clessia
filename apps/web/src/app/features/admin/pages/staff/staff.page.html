@@ -167,10 +167,16 @@
       } @else {
         <app-empty-state
           icon="pi pi-users"
-          title="尚未建立人員"
-          description="開始建立管理員或老師帳號"
+          title="還沒有人員"
+          description="老師與行政各自一個帳號，排課、點名才指得到人。只有你一個人用的話可以先不建。"
         >
           <p-button label="新增人員" icon="pi pi-plus" (onClick)="openCreateDialog()" />
+          <a
+            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+            routerLink="/admin/settings/setup"
+            data-testid="empty-prev"
+            >看建置順序</a
+          >
         </app-empty-state>
       }
     } @else {

@@ -149,10 +149,25 @@
   <app-reload-veil [loading]="loading()">
     <app-skeleton reloadSkeleton label="課程載入中" chapter [count]="4" />
     @if (campusesEmpty()) {
-      <!-- V5：分校清單讀到了、是空的 -->
-      <p class="m-0 py-6 text-base text-zinc-700">
-        你目前沒有可以管理的分校。請洽補習班的管理者把你加到分校。
-      </p>
+      <!-- V5：分校清單讀到了、是空的。看得到全部分校的人＝機構還沒建分校，帶去建 -->
+      @if (seesAllCampuses) {
+        <app-empty-state
+          icon="pi pi-building"
+          title="還沒有分校，課程要開在分校底下"
+          description="先建第一間分校，再回來新增課程。"
+        >
+          <a
+            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+            routerLink="/admin/settings/campuses"
+            data-testid="empty-prev"
+            >上一步：分校</a
+          >
+        </app-empty-state>
+      } @else {
+        <p class="m-0 py-6 text-base text-zinc-700">
+          你目前沒有可以管理的分校。請洽補習班的管理者把你加到分校。
+        </p>
+      }
     } @else if (loadFailed()) {
       <app-load-failed description="沒有讀到課程，可能是連線問題" (retry)="loadCourses()" />
     } @else if (!coursesLoaded()) {
@@ -176,10 +191,20 @@
         </app-empty-state>
       } @else {
         <!-- J1：色面已寫「{校}還沒有課程。」，這裡只留指示句 -->
-        <app-empty-state icon="pi pi-book" title="按「新增課程」建立第一門課，再在課程底下開班。">
+        <app-empty-state
+          icon="pi pi-book"
+          title="還沒有課程，所以也還沒有班"
+          description="課程是科目加年級，例如「國二數學」。班開在課程底下，排好上課時間，課表才會出現。"
+        >
           @if (canCreateCourse()) {
             <p-button label="新增課程" icon="pi pi-plus" (onClick)="openCreateCourseDialog()" />
           }
+          <a
+            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+            routerLink="/admin/settings/campuses"
+            data-testid="empty-prev"
+            >上一步：分校</a
+          >
         </app-empty-state>
       }
     } @else {

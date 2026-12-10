@@ -50,9 +50,17 @@
       } @else {
         <app-empty-state
           icon="pi pi-building-columns"
-          title="尚無學校"
-          description="點右上角「新增學校」建立第一筆"
-        />
+          title="還沒有學校"
+          description="學生就讀的學校，段考與依學校分組會用到。不急的話可以之後再補。"
+        >
+          <p-button label="新增學校" icon="pi pi-plus" (onClick)="openCreate()" />
+          <a
+            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+            routerLink="/admin/settings/setup"
+            data-testid="empty-prev"
+            >看建置順序</a
+          >
+        </app-empty-state>
       }
     } @else {
       @for (chap of chapters(); track chap.label) {

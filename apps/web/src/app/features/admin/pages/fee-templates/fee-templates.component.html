@@ -104,10 +104,16 @@
           } @else {
             <app-empty-state
               icon="pi pi-wallet"
-              title="尚未建立價目表"
-              description="建立第一個收費方案，報名時就能挑選它"
+              title="還沒有價目表"
+              description="報名時要選一個方案，系統照它開第一張帳單。月繳、堂數制直接建；期繳要先在「期制」排好期。"
             >
               <p-button label="新增價目表" icon="pi pi-plus" (onClick)="openTemplateDialog()" />
+              <a
+                class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+                routerLink="/admin/settings/setup"
+                data-testid="empty-prev"
+                >看建置順序</a
+              >
             </app-empty-state>
           }
         } @else {

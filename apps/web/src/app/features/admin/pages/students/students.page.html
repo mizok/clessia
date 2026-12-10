@@ -212,10 +212,16 @@
         <app-empty-state
           icon="pi pi-users"
           illustration="no-students"
-          title="尚未有學生資料"
-          description="學生資料可能由報名流程自動建立，也可以直接在這裡手動新增"
+          title="還沒有學生"
+          description="學生要報名到班上才會出現在點名與帳單。報名前要先開好班和費用方案。"
         >
           <p-button label="新增學生" icon="pi pi-plus" (onClick)="openCreateDialog()" />
+          <a
+            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+            routerLink="/admin/courses"
+            data-testid="empty-prev"
+            >上一步：開班</a
+          >
         </app-empty-state>
       }
     } @else {
