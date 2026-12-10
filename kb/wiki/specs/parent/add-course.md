@@ -3,7 +3,7 @@ title: 加選課程
 summary: 瀏覽並加選新課程（以課程探索為中心）。
 category: spec
 status: active
-updated: 2026-12-08
+updated: 2026-12-10
 tags: [specs, parent, add-course]
 ---
 
@@ -22,6 +22,8 @@ tags: [specs, parent, add-course]
 
 - 頂部顯示目前選擇的孩子
 - 可切換或新增孩子
+- 色面「{孩子}可以加選 N 個班。」：換孩子後，新孩子的目錄回來前退回頁名、清單不說「沒有」（未知不是 0，
+  不能是新名字＋上一個孩子的班數，#2962 第 17 列）；讀不到也一樣，之後換孩子照常再抓
 
 ### 篩選功能
 

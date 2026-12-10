@@ -5,7 +5,8 @@
 <app-page-open>
   <app-child-switcher openBack class="mb-3 block" />
   <ng-container openTitle>
-    @if (kid(); as k) {
+    @if (kid() && classes() !== null) {
+      @let k = kid()!;
       @if (pool().length) {
         {{ k.name }}可以加選<br />{{ pool().length }} 個班。
       } @else {
@@ -121,18 +122,21 @@
           </span>
         </button>
       } @empty {
-        <p class="m-0 text-md text-zinc-600">
-          目前沒有適合的可加選課程。
-          @if (!filtered()) {
-            有新開的班會出現在這裡，也可以到
-            <a
-              routerLink="/parent/trial"
-              class="inline-flex min-h-11 items-center text-zinc-900 underline"
-              >試聽申請</a
-            >
-            請補習班推薦。
-          }
-        </p>
+        <!-- 目錄還沒到或讀不到：不說「沒有」（未知不是 0） -->
+        @if (classes() !== null) {
+          <p class="m-0 text-md text-zinc-600">
+            目前沒有適合的可加選課程。
+            @if (!filtered()) {
+              有新開的班會出現在這裡，也可以到
+              <a
+                routerLink="/parent/trial"
+                class="inline-flex min-h-11 items-center text-zinc-900 underline"
+                >試聽申請</a
+              >
+              請補習班推薦。
+            }
+          </p>
+        }
       }
     </div>
   </div>
