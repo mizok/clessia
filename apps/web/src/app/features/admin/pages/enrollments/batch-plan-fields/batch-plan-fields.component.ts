@@ -4,7 +4,12 @@ import { FormsModule } from '@angular/forms';
 import { catchError, of, switchMap } from 'rxjs';
 
 import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
-import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
+import { AuthService } from '@core/auth.service';
+import {
+  BillingPeriodsService,
+  PERIODS_TAB_URL,
+  type BillingPeriod,
+} from '@core/billing-periods.service';
 import {
   EnrollmentsService,
   type BatchPlan,
@@ -97,6 +102,16 @@ import { coveringPeriod, feeTemplateOptions } from '../fee-template-options.util
       @if (missing(); as text) {
         <p class="m-0 text-md text-zinc-700" data-testid="batch-plan-missing" aria-live="polite">
           {{ text }}
+          @if (text === noPeriodHint && canOpenPeriods) {
+            <a
+              class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
+              [href]="periodsTabUrl"
+              target="_blank"
+              rel="noopener"
+              data-testid="periods-tab-link"
+              >開收費期間（新分頁）</a
+            >
+          }
         </p>
       }
       <p class="m-0 text-sm text-zinc-600">照方案價開單；個別議價、免費，報名後到帳單調整。</p>
@@ -105,6 +120,9 @@ import { coveringPeriod, feeTemplateOptions } from '../fee-template-options.util
 })
 export class BatchPlanFieldsComponent {
   private readonly enrollmentsService = inject(EnrollmentsService);
+  protected readonly noPeriodHint = '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
+  protected readonly periodsTabUrl = PERIODS_TAB_URL;
+  protected readonly canOpenPeriods = inject(AuthService).hasPermission('manage_finance');
 
   /** 生效起（yyyy-MM-dd）：月繳看它的月份、期繳看涵蓋它的期 */
   readonly effectiveFrom = input.required<string>();
@@ -158,17 +176,13 @@ export class BatchPlanFieldsComponent {
     const t = this.template();
     if (!t) return null;
     if (this.mode() === 'session_pack') return { amount: t.amount, note: '堂數制不按比例' };
-    const p = this.preview();
-    // API 的說明是給逐筆報名的（「…比例試算，可調整」）；批次沒有可調的欄位，換成照方案價
-    return p?.note
-      ? { ...p, note: `${p.note.replace(/，比例試算，可調整$/, '')}，照方案價按天數比例試算` }
-      : p;
+    return this.preview();
   });
 
   protected readonly firstText = computed(() => {
     const p = this.perHead();
     if (!p) return null;
-    const each = `每人首期 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
+    const each = `每人第一張帳單 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
     return this.count() > 1
       ? `${each}，${this.count()} 人共 NT$${(p.amount * this.count()).toLocaleString()}`
       : each;
@@ -183,7 +197,7 @@ export class BatchPlanFieldsComponent {
     ].filter(Boolean);
     if (lacking.length) return `還沒填：${lacking.join('、')}`;
     if (this.mode() === 'period' && !this.covering()) {
-      return '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
+      return this.noPeriodHint;
     }
     // 0 元要寫原因，批次沒有原因欄（API 也擋）
     if (this.perHead()?.amount === 0) return '這個方案是 0 元（或算到 0 元），要逐筆報名寫原因';

@@ -44,7 +44,7 @@ describe('planTuitionItems', () => {
     );
 
     expect(planned[0]?.amount).toBe(2000);
-    expect(planned[0]?.note).toContain('20/31');
+    expect(planned[0]?.note).toBe('依剩餘天數折算：31 天中讀 20 天，3,100 × 20 ÷ 31 ＝ 2,000');
   });
 
   // 這一期完全沒讀就不該有一列 0 元的學費 —— 那會讓帳單上多一行看不懂的東西

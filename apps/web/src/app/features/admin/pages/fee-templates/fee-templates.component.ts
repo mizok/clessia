@@ -1,5 +1,6 @@
 import { AuthService } from '@core/auth.service';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
+import { TabsModule } from 'primeng/tabs';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
 import {
@@ -70,6 +71,10 @@ import {
 } from './period-templates.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
+import { PeriodTimelineComponent } from './period-timeline/period-timeline.component';
+
+/** 說明區收合狀態（易用性第 2 線②）：存每台瀏覽器，讀寫包 try/catch（同 campus-context） */
+const GUIDE_KEY = 'clessia.feeTemplates.guideCollapsed';
 
 /**
  * 費用方案管理 —— 見 kb/wiki/specs/admin/finance/fee-templates.md。
@@ -105,12 +110,39 @@ import { HeightFollowDirective } from '@shared/directives/height-follow.directiv
     PopupMenuComponent,
     FilterChipComponent,
     Dialog,
+    TabsModule,
+    PeriodTimelineComponent,
   ],
   providers: [DialogService],
   templateUrl: './fee-templates.component.html',
 })
 export class FeeTemplatesComponent implements OnInit {
   readonly page = input.required<RouteObj>();
+  /** `?tab=periods` 直連收費期間分頁（報名、建期的提示連這裡）；其他值或沒帶＝價目表 */
+  readonly tab = input<string | undefined>();
+  protected readonly activeTab = computed(() => (this.tab() === 'periods' ? 'periods' : 'prices'));
+  private readonly router = inject(Router);
+
+  protected selectTab(value: string | number | undefined): void {
+    void this.router.navigate([], {
+      queryParams: { tab: value === 'periods' ? 'periods' : null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+  }
+
+  /** 三種繳費制的說明區：預設打開，收合後記住（易用性第 2 線②） */
+  protected readonly guideOpen = signal(readGuideCollapsed() !== '1');
+  protected onGuideToggle(event: Event): void {
+    const open = (event.target as HTMLDetailsElement).open;
+    this.guideOpen.set(open);
+    try {
+      if (open) localStorage.removeItem(GUIDE_KEY);
+      else localStorage.setItem(GUIDE_KEY, '1');
+    } catch {
+      // 便利而已：存不了就只在這次瀏覽有效
+    }
+  }
 
   /** 新增價目表要 manage_finance（API 寫入門檻） */
   protected readonly canManageFinance = inject(AuthService).hasPermission('manage_finance');
@@ -119,6 +151,7 @@ export class FeeTemplatesComponent implements OnInit {
   private readonly billingCalendarsService = inject(BillingCalendarsService);
   private readonly messageService = inject(MessageService);
   private readonly clock = inject(SystemClockService);
+  protected readonly today = this.clock.todayTaipei;
   private readonly dialogService = inject(DialogService);
   private readonly overlayContainerService = inject(OverlayContainerService);
 
@@ -197,6 +230,11 @@ export class FeeTemplatesComponent implements OnInit {
         calendar,
         periods: this.periods().filter((p) => p.calendarId === calendar.id),
       })),
+  );
+
+  /** 時間軸的軌：同章的順序（啟用在前） */
+  protected readonly calendarTimelineOrder = computed(() =>
+    this.calendarGroups().map((g) => g.calendar),
   );
 
   /** 期繳方案列上帶期制名（其他模式沒有期制） */
@@ -706,5 +744,13 @@ export class FeeTemplatesComponent implements OnInit {
     ref?.onClose.subscribe((result) => {
       if (result) onAccept();
     });
+  }
+}
+
+function readGuideCollapsed(): string | null {
+  try {
+    return localStorage.getItem(GUIDE_KEY);
+  } catch {
+    return null;
   }
 }

@@ -6,7 +6,10 @@
 <app-page-open>
   <ng-container openTitle>
     @if (examType() === 'academy') {
-      @if (academyTodoCount() > 0) {
+      @if (academyTodoCount() === null) {
+        <!-- 還不知道（讀取中／換分校／讀取失敗）：只寫頁名，不說「都登完了」 -->
+        {{ page()?.label ?? '考試' }}
+      } @else if (academyTodoCount()! > 0) {
         {{ academyTodoNone() }} 場還沒開始登成績，<br />{{ academyTodoPartial() }} 場登到一半。
       } @else {
         補習班考試的成績都登完了。
@@ -38,7 +41,7 @@
         >
           待處理
           <span class="text-sm leading-normal font-normal text-zinc-600 tabular-nums">{{
-            todoCount()
+            todoCount() ?? ''
           }}</span>
         </button>
         <button
@@ -140,7 +143,7 @@
     待登錄灰列（A6 .todo）。academy 拆兩級（#457）：一筆都沒有 = 高，登到一半 = 低 ——
     不合併成一級，否則「登到一半」會被稀釋掉。school 只有一條：它沒有分母，沒有「登到一半」。
   -->
-  @if (examType() === 'academy' && academyTodoCount() > 0) {
+  @if (examType() === 'academy' && (academyTodoCount() ?? 0) > 0) {
     <div
       class="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-zinc-100 px-4 py-3 text-base"
     >

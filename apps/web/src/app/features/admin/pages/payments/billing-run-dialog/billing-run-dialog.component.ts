@@ -9,7 +9,11 @@ import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { BillingCalendarsService } from '@core/billing-calendars.service';
-import { BillingPeriodsService, type BillingPeriod } from '@core/billing-periods.service';
+import {
+  BillingPeriodsService,
+  runTitle,
+  type BillingPeriod,
+} from '@core/billing-periods.service';
 import {
   BillingRunsService,
   type BillingRunInput,
@@ -24,7 +28,7 @@ import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.
 
 /**
  * 開帳單（原餐費頁的「月結」，開帳入口搬家 12-07）：先挑「要開哪一筆」→ 看預覽（會開幾張、多少錢、
- * 誰不開）→ 按「開 N 張帳單」。規格見 kb/wiki/specs/admin/finance/payments.md「整批開帳」（J11）。
+ * 誰不開）→ 按「開 N 張帳單」。規格見 kb/wiki/specs/admin/finance/payments.md J11。
  *
  * **開帳是冪等的**：已經開過的不會再開，之後補登的便當下次會一起開 —— 所以同一筆可以重複按，
  * 畫面上要講出來（「這個月到底開過沒」正是行政會猶豫的地方）。
@@ -32,8 +36,8 @@ import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.
  * **`failedStudents` 非空最急**（#1943）：每位學生一筆交易，失敗的那位這次沒有帳單，其他人照開。
  * **`anomalies` 非空要人看**（餐費金額對不上便當紀錄），不能吞在成功裡。
  *
- * 清單＝本月與前兩個月（月繳）＋ 14 天內開始或正在期內的期（開帳入口搬家④）。其他期從
- * 「其他月份或期…」選（依期制分組），儀表板／帳務頁待開單帶 `{ mode: 'period', periodId }`
+ * 清單（易用性第 2 線③，擁有者 12-10）＝這個月＋前兩個月裡還有要開的＋ 45 天內開始或正在期內的期。其他月份與期從
+ * 「進階：其他月份或期…」選（依期制分組），儀表板／帳務頁待開單帶 `{ mode: 'period', periodId }`
  * 進來也會預選那一期（#1293）。
  */
 export interface BillingRunDialogData {
@@ -51,13 +55,18 @@ interface Choice {
   readonly label: string;
   readonly input: BillingRunInput;
   readonly kind: 'month' | 'period';
+  /** 標題用：「12 月」「寒假班」→「開 12 月的帳單」 */
+  readonly name: string;
   /** 期：開始日（還沒開始的期，狀態字寫「{M}/{D} 起繳費期間」） */
   readonly startDate?: string;
 }
 
 type PreviewState = BillingRunPreview | 'loading' | 'error';
 
-/** 「要開哪一筆」的月份：本月與前兩個月（台北的今天，yyyy-MM，新到舊） */
+/**
+ * 要看預覽的月份：本月與前兩個月（台北的今天，yyyy-MM，新到舊）。工具列鈕的 N 數這三個；
+ * 清單預設只列本月，前兩個月**還有要開的才列**（易用性第 2 線③，擁有者 12-10）
+ */
 export function recentMonths(todayTaipei: string): string[] {
   const first = parseISO(`${todayTaipei.slice(0, 7)}-01`);
   return [0, -1, -2].map((n) => format(addMonths(first, n), 'yyyy-MM'));
@@ -75,21 +84,19 @@ export function pickablePeriods(periods: readonly BillingPeriod[], todayTaipei: 
   return periods.filter((p) => p.startDate <= lead);
 }
 
-/** 期列進清單的提前天數。ponytail: 固定 14，同機構設定 `billing_reminder_days` 的預設；要跟設定走再讀它 */
-const PERIOD_LEAD_DAYS = 14;
-
 /**
- * 清單裡的期：開始日 ≤ 今天＋14 天、而且還沒結束（今天 ≤ 結束日），依開始日排。
- * 已結束還沒開的不在清單（待辦會帶它進來、「其他月份或期…」也選得到）
+ * 清單裡的期（易用性第 2 線③，擁有者 12-10：原 14 天改成跟「進階」期選單同一條 45 天）：
+ * 開始日 ≤ 今天＋45 天、而且還沒結束（今天 ≤ 結束日），依開始日排。
+ * 已結束還沒開的不在清單（待辦會帶它進來、「進階」也選得到）
  */
 export function activePeriods(periods: readonly BillingPeriod[], todayTaipei: string) {
-  const lead = format(addDays(parseISO(todayTaipei), PERIOD_LEAD_DAYS), 'yyyy-MM-dd');
+  const lead = format(addDays(parseISO(todayTaipei), PERIOD_PICK_LEAD_DAYS), 'yyyy-MM-dd');
   return periods
     .filter((p) => p.startDate <= lead && p.endDate >= todayTaipei)
     .sort((a, b) => a.startDate.localeCompare(b.startDate));
 }
 
-/** 這筆還有沒有要開的（工具列「整批開帳 N」的 N 數這個） */
+/** 這筆還有沒有要開的（工具列「開 12 月的帳單 N」的 N 數這個） */
 export const hasPending = (p: BillingRunPreview): boolean => p.students > 0;
 
 const money = (n: number) => n.toLocaleString('en-US');
@@ -115,12 +122,11 @@ export class BillingRunDialogComponent {
   protected readonly money = money;
   protected readonly maxMonth = maxBillableMonth(this.clock.todayTaipei());
   protected readonly campusName = this.data.campusName ?? null;
-  protected readonly title = this.campusName ? `整批開帳 · ${this.campusName}` : '整批開帳';
   protected readonly campusLine = `這次只開${this.campusName}的帳單，其他分校請切換後再開`;
 
   protected readonly periods = signal<BillingPeriod[]>([]);
   private readonly calendarNames = signal<ReadonlyMap<string, string>>(new Map());
-  /** 「其他月份或期…」的期選單：依期制分組（期制名讀不到就寫「期制」） */
+  /** 「進階」的期選單：依期制分組（期制名讀不到就寫「期制」） */
   protected readonly periodGroups = computed(() => {
     const names = this.calendarNames();
     const groups = new Map<string, BillingPeriod[]>();
@@ -131,16 +137,23 @@ export class BillingRunDialogComponent {
       items,
     }));
   });
-  /** 清單外挑的那一筆（「其他月份或期…」或帶進來的期） */
+  /** 清單外挑的那一筆（「進階」或帶進來的月／期） */
   private readonly extra = signal<Choice | null>(null);
   protected readonly choices = computed<Choice[]>(() => {
     const today = this.clock.todayTaipei();
+    const [thisMonth, ...earlier] = recentMonths(today);
+    const pending = (m: string) => {
+      const p = this.previews().get(`m:${m}`);
+      return typeof p === 'object' && hasPending(p);
+    };
+    // 預設只給「這個月」與到期／45 天內的期；前兩個月還有要開的（補開）才列，其他收進「進階」
     const list = [
-      ...recentMonths(today).map((m) => this.monthChoice(m)),
+      this.monthChoice(thisMonth!),
+      ...earlier.filter(pending).map((m) => this.monthChoice(m)),
       ...activePeriods(this.periods(), today).map((p) => this.periodChoice(p)),
     ];
     const extra = this.extra();
-    // #2924 A8：接在清單尾（緊貼「其他月份或期…」），不插最上面把整串往下推
+    // #2924 A8：接在清單尾（緊貼「進階」），不插最上面把整串往下推
     return extra && !list.some((c) => c.key === extra.key) ? [...list, extra] : list;
   });
   protected readonly previews = signal<ReadonlyMap<string, PreviewState>>(new Map());
@@ -156,6 +169,11 @@ export class BillingRunDialogComponent {
       return typeof p === 'object' && hasPending(p);
     });
     return pending ?? list[0]!;
+  });
+  /** 標題跟著選的那一筆（易用性第 2 線，擁有者 12-10）：「開 12 月的帳單 · 景美」 */
+  protected readonly title = computed(() => {
+    const t = runTitle(this.selected().name);
+    return this.campusName ? `${t} · ${this.campusName}` : t;
   });
   protected readonly selectedPreview = computed(() => this.previews().get(this.selected().key));
   protected readonly readyPreview = computed(() => {
@@ -197,7 +215,8 @@ export class BillingRunDialogComponent {
       next: (res) => this.calendarNames.set(new Map(res.data.map((c) => [c.id, c.name]))),
       error: () => undefined, // 分組標題退回「期制」
     });
-    for (const choice of this.choices()) this.loadPreview(choice);
+    // 前兩個月不一定在清單裡，但要先看預覽才知道列不列（工具列 N 也數它們）
+    for (const m of recentMonths(this.clock.todayTaipei())) this.loadPreview(this.monthChoice(m));
     if (this.data.month) this.pick(this.monthChoice(this.data.month));
   }
 
@@ -209,6 +228,7 @@ export class BillingRunDialogComponent {
       label: `${name} · 月繳學費＋餐費`,
       input: { periodMonth: month },
       kind: 'month',
+      name,
     };
   }
 
@@ -218,6 +238,7 @@ export class BillingRunDialogComponent {
       label: `${period.name} · 期繳學費`,
       input: { billingPeriodId: period.id },
       kind: 'period',
+      name: period.name,
       startDate: period.startDate,
     };
   }
