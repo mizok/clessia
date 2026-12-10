@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
@@ -1601,6 +1602,24 @@ describe('CoursesPage', () => {
       if (vi.isFakeTimers()) vi.advanceTimersByTime(1000);
       fixture.detectChanges();
     };
+    /** 權限在建元件之前就定（欄位初始化時讀），不能事後改欄位——那樣抓不到初始化寫錯 */
+    const withPerms = async (perms: string[]) => {
+      vi.spyOn(TestBed.inject(AuthService), 'hasPermission').mockImplementation((x) =>
+        perms.includes(x),
+      );
+      fixture.destroy();
+      fixture = TestBed.createComponent(CoursesPage);
+      component = fixture.componentInstance;
+      fixture.componentRef.setInput('page', {
+        label: '課程管理',
+        relativePath: 'courses',
+        absolutePath: '/admin/courses',
+        role: undefined,
+        icon: 'pi-users',
+        showInMenu: true,
+      });
+      await fixture.whenStable();
+    };
     const lastCall = (mock: { mock: { calls: unknown[][] } }) =>
       mock.mock.calls.at(-1)?.[0] as Record<string, unknown>;
     /** 最後一支列表請求（略過 A1 總數那支 pageSize=1） */
@@ -1725,16 +1744,18 @@ describe('CoursesPage', () => {
       f.destroy();
     });
 
-    it('V5 分校清單讀到、是空的：一句話、沒有新增課程、不說讀不到', () => {
+    it('V5 分校清單讀到、是空的（受限：沒有「跨分校」）：一句話、沒有新增課程、不說讀不到', async () => {
+      await withPerms(['manage_courses']);
       refDataMock.campuses.set([]);
       fixture.detectChanges();
       expect(text()).toContain('你目前沒有可以管理的分校。請洽補習班的管理者把你加到分校。');
       expect(text()).not.toContain('沒有讀到分校清單');
       expect(page()['canCreateCourse']()).toBe(false);
+      expect(text()).not.toContain('還沒有分校，課程要開在分校底下');
     });
 
-    it('V5 看得到全部分校的人沒有分校＝機構還沒建：說原因、給「上一步：分校」', () => {
-      page()['seesAllCampuses'] = true;
+    it('V5 有「跨分校」的人沒有分校＝機構還沒建：說原因、給「上一步：分校」', async () => {
+      await withPerms(['manage_courses', 'all_campuses']);
       refDataMock.campuses.set([]);
       fixture.detectChanges();
       expect(text()).toContain('還沒有分校，課程要開在分校底下');
@@ -1803,9 +1824,11 @@ describe('CoursesPage', () => {
       expect(text()).not.toContain('還沒有班');
     });
 
-    it('J1 沒有「課程管理」：不放〔新增課程〕，寫誰可以做（interaction-conventions 四-3）', () => {
-      page()['canManageCourses'] = false;
+    it('J1 沒有「課程管理」：不放〔新增課程〕，寫誰可以做（interaction-conventions 四-3）', async () => {
+      await withPerms(['basic_operations']);
       loadCourses([]);
+      // 分校已鎖定、可以建課程的情境——擋住它的只有權限
+      expect(page()['canCreateCourse']()).toBe(true);
       const empty = el().querySelector('app-empty-state')!;
       expect(empty.querySelector('button')).toBeNull();
       expect(empty.querySelector('[data-testid="empty-who"]')!.textContent).toContain(
@@ -1813,8 +1836,8 @@ describe('CoursesPage', () => {
       );
     });
 
-    it('J1 有「課程管理」：空狀態主鈕〔新增課程〕開的是同一個新增', () => {
-      page()['canManageCourses'] = true;
+    it('J1 有「課程管理」：空狀態主鈕〔新增課程〕開的是同一個新增', async () => {
+      await withPerms(['manage_courses']);
       loadCourses([]);
       const empty = el().querySelector('app-empty-state')!;
       expect(empty.querySelector('[data-testid="empty-who"]')).toBeNull();

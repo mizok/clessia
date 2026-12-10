@@ -295,6 +295,7 @@ describe('ParentsPage', () => {
         ),
         description: el.querySelector('.empty-state__description')?.textContent?.trim() ?? null,
         prev: el.querySelector('[data-testid="empty-prev"]')?.textContent?.trim() ?? null,
+        prevHref: el.querySelector('[data-testid="empty-prev"]')?.getAttribute('href') ?? null,
         who: el.querySelector('[data-testid="empty-who"]')?.textContent?.trim() ?? null,
       };
     };
@@ -316,6 +317,7 @@ describe('ParentsPage', () => {
     // 三要素：為什麼空（說明不叫人點鈕，沒權限的人也看得懂）＋上一步
     expect(allowed.description).toBe('家長和孩子一起建：孩子報名到班上，家長才看得到課表與帳單。');
     expect(allowed.prev).toBe('上一步：學生');
+    expect(allowed.prevHref).toBe('/admin/students');
 
     permissions = ['basic_operations'];
     const other = TestBed.createComponent(ParentsPage);
