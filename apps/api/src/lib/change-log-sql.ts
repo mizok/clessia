@@ -26,14 +26,20 @@ export async function changeLogViaSql(
     changeType: string | null;
     /** null＝不限分校（不受限的管理員、也沒指定 campusId） */
     campusIds: readonly string[] | null;
-    /** 已剝掉保留字元的搜尋字；null＝不搜 */
+    /** 已剝掉保留字元的搜尋字；null＝不搜；''＝剝完空了，清單回空（月總數照算） */
     term: string | null;
     page: number;
     pageSize: number;
   },
-): Promise<{ rows: Record<string, unknown>[]; total: number; rowTotal: number }> {
+): Promise<{
+  rows: Record<string, unknown>[];
+  total: number;
+  rowTotal: number;
+  monthTotal: number;
+  monthCancelledSessions: number;
+}> {
   const { rows } = await db.query(
-    `with f as (
+    `with base as (
        select sc.*, s.session_date as s_date, s.start_time as s_start,
               cl.id as class_id, cl.name as class_name, st.display_name as sub_name,
               coalesce(sc.batch_id::text,
@@ -50,18 +56,24 @@ export async function changeLogViaSql(
          left join public.staff st on st.id = sc.substitute_teacher_id and st.org_id = sc.org_id
         where sc.org_id = $1::uuid
           and s.session_date between $2::date and $3::date
-          and ($4::text is null or sc.change_type::text = $4::text)
           and ($5::uuid[] is null or cl.campus_id = any($5::uuid[]))
+     ), f as (
+       -- 類型與搜尋只收斂清單；開場的月總數（month_*）數 base，同一次查詢（single-source-numbers）
+       select * from base
+        where ($4::text is null or change_type::text = $4::text)
+          -- '' ＝搜尋字剝掉保留字元後空了：什麼都比不到，不是「不篩」（#1412）
           and ($6::text is null
-               or cl.name ilike '%' || $6::text || '%'
-               or sc.original_teacher_name ilike '%' || $6::text || '%'
-               or st.display_name ilike '%' || $6::text || '%')
+               or ($6::text <> '' and (class_name ilike '%' || $6::text || '%'
+                   or original_teacher_name ilike '%' || $6::text || '%'
+                   or sub_name ilike '%' || $6::text || '%')))
      ), g as (
        select grp, max(created_at) as last_at from f group by grp
      ), page as (
        select grp from g order by last_at desc, grp limit $7::int offset $8::int
      )
      select (select count(*) from g)::int as total, (select count(*) from f)::int as row_total,
+            (select count(distinct grp) from base)::int as month_total,
+            (select count(*) from base where change_type::text = 'cancellation')::int as month_cancelled,
             coalesce((
               select json_agg(json_build_object(
                 'id', f.id, 'session_id', f.session_id, 'change_type', f.change_type,
@@ -101,12 +113,22 @@ export async function changeLogViaSql(
       (params.page - 1) * params.pageSize,
     ],
   );
-  const row = rows[0] as { total?: unknown; row_total?: unknown; result?: unknown } | undefined;
+  const row = rows[0] as
+    | {
+        total?: unknown;
+        row_total?: unknown;
+        month_total?: unknown;
+        month_cancelled?: unknown;
+        result?: unknown;
+      }
+    | undefined;
   if (
     rows.length !== 1 ||
     !Array.isArray(row?.result) ||
     typeof row?.total !== 'number' ||
-    typeof row?.row_total !== 'number'
+    typeof row?.row_total !== 'number' ||
+    typeof row?.month_total !== 'number' ||
+    typeof row?.month_cancelled !== 'number'
   ) {
     throw new Error('[change-log-sql] 結果形狀不對');
   }
@@ -114,5 +136,7 @@ export async function changeLogViaSql(
     rows: row.result as Record<string, unknown>[],
     total: row.total,
     rowTotal: row.row_total,
+    monthTotal: row.month_total,
+    monthCancelledSessions: row.month_cancelled,
   };
 }

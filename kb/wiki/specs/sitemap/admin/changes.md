@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 
 # 課務異動
@@ -35,6 +35,9 @@ updated: 2026-12-09
 
 > **開場「12 月 N 則異動，停課 M 堂」跟頂欄分校走**（#2924 A21／A1）：原本數全機構、清單數頂欄這間，
 > 「11 則異動」對「12 月共 3 則」。類型與搜尋篩選仍不影響開場數字。
+> 開場兩個數字跟清單**同一次回應**（`GET /api/sessions/changes` 的 `meta.monthTotal`／`monthCancelledSessions`，
+> 同一日期窗＋分校、不看類型與搜尋），不另打 summary；契約釘「不篩時 monthTotal＝total」
+> （[[rules/single-source-numbers]]）。
 
 ### 2. 篩選列
 
