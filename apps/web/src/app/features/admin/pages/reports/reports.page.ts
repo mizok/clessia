@@ -4,7 +4,7 @@ import { DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { skip } from 'rxjs';
+import { skip, type Subscription } from 'rxjs';
 
 import { ButtonModule } from 'primeng/button';
 import { SelectModule } from 'primeng/select';
@@ -171,13 +171,16 @@ export class ReportsPage implements OnInit {
     });
   }
 
+  /** 換條件很快時，慢回來的上一組條件不能蓋掉這一組（#2962 第 19 列）：發新的就取消舊的 */
+  private loadSub?: Subscription;
   protected load(): void {
+    this.loadSub?.unsubscribe();
     this.loading.set(true);
     this.failed.set(false);
 
     const { from, to } = this.periodOptions.find((o) => o.value === this.period())!;
 
-    this.service
+    this.loadSub = this.service
       .revenue({
         dateFrom: from,
         dateTo: to,

@@ -19,6 +19,7 @@ import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import {
   EMPTY,
   Subject,
+  type Subscription,
   firstValueFrom,
   catchError,
   debounceTime,
@@ -682,6 +683,7 @@ export class PaymentsPage implements OnInit {
    */
   private clearForCampus(): void {
     this.summary.set(null);
+    this.pendingRuns.set(null);
     this.monthRunDue.set(null);
     this.periodRunsDue.set([]);
     this.monthEstimate.set(null);
@@ -1310,7 +1312,8 @@ export class PaymentsPage implements OnInit {
 
   /**
    * 工具列「開 12 月的帳單 N」的 N：對話框「要開哪一筆」清單（這個月與前兩個月＋ 45 天內的期，清單只列有要開的前兩月）還有要開的筆數。
-   * 讀不到就不標數字（鈕照樣能按）。開帳的範圍跟權限走、不跟頂欄分校，所以換分校不重讀
+   * 讀不到就不標數字（鈕照樣能按）。跟頂欄分校（#2924 A2：對話框只開這間）：換分校先清成 null 再重讀，
+   * 舊的請求取消 —— 慢回來的上一間不能蓋掉這一間（#2962 第 19 列）
    */
   protected readonly pendingRuns = signal<number | null>(null);
   /** 工具列鈕、空狀態鈕：「開 12 月的帳單」（易用性第 2 線，擁有者 12-10） */
@@ -1337,9 +1340,11 @@ export class PaymentsPage implements OnInit {
   protected readonly periodRunLine = periodRunLine;
   private readonly billingRuns = inject(BillingRunsService);
   private readonly billingPeriods = inject(BillingPeriodsService);
+  private pendingRunsSub?: Subscription;
   private loadPendingRuns(): void {
+    this.pendingRunsSub?.unsubscribe();
     // 同對話框的清單：本月與前兩個月＋ 45 天內開始或正在期內的期（④；易用性第 2 線③）；期讀不到就只數月
-    this.billingPeriods
+    this.pendingRunsSub = this.billingPeriods
       .list()
       .pipe(
         catchError(() => of({ data: [] })),
