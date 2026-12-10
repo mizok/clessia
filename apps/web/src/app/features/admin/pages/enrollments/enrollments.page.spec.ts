@@ -403,6 +403,14 @@ describe('EnrollmentsPage', () => {
     await setup([], 0);
 
     expect(fixture.nativeElement.textContent).toContain('近 30 天沒有報名進出');
+    // 三要素：報名要先有什麼、從哪裡報，並給去處
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-testid="empty-how"]')!.textContent).toContain(
+      '報名要先有班和費用方案',
+    );
+    const prev = el.querySelector('[data-testid="empty-prev"]')!;
+    expect(prev.textContent!.trim()).toBe('去課程與班級');
+    expect(prev.getAttribute('href')).toBe('/admin/courses');
   });
 
   // 全站其他頁面（學生管理、成績登錄）都把 J1/J2 轉成國一/國二，這頁原本沒轉（Tester #29）
@@ -661,6 +669,8 @@ describe('EnrollmentsPage', () => {
 
       expect(q('empty')).not.toBeNull();
       expect(q('clear-filters')).not.toBeNull();
+      // 篩選造成的空：給清除篩選，不教人去報名
+      expect(q('empty-prev')).toBeNull();
     });
 
     it('點學生名只進學生檔案，不會同時開班級', async () => {

@@ -1,3 +1,4 @@
+import { AuthService } from '@core/auth.service';
 import { Router, RouterLink } from '@angular/router';
 import { TabsModule } from 'primeng/tabs';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
@@ -143,6 +144,8 @@ export class FeeTemplatesComponent implements OnInit {
     }
   }
 
+  /** 新增價目表要 manage_finance（API 寫入門檻） */
+  protected readonly canManageFinance = inject(AuthService).hasPermission('manage_finance');
   private readonly feeTemplatesService = inject(FeeTemplatesService);
   private readonly billingPeriodsService = inject(BillingPeriodsService);
   private readonly billingCalendarsService = inject(BillingCalendarsService);

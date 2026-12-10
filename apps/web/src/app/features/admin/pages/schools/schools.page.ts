@@ -1,3 +1,4 @@
+import { ButtonModule } from 'primeng/button';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -42,6 +43,7 @@ const CHAPTERS: ReadonlyArray<{ level: SchoolLevel | null; label: string }> = [
   selector: 'app-schools-page',
   standalone: true,
   imports: [
+    ButtonModule,
     SkeletonComponent,
     PageActionsComponent,
     FormsModule,

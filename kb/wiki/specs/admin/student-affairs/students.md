@@ -3,7 +3,7 @@ title: 學生資料
 summary: 查詢、新增與編輯學生基本資料。學生資料有兩種來源： - 公開報名：家長透過報名頁填寫，繳費完成後自動建立 - 管理員手動新增：管理員直接在後台建立，適用於內部人員子女入學、現場報名等情境
 category: spec
 status: active
-updated: 2026-12-09
+updated: 2026-12-10
 tags: [specs, admin, student-affairs, students]
 ---
 
@@ -20,7 +20,7 @@ tags: [specs, admin, student-affairs, students]
 - 受限的管理員：chip 只有自己的分校，沒有「全部」與「未報名」；只有一間時 chip 列不顯示
 - 標題下一行：「全部分校 · 東區分校 18、西區分校 12，2 位還沒報名。」／「篩選：西區分校（全部 30 位）」／「只顯示 東區分校 的學生」
 - 色面的「N 位學生」跟著 chip 走
-- 勾了 chip 而沒有學生是「沒有符合…」不是「尚未有學生資料」；「清除篩選」連 chip 一起放回全部
+- 勾了 chip 而沒有學生是「沒有符合…」不是「還沒有學生」；「清除篩選」連 chip 一起放回全部
 - API：`GET /api/students?campusIds=a,b&includeUnassigned=true`，回 `summary.campusCounts`（老師端是 null）
 
 ## 核心目的

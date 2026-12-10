@@ -65,10 +65,22 @@
       } @else {
         <app-empty-state
           icon="pi pi-building"
-          title="尚未建立分校"
-          description="開始建立您的第一個分校來管理補習班營運"
+          title="還沒有分校"
+          description="分校是上課的地點。課程、班級、學生報名都掛在分校底下，所以從這裡開始。"
         >
-          <p-button label="新增分校" icon="pi pi-plus" (onClick)="openCreateDialog()" />
+          @if (canCreateCampus) {
+            <p-button label="新增分校" icon="pi pi-plus" (onClick)="openCreateDialog()" />
+          } @else {
+            <p class="m-0 text-md text-zinc-600" data-testid="empty-who">
+              需要「跨分校」權限的管理員才能新增分校。
+            </p>
+          }
+          <a
+            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+            routerLink="/admin/settings/setup"
+            data-testid="empty-prev"
+            >看建置順序</a
+          >
         </app-empty-state>
       }
     } @else {
