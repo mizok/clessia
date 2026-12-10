@@ -731,6 +731,90 @@ app.openapi(
   },
 );
 
+const BucketSchema = z.object({ count: z.number().int(), outstanding: z.number() });
+const CountSchema = z.object({ count: z.number().int() });
+const InvoiceSummarySchema = z
+  .object({
+    byStatus: z.object({
+      unpaid: BucketSchema,
+      partial: BucketSchema,
+      paid: CountSchema.extend({ received: z.number() }),
+      overrefunded: CountSchema,
+      void: CountSchema,
+    }),
+    overdue: BucketSchema,
+    dueSoon: BucketSchema.extend({ days: z.number().int() }),
+    notDue: BucketSchema,
+    outstanding: z.number(),
+    month: z.object({ month: z.string(), billed: z.number(), received: z.number() }),
+  })
+  .openapi('InvoiceSummary');
+
+// ============================================================
+// GET /api/invoices/student/{studentId} —— 學生檔案帳單章（#2962 第 6 列，計畫席 12-10）
+//
+// 清單與摘要**同一次回應**（kb/wiki/rules/single-source-numbers.md）：這位學生的帳單撈到底（不設 200 上限），
+// `summary` 由同一份 `data` 加總（`summarizeInvoices`，判準同 /summary）—— 契約釘 summary＝data 聚合。
+// 範圍同列表（planInvoiceList：受限者只看得到範圍內的）。必須註冊在 `/{id}` 之前。
+// ============================================================
+app.openapi(
+  createRoute({
+    method: 'get',
+    path: '/student/{studentId}',
+    tags: ['Invoices'],
+    summary: '一位學生的全部帳單＋由同一份清單加總的摘要',
+    request: { params: z.object({ studentId: DbUuidSchema }) },
+    responses: {
+      200: {
+        description: '成功',
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: z.array(InvoiceListItemSchema),
+              summary: InvoiceSummarySchema,
+            }),
+          },
+        },
+      },
+      500: { description: '查詢失敗', content: { 'application/json': { schema: ErrorSchema } } },
+    },
+  }),
+  async (c) => {
+    const { studentId } = c.req.valid('param');
+    const today = getCurrentTaipeiDateString();
+    const plan = await planInvoiceList(c, { studentId });
+    if (plan.kind === 'empty')
+      return c.json({ data: [], summary: summarizeInvoices([], today) }, 200);
+    if (plan.kind === 'search-failed') {
+      return c.json({ error: '讀取帳單失敗', code: 'LIST_FAILED', message: plan.message }, 500);
+    }
+    // 撈一半失敗就不回半套（不回 200＋少算的摘要）
+    const { rows: fetched, error } = await fetchAllPages((from, to) =>
+      plan.build().order('id').range(from, to),
+    );
+    if (error) {
+      const message = (error as { message?: string }).message ?? String(error);
+      return c.json({ error: '讀取帳單失敗', code: 'LIST_FAILED', message }, 500);
+    }
+    const rows = plan.finish(fetched);
+    const summary = summarizeInvoices(
+      rows.map((i) => ({
+        issuedAt: i.issuedAt,
+        dueDate: i.dueDate,
+        voided: i.voidedAt !== null,
+        items: i.items.map((item) => ({ amount: item.amount })),
+        payments: i.payments.map((p) => ({ kind: p.kind, amount: p.amount })),
+      })),
+      today,
+    );
+    const withContact = await withLastContact(c.get('supabase'), c.get('orgId'), rows);
+    if (!withContact) return c.json(CONTACT_READ_FAILED, 500);
+    const withReports = await withParentReports(c.get('supabase'), c.get('orgId'), withContact);
+    if (!withReports) return c.json(REPORT_READ_FAILED, 500);
+    return c.json({ data: withReports, summary }, 200);
+  },
+);
+
 // ============================================================
 // GET /api/invoices/summary —— 帳本頁的彙總（#1314 P1／P2）
 //
@@ -738,9 +822,6 @@ app.openapi(
 // 分校範圍跟列表同一支判準（#1381）。
 // 必須註冊在 `/{id}` 之前，否則 `summary` 會被當成 id 驗 uuid 回 400。
 // ============================================================
-
-const BucketSchema = z.object({ count: z.number().int(), outstanding: z.number() });
-const CountSchema = z.object({ count: z.number().int() });
 
 app.openapi(
   createRoute({
@@ -757,22 +838,7 @@ app.openapi(
         description: '成功',
         content: {
           'application/json': {
-            schema: z
-              .object({
-                byStatus: z.object({
-                  unpaid: BucketSchema,
-                  partial: BucketSchema,
-                  paid: CountSchema.extend({ received: z.number() }),
-                  overrefunded: CountSchema,
-                  void: CountSchema,
-                }),
-                overdue: BucketSchema,
-                dueSoon: BucketSchema.extend({ days: z.number().int() }),
-                notDue: BucketSchema,
-                outstanding: z.number(),
-                month: z.object({ month: z.string(), billed: z.number(), received: z.number() }),
-              })
-              .openapi('InvoiceSummary'),
+            schema: InvoiceSummarySchema,
           },
         },
       },

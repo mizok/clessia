@@ -39,8 +39,9 @@ import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.
  * **作廢與列印收費單在這裡**（使用者 10-08 裁留）：按鈕開既有的帳單詳情 dialog，
  * 作廢表單與列印都在 dialog 裡 —— 不複製第二份。
  *
- * 摘要列的「待繳」讀 API（`GET /invoices/summary?studentId=`），前端不加總金額。
- * 帳單一次抓 200 張（單一學生遠低於此）；ponytail: 超過就不顯示後面的，要的話再做分頁。
+ * 帳單與摘要列的「待繳」（學生檔案 hero「收款 NT$ N」也讀它）**同一次回應**：`GET /invoices/student/{id}`
+ * 回這位學生的全部帳單＋由同一份清單加總的摘要（#2962 第 6 列，計畫席 12-10）—— 前端不加總金額，
+ * 也不會一支成功一支失敗、或清單被 200 張截斷而摘要沒有。
  */
 @Component({
   selector: 'app-student-billing-chapter',
@@ -119,24 +120,20 @@ export class StudentBillingChapterComponent implements OnInit {
     this.loading.set(true);
     this.failed.set(false);
     this.invoicesService
-      .list({ studentId, pageSize: 200 })
+      .forStudent(studentId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (res) => {
           this.invoices.set(res.data);
+          this.totalOutstanding.set(res.summary.outstanding);
           this.loading.set(false);
         },
         error: () => {
+          // 讀不到＝不知道：摘要退回「帳單」、hero 不寫收款金額（不是 0）
+          this.totalOutstanding.set(null);
           this.failed.set(true);
           this.loading.set(false);
         },
-      });
-    this.invoicesService
-      .summary({ studentId })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (s) => this.totalOutstanding.set(s.outstanding ?? null),
-        error: () => this.totalOutstanding.set(null),
       });
   }
 

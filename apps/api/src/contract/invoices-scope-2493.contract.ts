@@ -1,6 +1,7 @@
 // scope-contract: GET /api/invoices
 // scope-contract: GET /api/invoices/summary
 // scope-contract: GET /api/invoices/by-student
+// scope-contract: GET /api/invoices/student/:studentId
 // scope-contract: GET /api/invoices/:id
 // scope-contract: POST /api/invoices
 // scope-contract: POST /api/invoices/:id/items
@@ -349,5 +350,71 @@ run('#2493 帳單舊端點看分校範圍', () => {
       own.s1,
     ]);
     expect((await call('c1', 'POST', `/${bare}/void`, { reason: '契約作廢' })).status).toBe(200);
+  });
+
+  // #2962 第 6 列（計畫席 12-10）：學生檔案帳單章的清單與摘要同一次回應；summary＝data 聚合、不設 200 張上限
+  describe('GET /student/:studentId：清單＋同一份加總的摘要', () => {
+    type Inv = {
+      id: string;
+      status: string;
+      total: number;
+      netPaid: number;
+      dueDate: string | null;
+    };
+    type Body = {
+      data: Inv[];
+      summary: { outstanding: number; byStatus: { unpaid: { count: number } } };
+    };
+    let big = '';
+    beforeAll(async () => {
+      big = await one("insert into students (org_id, name, grade) values ($1, '多單生', 'J2')", [
+        ctx.orgId,
+      ]);
+      // 同一位 205 張（超過舊的 pageSize 200），每張 C2 學費 100、其中 5 張收了 40
+      await q(
+        `with inv as (
+           insert into invoices (org_id, student_id, due_date)
+           select $1, $2, date '2026-01-10' from generate_series(1, 205) returning id
+         )
+         insert into invoice_items (invoice_id, type, enrollment_id, amount, period_month)
+         select id, 'tuition', $3, 100, '2026-01-01' from inv`,
+        [ctx.orgId, big, fx.e2],
+      );
+      await q(
+        `insert into payment_records (org_id, invoice_id, kind, amount, method)
+         select $1, id, 'payment', 40, 'cash' from invoices
+          where org_id = $1 and student_id = $2 order by id limit 5`,
+        [ctx.orgId, big],
+      );
+    }, 120_000);
+
+    it('205 張全回；summary.outstanding＝逐張（total − netPaid）加總', async () => {
+      const res = await call('all', 'GET', `/student/${big}`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Body;
+      expect(body.data).toHaveLength(205);
+      const sum = body.data.reduce((a, i) => a + Math.max(0, i.total - i.netPaid), 0);
+      expect(body.summary.outstanding).toBe(sum);
+      expect(sum).toBe(205 * 100 - 5 * 40);
+      expect(body.summary.byStatus.unpaid.count).toBe(
+        body.data.filter((i) => i.status === 'unpaid').length,
+      );
+    });
+
+    it('跟 /summary?studentId= 同一個數（判準同一支）', async () => {
+      const one = (await (await call('all', 'GET', `/student/${big}`)).json()) as Body;
+      const sep = (await (await call('all', 'GET', `/summary?studentId=${big}`)).json()) as {
+        outstanding: number;
+      };
+      expect(one.summary.outstanding).toBe(sep.outstanding);
+    });
+
+    it('受限 C1 看別校生：清單空、摘要 0（不透露）', async () => {
+      const res = await call('c1', 'GET', `/student/${big}`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Body;
+      expect(body.data).toEqual([]);
+      expect(body.summary.outstanding).toBe(0);
+    });
   });
 });

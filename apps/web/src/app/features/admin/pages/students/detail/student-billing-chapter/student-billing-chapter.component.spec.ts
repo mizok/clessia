@@ -50,7 +50,9 @@ function invoice(over: Partial<Invoice>): Invoice {
 describe('StudentBillingChapterComponent', () => {
   let fixture: ComponentFixture<StudentBillingChapterComponent>;
   const open = vi.fn((..._a: unknown[]) => ({ onClose: of<Invoice | undefined>(undefined) }));
-  const service = { list: vi.fn(), summary: vi.fn() };
+  const service = { forStudent: vi.fn() };
+  const res = (invoices: Invoice[], outstanding: number) =>
+    of({ data: invoices, summary: { outstanding } });
 
   function setup(
     invoices: Invoice[],
@@ -59,13 +61,8 @@ describe('StudentBillingChapterComponent', () => {
     fail = false,
     opts: { finance?: boolean; fragment?: string | null } = {},
   ) {
-    service.list.mockReturnValue(
-      fail
-        ? throwError(() => new Error('x'))
-        : of({ data: invoices, meta: { total: invoices.length } }),
-    );
-    service.summary.mockReturnValue(
-      fail ? throwError(() => new Error('x')) : of({ outstanding: outstandingTotal }),
+    service.forStudent.mockReturnValue(
+      fail ? throwError(() => new Error('x')) : res(invoices, outstandingTotal),
     );
     TestBed.configureTestingModule({
       imports: [StudentBillingChapterComponent],
@@ -127,10 +124,11 @@ describe('StudentBillingChapterComponent', () => {
     expect(el().querySelector('details.coll')!.getAttribute('name')).toBe('student-folds');
   });
 
-  it('摘要列：待繳金額讀 API，未逾期寫到期日', () => {
+  // #2962 第 6 列：清單與待繳同一次回應（一支，不是 list＋summary 各打各的）
+  it('摘要列：待繳金額讀同一次回應的 summary，未逾期寫到期日', () => {
     setup([invoice({})], 4050);
-    expect(service.list).toHaveBeenCalledWith({ studentId: 's1', pageSize: 200 });
-    expect(service.summary).toHaveBeenCalledWith({ studentId: 's1' });
+    expect(service.forStudent).toHaveBeenCalledTimes(1);
+    expect(service.forStudent).toHaveBeenCalledWith('s1');
     expect(summary()).toBe('NT$ 4,050 · 10/20 到期');
   });
 
@@ -154,15 +152,15 @@ describe('StudentBillingChapterComponent', () => {
   it('列表失敗：章內說沒有讀到帳單，按重試重打一次，成功後列出帳單（C-29）', () => {
     setup([], 0, '2026-10-09', true);
     expect(el().textContent).toContain('沒有讀到帳單，可能是連線問題');
-    const before = service.list.mock.calls.length;
-    service.list.mockReturnValue(of({ data: [invoice({})], meta: { total: 1 } }));
-    service.summary.mockReturnValue(of({ outstanding: 4050 }));
+    const before = service.forStudent.mock.calls.length;
+    service.forStudent.mockReturnValue(res([invoice({})], 4050));
     const retry = Array.from(el().querySelectorAll('app-load-failed button')).find((b) =>
       b.textContent?.includes('重試'),
     ) as HTMLButtonElement;
     retry.click();
     fixture.detectChanges();
-    expect(service.list.mock.calls.length).toBe(before + 1);
+    expect(service.forStudent.mock.calls.length).toBe(before + 1);
+    expect(summary()).toBe('NT$ 4,050 · 10/20 到期');
     expect(el().textContent).not.toContain('沒有讀到帳單');
     expect(el().textContent).toContain('學費');
   });
@@ -176,7 +174,7 @@ describe('StudentBillingChapterComponent', () => {
     open.mockReturnValueOnce({ onClose: of(invoice({})) });
     btn.click();
     expect(open).toHaveBeenCalledTimes(1);
-    expect(service.list).toHaveBeenCalledTimes(2);
+    expect(service.forStudent).toHaveBeenCalledTimes(2);
   });
 
   it('章自己提供 MessageService：帳單詳情 dialog 靠它回報作廢／收款結果，學生檔案頁沒有這個 provider（實機 NG0201 抓到）', () => {
