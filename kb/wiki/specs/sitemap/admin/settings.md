@@ -30,13 +30,13 @@ updated: 2026-12-10
 `SettingsShellPage` 只畫**一個頁標 + 一列 tab + `router-outlet`**。四個 tab 是四條獨立路由、
 各自 lazy load，內容各有自己的地圖：
 
-| tab  | 路由                       | 地圖                                      |
-| ---- | -------------------------- | ----------------------------------------- |
-| 分校 | `/admin/settings/campuses` | [[specs/sitemap/admin/settings-campuses]] |
-| 學校 | `/admin/settings/schools`  | [[specs/sitemap/admin/settings-schools]]  |
-| 科目 | `/admin/settings/subjects` | [[specs/sitemap/admin/settings-subjects]] |
-| 建置進度（12-10，排最後） | `/admin/settings/setup` | [[specs/sitemap/admin/settings-setup]] |
-| 一般 | `/admin/settings/general`  | [[specs/sitemap/admin/settings-general]]  |
+| tab                       | 路由                       | 地圖                                      |
+| ------------------------- | -------------------------- | ----------------------------------------- |
+| 分校                      | `/admin/settings/campuses` | [[specs/sitemap/admin/settings-campuses]] |
+| 學校                      | `/admin/settings/schools`  | [[specs/sitemap/admin/settings-schools]]  |
+| 科目                      | `/admin/settings/subjects` | [[specs/sitemap/admin/settings-subjects]] |
+| 建置進度（12-10，排最後） | `/admin/settings/setup`    | [[specs/sitemap/admin/settings-setup]]    |
+| 一般                      | `/admin/settings/general`  | [[specs/sitemap/admin/settings-general]]  |
 
 **`/admin/settings` 本身是 `redirectTo` 到 `campuses`** —— 打裸網址會停在
 `/admin/settings/campuses`（實測）。所以「這一頁」在畫面上永遠等於「分校那一頁 + tab 列」。
@@ -60,6 +60,10 @@ updated: 2026-12-10
 ## 狀態
 
 殼沒有載入中／錯誤／空狀態 —— 它不取數。無權限也不適用（這條路由沒有 `permission`）。
+
+> **12-10 補**：殼現在有色面「N 個分校在營運，…」與分頁筆數（分校／學校／科目），取自三支清單。
+> 切分頁重抓；在分頁裡新增、修改、停用、刪除**成功**也重抓（三支服務的 `changed` 計數，#2962 第 18 列）——
+> 不然 h1 的分校數、分頁筆數停在寫入前。分校讀不到時標題退回頁名。
 
 ## 已知的落差（記錄現況，不在這裡修）
 
@@ -152,13 +156,13 @@ updated: 2026-12-10
 
 ### 🔴 但是：從 app 內部進不來，會整頁空白
 
-| 進入方式 | 結果 |
-| --- | --- |
-| **完整載入** `/admin/settings` | ✅ 正常，redirect 到 `/admin/settings/campuses` |
-| 側邊選單 `a[href="/admin/settings"]` 的 click | 🔴 網址停在原頁、`<main>` 只剩 76 bytes 空殼 |
-| `router.navigateByUrl('/admin/settings')` | 🔴 同上，promise reject |
-| SPA 導航直接指 `/admin/settings/campuses` 或 `/general` | 🔴 同上 |
-| **已經在 shell 裡再切頁籤** | ✅ 正常 |
+| 進入方式                                                | 結果                                            |
+| ------------------------------------------------------- | ----------------------------------------------- |
+| **完整載入** `/admin/settings`                          | ✅ 正常，redirect 到 `/admin/settings/campuses` |
+| 側邊選單 `a[href="/admin/settings"]` 的 click           | 🔴 網址停在原頁、`<main>` 只剩 76 bytes 空殼    |
+| `router.navigateByUrl('/admin/settings')`               | 🔴 同上，promise reject                         |
+| SPA 導航直接指 `/admin/settings/campuses` 或 `/general` | 🔴 同上                                         |
+| **已經在 shell 裡再切頁籤**                             | ✅ 正常                                         |
 
 console：
 
@@ -181,7 +185,7 @@ TypeError: Cannot read properties of undefined (reading 'routeConfig')
 
 ### 未驗與原因
 
-| 項目 | 原因 |
-| --- | --- |
+| 項目             | 原因                                                                                                        |
+| ---------------- | ----------------------------------------------------------------------------------------------------------- |
 | 真滑鼠點側邊選單 | 需要前景分頁（坑 12）。**兩條合成路徑（DOM click 與 Router API）都重現**，而錯誤堆疊落在 app 自己的程式碼裡 |
-| 其他寬度 | 390 與 1024 都重現過 |
+| 其他寬度         | 390 與 1024 都重現過                                                                                        |

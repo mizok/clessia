@@ -1,3 +1,4 @@
+import { signal, type WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, NavigationEnd } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
@@ -53,6 +54,13 @@ describe('SettingsShellPage', () => {
   const campus = (over: Partial<Campus>): Campus =>
     ({ id: 'c', name: '分校', isActive: true, attendanceMode: 'daily_checkin', ...over }) as Campus;
   let campusList: ReturnType<typeof vi.fn>;
+  /** 三支服務的寫入計數（#2962 第 18 列）：分頁裡寫入成功就 +1 */
+  let changed: {
+    campuses: WritableSignal<number>;
+    schools: WritableSignal<number>;
+    subjects: WritableSignal<number>;
+  };
+  let schoolList: ReturnType<typeof vi.fn>;
 
   async function setup(
     currentPath: string | null = 'campuses',
@@ -62,6 +70,8 @@ describe('SettingsShellPage', () => {
     tabPath = currentPath;
     childAdvanced = advanced;
     routerMock.navigate.mockReset();
+    changed = { campuses: signal(0), schools: signal(0), subjects: signal(0) };
+    schoolList = vi.fn(() => of({ data: [], meta: { total: 128 } }));
     campusList = vi.fn(() =>
       data
         ? of({ data, summary: { total: data.length, activeCount: 0, inactiveCount: 0 }, meta: {} })
@@ -73,12 +83,12 @@ describe('SettingsShellPage', () => {
       providers: [
         { provide: Router, useValue: routerMock },
         { provide: ActivatedRoute, useValue: routeMock },
-        { provide: CampusesService, useValue: { list: campusList } },
+        { provide: CampusesService, useValue: { list: campusList, changed: changed.campuses } },
+        { provide: SchoolsService, useValue: { list: schoolList, changed: changed.schools } },
         {
-          provide: SchoolsService,
-          useValue: { list: () => of({ data: [], meta: { total: 128 } }) },
+          provide: SubjectsService,
+          useValue: { list: () => of({ data: [{}, {}, {}] }), changed: changed.subjects },
         },
-        { provide: SubjectsService, useValue: { list: () => of({ data: [{}, {}, {}] }) } },
       ],
     }).compileComponents();
 
@@ -206,6 +216,29 @@ describe('SettingsShellPage', () => {
       const before = campusList.mock.calls.length;
       events.next(new NavigationEnd(2, '/admin/settings/campuses', '/admin/settings/campuses'));
       expect(campusList.mock.calls.length).toBe(before + 1);
+    });
+
+    // #2962 第 18 列：在分頁裡新增／停用，不切分頁，h1 與分頁筆數也要跟著對
+    it('分頁裡寫入成功（服務 changed +1）：不切分頁也重抓，h1 與分頁筆數換成新的', async () => {
+      await setup('campuses', true, [campus({ id: 'a' }), campus({ id: 'b' })]);
+      expect(title()).toBe('2個分校在營運，全部用日到班。');
+      campusList.mockReturnValue(
+        of({
+          data: [campus({ id: 'a' }), campus({ id: 'b', isActive: false })],
+          summary: { total: 2, activeCount: 1, inactiveCount: 1 },
+          meta: {},
+        }),
+      );
+      changed.campuses.update((n) => n + 1);
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(title()).toBe('1個分校在營運，全部用日到班。');
+
+      schoolList.mockReturnValue(of({ data: [], meta: { total: 129 } }));
+      changed.schools.update((n) => n + 1);
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(link('schools').textContent!.replace(/\s+/g, '')).toBe('學校129');
     });
   });
 

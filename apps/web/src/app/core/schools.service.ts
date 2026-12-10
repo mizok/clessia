@@ -107,6 +107,13 @@ export interface UpdateSchoolCalendarEventInput {
 @Injectable({ providedIn: 'root' })
 export class SchoolsService {
   private readonly http = inject(HttpClient);
+  /**
+   * 寫入成功（新增、修改、刪除）就 +1：設定殼的標題與分頁筆數靠它重抓，不等切分頁（#2962 第 18 列）
+   */
+  private readonly _changed = signal(0);
+  readonly changed = this._changed.asReadonly();
+  private readonly bump = <T>() => tap<T>(() => this._changed.update((n) => n + 1));
+
   private readonly base = `${environment.apiUrl}/api/schools`;
 
   private readonly _cache = signal<School[]>([]);
@@ -122,15 +129,15 @@ export class SchoolsService {
   }
 
   create(input: CreateSchoolInput): Observable<{ data: School }> {
-    return this.http.post<{ data: School }>(this.base, input);
+    return this.http.post<{ data: School }>(this.base, input).pipe(this.bump());
   }
 
   update(id: string, input: UpdateSchoolInput): Observable<{ success: boolean }> {
-    return this.http.patch<{ success: boolean }>(`${this.base}/${id}`, input);
+    return this.http.patch<{ success: boolean }>(`${this.base}/${id}`, input).pipe(this.bump());
   }
 
   delete(id: string): Observable<{ success: boolean }> {
-    return this.http.delete<{ success: boolean }>(`${this.base}/${id}`);
+    return this.http.delete<{ success: boolean }>(`${this.base}/${id}`).pipe(this.bump());
   }
 
   /** 某校行事曆：跟 from～to 重疊的事件（都不給＝全部）＋期的起訖 */
