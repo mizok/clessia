@@ -288,18 +288,7 @@ export class LeavePage implements OnInit {
         // 待處理＝還沒結束、依開始日由早到晚；全部＝依開始日由新到舊，才有篩選
         ...(pending
           ? { endFrom: today, order: 'start_asc' as const }
-          : {
-              order: 'start_desc' as const,
-              studentId: this.studentId() ?? undefined,
-              courseId: this.courseId() ?? undefined,
-              classId: this.classId() ?? undefined,
-              dateFrom: this.filterDateRange?.[0]
-                ? format(this.filterDateRange[0], 'yyyy-MM-dd')
-                : undefined,
-              dateTo: this.filterDateRange?.[1]
-                ? format(this.filterDateRange[1], 'yyyy-MM-dd')
-                : undefined,
-            }),
+          : { order: 'start_desc' as const, ...this.allFilters() }),
         page: this.currentPage(),
         pageSize: this.PAGE_SIZE,
       })
@@ -310,6 +299,8 @@ export class LeavePage implements OnInit {
             () => {
               this.records.set(res.data);
               this.totalRecords.set(res.meta.total);
+              // 「全部 N」跟清單「共 N 筆」同一次回應（#2962 第 8 列）
+              if (!pending) this.allCount.set(res.meta.total);
               this.loading.set(false);
             },
             { rows },
@@ -326,6 +317,19 @@ export class LeavePage implements OnInit {
       });
   }
 
+  /** 「全部」分頁的篩選（學生、課程、開課班、日期）；「全部 N」也吃它，不然跟清單「共 N 筆」對不上 */
+  private allFilters() {
+    return {
+      studentId: this.studentId() ?? undefined,
+      courseId: this.courseId() ?? undefined,
+      classId: this.classId() ?? undefined,
+      dateFrom: this.filterDateRange?.[0]
+        ? format(this.filterDateRange[0], 'yyyy-MM-dd')
+        : undefined,
+      dateTo: this.filterDateRange?.[1] ? format(this.filterDateRange[1], 'yyyy-MM-dd') : undefined,
+    };
+  }
+
   /** 兩個分頁的張數＋今天進行中的假。只取 `meta.total`／當天那批，各自失敗就留 `null` */
   private loadCounts(): void {
     const campusId = this.campusCtx.id() ?? undefined;
@@ -335,7 +339,7 @@ export class LeavePage implements OnInit {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({ next: (res) => this.pendingCount.set(res.meta.total), error: () => undefined });
     this.leaveService
-      .list({ campusId, pageSize: 1 })
+      .list({ campusId, ...this.allFilters(), pageSize: 1 })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({ next: (res) => this.allCount.set(res.meta.total), error: () => undefined });
     this.leaveService
@@ -433,6 +437,8 @@ export class LeavePage implements OnInit {
         this.classId() !== null ||
         (this.filterDateRange?.[0] ?? null) !== null,
     );
+    // 篩選換了：舊的「全部 N」是別的條件的數，新回應回來前是未知（不是舊數字）
+    this.allCount.set(null);
     this.currentPage.set(1);
     this.loadRecords();
   }
