@@ -1,5 +1,7 @@
 import { Component, HostListener, computed, inject, signal } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter, map } from 'rxjs';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 import { AuthService, type UserRole } from '@core/auth.service';
@@ -61,6 +63,25 @@ export class ShellLayoutComponent {
   private readonly messages = inject(MessageService);
   private readonly overlayContainerService = inject(OverlayContainerService);
   private readonly childScope = inject(ChildScopeService);
+  private readonly router = inject(Router);
+
+  private readonly url = toSignal(
+    this.router.events.pipe(
+      filter((e) => e instanceof NavigationEnd),
+      map((e) => e.urlAfterRedirects),
+    ),
+    { initialValue: this.router.url },
+  );
+  /** 目前頁在哪一群（管理端四群）：群鈕畫底線 */
+  protected readonly activeGroup = computed(() => {
+    const path = this.url().split(/[?#]/)[0];
+    return (
+      this.nav
+        .menuGroups()
+        .find((g) => g.items.some((i) => path === i.route || path.startsWith(i.route + '/')))
+        ?.label ?? null
+    );
+  });
 
   protected readonly roleLabels: Record<UserRole, string> = {
     admin: '管理員',
@@ -112,6 +133,9 @@ export class ShellLayoutComponent {
 
   protected readonly scrolled = signal(false);
   protected readonly moreOpen = signal(false);
+  protected readonly menuOpen = signal(false);
+  /** 開著的群下拉（index），沒有開的是 null */
+  protected readonly openGroup = signal<number | null>(null);
   protected readonly accountOpen = signal(false);
   protected readonly campusOpen = signal(false);
   /** 「全部分校」只給報表頁（#1607）；日常頁一次只看一間 */
@@ -128,24 +152,40 @@ export class ShellLayoutComponent {
    * popover 預設開在畫面正中，這裡讓它貼著觸發鈕（A6 同一招）。帳戶浮層在手機是 CSS 的底部抽屜，
    * 不給位置；「更多」兩種寬度都貼著鈕，往左貼齊不超出畫面；分校兩種寬度都貼著鈕、往右貼齊。
    */
-  protected onPopoverToggle(event: Event, which: 'more' | 'account' | 'campus') {
+  protected onPopoverToggle(
+    event: Event,
+    which: 'more' | 'account' | 'campus' | 'menu' | 'group',
+    group?: number,
+  ) {
     const pop = event.target as HTMLElement;
     const open = (event as ToggleEvent).newState === 'open';
-    ({ more: this.moreOpen, account: this.accountOpen, campus: this.campusOpen })[which].set(open);
+    if (which === 'group') {
+      if (open) this.openGroup.set(group!);
+      else if (this.openGroup() === group) this.openGroup.set(null);
+    } else {
+      ({
+        more: this.moreOpen,
+        account: this.accountOpen,
+        campus: this.campusOpen,
+        menu: this.menuOpen,
+      })[which].set(open);
+    }
     if (!open) return;
+    // 主選單抽屜只在手機出現，位置是 CSS 的底部抽屜
+    if (which === 'menu') return;
     pop.removeAttribute('style');
     if (which === 'account' && !window.matchMedia(WIDE).matches) return;
     const opener = document.querySelector(`[popovertarget="${pop.id}"]`);
     if (!opener) return;
     const r = opener.getBoundingClientRect();
     const header = (opener.closest('header') ?? opener).getBoundingClientRect();
-    const left =
-      which !== 'more'
-        ? Math.max(16, r.right - pop.offsetWidth)
-        : Math.max(16, Math.min(r.left, window.innerWidth - pop.offsetWidth - 16));
+    const anchorLeft = which === 'more' || which === 'group';
+    const left = !anchorLeft
+      ? Math.max(16, r.right - pop.offsetWidth)
+      : Math.max(16, Math.min(r.left, window.innerWidth - pop.offsetWidth - 16));
     // 「更多」貼著按鈕下緣往下 8px（A6 a6.js）。帳戶／分校仍從頁首下緣算：按鈕在頁首裡置中，
     // 從它算會黏著頁首邊緣。「更多」鈕桌機縮成 27px 高（#1314 殼層）後不再有這個問題，照稿
-    const top = (which === 'more' ? r.bottom : header.bottom) + 8;
+    const top = (anchorLeft ? r.bottom : header.bottom) + 8;
     Object.assign(pop.style, { position: 'fixed', left: `${left}px`, top: `${top}px` });
     const scroller =
       which === 'more' && pop.querySelector<HTMLElement>('[data-part="more-scroll"]');
@@ -176,6 +216,8 @@ export class ShellLayoutComponent {
     this.hide('shell-more');
     this.hide('shell-account');
     this.hide('shell-campus');
+    this.hide('shell-menu');
+    this.nav.menuGroups().forEach((_, i) => this.hide(`shell-group-${i}`));
   }
 
   /** 頂欄分校（#1138 H2）：寫進 CampusContextService，接上的頁面自己跟著重查 */

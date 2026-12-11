@@ -81,35 +81,20 @@ describe('NavigationService —— 頂欄與「更多」', () => {
   const labels = (items: { label: string }[]) => items.map((i) => i.label);
   const groupLabels = (nav: NavigationService) => nav.moreGroups().map((g) => g.label);
 
-  it('管理員：頂欄是 儀表板／學生／課表／帳單，「更多」照分組；通知中心移到鈴鐺（#1683）', () => {
+  it('管理員：沒有頂欄單項、沒有「更多」，全部在四群（易用性 F）；鈴鐺照留', () => {
     const nav = setup(['*']);
 
-    expect(labels(nav.topItems())).toEqual(['儀表板', '學生', '課表', '帳單']);
-    expect(groupLabels(nav)).toEqual([
-      '課務管理',
-      '學務管理',
-      '考務與成績',
-      '行政財務',
-      '人事管理',
-      '系統設定',
-    ]);
-    // 已在頂欄的（課堂管理＝課表）不重複
-    expect(labels(nav.moreGroups()[0].items)).toEqual(['課程管理', '課務異動']);
-    expect(nav.moreGroups().flatMap((g) => labels(g.items))).not.toContain('通知中心');
+    expect(nav.topItems()).toEqual([]);
+    expect(nav.moreGroups()).toEqual([]);
     expect(nav.notificationsRoute()).toBe('/admin/notifications');
+    expect(nav.homeRoute()).toBe('/admin/dashboard');
   });
 
-  it('管理員沒有 manage_finance／manage_staff：頂欄少「帳單」，「更多」沒有對應分組', () => {
-    const nav = setup(['view_reports']);
-
-    expect(labels(nav.topItems())).toEqual(['儀表板', '學生', '課表']);
-    expect(groupLabels(nav)).not.toContain('人事管理');
-    expect(
-      nav
-        .moreGroups()
-        .find((g) => g.label === '行政財務')!
-        .items.map((i) => i.label),
-    ).toEqual(['營收報表']);
+  it('老師、家長、學生沒有四群', () => {
+    for (const role of ['teacher', 'parent', 'student'] as const) {
+      expect(setup([], role).menuGroups()).toEqual([]);
+      TestBed.resetTestingModule();
+    }
   });
 
   it('老師：頂欄 課表／學生（「通知」移到鈴鐺，#1683），沒有「更多」', () => {
@@ -136,8 +121,6 @@ describe('NavigationService —— 頂欄與「更多」', () => {
   });
 
   it.each<[UserRole, string[]]>([
-    ['admin', ['*']],
-    ['admin', []],
     ['teacher', []],
     ['parent', []],
   ])('%s（權限 %j）：頂欄＋「更多」＋鈴鐺＝原本的選單，不多不少不重複', (role, permissions) => {
@@ -170,10 +153,9 @@ describe('NavigationService —— 學生身分（學生帳號 v1）', () => {
 
   it('錢與申請不出現在任何地方（選單＝家長那套去掉 PARENT_ONLY）', () => {
     const nav = setup([], 'student');
-    const routes = [
-      ...nav.topItems(),
-      ...nav.moreGroups().flatMap((g) => g.items),
-    ].map((i) => i.route);
+    const routes = [...nav.topItems(), ...nav.moreGroups().flatMap((g) => g.items)].map(
+      (i) => i.route,
+    );
     for (const hidden of RoutesCatalog.PARENT_ONLY) {
       expect(routes).not.toContain(hidden.absolutePath);
     }
@@ -190,5 +172,68 @@ describe('NavigationService —— 學生身分（學生帳號 v1）', () => {
     const nav = setup([], 'parent');
     expect(nav.topItems().map((i) => i.label)).toEqual(['首頁', '到班', '成績', '繳費']);
     expect(nav.moreGroups().flatMap((g) => g.items.map((i) => i.label))).toContain('作業／聯絡簿');
+  });
+});
+
+/**
+ * 管理端主選單四群（擁有者 12-10 批准的易用性策略第 7 線＋F）：今天／學生／帳務／設定，「更多」取消。
+ * 數每個權限組合看到的群與項目（字），路由不變。
+ */
+describe('NavigationService —— 管理端四群', () => {
+  const shape = (nav: NavigationService) =>
+    nav.menuGroups().map((g) => [g.label, g.items.map((i) => i.label)]);
+
+  it('全權限：四群、每群的項目與順序', () => {
+    expect(shape(setup(['*']))).toEqual([
+      ['今天', ['儀表板', '課表', '到班打卡', '請假', '課務異動']],
+      ['學生', ['學生', '家長', '報名', '聯絡簿', '考試', '成績', '申請']],
+      ['帳務', ['帳單', '餐費', '費用方案', '報表']],
+      ['設定', ['人員', '分校', '課程', '學校', '科目', '通知', '系統', '建置進度']],
+    ]);
+  });
+
+  it('零權限：沒有到班打卡、申請、人員；整個帳務群不出現', () => {
+    expect(shape(setup([]))).toEqual([
+      ['今天', ['儀表板', '課表', '請假', '課務異動']],
+      ['學生', ['學生', '家長', '報名', '聯絡簿', '考試', '成績']],
+      ['設定', ['分校', '課程', '學校', '科目', '通知', '系統', '建置進度']],
+    ]);
+  });
+
+  it('只有 view_reports：帳務群只剩報表', () => {
+    const nav = setup(['view_reports']);
+    expect(
+      nav
+        .menuGroups()
+        .find((g) => g.label === '帳務')!
+        .items.map((i) => i.label),
+    ).toEqual(['報表']);
+  });
+
+  it.each([[['*']], [[]], [['manage_finance']], [['view_reports', 'manage_staff']]])(
+    '權限 %j：原本選單（navItems）每一項都在四群裡找得到入口，路由不變',
+    (permissions) => {
+      const nav = setup(permissions);
+      const routes = nav.menuGroups().flatMap((g) => g.items.map((i) => i.route));
+      for (const item of nav.navItems()) {
+        // 系統設定殼本身沒有內容，直接落在「一般」分頁（＝「系統」）
+        const target =
+          item.route === RoutesCatalog.ADMIN_SETTINGS.absolutePath
+            ? RoutesCatalog.ADMIN_SETTINGS_GENERAL.absolutePath
+            : item.route;
+        expect(routes).toContain(target);
+      }
+      expect(routes.length).toBe(new Set(routes).size);
+    },
+  );
+
+  it('每一項都是真的管理端路由，帶 permission 的照權限藏', () => {
+    const all = RoutesCatalog.values.filter((r) => r.role?.role === 'admin');
+    const nav = setup([]);
+    for (const item of nav.menuGroups().flatMap((g) => g.items)) {
+      const route = all.find((r) => r.absolutePath === item.route)!;
+      expect(route).toBeDefined();
+      expect(route.permission).toBeUndefined();
+    }
   });
 });
