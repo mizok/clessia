@@ -396,8 +396,13 @@ jobs:
           WEB_URL=http://localhost:4200
           ALLOWED_ORIGINS=
           PLACEHOLDER_EMAIL_DOMAIN=phone.internal
+          PUBLIC_ORG_SLUG=demo
           VARS
-          (cd apps/api && nohup npx wrangler dev --port 8787 > ../../api.log 2>&1 &)
+          # API 走 Node 入口（server.ts，c12 自架路徑），不經 wrangler／workerd（#3008）：
+          # wrangler dev 4.127.1 在並發請求中途 ProxyController 收到空的 ✘ [ERROR] 後整個退出，鍵盤走查拿 ECONNREFUSED。
+          # 這個 job 驗的是畫面，不是 Workers runtime；Node 入口讀 process.env，所以上面這份 .dev.vars 要 source 進來
+          # （wrangler.toml [vars] 的 PUBLIC_ORG_SLUG 在 Node 這邊沒人給，補在上面）
+          (set -a; . apps/api/.dev.vars; set +a; PORT=8787 nohup node --import tsx apps/api/src/server.ts > api.log 2>&1 &)
           nohup npx nx serve web --port 4200 > web.log 2>&1 &
           for i in $(seq 1 90); do
             code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8787/api/me || true)
