@@ -54,30 +54,55 @@
       }
     </div>
   } @else {
+    <!-- #3017：候選由頁面傳入，打開就在。兩筆以上要開才出 radio；只一筆直接寫；已開過的收進進階 -->
+    <ng-template #row let-choice>
+      <label
+        class="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-solid px-3 py-2"
+        [class.border-zinc-900]="selected()?.key === choice.key"
+        [class.border-zinc-200]="selected()?.key !== choice.key"
+        data-testid="run-choice"
+      >
+        <input
+          type="radio"
+          name="billing-run-choice"
+          class="m-0"
+          [checked]="selected()?.key === choice.key"
+          (change)="pickCandidate(choice)"
+        />
+        <span class="flex-1 text-base text-zinc-900">{{ choice.label }}</span>
+        <span class="text-sm text-zinc-600" data-testid="run-choice-status">{{
+          statusOf(choice)
+        }}</span>
+      </label>
+    </ng-template>
     <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
-      <legend class="mb-2 p-0 text-sm font-medium text-zinc-600">要開哪一筆</legend>
-      @for (choice of choices(); track choice.key) {
-        <label
-          class="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-solid px-3 py-2"
-          [class.border-zinc-900]="selected().key === choice.key"
-          [class.border-zinc-200]="selected().key !== choice.key"
-          data-testid="run-choice"
+      @if (pending.length > 1) {
+        <legend class="mb-2 p-0 text-sm font-medium text-zinc-600">要開哪一筆</legend>
+        @for (choice of pending; track choice.key) {
+          <ng-container *ngTemplateOutlet="row; context: { $implicit: choice }" />
+        }
+      } @else {
+        <p
+          class="m-0 flex flex-wrap items-baseline gap-x-3 text-base text-zinc-900"
+          data-testid="run-target"
         >
-          <input
-            type="radio"
-            name="billing-run-choice"
-            class="m-0"
-            [checked]="selected().key === choice.key"
-            (change)="pickKey(choice.key)"
-          />
-          <span class="flex-1 text-base text-zinc-900">{{ choice.label }}</span>
-          <span class="text-sm text-zinc-600" data-testid="run-choice-status">{{
-            statusOf(choice)
-          }}</span>
-        </label>
+          {{ targetLine() }}
+          @if (pending.length === 1 && selected()?.key !== pending[0]!.key) {
+            <button
+              type="button"
+              class="min-h-11 cursor-pointer border-0 bg-transparent p-0 text-sm font-semibold text-zinc-700 underline underline-offset-2"
+              (click)="pickCandidate(pending[0]!)"
+            >
+              改回{{ pending[0]!.name }}
+            </button>
+          }
+        </p>
       }
       @if (otherOpen()) {
         <div class="flex flex-col gap-3 rounded-md bg-zinc-50 p-3" data-testid="run-other">
+          @for (choice of opened; track choice.key) {
+            <ng-container *ngTemplateOutlet="row; context: { $implicit: choice }" />
+          }
           <label class="flex flex-col gap-1">
             <span class="text-sm text-zinc-600">其他月份</span>
             <input
@@ -119,54 +144,61 @@
       }
     </fieldset>
 
-    <section class="flex flex-col gap-2 rounded-lg bg-zinc-50 p-4" data-testid="run-preview">
-      @if (selectedPreview() === 'error') {
-        <app-load-failed
-          compact
-          description="沒有讀到這次會開的帳單，可能是連線問題"
-          (retry)="loadPreview(selected())"
-        />
-      } @else if (readyPreview(); as p) {
-        @if (p.students > 0) {
-          <p class="m-0 flex items-baseline justify-between gap-3 text-base text-zinc-900">
-            <strong>會開 {{ p.students }} 張帳單給 {{ p.students }} 位學生</strong>
-            <strong class="tabular-nums">{{ money(p.tuitionTotal + p.mealTotal) }} 元</strong>
-          </p>
-          @if (p.tuitionEnrollments > 0) {
-            <p class="m-0 flex justify-between gap-3 text-sm text-zinc-700">
-              <span
-                >學費 · {{ p.tuitionEnrollments }} 個{{
-                  selected().kind === 'month' ? '月繳' : '期繳'
-                }}報名</span
-              >
-              <span class="tabular-nums">{{ money(p.tuitionTotal) }} 元</span>
+    @if (selected(); as choice) {
+      <section class="flex flex-col gap-2 rounded-lg bg-zinc-50 p-4" data-testid="run-preview">
+        @if (selectedPreview() === 'error') {
+          <app-load-failed
+            compact
+            description="沒有讀到這次會開的帳單，可能是連線問題"
+            (retry)="loadPreview(choice)"
+          />
+        } @else if (readyPreview(); as p) {
+          @if (p.students > 0) {
+            <p class="m-0 flex items-baseline justify-between gap-3 text-base text-zinc-900">
+              <strong>會開 {{ p.students }} 張帳單給 {{ p.students }} 位學生</strong>
+              <strong class="tabular-nums">{{ money(p.tuitionTotal + p.mealTotal) }} 元</strong>
+            </p>
+            @if (p.tuitionEnrollments > 0) {
+              <p class="m-0 flex justify-between gap-3 text-sm text-zinc-700">
+                <span
+                  >學費 · {{ p.tuitionEnrollments }} 個{{
+                    choice.kind === 'month' ? '月繳' : '期繳'
+                  }}報名</span
+                >
+                <span class="tabular-nums">{{ money(p.tuitionTotal) }} 元</span>
+              </p>
+            }
+            @if (p.mealRecords > 0) {
+              <p class="m-0 flex justify-between gap-3 text-sm text-zinc-700">
+                <span>餐費 · {{ p.mealRecords }} 份便當</span>
+                <span class="tabular-nums">{{ money(p.mealTotal) }} 元</span>
+              </p>
+            }
+          } @else {
+            <p class="m-0 text-base text-zinc-900">沒有要開的帳單</p>
+          }
+          @if (p.alreadyBilledStudents > 0) {
+            <p class="m-0 text-sm text-zinc-700">
+              {{ p.alreadyBilledStudents }} 位{{
+                choice.kind === 'month' ? '這個月' : '這一期'
+              }}已經開過，不會重開
             </p>
           }
-          @if (p.mealRecords > 0) {
-            <p class="m-0 flex justify-between gap-3 text-sm text-zinc-700">
-              <span>餐費 · {{ p.mealRecords }} 份便當</span>
-              <span class="tabular-nums">{{ money(p.mealTotal) }} 元</span>
+          @if (p.skipped.length > 0) {
+            <p class="m-0 text-sm text-zinc-700">
+              {{ p.skipped.length }} 位續課異動處理中，這次先不開：{{ skippedNames(p) }}
             </p>
           }
         } @else {
-          <p class="m-0 text-base text-zinc-900">沒有要開的帳單</p>
+          <app-skeleton
+            label="讀取這次會開的帳單"
+            [lines]="1"
+            [count]="2"
+            data-testid="run-preview-loading"
+          />
         }
-        @if (p.alreadyBilledStudents > 0) {
-          <p class="m-0 text-sm text-zinc-700">
-            {{ p.alreadyBilledStudents }} 位{{
-              selected().kind === 'month' ? '這個月' : '這一期'
-            }}已經開過，不會重開
-          </p>
-        }
-        @if (p.skipped.length > 0) {
-          <p class="m-0 text-sm text-zinc-700">
-            {{ p.skipped.length }} 位續課異動處理中，這次先不開：{{ skippedNames(p) }}
-          </p>
-        }
-      } @else {
-        <p class="m-0 text-sm text-zinc-600">讀取中…</p>
-      }
-    </section>
+      </section>
+    }
 
     <p class="m-0 text-xs leading-relaxed text-zinc-600">
       可以重複按：已經開過帳單的不會再開，之後補登的便當下次會一起開。

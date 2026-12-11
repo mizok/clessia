@@ -1794,6 +1794,64 @@ describe('PaymentsPage', () => {
         page.dialogService.open = originalOpen;
       });
 
+      // #3017（擁有者 12-11）：候選由頁面傳入，對話框打開就畫得出 radio，不自己再問
+      it('開對話框：data 帶工具列鈕那一份候選（含預覽）；還在讀就等讀到才開，讀不到帶 undefined', async () => {
+        await remount();
+        const page = component as unknown as {
+          dialogService: { open: (c: unknown, cfg: { data?: unknown }) => unknown };
+          openBillingRun: () => void;
+          loadPendingRuns: () => void;
+        };
+        const opened: { candidates?: { key: string; preview: unknown }[] }[] = [];
+        page.dialogService.open = (_c: unknown, cfg: { data?: unknown }) => {
+          opened.push(cfg.data as (typeof opened)[number]);
+          return { onClose: of(undefined) };
+        };
+        page.openBillingRun();
+        const months = recentMonths(component['today']()).map((m) => `m:${m}`);
+        expect(opened[0]!.candidates!.map((c) => c.key).slice(0, 3)).toEqual(months);
+        expect(opened[0]!.candidates![0]!.preview).toMatchObject({ students: 0 });
+
+        const slow = new Subject<never>();
+        billingRuns.preview.mockReturnValue(slow);
+        // 剛進頁（換分校同）：還沒讀到
+        component['runCandidates'].set(null);
+        page.loadPendingRuns();
+        page.openBillingRun();
+        expect(opened.length).toBe(1);
+        slow.next({ students: 2 } as never);
+        slow.complete();
+        expect(opened.length).toBe(2);
+        expect(opened[1]!.candidates![0]!.preview).toMatchObject({ students: 2 });
+
+        billingRuns.preview.mockReturnValue(throwError(() => new Error('x')));
+        component['runCandidates'].set(null);
+        page.openBillingRun();
+        page.loadPendingRuns();
+        expect(opened.length).toBe(3);
+        expect(opened[2]!.candidates).toBeUndefined();
+      });
+
+      // 二讀 Q4：讀取中按了開帳、還沒讀到就換分校 —— 新分校的候選讀到時不能自己跳出對話框
+      it('候選讀取中按開帳→換分校：新分校讀到後不開對話框', async () => {
+        await remount();
+        const page = component as unknown as {
+          dialogService: { open: (c: unknown, cfg: { data?: unknown }) => unknown };
+          openBillingRun: () => void;
+          loadPendingRuns: () => void;
+        };
+        const open = vi.fn(() => ({ onClose: of(undefined) }));
+        page.dialogService.open = open;
+        billingRuns.preview.mockReturnValue(new Subject<never>());
+        component['runCandidates'].set(null);
+        page.loadPendingRuns();
+        page.openBillingRun();
+        billingRuns.preview.mockReturnValue(of({ students: 2 } as never));
+        await pick('c2');
+        expect(Array.isArray(component['runCandidates']())).toBe(true);
+        expect(open).not.toHaveBeenCalled();
+      });
+
       it('工具列「開帳 N」：本月與前兩個月的預覽都帶頂欄分校', async () => {
         await remount();
         for (const campuses of monthCampuses()) {
@@ -2606,7 +2664,7 @@ describe('PaymentsPage', () => {
         (banner() as HTMLButtonElement).click();
         expect(open).toHaveBeenCalledWith(
           BillingRunDialogComponent,
-          expect.objectContaining({ data: { month: thisMonth() } }),
+          expect.objectContaining({ data: expect.objectContaining({ month: thisMonth() }) }),
         );
       });
 
@@ -2735,7 +2793,9 @@ describe('PaymentsPage', () => {
         rows()[0]!.click();
         expect(open).toHaveBeenCalledWith(
           BillingRunDialogComponent,
-          expect.objectContaining({ data: { mode: 'period', periodId: 'p-9' } }),
+          expect.objectContaining({
+            data: expect.objectContaining({ mode: 'period', periodId: 'p-9' }),
+          }),
         );
       });
 
