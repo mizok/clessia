@@ -598,7 +598,7 @@
           <ul class="m-0 list-none p-0">
             @for (session of sessions(); track session.sessionId) {
               @if ($index === scheduleNowIndex()) {
-                <li role="presentation"><ng-container [ngTemplateOutlet]="nowLine" /></li>
+                <li><ng-container [ngTemplateOutlet]="nowLine" /></li>
               }
               <li class="border-b border-surface-border">
                 @if (canOpenRow(session)) {

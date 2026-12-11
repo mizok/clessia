@@ -1,0 +1,10 @@
+{
+  "name": "a11y-scan",
+  "private": true,
+  "type": "module",
+  "description": "axe 無障礙掃描（易用性第 6 線）。獨立安裝，不進 root 依賴樹（同 a6-conformance）。",
+  "dependencies": {
+    "@axe-core/playwright": "4.11.0",
+    "playwright": "1.60.0"
+  }
+}

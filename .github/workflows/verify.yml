@@ -311,3 +311,109 @@ jobs:
           CONTRACT_REQUIRED=1 SUPABASE_URL="$API_URL" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" DATABASE_URL="$DB_URL" \
             npx vitest run --config vitest.contract.config.mts
         working-directory: apps/api
+
+  # ── axe 無障礙掃描（易用性第 6 線）：serious／critical 比 baseline 多就擋 PR ──────────
+  #
+  # 起真的 supabase＋API＋web，用 login-link 換三個角色的登入態，掃登入頁、管理端儀表板／學生／帳單／課表、
+  # 老師課表、家長首頁、公開試聽頁（1280／390 兩寬）。工具與頁面清單：tools/a11y-scan/。
+  # 只在動到 apps/web／apps/api／supabase／tools/a11y-scan／本 workflow 時跑（理由與 base 判法同 api-contract）。
+  a11y:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 這次 push 有沒有動到會影響畫面的東西
+        id: scope
+        run: |
+          before='${{ github.event.before }}'
+          base=''
+          if [ -n "$before" ] && [ "$before" != "0000000000000000000000000000000000000000" ] \
+             && git cat-file -e "$before^{commit}" 2>/dev/null; then
+            base="$before"
+          else
+            git fetch --no-tags origin main 2>/dev/null || true
+            base="$(git merge-base FETCH_HEAD HEAD 2>/dev/null \
+                    || git merge-base origin/main HEAD 2>/dev/null || true)"
+          fi
+          echo "base=$base"
+          if [ -z "$base" ]; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$base" HEAD | grep -qE '^(apps/web/|apps/api/|supabase/|packages/|tools/a11y-scan/|\.github/workflows/verify\.yml$)'; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '沒動到畫面相關的檔 —— 跳過'
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.run == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - if: steps.scope.outputs.run == 'true'
+        run: npm ci
+
+      - if: steps.scope.outputs.run == 'true'
+        run: npm ci
+        working-directory: apps/api
+
+      # 掃描工具獨立安裝（同 a6-conformance），不進 root 依賴樹
+      - if: steps.scope.outputs.run == 'true'
+        run: npm ci
+        working-directory: tools/a11y-scan
+
+      - if: steps.scope.outputs.run == 'true'
+        run: npx playwright install --with-deps chromium
+        working-directory: tools/a11y-scan
+
+      - uses: supabase/setup-cli@v1
+        if: steps.scope.outputs.run == 'true'
+        with:
+          version: ${{ env.SUPABASE_CLI_VERSION }}
+
+      # 第一次 start 會套 migration 與 sql_paths 的兩支 seed（demo 帳號 admin／teacher0001／parent03 都在裡面）
+      - name: supabase start（精簡）
+        if: steps.scope.outputs.run == 'true'
+        run: supabase start -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+
+      - name: 起 API 與 web
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          eval "$(supabase status -o env | grep -E '^(API_URL|SERVICE_ROLE_KEY|DB_URL)=')"
+          cat > apps/api/.dev.vars <<VARS
+          ENVIRONMENT=development
+          SUPABASE_URL=$API_URL
+          SUPABASE_SECRET_KEY=$SERVICE_ROLE_KEY
+          DATABASE_URL=$DB_URL
+          BETTER_AUTH_SECRET=ci-secret-ci-secret-ci-secret-ci-secret
+          BETTER_AUTH_URL=http://localhost:8787
+          WEB_URL=http://localhost:4200
+          ALLOWED_ORIGINS=
+          PLACEHOLDER_EMAIL_DOMAIN=phone.internal
+          VARS
+          (cd apps/api && nohup npx wrangler dev --port 8787 > ../../api.log 2>&1 &)
+          nohup npx nx serve web --port 4200 > web.log 2>&1 &
+          for i in $(seq 1 90); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8787/api/me)
+            web=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4200/login)
+            [ "$code" != "000" ] && [ "$web" = "200" ] && break
+            sleep 5
+          done
+          echo "api=$code web=$web"
+          [ "$web" = "200" ] || { tail -30 web.log; exit 1; }
+
+      - name: axe 掃描
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          mk() { ( set -a; . apps/api/.dev.vars; set +a; WEB_URL=http://localhost:4200 LOGIN_EMAIL="$1" npx tsx apps/api/src/scripts/login-link.ts | grep -o 'http://localhost:4200/join?t=[A-Za-z0-9]*' ); }
+          export A11Y_LINKS="{\"admin\":\"$(mk admin@demo.clessia.app)\",\"teacher\":\"$(mk teacher0001@demo.clessia.app)\",\"parent\":\"$(mk parent03@demo.clessia.app)\"}"
+          node tools/a11y-scan/scan.mjs --check
+
+      - name: 失敗時留 log
+        if: failure() && steps.scope.outputs.run == 'true'
+        run: tail -40 api.log web.log || true
