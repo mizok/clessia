@@ -1,6 +1,7 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { DynamicDialogRef } from 'primeng/dynamicdialog';
 import { AuthService, type UserRole } from '@core/auth.service';
 import { SettingSourceComponent, type SettingSourceKey } from './setting-source.component';
 
@@ -13,7 +14,12 @@ class HostComponent {
   setting: SettingSourceKey = 'attendance-responsible';
 }
 
-function render(role: UserRole, permissions: string[], setting?: SettingSourceKey) {
+function render(
+  role: UserRole,
+  permissions: string[],
+  setting?: SettingSourceKey,
+  dialogRef?: { close: () => void },
+) {
   TestBed.configureTestingModule({
     imports: [HostComponent],
     providers: [
@@ -25,6 +31,7 @@ function render(role: UserRole, permissions: string[], setting?: SettingSourceKe
           hasPermission: (p: string) => permissions.includes(p) || permissions.includes('*'),
         },
       },
+      ...(dialogRef ? [{ provide: DynamicDialogRef, useValue: dialogRef }] : []),
     ],
   });
   const fixture = TestBed.createComponent(HostComponent);
@@ -59,5 +66,18 @@ describe('SettingSourceComponent（易用性第 5 線，#2991）', () => {
     const { text, link } = render(role, ['*']);
     expect(text).toBe('依設定：行政點名');
     expect(link).toBeNull();
+  });
+
+  it('收款帳戶連到分校分頁（每間分校各自填）', () => {
+    const { link } = render('admin', ['*'], 'payment-info');
+    expect(link?.getAttribute('href')).toBe('/admin/settings/campuses');
+  });
+
+  // 手動開一張、帳單詳情是 PrimeNG 動態對話框：換頁不會帶走它，會蓋在設定頁上
+  it('在動態對話框裡：點「改設定」先關掉對話框', () => {
+    const close = vi.fn();
+    const { link } = render('admin', ['*'], 'finance', { close });
+    link!.click();
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { DynamicDialogRef } from 'primeng/dynamicdialog';
 import { AuthService } from '@core/auth.service';
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
 
@@ -45,6 +46,7 @@ export function prorationSourceValue(basis: 'days' | 'sessions' | undefined): st
         class="inline-flex min-h-11 items-center font-semibold text-inherit underline underline-offset-2 wide:min-h-0"
         [routerLink]="target()[0].absolutePath"
         [fragment]="target()[1]"
+        (click)="dialogRef?.close()"
         >改設定</a
       >
     }`,
@@ -54,6 +56,11 @@ export function prorationSourceValue(basis: 'days' | 'sessions' | undefined): st
 })
 export class SettingSourceComponent {
   private readonly auth = inject(AuthService);
+  /**
+   * 放在 PrimeNG 動態對話框裡（手動開一張、帳單詳情）時：換頁不會帶走對話框，會蓋在設定頁上。
+   * 點「改設定」先關掉它（同按 ✕）；不在對話框裡是 null
+   */
+  protected readonly dialogRef = inject(DynamicDialogRef, { optional: true });
 
   /** 生效值，用使用者的話（「行政點名」「日到班」「按堂數」） */
   readonly value = input.required<string>();
