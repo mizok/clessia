@@ -68,7 +68,7 @@ const PAGES = [
     steps: [{ btn }],
   })),
   { role: 'admin', path: '/admin/students', name: 'admin-students-dialog-匯入', steps: [{ btn: '匯入學生與家長', onlyWide: true }] },
-  { role: 'admin', path: '/admin/dashboard', name: 'admin-nav-group', steps: [{ btn: '^帳務$', onlyWide: true }] },
+  { role: 'admin', path: '/admin/dashboard', name: 'admin-nav-more', steps: [{ btn: '^更多$', onlyWide: true }] },
   { role: 'admin', path: '/admin/dashboard', name: 'admin-campus-menu', steps: [{ css: '[popovertarget="shell-campus"]' }] },
   { role: 'admin', path: '/admin/dashboard', name: 'admin-main-menu', steps: [{ css: '[popovertarget="shell-menu"]', onlyNarrow: true }] },
 ];
