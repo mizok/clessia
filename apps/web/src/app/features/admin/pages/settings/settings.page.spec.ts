@@ -410,10 +410,13 @@ describe('SettingsPage', () => {
       orgSettingsServiceMock.updateSettings.mockReturnValue(throwError(() => new Error('boom')));
 
       component['attendanceResponsibleValue'] = 'teacher';
+      component['attendanceRetroactiveDaysValue'] = 5;
       component['saveAttendanceResponsible']();
       fixture.detectChanges();
 
       expect(component['attendanceResponsibleValue']).toBe('admin');
+      // 同一顆儲存的補點名期限也回到上次讀到的（DAILY_CHECKIN 是 0）
+      expect(component['attendanceRetroactiveDaysValue']).toBe(0);
       expect(component['savingResponsible']()).toBe(false);
       expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' }));
       expect(summaryText('誰負責點名')).toBe('誰負責點名 行政負責');

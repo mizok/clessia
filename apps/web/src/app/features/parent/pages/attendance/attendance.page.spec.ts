@@ -448,6 +448,27 @@ describe('AttendancePage', () => {
       expect(el().querySelector('[data-testid="setting-source"] a')).toBeNull();
     });
 
+    // #2863 跨校：一校日到班、一校隨堂，「依設定：」不能寫成單一種
+    it('孩子兩校一日到班一隨堂：依設定寫「各分校的點名方式」', () => {
+      createComponent();
+      activeChild.set({ id: 'child-1', name: '林子晴' });
+      checkinsMock.mockReturnValue(
+        of({
+          ...ck([], ['daily']),
+          campuses: [
+            { id: 'daily', name: '文山', mode: 'daily_checkin' as const },
+            { id: 'per-session', name: '景美', mode: 'per_session' as const },
+          ],
+        }),
+      );
+      todayMock.mockReturnValue(of({ data: [] }));
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+
+      const src = el().querySelector('[data-testid="setting-source"]')!.textContent!.trim();
+      expect(src).toBe('依設定：各分校的點名方式');
+    });
+
     it('學生本人：色面不寫名字', () => {
       self = true;
       createComponent();
