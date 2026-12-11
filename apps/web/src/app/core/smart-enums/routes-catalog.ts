@@ -495,15 +495,18 @@ export class RoutesCatalog {
     NavigationGroup.ADMIN_SETTINGS,
   );
 
-  /** 建置進度（易用性策略第 1 線）：新機構從零建到第一筆報名；未完成時管理端首頁導來這裡 */
-  public static readonly ADMIN_SETTINGS_SETUP = this.register(
-    'setup',
-    '/admin/settings/setup',
-    '建置進度',
+  /**
+   * 開始使用（易用性策略第 1 線；擁有者 12-11 裁從設定中心分頁移出成獨立頁）：新機構從零建到第一筆報名。
+   * 只在建置未完成時存在：未完成時管理端首頁導來、「更多」的設定段列它；完成後這個網址導回儀表板。
+   * `showInMenu` false：選單列不列看建置狀態，由 `NavigationService` 自己決定。
+   */
+  public static readonly ADMIN_GETTING_STARTED = this.register(
+    'getting-started',
+    '/admin/getting-started',
+    '開始使用',
     UserType.ADMIN,
     'pi-check-square',
     false,
-    NavigationGroup.ADMIN_SETTINGS,
   );
 
   // Teacher

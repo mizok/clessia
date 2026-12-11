@@ -1,5 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { AuthService, type UserRole } from './auth.service';
+import { SetupProgressService } from './setup-progress.service';
 import { NavigationGroup } from './smart-enums/navigation-group';
 import { RoutesCatalog, type RouteObj } from './smart-enums/routes-catalog';
 
@@ -62,7 +63,7 @@ const TOP_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
  * 管理端「更多」的四段（擁有者 12-11 裁：頂欄四頁直達，其餘收進一顆「更多」、內部分段有標題；
  * 「課務」段是計畫席 12-11 補的——擁有者的三段清單沒列這三頁，不留就沒入口）。
  * 桌機是一顆「更多」下拉、手機是抽屜（直達四頁在上、四段在下）。順序與短名照裁定；路由不變（c11）。
- * 設定殼的分頁（分校、學校、科目、一般、建置進度）`showInMenu` 是 false，所以這裡不從 `navItems` 挑，
+ * 設定殼的分頁（分校、學校、科目、一般）與「開始使用」`showInMenu` 是 false，所以這裡不從 `navItems` 挑，
  * 而是自己照角色與 `permission` 過濾——跟 `navItems` 同一條規則。
  * 「通知」＝通知中心（發公告），跟鈴鐺同一頁：裁定把它列在設定段，鈴鐺照留。
  */
@@ -109,7 +110,8 @@ const ADMIN_MENU: readonly {
       [RoutesCatalog.ADMIN_SUBJECTS, '科目'],
       [RoutesCatalog.ADMIN_NOTIFICATIONS, '通知'],
       [RoutesCatalog.ADMIN_SETTINGS_GENERAL, '系統'],
-      [RoutesCatalog.ADMIN_SETTINGS_SETUP, '建置進度'],
+      // 只在建置未完成時列（擁有者 12-11），見 menuGroups
+      [RoutesCatalog.ADMIN_GETTING_STARTED, '開始使用'],
     ],
   },
 ];
@@ -131,6 +133,7 @@ const NOTIFICATIONS: Record<UserRole, RouteObj | null> = {
 })
 export class NavigationService {
   private readonly auth = inject(AuthService);
+  private readonly setup = inject(SetupProgressService);
 
   readonly navItems = computed<NavItem[]>(() => {
     const role = this.auth.activeRole();
@@ -168,12 +171,15 @@ export class NavigationService {
 
   /**
    * 管理端「更多」的分段（只有管理員有；其他角色回空陣列）。沒權限的項目不出現，整段都沒有就整段不出現。
+   * 「開始使用」只在確定建置未完成時列（還沒讀到進度、或已完成都不列）。
    */
   readonly menuGroups = computed<NavGroup[]>(() => {
     if (this.auth.activeRole() !== 'admin') return [];
+    const setupOpen = this.setup.complete() === false;
     return ADMIN_MENU.map((g) => ({
       label: g.label,
       items: g.items
+        .filter(([r]) => r !== RoutesCatalog.ADMIN_GETTING_STARTED || setupOpen)
         .filter(([r]) => !r.permission || this.auth.hasPermission(r.permission))
         .map(([r, label]) => ({ label, icon: r.icon, route: r.absolutePath })),
     })).filter((g) => g.items.length > 0);

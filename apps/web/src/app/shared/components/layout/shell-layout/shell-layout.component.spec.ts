@@ -8,12 +8,13 @@ import { provideRouter } from '@angular/router';
 import { providePrimeNG } from 'primeng/config';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
-import { Subject } from 'rxjs';
+import { Subject, of } from 'rxjs';
 
 import { AuthService, type UserRole } from '@core/auth.service';
 import { AppVersionService } from '@core/app-version.service';
 import { InboxBadgeService } from '@core/inbox-badge.service';
 import { NavigationService } from '@core/navigation.service';
+import { SetupProgressService } from '@core/setup-progress.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ChildScopeService } from '@core/child-scope.service';
 import { AccountSettingsDialogComponent } from '@shared/components/account-settings-dialog/account-settings-dialog.component';
@@ -48,7 +49,12 @@ let stubGroups: { label: string; items: ReturnType<typeof item>[] }[] = [];
 /** 最近去過的替身 */
 let stubRecent: ReturnType<typeof item>[] = [];
 const recordVisit = vi.fn();
+/** 建置進度：殼在切到管理員時讀一次（「更多」要不要列「開始使用」） */
+let stubSetupComplete: boolean | null = null;
+const setupGet = vi.fn(() => of({ steps: [], complete: false }));
 afterEach(() => {
+  stubSetupComplete = null;
+  setupGet.mockClear();
   stubGroups = [];
   stubRecent = [];
   recordVisit.mockReset();
@@ -90,6 +96,10 @@ async function setup(
         },
       },
       { provide: InboxBadgeService, useValue: badge },
+      {
+        provide: SetupProgressService,
+        useValue: { get: setupGet, complete: signal(stubSetupComplete) },
+      },
       MessageService,
     ],
   });
@@ -298,6 +308,20 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       cmp.onPopoverToggle({ target: pop, newState: 'closed' }, 'menu');
       fixture.detectChanges();
       expect(btn().getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('建置進度：管理員還不知道時讀一次；已經知道就不讀；老師不讀', async () => {
+      await setup(['admin'], 'admin', false);
+      expect(setupGet).toHaveBeenCalledTimes(1);
+      TestBed.resetTestingModule();
+      setupGet.mockClear();
+      stubSetupComplete = true;
+      await setup(['admin'], 'admin', false);
+      expect(setupGet).not.toHaveBeenCalled();
+      TestBed.resetTestingModule();
+      stubSetupComplete = null;
+      await setup(['teacher'], 'teacher', false);
+      expect(setupGet).not.toHaveBeenCalled();
     });
 
     it('老師、家長沒有主選單抽屜', async () => {

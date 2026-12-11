@@ -7,6 +7,7 @@ import { DialogService } from 'primeng/dynamicdialog';
 import { AuthService, type UserRole } from '@core/auth.service';
 import { InboxBadgeService } from '@core/inbox-badge.service';
 import { NavigationService } from '@core/navigation.service';
+import { SetupProgressService } from '@core/setup-progress.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ChildScopeService } from '@core/child-scope.service';
 import { InheritSizeDirective } from '@shared/directives/inherit-size.directive';
@@ -64,6 +65,7 @@ export class ShellLayoutComponent {
   private readonly overlayContainerService = inject(OverlayContainerService);
   private readonly childScope = inject(ChildScopeService);
   private readonly router = inject(Router);
+  private readonly setup = inject(SetupProgressService);
 
   private readonly url = toSignal(
     this.router.events.pipe(
@@ -77,6 +79,11 @@ export class ShellLayoutComponent {
     effect(() => {
       const url = this.url();
       untracked(() => this.nav.recordVisit(url));
+    });
+    // 「更多」要不要列「開始使用」看建置進度：切到管理員、還不知道進度時讀一次（讀失敗就不列，不重試）
+    effect(() => {
+      if (this.auth.activeRole() !== 'admin' || untracked(this.setup.complete) !== null) return;
+      this.setup.get().subscribe({ error: () => undefined });
     });
   }
 

@@ -266,7 +266,8 @@ const AREAS = [
   },
   {
     name: '系統設定',
-    pages: ['admin/settings'],
+    // getting-started：開始使用（建置進度，12-11 從設定中心分頁移出成獨立頁）
+    pages: ['admin/settings', 'admin/getting-started'],
     routes: ['org-settings', 'grade-promotions', 'setup-progress'],
     specs: ['admin/system/settings.md', 'admin/system/grade-promotion.md'],
   },
