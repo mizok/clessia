@@ -41,6 +41,20 @@
             >{{ item.label }}</a
           >
         }
+        <!-- 常用頁（易用性第 7 線⑤）：自己釘的，排在四群前面 -->
+        @for (item of nav.pinned(); track item.route) {
+          <a
+            class="inline-flex min-h-11 shrink-0 items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 no-underline hover:border-zinc-400 hover:text-white aria-[current=page]:border-b-2 aria-[current=page]:border-accent-vivid aria-[current=page]:font-semibold aria-[current=page]:text-white wide:min-h-0"
+            data-part="pinned"
+            [routerLink]="item.route"
+            routerLinkActive
+            ariaCurrentWhenActive="page"
+            >{{ item.label }}</a
+          >
+        }
+        @if (nav.pinned().length > 0) {
+          <span class="h-4 w-px shrink-0 bg-zinc-600" aria-hidden="true"></span>
+        }
         <!-- 管理端四群（易用性 F）：每群一個下拉；目前頁在哪一群，那群的鈕畫底線 -->
         @for (group of nav.menuGroups(); track group.label; let i = $index) {
           <button
@@ -234,14 +248,30 @@
     (toggle)="onPopoverToggle($event, 'group', i)"
   >
     @for (item of group.items; track item.route) {
-      <a
-        class="flex min-h-11 items-center rounded-sm px-3 text-base leading-[1.5] text-zinc-900 no-underline wide:min-h-10 hover:bg-zinc-100 aria-[current=page]:font-semibold"
-        [routerLink]="item.route"
-        routerLinkActive
-        ariaCurrentWhenActive="page"
-        (click)="hide('shell-group-' + i)"
-        >{{ item.label }}</a
-      >
+      <div class="flex items-center">
+        <a
+          class="flex min-h-11 flex-1 items-center rounded-sm px-3 text-base leading-[1.5] text-zinc-900 no-underline wide:min-h-10 hover:bg-zinc-100 aria-[current=page]:font-semibold"
+          [routerLink]="item.route"
+          routerLinkActive
+          ariaCurrentWhenActive="page"
+          (click)="hide('shell-group-' + i)"
+          >{{ item.label }}</a
+        >
+        <button
+          class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 aria-pressed:text-accent-600 disabled:cursor-not-allowed disabled:opacity-40 wide:size-10"
+          type="button"
+          data-part="pin"
+          [attr.aria-label]="'釘到常用：' + item.label"
+          [attr.aria-pressed]="nav.isPinned(item.route)"
+          [disabled]="!nav.isPinned(item.route) && nav.pinsFull()"
+          (click)="nav.togglePin(item.route)"
+        >
+          <i class="pi pi-thumbtack text-[14px]" aria-hidden="true"></i>
+        </button>
+      </div>
+    }
+    @if (nav.pinsFull()) {
+      <p class="m-0 px-3 pt-1 pb-2 text-sm text-zinc-600">常用最多 5 個，拿掉一個才能再釘。</p>
     }
   </div>
 }
@@ -256,15 +286,14 @@
     (toggle)="onPopoverToggle($event, 'menu')"
   >
     <div class="mx-auto my-2 h-1 w-9 rounded-full bg-zinc-300" aria-hidden="true"></div>
-    @for (group of nav.menuGroups(); track group.label) {
-      <section class="mt-2 rounded-md bg-white px-1.5 py-2" [attr.aria-label]="group.label">
-        <h3 class="m-0 px-1.5 py-1 text-md font-bold tracking-[0.04em] text-zinc-800">
-          {{ group.label }}
-        </h3>
+    @if (nav.pinned().length > 0) {
+      <section class="mt-2 rounded-md bg-white px-1.5 py-2" aria-label="常用">
+        <h3 class="m-0 px-1.5 py-1 text-md font-bold tracking-[0.04em] text-zinc-800">常用</h3>
         <div class="grid grid-cols-2">
-          @for (item of group.items; track item.route) {
+          @for (item of nav.pinned(); track item.route) {
             <a
               class="flex min-h-12 items-center rounded-sm px-1.5 text-[16px] leading-[1.5] text-zinc-900 no-underline hover:bg-zinc-100 aria-[current=page]:font-semibold"
+              data-part="pinned"
               [routerLink]="item.route"
               routerLinkActive
               ariaCurrentWhenActive="page"
@@ -274,6 +303,41 @@
           }
         </div>
       </section>
+    }
+    @for (group of nav.menuGroups(); track group.label) {
+      <section class="mt-2 rounded-md bg-white px-1.5 py-2" [attr.aria-label]="group.label">
+        <h3 class="m-0 px-1.5 py-1 text-md font-bold tracking-[0.04em] text-zinc-800">
+          {{ group.label }}
+        </h3>
+        <div class="grid grid-cols-2">
+          @for (item of group.items; track item.route) {
+            <div class="flex min-w-0 items-center">
+              <a
+                class="flex min-h-12 min-w-0 flex-1 items-center rounded-sm px-1.5 text-[16px] leading-[1.5] text-zinc-900 no-underline hover:bg-zinc-100 aria-[current=page]:font-semibold"
+                [routerLink]="item.route"
+                routerLinkActive
+                ariaCurrentWhenActive="page"
+                (click)="hide('shell-menu')"
+                >{{ item.label }}</a
+              >
+              <button
+                class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 aria-pressed:text-accent-600 disabled:cursor-not-allowed disabled:opacity-40"
+                type="button"
+                data-part="pin"
+                [attr.aria-label]="'釘到常用：' + item.label"
+                [attr.aria-pressed]="nav.isPinned(item.route)"
+                [disabled]="!nav.isPinned(item.route) && nav.pinsFull()"
+                (click)="nav.togglePin(item.route)"
+              >
+                <i class="pi pi-thumbtack text-[14px]" aria-hidden="true"></i>
+              </button>
+            </div>
+          }
+        </div>
+      </section>
+    }
+    @if (nav.pinsFull()) {
+      <p class="m-0 mt-2 px-1.5 text-sm text-zinc-600">常用最多 5 個，拿掉一個才能再釘。</p>
     }
   </div>
 }

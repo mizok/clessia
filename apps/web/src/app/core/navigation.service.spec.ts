@@ -12,12 +12,13 @@ import { RoutesCatalog } from './smart-enums/routes-catalog';
  * 打 API 一定拿 403。前端這層不是安全邊界（真正的把關在 Hono middleware），
  * 它只是**不要讓人點到必然失敗的按鈕**。
  */
-function setup(permissions: string[], role: UserRole = 'admin') {
+function setup(permissions: string[], role: UserRole = 'admin', userId = 'u1') {
   TestBed.configureTestingModule({
     providers: [
       {
         provide: AuthService,
         useValue: {
+          user: signal({ id: userId }),
           activeRole: signal<UserRole | null>(role),
           hasPermission: (p: string) => permissions.includes(p) || permissions.includes('*'),
         },
@@ -235,5 +236,58 @@ describe('NavigationService —— 管理端四群', () => {
       expect(route).toBeDefined();
       expect(route.permission).toBeUndefined();
     }
+  });
+});
+
+describe('NavigationService —— 常用頁釘選（易用性第 7 線⑤）', () => {
+  beforeEach(() => localStorage.clear());
+  const paths = (nav: NavigationService) => nav.pinned().map((i) => i.label);
+  const all = (nav: NavigationService) => nav.menuGroups().flatMap((g) => g.items);
+
+  it('照釘的順序列；再按一次拿掉；存在 localStorage、依使用者分開', () => {
+    const nav = setup(['*']);
+    const [a, b] = all(nav);
+    nav.togglePin(b.route);
+    nav.togglePin(a.route);
+    expect(paths(nav)).toEqual([b.label, a.label]);
+    expect(nav.isPinned(a.route)).toBe(true);
+    expect(JSON.parse(localStorage.getItem('clessia.pins.u1')!)).toEqual([b.route, a.route]);
+    nav.togglePin(b.route);
+    expect(paths(nav)).toEqual([a.label]);
+
+    TestBed.resetTestingModule();
+    const other = setup(['*'], 'admin', 'u2');
+    expect(other.pinned()).toEqual([]);
+  });
+
+  it('最多 5 個：滿了釘不上、pinsFull 為真；拿掉一個又能釘', () => {
+    const nav = setup(['*']);
+    const items = all(nav);
+    for (const i of items.slice(0, 6)) nav.togglePin(i.route);
+    expect(nav.pinned()).toHaveLength(5);
+    expect(nav.pinsFull()).toBe(true);
+    expect(nav.isPinned(items[5].route)).toBe(false);
+    nav.togglePin(items[0].route);
+    expect(nav.pinsFull()).toBe(false);
+  });
+
+  it('沒權限看的頁不出現（存著也不列、不佔名額）', () => {
+    const route = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
+    localStorage.setItem('clessia.pins.u1', JSON.stringify([route, 'garbage']));
+    expect(setup([]).pinned()).toEqual([]);
+    TestBed.resetTestingModule();
+    expect(
+      setup(['manage_finance'])
+        .pinned()
+        .map((i) => i.route),
+    ).toEqual([route]);
+  });
+
+  it('壞掉的 localStorage 值當成沒釘；老師沒有釘選', () => {
+    localStorage.setItem('clessia.pins.u1', '{oops');
+    expect(setup(['*']).pinned()).toEqual([]);
+    TestBed.resetTestingModule();
+    localStorage.setItem('clessia.pins.u1', JSON.stringify(['/teacher/schedule']));
+    expect(setup([], 'teacher').pinned()).toEqual([]);
   });
 });
