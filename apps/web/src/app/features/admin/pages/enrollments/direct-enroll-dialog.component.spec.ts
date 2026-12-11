@@ -446,6 +446,22 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       );
     });
 
+    // F12：議定 0 元開的是 0 元單，沒有折算
+    it('議定 0 元：不寫折算依據', async () => {
+      const { cmp, fill, fixture, el } = setup(['manage_finance', 'manage_org_settings']);
+      const settle = async () => {
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+      };
+      fill();
+      await settle();
+      expect(el.querySelector('[data-testid="proration-source"]')).not.toBeNull();
+      cmp.onAgreed(0);
+      await settle();
+      expect(el.querySelector('[data-testid="proration-source"]')).toBeNull();
+    });
+
     it('堂數制（不按比例）：不寫折算依據', () => {
       const { cmp, fill, fixture, el } = setup();
       fill();

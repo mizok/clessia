@@ -261,6 +261,21 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     expect(source()).toBeNull();
   });
 
+  // F9：整期都在讀（伺服器回 note: null）沒有折算，不寫依據
+  it('沒有折算（note 為 null）：試算照寫，不寫折算依據', async () => {
+    const { c, el, enrollments, render } = await setup(req({ defaultFeeTemplateId: 'm1' }));
+    await render();
+    expect(el.querySelector('[data-testid="proration-source"]')).not.toBeNull(); // 前提：有折算時有
+    enrollments.prorationPreview.mockReturnValue(
+      of({ fullAmount: 3000, amount: 3000, note: null, periodStart: '', periodEnd: '' }),
+    );
+    // 換生效起讓它重算（參數不變不重抓）
+    (c as unknown as { effectiveFrom: { set(v: string): void } }).effectiveFrom.set('2026-11-01');
+    await render();
+    expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('試算 3000 元');
+    expect(el.querySelector('[data-testid="proration-source"]')).toBeNull();
+  });
+
   // #2991 第 12 列：試算旁寫折算依據從哪來；有改設定權限才有連結
   it.each([
     [['manage_finance', 'manage_org_settings'], SRC_LINK],

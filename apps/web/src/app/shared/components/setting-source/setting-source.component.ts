@@ -8,14 +8,28 @@ import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
 export type SettingSourceKey =
   'attendance-responsible' | 'attendance-mode' | 'finance' | 'payment-info';
 
-const TARGET: Record<SettingSourceKey, readonly [RouteObj, string | undefined]> = {
-  'attendance-responsible': [RoutesCatalog.ADMIN_SETTINGS_GENERAL, 'attendance-responsible'],
-  // 點名方式是每間分校各自的（分校表單裡），連到分校分頁
-  'attendance-mode': [RoutesCatalog.ADMIN_CAMPUSES, undefined],
-  finance: [RoutesCatalog.ADMIN_SETTINGS_GENERAL, 'finance'],
-  // 收款帳戶每間分校各自填（沒填沿用機構的），連到分校分頁
-  'payment-info': [RoutesCatalog.ADMIN_CAMPUSES, undefined],
-};
+/**
+ * 每個設定：連到哪（頁、錨點）＋**改得動要哪些權限**（全部都要有）。門檻對齊 API 的寫入檢查，
+ * 不然會給出點了才發現改不了的連結（#3001 退件）
+ */
+const TARGET: Record<SettingSourceKey, readonly [RouteObj, string | undefined, readonly string[]]> =
+  {
+    'attendance-responsible': [
+      RoutesCatalog.ADMIN_SETTINGS_GENERAL,
+      'attendance-responsible',
+      ['manage_org_settings'],
+    ],
+    // 點名方式是每間分校各自的（分校表單裡），連到分校分頁；API campuses.ts 要 manage_org_settings
+    'attendance-mode': [RoutesCatalog.ADMIN_CAMPUSES, undefined, ['manage_org_settings']],
+    // API org-settings.ts：路由要 manage_org_settings，碰到財務欄位另外要 manage_finance（設定頁那段也要它才畫）
+    finance: [
+      RoutesCatalog.ADMIN_SETTINGS_GENERAL,
+      'finance',
+      ['manage_org_settings', 'manage_finance'],
+    ],
+    // 收款帳戶每間分校各自填（沒填沿用機構的），連到分校分頁；API campuses.ts 與分校表單都只看 manage_finance
+    'payment-info': [RoutesCatalog.ADMIN_CAMPUSES, undefined, ['manage_finance']],
+  };
 
 /**
  * 繳費期限留白時的「依設定：開立日起 14 天」（#2991 第 10 列）。只寫天數、不算日期（日期只由後端算）；
@@ -41,7 +55,7 @@ export function prorationSourceValue(basis: 'days' | 'sessions' | undefined): st
  * 不然兩端看到的不一樣（老師端不能點名、管理端以為老師會點）卻不知道為什麼。
  * 盤點見 #2991。
  *
- * 「改設定」只給**管理端、有 `manage_org_settings`** 的人（設定的寫入門檻）；其他人（老師、家長、
+ * 「改設定」只給**管理端、有那個設定寫入權限**的人（`TARGET` 每個 key 的門檻；帳務的要 `manage_finance`）；其他人（老師、家長、
  * 沒權限的管理員）只看到「依設定：…」——知道是設定，不給點了才 403 的連結。
  */
 @Component({
@@ -76,6 +90,8 @@ export class SettingSourceComponent {
 
   protected readonly target = computed(() => TARGET[this.setting()]);
   protected readonly canEdit = computed(
-    () => this.auth.activeRole() === 'admin' && this.auth.hasPermission('manage_org_settings'),
+    () =>
+      this.auth.activeRole() === 'admin' &&
+      this.target()[2].every((permission) => this.auth.hasPermission(permission)),
   );
 }

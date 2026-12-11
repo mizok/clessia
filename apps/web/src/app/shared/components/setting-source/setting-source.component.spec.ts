@@ -3,7 +3,11 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { DynamicDialogRef } from 'primeng/dynamicdialog';
 import { AuthService, type UserRole } from '@core/auth.service';
-import { SettingSourceComponent, type SettingSourceKey } from './setting-source.component';
+import {
+  SettingSourceComponent,
+  prorationSourceValue,
+  type SettingSourceKey,
+} from './setting-source.component';
 
 @Component({
   imports: [SettingSourceComponent],
@@ -82,5 +86,36 @@ describe('SettingSourceComponent（易用性第 5 線，#2991）', () => {
     link!.click();
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  // #3001 退件：門檻對齊 API 的寫入檢查，不給點了才發現改不了的連結
+  describe('改設定的門檻依設定而定', () => {
+    it('帳務（finance）：只有 manage_org_settings、沒有 manage_finance → 只有文字', () => {
+      const { text, link } = render('admin', ['manage_org_settings'], 'finance');
+      expect(text).toBe('依設定：行政點名');
+      expect(link).toBeNull();
+    });
+
+    it('帳務（finance）：兩個都有 → 有連結', () => {
+      const { link } = render('admin', ['manage_org_settings', 'manage_finance'], 'finance');
+      expect(link?.getAttribute('href')).toBe('/admin/settings/general#finance');
+    });
+
+    it('收款帳戶（payment-info）：manage_finance 就有連結；只有 manage_org_settings 只有文字', () => {
+      expect(render('admin', ['manage_finance'], 'payment-info').link).not.toBeNull();
+      TestBed.resetTestingModule();
+      expect(render('admin', ['manage_org_settings'], 'payment-info').link).toBeNull();
+    });
+
+    it('出勤兩個照舊只看 manage_org_settings', () => {
+      expect(render('admin', ['manage_org_settings'], 'attendance-mode').link).not.toBeNull();
+    });
+  });
+
+  // F7：讀不到折算設定（沒有財務權限，API 不給 key）寫設定名，不猜「按天數」
+  it('折算依據：sessions／days／讀不到 各自的字', () => {
+    expect(prorationSourceValue('sessions')).toBe('按堂數折算（算不出堂數時按天數）');
+    expect(prorationSourceValue('days')).toBe('按天數折算');
+    expect(prorationSourceValue(undefined)).toBe('插班退班怎麼折算');
   });
 });

@@ -131,15 +131,16 @@ describe('InvoiceDetailDialog 聯絡家長（#1625）', () => {
       expect(source(el)!.querySelector('a')!.getAttribute('href')).toBe('/admin/settings/campuses');
     });
 
-    it('沒有改設定權限：只有文字', async () => {
-      const el = setup(() => of({ data: detail }), {}, ['manage_finance']);
+    // #3001：收款帳戶的寫入門檻是 manage_finance，只有 manage_org_settings 改不了
+    it('沒有 manage_finance：只有文字', async () => {
+      const el = setup(() => of({ data: detail }), {}, ['manage_org_settings']);
       await TestBed.inject(ApplicationRef).whenStable();
       expect(text(el)).toBe('依設定：匯款資訊');
       expect(source(el)!.querySelector('a')).toBeNull();
     });
 
     it('分校與機構都沒填：寫出簡訊不會帶', async () => {
-      const el = setup(() => of({ data: { ...detail, paymentInfo: [] } }), {}, ['manage_finance']);
+      const el = setup(() => of({ data: { ...detail, paymentInfo: [] } }), {}, []);
       await TestBed.inject(ApplicationRef).whenStable();
       expect(text(el)).toBe('依設定：還沒填匯款資訊，簡訊不會帶');
     });

@@ -120,7 +120,9 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
 
   // #2991 第 12 列：算式旁寫折算依據從哪來；有改設定權限才有連結
   it.each([
-    [['manage_org_settings'], SRC_LINK],
+    [['manage_org_settings', 'manage_finance'], SRC_LINK],
+    // #3001：只有 manage_org_settings 改不了帳務設定 → 只有文字
+    [['manage_org_settings'], SRC_TEXT],
     [[], SRC_TEXT],
   ])('折算的依據：%j → %s', (permissions, expected) => {
     const { pick, fixture } = setup('2027-03-15', 1, permissions);
