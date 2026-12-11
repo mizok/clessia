@@ -87,10 +87,8 @@ export class ShellLayoutComponent {
     });
   }
 
-  /** 「更多」的內容：管理員是四段（上面多一段「最近去過」），其他角色是 moreGroups */
-  protected readonly moreSections = computed(() =>
-    this.nav.menuGroups().length > 0 ? this.nav.menuGroups() : this.nav.moreGroups(),
-  );
+  /** 「更多」的內容（管理員是六群，上面多一段「最近去過」） */
+  protected readonly moreSections = this.nav.moreGroups;
   /** 目前頁在「更多」裡（含詳情子路徑）：「更多」鈕畫底線 */
   protected readonly moreActive = computed(() => {
     const path = this.url().split(/[?#]/)[0];

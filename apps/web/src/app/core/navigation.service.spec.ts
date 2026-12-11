@@ -89,11 +89,11 @@ describe('NavigationService —— 頂欄與「更多」', () => {
   const labels = (items: { label: string }[]) => items.map((i) => i.label);
   const groupLabels = (nav: NavigationService) => nav.moreGroups().map((g) => g.label);
 
-  it('管理員：頂欄直達 儀表板／學生／課表／帳單（擁有者 12-11）；moreGroups 空（「更多」走 menuGroups）；鈴鐺照留', () => {
+  it('管理員：頂欄直達 儀表板／學生／課表／帳單（擁有者 12-11）；「更多」＝menuGroups＝moreGroups；鈴鐺照留', () => {
     const nav = setup(['*']);
 
     expect(labels(nav.topItems())).toEqual(['儀表板', '學生', '課表', '帳單']);
-    expect(nav.moreGroups()).toEqual([]);
+    expect(nav.menuGroups()).toEqual(nav.moreGroups());
     expect(nav.notificationsRoute()).toBe('/admin/notifications');
     expect(nav.homeRoute()).toBe('/admin/dashboard');
   });
@@ -102,7 +102,7 @@ describe('NavigationService —— 頂欄與「更多」', () => {
     expect(labels(setup([]).topItems())).toEqual(['儀表板', '學生', '課表']);
   });
 
-  it('老師、家長、學生沒有「更多」四段', () => {
+  it('老師、家長、學生沒有管理端主選單（menuGroups 空）', () => {
     for (const role of ['teacher', 'parent', 'student'] as const) {
       expect(setup([], role).menuGroups()).toEqual([]);
       TestBed.resetTestingModule();
@@ -188,36 +188,39 @@ describe('NavigationService —— 學生身分（學生帳號 v1）', () => {
 });
 
 /**
- * 管理端「更多」四段（擁有者 12-11 裁：直達四頁＋「更多」分段；「課務」段計畫席 12-11 補）。
- * 數每個權限組合看到的段與項目（字），路由不變。
+ * 管理端「更多」六群（擁有者 12-11：#2992 四群、#3006 四段都不要，回到原本的六群 3×2，用語照 catalog 的頁名）。
+ * 數每個權限組合看到的群與項目（字），路由不變。
  */
-describe('NavigationService —— 管理端「更多」四段', () => {
+describe('NavigationService —— 管理端「更多」六群', () => {
   const shape = (nav: NavigationService) =>
     nav.menuGroups().map((g) => [g.label, g.items.map((i) => i.label)]);
 
-  it('全權限：課務／學生／帳務／設定，每段的項目與順序', () => {
+  it('全權限：六群的項目與順序', () => {
     expect(shape(setup(['*']))).toEqual([
-      ['課務', ['到班打卡', '請假', '課務異動']],
-      ['學生', ['家長', '報名', '聯絡簿', '考試', '成績', '申請']],
-      ['帳務', ['餐費', '費用方案', '報表']],
-      ['設定', ['人員', '分校', '課程', '學校', '科目', '通知', '系統']],
+      ['課務管理', ['課程管理', '課務異動']],
+      ['學務管理', ['家長管理', '公開申請', '報名進出', '學生請假管理', '聯絡簿', '到班打卡']],
+      ['考務與成績', ['考試管理', '成績總覽']],
+      ['行政財務', ['費用方案管理', '餐費管理', '營收報表']],
+      ['人事管理', ['人員管理']],
+      ['系統設定', ['系統設定']],
     ]);
   });
 
-  it('零權限：沒有到班打卡、申請、人員；整個帳務段不出現', () => {
+  it('零權限：帶權限的頁不出現，空掉的群整群不出現', () => {
     expect(shape(setup([]))).toEqual([
-      ['課務', ['請假', '課務異動']],
-      ['學生', ['家長', '報名', '聯絡簿', '考試', '成績']],
-      ['設定', ['分校', '課程', '學校', '科目', '通知', '系統']],
+      ['課務管理', ['課程管理', '課務異動']],
+      ['學務管理', ['家長管理', '報名進出', '學生請假管理', '聯絡簿']],
+      ['考務與成績', ['考試管理', '成績總覽']],
+      ['系統設定', ['系統設定']],
     ]);
   });
 
-  it('開始使用：確定建置未完成才列在設定段最後；還沒讀到或已完成都不列（擁有者 12-11）', () => {
+  it('開始使用（原建置進度，#3007）：確定建置未完成才列在系統設定群最後；還沒讀到或已完成都不列', () => {
     const settings = (complete: boolean | null) => {
       TestBed.resetTestingModule();
       return setup([], 'admin', 'u1', complete)
         .menuGroups()
-        .find((g) => g.label === '設定')!
+        .find((g) => g.label === '系統設定')!
         .items.map((i) => i.label);
     };
     expect(settings(false).at(-1)).toBe('開始使用');
@@ -225,32 +228,26 @@ describe('NavigationService —— 管理端「更多」四段', () => {
     expect(settings(true)).not.toContain('開始使用');
   });
 
-  it('只有 view_reports：帳務段只剩報表', () => {
+  it('只有 view_reports：行政財務群只剩營收報表', () => {
     const nav = setup(['view_reports']);
     expect(
       nav
         .menuGroups()
-        .find((g) => g.label === '帳務')!
+        .find((g) => g.label === '行政財務')!
         .items.map((i) => i.label),
-    ).toEqual(['報表']);
+    ).toEqual(['營收報表']);
   });
 
   it.each([[['*']], [[]], [['manage_finance']], [['view_reports', 'manage_staff']]])(
-    '權限 %j：原本選單（navItems）每一項都在直達或「更多」裡找得到入口、不重複，路由不變',
+    '權限 %j：原本選單（navItems）每一項都在直達、「更多」或鈴鐺找得到入口、不重複，路由不變',
     (permissions) => {
       const nav = setup(permissions);
       const routes = [
+        nav.notificationsRoute()!,
         ...nav.topItems().map((i) => i.route),
         ...nav.menuGroups().flatMap((g) => g.items.map((i) => i.route)),
       ];
-      for (const item of nav.navItems()) {
-        // 系統設定殼本身沒有內容，直接落在「一般」分頁（＝「系統」）
-        const target =
-          item.route === RoutesCatalog.ADMIN_SETTINGS.absolutePath
-            ? RoutesCatalog.ADMIN_SETTINGS_GENERAL.absolutePath
-            : item.route;
-        expect(routes).toContain(target);
-      }
+      for (const item of nav.navItems()) expect(routes).toContain(item.route);
       expect(routes.length).toBe(new Set(routes).size);
     },
   );
@@ -276,9 +273,9 @@ describe('NavigationService —— 最近去過（擁有者 12-11，取代釘選
     nav.recordVisit('/admin/parents');
     nav.recordVisit('/admin/meals?tab=x');
     nav.recordVisit('/admin/staff');
-    expect(recent(nav)).toEqual(['人員', '餐費', '家長']);
+    expect(recent(nav)).toEqual(['人員管理', '餐費管理', '家長管理']);
     nav.recordVisit('/admin/meals');
-    expect(recent(nav)).toEqual(['餐費', '人員', '家長']);
+    expect(recent(nav)).toEqual(['餐費管理', '人員管理', '家長管理']);
     expect(JSON.parse(localStorage.getItem('clessia.recent.u1')!)[0]).toBe('/admin/meals');
 
     TestBed.resetTestingModule();
@@ -292,7 +289,7 @@ describe('NavigationService —— 最近去過（擁有者 12-11，取代釘選
     nav.recordVisit('/admin/students/xyz');
     nav.recordVisit('/admin/payments');
     nav.recordVisit('/nowhere');
-    expect(recent(nav)).toEqual(['家長']);
+    expect(recent(nav)).toEqual(['家長管理']);
   });
 
   it('只列看得到的頁：權限拿掉的那頁不出現，後面的遞補，仍是三頁', () => {
@@ -303,12 +300,12 @@ describe('NavigationService —— 最近去過（擁有者 12-11，取代釘選
         '/admin/leave',
         'garbage',
         '/admin/parents',
-        '/admin/settings/schools',
+        '/admin/settings',
       ]),
     );
-    expect(recent(setup([]))).toEqual(['請假', '家長', '學校']);
+    expect(recent(setup([]))).toEqual(['學生請假管理', '家長管理', '系統設定']);
     TestBed.resetTestingModule();
-    expect(recent(setup(['manage_finance']))).toEqual(['餐費', '請假', '家長']);
+    expect(recent(setup(['manage_finance']))).toEqual(['餐費管理', '學生請假管理', '家長管理']);
   });
 
   it('壞掉的 localStorage 值當成沒去過；老師沒有最近去過', () => {
