@@ -119,38 +119,41 @@ describe('InvoiceDetailDialog 聯絡家長（#1625）', () => {
     );
   });
 
-  // #2991 第 14 列：匯款那段從哪來寫在框外（內文是給家長的）；改設定連到分校分頁
-  describe('匯款資訊的來源（#2991 第 14 列）', () => {
-    const source = (el: HTMLElement) => el.querySelector('[data-testid="payment-info-source"]');
-    const text = (el: HTMLElement) => source(el)?.textContent?.replace(/\s+/g, ' ').trim();
+  // #2991 第 14 列，12-11 重排收成「聯絡家長」旁的小 i：只給改得動的人，i 連到分校分頁
+  describe('匯款資訊的來源（小 i）', () => {
+    const info = (el: HTMLElement) =>
+      el.querySelector<HTMLAnchorElement>('[data-testid="payment-info-source"]');
 
-    it('有改設定權限：「依設定：匯款資訊 · 改設定」，連到分校分頁', async () => {
+    it('有 manage_finance：標題旁有 i，說匯款資訊來自分校設定，連到分校分頁', async () => {
       const el = setup(() => of({ data: detail }));
       await TestBed.inject(ApplicationRef).whenStable();
-      expect(text(el)).toBe('依設定：匯款資訊 · 改設定');
-      expect(source(el)!.querySelector('a')!.getAttribute('href')).toBe('/admin/settings/campuses');
+      expect(info(el)!.closest('h3')!.textContent).toContain('聯絡家長');
+      expect(info(el)!.getAttribute('aria-label')).toBe('簡訊內文的匯款資訊來自分校設定，點這裡改');
+      expect(info(el)!.getAttribute('href')).toBe('/admin/settings/campuses');
+      // 「依設定：…」那行字不再佔一行
+      expect(el.textContent).not.toContain('依設定');
     });
 
     // #3001：收款帳戶的寫入門檻是 manage_finance，只有 manage_org_settings 改不了
-    it('沒有 manage_finance：只有文字', async () => {
+    it('沒有 manage_finance：連 i 都沒有', async () => {
       const el = setup(() => of({ data: detail }), {}, ['manage_org_settings']);
       await TestBed.inject(ApplicationRef).whenStable();
-      expect(text(el)).toBe('依設定：匯款資訊');
-      expect(source(el)!.querySelector('a')).toBeNull();
+      expect(info(el)).toBeNull();
+      expect(el.textContent).not.toContain('依設定');
     });
 
-    it('分校與機構都沒填：寫出簡訊不會帶', async () => {
-      const el = setup(() => of({ data: { ...detail, paymentInfo: [] } }), {}, []);
+    it('分校與機構都沒填：i 說簡訊不會帶', async () => {
+      const el = setup(() => of({ data: { ...detail, paymentInfo: [] } }));
       await TestBed.inject(ApplicationRef).whenStable();
-      expect(text(el)).toBe('依設定：還沒填匯款資訊，簡訊不會帶');
+      expect(info(el)!.getAttribute('aria-label')).toBe('還沒填匯款資訊，簡訊不會帶；點這裡去填');
     });
 
-    it('還在讀、或讀不到：不寫（不知道有沒有）', async () => {
-      expect(source(setup(() => NEVER))).toBeNull();
+    it('還在讀、或讀不到：不放 i（不知道有沒有）', async () => {
+      expect(info(setup(() => NEVER))).toBeNull();
       TestBed.resetTestingModule();
       const el = setup(() => throwError(() => new Error('x')));
       await TestBed.inject(ApplicationRef).whenStable();
-      expect(source(el)).toBeNull();
+      expect(info(el)).toBeNull();
     });
   });
 
@@ -216,7 +219,8 @@ describe('InvoiceDetailDialog 聯絡家長（#1625）', () => {
   it('讀不到聯絡方式：這一塊自己顯示失敗，帳單其餘照常', () => {
     const el = setup(() => throwError(() => new Error('boom')));
     expect(el.textContent).toContain('家長聯絡方式讀不到');
-    expect(el.textContent).toContain('收款記錄');
+    expect(el.textContent).toContain('收款');
+    expect(el.textContent).toContain('明細');
   });
 
   it('學生沒有登記家長：寫出來', () => {
@@ -268,16 +272,15 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     const foot = () =>
       [...el.querySelectorAll('.form-dialog__footer button')].map((b) => b.textContent!.trim());
     const item = (label: string) =>
-      [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-        b.textContent!.includes(label),
+      [...el.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent!.includes(label) || b.getAttribute('aria-label') === label,
       );
     return { fixture, el, foot, item, voidInvoice, open, onClose, closeRef };
   }
 
-  it('底部列只有「關閉」＋「記錄收款」；記錄收款不再放在收款記錄那一段', () => {
+  it('底部列只有「關閉」＋「記錄收款」', () => {
     const { el, foot, open } = mount();
     expect(foot()).toEqual(['作廢帳單', '關閉', '記錄收款']);
-    expect(el.querySelector('.dialog-frame__body')!.textContent).not.toContain('記錄收款');
     el.querySelector<HTMLButtonElement>('[data-testid="invoice-record-payment"] button')!.click();
     expect(open).toHaveBeenCalledTimes(1);
     expect(open.mock.calls[0][1]).toEqual(
@@ -304,6 +307,105 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     const dots = [...el.querySelectorAll('app-status-dot')].map((d) => d.textContent!.trim());
     expect(dots).toContain('逾期 9 天');
     expect(dots).toContain('跨校');
+  });
+
+  // 12-11 重排（擁有者提案）
+  describe('版面重排（12-11）', () => {
+    const name = (e: Element) =>
+      (e.getAttribute('aria-label') ?? e.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+    it('列印收費單／列印收據／記錄退費是標題旁的圖示鈕，有名稱也有滑過提示；狀態緊接在標題下', () => {
+      const { el } = mount();
+      const head = el.querySelector('.dialog-header-inline')!;
+      const icons = [...head.querySelectorAll('[data-testid="invoice-secondary-actions"] button')];
+      expect(icons.map(name)).toEqual(['列印收費單', '列印收據', '記錄退費']);
+      expect(icons.map((b) => b.closest('[title]')?.getAttribute('title'))).toEqual([
+        '列印收費單',
+        '還沒有收款，沒有收據可印',
+        '還沒有收款，沒有可退的',
+      ]);
+      const first = el.querySelector('.dialog-frame__body [data-part="dialog-context"]')!;
+      expect(first.textContent!.replace(/\s+/g, '')).toBe('待繳');
+    });
+
+    it('繳費期限寫短日期，逾期接著寫天數', () => {
+      const due = (over: Partial<Invoice>) =>
+        mount(over)
+          .el.querySelector('[data-testid="invoice-due"]')!
+          .textContent!.replace(/\s+/g, '');
+      expect(due({ dueDate: '2026-10-01' })).toBe('10/1（逾期9天）');
+      TestBed.resetTestingModule();
+      expect(due({})).toBe('10/15');
+      TestBed.resetTestingModule();
+      expect(due({ dueDate: null })).toBe('未設定');
+    });
+
+    it('三段同一種段標：明細、收款、聯絡家長', () => {
+      const { el } = mount();
+      expect([...el.querySelectorAll('.dialog-frame__body h3')].map(name)).toEqual([
+        '明細',
+        '收款',
+        '聯絡家長',
+      ]);
+    });
+
+    it('收款空狀態帶「記錄收款」，點了開收款對話框；已繳清或作廢不帶', () => {
+      const { el, open } = mount();
+      const link = () =>
+        [...el.querySelectorAll('[data-testid="payments-empty"] button')].find(
+          (b) => name(b) === '記錄收款',
+        );
+      link()!.dispatchEvent(new MouseEvent('click'));
+      expect(open.mock.calls[0][1]).toEqual(
+        expect.objectContaining({ data: expect.objectContaining({ kind: 'payment' }) }),
+      );
+      TestBed.resetTestingModule();
+      const voided = mount({ status: 'void' }).el;
+      expect(voided.querySelector('[data-testid="payments-empty"]')!.textContent).not.toContain(
+        '記錄收款',
+      );
+    });
+
+    it('家長一列一人：左邊名字與號碼（可複製），右邊撥號、傳簡訊、Email、記下已聯絡', () => {
+      const { el } = mount();
+      const [mom, dad] = [...el.querySelectorAll('[data-testid="parent-contact"]')];
+      expect(mom.textContent).toContain('0912-345-678');
+      const actions = (li: Element) =>
+        [...li.querySelectorAll('a, button')].map((a) => a.textContent!.replace(/\s+/g, ''));
+      expect(actions(mom)).toEqual(['', '撥號', '傳簡訊', '記下已聯絡']);
+      expect(mom.querySelector('[aria-label="複製王媽媽的電話"]')).toBeTruthy();
+      expect(mom.textContent).toContain('沒有留 email');
+      expect(actions(dad)).toEqual(['Email', '記下已聯絡']);
+      expect(dad.textContent).toContain('沒有留電話');
+    });
+
+    it('Tab 順序：標題旁三顆 → ✕ → 收款列 → i → 簡訊框與複製 → 各家長 → 底部列', () => {
+      const { el } = mount({ payments: [payment] as never, netPaid: 1000, status: 'partial' });
+      const order = [
+        ...el.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), textarea'),
+      ]
+        .filter((e) => e.tabIndex >= 0)
+        .map((e) => (e.tagName === 'TEXTAREA' ? 'textarea' : name(e)));
+      expect(order).toEqual([
+        '列印收費單',
+        '列印收據',
+        '記錄退費',
+        '關閉',
+        '展開詳細資訊', // 收款那一列（responsive-table）
+        '簡訊內文的匯款資訊來自分校設定，點這裡改',
+        'textarea',
+        '複製簡訊內文',
+        '複製王媽媽的電話',
+        '撥給王媽媽 0912-345-678',
+        '傳簡訊給王媽媽',
+        '記下已聯絡王媽媽',
+        '寄 email 給王爸爸',
+        '記下已聯絡王爸爸',
+        '作廢帳單',
+        '關閉',
+        '記錄收款',
+      ]);
+    });
   });
 
   it('沒有「更多」選單；列印收費單、列印收據直接在畫面上，沒收款時退費與收據停用並說明', () => {
@@ -356,9 +458,10 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     open.mockRestore();
   });
 
-  // #2924 A16：兩班學費「學費 4,800 · 2026-11-01」一模一樣 —— 明細與收費單都帶班名，收費單抬頭有帳單編號
-  it('明細說明欄與收費單寫「班名 · 月份」，收費單有帳單編號', () => {
-    const tuition = (id: string, className: string) => ({
+  // #2924 A16：兩班學費「學費 4,800 · 11 月」一模一樣 —— 明細與收費單都帶班名，收費單抬頭有帳單編號
+  // 12-11 重排：月繳寫「11 月」（不寫 2026-11-01）、期繳寫期名、堂數包照舊（沒有期別就只有班名）
+  it('明細說明欄與收費單寫「班名 · 11 月」／「班名 · 期名」，收費單有帳單編號', () => {
+    const item0 = (id: string, className: string, over: Record<string, unknown> = {}) => ({
       id,
       type: 'tuition',
       enrollmentId: `e-${id}`,
@@ -367,15 +470,25 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
       periodMonth: '2026-11-01',
       note: null,
       className,
+      billingPeriodName: null,
+      ...over,
     });
     const { el, item } = mount({
       invoiceNo: 'INV-2611-0042',
-      items: [tuition('a', '國二數學 A 班'), tuition('b', '國二英文 B 班')] as never,
+      items: [
+        item0('a', '國二數學 A 班'),
+        item0('b', '國二英文 B 班', {
+          periodMonth: null,
+          billingPeriodId: 'bp-1',
+          billingPeriodName: '秋季期',
+        }),
+        item0('c', '國三理化 C 班', { type: 'session_pack', periodMonth: null }),
+      ] as never,
     });
     const rows = [...el.querySelectorAll('td[appRtColCell="note"]')].map((td) =>
       td.textContent!.trim(),
     );
-    expect(rows).toEqual(['國二數學 A 班 · 2026-11-01', '國二英文 B 班 · 2026-11-01']);
+    expect(rows).toEqual(['國二數學 A 班 · 11 月', '國二英文 B 班 · 秋季期', '國三理化 C 班']);
     const docs: Document[] = [];
     const open = vi.spyOn(window, 'open').mockImplementation(() => {
       const document = window.document.implementation.createHTMLDocument('');
@@ -385,8 +498,8 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     item('列印收費單')!.click();
     const text = docs[0]!.body.textContent!.replace(/\s+/g, ' ');
     expect(text).toContain('帳單編號INV-2611-0042');
-    expect(text).toContain('國二數學 A 班 · 2026-11-01');
-    expect(text).toContain('國二英文 B 班 · 2026-11-01');
+    expect(text).toContain('國二數學 A 班 · 11 月');
+    expect(text).toContain('國二英文 B 班 · 秋季期');
     open.mockRestore();
   });
 
@@ -635,10 +748,7 @@ describe('InvoiceDetailDialog 收費單的訂餐表', () => {
     const fixture = TestBed.createComponent(InvoiceDetailDialogComponent);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
-    const printMenu = () =>
-      [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-        b.textContent!.includes('列印收費單'),
-      )!;
+    const printMenu = () => el.querySelector<HTMLButtonElement>('button[aria-label="列印收費單"]')!;
     return { fixture, el, add, printMenu };
   }
   const captureWindow = () => {

@@ -31,7 +31,10 @@ import {
   type InvoicePaymentInfo,
   type PaymentKind,
 } from '@core/invoices.service';
-import { SettingSourceComponent } from '@shared/components/setting-source/setting-source.component';
+import { RouterLink } from '@angular/router';
+import { TooltipModule } from 'primeng/tooltip';
+import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
+import { shortDate } from '@shared/utils/schedule-effective.util';
 import { contactMessage, contactSubject, mailtoHref, smsHref, telHref } from '../contact-links';
 
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
@@ -85,7 +88,8 @@ import { RtRowDirective } from '@shared/components/responsive-table/rt-row.direc
     ButtonModule,
     InlineNoticeComponent,
     ParentReportBlockComponent,
-    SettingSourceComponent,
+    RouterLink,
+    TooltipModule,
   ],
   templateUrl: './invoice-detail-dialog.component.html',
 })
@@ -159,11 +163,26 @@ export class InvoiceDetailDialogComponent {
   protected readonly parents = signal<InvoiceParentContact[]>([]);
   private readonly paymentInfo = signal<InvoicePaymentInfo[]>([]);
   /**
-   * 簡訊內文的匯款那段從哪來（#2991 第 14 列）：分校的收款帳戶，沒填沿用機構的。
-   * 內文是給家長的，「依設定」不能寫進去，寫在框外
+   * 簡訊內文的匯款那段從哪來（#2991 第 14 列；12-11 重排收成「聯絡家長」旁的小 i）：分校的收款帳戶，沒填沿用機構的。
+   * 只給改得動的人（admin＋manage_finance，門檻同 setting-source 的 payment-info）；i 本身連到分校分頁
    */
-  protected readonly paymentInfoSource = computed(() =>
-    this.paymentInfo().length > 0 ? '匯款資訊' : '還沒填匯款資訊，簡訊不會帶',
+  protected readonly paymentInfoHint = computed(() =>
+    this.paymentInfo().length > 0
+      ? '簡訊內文的匯款資訊來自分校設定，點這裡改'
+      : '還沒填匯款資訊，簡訊不會帶；點這裡去填',
+  );
+  protected readonly canEditPaymentInfo = computed(
+    () => this.auth.activeRole() === 'admin' && this.auth.hasPermission('manage_finance'),
+  );
+  protected readonly campusesPath = RoutesCatalog.ADMIN_CAMPUSES.absolutePath;
+  /** 「9/30」；逾期另由模板接「（逾期 N 天）」 */
+  protected readonly dueShort = computed(() => {
+    const due = this.invoice().dueDate;
+    return due ? shortDate(due) : '未設定';
+  });
+  /** 未繳清才有「記錄收款」（底部主鈕與收款空狀態的連結同一條件，D10） */
+  protected readonly canRecordPayment = computed(() =>
+    ['unpaid', 'partial'].includes(this.invoice().status),
   );
   protected readonly contactsLoading = signal(true);
   protected readonly contactsFailed = signal(false);
