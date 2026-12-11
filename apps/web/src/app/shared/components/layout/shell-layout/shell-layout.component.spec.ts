@@ -83,8 +83,13 @@ async function setup(
         provide: NavigationService,
         useValue: {
           topItems: signal([item('儀表板', '/admin/dashboard'), item('學生', '/admin/students')]),
+          // 管理員的 menuGroups 就是 moreGroups（擁有者 12-11 回到六群）；stubGroups 有給就當成兩者
           moreGroups: signal(
-            more ? [{ label: '課務管理', items: [item('課務異動', '/admin/changes')] }] : [],
+            stubGroups.length > 0
+              ? stubGroups
+              : more
+                ? [{ label: '課務管理', items: [item('課務異動', '/admin/changes')] }]
+                : [],
           ),
           menuGroups: signal(stubGroups),
           recent: signal(stubRecent),
@@ -186,10 +191,13 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     expect(none.el.querySelector('[popovertarget="shell-more"]')).toBeNull();
   });
 
-  describe('管理端：直達四頁＋「更多」四段（擁有者 12-11）', () => {
+  describe('管理端：直達四頁＋「更多」六群（擁有者 12-11）', () => {
     const groups = () => [
-      { label: '課務', items: [item('到班打卡', '/admin/checkin'), item('請假', '/admin/leave')] },
-      { label: '帳務', items: [item('餐費', '/admin/meals')] },
+      {
+        label: '學務管理',
+        items: [item('到班打卡', '/admin/checkin'), item('學生請假管理', '/admin/leave')],
+      },
+      { label: '行政財務', items: [item('餐費管理', '/admin/meals')] },
     ];
     const nav = (el: HTMLElement) => el.querySelector('nav[aria-label="主要導覽"]')!;
 
@@ -201,8 +209,8 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       ).toEqual(['儀表板', '學生', '更多']);
       const pop = el.querySelector('#shell-more')!;
       expect(Array.from(pop.querySelectorAll('h3')).map((h) => h.textContent?.trim())).toEqual([
-        '課務',
-        '帳務',
+        '學務管理',
+        '行政財務',
       ]);
       expect(Array.from(pop.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
         '/admin/checkin',
@@ -220,7 +228,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
 
     it('最近去過：「更多」最上面一段、手機抽屜直達下面一段，照 recent 的順序', async () => {
       stubGroups = groups();
-      stubRecent = [item('餐費', '/admin/meals'), item('請假', '/admin/leave')];
+      stubRecent = [item('餐費管理', '/admin/meals'), item('學生請假管理', '/admin/leave')];
       const { el } = await setup(['admin'], 'admin', false);
       const first = el.querySelector('#shell-more h3')!;
       expect(first.textContent?.trim()).toBe('最近去過');
@@ -230,8 +238,8 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       const sections = Array.from(el.querySelectorAll('#shell-menu section'));
       expect(sections.map((s) => s.getAttribute('aria-label'))).toEqual([
         '最近去過',
-        '課務',
-        '帳務',
+        '學務管理',
+        '行政財務',
       ]);
       expect(hrefs('#shell-menu [data-part="recent"]')).toEqual(['/admin/meals', '/admin/leave']);
     });
@@ -252,7 +260,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(recordVisit).toHaveBeenLastCalledWith('/admin/leave?x=1');
     });
 
-    it('手機抽屜：主選單鈕；抽屜最上面是直達四頁（沒有段名），下面四段各有段名', async () => {
+    it('手機抽屜：主選單鈕；抽屜最上面是直達四頁（沒有段名），下面六群各有群名', async () => {
       stubGroups = groups();
       const { el } = await setup(['admin'], 'admin', false);
 
@@ -267,10 +275,10 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(direct.querySelector('h3')).toBeNull();
       const sections = Array.from(el.querySelectorAll('#shell-menu section'));
       expect(sections.map((s) => s.querySelector('h3')?.textContent?.trim())).toEqual([
-        '課務',
-        '帳務',
+        '學務管理',
+        '行政財務',
       ]);
-      expect(sections[0].textContent).toContain('請假');
+      expect(sections[0].textContent).toContain('學生請假管理');
     });
 
     it.each([
@@ -827,7 +835,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       },
     );
 
-    it('「更多」彈窗：手機 340 寬／桌機內容寬；手機 2 欄流排（#1701）→ 桌機一段一欄（家長 3、管理員 4）、欄距 32', async () => {
+    it('「更多」彈窗：手機 340 寬／桌機內容寬；手機 2 欄流排（#1701）→ 桌機三欄（管理員六群 3×2，擁有者 12-11）、欄距 32', async () => {
       const { el } = await setup(['admin'], 'admin');
       const pop = el.querySelector('#shell-more')!;
       has(pop, 'max-wide:w-[340px]', 'wide:w-fit');
@@ -837,8 +845,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
         grid,
         'max-wide:columns-2',
         'wide:grid',
-        'wide:grid-flow-col',
-        'wide:auto-cols-max',
+        'wide:grid-cols-[repeat(3,max-content)]',
         'wide:gap-x-8',
         'wide:gap-y-6',
       );
