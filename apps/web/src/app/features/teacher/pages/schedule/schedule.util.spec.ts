@@ -15,7 +15,7 @@ import {
   formatMinutes,
   hero,
   mergedTodo,
-  rollSourceValue,
+  rollLine,
   todoLinks,
   upcomingCardTitle,
   upcomingIn,
@@ -836,19 +836,19 @@ describe('下一堂', () => {
   });
 });
 
-// 易用性第 5 線（#2991）：色面下「依設定：…」的值
-describe('rollSourceValue', () => {
-  it('行政負責 → 行政點名', () => {
-    expect(rollSourceValue(ctx({ teacherLed: false }), [s()])).toBe('行政點名');
+// 易用性第 5 線（#2991）：色面下講誰點名；老師端只寫白話、不寫「依設定」（擁有者 12-11）
+describe('rollLine', () => {
+  it('行政負責 → 每堂由行政人員點名', () => {
+    expect(rollLine(ctx({ teacherLed: false }), [s()])).toBe('每堂由行政人員點名。');
   });
-  it('老師負責＋補點名期限 → 寫出天數；不限 → 只寫老師點名', () => {
-    expect(rollSourceValue(ctx({ retroDays: 3 }), [s()])).toBe('老師點名，上課日後 3 天內可補');
-    expect(rollSourceValue(ctx({ retroDays: 0 }), [s()])).toBe('老師點名');
+  it('老師負責＋補點名期限 → 寫出天數；不限 → 只寫由你點名', () => {
+    expect(rollLine(ctx({ retroDays: 3 }), [s()])).toBe('每堂由你點名，上課日後 3 天內可補。');
+    expect(rollLine(ctx({ retroDays: 0 }), [s()])).toBe('每堂由你點名。');
   });
   it('設定還沒讀到、這週沒有課、或全是日到班（不逐堂點名）→ 不寫', () => {
-    expect(rollSourceValue(ctx({ teacherLed: null }), [s()])).toBeNull();
-    expect(rollSourceValue(ctx(), [])).toBeNull();
-    expect(rollSourceValue(ctx(), undefined)).toBeNull();
-    expect(rollSourceValue(ctx(), [s({ attendanceMode: 'daily_checkin' })])).toBeNull();
+    expect(rollLine(ctx({ teacherLed: null }), [s()])).toBeNull();
+    expect(rollLine(ctx(), [])).toBeNull();
+    expect(rollLine(ctx(), undefined)).toBeNull();
+    expect(rollLine(ctx(), [s({ attendanceMode: 'daily_checkin' })])).toBeNull();
   });
 });

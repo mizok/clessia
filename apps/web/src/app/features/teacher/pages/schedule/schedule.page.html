@@ -8,10 +8,8 @@
   <ng-container openSub>{{ hero().sub }}</ng-container>
   <app-live-refresh-button openAction [live]="live" />
   <app-live-refresh-controls [live]="live" />
-  @if (rollSource(); as v) {
-    <p class="m-0 mt-2" data-part="roll-source">
-      <app-setting-source [value]="v" setting="attendance-responsible" />
-    </p>
+  @if (rollLine(); as line) {
+    <p class="m-0 mt-2 text-sm" data-part="roll-source">{{ line }}</p>
   }
   @if (todos().length > 0) {
     <!--

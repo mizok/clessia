@@ -64,9 +64,13 @@ export function invoiceItemLabel(item: { type: InvoiceItemType; amount: number }
  * 詳情的明細表與收費單同一個寫法；都沒有回 null
  */
 export function invoiceItemDescription(
-  item: Pick<InvoiceItem, 'className' | 'note' | 'periodMonth'>,
+  item: Pick<InvoiceItem, 'className' | 'note' | 'periodMonth' | 'billingPeriodName'>,
 ): string | null {
-  const parts = [item.className, item.note ?? item.periodMonth].filter(Boolean);
+  // 12-11 重排：期繳寫期名、月繳寫「10 月」（不寫 2026-10-01）；堂數包等沒有期別的照舊
+  const when =
+    item.billingPeriodName ??
+    (item.periodMonth ? `${Number(item.periodMonth.slice(5, 7))} 月` : null);
+  const parts = [item.className, item.note ?? when].filter(Boolean);
   return parts.length ? parts.join(' · ') : null;
 }
 
@@ -92,6 +96,8 @@ export interface InvoiceItem {
   note: string | null;
   /** 明細所屬報名的班名（#2924 A16）；沒有報名（餐費、雜項、折扣…）是 null */
   className?: string | null;
+  /** 期繳明細的收費期間名；月繳、餐費等是 null */
+  billingPeriodName?: string | null;
 }
 
 export interface PaymentRecord {

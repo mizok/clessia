@@ -16,12 +16,8 @@
     }
   </ng-container>
   <!-- 依分校分寫點名方式（#2863：跨校的孩子兩校模式可能不同） -->
-  <ng-container openSub
-    >{{ modeLine() }}
-    @if (modeLine()) {
-      <app-setting-source [value]="modeSource()" setting="attendance-mode" />
-    }
-  </ng-container>
+  <!-- 只寫白話那句、不寫「依設定」——那是管理端的說法（擁有者 12-11） -->
+  <ng-container openSub>{{ modeLine() }}</ng-container>
   <app-live-refresh-button openAction [live]="live" />
   <app-live-refresh-controls [live]="live" />
   <!-- 錨點：還沒載到不顯示（不是 0）；本月、只算缺席（規格「頁面錨點」） -->

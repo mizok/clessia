@@ -9,7 +9,7 @@
     <div
       class="page-wrap flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1.5 wide:h-14 wide:flex-nowrap wide:gap-x-8 wide:pt-0"
     >
-      <!-- 管理端手機的主選單：直達四頁＋「更多」四段都收進抽屜，鈕在字標前；桌機是直達四頁＋一顆「更多」（擁有者 12-11） -->
+      <!-- 管理端手機的主選單：直達四頁＋「更多」六群都收進抽屜，鈕在字標前；桌機是直達四頁＋一顆「更多」（擁有者 12-11） -->
       @if (nav.menuGroups().length > 0) {
         <button
           class="-ml-2 inline-grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-300 hover:bg-zinc-800 hover:text-white aria-expanded:bg-zinc-800 aria-expanded:text-white wide:hidden"
@@ -167,7 +167,7 @@
   </div>
 </div>
 
-<!-- 「更多」：照產品選單分組（管理員是 NavigationService.menuGroups 的四段、上面一段「最近去過」，其他角色是 moreGroups）。原生 popover：點外面、Esc 自動關。
+<!-- 「更多」：照產品選單分組（NavigationService.moreGroups；管理員是六群 3×2、上面一段「最近去過」，擁有者 12-11）。原生 popover：點外面、Esc 自動關。
      #1701：手機是兩欄**流排**（分組各自往下長，不是一列兩組對齊），最大高度與捲動由 onPopoverToggle 設；
      還有東西在下面時底部淡出（data-more-below），到底就消失 -->
 @if (moreSections().length > 0) {
@@ -207,7 +207,7 @@
         </section>
       }
       <div
-        class="gap-x-6 max-wide:columns-2 wide:grid wide:auto-cols-max wide:grid-flow-col wide:gap-x-8 wide:gap-y-6"
+        class="gap-x-6 max-wide:columns-2 wide:grid wide:grid-cols-[repeat(3,max-content)] wide:gap-x-8 wide:gap-y-6"
       >
         @for (group of moreSections(); track group.label ?? '') {
           <div class="mb-6 break-inside-avoid last:mb-0 wide:mb-0">
@@ -236,7 +236,7 @@
   </div>
 }
 
-<!-- 管理端主選單（手機）：底部抽屜；直達四頁在上（沒有段名），「最近去過」、「更多」四段在下 -->
+<!-- 管理端主選單（手機）：底部抽屜；直達四頁在上（沒有段名），「最近去過」、「更多」六群在下 -->
 @if (nav.menuGroups().length > 0) {
   <div
     class="overlay-motion overlay-motion--from-bottom-narrow m-0 inset-x-0 top-auto bottom-0 max-h-[calc(100%-48px)] w-full max-w-none overflow-y-auto rounded-none rounded-t-xl border-0 bg-(--sheet-bg) px-3 pb-6 text-zinc-900 backdrop:bg-zinc-900/40"

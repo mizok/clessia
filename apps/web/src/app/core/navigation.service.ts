@@ -28,7 +28,7 @@ export interface NavGroup {
  * 儀表板放第一項（字標也連到它），「更多」就不再列。
  */
 const TOP_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
-  // 管理員：最常用的四頁直達，其餘收進「更多」的四段（擁有者 12-11 裁，取代 #2992 的四群下拉）
+  // 管理員：最常用的四頁直達，其餘在「更多」的六群（擁有者 12-11：#2992 四群、#3006 四段都不要，回到原本的六群）
   admin: [
     [RoutesCatalog.ADMIN_DASHBOARD, '儀表板'],
     [RoutesCatalog.ADMIN_STUDENTS, '學生'],
@@ -58,63 +58,6 @@ const TOP_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
     [RoutesCatalog.PARENT_GRADES, '成績'],
   ],
 };
-
-/**
- * 管理端「更多」的四段（擁有者 12-11 裁：頂欄四頁直達，其餘收進一顆「更多」、內部分段有標題；
- * 「課務」段是計畫席 12-11 補的——擁有者的三段清單沒列這三頁，不留就沒入口）。
- * 桌機是一顆「更多」下拉、手機是抽屜（直達四頁在上、四段在下）。順序與短名照裁定；路由不變（c11）。
- * 設定殼的分頁（分校、學校、科目、一般）與「開始使用」`showInMenu` 是 false，所以這裡不從 `navItems` 挑，
- * 而是自己照角色與 `permission` 過濾——跟 `navItems` 同一條規則。
- * 「通知」＝通知中心（發公告），跟鈴鐺同一頁：裁定把它列在設定段，鈴鐺照留。
- */
-const ADMIN_MENU: readonly {
-  readonly label: string;
-  readonly items: readonly (readonly [RouteObj, string])[];
-}[] = [
-  {
-    label: '課務',
-    items: [
-      // 「出勤」：課堂出勤紀錄已轉址到課表，這裡是到班打卡站
-      [RoutesCatalog.ADMIN_CHECKIN, '到班打卡'],
-      [RoutesCatalog.ADMIN_LEAVE, '請假'],
-      [RoutesCatalog.ADMIN_CHANGES, '課務異動'],
-    ],
-  },
-  {
-    label: '學生',
-    items: [
-      [RoutesCatalog.ADMIN_PARENTS, '家長'],
-      [RoutesCatalog.ADMIN_ENROLLMENTS, '報名'],
-      [RoutesCatalog.ADMIN_CONTACT_BOOK, '聯絡簿'],
-      // 成績是兩頁、彼此沒有分頁列互連：兩項都列，不然成績總覽沒有入口
-      [RoutesCatalog.ADMIN_GRADES_EXAMS, '考試'],
-      [RoutesCatalog.ADMIN_GRADES_OVERVIEW, '成績'],
-      [RoutesCatalog.ADMIN_APPLICATIONS, '申請'],
-    ],
-  },
-  {
-    label: '帳務',
-    items: [
-      [RoutesCatalog.ADMIN_MEALS, '餐費'],
-      [RoutesCatalog.ADMIN_FEE_TEMPLATES, '費用方案'],
-      [RoutesCatalog.ADMIN_REPORTS, '報表'],
-    ],
-  },
-  {
-    label: '設定',
-    items: [
-      [RoutesCatalog.ADMIN_STAFF, '人員'],
-      [RoutesCatalog.ADMIN_CAMPUSES, '分校'],
-      [RoutesCatalog.ADMIN_COURSES, '課程'],
-      [RoutesCatalog.ADMIN_SCHOOLS, '學校'],
-      [RoutesCatalog.ADMIN_SUBJECTS, '科目'],
-      [RoutesCatalog.ADMIN_NOTIFICATIONS, '通知'],
-      [RoutesCatalog.ADMIN_SETTINGS_GENERAL, '系統'],
-      // 只在建置未完成時列（擁有者 12-11），見 menuGroups
-      [RoutesCatalog.ADMIN_GETTING_STARTED, '開始使用'],
-    ],
-  },
-];
 
 /**
  * 頂欄鈴鐺導去的頁（#1683，使用者 10-16 裁定通知中心移出「更多」）：管理員是發布公告的通知中心，
@@ -170,23 +113,15 @@ export class NavigationService {
   });
 
   /**
-   * 管理端「更多」的分段（只有管理員有；其他角色回空陣列）。沒權限的項目不出現，整段都沒有就整段不出現。
-   * 「開始使用」只在確定建置未完成時列（還沒讀到進度、或已完成都不列）。
+   * 管理端的「更多」＝ `moreGroups` 的六群（只有管理員；其他角色回空陣列，「更多」照舊走 moreGroups）。
+   * 殼用它決定手機要不要收進抽屜、要不要畫「最近去過」。
    */
-  readonly menuGroups = computed<NavGroup[]>(() => {
-    if (this.auth.activeRole() !== 'admin') return [];
-    const setupOpen = this.setup.complete() === false;
-    return ADMIN_MENU.map((g) => ({
-      label: g.label,
-      items: g.items
-        .filter(([r]) => r !== RoutesCatalog.ADMIN_GETTING_STARTED || setupOpen)
-        .filter(([r]) => !r.permission || this.auth.hasPermission(r.permission))
-        .map(([r, label]) => ({ label, icon: r.icon, route: r.absolutePath })),
-    })).filter((g) => g.items.length > 0);
-  });
+  readonly menuGroups = computed<NavGroup[]>(() =>
+    this.auth.activeRole() === 'admin' ? this.moreGroups() : [],
+  );
 
   /**
-   * 「最近去過」（擁有者 12-11 裁，取代 #2998 的釘選）：「更多」裡的頁，最近進過的三頁，新的在前。
+   * 「最近去過」（擁有者 12-11 裁，取代 #2998 的釘選）：「更多」裡的頁（管理員），最近進過的三頁，新的在前。
    * 存 localStorage、依使用者分開（本人這個瀏覽器，不進 DB、換裝置不跟）；沒有任何設定 UI。
    * 直達四頁不記（本來就一點就到）。每次寫入後 bump 讓 computed 重讀。
    */
@@ -250,14 +185,26 @@ export class NavigationService {
     return role ? (NOTIFICATIONS[role]?.absolutePath ?? null) : null;
   });
 
-  /** 「更多」：頂欄與鈴鐺以外的項目，依 NavigationGroup 宣告順序分組；沒有分組的排最後一組。 */
+  /**
+   * 「更多」：頂欄與鈴鐺以外的項目，依 NavigationGroup 宣告順序分組；沒有分組的排最後一組。
+   * 管理員是六群（課務管理／學務管理／考務與成績／行政財務／人事管理／系統設定），用語是 catalog 的頁名。
+   * 「開始使用」（原「建置進度」，#3007）`showInMenu` 是 false，只在確定建置未完成時補進系統設定群
+   * （還沒讀到進度、或已完成都不列）。
+   */
   readonly moreGroups = computed<NavGroup[]>(() => {
-    // 管理員的「更多」是 menuGroups（分段＋最近去過），不走這裡
-    if (this.menuGroups().length > 0) return [];
     const top = new Set(this.topItems().map((i) => i.route));
     const bell = this.notificationsRoute();
     if (bell) top.add(bell);
     const rest = this.navItems().filter((i) => !top.has(i.route));
+    if (this.auth.activeRole() === 'admin' && this.setup.complete() === false) {
+      const r = RoutesCatalog.ADMIN_GETTING_STARTED;
+      rest.push({
+        label: r.label,
+        icon: r.icon,
+        route: r.absolutePath,
+        group: NavigationGroup.ADMIN_SETTINGS,
+      });
+    }
     const groups: NavGroup[] = NavigationGroup.values
       .map((g) => ({ label: g.label, items: rest.filter((i) => i.group === g) }))
       .filter((g) => g.items.length > 0);
