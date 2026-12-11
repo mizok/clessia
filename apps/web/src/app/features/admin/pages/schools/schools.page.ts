@@ -23,6 +23,7 @@ import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { SchoolsService } from '@core/schools.service';
+import { SetupProgressService } from '@core/setup-progress.service';
 import type { School, SchoolLevel } from '@core/schools.service';
 import { SchoolFormDialogComponent, type SchoolFormResult } from './school-form-dialog.component';
 import {
@@ -58,6 +59,9 @@ const CHAPTERS: ReadonlyArray<{ level: SchoolLevel | null; label: string }> = [
 })
 export class SchoolsPage implements OnInit {
   private readonly schoolsService = inject(SchoolsService);
+  private readonly setupProgress = inject(SetupProgressService);
+  /** 「看建置順序」只在建置還沒完成時給：這步可略過、略過後機構可能已完成，完成後「開始使用」就不存在（擁有者 12-11） */
+  protected readonly setupOpen = computed(() => this.setupProgress.complete() !== true);
   private readonly messageService = inject(MessageService);
   private readonly dialogService = inject(DialogService);
   private readonly destroyRef = inject(DestroyRef);

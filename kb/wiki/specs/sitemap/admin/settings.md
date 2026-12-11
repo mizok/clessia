@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 # 系統設定（tab 殼）
@@ -30,13 +30,12 @@ updated: 2026-12-10
 `SettingsShellPage` 只畫**一個頁標 + 一列 tab + `router-outlet`**。四個 tab 是四條獨立路由、
 各自 lazy load，內容各有自己的地圖：
 
-| tab                       | 路由                       | 地圖                                      |
-| ------------------------- | -------------------------- | ----------------------------------------- |
-| 分校                      | `/admin/settings/campuses` | [[specs/sitemap/admin/settings-campuses]] |
-| 學校                      | `/admin/settings/schools`  | [[specs/sitemap/admin/settings-schools]]  |
-| 科目                      | `/admin/settings/subjects` | [[specs/sitemap/admin/settings-subjects]] |
-| 建置進度（12-10，排最後） | `/admin/settings/setup`    | [[specs/sitemap/admin/settings-setup]]    |
-| 一般                      | `/admin/settings/general`  | [[specs/sitemap/admin/settings-general]]  |
+| tab  | 路由                       | 地圖                                      |
+| ---- | -------------------------- | ----------------------------------------- |
+| 分校 | `/admin/settings/campuses` | [[specs/sitemap/admin/settings-campuses]] |
+| 學校 | `/admin/settings/schools`  | [[specs/sitemap/admin/settings-schools]]  |
+| 科目 | `/admin/settings/subjects` | [[specs/sitemap/admin/settings-subjects]] |
+| 一般 | `/admin/settings/general`  | [[specs/sitemap/admin/settings-general]]  |
 
 **`/admin/settings` 本身是 `redirectTo` 到 `campuses`** —— 打裸網址會停在
 `/admin/settings/campuses`（實測）。所以「這一頁」在畫面上永遠等於「分校那一頁 + tab 列」。

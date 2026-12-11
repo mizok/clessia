@@ -9,6 +9,7 @@ import {
 } from '@core/setup-progress.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
+import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 
 interface StepMeta {
   readonly title: string;
@@ -74,18 +75,19 @@ const STEPS: Record<SetupStepKey, StepMeta> = {
 };
 
 /**
- * 建置進度（易用性策略第 1 線）：新機構照順序從分校建到第一筆報名。
+ * 開始使用（易用性策略第 1 線；擁有者 12-11 裁從設定中心分頁移出成獨立頁）：新機構照順序從分校建到第一筆報名。
  *
  * 完成與否由 `GET /api/setup-progress` 數全機構的資料判斷，這頁不自己記任何狀態；
- * 只有「略過」（學校、人員）存在機構上。建置未完成時管理端首頁會導來這裡（`setupGuard`）。
+ * 只有「略過」（學校、人員）存在機構上。建置未完成時管理端首頁會導來這裡（`setupGuard`），
+ * 完成後這個網址導回儀表板（`gettingStartedGuard`）。色面講進度：已完成幾步＋下一步。
  */
 @Component({
-  selector: 'app-setup-progress',
+  selector: 'app-getting-started',
   standalone: true,
-  imports: [ButtonModule, LoadFailedComponent],
-  templateUrl: './setup-progress.page.html',
+  imports: [ButtonModule, LoadFailedComponent, PageOpenComponent],
+  templateUrl: './getting-started.page.html',
 })
-export class SetupProgressPage {
+export class GettingStartedPage {
   private readonly api = inject(SetupProgressService);
   private readonly router = inject(Router);
   protected readonly canSkip = inject(AuthService).hasPermission('manage_org_settings');
@@ -104,6 +106,8 @@ export class SetupProgressPage {
   protected readonly doneCount = computed(
     () => this.progress()?.steps.filter((s) => s.done || s.skipped).length ?? 0,
   );
+  /** 色面第二句：下一步要做的那件事（按鈕上的字），全部做完或略過就沒有 */
+  protected readonly nextAction = computed(() => this.rows().find((r) => r.isNext)?.action ?? null);
   protected readonly dashboardHref = RoutesCatalog.ADMIN_DASHBOARD.absolutePath;
 
   constructor() {

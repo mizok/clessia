@@ -211,17 +211,18 @@ describe('SchedulePage', () => {
   const weekButtons = () => [...el.querySelectorAll<HTMLButtonElement>('[data-day]')];
 
   describe('④ 來源與參數', () => {
-    // 易用性第 5 線（#2991）：誰負責點名是機構設定，色面下寫出來源；老師端只有字
-    it('色面下「依設定：行政點名／老師點名，上課日後 3 天內可補」，沒有改設定連結', async () => {
+    // 易用性第 5 線（#2991）：誰負責點名是機構設定，色面下寫出來；老師端只寫白話、不寫「依設定」（擁有者 12-11）
+    it('色面下「每堂由行政人員點名。」／「每堂由你點名，上課日後 3 天內可補。」，沒有「依設定」、沒有連結', async () => {
       await setup({ responsible: 'admin', sessions: [s()] });
       const line = () => el.querySelector('[data-part="roll-source"]');
-      expect(line()?.textContent?.replace(/\s+/g, '')).toBe('依設定：行政點名');
+      expect(line()?.textContent?.trim()).toBe('每堂由行政人員點名。');
       expect(line()?.querySelector('a')).toBeNull();
+      expect(el.textContent).not.toContain('依設定');
       // 這週只有日到班的課（不逐堂點名）→ 不寫
       await setup({ responsible: 'admin', sessions: [s({ attendanceMode: 'daily_checkin' })] });
       expect(line()).toBeNull();
       await setup({ responsible: 'teacher', sessions: [s()] });
-      expect(line()?.textContent?.replace(/\s+/g, '')).toBe('依設定：老師點名，上課日後3天內可補');
+      expect(line()?.textContent?.trim()).toBe('每堂由你點名，上課日後 3 天內可補。');
     });
 
     it('近兩週課表：上週一～本週日、帶 pageSize=100、要停課', async () => {

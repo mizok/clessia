@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
-import type { Observable } from 'rxjs';
+import { Injectable, inject, signal } from '@angular/core';
+import { tap, type Observable } from 'rxjs';
 import { environment } from '@env/environment';
 
 export type SetupStepKey =
@@ -30,11 +30,20 @@ export class SetupProgressService {
   private readonly http = inject(HttpClient);
   private readonly url = `${environment.apiUrl}/api/setup-progress`;
 
+  /**
+   * 最後一次讀到的「建置完成了沒」；還沒讀過（或讀失敗）是 null。
+   * 選單（「開始使用」列不列）與兩支 guard 共用：完成過一次就不再問（完成不會倒退回未完成，
+   * 資料刪光是極端情況，不值得每次多一支請求）。
+   */
+  readonly complete = signal<boolean | null>(null);
+
   get(): Observable<SetupProgress> {
-    return this.http.get<SetupProgress>(this.url);
+    return this.http.get<SetupProgress>(this.url).pipe(tap((p) => this.complete.set(p.complete)));
   }
 
   setSkipped(key: 'schools' | 'staff', skipped: boolean): Observable<SetupProgress> {
-    return this.http.put<SetupProgress>(`${this.url}/skipped`, { key, skipped });
+    return this.http
+      .put<SetupProgress>(`${this.url}/skipped`, { key, skipped })
+      .pipe(tap((p) => this.complete.set(p.complete)));
   }
 }

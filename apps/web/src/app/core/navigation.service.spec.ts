@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 
 import { AuthService, type UserRole } from './auth.service';
+import { SetupProgressService } from './setup-progress.service';
 import { NavigationService } from './navigation.service';
 import { RoutesCatalog } from './smart-enums/routes-catalog';
 
@@ -12,9 +13,15 @@ import { RoutesCatalog } from './smart-enums/routes-catalog';
  * 打 API 一定拿 403。前端這層不是安全邊界（真正的把關在 Hono middleware），
  * 它只是**不要讓人點到必然失敗的按鈕**。
  */
-function setup(permissions: string[], role: UserRole = 'admin', userId = 'u1') {
+function setup(
+  permissions: string[],
+  role: UserRole = 'admin',
+  userId = 'u1',
+  setupComplete: boolean | null = null,
+) {
   TestBed.configureTestingModule({
     providers: [
+      { provide: SetupProgressService, useValue: { complete: signal(setupComplete) } },
       {
         provide: AuthService,
         useValue: {
@@ -82,16 +89,20 @@ describe('NavigationService —— 頂欄與「更多」', () => {
   const labels = (items: { label: string }[]) => items.map((i) => i.label);
   const groupLabels = (nav: NavigationService) => nav.moreGroups().map((g) => g.label);
 
-  it('管理員：沒有頂欄單項、沒有「更多」，全部在四群（易用性 F）；鈴鐺照留', () => {
+  it('管理員：頂欄直達 儀表板／學生／課表／帳單（擁有者 12-11）；moreGroups 空（「更多」走 menuGroups）；鈴鐺照留', () => {
     const nav = setup(['*']);
 
-    expect(nav.topItems()).toEqual([]);
+    expect(labels(nav.topItems())).toEqual(['儀表板', '學生', '課表', '帳單']);
     expect(nav.moreGroups()).toEqual([]);
     expect(nav.notificationsRoute()).toBe('/admin/notifications');
     expect(nav.homeRoute()).toBe('/admin/dashboard');
   });
 
-  it('老師、家長、學生沒有四群', () => {
+  it('管理員沒有 manage_finance：直達只剩 儀表板／學生／課表（帳單照權限藏）', () => {
+    expect(labels(setup([]).topItems())).toEqual(['儀表板', '學生', '課表']);
+  });
+
+  it('老師、家長、學生沒有「更多」四段', () => {
     for (const role of ['teacher', 'parent', 'student'] as const) {
       expect(setup([], role).menuGroups()).toEqual([]);
       TestBed.resetTestingModule();
@@ -177,31 +188,44 @@ describe('NavigationService —— 學生身分（學生帳號 v1）', () => {
 });
 
 /**
- * 管理端主選單四群（擁有者 12-10 批准的易用性策略第 7 線＋F）：今天／學生／帳務／設定，「更多」取消。
- * 數每個權限組合看到的群與項目（字），路由不變。
+ * 管理端「更多」四段（擁有者 12-11 裁：直達四頁＋「更多」分段；「課務」段計畫席 12-11 補）。
+ * 數每個權限組合看到的段與項目（字），路由不變。
  */
-describe('NavigationService —— 管理端四群', () => {
+describe('NavigationService —— 管理端「更多」四段', () => {
   const shape = (nav: NavigationService) =>
     nav.menuGroups().map((g) => [g.label, g.items.map((i) => i.label)]);
 
-  it('全權限：四群、每群的項目與順序', () => {
+  it('全權限：課務／學生／帳務／設定，每段的項目與順序', () => {
     expect(shape(setup(['*']))).toEqual([
-      ['今天', ['儀表板', '課表', '到班打卡', '請假', '課務異動']],
-      ['學生', ['學生', '家長', '報名', '聯絡簿', '考試', '成績', '申請']],
-      ['帳務', ['帳單', '餐費', '費用方案', '報表']],
-      ['設定', ['人員', '分校', '課程', '學校', '科目', '通知', '系統', '建置進度']],
+      ['課務', ['到班打卡', '請假', '課務異動']],
+      ['學生', ['家長', '報名', '聯絡簿', '考試', '成績', '申請']],
+      ['帳務', ['餐費', '費用方案', '報表']],
+      ['設定', ['人員', '分校', '課程', '學校', '科目', '通知', '系統']],
     ]);
   });
 
-  it('零權限：沒有到班打卡、申請、人員；整個帳務群不出現', () => {
+  it('零權限：沒有到班打卡、申請、人員；整個帳務段不出現', () => {
     expect(shape(setup([]))).toEqual([
-      ['今天', ['儀表板', '課表', '請假', '課務異動']],
-      ['學生', ['學生', '家長', '報名', '聯絡簿', '考試', '成績']],
-      ['設定', ['分校', '課程', '學校', '科目', '通知', '系統', '建置進度']],
+      ['課務', ['請假', '課務異動']],
+      ['學生', ['家長', '報名', '聯絡簿', '考試', '成績']],
+      ['設定', ['分校', '課程', '學校', '科目', '通知', '系統']],
     ]);
   });
 
-  it('只有 view_reports：帳務群只剩報表', () => {
+  it('開始使用：確定建置未完成才列在設定段最後；還沒讀到或已完成都不列（擁有者 12-11）', () => {
+    const settings = (complete: boolean | null) => {
+      TestBed.resetTestingModule();
+      return setup([], 'admin', 'u1', complete)
+        .menuGroups()
+        .find((g) => g.label === '設定')!
+        .items.map((i) => i.label);
+    };
+    expect(settings(false).at(-1)).toBe('開始使用');
+    expect(settings(null)).not.toContain('開始使用');
+    expect(settings(true)).not.toContain('開始使用');
+  });
+
+  it('只有 view_reports：帳務段只剩報表', () => {
     const nav = setup(['view_reports']);
     expect(
       nav
@@ -212,10 +236,13 @@ describe('NavigationService —— 管理端四群', () => {
   });
 
   it.each([[['*']], [[]], [['manage_finance']], [['view_reports', 'manage_staff']]])(
-    '權限 %j：原本選單（navItems）每一項都在四群裡找得到入口，路由不變',
+    '權限 %j：原本選單（navItems）每一項都在直達或「更多」裡找得到入口、不重複，路由不變',
     (permissions) => {
       const nav = setup(permissions);
-      const routes = nav.menuGroups().flatMap((g) => g.items.map((i) => i.route));
+      const routes = [
+        ...nav.topItems().map((i) => i.route),
+        ...nav.menuGroups().flatMap((g) => g.items.map((i) => i.route)),
+      ];
       for (const item of nav.navItems()) {
         // 系統設定殼本身沒有內容，直接落在「一般」分頁（＝「系統」）
         const target =
@@ -239,55 +266,57 @@ describe('NavigationService —— 管理端四群', () => {
   });
 });
 
-describe('NavigationService —— 常用頁釘選（易用性第 7 線⑤）', () => {
+describe('NavigationService —— 最近去過（擁有者 12-11，取代釘選）', () => {
   beforeEach(() => localStorage.clear());
-  const paths = (nav: NavigationService) => nav.pinned().map((i) => i.label);
-  const all = (nav: NavigationService) => nav.menuGroups().flatMap((g) => g.items);
+  const recent = (nav: NavigationService) => nav.recent().map((i) => i.label);
 
-  it('照釘的順序列；再按一次拿掉；存在 localStorage、依使用者分開', () => {
+  it('最近三頁、新的在前；同一頁再去一次挪到最前、不重複；存 localStorage 帶 user id', () => {
     const nav = setup(['*']);
-    const [a, b] = all(nav);
-    nav.togglePin(b.route);
-    nav.togglePin(a.route);
-    expect(paths(nav)).toEqual([b.label, a.label]);
-    expect(nav.isPinned(a.route)).toBe(true);
-    expect(JSON.parse(localStorage.getItem('clessia.pins.u1')!)).toEqual([b.route, a.route]);
-    nav.togglePin(b.route);
-    expect(paths(nav)).toEqual([a.label]);
+    nav.recordVisit('/admin/leave');
+    nav.recordVisit('/admin/parents');
+    nav.recordVisit('/admin/meals?tab=x');
+    nav.recordVisit('/admin/staff');
+    expect(recent(nav)).toEqual(['人員', '餐費', '家長']);
+    nav.recordVisit('/admin/meals');
+    expect(recent(nav)).toEqual(['餐費', '人員', '家長']);
+    expect(JSON.parse(localStorage.getItem('clessia.recent.u1')!)[0]).toBe('/admin/meals');
 
     TestBed.resetTestingModule();
-    const other = setup(['*'], 'admin', 'u2');
-    expect(other.pinned()).toEqual([]);
+    expect(setup(['*'], 'admin', 'u2').recent()).toEqual([]);
   });
 
-  it('最多 5 個：滿了釘不上、pinsFull 為真；拿掉一個又能釘', () => {
+  it('詳情子路徑記成它的入口頁；直達四頁與不在「更多」的網址不記', () => {
     const nav = setup(['*']);
-    const items = all(nav);
-    for (const i of items.slice(0, 6)) nav.togglePin(i.route);
-    expect(nav.pinned()).toHaveLength(5);
-    expect(nav.pinsFull()).toBe(true);
-    expect(nav.isPinned(items[5].route)).toBe(false);
-    nav.togglePin(items[0].route);
-    expect(nav.pinsFull()).toBe(false);
+    nav.recordVisit('/admin/parents/abc-123');
+    nav.recordVisit('/admin/dashboard');
+    nav.recordVisit('/admin/students/xyz');
+    nav.recordVisit('/admin/payments');
+    nav.recordVisit('/nowhere');
+    expect(recent(nav)).toEqual(['家長']);
   });
 
-  it('沒權限看的頁不出現（存著也不列、不佔名額）', () => {
-    const route = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
-    localStorage.setItem('clessia.pins.u1', JSON.stringify([route, 'garbage']));
-    expect(setup([]).pinned()).toEqual([]);
+  it('只列看得到的頁：權限拿掉的那頁不出現，後面的遞補，仍是三頁', () => {
+    localStorage.setItem(
+      'clessia.recent.u1',
+      JSON.stringify([
+        '/admin/meals',
+        '/admin/leave',
+        'garbage',
+        '/admin/parents',
+        '/admin/settings/schools',
+      ]),
+    );
+    expect(recent(setup([]))).toEqual(['請假', '家長', '學校']);
     TestBed.resetTestingModule();
-    expect(
-      setup(['manage_finance'])
-        .pinned()
-        .map((i) => i.route),
-    ).toEqual([route]);
+    expect(recent(setup(['manage_finance']))).toEqual(['餐費', '請假', '家長']);
   });
 
-  it('壞掉的 localStorage 值當成沒釘；老師沒有釘選', () => {
-    localStorage.setItem('clessia.pins.u1', '{oops');
-    expect(setup(['*']).pinned()).toEqual([]);
+  it('壞掉的 localStorage 值當成沒去過；老師沒有最近去過', () => {
+    localStorage.setItem('clessia.recent.u1', '{oops');
+    expect(setup(['*']).recent()).toEqual([]);
     TestBed.resetTestingModule();
-    localStorage.setItem('clessia.pins.u1', JSON.stringify(['/teacher/schedule']));
-    expect(setup([], 'teacher').pinned()).toEqual([]);
+    const t = setup([], 'teacher');
+    t.recordVisit('/teacher/students');
+    expect(t.recent()).toEqual([]);
   });
 });

@@ -203,7 +203,7 @@ describe('FeeTemplatesComponent', () => {
     el.querySelector('button')!.click();
     expect(open).toHaveBeenCalledTimes(1);
     expect(el.querySelector('[data-testid="empty-prev"]')!.getAttribute('href')).toBe(
-      '/admin/settings/setup',
+      '/admin/getting-started',
     );
     vi.restoreAllMocks();
   });

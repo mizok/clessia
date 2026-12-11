@@ -9,7 +9,7 @@
     <div
       class="page-wrap flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1.5 wide:h-14 wide:flex-nowrap wide:gap-x-8 wide:pt-0"
     >
-      <!-- 管理端手機的主選單（易用性 F）：四群收進抽屜，鈕在字標前；桌機是頂欄四個群下拉 -->
+      <!-- 管理端手機的主選單：直達四頁＋「更多」四段都收進抽屜，鈕在字標前；桌機是直達四頁＋一顆「更多」（擁有者 12-11） -->
       @if (nav.menuGroups().length > 0) {
         <button
           class="-ml-2 inline-grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-300 hover:bg-zinc-800 hover:text-white aria-expanded:bg-zinc-800 aria-expanded:text-white wide:hidden"
@@ -41,38 +41,14 @@
             >{{ item.label }}</a
           >
         }
-        <!-- 常用頁（易用性第 7 線⑤）：自己釘的，排在四群前面 -->
-        @for (item of nav.pinned(); track item.route) {
-          <a
-            class="inline-flex min-h-11 shrink-0 items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 no-underline hover:border-zinc-400 hover:text-white aria-[current=page]:border-b-2 aria-[current=page]:border-accent-vivid aria-[current=page]:font-semibold aria-[current=page]:text-white wide:min-h-0"
-            data-part="pinned"
-            [routerLink]="item.route"
-            routerLinkActive
-            ariaCurrentWhenActive="page"
-            >{{ item.label }}</a
-          >
-        }
-        @if (nav.pinned().length > 0) {
-          <span class="h-4 w-px shrink-0 bg-zinc-600" aria-hidden="true"></span>
-        }
-        <!-- 管理端四群（易用性 F）：每群一個下拉；目前頁在哪一群，那群的鈕畫底線 -->
-        @for (group of nav.menuGroups(); track group.label; let i = $index) {
+        @if (moreSections().length > 0) {
+          <!-- 目前頁在「更多」裡（含詳情子路徑）就畫底線，跟直達連結的目前頁同一個樣子 -->
           <button
-            class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 hover:border-zinc-400 hover:text-white aria-[current=true]:border-b-2 aria-[current=true]:border-accent-vivid aria-[current=true]:font-semibold aria-[current=true]:text-white wide:min-h-0"
-            type="button"
-            [attr.popovertarget]="'shell-group-' + i"
-            [attr.aria-expanded]="openGroup() === i"
-            [attr.aria-current]="activeGroup() === group.label || null"
-          >
-            {{ group.label }}<i class="pi pi-chevron-down text-[14px]" aria-hidden="true"></i>
-          </button>
-        }
-        @if (nav.moreGroups().length > 0) {
-          <button
-            class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 hover:text-white max-wide:text-zinc-600 max-wide:hover:text-zinc-900 wide:min-h-0"
+            class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 hover:text-white aria-[current=true]:border-b-2 aria-[current=true]:border-accent-vivid aria-[current=true]:font-semibold aria-[current=true]:text-white max-wide:text-zinc-600 max-wide:hover:text-zinc-900 wide:min-h-0"
             type="button"
             popovertarget="shell-more"
             [attr.aria-expanded]="moreOpen()"
+            [attr.aria-current]="moreActive() || null"
           >
             更多<i class="pi pi-chevron-down text-[14px]" aria-hidden="true"></i>
           </button>
@@ -191,10 +167,10 @@
   </div>
 </div>
 
-<!-- 「更多」：照產品選單分組（NavigationService.moreGroups）。原生 popover：點外面、Esc 自動關。
+<!-- 「更多」：照產品選單分組（管理員是 NavigationService.menuGroups 的四段、上面一段「最近去過」，其他角色是 moreGroups）。原生 popover：點外面、Esc 自動關。
      #1701：手機是兩欄**流排**（分組各自往下長，不是一列兩組對齊），最大高度與捲動由 onPopoverToggle 設；
      還有東西在下面時底部淡出（data-more-below），到底就消失 -->
-@if (nav.moreGroups().length > 0) {
+@if (moreSections().length > 0) {
   <div
     class="m-0 max-w-[calc(100%-32px)] rounded-lg border border-surface-border bg-white px-5 py-4 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)] max-wide:w-[340px] wide:w-fit"
     id="shell-more"
@@ -208,10 +184,32 @@
       class="overflow-y-auto overscroll-contain data-more-below:[mask-image:linear-gradient(to_bottom,#000_calc(100%-48px),transparent)]"
       (scroll)="markMoreBelow($event.target)"
     >
+      <!-- 最近去過（擁有者 12-11）：「更多」裡最近進過的三頁，自動記、沒有設定；只有管理員有 -->
+      @if (nav.recent().length > 0) {
+        <section
+          class="mb-4 border-0 border-b border-solid border-zinc-200 pb-3"
+          aria-label="最近去過"
+        >
+          <h3 class="m-0 mb-1 text-md font-bold tracking-[0.04em] text-zinc-800">最近去過</h3>
+          <div class="flex flex-wrap gap-x-6">
+            @for (item of nav.recent(); track item.route) {
+              <a
+                class="flex min-h-11 items-center text-base leading-[1.5] font-normal text-zinc-900 no-underline underline-offset-[3px] hover:underline wide:min-h-0 wide:py-1"
+                data-part="recent"
+                [routerLink]="item.route"
+                routerLinkActive
+                ariaCurrentWhenActive="page"
+                (click)="hide('shell-more')"
+                >{{ item.label }}</a
+              >
+            }
+          </div>
+        </section>
+      }
       <div
-        class="gap-x-6 max-wide:columns-2 wide:grid wide:grid-cols-[repeat(3,max-content)] wide:gap-x-8 wide:gap-y-6"
+        class="gap-x-6 max-wide:columns-2 wide:grid wide:auto-cols-max wide:grid-flow-col wide:gap-x-8 wide:gap-y-6"
       >
-        @for (group of nav.moreGroups(); track group.label ?? '') {
+        @for (group of moreSections(); track group.label ?? '') {
           <div class="mb-6 break-inside-avoid last:mb-0 wide:mb-0">
             @if (group.label) {
               <h3
@@ -238,45 +236,7 @@
   </div>
 }
 
-<!-- 管理端群下拉（桌機）：一群一個原生 popover，貼著群鈕；點外面、Esc 自動關 -->
-@for (group of nav.menuGroups(); track group.label; let i = $index) {
-  <div
-    class="m-0 min-w-44 rounded-lg border border-surface-border bg-white p-1 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)]"
-    [id]="'shell-group-' + i"
-    popover
-    [attr.aria-label]="group.label"
-    (toggle)="onPopoverToggle($event, 'group', i)"
-  >
-    @for (item of group.items; track item.route) {
-      <div class="flex items-center">
-        <a
-          class="flex min-h-11 flex-1 items-center rounded-sm px-3 text-base leading-[1.5] text-zinc-900 no-underline wide:min-h-10 hover:bg-zinc-100 aria-[current=page]:font-semibold"
-          [routerLink]="item.route"
-          routerLinkActive
-          ariaCurrentWhenActive="page"
-          (click)="hide('shell-group-' + i)"
-          >{{ item.label }}</a
-        >
-        <button
-          class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 aria-pressed:text-accent-600 disabled:cursor-not-allowed disabled:opacity-40 wide:size-10"
-          type="button"
-          data-part="pin"
-          [attr.aria-label]="'釘到常用：' + item.label"
-          [attr.aria-pressed]="nav.isPinned(item.route)"
-          [disabled]="!nav.isPinned(item.route) && nav.pinsFull()"
-          (click)="togglePin(item.route, 'shell-group-' + i)"
-        >
-          <i class="pi pi-thumbtack text-[14px]" aria-hidden="true"></i>
-        </button>
-      </div>
-    }
-    @if (nav.pinsFull()) {
-      <p class="m-0 px-3 pt-1 pb-2 text-sm text-zinc-600">常用最多 5 個，拿掉一個才能再釘。</p>
-    }
-  </div>
-}
-
-<!-- 管理端主選單（手機）：底部抽屜，四群各一段 -->
+<!-- 管理端主選單（手機）：底部抽屜；直達四頁在上（沒有段名），「最近去過」、「更多」四段在下 -->
 @if (nav.menuGroups().length > 0) {
   <div
     class="overlay-motion overlay-motion--from-bottom-narrow m-0 inset-x-0 top-auto bottom-0 max-h-[calc(100%-48px)] w-full max-w-none overflow-y-auto rounded-none rounded-t-xl border-0 bg-(--sheet-bg) px-3 pb-6 text-zinc-900 backdrop:bg-zinc-900/40"
@@ -286,14 +246,26 @@
     (toggle)="onPopoverToggle($event, 'menu')"
   >
     <div class="mx-auto my-2 h-1 w-9 rounded-full bg-zinc-300" aria-hidden="true"></div>
-    @if (nav.pinned().length > 0) {
-      <section class="mt-2 rounded-md bg-white px-1.5 py-2" aria-label="常用">
-        <h3 class="m-0 px-1.5 py-1 text-md font-bold tracking-[0.04em] text-zinc-800">常用</h3>
+    <div class="grid grid-cols-2 rounded-md bg-white px-1.5 py-2" data-part="direct">
+      @for (item of nav.topItems(); track item.route) {
+        <a
+          class="flex min-h-12 items-center rounded-sm px-1.5 text-[16px] leading-[1.5] font-medium text-zinc-900 no-underline hover:bg-zinc-100 aria-[current=page]:font-semibold"
+          [routerLink]="item.route"
+          routerLinkActive
+          ariaCurrentWhenActive="page"
+          (click)="hide('shell-menu')"
+          >{{ item.label }}</a
+        >
+      }
+    </div>
+    @if (nav.recent().length > 0) {
+      <section class="mt-2 rounded-md bg-white px-1.5 py-2" aria-label="最近去過">
+        <h3 class="m-0 px-1.5 py-1 text-md font-bold tracking-[0.04em] text-zinc-800">最近去過</h3>
         <div class="grid grid-cols-2">
-          @for (item of nav.pinned(); track item.route) {
+          @for (item of nav.recent(); track item.route) {
             <a
               class="flex min-h-12 items-center rounded-sm px-1.5 text-[16px] leading-[1.5] text-zinc-900 no-underline hover:bg-zinc-100 aria-[current=page]:font-semibold"
-              data-part="pinned"
+              data-part="recent"
               [routerLink]="item.route"
               routerLinkActive
               ariaCurrentWhenActive="page"
@@ -311,33 +283,17 @@
         </h3>
         <div class="grid grid-cols-2">
           @for (item of group.items; track item.route) {
-            <div class="flex min-w-0 items-center">
-              <a
-                class="flex min-h-12 min-w-0 flex-1 items-center rounded-sm px-1.5 text-[16px] leading-[1.5] text-zinc-900 no-underline hover:bg-zinc-100 aria-[current=page]:font-semibold"
-                [routerLink]="item.route"
-                routerLinkActive
-                ariaCurrentWhenActive="page"
-                (click)="hide('shell-menu')"
-                >{{ item.label }}</a
-              >
-              <button
-                class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 aria-pressed:text-accent-600 disabled:cursor-not-allowed disabled:opacity-40"
-                type="button"
-                data-part="pin"
-                [attr.aria-label]="'釘到常用：' + item.label"
-                [attr.aria-pressed]="nav.isPinned(item.route)"
-                [disabled]="!nav.isPinned(item.route) && nav.pinsFull()"
-                (click)="togglePin(item.route)"
-              >
-                <i class="pi pi-thumbtack text-[14px]" aria-hidden="true"></i>
-              </button>
-            </div>
+            <a
+              class="flex min-h-12 min-w-0 items-center rounded-sm px-1.5 text-[16px] leading-[1.5] text-zinc-900 no-underline hover:bg-zinc-100 aria-[current=page]:font-semibold"
+              [routerLink]="item.route"
+              routerLinkActive
+              ariaCurrentWhenActive="page"
+              (click)="hide('shell-menu')"
+              >{{ item.label }}</a
+            >
           }
         </div>
       </section>
-    }
-    @if (nav.pinsFull()) {
-      <p class="m-0 mt-2 px-1.5 text-sm text-zinc-600">常用最多 5 個，拿掉一個才能再釘。</p>
     }
   </div>
 }
