@@ -1,8 +1,9 @@
-import { Component, DOCUMENT, inject } from '@angular/core';
+import { Component, DOCUMENT, DestroyRef, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, NavigationStart, Router, RouterOutlet } from '@angular/router';
 import { filter, take } from 'rxjs';
 import { WindowSizeDirective } from '@shared/directives/window-size.directive';
+import { watchDialogFocusReturn } from '@core/dialog-focus-return';
 import { AppVersionService } from '@core/app-version.service';
 import { ToastComponent } from '@shared/components/toast/toast.component';
 
@@ -25,6 +26,9 @@ export class App {
   protected readonly version = inject(AppVersionService);
 
   constructor() {
+    // 對話框關閉後鍵盤焦點回到觸發鈕（全站 DynamicDialog 一次處理）
+    inject(DestroyRef).onDestroy(watchDialogFocusReturn(inject(DOCUMENT)));
+
     // 導覽結束也比一次版本（#1930）：櫃檯整天開著同一個分頁、從不切走，「回到前景」永遠不會觸發。
     // 跟回前景共用 60 秒節流。掛在這裡而不是 AppVersionService：那支被 ErrorHandler 注入，
     // 再讓它注入 Router 有 DI 循環的風險

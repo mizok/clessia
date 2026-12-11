@@ -102,7 +102,7 @@
   </details>
 
   <!-- 價目表｜收費期間 兩個分頁（易用性第 2 線②）：?tab=periods 直連；兩區都留在 DOM（[hidden]），切換不重抓 -->
-  <p-tabs [value]="activeTab()" (valueChange)="selectTab($event)">
+  <p-tabs #tabs [value]="activeTab()" (valueChange)="selectTab($event)">
     <p-tablist>
       <p-tab value="prices">價目表</p-tab>
       <p-tab value="periods">收費期間</p-tab>
@@ -110,7 +110,8 @@
   </p-tabs>
 
   <!-- ── 價目表 ───────────────────────────────────────────────────────── -->
-  <section aria-labelledby="h-ft" [hidden]="activeTab() !== 'prices'">
+  <!-- id 對上 p-tab 預設的 aria-controls（`<tabs id>_tabpanel_<value>`），axe aria-valid-attr-value -->
+  <section [id]="tabs.id() + '_tabpanel_prices'" role="tabpanel" aria-labelledby="h-ft" [hidden]="activeTab() !== 'prices'">
     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-zinc-200 pb-3">
       <h2
         id="h-ft"
@@ -262,7 +263,7 @@
     期制（billing-rules 規則 1）：兩層 —— 期制是章（左欄章頭＋章的動作），章裡列它的期。
     期制是個位數，全部攤開不收合：收合要多按一下才看得到期，而這頁就是來看期的。
   -->
-  <section aria-labelledby="h-bp" [hidden]="activeTab() !== 'periods'">
+  <section [id]="tabs.id() + '_tabpanel_periods'" role="tabpanel" aria-labelledby="h-bp" [hidden]="activeTab() !== 'periods'">
     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-zinc-200 pb-3">
       <h2
         id="h-bp"

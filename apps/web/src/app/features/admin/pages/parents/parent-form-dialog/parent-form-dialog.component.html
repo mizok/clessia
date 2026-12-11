@@ -62,7 +62,9 @@
           }
         </label>
         <p-autocomplete
+          appMultiAutocompleteA11y
           inputId="parent-kids"
+          ariaLabel="關聯學生"
           [ngModel]="selectedStudents()"
           (ngModelChange)="selectedStudents.set($event ?? []); errorMessage.set(null)"
           [suggestions]="studentSuggestions()"
