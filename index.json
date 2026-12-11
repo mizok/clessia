@@ -1,0 +1,172 @@
+[
+ {
+  "n": 1,
+  "id": "01-nav-menu",
+  "title": "管理端頂欄主選單",
+  "before": "01-nav-menu-before.png",
+  "after": "01-nav-menu-after.png",
+  "note": "before 是常駐四項＋「更多」三欄大選單；after 改成今天／學生／帳務／設定四群下拉（圖為「學生」群開著），手機抽屜同四段。",
+  "before390": "01-nav-menu-before-390.png",
+  "after390": "01-nav-menu-after-390.png"
+ },
+ {
+  "n": 2,
+  "id": "02-search",
+  "title": "全站搜尋（搜「林」）",
+  "before": "02-search-before.png",
+  "after": "02-search-after.png",
+  "note": "before 只找學生與家長電話；after 擴到家長、帳單編號、班名、課程名並分組（圖中出現「學生」「家長」兩組）。"
+ },
+ {
+  "n": 3,
+  "id": "03-pins",
+  "title": "常用頁釘選",
+  "before": "03-pins-before.png",
+  "after": "03-pins-after.png",
+  "note": "before 沒有這功能（截頂欄）；after 釘了帳單、學生、請假三頁，排在四群前面、以分隔線隔開。"
+ },
+ {
+  "n": 4,
+  "id": "04-settings",
+  "title": "設定中心",
+  "before": "04-settings-before.png",
+  "after": "04-settings-after.png",
+  "note": "before 只有一般／分校／學校／科目四分頁；after 多了「建置進度」八步清單（替身回 3/8 完成，看下一步主鈕與可略過的步驟）。"
+ },
+ {
+  "n": 5,
+  "id": "05-students-empty",
+  "title": "學生頁空狀態",
+  "before": "05-students-empty-before.png",
+  "after": "05-students-empty-after.png",
+  "note": "route 替身讓清單回空：before 只有一句沒有資料；after 寫為什麼空、上一步連結、匯入與新增兩顆主鈕。"
+ },
+ {
+  "n": 6,
+  "id": "06-parents-import",
+  "title": "家長頁匯入入口",
+  "before": "06-parents-import-before.png",
+  "after": "06-parents-import-after.png",
+  "note": "toolbar 的「匯入」改名「匯入學生與家長」（學生頁也有同一顆）。"
+ },
+ {
+  "n": 6,
+  "id": "06b-import-dialog",
+  "title": "匯入對話框",
+  "before": "06b-import-dialog-before.png",
+  "after": "06b-import-dialog-after.png",
+  "note": "after 標題改「匯入學生與家長」，說明一個孩子一列、同一家長電話相同會合併、一次匯入的人報同一班同一方案。"
+ },
+ {
+  "n": 7,
+  "id": "07-billing-toolbar",
+  "title": "帳單頁工具列",
+  "before": "07-billing-toolbar-before.png",
+  "after": "07-billing-toolbar-after.png",
+  "note": "「整批開帳」→「開 12 月的帳單」，「新增帳單」→「手動開一張」。"
+ },
+ {
+  "n": 7,
+  "id": "07b-bulk-dialog",
+  "title": "整批開帳對話框",
+  "before": "07b-bulk-dialog-before.png",
+  "after": "07b-bulk-dialog-after.png",
+  "note": "before 列出 12／11／10 月與期（已開過的也列）；after 標題改「開 12 月的帳單」，只列這個月與 45 天內的期，其他收進「進階：其他月份或期…」。"
+ },
+ {
+  "n": 8,
+  "id": "08-fee-templates",
+  "title": "費用方案頁（說明區＋價目表）",
+  "before": "08-fee-templates-before.png",
+  "after": "08-fee-templates-after.png",
+  "note": "after 頁首多了可收合的「三種繳費制，帳單各怎麼開」附小明例子，下方改成「價目表｜收費期間」兩分頁。"
+ },
+ {
+  "n": 8,
+  "id": "08b-fee-periods",
+  "title": "費用方案頁（收費期間分頁＋時間軸）",
+  "before": "08b-fee-periods-before.png",
+  "after": "08b-fee-periods-after.png",
+  "note": "before 收費期間是價目表下方的一段清單；after 獨立成分頁，上方時間軸畫出各期制的期與跨期制重疊。"
+ },
+ {
+  "n": 9,
+  "id": "09-settings-billing",
+  "title": "系統設定繳費分頁",
+  "before": "09-settings-billing-before.png",
+  "after": "09-settings-billing-after.png",
+  "note": "after 多了「插班退班怎麼折算」（按堂數預設／按天數）與「允許不同期制的期重疊」開關，每個欄位下寫關掉／選這個會怎樣；「連續請假可不收費」改名「連續請假提醒」。"
+ },
+ {
+  "n": 10,
+  "id": "10-teacher-schedule",
+  "title": "老師課表色面",
+  "before": "10-teacher-schedule-before.png",
+  "after": "10-teacher-schedule-after.png",
+  "note": "以景美分校（隨堂點名）的老師登入：after 色面多一行「依設定：行政點名」。"
+ },
+ {
+  "n": 11,
+  "id": "11-parent-attendance",
+  "title": "家長到班頁",
+  "before": "11-parent-attendance-before.png",
+  "after": "11-parent-attendance-after.png",
+  "note": "after 色面說明句旁加「依設定：日到班」。"
+ },
+ {
+  "n": 12,
+  "id": "12-changes",
+  "title": "課務異動頁開場",
+  "before": "12-changes-before.png",
+  "after": "12-changes-after.png",
+  "note": "開場月總數改從清單同一份回應算；畫面差異在開場句與清單是否一致。"
+ },
+ {
+  "n": 13,
+  "id": "13-exams",
+  "title": "考試管理開場",
+  "before": "13-exams-before.png",
+  "after": "13-exams-after.png",
+  "note": "開場待登錄數跟著頂欄分校；畫面差異在開場句與待處理數。"
+ },
+ {
+  "n": 14,
+  "id": "14-parent-grades",
+  "title": "家長成績頁分組",
+  "before": "14-parent-grades-before.png",
+  "after": "14-parent-grades-after.png",
+  "note": "route 替身加一筆跨班模擬考：before 落進「學校段考」且「3 個班」把段考算一班；after 自成「補習班考試（跨班）」一組、寫「2 個班」。"
+ },
+ {
+  "n": 15,
+  "id": "15-student-bills",
+  "title": "學生檔案帳單章",
+  "before": "15-student-bills-before.png",
+  "after": "15-student-bills-after.png",
+  "note": "帳單章展開：清單與待繳改同一次回應、撈到底（原本 200 筆上限）。"
+ },
+ {
+  "n": 16,
+  "id": "16-meals",
+  "title": "餐費月總覽",
+  "before": "16-meals-before.png",
+  "after": "16-meals-after.png",
+  "note": "區間摘要撈到底、讀取失敗回錯不回 0 元；畫面差異在月摘要數字。"
+ },
+ {
+  "n": 17,
+  "id": "17-manual-invoice",
+  "title": "手動開一張對話框",
+  "before": "17-manual-invoice-before.png",
+  "after": "17-manual-invoice-after.png",
+  "note": "標題「新增帳單」→「手動開一張」；繳費期限留白時下方寫「依設定：開立日起 14 天 · 改設定」。"
+ },
+ {
+  "n": 18,
+  "id": "18-invoice-sms",
+  "title": "帳單詳情簡訊框",
+  "before": "18-invoice-sms-before.png",
+  "after": "18-invoice-sms-after.png",
+  "note": "after 簡訊內文下加「依設定：匯款資訊 · 改設定」，連到分校分頁。"
+ }
+]
