@@ -366,6 +366,37 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
       );
     });
 
+    // 二讀 F1：已繳清（含 0 元單沒有收款）不是「記錄收款」的時機 —— 底部與空狀態都不放
+    it('已繳清：底部與收款空狀態都沒有「記錄收款」', () => {
+      const { el, foot } = mount({ status: 'paid', total: 0 });
+      expect(foot()).not.toContain('記錄收款');
+      const empty = el.querySelector('[data-testid="payments-empty"]')!;
+      expect(empty.textContent).toContain('還沒有任何收款');
+      expect(empty.textContent).not.toContain('記錄收款');
+    });
+
+    // 二讀 D3：個位數月份不補零
+    it('明細說明的月份不補零：2026-03-01 寫「3 月」', () => {
+      const { el } = mount({
+        items: [
+          {
+            id: 'm',
+            type: 'tuition',
+            enrollmentId: 'e-m',
+            amount: 4800,
+            billingPeriodId: null,
+            periodMonth: '2026-03-01',
+            note: null,
+            className: '國一數學 A 班',
+            billingPeriodName: null,
+          },
+        ] as never,
+      });
+      expect(el.querySelector('td[appRtColCell="note"]')!.textContent!.trim()).toBe(
+        '國一數學 A 班 · 3 月',
+      );
+    });
+
     it('家長一列一人：左邊名字與號碼（可複製），右邊撥號、傳簡訊、Email、記下已聯絡', () => {
       const { el } = mount();
       const [mom, dad] = [...el.querySelectorAll('[data-testid="parent-contact"]')];
