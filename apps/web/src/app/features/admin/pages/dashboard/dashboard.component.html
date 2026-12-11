@@ -42,6 +42,14 @@
     <p class="m-0 text-md text-zinc-900 tabular-nums wide:text-base" data-testid="today-label">
       <strong class="font-semibold">{{ todayLabel() }}</strong>
     </p>
+    <!-- 開場句與主段依這間分校的點名方式分兩種（#2991）：寫出來源 -->
+    @if (mode(); as m) {
+      <app-setting-source
+        class="text-zinc-600"
+        [value]="m === 'daily_checkin' ? '日到班' : '隨堂點名'"
+        setting="attendance-mode"
+      />
+    }
     @if (canOperate()) {
       <app-page-actions
         class="ml-auto"

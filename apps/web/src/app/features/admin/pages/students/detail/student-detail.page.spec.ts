@@ -154,7 +154,10 @@ describe('StudentDetailPage', () => {
         { provide: OverlayContainerService, useValue: { getContainer: () => null } },
         {
           provide: AuthService,
-          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+          useValue: {
+            activeRole: () => 'admin',
+            hasPermission: (p: string) => permissions.includes(p),
+          },
         },
         { provide: CheckinCardsService, useValue: checkinCardsMock },
         {

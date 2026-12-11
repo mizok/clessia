@@ -46,6 +46,14 @@
         </div>
       }
 
+      <!-- 下面是到班格還是一堂一列，看這間分校的點名方式（#2991） -->
+      <p class="m-0 mt-3 text-zinc-600" data-part="mode-source">
+        <app-setting-source
+          [value]="c.mode === 'daily_checkin' ? '日到班' : '隨堂點名'"
+          setting="attendance-mode"
+        />
+      </p>
+
       @if (c.mode === 'daily_checkin') {
         <!-- 按月分組（擁有者 12-03）：月份標頭常駐、旁邊摘要；更早的月份摺成一列，點開才展格（展開不記住） -->
         <div class="mt-6 flex flex-col gap-4">

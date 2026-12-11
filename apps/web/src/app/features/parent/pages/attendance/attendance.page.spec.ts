@@ -443,6 +443,9 @@ describe('AttendancePage', () => {
       expect(open).toContain('林子晴');
       expect(open).toContain('今天 16:41 到班。');
       expect(open).toContain('日到班：刷卡一次，當天所有的課都算到了。');
+      // #2991：家長只看到來源字，沒有改設定連結
+      expect(open).toContain('依設定：日到班');
+      expect(el().querySelector('[data-testid="setting-source"] a')).toBeNull();
     });
 
     it('學生本人：色面不寫名字', () => {

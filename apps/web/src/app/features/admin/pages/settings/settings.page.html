@@ -12,8 +12,13 @@
     -->
     <app-load-failed description="沒有讀到系統設定，可能是連線問題" (retry)="loadSettings()" />
   } @else {
-    <!-- 點名方式只在分校（12-05 拿掉機構層），設定在「分校」分頁 -->
-    <details class="settings-page__coll group rounded-lg bg-zinc-100">
+    <!-- 點名方式只在分校（12-05 拿掉機構層），設定在「分校」分頁。
+         id＝「依設定 · 改設定」連結的錨點（易用性第 5 線，#2991）：帶著錨點進來就展開這段 -->
+    <details
+      id="attendance-responsible"
+      class="settings-page__coll group scroll-mt-4 rounded-lg bg-zinc-100"
+      [open]="fragment() === 'attendance-responsible'"
+    >
       <summary
         class="flex min-h-14 cursor-pointer list-none items-center gap-4 rounded-lg px-4 py-3 transition-colors hover:bg-zinc-200 wide:min-h-16 wide:px-5 [&::-webkit-details-marker]:hidden"
       >
@@ -34,7 +39,8 @@
         <p class="m-0 mb-4 text-sm leading-relaxed text-zinc-500">
           <strong>行政負責</strong
           >：由行政人員點名。老師端只看得到自己課堂的名單與到／假／缺，不能點名或修改。<br />
-          <strong>老師負責</strong>：老師端出現點名、教務日誌、聯絡簿，可在補登期限內修改。
+          <strong>老師負責</strong>：老師端出現點名、教務日誌、聯絡簿，可在補登期限內修改。<br />
+          用日到班的分校不逐堂點名，這個設定只管逐堂點名的分校（每間分校用哪一種，在「分校」分頁設）。
         </p>
         <div class="flex flex-col items-stretch gap-4 md:flex-row md:items-center">
           <p-selectbutton
@@ -44,6 +50,24 @@
             optionValue="value"
             ariaLabelledBy="settings-responsible-title"
           />
+          <!-- 補登期限：老師端早就會說「超過 N 天，要改請找行政」，設定頁原本沒有欄位（#2991 C） -->
+          <label
+            for="settings-retro-days"
+            class="flex flex-col gap-1 text-sm font-semibold text-zinc-700"
+            data-testid="retro-days"
+          >
+            老師補點名期限（天）
+            <p-inputnumber
+              inputId="settings-retro-days"
+              [(ngModel)]="attendanceRetroactiveDaysValue"
+              [min]="0"
+              styleClass="w-28"
+            />
+            <small class="font-normal text-zinc-600"
+              >上課日之後這麼多天內，老師還能補點名或修改；過了只能找行政改（0 =
+              不限）。只在老師負責時有用</small
+            >
+          </label>
           <span class="h-px w-full bg-zinc-200 md:h-6 md:w-px" aria-hidden="true"></span>
           <p-button
             label="儲存"
@@ -117,7 +141,11 @@
     </details>
 
     @if (hasFinance()) {
-      <details class="settings-page__coll group rounded-lg bg-zinc-100">
+      <details
+        id="finance"
+        class="settings-page__coll group scroll-mt-4 rounded-lg bg-zinc-100"
+        [open]="fragment() === 'finance'"
+      >
         <summary
           class="flex min-h-14 cursor-pointer list-none items-center gap-4 rounded-lg px-4 py-3 transition-colors hover:bg-zinc-200 wide:min-h-16 wide:px-5 [&::-webkit-details-marker]:hidden"
         >
@@ -176,7 +204,7 @@
                 for="settings-5"
                 class="flex flex-col gap-1 text-sm font-semibold text-zinc-700"
               >
-                連續請假可不收費（上課日）
+                連續請假提醒（上課日）
                 <p-inputnumber
                   inputId="settings-5"
                   [(ngModel)]="leaveWaiverDaysValue"
@@ -185,7 +213,8 @@
                   styleClass="w-full"
                 />
                 <small class="font-normal text-zinc-600"
-                  >連續請假滿這麼多個上課日，提醒有財務權限的人；不改帳單（2–30）</small
+                  >連續請假滿這麼多個上課日，帳單頁那位學生旁出現「連請 N
+                  天」，要不要減免由你決定；帳單不會自己改（2–30）</small
                 >
               </label>
             }
@@ -203,7 +232,9 @@
                 optionValue="value"
                 ariaLabelledBy="settings-proration-title"
               />
-              <small class="text-sm text-zinc-600">堂數照該班當月課表算，停課不算、補課算</small>
+              <small class="text-sm text-zinc-600"
+                >按堂數：月中插班的第一張、退班的那個月，只收剩下的堂數（照該班當月課表算，停課不算、補課算；那段期間一堂都沒排時改按天數）。按天數：照當月剩下的天數比例收。報名與開帳時的試算都會印出算式，金額可以改</small
+              >
             </div>
           }
           <!-- 易用性第 2 線④（擁有者 12-10）：預設關；建期撞到別期制的期，API 的 400 會叫人來這裡開 -->
@@ -320,7 +351,7 @@
               </h3>
               <p class="m-0 mb-4 text-sm leading-relaxed text-zinc-500">
                 家長在「繳費」頁看到待付款帳單時會看到這段文字（例如銀行代碼、帳號、戶名、匯款後怎麼通知）。
-                分校可以在分校設定另外填寫，沒填的分校沿用這裡。留白＝家長看到「請洽補習班行政人員」。
+                分校可以在分校設定另外填寫，沒填的分校沿用這裡。留白＝家長看到「請洽補習班櫃檯」。
               </p>
               <textarea
                 pTextarea

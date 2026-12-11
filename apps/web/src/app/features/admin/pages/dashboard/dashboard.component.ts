@@ -1,3 +1,4 @@
+import { SettingSourceComponent } from '@shared/components/setting-source/setting-source.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -152,6 +153,7 @@ const STATUS_TONE: Record<RowState, StatusTone> = {
 @Component({
   selector: 'app-dashboard',
   imports: [
+    SettingSourceComponent,
     LiveRefreshButtonComponent,
     LiveRefreshControlsComponent,
     PullToRefreshDirective,

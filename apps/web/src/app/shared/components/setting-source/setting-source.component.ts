@@ -1,0 +1,52 @@
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { AuthService } from '@core/auth.service';
+import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
+
+/** 哪一個設定；決定「改設定」連到設定頁哪個分頁、哪一段（錨點＝設定頁段落的 id） */
+export type SettingSourceKey = 'attendance-responsible' | 'attendance-mode' | 'finance';
+
+const TARGET: Record<SettingSourceKey, readonly [RouteObj, string | undefined]> = {
+  'attendance-responsible': [RoutesCatalog.ADMIN_SETTINGS_GENERAL, 'attendance-responsible'],
+  // 點名方式是每間分校各自的（分校表單裡），連到分校分頁
+  'attendance-mode': [RoutesCatalog.ADMIN_CAMPUSES, undefined],
+  finance: [RoutesCatalog.ADMIN_SETTINGS_GENERAL, 'finance'],
+};
+
+/**
+ * 「依設定：行政點名 · 改設定」（易用性策略第 5 線）：句子的行為由機構／分校設定決定時，旁邊寫出來源，
+ * 不然兩端看到的不一樣（老師端不能點名、管理端以為老師會點）卻不知道為什麼。
+ * 盤點見 #2991。
+ *
+ * 「改設定」只給**管理端、有 `manage_org_settings`** 的人（設定的寫入門檻）；其他人（老師、家長、
+ * 沒權限的管理員）只看到「依設定：…」——知道是設定，不給點了才 403 的連結。
+ */
+@Component({
+  selector: 'app-setting-source',
+  imports: [RouterLink],
+  template: `依設定：{{ value() }}
+    @if (canEdit()) {
+      ·
+      <a
+        class="font-semibold text-inherit underline underline-offset-2"
+        [routerLink]="target()[0].absolutePath"
+        [fragment]="target()[1]"
+        >改設定</a
+      >
+    }`,
+  // 字色跟著所在的句子（色面上是 band-ink、白底上是灰），只定字級
+  host: { class: 'text-sm', 'data-testid': 'setting-source' },
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class SettingSourceComponent {
+  private readonly auth = inject(AuthService);
+
+  /** 生效值，用使用者的話（「行政點名」「日到班」「按堂數」） */
+  readonly value = input.required<string>();
+  readonly setting = input.required<SettingSourceKey>();
+
+  protected readonly target = computed(() => TARGET[this.setting()]);
+  protected readonly canEdit = computed(
+    () => this.auth.activeRole() === 'admin' && this.auth.hasPermission('manage_org_settings'),
+  );
+}

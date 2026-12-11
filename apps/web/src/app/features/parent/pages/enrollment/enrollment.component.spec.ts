@@ -483,7 +483,7 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
 
     it('待付款但沒設帳戶：寫請洽行政', async () => {
       const dialog = await openPay({ invoice: INV, paymentInfo: null });
-      expect(dialog.textContent).toContain('帳戶資訊請洽補習班行政人員');
+      expect(dialog.textContent).toContain('帳戶資訊請洽補習班櫃檯');
     });
 
     it('詳情：已拒絕顯示補習班的說明；待付款但帳單作廢沒重開 → 退回「請到繳費頁」並連到繳費頁', async () => {

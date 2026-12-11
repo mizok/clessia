@@ -184,6 +184,11 @@ type Mode = 'per_session' | 'daily_checkin';
                   (valueChange)="setMode($event)"
                   [appendTo]="dialog"
                 />
+                <!-- 選這個會怎樣（易用性第 5 線，#2991）：兩個都寫，選哪個都看得到另一個的後果 -->
+                <p class="m-0 mt-1 text-sm text-zinc-600" data-part="mode-help">
+                  日到班：學生在門口刷一次卡，當天所有的課都算到，不逐堂點名。<br />
+                  隨堂點名：每堂課逐一點名，由老師或行政點（看「一般」分頁的「誰負責點名」）。
+                </p>
               </div>
             }
             @if (canEditPaymentInfo()) {
@@ -201,6 +206,9 @@ type Mode = 'per_session' | 'daily_checkin';
                   placeholder="例如：台灣銀行 景美分行（004）&#10;帳號 000-000-000000&#10;留白＝沿用「一般」設定的機構帳戶"
                   [(ngModel)]="paymentInfo"
                 ></textarea>
+                <p class="m-0 mt-1 text-sm text-zinc-600" data-part="payment-help">
+                  家長在帳單與首頁「怎麼繳」看到這段。留白就沿用「一般」分頁的機構帳戶，兩邊都空家長看到「請洽補習班櫃檯」。
+                </p>
               </div>
             }
           </form>

@@ -1,3 +1,4 @@
+import { SettingSourceComponent } from '@shared/components/setting-source/setting-source.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -74,6 +75,7 @@ function ymd(d: Date): string {
 @Component({
   selector: 'app-student-attendance',
   imports: [
+    SettingSourceComponent,
     NgTemplateOutlet,
     FormsModule,
     DatePickerModule,

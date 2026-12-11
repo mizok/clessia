@@ -302,7 +302,10 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         },
         {
           provide: AuthService,
-          useValue: { hasPermission: (p: string) => permissions.includes(p) },
+          useValue: {
+            activeRole: () => 'admin',
+            hasPermission: (p: string) => permissions.includes(p),
+          },
         },
       ],
     }).compileComponents();
@@ -423,6 +426,16 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         sessions: [session({ startTime: '13:00', endTime: '14:30' })],
       });
       expect(text('headline')).toBe('今天 1 堂課，其中 1 堂上完了還沒點名。');
+      // #2991：開場句依分校點名方式分兩種，工具列寫出來源（替身權限沒有 manage_org_settings → 只有字）
+      expect(text('setting-source')).toBe('依設定：隨堂點名');
+    });
+
+    it('日到班分校：工具列「依設定：日到班」；有 manage_org_settings 才有「改設定」連到分校分頁', async () => {
+      await setup({ permissions: [...OPS, 'manage_org_settings'] });
+      expect(text('setting-source')).toBe('依設定：日到班 · 改設定');
+      expect(q('setting-source')?.querySelector('a')?.getAttribute('href')).toBe(
+        '/admin/settings/campuses',
+      );
     });
 
     it('T1-6 UTC：台北 12-04 00:30（UTC 還是 12-03）→ 今天是 12-04，workbench 帶 date=12-04', async () => {

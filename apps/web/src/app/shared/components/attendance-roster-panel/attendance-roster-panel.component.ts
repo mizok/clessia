@@ -1,3 +1,4 @@
+import { SettingSourceComponent } from '@shared/components/setting-source/setting-source.component';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import {
@@ -43,6 +44,7 @@ export interface RosterPanelSession {
   selector: 'app-attendance-roster-panel',
   standalone: true,
   imports: [
+    SettingSourceComponent,
     DialogFrameComponent,
     DataChipComponent,
     ButtonModule,

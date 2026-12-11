@@ -144,6 +144,10 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
     const { el, cmp, update, save } = setup(['manage_org_settings']);
     expect(el.textContent).toContain('點名方式');
     expect(el.textContent).not.toContain('沿用');
+    // 兩個選項各寫選了會怎樣（#2991）
+    const help = el.querySelector('[data-part="mode-help"]')!.textContent!;
+    expect(help).toContain('日到班：學生在門口刷一次卡，當天所有的課都算到');
+    expect(help).toContain('隨堂點名：每堂課逐一點名');
     expect((cmp as any).modeOptions.map((o: { label: string }) => o.label)).toEqual([
       '日到班',
       '隨堂點名',

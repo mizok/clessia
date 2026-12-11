@@ -135,6 +135,8 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       render([perSessionB]);
       expect(pills()).toHaveLength(0);
       expect(rows().length).toBe(7);
+      // #2991：呈現方式看分校點名方式，寫出來源
+      expect(text(el().querySelector('[data-part="mode-source"]'))).toBe('依設定：隨堂點名');
     });
 
     it('點日到班那顆：換成到班格（一天一格、沒到寫字），章右句寫「沒到 N 天：日期」', () => {
