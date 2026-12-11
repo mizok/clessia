@@ -68,9 +68,9 @@ const PAGES = [
     steps: [{ btn }],
   })),
   { role: 'admin', path: '/admin/students', name: 'admin-students-dialog-匯入', steps: [{ btn: '匯入學生與家長', onlyWide: true }] },
-  { role: 'admin', path: '/admin/dashboard', name: 'admin-nav-more', steps: [{ btn: '^更多$', onlyWide: true }] },
+  // 手機也是頂欄分頁列＋同一個「更多」面板（擁有者 12-11 晚拿掉漢堡＋抽屜），兩種寬度都掃
+  { role: 'admin', path: '/admin/dashboard', name: 'admin-nav-more', steps: [{ css: '[popovertarget="shell-more"]' }] },
   { role: 'admin', path: '/admin/dashboard', name: 'admin-campus-menu', steps: [{ css: '[popovertarget="shell-campus"]' }] },
-  { role: 'admin', path: '/admin/dashboard', name: 'admin-main-menu', steps: [{ css: '[popovertarget="shell-menu"]', onlyNarrow: true }] },
 ];
 
 const links = JSON.parse(process.env.A11Y_LINKS ?? '{}');
