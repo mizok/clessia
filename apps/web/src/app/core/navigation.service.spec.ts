@@ -228,6 +228,17 @@ describe('NavigationService —— 管理端「更多」六群', () => {
     expect(settings(true)).not.toContain('開始使用');
   });
 
+  // 二讀 G3：moreGroups 三個角色共用——多角色先當管理員讀到「未完成」，切老師後「更多」不能冒出開始使用
+  it('建置未完成但不是管理員（老師、家長）：「更多」沒有開始使用', () => {
+    for (const role of ['teacher', 'parent'] as const) {
+      TestBed.resetTestingModule();
+      const labels = setup(['*'], role, 'u1', false)
+        .moreGroups()
+        .flatMap((g) => g.items.map((i) => i.label));
+      expect(labels).not.toContain('開始使用');
+    }
+  });
+
   it('只有 view_reports：行政財務群只剩營收報表', () => {
     const nav = setup(['view_reports']);
     expect(
