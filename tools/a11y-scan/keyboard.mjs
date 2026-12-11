@@ -1,6 +1,7 @@
 // 鍵盤走查：只用鍵盤開、關、走過主選單／分校切換／帳戶／鈴鐺／對話框，並確認焦點回到觸發鈕。
 //   A11Y_LINKS=… node tools/a11y-scan/keyboard.mjs   （環境變數同 scan.mjs）
 import { chromium } from 'playwright';
+import { gotoReady } from './lib.mjs';
 
 const WEB = process.env.A11Y_WEB ?? 'http://localhost:4200';
 const API = process.env.A11Y_API ?? 'http://localhost:8787';
@@ -34,9 +35,7 @@ async function open(role, path, width = 1280) {
   );
   await ctx.addInitScript((r) => localStorage.setItem('clessia:active-role', r), role);
   const page = await ctx.newPage();
-  await page.goto(WEB + path);
-  await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(1200);
+  await gotoReady(page, WEB + path);
   return page;
 }
 

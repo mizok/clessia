@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AxeBuilder } from '@axe-core/playwright';
 import { chromium } from 'playwright';
+import { gotoReady, warmUp } from './lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = process.env.A11Y_WEB ?? 'http://localhost:4200';
@@ -50,7 +51,7 @@ const PAGES = [
     ];
   }),
   ...[
-    ['payments', '開 12 月的帳單'],
+    ['payments', '^開 \\d+ 月的帳單'],
     ['payments', '手動開一張'],
     ['payments', '記錄 .* 的收款'],
     ['courses', '新增課程'],
@@ -99,6 +100,12 @@ for (const role of new Set(PAGES.map((p) => p.role).filter(Boolean))) {
   await ctx.close();
 }
 
+await warmUp(browser, states, WEB, (ctx) =>
+  ctx.route('http://localhost:8787/**', (r) =>
+    r.continue({ url: r.request().url().replace('http://localhost:8787', API) }),
+  ),
+);
+
 const results = [];
 const lost = [];
 for (const width of WIDTHS) {
@@ -113,15 +120,13 @@ for (const width of WIDTHS) {
       await ctx.addInitScript((r) => localStorage.setItem('clessia:active-role', r), p.role);
     }
     const page = await ctx.newPage();
-    await page.goto(WEB + p.path);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(1500);
+    await gotoReady(page, WEB + p.path);
     let skipped = false;
     for (const st of p.steps ?? []) {
       if (st.onlyNarrow && width > 600) continue;
       if (st.onlyWide && width <= 600) continue;
       const loc = st.css ? page.locator(st.css) : page.getByRole('button', { name: new RegExp(st.btn) });
-      const seen = await loc.first().waitFor({ state: 'visible', timeout: 4000 }).then(() => true, () => false);
+      const seen = await loc.first().waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
       if (!seen) {
         lost.push(`${p.name}@${width}：找不到要點的 ${st.css ?? st.btn}`);
         skipped = true;

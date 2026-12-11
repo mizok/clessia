@@ -11,11 +11,12 @@ import { MultiAutocompleteA11yDirective } from './multi-autocomplete-a11y.direct
     [multiple]="true"
     [(ngModel)]="value"
     [suggestions]="[]"
+    optionLabel="name"
     ariaLabel="關聯學生"
   />`,
 })
 class HostComponent {
-  value: string[] = [];
+  value: { name: string }[] = [];
 }
 
 describe('MultiAutocompleteA11yDirective', () => {
@@ -29,5 +30,32 @@ describe('MultiAutocompleteA11yDirective', () => {
     expect(el.querySelector('.p-autocomplete-input-multiple')?.hasAttribute('aria-orientation')).toBe(false);
     const input = el.querySelector('input[role="combobox"]');
     expect(input?.getAttribute('aria-label')).toBe('關聯學生');
+  });
+
+  it('已選的 chip 與重畫之後（再選一筆）仍是 role=none，沒有孤兒 option（axe aria-required-parent）', async () => {
+    const fixture = TestBed.createComponent(HostComponent);
+    fixture.componentInstance.value = [{ name: '甲' }];
+    fixture.detectChanges();
+    await fixture.whenStable(); // ngModel 的 writeValue 是 microtask
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const el: HTMLElement = fixture.nativeElement;
+    const roles = () =>
+      [...el.querySelectorAll('.p-autocomplete-chip-item, .p-autocomplete-input-multiple')].map(
+        (n) => n.getAttribute('role'),
+      );
+    expect(el.querySelectorAll('.p-autocomplete-chip-item').length).toBe(1);
+    expect(roles().every((r) => r === 'none')).toBe(true);
+
+    fixture.componentInstance.value = [{ name: '甲' }, { name: '乙' }];
+    fixture.changeDetectorRef.markForCheck();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await new Promise((r) => setTimeout(r)); // MutationObserver 的 microtask
+    expect(el.querySelectorAll('.p-autocomplete-chip-item').length).toBe(2);
+    expect(roles().every((r) => r === 'none')).toBe(true);
+    expect(el.querySelector('[role="option"]')).toBeNull();
   });
 });

@@ -21,7 +21,10 @@ describe('watchDialogFocusReturn', () => {
   async function openAndClose(viaKeyboard: boolean, moveFocusOut = true) {
     trigger.focus();
     if (viaKeyboard) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-    else document.dispatchEvent(new Event('pointerdown'));
+    else {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' })); // 先有過鍵盤操作，才測得到滑鼠把旗標清掉
+      document.dispatchEvent(new Event('pointerdown'));
+    }
     const m = mask();
     document.body.appendChild(m);
     await tick();
@@ -36,7 +39,7 @@ describe('watchDialogFocusReturn', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('滑鼠打開的不還焦點', async () => {
+  it('滑鼠打開、滑鼠關的不還焦點', async () => {
     await openAndClose(false);
     expect(document.activeElement).toBe(document.body);
   });
@@ -73,5 +76,30 @@ describe('watchDialogFocusReturn', () => {
     (document.activeElement as HTMLElement | null)?.blur();
     await tick();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it('mask 出現前焦點就已經進了對話框（PrimeNG 先聚焦再被觀察到）：關閉後回原觸發鈕，不是對話框裡的元素', async () => {
+    trigger.focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    const m = mask();
+    document.body.appendChild(m);
+    m.querySelector<HTMLElement>('#inside')!.focus(); // 同一個 task 內，觀察回呼還沒跑
+    await tick();
+    m.remove();
+    await tick();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('鍵盤打開、滑鼠點 ✕ 關：不還焦點（滑鼠操作不搶）', async () => {
+    trigger.focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    const m = mask();
+    document.body.appendChild(m);
+    await tick();
+    m.querySelector<HTMLElement>('#inside')!.focus();
+    document.dispatchEvent(new Event('pointerdown')); // 滑鼠點 ✕
+    m.remove();
+    await tick();
+    expect(document.activeElement).toBe(document.body);
   });
 });
