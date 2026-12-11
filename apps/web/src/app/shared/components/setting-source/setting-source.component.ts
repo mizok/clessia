@@ -28,7 +28,7 @@ const TARGET: Record<SettingSourceKey, readonly [RouteObj, string | undefined]> 
     @if (canEdit()) {
       ·
       <a
-        class="font-semibold text-inherit underline underline-offset-2"
+        class="inline-flex min-h-11 items-center font-semibold text-inherit underline underline-offset-2 wide:min-h-0"
         [routerLink]="target()[0].absolutePath"
         [fragment]="target()[1]"
         >改設定</a
