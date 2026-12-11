@@ -26,8 +26,50 @@ const PAGES = [
   { role: 'admin', path: '/admin/students', name: 'admin-students' },
   { role: 'admin', path: '/admin/payments', name: 'admin-billing' },
   { role: 'admin', path: '/admin/sessions', name: 'admin-schedule' },
+  { role: 'admin', path: '/admin/enrollments', name: 'admin-enrollments' },
+  { role: 'admin', path: '/admin/parents', name: 'admin-parents' },
+  { role: 'admin', path: '/admin/courses', name: 'admin-courses' },
+  { role: 'admin', path: '/admin/fee-templates', name: 'admin-fee-templates' },
+  { role: 'admin', path: '/admin/staff', name: 'admin-staff' },
+  { role: 'admin', path: '/admin/settings/setup', name: 'admin-setup' },
+  { role: 'admin', path: '/admin/notifications', name: 'admin-notifications' },
   { role: 'teacher', path: '/teacher/schedule', name: 'teacher-schedule' },
+  { role: 'teacher', path: '/teacher/students', name: 'teacher-students' },
+  { role: 'teacher', path: '/teacher/notifications', name: 'teacher-notifications' },
   { role: 'parent', path: '/parent/dashboard', name: 'parent-home' },
+  { role: 'parent', path: '/parent/schedule', name: 'parent-schedule' },
+  { role: 'parent', path: '/parent/attendance', name: 'parent-attendance' },
+  { role: 'parent', path: '/parent/contact-book', name: 'parent-contact-book' },
+  { role: 'parent', path: '/parent/notifications', name: 'parent-notifications' },
+  // 開啟狀態：steps 依序點（css 選擇器或按鈕名稱 regex），找不到就報錯，不會安靜掃到關著的畫面
+  ...['admin', 'teacher', 'parent'].flatMap((role) => {
+    const path = role === 'teacher' ? '/teacher/schedule' : `/${role}/dashboard`; // 老師的首頁是課表
+    return [
+      { role, path, name: `${role}-account-menu`, steps: [{ css: '[popovertarget="shell-account"]' }] },
+      { role, path, name: `${role}-bell`, steps: [{ css: '[data-part="bell"]' }], expectPath: `/${role}/notifications` },
+    ];
+  }),
+  ...[
+    ['payments', '開 12 月的帳單'],
+    ['payments', '手動開一張'],
+    ['payments', '記錄 .* 的收款'],
+    ['courses', '新增課程'],
+    ['fee-templates', '新增價目表'],
+    ['staff', '新增人員'],
+    ['parents', '新增家長'],
+    ['enrollments', '直接報名'],
+    ['courses', '操作紀錄'],
+    ['students', '篩選：全部'],
+  ].map(([page, btn]) => ({
+    role: 'admin',
+    path: `/admin/${page}`,
+    name: `admin-${page}-dialog-${btn.slice(0, 6)}`,
+    steps: [{ btn }],
+  })),
+  { role: 'admin', path: '/admin/students', name: 'admin-students-dialog-匯入', steps: [{ btn: '匯入學生與家長', onlyWide: true }] },
+  { role: 'admin', path: '/admin/dashboard', name: 'admin-nav-group', steps: [{ btn: '^帳務$', onlyWide: true }] },
+  { role: 'admin', path: '/admin/dashboard', name: 'admin-campus-menu', steps: [{ css: '[popovertarget="shell-campus"]' }] },
+  { role: 'admin', path: '/admin/dashboard', name: 'admin-main-menu', steps: [{ css: '[popovertarget="shell-menu"]', onlyNarrow: true }] },
 ];
 
 const links = JSON.parse(process.env.A11Y_LINKS ?? '{}');
@@ -58,6 +100,7 @@ for (const role of new Set(PAGES.map((p) => p.role).filter(Boolean))) {
 }
 
 const results = [];
+const lost = [];
 for (const width of WIDTHS) {
   for (const p of PAGES) {
     const ctx = p.role
@@ -73,8 +116,29 @@ for (const width of WIDTHS) {
     await page.goto(WEB + p.path);
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(1500);
-    if (new URL(page.url()).pathname !== p.path)
-      throw new Error(`${p.name} 被導到 ${page.url()}（登入態失效或路由改了）`);
+    let skipped = false;
+    for (const st of p.steps ?? []) {
+      if (st.onlyNarrow && width > 600) continue;
+      if (st.onlyWide && width <= 600) continue;
+      const loc = st.css ? page.locator(st.css) : page.getByRole('button', { name: new RegExp(st.btn) });
+      const seen = await loc.first().waitFor({ state: 'visible', timeout: 4000 }).then(() => true, () => false);
+      if (!seen) {
+        lost.push(`${p.name}@${width}：找不到要點的 ${st.css ?? st.btn}`);
+        skipped = true;
+        break;
+      }
+      await loc.first().click();
+      await page.waitForTimeout(800);
+    }
+    if (skipped) {
+      await ctx.close();
+      continue;
+    }
+    if (new URL(page.url()).pathname !== (p.expectPath ?? p.path)) {
+      lost.push(`${p.name} 被導到 ${page.url()}`);
+      await ctx.close();
+      continue;
+    }
     const { violations } = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
       .analyze();
@@ -93,6 +157,10 @@ for (const width of WIDTHS) {
 }
 await browser.close();
 
+if (lost.length) {
+  console.error('✘ 登入態失效或路由改了：\n  ' + lost.join('\n  '));
+  process.exitCode = 1;
+}
 mkdirSync(OUT, { recursive: true });
 writeFileSync(join(OUT, 'report.json'), JSON.stringify(results, null, 1));
 

@@ -1,3 +1,4 @@
+import { MultiAutocompleteA11yDirective } from '@shared/directives/multi-autocomplete-a11y.directive';
 import {
   Component,
   DestroyRef,
@@ -62,6 +63,7 @@ export interface ParentFormPrefill {
   imports: [
     FormsModule,
     AutoCompleteModule,
+    MultiAutocompleteA11yDirective,
     DialogFrameComponent,
     SelectFieldComponent,
     BatchPlanFieldsComponent,

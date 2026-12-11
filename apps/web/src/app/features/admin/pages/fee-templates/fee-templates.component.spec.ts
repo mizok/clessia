@@ -738,6 +738,16 @@ describe('FeeTemplatesComponent', () => {
       expect(selected?.textContent?.trim()).toBe('收費期間');
     });
 
+    it('每個分頁的 aria-controls 都指到頁面上真的有的面板（axe aria-valid-attr-value）', () => {
+      fixture.detectChanges();
+      const tabs = [...host().querySelectorAll<HTMLElement>('[role="tab"]')];
+      expect(tabs.map((t) => t.textContent?.trim())).toEqual(['價目表', '收費期間']);
+      for (const t of tabs) {
+        const panel = host().querySelector(`#${t.getAttribute('aria-controls')}`);
+        expect(panel?.getAttribute('role')).toBe('tabpanel');
+      }
+    });
+
     it('點分頁改網址（?tab=periods；回價目表拿掉參數），不另開歷史紀錄', () => {
       const router = TestBed.inject(Router);
       const nav = vi.spyOn(router, 'navigate').mockResolvedValue(true);
