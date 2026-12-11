@@ -78,7 +78,13 @@ const AREAS = [
     pages: ['admin/students', 'teacher/students'],
     // contact-logs：聯絡紀錄（#1314 D2）—— 學生檔案的時間軸與儀表板「已聯絡」都吃它
     routes: ['students', 'contact-logs'],
-    specs: ['admin/student-affairs/students.md', 'teacher/students.md', 'student/home.md'],
+    // global-search：頂欄全站搜尋（第 7 線④）跨五類，但起點與最大宗是找學生，歸這區
+    specs: [
+      'admin/student-affairs/students.md',
+      'teacher/students.md',
+      'student/home.md',
+      'admin/global-search.md',
+    ],
   },
   {
     name: '家長',

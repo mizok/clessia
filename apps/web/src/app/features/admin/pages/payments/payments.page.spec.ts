@@ -4,7 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { Popover } from 'primeng/popover';
 import { format } from 'date-fns';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { NEVER, type Observable, Subject, map, of, throwError } from 'rxjs';
 import { beforeAll, vi } from 'vitest';
 
@@ -283,6 +283,40 @@ describe('PaymentsPage', () => {
 
     expect(f.componentInstance['listFilter']()).toBe('overdue');
     expect(invoices.list).toHaveBeenCalledWith(expect.objectContaining({ overdue: true }));
+  });
+
+  // 全站搜尋點帳單（易用性第 7 線④）帶 ?invoice= 進來：直接開那張的詳情
+  it('?invoice=<id> 一進頁就讀那張、打開詳情；讀不到就停在列表', () => {
+    const f = TestBed.createComponent(PaymentsPage);
+    f.componentRef.setInput('page', { label: '繳費紀錄' });
+    f.componentRef.setInput('invoice', 'inv-9');
+    const nav = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const open = vi.fn();
+    (f.componentInstance as unknown as { openDetail: typeof open }).openDetail = open;
+    invoices.get.mockReturnValue(of({ data: invoice({ id: 'inv-9' }) }));
+
+    f.detectChanges();
+
+    expect(invoices.get).toHaveBeenCalledWith('inv-9');
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: 'inv-9' }));
+    // 開完就把參數拿掉（replaceUrl），重新整理不會再開一次
+    expect(nav).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: { invoice: null },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      }),
+    );
+
+    const g = TestBed.createComponent(PaymentsPage);
+    g.componentRef.setInput('page', { label: '繳費紀錄' });
+    g.componentRef.setInput('invoice', 'gone');
+    const open2 = vi.fn();
+    (g.componentInstance as unknown as { openDetail: typeof open2 }).openDetail = open2;
+    invoices.get.mockReturnValue(throwError(() => new Error('404')));
+    g.detectChanges();
+    expect(open2).not.toHaveBeenCalled();
   });
 
   it('?due= 不認得的值忽略，不是亂套', () => {

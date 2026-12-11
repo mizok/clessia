@@ -1,8 +1,20 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
+import { signal } from '@angular/core';
 import { StudentsService, type Student } from '@core/students.service';
-import { GlobalSearchComponent, formatPhone, toSearchTerm } from './global-search.component';
+import { ParentsService } from '@core/parents.service';
+import { InvoicesService } from '@core/invoices.service';
+import { ClassesService } from '@core/classes.service';
+import { CoursesService } from '@core/courses.service';
+import { AuthService } from '@core/auth.service';
+import {
+  GlobalSearchComponent,
+  formatPhone,
+  groupHits,
+  toSearchTerm,
+  type SearchHit,
+} from './global-search.component';
 
 describe('toSearchTerm / formatPhone', () => {
   it('電話樣子的輸入收成純數字；名字照原樣（去頭尾空白）', () => {
@@ -17,10 +29,38 @@ describe('toSearchTerm / formatPhone', () => {
   });
 });
 
+describe('groupHits（易用性第 7 線④）', () => {
+  const hit = (kind: SearchHit['kind'], id: string): SearchHit => ({
+    kind,
+    id,
+    title: id,
+    sub: '',
+    link: ['/x'],
+  });
+  it('依 學生／家長／帳單／班級／課程 排組，沒命中的類不出現，讀不到的類另外列', () => {
+    const r = groupHits({
+      course: [hit('course', 'c1')],
+      student: [hit('student', 's1')],
+      parent: [],
+      class: null,
+    });
+    expect(r.groups.map((g) => [g.label, g.hits.map((h) => h.id)])).toEqual([
+      ['學生', ['s1']],
+      ['課程', ['c1']],
+    ]);
+    expect(r.failed).toEqual(['class']);
+  });
+});
+
 describe('GlobalSearchComponent', () => {
   let fixture: ComponentFixture<GlobalSearchComponent>;
   let el: HTMLElement;
   const list = vi.fn();
+  const parents = vi.fn();
+  const invoices = vi.fn();
+  const classes = vi.fn();
+  const courses = vi.fn();
+  let permissions: string[] = [];
   const student = (id: string, name: string, extra: Partial<Student> = {}) =>
     ({
       id,
@@ -33,12 +73,29 @@ describe('GlobalSearchComponent', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    permissions = [];
     list
       .mockReset()
       .mockReturnValue(of({ data: [student('s1', '王小明'), student('s2', '王大明')] }));
+    for (const f of [parents, invoices, classes, courses])
+      f.mockReset().mockReturnValue(of({ data: [] }));
     TestBed.configureTestingModule({
       imports: [GlobalSearchComponent],
-      providers: [provideRouter([]), { provide: StudentsService, useValue: { list } }],
+      providers: [
+        provideRouter([]),
+        { provide: StudentsService, useValue: { list } },
+        { provide: ParentsService, useValue: { list: parents } },
+        { provide: InvoicesService, useValue: { list: invoices } },
+        { provide: ClassesService, useValue: { list: classes } },
+        { provide: CoursesService, useValue: { list: courses } },
+        {
+          provide: AuthService,
+          useValue: {
+            activeRole: signal('admin'),
+            hasPermission: (p: string) => permissions.includes(p),
+          },
+        },
+      ],
     });
     fixture = TestBed.createComponent(GlobalSearchComponent);
     el = fixture.nativeElement;
@@ -68,11 +125,11 @@ describe('GlobalSearchComponent', () => {
   };
 
   it('空白時提示怎麼搜，不打 API', () => {
-    expect(el.textContent).toContain('打學生名字，或家長電話的後四碼');
+    expect(el.textContent).toContain('打學生或家長名字、家長電話後四碼、帳單編號、班名或課程名');
     expect(list).not.toHaveBeenCalled();
   });
 
-  it('停手 250ms 才查一次（最多 6 筆）；電話去掉 - 再送', () => {
+  it('停手 250ms 才查一次（每類最多 4 筆）；電話去掉 - 再送', () => {
     // signal → observable 要經過一次變更偵測（真的瀏覽器裡每個事件後都會有）
     head().value = '0912';
     head().dispatchEvent(new Event('input'));
@@ -83,7 +140,12 @@ describe('GlobalSearchComponent', () => {
     fixture.detectChanges();
     vi.advanceTimersByTime(250);
     expect(list).toHaveBeenCalledTimes(1);
-    expect(list).toHaveBeenCalledWith({ search: '0912345', page: 1, pageSize: 6 });
+    expect(list).toHaveBeenCalledWith({ search: '0912345', page: 1, pageSize: 4 });
+    expect(parents).toHaveBeenCalledWith({ search: '0912345', page: 1, pageSize: 4 });
+    expect(classes).toHaveBeenCalledWith({ search: '0912345', page: 1, pageSize: 4 });
+    expect(courses).toHaveBeenCalledWith({ search: '0912345', page: 1, pageSize: 4 });
+    // 沒有 manage_finance：帳單不查（API 必 403）
+    expect(invoices).not.toHaveBeenCalled();
   });
 
   it('結果：學生名＋主要家長與電話', () => {
@@ -102,7 +164,7 @@ describe('GlobalSearchComponent', () => {
     key('ArrowDown');
     expect(head().getAttribute('aria-activedescendant')).toBe('global-search-opt-1');
     key('Enter');
-    expect(nav).toHaveBeenCalledWith(['/admin/students', 's2']);
+    expect(nav).toHaveBeenCalledWith(['/admin/students', 's2'], { queryParams: undefined });
     expect(head().value).toBe('');
   });
 
@@ -110,9 +172,87 @@ describe('GlobalSearchComponent', () => {
     list.mockReturnValueOnce(of({ data: [] }));
     type('趙');
     expect(el.textContent).toContain('找不到「趙」');
-    list.mockReturnValueOnce(throwError(() => new Error('x')));
+    for (const f of [list, parents, classes, courses])
+      f.mockReturnValueOnce(throwError(() => new Error('x')));
     type('錢');
-    expect(el.textContent).toContain('可能是連線問題');
+    expect(el.textContent).toContain('沒有搜到，可能是連線問題。再打一次試試。');
+  });
+
+  it('依類型分組：組名、每組的項目與連結；鍵盤上下跨組走，Enter 帶 queryParams 導過去', () => {
+    permissions = ['manage_finance'];
+    parents.mockReturnValue(of({ data: [{ id: 'p1', name: '王媽', phone: '0912345678' }] }));
+    invoices.mockReturnValue(
+      of({
+        data: [
+          { id: 'i1', invoiceNo: 'INV-王-001', studentName: '王小明', total: 4800 },
+          // search 也比學生姓名：編號沒中的那張不列（名字找人在學生組）
+          { id: 'i2', invoiceNo: 'INV-0002', studentName: '王大明', total: 100 },
+        ],
+      }),
+    );
+    classes.mockReturnValue(
+      of({
+        data: [
+          {
+            id: 'k1',
+            name: '王牌數學班',
+            courseId: 'c1',
+            courseName: '國二數學',
+            campusName: '景美分校',
+          },
+        ],
+      }),
+    );
+    courses.mockReturnValue(
+      of({ data: [{ id: 'c1', name: '王牌數學', subjectName: '數學', campusName: '景美分校' }] }),
+    );
+    const router = TestBed.inject(Router);
+    const nav = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    type('王');
+
+    const groups = [...el.querySelectorAll('[role="group"]')];
+    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual([
+      '學生',
+      '家長',
+      '帳單',
+      '班級',
+      '課程',
+    ]);
+    const hrefs = [...el.querySelectorAll('[role="option"]')].map((a) => a.getAttribute('href'));
+    expect(hrefs).toEqual([
+      '/admin/students/s1',
+      '/admin/students/s2',
+      '/admin/parents?open=p1',
+      '/admin/payments?invoice=i1',
+      '/admin/courses/c1/classes/k1',
+      '/admin/courses?search=%E7%8E%8B%E7%89%8C%E6%95%B8%E5%AD%B8',
+    ]);
+    expect(groups[2].textContent).toContain('王小明 · NT$ 4,800');
+    expect(groups[3].textContent).toContain('國二數學 · 景美分校');
+
+    // ↓ 三次：學生 2 → 家長 → 帳單（跨組）
+    key('ArrowDown');
+    key('ArrowDown');
+    key('ArrowDown');
+    expect(head().getAttribute('aria-activedescendant')).toBe('global-search-opt-3');
+    // 跨組：id 不重複、只有帳單組第一筆被選，activedescendant 指的就是它
+    const opts = [...el.querySelectorAll('[role="option"]')];
+    expect(new Set(opts.map((o) => o.id)).size).toBe(opts.length);
+    const selected = opts.filter((o) => o.getAttribute('aria-selected') === 'true');
+    expect(selected).toHaveLength(1);
+    expect(selected[0].id).toBe(head().getAttribute('aria-activedescendant'));
+    expect(groups[2].contains(selected[0])).toBe(true);
+    key('Enter');
+    expect(nav).toHaveBeenCalledWith(['/admin/payments'], { queryParams: { invoice: 'i1' } });
+  });
+
+  it('只有一類讀不到：其他類照列，另外寫哪一類沒搜到', () => {
+    classes.mockReturnValueOnce(throwError(() => new Error('x')));
+    type('王');
+    expect(el.querySelectorAll('[role="option"]')).toHaveLength(2);
+    expect(el.querySelector('[data-part="partial-failed"]')?.textContent?.trim()).toBe(
+      '班級沒有搜到，可能是連線問題。再打一次試試。',
+    );
   });
 
   /** #1314 殼層：A6 `.top__search` 高 34、input 預設 padding 1px 2px；手機鈕 44px 方形、padding 6、無 hover 底 */
@@ -124,7 +264,7 @@ describe('GlobalSearchComponent', () => {
     expect(cls(label)).toContain('wide:flex');
     expect(cls(head())).toContain('px-0.5');
     expect(cls(head())).toContain('py-px');
-    const btn = el.querySelector('button[aria-label="搜尋學生"]')!;
+    const btn = el.querySelector('button[aria-label="全站搜尋"]')!;
     for (const c of ['size-11', 'rounded-none', 'p-1.5', 'wide:hidden'])
       expect(cls(btn)).toContain(c);
     expect(cls(btn).some((c) => c.includes('hover:bg'))).toBe(false);

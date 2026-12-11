@@ -33,7 +33,7 @@ import {
   switchMap,
 } from 'rxjs';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { LeaveStreaksService } from '@core/leave-streaks.service';
 import { FormsModule } from '@angular/forms';
 
@@ -219,8 +219,11 @@ export class PaymentsPage implements OnInit {
   readonly periodId = input<string | undefined>();
   /** `?billingRun=month&month=yyyy-MM`（餐費頁月摘要）：預選那個月 */
   readonly month = input<string | undefined>();
+  /** 全站搜尋點帳單帶過來的 `?invoice=<id>`（易用性第 7 線④）：直接開那張的詳情；讀不到就停在列表 */
+  readonly invoice = input<string | undefined>();
 
   private readonly service = inject(InvoicesService);
+  private readonly router = inject(Router);
   /** 重抓的資料平滑換上；帳本變動造成的重抓帶 rows（#1641 5b） */
   private readonly viewTransition = injectViewTransition();
   private reloadRows = false;
@@ -747,6 +750,19 @@ export class PaymentsPage implements OnInit {
     }
     if (this.billingRun() === 'period') {
       this.openBillingRun({ mode: 'period', periodId: this.periodId() });
+    }
+    const invoiceId = this.invoice();
+    if (invoiceId) {
+      // 打開後把參數拿掉，重新整理不會再開一次（同家長頁的 `?open=`）
+      void this.router.navigate([], {
+        queryParams: { invoice: null },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      });
+      this.service
+        .get(invoiceId)
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({ next: (res) => this.openDetail(res.data), error: () => {} });
     }
     // 第一輪請求等分校清單（建構子裡那條），這裡不發
   }
