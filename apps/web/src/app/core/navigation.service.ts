@@ -1,7 +1,10 @@
-import { Injectable, computed, inject } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import { AuthService, type UserRole } from './auth.service';
 import { NavigationGroup } from './smart-enums/navigation-group';
 import { RoutesCatalog, type RouteObj } from './smart-enums/routes-catalog';
+
+/** 常用頁最多幾個（易用性第 7 線⑤） */
+export const MAX_PINS = 5;
 
 export interface NavItem {
   readonly label: string;
@@ -173,6 +176,53 @@ export class NavigationService {
         .map(([r, label]) => ({ label, icon: r.icon, route: r.absolutePath })),
     })).filter((g) => g.items.length > 0);
   });
+
+  /** 常用頁釘選（易用性第 7 線⑤）：存 localStorage、依使用者分開；每次讀寫後 bump 讓 computed 重讀 */
+  private readonly pinVersion = signal(0);
+  private readonly pinKey = computed(() => {
+    const id = this.auth.user()?.id;
+    return id ? `clessia.pins.${id}` : null;
+  });
+  private readonly pinnedRoutes = computed<string[]>(() => {
+    this.pinVersion();
+    const key = this.pinKey();
+    if (!key) return [];
+    try {
+      const v: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+
+  /** 釘選的頁，照釘的順序；只列四群裡還看得到的（權限拿掉了就不出現） */
+  readonly pinned = computed<NavItem[]>(() => {
+    const visible = new Map(this.menuGroups().flatMap((g) => g.items.map((i) => [i.route, i])));
+    return this.pinnedRoutes().flatMap((r) => visible.get(r) ?? []);
+  });
+  readonly pinsFull = computed(() => this.pinned().length >= MAX_PINS);
+
+  isPinned(route: string): boolean {
+    return this.pinned().some((i) => i.route === route);
+  }
+
+  /** 釘上或拿掉；已滿 5 個時釘不上（鈕本來就 disabled，這裡再擋一次） */
+  togglePin(route: string): void {
+    const key = this.pinKey();
+    if (!key) return;
+    const cur = this.pinned().map((i) => i.route);
+    const next = cur.includes(route)
+      ? cur.filter((r) => r !== route)
+      : cur.length >= MAX_PINS
+        ? cur
+        : [...cur, route];
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // ponytail: 無痕模式寫不進就算了，這次 session 不記
+    }
+    this.pinVersion.update((v) => v + 1);
+  }
 
   /** 字標連到哪：頂欄第一項，管理員是儀表板 */
   readonly homeRoute = computed(

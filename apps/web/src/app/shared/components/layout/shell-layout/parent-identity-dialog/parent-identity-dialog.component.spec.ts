@@ -39,8 +39,7 @@ describe('ParentIdentityDialogComponent', () => {
     fixture.detectChanges();
     return { fixture, el: fixture.nativeElement as HTMLElement };
   }
-  const value = (el: HTMLElement, id: string) =>
-    el.querySelector<HTMLInputElement>(`#${id}`);
+  const value = (el: HTMLElement, id: string) => el.querySelector<HTMLInputElement>(`#${id}`);
 
   it('有手機：說明、姓名與手機唯讀、按「開啟」→ 呼叫一次、toast「家長身分已開啟」、交回 opened', async () => {
     const { el } = setup('0912345678');
@@ -79,7 +78,10 @@ describe('ParentIdentityDialogComponent', () => {
   it('API 失敗：顯示後端的原因、對話框不關，可以再按', async () => {
     const { el } = setup('0912345678');
     openParentIdentity.mockRejectedValue(
-      new HttpErrorResponse({ status: 400, error: { error: '人員資料還沒有手機，先到帳號設定補上' } }),
+      new HttpErrorResponse({
+        status: 400,
+        error: { error: '人員資料還沒有手機，先到帳號設定補上' },
+      }),
     );
     const confirm = el.querySelector<HTMLButtonElement>('[data-testid="parent-identity-confirm"]')!;
 
@@ -87,7 +89,10 @@ describe('ParentIdentityDialogComponent', () => {
     await new Promise((r) => setTimeout(r));
 
     expect(add).toHaveBeenCalledWith(
-      expect.objectContaining({ severity: 'error', detail: '人員資料還沒有手機，先到帳號設定補上' }),
+      expect.objectContaining({
+        severity: 'error',
+        detail: '人員資料還沒有手機，先到帳號設定補上',
+      }),
     );
     expect(close).not.toHaveBeenCalled();
     confirm.click();

@@ -1,4 +1,12 @@
-import { Component, HostListener, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  HostListener,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -57,6 +65,7 @@ const WIDE = '(min-width: 861px)';
 export class ShellLayoutComponent {
   public readonly auth = inject(AuthService);
   protected readonly nav = inject(NavigationService);
+  private readonly injector = inject(Injector);
   protected readonly campus = inject(CampusContextService);
   protected readonly badge = inject(InboxBadgeService);
   private readonly dialogService = inject(DialogService);
@@ -173,6 +182,26 @@ export class ShellLayoutComponent {
     if (!open) return;
     // 主選單抽屜只在手機出現，位置是 CSS 的底部抽屜
     if (which === 'menu') return;
+    this.anchor(pop, which);
+  }
+
+  /**
+   * 常用頁釘選（易用性第 7 線⑤）。在群下拉裡釘：常用連結插在群鈕前面、群鈕往右移，
+   * 開著的下拉要在下一次渲染後重新貼著它的鈕，不然會留在原地、指著別的群。
+   */
+  protected togglePin(route: string, popId?: string) {
+    this.nav.togglePin(route);
+    if (!popId) return;
+    afterNextRender(
+      () => {
+        const pop = document.getElementById(popId);
+        if (pop?.matches(':popover-open')) this.anchor(pop, 'group');
+      },
+      { injector: this.injector },
+    );
+  }
+
+  private anchor(pop: HTMLElement, which: 'more' | 'account' | 'campus' | 'group') {
     pop.removeAttribute('style');
     if (which === 'account' && !window.matchMedia(WIDE).matches) return;
     const opener = document.querySelector(`[popovertarget="${pop.id}"]`);

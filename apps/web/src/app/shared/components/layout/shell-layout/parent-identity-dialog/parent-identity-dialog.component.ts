@@ -35,7 +35,8 @@ export class ParentIdentityDialogComponent {
       this.messages.add({ severity: 'success', summary: '家長身分已開啟' });
       this.close('opened');
     } catch (err) {
-      const server = err instanceof HttpErrorResponse ? (err.error?.error as string | undefined) : undefined;
+      const server =
+        err instanceof HttpErrorResponse ? (err.error?.error as string | undefined) : undefined;
       this.messages.add({
         severity: 'error',
         summary: '家長身分沒有開啟',

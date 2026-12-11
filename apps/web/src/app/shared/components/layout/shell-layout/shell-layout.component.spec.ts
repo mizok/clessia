@@ -45,7 +45,16 @@ const item = (label: string, route: string) => ({ label, route, icon: '' });
 
 /** 管理端四群的替身；預設空（老師、家長那種），四群的測試自己塞 */
 let stubGroups: { label: string; items: ReturnType<typeof item>[] }[] = [];
-afterEach(() => (stubGroups = []));
+/** 常用頁釘選（易用性第 7 線⑤）的替身 */
+let stubPinned: ReturnType<typeof item>[] = [];
+let stubPinsFull = false;
+const togglePin = vi.fn();
+afterEach(() => {
+  stubGroups = [];
+  stubPinned = [];
+  stubPinsFull = false;
+  togglePin.mockReset();
+});
 
 async function setup(
   roles: UserRole[],
@@ -74,6 +83,10 @@ async function setup(
             more ? [{ label: '課務管理', items: [item('課務異動', '/admin/changes')] }] : [],
           ),
           menuGroups: signal(stubGroups),
+          pinned: signal(stubPinned),
+          pinsFull: signal(stubPinsFull),
+          isPinned: (r: string) => stubPinned.some((i) => i.route === r),
+          togglePin,
           homeRoute: signal('/admin/dashboard'),
           notificationsRoute: signal(
             bell.route === undefined ? `/${activeRole}/notifications` : bell.route,
@@ -190,6 +203,66 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
         '/admin/leave',
       ]);
       expect(el.querySelector('#shell-group-1')?.textContent).toContain('帳單');
+    });
+
+    it('常用頁：桌機排在群鈕前面、手機抽屜最上面一段「常用」', async () => {
+      stubGroups = groups();
+      stubPinned = [item('帳單', '/admin/payments'), item('請假', '/admin/leave')];
+      const { el } = await setup(['admin'], 'admin', false);
+      const nav = el.querySelector('nav[aria-label="主要導覽"]')!;
+      const order = Array.from(nav.querySelectorAll('a[data-part="pinned"], button')).map((e) =>
+        e.textContent?.trim(),
+      );
+      expect(order).toEqual(['帳單', '請假', '今天', '帳務']);
+      const first = el.querySelector('#shell-menu section')!;
+      expect(first.getAttribute('aria-label')).toBe('常用');
+      expect(Array.from(first.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+        '/admin/payments',
+        '/admin/leave',
+      ]);
+    });
+
+    it('沒釘任何頁：頂欄沒有常用連結、抽屜沒有常用段', async () => {
+      stubGroups = groups();
+      const { el } = await setup(['admin'], 'admin', false);
+      expect(el.querySelector('a[data-part="pinned"]')).toBeNull();
+      expect(el.querySelector('#shell-menu section[aria-label="常用"]')).toBeNull();
+    });
+
+    it('群下拉與抽屜每項一顆圖釘：aria-pressed＝有沒有釘，按了就釘／拿掉那一頁', async () => {
+      stubGroups = groups();
+      stubPinned = [item('請假', '/admin/leave')];
+      const { el } = await setup(['admin'], 'admin', false);
+      const pins = Array.from(
+        el.querySelectorAll<HTMLButtonElement>('#shell-group-0 [data-part="pin"]'),
+      );
+      expect(
+        pins.map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed')]),
+      ).toEqual([
+        ['釘到常用：儀表板', 'false'],
+        ['釘到常用：請假', 'true'],
+      ]);
+      pins[0].click();
+      expect(togglePin).toHaveBeenCalledWith('/admin/dashboard');
+      const drawerPins = el.querySelectorAll<HTMLButtonElement>('#shell-menu [data-part="pin"]');
+      expect(drawerPins).toHaveLength(3);
+      drawerPins[2].click();
+      expect(togglePin).toHaveBeenLastCalledWith('/admin/payments');
+    });
+
+    it('已滿 5 個：沒釘的圖釘鈕停用、已釘的還能拿掉，並寫出上限', async () => {
+      stubGroups = groups();
+      stubPinned = [item('請假', '/admin/leave')];
+      stubPinsFull = true;
+      const { el } = await setup(['admin'], 'admin', false);
+      const pins = Array.from(
+        el.querySelectorAll<HTMLButtonElement>('#shell-group-0 [data-part="pin"]'),
+      );
+      expect(pins.map((b) => b.disabled)).toEqual([true, false]);
+      expect(el.querySelector('#shell-group-0')?.textContent).toContain(
+        '常用最多 5 個，拿掉一個才能再釘。',
+      );
+      expect(el.querySelector('#shell-menu')?.textContent).toContain('常用最多 5 個');
     });
 
     it('手機抽屜：主選單鈕＋抽屜裡四群各一段（段名＝群名）', async () => {
