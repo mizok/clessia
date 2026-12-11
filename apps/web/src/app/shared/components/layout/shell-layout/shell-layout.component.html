@@ -9,18 +9,6 @@
     <div
       class="page-wrap flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1.5 wide:h-14 wide:flex-nowrap wide:gap-x-8 wide:pt-0"
     >
-      <!-- 管理端手機的主選單：直達四頁＋「更多」六群都收進抽屜，鈕在字標前；桌機是直達四頁＋一顆「更多」（擁有者 12-11） -->
-      @if (nav.menuGroups().length > 0) {
-        <button
-          class="-ml-2 inline-grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-300 hover:bg-zinc-800 hover:text-white aria-expanded:bg-zinc-800 aria-expanded:text-white wide:hidden"
-          type="button"
-          popovertarget="shell-menu"
-          aria-label="主選單"
-          [attr.aria-expanded]="menuOpen()"
-        >
-          <i class="pi pi-bars text-[18px]" aria-hidden="true"></i>
-        </button>
-      }
       <a
         class="inline-flex min-h-11 shrink-0 items-center gap-2 text-[20px] leading-none font-bold tracking-[-0.04em] text-white no-underline max-wide:my-[-11px] wide:min-h-0 wide:gap-2.5 wide:text-[24px]"
         [routerLink]="nav.homeRoute()"
@@ -28,9 +16,8 @@
       >
 
       <nav
-        class="order-3 flex w-full items-center gap-5 max-wide:data-grouped:hidden overflow-x-auto [scrollbar-width:none] max-wide:bg-white max-wide:shadow-[0_0_0_2000px_#fff] max-wide:[clip-path:inset(0_-2000px)] max-wide:[&_:focus-visible]:-outline-offset-2 max-wide:[&_:focus-visible]:outline-zinc-900 wide:order-none wide:w-auto wide:overflow-visible"
+        class="order-3 flex w-full items-center gap-5 overflow-x-auto [scrollbar-width:none] max-wide:bg-white max-wide:shadow-[0_0_0_2000px_#fff] max-wide:[clip-path:inset(0_-2000px)] max-wide:[&_:focus-visible]:-outline-offset-2 max-wide:[&_:focus-visible]:outline-zinc-900 wide:order-none wide:w-auto wide:overflow-visible"
         aria-label="主要導覽"
-        [attr.data-grouped]="nav.menuGroups().length > 0 || null"
       >
         @for (item of nav.topItems(); track item.route) {
           <a
@@ -167,7 +154,8 @@
   </div>
 </div>
 
-<!-- 「更多」：照產品選單分組（NavigationService.moreGroups；管理員是六群 3×2、上面一段「最近去過」，擁有者 12-11）。原生 popover：點外面、Esc 自動關。
+<!-- 「更多」：照產品選單分組（NavigationService.moreGroups；管理員是六群 3×2、上面一段「最近去過」，擁有者 12-11）。
+     手機跟桌機同一個面板：頂欄下一列分頁「儀表板 學生 課表 帳單 更多▾」（擁有者 12-11 晚：拿掉漢堡＋底部抽屜，回到這一波之前）。原生 popover：點外面、Esc 自動關。
      #1701：手機是兩欄**流排**（分組各自往下長，不是一列兩組對齊），最大高度與捲動由 onPopoverToggle 設；
      還有東西在下面時底部淡出（data-more-below），到底就消失 -->
 @if (moreSections().length > 0) {
@@ -233,68 +221,6 @@
         }
       </div>
     </div>
-  </div>
-}
-
-<!-- 管理端主選單（手機）：底部抽屜；直達四頁在上（沒有段名），「最近去過」、「更多」六群在下 -->
-@if (nav.menuGroups().length > 0) {
-  <div
-    class="overlay-motion overlay-motion--from-bottom-narrow m-0 inset-x-0 top-auto bottom-0 max-h-[calc(100%-48px)] w-full max-w-none overflow-y-auto rounded-none rounded-t-xl border-0 bg-(--sheet-bg) px-3 pb-6 text-zinc-900 backdrop:bg-zinc-900/40"
-    id="shell-menu"
-    popover
-    aria-label="主選單"
-    (toggle)="onPopoverToggle($event, 'menu')"
-  >
-    <div class="mx-auto my-2 h-1 w-9 rounded-full bg-zinc-300" aria-hidden="true"></div>
-    <div class="grid grid-cols-2 rounded-md bg-white px-1.5 py-2" data-part="direct">
-      @for (item of nav.topItems(); track item.route) {
-        <a
-          class="flex min-h-12 items-center rounded-sm px-1.5 text-[16px] leading-[1.5] font-medium text-zinc-900 no-underline hover:bg-zinc-100 aria-[current=page]:font-semibold"
-          [routerLink]="item.route"
-          routerLinkActive
-          ariaCurrentWhenActive="page"
-          (click)="hide('shell-menu')"
-          >{{ item.label }}</a
-        >
-      }
-    </div>
-    @if (nav.recent().length > 0) {
-      <section class="mt-2 rounded-md bg-white px-1.5 py-2" aria-label="最近去過">
-        <h3 class="m-0 px-1.5 py-1 text-md font-bold tracking-[0.04em] text-zinc-800">最近去過</h3>
-        <div class="grid grid-cols-2">
-          @for (item of nav.recent(); track item.route) {
-            <a
-              class="flex min-h-12 items-center rounded-sm px-1.5 text-[16px] leading-[1.5] text-zinc-900 no-underline hover:bg-zinc-100 aria-[current=page]:font-semibold"
-              data-part="recent"
-              [routerLink]="item.route"
-              routerLinkActive
-              ariaCurrentWhenActive="page"
-              (click)="hide('shell-menu')"
-              >{{ item.label }}</a
-            >
-          }
-        </div>
-      </section>
-    }
-    @for (group of nav.menuGroups(); track group.label) {
-      <section class="mt-2 rounded-md bg-white px-1.5 py-2" [attr.aria-label]="group.label">
-        <h3 class="m-0 px-1.5 py-1 text-md font-bold tracking-[0.04em] text-zinc-800">
-          {{ group.label }}
-        </h3>
-        <div class="grid grid-cols-2">
-          @for (item of group.items; track item.route) {
-            <a
-              class="flex min-h-12 min-w-0 items-center rounded-sm px-1.5 text-[16px] leading-[1.5] text-zinc-900 no-underline hover:bg-zinc-100 aria-[current=page]:font-semibold"
-              [routerLink]="item.route"
-              routerLinkActive
-              ariaCurrentWhenActive="page"
-              (click)="hide('shell-menu')"
-              >{{ item.label }}</a
-            >
-          }
-        </div>
-      </section>
-    }
   </div>
 }
 

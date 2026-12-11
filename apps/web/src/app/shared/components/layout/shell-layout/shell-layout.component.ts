@@ -1,4 +1,12 @@
-import { Component, HostListener, computed, effect, inject, signal, untracked } from '@angular/core';
+import {
+  Component,
+  HostListener,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -147,7 +155,6 @@ export class ShellLayoutComponent {
 
   protected readonly scrolled = signal(false);
   protected readonly moreOpen = signal(false);
-  protected readonly menuOpen = signal(false);
   protected readonly accountOpen = signal(false);
   protected readonly campusOpen = signal(false);
   /** 「全部分校」只給報表頁（#1607）；日常頁一次只看一間 */
@@ -164,21 +171,15 @@ export class ShellLayoutComponent {
    * popover 預設開在畫面正中，這裡讓它貼著觸發鈕（A6 同一招）。帳戶浮層在手機是 CSS 的底部抽屜，
    * 不給位置；「更多」兩種寬度都貼著鈕，往左貼齊不超出畫面；分校兩種寬度都貼著鈕、往右貼齊。
    */
-  protected onPopoverToggle(
-    event: Event,
-    which: 'more' | 'account' | 'campus' | 'menu',
-  ) {
+  protected onPopoverToggle(event: Event, which: 'more' | 'account' | 'campus') {
     const pop = event.target as HTMLElement;
     const open = (event as ToggleEvent).newState === 'open';
     ({
       more: this.moreOpen,
       account: this.accountOpen,
       campus: this.campusOpen,
-      menu: this.menuOpen,
     })[which].set(open);
     if (!open) return;
-    // 主選單抽屜只在手機出現，位置是 CSS 的底部抽屜
-    if (which === 'menu') return;
     this.anchor(pop, which);
   }
 
@@ -226,7 +227,6 @@ export class ShellLayoutComponent {
     this.hide('shell-more');
     this.hide('shell-account');
     this.hide('shell-campus');
-    this.hide('shell-menu');
   }
 
   /** 頂欄分校（#1138 H2）：寫進 CampusContextService，接上的頁面自己跟著重查 */

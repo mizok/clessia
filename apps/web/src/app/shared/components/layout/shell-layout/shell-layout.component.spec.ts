@@ -83,7 +83,7 @@ async function setup(
         provide: NavigationService,
         useValue: {
           topItems: signal([item('儀表板', '/admin/dashboard'), item('學生', '/admin/students')]),
-          // 管理員的 menuGroups 就是 moreGroups（擁有者 12-11 回到六群）；stubGroups 有給就當成兩者
+          // 管理員的「更多」是六群（擁有者 12-11）；stubGroups 有給就用它
           moreGroups: signal(
             stubGroups.length > 0
               ? stubGroups
@@ -91,7 +91,6 @@ async function setup(
                 ? [{ label: '課務管理', items: [item('課務異動', '/admin/changes')] }]
                 : [],
           ),
-          menuGroups: signal(stubGroups),
           recent: signal(stubRecent),
           recordVisit,
           homeRoute: signal('/admin/dashboard'),
@@ -219,14 +218,14 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       ]);
     });
 
-    it('沒有任何釘選：頂欄沒有常用連結、「更多」與抽屜沒有圖釘', async () => {
+    it('沒有任何釘選：頂欄沒有常用連結、「更多」沒有圖釘', async () => {
       stubGroups = groups();
       const { el } = await setup(['admin'], 'admin', false);
       expect(el.querySelector('[data-part="pin"], [data-part="pinned"]')).toBeNull();
       expect(el.textContent).not.toContain('常用');
     });
 
-    it('最近去過：「更多」最上面一段、手機抽屜直達下面一段，照 recent 的順序', async () => {
+    it('最近去過：「更多」最上面一段（手機同一個面板），照 recent 的順序', async () => {
       stubGroups = groups();
       stubRecent = [item('餐費管理', '/admin/meals'), item('學生請假管理', '/admin/leave')];
       const { el } = await setup(['admin'], 'admin', false);
@@ -235,13 +234,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       const hrefs = (sel: string) =>
         Array.from(el.querySelectorAll(sel)).map((a) => a.getAttribute('href'));
       expect(hrefs('#shell-more [data-part="recent"]')).toEqual(['/admin/meals', '/admin/leave']);
-      const sections = Array.from(el.querySelectorAll('#shell-menu section'));
-      expect(sections.map((s) => s.getAttribute('aria-label'))).toEqual([
-        '最近去過',
-        '學務管理',
-        '行政財務',
-      ]);
-      expect(hrefs('#shell-menu [data-part="recent"]')).toEqual(['/admin/meals', '/admin/leave']);
+      expect(el.querySelectorAll('[data-part="recent"]').length).toBe(2);
     });
 
     it('沒去過「更多」裡的頁：沒有「最近去過」段', async () => {
@@ -260,25 +253,20 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(recordVisit).toHaveBeenLastCalledWith('/admin/leave?x=1');
     });
 
-    it('手機抽屜：主選單鈕；抽屜最上面是直達四頁（沒有段名），下面六群各有群名', async () => {
+    // 擁有者 12-11 晚：手機拿掉漢堡＋底部抽屜，回到這一波之前——頂欄下一列分頁「儀表板 學生 課表 帳單 更多▾」，
+    // 「更多」跟桌機同一個面板
+    it('手機：沒有漢堡、沒有抽屜；分頁列管理員也照出（不藏），「更多」只有一個面板、內容跟桌機同源', async () => {
       stubGroups = groups();
       const { el } = await setup(['admin'], 'admin', false);
-
-      expect(el.querySelector('[popovertarget="shell-menu"]')?.getAttribute('aria-label')).toBe(
-        '主選單',
-      );
-      const direct = el.querySelector('#shell-menu [data-part="direct"]')!;
-      expect(Array.from(direct.querySelectorAll('a')).map((a) => a.textContent?.trim())).toEqual([
-        '儀表板',
-        '學生',
-      ]);
-      expect(direct.querySelector('h3')).toBeNull();
-      const sections = Array.from(el.querySelectorAll('#shell-menu section'));
-      expect(sections.map((s) => s.querySelector('h3')?.textContent?.trim())).toEqual([
-        '學務管理',
-        '行政財務',
-      ]);
-      expect(sections[0].textContent).toContain('學生請假管理');
+      expect(el.querySelector('[popovertarget="shell-menu"], #shell-menu')).toBeNull();
+      expect(el.querySelector('[aria-label="主選單"]')).toBeNull();
+      expect(nav(el).hasAttribute('data-grouped')).toBe(false);
+      expect(nav(el).className).not.toMatch(/max-wide:\S*hidden/);
+      expect(el.querySelectorAll('[popover]#shell-more').length).toBe(1);
+      expect(el.querySelectorAll('[popovertarget="shell-more"]').length).toBe(1);
+      expect(
+        Array.from(el.querySelectorAll('#shell-more a')).map((a) => a.getAttribute('href')),
+      ).toEqual(groups().flatMap((g) => g.items.map((i) => i.route)));
     });
 
     it.each([
@@ -300,24 +288,6 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       },
     );
 
-    it('主選單鈕：抽屜開著 aria-expanded=true，關了 false', async () => {
-      stubGroups = groups();
-      const { fixture, el } = await setup(['admin'], 'admin', false);
-      const cmp = fixture.componentInstance as unknown as {
-        onPopoverToggle(e: unknown, which: string): void;
-      };
-      const btn = () => el.querySelector('[popovertarget="shell-menu"]')!;
-      const pop = el.querySelector('#shell-menu')!;
-
-      expect(btn().getAttribute('aria-expanded')).toBe('false');
-      cmp.onPopoverToggle({ target: pop, newState: 'open' }, 'menu');
-      fixture.detectChanges();
-      expect(btn().getAttribute('aria-expanded')).toBe('true');
-      cmp.onPopoverToggle({ target: pop, newState: 'closed' }, 'menu');
-      fixture.detectChanges();
-      expect(btn().getAttribute('aria-expanded')).toBe('false');
-    });
-
     it('建置進度：管理員還不知道時讀一次；已經知道就不讀；老師不讀', async () => {
       await setup(['admin'], 'admin', false);
       expect(setupGet).toHaveBeenCalledTimes(1);
@@ -330,12 +300,6 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       stubSetupComplete = null;
       await setup(['teacher'], 'teacher', false);
       expect(setupGet).not.toHaveBeenCalled();
-    });
-
-    it('老師、家長沒有主選單抽屜', async () => {
-      const { el } = await setup(['teacher'], 'teacher', false);
-      expect(el.querySelector('#shell-menu')).toBeNull();
-      expect(el.querySelector('[popovertarget="shell-menu"]')).toBeNull();
     });
   });
 
