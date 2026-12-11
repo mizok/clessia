@@ -1,7 +1,7 @@
 import { Routes } from '@angular/router';
 import { authGuard } from '@core/auth.guard';
 import { parentOnlyGuard, roleGuard } from '@core/role.guard';
-import { setupGuard } from '@core/setup.guard';
+import { gettingStartedGuard, setupGuard } from '@core/setup.guard';
 import { permissionGuard } from '@core/permission.guard';
 import { guestGuard } from '@core/guest.guard';
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
@@ -119,6 +119,16 @@ export const routes: Routes = [
               ),
             data: { page: RoutesCatalog.ADMIN_DASHBOARD },
             canActivate: [setupGuard],
+          },
+          {
+            // 只在建置未完成時存在：完成後導回儀表板（擁有者 12-11）
+            path: RoutesCatalog.ADMIN_GETTING_STARTED.relativePath,
+            loadComponent: () =>
+              import('@features/admin/pages/getting-started/getting-started.page').then(
+                (m) => m.GettingStartedPage,
+              ),
+            data: { page: RoutesCatalog.ADMIN_GETTING_STARTED },
+            canActivate: [gettingStartedGuard],
           },
           {
             path: RoutesCatalog.ADMIN_SESSIONS.relativePath,
@@ -353,14 +363,6 @@ export const routes: Routes = [
                     (m) => m.SubjectsPage,
                   ),
                 data: { page: RoutesCatalog.ADMIN_SUBJECTS },
-              },
-              {
-                path: RoutesCatalog.ADMIN_SETTINGS_SETUP.relativePath,
-                loadComponent: () =>
-                  import('@features/admin/pages/settings/setup/setup-progress.page').then(
-                    (m) => m.SetupProgressPage,
-                  ),
-                data: { page: RoutesCatalog.ADMIN_SETTINGS_SETUP },
               },
               {
                 path: RoutesCatalog.ADMIN_SETTINGS_GENERAL.relativePath,

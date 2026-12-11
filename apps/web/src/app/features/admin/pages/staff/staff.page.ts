@@ -1,4 +1,5 @@
 import { AuthService } from '@core/auth.service';
+import { SetupProgressService } from '@core/setup-progress.service';
 import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
 import { Component, DestroyRef, OnInit, inject, signal, computed, viewChild } from '@angular/core';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
@@ -171,6 +172,9 @@ export class StaffPage implements OnInit {
 
   /** 新增人員要 manage_staff（API 寫入門檻） */
   protected readonly canManageStaff = inject(AuthService).hasPermission('manage_staff');
+  private readonly setupProgress = inject(SetupProgressService);
+  /** 「看建置順序」只在建置還沒完成時給：這步可略過、略過後機構可能已完成，完成後「開始使用」就不存在（擁有者 12-11） */
+  protected readonly setupOpen = computed(() => this.setupProgress.complete() !== true);
   private readonly destroyRef = inject(DestroyRef);
   /** 重抓的資料平滑換上；新增／刪除造成的重抓帶 rows，那一列淡入或淡出（#1641 5b） */
   private readonly viewTransition = injectViewTransition();

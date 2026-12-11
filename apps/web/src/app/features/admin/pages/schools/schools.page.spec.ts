@@ -7,6 +7,7 @@ import { afterEach, beforeEach as viBeforeEach, vi } from 'vitest';
 
 import { SchoolsService, type SchoolListResponse } from '@core/schools.service';
 
+import { SetupProgressService } from '@core/setup-progress.service';
 import { SchoolsPage } from './schools.page';
 import type { ConfirmDialogData } from '@shared/components/confirm-dialog/confirm-dialog.component';
 
@@ -108,8 +109,17 @@ describe('SchoolsPage', () => {
     expect(el.textContent).toContain('可以之後再補');
     expect(el.querySelector('button')!.textContent!.trim()).toBe('新增學校');
     expect(el.querySelector('[data-testid="empty-prev"]')!.getAttribute('href')).toBe(
-      '/admin/settings/setup',
+      '/admin/getting-started',
     );
+  });
+
+  it('沒有學校但建置已完成（學校這步略過了）：不給「看建置順序」——完成後「開始使用」不存在', () => {
+    TestBed.inject(SetupProgressService).complete.set(true);
+    pending[0].subject.next(res([]));
+    fixture.detectChanges();
+    const el = (fixture.nativeElement as HTMLElement).querySelector('app-empty-state')!;
+    expect(el.textContent).toContain('還沒有學校');
+    expect(el.querySelector('[data-testid="empty-prev"]')).toBeNull();
   });
 
   it('重試鈕真的重打，成功後清單回來', () => {

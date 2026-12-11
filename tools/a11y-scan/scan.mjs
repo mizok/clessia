@@ -32,7 +32,7 @@ const PAGES = [
   { role: 'admin', path: '/admin/courses', name: 'admin-courses' },
   { role: 'admin', path: '/admin/fee-templates', name: 'admin-fee-templates' },
   { role: 'admin', path: '/admin/staff', name: 'admin-staff' },
-  { role: 'admin', path: '/admin/settings/setup', name: 'admin-setup' },
+  // 「開始使用」（/admin/getting-started）不掃：只在建置未完成時存在，demo 機構已建完，打過去會被導回儀表板（12-11）
   { role: 'admin', path: '/admin/notifications', name: 'admin-notifications' },
   { role: 'teacher', path: '/teacher/schedule', name: 'teacher-schedule' },
   { role: 'teacher', path: '/teacher/students', name: 'teacher-students' },
@@ -68,7 +68,7 @@ const PAGES = [
     steps: [{ btn }],
   })),
   { role: 'admin', path: '/admin/students', name: 'admin-students-dialog-匯入', steps: [{ btn: '匯入學生與家長', onlyWide: true }] },
-  { role: 'admin', path: '/admin/dashboard', name: 'admin-nav-group', steps: [{ btn: '^帳務$', onlyWide: true }] },
+  { role: 'admin', path: '/admin/dashboard', name: 'admin-nav-more', steps: [{ btn: '^更多$', onlyWide: true }] },
   { role: 'admin', path: '/admin/dashboard', name: 'admin-campus-menu', steps: [{ css: '[popovertarget="shell-campus"]' }] },
   { role: 'admin', path: '/admin/dashboard', name: 'admin-main-menu', steps: [{ css: '[popovertarget="shell-menu"]', onlyNarrow: true }] },
 ];
