@@ -7,7 +7,7 @@
     #head
     class="min-w-0 flex-1 border-0 bg-transparent px-0.5 py-px text-md text-white outline-none placeholder:text-zinc-400"
     type="search"
-    placeholder="找學生、家長電話"
+    placeholder="找學生、家長、帳單、班級"
     aria-label="全站搜尋"
     role="combobox"
     aria-autocomplete="list"
@@ -23,7 +23,7 @@
 <button
   class="inline-flex size-11 cursor-pointer items-center justify-center rounded-none border-0 bg-transparent p-1.5 text-white wide:hidden"
   type="button"
-  aria-label="搜尋學生"
+  aria-label="全站搜尋"
   (click)="openSheet()"
 >
   <i class="pi pi-search" aria-hidden="true"></i>
@@ -43,7 +43,7 @@
   #panel
   class="overlay-motion overlay-motion--from-bottom-narrow m-0 rounded-lg border border-surface-border bg-white p-1 text-zinc-900 shadow-[0_16px_36px_-14px_rgb(26_22_20/32%)] max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-(--keyboard-inset) max-wide:max-h-[max(120px,calc(100%_-_var(--keyboard-inset,0px)_-_48px))] max-wide:w-full max-wide:max-w-none max-wide:flex-col max-wide:overflow-hidden max-wide:open:flex max-wide:rounded-none max-wide:rounded-t-xl max-wide:border-0 max-wide:px-3 max-wide:pb-6 max-wide:backdrop:bg-zinc-900/40"
   popover
-  aria-label="搜尋學生"
+  aria-label="全站搜尋"
   [style.position]="pos() ? 'fixed' : null"
   [style.left.px]="pos()?.left"
   [style.top.px]="pos()?.top"
@@ -62,7 +62,7 @@
       #own
       class="min-w-0 flex-1 border-0 bg-transparent text-base text-zinc-900 outline-none placeholder:text-zinc-600"
       type="search"
-      placeholder="找學生、家長電話"
+      placeholder="找學生、家長、帳單、班級"
       aria-label="全站搜尋"
       role="combobox"
       aria-autocomplete="list"
@@ -81,33 +81,50 @@
     aria-label="搜尋結果"
   >
     @if (!query().trim()) {
-      <p class="m-0 p-3 text-md text-zinc-600">打學生名字，或家長電話的後四碼</p>
+      <p class="m-0 p-3 text-md text-zinc-600">
+        打學生或家長名字、家長電話後四碼、帳單編號、班名或課程名
+      </p>
     } @else if (failed()) {
       <p class="m-0 p-3 text-md text-zinc-600">沒有搜到，可能是連線問題。再打一次試試。</p>
-    } @else if (results(); as list) {
-      @for (s of list; track s.id; let i = $index) {
-        <a
-          class="flex min-h-11 flex-col justify-center gap-0.5 rounded-sm px-3 py-2 text-zinc-900 no-underline hover:bg-zinc-100"
-          [class.bg-zinc-100]="i === active()"
-          [id]="'global-search-opt-' + i"
-          role="option"
-          [attr.aria-selected]="i === active()"
-          [routerLink]="['/admin/students', s.id]"
-          (click)="done()"
-        >
-          <span class="text-base font-semibold"
-            >{{ s.name }}{{ s.isActive ? '' : '（已停用）' }}</span
+    } @else if (results(); as r) {
+      <!-- 依類型分組（易用性第 7 線④）：組名不是選項，鍵盤上下跨組走（active 是攤平後的索引） -->
+      @for (g of r.groups; track g.kind) {
+        <div role="group" [attr.aria-label]="g.label" [attr.data-kind]="g.kind">
+          <p
+            class="m-0 px-3 pt-2 pb-1 text-sm font-semibold tracking-[0.04em] text-zinc-600"
+            aria-hidden="true"
           >
-          @if (s.parentNames[0]) {
-            <span class="text-sm text-zinc-600 tabular-nums"
-              >{{ s.parentNames[0] }}
-              {{ s.primaryParentPhone ? formatPhone(s.primaryParentPhone) : '' }}</span
+            {{ g.label }}
+          </p>
+          @for (hit of g.hits; track hit.id) {
+            @let i = flat().indexOf(hit);
+            <a
+              class="flex min-h-11 flex-col justify-center gap-0.5 rounded-sm px-3 py-2 text-zinc-900 no-underline hover:bg-zinc-100"
+              [class.bg-zinc-100]="i === active()"
+              [id]="'global-search-opt-' + i"
+              role="option"
+              [attr.aria-selected]="i === active()"
+              [routerLink]="hit.link"
+              [queryParams]="hit.queryParams"
+              (click)="done()"
             >
+              <span class="text-base font-semibold tabular-nums">{{ hit.title }}</span>
+              @if (hit.sub) {
+                <span class="text-sm text-zinc-600 tabular-nums">{{ hit.sub }}</span>
+              }
+            </a>
           }
-        </a>
+        </div>
       } @empty {
-        <p class="m-0 p-3 text-md text-zinc-600">
-          找不到「{{ query().trim() }}」。試試只打姓氏，或家長電話的後四碼。
+        @if (r.failed.length === 0) {
+          <p class="m-0 p-3 text-md text-zinc-600">
+            找不到「{{ query().trim() }}」。試試只打姓氏、家長電話的後四碼、帳單編號或班名。
+          </p>
+        }
+      }
+      @if (r.failed.length > 0) {
+        <p class="m-0 p-3 text-md text-zinc-600" data-part="partial-failed">
+          {{ failedLabels() }}沒有搜到，可能是連線問題。再打一次試試。
         </p>
       }
     } @else {

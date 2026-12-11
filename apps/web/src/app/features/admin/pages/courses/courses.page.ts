@@ -142,6 +142,8 @@ export class CoursesPage implements OnInit {
   protected readonly primaryAction: PageAction = { label: '新增課程', icon: 'pi pi-plus' };
 
   readonly page = input.required<RouteObj>();
+  /** 全站搜尋點課程帶過來的 `?search=<課程名>`（易用性第 7 線④）：蓋掉上次留下的搜尋字 */
+  readonly search = input<string | undefined>();
 
   /** 新增課程要 manage_courses（API 寫入門檻）；沒有就不放鈕，寫誰可以做 */
   protected readonly canManageCourses = inject(AuthService).hasPermission('manage_courses');
@@ -599,7 +601,7 @@ export class CoursesPage implements OnInit {
   ngOnInit(): void {
     // 還原上次離開時的 filter 狀態
     const s = this.filterState;
-    this.searchQuery.set(s.searchQuery);
+    this.searchQuery.set(this.search() ?? s.searchQuery);
     this.selectedSubjectId.set(s.selectedSubjectId);
     this.selectedTeacherIds.set(s.selectedTeacherIds);
     this.statusFilter.set(s.statusFilter);

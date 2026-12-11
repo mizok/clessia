@@ -143,6 +143,18 @@ describe('CoursesPage', () => {
     await mount();
   });
 
+  // 全站搜尋點課程（易用性第 7 線④）帶 ?search=<課程名> 進來：搜尋框就是那個名字，蓋掉上次留下的字
+  it('?search= 進來：搜尋字是帶來的課程名；沒帶就沿用上次的', () => {
+    const c = TestBed.createComponent(CoursesPage);
+    c.componentRef.setInput('page', { label: '課程管理' });
+    c.componentRef.setInput('search', '國二數學');
+    c.detectChanges();
+    expect((c.componentInstance as unknown as Record<string, () => string>)['searchQuery']()).toBe(
+      '國二數學',
+    );
+    c.destroy();
+  });
+
   it('日常頁：頂欄沒有「全部分校」（#1607）', () => {
     const ctx = TestBed.inject(CampusContextService);
     expect(ctx.inUse()).toBe(true);
