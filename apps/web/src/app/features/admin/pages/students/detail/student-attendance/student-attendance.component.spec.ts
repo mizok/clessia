@@ -135,6 +135,8 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       render([perSessionB]);
       expect(pills()).toHaveLength(0);
       expect(rows().length).toBe(7);
+      // #2991：呈現方式看分校點名方式，寫出來源
+      expect(text(el().querySelector('[data-part="mode-source"]'))).toBe('依設定：隨堂點名');
     });
 
     it('點日到班那顆：換成到班格（一天一格、沒到寫字），章右句寫「沒到 N 天：日期」', () => {
@@ -147,6 +149,8 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       );
       expect(cells).toEqual(['11/14 沒到', '12/1 到', '12/8']);
       expect(rows()).toHaveLength(0);
+      // #2991：來源句跟著這校的點名方式
+      expect(text(el().querySelector('[data-part="mode-source"]'))).toBe('依設定：日到班');
       // 日到班分頁沒有篩選工具列
       expect(el().querySelector('[data-testid="att-range"]')).toBeNull();
     });

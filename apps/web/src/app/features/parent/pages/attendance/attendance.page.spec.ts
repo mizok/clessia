@@ -443,6 +443,30 @@ describe('AttendancePage', () => {
       expect(open).toContain('林子晴');
       expect(open).toContain('今天 16:41 到班。');
       expect(open).toContain('日到班：刷卡一次，當天所有的課都算到了。');
+      // #2991：家長只看到來源字，沒有改設定連結
+      expect(open).toContain('依設定：日到班');
+      expect(el().querySelector('[data-testid="setting-source"] a')).toBeNull();
+    });
+
+    // #2863 跨校：一校日到班、一校隨堂，「依設定：」不能寫成單一種
+    it('孩子兩校一日到班一隨堂：依設定寫「各分校的點名方式」', () => {
+      createComponent();
+      activeChild.set({ id: 'child-1', name: '林子晴' });
+      checkinsMock.mockReturnValue(
+        of({
+          ...ck([], ['daily']),
+          campuses: [
+            { id: 'daily', name: '文山', mode: 'daily_checkin' as const },
+            { id: 'per-session', name: '景美', mode: 'per_session' as const },
+          ],
+        }),
+      );
+      todayMock.mockReturnValue(of({ data: [] }));
+      activeChildId.set('child-1');
+      fixture.detectChanges();
+
+      const src = el().querySelector('[data-testid="setting-source"]')!.textContent!.trim();
+      expect(src).toBe('依設定：各分校的點名方式');
     });
 
     it('學生本人：色面不寫名字', () => {

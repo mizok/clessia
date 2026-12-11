@@ -1,7 +1,7 @@
 import { Component, DestroyRef, OnInit, computed, inject, signal, input } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { DatePipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { SelectButtonModule } from 'primeng/selectbutton';
 import { ButtonModule } from 'primeng/button';
@@ -62,6 +62,12 @@ export class SettingsPage implements OnInit {
   private readonly auth = inject(AuthService);
 
   /**
+   * 「依設定 · 改設定」連結帶的錨點（易用性第 5 線，#2991）：那一段展開並捲到它。
+   * 只在進來時與錨點改變時作用；使用者自己收合後不會被拉開
+   */
+  protected readonly fragment = toSignal(inject(ActivatedRoute).fragment, { initialValue: null });
+
+  /**
    * 學年升級（#1820）。升級日與提醒天數是機構設定（寫入門檻 `manage_org_settings`，同出勤模式）；
    * 預覽／執行／復原要 `manage_students`＋`all_campuses`（設計稿 §5 裁定 E）—— 沒有時只看得到設定欄位
    */
@@ -98,6 +104,8 @@ export class SettingsPage implements OnInit {
    * 模板的失敗態不渲染表單，所以它不再有機會被當成「讀到的值」存回去（#805）。
    */
   protected attendanceResponsibleValue: AttendanceResponsible = 'admin';
+  /** 老師補點名期限（天，0＝不限）。跟誰負責點名同一顆儲存（#2991：原本沒有欄位） */
+  protected attendanceRetroactiveDaysValue = 0;
   protected readonly savingResponsible = signal(false);
 
   /** #1073：帳戶資訊。只在回應帶了這個 key（有財務權限）時畫，見模板 */
@@ -192,6 +200,7 @@ export class SettingsPage implements OnInit {
       next: (s) => {
         this.settings.set(s);
         this.attendanceResponsibleValue = s.attendanceResponsible;
+        this.attendanceRetroactiveDaysValue = s.attendanceRetroactiveDays;
         this.paymentInfoValue = s.paymentInfo ?? '';
         this.billingReminderDaysValue = s.billingReminderDays ?? 14;
         this.leaveWaiverDaysValue = s.leaveWaiverDays ?? 3;
@@ -205,6 +214,9 @@ export class SettingsPage implements OnInit {
         this.trialFollowupDaysValue = s.trialFollowupDays;
         this.loading.set(false);
         if (this.canPromote()) this.loadPromotionHistory();
+        const anchor = this.fragment();
+        // 表單這一拍才畫出來；下一拍再捲（main 是捲動容器，Router 的 anchorScrolling 管不到）
+        if (anchor) setTimeout(() => document.getElementById(anchor)?.scrollIntoView());
       },
       // **不發 toast** —— 主體現在有常駐的失敗狀態；會消失的 toast + 留著的錯誤畫面
       // 是兩個互相矛盾的訊號（#788 的裁定，照 /admin/parents 的形狀）。
@@ -219,20 +231,27 @@ export class SettingsPage implements OnInit {
   protected saveAttendanceResponsible(): void {
     this.savingResponsible.set(true);
     this.orgSettingsService
-      .updateSettings({ attendanceResponsible: this.attendanceResponsibleValue })
+      .updateSettings({
+        attendanceResponsible: this.attendanceResponsibleValue,
+        attendanceRetroactiveDays: this.attendanceRetroactiveDaysValue,
+      })
       .subscribe({
         next: (s) => {
           this.settings.set(s);
+          this.attendanceRetroactiveDaysValue = s.attendanceRetroactiveDays;
           this.savingResponsible.set(false);
           this.messageService.add({
             severity: 'success',
             summary: '已儲存',
-            detail: '點名責任歸屬已更新',
+            detail: '點名設定已更新',
           });
         },
         error: () => {
-          const saved = this.settings()?.attendanceResponsible;
-          if (saved) this.attendanceResponsibleValue = saved;
+          const saved = this.settings();
+          if (saved) {
+            this.attendanceResponsibleValue = saved.attendanceResponsible;
+            this.attendanceRetroactiveDaysValue = saved.attendanceRetroactiveDays;
+          }
           this.savingResponsible.set(false);
           this.messageService.add({
             severity: 'error',

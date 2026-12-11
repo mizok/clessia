@@ -4,7 +4,7 @@ import { of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { OrgSettingsService, type OrgSettings } from '@core/org-settings.service';
 import { SystemClockService } from '@core/system-clock.service';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { AuthService } from '@core/auth.service';
 import { GradePromotionsService } from '@core/grade-promotions.service';
 import { DialogService, DynamicDialogRef } from 'primeng/dynamicdialog';
@@ -38,6 +38,9 @@ describe('SettingsPage', () => {
   const gradePromotionsMock = { history: vi.fn(), revert: vi.fn() };
 
   /** ngOnInit 在第一次 `detectChanges()` 跑，所以取數的結果要在建立元件之前就決定 */
+  /** 進頁時網址的錨點（「依設定 · 改設定」連結帶的，#2991） */
+  let fragment: string | null = null;
+
   async function setup() {
     await TestBed.configureTestingModule({
       imports: [SettingsPage],
@@ -50,6 +53,7 @@ describe('SettingsPage', () => {
         { provide: SystemClockService, useValue: { todayTaipei: () => '2026-10-23' } },
       ],
     }).compileComponents();
+    if (fragment) await TestBed.inject(Router).navigateByUrl(`/#${fragment}`);
 
     fixture = TestBed.createComponent(SettingsPage);
     component = fixture.componentInstance;
@@ -70,6 +74,7 @@ describe('SettingsPage', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    fragment = null;
     orgSettingsServiceMock.getSettings.mockReturnValue(of(DAILY_CHECKIN));
     orgSettingsServiceMock.updateSettings.mockReturnValue(of(DAILY_CHECKIN));
     permissions = [];
@@ -293,15 +298,42 @@ describe('SettingsPage', () => {
       expect(component['attendanceResponsibleValue']).toBe('teacher');
     });
 
-    it('儲存只送 attendanceResponsible', async () => {
+    it('儲存送誰負責點名＋老師補點名期限（同一段、同一顆鈕，#2991）', async () => {
       await setup();
       component['attendanceResponsibleValue'] = 'teacher';
+      component['attendanceRetroactiveDaysValue'] = 5;
 
       component['saveAttendanceResponsible']();
 
       expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({
         attendanceResponsible: 'teacher',
+        attendanceRetroactiveDays: 5,
       });
+    });
+
+    it('有「老師補點名期限」欄，值來自讀到的設定，說明寫 0 是不限', async () => {
+      orgSettingsServiceMock.getSettings.mockReturnValue(
+        of({ ...DAILY_CHECKIN, attendanceRetroactiveDays: 7 }),
+      );
+      await setup();
+      const field = (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="retro-days"]',
+      )!;
+      expect(field.textContent).toContain('老師補點名期限（天）');
+      expect(field.textContent).toContain('0 = 不限');
+      expect(component['attendanceRetroactiveDaysValue']).toBe(7);
+    });
+
+    it('帶 #attendance-responsible 錨點進來：那一段展開，其他段不展開', async () => {
+      fragment = 'attendance-responsible';
+      await setup();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector<HTMLDetailsElement>('#attendance-responsible')!.open).toBe(true);
+      expect(
+        Array.from(
+          el.querySelectorAll<HTMLDetailsElement>('details:not(#attendance-responsible)'),
+        ).some((d) => d.open),
+      ).toBe(false);
     });
 
     it('取數失敗時這一段也不渲染（不能把沒讀到的預設值存回去，#805）', async () => {
@@ -378,10 +410,13 @@ describe('SettingsPage', () => {
       orgSettingsServiceMock.updateSettings.mockReturnValue(throwError(() => new Error('boom')));
 
       component['attendanceResponsibleValue'] = 'teacher';
+      component['attendanceRetroactiveDaysValue'] = 5;
       component['saveAttendanceResponsible']();
       fixture.detectChanges();
 
       expect(component['attendanceResponsibleValue']).toBe('admin');
+      // 同一顆儲存的補點名期限也回到上次讀到的（DAILY_CHECKIN 是 0）
+      expect(component['attendanceRetroactiveDaysValue']).toBe(0);
       expect(component['savingResponsible']()).toBe(false);
       expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' }));
       expect(summaryText('誰負責點名')).toBe('誰負責點名 行政負責');
@@ -444,7 +479,7 @@ describe('SettingsPage', () => {
     );
     await setup();
 
-    expect(bodyText()).toContain('連續請假可不收費');
+    expect(bodyText()).toContain('連續請假提醒');
     component['leaveWaiverDaysValue'] = 5;
     component['saveFinanceBasics']();
 
@@ -466,7 +501,7 @@ describe('SettingsPage', () => {
   it('回應裡沒有 leaveWaiverDays（沒有財務權限）→ 不畫', async () => {
     await setup();
 
-    expect(bodyText()).not.toContain('連續請假可不收費');
+    expect(bodyText()).not.toContain('連續請假提醒');
   });
 
   // #2961（擁有者 12-10）：插班退班的折算依據，預設按堂數
@@ -481,7 +516,10 @@ describe('SettingsPage', () => {
     expect(box.textContent).toContain('插班退班怎麼折算');
     expect(box.textContent).toContain('按堂數（預設）');
     expect(box.textContent).toContain('按天數');
-    expect(box.textContent).toContain('堂數照該班當月課表算，停課不算、補課算');
+    expect(box.textContent).toContain('照該班當月課表算，停課不算、補課算');
+    // 兩個選項各自的後果都寫（#2991）
+    expect(box.textContent).toContain('按堂數：');
+    expect(box.textContent).toContain('按天數：照當月剩下的天數比例收');
     component['prorationBasisValue'] = 'days';
     component['saveFinanceBasics']();
     expect(orgSettingsServiceMock.updateSettings).toHaveBeenCalledWith({

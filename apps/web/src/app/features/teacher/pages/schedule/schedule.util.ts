@@ -81,6 +81,16 @@ export interface ScheduleCtx {
 
 const led = (ctx: ScheduleCtx) => ctx.teacherLed === true;
 
+/**
+ * 色面下「依設定：…」的值（易用性第 5 線，#2991）：誰負責點名是機構設定，老師端看不到設定頁，
+ * 不寫出來就只會覺得「為什麼我不能點名」。這週都是日到班的課（不逐堂點名）或設定還沒讀到時不寫。
+ */
+export function rollSourceValue(ctx: ScheduleCtx, sessions: readonly Session[] | null | undefined) {
+  if (ctx.teacherLed === null || !sessions?.some((s) => !isDailyCheckin(s))) return null;
+  if (!ctx.teacherLed) return '行政點名';
+  return ctx.retroDays > 0 ? `老師點名，上課日後 ${ctx.retroDays} 天內可補` : '老師點名';
+}
+
 /** 補登窗外（只對老師負責有意義） */
 export function retroLocked(s: Session, ctx: ScheduleCtx): boolean {
   if (ctx.retroDays === 0) return false;

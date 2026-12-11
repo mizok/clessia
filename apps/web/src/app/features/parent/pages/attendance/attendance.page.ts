@@ -1,3 +1,4 @@
+import { SettingSourceComponent } from '@shared/components/setting-source/setting-source.component';
 import {
   Component,
   OnInit,
@@ -66,6 +67,7 @@ const DAYS_STEP = 14;
   selector: 'app-attendance',
   standalone: true,
   imports: [
+    SettingSourceComponent,
     LiveRefreshButtonComponent,
     LiveRefreshControlsComponent,
     PullToRefreshDirective,
@@ -114,6 +116,12 @@ export class AttendancePage implements OnInit {
   protected readonly campuses = signal<ParentCheckinsResponse['campuses']>([]);
   private readonly attendanceResponsible =
     signal<ParentCheckinsResponse['attendanceResponsible']>('admin');
+  /** 說明句後的「依設定：…」（#2991）：點名方式是補習班的設定，不是孩子的狀況；家長只有文字 */
+  protected readonly modeSource = computed(() => {
+    const modes = new Set(this.campuses().map((c) => c.mode));
+    if (modes.size !== 1) return '各分校的點名方式';
+    return modes.has('daily_checkin') ? '日到班' : '隨堂點名';
+  });
   protected readonly modeLine = computed(() =>
     this.childName() ? modeLine(this.campuses(), this.attendanceResponsible()) : '',
   );

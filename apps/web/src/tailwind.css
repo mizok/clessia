@@ -41,6 +41,7 @@
 @source './app/shared/components/audit-log-button';
 @source './app/shared/components/search-field';
 @source './app/shared/components/update-pill';
+@source './app/shared/components/setting-source';
 @source './app/shared/components/select-field';
 @source './app/shared/components/page-open';
 @source './app/shared/components/pager';
