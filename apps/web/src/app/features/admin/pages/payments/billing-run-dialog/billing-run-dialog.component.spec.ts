@@ -288,6 +288,29 @@ describe('BillingRunDialogComponent', () => {
       expect(runButton()?.textContent?.trim()).toBe('開 3 張帳單');
     });
 
+    // 二讀 B5／B6：月算 1 日、期算開始日，月與期互比
+    it('期比月早到期：11/15 起的期與 12 月都待開 → 預選期', async () => {
+      const early = period('p1115', '冬季期', '2026-11-15', '2027-05-31');
+      await create(
+        { '2026-12': preview({ students: 38 }), p1115: preview({ students: 20 }) },
+        undefined,
+        result,
+        [early],
+      );
+      expect(h2()).toBe('開冬季期的帳單');
+    });
+
+    it('同月：12 月與 12/15 起的期都待開 → 預選 12 月（月算 1 日）', async () => {
+      const mid = period('p1215', '寒假班', '2026-12-15', '2027-02-28');
+      await create(
+        { '2026-12': preview({ students: 38 }), p1215: preview({ students: 20 }) },
+        undefined,
+        result,
+        [mid],
+      );
+      expect(h2()).toBe('開 12 月的帳單');
+    });
+
     it('都開過了：停在 12 月，列尾寫已開過，主鈕「開帳單」停用', async () => {
       await create({ '2026-12': opened, p27: opened }, undefined, result, [TERM]);
       expect(h2()).toBe('開 12 月的帳單');
