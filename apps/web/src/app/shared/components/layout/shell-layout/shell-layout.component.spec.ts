@@ -43,17 +43,15 @@ function stubAuth(roles: UserRole[], activeRole: UserRole | null) {
 
 const item = (label: string, route: string) => ({ label, route, icon: '' });
 
-/** 管理端四群的替身；預設空（老師、家長那種），四群的測試自己塞 */
+/** 管理端「更多」四段的替身；預設空（老師、家長那種），四段的測試自己塞 */
 let stubGroups: { label: string; items: ReturnType<typeof item>[] }[] = [];
-/** 常用頁釘選（易用性第 7 線⑤）的替身 */
-let stubPinned: ReturnType<typeof item>[] = [];
-let stubPinsFull = false;
-const togglePin = vi.fn();
+/** 最近去過的替身 */
+let stubRecent: ReturnType<typeof item>[] = [];
+const recordVisit = vi.fn();
 afterEach(() => {
   stubGroups = [];
-  stubPinned = [];
-  stubPinsFull = false;
-  togglePin.mockReset();
+  stubRecent = [];
+  recordVisit.mockReset();
 });
 
 async function setup(
@@ -83,10 +81,8 @@ async function setup(
             more ? [{ label: '課務管理', items: [item('課務異動', '/admin/changes')] }] : [],
           ),
           menuGroups: signal(stubGroups),
-          pinned: signal(stubPinned),
-          pinsFull: signal(stubPinsFull),
-          isPinned: (r: string) => stubPinned.some((i) => i.route === r),
-          togglePin,
+          recent: signal(stubRecent),
+          recordVisit,
           homeRoute: signal('/admin/dashboard'),
           notificationsRoute: signal(
             bell.route === undefined ? `/${activeRole}/notifications` : bell.route,
@@ -180,150 +176,111 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     expect(none.el.querySelector('[popovertarget="shell-more"]')).toBeNull();
   });
 
-  describe('管理端四群（易用性 F）', () => {
+  describe('管理端：直達四頁＋「更多」四段（擁有者 12-11）', () => {
     const groups = () => [
-      { label: '今天', items: [item('儀表板', '/admin/dashboard'), item('請假', '/admin/leave')] },
-      { label: '帳務', items: [item('帳單', '/admin/payments')] },
+      { label: '課務', items: [item('到班打卡', '/admin/checkin'), item('請假', '/admin/leave')] },
+      { label: '帳務', items: [item('餐費', '/admin/meals')] },
     ];
+    const nav = (el: HTMLElement) => el.querySelector('nav[aria-label="主要導覽"]')!;
 
-    it('頂欄每群一個鈕，各指向自己的下拉；下拉列出該群的頁', async () => {
+    it('桌機頂欄：直達連結＋一顆「更多」；「更多」裡每段有標題、列該段的頁', async () => {
       stubGroups = groups();
       const { el } = await setup(['admin'], 'admin', false);
-      const nav = el.querySelector('nav[aria-label="主要導覽"]')!;
-      const btns = Array.from(nav.querySelectorAll('button'));
-
-      expect(btns.map((b) => b.textContent?.trim())).toEqual(['今天', '帳務']);
-      expect(btns.map((b) => b.getAttribute('popovertarget'))).toEqual([
-        'shell-group-0',
-        'shell-group-1',
-      ]);
-      const first = el.querySelector('#shell-group-0')!;
-      expect(Array.from(first.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
-        '/admin/dashboard',
-        '/admin/leave',
-      ]);
-      expect(el.querySelector('#shell-group-1')?.textContent).toContain('帳單');
-    });
-
-    it('常用頁：桌機排在群鈕前面、手機抽屜最上面一段「常用」', async () => {
-      stubGroups = groups();
-      stubPinned = [item('帳單', '/admin/payments'), item('請假', '/admin/leave')];
-      const { el } = await setup(['admin'], 'admin', false);
-      const nav = el.querySelector('nav[aria-label="主要導覽"]')!;
-      const order = Array.from(nav.querySelectorAll('a[data-part="pinned"], button')).map((e) =>
-        e.textContent?.trim(),
-      );
-      expect(order).toEqual(['帳單', '請假', '今天', '帳務']);
-      const first = el.querySelector('#shell-menu section')!;
-      expect(first.getAttribute('aria-label')).toBe('常用');
-      expect(Array.from(first.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
-        '/admin/payments',
-        '/admin/leave',
-      ]);
-    });
-
-    it('沒釘任何頁：頂欄沒有常用連結、抽屜沒有常用段', async () => {
-      stubGroups = groups();
-      const { el } = await setup(['admin'], 'admin', false);
-      expect(el.querySelector('a[data-part="pinned"]')).toBeNull();
-      expect(el.querySelector('#shell-menu section[aria-label="常用"]')).toBeNull();
-    });
-
-    it('群下拉與抽屜每項一顆圖釘：aria-pressed＝有沒有釘，按了就釘／拿掉那一頁', async () => {
-      stubGroups = groups();
-      stubPinned = [item('請假', '/admin/leave')];
-      const { el } = await setup(['admin'], 'admin', false);
-      const pins = Array.from(
-        el.querySelectorAll<HTMLButtonElement>('#shell-group-0 [data-part="pin"]'),
-      );
       expect(
-        pins.map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed')]),
-      ).toEqual([
-        ['釘到常用：儀表板', 'false'],
-        ['釘到常用：請假', 'true'],
+        Array.from(nav(el).querySelectorAll('a, button')).map((e) => e.textContent?.trim()),
+      ).toEqual(['儀表板', '學生', '更多']);
+      const pop = el.querySelector('#shell-more')!;
+      expect(Array.from(pop.querySelectorAll('h3')).map((h) => h.textContent?.trim())).toEqual([
+        '課務',
+        '帳務',
       ]);
-      pins[0].click();
-      expect(togglePin).toHaveBeenCalledWith('/admin/dashboard');
-      const drawerPins = el.querySelectorAll<HTMLButtonElement>('#shell-menu [data-part="pin"]');
-      expect(drawerPins).toHaveLength(3);
-      drawerPins[2].click();
-      expect(togglePin).toHaveBeenLastCalledWith('/admin/payments');
+      expect(Array.from(pop.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+        '/admin/checkin',
+        '/admin/leave',
+        '/admin/meals',
+      ]);
     });
 
-    it('已滿 5 個：沒釘的圖釘鈕停用、已釘的還能拿掉，並寫出上限', async () => {
+    it('沒有任何釘選：頂欄沒有常用連結、「更多」與抽屜沒有圖釘', async () => {
       stubGroups = groups();
-      stubPinned = [item('請假', '/admin/leave')];
-      stubPinsFull = true;
       const { el } = await setup(['admin'], 'admin', false);
-      const pins = Array.from(
-        el.querySelectorAll<HTMLButtonElement>('#shell-group-0 [data-part="pin"]'),
-      );
-      expect(pins.map((b) => b.disabled)).toEqual([true, false]);
-      expect(el.querySelector('#shell-group-0')?.textContent).toContain(
-        '常用最多 5 個，拿掉一個才能再釘。',
-      );
-      expect(el.querySelector('#shell-menu')?.textContent).toContain('常用最多 5 個');
+      expect(el.querySelector('[data-part="pin"], [data-part="pinned"]')).toBeNull();
+      expect(el.textContent).not.toContain('常用');
     });
 
-    it('手機抽屜：主選單鈕＋抽屜裡四群各一段（段名＝群名）', async () => {
+    it('最近去過：「更多」最上面一段、手機抽屜直達下面一段，照 recent 的順序', async () => {
+      stubGroups = groups();
+      stubRecent = [item('餐費', '/admin/meals'), item('請假', '/admin/leave')];
+      const { el } = await setup(['admin'], 'admin', false);
+      const first = el.querySelector('#shell-more h3')!;
+      expect(first.textContent?.trim()).toBe('最近去過');
+      const hrefs = (sel: string) =>
+        Array.from(el.querySelectorAll(sel)).map((a) => a.getAttribute('href'));
+      expect(hrefs('#shell-more [data-part="recent"]')).toEqual(['/admin/meals', '/admin/leave']);
+      const sections = Array.from(el.querySelectorAll('#shell-menu section'));
+      expect(sections.map((s) => s.getAttribute('aria-label'))).toEqual([
+        '最近去過',
+        '課務',
+        '帳務',
+      ]);
+      expect(hrefs('#shell-menu [data-part="recent"]')).toEqual(['/admin/meals', '/admin/leave']);
+    });
+
+    it('沒去過「更多」裡的頁：沒有「最近去過」段', async () => {
+      stubGroups = groups();
+      const { el } = await setup(['admin'], 'admin', false);
+      expect(el.querySelector('[aria-label="最近去過"]')).toBeNull();
+    });
+
+    it('每次導航交給 nav.recordVisit 記一筆（含查詢字串，判斷在 NavigationService）', async () => {
+      stubGroups = groups();
+      const { fixture } = await setup(['admin'], 'admin', false);
+      const { Router } = await import('@angular/router');
+      TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
+      await TestBed.inject(Router).navigateByUrl('/admin/leave?x=1');
+      fixture.detectChanges();
+      expect(recordVisit).toHaveBeenLastCalledWith('/admin/leave?x=1');
+    });
+
+    it('手機抽屜：主選單鈕；抽屜最上面是直達四頁（沒有段名），下面四段各有段名', async () => {
       stubGroups = groups();
       const { el } = await setup(['admin'], 'admin', false);
 
       expect(el.querySelector('[popovertarget="shell-menu"]')?.getAttribute('aria-label')).toBe(
         '主選單',
       );
+      const direct = el.querySelector('#shell-menu [data-part="direct"]')!;
+      expect(Array.from(direct.querySelectorAll('a')).map((a) => a.textContent?.trim())).toEqual([
+        '儀表板',
+        '學生',
+      ]);
+      expect(direct.querySelector('h3')).toBeNull();
       const sections = Array.from(el.querySelectorAll('#shell-menu section'));
       expect(sections.map((s) => s.querySelector('h3')?.textContent?.trim())).toEqual([
-        '今天',
+        '課務',
         '帳務',
       ]);
       expect(sections[0].textContent).toContain('請假');
     });
 
-    it('目前頁所在的群鈕標 aria-current，其他群不標', async () => {
-      stubGroups = groups();
-      const { fixture, el } = await setup(['admin'], 'admin', false);
-      const { Router } = await import('@angular/router');
-      TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
-      await TestBed.inject(Router).navigateByUrl('/admin/payments?status=unpaid');
-      fixture.detectChanges();
-      const btns = Array.from(el.querySelectorAll('nav[aria-label="主要導覽"] button'));
-
-      expect(btns.map((b) => b.getAttribute('aria-current'))).toEqual([null, 'true']);
-    });
-
-    it('詳情頁（群裡頁面的子路徑）也標它的群', async () => {
-      stubGroups = groups();
-      const { fixture, el } = await setup(['admin'], 'admin', false);
-      const { Router } = await import('@angular/router');
-      TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
-      await TestBed.inject(Router).navigateByUrl('/admin/leave/abc-123');
-      fixture.detectChanges();
-      const btns = Array.from(el.querySelectorAll('nav[aria-label="主要導覽"] button'));
-
-      expect(btns.map((b) => b.getAttribute('aria-current'))).toEqual(['true', null]);
-    });
-
-    it('群下拉開著，那一群的鈕 aria-expanded=true、其他 false；關了回 false', async () => {
-      stubGroups = groups();
-      const { fixture, el } = await setup(['admin'], 'admin', false);
-      const cmp = fixture.componentInstance as unknown as {
-        onPopoverToggle(e: unknown, which: string, group?: number): void;
-      };
-      const expanded = () =>
-        Array.from(el.querySelectorAll('nav[aria-label="主要導覽"] button')).map((b) =>
-          b.getAttribute('aria-expanded'),
+    it.each([
+      ['/admin/meals?status=x', 'true'],
+      ['/admin/leave/abc-123', 'true'],
+      ['/admin/dashboard', null],
+    ])(
+      '目前頁 %s：「更多」鈕 aria-current=%s（在「更多」裡含詳情子路徑才標）',
+      async (url, want) => {
+        stubGroups = groups();
+        const { fixture, el } = await setup(['admin'], 'admin', false);
+        const { Router } = await import('@angular/router');
+        TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
+        await TestBed.inject(Router).navigateByUrl(url);
+        fixture.detectChanges();
+        expect(el.querySelector('[popovertarget="shell-more"]')?.getAttribute('aria-current')).toBe(
+          want,
         );
-      const pop = el.querySelector('#shell-group-1')!;
-
-      expect(expanded()).toEqual(['false', 'false']);
-      cmp.onPopoverToggle({ target: pop, newState: 'open' }, 'group', 1);
-      fixture.detectChanges();
-      expect(expanded()).toEqual(['false', 'true']);
-      cmp.onPopoverToggle({ target: pop, newState: 'closed' }, 'group', 1);
-      fixture.detectChanges();
-      expect(expanded()).toEqual(['false', 'false']);
-    });
+      },
+    );
 
     it('主選單鈕：抽屜開著 aria-expanded=true，關了 false', async () => {
       stubGroups = groups();
@@ -343,9 +300,8 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(btn().getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('老師、家長沒有群鈕也沒有主選單抽屜', async () => {
+    it('老師、家長沒有主選單抽屜', async () => {
       const { el } = await setup(['teacher'], 'teacher', false);
-      expect(el.querySelector('[popovertarget^="shell-group-"]')).toBeNull();
       expect(el.querySelector('#shell-menu')).toBeNull();
       expect(el.querySelector('[popovertarget="shell-menu"]')).toBeNull();
     });
@@ -847,7 +803,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       },
     );
 
-    it('「更多」彈窗：手機 340 寬／桌機內容寬；手機 2 欄流排（#1701）→ 桌機 3 欄、欄距 32', async () => {
+    it('「更多」彈窗：手機 340 寬／桌機內容寬；手機 2 欄流排（#1701）→ 桌機一段一欄（家長 3、管理員 4）、欄距 32', async () => {
       const { el } = await setup(['admin'], 'admin');
       const pop = el.querySelector('#shell-more')!;
       has(pop, 'max-wide:w-[340px]', 'wide:w-fit');
@@ -857,7 +813,8 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
         grid,
         'max-wide:columns-2',
         'wide:grid',
-        'wide:grid-cols-[repeat(3,max-content)]',
+        'wide:grid-flow-col',
+        'wide:auto-cols-max',
         'wide:gap-x-8',
         'wide:gap-y-6',
       );

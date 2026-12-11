@@ -1,12 +1,4 @@
-import {
-  Component,
-  HostListener,
-  Injector,
-  afterNextRender,
-  computed,
-  inject,
-  signal,
-} from '@angular/core';
+import { Component, HostListener, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -65,7 +57,6 @@ const WIDE = '(min-width: 861px)';
 export class ShellLayoutComponent {
   public readonly auth = inject(AuthService);
   protected readonly nav = inject(NavigationService);
-  private readonly injector = inject(Injector);
   protected readonly campus = inject(CampusContextService);
   protected readonly badge = inject(InboxBadgeService);
   private readonly dialogService = inject(DialogService);
@@ -81,14 +72,23 @@ export class ShellLayoutComponent {
     ),
     { initialValue: this.router.url },
   );
-  /** 目前頁在哪一群（管理端四群）：群鈕畫底線 */
-  protected readonly activeGroup = computed(() => {
+  /** 每次導航記一筆「最近去過」（只記「更多」裡的頁，NavigationService 判斷）；untracked：寫入不回頭觸發自己 */
+  constructor() {
+    effect(() => {
+      const url = this.url();
+      untracked(() => this.nav.recordVisit(url));
+    });
+  }
+
+  /** 「更多」的內容：管理員是四段（上面多一段「最近去過」），其他角色是 moreGroups */
+  protected readonly moreSections = computed(() =>
+    this.nav.menuGroups().length > 0 ? this.nav.menuGroups() : this.nav.moreGroups(),
+  );
+  /** 目前頁在「更多」裡（含詳情子路徑）：「更多」鈕畫底線 */
+  protected readonly moreActive = computed(() => {
     const path = this.url().split(/[?#]/)[0];
-    return (
-      this.nav
-        .menuGroups()
-        .find((g) => g.items.some((i) => path === i.route || path.startsWith(i.route + '/')))
-        ?.label ?? null
+    return this.moreSections().some((g) =>
+      g.items.some((i) => path === i.route || path.startsWith(i.route + '/')),
     );
   });
 
@@ -143,8 +143,6 @@ export class ShellLayoutComponent {
   protected readonly scrolled = signal(false);
   protected readonly moreOpen = signal(false);
   protected readonly menuOpen = signal(false);
-  /** 開著的群下拉（index），沒有開的是 null */
-  protected readonly openGroup = signal<number | null>(null);
   protected readonly accountOpen = signal(false);
   protected readonly campusOpen = signal(false);
   /** 「全部分校」只給報表頁（#1607）；日常頁一次只看一間 */
@@ -163,52 +161,30 @@ export class ShellLayoutComponent {
    */
   protected onPopoverToggle(
     event: Event,
-    which: 'more' | 'account' | 'campus' | 'menu' | 'group',
-    group?: number,
+    which: 'more' | 'account' | 'campus' | 'menu',
   ) {
     const pop = event.target as HTMLElement;
     const open = (event as ToggleEvent).newState === 'open';
-    if (which === 'group') {
-      if (open) this.openGroup.set(group!);
-      else if (this.openGroup() === group) this.openGroup.set(null);
-    } else {
-      ({
-        more: this.moreOpen,
-        account: this.accountOpen,
-        campus: this.campusOpen,
-        menu: this.menuOpen,
-      })[which].set(open);
-    }
+    ({
+      more: this.moreOpen,
+      account: this.accountOpen,
+      campus: this.campusOpen,
+      menu: this.menuOpen,
+    })[which].set(open);
     if (!open) return;
     // 主選單抽屜只在手機出現，位置是 CSS 的底部抽屜
     if (which === 'menu') return;
     this.anchor(pop, which);
   }
 
-  /**
-   * 常用頁釘選（易用性第 7 線⑤）。在群下拉裡釘：常用連結插在群鈕前面、群鈕往右移，
-   * 開著的下拉要在下一次渲染後重新貼著它的鈕，不然會留在原地、指著別的群。
-   */
-  protected togglePin(route: string, popId?: string) {
-    this.nav.togglePin(route);
-    if (!popId) return;
-    afterNextRender(
-      () => {
-        const pop = document.getElementById(popId);
-        if (pop?.matches(':popover-open')) this.anchor(pop, 'group');
-      },
-      { injector: this.injector },
-    );
-  }
-
-  private anchor(pop: HTMLElement, which: 'more' | 'account' | 'campus' | 'group') {
+  private anchor(pop: HTMLElement, which: 'more' | 'account' | 'campus') {
     pop.removeAttribute('style');
     if (which === 'account' && !window.matchMedia(WIDE).matches) return;
     const opener = document.querySelector(`[popovertarget="${pop.id}"]`);
     if (!opener) return;
     const r = opener.getBoundingClientRect();
     const header = (opener.closest('header') ?? opener).getBoundingClientRect();
-    const anchorLeft = which === 'more' || which === 'group';
+    const anchorLeft = which === 'more';
     const left = !anchorLeft
       ? Math.max(16, r.right - pop.offsetWidth)
       : Math.max(16, Math.min(r.left, window.innerWidth - pop.offsetWidth - 16));
@@ -246,7 +222,6 @@ export class ShellLayoutComponent {
     this.hide('shell-account');
     this.hide('shell-campus');
     this.hide('shell-menu');
-    this.nav.menuGroups().forEach((_, i) => this.hide(`shell-group-${i}`));
   }
 
   /** 頂欄分校（#1138 H2）：寫進 CampusContextService，接上的頁面自己跟著重查 */
