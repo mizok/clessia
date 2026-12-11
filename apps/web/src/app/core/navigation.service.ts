@@ -24,12 +24,8 @@ export interface NavGroup {
  * 儀表板放第一項（字標也連到它），「更多」就不再列。
  */
 const TOP_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
-  admin: [
-    [RoutesCatalog.ADMIN_DASHBOARD, '儀表板'],
-    [RoutesCatalog.ADMIN_STUDENTS, '學生'],
-    [RoutesCatalog.ADMIN_SESSIONS, '課表'],
-    [RoutesCatalog.ADMIN_PAYMENTS, '帳單'],
-  ],
+  // 管理員沒有頂欄單項：全部進 ADMIN_MENU 的四群（易用性 F）
+  admin: [],
   teacher: [
     [RoutesCatalog.TEACHER_SCHEDULE, '課表'],
     [RoutesCatalog.TEACHER_STUDENTS, '學生'],
@@ -53,6 +49,65 @@ const TOP_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
     [RoutesCatalog.PARENT_GRADES, '成績'],
   ],
 };
+
+/**
+ * 管理端主選單四群（擁有者 12-10 批准的易用性策略第 7 線＋F）：桌機頂欄四個下拉、手機抽屜四段，
+ * 「更多」取消。順序與短名照策略；路由不變。引用 RouteObj 不寫路徑字串（c11）。
+ * 設定殼的分頁（分校、學校、科目、一般、建置進度）`showInMenu` 是 false，所以這裡不從 `navItems` 挑，
+ * 而是自己照角色與 `permission` 過濾——跟 `navItems` 同一條規則。
+ * 「通知」＝通知中心（發公告），跟鈴鐺同一頁：策略把它列在設定群，鈴鐺照留。
+ */
+const ADMIN_MENU: readonly {
+  readonly label: string;
+  readonly items: readonly (readonly [RouteObj, string])[];
+}[] = [
+  {
+    label: '今天',
+    items: [
+      [RoutesCatalog.ADMIN_DASHBOARD, '儀表板'],
+      [RoutesCatalog.ADMIN_SESSIONS, '課表'],
+      // 「出勤」：課堂出勤紀錄已轉址到課表，這裡是到班打卡站
+      [RoutesCatalog.ADMIN_CHECKIN, '到班打卡'],
+      [RoutesCatalog.ADMIN_LEAVE, '請假'],
+      [RoutesCatalog.ADMIN_CHANGES, '課務異動'],
+    ],
+  },
+  {
+    label: '學生',
+    items: [
+      [RoutesCatalog.ADMIN_STUDENTS, '學生'],
+      [RoutesCatalog.ADMIN_PARENTS, '家長'],
+      [RoutesCatalog.ADMIN_ENROLLMENTS, '報名'],
+      [RoutesCatalog.ADMIN_CONTACT_BOOK, '聯絡簿'],
+      // 成績是兩頁、彼此沒有分頁列互連：兩項都列，不然成績總覽沒有入口
+      [RoutesCatalog.ADMIN_GRADES_EXAMS, '考試'],
+      [RoutesCatalog.ADMIN_GRADES_OVERVIEW, '成績'],
+      [RoutesCatalog.ADMIN_APPLICATIONS, '申請'],
+    ],
+  },
+  {
+    label: '帳務',
+    items: [
+      [RoutesCatalog.ADMIN_PAYMENTS, '帳單'],
+      [RoutesCatalog.ADMIN_MEALS, '餐費'],
+      [RoutesCatalog.ADMIN_FEE_TEMPLATES, '費用方案'],
+      [RoutesCatalog.ADMIN_REPORTS, '報表'],
+    ],
+  },
+  {
+    label: '設定',
+    items: [
+      [RoutesCatalog.ADMIN_STAFF, '人員'],
+      [RoutesCatalog.ADMIN_CAMPUSES, '分校'],
+      [RoutesCatalog.ADMIN_COURSES, '課程'],
+      [RoutesCatalog.ADMIN_SCHOOLS, '學校'],
+      [RoutesCatalog.ADMIN_SUBJECTS, '科目'],
+      [RoutesCatalog.ADMIN_NOTIFICATIONS, '通知'],
+      [RoutesCatalog.ADMIN_SETTINGS_GENERAL, '系統'],
+      [RoutesCatalog.ADMIN_SETTINGS_SETUP, '建置進度'],
+    ],
+  },
+];
 
 /**
  * 頂欄鈴鐺導去的頁（#1683，使用者 10-16 裁定通知中心移出「更多」）：管理員是發布公告的通知中心，
@@ -106,6 +161,24 @@ export class NavigationService {
     });
   });
 
+  /**
+   * 管理端主選單四群（只有管理員有；其他角色回空陣列）。沒權限的項目不出現，整群都沒有就整群不出現。
+   */
+  readonly menuGroups = computed<NavGroup[]>(() => {
+    if (this.auth.activeRole() !== 'admin') return [];
+    return ADMIN_MENU.map((g) => ({
+      label: g.label,
+      items: g.items
+        .filter(([r]) => !r.permission || this.auth.hasPermission(r.permission))
+        .map(([r, label]) => ({ label, icon: r.icon, route: r.absolutePath })),
+    })).filter((g) => g.items.length > 0);
+  });
+
+  /** 字標連到哪：頂欄第一項，管理員是儀表板 */
+  readonly homeRoute = computed(
+    () => this.topItems()[0]?.route ?? this.menuGroups()[0]?.items[0]?.route ?? '/',
+  );
+
   /** 鈴鐺的目的地；掃碼機台沒有（它不走 ShellLayout） */
   readonly notificationsRoute = computed(() => {
     const role = this.auth.activeRole();
@@ -114,6 +187,8 @@ export class NavigationService {
 
   /** 「更多」：頂欄與鈴鐺以外的項目，依 NavigationGroup 宣告順序分組；沒有分組的排最後一組。 */
   readonly moreGroups = computed<NavGroup[]>(() => {
+    // 管理員的「更多」取消，全部在四群裡（易用性 F）
+    if (this.menuGroups().length > 0) return [];
     const top = new Set(this.topItems().map((i) => i.route));
     const bell = this.notificationsRoute();
     if (bell) top.add(bell);

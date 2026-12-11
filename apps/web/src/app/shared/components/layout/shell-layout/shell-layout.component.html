@@ -9,15 +9,28 @@
     <div
       class="page-wrap flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1.5 wide:h-14 wide:flex-nowrap wide:gap-x-8 wide:pt-0"
     >
+      <!-- 管理端手機的主選單（易用性 F）：四群收進抽屜，鈕在字標前；桌機是頂欄四個群下拉 -->
+      @if (nav.menuGroups().length > 0) {
+        <button
+          class="-ml-2 inline-grid size-11 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-300 hover:bg-zinc-800 hover:text-white aria-expanded:bg-zinc-800 aria-expanded:text-white wide:hidden"
+          type="button"
+          popovertarget="shell-menu"
+          aria-label="主選單"
+          [attr.aria-expanded]="menuOpen()"
+        >
+          <i class="pi pi-bars text-[18px]" aria-hidden="true"></i>
+        </button>
+      }
       <a
         class="inline-flex min-h-11 shrink-0 items-center gap-2 text-[20px] leading-none font-bold tracking-[-0.04em] text-white no-underline max-wide:my-[-11px] wide:min-h-0 wide:gap-2.5 wide:text-[24px]"
-        [routerLink]="nav.topItems()[0]?.route ?? '/'"
+        [routerLink]="nav.homeRoute()"
         ><app-brand-mark class="h-5 wide:h-6 [--mark-side:white] [--mark-base:white]" />Clessia</a
       >
 
       <nav
-        class="order-3 flex w-full items-center gap-5 overflow-x-auto [scrollbar-width:none] max-wide:bg-white max-wide:shadow-[0_0_0_2000px_#fff] max-wide:[clip-path:inset(0_-2000px)] max-wide:[&_:focus-visible]:-outline-offset-2 max-wide:[&_:focus-visible]:outline-zinc-900 wide:order-none wide:w-auto wide:overflow-visible"
+        class="order-3 flex w-full items-center gap-5 max-wide:data-grouped:hidden overflow-x-auto [scrollbar-width:none] max-wide:bg-white max-wide:shadow-[0_0_0_2000px_#fff] max-wide:[clip-path:inset(0_-2000px)] max-wide:[&_:focus-visible]:-outline-offset-2 max-wide:[&_:focus-visible]:outline-zinc-900 wide:order-none wide:w-auto wide:overflow-visible"
         aria-label="主要導覽"
+        [attr.data-grouped]="nav.menuGroups().length > 0 || null"
       >
         @for (item of nav.topItems(); track item.route) {
           <a
@@ -27,6 +40,18 @@
             ariaCurrentWhenActive="page"
             >{{ item.label }}</a
           >
+        }
+        <!-- 管理端四群（易用性 F）：每群一個下拉；目前頁在哪一群，那群的鈕畫底線 -->
+        @for (group of nav.menuGroups(); track group.label; let i = $index) {
+          <button
+            class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 hover:border-zinc-400 hover:text-white aria-[current=true]:border-b-2 aria-[current=true]:border-accent-vivid aria-[current=true]:font-semibold aria-[current=true]:text-white wide:min-h-0"
+            type="button"
+            [attr.popovertarget]="'shell-group-' + i"
+            [attr.aria-expanded]="openGroup() === i"
+            [attr.aria-current]="activeGroup() === group.label || null"
+          >
+            {{ group.label }}<i class="pi pi-chevron-down text-[14px]" aria-hidden="true"></i>
+          </button>
         }
         @if (nav.moreGroups().length > 0) {
           <button
@@ -196,6 +221,60 @@
         }
       </div>
     </div>
+  </div>
+}
+
+<!-- 管理端群下拉（桌機）：一群一個原生 popover，貼著群鈕；點外面、Esc 自動關 -->
+@for (group of nav.menuGroups(); track group.label; let i = $index) {
+  <div
+    class="m-0 min-w-44 rounded-lg border border-surface-border bg-white p-1 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)]"
+    [id]="'shell-group-' + i"
+    popover
+    [attr.aria-label]="group.label"
+    (toggle)="onPopoverToggle($event, 'group', i)"
+  >
+    @for (item of group.items; track item.route) {
+      <a
+        class="flex min-h-11 items-center rounded-sm px-3 text-base leading-[1.5] text-zinc-900 no-underline wide:min-h-10 hover:bg-zinc-100 aria-[current=page]:font-semibold"
+        [routerLink]="item.route"
+        routerLinkActive
+        ariaCurrentWhenActive="page"
+        (click)="hide('shell-group-' + i)"
+        >{{ item.label }}</a
+      >
+    }
+  </div>
+}
+
+<!-- 管理端主選單（手機）：底部抽屜，四群各一段 -->
+@if (nav.menuGroups().length > 0) {
+  <div
+    class="overlay-motion overlay-motion--from-bottom-narrow m-0 inset-x-0 top-auto bottom-0 max-h-[calc(100%-48px)] w-full max-w-none overflow-y-auto rounded-none rounded-t-xl border-0 bg-(--sheet-bg) px-3 pb-6 text-zinc-900 backdrop:bg-zinc-900/40"
+    id="shell-menu"
+    popover
+    aria-label="主選單"
+    (toggle)="onPopoverToggle($event, 'menu')"
+  >
+    <div class="mx-auto my-2 h-1 w-9 rounded-full bg-zinc-300" aria-hidden="true"></div>
+    @for (group of nav.menuGroups(); track group.label) {
+      <section class="mt-2 rounded-md bg-white px-1.5 py-2" [attr.aria-label]="group.label">
+        <h3 class="m-0 px-1.5 py-1 text-md font-bold tracking-[0.04em] text-zinc-800">
+          {{ group.label }}
+        </h3>
+        <div class="grid grid-cols-2">
+          @for (item of group.items; track item.route) {
+            <a
+              class="flex min-h-12 items-center rounded-sm px-1.5 text-[16px] leading-[1.5] text-zinc-900 no-underline hover:bg-zinc-100 aria-[current=page]:font-semibold"
+              [routerLink]="item.route"
+              routerLinkActive
+              ariaCurrentWhenActive="page"
+              (click)="hide('shell-menu')"
+              >{{ item.label }}</a
+            >
+          }
+        </div>
+      </section>
+    }
   </div>
 }
 

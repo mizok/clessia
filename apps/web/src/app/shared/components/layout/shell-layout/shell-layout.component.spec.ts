@@ -43,6 +43,10 @@ function stubAuth(roles: UserRole[], activeRole: UserRole | null) {
 
 const item = (label: string, route: string) => ({ label, route, icon: '' });
 
+/** 管理端四群的替身；預設空（老師、家長那種），四群的測試自己塞 */
+let stubGroups: { label: string; items: ReturnType<typeof item>[] }[] = [];
+afterEach(() => (stubGroups = []));
+
 async function setup(
   roles: UserRole[],
   activeRole: UserRole | null,
@@ -69,6 +73,8 @@ async function setup(
           moreGroups: signal(
             more ? [{ label: '課務管理', items: [item('課務異動', '/admin/changes')] }] : [],
           ),
+          menuGroups: signal(stubGroups),
+          homeRoute: signal('/admin/dashboard'),
           notificationsRoute: signal(
             bell.route === undefined ? `/${activeRole}/notifications` : bell.route,
           ),
@@ -159,6 +165,117 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     TestBed.resetTestingModule();
     const none = await setup(['teacher'], 'teacher', false);
     expect(none.el.querySelector('[popovertarget="shell-more"]')).toBeNull();
+  });
+
+  describe('管理端四群（易用性 F）', () => {
+    const groups = () => [
+      { label: '今天', items: [item('儀表板', '/admin/dashboard'), item('請假', '/admin/leave')] },
+      { label: '帳務', items: [item('帳單', '/admin/payments')] },
+    ];
+
+    it('頂欄每群一個鈕，各指向自己的下拉；下拉列出該群的頁', async () => {
+      stubGroups = groups();
+      const { el } = await setup(['admin'], 'admin', false);
+      const nav = el.querySelector('nav[aria-label="主要導覽"]')!;
+      const btns = Array.from(nav.querySelectorAll('button'));
+
+      expect(btns.map((b) => b.textContent?.trim())).toEqual(['今天', '帳務']);
+      expect(btns.map((b) => b.getAttribute('popovertarget'))).toEqual([
+        'shell-group-0',
+        'shell-group-1',
+      ]);
+      const first = el.querySelector('#shell-group-0')!;
+      expect(Array.from(first.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+        '/admin/dashboard',
+        '/admin/leave',
+      ]);
+      expect(el.querySelector('#shell-group-1')?.textContent).toContain('帳單');
+    });
+
+    it('手機抽屜：主選單鈕＋抽屜裡四群各一段（段名＝群名）', async () => {
+      stubGroups = groups();
+      const { el } = await setup(['admin'], 'admin', false);
+
+      expect(el.querySelector('[popovertarget="shell-menu"]')?.getAttribute('aria-label')).toBe(
+        '主選單',
+      );
+      const sections = Array.from(el.querySelectorAll('#shell-menu section'));
+      expect(sections.map((s) => s.querySelector('h3')?.textContent?.trim())).toEqual([
+        '今天',
+        '帳務',
+      ]);
+      expect(sections[0].textContent).toContain('請假');
+    });
+
+    it('目前頁所在的群鈕標 aria-current，其他群不標', async () => {
+      stubGroups = groups();
+      const { fixture, el } = await setup(['admin'], 'admin', false);
+      const { Router } = await import('@angular/router');
+      TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
+      await TestBed.inject(Router).navigateByUrl('/admin/payments?status=unpaid');
+      fixture.detectChanges();
+      const btns = Array.from(el.querySelectorAll('nav[aria-label="主要導覽"] button'));
+
+      expect(btns.map((b) => b.getAttribute('aria-current'))).toEqual([null, 'true']);
+    });
+
+    it('詳情頁（群裡頁面的子路徑）也標它的群', async () => {
+      stubGroups = groups();
+      const { fixture, el } = await setup(['admin'], 'admin', false);
+      const { Router } = await import('@angular/router');
+      TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
+      await TestBed.inject(Router).navigateByUrl('/admin/leave/abc-123');
+      fixture.detectChanges();
+      const btns = Array.from(el.querySelectorAll('nav[aria-label="主要導覽"] button'));
+
+      expect(btns.map((b) => b.getAttribute('aria-current'))).toEqual(['true', null]);
+    });
+
+    it('群下拉開著，那一群的鈕 aria-expanded=true、其他 false；關了回 false', async () => {
+      stubGroups = groups();
+      const { fixture, el } = await setup(['admin'], 'admin', false);
+      const cmp = fixture.componentInstance as unknown as {
+        onPopoverToggle(e: unknown, which: string, group?: number): void;
+      };
+      const expanded = () =>
+        Array.from(el.querySelectorAll('nav[aria-label="主要導覽"] button')).map((b) =>
+          b.getAttribute('aria-expanded'),
+        );
+      const pop = el.querySelector('#shell-group-1')!;
+
+      expect(expanded()).toEqual(['false', 'false']);
+      cmp.onPopoverToggle({ target: pop, newState: 'open' }, 'group', 1);
+      fixture.detectChanges();
+      expect(expanded()).toEqual(['false', 'true']);
+      cmp.onPopoverToggle({ target: pop, newState: 'closed' }, 'group', 1);
+      fixture.detectChanges();
+      expect(expanded()).toEqual(['false', 'false']);
+    });
+
+    it('主選單鈕：抽屜開著 aria-expanded=true，關了 false', async () => {
+      stubGroups = groups();
+      const { fixture, el } = await setup(['admin'], 'admin', false);
+      const cmp = fixture.componentInstance as unknown as {
+        onPopoverToggle(e: unknown, which: string): void;
+      };
+      const btn = () => el.querySelector('[popovertarget="shell-menu"]')!;
+      const pop = el.querySelector('#shell-menu')!;
+
+      expect(btn().getAttribute('aria-expanded')).toBe('false');
+      cmp.onPopoverToggle({ target: pop, newState: 'open' }, 'menu');
+      fixture.detectChanges();
+      expect(btn().getAttribute('aria-expanded')).toBe('true');
+      cmp.onPopoverToggle({ target: pop, newState: 'closed' }, 'menu');
+      fixture.detectChanges();
+      expect(btn().getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('老師、家長沒有群鈕也沒有主選單抽屜', async () => {
+      const { el } = await setup(['teacher'], 'teacher', false);
+      expect(el.querySelector('[popovertarget^="shell-group-"]')).toBeNull();
+      expect(el.querySelector('#shell-menu')).toBeNull();
+      expect(el.querySelector('[popovertarget="shell-menu"]')).toBeNull();
+    });
   });
 
   /** #34 的教訓：切個身分不該走一趟 `/select-role`。現在入口在帳戶浮層，就地切換。 */
