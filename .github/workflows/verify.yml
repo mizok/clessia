@@ -415,6 +415,14 @@ jobs:
           export A11Y_LINKS="{\"admin\":\"$(mk admin@demo.clessia.app)\",\"teacher\":\"$(mk teacher0001@demo.clessia.app)\",\"parent\":\"$(mk parent03@demo.clessia.app)\"}"
           node tools/a11y-scan/scan.mjs --check
 
+      # 鍵盤走查：主選單／分校／帳戶／鈴鐺／對話框只用鍵盤開關、焦點回到觸發鈕。登入連結一次有效，重產
+      - name: 鍵盤走查
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          mk() { ( set -a; . apps/api/.dev.vars; set +a; WEB_URL=http://localhost:4200 LOGIN_EMAIL="$1" npx tsx apps/api/src/scripts/login-link.ts | grep -o 'http://localhost:4200/join?t=[A-Za-z0-9]*' ); }
+          export A11Y_LINKS="{\"admin\":\"$(mk admin@demo.clessia.app)\",\"teacher\":\"$(mk teacher0001@demo.clessia.app)\",\"parent\":\"$(mk parent03@demo.clessia.app)\"}"
+          node tools/a11y-scan/keyboard.mjs
+
       - name: 失敗時留 log
         if: failure() && steps.scope.outputs.run == 'true'
         run: |
