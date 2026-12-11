@@ -136,8 +136,8 @@
     @if (!loading() && roster()) {
       @if (session.readOnly) {
         <span class="roster-panel__progress min-w-0 flex-[1_1_10rem] text-xs text-zinc-500"
-          >這裡只能查看，<app-setting-source value="行政點名" setting="attendance-responsible"
-        /></span>
+          >這裡只能查看，每堂由行政人員點名。</span
+        >
       } @else {
         <!--
         進度講在按鈕旁邊。**三種狀態都有話講，所以這一格永遠在** ——
