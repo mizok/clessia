@@ -318,7 +318,8 @@ jobs:
   # 老師課表、家長首頁、公開試聽頁（1280／390 兩寬）。工具與頁面清單：tools/a11y-scan/。
   # 只在動到 apps/web／apps/api／supabase／tools/a11y-scan／本 workflow 時跑（理由與 base 判法同 api-contract）。
   a11y:
-    runs-on: ubuntu-latest
+    # 釘 24.04：ubuntu-latest 已是 26.04，playwright 1.60 的 chromium --with-deps 在上面裝不起來
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -416,4 +417,6 @@ jobs:
 
       - name: 失敗時留 log
         if: failure() && steps.scope.outputs.run == 'true'
-        run: tail -40 api.log web.log || true
+        run: |
+          tail -n 40 api.log || true
+          tail -n 40 web.log || true
