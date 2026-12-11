@@ -4,7 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { Popover } from 'primeng/popover';
 import { format } from 'date-fns';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { NEVER, type Observable, Subject, map, of, throwError } from 'rxjs';
 import { beforeAll, vi } from 'vitest';
 
@@ -290,6 +290,7 @@ describe('PaymentsPage', () => {
     const f = TestBed.createComponent(PaymentsPage);
     f.componentRef.setInput('page', { label: '繳費紀錄' });
     f.componentRef.setInput('invoice', 'inv-9');
+    const nav = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const open = vi.fn();
     (f.componentInstance as unknown as { openDetail: typeof open }).openDetail = open;
     invoices.get.mockReturnValue(of({ data: invoice({ id: 'inv-9' }) }));
@@ -298,6 +299,15 @@ describe('PaymentsPage', () => {
 
     expect(invoices.get).toHaveBeenCalledWith('inv-9');
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: 'inv-9' }));
+    // 開完就把參數拿掉（replaceUrl），重新整理不會再開一次
+    expect(nav).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: { invoice: null },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      }),
+    );
 
     const g = TestBed.createComponent(PaymentsPage);
     g.componentRef.setInput('page', { label: '繳費紀錄' });

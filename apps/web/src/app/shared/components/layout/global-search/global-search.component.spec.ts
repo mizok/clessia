@@ -235,6 +235,13 @@ describe('GlobalSearchComponent', () => {
     key('ArrowDown');
     key('ArrowDown');
     expect(head().getAttribute('aria-activedescendant')).toBe('global-search-opt-3');
+    // 跨組：id 不重複、只有帳單組第一筆被選，activedescendant 指的就是它
+    const opts = [...el.querySelectorAll('[role="option"]')];
+    expect(new Set(opts.map((o) => o.id)).size).toBe(opts.length);
+    const selected = opts.filter((o) => o.getAttribute('aria-selected') === 'true');
+    expect(selected).toHaveLength(1);
+    expect(selected[0].id).toBe(head().getAttribute('aria-activedescendant'));
+    expect(groups[2].contains(selected[0])).toBe(true);
     key('Enter');
     expect(nav).toHaveBeenCalledWith(['/admin/payments'], { queryParams: { invoice: 'i1' } });
   });
