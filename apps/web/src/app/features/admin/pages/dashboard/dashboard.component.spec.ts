@@ -1046,6 +1046,22 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(rows[4]!.tagName).toBe('SPAN');
     });
 
+    it('現在線是清單裡正式的一項：ul 的直接子層全是 li、沒有 role=presentation（axe list）', async () => {
+      await setup({
+        mode: 'per_session',
+        sessions: [
+          session({ startTime: '14:00', endTime: '15:30' }),
+          session({ sessionId: 's2', startTime: '16:00', endTime: '17:30' }),
+        ],
+      });
+      const nowLine = q('now-line')!;
+      const list = nowLine.closest('ul')!;
+      expect(nowLine.parentElement!.tagName).toBe('LI');
+      expect([...list.children].every((c) => c.tagName === 'LI' && !c.hasAttribute('role'))).toBe(
+        true,
+      );
+    });
+
     it('沒有 basic_operations：列都不可點', async () => {
       await setup({ mode: 'per_session', sessions: day, permissions: [] });
       expect(qa('spine-row').every((r) => r.tagName === 'SPAN')).toBe(true);
