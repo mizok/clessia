@@ -83,11 +83,13 @@ import { UninvoicedDialogComponent } from './uninvoiced-dialog/uninvoiced-dialog
 import {
   BillingRunDialogComponent,
   activePeriods,
+  byDue,
   hasPending,
+  monthName,
   recentMonths,
+  runButtonLabel,
   type BillingRunDialogData,
 } from './billing-run-dialog/billing-run-dialog.component';
-import { monthRunTitle } from '@core/billing-periods.service';
 import { BillingRunsService } from '@core/billing-runs.service';
 import {
   BillingPeriodsService,
@@ -700,7 +702,7 @@ export class PaymentsPage implements OnInit {
    */
   private clearForCampus(): void {
     this.summary.set(null);
-    this.pendingRuns.set(null);
+    this.pendingRunNames.set(null);
     this.monthRunDue.set(null);
     this.periodRunsDue.set([]);
     this.monthEstimate.set(null);
@@ -1342,13 +1344,18 @@ export class PaymentsPage implements OnInit {
   }
 
   /**
-   * 工具列「開 12 月的帳單 N」的 N：對話框「要開哪一筆」清單（這個月與前兩個月＋ 45 天內的期，清單只列有要開的前兩月）還有要開的筆數。
-   * 讀不到就不標數字（鈕照樣能按）。跟頂欄分校（#2924 A2：對話框只開這間）：換分校先清成 null 再重讀，
+   * 對話框「要開哪一筆」清單（這個月與前兩個月＋ 45 天內的期）裡還有要開的那幾筆的名字，最早到期的在前（#3013）。
+   * 讀不到是 null。跟頂欄分校（#2924 A2：對話框只開這間）：換分校先清成 null 再重讀，
    * 舊的請求取消 —— 慢回來的上一間不能蓋掉這一間（#2962 第 19 列）
    */
-  protected readonly pendingRuns = signal<number | null>(null);
-  /** 工具列鈕、空狀態鈕：「開 12 月的帳單」（易用性第 2 線，擁有者 12-10） */
-  protected readonly runTitle = computed(() => monthRunTitle(this.today()));
+  protected readonly pendingRunNames = signal<string[] | null>(null);
+  /** 手機方鈕上的數字（桌機字裡已經寫了筆數） */
+  protected readonly pendingRuns = computed(() => this.pendingRunNames()?.length ?? null);
+  /**
+   * 工具列鈕、空狀態鈕（#3013，擁有者 12-11：跟對話框同一份候選）：只一筆「開 12 月的帳單」／「開〔期名〕的帳單」，
+   * 兩筆以上「開帳單（N 筆要開）」、都開過或讀不到「開帳單」
+   */
+  protected readonly runTitle = computed(() => runButtonLabel(this.pendingRunNames() ?? []));
   /**
    * 待辦「12 月已進入繳費期間，帳單還沒開」：還沒開的那個月（`yyyy-MM`），開過或不用開是 null。
    * **跟頂欄分校**（計畫席 12-07 裁定，同儀表板）：跟彙總一起讀（`setupLoadPipeline`）、換分校同一拍清掉；
@@ -1374,25 +1381,33 @@ export class PaymentsPage implements OnInit {
   private pendingRunsSub?: Subscription;
   private loadPendingRuns(): void {
     this.pendingRunsSub?.unsubscribe();
+    const today = this.today();
     // 同對話框的清單：本月與前兩個月＋ 45 天內開始或正在期內的期（④；易用性第 2 線③）；期讀不到就只數月
     this.pendingRunsSub = this.billingPeriods
       .list()
       .pipe(
         catchError(() => of({ data: [] })),
-        switchMap((res) =>
-          forkJoin([
-            ...recentMonths(this.today()).map((month) =>
-              this.billingRuns.preview({ periodMonth: month }, this.campusId()),
-            ),
-            ...activePeriods(res.data, this.today()).map((p) =>
-              this.billingRuns.preview({ billingPeriodId: p.id }, this.campusId()),
-            ),
-          ]),
-        ),
+        switchMap((res) => {
+          const candidates = [
+            ...recentMonths(today).map((month) => ({
+              name: monthName(month, today.slice(0, 4)),
+              dueFrom: `${month}-01`,
+              input: { periodMonth: month },
+            })),
+            ...activePeriods(res.data, today).map((p) => ({
+              name: p.name,
+              dueFrom: p.startDate,
+              input: { billingPeriodId: p.id },
+            })),
+          ];
+          return forkJoin(
+            candidates.map((c) => this.billingRuns.preview(c.input, this.campusId())),
+          ).pipe(map((previews) => byDue(candidates.filter((_, i) => hasPending(previews[i]!)))));
+        }),
       )
       .subscribe({
-        next: (previews) => this.pendingRuns.set(previews.filter(hasPending).length),
-        error: () => this.pendingRuns.set(null),
+        next: (pending) => this.pendingRunNames.set(pending.map((c) => c.name)),
+        error: () => this.pendingRunNames.set(null),
       });
   }
 
