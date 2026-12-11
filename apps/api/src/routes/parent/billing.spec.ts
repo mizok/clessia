@@ -556,6 +556,7 @@ describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
             { kind: 'refund', amount: 1000 },
           ],
         ),
+        // 跨期合開、部分繳：本期明細佔一半 → 只算 2000 的一半（#2962 第 14 列）
         invoice(['now', 'prev'], [{ kind: 'payment', amount: 2000 }]),
         invoice(['prev'], [{ kind: 'payment', amount: 5000 }]),
         // 作廢單帶一筆收款（金額獨一）：拿掉作廢判斷的話 paid 會變 6700
@@ -567,8 +568,40 @@ describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
       name: '期 now',
       startDate: '2026-09-01',
       endDate: '2027-01-31',
-      paid: 6000,
+      paid: 4000 + 1000,
     });
+  });
+
+  // #2962 第 14 列：「本期已繳」只算屬於本期的明細，整張部分繳按本期明細佔整張的比例分攤
+  it('跨期合開：繳清只算本期明細那份；部分繳照比例；折扣按正項明細比例攤到各期', async () => {
+    const result = await term({
+      billing_periods: [
+        period('now', '2026-09-01', '2027-01-31'),
+        period('prev', '2026-02-01', '2026-08-31'),
+      ],
+      invoices: [
+        // 兩期各 5000、繳清 10000 → 本期 5000（舊算法整張 10000）
+        invoice(['now', 'prev'], [{ kind: 'payment', amount: 10000 }]),
+        // 本期 5000＋上期 5000＋上期 5000，部分繳 3000 → 3000 × 5000／15000＝1000
+        invoice(['now', 'prev', 'prev'], [{ kind: 'payment', amount: 3000 }]),
+        // 本期 5000、折扣 −1000（不屬任何期），繳清 4000 → 4000 × 5000／5000＝4000
+        invoice([], [{ kind: 'payment', amount: 4000 }], {
+          invoice_items: [
+            { amount: 5000, billing_period_id: 'now' },
+            { amount: -1000, billing_period_id: null },
+          ],
+        }),
+        // 跨期＋折扣：本期 5000、上期 5000、折扣 −1000，繳清 9000 → 9000 × 5000／10000＝4500（折扣攤一半）
+        invoice([], [{ kind: 'payment', amount: 9000 }], {
+          invoice_items: [
+            { amount: 5000, billing_period_id: 'now' },
+            { amount: 5000, billing_period_id: 'prev' },
+            { amount: -1000, billing_period_id: null },
+          ],
+        }),
+      ],
+    });
+    expect(result).toMatchObject({ name: '期 now', paid: 5000 + 1000 + 4000 + 4500 });
   });
 
   it('月繳明細（period_month）落在本期月份也算（#2735 C）；上一期、期末之後的月份不算', async () => {

@@ -82,7 +82,18 @@ run('R5-7 家長回報已轉帳的路由', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { c1: '', c2: '', s1: '', s2: '', inv: '', inv2: '', paid: '', voided: '', own1: '' };
+  const fx = {
+    c1: '',
+    c2: '',
+    s1: '',
+    s2: '',
+    s2Enrollment: '',
+    inv: '',
+    inv2: '',
+    paid: '',
+    voided: '',
+    own1: '',
+  };
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -118,6 +129,7 @@ run('R5-7 家長回報已轉帳的路由', () => {
     const c2 = await student('二校生', await klass(fx.c2, '班 C2'));
     const c1 = await student('一校生', await klass(fx.c1, '班 C1'));
     fx.s2 = c2.id;
+    fx.s2Enrollment = c2.enrollment;
     fx.s1 = c1.id;
     const invoice = async (s: { id: string; enrollment: string }, month: string) => {
       const id = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
@@ -157,6 +169,8 @@ run('R5-7 家長回報已轉帳的路由', () => {
       'delete from payment_records where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoice_items where invoice_id in (select id from invoices where org_id = $1)',
       'delete from invoices where org_id = $1',
+      'delete from billing_periods where org_id = $1',
+      'delete from billing_calendars where org_id = $1',
       'delete from enrollments where org_id = $1',
       'delete from students where org_id = $1',
       'delete from classes where org_id = $1',
@@ -342,5 +356,44 @@ run('R5-7 家長回報已轉帳的路由', () => {
       data: { parentReport: unknown };
     };
     expect(single.data.parentReport).toBeNull();
+  });
+
+  // #2962 第 14 列：家長端「本期已繳」只算屬於本期的明細；跨期合開那張不整張算進來。**放最後**：會多一張單
+  it('跨期合開＋折扣繳清：meta.term.paid 按正項明細比例只算本期那份（4500，不是整張 9000）', async () => {
+    const calendar = await one(
+      "insert into billing_calendars (org_id, name) values ($1, '學期制')",
+      [ctx.orgId],
+    );
+    const period = (name: string, from: string, to: string) =>
+      one(
+        `insert into billing_periods (org_id, calendar_id, name, start_date, end_date)
+         values ($1, $2, $3, ${from}, ${to})`,
+        [ctx.orgId, calendar, name],
+      );
+    // 「今天」是伺服器的台北今天：期間用相對日期，才不會過期（test:timetravel）
+    const now = await period('本學期', 'current_date - 30', 'current_date + 60');
+    const prev = await period('上學期', 'current_date - 200', 'current_date - 31');
+    const inv = await one('insert into invoices (org_id, student_id) values ($1, $2)', [
+      ctx.orgId,
+      fx.s2,
+    ]);
+    await q(
+      `insert into invoice_items (invoice_id, type, enrollment_id, amount, billing_period_id)
+       values ($1, 'tuition', $2, 5000, $3), ($1, 'tuition', $2, 5000, $4)`,
+      [inv, fx.s2Enrollment, now, prev],
+    );
+    await q(`insert into invoice_items (invoice_id, type, amount) values ($1, 'adjustment', -1000)`, [
+      inv,
+    ]);
+    await q(
+      `insert into payment_records (org_id, invoice_id, amount, method) values ($1, $2, 9000, 'cash')`,
+      [ctx.orgId, inv],
+    );
+    const res = await call('parent', 'GET', `/api/me/billing?childId=${fx.s2}&pageSize=100`);
+    expect(res.status).toBe(200);
+    const { meta } = (await res.json()) as {
+      meta: { term: { name: string; paid: number } | null };
+    };
+    expect(meta.term).toMatchObject({ name: '本學期', paid: 4500 });
   });
 });
