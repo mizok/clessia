@@ -123,7 +123,14 @@ async function setup(
       { provide: ParentRequestsService, useValue: parents },
       { provide: MessageService, useValue: { add: vi.fn() } },
       { provide: ReferenceDataService, useValue: { campuses: campusList, loadCampuses: vi.fn() } },
-      { provide: AuthService, useValue: { hasPermission: (p: string) => permissions.includes(p) } },
+      // 核准對話框裡的「依設定」（#2991）看 activeRole
+      {
+        provide: AuthService,
+        useValue: {
+          activeRole: signal('admin'),
+          hasPermission: (p: string) => permissions.includes(p),
+        },
+      },
       // 核准對話框（#1726）開起來會讀這三支；這裡只驗頁面怎麼開、關、toast
       { provide: FeeTemplatesService, useValue: { list: () => of({ data: [] }) } },
       { provide: BillingPeriodsService, useValue: { list: () => of({ data: [] }) } },

@@ -399,6 +399,14 @@
                   </p>
                 }
               }
+              @if (streakSource(); as source) {
+                <p
+                  class="m-0 basis-full text-balance text-zinc-600 wide:mt-3"
+                  data-testid="streak-source"
+                >
+                  <app-setting-source [value]="source" setting="finance" />
+                </p>
+              }
             </div>
             <div class="flex min-w-0 flex-col gap-3">
               @if (failed()) {

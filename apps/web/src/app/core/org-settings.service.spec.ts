@@ -55,4 +55,20 @@ describe('OrgSettingsService.load()', () => {
     expect(service.status()).toBe('failed');
     expect(service.settings()).toBeNull();
   });
+
+  // #2991：「依設定：開立日起 N 天 · 改設定」——改完回原頁要看到新的 N，不是進站時那份
+  it('存檔成功：快取換成存完的值（別頁的「依設定」跟著變）', () => {
+    service.load();
+    http
+      .expectOne((r) => r.url.endsWith('/api/org/settings'))
+      .flush({ ...SETTINGS, invoiceDueDays: 14 });
+
+    service.updateSettings({ invoiceDueDays: 7 }).subscribe();
+    http
+      .expectOne((r) => r.method === 'PATCH' && r.url.endsWith('/api/org/settings'))
+      .flush({ ...SETTINGS, invoiceDueDays: 7 });
+
+    expect(service.settings()?.invoiceDueDays).toBe(7);
+    expect(service.status()).toBe('ready');
+  });
 });

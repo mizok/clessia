@@ -292,7 +292,7 @@ describe('UninvoicedDialogComponent', () => {
       expect(dialogServiceMock.open).toHaveBeenCalledTimes(1);
       const [, config] = dialogServiceMock.open.mock.calls[0];
       expect(config.data.message).toBe(
-        '開 2 張\n合計 NT$ 7,700\n期別 學費、堂數包\n期限 2026/11/26',
+        '開 2 張\n合計 NT$ 7,700\n期別 學費、堂數包\n期限 2026/11/26（開立日起 14 天，依設定）',
       );
       expect(config.data.acceptLabel).toBe('開 2 張');
 

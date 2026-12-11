@@ -5,6 +5,11 @@ import { catchError, of, switchMap } from 'rxjs';
 
 import { BillingCalendarsService, type BillingCalendar } from '@core/billing-calendars.service';
 import { AuthService } from '@core/auth.service';
+import { OrgSettingsService } from '@core/org-settings.service';
+import {
+  SettingSourceComponent,
+  prorationSourceValue,
+} from '@shared/components/setting-source/setting-source.component';
 import {
   BillingPeriodsService,
   PERIODS_TAB_URL,
@@ -34,7 +39,7 @@ import { coveringPeriod, feeTemplateOptions } from '../fee-template-options.util
  */
 @Component({
   selector: 'app-batch-plan-fields',
-  imports: [FormsModule, SelectFieldComponent],
+  imports: [FormsModule, SelectFieldComponent, SettingSourceComponent],
   template: `
     <div class="grid gap-3">
       <div class="min-w-0">
@@ -99,6 +104,11 @@ import { coveringPeriod, feeTemplateOptions } from '../fee-template-options.util
           {{ text }}
         </p>
       }
+      @if (prorationSource(); as source) {
+        <p class="m-0 text-zinc-600" data-testid="proration-source">
+          <app-setting-source [value]="source" setting="finance" />
+        </p>
+      }
       @if (missing(); as text) {
         <p class="m-0 text-md text-zinc-700" data-testid="batch-plan-missing" aria-live="polite">
           {{ text }}
@@ -120,7 +130,8 @@ import { coveringPeriod, feeTemplateOptions } from '../fee-template-options.util
 })
 export class BatchPlanFieldsComponent {
   private readonly enrollmentsService = inject(EnrollmentsService);
-  protected readonly noPeriodHint = '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
+  protected readonly noPeriodHint =
+    '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
   protected readonly periodsTabUrl = PERIODS_TAB_URL;
   protected readonly canOpenPeriods = inject(AuthService).hasPermission('manage_finance');
 
@@ -187,6 +198,14 @@ export class BatchPlanFieldsComponent {
     return this.preview();
   });
 
+  private readonly orgSettings = inject(OrgSettingsService);
+  /** 折算試算旁的「依設定：按堂數折算」（#2991 第 12 列）；沒有折算（整期、堂數制、0 元）時 null */
+  protected readonly prorationSource = computed(() =>
+    this.mode() !== 'session_pack' && this.perHead()?.note
+      ? prorationSourceValue(this.orgSettings.settings()?.prorationBasis)
+      : null,
+  );
+
   protected readonly firstText = computed(() => {
     const p = this.perHead();
     if (!p) return null;
@@ -213,6 +232,7 @@ export class BatchPlanFieldsComponent {
   });
 
   constructor() {
+    if (this.orgSettings.status() === 'unloaded') this.orgSettings.load();
     inject(FeeTemplatesService)
       .list({ isActive: true })
       .subscribe({ next: (res) => this.templates.set(res.data), error: () => undefined });

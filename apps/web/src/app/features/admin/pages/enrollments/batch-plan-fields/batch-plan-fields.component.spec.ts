@@ -1,3 +1,6 @@
+import { signal } from '@angular/core';
+import { provideRouter } from '@angular/router';
+import { OrgSettingsService } from '@core/org-settings.service';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 
@@ -8,6 +11,9 @@ import { EnrollmentsService } from '@core/enrollments.service';
 import { FeeTemplatesService } from '@core/fee-templates.service';
 
 import { BatchPlanFieldsComponent } from './batch-plan-fields.component';
+
+const SRC_TEXT = '依設定：按堂數折算（算不出堂數時按天數）';
+const SRC_LINK = `${SRC_TEXT} · 改設定`;
 
 const TEMPLATES = [
   { id: 'ft-m', name: '國二月繳', billingMode: 'monthly', calendarId: null, amount: 3000 },
@@ -37,7 +43,23 @@ function setup(effectiveFrom = '2027-03-15', count = 3, permissions: readonly st
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: [] }) } },
       { provide: BillingPeriodsService, useValue: { list: () => of({ data: PERIODS }) } },
       { provide: EnrollmentsService, useValue: { prorationPreview } },
-      { provide: AuthService, useValue: { hasPermission: (x: string) => permissions.includes(x) } },
+      {
+        provide: AuthService,
+        useValue: {
+          activeRole: signal('admin'),
+          hasPermission: (x: string) => permissions.includes(x),
+        },
+      },
+      provideRouter([]),
+      // 折算旁的「依設定」（#2991 第 12 列）
+      {
+        provide: OrgSettingsService,
+        useValue: {
+          settings: signal({ prorationBasis: 'sessions' }),
+          status: signal('ready'),
+          load: () => undefined,
+        },
+      },
     ],
   });
   const fixture = TestBed.createComponent(BatchPlanFieldsComponent);
@@ -94,6 +116,32 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
     expect(text('batch-plan-first')).toBe(
       '每人第一張帳單 NT$1,700（依剩餘天數折算：30 天中讀 17 天，3,000 × 17 ÷ 30 ＝ 1,700）',
     );
+  });
+
+  // #2991 第 12 列：算式旁寫折算依據從哪來；有改設定權限才有連結
+  it.each([
+    [['manage_org_settings', 'manage_finance'], SRC_LINK],
+    // #3001：只有 manage_org_settings 改不了帳務設定 → 只有文字
+    [['manage_org_settings'], SRC_TEXT],
+    [[], SRC_TEXT],
+  ])('折算的依據：%j → %s', (permissions, expected) => {
+    const { pick, fixture } = setup('2027-03-15', 1, permissions);
+    pick('monthly', 'ft-m');
+    const source = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="proration-source"]',
+    );
+    expect(source?.textContent?.replace(/\s+/g, ' ').trim()).toBe(expected);
+    expect(source?.querySelector('a')?.getAttribute('href') ?? null).toBe(
+      expected === SRC_LINK ? '/admin/settings/general#finance' : null,
+    );
+  });
+
+  it('堂數制（不按比例）：不寫折算依據', () => {
+    const { pick, fixture } = setup();
+    pick('session_pack', 'ft-s');
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('[data-testid="proration-source"]'),
+    ).toBeNull();
   });
 
   it('堂數制：要填每人堂數才算填齊，plan 帶 sessionCount；首期＝方案金額', () => {

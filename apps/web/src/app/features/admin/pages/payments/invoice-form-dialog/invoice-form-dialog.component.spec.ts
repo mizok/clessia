@@ -10,10 +10,83 @@ import { StudentsService } from '@core/students.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { format } from 'date-fns';
 import { provideRouter } from '@angular/router';
+import { signal } from '@angular/core';
+import { AuthService } from '@core/auth.service';
+import { OrgSettingsService, type OrgSettings } from '@core/org-settings.service';
 import { InvoiceFormDialogComponent } from './invoice-form-dialog.component';
 import { accessibleName, studentInput } from '../../../../../../testing/accessible-name';
 
+/** 期限旁的「依設定」讀機構設定與權限（#2991 第 10 列）；預設：有財務設定、有改設定權限 */
+function settingsProviders(
+  settings: Partial<OrgSettings> | null = { invoiceDueDays: 14 },
+  permissions: string[] = ['manage_finance', 'manage_org_settings'],
+) {
+  return [
+    provideRouter([]),
+    {
+      provide: OrgSettingsService,
+      useValue: { settings: signal(settings), status: signal('ready'), load: vi.fn() },
+    },
+    {
+      provide: AuthService,
+      useValue: {
+        activeRole: signal('admin'),
+        hasPermission: (p: string) => permissions.includes(p),
+      },
+    },
+  ];
+}
+
 describe('InvoiceFormDialogComponent', () => {
+  describe('期限留白：依設定（#2991 第 10 列）', () => {
+    async function render(...args: Parameters<typeof settingsProviders>) {
+      await TestBed.configureTestingModule({
+        imports: [InvoiceFormDialogComponent],
+        providers: [
+          { provide: InvoicesService, useValue: {} },
+          { provide: StudentsService, useValue: { list: vi.fn() } },
+          { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
+          { provide: MessageService, useValue: { add: vi.fn() } },
+          { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+          ...settingsProviders(...args),
+        ],
+      }).compileComponents();
+      const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
+      fixture.detectChanges();
+      return fixture;
+    }
+    const source = (el: HTMLElement) =>
+      el.querySelector('[data-testid="setting-source"]')?.textContent?.replace(/\s+/g, ' ').trim();
+
+    it('有改設定權限：「依設定：開立日起 14 天 · 改設定」，連到設定頁繳費段', async () => {
+      const el = (await render()).nativeElement as HTMLElement;
+      expect(source(el)).toBe('依設定：開立日起 14 天 · 改設定');
+      expect(el.querySelector('[data-testid="setting-source"] a')?.getAttribute('href')).toBe(
+        '/admin/settings/general#finance',
+      );
+    });
+
+    it('沒有改設定權限：只有文字', async () => {
+      const el = (await render(undefined, ['manage_finance'])).nativeElement as HTMLElement;
+      expect(source(el)).toBe('依設定：開立日起 14 天');
+      expect(el.querySelector('[data-testid="setting-source"] a')).toBeNull();
+    });
+
+    it('讀不到天數（沒有財務設定）：寫設定名，不猜天數', async () => {
+      const el = (await render({}, [])).nativeElement as HTMLElement;
+      expect(source(el)).toBe('依設定：預設繳費期限');
+    });
+
+    it('自己填了期限：不顯示依設定（那張照填的）', async () => {
+      const fixture = await render();
+      (fixture.componentInstance as unknown as { dueDate: { set(d: Date): void } }).dueDate.set(
+        new Date(2026, 11, 20),
+      );
+      fixture.detectChanges();
+      expect(source(fixture.nativeElement)).toBeUndefined();
+    });
+  });
+
   // #1641 項 5：原本 track $index —— 刪中間一列時 Angular 移掉的是最後一個節點，
   // 再把其餘節點重綁，所以「被刪的那一列淡出」會播在錯的列上
   it('刪掉中間的明細：其餘明細的 DOM 節點不換（track 用穩定 key）', async () => {
@@ -25,6 +98,7 @@ describe('InvoiceFormDialogComponent', () => {
         { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
         { provide: MessageService, useValue: { add: vi.fn() } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        ...settingsProviders(),
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
@@ -56,6 +130,7 @@ describe('InvoiceFormDialogComponent', () => {
         { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
         { provide: MessageService, useValue: { add: vi.fn() } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        ...settingsProviders(),
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
@@ -72,6 +147,7 @@ describe('InvoiceFormDialogComponent', () => {
         { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
         { provide: MessageService, useValue: { add: vi.fn() } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        ...settingsProviders(),
       ],
     }).compileComponents();
     const c = TestBed.createComponent(InvoiceFormDialogComponent).componentInstance as unknown as {
@@ -91,6 +167,7 @@ describe('InvoiceFormDialogComponent', () => {
         { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
         { provide: MessageService, useValue: { add: vi.fn() } },
         { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        ...settingsProviders(),
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
@@ -114,6 +191,7 @@ describe('InvoiceFormDialogComponent', () => {
           { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
           { provide: MessageService, useValue: { add: vi.fn() } },
           { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+          ...settingsProviders(),
         ],
       }).compileComponents();
       const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
