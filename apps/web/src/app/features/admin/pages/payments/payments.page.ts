@@ -82,13 +82,12 @@ import { InvoiceFormDialogComponent } from './invoice-form-dialog/invoice-form-d
 import { UninvoicedDialogComponent } from './uninvoiced-dialog/uninvoiced-dialog.component';
 import {
   BillingRunDialogComponent,
-  activePeriods,
   byDue,
   hasPending,
-  monthName,
-  recentMonths,
   runButtonLabel,
+  runChoices,
   type BillingRunDialogData,
+  type RunCandidate,
 } from './billing-run-dialog/billing-run-dialog.component';
 import { BillingRunsService } from '@core/billing-runs.service';
 import {
@@ -702,7 +701,8 @@ export class PaymentsPage implements OnInit {
    */
   private clearForCampus(): void {
     this.summary.set(null);
-    this.pendingRunNames.set(null);
+    this.runCandidates.set(null);
+    this.runWaiting = null;
     this.monthRunDue.set(null);
     this.periodRunsDue.set([]);
     this.monthEstimate.set(null);
@@ -1348,7 +1348,13 @@ export class PaymentsPage implements OnInit {
    * 讀不到是 null。跟頂欄分校（#2924 A2：對話框只開這間）：換分校先清成 null 再重讀，
    * 舊的請求取消 —— 慢回來的上一間不能蓋掉這一間（#2962 第 19 列）
    */
-  protected readonly pendingRunNames = signal<string[] | null>(null);
+  protected readonly runCandidates = signal<readonly RunCandidate[] | 'error' | null>(null);
+  protected readonly pendingRunNames = computed(() => {
+    const all = this.runCandidates();
+    return Array.isArray(all)
+      ? byDue(all.filter((c) => hasPending(c.preview))).map((c) => c.name)
+      : null;
+  });
   /** 手機方鈕上的數字（桌機字裡已經寫了筆數） */
   protected readonly pendingRuns = computed(() => this.pendingRunNames()?.length ?? null);
   /**
@@ -1382,41 +1388,46 @@ export class PaymentsPage implements OnInit {
   private loadPendingRuns(): void {
     this.pendingRunsSub?.unsubscribe();
     const today = this.today();
-    // 同對話框的清單：本月與前兩個月＋ 45 天內開始或正在期內的期（④；易用性第 2 線③）；期讀不到就只數月
+    // 同對話框的候選（runChoices）；期讀不到就只數月。整份連預覽傳進對話框，打開就畫得出（#3017）
     this.pendingRunsSub = this.billingPeriods
       .list()
       .pipe(
         catchError(() => of({ data: [] })),
         switchMap((res) => {
-          const candidates = [
-            ...recentMonths(today).map((month) => ({
-              name: monthName(month, today.slice(0, 4)),
-              dueFrom: `${month}-01`,
-              input: { periodMonth: month },
-            })),
-            ...activePeriods(res.data, today).map((p) => ({
-              name: p.name,
-              dueFrom: p.startDate,
-              input: { billingPeriodId: p.id },
-            })),
-          ];
+          const choices = runChoices(res.data, today);
           return forkJoin(
-            candidates.map((c) => this.billingRuns.preview(c.input, this.campusId())),
-          ).pipe(map((previews) => byDue(candidates.filter((_, i) => hasPending(previews[i]!)))));
+            choices.map((c) => this.billingRuns.preview(c.input, this.campusId())),
+          ).pipe(map((previews) => choices.map((c, i) => ({ ...c, preview: previews[i]! }))));
         }),
       )
       .subscribe({
-        next: (pending) => this.pendingRunNames.set(pending.map((c) => c.name)),
-        error: () => this.pendingRunNames.set(null),
+        next: (all) => this.candidatesReady(all),
+        error: () => this.candidatesReady('error'),
       });
   }
 
+  private candidatesReady(all: readonly RunCandidate[] | 'error'): void {
+    this.runCandidates.set(all);
+    const waiting = this.runWaiting;
+    this.runWaiting = null;
+    if (waiting) this.showBillingRun(waiting);
+  }
+
+  /** 候選還在讀（剛進頁就 `?billingRun=`、剛換分校）：讀到再開，不讓對話框自己再問一次（#3017） */
+  private runWaiting: BillingRunDialogData | null = null;
   protected openBillingRun(data: BillingRunDialogData = {}): void {
+    if (this.runCandidates() === null) this.runWaiting = data;
+    else this.showBillingRun(data);
+  }
+
+  private showBillingRun(data: BillingRunDialogData): void {
+    const all = this.runCandidates();
     const ref = this.dialogService.open(BillingRunDialogComponent, {
       data: {
         ...data,
         campusId: this.campusId(),
         campusName: this.campusCtx.name() ?? undefined,
+        candidates: Array.isArray(all) ? all : undefined,
       } satisfies BillingRunDialogData,
       width: 'var(--dlg-w-md)',
       modal: true,
