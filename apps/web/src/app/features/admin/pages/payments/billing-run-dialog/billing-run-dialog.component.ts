@@ -55,6 +55,8 @@ interface Choice {
   readonly name: string;
   /** 期：開始日（還沒開始的期，狀態字寫「{M}/{D} 起繳費期間」） */
   readonly startDate?: string;
+  /** 繳費期間從哪天開始（月＝當月 1 日、期＝開始日）：預選「最早到期」那筆用（#3013） */
+  readonly dueFrom: string;
 }
 
 type PreviewState = BillingRunPreview | 'loading' | 'error';
@@ -92,8 +94,27 @@ export function activePeriods(periods: readonly BillingPeriod[], todayTaipei: st
     .sort((a, b) => a.startDate.localeCompare(b.startDate));
 }
 
-/** 這筆還有沒有要開的（工具列「開 12 月的帳單 N」的 N 數這個） */
+/** 這筆還有沒有要開的（工具列鈕數這個） */
 export const hasPending = (p: BillingRunPreview): boolean => p.students > 0;
+
+/** 候選的名字：今年的月「12 月」、別年「2027 年 1 月」；期用期名 */
+export function monthName(month: string, thisYear: string): string {
+  const [y, m] = month.split('-');
+  return y === thisYear ? `${Number(m)} 月` : `${y} 年 ${Number(m)} 月`;
+}
+
+/**
+ * 按鈕與對話框同一個口徑（#3013，擁有者 12-11）：要開的候選依繳費期間開始日排，最早到期的在前。
+ * 對話框沒挑時預選第一筆；工具列鈕：只一筆寫它的名字、兩筆以上寫筆數、都開過寫「開帳單」
+ */
+export function byDue<T extends { readonly dueFrom: string }>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => a.dueFrom.localeCompare(b.dueFrom));
+}
+
+export function runButtonLabel(pendingNames: readonly string[]): string {
+  if (pendingNames.length === 1) return runTitle(pendingNames[0]!);
+  return pendingNames.length > 1 ? `開帳單（${pendingNames.length} 筆要開）` : '開帳單';
+}
 
 const money = (n: number) => n.toLocaleString('en-US');
 
@@ -161,17 +182,20 @@ export class BillingRunDialogComponent {
   });
   protected readonly previews = signal<ReadonlyMap<string, PreviewState>>(new Map());
   private readonly picked = signal<string | null>(null);
-  /** 沒挑時預選第一筆還有要開的；都沒有就本月 */
+  /**
+   * 沒挑時預選**最早到期**（繳費期間最早開始）的那筆還有要開的，跟工具列鈕同一個口徑（#3013）；
+   * 都開過了停在清單第一筆（本月），列尾寫已開過、主鈕停用
+   */
   protected readonly selected = computed<Choice>(() => {
     const list = this.choices();
     const key = this.picked();
     const byKey = key ? list.find((c) => c.key === key) : undefined;
     if (byKey) return byKey;
-    const pending = list.find((c) => {
+    const pending = list.filter((c) => {
       const p = this.previews().get(c.key);
       return typeof p === 'object' && hasPending(p);
     });
-    return pending ?? list[0]!;
+    return byDue(pending)[0] ?? list[0]!;
   });
   /** 標題跟著選的那一筆（易用性第 2 線，擁有者 12-10）：「開 12 月的帳單 · 景美」 */
   protected readonly title = computed(() => {
@@ -224,14 +248,14 @@ export class BillingRunDialogComponent {
   }
 
   private monthChoice(month: string): Choice {
-    const [y, m] = month.split('-');
-    const name = y === this.thisYear ? `${Number(m)} 月` : `${y} 年 ${Number(m)} 月`;
+    const name = monthName(month, this.thisYear);
     return {
       key: `m:${month}`,
       label: `${name} · 月繳學費＋餐費`,
       input: { periodMonth: month },
       kind: 'month',
       name,
+      dueFrom: `${month}-01`,
     };
   }
 
@@ -243,6 +267,7 @@ export class BillingRunDialogComponent {
       kind: 'period',
       name: period.name,
       startDate: period.startDate,
+      dueFrom: period.startDate,
     };
   }
 

@@ -20,6 +20,7 @@ import {
   maxBillableMonth,
   pickablePeriods,
   recentMonths,
+  runButtonLabel,
   type BillingRunDialogData,
 } from './billing-run-dialog.component';
 
@@ -53,6 +54,16 @@ describe('recentMonths', () => {
   it('本月與前兩個月，跨年也對', () => {
     expect(recentMonths('2026-12-07')).toEqual(['2026-12', '2026-11', '2026-10']);
     expect(recentMonths('2027-01-05')).toEqual(['2027-01', '2026-12', '2026-11']);
+  });
+});
+
+// #3013（擁有者 12-11）：工具列鈕跟對話框同一份候選
+describe('runButtonLabel', () => {
+  it('一筆寫名字、兩筆以上寫筆數、沒有寫「開帳單」', () => {
+    expect(runButtonLabel(['12 月'])).toBe('開 12 月的帳單');
+    expect(runButtonLabel(['寒假班'])).toBe('開寒假班的帳單');
+    expect(runButtonLabel(['11 月', '12 月'])).toBe('開帳單（2 筆要開）');
+    expect(runButtonLabel([])).toBe('開帳單');
   });
 });
 
@@ -221,7 +232,7 @@ describe('BillingRunDialogComponent', () => {
     expect(statuses()[0]).toBe('12 月 · 月繳學費＋餐費 可補開 5 位');
   });
 
-  it('預選第一筆還有要開的，預覽寫張數、學費、餐費、已開過、略過的人', async () => {
+  it('預選要開的那筆，預覽寫張數、學費、餐費、已開過、略過的人', async () => {
     await create({
       '2026-11': preview({
         students: 38,
@@ -246,6 +257,67 @@ describe('BillingRunDialogComponent', () => {
     expect(el.textContent).toContain(
       '可以重複按：已經開過帳單的不會再開，之後補登的便當下次會一起開。',
     );
+  });
+
+  // #3013（擁有者 12-11）：沒帶月／期進來時，預選跟工具列鈕同一個口徑——要開的筆裡最早到期（繳費期間最早開始）那筆
+  describe('預選跟工具列鈕同一個口徑（#3013）', () => {
+    const TERM = period('p27', '2027 年 1–5 月期', '2027-01-19', '2027-05-31');
+    const opened = preview({ alreadyBilledStudents: 24 });
+    const h2 = () => el.querySelector('h2')?.textContent?.trim();
+
+    it('只一筆要開：預選它（12 月已開過、只剩期繳 → 期繳，跟鈕上寫的名字一樣）', async () => {
+      await create({ '2026-12': opened, p27: preview({ students: 20 }) }, undefined, result, [
+        TERM,
+      ]);
+      expect(h2()).toBe('開 2027 年 1–5 月期的帳單');
+      expect(runButton()?.textContent?.trim()).toBe('開 20 張帳單');
+    });
+
+    it('兩筆以上：預選最早到期的那筆（11 月補開早於 12 月與期繳），不是清單第一筆', async () => {
+      await create(
+        {
+          '2026-12': preview({ students: 38 }),
+          '2026-11': preview({ students: 3 }),
+          p27: preview({ students: 20 }),
+        },
+        undefined,
+        result,
+        [TERM],
+      );
+      expect(h2()).toBe('開 11 月的帳單');
+      expect(runButton()?.textContent?.trim()).toBe('開 3 張帳單');
+    });
+
+    // 二讀 B5／B6：月算 1 日、期算開始日，月與期互比
+    it('期比月早到期：11/15 起的期與 12 月都待開 → 預選期', async () => {
+      const early = period('p1115', '冬季期', '2026-11-15', '2027-05-31');
+      await create(
+        { '2026-12': preview({ students: 38 }), p1115: preview({ students: 20 }) },
+        undefined,
+        result,
+        [early],
+      );
+      expect(h2()).toBe('開冬季期的帳單');
+    });
+
+    it('同月：12 月與 12/15 起的期都待開 → 預選 12 月（月算 1 日）', async () => {
+      const mid = period('p1215', '寒假班', '2026-12-15', '2027-02-28');
+      await create(
+        { '2026-12': preview({ students: 38 }), p1215: preview({ students: 20 }) },
+        undefined,
+        result,
+        [mid],
+      );
+      expect(h2()).toBe('開 12 月的帳單');
+    });
+
+    it('都開過了：停在 12 月，列尾寫已開過，主鈕「開帳單」停用', async () => {
+      await create({ '2026-12': opened, p27: opened }, undefined, result, [TERM]);
+      expect(h2()).toBe('開 12 月的帳單');
+      expect(statuses()[0]).toBe('12 月 · 月繳學費＋餐費 已開過 24 位');
+      expect(runButton()?.textContent?.trim()).toBe('開帳單');
+      expect(runButton()?.disabled).toBe(true);
+    });
   });
 
   // 易用性第 2 線（擁有者 12-10）：標題跟著選的那一筆，同工具列鈕、儀表板待辦

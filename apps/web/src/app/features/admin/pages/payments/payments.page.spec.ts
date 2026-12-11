@@ -718,7 +718,8 @@ describe('PaymentsPage', () => {
       expect(host.querySelector('.colls')).toBeNull();
       const empty = host.querySelector('[data-testid="never-billed"]')!;
       expect(empty.querySelector('h2, h3')).toBeNull();
-      expect(empty.textContent?.trim()).toMatch(/^開 \d{1,2} 月的帳單$/);
+      // 字跟工具列主鈕同一份（#3013）
+      expect(empty.textContent?.trim()).toBe(component['runTitle']());
     });
 
     it('A-0／B-0 還沒回來：h1 不寫字（不退回頁名）、副行空、摘要列不畫', async () => {
@@ -1929,9 +1930,7 @@ describe('PaymentsPage', () => {
 
     // #1903：工具列控制項全部同高（tbar-control：手機 44／桌機 40），不再各自寫 h-9／size-11
     it('工具列：開帳單＝橘底 13px 粗、高度 tbar-control；匯出＝白底框 zinc-300、方鈕 tbar-control-square；操作紀錄＝同框、高 tbar-control、帶字（#2651 H10）', () => {
-      const create = Array.from(el().querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('月的帳單'),
-      )!;
+      const create = el().querySelector<HTMLElement>('[data-testid="open-billing-run"]')!;
       // #2621 C-47：手機也在工具列（方鈕、字給讀屏），桌機照稿帶字
       has(
         create,
@@ -2483,10 +2482,9 @@ describe('PaymentsPage', () => {
     const runButton = () =>
       (fixture.nativeElement as HTMLElement).querySelector('[data-testid="open-billing-run"]')!;
 
-    it('工具列：主鈕「開〔這個月〕的帳單」在前，次鈕「手動開一張」', () => {
-      const month = Number(component['today']().slice(5, 7));
-      expect(toolbarLabels().slice(0, 2)).toEqual([`開 ${month} 月的帳單`, '手動開一張']);
-      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('開帳');
+    it('工具列：主鈕（開帳單）在前，次鈕「手動開一張」', () => {
+      expect(toolbarLabels().slice(0, 2)).toEqual([component['runTitle'](), '手動開一張']);
+      expect(toolbarLabels()[0]).toMatch(/^開/);
       expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('新增帳單');
       expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('開立帳單');
     });
@@ -2506,44 +2504,70 @@ describe('PaymentsPage', () => {
       expect(names).toContain('手動開一張');
     });
 
-    it('鈕上數字＝本月與前兩個月裡還有要開的筆數；沒有就不標', async () => {
-      // 工具列三支（本月與前兩個月）與色面「預計約」都帶頂欄分校（#2924 A2：開帳只開這間）
-      const calls = billingRuns.preview.mock.calls;
-      const months = [...new Set(calls.map((c) => (c[0] as { periodMonth: string }).periodMonth))];
-      expect(months).toEqual(recentMonths(component['today']()));
-      expect(calls.every((c) => c[1] === component['campusId']())).toBe(true);
-      const title = `開 ${Number(component['today']().slice(5, 7))} 月的帳單`;
-      expect(runButton().textContent?.trim()).toBe(title);
-      billingRuns.preview
-        .mockReset()
-        .mockReturnValueOnce(of({ students: 38 } as never))
-        .mockReturnValueOnce(of({ students: 3 } as never))
-        .mockReturnValueOnce(of({ students: 0 } as never));
-      (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
-      fixture.detectChanges();
-      expect(runButton().textContent?.replace(/\s+/g, '')).toBe(`${title.replace(/\s+/g, '')}2`);
-    });
+    // #3013（擁有者 12-11）：鈕字跟對話框同一份候選（本月與前兩個月＋清單裡的期），三種情況
+    describe('主鈕的字跟對話框同一份候選（#3013）', () => {
+      const thisMonth = () => recentMonths(component['today']())[0]!;
+      const name = () => `${Number(thisMonth().slice(5, 7))} 月`;
+      /** pending：哪幾筆還有要開的（月用 yyyy-MM、期用 id） */
+      const load = (pending: string[]) => {
+        billingPeriods.list.mockReturnValue(
+          of({
+            data: [
+              {
+                id: 'p27',
+                name: '2027 年 1–5 月期',
+                startDate: '2000-01-01',
+                endDate: '2999-12-31',
+              },
+              { id: 'gone', name: '舊期', startDate: '2000-01-01', endDate: '2000-06-30' },
+            ] as BillingPeriod[],
+          }),
+        );
+        billingRuns.preview.mockReset().mockImplementation(((input: {
+          periodMonth?: string;
+          billingPeriodId?: string;
+        }) =>
+          of({
+            students: pending.includes(input.periodMonth ?? input.billingPeriodId ?? '') ? 4 : 0,
+          } as never)) as never);
+        (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
+        fixture.detectChanges();
+      };
+      const label = () => runButton().getAttribute('title');
+      const badge = () => runButton().querySelector('[aria-hidden="true"].tabular-nums');
 
-    // ④：清單裡的期（14 天內開始或正在期內）也算；太遠、已結束的不數
-    it('鈕上數字也數清單裡的期', () => {
-      billingPeriods.list.mockReturnValue(
-        of({
-          data: [
-            { id: 'now', startDate: '2000-01-01', endDate: '2999-12-31' },
-            { id: 'gone', startDate: '2000-01-01', endDate: '2000-06-30' },
-          ] as BillingPeriod[],
-        }),
-      );
-      billingRuns.preview
-        .mockReset()
-        .mockImplementation(((input: { billingPeriodId?: string }) =>
-          of({ students: input.billingPeriodId ? 4 : 0 } as never)) as never);
-      (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
-      fixture.detectChanges();
-      const campusId = component['campusId']();
-      expect(billingRuns.preview).toHaveBeenCalledWith({ billingPeriodId: 'now' }, campusId);
-      expect(billingRuns.preview).not.toHaveBeenCalledWith({ billingPeriodId: 'gone' }, campusId);
-      expect(runButton().textContent?.replace(/\s+/g, '')).toMatch(/^開\d{1,2}月的帳單1$/);
+      it('只一筆要開：寫它的名字（月）', () => {
+        load([thisMonth()]);
+        expect(label()).toBe(`開 ${name()}的帳單`);
+      });
+
+      it('只一筆要開：寫它的名字（期）——不會寫成這個月', () => {
+        load(['p27']);
+        expect(label()).toBe('開 2027 年 1–5 月期的帳單');
+      });
+
+      it('兩筆以上：「開帳單（N 筆要開）」，手機方鈕上的數字同 N', () => {
+        load([thisMonth(), 'p27']);
+        expect(label()).toBe('開帳單（2 筆要開）');
+        expect(badge()?.textContent?.trim()).toBe('2');
+      });
+
+      it('都開過了：「開帳單」，沒有數字', () => {
+        load([]);
+        expect(label()).toBe('開帳單');
+        expect(badge()).toBeNull();
+      });
+
+      it('本月與前兩個月都問、帶頂欄分校；清單外（已結束）的期不問', () => {
+        load([]);
+        const calls = billingRuns.preview.mock.calls;
+        const months = calls.flatMap((c) => (c[0] as { periodMonth?: string }).periodMonth ?? []);
+        expect(months).toEqual(recentMonths(component['today']()));
+        const campusId = component['campusId']();
+        expect(calls.every((c) => c[1] === campusId)).toBe(true);
+        expect(billingRuns.preview).toHaveBeenCalledWith({ billingPeriodId: 'p27' }, campusId);
+        expect(billingRuns.preview).not.toHaveBeenCalledWith({ billingPeriodId: 'gone' }, campusId);
+      });
     });
 
     // 開帳入口搬家③：月繳每月 1 日起，這個月的開帳還沒跑（手動開的不算）就一直有一行待辦
