@@ -1,5 +1,6 @@
 import { ApplicationRef, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { NEVER, Subject, of, throwError } from 'rxjs';
@@ -59,13 +60,25 @@ const detail: InvoiceDetail = {
 const contactLogs = { create: vi.fn() };
 const ref = { close: vi.fn() };
 
-function setup(get: () => unknown, data: Record<string, unknown> = {}) {
+function setup(
+  get: () => unknown,
+  data: Record<string, unknown> = {},
+  permissions: string[] = ['manage_finance', 'manage_org_settings'],
+) {
   contactLogs.create.mockReset();
   ref.close.mockReset();
   TestBed.configureTestingModule({
     imports: [InvoiceDetailDialogComponent],
     providers: [
       MessageService,
+      provideRouter([]),
+      {
+        provide: AuthService,
+        useValue: {
+          activeRole: signal('admin'),
+          hasPermission: (p: string) => permissions.includes(p),
+        },
+      },
       { provide: InvoicesService, useValue: { get: vi.fn(get) } },
       { provide: DialogService, useValue: { open: vi.fn() } },
       { provide: DynamicDialogRef, useValue: ref },
@@ -104,6 +117,40 @@ describe('InvoiceDetailDialog 聯絡家長（#1625）', () => {
     expect(dad.querySelector('a[href^="mailto:"]')?.getAttribute('href')).toContain(
       'mailto:dad@example.com?subject=',
     );
+  });
+
+  // #2991 第 14 列：匯款那段從哪來寫在框外（內文是給家長的）；改設定連到分校分頁
+  describe('匯款資訊的來源（#2991 第 14 列）', () => {
+    const source = (el: HTMLElement) => el.querySelector('[data-testid="payment-info-source"]');
+    const text = (el: HTMLElement) => source(el)?.textContent?.replace(/\s+/g, ' ').trim();
+
+    it('有改設定權限：「依設定：匯款資訊 · 改設定」，連到分校分頁', async () => {
+      const el = setup(() => of({ data: detail }));
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(text(el)).toBe('依設定：匯款資訊 · 改設定');
+      expect(source(el)!.querySelector('a')!.getAttribute('href')).toBe('/admin/settings/campuses');
+    });
+
+    it('沒有改設定權限：只有文字', async () => {
+      const el = setup(() => of({ data: detail }), {}, ['manage_finance']);
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(text(el)).toBe('依設定：匯款資訊');
+      expect(source(el)!.querySelector('a')).toBeNull();
+    });
+
+    it('分校與機構都沒填：寫出簡訊不會帶', async () => {
+      const el = setup(() => of({ data: { ...detail, paymentInfo: [] } }), {}, ['manage_finance']);
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(text(el)).toBe('依設定：還沒填匯款資訊，簡訊不會帶');
+    });
+
+    it('還在讀、或讀不到：不寫（不知道有沒有）', async () => {
+      expect(source(setup(() => NEVER))).toBeNull();
+      TestBed.resetTestingModule();
+      const el = setup(() => throwError(() => new Error('x')));
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(source(el)).toBeNull();
+    });
   });
 
   describe('簡訊內文框（可改）', () => {
@@ -207,7 +254,11 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
         { provide: DynamicDialogRef, useValue: { close: closeRef } },
         { provide: DynamicDialogConfig, useValue: { data: { invoice: inv } } },
         { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-10') } },
-        { provide: AuthService, useValue: { hasPermission: () => canManage } },
+        provideRouter([]),
+        {
+          provide: AuthService,
+          useValue: { activeRole: signal('admin'), hasPermission: () => canManage },
+        },
       ],
     });
     const fixture = TestBed.createComponent(InvoiceDetailDialogComponent);

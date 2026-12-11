@@ -1,3 +1,5 @@
+import { provideRouter } from '@angular/router';
+import { OrgSettingsService } from '@core/org-settings.service';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
@@ -11,6 +13,9 @@ import { FeeTemplatesService } from '@core/fee-templates.service';
 import { ParentRequestsService, type ParentRequest } from '@core/parent-requests.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { ApproveRequestDialogComponent } from './approve-request-dialog.component';
+
+const SRC_TEXT = '依設定：按堂數折算（算不出堂數時按天數）';
+const SRC_LINK = `${SRC_TEXT} · 改設定`;
 
 /**
  * #1726 拆單 2：管理端核准對話框（spec approve-request.md §1）。
@@ -116,7 +121,23 @@ async function setup(
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: CALENDARS }) } },
       { provide: EnrollmentsService, useValue: enrollments },
       { provide: SystemClockService, useValue: { todayTaipei: signal('2026-10-21') } },
-      { provide: AuthService, useValue: { hasPermission: (p: string) => permissions.includes(p) } },
+      {
+        provide: AuthService,
+        useValue: {
+          activeRole: signal('admin'),
+          hasPermission: (p: string) => permissions.includes(p),
+        },
+      },
+      provideRouter([]),
+      // 折算旁的「依設定」（#2991 第 12 列）
+      {
+        provide: OrgSettingsService,
+        useValue: {
+          settings: signal({ prorationBasis: 'sessions' }),
+          status: signal('ready'),
+          load: () => undefined,
+        },
+      },
     ],
   }).compileComponents();
   const fixture = TestBed.createComponent(ApproveRequestDialogComponent);
@@ -214,6 +235,26 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     expect(c.finalAmount()).toBe(2000);
     expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('試算 2000 元');
     expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('實際 20 天');
+  });
+
+  // #2991 第 12 列：試算旁寫折算依據從哪來；有改設定權限才有連結
+  it.each([
+    [['manage_finance', 'manage_org_settings'], SRC_LINK],
+    [['manage_finance'], SRC_TEXT],
+  ])('折算的依據：%j → %s', async (permissions, expected) => {
+    const { el, render } = await setup(
+      req({ defaultFeeTemplateId: 'm1' }),
+      undefined,
+      undefined,
+      undefined,
+      permissions,
+    );
+    await render();
+    const source = el.querySelector('[data-testid="proration-source"]');
+    expect(source?.textContent?.replace(/\s+/g, ' ').trim()).toBe(expected);
+    expect(source?.querySelector('a')?.getAttribute('href') ?? null).toBe(
+      expected === SRC_LINK ? '/admin/settings/general#finance' : null,
+    );
   });
 
   it('期繳：用涵蓋生效起的期打試算；沒有涵蓋的期 → 寫請先建立、送出無效', async () => {

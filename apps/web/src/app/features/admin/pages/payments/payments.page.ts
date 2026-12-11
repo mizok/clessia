@@ -35,6 +35,8 @@ import {
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { LeaveStreaksService } from '@core/leave-streaks.service';
+import { OrgSettingsService } from '@core/org-settings.service';
+import { SettingSourceComponent } from '@shared/components/setting-source/setting-source.component';
 import { FormsModule } from '@angular/forms';
 
 import { ButtonModule } from 'primeng/button';
@@ -199,6 +201,7 @@ function singleGroup(invoice: Invoice): InvoiceStudentGroup {
     FilterPanelComponent,
     ActiveFiltersComponent,
     TodoBannerComponent,
+    SettingSourceComponent,
   ],
   providers: [DialogService],
   templateUrl: './payments.page.html',
@@ -618,6 +621,17 @@ export class PaymentsPage implements OnInit {
    */
   protected readonly streakDays = signal<ReadonlyMap<string, number>>(new Map());
   private readonly leaveStreaksService = inject(LeaveStreaksService);
+  private readonly orgSettings = inject(OrgSettingsService);
+  /**
+   * #2991 第 11 列：逾期章頭寫「連請」從哪來（計畫席裁：章標題旁一行看得到的字，不只 aria-label）。
+   * 只在逾期清單裡真的有「連請」時出現。ponytail: 其餘三章與篩選清單沒有章頭，「連請」只出現在那裡時不寫來源
+   */
+  protected readonly streakSource = computed(() => {
+    const days = this.streakDays();
+    if (!this.groups().some((g) => days.has(g.studentId))) return null;
+    const n = this.orgSettings.settings()?.leaveWaiverDays;
+    return n === undefined ? '連續請假提醒' : `連續請假滿 ${n} 個上課日標「連請」`;
+  });
   private readonly visibleStudentIds = computed(() => {
     const ids = new Set(this.invoices().map((i) => i.studentId));
     for (const key of CHAPTER_KEYS) for (const i of this.chapters()[key].rows) ids.add(i.studentId);
@@ -727,6 +741,7 @@ export class PaymentsPage implements OnInit {
   }
 
   ngOnInit(): void {
+    if (this.orgSettings.status() === 'unloaded') this.orgSettings.load();
     this.setupLoadPipeline();
     this.searchInput
       .pipe(

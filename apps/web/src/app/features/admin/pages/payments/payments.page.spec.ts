@@ -24,6 +24,9 @@ import {
   recentMonths,
 } from './billing-run-dialog/billing-run-dialog.component';
 import { LeaveStreaksService } from '@core/leave-streaks.service';
+import { OrgSettingsService, type OrgSettings } from '@core/org-settings.service';
+import { AuthService } from '@core/auth.service';
+import { signal } from '@angular/core';
 import { CampusesService } from '@core/campuses.service';
 import { SystemClockService } from '@core/system-clock.service';
 
@@ -135,6 +138,12 @@ describe('PaymentsPage', () => {
   };
 
   const leaveStreaks = { flags: vi.fn((_ids: readonly string[]) => of({ data: [] as unknown[] })) };
+  /** 「連請」的來源句讀機構設定（#2991 第 11 列）；不打真的 API */
+  const orgSettings = {
+    settings: signal<Partial<OrgSettings> | null>(null),
+    status: signal('ready'),
+    load: vi.fn(),
+  };
 
   /** 重設替身、建 TestBed 與元件、等第一次渲染完 —— beforeEach 與暖機共用 */
   /** C2a 用：分校清單的回應（不給就是馬上回「沒有分校」） */
@@ -165,6 +174,7 @@ describe('PaymentsPage', () => {
     billingRuns.preview.mockReset().mockReturnValue(of({ students: 0 } as never));
     billingPeriods.upcomingUnbilled.mockReset().mockReturnValue(of({ data: [] }));
     billingPeriods.list.mockReset().mockReturnValue(of({ data: [] }));
+    orgSettings.settings.set({ leaveWaiverDays: 3 });
     campusesApi.list
       .mockReset()
       .mockReturnValue((campusesOverride ?? of({ data: [], meta: { total: 0 } })) as never);
@@ -178,6 +188,7 @@ describe('PaymentsPage', () => {
         { provide: EnrollmentsService, useValue: enrollments },
         { provide: OverlayContainerService, useValue: { getContainer: () => null } },
         { provide: LeaveStreaksService, useValue: leaveStreaks },
+        { provide: OrgSettingsService, useValue: orgSettings },
         // 分校清單（C2a：載到之前本頁不發請求）。預設機構沒有分校（C2b）→ 不帶 campusId
         { provide: CampusesService, useValue: campusesApi },
         { provide: BillingRunsService, useValue: billingRuns },
@@ -1327,6 +1338,58 @@ describe('PaymentsPage', () => {
       fixture.detectChanges();
       expect(el().querySelectorAll('[data-testid="streak-pill"]')).toHaveLength(0);
       expect(el().querySelector('a[href="/admin/students/stu-1"]')).not.toBeNull();
+    });
+
+    // #2991 第 11 列（計畫席裁）：逾期章頭一行看得到的「依設定：…」，有改設定權限才有連結
+    describe('「連請」的來源（#2991 第 11 列）', () => {
+      const source = () => el().querySelector('[data-testid="streak-source"]');
+      const text = () => source()?.textContent?.replace(/\s+/g, ' ').trim();
+      const withStreak = () =>
+        leaveStreaks.flags.mockReturnValue(
+          of({
+            data: [{ studentId: 'stu-2', firstDay: '2026-10-14', lastDay: '2026-10-16', days: 3 }],
+          }),
+        );
+      const as = (permissions: string[]) => {
+        const auth = TestBed.inject(AuthService);
+        auth['_activeRole'].set('admin');
+        auth['_permissions'].set(permissions);
+      };
+
+      it('有改設定權限：「依設定：連續請假滿 3 個上課日標「連請」 · 改設定」，連到設定頁繳費段', async () => {
+        as(['manage_finance', 'manage_org_settings']);
+        withStreak();
+        await loadOverdue();
+        await settle();
+        expect(text()).toBe('依設定：連續請假滿 3 個上課日標「連請」 · 改設定');
+        expect(source()!.querySelector('a')!.getAttribute('href')).toBe(
+          '/admin/settings/general#finance',
+        );
+      });
+
+      it('沒有改設定權限：只有文字', async () => {
+        as(['manage_finance']);
+        withStreak();
+        await loadOverdue();
+        await settle();
+        expect(text()).toBe('依設定：連續請假滿 3 個上課日標「連請」');
+        expect(source()!.querySelector('a')).toBeNull();
+      });
+
+      it('逾期清單裡沒有「連請」：不寫來源', async () => {
+        leaveStreaks.flags.mockReturnValue(of({ data: [] }));
+        await loadOverdue();
+        await settle();
+        expect(source()).toBeNull();
+      });
+
+      it('讀不到天數（沒有財務設定）：寫設定名，不猜天數', async () => {
+        orgSettings.settings.set({});
+        withStreak();
+        await loadOverdue();
+        await settle();
+        expect(text()).toMatch(/^依設定：連續請假提醒/);
+      });
     });
 
     it('姓名連到學生檔案；整列不是按鈕，沒有「的帳單詳情」那顆整列可點的鈕', async () => {

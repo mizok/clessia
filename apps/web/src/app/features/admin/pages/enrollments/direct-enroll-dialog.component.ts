@@ -17,6 +17,11 @@ import { MessageService } from 'primeng/api';
 import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
+import { OrgSettingsService } from '@core/org-settings.service';
+import {
+  SettingSourceComponent,
+  prorationSourceValue,
+} from '@shared/components/setting-source/setting-source.component';
 import { ClassesService } from '@core/classes.service';
 import {
   BillingPeriodsService,
@@ -76,6 +81,7 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
     SelectFieldComponent,
     StudentAutocompleteComponent,
     DialogFrameComponent,
+    SettingSourceComponent,
   ],
   template: `
     <dialog
@@ -271,6 +277,11 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
                 {{ text }}
               </p>
             }
+            @if (prorationSource(); as source) {
+              <p class="col-span-full m-0 text-zinc-600" data-testid="proration-source">
+                <app-setting-source [value]="source" setting="finance" />
+              </p>
+            }
             @if (conflicts().length) {
               <div
                 class="col-span-full rounded-md bg-warning-50 p-3 text-md text-zinc-900"
@@ -301,13 +312,13 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
               {{ error() ?? missingHint() }}
               @if (!error() && missingHint() === noPeriodHint && canSetPrice) {
                 <a
-                class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
-                [href]="periodsTabUrl"
-                target="_blank"
-                rel="noopener"
-                data-testid="periods-tab-link"
-                >開收費期間（新分頁）</a
-              >
+                  class="ml-1 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2"
+                  [href]="periodsTabUrl"
+                  target="_blank"
+                  rel="noopener"
+                  data-testid="periods-tab-link"
+                  >開收費期間（新分頁）</a
+                >
               }
             </p>
             <button
@@ -448,7 +459,19 @@ export class DirectEnrollDialogComponent {
     return `第一張帳單 NT$${p.amount.toLocaleString()}${p.note ? `（${p.note}）` : ''}`;
   });
 
-  protected readonly noPeriodHint = '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
+  private readonly orgSettings = inject(OrgSettingsService);
+  /** 折算試算旁的「依設定：按堂數折算」（#2991 第 12 列）；沒有折算（整期、堂數制、0 元）時 null */
+  protected readonly prorationSource = computed(() =>
+    this.feeTemplateId() &&
+    this.agreed() !== 0 &&
+    this.mode() !== 'session_pack' &&
+    this.preview()?.note
+      ? prorationSourceValue(this.orgSettings.settings()?.prorationBasis)
+      : null,
+  );
+
+  protected readonly noPeriodHint =
+    '這個方案的期制裡沒有涵蓋生效起的期，先到費用方案頁的收費期間新增';
   protected readonly periodsTabUrl = PERIODS_TAB_URL;
   protected readonly missingHint = computed(() => {
     const sessions = this.sessionCount();
@@ -469,6 +492,7 @@ export class DirectEnrollDialogComponent {
   });
 
   constructor() {
+    if (this.orgSettings.status() === 'unloaded') this.orgSettings.load();
     // 參數一變就重算；switchMap 丟掉舊的回應（同核准對話框）
     toObservable(this.previewParams)
       .pipe(

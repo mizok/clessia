@@ -35,6 +35,11 @@
           [ngModel]="dueDate()"
           (ngModelChange)="dueDate.set($event)"
         />
+        @if (!dueDate()) {
+          <p class="m-0 text-zinc-600">
+            <app-setting-source [value]="dueSource()" setting="finance" />
+          </p>
+        }
       </div>
     </div>
 

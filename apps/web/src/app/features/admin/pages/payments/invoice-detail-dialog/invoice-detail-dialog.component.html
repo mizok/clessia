@@ -265,6 +265,11 @@
               [ngModel]="message()"
               (ngModelChange)="messageDraft.set($event)"
             ></textarea>
+            @if (!contactsLoading() && !contactsFailed()) {
+              <p class="m-0 text-zinc-600" data-testid="payment-info-source">
+                <app-setting-source [value]="paymentInfoSource()" setting="payment-info" />
+              </p>
+            }
             <div>
               <button
                 type="button"

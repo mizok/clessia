@@ -1,3 +1,5 @@
+import { provideRouter } from '@angular/router';
+import { OrgSettingsService } from '@core/org-settings.service';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Subject, of, throwError } from 'rxjs';
@@ -13,6 +15,9 @@ import { FeeTemplatesService } from '@core/fee-templates.service';
 import { StudentsService } from '@core/students.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { DirectEnrollDialogComponent } from './direct-enroll-dialog.component';
+
+const SRC_TEXT = '依設定：按堂數折算（算不出堂數時按天數）';
+const SRC_LINK = `${SRC_TEXT} · 改設定`;
 
 const STUDENT = { id: 'stu-1', name: '陳大同' };
 const CLASS_GRADES: Record<string, string[]> = {
@@ -87,7 +92,20 @@ function setup(
       { provide: BillingCalendarsService, useValue: { list: () => of({ data: CALENDARS }) } },
       {
         provide: AuthService,
-        useValue: { hasPermission: (p: string) => permissions.includes(p) },
+        useValue: {
+          activeRole: signal('admin'),
+          hasPermission: (p: string) => permissions.includes(p),
+        },
+      },
+      provideRouter([]),
+      // 折算旁的「依設定」（#2991 第 12 列）
+      {
+        provide: OrgSettingsService,
+        useValue: {
+          settings: signal({ prorationBasis: 'sessions' }),
+          status: signal('ready'),
+          load: () => undefined,
+        },
       },
       { provide: StudentsService, useValue: { list: vi.fn(() => of({ data: [STUDENT] })) } },
       { provide: FeeTemplatesService, useValue: { list: () => of({ data: TEMPLATES }) } },
@@ -409,6 +427,32 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
         '第一張帳單 NT$1,700（依剩餘天數折算：31 天中讀 17 天，3,100 × 17 ÷ 31 ＝ 1,700）',
       );
+    });
+
+    // #2991 第 12 列：算式旁寫折算依據從哪來；有改設定權限才有連結
+    it.each([
+      [['manage_finance', 'manage_org_settings'], SRC_LINK],
+      [['manage_finance'], SRC_TEXT],
+    ])('折算的依據：%j → %s', async (permissions, expected) => {
+      const { fill, fixture, el } = setup(permissions);
+      fill();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const source = el.querySelector('[data-testid="proration-source"]');
+      expect(source?.textContent?.replace(/\s+/g, ' ').trim()).toBe(expected);
+      expect(source?.querySelector('a')?.getAttribute('href') ?? null).toBe(
+        expected === SRC_LINK ? '/admin/settings/general#finance' : null,
+      );
+    });
+
+    it('堂數制（不按比例）：不寫折算依據', () => {
+      const { cmp, fill, fixture, el } = setup();
+      fill();
+      cmp.onMode('session_pack');
+      cmp.feeTemplateId.set('ft-s');
+      fixture.detectChanges();
+      expect(el.querySelector('[data-testid="proration-source"]')).toBeNull();
     });
 
     it('堂數制：要填堂數，送 sessionCount；首期＝方案金額不按比例', () => {

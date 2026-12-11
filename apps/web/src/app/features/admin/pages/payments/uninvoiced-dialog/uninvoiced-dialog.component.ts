@@ -179,7 +179,8 @@ export class UninvoicedDialogComponent {
     const due =
       days === null
         ? '開立日起依機構設定'
-        : format(addDays(parseISO(this.today()), days), 'yyyy/M/d');
+        : // #2991 第 10 列：確認框是純文字，放不進「依設定」元件，來源寫在括號裡
+          `${format(addDays(parseISO(this.today()), days), 'yyyy/M/d')}（開立日起 ${days} 天，依設定）`;
     const data: ConfirmDialogData = {
       message: [
         `開 ${targets.length} 張`,

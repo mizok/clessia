@@ -22,6 +22,8 @@ import {
 } from '@core/invoices.service';
 import { StudentsService, type Student } from '@core/students.service';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
+import { SettingSourceComponent } from '@shared/components/setting-source/setting-source.component';
+import { OrgSettingsService } from '@core/org-settings.service';
 
 interface DraftItem {
   /**
@@ -80,6 +82,7 @@ function toApiItem(item: DraftItem): { type: InvoiceItemType; amount: number } {
     InputTextModule,
     SelectModule,
     StudentAutocompleteComponent,
+    SettingSourceComponent,
   ],
   templateUrl: './invoice-form-dialog.component.html',
 })
@@ -91,6 +94,7 @@ export class InvoiceFormDialogComponent {
   private readonly messageService = inject(MessageService);
   private readonly ref = inject(DynamicDialogRef);
   private readonly clock = inject(SystemClockService);
+  private readonly orgSettings = inject(OrgSettingsService);
 
   protected readonly saving = signal(false);
 
@@ -100,6 +104,18 @@ export class InvoiceFormDialogComponent {
   protected readonly issuedAt = signal(parseISO(this.clock.todayTaipei()));
   /** null = 交給後端用 org 設定算 */
   protected readonly dueDate = signal<Date | null>(null);
+  /**
+   * 期限留白時的「依設定：開立日起 N 天」（#2991 第 10 列）。只寫天數、不算日期（上面說的：日期只由後端算）；
+   * 讀不到設定（沒有財務權限時 API 不給這個 key）就寫設定名
+   */
+  protected readonly dueSource = computed(() => {
+    const days = this.orgSettings.settings()?.invoiceDueDays;
+    return days === undefined ? '預設繳費期限' : `開立日起 ${days} 天`;
+  });
+
+  constructor() {
+    if (this.orgSettings.status() === 'unloaded') this.orgSettings.load();
+  }
   protected readonly note = signal('');
 
   private nextItemKey = 0;

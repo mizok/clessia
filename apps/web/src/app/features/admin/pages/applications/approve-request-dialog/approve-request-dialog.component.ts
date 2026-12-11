@@ -18,6 +18,11 @@ import { SelectModule } from 'primeng/select';
 import { forkJoin, of, switchMap, catchError } from 'rxjs';
 
 import { AuthService } from '@core/auth.service';
+import { OrgSettingsService } from '@core/org-settings.service';
+import {
+  SettingSourceComponent,
+  prorationSourceValue,
+} from '@shared/components/setting-source/setting-source.component';
 import {
   BillingPeriodsService,
   PERIODS_TAB_URL,
@@ -76,7 +81,14 @@ const ERROR_MESSAGES: Record<string, string> = {
  */
 @Component({
   selector: 'app-approve-request-dialog',
-  imports: [FormsModule, InputTextModule, SelectModule, DialogFrameComponent, DialogStepsComponent],
+  imports: [
+    FormsModule,
+    InputTextModule,
+    SelectModule,
+    DialogFrameComponent,
+    DialogStepsComponent,
+    SettingSourceComponent,
+  ],
   template: `
     <app-dialog-frame title="核准報名" (closed)="closed.emit(null)">
       @if (loading()) {
@@ -260,6 +272,11 @@ const ERROR_MESSAGES: Record<string, string> = {
                     @if (preview()?.note; as note) {
                       · {{ note }}
                     }
+                  </p>
+                }
+                @if (prorationSource(); as source) {
+                  <p class="m-0 text-zinc-600" data-testid="proration-source">
+                    <app-setting-source [value]="source" setting="finance" />
                   </p>
                 }
               </div>
@@ -486,6 +503,11 @@ export class ApproveRequestDialogComponent implements OnInit {
 
   /** 伺服器試算（月繳、期繳）；參數不齊或堂數制回 null */
   protected readonly preview = signal<ProrationPreview | null>(null);
+  private readonly orgSettings = inject(OrgSettingsService);
+  /** 折算試算旁的「依設定：按堂數折算」（#2991 第 12 列）；沒有折算（整期、堂數制、0 元）時 null */
+  protected readonly prorationSource = computed(() =>
+    this.preview()?.note ? prorationSourceValue(this.orgSettings.settings()?.prorationBasis) : null,
+  );
   private readonly previewParams = computed(() => {
     const mode = this.mode();
     const feeTemplateId = this.templateId();
@@ -552,6 +574,7 @@ export class ApproveRequestDialogComponent implements OnInit {
   );
 
   constructor() {
+    if (this.orgSettings.status() === 'unloaded') this.orgSettings.load();
     // 參數一變就重算；switchMap 丟掉舊的回應（打字中的議定金額不會讓舊值蓋過新值）
     toObservable(this.previewParams)
       .pipe(

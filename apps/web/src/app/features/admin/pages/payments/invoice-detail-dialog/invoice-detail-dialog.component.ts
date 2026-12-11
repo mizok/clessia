@@ -31,6 +31,7 @@ import {
   type InvoicePaymentInfo,
   type PaymentKind,
 } from '@core/invoices.service';
+import { SettingSourceComponent } from '@shared/components/setting-source/setting-source.component';
 import { contactMessage, contactSubject, mailtoHref, smsHref, telHref } from '../contact-links';
 
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
@@ -84,6 +85,7 @@ import { RtRowDirective } from '@shared/components/responsive-table/rt-row.direc
     ButtonModule,
     InlineNoticeComponent,
     ParentReportBlockComponent,
+    SettingSourceComponent,
   ],
   templateUrl: './invoice-detail-dialog.component.html',
 })
@@ -156,6 +158,13 @@ export class InvoiceDetailDialogComponent {
   // 列表帶進來的帳單沒有家長個資，開啟時打一次單張 GET
   protected readonly parents = signal<InvoiceParentContact[]>([]);
   private readonly paymentInfo = signal<InvoicePaymentInfo[]>([]);
+  /**
+   * 簡訊內文的匯款那段從哪來（#2991 第 14 列）：分校的收款帳戶，沒填沿用機構的。
+   * 內文是給家長的，「依設定」不能寫進去，寫在框外
+   */
+  protected readonly paymentInfoSource = computed(() =>
+    this.paymentInfo().length > 0 ? '匯款資訊' : '還沒填匯款資訊，簡訊不會帶',
+  );
   protected readonly contactsLoading = signal(true);
   protected readonly contactsFailed = signal(false);
 

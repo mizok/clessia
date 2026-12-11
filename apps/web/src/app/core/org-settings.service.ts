@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
-import type { Observable } from 'rxjs';
+import { tap, type Observable } from 'rxjs';
 import { environment } from '@env/environment';
 
 export type AttendanceMode = 'per_session' | 'daily_checkin';
@@ -110,7 +110,16 @@ export class OrgSettingsService {
     return this.http.get<OrgSettings>(`${this.baseUrl}/settings`);
   }
 
+  /**
+   * 存完順手更新快取（#2991）：「依設定：…」讀 `settings`，按「改設定」改完回原頁要看到新的值，
+   * 不能停在進站時載的那份
+   */
   updateSettings(input: UpdateOrgSettingsInput): Observable<OrgSettings> {
-    return this.http.patch<OrgSettings>(`${this.baseUrl}/settings`, input);
+    return this.http.patch<OrgSettings>(`${this.baseUrl}/settings`, input).pipe(
+      tap((saved) => {
+        this.settings.set(saved);
+        this.status.set('ready');
+      }),
+    );
   }
 }

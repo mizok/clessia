@@ -4,14 +4,28 @@ import { AuthService } from '@core/auth.service';
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
 
 /** 哪一個設定；決定「改設定」連到設定頁哪個分頁、哪一段（錨點＝設定頁段落的 id） */
-export type SettingSourceKey = 'attendance-responsible' | 'attendance-mode' | 'finance';
+export type SettingSourceKey =
+  'attendance-responsible' | 'attendance-mode' | 'finance' | 'payment-info';
 
 const TARGET: Record<SettingSourceKey, readonly [RouteObj, string | undefined]> = {
   'attendance-responsible': [RoutesCatalog.ADMIN_SETTINGS_GENERAL, 'attendance-responsible'],
   // 點名方式是每間分校各自的（分校表單裡），連到分校分頁
   'attendance-mode': [RoutesCatalog.ADMIN_CAMPUSES, undefined],
   finance: [RoutesCatalog.ADMIN_SETTINGS_GENERAL, 'finance'],
+  // 收款帳戶每間分校各自填（沒填沿用機構的），連到分校分頁
+  'payment-info': [RoutesCatalog.ADMIN_CAMPUSES, undefined],
 };
+
+/**
+ * 折算試算旁的「依設定：按堂數折算（…）」（#2991 第 12 列）。字跟設定頁「插班退班怎麼折算」的選項同一組；
+ * 讀不到設定（沒有財務權限，API 不給這個 key）時寫設定名，不猜。
+ */
+export function prorationSourceValue(basis: 'days' | 'sessions' | undefined): string {
+  // 按堂數時，沒選班或那段期間一堂都沒排，伺服器改按天數（算式會寫「依剩餘天數」）——寫出來，不然兩句打架
+  if (basis === 'sessions') return '按堂數折算（算不出堂數時按天數）';
+  if (basis === 'days') return '按天數折算';
+  return '插班退班怎麼折算';
+}
 
 /**
  * 「依設定：行政點名 · 改設定」（易用性策略第 5 線）：句子的行為由機構／分校設定決定時，旁邊寫出來源，
