@@ -22,7 +22,10 @@ import {
 } from '@core/invoices.service';
 import { StudentsService, type Student } from '@core/students.service';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
-import { SettingSourceComponent } from '@shared/components/setting-source/setting-source.component';
+import {
+  SettingSourceComponent,
+  dueSourceValue,
+} from '@shared/components/setting-source/setting-source.component';
 import { OrgSettingsService } from '@core/org-settings.service';
 
 interface DraftItem {
@@ -108,10 +111,9 @@ export class InvoiceFormDialogComponent {
    * 期限留白時的「依設定：開立日起 N 天」（#2991 第 10 列）。只寫天數、不算日期（上面說的：日期只由後端算）；
    * 讀不到設定（沒有財務權限時 API 不給這個 key）就寫設定名
    */
-  protected readonly dueSource = computed(() => {
-    const days = this.orgSettings.settings()?.invoiceDueDays;
-    return days === undefined ? '預設繳費期限' : `開立日起 ${days} 天`;
-  });
+  protected readonly dueSource = computed(() =>
+    dueSourceValue(this.orgSettings.settings()?.invoiceDueDays),
+  );
 
   constructor() {
     if (this.orgSettings.status() === 'unloaded') this.orgSettings.load();

@@ -1,6 +1,6 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { DynamicDialogRef } from 'primeng/dynamicdialog';
 import { AuthService, type UserRole } from '@core/auth.service';
 import { SettingSourceComponent, type SettingSourceKey } from './setting-source.component';
@@ -77,7 +77,10 @@ describe('SettingSourceComponent（易用性第 5 線，#2991）', () => {
   it('在動態對話框裡：點「改設定」先關掉對話框', () => {
     const close = vi.fn();
     const { link } = render('admin', ['*'], 'finance', { close });
+    // 真的導覽是非同步的，測試拆掉後才 reject（NG0205）——這裡只驗關對話框
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     link!.click();
+    expect(navigate).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
   });
 });

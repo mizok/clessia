@@ -21,6 +21,7 @@ import { AuthService } from '@core/auth.service';
 import { OrgSettingsService } from '@core/org-settings.service';
 import {
   SettingSourceComponent,
+  dueSourceValue,
   prorationSourceValue,
 } from '@shared/components/setting-source/setting-source.component';
 import {
@@ -311,7 +312,11 @@ const ERROR_MESSAGES: Record<string, string> = {
                   [ngModel]="dueDate()"
                   (ngModelChange)="dueDate.set($event ?? '')"
                 />
-                <p class="m-0 text-sm text-zinc-600">不填照機構設定的繳費天數</p>
+                @if (!dueDate()) {
+                  <p class="m-0 text-zinc-600" data-testid="due-source">
+                    <app-setting-source [value]="dueSource()" setting="finance" />
+                  </p>
+                }
               </div>
             </div>
 
@@ -505,6 +510,10 @@ export class ApproveRequestDialogComponent implements OnInit {
   protected readonly preview = signal<ProrationPreview | null>(null);
   private readonly orgSettings = inject(OrgSettingsService);
   /** 折算試算旁的「依設定：按堂數折算」（#2991 第 12 列）；沒有折算（整期、堂數制、0 元）時 null */
+  /** 繳費期限留白時的「依設定：開立日起 N 天」（#2991 第 10 列，計畫席 12-11 併入本單） */
+  protected readonly dueSource = computed(() =>
+    dueSourceValue(this.orgSettings.settings()?.invoiceDueDays),
+  );
   protected readonly prorationSource = computed(() =>
     this.preview()?.note ? prorationSourceValue(this.orgSettings.settings()?.prorationBasis) : null,
   );

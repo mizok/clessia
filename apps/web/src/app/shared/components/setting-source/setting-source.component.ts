@@ -18,6 +18,14 @@ const TARGET: Record<SettingSourceKey, readonly [RouteObj, string | undefined]> 
 };
 
 /**
+ * 繳費期限留白時的「依設定：開立日起 14 天」（#2991 第 10 列）。只寫天數、不算日期（日期只由後端算）；
+ * 讀不到設定（沒有財務權限，API 不給這個 key）時寫設定名
+ */
+export function dueSourceValue(days: number | undefined): string {
+  return days === undefined ? '預設繳費期限' : `開立日起 ${days} 天`;
+}
+
+/**
  * 折算試算旁的「依設定：按堂數折算（…）」（#2991 第 12 列）。字跟設定頁「插班退班怎麼折算」的選項同一組；
  * 讀不到設定（沒有財務權限，API 不給這個 key）時寫設定名，不猜。
  */

@@ -133,7 +133,7 @@ async function setup(
       {
         provide: OrgSettingsService,
         useValue: {
-          settings: signal({ prorationBasis: 'sessions' }),
+          settings: signal({ prorationBasis: 'sessions', invoiceDueDays: 14 }),
           status: signal('ready'),
           load: () => undefined,
         },
@@ -235,6 +235,30 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     expect(c.finalAmount()).toBe(2000);
     expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('試算 2000 元');
     expect(el.querySelector('[data-testid="suggested"]')!.textContent).toContain('實際 20 天');
+  });
+
+  // #2991 第 10 列（計畫席 12-11 併入）：繳費期限留白時寫「依設定：開立日起 N 天」
+  it.each([
+    [['manage_finance', 'manage_org_settings'], '依設定：開立日起 14 天 · 改設定'],
+    [['manage_finance'], '依設定：開立日起 14 天'],
+  ])('繳費期限的依據：%j → %s', async (permissions, expected) => {
+    const { c, el, render } = await setup(
+      req({ defaultFeeTemplateId: 'm1' }),
+      undefined,
+      undefined,
+      undefined,
+      permissions,
+    );
+    await render();
+    const source = () => el.querySelector('[data-testid="due-source"]');
+    expect(source()?.textContent?.replace(/\s+/g, ' ').trim()).toBe(expected);
+    expect(source()?.querySelector('a')?.getAttribute('href') ?? null).toBe(
+      expected.endsWith('改設定') ? '/admin/settings/general#finance' : null,
+    );
+    // 自己填了期限：那張照填的，不寫依設定
+    (c as unknown as { dueDate: { set(v: string): void } }).dueDate.set('2026-11-30');
+    await render();
+    expect(source()).toBeNull();
   });
 
   // #2991 第 12 列：試算旁寫折算依據從哪來；有改設定權限才有連結
