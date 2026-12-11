@@ -219,6 +219,57 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(btns.map((b) => b.getAttribute('aria-current'))).toEqual([null, 'true']);
     });
 
+    it('詳情頁（群裡頁面的子路徑）也標它的群', async () => {
+      stubGroups = groups();
+      const { fixture, el } = await setup(['admin'], 'admin', false);
+      const { Router } = await import('@angular/router');
+      TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
+      await TestBed.inject(Router).navigateByUrl('/admin/leave/abc-123');
+      fixture.detectChanges();
+      const btns = Array.from(el.querySelectorAll('nav[aria-label="主要導覽"] button'));
+
+      expect(btns.map((b) => b.getAttribute('aria-current'))).toEqual(['true', null]);
+    });
+
+    it('群下拉開著，那一群的鈕 aria-expanded=true、其他 false；關了回 false', async () => {
+      stubGroups = groups();
+      const { fixture, el } = await setup(['admin'], 'admin', false);
+      const cmp = fixture.componentInstance as unknown as {
+        onPopoverToggle(e: unknown, which: string, group?: number): void;
+      };
+      const expanded = () =>
+        Array.from(el.querySelectorAll('nav[aria-label="主要導覽"] button')).map((b) =>
+          b.getAttribute('aria-expanded'),
+        );
+      const pop = el.querySelector('#shell-group-1')!;
+
+      expect(expanded()).toEqual(['false', 'false']);
+      cmp.onPopoverToggle({ target: pop, newState: 'open' }, 'group', 1);
+      fixture.detectChanges();
+      expect(expanded()).toEqual(['false', 'true']);
+      cmp.onPopoverToggle({ target: pop, newState: 'closed' }, 'group', 1);
+      fixture.detectChanges();
+      expect(expanded()).toEqual(['false', 'false']);
+    });
+
+    it('主選單鈕：抽屜開著 aria-expanded=true，關了 false', async () => {
+      stubGroups = groups();
+      const { fixture, el } = await setup(['admin'], 'admin', false);
+      const cmp = fixture.componentInstance as unknown as {
+        onPopoverToggle(e: unknown, which: string): void;
+      };
+      const btn = () => el.querySelector('[popovertarget="shell-menu"]')!;
+      const pop = el.querySelector('#shell-menu')!;
+
+      expect(btn().getAttribute('aria-expanded')).toBe('false');
+      cmp.onPopoverToggle({ target: pop, newState: 'open' }, 'menu');
+      fixture.detectChanges();
+      expect(btn().getAttribute('aria-expanded')).toBe('true');
+      cmp.onPopoverToggle({ target: pop, newState: 'closed' }, 'menu');
+      fixture.detectChanges();
+      expect(btn().getAttribute('aria-expanded')).toBe('false');
+    });
+
     it('老師、家長沒有群鈕也沒有主選單抽屜', async () => {
       const { el } = await setup(['teacher'], 'teacher', false);
       expect(el.querySelector('[popovertarget^="shell-group-"]')).toBeNull();
