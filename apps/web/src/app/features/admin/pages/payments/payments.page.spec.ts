@@ -1832,6 +1832,26 @@ describe('PaymentsPage', () => {
         expect(opened[2]!.candidates).toBeUndefined();
       });
 
+      // 二讀 Q4：讀取中按了開帳、還沒讀到就換分校 —— 新分校的候選讀到時不能自己跳出對話框
+      it('候選讀取中按開帳→換分校：新分校讀到後不開對話框', async () => {
+        await remount();
+        const page = component as unknown as {
+          dialogService: { open: (c: unknown, cfg: { data?: unknown }) => unknown };
+          openBillingRun: () => void;
+          loadPendingRuns: () => void;
+        };
+        const open = vi.fn(() => ({ onClose: of(undefined) }));
+        page.dialogService.open = open;
+        billingRuns.preview.mockReturnValue(new Subject<never>());
+        component['runCandidates'].set(null);
+        page.loadPendingRuns();
+        page.openBillingRun();
+        billingRuns.preview.mockReturnValue(of({ students: 2 } as never));
+        await pick('c2');
+        expect(Array.isArray(component['runCandidates']())).toBe(true);
+        expect(open).not.toHaveBeenCalled();
+      });
+
       it('工具列「開帳 N」：本月與前兩個月的預覽都帶頂欄分校', async () => {
         await remount();
         for (const campuses of monthCampuses()) {
