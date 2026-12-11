@@ -97,7 +97,6 @@ describe('AttendanceRosterPanelComponent', () => {
         },
         { provide: DynamicDialogRef, useValue: dialogRefMock },
         provideRouter([]),
-        // 「依設定」的「改設定」連結看角色與權限；這裡是老師端（只有文字）
         {
           provide: AuthService,
           useValue: { activeRole: signal('teacher'), hasPermission: () => true },
@@ -112,12 +111,12 @@ describe('AttendanceRosterPanelComponent', () => {
     fixture.detectChanges();
   });
 
-  // 易用性第 5 線（#2991）：唯讀是因為機構設定行政點名，寫出來源（老師端只有文字，沒有連結）
-  it('唯讀（行政點名）：底部寫「這裡只能查看，依設定：行政點名」，不給改設定連結', async () => {
+  // 易用性第 5 線（#2991）：唯讀是因為機構設定行政點名，寫出來；老師端只寫白話、不寫「依設定」（擁有者 12-11）
+  it('唯讀（行政點名）：底部寫「這裡只能查看，每堂由行政人員點名。」，沒有「依設定」與連結', async () => {
     panelReadOnly = true;
     await render();
     const foot = (fixture.nativeElement as HTMLElement).querySelector('.roster-panel__progress')!;
-    expect(foot.textContent!.replace(/\s+/g, '')).toBe('這裡只能查看，依設定：行政點名');
+    expect(foot.textContent!.trim()).toBe('這裡只能查看，每堂由行政人員點名。');
     expect(foot.querySelector('a')).toBeNull();
   });
 
@@ -156,7 +155,8 @@ describe('AttendanceRosterPanelComponent', () => {
 
     expect(el.textContent).toContain('王小明');
     expect(el.textContent).toContain('李小華');
-    expect(el.textContent).toContain('依設定：行政點名');
+    expect(el.textContent).toContain('每堂由行政人員點名。');
+    expect(el.textContent).not.toContain('依設定');
     expect(el.querySelector('.roster-panel__toggle')).toBeNull();
     expect(el.textContent).not.toContain('儲存點名');
     expect(el.textContent).not.toContain('全部出席');

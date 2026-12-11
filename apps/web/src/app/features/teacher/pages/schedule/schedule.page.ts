@@ -45,7 +45,6 @@ import {
   type RosterPanelSession,
 } from '@shared/components/attendance-roster-panel/attendance-roster-panel.component';
 
-import { SettingSourceComponent } from '@shared/components/setting-source/setting-source.component';
 import { ClassLogSheetComponent } from './class-log-sheet/class-log-sheet.component';
 import {
   ArrivalRosterSheetComponent,
@@ -57,7 +56,7 @@ import {
   asideRows,
   cardView,
   changeRows,
-  rollSourceValue,
+  rollLine,
   dayPreview,
   fmtDay,
   fmtMD,
@@ -124,7 +123,6 @@ export type DayItem =
     StatusDotComponent,
     DataChipComponent,
     LoadFailedComponent,
-    SettingSourceComponent,
     StepMotionDirective,
     SelectedIndicatorDirective,
   ],
@@ -206,8 +204,8 @@ export class SchedulePage implements OnInit {
     return recent.filter((s) => s.eventDate >= this.weekStart() && s.eventDate <= this.weekEnd());
   });
 
-  /** 色面下「依設定：行政點名」（#2991） */
-  protected readonly rollSource = computed(() => rollSourceValue(this.ctx(), this.shown()));
+  /** 色面下「每堂由行政人員點名。」（#2991；擁有者 12-11：老師端不寫「依設定」） */
+  protected readonly rollLine = computed(() => rollLine(this.ctx(), this.shown()));
 
   private readonly shownChanges = computed<Loaded<TeacherSessionChange[]>>(() =>
     this.shownInRecent() ? this.changesRecent() : this.changesShown(),

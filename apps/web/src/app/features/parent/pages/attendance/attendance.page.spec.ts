@@ -443,13 +443,13 @@ describe('AttendancePage', () => {
       expect(open).toContain('林子晴');
       expect(open).toContain('今天 16:41 到班。');
       expect(open).toContain('日到班：刷卡一次，當天所有的課都算到了。');
-      // #2991：家長只看到來源字，沒有改設定連結
-      expect(open).toContain('依設定：日到班');
-      expect(el().querySelector('[data-testid="setting-source"] a')).toBeNull();
+      // 擁有者 12-11：家長端只留白話那句，不出現「依設定」
+      expect(open).not.toContain('依設定');
+      expect(el().querySelector('[data-testid="setting-source"]')).toBeNull();
     });
 
-    // #2863 跨校：一校日到班、一校隨堂，「依設定：」不能寫成單一種
-    it('孩子兩校一日到班一隨堂：依設定寫「各分校的點名方式」', () => {
+    // #2863 跨校：一校日到班、一校隨堂，每校各寫一句；不出現「依設定」（擁有者 12-11）
+    it('孩子兩校一日到班一隨堂：每校各一句白話，沒有「依設定」', () => {
       createComponent();
       activeChild.set({ id: 'child-1', name: '林子晴' });
       checkinsMock.mockReturnValue(
@@ -465,8 +465,11 @@ describe('AttendancePage', () => {
       activeChildId.set('child-1');
       fixture.detectChanges();
 
-      const src = el().querySelector('[data-testid="setting-source"]')!.textContent!.trim();
-      expect(src).toBe('依設定：各分校的點名方式');
+      const sub = el().querySelector('app-page-open')!.textContent!;
+      expect(sub).toContain(
+        '文山日到班：刷卡一次，當天在這校的課都算到了。景美隨堂點名：每堂由行政人員點名。',
+      );
+      expect(sub).not.toContain('依設定');
     });
 
     it('學生本人：色面不寫名字', () => {
