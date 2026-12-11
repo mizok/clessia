@@ -235,7 +235,7 @@
   >
     @for (item of group.items; track item.route) {
       <a
-        class="flex min-h-10 items-center rounded-sm px-3 text-base leading-[1.5] text-zinc-900 no-underline hover:bg-zinc-100 aria-[current=page]:font-semibold"
+        class="flex min-h-11 items-center rounded-sm px-3 text-base leading-[1.5] text-zinc-900 no-underline wide:min-h-10 hover:bg-zinc-100 aria-[current=page]:font-semibold"
         [routerLink]="item.route"
         routerLinkActive
         ariaCurrentWhenActive="page"
