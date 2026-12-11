@@ -400,8 +400,8 @@ jobs:
           (cd apps/api && nohup npx wrangler dev --port 8787 > ../../api.log 2>&1 &)
           nohup npx nx serve web --port 4200 > web.log 2>&1 &
           for i in $(seq 1 90); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8787/api/me)
-            web=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4200/login)
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8787/api/me || true)
+            web=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4200/login || true)
             [ "$code" != "000" ] && [ "$web" = "200" ] && break
             sleep 5
           done
