@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 
 import { AuthService, type UserRole } from './auth.service';
+import { SetupProgressService } from './setup-progress.service';
 import { NavigationService } from './navigation.service';
 import { RoutesCatalog } from './smart-enums/routes-catalog';
 
@@ -12,9 +13,15 @@ import { RoutesCatalog } from './smart-enums/routes-catalog';
  * 打 API 一定拿 403。前端這層不是安全邊界（真正的把關在 Hono middleware），
  * 它只是**不要讓人點到必然失敗的按鈕**。
  */
-function setup(permissions: string[], role: UserRole = 'admin', userId = 'u1') {
+function setup(
+  permissions: string[],
+  role: UserRole = 'admin',
+  userId = 'u1',
+  setupComplete: boolean | null = null,
+) {
   TestBed.configureTestingModule({
     providers: [
+      { provide: SetupProgressService, useValue: { complete: signal(setupComplete) } },
       {
         provide: AuthService,
         useValue: {
@@ -193,7 +200,7 @@ describe('NavigationService —— 管理端「更多」四段', () => {
       ['課務', ['到班打卡', '請假', '課務異動']],
       ['學生', ['家長', '報名', '聯絡簿', '考試', '成績', '申請']],
       ['帳務', ['餐費', '費用方案', '報表']],
-      ['設定', ['人員', '分校', '課程', '學校', '科目', '通知', '系統', '建置進度']],
+      ['設定', ['人員', '分校', '課程', '學校', '科目', '通知', '系統']],
     ]);
   });
 
@@ -201,8 +208,21 @@ describe('NavigationService —— 管理端「更多」四段', () => {
     expect(shape(setup([]))).toEqual([
       ['課務', ['請假', '課務異動']],
       ['學生', ['家長', '報名', '聯絡簿', '考試', '成績']],
-      ['設定', ['分校', '課程', '學校', '科目', '通知', '系統', '建置進度']],
+      ['設定', ['分校', '課程', '學校', '科目', '通知', '系統']],
     ]);
+  });
+
+  it('開始使用：確定建置未完成才列在設定段最後；還沒讀到或已完成都不列（擁有者 12-11）', () => {
+    const settings = (complete: boolean | null) => {
+      TestBed.resetTestingModule();
+      return setup([], 'admin', 'u1', complete)
+        .menuGroups()
+        .find((g) => g.label === '設定')!
+        .items.map((i) => i.label);
+    };
+    expect(settings(false).at(-1)).toBe('開始使用');
+    expect(settings(null)).not.toContain('開始使用');
+    expect(settings(true)).not.toContain('開始使用');
   });
 
   it('只有 view_reports：帳務段只剩報表', () => {

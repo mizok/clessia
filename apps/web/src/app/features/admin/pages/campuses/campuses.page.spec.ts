@@ -137,7 +137,7 @@ describe('CampusesPage', () => {
       '新增分校',
     ]);
     expect(el.querySelector('[data-testid="empty-prev"]')!.getAttribute('href')).toBe(
-      '/admin/settings/setup',
+      '/admin/getting-started',
     );
   });
 

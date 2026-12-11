@@ -8,7 +8,7 @@ import {
   type SetupProgress,
   type SetupStepKey,
 } from '@core/setup-progress.service';
-import { SetupProgressPage } from './setup-progress.page';
+import { GettingStartedPage } from './getting-started.page';
 
 const KEYS: SetupStepKey[] = [
   'campuses',
@@ -42,7 +42,7 @@ function render(p: SetupProgress | 'fail', perms = ['manage_org_settings']) {
       { provide: AuthService, useValue: { hasPermission: (x: string) => perms.includes(x) } },
     ],
   });
-  const fixture = TestBed.createComponent(SetupProgressPage);
+  const fixture = TestBed.createComponent(GettingStartedPage);
   fixture.detectChanges();
   const el = fixture.nativeElement as HTMLElement;
   const step = (key: string) => el.querySelector(`[data-step="${key}"]`) as HTMLElement;
@@ -53,7 +53,7 @@ function render(p: SetupProgress | 'fail', perms = ['manage_org_settings']) {
   return { fixture, el, api, step, status, buttons };
 }
 
-describe('建置進度頁', () => {
+describe('開始使用頁', () => {
   it('八步照順序；做完的寫「已完成」、第一個沒做的寫「下一步」、其餘「還沒建」', () => {
     const { el, status } = render(progress(['campuses', 'courses']));
     const titles = [...el.querySelectorAll('li h2')].map((h) => h.firstChild!.textContent!.trim());
@@ -70,9 +70,24 @@ describe('建置進度頁', () => {
     expect(status('campuses')).toBe('已完成');
     expect(status('classes')).toBe('下一步');
     expect(status('feeTemplates')).toBe('還沒建');
-    expect(el.querySelector('[data-testid="setup-lede"]')!.textContent).toContain(
-      '已完成 2 / 8 步',
-    );
+  });
+
+  it('色面講進度：已完成 N／8 步＋下一步（按鈕上的字），不講分校在營運', () => {
+    const { el } = render(progress(['campuses', 'courses'], ['schools']));
+    const band = el.querySelector('app-page-open')!;
+    expect(band.querySelector('h1')!.textContent!.trim()).toBe('已完成 3／8 步。');
+    expect(band.querySelector('p')!.textContent!.trim()).toBe('下一步：去開班。');
+    expect(band.textContent).not.toContain('分校在營運');
+  });
+
+  it('色面：全部做完或略過 → 「建置完成。」、沒有下一步；還沒讀到 → 頁名「開始使用」', () => {
+    const done = render(progress(KEYS));
+    const band = done.el.querySelector('app-page-open')!;
+    expect(band.querySelector('h1')!.textContent!.trim()).toBe('建置完成。');
+    expect(band.querySelector('p')!.textContent!.trim()).toBe('');
+    TestBed.resetTestingModule();
+    const failed = render('fail');
+    expect(failed.el.querySelector('app-page-open h1')!.textContent!.trim()).toBe('開始使用');
   });
 
   it('沒做的步驟有一鍵前往；做完的沒有按鈕', () => {
@@ -104,9 +119,8 @@ describe('建置進度頁', () => {
     expect(step('schools').getAttribute('aria-current')).toBeNull();
     expect(step('staff').getAttribute('aria-current')).toBe('step');
     expect(buttons('schools')).toEqual(['取消略過']);
-    expect(el.querySelector('[data-testid="setup-lede"]')!.textContent).toContain(
-      '已完成 5 / 8 步',
-    );
+    // 色面跟著回應換：略過也算完成一步
+    expect(el.querySelector('app-page-open h1')!.textContent!.trim()).toBe('已完成 5／8 步。');
   });
 
   it('沒有 manage_org_settings：看得到進度，但沒有略過鈕', () => {
