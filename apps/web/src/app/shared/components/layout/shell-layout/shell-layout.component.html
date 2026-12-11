@@ -264,7 +264,7 @@
           [attr.aria-label]="'釘到常用：' + item.label"
           [attr.aria-pressed]="nav.isPinned(item.route)"
           [disabled]="!nav.isPinned(item.route) && nav.pinsFull()"
-          (click)="nav.togglePin(item.route)"
+          (click)="togglePin(item.route, 'shell-group-' + i)"
         >
           <i class="pi pi-thumbtack text-[14px]" aria-hidden="true"></i>
         </button>
@@ -327,7 +327,7 @@
                 [attr.aria-label]="'釘到常用：' + item.label"
                 [attr.aria-pressed]="nav.isPinned(item.route)"
                 [disabled]="!nav.isPinned(item.route) && nav.pinsFull()"
-                (click)="nav.togglePin(item.route)"
+                (click)="togglePin(item.route)"
               >
                 <i class="pi pi-thumbtack text-[14px]" aria-hidden="true"></i>
               </button>
