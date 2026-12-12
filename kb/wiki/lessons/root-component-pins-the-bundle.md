@@ -3,7 +3,7 @@ title: Root component 掛什麼，所有人就下載什麼
 summary: 一個只有多重角色使用者看得到的角色選擇 dialog，把 PrimeNG 整棵 dialog 依賴樹釘在初始 bundle 上，佔 756 kB 中的 140 kB。順帶記錄 angular.json 其實不生效這個會再踩一次的坑。
 category: lesson
 status: active
-updated: 2026-08-29
+updated: 2026-12-12
 tags: [lessons, bundle-size, angular, primeng, nx]
 ---
 
@@ -96,3 +96,7 @@ workspace**（在 worktree 底下就是母 repo 的 `angular.json`）然後把�
 Angular framework 本身佔 291 kB（core 152.8 + router 78.4 + common 44.8 + platform-browser 15.3）
 是地板 —— 這也是為什麼 initial budget 從 500 kB 調成務實的 620 kB / 800 kB：
 500 kB 是一個永遠達不到、因此沒有人會認真看的紅燈。
+
+> 2026-12-12：error 上限 800 → **850 kB**（計畫席裁，#3027）。main 已經 799.32 kB，#3027 只加了
+> 三條 lazy 路由＋一個小 service 就超過 1.22 kB；**超過的部分全是路由表與 `RoutesCatalog`
+> 隨頁面數線性長**，不是誤 eager import。根因追在 #3031。
