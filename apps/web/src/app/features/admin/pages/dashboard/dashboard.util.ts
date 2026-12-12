@@ -342,3 +342,38 @@ export class CoreGate {
     this.batch(() => fns.forEach((f) => f()));
   }
 }
+
+export interface SessionTab {
+  key: string;
+  /** 「HH:mm 班名」；人數由 template 接（#3046） */
+  label: string;
+  count: number;
+}
+
+/**
+ * 分堂 tab（#3046）：清單裡的堂次 ≥2 才出，依開始時間排；一堂回空陣列（不出 tab）。
+ * 一人缺兩堂（逐堂點名）時兩個 tab 都算他。
+ */
+export function sessionTabs(
+  rows: readonly {
+    sessions: readonly { key: string; startTime: string | null; className: string }[];
+  }[],
+): SessionTab[] {
+  const tabs = new Map<string, SessionTab & { startTime: string }>();
+  for (const row of rows) {
+    for (const s of row.sessions) {
+      const tab = tabs.get(s.key) ?? {
+        key: s.key,
+        label: `${s.startTime ?? ''} ${s.className}`.trim(),
+        startTime: s.startTime ?? '',
+        count: 0,
+      };
+      tab.count++;
+      tabs.set(s.key, tab);
+    }
+  }
+  if (tabs.size < 2) return [];
+  return [...tabs.values()]
+    .sort((a, b) => a.startTime.localeCompare(b.startTime))
+    .map(({ key, label, count }) => ({ key, label, count }));
+}
