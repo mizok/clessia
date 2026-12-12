@@ -1200,9 +1200,19 @@ describe('StaffPage', () => {
       respond([person('t', {})]);
       const row = root().querySelector('[data-staff="t"]')!;
       expect(row.textContent).toContain('數學');
-      expect(row.textContent).toContain('啟用中');
+      expect(row.querySelector('app-status-pill')!.textContent!.trim()).toBe('啟用');
       expect(row.textContent).toContain('0912-345-678');
       expect(row.querySelector('a[href^="tel:"]')).toBeNull();
+    });
+
+    // #3049 二讀 P8：封存不是啟用／停用，維持「已封存」文字，不用 pill；停用的才是灰 pill
+    it('封存的人寫「已封存」、沒有 pill；停用的人是「停用」pill', () => {
+      (component as any).staffStatusFilter.set('all');
+      respond([person('g', { status: 'archived' }), person('x', { status: 'inactive' })]);
+      const row = (id: string) => root().querySelector(`[data-staff="${id}"]`)!;
+      expect(row('g').textContent).toContain('已封存');
+      expect(row('g').querySelector('app-status-pill')).toBeNull();
+      expect(row('x').querySelector('app-status-pill')!.textContent!.trim()).toBe('停用');
     });
   });
 

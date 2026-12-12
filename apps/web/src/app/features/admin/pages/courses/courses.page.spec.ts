@@ -1105,11 +1105,18 @@ describe('CoursesPage', () => {
       expect(open(false)).not.toContain('批次處理');
     });
 
-    it('課程列有手機專用的「N 個班」與「狀態：啟用」兩行（A6）', () => {
+    it('課程列有手機專用的「N 個班」與狀態 pill 兩行（A6）', () => {
       setup();
       const row = courseBtn('國一國文').closest('section') as HTMLElement;
-      expect(norm(row)).toContain('狀態：啟用');
       expect(row.querySelectorAll('.wide\\:hidden').length).toBeGreaterThanOrEqual(2);
+    });
+
+    // #3049：狀態是 pill（手機一顆、桌機一顆），字寫「啟用」不寫「啟用中」
+    it('課程狀態是 pill：寫「啟用」', () => {
+      setup();
+      const row = courseBtn('國一國文').closest('section') as HTMLElement;
+      const pills = [...row.querySelectorAll('app-status-pill')].map((p) => p.textContent!.trim());
+      expect(pills).toEqual(['啟用', '啟用']);
     });
 
     it('手機：課程縮一層；班級那層有 2px 左軌與 pl-3 縮排（12-05）', () => {

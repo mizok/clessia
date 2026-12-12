@@ -327,7 +327,11 @@
                   </div>
 
                   <div class="col-start-1 min-w-0 text-md font-semibold wide:col-auto">
-                    {{ getStaffStatusText(staff.status) }}
+                    @if (staff.status === 'archived') {
+                      {{ getStaffStatusText(staff.status) }}
+                    } @else {
+                      <app-status-pill [active]="staff.status === 'active'" />
+                    }
                     @if (staff.phone) {
                       <small class="mt-0.5 block text-sm font-normal text-zinc-600 tabular-nums">{{
                         staff.phone

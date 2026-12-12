@@ -93,7 +93,7 @@
                   <div class="text-lg font-bold" [class.text-zinc-600]="!school.isActive">
                     {{ school.shortName || school.name }}
                     @if (!school.isActive) {
-                      <small class="ml-2 text-sm font-normal text-zinc-600">已停用</small>
+                      <app-status-pill class="ml-2 align-middle" [active]="false" />
                     }
                   </div>
                   <span class="mt-0.5 block text-sm text-zinc-600 tabular-nums"

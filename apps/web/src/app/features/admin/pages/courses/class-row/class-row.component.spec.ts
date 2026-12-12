@@ -283,12 +283,14 @@ describe('ClassRowComponent', () => {
     it('E1 開班中：不寫「啟用」', async () => {
       await setup(makeClass({ isActive: true, scheduleCount: 1, hasUpcomingSessions: true }));
       expect(text()).not.toContain('啟用');
-      expect(text()).not.toContain('已停用');
+      expect(text()).not.toContain('停用');
     });
 
-    it('E3 停用：「已停用」', async () => {
+    it('E3 停用：「停用」pill（#3049）', async () => {
       await setup(makeClass({ isActive: false }));
-      expect(text()).toContain('已停用');
+      expect(fixture.nativeElement.querySelector('app-status-pill').textContent.trim()).toBe(
+        '停用',
+      );
     });
 
     it('E5／K1 沒有時段：「沒有時段 · 加時段」鈕，按了發 addSchedule', async () => {

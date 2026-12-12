@@ -3,7 +3,7 @@ title: 互動規範（對話框、表格列、狀態 chip、空狀態、錯誤�
 summary: 對話框主鈕右下、取消在左、Esc 一律能關、危險動作二次確認並講後果；表格列一個主要動作可見、次要收進 ⋯；chip 顏色只代表嚴重度且文字永遠在；空狀態三要素；4xx 照實顯示並帶下一步。
 category: rule
 status: active
-updated: 2026-12-10
+updated: 2026-12-12
 tags: [rules, ux, dialog, table, empty-state, errors, a11y]
 ---
 
@@ -35,6 +35,9 @@ tags: [rules, ux, dialog, table, empty-state, errors, a11y]
 - **顏色只代表嚴重度**（正常／提醒／要處理／錯誤），**不代表類別**——「課程」「餐費」這類分類不上色，用中性色。
 - **文字永遠在**：不能只有色點或只有顏色，色盲與螢幕閱讀器都要讀得到狀態（`data-chip`／`status-dot` 都要帶字）。
 - 同一個狀態全站同一個顏色、同一個字（字見 [[rules/ui-wording]]）。
+- **「這筆資料開著還是關著」一律 `app-status-pill`**（#3049，擁有者 12-12）：啟用＝綠字淡綠底、停用＝灰字淡灰底，
+  圓角 999（全站只有狀態 pill 用 999）。字由元件決定（「啟用」「停用」，不寫「啟用中」「已停用」），補充說明放 pill 外。
+  流程進度（已點名、逾期…）仍用 `status-dot`。色面（band）上不放 pill —— 班級頁標題的「開班中／已停班」維持 band 膠囊。
 
 ## 四、空狀態三要素
 

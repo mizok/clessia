@@ -80,6 +80,7 @@ import {
 } from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { IdentityChipComponent } from '../identity-chip/identity-chip.component';
+import { StatusPillComponent } from '../../../../shared/components/status/status-pill/status-pill.component';
 
 interface RoleOption {
   value: StaffRole;
@@ -141,6 +142,7 @@ const isKiosk = (staff: Staff) => staff.roles.includes('kiosk');
   selector: 'app-staff',
   standalone: true,
   imports: [
+    StatusPillComponent,
     IdentityChipComponent,
     AuditLogButtonComponent,
     SkeletonComponent,

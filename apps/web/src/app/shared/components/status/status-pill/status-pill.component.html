@@ -1,0 +1,9 @@
+<span
+  class="status-pill inline-flex h-[22px] items-center rounded-full border border-solid px-2 text-xs leading-none font-semibold whitespace-nowrap"
+  [class]="
+    active()
+      ? 'status-pill--active border-success-600/25 bg-success-100/60 text-success-600'
+      : 'status-pill--inactive border-zinc-200 bg-zinc-100 text-zinc-500'
+  "
+  >{{ active() ? '啟用' : '停用' }}</span
+>
