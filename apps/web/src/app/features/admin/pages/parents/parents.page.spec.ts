@@ -659,6 +659,20 @@ describe('ParentsPage', () => {
       expect(active.querySelector('[data-part="status-flag"]')).toBeNull();
     });
 
+    // #3049 二讀 P7：封存不是啟用／停用，維持「已封存」文字標，不用 pill
+    it('封存的家長：寫「已封存」，沒有狀態 pill', () => {
+      const base = mixed();
+      pending[0].subject.next({
+        ...base,
+        data: [...base.data, { ...base.data[0], id: 'z1', name: '林媽媽', status: 'archived' }],
+      } as unknown as ParentListResponse);
+      pending[0].subject.complete();
+      fixture.detectChanges();
+      const row = (fixture.nativeElement as HTMLElement).querySelector('[data-parent="z1"]')!;
+      expect(row.querySelector('[data-part="status-flag"]')?.textContent?.trim()).toBe('已封存');
+      expect(row.querySelector('app-status-pill')).toBeNull();
+    });
+
     it('搜尋中章名不帶人數（summary 不受搜尋影響），改顯示 meta.total', () => {
       type('王');
       vi.advanceTimersByTime(300);
