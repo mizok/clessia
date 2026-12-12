@@ -149,6 +149,15 @@ interface Options {
 const OPS = ['basic_operations'];
 const ALL = ['basic_operations', 'manage_finance'];
 
+// jsdom 沒有 ResizeObserver，而分堂 tab（#3046）的 p-tablist 在 ngAfterViewInit 就會 new 一個（同 fee-templates 的 spec）
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  } as never;
+});
+
 describe('DashboardComponent（管理端，#2735 重做）', () => {
   let fixture: ComponentFixture<DashboardComponent>;
   let component: DashboardComponent;
@@ -322,6 +331,11 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
   const q = (id: string) => el().querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const qa = (id: string) => [...el().querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
   const text = (id: string) => q(id)?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
+  /** tel: 連結：只跑 click handler，不讓 jsdom 去導航 */
+  const clickLink = (a: HTMLElement) => {
+    a.addEventListener('click', (e) => e.preventDefault(), { once: true });
+    a.click();
+  };
   const page_ = () => el().textContent?.replace(/\s+/g, ' ') ?? '';
   const tick = (ms: number) => {
     nowMs.set(ms);
@@ -651,7 +665,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
 
   // ── D 主段：日到班 ───────────────────────────────────────────────────────
   describe('D 主段（日到班）', () => {
-    it('D-D1：該到沒到的 n 位，一人一列；原因字、家長、四顆鈕', async () => {
+    it('D-D1：該到沒到的 n 位，一人一列；原因字、家長、三顆鈕（#3046 拿掉記下已聯絡）', async () => {
       await setup({
         expected: [
           missing('a', '甲'),
@@ -670,10 +684,11 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
             '[data-testid="call-actions"] a, [data-testid="call-actions"] button',
           ),
         ].map((b) => b.getAttribute('data-testid')),
-      ).toEqual(['call-action', 'record-contact', 'leave-action', 'board-action']);
+      ).toEqual(['call-action', 'leave-action', 'board-action']);
       expect(row.querySelector('[data-testid="board-action"]')!.textContent!.trim()).toBe(
         '櫃台代刷到班',
       );
+      expect(page_()).not.toContain('記下已聯絡');
     });
 
     it('時間會走：還沒到的人跨過開始時間 → 列長出來', async () => {
@@ -776,53 +791,107 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(qa('call-action')).toHaveLength(0);
     });
 
-    it('已聯絡：「記下已聯絡」換成「已聯絡 HH:mm」；記下用回應時間', async () => {
+    it('#3046 打電話就記一筆聯絡：列尾「已聯絡 HH:mm」用回應時間，撥號鈕留著；再撥不重寫', async () => {
       await setup({ expected: [missing('a', '甲')] });
       contactMock.mockReturnValue(
         of({ data: { createdAt: `${TODAY}T07:05:00Z`, channel: 'phone' } }),
       );
-      (q('record-contact') as HTMLButtonElement).click();
+      clickLink(q('call-action')!);
       fixture.detectChanges();
+      expect(contactMock).toHaveBeenCalledWith({ studentId: 'a', channel: 'phone' });
       expect(text('contacted')).toBe('已聯絡 15:05');
-      expect(q('record-contact')).toBeNull();
       expect(text('announcer')).toBe('已記下對 甲 家長的聯絡');
+      expect(q('call-action')!.getAttribute('href')).toBe('tel:0912345678');
+      clickLink(q('call-action')!);
+      fixture.detectChanges();
+      expect(contactMock).toHaveBeenCalledTimes(1);
     });
 
-    it('記下失敗：紅字留在段頭、status 念同一句', async () => {
+    it('#3046 今天已聯絡過（lastContact）→ 進來就寫已聯絡，撥號不再寫', async () => {
+      await setup({
+        expected: [
+          missing('a', '甲', { lastContact: { at: `${TODAY}T06:30:00Z`, channel: 'phone' } }),
+        ],
+      });
+      expect(text('contacted')).toBe('已聯絡 14:30');
+      clickLink(q('call-action')!);
+      expect(contactMock).not.toHaveBeenCalled();
+    });
+
+    it('#3046 寫入還沒回來時連點撥號 → 只寫一筆', async () => {
+      await setup({ expected: [missing('a', '甲')] });
+      contactMock.mockReturnValue(NEVER);
+      clickLink(q('call-action')!);
+      clickLink(q('call-action')!);
+      expect(contactMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('撥號記錄失敗：紅字留在段頭、status 念同一句；再撥會重寫', async () => {
       await setup({ expected: [missing('a', '甲')] });
       contactMock.mockReturnValue(throwError(() => new Error('x')));
-      (q('record-contact') as HTMLButtonElement).click();
+      clickLink(q('call-action')!);
       fixture.detectChanges();
-      expect(text('board-error')).toBe('沒能記下對 甲 家長的聯絡，請再試一次。');
-      expect(text('announcer')).toBe('沒能記下對 甲 家長的聯絡，請再試一次。');
+      expect(text('board-error')).toBe('沒能記下對 甲 家長的聯絡，請再撥一次。');
+      expect(text('announcer')).toBe('沒能記下對 甲 家長的聯絡，請再撥一次。');
+      expect(q('contacted')).toBeNull();
+      clickLink(q('call-action')!);
+      expect(contactMock).toHaveBeenCalledTimes(2);
     });
 
-    it('D14 手機最多兩顆：撥號＋代刷；按了撥號，撥號那顆換成「記下已聯絡」；請假只在桌機', async () => {
+    it('#3046 手機撥號鈕寫「打給 家長」、號碼另一行；登記請假、代刷手機也在', async () => {
       await setup({ expected: [missing('a', '甲')] });
-      const mobileShown = (id: string) => !q(id)!.classList.contains('hidden');
-      expect(
-        ['call-action', 'record-contact', 'leave-action', 'board-action'].filter(mobileShown),
-      ).toEqual(['call-action', 'board-action']);
-      q('call-action')!.dispatchEvent(new MouseEvent('click', { cancelable: true }));
-      fixture.detectChanges();
-      expect(
-        ['call-action', 'record-contact', 'leave-action', 'board-action'].filter(mobileShown),
-      ).toEqual(['record-contact', 'board-action']);
+      const dial = q('call-action')!;
+      expect(dial.textContent?.replace(/\s+/g, ' ')).toContain('打給 林媽媽（母親）');
+      expect(dial.textContent).toContain('0912345678');
+      expect(q('leave-action')!.textContent!.trim()).toBe('登記請假');
     });
 
-    it('權限：沒有 basic_operations → 沒有代刷、請假；有 manage_students 還能記下已聯絡；撥號人人有', async () => {
+    it('權限：沒有 basic_operations → 沒有代刷、請假；有 manage_students 撥號照記聯絡', async () => {
       await setup({ permissions: ['manage_students'], expected: [missing('a', '甲')] });
       expect(q('board-action')).toBeNull();
       expect(q('leave-action')).toBeNull();
-      expect(q('record-contact')).not.toBeNull();
-      expect(q('call-action')).not.toBeNull();
+      contactMock.mockReturnValue(
+        of({ data: { createdAt: `${TODAY}T07:05:00Z`, channel: 'phone' } }),
+      );
+      clickLink(q('call-action')!);
+      expect(contactMock).toHaveBeenCalledTimes(1);
     });
 
-    it('權限：basic_operations、manage_students 都沒有 → 不畫「記下已聯絡」，撥號照有（#2761 審核 6–7）', async () => {
+    it('權限：basic_operations、manage_students 都沒有 → 撥號照有、但不寫聯絡（#2761 審核 6–7）', async () => {
       await setup({ permissions: [], expected: [missing('a', '甲')] });
-      expect(q('record-contact')).toBeNull();
-      expect(page_()).not.toContain('記下已聯絡');
-      expect(q('call-action')).not.toBeNull();
+      clickLink(q('call-action')!);
+      expect(contactMock).not.toHaveBeenCalled();
+    });
+
+    describe('#3046 分堂 tab', () => {
+      const tabText = (id: string) => qa(id).map((t) => t.textContent?.replace(/\s+/g, '').trim());
+      const names = () => qa('call-name').map((n) => n.textContent?.trim());
+
+      it('只有一堂 → 不出 tab，列裡的堂名照舊', async () => {
+        await setup({ expected: [missing('a', '甲'), missing('b', '乙')] });
+        expect(qa('missing-tab')).toHaveLength(0);
+        expect(qa('call-row')[0]!.textContent).toContain('14:00');
+        expect(names()).toEqual(['甲', '乙']);
+      });
+
+      it('兩堂 → tab「HH:mm 班名（人數）」依開始時間、預設第一個；切換過濾', async () => {
+        await setup({
+          now: taipei('16:00'),
+          expected: [
+            missing('a', '甲', { firstSession: { startTime: '15:30', className: '英文' } }),
+            missing('b', '乙', { firstSession: { startTime: '14:00', className: '數學' } }),
+            missing('c', '丙', { firstSession: { startTime: '14:00', className: '數學' } }),
+          ],
+        });
+        expect(tabText('missing-tab')).toEqual(['14:00數學（2）', '15:30英文（1）']);
+        expect(names()).toEqual(['乙', '丙']);
+        expect(el().querySelector('#dashboard-main-title')?.textContent?.trim()).toBe(
+          '該到沒到的 3 位，先打給家長',
+        );
+        qa('missing-tab')[1]!.click();
+        fixture.detectChanges();
+        expect(names()).toEqual(['甲']);
+      });
     });
   });
 
@@ -983,7 +1052,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         ...over,
       });
 
-      it('有人 → 標題「點名缺席的 N 位，打給家長」、列寫哪堂＋「點名缺席」、撥號與記下已聯絡；沒有代刷、請假', async () => {
+      it('有人 → 標題「點名缺席的 N 位，打給家長」、列寫哪堂＋「點名缺席」、只有撥號；沒有代刷、請假', async () => {
         await setup({
           mode: 'per_session',
           sessions: day,
@@ -1008,24 +1077,26 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         expect(rows[1]).toContain('還沒登記家長');
         expect(page_()).not.toContain('該到沒到');
         expect(qa('absent-call').map((a) => a.getAttribute('href'))).toEqual(['tel:0933111222']);
-        expect(qa('absent-record-contact')).toHaveLength(2);
+        expect(page_()).not.toContain('記下已聯絡');
         expect(q('board-action')).toBeNull();
         expect(q('leave-action')).toBeNull();
         // 今日課表照舊在下面
         expect(el().querySelector('#dashboard-main-title')?.textContent?.trim()).toBe('今日課表');
       });
 
-      it('記下已聯絡 → 那列換成「已聯絡 HH:mm」、標題數字減一；全聯絡過 → 「點名缺席的都聯絡過了」', async () => {
+      it('打電話 → 記聯絡，那列換成「已聯絡 HH:mm」、撥號留著；全聯絡過 → 「點名缺席的都聯絡過了」', async () => {
         await setup({ mode: 'per_session', sessions: day, absent: [absentee()] });
         contactMock.mockReturnValue(
           of({ data: { createdAt: `${TODAY}T07:05:00Z`, channel: 'phone' } }),
         );
-        (q('absent-record-contact') as HTMLButtonElement).click();
+        clickLink(q('absent-call')!);
         fixture.detectChanges();
         expect(contactMock).toHaveBeenCalledWith({ studentId: 'ab-1', channel: 'phone' });
         expect(text('absent-why')).toBe('已聯絡 15:05');
-        expect(q('absent-record-contact')).toBeNull();
+        expect(q('absent-call')).not.toBeNull();
         expect(text('absent-title')).toBe('點名缺席的都聯絡過了');
+        clickLink(q('absent-call')!);
+        expect(contactMock).toHaveBeenCalledTimes(1);
       });
 
       it('今天已聯絡過（lastContact）→ 進來就寫已聯絡', async () => {
@@ -1035,7 +1106,8 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
           absent: [absentee({ lastContact: { at: `${TODAY}T06:30:00Z`, channel: 'phone' } })],
         });
         expect(text('absent-why')).toBe('已聯絡 14:30');
-        expect(q('absent-record-contact')).toBeNull();
+        clickLink(q('absent-call')!);
+        expect(contactMock).not.toHaveBeenCalled();
       });
 
       it('沒有人缺席 → 整塊不畫', async () => {
@@ -1044,10 +1116,43 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         expect(page_()).not.toContain('點名缺席');
       });
 
-      it('沒有 basic_operations、manage_students → 不畫記下已聯絡，撥號照有', async () => {
+      it('沒有 basic_operations、manage_students → 撥號照有、不寫聯絡', async () => {
         await setup({ mode: 'per_session', sessions: day, absent: [absentee()], permissions: [] });
-        expect(q('absent-record-contact')).toBeNull();
-        expect(q('absent-call')).not.toBeNull();
+        clickLink(q('absent-call')!);
+        expect(contactMock).not.toHaveBeenCalled();
+      });
+
+      it('#3046 缺兩堂以上 → 分堂 tab，缺兩堂的人兩個 tab 都在', async () => {
+        await setup({
+          mode: 'per_session',
+          sessions: day,
+          absent: [
+            absentee(),
+            absentee({
+              studentId: 'ab-2',
+              studentName: '林小安',
+              sessions: [
+                { sessionId: 'a', startTime: '13:00', className: '甲班' },
+                { sessionId: 'b', startTime: '13:10', className: '乙班' },
+              ],
+            }),
+          ],
+        });
+        const tabs = qa('absent-tab');
+        expect(tabs.map((t) => t.textContent?.replace(/\s+/g, ''))).toEqual([
+          '13:00甲班（2）',
+          '13:10乙班（1）',
+        ]);
+        const names = () => qa('absent-name').map((n) => n.textContent?.trim());
+        expect(names()).toEqual(['陳小華', '林小安']);
+        tabs[1]!.click();
+        fixture.detectChanges();
+        expect(names()).toEqual(['林小安']);
+      });
+
+      it('#3046 只缺一堂 → 不出 tab', async () => {
+        await setup({ mode: 'per_session', sessions: day, absent: [absentee()] });
+        expect(qa('absent-tab')).toHaveLength(0);
       });
     });
 
