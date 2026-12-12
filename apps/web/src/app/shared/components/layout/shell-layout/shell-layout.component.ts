@@ -18,6 +18,7 @@ import { NavigationService } from '@core/navigation.service';
 import { SetupProgressService } from '@core/setup-progress.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ChildScopeService } from '@core/child-scope.service';
+import { handheldSignal } from '@shared/utils/handheld.util';
 import { AuthProvidersService, PROVIDER_NAMES } from '@core/auth-providers.service';
 import { InheritSizeDirective } from '@shared/directives/inherit-size.directive';
 import { ValueArriveDirective } from '@shared/directives/value-arrive.directive';
@@ -156,9 +157,13 @@ export class ShellLayoutComponent {
     return this.campus.name();
   });
   /** 「個人設定」右側小字：寫那頁有什麼（通知只有家長／學生那頁有） */
+  /** 「個人設定」右側寫那頁有什麼；慣用手只在觸控裝置有（#3033） */
+  private readonly handheld = handheldSignal();
   protected readonly settingsHint = computed(() => {
     const role = this.auth.activeRole();
-    return role === 'parent' || role === 'student' ? '慣用手、通知' : '帳號、慣用手';
+    const family = role === 'parent' || role === 'student';
+    if (!this.handheld()) return family ? '通知' : '帳號';
+    return family ? '慣用手、通知' : '帳號、慣用手';
   });
   private readonly providers = inject(AuthProvidersService).providers;
   /** 綁了哪些；選單第一次打開才讀（不是每頁都要），null＝還沒讀到 */

@@ -13,6 +13,7 @@ import { AuthProvidersService } from '@core/auth-providers.service';
 import { ChildScopeService } from '@core/child-scope.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { PushSettingsComponent } from '@shared/components/push-settings/push-settings.component';
+import { HANDHELD_QUERY } from '@shared/utils/handheld.util';
 import { MeSettingsPage } from './me-settings.page';
 
 /** push-settings 自己有 spec；這一層只驗「家長／學生才掛它」 */
@@ -35,10 +36,21 @@ interface Opts {
   settings?: Record<string, unknown>;
   providers?: ('line' | 'google')[];
   linked?: string[] | null;
+  /** 觸控裝置（#3033，看 `(pointer: coarse)`）；預設 true —— 慣用手只在觸控裝置出現 */
+  handheld?: boolean;
 }
+
+afterEach(() => vi.unstubAllGlobals());
 
 async function setup(o: Opts = {}) {
   const role = o.role ?? 'admin';
+  const handheld = o.handheld ?? true;
+  vi.stubGlobal('matchMedia', (q: string) => ({
+    // 寬度斷點一律回 true：判斷不能看寬度（桌機縮窄視窗也會中，計畫席 12-12）
+    matches: q === HANDHELD_QUERY ? handheld : true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   const add = vi.fn();
   const auth = {
     activeRole: signal<UserRole>(role),
@@ -148,6 +160,34 @@ describe('MeSettingsPage —— 依身分出段落（計畫席 12-12）', () => 
     expect(
       [...el.querySelectorAll<HTMLInputElement>('input[name="me-hand"]')].map((i) => i.value),
     ).toEqual(['right', 'left']);
+  });
+});
+
+// #3033 擁有者 12-12 桌機截圖：桌機切慣用手出現底部灰塊、頁首被切。桌機沒有東西跟著換邊，不給選
+describe('MeSettingsPage —— 慣用手只在觸控裝置', () => {
+  it.each(['admin', 'parent'] as const)(
+    '桌機（%s）：沒有「外觀」那段、沒有慣用手選項',
+    async (role) => {
+      const { el } = await setup({ role, handheld: false });
+      expect(headings(el)).not.toContain('外觀');
+      expect(el.querySelector('#appearance')).toBeNull();
+      expect(el.querySelector('input[name="me-hand"]')).toBeNull();
+    },
+  );
+
+  it('滑鼠為主但有觸控點（navigator.maxTouchPoints > 0）也算觸控裝置', async () => {
+    vi.stubGlobal('navigator', { ...navigator, maxTouchPoints: 5 });
+    const { el } = await setup({ handheld: false });
+    expect(el.querySelector('input[name="me-hand"]')).not.toBeNull();
+  });
+
+  it('手機：慣用手的 radio 包在有定位的 label 裡（sr-only 是 absolute，不能跳出 main 的捲動容器撐高整頁）', async () => {
+    const { el } = await setup();
+    for (const input of el.querySelectorAll<HTMLInputElement>('input[name="me-hand"]')) {
+      expect(input.classList).toContain('sr-only');
+      expect(input.parentElement!.tagName).toBe('LABEL');
+      expect(input.parentElement!.classList).toContain('relative');
+    }
   });
 });
 

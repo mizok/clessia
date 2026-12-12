@@ -24,6 +24,7 @@ import {
 import { ChildScopeService } from '@core/child-scope.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
+import { handheldSignal } from '@shared/utils/handheld.util';
 import { UserSettingsService, type UserSettings } from '@core/user-settings.service';
 import { environment } from '@env/environment';
 import {
@@ -72,6 +73,8 @@ export class MeSettingsPage {
 
   protected readonly role = this.auth.activeRole;
   protected readonly isAdmin = computed(() => this.role() === 'admin');
+  /** 觸控裝置才有慣用手（#3033） */
+  protected readonly handheld = handheldSignal();
   protected readonly isFamily = computed(
     () => this.role() === 'parent' || this.role() === 'student',
   );

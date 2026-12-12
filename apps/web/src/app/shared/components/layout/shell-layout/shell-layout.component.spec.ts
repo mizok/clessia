@@ -18,6 +18,7 @@ import { SetupProgressService } from '@core/setup-progress.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ChildScopeService } from '@core/child-scope.service';
 import { ShellLayoutComponent } from './shell-layout.component';
+import { HANDHELD_QUERY } from '@shared/utils/handheld.util';
 import { ParentIdentityDialogComponent } from './parent-identity-dialog/parent-identity-dialog.component';
 
 /** shell-layout 底下的 InheritSizeDirective 需要它；jsdom 沒有（專案既有慣例是各 spec 自備） */
@@ -463,18 +464,19 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
 
     it('項目是 個人設定（右側寫那頁有什麼）、登入方式、登出；底部是「登出所有裝置」；沒有「帳號設定」', async () => {
       const { el } = await setup(['admin', 'teacher'], 'admin');
-      expect(items(el).map(label)).toEqual([
-        '個人設定 帳號、慣用手',
-        '登入方式',
-        '登出',
-        '登出所有裝置',
-      ]);
+      expect(items(el).map(label)).toEqual(['個人設定 帳號', '登入方式', '登出', '登出所有裝置']);
       expect(el.querySelector('#shell-account')!.textContent).not.toContain('帳號設定');
     });
 
-    it('家長的「個人設定」右側寫「慣用手、通知」', async () => {
-      const { el } = await setup(['parent'], 'parent');
-      expect(label(items(el)[0])).toBe('個人設定 慣用手、通知');
+    // #3033：慣用手只在觸控裝置有，桌機不寫
+    it('家長的「個人設定」右側寫「通知」；觸控裝置多「慣用手」', async () => {
+      expect(label(items((await setup(['parent'], 'parent')).el)[0])).toBe('個人設定 通知');
+      TestBed.resetTestingModule();
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === HANDHELD_QUERY }));
+      expect(label(items((await setup(['parent'], 'parent')).el)[0])).toBe('個人設定 慣用手、通知');
+      TestBed.resetTestingModule();
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === HANDHELD_QUERY }));
+      expect(label(items((await setup(['admin'], 'admin')).el)[0])).toBe('個人設定 帳號、慣用手');
     });
 
     it('打開選單才讀綁定狀態：沒綁寫「還沒綁 LINE」、綁了寫「LINE 已綁定」；點了到個人設定的登入方式段', async () => {

@@ -227,34 +227,39 @@
     </section>
 
     <!-- 外觀：第一版只有慣用手（深色等 token 做好再加，#3024）。改了就存 -->
-    <section
-      id="appearance"
-      class="scroll-mt-4 rounded-lg border border-solid border-surface-border bg-white p-4 wide:p-6"
-      aria-labelledby="me-appearance-title"
-    >
-      <h2 id="me-appearance-title" class="m-0 mb-3 text-lg font-bold text-zinc-900">外觀</h2>
-      <fieldset class="m-0 border-0 p-0" [disabled]="settingsBusy()">
-        <legend class="mb-1 p-0 text-md font-semibold text-zinc-700">慣用手</legend>
-        <p class="mt-0 mb-2 text-sm text-zinc-600">手機上常用的按鈕會放在這一邊</p>
-        <div class="inline-flex rounded-md bg-zinc-100 p-1">
-          @for (h of hands; track h.value) {
-            <label
-              class="inline-flex min-h-10 min-w-20 cursor-pointer items-center justify-center rounded-sm px-4 text-md font-semibold text-zinc-700 has-checked:bg-zinc-900 has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-zinc-900"
-            >
-              <input
-                class="sr-only"
-                type="radio"
-                name="me-hand"
-                [value]="h.value"
-                [checked]="(view().hand ?? 'right') === h.value"
-                (change)="setHand(h.value)"
-              />
-              {{ h.label }}
-            </label>
-          }
-        </div>
-      </fieldset>
-    </section>
+    <!-- 慣用手只在觸控裝置出現（#3033：看觸控能力不看寬度；桌機沒有東西會跟著換邊，不給選）。
+         label 要 relative：sr-only 的 radio 是 absolute，沒有定位祖先就跳出 main 的捲動容器、撐高整份文件，
+         點下去 focus 會把整頁捲走（擁有者 12-12 桌機截圖：底部灰塊、頁首被切） -->
+    @if (handheld()) {
+      <section
+        id="appearance"
+        class="scroll-mt-4 rounded-lg border border-solid border-surface-border bg-white p-4 wide:p-6"
+        aria-labelledby="me-appearance-title"
+      >
+        <h2 id="me-appearance-title" class="m-0 mb-3 text-lg font-bold text-zinc-900">外觀</h2>
+        <fieldset class="m-0 border-0 p-0" [disabled]="settingsBusy()">
+          <legend class="mb-1 p-0 text-md font-semibold text-zinc-700">慣用手</legend>
+          <p class="mt-0 mb-2 text-sm text-zinc-600">手機上常用的按鈕會放在這一邊</p>
+          <div class="inline-flex rounded-md bg-zinc-100 p-1">
+            @for (h of hands; track h.value) {
+              <label
+                class="relative inline-flex min-h-10 min-w-20 cursor-pointer items-center justify-center rounded-sm px-4 text-md font-semibold text-zinc-700 has-checked:bg-zinc-900 has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-zinc-900"
+              >
+                <input
+                  class="sr-only"
+                  type="radio"
+                  name="me-hand"
+                  [value]="h.value"
+                  [checked]="(view().hand ?? 'right') === h.value"
+                  (change)="setHand(h.value)"
+                />
+                {{ h.label }}
+              </label>
+            }
+          </div>
+        </fieldset>
+      </section>
+    }
 
     <!-- 預設分校（管理員）：開 app 先停在哪；沒設＝上次選的那間。只有一間分校就沒得選 -->
     @if (isAdmin() && campuses().length > 1) {
