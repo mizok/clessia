@@ -11,7 +11,7 @@
     [attr.data-scrolled]="scrolled() || null"
   >
     <div
-      class="page-wrap flex h-12 flex-nowrap items-center gap-x-3 py-1 wide:h-14 wide:gap-x-8 wide:py-0"
+      class="page-wrap flex h-12 flex-nowrap items-center gap-x-3 py-0.5 wide:h-14 wide:gap-x-8 wide:py-0"
     >
       <a
         class="inline-flex min-h-11 shrink-0 items-center gap-2 text-[20px] leading-none font-bold tracking-[-0.04em] text-white no-underline max-wide:my-[-11px] wide:min-h-0 wide:gap-2.5 wide:text-[24px]"
@@ -25,7 +25,7 @@
       >
         @for (item of nav.topItems(); track item.route) {
           <a
-            class="inline-flex shrink-0 items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 no-underline hover:border-zinc-400 hover:text-white aria-[current=page]:border-b-2 aria-[current=page]:border-accent-vivid aria-[current=page]:font-semibold aria-[current=page]:text-white"
+            class="inline-flex min-h-11 shrink-0 items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 no-underline hover:border-zinc-400 hover:text-white aria-[current=page]:border-b-2 aria-[current=page]:border-accent-vivid aria-[current=page]:font-semibold aria-[current=page]:text-white wide:min-h-0"
             [routerLink]="item.route"
             routerLinkActive
             ariaCurrentWhenActive="page"
@@ -35,7 +35,7 @@
         @if (moreSections().length > 0) {
           <!-- 目前頁在「更多」裡（含詳情子路徑）就畫底線，跟直達連結的目前頁同一個樣子 -->
           <button
-            class="inline-flex shrink-0 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 hover:text-white aria-[current=true]:border-b-2 aria-[current=true]:border-accent-vivid aria-[current=true]:font-semibold aria-[current=true]:text-white"
+            class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 hover:text-white aria-[current=true]:border-b-2 aria-[current=true]:border-accent-vivid aria-[current=true]:font-semibold aria-[current=true]:text-white wide:min-h-0"
             type="button"
             popovertarget="shell-more"
             [attr.aria-expanded]="moreOpen()"
@@ -64,13 +64,13 @@
         @if (auth.activeRole() === 'admin' && campus.inUse() && campus.campuses().length > 0) {
           @if (campus.campuses().length === 1) {
             <span
-              class="inline-flex min-h-10 min-w-0 items-center text-md whitespace-nowrap text-zinc-300"
+              class="inline-flex min-h-11 min-w-0 items-center text-md whitespace-nowrap text-zinc-300"
               ><span class="truncate">{{ campus.campuses()[0].name }}</span></span
             >
           } @else {
             <!-- A6 `.top__campus`：白字 14px、右側留 18px 放箭頭，沒有圖示、沒有底色（#1314 殼層）；手機同樣顯示名字，放不下就換行（A6 兩列頂欄） -->
             <button
-              class="relative inline-flex min-h-10 max-w-40 min-w-0 cursor-pointer items-center border-0 bg-transparent py-1 pr-[18px] pl-0 text-base leading-[1.5] text-white wide:min-h-0"
+              class="relative inline-flex min-h-11 max-w-40 min-w-0 cursor-pointer items-center border-0 bg-transparent py-1 pr-[18px] pl-0 text-base leading-[1.5] text-white wide:min-h-0"
               type="button"
               popovertarget="shell-campus"
               [attr.aria-expanded]="campusOpen()"
@@ -90,7 +90,7 @@
         @if (nav.notificationsRoute(); as bellRoute) {
           <a
             data-part="bell"
-            class="relative inline-grid size-10 shrink-0 place-items-center rounded-md text-zinc-300 no-underline hover:bg-zinc-800 hover:text-white aria-[current=page]:bg-zinc-800 aria-[current=page]:text-white"
+            class="relative inline-grid size-11 shrink-0 place-items-center rounded-md wide:size-10 text-zinc-300 no-underline hover:bg-zinc-800 hover:text-white aria-[current=page]:bg-zinc-800 aria-[current=page]:text-white"
             [routerLink]="bellRoute"
             routerLinkActive
             ariaCurrentWhenActive="page"
@@ -113,7 +113,7 @@
              8px 的 gap 看起來貼在一起；桌機 gap 16px 不用補 -->
         @if (auth.activeRole(); as role) {
           <button
-            class="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1.5 text-md text-zinc-300 hover:bg-zinc-800 hover:text-white aria-expanded:bg-zinc-800 aria-expanded:text-white -mr-1.5 shrink-0 max-wide:ml-1"
+            class="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md wide:min-h-10 border-0 bg-transparent px-1.5 text-md text-zinc-300 hover:bg-zinc-800 hover:text-white aria-expanded:bg-zinc-800 aria-expanded:text-white -mr-1.5 shrink-0 max-wide:ml-1"
             type="button"
             popovertarget="shell-account"
             [attr.aria-expanded]="accountOpen()"
@@ -215,7 +215,7 @@
   >
     選單
     <button
-      class="inline-grid size-10 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-600 hover:bg-zinc-100"
+      class="inline-grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-600 hover:bg-zinc-100"
       type="button"
       popovertarget="shell-drawer"
       popovertargetaction="hide"
@@ -274,7 +274,7 @@
     >
       <span class="min-w-0 flex-1 truncate">{{ displayName() }} · {{ roleLabels[role] }}</span>
       <button
-        class="min-h-10 cursor-pointer rounded-md border-0 bg-transparent px-2 text-sm font-medium text-error-700 hover:bg-error-100"
+        class="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-2 text-sm font-medium text-error-700 hover:bg-error-100"
         type="button"
         (click)="signOut()"
       >

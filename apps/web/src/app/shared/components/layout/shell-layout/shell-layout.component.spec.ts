@@ -668,10 +668,10 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
      * 頂欄一列（擁有者 12-12 定案 D）：手機高 48、上下各留 4（圖示觸控區 40），導覽不在頂欄（在底部列）；
      * 桌機一列高 56、導覽在字標後面。工具組仍是最後一個、ml-auto 在組上。
      */
-    it('頂欄一列：手機 h-12 py-1、桌機 h-14；導覽手機藏起來、桌機在字標後', async () => {
+    it('頂欄一列：手機 h-12 py-0.5（控制項 44，R3 觸控下限）、桌機 h-14；導覽手機藏起來、桌機在字標後', async () => {
       const { el } = await setup(['admin'], 'admin');
       const row = el.querySelector('header > div')!;
-      has(row, 'flex', 'flex-nowrap', 'items-center', 'h-12', 'py-1', 'wide:h-14', 'wide:py-0');
+      has(row, 'flex', 'flex-nowrap', 'items-center', 'h-12', 'py-0.5', 'wide:h-14', 'wide:py-0');
       expect(cls(row)).not.toContain('flex-wrap');
       const nav = el.querySelector('header nav[aria-label="主要導覽"]')!;
       has(nav, 'max-wide:hidden', 'flex');
@@ -706,7 +706,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       const links = Array.from(el.querySelectorAll('header nav[aria-label="主要導覽"] > a'));
       expect(links).toHaveLength(2);
       for (const a of links) {
-        has(a, 'border-b-[1.5px]', 'py-0.5', 'gap-1', 'leading-[1.5]');
+        has(a, 'min-h-11', 'wide:min-h-0', 'border-b-[1.5px]', 'py-0.5', 'gap-1', 'leading-[1.5]');
         has(a, 'aria-[current=page]:border-b-2', 'aria-[current=page]:border-accent-vivid');
         expect(a.querySelector('span')).toBeNull();
       }
@@ -715,7 +715,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     it('「更多」鈕：同導覽連結的框線與高度規則；箭頭 14px', async () => {
       const { el } = await setup(['admin'], 'admin');
       const btn = el.querySelector('[popovertarget="shell-more"]')!;
-      has(btn, 'border-b-[1.5px]', 'py-0.5', 'leading-[1.5]');
+      has(btn, 'min-h-11', 'wide:min-h-0', 'border-b-[1.5px]', 'py-0.5', 'leading-[1.5]');
       has(btn.querySelector('i'), 'text-[14px]');
     });
 
@@ -773,7 +773,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
         expect(btn.getAttribute('aria-label')).toBe(label);
         expect(btn.textContent).toContain(name ?? '全部分校');
         expect(btn.querySelector('.pi-building')).toBeNull();
-        has(btn, 'text-white', 'pr-[18px]', 'min-h-10', 'wide:min-h-0');
+        has(btn, 'text-white', 'pr-[18px]', 'min-h-11', 'wide:min-h-0');
         // 名字手機也顯示（A6 兩列頂欄）：不再有 hidden／wide:inline
         expect(cls(btn.querySelector('span'))).not.toContain('hidden');
       },
@@ -974,19 +974,18 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(link.parentElement).toBe(account.parentElement);
     });
 
-    // 擁有者 12-12 定案 D：手機頂欄高 48，圖示觸控區 40（上下各留 4）；桌機本來就 40
-    it('觸控區 40px（size-10），手機桌機一致', async () => {
+    // 手機頂欄高 48（12-12），控制項仍守 R3 的 44（harness 觸控 gate）、上下各留 2；桌機 40
+    it('觸控目標手機 44px（size-11）、桌機 40px', async () => {
       const { el } = await setup(['parent'], 'parent');
-      expect(bell(el)!.classList).toContain('size-10');
-      expect(bell(el)!.classList).not.toContain('size-11');
+      expect(bell(el)!.classList).toContain('size-11');
+      expect(bell(el)!.classList).toContain('wide:size-10');
     });
 
-    it('帳戶鈕：手機桌機都 40（手機頂欄 48，12-12）；右邊距 -6px 手機桌機都有，頭像右緣跟 Logo 左緣一樣離邊 16px（#1850）', async () => {
+    it('帳戶鈕：手機 44、桌機 40；右邊距 -6px 手機桌機都有，頭像右緣跟 Logo 左緣一樣離邊 16px（#1850）', async () => {
       const { el } = await setup(['parent'], 'parent');
       const account = el.querySelector('[popovertarget="shell-account"]')!;
       const c = account.className.split(/\s+/);
-      for (const n of ['min-h-10', 'px-1.5', '-mr-1.5']) expect(c, n).toContain(n);
-      expect(c).not.toContain('min-h-11');
+      for (const n of ['min-h-11', 'wide:min-h-10', 'px-1.5', '-mr-1.5']) expect(c, n).toContain(n);
       expect(c).not.toContain('wide:-mr-1.5');
     });
 
