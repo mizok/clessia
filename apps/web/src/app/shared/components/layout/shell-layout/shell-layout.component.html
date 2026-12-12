@@ -1,4 +1,8 @@
-<div class="flex h-window flex-col">
+<!-- 手機（<wide）底部有分頁列（擁有者 12-12 定案 D）：--bottom-chrome＝底部列佔掉的高度（含 safe-area），
+     貼底的停靠列、批次列、藥丸都疊在它上面；main 在 flex 欄裡停在底部列上緣，所以托盤留白不用再加 safe-area -->
+<div
+  class="group/shell flex h-window flex-col max-wide:[--bottom-chrome:calc(56px+env(safe-area-inset-bottom,0px))] max-wide:[--tray-clearance:calc(var(--tray-height)+var(--tray-bottom-gap)*2)] max-wide:[--tray-top:calc(var(--tray-bottom-gap)+var(--tray-height)+var(--bottom-chrome))]"
+>
   <!-- A6 頂欄（#991 殼切片 S3）：桌機一列；≤860 導覽掉到第二列、可橫捲。捲離頂端才有下陰影。
        手機第一列上下各 6px 置中（#1850，使用者 10-23；A6 是上 12、下 0，控制項貼著深色帶下緣；a6-adoption-rules R5）：
        上方 pt-1.5，下方是跟導覽列之間的列距 gap-y-1.5（落在深色底上），深色帶仍是 56px -->
@@ -7,7 +11,7 @@
     [attr.data-scrolled]="scrolled() || null"
   >
     <div
-      class="page-wrap flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1.5 wide:h-14 wide:flex-nowrap wide:gap-x-8 wide:pt-0"
+      class="page-wrap flex h-12 flex-nowrap items-center gap-x-3 py-0.5 wide:h-14 wide:gap-x-8 wide:py-0"
     >
       <a
         class="inline-flex min-h-11 shrink-0 items-center gap-2 text-[20px] leading-none font-bold tracking-[-0.04em] text-white no-underline max-wide:my-[-11px] wide:min-h-0 wide:gap-2.5 wide:text-[24px]"
@@ -16,12 +20,12 @@
       >
 
       <nav
-        class="order-3 flex w-full items-center gap-5 overflow-x-auto [scrollbar-width:none] max-wide:bg-white max-wide:shadow-[0_0_0_2000px_#fff] max-wide:[clip-path:inset(0_-2000px)] max-wide:[&_:focus-visible]:-outline-offset-2 max-wide:[&_:focus-visible]:outline-zinc-900 wide:order-none wide:w-auto wide:overflow-visible"
+        class="flex items-center gap-5 max-wide:hidden"
         aria-label="主要導覽"
       >
         @for (item of nav.topItems(); track item.route) {
           <a
-            class="inline-flex min-h-11 shrink-0 items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 no-underline hover:border-zinc-400 hover:text-white aria-[current=page]:border-b-2 aria-[current=page]:border-accent-vivid aria-[current=page]:font-semibold aria-[current=page]:text-white max-wide:text-zinc-600 max-wide:hover:text-zinc-900 max-wide:aria-[current=page]:text-zinc-900 wide:min-h-0"
+            class="inline-flex min-h-11 shrink-0 items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 no-underline hover:border-zinc-400 hover:text-white aria-[current=page]:border-b-2 aria-[current=page]:border-accent-vivid aria-[current=page]:font-semibold aria-[current=page]:text-white wide:min-h-0"
             [routerLink]="item.route"
             routerLinkActive
             ariaCurrentWhenActive="page"
@@ -31,7 +35,7 @@
         @if (moreSections().length > 0) {
           <!-- 目前頁在「更多」裡（含詳情子路徑）就畫底線，跟直達連結的目前頁同一個樣子 -->
           <button
-            class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 hover:text-white aria-[current=true]:border-b-2 aria-[current=true]:border-accent-vivid aria-[current=true]:font-semibold aria-[current=true]:text-white max-wide:text-zinc-600 max-wide:hover:text-zinc-900 wide:min-h-0"
+            class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 hover:text-white aria-[current=true]:border-b-2 aria-[current=true]:border-accent-vivid aria-[current=true]:font-semibold aria-[current=true]:text-white wide:min-h-0"
             type="button"
             popovertarget="shell-more"
             [attr.aria-expanded]="moreOpen()"
@@ -51,7 +55,7 @@
       >
         <!-- 新版本藥丸（#2808 改版）：桌機在工具組最左、跟頂欄同列；手機是底部置中的深色小膠囊（fixed，不推版面、不蓋文字；留 5.5rem 避開右下角的 FAB／停靠列，加 safe-area） -->
         <app-update-pill
-          class="max-wide:fixed max-wide:bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] max-wide:left-1/2 max-wide:z-[130] max-wide:-translate-x-1/2 max-wide:rounded-full max-wide:bg-zinc-800 max-wide:pl-1 max-wide:shadow-lg empty:hidden"
+          class="max-wide:fixed max-wide:bottom-[calc(5.5rem+var(--bottom-chrome))] max-wide:left-1/2 max-wide:z-[130] max-wide:-translate-x-1/2 max-wide:rounded-full max-wide:bg-zinc-800 max-wide:pl-1 max-wide:shadow-lg empty:hidden"
         />
         @if (auth.activeRole() === 'admin') {
           <app-global-search class="flex shrink-0 items-center" />
@@ -109,7 +113,7 @@
              8px 的 gap 看起來貼在一起；桌機 gap 16px 不用補 -->
         @if (auth.activeRole(); as role) {
           <button
-            class="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1.5 wide:min-h-10 text-md text-zinc-300 hover:bg-zinc-800 hover:text-white aria-expanded:bg-zinc-800 aria-expanded:text-white -mr-1.5 shrink-0 max-wide:ml-1"
+            class="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md wide:min-h-10 border-0 bg-transparent px-1.5 text-md text-zinc-300 hover:bg-zinc-800 hover:text-white aria-expanded:bg-zinc-800 aria-expanded:text-white -mr-1.5 shrink-0 max-wide:ml-1"
             type="button"
             popovertarget="shell-account"
             [attr.aria-expanded]="accountOpen()"
@@ -152,12 +156,137 @@
       <router-outlet />
     </main>
   </div>
+
+  <!-- 手機底部分頁列（擁有者 12-12 定案 D）：☰ 固定最左，後面是 nav.bottomItems（每角色一套，權限過濾在服務裡）。
+       在 flex 欄裡（不是 fixed）：main 自然停在它上緣，表單的 sticky 底列照樣黏得住。
+       對話框遮罩疊在它上面（z 比對話框低）；打字時（輸入欄 focus）收起來，不擋輸入欄 -->
+  <nav
+    data-part="bottom-nav"
+    class="relative z-20 flex shrink-0 border-0 border-t border-solid border-surface-border bg-white pb-[env(safe-area-inset-bottom,0px)] wide:hidden group-has-[:is(input:not([type=checkbox],[type=radio]),textarea):focus]/shell:hidden"
+    aria-label="主要導覽"
+  >
+    <button
+      data-part="drawer-toggle"
+      class="flex h-14 min-w-16 flex-1 cursor-pointer flex-col items-center justify-center gap-[3px] border-0 bg-transparent p-0 text-[11px] leading-none font-medium text-zinc-600 aria-expanded:font-semibold aria-expanded:text-accent-700"
+      type="button"
+      popovertarget="shell-drawer"
+      [attr.aria-expanded]="drawerOpen()"
+    >
+      <i class="pi pi-bars text-[22px]" aria-hidden="true"></i>選單
+    </button>
+    @for (item of nav.bottomItems(); track item.route) {
+      @let isBell = item.route === nav.notificationsRoute();
+      <a
+        data-part="bottom-tab"
+        class="flex h-14 min-w-16 flex-1 flex-col items-center justify-center gap-[3px] text-[11px] leading-none font-medium text-zinc-600 no-underline aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
+        [routerLink]="item.route"
+        routerLinkActive
+        ariaCurrentWhenActive="page"
+        [attr.aria-label]="isBell ? bellLabel() : null"
+      >
+        <span class="relative"
+          ><i class="pi {{ item.icon }} text-[22px]" aria-hidden="true"></i>
+          @if (isBell && badge.unread() > 0) {
+            <span
+              data-part="tab-badge"
+              class="absolute -top-1 left-[calc(50%+6px)] h-4 min-w-4 rounded-full bg-accent-vivid px-[3px] text-center text-[10px] leading-4 font-bold text-zinc-900 tabular-nums"
+              aria-hidden="true"
+              >{{ badgeText() }}</span
+            >
+          }</span
+        >{{ item.label }}
+      </a>
+    }
+  </nav>
+</div>
+
+<!-- ☰ 側邊抽屜（手機）：從左滑出、寬 78% 最多 320；遮罩與抽屜都停在底部列上緣，底部列照樣點得到
+     （點任一格＝換頁，原生 popover 的點外面就關）。點遮罩、Esc、再按 ☰ 都關，焦點回 ☰（瀏覽器給的）。
+     內容：最近去過（管理員）＋ nav.drawerGroups（＝「更多」那幾群，扣掉底部列已有的）＋一行身分與登出 -->
+<div
+  class="overlay-motion overlay-motion--from-left m-0 top-0 right-auto bottom-[calc(56px+env(safe-area-inset-bottom,0px))] left-0 h-auto max-h-none w-[78%] max-w-[320px] flex-col border-0 bg-white p-0 text-zinc-900 shadow-[12px_0_30px_rgb(0_0_0/25%)] open:flex backdrop:bottom-[calc(56px+env(safe-area-inset-bottom,0px))] backdrop:bg-zinc-900/40 wide:hidden"
+  id="shell-drawer"
+  popover
+  aria-label="選單"
+  (toggle)="onPopoverToggle($event, 'drawer')"
+>
+  <div
+    class="flex h-12 shrink-0 items-center justify-between border-0 border-b border-solid border-zinc-200 pr-1 pl-4 text-base font-bold"
+  >
+    選單
+    <button
+      class="inline-grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-600 hover:bg-zinc-100"
+      type="button"
+      popovertarget="shell-drawer"
+      popovertargetaction="hide"
+      aria-label="關閉選單"
+    >
+      <i class="pi pi-times" aria-hidden="true"></i>
+    </button>
+  </div>
+  <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2">
+    @if (nav.recent().length > 0) {
+      <section aria-label="最近去過">
+        <h3 class="m-0 mt-3 mb-0.5 text-xs font-medium tracking-[0.04em] text-zinc-500">最近去過</h3>
+        @for (item of nav.recent(); track item.route) {
+          <a
+            class="flex min-h-11 items-center border-0 border-b border-solid border-zinc-100 text-base text-zinc-900 no-underline aria-[current=page]:font-semibold"
+            data-part="drawer-recent"
+            [routerLink]="item.route"
+            routerLinkActive
+            ariaCurrentWhenActive="page"
+            (click)="hide('shell-drawer')"
+            >{{ item.label }}</a
+          >
+        }
+      </section>
+    }
+    <!-- 老師的頁全在底部列（課表、學生、通知）：抽屜沒有分組，說一句，不留一片白像壞掉 -->
+    @if (nav.recent().length === 0 && nav.drawerGroups().length === 0) {
+      <p class="m-0 mt-4 text-base text-zinc-600" data-part="drawer-empty">
+        所有的頁都在下方那一列。
+      </p>
+    }
+    @for (group of nav.drawerGroups(); track group.label ?? '') {
+      <section [attr.aria-label]="group.label ?? null">
+        @if (group.label) {
+          <h3 class="m-0 mt-3 mb-0.5 text-xs font-medium tracking-[0.04em] text-zinc-500">
+            {{ group.label }}
+          </h3>
+        }
+        @for (item of group.items; track item.route) {
+          <a
+            class="flex min-h-11 items-center border-0 border-b border-solid border-zinc-100 text-base text-zinc-900 no-underline aria-[current=page]:font-semibold"
+            data-part="drawer-item"
+            [routerLink]="item.route"
+            routerLinkActive
+            ariaCurrentWhenActive="page"
+            (click)="hide('shell-drawer')"
+            >{{ item.label }}</a
+          >
+        }
+      </section>
+    }
+  </div>
+  @if (auth.activeRole(); as role) {
+    <div
+      class="flex shrink-0 items-center gap-2 border-0 border-t border-solid border-zinc-200 py-1 pr-2 pl-4 text-sm text-zinc-600"
+    >
+      <span class="min-w-0 flex-1 truncate">{{ displayName() }} · {{ roleLabels[role] }}</span>
+      <button
+        class="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-2 text-sm font-medium text-error-700 hover:bg-error-100"
+        type="button"
+        (click)="signOut()"
+      >
+        登出
+      </button>
+    </div>
+  }
 </div>
 
 <!-- 「更多」：照產品選單分組（NavigationService.moreGroups；管理員是六群 3×2、上面一段「最近去過」，擁有者 12-11）。
-     手機跟桌機同一個面板：頂欄下一列分頁「儀表板 學生 課表 帳單 更多▾」（擁有者 12-11 晚：拿掉漢堡＋底部抽屜，回到這一波之前）。原生 popover：點外面、Esc 自動關。
-     #1701：手機是兩欄**流排**（分組各自往下長，不是一列兩組對齊），最大高度與捲動由 onPopoverToggle 設；
-     還有東西在下面時底部淡出（data-more-below），到底就消失 -->
+     只有桌機：手機的頂欄沒有分頁列，「更多」那幾群在 ☰ 側邊抽屜（擁有者 12-12 定案 D）。原生 popover：點外面、Esc 自動關。
+     最大高度與捲動由 onPopoverToggle 設；還有東西在下面時底部淡出（data-more-below），到底就消失 -->
 @if (moreSections().length > 0) {
   <div
     class="m-0 max-w-[calc(100%-32px)] rounded-lg border border-surface-border bg-white px-5 py-4 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)] max-wide:w-[340px] wide:w-fit"

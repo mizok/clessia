@@ -1096,6 +1096,10 @@
   .overlay-motion--from-right {
     --pop-from: translateX(24px);
   }
+  /* 手機 ☰ 側邊抽屜（擁有者 12-12）：從左整片滑入 */
+  .overlay-motion--from-left {
+    --pop-from: translateX(-100%);
+  }
   .overlay-motion--from-bottom {
     --pop-from: translateY(100%);
     transition-duration: var(--motion-sheet-exit);
@@ -1213,6 +1217,7 @@
   @media (prefers-reduced-motion: reduce) {
     :where([popover], dialog),
     .overlay-motion--from-right,
+    .overlay-motion--from-left,
     .overlay-motion--from-bottom,
     .overlay-motion--from-bottom-narrow,
     .p-dialog-enter-active,
