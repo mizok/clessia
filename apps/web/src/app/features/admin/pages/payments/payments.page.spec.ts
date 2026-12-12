@@ -2856,7 +2856,7 @@ describe('PaymentsPage', () => {
     });
 
     // #3034：分校沒載好就開窗，對話框拿到空的 campusId、候選卻用景美算 → 列尾與預覽兩個數
-    it('分校清單還沒載到不開窗；載到後開一次，對話框與候選用同一間分校', async () => {
+    it('分校清單還沒載到不開窗；載到後開一次、換分校不再開，對話框與候選用同一間分校', async () => {
       fixture.destroy();
       TestBed.resetTestingModule();
       const open = vi.spyOn(DialogService.prototype, 'open').mockReturnValue({
@@ -2868,7 +2868,13 @@ describe('PaymentsPage', () => {
       campusesOverride = undefined;
       const runDialogs = () => open.mock.calls.filter((c) => c[0] === BillingRunDialogComponent);
       expect(runDialogs()).toHaveLength(0);
-      campuses$.next({ data: [{ id: 'c9', name: '景美' }], meta: { total: 1 } });
+      campuses$.next({
+        data: [
+          { id: 'c9', name: '景美' },
+          { id: 'c8', name: '文山' },
+        ],
+        meta: { total: 2 },
+      });
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
@@ -2876,6 +2882,13 @@ describe('PaymentsPage', () => {
       expect(runDialogs()[0][1]).toMatchObject({ data: { campusId: 'c9', campusName: '景美' } });
       expect(billingRuns.preview.mock.calls.every((c) => c[1] === 'c9')).toBe(true);
       expect(billingRuns.preview).toHaveBeenCalled();
+      // ?billingRun= 還在網址上：換分校只重讀，不再開一次（#3043 二讀）
+      TestBed.inject(CampusContextService).select('c8');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(billingRuns.preview.mock.calls.some((c) => c[1] === 'c8')).toBe(true);
+      expect(runDialogs()).toHaveLength(1);
       open.mockRestore();
     });
   });
