@@ -33,8 +33,9 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
  * **`failedStudents` 非空最急**（#1943）：每位學生一筆交易，失敗的那位這次沒有帳單，其他人照開。
  * **`anomalies` 非空要人看**（餐費金額對不上便當紀錄），不能吞在成功裡。
  *
- * 候選（`runChoices`）由帳務頁連預覽一起傳進來（#3017），**一律全部列出**（#3023，擁有者 12-12）：
- * 沒有要開的灰掉、尾巴寫「已開過 N 位」，仍可點（補開）；預選最早到期那筆還有要開的；都開過寫「這個月都開過了」。
+ * 候選（`runChoices`）由帳務頁連預覽一起傳進來（#3017），分三段（提案 B，擁有者 12-12）：
+ * ①「還沒開」②「開過了，又有新報名」（列尾「已開過 N 位 · 補開 M 位」）都有 radio、都算能開，預選其中最早到期；
+ * ③「已開過（N）」收進預設收起的摺疊、灰字、沒有 radio（只是狀態，不是選項）。都開過寫「這個月都開過了」。
  * 候選沒齊（頁面還在讀）整塊骨架、主鈕停用，齊了一次整份換上 —— 不會先畫一列再補。
  * 「進階：其他月份或期…」只留清單外的（期依期制分組）。
  * 儀表板／帳務頁待開單帶 `{ mode: 'period', periodId }` 進來也會預選那一期（#1293）。
@@ -109,6 +110,10 @@ export function activePeriods(periods: readonly BillingPeriod[], todayTaipei: st
 
 /** 這筆還有沒有要開的（工具列鈕數這個） */
 export const hasPending = (p: BillingRunPreview): boolean => p.students > 0;
+
+/** 這筆之前開過（有人已經有帳單）：有要開的話算「開過了，又有新報名」 */
+const openedBefore = (p: BillingRunPreview): boolean =>
+  p.alreadyBilledStudents > 0 || p.invoicesAlreadyOpened > 0;
 
 /** 候選的名字：今年的月「12 月」、別年「2027 年 1 月」；期用期名 */
 export function monthName(month: string, thisYear: string): string {
@@ -228,8 +233,20 @@ export class BillingRunDialogComponent {
       : [];
   });
   /** 還有要開的，最早到期的在前（#3013）：預選第一筆 */
-  private readonly pending = computed(() => this.listed().filter((c) => hasPending(c.preview)));
-  protected readonly hasPending = hasPending;
+  protected readonly pending = computed(() => this.listed().filter((c) => hasPending(c.preview)));
+  /** ①還沒開：有要開的、這筆一張都還沒開過 */
+  protected readonly fresh = computed(() => this.pending().filter((c) => !openedBefore(c.preview)));
+  /** ②開過了，又有新報名：有要開的、之前開過 */
+  protected readonly topUp = computed(() => this.pending().filter((c) => openedBefore(c.preview)));
+  /** ①②兩段（空段不畫）：段標題小字 */
+  protected readonly groups = computed(() =>
+    [
+      { title: '還沒開', items: this.fresh() },
+      { title: '開過了，又有新報名', items: this.topUp() },
+    ].filter((g) => g.items.length > 0),
+  );
+  /** ③已開過：沒有要開的，摺疊裡只看狀態、不能選 */
+  protected readonly done = computed(() => this.listed().filter((c) => !hasPending(c.preview)));
 
   /** 選的那一筆；都開過了沒有（主鈕停用、寫「這個月都開過了」） */
   protected readonly selected = signal<Choice | null>(null);
@@ -241,7 +258,7 @@ export class BillingRunDialogComponent {
     const choice = this.selected();
     if (!choice)
       return this.candidatesFailed() ? '沒有讀到要開哪幾筆，從「進階」挑' : '這個月都開過了';
-    return this.listed().some((c) => c.key === choice.key) ? null : `要開：${choice.label}`;
+    return this.pending().some((c) => c.key === choice.key) ? null : `要開：${choice.label}`;
   });
   /** 標題跟著選的那一筆（易用性第 2 線，擁有者 12-10）：「開 12 月的帳單 · 景美」 */
   protected readonly title = computed(() => {
@@ -322,7 +339,7 @@ export class BillingRunDialogComponent {
     if (!this.previews().has(choice.key)) this.loadPreview(choice);
   }
 
-  /** 點候選（灰掉的也可以點，補開用）：「其他」欄位清空，畫面上只剩一個在用的值（#2924 A8） */
+  /** 點候選（①②）：「其他」欄位清空，畫面上只剩一個在用的值（#2924 A8） */
   protected pickCandidate(choice: Choice): void {
     this.otherMonth = '';
     this.otherPeriodId = null;
@@ -356,18 +373,17 @@ export class BillingRunDialogComponent {
   }
 
   /**
-   * 清單每一筆右邊那句：還沒開／已開過 N 位（· 可補開 M 位）／可補開 M 位／沒有要開的。
-   * **數位不數張、跟下面預覽同一次回應同一個數**（#2962 第 3 列，計畫席 12-10）：N＝預覽的「N 位已經開過，不會重開」
-   * （`alreadyBilledStudents`，含別的 run、手動、首期單），M＝預覽的「會開 M 張給 M 位」（`students`）。
-   * 開帳開過、但那些人這次都要補開（N＝0）時寫「可補開 M 位」，不寫「還沒開」
+   * 清單每一筆右邊那句。**數位不數張、跟下面預覽同一次回應同一個數**（#2962 第 3 列，計畫席 12-10）：
+   * N＝預覽的「N 位已經開過，不會重開」（`alreadyBilledStudents`，含別的 run、手動、首期單），
+   * M＝預覽的「會開 M 張給 M 位」（`students`）。
+   * ①「還沒開」（期還沒開始先講「{M}/{D} 起繳費期間」）②「已開過 N 位 · 補開 M 位」③「已開過 N 位」
    */
   protected statusOf(choice: RunCandidate): string {
     const p = choice.preview;
     const opened = p.alreadyBilledStudents > 0 ? `已開過 ${p.alreadyBilledStudents} 位` : null;
-    if (opened) return p.students > 0 ? `${opened} · 可補開 ${p.students} 位` : opened;
-    if (p.students === 0) return '沒有要開的';
-    if (p.invoicesAlreadyOpened > 0) return `可補開 ${p.students} 位`;
-    // 期還沒開始：先講什麼時候進入繳費期間（④）
+    if (p.students === 0) return opened ?? '沒有要開的';
+    if (openedBefore(p))
+      return opened ? `${opened} · 補開 ${p.students} 位` : `補開 ${p.students} 位`;
     const start = choice.startDate;
     if (start && start > this.clock.todayTaipei()) {
       const [, m, d] = start.split('-');

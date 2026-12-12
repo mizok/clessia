@@ -54,7 +54,7 @@
       }
     </div>
   } @else {
-    <!-- #3017：候選由頁面傳入。#3023（擁有者 12-12）：全部列出，沒有要開的灰掉仍可點；進階只留清單外的 -->
+    <!-- #3017：候選由頁面傳入。提案 B（擁有者 12-12）：①還沒開 ②開過了又有新報名 有 radio；③已開過收進摺疊；進階只留清單外的 -->
     @if (candidatesLoading()) {
       <!-- 頁面還在讀候選：radio 與預覽整塊骨架，齊了一次整份換上（不先畫一列再補） -->
       <div class="flex flex-col gap-4" data-testid="run-loading">
@@ -63,36 +63,53 @@
       </div>
     } @else {
       <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
-        @if (listed().length > 0) {
+        @if (pending().length > 0) {
           <legend class="mb-2 p-0 text-sm font-medium text-zinc-600">要開哪一筆</legend>
-          @for (choice of listed(); track choice.key) {
-            <label
-              class="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-solid px-3 py-2"
-              [class.border-zinc-900]="selected()?.key === choice.key"
-              [class.border-zinc-200]="selected()?.key !== choice.key"
-              data-testid="run-choice"
-            >
-              <input
-                type="radio"
-                name="billing-run-choice"
-                class="m-0"
-                [checked]="selected()?.key === choice.key"
-                (change)="pickCandidate(choice)"
-              />
-              <span
-                class="flex-1 text-base"
-                [class.text-zinc-900]="hasPending(choice.preview)"
-                [class.text-zinc-500]="!hasPending(choice.preview)"
-                >{{ choice.label }}</span
+          @for (group of groups(); track group.title) {
+            <p class="m-0 mt-1 text-xs text-zinc-600" data-testid="run-group">{{ group.title }}</p>
+            @for (choice of group.items; track choice.key) {
+              <label
+                class="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-solid px-3 py-2"
+                [class.border-zinc-900]="selected()?.key === choice.key"
+                [class.border-zinc-200]="selected()?.key !== choice.key"
+                data-testid="run-choice"
               >
-              <span class="text-sm text-zinc-600" data-testid="run-choice-status">{{
-                statusOf(choice)
-              }}</span>
-            </label>
+                <input
+                  type="radio"
+                  name="billing-run-choice"
+                  class="m-0"
+                  [checked]="selected()?.key === choice.key"
+                  (change)="pickCandidate(choice)"
+                />
+                <span class="flex-1 text-base text-zinc-900">{{ choice.label }}</span>
+                <span class="text-sm text-zinc-600" data-testid="run-choice-status">{{
+                  statusOf(choice)
+                }}</span>
+              </label>
+            }
           }
         }
         @if (targetLine(); as line) {
           <p class="m-0 text-base text-zinc-900" data-testid="run-target">{{ line }}</p>
+        }
+        @if (done().length > 0) {
+          <!-- ③已開過：只是狀態不是選項，沒有 radio、預設收起（提案 B，擁有者 12-12） -->
+          <details class="text-sm text-zinc-600" data-testid="run-opened">
+            <summary class="min-h-11 cursor-pointer py-2">已開過（{{ done().length }}）</summary>
+            <ul class="m-0 flex list-none flex-col gap-2 p-0">
+              @for (choice of done(); track choice.key) {
+                <li
+                  class="flex min-h-11 items-center gap-3 rounded-md bg-zinc-50 px-3 py-2"
+                  data-testid="run-opened-row"
+                >
+                  <span class="flex-1 text-base text-zinc-600">{{ choice.label }}</span>
+                  <span class="text-sm text-zinc-600" data-testid="run-choice-status">{{
+                    statusOf(choice)
+                  }}</span>
+                </li>
+              }
+            </ul>
+          </details>
         }
         @if (otherOpen()) {
           <div class="flex flex-col gap-3 rounded-md bg-zinc-50 p-3" data-testid="run-other">

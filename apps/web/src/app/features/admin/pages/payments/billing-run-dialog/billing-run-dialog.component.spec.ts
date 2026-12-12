@@ -182,6 +182,12 @@ describe('BillingRunDialogComponent', () => {
   /** 上面的 radio（進階裡的另外數） */
   const statuses = () =>
     [...el.querySelectorAll('fieldset > [data-testid="run-choice"]')].map(words);
+  /** ①②的段標題（空段不畫） */
+  const groupTitles = () =>
+    [...el.querySelectorAll('[data-testid="run-group"]')].map((n) => n.textContent?.trim());
+  /** ③摺疊（已開過）裡的列 */
+  const openedRows = () => [...el.querySelectorAll('[data-testid="run-opened-row"]')].map(words);
+  const openedFold = () => el.querySelector<HTMLDetailsElement>('[data-testid="run-opened"]');
   const advancedRows = () =>
     [...el.querySelectorAll('[data-testid="run-other"] [data-testid="run-choice"]')].map(words);
   const target = () =>
@@ -258,62 +264,60 @@ describe('BillingRunDialogComponent', () => {
     fixture.detectChanges();
     expect(el.querySelector('[data-testid="run-loading"]')).toBeNull();
     expect(loadingNames()).not.toContain('讀取要開哪一筆');
-    expect(statuses()).toEqual([
-      '12 月 · 月繳學費＋餐費 已開過 24 位',
-      '2027 年 1–5 月期 · 期繳學費 1/19 起繳費期間 · 還沒開',
-    ]);
-    expect(checked()).toEqual([false, true]);
+    expect(statuses()).toEqual(['2027 年 1–5 月期 · 期繳學費 1/19 起繳費期間 · 還沒開']);
+    expect(openedRows()).toEqual(['12 月 · 月繳學費＋餐費 已開過 24 位']);
+    expect(checked()).toEqual([true]);
     expect(runButton()?.textContent?.trim()).toBe('開 20 張帳單');
   });
 
-  describe('要開哪一筆（#3023：全部列出，沒有要開的灰掉仍可點）', () => {
-    it('只一筆要開：兩列都列、已開過的寫「已開過 N 位」不被預選；預選要開的那筆', async () => {
+  describe('要開哪一筆（提案 B，擁有者 12-12：①還沒開 ②開過了又有新報名 ③已開過收進摺疊）', () => {
+    it('只一筆能開：仍出一列、已選、再點也不會取消；已開過的收進摺疊', async () => {
       await create({ '2026-12': opened, p27: preview({ students: 20 }) }, {}, result, [TERM]);
       expect(el.querySelector('legend')?.textContent?.trim()).toBe('要開哪一筆');
-      expect(statuses()).toEqual([
-        '12 月 · 月繳學費＋餐費 已開過 24 位',
-        '2027 年 1–5 月期 · 期繳學費 1/19 起繳費期間 · 還沒開',
-      ]);
-      expect(checked()).toEqual([false, true]);
+      expect(groupTitles()).toEqual(['還沒開']);
+      expect(statuses()).toEqual(['2027 年 1–5 月期 · 期繳學費 1/19 起繳費期間 · 還沒開']);
+      expect(checked()).toEqual([true]);
+      (el.querySelector('fieldset input[type="radio"]') as HTMLInputElement).click();
+      fixture.detectChanges();
+      expect(checked()).toEqual([true]);
       expect(h2()).toBe('開 2027 年 1–5 月期的帳單');
       expect(runButton()?.textContent?.trim()).toBe('開 20 張帳單');
       expect(el.querySelector('[data-testid="run-target"]')).toBeNull();
     });
 
-    it('點已開過的那列（補開）：換成它、重讀預覽；沒有要開的就寫「沒有要開的帳單」、鈕停用', async () => {
+    it('已開過的：摺疊預設收起、標題寫「已開過（N）」、列尾「已開過 N 位」、裡面沒有 radio', async () => {
       await create({ '2026-12': opened, p27: preview({ students: 20 }) }, {}, result, [TERM]);
-      (el.querySelector('fieldset input[type="radio"]') as HTMLInputElement).click();
-      fixture.detectChanges();
-      expect(checked()).toEqual([true, false]);
-      expect(h2()).toBe('開 12 月的帳單');
-      expect(previewFn).toHaveBeenLastCalledWith({ periodMonth: '2026-12' }, undefined);
-      expect(text('[data-testid="run-preview"]')).toContain('沒有要開的帳單');
-      expect(runButton()?.disabled).toBe(true);
+      const fold = openedFold()!;
+      expect(fold.open).toBe(false);
+      expect(fold.querySelector('summary')?.textContent?.trim()).toBe('已開過（1）');
+      expect(openedRows()).toEqual(['12 月 · 月繳學費＋餐費 已開過 24 位']);
+      expect(fold.querySelectorAll('input').length).toBe(0);
     });
 
-    it('兩筆以上：預選最早到期（11 月補開早於 12 月與期繳）；開完的前兩個月不列', async () => {
+    it('三段：①還沒開 ②開過了又有新報名（「已開過 N 位 · 補開 M 位」）都有 radio；③摺疊；預選①②最早到期', async () => {
       await create(
         {
           '2026-12': preview({ students: 38 }),
           '2026-11': preview({ students: 3, invoicesAlreadyOpened: 36, alreadyBilledStudents: 33 }),
           '2026-10': preview({ invoicesAlreadyOpened: 35 }),
-          p27: preview({ students: 20 }),
+          p27: opened,
         },
         {},
         result,
         [TERM],
       );
+      expect(groupTitles()).toEqual(['還沒開', '開過了，又有新報名']);
       expect(statuses()).toEqual([
-        '11 月 · 月繳學費＋餐費 已開過 33 位 · 可補開 3 位',
         '12 月 · 月繳學費＋餐費 還沒開',
-        '2027 年 1–5 月期 · 期繳學費 1/19 起繳費期間 · 還沒開',
+        '11 月 · 月繳學費＋餐費 已開過 33 位 · 補開 3 位',
       ]);
-      expect(checked()).toEqual([true, false, false]);
+      expect(openedRows()).toEqual(['2027 年 1–5 月期 · 期繳學費 已開過 24 位']);
+      expect(checked()).toEqual([false, true]);
       expect(h2()).toBe('開 11 月的帳單');
       expect(runButton()?.textContent?.trim()).toBe('開 3 張帳單');
     });
 
-    it('兩筆以上＋這個月已開過：這個月照列在中間、灰掉不被預選', async () => {
+    it('前兩個月開完了不列（摺疊也不列）；這個月開過了收進摺疊', async () => {
       await create(
         {
           '2026-12': opened,
@@ -327,10 +331,10 @@ describe('BillingRunDialogComponent', () => {
       );
       expect(statuses()).toEqual([
         '11 月 · 月繳學費＋餐費 還沒開',
-        '12 月 · 月繳學費＋餐費 已開過 24 位',
         '2027 年 1–5 月期 · 期繳學費 1/19 起繳費期間 · 還沒開',
       ]);
-      expect(checked()).toEqual([true, false, false]);
+      expect(openedRows()).toEqual(['12 月 · 月繳學費＋餐費 已開過 24 位']);
+      expect(checked()).toEqual([true, false]);
     });
 
     it('期比月早到期：11/15 起的期與 12 月都待開 → 預選期', async () => {
@@ -355,13 +359,16 @@ describe('BillingRunDialogComponent', () => {
       expect(h2()).toBe('開 12 月的帳單');
     });
 
-    it('都開過：全部照列、都不預選；寫「這個月都開過了」、主鈕「開帳單」停用、不讀預覽', async () => {
+    it('都開過：沒有 radio、寫「這個月都開過了」、摺疊照列、主鈕「開帳單」停用、不讀預覽', async () => {
       await create({ '2026-12': opened, p27: opened }, {}, result, [TERM]);
-      expect(statuses()).toEqual([
+      expect(statuses()).toEqual([]);
+      expect(groupTitles()).toEqual([]);
+      expect(el.querySelector('legend')).toBeNull();
+      expect(openedRows()).toEqual([
         '12 月 · 月繳學費＋餐費 已開過 24 位',
         '2027 年 1–5 月期 · 期繳學費 已開過 24 位',
       ]);
-      expect(checked()).toEqual([false, false]);
+      expect(openedFold()?.open).toBe(false);
       expect(target()).toBe('這個月都開過了');
       expect(h2()).toBe('開帳單');
       expect(runButton()?.textContent?.trim()).toBe('開帳單');
@@ -389,23 +396,24 @@ describe('BillingRunDialogComponent', () => {
     const two = (p12: BillingRunPreview) =>
       create({ '2026-12': p12, '2026-11': preview({ students: 1 }) });
 
-    it('沒有開帳開的帳單、但有人已經開過：寫「已開過 N 位」，不寫「還沒開」', async () => {
+    it('沒有開帳開的帳單、但有人已經開過：算「開過了，又有新報名」、寫「已開過 N 位 · 補開 M 位」', async () => {
       await two(preview({ students: 6, alreadyBilledStudents: 32 }));
-      expect(statuses()[1]).toBe('12 月 · 月繳學費＋餐費 已開過 32 位 · 可補開 6 位');
+      expect(groupTitles()).toEqual(['還沒開', '開過了，又有新報名']);
+      expect(statuses()[1]).toBe('12 月 · 月繳學費＋餐費 已開過 32 位 · 補開 6 位');
     });
 
     it('列尾「已開過 N 位」的 N＝預覽「N 位…已經開過，不會重開」的 N；手動開的也算', async () => {
       await two(preview({ students: 4, invoicesAlreadyOpened: 10, alreadyBilledStudents: 12 }));
-      expect(statuses()[1]).toBe('12 月 · 月繳學費＋餐費 已開過 12 位 · 可補開 4 位');
+      expect(statuses()[1]).toBe('12 月 · 月繳學費＋餐費 已開過 12 位 · 補開 4 位');
       (el.querySelectorAll('[data-testid="run-choice"] input')[1] as HTMLInputElement).click();
       fixture.detectChanges();
       expect(el.textContent).toMatch(/12 位.*已經開過，不會重開/);
       expect(statuses()[1]).not.toContain('張');
     });
 
-    it('開帳開過、但那些人這次都要補開（已開過 0 位）：寫「可補開 M 位」，不寫「還沒開」', async () => {
+    it('開帳開過、但那些人這次都要補開（已開過 0 位）：在第二段、寫「補開 M 位」', async () => {
       await two(preview({ students: 5, invoicesAlreadyOpened: 5 }));
-      expect(statuses()[1]).toBe('12 月 · 月繳學費＋餐費 可補開 5 位');
+      expect(statuses()[1]).toBe('12 月 · 月繳學費＋餐費 補開 5 位');
     });
   });
 
@@ -609,9 +617,11 @@ describe('BillingRunDialogComponent', () => {
     );
     expect(statuses()).toEqual([
       '秋季 · 期繳學費 還沒開',
+      '寒假班 · 期繳學費 1/21 起繳費期間 · 還沒開',
+    ]);
+    expect(openedRows()).toEqual([
       '12 月 · 月繳學費＋餐費 沒有要開的',
       '冬令營 · 期繳學費 已開過 12 位',
-      '寒假班 · 期繳學費 1/21 起繳費期間 · 還沒開',
     ]);
   });
 
