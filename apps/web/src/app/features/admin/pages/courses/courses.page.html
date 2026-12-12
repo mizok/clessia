@@ -297,7 +297,7 @@
                   >
                     <button
                       type="button"
-                      class="col-start-1 row-start-1 flex min-h-11 min-w-0 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-base font-semibold text-zinc-900 hover:underline"
+                      class="col-start-1 row-start-1 flex min-h-11 min-w-0 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-base font-semibold text-zinc-900 group/link"
                       [class.text-zinc-600]="!group.course.isActive"
                       [attr.aria-expanded]="!collapsed"
                       (click)="toggleCourse(group.course.id)"
@@ -309,7 +309,12 @@
                         [class.pi-chevron-right]="collapsed"
                         aria-hidden="true"
                       ></i>
-                      <span class="truncate underline-offset-4">{{ group.course.name }}</span>
+                      <!-- hover 底線只畫在課名上，chevron 不畫（#3050） -->
+                      <span
+                        data-part="course-name"
+                        class="truncate underline-offset-4 group-hover/link:underline"
+                        >{{ group.course.name }}</span
+                      >
                       @if (courseInterventionCount(group); as n) {
                         <i
                           class="pi pi-exclamation-triangle shrink-0 text-sm text-warning-800"

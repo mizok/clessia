@@ -17,6 +17,7 @@ import { suppressionBase, suppressionTotal } from './lib/eslint-suppressions.mjs
 import { dualTrackTables } from './lib/dual-track-table.mjs';
 import { touchTargetViolations } from './lib/touch-target.mjs';
 import { ariaIconButtonViolations } from './lib/aria-icon-button.mjs';
+import { hoverUnderlineIconViolations } from './lib/hover-underline-icon.mjs';
 import { pendingWrites, toRepoPath } from './lib/hook-io.mjs';
 import { missingUserSkills } from './lib/user-skills.mjs';
 import { matchWriteRules, routeHints } from './lib/rules.mjs';
@@ -1329,6 +1330,36 @@ test('手機優先：countDesktopFirst 數的是次數，給人看規模用', ()
 // 改回去的症狀不是報錯，是**最嚴重的那類違規再也抓不到**（它們沒有數字可抓）。
 
 const tt = (source) => touchTargetViolations([{ path: 'a.scss', source }]).map((v) => v.kind);
+
+// ── #3050 hover 底線只畫在文字上 ─────────────────────────────────────────────────────
+const hu = (text) => hoverUnderlineIconViolations([{ path: 'a.html', text }]).length;
+
+test('#3050：a／button 有 pi icon 又有 hover:underline 就紅；底線在 span 上、純文字、只有 offset 都不紅', () => {
+  assert.equal(
+    hu(
+      '<a class="inline-flex hover:underline" routerLink="/x">看課表<i class="pi pi-arrow-right"></i></a>',
+    ),
+    1,
+  );
+  assert.equal(
+    hu(
+      '<button type="button" class="flex hover:underline">\n  <i class="pi pi-chevron-right"></i>國中英文\n</button>',
+    ),
+    1,
+  );
+  assert.equal(hu('<a class="hover:underline"><svg viewBox="0 0 1 1"></svg>x</a>'), 1);
+  // 合規：父層 group/link、文字 span 畫線
+  assert.equal(
+    hu(
+      '<a class="inline-flex group/link"><span class="group-hover/link:underline">看課表</span><i class="pi pi-arrow-right"></i></a>',
+    ),
+    0,
+  );
+  // 純文字可以留著
+  assert.equal(hu('<button class="hover:underline">國二數學 A</button>'), 0);
+  // 只有 underline-offset 不算
+  assert.equal(hu('<a class="underline hover:underline-offset-4">x<i class="pi pi-x"></i></a>'), 0);
+});
 
 // ── A22（#930）icon-only 按鈕的可及名稱 ─────────────────────────────────────────────
 const aria = (text) => ariaIconButtonViolations([{ path: 'a.html', text }]).map((v) => v.kind);

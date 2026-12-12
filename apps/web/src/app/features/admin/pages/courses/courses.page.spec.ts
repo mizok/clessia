@@ -965,6 +965,17 @@ describe('CoursesPage', () => {
       expect(el().querySelector('button[title="操作紀錄"] .pi-clock')).not.toBeNull();
     });
 
+    // #3050：hover 底線只畫在課名上，chevron 不畫
+    it('課程名按鈕：hover 底線在課名 span 上，chevron（i）與按鈕本身都沒有', () => {
+      setup();
+      const btn = courseBtn('國一國文');
+      expect(btn.className).not.toMatch(/(^|\s)hover:underline(\s|$)/);
+      expect(btn.querySelector('i')!.className).not.toContain('underline');
+      expect(btn.querySelector('[data-part="course-name"]')!.className).toContain(
+        'group-hover/link:underline',
+      );
+    });
+
     it('0 個班的課程也有「›」、不是 disabled，展開看到「還沒有班」', () => {
       setup();
       const btn = courseBtn('空課程');
