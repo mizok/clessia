@@ -1,5 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
-import { NgTemplateOutlet } from '@angular/common';
+import { Component, computed, effect, inject, signal, untracked, type Signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { addDays, addMonths, format, parseISO } from 'date-fns';
@@ -34,8 +33,10 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
  * **`failedStudents` 非空最急**（#1943）：每位學生一筆交易，失敗的那位這次沒有帳單，其他人照開。
  * **`anomalies` 非空要人看**（餐費金額對不上便當紀錄），不能吞在成功裡。
  *
- * 候選（`runChoices`）由帳務頁連預覽一起傳進來（#3017）：還有要開的兩筆以上出 radio、只一筆直接寫、都開過寫
- * 「這個月都開過了」；已開過的與其他月份、期從「進階：其他月份或期…」選（期依期制分組）。
+ * 候選（`runChoices`）由帳務頁連預覽一起傳進來（#3017），**一律全部列出**（#3023，擁有者 12-12）：
+ * 沒有要開的灰掉、尾巴寫「已開過 N 位」，仍可點（補開）；預選最早到期那筆還有要開的；都開過寫「這個月都開過了」。
+ * 候選沒齊（頁面還在讀）整塊骨架、主鈕停用，齊了一次整份換上 —— 不會先畫一列再補。
+ * 「進階：其他月份或期…」只留清單外的（期依期制分組）。
  * 儀表板／帳務頁待開單帶 `{ mode: 'period', periodId }` 進來也會預選那一期（#1293）。
  */
 export interface BillingRunDialogData {
@@ -48,9 +49,9 @@ export interface BillingRunDialogData {
   readonly campusName?: string;
   /**
    * 候選與各自的預覽（#3017）：頁面為了算工具列鈕字已經拿過同一份（`runChoices`＋預覽），直接傳進來，
-   * 打開當下就畫得出「要開哪一筆」，不再等。不帶＝頁面讀不到（從「進階」挑）
+   * 不再自己問。null＝頁面還在讀（整塊骨架，#3023）、'error' 或不帶＝讀不到（從「進階」挑）
    */
-  readonly candidates?: readonly RunCandidate[];
+  readonly candidates?: Signal<readonly RunCandidate[] | 'error' | null>;
 }
 
 export interface Choice {
@@ -116,16 +117,16 @@ export function monthName(month: string, thisYear: string): string {
 }
 
 /**
- * 按鈕與對話框同一個口徑（#3013，擁有者 12-11）：要開的候選依繳費期間開始日排，最早到期的在前。
- * 對話框沒挑時預選第一筆；工具列鈕：只一筆寫它的名字、兩筆以上寫筆數、都開過寫「開帳單」
+ * 按鈕與對話框同一個口徑（#3013，擁有者 12-11）：候選依繳費期間開始日排，最早到期的在前。
+ * 對話框沒挑時預選第一筆還有要開的；工具列鈕（#3023，擁有者 12-12）：只一筆寫它的名字，
+ * 其他一律「開帳單」（兩筆以上另帶數字徽章，頁面畫）
  */
 export function byDue<T extends { readonly dueFrom: string }>(items: readonly T[]): T[] {
   return [...items].sort((a, b) => a.dueFrom.localeCompare(b.dueFrom));
 }
 
 export function runButtonLabel(pendingNames: readonly string[]): string {
-  if (pendingNames.length === 1) return runTitle(pendingNames[0]!);
-  return pendingNames.length > 1 ? `開帳單（${pendingNames.length} 筆要開）` : '開帳單';
+  return pendingNames.length === 1 ? runTitle(pendingNames[0]!) : '開帳單';
 }
 
 export function monthChoice(month: string, thisYear: string): Choice {
@@ -171,7 +172,6 @@ const money = (n: number) => n.toLocaleString('en-US');
     InlineNoticeComponent,
     LoadFailedComponent,
     SkeletonComponent,
-    NgTemplateOutlet,
     FormsModule,
     ButtonModule,
     SelectModule,
@@ -209,28 +209,39 @@ export class BillingRunDialogComponent {
     }));
   });
 
+  private readonly candidateState = this.data.candidates ?? signal('error' as const);
+  /** 頁面還在讀候選：radio 與預覽整塊骨架、主鈕停用（#3023：不先畫一列再補） */
+  protected readonly candidatesLoading = computed(() => this.candidateState() === null);
   /** 頁面讀不到候選：上面寫「沒有讀到」、進階直接打開 */
-  protected readonly candidatesFailed = this.data.candidates === undefined;
-  private readonly candidates = this.data.candidates ?? [];
-  /** 還有要開的，最早到期的在前（#3013）：兩筆以上才出 radio（#3017） */
-  protected readonly pending = byDue(this.candidates.filter((c) => hasPending(c.preview)));
+  protected readonly candidatesFailed = computed(() => this.candidateState() === 'error');
   /**
-   * 已開過／沒有要開的收進「進階」（#3017：列在上面會跟鈕上寫的那筆矛盾）。
-   * 前兩個月開完了就不列（本來就不在清單；要補看從「其他月份」挑）
+   * 清單（#3023）：全部候選依到期排，前兩個月開完了不列（要補看從「其他月份」挑）。
+   * 沒有要開的照列、灰掉
    */
-  protected readonly opened = this.candidates.filter(
-    (c) =>
-      !hasPending(c.preview) &&
-      (c.kind === 'period' || c.key === `m:${this.clock.todayTaipei().slice(0, 7)}`),
-  );
+  protected readonly listed = computed(() => {
+    const state = this.candidateState();
+    const thisMonth = `m:${this.clock.todayTaipei().slice(0, 7)}`;
+    return Array.isArray(state)
+      ? byDue(
+          state.filter((c) => hasPending(c.preview) || c.kind === 'period' || c.key === thisMonth),
+        )
+      : [];
+  });
+  /** 還有要開的，最早到期的在前（#3013）：預選第一筆 */
+  private readonly pending = computed(() => this.listed().filter((c) => hasPending(c.preview)));
+  protected readonly hasPending = hasPending;
 
   /** 選的那一筆；都開過了沒有（主鈕停用、寫「這個月都開過了」） */
   protected readonly selected = signal<Choice | null>(null);
-  /** 只一筆或都開過時，上面那一行（不出 radio，#3017） */
+  /**
+   * 清單下面那一行：沒選到寫「這個月都開過了」／「沒有讀到…」；從進階挑了清單外的寫「要開：…」；
+   * 選的是清單裡的不寫（radio 已經講了）
+   */
   protected readonly targetLine = computed(() => {
     const choice = this.selected();
-    if (choice) return `要開：${choice.label}`;
-    return this.candidatesFailed ? '沒有讀到要開哪幾筆，從「進階」挑' : '這個月都開過了';
+    if (!choice)
+      return this.candidatesFailed() ? '沒有讀到要開哪幾筆，從「進階」挑' : '這個月都開過了';
+    return this.listed().some((c) => c.key === choice.key) ? null : `要開：${choice.label}`;
   });
   /** 標題跟著選的那一筆（易用性第 2 線，擁有者 12-10）：「開 12 月的帳單 · 景美」 */
   protected readonly title = computed(() => {
@@ -258,29 +269,24 @@ export class BillingRunDialogComponent {
     return p && hasPending(p) ? `開 ${p.students} 張帳單` : '開帳單';
   });
 
-  protected readonly otherOpen = signal(this.candidatesFailed);
+  protected readonly otherOpen = signal(false);
   protected otherMonth = '';
   protected otherPeriodId: string | null = null;
 
   protected readonly running = signal(false);
   protected readonly result = signal<BillingRunResult | null>(null);
 
+  private initialized = false;
+
   constructor() {
-    const listed = (key: string) => this.candidates.find((c) => c.key === key);
-    const periodKey = this.data.periodId ? `p:${this.data.periodId}` : null;
-    // 帶月／期進來（待辦，#1293）預選它；沒帶預選最早到期那筆還有要開的（#3013）
-    const first = this.data.month
-      ? monthChoice(this.data.month, this.thisYear)
-      : periodKey
-        ? listed(periodKey)
-        : this.pending[0];
-    if (first) this.pick(first);
+    // 候選齊了（或讀不到）才挑預設：沒齊之前整塊是骨架，沒有東西可挑
+    effect(() => {
+      if (this.candidateState() !== null && !this.initialized) untracked(() => this.init());
+    });
     this.periodsService.list().subscribe({
       next: (res) => {
         this.periods.set(res.data);
-        // 帶進來的期不在候選裡（已結束還沒開的）：讀到期清單才知道名字
-        const period = res.data.find((p) => p.id === this.data.periodId);
-        if (period && !this.selected()) this.pick(periodChoice(period));
+        if (this.initialized && !this.selected()) this.pickDataPeriod();
       },
       error: () => this.periods.set([]),
     });
@@ -290,13 +296,33 @@ export class BillingRunDialogComponent {
     });
   }
 
+  private init(): void {
+    this.initialized = true;
+    if (this.candidatesFailed()) this.otherOpen.set(true);
+    const periodKey = this.data.periodId ? `p:${this.data.periodId}` : null;
+    // 帶月／期進來（待辦，#1293）預選它；沒帶預選最早到期那筆還有要開的（#3013）
+    const first = this.data.month
+      ? monthChoice(this.data.month, this.thisYear)
+      : periodKey
+        ? this.listed().find((c) => c.key === periodKey)
+        : this.pending()[0];
+    if (first) this.pick(first);
+    else this.pickDataPeriod();
+  }
+
+  /** 帶進來的期不在候選裡（已結束還沒開的）：讀到期清單才知道名字 */
+  private pickDataPeriod(): void {
+    const period = this.periods().find((p) => p.id === this.data.periodId);
+    if (period) this.pick(periodChoice(period));
+  }
+
   /** 挑一筆，沒預覽過就去拿 */
   protected pick(choice: Choice): void {
     this.selected.set(choice);
     if (!this.previews().has(choice.key)) this.loadPreview(choice);
   }
 
-  /** 點候選（上面的 radio、進階裡已開過的）：「其他」欄位清空，畫面上只剩一個在用的值（#2924 A8） */
+  /** 點候選（灰掉的也可以點，補開用）：「其他」欄位清空，畫面上只剩一個在用的值（#2924 A8） */
   protected pickCandidate(choice: Choice): void {
     this.otherMonth = '';
     this.otherPeriodId = null;
