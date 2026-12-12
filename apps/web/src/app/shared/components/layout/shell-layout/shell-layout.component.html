@@ -379,16 +379,19 @@
   </div>
 }
 
-<!-- 帳戶：人 → 切換身分 → 個人設定 → 登出（A6 第六輪）。≤860 是底部抽屜 -->
+<!--
+  帳戶（擁有者 12-12 提案）：人＋「現在是誰、在哪」→ 身分膠囊（多重身分才有）→ 個人設定／登入方式／登出
+  → 底部一行機構名＋「登出所有裝置」小字。白底圓角 12，每列 44（手機 48）。≤860 是底部抽屜，同一份內容。
+-->
 <div
-  class="overlay-motion overlay-motion--from-bottom-narrow m-0 w-[300px] rounded-lg border border-surface-border bg-white p-2 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)] max-wide:inset-x-0 max-wide:bg-(--sheet-bg) max-wide:top-auto max-wide:bottom-0 max-wide:max-h-[calc(100%-48px)] max-wide:w-full max-wide:max-w-none max-wide:overflow-y-auto max-wide:rounded-none max-wide:rounded-t-xl max-wide:border-0 max-wide:px-3 max-wide:pb-6 max-wide:backdrop:bg-zinc-900/40"
+  class="overlay-motion overlay-motion--from-bottom-narrow m-0 w-[300px] overflow-hidden rounded-xl border border-surface-border bg-white p-0 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)] max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:max-h-[calc(100%-48px)] max-wide:w-full max-wide:max-w-none max-wide:overflow-y-auto max-wide:rounded-none max-wide:rounded-t-xl max-wide:border-0 max-wide:bg-(--sheet-bg) max-wide:pt-2 max-wide:pb-4 max-wide:backdrop:bg-zinc-900/40"
   id="shell-account"
   popover
   aria-label="帳戶"
   (toggle)="onPopoverToggle($event, 'account')"
 >
   <div class="mx-auto mb-2 h-1 w-9 rounded-full bg-zinc-300 wide:hidden" aria-hidden="true"></div>
-  <div class="flex items-center gap-3 p-3">
+  <div class="flex items-start gap-3 px-4 pt-3.5 pb-3">
     <span
       class="inline-grid size-12 shrink-0 place-items-center rounded-full bg-zinc-900 text-xl leading-none font-bold text-white"
       aria-hidden="true"
@@ -396,85 +399,95 @@
     >
     <div class="min-w-0">
       <p class="m-0 text-lg font-bold max-wide:text-[18px]">{{ displayName() }}</p>
-      <p class="m-0 text-md font-normal [overflow-wrap:anywhere] text-zinc-600">
-        {{ auth.user()?.email }}
+      <!-- 第二行：現在是誰、在哪（email 多半是系統給的佔位，不放） -->
+      <p class="m-0 mt-0.5 text-md text-zinc-600" data-testid="shell-account-where">
+        @if (auth.roles().length > 1) {
+          現在是 <b class="font-semibold text-zinc-900">{{ currentRoleLabel() }}</b>
+        } @else {
+          {{ currentRoleLabel() }}
+        }
+        @if (whereText(); as where) {
+          · {{ where }}
+        }
       </p>
     </div>
   </div>
 
-  <!-- 切換身分：黑細框、透明底（使用者 10-22，#1856；A6 是灰底卡片，R5 偏離）。
-       透明底之後底色就是浮層本身（桌機白、手機抽屜 zinc-200），選項 hover 跟著各深一階。
-       全部身分都列，目前的打勾標「使用中」（使用者 11-02，R5；A6 只列其他身分）。
-       不用 disabled：disabled 鈕跳過 Tab，報讀器聽不到目前是哪個；改 aria-current＋aria-disabled -->
-  @if (hasOtherRoles() || canOpenParent()) {
-    <div
-      class="mt-1 rounded-md border border-solid border-zinc-900 bg-transparent px-1.5 py-2"
-      role="group"
-      aria-labelledby="shell-account-switch"
-    >
-      <p
-        class="m-0 px-1.5 py-1 text-md font-bold tracking-[0.04em] text-zinc-800"
-        id="shell-account-switch"
-      >
-        切換身分
-      </p>
-      @for (r of auth.roles(); track r) {
-        @let current = r === auth.activeRole();
-        <button
-          class="flex min-h-11 w-full items-center gap-3 rounded-sm border-0 bg-transparent px-1.5 text-left text-base leading-[1.5] text-zinc-900 max-wide:min-h-12 max-wide:text-[16px] wide:min-h-10"
-          [class]="
-            current
-              ? 'cursor-default font-semibold'
-              : 'cursor-pointer font-medium hover:bg-zinc-100 max-wide:hover:bg-zinc-300'
-          "
-          type="button"
-          [attr.aria-current]="current ? 'true' : null"
-          [attr.aria-disabled]="current ? 'true' : null"
-          (click)="switchRole(r)"
-        >
-          <i class="pi {{ roleIcons[r] }}" aria-hidden="true"></i>{{ roleLabels[r] }}
-          @if (current) {
-            <span class="ml-auto inline-flex items-center gap-1 text-md font-medium text-zinc-600"
-              ><i class="pi pi-check text-sm" aria-hidden="true"></i>使用中</span
-            >
-          }
-        </button>
-      }
-      <!-- 開啟家長身分（計畫席 12-05 模型圖）：身分清單後面一列，虛線隔開；已是家長的人不出現 -->
-      @if (canOpenParent()) {
-        <button
-          class="mt-1 flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-sm border-0 border-t border-dashed border-zinc-300 bg-transparent px-1.5 pt-1 text-left text-base leading-[1.5] font-medium text-accent-700 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-[16px] max-wide:hover:bg-zinc-300 wide:min-h-10"
-          type="button"
-          data-testid="shell-open-parent-identity"
-          (click)="openParentIdentity()"
-        >
-          <i class="pi pi-plus" aria-hidden="true"></i>開啟家長身分
-        </button>
+  <!-- 身分膠囊：目前的黑底（aria-pressed），點別的就切；沒有的家長身分用虛線「＋ 家長」走開啟家長身分。
+       只有一個身分、也開不了家長身分時整排不出 -->
+  @if (roleChips().length > 1) {
+    <div class="flex gap-1.5 px-4 pb-3" role="group" aria-label="切換身分">
+      @for (chip of roleChips(); track chip.role) {
+        @if (chip.add) {
+          <button
+            type="button"
+            class="min-h-11 min-w-0 flex-1 cursor-pointer rounded-full border border-dashed border-zinc-400 bg-transparent px-2 text-md text-zinc-600 hover:bg-zinc-100 wide:min-h-9"
+            data-testid="shell-open-parent-identity"
+            (click)="openParentIdentity()"
+          >
+            ＋ {{ roleLabels[chip.role] }}
+          </button>
+        } @else {
+          @let current = chip.role === auth.activeRole();
+          <button
+            type="button"
+            class="min-h-11 min-w-0 flex-1 rounded-full border border-solid px-2 text-md wide:min-h-9"
+            [class]="
+              current
+                ? 'cursor-default border-zinc-900 bg-zinc-900 font-semibold text-white'
+                : 'cursor-pointer border-zinc-200 bg-transparent text-zinc-700 hover:bg-zinc-100'
+            "
+            [attr.aria-pressed]="current"
+            (click)="switchRole(chip.role)"
+          >
+            {{ roleLabels[chip.role] }}
+          </button>
+        }
       }
     </div>
   }
 
-  <div class="mt-2 border-t border-surface-border pt-2">
+  <div class="border-0 border-t border-solid border-zinc-200 p-1.5">
     <button
-      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-[1.5] font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-[16px] wide:min-h-10"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-[1.5] font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-[16px] max-wide:hover:bg-zinc-300"
       type="button"
       (click)="openSettings()"
     >
-      <i class="pi pi-cog" aria-hidden="true"></i>個人設定
+      <i class="pi pi-cog text-zinc-600" aria-hidden="true"></i>個人設定
+      <small class="ml-auto text-sm font-normal text-zinc-500">{{ settingsHint() }}</small>
     </button>
     <button
-      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-[1.5] font-medium text-error-700 hover:bg-error-100 max-wide:min-h-12 max-wide:text-[16px] wide:min-h-10"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-[1.5] font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-[16px] max-wide:hover:bg-zinc-300"
+      type="button"
+      (click)="openSettings('login')"
+    >
+      <i class="pi pi-link text-zinc-600" aria-hidden="true"></i>登入方式
+      @if (loginHint(); as hint) {
+        <small class="ml-auto text-sm font-normal text-zinc-500" data-testid="shell-login-hint">{{
+          hint
+        }}</small>
+      }
+    </button>
+    <button
+      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-[1.5] font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-[16px] max-wide:hover:bg-zinc-300"
       type="button"
       (click)="signOut()"
     >
-      <i class="pi pi-sign-out" aria-hidden="true"></i>登出
+      <i class="pi pi-sign-out text-zinc-600" aria-hidden="true"></i>登出
     </button>
+  </div>
+
+  <!-- 底部：機構名（自架的客戶看得到自己的名字）＋「登出所有裝置」退成小字（手機遺失時用，保留確認框） -->
+  <div
+    class="flex min-h-11 items-center justify-between gap-3 border-0 border-t border-solid border-zinc-200 px-4 text-sm text-zinc-500"
+  >
+    <span class="min-w-0 truncate" data-testid="shell-org-name">{{ orgName() }}</span>
     <button
-      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-[1.5] font-medium text-error-700 hover:bg-error-100 max-wide:min-h-12 max-wide:text-[16px] wide:min-h-10"
       type="button"
+      class="-mr-2 min-h-11 shrink-0 cursor-pointer rounded-sm border-0 bg-transparent px-2 text-sm font-semibold text-zinc-900 hover:bg-zinc-100 wide:min-h-8"
       (click)="confirmSignOutEverywhere()"
     >
-      <i class="pi pi-mobile" aria-hidden="true"></i>登出所有裝置
+      登出所有裝置
     </button>
   </div>
 </div>

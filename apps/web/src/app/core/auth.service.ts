@@ -54,6 +54,8 @@ interface MeResponse {
   permissions: string[];
   /** 被指派的分校（#1607）；只拿來挑頂欄預設分校，不是權限。舊版 API 沒有這欄 */
   assignedCampusIds?: string[];
+  /** 機構名（頭像選單底部，擁有者 12-12） */
+  orgName?: string | null;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -72,6 +74,7 @@ export class AuthService {
   private readonly _profile = signal<Profile | null>(null);
   private readonly _roles = signal<UserRole[]>([]);
   private readonly _permissions = signal<string[]>([]);
+  private readonly _orgName = signal<string | null>(null);
   private readonly _activeRole = signal<UserRole | null>(null);
   private readonly _loading = signal(true);
   private readonly _connectionError = signal(false);
@@ -81,6 +84,8 @@ export class AuthService {
   readonly profile = this._profile.asReadonly();
   readonly roles = this._roles.asReadonly();
   readonly permissions = this._permissions.asReadonly();
+  /** 機構名（`/api/me` 帶的；三個身分都有，家長讀不到 `/api/org`） */
+  readonly orgName = this._orgName.asReadonly();
   readonly activeRole = this._activeRole.asReadonly();
   readonly loading = this._loading.asReadonly();
   readonly isAuthenticated = computed(() => !!this._user());
@@ -179,6 +184,7 @@ export class AuthService {
       });
       this._roles.set(me.roles);
       this._permissions.set(me.permissions);
+      this._orgName.set(me.orgName ?? null);
       this.campusCtx.setAssigned(me.assignedCampusIds ?? []);
       this.applyDefaultCampus(me.roles);
 

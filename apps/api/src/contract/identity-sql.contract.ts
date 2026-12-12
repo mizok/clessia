@@ -6,6 +6,7 @@ import {
   IDENTITY_SQL,
   loadIdentityViaSql,
   loadMeExtrasViaSql,
+  loadOrgName,
   loadNickname,
   type IdentityRows,
 } from '../lib/identity-sql';
@@ -87,12 +88,15 @@ run('身分 SQL 對真 Postgres（Hyperdrive A）', () => {
     expect(users.length).toBeGreaterThan(0);
     for (const { user_id, org_id } of users) {
       const viaSql = await loadMeExtrasViaSql(pool, user_id, org_id);
-      const [u, nickname] = await Promise.all([
+      const [u, nickname, orgName] = await Promise.all([
         supabase.from('ba_user').select('name, email, phone').eq('id', user_id).single(),
         // #1665：REST 那條的暱稱規則（沒有 staff 列也是 null，跟 SQL 子查詢一致）
         loadNickname(supabase, user_id, org_id),
+        loadOrgName(supabase, org_id),
       ]);
-      expect(viaSql, user_id).toEqual({ baUser: u.data, nickname });
+      // 確認比到的是真的機構名，不是兩邊都 null
+      expect(orgName, user_id).toBeTruthy();
+      expect(viaSql, user_id).toEqual({ baUser: u.data, nickname, orgName });
     }
   });
 

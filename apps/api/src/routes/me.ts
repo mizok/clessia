@@ -2,7 +2,12 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { resolveDisplayName, updateDisplayName } from '../lib/display-name';
 import { getAuth } from '../lib/get-auth';
-import { loadMeExtrasViaSql, loadNickname, type MeExtras } from '../lib/identity-sql';
+import {
+  loadMeExtrasViaSql,
+  loadNickname,
+  loadOrgName,
+  type MeExtras,
+} from '../lib/identity-sql';
 import childrenRoute from './parent/children';
 import attendanceRoute from './parent/attendance';
 import gradesRoute from './parent/grades';
@@ -41,6 +46,8 @@ const MeResponseSchema = z
     permissions: z.array(z.string()),
     /** 被指派的分校（`staff_campuses`）。**只給前端挑預設分校**，範圍仍由後端 campusScope 判（c1） */
     assignedCampusIds: z.array(z.string()),
+    /** 機構名（頭像選單底部，擁有者 12-12）；三個身分都要，家長讀不到 `/api/org` */
+    orgName: z.string().nullable(),
   })
   .openapi('MeResponse');
 
@@ -120,16 +127,18 @@ app.openapi(
     // 先走 SQL（Hyperdrive，一次往返），失敗或形狀不對就走原本的兩支 REST（見 lib/identity-sql.ts）
     const auth = getAuth(c);
     const viaRest = async (): Promise<MeExtras> => {
-      const [u, nickname] = await Promise.all([
+      const [u, nickname, orgName] = await Promise.all([
         supabase.from('ba_user').select('name, email, phone').eq('id', userId).single(),
         staff ? loadNickname(supabase, userId, orgId) : null,
+        loadOrgName(supabase, orgId),
       ]);
       return {
         baUser: u.data as MeExtras['baUser'],
         nickname,
+        orgName,
       };
     };
-    const { baUser, nickname }: MeExtras =
+    const { baUser, nickname, orgName }: MeExtras =
       (auth.pool ? await loadMeExtrasViaSql(auth.pool, userId, orgId) : null) ?? (await viaRest());
 
     return c.json(
@@ -151,6 +160,7 @@ app.openapi(
         roles: c.get('allRoles'),
         permissions: c.get('allPermissions'),
         assignedCampusIds,
+        orgName,
       },
       200,
     );
@@ -279,6 +289,7 @@ app.openapi(
         ),
         // 改個人資料動不到分校指派，沿用 middleware 那份
         assignedCampusIds: c.get('selfRows').assignedCampusIds,
+        orgName: await loadOrgName(supabase, orgId),
       },
       200,
     );

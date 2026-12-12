@@ -23,6 +23,7 @@ const ME = {
   birthday: null,
   roles: ['admin'],
   permissions: ['*'],
+  orgName: '晨曦文理補習班',
 };
 
 const ME_URL = `${environment.apiUrl}/api/me`;
@@ -114,6 +115,7 @@ describe('AuthService 開站', () => {
     expect(service.profile()?.display_name).toBe('王主任');
     expect(service.roles()).toEqual(['admin']);
     expect(service.permissions()).toEqual(['*']);
+    expect(service.orgName()).toBe('晨曦文理補習班');
     expect(service.activeRole()).toBe('admin');
     expect(service.loading()).toBe(false);
 
