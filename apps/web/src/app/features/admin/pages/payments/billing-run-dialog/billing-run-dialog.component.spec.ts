@@ -185,7 +185,7 @@ describe('BillingRunDialogComponent', () => {
   /** ①②的段標題（空段不畫） */
   const groupTitles = () =>
     [...el.querySelectorAll('[data-testid="run-group"]')].map((n) => n.textContent?.trim());
-  /** ③摺疊（已開過）裡的列 */
+  /** ③摺疊（沒東西要開）裡的列 */
   const openedRows = () => [...el.querySelectorAll('[data-testid="run-opened-row"]')].map(words);
   const openedFold = () => el.querySelector<HTMLDetailsElement>('[data-testid="run-opened"]');
   const advancedRows = () =>
@@ -270,7 +270,7 @@ describe('BillingRunDialogComponent', () => {
     expect(runButton()?.textContent?.trim()).toBe('開 20 張帳單');
   });
 
-  describe('要開哪一筆（提案 B，擁有者 12-12：①還沒開 ②開過了又有新報名 ③已開過收進摺疊）', () => {
+  describe('要開哪一筆（提案 B，擁有者 12-12：①還沒開 ②開過了又有新報名 ③沒東西要開收進摺疊）', () => {
     it('只一筆能開：仍出一列、已選、再點也不會取消；已開過的收進摺疊', async () => {
       await create({ '2026-12': opened, p27: preview({ students: 20 }) }, {}, result, [TERM]);
       expect(el.querySelector('legend')?.textContent?.trim()).toBe('要開哪一筆');
@@ -285,11 +285,11 @@ describe('BillingRunDialogComponent', () => {
       expect(el.querySelector('[data-testid="run-target"]')).toBeNull();
     });
 
-    it('已開過的：摺疊預設收起、標題寫「已開過（N）」、列尾「已開過 N 位」、裡面沒有 radio', async () => {
+    it('已開過的：摺疊預設收起、標題寫「沒東西要開（N）」、列尾「已開過 N 位」、裡面沒有 radio', async () => {
       await create({ '2026-12': opened, p27: preview({ students: 20 }) }, {}, result, [TERM]);
       const fold = openedFold()!;
       expect(fold.open).toBe(false);
-      expect(fold.querySelector('summary')?.textContent?.trim()).toBe('已開過（1）');
+      expect(fold.querySelector('summary')?.textContent?.trim()).toBe('沒東西要開（1）');
       expect(openedRows()).toEqual(['12 月 · 月繳學費＋餐費 已開過 24 位']);
       expect(fold.querySelectorAll('input').length).toBe(0);
     });

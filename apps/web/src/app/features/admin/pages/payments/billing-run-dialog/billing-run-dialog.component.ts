@@ -35,7 +35,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
  *
  * 候選（`runChoices`）由帳務頁連預覽一起傳進來（#3017），分三段（提案 B，擁有者 12-12）：
  * ①「還沒開」②「開過了，又有新報名」（列尾「已開過 N 位 · 補開 M 位」）都有 radio、都算能開，預選其中最早到期；
- * ③「已開過（N）」收進預設收起的摺疊、灰字、沒有 radio（只是狀態，不是選項）。都開過寫「這個月都開過了」。
+ * ③「沒東西要開（N）」（已開過或沒人報名）收進預設收起的摺疊、灰字、沒有 radio（只是狀態，不是選項）。都開過寫「這個月都開過了」。
  * 候選沒齊（頁面還在讀）整塊骨架、主鈕停用，齊了一次整份換上 —— 不會先畫一列再補。
  * 「進階：其他月份或期…」只留清單外的（期依期制分組）。
  * 儀表板／帳務頁待開單帶 `{ mode: 'period', periodId }` 進來也會預選那一期（#1293）。
@@ -245,7 +245,7 @@ export class BillingRunDialogComponent {
       { title: '開過了，又有新報名', items: this.topUp() },
     ].filter((g) => g.items.length > 0),
   );
-  /** ③已開過：沒有要開的，摺疊裡只看狀態、不能選 */
+  /** ③沒東西要開（已開過或沒人報名）：摺疊裡只看狀態、不能選 */
   protected readonly done = computed(() => this.listed().filter((c) => !hasPending(c.preview)));
 
   /** 選的那一筆；都開過了沒有（主鈕停用、寫「這個月都開過了」） */

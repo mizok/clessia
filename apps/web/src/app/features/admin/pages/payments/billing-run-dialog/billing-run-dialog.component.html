@@ -54,7 +54,7 @@
       }
     </div>
   } @else {
-    <!-- #3017：候選由頁面傳入。提案 B（擁有者 12-12）：①還沒開 ②開過了又有新報名 有 radio；③已開過收進摺疊；進階只留清單外的 -->
+    <!-- #3017：候選由頁面傳入。提案 B（擁有者 12-12）：①還沒開 ②開過了又有新報名 有 radio；③沒東西要開收進摺疊；進階只留清單外的 -->
     @if (candidatesLoading()) {
       <!-- 頁面還在讀候選：radio 與預覽整塊骨架，齊了一次整份換上（不先畫一列再補） -->
       <div class="flex flex-col gap-4" data-testid="run-loading">
@@ -93,9 +93,11 @@
           <p class="m-0 text-base text-zinc-900" data-testid="run-target">{{ line }}</p>
         }
         @if (done().length > 0) {
-          <!-- ③已開過：只是狀態不是選項，沒有 radio、預設收起（提案 B，擁有者 12-12） -->
+          <!-- ③沒東西要開（已開過或沒人報名）：只是狀態不是選項，沒有 radio、預設收起（提案 B，擁有者 12-12） -->
           <details class="text-sm text-zinc-600" data-testid="run-opened">
-            <summary class="min-h-11 cursor-pointer py-2">已開過（{{ done().length }}）</summary>
+            <summary class="min-h-11 cursor-pointer py-2">
+              沒東西要開（{{ done().length }}）
+            </summary>
             <ul class="m-0 flex list-none flex-col gap-2 p-0">
               @for (choice of done(); track choice.key) {
                 <li
