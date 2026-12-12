@@ -276,11 +276,11 @@
                               (change)="toggleCourseSelection(group)"
                             />
                             <i
-                              class="pi pi-check pointer-events-none absolute text-[10px] text-white opacity-0 peer-checked:opacity-100"
+                              class="pi pi-check pointer-events-none absolute bg-zinc-900 text-[10px] text-white opacity-0 peer-checked:opacity-100"
                               aria-hidden="true"
                             ></i>
                             <i
-                              class="pi pi-minus pointer-events-none absolute text-[10px] text-white opacity-0 peer-indeterminate:opacity-100"
+                              class="pi pi-minus pointer-events-none absolute bg-zinc-900 text-[10px] text-white opacity-0 peer-indeterminate:opacity-100"
                               aria-hidden="true"
                             ></i>
                           </label>
@@ -487,7 +487,7 @@
       <div class="grid grid-cols-3 gap-2 wide:flex wide:gap-1.5">
         <button
           type="button"
-          class="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-zinc-800 wide:h-[34px]"
+          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-zinc-800"
           [disabled]="selectedInactiveCount() === 0"
           (click)="batchActivate()"
         >
@@ -495,7 +495,7 @@
         </button>
         <button
           type="button"
-          class="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-zinc-800 wide:h-[34px]"
+          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-zinc-800"
           [disabled]="selectedActiveCount() === 0"
           (click)="batchDeactivate()"
         >
@@ -503,7 +503,7 @@
         </button>
         <button
           type="button"
-          class="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-error-100 hover:bg-zinc-700 wide:h-[34px]"
+          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-error-100 hover:bg-zinc-700"
           (click)="batchDelete()"
         >
           <i class="pi pi-trash text-sm" aria-hidden="true"></i>刪除
@@ -511,7 +511,7 @@
       </div>
       <button
         type="button"
-        class="hidden size-[34px] cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-400 hover:text-white wide:ml-1.5 wide:grid"
+        class="hidden size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-400 hover:text-white wide:grid"
         aria-label="取消勾選"
         (click)="clearSelection()"
       >
