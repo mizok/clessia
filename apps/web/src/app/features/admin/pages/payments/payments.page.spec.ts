@@ -1694,7 +1694,7 @@ describe('PaymentsPage', () => {
       billingRuns.preview.mockImplementation(((...args: unknown[]) =>
         args[1] === 'c1' ? of(due as never) : of(none as never)) as never);
       await pick('c1');
-      expect(component['pendingRuns']()).toBeGreaterThan(0);
+      expect(component['pendingRunNames']()?.length ?? null).toBeGreaterThan(0);
 
       // 換到 c2、還沒回來：不是 c1 的數字
       const slowC2 = new Subject<never>();
@@ -1702,7 +1702,7 @@ describe('PaymentsPage', () => {
         args[1] === 'c2' ? slowC2 : of(none as never)) as never);
       invoices.summary.mockReturnValue(NEVER);
       await pick('c2');
-      expect(component['pendingRuns']()).toBeNull();
+      expect(component['pendingRunNames']()?.length ?? null).toBeNull();
 
       // 再換回 c1（慢）又馬上換到 c2（快）：c1 晚到不能蓋掉 c2
       const slowC1 = new Subject<never>();
@@ -1710,11 +1710,11 @@ describe('PaymentsPage', () => {
         args[1] === 'c1' ? slowC1 : of(none as never)) as never);
       await pick('c1');
       await pick('c2');
-      expect(component['pendingRuns']()).toBe(0);
+      expect(component['pendingRunNames']()?.length ?? null).toBe(0);
       expect(slowC1.observed).toBe(false);
       slowC1.next(due as never);
       slowC1.complete();
-      expect(component['pendingRuns']()).toBe(0);
+      expect(component['pendingRunNames']()?.length ?? null).toBe(0);
     });
 
     // #2924 A19：搜別分校的帳單編號落空 —— 兩間以上分校時講出只找了哪一間
@@ -1989,20 +1989,20 @@ describe('PaymentsPage', () => {
     // #1903：工具列控制項全部同高（tbar-control：手機 44／桌機 40），不再各自寫 h-9／size-11
     it('工具列：開帳單＝橘底 13px 粗、高度 tbar-control；匯出＝白底框 zinc-300、方鈕 tbar-control-square；操作紀錄＝同框、高 tbar-control、帶字（#2651 H10）', () => {
       const create = el().querySelector<HTMLElement>('[data-testid="open-billing-run"]')!;
-      // #2621 C-47：手機也在工具列（方鈕、字給讀屏），桌機照稿帶字
+      // 擁有者 12-11：手機也寫字（佔整列），桌機照稿帶字
       has(
         create,
         'bg-accent-vivid',
         'border-accent-vivid',
         'text-md',
         'font-semibold',
-        'tbar-control-square',
+        'tbar-control',
         'inline-flex',
+        'w-full',
         'wide:w-auto',
-        'wide:px-4',
+        'px-4',
       );
       expect(create.className).not.toMatch(/(^|\s)hidden(\s|$)/);
-      expect(create.querySelector('span')!.className).toContain('max-wide:sr-only');
       for (const [label, height] of [
         ['匯出', 'tbar-control-square'],
         ['操作紀錄', 'tbar-control'],
@@ -2534,8 +2534,12 @@ describe('PaymentsPage', () => {
   // 開帳入口搬家（12-07）：開帳在帳務頁工具列；擁有者 12-10 改名「開 12 月的帳單」「手動開一張」（易用性第 2 線）
   describe('開帳單', () => {
     const toolbarLabels = () =>
-      Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('app-page-actions button'))
-        .map((b) => b.getAttribute('title'))
+      Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll(
+          '[data-testid="open-billing-run"], app-page-actions button',
+        ),
+      )
+        .map((b) => b.getAttribute('title') ?? b.textContent?.trim())
         .filter(Boolean);
     const runButton = () =>
       (fixture.nativeElement as HTMLElement).querySelector('[data-testid="open-billing-run"]')!;
@@ -2591,12 +2595,22 @@ describe('PaymentsPage', () => {
         (component as unknown as { loadPendingRuns: () => void }).loadPendingRuns();
         fixture.detectChanges();
       };
-      const label = () => runButton().getAttribute('title');
-      const badge = () => runButton().querySelector('[aria-hidden="true"].tabular-nums');
+      const label = () => runButton().textContent?.trim();
+      /**
+       * 手機（390）看到的字＝桌機那一句（擁有者 12-11：不要只剩圖示＋數字）：同一個元素、
+       * 沒有只在一種寬度藏起來的字、沒有數字徽章
+       */
+      const sameOnMobile = () => {
+        const hidden = runButton().querySelectorAll('[class*="sr-only"], [class*="wide:hidden"]');
+        expect(hidden.length).toBe(0);
+        expect(runButton().querySelector('.tabular-nums')).toBeNull();
+        expect(label()).toBe(component['runTitle']());
+      };
 
-      it('只一筆要開：寫它的名字（月）', () => {
+      it('只一筆要開：寫它的名字（月），手機同一句', () => {
         load([thisMonth()]);
         expect(label()).toBe(`開 ${name()}的帳單`);
+        sameOnMobile();
       });
 
       it('只一筆要開：寫它的名字（期）——不會寫成這個月', () => {
@@ -2604,16 +2618,16 @@ describe('PaymentsPage', () => {
         expect(label()).toBe('開 2027 年 1–5 月期的帳單');
       });
 
-      it('兩筆以上：「開帳單（N 筆要開）」，手機方鈕上的數字同 N', () => {
+      it('兩筆以上：「開帳單（N 筆要開）」，手機同一句', () => {
         load([thisMonth(), 'p27']);
         expect(label()).toBe('開帳單（2 筆要開）');
-        expect(badge()?.textContent?.trim()).toBe('2');
+        sameOnMobile();
       });
 
-      it('都開過了：「開帳單」，沒有數字', () => {
+      it('都開過了：「開帳單」，手機同一句', () => {
         load([]);
         expect(label()).toBe('開帳單');
-        expect(badge()).toBeNull();
+        sameOnMobile();
       });
 
       it('本月與前兩個月都問、帶頂欄分校；清單外（已結束）的期不問', () => {

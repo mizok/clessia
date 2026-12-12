@@ -77,29 +77,21 @@
         (click)="filterPanel.toggle($event)"
         controls="payments-filters"
       />
-      <!-- 手機：搜尋獨佔第一列（D7），開帳單／手動開一張／匯出／操作紀錄跟「篩選」同在第二列右邊 -->
-      <app-page-actions class="order-2 ml-auto wide:order-3">
-        <!-- A6 `.btn--cta` 13px/600、padding 0 16；高度走 tbar-control（#1903）。
-             #2621 C-47：手機不再有底部托盤（它蓋住最後一列的「收款」），這顆在手機縮成方鈕留在工具列。
-             開帳入口搬家（12-07）：主鈕字跟對話框同一份候選（#3013）：一筆寫名字、多筆「開帳單（N 筆要開）」、都開過「開帳單」；次鈕「手動開一張」 -->
-        <button
-          type="button"
-          class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid text-md leading-[1.5] font-semibold text-zinc-900 hover:bg-accent-vivid-2 wide:w-auto wide:px-4"
-          [title]="runTitle()"
-          data-testid="open-billing-run"
-          (click)="openBillingRun()"
-        >
-          <i class="pi pi-receipt" aria-hidden="true"></i
-          ><span class="max-wide:sr-only">{{ runTitle() }}</span>
-          <!-- 手機方鈕看不到字，留數字；桌機字裡已寫名字或筆數（#3013），不重複。字（sr-only）已念過，數字不再念 -->
-          @if (pendingRuns(); as n) {
-            <span
-              class="inline-grid min-w-5 place-items-center rounded-full bg-zinc-900 px-1.5 text-xs leading-5 font-semibold text-white tabular-nums wide:hidden"
-              aria-hidden="true"
-              >{{ n }}</span
-            >
-          }
-        </button>
+      <!-- 手機：搜尋獨佔第一列（D7），手動開一張／匯出／操作紀錄跟「篩選」同在第二列右邊；開帳單自己佔第三整列。
+           A6 `.btn--cta` 13px/600、padding 0 16；高度走 tbar-control（#1903）。
+           主鈕字跟對話框同一份候選（#3013）：一筆寫名字、多筆「開帳單（N 筆要開）」、都開過「開帳單」。
+           手機也寫同一句（擁有者 12-11：不要只剩圖示＋數字），放不下第二列所以獨佔一列；桌機在 page-actions 前面，
+           `wide:-mr-2` 把外層 gap-4 收回 page-actions 裡的 gap-2，跟次鈕的間距不變 -->
+      <button
+        type="button"
+        class="tbar-control order-3 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:bg-accent-vivid-2 wide:-mr-2 wide:ml-auto wide:w-auto"
+        data-testid="open-billing-run"
+        (click)="openBillingRun()"
+      >
+        <i class="pi pi-receipt" aria-hidden="true"></i><span>{{ runTitle() }}</span>
+      </button>
+      <app-page-actions class="order-2 ml-auto wide:order-3 wide:ml-0">
+        <!-- #2621 C-47：手機不再有底部托盤（它蓋住最後一列的「收款」）。次鈕「手動開一張」 -->
         <button
           type="button"
           class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-md leading-[1.5] font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:w-auto wide:px-4"

@@ -1355,10 +1355,8 @@ export class PaymentsPage implements OnInit {
       ? byDue(all.filter((c) => hasPending(c.preview))).map((c) => c.name)
       : null;
   });
-  /** 手機方鈕上的數字（桌機字裡已經寫了筆數） */
-  protected readonly pendingRuns = computed(() => this.pendingRunNames()?.length ?? null);
   /**
-   * 工具列鈕、空狀態鈕（#3013，擁有者 12-11：跟對話框同一份候選）：只一筆「開 12 月的帳單」／「開〔期名〕的帳單」，
+   * 工具列鈕（手機桌機同一句，擁有者 12-11）、空狀態鈕（#3013，擁有者 12-11：跟對話框同一份候選）：只一筆「開 12 月的帳單」／「開〔期名〕的帳單」，
    * 兩筆以上「開帳單（N 筆要開）」、都開過或讀不到「開帳單」
    */
   protected readonly runTitle = computed(() => runButtonLabel(this.pendingRunNames() ?? []));
