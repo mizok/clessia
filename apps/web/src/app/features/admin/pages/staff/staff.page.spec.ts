@@ -1200,7 +1200,7 @@ describe('StaffPage', () => {
       respond([person('t', {})]);
       const row = root().querySelector('[data-staff="t"]')!;
       expect(row.textContent).toContain('數學');
-      expect(row.textContent).toContain('啟用中');
+      expect(row.querySelector('app-status-pill')!.textContent!.trim()).toBe('啟用');
       expect(row.textContent).toContain('0912-345-678');
       expect(row.querySelector('a[href^="tel:"]')).toBeNull();
     });

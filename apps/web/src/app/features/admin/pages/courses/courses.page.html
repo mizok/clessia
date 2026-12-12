@@ -331,11 +331,9 @@
                           個班{{ openClassSuffix(group) }}</span
                         >
                       }
-                      <span class="mt-0.5 block wide:hidden"
-                        >狀態：<b class="font-semibold text-zinc-900">{{
-                          group.course.isActive ? '啟用' : '停用'
-                        }}</b></span
-                      >
+                      <span class="mt-1 flex wide:hidden"
+                        ><app-status-pill [active]="group.course.isActive"
+                      /></span>
                     </span>
                     <span class="hidden text-md text-zinc-600 tabular-nums wide:inline">
                       @if (!classesFailed()) {
@@ -343,13 +341,9 @@
                         個班{{ openClassSuffix(group) }}
                       }
                     </span>
-                    <span
-                      class="hidden text-md wide:inline"
-                      [class.font-semibold]="group.course.isActive"
-                      [class.text-zinc-700]="group.course.isActive"
-                      [class.text-zinc-600]="!group.course.isActive"
-                      >{{ group.course.isActive ? '啟用' : '停用' }}</span
-                    >
+                    <span class="hidden wide:inline-flex"
+                      ><app-status-pill [active]="group.course.isActive"
+                    /></span>
                     <div
                       class="col-start-2 row-span-2 row-start-1 flex items-center gap-1 wide:col-start-5 wide:row-span-1"
                     >

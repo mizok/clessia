@@ -72,6 +72,7 @@ import {
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { PeriodTimelineComponent } from './period-timeline/period-timeline.component';
+import { StatusPillComponent } from '../../../../shared/components/status/status-pill/status-pill.component';
 
 /** 說明區收合狀態（易用性第 2 線②）：存每台瀏覽器，讀寫包 try/catch（同 campus-context） */
 const GUIDE_KEY = 'clessia.feeTemplates.guideCollapsed';
@@ -90,6 +91,7 @@ const GUIDE_KEY = 'clessia.feeTemplates.guideCollapsed';
   selector: 'app-admin-fee-templates',
   standalone: true,
   imports: [
+    StatusPillComponent,
     DialogFrameComponent,
     AuditLogButtonComponent,
     RouterLink,

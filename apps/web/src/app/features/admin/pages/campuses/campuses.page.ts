@@ -40,6 +40,7 @@ import {
   type PageAction,
 } from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { StatusPillComponent } from '../../../../shared/components/status/status-pill/status-pill.component';
 
 const MODE: Record<AttendanceMode, string> = { per_session: '隨堂點名', daily_checkin: '日到班' };
 
@@ -47,6 +48,7 @@ const MODE: Record<AttendanceMode, string> = { per_session: '隨堂點名', dail
   selector: 'app-campuses',
   standalone: true,
   imports: [
+    StatusPillComponent,
     RouterLink,
     AuditLogButtonComponent,
     TextSwapDirective,

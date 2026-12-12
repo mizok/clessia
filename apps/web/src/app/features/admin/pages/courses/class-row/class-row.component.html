@@ -62,7 +62,7 @@
       <span class="text-sm font-semibold text-zinc-600">已結束</span>
     } @else {
       @if (!cls().isActive) {
-        <span class="text-sm font-semibold text-zinc-600">已停用</span>
+        <app-status-pill [active]="false" />
       }
       <!-- #1665 Q5：讓人知道為什麼公開頁上找不到它 -->
       @if (cls().isPublicEnrollment === false) {

@@ -101,6 +101,7 @@ import {
   type PageAction,
 } from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { StatusPillComponent } from '../../../../shared/components/status/status-pill/status-pill.component';
 
 type StudentStatusFilter = 'active' | 'inactive' | 'all';
 
@@ -114,6 +115,7 @@ const STATUS_TO_IS_ACTIVE: Record<StudentStatusFilter, boolean | undefined> = {
   selector: 'app-students',
   standalone: true,
   imports: [
+    StatusPillComponent,
     CampusChipsComponent,
     TextSwapDirective,
     SkeletonComponent,
