@@ -88,9 +88,13 @@
 
 <!-- 手機底部留白＝托盤高（②） -->
 <div class="page-wrap flex flex-col gap-10 pt-6 pb-28 wide:gap-12 wide:pt-8 wide:pb-32">
+  <!--
+    #3047 登記請假：手機全高 sheet —— 頂到頂欄（48）下 12px、底到鍵盤上緣，方角＋上緣 1px 線（單邊 border 不配圓角），
+    220ms 從底滑上；標頭固定、內容捲、送出列固定在底（殼的 sticky footer）。桌機 560 寬、圓角 8
+  -->
   <dialog
     #phoneLeaveDialog
-    class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(var(--dlg-w-md),calc(100%-32px))] rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] outline-none backdrop:bg-[rgb(26_22_20/40%)] max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:m-0 max-wide:max-h-[calc(100%-24px)] max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:rounded-t-xl max-wide:bg-(--sheet-bg)"
+    class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(560px,calc(100%-32px))] rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] outline-none backdrop:bg-[rgb(26_22_20/40%)] max-wide:inset-x-0 max-wide:top-[calc(env(safe-area-inset-top,0px)+60px)] max-wide:bottom-[var(--keyboard-inset,0px)] max-wide:m-0 max-wide:h-auto max-wide:max-h-none max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:border-t max-wide:border-solid max-wide:border-zinc-200 max-wide:bg-(--sheet-bg) max-wide:[--motion-sheet-enter:0.22s]"
     role="dialog"
     data-testid="phone-leave-dialog"
     (close)="closePhoneLeave()"
@@ -98,6 +102,7 @@
     @if (phoneLeaveOpen()) {
       <app-phone-leave
         id="dashboard-phone-leave"
+        class="max-wide:h-full max-wide:[&_app-dialog-frame]:h-full max-wide:[&_.dialog-frame]:flex max-wide:[&_.dialog-frame]:min-h-full max-wide:[&_.dialog-frame]:flex-col max-wide:[&_.dialog-frame\_\_body]:flex-1 [&_.dialog-header-inline]:sticky [&_.dialog-header-inline]:top-0 [&_.dialog-header-inline]:z-[2] [&_.dialog-header-inline]:bg-(--sheet-bg)"
         [rosterAvailable]="!isDaily() && canOperate()"
         [presetStudentId]="phoneLeaveStudentId()"
         (completed)="leaveCompleted($event)"
@@ -357,7 +362,23 @@
                 {{ message }}
               </p>
             }
-            @for (row of missingRows(); track row.student.studentId) {
+            @if (missingTabs().length > 0) {
+              <!-- #3046 分堂：≥2 堂才出，預設第一個 -->
+              <p-tabs
+                class="mt-2 block"
+                [value]="activeTab(missingTabs(), missingTab())"
+                (valueChange)="pickTab(missingTab, $event)"
+              >
+                <p-tablist>
+                  @for (tab of missingTabs(); track tab.key) {
+                    <p-tab [value]="tab.key" class="tabular-nums" data-testid="missing-tab"
+                      >{{ tab.label }}（{{ tab.count }}）</p-tab
+                    >
+                  }
+                </p-tablist>
+              </p-tabs>
+            }
+            @for (row of visibleMissingRows(); track row.student.studentId) {
               <article
                 [style.view-transition-name]="'missing-' + row.student.studentId"
                 class="vt-row grid gap-x-8 gap-y-1 border-b border-surface-border py-5 wide:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)_auto] wide:items-center wide:gap-y-2 wide:py-6"
@@ -372,14 +393,21 @@
                   >{{ row.student.studentName }}</a
                 >
                 <div>
+                  <!-- #3046：有分堂 tab 時堂名跟 tab 重複，不印 -->
+                  @if (missingTabs().length === 0) {
+                    <p
+                      class="m-0 text-base font-semibold tabular-nums wide:text-lg"
+                      [class.text-zinc-600]="row.done !== null"
+                      data-testid="call-when"
+                    >
+                      {{ row.student.firstSession?.startTime }}
+                      {{ row.student.firstSession?.className }}
+                    </p>
+                  }
                   <p
-                    class="m-0 text-base font-semibold tabular-nums wide:text-lg"
-                    [class.text-zinc-600]="row.done !== null"
+                    class="mt-2 mb-0 text-sm leading-[1.4] font-semibold first:mt-0"
+                    data-testid="call-why"
                   >
-                    {{ row.student.firstSession?.startTime }}
-                    {{ row.student.firstSession?.className }}
-                  </p>
-                  <p class="mt-2 mb-0 text-sm leading-[1.4] font-semibold" data-testid="call-why">
                     @if (row.done; as done) {
                       <span
                         [class.text-success-600]="!done.startsWith('已登記請假')"
@@ -414,48 +442,44 @@
                 </div>
                 <!-- 處理過：整組收掉（連點第二下不落到下一位，#2314） -->
                 @if (row.done === null) {
+                  <!--
+                    #3046：打電話就記一筆聯絡；手機撥號整寬、次要兩顆等寬並排，已聯絡寫在撥號下一行小字。
+                    桌機一列：打電話、登記請假、櫃台代刷到班，已聯絡在列尾
+                  -->
                   <div
-                    class="mt-3 flex flex-wrap items-center gap-2 wide:mt-0"
+                    class="mt-3 grid grid-cols-2 gap-2 wide:mt-0 wide:flex wide:flex-wrap wide:items-center wide:justify-end"
                     data-testid="call-actions"
                   >
                     @if (row.parent?.phone; as phone) {
-                      <!-- 手機：撥過之後撥號換成「記下已聯絡」；已聯絡時撥號回來。桌機：已聯絡時換成灰字 -->
                       <a
-                        class="h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-accent-vivid px-4 text-base font-semibold whitespace-nowrap text-zinc-900 no-underline hover:bg-accent-vivid-2 max-wide:w-full wide:h-9 wide:text-md"
-                        [class]="dialClass(row)"
+                        class="col-span-2 inline-flex min-h-11 cursor-pointer flex-col items-center justify-center rounded-md border border-transparent bg-accent-vivid px-4 py-1 font-semibold text-zinc-900 no-underline hover:bg-accent-vivid-2 wide:h-9 wide:min-h-0 wide:flex-row wide:gap-1.5 wide:py-0 wide:text-md"
                         data-testid="call-action"
                         [href]="'tel:' + phone"
-                        (click)="dial(row.student.studentId)"
+                        (click)="dial(row.student, row.contactedAt)"
                       >
-                        <i class="pi pi-phone text-lg" aria-hidden="true"></i>
-                        <span class="hidden wide:inline">打電話</span>
-                        <span class="tabular-nums wide:hidden"
-                          >打給{{ parentLabel(row.parent) }} {{ phone }}</span
+                        <span class="hidden items-center gap-1.5 wide:inline-flex"
+                          ><i class="pi pi-phone text-lg" aria-hidden="true"></i>打電話</span
                         >
+                        <span class="inline-flex items-center gap-1.5 text-base wide:hidden"
+                          ><i class="pi pi-phone text-lg" aria-hidden="true"></i>打給
+                          {{ parentLabel(row.parent) }}</span
+                        >
+                        <span class="text-xs leading-tight tabular-nums wide:hidden">{{
+                          phone
+                        }}</span>
                       </a>
                     }
                     @if (row.contactedAt; as at) {
                       <span
-                        class="inline-flex min-h-11 items-center text-md font-semibold text-zinc-600"
+                        class="col-span-2 text-sm font-semibold text-zinc-600 tabular-nums wide:order-last wide:w-0 wide:min-w-full wide:basis-full wide:text-right whitespace-nowrap"
                         data-testid="contacted"
                         >已聯絡 {{ at }}</span
                       >
-                    } @else if (canRecordContact()) {
-                      <button
-                        type="button"
-                        class="h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:inline-flex wide:h-9 wide:text-md"
-                        [class]="recordClass(row)"
-                        data-testid="record-contact"
-                        [attr.aria-disabled]="boardBusy() !== null"
-                        (click)="recordCall(row.student)"
-                      >
-                        <i class="pi pi-check text-lg" aria-hidden="true"></i>記下已聯絡
-                      </button>
                     }
                     @if (canOperate()) {
                       <button
                         type="button"
-                        class="hidden h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex wide:h-9 wide:text-md"
+                        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9 wide:px-4 wide:text-md"
                         data-testid="leave-action"
                         (click)="openPhoneLeave(row.student.studentId)"
                       >
@@ -463,7 +487,7 @@
                       </button>
                       <button
                         type="button"
-                        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:h-9 wide:text-md"
+                        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:h-9 wide:px-4 wide:text-md"
                         data-testid="board-action"
                         [attr.aria-disabled]="boardBusy() !== null"
                         (click)="checkIn(row.student)"
@@ -490,7 +514,7 @@
         }
         <!-- D-D7：名冊 0 人、全請假時主段不畫 -->
       } @else {
-        <!-- #2758 逐堂點名：點名標缺席的人（不是「該到沒到」——那是日到班還沒刷卡）。動作只有撥號、記下已聯絡 -->
+        <!-- #2758 逐堂點名：點名標缺席的人（不是「該到沒到」——那是日到班還沒刷卡）。動作只有撥號（撥號即記聯絡，#3046） -->
         @if (absentRows().length > 0) {
           <section aria-labelledby="dashboard-absent-title" data-testid="absent-today">
             <div class="border-b border-surface-border pb-3">
@@ -512,7 +536,23 @@
                 {{ message }}
               </p>
             }
-            @for (row of absentRows(); track row.student.studentId) {
+            @if (absentTabs().length > 0) {
+              <!-- #3046 分堂：≥2 堂才出，預設第一個 -->
+              <p-tabs
+                class="mt-2 block"
+                [value]="activeTab(absentTabs(), absentTab())"
+                (valueChange)="pickTab(absentTab, $event)"
+              >
+                <p-tablist>
+                  @for (tab of absentTabs(); track tab.key) {
+                    <p-tab [value]="tab.key" class="tabular-nums" data-testid="absent-tab"
+                      >{{ tab.label }}（{{ tab.count }}）</p-tab
+                    >
+                  }
+                </p-tablist>
+              </p-tabs>
+            }
+            @for (row of visibleAbsentRows(); track row.student.studentId) {
               <article
                 class="grid gap-x-8 gap-y-1 border-b border-surface-border py-5 wide:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)_auto] wide:items-center wide:gap-y-2 wide:py-6"
                 data-testid="absent-row"
@@ -526,13 +566,20 @@
                   >{{ row.student.studentName }}</a
                 >
                 <div>
+                  <!-- #3046：有分堂 tab 時堂名跟 tab 重複，不印 -->
+                  @if (absentTabs().length === 0) {
+                    <p
+                      class="m-0 text-base font-semibold tabular-nums wide:text-lg"
+                      [class.text-zinc-600]="row.contactedAt !== null"
+                      data-testid="absent-when"
+                    >
+                      {{ row.when }}
+                    </p>
+                  }
                   <p
-                    class="m-0 text-base font-semibold tabular-nums wide:text-lg"
-                    [class.text-zinc-600]="row.contactedAt !== null"
+                    class="mt-2 mb-0 text-sm leading-[1.4] font-semibold first:mt-0"
+                    data-testid="absent-why"
                   >
-                    {{ row.when }}
-                  </p>
-                  <p class="mt-2 mb-0 text-sm leading-[1.4] font-semibold" data-testid="absent-why">
                     @if (row.contactedAt; as at) {
                       <span class="text-success-600">已聯絡 {{ at }}</span>
                     } @else {
@@ -562,11 +609,10 @@
                 <div class="mt-3 flex flex-wrap items-center gap-2 wide:mt-0">
                   @if (row.parent?.phone; as phone) {
                     <a
-                      class="h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-accent-vivid px-4 text-base font-semibold whitespace-nowrap text-zinc-900 no-underline hover:bg-accent-vivid-2 max-wide:w-full wide:h-9 wide:text-md"
-                      [class]="dialClass(row)"
+                      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-transparent bg-accent-vivid px-4 text-base font-semibold whitespace-nowrap text-zinc-900 no-underline hover:bg-accent-vivid-2 max-wide:w-full wide:h-9 wide:text-md"
                       data-testid="absent-call"
                       [href]="'tel:' + phone"
-                      (click)="dial(row.student.studentId)"
+                      (click)="dial(row.student, row.contactedAt)"
                     >
                       <i class="pi pi-phone text-lg" aria-hidden="true"></i>
                       <span class="hidden wide:inline">打電話</span>
@@ -574,18 +620,6 @@
                         >打給{{ parentLabel(row.parent) }} {{ phone }}</span
                       >
                     </a>
-                  }
-                  @if (row.contactedAt === null && canRecordContact()) {
-                    <button
-                      type="button"
-                      class="h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:inline-flex wide:h-9 wide:text-md"
-                      [class]="recordClass(row)"
-                      data-testid="absent-record-contact"
-                      [attr.aria-disabled]="boardBusy() !== null"
-                      (click)="recordCall(row.student)"
-                    >
-                      <i class="pi pi-check text-lg" aria-hidden="true"></i>記下已聯絡
-                    </button>
                   }
                 </div>
               </article>

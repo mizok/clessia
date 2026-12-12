@@ -368,9 +368,13 @@ describe('CoursesPage', () => {
     );
   });
 
-  it('explains that batch deactivate keeps existing scheduled sessions', () => {
+  // #3051：啟用／停用直接做，不開確認框；toast「已停用 N 個班」
+  it('批次停用直接做：不開確認框，toast「已停用 1 個班」', () => {
     const dialogService = fixture.debugElement.injector.get(DialogService);
     const openSpy = vi.spyOn(dialogService, 'open');
+    const add = TestBed.inject(MessageService).add as ReturnType<typeof vi.fn>;
+    add.mockClear();
+    classesServiceMock.batchSetActive.mockReturnValueOnce(of({ updated: 1 }));
 
     (
       component as unknown as {
@@ -402,15 +406,14 @@ describe('CoursesPage', () => {
 
     (component as unknown as { batchDeactivate: () => void }).batchDeactivate();
 
-    expect(openSpy).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        data: expect.objectContaining({
-          message:
-            '確定要停用這 1 個班級嗎？僅會停用班級本身，已排課堂維持原樣；停用後無法新增報名與產生課堂。',
-        }),
-      }),
-    );
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(classesServiceMock.batchSetActive).toHaveBeenCalledWith(['class-1'], false);
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已停用 1 個班' }));
+    // 做完：那班變停用、勾選清空、動作列收掉（#3056 二讀 K7／K8）
+    fixture.detectChanges();
+    expect(component['classes']().find((c) => c.id === 'class-1')!.isActive).toBe(false);
+    expect(component['selectedClassIds']().size).toBe(0);
+    expect(fixture.nativeElement.querySelector('[aria-label="批次調整班級"]')).toBeNull();
   });
 
   it('filters teacher options by the topbar campus（#1138 H2，tabs 拿掉）', () => {
@@ -996,124 +999,136 @@ describe('CoursesPage', () => {
       ).toBe(true);
     });
 
-    it('批次選取預設收起：沒有勾選框也沒有「全選」；進入後才有，結束會清掉勾選', () => {
-      setup();
-      expect(el().querySelector('app-class-row input[type="checkbox"]')).toBeNull();
-      expect(norm(el())).not.toContain('全選這一頁的班級');
-
-      component['selectionMode'].set(true);
-      fixture.detectChanges();
-      expect(el().querySelector('app-class-row input[type="checkbox"]')).not.toBeNull();
-      expect(norm(el())).toContain('全選這一頁的班級');
-
-      component['selectedClassIds'].set(new Set(['a']));
-      component['exitSelectionMode']();
-      fixture.detectChanges();
-      expect(component['selectionMode']()).toBe(false);
-      expect(component['selectedClassIds']().size).toBe(0);
-      expect(el().querySelector('app-class-row input[type="checkbox"]')).toBeNull();
-    });
-
-    it('B5「⋯」選單：批次處理／結束批次處理（桌機工具列的選單）', () => {
-      setup();
-      const items = () =>
-        (
-          component as unknown as { pageMenuItems: () => { label: string; command: () => void }[] }
-        ).pageMenuItems();
-      expect(items().map((i) => i.label)).toEqual(['批次處理']);
-      items()[0].command();
-      expect(component['selectionMode']()).toBe(true);
-      expect(items().map((i) => i.label)).toEqual(['結束批次處理']);
-    });
-
-    describe('沒有開課班時（#1872）', () => {
+    // #3051：沒有批次模式，勾選框常駐；勾了第一個出動作列
+    describe('常駐勾選框與動作列（#3051）', () => {
       const setClasses = (v: unknown[]) =>
         (component as unknown as { classes: { set: (v: unknown[]) => void } }).classes.set(v);
-      const items = () =>
-        (component as unknown as { pageMenuItems: () => { label: string }[] }).pageMenuItems();
-
-      it('畫面上沒有任何班：「⋯」與手機的「批次選取班級」都不出現', () => {
-        setup();
-        setClasses([]);
+      const bar = () => el().querySelector('[aria-label="批次調整班級"]');
+      const classBox = (id: string) =>
+        el().querySelector(`app-class-row input[aria-label="勾選 ${id}"]`) as HTMLInputElement;
+      const courseBox = (name: string) =>
+        el().querySelector(
+          `input[aria-label="勾選「${name}」的全部班"]`,
+        ) as HTMLInputElement | null;
+      const click = (e: HTMLElement) => {
+        e.click();
         fixture.detectChanges();
-        expect(items()).toEqual([]);
-        expect(el().querySelector('button[title="更多動作"]')).toBeNull();
-
-        vi.spyOn(component as unknown as { isMobile: () => boolean }, 'isMobile').mockReturnValue(
-          true,
-        );
-        (
-          component as unknown as {
-            openCourseMenu: (e: Event, c: unknown, h: boolean, m: unknown) => void;
-          }
-        ).openCourseMenu(new Event('click'), course('c1', '國一國文'), false, {
-          toggle: vi.fn(),
-        });
-        const labels = (
-          component as unknown as { courseActionMenuItems: () => { label?: string }[] }
-        )
-          .courseActionMenuItems()
-          .map((i) => i.label);
-        expect(labels).not.toContain('批次選取班級');
-      });
-
-      it('批次模式的說明寫出勾的是班、可以做什麼', () => {
-        setup();
-        component['selectionMode'].set(true);
-        fixture.detectChanges();
-        expect(norm(el())).toContain('勾選開課班，可以一次啟用、停用或刪除');
-      });
-
-      it('載入中（換條件的空窗）畫面暫時沒班：不退出、勾選還在；資料回來有班照舊', () => {
-        setup();
-        component['selectionMode'].set(true);
-        component['selectedClassIds'].set(new Set(['a']));
-        fixture.detectChanges();
-
-        component['loading'].set(true);
-        setClasses([]);
-        fixture.detectChanges();
-        expect(component['selectionMode']()).toBe(true);
-        expect(component['selectedClassIds']().has('a')).toBe(true);
-
-        setClasses([klass('a', 'c1')]);
-        component['loading'].set(false);
-        fixture.detectChanges();
-        expect(component['selectionMode']()).toBe(true);
-        expect(component['selectedClassIds']().has('a')).toBe(true);
-      });
-
-      it('批次模式中篩到沒有班：自動退出並清掉勾選', () => {
-        setup();
-        component['selectionMode'].set(true);
-        component['selectedClassIds'].set(new Set(['a']));
-        fixture.detectChanges();
-
-        setClasses([]);
-        fixture.detectChanges();
-        expect(component['selectionMode']()).toBe(false);
-        expect(component['selectedClassIds']().size).toBe(0);
-      });
-    });
-
-    it('手機的課程「⋯」選單才有「批次處理」；桌機沒有', () => {
-      setup();
-      const menu = { toggle: vi.fn() } as never;
-      const open = (mobile: boolean) => {
-        vi.spyOn(component as unknown as { isMobile: () => boolean }, 'isMobile').mockReturnValue(
-          mobile,
-        );
-        (
-          component as unknown as {
-            openCourseMenu: (e: Event, c: unknown, h: boolean, m: unknown) => void;
-          }
-        ).openCourseMenu(new Event('click'), course('c1', '國一國文'), true, menu);
-        return (component as unknown as { courseActionMenuItems: () => { label?: string }[] })
-          .courseActionMenuItems()
-          .map((i) => i.label);
       };
-      expect(open(true)).toContain('批次處理');
-      expect(open(false)).not.toContain('批次處理');
+
+      it('工具列沒有「⋯」，班級列一進來就有勾選框、沒有動作列', () => {
+        setup();
+        expect(el().querySelector('button[aria-label="更多動作"]')).toBeNull();
+        expect(classBox('a')).not.toBeNull();
+        expect(bar()).toBeNull();
+      });
+
+      it('勾第一個班：動作列浮上來寫「已選 1 個班」；全部取消就縮回', () => {
+        setup();
+        click(classBox('a'));
+        expect(norm(bar())).toContain('已選 1 個班');
+        expect(norm(bar())).toContain('啟用');
+        expect(norm(bar())).toContain('停用');
+        expect(norm(bar())).toContain('刪除');
+
+        click(classBox('a'));
+        expect(bar()).toBeNull();
+      });
+
+      it('勾了班：手機托盤（新增課程）藏起來，取消就回來', () => {
+        setup();
+        const actions = () => el().querySelector('app-page-actions') as HTMLElement;
+        expect(actions().hasAttribute('data-batch')).toBe(false);
+        click(classBox('a'));
+        expect(actions().hasAttribute('data-batch')).toBe(true);
+        click(classBox('a'));
+        expect(actions().hasAttribute('data-batch')).toBe(false);
+      });
+
+      // #3056 二讀 K4–K6：沒有可啟用（停用）的班時那顆不可按
+      it('只勾啟用中的班：〔啟用〕不可按、〔停用〕可按；只勾停用的班反過來', () => {
+        setup();
+        setClasses([klass('a', 'c1'), klass('b', 'c1', { isActive: false })]);
+        fixture.detectChanges();
+        const btn = (label: string) =>
+          [...bar()!.querySelectorAll('button')].find(
+            (b) => b.textContent!.trim() === label,
+          ) as HTMLButtonElement;
+
+        click(classBox('a'));
+        expect(btn('啟用').disabled).toBe(true);
+        expect(btn('停用').disabled).toBe(false);
+
+        click(classBox('a'));
+        click(classBox('b'));
+        expect(btn('啟用').disabled).toBe(false);
+        expect(btn('停用').disabled).toBe(true);
+      });
+
+      it('動作列的 ✕ 清掉勾選、縮回', () => {
+        setup();
+        click(classBox('a'));
+        click(el().querySelector('button[aria-label="取消勾選"]') as HTMLElement);
+        expect(component['selectedClassIds']().size).toBe(0);
+        expect(bar()).toBeNull();
+      });
+
+      it('課程列勾選框＝這門課的班全選；勾一部分是半選；沒有班的課程不出框', () => {
+        setup();
+        setClasses([klass('a', 'c1'), klass('b', 'c1')]);
+        fixture.detectChanges();
+        expect(courseBox('空課程')).toBeNull();
+
+        click(classBox('a'));
+        expect(courseBox('國一國文')!.indeterminate).toBe(true);
+        expect(courseBox('國一國文')!.checked).toBe(false);
+
+        click(courseBox('國一國文')!);
+        expect(courseBox('國一國文')!.checked).toBe(true);
+        expect(courseBox('國一國文')!.indeterminate).toBe(false);
+        expect(norm(bar())).toContain('已選 2 個班');
+
+        click(courseBox('國一國文')!);
+        expect(bar()).toBeNull();
+      });
+
+      it('換篩選條件：勾選清掉、動作列縮回', () => {
+        setup();
+        click(classBox('a'));
+        coursesServiceMock.list.mockReturnValueOnce(
+          of({
+            data: [course('c1', '國一國文')],
+            meta: { total: 1, page: 1, pageSize: 20, totalPages: 1 },
+            summary: { bySubject: [] },
+          }),
+        );
+        (
+          component as unknown as { onStatusFilterChange: (v: boolean | null) => void }
+        ).onStatusFilterChange(true);
+        if (vi.isFakeTimers()) vi.advanceTimersByTime(1000);
+        fixture.detectChanges();
+        expect(component['selectedClassIds']().size).toBe(0);
+        expect(bar()).toBeNull();
+      });
+
+      it('課程「⋯」選單（手機、桌機）都沒有「批次處理」', () => {
+        setup();
+        for (const mobile of [true, false]) {
+          vi.spyOn(component as unknown as { isMobile: () => boolean }, 'isMobile').mockReturnValue(
+            mobile,
+          );
+          (
+            component as unknown as {
+              openCourseMenu: (e: Event, c: unknown, h: boolean, m: unknown) => void;
+            }
+          ).openCourseMenu(new Event('click'), course('c1', '國一國文'), true, { toggle: vi.fn() });
+          const labels = (
+            component as unknown as { courseActionMenuItems: () => { label?: string }[] }
+          )
+            .courseActionMenuItems()
+            .map((i) => i.label);
+          expect(labels).not.toContain('批次處理');
+        }
+      });
     });
 
     it('課程列有手機專用的「N 個班」與狀態 pill 兩行（A6）', () => {

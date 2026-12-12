@@ -13,6 +13,7 @@ import {
   signal,
   untracked,
   viewChild,
+  ElementRef,
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { CampusContextService } from '@core/campus-context.service';
@@ -230,30 +231,18 @@ export class CoursesPage implements OnInit {
   private restoreExpanded: string[] = [];
 
   // ---- Selection ----
-  /** 批次選取模式（A6 預設沒有勾選框）：從工具列「⋯」進入、退出會清掉勾選 */
-  protected readonly selectionMode = signal(false);
-  /** 目前分校、篩選下畫面上有沒有任何一個班 —— 沒有就不給進批次選取，勾不到東西只會困惑（#1872） */
-  protected readonly hasVisibleClasses = computed(() =>
-    this.courseGroups().some((g) => g.classes.length > 0),
-  );
-  protected readonly pageMenuItems = computed<MenuItem[]>(() =>
-    this.selectionMode()
-      ? [{ label: '結束批次處理', icon: 'pi pi-times', command: () => this.exitSelectionMode() }]
-      : this.hasVisibleClasses()
-        ? [
-            {
-              label: '批次處理',
-              icon: 'pi pi-check-square',
-              command: () => this.selectionMode.set(true),
-            },
-          ]
-        : [],
-  );
-  /** 批次模式中篩到一個班都沒有：自動退出並清勾選。載入中不算（換條件的空窗不是真的沒班） */
-  private readonly exitSelectionWhenNoClasses = effect(() => {
-    if (this.selectionMode() && !this.loading() && !this.hasVisibleClasses()) {
-      this.exitSelectionMode();
-    }
+  /**
+   * 勾選常駐、沒有「批次模式」（#3051，擁有者 12-12）：勾了第一個班＝動作列浮上來，全部取消或按 ✕＝縮回。
+   * 換條件、換頁的重抓會清掉勾選（`loadCourses` 的 `!rows` 分支）。
+   */
+  /**
+   * 動作列放進 top layer（`popover="manual"`，同 toast）：手機要蓋過殼的底部導覽列，
+   * 而頁面在 main 裡，z-index 怎麼調都壓不過 main 外面的 nav。
+   */
+  private readonly batchBar = viewChild<ElementRef<HTMLElement>>('batchBar');
+  private readonly showBatchBar = effect(() => {
+    const el = this.batchBar()?.nativeElement;
+    if (el && !el.matches(':popover-open')) el.showPopover?.();
   });
   protected readonly selectedClassIds = signal<Set<string>>(new Set());
   protected readonly currentPage = signal(1);
@@ -904,22 +893,6 @@ export class CoursesPage implements OnInit {
         icon: course.isActive ? 'pi pi-ban' : 'pi pi-check-circle',
         command: () => this.toggleCourseActive(course),
       },
-      // 手機的工具列放不下「⋯」，批次選取的入口收在這裡（桌機在工具列）
-      ...(this.isMobile() && (this.selectionMode() || this.hasVisibleClasses())
-        ? [
-            this.selectionMode()
-              ? {
-                  label: '結束批次處理',
-                  icon: 'pi pi-times',
-                  command: () => this.exitSelectionMode(),
-                }
-              : {
-                  label: '批次處理',
-                  icon: 'pi pi-check-square',
-                  command: () => this.selectionMode.set(true),
-                },
-          ]
-        : []),
       { separator: true },
       {
         // D16：不可按時寫原因、帶數字（含已結束）。共用選單沒有小字列，原因寫在項目上（同現況）
@@ -1118,9 +1091,24 @@ export class CoursesPage implements OnInit {
     this.selectedClassIds.set(new Set());
   }
 
-  protected exitSelectionMode(): void {
-    this.selectionMode.set(false);
-    this.clearSelection();
+  /** 課程列勾選框的狀態：這門課（畫面上）的班全勾＝all、勾了一部分＝some（半選） */
+  protected courseSelection(group: { classes: Class[] }): 'all' | 'some' | 'none' {
+    const ids = this.selectedClassIds();
+    const n = group.classes.filter((cl) => ids.has(cl.id)).length;
+    return n === 0 ? 'none' : n === group.classes.length ? 'all' : 'some';
+  }
+
+  /** 課程列的勾選框＝這門課的班全選；已全勾再按＝全部取消 */
+  protected toggleCourseSelection(group: { classes: Class[] }): void {
+    const all = this.courseSelection(group) === 'all';
+    this.selectedClassIds.update((ids) => {
+      const next = new Set(ids);
+      for (const cl of group.classes) {
+        if (all) next.delete(cl.id);
+        else next.add(cl.id);
+      }
+      return next;
+    });
   }
 
   protected batchActivate(): void {
@@ -1128,38 +1116,8 @@ export class CoursesPage implements OnInit {
       .filter((cl) => this.selectedClassIds().has(cl.id) && !cl.isActive)
       .map((cl) => cl.id);
     if (ids.length === 0) return;
-
-    this.openConfirmDialog(
-      '批次啟用',
-      {
-        message: `確定要啟用這 ${ids.length} 個班級嗎？`,
-        acceptLabel: '啟用',
-        rejectLabel: '取消',
-        acceptSeverity: 'success',
-      },
-      () => {
-        this.classesService.batchSetActive(ids, true).subscribe({
-          next: (res) => {
-            this.classes.update((list) =>
-              list.map((cl) => (ids.includes(cl.id) ? { ...cl, isActive: true } : cl)),
-            );
-            this.selectedClassIds.set(new Set());
-            this.messageService.add({
-              severity: 'success',
-              summary: '批次啟用完成',
-              detail: `已啟用 ${res.updated} 個班級`,
-            });
-          },
-          error: (err) => {
-            this.messageService.add({
-              severity: 'error',
-              summary: '批次啟用失敗',
-              detail: err.error?.error || '請稍後再試',
-            });
-          },
-        });
-      },
-    );
+    // #3051：啟用／停用直接做（刪除才確認）
+    this.batchSetActive(ids, true);
   }
 
   protected batchDeactivate(): void {
@@ -1167,38 +1125,27 @@ export class CoursesPage implements OnInit {
       .filter((cl) => this.selectedClassIds().has(cl.id) && cl.isActive)
       .map((cl) => cl.id);
     if (ids.length === 0) return;
+    this.batchSetActive(ids, false);
+  }
 
-    this.openConfirmDialog(
-      '批次停用',
-      {
-        message: `確定要停用這 ${ids.length} 個班級嗎？僅會停用班級本身，已排課堂維持原樣；停用後無法新增報名與產生課堂。`,
-        acceptLabel: '停用',
-        rejectLabel: '取消',
-        acceptSeverity: 'warn',
+  private batchSetActive(ids: string[], isActive: boolean): void {
+    const verb = isActive ? '啟用' : '停用';
+    this.classesService.batchSetActive(ids, isActive).subscribe({
+      next: (res) => {
+        this.classes.update((list) =>
+          list.map((cl) => (ids.includes(cl.id) ? { ...cl, isActive } : cl)),
+        );
+        this.selectedClassIds.set(new Set());
+        this.messageService.add({ severity: 'success', summary: `已${verb} ${res.updated} 個班` });
       },
-      () => {
-        this.classesService.batchSetActive(ids, false).subscribe({
-          next: (res) => {
-            this.classes.update((list) =>
-              list.map((cl) => (ids.includes(cl.id) ? { ...cl, isActive: false } : cl)),
-            );
-            this.selectedClassIds.set(new Set());
-            this.messageService.add({
-              severity: 'success',
-              summary: '批次停用完成',
-              detail: `已停用 ${res.updated} 個班級，既有課堂維持原樣`,
-            });
-          },
-          error: (err) => {
-            this.messageService.add({
-              severity: 'error',
-              summary: '批次停用失敗',
-              detail: err.error?.error || '請稍後再試',
-            });
-          },
+      error: (err) => {
+        this.messageService.add({
+          severity: 'error',
+          summary: `${verb}失敗`,
+          detail: err.error?.error || '請稍後再試',
         });
       },
-    );
+    });
   }
 
   protected batchDelete(): void {

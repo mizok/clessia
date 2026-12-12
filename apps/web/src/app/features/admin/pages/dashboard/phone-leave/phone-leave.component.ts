@@ -14,7 +14,6 @@ import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { map, switchMap } from 'rxjs';
-import { hasSessionEnded } from '@shared/utils/session-time.util';
 
 import { ButtonModule } from 'primeng/button';
 import { InputTextModule } from 'primeng/inputtext';
@@ -27,7 +26,7 @@ import {
 } from '@core/attendance.service';
 import { LeaveService } from '@core/leave.service';
 import { StudentsService, type Student } from '@core/students.service';
-import { SystemClockService, taipeiWallClock } from '@core/system-clock.service';
+import { SystemClockService } from '@core/system-clock.service';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
@@ -41,7 +40,12 @@ export interface PhoneLeaveRosterRequest {
   endTime: string | null;
 }
 
-const REASON_CHIPS = ['病假', '事假'] as const;
+/** 原因 chip（#3047 稿）：三欄等寬；「其他」只表示要自己寫，送出時不帶這兩個字 */
+const REASON_CHIPS = ['生病', '家裡有事', '學校活動', '補習衝堂', '其他'] as const;
+const WEEKDAYS = '日一二三四五六';
+
+/** 一次只做一件事（#3047）：找人 → 課列＋原因 → 結果 */
+export type PhoneLeavePage = 'find' | 'lessons' | 'done';
 
 /**
  * 「接到電話 → 不換頁請假」（#964，UI 實驗；設計見 issue）。
@@ -121,7 +125,14 @@ export class PhoneLeaveComponent {
   protected readonly student = signal<Student | null>(null);
   /** 預帶的學生還在載（#2037）：畫骨架，不畫搜尋框 */
   protected readonly presetLoading = signal(false);
-  protected readonly reason = signal('');
+  protected readonly chip = signal<string | null>(null);
+  protected readonly note = signal('');
+  /** 送出的原因：chip（「其他」不算）＋補的一句 */
+  protected readonly reason = computed(() =>
+    [this.chip() === '其他' ? null : this.chip(), this.note().trim()].filter(Boolean).join('，'),
+  );
+  /** 換頁的方向：往前從右滑進、回上一頁從左（手機 150ms；桌機與減少動態直接換） */
+  protected readonly back = signal(false);
 
   protected readonly preview = signal<StudentDay | 'error' | null>(null);
   protected readonly submitting = signal(false);
@@ -130,19 +141,22 @@ export class PhoneLeaveComponent {
     null,
   );
 
-  /**
-   * 預覽裡沒點過名的課：上完了才叫「未點名」，還沒上完的是「還沒上」——同儀表板（#2736）。
-   * 「現在」是台北的牆上時鐘，不是瀏覽器時區
-   */
-  protected untakenLabel(s: { startTime: string | null; endTime: string | null }): string {
-    const now = taipeiWallClock(this.systemClock.nowEpochMs());
-    return hasSessionEnded({ date: this.today(), startTime: s.startTime, endTime: s.endTime }, now)
-      ? '未點名'
-      : '還沒上';
-  }
-
   /** 只有今天（#2035） */
   protected readonly date = this.today;
+  /** 標頭下那行：「今天 12/12（六）」 */
+  protected readonly dateLabel = computed(() => {
+    const [, m, d] = this.date().split('-').map(Number);
+    const wd = WEEKDAYS[new Date(`${this.date()}T00:00:00`).getDay()];
+    return `今天 ${m}/${d}（${wd}）`;
+  });
+
+  protected readonly page = computed<PhoneLeavePage>(() =>
+    this.result() !== null
+      ? 'done'
+      : this.student() !== null || this.presetLoading()
+        ? 'lessons'
+        : 'find',
+  );
 
   protected readonly previewDay = computed(() => {
     const p = this.preview();
@@ -150,7 +164,7 @@ export class PhoneLeaveComponent {
   });
 
   /** 預覽說「送出後會標成請假」的堂數：沒停課、也還沒被別張假蓋到的 */
-  private readonly expectedCount = computed(
+  protected readonly expectedCount = computed(
     () =>
       this.previewDay()?.sessions.filter((s) => !s.cancelled && s.existingLeave === null).length ??
       0,
@@ -160,6 +174,14 @@ export class PhoneLeaveComponent {
   protected readonly overlapping = computed(
     () => this.previewDay()?.sessions.find((s) => s.existingLeave !== null) ?? null,
   );
+
+  /** 送出鈕寫堂數；今天沒有會被標掉的課寫「仍要登記」；預覽讀不到就只寫「登記請假」 */
+  protected readonly submitLabel = computed(() => {
+    if (this.submitting()) return '登記中…';
+    if (this.previewDay() === null) return '登記請假';
+    const n = this.expectedCount();
+    return n > 0 ? `登記請假 · ${n} 堂` : '仍要登記 · 不影響點名';
+  });
 
   protected readonly canSubmit = computed(
     () =>
@@ -182,6 +204,7 @@ export class PhoneLeaveComponent {
   }
 
   protected pick(student: Student | null): void {
+    this.back.set(student === null);
     this.student.set(student);
     this.error.set(null);
     if (student) this.loadPreview();
@@ -189,7 +212,7 @@ export class PhoneLeaveComponent {
   }
 
   protected toggleReason(chip: string): void {
-    this.reason.set(this.reason() === chip ? '' : chip);
+    this.chip.set(this.chip() === chip ? null : chip);
   }
 
   protected submit(): void {
@@ -207,7 +230,7 @@ export class PhoneLeaveComponent {
         studentId: student.id,
         startDate,
         endDate,
-        reason: this.reason().trim() || null,
+        reason: this.reason() || null,
       })
       .pipe(
         // 結果卡要的是**伺服器實際寫入的**：請假連動在 POST 裡同步完成，接著撈回來
@@ -238,11 +261,13 @@ export class PhoneLeaveComponent {
       });
   }
 
-  /** 「再登記一位」—— 電話常連著來 */
+  /** 「再登記一位」—— 電話常連著來；回找人頁（從列進來的也一樣） */
   protected reset(): void {
+    this.back.set(true);
     this.student.set(null);
     this.suggestions.set([]);
-    this.reason.set('');
+    this.chip.set(null);
+    this.note.set('');
     this.preview.set(null);
     this.result.set(null);
     this.error.set(null);

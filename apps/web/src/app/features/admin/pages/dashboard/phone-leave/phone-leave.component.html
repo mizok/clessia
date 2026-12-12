@@ -1,92 +1,21 @@
 <!--
-  #2035（使用者 10-24）：只處理今天；明天／其他日期／換人都拿掉，其他日期到請假頁。
-  動態（motion.md）：步驟換場用 animate.enter（同全站彈出物的 overlay-arrive）、卡片高度用 appHeightFollow 滑；
-  不用 VT —— 原因 chip 是連點的，VT 期間會吞點擊（#1646）。減少動態時不動。
+  #3047（擁有者 12-12 給過的稿）：一次只做一件事 —— 找人 → 課列＋原因 → 結果。
+  列上進來帶著學生直接到課列；工具列進來從找人開始，課列頁標頭下那行有 ‹ 可回來換人。
+  手機是全高 sheet（外框在儀表板的 <dialog>），頁與頁橫向滑 150ms；桌機 560 寬、左欄標籤右欄內容，換頁不滑。
+  只處理今天（#2035）；寫入只呼叫 POST /api/leaves，結果頁列的是伺服器實際標掉的課。
+  標頭（h2＋✕）、內距、固定在底的送出列（含安全區）在共用殼（#2290）。
 -->
-<!-- 標頭（h2＋✕）、內距、手機貼底的底部留白在共用殼（#2290）；✕ 等同原本的「收起」 -->
 <app-dialog-frame title="登記請假" (closed)="closed.emit()">
-  <div appHeightFollow class="flex flex-col gap-3">
-    @if (result(); as done) {
-      <!-- ── 結果：伺服器實際寫入的，不是預測的 ─────────────────────── -->
+  @switch (page()) {
+    @case ('find') {
       <div
         class="flex flex-col gap-2"
-        role="status"
-        animate.enter="animate-[overlay-arrive_200ms_var(--arrive)] [--pop-from:translateY(6px)] motion-reduce:animate-none"
+        data-testid="phone-leave-find"
+        [attr.data-back]="back() || null"
+        animate.enter="max-wide:animate-[overlay-arrive_150ms_var(--arrive)] max-wide:[--pop-from:translateX(24px)] max-wide:data-back:[--pop-from:translateX(-24px)] motion-reduce:animate-none"
       >
-        <p class="m-0 font-semibold text-zinc-900">
-          ✓ {{ student()?.name }} {{ date() }} 已請假
-          @if (done.records.length > 0) {
-            · 以下 {{ done.records.length }} 堂已標成請假
-          } @else {
-            · 這段期間沒有課，沒有影響任何點名
-          }
-        </p>
-        @if (done.records.length !== done.expected) {
-          <p class="m-0 text-sm text-warning-800">
-            預覽是 {{ done.expected }} 堂，實際標了 {{ done.records.length }} 堂 —— 以實際為準
-          </p>
-        }
-        <ul class="m-0 flex list-none flex-col gap-1 p-0">
-          @for (rec of done.records; track rec.id) {
-            <li class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-zinc-100 py-2">
-              <span class="text-zinc-600 tabular-nums">
-                {{ rec.startTime }}–{{ rec.endTime }}
-              </span>
-              <span class="font-medium">{{ rec.className }}</span>
-              <span class="text-sm">{{ ATTENDANCE_STATUS_LABELS[rec.status] }}</span>
-              @if (rosterAvailable()) {
-                <button
-                  type="button"
-                  class="min-h-11 cursor-pointer border-0 bg-transparent px-2 text-sm text-accent-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
-                  (click)="openRoster(rec)"
-                >
-                  點名名單
-                </button>
-              }
-            </li>
-          }
-        </ul>
-        <div class="flex justify-end">
-          <p-button label="再登記一位" icon="pi pi-plus" (onClick)="reset()" />
-        </div>
-      </div>
-    } @else {
-      <!-- ── 1. 找人 ─────────────────────────────────────────────────── -->
-      @if (presetLoading()) {
-        <!--
-          從「該到沒到」的列開、學生還沒回來（#2037，使用者 10-24：先出骨架，不要先出可輸入的搜尋框）。
-          形狀同下面「學生名＋今天＋課列」：細條包在同字級、同間距的行裡，資料到的那一下不跳。
-        -->
-        <div
-          class="flex flex-col gap-3"
-          role="status"
-          aria-label="學生資料載入中"
-          data-testid="phone-leave-skeleton"
-        >
-          <div class="flex items-baseline gap-2" aria-hidden="true">
-            <span class="skeleton inline-block h-[1em] w-[4.5em] rounded-sm align-middle"></span>
-            <span
-              class="skeleton inline-block h-[1em] w-[9em] rounded-sm align-middle text-sm"
-            ></span>
-          </div>
-          <p class="m-0 text-sm" aria-hidden="true">
-            <span class="skeleton inline-block h-[1em] w-[16em] rounded-sm align-middle"></span>
-          </p>
-          <ng-container [ngTemplateOutlet]="sessionRowsSkeleton" />
-        </div>
-      } @else if (student(); as picked) {
-        <div class="flex flex-wrap items-baseline gap-2">
-          <span class="font-semibold text-zinc-900">{{ picked.name }}</span>
-          <span class="text-sm text-zinc-600">
-            {{ picked.campusNames.join('、') }}
-            @if (picked.parentNames.length > 0) {
-              · {{ picked.parentNames.join('、') }}
-            }
-          </span>
-        </div>
-      } @else {
         <label class="text-sm font-medium text-zinc-900" for="phone-leave-search"
-          >學生或家長姓名</label
+          >先找學生或家長</label
         >
         <app-student-autocomplete
           inputId="phone-leave-search"
@@ -98,129 +27,247 @@
           (queryChange)="onQuery($event)"
           (valueChange)="pick($any($event)?.id ? $any($event) : null)"
         />
-        <p class="m-0 text-sm text-zinc-600">已停用或退班的學生不會出現 —— 找不到請到學生頁查。</p>
-      }
-
-      @if (student()) {
-        <div
-          class="flex flex-col gap-3"
-          animate.enter="animate-[overlay-arrive_200ms_var(--arrive)] [--pop-from:translateY(6px)] motion-reduce:animate-none"
+        <p class="m-0 text-sm text-zinc-600">已停用或退班的不會出現 —— 找不到請到學生頁查。</p>
+      </div>
+    }
+    @case ('lessons') {
+      <div
+        class="flex flex-col gap-5"
+        data-testid="phone-leave-lessons"
+        [attr.data-back]="back() || null"
+        animate.enter="max-wide:animate-[overlay-arrive_150ms_var(--arrive)] max-wide:[--pop-from:translateX(24px)] max-wide:data-back:[--pop-from:translateX(-24px)] motion-reduce:animate-none"
+      >
+        <!-- 是誰、哪天（dialog-frame 不放副標：寫內容第一行） -->
+        <p
+          class="m-0 flex min-h-11 items-center gap-1 text-sm text-zinc-600"
+          data-part="dialog-context"
         >
-          <!-- ── 2. 哪一天：只有今天（#2035）；其他日期到請假頁 ─────────── -->
-          <p class="m-0 text-sm text-zinc-700">
-            請今天（{{ today().slice(5) }}）的假 ·
-            <a routerLink="/admin/leave" class="inline-flex min-h-11 items-center text-accent-600"
-              >要請其他日期？到請假頁</a
+          @if (!presetStudentId()) {
+            <button
+              type="button"
+              class="-ml-2 inline-flex size-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-zinc-700 hover:bg-zinc-100"
+              aria-label="換人"
+              data-testid="phone-leave-back"
+              (click)="pick(null)"
             >
-          </p>
+              <i class="pi pi-chevron-left" aria-hidden="true"></i>
+            </button>
+          }
+          @if (presetLoading()) {
+            <span
+              class="skeleton inline-block h-[1em] w-[10em] rounded-sm"
+              role="status"
+              aria-label="學生資料載入中"
+              data-testid="phone-leave-skeleton"
+            ></span>
+          } @else {
+            <span
+              ><span class="font-semibold text-zinc-900">{{ student()?.name }}</span> ·
+              {{ dateLabel() }}</span
+            >
+          }
+        </p>
 
-          <!-- ── 3. 他那天的課（預覽）─────────────────────────────────── -->
-          @if (preview() === 'error') {
-            <p class="m-0 text-sm text-zinc-600">
-              讀不到今天的課 —— 仍可登記，送出後會列出實際標成請假的課。
-            </p>
-          } @else if (preview() === null) {
-            <div role="status" aria-label="今天的課載入中">
-              <ng-container [ngTemplateOutlet]="sessionRowsSkeleton" />
-            </div>
-          } @else if (previewDay(); as day) {
-            @if (day.sessions.length === 0) {
-              <p class="m-0 text-sm text-zinc-600">{{ student()?.name }} 今天沒有課。</p>
-            } @else {
-              <ul class="m-0 flex list-none flex-col gap-1 p-0" aria-label="這天的課">
-                @for (s of day.sessions; track s.sessionId) {
-                  <li
-                    class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-zinc-100 py-2"
-                    [class.text-zinc-500]="s.cancelled"
-                  >
-                    <span class="text-zinc-600 tabular-nums"
-                      >{{ s.startTime }}–{{ s.endTime }}</span
+        <section class="grid gap-2 wide:grid-cols-[88px_minmax(0,1fr)] wide:gap-4">
+          <h3 class="m-0 text-sm font-semibold text-zinc-700 wide:pt-3">今天的課</h3>
+          <div class="flex flex-col gap-2">
+            @if (overlapping()) {
+              <p class="m-0 text-sm text-error-700" role="alert" data-testid="phone-leave-overlap">
+                今天已經有請假了，不能重複登記 —— 要改請到請假頁。
+              </p>
+            }
+            @if (preview() === 'error') {
+              <p class="m-0 text-sm text-zinc-600">
+                讀不到今天的課 —— 仍可登記，送出後會列出實際標成請假的課。
+              </p>
+            } @else if (previewDay(); as day) {
+              @if (day.sessions.length === 0) {
+                <p class="m-0 text-sm text-zinc-600">{{ student()?.name }} 今天沒有課。</p>
+              } @else {
+                <ul class="m-0 flex list-none flex-col gap-2 p-0" aria-label="今天的課">
+                  @for (s of day.sessions; track s.sessionId) {
+                    <li
+                      class="grid grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-3 rounded-md border border-zinc-200 px-3 py-2.5"
+                      data-testid="phone-leave-lesson"
                     >
-                    <span class="font-medium">{{ s.className }}</span>
-                    <span
-                      class="text-sm"
-                      [class]="
-                        !s.cancelled && !s.existingLeave && s.attendance !== null
-                          ? 'text-warning-800'
-                          : 'text-zinc-600'
-                      "
-                    >
+                      <span class="flex flex-col tabular-nums">
+                        <span class="font-semibold text-zinc-900">{{ s.startTime }}</span>
+                        <span class="text-xs text-zinc-500">–{{ s.endTime }}</span>
+                      </span>
+                      <span class="font-medium" [class.text-zinc-500]="s.cancelled">{{
+                        s.className
+                      }}</span>
+                      <!-- 狀態純文字不加底色（#3047 圓角規則） -->
                       @if (s.cancelled) {
-                        停課，不受影響
-                      } @else if (s.existingLeave; as leave) {
-                        已請假（{{ leave.startDate }}–{{ leave.endDate }}）
+                        <span class="text-sm text-zinc-500" data-testid="lesson-state">停課</span>
+                      } @else if (s.existingLeave) {
+                        <span class="text-sm text-success-600" data-testid="lesson-state"
+                          >已請假</span
+                        >
                       } @else if (s.attendance) {
-                        老師已點名：{{ ATTENDANCE_STATUS_LABELS[s.attendance] }} → 送出後改成請假
+                        <span class="text-right text-sm text-warning-800" data-testid="lesson-state"
+                          >已點名 → 送出後改請假</span
+                        >
                       } @else {
-                        {{ untakenLabel(s) }}
+                        <span class="text-sm text-zinc-500" data-testid="lesson-state"
+                          >還沒點名</span
+                        >
                       }
-                    </span>
-                  </li>
-                }
-              </ul>
+                    </li>
+                  }
+                </ul>
+              }
+            } @else {
+              <div role="status" aria-label="今天的課載入中">
+                <ng-container [ngTemplateOutlet]="lessonSkeleton" />
+              </div>
             }
-          }
+          </div>
+        </section>
 
-          @if (overlapping()) {
-            <p class="m-0 text-sm text-error-700" role="alert">
-              今天已經有請假了，不能重複登記 —— 要改請到請假頁。
-            </p>
-          }
-
-          <!-- ── 4. 原因（選填）─────────────────────────────────────────── -->
-          <div class="flex flex-wrap items-center gap-2" role="group" aria-label="原因（選填）">
-            @for (chip of REASON_CHIPS; track chip) {
-              <button
-                type="button"
-                class="min-h-11 cursor-pointer rounded-full border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 aria-pressed:border-accent-400 aria-pressed:bg-accent-50 aria-pressed:text-accent-600"
-                [attr.aria-pressed]="reason() === chip"
-                (click)="toggleReason(chip)"
-              >
-                {{ chip }}
-              </button>
-            }
+        <section class="grid gap-2 wide:grid-cols-[88px_minmax(0,1fr)] wide:gap-4">
+          <h3 class="m-0 text-sm font-semibold text-zinc-700 wide:pt-3">原因（選填）</h3>
+          <div class="flex flex-col gap-2">
+            <div class="grid grid-cols-3 gap-2" role="group" aria-label="原因（選填）">
+              @for (c of REASON_CHIPS; track c) {
+                <button
+                  type="button"
+                  class="h-11 cursor-pointer rounded-md border border-zinc-300 bg-white px-1 text-sm text-zinc-900 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400 aria-pressed:border-accent-400 aria-pressed:bg-accent-50 aria-pressed:text-accent-700"
+                  [attr.aria-pressed]="chip() === c"
+                  (click)="toggleReason(c)"
+                >
+                  {{ c }}
+                </button>
+              }
+            </div>
             <input
               pInputText
-              class="min-w-0 flex-[1_1_12rem]"
+              class="w-full rounded-md"
               maxlength="200"
-              placeholder="其他原因（選填）"
+              placeholder="補一句原因…"
               aria-label="其他原因"
-              [ngModel]="reason()"
-              (ngModelChange)="reason.set($event)"
+              [ngModel]="note()"
+              (ngModelChange)="note.set($event)"
             />
           </div>
+        </section>
 
-          @if (error()) {
-            <p class="m-0 text-sm text-error-700" role="alert">{{ error() }}</p>
+        @if (error()) {
+          <p class="m-0 text-sm text-error-700" role="alert">{{ error() }}</p>
+        }
+      </div>
+    }
+    @case ('done') {
+      @if (result(); as done) {
+        <div
+          class="flex flex-col gap-3"
+          role="status"
+          data-testid="phone-leave-done"
+          animate.enter="max-wide:animate-[overlay-arrive_150ms_var(--arrive)] max-wide:[--pop-from:translateX(24px)] motion-reduce:animate-none"
+        >
+          <p class="m-0 text-lg font-semibold text-zinc-900">
+            <i class="pi pi-check mr-1 text-success-600" aria-hidden="true"></i
+            >{{ student()?.name }} 今天已請假
+          </p>
+          <p class="m-0 text-sm text-zinc-600">
+            @if (done.records.length > 0) {
+              {{ done.records.length }} 堂已標成請假
+            } @else {
+              今天沒有課，沒有影響任何點名
+            }
+            @if (reason()) {
+              · {{ reason() }}
+            }
+          </p>
+          @if (done.records.length !== done.expected) {
+            <p class="m-0 text-sm text-warning-800">
+              預覽是 {{ done.expected }} 堂，實際標了 {{ done.records.length }} 堂 —— 以實際為準
+            </p>
           }
-
-          <!-- ── 5. 送出 ───────────────────────────────────────────────── -->
-          <div class="flex justify-end">
-            <p-button
-              [label]="
-                previewDay()?.sessions?.length === 0 ? '仍要登記（不影響任何點名）' : '登記請假'
-              "
-              [loading]="submitting()"
-              [disabled]="!canSubmit()"
-              (onClick)="submit()"
-            />
-          </div>
+          <ul class="m-0 flex list-none flex-col gap-2 p-0">
+            @for (rec of done.records; track rec.id) {
+              <li
+                class="grid grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-3 rounded-md border border-zinc-200 px-3 py-2.5"
+              >
+                <span class="flex flex-col tabular-nums">
+                  <span class="font-semibold text-zinc-900">{{ rec.startTime }}</span>
+                  <span class="text-xs text-zinc-500">–{{ rec.endTime }}</span>
+                </span>
+                <span class="font-medium">{{ rec.className }}</span>
+                <span class="flex items-center gap-2">
+                  <span class="text-sm text-success-600">{{
+                    ATTENDANCE_STATUS_LABELS[rec.status]
+                  }}</span>
+                  @if (rosterAvailable()) {
+                    <button
+                      type="button"
+                      class="min-h-11 cursor-pointer border-0 bg-transparent px-2 text-sm text-accent-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400"
+                      (click)="openRoster(rec)"
+                    >
+                      點名名單
+                    </button>
+                  }
+                </span>
+              </li>
+            }
+          </ul>
         </div>
       }
     }
-  </div>
+  }
+
+  @if (page() === 'lessons') {
+    <ng-container dialogFoot>
+      <a routerLink="/admin/leave" class="form-dialog__why inline-flex min-h-11 items-center"
+        >要請其他日期？<span class="ml-1 text-accent-600">到請假頁</span></a
+      >
+      <p-button
+        label="取消"
+        severity="secondary"
+        [outlined]="true"
+        class="max-wide:hidden"
+        (onClick)="closed.emit()"
+      />
+      <p-button
+        [label]="submitLabel()"
+        [disabled]="!canSubmit()"
+        styleClass="max-wide:w-full"
+        class="max-wide:flex-1"
+        data-testid="phone-leave-submit"
+        (onClick)="submit()"
+      />
+    </ng-container>
+  } @else if (page() === 'done') {
+    <ng-container dialogFoot>
+      <p-button
+        label="再登記一位"
+        severity="secondary"
+        [outlined]="true"
+        class="max-wide:flex-1"
+        styleClass="max-wide:w-full"
+        data-testid="phone-leave-again"
+        (onClick)="reset()"
+      />
+      <p-button
+        label="完成"
+        class="max-wide:flex-1"
+        styleClass="max-wide:w-full"
+        data-testid="phone-leave-finish"
+        (onClick)="closed.emit()"
+      />
+    </ng-container>
+  }
 </app-dialog-frame>
 
-<!-- 課列的骨架：同「這天的課」的 li（py-2、底線、時間＋班名） -->
-<ng-template #sessionRowsSkeleton>
-  <ul class="m-0 flex list-none flex-col gap-1 p-0" aria-hidden="true">
+<!-- 課列的骨架：同課列卡片的高與圓角 -->
+<ng-template #lessonSkeleton>
+  <ul class="m-0 flex list-none flex-col gap-2 p-0" aria-hidden="true">
     @for (w of ['5.5em', '4em']; track $index) {
-      <li class="flex items-baseline gap-x-3 border-b border-zinc-100 py-2">
-        <span class="skeleton inline-block h-[1em] w-[6.5em] rounded-sm align-middle"></span>
-        <span
-          class="skeleton inline-block h-[1em] rounded-sm align-middle"
-          [style.width]="w"
-        ></span>
+      <li
+        class="grid grid-cols-[52px_minmax(0,1fr)] items-center gap-3 rounded-md border border-zinc-200 px-3 py-2.5"
+      >
+        <span class="skeleton inline-block h-[2.25em] w-[3em] rounded-sm"></span>
+        <span class="skeleton inline-block h-[1em] rounded-sm" [style.width]="w"></span>
       </li>
     }
   </ul>
