@@ -2854,5 +2854,29 @@ describe('PaymentsPage', () => {
     it('沒帶 → 不自動開', async () => {
       expect(await openedWith({})).toHaveLength(0);
     });
+
+    // #3034：分校沒載好就開窗，對話框拿到空的 campusId、候選卻用景美算 → 列尾與預覽兩個數
+    it('分校清單還沒載到不開窗；載到後開一次，對話框與候選用同一間分校', async () => {
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      const open = vi.spyOn(DialogService.prototype, 'open').mockReturnValue({
+        onClose: of(false),
+      } as never);
+      const campuses$ = new Subject<{ data: unknown[]; meta: { total: number } }>();
+      campusesOverride = campuses$;
+      await mount({ billingRun: 'month' });
+      campusesOverride = undefined;
+      const runDialogs = () => open.mock.calls.filter((c) => c[0] === BillingRunDialogComponent);
+      expect(runDialogs()).toHaveLength(0);
+      campuses$.next({ data: [{ id: 'c9', name: '景美' }], meta: { total: 1 } });
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(runDialogs()).toHaveLength(1);
+      expect(runDialogs()[0][1]).toMatchObject({ data: { campusId: 'c9', campusName: '景美' } });
+      expect(billingRuns.preview.mock.calls.every((c) => c[1] === 'c9')).toBe(true);
+      expect(billingRuns.preview).toHaveBeenCalled();
+      open.mockRestore();
+    });
   });
 });
