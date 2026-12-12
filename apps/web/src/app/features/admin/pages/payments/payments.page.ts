@@ -681,6 +681,7 @@ export class PaymentsPage implements OnInit {
         takeUntilDestroyed(),
       )
       .subscribe(() => {
+        const initial = first;
         if (!first) this.clearForCampus();
         first = false;
         this.load();
@@ -688,11 +689,26 @@ export class PaymentsPage implements OnInit {
         this.loadUninvoicedCount();
         // 工具列開帳鈕的 N 也跟頂欄分校（#2924 A2：對話框只開這間）
         this.loadPendingRuns();
+        if (initial) this.openDeepLinkRun();
       });
     // 跨午夜（I）：「今天」變了，逾期、快到期、本月全都換了 —— 重讀，不清畫面
     toObservable(this.today)
       .pipe(skip(1), distinctUntilChanged(), takeUntilDestroyed())
       .subscribe(() => this.rereadAll());
+  }
+
+  /**
+   * `?billingRun=` 深連結（#3034）：等分校清單載到（跟本頁其他請求同一拍）才開 —— 早開的話對話框拿到的
+   * campusId 是空的、候選卻用頂欄分校算，列尾「補開 4 位」對上預覽「會開 6 張」
+   */
+  private openDeepLinkRun(): void {
+    if (this.billingRun() === 'month') {
+      const month = this.month();
+      this.openBillingRun(month && /^\d{4}-\d{2}$/.test(month) ? { month } : {});
+    }
+    if (this.billingRun() === 'period') {
+      this.openBillingRun({ mode: 'period', periodId: this.periodId() });
+    }
   }
 
   /**
@@ -760,13 +776,6 @@ export class PaymentsPage implements OnInit {
       });
     const due = this.due();
     if (due === 'overdue' || due === 'outstanding' || due === 'dueSoon') this.listFilter.set(due);
-    if (this.billingRun() === 'month') {
-      const month = this.month();
-      this.openBillingRun(month && /^\d{4}-\d{2}$/.test(month) ? { month } : {});
-    }
-    if (this.billingRun() === 'period') {
-      this.openBillingRun({ mode: 'period', periodId: this.periodId() });
-    }
     const invoiceId = this.invoice();
     if (invoiceId) {
       // 打開後把參數拿掉，重新整理不會再開一次（同家長頁的 `?open=`）
