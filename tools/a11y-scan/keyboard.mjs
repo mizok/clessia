@@ -77,20 +77,20 @@ for (const [role, path, target, name] of [
   await page.context().close();
 }
 
-// ── 手機主選單抽屜 ──
+// ── 手機「更多」：頂欄分頁列上那顆，跟桌機同一個面板（擁有者 12-11 晚拿掉漢堡＋抽屜）──
 {
   const page = await open('admin', '/admin/dashboard', 390);
-  const trig = '[popovertarget="shell-menu"]';
+  const trig = '[popovertarget="shell-more"]';
   const reached = await tabTo(page, trig);
-  ok(reached, '手機主選單：Tab 走得到鈕');
+  ok(reached, '手機「更多」：Tab 走得到鈕');
   if (reached) {
     await page.keyboard.press('Enter');
     await page.waitForTimeout(500);
-    ok(await page.locator('#shell-menu:popover-open').count() === 1, '手機主選單：Enter 開得起來');
+    ok(await page.locator('#shell-more:popover-open').count() === 1, '手機「更多」：Enter 開得起來');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(500);
-    ok(await page.locator('#shell-menu:popover-open').count() === 0, '手機主選單：Esc 關得掉');
-    ok(await focusedIs(page, trig), '手機主選單：關閉後焦點回到鈕');
+    ok(await page.locator('#shell-more:popover-open').count() === 0, '手機「更多」：Esc 關得掉');
+    ok(await focusedIs(page, trig), '手機「更多」：關閉後焦點回到鈕');
   }
   await page.context().close();
 }
