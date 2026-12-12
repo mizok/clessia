@@ -228,7 +228,12 @@ describe('BillingRunDialogComponent', () => {
       result,
       [TERM],
     );
-    expect(el.querySelector('[data-testid="run-loading"]')).not.toBeNull();
+    // 兩塊都是骨架（#3025 二讀 B3）：radio 區與預覽區各一塊，讀屏念的是 role=status 的名稱
+    const loadingNames = () =>
+      [...el.querySelectorAll('[role="status"][aria-label]')].map((n) =>
+        n.getAttribute('aria-label'),
+      );
+    expect(loadingNames()).toEqual(['讀取要開哪一筆', '讀取這次會開的帳單']);
     expect(statuses()).toEqual([]);
     expect(el.querySelector('legend')).toBeNull();
     expect(el.querySelector('[data-testid="run-advanced"]')).toBeNull();
@@ -252,6 +257,7 @@ describe('BillingRunDialogComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(el.querySelector('[data-testid="run-loading"]')).toBeNull();
+    expect(loadingNames()).not.toContain('讀取要開哪一筆');
     expect(statuses()).toEqual([
       '12 月 · 月繳學費＋餐費 已開過 24 位',
       '2027 年 1–5 月期 · 期繳學費 1/19 起繳費期間 · 還沒開',
