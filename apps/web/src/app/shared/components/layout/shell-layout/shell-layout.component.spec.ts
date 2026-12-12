@@ -228,6 +228,12 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
         '/admin/leave',
         '/admin/meals',
       ]);
+      // #3048：寫全名，不縮成四字
+      expect(Array.from(pop.querySelectorAll('a')).map((a) => a.textContent?.trim())).toEqual([
+        '到班打卡',
+        '學生請假管理',
+        '餐費管理',
+      ]);
     });
 
     it('沒有任何釘選：頂欄沒有常用連結、「更多」沒有圖釘', async () => {
@@ -246,6 +252,11 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       const hrefs = (sel: string) =>
         Array.from(el.querySelectorAll(sel)).map((a) => a.getAttribute('href'));
       expect(hrefs('#shell-more [data-part="recent"]')).toEqual(['/admin/meals', '/admin/leave']);
+      expect(
+        Array.from(el.querySelectorAll('#shell-more [data-part="recent"]')).map((a) =>
+          a.textContent?.trim(),
+        ),
+      ).toEqual(['餐費管理', '學生請假管理']);
       expect(el.querySelectorAll('[data-part="recent"]').length).toBe(2);
     });
 
@@ -1262,7 +1273,7 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       stubRecent = [
         item('餐費管理', '/admin/meals'),
         item('課程管理', '/admin/courses'),
-        item('考試管理', '/admin/grades/exams'),
+        item('學生請假管理', '/admin/leave'),
         item('人員管理', '/admin/staff'),
       ];
       const { el } = await setup(['admin'], 'admin');
@@ -1270,12 +1281,20 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       const texts = (sel: string) =>
         Array.from(drawer.querySelectorAll(sel)).map((a) => a.textContent?.trim());
       expect(texts('[data-part="drawer-item"]')).toEqual(['學生請假管理', '家長管理', '聯絡簿']);
-      expect(texts('[data-part="drawer-recent"]')).toEqual(['餐費管理', '課程管理', '考試管理']);
+      expect(texts('[data-part="drawer-recent"]')).toEqual([
+        '餐費管理',
+        '課程管理',
+        '學生請假管理',
+      ]);
       const grid = drawer.querySelector('[data-part="drawer-grid"]')!;
       expect(grid.classList).toContain('grid-cols-2');
       // 列高照觸控門檻 44（計畫席 12-12 (a)），沒有框
       for (const a of drawer.querySelectorAll('[data-part="drawer-item"]')) {
         expect(a.classList).toContain('min-h-11');
+        // #3048：名字放不下就換行，不截斷
+        const name = a.querySelector('span')!;
+        expect(name.classList).not.toContain('truncate');
+        expect(name.classList).toContain('leading-tight');
         expect(a.className).not.toMatch(/\bborder\b/);
       }
     });
