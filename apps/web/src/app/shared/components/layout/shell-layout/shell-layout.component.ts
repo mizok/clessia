@@ -87,7 +87,11 @@ export class ShellLayoutComponent {
   constructor() {
     effect(() => {
       const url = this.url();
-      untracked(() => this.nav.recordVisit(url));
+      untracked(() => {
+        this.nav.recordVisit(url);
+        // manual popover 不會「點外面就關」：點底部列換頁時這裡收起抽屜（#3038）
+        this.hide('shell-drawer');
+      });
     });
     // 「更多」要不要列「開始使用」看建置進度：切到管理員、還不知道進度時讀一次（讀失敗就不列，不重試）
     effect(() => {
@@ -266,12 +270,25 @@ export class ShellLayoutComponent {
     document.getElementById(id)?.hidePopover?.();
   }
 
-  /** 位置是開的那一刻算的，視窗一變就失準 —— 直接關掉 */
+  private lastWidth = globalThis.innerWidth ?? 0;
+  /**
+   * 位置是開的那一刻算的，視窗一變就失準 —— 直接關掉。
+   * ☰ 抽屜：寬度變了才關（跨到桌機斷點、旋轉，#3038）；只有高度變（手機鍵盤收放）不關
+   */
   @HostListener('window:resize')
   onResize() {
     this.hide('shell-more');
     this.hide('shell-account');
     this.hide('shell-campus');
+    const width = globalThis.innerWidth;
+    if (width !== this.lastWidth) this.hide('shell-drawer');
+    this.lastWidth = width;
+  }
+
+  /** ☰ 抽屜是 manual popover（點遮罩不能穿透，#3038），Esc 要自己關 */
+  @HostListener('document:keydown.escape')
+  onEscape() {
+    if (this.drawerOpen()) this.hide('shell-drawer');
   }
 
   /** 頂欄分校（#1138 H2）：寫進 CampusContextService，接上的頁面自己跟著重查 */

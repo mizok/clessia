@@ -13,6 +13,13 @@ const style = /<style id="app-splash-style">([\s\S]*?)<\/style>/.exec(html)?.[1]
 const markup =
   /<div class="app-splash"[\s\S]*?<\/svg>[\s\S]*?<\/div>\s*(?=<\/body>)/.exec(html)?.[0] ?? '';
 
+// #3036：沒有 viewport-fit=cover，iOS 的 env(safe-area-inset-*) 一律是 0 —— 底部列、浮動鈕貼到 Home 指示條
+describe('index.html viewport', () => {
+  it('viewport-fit=cover（safe-area 才有值）', () => {
+    expect(/<meta\s+name="viewport"\s+content="[^"]*viewport-fit=cover/.test(html)).toBe(true);
+  });
+});
+
 describe('index.html 開站畫面', () => {
   it('樣式與標記都抓得到（下面的檢查才有意義）', () => {
     expect(style).toContain('.app-splash');

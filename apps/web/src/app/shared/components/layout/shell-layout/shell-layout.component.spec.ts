@@ -1178,7 +1178,9 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
 
   const bar = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-part="bottom-nav"]')!;
   const cells = (el: HTMLElement) =>
-    Array.from(bar(el).querySelectorAll<HTMLElement>('a, button')).map((e) => e.textContent?.trim());
+    Array.from(bar(el).querySelectorAll<HTMLElement>('a, button')).map((e) =>
+      e.textContent?.trim(),
+    );
   const toggle = (el: HTMLElement) =>
     el.querySelector<HTMLButtonElement>('[data-part="drawer-toggle"]')!;
 
@@ -1187,9 +1189,11 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(cells(el)).toEqual(['選單', '儀表板', '學生', '通知']);
     expect(bar(el).firstElementChild).toBe(toggle(el));
     expect(bar(el).classList).toContain('wide:hidden');
-    expect(
-      Array.from(bar(el).querySelectorAll('a')).map((a) => a.getAttribute('href')),
-    ).toEqual(['/admin/dashboard', '/admin/students', '/admin/notifications']);
+    expect(Array.from(bar(el).querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+      '/admin/dashboard',
+      '/admin/students',
+      '/admin/notifications',
+    ]);
   });
 
   it('目前頁那格 aria-current=page，其他格沒有', async () => {
@@ -1246,15 +1250,98 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(more.el.querySelector('[data-part="drawer-empty"]')).toBeNull();
   });
 
-  it('抽屜是 auto popover（Esc、點遮罩關、焦點回 ☰ 由瀏覽器給）；☰ 與 ✕ 都指向它', async () => {
+  // #3038：auto popover 在 pointerdown 就關、::backdrop 不吃點擊 → 點遮罩會穿透點到下面的頁面。改 manual＋真的遮罩
+  it('抽屜是 manual popover（點遮罩不穿透）；☰ 與 ✕ 都指向它', async () => {
     const { el } = await setup(['admin'], 'admin');
     const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
-    expect(drawer.getAttribute('popover')).toBe('');
+    expect(drawer.getAttribute('popover')).toBe('manual');
     expect(drawer.getAttribute('aria-label')).toBe('選單');
     expect(toggle(el).getAttribute('popovertarget')).toBe('shell-drawer');
     const close = drawer.querySelector('[aria-label="關閉選單"]')!;
     expect(close.getAttribute('popovertarget')).toBe('shell-drawer');
     expect(close.getAttribute('popovertargetaction')).toBe('hide');
+  });
+
+  describe('抽屜的遮罩與自動關（#3038）', () => {
+    const open = async (role: 'admin' = 'admin') => {
+      const t = await setup([role], role);
+      const drawer = t.el.querySelector<HTMLElement>('#shell-drawer')!;
+      const hide = vi.fn();
+      (drawer as unknown as { hidePopover: () => void }).hidePopover = hide;
+      const e = new Event('toggle') as Event & { newState: string };
+      Object.defineProperty(e, 'newState', { value: 'open' });
+      drawer.dispatchEvent(e);
+      t.fixture.detectChanges();
+      const scrim = t.el.querySelector<HTMLElement>('[data-part="drawer-scrim"]')!;
+      return { ...t, drawer, hide, scrim };
+    };
+
+    it('遮罩：關著時不攔點擊、開著時攔下（pointer-events），點了關抽屜；報讀器看不到它', async () => {
+      const { scrim, hide, fixture, drawer } = await open();
+      expect(scrim.getAttribute('aria-hidden')).toBe('true');
+      expect(scrim.hasAttribute('data-open')).toBe(true);
+      expect(scrim.classList).toContain('data-open:pointer-events-auto');
+      scrim.click();
+      expect(hide).toHaveBeenCalledTimes(1);
+      const e = new Event('toggle') as Event & { newState: string };
+      Object.defineProperty(e, 'newState', { value: 'closed' });
+      drawer.dispatchEvent(e);
+      fixture.detectChanges();
+      expect(scrim.hasAttribute('data-open')).toBe(false);
+      expect(scrim.classList).toContain('pointer-events-none');
+    });
+
+    it('遮罩淡入淡出，減少動態時不過渡；抽屜從左滑入（overlay-motion--from-left，減少動態由全站樣式關掉）', async () => {
+      const { scrim, drawer } = await open();
+      expect(scrim.classList).toContain('transition-opacity');
+      expect(scrim.classList).toContain('motion-reduce:transition-none');
+      expect(drawer.classList).toContain('overlay-motion--from-left');
+    });
+
+    it('視窗寬度變了（跨斷點、旋轉）就關；只有高度變（手機鍵盤收放）不關', async () => {
+      const { hide } = await open();
+      const resize = (w: number, h: number) => {
+        vi.stubGlobal('innerWidth', w);
+        vi.stubGlobal('innerHeight', h);
+        window.dispatchEvent(new Event('resize'));
+      };
+      resize(window.innerWidth, 500);
+      expect(hide).not.toHaveBeenCalled();
+      resize(1280, 500);
+      expect(hide).toHaveBeenCalledTimes(1);
+    });
+
+    it('Esc 關；抽屜沒開時 Esc 不動它', async () => {
+      const { hide, drawer, fixture } = await open();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(hide).toHaveBeenCalledTimes(1);
+      const e = new Event('toggle') as Event & { newState: string };
+      Object.defineProperty(e, 'newState', { value: 'closed' });
+      drawer.dispatchEvent(e);
+      fixture.detectChanges();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(hide).toHaveBeenCalledTimes(1);
+    });
+
+    it('點底部列一格（含目前這頁，不會換頁的那格）也收起抽屜', async () => {
+      const { el, hide, fixture } = await open();
+      const { Router } = await import('@angular/router');
+      TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
+      bar(el).querySelector<HTMLAnchorElement>('a[data-part="bottom-tab"]')!.click();
+      await fixture.whenStable();
+      expect(hide).toHaveBeenCalled();
+    });
+  });
+
+  // #3036：iOS PWA 的 Home 指示條。--bottom-chrome＝底部列 56＋安全區，貼底的東西都疊在它上面
+  it('安全區：--bottom-chrome 含 safe-area、底部列墊 safe-area、頂欄留 safe-area-inset-top；內容區不重複墊', async () => {
+    const { el } = await setup(['admin'], 'admin');
+    expect(el.querySelector('.group\\/shell')!.className).toContain(
+      '[--bottom-chrome:calc(56px+env(safe-area-inset-bottom,0px))]',
+    );
+    expect(bar(el).className).toContain('pb-[env(safe-area-inset-bottom,0px)]');
+    expect(el.querySelector('header')!.className).toContain('pt-[env(safe-area-inset-top,0px)]');
+    expect(el.querySelector('main')!.className).not.toContain('safe-area-inset-bottom');
   });
 
   it('☰ 的 aria-expanded 跟著抽屜開關', async () => {
