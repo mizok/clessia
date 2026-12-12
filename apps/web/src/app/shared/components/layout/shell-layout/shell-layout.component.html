@@ -267,7 +267,7 @@
               ><span
                 class="inline-flex items-center gap-[5px] rounded-full bg-zinc-100 px-[9px] py-1 text-[11.5px] text-zinc-700"
                 ><i class="pi pi-clock text-[12px] text-zinc-500" aria-hidden="true"></i
-                >{{ item.short }}</span
+                >{{ item.label }}</span
               ></a
             >
           }
@@ -280,7 +280,7 @@
         所有的頁都在下方那一列。
       </p>
     }
-    <!-- 群條（橘短條＋小字）＋兩欄純文字列：無框無底，灰線條圖示＋短名；目前頁淡橘底橘字。
+    <!-- 群條（橘短條＋小字）＋兩欄純文字列：無框無底，灰線條圖示＋全名（#3048 退回全名，放不下就換行不縮字）；目前頁淡橘底橘字。
          列高 44（觸控門檻，計畫席 12-12 (a)），列間距 0，靠字級與留白維持輕量 -->
     @for (group of nav.drawerGroups(); track group.label ?? '') {
       <section [attr.aria-label]="group.label ?? null">
@@ -306,7 +306,7 @@
                 }} shrink-0 text-[14px] text-zinc-400 group-aria-[current=page]/di:text-accent-700"
                 aria-hidden="true"
               ></i
-              ><span class="truncate">{{ item.short }}</span></a
+              ><span class="min-w-0 leading-tight">{{ item.label }}</span></a
             >
           }
         </div>
@@ -362,7 +362,7 @@
                 routerLinkActive
                 ariaCurrentWhenActive="page"
                 (click)="hide('shell-more')"
-                >{{ item.short }}</a
+                >{{ item.label }}</a
               >
             }
           </div>
@@ -388,7 +388,7 @@
                 routerLinkActive
                 ariaCurrentWhenActive="page"
                 (click)="hide('shell-more')"
-                >{{ item.short }}</a
+                >{{ item.label }}</a
               >
             }
           </div>
