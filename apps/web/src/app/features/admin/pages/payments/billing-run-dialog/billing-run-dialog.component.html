@@ -54,95 +54,89 @@
       }
     </div>
   } @else {
-    <!-- #3017：候選由頁面傳入，打開就在。兩筆以上要開才出 radio；只一筆直接寫；已開過的收進進階 -->
-    <ng-template #row let-choice>
-      <label
-        class="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-solid px-3 py-2"
-        [class.border-zinc-900]="selected()?.key === choice.key"
-        [class.border-zinc-200]="selected()?.key !== choice.key"
-        data-testid="run-choice"
-      >
-        <input
-          type="radio"
-          name="billing-run-choice"
-          class="m-0"
-          [checked]="selected()?.key === choice.key"
-          (change)="pickCandidate(choice)"
-        />
-        <span class="flex-1 text-base text-zinc-900">{{ choice.label }}</span>
-        <span class="text-sm text-zinc-600" data-testid="run-choice-status">{{
-          statusOf(choice)
-        }}</span>
-      </label>
-    </ng-template>
-    <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
-      @if (pending.length > 1) {
-        <legend class="mb-2 p-0 text-sm font-medium text-zinc-600">要開哪一筆</legend>
-        @for (choice of pending; track choice.key) {
-          <ng-container *ngTemplateOutlet="row; context: { $implicit: choice }" />
-        }
-      } @else {
-        <p
-          class="m-0 flex flex-wrap items-baseline gap-x-3 text-base text-zinc-900"
-          data-testid="run-target"
-        >
-          {{ targetLine() }}
-          @if (pending.length === 1 && selected()?.key !== pending[0]!.key) {
-            <button
-              type="button"
-              class="min-h-11 cursor-pointer border-0 bg-transparent p-0 text-sm font-semibold text-zinc-700 underline underline-offset-2"
-              (click)="pickCandidate(pending[0]!)"
+    <!-- #3017：候選由頁面傳入。#3023（擁有者 12-12）：全部列出，沒有要開的灰掉仍可點；進階只留清單外的 -->
+    @if (candidatesLoading()) {
+      <!-- 頁面還在讀候選：radio 與預覽整塊骨架，齊了一次整份換上（不先畫一列再補） -->
+      <div class="flex flex-col gap-4" data-testid="run-loading">
+        <app-skeleton label="讀取要開哪一筆" [lines]="1" [count]="3" />
+        <app-skeleton label="讀取這次會開的帳單" [lines]="1" [count]="2" />
+      </div>
+    } @else {
+      <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
+        @if (listed().length > 0) {
+          <legend class="mb-2 p-0 text-sm font-medium text-zinc-600">要開哪一筆</legend>
+          @for (choice of listed(); track choice.key) {
+            <label
+              class="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-solid px-3 py-2"
+              [class.border-zinc-900]="selected()?.key === choice.key"
+              [class.border-zinc-200]="selected()?.key !== choice.key"
+              data-testid="run-choice"
             >
-              改回{{ pending[0]!.name }}
-            </button>
-          }
-        </p>
-      }
-      @if (otherOpen()) {
-        <div class="flex flex-col gap-3 rounded-md bg-zinc-50 p-3" data-testid="run-other">
-          @for (choice of opened; track choice.key) {
-            <ng-container *ngTemplateOutlet="row; context: { $implicit: choice }" />
-          }
-          <label class="flex flex-col gap-1">
-            <span class="text-sm text-zinc-600">其他月份</span>
-            <input
-              type="month"
-              name="billing-run-other-month"
-              [max]="maxMonth"
-              class="h-10 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font:inherit]"
-              [ngModel]="otherMonth"
-              (ngModelChange)="pickOtherMonth($event)"
-            />
-          </label>
-          @if (periodGroups().length > 0) {
-            <div class="flex flex-col gap-1">
-              <label class="text-sm text-zinc-600" for="br-period">期繳</label>
-              <p-select
-                inputId="br-period"
-                [options]="periodGroups()"
-                [group]="true"
-                optionGroupLabel="label"
-                optionGroupChildren="items"
-                optionLabel="name"
-                optionValue="id"
-                placeholder="選擇期"
-                [ngModel]="otherPeriodId"
-                (ngModelChange)="pickOtherPeriod($event)"
+              <input
+                type="radio"
+                name="billing-run-choice"
+                class="m-0"
+                [checked]="selected()?.key === choice.key"
+                (change)="pickCandidate(choice)"
               />
-            </div>
+              <span
+                class="flex-1 text-base"
+                [class.text-zinc-900]="hasPending(choice.preview)"
+                [class.text-zinc-500]="!hasPending(choice.preview)"
+                >{{ choice.label }}</span
+              >
+              <span class="text-sm text-zinc-600" data-testid="run-choice-status">{{
+                statusOf(choice)
+              }}</span>
+            </label>
           }
-        </div>
-      } @else {
-        <button
-          type="button"
-          class="min-h-11 cursor-pointer self-start border-0 bg-transparent p-0 text-sm font-semibold text-zinc-700 underline underline-offset-2"
-          data-testid="run-advanced"
-          (click)="otherOpen.set(true)"
-        >
-          進階：其他月份或期…
-        </button>
-      }
-    </fieldset>
+        }
+        @if (targetLine(); as line) {
+          <p class="m-0 text-base text-zinc-900" data-testid="run-target">{{ line }}</p>
+        }
+        @if (otherOpen()) {
+          <div class="flex flex-col gap-3 rounded-md bg-zinc-50 p-3" data-testid="run-other">
+            <label class="flex flex-col gap-1">
+              <span class="text-sm text-zinc-600">其他月份</span>
+              <input
+                type="month"
+                name="billing-run-other-month"
+                [max]="maxMonth"
+                class="h-10 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font:inherit]"
+                [ngModel]="otherMonth"
+                (ngModelChange)="pickOtherMonth($event)"
+              />
+            </label>
+            @if (periodGroups().length > 0) {
+              <div class="flex flex-col gap-1">
+                <label class="text-sm text-zinc-600" for="br-period">期繳</label>
+                <p-select
+                  inputId="br-period"
+                  [options]="periodGroups()"
+                  [group]="true"
+                  optionGroupLabel="label"
+                  optionGroupChildren="items"
+                  optionLabel="name"
+                  optionValue="id"
+                  placeholder="選擇期"
+                  [ngModel]="otherPeriodId"
+                  (ngModelChange)="pickOtherPeriod($event)"
+                />
+              </div>
+            }
+          </div>
+        } @else {
+          <button
+            type="button"
+            class="min-h-11 cursor-pointer self-start border-0 bg-transparent p-0 text-sm font-semibold text-zinc-700 underline underline-offset-2"
+            data-testid="run-advanced"
+            (click)="otherOpen.set(true)"
+          >
+            進階：其他月份或期…
+          </button>
+        }
+      </fieldset>
+    }
 
     @if (selected(); as choice) {
       <section class="flex flex-col gap-2 rounded-lg bg-zinc-50 p-4" data-testid="run-preview">
