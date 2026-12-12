@@ -2,13 +2,15 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { AuthService, type UserRole } from './auth.service';
 import { SetupProgressService } from './setup-progress.service';
 import { NavigationGroup } from './smart-enums/navigation-group';
-import { RoutesCatalog, type RouteObj } from './smart-enums/routes-catalog';
+import { MENU_SHORT, RoutesCatalog, type RouteObj } from './smart-enums/routes-catalog';
 
 /** 「最近去過」列幾頁（擁有者 12-11 裁，取代 #2998 的釘選） */
 export const MAX_RECENT = 3;
 
 export interface NavItem {
   readonly label: string;
+  /** 選單短名（四字以內，#3039）：☰ 抽屜與桌機「更多」用；沒有短名就是 label */
+  readonly short: string;
   readonly icon: string;
   readonly route: string;
   readonly group?: NavigationGroup;
@@ -109,6 +111,7 @@ export class NavigationService {
         .filter((path) => !path.permission || this.auth.hasPermission(path.permission))
         .map((path) => ({
           label: path.label,
+          short: MENU_SHORT.get(path) ?? path.label,
           icon: path.icon,
           route: path.absolutePath,
           group: path.group,
@@ -241,6 +244,7 @@ export class NavigationService {
       const r = RoutesCatalog.ADMIN_GETTING_STARTED;
       rest.push({
         label: r.label,
+        short: r.label,
         icon: r.icon,
         route: r.absolutePath,
         group: NavigationGroup.ADMIN_SETTINGS,

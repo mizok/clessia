@@ -213,79 +213,113 @@
      （點任一格＝換頁，換頁時收起）。點遮罩、Esc、再按 ☰ 都關；寬度變了（跨斷點、旋轉）也關。
      內容：最近去過（管理員）＋ nav.drawerGroups（＝「更多」那幾群，扣掉底部列已有的）＋一行身分與登出 -->
 <div
-  class="overlay-motion overlay-motion--from-left m-0 top-0 right-auto bottom-[calc(56px+env(safe-area-inset-bottom,0px))] left-0 h-auto max-h-none w-[78%] max-w-[320px] flex-col border-0 bg-white p-0 pt-[env(safe-area-inset-top,0px)] text-zinc-900 shadow-[12px_0_30px_rgb(0_0_0/25%)] open:flex backdrop:hidden wide:hidden"
+  class="overlay-motion overlay-motion--from-left m-0 top-0 right-auto bottom-[calc(56px+env(safe-area-inset-bottom,0px))] left-0 h-auto max-h-none w-[84%] max-w-[300px] flex-col rounded-r-[18px] border-0 bg-white p-0 pt-[env(safe-area-inset-top,0px)] text-zinc-900 shadow-[16px_0_40px_rgb(0_0_0/25%)] open:flex backdrop:hidden wide:hidden"
   id="shell-drawer"
   popover="manual"
   aria-label="選單"
   (toggle)="onPopoverToggle($event, 'drawer')"
 >
+  <!-- 標頭放人（擁有者 12-12 稿）：頭像 36＋名字＋「身分 · 分校」，右上 ✕ 圓鈕 -->
   <div
-    class="flex h-12 shrink-0 items-center justify-between border-0 border-b border-solid border-zinc-200 pr-1 pl-4 text-base font-bold"
+    class="flex shrink-0 items-center gap-2.5 border-0 border-b border-solid border-zinc-200 pt-3 pr-3 pb-3 pl-3.5"
+    data-part="drawer-head"
   >
-    選單
+    <span
+      class="grid size-9 shrink-0 place-items-center rounded-full bg-zinc-900 text-sm font-bold text-white"
+      aria-hidden="true"
+      >{{ avatarInitial() }}</span
+    >
+    <span class="min-w-0 flex-1">
+      <span class="block truncate text-md leading-tight font-bold">{{ displayName() }}</span>
+      <span class="block truncate text-[11px] text-zinc-500" data-part="drawer-where"
+        >{{ currentRoleLabel() }}{{ whereText() ? ' · ' + whereText() : '' }}</span
+      >
+    </span>
     <button
-      class="inline-grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-600 hover:bg-zinc-100"
+      class="inline-grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border-0 bg-transparent p-0 text-zinc-700 before:absolute before:size-[30px] before:rounded-full before:bg-zinc-100 before:content-[''] relative"
       type="button"
       popovertarget="shell-drawer"
       popovertargetaction="hide"
       aria-label="關閉選單"
     >
-      <i class="pi pi-times" aria-hidden="true"></i>
+      <i class="pi pi-times relative text-sm" aria-hidden="true"></i>
     </button>
   </div>
-  <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2">
+  <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-1 pr-3 pb-2 pl-2.5">
+    <!-- 最近去過：灰膠囊、最多三顆，群條是灰的 -->
     @if (nav.recent().length > 0) {
-      <section aria-label="最近去過">
-        <h3 class="m-0 mt-3 mb-0.5 text-xs font-medium tracking-[0.04em] text-zinc-500">
+      <section aria-labelledby="drawer-recent-title">
+        <h3
+          id="drawer-recent-title"
+          class="m-0 mt-3.5 mb-1 ml-1 flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.1em] text-zinc-500 before:h-[11px] before:w-[3px] before:rounded-[2px] before:bg-zinc-500 before:content-['']"
+        >
           最近去過
         </h3>
-        @for (item of nav.recent(); track item.route) {
-          <a
-            class="flex min-h-11 items-center border-0 border-b border-solid border-zinc-100 text-base text-zinc-900 no-underline aria-[current=page]:font-semibold"
-            data-part="drawer-recent"
-            [routerLink]="item.route"
-            routerLinkActive
-            ariaCurrentWhenActive="page"
-            (click)="hide('shell-drawer')"
-            >{{ item.label }}</a
-          >
-        }
+        <div class="flex flex-wrap gap-1.5">
+          @for (item of nav.recent().slice(0, 3); track item.route) {
+            <a
+              class="inline-flex min-h-11 items-center no-underline"
+              data-part="drawer-recent"
+              [routerLink]="item.route"
+              routerLinkActive
+              ariaCurrentWhenActive="page"
+              (click)="hide('shell-drawer')"
+              ><span
+                class="inline-flex items-center gap-[5px] rounded-full bg-zinc-100 px-[9px] py-1 text-[11.5px] text-zinc-700"
+                ><i class="pi pi-clock text-[12px] text-zinc-500" aria-hidden="true"></i
+                >{{ item.short }}</span
+              ></a
+            >
+          }
+        </div>
       </section>
     }
     <!-- 老師的頁全在底部列（課表、學生、通知）：抽屜沒有分組，說一句，不留一片白像壞掉 -->
     @if (nav.recent().length === 0 && nav.drawerGroups().length === 0) {
-      <p class="m-0 mt-4 text-base text-zinc-600" data-part="drawer-empty">
+      <p class="m-0 mt-4 ml-1 text-base text-zinc-600" data-part="drawer-empty">
         所有的頁都在下方那一列。
       </p>
     }
+    <!-- 群條（橘短條＋小字）＋兩欄純文字列：無框無底，灰線條圖示＋短名；目前頁淡橘底橘字。
+         列高 44（觸控門檻，計畫席 12-12 (a)），列間距 0，靠字級與留白維持輕量 -->
     @for (group of nav.drawerGroups(); track group.label ?? '') {
       <section [attr.aria-label]="group.label ?? null">
         @if (group.label) {
-          <h3 class="m-0 mt-3 mb-0.5 text-xs font-medium tracking-[0.04em] text-zinc-500">
+          <h3
+            class="m-0 mt-3.5 mb-0.5 ml-1 flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.1em] text-zinc-500 before:h-[11px] before:w-[3px] before:rounded-[2px] before:bg-accent-400 before:content-['']"
+          >
             {{ group.label }}
           </h3>
         }
-        @for (item of group.items; track item.route) {
-          <a
-            class="flex min-h-11 items-center border-0 border-b border-solid border-zinc-100 text-base text-zinc-900 no-underline aria-[current=page]:font-semibold"
-            data-part="drawer-item"
-            [routerLink]="item.route"
-            routerLinkActive
-            ariaCurrentWhenActive="page"
-            (click)="hide('shell-drawer')"
-            >{{ item.label }}</a
-          >
-        }
+        <div class="grid grid-cols-2 gap-x-2.5" data-part="drawer-grid">
+          @for (item of group.items; track item.route) {
+            <a
+              class="group/di flex min-h-11 min-w-0 items-center gap-[7px] rounded-lg px-1 text-[12.5px] text-zinc-700 no-underline aria-[current=page]:bg-accent-50 aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
+              data-part="drawer-item"
+              [routerLink]="item.route"
+              routerLinkActive
+              ariaCurrentWhenActive="page"
+              (click)="hide('shell-drawer')"
+              ><i
+                class="pi {{
+                  item.icon
+                }} shrink-0 text-[14px] text-zinc-400 group-aria-[current=page]/di:text-accent-700"
+                aria-hidden="true"
+              ></i
+              ><span class="truncate">{{ item.short }}</span></a
+            >
+          }
+        </div>
       </section>
     }
   </div>
   @if (auth.activeRole(); as role) {
     <div
-      class="flex shrink-0 items-center gap-2 border-0 border-t border-solid border-zinc-200 py-1 pr-2 pl-4 text-sm text-zinc-600"
+      class="flex shrink-0 items-center gap-2 border-0 border-t border-solid border-zinc-200 py-1 pr-2 pl-3.5 text-xs text-zinc-500"
     >
       <span class="min-w-0 flex-1 truncate">{{ displayName() }} · {{ roleLabels[role] }}</span>
       <button
-        class="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-2 text-sm font-medium text-error-700 hover:bg-error-100"
+        class="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-2 text-xs font-semibold text-accent-700 hover:bg-accent-50"
         type="button"
         (click)="signOut()"
       >
@@ -328,7 +362,7 @@
                 routerLinkActive
                 ariaCurrentWhenActive="page"
                 (click)="hide('shell-more')"
-                >{{ item.label }}</a
+                >{{ item.short }}</a
               >
             }
           </div>
@@ -354,7 +388,7 @@
                 routerLinkActive
                 ariaCurrentWhenActive="page"
                 (click)="hide('shell-more')"
-                >{{ item.label }}</a
+                >{{ item.short }}</a
               >
             }
           </div>
