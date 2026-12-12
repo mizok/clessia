@@ -347,11 +347,18 @@ export class DashboardComponent {
   /** 撥號寫 contact log 寫到一半的人：連點兩下不寫兩筆（#3046） */
   private readonly logging = new Set<string>();
 
+  /** 這一輪從對話框登記請假的人：列立刻收掉（#3047），不等 workbench 重抓 */
+  private readonly leftForLeave = signal<ReadonlySet<string>>(new Set());
+
   protected readonly missingRows = computed(() => {
     const settled = this.settled();
+    const left = this.leftForLeave();
     return this.rosterPeople()
       .filter(
-        (p) => p.reason !== null && (p.state === 'missing' || settled.has(p.student.studentId)),
+        (p) =>
+          p.reason !== null &&
+          !left.has(p.student.studentId) &&
+          (p.state === 'missing' || settled.has(p.student.studentId)),
       )
       .sort((a, b) =>
         (a.student.firstSession?.startTime ?? '').localeCompare(
@@ -690,11 +697,7 @@ export class DashboardComponent {
   /** 送出成功：該到沒到那一列退灰「已登記請假 · HH:mm」（G1），重讀請假與 workbench（不清畫面） */
   protected leaveCompleted(e: { studentId: string; createdAt: string }): void {
     const name = this.board()?.expected.find((s) => s.studentId === e.studentId)?.studentName;
-    if (this.missingRows().some((r) => r.student.studentId === e.studentId)) {
-      this.settled.update((m) =>
-        new Map(m).set(e.studentId, `已登記請假 · ${taipeiClock(e.createdAt)}`),
-      );
-    }
+    this.leftForLeave.update((ids) => new Set(ids).add(e.studentId));
     if (name) this.announcement.set(`已登記 ${name} 今天請假`);
     this.workbenchRefresh.update((n) => n + 1);
     this.leavesRefresh.update((n) => n + 1);
