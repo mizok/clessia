@@ -88,9 +88,13 @@
 
 <!-- 手機底部留白＝托盤高（②） -->
 <div class="page-wrap flex flex-col gap-10 pt-6 pb-28 wide:gap-12 wide:pt-8 wide:pb-32">
+  <!--
+    #3047 登記請假：手機全高 sheet —— 頂到頂欄（48）下 12px、底到鍵盤上緣，方角＋上緣 1px 線（單邊 border 不配圓角），
+    220ms 從底滑上；標頭固定、內容捲、送出列固定在底（殼的 sticky footer）。桌機 560 寬、圓角 8
+  -->
   <dialog
     #phoneLeaveDialog
-    class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(var(--dlg-w-md),calc(100%-32px))] rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] outline-none backdrop:bg-[rgb(26_22_20/40%)] max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:m-0 max-wide:max-h-[calc(100%-24px)] max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:rounded-t-xl max-wide:bg-(--sheet-bg)"
+    class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(560px,calc(100%-32px))] rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] outline-none backdrop:bg-[rgb(26_22_20/40%)] max-wide:inset-x-0 max-wide:top-[calc(env(safe-area-inset-top,0px)+60px)] max-wide:bottom-[var(--keyboard-inset,0px)] max-wide:m-0 max-wide:h-auto max-wide:max-h-none max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:border-t max-wide:border-solid max-wide:border-zinc-200 max-wide:bg-(--sheet-bg) max-wide:[--motion-sheet-enter:0.22s]"
     role="dialog"
     data-testid="phone-leave-dialog"
     (close)="closePhoneLeave()"
@@ -98,6 +102,7 @@
     @if (phoneLeaveOpen()) {
       <app-phone-leave
         id="dashboard-phone-leave"
+        class="max-wide:h-full max-wide:[&_app-dialog-frame]:h-full max-wide:[&_.dialog-frame]:flex max-wide:[&_.dialog-frame]:min-h-full max-wide:[&_.dialog-frame]:flex-col max-wide:[&_.dialog-frame\_\_body]:flex-1 [&_.dialog-header-inline]:sticky [&_.dialog-header-inline]:top-0 [&_.dialog-header-inline]:z-[2] [&_.dialog-header-inline]:bg-(--sheet-bg)"
         [rosterAvailable]="!isDaily() && canOperate()"
         [presetStudentId]="phoneLeaveStudentId()"
         (completed)="leaveCompleted($event)"

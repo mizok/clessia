@@ -707,11 +707,11 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(text('announcer')).toBe('甲 15:02 櫃台代刷到班');
     });
 
-    it('D-D2（G1）：從列登記請假 → 該列退灰「已登記請假 · HH:mm」（回應 createdAt），重讀 workbench 與請假', async () => {
-      await setup({ expected: [missing('a', '甲')] });
+    it('D-D2（#3047，取代 G1 退灰）：從對話框登記請假 → 那列立刻消失，重讀 workbench 與請假', async () => {
+      await setup({ expected: [missing('a', '甲'), missing('b', '乙')] });
       component['leaveCompleted']({ studentId: 'a', createdAt: `${TODAY}T07:10:00Z` });
       fixture.detectChanges();
-      expect(text('call-done')).toBe('已登記請假 · 15:10');
+      expect(qa('call-name').map((n) => n.textContent?.trim())).toEqual(['乙']);
       expect(text('announcer')).toBe('已登記 甲 今天請假');
       expect(workbenchMock).toHaveBeenCalledTimes(2);
       expect(leavesMock).toHaveBeenCalledTimes(2);
