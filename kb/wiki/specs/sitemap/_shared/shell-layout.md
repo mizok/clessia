@@ -36,8 +36,8 @@ updated: 2026-12-12
   - 學生帳號：首頁、課表、作業、到班（成績進抽屜）
   - 候補都沒權限時從「更多」依序補；目前頁那格字與圖示橘色（`aria-current=page`）；通知格有未讀才出數字（>99 寫 99+）。
   - 輸入欄 focus（鍵盤彈出）時收起來；對話框遮罩疊在它上面。
-  - 貼底的 fixed 元件（停靠列 page-actions、課表／課程批次列、新版本藥丸）讀 `--bottom-chrome`（預設＝safe-area；手機殼裡＝列高＋safe-area），疊在列上不被蓋。
-- **☰ 側邊抽屜**：原生 auto popover，從左滑入（`overlay-motion--from-left`），寬 78%、最多 320；遮罩與抽屜都停在底部列上緣，**底部列開著時照樣點得到**（點任一格＝關抽屜並換頁）。標頭「選單」＋ ✕；內容：「最近去過」（管理員，三筆）→ `drawerGroups`（＝「更多」的分組扣掉底部列已有的，群標題小字、單欄）；底部一行「名字 · 身分」＋登出。抽屜沒有任何分組時（老師）寫「所有的頁都在下方那一列。」。點遮罩、Esc、再按 ☰、✕ 都關，焦點回 ☰，☰ 的 `aria-expanded` 跟著變。
+  - 貼底的 fixed 元件（停靠列 page-actions、課表／課程批次列、新版本藥丸）讀 `--bottom-chrome`（預設＝safe-area；手機殼裡＝列高＋safe-area），疊在列上不被蓋。**safe-area 要有值，`index.html` 的 viewport 必須帶 `viewport-fit=cover`**（#3036：沒有它 iOS 的 env() 一律 0，底部列貼到 Home 指示條）；頂欄與抽屜頂端留 `safe-area-inset-top`；main 停在底部列上緣，自己不再墊 safe-area。
+- **☰ 側邊抽屜**：原生 **manual** popover（#3038：auto popover 在 pointerdown 就關、`::backdrop` 不吃點擊，點遮罩那一下會穿透點到下面的頁面），從左滑入（`overlay-motion--from-left`），寬 78%、最多 320。遮罩是真的元素（`data-part="drawer-scrim"`，開著才 `pointer-events-auto`，淡入淡出、減少動態不過渡），點了關；Esc、換頁、點底部列任一格、**視窗寬度變了**（跨斷點、旋轉；只有高度變＝鍵盤不關）都關。遮罩與抽屜都停在底部列上緣，**底部列開著時照樣點得到**。標頭「選單」＋ ✕；內容：「最近去過」（管理員，三筆）→ `drawerGroups`（＝「更多」的分組扣掉底部列已有的，群標題小字、單欄）；底部一行「名字 · 身分」＋登出。抽屜沒有任何分組時（老師）寫「所有的頁都在下方那一列。」。點遮罩、Esc、再按 ☰、✕ 都關，焦點回 ☰，☰ 的 `aria-expanded` 跟著變。
 - **沒做**：向左滑關抽屜、繳費格徽章（沒有計數來源；計畫席 12-12 先不做）。
 - **守門**：`navigation.service.spec.ts`（各角色的格、權限補位、抽屜內容、底部列＋抽屜＋鈴鐺涵蓋全部選單項）、`shell-layout.component.spec.ts`（☰ 最左、目前頁、徽章、抽屜內容與開關接線）、`tools/a11y-scan`（390 掃抽屜開著的畫面；keyboard 走 ☰ Enter 開／Esc 關／焦點回 ☰）。
 

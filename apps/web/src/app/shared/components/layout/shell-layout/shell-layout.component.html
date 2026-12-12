@@ -7,7 +7,7 @@
        手機第一列上下各 6px 置中（#1850，使用者 10-23；A6 是上 12、下 0，控制項貼著深色帶下緣；a6-adoption-rules R5）：
        上方 pt-1.5，下方是跟導覽列之間的列距 gap-y-1.5（落在深色底上），深色帶仍是 56px -->
   <header
-    class="relative z-10 shrink-0 bg-zinc-900 text-white transition-shadow data-scrolled:shadow-[0_6px_16px_-6px_rgb(26_22_20/28%)]"
+    class="relative z-10 shrink-0 bg-zinc-900 pt-[env(safe-area-inset-top,0px)] text-white transition-shadow data-scrolled:shadow-[0_6px_16px_-6px_rgb(26_22_20/28%)]"
     [attr.data-scrolled]="scrolled() || null"
   >
     <div
@@ -19,10 +19,7 @@
         ><app-brand-mark class="h-5 wide:h-6 [--mark-side:white] [--mark-base:white]" />Clessia</a
       >
 
-      <nav
-        class="flex items-center gap-5 max-wide:hidden"
-        aria-label="主要導覽"
-      >
+      <nav class="flex items-center gap-5 max-wide:hidden" aria-label="主要導覽">
         @for (item of nav.topItems(); track item.route) {
           <a
             class="inline-flex min-h-11 shrink-0 items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 no-underline hover:border-zinc-400 hover:text-white aria-[current=page]:border-b-2 aria-[current=page]:border-accent-vivid aria-[current=page]:font-semibold aria-[current=page]:text-white wide:min-h-0"
@@ -150,7 +147,7 @@
       整片內容被推走（頂欄不動）。hidden＝使用者不能橫捲；要橫捲的東西（表格等）在自己的容器裡捲。
     -->
     <main
-      class="shell-content @container/shell-content flex flex-1 flex-col overflow-x-hidden overflow-y-auto bg-zinc-50 has-[app-page-open,.form-page]:bg-white not-has-[app-page-open,.form-page]:p-3 not-has-[app-page-open,.form-page]:pb-[calc(8px+env(safe-area-inset-bottom,0px))] not-has-[app-page-open,.form-page]:sm:p-8 max-[640.02px]:has-[.page-actions\_\_dock]:pb-(--tray-clearance)"
+      class="shell-content @container/shell-content flex flex-1 flex-col overflow-x-hidden overflow-y-auto bg-zinc-50 has-[app-page-open,.form-page]:bg-white not-has-[app-page-open,.form-page]:p-3 not-has-[app-page-open,.form-page]:pb-2 not-has-[app-page-open,.form-page]:sm:p-8 max-[640.02px]:has-[.page-actions\_\_dock]:pb-(--tray-clearance)"
       (scroll)="onScroll($event)"
     >
       <router-outlet />
@@ -183,6 +180,7 @@
         routerLinkActive
         ariaCurrentWhenActive="page"
         [attr.aria-label]="isBell ? bellLabel() : null"
+        (click)="hide('shell-drawer')"
       >
         <span class="relative"
           ><i class="pi {{ item.icon }} text-[22px]" aria-hidden="true"></i>
@@ -200,13 +198,24 @@
   </nav>
 </div>
 
+<!-- ☰ 抽屜的遮罩（#3038）：原生 popover 的 ::backdrop 不吃點擊，auto popover 又在 pointerdown 就關，
+     那一下會穿透點到下面的頁面。所以抽屜是 manual，遮罩是真的元素：開著時攔下點擊、點了關；
+     淡入淡出跟抽屜同時長，減少動態時直接出現。停在底部列上緣，底部列照樣點得到 -->
+<div
+  data-part="drawer-scrim"
+  class="pointer-events-none fixed inset-x-0 top-0 bottom-[calc(56px+env(safe-area-inset-bottom,0px))] z-[150] min-h-11 bg-zinc-900/40 opacity-0 transition-opacity duration-(--motion-exit) ease-(--leave) motion-reduce:transition-none data-open:pointer-events-auto data-open:opacity-100 data-open:duration-(--motion-enter) data-open:ease-(--arrive) wide:hidden"
+  [attr.data-open]="drawerOpen() || null"
+  aria-hidden="true"
+  (click)="hide('shell-drawer')"
+></div>
+
 <!-- ☰ 側邊抽屜（手機）：從左滑出、寬 78% 最多 320；遮罩與抽屜都停在底部列上緣，底部列照樣點得到
-     （點任一格＝換頁，原生 popover 的點外面就關）。點遮罩、Esc、再按 ☰ 都關，焦點回 ☰（瀏覽器給的）。
+     （點任一格＝換頁，換頁時收起）。點遮罩、Esc、再按 ☰ 都關；寬度變了（跨斷點、旋轉）也關。
      內容：最近去過（管理員）＋ nav.drawerGroups（＝「更多」那幾群，扣掉底部列已有的）＋一行身分與登出 -->
 <div
-  class="overlay-motion overlay-motion--from-left m-0 top-0 right-auto bottom-[calc(56px+env(safe-area-inset-bottom,0px))] left-0 h-auto max-h-none w-[78%] max-w-[320px] flex-col border-0 bg-white p-0 text-zinc-900 shadow-[12px_0_30px_rgb(0_0_0/25%)] open:flex backdrop:bottom-[calc(56px+env(safe-area-inset-bottom,0px))] backdrop:bg-zinc-900/40 wide:hidden"
+  class="overlay-motion overlay-motion--from-left m-0 top-0 right-auto bottom-[calc(56px+env(safe-area-inset-bottom,0px))] left-0 h-auto max-h-none w-[78%] max-w-[320px] flex-col border-0 bg-white p-0 pt-[env(safe-area-inset-top,0px)] text-zinc-900 shadow-[12px_0_30px_rgb(0_0_0/25%)] open:flex backdrop:hidden wide:hidden"
   id="shell-drawer"
-  popover
+  popover="manual"
   aria-label="選單"
   (toggle)="onPopoverToggle($event, 'drawer')"
 >
@@ -227,7 +236,9 @@
   <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2">
     @if (nav.recent().length > 0) {
       <section aria-label="最近去過">
-        <h3 class="m-0 mt-3 mb-0.5 text-xs font-medium tracking-[0.04em] text-zinc-500">最近去過</h3>
+        <h3 class="m-0 mt-3 mb-0.5 text-xs font-medium tracking-[0.04em] text-zinc-500">
+          最近去過
+        </h3>
         @for (item of nav.recent(); track item.route) {
           <a
             class="flex min-h-11 items-center border-0 border-b border-solid border-zinc-100 text-base text-zinc-900 no-underline aria-[current=page]:font-semibold"
