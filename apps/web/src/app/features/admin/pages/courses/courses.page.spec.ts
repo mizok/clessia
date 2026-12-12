@@ -409,6 +409,11 @@ describe('CoursesPage', () => {
     expect(openSpy).not.toHaveBeenCalled();
     expect(classesServiceMock.batchSetActive).toHaveBeenCalledWith(['class-1'], false);
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已停用 1 個班' }));
+    // 做完：那班變停用、勾選清空、動作列收掉（#3056 二讀 K7／K8）
+    fixture.detectChanges();
+    expect(component['classes']().find((c) => c.id === 'class-1')!.isActive).toBe(false);
+    expect(component['selectedClassIds']().size).toBe(0);
+    expect(fixture.nativeElement.querySelector('[aria-label="批次調整班級"]')).toBeNull();
   });
 
   it('filters teacher options by the topbar campus（#1138 H2，tabs 拿掉）', () => {
@@ -1026,6 +1031,26 @@ describe('CoursesPage', () => {
         expect(actions().hasAttribute('data-batch')).toBe(true);
         click(classBox('a'));
         expect(actions().hasAttribute('data-batch')).toBe(false);
+      });
+
+      // #3056 二讀 K4–K6：沒有可啟用（停用）的班時那顆不可按
+      it('只勾啟用中的班：〔啟用〕不可按、〔停用〕可按；只勾停用的班反過來', () => {
+        setup();
+        setClasses([klass('a', 'c1'), klass('b', 'c1', { isActive: false })]);
+        fixture.detectChanges();
+        const btn = (label: string) =>
+          [...bar()!.querySelectorAll('button')].find(
+            (b) => b.textContent!.trim() === label,
+          ) as HTMLButtonElement;
+
+        click(classBox('a'));
+        expect(btn('啟用').disabled).toBe(true);
+        expect(btn('停用').disabled).toBe(false);
+
+        click(classBox('a'));
+        click(classBox('b'));
+        expect(btn('啟用').disabled).toBe(false);
+        expect(btn('停用').disabled).toBe(true);
       });
 
       it('動作列的 ✕ 清掉勾選、縮回', () => {
