@@ -309,10 +309,10 @@
                         [class.pi-chevron-right]="collapsed"
                         aria-hidden="true"
                       ></i>
-                      <!-- hover 底線只畫在課名上，chevron 不畫（#3050） -->
+                      <!-- hover 底線只畫在課名上，chevron 不畫（#3050）；py-1：truncate 的 overflow 會裁掉 offset 4 的底線 -->
                       <span
                         data-part="course-name"
-                        class="truncate underline-offset-4 group-hover/link:underline"
+                        class="truncate py-1 underline-offset-4 group-hover/link:underline"
                         >{{ group.course.name }}</span
                       >
                       @if (courseInterventionCount(group); as n) {
