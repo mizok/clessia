@@ -12,6 +12,7 @@ import {
   signal,
   viewChild,
   type Signal,
+  type WritableSignal,
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { NgTemplateOutlet } from '@angular/common';
@@ -64,6 +65,7 @@ import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { ValueArriveDirective } from '@shared/directives/value-arrive.directive';
 import { hasSessionEnded } from '@shared/utils/session-time.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
+import { TabsModule } from 'primeng/tabs';
 
 import { CheckinDeskComponent, type DeskRow } from './checkin-desk/checkin-desk.component';
 import {
@@ -78,6 +80,7 @@ import {
   leaveSummary,
   missingReason,
   missingText,
+  sessionTabs,
   monthDayWeek,
   CoreGate,
   nextSessionWindow,
@@ -169,6 +172,7 @@ const STATUS_TONE: Record<RowState, StatusTone> = {
     PageActionsComponent,
     PageOpenComponent,
     LoadFailedComponent,
+    TabsModule,
   ],
   templateUrl: './dashboard.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -340,8 +344,8 @@ export class DashboardComponent {
   // ── D 主段：該到沒到（M1）────────────────────────────────────────────────
   /** 這一輪在列上處理過的人：留在原處退灰（#2314）。值是結果字 */
   private readonly settled = signal<ReadonlyMap<string, string>>(new Map());
-  /** 手機：按過撥號的人，撥號那顆換成「記下已聯絡」（D14） */
-  protected readonly dialed = signal<ReadonlySet<string>>(new Set());
+  /** 撥號寫 contact log 寫到一半的人：連點兩下不寫兩筆（#3046） */
+  private readonly logging = new Set<string>();
 
   protected readonly missingRows = computed(() => {
     const settled = this.settled();
@@ -360,8 +364,22 @@ export class DashboardComponent {
         parent: p.student.primaryParent,
         contactedAt: p.student.lastContact ? taipeiClock(p.student.lastContact.at) : null,
         done: settled.get(p.student.studentId) ?? null,
+        // ponytail: firstSession 沒帶 sessionId，用「時間＋班名」當堂次 key
+        sessions: p.student.firstSession
+          ? [
+              {
+                ...p.student.firstSession,
+                key: `${p.student.firstSession.startTime ?? ''}|${p.student.firstSession.className}`,
+              },
+            ]
+          : [],
       }));
   });
+  protected readonly missingTabs = computed(() => sessionTabs(this.missingRows()));
+  protected readonly missingTab = signal<string | null>(null);
+  protected readonly visibleMissingRows = computed(() =>
+    this.onTab(this.missingRows(), this.missingTabs(), this.missingTab()),
+  );
   protected readonly unsettledCount = computed(
     () => this.missingRows().filter((r) => r.done === null).length,
   );
@@ -377,7 +395,13 @@ export class DashboardComponent {
       when: a.sessions.map((s) => `${s.startTime ?? ''} ${s.className}`.trim()).join('、'),
       parent: a.primaryParent,
       contactedAt: a.lastContact ? taipeiClock(a.lastContact.at) : null,
+      sessions: a.sessions.map((s) => ({ ...s, key: s.sessionId })),
     })),
+  );
+  protected readonly absentTabs = computed(() => sessionTabs(this.absentRows()));
+  protected readonly absentTab = signal<string | null>(null);
+  protected readonly visibleAbsentRows = computed(() =>
+    this.onTab(this.absentRows(), this.absentTabs(), this.absentTab()),
   );
   protected readonly absentUncontacted = computed(
     () => this.absentRows().filter((r) => r.contactedAt === null).length,
@@ -410,28 +434,34 @@ export class DashboardComponent {
     return taipeiClock(iso);
   }
 
-  /** 手機一列最多兩顆（D14）：撥過換成「記下已聯絡」；已聯絡時撥號回來、桌機換灰字 */
-  protected dialClass(row: { student: { studentId: string }; contactedAt: string | null }): string {
-    if (row.contactedAt !== null) return 'inline-flex wide:hidden';
-    return this.dialed().has(row.student.studentId) ? 'hidden wide:inline-flex' : 'inline-flex';
+  /** 選中的 tab 不見了（那堂的人都處理掉）就回第一個 */
+  protected activeTab(tabs: readonly { key: string }[], picked: string | null): string | undefined {
+    return tabs.find((t) => t.key === picked)?.key ?? tabs[0]?.key;
   }
-  protected recordClass(row: {
-    student: { studentId: string };
-    parent: { phone: string | null } | null;
-  }): string {
-    return !row.parent?.phone || this.dialed().has(row.student.studentId)
-      ? 'inline-flex'
-      : 'hidden wide:inline-flex';
+  protected pickTab(picked: WritableSignal<string | null>, value: unknown): void {
+    picked.set(typeof value === 'string' ? value : null);
   }
-
-  protected dial(studentId: string): void {
-    this.dialed.update((s) => new Set(s).add(studentId));
+  private onTab<R extends { sessions: readonly { key: string }[] }>(
+    rows: readonly R[],
+    tabs: readonly { key: string }[],
+    picked: string | null,
+  ): readonly R[] {
+    const key = this.activeTab(tabs, picked);
+    return key === undefined ? rows : rows.filter((r) => r.sessions.some((s) => s.key === key));
   }
 
-  /** 記下已聯絡（#2621 C-04）：記成功才換成「已聯絡 HH:mm」，用回應的時間 */
-  protected recordCall(student: { studentId: string; studentName: string }): void {
-    if (this.boardBusy() !== null) return;
-    this.boardBusy.set(student.studentId);
+  /**
+   * 打電話＝記一筆聯絡（#3046）：tel: 連結照走，同時寫 contact log，列尾換成「已聯絡 HH:mm」（回應時間）。
+   * 今天已聯絡過（lastContact）再撥不重寫；沒有寫入權限只撥號。
+   */
+  protected dial(
+    student: { studentId: string; studentName: string },
+    contactedAt: string | null,
+  ): void {
+    if (contactedAt !== null || !this.canRecordContact() || this.logging.has(student.studentId)) {
+      return;
+    }
+    this.logging.add(student.studentId);
     this.boardError.set(null);
     this.contactLogsService
       .create({ studentId: student.studentId, channel: 'phone' })
@@ -448,14 +478,14 @@ export class DashboardComponent {
               s.studentId === student.studentId ? { ...s, lastContact } : s,
             ),
           }));
-          this.boardBusy.set(null);
+          this.logging.delete(student.studentId);
           this.announcement.set(`已記下對 ${student.studentName} 家長的聯絡`);
         },
         error: () => {
-          const msg = `沒能記下對 ${student.studentName} 家長的聯絡，請再試一次。`;
+          this.logging.delete(student.studentId);
+          const msg = `沒能記下對 ${student.studentName} 家長的聯絡，請再撥一次。`;
           this.boardError.set(msg);
           this.announcement.set(msg);
-          this.boardBusy.set(null);
         },
       });
   }
