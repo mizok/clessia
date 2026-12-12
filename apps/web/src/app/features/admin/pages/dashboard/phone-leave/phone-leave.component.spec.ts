@@ -287,9 +287,12 @@ describe('PhoneLeaveComponent', () => {
     expect(completedCount).toBe(0);
   });
 
-  it('「再登記一位」清回找人那一頁', () => {
+  it('「再登記一位」清回找人那一頁；上一位的原因不帶到下一位', () => {
     setup();
     c.pick(student());
+    fixture.detectChanges();
+    el().querySelector<HTMLButtonElement>('[role="group"] button')!.click();
+    (c as unknown as { note: { set(v: string): void } }).note.set('發燒');
     c.submit();
     fixture.detectChanges();
     click('phone-leave-again');
@@ -297,6 +300,16 @@ describe('PhoneLeaveComponent', () => {
     expect(q('phone-leave-find')).not.toBeNull();
     expect(text()).not.toContain('今天已請假');
     expect(c.canSubmit()).toBe(false);
+
+    // 電話連著來：下一位選人後沒有選中的 chip、補一句也是空的，送出不帶原因
+    c.pick(student({ id: 'stu-2', name: '李小華' }));
+    fixture.detectChanges();
+    expect(el().querySelectorAll('[role="group"] button[aria-pressed="true"]')).toHaveLength(0);
+    expect(el().querySelector<HTMLInputElement>('input[aria-label="其他原因"]')!.value).toBe('');
+    c.submit();
+    expect(leaveCreate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ studentId: 'stu-2', reason: null }),
+    );
   });
 
   describe('#3047 分頁與送出', () => {
