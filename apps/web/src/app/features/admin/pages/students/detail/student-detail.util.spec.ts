@@ -7,6 +7,8 @@ import {
   buildLog,
   classesLabel,
   dateWithWeekday,
+  monthDay,
+  monthDayWeekday,
   examScoreText,
   examUnitText,
   scoreSummaryText,
@@ -164,6 +166,14 @@ describe('subjectScoreText', () => {
 });
 
 describe('dateWithWeekday', () => {
+  // #3032：月份分組底下的日期不帶年（群標題已經帶），別年也一樣
+  it('monthDay／monthDayWeekday：別年也只寫月／日', () => {
+    expect(monthDay('2027-01-08')).toBe('1/8');
+    expect(monthDay('2026-12-10')).toBe('12/10');
+    expect(monthDayWeekday('2027-01-08')).toBe('1/8 週五');
+    expect(monthDayWeekday('2025-12-30')).toBe('12/30 週二');
+  });
+
   it('2026-10-10 是週六', () => {
     expect(dateWithWeekday('2026-10-10')).toBe('10/10（六）');
   });

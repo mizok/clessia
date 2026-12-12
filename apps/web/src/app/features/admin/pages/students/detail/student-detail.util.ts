@@ -43,6 +43,20 @@ export function dateWithWeekday(date: string): string {
   return `${m}/${d}（${wd}）`;
 }
 
+/**
+ * 月份分組底下的日期（#3032）：群標題已經帶年月（別年寫「2027 年 1 月」），列上只寫 `1/10`，
+ * 不跟 `shortDate` 一樣在別年印成 `2027/01/10`（窄欄塞不下、壓到班名，又跟標題重複）
+ */
+export function monthDay(date: string): string {
+  return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+}
+
+/** 月份分組清單一列的左欄：`1/10 週五`（#3032） */
+export function monthDayWeekday(date: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return `${m}/${d} 週${WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}`;
+}
+
 /** 到班格最近幾天的月份預設展開（擁有者 12-03：一年後是整面「到」牆，更早的摺成摘要） */
 const OPEN_DAYS_BACK = 56;
 
@@ -157,14 +171,9 @@ export function sessionAbsentLine(rows: readonly AttendanceSessionRow[]): string
     : '';
 }
 
-/** 隨堂清單一列的小字：`週六 14:00–15:30` */
+/** 隨堂清單一列的小字：`14:00–15:30`（星期在左欄，#3032） */
 export function sessionTimeText(row: AttendanceSessionRow): string {
-  const [y, m, d] = row.date.split('-').map(Number);
-  const wd = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
-  const time = row.startTime
-    ? `${hhmm(row.startTime)}${row.endTime ? '–' + hhmm(row.endTime) : ''}`
-    : '';
-  return [`週${wd}`, time].filter(Boolean).join(' ');
+  return row.startTime ? `${hhmm(row.startTime)}${row.endTime ? '–' + hhmm(row.endTime) : ''}` : '';
 }
 
 /** 副行的班級段：一個班寫班名；多個寫「班A 等 N 班」 */
