@@ -1205,11 +1205,16 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
 
   it('抽屜裡點一項：換頁並關抽屜', async () => {
     stubGroups = [{ label: '學務管理', items: [item('到班打卡', '/admin/checkin')] }];
-    const { el } = await setup(['admin'], 'admin');
+    const { fixture, el } = await setup(['admin'], 'admin');
     const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
+    const { Router } = await import('@angular/router');
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: '**', children: [] }]);
     const hide = vi.fn();
     (drawer as unknown as { hidePopover: () => void }).hidePopover = hide;
     drawer.querySelector<HTMLAnchorElement>('[data-part="drawer-item"]')!.click();
+    await fixture.whenStable();
     expect(hide).toHaveBeenCalled();
+    expect(router.url).toBe('/admin/checkin');
   });
 });
