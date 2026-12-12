@@ -23,7 +23,6 @@ import { ValueArriveDirective } from '@shared/directives/value-arrive.directive'
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { OverlayContainerDirective } from '@shared/directives/overlay-container.directive';
 import { ConfirmDialogComponent } from '@shared/components/confirm-dialog/confirm-dialog.component';
-import { AccountSettingsDialogComponent } from '@shared/components/account-settings-dialog/account-settings-dialog.component';
 import { GlobalSearchComponent } from '@shared/components/layout/global-search/global-search.component';
 import { UpdatePillComponent } from '@shared/components/update-pill/update-pill.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
@@ -260,20 +259,19 @@ export class ShellLayoutComponent {
       showHeader: false,
       appendTo: this.overlayContainerService.getContainer() ?? 'body',
     });
-    // 人員資料沒手機：對話框的「去帳號設定」接著開帳號設定
+    // 人員資料沒手機：對話框的「去個人設定」接著到個人設定頁的帳號段補
     ref?.onClose.subscribe((result: ParentIdentityDialogResult) => {
-      if (result === 'settings') this.openAccountSettings();
+      if (result === 'settings') this.openSettings('account');
     });
   }
 
-  protected openAccountSettings() {
+  /** 個人設定頁（三個身分各一條路徑、同一個元件）；`fragment` 捲到那一段 */
+  protected openSettings(fragment?: string) {
     this.hide('shell-account');
-    this.dialogService.open(AccountSettingsDialogComponent, {
-      width: 'var(--dlg-w-md)',
-      modal: true,
-      showHeader: false,
-      appendTo: this.overlayContainerService.getContainer() ?? 'body',
-    });
+    const role = this.auth.activeRole();
+    // 學生走家長端那棵路由樹（同 /parent/**）
+    const base = role === 'admin' ? 'admin' : role === 'teacher' ? 'teacher' : 'parent';
+    void this.router.navigate([`/${base}/me`], fragment ? { fragment } : {});
   }
 
   protected signOut() {

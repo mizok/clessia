@@ -100,6 +100,7 @@
 - [[lessons/doc-code-drift-2026-08]] — 建立 agent harness 時逐項驗證文件宣稱，找出五處與程式碼不符之處。含一個活的 bug（查詢不存在的資料表）與兩個沉默失效的設定。
 - [[lessons/docker-disk-exhaustion]] — 主機從 2.9 GB 掉到 206 MB 的一次救援，最終回收 126 GB（Docker.raw 163 G → 37 G）。含磁碟量測工具的選用（mole 已棄用，改用 PureMac；含它被 Homebrew CLT 檢查誤擋時的取用方式）。記錄 docker system df 卡死時的替代量法、「兩個世界各看到假數字」為什麼讓自動 GC 永遠不觸發、以及 buildctl 是 shim、prune 兩參數、exit 0 不等於做了事這三個會讓人以為清完了的坑。
 - [[lessons/empty-array-hides-loading]] — signal 初始 [] 或 computed 把 null 壓成 [] 之後，畫面就無法區分「還不知道」與「確定沒有」—— 而失敗態通常有人想到，載入態沒有。含一個已知但暫不修的實例（ReferenceDataService → 批次面板的老師名單）。
+- [[lessons/failed-save-leaves-control-checked]] — 改了就存的 radio／select 只綁「已存好的設定」，存失敗時綁定值沒變，Angular 不回寫 DOM，使用者點的那個一直亮著、看起來像存好了。要先顯示暫存值、失敗再清掉，讓綁定有一次「新 → 舊」。
 - [[lessons/generated-tables-need-verifying]] — 功能區現況表的判定邏輯改了四版。第三版看起來完全合理，卻差點導致刪掉一個會動的功能——只有人工逐一驗證才發現。
 - [[lessons/herdr-seat-worktree-workspace]] — 席位要出現在 herdr 側邊欄的專案樹底下（clessia-plan → review-steward / ops-warden），靠的是「cwd 是同名的 git worktree」，不是 workspace 的 label。用 workspace create 起的席位 label 對但位置錯；用 tab create 起的則整個掛在計畫席底下。正確做法是 herdr worktree create 一次把 worktree 與 workspace 建起來。含 2026-09-12 連錯三次的實際過程與每一次錯在哪。
 - [[lessons/herdr-team-orchestration]] — 計畫席用 herdr+SendMessage 調度 domain 席:開席序列、送達驗證、席名對位、廣度掃描分派形狀、帳面漂移的校正。
@@ -223,6 +224,7 @@
 - [[specs/sitemap/admin/index]] — /admin 沒有自己的畫面 —— 它是一條明式 redirect 到儀表板，而那條 redirect 是 children 的最後一筆。
 - [[specs/sitemap/admin/leave]] — /admin/leave 的實際 UI 地圖：兩個篩選、請假表格、每列一顆取消鈕，三支對話框（含兩套不同的對話框系統）。
 - [[specs/sitemap/admin/meals]] — /admin/meals 的實際 UI 地圖：當日名單（可編輯）與區間查詢（唯讀）兩種模式，一支月結對話框。
+- [[specs/sitemap/admin/me]] — 個人設定（頭像選單進來，三個身分共用）：帳號、登入方式、慣用手、預設分校（管理員）、預設孩子與通知（家長／學生）；這頁是三條路徑的主規格。
 - [[specs/sitemap/admin/notifications]] — /admin/notifications 的實際 UI 地圖：發布表單（4 個欄位）與已發布清單；副標還停在「只能發給老師」的舊世界。
 - [[specs/sitemap/admin/parents]] — /admin/parents 的實際 UI 地圖：家長表格、七項列動作選單（依帳號狀態而異）與五支對話框，含一支開了關不掉的。
 - [[specs/sitemap/admin/payments]] — /admin/payments 的實際 UI 地圖：帳單清單、催繳三選一篩選、待開帳提示，以及四支對話框（含一支會再疊一層）。
@@ -244,6 +246,7 @@
 - [[specs/sitemap/parent/grades]] — /parent/grades 的實際 UI 地圖：科目下拉 + 四段期間切換 + 依科目分組的成績清單；含一支切換孩子後篩選器殘留的缺陷。
 - [[specs/sitemap/parent/index]] — /parent 本身沒有畫面，它是一條轉址：直接打開會落在 /parent/dashboard。
 - [[specs/sitemap/parent/meals]] — /parent/meals 的實際 UI 地圖：目前是 EmptyState 佔位頁，<main> 內零互動元素。
+- [[specs/sitemap/parent/me]] — /parent/me 個人設定 —— 跟 /admin/me 同一個元件，只差哪幾段出現；完整規格看 admin/me。
 - [[specs/sitemap/parent/notifications]] — /parent/notifications 的實際 UI 地圖：一行薄殼，內容全部是共用的公告收件匣元件。
 - [[specs/sitemap/parent/payments]] — /parent/payments 的實際 UI 地圖：待付款／已付款兩段清單、頁首待繳金額錨點、帳單明細抽屜。
 - [[specs/sitemap/parent/renewal]] — /parent/renewal 的實際 UI 地圖：目前是 EmptyState 佔位頁，<main> 內零互動元素。
@@ -259,6 +262,7 @@
 - [[specs/sitemap/README]] — 怎麼畫一頁 UI 地圖、怎麼用瀏覽器兩向比對驗證它，以及十二個會讓驗證靜靜失效的坑。
 - [[specs/sitemap/teacher/dashboard]] — 這一頁已經被刪掉了；路由留著把舊書籤導到課表。元件檔案不存在，不是孤兒程式碼。
 - [[specs/sitemap/teacher/index]] — /teacher 沒有畫面 —— 它是 roleGuard 底下的一個容器，pathMatch full 直接 redirect 到課表。
+- [[specs/sitemap/teacher/me]] — /teacher/me 個人設定 —— 跟 /admin/me 同一個元件，只差哪幾段出現；完整規格看 admin/me。
 - [[specs/sitemap/teacher/notifications]] — 老師端通知中心：整頁就是共用的公告收件匣，只換一個標題。
 - [[specs/sitemap/teacher/schedule]] — 老師端的主畫面：橘帶錨點、週條、一日一屏的水平軌道，每堂課依狀態長出點名／日誌／聯絡簿三種入口。
 - [[specs/sitemap/teacher/students]] — 老師任課班級的在籍學生，依班級分組。整頁只有兩個互動元素，學生列不可按。

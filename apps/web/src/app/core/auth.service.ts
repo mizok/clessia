@@ -6,6 +6,7 @@ import { environment } from '@env/environment';
 import { authClient } from './auth-client';
 import { PROVIDER_NAMES, type ProviderId } from './auth-providers.service';
 import { CampusContextService } from './campus-context.service';
+import { UserSettingsService } from './user-settings.service';
 import { PushService } from './push.service';
 import { returnUrlForRole, withReturnUrl } from './return-url';
 
@@ -60,6 +61,9 @@ export class AuthService {
   private readonly router = inject(Router);
   private readonly http = inject(HttpClient);
   private readonly campusCtx = inject(CampusContextService);
+  private readonly userSettings = inject(UserSettingsService);
+  /** 「預設分校」只在開 app（第一次讀到身分）時套一次；之後 refreshRoles 不把頂欄選的蓋回去 */
+  private campusDefaultApplied = false;
   private readonly push = inject(PushService);
 
   private readonly _user = signal<{ id: string; email?: string | null; name?: string } | null>(
@@ -176,6 +180,7 @@ export class AuthService {
       this._roles.set(me.roles);
       this._permissions.set(me.permissions);
       this.campusCtx.setAssigned(me.assignedCampusIds ?? []);
+      this.applyDefaultCampus(me.roles);
 
       if (me.roles.length === 1) {
         this._activeRole.set(me.roles[0]);
@@ -205,6 +210,15 @@ export class AuthService {
 
       return false;
     }
+  }
+
+  /** 個人設定的預設分校（管理員）優先於上次選的；沒設就照舊（計畫席 12-12） */
+  private applyDefaultCampus(roles: readonly UserRole[]) {
+    if (this.campusDefaultApplied || !roles.includes('admin')) return;
+    this.campusDefaultApplied = true;
+    this.userSettings.get().subscribe((s) => {
+      if (s.defaultCampusId) this.campusCtx.select(s.defaultCampusId);
+    });
   }
 
   /**
@@ -427,6 +441,8 @@ export class AuthService {
     this._roles.set([]);
     this._permissions.set([]);
     this.campusCtx.setAssigned([]);
+    this.userSettings.reset();
+    this.campusDefaultApplied = false;
     this._activeRole.set(null);
     this._accountDisabled.set(false);
     localStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);

@@ -19,6 +19,7 @@ import renewalRequestsRoute from './parent/renewal-requests';
 import mealsRoute from './parent/meals';
 import leavesRoute from './parent/leaves';
 import mePushRoute from './me-push';
+import meSettingsRoute from './me-settings';
 import { inOrg } from '../lib/org-scope';
 import { NicknameSchema } from '../lib/validation';
 import { invalidateIdentity } from '../lib/identity-cache';
@@ -344,7 +345,7 @@ app.openapi(
     ]);
     if (!staff || !(baUser?.phone as string | null)) {
       return c.json(
-        { error: '人員資料還沒有手機，先到帳號設定補上', code: 'STAFF_PHONE_REQUIRED' },
+        { error: '人員資料還沒有手機，先到個人設定補上', code: 'STAFF_PHONE_REQUIRED' },
         400,
       );
     }
@@ -394,6 +395,7 @@ app.openapi(
 
 // 推播訂閱與通知偏好（#1659）：/push-config、/push-subscriptions、/notification-preferences
 app.route('/', mePushRoute);
+app.route('/', meSettingsRoute);
 app.route('/children', childrenRoute);
 app.route('/attendance', attendanceRoute);
 app.route('/grades', gradesRoute);
