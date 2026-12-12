@@ -78,7 +78,7 @@
                       role="listitem"
                       [attr.title]="cellTitle(d)"
                       [attr.aria-label]="cellTitle(d)"
-                      ><small class="text-xs font-normal opacity-75">{{ shortDate(d.date) }}</small>
+                      ><small class="text-xs font-normal opacity-75">{{ monthDay(d.date) }}</small>
                       @if (d.state !== 'future') {
                         <span>{{ cellLabels[d.state] }}</span>
                       }
@@ -200,15 +200,15 @@
                   @for (s of m.days; track s.sessionId) {
                     @let future = s.state === 'future';
                     <li
-                      class="grid min-h-11 grid-cols-[3.5em_1fr_auto] items-baseline gap-3 border-0 border-b border-solid border-surface-border py-2"
+                      class="grid min-h-11 grid-cols-[minmax(5.5em,auto)_minmax(0,1fr)_auto] items-baseline gap-3 border-0 border-b border-solid border-surface-border py-2"
                       [class.text-zinc-500]="future"
                       data-testid="att-row"
                     >
                       <span
-                        class="tabular-nums"
+                        class="whitespace-nowrap tabular-nums"
                         [class.font-semibold]="!future"
                         [class.text-zinc-900]="!future"
-                        >{{ shortDate(s.date) }}</span
+                        >{{ monthDayWeekday(s.date) }}</span
                       >
                       <span class="min-w-0" [class.text-zinc-900]="!future">
                         {{ s.className }}

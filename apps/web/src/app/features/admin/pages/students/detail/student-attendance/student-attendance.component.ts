@@ -35,6 +35,8 @@ import {
   absentTitle,
   attendanceMonths,
   dateWithWeekday,
+  monthDay,
+  monthDayWeekday,
   sessionAbsentLine,
   sessionTimeText,
   shortDate,
@@ -102,6 +104,8 @@ export class StudentAttendanceComponent {
   protected readonly cellLabels = ATTENDANCE_CELL_LABELS;
   protected readonly results = RESULTS;
   protected readonly sessionTimeText = sessionTimeText;
+  protected readonly monthDay = monthDay;
+  protected readonly monthDayWeekday = monthDayWeekday;
   /** 到 黑格白字／沒到 紅框紅字／請假 細框／停課 虛線／未來 灰格（沒到、停課仍靠字不靠色） */
   protected readonly cellClass = {
     came: 'bg-zinc-900 text-white',

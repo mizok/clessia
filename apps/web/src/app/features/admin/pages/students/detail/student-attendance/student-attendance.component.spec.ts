@@ -157,17 +157,28 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
   });
 
   describe('隨堂清單', () => {
-    it('一堂一列：日期、班名＋星期時段、結果；新的在上，未來的結果欄空白', () => {
+    it('一堂一列：日期＋星期、班名＋時段、結果；新的在上，未來的結果欄空白', () => {
       render([perSessionB]);
       expect(rows()).toEqual([
-        '12/10｜國中理化 週四 19:00–20:30｜',
-        '12/6｜國中英文 週日 19:00–20:30｜沒到',
-        '12/3｜國中理化 週四 19:00–20:30｜到',
-        '11/29｜國中英文 週日 19:00–20:30｜到',
-        '11/26｜國中理化 週四 19:00–20:30｜停課',
-        '11/22｜國中英文 週日 19:00–20:30｜請假',
-        '11/19｜國中理化 週四 19:00–20:30｜沒到',
+        '12/10 週四｜國中理化 19:00–20:30｜',
+        '12/6 週日｜國中英文 19:00–20:30｜沒到',
+        '12/3 週四｜國中理化 19:00–20:30｜到',
+        '11/29 週日｜國中英文 19:00–20:30｜到',
+        '11/26 週四｜國中理化 19:00–20:30｜停課',
+        '11/22 週日｜國中英文 19:00–20:30｜請假',
+        '11/19 週四｜國中理化 19:00–20:30｜沒到',
       ]);
+    });
+
+    // #3032 擁有者 12-12 手機截圖：別年的月份群標題已經寫「2027 年 1 月」，列上不能再印「2027/01/08」
+    // （左欄 3.5em 塞不下、壓到班名）；列只寫「1/8 週五」
+    it('別年的月份：群標題帶年，列上只寫日＋星期、不重印年', () => {
+      render([{ ...perSessionB, sessions: [row('2027-01-08', '國三自然 B 班', 'future')] }], {
+        from: '2026-12-01',
+        to: '2027-01-31',
+      });
+      expect(monthHeads()).toEqual(['2027 年 1 月｜']);
+      expect(rows()).toEqual(['1/8 週五｜國三自然 B 班 19:00–20:30｜']);
     });
 
     it('按月分組、新月份在上；摘要 0 的不寫、未來的不算', () => {
@@ -191,7 +202,7 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       expect(rows()).toHaveLength(0);
       btn.click();
       fixture.detectChanges();
-      expect(rows()).toEqual(['9/2｜國中理化 週三 19:00–20:30｜沒到']);
+      expect(rows()).toEqual(['9/2 週三｜國中理化 19:00–20:30｜沒到']);
     });
   });
 
@@ -212,7 +223,7 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       chip('沒到').click();
       fixture.detectChanges();
 
-      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6', '11/19']);
+      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6 週日', '11/19 週四']);
       expect(monthHeads()).toEqual(['12 月｜沒到 1', '11 月｜沒到 1']);
       expect(count()).toBe('區間內 7 堂，符合篩選 2 堂。');
       expect(text(el().querySelector('app-filter-toggle'))).toBe('篩選：1');
@@ -229,7 +240,7 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       chip('到').click();
       chip('國中英文').click();
       fixture.detectChanges();
-      expect(rows().map((r) => r.split('｜')[0])).toEqual(['11/29']);
+      expect(rows().map((r) => r.split('｜')[0])).toEqual(['11/29 週日']);
       expect(monthHeads()).toEqual(['11 月｜到 1']);
 
       const clear = [...el().querySelectorAll<HTMLButtonElement>('button')].find(
@@ -261,12 +272,12 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
 
       expect(text(rangeBtn)).toBe('11/7 – 12/6');
       expect(rows().map((r) => r.split('｜')[0])).toEqual([
-        '12/6',
-        '12/3',
-        '11/29',
-        '11/26',
-        '11/22',
-        '11/19',
+        '12/6 週日',
+        '12/3 週四',
+        '11/29 週日',
+        '11/26 週四',
+        '11/22 週日',
+        '11/19 週四',
       ]);
       expect(count()).toBe('區間內 6 堂。');
     });
@@ -293,7 +304,7 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       ]);
       fixture.detectChanges();
       expect(rangeText()).toBe('12/1 – 12/6');
-      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6', '12/3']);
+      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6 週日', '12/3 週四']);
     });
 
     it('換校就回預設：日期區間也回到預設那段', async () => {
@@ -318,11 +329,11 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       await openRange();
       chip('近 30 天').click();
       fixture.detectChanges();
-      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6', '11/19']);
+      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6 週日', '11/19 週四']);
 
       (pills()[1] as HTMLButtonElement).click();
       fixture.detectChanges();
-      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6', '11/19']);
+      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6 週日', '11/19 週四']);
       expect(rangeText()).toBe('11/7 – 12/6');
     });
 

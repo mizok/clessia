@@ -256,11 +256,13 @@
         <ul class="m-0 list-none p-0" data-testid="log">
           @for (entry of logEntries(); track $index) {
             <li
-              class="grid grid-cols-[56px_minmax(0,1fr)] gap-4 border-b border-surface-border py-3 last:border-b-0 wide:grid-cols-[88px_minmax(0,1fr)]"
+              class="grid grid-cols-[minmax(56px,auto)_minmax(0,1fr)] gap-4 border-b border-surface-border py-3 last:border-b-0 wide:grid-cols-[minmax(88px,auto)_minmax(0,1fr)]"
             >
-              <time class="text-md text-zinc-600 tabular-nums" [attr.datetime]="entry.date">{{
-                shortDate(entry.date)
-              }}</time>
+              <time
+                class="text-md whitespace-nowrap text-zinc-600 tabular-nums"
+                [attr.datetime]="entry.date"
+                >{{ shortDate(entry.date) }}</time
+              >
               <span>{{ entry.text }}</span>
             </li>
           }
