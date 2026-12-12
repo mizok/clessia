@@ -4,18 +4,27 @@
   `data-part` 是給 spec 的掛點（樣式改成 utility 之後，class 名不再穩定）。
 -->
 <!-- min-h-11 寫成靜態 class：A27 gate 掃不到動態綁定裡的字串 -->
-<div class="min-h-11" [class]="layout().row" [class.bg-zinc-100]="selected()">
-  @if (selectable()) {
+<div class="min-h-11" [class]="layout.row" [class.bg-accent-50]="selected()">
+  <!-- 勾選框常駐（#3051）：18px、淺灰 1.5px 框；label 撐出 44px 觸控區 -->
+  <label
+    data-part="select"
+    class="relative col-start-1 row-start-1 -mx-2 grid size-11 cursor-pointer place-items-center"
+  >
     <input
       type="checkbox"
-      class="col-start-1 row-start-1 size-4 cursor-pointer accent-zinc-900"
+      data-part="select-class"
+      class="peer m-0 size-[18px] cursor-pointer appearance-none rounded-[3px] border-[1.5px] border-solid border-zinc-300 bg-white checked:border-zinc-900 checked:bg-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
       [checked]="selected()"
       [attr.aria-label]="'勾選 ' + cls().name"
       (change)="toggleSelection.emit($any($event))"
     />
-  }
+    <i
+      class="pi pi-check pointer-events-none absolute text-[10px] text-white opacity-0 peer-checked:opacity-100"
+      aria-hidden="true"
+    ></i>
+  </label>
 
-  <span [class]="layout().name">
+  <span [class]="layout.name">
     <button
       type="button"
       data-part="name"
@@ -36,7 +45,7 @@
     </button>
   </span>
 
-  <span data-part="schedules" [class]="layout().schedules">
+  <span data-part="schedules" [class]="layout.schedules">
     @if ((cls().schedules?.length ?? 0) > 0) {
       {{ scheduleSummary() }}
     } @else {
@@ -44,7 +53,7 @@
     }
   </span>
 
-  <div [class]="layout().info">
+  <div [class]="layout.info">
     @if (cls().maxStudents) {
       @if (cls().enrolledCount !== undefined) {
         <!-- A6「17／24 人」：在籍／上限 -->
@@ -130,7 +139,7 @@
 
   <!-- 已結束的班也有 ⋯（只有班級詳情、課堂管理；課程管理 D13） -->
   <p-button
-    [class]="layout().menu"
+    [class]="layout.menu"
     icon="pi pi-ellipsis-h"
     [text]="true"
     [rounded]="true"
@@ -141,7 +150,7 @@
 
   @if (cls().startDate || cls().endDate) {
     <!-- col-[2/span_2]：分開寫 col-start-2＋col-span-2 時，col-span 的 grid-column 簡寫會蓋掉起點 -->
-    <span [class]="layout().dates">
+    <span [class]="layout.dates">
       {{ cls().startDate ? (cls().startDate | slice: 0 : 10) : '' }} ～
       {{ cls().endDate ? (cls().endDate | slice: 0 : 10) : '' }}
     </span>

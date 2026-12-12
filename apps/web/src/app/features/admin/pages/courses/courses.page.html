@@ -68,19 +68,6 @@
           {{ activeFilterCount() > 0 ? '篩選 · ' + activeFilterCount() : '篩選' }}
         </button>
         <app-audit-log-button (opened)="openAuditLog()" />
-        <app-popup-menu #pageMenu [model]="pageMenuItems()" />
-        <!-- 選單只裝批次選取；沒有班可勾時整顆不出現（#1872） -->
-        @if (pageMenuItems().length > 0) {
-          <button
-            type="button"
-            title="更多動作"
-            class="tbar-control-square hidden cursor-pointer items-center justify-center wide:inline-flex rounded-md border border-zinc-300 bg-white px-0 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
-            aria-label="更多動作"
-            (click)="pageMenu.toggle($event)"
-          >
-            <i class="pi pi-ellipsis-h text-sm" aria-hidden="true"></i>
-          </button>
-        }
       </app-page-actions>
     </div>
     <!-- 已套用的條件（#2206：只在手機），點 × 拿掉 -->
@@ -241,32 +228,6 @@
           }
         </p>
       }
-      @if (selectionMode()) {
-        <!-- 批次選取模式（A6 沒畫，現況有）：從工具列「⋯」進入；退出會清掉勾選 -->
-        <div class="mb-1 flex flex-wrap items-center gap-x-4">
-          <label
-            class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-md text-zinc-700"
-          >
-            <input
-              type="checkbox"
-              class="size-4 cursor-pointer accent-zinc-900"
-              [checked]="allVisibleSelected()"
-              [indeterminate]="selectedClassIds().size > 0 && !allVisibleSelected()"
-              (change)="toggleSelectAll()"
-            />
-            全選這一頁的班級
-          </label>
-          <button
-            type="button"
-            class="inline-flex h-11 cursor-pointer items-center border-0 bg-transparent px-0 text-md font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current"
-            (click)="exitSelectionMode()"
-          >
-            結束批次處理
-          </button>
-          <p class="m-0 basis-full text-sm text-zinc-500">勾選開課班，可以一次啟用、停用或刪除。</p>
-        </div>
-      }
-
       <div>
         <!-- 依科目分章（#1314 C1，A6 chap--row）：桌機左欄科目名＋張數，右邊是課程列 -->
         @for (chapter of chapters(); track chapter.subjectId + chapter.groups[0].course.id) {
@@ -295,33 +256,62 @@
                   <div
                     class="grid min-h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3 wide:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_56px_auto] wide:gap-x-6"
                   >
-                    <button
-                      type="button"
-                      class="col-start-1 row-start-1 flex min-h-11 min-w-0 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-base font-semibold text-zinc-900 hover:underline"
-                      [class.text-zinc-600]="!group.course.isActive"
-                      [attr.aria-expanded]="!collapsed"
-                      (click)="toggleCourse(group.course.id)"
-                    >
-                      <!-- 0 個班也有「›」、也能展開（A6：展開看到「還沒有班」） -->
-                      <i
-                        class="pi w-3 shrink-0 text-xs"
-                        [class.pi-chevron-down]="!collapsed"
-                        [class.pi-chevron-right]="collapsed"
-                        aria-hidden="true"
-                      ></i>
-                      <span class="truncate underline-offset-4">{{ group.course.name }}</span>
-                      @if (courseInterventionCount(group); as n) {
+                    <div class="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
+                      <!-- 課程列勾選框＝這門課的班全選（#3051）；沒有班可勾就不出框，但留位置讓課名對齊 -->
+                      <span class="grid w-7 shrink-0 place-items-center">
+                        @if (group.classes.length > 0) {
+                          @let sel = courseSelection(group);
+                          <label
+                            class="relative -mx-2 grid size-11 cursor-pointer place-items-center"
+                          >
+                            <input
+                              type="checkbox"
+                              data-part="select-course"
+                              class="peer m-0 size-[18px] cursor-pointer appearance-none rounded-[3px] border-[1.5px] border-solid border-zinc-300 bg-white checked:border-zinc-900 checked:bg-zinc-900 indeterminate:border-zinc-900 indeterminate:bg-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+                              [checked]="sel === 'all'"
+                              [indeterminate]="sel === 'some'"
+                              [attr.aria-label]="'勾選「' + group.course.name + '」的全部班'"
+                              (change)="toggleCourseSelection(group)"
+                            />
+                            <i
+                              class="pi pi-check pointer-events-none absolute text-[10px] text-white opacity-0 peer-checked:opacity-100"
+                              aria-hidden="true"
+                            ></i>
+                            <i
+                              class="pi pi-minus pointer-events-none absolute text-[10px] text-white opacity-0 peer-indeterminate:opacity-100"
+                              aria-hidden="true"
+                            ></i>
+                          </label>
+                        }
+                      </span>
+                      <button
+                        type="button"
+                        class="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-base font-semibold text-zinc-900 hover:underline"
+                        [class.text-zinc-600]="!group.course.isActive"
+                        [attr.aria-expanded]="!collapsed"
+                        (click)="toggleCourse(group.course.id)"
+                      >
+                        <!-- 0 個班也有「›」、也能展開（A6：展開看到「還沒有班」） -->
                         <i
-                          class="pi pi-exclamation-triangle shrink-0 text-sm text-warning-800"
-                          role="img"
-                          [attr.aria-label]="'有 ' + n + ' 個班需介入'"
-                          [pTooltip]="'有 ' + n + ' 個班需介入'"
-                          tooltipPosition="top"
+                          class="pi w-3 shrink-0 text-xs"
+                          [class.pi-chevron-down]="!collapsed"
+                          [class.pi-chevron-right]="collapsed"
+                          aria-hidden="true"
                         ></i>
-                      }
-                    </button>
+                        <span class="truncate underline-offset-4">{{ group.course.name }}</span>
+                        @if (courseInterventionCount(group); as n) {
+                          <i
+                            class="pi pi-exclamation-triangle shrink-0 text-sm text-warning-800"
+                            role="img"
+                            [attr.aria-label]="'有 ' + n + ' 個班需介入'"
+                            [pTooltip]="'有 ' + n + ' 個班需介入'"
+                            tooltipPosition="top"
+                          ></i>
+                        }
+                      </button>
+                    </div>
                     <span
-                      class="col-start-1 row-start-2 pl-5 text-md text-zinc-600 wide:col-start-2 wide:row-start-1 wide:pl-0"
+                      class="col-start-1 row-start-2 pl-14 text-md text-zinc-600 wide:col-start-2 wide:row-start-1 wide:pl-0"
                     >
                       {{ group.course.subjectName }}
                       <!-- 手機（A6）：下面再疊「N 個班」與「狀態：啟用」兩行 -->
@@ -399,7 +389,6 @@
                           [historical]="isHistorical(cls)"
                           [scheduleSummary]="getScheduleSummary(cls.schedules)"
                           [mobile]="isMobile()"
-                          [selectable]="selectionMode()"
                           (toggleSelection)="toggleClassSelection(cls.id, $event)"
                           (navigate)="navigateToClass(group.course.id, cls.id)"
                           (navigateUnassigned)="navigateToUnassignedSessions(cls)"
@@ -453,61 +442,79 @@
 </div>
 
 <!--
-  批次列（同課表 #1179 的樣子）：勾了班級才浮出來、固定在畫面底。
-  桌機是墨色浮條；手機是深一階的灰面＋頂端 2px 近黑線。
+  動作列（#3051，擁有者 12-12）：勾了第一個班才浮上來。
+  桌機：畫面底中央的墨色浮條（圓角 6、陰影）。手機：整寬貼底、蓋過底部導覽列，padding 含安全區；
+  第一行「已選 N 個班 ＋ 全選 · 取消」，第二行三顆等寬。
 -->
 @if (selectedClassIds().size > 0) {
   <div
+    #batchBar
+    popover="manual"
     data-toast-dock
-    class="fixed inset-x-0 bottom-0 z-20 border-t-2 border-zinc-900 bg-zinc-200 max-wide:bottom-(--tray-top) wide:pointer-events-none wide:bottom-6 wide:border-t-0 wide:bg-transparent"
+    class="fixed inset-x-0 top-auto bottom-0 m-0 h-auto max-h-none w-auto max-w-none overflow-visible border-0 bg-zinc-900 px-3 pt-2.5 pb-[calc(10px+env(safe-area-inset-bottom,0px))] text-white wide:pointer-events-none wide:bottom-6 wide:flex wide:justify-center wide:bg-transparent wide:p-0"
   >
-    <div class="page-wrap">
-      <div
-        class="flex flex-wrap items-center gap-x-5 gap-y-2 py-3 wide:pointer-events-auto wide:rounded-lg wide:bg-zinc-900 wide:px-5 wide:shadow-[0_12px_32px_-8px_rgb(26_22_20/40%)]"
-        role="region"
-        aria-label="批次調整班級"
-      >
-        <span class="text-md font-semibold text-zinc-900 tabular-nums wide:text-white"
-          >已勾 <b class="text-xl">{{ selectedClassIds().size }}</b> 個班</span
+    <div
+      class="flex flex-col gap-2 wide:pointer-events-auto wide:flex-row wide:items-center wide:gap-1.5 wide:rounded-md wide:bg-zinc-900 wide:py-2 wide:pr-2 wide:pl-4 wide:shadow-[0_12px_30px_rgb(0_0_0/30%)]"
+      role="region"
+      aria-label="批次調整班級"
+    >
+      <div class="flex items-center justify-between gap-3">
+        <span
+          class="text-md font-semibold whitespace-nowrap tabular-nums wide:mr-2.5"
+          data-part="batch-count"
+          >已選 {{ selectedClassIds().size }} 個班</span
         >
-        <div class="ml-auto flex flex-wrap items-center gap-2">
+        <span class="flex items-center text-md text-zinc-400 wide:hidden">
           <button
             type="button"
-            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent px-3 text-md font-semibold whitespace-nowrap text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current wide:text-white wide:decoration-zinc-500"
+            class="inline-flex h-11 cursor-pointer items-center border-0 bg-transparent px-1 text-md text-inherit"
+            (click)="toggleSelectAll()"
+          >
+            {{ allVisibleSelected() ? '全部取消' : '全選' }}
+          </button>
+          ·
+          <button
+            type="button"
+            class="inline-flex h-11 cursor-pointer items-center border-0 bg-transparent px-1 text-md text-inherit"
             (click)="clearSelection()"
           >
-            全部取消選取
+            取消
           </button>
-          @if (selectedInactiveCount() > 0) {
-            <button
-              type="button"
-              class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-400 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-900 wide:border-zinc-600 wide:bg-transparent wide:text-white wide:hover:border-white"
-              (click)="batchActivate()"
-            >
-              <i class="pi pi-check-circle text-sm" aria-hidden="true"></i>啟用
-              {{ selectedInactiveCount() }} 個
-            </button>
-          }
-          @if (selectedActiveCount() > 0) {
-            <button
-              type="button"
-              class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-400 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-900 wide:border-zinc-600 wide:bg-transparent wide:text-white wide:hover:border-white"
-              (click)="batchDeactivate()"
-            >
-              <i class="pi pi-ban text-sm" aria-hidden="true"></i>停用
-              {{ selectedActiveCount() }} 個
-            </button>
-          }
-          <button
-            type="button"
-            class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-error-700 px-4 text-md font-semibold whitespace-nowrap text-white hover:bg-error-600"
-            (click)="batchDelete()"
-          >
-            <i class="pi pi-trash text-sm" aria-hidden="true"></i>刪除
-            {{ selectedClassIds().size }} 個
-          </button>
-        </div>
+        </span>
       </div>
+      <div class="grid grid-cols-3 gap-2 wide:flex wide:gap-1.5">
+        <button
+          type="button"
+          class="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-zinc-800 wide:h-[34px]"
+          [disabled]="selectedInactiveCount() === 0"
+          (click)="batchActivate()"
+        >
+          <i class="pi pi-check-circle text-sm" aria-hidden="true"></i>啟用
+        </button>
+        <button
+          type="button"
+          class="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-zinc-800 wide:h-[34px]"
+          [disabled]="selectedActiveCount() === 0"
+          (click)="batchDeactivate()"
+        >
+          <i class="pi pi-ban text-sm" aria-hidden="true"></i>停用
+        </button>
+        <button
+          type="button"
+          class="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-error-100 hover:bg-zinc-700 wide:h-[34px]"
+          (click)="batchDelete()"
+        >
+          <i class="pi pi-trash text-sm" aria-hidden="true"></i>刪除
+        </button>
+      </div>
+      <button
+        type="button"
+        class="hidden size-[34px] cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-400 hover:text-white wide:ml-1.5 wide:grid"
+        aria-label="取消勾選"
+        (click)="clearSelection()"
+      >
+        <i class="pi pi-times text-sm" aria-hidden="true"></i>
+      </button>
     </div>
   </div>
 }

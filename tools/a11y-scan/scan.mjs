@@ -67,6 +67,8 @@ const PAGES = [
     name: `admin-${page}-dialog-${btn.slice(0, 6)}`,
     steps: [{ btn }],
   })),
+  // 課程頁動作列（#3051）：勾第一個班才浮上來，沒有模式鈕可點
+  { role: 'admin', path: '/admin/courses', name: 'admin-courses-batch', steps: [{ css: '[data-part="select-class"]' }] },
   { role: 'admin', path: '/admin/students', name: 'admin-students-dialog-匯入', steps: [{ btn: '匯入學生與家長', onlyWide: true }] },
   // 主選單：桌機是頂欄「更多」，手機是底部列最左的 ☰ 側邊抽屜（擁有者 12-12 定案 D），同一個畫面名、各寬度點各自的鈕
   {
