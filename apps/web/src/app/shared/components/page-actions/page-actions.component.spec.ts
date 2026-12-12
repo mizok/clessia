@@ -120,11 +120,12 @@ describe('PageActionsComponent', () => {
   });
 
   // #2293：離底讀 --tray-bottom-gap（16px＋safe-area；原本寫死 12px），跟 shell 的內容留白同一組 token
-  it('托盤離底讀 --tray-bottom-gap（含 safe-area）', async () => {
+  // 12-12：safe-area 換成 --bottom-chrome（預設＝safe-area；手機殼有底部分頁列時＝列高＋safe-area，托盤疊在列上）
+  it('托盤離底讀 --tray-bottom-gap＋--bottom-chrome', async () => {
     await setup({ label: '新增人員' });
     const dock = host.querySelector('.page-actions__dock') as HTMLElement;
     expect(dock.className).toContain(
-      'bottom-[calc(var(--tray-bottom-gap)+env(safe-area-inset-bottom,0px))]',
+      'bottom-[calc(var(--tray-bottom-gap)+var(--bottom-chrome))]',
     );
   });
 
