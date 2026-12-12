@@ -163,37 +163,36 @@ describe('ClassRowComponent', () => {
   });
 
   it('列本身有 min-h-11（A27 的靜態 class），且和版面 class 合併不互蓋', async () => {
-    await setup(makeClass(), { selectable: false });
+    await setup(makeClass());
     const row = fixture.nativeElement.firstElementChild as HTMLElement;
     expect(row.classList.contains('min-h-11')).toBe(true);
     expect(row.classList.contains('grid')).toBe(true);
   });
 
-  describe('批次選取模式（selectable）', () => {
-    it('selectable=false：沒有勾選框；點列的空白處不發勾選事件', async () => {
-      await setup(makeClass(), { selectable: false });
+  // #3051：沒有批次模式，勾選框常駐
+  describe('常駐勾選框', () => {
+    it('一進來就有勾選框；點列的空白處發一次勾選', async () => {
+      await setup(makeClass());
       const spy = vi.fn();
       fixture.componentInstance.toggleSelection.subscribe(spy);
 
-      expect(fixture.nativeElement.querySelector('input[type=checkbox]')).toBeNull();
+      expect(fixture.nativeElement.querySelector('input[type=checkbox]')).not.toBeNull();
       fixture.nativeElement.querySelector('[data-part=schedules]').click();
-      expect(spy).not.toHaveBeenCalled();
+      expect(spy).toHaveBeenCalledTimes(1);
     });
 
-    it('selectable=false：格位左移一格（沒有 28px 勾選欄）；true 才有', async () => {
-      await setup(makeClass(), { selectable: false });
-      const row = () => fixture.nativeElement.firstElementChild as HTMLElement;
-      expect(row().className).not.toContain('28px');
-      expect(
-        fixture.nativeElement.querySelector('[data-part=name]').parentElement.className,
-      ).toContain('col-start-1');
+    it('點勾選框（含 44px 觸控區）只勾一次', async () => {
+      await setup(makeClass());
+      const spy = vi.fn();
+      fixture.componentInstance.toggleSelection.subscribe(spy);
 
-      fixture.componentRef.setInput('selectable', true);
-      fixture.detectChanges();
-      expect(row().className).toContain('28px');
-      expect(
-        fixture.nativeElement.querySelector('[data-part=name]').parentElement.className,
-      ).toContain('col-start-2');
+      fixture.nativeElement.querySelector('[data-part=select]').click();
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it('勾選框跟著 selected 勾起來', async () => {
+      await setup(makeClass(), { selected: true });
+      expect(fixture.nativeElement.querySelector('input[type=checkbox]').checked).toBe(true);
     });
   });
 

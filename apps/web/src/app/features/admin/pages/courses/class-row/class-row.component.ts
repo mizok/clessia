@@ -1,5 +1,5 @@
 import { SlicePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { ButtonModule } from 'primeng/button';
 
 import type { Class } from '@core/classes.service';
@@ -7,22 +7,14 @@ import { StatusPillComponent } from '../../../../../shared/components/status/sta
 
 const ROW_BASE = 'grid items-center gap-y-1 border-t border-zinc-100 py-3 wide:gap-x-5 gap-x-3';
 
-const LAYOUT_WITH_CHECKBOX = {
+/** 勾選欄 28px（勾選框 18px，觸控區 44 用負邊距溢出格子）｜名稱｜時段｜容量與提示｜⋯ */
+const LAYOUT = {
   row: `${ROW_BASE} cursor-pointer grid-cols-[28px_minmax(0,1fr)_44px] wide:grid-cols-[28px_minmax(0,1.3fr)_minmax(0,1.6fr)_minmax(0,1fr)_44px]`,
   name: 'col-start-2 row-start-1 flex min-w-0 items-center gap-0.5',
   schedules: 'col-start-2 text-md text-zinc-700 tabular-nums wide:col-start-3 wide:row-start-1',
   info: 'col-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 wide:col-start-4 wide:row-start-1',
   menu: 'col-start-3 row-start-1 justify-self-end wide:col-start-5',
   dates: 'col-[2/span_2] text-sm text-zinc-600 tabular-nums wide:col-[2/span_3]',
-} as const;
-
-const LAYOUT_PLAIN = {
-  row: `${ROW_BASE} grid-cols-[minmax(0,1fr)_44px] wide:grid-cols-[minmax(0,1.3fr)_minmax(0,1.6fr)_minmax(0,1fr)_44px]`,
-  name: 'col-start-1 row-start-1 flex min-w-0 items-center gap-0.5',
-  schedules: 'col-start-1 text-md text-zinc-700 tabular-nums wide:col-start-2 wide:row-start-1',
-  info: 'col-start-1 flex flex-wrap items-center gap-x-3 gap-y-1 wide:col-start-3 wide:row-start-1',
-  menu: 'col-start-2 row-start-1 justify-self-end wide:col-start-4',
-  dates: 'col-[1/span_2] text-sm text-zinc-600 tabular-nums wide:col-[1/span_3]',
 } as const;
 
 /**
@@ -49,18 +41,10 @@ export class ClassRowComponent {
   readonly scheduleSummary = input('');
   readonly mobile = input(false);
   /**
-   * 批次選取模式（A6 預設沒有勾選框）。**預設 true 是給單獨使用這個元件的場合**；
-   * 課程頁預設傳 false，進入「批次選取」才傳 true。
+   * 版面 class **整串寫在 TS 裡、用 `[class]` 綁** —— 任意值 class 不能寫成 `[class.xxx-[..]]`（靜默失效）。
+   * 勾選框常駐（#3051，擁有者 12-12）：沒有「批次模式」，勾了第一個班＝開始批次。
    */
-  readonly selectable = input(true);
-
-  /**
-   * 兩種版面（有／沒有勾選欄）的 class。**整串寫在 TS 裡、用 `[class]` 綁** ——
-   * 任意值 class 不能寫成 `[class.xxx-[..]]`（靜默失效）；沒有勾選欄時每個格位左移一格。
-   */
-  protected readonly layout = computed(() =>
-    this.selectable() ? LAYOUT_WITH_CHECKBOX : LAYOUT_PLAIN,
-  );
+  protected readonly layout = LAYOUT;
 
   readonly toggleSelection = output<MouseEvent>();
   readonly navigate = output<void>();
@@ -72,9 +56,9 @@ export class ClassRowComponent {
   readonly navigateSessions = output<void>();
   readonly openMenu = output<MouseEvent>();
 
-  /** 點列的空白處＝勾選；點在 checkbox 上交給它自己的 change（不然會勾兩次） */
+  /** 點列的空白處＝勾選；點在勾選框（含它的 44px 觸控區 label）上交給 checkbox 自己的 change（不然會勾兩次） */
   protected onRowClick(event: MouseEvent): void {
-    if (!this.selectable() || event.target instanceof HTMLInputElement) return;
+    if ((event.target as Element | null)?.closest('[data-part="select"]')) return;
     this.toggleSelection.emit(event);
   }
 }
