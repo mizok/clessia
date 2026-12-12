@@ -1157,6 +1157,30 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         expect(names()).toEqual(['林小安']);
       });
 
+      it('#3046 資料亂序（晚的那堂的人排前面）→ tab 仍依開始時間、預設選中早的那堂', async () => {
+        await setup({
+          mode: 'per_session',
+          sessions: day,
+          absent: [
+            absentee({
+              studentId: 'ab-late',
+              studentName: '晚到生',
+              sessions: [{ sessionId: 'b', startTime: '13:10', className: '乙班' }],
+            }),
+            absentee({
+              studentId: 'ab-early',
+              studentName: '早到生',
+              sessions: [{ sessionId: 'a', startTime: '13:00', className: '甲班' }],
+            }),
+          ],
+        });
+        expect(qa('absent-tab').map((t) => t.textContent?.replace(/\s+/g, ''))).toEqual([
+          '13:00甲班（1）',
+          '13:10乙班（1）',
+        ]);
+        expect(qa('absent-name').map((n) => n.textContent?.trim())).toEqual(['早到生']);
+      });
+
       it('#3046 只缺一堂 → 不出 tab', async () => {
         await setup({ mode: 'per_session', sessions: day, absent: [absentee()] });
         expect(qa('absent-tab')).toHaveLength(0);
