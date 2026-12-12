@@ -38,6 +38,8 @@ function stubAuth(roles: UserRole[], activeRole: UserRole | null) {
     navigateToRoleShell: vi.fn().mockResolvedValue(true),
     signOutEverywhere: vi.fn(async () => true),
     signOut: vi.fn(async () => undefined), // 真的是 async（#2542 起元件會接它的 rejection）
+    linkedProviders: vi.fn(async (): Promise<string[] | null> => []),
+    orgName: signal<string | null>('晨曦文理補習班'),
   };
 }
 
@@ -302,128 +304,208 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     });
   });
 
-  /** #34 的教訓：切個身分不該走一趟 `/select-role`。現在入口在帳戶浮層，就地切換。 */
-  it('帳戶浮層列出「其他」身分，點了交給 auth.navigateToRoleShell', async () => {
-    const { el, auth } = await setup(['admin', 'teacher', 'parent'], 'admin');
-    const others = switchItems(el).filter((b) => !b.hasAttribute('aria-current'));
+  /** #34 的教訓：切個身分不該走一趟 `/select-role`。入口在帳戶浮層的身分膠囊，就地切換（擁有者 12-12 提案） */
+  describe('身分膠囊', () => {
+    const chipText = (el: HTMLElement) =>
+      switchItems(el).map((b) => b.textContent?.replace(/\s+/g, ' ').trim());
+    const pressed = (el: HTMLElement) => switchItems(el).map((b) => b.getAttribute('aria-pressed'));
+    const where = (el: HTMLElement) =>
+      el
+        .querySelector('[data-testid="shell-account-where"]')!
+        .textContent!.replace(/\s+/g, ' ')
+        .trim();
 
-    expect(others.map((b) => b.textContent?.trim())).toEqual(['任課老師', '家長']);
-    others[0].click();
-    expect(auth.navigateToRoleShell).toHaveBeenCalledWith('teacher');
-  });
+    it('多重身分：一排膠囊（固定順序：管理員、老師、家長），目前的 aria-pressed=true；第二行「現在是 〔身分〕」', async () => {
+      const { el } = await setup(['parent', 'teacher', 'admin'], 'teacher');
+      expect(el.querySelector('[role="group"]')!.getAttribute('aria-label')).toBe('切換身分');
+      expect(chipText(el)).toEqual(['管理員', '任課老師', '家長']);
+      expect(pressed(el)).toEqual(['false', 'true', 'false']);
+      expect(where(el)).toBe('現在是 任課老師');
+    });
 
-  /** 使用者 11-02：切換成功要提示；toast 出口（app-toast）是 role=status、aria-live=polite */
-  it('切換成功：success toast「已切換到 〈身分〉」（文案照 A6 a6.js:231）', async () => {
-    const { el, auth, messages } = await setup(['admin', 'teacher', 'parent'], 'admin');
-    const add = vi.spyOn(messages, 'add');
-
-    switchItems(el)
-      .find((b) => b.textContent?.includes('家長'))!
-      .click();
-    await vi.waitFor(() => expect(add).toHaveBeenCalled());
-
-    expect(auth.navigateToRoleShell).toHaveBeenCalledWith('parent');
-    expect(add).toHaveBeenCalledWith({ severity: 'success', summary: '已切換到 家長' });
-  });
-
-  it('導航沒成功（被 guard 擋下／取消）：不提示', async () => {
-    const { el, auth, messages } = await setup(['admin', 'teacher'], 'admin');
-    auth.navigateToRoleShell.mockResolvedValue(false);
-    const add = vi.spyOn(messages, 'add');
-
-    switchItems(el)
-      .find((b) => b.textContent?.includes('任課老師'))!
-      .click();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(auth.navigateToRoleShell).toHaveBeenCalledWith('teacher');
-    expect(add).not.toHaveBeenCalled();
-  });
-
-  it('切到家長身分：孩子清單重讀（切換不重載頁面，管理端剛掛的孩子要看得到）；切到別的身分不動', async () => {
-    const { el } = await setup(['admin', 'teacher', 'parent'], 'admin');
-    const reset = vi.spyOn(TestBed.inject(ChildScopeService), 'reset');
-    const pick = (label: string) =>
+    it('點別的就切（交給 auth.navigateToRoleShell），成功 toast「已切換到 〈身分〉」', async () => {
+      const { el, auth, messages } = await setup(['admin', 'teacher', 'parent'], 'admin');
+      const add = vi.spyOn(messages, 'add');
       switchItems(el)
-        .find((b) => b.textContent?.includes(label))!
+        .find((b) => b.textContent?.includes('家長'))!
         .click();
+      await vi.waitFor(() => expect(add).toHaveBeenCalled());
+      expect(auth.navigateToRoleShell).toHaveBeenCalledWith('parent');
+      expect(add).toHaveBeenCalledWith({ severity: 'success', summary: '已切換到 家長' });
+    });
 
-    pick('任課老師');
-    expect(reset).not.toHaveBeenCalled();
-    pick('家長');
-    expect(reset).toHaveBeenCalledTimes(1);
+    it('導航沒成功（被 guard 擋下／取消）：不提示', async () => {
+      const { el, auth, messages } = await setup(['admin', 'teacher'], 'admin');
+      auth.navigateToRoleShell.mockResolvedValue(false);
+      const add = vi.spyOn(messages, 'add');
+      switchItems(el)
+        .find((b) => b.textContent?.includes('任課老師'))!
+        .click();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(auth.navigateToRoleShell).toHaveBeenCalledWith('teacher');
+      expect(add).not.toHaveBeenCalled();
+    });
+
+    it('切到家長身分：孩子清單重讀；切到別的身分不動', async () => {
+      const { el } = await setup(['admin', 'teacher', 'parent'], 'admin');
+      const reset = vi.spyOn(TestBed.inject(ChildScopeService), 'reset');
+      const pick = (label: string) =>
+        switchItems(el)
+          .find((b) => b.textContent?.includes(label))!
+          .click();
+      pick('任課老師');
+      expect(reset).not.toHaveBeenCalled();
+      pick('家長');
+      expect(reset).toHaveBeenCalledTimes(1);
+    });
+
+    it('點目前的身分：不切也不提示（不用 disabled，報讀器才聽得到「目前是哪個」）', async () => {
+      const { el, auth, messages } = await setup(['admin', 'teacher'], 'admin');
+      const add = vi.spyOn(messages, 'add');
+      const current = switchItems(el).find((b) => b.getAttribute('aria-pressed') === 'true')!;
+      expect(current.disabled).toBe(false);
+      current.click();
+      await Promise.resolve();
+      expect(auth.navigateToRoleShell).not.toHaveBeenCalled();
+      expect(add).not.toHaveBeenCalled();
+    });
+
+    it('只有一個身分、也開不了家長身分（純家長）：整排不出；第二行不寫「現在是」，寫孩子數', async () => {
+      const { el, fixture } = await setup(['parent'], 'parent');
+      expect(el.querySelector('[role="group"]')).toBeNull();
+      expect(where(el)).toBe('家長');
+      const scope = TestBed.inject(ChildScopeService) as unknown as {
+        _children: { set: (v: unknown[]) => void };
+      };
+      scope._children.set([{ id: 'k1' }, { id: 'k2' }]);
+      fixture.detectChanges();
+      expect(where(el)).toBe('家長 · 2 個孩子');
+    });
+
+    it('管理員／老師第二行帶目前分校', async () => {
+      TestBed.overrideProvider(CampusContextService, {
+        useValue: {
+          inUse: signal(false),
+          allowAll: signal(false),
+          campuses: signal([]),
+          id: signal('c1'),
+          name: signal('景美分校'),
+          select: vi.fn(),
+          use: vi.fn(),
+        },
+      });
+      const { el } = await setup(['admin', 'teacher'], 'admin');
+      expect(where(el)).toBe('現在是 管理員 · 景美分校');
+    });
   });
 
-  it('點目前的身分：不切也不提示', async () => {
-    const { el, messages } = await setup(['admin', 'teacher'], 'admin');
-    const add = vi.spyOn(messages, 'add');
-
-    switchItems(el)
-      .find((b) => b.getAttribute('aria-current') === 'true')!
-      .click();
-    await Promise.resolve();
-
-    expect(add).not.toHaveBeenCalled();
-  });
-
-  /** 使用者 11-02：列出全部身分，目前的打勾標「使用中」、不能按；報讀器要念得到（不能只靠 disabled） */
-  it('目前身分也列出來：aria-current、標「使用中」、點了不切換', async () => {
-    const { el, auth } = await setup(['admin', 'teacher', 'parent'], 'teacher');
-    const items = switchItems(el);
-
-    expect(items).toHaveLength(3);
-    const current = items.filter((b) => b.getAttribute('aria-current') === 'true');
-    expect(current).toHaveLength(1);
-    expect(current[0].textContent).toContain('任課老師');
-    expect(current[0].textContent).toContain('使用中');
-    expect(current[0].querySelector('.pi-check')).not.toBeNull();
-    // 不用 disabled：disabled 鈕跳過 Tab，報讀器逐項巡覽時聽不到「目前是哪個」
-    expect(current[0].disabled).toBe(false);
-    expect(current[0].getAttribute('aria-disabled')).toBe('true');
-
-    current[0].click();
-    expect(auth.navigateToRoleShell).not.toHaveBeenCalled();
-  });
-
-  it('單一身分的家長：沒有「切換身分」那一組（沒有別的身分、也開不了家長身分）', async () => {
-    const { el } = await setup(['parent'], 'parent');
-
-    expect(el.querySelector('[role="group"]')).toBeNull();
-  });
-
-  describe('開啟家長身分（計畫席 12-05 模型圖）', () => {
-    const addRow = (el: HTMLElement) =>
+  describe('開啟家長身分：虛線「＋ 家長」膠囊（計畫席 12-05 流程）', () => {
+    const addChip = (el: HTMLElement) =>
       el.querySelector<HTMLButtonElement>('[data-testid="shell-open-parent-identity"]');
 
-    it('只有老師身分、還不是家長：「切換身分」那一組出現，身分清單後面一列「開啟家長身分」', async () => {
+    it('只有老師身分、還不是家長：膠囊排是「任課老師」＋「＋ 家長」，第二行不寫「現在是」', async () => {
       const { el } = await setup(['teacher'], 'teacher');
-
       expect(switchItems(el).map((b) => b.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-        '任課老師 使用中',
-        '開啟家長身分',
+        '任課老師',
+        '＋ 家長',
       ]);
+      expect(addChip(el)!.hasAttribute('aria-pressed')).toBe(false);
+      expect(el.querySelector('[data-testid="shell-account-where"]')!.textContent).not.toContain(
+        '現在是',
+      );
     });
 
-    it('管理員也有；已是家長的人沒有這一列', async () => {
-      expect(addRow((await setup(['admin'], 'admin')).el)).not.toBeNull();
+    it('管理員也有；已是家長的人沒有', async () => {
+      expect(addChip((await setup(['admin'], 'admin')).el)).not.toBeNull();
       TestBed.resetTestingModule();
-      expect(addRow((await setup(['admin', 'parent'], 'admin')).el)).toBeNull();
+      expect(addChip((await setup(['admin', 'parent'], 'admin')).el)).toBeNull();
     });
 
-    it('按下去關浮層、開「開啟家長身分」對話框；對話框回「去個人設定」就到個人設定頁的帳號段', async () => {
+    it('按下去開「開啟家長身分」對話框；對話框回「去個人設定」就到個人設定頁的帳號段', async () => {
       const { el, fixture } = await setup(['admin'], 'admin');
       const dialog = fixture.debugElement.injector.get(DialogService);
       const closed = new Subject<unknown>();
       const open = vi.spyOn(dialog, 'open').mockReturnValue({ onClose: closed } as never);
       const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
-      addRow(el)!.click();
+      addChip(el)!.click();
       expect(open.mock.calls[0]![0]).toBe(ParentIdentityDialogComponent);
       closed.next('settings');
       expect(open).toHaveBeenCalledTimes(1);
       expect(navigate).toHaveBeenCalledWith(['/admin/me'], { fragment: 'account' });
     });
+  });
+
+  describe('項目與底部列', () => {
+    const items = (el: HTMLElement) =>
+      Array.from(el.querySelectorAll<HTMLButtonElement>('#shell-account button')).filter(
+        (b) => !b.closest('[role="group"]'),
+      );
+    const label = (b: HTMLButtonElement) => b.textContent!.replace(/\s+/g, ' ').trim();
+    async function openMenu(t: Awaited<ReturnType<typeof setup>>) {
+      const pop = t.el.querySelector('#shell-account')!;
+      const e = new Event('toggle') as Event & { newState: string };
+      e.newState = 'open';
+      pop.dispatchEvent(e);
+      await t.fixture.whenStable();
+      t.fixture.detectChanges();
+    }
+
+    it('項目是 個人設定（右側寫那頁有什麼）、登入方式、登出；底部是「登出所有裝置」；沒有「帳號設定」', async () => {
+      const { el } = await setup(['admin', 'teacher'], 'admin');
+      expect(items(el).map(label)).toEqual([
+        '個人設定 帳號、慣用手',
+        '登入方式',
+        '登出',
+        '登出所有裝置',
+      ]);
+      expect(el.querySelector('#shell-account')!.textContent).not.toContain('帳號設定');
+    });
+
+    it('家長的「個人設定」右側寫「慣用手、通知」', async () => {
+      const { el } = await setup(['parent'], 'parent');
+      expect(label(items(el)[0])).toBe('個人設定 慣用手、通知');
+    });
+
+    it('打開選單才讀綁定狀態：沒綁寫「還沒綁 LINE」、綁了寫「LINE 已綁定」；點了到個人設定的登入方式段', async () => {
+      const t = await setup(['admin'], 'admin');
+      expect(t.auth.linkedProviders).not.toHaveBeenCalled();
+      await openMenu(t);
+      expect(t.el.querySelector('[data-testid="shell-login-hint"]')!.textContent!.trim()).toBe(
+        '還沒綁 LINE',
+      );
+      TestBed.resetTestingModule();
+
+      const linked = await setup(['admin'], 'admin');
+      linked.auth.linkedProviders.mockResolvedValue(['line']);
+      await openMenu(linked);
+      expect(linked.el.querySelector('[data-testid="shell-login-hint"]')!.textContent!.trim()).toBe(
+        'LINE 已綁定',
+      );
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      items(linked.el)
+        .find((b) => b.textContent?.includes('登入方式'))!
+        .click();
+      expect(navigate).toHaveBeenCalledWith(['/admin/me'], { fragment: 'login' });
+    });
+
+    it('讀不到綁定狀態：右側不寫（不猜）', async () => {
+      const t = await setup(['admin'], 'admin');
+      t.auth.linkedProviders.mockResolvedValue(null);
+      await openMenu(t);
+      expect(t.el.querySelector('[data-testid="shell-login-hint"]')).toBeNull();
+    });
+
+    it.each(['admin', 'teacher', 'parent'] as const)(
+      '底部左邊是機構名（/api/me 帶的，%s 也有）',
+      async (role) => {
+        const { el } = await setup([role], role);
+        expect(el.querySelector('[data-testid="shell-org-name"]')!.textContent!.trim()).toBe(
+          '晨曦文理補習班',
+        );
+      },
+    );
   });
 
   it.each([
@@ -435,7 +517,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     const item = Array.from(el.querySelectorAll<HTMLButtonElement>('#shell-account button')).find(
-      (b) => b.textContent?.trim() === '個人設定',
+      (b) => b.textContent?.includes('個人設定'),
     )!;
     item.click();
     expect(navigate).toHaveBeenCalledWith([path], {});
@@ -857,46 +939,14 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       );
     });
 
-    // #1856：切換身分改黑細框透明底（使用者 10-22）；兩種寬度一樣，不再分手機白／桌機灰
-    it('帳戶浮層：手機抽屜 zinc-200、桌機白；「切換身分」群組 zinc-900 細框透明底、標題 13px 粗 zinc-800', async () => {
+    // 帳戶浮層（擁有者 12-12 提案）：白底、手機抽屜 --sheet-bg；項目每列 44、手機 48
+    it('帳戶浮層：手機抽屜 --sheet-bg、桌機白；項目每列 44、手機 48', async () => {
       const { el } = await setup(['admin', 'teacher'], 'admin');
       has(el.querySelector('#shell-account'), 'bg-white', 'max-wide:bg-(--sheet-bg)');
-      const group = el.querySelector('#shell-account [role="group"]')!;
-      has(group, 'border', 'border-solid', 'border-zinc-900', 'bg-transparent');
-      expect(group.className).not.toMatch(/bg-(white|zinc-\d+)/);
-      has(
-        el.querySelector('#shell-account-switch'),
-        'text-md',
-        'font-bold',
-        'text-zinc-800',
-        'tracking-[0.04em]',
+      const list = Array.from(el.querySelectorAll<HTMLElement>('#shell-account button')).filter(
+        (b) => !b.closest('[role="group"]') && !b.textContent?.includes('登出所有裝置'),
       );
-    });
-
-    it('帳戶浮層：名字手機 18px、email 常規字重；每個項目 手機 48px／16px、桌機 40px', async () => {
-      const { el } = await setup(['admin', 'teacher'], 'admin');
-      const pop = el.querySelector('#shell-account')!;
-      has(pop.querySelector('p.font-bold'), 'max-wide:text-[18px]');
-      has(pop.querySelectorAll('p')[1], 'font-normal');
-      const items = Array.from(pop.querySelectorAll('button'));
-      expect(items.map((b) => b.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-        '管理員 使用中',
-        '任課老師',
-        '開啟家長身分',
-        '個人設定',
-        '登出',
-        '登出所有裝置',
-      ]);
-      for (const b of items) {
-        has(
-          b,
-          'min-h-11',
-          'max-wide:min-h-12',
-          'max-wide:text-[16px]',
-          'wide:min-h-10',
-          'leading-[1.5]',
-        );
-      }
+      for (const b of list) has(b, 'min-h-11', 'max-wide:min-h-12');
     });
   });
 

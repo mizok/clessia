@@ -184,6 +184,8 @@ export async function loadIdentityViaSql(
 export interface MeExtras {
   baUser: { name: string | null; email: string | null; phone: string | null } | null;
   nickname: string | null;
+  /** 機構名（頭像選單底部，擁有者 12-12）。家長讀不到 `/api/org`，所以跟著 /api/me 帶 */
+  orgName: string | null;
 }
 
 /**
@@ -194,6 +196,7 @@ export interface MeExtras {
 export const ME_EXTRAS_SQL = `
 select
   (select s.nickname from public.staff s where s.user_id = $1 and s.org_id = $2::uuid) as staff_nickname,
+  (select o.name from public.organizations o where o.id = $2::uuid) as org_name,
   u.name, u.email, u.phone
 from public.ba_user u
 where u.id = $1
@@ -218,6 +221,17 @@ export async function loadNickname(
   return ((data as { nickname?: unknown } | null)?.nickname as string | null | undefined) ?? null;
 }
 
+/** REST 那條的機構名：查不到或出錯當 null（顯示用，不讓 /api/me 整支失敗） */
+export async function loadOrgName(supabase: SupabaseClient, orgId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('organizations')
+    .select('name')
+    .eq('id', orgId)
+    .maybeSingle();
+  if (error) return null;
+  return ((data as { name?: unknown } | null)?.name as string | null | undefined) ?? null;
+}
+
 /** 一次往返；失敗或形狀不對回 null（呼叫端走 REST） */
 export async function loadMeExtrasViaSql(
   db: Queryable,
@@ -230,7 +244,7 @@ export async function loadMeExtrasViaSql(
     const ok =
       rows.length === 1 &&
       row !== undefined &&
-      ['staff_nickname', 'name', 'email', 'phone'].every(
+      ['staff_nickname', 'org_name', 'name', 'email', 'phone'].every(
         (k) => row[k] === null || typeof row[k] === 'string',
       );
     if (!ok) {
@@ -244,6 +258,7 @@ export async function loadMeExtrasViaSql(
         phone: row['phone'] as string | null,
       },
       nickname: row['staff_nickname'] as string | null,
+      orgName: row['org_name'] as string | null,
     };
   } catch (err) {
     console.error(

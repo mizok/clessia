@@ -120,6 +120,7 @@ describe('loadMeExtrasViaSql', () => {
   it('帳號名、聯絡資料、暱稱（#1839 起不讀 profiles）', async () => {
     const row = {
       staff_nickname: '王老師',
+      org_name: '晨曦文理補習班',
       name: 'n',
       email: 'e',
       phone: null,
@@ -128,6 +129,7 @@ describe('loadMeExtrasViaSql', () => {
     expect(await loadMeExtrasViaSql(db, 'u', 'o')).toEqual({
       baUser: { name: 'n', email: 'e', phone: null },
       nickname: '王老師',
+      orgName: '晨曦文理補習班',
     });
   });
 
@@ -148,6 +150,13 @@ describe('loadMeExtrasViaSql', () => {
   ])('形狀不對 → null：%s', async (_label, rows) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const db = { query: vi.fn().mockResolvedValue({ rows }) };
+    expect(await loadMeExtrasViaSql(db, 'u', 'o')).toBeNull();
+  });
+
+  it('org_name 不是字串也不是 null → null（走 REST）', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const row = { staff_nickname: null, org_name: 1, name: 'n', email: 'e', phone: null };
+    const db = { query: vi.fn().mockResolvedValue({ rows: [row] }) };
     expect(await loadMeExtrasViaSql(db, 'u', 'o')).toBeNull();
   });
 

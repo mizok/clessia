@@ -18,6 +18,7 @@ import { NavigationService } from '@core/navigation.service';
 import { SetupProgressService } from '@core/setup-progress.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ChildScopeService } from '@core/child-scope.service';
+import { AuthProvidersService, PROVIDER_NAMES } from '@core/auth-providers.service';
 import { InheritSizeDirective } from '@shared/directives/inherit-size.directive';
 import { ValueArriveDirective } from '@shared/directives/value-arrive.directive';
 import { OverlayContainerService } from '@core/overlay-container.service';
@@ -111,15 +112,6 @@ export class ShellLayoutComponent {
     kiosk: '掃碼機台',
     student: '學生',
   };
-  /** 跟 `/select-role` 的角色卡片用同一組圖示，兩個入口看起來是同一件事 */
-  protected readonly roleIcons: Record<UserRole, string> = {
-    admin: 'pi-shield',
-    teacher: 'pi-book',
-    parent: 'pi-users',
-    kiosk: 'pi-qrcode',
-    student: 'pi-user',
-  };
-
   protected readonly displayName = computed(
     () => this.auth.profile()?.display_name || this.auth.user()?.email || '',
   );
@@ -127,18 +119,58 @@ export class ShellLayoutComponent {
   protected readonly avatarInitial = computed(
     () => Array.from(this.displayName().trim())[0]?.toUpperCase() ?? '?',
   );
-  /** 多身分才出「切換身分」那一組；目前的那個也列、打勾標「使用中」（使用者 11-02） */
-  protected readonly hasOtherRoles = computed(() =>
-    this.auth.roles().some((role) => role !== this.auth.activeRole()),
-  );
-  /**
-   * 「＋ 開啟家長身分」那一列（計畫席 12-05）：有管理員或老師身分、還沒有家長身分的人。
-   * 只有一個身分的人原本看不到「切換身分」那一組 —— 有這一列時那一組照樣出現
-   */
-  protected readonly canOpenParent = computed(() => {
-    const roles = this.auth.roles();
-    return roles.some((r) => r === 'admin' || r === 'teacher') && !roles.includes('parent');
+  protected readonly currentRoleLabel = computed(() => {
+    const role = this.auth.activeRole();
+    return role ? this.roleLabels[role] : '';
   });
+  /**
+   * 身分膠囊（擁有者 12-12 提案）：全部身分各一顆，有管理員或老師、還沒有家長身分的人多一顆虛線
+   * 「＋ 家長」（開啟家長身分，計畫席 12-05）。只有一顆時整排不出 —— 沒得切
+   */
+  protected readonly roleChips = computed(() => {
+    const roles = this.auth.roles();
+    const canOpenParent =
+      roles.some((r) => r === 'admin' || r === 'teacher') && !roles.includes('parent');
+    // 固定順序（跟 roleLabels 同序：管理員、老師、家長…），不跟著伺服器回的順序跳
+    const order = Object.keys(this.roleLabels) as UserRole[];
+    return [
+      ...[...roles]
+        .sort((a, b) => order.indexOf(a) - order.indexOf(b))
+        .map((role) => ({ role, add: false })),
+      ...(canOpenParent ? [{ role: 'parent' as UserRole, add: true }] : []),
+    ];
+  });
+  /** 第二行「· 〔在哪〕」：管理員／老師寫分校（讀得到才寫），家長寫孩子數，學生不寫 */
+  protected readonly whereText = computed(() => {
+    const role = this.auth.activeRole();
+    if (role === 'parent') {
+      const n = this.childScope.children().length;
+      return n > 0 ? `${n} 個孩子` : null;
+    }
+    if (role === 'student') return null;
+    return this.campus.name();
+  });
+  /** 「個人設定」右側小字：寫那頁有什麼（通知只有家長／學生那頁有） */
+  protected readonly settingsHint = computed(() => {
+    const role = this.auth.activeRole();
+    return role === 'parent' || role === 'student' ? '慣用手、通知' : '帳號、慣用手';
+  });
+  private readonly providers = inject(AuthProvidersService).providers;
+  /** 綁了哪些；選單第一次打開才讀（不是每頁都要），null＝還沒讀到 */
+  private readonly linked = signal<readonly string[] | null>(null);
+  /**
+   * 「登入方式」右側：這個部署第一家 provider（通常是 LINE）綁了沒 ——「LINE 已綁定」／「還沒綁 LINE」，
+   * 沒綁的人從這裡去綁。還沒讀到、讀不到、部署沒有任何 provider 就不寫
+   */
+  protected readonly loginHint = computed(() => {
+    const linked = this.linked();
+    const first = this.providers()[0];
+    if (!linked || !first) return null;
+    const name = PROVIDER_NAMES[first];
+    return linked.includes(first) ? `${name} 已綁定` : `還沒綁 ${name}`;
+  });
+  /** 底部左邊的機構名（`/api/me` 帶的，三個身分都有） */
+  protected readonly orgName = computed(() => this.auth.orgName() ?? '');
 
   /** 鈴鐺角標：超過 99 寫 99+ */
   protected readonly badgeText = computed(() => {
@@ -179,7 +211,17 @@ export class ShellLayoutComponent {
       campus: this.campusOpen,
     })[which].set(open);
     if (!open) return;
+    if (which === 'account') this.loadAccountExtras();
     this.anchor(pop, which);
+  }
+
+  /** 帳戶選單第一次打開才讀綁定狀態（讀不到就不寫，不擋選單） */
+  private loadAccountExtras() {
+    if (this.linked() !== null) return;
+    this.auth
+      .linkedProviders()
+      .then((list) => this.linked.set(list))
+      .catch(() => undefined);
   }
 
   private anchor(pop: HTMLElement, which: 'more' | 'account' | 'campus') {

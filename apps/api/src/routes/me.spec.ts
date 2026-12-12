@@ -18,9 +18,11 @@ describe('GET /api/me —— 查詢次數（#1595 P2a）', () => {
         const row =
           table === 'ba_user'
             ? { name: 'ba 名', email: 'a@example.com', phone: '0912' }
-            : table === 'staff' && staffNickname !== 'missing'
-              ? { nickname: staffNickname }
-              : null;
+            : table === 'organizations'
+              ? { name: '晨曦文理補習班' }
+              : table === 'staff' && staffNickname !== 'missing'
+                ? { nickname: staffNickname }
+                : null;
         const error =
           table === 'staff' && staffNickname === 'missing'
             ? { code: '42703', message: 'column staff.nickname does not exist' }
@@ -70,7 +72,7 @@ describe('GET /api/me —— 查詢次數（#1595 P2a）', () => {
     }).request('/api/me');
 
     expect(res.status).toBe(200);
-    expect(queried.sort()).toEqual(['ba_user', 'staff']);
+    expect(queried.sort()).toEqual(['ba_user', 'organizations', 'staff']);
     expect(await res.json()).toMatchObject({
       displayName: '王主任',
       birthday: '1990-01-02',
@@ -79,6 +81,8 @@ describe('GET /api/me —— 查詢次數（#1595 P2a）', () => {
       phone: '0912',
       roles: ['admin', 'teacher'],
       permissions: ['manage_students'],
+      // 頭像選單底部（擁有者 12-12）：家長讀不到 /api/org，跟著 /api/me 帶
+      orgName: '晨曦文理補習班',
     });
   });
 
@@ -103,7 +107,7 @@ describe('GET /api/me —— 查詢次數（#1595 P2a）', () => {
       parent: null,
       assignedCampusIds: ['c2', 'c1'],
     }).request('/api/me');
-    expect(queried.sort()).toEqual(['ba_user', 'staff']);
+    expect(queried.sort()).toEqual(['ba_user', 'organizations', 'staff']);
     expect(await res.json()).toMatchObject({ assignedCampusIds: ['c2', 'c1'] });
   });
 
