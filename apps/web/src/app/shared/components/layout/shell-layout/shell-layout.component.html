@@ -203,7 +203,7 @@
      淡入淡出跟抽屜同時長，減少動態時直接出現。停在底部列上緣，底部列照樣點得到 -->
 <div
   data-part="drawer-scrim"
-  class="pointer-events-none fixed inset-x-0 top-0 bottom-[calc(56px+env(safe-area-inset-bottom,0px))] z-[150] bg-zinc-900/40 opacity-0 transition-opacity duration-(--motion-exit) ease-(--leave) motion-reduce:transition-none data-open:pointer-events-auto data-open:opacity-100 data-open:duration-(--motion-enter) data-open:ease-(--arrive) wide:hidden"
+  class="pointer-events-none fixed inset-x-0 top-0 bottom-[calc(56px+env(safe-area-inset-bottom,0px))] z-[150] min-h-11 bg-zinc-900/40 opacity-0 transition-opacity duration-(--motion-exit) ease-(--leave) motion-reduce:transition-none data-open:pointer-events-auto data-open:opacity-100 data-open:duration-(--motion-enter) data-open:ease-(--arrive) wide:hidden"
   [attr.data-open]="drawerOpen() || null"
   aria-hidden="true"
   (click)="hide('shell-drawer')"
