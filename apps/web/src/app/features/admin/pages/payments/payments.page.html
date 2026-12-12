@@ -79,8 +79,8 @@
       />
       <!-- 手機：搜尋獨佔第一列（D7），手動開一張／匯出／操作紀錄跟「篩選」同在第二列右邊；開帳單自己佔第三整列。
            A6 `.btn--cta` 13px/600、padding 0 16；高度走 tbar-control（#1903）。
-           主鈕字跟對話框同一份候選（#3013）：一筆寫名字、多筆「開帳單（N 筆要開）」、都開過「開帳單」。
-           手機也寫同一句（擁有者 12-11：不要只剩圖示＋數字），放不下第二列所以獨佔一列；桌機在 page-actions 前面，
+           主鈕字跟對話框同一份候選（#3013）：一筆寫名字、多筆「開帳單」＋數字徽章、都開過「開帳單」。
+           手機桌機同一個做法（#3023，擁有者 12-12），放不下第二列所以獨佔一列；桌機在 page-actions 前面，
            `wide:-mr-2` 把外層 gap-4 收回 page-actions 裡的 gap-2，跟次鈕的間距不變 -->
       <button
         type="button"
@@ -89,6 +89,15 @@
         (click)="openBillingRun()"
       >
         <i class="pi pi-receipt" aria-hidden="true"></i><span>{{ runTitle() }}</span>
+        @if (pendingRunCount(); as n) {
+          <span
+            class="inline-grid min-w-5 place-items-center rounded-full bg-zinc-900 px-1.5 text-xs leading-5 font-semibold text-white tabular-nums"
+            role="img"
+            [attr.aria-label]="n + ' 個期別可以開'"
+            data-testid="billing-run-count"
+            >{{ n }}</span
+          >
+        }
       </button>
       <app-page-actions class="order-2 ml-auto wide:order-3 wide:ml-0">
         <!-- #2621 C-47：手機不再有底部托盤（它蓋住最後一列的「收款」）。次鈕「手動開一張」 -->

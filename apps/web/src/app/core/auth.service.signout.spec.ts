@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthService } from './auth.service';
 import { PushService } from './push.service';
+import { UserSettingsService } from './user-settings.service';
 
 /**
  * #1663：登出前先刪這台裝置的推播訂閱，否則上一個人的繳費提醒會跳到下一個人的裝置上。
@@ -151,5 +152,62 @@ describe('AuthService.signOutEverywhere', () => {
   it('撤銷要帶登入 cookie（本機 web 與 api 不同源）', async () => {
     const { inits } = await run('ok');
     expect(inits.revoke?.credentials).toBe('include');
+  });
+});
+
+/**
+ * 審核 #3027 W3：個人設定（預設分校／孩子）讀一次就快取。登出不清的話，同一台換人登入會拿到上一個人的設定。
+ * 用真的 UserSettingsService：拿掉 signOut 裡的 `userSettings.reset()`（或預設分校旗標沒歸零），
+ * 第二次登入就不會再打 /api/me/settings，這條紅。
+ */
+describe('AuthService.signOut：個人設定快取（#3027）', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('登出後再登入，會重新讀 /api/me/settings（不沿用上一個人的）', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { headers: { 'content-type': 'application/json' } })),
+    );
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: PushService, useValue: { forgetThisDevice: vi.fn(async () => undefined) } },
+      ],
+    });
+    const http = TestBed.inject(HttpTestingController);
+    const service = TestBed.inject(AuthService);
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const settings = TestBed.inject(UserSettingsService);
+    const ME = `${environment.apiUrl}/api/me`;
+    const admin = (userId: string) => ({
+      userId,
+      orgId: 'o1',
+      displayName: userId,
+      email: null,
+      phone: null,
+      birthday: null,
+      roles: ['admin'],
+      permissions: [],
+    });
+
+    http.expectOne(ME).flush(admin('first'));
+    await service.ready;
+    http.expectOne(`${ME}/settings`).flush({ defaultCampusId: 'c-first' });
+    expect(settings.settings()).toEqual({ defaultCampusId: 'c-first' });
+
+    await service.signOut();
+    expect(settings.settings()).toBeNull();
+
+    const again = service.refreshRoles();
+    http.expectOne(ME).flush(admin('second'));
+    await again;
+    http.expectOne(`${ME}/settings`).flush({});
+    expect(settings.settings()).toEqual({});
+    http.verify();
   });
 });

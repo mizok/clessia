@@ -68,6 +68,13 @@ async function setup(
   bell: { route?: string | null; unread?: number } = {},
 ) {
   const auth = stubAuth(roles, activeRole);
+  const moreGroups =
+    stubGroups.length > 0
+      ? stubGroups
+      : more
+        ? [{ label: '課務管理', items: [item('課務異動', '/admin/changes')] }]
+        : [];
+  const bellRoute = bell.route === undefined ? `/${activeRole}/notifications` : bell.route;
   const badge = {
     unread: signal(bell.unread ?? 0),
     hasInbox: signal(activeRole === 'teacher' || activeRole === 'parent'),
@@ -85,19 +92,18 @@ async function setup(
         useValue: {
           topItems: signal([item('儀表板', '/admin/dashboard'), item('學生', '/admin/students')]),
           // 管理員的「更多」是六群（擁有者 12-11）；stubGroups 有給就用它
-          moreGroups: signal(
-            stubGroups.length > 0
-              ? stubGroups
-              : more
-                ? [{ label: '課務管理', items: [item('課務異動', '/admin/changes')] }]
-                : [],
-          ),
+          moreGroups: signal(moreGroups),
+          // 手機底部列與抽屜（擁有者 12-12）：替身底部列兩頁＋通知那格；抽屜跟「更多」同一份
+          bottomItems: signal([
+            item('儀表板', '/admin/dashboard'),
+            item('學生', '/admin/students'),
+            ...(bellRoute ? [item('通知', bellRoute)] : []),
+          ]),
+          drawerGroups: signal(moreGroups),
           recent: signal(stubRecent),
           recordVisit,
           homeRoute: signal('/admin/dashboard'),
-          notificationsRoute: signal(
-            bell.route === undefined ? `/${activeRole}/notifications` : bell.route,
-          ),
+          notificationsRoute: signal(bellRoute),
         },
       },
       { provide: InboxBadgeService, useValue: badge },
@@ -170,7 +176,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
 
   it('頂欄列出 topItems，字標連到第一項（角色首頁）', async () => {
     const { el } = await setup(['admin'], 'admin');
-    const nav = el.querySelector('nav[aria-label="主要導覽"]')!;
+    const nav = el.querySelector('header nav[aria-label="主要導覽"]')!;
 
     expect(Array.from(nav.querySelectorAll('a')).map((a) => a.textContent?.trim())).toEqual([
       '儀表板',
@@ -199,7 +205,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       },
       { label: '行政財務', items: [item('餐費管理', '/admin/meals')] },
     ];
-    const nav = (el: HTMLElement) => el.querySelector('nav[aria-label="主要導覽"]')!;
+    const nav = (el: HTMLElement) => el.querySelector('header nav[aria-label="主要導覽"]')!;
 
     it('桌機頂欄：直達連結＋一顆「更多」；「更多」裡每段有標題、列該段的頁', async () => {
       stubGroups = groups();
@@ -254,17 +260,12 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(recordVisit).toHaveBeenLastCalledWith('/admin/leave?x=1');
     });
 
-    // 擁有者 12-11 晚：手機拿掉漢堡＋底部抽屜，回到這一波之前——頂欄下一列分頁「儀表板 學生 課表 帳單 更多▾」，
-    // 「更多」跟桌機同一個面板
-    it('手機：沒有漢堡、沒有抽屜；分頁列管理員也照出（不藏），「更多」只有一個面板、內容跟桌機同源', async () => {
+    // 擁有者 12-12 定案 D：手機頂欄沒有分頁列，導覽在底部列＋☰ 左側抽屜；「更多」面板只剩桌機在用
+    it('手機：頂欄分頁列只在桌機出現；「更多」面板仍是一個、內容跟桌機同源', async () => {
       stubGroups = groups();
       const { el } = await setup(['admin'], 'admin', false);
-      expect(el.querySelector('[popovertarget="shell-menu"], #shell-menu')).toBeNull();
-      expect(el.querySelector('[aria-label="主選單"]')).toBeNull();
-      expect(nav(el).hasAttribute('data-grouped')).toBe(false);
-      expect(nav(el).className).not.toMatch(/max-wide:\S*hidden/);
+      expect(nav(el).classList).toContain('max-wide:hidden');
       expect(el.querySelectorAll('[popover]#shell-more').length).toBe(1);
-      expect(el.querySelectorAll('[popovertarget="shell-more"]').length).toBe(1);
       expect(
         Array.from(el.querySelectorAll('#shell-more a')).map((a) => a.getAttribute('href')),
       ).toEqual(groups().flatMap((g) => g.items.map((i) => i.route)));
@@ -679,11 +680,10 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       fixture.detectChanges();
       const pill = el.querySelector('header app-update-pill')!;
       expect(pill.textContent).toContain('有新版本 · 更新');
-      // 手機：底部置中的 fixed 小膠囊（不推版面、不蓋頂部標題），底部留 safe-area
+      // 手機：底部置中的 fixed 小膠囊（不推版面、不蓋頂部標題），疊在底部分頁列上（--bottom-chrome 含 safe-area）
       expect(pill.classList).toContain('max-wide:fixed');
-      expect(pill.className).toContain('safe-area-inset-bottom');
       // 底部要留 5.5rem 避開右下角的 FAB／停靠列（只有 safe-area 會壓在「登記請假」上）
-      expect(pill.className).toContain('bottom-[calc(5.5rem+env(safe-area-inset-bottom');
+      expect(pill.className).toContain('bottom-[calc(5.5rem+var(--bottom-chrome))]');
       pill.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
       fixture.detectChanges();
       expect(el.querySelector('header app-update-pill')!.textContent).not.toContain('有新版本');
@@ -764,26 +764,18 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     };
 
     /**
-     * A6 兩列頂欄（`a6.css:163-165`）：手機放不下的整組工具換到第二列、導覽獨占第三列；
-     * 桌機一列不換行（高 56）。**斷點由這幾個 class 決定**：基底 `flex-wrap`、桌機 `flex-nowrap`；
-     * 導覽基底 `order-3 w-full`（排到最後、獨占一列）、桌機 `order-none w-auto`。
-     * 拿掉任何一個，手機頂欄就從兩列變一列（或桌機變兩列）。
+     * 頂欄一列（擁有者 12-12 定案 D）：手機高 48、上下各留 4（圖示觸控區 40），導覽不在頂欄（在底部列）；
+     * 桌機一列高 56、導覽在字標後面。工具組仍是最後一個、ml-auto 在組上。
      */
-    it('頂欄兩列斷點：基底 flex-wrap＋桌機 flex-nowrap；導覽基底 order-3 w-full、桌機還原', async () => {
+    it('頂欄一列：手機 h-12 py-0.5（控制項 44，R3 觸控下限）、桌機 h-14；導覽手機藏起來、桌機在字標後', async () => {
       const { el } = await setup(['admin'], 'admin');
       const row = el.querySelector('header > div')!;
-      // 手機第一列上下各 6px 置中（#1850，R5）：上 pt-1.5、下是跟導覽列之間的列距 gap-y-1.5
-      has(row, 'flex', 'flex-wrap', 'items-center', 'gap-x-4', 'pt-1.5', 'gap-y-1.5');
-      expect(cls(row)).not.toContain('pt-3');
-      has(row, 'wide:flex-nowrap', 'wide:h-14', 'wide:gap-x-8', 'wide:pt-0');
-      // 基底不能是 nowrap（會讓手機一列擠爆）、桌機不能少了 nowrap（會換行）
-      expect(cls(row)).not.toContain('flex-nowrap');
-      expect(cls(row)).not.toContain('flex-wrap-reverse');
-      const nav = el.querySelector('nav[aria-label="主要導覽"]')!;
-      has(nav, 'order-3', 'w-full', 'wide:order-none', 'wide:w-auto', 'flex', 'overflow-x-auto');
-      // 工具組在導覽之前（DOM 順序）：手機換行時才會先落在第二列、導覽在第三列
+      has(row, 'flex', 'flex-nowrap', 'items-center', 'h-12', 'py-0.5', 'wide:h-14', 'wide:py-0');
+      expect(cls(row)).not.toContain('flex-wrap');
+      const nav = el.querySelector('header nav[aria-label="主要導覽"]')!;
+      has(nav, 'max-wide:hidden', 'flex');
       const kids = Array.from(row.children);
-      expect(kids.indexOf(nav)).toBeLessThan(kids.length - 1);
+      expect(kids.indexOf(nav)).toBe(1);
       expect(cls(kids[kids.length - 1])).toContain('ml-auto');
     });
 
@@ -808,27 +800,15 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(brand.textContent?.trim()).toBe('Clessia');
     });
 
-    it('導覽連結：框線與 padding 在 <a> 自己（不是內層 span），目前頁 2px 橘線；手機 44／桌機縮', async () => {
+    it('導覽連結（桌機）：框線與 padding 在 <a> 自己（不是內層 span），目前頁 2px 橘線', async () => {
       const { el } = await setup(['admin'], 'admin');
-      const links = Array.from(el.querySelectorAll('nav[aria-label="主要導覽"] > a'));
+      const links = Array.from(el.querySelectorAll('header nav[aria-label="主要導覽"] > a'));
       expect(links).toHaveLength(2);
       for (const a of links) {
         has(a, 'min-h-11', 'wide:min-h-0', 'border-b-[1.5px]', 'py-0.5', 'gap-1', 'leading-[1.5]');
         has(a, 'aria-[current=page]:border-b-2', 'aria-[current=page]:border-accent-vivid');
         expect(a.querySelector('span')).toBeNull();
       }
-    });
-
-    it('導覽列 padding 照稿 0（不再 px-1／-mx-1）；鍵盤焦點環往內縮，才不被 overflow 裁掉（A6 沒定義 offset，保留現況可見）', async () => {
-      const { el } = await setup(['admin'], 'admin');
-      const nav = el.querySelector('nav[aria-label="主要導覽"]')!;
-      expect(cls(nav)).not.toContain('px-1');
-      expect(cls(nav)).not.toContain('-mx-1');
-      has(
-        nav,
-        'max-wide:[&_:focus-visible]:-outline-offset-2',
-        'max-wide:[&_:focus-visible]:outline-zinc-900',
-      );
     });
 
     it('「更多」鈕：同導覽連結的框線與高度規則；箭頭 14px', async () => {
@@ -1061,13 +1041,14 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(link.parentElement).toBe(account.parentElement);
     });
 
-    it('觸控目標 44px（size-11，R3）；桌機 40px（A6 頂欄控制項高 40，深色帶上下各 8px，#1850）', async () => {
+    // 手機頂欄高 48（12-12），控制項仍守 R3 的 44（harness 觸控 gate）、上下各留 2；桌機 40
+    it('觸控目標手機 44px（size-11）、桌機 40px', async () => {
       const { el } = await setup(['parent'], 'parent');
       expect(bell(el)!.classList).toContain('size-11');
       expect(bell(el)!.classList).toContain('wide:size-10');
     });
 
-    it('帳戶鈕：手機 44、桌機 40（A6 `.acct` height 40）；右邊距 -6px 手機桌機都有，頭像右緣跟 Logo 左緣一樣離邊 16px（#1850）', async () => {
+    it('帳戶鈕：手機 44、桌機 40；右邊距 -6px 手機桌機都有，頭像右緣跟 Logo 左緣一樣離邊 16px（#1850）', async () => {
       const { el } = await setup(['parent'], 'parent');
       const account = el.querySelector('[popovertarget="shell-account"]')!;
       const c = account.className.split(/\s+/);
@@ -1180,5 +1161,127 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       for (const g of Array.from(list.children))
         expect(g.classList).toContain('break-inside-avoid');
     });
+  });
+});
+
+/**
+ * 手機底部分頁列＋☰ 側邊抽屜（擁有者 12-12 定案 D）。各角色有哪幾格、權限過濾在 NavigationService
+ * （navigation.service.spec 守）；這裡守殼怎麼畫它們：☰ 在最左、目前頁標示、通知格徽章、抽屜內容與開關。
+ * Esc、點遮罩（點外面）關、焦點回 ☰ 是原生 auto popover 給的 —— 釘的是接線（popover 屬性與 popovertarget）。
+ */
+describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
+  beforeEach(() => vi.stubGlobal('ResizeObserver', MockResizeObserver));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const bar = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-part="bottom-nav"]')!;
+  const cells = (el: HTMLElement) =>
+    Array.from(bar(el).querySelectorAll<HTMLElement>('a, button')).map((e) => e.textContent?.trim());
+  const toggle = (el: HTMLElement) =>
+    el.querySelector<HTMLButtonElement>('[data-part="drawer-toggle"]')!;
+
+  it('底部列：☰ 選單固定最左，後面照 bottomItems 的順序；只在手機出現', async () => {
+    const { el } = await setup(['admin'], 'admin', true, { unread: 0 });
+    expect(cells(el)).toEqual(['選單', '儀表板', '學生', '通知']);
+    expect(bar(el).firstElementChild).toBe(toggle(el));
+    expect(bar(el).classList).toContain('wide:hidden');
+    expect(
+      Array.from(bar(el).querySelectorAll('a')).map((a) => a.getAttribute('href')),
+    ).toEqual(['/admin/dashboard', '/admin/students', '/admin/notifications']);
+  });
+
+  it('目前頁那格 aria-current=page，其他格沒有', async () => {
+    const { fixture, el } = await setup(['admin'], 'admin');
+    const { Router } = await import('@angular/router');
+    TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
+    await TestBed.inject(Router).navigateByUrl('/admin/students');
+    fixture.detectChanges();
+    const current = Array.from(bar(el).querySelectorAll('a[aria-current="page"]')).map((a) =>
+      a.textContent?.trim(),
+    );
+    expect(current).toEqual(['學生']);
+  });
+
+  it('通知格：有未讀才出數字（超過 99 寫 99+），報讀念「通知，N 則未讀」', async () => {
+    const { el } = await setup(['teacher'], 'teacher', true, { unread: 120 });
+    const tab = bar(el).querySelector('a[href="/teacher/notifications"]')!;
+    expect(tab.querySelector('[data-part="tab-badge"]')?.textContent?.trim()).toBe('99+');
+    expect(tab.getAttribute('aria-label')).toBe('通知，120 則未讀');
+    TestBed.resetTestingModule();
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+    const none = await setup(['teacher'], 'teacher', true, { unread: 0 });
+    expect(none.el.querySelector('[data-part="tab-badge"]')).toBeNull();
+  });
+
+  it('抽屜內容：最近去過在最上面，下面是 drawerGroups 各群（群標題＋該群的頁）', async () => {
+    stubGroups = [
+      { label: '學務管理', items: [item('到班打卡', '/admin/checkin')] },
+      { label: '行政財務', items: [item('餐費管理', '/admin/meals')] },
+    ];
+    stubRecent = [item('餐費管理', '/admin/meals')];
+    const { el } = await setup(['admin'], 'admin');
+    const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
+    expect(Array.from(drawer.querySelectorAll('h3')).map((h) => h.textContent?.trim())).toEqual([
+      '最近去過',
+      '學務管理',
+      '行政財務',
+    ]);
+    const hrefs = (sel: string) =>
+      Array.from(drawer.querySelectorAll(sel)).map((a) => a.getAttribute('href'));
+    expect(hrefs('[data-part="drawer-recent"]')).toEqual(['/admin/meals']);
+    expect(hrefs('[data-part="drawer-item"]')).toEqual(['/admin/checkin', '/admin/meals']);
+    // 底部一行：身分與登出
+    expect(drawer.textContent).toContain('王主任 · 管理員');
+  });
+
+  it('抽屜沒有任何分組（老師）：寫一句「所有的頁都在下方那一列。」；有分組時不出現', async () => {
+    const { el } = await setup(['teacher'], 'teacher', false);
+    expect(el.querySelector('[data-part="drawer-empty"]')?.textContent?.trim()).toBe(
+      '所有的頁都在下方那一列。',
+    );
+    TestBed.resetTestingModule();
+    const more = await setup(['admin'], 'admin', true);
+    expect(more.el.querySelector('[data-part="drawer-empty"]')).toBeNull();
+  });
+
+  it('抽屜是 auto popover（Esc、點遮罩關、焦點回 ☰ 由瀏覽器給）；☰ 與 ✕ 都指向它', async () => {
+    const { el } = await setup(['admin'], 'admin');
+    const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
+    expect(drawer.getAttribute('popover')).toBe('');
+    expect(drawer.getAttribute('aria-label')).toBe('選單');
+    expect(toggle(el).getAttribute('popovertarget')).toBe('shell-drawer');
+    const close = drawer.querySelector('[aria-label="關閉選單"]')!;
+    expect(close.getAttribute('popovertarget')).toBe('shell-drawer');
+    expect(close.getAttribute('popovertargetaction')).toBe('hide');
+  });
+
+  it('☰ 的 aria-expanded 跟著抽屜開關', async () => {
+    const { fixture, el } = await setup(['admin'], 'admin');
+    const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
+    expect(toggle(el).getAttribute('aria-expanded')).toBe('false');
+    const fire = (newState: string) => {
+      const e = new Event('toggle') as Event & { newState: string };
+      Object.defineProperty(e, 'newState', { value: newState });
+      drawer.dispatchEvent(e);
+      fixture.detectChanges();
+    };
+    fire('open');
+    expect(toggle(el).getAttribute('aria-expanded')).toBe('true');
+    fire('closed');
+    expect(toggle(el).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('抽屜裡點一項：換頁並關抽屜', async () => {
+    stubGroups = [{ label: '學務管理', items: [item('到班打卡', '/admin/checkin')] }];
+    const { fixture, el } = await setup(['admin'], 'admin');
+    const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
+    const { Router } = await import('@angular/router');
+    const router = TestBed.inject(Router);
+    router.resetConfig([{ path: '**', children: [] }]);
+    const hide = vi.fn();
+    (drawer as unknown as { hidePopover: () => void }).hidePopover = hide;
+    drawer.querySelector<HTMLAnchorElement>('[data-part="drawer-item"]')!.click();
+    await fixture.whenStable();
+    expect(hide).toHaveBeenCalled();
+    expect(router.url).toBe('/admin/checkin');
   });
 });

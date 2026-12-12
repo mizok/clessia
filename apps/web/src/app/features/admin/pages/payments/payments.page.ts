@@ -702,7 +702,6 @@ export class PaymentsPage implements OnInit {
   private clearForCampus(): void {
     this.summary.set(null);
     this.runCandidates.set(null);
-    this.runWaiting = null;
     this.monthRunDue.set(null);
     this.periodRunsDue.set([]);
     this.monthEstimate.set(null);
@@ -1356,10 +1355,15 @@ export class PaymentsPage implements OnInit {
       : null;
   });
   /**
-   * 工具列鈕（手機桌機同一句，擁有者 12-11）、空狀態鈕（#3013，擁有者 12-11：跟對話框同一份候選）：只一筆「開 12 月的帳單」／「開〔期名〕的帳單」，
-   * 兩筆以上「開帳單（N 筆要開）」、都開過或讀不到「開帳單」
+   * 工具列鈕、空狀態鈕（#3013：跟對話框同一份候選；#3023，擁有者 12-12：手機桌機同一個做法）：
+   * 只一筆「開 12 月的帳單」／「開〔期名〕的帳單」，其他一律「開帳單」
    */
   protected readonly runTitle = computed(() => runButtonLabel(this.pendingRunNames() ?? []));
+  /** 工具列鈕的數字徽章：兩筆以上要開才有（#3023） */
+  protected readonly pendingRunCount = computed(() => {
+    const n = this.pendingRunNames()?.length ?? 0;
+    return n > 1 ? n : null;
+  });
   /**
    * 待辦「12 月已進入繳費期間，帳單還沒開」：還沒開的那個月（`yyyy-MM`），開過或不用開是 null。
    * **跟頂欄分校**（計畫席 12-07 裁定，同儀表板）：跟彙總一起讀（`setupLoadPipeline`）、換分校同一拍清掉；
@@ -1406,26 +1410,19 @@ export class PaymentsPage implements OnInit {
 
   private candidatesReady(all: readonly RunCandidate[] | 'error'): void {
     this.runCandidates.set(all);
-    const waiting = this.runWaiting;
-    this.runWaiting = null;
-    if (waiting) this.showBillingRun(waiting);
   }
 
-  /** 候選還在讀（剛進頁就 `?billingRun=`、剛換分校）：讀到再開，不讓對話框自己再問一次（#3017） */
-  private runWaiting: BillingRunDialogData | null = null;
+  /**
+   * 候選整份（signal）傳進去（#3023）：還在讀（剛進頁就 `?billingRun=`、剛換分校）對話框照開、整塊骨架，
+   * 讀到同一拍整份換上；對話框不自己再問一次（#3017）
+   */
   protected openBillingRun(data: BillingRunDialogData = {}): void {
-    if (this.runCandidates() === null) this.runWaiting = data;
-    else this.showBillingRun(data);
-  }
-
-  private showBillingRun(data: BillingRunDialogData): void {
-    const all = this.runCandidates();
     const ref = this.dialogService.open(BillingRunDialogComponent, {
       data: {
         ...data,
         campusId: this.campusId(),
         campusName: this.campusCtx.name() ?? undefined,
-        candidates: Array.isArray(all) ? all : undefined,
+        candidates: this.runCandidates.asReadonly(),
       } satisfies BillingRunDialogData,
       width: 'var(--dlg-w-md)',
       modal: true,
