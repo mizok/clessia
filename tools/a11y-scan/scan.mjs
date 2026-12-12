@@ -68,8 +68,16 @@ const PAGES = [
     steps: [{ btn }],
   })),
   { role: 'admin', path: '/admin/students', name: 'admin-students-dialog-匯入', steps: [{ btn: '匯入學生與家長', onlyWide: true }] },
-  // 手機也是頂欄分頁列＋同一個「更多」面板（擁有者 12-11 晚拿掉漢堡＋抽屜），兩種寬度都掃
-  { role: 'admin', path: '/admin/dashboard', name: 'admin-nav-more', steps: [{ css: '[popovertarget="shell-more"]' }] },
+  // 主選單：桌機是頂欄「更多」，手機是底部列最左的 ☰ 側邊抽屜（擁有者 12-12 定案 D），同一個畫面名、各寬度點各自的鈕
+  {
+    role: 'admin',
+    path: '/admin/dashboard',
+    name: 'admin-nav-more',
+    steps: [
+      { css: '[popovertarget="shell-more"]', onlyWide: true },
+      { css: '[data-part="drawer-toggle"]', onlyNarrow: true },
+    ],
+  },
   { role: 'admin', path: '/admin/dashboard', name: 'admin-campus-menu', steps: [{ css: '[popovertarget="shell-campus"]' }] },
 ];
 

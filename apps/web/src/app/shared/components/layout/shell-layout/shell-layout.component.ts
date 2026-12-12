@@ -36,9 +36,10 @@ import {
 const WIDE = '(min-width: 861px)';
 
 /**
- * 三個角色共用的殼（A6 頂欄，#991 殼切片 S3）：頂欄＋main。側欄與手機底部分頁已拿掉 ——
- * 導覽全在頂欄（≤860 掉到第二列橫捲），其餘項目進「更多」。選單資料來自 `NavigationService`
- * 的 `topItems`／`moreGroups`，權限過濾在那裡。
+ * 三個角色共用的殼（A6 頂欄，#991 殼切片 S3）：頂欄＋main。桌機導覽在頂欄，其餘項目進「更多」；
+ * 手機（<wide）是底部分頁列＋☰ 左側抽屜（擁有者 12-12 定案 D），頂欄只剩字標與工具。
+ * 選單資料來自 `NavigationService` 的 `topItems`／`moreGroups`（桌機）、`bottomItems`／`drawerGroups`
+ * （手機），權限過濾在那裡。
  *
  * **main 自己捲、頂欄不動**（不是 A6 稿的文件捲動＋sticky，#991 裁定 Q1）：
  * `--shell-layout-body-*`（對話框尺寸）、overlay container、`shell-content` 容器查詢、
@@ -155,6 +156,7 @@ export class ShellLayoutComponent {
 
   protected readonly scrolled = signal(false);
   protected readonly moreOpen = signal(false);
+  protected readonly drawerOpen = signal(false);
   protected readonly accountOpen = signal(false);
   protected readonly campusOpen = signal(false);
   /** 「全部分校」只給報表頁（#1607）；日常頁一次只看一間 */
@@ -171,15 +173,17 @@ export class ShellLayoutComponent {
    * popover 預設開在畫面正中，這裡讓它貼著觸發鈕（A6 同一招）。帳戶浮層在手機是 CSS 的底部抽屜，
    * 不給位置；「更多」兩種寬度都貼著鈕，往左貼齊不超出畫面；分校兩種寬度都貼著鈕、往右貼齊。
    */
-  protected onPopoverToggle(event: Event, which: 'more' | 'account' | 'campus') {
+  protected onPopoverToggle(event: Event, which: 'more' | 'account' | 'campus' | 'drawer') {
     const pop = event.target as HTMLElement;
     const open = (event as ToggleEvent).newState === 'open';
     ({
       more: this.moreOpen,
       account: this.accountOpen,
       campus: this.campusOpen,
+      drawer: this.drawerOpen,
     })[which].set(open);
-    if (!open) return;
+    // 側邊抽屜的位置是 CSS 給的（貼左、停在底部列上緣），不跟著鈕
+    if (!open || which === 'drawer') return;
     this.anchor(pop, which);
   }
 

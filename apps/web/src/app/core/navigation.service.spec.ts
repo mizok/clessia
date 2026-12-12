@@ -328,3 +328,53 @@ describe('NavigationService —— 最近去過（擁有者 12-11，取代釘選
     expect(t.recent()).toEqual([]);
   });
 });
+
+/** 手機底部分頁列＋☰ 側邊抽屜（擁有者 12-12 定案 D；老師與學生的格由計畫席 12-12 定） */
+describe('NavigationService —— 手機底部列與抽屜', () => {
+  const labels = (items: { label: string }[]) => items.map((i) => i.label);
+  const drawerRoutes = (nav: NavigationService) =>
+    nav.drawerGroups().flatMap((g) => g.items.map((i) => i.route));
+
+  it('管理員：儀表板、學生、課表、帳單；抽屜＝「更多」', () => {
+    const nav = setup(['*']);
+    expect(labels(nav.bottomItems())).toEqual(['儀表板', '學生', '課表', '帳單']);
+    expect(nav.drawerGroups()).toEqual(nav.moreGroups());
+  });
+
+  it('沒帳單權限的管理員：帳單那格由「報名」補上，抽屜不再列報名進出', () => {
+    const nav = setup([]);
+    expect(labels(nav.bottomItems())).toEqual(['儀表板', '學生', '課表', '報名']);
+    expect(drawerRoutes(nav)).not.toContain(RoutesCatalog.ADMIN_ENROLLMENTS.absolutePath);
+  });
+
+  it('老師：課表、學生、通知；全在底部列，抽屜沒有分組', () => {
+    const nav = setup([], 'teacher');
+    expect(labels(nav.bottomItems())).toEqual(['課表', '學生', '通知']);
+    expect(nav.drawerGroups()).toEqual([]);
+  });
+
+  it('家長：首頁、到班、成績、繳費；抽屜＝「更多」', () => {
+    const nav = setup([], 'parent');
+    expect(labels(nav.bottomItems())).toEqual(['首頁', '到班', '成績', '繳費']);
+    expect(nav.drawerGroups()).toEqual(nav.moreGroups());
+  });
+
+  it('學生：首頁、課表、作業、到班；成績進抽屜', () => {
+    const nav = setup([], 'student');
+    expect(labels(nav.bottomItems())).toEqual(['首頁', '課表', '作業', '到班']);
+    expect(drawerRoutes(nav)).toEqual([RoutesCatalog.PARENT_GRADES.absolutePath]);
+  });
+
+  it('底部列＋抽屜＋鈴鐺涵蓋選單全部項目，一頁不漏', () => {
+    for (const role of ['admin', 'teacher', 'parent', 'student'] as const) {
+      TestBed.resetTestingModule();
+      const nav = setup(['*'], role);
+      const reach = new Set([
+        ...nav.bottomItems().map((i) => i.route),
+        ...drawerRoutes(nav),
+        nav.notificationsRoute(),
+      ]);
+      for (const item of nav.navItems()) expect(reach).toContain(item.route);
+    }
+  });
+});

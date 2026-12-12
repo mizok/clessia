@@ -60,6 +60,21 @@ const TOP_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
 };
 
 /**
+ * 手機底部分頁列（擁有者 12-12 裁，定案 D）：☰ 固定在最左，後面最多四格，每角色一套、不照使用頻率換。
+ * 沒權限的格不出，依序由後面的候補頂上（管理員沒帳單權限時由「報名」補），再不夠就從「更多」依序補。
+ * 老師沒有點名／聯絡簿獨立頁（都在課表裡），所以是課表、學生、通知（計畫席 12-12 選 A）。
+ */
+const MAX_BOTTOM = 4;
+const BOTTOM_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
+  admin: [...TOP_NAV.admin, [RoutesCatalog.ADMIN_ENROLLMENTS, '報名']],
+  teacher: [...TOP_NAV.teacher, [RoutesCatalog.TEACHER_NOTIFICATIONS, '通知']],
+  parent: TOP_NAV.parent,
+  kiosk: [],
+  // 頂欄五項取前四，成績進抽屜（計畫席 12-12）
+  student: TOP_NAV.student,
+};
+
+/**
  * 頂欄鈴鐺導去的頁（#1683，使用者 10-16 裁定通知中心移出「更多」）：管理員是發布公告的通知中心，
  * 老師與家長是各自的收件匣。這幾頁因此不再出現在頂欄導覽與「更多」。
  */
@@ -110,6 +125,24 @@ export class NavigationService {
       const item = items.find((i) => i.route === route.absolutePath);
       return item ? [{ ...item, label }] : [];
     });
+  });
+
+  /**
+   * 手機底部分頁列的格（不含 ☰）。跟頂欄一樣從 `navItems` 挑，沒權限的不在；
+   * 候補用完還不滿四格就從其餘項目依序補（鈴鐺那頁除外 —— 老師的「通知」是明列在候補裡的）。
+   */
+  readonly bottomItems = computed<NavItem[]>(() => {
+    const role = this.auth.activeRole();
+    if (!role) return [];
+    const items = this.navItems();
+    const preferred = BOTTOM_NAV[role].flatMap(([route, label]) => {
+      const item = items.find((i) => i.route === route.absolutePath);
+      return item ? [{ ...item, label }] : [];
+    });
+    const taken = new Set(preferred.map((i) => i.route));
+    const bell = this.notificationsRoute();
+    const fill = items.filter((i) => !taken.has(i.route) && i.route !== bell);
+    return [...preferred, ...fill].slice(0, MAX_BOTTOM);
   });
 
   /**
@@ -191,8 +224,16 @@ export class NavigationService {
    * 「開始使用」（原「建置進度」，#3007）`showInMenu` 是 false，只在確定建置未完成時補進系統設定群
    * （還沒讀到進度、或已完成都不列）。
    */
-  readonly moreGroups = computed<NavGroup[]>(() => {
-    const top = new Set(this.topItems().map((i) => i.route));
+  readonly moreGroups = computed<NavGroup[]>(() => this.groupsWithout(this.topItems()));
+
+  /**
+   * 手機側邊抽屜（☰）的分組：同 `moreGroups` 的做法，扣掉的是底部列的格而不是頂欄。
+   * 管理員、家長兩者相同；學生的「成績」不在底部列，進抽屜；老師全在底部列，抽屜沒有分組。
+   */
+  readonly drawerGroups = computed<NavGroup[]>(() => this.groupsWithout(this.bottomItems()));
+
+  private groupsWithout(shown: readonly NavItem[]): NavGroup[] {
+    const top = new Set(shown.map((i) => i.route));
     const bell = this.notificationsRoute();
     if (bell) top.add(bell);
     const rest = this.navItems().filter((i) => !top.has(i.route));
@@ -210,5 +251,5 @@ export class NavigationService {
       .filter((g) => g.items.length > 0);
     const loose = rest.filter((i) => !i.group);
     return loose.length > 0 ? [...groups, { items: loose }] : groups;
-  });
+  }
 }
