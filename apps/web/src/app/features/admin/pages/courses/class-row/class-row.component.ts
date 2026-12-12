@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import { ButtonModule } from 'primeng/button';
 
 import type { Class } from '@core/classes.service';
+import { StatusPillComponent } from '../../../../../shared/components/status/status-pill/status-pill.component';
 
 const ROW_BASE = 'grid items-center gap-y-1 border-t border-zinc-100 py-3 wide:gap-x-5 gap-x-3';
 
@@ -35,7 +36,7 @@ const LAYOUT_PLAIN = {
  */
 @Component({
   selector: 'app-class-row',
-  imports: [SlicePipe, ButtonModule],
+  imports: [StatusPillComponent, SlicePipe, ButtonModule],
   // 點列的空白處＝勾選：滑鼠捷徑，鍵盤的對應是列上的 checkbox 本身。掛在 host 而不是 template 的 `(click)`（後者會被 a11y lint 要求鍵盤對應）
   host: { '(click)': 'onRowClick($event)' },
   templateUrl: './class-row.component.html',

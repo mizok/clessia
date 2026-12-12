@@ -76,11 +76,13 @@ import {
 } from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { IdentityChipComponent } from '../identity-chip/identity-chip.component';
+import { StatusPillComponent } from '../../../../shared/components/status/status-pill/status-pill.component';
 
 @Component({
   selector: 'app-parents',
   standalone: true,
   imports: [
+    StatusPillComponent,
     IdentityChipComponent,
     TextSwapDirective,
     SkeletonComponent,
@@ -498,7 +500,6 @@ export class ParentsPage implements OnInit {
   protected openImportDialog(): void {
     this.openParentImport(() => this.loadParents({ rows: true }));
   }
-
 
   protected openEditDialog(parent: Parent): void {
     // Load full detail first then open dialog

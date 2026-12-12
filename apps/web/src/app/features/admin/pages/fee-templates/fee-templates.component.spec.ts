@@ -293,6 +293,19 @@ describe('FeeTemplatesComponent', () => {
       expect(root().querySelector('[data-chapter="monthly"] a[href*="feeTemplateId"]')).toBeNull();
     });
 
+    // #3049：方案狀態是 pill；停用的另寫「不出現在報名選單」
+    it('方案狀態是 pill：啟用／停用', () => {
+      (component as unknown as { showInactive: { set: (v: boolean) => void } }).showInactive.set(
+        true,
+      );
+      load(mixed());
+      const row = (id: string) => root().querySelector(`[data-template="${id}"]`)!;
+      expect(row('a').querySelector('app-status-pill')!.textContent!.trim()).toBe('啟用');
+      expect(row('a').textContent).not.toContain('不出現在報名選單');
+      expect(row('b').querySelector('app-status-pill')!.textContent!.trim()).toBe('停用');
+      expect(row('b').textContent).toContain('不出現在報名選單');
+    });
+
     it('色面數字句含停用的數字：N 種價目、M 種開放報名', () => {
       load(mixed());
       const title = root().querySelector('app-page-open')!.textContent!.replace(/\s+/g, '');
@@ -478,7 +491,8 @@ describe('FeeTemplatesComponent', () => {
       billingCalendars.list.mockReturnValue(of({ data: [{ ...CAL, isActive: false }] }));
       load([], [period({ id: 'p1' })]);
       const ch = root().querySelector(`[data-calendar="${CAL.id}"]`)!;
-      expect(ch.textContent).toContain('已停用 · 不能再新增期、不能被新方案選');
+      expect(ch.querySelector('app-status-pill')!.textContent!.trim()).toBe('停用');
+      expect(ch.textContent).toContain('不能再新增期、不能被新方案選');
       expect(ch.querySelector('[data-testid="new-period-btn"]')).toBeNull();
       expect(ch.querySelector('[data-testid="open-period-template"]')).toBeNull();
     });

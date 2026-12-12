@@ -325,10 +325,7 @@
                       >
                         {{ student.name }}
                         @if (!student.isActive) {
-                          <span
-                            class="flex-none rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap bg-zinc-100 text-zinc-700"
-                            >已停用</span
-                          >
+                          <app-status-pill class="flex-none" [active]="false" />
                         } @else if (student.enrollmentState === 'pending_payment') {
                           <span
                             class="flex-none rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap bg-warning-50 text-warning-800 shadow-[inset_0_0_0_1px_var(--warning-200)]"

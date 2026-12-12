@@ -395,8 +395,8 @@ describe('CampusesPage', () => {
       expect(row('a').querySelector('button[aria-label="文山旗艦校 的更多動作"]')).not.toBeNull();
       expect(row('b').textContent).toContain('地址未填寫');
       expect(row('b').textContent).toContain('電話未填寫');
-      expect(row('b').querySelector('small')!.textContent).toContain('已停用');
-      expect(row('a').textContent).not.toContain('已停用');
+      expect(row('b').querySelector('app-status-pill')!.textContent!.trim()).toBe('停用');
+      expect(row('a').querySelector('app-status-pill')).toBeNull();
     });
 
     it('教室數（#1314 SE3）：「N 間教室」／「還沒有教室」', async () => {

@@ -213,17 +213,18 @@
                           quiet ? 'font-medium text-zinc-600' : 'font-semibold text-zinc-900'
                         "
                         >{{ parent.name }}
-                        @if (quiet) {
+                        @if (parent.status === 'archived') {
                           <span
                             data-part="status-flag"
-                            class="shrink-0 rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap text-zinc-700"
-                            [class]="
-                              parent.status === 'archived'
-                                ? 'shadow-[inset_0_0_0_1px_var(--zinc-300)]'
-                                : 'bg-zinc-100'
-                            "
-                            >{{ parent.status === 'archived' ? '已封存' : '停用' }}</span
+                            class="shrink-0 rounded-full px-1.5 text-xs leading-[18px] font-semibold whitespace-nowrap text-zinc-700 shadow-[inset_0_0_0_1px_var(--zinc-300)]"
+                            >已封存</span
                           >
+                        } @else if (quiet) {
+                          <app-status-pill
+                            data-part="status-flag"
+                            class="shrink-0"
+                            [active]="false"
+                          />
                         }
                       </span>
                       <span class="flex min-w-0 items-center gap-2">

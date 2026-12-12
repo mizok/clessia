@@ -4,7 +4,7 @@ import { signal } from '@angular/core';
 import { AuthService, type UserRole } from './auth.service';
 import { SetupProgressService } from './setup-progress.service';
 import { NavigationService } from './navigation.service';
-import { MENU_SHORT, RoutesCatalog } from './smart-enums/routes-catalog';
+import { RoutesCatalog } from './smart-enums/routes-catalog';
 
 /**
  * 選單過濾的第二個維度：角色之外還有細部權限。
@@ -85,27 +85,26 @@ describe('NavigationService —— 細部權限過濾', () => {
  * A6 頂欄（#991 殼切片 S2）：選單拆成「頂欄幾項」＋「更多」分組。
  * 順序與短名照設計稿 `a6.js` 的 NAVS／MORE；兩者都從 `navItems` 衍生，所以權限過濾不會掉。
  */
-// #3039：☰ 抽屜兩欄、桌機「更多」用同一份短名（routes-catalog 的 MENU_SHORT），四字以內
-describe('NavigationService —— 選單短名', () => {
+// #3048：抽屜、「更多」、最近去過一律寫 routes-catalog 的全名（#3039 的短名退回）
+describe('NavigationService —— 選單用全名', () => {
   it.each(['admin', 'parent', 'student', 'teacher'] as const)(
-    '%s：抽屜每一項都有四字以內的短名，有列在 MENU_SHORT 的用短名、沒列的就是 label',
+    '%s：抽屜每一項的字＝routes-catalog 的 label',
     (role) => {
       const nav = setup(['*'], role);
-      const items = nav.drawerGroups().flatMap((g) => g.items);
-      for (const i of items) {
-        expect([...i.short].length, i.label).toBeLessThanOrEqual(4);
-        const r = RoutesCatalog.findByAbsolutePath(i.route);
-        expect(i.short).toBe((r && MENU_SHORT.get(r)) ?? i.label);
+      for (const i of nav.drawerGroups().flatMap((g) => g.items)) {
+        expect(i.label).toBe(RoutesCatalog.findByAbsolutePath(i.route)?.label);
       }
     },
   );
 
-  it('管理員：「學生請假管理」→「學生請假」、「費用方案管理」→「費用方案」；「更多」同一份', () => {
+  it('管理員「更多」：課程管理、家長管理、考試管理、人員管理、餐費管理，不是兩個字', () => {
     const nav = setup(['*']);
-    const shorts = nav.moreGroups().flatMap((g) => g.items.map((i) => i.short));
-    expect(shorts).toContain('學生請假');
-    expect(shorts).toContain('費用方案');
-    expect(shorts).not.toContain('學生請假管理');
+    const labels = nav.moreGroups().flatMap((g) => g.items.map((i) => i.label));
+    expect(labels).toEqual(
+      expect.arrayContaining(['課程管理', '家長管理', '考試管理', '人員管理', '餐費管理']),
+    );
+    for (const short of ['課程', '家長', '考試', '人員', '餐費'])
+      expect(labels).not.toContain(short);
   });
 
   it('整群都沒權限就不出那一群：零權限的管理員，抽屜裡每一群都至少有一項', () => {

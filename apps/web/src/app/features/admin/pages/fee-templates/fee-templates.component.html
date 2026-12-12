@@ -111,7 +111,12 @@
 
   <!-- ── 價目表 ───────────────────────────────────────────────────────── -->
   <!-- id 對上 p-tab 預設的 aria-controls（`<tabs id>_tabpanel_<value>`），axe aria-valid-attr-value -->
-  <section [id]="tabs.id() + '_tabpanel_prices'" role="tabpanel" aria-labelledby="h-ft" [hidden]="activeTab() !== 'prices'">
+  <section
+    [id]="tabs.id() + '_tabpanel_prices'"
+    role="tabpanel"
+    aria-labelledby="h-ft"
+    [hidden]="activeTab() !== 'prices'"
+  >
     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-zinc-200 pb-3">
       <h2
         id="h-ft"
@@ -216,12 +221,13 @@
                       }}</small>
                     </span>
                     <span
-                      class="col-span-3 text-sm wide:col-auto wide:text-md"
-                      [class.text-zinc-800]="item.isActive"
-                      [class.text-zinc-600]="!item.isActive"
-                      >{{ item.isActive ? '啟用中' : '已停用 · 不出現在報名選單' }}
+                      class="col-span-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-zinc-600 wide:col-auto wide:text-md"
+                      ><app-status-pill [active]="item.isActive" />
+                      @if (!item.isActive) {
+                        <span>不出現在報名選單</span>
+                      }
                       @if (calendarName(item.calendarId); as cal) {
-                        · {{ cal }}
+                        <span [class.text-zinc-800]="item.isActive">{{ cal }}</span>
                       }
                     </span>
                     <!-- 稿 `.ft__use a`：有人在用就連到報名進出、只看用這個方案的（#1314 F1b） -->
@@ -263,7 +269,12 @@
     期制（billing-rules 規則 1）：兩層 —— 期制是章（左欄章頭＋章的動作），章裡列它的期。
     期制是個位數，全部攤開不收合：收合要多按一下才看得到期，而這頁就是來看期的。
   -->
-  <section [id]="tabs.id() + '_tabpanel_periods'" role="tabpanel" aria-labelledby="h-bp" [hidden]="activeTab() !== 'periods'">
+  <section
+    [id]="tabs.id() + '_tabpanel_periods'"
+    role="tabpanel"
+    aria-labelledby="h-bp"
+    [hidden]="activeTab() !== 'periods'"
+  >
     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-zinc-200 pb-3">
       <h2
         id="h-bp"
@@ -330,8 +341,8 @@
                   unit="期"
                 />
                 @if (!group.calendar.isActive) {
-                  <p class="m-0 mt-1 text-sm text-zinc-600">
-                    已停用 · 不能再新增期、不能被新方案選
+                  <p class="m-0 mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-600">
+                    <app-status-pill [active]="false" />不能再新增期、不能被新方案選
                   </p>
                 } @else if (group.calendar.description) {
                   <p class="m-0 mt-1 text-sm text-zinc-600">{{ group.calendar.description }}</p>

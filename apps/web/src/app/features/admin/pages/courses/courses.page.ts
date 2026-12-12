@@ -86,6 +86,7 @@ import {
   type PageAction,
 } from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { StatusPillComponent } from '../../../../shared/components/status/status-pill/status-pill.component';
 
 interface CourseGroup {
   course: Course;
@@ -105,6 +106,7 @@ interface CourseChapter {
   selector: 'app-courses',
   standalone: true,
   imports: [
+    StatusPillComponent,
     AuditLogButtonComponent,
     TextSwapDirective,
     SkeletonComponent,
