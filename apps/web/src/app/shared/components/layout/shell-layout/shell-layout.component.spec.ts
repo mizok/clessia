@@ -44,7 +44,12 @@ function stubAuth(roles: UserRole[], activeRole: UserRole | null) {
   };
 }
 
-const item = (label: string, route: string) => ({ label, route, icon: '' });
+const item = (label: string, route: string, short = label) => ({
+  label,
+  short,
+  route,
+  icon: 'pi-x',
+});
 
 /** 管理端「更多」四段的替身；預設空（老師、家長那種），四段的測試自己塞 */
 let stubGroups: { label: string; items: ReturnType<typeof item>[] }[] = [];
@@ -1240,6 +1245,73 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(hrefs('[data-part="drawer-item"]')).toEqual(['/admin/checkin', '/admin/meals']);
     // 底部一行：身分與登出
     expect(drawer.textContent).toContain('王主任 · 管理員');
+  });
+
+  // #3039 擁有者 12-12 稿：群條＋兩欄純文字列、最近去過膠囊、標頭放人
+  describe('抽屜視覺（#3039）', () => {
+    it('項目寫短名、每群兩欄；最近去過最多三顆膠囊、也寫短名', async () => {
+      stubGroups = [
+        {
+          label: '學務管理',
+          items: [
+            item('學生請假管理', '/admin/leave', '學生請假'),
+            item('家長管理', '/admin/parents', '家長'),
+            item('聯絡簿', '/admin/contact-book'),
+          ],
+        },
+      ];
+      stubRecent = [
+        item('餐費管理', '/admin/meals', '餐費'),
+        item('課程管理', '/admin/courses', '課程'),
+        item('考試管理', '/admin/grades/exams', '考試'),
+        item('人員管理', '/admin/staff', '人員'),
+      ];
+      const { el } = await setup(['admin'], 'admin');
+      const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
+      const texts = (sel: string) =>
+        Array.from(drawer.querySelectorAll(sel)).map((a) => a.textContent?.trim());
+      expect(texts('[data-part="drawer-item"]')).toEqual(['學生請假', '家長', '聯絡簿']);
+      expect(texts('[data-part="drawer-recent"]')).toEqual(['餐費', '課程', '考試']);
+      const grid = drawer.querySelector('[data-part="drawer-grid"]')!;
+      expect(grid.classList).toContain('grid-cols-2');
+      // 列高照觸控門檻 44（計畫席 12-12 (a)），沒有框
+      for (const a of drawer.querySelectorAll('[data-part="drawer-item"]')) {
+        expect(a.classList).toContain('min-h-11');
+        expect(a.className).not.toMatch(/\bborder\b/);
+      }
+    });
+
+    it('目前頁那一項 aria-current=page（淡橘底橘字），其他沒有', async () => {
+      stubGroups = [
+        {
+          label: '學務管理',
+          items: [
+            item('家長管理', '/admin/parents', '家長'),
+            item('聯絡簿', '/admin/contact-book'),
+          ],
+        },
+      ];
+      const { fixture, el } = await setup(['admin'], 'admin');
+      const { Router } = await import('@angular/router');
+      TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
+      await TestBed.inject(Router).navigateByUrl('/admin/parents');
+      fixture.detectChanges();
+      const current = Array.from(
+        el.querySelectorAll<HTMLElement>('#shell-drawer [data-part="drawer-item"]'),
+      ).filter((a) => a.getAttribute('aria-current') === 'page');
+      expect(current.map((a) => a.textContent?.trim())).toEqual(['家長']);
+      expect(current[0].classList).toContain('aria-[current=page]:bg-accent-50');
+    });
+
+    it('標頭放人：名字、「身分 · 分校」；底部身分與登出', async () => {
+      const { el } = await setup(['admin'], 'admin');
+      const head = el.querySelector('[data-part="drawer-head"]')!;
+      expect(head.textContent).toContain('王主任');
+      expect(head.querySelector('[data-part="drawer-where"]')!.textContent!.trim()).toMatch(
+        /^管理員/,
+      );
+      expect(head.querySelector('[aria-label="關閉選單"]')).not.toBeNull();
+    });
   });
 
   it('抽屜沒有任何分組（老師）：寫一句「所有的頁都在下方那一列。」；有分組時不出現', async () => {

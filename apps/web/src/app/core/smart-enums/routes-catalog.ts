@@ -763,3 +763,25 @@ export class RoutesCatalog {
     return this.values.find((p) => p.absolutePath === path);
   }
 }
+
+/**
+ * 選單短名（#3039，擁有者 12-12）：手機 ☰ 抽屜兩欄、桌機「更多」面板用同一份，四字以內。
+ * 沒列的就用 `label`（本來就夠短）。引用 RouteObj 不寫路徑字串：路由改名或刪掉會編不過（c11）。
+ * 不在 RouteObj 加位置參數 —— 幾十筆註冊都得補 undefined；比照 navigation.service 的 TOP_NAV。
+ */
+export const MENU_SHORT: ReadonlyMap<RouteObj, string> = new Map([
+  [RoutesCatalog.ADMIN_COURSES, '課程'],
+  [RoutesCatalog.ADMIN_SESSIONS, '課堂'],
+  [RoutesCatalog.ADMIN_STUDENTS, '學生'],
+  [RoutesCatalog.ADMIN_PARENTS, '家長'],
+  [RoutesCatalog.ADMIN_LEAVE, '學生請假'],
+  [RoutesCatalog.ADMIN_GRADES_EXAMS, '考試'],
+  [RoutesCatalog.ADMIN_FEE_TEMPLATES, '費用方案'],
+  [RoutesCatalog.ADMIN_MEALS, '餐費'],
+  [RoutesCatalog.ADMIN_STAFF, '人員'],
+  [RoutesCatalog.PARENT_SCHEDULE, '課表'],
+  [RoutesCatalog.PARENT_GRADES, '成績'],
+  [RoutesCatalog.PARENT_CONTACT_BOOK, '聯絡簿'],
+  [RoutesCatalog.PARENT_MEALS, '餐費'],
+  [RoutesCatalog.PARENT_PAYMENTS, '繳費'],
+]);
