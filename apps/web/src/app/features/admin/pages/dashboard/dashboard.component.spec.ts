@@ -870,7 +870,10 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       it('只有一堂 → 不出 tab，列裡的堂名照舊', async () => {
         await setup({ expected: [missing('a', '甲'), missing('b', '乙')] });
         expect(qa('missing-tab')).toHaveLength(0);
-        expect(qa('call-row')[0]!.textContent).toContain('14:00');
+        expect(qa('call-when').map((w) => w.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+          '14:00 國三數學 A',
+          '14:00 國三數學 A',
+        ]);
         expect(names()).toEqual(['甲', '乙']);
       });
 
@@ -888,6 +891,9 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         expect(el().querySelector('#dashboard-main-title')?.textContent?.trim()).toBe(
           '該到沒到的 3 位，先打給家長',
         );
+        // 有 tab 時列裡不再印堂名（跟 tab 重複），紅字狀態行照有
+        expect(qa('call-when')).toHaveLength(0);
+        expect(qa('call-why')).toHaveLength(2);
         qa('missing-tab')[1]!.click();
         fixture.detectChanges();
         expect(names()).toEqual(['甲']);
@@ -1052,7 +1058,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         ...over,
       });
 
-      it('有人 → 標題「點名缺席的 N 位，打給家長」、列寫哪堂＋「點名缺席」、只有撥號；沒有代刷、請假', async () => {
+      it('有人 → 標題「點名缺席的 N 位，打給家長」、列寫「點名缺席」、只有撥號；沒有代刷、請假', async () => {
         await setup({
           mode: 'per_session',
           sessions: day,
@@ -1071,9 +1077,9 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         });
         expect(text('absent-title')).toBe('點名缺席的 2 位，打給家長');
         const rows = qa('absent-row').map((r) => r.textContent?.replace(/\s+/g, ' ') ?? '');
-        expect(rows[0]).toContain('13:00 甲班');
         expect(rows[0]).toContain('點名缺席');
-        expect(rows[1]).toContain('13:00 甲班、13:10 乙班');
+        // 兩堂 → 堂名改由分堂 tab 帶（#3046），列裡不印
+        expect(qa('absent-when')).toHaveLength(0);
         expect(rows[1]).toContain('還沒登記家長');
         expect(page_()).not.toContain('該到沒到');
         expect(qa('absent-call').map((a) => a.getAttribute('href'))).toEqual(['tel:0933111222']);
@@ -1145,6 +1151,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         ]);
         const names = () => qa('absent-name').map((n) => n.textContent?.trim());
         expect(names()).toEqual(['陳小華', '林小安']);
+        expect(qa('absent-when')).toHaveLength(0);
         tabs[1]!.click();
         fixture.detectChanges();
         expect(names()).toEqual(['林小安']);
@@ -1153,6 +1160,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       it('#3046 只缺一堂 → 不出 tab', async () => {
         await setup({ mode: 'per_session', sessions: day, absent: [absentee()] });
         expect(qa('absent-tab')).toHaveLength(0);
+        expect(text('absent-when')).toBe('13:00 甲班');
       });
     });
 

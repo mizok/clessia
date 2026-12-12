@@ -382,14 +382,21 @@
                   >{{ row.student.studentName }}</a
                 >
                 <div>
+                  <!-- #3046：有分堂 tab 時堂名跟 tab 重複，不印 -->
+                  @if (missingTabs().length === 0) {
+                    <p
+                      class="m-0 text-base font-semibold tabular-nums wide:text-lg"
+                      [class.text-zinc-600]="row.done !== null"
+                      data-testid="call-when"
+                    >
+                      {{ row.student.firstSession?.startTime }}
+                      {{ row.student.firstSession?.className }}
+                    </p>
+                  }
                   <p
-                    class="m-0 text-base font-semibold tabular-nums wide:text-lg"
-                    [class.text-zinc-600]="row.done !== null"
+                    class="mt-2 mb-0 text-sm leading-[1.4] font-semibold first:mt-0"
+                    data-testid="call-why"
                   >
-                    {{ row.student.firstSession?.startTime }}
-                    {{ row.student.firstSession?.className }}
-                  </p>
-                  <p class="mt-2 mb-0 text-sm leading-[1.4] font-semibold" data-testid="call-why">
                     @if (row.done; as done) {
                       <span
                         [class.text-success-600]="!done.startsWith('已登記請假')"
@@ -548,13 +555,20 @@
                   >{{ row.student.studentName }}</a
                 >
                 <div>
+                  <!-- #3046：有分堂 tab 時堂名跟 tab 重複，不印 -->
+                  @if (absentTabs().length === 0) {
+                    <p
+                      class="m-0 text-base font-semibold tabular-nums wide:text-lg"
+                      [class.text-zinc-600]="row.contactedAt !== null"
+                      data-testid="absent-when"
+                    >
+                      {{ row.when }}
+                    </p>
+                  }
                   <p
-                    class="m-0 text-base font-semibold tabular-nums wide:text-lg"
-                    [class.text-zinc-600]="row.contactedAt !== null"
+                    class="mt-2 mb-0 text-sm leading-[1.4] font-semibold first:mt-0"
+                    data-testid="absent-why"
                   >
-                    {{ row.when }}
-                  </p>
-                  <p class="mt-2 mb-0 text-sm leading-[1.4] font-semibold" data-testid="absent-why">
                     @if (row.contactedAt; as at) {
                       <span class="text-success-600">已聯絡 {{ at }}</span>
                     } @else {
