@@ -439,12 +439,15 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
   });
 
   describe('項目與底部列', () => {
+    afterEach(() => vi.unstubAllGlobals());
     const items = (el: HTMLElement) =>
       Array.from(el.querySelectorAll<HTMLButtonElement>('#shell-account button')).filter(
         (b) => !b.closest('[role="group"]'),
       );
     const label = (b: HTMLButtonElement) => b.textContent!.replace(/\s+/g, ' ').trim();
     async function openMenu(t: Awaited<ReturnType<typeof setup>>) {
+      // 打開會走 anchor() 定位，它讀 matchMedia；jsdom 沒有（#3030 CI 的 unhandled error）
+      vi.stubGlobal('matchMedia', () => ({ matches: false }));
       const pop = t.el.querySelector('#shell-account')!;
       const e = new Event('toggle') as Event & { newState: string };
       e.newState = 'open';
