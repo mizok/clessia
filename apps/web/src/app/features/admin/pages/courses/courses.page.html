@@ -50,8 +50,10 @@
         </span>
       </label>
 
+      <!-- 動作列浮上來時藏掉手機托盤的「新增課程」（#3051，不然被動作列壓一半） -->
       <app-page-actions
-        class="wide:ml-auto"
+        class="wide:ml-auto data-batch:[&_.page-actions\_\_dock]:hidden"
+        [attr.data-batch]="selectedClassIds().size > 0 ? '' : null"
         [primary]="canCreateCourse() ? primaryAction : null"
         (primaryClick)="openCreateCourseDialog()"
       >

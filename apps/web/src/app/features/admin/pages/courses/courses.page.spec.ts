@@ -1018,6 +1018,16 @@ describe('CoursesPage', () => {
         expect(bar()).toBeNull();
       });
 
+      it('勾了班：手機托盤（新增課程）藏起來，取消就回來', () => {
+        setup();
+        const actions = () => el().querySelector('app-page-actions') as HTMLElement;
+        expect(actions().hasAttribute('data-batch')).toBe(false);
+        click(classBox('a'));
+        expect(actions().hasAttribute('data-batch')).toBe(true);
+        click(classBox('a'));
+        expect(actions().hasAttribute('data-batch')).toBe(false);
+      });
+
       it('動作列的 ✕ 清掉勾選、縮回', () => {
         setup();
         click(classBox('a'));
