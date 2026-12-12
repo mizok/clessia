@@ -33,6 +33,7 @@ import { dualTrackTables } from './lib/dual-track-table.mjs';
 import { blankComments } from './lib/comments.mjs';
 import { inlineCarriers, inlineStyles, inlineTemplate } from './lib/inline-carriers.mjs';
 import { ariaIconButtonViolations } from './lib/aria-icon-button.mjs';
+import { hoverUnderlineIconViolations } from './lib/hover-underline-icon.mjs';
 import { recordScope, collectedScopes, diffScopes } from './lib/scan-scope.mjs';
 import { definedClasses, unstyledInteractive } from './lib/orphan-class.mjs';
 import { guardedParamNames, unguardedCampusParams } from './lib/campus-param-guard.mjs';
@@ -2365,6 +2366,32 @@ function checkAriaIconButtons() {
 }
 
 checkAriaIconButtons();
+
+// ── hover 底線只畫在文字上（#3050）：a／button 同時有 icon 與 hover:underline 就紅 ──────────
+function checkHoverUnderlineIcon() {
+  const webSrc = join(ROOT, 'apps/web/src');
+  if (!existsSync(webSrc)) return;
+  const files = walk(webSrc, '.html').map((f) => ({
+    path: f.slice(ROOT.length + 1).replace('apps/web/src/', ''),
+    text: readFileSync(f, 'utf8'),
+  }));
+  for (const f of walk(webSrc, '.ts')) {
+    if (f.endsWith('.spec.ts')) continue;
+    const src = readFileSync(f, 'utf8');
+    if (!src.includes('@Component')) continue;
+    const t = inlineTemplate(src);
+    if (t.trim())
+      files.push({ path: f.slice(ROOT.length + 1).replace('apps/web/src/', ''), text: t });
+  }
+  for (const v of hoverUnderlineIconViolations(files)) {
+    fail(
+      `${v.path} 的連結／按鈕同時有 icon 與 hover:underline —— inline-flex 會把底線連 icon 一起畫（#3050）。` +
+        `把底線搬到文字 span：父層 group/link、span 上 group-hover/link:underline：${v.snippet}`,
+    );
+  }
+}
+
+checkHoverUnderlineIcon();
 
 // ── A23. 對 org 表的 update / delete 要帶 `org_id`（c1，#966 B 批）───────────────────────
 //

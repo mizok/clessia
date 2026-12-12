@@ -76,11 +76,12 @@
       } @else {
         <button
           type="button"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 hover:underline wide:min-h-0"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 wide:min-h-0 group/link"
           data-testid="back-to-month"
           (click)="backToMonth()"
         >
-          <i class="pi pi-arrow-left text-sm" aria-hidden="true"></i>回 {{ dayMonthLabel() }}總覽
+          <i class="pi pi-arrow-left text-sm" aria-hidden="true"></i
+          ><span class="group-hover/link:underline">回 {{ dayMonthLabel() }}總覽</span>
         </button>
         <span class="text-lg font-bold text-zinc-900 tabular-nums" data-testid="day-title"
           >{{ monthDay(dateStr()) }}（{{ weekdayLabel(dateStr()) }}）</span

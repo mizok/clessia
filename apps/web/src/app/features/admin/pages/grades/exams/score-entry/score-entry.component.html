@@ -7,10 +7,13 @@
 <app-page-open [nameSize]="true">
   <a
     openBack
-    class="mb-4 inline-flex min-h-11 items-center gap-1 text-md font-medium text-band-ink-muted no-underline hover:text-band-ink hover:underline hover:underline-offset-[3px] wide:min-h-0"
+    class="mb-4 inline-flex min-h-11 items-center gap-1 text-md font-medium text-band-ink-muted no-underline hover:text-band-ink wide:min-h-0 group/link"
     routerLink="/admin/grades/exams"
   >
-    <i class="pi pi-arrow-left text-sm" aria-hidden="true"></i>考試管理
+    <i class="pi pi-arrow-left text-sm" aria-hidden="true"></i
+    ><span class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
+      >考試管理</span
+    >
   </a>
   <ng-container openTitle>
     @if (examInfo(); as info) {
