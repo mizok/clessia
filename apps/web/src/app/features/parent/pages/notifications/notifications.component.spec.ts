@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
+import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
@@ -36,7 +37,7 @@ describe('ParentNotificationsComponent', () => {
     markAllRead: vi.fn(() => of({})),
   };
 
-  // push-settings 掛在彈窗裡、彈窗開著才掛；這一層只驗入口與提示列，push-settings 自己有 spec
+  // 設定本身在個人設定頁；這一層只驗入口與提示列，push-settings 自己有 spec
   const pushMock = {
     state: signal<PushState>('default'),
     refresh: vi.fn(() => Promise.resolve()),
@@ -44,11 +45,6 @@ describe('ParentNotificationsComponent', () => {
     preferences: vi.fn(() => of({ preferences: [] })),
     devices: vi.fn(() => of({ data: [] })),
   };
-
-  // jsdom 沒有 <dialog> 的 modal 行為：只補開關狀態與 close 事件（照 admin notifications spec）
-  const dialogProto = HTMLDialogElement.prototype;
-  const originalDialog = { showModal: dialogProto.showModal, close: dialogProto.close };
-  afterEach(() => Object.assign(dialogProto, originalDialog));
 
   async function render(state: PushState): Promise<void> {
     pushMock.state.set(state);
@@ -60,7 +56,7 @@ describe('ParentNotificationsComponent', () => {
   const el = () => fixture.nativeElement as HTMLElement;
   const hint = () => el().querySelector('[data-testid="push-hint-enable"]');
   const settingsBtn = () =>
-    el().querySelector<HTMLButtonElement>('[data-testid="push-settings-open"]')!;
+    el().querySelector<HTMLAnchorElement>('[data-testid="push-settings-open"]')!;
 
   /** 學生帳號 v1：學生本人登入時改成 'student' */
   const activeRole = signal('parent');
@@ -69,18 +65,11 @@ describe('ParentNotificationsComponent', () => {
     announcementsServiceMock.inbox.mockClear();
     pushMock.enable.mockClear();
     pushMock.state.set('default');
-    dialogProto.showModal = function (this: HTMLDialogElement) {
-      this.open = true;
-    };
-    dialogProto.close = function (this: HTMLDialogElement) {
-      if (!this.open) return;
-      this.open = false;
-      this.dispatchEvent(new Event('close'));
-    };
 
     await TestBed.configureTestingModule({
       imports: [NotificationsComponent],
       providers: [
+        provideRouter([]),
         { provide: AnnouncementsService, useValue: announcementsServiceMock },
         { provide: PushService, useValue: pushMock },
         { provide: AuthService, useValue: { activeRole } },
@@ -132,40 +121,10 @@ describe('ParentNotificationsComponent', () => {
       expect(settingsBtn().textContent).not.toContain('：');
     });
 
-    it('點開才掛 push-settings，關掉就拿掉（每次打開重讀）', async () => {
+    it('「通知設定」連到個人設定頁的通知段（計畫席 12-12：設定不在這頁了）', async () => {
+      await render('enabled');
+      expect(settingsBtn().getAttribute('href')).toBe('/parent/me#notify');
       expect(el().querySelector('app-push-settings')).toBeNull();
-      settingsBtn().click();
-      fixture.detectChanges();
-      const dialog = el().querySelector<HTMLDialogElement>('[data-testid="push-settings-dialog"]')!;
-      expect(dialog.open).toBe(true);
-      expect(dialog.querySelector('app-push-settings')).not.toBeNull();
-
-      dialog.close();
-      fixture.detectChanges();
-      expect(el().querySelector('app-push-settings')).toBeNull();
-    });
-
-    it('共用殼：h2「通知設定」是彈窗的可及名稱，✕ 關掉（#2290）', async () => {
-      settingsBtn().click();
-      fixture.detectChanges();
-      const dialog = el().querySelector<HTMLDialogElement>('[data-testid="push-settings-dialog"]')!;
-      const h2 = dialog.querySelector('h2')!;
-      // #2862 起不只繳費提醒（多了聯絡簿發布），標題改「通知設定」
-      expect(h2.textContent?.trim()).toBe('通知設定');
-      expect(dialog.getAttribute('aria-labelledby')).toBe(h2.id);
-      dialog.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
-      expect(dialog.open).toBe(false);
-    });
-
-    it('點彈窗裡的內容不會關，點背景（dialog 本身）才關', async () => {
-      settingsBtn().click();
-      fixture.detectChanges();
-      const dialog = el().querySelector<HTMLDialogElement>('[data-testid="push-settings-dialog"]')!;
-      dialog.querySelector<HTMLElement>('app-push-settings')!.click();
-      expect(dialog.open).toBe(true);
-
-      dialog.click();
-      expect(dialog.open).toBe(false);
     });
 
     it('還沒開過（default）：色面句下面有提示＋開啟鈕，按了直接開啟', async () => {

@@ -269,6 +269,14 @@ export const routes: Routes = [
             data: { page: RoutesCatalog.ADMIN_NOTIFICATIONS },
           },
           {
+            path: RoutesCatalog.ADMIN_ME.relativePath,
+            loadComponent: () =>
+              import('@shared/components/me-settings/me-settings.page').then(
+                (m) => m.MeSettingsPage,
+              ),
+            data: { page: RoutesCatalog.ADMIN_ME },
+          },
+          {
             path: RoutesCatalog.ADMIN_STUDENTS.relativePath,
             loadComponent: () =>
               import('@features/admin/pages/students/students.page').then((m) => m.StudentsPage),
@@ -450,6 +458,14 @@ export const routes: Routes = [
             data: { page: RoutesCatalog.TEACHER_NOTIFICATIONS },
           },
           {
+            path: RoutesCatalog.TEACHER_ME.relativePath,
+            loadComponent: () =>
+              import('@shared/components/me-settings/me-settings.page').then(
+                (m) => m.MeSettingsPage,
+              ),
+            data: { page: RoutesCatalog.TEACHER_ME },
+          },
+          {
             path: RoutesCatalog.TEACHER_SCHEDULE.relativePath,
             loadComponent: () =>
               import('@features/teacher/pages/schedule/schedule.page').then((m) => m.SchedulePage),
@@ -570,6 +586,14 @@ export const routes: Routes = [
                 (m) => m.NotificationsComponent,
               ),
             data: { page: RoutesCatalog.PARENT_NOTIFICATIONS },
+          },
+          {
+            path: RoutesCatalog.PARENT_ME.relativePath,
+            loadComponent: () =>
+              import('@shared/components/me-settings/me-settings.page').then(
+                (m) => m.MeSettingsPage,
+              ),
+            data: { page: RoutesCatalog.PARENT_ME },
           },
           {
             path: '',

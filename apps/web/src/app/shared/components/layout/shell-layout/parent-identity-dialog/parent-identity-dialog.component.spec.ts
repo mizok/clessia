@@ -9,7 +9,7 @@ import { AuthService } from '@core/auth.service';
 import { ParentIdentityDialogComponent } from './parent-identity-dialog.component';
 
 /**
- * 開啟家長身分（計畫席 12-05 模型圖）：姓名、手機取人員資料、唯讀；沒手機改成一句話＋「去帳號設定」。
+ * 開啟家長身分（計畫席 12-05 模型圖）：姓名、手機取人員資料、唯讀；沒手機改成一句話＋「去個人設定」。
  * 按「開啟」呼叫 AuthService（它打 API 再重讀 /api/me），成功 toast「家長身分已開啟」。
  */
 describe('ParentIdentityDialogComponent', () => {
@@ -61,11 +61,11 @@ describe('ParentIdentityDialogComponent', () => {
     expect(close).toHaveBeenCalledWith('opened');
   });
 
-  it('沒手機：一句話＋「去帳號設定」，沒有開啟鈕；按下交回 settings、不打 API', () => {
+  it('沒手機：一句話＋「去個人設定」，沒有開啟鈕；按下交回 settings、不打 API', () => {
     const { el } = setup(null);
 
     expect(el.querySelector('[data-testid="parent-identity-no-phone"]')?.textContent).toContain(
-      '人員資料還沒有手機，先到帳號設定補上。',
+      '人員資料還沒有手機，先到個人設定補上。',
     );
     expect(el.querySelector('[data-testid="parent-identity-confirm"]')).toBeNull();
     expect(value(el, 'parent-identity-phone')).toBeNull();
@@ -80,7 +80,7 @@ describe('ParentIdentityDialogComponent', () => {
     openParentIdentity.mockRejectedValue(
       new HttpErrorResponse({
         status: 400,
-        error: { error: '人員資料還沒有手機，先到帳號設定補上' },
+        error: { error: '人員資料還沒有手機，先到個人設定補上' },
       }),
     );
     const confirm = el.querySelector<HTMLButtonElement>('[data-testid="parent-identity-confirm"]')!;
@@ -91,7 +91,7 @@ describe('ParentIdentityDialogComponent', () => {
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({
         severity: 'error',
-        detail: '人員資料還沒有手機，先到帳號設定補上',
+        detail: '人員資料還沒有手機，先到個人設定補上',
       }),
     );
     expect(close).not.toHaveBeenCalled();

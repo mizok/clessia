@@ -146,6 +146,15 @@ export class RoutesCatalog {
     UserType.ADMIN,
     'pi-bell',
   );
+  /** 個人設定（頭像選單進來，三個身分共用 `MeSettingsPage`，計畫席 12-12）：不進選單 */
+  public static readonly ADMIN_ME = this.register(
+    'me',
+    '/admin/me',
+    '個人設定',
+    UserType.ADMIN,
+    'pi-cog',
+    false,
+  );
   // Group: 課務管理
   public static readonly ADMIN_COURSES = this.register(
     'courses',
@@ -538,6 +547,15 @@ export class RoutesCatalog {
     UserType.TEACHER,
     'pi-bell',
   );
+  /** 個人設定（頭像選單進來，三個身分共用 `MeSettingsPage`，計畫席 12-12）：不進選單 */
+  public static readonly TEACHER_ME = this.register(
+    'me',
+    '/teacher/me',
+    '個人設定',
+    UserType.TEACHER,
+    'pi-cog',
+    false,
+  );
 
   // Group: 教學課務
   public static readonly TEACHER_SCHEDULE = this.register(
@@ -582,6 +600,15 @@ export class RoutesCatalog {
     '通知中心',
     UserType.PARENT,
     'pi-bell',
+  );
+  /** 個人設定（頭像選單進來，三個身分共用 `MeSettingsPage`，計畫席 12-12）：不進選單 */
+  public static readonly PARENT_ME = this.register(
+    'me',
+    '/parent/me',
+    '個人設定',
+    UserType.PARENT,
+    'pi-cog',
+    false,
   );
 
   // Group: 學習狀況

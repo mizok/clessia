@@ -291,7 +291,8 @@ const AREAS = [
   {
     name: '身分與稽核',
     pages: [],
-    routes: ['audit-logs', 'login-links', 'auth-handoff'],
+    // me-settings：個人設定（頭像選單 →「個人設定」頁，`user_settings`）
+    routes: ['audit-logs', 'login-links', 'auth-handoff', 'me-settings'],
     specs: ['admin/roles-and-auth.md', 'public/login.md'],
   },
 ];

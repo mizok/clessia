@@ -722,28 +722,10 @@ export const PAGES = {
     // app 的篩選是 app-filter-panel：桌機 PrimeNG Popover、≤860 貼底抽屜 p-dialog（#2206）
     appOpen: {
       filt: { click: 'button:has-text("篩選：")', root: '.p-popover, .p-dialog' },
-      // 帳號設定（#2290 shared）：頂欄帳戶選單 →「帳號設定」。稿是原生 dialog.acset；app 是 DynamicDialog＋共用殼
-      acset: {
-        click: ['button[aria-label^="帳戶："]', 'button:has-text("帳號設定")'],
-        root: '.p-dialog:has(app-account-settings-dialog)',
-      },
-    },
-    a6Open: {
-      acset: { click: ['[popovertarget="acct"]', '[data-acset]'], root: 'dialog.acset[open]' },
     },
     // 第三層：年級名單隨資料（稿是國一～小五，demo 是高一～國三）
     behaveIgnore: ['^[高國小][一二三四五六]#?$'],
     deviations: [
-      // ── 帳號設定內容（#2390）──
-      // 量的帳號沒有家長身份：稿的使用者有（✓ 已啟用），app 照實寫洽行政（#1844）
-      ...['文案', '樣式'].map((status) => ({
-        status,
-        pop: 'acset',
-        a6: '>landmark:region\\[家長身份\\]>text:p\\[已啟用\\]$',
-        reason:
-          '資料：量測帳號沒有家長身份，顯示「請洽補習班行政」那一句（有家長身份時照稿 ✓ 已啟用，spec 守）',
-        source: `${rule('R2')}；#1844；#2390`,
-      })),
       // 頁面搜尋框：框畫在 input 上，稿畫在外層 label.tsearch —— 同 courses／grades-class 那條
       ...['尺寸', '樣式', '位置'].map((status) => ({
         status,

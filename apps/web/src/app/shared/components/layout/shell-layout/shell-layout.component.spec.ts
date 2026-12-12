@@ -4,7 +4,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { providePrimeNG } from 'primeng/config';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
@@ -17,7 +17,6 @@ import { NavigationService } from '@core/navigation.service';
 import { SetupProgressService } from '@core/setup-progress.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ChildScopeService } from '@core/child-scope.service';
-import { AccountSettingsDialogComponent } from '@shared/components/account-settings-dialog/account-settings-dialog.component';
 import { ShellLayoutComponent } from './shell-layout.component';
 import { ParentIdentityDialogComponent } from './parent-identity-dialog/parent-identity-dialog.component';
 
@@ -412,17 +411,35 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       expect(addRow((await setup(['admin', 'parent'], 'admin')).el)).toBeNull();
     });
 
-    it('按下去關浮層、開「開啟家長身分」對話框；對話框回「去帳號設定」就接著開帳號設定', async () => {
+    it('按下去關浮層、開「開啟家長身分」對話框；對話框回「去個人設定」就到個人設定頁的帳號段', async () => {
       const { el, fixture } = await setup(['admin'], 'admin');
       const dialog = fixture.debugElement.injector.get(DialogService);
       const closed = new Subject<unknown>();
       const open = vi.spyOn(dialog, 'open').mockReturnValue({ onClose: closed } as never);
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
       addRow(el)!.click();
       expect(open.mock.calls[0]![0]).toBe(ParentIdentityDialogComponent);
       closed.next('settings');
-      expect(open.mock.calls[1]![0]).toBe(AccountSettingsDialogComponent);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenCalledWith(['/admin/me'], { fragment: 'account' });
     });
+  });
+
+  it.each([
+    ['admin', '/admin/me'],
+    ['teacher', '/teacher/me'],
+    ['parent', '/parent/me'],
+  ] as const)('「個人設定」：%s 到 %s（取代原本的帳號設定對話框）', async (role, path) => {
+    const { el, fixture } = await setup([role], role);
+    const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const item = Array.from(el.querySelectorAll<HTMLButtonElement>('#shell-account button')).find(
+      (b) => b.textContent?.trim() === '個人設定',
+    )!;
+    item.click();
+    expect(navigate).toHaveBeenCalledWith([path], {});
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('帳戶鈕的無障礙名稱講出人與目前身分', async () => {
@@ -866,7 +883,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
         '管理員 使用中',
         '任課老師',
         '開啟家長身分',
-        '帳號設定',
+        '個人設定',
         '登出',
         '登出所有裝置',
       ]);

@@ -1,0 +1,327 @@
+<!--
+  個人設定（頭像選單進來，計畫席 12-12）。段落是白底圓角卡、一段一個 h2；
+  帳號段是原本「帳號設定」對話框的內容：唯讀檢視 ↔ 編輯，底下一列「編輯」或「取消＋儲存」。
+-->
+<app-page-open>
+  <ng-container openTitle>個人設定</ng-container>
+</app-page-open>
+
+<div class="page-wrap py-6 wide:py-8">
+  <div class="flex max-w-[720px] flex-col gap-4">
+    <!-- 帳號 -->
+    <section
+      id="account"
+      class="scroll-mt-4 rounded-lg border border-solid border-surface-border bg-white p-4 wide:p-6"
+      aria-labelledby="me-account-title"
+    >
+      <h2 id="me-account-title" class="m-0 mb-4 text-lg font-bold text-zinc-900">帳號</h2>
+      <form
+        id="me-account-form"
+        ngNoForm
+        class="grid gap-5 wide:grid-cols-2"
+        aria-label="個人資料"
+        (submit)="$event.preventDefault(); save()"
+      >
+        <div>
+          @if (editing()) {
+            <label class="mb-1 block text-md font-semibold text-zinc-700" for="me-name"
+              >顯示名稱</label
+            >
+            <input
+              id="me-name"
+              [class]="inputClass"
+              [(ngModel)]="displayName"
+              [disabled]="saving()"
+            />
+          } @else {
+            <p class="mt-0 mb-1 text-md font-semibold text-zinc-700">顯示名稱</p>
+            <p class="m-0 text-base text-zinc-900" data-testid="me-name-value">
+              {{ displayName || '未填' }}
+            </p>
+          }
+        </div>
+        @if (hasStaffRole()) {
+          <div>
+            @if (editing()) {
+              <label class="mb-1 block text-md font-semibold text-zinc-700" for="me-nickname"
+                >對外暱稱</label
+              >
+              <input
+                id="me-nickname"
+                maxlength="20"
+                placeholder="例：王老師"
+                [class]="inputClass"
+                [(ngModel)]="nickname"
+                [disabled]="saving()"
+              />
+            } @else {
+              <p class="mt-0 mb-1 text-md font-semibold text-zinc-700">對外暱稱</p>
+              <p class="m-0 text-base text-zinc-900" data-testid="me-nickname-value">
+                {{ nickname || '未填' }}
+              </p>
+            }
+            <p class="mt-1 mb-0 text-sm text-zinc-600">公開課程目錄顯示你的暱稱，沒填就顯示本名</p>
+          </div>
+        }
+        <div>
+          @if (editing()) {
+            <label class="mb-1 block text-md font-semibold text-zinc-700" for="me-phone"
+              >手機</label
+            >
+            <input
+              id="me-phone"
+              type="tel"
+              [class]="inputClass"
+              [(ngModel)]="phone"
+              [disabled]="saving()"
+            />
+          } @else {
+            <p class="mt-0 mb-1 text-md font-semibold text-zinc-700">手機</p>
+            <p class="m-0 text-base text-zinc-900" data-testid="me-phone-value">
+              {{ phone || '未填' }}
+            </p>
+          }
+        </div>
+        <div>
+          @if (editing()) {
+            <label class="mb-1 block text-md font-semibold text-zinc-700" for="me-email"
+              >Email</label
+            >
+            <input
+              id="me-email"
+              type="email"
+              [class]="inputClass"
+              [(ngModel)]="email"
+              [disabled]="saving()"
+            />
+          } @else {
+            <p class="mt-0 mb-1 text-md font-semibold text-zinc-700">Email</p>
+            <p
+              class="m-0 text-base [overflow-wrap:anywhere] text-zinc-900"
+              data-testid="me-email-value"
+            >
+              {{ email || '未填' }}
+            </p>
+          }
+          <p class="mt-1 mb-0 text-sm text-zinc-600">補習班用這個 Email 幫你產生一次性登入連結</p>
+        </div>
+        <!-- 生日：原生 date，值就是 yyyy-MM-dd -->
+        <div>
+          @if (editing()) {
+            <label class="mb-1 block text-md font-semibold text-zinc-700" for="me-birthday"
+              >生日</label
+            >
+            <input
+              id="me-birthday"
+              type="date"
+              [class]="inputClass"
+              [(ngModel)]="birthday"
+              [disabled]="saving()"
+            />
+          } @else {
+            <p class="mt-0 mb-1 text-md font-semibold text-zinc-700">生日</p>
+            <p class="m-0 text-base text-zinc-900" data-testid="me-birthday-value">
+              {{ birthday || '未填' }}
+            </p>
+          }
+        </div>
+      </form>
+      @if (canEdit()) {
+        <div class="mt-5 flex flex-wrap items-center justify-end gap-2">
+          @if (saveError(); as msg) {
+            <p class="m-0 mr-auto text-md text-error-700" role="alert">{{ msg }}</p>
+          }
+          @if (editing()) {
+            <button
+              type="button"
+              class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-9"
+              [disabled]="saving()"
+              (click)="cancelEdit()"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              form="me-account-form"
+              class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md font-semibold text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 wide:h-9"
+              [attr.aria-disabled]="saving()"
+              data-testid="me-save"
+            >
+              {{ saving() ? '儲存中…' : '儲存' }}
+            </button>
+          } @else {
+            <button
+              type="button"
+              class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+              data-testid="me-edit"
+              (click)="startEdit()"
+            >
+              編輯
+            </button>
+          }
+        </div>
+      } @else {
+        <p class="mt-4 mb-0 text-sm text-zinc-600">資料要改，請洽補習班櫃檯。</p>
+      }
+    </section>
+
+    <!-- 登入方式（#1842 G-3）：列這個部署掛了的 provider；綁兩個以上才給解除（使用者 11-02） -->
+    <section
+      id="login"
+      class="scroll-mt-4 rounded-lg border border-solid border-surface-border bg-white p-4 wide:p-6"
+      aria-labelledby="me-login-title"
+    >
+      <h2 id="me-login-title" class="m-0 mb-3 text-lg font-bold text-zinc-900">登入方式</h2>
+      @if (providers().length === 0) {
+        <!-- 部署沒設任何 provider（ui-wording「沒有登入方式」） -->
+        <p class="m-0 text-md text-zinc-600">登入還沒開放，請洽補習班櫃檯。</p>
+      } @else if (linked() === null) {
+        <p class="m-0 text-md text-zinc-600">讀取中…</p>
+      } @else {
+        @if (linkedLoadFailed()) {
+          <p class="m-0 text-sm text-error-700">讀不到登入方式，請稍後再試。</p>
+        }
+        <ul class="m-0 flex list-none flex-col p-0">
+          @for (provider of providers(); track provider) {
+            <li
+              class="flex min-h-12 items-center justify-between gap-2 border-0 border-t border-solid border-zinc-100 first:border-t-0"
+              [attr.data-testid]="'me-method-' + provider"
+            >
+              <span class="text-base text-zinc-900">{{ names[provider] }}</span>
+              @if (isLinked(provider)) {
+                <span class="flex items-center gap-2">
+                  <span class="text-md text-zinc-600">已綁定</span>
+                  @if (canUnlink()) {
+                    <button
+                      type="button"
+                      class="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold whitespace-nowrap text-error-700 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-[30px]"
+                      [disabled]="methodBusy() !== null"
+                      (click)="confirmUnlink(provider)"
+                    >
+                      {{ methodBusy() === provider ? '處理中…' : '解除綁定' }}
+                    </button>
+                  }
+                </span>
+              } @else if (provider === 'google' && inLineApp) {
+                <span class="text-sm text-zinc-600">要綁 Google，請用 Safari 或 Chrome 打開</span>
+              } @else if (!linkedLoadFailed()) {
+                <button
+                  type="button"
+                  class="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-3 text-sm font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50 wide:h-[30px]"
+                  [disabled]="methodBusy() !== null"
+                  (click)="link(provider)"
+                >
+                  {{ methodBusy() === provider ? '處理中…' : '綁定 ' + names[provider] }}
+                </button>
+              }
+            </li>
+          }
+        </ul>
+        @if (onlyOneLeft()) {
+          <p class="mt-2 mb-0 text-md text-zinc-600">至少要留一個登入方式。</p>
+        }
+        @if (methodError()) {
+          <p class="mt-2 mb-0 text-sm text-error-700">{{ methodError() }}</p>
+        }
+      }
+    </section>
+
+    <!-- 外觀：第一版只有慣用手（深色等 token 做好再加，#3024）。改了就存 -->
+    <section
+      id="appearance"
+      class="scroll-mt-4 rounded-lg border border-solid border-surface-border bg-white p-4 wide:p-6"
+      aria-labelledby="me-appearance-title"
+    >
+      <h2 id="me-appearance-title" class="m-0 mb-3 text-lg font-bold text-zinc-900">外觀</h2>
+      <fieldset class="m-0 border-0 p-0" [disabled]="settingsBusy()">
+        <legend class="mb-1 p-0 text-md font-semibold text-zinc-700">慣用手</legend>
+        <p class="mt-0 mb-2 text-sm text-zinc-600">手機上常用的按鈕會放在這一邊</p>
+        <div class="inline-flex rounded-md bg-zinc-100 p-1">
+          @for (h of hands; track h.value) {
+            <label
+              class="inline-flex min-h-10 min-w-20 cursor-pointer items-center justify-center rounded-sm px-4 text-md font-semibold text-zinc-700 has-checked:bg-zinc-900 has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-zinc-900"
+            >
+              <input
+                class="sr-only"
+                type="radio"
+                name="me-hand"
+                [value]="h.value"
+                [checked]="(view().hand ?? 'right') === h.value"
+                (change)="setHand(h.value)"
+              />
+              {{ h.label }}
+            </label>
+          }
+        </div>
+      </fieldset>
+    </section>
+
+    <!-- 預設分校（管理員）：開 app 先停在哪；沒設＝上次選的那間。只有一間分校就沒得選 -->
+    @if (isAdmin() && campuses().length > 1) {
+      <section
+        id="campus"
+        class="scroll-mt-4 rounded-lg border border-solid border-surface-border bg-white p-4 wide:p-6"
+        aria-labelledby="me-campus-title"
+      >
+        <h2 id="me-campus-title" class="m-0 mb-1 text-lg font-bold text-zinc-900">預設分校</h2>
+        <p class="mt-0 mb-3 text-sm text-zinc-600">每次打開先看這間分校，之後在頂欄照樣可以換</p>
+        <select
+          class="h-11 w-full max-w-[320px] rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 focus:border-zinc-900 focus:outline-none wide:h-9"
+          aria-labelledby="me-campus-title"
+          data-testid="me-default-campus"
+          [disabled]="settingsBusy()"
+          (change)="setDefault('defaultCampusId', $any($event.target).value)"
+        >
+          <option value="" [selected]="!view().defaultCampusId">上次看的那間</option>
+          @for (c of campuses(); track c.id) {
+            <option [value]="c.id" [selected]="view().defaultCampusId === c.id">
+              {{ c.name }}
+            </option>
+          }
+        </select>
+      </section>
+    }
+
+    <!-- 預設孩子（家長，兩個孩子以上）：沒設＝有逾期或今天有課的先、不然上次看的（#2651） -->
+    @if (role() === 'parent' && children().length > 1) {
+      <section
+        id="child"
+        class="scroll-mt-4 rounded-lg border border-solid border-surface-border bg-white p-4 wide:p-6"
+        aria-labelledby="me-child-title"
+      >
+        <h2 id="me-child-title" class="m-0 mb-1 text-lg font-bold text-zinc-900">預設孩子</h2>
+        <p class="mt-0 mb-3 text-sm text-zinc-600">每次打開先看這個孩子</p>
+        <select
+          class="h-11 w-full max-w-[320px] rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 focus:border-zinc-900 focus:outline-none wide:h-9"
+          aria-labelledby="me-child-title"
+          data-testid="me-default-child"
+          [disabled]="settingsBusy()"
+          (change)="setDefault('defaultChildId', $any($event.target).value)"
+        >
+          <option value="" [selected]="!view().defaultChildId">有帳單逾期或今天有課的先看</option>
+          @for (c of children(); track c.id) {
+            <option [value]="c.id" [selected]="view().defaultChildId === c.id">
+              {{ c.name }}
+            </option>
+          }
+        </select>
+      </section>
+    }
+
+    @if (settingsError(); as msg) {
+      <p class="m-0 text-md text-error-700" role="alert">{{ msg }}</p>
+    }
+
+    <!-- 通知（家長／學生）：原本在家長通知頁的彈窗（#1663、#2862），內容不改 -->
+    @if (isFamily()) {
+      <section
+        id="notify"
+        class="scroll-mt-4 rounded-lg border border-solid border-surface-border bg-white p-4 wide:p-6"
+        aria-labelledby="me-notify-title"
+      >
+        <h2 id="me-notify-title" class="m-0 mb-3 text-lg font-bold text-zinc-900">通知</h2>
+        <app-push-settings />
+      </section>
+    }
+  </div>
+</div>

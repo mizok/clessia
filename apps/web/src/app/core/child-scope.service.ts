@@ -1,9 +1,10 @@
 import { Injectable, Injector, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
-import { catchError, filter, of, timeout } from 'rxjs';
+import { catchError, filter, forkJoin, of, timeout } from 'rxjs';
 import { AuthService } from './auth.service';
 import { ChildrenService, type Child } from './children.service';
 import { FamilyDueService, pickDefaultChild } from './family-due.service';
+import { UserSettingsService } from './user-settings.service';
 
 /** 開 app 選預設孩子時，等全家摘要最多這麼久；超時就用上次看的，晚到不再切（計畫席裁 2） */
 export const DEFAULT_CHILD_WAIT_MS = 1500;
@@ -90,9 +91,12 @@ export class ChildScopeService {
     if (this.loaded || this._loading()) return;
     this.loaded = true;
     this._loading.set(true);
-    this.childrenService.list().subscribe({
-      next: (res) => {
+    // 個人設定的預設孩子一起讀（它自己讀不到回 {}，不擋孩子清單）
+    forkJoin([this.childrenService.list(), this.injector.get(UserSettingsService).get()]).subscribe({
+      next: ([res, settings]) => {
         const kids = res.data;
+        /** 個人設定的「預設孩子」：還在清單裡就優先於全家摘要與上次看的（計畫席 12-12） */
+        const preferred = kids.find((c) => c.id === settings.defaultChildId)?.id ?? null;
         const saved = readSaved(this.auth.user()?.id);
         const settle = (pick: string | null) => {
           this._children.set(kids);
@@ -108,8 +112,13 @@ export class ChildScopeService {
           this.applyRequestedChild();
         };
         // #2651 N-16：多孩子、網址沒指定孩子 → 先看全家摘要，有逾期／今天有課的優先（只在開 app 時）
-        if (kids.length < 2 || this.requestedChildId !== null || this._activeChildId() !== null) {
-          settle(null);
+        if (
+          kids.length < 2 ||
+          preferred !== null ||
+          this.requestedChildId !== null ||
+          this._activeChildId() !== null
+        ) {
+          settle(preferred);
           return;
         }
         this.injector

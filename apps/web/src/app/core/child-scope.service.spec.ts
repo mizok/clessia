@@ -8,6 +8,11 @@ import { AuthService } from './auth.service';
 import { ChildrenService, type Child, type ChildrenListResponse } from './children.service';
 import { ChildScopeService, DEFAULT_CHILD_WAIT_MS } from './child-scope.service';
 import { FamilyDueService, type ChildDue } from './family-due.service';
+import { UserSettingsService, type UserSettings } from './user-settings.service';
+
+/** 個人設定（預設孩子）：每條測試從沒設開始 */
+let userSettings: UserSettings = {};
+const SETTINGS = { provide: UserSettingsService, useValue: { get: () => of(userSettings) } };
 
 /** 全家摘要沒有資料 → 跟改版前一樣：上次看的，不然第一個 */
 const NO_FAMILY = { summarize: () => of([]) };
@@ -24,6 +29,7 @@ function setup(children: Child[] = CHILDREN, userId = 'u1', family: object = NO_
       { provide: ChildrenService, useValue: childrenServiceMock },
       { provide: AuthService, useValue: { user: () => ({ id: userId }) } },
       { provide: FamilyDueService, useValue: family },
+      SETTINGS,
     ],
   });
   const service = TestBed.inject(ChildScopeService);
@@ -31,7 +37,28 @@ function setup(children: Child[] = CHILDREN, userId = 'u1', family: object = NO_
 }
 
 describe('ChildScopeService', () => {
-  afterEach(() => localStorage.clear());
+  afterEach(() => {
+    localStorage.clear();
+    userSettings = {};
+  });
+
+  describe('個人設定的預設孩子（計畫席 12-12）', () => {
+    it('設了而且還在清單 → 選它，蓋過上次看的', () => {
+      localStorage.setItem('clessia.activeChild.u1', 'c1');
+      userSettings = { defaultChildId: 'c2' };
+      const { service } = setup();
+      service.load();
+      expect(service.activeChildId()).toBe('c2');
+    });
+
+    it('設的孩子不在清單（解除綁定）→ 照舊：上次看的', () => {
+      localStorage.setItem('clessia.activeChild.u1', 'c2');
+      userSettings = { defaultChildId: 'gone' };
+      const { service } = setup();
+      service.load();
+      expect(service.activeChildId()).toBe('c2');
+    });
+  });
 
   describe('記住選中的孩子（#2449）', () => {
     it('選過的孩子重新載入（新的 service）時仍選它', () => {
@@ -152,6 +179,7 @@ describe('ChildScopeService', () => {
         { provide: ChildrenService, useValue: childrenServiceMock },
         { provide: AuthService, useValue: { user: () => ({ id: 'u1' }) } },
         { provide: FamilyDueService, useValue: NO_FAMILY },
+        SETTINGS,
       ],
     });
     const service = TestBed.inject(ChildScopeService);
@@ -172,6 +200,7 @@ describe('ChildScopeService', () => {
         { provide: ChildrenService, useValue: childrenServiceMock },
         { provide: AuthService, useValue: { user: () => ({ id: 'u1' }) } },
         { provide: FamilyDueService, useValue: NO_FAMILY },
+        SETTINGS,
       ],
     });
     const service = TestBed.inject(ChildScopeService);
@@ -197,6 +226,7 @@ describe('ChildScopeService', () => {
           { provide: ChildrenService, useValue: { list: vi.fn(() => of({ data: children })) } },
           { provide: AuthService, useValue: { user: () => ({ id: 'u1' }) } },
           { provide: FamilyDueService, useValue: NO_FAMILY },
+          SETTINGS,
         ],
       });
       return { router: TestBed.inject(Router), service: TestBed.inject(ChildScopeService) };
@@ -228,6 +258,7 @@ describe('ChildScopeService', () => {
           { provide: ChildrenService, useValue: { list: vi.fn(() => of({ data: CHILDREN })) } },
           { provide: AuthService, useValue: { user: () => ({ id: 'u1' }) } },
           { provide: FamilyDueService, useValue: NO_FAMILY },
+          SETTINGS,
         ],
       });
       await TestBed.inject(Router).navigateByUrl('/parent/payments?child=c2');
@@ -340,6 +371,7 @@ describe('ChildScopeService —— 學生本人（學生帳號 v1 的文案共�
         { provide: ChildrenService, useValue: { list: () => of({ data: [CHILDREN[0]] }) } },
         { provide: AuthService, useValue: { user: () => ({ id: 'u1' }), activeRole: () => role } },
         { provide: FamilyDueService, useValue: NO_FAMILY },
+        SETTINGS,
       ],
     });
     const service = TestBed.inject(ChildScopeService);

@@ -6,6 +6,13 @@ import { environment } from '@env/environment';
 
 import { AuthService, EARLY_ME_TIMEOUT_MS } from './auth.service';
 import { CampusContextService } from './campus-context.service';
+import { UserSettingsService, type UserSettings } from './user-settings.service';
+import { of } from 'rxjs';
+import { vi } from 'vitest';
+
+/** 個人設定（預設分校）另有自己的那幾條；其餘測試當作沒設 */
+let userSettings: UserSettings = {};
+const settingsGet = vi.fn(() => of(userSettings));
 
 const ME = {
   userId: 'u1',
@@ -22,7 +29,12 @@ const ME_URL = `${environment.apiUrl}/api/me`;
 
 function setup() {
   TestBed.configureTestingModule({
-    providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+    providers: [
+      provideRouter([]),
+      provideHttpClient(),
+      provideHttpClientTesting(),
+      { provide: UserSettingsService, useValue: { get: settingsGet, reset: vi.fn() } },
+    ],
   });
 
   const http = TestBed.inject(HttpTestingController);
@@ -30,6 +42,42 @@ function setup() {
 
   return { service, http };
 }
+
+describe('AuthService 個人設定的預設分校（計畫席 12-12）', () => {
+  afterEach(() => {
+    userSettings = {};
+    settingsGet.mockClear();
+  });
+
+  it('管理員設了預設分校：開站選它；之後 refreshRoles 不再蓋回去', async () => {
+    userSettings = { defaultCampusId: 'c-2' };
+    const { service, http } = setup();
+    const select = vi.spyOn(TestBed.inject(CampusContextService), 'select');
+    http.expectOne(ME_URL).flush(ME);
+    await service.ready;
+    expect(select).toHaveBeenCalledExactlyOnceWith('c-2');
+
+    const again = service.refreshRoles();
+    http.expectOne(ME_URL).flush(ME);
+    await again;
+    expect(select).toHaveBeenCalledTimes(1);
+  });
+
+  it('沒設：不動分校（照舊用上次選的）；不是管理員：連設定都不讀', async () => {
+    const { service, http } = setup();
+    const select = vi.spyOn(TestBed.inject(CampusContextService), 'select');
+    http.expectOne(ME_URL).flush(ME);
+    await service.ready;
+    expect(select).not.toHaveBeenCalled();
+    TestBed.resetTestingModule();
+    settingsGet.mockClear();
+
+    const parent = setup();
+    parent.http.expectOne(ME_URL).flush({ ...ME, roles: ['parent'] });
+    await parent.service.ready;
+    expect(settingsGet).not.toHaveBeenCalled();
+  });
+});
 
 /** 讓建構子的 init() 以「未登入」收尾，之後的測試才從乾淨狀態開始 */
 async function setupSignedOut() {

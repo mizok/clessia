@@ -24,36 +24,17 @@
       </div>
     }
 
-    <!-- 學生也有（#2924 S11）：可以關「聯絡簿發布」；學生沒有推播，鈕上不寫推播狀態 -->
-    <button
+    <!-- 學生也有（#2924 S11）：可以關「聯絡簿發布」；學生沒有推播，鈕上不寫推播狀態。
+         設定本身搬進個人設定頁的通知段（計畫席 12-12），這裡只是入口 -->
+    <a
       inboxTools
-      type="button"
-      class="parent-notifications__settings inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+      class="parent-notifications__settings inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
       data-testid="push-settings-open"
-      aria-haspopup="dialog"
-      (click)="openSettings()"
+      routerLink="/parent/me"
+      fragment="notify"
     >
       <i class="pi pi-bell" aria-hidden="true"></i>
       {{ !isSelf() && status() ? '通知設定：' + status() : '通知設定' }}
-    </button>
+    </a>
   </app-announcement-inbox>
-
-  <!--
-    原生 <dialog> + showModal()（同管理端「發送通知」）：Esc、焦點圈住、關掉後焦點回到入口由瀏覽器做。
-    桌機是對話框，≤860 是從下面滑上來的底部面板（#1634 overlay-motion）。標頭與留白在共用殼（#2290）。
-  -->
-  <dialog
-    #settings
-    class="parent-notifications__dialog overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(var(--dlg-w-md),calc(100%-32px))] rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] backdrop:bg-zinc-900/40 max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:m-0 max-wide:max-h-[calc(100%-24px)] max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:rounded-t-xl max-wide:bg-(--sheet-bg)"
-    role="dialog"
-    data-testid="push-settings-dialog"
-    (backdropClose)="closeSettings()"
-    (close)="settingsOpen.set(false)"
-  >
-    <app-dialog-frame title="通知設定" (closed)="closeSettings()">
-      @if (settingsOpen()) {
-        <app-push-settings />
-      }
-    </app-dialog-frame>
-  </dialog>
 </div>
