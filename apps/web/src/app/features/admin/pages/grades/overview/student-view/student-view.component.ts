@@ -440,11 +440,18 @@ export class StudentViewComponent implements OnInit {
       .subscribe((detail) => this.detail.set(detail));
   }
 
-  /** 本期平均：校內考總得分／總滿分換成 100 分制，1 位小數；沒有校內考成績時是 null */
-  protected average(a: { academySum: number | null; academyTotalSum: number | null } | undefined): number | null {
-    return a?.academyTotalSum
-      ? Math.round(((a.academySum ?? 0) / a.academyTotalSum) * 1000) / 10
-      : null;
+  /**
+   * 本期平均（列與每科小卡共用）：校內考總得分／總滿分換 100 分制、1 位小數；
+   * 沒有校內考退回段考平均（計畫席 12-16 裁定）；都沒有是 null
+   */
+  protected average(
+    a:
+      | { academySum: number | null; academyTotalSum: number | null; schoolAvg: number | null }
+      | undefined,
+  ): number | null {
+    if (!a) return null;
+    if (a.academyTotalSum) return Math.round(((a.academySum ?? 0) / a.academyTotalSum) * 1000) / 10;
+    return a.schoolAvg === null ? null : Math.round(a.schoolAvg * 10) / 10;
   }
 
   protected isLow(percent: number | null): boolean {

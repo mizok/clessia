@@ -160,6 +160,15 @@ export interface StudentScoreAggregate {
   recentAbsentCount: number;
   /** 查詢範圍內不及格的校內考場數（照各場及格線，同 `latest.failing`；#3063） */
   failingCount: number;
+  /** 最近一場有分數的考試，校內考＋段考都算；段考 `totalScore` 是 null（#3063） */
+  latestAny: {
+    type: 'academy' | 'school';
+    score: number;
+    totalScore: number | null;
+    examName: string;
+    examDate: string;
+    failing: boolean;
+  } | null;
 }
 
 export interface StudentAggregatesResponse {

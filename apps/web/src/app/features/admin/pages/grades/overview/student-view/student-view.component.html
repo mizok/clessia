@@ -216,7 +216,7 @@
           @for (s of chap.students; track s.id) {
             @let agg = aggregates().get(s.id);
             @let avg = average(agg);
-            @let last = agg?.latest;
+            @let last = agg?.latestAny;
             @let open = expandedId() === s.id;
             <div
               class="border-b border-surface-border last:border-b-0"
@@ -249,7 +249,10 @@
                       class="text-lg font-bold tabular-nums"
                       [class.text-error-700]="last.failing"
                       >{{ last.score }}</b
-                    >
+                    >@if (last.totalScore && last.totalScore !== 100) {<span
+                        class="text-sm text-zinc-500 tabular-nums"
+                        >／{{ last.totalScore }}</span
+                      >}
                   } @else {
                     <small class="block text-xs text-zinc-500">最近一次</small>
                     <b class="text-md font-medium text-zinc-400">{{
@@ -308,8 +311,8 @@
                             {{ sub.subjectName }}
                             <b
                               class="block text-lg font-bold text-zinc-900 tabular-nums"
-                              [class.text-error-700]="isLow(subAvg ?? sub.schoolAvg)"
-                              >{{ subAvg ?? sub.schoolAvg ?? '—' }}</b
+                              [class.text-error-700]="isLow(subAvg)"
+                              >{{ subAvg ?? '—' }}</b
                             >
                           </li>
                         }
