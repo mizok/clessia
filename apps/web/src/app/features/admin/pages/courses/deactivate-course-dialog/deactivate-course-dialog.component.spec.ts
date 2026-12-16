@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CoursesService } from '@core/courses.service';
@@ -69,5 +69,22 @@ describe('DeactivateCourseDialogComponent', () => {
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({ detail: '「國中數學」已停用，已停課 4 堂未來課堂' }),
     );
+  });
+
+  // #3069 二讀 D6：失敗後對話框要能再按、能關掉
+  it('停用失敗：「停用失敗」toast，送出與取消都能再按、對話框不關', () => {
+    const { el, fixture, update, close, add, submit } = setup();
+    update.mockReturnValueOnce(throwError(() => ({ status: 500 })) as any);
+    submit();
+    fixture.detectChanges();
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: 'error', summary: '停用失敗' }),
+    );
+    expect(close).not.toHaveBeenCalled();
+    const buttons = [...el.querySelectorAll<HTMLButtonElement>('button')].filter((b) =>
+      ['取消', '停用課程'].includes(b.textContent!.trim()),
+    );
+    expect(buttons.map((b) => b.textContent!.trim())).toEqual(['取消', '停用課程']);
+    expect(buttons.every((b) => !b.disabled)).toBe(true);
   });
 });

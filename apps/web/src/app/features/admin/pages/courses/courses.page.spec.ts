@@ -2059,6 +2059,27 @@ describe('CoursesPage', () => {
       );
     });
 
+    // #3069 二讀 P1：停用成功（對話框回 true）才重抓列表；關掉／取消不重抓
+    it('停用對話框回 true：重抓課程列表；關掉沒回 true：不重抓', () => {
+      const closed = new Subject<unknown>();
+      vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open').mockReturnValue({
+        onClose: closed,
+      } as any);
+      page()['toggleCourseActive'](course('c1'));
+      coursesServiceMock.list.mockClear();
+      closed.next(undefined);
+      expect(coursesServiceMock.list).not.toHaveBeenCalled();
+
+      const closed2 = new Subject<unknown>();
+      vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open').mockReturnValue({
+        onClose: closed2,
+      } as any);
+      page()['toggleCourseActive'](course('c1'));
+      coursesServiceMock.list.mockClear();
+      closed2.next(true);
+      expect(coursesServiceMock.list).toHaveBeenCalled();
+    });
+
     it('⋯ 啟用課程：不開對話框，直接打 isActive: true', () => {
       const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
       coursesServiceMock.update.mockClear();
