@@ -243,7 +243,7 @@
                 <span class="min-w-0" data-testid="latest">
                   @if (last) {
                     <small class="block truncate text-xs text-zinc-500"
-                      >最近一次 · {{ md(last.examDate) }} {{ last.examName }}</small
+                      >最近一次 · {{ md(last.examDate) }}<span class="hidden wide:inline"> {{ last.examName }}</span></small
                     >
                     <b
                       class="text-lg font-bold tabular-nums"

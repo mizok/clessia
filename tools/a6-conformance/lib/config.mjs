@@ -646,10 +646,8 @@ const FORM_DIALOGS = {
       'app-generate-sessions-dialog',
     ),
   },
-  // 學生成績明細（點學生列）
-  'grades-student': {
-    detail: dlgOpen('[data-sid]', '[data-part="student-row"]', 'app-student-score-detail-dialog'),
-  },
+  // grades-student 的成績明細：#3063（擁有者 12-16）改成點列原地展開，不再開對話框 ——
+  // A6 稿還是對話框，兩邊不同形，不比
   staff: {
     'new-staff': formOpen('[data-new]', 'button:has-text("新增人員")'),
     // 權限設定（#1314 ST2）：稿第一筆林主任是示範的「本人」（鎖住），取第二筆張教務（可改）對 app 的第一筆管理員
