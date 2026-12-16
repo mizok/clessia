@@ -67,9 +67,7 @@ export class CourseFormDialogComponent {
     // A6：新增時科目先空著（「選擇科目」），不替使用者挑第一個
     subjectId: this.course()?.subjectId ?? '',
     description: this.course()?.description ?? '',
-    isActive: this.course()?.isActive ?? true,
     gradeLevels: this.course()?.gradeLevels ?? [],
-    deactivateMode: 'keep_sessions' as 'keep_sessions' | 'cancel_future_sessions',
   });
 
   protected readonly isEditing = computed(() => this.course() !== null);
@@ -77,9 +75,6 @@ export class CourseFormDialogComponent {
   protected readonly submitError = signal<string | null>(null);
   /** 底部那一行：送出失敗優先，其次「還沒填：…」 */
   protected readonly footHint = computed(() => this.submitError() ?? this.missingHint());
-  protected readonly shouldShowDeactivateMode = computed(
-    () => this.isEditing() && !!this.course()?.isActive && !this.formData().isActive,
-  );
 
   private readonly nameInput = viewChild.required<ElementRef<HTMLInputElement>>('nameInput');
 
@@ -90,17 +85,6 @@ export class CourseFormDialogComponent {
         this.nameInput().nativeElement.focus();
     });
   }
-
-  /** A6 `.fdlg__opt` radio（courses.html:305） */
-  protected readonly statusOptions = [
-    { label: '啟用', value: true },
-    { label: '停用', value: false },
-  ] as const;
-
-  protected readonly deactivateModeOptions = [
-    { label: '停用課程（保留既有課堂）', value: 'keep_sessions' as const },
-    { label: '停用並停課未來課堂', value: 'cancel_future_sessions' as const },
-  ];
 
   protected readonly campusOptions = computed(() =>
     this.campuses()
@@ -159,24 +143,15 @@ export class CourseFormDialogComponent {
         name: form.name.trim(),
         subjectId: form.subjectId,
         description: form.description.trim() || null,
-        isActive: form.isActive,
         gradeLevels: form.gradeLevels,
-        ...(this.shouldShowDeactivateMode() ? { deactivateMode: form.deactivateMode } : {}),
       };
 
       this.coursesService.update(this.course()!.id, input).subscribe({
         next: (res: UpdateCourseResult) => {
-          const cancelledCount = res.cancelledFutureSessions ?? 0;
-          const detail = this.buildUpdateSuccessDetail(
-            form.name,
-            form.isActive,
-            form.deactivateMode,
-            cancelledCount,
-          );
           this.messageService.add({
             severity: 'success',
             summary: '更新成功',
-            detail,
+            detail: `「${form.name.trim()}」已更新`,
           });
           this.ref.close(res.data);
         },
@@ -192,7 +167,6 @@ export class CourseFormDialogComponent {
         subjectId: form.subjectId,
         description: form.description.trim() || null,
         gradeLevels: form.gradeLevels,
-        isActive: form.isActive,
       };
 
       this.coursesService.create(input).subscribe({
@@ -221,14 +195,6 @@ export class CourseFormDialogComponent {
     this.formData.update((f) => ({ ...f, [field]: value }));
   }
 
-  protected onStatusChange(isActive: boolean): void {
-    this.formData.update((f) => ({
-      ...f,
-      isActive,
-      deactivateMode: isActive ? 'keep_sessions' : f.deactivateMode,
-    }));
-  }
-
   protected openSubjectManager(): void {
     const dialogRef = this.dialogService.open(SubjectManagerComponent, {
       width: 'var(--dlg-w-sm)',
@@ -244,22 +210,6 @@ export class CourseFormDialogComponent {
         }
       });
     }
-  }
-
-  private buildUpdateSuccessDetail(
-    courseName: string,
-    isActive: boolean,
-    deactivateMode: 'keep_sessions' | 'cancel_future_sessions',
-    cancelledCount: number,
-  ): string {
-    if (!isActive && deactivateMode === 'cancel_future_sessions') {
-      if (cancelledCount > 0) {
-        return `「${courseName}」已停用，已取消 ${cancelledCount} 堂未來課堂`;
-      }
-      return `「${courseName}」已停用，沒有可取消的未來課堂`;
-    }
-
-    return `「${courseName}」已更新`;
   }
 }
 

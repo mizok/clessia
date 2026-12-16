@@ -223,7 +223,6 @@ export class ClassFormDialogComponent {
     name: this.cls()?.name ?? '',
     maxStudents: this.cls()?.maxStudents ?? 20,
     nextClassId: this.cls()?.nextClassId ?? null,
-    isActive: this.cls()?.isActive ?? true,
   });
   /**
    * 日期是**選填的，而且要保持選填**。
@@ -458,12 +457,6 @@ export class ClassFormDialogComponent {
     );
   }
 
-  /** A6 `.fdlg__opt` radio */
-  protected readonly statusOptions = [
-    { label: '啟用', value: true },
-    { label: '停用', value: false },
-  ] as const;
-
   /**
    * 下一階班級（A6「沒有（不設升班路徑）」＋其他還在開的班）：同分校、不含自己。
    * `classes` 是課程頁那份「不分頁、不含歷史班」的清單
@@ -630,7 +623,6 @@ export class ClassFormDialogComponent {
         gradeLevels: this.customGrades() ? this.gradeLevels() : [],
         startDate: this.startDate() || null,
         endDate: this.endDate() || null,
-        isActive: form.isActive,
         isRecommended: this.isRecommended(),
         isPublicEnrollment: this.isPublicEnrollment(),
         isTrialOpen: this.isTrialOpen(),
@@ -654,7 +646,6 @@ export class ClassFormDialogComponent {
         gradeLevels: this.customGrades() ? this.gradeLevels() : [],
         startDate: this.startDate() || null,
         endDate: this.endDate() || null,
-        isActive: form.isActive,
         isRecommended: this.isRecommended(),
         isPublicEnrollment: this.isPublicEnrollment(),
         isTrialOpen: this.isTrialOpen(),

@@ -50,6 +50,7 @@ import { ClassRowComponent } from './class-row/class-row.component';
 import { GenerateSessionsDialogComponent } from './generate-sessions-dialog/generate-sessions-dialog.component';
 // SessionListDialogComponent removed — replaced by sessions list view
 import { DeactivateClassDialogComponent } from './deactivate-class-dialog/deactivate-class-dialog.component';
+import { DeactivateCourseDialogComponent } from './deactivate-course-dialog/deactivate-course-dialog.component';
 
 // Services
 import { ClassesService, Class, Schedule } from '@core/classes.service';
@@ -1302,40 +1303,38 @@ export class CoursesPage implements OnInit {
     return this.classes().filter((cl) => cl.courseId === course.id && isOpen(cl, today)).length;
   }
 
-  /** 選單的停用／啟用課程（D15）：停用且有開班中的班先確認（F3）；其餘直接做 */
+  /** 選單的停用／啟用課程（D15）：停用開對話框選要不要連未來課堂一起停（#3060，從編輯表單搬來）；啟用直接做 */
   protected toggleCourseActive(course: Course): void {
-    const run = () =>
-      this.coursesService.update(course.id, { isActive: !course.isActive }).subscribe({
-        next: () => {
-          this.loadAll({ rows: true });
-          this.messageService.add({
-            severity: 'success',
-            summary: course.isActive ? '已停用' : '已啟用',
-            detail: `${course.isActive ? '已停用' : '已啟用'}「${course.name}」`,
-          });
-        },
-        error: (err) =>
-          this.messageService.add({
-            severity: 'error',
-            summary: course.isActive ? '停用失敗' : '啟用失敗',
-            detail: saveErrorText(err),
-          }),
+    if (course.isActive) {
+      const ref = this.dialogService.open(DeactivateCourseDialogComponent, {
+        width: 'var(--dlg-w-md)',
+        modal: true,
+        showHeader: false,
+        appendTo: this.overlayContainer || 'body',
+        data: { course, openCount: this.openCount(course) },
       });
-    const open = this.openCount(course);
-    if (!course.isActive || open === 0) {
-      run();
+      if (ref)
+        ref.onClose.subscribe((result) => {
+          if (result) this.loadAll({ rows: true });
+        });
       return;
     }
-    this.openConfirmDialog(
-      `停用「${course.name}」`,
-      {
-        message: `這門課還有 ${open} 個班開班中。停用課程不會停掉這些班：它們照常上課、照常算需介入，只是這門課不能再開新班。`,
-        acceptLabel: '停用課程',
-        rejectLabel: '取消',
-        acceptSeverity: 'warn',
+    this.coursesService.update(course.id, { isActive: true }).subscribe({
+      next: () => {
+        this.loadAll({ rows: true });
+        this.messageService.add({
+          severity: 'success',
+          summary: '已啟用',
+          detail: `已啟用「${course.name}」`,
+        });
       },
-      run,
-    );
+      error: (err) =>
+        this.messageService.add({
+          severity: 'error',
+          summary: '啟用失敗',
+          detail: saveErrorText(err),
+        }),
+    });
   }
 
   protected confirmDeleteCourse(course: Course): void {
