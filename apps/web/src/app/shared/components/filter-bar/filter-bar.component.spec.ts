@@ -1,5 +1,6 @@
 import { Component, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 
 import { FilterBarComponent, filterBarChips, type FilterBarField } from './filter-bar.component';
 import { FilterBarChipsComponent } from './filter-bar-chips.component';
@@ -127,12 +128,18 @@ describe('FilterBarComponent（#3062）', () => {
       fixture.detectChanges();
       expect(sheetOption('event', '新報名').getAttribute('aria-pressed')).toBe('true');
       expect(host.changes).toEqual([]);
+      expect(q('filter-sheet-apply')).not.toBeNull();
 
       q('filter-sheet-apply')!.click();
       expect(host.changes).toEqual([
         { key: 'month', value: '' },
         { key: 'event', value: 'joined' },
       ]);
+      // 套用後 sheet 收起（#3062 二讀 F4）
+      fixture.detectChanges();
+      const bar = fixture.debugElement.query(By.directive(FilterBarComponent))
+        .componentInstance as unknown as { sheetOpen: () => boolean };
+      expect(bar.sheetOpen()).toBe(false);
     });
 
     it('「清除」把草稿清回全部（期間不動），套用後發出清掉的值', () => {

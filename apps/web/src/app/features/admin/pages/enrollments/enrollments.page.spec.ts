@@ -928,6 +928,20 @@ describe('EnrollmentsPage', () => {
       );
     });
 
+    it('按「費用方案」chip 的 ✕：方案篩選拿掉、網址參數一起清（#3062 二讀 E1）', async () => {
+      await setup([enrollment()], 1, { feeTemplateId: 'ft-1' });
+      fixture.detectChanges();
+      const chip = qa('filter-chip-remove').find((b) => b.textContent!.includes('費用方案'))!;
+      chip.click();
+      fixture.detectChanges();
+      expect(listMock.mock.calls.at(-1)![0].feeTemplateId).toBeUndefined();
+      expect(navigateMock).toHaveBeenCalledWith(
+        [],
+        expect.objectContaining({ queryParams: { feeTemplateId: null } }),
+      );
+      expect(chipLabels().some((l) => l.includes('費用方案'))).toBe(false);
+    });
+
     it('沒帶參數：不篩方案，期間維持近 30 天', async () => {
       await setup();
       const params = listMock.mock.calls.at(-1)![0];
