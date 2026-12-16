@@ -707,18 +707,29 @@ describe('FeeTemplatesComponent', () => {
     const guide = () => host().querySelector<HTMLDetailsElement>('[data-testid="billing-guide"]')!;
     afterEach(() => localStorage.removeItem('clessia.feeTemplates.guideCollapsed'));
 
-    it('說明區預設打開：三種制各一句＋同一位學生的例子', () => {
+    // #3064：三張並排卡＋時間軸，同一個例子套三張
+    it('說明區預設打開：標題帶例子那句；三張卡各一句規則、一句「共 N 張」的例子', () => {
       fixture.detectChanges();
       expect(guide().open).toBe(true);
-      const terms = [...guide().querySelectorAll('dt')].map((d) => d.textContent?.trim());
-      expect(terms).toEqual(['月繳', '期繳', '堂數制']);
-      const example = [...guide().querySelectorAll('[data-testid="billing-guide-example"] li')].map(
-        (li) => li.textContent?.replace(/\s+/g, ' ').trim(),
+      const norm = (e: Element | null) => e?.textContent?.replace(/\s+/g, ' ').trim();
+      expect(norm(guide().querySelector('summary'))).toBe(
+        '三種繳費制，帳單各怎麼開 · 例：小明 9/15 報名，讀到 1 月底',
       );
-      expect(example).toEqual([
-        '月繳：報名時開 9 月那張（折算），10、11、12、1 月各一張，共 5 張',
-        '期繳（上學期 9/1–1/31）：報名時開上學期那張（折算），共 1 張',
-        '堂數制（一包 20 堂）：報名時開 1 張；20 堂上完續買，再開 1 張',
+      const cards = [...guide().querySelectorAll('[data-part="guide-card"]')];
+      expect(cards.map((c) => norm(c.querySelector('[data-part="guide-title"]')))).toEqual([
+        '月繳',
+        '期繳',
+        '堂數制',
+      ]);
+      expect(cards.map((c) => norm(c.querySelector('[data-part="guide-rule"]')))).toEqual([
+        '每個月一張。報名時開第一張（加入的那個月按剩下的部分折算），之後每月在帳單頁按「開 12 月的帳單」。',
+        '每一期一張。期由「收費期間」分頁的期制決定；報名時開當期那張（按剩下的部分折算），下一期在帳單頁按「開〔期名〕的帳單」。',
+        '買一包堂數開一張，不跟月份或期走。報名時開，上完要續買時再開下一張。',
+      ]);
+      expect(cards.map((c) => norm(c.querySelector('[data-part="guide-example"]')))).toEqual([
+        '共 5 張：9 月那張折算，10、11、12、1 月各一張。',
+        '共 1 張：報名時開上學期那張（折算）。',
+        '共 2 張：報名時 1 張；20 堂上完續買再 1 張。',
       ]);
     });
 
