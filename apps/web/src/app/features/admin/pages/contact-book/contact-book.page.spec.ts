@@ -764,6 +764,12 @@ describe('ContactBookPage', () => {
       expect(contactBook.list).toHaveBeenCalledWith(
         expect.objectContaining({ from: '2027-01-01', to: '2027-01-31' }),
       );
+      // 摘要的期間寫實際日期，不寫「自訂區間」（#3062 二讀 C2）
+      fixture.detectChanges();
+      const summaryText = (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="summary"]')!
+        .textContent!.trim();
+      expect(summaryText.startsWith('1/1–1/31')).toBe(true);
 
       component['onPeriodPick']('7');
       fixture.detectChanges();
