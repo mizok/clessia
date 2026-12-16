@@ -69,17 +69,27 @@
           <i class="pi pi-sliders-h text-sm" aria-hidden="true"></i>
           {{ activeFilterCount() > 0 ? '篩選 · ' + activeFilterCount() : '篩選' }}
         </button>
-        <app-audit-log-button (opened)="openAuditLog()" />
-        <!-- #3061：看得見的入口（不藏在「⋯」）；手機只留 icon，aria-label 帶全名 -->
+        <!-- 手機只留時鐘 icon（擁有者 12-16 #3061：讓「批次處理」留字；aria-label「操作紀錄」在元件裡）。只在這頁縮，不動共用元件 -->
+        <app-audit-log-button
+          class="max-wide:[&_button]:tbar-control-square max-wide:[&_button]:px-0 max-wide:[&_span]:hidden"
+          (opened)="openAuditLog()"
+        />
+        <!-- #3061：看得見的入口（不藏在「⋯」），手機也留字（擁有者 12-16） -->
         <button
           type="button"
           data-part="batch-toggle"
-          class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 max-wide:tbar-control-square max-wide:px-0"
+          class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
           [attr.aria-label]="batchMode() ? '結束批次處理' : '批次處理'"
           (click)="toggleBatchMode()"
         >
-          <i class="pi pi-check-square text-sm" aria-hidden="true"></i
-          ><span class="max-wide:hidden">{{ batchMode() ? '結束批次處理' : '批次處理' }}</span>
+          <i class="pi pi-check-square text-sm" aria-hidden="true"></i>
+          @if (batchMode()) {
+            <!-- 手機寫「結束批次」：跟「批次處理」同寬，搜尋框不被擠掉（aria-label 全名，label-in-name） -->
+            <span class="max-wide:hidden">結束批次處理</span
+            ><span class="wide:hidden">結束批次</span>
+          } @else {
+            批次處理
+          }
         </button>
       </app-page-actions>
     </div>

@@ -1039,7 +1039,9 @@ describe('CoursesPage', () => {
         expect(courseBox('國一國文')).not.toBeNull();
         expect(norm(bar())).toContain('已選 0 個班');
         expect(toggle().getAttribute('aria-label')).toBe('結束批次處理');
-        expect(norm(toggle())).toBe('結束批次處理');
+        // 桌機全名、手機「結束批次」（同「批次處理」寬，#3061 擁有者 12-16）
+        const labels = [...toggle().querySelectorAll('span')].map((x) => norm(x));
+        expect(labels).toEqual(['結束批次處理', '結束批次']);
 
         click(classBox('a'));
         expect(norm(bar())).toContain('已選 1 個班');
