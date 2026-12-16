@@ -338,6 +338,36 @@ describe('StudentViewComponent', () => {
       expect(cell(r2, 'failing')).toBe('不及格—');
     });
 
+    it('摘要超過一頁（total 250、每頁 200）：第 2 頁也抓，第 201 位起的學生有數字（#3067 二讀 S12）', () => {
+      fixture.detectChanges();
+      http
+        .expectOne((r) => r.url.includes('/api/students'))
+        .flush({
+          data: [
+            { id: 's1', name: '王小明', grade: 'J1', school: null, classNames: [] },
+            { id: 's2', name: '李小華', grade: 'J1', school: null, classNames: [] },
+          ],
+          meta: { total: 2, page: 1, pageSize: 100, totalPages: 1 },
+        });
+      const first = http.expectOne(
+        (r) => r.url.endsWith('/api/scores/students') && r.params.get('page') === '1',
+      );
+      first.flush({
+        data: [agg('s1')],
+        meta: { total: 250, page: 1, pageSize: 200, examCountByGrade: { J1: 2 } },
+      });
+      http
+        .expectOne((r) => r.url.endsWith('/api/scores/students') && r.params.get('page') === '2')
+        .flush({
+          data: [agg('s2', { failingCount: 1 })],
+          meta: { total: 250, page: 2, pageSize: 200, examCountByGrade: { J1: 2 } },
+        });
+      fixture.detectChanges();
+      const r2 = rows()[1];
+      expect(cell(r2, 'average')).toBe('本期平均65');
+      expect(cell(r2, 'failing')).toBe('不及格1場');
+    });
+
     it('整個年級本期 0 場：標題寫 0 場，每列不重複「本期沒考試」這句', () => {
       fixture.detectChanges();
       load([{ id: 's1', name: '王小明', grade: 'J1' }], []);
@@ -523,13 +553,23 @@ describe('StudentViewComponent', () => {
       aggReq().flush({ data: [], meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} } });
 
       vm.onFilterChange({ key: 'subject', value: 'sub-math' });
-      load(
-        [
-          { id: 's1', name: '王小明', grade: 'J1' },
-          { id: 's2', name: '李小華', grade: 'J1' },
-        ],
-        [agg('s2')],
-      );
+      http
+        .expectOne((r) => r.url.includes('/api/students'))
+        .flush({
+          data: [
+            { id: 's1', name: '王小明', grade: 'J1', school: null, classNames: [] },
+            { id: 's2', name: '李小華', grade: 'J1', school: null, classNames: [] },
+          ],
+          meta: { total: 2, page: 1, pageSize: 100, totalPages: 1 },
+        });
+      // 聚合也只算這一科（#3067 二讀 S5）：failingCount／latestAny／平均都跟著科目
+      const req = aggReq();
+      expect(req.request.params.get('subjectId')).toBe('sub-math');
+      req.flush({
+        data: [agg('s2')],
+        meta: { total: 1, page: 1, pageSize: 200, examCountByGrade: {} },
+      });
+      fixture.detectChanges();
       expect(rows().map((r) => cell(r, 'student-name'))).toEqual(['李小華']);
     });
   });
