@@ -1,0 +1,179 @@
+<div
+  class="filter-bar__band flex flex-wrap items-center gap-2"
+  role="search"
+  [attr.aria-label]="ariaLabel()"
+>
+  @for (f of leadFields(); track f.key) {
+    <div class="hidden items-center gap-2 wide:flex">
+      <ng-container *ngTemplateOutlet="control; context: { $implicit: f }" />
+      <span class="mx-0.5 h-5.5 w-px bg-zinc-300" aria-hidden="true"></span>
+    </div>
+  }
+  <div class="filter-bar__search min-w-0 flex-1 wide:max-w-80 wide:min-w-56">
+    <ng-content select="[filterBarSearch]" />
+  </div>
+  @for (f of mainFields(); track f.key) {
+    <div class="hidden wide:flex">
+      <ng-container *ngTemplateOutlet="control; context: { $implicit: f }" />
+    </div>
+  }
+  <ng-content select="[filterBarExtra]" />
+  <!-- 手機：其餘收進這顆；數字＝生效中的篩選數（期間不算，它一直有值） -->
+  <button
+    type="button"
+    class="filter-bar__toggle tbar-control inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 wide:hidden"
+    data-testid="filter-bar-toggle"
+    aria-haspopup="dialog"
+    [attr.aria-expanded]="sheetOpen()"
+    (click)="openSheet()"
+  >
+    <i class="pi pi-sliders-h text-sm" aria-hidden="true"></i>篩選
+    @if (activeCount() > 0) {
+      <span class="text-accent-700 tabular-nums" data-testid="filter-bar-count">{{
+        activeCount()
+      }}</span>
+    }
+  </button>
+  <div class="contents wide:ml-auto wide:flex">
+    <ng-content select="[filterBarAction]" />
+  </div>
+</div>
+
+<ng-template #control let-f>
+  @if (f.kind === 'switch') {
+    <button
+      type="button"
+      class="filter-bar__switch tbar-control inline-flex cursor-pointer items-center gap-2 rounded-sm border border-solid bg-white px-3 text-md whitespace-nowrap"
+      [class]="
+        isActive(f)
+          ? 'border-zinc-900 font-semibold text-zinc-900'
+          : 'border-zinc-300 font-medium text-zinc-700'
+      "
+      [attr.aria-pressed]="isActive(f)"
+      [attr.data-testid]="'filter-bar-' + f.key"
+      (click)="emit(f, isActive(f) ? (f.resetValue ?? null) : f.options[1].value)"
+    >
+      <!-- 小開關：開著時整顆填深、方塊滑到右邊（方角，跟 #3062 稿） -->
+      <span
+        class="relative h-4 w-7 shrink-0 border-[1.5px] border-solid"
+        [class]="isActive(f) ? 'border-zinc-900 bg-zinc-900' : 'border-zinc-400 bg-white'"
+        aria-hidden="true"
+        ><span
+          class="absolute top-0.5 size-2 transition-[left]"
+          [class]="isActive(f) ? 'left-3.5 bg-white' : 'left-0.5 bg-zinc-400'"
+        ></span></span
+      >{{ f.options[1].label }}
+    </button>
+  } @else {
+    <p-select
+      class="filter-bar__select tbar-control"
+      [class.filter-bar__select--active]="isActive(f)"
+      [class.filter-bar__select--long]="f.long"
+      [attr.title]="f.long && !isReset(f) ? valueText(f) : null"
+      [attr.data-testid]="'filter-bar-' + f.key"
+      [options]="f.options"
+      [ngModel]="f.value"
+      (ngModelChange)="emit(f, $event)"
+      optionLabel="label"
+      optionValue="value"
+      [filter]="!!f.long"
+      [ariaLabel]="f.label"
+      appendTo="body"
+      [panelStyleClass]="f.long ? 'filter-bar__panel filter-bar__panel--long' : 'filter-bar__panel'"
+    >
+      <ng-template #selectedItem>
+        <span class="flex min-w-0 items-baseline gap-1.5">
+          <small class="shrink-0 text-sm font-normal text-zinc-500">{{ f.label }}</small>
+          <b class="filter-bar__value truncate font-semibold">{{ valueText(f) }}</b>
+        </span>
+      </ng-template>
+    </p-select>
+  }
+</ng-template>
+
+<!-- 手機 sheet：方角、上緣線、安全區（全站 ≤860 的 p-dialog 已貼底；圓角由 .filter-bar__sheet 拿掉） -->
+<p-dialog
+  header="篩選"
+  styleClass="filter-bar__sheet [&_.p-dialog-close-button]:hidden"
+  [visible]="sheetOpen()"
+  (visibleChange)="sheetOpen.set($event)"
+  [modal]="true"
+  [dismissableMask]="true"
+  [draggable]="false"
+  [resizable]="false"
+  [blockScroll]="true"
+  appendTo="body"
+>
+  <ng-template #header let-labelId="ariaLabelledBy">
+    <div class="flex w-full items-center gap-2">
+      <h2 [id]="labelId" class="m-0 text-lg font-bold text-zinc-900">篩選</h2>
+      <button
+        type="button"
+        class="ml-auto min-h-11 cursor-pointer border-0 bg-transparent px-2 text-md font-semibold text-zinc-600 hover:text-zinc-900"
+        data-testid="filter-sheet-clear"
+        (click)="clearDraft()"
+      >
+        清除
+      </button>
+    </div>
+  </ng-template>
+  @if (sheetOpen()) {
+    <div class="flex flex-col gap-5">
+      @for (f of fields(); track f.key) {
+        <fieldset class="m-0 min-w-0 border-0 p-0" [attr.data-testid]="'filter-sheet-' + f.key">
+          <legend class="mb-2 p-0 text-sm font-semibold tracking-[0.08em] text-zinc-500">
+            {{ f.label }}
+          </legend>
+          @if (f.long && f.options.length > SHEET_SEARCH_MIN) {
+            <input
+              type="search"
+              class="mb-2 h-11 w-full rounded-sm border border-solid border-zinc-300 bg-white px-3 text-lg"
+              [attr.aria-label]="'找' + f.label"
+              [placeholder]="'找' + f.label"
+              [value]="sheetQuery()[f.key] ?? ''"
+              (input)="setQuery(f, $any($event.target).value)"
+            />
+          }
+          <div [class]="sheetLayout(f)">
+            @for (o of sheetOptions(f); track $index) {
+              <button
+                type="button"
+                class="filter-bar__option min-h-11 cursor-pointer rounded-sm border border-solid px-3 text-md"
+                [class.text-left]="!f.sheetGrid"
+                [class.text-center]="!!f.sheetGrid"
+                [class]="
+                  draft()[f.key] === o.value
+                    ? 'border-zinc-900 bg-zinc-900 font-semibold text-white'
+                    : 'border-zinc-200 bg-white text-zinc-900'
+                "
+                [attr.aria-pressed]="draft()[f.key] === o.value"
+                (click)="pick(f, o.value)"
+              >
+                {{ o.label }}
+              </button>
+            }
+          </div>
+        </fieldset>
+      }
+    </div>
+  }
+  <ng-template #footer>
+    <div class="flex w-full gap-2">
+      <button
+        type="button"
+        class="min-h-11 flex-1 cursor-pointer rounded-sm border-0 bg-zinc-100 px-4 text-md font-semibold text-zinc-900 hover:bg-zinc-200"
+        (click)="sheetOpen.set(false)"
+      >
+        取消
+      </button>
+      <button
+        type="button"
+        class="min-h-11 flex-1 cursor-pointer rounded-sm border-0 bg-accent-vivid px-4 text-md font-semibold text-zinc-900 hover:bg-accent-vivid-2"
+        data-testid="filter-sheet-apply"
+        (click)="apply()"
+      >
+        套用
+      </button>
+    </div>
+  </ng-template>
+</p-dialog>

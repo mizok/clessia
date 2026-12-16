@@ -88,7 +88,7 @@ describe('ClassRowComponent', () => {
   });
 
   it('選取狀態反映在 checkbox 上', async () => {
-    await setup(makeClass(), { selected: true });
+    await setup(makeClass(), { selectable: true, selected: true });
 
     expect(fixture.nativeElement.querySelector('input[type=checkbox]').checked).toBe(true);
   });
@@ -127,8 +127,8 @@ describe('ClassRowComponent', () => {
     });
 
     // 批次選取仍然靠整列 —— 這次只把名稱讓出去，不是把整列的點擊拿掉
-    it('點名稱以外的地方仍然是勾選', async () => {
-      await setup();
+    it('批次模式點名稱以外的地方仍然是勾選', async () => {
+      await setup(makeClass(), { selectable: true });
       const spy = vi.fn();
       fixture.componentInstance.toggleSelection.subscribe(spy);
 
@@ -169,10 +169,20 @@ describe('ClassRowComponent', () => {
     expect(row.classList.contains('grid')).toBe(true);
   });
 
-  // #3051：沒有批次模式，勾選框常駐
-  describe('常駐勾選框', () => {
-    it('一進來就有勾選框；點列的空白處發一次勾選', async () => {
+  // #3061：勾選框只在批次處理模式出現
+  describe('勾選框', () => {
+    it('平常沒有勾選框，點列也不發勾選', async () => {
       await setup(makeClass());
+      const spy = vi.fn();
+      fixture.componentInstance.toggleSelection.subscribe(spy);
+
+      expect(fixture.nativeElement.querySelector('input[type=checkbox]')).toBeNull();
+      fixture.nativeElement.querySelector('[data-part=schedules]').click();
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it('批次模式有勾選框；點列的空白處發一次勾選', async () => {
+      await setup(makeClass(), { selectable: true });
       const spy = vi.fn();
       fixture.componentInstance.toggleSelection.subscribe(spy);
 
@@ -182,7 +192,7 @@ describe('ClassRowComponent', () => {
     });
 
     it('點勾選框（含 44px 觸控區）只勾一次', async () => {
-      await setup(makeClass());
+      await setup(makeClass(), { selectable: true });
       const spy = vi.fn();
       fixture.componentInstance.toggleSelection.subscribe(spy);
 
@@ -191,7 +201,7 @@ describe('ClassRowComponent', () => {
     });
 
     it('勾選框跟著 selected 勾起來', async () => {
-      await setup(makeClass(), { selected: true });
+      await setup(makeClass(), { selectable: true, selected: true });
       expect(fixture.nativeElement.querySelector('input[type=checkbox]').checked).toBe(true);
     });
   });

@@ -308,8 +308,18 @@ describe('GET /api/scores/students —— 每生聚合（#1115）', () => {
         failing: true,
       },
       deltaVsPrev: 10,
+      latestAny: {
+        type: 'academy',
+        score: 45,
+        totalScore: 50,
+        examName: '小考',
+        examDate: '2026-09-10',
+        failing: true,
+      },
       // 缺考在 2026-09-01，只會越來越舊 → 恆 0（窗口本身在 scores-students-fields.spec 用假時鐘釘）
       recentAbsentCount: 0,
+      // #3063：45/50 低於及格線那場
+      failingCount: 1,
     });
     expect(body.data[1]).toMatchObject({
       academySum: null,
