@@ -170,7 +170,6 @@ describe('GET /api/scores/students?scope=all（#1314 G8）', () => {
     'courseId=00000000-0000-0000-0000-0000000000d1',
     'studentId=00000000-0000-0000-0000-0000000000e1',
     'type=academy',
-    'subjectId=00000000-0000-0000-0000-0000000000f1',
     'search=王',
   ])('scope=all 搭 %s → 400 SCOPE_ALL_PARAMS', async (extra) => {
     const { status, code } = await get(`?scope=all&${extra}`);

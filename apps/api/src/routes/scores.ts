@@ -950,6 +950,8 @@ const StudentAggregateSchema = z
     deltaVsPrev: z.number().nullable(),
     /** 近 30 天（台北日，依考試日）缺考次數，校內考＋段考。`absentCount` 是查詢範圍內全部 */
     recentAbsentCount: z.number().int(),
+    /** 查詢範圍內不及格的校內考場數（照各場及格線，同 `latest.failing`；#3063） */
+    failingCount: z.number().int(),
   })
   .openapi('ScoreStudentAggregate');
 
@@ -969,7 +971,7 @@ const studentAggregatesRoute = createRoute({
     query: z.object({
       /**
        * 全部學生（#1314 G8）：可見範圍同 `/students` 列表（分校範圍 ∩ `campusId`；老師只看任課學生）。
-       * 只准搭 `campusId`、期間（`dateFrom`／`dateTo`，#2079(c)）與分頁
+       * 只准搭 `campusId`、期間（`dateFrom`／`dateTo`，#2079(c)）、科目（`subjectId`，#3063）與分頁
        */
       scope: z.enum(['all']).optional(),
       /** 排序：預設依姓名；`grade`＝年級（P1→S3）再依姓名（#1314 G8，A6 依年級分章） */
@@ -1000,6 +1002,11 @@ const studentAggregatesRoute = createRoute({
               total: z.number().int().min(0),
               page: z.number().int().min(1),
               pageSize: z.number().int().min(1),
+              /**
+               * 每個年級（grade_level，沒有年級的鍵是 `none`）在查詢範圍內有幾場考試（校內考＋段考，
+               * 去重後的場次）；學生視角年級標題「本期 M 場考試」用（#3063）。不受 `search`、分頁影響
+               */
+              examCountByGrade: z.record(z.string(), z.number().int()),
             }),
           }),
         },
@@ -1024,12 +1031,12 @@ app.openapi(studentAggregatesRoute, async (c) => {
   const all = q.scope === 'all';
   if (all) {
     const extra = (
-      ['classId', 'courseId', 'studentId', 'type', 'subjectId', 'search'] as const
+      ['classId', 'courseId', 'studentId', 'type', 'search'] as const
     ).filter((key) => q[key] !== undefined);
     if (extra.length > 0) {
       return c.json(
         {
-          error: `scope=all 只能搭配 campusId、期間與分頁（多了 ${extra.join('、')}）`,
+          error: `scope=all 只能搭配 campusId、期間、科目與分頁（多了 ${extra.join('、')}）`,
           code: 'SCOPE_ALL_PARAMS',
         },
         400,
@@ -1054,7 +1061,7 @@ app.openapi(studentAggregatesRoute, async (c) => {
   if (scope === 'forbidden') {
     return c.json({ error: '權限不足', code: 'FORBIDDEN' }, 403);
   }
-  const empty = { data: [], meta: { total: 0, page, pageSize } };
+  const empty = { data: [], meta: { total: 0, page, pageSize, examCountByGrade: {} } };
   if (scopeIsEmpty(scope)) return c.json(empty, 200);
 
   const wantAcademy = !q.type || q.type === 'academy';
@@ -1150,6 +1157,7 @@ app.openapi(studentAggregatesRoute, async (c) => {
     grade: string | null;
     academyScored: Academy[];
     recentAbsentCount: number;
+    failingCount: number;
     academyPairs: Array<{ score: number; totalScore: number }>;
     schoolScores: number[];
     scoredCount: number;
@@ -1164,6 +1172,7 @@ app.openapi(studentAggregatesRoute, async (c) => {
       grade: (row.students?.grade as string | null) ?? null,
       academyScored: [],
       recentAbsentCount: 0,
+      failingCount: 0,
       academyPairs: [],
       schoolScores: [],
       scoredCount: 0,
@@ -1180,14 +1189,16 @@ app.openapi(studentAggregatesRoute, async (c) => {
     if (record.status === 'scored' && record.score !== null) {
       if (record.type === 'academy' && record.totalScore !== null) {
         acc.academyPairs.push({ score: Number(record.score), totalScore: record.totalScore });
-        acc.academyScored.push({
+        const scored = {
           id: record.id,
           score: Number(record.score),
           totalScore: record.totalScore,
           passScore: record.passScore ?? null,
           examName: record.examName,
           examDate: record.examDate,
-        });
+        };
+        acc.academyScored.push(scored);
+        if (isFailingScore(scored.score, scored)) acc.failingCount += 1;
       }
       if (record.type === 'school') acc.schoolScores.push(Number(record.score));
     }
@@ -1195,7 +1206,13 @@ app.openapi(studentAggregatesRoute, async (c) => {
       acc.latestExamDate = record.examDate;
     }
     byStudent.set(row.student_id, acc);
+    const gradeKey = acc.grade ?? 'none';
+    const exams = examsByGrade.get(gradeKey) ?? new Set<string>();
+    exams.add(`${record.type}:${record.examId}`);
+    examsByGrade.set(gradeKey, exams);
   };
+  /** 年級 → 範圍內的考試（`type:examId` 去重），給 meta.examCountByGrade */
+  const examsByGrade = new Map<string, Set<string>>();
   for (const row of academyRows) add(row, mapAcademyScoreRow(row));
   for (const row of schoolRows) {
     const record = mapSchoolScoreRow(row);
@@ -1235,6 +1252,7 @@ app.openapi(studentAggregatesRoute, async (c) => {
           : null,
         deltaVsPrev: latestPct !== null && prevPct !== null ? latestPct - prevPct : null,
         recentAbsentCount: acc.recentAbsentCount,
+        failingCount: acc.failingCount,
       };
     })
     .sort(
@@ -1246,7 +1264,14 @@ app.openapi(studentAggregatesRoute, async (c) => {
   return c.json(
     {
       data: rows.slice((page - 1) * pageSize, page * pageSize),
-      meta: { total: rows.length, page, pageSize },
+      meta: {
+        total: rows.length,
+        page,
+        pageSize,
+        examCountByGrade: Object.fromEntries(
+          [...examsByGrade].map(([grade, exams]) => [grade, exams.size]),
+        ),
+      },
     },
     200,
   );
@@ -1260,6 +1285,14 @@ const studentSummaryRoute = createRoute({
   request: {
     params: z.object({
       studentId: DbUuidSchema,
+    }),
+    /**
+     * 期間（#3063，學生視角展開的每科平均）：帶了任一端，各科平均就只算這段期間的考試
+     * （校內考與段考都依考試日，段考算期間內全部場次）；不帶＝原本的「最近段考之後」口徑
+     */
+    query: z.object({
+      dateFrom: z.string().date().optional(),
+      dateTo: z.string().date().optional(),
     }),
   },
   responses: {
@@ -1299,6 +1332,10 @@ app.openapi(studentSummaryRoute, async (c) => {
   const orgId = c.get('orgId');
   const supabase = c.get('supabase');
   const { studentId } = c.req.valid('param');
+  const { dateFrom, dateTo } = c.req.valid('query');
+  const ranged = dateFrom !== undefined || dateTo !== undefined;
+  const inRange = (date: string | null) =>
+    date !== null && (!dateFrom || date >= dateFrom) && (!dateTo || date <= dateTo);
 
   const readable = await readableScope(supabase, {
     orgId,
@@ -1408,6 +1445,7 @@ app.openapi(studentSummaryRoute, async (c) => {
   }, null);
 
   for (const row of schoolRows) {
+    if (ranged && !inRange(row.examDate)) continue;
     if (!summaryMap.has(row.subjectName)) {
       summaryMap.set(row.subjectName, {
         subjectName: row.subjectName,
@@ -1420,7 +1458,7 @@ app.openapi(studentSummaryRoute, async (c) => {
     bucket.totalRecords += 1;
     const key = `${row.academicYear}-${row.semester}-${row.examDate ?? ''}`;
     if (
-      key === latestSchoolExamKey &&
+      (ranged || key === latestSchoolExamKey) &&
       row.status !== 'absent' &&
       typeof row.score === 'number' &&
       Number.isFinite(row.score)
@@ -1437,8 +1475,8 @@ app.openapi(studentSummaryRoute, async (c) => {
       (Array.isArray(subject) ? subject[0]?.name : subject?.name) ??
       `科目-${exam?.subject_id ?? 'unknown'}`;
     const examDate = exam?.exam_date as string | null;
-    // 只取最近段考之後的成績；無段考紀錄則全部計入
-    if (cycleStartDate && (!examDate || examDate <= cycleStartDate)) {
+    // 帶了期間：只算期間內；沒帶：只取最近段考之後的成績，無段考紀錄則全部計入
+    if (ranged ? !inRange(examDate) : cycleStartDate && (!examDate || examDate <= cycleStartDate)) {
       continue;
     }
     if (!summaryMap.has(subjectName)) {
