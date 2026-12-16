@@ -1,28 +1,38 @@
 <!--
   A6 班級列（courses.html `.cls`，#991 courses C1）：勾選｜名稱＋標籤｜時段｜容量｜⋯。手機：名稱下面疊時段與容量。
-  點名稱＝進班級；點列的其他地方＝勾選（批次啟用／停用／刪除）。
+  點名稱＝進班級；批次處理模式下點列的其他地方＝勾選（批次啟用／停用／刪除，#3061）。
   `data-part` 是給 spec 的掛點（樣式改成 utility 之後，class 名不再穩定）。
 -->
 <!-- min-h-11 寫成靜態 class：A27 gate 掃不到動態綁定裡的字串 -->
-<div class="min-h-11" [class]="layout.row" [class.bg-accent-50]="selected()">
-  <!-- 勾選框常駐（#3051）：18px、淺灰 1.5px 框；label 撐出 44px 觸控區 -->
-  <label
-    data-part="select"
-    class="relative col-start-1 row-start-1 -mx-2 grid size-11 cursor-pointer place-items-center"
-  >
-    <input
-      type="checkbox"
-      data-part="select-class"
-      class="peer m-0 size-[18px] cursor-pointer appearance-none rounded-[3px] border-[1.5px] border-solid border-zinc-300 bg-white checked:border-zinc-900 checked:bg-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
-      [checked]="selected()"
-      [attr.aria-label]="'勾選 ' + cls().name"
-      (change)="toggleSelection.emit($any($event))"
-    />
-    <i
-      class="pi pi-check pointer-events-none absolute bg-zinc-900 text-[10px] text-white opacity-0 peer-checked:opacity-100"
-      aria-hidden="true"
-    ></i>
-  </label>
+<!-- 批次（#3061）：左內距 0 → 28＋欄距（12／20）過渡 150ms，勾選框絕對定位在空出來的那一條 -->
+<div
+  class="min-h-11"
+  [class]="layout.row"
+  [class.cursor-pointer]="selectable()"
+  [class.pl-10]="selectable()"
+  [class.wide:pl-12]="selectable()"
+  [class.bg-accent-50]="selected()"
+>
+  @if (selectable()) {
+    <!-- 18px、淺灰 1.5px 框；label 撐出 44px 觸控區（#3051）；top-3＝列的 py-3，對齊第一行（名稱 min-h-11） -->
+    <label
+      data-part="select"
+      class="absolute top-3 -left-2 grid size-11 cursor-pointer place-items-center"
+    >
+      <input
+        type="checkbox"
+        data-part="select-class"
+        class="peer m-0 size-[18px] cursor-pointer appearance-none rounded-[3px] border-[1.5px] border-solid border-zinc-300 bg-white checked:border-zinc-900 checked:bg-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+        [checked]="selected()"
+        [attr.aria-label]="'勾選 ' + cls().name"
+        (change)="toggleSelection.emit($any($event))"
+      />
+      <i
+        class="pi pi-check pointer-events-none absolute bg-zinc-900 text-[10px] text-white opacity-0 peer-checked:opacity-100"
+        aria-hidden="true"
+      ></i>
+    </label>
+  }
 
   <span [class]="layout.name">
     <button

@@ -232,9 +232,11 @@ export class CoursesPage implements OnInit {
 
   // ---- Selection ----
   /**
-   * 勾選常駐、沒有「批次模式」（#3051，擁有者 12-12）：勾了第一個班＝動作列浮上來，全部取消或按 ✕＝縮回。
-   * 換條件、換頁的重抓會清掉勾選（`loadCourses` 的 `!rows` 分支）。
+   * 批次處理模式（#3061，更正 #3051 的常駐勾選框）：工具列「批次處理」進入＝勾選框出現、動作列浮上來；
+   * 再按（變成「結束批次處理」）或動作列的 ✕／取消＝離開並清勾選。
+   * 換條件、換頁的重抓會清掉勾選但留在模式裡（`loadCourses` 的 `!rows` 分支）。
    */
+  protected readonly batchMode = signal(false);
   /**
    * 動作列放進 top layer（`popover="manual"`，同 toast）：手機要蓋過殼的底部導覽列，
    * 而頁面在 main 裡，z-index 怎麼調都壓不過 main 外面的 nav。
@@ -1087,7 +1089,13 @@ export class CoursesPage implements OnInit {
     });
   }
 
-  protected clearSelection(): void {
+  protected toggleBatchMode(): void {
+    if (this.batchMode()) this.exitBatchMode();
+    else this.batchMode.set(true);
+  }
+
+  protected exitBatchMode(): void {
+    this.batchMode.set(false);
     this.selectedClassIds.set(new Set());
   }
 

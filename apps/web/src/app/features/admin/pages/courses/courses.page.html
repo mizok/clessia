@@ -50,14 +50,14 @@
         </span>
       </label>
 
-      <!-- 動作列浮上來時藏掉手機托盤的「新增課程」（#3051，不然被動作列壓一半） -->
+      <!-- 批次處理時藏掉手機托盤的「新增課程」（#3051，不然被動作列壓一半） -->
       <app-page-actions
         class="wide:ml-auto data-batch:[&_.page-actions\_\_dock]:hidden"
-        [attr.data-batch]="selectedClassIds().size > 0 ? '' : null"
+        [attr.data-batch]="batchMode() ? '' : null"
         [primary]="canCreateCourse() ? primaryAction : null"
         (primaryClick)="openCreateCourseDialog()"
       >
-        <!-- A6 右群組：篩選｜（清除篩選）｜操作紀錄（時鐘）｜⋯（批次選取，桌機；手機放在課程列的「⋯」）｜新增課程 -->
+        <!-- A6 右群組：篩選｜操作紀錄（時鐘）｜批次處理（#3061）｜新增課程 -->
         <button
           type="button"
           class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
@@ -70,6 +70,17 @@
           {{ activeFilterCount() > 0 ? '篩選 · ' + activeFilterCount() : '篩選' }}
         </button>
         <app-audit-log-button (opened)="openAuditLog()" />
+        <!-- #3061：看得見的入口（不藏在「⋯」）；手機只留 icon，aria-label 帶全名 -->
+        <button
+          type="button"
+          data-part="batch-toggle"
+          class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 max-wide:tbar-control-square max-wide:px-0"
+          [attr.aria-label]="batchMode() ? '結束批次處理' : '批次處理'"
+          (click)="toggleBatchMode()"
+        >
+          <i class="pi pi-check-square text-sm" aria-hidden="true"></i
+          ><span class="max-wide:hidden">{{ batchMode() ? '結束批次處理' : '批次處理' }}</span>
+        </button>
       </app-page-actions>
     </div>
     <!-- 已套用的條件（#2206：只在手機），點 × 拿掉 -->
@@ -259,9 +270,15 @@
                     class="grid min-h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3 wide:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_56px_auto] wide:gap-x-6"
                   >
                     <div class="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
-                      <!-- 課程列勾選框＝這門課的班全選（#3051）；沒有班可勾就不出框，但留位置讓課名對齊 -->
-                      <span class="grid w-7 shrink-0 place-items-center">
-                        @if (group.classes.length > 0) {
+                      <!-- 課程列勾選框＝這門課的班全選（#3051）。只在批次處理出現（#3061）：寬 0 → 28 過渡 150ms，
+                           平常 -mr-2 抵掉 gap-2，不留空欄；批次時沒有班可勾就不出框，但留位置讓課名對齊 -->
+                      <span
+                        class="grid shrink-0 place-items-center transition-[width,margin] duration-150 motion-reduce:transition-none"
+                        [class.w-7]="batchMode()"
+                        [class.w-0]="!batchMode()"
+                        [class.-mr-2]="!batchMode()"
+                      >
+                        @if (batchMode() && group.classes.length > 0) {
                           @let sel = courseSelection(group);
                           <label
                             class="relative -mx-2 grid size-11 cursor-pointer place-items-center"
@@ -317,8 +334,11 @@
                         }
                       </button>
                     </div>
+                    <!-- 手機第二行對齊課名：批次 28＋8＋chevron 12＋8＝56，平常 20 -->
                     <span
-                      class="col-start-1 row-start-2 pl-14 text-md text-zinc-600 wide:col-start-2 wide:row-start-1 wide:pl-0"
+                      class="col-start-1 row-start-2 text-md text-zinc-600 transition-[padding] duration-150 motion-reduce:transition-none wide:col-start-2 wide:row-start-1 wide:pl-0"
+                      [class.pl-14]="batchMode()"
+                      [class.pl-5]="!batchMode()"
                     >
                       {{ group.course.subjectName }}
                       <!-- 手機（A6）：下面再疊「N 個班」與「狀態：啟用」兩行 -->
@@ -392,6 +412,7 @@
                       @for (cls of group.classes; track cls.id) {
                         <app-class-row
                           [cls]="cls"
+                          [selectable]="batchMode()"
                           [selected]="selectedClassIds().has(cls.id)"
                           [historical]="isHistorical(cls)"
                           [scheduleSummary]="getScheduleSummary(cls.schedules)"
@@ -449,11 +470,11 @@
 </div>
 
 <!--
-  動作列（#3051，擁有者 12-12）：勾了第一個班才浮上來。
+  動作列（#3051 樣式；#3061 按「批次處理」才浮上來，先寫「已選 0 個班」）。
   桌機：畫面底中央的墨色浮條（圓角 6、陰影）。手機：整寬貼底、蓋過底部導覽列，padding 含安全區；
   第一行「已選 N 個班 ＋ 全選 · 取消」，第二行三顆等寬。
 -->
-@if (selectedClassIds().size > 0) {
+@if (batchMode()) {
   <div
     #batchBar
     popover="manual"
@@ -483,7 +504,7 @@
           <button
             type="button"
             class="inline-flex h-11 cursor-pointer items-center border-0 bg-transparent px-1 text-md text-inherit"
-            (click)="clearSelection()"
+            (click)="exitBatchMode()"
           >
             取消
           </button>
@@ -508,7 +529,8 @@
         </button>
         <button
           type="button"
-          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-error-100 hover:bg-zinc-700"
+          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-zinc-800 px-3 text-md font-semibold whitespace-nowrap text-error-100 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-zinc-800"
+          [disabled]="selectedClassIds().size === 0"
           (click)="batchDelete()"
         >
           <i class="pi pi-trash text-sm" aria-hidden="true"></i>刪除
@@ -517,8 +539,8 @@
       <button
         type="button"
         class="hidden size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-400 hover:text-white wide:grid"
-        aria-label="取消勾選"
-        (click)="clearSelection()"
+        aria-label="結束批次處理"
+        (click)="exitBatchMode()"
       >
         <i class="pi pi-times text-sm" aria-hidden="true"></i>
       </button>

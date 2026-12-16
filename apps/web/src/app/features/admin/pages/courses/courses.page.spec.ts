@@ -409,11 +409,10 @@ describe('CoursesPage', () => {
     expect(openSpy).not.toHaveBeenCalled();
     expect(classesServiceMock.batchSetActive).toHaveBeenCalledWith(['class-1'], false);
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ summary: '已停用 1 個班' }));
-    // 做完：那班變停用、勾選清空、動作列收掉（#3056 二讀 K7／K8）
+    // 做完：那班變停用、勾選清空（#3056 二讀 K7／K8）
     fixture.detectChanges();
     expect(component['classes']().find((c) => c.id === 'class-1')!.isActive).toBe(false);
     expect(component['selectedClassIds']().size).toBe(0);
-    expect(fixture.nativeElement.querySelector('[aria-label="批次調整班級"]')).toBeNull();
   });
 
   it('filters teacher options by the topbar campus（#1138 H2，tabs 拿掉）', () => {
@@ -999,8 +998,8 @@ describe('CoursesPage', () => {
       ).toBe(true);
     });
 
-    // #3051：沒有批次模式，勾選框常駐；勾了第一個出動作列
-    describe('常駐勾選框與動作列（#3051）', () => {
+    // #3061（更正 #3051 的常駐勾選框）：工具列「批次處理」進入，勾選框與動作列才出現
+    describe('批次處理模式（#3061）', () => {
       const setClasses = (v: unknown[]) =>
         (component as unknown as { classes: { set: (v: unknown[]) => void } }).classes.set(v);
       const bar = () => el().querySelector('[aria-label="批次調整班級"]');
@@ -1014,33 +1013,79 @@ describe('CoursesPage', () => {
         e.click();
         fixture.detectChanges();
       };
+      const toggle = () =>
+        el().querySelector('app-page-actions [data-part="batch-toggle"]') as HTMLButtonElement;
+      const enter = () => click(toggle());
 
-      it('工具列沒有「⋯」，班級列一進來就有勾選框、沒有動作列', () => {
+      it('平常：工具列有「批次處理」、沒有「⋯」；沒有任何勾選框、沒有動作列', () => {
         setup();
         expect(el().querySelector('button[aria-label="更多動作"]')).toBeNull();
-        expect(classBox('a')).not.toBeNull();
+        expect(toggle().getAttribute('aria-label')).toBe('批次處理');
+        expect(norm(toggle())).toBe('批次處理');
+        expect(el().querySelectorAll('input[type="checkbox"]').length).toBe(0);
         expect(bar()).toBeNull();
       });
 
-      it('勾第一個班：動作列浮上來寫「已選 1 個班」；全部取消就縮回', () => {
+      it('平常點班級列不會勾起來', () => {
         setup();
+        click(el().querySelector('app-class-row [data-part="schedules"]') as HTMLElement);
+        expect(component['selectedClassIds']().size).toBe(0);
+      });
+
+      it('按「批次處理」：勾選框出現、動作列寫「已選 0 個班」、鈕變「結束批次處理」', () => {
+        setup();
+        enter();
+        expect(classBox('a')).not.toBeNull();
+        expect(courseBox('國一國文')).not.toBeNull();
+        expect(norm(bar())).toContain('已選 0 個班');
+        expect(toggle().getAttribute('aria-label')).toBe('結束批次處理');
+        expect(norm(toggle())).toBe('結束批次處理');
+
         click(classBox('a'));
         expect(norm(bar())).toContain('已選 1 個班');
         expect(norm(bar())).toContain('啟用');
         expect(norm(bar())).toContain('停用');
         expect(norm(bar())).toContain('刪除');
-
-        click(classBox('a'));
-        expect(bar()).toBeNull();
       });
 
-      it('勾了班：手機托盤（新增課程）藏起來，取消就回來', () => {
+      it('一個都沒勾：啟用／停用／刪除都不能按', () => {
+        setup();
+        enter();
+        const btns = [...bar()!.querySelectorAll('button')].filter((b) =>
+          ['啟用', '停用', '刪除'].includes(b.textContent!.trim()),
+        ) as HTMLButtonElement[];
+        expect(btns.length).toBe(3);
+        expect(btns.every((b) => b.disabled)).toBe(true);
+      });
+
+      it('按「結束批次處理」：勾選清掉、勾選框與動作列都收掉', () => {
+        setup();
+        enter();
+        click(classBox('a'));
+        click(toggle());
+        expect(component['selectedClassIds']().size).toBe(0);
+        expect(el().querySelectorAll('input[type="checkbox"]').length).toBe(0);
+        expect(bar()).toBeNull();
+        expect(toggle().getAttribute('aria-label')).toBe('批次處理');
+      });
+
+      it('動作列的 ✕ 也是離開：清勾選、收掉', () => {
+        setup();
+        enter();
+        click(classBox('a'));
+        click(bar()!.querySelector('button[aria-label="結束批次處理"]') as HTMLElement);
+        expect(component['selectedClassIds']().size).toBe(0);
+        expect(bar()).toBeNull();
+        expect(classBox('a')).toBeNull();
+      });
+
+      it('批次處理時手機托盤（新增課程）藏起來，離開就回來', () => {
         setup();
         const actions = () => el().querySelector('app-page-actions') as HTMLElement;
         expect(actions().hasAttribute('data-batch')).toBe(false);
-        click(classBox('a'));
+        enter();
         expect(actions().hasAttribute('data-batch')).toBe(true);
-        click(classBox('a'));
+        click(toggle());
         expect(actions().hasAttribute('data-batch')).toBe(false);
       });
 
@@ -1049,6 +1094,7 @@ describe('CoursesPage', () => {
         setup();
         setClasses([klass('a', 'c1'), klass('b', 'c1', { isActive: false })]);
         fixture.detectChanges();
+        enter();
         const btn = (label: string) =>
           [...bar()!.querySelectorAll('button')].find(
             (b) => b.textContent!.trim() === label,
@@ -1064,18 +1110,11 @@ describe('CoursesPage', () => {
         expect(btn('停用').disabled).toBe(true);
       });
 
-      it('動作列的 ✕ 清掉勾選、縮回', () => {
-        setup();
-        click(classBox('a'));
-        click(el().querySelector('button[aria-label="取消勾選"]') as HTMLElement);
-        expect(component['selectedClassIds']().size).toBe(0);
-        expect(bar()).toBeNull();
-      });
-
       it('課程列勾選框＝這門課的班全選；勾一部分是半選；沒有班的課程不出框', () => {
         setup();
         setClasses([klass('a', 'c1'), klass('b', 'c1')]);
         fixture.detectChanges();
+        enter();
         expect(courseBox('空課程')).toBeNull();
 
         click(classBox('a'));
@@ -1088,11 +1127,12 @@ describe('CoursesPage', () => {
         expect(norm(bar())).toContain('已選 2 個班');
 
         click(courseBox('國一國文')!);
-        expect(bar()).toBeNull();
+        expect(norm(bar())).toContain('已選 0 個班');
       });
 
-      it('換篩選條件：勾選清掉、動作列縮回', () => {
+      it('換篩選條件：勾選清掉、仍在批次處理', () => {
         setup();
+        enter();
         click(classBox('a'));
         coursesServiceMock.list.mockReturnValueOnce(
           of({
@@ -1107,7 +1147,7 @@ describe('CoursesPage', () => {
         if (vi.isFakeTimers()) vi.advanceTimersByTime(1000);
         fixture.detectChanges();
         expect(component['selectedClassIds']().size).toBe(0);
-        expect(bar()).toBeNull();
+        expect(norm(bar())).toContain('已選 0 個班');
       });
 
       it('課程「⋯」選單（手機、桌機）都沒有「批次處理」', () => {
