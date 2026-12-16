@@ -946,6 +946,20 @@ const StudentAggregateSchema = z
         failing: z.boolean(),
       })
       .nullable(),
+    /**
+     * 最近一場有分數的考試，校內考＋段考都算（#3063，學生視角「最近一次」）。
+     * 段考沒有總分 → `totalScore` null、`failing` 照 60 分判
+     */
+    latestAny: z
+      .object({
+        type: z.enum(['academy', 'school']),
+        score: z.number(),
+        totalScore: z.number().nullable(),
+        examName: z.string(),
+        examDate: z.string(),
+        failing: z.boolean(),
+      })
+      .nullable(),
     /** 最近一場減上一場（校內考），換算 100 分制的差；少於兩場 null */
     deltaVsPrev: z.number().nullable(),
     /** 近 30 天（台北日，依考試日）缺考次數，校內考＋段考。`absentCount` 是查詢範圍內全部 */
@@ -1156,6 +1170,8 @@ app.openapi(studentAggregatesRoute, async (c) => {
     studentName: string;
     grade: string | null;
     academyScored: Academy[];
+    /** 校內考＋段考有分數的每一場，給 latestAny */
+    anyScored: Array<Omit<Academy, 'totalScore'> & { type: 'academy' | 'school'; totalScore: number | null }>;
     recentAbsentCount: number;
     failingCount: number;
     academyPairs: Array<{ score: number; totalScore: number }>;
@@ -1171,6 +1187,7 @@ app.openapi(studentAggregatesRoute, async (c) => {
       studentName: (row.students?.name as string) ?? '',
       grade: (row.students?.grade as string | null) ?? null,
       academyScored: [],
+      anyScored: [],
       recentAbsentCount: 0,
       failingCount: 0,
       academyPairs: [],
@@ -1187,6 +1204,15 @@ app.openapi(studentAggregatesRoute, async (c) => {
     }
     if (record.status === 'makeup') acc.makeupCount += 1;
     if (record.status === 'scored' && record.score !== null) {
+      acc.anyScored.push({
+        type: record.type,
+        id: record.id,
+        score: Number(record.score),
+        totalScore: record.totalScore ?? null,
+        passScore: record.passScore ?? null,
+        examName: record.examName,
+        examDate: record.examDate,
+      });
       if (record.type === 'academy' && record.totalScore !== null) {
         acc.academyPairs.push({ score: Number(record.score), totalScore: record.totalScore });
         const scored = {
@@ -1224,9 +1250,10 @@ app.openapi(studentAggregatesRoute, async (c) => {
     .map(([studentId, acc]) => {
       const pairs = sumPairsOrNull(acc.academyPairs);
       // 考試日新到舊、同日 id 大者先（只為穩定）
-      const [latest, prev] = [...acc.academyScored].sort((a, b) =>
-        a.examDate === b.examDate ? (a.id < b.id ? 1 : -1) : a.examDate < b.examDate ? 1 : -1,
-      );
+      const newestFirst = (a: { examDate: string; id: string }, b: { examDate: string; id: string }) =>
+        a.examDate === b.examDate ? (a.id < b.id ? 1 : -1) : a.examDate < b.examDate ? 1 : -1;
+      const [latest, prev] = [...acc.academyScored].sort(newestFirst);
+      const [any] = [...acc.anyScored].sort(newestFirst);
       // 總分 ≤ 0 的那場算不出得分率 → delta 為 null（`scorePercent`）
       const latestPct = latest ? scorePercent(latest.score, latest.totalScore) : null;
       const prevPct = prev ? scorePercent(prev.score, prev.totalScore) : null;
@@ -1248,6 +1275,16 @@ app.openapi(studentAggregatesRoute, async (c) => {
               examName: latest.examName,
               examDate: latest.examDate,
               failing: isFailingScore(latest.score, latest),
+            }
+          : null,
+        latestAny: any
+          ? {
+              type: any.type,
+              score: any.score,
+              totalScore: any.totalScore,
+              examName: any.examName,
+              examDate: any.examDate,
+              failing: isFailingScore(any.score, any),
             }
           : null,
         deltaVsPrev: latestPct !== null && prevPct !== null ? latestPct - prevPct : null,
