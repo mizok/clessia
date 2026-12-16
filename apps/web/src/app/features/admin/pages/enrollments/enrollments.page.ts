@@ -305,6 +305,13 @@ export class EnrollmentsPage {
       value: this.month(),
       always: true,
       lead: true,
+      // 手機 sheet：14 個期間等寬三欄，「近 30 天」「不限期間」放最前兩格（計畫席 12-16）
+      sheetGrid: {
+        options: [
+          ...this.monthOptions().filter((o) => o.value === LAST_30 || o.value === ALL_MONTHS),
+          ...this.monthOptions().filter((o) => o.value !== LAST_30 && o.value !== ALL_MONTHS),
+        ],
+      },
     },
     { key: 'class', label: '開課班', options: this.classOptions(), value: this.classId(), long: true },
     { key: 'event', label: '事件', options: this.eventOptions, value: this.event() },

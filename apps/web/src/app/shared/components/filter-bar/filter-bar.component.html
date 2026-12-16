@@ -134,11 +134,13 @@
               (input)="setQuery(f, $any($event.target).value)"
             />
           }
-          <div [class]="f.long ? 'flex flex-col gap-1.5' : 'flex flex-wrap gap-1.5'">
+          <div [class]="sheetLayout(f)">
             @for (o of sheetOptions(f); track $index) {
               <button
                 type="button"
-                class="filter-bar__option min-h-11 cursor-pointer rounded-sm border border-solid px-3 text-left text-md"
+                class="filter-bar__option min-h-11 cursor-pointer rounded-sm border border-solid px-3 text-md"
+                [class.text-left]="!f.sheetGrid"
+                [class.text-center]="!!f.sheetGrid"
                 [class]="
                   draft()[f.key] === o.value
                     ? 'border-zinc-900 bg-zinc-900 font-semibold text-white'

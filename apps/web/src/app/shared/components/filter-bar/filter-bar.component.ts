@@ -28,6 +28,11 @@ export interface FilterBarField {
   readonly long?: boolean;
   /** 一直有值的（期間）：不算進「篩選 N」、不出 chip、「清除」不動它 */
   readonly always?: boolean;
+  /**
+   * 手機 sheet 用：選項多又長短不一（報名進出的 14 個期間）時排成等寬三欄，
+   * 並可換一個順序（常用的放最前）；不給就照 `options`、自由換行
+   */
+  readonly sheetGrid?: { readonly options: readonly FilterBarOption[] };
   /** 排在搜尋框前面（報名進出的期間，後面接一條分隔線） */
   readonly lead?: boolean;
 }
@@ -131,7 +136,13 @@ export class FilterBarComponent {
 
   protected sheetOptions(f: FilterBarField): readonly FilterBarOption[] {
     const q = (this.sheetQuery()[f.key] ?? '').trim();
-    return q ? f.options.filter((o) => o.value === resetOf(f) || o.label.includes(q)) : f.options;
+    const options = f.sheetGrid?.options ?? f.options;
+    return q ? options.filter((o) => o.value === resetOf(f) || o.label.includes(q)) : options;
+  }
+
+  protected sheetLayout(f: FilterBarField): string {
+    if (f.long) return 'flex flex-col gap-1.5';
+    return f.sheetGrid ? 'grid grid-cols-3 gap-1.5' : 'flex flex-wrap gap-1.5';
   }
 
   protected setQuery(f: FilterBarField, q: string): void {

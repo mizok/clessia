@@ -526,6 +526,17 @@ describe('EnrollmentsPage', () => {
         expect(listMock.mock.calls.at(-1)![0].status).toBe('withdrawal');
       });
 
+      it('手機 sheet 的期間：「近 30 天」「不限期間」排最前兩格，其餘月份照新到舊', async () => {
+        await setup();
+        q('filter-bar-toggle')!.click();
+        fixture.detectChanges();
+        const labels = [
+          ...document.querySelectorAll('[data-testid="filter-sheet-month"] button'),
+        ].map((b) => b.textContent!.trim());
+        expect(labels.slice(0, 3)).toEqual(['近 30 天', '不限期間', '2027 年 3 月']);
+        expect(labels).toHaveLength(14);
+      });
+
       it('手機「篩選」鈕寫生效數（期間不算）', async () => {
         await setup();
         expect(q('filter-bar-count')).toBeNull();

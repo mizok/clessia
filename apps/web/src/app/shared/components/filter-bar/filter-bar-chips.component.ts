@@ -12,7 +12,7 @@ import type { ActiveFilter } from '../active-filters/active-filters.component';
     @for (f of filters(); track f.key) {
       <button
         type="button"
-        class="filter-bar-chips__chip inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-sm border border-solid border-zinc-300 bg-white px-2 text-sm font-medium text-zinc-900 hover:border-zinc-400 wide:min-h-6"
+        class="filter-bar-chips__chip inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-sm border border-solid border-zinc-300 bg-white px-2 text-sm font-medium text-zinc-900 hover:border-zinc-400 wide:min-h-6"
         data-testid="filter-chip-remove"
         [attr.aria-label]="'移除篩選：' + f.label"
         (click)="removed.emit(f.key)"

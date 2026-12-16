@@ -143,6 +143,7 @@
       "apps/web/src/app/shared/components/dialog-frame",
       "apps/web/src/app/shared/components/dialog-steps",
       "apps/web/src/app/shared/components/empty-state",
+      "apps/web/src/app/shared/components/filter-bar",
       "apps/web/src/app/shared/components/filter-chip",
       "apps/web/src/app/shared/components/filter-panel",
       "apps/web/src/app/shared/components/filter-toggle",
