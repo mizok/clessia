@@ -964,7 +964,10 @@ const StudentAggregateSchema = z
     deltaVsPrev: z.number().nullable(),
     /** 近 30 天（台北日，依考試日）缺考次數，校內考＋段考。`absentCount` 是查詢範圍內全部 */
     recentAbsentCount: z.number().int(),
-    /** 查詢範圍內不及格的校內考場數（照各場及格線，同 `latest.failing`；#3063） */
+    /**
+     * 查詢範圍內不及格的場數，校內考＋段考（#3063）：校內考照各場及格線，段考照 60 分 ——
+     * 跟 `latestAny.failing` 同一把尺，列上紅字的那場一定算在裡面
+     */
     failingCount: z.number().int(),
   })
   .openapi('ScoreStudentAggregate');
@@ -1204,7 +1207,7 @@ app.openapi(studentAggregatesRoute, async (c) => {
     }
     if (record.status === 'makeup') acc.makeupCount += 1;
     if (record.status === 'scored' && record.score !== null) {
-      acc.anyScored.push({
+      const any = {
         type: record.type,
         id: record.id,
         score: Number(record.score),
@@ -1212,7 +1215,9 @@ app.openapi(studentAggregatesRoute, async (c) => {
         passScore: record.passScore ?? null,
         examName: record.examName,
         examDate: record.examDate,
-      });
+      };
+      acc.anyScored.push(any);
+      if (isFailingScore(any.score, any)) acc.failingCount += 1;
       if (record.type === 'academy' && record.totalScore !== null) {
         acc.academyPairs.push({ score: Number(record.score), totalScore: record.totalScore });
         const scored = {
@@ -1224,7 +1229,6 @@ app.openapi(studentAggregatesRoute, async (c) => {
           examDate: record.examDate,
         };
         acc.academyScored.push(scored);
-        if (isFailingScore(scored.score, scored)) acc.failingCount += 1;
       }
       if (record.type === 'school') acc.schoolScores.push(Number(record.score));
     }
