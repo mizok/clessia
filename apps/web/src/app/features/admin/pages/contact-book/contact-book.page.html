@@ -155,44 +155,54 @@
 
   <!-- ── 這段期間的聯絡簿：依日分段 ─────────────────────────────────── -->
   <section aria-labelledby="cb-list-h">
-    <div class="flex flex-wrap items-baseline gap-x-3 gap-y-2 border-b border-surface-border pb-3">
+    <!-- 標題行把期間與總數講掉（#3062 第 5 條），不另外一行 -->
+    <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-surface-border pb-3">
       <h2
         id="cb-list-h"
         class="m-0 text-2xl leading-tight font-bold tracking-[-0.025em] text-zinc-900 wide:text-3xl"
       >
         這段期間的聯絡簿
       </h2>
+      <p appTextSwap class="m-0 text-md text-zinc-600 tabular-nums" data-testid="summary">
+        {{ periodText() }}
+        @if (!loading() && !failed() && summary().total > 0) {
+          · 共 <strong class="text-zinc-900">{{ summary().total }}</strong> 則，<strong
+            class="text-zinc-900"
+            >{{ summary().unsigned }}</strong
+          >
+          則還沒簽收<!--
+          -->@if (hasFilters()) {<!--
+            -->，顯示 <strong class="text-zinc-900" data-testid="shown">{{
+              visibleEntries().length
+            }}</strong>
+            則
+          }
+        }
+      </p>
     </div>
 
     <div class="mt-4 flex flex-col gap-4">
-      <!-- 三個控制項同高、同一條中線、都不畫上方標籤（A6 `.cbtool`，#1877）；高度走 tbar-control：手機 44／桌機 40（#1903） -->
-      <div
-        class="flex flex-wrap items-center gap-2 rounded-lg bg-zinc-100 p-3 [&_.p-select]:tbar-control [&_.p-datepicker-input]:tbar-control [&_.p-datepicker-dropdown]:tbar-control"
-        role="search"
-        aria-label="篩選聯絡簿"
+      <!-- 工具列（#3062，共用 app-filter-bar）：搜尋、期間、「只看未簽收」三顆同高一列；手機搜尋＋「篩選 N」 -->
+      <app-filter-bar
+        class="p-3"
+        ariaLabel="篩選聯絡簿"
+        [fields]="filterFields()"
+        (changed)="onFilterChange($event)"
       >
-        <div class="clessia-filter-search w-full wide:w-auto wide:flex-[0_1_280px]">
+        <div filterBarSearch class="clessia-filter-search min-w-0">
           <app-student-autocomplete
             [value]="student()"
             (valueChange)="onStudentChange($event)"
             [suggestions]="studentSuggestions()"
             (queryChange)="onStudentQuery($event)"
-            placeholder="輸入學生姓名篩選"
+            placeholder="找學生"
             ariaLabel="篩選學生"
-          />
-        </div>
-        <div class="w-40 wide:w-48">
-          <app-select-field
-            label="期間"
-            [hideLabel]="true"
-            [options]="periodOptions"
-            [value]="periodPick()"
-            (valueChange)="onPeriodPick($event)"
           />
         </div>
         @if (periodPick() === customPeriod) {
           <p-datepicker
-            class="clessia-filter-control clessia-filter-control--date-range w-full wide:w-[300px]"
+            filterBarExtra
+            class="clessia-filter-control clessia-filter-control--date-range w-full wide:w-[300px] [&_.p-datepicker-dropdown]:tbar-control [&_.p-datepicker-input]:tbar-control"
             selectionMode="range"
             dateFormat="yy-mm-dd"
             [showIcon]="true"
@@ -203,41 +213,18 @@
             ariaLabel="日期區間"
           />
         }
-        <button
-          type="button"
-          class="tbar-control inline-flex items-center justify-center gap-1.5 rounded-md border border-solid bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 cursor-pointer hover:border-zinc-400 hover:bg-zinc-50"
-          [class.border-zinc-900]="unsignedOnly()"
-          [class.shadow-[inset_0_0_0_1px_var(--zinc-900)]]="unsignedOnly()"
-          [class.border-zinc-300]="!unsignedOnly()"
-          [attr.aria-pressed]="unsignedOnly()"
-          data-testid="unsigned-only"
-          (click)="toggleUnsignedOnly()"
-        >
-          只看未簽收
-        </button>
         @if (hasFilters()) {
-          <p-button
-            label="清除篩選"
-            [text]="true"
-            size="small"
-            severity="secondary"
-            (onClick)="clearFilters()"
-          />
+          <button
+            filterBarAction
+            type="button"
+            class="tbar-control inline-flex cursor-pointer items-center border-0 bg-transparent px-2 text-md font-semibold text-zinc-700 hover:text-zinc-900"
+            data-testid="clear-filters"
+            (click)="clearFilters()"
+          >
+            清除篩選
+          </button>
         }
-      </div>
-
-      @if (!loading() && !failed() && summary().total > 0) {
-        <p appTextSwap class="m-0 text-md text-zinc-700 tabular-nums" data-testid="summary">
-          這段期間共 <strong class="text-zinc-900">{{ summary().total }}</strong> 則，
-          <strong class="text-zinc-900">{{ summary().unsigned }}</strong>
-          則家長還沒簽收。
-          @if (hasFilters()) {
-            顯示
-            <strong class="text-zinc-900" data-testid="shown">{{ visibleEntries().length }}</strong>
-            則。
-          }
-        </p>
-      }
+      </app-filter-bar>
 
       <app-reload-veil [loading]="loading()">
         <app-skeleton reloadSkeleton label="聯絡簿載入中" [count]="5" />

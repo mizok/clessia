@@ -431,40 +431,34 @@ describe('ContactBookPage', () => {
       expect(contactBook.missing).toHaveBeenCalledWith('2027-03-06', 'campus-1');
     });
 
-    // #1877：跟同列的搜尋框、期間下拉同高；#1903 起高度走全站的 tbar-control（手機 44／桌機 40）。按下照 A6 `.toggle` 多一圈內框線
-    it('「只看未簽收」是白框鈕：aria-pressed 跟狀態、邊框黑／灰、文字不變、高度走 tbar-control', async () => {
+    // #3062：「只看未簽收」是共用工具列的開關鈕 —— aria-pressed 跟狀態、文字不變
+    it('「只看未簽收」開關鈕：aria-pressed 跟狀態走，文字不變', async () => {
       await boot({});
-      const btn = q('unsigned-only');
+      const btn = q('filter-bar-unsigned');
       expect(btn.tagName).toBe('BUTTON');
       expect(btn.getAttribute('aria-pressed')).toBe('false');
-      expect([...btn.classList]).toEqual(
-        expect.arrayContaining(['bg-white', 'border-zinc-300', 'tbar-control']),
-      );
-      expect(btn.className).not.toMatch(/wide:h-/);
       btn.click();
       fixture.detectChanges();
       expect(btn.getAttribute('aria-pressed')).toBe('true');
-      expect(btn.classList).toContain('border-zinc-900');
-      expect(btn.classList).toContain('shadow-[inset_0_0_0_1px_var(--zinc-900)]');
-      expect(btn.classList).not.toContain('border-zinc-300');
+      expect(component['unsignedOnly']()).toBe(true);
       expect(btn.textContent!.trim()).toBe('只看未簽收');
-      expect(fixture.nativeElement.querySelector('app-filter-chip')).toBeNull();
     });
 
-    // #1877：兩個區塊用同一套規則 —— 控制項同一條中線、下拉不畫上方標籤（讀屏名稱還在）
-    it('篩選列與「還沒寫的」標題列：items-center、兩個下拉 hideLabel', async () => {
+    // #3062：搜尋、期間、開關在同一條工具列；期間下拉寫「期間 最近 7 天」；「還沒寫的」的日期下拉照舊 hideLabel
+    it('工具列：搜尋、期間、只看未簽收同一列；標題行寫期間', async () => {
       await boot({});
       const el = fixture.nativeElement as HTMLElement;
       const bar = el.querySelector('[role="search"][aria-label="篩選聯絡簿"]')!;
-      expect(bar.classList).toContain('items-center');
-      // 高度：搜尋框由 .clessia-filter-search 讀 --tbar-control；下拉、日期由列上的 descendant 規則（#1903）
-      expect(bar.className).toContain('[&_.p-select]:tbar-control');
-      const head = el.querySelector('#cb-missing-h')!.parentElement!;
-      expect(head.classList).toContain('items-center');
+      expect(bar.querySelector('app-student-autocomplete')).not.toBeNull();
+      expect(bar.contains(q('filter-bar-unsigned'))).toBe(true);
+      expect(
+        q('filter-bar-period').querySelector('.p-select-label')!.textContent!.replace(/\s+/g, ''),
+      ).toBe('期間最近7天');
+      expect(q('summary').textContent!.trim()).toMatch(/^最近 7 天/);
       const labels = [...el.querySelectorAll('app-select-field')].map(
         (f) => f.querySelector('span[id^="select-field-"]') as HTMLElement,
       );
-      expect(labels.map((l) => l.textContent!.trim())).toEqual(['缺漏名單的日期', '期間']);
+      expect(labels.map((l) => l.textContent!.trim())).toEqual(['缺漏名單的日期']);
       for (const l of labels) expect(l.classList).toContain('sr-only');
     });
   });
@@ -628,6 +622,10 @@ describe('ContactBookPage', () => {
         new Set(['contact-book-days']),
       );
       expect(el().querySelector('[data-testid="shown"]')?.textContent).toBe('2');
+      // #3062：期間與總數在標題行講掉
+      expect(
+        el().querySelector('[data-testid="summary"]')!.textContent!.replace(/\s+/g, ' ').trim(),
+      ).toBe('最近 7 天 · 共 3 則，2 則還沒簽收，顯示 2 則');
     });
 
     // #2080-1（A6 `.ent__who small`）：學生名下一行班名；跨班時第一個＋「＋N」，滑過看得到全部
@@ -766,6 +764,12 @@ describe('ContactBookPage', () => {
       expect(contactBook.list).toHaveBeenCalledWith(
         expect.objectContaining({ from: '2027-01-01', to: '2027-01-31' }),
       );
+      // 摘要的期間寫實際日期，不寫「自訂區間」（#3062 二讀 C2）
+      fixture.detectChanges();
+      const summaryText = (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="summary"]')!
+        .textContent!.trim();
+      expect(summaryText.startsWith('1/1–1/31')).toBe(true);
 
       component['onPeriodPick']('7');
       fixture.detectChanges();

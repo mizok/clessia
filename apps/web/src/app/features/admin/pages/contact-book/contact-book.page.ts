@@ -46,6 +46,11 @@ import {
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import {
+  FilterBarComponent,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
 
 const DEFAULT_RANGE_DAYS = 7;
 
@@ -78,6 +83,7 @@ const DEFAULT_RANGE_DAYS = 7;
     StudentAutocompleteComponent,
     SelectFieldComponent,
     PageOpenComponent,
+    FilterBarComponent,
   ],
   providers: [DialogService],
   templateUrl: './contact-book.page.html',
@@ -318,9 +324,29 @@ export class ContactBookPage {
 
   protected readonly otherDay = OTHER_DAY;
   protected readonly customPeriod = CUSTOM_PERIOD;
-  protected readonly periodOptions = PERIOD_OPTIONS;
   /** 期間下拉選中值：天數字串，或 `CUSTOM_PERIOD`（此時顯示日期範圍選擇器） */
   protected readonly periodPick = signal<string>(String(DEFAULT_RANGE_DAYS));
+  /** 工具列（#3062，共用 app-filter-bar）：期間下拉＋「只看未簽收」開關鈕；搜尋框投影進去 */
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'period',
+      label: '期間',
+      options: PERIOD_OPTIONS,
+      value: this.periodPick(),
+      always: true,
+    },
+    {
+      key: 'unsigned',
+      label: '簽收',
+      kind: 'switch',
+      options: [
+        { label: '全部', value: false },
+        { label: '只看未簽收', value: true },
+      ],
+      value: this.unsignedOnly(),
+      resetValue: false,
+    },
+  ]);
 
   /**
    * 從缺漏名單補寫一則。學生與日期都是清單給的 —— 不需要選擇器，
@@ -414,6 +440,19 @@ export class ContactBookPage {
         next: (res) => this.studentSuggestions.set(res.data),
         error: () => this.studentSuggestions.set([]),
       });
+  }
+
+  protected onFilterChange({ key, value }: FilterBarChange): void {
+    if (key === 'period') this.onPeriodPick(value as string);
+    else if (key === 'unsigned') this.toggleUnsignedOnly();
+  }
+
+  /** 標題行的期間：「最近 7 天」；自訂區間寫日期「3/1–3/15」 */
+  protected periodText(): string {
+    const pick = this.periodPick();
+    if (pick !== CUSTOM_PERIOD) return PERIOD_OPTIONS.find((o) => o.value === pick)?.label ?? '';
+    const [from, to] = this.dateRange ?? [];
+    return from && to ? `${format(from, 'M/d')}–${format(to, 'M/d')}` : '自訂區間';
   }
 
   /** 未簽收是**前端篩**，資料沒變，不必重打 API */

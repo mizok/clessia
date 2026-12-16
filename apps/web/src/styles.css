@@ -329,6 +329,53 @@
   .clessia-filter-bar .p-button-label {
     font-size: var(--text-md);
   }
+  /* 共用篩選工具列 app-filter-bar（#3062）。樣式大多寫在模板（Tailwind）；這裡只放蓋 PrimeNG 內部
+     與掛在 body 的浮層。桌機（寬螢幕＋滑鼠）控制項 38 高（擁有者 12-16 裁定），觸控照 --tbar-control 44 */
+  @media (width >= 861px) and (pointer: fine) {
+    .filter-bar {
+      --tbar-control: 38px;
+    }
+  }
+  .filter-bar__select.p-select {
+    align-items: center;
+    border-color: var(--zinc-300);
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+  }
+  .filter-bar__select .p-select-label {
+    padding-block: 0;
+    padding-inline: var(--space-3) var(--space-1);
+    font-size: var(--text-md);
+    color: var(--zinc-900);
+  }
+  .filter-bar__select .p-select-dropdown {
+    width: 2rem;
+  }
+  .filter-bar__select--active.p-select {
+    border-color: var(--zinc-900);
+  }
+  .filter-bar__select--active .filter-bar__value {
+    color: var(--accent-700);
+  }
+  /* 開課班（班名長）：鈕 180–260、超長省略號（title 給全名）；面板跟鈕脫鉤，至少 320 讓班名一行寫完 */
+  .filter-bar__select--long.p-select {
+    min-width: 180px;
+    max-width: 260px;
+  }
+  .filter-bar__panel {
+    border-radius: var(--radius-sm);
+  }
+  .filter-bar__panel--long {
+    min-width: 320px !important;
+  }
+  .filter-bar__panel--long .p-select-option-label {
+    white-space: nowrap;
+  }
+  /* 手機 sheet：方角＋上緣線（12-12 裁定：單邊 border 的貼底元素不加圓角）。全站 ≤860 p-dialog 給的上兩角圓要蓋掉 */
+  .p-dialog.filter-bar__sheet {
+    border-radius: 0 !important;
+    border-top: 1px solid var(--zinc-200);
+  }
   .clessia-filter-control {
     min-width: 160px;
   }
