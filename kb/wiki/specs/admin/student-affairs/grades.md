@@ -3,7 +3,7 @@ title: 成績查閱
 summary: 查詢所有學生成績。
 category: spec
 status: active
-updated: 2026-11-02
+updated: 2026-12-16
 tags: [specs, admin, student-affairs, grades]
 ---
 
@@ -61,8 +61,15 @@ tags: [specs, admin, student-affairs, grades]
   計分／缺考／補考筆數、最新考試日），依姓名筆畫排序。**必帶 `classId`／`courseId`／`studentId` 其一**
   （否則 400 `SCOPE_REQUIRED`）；符合的成績超過一次撈得完的量（1000）時回 400 `TOO_MANY_ROWS`，
   不回被截斷的數字。
-- **`scope=all`**（#1314 G8）：全部學生、分頁撈齊；只准搭 `campusId`、期間（`dateFrom`／`dateTo`，#2079(c)）與分頁。
+- **`scope=all`**（#1314 G8）：全部學生、分頁撈齊；只准搭 `campusId`、期間（`dateFrom`／`dateTo`，#2079(c)）、
+  科目（`subjectId`，#3063）與分頁。
   期間兩條路都套：校內考在查詢裡篩 `academy_exams.exam_date`，段考撈回來後依 `examDate`（沒填考試日退回建立日）篩。
+- **學生視角要的欄位**（#3063）：每列 `failingCount`＝範圍內不及格的場數，校內考照各場及格線、段考照 60 分（剛好及格線、缺考不算，
+  同 `latestAny.failing`）；`latestAny`＝最近一場有分數的考試，校內考＋段考都算（段考 `totalScore` null、照 60 分判；
+  `latest` 仍只算校內考）；`meta.examCountByGrade`＝每個年級範圍內去重後的考試場數（校內考＋段考，沒年級的鍵 `none`），
+  不受分頁影響，給年級標題「本期 M 場考試」。
+- **學生摘要** `GET /api/scores/student/{id}/summary` 可帶 `dateFrom`／`dateTo`（#3063）：帶了就各科平均只算期間內
+  （校內考與段考都依考試日，段考算期間內全部場次），期間內沒考的科目不出現；不帶照舊「最近段考之後」的口徑。
 - **學生視角的期間**（#2079(c)，A6 grades-student）：近 1 個月／近 3 個月（**預設**）／近半年／全部，
   天數照稿（30／92／183），送 `dateFrom`＝今天（台北）往前 N 天、不送 `dateTo`。列上的最近一次、比上一次、
   平均、**缺考次數都只算這段期間**（缺考看 `absentCount`，不看固定 30 天的 `recentAbsentCount`）；
