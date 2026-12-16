@@ -17,7 +17,6 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { endOfMonth, format, parseISO, startOfMonth, subDays, subMonths } from 'date-fns';
 import { MessageService, type MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
-import { SelectModule } from 'primeng/select';
 
 import { Subject, catchError, debounceTime, map, of, skip, switchMap } from 'rxjs';
 import { ClassesService, type Class } from '@core/classes.service';
@@ -57,6 +56,13 @@ import { EnrollmentBillingDialogComponent } from '../courses/class-detail/enroll
 import { DirectEnrollDialogComponent } from './direct-enroll-dialog.component';
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
+import {
+  FilterBarComponent,
+  filterBarChips,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
+import { FilterBarChipsComponent } from '@shared/components/filter-bar/filter-bar-chips.component';
 
 const PAGE_SIZE = LIST_PAGE_SIZE;
 const MONTHS_BACK = 12;
@@ -98,8 +104,9 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
     DatePipe,
     FormsModule,
     RouterLink,
-    SelectModule,
     PopupMenuComponent,
+    FilterBarComponent,
+    FilterBarChipsComponent,
     DirectEnrollDialogComponent,
   ],
   providers: [DialogService],
@@ -204,7 +211,6 @@ export class EnrollmentsPage {
   protected readonly enrollClassOptions = computed(() =>
     this.classOptions().flatMap((o) => (o.value ? [{ label: o.label, value: o.value }] : [])),
   );
-  protected readonly filtersOpen = signal(false);
   private readonly campusId = this.campusCtx.id;
 
   /** 月份選項也從台北的今天往回推 —— 裝置日期在跨月那幾小時會差一個月 */
@@ -290,18 +296,29 @@ export class EnrollmentsPage {
   protected readonly hasPeriod = computed(() => this.month() !== ALL_MONTHS);
   protected readonly totalPages = computed(() => Math.max(1, Math.ceil(this.total() / PAGE_SIZE)));
 
-  /** 「篩選」鈕上的摘要：開了哪些（期間不算，它在工具列上看得到） */
-  protected readonly filterSummary = computed(() => {
-    const parts: string[] = [];
-    if (this.feeTemplateId()) parts.push(this.feeTemplateName() ?? '指定費用方案');
-    const classId = this.classId();
-    if (classId)
-      parts.push(this.classOptions().find((o) => o.value === classId)?.label ?? '指定班級');
-    const event = this.event();
-    if (event) parts.push(EVENT_LABELS[event]);
-    const status = this.status();
-    if (status) parts.push(ENROLLMENT_STATUS_LABELS[status]);
-    return parts.length > 0 ? parts.join(' · ') : '全部';
+  /** 工具列的欄位（#3062）：只換殼，值仍是這頁的 signal，改了走原本的 onXxxChange */
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'month',
+      label: '期間',
+      options: this.monthOptions(),
+      value: this.month(),
+      always: true,
+      lead: true,
+    },
+    { key: 'class', label: '開課班', options: this.classOptions(), value: this.classId(), long: true },
+    { key: 'event', label: '事件', options: this.eventOptions, value: this.event() },
+    { key: 'status', label: '狀態', options: this.statusOptions, value: this.status() },
+  ]);
+  /** 總數行後面的 chip：工具列欄位＋從費用方案頁帶來的 feeTemplateId（網址參數，沒有欄位） */
+  protected readonly filterChips = computed(() => {
+    const chips = filterBarChips(this.filterFields());
+    if (this.feeTemplateId())
+      chips.unshift({
+        key: 'feeTemplate',
+        label: `費用方案：${this.feeTemplateName() ?? '指定費用方案'}`,
+      });
+    return chips;
   });
   protected readonly hasFilter = computed(
     () =>
@@ -440,17 +457,33 @@ export class EnrollmentsPage {
     this.resetToFirstPage();
   }
 
+  protected onFilterChange({ key, value }: FilterBarChange): void {
+    if (key === 'month') this.onMonthChange(value as string);
+    else if (key === 'class') this.onClassChange(value as string | null);
+    else if (key === 'event') this.onEventChange(value as EnrollmentEventKind | null);
+    else if (key === 'status') this.onStatusChange(value as EnrollmentStatus | null);
+  }
+
+  protected onChipRemoved(key: string): void {
+    if (key !== 'feeTemplate') return this.onFilterChange({ key, value: null });
+    this.clearFeeTemplate();
+    this.resetToFirstPage();
+  }
+
+  private clearFeeTemplate(): void {
+    if (!this.feeTemplateId()) return;
+    this.feeTemplateId.set(null);
+    // 網址上的也拿掉，重新整理才不會又篩回去
+    this.router.navigate([], { queryParams: { feeTemplateId: null }, replaceUrl: true });
+  }
+
   protected clearFilters(): void {
     this.studentValue.set(null);
     this.studentId.set(null);
     this.studentName.set(null);
     this.studentName$.next(null);
     this.classId.set(null);
-    if (this.feeTemplateId()) {
-      this.feeTemplateId.set(null);
-      // 網址上的也拿掉，重新整理才不會又篩回去
-      this.router.navigate([], { queryParams: { feeTemplateId: null }, replaceUrl: true });
-    }
+    this.clearFeeTemplate();
     this.event.set(null);
     this.status.set(null);
     this.resetToFirstPage();

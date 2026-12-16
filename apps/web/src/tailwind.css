@@ -102,6 +102,7 @@
 @source './app/features/parent/pages/notifications';
 @source './app/shared/components/checkin-station';
 @source './app/shared/components/filter-chip';
+@source './app/shared/components/filter-bar';
 @source './app/shared/components/collapsible';
 @source './app/shared/components/todo-banner';
 @source './app/shared/components/ime-filter-input';

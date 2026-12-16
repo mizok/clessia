@@ -99,6 +99,12 @@ describe('EnrollmentsPage', () => {
     ),
   ];
 
+  /** 總數行後面的生效篩選 chip（#3062），讀畫面上的字 */
+  const chipLabels = () => {
+    fixture.detectChanges();
+    return qa('filter-chip-remove').map((b) => b.textContent!.trim());
+  };
+
   async function setup(
     data: Enrollment[] = [enrollment()],
     total = data.length,
@@ -477,52 +483,59 @@ describe('EnrollmentsPage', () => {
       ]);
     });
 
-    describe('篩選條（A6 `.ff`）：桌機常開、手機收成「篩選　全部 ∨」', () => {
+    describe('工具列（#3062，共用 app-filter-bar）', () => {
       const root = () => fixture.nativeElement as HTMLElement;
-      const fold = () => q('filter-fold') as HTMLButtonElement;
-      const panel = () => root().querySelector('#enrollments-filters') as HTMLElement;
+      const bar = () => root().querySelector('[role="search"][aria-label="篩選報名紀錄"]')!;
 
-      it('四欄都在 DOM（學生、開課班、事件、狀態），沒有共用的「篩選」鈕，也沒有分校欄', async () => {
+      it('一條灰帶：期間、學生、開課班、事件、狀態都在裡面；沒有分校欄', async () => {
         await setup();
-        expect(q('student-filter')).not.toBeNull();
-        const labels = [...panel().querySelectorAll('label')].map((l) =>
-          l.textContent!.replace(/\s+/g, ''),
-        );
-        expect(labels.map((t) => t.replace(/全部.*$/, ''))).toEqual(['開課班', '事件', '狀態']);
-        expect(root().querySelector('app-filter-toggle')).toBeNull();
+        expect(bar().contains(q('student-filter'))).toBe(true);
+        for (const key of ['month', 'class', 'event', 'status'])
+          expect(bar().querySelector(`[data-testid="filter-bar-${key}"]`)).not.toBeNull();
         expect(root().textContent).not.toContain('分校範圍');
       });
 
-      it('桌機面板用 wide:grid 蓋掉 hidden（永遠看得到）；摺疊列只在手機（wide:hidden）', async () => {
+      it('下拉鈕寫「標籤＋值」：沒篩寫全部，期間寫目前期間', async () => {
         await setup();
-        expect(panel().classList.contains('wide:grid')).toBe(true);
-        expect(fold().classList.contains('wide:hidden')).toBe(true);
-      });
-
-      it('手機：預設收起；點摺疊列展開、再點收起，aria-expanded 跟著走', async () => {
-        await setup();
-        expect(fold().getAttribute('aria-expanded')).toBe('false');
-        expect(fold().getAttribute('aria-controls')).toBe('enrollments-filters');
-        expect(panel().classList.contains('hidden')).toBe(true);
-
-        fold().click();
+        const text = (key: string) =>
+          q(`filter-bar-${key}`)!.querySelector('.p-select-label')!.textContent!.replace(/\s+/g, '');
+        // ngModel 寫進 p-select 要等一拍
+        await fixture.whenStable();
         fixture.detectChanges();
-        expect(fold().getAttribute('aria-expanded')).toBe('true');
-        expect(panel().classList.contains('hidden')).toBe(false);
-
-        fold().click();
-        fixture.detectChanges();
-        expect(fold().getAttribute('aria-expanded')).toBe('false');
-        expect(panel().classList.contains('hidden')).toBe(true);
-      });
-
-      it('摺疊列右邊寫目前的篩選（沒有「全部」，有就寫那幾項）', async () => {
-        await setup();
-        expect(q('filter-fold-meta')!.textContent!.trim()).toBe('全部');
+        expect(text('month')).toBe('期間近30天');
+        expect(text('class')).toBe('開課班全部');
+        expect(text('event')).toBe('事件全部');
 
         component['onEventChange']('left');
         fixture.detectChanges();
-        expect(q('filter-fold-meta')!.textContent!.trim()).toBe('退班');
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(text('event')).toBe('事件退班');
+      });
+
+      it('總數行的 chip 寫全名，按 ✕ 只清那一個並重查', async () => {
+        await setup();
+        component['onClassChange']('class-2');
+        component['onStatusChange']('withdrawal');
+        expect(chipLabels()).toEqual(['開課班：國三英文 B', '狀態：退班']);
+
+        listMock.mockClear();
+        qa('filter-chip-remove')[0].click();
+        expect(chipLabels()).toEqual(['狀態：退班']);
+        expect(listMock.mock.calls.at(-1)![0].classId).toBeUndefined();
+        expect(listMock.mock.calls.at(-1)![0].status).toBe('withdrawal');
+      });
+
+      it('手機「篩選」鈕寫生效數（期間不算）', async () => {
+        await setup();
+        expect(q('filter-bar-count')).toBeNull();
+        component['onMonthChange']('2026-08');
+        fixture.detectChanges();
+        expect(q('filter-bar-count')).toBeNull();
+        component['onEventChange']('left');
+        component['onStatusChange']('void');
+        fixture.detectChanges();
+        expect(q('filter-bar-count')!.textContent!.trim()).toBe('2');
       });
     });
 
@@ -627,7 +640,7 @@ describe('EnrollmentsPage', () => {
       component['onClassChange']('class-2');
 
       expect(listMock.mock.calls[0][0].classId).toBe('class-2');
-      expect(component['filterSummary']()).toBe('國三英文 B');
+      expect(chipLabels()).toEqual(['開課班：國三英文 B']);
     });
 
     it('班級清單讀不到只是少一個選項，列表照常', async () => {
@@ -795,7 +808,7 @@ describe('EnrollmentsPage', () => {
 
       expect(listMock.mock.calls[0][0].event).toBe('left');
       expect(hero()).toBe('近30天新報名0筆，退班2筆。');
-      expect(component['filterSummary']()).toBe('退班');
+      expect(chipLabels()).toEqual(['事件：退班']);
       expect(component['hasFilter']()).toBe(true);
 
       listMock.mockClear();
@@ -890,7 +903,7 @@ describe('EnrollmentsPage', () => {
       expect(params.feeTemplateId).toBe('ft-1');
       expect(params.from).toBeUndefined();
       expect(countsMock.mock.calls.at(-1)![0].feeTemplateId).toBe('ft-1');
-      expect(component['filterSummary']()).toBe('國中月繳');
+      expect(chipLabels()).toEqual(['費用方案：國中月繳']);
     });
 
     it('清除篩選：方案也拿掉，網址上的參數一起清', async () => {
