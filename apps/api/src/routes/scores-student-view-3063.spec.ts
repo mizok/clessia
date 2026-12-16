@@ -194,8 +194,18 @@ describe('GET /scores/students?scope=all —— subjectId（#3063）', () => {
 });
 
 describe('GET /scores/student/{id}/summary —— dateFrom／dateTo（#3063）', () => {
+  // 摘要另加兩場數學段考：3/03 的 61（三月內）、2/15 的 50（三月外）—— 只有一場段考時
+  // 「期間內全算」跟「只認最近一場」算出來一樣，驗不出差別
+  const SUMMARY_TABLES = {
+    ...TABLES,
+    school_scores: [
+      ...TABLES.school_scores,
+      school('d3', 'x2', S1, 61, '2027-03-03'),
+      school('d4', 'x3', S1, 50, '2027-02-15'),
+    ],
+  };
   const subjects = async (query = '') => {
-    const res = await app().request(`/student/${S1}/summary${query}`);
+    const res = await app(SUMMARY_TABLES).request(`/student/${S1}/summary${query}`);
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       data: {
@@ -209,10 +219,22 @@ describe('GET /scores/student/{id}/summary —— dateFrom／dateTo（#3063）',
     return Object.fromEntries(body.data.subjects.map((s) => [s.subjectName, s]));
   };
 
-  it('帶期間：各科只算期間內的考試（2 月那場不進數學）；段考算期間內的', async () => {
+  it('帶期間：各科只算期間內的考試（2 月那場不進數學）；段考算期間內全部場次（81、61 → 71，2 月的 50 不算）', async () => {
     const bySubject = await subjects(`?${MARCH.slice(1)}`);
-    expect(bySubject['數學']).toMatchObject({ academySum: 126, schoolAvg: 81 });
+    expect(bySubject['數學']).toMatchObject({ academySum: 126, schoolAvg: 71 });
     expect(bySubject['英文']).toMatchObject({ academySum: 59 });
+  });
+
+  it('起迄含當天：dateFrom＝dateTo＝3/10 → 只有 3/10 那場校內考（52）', async () => {
+    const bySubject = await subjects('?dateFrom=2027-03-10&dateTo=2027-03-10');
+    expect(Object.keys(bySubject)).toEqual(['數學']);
+    expect(bySubject['數學']).toMatchObject({ academySum: 52, schoolAvg: null });
+  });
+
+  it('只帶 dateTo 也算有期間：2/28 以前 → 校內考 40、段考 50', async () => {
+    const bySubject = await subjects('?dateTo=2027-02-28');
+    expect(Object.keys(bySubject)).toEqual(['數學']);
+    expect(bySubject['數學']).toMatchObject({ academySum: 40, schoolAvg: 50 });
   });
 
   it('期間外沒有任何考試的科目不出現', async () => {
