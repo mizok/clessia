@@ -110,47 +110,7 @@
       />
     </div>
 
-    <div class="col-span-full min-w-0">
-      <span class="mb-1 block text-md font-semibold text-zinc-700" id="course-status">狀態</span>
-      <!-- A6 .fdlg__seg／.fdlg__opt：radio 包成框，選中的框加深 -->
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="course-status">
-        @for (opt of statusOptions; track opt.label) {
-          <label
-            class="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 font-semibold text-zinc-900 has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset max-wide:h-11"
-          >
-            <input
-              type="radio"
-              name="course-status"
-              class="m-0 accent-zinc-900"
-              [checked]="formData().isActive === opt.value"
-              [disabled]="loading()"
-              (change)="onStatusChange(opt.value)"
-            />{{ opt.label }}
-          </label>
-        }
-      </div>
-      @if (isEditing()) {
-        <p class="m-0 mt-1 text-sm text-zinc-600">
-          停用後不會刪除課程資料，也無法新增未來課程排程。
-        </p>
-      }
-    </div>
-
-    <!-- 稿沒有（舊有新無 R2）：把開著的課停用時，選要不要順便停課未來的課堂 -->
-    @if (shouldShowDeactivateMode()) {
-      <div class="col-span-full min-w-0">
-        <app-select-field
-          label="停用模式"
-          labelSize="md"
-          [options]="deactivateModeOptions"
-          [value]="formData().deactivateMode"
-          (valueChange)="updateForm('deactivateMode', $event ?? 'keep_sessions')"
-        />
-        <p class="m-0 mt-1 text-sm text-warning-600">
-          選擇「停用並停課未來課堂」會將該課程所有未來、尚未開始的已排課堂改為停課，歷史課堂保留。
-        </p>
-      </div>
-    }
+    <!-- 狀態不在表單裡（#3060）：停用／啟用只走列上「⋯」，新增一律啟用 -->
   </form>
 
   <!-- A6 `.fdlg__foot`：必填沒填不鎖死送出鈕，左邊寫還差什麼（#723） -->

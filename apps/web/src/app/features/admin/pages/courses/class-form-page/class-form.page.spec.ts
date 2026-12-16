@@ -206,7 +206,6 @@ describe('ClassFormPage（#2396 L4 手機整頁）', () => {
       name: 'A 班',
       maxStudents: 12,
       nextClassId: null,
-      isActive: true,
       startDate: null,
       endDate: null,
       gradeLevels: [],

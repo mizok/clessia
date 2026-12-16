@@ -261,26 +261,7 @@
       </button>
     </div>
 
-    <!-- A6 `.fdlg__seg`／`.fdlg__opt`：狀態 radio，選中的框加深 -->
-    <div class="col-span-full min-w-0">
-      <p class="mt-0 mb-1 block text-md font-semibold text-zinc-700" id="class-status">狀態</p>
-      <div class="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="class-status">
-        @for (opt of statusOptions; track opt.label) {
-          <label
-            class="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 font-semibold text-zinc-900 has-checked:border-zinc-900 has-checked:ring-1 has-checked:ring-zinc-900 has-checked:ring-inset max-wide:h-11"
-          >
-            <input
-              type="radio"
-              name="class-status"
-              class="m-0 accent-zinc-900"
-              [checked]="formData().isActive === opt.value"
-              [disabled]="loading()"
-              (change)="updateForm('isActive', opt.value)"
-            />{{ opt.label }}
-          </label>
-        }
-      </div>
-    </div>
+    <!-- 狀態不在表單裡（#3060）：停用只走列上「⋯」（停用對話框），新增一律開班 -->
 
     <!-- 稿沒畫的欄位（舊有新無 R2）收在同一個整列區塊：頂層欄位外框的結構跟稿一樣 -->
     <div class="col-span-full grid grid-cols-2 gap-x-3 gap-y-4 max-wide:grid-cols-1">

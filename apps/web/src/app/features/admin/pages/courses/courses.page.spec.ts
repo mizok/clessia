@@ -12,6 +12,7 @@ import { DialogService } from 'primeng/dynamicdialog';
 
 import { CoursesFilterStateService } from './courses-filter-state.service';
 import { CoursesPage } from './courses.page';
+import { DeactivateCourseDialogComponent } from './deactivate-course-dialog/deactivate-course-dialog.component';
 import { CampusContextService } from '@core/campus-context.service';
 import { CoursesService } from '@core/courses.service';
 import { ClassesService, type Class } from '@core/classes.service';
@@ -2001,24 +2002,27 @@ describe('CoursesPage', () => {
       expect(labels).not.toContain('新增班');
     });
 
-    it('F3 停用有開班中班的課：先確認，句子寫明開著的班照常上課', () => {
+    // #3060：停用課程只走「⋯」，開停用對話框（停用模式從編輯表單搬來）；啟用直接做
+    it('⋯ 停用課程：開停用對話框、帶開班中的班數，還沒打 API', () => {
       page()['classes'].set([klass('a', 'c1'), klass('b', 'c1', { isActive: false })]);
-      const confirm = vi.spyOn(page() as any, 'openConfirmDialog').mockImplementation(() => {});
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue({ onClose: of(true) } as any);
       coursesServiceMock.update.mockClear();
       page()['toggleCourseActive'](course('c1'));
       expect(coursesServiceMock.update).not.toHaveBeenCalled();
-      expect(confirm.mock.calls[0][0]).toBe('停用「c1」');
-      expect((confirm.mock.calls[0][1] as any).message).toBe(
-        '這門課還有 1 個班開班中。停用課程不會停掉這些班：它們照常上課、照常算需介入，只是這門課不能再開新班。',
+      expect(open.mock.calls[0][0]).toBe(DeactivateCourseDialogComponent);
+      expect((open.mock.calls[0][1] as any).data).toEqual(
+        expect.objectContaining({ openCount: 1, course: expect.objectContaining({ id: 'c1' }) }),
       );
     });
 
-    it('F3 沒有開班中的班、或啟用：直接做', () => {
+    it('⋯ 啟用課程：不開對話框，直接打 isActive: true', () => {
+      const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
       coursesServiceMock.update.mockClear();
-      page()['toggleCourseActive'](course('c1'));
       page()['toggleCourseActive'](course('c2', { isActive: false }));
+      expect(open).not.toHaveBeenCalled();
       expect((coursesServiceMock.update.mock.calls as unknown[][]).map((c) => c[1])).toEqual([
-        { isActive: false },
         { isActive: true },
       ]);
     });

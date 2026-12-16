@@ -158,16 +158,17 @@ describe('ClassFormDialogComponent', () => {
       expect(why()).toBe('人數上限要大於 0');
     });
 
-    it('選「停用」、填了日期：建班帶 isActive: false 與 yyyy-MM-dd 字串', () => {
+    // #3060：狀態不在表單裡（停用只走列上「⋯」的停用對話框）；建班不帶 isActive
+    it('沒有狀態控制項；填了日期：建班不帶 isActive，日期是 yyyy-MM-dd 字串', () => {
       (component as any).updateForm('name', 'A 班');
       fixture.detectChanges();
-      const off = [...el().querySelectorAll<HTMLInputElement>('input[name="class-status"]')][1];
-      off.click();
+      expect(el().querySelector('input[name="class-status"]')).toBeNull();
+      expect(el().querySelector('#class-status')).toBeNull();
       (component as any).onStartDateChange('2099-01-05');
       fixture.detectChanges();
       submit().click();
       const input = (classesServiceMock.create as any).mock.calls[0][0];
-      expect(input.isActive).toBe(false);
+      expect(input).not.toHaveProperty('isActive');
       expect(input.startDate).toBe('2099-01-05');
       expect(input.endDate).toBeNull();
     });
