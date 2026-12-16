@@ -74,6 +74,73 @@ import { HeightFollowDirective } from '@shared/directives/height-follow.directiv
 import { PeriodTimelineComponent } from './period-timeline/period-timeline.component';
 import { StatusPillComponent } from '../../../../shared/components/status/status-pill/status-pill.component';
 
+/**
+ * 三種繳費制說明的三張卡（#3064，擁有者 12-16）：同一個例子（小明 9/15 報名、讀到 1 月底）套三張。
+ * 時間軸是純靜態示意：`at`／`from`／`to` 是沿軸的百分比；`half`＝折算那張（半色）。
+ */
+interface GuideMark {
+  readonly at: number;
+  readonly half?: boolean;
+}
+interface GuideCard {
+  readonly key: string;
+  readonly title: string;
+  readonly glyph: string;
+  readonly rule: string;
+  readonly bills: readonly GuideMark[];
+  readonly span?: { readonly from: number; readonly to: number };
+  readonly labels: readonly { readonly at: number; readonly text: string }[];
+  readonly total: string;
+  readonly example: string;
+}
+const BILLING_GUIDE: readonly GuideCard[] = [
+  {
+    key: 'monthly',
+    title: '月繳',
+    glyph: '月',
+    rule: '每個月一張。報名時開第一張（加入的那個月按剩下的部分折算），之後每月在帳單頁按「開 12 月的帳單」。',
+    bills: [{ at: 10, half: true }, { at: 30 }, { at: 50 }, { at: 70 }, { at: 90 }],
+    labels: [
+      { at: 10, text: '9 月' },
+      { at: 30, text: '10' },
+      { at: 50, text: '11' },
+      { at: 70, text: '12' },
+      { at: 90, text: '1 月' },
+    ],
+    total: '共 5 張',
+    example: '9 月那張折算，10、11、12、1 月各一張。',
+  },
+  {
+    key: 'period',
+    title: '期繳',
+    glyph: '期',
+    rule: '每一期一張。期由「收費期間」分頁的期制決定；報名時開當期那張（按剩下的部分折算），下一期在帳單頁按「開〔期名〕的帳單」。',
+    bills: [{ at: 16, half: true }],
+    span: { from: 4, to: 96 },
+    labels: [
+      { at: 16, text: '9/15 報名' },
+      { at: 66, text: '上學期 9/1–1/31' },
+    ],
+    total: '共 1 張',
+    example: '報名時開上學期那張（折算）。',
+  },
+  {
+    key: 'session',
+    title: '堂數制',
+    glyph: '堂',
+    rule: '買一包堂數開一張，不跟月份或期走。報名時開，上完要續買時再開下一張。',
+    bills: [{ at: 14 }, { at: 66 }],
+    span: { from: 14, to: 66 },
+    labels: [
+      { at: 14, text: '報名' },
+      { at: 40, text: '20 堂' },
+      { at: 70, text: '上完・續買' },
+    ],
+    total: '共 2 張',
+    example: '報名時 1 張；20 堂上完續買再 1 張。',
+  },
+];
+
 /** 說明區收合狀態（易用性第 2 線②）：存每台瀏覽器，讀寫包 try/catch（同 campus-context） */
 const GUIDE_KEY = 'clessia.feeTemplates.guideCollapsed';
 
@@ -134,6 +201,7 @@ export class FeeTemplatesComponent implements OnInit {
   }
 
   /** 三種繳費制的說明區：預設打開，收合後記住（易用性第 2 線②） */
+  protected readonly billingGuide = BILLING_GUIDE;
   protected readonly guideOpen = signal(readGuideCollapsed() !== '1');
   protected onGuideToggle(event: Event): void {
     const open = (event.target as HTMLDetailsElement).open;

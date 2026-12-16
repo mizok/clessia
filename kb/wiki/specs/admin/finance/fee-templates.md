@@ -3,7 +3,7 @@ title: 費用方案管理
 summary: 價目表是 org 層的定價（三種計費模式、只給定價不給折扣、停用不刪除），與機構自訂的收費期間同頁兩個分頁管理（上方三種繳費制說明、收費期間時間軸）。折扣引擎與班級層級生效期間已於 2026-08-29 訪談否定。
 category: spec
 status: active
-updated: 2026-12-10
+updated: 2026-12-16
 tags: [specs, admin, finance, fee-templates, billing-periods]
 ---
 
@@ -33,9 +33,11 @@ tags: [specs, admin, finance, fee-templates, billing-periods]
 ## 版面：說明區＋兩個分頁（易用性第 2 線②，擁有者 12-10）
 
 - **最上方三種繳費制說明**（原生 `<details>`，預設打開；收合狀態記在這台瀏覽器
-  `localStorage['clessia.feeTemplates.guideCollapsed']`）：標題「三種繳費制，帳單各怎麼開」；
-  月繳／期繳／堂數制各一句（何時開、幾張），下面一個例子「小明 9/15 報名，讀到 1 月底」——
-  月繳 5 張、期繳 1 張、堂數制報名時 1 張＋上完續買再 1 張。逐字見元件。
+  `localStorage['clessia.feeTemplates.guideCollapsed']`）：標題「三種繳費制，帳單各怎麼開 · 例：小明 9/15 報名，讀到 1 月底」。
+  展開是**三張並排的卡**（#3064，擁有者 12-16；手機直排）：月繳／期繳／堂數制各一張，每張標題、一句規則、一條時間軸、
+  一句「共 N 張」的例子（月繳 5 張、期繳 1 張、堂數制報名時 1 張＋上完續買再 1 張）。
+  時間軸是靜態示意（`BILLING_GUIDE` 常數）：橘方塊＝開一張帳單、半色＝折算那張、淡橘帶＝一張帳單涵蓋的範圍、灰軸線；
+  讀屏不讀時間軸（`aria-hidden`），讀卡底那句例子。卡片方角 4px、1px zinc-200 線、無陰影。逐字見元件。
 - **價目表｜收費期間兩個分頁**（`p-tabs` 只用分頁列，兩區都留在 DOM 用 `hidden` 切，切換不重抓）。
   `?tab=periods` 直連收費期間分頁（`PERIODS_TAB_URL`），點分頁用 `replaceUrl` 改網址。
   搜尋與「顯示停用方案」只管價目表，收費期間分頁不畫（搜尋框保留位置不讓工具列跳）。
