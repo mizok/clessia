@@ -84,7 +84,7 @@
     <ul class="m-0 mt-2 mb-1 grid list-none grid-cols-1 gap-3 p-0 wide:grid-cols-3">
       @for (card of billingGuide; track card.key) {
         <li
-          class="flex min-w-0 flex-col rounded-sm border border-solid border-zinc-200 bg-white px-4 py-3.5"
+          class="row-span-4 grid min-w-0 grid-rows-subgrid gap-y-0 rounded-sm border border-solid border-zinc-200 bg-white px-4 py-3.5"
           data-part="guide-card"
         >
           <h3 class="m-0 flex items-center gap-2 text-base font-bold text-zinc-900">
@@ -95,8 +95,8 @@
             ><span data-part="guide-title">{{ card.title }}</span>
           </h3>
           <p class="m-0 mt-1 text-md text-zinc-700" data-part="guide-rule">{{ card.rule }}</p>
-          <!-- mt-auto：規則句長短不同，時間軸三張對齊在卡底 -->
-          <div class="mt-auto pt-3" aria-hidden="true">
+          <!-- 卡是 subgrid 四列（標題／規則／時間軸／例子）：規則句、例子句長短不同，時間軸與「共 N 張」仍三張對齊同一條線 -->
+          <div class="pt-3" aria-hidden="true">
             <div class="relative mb-2 h-10">
               <span class="absolute inset-x-0 top-[18px] h-px bg-zinc-300"></span>
               @if (card.span; as span) {
