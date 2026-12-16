@@ -143,7 +143,7 @@ async function aggregates(query: string) {
 const MARCH = '&dateFrom=2027-03-01&dateTo=2027-03-31';
 
 describe('GET /scores/students?scope=all —— failingCount（#3063）', () => {
-  it('期間內低於各場及格線的校內考場數；剛好及格線、缺考不算', async () => {
+  it('期間內不及格的場數：校內考照各場及格線；剛好及格線、缺考不算', async () => {
     const { rows } = await aggregates(MARCH);
     expect(rows[S1]!['failingCount']).toBe(2); // e1、e3；2 月的 e0 在期間外
     expect(rows[S2]!['failingCount']).toBe(0);
@@ -153,6 +153,21 @@ describe('GET /scores/students?scope=all —— failingCount（#3063）', () => 
   it('不帶期間：範圍內全部（含 2 月那場）', async () => {
     const { rows } = await aggregates('');
     expect(rows[S1]!['failingCount']).toBe(3);
+  });
+
+  it('段考也算，照 60 分（段考沒有總分與及格線）：59 算、60 不算', async () => {
+    const tables = {
+      ...TABLES,
+      school_scores: [
+        school('d1', 'x1', S1, 59, '2027-03-08'),
+        school('d2', 'x1', S2, 60, '2027-03-08'),
+      ],
+    };
+    const res = await app(tables).request(`/students?scope=all${MARCH}`);
+    const body = (await res.json()) as { data: Array<Record<string, any>> };
+    const rows = Object.fromEntries(body.data.map((r) => [r['studentId'], r]));
+    expect(rows[S1]!['failingCount']).toBe(3); // e1、e3＋段考 59
+    expect(rows[S2]!['failingCount']).toBe(0);
   });
 });
 

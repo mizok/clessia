@@ -64,8 +64,8 @@ tags: [specs, admin, student-affairs, grades]
 - **`scope=all`**（#1314 G8）：全部學生、分頁撈齊；只准搭 `campusId`、期間（`dateFrom`／`dateTo`，#2079(c)）、
   科目（`subjectId`，#3063）與分頁。
   期間兩條路都套：校內考在查詢裡篩 `academy_exams.exam_date`，段考撈回來後依 `examDate`（沒填考試日退回建立日）篩。
-- **學生視角要的欄位**（#3063）：每列 `failingCount`＝範圍內低於各場及格線的校內考場數（剛好及格線、缺考不算，
-  同 `latest.failing`）；`latestAny`＝最近一場有分數的考試，校內考＋段考都算（段考 `totalScore` null、照 60 分判；
+- **學生視角要的欄位**（#3063）：每列 `failingCount`＝範圍內不及格的場數，校內考照各場及格線、段考照 60 分（剛好及格線、缺考不算，
+  同 `latestAny.failing`）；`latestAny`＝最近一場有分數的考試，校內考＋段考都算（段考 `totalScore` null、照 60 分判；
   `latest` 仍只算校內考）；`meta.examCountByGrade`＝每個年級範圍內去重後的考試場數（校內考＋段考，沒年級的鍵 `none`），
   不受分頁影響，給年級標題「本期 M 場考試」。
 - **學生摘要** `GET /api/scores/student/{id}/summary` 可帶 `dateFrom`／`dateTo`（#3063）：帶了就各科平均只算期間內
