@@ -211,3 +211,35 @@ describe('GET /scores/student/{id}/summary —— dateFrom／dateTo（#3063）',
     expect(bySubject['數學']).toMatchObject({ academySum: 52, schoolAvg: 81 });
   });
 });
+
+describe('GET /scores/students?scope=all —— latestAny（#3063）', () => {
+  it('校內考比較新 → 取校內考，帶總分與及格判斷', async () => {
+    const { rows } = await aggregates(MARCH);
+    expect(rows[S1]!['latestAny']).toEqual({
+      type: 'academy',
+      score: 52,
+      totalScore: 100,
+      examName: '考試 e1',
+      examDate: '2027-03-10',
+      failing: true,
+    });
+  });
+
+  it('只有段考（或段考比較新）→ 取段考：總分 null、照 60 分判；latest（只算校內考）仍是 null', async () => {
+    const { rows } = await aggregates('&dateFrom=2027-03-08&dateTo=2027-03-09');
+    expect(rows[S2]!['latest']).toBeNull();
+    expect(rows[S2]!['latestAny']).toEqual({
+      type: 'school',
+      score: 77,
+      totalScore: null,
+      examName: '段考',
+      examDate: '2027-03-08',
+      failing: false,
+    });
+  });
+
+  it('缺考不算「最近一次」：期間內只有缺考 → null', async () => {
+    const { rows } = await aggregates('&dateFrom=2027-03-05&dateTo=2027-03-05');
+    expect(rows[S2]!['latestAny']).toBeNull();
+  });
+});
