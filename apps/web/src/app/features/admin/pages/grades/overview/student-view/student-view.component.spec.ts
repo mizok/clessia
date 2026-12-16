@@ -3,12 +3,12 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { DialogService } from 'primeng/dynamicdialog';
 import { MessageService } from 'primeng/api';
 import { vi } from 'vitest';
 
 import { CampusContextService } from '@core/campus-context.service';
-import { SystemClockService, addDaysToDateString } from '@core/system-clock.service';
+import { signal } from '@angular/core';
+import { SystemClockService } from '@core/system-clock.service';
 
 import { StudentViewComponent } from './student-view.component';
 
@@ -16,8 +16,6 @@ describe('StudentViewComponent', () => {
   let fixture: ComponentFixture<StudentViewComponent>;
   let component: StudentViewComponent;
   let http: HttpTestingController;
-
-  const openMock = vi.fn();
 
   beforeEach(async () => {
     // 頂欄分校記在 localStorage —— 不清的話上一條選的分校會漏到下一條
@@ -30,20 +28,15 @@ describe('StudentViewComponent', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
-        { provide: DialogService, useValue: { open: openMock } },
+        // 釘在上學期中（12-16）：本學期 2026-08-01～2027-01-31、上學期 2026-02-01～07-31
+        { provide: SystemClockService, useValue: { todayTaipei: signal('2026-12-16') } },
       ],
     })
-      .overrideComponent(StudentViewComponent, {
-        set: {
-          providers: [{ provide: DialogService, useValue: { open: openMock } }],
-        },
-      })
       .compileComponents();
 
     http = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(StudentViewComponent);
     component = fixture.componentInstance;
-    openMock.mockReset();
   });
 
   afterEach(() => {
@@ -92,7 +85,7 @@ describe('StudentViewComponent', () => {
   it('超過一頁：精簡版分頁器寫每頁人數，下一頁換頁', () => {
     const students = Array.from(
       { length: (component as any).pageSize + 5 },
-      (_, i) => ({ id: `s${i}`, name: `s${i}`, grade: 'J1', school: null }) as never,
+      (_, i) => ({ id: `s${i}`, name: `s${i}`, grade: 'J1', school: null, classNames: [] }) as never,
     );
     fixture.detectChanges(); // 第一次 render 會觸發載入（loadingList=true），之後再塞資料
     (component as any).rawStudents.set(students);
@@ -140,9 +133,10 @@ describe('StudentViewComponent', () => {
       expect(el.querySelector('#sv-export')?.hasAttribute('popover')).toBe(true);
     });
 
-    it('照目前的篩選：帶畫面上的學生（學校篩過的）與頂欄分校；面板寫的人數一致', () => {
+    it('照目前的篩選：帶畫面上的學生（科目篩過的）與頂欄分校；面板寫的人數一致', () => {
       TestBed.inject(CampusContextService).select('campus-9');
-      (component as any).schoolIdFilter.set('sch-a');
+      (component as any).subjectFilter.set('sub-math');
+      (component as any).aggregates.set(new Map([['s1', {}]]));
       expect((component as any).totalStudents()).toBe(1);
 
       (component as any).exportScores(panel);
@@ -200,29 +194,19 @@ describe('StudentViewComponent', () => {
     expect(host.textContent).not.toContain('請嘗試調整篩選條件');
   });
 
-  it('loads students on init with active filter by default', () => {
+  it('進場只看在學學生；摘要帶本學期起迄（固定校曆 8/1–1/31）', () => {
     fixture.detectChanges();
 
     const studentsReq = http.expectOne((req) => req.url.includes('/api/students'));
     expect(studentsReq.request.params.get('isActive')).toBe('true');
-    studentsReq.flush({
-      data: [],
-      meta: { total: 0, page: 1, pageSize: 100, totalPages: 1 },
-    });
-
-    const schoolsReq = http.expectOne((req) => req.url.includes('/api/schools'));
-    schoolsReq.flush({ data: [], meta: { total: 0 } });
-
-    const campusReq = http.expectOne((req) => req.url.includes('/api/campuses'));
-    campusReq.flush({
-      data: [],
-      meta: { total: 0, page: 1, pageSize: 20, totalPages: 1 },
-    });
+    studentsReq.flush({ data: [], meta: { total: 0, page: 1, pageSize: 100, totalPages: 1 } });
     // 成績摘要回來之前名單還在載入（列上的數字要一起出現，不先畫「—」再跳）
     expect((component as any).loadingList()).toBe(true);
-    http
-      .expectOne((req) => req.url.endsWith('/api/scores/students'))
-      .flush({ data: [], meta: { total: 0, page: 1, pageSize: 200 } });
+    const agg = http.expectOne((req) => req.url.endsWith('/api/scores/students'));
+    expect(agg.request.params.get('scope')).toBe('all');
+    expect(agg.request.params.get('dateFrom')).toBe('2026-08-01');
+    expect(agg.request.params.get('dateTo')).toBe('2027-01-31');
+    agg.flush({ data: [], meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} } });
 
     expect((component as any).loadingList()).toBe(false);
   });
@@ -245,220 +229,348 @@ describe('StudentViewComponent', () => {
     );
   });
 
-  it('opens score detail dialog when selecting student', () => {
-    const student = { id: 's1', name: '王小明', grade: 'J1' } as any;
-
-    (component as any).selectStudent(student);
-
-    expect(openMock).toHaveBeenCalledTimes(1);
-    const [, config] = openMock.mock.calls[0] as [unknown, any];
-    expect(config.data.student.id).toBe('s1');
-  });
-
-  it('列上的成績摘要（#1314 G8）：撈齊 scope=all 的每頁，依學生配到列上', () => {
-    fixture.detectChanges();
+  /** 學生名單＋摘要（第 1 頁）一起回；`examCountByGrade` 給年級標題 */
+  const load = (
+    students: Array<{ id: string; name: string; grade: string }>,
+    aggregates: object[],
+    examCountByGrade: Record<string, number> = {},
+  ) => {
     http
       .expectOne((r) => r.url.includes('/api/students'))
       .flush({
-        data: [
-          { id: 's1', name: '王小明', grade: 'J1', school: null },
-          { id: 's2', name: '李小華', grade: 'J1', school: null },
-        ],
-        meta: { total: 2, page: 1, pageSize: 100, totalPages: 1 },
+        data: students.map((s) => ({ ...s, school: null, classNames: [] })),
+        meta: { total: students.length, page: 1, pageSize: 100, totalPages: 1 },
       });
-    const agg = (studentId: string, over: object) => ({
-      studentId,
-      academySum: 130,
-      academyTotalSum: 200,
-      latest: null,
-      deltaVsPrev: null,
-      recentAbsentCount: 0,
-      ...over,
-    });
-    const first = http.expectOne(
-      (r) => r.url.endsWith('/api/scores/students') && r.params.get('page') === '1',
-    );
-    expect(first.request.params.get('scope')).toBe('all');
-    first.flush({ data: [], meta: { total: 201, page: 1, pageSize: 200 } });
     http
-      .expectOne((r) => r.url.endsWith('/api/scores/students') && r.params.get('page') === '2')
+      .expectOne((r) => r.url.endsWith('/api/scores/students'))
       .flush({
-        data: [
+        data: aggregates,
+        meta: { total: aggregates.length, page: 1, pageSize: 200, examCountByGrade },
+      });
+    fixture.detectChanges();
+  };
+  const agg = (studentId: string, over: object = {}) => ({
+    studentId,
+    academySum: 130,
+    academyTotalSum: 200,
+    schoolAvg: null,
+    latest: null,
+    latestAny: null,
+    deltaVsPrev: null,
+    recentAbsentCount: 0,
+    failingCount: 0,
+    ...over,
+  });
+  /** 去掉所有空白（模板換行會插空白，斷言只看字） */
+  const text = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, '');
+  const host = () => fixture.nativeElement as HTMLElement;
+  const rows = () => Array.from(host().querySelectorAll('[data-part="student-row"]'));
+  const cell = (row: Element, id: string) => text(row.querySelector(`[data-testid="${id}"]`));
+
+  describe('學生列三欄（#3063）', () => {
+    it('最近一次（含段考）、本期平均、不及格場數；低於 60 與不及格標紅', () => {
+      fixture.detectChanges();
+      load(
+        [
+          { id: 's1', name: '王小明', grade: 'J1' },
+          { id: 's2', name: '李小華', grade: 'J1' },
+        ],
+        [
           agg('s1', {
-            latest: {
+            academySum: 110,
+            academyTotalSum: 200,
+            latestAny: {
+              type: 'academy',
               score: 41,
               totalScore: 100,
               examName: '第三次小考',
               examDate: '2026-10-01',
               failing: true,
             },
-            deltaVsPrev: -7.6,
-            // 缺考是「這段期間」的（A6 recsOf(period)）：看 absentCount，不看固定 30 天的 recentAbsentCount
-            absentCount: 2,
-            recentAbsentCount: 0,
+            failingCount: 2,
+          }),
+          // 只有段考：沒有校內考 → 平均退回段考平均
+          agg('s2', {
+            academySum: null,
+            academyTotalSum: null,
+            schoolAvg: 81.25,
+            latestAny: {
+              type: 'school',
+              score: 77,
+              totalScore: null,
+              examName: '期中評量',
+              examDate: '2026-11-09',
+              failing: false,
+            },
           }),
         ],
-        meta: { total: 201, page: 2, pageSize: 200 },
-      });
-    fixture.detectChanges();
-
-    const rows = (fixture.nativeElement as HTMLElement).querySelectorAll(
-      '[data-part="student-row"]',
-    );
-    const text = (el: Element) => el.textContent!.replace(/\s+/g, ' ');
-    expect(text(rows[0])).toContain('最近：第三次小考（10/1） · 比上一次 −8 分 · 缺考 2 次');
-    expect(text(rows[0])).toContain('41 不及格');
-    expect(text(rows[0])).toContain('65平均');
-    expect(text(rows[1])).toContain('這段期間沒有成績');
-    expect(text(rows[1])).toContain('—平均');
-  });
-
-  it('課程篩選（#1314 G9）：摘要改撈這門課，名單只留這門課有成績的學生；鈕上寫課程名', () => {
-    fixture.detectChanges();
-    http
-      .expectOne((r) => r.url.includes('/api/courses'))
-      .flush({ data: [{ id: 'course-1', name: '國二數學' }], meta: { total: 1 } });
-    const vm = component as any;
-    vm.onCourseChange('course-1');
-
-    // 換課程的那一刻，第一輪（沒課程）的名單請求被 switchMap 取消；回的是新的那一支
-    http
-      .match((r) => r.url.includes('/api/students'))
-      .filter((r) => !r.cancelled)
-      .forEach((r) =>
-        r.flush({
-          data: [
-            { id: 's1', name: '王小明', grade: 'J2', school: null },
-            { id: 's2', name: '李小華', grade: 'J2', school: null },
-          ],
-          meta: { total: 2, page: 1, pageSize: 100, totalPages: 1 },
-        }),
+        { J1: 3 },
       );
-    const agg = http.expectOne((r) => r.url.endsWith('/api/scores/students'));
-    expect(agg.request.params.get('courseId')).toBe('course-1');
-    expect(agg.request.params.has('scope')).toBe(false);
-    agg.flush({
-      data: [{ studentId: 's1', latest: null, deltaVsPrev: null, recentAbsentCount: 0 }],
-      meta: { total: 1, page: 1, pageSize: 200 },
+      const [r1, r2] = rows();
+      expect(cell(r1, 'latest')).toBe('最近一次·10/1第三次小考41');
+      expect(cell(r1, 'average')).toBe('本期平均55');
+      expect(cell(r1, 'failing')).toBe('不及格2場');
+      expect(r1.querySelector('[data-testid="latest"] b')?.classList).toContain('text-error-700');
+      expect(r1.querySelector('[data-testid="average"] b')?.classList).toContain('text-error-700');
+      expect(r1.querySelector('[data-testid="failing"] b')?.classList).toContain('text-error-700');
+      expect(cell(r2, 'latest')).toBe('最近一次·11/9期中評量77');
+      expect(cell(r2, 'average')).toBe('本期平均81.3');
+      expect(cell(r2, 'failing')).toBe('不及格0場');
+      expect(r2.querySelector('[data-testid="average"] b')?.classList).not.toContain(
+        'text-error-700',
+      );
     });
 
-    expect(vm.filteredStudents().map((s: { id: string }) => s.id)).toEqual(['s1']);
-    expect(vm.filterSummary()).toBe('國二數學');
-    expect(vm.hasFilters()).toBe(true);
+    it('本期沒考試：灰字「本期沒考試」、平均與不及格「—」；年級標題「N 位 · 本期 M 場考試」', () => {
+      fixture.detectChanges();
+      load(
+        [
+          { id: 's1', name: '王小明', grade: 'J1' },
+          { id: 's2', name: '李小華', grade: 'J1' },
+        ],
+        [agg('s1')],
+        { J1: 4 },
+      );
+      expect(text(host().querySelector('[data-testid="chapter-meta"]'))).toBe('2位·本期4場考試');
+      const r2 = rows()[1];
+      expect(cell(r2, 'latest')).toBe('最近一次本期沒考試');
+      expect(cell(r2, 'average')).toBe('本期平均—');
+      expect(cell(r2, 'failing')).toBe('不及格—');
+    });
+
+    it('摘要超過一頁（total 250、每頁 200）：第 2 頁也抓，第 201 位起的學生有數字（#3067 二讀 S12）', () => {
+      fixture.detectChanges();
+      http
+        .expectOne((r) => r.url.includes('/api/students'))
+        .flush({
+          data: [
+            { id: 's1', name: '王小明', grade: 'J1', school: null, classNames: [] },
+            { id: 's2', name: '李小華', grade: 'J1', school: null, classNames: [] },
+          ],
+          meta: { total: 2, page: 1, pageSize: 100, totalPages: 1 },
+        });
+      const first = http.expectOne(
+        (r) => r.url.endsWith('/api/scores/students') && r.params.get('page') === '1',
+      );
+      first.flush({
+        data: [agg('s1')],
+        meta: { total: 250, page: 1, pageSize: 200, examCountByGrade: { J1: 2 } },
+      });
+      http
+        .expectOne((r) => r.url.endsWith('/api/scores/students') && r.params.get('page') === '2')
+        .flush({
+          data: [agg('s2', { failingCount: 1 })],
+          meta: { total: 250, page: 2, pageSize: 200, examCountByGrade: { J1: 2 } },
+        });
+      fixture.detectChanges();
+      const r2 = rows()[1];
+      expect(cell(r2, 'average')).toBe('本期平均65');
+      expect(cell(r2, 'failing')).toBe('不及格1場');
+    });
+
+    it('整個年級本期 0 場：標題寫 0 場，每列不重複「本期沒考試」這句', () => {
+      fixture.detectChanges();
+      load([{ id: 's1', name: '王小明', grade: 'J1' }], []);
+      expect(text(host().querySelector('[data-testid="chapter-meta"]'))).toBe('1位·本期0場考試');
+      expect(cell(rows()[0], 'latest')).toBe('最近一次—');
+    });
   });
 
-  // #2079(c)：期間（A6 預設近 3 個月）與開課班
-  describe('期間與開課班（#2079(c)）', () => {
-    const flushStudents = (ids: string[]) =>
+  describe('點列原地展開（#3063）', () => {
+    const detailReqs = () => ({
+      summary: http.expectOne((r) => /\/api\/scores\/student\/s1\/summary$/.test(r.url)),
+      list: http.expectOne((r) => r.url.endsWith('/api/scores') && r.params.get('studentId') === 's1'),
+    });
+    const toggles = () =>
+      Array.from(host().querySelectorAll<HTMLButtonElement>('[data-testid="student-toggle"]'));
+
+    beforeEach(() => {
+      fixture.detectChanges();
+      load(
+        [
+          { id: 's1', name: '王小明', grade: 'J1' },
+          { id: 's2', name: '李小華', grade: 'J1' },
+        ],
+        [agg('s1'), agg('s2')],
+        { J1: 2 },
+      );
+    });
+
+    it('點列：aria-expanded 變 true，帶本學期起迄取每科平均與逐場；明細依日期新到舊、低於班平均寫差距', () => {
+      toggles()[0].click();
+      fixture.detectChanges();
+      expect(toggles()[0].getAttribute('aria-expanded')).toBe('true');
+      expect(toggles()[1].getAttribute('aria-expanded')).toBe('false');
+
+      const { summary, list } = detailReqs();
+      expect(summary.request.params.get('dateFrom')).toBe('2026-08-01');
+      expect(summary.request.params.get('dateTo')).toBe('2027-01-31');
+      expect(list.request.params.get('dateFrom')).toBe('2026-08-01');
+      expect(list.request.params.get('dateTo')).toBe('2027-01-31');
+      summary.flush({
+        data: {
+          subjects: [
+            { subjectName: '數學', academySum: 100, academyTotalSum: 200, schoolAvg: null },
+            { subjectName: '國文', academySum: null, academyTotalSum: null, schoolAvg: 88 },
+          ],
+          latestAcademy: null,
+        },
+      });
+      const rec = (id: string, over: object) => ({
+        id,
+        type: 'academy',
+        examName: '小考',
+        examDate: '2026-10-01',
+        subjectName: '數學',
+        score: 80,
+        totalScore: 100,
+        status: 'scored',
+        classAvg: 70,
+        ...over,
+      });
+      list.flush({
+        data: [
+          rec('r1', { examName: '第一次小考', examDate: '2026-09-10', score: 42, classAvg: 70.4 }),
+          rec('r2', { examName: '第二次小考', examDate: '2026-10-01', score: 90, classAvg: 70 }),
+          rec('r3', {
+            examName: '期中評量',
+            examDate: '2026-11-09',
+            subjectName: '國文',
+            score: 88,
+            totalScore: null,
+            type: 'school',
+            classAvg: null,
+          }),
+        ],
+        meta: { total: 3, page: 1, pageSize: 200 },
+      });
+      fixture.detectChanges();
+
+      const detail = host().querySelector('[data-testid="student-detail"]')!;
+      expect(
+        Array.from(detail.querySelectorAll('[data-testid="subject-card"]')).map(text),
+      ).toEqual(['數學50', '國文88']);
+      expect(
+        detail.querySelector('[data-testid="subject-card"] b')?.classList,
+      ).toContain('text-error-700');
+      const examRows = Array.from(detail.querySelectorAll('[data-testid="exam-row"]')).map(
+        (tr) => Array.from(tr.querySelectorAll('td')).map(text),
+      );
+      expect(examRows).toEqual([
+        ['11/9', '期中評量', '國文', '88', '—', ''],
+        ['10/1', '第二次小考', '數學', '90', '70', ''],
+        ['9/10', '第一次小考', '數學', '42', '70.4', '低於班平均28分'],
+      ]);
+    });
+
+    it('同時只開一列：開第二列時第一列收起；再點同一列收起', () => {
+      toggles()[0].click();
+      fixture.detectChanges();
+      toggles()[1].click();
+      fixture.detectChanges();
+      expect(toggles().map((b) => b.getAttribute('aria-expanded'))).toEqual(['false', 'true']);
+      expect(host().querySelectorAll('[data-testid="student-detail"]').length).toBe(1);
+      toggles()[1].click();
+      fixture.detectChanges();
+      expect(host().querySelectorAll('[data-testid="student-detail"]').length).toBe(0);
+    });
+
+    it('明細讀不到：就地寫「沒有讀到成績明細」', () => {
+      toggles()[0].click();
+      fixture.detectChanges();
+      const { summary } = detailReqs();
+      summary.flush(null, { status: 500, statusText: 'Server Error' });
+      fixture.detectChanges();
+      expect(text(host().querySelector('[data-testid="student-detail"]'))).toContain(
+        '沒有讀到成績明細',
+      );
+    });
+  });
+
+  describe('工具列（#3063）', () => {
+    const aggReq = () => http.expectOne((r) => r.url.endsWith('/api/scores/students'));
+    const flushStudents = () =>
       http
         .match((r) => r.url.includes('/api/students'))
         .filter((r) => !r.cancelled)
         .forEach((r) =>
-          r.flush({
-            data: ids.map((id) => ({ id, name: id, grade: 'J2', school: null })),
-            meta: { total: ids.length, page: 1, pageSize: 100, totalPages: 1 },
-          }),
+          r.flush({ data: [], meta: { total: 0, page: 1, pageSize: 100, totalPages: 1 } }),
         );
-    const aggReq = () => http.expectOne((r) => r.url.endsWith('/api/scores/students'));
-    const today = () => TestBed.inject(SystemClockService).todayTaipei();
 
-    it('預設近 3 個月：scope=all 帶 dateFrom＝今天往前 92 天；不算「有篩選」', () => {
+    it('只有 期間／年級／科目 三個下拉；期間寫實際日期', () => {
       fixture.detectChanges();
-      flushStudents([]);
-      const req = aggReq();
-      expect(req.request.params.get('scope')).toBe('all');
-      expect(req.request.params.get('dateFrom')).toBe(addDaysToDateString(today(), -92));
-      expect((component as any).hasFilters()).toBe(false);
+      const fields = (component as any).filterFields();
+      expect(fields.map((f: any) => f.label)).toEqual(['期間', '年級', '科目']);
+      expect(fields[0].options.map((o: any) => o.label)).toEqual([
+        '本學期（8/1–1/31）',
+        '上個學期（2/1–7/31）',
+        '自訂區間…',
+      ]);
     });
 
-    it('改「全部」：不帶 dateFrom、算有篩選；清除篩選回到近 3 個月', () => {
+    it('上個學期：摘要帶上學期起迄、算有篩選；清除篩選回本學期', () => {
       const vm = component as any;
       fixture.detectChanges();
-      flushStudents([]);
-      aggReq().flush({ data: [], meta: { total: 0, page: 1, pageSize: 200 } });
+      flushStudents();
+      aggReq().flush({ data: [], meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} } });
 
-      vm.onPeriodChange('all');
-      flushStudents([]);
-      const req = aggReq();
-      expect(req.request.params.has('dateFrom')).toBe(false);
-      req.flush({ data: [], meta: { total: 0, page: 1, pageSize: 200 } });
+      vm.onFilterChange({ key: 'period', value: 'previous' });
+      flushStudents();
+      const prev = aggReq();
+      expect(prev.request.params.get('dateFrom')).toBe('2026-02-01');
+      expect(prev.request.params.get('dateTo')).toBe('2026-07-31');
+      prev.flush({ data: [], meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} } });
       expect(vm.hasFilters()).toBe(true);
 
       vm.clearFilters();
-      flushStudents([]);
-      expect(aggReq().request.params.get('dateFrom')).toBe(addDaysToDateString(today(), -92));
-      expect(vm.periodFilter()).toBe('m3');
+      flushStudents();
+      expect(aggReq().request.params.get('dateFrom')).toBe('2026-08-01');
+      expect(vm.hasFilters()).toBe(false);
     });
 
-    // 計畫席 11-03 裁定（#2206）：面板的清除只清條件，搜尋框在面板外不動
-    it('面板的清除：期間回近 3 個月並重抓，搜尋字留著；chip 寫「全部」、點 × 也回預設', () => {
+    it('自訂：選完起迄才查，帶那段日期；選項文字換成實際日期', () => {
       const vm = component as any;
       fixture.detectChanges();
-      flushStudents([]);
-      aggReq().flush({ data: [], meta: { total: 0, page: 1, pageSize: 200 } });
+      flushStudents();
+      aggReq().flush({ data: [], meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} } });
 
-      vm.onPeriodChange('all');
-      flushStudents([]);
-      aggReq().flush({ data: [], meta: { total: 0, page: 1, pageSize: 200 } });
-      fixture.detectChanges();
-      const host = fixture.nativeElement as HTMLElement;
-      expect(
-        [...host.querySelectorAll('app-active-filters button')].map((b) =>
-          b.getAttribute('aria-label'),
-        ),
-      ).toEqual(['移除篩選：全部']);
-
-      vm.searchText.set('王');
-      vm.clearPanelFilters();
-      flushStudents([]);
-      expect(aggReq().request.params.get('dateFrom')).toBe(addDaysToDateString(today(), -92));
-      expect(vm.searchText()).toBe('王');
-      expect(vm.periodFilter()).toBe('m3');
-    });
-
-    it('開課班：摘要改撈這一班（帶期間），名單只留這班有成績的學生；鈕上寫班名', () => {
-      const vm = component as any;
-      fixture.detectChanges();
-      http
-        .expectOne((r) => r.url.includes('/api/classes'))
-        .flush({
-          data: [
-            { id: 'class-1', name: '國二數學 A', courseId: 'course-1' },
-            { id: 'class-2', name: '國二英文 A', courseId: 'course-2' },
-          ],
-          meta: { total: 2 },
-        });
-      vm.onClassChange('class-1');
-      flushStudents(['s1', 's2']);
+      vm.onFilterChange({ key: 'period', value: 'custom' });
+      expect(http.match((r) => r.url.includes('/api/students')).length).toBe(0);
+      vm.onCustomRangeChange([new Date(2026, 9, 1), null]);
+      expect(http.match((r) => r.url.includes('/api/students')).length).toBe(0);
+      vm.onCustomRangeChange([new Date(2026, 9, 1), new Date(2026, 10, 15)]);
+      flushStudents();
       const req = aggReq();
-      expect(req.request.params.get('classId')).toBe('class-1');
-      expect(req.request.params.has('scope')).toBe(false);
-      expect(req.request.params.get('dateFrom')).toBe(addDaysToDateString(today(), -92));
-      req.flush({
-        data: [{ studentId: 's1', latest: null, deltaVsPrev: null, absentCount: 0 }],
-        meta: { total: 1, page: 1, pageSize: 200 },
-      });
-
-      expect(vm.filteredStudents().map((s: { id: string }) => s.id)).toEqual(['s1']);
-      expect(vm.filterSummary()).toBe('國二數學 A');
+      expect(req.request.params.get('dateFrom')).toBe('2026-10-01');
+      expect(req.request.params.get('dateTo')).toBe('2026-11-15');
+      expect(vm.filterFields()[0].options[2].label).toBe('自訂（10/1–11/15）');
     });
 
-    it('先選課程：開課班只列這門課的班；換到別門課，原本選的班清掉', () => {
+    it('科目：摘要帶 subjectId，名單只留這科有成績的學生', () => {
       const vm = component as any;
       fixture.detectChanges();
+      flushStudents();
+      aggReq().flush({ data: [], meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} } });
+
+      vm.onFilterChange({ key: 'subject', value: 'sub-math' });
       http
-        .expectOne((r) => r.url.includes('/api/classes'))
+        .expectOne((r) => r.url.includes('/api/students'))
         .flush({
           data: [
-            { id: 'class-1', name: '國二數學 A', courseId: 'course-1' },
-            { id: 'class-2', name: '國二英文 A', courseId: 'course-2' },
+            { id: 's1', name: '王小明', grade: 'J1', school: null, classNames: [] },
+            { id: 's2', name: '李小華', grade: 'J1', school: null, classNames: [] },
           ],
-          meta: { total: 2 },
+          meta: { total: 2, page: 1, pageSize: 100, totalPages: 1 },
         });
-      vm.onClassChange('class-1');
-      vm.onCourseChange('course-2');
-      expect(vm.classOptions().map((o: { value: string }) => o.value)).toEqual(['class-2']);
-      expect(vm.classIdFilter()).toBeNull();
+      // 聚合也只算這一科（#3067 二讀 S5）：failingCount／latestAny／平均都跟著科目
+      const req = aggReq();
+      expect(req.request.params.get('subjectId')).toBe('sub-math');
+      req.flush({
+        data: [agg('s2')],
+        meta: { total: 1, page: 1, pageSize: 200, examCountByGrade: {} },
+      });
+      fixture.detectChanges();
+      expect(rows().map((r) => cell(r, 'student-name'))).toEqual(['李小華']);
     });
   });
 
@@ -481,6 +593,7 @@ describe('StudentViewComponent', () => {
         campusNames: [],
         isActive: true,
         school: null,
+        classNames: [],
       },
       {
         id: 's2',
@@ -489,6 +602,7 @@ describe('StudentViewComponent', () => {
         campusNames: [],
         isActive: true,
         school: null,
+        classNames: [],
       },
     ]);
     fixture.detectChanges();
@@ -524,15 +638,15 @@ describe('StudentViewComponent', () => {
         onGradeChange: (grade: 'J1' | 'J2' | null | '') => void;
       };
 
-    /** 進場的第一發：學生 + 學校各一支，把它們清掉，讓斷言只看後續的請求 */
+    /** 進場的第一發：學生 + 摘要，把它們清掉，讓斷言只看後續的請求 */
     const settleInitialLoad = () => {
       fixture.detectChanges();
       http
         .expectOne((req) => req.url.includes('/api/students'))
         .flush({ data: [], meta: { total: 0, page: 1, pageSize: 100, totalPages: 1 } });
       http
-        .expectOne((req) => req.url.includes('/api/schools'))
-        .flush({ data: [], meta: { total: 0 } });
+        .expectOne((req) => req.url.endsWith('/api/scores/students'))
+        .flush({ data: [], meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} } });
     };
 
     it('第一頁請求失敗之後，後續的取數仍然會送出（管線沒有被 error 終止）', () => {

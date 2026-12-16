@@ -158,6 +158,28 @@ export interface StudentScoreAggregate {
   deltaVsPrev: number | null;
   /** 近 30 天（台北日）缺考次數，校內考＋段考；`absentCount` 是查詢範圍內全部 */
   recentAbsentCount: number;
+  /** 查詢範圍內不及格的校內考場數（照各場及格線，同 `latest.failing`；#3063） */
+  failingCount: number;
+  /** 最近一場有分數的考試，校內考＋段考都算；段考 `totalScore` 是 null（#3063） */
+  latestAny: {
+    type: 'academy' | 'school';
+    score: number;
+    totalScore: number | null;
+    examName: string;
+    examDate: string;
+    failing: boolean;
+  } | null;
+}
+
+export interface StudentAggregatesResponse {
+  data: StudentScoreAggregate[];
+  meta: {
+    total: number;
+    page: number;
+    pageSize: number;
+    /** 每個年級（grade_level；沒有年級是 `none`）範圍內去重的考試場數（#3063） */
+    examCountByGrade: Record<string, number>;
+  };
 }
 
 @Injectable({ providedIn: 'root' })
@@ -171,8 +193,17 @@ export class ScoresService {
     });
   }
 
-  getStudentSummary(studentId: string): Observable<{ data: StudentSummary }> {
-    return this.http.get<{ data: StudentSummary }>(`${this.base}/student/${studentId}/summary`);
+  /** 各科平均；帶期間就只算期間內的考試（#3063），不帶是「最近段考之後」 */
+  getStudentSummary(
+    studentId: string,
+    range?: { dateFrom?: string; dateTo?: string },
+  ): Observable<{ data: StudentSummary }> {
+    const params: Record<string, string> = {};
+    if (range?.dateFrom) params['dateFrom'] = range.dateFrom;
+    if (range?.dateTo) params['dateTo'] = range.dateTo;
+    return this.http.get<{ data: StudentSummary }>(`${this.base}/student/${studentId}/summary`, {
+      params,
+    });
   }
 
   getClassExamStats(classId: string, examId: string): Observable<{ data: ClassExamStats }> {
@@ -194,24 +225,24 @@ export class ScoresService {
     campusId?: string;
     /** 期間起日（含），`yyyy-MM-dd`；不帶＝不限 */
     dateFrom?: string;
+    /** 期間迄日（含）；不帶＝不限 */
+    dateTo?: string;
+    /** 只算這一科（#3063） */
+    subjectId?: string;
     /** `grade`＝年級（P1→S3）再依姓名；預設依姓名 */
     sort?: 'name' | 'grade';
     page?: number;
     pageSize?: number;
-  }): Observable<{
-    data: StudentScoreAggregate[];
-    meta: { total: number; page: number; pageSize: number };
-  }> {
+  }): Observable<StudentAggregatesResponse> {
     const query: Record<string, string | number> = { scope: 'all' };
     if (params?.campusId) query['campusId'] = params.campusId;
     if (params?.dateFrom) query['dateFrom'] = params.dateFrom;
+    if (params?.dateTo) query['dateTo'] = params.dateTo;
+    if (params?.subjectId) query['subjectId'] = params.subjectId;
     if (params?.sort) query['sort'] = params.sort;
     if (params?.page !== undefined) query['page'] = params.page;
     if (params?.pageSize !== undefined) query['pageSize'] = params.pageSize;
-    return this.http.get<{
-      data: StudentScoreAggregate[];
-      meta: { total: number; page: number; pageSize: number };
-    }>(`${this.base}/students`, { params: query });
+    return this.http.get<StudentAggregatesResponse>(`${this.base}/students`, { params: query });
   }
 
   /**

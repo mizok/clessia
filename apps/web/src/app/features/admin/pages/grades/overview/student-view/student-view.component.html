@@ -1,7 +1,8 @@
 <!--
-  A6 版（#991 grades G5，grades-student.html）：色面（返回成績總覽）→ 灰工具列（搜尋、「篩選：…」浮層
-  ——年級／課程（#1314 G9）／開課班／期間（#2079(c)，預設近 3 個月）／學校／狀態、匯出）→ 依年級分章的學生列；每列的最近一次、比上一次、缺考、平均來自 `/scores/students?scope=all`（#1314 G8）。
-  分校跟頂欄（#1138），頁內不再有分校。
+  學生視角（#3063 重做，擁有者 12-16 裁定）：色面 → 工具列（共用 app-filter-bar：搜尋、期間〔預設本學期〕、年級、科目、匯出）
+  → 依年級分章的學生列，每列三個數字（最近一次、本期平均、不及格場數）→ 點列原地展開每科平均＋逐場明細。
+  數字都來自 API（`/scores/students` 的 failingCount、meta.examCountByGrade；摘要與逐場帶期間），前端不硬算。
+  分校跟頂欄（#1138）。
 -->
 <app-page-open>
   <a
@@ -15,20 +16,18 @@
     >
   </a>
   <ng-container openTitle>學生的成績</ng-container>
-  <ng-container openSub>點一位學生看每一場考試；不及格的分數會寫出來。</ng-container>
+  <ng-container openSub>點一位學生，就地展開這段期間每一場考試；低於 60 分寫紅字。</ng-container>
 </app-page-open>
 
 <div class="bg-zinc-100">
-  <!-- A6 .tsearch＋「篩選：…」浮層＋匯出圖示（class-view 同款）；手機搜尋滿寬一列，鈕落到下一行右靠 -->
-  <div
-    class="page-wrap clessia-filter-bar flex flex-wrap items-center gap-3 py-3 wide:min-h-16 wide:gap-4"
-    role="search"
-    aria-label="篩選學生"
+  <app-filter-bar
+    class="page-wrap py-3"
+    ariaLabel="篩選學生"
+    [fields]="filterFields()"
+    (changed)="onFilterChange($event)"
   >
-    <div
-      class="clessia-filter-search min-w-full wide:w-[25rem] wide:max-w-[25rem] wide:min-w-0 wide:flex-none"
-    >
-      <p-iconfield iconPosition="left">
+    <div filterBarSearch class="clessia-filter-search min-w-0">
+      <p-iconfield iconPosition="left" class="w-full">
         <p-inputicon styleClass="pi pi-search" />
         <input
           type="search"
@@ -41,20 +40,22 @@
         />
       </p-iconfield>
     </div>
-
-    <div class="ml-auto flex flex-wrap items-center gap-2">
-      <button
-        type="button"
-        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
-        data-part="filter-btn"
-        aria-haspopup="dialog"
-        [attr.aria-expanded]="filtersOpen()"
-        (click)="filterPanel.toggle($event)"
-      >
-        <i class="pi pi-sliders-h text-sm" aria-hidden="true"></i>
-        篩選：{{ filterSummary() }}
-      </button>
-
+    @if (periodFilter() === 'custom') {
+      <p-datepicker
+        filterBarExtra
+        class="clessia-filter-control clessia-filter-control--date-range w-full wide:w-[300px] [&_.p-datepicker-dropdown]:tbar-control [&_.p-datepicker-input]:tbar-control"
+        selectionMode="range"
+        dateFormat="yy-mm-dd"
+        [showIcon]="true"
+        [readonlyInput]="true"
+        placeholder="選起訖日期"
+        [ngModel]="customRange"
+        (ngModelChange)="onCustomRangeChange($event)"
+        ariaLabel="自訂期間"
+        data-testid="custom-range"
+      />
+    }
+    <div filterBarAction class="flex items-center">
       <!-- 匯出（#1100 #40，A6 工具列下載圖示＋面板，照帳單的匯出） -->
       <button
         type="button"
@@ -160,91 +161,8 @@
         </form>
       </div>
     </div>
-    <!-- 已套用的條件（#2206：只在手機），點 × 拿掉 -->
-    <app-active-filters
-      class="w-full wide:hidden"
-      [filters]="activeFilters()"
-      (removed)="removeFilter($event)"
-    />
-  </div>
+  </app-filter-bar>
 </div>
-
-<!-- 篩選：桌機是貼在「篩選」鈕下的浮層（A6），手機是貼底抽屜（#2206）。app-select-field 預設 appendTo body -->
-<app-filter-panel
-  #filterPanel
-  [hasFilters]="activeFilters().length > 0"
-  (cleared)="clearPanelFilters()"
-  (openChange)="filtersOpen.set($event)"
->
-  <ng-template>
-    <!-- A6 `.ff`：兩欄格線，每格「標籤＋.dd 下拉」；下拉用全站對齊 .dd 的 app-select-field，第一項是「全部…」 -->
-    <div class="grid w-[440px] max-w-full grid-cols-2 gap-x-4 gap-y-3" data-part="filter-pop">
-      <app-select-field
-        label="年級"
-        labelSize="md"
-        [options]="gradeOptions"
-        [value]="gradeFilter() || null"
-        (valueChange)="onGradeChange($event)"
-      />
-      <app-select-field
-        label="課程"
-        labelSize="md"
-        [options]="courseSelectOptions()"
-        [value]="courseIdFilter()"
-        (valueChange)="onCourseChange($event)"
-      />
-      <app-select-field
-        label="開課班"
-        labelSize="md"
-        [options]="classSelectOptions()"
-        [value]="classIdFilter()"
-        (valueChange)="onClassChange($event)"
-      />
-      <app-select-field
-        label="期間"
-        labelSize="md"
-        [options]="periodOptions"
-        [value]="periodFilter()"
-        (valueChange)="onPeriodChange($event)"
-      />
-      <app-select-field
-        label="學校"
-        labelSize="md"
-        [options]="schoolSelectOptions()"
-        [value]="schoolIdFilter()"
-        (valueChange)="onSchoolChange($event)"
-      />
-      <app-select-field
-        label="狀態"
-        labelSize="md"
-        [options]="statusOptions"
-        [value]="activeStatusFilter()"
-        (valueChange)="onActiveStatusChange($event)"
-      />
-      <!-- 桌機浮層才有這一列；手機抽屜的標題列／底部已自帶「清除」「完成」（#2206）。
-         清除只清條件、不清搜尋（搜尋框在面板外，計畫席 11-03 裁定） -->
-      <div class="col-span-full flex items-center justify-between max-wide:hidden">
-        @if (activeFilters().length > 0) {
-          <button
-            type="button"
-            class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-4"
-            (click)="clearPanelFilters()"
-          >
-            清除篩選
-          </button>
-        }
-        <!-- A6 `.btn.btn--sm`（白底次要鈕，桌機 30px；手機 44px R3） -->
-        <button
-          type="button"
-          class="ml-auto inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-sm leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 active:bg-zinc-100 wide:h-[30px] wide:min-h-0"
-          (click)="filterPanel.hide()"
-        >
-          完成
-        </button>
-      </div>
-    </div>
-  </ng-template>
-</app-filter-panel>
 
 <div class="page-wrap pt-2 pb-28 wide:pb-32">
   @if (loadingList()) {
@@ -256,18 +174,27 @@
   } @else if (pagedStudents().length === 0) {
     <app-empty-state
       icon="pi pi-users"
-      title="無符合的學生"
+      title="沒有符合的學生"
       campusScoped
-      description="請嘗試調整篩選條件或搜尋關鍵字"
-    />
+      description="換個年級、科目或期間看看"
+    >
+      @if (hasFilters()) {
+        <button
+          type="button"
+          class="inline-flex h-11 cursor-pointer items-center justify-center rounded-sm border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+          data-testid="clear-filters"
+          (click)="clearFilters()"
+        >
+          清除篩選
+        </button>
+      }
+    </app-empty-state>
   } @else {
-    <!--
-      依年級分章（A6 .chap）：名單一次抓完、前端分頁 —— 整份先依年級排好再切頁，
-      所以同一個年級可能跨頁，分章只分「這一頁」上的學生。
-    -->
+    <!-- 依年級分章：名單一次抓完、前端分頁 —— 同一個年級可能跨頁，分章只分「這一頁」上的學生 -->
     @for (chap of pageChapters(); track chap.grade) {
+      @let examCount = examCountByGrade()[chap.grade] ?? 0;
       <section
-        class="grid gap-3 border-b border-surface-border py-6 wide:grid-cols-[208px_minmax(0,1fr)] wide:gap-8 wide:py-8"
+        class="grid gap-3 border-b border-surface-border py-6 wide:grid-cols-[160px_minmax(0,1fr)] wide:gap-8 wide:py-8"
         [attr.aria-label]="formatGrade(chap.grade)"
         data-part="grade-chapter"
       >
@@ -278,66 +205,161 @@
           <div class="text-[28px] leading-none font-bold tracking-[-0.04em] wide:text-[44px]">
             {{ formatGrade(chap.grade) }}
           </div>
-          <p class="m-0 text-base font-bold tabular-nums wide:mt-3 wide:text-xl">
-            {{ chap.students.length }}<span class="ml-1 text-md font-medium text-zinc-600">位</span>
+          <p
+            class="m-0 text-md font-medium text-zinc-600 tabular-nums wide:mt-3"
+            data-testid="chapter-meta"
+          >
+            {{ chap.students.length }} 位 · 本期 {{ examCount }} 場考試
           </p>
         </div>
         <div>
           @for (s of chap.students; track s.id) {
             @let agg = aggregates().get(s.id);
             @let avg = average(agg);
-            @let last = agg?.latest;
-            <!-- A6 .srow：名字與學校班級 → 最近一次 → 最近分數 → 平均；手機「最近」落到第二行 -->
-            <button
-              type="button"
-              class="group grid min-h-11 w-full cursor-pointer grid-cols-[minmax(0,1fr)_64px_64px] items-center gap-x-6 gap-y-2 border-0 border-b border-surface-border bg-transparent py-4 text-left text-zinc-900 last:border-b-0 wide:grid-cols-[minmax(0,1.3fr)_minmax(0,1.6fr)_96px_96px]"
+            @let last = agg?.latestAny;
+            @let open = expandedId() === s.id;
+            <div
+              class="border-b border-surface-border last:border-b-0"
+              [class.bg-zinc-50]="open"
               data-part="student-row"
-              aria-haspopup="dialog"
-              (click)="selectStudent(s)"
             >
-              <span class="min-w-0">
-                <span
-                  class="block text-lg font-semibold group-hover:underline group-hover:underline-offset-4"
-                  >{{ s.name }}</span
-                >
-                <span class="text-sm text-zinc-600">
-                  {{ s.school?.name ?? '未填學校' }}
-                  @if (s.classNames?.length) {
-                    · {{ s.classNames.join('、') }}
+              <button
+                type="button"
+                class="grid min-h-11 w-full cursor-pointer grid-cols-[minmax(0,1fr)_88px_64px_20px] items-center gap-x-4 border-0 bg-transparent py-3 text-left text-zinc-900 hover:bg-zinc-50 wide:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)_20px] wide:px-2"
+                [attr.aria-expanded]="open"
+                [attr.aria-controls]="'sv-detail-' + s.id"
+                data-testid="student-toggle"
+                (click)="toggleStudent(s)"
+              >
+                <span class="min-w-0">
+                  <span class="block truncate text-lg font-semibold" data-testid="student-name">{{
+                    s.name
+                  }}</span>
+                  <span class="block truncate text-sm text-zinc-600">
+                    {{ s.classNames.length ? s.classNames.join('、') : (s.school?.name ?? '未填學校') }}
+                  </span>
+                </span>
+                <!-- 最近一次：日期 考試名 分數；沒考試的灰字（整個年級本期 0 場時不重複這句） -->
+                <span class="min-w-0" data-testid="latest">
+                  @if (last) {
+                    <small class="block truncate text-xs text-zinc-500"
+                      >最近一次 · {{ md(last.examDate) }}<span class="hidden wide:inline"> {{ last.examName }}</span></small
+                    >
+                    <b
+                      class="text-lg font-bold tabular-nums"
+                      [class.text-error-700]="last.failing"
+                      >{{ last.score }}</b
+                    >@if (last.totalScore && last.totalScore !== 100) {<span
+                        class="text-sm text-zinc-500 tabular-nums"
+                        >／{{ last.totalScore }}</span
+                      >}
+                  } @else {
+                    <small class="block text-xs text-zinc-500">最近一次</small>
+                    <b class="text-md font-medium text-zinc-400">{{
+                      examCount > 0 ? '本期沒考試' : '—'
+                    }}</b>
                   }
                 </span>
-              </span>
-              <span
-                class="col-span-full row-start-2 text-sm text-zinc-600 wide:col-span-1 wide:row-start-auto"
-              >
-                @if (agg && last) {
-                  最近：<b class="font-semibold text-zinc-900">{{ last.examName }}</b
-                  >（{{ md(last.examDate) }}）
-                  @if (agg.deltaVsPrev !== null) {
-                    · 比上一次 {{ deltaText(agg.deltaVsPrev) }} 分
+                <span class="min-w-0" data-testid="average">
+                  <small class="block text-xs text-zinc-500">本期平均</small>
+                  <b
+                    class="text-lg font-bold tabular-nums"
+                    [class.text-error-700]="isLow(avg)"
+                    [class.text-zinc-400]="avg === null"
+                    >{{ avg ?? '—' }}</b
+                  >
+                </span>
+                <span class="hidden min-w-0 wide:block" data-testid="failing">
+                  <small class="block text-xs text-zinc-500">不及格</small>
+                  <b
+                    class="text-lg font-bold tabular-nums"
+                    [class.text-error-700]="!!agg?.failingCount"
+                    [class.text-zinc-400]="!agg?.failingCount"
+                    >{{ agg ? agg.failingCount + ' 場' : '—' }}</b
+                  >
+                </span>
+                <i
+                  class="pi pi-chevron-down text-xs text-zinc-500 transition-transform"
+                  [class.rotate-180]="open"
+                  aria-hidden="true"
+                ></i>
+              </button>
+              @if (open) {
+                <div
+                  [id]="'sv-detail-' + s.id"
+                  class="pb-4 wide:px-2"
+                  data-testid="student-detail"
+                  role="region"
+                  [attr.aria-label]="s.name + ' 這段期間的成績'"
+                >
+                  @if (detail(); as d) {
+                    @if (d.loading) {
+                      <app-skeleton label="成績明細載入中" [count]="2" />
+                    } @else if (d.failed) {
+                      <p class="m-0 text-md text-error-700">沒有讀到成績明細，請再點一次。</p>
+                    } @else if (d.scores.length === 0) {
+                      <p class="m-0 text-md text-zinc-600">這段期間沒有考試。</p>
+                    } @else {
+                      <!-- 每科平均小卡：低於 60 紅字 -->
+                      <ul class="m-0 mb-3 flex list-none flex-wrap gap-2 p-0" aria-label="每科平均">
+                        @for (sub of d.subjects; track sub.subjectName) {
+                          @let subAvg = average(sub);
+                          <li
+                            class="rounded-sm border border-solid border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700"
+                            data-testid="subject-card"
+                          >
+                            {{ sub.subjectName }}
+                            <b
+                              class="block text-lg font-bold text-zinc-900 tabular-nums"
+                              [class.text-error-700]="isLow(subAvg)"
+                              >{{ subAvg ?? '—' }}</b
+                            >
+                          </li>
+                        }
+                      </ul>
+                      <div class="overflow-x-auto">
+                        <table class="w-full border-collapse text-md tabular-nums">
+                          <thead>
+                            <tr class="text-left text-xs font-medium tracking-[0.06em] text-zinc-500">
+                              <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">日期</th>
+                              <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">考試</th>
+                              <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">科目</th>
+                              <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">分數</th>
+                              <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">班平均</th>
+                              <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">備註</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            @for (r of d.scores; track r.id) {
+                              <tr data-testid="exam-row">
+                                <td class="border-b border-zinc-100 px-2 py-2">{{ md(r.examDate) }}</td>
+                                <td class="border-b border-zinc-100 px-2 py-2">{{ r.examName }}</td>
+                                <td class="border-b border-zinc-100 px-2 py-2">
+                                  {{ r.subjectName ?? '—' }}
+                                </td>
+                                <td
+                                  class="border-b border-zinc-100 px-2 py-2"
+                                  [class.font-semibold]="isLow(percentOf(r))"
+                                  [class.text-error-700]="isLow(percentOf(r))"
+                                >
+                                  {{ scoreText(r) }}
+                                </td>
+                                <td class="border-b border-zinc-100 px-2 py-2">
+                                  {{ r.classAvg ?? '—' }}
+                                </td>
+                                <td class="border-b border-zinc-100 px-2 py-2 text-zinc-600">
+                                  {{ remark(r) }}
+                                </td>
+                              </tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                    }
                   }
-                  @if (agg.absentCount) {
-                    · 缺考 {{ agg.absentCount }} 次
-                  }
-                } @else {
-                  這段期間沒有成績
-                }
-              </span>
-              <span
-                class="text-right text-xl font-bold tabular-nums"
-                [class.text-error-700]="last?.failing"
-              >
-                {{ last?.score ?? '—' }}
-                @if (last) {
-                  <small class="block text-xs font-medium text-zinc-600">{{
-                    last.failing ? '不及格' : '最近一次'
-                  }}</small>
-                }
-              </span>
-              <span class="text-right text-xl font-bold tabular-nums">
-                {{ avg ?? '—' }}<small class="block text-xs font-medium text-zinc-600">平均</small>
-              </span>
-            </button>
+                </div>
+              }
+            </div>
           }
         </div>
       </section>
