@@ -1299,7 +1299,7 @@ const listScoresRoute = createRoute({
     params: z.object({ id: DbUuidSchema }),
     query: z.object({
       studentId: DbUuidSchema.optional(),
-      // #3080 考試視角：名單跟頂欄分校走，與 `GET /{id}?campusId=` 同一個範圍（範圍 ∩ 指名，範圍外回空）
+      // #3080 考試視角：名單跟頂欄分校走，與 `GET /{id}?campusId=` 同一個範圍（範圍 ∩ 指名；指名範圍外先被 middleware/auth 的分校守衛 403，這裡的交集是第二道）
       campusId: DbUuidSchema.optional(),
     }),
   },

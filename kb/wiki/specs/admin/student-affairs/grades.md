@@ -100,7 +100,7 @@ tags: [specs, admin, student-affairs, grades]
   `meta.failingExamCount` 給色面句。只限管理員；分校＝範圍 ∩ `campusId`（受限指名別校 403、空範圍 0 列）
 - **展開**：校內考用 `GET /academy-exams/{id}/scores`——**整場名單**（開給幾班就列幾班，與列上的已登同一個母體；
   單班的 `/scores/class/{classId}/exam/{examId}` 只回一班，不用），只列登過的，分數高到低（換 100 分制）、缺考排最後寫「缺考」。
-  段考用 `GET /school-exams/{id}?campusId=`＋`/scores?campusId=`——**兩支帶同一個頂欄分校**（範圍 ∩ 指名，範圍外回空），
+  段考用 `GET /school-exams/{id}?campusId=`＋`/scores?campusId=`——**兩支帶同一個頂欄分校**（範圍 ∩ 指名；指名範圍外由全域分校守衛 403），
   名單、分佈、各班比較與列上數字同一個範圍。科目分頁（有篩科目就先開那科），每科同上，再加「**各班比較**」
   （`summary.byClass`：有成績的學生歸到考試那天在籍、範圍內的每個班，班 × 科一列，平均、人數、不及格）。名字連學生頁；「登錄／修正成績」連既有登錄頁
 - **兩個口徑**（#3080 審）：**紅字照該場及格線**——校內考有設 `passScore` 就照它、沒設照滿分 60%，段考 60 分，與列上的不及格人數同一支判斷

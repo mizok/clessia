@@ -164,7 +164,7 @@ describe('GET /api/school-exams/{id}/scores?campusId（#3080 考試視角名單�
     expect(await ids(`/${EXAM}/scores?campusId=${CB}`)).toEqual(['s9']);
   });
 
-  it('受限一校指名別校：交集為空、回空名單（同 GET /{id}?campusId）', async () => {
+  it('受限一校指名別校：路由本身交集為空、回空名單（正式 app 先被分校守衛 403，見契約）', async () => {
     expect(await ids(`/${EXAM}/scores?campusId=${CB}`, [CA])).toEqual([]);
   });
 });
