@@ -4,7 +4,7 @@ summary: 前端自動換版——偵測新版、下一次換頁自動整頁載�
 category: architecture
 tags: [architecture, resilience]
 status: active
-updated: 2026-12-05
+updated: 2026-12-17
 ---
 
 # 部署後舊分頁的 chunk 載入失敗復原
@@ -163,6 +163,19 @@ router.events
   本專案沒有全站的 dirty 表單追蹤，對話框裡才是「填到一半、導覽卻不會帶走」的地方，所以以它為準。
 - 掛在 root（`App`），所以**公開殼層（`/login` 等）也有**——家長常停在登入頁。
 - 自動整頁載入同樣蓋防迴圈旗標：60 秒內重載過（CDN 邊緣還在發舊版）就不再自動，只留提示條。
+
+### 手機的形態：有插圖的對話框（#3086，擁有者 12-17）
+
+提示條在桌機是頂欄裡的藥丸（`app-update-pill`）；**手機（<861）改成對話框** `app-update-dialog`
+（掛在 `ShellLayout`）——擁有者看手機那顆浮在底部欄上方的深色膠囊：「也不好看，我寧可換成有圖片的 dialog」。
+
+- 內容：插圖 `update-ready`、標題「有新版本」、「更新後會重新整理這一頁，填到一半的內容會不見。」、
+  〔稍後〕＝`dismiss()`（這一版不再問，下一版再開）、〔立即更新〕＝`reloadNow()`。Esc／點外面／✕＝稍後。
+- **時機**：`showBanner()` 轉 true 時開；畫面上已有別的對話框／drawer（`hasOpenOverlay()`，同上面導覽換版
+  那個判斷）就先不開，每秒看一次，等它關了才開 —— 不能蓋在填到一半的表單上。
+- `recoveryFailed()` 也走它：同圖、標題「仍是舊版本」、「請手動重新整理（Cmd/Ctrl + Shift + R）」、
+  只有〔知道了〕，按了這次不再開。
+- `PublicShell` 右上角的藥丸不動（公開頁）。
 
 ### 為什麼不做 Service Worker 快取（ngsw）
 

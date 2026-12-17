@@ -26,6 +26,7 @@ import { OverlayContainerService } from '@core/overlay-container.service';
 import { OverlayContainerDirective } from '@shared/directives/overlay-container.directive';
 import { ConfirmDialogComponent } from '@shared/components/confirm-dialog/confirm-dialog.component';
 import { GlobalSearchComponent } from '@shared/components/layout/global-search/global-search.component';
+import { UpdateDialogComponent } from '@shared/components/update-dialog/update-dialog.component';
 import { UpdatePillComponent } from '@shared/components/update-pill/update-pill.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
 import {
@@ -59,6 +60,7 @@ const WIDE = '(min-width: 861px)';
     OverlayContainerDirective,
     GlobalSearchComponent,
     ValueArriveDirective,
+    UpdateDialogComponent,
     UpdatePillComponent,
   ],
   providers: [DialogService],
