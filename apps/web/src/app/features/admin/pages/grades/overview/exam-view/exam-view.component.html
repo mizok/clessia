@@ -130,33 +130,43 @@
               [class.text-zinc-500]="row.recordedCount >= row.expectedCount"
               >{{ row.recordedCount }}／{{ row.expectedCount }}</span
             >
-            <!-- 手機：平均＋不及格疊在右邊；桌機各自一欄 -->
-            <span class="text-right wide:text-left" data-testid="exam-avg">
-              <b
-                class="text-lg font-bold tabular-nums"
-                [class.text-error-700]="isLow(row.avgScore)"
-                >{{ round(row.avgScore) }}</b
+            @if (row.recordedCount === 0) {
+              <!-- 一筆都還沒登（擁有者 12-17）：寫一句，不寫「平均 — · 不及格 0」；桌機跨平均～最低三欄，不及格欄空著 -->
+              <span
+                class="text-right text-md text-zinc-600 wide:col-span-3 wide:text-left"
+                data-testid="exam-avg"
+                >還沒登成績</span
               >
-              <small class="block text-xs text-zinc-500 wide:hidden">
-                平均 ·
-                <span [class.text-error-700]="row.failCount > 0"
-                  >不及格 {{ row.failCount }}</span
-                ></small
+              <span class="hidden wide:block" data-testid="exam-fail"></span>
+            } @else {
+              <!-- 手機：平均＋不及格疊在右邊；桌機各自一欄 -->
+              <span class="text-right wide:text-left" data-testid="exam-avg">
+                <b
+                  class="text-lg font-bold tabular-nums"
+                  [class.text-error-700]="isLow(row.avgScore)"
+                  >{{ round(row.avgScore) }}</b
+                >
+                <small class="block text-xs text-zinc-500 wide:hidden">
+                  平均 ·
+                  <span [class.text-error-700]="row.failCount > 0"
+                    >不及格 {{ row.failCount }}</span
+                  ></small
+                >
+              </span>
+              <span class="hidden text-md tabular-nums wide:block">{{ round(row.maxScore) }}</span>
+              <span
+                class="hidden text-md tabular-nums wide:block"
+                [class.text-error-700]="isLow(row.minScore)"
+                >{{ round(row.minScore) }}</span
               >
-            </span>
-            <span class="hidden text-md tabular-nums wide:block">{{ round(row.maxScore) }}</span>
-            <span
-              class="hidden text-md tabular-nums wide:block"
-              [class.text-error-700]="isLow(row.minScore)"
-              >{{ round(row.minScore) }}</span
-            >
-            <span
-              class="hidden text-md font-semibold tabular-nums wide:block"
-              [class.text-error-700]="row.failCount > 0"
-              [class.text-zinc-400]="row.failCount === 0"
-              data-testid="exam-fail"
-              >{{ row.failCount }} 人</span
-            >
+              <span
+                class="hidden text-md font-semibold tabular-nums wide:block"
+                [class.text-error-700]="row.failCount > 0"
+                [class.text-zinc-500]="row.failCount === 0"
+                data-testid="exam-fail"
+                >{{ row.failCount }} 人</span
+              >
+            }
             <i
               class="pi pi-chevron-down text-xs text-zinc-500 transition-transform"
               [class.rotate-180]="open"
@@ -239,18 +249,18 @@
                         <ol class="m-0 list-none columns-1 gap-8 p-0 wide:columns-2">
                           @for (s of sub.students; track s.studentId) {
                             <li
-                              class="flex break-inside-avoid items-baseline justify-between gap-3 border-b border-zinc-100 py-2"
+                              class="flex break-inside-avoid items-center justify-between gap-3 border-b border-zinc-100"
                               data-testid="detail-student"
                             >
                               <a
-                                class="min-w-0 truncate text-md text-zinc-900 no-underline hover:underline hover:underline-offset-4"
+                                class="inline-flex min-h-11 min-w-0 items-center text-md text-zinc-900 no-underline hover:underline hover:underline-offset-4"
                                 [routerLink]="['/admin/students', s.studentId]"
                                 >{{ s.name }}</a
                               >
                               <span
                                 class="text-md font-semibold tabular-nums"
                                 [class.text-error-700]="isLow(s.percent)"
-                                [class.text-zinc-400]="s.absent"
+                                [class.text-zinc-500]="s.absent"
                                 >{{ s.absent ? '缺考' : (s.score ?? '—') }}</span
                               >
                             </li>

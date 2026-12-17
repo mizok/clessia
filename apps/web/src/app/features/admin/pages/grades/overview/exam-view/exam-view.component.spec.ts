@@ -138,6 +138,16 @@ describe('ExamViewComponent', () => {
     expect(el().textContent).toContain('這段期間沒有考試');
   });
 
+  it('還沒登任何成績的場次：寫「還沒登成績」，不寫平均 — 與不及格 0（擁有者 12-17）', () => {
+    flushExams(
+      [row({ recordedCount: 0, avgScore: null, maxScore: null, minScore: null, failCount: 0 })],
+      0,
+    );
+    expect(text(el().querySelector('[data-testid="exam-avg"]'))).toBe('還沒登成績');
+    expect(text(el().querySelector('[data-testid="exam-fail"]'))).toBe('');
+    expect(text(el().querySelector('[data-testid="exam-toggle"]'))).not.toContain('不及格');
+  });
+
   it('讀不到：失敗區塊、色面退回頁名', () => {
     examsReq().flush('boom', { status: 500, statusText: 'x' });
     fixture.detectChanges();
