@@ -393,6 +393,7 @@
       太危險 → radio 列出模板＋每個的預覽，按「建立這 N 個期間」才送出（R5）。手機自動是貼底抽屜（#1776）
     -->
     <p-dialog
+      appendTo="body"
       [visible]="periodTemplateDialogOpen()"
       (visibleChange)="setPeriodTemplateDialog($event)"
       [modal]="true"
