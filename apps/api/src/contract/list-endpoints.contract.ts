@@ -107,6 +107,8 @@ const REQUIRED: Record<string, string> = {
   '/api/reports/revenue dateTo': '{today}',
   '/api/reports/revenue.csv dateFrom': '{monthStart}',
   '/api/reports/revenue.csv dateTo': '{today}',
+  '/api/scores/exams dateFrom': '{monthStart}',
+  '/api/scores/exams dateTo': '{today}',
   '/api/students/{id}/attendance-days from': '{monthStart}',
   '/api/students/{id}/attendance-days to': '{today}',
   '/api/leave-streaks studentIds': '{student}',
