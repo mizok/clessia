@@ -1,7 +1,7 @@
 <!-- 手機（<wide）底部有分頁列（擁有者 12-12 定案 D）：--bottom-chrome＝底部列佔掉的高度（含 safe-area），
      貼底的停靠列、批次列、藥丸都疊在它上面；main 在 flex 欄裡停在底部列上緣，所以托盤留白不用再加 safe-area -->
 <div
-  class="group/shell flex h-window flex-col max-wide:[--bottom-chrome:calc(56px+env(safe-area-inset-bottom,0px))] max-wide:[--tray-clearance:calc(var(--tray-height)+var(--tray-bottom-gap)*2)] max-wide:[--tray-top:calc(var(--tray-bottom-gap)+var(--tray-height)+var(--bottom-chrome))]"
+  class="group/shell flex h-window flex-col max-wide:[--bottom-chrome:calc(56px+env(safe-area-inset-bottom,0px))] max-wide:[--tray-clearance:var(--tray-height)] max-wide:[--tray-top:calc(var(--tray-height)+var(--bottom-chrome))]"
 >
   <!-- A6 頂欄（#991 殼切片 S3）：桌機一列；≤860 導覽掉到第二列、可橫捲。捲離頂端才有下陰影。
        手機第一列上下各 6px 置中（#1850，使用者 10-23；A6 是上 12、下 0，控制項貼著深色帶下緣；a6-adoption-rules R5）：

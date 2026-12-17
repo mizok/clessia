@@ -39,17 +39,20 @@
 </div>
 
 @if (primary(); as action) {
-  <!-- 手機：浮起托盤（A6 .dock，灰底 zinc-100）：按鈕靠右、依內容寬。**只有一顆時托盤只包住按鈕**（#2005，偏離 A6 的滿版，a6-adoption-rules R5）；兩顆才滿版。**底部留白不在這裡** —— 這個元件宣告在頁面標頭，
+  <!-- 手機：貼底方角欄（#3076，擁有者 12-17 B5）：坐在底部分頁列正上方、滿版、淺橘底＋1px 橘頂線，無圓角無陰影。
+       兩顆等寬（次要左、主要右）、一顆主要滿版（取代 #2005 的「一顆只包住按鈕」）。**底部留白不在這裡** —— 這個元件宣告在頁面標頭，
        佔位塊放這裡等於保留了標頭下方的空間，而托盤蓋住的是清單最後一列。
        留白由 `.shell-content` 用 `:has()` 自己處理，見 shell-layout 的模板。 -->
   <div
     data-toast-dock
-    class="page-actions__dock fixed right-3 bottom-[calc(var(--tray-bottom-gap)+var(--bottom-chrome))] z-100 flex justify-end gap-2 rounded-lg border border-solid border-zinc-200 bg-zinc-100 p-2 shadow-[0_10px_28px_-8px_rgb(26_22_20/45%)] min-[640.02px]:hidden"
-    [class.left-3]="!!secondary()"
+    class="page-actions__dock fixed inset-x-0 bottom-(--bottom-chrome) z-100 flex gap-2 border-0 border-t border-solid border-accent-500 bg-accent-50 px-3 py-2 min-[640.02px]:hidden"
   >
     @if (secondary(); as second) {
       <p-button
-        [styleClass]="'page-actions__secondary justify-center ' + dockClass + ' ' + secondaryClass"
+        class="flex min-w-0 flex-1"
+        [styleClass]="
+          'page-actions__secondary justify-center ' + dockClass + ' ' + dockSecondaryClass
+        "
         [label]="second.mobileLabel ?? second.label"
         [icon]="second.icon ?? ''"
         [disabled]="!!second.disabled"
@@ -60,6 +63,7 @@
       />
     }
     <p-button
+      class="flex min-w-0 flex-1"
       [styleClass]="'page-actions__cta justify-center ' + dockClass"
       [label]="action.mobileLabel ?? action.label"
       [icon]="action.icon ?? ''"
