@@ -110,21 +110,17 @@ describe('PageActionsComponent', () => {
   });
 
   // #3076（擁有者 12-17 B5）：浮起托盤改貼底方角欄 —— 滿版、坐在底部分頁列上（--bottom-chrome）、
-  // 淺橘底＋1px 橘頂線、無圓角無陰影。jsdom 不跑 Tailwind，斷言 class 是意圖；實際像素由 PR 的 390 實拍證明
-  it('手機欄貼底滿版：坐在 --bottom-chrome 上、淺橘底、橘頂線，沒有圓角陰影與離底間距', async () => {
+  // 淺橘底、無頂線（擁有者 12-17 看過 B5 後再裁）、無圓角無陰影。jsdom 不跑 Tailwind，斷言 class 是意圖；實際像素由 PR 的 390 實拍證明
+  it('手機欄貼底滿版：坐在 --bottom-chrome 上、淺橘底，沒有頂線、圓角陰影與離底間距', async () => {
     await setup({ label: '新增人員' });
 
     const dock = host.querySelector('.page-actions__dock') as HTMLElement;
-    for (const c of [
-      'inset-x-0',
-      'bottom-(--bottom-chrome)',
-      'bg-accent-50',
-      'border-t',
-      'border-accent-500',
-    ]) {
+    for (const c of ['inset-x-0', 'bottom-(--bottom-chrome)', 'bg-accent-50']) {
       expect(dock.classList).toContain(c);
     }
-    expect(dock.className).not.toMatch(/rounded|shadow|right-3|left-3|tray-bottom-gap|bg-zinc-100/);
+    expect(dock.className).not.toMatch(
+      /rounded|shadow|right-3|left-3|tray-bottom-gap|bg-zinc-100|border-t|border-accent/,
+    );
   });
 
   // #3076 收回 #2005：一顆時主要鈕滿版、兩顆等寬 —— 每顆的外層各佔一份（flex-1），鈕撐滿外層
