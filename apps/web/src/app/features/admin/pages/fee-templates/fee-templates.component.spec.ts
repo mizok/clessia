@@ -572,6 +572,9 @@ describe('FeeTemplatesComponent', () => {
       fixture.detectChanges();
       expect(dialogOpen()).toBe(true);
       const dlg = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      // appendTo="body"（#3075）：留在元件裡的話，手機貼底抽屜的底部列被底部導覽蓋住
+      expect(el().contains(dlg)).toBe(false);
+      expect(dlg.closest('app-admin-fee-templates')).toBeNull();
       const labelled = dlg.getAttribute('aria-labelledby')!;
       // 標題帶期制名：建出來的期都在這個期制裡
       expect(document.getElementById(labelled)?.textContent?.trim()).toBe(
@@ -747,6 +750,26 @@ describe('FeeTemplatesComponent', () => {
         '共 1 張：報名時開上學期那張（折算）。',
         '共 2 張：報名時 1 張；20 堂上完續買再 1 張。',
       ]);
+    });
+
+    it('對話框掛在 body 上、不在元件裡（appendTo="body"：手機底部列不被底部導覽蓋住）', async () => {
+      fixture.detectChanges();
+      await openGuide();
+      const dlg = guide()!.closest<HTMLElement>('[role="dialog"]')!;
+      expect(host().contains(dlg)).toBe(false);
+      expect(dlg.closest('app-admin-fee-templates')).toBeNull();
+    });
+
+    it('開著按 Esc 會關；再按鈕打得開', async () => {
+      fixture.detectChanges();
+      await openGuide();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(guide()).toBeNull();
+      await openGuide();
+      expect(guide()).not.toBeNull();
     });
 
     it('只有「關閉」一顆；按了關掉，再按鈕打得開', async () => {
