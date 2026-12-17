@@ -190,7 +190,7 @@
                       </span>
                     </div>
                   } @else {
-                    <!-- #3073：窄版動作詞掉到副行下方靠右（flex-wrap＋w-full），不跟標題搶同一行；桌機不變 -->
+                    <!-- #3073：窄版 flex-wrap —— 放得下動作詞就留在同一行右側，標題（長期名）放不下才掉到副行下方靠右（ml-auto）；桌機不換行 -->
                     <a
                       class="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-1 border-b border-surface-border py-4 text-zinc-900 no-underline hover:[&_[data-label]]:underline hover:[&_[data-label]]:underline-offset-4 wide:flex-nowrap"
                       data-testid="todo-row"
@@ -217,7 +217,7 @@
                           <span class="text-md text-zinc-700">{{ row.unit }}</span>
                         </span>
                       }
-                      <span class="min-w-0 flex-1">
+                      <span class="min-w-0 flex-auto">
                         <span class="block text-lg font-semibold" data-label>{{ row.label }}</span>
                         @if (row.sub) {
                           <span class="block text-md text-zinc-600" data-testid="todo-sub">{{
@@ -226,7 +226,7 @@
                         }
                       </span>
                       <span
-                        class="ml-auto flex items-center gap-1.5 text-md font-semibold whitespace-nowrap max-wide:w-full max-wide:justify-end"
+                        class="ml-auto flex items-center gap-1.5 text-md font-semibold whitespace-nowrap"
                         data-testid="todo-action"
                       >
                         {{ row.action }}
