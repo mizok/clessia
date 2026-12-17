@@ -24,6 +24,8 @@ import { toCsv } from '../lib/csv';
 import { getAuth } from '../lib/get-auth';
 import { isFailingScore } from '../lib/score-threshold';
 import { scorePercent } from '../lib/score-percent';
+import { buildAcademyExamExpectedCounts } from '../lib/academy-exam-roster';
+import { buildExamAggregates } from '../lib/exam-aggregates';
 import {
   ACADEMY_SCORE_SELECT,
   SCHOOL_SCORE_SELECT,
@@ -1047,9 +1049,9 @@ app.openapi(studentAggregatesRoute, async (c) => {
 
   const all = q.scope === 'all';
   if (all) {
-    const extra = (
-      ['classId', 'courseId', 'studentId', 'type', 'search'] as const
-    ).filter((key) => q[key] !== undefined);
+    const extra = (['classId', 'courseId', 'studentId', 'type', 'search'] as const).filter(
+      (key) => q[key] !== undefined,
+    );
     if (extra.length > 0) {
       return c.json(
         {
@@ -1174,7 +1176,9 @@ app.openapi(studentAggregatesRoute, async (c) => {
     grade: string | null;
     academyScored: Academy[];
     /** 校內考＋段考有分數的每一場，給 latestAny */
-    anyScored: Array<Omit<Academy, 'totalScore'> & { type: 'academy' | 'school'; totalScore: number | null }>;
+    anyScored: Array<
+      Omit<Academy, 'totalScore'> & { type: 'academy' | 'school'; totalScore: number | null }
+    >;
     recentAbsentCount: number;
     failingCount: number;
     academyPairs: Array<{ score: number; totalScore: number }>;
@@ -1254,8 +1258,10 @@ app.openapi(studentAggregatesRoute, async (c) => {
     .map(([studentId, acc]) => {
       const pairs = sumPairsOrNull(acc.academyPairs);
       // 考試日新到舊、同日 id 大者先（只為穩定）
-      const newestFirst = (a: { examDate: string; id: string }, b: { examDate: string; id: string }) =>
-        a.examDate === b.examDate ? (a.id < b.id ? 1 : -1) : a.examDate < b.examDate ? 1 : -1;
+      const newestFirst = (
+        a: { examDate: string; id: string },
+        b: { examDate: string; id: string },
+      ) => (a.examDate === b.examDate ? (a.id < b.id ? 1 : -1) : a.examDate < b.examDate ? 1 : -1);
       const [latest, prev] = [...acc.academyScored].sort(newestFirst);
       const [any] = [...acc.anyScored].sort(newestFirst);
       // 總分 ≤ 0 的那場算不出得分率 → delta 為 null（`scorePercent`）
@@ -1816,6 +1822,300 @@ const ExamRowSchema = z.object({
   failCount: z.number().int(),
   absentCount: z.number().int(),
 });
+
+const ExamAggregateRowSchema = z
+  .object({
+    kind: ScoreTypeSchema,
+    examId: z.string(),
+    name: z.string(),
+    examDate: z.string(),
+    /** 校內考的第一個開課班（展開用 `/scores/class/{classId}/exam/{examId}`）；段考 null */
+    classId: z.string().nullable(),
+    /** 校內考：開課班名（多班「、」）；段考：學校名 */
+    targetLabel: z.string(),
+    /** 段考：有登分學生的年級（grade_level，依序去重），標籤由前端轉；校內考空陣列 */
+    grades: z.array(z.string()),
+    subjectNames: z.array(z.string()),
+    /** 校內考滿分；段考 null */
+    totalScore: z.number().nullable(),
+    recordedCount: z.number().int(),
+    expectedCount: z.number().int(),
+    /** 100 分制、1 位小數，只算 scored */
+    avgScore: z.number().nullable(),
+    maxScore: z.number().nullable(),
+    minScore: z.number().nullable(),
+    /** 不及格人數（校內考照該場及格線、段考 60；段考任一科不及格算一人） */
+    failCount: z.number().int(),
+  })
+  .openapi('ExamAggregateRow');
+
+const EXAMS_PAGE_SIZE = 20;
+
+const examAggregatesRoute = createRoute({
+  method: 'get',
+  path: '/exams',
+  tags: ['Scores'],
+  summary: '考試視角（#3080）：一段期間內每場考試的彙總，校內考＋段考合併、依日期新到舊',
+  request: {
+    query: z.object({
+      dateFrom: z.string().date(),
+      dateTo: z.string().date(),
+      campusId: DbUuidSchema.optional(),
+      kind: ScoreTypeSchema.optional(),
+      subjectId: DbUuidSchema.optional(),
+      /** 考試名稱關鍵字 */
+      search: z.string().trim().min(1).optional(),
+      page: z.coerce.number().int().min(1).default(1).optional(),
+    }),
+  },
+  responses: {
+    200: {
+      description: '一場一列',
+      content: {
+        'application/json': {
+          schema: z.object({
+            data: z.array(ExamAggregateRowSchema),
+            meta: z.object({
+              total: z.number().int(),
+              page: z.number().int(),
+              pageSize: z.number().int(),
+              /** 同篩選下有人不及格的場數（色面句用），不受分頁影響 */
+              failingExamCount: z.number().int(),
+            }),
+          }),
+        },
+      },
+    },
+    403: { description: '權限不足', content: { 'application/json': { schema: ErrorSchema } } },
+    500: { description: '查詢失敗', content: { 'application/json': { schema: ErrorSchema } } },
+  },
+});
+
+app.openapi(examAggregatesRoute, async (c) => {
+  if (!(c.get('roles') ?? []).includes('admin')) {
+    return c.json({ error: '權限不足', code: 'FORBIDDEN' }, 403);
+  }
+  const supabase = c.get('supabase');
+  const orgId = c.get('orgId');
+  const q = c.req.valid('query');
+  const page = q.page ?? 1;
+  const campusIds = campusFilterIds(getCampusScope(c), q.campusId);
+  const empty = {
+    data: [],
+    meta: { total: 0, page, pageSize: EXAMS_PAGE_SIZE, failingExamCount: 0 },
+  };
+  if (campusIds !== null && campusIds.length === 0) return c.json(empty, 200);
+  const like = q.search ? `%${q.search.replace(/[%_\\]/g, '\\$&')}%` : null;
+
+  /** 校內考的條件（考試、成績、報名共用，`prefix` 是考試在該查詢裡的路徑；同 /overview 的 inWindow） */
+  const academyWhere = <Q>(query: Q, prefix: string): Q => {
+    let next = (query as unknown as ExamFilterable)
+      .eq(`${prefix}org_id`, orgId)
+      .gte(`${prefix}exam_date`, q.dateFrom)
+      .lte(`${prefix}exam_date`, q.dateTo);
+    if (campusIds) next = next.in(`${prefix}campus_id`, [...campusIds]);
+    if (q.subjectId) next = next.eq(`${prefix}subject_id`, q.subjectId);
+    if (like) next = next.ilike(`${prefix}name`, like);
+    return next as unknown as Q;
+  };
+
+  try {
+    const wantAcademy = q.kind !== 'school';
+    const wantSchool = q.kind !== 'academy';
+    // ponytail: 期間內的考試與成績全撈再聚合（O(期間內成績數)）；量大時升級成 DB 側聚合（RPC）
+    const [examRows, academyScoreRows, enrollments, schoolExamRows] = await Promise.all([
+      wantAcademy
+        ? fetchAllRows<Record<string, any>>((from, to) =>
+            academyWhere(
+              supabase
+                .from('academy_exams')
+                .select(
+                  'id, name, exam_date, total_score, pass_score, subjects(name), academy_exam_classes(class_id, classes(name))',
+                ),
+              '',
+            )
+              .order('id')
+              .range(from, to),
+          )
+        : [],
+      wantAcademy
+        ? fetchAllRows<Record<string, any>>((from, to) =>
+            academyWhere(
+              supabase
+                .from('academy_scores')
+                .select('exam_id, student_id, score, status, academy_exams!inner(org_id)'),
+              'academy_exams.',
+            )
+              .order('id')
+              .range(from, to),
+          )
+        : [],
+      // 應登＝考試日在籍 ∪ 已登（academy-exam-roster）；排除作廢、保留退班，同 /overview
+      wantAcademy
+        ? fetchAllRows<{
+            class_id: string;
+            student_id: string;
+            effective_from: string;
+            effective_to: string | null;
+          }>((from, to) =>
+            academyWhere(
+              supabase
+                .from('enrollments')
+                .select(
+                  'class_id, student_id, effective_from, effective_to, classes!inner(academy_exam_classes!inner(academy_exams!inner(org_id)))',
+                )
+                .eq('org_id', orgId)
+                .neq('status', 'void'),
+              'classes.academy_exam_classes.academy_exams.',
+            )
+              .order('id')
+              .range(from, to),
+          )
+        : [],
+      // 段考：沒填考試日期的退回建立日（同 mapSchoolScoreRow），所以日期在 JS 篩
+      wantSchool
+        ? fetchAllRows<Record<string, any>>((from, to) => {
+            let query = supabase
+              .from('school_exams')
+              .select('id, label, exam_date, created_at, school_id, schools(name)')
+              .eq('org_id', orgId)
+              .or(`exam_date.is.null,and(exam_date.gte.${q.dateFrom},exam_date.lte.${q.dateTo})`);
+            if (like) query = query.ilike('label', like);
+            return query.order('id').range(from, to);
+          })
+        : [],
+    ]);
+
+    const academyExams = examRows.map((r) => ({
+      id: r['id'] as string,
+      name: r['name'] as string,
+      examDate: r['exam_date'] as string,
+      totalScore: Number(r['total_score']),
+      passScore: r['pass_score'] == null ? null : Number(r['pass_score']),
+      subjectName: (r['subjects']?.name as string | undefined) ?? null,
+      classes: ((r['academy_exam_classes'] ?? []) as any[]).map((l) => ({
+        classId: l.class_id as string,
+        className: (l.classes?.name as string) ?? '',
+      })),
+    }));
+    const academyScores = academyScoreRows.map((s) => ({
+      examId: s['exam_id'] as string,
+      studentId: s['student_id'] as string,
+      score: s['score'] == null ? null : Number(s['score']),
+      status: s['status'] as string,
+    }));
+    const academyExpected = buildAcademyExamExpectedCounts({
+      exams: academyExams.map((e) => ({ id: e.id, examDate: e.examDate })),
+      examClasses: academyExams.flatMap((e) =>
+        e.classes.map((cl) => ({ exam_id: e.id, class_id: cl.classId })),
+      ),
+      enrollments,
+      scores: academyScores.map((s) => ({ exam_id: s.examId, student_id: s.studentId })),
+    });
+
+    const schoolExamsAll = schoolExamRows
+      .map((r) => ({
+        id: r['id'] as string,
+        label: r['label'] as string,
+        examDate: (r['exam_date'] as string | null) ?? String(r['created_at']).split('T')[0]!,
+        schoolId: r['school_id'] as string,
+        schoolName: (pickOne(r['schools'])?.name as string | undefined) ?? '',
+      }))
+      .filter((e) => e.examDate >= q.dateFrom && e.examDate <= q.dateTo);
+    const schoolExamIds = schoolExamsAll.map((e) => e.id);
+    const schoolIds = [...new Set(schoolExamsAll.map((e) => e.schoolId))];
+    const scopeEmbed = campusIds
+      ? ', scope_campus:students!inner(enrollments!inner(classes!inner(campus_id)))'
+      : '';
+    // ponytail: 段考 id／學校 id 清單進 URL（一學期幾十場），上百場要改成 embed 條件
+    const [schoolScoreRows, schoolStudents] =
+      schoolExamIds.length === 0
+        ? [[], []]
+        : await Promise.all([
+            fetchAllRows<Record<string, any>>((from, to) => {
+              let query = supabase
+                .from('school_scores')
+                .select(
+                  `school_exam_id, student_id, subject_id, score, status, subjects(name), students!inner(grade)${scopeEmbed}`,
+                )
+                .in('school_exam_id', schoolExamIds);
+              if (q.subjectId) query = query.eq('subject_id', q.subjectId);
+              if (campusIds)
+                query = query.in('scope_campus.enrollments.classes.campus_id', [...campusIds]);
+              return query.order('id').range(from, to);
+            }),
+            // 段考應登＝該校在籍、範圍內的學生（同 GET /school-exams/{id}/students 的母體）
+            fetchAllRows<Record<string, any>>((from, to) => {
+              let query = supabase
+                .from('students')
+                .select(
+                  `id, school_id${campusIds ? ', scope_campus:enrollments!inner(classes!inner(campus_id))' : ''}`,
+                )
+                .eq('org_id', orgId)
+                .eq('is_active', true)
+                .in('school_id', schoolIds);
+              if (campusIds) query = query.in('scope_campus.classes.campus_id', [...campusIds]);
+              return query.order('id').range(from, to);
+            }),
+          ]);
+    const studentsBySchool = new Map<string, number>();
+    for (const s of schoolStudents) {
+      const key = s['school_id'] as string;
+      studentsBySchool.set(key, (studentsBySchool.get(key) ?? 0) + 1);
+    }
+    const schoolScores = schoolScoreRows.map((s) => ({
+      examId: s['school_exam_id'] as string,
+      studentId: s['student_id'] as string,
+      score: s['score'] == null ? null : Number(s['score']),
+      status: s['status'] as string,
+      subjectName: (pickOne(s['subjects'])?.name as string | undefined) ?? '',
+      grade: (pickOne(s['students'])?.grade as string | null | undefined) ?? null,
+    }));
+    // 範圍內沒有成績、也沒有該校在籍學生的段考不列（別分校的事）；篩科目時只列有那科成績的
+    const examsWithScores = new Set(schoolScores.map((s) => s.examId));
+    const schoolExams = schoolExamsAll.filter(
+      (e) => examsWithScores.has(e.id) || (!q.subjectId && studentsBySchool.has(e.schoolId)),
+    );
+
+    const rows = buildExamAggregates({
+      academyExams,
+      academyScores,
+      academyExpected,
+      schoolExams,
+      schoolScores,
+      schoolExpected: new Map(
+        schoolExams.map((e) => [e.id, studentsBySchool.get(e.schoolId) ?? 0]),
+      ),
+    });
+    return c.json(
+      {
+        data: rows.slice((page - 1) * EXAMS_PAGE_SIZE, page * EXAMS_PAGE_SIZE),
+        meta: {
+          total: rows.length,
+          page,
+          pageSize: EXAMS_PAGE_SIZE,
+          failingExamCount: rows.filter((r) => r.failCount > 0).length,
+        },
+      },
+      200,
+    );
+  } catch (error) {
+    return c.json({ error: (error as Error).message, code: 'DB_ERROR' }, 500);
+  }
+});
+
+/** 考試視角的 builder 方法（同 WindowFilterable，多 ilike） */
+interface ExamFilterable {
+  eq(column: string, value: string): ExamFilterable;
+  gte(column: string, value: string): ExamFilterable;
+  lte(column: string, value: string): ExamFilterable;
+  in(column: string, values: string[]): ExamFilterable;
+  ilike(column: string, pattern: string): ExamFilterable;
+}
+
+/** PostgREST 的一對一 embed 有時回陣列 */
+const pickOne = <T>(value: T | T[] | null | undefined): T | null =>
+  Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
 
 const overviewRoute = createRoute({
   method: 'get',
