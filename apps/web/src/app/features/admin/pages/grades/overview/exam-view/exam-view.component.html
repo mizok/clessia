@@ -116,11 +116,11 @@
               }}</span>
               <span class="block truncate text-sm text-zinc-600 tabular-nums">
                 {{ md(row.examDate) }} · {{ row.kind === 'academy' ? '校內考' : '段考'
-                }}<span class="wide:hidden"> · {{ row.targetLabel }}</span>
+                }}<span class="wide:hidden"> · {{ target(row) }}</span>
               </span>
             </span>
             <span class="hidden min-w-0 text-md text-zinc-700 wide:block">
-              <span class="block truncate">{{ row.targetLabel }}</span>
+              <span class="block truncate">{{ target(row) }}</span>
               <span class="block truncate text-sm text-zinc-500">{{
                 row.subjectNames.join('、')
               }}</span>

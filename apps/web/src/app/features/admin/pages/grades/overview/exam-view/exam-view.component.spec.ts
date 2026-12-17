@@ -1,0 +1,289 @@
+import { signal } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import {
+  HttpTestingController,
+  provideHttpClientTesting,
+  type TestRequest,
+} from '@angular/common/http/testing';
+import { provideRouter } from '@angular/router';
+import { MessageService } from 'primeng/api';
+
+import type { ExamAggregateRow } from '@core/scores.service';
+import { SystemClockService } from '@core/system-clock.service';
+
+import { ExamViewComponent } from './exam-view.component';
+
+/** 考試視角（#3080）：列、就地展開（名單／分佈）、段考科目分頁與各班比較 */
+describe('ExamViewComponent', () => {
+  let fixture: ComponentFixture<ExamViewComponent>;
+  let http: HttpTestingController;
+
+  const row = (over: Partial<ExamAggregateRow>): ExamAggregateRow => ({
+    kind: 'academy',
+    examId: 'ae1',
+    name: '第 8 週小考',
+    examDate: '2026-12-08',
+    classId: 'c1',
+    targetLabel: '國二數學 A 班',
+    grades: [],
+    subjectNames: ['數學'],
+    totalScore: 100,
+    recordedCount: 3,
+    expectedCount: 4,
+    avgScore: 70,
+    maxScore: 96,
+    minScore: 52,
+    failCount: 1,
+    ...over,
+  });
+  const ROWS = [
+    row({
+      kind: 'school',
+      examId: 'se1',
+      name: '第二次段考',
+      examDate: '2026-12-10',
+      classId: null,
+      targetLabel: '景美國中',
+      grades: ['J2', 'J3'],
+      subjectNames: ['國文', '數學'],
+      totalScore: null,
+      failCount: 9,
+    }),
+    row({ failCount: 1 }),
+  ];
+
+  const el = () => fixture.nativeElement as HTMLElement;
+  /** 每個文字節點各自修剪、以空白串起（元素相鄰處模板沒有空白） */
+  const text = (node: Element | null): string => {
+    if (!node) return '';
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const parts: string[] = [];
+    while (walker.nextNode()) {
+      const t = walker.currentNode.textContent?.replace(/\s+/g, ' ').trim();
+      if (t) parts.push(t);
+    }
+    return parts.join(' ');
+  };
+  const all = (testId: string) => [...el().querySelectorAll(`[data-testid="${testId}"]`)];
+  const pending = (path: string): TestRequest[] =>
+    http.match((r) => new URL(r.url).pathname === path);
+  const examsReq = () => {
+    const [req] = pending('/api/scores/exams');
+    return req!;
+  };
+  const flushExams = (data = ROWS, failingExamCount = 2, req = examsReq()) => {
+    req.flush({
+      data,
+      meta: { total: data.length, page: 1, pageSize: 20, failingExamCount },
+    });
+    fixture.detectChanges();
+  };
+
+  beforeEach(async () => {
+    localStorage.removeItem('clessia.campusContext');
+    localStorage.removeItem('clessia.campusContext.single');
+    await TestBed.configureTestingModule({
+      imports: [ExamViewComponent],
+      providers: [
+        MessageService,
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        // 上學期中：本學期 2026-08-01～2027-01-31
+        { provide: SystemClockService, useValue: { todayTaipei: signal('2026-12-16') } },
+      ],
+    }).compileComponents();
+    http = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(ExamViewComponent);
+    fixture.detectChanges();
+    pending('/api/subjects').forEach((r) => r.flush({ data: [] }));
+  });
+
+  afterEach(() => {
+    http.match(() => true).forEach((r) => r.cancelled || r.flush({ data: [] }));
+  });
+
+  it('預設查本學期；期間選項帶年份（擁有者 12-17）', () => {
+    const req = examsReq();
+    expect(req.request.params.get('dateFrom')).toBe('2026-08-01');
+    expect(req.request.params.get('dateTo')).toBe('2027-01-31');
+    expect(req.request.params.has('kind')).toBe(false);
+    const fields = (fixture.componentInstance as any).filterFields();
+    expect(fields.map((f: any) => f.label)).toEqual(['期間', '種類', '科目']);
+    expect(fields[0].options[0].label).toBe('本學期（2026/8/1–2027/1/31）');
+    flushExams(ROWS, 2, req);
+  });
+
+  it('色面一句寫場數與有人不及格的場數；一場一列：名稱、日期、對象（段考帶年級）、不及格人數', () => {
+    flushExams();
+    expect(text(el().querySelector('[data-testid="headline"]'))).toBe(
+      '這段期間 2 場考試，2 場有人不及格。',
+    );
+    expect(all('exam-name').map(text)).toEqual(['第二次段考', '第 8 週小考']);
+    const first = text(all('exam-toggle')[0]!);
+    expect(first).toContain('12/10 · 段考');
+    expect(first).toContain('景美國中 · 國二、國三');
+    expect(text(all('exam-fail')[0]!)).toBe('9 人');
+  });
+
+  it('都沒人不及格、沒有考試：色面句跟著換；空清單給空狀態', () => {
+    flushExams([row({ failCount: 0 })], 0);
+    expect(text(el().querySelector('[data-testid="headline"]'))).toBe(
+      '這段期間 1 場考試，都沒有人不及格。',
+    );
+    (fixture.componentInstance as any).load();
+    flushExams([], 0);
+    expect(text(el().querySelector('[data-testid="headline"]'))).toBe('這段期間沒有考試。');
+    expect(el().textContent).toContain('這段期間沒有考試');
+  });
+
+  it('讀不到：失敗區塊、色面退回頁名', () => {
+    examsReq().flush('boom', { status: 500, statusText: 'x' });
+    fixture.detectChanges();
+    expect(el().textContent).toContain('沒有讀到考試資料');
+    expect(el().querySelector('[data-testid="headline"]')).toBeNull();
+  });
+
+  it('種類篩選帶 kind、回第一頁', () => {
+    flushExams();
+    (fixture.componentInstance as any).onFilterChange({ key: 'kind', value: 'school' });
+    const req = examsReq();
+    expect(req.request.params.get('kind')).toBe('school');
+    flushExams(ROWS, 2, req);
+  });
+
+  it('校內考展開：全部學生分數高到低、缺考排最後寫「缺考」，五格分佈數人數', () => {
+    flushExams();
+    (all('exam-toggle')[1] as HTMLElement).click();
+    fixture.detectChanges();
+    const [stats] = pending('/api/scores/class/c1/exam/ae1');
+    stats!.flush({
+      data: {
+        examId: 'ae1',
+        examName: '第 8 週小考',
+        className: '國二數學 A 班',
+        summary: {},
+        scores: [
+          { studentId: 's1', studentName: '林冠宇', score: 52, status: 'scored', notes: null },
+          { studentId: 's2', studentName: '陳品妤', score: null, status: 'absent', notes: null },
+          { studentId: 's3', studentName: '王柏翰', score: 96, status: 'scored', notes: null },
+          { studentId: 's4', studentName: '張詠晴', score: 74, status: 'scored', notes: null },
+          { studentId: 's5', studentName: '還沒登', score: null, status: 'pending', notes: null },
+        ],
+      },
+    });
+    fixture.detectChanges();
+    expect(all('exam-toggle')[1]!.getAttribute('aria-expanded')).toBe('true');
+    expect(all('detail-student').map(text)).toEqual([
+      '王柏翰 96',
+      '張詠晴 74',
+      '林冠宇 52',
+      '陳品妤 缺考',
+    ]);
+    const dist = text(el().querySelector('[data-testid="distribution"]'));
+    expect(dist).toBe('分數分佈 <60 1 60–69 0 70–79 1 80–89 0 90+ 1');
+    // 校內考沒有科目分頁、沒有各班比較；有登錄入口
+    expect(all('subject-tab')).toHaveLength(0);
+    expect(el().querySelector('[data-testid="class-compare"]')).toBeNull();
+    expect(el().textContent).toContain('登錄／修正成績');
+  });
+
+  it('段考展開：科目分頁、每科名單與各班比較；換分頁換科', () => {
+    flushExams();
+    (all('exam-toggle')[0] as HTMLElement).click();
+    fixture.detectChanges();
+    pending('/api/school-exams/se1')[0]!.flush({
+      data: {
+        id: 'se1',
+        summary: {
+          totalRecordedCount: 4,
+          bySubject: [
+            { subjectId: 'zh', subjectName: '國文', averageScore: 70, recordedCount: 2 },
+            { subjectId: 'ma', subjectName: '數學', averageScore: 80, recordedCount: 2 },
+          ],
+          byClass: [
+            {
+              classId: 'k1',
+              className: '國二數學 A 班',
+              subjectId: 'zh',
+              averageScore: 78.4,
+              recordedCount: 14,
+              failCount: 1,
+            },
+            {
+              classId: 'k2',
+              className: '國二英文 B 班',
+              subjectId: 'zh',
+              averageScore: 55,
+              recordedCount: 12,
+              failCount: 3,
+            },
+            {
+              classId: 'k1',
+              className: '國二數學 A 班',
+              subjectId: 'ma',
+              averageScore: 81,
+              recordedCount: 14,
+              failCount: 0,
+            },
+          ],
+        },
+      },
+    });
+    pending('/api/school-exams/se1/scores')[0]!.flush({
+      data: [
+        {
+          studentId: 's1',
+          studentName: '林冠宇',
+          subjectId: 'zh',
+          subjectName: '國文',
+          score: 58,
+          status: 'scored',
+        },
+        {
+          studentId: 's2',
+          studentName: '陳品妤',
+          subjectId: 'zh',
+          subjectName: '國文',
+          score: 88,
+          status: 'scored',
+        },
+        {
+          studentId: 's1',
+          studentName: '林冠宇',
+          subjectId: 'ma',
+          subjectName: '數學',
+          score: 91,
+          status: 'scored',
+        },
+      ],
+    });
+    fixture.detectChanges();
+    expect(all('subject-tab').map(text)).toEqual(['國文', '數學']);
+    expect(all('subject-tab')[0]!.getAttribute('aria-selected')).toBe('true');
+    expect(all('detail-student').map(text)).toEqual(['陳品妤 88', '林冠宇 58']);
+    expect(all('class-compare-row').map(text)).toEqual([
+      '國二數學 A 班 78.4 平均 · 14 人 · 不及格 1',
+      '國二英文 B 班 55 平均 · 12 人 · 不及格 3',
+    ]);
+
+    (all('subject-tab')[1] as HTMLElement).click();
+    fixture.detectChanges();
+    expect(all('detail-student').map(text)).toEqual(['林冠宇 91']);
+    expect(all('class-compare-row').map(text)).toEqual([
+      '國二數學 A 班 81 平均 · 14 人 · 不及格 0',
+    ]);
+  });
+
+  it('同時只開一列：再點同一列收起', () => {
+    flushExams();
+    const toggle = all('exam-toggle')[1] as HTMLElement;
+    toggle.click();
+    fixture.detectChanges();
+    expect(all('exam-detail')).toHaveLength(1);
+    toggle.click();
+    fixture.detectChanges();
+    expect(all('exam-detail')).toHaveLength(0);
+  });
+});

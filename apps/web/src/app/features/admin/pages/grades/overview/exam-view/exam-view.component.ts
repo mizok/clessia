@@ -25,6 +25,7 @@ import {
   type SchoolSubjectSummary,
 } from '@core/school-exams.service';
 import { ScoresService, type ExamAggregateRow } from '@core/scores.service';
+import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 import { SubjectsService } from '@core/subjects.service';
 import { SystemClockService } from '@core/system-clock.service';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
@@ -349,7 +350,9 @@ export class ExamViewComponent implements OnInit {
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((detail) => {
-        this.activeSubjectId.set(detail.subjects[0]?.subjectId ?? null);
+        // 有篩科目就先開那一科的分頁
+        const filtered = detail.subjects.find((sub) => sub.subjectId === this.subjectFilter());
+        this.activeSubjectId.set((filtered ?? detail.subjects[0])?.subjectId ?? null);
         this.detail.set(detail);
       });
   }
@@ -432,6 +435,12 @@ export class ExamViewComponent implements OnInit {
   /** `2026-10-04` → `10/4` */
   protected md(date: string): string {
     return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+  }
+
+  /** 對象：校內考是班名；段考「學校 · 國二、國三」（年級由登過分的學生推，沒有就只寫學校） */
+  protected target(row: ExamAggregateRow): string {
+    const grades = row.grades.map((g) => GRADE_LEVEL_LABELS[g as GradeLevel] ?? g).join('、');
+    return grades ? `${row.targetLabel} · ${grades}` : row.targetLabel;
   }
 
   protected scoreLink(row: ExamAggregateRow): unknown[] {

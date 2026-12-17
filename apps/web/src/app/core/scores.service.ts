@@ -193,8 +193,10 @@ export interface ExamAggregateRow {
   examDate: string;
   /** 校內考的開課班（展開用 `/scores/class/{classId}/exam/{examId}`）；段考 null */
   classId: string | null;
-  /** 對象：校內考是班名，段考是「學校 · 年級」 */
+  /** 校內考：開課班名（多班用「、」）；段考：學校名 */
   targetLabel: string;
+  /** 段考：有登分學生的年級（grade_level，依序去重）；校內考空陣列 */
+  grades: string[];
   subjectNames: string[];
   /** 校內考的滿分（不是 100 時展開換算用）；段考 null */
   totalScore: number | null;
