@@ -141,9 +141,6 @@ const BILLING_GUIDE: readonly GuideCard[] = [
   },
 ];
 
-/** 說明區收合狀態（易用性第 2 線②）：存每台瀏覽器，讀寫包 try/catch（同 campus-context） */
-const GUIDE_KEY = 'clessia.feeTemplates.guideCollapsed';
-
 /**
  * 費用方案管理 —— 見 kb/wiki/specs/admin/finance/fee-templates.md。
  *
@@ -200,19 +197,9 @@ export class FeeTemplatesComponent implements OnInit {
     });
   }
 
-  /** 三種繳費制的說明區：預設打開，收合後記住（易用性第 2 線②） */
+  /** 三種繳費制的說明：不固定放頁上，色面下一顆鈕開對話框（擁有者 12-17，#3075） */
   protected readonly billingGuide = BILLING_GUIDE;
-  protected readonly guideOpen = signal(readGuideCollapsed() !== '1');
-  protected onGuideToggle(event: Event): void {
-    const open = (event.target as HTMLDetailsElement).open;
-    this.guideOpen.set(open);
-    try {
-      if (open) localStorage.removeItem(GUIDE_KEY);
-      else localStorage.setItem(GUIDE_KEY, '1');
-    } catch {
-      // 便利而已：存不了就只在這次瀏覽有效
-    }
-  }
+  protected readonly guideDialogOpen = signal(false);
 
   /** 新增價目表要 manage_finance（API 寫入門檻） */
   protected readonly canManageFinance = inject(AuthService).hasPermission('manage_finance');
@@ -814,13 +801,5 @@ export class FeeTemplatesComponent implements OnInit {
     ref?.onClose.subscribe((result) => {
       if (result) onAccept();
     });
-  }
-}
-
-function readGuideCollapsed(): string | null {
-  try {
-    return localStorage.getItem(GUIDE_KEY);
-  } catch {
-    return null;
   }
 }
