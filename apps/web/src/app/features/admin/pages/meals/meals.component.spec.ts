@@ -208,7 +208,7 @@ describe('MealsComponent', () => {
       expect(q('month-title')!.textContent!.trim()).toBe('2026 年 10 月');
     });
 
-    it('一天一列：只列有課或有記錄的日子；三種狀態＋訂／收費份數＋小計，今天有標記', async () => {
+    it('一天一列：日期｜一個狀態｜小計（#3085）；不收費的份數寫進狀態，已開帳單是 tag，今天有標記', async () => {
       await enter(
         [
           rec('2026-10-12'),
@@ -226,28 +226,57 @@ describe('MealsComponent', () => {
         '2026-10-15',
       ]);
       const states = all('month-day-state').map((e) => e.textContent!.trim());
-      expect(states).toEqual(['2 份', '已開帳單', '還沒處理', '還沒處理']);
+      expect(states.map((t) => t.replace(/\s+/g, ' '))).toEqual([
+        '2 份（1 份不收費）',
+        '1 份 已開帳單',
+        '還沒處理',
+        '還沒處理',
+      ]);
       expect(states.join()).not.toContain('部分');
-      const first = rows[0]!.textContent!.replace(/\s+/g, ' ');
-      expect(first).toContain('訂 2 份');
-      expect(first).toContain('要收費 1 份');
-      expect(first).toContain('NT$ 65');
+      expect(all('month-day-billed')).toHaveLength(1);
+      expect(rows[1]!.contains(q('month-day-billed'))).toBe(true);
+      expect(all('month-day-amount').map((e) => e.textContent!.trim())).toEqual([
+        'NT$ 65',
+        'NT$ 65',
+        '',
+        '',
+      ]);
       expect(all('month-today')).toHaveLength(1);
       expect(rows[2]!.contains(q('month-today'))).toBe(true);
     });
 
-    it('還沒處理的列只留「還沒處理」，不印訂／收費／小計的零；有記錄的照印', async () => {
-      await enter([rec('2026-10-12')], ['2026-10-12', '2026-10-13']);
+    it('還沒處理的列只留「還沒處理」，不印 NT$ 0；到今天為止的才是待辦色，之後的日子灰字', async () => {
+      await enter([rec('2026-10-12')], ['2026-10-12', '2026-10-13', '2026-10-20']);
 
-      const [handled, unhandled] = all('month-day');
-      expect(handled!.querySelector('[data-testid="month-day-ordered"]')).not.toBeNull();
-      expect(unhandled!.querySelector('[data-testid="month-day-state"]')!.textContent).toContain(
-        '還沒處理',
-      );
-      for (const id of ['month-day-ordered', 'month-day-chargeable', 'month-day-amount']) {
-        expect(unhandled!.querySelector(`[data-testid="${id}"]`)).toBeNull();
+      const [handled, past, future] = all('month-day');
+      expect(handled!.textContent).toContain('NT$ 65');
+      for (const r of [past!, future!]) {
+        expect(r.querySelector('[data-testid="month-day-state"]')!.textContent).toContain('還沒處理');
+        expect(r.textContent).not.toContain('NT$');
       }
-      expect(unhandled!.textContent).not.toContain('NT$');
+      const state = (r: HTMLElement) =>
+        r.querySelector('[data-testid="month-day-state"]') as HTMLElement;
+      expect(state(past!).classList).toContain('text-accent-700');
+      expect(state(future!).classList).not.toContain('text-accent-700');
+    });
+
+    it('色面只講待辦：「這個月 N 份便當，還有 K 天沒處理。」只數到今天；都存過了「都處理了。」', async () => {
+      await enter([rec('2026-10-12')], ['2026-10-12', '2026-10-13', '2026-10-20']);
+      const band = () =>
+        (fixture.nativeElement.querySelector('app-page-open') as HTMLElement).textContent!.replace(
+          /\s+/g,
+          ' ',
+        );
+      expect(band()).toContain('還有 1 天沒處理。');
+      expect(band()).not.toContain('NT$');
+      // 已在月總覽：重抓同一個月
+      sessions.list.mockReturnValue(
+        of({ data: ['2026-10-12', '2026-10-20'].map((sessionDate) => ({ sessionDate })) }),
+      );
+      component['load']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(band()).toContain('都處理了。');
     });
 
     // 切月連按：慢回來的舊月份不能蓋掉新月份
@@ -394,7 +423,7 @@ describe('MealsComponent', () => {
       await fixture.whenStable();
       fixture.detectChanges();
       expect(hero()).toContain('2026 年 10 月 24 份便當，');
-      expect(hero()).toContain('NT$ 1,680。');
+      expect(hero()).not.toContain('NT$');
       expect(hero()).not.toContain('今天');
       expect(hero()).not.toContain('還沒確認');
     });
@@ -1240,12 +1269,11 @@ describe('MealsComponent', () => {
    * **兩件事。**
    */
   describe('#710 區間查詢的空狀態', () => {
-    /** 走「查詢條件」對話框：它關窗帶回條件，頁面據以重查 */
+    /** 走篩選列的「期間：自訂」＋日期區間（#3085）：兩端都選了才查 */
+    const day = (iso: string) => new Date(`${iso}T00:00:00`);
     const setRange = (from: string, to: string) => {
-      dialogOpen.mockReturnValue({
-        onClose: of({ dateFrom: from, dateTo: to, student: null }),
-      });
-      component['openRangeFilter']();
+      component['onRangeFieldChange']({ key: 'period', value: 'custom' });
+      component['onCustomRange']([day(from), day(to)]);
       fixture.detectChanges();
     };
     const emptyStateText = () =>
@@ -1276,16 +1304,15 @@ describe('MealsComponent', () => {
       expect(text).toContain('2026-09-12');
     });
 
-    /** 對話框取消（沒帶回條件）：不查，空狀態仍講上一次實際查的區間 */
-    it('取消查詢條件對話框：不查，空狀態仍講上一次實際查的區間', async () => {
+    /** 自訂區間只點了第一下（迄日 null）：不查，空狀態仍講上一次實際查的區間 */
+    it('自訂區間只選了起日：不查，空狀態仍講上一次實際查的區間', async () => {
       component['switchMode']('range');
       setRange('2026-09-01', '2026-09-12');
       await fixture.whenStable();
       fixture.detectChanges();
 
       meals.range.mockClear();
-      dialogOpen.mockReturnValue({ onClose: of(undefined) });
-      component['openRangeFilter']();
+      component['onCustomRange']([day('2026-08-03'), null]);
       await fixture.whenStable();
       fixture.detectChanges();
 
@@ -1595,34 +1622,58 @@ describe('MealsComponent', () => {
       };
       const lastRange = () => meals.range.mock.calls.at(-1)![0] as Record<string, unknown>;
 
-      it('沒有原生起訖欄；工具列是一顆「查詢條件」鈕，帶目前條件的摘要', async () => {
+      it('工具列是共用篩選列（#3085）：期間一欄（預設這個月＝1 日～今天）＋找學生；沒有「查詢條件」對話框', async () => {
         await goRange([]);
         expect(q('meals-from')).toBeNull();
-        expect(q('meals-to')).toBeNull();
-        expect(q('range-filter').textContent!.replace(/\s+/g, ' ')).toContain(
-          '查詢條件：10/1–10/14 · 全部學生',
-        );
+        expect(fixture.nativeElement.querySelector('app-filter-bar')).not.toBeNull();
+        expect(fixture.nativeElement.querySelector('app-student-autocomplete')).not.toBeNull();
+        const fields = component['rangeFields']();
+        expect(fields.map((f) => f.key)).toEqual(['period']);
+        expect(fields[0]!.options.map((o) => o.label)).toEqual([
+          '這個月',
+          '上個月',
+          '最近 7 天',
+          '最近 30 天',
+          '自訂',
+        ]);
+        expect(fields[0]!.value).toBe('month');
+        expect(lastRange()).toMatchObject({ dateFrom: '2026-10-01', dateTo: '2026-10-14' });
+        expect(dialogOpen).not.toHaveBeenCalled();
+        expect(q('range-custom')).toBeNull();
       });
 
-      it('按鈕開對話框；送出帶回的起訖與學生 → 用字串查、回第 1 頁、摘要跟著變', async () => {
+      it.each([
+        ['last-month', '2026-09-01', '2026-09-30'],
+        ['7', '2026-10-08', '2026-10-14'],
+        ['30', '2026-09-15', '2026-10-14'],
+        ['month', '2026-10-01', '2026-10-14'],
+      ])('期間 %s → 查 %s～%s、回第 1 頁', async (value, from, to) => {
         await goRange([]);
-        dialogOpen.mockReturnValue({
-          onClose: of({
-            dateFrom: '2026-09-30',
-            dateTo: '2026-10-05',
-            student: { id: 'stu-7', name: '陳小明' },
-          }),
-        });
-        (q('range-filter') as HTMLButtonElement).click();
-        expect(dialogOpen).toHaveBeenCalledTimes(1);
-        expect(lastRange()).toMatchObject({
-          dateFrom: '2026-09-30',
-          dateTo: '2026-10-05',
-          studentId: 'stu-7',
-          page: 1,
-        });
+        component['currentPage'].set(3);
+        component['onRangeFieldChange']({ key: 'period', value });
+        expect(lastRange()).toMatchObject({ dateFrom: from, dateTo: to, page: 1 });
+      });
+
+      it('期間選自訂：先不查、多一個日期區間欄；兩端選完才用字串查', async () => {
+        await goRange([]);
+        meals.range.mockClear();
+        component['onRangeFieldChange']({ key: 'period', value: 'custom' });
         fixture.detectChanges();
-        expect(q('range-filter').textContent!.replace(/\s+/g, ' ')).toContain('9/30–10/5 · 陳小明');
+        expect(meals.range).not.toHaveBeenCalled();
+        expect(q('range-custom')).not.toBeNull();
+        component['onCustomRange']([new Date(2026, 8, 30), new Date(2026, 9, 5)]);
+        expect(lastRange()).toMatchObject({ dateFrom: '2026-09-30', dateTo: '2026-10-05', page: 1 });
+      });
+
+      it('找學生：選了人才查（帶 studentId、回第 1 頁）；打字中不查；清掉回全部學生', async () => {
+        await goRange([]);
+        meals.range.mockClear();
+        component['onStudentChange']('陳');
+        expect(meals.range).not.toHaveBeenCalled();
+        component['onStudentChange']({ id: 'stu-7', name: '陳小明' } as never);
+        expect(lastRange()).toMatchObject({ studentId: 'stu-7', page: 1 });
+        component['onStudentChange'](null);
+        expect(lastRange()['studentId']).toBeUndefined();
       });
 
       it('依日期分章，新的在上；章頭寫 M/D、份數與週幾', async () => {
@@ -1807,22 +1858,24 @@ describe('MealsComponent', () => {
       );
     });
 
-    it('「2026 年 10 月：訂 N 份，M 份要收費，合計 X 元 · K 份已開進帳單」＋去帳務頁開帳單（預選那個月）', async () => {
+    it('清單底下的合計列（#3085）：「2026 年 10 月合計 N 份 NT$ X 已開帳單 K 份」＋去帳務頁開帳單（預選那個月）', async () => {
       await reload(monthMeta());
-      expect(month()?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-        '2026 年 10 月：訂 180 份，150 份要收費，合計 9,750 元 · 120 份已開進帳單 去帳務頁開帳單 →',
+      expect(month()?.textContent?.replace(/\s+/g, '')).toBe(
+        '2026年10月合計180份NT$9,750已開帳單120份去帳務頁開帳單→',
       );
       expect(host().querySelector('[data-testid="meals-month-link"]')?.getAttribute('href')).toBe(
         '/admin/payments?billingRun=month&month=2026-10',
       );
     });
 
-    it('全部開進帳單了：不接「去帳務頁開帳單」；一份都沒開：不寫「0 份已開進帳單」', async () => {
+    it('全部開進帳單了：不接「去帳務頁開帳單」；一份都沒開：不寫「已開帳單 0 份」；整月一筆都沒有：不畫', async () => {
       await reload(monthMeta({ settledCount: 150 }));
       expect(host().querySelector('[data-testid="meals-month-link"]')).toBeNull();
       await reload(monthMeta({ settledCount: 0 }));
-      expect(month()?.textContent).not.toContain('已開進帳單');
+      expect(month()?.textContent).not.toContain('已開帳單');
       expect(host().querySelector('[data-testid="meals-month-link"]')).not.toBeNull();
+      await reload(monthMeta({ total: 0, orderedCount: 0, chargeableCount: 0, settledCount: 0 }));
+      expect(month()).toBeNull();
     });
 
     it('月摘要只屬於月總覽：切到區間或每日名單都不畫（每日名單的錢只在儲存列，#3085）', async () => {
@@ -1860,7 +1913,7 @@ describe('MealsComponent', () => {
         expect(month()).toBeNull();
         pending.next(monthMeta({ orderedCount: 7 }));
         fixture.detectChanges();
-        expect(month()?.textContent).toContain('2026 年 11 月：訂 7 份');
+        expect(month()?.textContent?.replace(/\s+/g, ' ')).toContain('2026 年 11 月合計 7 份');
       });
 
       it('換分校：別間的數字先收掉', async () => {
@@ -1870,14 +1923,14 @@ describe('MealsComponent', () => {
         expect(month()).toBeNull();
         pending.next(monthMeta({ orderedCount: 9 }));
         fixture.detectChanges();
-        expect(month()?.textContent).toContain('2026 年 10 月：訂 9 份');
+        expect(month()?.textContent?.replace(/\s+/g, ' ')).toContain('2026 年 10 月合計 9 份');
       });
 
       it('同月同分校重抓（例如存檔後）：舊數字留著不閃', async () => {
         component['load']();
         await fixture.whenStable();
         fixture.detectChanges();
-        expect(month()?.textContent).toContain('2026 年 10 月：訂 180 份');
+        expect(month()?.textContent?.replace(/\s+/g, ' ')).toContain('2026 年 10 月合計 180 份');
       });
     });
 
