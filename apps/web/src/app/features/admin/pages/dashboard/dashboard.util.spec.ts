@@ -16,6 +16,7 @@ import {
   rosterLine,
   rowState,
   sessionSubline,
+  todoCleared,
   todoTail,
   type SessionLike,
 } from './dashboard.util';
@@ -288,13 +289,14 @@ describe('rosterLine（D-D3／D-D4／D-D7）', () => {
     expect(rosterLine(['missing', 'not_yet'])).toBeNull();
   });
   it('D-D3 有人還沒到時間', () => {
-    expect(rosterLine(['arrived', 'not_yet'])).toBe(
-      '現在沒有該到沒到的人。課開始後還沒掃碼的學生會出現在這裡。',
-    );
+    expect(rosterLine(['arrived', 'not_yet'])).toEqual({
+      title: '現在沒有該到沒到的人',
+      sub: '課開始後還沒掃碼的學生會出現在這裡',
+    });
   });
-  it('D-D4 都到了', () => expect(rosterLine(['arrived'])).toBe('今天該到的都到了。'));
+  it('D-D4 都到了', () => expect(rosterLine(['arrived'])).toEqual({ title: '今天該到的都到了' }));
   it('D-D4 都到了、其他請假', () =>
-    expect(rosterLine(['arrived', 'on_leave'])).toBe('今天該到的都到了，其他請假。'));
+    expect(rosterLine(['arrived', 'on_leave'])).toEqual({ title: '今天該到的都到了，其他請假' }));
   it('D-D7 全請假／名冊空 → 不畫', () => {
     expect(rosterLine(['on_leave'])).toBeNull();
     expect(rosterLine([])).toBeNull();
@@ -302,14 +304,29 @@ describe('rosterLine（D-D3／D-D4／D-D7）', () => {
 });
 
 describe('todoTail（③C 尾句）', () => {
-  it('全 0：前面加「沒有待處理的事：」，待開單 0 不入句', () => {
+  // #3073：全 0 改畫「沒有待處理的事」那一塊（todoCleared），尾句不畫
+  it('全 0：沒有尾句、算清空', () => {
+    const all0 = [
+      { key: 'untaken', value: 0 },
+      { key: 'unbilled', value: 0 },
+      { key: 'overdue', value: 0 },
+    ] as const;
+    expect(todoTail(all0)).toBeNull();
+    expect(todoCleared(all0)).toBe(true);
+  });
+  it('清空：要全部讀到 0；讀取中、讀不到、還有非 0、看不到任何項目都不算', () => {
+    expect(todoCleared([{ value: 0 }, { value: null }])).toBe(false);
+    expect(todoCleared([{ value: 0 }, { value: 'error' }])).toBe(false);
+    expect(todoCleared([{ value: 0 }, { value: 2 }])).toBe(false);
+    expect(todoCleared([])).toBe(false);
+  });
+  it('一列非 0、一列是 0：尾句照寫那句 0 的', () => {
     expect(
       todoTail([
-        { key: 'untaken', value: 0 },
-        { key: 'unbilled', value: 0 },
+        { key: 'untaken', value: 3 },
         { key: 'overdue', value: 0 },
       ]),
-    ).toBe('沒有待處理的事：今天和前 7 天上完的課都點了名、沒有逾期帳單。');
+    ).toBe('沒有逾期帳單。');
   });
   it('逾期 0、待開單非 0（B2）：明示「沒有逾期帳單。」', () => {
     expect(
