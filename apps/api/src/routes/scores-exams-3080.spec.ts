@@ -166,8 +166,11 @@ function withEmbeds(tables: Tables): Tables {
   };
 }
 
-async function exams(query = '', opts: { roles?: string[]; scope?: string[] | null } = {}) {
-  const db = createMultiOrgDb(withEmbeds(TABLES));
+async function exams(
+  query = '',
+  opts: { roles?: string[]; scope?: string[] | null; tables?: Tables } = {},
+) {
+  const db = createMultiOrgDb(withEmbeds(opts.tables ?? TABLES));
   const app = new Hono();
   app.use('*', async (c, next) => {
     const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
@@ -247,6 +250,55 @@ describe('GET /api/scores/exams（#3080 考試視角）', () => {
       minScore: 40,
       failCount: 2, // s1（國文 55）、s9（40）
     });
+  });
+
+  it('段考同一位學生兩科都不及格：不及格人數只加 1', async () => {
+    const tables = {
+      ...TABLES,
+      school_scores: [
+        ...TABLES['school_scores']!,
+        sScore('se1', 's3', ZH_, 50),
+        sScore('se1', 's3', MA_, 45),
+      ],
+    };
+    const { body } = await exams(RANGE, { tables });
+    expect(byId(body, 'se1').failCount).toBe(3); // s1、s9、s3（兩科）—— 照「人」不照「人×科」
+  });
+
+  it('分校範圍：只有範圍外學生考、範圍內也沒有該校在籍學生的段考不列', async () => {
+    const tables = {
+      ...TABLES,
+      school_exams: [
+        ...TABLES['school_exams']!,
+        schoolExam('se-cb', '2027-03-06', { school_id: 'sch2', schools: { name: '興隆國小' } }),
+      ],
+      school_scores: [...TABLES['school_scores']!, sScore('se-cb', 's10', ZH_, 40, { campus: CB })],
+      students: [...TABLES['students']!, student('s10', CB, { school_id: 'sch2' })],
+    };
+    const all = await exams(RANGE, { tables });
+    expect(byId(all.body, 'se-cb')).toMatchObject({ recordedCount: 1, failCount: 1 });
+    const scoped = await exams(RANGE, { tables, scope: [CA] });
+    expect(scoped.body.data.map((r: any) => r.examId)).not.toContain('se-cb');
+    expect(scoped.body.meta.total).toBe(3);
+  });
+
+  it('分頁：一頁 20 場；21 場時第 2 頁只回 1 場、total 21', async () => {
+    const days = Array.from({ length: 21 }, (_, i) => `2027-01-${String(i + 1).padStart(2, '0')}`);
+    const tables: Tables = {
+      academy_exams: days.map((d, i) => exam(`p${i + 1}`, d)),
+      academy_scores: [],
+      enrollments: [],
+      school_exams: [],
+      school_scores: [],
+      students: [],
+    };
+    const first = await exams(RANGE, { tables });
+    expect(first.body.data).toHaveLength(20);
+    expect(first.body.meta).toMatchObject({ total: 21, page: 1, pageSize: 20 });
+    const second = await exams(`${RANGE}&page=2`, { tables });
+    // 新到舊：第 2 頁是最舊的那場（1/1）
+    expect(second.body.data.map((r: any) => r.examId)).toEqual(['p1']);
+    expect(second.body.meta).toMatchObject({ total: 21, page: 2 });
   });
 
   it('分校範圍：別分校的校內考不列，段考只算範圍內學生', async () => {
