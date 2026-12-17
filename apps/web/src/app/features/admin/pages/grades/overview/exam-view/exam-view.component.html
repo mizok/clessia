@@ -1,0 +1,318 @@
+<!--
+  考試視角（#3080，擁有者 12-17）：色面 → 工具列（app-filter-bar：期間、種類、科目；分校跟頂欄）
+  → 一場一列（名稱、日期、對象、科目、已登／應登、平均、最高、最低、不及格）→ 點列就地展開。
+  頁型同學生視角（#3063）。
+-->
+<app-page-open>
+  <a
+    openBack
+    class="group/link mb-4 inline-flex min-h-11 items-center gap-1 text-md font-medium text-band-ink-muted no-underline hover:text-band-ink wide:min-h-0"
+    routerLink="/admin/grades/overview"
+  >
+    <i class="pi pi-arrow-left text-sm" aria-hidden="true"></i
+    ><span class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
+      >成績總覽</span
+    >
+  </a>
+  <ng-container openTitle>考試的成績</ng-container>
+  <ng-container openSub>
+    @if (headline(); as line) {
+      <span data-testid="headline">{{ line }}</span>
+    } @else if (loading()) {
+      <span
+        class="skeleton skeleton--on-band inline-block h-[1em] w-[min(100%,20ch)] rounded-sm align-middle"
+        aria-label="載入中"
+      ></span>
+    }
+  </ng-container>
+</app-page-open>
+
+<div class="bg-zinc-100">
+  <app-filter-bar
+    class="page-wrap py-3"
+    ariaLabel="篩選考試"
+    [fields]="filterFields()"
+    (changed)="onFilterChange($event)"
+  >
+    <div filterBarSearch class="clessia-filter-search min-w-0">
+      <p-iconfield iconPosition="left" class="w-full">
+        <p-inputicon styleClass="pi pi-search" />
+        <input
+          type="search"
+          pInputText
+          placeholder="找考試名稱"
+          aria-label="搜尋考試名稱"
+          [ngModel]="searchText()"
+          (ngModelChange)="searchInput.next($event)"
+          class="clessia-filter-search-input"
+        />
+      </p-iconfield>
+    </div>
+    @if (periodFilter() === 'custom') {
+      <p-datepicker
+        filterBarExtra
+        class="clessia-filter-control clessia-filter-control--date-range w-full wide:w-[300px] [&_.p-datepicker-dropdown]:tbar-control [&_.p-datepicker-input]:tbar-control"
+        selectionMode="range"
+        dateFormat="yy-mm-dd"
+        [showIcon]="true"
+        [readonlyInput]="true"
+        placeholder="選起訖日期"
+        [ngModel]="customRange"
+        (ngModelChange)="onCustomRangeChange($event)"
+        ariaLabel="自訂期間"
+      />
+    }
+  </app-filter-bar>
+</div>
+
+<div class="page-wrap pt-2 pb-28 wide:pb-32">
+  @if (loading()) {
+    <app-skeleton class="mt-6" label="考試列表載入中" [count]="5" />
+  } @else if (loadFailed()) {
+    <div class="mt-6">
+      <app-load-failed description="沒有讀到考試資料，可能是連線問題" (retry)="load()" />
+    </div>
+  } @else if (rows().length === 0) {
+    <app-empty-state
+      icon="pi pi-file-edit"
+      title="這段期間沒有考試"
+      campusScoped
+      description="換個名稱、期間、種類或科目看看"
+    >
+      @if (hasFilters()) {
+        <button
+          type="button"
+          class="inline-flex h-11 cursor-pointer items-center justify-center rounded-sm border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+          (click)="clearFilters()"
+        >
+          清除篩選
+        </button>
+      }
+    </app-empty-state>
+  } @else {
+    <!-- 桌機表頭（手機兩行列不需要） -->
+    <div
+      class="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_72px_56px_56px_56px_72px_20px] gap-x-4 border-b border-zinc-200 px-2 pt-6 pb-2 text-xs font-medium tracking-[0.06em] text-zinc-500 wide:grid"
+      aria-hidden="true"
+    >
+      <span>考試</span><span>對象 · 科目</span><span>已登／應登</span><span>平均</span
+      ><span>最高</span><span>最低</span><span>不及格</span><span></span>
+    </div>
+    <ul class="m-0 list-none p-0">
+      @for (row of rows(); track key(row)) {
+        @let open = expandedKey() === key(row);
+        <li class="border-b border-surface-border" [class.bg-zinc-50]="open" data-part="exam-row">
+          <button
+            type="button"
+            class="grid min-h-11 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto_20px] items-center gap-x-4 gap-y-0.5 border-0 bg-transparent py-3 text-left text-zinc-900 hover:bg-zinc-50 wide:grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_72px_56px_56px_56px_72px_20px] wide:px-2"
+            [attr.aria-expanded]="open"
+            [attr.aria-controls]="'ev-detail-' + key(row)"
+            data-testid="exam-toggle"
+            (click)="toggle(row)"
+          >
+            <span class="min-w-0">
+              <span class="block truncate text-lg font-semibold" data-testid="exam-name">{{
+                row.name
+              }}</span>
+              <span class="block truncate text-sm text-zinc-600 tabular-nums">
+                {{ md(row.examDate) }} · {{ row.kind === 'academy' ? '校內考' : '段考'
+                }}<span class="wide:hidden"> · {{ row.targetLabel }}</span>
+              </span>
+            </span>
+            <span class="hidden min-w-0 text-md text-zinc-700 wide:block">
+              <span class="block truncate">{{ row.targetLabel }}</span>
+              <span class="block truncate text-sm text-zinc-500">{{
+                row.subjectNames.join('、')
+              }}</span>
+            </span>
+            <span
+              class="hidden text-md tabular-nums wide:block"
+              [class.text-zinc-500]="row.recordedCount >= row.expectedCount"
+              >{{ row.recordedCount }}／{{ row.expectedCount }}</span
+            >
+            <!-- 手機：平均＋不及格疊在右邊；桌機各自一欄 -->
+            <span class="text-right wide:text-left" data-testid="exam-avg">
+              <b
+                class="text-lg font-bold tabular-nums"
+                [class.text-error-700]="isLow(row.avgScore)"
+                >{{ round(row.avgScore) }}</b
+              >
+              <small class="block text-xs text-zinc-500 wide:hidden">
+                平均 ·
+                <span [class.text-error-700]="row.failCount > 0"
+                  >不及格 {{ row.failCount }}</span
+                ></small
+              >
+            </span>
+            <span class="hidden text-md tabular-nums wide:block">{{ round(row.maxScore) }}</span>
+            <span
+              class="hidden text-md tabular-nums wide:block"
+              [class.text-error-700]="isLow(row.minScore)"
+              >{{ round(row.minScore) }}</span
+            >
+            <span
+              class="hidden text-md font-semibold tabular-nums wide:block"
+              [class.text-error-700]="row.failCount > 0"
+              [class.text-zinc-400]="row.failCount === 0"
+              data-testid="exam-fail"
+              >{{ row.failCount }} 人</span
+            >
+            <i
+              class="pi pi-chevron-down text-xs text-zinc-500 transition-transform"
+              [class.rotate-180]="open"
+              aria-hidden="true"
+            ></i>
+          </button>
+          @if (open) {
+            <div
+              [id]="'ev-detail-' + key(row)"
+              class="pb-5 wide:px-2"
+              role="region"
+              [attr.aria-label]="row.name + ' 的成績'"
+              data-testid="exam-detail"
+            >
+              @if (detail(); as d) {
+                @if (d.loading) {
+                  <app-skeleton label="這場的成績載入中" [count]="3" />
+                } @else if (d.failed) {
+                  <p class="m-0 text-md text-error-700">沒有讀到這場的成績，請再點一次。</p>
+                } @else {
+                  @if (d.subjects.length > 1) {
+                    <!-- 段考科目分頁：底線標示選中，不用圓角膠囊 -->
+                    <div
+                      class="mb-4 flex gap-1 overflow-x-auto border-b border-zinc-200"
+                      role="tablist"
+                      aria-label="科目"
+                    >
+                      @for (sub of d.subjects; track sub.subjectId) {
+                        @let active = activeSubject(d)?.subjectId === sub.subjectId;
+                        <button
+                          type="button"
+                          role="tab"
+                          class="-mb-px min-h-11 cursor-pointer border-0 border-b-2 border-solid bg-transparent px-3 text-md font-semibold whitespace-nowrap wide:min-h-9"
+                          [class.border-zinc-900]="active"
+                          [class.text-zinc-900]="active"
+                          [class.border-transparent]="!active"
+                          [class.text-zinc-500]="!active"
+                          [attr.aria-selected]="active"
+                          data-testid="subject-tab"
+                          (click)="activeSubjectId.set(sub.subjectId)"
+                        >
+                          {{ sub.subjectName }}
+                        </button>
+                      }
+                    </div>
+                  }
+                  @if (activeSubject(d); as sub) {
+                    @let dist = buckets(sub.students);
+                    <div class="grid gap-6 wide:grid-cols-[minmax(0,1fr)_280px] wide:gap-10">
+                      <!-- 分佈（手機放在科目下一行，桌機在右欄） -->
+                      <section
+                        class="wide:order-2"
+                        aria-label="分數分佈"
+                        data-testid="distribution"
+                      >
+                        <h3 class="m-0 mb-2 text-sm font-semibold text-zinc-700">分數分佈</h3>
+                        <ul class="m-0 grid list-none gap-1.5 p-0">
+                          @for (label of bucketLabels; track label; let i = $index) {
+                            <li
+                              class="grid grid-cols-[48px_minmax(0,1fr)_32px] items-center gap-2 text-sm"
+                            >
+                              <span class="text-zinc-600 tabular-nums">{{ label }}</span>
+                              <span class="h-3 bg-zinc-100">
+                                <span
+                                  class="block h-full"
+                                  [class.bg-error-600]="i === 0"
+                                  [class.bg-zinc-700]="i > 0"
+                                  [style.width.%]="(dist.counts[i] / dist.max) * 100"
+                                ></span>
+                              </span>
+                              <span class="text-right font-semibold tabular-nums">{{
+                                dist.counts[i]
+                              }}</span>
+                            </li>
+                          }
+                        </ul>
+                      </section>
+                      <!-- 名單：分數高到低，不及格紅字 -->
+                      <section class="min-w-0 wide:order-1" aria-label="學生分數">
+                        <ol class="m-0 list-none columns-1 gap-8 p-0 wide:columns-2">
+                          @for (s of sub.students; track s.studentId) {
+                            <li
+                              class="flex break-inside-avoid items-baseline justify-between gap-3 border-b border-zinc-100 py-2"
+                              data-testid="detail-student"
+                            >
+                              <a
+                                class="min-w-0 truncate text-md text-zinc-900 no-underline hover:underline hover:underline-offset-4"
+                                [routerLink]="['/admin/students', s.studentId]"
+                                >{{ s.name }}</a
+                              >
+                              <span
+                                class="text-md font-semibold tabular-nums"
+                                [class.text-error-700]="isLow(s.percent)"
+                                [class.text-zinc-400]="s.absent"
+                                >{{ s.absent ? '缺考' : (s.score ?? '—') }}</span
+                              >
+                            </li>
+                          }
+                        </ol>
+                      </section>
+                    </div>
+                    @if (sub.classes.length) {
+                      <!-- 各班比較（段考才有）：同一場段考裡本補習班有學生的每個班 -->
+                      <section class="mt-6" aria-label="各班比較" data-testid="class-compare">
+                        <h3 class="m-0 mb-2 text-sm font-semibold text-zinc-700">
+                          各班比較 · {{ sub.subjectName }}
+                        </h3>
+                        <ul class="m-0 grid list-none gap-0 p-0 wide:grid-cols-3 wide:gap-x-8">
+                          @for (c of sub.classes; track c.classId) {
+                            <li
+                              class="flex items-baseline justify-between gap-3 border-b border-zinc-100 py-2"
+                              data-testid="class-compare-row"
+                            >
+                              <span class="min-w-0 truncate text-md">{{ c.className }}</span>
+                              <span class="text-sm whitespace-nowrap text-zinc-600 tabular-nums">
+                                <b
+                                  class="text-md text-zinc-900"
+                                  [class.text-error-700]="isLow(c.averageScore)"
+                                  >{{ round(c.averageScore) }}</b
+                                >
+                                平均 · {{ c.recordedCount }} 人 ·
+                                <span [class.text-error-700]="c.failCount > 0"
+                                  >不及格 {{ c.failCount }}</span
+                                >
+                              </span>
+                            </li>
+                          }
+                        </ul>
+                      </section>
+                    }
+                  }
+                  <a
+                    class="mt-4 inline-flex min-h-11 items-center gap-1 text-md font-semibold text-zinc-900 no-underline wide:min-h-0 group/link"
+                    [routerLink]="scoreLink(row)"
+                    ><span
+                      class="underline decoration-zinc-300 underline-offset-4 group-hover/link:decoration-zinc-900"
+                      >登錄／修正成績</span
+                    ><i class="pi pi-arrow-right text-sm" aria-hidden="true"></i
+                  ></a>
+                }
+              }
+            </div>
+          }
+        </li>
+      }
+    </ul>
+    @if (total() > pageSize) {
+      <div class="mt-6">
+        <app-pager
+          [total]="total()"
+          [pageSize]="pageSize"
+          [page]="currentPage()"
+          unit="場"
+          (pageChange)="onPageChange($event)"
+        />
+      </div>
+    }
+  }
+</div>
