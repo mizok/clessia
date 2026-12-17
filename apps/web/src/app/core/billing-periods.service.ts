@@ -44,20 +44,27 @@ export interface UpcomingUnbilledPeriod {
 }
 
 /**
- * 待開單的期那一行（儀表板、帳務頁共用，同一句話不各寫一份）：
- * 還沒開始「{期名} {M}/{D} 起進入繳費期間，帳單還沒開」、已開始「{期名} 已進入繳費期間，帳單還沒開」、
- * 已結束「{期名} 已結束，帳單還沒開」
+ * 待開單的期的狀態那半句（#3073，擁有者 12-17）：儀表板待處理列的副行（標題是期名）。
+ * 還沒開始「{M}/{D} 起繳費，還沒開帳」、已開始「繳費期間已開始，還沒開帳」、已結束「已結束，還沒開帳」
+ */
+export function periodRunSub(p: Pick<UpcomingUnbilledPeriod, 'startDate' | 'stage'>) {
+  if (p.stage === 'ended') return '已結束，還沒開帳';
+  if (p.stage === 'started') return '繳費期間已開始，還沒開帳';
+  const [, m, d] = p.startDate.split('-');
+  return `${Number(m)}/${Number(d)} 起繳費，還沒開帳`;
+}
+
+/**
+ * 帳務頁待辦那一行（#3073 收短）：已開始「{期名} 還沒開帳」、
+ * 還沒開始「{期名} {M}/{D} 起繳費，還沒開帳」、已結束「{期名} 已結束，還沒開帳」
  */
 export function periodRunLine(p: Pick<UpcomingUnbilledPeriod, 'name' | 'startDate' | 'stage'>) {
-  if (p.stage === 'ended') return `${p.name} 已結束，帳單還沒開`;
-  if (p.stage === 'started') return `${p.name} 已進入繳費期間，帳單還沒開`;
-  const [, m, d] = p.startDate.split('-');
-  return `${p.name} ${Number(m)}/${Number(d)} 起進入繳費期間，帳單還沒開`;
+  return p.stage === 'started' ? `${p.name} 還沒開帳` : `${p.name} ${periodRunSub(p)}`;
 }
 
 /**
  * 開帳的說法（易用性第 2 線，擁有者 12-10）：「開 12 月的帳單」「開寒假班的帳單」——
- * 對話框標題、帳務頁工具列鈕、儀表板待辦動作同一句。數字前後留空白（全站「12 月」寫法）
+ * 對話框標題、帳務頁工具列鈕同一句（儀表板待處理列 #3073 收成「去開帳單」）。數字前後留空白（全站「12 月」寫法）
  */
 export const runTitle = (name: string) => `開${/^\d/.test(name) ? ' ' : ''}${name}的帳單`;
 /** 這個月的說法（工具列鈕、空狀態、儀表板本月待辦）：`yyyy-MM` →「開 12 月的帳單」 */

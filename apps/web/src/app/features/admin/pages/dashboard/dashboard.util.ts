@@ -192,18 +192,18 @@ export function dailySentence(
 
 // ── 主段（③D）─────────────────────────────────────────────────────────────
 
-/** 日到班、沒有該到沒到時的那一行（D-D3／D-D4）；名冊空、全請假時主段不畫（D-D7），回 null */
+/** 日到班、沒有該到沒到時的那一塊（D-D3／D-D4；#3073 圖＋標題＋副行）；名冊空、全請假時主段不畫（D-D7），回 null */
 export function rosterLine(
   states: readonly ('missing' | 'arrived' | 'not_yet' | 'on_leave')[],
-): string | null {
+): { title: string; sub?: string } | null {
   if (states.some((s) => s === 'missing')) return null;
   if (states.some((s) => s === 'not_yet')) {
-    return '現在沒有該到沒到的人。課開始後還沒掃碼的學生會出現在這裡。';
+    return { title: '現在沒有該到沒到的人', sub: '課開始後還沒掃碼的學生會出現在這裡' };
   }
   if (!states.some((s) => s === 'arrived')) return null;
-  return states.some((s) => s === 'on_leave')
-    ? '今天該到的都到了，其他請假。'
-    : '今天該到的都到了。';
+  return {
+    title: states.some((s) => s === 'on_leave') ? '今天該到的都到了，其他請假' : '今天該到的都到了',
+  };
 }
 
 /** 課表列與停課列的小字：課程 · 老師 · 代課，缺的跳過 */
@@ -232,17 +232,20 @@ const ZERO_TEXT: Record<TodoKey, string | null> = {
 
 /**
  * 待處理的尾句：看得到、讀到、是 0 的項目收成一行。還有項目沒回來時回 null（等全部有結果才畫）；
- * 讀不到的不入句（不能說「沒有」）；全部是 0 時前面加「沒有待處理的事：」。
+ * 讀不到的不入句（不能說「沒有」）；全部是 0 時也回 null —— 那時畫「沒有待處理的事」那一塊（`todoCleared`）。
  */
 export function todoTail(items: readonly { key: TodoKey; value: TodoValue }[]): string | null {
-  if (items.length === 0 || items.some((i) => i.value === null)) return null;
+  if (todoCleared(items) || items.some((i) => i.value === null)) return null;
   const zeros = items
     .filter((i) => i.value === 0)
     .map((i) => ZERO_TEXT[i.key])
     .filter((t): t is string => t !== null);
-  if (zeros.length === 0) return null;
-  const allZero = items.every((i) => i.value === 0);
-  return `${allZero ? '沒有待處理的事：' : ''}${zeros.join('、')}。`;
+  return zeros.length === 0 ? null : `${zeros.join('、')}。`;
+}
+
+/** 待處理清空（#3073，擁有者 12-17）：看得到的項目全部讀到 0 —— 不整區消失，畫小圖＋「沒有待處理的事」 */
+export function todoCleared(items: readonly { value: TodoValue }[]): boolean {
+  return items.length > 0 && items.every((i) => i.value === 0);
 }
 
 // ── 摺疊列（③E）───────────────────────────────────────────────────────────

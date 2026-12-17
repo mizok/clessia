@@ -14,13 +14,21 @@ import { ButtonModule } from 'primeng/button';
  * 而這輪的全站分析已經有三個實例證明分岔必然發生（點名兩份實作、成績登錄兩份、
  * `selectionMode="range"` 有能力沒用）。所以這裡只收一次宣告，由元件決定渲染在哪。
  *
- * ## 手機的形態：浮起托盤（2026-10，A6 推翻了下面兩段「歷史」）
+ * ## 手機的形態：淺橘貼底欄（#3076，擁有者 12-17）
  *
- * 現行：手機渲染成**浮起托盤**（離右邊 12px、圓角、灰底 zinc-100（A6）、陰影），最多兩顆 ——
- * **次要在左、主要在右**（A6 學生檔案＝「登記請假」＋「收款」；帳單＝「開立帳單」＋「全部提醒」）。
- * **兩顆時滿版**（左右各內縮 12px），**一顆時只包住按鈕、靠右**（#2005，使用者 10-23 嫌一顆時整條太長，
- * 左邊大半是空的；偏離 A6 的單顆也滿版，a6-adoption-rules R5）。
- * 它推翻的是「貼邊的整條橫線」與「只收一顆」。按鈕本身有完整文字，不是右下角圓鈕，下面「歷史」的理由仍然成立。
+ * 現行：手機渲染成**貼底方角欄**——滿版、坐在底部分頁列正上方（`--bottom-chrome`）、品牌淺橘底
+ * （accent-50）＋1px 橘頂線（accent-500），無圓角、無陰影。最多兩顆：**次要在左、主要在右、兩顆等寬**；
+ * **一顆時主要鈕滿版**。次要鈕白底＋橘框＋深橘字（淺橘底上 zinc-300 框太淡），主要鈕是站內橘鈕。
+ *
+ * 為什麼換掉 2026-10 的浮起托盤（離右 12px、圓角、灰底、陰影；一顆時只包住按鈕靠右，#2005）：
+ * 擁有者 12-17 嫌它「漂浮、視覺體驗不好」——圓角陰影像浮在內容上，一顆時左半條空灰。
+ * 提案裡白底／灰底的貼底欄被裁「太薄、容易跟其他 UI 混雜」，zinc-900 深色欄被裁「太深」，最後選品牌淺橘（B5）。
+ * 批次模式那條深色欄（courses／sessions）是另一個東西：zinc-900、蓋住分頁列、帶選取數，兩者不會混。
+ *
+ * ### 2026-10 的浮起托盤（已被上面取代）
+ *
+ * A6 推翻了下面「歷史」的「貼邊的整條橫線」與「只收一顆」：托盤離邊浮起、收一顆次要＋一顆主要。
+ * 按鈕本身有完整文字，不是右下角圓鈕 —— 這點現在的貼底欄照樣保留。
  *
  * ### 歷史（2026-10 前的決定，已被 A6 推翻，留著是因為理由仍有參考價值）
  *
@@ -97,11 +105,15 @@ export class PageActionsComponent {
     'border-zinc-300 bg-white text-zinc-900 enabled:hover:border-zinc-400 enabled:hover:bg-zinc-50';
 
   /**
-   * 手機托盤按鈕照 A6 `.dock .btn`（#1591）：48 高、14px／600、`0 16px`。
+   * 手機底欄按鈕（#3076）：44 高、14px／600、`0 16px`，撐滿自己那一格（兩顆等寬、一顆滿版）。
    * 標頭那一份掛在容器上（模板的 `page-actions__header`），連頁面投影進來的鈕一起管
    */
   protected readonly dockClass =
-    'h-12 gap-1.5 px-4 py-0 text-base leading-normal [&_.p-button-label]:font-semibold';
+    'h-11 w-full min-w-0 gap-1.5 px-4 py-0 text-base leading-normal [&_.p-button-label]:font-semibold';
+
+  /** 手機底欄的次要鈕（#3076 B5）：白底、橘框、深橘字 —— 淺橘底上 zinc-300 框太淡，跟主要橘鈕成一組 */
+  protected readonly dockSecondaryClass =
+    'border-accent-500 bg-white text-accent-700 enabled:hover:border-accent-500 enabled:hover:bg-accent-50';
 
   protected onSecondary(event: MouseEvent): void {
     if (this.secondary()?.disabled) return;

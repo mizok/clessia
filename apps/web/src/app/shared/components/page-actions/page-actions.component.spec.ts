@@ -109,41 +109,42 @@ describe('PageActionsComponent', () => {
     expect(labels).toEqual(['登記請假', '收款']);
   });
 
-  // jsdom 不跑 Tailwind，斷言 class 是意圖；實際像素由 PR 的 390 實拍證明
-  it('托盤是浮起的（圓角、灰底），不是貼邊的橫線', async () => {
+  // #3076（擁有者 12-17 B5）：浮起托盤改貼底方角欄 —— 滿版、坐在底部分頁列上（--bottom-chrome）、
+  // 淺橘底＋1px 橘頂線、無圓角無陰影。jsdom 不跑 Tailwind，斷言 class 是意圖；實際像素由 PR 的 390 實拍證明
+  it('手機欄貼底滿版：坐在 --bottom-chrome 上、淺橘底、橘頂線，沒有圓角陰影與離底間距', async () => {
     await setup({ label: '新增人員' });
 
     const dock = host.querySelector('.page-actions__dock') as HTMLElement;
-    expect(dock.classList.contains('rounded-lg')).toBe(true);
-    expect(dock.classList.contains('bg-zinc-100')).toBe(true);
-    expect(dock.classList.contains('border-t')).toBe(false);
+    for (const c of [
+      'inset-x-0',
+      'bottom-(--bottom-chrome)',
+      'bg-accent-50',
+      'border-t',
+      'border-accent-500',
+    ]) {
+      expect(dock.classList).toContain(c);
+    }
+    expect(dock.className).not.toMatch(/rounded|shadow|right-3|left-3|tray-bottom-gap|bg-zinc-100/);
   });
 
-  // #2293：離底讀 --tray-bottom-gap（16px＋safe-area；原本寫死 12px），跟 shell 的內容留白同一組 token
-  // 12-12：safe-area 換成 --bottom-chrome（預設＝safe-area；手機殼有底部分頁列時＝列高＋safe-area，托盤疊在列上）
-  it('托盤離底讀 --tray-bottom-gap＋--bottom-chrome', async () => {
-    await setup({ label: '新增人員' });
-    const dock = host.querySelector('.page-actions__dock') as HTMLElement;
-    expect(dock.className).toContain(
-      'bottom-[calc(var(--tray-bottom-gap)+var(--bottom-chrome))]',
-    );
-  });
-
-  // #2005：「只有一顆，整條白底太長」（使用者 10-23）→ 一顆時只包住按鈕、靠右；兩顆才滿版
-  it('只有一顆：托盤靠右、不拉到左邊（只包住按鈕）', async () => {
+  // #3076 收回 #2005：一顆時主要鈕滿版、兩顆等寬 —— 每顆的外層各佔一份（flex-1），鈕撐滿外層
+  it('一顆：主要鈕滿版', async () => {
     await setup({ label: '新增學生' });
 
-    const dock = host.querySelector('.page-actions__dock') as HTMLElement;
-    expect(dock.classList.contains('right-3')).toBe(true);
-    expect(dock.classList.contains('left-3')).toBe(false);
+    const cta = host.querySelector('.page-actions__dock .page-actions__cta') as HTMLElement;
+    expect(cta.closest('p-button')!.classList).toContain('flex-1');
+    expect(cta.classList).toContain('w-full');
   });
 
-  it('兩顆：托盤左右都拉滿（滿版）', async () => {
+  it('兩顆：等寬（各 flex-1），次要在左、主要在右', async () => {
     await setup({ label: '收款' }, { label: '登記請假' });
 
-    const dock = host.querySelector('.page-actions__dock') as HTMLElement;
-    expect(dock.classList.contains('right-3')).toBe(true);
-    expect(dock.classList.contains('left-3')).toBe(true);
+    const hosts = Array.from(host.querySelectorAll('.page-actions__dock > p-button'));
+    expect(hosts.map((h) => h.textContent?.trim())).toEqual(['登記請假', '收款']);
+    expect(hosts.every((h) => h.classList.contains('flex-1'))).toBe(true);
+    for (const sel of ['.page-actions__secondary', '.page-actions__cta']) {
+      expect(host.querySelector(`.page-actions__dock ${sel}`)!.classList).toContain('w-full');
+    }
   });
 
   it('secondary 在桌機標頭也有一份，且在主要行動前面', async () => {
@@ -248,52 +249,20 @@ describe('PageActionsComponent', () => {
     expect(host.querySelector('.page-actions__dock')?.textContent).toContain('開立帳單');
   });
 
-  // ── 托盤的版面：靠右、依內容寬（A6 `.dock`），不撐滿 ─────────────────────────
-  // 一顆時撐滿整條是回歸（家長頁手機「新增家長」變滿版長條，PR-A／PR-B 當初就是要拿掉它）。
-  // 稿的規則：「底部動作列不再兩顆對半撐滿：靠右、依內容寬」。
-  describe('托盤版面（靠右、依內容寬）', () => {
-    it('托盤是靠右的 flex，不是等分欄的 grid', async () => {
-      await setup({ label: '新增家長' });
-
-      const dock = host.querySelector('.page-actions__dock') as HTMLElement;
-      expect(dock.classList.contains('flex')).toBe(true);
-      expect(dock.classList.contains('justify-end')).toBe(true);
-      expect(dock.classList.contains('grid')).toBe(false);
-      expect(dock.className).not.toContain('auto-cols-fr');
-    });
-
-    it('一顆 primary：鈕不撐滿（沒有 w-full）', async () => {
-      await setup({ label: '新增家長' });
-
-      const cta = host.querySelector('.page-actions__cta') as HTMLElement;
-      expect(cta).not.toBeNull();
-      expect(cta.classList.contains('w-full')).toBe(false);
-    });
-
-    it('兩顆：次要在左、主要在右，兩顆都不撐滿', async () => {
-      await setup({ label: '全部提醒' }, { label: '開立帳單' });
-
-      const buttons = Array.from(host.querySelectorAll('.page-actions__dock button'));
-      expect(buttons.map((b) => b.textContent?.trim())).toEqual(['開立帳單', '全部提醒']);
-      expect(host.querySelector('.page-actions__secondary')?.classList.contains('w-full')).toBe(
-        false,
-      );
-      expect(host.querySelector('.page-actions__cta')?.classList.contains('w-full')).toBe(false);
-    });
-  });
-
-  // ── 次要鈕外觀（A6：白底、zinc-300 框、近黑字）──────────────────────────────
-  it('次要鈕在標頭與手機托盤兩處都是白底＋zinc-300 框，主要鈕不受影響', async () => {
+  // ── 次要鈕外觀：桌機標頭照 A6（白底、zinc-300 框、近黑字）；手機欄 #3076 B5（白底、橘框、深橘字）──
+  it('次要鈕：標頭白底 zinc-300 框；手機欄白底橘框深橘字；主要鈕不受影響', async () => {
     await setup({ label: '收款' }, { label: '登記請假' });
 
     const header = host.querySelector('.page-actions__header-secondary button')!;
     const dock = host.querySelector('.page-actions__dock .page-actions__secondary')!;
-    for (const btn of [header, dock]) {
+    for (const [btn, classes] of [
+      [header, ['bg-white', 'border-zinc-300', 'text-zinc-900']],
+      [dock, ['bg-white', 'border-accent-500', 'text-accent-700']],
+    ] as const) {
       expect(btn.textContent).toContain('登記請假');
-      for (const c of ['bg-white', 'border-zinc-300', 'text-zinc-900']) {
-        expect(btn.classList.contains(c)).toBe(true);
-      }
+      for (const c of classes) expect(btn.classList).toContain(c);
     }
+    expect(dock.classList).not.toContain('border-zinc-300');
     const cta = host.querySelector('.page-actions__dock .page-actions__cta')!;
     expect(cta.classList.contains('bg-white')).toBe(false);
   });
@@ -325,13 +294,13 @@ describe('PageActionsComponent', () => {
     expect(text(host.querySelector('.page-actions__header-secondary'))).toBe('櫃台代刷到班');
   });
 
-  // ── A6 按鈕尺寸（#1591）：托盤 48 高、標頭 36 高 ─────────────────────────
+  // ── 按鈕尺寸：手機欄 44 高（#3076）、標頭 tbar-control ────────────────────
   // 托盤兩顆鈕的 styleClass 是字串拼接，漏接 dockClass 不會有任何東西紅（#1813 W10 同類）
-  it('托盤主／次鈕都帶 dockClass（h-12）；標頭容器把投影進來的 p-button 壓成 tbar-control（#1903）', async () => {
+  it('手機欄主／次鈕都帶 dockClass（h-11）；標頭容器把投影進來的 p-button 壓成 tbar-control（#1903）', async () => {
     await setup({ label: '新增課程' }, { label: '匯入' });
 
     for (const sel of ['.page-actions__cta', '.page-actions__secondary']) {
-      expect(host.querySelector(`.page-actions__dock ${sel}`)!.classList).toContain('h-12');
+      expect(host.querySelector(`.page-actions__dock ${sel}`)!.classList).toContain('h-11');
     }
     expect(host.querySelector('.page-actions__header')!.classList).toContain(
       '[&_.p-button]:tbar-control',
