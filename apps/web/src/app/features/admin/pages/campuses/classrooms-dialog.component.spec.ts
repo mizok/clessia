@@ -110,7 +110,11 @@ describe('ClassroomsDialogComponent', () => {
   });
 
   it('沒有教室：「這個分校還沒有教室」', () => {
-    expect(setup([]).el.textContent).toContain('這個分校還沒有教室');
+    const { el } = setup([]);
+    expect(el.textContent).toContain('這個分校還沒有教室');
+    expect(
+      el.querySelector('[data-testid="empty-state-illustration"]')?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-building-256.png');
   });
 
   it('名稱沒填：送出鈕不鎖、寫出還差什麼，不送請求', () => {

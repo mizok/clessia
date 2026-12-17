@@ -310,6 +310,11 @@ describe('StudentsPage', () => {
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('還沒有學生');
+    expect(
+      (el as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-students-256.png');
     expect(el.textContent).toContain('報名前要先開好班和費用方案');
     expect(el.querySelector('[data-testid="empty-prev"]')?.getAttribute('href')).toBe(
       '/admin/courses',

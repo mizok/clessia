@@ -55,6 +55,7 @@ import { ApproveRequestDialogComponent } from './approve-request-dialog/approve-
 import { TrialScheduleDialogComponent } from './trial-schedule-dialog/trial-schedule-dialog.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 const STATUS_OPTIONS: Array<{ label: string; value: PublicApplicationStatus }> = [
   { label: '新申請', value: 'new' },
@@ -171,6 +172,7 @@ const RELATION_VALUES: Record<string, ParentRelation> = {
 @Component({
   selector: 'app-applications',
   imports: [
+    EmptyStateComponent,
     CampusChipsComponent,
     BackdropCloseDirective,
     SkeletonComponent,

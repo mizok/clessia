@@ -39,6 +39,7 @@ import { SelectFieldComponent } from '@shared/components/select-field/select-fie
 import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 type Tab = 'inbox' | 'publish';
 
@@ -66,6 +67,7 @@ const OTHER_KIND = { label: '系統通知', icon: 'pi-bell', go: '前往' };
 @Component({
   selector: 'app-notifications',
   imports: [
+    EmptyStateComponent,
     BackdropCloseDirective,
     DialogFrameComponent,
     SkeletonComponent,

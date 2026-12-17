@@ -37,8 +37,11 @@
       <app-load-failed description="沒有讀到學校清單，可能是連線問題" (retry)="load()" />
     } @else if (schools().length === 0) {
       @if (search()) {
-        <p class="m-0 flex flex-wrap items-center gap-3 py-8 text-base text-zinc-700">
-          找不到「{{ search() }}」。試試只打地名，例如「明湖」。
+        <app-empty-state
+          illustration="no-results"
+          [title]="'找不到「' + search() + '」。'"
+          description="試試只打地名，例如「明湖」。"
+        >
           <button
             type="button"
             class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-8"
@@ -46,10 +49,10 @@
           >
             清除搜尋
           </button>
-        </p>
+        </app-empty-state>
       } @else {
         <app-empty-state
-          icon="pi pi-building-columns"
+          illustration="no-building"
           title="還沒有學校"
           description="學生就讀的學校，段考與依學校分組會用到。不急的話可以之後再補。"
         >

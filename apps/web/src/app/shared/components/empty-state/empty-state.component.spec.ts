@@ -22,6 +22,21 @@ describe('EmptyStateComponent 插圖（#2701）', () => {
     expect(el.querySelector('.empty-state__icon')).toBeNull();
   });
 
+  it('頁面上寬版放大到 96；small（對話框、抽屜）固定 72（#3074）', () => {
+    const page = render('no-scores').querySelector('img')!;
+    expect(page.classList).toContain('size-18');
+    expect(page.classList).toContain('wide:size-24');
+
+    const fixture = TestBed.createComponent(EmptyStateComponent);
+    fixture.componentRef.setInput('title', '目前沒有資料');
+    fixture.componentRef.setInput('illustration', 'no-scores');
+    fixture.componentRef.setInput('small', true);
+    fixture.detectChanges();
+    const small = (fixture.nativeElement as HTMLElement).querySelector('img')!;
+    expect(small.classList).toContain('size-18');
+    expect(small.classList).not.toContain('wide:size-24');
+  });
+
   it('沒給插圖：照現況畫圖示圓底、沒有 img', () => {
     const el = render();
     expect(el.querySelector('img')).toBeNull();

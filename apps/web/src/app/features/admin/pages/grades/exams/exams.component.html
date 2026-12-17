@@ -218,7 +218,7 @@
     } @else if (currentRows().length === 0) {
       @if (hasActiveFilters()) {
         <app-empty-state
-          icon="pi pi-filter-slash"
+          illustration="no-results"
           title="無符合條件的結果"
           campusScoped
           description="請調整篩選條件，或清除篩選後查看全部考試"
@@ -232,13 +232,15 @@
           />
         </app-empty-state>
       } @else if (tab() === 'pending') {
-        <!-- A6 `.empty`：待處理是空的不是「沒有考試」 -->
-        <p class="m-0 max-w-[56ch] py-6 text-base leading-relaxed text-zinc-700">
-          沒有等著登成績的考試。新的考試日期到了，會出現在這裡。
-        </p>
+        <!-- A6 `.empty`：待處理是空的不是「沒有考試」——都登完了，配 all-clear（#3074） -->
+        <app-empty-state
+          illustration="all-clear"
+          title="沒有等著登成績的考試。"
+          description="新的考試日期到了，會出現在這裡。"
+        />
       } @else {
         <app-empty-state
-          icon="pi pi-inbox"
+          illustration="no-exams"
           title="尚無考試資料"
           campusScoped
           description="點選「新增考試」建立補習班考試或學校考試"
