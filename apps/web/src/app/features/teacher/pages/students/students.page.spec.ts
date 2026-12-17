@@ -68,6 +68,11 @@ describe('StudentsPage（老師端）', () => {
     expect(f.nativeElement.querySelectorAll('.skeleton-list .skeleton').length).toBeGreaterThan(0);
   });
 
+  it('色面沒有說明副行（#3078）', async () => {
+    await setup();
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('');
+  });
+
   it('查詢時表明只要自己任課的學生', async () => {
     await setup();
 

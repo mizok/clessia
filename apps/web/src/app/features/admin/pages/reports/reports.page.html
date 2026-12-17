@@ -15,7 +15,18 @@
       {{ page().label }}
     }
   </ng-container>
-  <ng-container openSub>{{ headline()?.sub ?? '錢進來多少、還有多少沒收到。' }}</ng-container>
+  <!-- 副行只放資料（擁有者 12-17 #3078）：數字沒到時放骨架，不放說明句；失敗就不畫 -->
+  <ng-container openSub>
+    @if (headline(); as line) {
+      {{ line.sub }}
+    } @else if (loading()) {
+      <span
+        class="skeleton skeleton--on-band inline-block h-[1em] w-[min(100%,24ch)] rounded-sm align-middle"
+        data-testid="band-sub-skeleton"
+        aria-label="載入中"
+      ></span>
+    }
+  </ng-container>
 </app-page-open>
 
 <div class="bg-zinc-100">

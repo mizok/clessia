@@ -1709,12 +1709,13 @@ describe('MealsComponent', () => {
       fixture.detectChanges();
     }
 
-    it('沒有月結鈕；副標「每天勾誰要訂便當；帳單月底在帳務頁一起開。」', () => {
+    it('沒有月結鈕；色面沒有說明副行（#3078）', () => {
       fixture.detectChanges();
       const buttons = [...host().querySelectorAll('button')].map((b) => b.textContent?.trim());
       expect(buttons).not.toContain('月結');
       expect(host().textContent).not.toContain('月結');
-      expect(host().textContent).toContain('每天勾誰要訂便當；帳單月底在帳務頁一起開。');
+      expect(host().textContent).not.toContain('每天勾誰要訂便當');
+      expect(host().querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('');
     });
 
     it('讀名單日期那個月整月的 meta（帶頂欄分校）', async () => {

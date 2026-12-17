@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, teacher]
 created: 2026-09-12
-updated: 2026-09-13
+updated: 2026-12-17
 ---
 
 # 學生（老師端）
@@ -27,7 +27,7 @@ updated: 2026-09-13
 
 ### 1. 頁首
 
-`學生` + 副標「你任課班級的在籍學生。」
+`學生`（資料回來換成「N 個班，共 M 位學生。」），沒有副標（色面副行只放資料，擁有者 12-17 #3078）
 
 ### 2. 篩選列
 
@@ -190,7 +190,7 @@ updated: 2026-09-13
 | --- | --- | --- | --- |
 | **5**（`div.skeleton-list 334×156` + `span.skeleton-bar--label 114×16` + 3 條 `span.skeleton-bar 286×16`） | 0 | 3 → 3 | ✅ 誠實 |
 
-延遲期間標題、說明「你任課班級的在籍學生。」與班級下拉都在，清單區是骨架。
+延遲期間標題與班級下拉都在，清單區是骨架。
 
 ⚠️ `span.skeleton-bar--label` 的 `opacity` 是 `0.6`、`animation-name` 是 `skeleton-wave` ——
 **那個 0.6 是樣式寫死的，不是動畫的第 0 幀**（骨架看得見，只是波紋不動，坑 12）。
