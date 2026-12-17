@@ -541,7 +541,7 @@
                         >
                           <button
                             type="button"
-                            class="cursor-pointer border-0 border-r border-solid border-inherit px-4 text-md font-semibold disabled:cursor-default disabled:opacity-60"
+                            class="h-11 cursor-pointer border-0 border-r border-solid border-inherit px-4 text-md font-semibold wide:h-full disabled:cursor-default disabled:opacity-60"
                             [class]="segClass(row, true)"
                             [attr.aria-pressed]="row.ordered"
                             [disabled]="row.settled"
@@ -552,7 +552,7 @@
                           </button>
                           <button
                             type="button"
-                            class="cursor-pointer border-0 px-4 text-md font-semibold disabled:cursor-default disabled:opacity-60"
+                            class="h-11 cursor-pointer border-0 px-4 text-md font-semibold wide:h-full disabled:cursor-default disabled:opacity-60"
                             [class]="segClass(row, false)"
                             [attr.aria-pressed]="!row.ordered"
                             [disabled]="row.settled"
@@ -577,7 +577,7 @@
                         <button
                           #exTrigger
                           type="button"
-                          class="group/ex inline-flex min-h-8 min-w-0 cursor-pointer flex-wrap items-center gap-1.5 justify-self-start border-0 bg-transparent p-0 text-left text-sm text-zinc-600 wide:min-h-9 wide:justify-self-end"
+                          class="group/ex -my-1.5 inline-flex min-h-11 min-w-0 cursor-pointer flex-wrap items-center gap-1.5 justify-self-start border-0 bg-transparent p-0 text-left text-sm text-zinc-600 wide:my-0 wide:min-h-9 wide:justify-self-end"
                           aria-haspopup="dialog"
                           [attr.aria-label]="row.studentName + ' 的單價、收費與備註'"
                           data-testid="meal-exception"
