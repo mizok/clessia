@@ -80,9 +80,8 @@
   } @else if (loadError()) {
     <p class="m-0 text-base text-error-700" role="alert">查詢失敗，請稍後再試。</p>
   } @else if (entries().length === 0) {
-    <p class="m-0 py-8 text-base text-zinc-700">
-      @if (filtered()) {
-        {{ monthNumber() }} 月沒有符合的異動。
+    @if (filtered()) {
+      <app-empty-state illustration="no-results" [title]="monthNumber() + ' 月沒有符合的異動。'">
         <button
           type="button"
           class="min-h-11 border-0 bg-transparent p-0 font-semibold text-zinc-900 underline underline-offset-[3px]"
@@ -90,10 +89,13 @@
         >
           清除篩選
         </button>
-      } @else {
-        {{ monthNumber() }} 月沒有任何調課、代課或停課。
-      }
-    </p>
+      </app-empty-state>
+    } @else {
+      <app-empty-state
+        illustration="quiet-day"
+        [title]="monthNumber() + ' 月沒有任何調課、代課或停課。'"
+      />
+    }
     <app-campus-scope-note />
   } @else {
     <p appTextSwap class="m-0 text-md text-zinc-600">

@@ -134,6 +134,11 @@ describe('StudentsPage（老師端）', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.textContent).toContain('沒有符合條件的學生');
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-results-256.png');
     const clear = fixture.nativeElement.querySelector('.clear-filters') as HTMLButtonElement;
     expect(clear.textContent?.trim()).toBe('清除篩選');
 
@@ -160,6 +165,11 @@ describe('StudentsPage（老師端）', () => {
     await setup([]);
 
     expect(fixture.nativeElement.textContent).toContain('目前沒有任課班級的學生');
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-students-256.png');
   });
 
   it('查詢失敗顯示錯誤而不是空白', async () => {
@@ -348,7 +358,11 @@ describe('StudentsPage（老師端）', () => {
         student({ id: 'a', classes: [{ id: 'k1', name: '數學班' }] }),
         student({ id: 'b', classes: [{ id: 'k2', name: '數學班' }] }),
       ]);
-      expect(component['groups']().map((g) => g.classId).sort()).toEqual(['k1', 'k2']);
+      expect(
+        component['groups']()
+          .map((g) => g.classId)
+          .sort(),
+      ).toEqual(['k1', 'k2']);
     });
 
     it('點名字：開 dialog，帶這位學生與點進來的那一班', async () => {

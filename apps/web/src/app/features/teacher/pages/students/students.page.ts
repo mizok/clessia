@@ -21,6 +21,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 
 import { StudentPanelComponent } from './student-panel.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 /** 列表 API 單頁上限（`students.ts` 的 `max(100)`） */
 const PAGE_SIZE = 100;
@@ -45,6 +46,7 @@ interface PanelTarget {
 @Component({
   selector: 'app-students',
   imports: [
+    EmptyStateComponent,
     BackdropCloseDirective,
     TextSwapDirective,
     SkeletonComponent,

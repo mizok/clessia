@@ -162,6 +162,19 @@ describe('ClassDetailPage', () => {
    * toast 幾秒就消失，之後 `<main>` 裡沒有任何說明，也沒有重試。
    * 斷言**畫面主體**，不是某個 signal（同 courses.page.spec 的 #788 那條）。
    */
+  it('班不存在（404）：色面「找不到這個班」、內容配圖說可能已刪除，不是載入失敗（#3074）', () => {
+    classesServiceMock.get.mockReturnValueOnce(throwError(() => ({ status: 404 })));
+    (component as unknown as { loadClass: () => void }).loadClass();
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('app-load-failed')).toBeNull();
+    expect(host.querySelector('h1')?.textContent).toContain('找不到這個班');
+    expect(host.textContent).toContain('可能已經刪除，或不在你管理的分校');
+    expect(
+      host.querySelector('[data-testid="empty-state-illustration"]')?.getAttribute('src'),
+    ).toBe('/illustrations/empty/not-found-256.png');
+  });
+
   it('取數失敗時渲染「載入失敗」與重試，而不是只剩麵包屑', () => {
     classesServiceMock.get.mockReturnValueOnce(throwError(() => new Error('boom')));
     (component as unknown as { loadClass: () => void }).loadClass();

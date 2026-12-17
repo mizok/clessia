@@ -95,6 +95,11 @@ describe('ClassPickerDialogComponent', () => {
     pending.at(-1)!.subject.next(res(['國二數學 A 班']));
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
+    expect(
+      (el as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-results-256.png');
     expect(el.querySelector('[data-testid="class-picker-empty"]')?.textContent?.trim()).toBe(
       '國一沒有可加入的班級',
     );
@@ -111,6 +116,11 @@ describe('ClassPickerDialogComponent', () => {
     pending.at(-1)!.subject.next(res([]));
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
+    expect(
+      (el as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-classes-256.png');
     expect(el.querySelector('[data-testid="class-picker-empty"]')?.textContent?.trim()).toBe(
       '目前沒有可加入的班級',
     );

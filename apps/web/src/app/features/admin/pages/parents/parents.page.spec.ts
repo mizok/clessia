@@ -301,6 +301,11 @@ describe('ParentsPage', () => {
     };
     const allowed = emptyState(fixture);
     expect(allowed.title).toContain('還沒有家長');
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-people-256.png');
     expect(allowed.buttons).toContain('新增家長');
     // 空狀態的主鈕開的是同一個新增（同工具列）
     const openCreate = vi

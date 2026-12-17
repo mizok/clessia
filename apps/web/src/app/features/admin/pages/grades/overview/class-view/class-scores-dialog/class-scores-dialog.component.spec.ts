@@ -311,6 +311,11 @@ describe('ClassScoresDialogComponent', () => {
 
     const host = fixture.nativeElement as HTMLElement;
     expect(host.textContent).toContain('此班級沒有待登錄的考試');
+    expect(
+      (host as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/all-clear-256.png');
     expect(host.querySelector('[data-part=exam-selector]')).toBeNull();
   });
 

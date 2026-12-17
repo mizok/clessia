@@ -92,9 +92,11 @@
       <p-button label="重試" [text]="true" styleClass="h-11" (onClick)="load()" />
     </div>
   } @else if (items().length === 0) {
-    <p class="m-0 py-8 text-base text-zinc-700">
-      @if (campusPicked()) {
-        篩選的分校沒有{{ filter().label }}的申請。
+    @if (campusPicked()) {
+      <app-empty-state
+        illustration="no-results"
+        [title]="'篩選的分校沒有' + filter().label + '的申請。'"
+      >
         <button
           type="button"
           class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base font-semibold text-zinc-900 underline underline-offset-4"
@@ -102,14 +104,20 @@
         >
           看全部分校
         </button>
-      } @else {
-        沒有{{ filter().label }}的申請。
-      }
-    </p>
+      </app-empty-state>
+    } @else {
+      <!-- 待處理清空＝都處理好了；其他分頁（已核准等）沒有就是沒有，不配圖（#3074） -->
+      <app-empty-state
+        [illustration]="filter().label === '待處理' ? 'all-clear' : undefined"
+        [title]="'沒有' + filter().label + '的申請。'"
+      />
+    }
   } @else if (chapters().length === 0) {
-    <p class="m-0 py-8 text-base text-zinc-700">
-      找不到符合「{{ query() }}」的申請。試試只打姓氏，或電話後四碼。
-    </p>
+    <app-empty-state
+      illustration="no-results"
+      [title]="'找不到符合「' + query() + '」的申請。'"
+      description="試試只打姓氏，或電話後四碼。"
+    />
   } @else {
     @for (chapter of chapters(); track chapter.key) {
       <section

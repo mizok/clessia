@@ -11,6 +11,7 @@ import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 import { LeaveService } from '@core/leave.service';
 import { SessionsService, type Session } from '@core/sessions.service';
 import { addDaysToDateString, SystemClockService } from '@core/system-clock.service';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 interface Pick {
   id: string;
@@ -32,7 +33,7 @@ interface Pick {
 @Component({
   selector: 'app-leave-batch-dialog',
   standalone: true,
-  imports: [DialogFrameComponent, FormsModule, SelectFieldComponent],
+  imports: [EmptyStateComponent, DialogFrameComponent, FormsModule, SelectFieldComponent],
   template: `
     <!-- 共用殼（#2290）：標題、副標照 A6 leave.html batchLeave -->
     <app-dialog-frame title="批次請假" (closed)="close()">
@@ -85,9 +86,7 @@ interface Pick {
             } @else if (loadingStudents()) {
               <p class="m-0 rounded-md bg-zinc-100 p-3 text-md text-zinc-700">讀取名單中…</p>
             } @else if (students().length === 0) {
-              <p class="m-0 rounded-md bg-zinc-100 p-3 text-md text-zinc-700">
-                這班目前沒有在學的學生。
-              </p>
+              <app-empty-state illustration="no-students" small title="這班目前沒有在學的學生。" />
             } @else {
               @for (s of students(); track s.id) {
                 <!-- A6 .pick__o：外框選項列，勾了加深；small 寫年級 -->

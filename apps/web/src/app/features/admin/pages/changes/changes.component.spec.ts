@@ -352,6 +352,11 @@ describe('ChangesComponent', () => {
     f.detectChanges();
 
     expect(f.nativeElement.textContent).toContain('8 月沒有任何調課、代課或停課');
+    expect(
+      (f.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/quiet-day-256.png');
   });
 
   // 分章、批次分組、日期標籤的邏輯在共用的 change-log-list（util／component 各有 spec）；

@@ -29,9 +29,12 @@
           </p>
         }
         @if (rosterEmpty()) {
-          <p class="roster-panel__empty m-0 px-4 py-6 text-center text-sm text-zinc-500">
-            這個班還沒有學生，先到班級名單加人。
-          </p>
+          <app-empty-state
+            class="roster-panel__empty"
+            illustration="no-students"
+            small
+            title="這個班還沒有學生，先到班級名單加人。"
+          />
         }
         @for (student of roster()!.students; track student.studentId) {
           <!--

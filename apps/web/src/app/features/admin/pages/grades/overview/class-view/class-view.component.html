@@ -152,7 +152,7 @@
 <div class="page-wrap pt-6 pb-28 wide:pt-8 wide:pb-32">
   @if (!campusId()) {
     <app-empty-state
-      icon="pi pi-building"
+      illustration="pick-first"
       title="請先選擇分校"
       description="選擇分校後即可瀏覽該校的課程與班級"
     />
@@ -165,7 +165,7 @@
     />
   } @else if (filteredGroups().length === 0) {
     <app-empty-state
-      icon="pi pi-th-large"
+      illustration="no-results"
       title="無符合的課程"
       campusScoped
       description="請嘗試調整篩選條件"

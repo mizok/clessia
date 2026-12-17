@@ -253,6 +253,12 @@ describe('StudentDetailPage', () => {
     expect(text).toContain(desc.replace(/\s+/g, ''));
     expect(text).not.toContain('載入失敗');
     expect(text).not.toContain(absent);
+    // 找不到配 not-found；載入失敗不配圖（#3074）
+    expect(
+      (f.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src') ?? null,
+    ).toBe(status === 404 ? '/illustrations/empty/not-found-256.png' : null);
   });
 
   it('loads student and enrollments from route params', () => {
