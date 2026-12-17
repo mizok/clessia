@@ -108,6 +108,15 @@ describe('ContactBookPage', () => {
     expect(component).toBeTruthy();
   });
 
+  it('色面沒有說明副行，只留數字（#3078）', () => {
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('app-page-open h1 + p')!
+        .textContent!.trim(),
+    ).toBe('');
+  });
+
   // #508：載入中原本是整塊被一行文字取代（沒有骨架尺寸，資料到了會跳版）。
   // 改成骨架列表後這裡改斷言骨架元素，不是文字。
   it('缺漏名單載入中顯示骨架列表，不是整塊被文字取代', async () => {

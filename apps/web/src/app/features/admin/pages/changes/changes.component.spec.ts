@@ -85,6 +85,15 @@ describe('ChangesComponent', () => {
 
   // #508：載入中原本是整塊被一行文字取代（沒有骨架尺寸，資料到了會跳版）。
   // 改成骨架列表後這裡改斷言骨架元素，不是文字。
+  it('色面沒有說明副行（#3078）', async () => {
+    await setup();
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('app-page-open h1 + p')!
+        .textContent!.trim(),
+    ).toBe('');
+  });
+
   it('日常頁：頂欄沒有「全部分校」（#1607）', async () => {
     await setup();
     const ctx = TestBed.inject(CampusContextService);

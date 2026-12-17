@@ -102,6 +102,8 @@ describe('ContactBookPage（作業／聯絡簿，學生帳號 v1）', () => {
   it('家長：標題寫孩子名字、聯絡簿標「還沒簽收」', () => {
     create(false);
     expect(el().querySelector('h1')?.textContent?.trim()).toBe('王小明的作業與聯絡簿');
+    // 副行只留範圍（#3078）
+    expect(el().querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('最近 30 天');
     expect(rows()[1]!.textContent).toContain('還沒簽收');
   });
 

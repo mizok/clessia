@@ -233,6 +233,12 @@ describe('ApplicationsPage（#1245）', () => {
     expect(parents.list).toHaveBeenCalledWith(expect.objectContaining({ kind: expected }));
   });
 
+  it('色面沒有說明副行（#3078）', async () => {
+    const { el } = await setup();
+    expect(el.querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('');
+    expect(el.textContent).not.toContain('公開表單送進來的新家長');
+  });
+
   it('預設讀待處理；卡片有學生、家長、目標班（候補、已刪除）與家長備註', async () => {
     const { service, el } = await setup();
 

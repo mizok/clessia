@@ -17,5 +17,7 @@ describe('CheckinPage（/admin/checkin，#1127）', () => {
     const fixture = TestBed.createComponent(CheckinPage);
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).querySelector('app-checkin-station')).not.toBeNull();
+    // 色面沒有說明副行（#3078）
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('');
   });
 });
