@@ -1016,6 +1016,24 @@ describe('EnrollmentsPage', () => {
     permissions = ['basic_operations'];
     await setup();
     expect(q('direct-enroll')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.page-actions__dock')).toBeNull();
+  });
+
+  // #3081 擁有者 12-17：手機的「直接報名」不擠在搜尋列，走頁面底部欄（桌機那份關掉，工具列那顆留著）
+  it('手機底部欄只有一顆「直接報名」，按了打開同一個對話框；桌機標頭不多一顆', async () => {
+    await setup();
+    const proto = HTMLDialogElement.prototype as any;
+    proto.showModal ??= function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    const root = fixture.nativeElement as HTMLElement;
+    const dock = [...root.querySelectorAll<HTMLButtonElement>('.page-actions__dock button')];
+    expect(dock.map((b) => b.textContent?.trim())).toEqual(['直接報名']);
+    expect(root.querySelector('.page-actions__header-primary')).toBeNull();
+    dock[0].click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(q('direct-enroll-dialog')?.hasAttribute('open')).toBe(true);
   });
 
   it('直接報名（#1314 EN2）：工具列的按鈕打開對話框，報名成功回第一頁重抓', async () => {

@@ -57,6 +57,15 @@
     }
   </app-filter-bar>
 </div>
+@if (canEnroll) {
+  <!-- 手機（<640）「直接報名」走頁面底部欄（#3083 淺橘貼底欄）；桌機那顆留在工具列（filterBarAction，
+       filter-bar 在 <640 不渲染它），所以 primaryOnDesktop=false，同一屏不會有兩顆（#3081 擁有者 12-17） -->
+  <app-page-actions
+    [primary]="directEnrollAction"
+    [primaryOnDesktop]="false"
+    (primaryClick)="directEnroll.open()"
+  />
+}
 <app-direct-enroll-dialog
   #directEnroll
   [classes]="enrollClassOptions()"

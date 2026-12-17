@@ -92,10 +92,15 @@ const monthDay = (date: string): string =>
   `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
+import {
+  PageActionsComponent,
+  type PageAction,
+} from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 @Component({
   selector: 'app-enrollments',
   imports: [
+    PageActionsComponent,
     TextSwapDirective,
     SkeletonComponent,
     CampusScopeNoteComponent,
@@ -119,6 +124,8 @@ export class EnrollmentsPage {
   private readonly enrollmentsService = inject(EnrollmentsService);
   /** 報名 API 要 manage_students（#2924 A3）：沒有就不畫「直接報名」 */
   protected readonly canEnroll = inject(AuthService).hasPermission('manage_students');
+  /** 手機底部欄的「直接報名」（桌機是工具列那顆，見模板） */
+  protected readonly directEnrollAction: PageAction = { label: '直接報名', icon: 'pi pi-plus' };
   /** 分校跟頂欄走（#1138）：頁內分校下拉拿掉 */
   private readonly campusCtx = inject(CampusContextService);
   private readonly router = inject(Router);

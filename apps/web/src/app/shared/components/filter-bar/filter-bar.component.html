@@ -38,7 +38,12 @@
       <span class="tabular-nums" data-testid="filter-bar-count">{{ activeCount() }}</span>
     }
   </button>
-  <div class="flex empty:hidden wide:ml-auto [&>*]:ml-2 wide:[&>*]:ml-0">
+  <!-- 頁面行動：手機（<640，跟 app-page-actions 底部欄同一條線）不渲染 —— 手機的頁面主要行動走底部欄，
+       不擠進搜尋列（#3081 擁有者 12-17）。641–860 底部欄還沒出現，這裡照舊排在搜尋列尾，不然行動會消失 -->
+  <div
+    class="filter-bar__action flex empty:hidden max-[640.02px]:hidden wide:ml-auto [&>*]:ml-2 wide:[&>*]:ml-0"
+    data-testid="filter-bar-action"
+  >
     <ng-content select="[filterBarAction]" />
   </div>
   <!-- 自訂日期這類多出來的控制項：桌機排在欄位後面，手機自己一行、在搜尋那行下面 -->
