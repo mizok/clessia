@@ -3,7 +3,7 @@ title: 餐費管理
 summary: 每日名單勾選：每生每日一筆餐記錄（單價在筆上、訂了沒、收不收費是人工開關），月底在帳務頁「開 `{M}` 月的帳單」把還沒開的便當一起開進帳單；本頁只留月摘要帶過去。餐別維度與逐筆手動輸入金額已於 2026-08-29 訪談否定。
 category: spec
 status: active
-updated: 2026-12-10
+updated: 2026-12-17
 tags: [specs, admin, finance, meals]
 ---
 
@@ -76,7 +76,7 @@ tags: [specs, admin, finance, meals]
     `totalAmount`、`settledCount`。`{K}` = 0 不寫那段；`{C}` − `{K}` = 0（都開了）不接連結。
   - 連結到 `/admin/payments?billingRun=month&month=yyyy-MM`，帳務頁一進頁開開帳對話框並預選那個月。
   - 讀不到就不畫這一行（提示，不擋勾選）。
-- 副標「每天勾誰要訂便當；帳單月底在帳務頁一起開。」
+- 色面沒有副標（色面副行只放資料，擁有者 12-17 #3078）
 
 ### 狀態詞（字的對照）
 
