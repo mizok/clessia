@@ -44,11 +44,12 @@
       />
     </div>
     @if (canEnroll) {
-      <!-- A6 tbar__act「直接報名」（#1314 EN2） -->
+      <!-- A6 tbar__act「直接報名」（#1314 EN2）。<640 藏起來：手機走頁面底部欄（下面的 app-page-actions），
+           641 以上是這顆（底部欄在 641 以上不出現，所以不能等到 wide 才顯示） -->
       <button
         filterBarAction
         type="button"
-        class="tbar-control inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-solid border-accent-vivid bg-accent-vivid px-3.5 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2"
+        class="tbar-control inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-solid border-accent-vivid bg-accent-vivid px-3.5 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 max-[640.02px]:hidden"
         data-testid="direct-enroll"
         (click)="directEnroll.open()"
       >
