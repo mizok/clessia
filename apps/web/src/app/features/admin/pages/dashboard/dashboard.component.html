@@ -133,82 +133,113 @@
 
   <div appHeightFollow>
     <div class="flex flex-col gap-10 wide:gap-12">
-      <!-- C 待處理：看得到的項目是 0 個就整區不畫 -->
+      <!-- C 待處理：看得到的項目是 0 個就整區不畫；全部讀到 0 畫「沒有待處理的事」（#3073） -->
       @if (todoRows().length > 0) {
         <section aria-labelledby="dashboard-todo-title" data-testid="todo">
           <h2 id="dashboard-todo-title" class="m-0 mb-2 text-md font-semibold text-zinc-600">
             待處理
           </h2>
-          <ul class="m-0 list-none border-t border-zinc-900 p-0">
-            @for (row of todoListed(); track row.id ?? row.key) {
-              <li>
-                @if (row.value === 'error') {
-                  <div class="border-b border-surface-border" data-testid="todo-failed">
-                    <app-load-failed
-                      compact
-                      [description]="'沒有讀到「' + row.label + '」的數字，可能是連線問題'"
-                      (retry)="retryTodo(row.key)"
-                    />
-                  </div>
-                } @else if (row.bare && row.value === null) {
-                  <!-- 一句話列讀取中：同高佔位，晚到原地換字、不插列（render-once） -->
-                  <div
-                    class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4"
-                    data-testid="todo-row-pending"
-                  >
-                    <span class="block min-w-0 flex-1 text-lg font-semibold">
-                      <span
-                        class="p-skeleton inline-block h-[1em] w-[16em] max-w-full rounded-sm align-middle"
-                        aria-hidden="true"
-                      ></span>
-                      <span class="sr-only">載入中</span>
-                    </span>
-                  </div>
-                } @else {
-                  <a
-                    class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4 text-zinc-900 no-underline hover:[&_[data-label]]:underline hover:[&_[data-label]]:underline-offset-4"
-                    data-testid="todo-row"
-                    [routerLink]="row.routerLink"
-                    [queryParams]="row.queryParams ?? {}"
-                  >
-                    @if (!row.bare) {
-                      <span class="flex items-baseline gap-1.5">
-                        <span
-                          class="min-w-[2ch] text-xl leading-none font-bold tracking-[-0.03em] tabular-nums wide:text-2xl"
-                          data-testid="todo-value"
-                        >
-                          @if (row.value === null) {
-                            <span
-                              class="p-skeleton inline-block h-[1em] w-[2ch] rounded-sm align-middle"
-                              data-testid="value-skeleton"
-                              aria-hidden="true"
-                            ></span>
-                            <span class="sr-only">載入中</span>
-                          } @else {
-                            <span [appValueArrive]="row.value">{{ row.value }}</span>
-                          }
-                        </span>
-                        <span class="text-md text-zinc-700">{{ row.unit }}</span>
-                      </span>
-                    }
-                    <span class="min-w-0">
-                      <span class="block text-lg font-semibold" data-label>{{ row.label }}</span>
-                      @if (row.sub) {
-                        <span class="block text-md text-zinc-600">{{ row.sub }}</span>
-                      }
-                    </span>
-                    <span
-                      class="ml-auto flex items-center gap-1.5 text-md font-semibold whitespace-nowrap"
-                    >
-                      {{ row.action }} <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
-                    </span>
-                  </a>
-                }
-              </li>
+          @if (todoCleared()) {
+            @if (noSessions()) {
+              <!-- 同頁已有「今天沒有排課」大圖：這裡退成一行字，不放兩張插圖 -->
+              <p
+                class="m-0 border-t border-zinc-900 pt-3 text-md text-zinc-600"
+                data-testid="todo-clear"
+              >
+                沒有待處理的事
+              </p>
+            } @else {
+              <div
+                class="flex flex-col items-center border-t border-zinc-900 pt-6 text-center"
+                data-testid="todo-clear"
+              >
+                <img
+                  class="mb-3 size-14 wide:size-18"
+                  src="/illustrations/empty/all-clear-256.png"
+                  srcset="/illustrations/empty/all-clear-512.png 2x"
+                  alt=""
+                  decoding="async"
+                />
+                <p class="m-0 text-base text-zinc-700">沒有待處理的事</p>
+              </div>
             }
-          </ul>
-          @if (todoTail(); as tail) {
-            <p class="m-0 pt-3 text-md text-zinc-600" data-testid="todo-tail">{{ tail }}</p>
+          } @else {
+            <ul class="m-0 list-none border-t border-zinc-900 p-0">
+              @for (row of todoListed(); track row.id ?? row.key) {
+                <li>
+                  @if (row.value === 'error') {
+                    <div class="border-b border-surface-border" data-testid="todo-failed">
+                      <app-load-failed
+                        compact
+                        [description]="'沒有讀到「' + row.label + '」的數字，可能是連線問題'"
+                        (retry)="retryTodo(row.key)"
+                      />
+                    </div>
+                  } @else if (row.bare && row.value === null) {
+                    <!-- 一句話列讀取中：同高佔位，晚到原地換字、不插列（render-once） -->
+                    <div
+                      class="flex min-h-11 items-center gap-4 border-b border-surface-border py-4"
+                      data-testid="todo-row-pending"
+                    >
+                      <span class="block min-w-0 flex-1 text-lg font-semibold">
+                        <span
+                          class="p-skeleton inline-block h-[1em] w-[16em] max-w-full rounded-sm align-middle"
+                          aria-hidden="true"
+                        ></span>
+                        <span class="sr-only">載入中</span>
+                      </span>
+                    </div>
+                  } @else {
+                    <!-- #3073：窄版動作詞掉到副行下方靠右（flex-wrap＋w-full），不跟標題搶同一行；桌機不變 -->
+                    <a
+                      class="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-1 border-b border-surface-border py-4 text-zinc-900 no-underline hover:[&_[data-label]]:underline hover:[&_[data-label]]:underline-offset-4 wide:flex-nowrap"
+                      data-testid="todo-row"
+                      [routerLink]="row.routerLink"
+                      [queryParams]="row.queryParams ?? {}"
+                    >
+                      @if (!row.bare) {
+                        <span class="flex items-baseline gap-1.5">
+                          <span
+                            class="min-w-[2ch] text-xl leading-none font-bold tracking-[-0.03em] tabular-nums wide:text-2xl"
+                            data-testid="todo-value"
+                          >
+                            @if (row.value === null) {
+                              <span
+                                class="p-skeleton inline-block h-[1em] w-[2ch] rounded-sm align-middle"
+                                data-testid="value-skeleton"
+                                aria-hidden="true"
+                              ></span>
+                              <span class="sr-only">載入中</span>
+                            } @else {
+                              <span [appValueArrive]="row.value">{{ row.value }}</span>
+                            }
+                          </span>
+                          <span class="text-md text-zinc-700">{{ row.unit }}</span>
+                        </span>
+                      }
+                      <span class="min-w-0 flex-1">
+                        <span class="block text-lg font-semibold" data-label>{{ row.label }}</span>
+                        @if (row.sub) {
+                          <span class="block text-md text-zinc-600" data-testid="todo-sub">{{
+                            row.sub
+                          }}</span>
+                        }
+                      </span>
+                      <span
+                        class="ml-auto flex items-center gap-1.5 text-md font-semibold whitespace-nowrap max-wide:w-full max-wide:justify-end"
+                        data-testid="todo-action"
+                      >
+                        {{ row.action }}
+                        <i class="pi pi-arrow-right text-sm" aria-hidden="true"></i>
+                      </span>
+                    </a>
+                  }
+                </li>
+              }
+            </ul>
+            @if (todoTail(); as tail) {
+              <p class="m-0 pt-3 text-md text-zinc-600" data-testid="todo-tail">{{ tail }}</p>
+            }
           }
         </section>
       }
@@ -501,15 +532,27 @@
             }
           </section>
         } @else if (rosterLine(); as line) {
-          <!-- D-D3／D-D4：一行灰字（h2 降級樣式） -->
-          <section aria-labelledby="dashboard-main-title">
-            <h2
-              id="dashboard-main-title"
-              class="m-0 border-b border-surface-border pb-3 text-base font-normal text-zinc-600"
-              data-testid="roster-line"
-            >
-              {{ line }}
+          <!-- D-D3／D-D4（#3073）：置中的圖＋標題（＋副行）；圖規格同 app-empty-state（72／96、alt 空、無陰影無色塊） -->
+          <section
+            aria-labelledby="dashboard-main-title"
+            class="flex flex-col items-center py-8 text-center"
+            data-testid="roster-line"
+          >
+            <img
+              class="mb-4 size-18 wide:size-24"
+              src="/illustrations/empty/all-arrived-256.png"
+              srcset="/illustrations/empty/all-arrived-512.png 2x"
+              alt=""
+              decoding="async"
+            />
+            <h2 id="dashboard-main-title" class="m-0 text-lg font-semibold text-zinc-900">
+              {{ line.title }}
             </h2>
+            @if (line.sub) {
+              <p class="m-0 mt-1 text-md text-zinc-600" data-testid="roster-line-sub">
+                {{ line.sub }}
+              </p>
+            }
           </section>
         }
         <!-- D-D7：名冊 0 人、全請假時主段不畫 -->
