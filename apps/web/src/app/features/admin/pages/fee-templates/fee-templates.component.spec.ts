@@ -572,6 +572,9 @@ describe('FeeTemplatesComponent', () => {
       fixture.detectChanges();
       expect(dialogOpen()).toBe(true);
       const dlg = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      // appendTo="body"（#3075）：留在元件裡的話，手機貼底抽屜的底部列被底部導覽蓋住
+      expect(el().contains(dlg)).toBe(false);
+      expect(dlg.closest('app-admin-fee-templates')).toBeNull();
       const labelled = dlg.getAttribute('aria-labelledby')!;
       // 標題帶期制名：建出來的期都在這個期制裡
       expect(document.getElementById(labelled)?.textContent?.trim()).toBe(
@@ -701,21 +704,37 @@ describe('FeeTemplatesComponent', () => {
     });
   });
 
-  // 易用性第 2 線②（擁有者 12-10）：最上方三種繳費制說明（可收合、記住）＋價目表／收費期間兩個分頁
+  // 易用性第 2 線②（擁有者 12-10）三種繳費制說明＋價目表／收費期間兩個分頁；
+  // #3075（擁有者 12-17）說明不固定放頁上，色面下一顆鈕開對話框
   describe('繳費制說明與分頁', () => {
     const host = () => fixture.nativeElement as HTMLElement;
-    const guide = () => host().querySelector<HTMLDetailsElement>('[data-testid="billing-guide"]')!;
-    afterEach(() => localStorage.removeItem('clessia.feeTemplates.guideCollapsed'));
+    const opener = () =>
+      host().querySelector<HTMLButtonElement>('[data-testid="billing-guide-open"]');
+    const guide = () => document.querySelector<HTMLElement>('[data-testid="billing-guide"]');
+    const norm = (e: Element | null | undefined) => e?.textContent?.replace(/\s+/g, ' ').trim();
+    const openGuide = async () => {
+      opener()!.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+
+    it('頁上沒有說明塊，只有一顆「三種繳費制怎麼開帳」', () => {
+      fixture.detectChanges();
+      expect(guide()).toBeNull();
+      expect(norm(opener())).toBe('三種繳費制怎麼開帳');
+    });
 
     // #3064：三張並排卡＋時間軸，同一個例子套三張
-    it('說明區預設打開：標題帶例子那句；三張卡各一句規則、一句「共 N 張」的例子', () => {
+    it('按了開對話框：標題、例子那句；三張卡各一句規則、一句「共 N 張」的例子', async () => {
       fixture.detectChanges();
-      expect(guide().open).toBe(true);
-      const norm = (e: Element | null) => e?.textContent?.replace(/\s+/g, ' ').trim();
-      expect(norm(guide().querySelector('summary'))).toBe(
-        '三種繳費制，帳單各怎麼開 · 例：小明 9/15 報名，讀到 1 月底',
+      await openGuide();
+      const dlg = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(norm(dlg.querySelector('h2'))).toBe('三種繳費制，帳單各怎麼開');
+      expect(norm(guide()!.querySelector('[data-testid="billing-guide-example"]'))).toBe(
+        '例：小明 9/15 報名，讀到 1 月底',
       );
-      const cards = [...guide().querySelectorAll('[data-part="guide-card"]')];
+      const cards = [...guide()!.querySelectorAll('[data-part="guide-card"]')];
       expect(cards.map((c) => norm(c.querySelector('[data-part="guide-title"]')))).toEqual([
         '月繳',
         '期繳',
@@ -733,22 +752,42 @@ describe('FeeTemplatesComponent', () => {
       ]);
     });
 
-    it('收合後記住：下次進頁是收著的；再打開就忘掉', async () => {
+    it('對話框掛在 body 上、不在元件裡（appendTo="body"：手機底部列不被底部導覽蓋住）', async () => {
       fixture.detectChanges();
-      guide().open = false;
-      guide().dispatchEvent(new Event('toggle'));
-      expect(localStorage.getItem('clessia.feeTemplates.guideCollapsed')).toBe('1');
+      await openGuide();
+      const dlg = guide()!.closest<HTMLElement>('[role="dialog"]')!;
+      expect(host().contains(dlg)).toBe(false);
+      expect(dlg.closest('app-admin-fee-templates')).toBeNull();
+    });
 
-      const again = TestBed.createComponent(FeeTemplatesComponent);
-      again.componentRef.setInput('page', { label: '費用方案管理' });
-      again.detectChanges();
-      const g = (again.nativeElement as HTMLElement).querySelector<HTMLDetailsElement>(
-        '[data-testid="billing-guide"]',
-      )!;
-      expect(g.open).toBe(false);
-      g.open = true;
-      g.dispatchEvent(new Event('toggle'));
-      expect(localStorage.getItem('clessia.feeTemplates.guideCollapsed')).toBeNull();
+    it('開著按 Esc 會關；再按鈕打得開', async () => {
+      fixture.detectChanges();
+      await openGuide();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(guide()).toBeNull();
+      await openGuide();
+      expect(guide()).not.toBeNull();
+    });
+
+    it('只有「關閉」一顆；按了關掉，再按鈕打得開', async () => {
+      fixture.detectChanges();
+      await openGuide();
+      const foot = [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          '[role="dialog"] .form-dialog__footer button',
+        ),
+      ];
+      expect(foot.map((b) => norm(b))).toEqual(['關閉']);
+      foot[0].click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(guide()).toBeNull();
+      await openGuide();
+      expect(guide()).not.toBeNull();
     });
 
     it('預設是價目表分頁；?tab=periods 直連收費期間分頁', () => {

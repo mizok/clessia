@@ -522,6 +522,13 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(page_()).not.toContain('待處理');
     });
 
+    /** #3073：待處理列＝標題、副行、動作三段（數字列另有數字），用空白接起來比 */
+    const rowParts = (r: Element) =>
+      ['[data-label]', '[data-testid="todo-sub"]', '[data-testid="todo-action"]']
+        .map((sel) => r.querySelector(sel)?.textContent?.trim())
+        .filter(Boolean)
+        .join(' ');
+
     it('C3：逾期「N 張」「逾期 NT$」（＝帳務頁的其中逾期，#2735 Q5）「去看帳單」；C4 尾句只寫 0 的項目', async () => {
       await setup({ permissions: ALL, overdue: { count: 2, amount: 3000 }, unbilled: [] });
       const row = text('todo-row')!;
@@ -544,14 +551,12 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
           } as UpcomingUnbilledPeriod,
         ],
       });
-      expect(qa('todo-row').map((r) => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-        '一月 12/15 起進入繳費期間，帳單還沒開 開一月的帳單',
-      ]);
+      expect(qa('todo-row').map(rowParts)).toEqual(['一月 12/15 起繳費，還沒開帳 去開帳單']);
       expect(text('todo-tail')).toBe('沒有逾期帳單。');
     });
 
-    // 開帳入口搬家④：一期一列一句話、不標數字（同帳務頁待辦）
-    it('待開單一期一列：還沒開始／已開始／已結束各一句', async () => {
+    // 開帳入口搬家④：一期一列、不標數字；#3073（擁有者 12-17）期名當標題、狀態當副行、動作「去開帳單」
+    it('待開單一期一列：期名當標題，還沒開始／已開始／已結束各一句副行', async () => {
       await setup({
         permissions: ALL,
         unbilled: [
@@ -560,11 +565,14 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
           { periodId: 'c', name: '秋季', startDate: '2026-09-01', stage: 'ended' },
         ] as UpcomingUnbilledPeriod[],
       });
-      const unbilledRows = qa('todo-row').filter((r) => r.textContent?.includes('帳單還沒開'));
-      expect(unbilledRows.map((r) => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-        '下學期 2/1 起進入繳費期間，帳單還沒開 開下學期的帳單',
-        '寒假班 已進入繳費期間，帳單還沒開 開寒假班的帳單',
-        '秋季 已結束，帳單還沒開 開秋季的帳單',
+      const unbilledRows = qa('todo-row').filter((r) => r.textContent?.includes('還沒開帳'));
+      expect(unbilledRows.map((r) => r.querySelector('[data-label]')?.textContent?.trim())).toEqual(
+        ['下學期', '寒假班', '秋季'],
+      );
+      expect(unbilledRows.map(rowParts)).toEqual([
+        '下學期 2/1 起繳費，還沒開帳 去開帳單',
+        '寒假班 繳費期間已開始，還沒開帳 去開帳單',
+        '秋季 已結束，還沒開帳 去開帳單',
       ]);
       expect(unbilledRows.map((r) => r.getAttribute('href'))).toEqual([
         '/admin/payments?billingRun=period&periodId=a',
@@ -584,17 +592,17 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(qa('todo-row')[0].getAttribute('href')).toBe(
         '/admin/payments?billingRun=period&periodId=p1',
       );
-      // 擁有者 12-10（易用性第 2 線）：動作字＝開帳對話框標題「開〔期名〕的帳單」
-      expect(qa('todo-row')[0].textContent).toContain('開一月的帳單');
+      // #3073（擁有者 12-17）：期名已在標題，動作收成「去開帳單」（對話框標題仍是「開〔期名〕的帳單」）
+      expect(text('todo-action')).toBe('去開帳單');
     });
 
     // 開帳入口搬家③：同帳務頁的待辦一行；一句話、不標數字，點了到帳務頁開帳並預選這個月
-    it('這個月開帳還沒跑、有要開的 → 一列「N 月已進入繳費期間，帳單還沒開」開 N 月的帳單', async () => {
+    it('這個月開帳還沒跑、有要開的 → 一列「N 月／已進入繳費期間，還沒開帳」去開帳單', async () => {
       await setup({ permissions: ALL, monthRun: { students: 38, invoicesAlreadyOpened: 0 } });
       const month = taipeiDateString(nowMs()).slice(0, 7);
       const row = qa('todo-row').find((r) => r.textContent?.includes('繳費期間'))!;
-      expect(row.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-        `${Number(month.slice(5, 7))} 月已進入繳費期間，帳單還沒開 開 ${Number(month.slice(5, 7))} 月的帳單`,
+      expect(rowParts(row)).toBe(
+        `${Number(month.slice(5, 7))} 月 已進入繳費期間，還沒開帳 去開帳單`,
       );
       expect(row.querySelector('[data-testid="todo-value"]')).toBeNull();
       expect(row.getAttribute('href')).toBe(`/admin/payments?billingRun=month&month=${month}`);
@@ -616,12 +624,22 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(previewMock).not.toHaveBeenCalled();
     });
 
-    it('C4：全 0 → 「沒有待處理的事：」開頭', async () => {
+    // #3073（擁有者 12-17）：清空不整區消失，畫小圖＋一句；同頁有「今天沒有排課」大圖時退成一行字
+    it('C4：全 0 → 「沒有待處理的事」＋小圖，沒有尾句', async () => {
       await setup({ mode: 'per_session', permissions: ALL });
       expect(qa('todo-row')).toHaveLength(0);
-      expect(text('todo-tail')).toBe(
-        '沒有待處理的事：今天和前 7 天上完的課都點了名、沒有逾期帳單。',
+      expect(text('todo-clear')).toBe('沒有待處理的事');
+      expect(q('todo-clear')!.querySelector('img')?.getAttribute('src')).toBe(
+        '/illustrations/empty/all-clear-256.png',
       );
+      expect(q('todo-tail')).toBeNull();
+    });
+
+    it('C4：全 0、今天沒有排課 → 一行字、不放圖（同頁只留「今天沒有排課」那張）', async () => {
+      await setup({ mode: 'per_session', permissions: ALL, sessions: [] });
+      expect(q('quiet-day')).not.toBeNull();
+      expect(text('todo-clear')).toBe('沒有待處理的事');
+      expect(q('todo-clear')!.querySelector('img')).toBeNull();
     });
 
     it('C5：某一項讀不到 → 那一列重試、只重打那一支；讀不到的不入尾句', async () => {
@@ -736,8 +754,13 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       await setup({
         expected: [missing('a', '甲', { firstSession: { startTime: '16:00', className: 'X' } })],
       });
-      expect(text('roster-line')).toBe(
-        '現在沒有該到沒到的人。課開始後還沒掃碼的學生會出現在這裡。',
+      // #3073（擁有者 12-17）：圖＋標題＋副行
+      expect(q('roster-line')!.querySelector('h2')?.textContent?.trim()).toBe(
+        '現在沒有該到沒到的人',
+      );
+      expect(text('roster-line-sub')).toBe('課開始後還沒掃碼的學生會出現在這裡');
+      expect(q('roster-line')!.querySelector('img')?.getAttribute('src')).toBe(
+        '/illustrations/empty/all-arrived-256.png',
       );
     });
 
@@ -756,7 +779,11 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
           },
         ],
       });
-      expect(text('roster-line')).toBe('今天該到的都到了，其他請假。');
+      expect(q('roster-line')!.querySelector('h2')?.textContent?.trim()).toBe(
+        '今天該到的都到了，其他請假',
+      );
+      expect(q('roster-line-sub')).toBeNull();
+      expect(q('roster-line')!.querySelector('img')).not.toBeNull();
       expect(page_()).not.toContain('不用代刷');
     });
 
@@ -1614,7 +1641,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         fixture.detectChanges();
         expect(qa('todo-row-pending')).toHaveLength(0);
         expect(qa('todo-row')).toHaveLength(before);
-        expect(qa('todo-row').some((r) => r.textContent?.includes('帳單還沒開'))).toBe(true);
+        expect(qa('todo-row').some((r) => r.textContent?.includes('還沒開帳'))).toBe(true);
       } finally {
         vi.useRealTimers();
       }
@@ -1633,7 +1660,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       late.next({ students: 0, invoicesAlreadyOpened: 30 });
       fixture.detectChanges();
       expect(qa('todo-row-pending')).toHaveLength(0);
-      expect(qa('todo-row').some((r) => r.textContent?.includes('帳單還沒開'))).toBe(false);
+      expect(qa('todo-row').some((r) => r.textContent?.includes('還沒開帳'))).toBe(false);
     });
 
     it('下一堂晚到：先有一行同高的占位，來了換掉它', async () => {

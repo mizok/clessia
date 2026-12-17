@@ -25,9 +25,7 @@ import { AuthService } from '@core/auth.service';
 import { CampusContextService } from '@core/campus-context.service';
 import {
   BillingPeriodsService,
-  monthRunTitle,
-  periodRunLine,
-  runTitle,
+  periodRunSub,
   type UpcomingUnbilledPeriod,
 } from '@core/billing-periods.service';
 import { BillingRunsService } from '@core/billing-runs.service';
@@ -90,6 +88,7 @@ import {
   rosterLine,
   rowState,
   sessionSubline,
+  todoCleared,
   todoTail,
   type MissingReason,
   type RowState,
@@ -135,7 +134,7 @@ interface TodoRow {
   readonly routerLink: string;
   readonly queryParams?: Readonly<Record<string, string>>;
   /**
-   * 不標數字的一句話列（「12 月已進入繳費期間，帳單還沒開」）：讀取中畫同高骨架佔位（晚到原地換字、不插列，
+   * 不標數字的列（「12 月／已進入繳費期間，還沒開帳」）：讀取中畫同高骨架佔位（晚到原地換字、不插列，
    * kb/wiki/lessons/render-once-principle.md）；讀不到不畫、讀到確定沒有才收掉
    */
   readonly bare?: boolean;
@@ -902,7 +901,7 @@ export class DashboardComponent {
       });
     }
     if (this.canSeeFinance()) {
-      // 開帳入口搬家④：待開單一期一列一句話（同帳務頁待辦）；開帳單在帳務頁。
+      // 開帳入口搬家④：待開單一期一列（#3073：期名當標題、狀態當副行，動作「去開帳單」）；開帳單在帳務頁。
       // 讀不到照舊畫「沒有讀到「待開單」」那列（不能當成沒有）；讀取中佔位、沒有就不畫
       const unbilled = this.unbilled();
       const toPayments = RoutesCatalog.ADMIN_PAYMENTS.absolutePath;
@@ -912,10 +911,11 @@ export class DashboardComponent {
             key: 'unbilled',
             id: `unbilled-${p.periodId}`,
             bare: true,
-            label: periodRunLine(p),
+            label: p.name,
+            sub: periodRunSub(p),
             unit: '',
             value: 1,
-            action: runTitle(p.name),
+            action: '去開帳單',
             routerLink: toPayments,
             queryParams: { billingRun: 'period', periodId: p.periodId },
           });
@@ -936,10 +936,11 @@ export class DashboardComponent {
       rows.push({
         key: 'monthRun',
         bare: true,
-        label: monthRun ? `${Number(monthRun.slice(5, 7))} 月已進入繳費期間，帳單還沒開` : '',
+        label: monthRun ? `${Number(monthRun.slice(5, 7))} 月` : '',
+        sub: monthRun ? '已進入繳費期間，還沒開帳' : undefined,
         unit: '',
         value: monthRun === null || monthRun === FAILED ? monthRun : monthRun ? 1 : 0,
-        action: monthRun && monthRun !== FAILED ? monthRunTitle(monthRun) : '去開帳單',
+        action: '去開帳單',
         routerLink: RoutesCatalog.ADMIN_PAYMENTS.absolutePath,
         queryParams: monthRun ? { billingRun: 'month', month: monthRun } : undefined,
       });
@@ -965,6 +966,7 @@ export class DashboardComponent {
     this.todoRows().filter((r) => r.value !== 0 && !(r.bare && r.value === FAILED)),
   );
   protected readonly todoTail = computed(() => todoTail(this.todoRows()));
+  protected readonly todoCleared = computed(() => todoCleared(this.todoRows()));
 
   protected retryTodo(key: TodoKey): void {
     ({
