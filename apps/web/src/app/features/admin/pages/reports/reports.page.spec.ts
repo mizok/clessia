@@ -397,6 +397,8 @@ describe('ReportsPage', () => {
     };
     const heroText = () =>
       fixture.nativeElement.querySelector('app-page-open')!.textContent.replace(/\s+/g, ' ');
+    const subLine = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('app-page-open h1 + p') as HTMLElement;
 
     it('色面句兩行（一個 <br>）＋副行；期間名跟著選項', async () => {
       await load({ billed: 498600, outstanding: 323500, overdueOutstanding: 81350 });
@@ -416,7 +418,8 @@ describe('ReportsPage', () => {
       await load({ billed: 0, outstanding: 0 });
       expect(heroText()).toContain('還沒有開帳。');
       expect(fixture.nativeElement.querySelectorAll('app-page-open br')).toHaveLength(0);
-      expect(heroText()).toContain('錢進來多少、還有多少沒收到。'); // 退回預設副行
+      // 副行只放資料（#3078）：沒有數字句就整行不畫，不退回說明句
+      expect(subLine().textContent!.trim()).toBe('');
       expect(q('billed-bar')).toBeNull();
       expect(q('billed-summary').textContent).not.toContain('%');
       expect(q('block-outstanding').textContent).toContain('NT$ 0');
@@ -430,6 +433,17 @@ describe('ReportsPage', () => {
       fixture.detectChanges();
       expect(component['headline']()).toBeNull();
       expect(heroText()).toContain('營收報表');
+      // 失敗：副行不畫骨架也不放說明句（#3078）
+      expect(q('band-sub-skeleton')).toBeNull();
+      expect(subLine().textContent!.trim()).toBe('');
+    });
+
+    it('數字還沒到：副行是骨架，不是說明句（#3078）', async () => {
+      reports.revenue.mockReturnValue(new Subject());
+      component['load']();
+      fixture.detectChanges();
+      expect(q('band-sub-skeleton')).not.toBeNull();
+      expect(subLine().textContent!.trim()).toBe('');
     });
 
     it('三個數字塊：已收回／應收未收／其中逾期，帶占比與金額（金額照後端，占比 0.1 進位）', async () => {
