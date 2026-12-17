@@ -165,6 +165,15 @@ describe('FeeTemplatesComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  it('色面沒有說明副行；定價那句併進價目表章頭（#3078）', () => {
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('');
+    expect(el.querySelector('#h-ft')!.parentElement!.textContent).toContain(
+      '這裡只給定價，實際談定的金額寫在每筆報名上；停用的方案不會出現在報名選單',
+    );
+  });
+
   const emptyWith = (perms: string[]) => {
     vi.spyOn(TestBed.inject(AuthService), 'hasPermission').mockImplementation((p) =>
       perms.includes(p),
