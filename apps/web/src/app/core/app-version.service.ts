@@ -129,6 +129,11 @@ export class AppVersionService {
     this.isStale.set(true);
   }
 
+  /** 畫面上有開著的對話框／drawer（導覽時不自動重載；手機的更新對話框也先不開，#3086） */
+  hasOpenOverlay(): boolean {
+    return document.querySelector(OPEN_OVERLAY) !== null;
+  }
+
   /** 使用者關掉提示條：這一版不再出，下一版再出 */
   dismiss(): void {
     this.dismissedFor.set(this.latest());
@@ -141,7 +146,7 @@ export class AppVersionService {
    * 有對話框、或 60 秒內才重載過（CDN 還在發舊版）→ 不動，留給提示條。
    */
   reloadOnNavigation(url: string): boolean {
-    if (!this.isStale() || document.querySelector(OPEN_OVERLAY) || hasReloadBeenAttempted()) {
+    if (!this.isStale() || this.hasOpenOverlay() || hasReloadBeenAttempted()) {
       return false;
     }
     markReloadAttempted();
