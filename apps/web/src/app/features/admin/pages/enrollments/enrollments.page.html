@@ -25,7 +25,7 @@
   工具列（#3062，共用 app-filter-bar）：期間｜學生、開課班、事件、狀態｜直接報名，同一條灰帶。
   手機：學生＋「篩選 N」＋直接報名；其餘在底部 sheet。分校不放 —— 它跟頂欄走（#1138）。
 -->
-<div class="bg-zinc-100">
+<div class="wide:bg-zinc-100">
   <app-filter-bar
     class="page-wrap py-3"
     ariaLabel="篩選報名紀錄"
@@ -117,9 +117,9 @@
         }
       }
       @if (hasFilter()) {
-        <!-- 生效中的篩選 chip（#3062）＋清除。手機自成一列（觸控目標 44 高，跟在字後面會把行撐開）；桌機跟在總數後面 -->
+        <!-- 生效中的篩選 chip（#3062）＋清除，桌機跟在總數後面。手機不畫：條件 chip 列在工具列下、清除在 sheet（#3081） -->
         <span
-          class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 wide:mt-0 wide:ml-2 wide:inline-flex wide:align-middle"
+          class="hidden flex-wrap items-center gap-x-3 gap-y-2 wide:ml-2 wide:inline-flex wide:align-middle"
         >
           <app-filter-bar-chips [filters]="filterChips()" (removed)="onChipRemoved($event)" />
           <button

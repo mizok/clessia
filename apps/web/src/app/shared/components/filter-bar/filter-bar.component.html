@@ -1,5 +1,6 @@
+<!-- 桌機：一條灰帶（灰底在 host 的 wide:bg-zinc-100）。手機（#3081 P1）：沒有帶，搜尋一行 44、下緣一條線，右端文字鈕「篩選」 -->
 <div
-  class="filter-bar__band flex flex-wrap items-center gap-2"
+  class="filter-bar__band flex flex-wrap items-center wide:gap-2"
   role="search"
   [attr.aria-label]="ariaLabel()"
 >
@@ -9,7 +10,13 @@
       <span class="mx-0.5 h-5.5 w-px bg-zinc-300" aria-hidden="true"></span>
     </div>
   }
-  <div class="filter-bar__search min-w-0 flex-1 wide:max-w-80 wide:min-w-56">
+  <div
+    class="filter-bar__search flex h-11 min-w-0 flex-1 items-center gap-2 border-0 border-b border-solid border-zinc-200 wide:h-auto wide:max-w-80 wide:min-w-56 wide:border-b-0"
+  >
+    <!-- 包一層才藏得掉：.pi 的 display 是不分層的 CSS，會蓋過直接寫在 <i> 上的 wide:hidden -->
+    <span class="flex wide:hidden" aria-hidden="true"
+      ><i class="pi pi-search text-md text-zinc-500"></i
+    ></span>
     <ng-content select="[filterBarSearch]" />
   </div>
   @for (f of mainFields(); track f.key) {
@@ -17,11 +24,10 @@
       <ng-container *ngTemplateOutlet="control; context: { $implicit: f }" />
     </div>
   }
-  <ng-content select="[filterBarExtra]" />
   <!-- 手機：其餘收進這顆；數字＝生效中的篩選數（期間不算，它一直有值） -->
   <button
     type="button"
-    class="filter-bar__toggle tbar-control inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 wide:hidden"
+    class="filter-bar__toggle inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 border-0 border-b border-solid border-zinc-200 bg-transparent pl-3 text-md font-semibold whitespace-nowrap text-accent-700 wide:hidden"
     data-testid="filter-bar-toggle"
     aria-haspopup="dialog"
     [attr.aria-expanded]="sheetOpen()"
@@ -29,15 +35,53 @@
   >
     <i class="pi pi-sliders-h text-sm" aria-hidden="true"></i>篩選
     @if (activeCount() > 0) {
-      <span class="text-accent-700 tabular-nums" data-testid="filter-bar-count">{{
-        activeCount()
-      }}</span>
+      <span class="tabular-nums" data-testid="filter-bar-count">{{ activeCount() }}</span>
     }
   </button>
-  <div class="contents wide:ml-auto wide:flex">
+  <div class="flex empty:hidden wide:ml-auto [&>*]:ml-2 wide:[&>*]:ml-0">
     <ng-content select="[filterBarAction]" />
   </div>
+  <!-- 自訂日期這類多出來的控制項：桌機排在欄位後面，手機自己一行、在搜尋那行下面 -->
+  <div
+    class="order-last mt-2 basis-full empty:hidden wide:order-none wide:mt-0 wide:basis-auto wide:contents"
+  >
+    <ng-content select="[filterBarExtra]" />
+  </div>
 </div>
+
+<!--
+  手機條件 chip 列（#3081）：每個欄位一顆「標籤：值 ▾」，一直有值的（期間）也出；值跟預設不同時黑框、值橘字。
+  點了開 sheet 到那一欄。這排就是手機的「已套用」顯示（總數行那排 ✕ chip 在手機不畫）。視覺 34、熱區 44。
+-->
+@if (showChips()) {
+  <div
+    class="filter-bar__conditions mt-1 flex gap-1.5 overflow-x-auto [scrollbar-width:none] wide:hidden"
+    role="group"
+    aria-label="篩選條件"
+    data-testid="filter-bar-conditions"
+  >
+    @for (f of fields(); track f.key) {
+      <button
+        type="button"
+        class="filter-bar__condition inline-flex min-h-11 shrink-0 cursor-pointer items-center border-0 bg-transparent p-0"
+        aria-haspopup="dialog"
+        [attr.data-testid]="'filter-chip-' + f.key"
+        [attr.data-on]="chipOn(f) || null"
+        (click)="openSheet(f.key)"
+      >
+        <span
+          class="inline-flex h-[34px] items-center gap-1 rounded-sm border border-solid bg-white px-2.5 text-sm whitespace-nowrap text-zinc-700"
+          [class]="chipOn(f) ? 'border-zinc-900' : 'border-zinc-300'"
+          >{{ f.label }}：<b
+            class="font-semibold"
+            [class]="chipOn(f) ? 'text-accent-700' : 'text-zinc-900'"
+            >{{ valueText(f) }}</b
+          ><i class="pi pi-chevron-down ml-0.5 text-[10px] text-zinc-500" aria-hidden="true"></i
+        ></span>
+      </button>
+    }
+  </div>
+}
 
 <ng-template #control let-f>
   @if (f.kind === 'switch') {
@@ -103,6 +147,8 @@
   [resizable]="false"
   [blockScroll]="true"
   appendTo="body"
+  [focusOnShow]="false"
+  (onShow)="onSheetShown()"
 >
   <ng-template #header let-labelId="ariaLabelledBy">
     <div class="flex w-full items-center gap-2">

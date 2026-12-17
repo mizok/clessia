@@ -274,6 +274,26 @@ describe('ContactBookPage', () => {
       expect(contactBook.list).not.toHaveBeenCalled();
     });
 
+    // 手機的單日 chip（#3081）：‹ 前一天就用前一天重查；桌機下拉對到同一天，不在清單裡就是「其他日期…」
+    it('單日 chip 按前一天：缺漏名單用前一天重查，桌機下拉跟著對到那天', () => {
+      fixture.detectChanges();
+      const day = () =>
+        (fixture.nativeElement as HTMLElement).querySelector('[data-testid="day-chip-day"]')!;
+      expect(day().textContent!.trim()).toBe('今天 3/5（五）');
+      contactBook.missing.mockClear();
+
+      (
+        (fixture.nativeElement as HTMLElement).querySelector(
+          '[data-testid="day-chip-prev"]',
+        ) as HTMLButtonElement
+      ).click();
+      fixture.detectChanges();
+
+      expect(contactBook.missing).toHaveBeenCalledWith('2027-03-04', 'campus-1');
+      expect(day().textContent!.trim()).toBe('昨天 3/4（四）');
+      expect(component['missingPick']()).toBe('2027-03-04');
+    });
+
     it('改列表區間不會重查缺漏名單', () => {
       contactBook.missing.mockClear();
 

@@ -46,8 +46,17 @@
       >
         還沒寫的
       </h2>
+      <!-- 手機：單日 chip（‹ 日期 ›，#3081 擁有者 12-17）；桌機照舊下拉＋其他日期 -->
+      <app-day-chip
+        class="-my-[5px] wide:hidden"
+        label="缺漏名單的日期"
+        [value]="missingDay()"
+        [today]="today"
+        [max]="today"
+        (valueChange)="onMissingDay($event)"
+      />
       <div
-        class="flex flex-wrap items-center gap-3 [&_.p-select]:tbar-control [&_.p-datepicker-input]:tbar-control [&_.p-datepicker-dropdown]:tbar-control"
+        class="hidden flex-wrap items-center gap-3 wide:flex [&_.p-select]:tbar-control [&_.p-datepicker-input]:tbar-control [&_.p-datepicker-dropdown]:tbar-control"
       >
         @if (missingPick() === otherDay) {
           <p-datepicker
@@ -163,10 +172,11 @@
       >
         這段期間的聯絡簿
       </h2>
+      <!-- 期間只在桌機寫：手機的期間在工具列的條件 chip 上，標題不重複（#3081） -->
       <p appTextSwap class="m-0 text-md text-zinc-600 tabular-nums" data-testid="summary">
-        {{ periodText() }}
+        <span class="hidden wide:inline" data-testid="summary-period">{{ periodText() }}</span>
         @if (!loading() && !failed() && summary().total > 0) {
-          · 共 <strong class="text-zinc-900">{{ summary().total }}</strong> 則，<strong
+          <span class="hidden wide:inline">&nbsp;·</span> 共 <strong class="text-zinc-900">{{ summary().total }}</strong> 則，<strong
             class="text-zinc-900"
             >{{ summary().unsigned }}</strong
           >
@@ -184,7 +194,7 @@
     <div class="mt-4 flex flex-col gap-4">
       <!-- 工具列（#3062，共用 app-filter-bar）：搜尋、期間、「只看未簽收」三顆同高一列；手機搜尋＋「篩選 N」 -->
       <app-filter-bar
-        class="p-3"
+        class="wide:p-3"
         ariaLabel="篩選聯絡簿"
         [fields]="filterFields()"
         (changed)="onFilterChange($event)"
@@ -217,7 +227,7 @@
           <button
             filterBarAction
             type="button"
-            class="tbar-control inline-flex cursor-pointer items-center border-0 bg-transparent px-2 text-md font-semibold text-zinc-700 hover:text-zinc-900"
+            class="tbar-control hidden cursor-pointer items-center border-0 bg-transparent px-2 text-md font-semibold text-zinc-700 hover:text-zinc-900 wide:inline-flex"
             data-testid="clear-filters"
             (click)="clearFilters()"
           >
