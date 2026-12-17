@@ -21,11 +21,11 @@
         <button
           type="button"
           class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-normal font-medium text-zinc-600 hover:text-zinc-900 wide:min-h-0"
-          [class.border-zinc-900]="activeTab() === opt.value"
-          [class.font-semibold]="activeTab() === opt.value"
-          [class.text-zinc-900]="activeTab() === opt.value"
-          [class.border-transparent]="activeTab() !== opt.value"
-          [attr.aria-current]="activeTab() === opt.value ? 'page' : null"
+          [class.border-zinc-900]="mode() === opt.value"
+          [class.font-semibold]="mode() === opt.value"
+          [class.text-zinc-900]="mode() === opt.value"
+          [class.border-transparent]="mode() !== opt.value"
+          [attr.aria-current]="mode() === opt.value ? 'page' : null"
           [attr.data-testid]="'mode-' + opt.value"
           (click)="switchMode(opt.value)"
         >
@@ -45,48 +45,33 @@
         <i class="pi pi-sliders-h" aria-hidden="true"></i>
         <span class="truncate">查詢條件：{{ rangeSummary() }}</span>
       </button>
-    } @else {
-      <!-- 月總覽：‹ 12 月 ›＋日曆鈕（跳任一天）；當日名單：← 回 N 月總覽＋那天＋日曆鈕 -->
-      @if (isMonth()) {
-        <div class="flex items-center gap-1" data-testid="month-nav">
-          <button
-            type="button"
-            class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-700 hover:bg-zinc-200 wide:size-9"
-            aria-label="上個月"
-            data-testid="month-prev"
-            (click)="shiftMonth(-1)"
-          >
-            <i class="pi pi-chevron-left" aria-hidden="true"></i>
-          </button>
-          <span
-            class="min-w-16 text-center text-lg font-bold text-zinc-900 tabular-nums"
-            data-testid="month-title"
-            >{{ monthTitle() }}</span
-          >
-          <button
-            type="button"
-            class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-700 hover:bg-zinc-200 wide:size-9"
-            aria-label="下個月"
-            data-testid="month-next"
-            (click)="shiftMonth(1)"
-          >
-            <i class="pi pi-chevron-right" aria-hidden="true"></i>
-          </button>
-        </div>
-      } @else {
+    } @else if (isMonth()) {
+      <!-- 月總覽：‹ 2026 年 12 月 ›＋日曆鈕（跳任一天） -->
+      <div class="flex items-center gap-1" data-testid="month-nav">
         <button
           type="button"
-          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 wide:min-h-0 group/link"
-          data-testid="back-to-month"
-          (click)="backToMonth()"
+          class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-700 hover:bg-zinc-200 wide:size-9"
+          aria-label="上個月"
+          data-testid="month-prev"
+          (click)="shiftMonth(-1)"
         >
-          <i class="pi pi-arrow-left text-sm" aria-hidden="true"></i
-          ><span class="group-hover/link:underline">回 {{ dayMonthLabel() }}總覽</span>
+          <i class="pi pi-chevron-left" aria-hidden="true"></i>
         </button>
-        <span class="text-lg font-bold text-zinc-900 tabular-nums" data-testid="day-title"
-          >{{ monthDay(dateStr()) }}（{{ weekdayLabel(dateStr()) }}）</span
+        <span
+          class="min-w-16 text-center text-lg font-bold text-zinc-900 tabular-nums"
+          data-testid="month-title"
+          >{{ monthTitle() }}</span
         >
-      }
+        <button
+          type="button"
+          class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-700 hover:bg-zinc-200 wide:size-9"
+          aria-label="下個月"
+          data-testid="month-next"
+          (click)="shiftMonth(1)"
+        >
+          <i class="pi pi-chevron-right" aria-hidden="true"></i>
+        </button>
+      </div>
       <button
         type="button"
         class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md leading-normal font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
@@ -96,15 +81,59 @@
       >
         <i class="pi pi-calendar" aria-hidden="true"></i>日曆
       </button>
+    } @else {
+      <!--
+        單日 chip（#3085，同 #3081 day chip 的規格：方角、視覺 34 高、外層熱區 44）：
+        ‹ 前一天｜「今天 12/17（三）▾」點開日曆｜後一天 ›。#3081 合了換成共用的那顆
+      -->
+      <div class="flex items-center gap-1" data-testid="day-chip">
+        <button
+          type="button"
+          class="grid size-11 cursor-pointer place-items-center border-0 bg-transparent p-0"
+          aria-label="前一天"
+          data-testid="day-prev"
+          (click)="shiftDay(-1)"
+        >
+          <span
+            class="grid size-[34px] place-items-center rounded-[4px] border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
+            ><i class="pi pi-chevron-left text-sm" aria-hidden="true"></i
+          ></span>
+        </button>
+        <button
+          type="button"
+          class="inline-flex h-11 cursor-pointer items-center border-0 bg-transparent p-0"
+          aria-haspopup="dialog"
+          data-testid="day-title"
+          (click)="openCalendar()"
+        >
+          <span
+            class="inline-flex h-[34px] items-center gap-2 rounded-[4px] border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 tabular-nums hover:border-zinc-400"
+            >{{ dayChipLabel()
+            }}<i class="pi pi-chevron-down text-xs text-zinc-500" aria-hidden="true"></i
+          ></span>
+        </button>
+        <button
+          type="button"
+          class="grid size-11 cursor-pointer place-items-center border-0 bg-transparent p-0"
+          aria-label="後一天"
+          data-testid="day-next"
+          (click)="shiftDay(1)"
+        >
+          <span
+            class="grid size-[34px] place-items-center rounded-[4px] border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
+            ><i class="pi pi-chevron-right text-sm" aria-hidden="true"></i
+          ></span>
+        </button>
+      </div>
     }
   </div>
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-6 pb-12 wide:pt-8">
-  <!-- 月摘要（開帳入口搬家 12-07）：這個月的便當開到帳單了沒，帶去帳務頁開。讀不到就不畫 -->
-  @if (!isRange() && monthSummary(); as ms) {
+  <!-- 月摘要（開帳入口搬家 12-07）：這個月的便當開到帳單了沒，帶去帳務頁開。讀不到就不畫；每日名單不畫（錢只在儲存列） -->
+  @if (isMonth() && monthSummary(); as ms) {
     <p class="m-0 text-base text-zinc-700" data-testid="meals-month">
-      {{ monthLabel() }}：訂 {{ ms.meta.orderedCount }} 份，{{
+      {{ monthLabel(ms.month) }}：訂 {{ ms.meta.orderedCount }} 份，{{
         ms.meta.chargeableCount
       }}
       份要收費，合計 {{ ms.meta.totalAmount | number }} 元
@@ -149,13 +178,11 @@
               class="grid min-h-11 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-0 bg-transparent px-0 py-3 text-left text-md text-zinc-900 hover:bg-zinc-50 wide:min-h-14 wide:grid-cols-[minmax(0,1.2fr)_90px_110px_110px_minmax(0,1fr)] wide:gap-x-4 wide:py-2"
               data-testid="month-day"
               [attr.data-date]="day.date"
-              [attr.aria-label]="
-                monthDay(day.date) + '（' + weekdayLabel(day.date) + '），看這天的名單'
-              "
+              [attr.aria-label]="dayLabel(day.date, today()) + '，看這天的名單'"
               (click)="openDay(day.date)"
             >
               <span class="font-bold tabular-nums" [class.text-accent-700]="day.date === today()">
-                {{ monthDay(day.date) }}（{{ weekdayLabel(day.date) }}）
+                {{ dayLabel(day.date, today()) }}
                 @if (day.date === today()) {
                   <span
                     class="ml-1.5 rounded-full bg-zinc-900 px-2 py-0.5 text-sm font-semibold text-white"
@@ -173,11 +200,11 @@
                   day.state === 'billed'
                     ? '已開帳單'
                     : day.state === 'unhandled'
-                      ? '還沒勾'
-                      : '勾了 ' + day.ordered + ' 份'
+                      ? '還沒處理'
+                      : day.ordered + ' 份'
                 }}</span
               >
-              <!-- 還沒勾的日子只留狀態字，不印三個零 -->
+              <!-- 還沒處理的日子只留狀態字，不印三個零 -->
               @if (day.state !== 'unhandled') {
                 <span
                   class="col-span-2 flex gap-x-4 text-sm text-zinc-600 tabular-nums wide:contents"
@@ -240,7 +267,7 @@
           popover
           class="overlay-motion overlay-motion--from-bottom-narrow m-0 w-[340px] rounded-lg border border-surface-border bg-white p-0 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)] max-wide:fixed max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:max-h-[calc(100%-48px)] max-wide:w-full max-wide:max-w-none max-wide:overflow-y-auto max-wide:rounded-none max-wide:rounded-t-xl max-wide:border-0 max-wide:bg-(--sheet-bg) max-wide:backdrop:bg-zinc-900/40"
           aria-labelledby="meals-export-title"
-          (toggle)="placeExport($event, exportTrigger)"
+          (toggle)="placePopover($event, exportTrigger)"
         >
           <div class="flex items-center gap-2 pt-4 pr-3 pb-2 pl-5">
             <h2 id="meals-export-title" class="m-0 text-lg font-bold">匯出餐記錄</h2>
@@ -282,32 +309,25 @@
           </div>
         </div>
       } @else {
-        <!-- A6 `p.sum`：已開帳單那一段帶括號；整天都開了就沒有可勾的，批次鈕不出現 -->
-        <p
-          class="m-0 flex flex-wrap items-baseline gap-x-6 gap-y-2 text-base text-zinc-700"
+        <!-- 總結列（#3085）：訂／不訂照二段式目前的選擇算（含建議）；整天都開了帳單就沒有可按的，批次鈕不出現 -->
+        <div
+          class="flex flex-wrap items-baseline gap-x-6 gap-y-2 text-base text-zinc-700"
           data-testid="meals-summary"
         >
           <span
             ><b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">{{
-              rows().length
-            }}</b>
-            位候選</span
-          >
-          <span
-            >訂
-            <b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">{{
               totals().ordered
             }}</b>
-            份</span
+            訂</span
           >
           <span
-            >要收費
-            <b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums"
-              >NT$ {{ totals().amount | number }}</b
-            ></span
+            ><b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">{{
+              rows().length - totals().ordered
+            }}</b>
+            不訂</span
           >
           @if (settledCount() > 0) {
-            <span>（{{ settledCount() }} 筆已開帳單，鎖住不能改）</span>
+            <span>（{{ settledCount() }} 位已開帳單，鎖住不能改）</span>
           }
           @if (settledCount() < rows().length) {
             <span class="flex gap-2 wide:ml-auto">
@@ -329,17 +349,7 @@
               </button>
             </span>
           }
-        </p>
-        <p
-          class="m-0 rounded-lg bg-zinc-100 px-4 py-3 text-md text-zinc-800"
-          data-testid="meals-note"
-        >
-          「收不收費」是人工判斷 —— 便當送到了才請假要不要收，由你決定，系統不自動判斷。
-          @if (onLeaveCount() > 0) {
-            今天有請假的
-            <b class="font-semibold">{{ onLeaveCount() }} 位</b>名字下有提示，訂不訂照你勾的。
-          }
-        </p>
+        </div>
       }
     }
     <div class="flex flex-col gap-4">
@@ -369,8 +379,8 @@
         } @else {
           <app-empty-state
             icon="pi pi-calendar-times"
-            title="這天沒有候選名單"
-            description="候選名單來自當天有課的班級 —— 這天可能沒有排課"
+            title="這天沒有名單"
+            description="名單來自當天有課的班級 —— 這天可能沒有排課"
           />
         }
       } @else {
@@ -420,7 +430,7 @@
                         }}</span
                       >
                       <span class="text-sm text-zinc-700" data-testid="range-state">{{
-                        row.settled ? '已開帳單' : row.recordId === null ? '還沒勾' : '已存'
+                        row.settled ? '已開帳單' : row.recordId === null ? '還沒確認' : '已存'
                       }}</span>
                       @if (row.note) {
                         <span class="col-span-2 text-sm text-zinc-600 wide:col-span-1">{{
@@ -461,7 +471,7 @@
             </div>
           }
         } @else {
-          <!-- 當日：依班級分章，章內是 A6 `.ml` 自訂列（桌機一列六欄、手機堆疊） -->
+          <!-- 每日名單：依班級分章，章內一人一列：名字｜二段式「訂｜不訂」｜列尾例外格（#3085；手機兩行） -->
           <div>
             @for (table of classChapters(); track table.name) {
               <section
@@ -470,7 +480,7 @@
                 [attr.aria-label]="table.name || '沒課但有訂'"
                 data-chapter
               >
-                <!-- 章頭（A6 `.chap__side`，餐費自己的 24px 變體）：班名＋「訂 N／M」；手機橫排 -->
+                <!-- 章頭（A6 `.chap__side`，餐費自己的 24px 變體）：班名＋「N 位有課 · 訂 M」；手機橫排 -->
                 <div
                   class="flex flex-wrap items-baseline gap-3 wide:sticky wide:top-sticky-chapter wide:block wide:self-start"
                   data-testid="chapter-head"
@@ -480,34 +490,29 @@
                   >
                     {{ table.name || '沒課但有訂' }}
                   </h2>
-                  <p
-                    class="m-0 text-base font-bold tracking-[-0.02em] tabular-nums wide:mt-3 wide:text-xl"
-                  >
-                    訂 {{ chapterOrdered(table.rows)
-                    }}<span class="text-md font-medium tracking-normal text-zinc-600"
-                      >／{{ table.rows.length }}</span
-                    >
+                  <p class="m-0 text-md text-zinc-600 tabular-nums wide:mt-3">
+                    {{
+                      table.name
+                        ? table.rows.length + ' 位有課 · 訂 ' + chapterOrdered(table.rows)
+                        : table.rows.length + ' 位'
+                    }}
                   </p>
                 </div>
                 <div class="min-w-0">
                   @for (row of table.rows; track row.studentId) {
                     <div
-                      class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-surface-border py-3 wide:min-h-14 wide:grid-cols-[minmax(0,1.3fr)_92px_120px_92px_minmax(0,1.2fr)_92px] wide:gap-x-4 wide:gap-y-2 wide:py-2"
+                      class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b border-surface-border py-3 wide:min-h-14 wide:grid-cols-[minmax(0,1fr)_auto_11rem] wide:gap-x-4 wide:py-2"
                       data-testid="meal-row"
                     >
-                      <div class="col-start-1 row-start-1 min-w-0 wide:col-auto wide:row-auto">
+                      <div class="min-w-0">
                         <a
                           [routerLink]="'/admin/students/' + row.studentId"
-                          class="inline-flex min-h-11 items-center font-bold no-underline underline-offset-[3px] hover:underline wide:inline wide:min-h-0"
-                          [class.text-zinc-900]="row.ordered"
-                          [class.text-zinc-600]="!row.ordered"
+                          class="inline-flex min-h-11 items-center font-bold text-zinc-900 no-underline underline-offset-[3px] hover:underline wide:inline wide:min-h-0"
                           >{{ row.studentName }}</a
                         >
-                        <!-- ME1（A6 .ml__who 的 tag--quiet）：只是提醒，半天假的學生可能照樣來吃飯 —— 字不下結論（R5） -->
+                        <!-- 請假只是提醒（規則 4）：半天假的學生可能照樣來吃飯 —— 字不下結論（R5） -->
                         @if (showLeaveHint() && row.onLeave) {
-                          <span
-                            class="ml-2 inline-flex items-center rounded-full bg-zinc-100 px-2 py-0.5 text-sm leading-[1.4] font-semibold whitespace-nowrap text-zinc-700"
-                            data-testid="meal-on-leave"
+                          <span class="block text-sm text-zinc-500" data-testid="meal-on-leave"
                             >今天有請假</span
                           >
                         }
@@ -515,84 +520,91 @@
                           <span class="block text-sm text-zinc-500">{{ row.classLabel }}</span>
                         }
                       </div>
-                      <label
-                        class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 text-md font-semibold has-[:disabled]:cursor-default has-[:disabled]:text-zinc-500 wide:min-h-10"
+                      <!--
+                        二段式（#3085 D）：沒存過的列照學生平常的設定預帶一段，畫成建議樣式（灰虛線框＋淡灰底、旁邊「平常」；橘只留給色面與儲存列，計畫席 12-17）；
+                        按一下才實心＝確認。兩段永遠有一段被選，不會兩段都空
+                      -->
+                      <div
+                        class="row-span-2 flex items-center gap-2 justify-self-end wide:row-span-1"
                       >
-                        <input
-                          #ordered
-                          type="checkbox"
-                          class="m-0 size-[18px] accent-zinc-900"
-                          data-testid="meal-ordered"
-                          [checked]="row.ordered"
-                          [disabled]="row.settled"
-                          (change)="updateRow(row.studentId, 'ordered', ordered.checked)"
-                          [attr.aria-label]="row.studentName + ' 訂餐'"
-                        />訂餐
-                      </label>
-                      <label class="flex items-center gap-1 text-sm text-zinc-600">
-                        NT$
-                        <input
-                          #price
-                          type="text"
-                          inputmode="numeric"
-                          class="h-11 w-[72px] min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-2 text-right text-base tabular-nums text-zinc-900 disabled:bg-zinc-100 disabled:text-zinc-600 wide:h-9"
-                          data-testid="meal-price"
-                          [value]="row.unitPrice"
-                          [disabled]="row.settled || !row.ordered"
-                          (change)="onPriceInput(row, price)"
-                          [attr.aria-label]="row.studentName + ' 的單價'"
-                        />
-                      </label>
-                      <label
-                        class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 text-md font-semibold has-[:disabled]:cursor-default has-[:disabled]:text-zinc-500 wide:min-h-10"
-                      >
-                        <input
-                          #chargeable
-                          type="checkbox"
-                          class="m-0 size-[18px] accent-zinc-900"
-                          data-testid="meal-chargeable"
-                          [checked]="row.chargeable"
-                          [disabled]="row.settled || !row.ordered"
-                          (change)="updateRow(row.studentId, 'chargeable', chargeable.checked)"
-                          [attr.aria-label]="row.studentName + ' 收不收費'"
-                        />收費
-                      </label>
-                      <input
-                        #memo
-                        type="text"
-                        maxlength="200"
-                        placeholder="如：素食"
-                        class="col-span-2 h-11 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md text-zinc-900 disabled:bg-zinc-100 disabled:text-zinc-600 wide:col-span-1 wide:h-9"
-                        data-testid="meal-note"
-                        [value]="row.note"
-                        [disabled]="row.settled"
-                        (input)="updateRow(row.studentId, 'note', memo.value)"
-                        [attr.aria-label]="row.studentName + ' 的備註'"
-                      />
-                      <!-- A6 `.stt`：字，不是點；手機在第一行靠右 -->
+                        @if (!row.confirmed && !row.settled) {
+                          <span class="text-sm text-zinc-500" data-testid="meal-suggested"
+                            >平常</span
+                          >
+                        }
+                        <div
+                          class="inline-flex h-11 border border-zinc-300 wide:h-9"
+                          [class.border-dashed]="!row.confirmed"
+                          [class.border-solid]="row.confirmed"
+                          role="group"
+                          [attr.aria-label]="row.studentName + ' 訂不訂便當'"
+                          data-testid="meal-seg"
+                        >
+                          <button
+                            type="button"
+                            class="cursor-pointer border-0 border-r border-solid border-inherit px-4 text-md font-semibold disabled:cursor-default disabled:opacity-60"
+                            [class]="segClass(row, true)"
+                            [attr.aria-pressed]="row.ordered"
+                            [disabled]="row.settled"
+                            data-testid="meal-order-on"
+                            (click)="setOrdered(row.studentId, true)"
+                          >
+                            訂
+                          </button>
+                          <button
+                            type="button"
+                            class="cursor-pointer border-0 px-4 text-md font-semibold disabled:cursor-default disabled:opacity-60"
+                            [class]="segClass(row, false)"
+                            [attr.aria-pressed]="!row.ordered"
+                            [disabled]="row.settled"
+                            data-testid="meal-order-off"
+                            (click)="setOrdered(row.studentId, false)"
+                          >
+                            不訂
+                          </button>
+                        </div>
+                      </div>
+                      <!-- 列尾例外格：平常只寫單價；不收費、有備註才外露 tag。點開面板改；已開帳單鎖住 -->
                       @if (row.settled) {
                         <span
-                          class="col-start-2 row-start-1 text-right text-sm text-zinc-600 wide:col-auto wide:row-auto wide:text-left"
+                          class="justify-self-start wide:justify-self-end"
                           data-testid="meal-state"
-                          >已開帳單 ·
-                          <a
-                            routerLink="/admin/payments"
-                            class="inline-flex min-h-11 items-center text-inherit underline wide:inline wide:min-h-0"
-                            >要改走帳單</a
+                          ><span
+                            class="inline-flex h-[22px] items-center rounded-full border border-solid border-zinc-200 bg-zinc-100 px-2 text-xs leading-none font-semibold whitespace-nowrap text-zinc-500"
+                            >已開帳單</span
                           ></span
                         >
-                      } @else if (row.recordId === null) {
-                        <span
-                          class="col-start-2 row-start-1 text-right text-sm font-semibold text-zinc-900 wide:col-auto wide:row-auto wide:text-left"
-                          data-testid="meal-state"
-                          >{{ unhandledTone() === 'overdue' ? '還沒勾（過期）' : '還沒勾' }}</span
-                        >
                       } @else {
-                        <span
-                          class="col-start-2 row-start-1 text-right text-sm text-zinc-700 wide:col-auto wide:row-auto wide:text-left"
-                          data-testid="meal-state"
-                          >已存</span
+                        <button
+                          #exTrigger
+                          type="button"
+                          class="group/ex inline-flex min-h-8 min-w-0 cursor-pointer flex-wrap items-center gap-1.5 justify-self-start border-0 bg-transparent p-0 text-left text-sm text-zinc-600 wide:min-h-9 wide:justify-self-end"
+                          aria-haspopup="dialog"
+                          [attr.aria-label]="row.studentName + ' 的單價、收費與備註'"
+                          data-testid="meal-exception"
+                          (click)="openException(row, exTrigger, exceptionPopover)"
                         >
+                          <span
+                            class="group-hover/ex:underline"
+                            [class.font-semibold]="row.ordered"
+                            [class.text-zinc-900]="row.ordered"
+                            >{{ row.ordered ? row.unitPrice + ' 元' : '—' }}</span
+                          >
+                          @if (row.ordered && !row.chargeable) {
+                            <span
+                              class="rounded-[4px] border border-solid border-zinc-300 px-1.5 text-xs leading-[1.6] text-zinc-700"
+                              data-testid="meal-tag"
+                              >不收費</span
+                            >
+                          }
+                          @if (row.note) {
+                            <span
+                              class="max-w-40 truncate rounded-[4px] border border-solid border-zinc-300 px-1.5 text-xs leading-[1.6] text-zinc-700"
+                              data-testid="meal-tag"
+                              >{{ row.note }}</span
+                            >
+                          }
+                        </button>
                       }
                     </div>
                   }
@@ -601,6 +613,95 @@
             }
           </div>
 
+          <!-- 例外面板（#3085）：桌機貼著那格往下開、手機底部面板 —— 同匯出面板 -->
+          <div
+            #exceptionPopover
+            id="meal-exception"
+            popover
+            class="overlay-motion overlay-motion--from-bottom-narrow m-0 w-[340px] rounded-lg border border-surface-border bg-white p-0 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)] max-wide:fixed max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:max-h-[calc(100%-48px)] max-wide:w-full max-wide:max-w-none max-wide:overflow-y-auto max-wide:rounded-none max-wide:rounded-t-lg max-wide:border-0 max-wide:bg-(--sheet-bg) max-wide:backdrop:bg-zinc-900/40"
+            aria-labelledby="meal-exception-title"
+            data-testid="meal-exception-panel"
+            (toggle)="placeException($event)"
+          >
+            @if (editingRow(); as row) {
+              <div class="flex items-center gap-2 pt-4 pr-3 pb-2 pl-5">
+                <h2 id="meal-exception-title" class="m-0 text-lg font-bold">
+                  {{ row.studentName }}
+                </h2>
+                <button
+                  type="button"
+                  class="ml-auto grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 wide:size-9"
+                  popovertarget="meal-exception"
+                  popovertargetaction="hide"
+                  aria-label="關閉"
+                >
+                  <i class="pi pi-times" aria-hidden="true"></i>
+                </button>
+              </div>
+              <div
+                class="grid gap-4 px-5 pt-2 pb-5 max-wide:pb-[calc(var(--sheet-foot-gap)+env(safe-area-inset-bottom,0px))]"
+              >
+                <label class="flex items-center gap-2 text-md text-zinc-700">
+                  單價
+                  <input
+                    #price
+                    type="text"
+                    inputmode="numeric"
+                    class="h-11 w-20 min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-2 text-right text-base tabular-nums text-zinc-900 disabled:bg-zinc-100 disabled:text-zinc-600 wide:h-9"
+                    data-testid="meal-price"
+                    [value]="row.unitPrice"
+                    [disabled]="!row.ordered"
+                    (change)="onPriceInput(row, price)"
+                    [attr.aria-label]="row.studentName + ' 的單價'"
+                  />
+                  元
+                </label>
+                <div class="grid gap-1">
+                  <label
+                    class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-md font-semibold has-[:disabled]:cursor-default has-[:disabled]:text-zinc-500 wide:min-h-9"
+                  >
+                    <input
+                      #chargeable
+                      type="checkbox"
+                      class="m-0 size-[18px] accent-zinc-900"
+                      data-testid="meal-chargeable"
+                      [checked]="row.chargeable"
+                      [disabled]="!row.ordered"
+                      (change)="updateRow(row.studentId, 'chargeable', chargeable.checked)"
+                      [attr.aria-label]="row.studentName + ' 收不收費'"
+                    />這份要收費
+                  </label>
+                  <p class="m-0 text-sm text-zinc-600" data-testid="meals-note">
+                    收不收費由你判斷：便當送到了才請假要不要收，系統不自動判斷。
+                  </p>
+                </div>
+                <label class="grid gap-1 text-md text-zinc-700">
+                  備註
+                  <input
+                    #memo
+                    type="text"
+                    maxlength="200"
+                    placeholder="如：素食"
+                    class="h-11 w-full min-w-0 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md text-zinc-900 wide:h-9"
+                    data-testid="meal-note"
+                    [value]="row.note"
+                    (input)="updateRow(row.studentId, 'note', memo.value)"
+                    [attr.aria-label]="row.studentName + ' 的備註'"
+                  />
+                </label>
+                <div class="flex justify-end">
+                  <button
+                    type="button"
+                    class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
+                    popovertarget="meal-exception"
+                    popovertargetaction="hide"
+                  >
+                    完成
+                  </button>
+                </div>
+              </div>
+            }
+          </div>
           <!-- 確認列：有改動或還有人沒處理才出現（A6）。送出的 payload 與舊版一字不差 -->
           @if (showSaveBar()) {
             <div
@@ -612,11 +713,10 @@
             >
               <!-- A6 `.savebar p`：句子是 p 自己的字、小字在裡面；按鈕照 `.btn--cta`（同成績登錄的儲存列） -->
               <p class="m-0 mr-auto text-base tabular-nums" data-testid="save-bar-lead">
-                {{ changed() > 0 ? '改了 ' + changed() + ' 位' : unhandled() + ' 位還沒勾' }}
-                <small class="meals__actions-count block text-sm text-[rgb(255_255_255/72%)]"
-                  >共 {{ rows().length }} 位 · 訂 {{ totals().ordered }} 份 · 要收費 NT$
-                  {{ totals().amount | number }}</small
-                >
+                {{ saveLead() }}
+                <small class="meals__actions-count block text-sm text-[rgb(255_255_255/72%)]">{{
+                  saveDetail()
+                }}</small>
               </p>
               <button
                 type="button"
@@ -636,7 +736,7 @@
 
         @if (!isRange() && overBatchLimit()) {
           <p class="m-0 rounded-md bg-warning-100 p-3 text-xs leading-relaxed text-warning-600">
-            這天的候選名單超過後端一次能寫入的 {{ MEAL_BATCH_MAX_ROWS }} 筆上限。 請回報 ——
+            這天的名單超過後端一次能寫入的 {{ MEAL_BATCH_MAX_ROWS }} 筆上限。 請回報 ——
             這裡刻意擋住而不是只送前面幾筆，否則後面的學生會沒有記錄而且沒有徵兆。
           </p>
         }

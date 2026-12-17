@@ -5,7 +5,7 @@ import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { Observable, Subject, catchError, filter, firstValueFrom, map, of, switchMap } from 'rxjs';
-import { addMonths, endOfMonth, format, parseISO } from 'date-fns';
+import { addDays, addMonths, endOfMonth, format, parseISO } from 'date-fns';
 
 import { ButtonModule } from 'primeng/button';
 import { TooltipModule } from 'primeng/tooltip';
@@ -31,6 +31,7 @@ import {
   type MonthDayRow,
   changedCount,
   chapterOrdered,
+  dayLabel,
   draftSnapshot,
   draftTotals,
   mealRangeCsv,
@@ -38,12 +39,12 @@ import {
   draftToBatchRows,
   mealChapters,
   mealDayChapters,
+  monthLabel,
   rosterToDraft,
   unhandledCount,
   weekdayLabel,
   type MealDraftRow,
 } from './meals.util';
-import type { StatusTone } from '@shared/components/status/status-dot/status-dot.component';
 import { SystemClockService } from '@core/system-clock.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
@@ -84,7 +85,7 @@ async function fetchAllPages<T>(
  * **「收不收費」是人工開關不是規則**（規則 3）：「便當已經送到了才請假」那種狀況
  * 是人工裁量 —— 這裡**沒有任何自動化的截止時間邏輯**，只有一個行政可以翻的開關。
  *
- * **兩種檢視，只有單日能編輯。** 單日模式回的是「課表候選 + 既有記錄」；區間模式
+ * **三個分頁，只有每日名單能編輯**（#3085：每日名單是落地頁，開在今天）。單日回的是「課表候選 + 既有記錄」；區間模式
  * 只回**實際存在的餐記錄**，`classNames` 是空的、`mealDefault` 是 false ——
  * 後端刻意的不對稱（要知道三個月前某天誰「應該」訂餐得把當天課表重推一次）。
  * 而且 `POST /batch` 吃的是**單一 date**，跨天的修改沒有對應的端點。
@@ -123,8 +124,9 @@ export class MealsComponent {
 
   protected readonly MEAL_BATCH_MAX_ROWS = MEAL_BATCH_MAX_ROWS;
 
-  /** 頁籤只有兩個；「當日名單」是從月總覽點某一天進去的畫面，頁籤停在月總覽 */
+  /** 三個分頁（#3085）：每日名單（預設、開在今天）／月總覽／區間查詢；月總覽點一列＝切到每日名單那天 */
   protected readonly modeOptions = [
+    { value: 'day' as const, label: '每日名單' },
     { value: 'month' as const, label: '月總覽' },
     { value: 'range' as const, label: '區間查詢' },
   ];
@@ -137,8 +139,8 @@ export class MealsComponent {
   protected readonly summary = signal<MealSummary | null>(null);
 
   /**
-   * 單日名單頂上的月摘要（開帳入口搬家 12-07）：名單日期那個月訂幾份、幾份要收費、合計、幾份已開進帳單，
-   * 帶去帳務頁開帳單。數字取區間 API 的 meta（整個月算的，不是當頁）；讀不到就不畫這行（提示，不擋勾選）
+   * 月總覽的月摘要（開帳入口搬家 12-07）：這個月訂幾份、幾份要收費、合計、幾份已開進帳單，帶去帳務頁開帳單。
+   * 數字取區間 API 的 meta（整個月算的，不是當頁）；讀不到就不畫這行。每日名單不畫（#3085：錢只在儲存列出現一次）
    */
   protected readonly monthSummary = signal<{
     month: string;
@@ -157,32 +159,27 @@ export class MealsComponent {
     if (date === this.clock.todayTaipei()) return '存今天的名單';
     return `存 ${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} 的名單`;
   });
-  protected readonly monthLabel = computed(() => {
-    const month = this.monthSummary()?.month;
-    return month ? `${Number(month.slice(5, 7))} 月` : '';
-  });
 
-  /**
-   * `month`（進頁預設）是當月總覽、一天一列；點某一列進 `day`（可編輯的當日名單）；`range` 唯讀 —— 見類別註解。
-   */
-  protected readonly mode = signal<'month' | 'day' | 'range'>('month');
+  /** `day`（進頁預設，開在今天）可編輯；`month` 一天一列；`range` 唯讀 —— 見類別註解 */
+  protected readonly mode = signal<'month' | 'day' | 'range'>('day');
   protected readonly isRange = computed(() => this.mode() === 'range');
   protected readonly isMonth = computed(() => this.mode() === 'month');
   protected readonly isDay = computed(() => this.mode() === 'day');
-  /** 頁籤高亮：當日名單屬於月總覽那一頭 */
-  protected readonly activeTab = computed(() => (this.mode() === 'range' ? 'range' : 'month'));
 
   // ── 月總覽 ─────────────────────────────────────────────────────────
   /** 總覽看的月份，`yyyy-MM` */
   protected readonly monthStr = signal(this.clock.todayTaipei().slice(0, 7));
-  protected readonly monthTitle = computed(() => `${Number(this.monthStr().slice(5, 7))} 月`);
-  /** 當日名單頂上「← 回 12 月總覽」的月份（名單那天所在的月） */
-  protected readonly dayMonthLabel = computed(() => `${Number(this.dateStr().slice(5, 7))} 月`);
+  protected readonly monthTitle = computed(() => monthLabel(this.monthStr()));
   protected readonly monthDays = signal<MonthDayRow[]>([]);
   protected readonly monthLoading = signal(true);
   protected readonly monthFailed = signal(false);
   private monthToken = 0;
   protected readonly today = computed(() => this.clock.todayTaipei());
+  /** 單日 chip 上的字：「今天 12/17（三）」；別天「12/16（二）」，不是今年帶年（#3085） */
+  protected readonly dayChipLabel = computed(() => {
+    const label = dayLabel(this.dateStr(), this.today());
+    return this.dateStr() === this.today() ? `今天 ${label}` : label;
+  });
   /** 這個月有餐記錄的日子：日曆對話框在格子上畫小點 */
   private readonly markedDates = computed(() =>
     this.monthDays()
@@ -227,9 +224,10 @@ export class MealsComponent {
 
   protected readonly totals = computed(() => draftTotals(this.rows()));
   /**
-   * 色面句（A6）。當日：「今天 N 份便當，／還有 M 位沒勾。」（不是今天就把「今天」換成 M/D）；
-   * 區間：「9/1–10/1／N 份便當，NT$ X。」月總覽：「12 月 N 份便當，／NT$ X。」數字取後端的 meta。還沒載到、失敗、空名單回 `null`，退回頁名。
-   * 「沒勾」＝這天還沒有記錄的人（`recordId === null`），跟「收不收費」的開關無關。
+   * 色面句（A6）。每日：「今天 N 位有課，／M 位訂便當，K 位還沒確認。」（K＝0「都確認了。」；不是今天就把「今天」換成
+   * M/D（週））；區間：「9/1–10/1／N 份便當，NT$ X。」月總覽：「2026 年 12 月 N 份便當，／NT$ X。」數字取後端的 meta。
+   * 還沒載到、失敗、空名單回 `null`，退回頁名。「還沒確認」＝這天還沒存過的人（`recordId === null`，#3085 D），
+   * 跟「收不收費」的開關無關；「訂便當」照二段式目前的選擇算（含建議）。
    */
   protected readonly headline = computed<{ first: string; second: string } | null>(() => {
     // 月總覽用月的數字（#2924 A6）：rows 是上一個畫面（當日／區間）留下的，不能拿來講這個月
@@ -251,16 +249,20 @@ export class MealsComponent {
         second: `${meta.total} 份便當，NT$ ${meta.totalAmount.toLocaleString('en-US')}。`,
       };
     }
-    const day = this.dateStr() === this.clock.todayTaipei() ? '今天' : monthDay(this.dateStr());
-    const unhandled = this.rows().filter((row) => row.recordId === null).length;
+    const day =
+      this.dateStr() === this.clock.todayTaipei() ? '今天' : dayLabel(this.dateStr(), this.today());
+    const withClass = this.rows().filter((row) => row.chapter !== '').length;
+    const unhandled = this.unhandled();
     return {
-      first: `${day} ${this.totals().ordered} 份便當，`,
-      second: unhandled > 0 ? `還有 ${unhandled} 位沒勾。` : '全部勾完了。',
+      first: `${day} ${withClass} 位有課，`,
+      second: `${this.totals().ordered} 位訂便當，${unhandled > 0 ? `${unhandled} 位還沒確認。` : '都確認了。'}`,
     };
   });
   protected readonly chapterOrdered = chapterOrdered;
   protected readonly weekdayLabel = weekdayLabel;
   protected readonly monthDay = monthDay;
+  protected readonly dayLabel = dayLabel;
+  protected readonly monthLabel = monthLabel;
   /** 當日依班分章；區間依日期分章（A6 `.chap`），章內的列各自寫在模板的兩個 @if 裡 */
   protected readonly classChapters = computed(() => mealChapters(this.rows()));
   protected readonly dayChapters = computed(() => mealDayChapters(this.rows()));
@@ -275,13 +277,25 @@ export class MealsComponent {
   protected readonly unhandled = computed(() => unhandledCount(this.rows()));
   protected readonly showSaveBar = computed(() => this.changed() > 0 || this.unhandled() > 0);
   protected readonly settledCount = computed(() => this.rows().filter((r) => r.settled).length);
-  /** 請假提示只對「今天」說（A6 `st.date === T`）：別天寫「今天有請假」說不通 */
+  /** 儲存列大字：還有沒存過的人就講「N 位還沒確認」，不然講改了幾位 */
+  protected readonly saveLead = computed(() =>
+    this.unhandled() > 0 ? `${this.unhandled()} 位還沒確認` : `改了 ${this.changed()} 位`,
+  );
+  /** 儲存列小字：錢只在這裡出現一次（#3085）。「今天 4 份、NT$ 300」；別天寫 M/D */
+  protected readonly saveDetail = computed(() => {
+    const day = this.dateStr() === this.today() ? '今天' : monthDay(this.dateStr());
+    const changed =
+      this.unhandled() > 0 && this.changed() > 0 ? `改了 ${this.changed()} 位 · ` : '';
+    return `${changed}${day} ${this.totals().ordered} 份、NT$ ${this.totals().amount.toLocaleString('en-US')}`;
+  });
+  /** 請假提示只對「今天」說（A6 `st.date === T`）：別天寫「今天請假」說不通 */
   protected readonly showLeaveHint = computed(
     () => !this.isRange() && this.dateStr() === this.clock.todayTaipei(),
   );
-  /** 說明框後半句的人數（ME1） */
-  protected readonly onLeaveCount = computed(() =>
-    this.showLeaveHint() ? this.rows().filter((r) => r.onLeave).length : 0,
+  /** 例外面板正在改的那一列（單價、收不收費、備註，#3085） */
+  private readonly editingId = signal<string | null>(null);
+  protected readonly editingRow = computed(
+    () => this.rows().find((row) => row.studentId === this.editingId()) ?? null,
   );
   /** 超過後端上限就擋在送出之前 —— 靜靜截斷會讓一部分學生沒有記錄 */
   protected readonly overBatchLimit = computed(
@@ -386,7 +400,6 @@ export class MealsComponent {
     } else {
       this.queriedRange.set(null);
       request = this.service.roster(this.dateString, campusId);
-      this.requestMonthSummary(this.dateString.slice(0, 7), campusId);
     }
 
     this.loadRequest$.next(request);
@@ -442,7 +455,7 @@ export class MealsComponent {
     this.load();
   }
 
-  /** 點某一天（總覽的列、或日曆對話框）→ 那天的勾選名單 */
+  /** 點某一天（總覽的列、日曆、單日 chip 的前後一天）→ 每日名單那天（分頁跟著切） */
   protected openDay(date: string): void {
     this.dateStr.set(date);
     this.monthStr.set(date.slice(0, 7));
@@ -450,10 +463,8 @@ export class MealsComponent {
     this.load();
   }
 
-  protected backToMonth(): void {
-    this.monthStr.set(this.dateStr().slice(0, 7));
-    this.mode.set('month');
-    this.load();
+  protected shiftDay(delta: -1 | 1): void {
+    this.openDay(format(addDays(parseISO(this.dateStr()), delta), 'yyyy-MM-dd'));
   }
 
   /** 日曆鈕：月曆對話框跳任一天，有餐記錄的日子畫小點 */
@@ -563,10 +574,10 @@ export class MealsComponent {
     }
   }
 
-  /** A6：桌機貼著匯出鈕右緣往下開；手機是底部面板（CSS 管）—— 同家長餐費頁 */
-  protected placeExport(event: Event, trigger: HTMLElement): void {
+  /** A6：桌機貼著觸發鈕右緣往下開；手機是底部面板（CSS 管）—— 同家長餐費頁。匯出與例外面板共用 */
+  protected placePopover(event: Event, trigger: HTMLElement | null): void {
     const popover = event.target as HTMLElement;
-    if ((event as ToggleEvent).newState !== 'open') return;
+    if ((event as ToggleEvent).newState !== 'open' || !trigger) return;
     if (matchMedia('(max-width: 860px)').matches) {
       popover.removeAttribute('style');
       return;
@@ -579,8 +590,19 @@ export class MealsComponent {
     });
   }
 
-  protected switchMode(mode: 'month' | 'range'): void {
-    // 當日名單算月總覽那一頭：在當日名單按「月總覽」＝回總覽
+  /** 點列尾那格：記下是哪一列、從那格旁邊開例外面板 */
+  private exceptionTrigger: HTMLElement | null = null;
+  protected openException(row: MealDraftRow, trigger: HTMLElement, popover: HTMLElement): void {
+    this.editingId.set(row.studentId);
+    this.exceptionTrigger = trigger;
+    popover.showPopover();
+  }
+
+  protected placeException(event: Event): void {
+    this.placePopover(event, this.exceptionTrigger);
+  }
+
+  protected switchMode(mode: 'day' | 'month' | 'range'): void {
     if (this.mode() === mode) return;
     this.mode.set(mode);
     this.currentPage.set(1);
@@ -623,9 +645,29 @@ export class MealsComponent {
     );
   }
 
-  /** 全部勾／全部不勾。已結算的不動 —— 它們鎖住了 */
+  /**
+   * 二段式一段的樣子：沒選＝白底；選了但還沒確認（沒存過、也還沒按）＝建議樣式（淡灰底、灰字，不用橘——
+   * 一頁大半是建議，橘框會像整頁都在警告，計畫席 12-17）；
+   * 確認了＝實心（訂黑底、不訂灰底）
+   */
+  protected segClass(row: MealDraftRow, value: boolean): string {
+    if (row.ordered !== value) return 'bg-white text-zinc-600 hover:bg-zinc-50';
+    if (!row.confirmed) return 'bg-zinc-100 text-zinc-600';
+    return value ? 'bg-zinc-900 text-white' : 'bg-zinc-200 text-zinc-900';
+  }
+
+  /** 按二段式的一段：選那個值，並且從建議樣式變實心（確認了）。按跟建議一樣的那段也算確認 */
+  protected setOrdered(studentId: string, ordered: boolean): void {
+    this.rows.update((list) =>
+      list.map((row) => (row.studentId === studentId ? { ...row, ordered, confirmed: true } : row)),
+    );
+  }
+
+  /** 全部訂／全部不訂（＝每列都按了那段）。已結算的不動 —— 它們鎖住了 */
   protected setAllOrdered(ordered: boolean): void {
-    this.rows.update((list) => list.map((row) => (row.settled ? row : { ...row, ordered })));
+    this.rows.update((list) =>
+      list.map((row) => (row.settled ? row : { ...row, ordered, confirmed: true })),
+    );
   }
 
   protected save(): void {
@@ -635,7 +677,7 @@ export class MealsComponent {
       this.messageService.add({
         severity: 'warn',
         summary: '沒有可以寫入的列',
-        detail: '這天的名單全部已開帳單，或候選名單是空的',
+        detail: '這天的名單全部已開帳單，或名單是空的',
       });
       return;
     }
@@ -691,19 +733,5 @@ export class MealsComponent {
         this.saving.set(false);
       },
     });
-  }
-
-  /**
-   * 「未處理」= 這天還沒有人決定要不要收費（`recordId === null`）。
-   *
-   * **有時間維度**：那天還沒過就只是還沒輪到（pending），過完了還沒處理才是名單漏了
-   * （overdue）。時點是**那一天結束**。
-   *
-   * ⚠️ **這跟「收不收費」的開關是兩件事，不要混。** `meal-rules` 規則 3 明文
-   * 「不要自動化 N 點截止邏輯 —— 那是人工裁量」，所以那顆開關**永遠不能有 overdue**。
-   * 這裡判斷的是「行政有沒有處理過這一列」，不是「這一餐該不該收錢」。
-   */
-  protected unhandledTone(): StatusTone {
-    return this.dateString < this.clock.todayTaipei() ? 'overdue' : 'pending';
   }
 }

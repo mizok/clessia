@@ -30,6 +30,12 @@ export interface MealDraftRow {
   settled: boolean;
   /** 這天有請假（ME1）：只是提示。後端回 `null`（不知道）當作沒有，不畫提示 */
   onLeave: boolean;
+  /**
+   * 二段式「訂｜不訂」是實心（確認了）還是建議樣式（#3085 D，計畫席 12-17）。
+   * 存過的列一律實心；沒存過的照 `mealDefault` 預帶，按一下才實心。**不進 payload、不算改動**
+   * ——「還沒確認」的人數照舊看 `recordId`（存過沒），這只管畫法。
+   */
+  confirmed: boolean;
 }
 
 /**
@@ -53,6 +59,7 @@ export function rosterToDraft(rows: MealRosterRow[], defaultUnitPrice: number): 
     recordId: row.recordId,
     settled: row.settled,
     onLeave: row.onLeave === true,
+    confirmed: row.recordId !== null,
   }));
 }
 
@@ -119,6 +126,17 @@ export function monthDay(day: string): string {
   return `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
 }
 
+/** 單日的叫法：`M/D（週）`，不是今年就帶年 `YYYY/M/D（週）`（#3085，擁有者 12-17「月份要標上年份」） */
+export function dayLabel(day: string, today: string): string {
+  const year = day.slice(0, 4) === today.slice(0, 4) ? '' : `${day.slice(0, 4)}/`;
+  return `${year}${monthDay(day)}（${weekdayLabel(day)}）`;
+}
+
+/** `yyyy-MM` → `YYYY 年 M 月`（月份一律帶年，#3085） */
+export function monthLabel(month: string): string {
+  return `${month.slice(0, 4)} 年 ${Number(month.slice(5, 7))} 月`;
+}
+
 /** 可編輯的四個欄位壓成一個字串 —— 跟載入當下的快照比，就知道這列有沒有被改過 */
 function draftKey(row: MealDraftRow): string {
   return `${row.ordered}|${row.chargeable}|${row.unitPrice}|${row.note}`;
@@ -137,7 +155,7 @@ export function changedCount(rows: MealDraftRow[], baseline: ReadonlyMap<string,
   return rows.filter((row) => !row.settled && baseline.get(row.studentId) !== draftKey(row)).length;
 }
 
-/** 還沒人處理過的（`recordId === null`）且沒被鎖住的列數 —— 「N 位還沒處理」 */
+/** 還沒存過的（`recordId === null`）且沒被鎖住的列數 —— 「N 位還沒確認」 */
 export function unhandledCount(rows: MealDraftRow[]): number {
   return rows.filter((row) => !row.settled && row.recordId === null).length;
 }
@@ -215,7 +233,7 @@ export interface MonthDayRow {
   recorded: number;
   /** 其中已開進帳單的筆數 */
   settled: number;
-  /** 還沒勾＝這天一筆記錄都沒有；已開帳單＝記錄全部已結算；其餘是已存 */
+  /** 還沒處理＝這天一筆記錄都沒有；已開帳單＝記錄全部已結算；其餘是「N 份」 */
   state: 'unhandled' | 'saved' | 'billed';
 }
 
@@ -223,8 +241,8 @@ export interface MonthDayRow {
  * 一整個月的餐記錄 → 一天一列。**有課的日子才列**：`sessionDates` 是這個月有課的日期（課表那支），
  * 再併上有餐記錄的日子（沒課但記過餐的日子不能憑空消失）。依日期由早到晚。
  *
- * 「還沒勾」＝這天沒有任何記錄。沒有精確的候選數可比（課表回的是每堂在籍人數，同一學生兩堂會重複），
- * 所以不判「部分沒勾」—— 進那天的名單才看得到誰沒勾。
+ * 「還沒處理」＝這天沒有任何記錄。沒有精確的有課人數可比（課表回的是每堂在籍人數，同一學生兩堂會重複），
+ * 所以不判「部分沒處理」—— 進那天的名單才看得到誰還沒確認。
  */
 export function aggregateMonth(
   records: readonly MealRosterRow[],

@@ -3,6 +3,7 @@ import {
   changedCount,
   mealRangeCsv,
   chapterOrdered,
+  dayLabel,
   draftSnapshot,
   mealDayChapters,
   unhandledCount,
@@ -11,6 +12,7 @@ import {
   draftTotals,
   mealChapters,
   monthDay,
+  monthLabel,
   rosterToDraft,
 } from './meals.util';
 import type { MealRosterRow } from '@core/meals.service';
@@ -470,7 +472,7 @@ describe('aggregateMonth', () => {
     ]);
   });
 
-  it('有課但沒記錄的日子＝還沒勾；沒課但有記錄的日子也列；依日期排序', () => {
+  it('有課但沒記錄的日子＝還沒處理；沒課但有記錄的日子也列；依日期排序', () => {
     const rows = aggregateMonth([rec({ mealDate: '2026-12-09' })], ['2026-12-05', '2026-12-01']);
     expect(rows.map((r) => [r.date, r.state])).toEqual([
       ['2026-12-01', 'unhandled'],
@@ -491,5 +493,34 @@ describe('aggregateMonth', () => {
 
   it('單價 0 是合法的免費餐，小計照加', () => {
     expect(aggregateMonth([rec({ unitPrice: 0 })], [])[0]!.amount).toBe(0);
+  });
+});
+
+describe('dayLabel／monthLabel —— 月份一律帶年（#3085）', () => {
+  it('今年的日子不帶年；別年的帶「YYYY/」；月份寫「YYYY 年 M 月」', () => {
+    expect(dayLabel('2026-12-17', '2026-12-17')).toBe('12/17（四）');
+    expect(dayLabel('2025-12-31', '2026-01-01')).toBe('2025/12/31（三）');
+    expect(dayLabel('2027-01-01', '2026-12-31')).toBe('2027/1/1（五）');
+    expect(monthLabel('2026-12')).toBe('2026 年 12 月');
+    expect(monthLabel('2027-01')).toBe('2027 年 1 月');
+  });
+});
+
+describe('rosterToDraft —— 二段式的確認狀態（#3085 D）', () => {
+  it('存過的列是確認了（實心）；沒存過的照平常預帶、還沒確認（建議樣式）', () => {
+    const [saved, fresh] = rosterToDraft(
+      [row({ recordId: 'r1', ordered: false }), row({ studentId: 's2', mealDefault: true })],
+      60,
+    );
+    expect(saved).toMatchObject({ confirmed: true, ordered: false });
+    expect(fresh).toMatchObject({ confirmed: false, ordered: true });
+  });
+
+  it('確認狀態不進 payload、也不算改動', () => {
+    const draft = rosterToDraft([row({ mealDefault: true })], 60);
+    const snap = draftSnapshot(draft);
+    const touched = draft.map((r) => ({ ...r, confirmed: true }));
+    expect(changedCount(touched, snap)).toBe(0);
+    expect(draftToBatchRows(touched)[0]).not.toHaveProperty('confirmed');
   });
 });
