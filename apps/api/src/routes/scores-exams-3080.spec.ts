@@ -210,6 +210,7 @@ describe('GET /api/scores/exams（#3080 考試視角）', () => {
       grades: [],
       subjectNames: ['數學'],
       totalScore: 100,
+      passScore: 70, // 前端紅字照它，與 failCount 同口徑
       recordedCount: 4, // 缺考也算已登
       expectedCount: 5, // s1–s4、s7；作廢的 s8 不算
       avgScore: 76.3, // (69+70+90)/3，缺考不進
@@ -238,6 +239,7 @@ describe('GET /api/scores/exams（#3080 考試視角）', () => {
       grades: ['J2', 'J3'],
       subjectNames: ['國文', '數學'],
       totalScore: null,
+      passScore: null, // 段考照 60 分
       recordedCount: 3,
       expectedCount: 4,
       avgScore: 66.3, // (55+80+90+40)/4

@@ -53,6 +53,8 @@ export interface ExamAggregateRow {
   subjectNames: string[];
   /** 校內考的滿分；段考 null */
   totalScore: number | null;
+  /** 校內考的及格線（沒設 null，照 60%）；段考 null（照 60 分）。前端紅字與 `failCount` 同口徑（#3080 審） */
+  passScore: number | null;
   recordedCount: number;
   expectedCount: number;
   avgScore: number | null;
@@ -113,6 +115,7 @@ export function buildExamAggregates(input: {
       grades: [],
       subjectNames: exam.subjectName ? [exam.subjectName] : [],
       totalScore: exam.totalScore,
+      passScore: exam.passScore,
       recordedCount: recorded,
       expectedCount: Math.max(input.academyExpected.get(exam.id) ?? 0, recorded),
       ...stats(percents),
@@ -140,6 +143,7 @@ export function buildExamAggregates(input: {
       grades,
       subjectNames: [...new Set(scores.flatMap((s) => (s.subjectName ? [s.subjectName] : [])))],
       totalScore: null,
+      passScore: null,
       recordedCount: recorded,
       expectedCount: Math.max(input.schoolExpected.get(exam.id) ?? 0, recorded),
       ...stats(scored.map((s) => Number(s.score))),

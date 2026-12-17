@@ -143,7 +143,7 @@
               <span class="text-right wide:text-left" data-testid="exam-avg">
                 <b
                   class="text-lg font-bold tabular-nums"
-                  [class.text-error-700]="isLow(row.avgScore)"
+                  [class.text-error-700]="isLow(row.avgScore, row)"
                   >{{ round(row.avgScore) }}</b
                 >
                 <small class="block text-xs text-zinc-500 wide:hidden">
@@ -156,7 +156,7 @@
               <span class="hidden text-md tabular-nums wide:block">{{ round(row.maxScore) }}</span>
               <span
                 class="hidden text-md tabular-nums wide:block"
-                [class.text-error-700]="isLow(row.minScore)"
+                [class.text-error-700]="isLow(row.minScore, row)"
                 >{{ round(row.minScore) }}</span
               >
               <span
@@ -259,10 +259,14 @@
                               >
                               <span
                                 class="text-md font-semibold tabular-nums"
-                                [class.text-error-700]="isLow(s.percent)"
+                                [class.text-error-700]="s.failing"
                                 [class.text-zinc-500]="s.absent"
                                 >{{ s.absent ? '缺考' : (s.score ?? '—') }}</span
                               >
+                              @if (s.failing) {
+                                <!-- 紅字不只靠顏色：讀屏念「不及格」（照該場及格線，同列上的不及格人數） -->
+                                <span class="sr-only">不及格</span>
+                              }
                             </li>
                           }
                         </ol>

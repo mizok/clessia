@@ -242,9 +242,14 @@ export class SchoolExamsService {
     return this.http.patch<{ success: boolean }>(`${this.base}/${id}/reopen`, {});
   }
 
-  getScores(examId: string, studentId?: string): Observable<{ data: SchoolScore[] }> {
+  getScores(
+    examId: string,
+    studentId?: string,
+    campusId?: string,
+  ): Observable<{ data: SchoolScore[] }> {
     const params: Record<string, string> = {};
     if (studentId) params['studentId'] = studentId;
+    if (campusId) params['campusId'] = campusId;
     return this.http.get<{ data: SchoolScore[] }>(`${this.base}/${examId}/scores`, { params });
   }
 

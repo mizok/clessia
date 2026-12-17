@@ -18,6 +18,7 @@ import { InputIconModule } from 'primeng/inputicon';
 import { InputTextModule } from 'primeng/inputtext';
 import { EMPTY, Subject, catchError, debounceTime, forkJoin, map, of, skip, switchMap } from 'rxjs';
 
+import { AcademyExamsService } from '@core/academy-exams.service';
 import { CampusContextService } from '@core/campus-context.service';
 import {
   SchoolExamsService,
@@ -50,7 +51,7 @@ import {
 type PeriodFilter = 'current' | 'previous' | 'custom';
 type KindFilter = 'academy' | 'school' | null;
 
-/** 100 分制低於這個算不及格（口徑同 #3063） */
+/** 沒設及格線時：100 分制低於這個算不及格（口徑同 #3063、API 的 isFailingScore） */
 const PASS_PERCENT = 60;
 /** API 一頁幾場（同 `/scores/students`） */
 const PAGE_SIZE = 20;
@@ -58,12 +59,13 @@ const PAGE_SIZE = 20;
 /** 分佈五格（#3080）：<60、60–69、70–79、80–89、90+ */
 const BUCKET_LABELS = ['<60', '60–69', '70–79', '80–89', '90+'] as const;
 
-/** 展開裡的一位學生；`percent` 是換成 100 分制的分數（排序、紅字、分佈都用它） */
+/** 展開裡的一位學生；`percent` 是換成 100 分制的分數（排序、分佈用它）；`failing` 照該場及格線（紅字用它） */
 interface DetailStudent {
   readonly studentId: string;
   readonly name: string;
   readonly score: number | null;
   readonly percent: number | null;
+  readonly failing: boolean;
   readonly absent: boolean;
 }
 
@@ -109,6 +111,7 @@ interface ExamDetail {
 })
 export class ExamViewComponent implements OnInit {
   private readonly scoresService = inject(ScoresService);
+  private readonly academyExamsService = inject(AcademyExamsService);
   private readonly schoolExamsService = inject(SchoolExamsService);
   private readonly subjectsService = inject(SubjectsService);
   private readonly systemClock = inject(SystemClockService);
@@ -339,9 +342,7 @@ export class ExamViewComponent implements OnInit {
           const key = this.key(row);
           this.detail.set({ key, loading: true, failed: false, subjects: [] });
           const subjects$ =
-            row.kind === 'academy' && row.classId
-              ? this.academySubjects(row, row.classId)
-              : this.schoolSubjects(row);
+            row.kind === 'academy' ? this.academySubjects(row) : this.schoolSubjects(row);
           return subjects$.pipe(
             map((subjects) => ({ key, loading: false, failed: false, subjects })),
             catchError(() => of({ key, loading: false, failed: true, subjects: [] })),
@@ -357,17 +358,20 @@ export class ExamViewComponent implements OnInit {
       });
   }
 
-  private academySubjects(row: ExamAggregateRow, classId: string) {
-    return this.scoresService.getClassExamStats(classId, row.examId).pipe(
+  /** 整場名單（開給幾班就列幾班，與列上的已登同一個母體；#3080 審） */
+  private academySubjects(row: ExamAggregateRow) {
+    return this.academyExamsService.getScores(row.examId).pipe(
       map(({ data }) => {
         const total = row.totalScore ?? 100;
-        const students = data.scores
-          .filter((s) => s.status !== 'pending')
+        const students = data
+          // 名單含考試日在籍但還沒登的（scored＋null），展開只列登過的
+          .filter((s) => !(s.status === 'scored' && s.score === null))
           .map((s) => ({
             studentId: s.studentId,
             name: s.studentName,
             score: s.score,
             percent: s.score === null ? null : (s.score / total) * 100,
+            failing: s.status === 'scored' && s.score !== null && this.failingRaw(row, s.score),
             absent: s.status === 'absent',
           }));
         return [
@@ -386,7 +390,7 @@ export class ExamViewComponent implements OnInit {
     const campusId = this.campusId() || undefined;
     return forkJoin([
       this.schoolExamsService.get(row.examId, { campusId }),
-      this.schoolExamsService.getScores(row.examId),
+      this.schoolExamsService.getScores(row.examId, undefined, campusId),
     ]).pipe(
       map(([{ data: exam }, { data: scores }]) =>
         exam.summary.bySubject.map((sub: SchoolSubjectSummary) => ({
@@ -400,6 +404,7 @@ export class ExamViewComponent implements OnInit {
                 name: s.studentName,
                 score: s.score,
                 percent: s.score,
+                failing: s.status === 'scored' && s.score !== null && s.score < PASS_PERCENT,
                 absent: s.status === 'absent',
               })),
           ),
@@ -424,8 +429,19 @@ export class ExamViewComponent implements OnInit {
     return { counts, max: Math.max(1, ...counts) };
   }
 
-  protected isLow(percent: number | null): boolean {
-    return percent !== null && percent < PASS_PERCENT;
+  /** 100 分制的數字（列上的平均、最低）是否低於這場的及格線 */
+  protected isLow(percent: number | null, row?: ExamAggregateRow): boolean {
+    return percent !== null && percent < (row ? this.passPercent(row) : PASS_PERCENT);
+  }
+
+  /** 及格線換成 100 分制：校內考有設就照它，沒設 60%；段考 60 分（同 API 的 isFailingScore） */
+  private passPercent(row: ExamAggregateRow): number {
+    return row.passScore === null ? PASS_PERCENT : (row.passScore / (row.totalScore ?? 100)) * 100;
+  }
+
+  /** 原始分數是否不及格（同 API：score < passScore，沒設照滿分 60%） */
+  private failingRaw(row: ExamAggregateRow, score: number): boolean {
+    return row.passScore === null ? score < (row.totalScore ?? 100) * 0.6 : score < row.passScore;
   }
 
   protected round(n: number | null): string {
