@@ -124,18 +124,29 @@
       } @empty {
         <!-- 目錄還沒到或讀不到：不說「沒有」（未知不是 0） -->
         @if (classes() !== null) {
-          <p class="m-0 text-md text-zinc-600">
-            目前沒有適合的可加選課程。
-            @if (!filtered()) {
-              有新開的班會出現在這裡，也可以到
-              <a
-                routerLink="/parent/trial"
-                class="inline-flex min-h-11 items-center text-zinc-900 underline"
-                >試聽申請</a
-              >
-              請補習班推薦。
-            }
-          </p>
+          <!-- 插圖（#3074）：句子裡有連結，不換成 app-empty-state，圖放在段落上方、整段置中；外層清單是 grid，包一層橫跨整列 -->
+          <div class="col-span-full py-6">
+            <img
+              class="mx-auto mb-4 block size-18 wide:size-24"
+              src="/illustrations/empty/parent-no-class-256.png"
+              srcset="/illustrations/empty/parent-no-class-512.png 2x"
+              alt=""
+              decoding="async"
+              data-testid="empty-state-illustration"
+            />
+            <p class="m-0 mx-auto max-w-[56ch] text-center text-md text-zinc-600">
+              目前沒有適合的可加選課程。
+              @if (!filtered()) {
+                有新開的班會出現在這裡，也可以到
+                <a
+                  routerLink="/parent/trial"
+                  class="inline-flex min-h-11 items-center text-zinc-900 underline"
+                  >試聽申請</a
+                >
+                請補習班推薦。
+              }
+            </p>
+          </div>
         }
       }
     </div>

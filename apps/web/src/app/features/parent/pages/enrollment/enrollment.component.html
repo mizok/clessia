@@ -184,13 +184,14 @@
                     </label>
                   }
                 } @empty {
-                  <p class="m-0 text-md text-zinc-600">
-                    @if (q().trim()) {
-                      沒有符合「{{ q().trim() }}」的開課班。
-                    } @else {
-                      目前沒有開放報名的開課班。
-                    }
-                  </p>
+                  <app-empty-state
+                    [illustration]="q().trim() ? 'no-results' : 'no-classes'"
+                    [title]="
+                      q().trim()
+                        ? '沒有符合「' + q().trim() + '」的開課班。'
+                        : '目前沒有開放報名的開課班。'
+                    "
+                  />
                 }
               }
             </div>

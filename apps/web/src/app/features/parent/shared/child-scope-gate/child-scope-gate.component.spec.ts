@@ -62,6 +62,11 @@ describe('ChildScopeGateComponent（#749）', () => {
     await render();
 
     expect(text()).toContain('還沒有綁定任何學生');
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-students-256.png');
     // **頁面內容不能出現** —— 它講的是不成立的事
     expect(body()).toBeNull();
     expect(text()).not.toContain('今日無課');

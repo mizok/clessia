@@ -36,6 +36,7 @@ import {
 import { dateRange, effectiveFromSuffix, mergeSlots } from '@shared/utils/schedule-effective.util';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 /**
  * 家長端試聽申請（#1727 ④，A6 p-trial，設計稿 kb/wiki/specs/parent/applications.md）。
@@ -80,6 +81,7 @@ const live = (r: ParentTrialRequest): TrialSessionView[] => r.sessions.filter((x
   selector: 'app-trial',
   standalone: true,
   imports: [
+    EmptyStateComponent,
     BackdropCloseDirective,
     DialogFrameComponent,
     PageOpenComponent,
