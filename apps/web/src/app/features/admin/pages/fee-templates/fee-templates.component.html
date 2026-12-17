@@ -11,6 +11,16 @@
       {{ templates().length }} 種價目，<br />{{ activeCount() }} 種開放報名。
     }
   </ng-container>
+  <!-- 三種繳費制的說明不固定放頁上（擁有者 12-17，#3075）：色面下一顆文字鈕開對話框；手機同一顆，不收進 ⋯ -->
+  <button
+    type="button"
+    class="mt-1 inline-flex min-h-11 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-[inherit] text-base font-semibold text-band-ink"
+    data-testid="billing-guide-open"
+    (click)="guideDialogOpen.set(true)"
+  >
+    <i class="pi pi-question-circle" aria-hidden="true"></i
+    ><span class="underline underline-offset-[3px]">三種繳費制怎麼開帳</span>
+  </button>
 </app-page-open>
 
 <div class="bg-zinc-100">
@@ -62,78 +72,6 @@
 </div>
 
 <div class="page-wrap flex flex-col gap-8 pt-6 pb-28 wide:pt-8 wide:pb-32">
-  <!--
-    三種繳費制的固定說明（易用性第 2 線②，擁有者 12-10；#3064 改三張卡＋時間軸）：每制一句規則＋同一位學生的時間軸與張數。
-    原生 details：鍵盤、讀屏都免費；收合狀態記在這台瀏覽器（GUIDE_KEY）
-  -->
-  <details
-    class="rounded-md border border-solid border-zinc-200 bg-zinc-50 px-4 py-3 wide:px-6"
-    data-testid="billing-guide"
-    [open]="guideOpen()"
-    (toggle)="onGuideToggle($event)"
-  >
-    <summary class="min-h-11 cursor-pointer content-center text-base font-semibold text-zinc-900">
-      三種繳費制，帳單各怎麼開
-      <span class="font-normal text-zinc-600" data-testid="billing-guide-example"
-        >· 例：小明 9/15 報名，讀到 1 月底</span
-      >
-    </summary>
-    <!-- #3064：三張並排的卡（手機直排），同一個例子各一條時間軸。
-         橘方塊＝開一張帳單、半色＝折算那張、淡橘帶＝一張帳單涵蓋的範圍、灰軸線。時間軸是示意，讀屏讀卡底那句例子 -->
-    <ul class="m-0 mt-2 mb-1 grid list-none grid-cols-1 gap-3 p-0 wide:grid-cols-3">
-      @for (card of billingGuide; track card.key) {
-        <li
-          class="row-span-4 grid min-w-0 grid-rows-subgrid gap-y-0 rounded-sm border border-solid border-zinc-200 bg-white px-4 py-3.5"
-          data-part="guide-card"
-        >
-          <h3 class="m-0 flex items-center gap-2 text-base font-bold text-zinc-900">
-            <span
-              class="grid size-[22px] place-items-center bg-zinc-900 text-xs text-white"
-              aria-hidden="true"
-              >{{ card.glyph }}</span
-            ><span data-part="guide-title">{{ card.title }}</span>
-          </h3>
-          <p class="m-0 mt-1 text-md text-zinc-700" data-part="guide-rule">{{ card.rule }}</p>
-          <!-- 卡是 subgrid 四列（標題／規則／時間軸／例子）：規則句、例子句長短不同，時間軸與「共 N 張」仍三張對齊同一條線 -->
-          <div class="pt-3" aria-hidden="true">
-            <div class="relative mb-2 h-10">
-              <span class="absolute inset-x-0 top-[18px] h-px bg-zinc-300"></span>
-              @if (card.span; as span) {
-                <span
-                  class="absolute top-4 h-[5px] border border-solid border-accent-vivid bg-accent-50"
-                  [style.left.%]="span.from"
-                  [style.width.%]="span.to - span.from"
-                ></span>
-              }
-              @for (bill of card.bills; track bill.at) {
-                <span
-                  class="absolute top-[11px] size-3.5 -translate-x-1/2 border-2 border-solid border-white outline outline-1 outline-accent-vivid"
-                  [class.bg-accent-vivid]="!bill.half"
-                  [class.bg-[linear-gradient(90deg,#fff_50%,var(--accent-vivid)_50%)]]="bill.half"
-                  [style.left.%]="bill.at"
-                ></span>
-              }
-              @for (label of card.labels; track label.at) {
-                <span
-                  class="absolute top-6 -translate-x-1/2 text-xs whitespace-nowrap text-zinc-600 tabular-nums"
-                  [style.left.%]="label.at"
-                  >{{ label.text }}</span
-                >
-              }
-            </div>
-          </div>
-          <p
-            class="m-0 border-0 border-t border-dashed border-zinc-200 pt-2 text-md text-zinc-700"
-            data-part="guide-example"
-          >
-            <b class="font-semibold text-zinc-900">{{ card.total }}</b
-            >：{{ card.example }}
-          </p>
-        </li>
-      }
-    </ul>
-  </details>
-
   <!-- 價目表｜收費期間 兩個分頁（易用性第 2 線②）：?tab=periods 直連；兩區都留在 DOM（[hidden]），切換不重抓 -->
   <p-tabs #tabs [value]="activeTab()" (valueChange)="selectTab($event)">
     <p-tablist>
@@ -456,6 +394,7 @@
       太危險 → radio 列出模板＋每個的預覽，按「建立這 N 個期間」才送出（R5）。手機自動是貼底抽屜（#1776）
     -->
     <p-dialog
+      appendTo="body"
       [visible]="periodTemplateDialogOpen()"
       (visibleChange)="setPeriodTemplateDialog($event)"
       [modal]="true"
@@ -551,4 +490,94 @@
       }
     </p-dialog>
   </section>
+
+  <!-- 三種繳費制說明（#3064 三張卡＋時間軸；#3075 搬進對話框）：只有「關閉」，Esc／點外面關 -->
+  <p-dialog
+    appendTo="body"
+    [visible]="guideDialogOpen()"
+    (visibleChange)="guideDialogOpen.set($event)"
+    [modal]="true"
+    [dismissableMask]="true"
+    [draggable]="false"
+    [resizable]="false"
+    [blockScroll]="true"
+    [showHeader]="false"
+    [style]="{ width: 'var(--dlg-w-lg)' }"
+  >
+    @if (guideDialogOpen()) {
+      <app-dialog-frame title="三種繳費制，帳單各怎麼開" (closed)="guideDialogOpen.set(false)">
+        <div data-testid="billing-guide">
+          <!-- 彈窗不放副標（R5，#2396）：例子寫在內容第一行 -->
+          <p class="m-0 text-md text-zinc-600" data-testid="billing-guide-example">
+            例：小明 9/15 報名，讀到 1 月底
+          </p>
+          <!-- #3064：三張並排的卡（手機直排），同一個例子各一條時間軸。
+               橘方塊＝開一張帳單、半色＝折算那張、淡橘帶＝一張帳單涵蓋的範圍、灰軸線。時間軸是示意，讀屏讀卡底那句例子 -->
+          <ul class="m-0 mt-2 mb-1 grid list-none grid-cols-1 gap-3 p-0 wide:grid-cols-3">
+            @for (card of billingGuide; track card.key) {
+              <li
+                class="row-span-4 grid min-w-0 grid-rows-subgrid gap-y-0 rounded-sm border border-solid border-zinc-200 bg-white px-4 py-3.5"
+                data-part="guide-card"
+              >
+                <h3 class="m-0 flex items-center gap-2 text-base font-bold text-zinc-900">
+                  <span
+                    class="grid size-[22px] place-items-center bg-zinc-900 text-xs text-white"
+                    aria-hidden="true"
+                    >{{ card.glyph }}</span
+                  ><span data-part="guide-title">{{ card.title }}</span>
+                </h3>
+                <p class="m-0 mt-1 text-md text-zinc-700" data-part="guide-rule">{{ card.rule }}</p>
+                <!-- 卡是 subgrid 四列（標題／規則／時間軸／例子）：規則句、例子句長短不同，時間軸與「共 N 張」仍三張對齊同一條線 -->
+                <div class="pt-3" aria-hidden="true">
+                  <div class="relative mb-2 h-10">
+                    <span class="absolute inset-x-0 top-[18px] h-px bg-zinc-300"></span>
+                    @if (card.span; as span) {
+                      <span
+                        class="absolute top-4 h-[5px] border border-solid border-accent-vivid bg-accent-50"
+                        [style.left.%]="span.from"
+                        [style.width.%]="span.to - span.from"
+                      ></span>
+                    }
+                    @for (bill of card.bills; track bill.at) {
+                      <span
+                        class="absolute top-[11px] size-3.5 -translate-x-1/2 border-2 border-solid border-white outline outline-1 outline-accent-vivid"
+                        [class.bg-accent-vivid]="!bill.half"
+                        [class.bg-[linear-gradient(90deg,#fff_50%,var(--accent-vivid)_50%)]]="
+                          bill.half
+                        "
+                        [style.left.%]="bill.at"
+                      ></span>
+                    }
+                    @for (label of card.labels; track label.at) {
+                      <span
+                        class="absolute top-6 -translate-x-1/2 text-xs whitespace-nowrap text-zinc-600 tabular-nums"
+                        [style.left.%]="label.at"
+                        >{{ label.text }}</span
+                      >
+                    }
+                  </div>
+                </div>
+                <p
+                  class="m-0 border-0 border-t border-dashed border-zinc-200 pt-2 text-md text-zinc-700"
+                  data-part="guide-example"
+                >
+                  <b class="font-semibold text-zinc-900">{{ card.total }}</b
+                  >：{{ card.example }}
+                </p>
+              </li>
+            }
+          </ul>
+        </div>
+        <ng-container dialogFoot>
+          <button
+            type="button"
+            class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 wide:min-h-9"
+            (click)="guideDialogOpen.set(false)"
+          >
+            關閉
+          </button>
+        </ng-container>
+      </app-dialog-frame>
+    }
+  </p-dialog>
 </div>
