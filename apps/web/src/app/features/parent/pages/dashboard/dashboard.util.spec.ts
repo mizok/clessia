@@ -13,6 +13,7 @@ import {
   canAskLeave,
   dayLabel,
   examRows,
+  feeUnit,
   latestLogs,
   leaveQuery,
   lessonCount,
@@ -650,5 +651,14 @@ describe('dashboard.util', () => {
       expect(recommendations([cls({ matchesGrade: false })])).toEqual([]);
       expect(slotsLabel(cls({}))).toBe('週三 18:00–20:00');
     });
+  });
+});
+
+// #2945：家長端三頁（首頁推薦、報名申請、加選）共用的費用單位；堂數包寫幾堂，同公開頁
+describe('feeUnit', () => {
+  it('月繳「月」、期繳「期」、堂數包「12 堂」', () => {
+    expect(feeUnit({ billingMode: 'monthly', sessionCount: null })).toBe('月');
+    expect(feeUnit({ billingMode: 'period', sessionCount: null })).toBe('期');
+    expect(feeUnit({ billingMode: 'session_pack', sessionCount: 12 })).toBe('12 堂');
   });
 });
