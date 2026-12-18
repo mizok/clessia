@@ -237,6 +237,97 @@ describe('FilterBarComponent（#3062）', () => {
       ]);
     });
   });
+
+  // #3082 計畫席 12-18：多選欄（出勤分頁的結果／班級、成績總覽班級視角的年級）
+  describe('多選欄（kind: multi）', () => {
+    const GRADES: FilterBarField = {
+      key: 'grade',
+      label: '年級',
+      kind: 'multi',
+      options: [
+        { label: '國一', value: 'J1' },
+        { label: '國二', value: 'J2' },
+        { label: '國三', value: 'J3' },
+      ],
+      value: [],
+    };
+    const chipText = () => q('filter-chip-grade')!.textContent!.replace(/\s+/g, '');
+    const deskValue = () =>
+      q('filter-bar-grade')!.querySelector('.filter-bar__value')!.textContent!.trim();
+    const pressed = () =>
+      [...q('filter-sheet-grade')!.querySelectorAll('button[aria-pressed="true"]')].map((b) =>
+        b.textContent!.trim(),
+      );
+    const set = (value: unknown[]) => {
+      host.fields.set([{ ...GRADES, value }]);
+      fixture.detectChanges();
+    };
+
+    it('空陣列＝全部：不算在篩、chip 列不畫、桌機鈕寫「全部」', () => {
+      set([]);
+      expect(q('filter-bar-count')).toBeNull();
+      expect(q('filter-bar-conditions')).toBeNull();
+      expect(deskValue()).toBe('全部');
+    });
+
+    it('鈕值與 chip：一兩個用頓號連，超過兩個寫「第一個 等 N 個」；照選項順序不照勾的順序', () => {
+      set(['J3', 'J2']);
+      expect(deskValue()).toBe('國二、國三');
+      expect(chipText()).toBe('年級：國二、國三');
+      expect(q('filter-chip-grade')!.hasAttribute('data-on')).toBe(true);
+      expect(q('filter-bar-count')!.textContent!.trim()).toBe('1');
+      set(['J3', 'J1', 'J2']);
+      expect(deskValue()).toBe('國一 等 3 個');
+      expect(chipText()).toBe('年級：國一等3個');
+      expect(filterBarChips(host.fields())).toEqual([
+        { key: 'grade', label: '年級：國一 等 3 個' },
+      ]);
+    });
+
+    it('sheet：選項可多按（再按拿掉），「全部」清空；套用發出照選項順序的陣列', () => {
+      set(['J2']);
+      q('filter-bar-toggle')!.click();
+      fixture.detectChanges();
+      expect(pressed()).toEqual(['國二']);
+      sheetOption('grade', '國三').click();
+      sheetOption('grade', '國一').click();
+      fixture.detectChanges();
+      expect(pressed()).toEqual(['國一', '國二', '國三']);
+      sheetOption('grade', '國二').click();
+      fixture.detectChanges();
+      expect(pressed()).toEqual(['國一', '國三']);
+      q('filter-sheet-apply')!.click();
+      expect(host.changes.at(-1)).toEqual({ key: 'grade', value: ['J1', 'J3'] });
+
+      set(['J1', 'J3']);
+      q('filter-bar-toggle')!.click();
+      fixture.detectChanges();
+      sheetOption('grade', '全部').click();
+      fixture.detectChanges();
+      expect(pressed()).toEqual(['全部']);
+      q('filter-sheet-apply')!.click();
+      expect(host.changes.at(-1)).toEqual({ key: 'grade', value: [] });
+    });
+
+    it('「清除」回全部；勾的跟原本一樣（順序不同也算）就不發', () => {
+      set(['J1', 'J2']);
+      const before = host.changes.length;
+      q('filter-bar-toggle')!.click();
+      fixture.detectChanges();
+      sheetOption('grade', '國一').click();
+      sheetOption('grade', '國一').click(); // 拿掉又加回：順序變了、內容沒變
+      q('filter-sheet-apply')!.click();
+      expect(host.changes.length).toBe(before);
+
+      q('filter-bar-toggle')!.click();
+      fixture.detectChanges();
+      q('filter-sheet-clear')!.click();
+      fixture.detectChanges();
+      expect(pressed()).toEqual(['全部']);
+      q('filter-sheet-apply')!.click();
+      expect(host.changes.at(-1)).toEqual({ key: 'grade', value: [] });
+    });
+  });
 });
 
 describe('filterBarChips', () => {

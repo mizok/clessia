@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output, signal } f
 import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
+import { MultiSelectModule } from 'primeng/multiselect';
 import { SelectModule } from 'primeng/select';
 
 import type { ActiveFilter } from '../active-filters/active-filters.component';
@@ -17,13 +18,15 @@ export interface FilterBarField {
   readonly label: string;
   readonly options: readonly FilterBarOption[];
   readonly value: unknown;
-  /** 「全部」那個值；等於它＝沒在篩。預設 null */
+  /** 「全部」那個值；等於它＝沒在篩。預設 null（`multi` 是空陣列，不必給） */
   readonly resetValue?: unknown;
   /**
    * `switch`：桌機是帶小開關的 outline 鈕（「只看未簽收」），值是 false／true，
    * 鈕上寫 `options[1].label`；手機 sheet 照樣是選項列。
+   * `multi`（#3082 計畫席 12-18）：值是陣列、空＝全部；`options` 不放「全部」。桌機下拉可多勾，
+   * 手機 sheet 的選項可多按（前面多一顆「全部」）；鈕值與 chip 寫「國二、國三」，超過兩個「國二 等 3 個」。
    */
-  readonly kind?: 'select' | 'switch';
+  readonly kind?: 'select' | 'switch' | 'multi';
   /** 班名這種長值（#3062 第 3 條）：觸發鈕 180–260、面板 ≥320 且可搜尋；手機 sheet 一個一列直排 */
   readonly long?: boolean;
   /**
@@ -48,10 +51,24 @@ export interface FilterBarChange {
 /** 手機 sheet 的長清單超過這麼多項才在上面放搜尋 */
 const SHEET_SEARCH_MIN = 8;
 
-const resetOf = (f: FilterBarField): unknown => f.resetValue ?? null;
-const isActive = (f: FilterBarField): boolean => !f.always && f.value !== resetOf(f);
-const optionLabel = (f: FilterBarField, value: unknown): string =>
-  f.options.find((o) => o.value === value)?.label ?? '';
+const NONE: readonly unknown[] = [];
+const isMulti = (f: FilterBarField): boolean => f.kind === 'multi';
+const resetOf = (f: FilterBarField): unknown => f.resetValue ?? (isMulti(f) ? NONE : null);
+const asList = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : NONE);
+/** 多選比的是「勾了哪些」，不是陣列是不是同一個 */
+const sameValue = (f: FilterBarField, a: unknown, b: unknown): boolean => {
+  if (!isMulti(f)) return a === b;
+  const [x, y] = [asList(a), asList(b)];
+  return x.length === y.length && x.every((v) => y.includes(v));
+};
+const isActive = (f: FilterBarField): boolean => !f.always && !sameValue(f, f.value, resetOf(f));
+const optionLabel = (f: FilterBarField, value: unknown): string => {
+  if (!isMulti(f)) return f.options.find((o) => o.value === value)?.label ?? '';
+  // 照選項順序寫，不照勾的順序
+  const picked = f.options.filter((o) => asList(value).includes(o.value)).map((o) => o.label);
+  if (picked.length === 0) return '全部';
+  return picked.length <= 2 ? picked.join('、') : `${picked[0]} 等 ${picked.length} 個`;
+};
 
 /** 生效中的篩選，給總數行後面的 chip（寫全名：「開課班：國小六年級英文班」） */
 export function filterBarChips(fields: readonly FilterBarField[]): ActiveFilter[] {
@@ -66,7 +83,7 @@ export function filterBarChips(fields: readonly FilterBarField[]): ActiveFilter[
 
 /** 手機條件 chip 是黑框（值跟預設不同）：一般欄＝有在篩；一直有值的欄要頁面給了預設值才比 */
 const chipOn = (f: FilterBarField): boolean =>
-  f.always ? f.resetValue !== undefined && f.value !== f.resetValue : isActive(f);
+  f.always ? f.resetValue !== undefined && !sameValue(f, f.value, f.resetValue) : isActive(f);
 
 /**
  * 列表頁的篩選工具列（#3062，擁有者 12-16 裁定）：搜尋框、「標籤＋值」下拉鈕、開關鈕、主鈕同高。
@@ -83,7 +100,7 @@ const chipOn = (f: FilterBarField): boolean =>
  */
 @Component({
   selector: 'app-filter-bar',
-  imports: [NgTemplateOutlet, FormsModule, SelectModule, DialogModule],
+  imports: [NgTemplateOutlet, FormsModule, SelectModule, MultiSelectModule, DialogModule],
   templateUrl: './filter-bar.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'filter-bar block wide:bg-zinc-100' },
@@ -92,15 +109,15 @@ export class FilterBarComponent {
   readonly fields = input.required<readonly FilterBarField[]>();
   /** 灰帶的 aria-label（「篩選報名紀錄」） */
   readonly ariaLabel = input.required<string>();
+  /** 沒有搜尋框的（學生詳情的出勤分頁，#3082）：不畫搜尋那一格，手機「篩選」靠右 */
+  readonly search = input(true);
   readonly changed = output<FilterBarChange>();
 
   protected readonly leadFields = computed(() => this.fields().filter((f) => f.lead));
   protected readonly mainFields = computed(() => this.fields().filter((f) => !f.lead));
   protected readonly activeCount = computed(() => this.fields().filter(isActive).length);
   /** 手機條件 chip 列：有在篩、或有一直有值的欄才畫（家長頁只有狀態且是預設值＝不畫） */
-  protected readonly showChips = computed(() =>
-    this.fields().some((f) => f.always || isActive(f)),
-  );
+  protected readonly showChips = computed(() => this.fields().some((f) => f.always || isActive(f)));
 
   protected readonly sheetOpen = signal(false);
   /** sheet 的草稿：開的時候抄一份目前的值，「套用」才發出去 */
@@ -111,14 +128,14 @@ export class FilterBarComponent {
   protected isActive = isActive;
   protected chipOn = chipOn;
   protected isReset(f: FilterBarField): boolean {
-    return f.value === resetOf(f);
+    return sameValue(f, f.value, resetOf(f));
   }
   protected valueText(f: FilterBarField): string {
     return !f.always && this.isReset(f) ? '全部' : optionLabel(f, f.value);
   }
 
   protected emit(f: FilterBarField, value: unknown): void {
-    if (value !== f.value) this.changed.emit({ key: f.key, value });
+    if (!sameValue(f, value, f.value)) this.changed.emit({ key: f.key, value });
   }
 
   /** 點條件 chip 開的：sheet 滑上來之後要捲到、聚焦哪一欄 */
@@ -148,6 +165,25 @@ export class FilterBarComponent {
 
   protected pick(f: FilterBarField, value: unknown): void {
     this.draft.update((d) => ({ ...d, [f.key]: value }));
+  }
+
+  /** 多選的選項：按一下加、再按一下拿掉；值照選項順序排 */
+  protected toggle(f: FilterBarField, value: unknown): void {
+    const now = asList(this.draft()[f.key]);
+    const next = now.includes(value) ? now.filter((v) => v !== value) : [...now, value];
+    this.pick(
+      f,
+      f.options.map((o) => o.value).filter((v) => next.includes(v)),
+    );
+  }
+
+  protected picked(f: FilterBarField, value: unknown): boolean {
+    const d = this.draft()[f.key];
+    return isMulti(f) ? asList(d).includes(value) : d === value;
+  }
+
+  protected draftEmpty(f: FilterBarField): boolean {
+    return asList(this.draft()[f.key]).length === 0;
   }
 
   protected clearDraft(): void {

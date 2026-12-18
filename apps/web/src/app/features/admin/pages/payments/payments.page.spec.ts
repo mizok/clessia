@@ -1,8 +1,6 @@
 import { MessageService } from 'primeng/api';
 import { AppVersionService } from '@core/app-version.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { By } from '@angular/platform-browser';
-import { Popover } from 'primeng/popover';
 import { format } from 'date-fns';
 import { Router, provideRouter } from '@angular/router';
 import { NEVER, type Observable, Subject, map, of, throwError } from 'rxjs';
@@ -81,6 +79,8 @@ const summary = (overrides?: Partial<InvoiceSummary>): InvoiceSummary => ({
   month: { month: '2026-10', billed: 200000, received: 150000 },
   ...overrides,
 });
+
+const fbq = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
 describe('PaymentsPage', () => {
   let component: PaymentsPage;
@@ -263,12 +263,13 @@ describe('PaymentsPage', () => {
     expect(invoices.list).toHaveBeenLastCalledWith(expect.objectContaining(expected));
   });
 
-  it('篩選面板是一組單選：全部、未繳清、7 天內到期、逾期、家長回報待確認、已繳清、已作廢（用字跟章名）', () => {
+  // #3082：篩選改共用 app-filter-bar；sheet 那欄是一組單選（按鈕），套用才生效
+  it('篩選是一組單選：全部、未繳清、7 天內到期、逾期、家長回報待確認、已繳清、已作廢（用字跟章名）', () => {
     fixture.detectChanges();
-    (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('app-filter-toggle')!.click();
+    fbq('filter-bar-toggle')!.click();
     fixture.detectChanges();
-    const radios = [...document.querySelectorAll<HTMLInputElement>('input[name="paymentsFilter"]')];
-    expect(radios.map((r) => r.parentElement!.textContent!.trim())).toEqual([
+    const opts = [...fbq('filter-sheet-filter')!.querySelectorAll('button')];
+    expect(opts.map((b) => b.textContent!.trim())).toEqual([
       '全部',
       '未繳清',
       '7 天內到期',
@@ -277,8 +278,8 @@ describe('PaymentsPage', () => {
       '已繳清',
       '已作廢',
     ]);
-    expect(document.querySelector('p-select, p-selectbutton')).toBeNull();
-    radios[6].click();
+    opts[6].click();
+    fbq('filter-sheet-apply')!.click();
     expect(component['listFilter']()).toBe('void');
     expect(invoices.list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'void' }));
   });
@@ -489,36 +490,43 @@ describe('PaymentsPage', () => {
     );
   });
 
-  // 計畫席 11-03 裁定（#2206）：面板裡的清除（桌機浮層、手機抽屜標題列）只清條件，搜尋框在面板外不動；
+  // 計畫席 11-03 裁定（#2206）：sheet 的「清除」只清條件，搜尋框在 sheet 外不動；
   // 頁面上「沒有符合…」那顆清除篩選照舊連搜尋一起清（上一條）
-  it('面板的清除只清篩選，搜尋留著', () => {
+  it('sheet 的清除只清篩選，搜尋留著', () => {
     component['setFilter']('overdue');
     component['searchQuery'].set('陳');
+    fixture.detectChanges();
     invoices.list.mockClear();
 
-    component['clearPanelFilters']();
+    fbq('filter-bar-toggle')!.click();
+    fixture.detectChanges();
+    fbq('filter-sheet-clear')!.click();
+    fbq('filter-sheet-apply')!.click();
 
     expect(component['listFilter']()).toBe('all');
     expect(component['searchQuery']()).toBe('陳');
     expect(invoices.list).toHaveBeenCalledWith(expect.objectContaining({ search: '陳' }));
   });
 
-  it('手機已套用條件 chip：一顆寫篩選名，點了回到全部', () => {
+  it('手機條件 chip：預設不畫；選了「已繳清」出「帳單：已繳清」、篩選 1，從 sheet 改回全部就收掉', () => {
+    fixture.detectChanges();
+    expect(fbq('filter-bar-conditions')).toBeNull();
+    expect(fbq('filter-bar-toggle')!.textContent!.trim()).toBe('篩選');
+
     component['setFilter']('paid');
     fixture.detectChanges();
-    const chips = () =>
-      [...(fixture.nativeElement as HTMLElement).querySelectorAll('app-active-filters button')].map(
-        (b) => b.getAttribute('aria-label'),
-      );
-    expect(chips()).toHaveLength(1);
-    expect(chips()[0]).toContain('已繳清');
+    expect(fbq('filter-chip-filter')!.textContent!.replace(/\s+/g, '')).toBe('帳單：已繳清');
+    expect(fbq('filter-bar-count')!.textContent!.trim()).toBe('1');
 
-    (fixture.nativeElement as HTMLElement)
-      .querySelector<HTMLButtonElement>('app-active-filters button')!
+    fbq('filter-chip-filter')!.click();
+    fixture.detectChanges();
+    [...fbq('filter-sheet-filter')!.querySelectorAll('button')]
+      .find((b) => b.textContent!.trim() === '全部')!
       .click();
+    fbq('filter-sheet-apply')!.click();
     fixture.detectChanges();
     expect(component['listFilter']()).toBe('all');
-    expect(chips()).toHaveLength(0);
+    expect(fbq('filter-bar-conditions')).toBeNull();
   });
 
   // 開完帳最常見的下一步就是收錢（新生報名當場繳定金）
@@ -1212,47 +1220,28 @@ describe('PaymentsPage', () => {
     });
   });
 
-  describe('手機「篩選：全部」面板（#1314 ③）', () => {
-    const el = () => fixture.nativeElement as HTMLElement;
-    const toggle = () => el().querySelector('app-filter-toggle button') as HTMLButtonElement;
-    // 面板是 Popover（A6 浮層）：沒打開時內容不在 DOM，打開後掛在 body 上
-    const panel = () => document.body.querySelector('#payments-filters') as HTMLElement | null;
+  // #3082 計畫席 12-18：開帳單渲染兩份——手機在搜尋下一列（filterBarExtra）、桌機在頁面行動最左。
+  // 同一時間只能看得到一顆：兩份各帶互補的斷點隱藏（jsdom 沒有版面，守的是這組互補），字與徽章同值
+  describe('開帳單兩份（#3082）', () => {
+    const copies = () => [
+      ...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(
+        '[data-testid="open-billing-run"]',
+      ),
+    ];
 
-    it('預設收合（面板不在 DOM）、鈕寫「篩選：全部」；點開後浮層出現、aria-expanded 跟著走', () => {
+    it('一份在搜尋下一列、手機才看得到；一份在頁面行動、桌機才看得到', () => {
       fixture.detectChanges();
-      expect(toggle().textContent).toContain('篩選：全部');
-      expect(panel()).toBeNull();
-
-      toggle().click();
-      fixture.detectChanges();
-      expect(panel()).not.toBeNull();
-      expect(el().contains(panel())).toBe(false); // 浮層，不在頁面內（不推動清單）
-      expect(toggle().getAttribute('aria-expanded')).toBe('true');
-    });
-
-    it('點浮層外面關掉後，「篩選」鈕的 aria-expanded 回到 false（onHide 回寫）', () => {
-      fixture.detectChanges();
-      toggle().click();
-      fixture.detectChanges();
-      expect(toggle().getAttribute('aria-expanded')).toBe('true');
-
-      // 外點擊由 Popover 自己關：直接呼叫它的 hide()，會發 onHide
-      fixture.debugElement
-        .queryAll(By.directive(Popover))
-        .map((d) => d.injector.get(Popover))
-        .find((p) => p.overlayVisible)!
-        .hide();
-      fixture.detectChanges();
-      expect(toggle().getAttribute('aria-expanded')).toBe('false');
-    });
-
-    it('摘要＝選中的篩選名（沒有就「全部」）', () => {
-      expect(toggle().textContent).toContain('篩選：全部');
-      component['setFilter']('overdue');
-      fixture.detectChanges();
-      expect(toggle().textContent).toContain('篩選：逾期');
+      const [narrow, wide] = copies();
+      expect(copies()).toHaveLength(2);
+      expect(narrow.closest('app-page-actions')).toBeNull();
+      expect(narrow.classList).toContain('wide:hidden');
+      expect(narrow.classList).not.toContain('max-wide:hidden');
+      expect(wide.closest('app-page-actions')).not.toBeNull();
+      expect(wide.classList).toContain('max-wide:hidden');
+      expect(wide.classList).not.toContain('wide:hidden');
     });
   });
+
   describe('#1314 列：收款／收據，整列不可點（A6；「提醒」在 #1625 拿掉）', () => {
     type Internals = {
       dialogService: { open: (c: unknown, cfg: { data?: unknown }) => unknown };
@@ -1981,7 +1970,6 @@ describe('PaymentsPage', () => {
         'tbar-control',
         'inline-flex',
         'w-full',
-        'wide:w-auto',
         'px-4',
       );
       expect(create.className).not.toMatch(/(^|\s)hidden(\s|$)/);
@@ -2226,8 +2214,10 @@ describe('PaymentsPage', () => {
       await render();
       expect(host().querySelector('[data-testid="ledger-hint"]')).toBeNull();
       expect(host().textContent).not.toContain('待收含還沒到期');
-      const actions = host().querySelector('[role="search"] app-page-actions')!;
-      expect(actions.classList).toContain('order-2');
+      // #3082：版面交給 app-filter-bar——頁面行動投影在它的行動槽（<640 排在 chip 列後面），不在搜尋列裡
+      expect(
+        host().querySelector('app-filter-bar [data-testid="filter-bar-action"] app-page-actions'),
+      ).not.toBeNull();
     });
     it('三條摘要列手機也排在逾期章後面（D2：依學生合併後逾期清單變短）', async () => {
       invoices.list.mockReturnValue(of(listResponse([invoice()])));
@@ -2340,7 +2330,7 @@ describe('PaymentsPage', () => {
       await mount({ due: 'overdue' });
       await render();
       expect(component['chapterMode']()).toBe(false);
-      expect(text()).toContain('篩選：逾期');
+      expect(text()).toContain('帳單：逾期');
       expect(invoices.listByStudent).toHaveBeenCalledWith(
         expect.objectContaining({ overdue: true }),
       );
@@ -2521,11 +2511,7 @@ describe('PaymentsPage', () => {
   // 開帳入口搬家（12-07）：開帳在帳務頁工具列；擁有者 12-10 改名「開 12 月的帳單」「手動開一張」（易用性第 2 線）
   describe('開帳單', () => {
     const toolbarLabels = () =>
-      Array.from(
-        (fixture.nativeElement as HTMLElement).querySelectorAll(
-          '[data-testid="open-billing-run"], app-page-actions button',
-        ),
-      )
+      Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('app-page-actions button'))
         .map((b) => b.getAttribute('title') ?? b.textContent?.trim())
         .filter(Boolean);
     const runButton = () =>
@@ -2612,6 +2598,27 @@ describe('PaymentsPage', () => {
         expect(badge()?.textContent?.trim()).toBe('2');
         expect(badge()?.getAttribute('aria-label')).toBe('2 個期別可以開');
         sameOnMobile();
+        // #3082：開帳單渲染兩份（手機搜尋下一列／桌機頁面行動），字與徽章兩份同值
+        const copies = [
+          ...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(
+            '[data-testid="open-billing-run"]',
+          ),
+        ];
+        expect(copies).toHaveLength(2);
+        expect(copies.map((b) => b.textContent!.replace(/\s+/g, ''))).toEqual([
+          '開帳單2',
+          '開帳單2',
+        ]);
+        expect(
+          copies.map((b) =>
+            b.querySelector('[data-testid="billing-run-count"]')!.getAttribute('aria-label'),
+          ),
+        ).toEqual(['2 個期別可以開', '2 個期別可以開']);
+        const open = vi
+          .spyOn(component as unknown as { openBillingRun: () => void }, 'openBillingRun')
+          .mockImplementation(() => undefined);
+        copies.forEach((b) => b.click());
+        expect(open).toHaveBeenCalledTimes(2);
       });
 
       it('都開過了：「開帳單」，手機同一句', () => {
