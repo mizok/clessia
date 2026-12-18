@@ -6,7 +6,6 @@
       {{ page().label }}
     }
   </ng-container>
-  <ng-container openSub> 每天勾誰要訂便當；帳單月底在帳務頁一起開。 </ng-container>
 </app-page-open>
 
 <div class="bg-zinc-100">
@@ -136,7 +135,7 @@
       </app-empty-state>
     } @else if (monthDays().length === 0) {
       <app-empty-state
-        icon="pi pi-calendar-times"
+        illustration="quiet-day"
         title="這個月沒有排課"
         description="月總覽只列有課的日子；也可以用右上的日曆跳到任一天"
       />
@@ -362,13 +361,13 @@
       -->
         @if (queriedRange(); as range) {
           <app-empty-state
-            icon="pi pi-inbox"
+            illustration="no-meals"
             title="這段期間沒有餐記錄"
             [description]="range.dateFrom + ' ~ ' + range.dateTo + ' 沒有任何學生被登記過餐'"
           />
         } @else {
           <app-empty-state
-            icon="pi pi-calendar-times"
+            illustration="quiet-day"
             title="這天沒有候選名單"
             description="候選名單來自當天有課的班級 —— 這天可能沒有排課"
           />

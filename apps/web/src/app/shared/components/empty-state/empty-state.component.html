@@ -2,7 +2,8 @@
   @if (illustration(); as name) {
     <!-- 裝飾圖：標題已經說話，alt 空；不加陰影與色塊（DESIGN.md 精準、扁平） -->
     <img
-      class="empty-state__illustration mb-4 size-18 wide:size-24"
+      class="empty-state__illustration mb-4 size-18"
+      [class]="small() ? '' : 'wide:size-24'"
       [src]="'/illustrations/empty/' + name + '-256.png'"
       [attr.srcset]="'/illustrations/empty/' + name + '-512.png 2x'"
       alt=""

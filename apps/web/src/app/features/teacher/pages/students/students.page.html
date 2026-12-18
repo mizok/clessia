@@ -12,7 +12,6 @@
       {{ classCount() }} 個班，<br />共 {{ total() }} 位學生。
     }
   </ng-container>
-  <ng-container openSub>你任課班級的在籍學生。</ng-container>
 </app-page-open>
 
 <div class="bg-zinc-100">
@@ -53,7 +52,7 @@
   } @else if (loadError()) {
     <p class="m-0 mt-6 text-error-600">查詢失敗，請稍後再試。</p>
   } @else if (total() === 0) {
-    <p class="m-0 mt-6 text-muted">目前沒有任課班級的學生。</p>
+    <app-empty-state illustration="no-students" title="目前沒有任課班級的學生。" />
   } @else {
     <!-- A6 `.count`：篩選中是「找到 N 位」＋清除（N 數不重複的學生，跟色面同一個口徑）；沒篩選時是說明句 -->
     <p class="m-0 mt-6 flex flex-wrap items-baseline gap-3 text-md text-zinc-600">
@@ -73,9 +72,11 @@
       }
     </p>
     @if (groups().length === 0) {
-      <p class="m-0 py-6 text-md leading-relaxed text-zinc-700">
-        沒有符合條件的學生。試試只打姓氏，或按「清除篩選」。
-      </p>
+      <app-empty-state
+        illustration="no-results"
+        title="沒有符合條件的學生。"
+        description="試試只打姓氏，或按「清除篩選」。"
+      />
     } @else {
       @for (group of groups(); track group.classId) {
         <section

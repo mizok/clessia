@@ -208,8 +208,11 @@
       <app-load-failed description="沒有讀到學生資料，可能是連線問題" (retry)="loadStudents()" />
     } @else if (students().length === 0) {
       @if (narrowed() || campusPicked()) {
-        <p class="m-0 text-base text-zinc-700">
-          沒有符合「{{ searchQuery() || '這組篩選' }}」的學生。試試只打姓氏，或按
+        <app-empty-state
+          illustration="no-results"
+          [title]="'沒有符合「' + (searchQuery() || '這組篩選') + '」的學生。'"
+          description="試試只打姓氏，或按「清除篩選」。"
+        >
           <button
             type="button"
             class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base font-semibold text-zinc-900 underline underline-offset-4"
@@ -217,8 +220,7 @@
           >
             清除篩選
           </button>
-          。
-        </p>
+        </app-empty-state>
       } @else {
         <app-empty-state
           icon="pi pi-users"

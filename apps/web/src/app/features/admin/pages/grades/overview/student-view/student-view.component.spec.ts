@@ -81,6 +81,11 @@ describe('StudentViewComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  it('色面沒有說明副行（#3078）', () => {
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('');
+  });
+
   // #1314 Z 批：A6 grades-student 的精簡分頁器（靠右「第 x／y 頁 · 每頁 N 位」＋上一頁／下一頁）
   it('超過一頁：精簡版分頁器寫每頁人數，下一頁換頁', () => {
     const students = Array.from(

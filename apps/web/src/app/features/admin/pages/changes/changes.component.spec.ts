@@ -85,6 +85,15 @@ describe('ChangesComponent', () => {
 
   // #508：載入中原本是整塊被一行文字取代（沒有骨架尺寸，資料到了會跳版）。
   // 改成骨架列表後這裡改斷言骨架元素，不是文字。
+  it('色面沒有說明副行（#3078）', async () => {
+    await setup();
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('app-page-open h1 + p')!
+        .textContent!.trim(),
+    ).toBe('');
+  });
+
   it('日常頁：頂欄沒有「全部分校」（#1607）', async () => {
     await setup();
     const ctx = TestBed.inject(CampusContextService);
@@ -352,6 +361,11 @@ describe('ChangesComponent', () => {
     f.detectChanges();
 
     expect(f.nativeElement.textContent).toContain('8 月沒有任何調課、代課或停課');
+    expect(
+      (f.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/quiet-day-256.png');
   });
 
   // 分章、批次分組、日期標籤的邏輯在共用的 change-log-list（util／component 各有 spec）；

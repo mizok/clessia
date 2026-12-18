@@ -55,7 +55,8 @@
         </p>
       } @else if (exams().length === 0) {
         <app-empty-state
-          icon="pi pi-check-circle"
+          illustration="all-clear"
+          small
           title="此班級沒有待登錄的考試"
           description="目前此班級的考試都已完成登錄，可切換到「全部」查看歷史考試"
         />
@@ -178,7 +179,8 @@
 
         @if (sortedScores().length === 0) {
           <app-empty-state
-            icon="pi pi-chart-bar"
+            illustration="no-scores"
+            small
             title="尚無成績紀錄"
             description="此班級的這場考試尚無登錄成績"
           />
@@ -241,13 +243,15 @@
         }
       } @else if (!loadingExams() && examOptions().length === 0) {
         <app-empty-state
-          icon="pi pi-file"
+          illustration="no-exams"
+          small
           title="此班級尚未建立考試"
           description="請先到考試管理建立考試，再回到此處查看該班級統計資料"
         />
       } @else if (!selectedExamId()) {
         <app-empty-state
-          icon="pi pi-file-edit"
+          illustration="pick-first"
+          small
           title="請選擇考試"
           description="選擇一場補習班考試以查看該班的成績統計與學生排名"
         />

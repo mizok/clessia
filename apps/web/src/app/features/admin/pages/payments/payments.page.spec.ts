@@ -2306,6 +2306,11 @@ describe('PaymentsPage', () => {
       expect(host().querySelector('[data-testid="overdue-empty"]')?.textContent?.trim()).toBe(
         '目前沒有逾期的帳單。',
       );
+      expect(
+        (host() as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/no-dues-256.png');
       expect(host().querySelectorAll('.colls details.coll')).toHaveLength(3);
     });
 
@@ -2767,6 +2772,7 @@ describe('PaymentsPage', () => {
         fixture.detectChanges();
       };
 
+      // #3073（擁有者 12-17）收短：「{期名} 還沒開帳」／「{期名} 2/1 起繳費，還沒開帳」／「{期名} 已結束，還沒開帳」
       it('還沒開始／已開始／已結束各一行，字照階段；已開始、已結束是 warning', () => {
         withPeriods([
           period({ periodId: 'a', name: '下學期', startDate: '2027-02-01', stage: 'upcoming' }),
@@ -2774,9 +2780,9 @@ describe('PaymentsPage', () => {
           period({ periodId: 'c', name: '秋季', stage: 'ended' }),
         ]);
         expect(rows().map((b) => b.textContent?.trim())).toEqual([
-          '下學期 2/1 起進入繳費期間，帳單還沒開',
-          '寒假班 已進入繳費期間，帳單還沒開',
-          '秋季 已結束，帳單還沒開',
+          '下學期 2/1 起繳費，還沒開帳',
+          '寒假班 還沒開帳',
+          '秋季 已結束，還沒開帳',
         ]);
         expect(rows().map((b) => b.classList.contains('todo-banner--warning'))).toEqual([
           false,

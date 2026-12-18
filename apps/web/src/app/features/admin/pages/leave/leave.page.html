@@ -177,14 +177,11 @@
     <app-skeleton reloadSkeleton label="請假紀錄載入中" chapter [lines]="1" [count]="3" />
     @if (records().length === 0) {
       <div data-testid="empty">
-        <p class="m-0 py-4 text-base text-zinc-700">
-          @if (tab() === 'pending') {
-            今天和之後都沒有請假。
-          } @else {
-            沒有符合這組篩選的請假。
-          }
-        </p>
-        <app-campus-scope-note />
+        <app-empty-state
+          [illustration]="tab() === 'pending' ? 'no-leaves' : 'no-results'"
+          [title]="tab() === 'pending' ? '今天和之後都沒有請假。' : '沒有符合這組篩選的請假。'"
+          campusScoped
+        />
       </div>
     } @else {
       @if (tab() === 'all') {

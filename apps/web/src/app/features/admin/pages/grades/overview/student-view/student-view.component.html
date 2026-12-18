@@ -16,7 +16,6 @@
     >
   </a>
   <ng-container openTitle>學生的成績</ng-container>
-  <ng-container openSub>點一位學生，就地展開這段期間每一場考試；低於 60 分寫紅字。</ng-container>
 </app-page-open>
 
 <div class="bg-zinc-100">
@@ -173,7 +172,7 @@
     </div>
   } @else if (pagedStudents().length === 0) {
     <app-empty-state
-      icon="pi pi-users"
+      illustration="no-results"
       title="沒有符合的學生"
       campusScoped
       description="換個年級、科目或期間看看"
@@ -236,23 +235,28 @@
                     s.name
                   }}</span>
                   <span class="block truncate text-sm text-zinc-600">
-                    {{ s.classNames.length ? s.classNames.join('、') : (s.school?.name ?? '未填學校') }}
+                    {{
+                      s.classNames.length ? s.classNames.join('、') : (s.school?.name ?? '未填學校')
+                    }}
                   </span>
                 </span>
                 <!-- 最近一次：日期 考試名 分數；沒考試的灰字（整個年級本期 0 場時不重複這句） -->
                 <span class="min-w-0" data-testid="latest">
                   @if (last) {
                     <small class="block truncate text-xs text-zinc-500"
-                      >最近一次 · {{ md(last.examDate) }}<span class="hidden wide:inline"> {{ last.examName }}</span></small
+                      >最近一次 · {{ md(last.examDate)
+                      }}<span class="hidden wide:inline"> {{ last.examName }}</span></small
                     >
                     <b
                       class="text-lg font-bold tabular-nums"
                       [class.text-error-700]="last.failing"
                       >{{ last.score }}</b
-                    >@if (last.totalScore && last.totalScore !== 100) {<span
-                        class="text-sm text-zinc-500 tabular-nums"
+                    >
+                    @if (last.totalScore && last.totalScore !== 100) {
+                      <span class="text-sm text-zinc-500 tabular-nums"
                         >／{{ last.totalScore }}</span
-                      >}
+                      >
+                    }
                   } @else {
                     <small class="block text-xs text-zinc-500">最近一次</small>
                     <b class="text-md font-medium text-zinc-400">{{
@@ -320,19 +324,25 @@
                       <div class="overflow-x-auto">
                         <table class="w-full border-collapse text-md tabular-nums">
                           <thead>
-                            <tr class="text-left text-xs font-medium tracking-[0.06em] text-zinc-500">
+                            <tr
+                              class="text-left text-xs font-medium tracking-[0.06em] text-zinc-500"
+                            >
                               <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">日期</th>
                               <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">考試</th>
                               <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">科目</th>
                               <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">分數</th>
-                              <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">班平均</th>
+                              <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">
+                                班平均
+                              </th>
                               <th class="border-b border-zinc-200 px-2 py-1.5 font-medium">備註</th>
                             </tr>
                           </thead>
                           <tbody>
                             @for (r of d.scores; track r.id) {
                               <tr data-testid="exam-row">
-                                <td class="border-b border-zinc-100 px-2 py-2">{{ md(r.examDate) }}</td>
+                                <td class="border-b border-zinc-100 px-2 py-2">
+                                  {{ md(r.examDate) }}
+                                </td>
                                 <td class="border-b border-zinc-100 px-2 py-2">{{ r.examName }}</td>
                                 <td class="border-b border-zinc-100 px-2 py-2">
                                   {{ r.subjectName ?? '—' }}

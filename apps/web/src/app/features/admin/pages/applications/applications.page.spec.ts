@@ -233,6 +233,12 @@ describe('ApplicationsPage（#1245）', () => {
     expect(parents.list).toHaveBeenCalledWith(expect.objectContaining({ kind: expected }));
   });
 
+  it('色面沒有說明副行（#3078）', async () => {
+    const { el } = await setup();
+    expect(el.querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('');
+    expect(el.textContent).not.toContain('公開表單送進來的新家長');
+  });
+
   it('預設讀待處理；卡片有學生、家長、目標班（候補、已刪除）與家長備註', async () => {
     const { service, el } = await setup();
 
@@ -1092,6 +1098,11 @@ describe('ApplicationsPage：分校 chip', () => {
     ctx.fixture.detectChanges();
     expect(chips(ctx.el)[0]).toEqual({ text: '全部7', pressed: false });
     expect(ctx.el.textContent).toContain('篩選的分校沒有待處理的申請。');
+    expect(
+      (ctx.el as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-results-256.png');
   });
 
   it('受限只有一間：沒有 chip 列，色面寫「只顯示 X 的申請」', async () => {

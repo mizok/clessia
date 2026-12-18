@@ -1,8 +1,5 @@
 <app-page-open>
   <ng-container openTitle>{{ page().label }}</ng-container>
-  <ng-container openSub>
-    看老師寫了什麼、家長簽了沒。撰寫在老師端 —— 這裡可以補寫、修正。
-  </ng-container>
   <!-- 色面兩個固定數字（A6 .open__stats：dt 是標籤、dd 是數字＋「則」，數字在上）：今天還沒寫／這週（週一到今天）家長還沒簽；不隨篩選走 -->
   <dl
     class="m-0 mt-5 flex max-w-[760px] flex-wrap gap-x-6 gap-y-4 border-t border-band-rule pt-4 wide:mt-8 wide:gap-x-12 wide:gap-y-5 wide:pt-5"
@@ -171,10 +168,11 @@
             >{{ summary().unsigned }}</strong
           >
           則還沒簽收<!--
-          -->@if (hasFilters()) {<!--
-            -->，顯示 <strong class="text-zinc-900" data-testid="shown">{{
-              visibleEntries().length
-            }}</strong>
+          -->
+          @if (hasFilters()) {
+            <!--
+            -->，顯示
+            <strong class="text-zinc-900" data-testid="shown">{{ visibleEntries().length }}</strong>
             則
           }
         }
@@ -239,7 +237,7 @@
         } @else if (visibleEntries().length === 0) {
           @if (unsignedOnly()) {
             <app-empty-state
-              icon="pi pi-check-circle"
+              illustration="all-clear"
               title="都簽收了"
               description="這段期間的聯絡簿家長都已經簽收"
             >
@@ -252,7 +250,7 @@
             </app-empty-state>
           } @else if (selectedStudent()) {
             <app-empty-state
-              icon="pi pi-search"
+              illustration="no-contact-book"
               title="這位學生沒有聯絡簿"
               [description]="selectedStudent()!.name + ' 在這段期間沒有聯絡簿紀錄'"
             >
@@ -265,7 +263,7 @@
             </app-empty-state>
           } @else {
             <app-empty-state
-              icon="pi pi-book"
+              illustration="no-contact-book"
               title="這段期間沒有聯絡簿"
               description="聯絡簿由帶班老師撰寫，只有開了「使用聯絡簿」的班級才會有"
             />

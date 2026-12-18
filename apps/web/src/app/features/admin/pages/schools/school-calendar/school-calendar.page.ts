@@ -177,8 +177,9 @@ export class SchoolCalendarPage {
           }
           this.loading.set(false);
         },
-        error: () => {
-          this.loadFailed.set(true);
+        error: (e: { status?: number }) => {
+          // 404＝這所學校不存在：school() 是 null，畫「找不到這所學校」（#3074）
+          if (e?.status !== 404) this.loadFailed.set(true);
           this.loading.set(false);
         },
       });

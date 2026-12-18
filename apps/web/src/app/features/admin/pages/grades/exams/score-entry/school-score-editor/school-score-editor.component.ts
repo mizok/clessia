@@ -41,6 +41,7 @@ import {
   StatusDotComponent,
   type StatusTone,
 } from '@shared/components/status/status-dot/status-dot.component';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 const GRADE_OPTIONS: Array<{ label: string; value: GradeLevel }> = [
   { label: '小一', value: 'P1' },
@@ -69,6 +70,7 @@ const STUDENT_STATUS_OPTIONS: Array<{ label: string; value: SchoolExamStudentSta
   selector: 'app-school-score-editor',
   standalone: true,
   imports: [
+    EmptyStateComponent,
     StatusDotComponent,
     FormsModule,
     InputTextModule,

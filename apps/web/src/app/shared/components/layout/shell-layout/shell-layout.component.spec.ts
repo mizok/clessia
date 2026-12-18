@@ -690,23 +690,35 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
    * 桌機照稿縮（`wide:` 覆寫）——兩個 class 都要在，拿掉任一個都紅。
    */
   // #1866（使用者 10-22）：手機頂欄不換行。jsdom 沒有版面，釘的是產生「一列放得下」的 class
-  describe('新版本藥丸（#2808 改版）', () => {
-    it('在頂欄 <header> 裡面，不是蓋在頂欄上面；關了不再出現', async () => {
+  describe('新版本藥丸（#2808 改版）／手機對話框（#3086）', () => {
+    it('桌機：藥丸在頂欄 <header> 裡；關了不再出現。手機藏起來（改走對話框）', async () => {
+      // 桌機寬度：手機的更新對話框不開，只有藥丸
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
       const { fixture, el } = await setup(['admin'], 'admin');
       expect(el.querySelector('app-update-pill')!.textContent?.trim()).toBe('');
-      // 沒新版時元素是空的，靠 empty:hidden 收掉（不留一塊深色空膠囊）
+      // 沒新版時元素是空的，靠 empty:hidden 收掉
       expect(el.querySelector('app-update-pill')!.classList).toContain('empty:hidden');
       TestBed.inject(AppVersionService).markStale('main-NEW222.js');
       fixture.detectChanges();
       const pill = el.querySelector('header app-update-pill')!;
       expect(pill.textContent).toContain('有新版本 · 更新');
-      // 手機：底部置中的 fixed 小膠囊（不推版面、不蓋頂部標題），疊在底部分頁列上（--bottom-chrome 含 safe-area）
-      expect(pill.classList).toContain('max-wide:fixed');
-      // 底部要留 5.5rem 避開右下角的 FAB／停靠列（只有 safe-area 會壓在「登記請假」上）
-      expect(pill.className).toContain('bottom-[calc(5.5rem+var(--bottom-chrome))]');
+      // 手機不再是 fixed 浮在底部的膠囊（#3086）
+      expect(pill.classList).toContain('max-wide:hidden');
+      expect(pill.className).not.toContain('max-wide:fixed');
+      expect(el.querySelector('dialog[data-testid="update-dialog"]')!.hasAttribute('open')).toBe(
+        false,
+      );
       pill.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
       fixture.detectChanges();
       expect(el.querySelector('header app-update-pill')!.textContent).not.toContain('有新版本');
+      vi.unstubAllGlobals();
+    });
+
+    it('殼層掛著手機的更新對話框', async () => {
+      const { el } = await setup(['admin'], 'admin');
+      expect(
+        el.querySelector('app-update-dialog dialog[data-testid="update-dialog"]'),
+      ).not.toBeNull();
     });
   });
 
@@ -1316,6 +1328,24 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       ).filter((a) => a.getAttribute('aria-current') === 'page');
       expect(current.map((a) => a.textContent?.trim())).toEqual(['家長管理']);
       expect(current[0].classList).toContain('aria-[current=page]:bg-accent-50');
+    });
+
+    // #3087 擁有者 12-17「字太小了」：抽屜字級一律走 type scale（項目 16、群條 12、標頭 18／13…），
+    // 不再寫死 10.5／11／12.5px 這種低於 base 的 px。jsdom 量不到實際字級，守的是「不准再寫死 px」
+    it('抽屜裡的字級全走 token，不寫死 text-[…px]', async () => {
+      stubGroups = [
+        {
+          label: '學務管理',
+          items: [item('家長管理', '/admin/parents'), item('聯絡簿', '/admin/contact-book')],
+        },
+      ];
+      const { el } = await setup(['admin'], 'admin');
+      const drawer = el.querySelector('#shell-drawer')!;
+      expect(drawer.querySelectorAll('[data-part="drawer-item"]').length).toBe(2);
+      const hardcoded = Array.from(drawer.querySelectorAll<HTMLElement>('*'))
+        .map((n) => n.getAttribute('class') ?? '')
+        .filter((c) => /(^|\s)text-\[[\d.]+px\]/.test(c));
+      expect(hardcoded).toEqual([]);
     });
 
     it('標頭放人：名字、「身分 · 分校」；底部身分與登出', async () => {
