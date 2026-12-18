@@ -4,7 +4,8 @@ import { Router, UrlTree, provideRouter } from '@angular/router';
 
 import { AuthService, type UserRole } from './auth.service';
 import { MessageService } from 'primeng/api';
-import { parentOnlyGuard, roleGuard } from './role.guard';
+import { roleGuard } from './role.guard';
+import { parentOnlyGuard } from './parent-only.guard';
 
 function run(
   auth: { authed: boolean; roles?: UserRole[]; activeRole?: UserRole | null },
@@ -76,8 +77,7 @@ describe('parentOnlyGuard（學生帳號 v1：錢與申請只給家長）', () =
       ],
     });
     return TestBed.runInInjectionContext(() => parentOnlyGuard({} as never, {} as never)) as
-      | boolean
-      | UrlTree;
+      boolean | UrlTree;
   };
 
   it('家長：放行，不跳提示', () => {

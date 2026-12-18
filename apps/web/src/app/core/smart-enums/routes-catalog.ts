@@ -1,5 +1,6 @@
 import { UserType } from './user-type';
 import { NavigationGroup } from './navigation-group';
+import { RoutePaths } from './route-paths';
 
 export class RouteObj {
   constructor(
@@ -57,8 +58,8 @@ export class RoutesCatalog {
 
   // Public
   public static readonly PUBLIC_LOGIN = this.register(
-    'login',
-    '/login',
+    RoutePaths.PUBLIC_LOGIN.relativePath,
+    RoutePaths.PUBLIC_LOGIN.absolutePath,
     '登入',
     undefined,
     'pi-sign-in',
@@ -66,18 +67,18 @@ export class RoutesCatalog {
     undefined,
     undefined,
     // 登入著的人不該再看到登入頁 —— `guestGuard` 把他導去自己的角色 shell
-    'guest-only',
+    RoutePaths.PUBLIC_LOGIN.access,
   );
   public static readonly PUBLIC_TRIAL = this.register(
-    'trial',
-    '/trial',
+    RoutePaths.PUBLIC_TRIAL.relativePath,
+    RoutePaths.PUBLIC_TRIAL.absolutePath,
     '試聽申請',
     undefined,
     'pi-headphones',
   );
   public static readonly PUBLIC_ENROLLMENT = this.register(
-    'enrollment',
-    '/enrollment',
+    RoutePaths.PUBLIC_ENROLLMENT.relativePath,
+    RoutePaths.PUBLIC_ENROLLMENT.absolutePath,
     '我要報名',
     undefined,
     'pi-file-edit',
@@ -88,16 +89,16 @@ export class RoutesCatalog {
    * **不是一頁**：手機殼層不把它當本頁插進分頁列（public-shell `navItems`，擁有者 12-04）
    */
   public static readonly PUBLIC_JOIN = this.register(
-    'join',
-    '/join',
+    RoutePaths.PUBLIC_JOIN.relativePath,
+    RoutePaths.PUBLIC_JOIN.absolutePath,
     '轉到瀏覽器',
     undefined,
     'pi-link',
     false,
   );
   public static readonly PUBLIC_LINK_LINE = this.register(
-    'link-line',
-    '/link-line',
+    RoutePaths.PUBLIC_LINK_LINE.relativePath,
+    RoutePaths.PUBLIC_LINK_LINE.absolutePath,
     '綁定 LINE',
     undefined,
     'pi-link',
@@ -105,11 +106,11 @@ export class RoutesCatalog {
     undefined,
     undefined,
     // 一次性連結兌換完落在這裡 —— 沒登入就沒有帳號可以綁
-    'authenticated',
+    RoutePaths.PUBLIC_LINK_LINE.access,
   );
   public static readonly PUBLIC_SELECT_ROLE = this.register(
-    'select-role',
-    '/select-role',
+    RoutePaths.PUBLIC_SELECT_ROLE.relativePath,
+    RoutePaths.PUBLIC_SELECT_ROLE.absolutePath,
     '選擇身分',
     undefined,
     'pi-users',
@@ -118,13 +119,13 @@ export class RoutesCatalog {
     undefined,
     // 多重角色的人登入後落在這裡 —— 沒登入就沒有角色可選。
     // guest.guard / role.guard / LINE callbackURL 都指向這條路由。
-    'authenticated',
+    RoutePaths.PUBLIC_SELECT_ROLE.access,
   );
 
   // Admin
   public static readonly ADMIN_ROOT = this.register(
-    'admin',
-    '/admin',
+    RoutePaths.ADMIN_ROOT.relativePath,
+    RoutePaths.ADMIN_ROOT.absolutePath,
     '管理員',
     UserType.ADMIN,
     'pi-shield',
@@ -529,8 +530,8 @@ export class RoutesCatalog {
 
   // Teacher
   public static readonly TEACHER_ROOT = this.register(
-    'teacher',
-    '/teacher',
+    RoutePaths.TEACHER_ROOT.relativePath,
+    RoutePaths.TEACHER_ROOT.absolutePath,
     '老師',
     UserType.TEACHER,
     'pi-user',
@@ -588,8 +589,8 @@ export class RoutesCatalog {
 
   // Parent
   public static readonly PARENT_ROOT = this.register(
-    'parent',
-    '/parent',
+    RoutePaths.PARENT_ROOT.relativePath,
+    RoutePaths.PARENT_ROOT.absolutePath,
     '家長',
     UserType.PARENT,
     'pi-user',
@@ -734,8 +735,8 @@ export class RoutesCatalog {
 
   // Kiosk（#1127）：不掛 ShellLayout、沒有選單
   public static readonly KIOSK_CHECKIN = this.register(
-    'kiosk/checkin',
-    '/kiosk/checkin',
+    RoutePaths.KIOSK_CHECKIN.relativePath,
+    RoutePaths.KIOSK_CHECKIN.absolutePath,
     '到班打卡',
     UserType.KIOSK,
     'pi-qrcode',

@@ -3,13 +3,20 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { Router, provideRouter, type Route } from '@angular/router';
+import { Router, provideRouter, type Route, type Routes } from '@angular/router';
 
 import { AuthService, type UserRole } from '@core/auth.service';
 
 import { routes } from './app.routes';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
+import { RoutePaths } from '@core/smart-enums/route-paths';
+import { ADMIN_ROUTES } from '@features/admin/admin.routes';
+import { TEACHER_ROUTES } from '@features/teacher/teacher.routes';
+import { PARENT_ROUTES } from '@features/parent/parent.routes';
 import { NARROW_OWN_TRANSITION } from '@core/route-transition';
+import { authGuard } from '@core/auth.guard';
+import { gettingStartedGuard, setupGuard } from '@core/setup.guard';
+import { UserType } from '@core/smart-enums/user-type';
 
 /**
  * 選單項目必須真的打得開。
@@ -19,11 +26,23 @@ import { NARROW_OWN_TRANSITION } from '@core/route-transition';
  * 元件測試測不到這件事，因為它跟元件無關；它是選單與路由表之間的縫。
  */
 
+/**
+ * 三個角色的子路由是 `loadChildren`（#3031），config 裡沒有 `children` —— 用同一份陣列補上，
+ * 不然下面每一條斷言都會「找不到任何 admin 路由」而變成空轉。
+ * 補上之前先斷言 loadChildren 載回來的就是這三份（見「角色子路由 lazy」那組）。
+ */
+const LAZY_CHILDREN: Record<string, Routes> = {
+  [RoutePaths.ADMIN_ROOT.relativePath]: ADMIN_ROUTES,
+  [RoutePaths.TEACHER_ROOT.relativePath]: TEACHER_ROUTES,
+  [RoutePaths.PARENT_ROOT.relativePath]: PARENT_ROUTES,
+};
+
 function flatten(list: readonly Route[], prefix = ''): Array<{ path: string; route: Route }> {
   return list.flatMap((route) => {
     const path = [prefix, route.path ?? ''].filter(Boolean).join('/');
     const self = route.path === undefined ? [] : [{ path, route }];
-    return [...self, ...flatten(route.children ?? [], path)];
+    const children = route.children ?? (route.loadChildren ? LAZY_CHILDREN[route.path ?? ''] : []);
+    return [...self, ...flatten(children ?? [], path)];
   });
 }
 
@@ -379,5 +398,151 @@ describe('app.routes —— 學生身分走家長端，錢與申請只給家長'
     setup('student');
     await router.navigateByUrl(path);
     expect(router.url).toBe(path);
+  });
+});
+
+/**
+ * #3031：initial bundle 不帶角色路由表與 RoutesCatalog。
+ * 守兩件事：三個角色根是 loadChildren、載回來的正是那三份；頂層要的路徑（RoutePaths）跟 catalog 同名項目逐欄相同。
+ */
+describe('app.routes —— 角色子路由 lazy、頂層路徑只有一份來源（#3031）', () => {
+  const shell = routes.find((r) => r.path === '' && r.canActivate && r.children);
+
+  it.each([
+    [RoutePaths.ADMIN_ROOT.relativePath, ADMIN_ROUTES],
+    [RoutePaths.TEACHER_ROOT.relativePath, TEACHER_ROUTES],
+    [RoutePaths.PARENT_ROOT.relativePath, PARENT_ROUTES],
+  ])('/%s 是 loadChildren，載回來的就是那份路由表', async (root, expected) => {
+    const route = shell?.children?.find((c) => c.path === root);
+    expect(route?.children).toBeUndefined();
+    expect(await (route?.loadChildren as () => Promise<Routes>)()).toBe(expected);
+  });
+
+  // 審核席 #3125 R11：catalog 直接讀 RoutePaths，上面那條兩邊一起變＝恆真。這裡對照寫死的期望值
+  it('RoutePaths 的路徑是寫死的期望值（改了這裡＝改網址，書籤與 _redirects 都要跟）', () => {
+    expect(
+      Object.fromEntries(Object.entries(RoutePaths).map(([k, v]) => [k, v.absolutePath])),
+    ).toEqual({
+      PUBLIC_LOGIN: '/login',
+      PUBLIC_TRIAL: '/trial',
+      PUBLIC_ENROLLMENT: '/enrollment',
+      PUBLIC_JOIN: '/join',
+      PUBLIC_LINK_LINE: '/link-line',
+      PUBLIC_SELECT_ROLE: '/select-role',
+      ADMIN_ROOT: '/admin',
+      TEACHER_ROOT: '/teacher',
+      PARENT_ROOT: '/parent',
+      KIOSK_CHECKIN: '/kiosk/checkin',
+    });
+    for (const v of Object.values(RoutePaths)) expect(v.absolutePath).toBe(`/${v.relativePath}`);
+  });
+
+  it.each([
+    ['admin', UserType.ADMIN, RoutePaths.ADMIN_ROOT],
+    ['teacher', UserType.TEACHER, RoutePaths.TEACHER_ROOT],
+    ['parent', UserType.PARENT, RoutePaths.PARENT_ROOT],
+  ] as const)('%s 的每個 catalog 項目都掛在那個角色根底下', (_name, role, root) => {
+    const entries = RoutesCatalog.values.filter(
+      (e) => e.role === role && e.relativePath !== root.relativePath,
+    );
+    expect(entries.length).toBeGreaterThan(1);
+    for (const e of entries) {
+      // 設定子頁是巢狀的（/admin/settings/campuses），所以看前綴與結尾，不看中間
+      expect(e.absolutePath.startsWith(`${root.absolutePath}/`)).toBe(true);
+      expect(e.absolutePath.endsWith(`/${e.relativePath}`)).toBe(true);
+    }
+  });
+
+  it.each(Object.keys(RoutePaths) as Array<keyof typeof RoutePaths>)(
+    'RoutePaths.%s 跟 RoutesCatalog 同名項目的路徑與進入條件相同',
+    (key) => {
+      const entry = RoutesCatalog[key];
+      expect({
+        relativePath: entry.relativePath,
+        absolutePath: entry.absolutePath,
+        access: entry.access,
+      }).toEqual(RoutePaths[key]);
+    },
+  );
+});
+
+/**
+ * 審核席 #3125：路由拆檔後 guard 的**落點**要有測試守（guard 本身各有 spec，掛在哪沒有）。
+ * - 殼層的 authGuard、儀表板的 setupGuard、開始使用的 gettingStartedGuard 是常數 → 直接比對身分
+ * - roleGuard 是工廠（每次呼叫是新函式）→ 用導航驗：別的身分開角色根底下的頁會被擋，本人進得去
+ */
+describe('app.routes —— guard 掛在對的位置（#3125）', () => {
+  const shell = routes.find((r) => r.path === '' && r.canActivate && r.children);
+
+  it('掛 ShellLayout 的殼層有 authGuard', () => {
+    expect(shell).toBeDefined();
+    // 一定要先轉成陣列：canActivate 整行刪掉時是 undefined，toContain 會改走物件子集合比對，
+    // 函式沒有自有屬性 → 恆真（審核席 #3125 R6／R7 刪整行的突變就是這樣存活的）
+    expect(shell!.canActivate ?? []).toContain(authGuard);
+  });
+
+  it.each([
+    [RoutesCatalog.ADMIN_DASHBOARD.relativePath, setupGuard],
+    [RoutesCatalog.ADMIN_GETTING_STARTED.relativePath, gettingStartedGuard],
+  ])('ADMIN_ROUTES 的 %s 掛著自己的 guard', (path, guard) => {
+    const route = ADMIN_ROUTES.find((r) => r.path === path);
+    expect(route).toBeDefined();
+    // 一定要先轉成陣列：canActivate 整行刪掉時是 undefined，toContain 會改走物件子集合比對，
+    // 函式沒有自有屬性 → 恆真（審核席 #3125 R6／R7 刪整行的突變就是這樣存活的）
+    expect(route!.canActivate ?? []).toContain(guard);
+  });
+
+  let router: Router;
+  function setup(role: UserRole) {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(routes),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        MessageService,
+        {
+          provide: AuthService,
+          useValue: {
+            isAuthenticatedWhenReady: async () => true,
+            connectionError: () => false,
+            accountDisabled: () => false,
+            isAuthenticated: signal(true),
+            roles: signal<UserRole[]>([role]),
+            activeRole: signal<UserRole | null>(role),
+            hasPermission: () => true,
+            profile: signal({ id: 'u1', display_name: '王小明', branch_id: null }),
+            user: signal({ id: 'u1', email: 'u@example.com' }),
+            navigateToRoleShell: vi.fn(),
+            signOut: vi.fn(),
+          },
+        },
+      ],
+    });
+    router = TestBed.inject(Router);
+  }
+
+  // 各角色根底下一頁「沒有別的 guard」的頁，擋下來就只可能是根上的 roleGuard
+  const pages: Array<[UserRole, string]> = [
+    ['admin', RoutesCatalog.ADMIN_NOTIFICATIONS.absolutePath],
+    ['teacher', RoutesCatalog.TEACHER_SCHEDULE.absolutePath],
+    ['parent', RoutesCatalog.PARENT_DASHBOARD.absolutePath],
+  ];
+
+  it.each(pages)('%s 本人開 %s：進得去', async (role, path) => {
+    setup(role);
+    await router.navigateByUrl(path);
+    expect(router.url).toBe(path);
+  });
+
+  it.each(
+    pages.flatMap(([owner, path]) =>
+      (['admin', 'teacher', 'parent'] as UserRole[])
+        .filter((r) => r !== owner)
+        .map((r) => [r, path] as [UserRole, string]),
+    ),
+  )('%s 身分開 %s：被擋去選身分', async (role, path) => {
+    setup(role);
+    await router.navigateByUrl(path);
+    expect(router.url.split('?')[0]).toBe(RoutePaths.PUBLIC_SELECT_ROLE.absolutePath);
   });
 });
