@@ -166,8 +166,16 @@ export class StudentViewComponent implements OnInit {
       options: this.periodOptions(),
       value: this.periodFilter(),
       always: true,
+      inline: true,
     },
-    { key: 'grade', label: '年級', options: GRADE_OPTIONS, value: this.gradeFilter() },
+    // #3108 計畫席 12-18：期間、年級留在灰帶，科目收進「更多篩選」
+    {
+      key: 'grade',
+      label: '年級',
+      options: GRADE_OPTIONS,
+      value: this.gradeFilter(),
+      inline: true,
+    },
     { key: 'subject', label: '科目', options: this.subjectOptions(), value: this.subjectFilter() },
   ]);
 
@@ -396,7 +404,8 @@ export class StudentViewComponent implements OnInit {
     return fetch(1).pipe(
       switchMap((first) => {
         const pages = Math.ceil(first.meta.total / 200);
-        const rest = pages <= 1 ? of([]) : forkJoin(Array.from({ length: pages - 1 }, (_, i) => fetch(i + 2)));
+        const rest =
+          pages <= 1 ? of([]) : forkJoin(Array.from({ length: pages - 1 }, (_, i) => fetch(i + 2)));
         return rest.pipe(
           map((others) => ({
             aggregates: [first, ...others].flatMap((r) => r.data),

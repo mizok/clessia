@@ -14,20 +14,27 @@
       {{ liveTotal() }} 位家長，<br />{{ activeCount() }} 位啟用中。
     }
   </ng-container>
-  @if (campusLine(); as line) {
-    <p
-      class="m-0 mt-3 text-sm font-medium text-band-ink-muted wide:text-base"
-      data-testid="campus-line"
-    >
-      {{ line }}
-    </p>
+  <!-- 頂欄全部分校：各校人數；選了一間：「只顯示 {校} 的家長 · 切換分校」（同課程頁，#3108 計畫席 12-18） -->
+  @if (campusCtx.id() === null) {
+    @if (campusLine(); as line) {
+      <p
+        class="m-0 mt-3 text-sm font-medium text-band-ink-muted wide:text-base"
+        data-testid="campus-line"
+      >
+        {{ line }}
+      </p>
+    }
+  } @else {
+    <app-campus-scope-line noun="家長" />
   }
 </app-page-open>
 
 <!--
-  工具列（#3082，共用 app-filter-bar，R5「擁有者 12-17」）：搜尋｜狀態｜新增家長、匯入（匯入只在桌機）。
-  手機：搜尋＋「篩選」，狀態在底部 sheet；新增家長在底部欄（app-page-actions）。分校 chip 原樣留在下面，不進 sheet
+  工具列（#3082，共用 app-filter-bar，R5「擁有者 12-17」）：搜尋｜狀態｜⋯（匯入學生與家長）、新增家長。
+  手機：搜尋＋「篩選」，狀態在底部 sheet；新增家長在底部欄（app-page-actions）。分校跟頂欄（#3108）
 -->
+<!-- 頁面「⋯」的選單：放最外層，手機、桌機兩顆入口都拿得到（各自在 @if 裡，參照不到彼此的區塊） -->
+<app-popup-menu #pageMenu [model]="pageMenuItems" />
 <div class="wide:bg-zinc-100">
   <app-filter-bar
     class="page-wrap wide:py-3"
@@ -49,15 +56,29 @@
         />
       </p-iconfield>
     </div>
+    <!-- 「⋯」（#3108 計畫席 12-18：匯入跟學生頁放同一個位置）：手機（<640）的入口在搜尋那一行，桌機在灰帶；同一份選單 -->
+    @if (canManage) {
+      <button
+        filterBarSearch
+        type="button"
+        class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
+        aria-label="更多動作"
+        data-testid="parents-page-menu-mobile"
+        (click)="pageMenu.toggle($event)"
+      >
+        <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
+      </button>
+    }
     <app-page-actions filterBarAction [primary]="primaryAction" (primaryClick)="openCreateDialog()">
-      <!-- A6 `.btn only-d`：匯入只在桌機（手機的底部動作列只有「新增家長」） -->
       @if (canManage) {
         <p-button
-          class="max-wide:hidden"
-          label="匯入學生與家長"
+          class="max-[640.02px]:hidden"
+          icon="pi pi-ellipsis-h"
           severity="secondary"
           [outlined]="true"
-          (onClick)="openImportDialog()"
+          ariaLabel="更多動作"
+          data-testid="parents-page-menu"
+          (onClick)="pageMenu.toggle($event)"
         />
       }
     </app-page-actions>
@@ -65,20 +86,12 @@
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-2 pb-12">
-  <!-- 分校 chip（12-05）：家長頁不跟頂欄分校走，分校（孩子報名的）在這裡多選 -->
-  <app-campus-chips
-    class="block pt-1 wide:pt-4"
-    [campuses]="chipCampuses()"
-    [counts]="campusCounts()"
-    unassignedLabel="孩子未報名"
-    [(selection)]="campusSelection"
-  />
   <app-reload-veil [loading]="loading()">
     <app-skeleton reloadSkeleton label="家長載入中" chapter [count]="4" />
     @if (loadFailed()) {
       <app-load-failed description="沒有讀到家長資料，可能是連線問題" (retry)="loadParents()" />
     } @else if (parents().length === 0) {
-      @if (searchQuery() || selectedStatus() || campusPicked()) {
+      @if (searchQuery() || selectedStatus()) {
         <app-empty-state
           icon="pi pi-search"
           illustration="no-results"

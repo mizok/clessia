@@ -15,13 +15,18 @@
     }
   </ng-container>
   <ng-container openSub>{{ openSub() }}</ng-container>
-  @if (campusLine(); as line) {
-    <p
-      class="m-0 mt-3 text-sm font-medium text-band-ink-muted wide:text-base"
-      data-testid="campus-line"
-    >
-      {{ line }}
-    </p>
+  <!-- 頂欄全部分校：各校人數；選了一間：「只顯示 {校} 的人員 · 切換分校」（同課程頁，#3108 計畫席 12-18） -->
+  @if (campusCtx.id() === null) {
+    @if (campusLine(); as line) {
+      <p
+        class="m-0 mt-3 text-sm font-medium text-band-ink-muted wide:text-base"
+        data-testid="campus-line"
+      >
+        {{ line }}
+      </p>
+    }
+  } @else {
+    <app-campus-scope-line noun="人員" />
   }
 </app-page-open>
 
@@ -61,19 +66,11 @@
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-0 pb-28 wide:pb-32">
-  <!-- 分校 chip（12-05）：人員頁不跟頂欄分校走，分校在這裡多選 -->
-  <app-campus-chips
-    class="block pt-3 wide:pt-6"
-    [campuses]="chipCampuses()"
-    [counts]="campusCounts()"
-    [(selection)]="campusSelection"
-  />
   <!--
     篩選（A6 `.ff`）：角色、教學科目、狀態。桌機是常開的灰色圓角面板；手機收成「篩選　全部 ∨」一列，
     展開後是全寬灰面兩欄。分校不放 —— 它跟頂欄走（#1138）。桌機用 `wide:grid` 蓋掉 `hidden`。
   -->
-  <!-- 上方的分校 chip（host 一直在，隱藏時也留著它的 padding）已經隔開工具列，這裡不再加 -->
-  <div>
+  <div class="pt-3 wide:pt-6">
     <button
       type="button"
       class="flex min-h-11 w-full cursor-pointer items-center gap-3 border-0 border-b border-solid border-zinc-200 bg-transparent px-0 py-3 text-left wide:hidden"
@@ -151,7 +148,7 @@
     @if (loadFailed()) {
       <app-load-failed description="沒有讀到人員資料，可能是連線問題" (retry)="loadStaff()" />
     } @else if (visibleRows().length === 0) {
-      @if (narrowed() || campusPicked()) {
+      @if (narrowed()) {
         <app-empty-state
           illustration="no-results"
           title="找不到符合的人員"

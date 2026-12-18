@@ -3,7 +3,7 @@ title: 家長資料
 summary: 管理家長帳號，關聯學生，處理帳號相關操作。
 category: spec
 status: active
-updated: 2026-12-10
+updated: 2026-12-18
 tags: [specs, admin, student-affairs, parents]
 ---
 
@@ -11,15 +11,14 @@ tags: [specs, admin, student-affairs, parents]
 
 **路徑**: `/admin/parents`
 
-**分校 chip，不跟頂欄分校走**（擁有者 12-05 裁定，同人員管理；理由見 [頂欄分校](../../../architecture/campus-context.md)「人的頁面」一節）：這頁頂欄不顯示分校切換。
-家長的分校＝**孩子報名的分校**（`lib/parent-campus-scope.ts`），孩子跨校的家長兩間都在。
+**分校跟頂欄走**（擁有者 12-18 #3108，取代 12-05 的頁內分校 chip；理由見 [頂欄分校](../../../architecture/campus-context.md)「人的頁面」一節）：
+頂欄可選「全部分校」＝不篩（含孩子沒報名的家長）。家長的分校＝**孩子報名的分校**（`lib/parent-campus-scope.ts`），孩子跨校的家長兩間都在。
 
-- 不受分校限制的管理員：`全部 N`、各分校 `n`、`孩子未報名 n`（孩子一筆報名都沒有），可多選，預設全部；人數不含封存、不受搜尋與狀態影響
-- 受限的管理員：chip 只有自己的分校，沒有「全部」與「孩子未報名」；只有一間時 chip 列不顯示
-- 標題下一行：「全部分校 · 東區分校 18、西區分校 12，3 位的孩子還沒報名。」／「篩選：西區分校（全部 30 位）」／「只顯示 東區分校 的家長」
-- 按 chip 回第 1 頁重查；空結果的「清除篩選」連 chip 一起放回全部
+- 標題下一行：頂欄全部分校「全部分校 · 東區分校 18、西區分校 12，3 位的孩子還沒報名。」（受限者「只顯示 東區分校 的家長」）；選一間「只顯示 西區分校 的家長 · 切換分校」（同課程頁的 `app-campus-scope-line`，「切換分校」開頂欄選單）
+- 「匯入學生與家長」在頁面〔⋯〕裡，跟學生頁同一個位置（#3108 計畫席 12-18）
+- 在頂欄換分校回第 1 頁重查；空結果的「清除篩選」只清搜尋與狀態，分校不動
 - 色面標題「N 位家長」**不含封存**（同清單預設與 chip「全部 N」的口徑；計畫席 12-05），封存的在狀態篩選裡看
-- API：`GET /api/parents?campusIds=a,b&includeUnassigned=true`，回 `summary.campusCounts`
+- API：`GET /api/parents?campusIds=a`（全部分校不帶），回 `summary.campusCounts`
   **角色**: Admin
   **分組**: 學務管理
 

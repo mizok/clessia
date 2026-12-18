@@ -328,8 +328,10 @@ export class EnrollmentsPage {
       options: this.classOptions(),
       value: this.classId(),
       long: true,
+      inline: true,
     },
-    { key: 'event', label: '事件', options: this.eventOptions, value: this.event() },
+    // #3108 計畫席 12-18：班級、事件留在灰帶，狀態收進「更多篩選」
+    { key: 'event', label: '事件', options: this.eventOptions, value: this.event(), inline: true },
     { key: 'status', label: '狀態', options: this.statusOptions, value: this.status() },
   ]);
   /** 總數行後面的 chip：工具列欄位＋從費用方案頁帶來的 feeTemplateId（網址參數，沒有欄位） */

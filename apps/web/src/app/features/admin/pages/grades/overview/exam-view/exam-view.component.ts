@@ -151,6 +151,7 @@ export class ExamViewComponent implements OnInit {
       key: 'period',
       label: '期間',
       always: true,
+      inline: true,
       value: this.periodFilter(),
       options: [
         { label: `本學期（${rangeLabel(currentSemester(this.today()))}）`, value: 'current' },
@@ -164,8 +165,10 @@ export class ExamViewComponent implements OnInit {
       ],
     },
     {
+      // #3108 計畫席 12-18：期間、種類（主任最常切）留在灰帶，科目收進「更多篩選」
       key: 'kind',
       label: '種類',
+      inline: true,
       value: this.kindFilter(),
       options: [
         { label: '全部', value: null },

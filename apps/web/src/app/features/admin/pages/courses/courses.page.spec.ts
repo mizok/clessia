@@ -1404,10 +1404,15 @@ describe('CoursesPage', () => {
     });
 
     // #3107 二讀 C6：工具列的「含歷史班級」開關真的去讀已結束的班
-    it('按工具列的「含歷史班級」：去讀已結束的班（includeHistorical），並出結束日起訖', () => {
+    // #3108 計畫席 12-18：灰帶留科目、老師；狀態與「含歷史班級」收進「更多篩選」
+    it('灰帶只有科目、老師；按「更多篩選」裡的「含歷史班級」：去讀已結束的班，並出結束日起訖', () => {
       setup();
+      for (const key of ['subject', 'teacher']) expect(fbq(`filter-bar-${key}`)).not.toBeNull();
+      expect(fbq('filter-bar-status')).toBeNull();
       classesServiceMock.list.mockClear();
-      fbq('filter-bar-historical')!.click();
+      fbq('filter-bar-more')!.click();
+      fixture.detectChanges();
+      fbq('filter-more-historical')!.querySelector('button')!.click();
       fixture.detectChanges();
       expect(classesServiceMock.list).toHaveBeenCalledWith(
         expect.objectContaining({ includeHistorical: true }),
