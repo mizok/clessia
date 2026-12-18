@@ -1,8 +1,6 @@
 import { signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { By } from '@angular/platform-browser';
-import { Popover } from 'primeng/popover';
 import { provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
@@ -18,7 +16,6 @@ import { ReferenceDataService } from '@core/reference-data.service';
 import { CheckinCardsService } from '@core/checkin-cards.service';
 import { HttpErrorResponse } from '@angular/common/http';
 
-import { FilterPanelComponent } from '@shared/components/filter-panel/filter-panel.component';
 import { StudentsPage } from './students.page';
 import { PrintCardsDialogComponent } from './print-cards-dialog/print-cards-dialog.component';
 
@@ -800,44 +797,56 @@ describe('StudentsPage', () => {
     const lastCall = () =>
       studentsServiceMock.list.mock.calls.at(-1)![0] as Record<string, unknown>;
 
-    it('工具列：「篩選」在右群組（page-actions 裡）；手機搜尋框＋篩選同一列、整條吸頂（#2621 C-27／C-48）', () => {
-      respond([row('a', '王一', 'J3')]);
-      expect(root().querySelector('app-page-actions app-filter-toggle')).not.toBeNull();
+    // #3082（擁有者 12-17）：舊「篩選：全部」浮層＋已套用 chip 換成共用 app-filter-bar
+    const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const norm = (t: string | null | undefined) => (t ?? '').replace(/\s+/g, ' ').trim();
+    const chipTexts = () =>
+      [...document.querySelectorAll('[data-testid^="filter-chip-"]')].map((b) =>
+        (b.textContent ?? '').replace(/\s+/g, ''),
+      );
+    const openSheet = () => {
+      q('filter-bar-toggle')!.click();
+      fixture.detectChanges();
+    };
+    const sheetPick = (key: string, label: string) => {
+      [...q(`filter-sheet-${key}`)!.querySelectorAll('button')]
+        .find((b) => norm(b.textContent).startsWith(label))!
+        .click();
+      fixture.detectChanges();
+    };
+    const apply = () => {
+      q('filter-sheet-apply')!.click();
+      fixture.detectChanges();
+    };
 
-      const search = root().querySelector('.clessia-filter-search') as HTMLElement;
-      expect(search.classList).toContain('flex-1');
-      expect(search.classList).not.toContain('min-w-full');
-      expect(search.classList.contains('wide:w-[25rem]')).toBe(true);
-      const wrap = search.parentElement as HTMLElement;
-      expect(wrap.classList.contains('flex-wrap')).toBe(false);
-      expect(wrap.querySelector(':scope > div.order-1.w-full.h-0')).toBeNull();
-      const bar = root().querySelector('[role="search"]')!.parentElement!;
+    it('工具列是共用 app-filter-bar（舊的篩選鈕、浮層、已套用 chip 都不在）；手機整條吸頂（#2621 C-48）', () => {
+      respond([row('a', '王一', 'J3')]);
+      expect(
+        root().querySelector('app-filter-bar [data-testid="filter-bar-toggle"]'),
+      ).not.toBeNull();
+      expect(
+        root().querySelector('app-filter-toggle, app-filter-panel, app-active-filters'),
+      ).toBeNull();
+      expect(root().querySelector('app-filter-bar input[aria-label="搜尋學生"]')).not.toBeNull();
+      const bar = root().querySelector('app-filter-bar')!.parentElement!;
       expect(bar.classList).toContain('max-wide:sticky');
       expect(bar.classList).toContain('max-wide:top-0');
     });
 
-    it('篩選面板是浮層（Popover）：沒打開時不在 DOM，打開後在 body 上、不在頁面內', () => {
+    it('篩選 sheet 四組照搬：年級帶人數、狀態、學校、卡片；沒有「今天」那列（不顯示出席）', () => {
       respond([row('a', '王一', 'J3')]);
-      const panel = () => document.body.querySelector('#students-filters');
-      expect(panel()).toBeNull();
-
-      (root().querySelector('app-filter-toggle button') as HTMLButtonElement).click();
-      fixture.detectChanges();
-      expect(panel()).not.toBeNull();
-      expect(root().contains(panel())).toBe(false);
-    });
-
-    it('點浮層外面關掉後，「篩選」鈕的 aria-expanded 回到 false（onHide 回寫）', () => {
-      respond([row('a', '王一', 'J3')]);
-      const btn = root().querySelector('app-filter-toggle button') as HTMLButtonElement;
-      btn.click();
-      fixture.detectChanges();
-      expect(btn.getAttribute('aria-expanded')).toBe('true');
-
-      // 外點擊由 Popover 自己關：直接呼叫它的 hide()，會發 onHide
-      fixture.debugElement.query(By.directive(Popover)).injector.get(Popover).hide();
-      fixture.detectChanges();
-      expect(btn.getAttribute('aria-expanded')).toBe('false');
+      openSheet();
+      const groups = [...document.querySelectorAll('[data-testid^="filter-sheet-"] legend')].map(
+        (l) => norm(l.textContent),
+      );
+      expect(groups).toEqual(['年級', '狀態', '學校', '卡片']);
+      const grades = [...q('filter-sheet-grade')!.querySelectorAll('button')].map((b) =>
+        norm(b.textContent),
+      );
+      expect(grades).toContain('國三 48');
+      expect(norm(document.querySelector('.filter-bar__sheet')?.textContent)).not.toMatch(
+        /今天有課|還沒到|該到沒到/,
+      );
     });
 
     it('依年級分章，章名張數讀 byGrade（不是這一頁的列數）', () => {
@@ -970,39 +979,35 @@ describe('StudentsPage', () => {
       expect(studentsServiceMock.list.mock.calls.length).toBe(calls);
     });
 
-    it('篩選面板沒有「今天」那列（不顯示出席）', () => {
+    it('條件 chip：狀態預設寫「在籍」不寫「全部」；sheet 選年級與停用後各自變黑框，再把年級改回全部只拿掉年級', () => {
       respond([row('a', '王一', 'J3')]);
-      // 面板是 Popover：打開後掛在 body 上
-      (root().querySelector('app-filter-toggle button') as HTMLButtonElement).click();
+      // 全是預設值：手機整排 chip 不畫；桌機鈕上狀態寫預設值本身「在籍」
+      expect(q('filter-bar-conditions')).toBeNull();
+      expect(
+        norm(root().querySelector('[data-testid="filter-bar-status"]')!.textContent),
+      ).toContain('在籍');
+
+      openSheet();
+      sheetPick('grade', '國三');
+      sheetPick('status', '已停用');
+      apply();
+      respond([row('a', '王一', 'J3')]);
+      expect(lastCall()).toMatchObject({ grade: 'J3', isActive: false });
+      expect(chipTexts()).toEqual(['年級：國三', '狀態：已停用', '學校：全部', '卡片：全部']);
+      expect(
+        [...document.querySelectorAll('[data-testid^="filter-chip-"][data-on]')].map((b) =>
+          b.getAttribute('data-testid'),
+        ),
+      ).toEqual(['filter-chip-grade', 'filter-chip-status']);
+      expect(norm(q('filter-bar-count')!.textContent)).toBe('2');
+
+      q('filter-chip-grade')!.click();
       fixture.detectChanges();
-      const panel = document.body.querySelector('#students-filters')!.textContent!;
-      expect(panel).toContain('年級');
-      expect(panel).not.toMatch(/今天有課|還沒到|該到沒到/);
-    });
-
-    // #2206：手機的已套用條件 chip，點 × 拿掉那個條件並重抓；沒條件時不渲染
-    it('已套用條件 chip：選了年級與停用各一顆，點年級那顆只拿掉年級', () => {
-      respond([row('a', '王一', 'J3')]);
-      expect(root().querySelector('app-active-filters ul')).toBeNull();
-
-      (component as any).onGradeChange('J3');
-      respond([row('a', '王一', 'J3')]);
-      (component as any).onStatusFilterChange('inactive');
-      respond([row('a', '王一', 'J3')]);
-      fixture.detectChanges();
-      const chips = () =>
-        [...root().querySelectorAll('app-active-filters button')].map((b) =>
-          b.getAttribute('aria-label'),
-        );
-      expect(chips()).toEqual(['移除篩選：國三', '移除篩選：已停用']);
-
-      root().querySelector<HTMLButtonElement>('[aria-label="移除篩選：國三"]')!.click();
+      sheetPick('grade', '全部');
+      apply();
       expect((component as any).selectedGrade()).toBeNull();
       expect((component as any).statusFilter()).toBe('inactive');
       expect(lastCall()['grade']).toBeUndefined();
-      respond([row('a', '王一', 'J3')]);
-      fixture.detectChanges();
-      expect(chips()).toEqual(['移除篩選：已停用']);
     });
 
     it('清除篩選：搜尋、年級、今天、狀態一起清，只重查一次，清完同一個字還送得出去', () => {
@@ -1026,8 +1031,8 @@ describe('StudentsPage', () => {
       expect(lastCall()['search']).toBe('王');
     });
 
-    // 計畫席 11-03 裁定（#2206 ①b）：搜尋框在抽屜外，抽屜的「清除」不能無聲清掉它
-    it('抽屜的「清除」只清篩選條件，搜尋框留著', () => {
+    // 計畫席 11-03 裁定（#2206 ①b）：搜尋框在 sheet 外，sheet 的「清除」不能無聲清掉它
+    it('sheet 的「清除」只清篩選條件，搜尋框留著', () => {
       respond([row('a', '王一', 'J3')]);
       type('王');
       vi.advanceTimersByTime(300);
@@ -1035,9 +1040,9 @@ describe('StudentsPage', () => {
       (component as any).onGradeChange('J3');
       respond([row('a', '王一', 'J3')]);
 
-      fixture.debugElement
-        .query(By.directive(FilterPanelComponent))
-        .componentInstance.cleared.emit();
+      openSheet();
+      q('filter-sheet-clear')!.click();
+      apply();
       vi.advanceTimersByTime(500);
 
       expect((component as any).searchQuery()).toBe('王');
@@ -1045,27 +1050,27 @@ describe('StudentsPage', () => {
       expect(lastCall()).toMatchObject({ search: '王', grade: undefined, isActive: true });
     });
 
-    it('年級跟學制對不上（#1820）：送 schoolMismatch、寫進篩選摘要，清除篩選一併清', () => {
+    it('年級跟學制對不上（#1820）：送 schoolMismatch、chip 寫出來，清除篩選一併清', () => {
       respond([row('a', '王一', 'J3')]);
 
-      (component as any).onSchoolMismatchChange(true);
+      (component as any).onFilterChange({ key: 'school', value: true });
       expect(lastCall()['schoolMismatch']).toBe(true);
-      expect((component as any).filterSummary()).toContain('年級跟學制對不上');
       expect((component as any).hasFilter()).toBe(true);
       respond([row('a', '王一', 'J3')]);
+      expect(chipTexts()).toContain('學校：年級跟學制對不上');
 
       (component as any).clearFilters();
       vi.advanceTimersByTime(500);
       expect(lastCall()['schoolMismatch']).toBeUndefined();
     });
 
-    it('還沒換新卡（#2053）：送 withoutCard、寫進篩選摘要，清除篩選一併清', () => {
+    it('還沒換新卡（#2053）：送 withoutCard、chip 寫出來，清除篩選一併清', () => {
       respond([row('a', '王一', 'J3')]);
 
-      (component as any).onCardFilterChange('without');
+      (component as any).onFilterChange({ key: 'card', value: 'without' });
       expect(lastCall()['withoutCard']).toBe(true);
-      expect((component as any).filterSummary()).toContain('還沒換新卡');
       respond([row('a', '王一', 'J3')]);
+      expect(chipTexts()).toContain('卡片：還沒換新卡');
 
       (component as any).clearFilters();
       vi.advanceTimersByTime(500);
@@ -1073,25 +1078,21 @@ describe('StudentsPage', () => {
     });
 
     // #2267：發卡 COMMIT 後列印被關掉／印失敗，那批人已不在「還沒換新卡」裡 —— 用這個找回來重印
-    it('今天發的卡（#2267）：送 cardIssuedToday、跟還沒換新卡互斥；摘要與 chip；清除一併清', () => {
+    it('今天發的卡（#2267）：送 cardIssuedToday、跟還沒換新卡互斥；chip 寫出來；改回全部一併清', () => {
       respond([row('a', '王一', 'J3')]);
 
-      (component as any).onCardFilterChange('today');
+      (component as any).onFilterChange({ key: 'card', value: 'today' });
       expect(lastCall()['cardIssuedToday']).toBe(true);
       expect(lastCall()['withoutCard']).toBeUndefined();
-      expect((component as any).filterSummary()).toContain('今天發的卡');
-      expect((component as any).activeFilters()).toContainEqual({
-        key: 'card',
-        label: '今天發的卡',
-      });
       respond([row('a', '王一', 'J3')]);
+      expect(chipTexts()).toContain('卡片：今天發的卡');
 
-      (component as any).onCardFilterChange('without');
+      (component as any).onFilterChange({ key: 'card', value: 'without' });
       expect(lastCall()['withoutCard']).toBe(true);
       expect(lastCall()['cardIssuedToday']).toBeUndefined();
       respond([row('a', '王一', 'J3')]);
 
-      (component as any).removeFilter('card');
+      (component as any).onFilterChange({ key: 'card', value: null });
       expect(lastCall()['withoutCard']).toBeUndefined();
       expect(lastCall()['cardIssuedToday']).toBeUndefined();
     });

@@ -173,6 +173,41 @@ describe('FilterBarComponent（#3062）', () => {
       expect(q('page-action')).not.toBeNull();
     });
 
+    // #3082：預設值本身是個條件（學生狀態「在籍」）時照寫，不寫成「全部」；選項的人數只在選項上
+    it('預設值不是「全部…」時 chip 寫它本身；選項帶的人數出現在 sheet，不進 chip', () => {
+      host.fields.set([
+        {
+          key: 'status',
+          label: '狀態',
+          options: [
+            { label: '在籍', value: 'active' },
+            { label: '全部', value: 'all' },
+          ],
+          value: 'active',
+          resetValue: 'active',
+        },
+        {
+          key: 'grade',
+          label: '年級',
+          options: [
+            { label: '全部', value: null, count: 12 },
+            { label: '國三', value: 'J3', count: 5 },
+          ],
+          value: 'J3',
+        },
+      ]);
+      fixture.detectChanges();
+      expect(chip('status').textContent!.replace(/\s+/g, '')).toBe('狀態：在籍');
+      expect(chip('grade').textContent!.replace(/\s+/g, '')).toBe('年級：國三');
+      chip('grade').click();
+      fixture.detectChanges();
+      expect(
+        [...q('filter-sheet-grade')!.querySelectorAll('button')].map((b) =>
+          b.textContent!.replace(/\s+/g, ' ').trim(),
+        ),
+      ).toEqual(['全部 12', '國三 5']);
+    });
+
     it('點 chip 開 sheet，滑上來後焦點落在那一欄選中的選項', () => {
       setValue('event', 'left');
       chip('event').click();

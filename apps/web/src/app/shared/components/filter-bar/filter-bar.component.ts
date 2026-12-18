@@ -9,6 +9,8 @@ import type { ActiveFilter } from '../active-filters/active-filters.component';
 export interface FilterBarOption {
   readonly label: string;
   readonly value: unknown;
+  /** 選項旁的灰色人數（學生頁的年級「國一 12」）；只在選項上，不進鈕上的值與手機 chip */
+  readonly count?: number;
 }
 
 export interface FilterBarField {
@@ -98,9 +100,7 @@ export class FilterBarComponent {
   protected readonly mainFields = computed(() => this.fields().filter((f) => !f.lead));
   protected readonly activeCount = computed(() => this.fields().filter(isActive).length);
   /** 手機條件 chip 列：有在篩、或有一直有值的欄才畫（家長頁只有狀態且是預設值＝不畫） */
-  protected readonly showChips = computed(() =>
-    this.fields().some((f) => f.always || isActive(f)),
-  );
+  protected readonly showChips = computed(() => this.fields().some((f) => f.always || isActive(f)));
 
   protected readonly sheetOpen = signal(false);
   /** sheet 的草稿：開的時候抄一份目前的值，「套用」才發出去 */
@@ -113,8 +113,13 @@ export class FilterBarComponent {
   protected isReset(f: FilterBarField): boolean {
     return f.value === resetOf(f);
   }
+  /**
+   * 鈕上與手機 chip 的值。預設值是「全部班級」這種時寫「全部」；預設值本身是個條件時照寫
+   * （學生的狀態預設「在籍」、家長的「啟用＋停用」——寫成「全部」就說錯了，#3082）
+   */
   protected valueText(f: FilterBarField): string {
-    return !f.always && this.isReset(f) ? '全部' : optionLabel(f, f.value);
+    const label = optionLabel(f, f.value);
+    return !f.always && this.isReset(f) && label.startsWith('全部') ? '全部' : label;
   }
 
   protected emit(f: FilterBarField, value: unknown): void {
