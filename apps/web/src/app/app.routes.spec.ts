@@ -476,7 +476,9 @@ describe('app.routes —— guard 掛在對的位置（#3125）', () => {
 
   it('掛 ShellLayout 的殼層有 authGuard', () => {
     expect(shell).toBeDefined();
-    expect(shell!.canActivate).toContain(authGuard);
+    // 一定要先轉成陣列：canActivate 整行刪掉時是 undefined，toContain 會改走物件子集合比對，
+    // 函式沒有自有屬性 → 恆真（審核席 #3125 R6／R7 刪整行的突變就是這樣存活的）
+    expect(shell!.canActivate ?? []).toContain(authGuard);
   });
 
   it.each([
@@ -485,7 +487,9 @@ describe('app.routes —— guard 掛在對的位置（#3125）', () => {
   ])('ADMIN_ROUTES 的 %s 掛著自己的 guard', (path, guard) => {
     const route = ADMIN_ROUTES.find((r) => r.path === path);
     expect(route).toBeDefined();
-    expect(route!.canActivate).toContain(guard);
+    // 一定要先轉成陣列：canActivate 整行刪掉時是 undefined，toContain 會改走物件子集合比對，
+    // 函式沒有自有屬性 → 恆真（審核席 #3125 R6／R7 刪整行的突變就是這樣存活的）
+    expect(route!.canActivate ?? []).toContain(guard);
   });
 
   let router: Router;
