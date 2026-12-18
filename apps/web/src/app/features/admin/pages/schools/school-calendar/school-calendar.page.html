@@ -39,7 +39,7 @@
   <app-load-failed description="沒有讀到這所學校的行事曆，可能是連線問題" (retry)="load()" />
 } @else if (!school()) {
   <app-empty-state
-    icon="pi pi-building-columns"
+    illustration="not-found"
     title="找不到這所學校"
     description="可能已經刪除了，回學校清單看看"
   />
@@ -68,7 +68,7 @@
 
       @if (rows().length === 0) {
         <app-empty-state
-          icon="pi pi-calendar"
+          illustration="no-calendar"
           [title]="'這期還沒有 ' + schoolLabel() + ' 的行事曆'"
           description="點「新增事件」填開學、休業式、寒暑假"
         />

@@ -409,6 +409,11 @@ describe('EnrollmentsPage', () => {
     await setup([], 0);
 
     expect(fixture.nativeElement.textContent).toContain('近 30 天沒有報名進出');
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/quiet-day-256.png');
     // 三要素：報名要先有什麼、從哪裡報，並給去處
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('[data-testid="empty-how"]')!.textContent).toContain(
@@ -498,7 +503,9 @@ describe('EnrollmentsPage', () => {
       it('下拉鈕寫「標籤＋值」：沒篩寫全部，期間寫目前期間', async () => {
         await setup();
         const text = (key: string) =>
-          q(`filter-bar-${key}`)!.querySelector('.p-select-label')!.textContent!.replace(/\s+/g, '');
+          q(`filter-bar-${key}`)!
+            .querySelector('.p-select-label')!
+            .textContent!.replace(/\s+/g, '');
         // ngModel 寫進 p-select 要等一拍
         await fixture.whenStable();
         fixture.detectChanges();

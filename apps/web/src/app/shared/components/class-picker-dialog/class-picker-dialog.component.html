@@ -33,7 +33,23 @@
     </div>
   } @else if (filteredClasses().length === 0) {
     <div class="class-picker__empty flex flex-col items-center gap-3 px-0 py-10 text-zinc-500">
-      <i class="pi pi-inbox text-[2rem]"></i>
+      <!-- 插圖：篩選／搜尋濾空是 no-results，真的沒有可加入的班是 no-classes（#3074） -->
+      <img
+        class="size-18"
+        [src]="
+          '/illustrations/empty/' +
+          (searchQuery() || gradeFilter() ? 'no-results' : 'no-classes') +
+          '-256.png'
+        "
+        [attr.srcset]="
+          '/illustrations/empty/' +
+          (searchQuery() || gradeFilter() ? 'no-results' : 'no-classes') +
+          '-512.png 2x'
+        "
+        alt=""
+        decoding="async"
+        data-testid="empty-state-illustration"
+      />
       <!-- #2924 A15：被年級篩選濾空時講出來，給一顆清掉篩選的鈕（學生已報完同年級的班很常見） -->
       @if (gradeFilter(); as grade) {
         <span class="text-sm" data-testid="class-picker-empty">

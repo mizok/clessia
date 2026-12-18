@@ -595,6 +595,9 @@ describe('ExamsComponent', () => {
       openPending([]);
       const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
       expect(text).toContain('沒有等著登成績的考試');
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="empty-state-illustration"]')?.getAttribute('src'),
+      ).toBe('/illustrations/empty/all-clear-256.png');
       expect(text).not.toContain('尚無考試資料');
     });
 

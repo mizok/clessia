@@ -39,13 +39,13 @@
 </div>
 
 @if (primary(); as action) {
-  <!-- 手機：貼底方角欄（#3076，擁有者 12-17 B5）：坐在底部分頁列正上方、滿版、淺橘底＋1px 橘頂線，無圓角無陰影。
+  <!-- 手機：貼底方角欄（#3076，擁有者 12-17 B5）：坐在底部分頁列正上方、滿版、淺橘底、沒有頂線（擁有者 12-17 看過 B5 後再裁），無圓角無陰影。
        兩顆等寬（次要左、主要右）、一顆主要滿版（取代 #2005 的「一顆只包住按鈕」）。**底部留白不在這裡** —— 這個元件宣告在頁面標頭，
        佔位塊放這裡等於保留了標頭下方的空間，而托盤蓋住的是清單最後一列。
        留白由 `.shell-content` 用 `:has()` 自己處理，見 shell-layout 的模板。 -->
   <div
     data-toast-dock
-    class="page-actions__dock fixed inset-x-0 bottom-(--bottom-chrome) z-100 flex gap-2 border-0 border-t border-solid border-accent-500 bg-accent-50 px-3 py-2 min-[640.02px]:hidden"
+    class="page-actions__dock fixed inset-x-0 bottom-(--bottom-chrome) z-100 flex gap-2 bg-accent-50 px-3 py-2 min-[640.02px]:hidden"
   >
     @if (secondary(); as second) {
       <p-button

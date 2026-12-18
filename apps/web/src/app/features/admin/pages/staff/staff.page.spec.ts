@@ -156,6 +156,11 @@ describe('StaffPage', () => {
     it('有「帳號管理」：主鈕〔新增人員〕開的是同一個新增', async () => {
       const { f, empty } = await make(['manage_staff']);
       expect(empty.textContent).toContain('還沒有人員');
+      expect(
+        (empty as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/no-people-256.png');
       const open = vi.spyOn(f.componentInstance, 'openCreateDialog').mockImplementation(() => {});
       empty.querySelector('button')!.click();
       expect(open).toHaveBeenCalledTimes(1);

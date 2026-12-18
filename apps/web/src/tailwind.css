@@ -41,6 +41,7 @@
 @source './app/shared/components/audit-log-button';
 @source './app/shared/components/search-field';
 @source './app/shared/components/update-pill';
+@source './app/shared/components/update-dialog';
 @source './app/shared/components/setting-source';
 @source './app/shared/components/select-field';
 @source './app/shared/components/page-open';
@@ -308,7 +309,7 @@
 /*
  * 手機底部行動欄（page-actions 的 .page-actions__dock）的尺寸只在這裡定（#2293）：
  * - 欄貼在 `--bottom-chrome` 上（底部分頁列正上方），不再離底浮起（#3076，擁有者 12-17：托盤改貼底方角欄，拿掉 --tray-bottom-gap）
- * - `--tray-height`：欄本身高（py-2 上下 8＋按鈕 h-11 44＋頂線 1）
+ * - `--tray-height`：欄本身高（py-2 上下 8＋按鈕 h-11 44；12-17 拿掉頂線）
  * - `--tray-clearance`：有欄時內容底部要留的空間＝欄高＋safe-area，捲到底時最後一列不被蓋
  * - `--tray-top`：欄頂離視窗底的距離（ShellLayout 手機版會連同 clearance 一起重宣告，因為底部列）（疊在欄上方的浮條用，例如課程頁的手機批次列）
  */
@@ -316,7 +317,7 @@
   /* 視窗底部被佔掉的高度：預設只有 safe-area；手機殼有底部分頁列時由 ShellLayout 改成列高＋safe-area。
      貼底的 fixed 元件（停靠列、批次列）用它，不要直接寫 env(safe-area-inset-bottom) */
   --bottom-chrome: env(safe-area-inset-bottom, 0px);
-  --tray-height: 61px;
+  --tray-height: 60px;
   --tray-clearance: calc(var(--tray-height) + env(safe-area-inset-bottom, 0px));
   --tray-top: calc(var(--tray-height) + var(--bottom-chrome));
 }

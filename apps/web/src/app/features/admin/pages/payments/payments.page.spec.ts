@@ -2306,6 +2306,11 @@ describe('PaymentsPage', () => {
       expect(host().querySelector('[data-testid="overdue-empty"]')?.textContent?.trim()).toBe(
         '目前沒有逾期的帳單。',
       );
+      expect(
+        (host() as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/no-dues-256.png');
       expect(host().querySelectorAll('.colls details.coll')).toHaveLength(3);
     });
 

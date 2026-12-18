@@ -132,6 +132,11 @@ describe('CampusesPage', () => {
     fixture.detectChanges();
     const el = (fixture.nativeElement as HTMLElement).querySelector('app-empty-state')!;
     expect(el.textContent).toContain('還沒有分校');
+    expect(
+      (el as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-building-256.png');
     expect(el.textContent).toContain('課程、班級、學生報名都掛在分校底下');
     expect([...el.querySelectorAll('button')].map((b) => b.textContent!.trim())).toEqual([
       '新增分校',
@@ -476,6 +481,11 @@ describe('CampusesPage', () => {
       );
       await show([], { total: 3, activeCount: 3, inactiveCount: 0 });
       expect(text()).toContain('找不到「xyz」。可以用分校名、路名或電話找。');
+      expect(
+        (fixture.nativeElement as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/no-results-256.png');
       expect(
         [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')].some(
           (b) => b.textContent!.trim() === '清除搜尋',

@@ -47,11 +47,13 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 import { ClassFormDialogComponent } from '../class-form-dialog/class-form-dialog.component';
 import { GenerateSessionsDialogComponent } from '../generate-sessions-dialog/generate-sessions-dialog.component';
 import { DeactivateClassDialogComponent } from '../deactivate-class-dialog/deactivate-class-dialog.component';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 @Component({
   selector: 'app-class-detail',
   standalone: true,
   imports: [
+    EmptyStateComponent,
     SkeletonComponent,
     ReloadVeilComponent,
     PageOpenComponent,
@@ -330,14 +332,19 @@ export class ClassDetailPage implements OnInit {
           this.cls.set(res.data);
           this.loading.set(false);
         },
-        error: () => {
+        error: (e: { status?: number }) => {
+          this.loading.set(false);
+          // 404＝網址那個班不存在（或不在你的分校）：畫「找不到」，不是載入失敗（#3074，同學生檔案 #2924 A22）
+          if (e?.status === 404) {
+            this.cls.set(null);
+            return;
+          }
           this.messageService.add({
             severity: 'error',
             summary: '載入失敗',
             detail: '無法載入班級資料',
           });
           this.loadFailed.set(true);
-          this.loading.set(false);
         },
       });
   }

@@ -36,6 +36,7 @@ import {
   type SaveAcademyScoresInput,
 } from '@core/academy-exams.service';
 import { StudentsService, type Student } from '@core/students.service';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 export interface ScoreRow {
   studentId: string;
@@ -66,6 +67,7 @@ const STATUS_OPTIONS: Array<{ label: string; value: AcademyScoreStatus }> = [
   selector: 'app-academy-score-editor',
   standalone: true,
   imports: [
+    EmptyStateComponent,
     DialogFrameComponent,
     FormsModule,
     RouterLink,

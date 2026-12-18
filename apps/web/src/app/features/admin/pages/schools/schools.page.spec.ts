@@ -106,6 +106,11 @@ describe('SchoolsPage', () => {
     fixture.detectChanges();
     const el = (fixture.nativeElement as HTMLElement).querySelector('app-empty-state')!;
     expect(el.textContent).toContain('還沒有學校');
+    expect(
+      (el as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-building-256.png');
     expect(el.textContent).toContain('可以之後再補');
     expect(el.querySelector('button')!.textContent!.trim()).toBe('新增學校');
     expect(el.querySelector('[data-testid="empty-prev"]')!.getAttribute('href')).toBe(

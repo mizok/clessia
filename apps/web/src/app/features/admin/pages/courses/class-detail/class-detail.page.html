@@ -86,6 +86,15 @@
   <div class="page-wrap pt-6">
     <app-load-failed description="沒有讀到這個班的資料，可能是連線問題" (retry)="loadClass()" />
   </div>
+} @else if (!loading() && !cls()) {
+  <!-- 網址那個班不存在：色面標題寫「找不到這個班」，內容區配圖（#3074） -->
+  <div class="page-wrap pt-6">
+    <app-empty-state
+      illustration="not-found"
+      title="可能已經刪除，或不在你管理的分校"
+      [headingLevel]="2"
+    />
+  </div>
 } @else if (cls(); as c) {
   <!-- A6 `.tbar`＋`.tabs`／`.tlink`（同餐費頁）：分頁是 nav 裡的按鈕、aria-current 標目前那頁 -->
   <div class="bg-zinc-100">
@@ -185,11 +194,13 @@
         <app-reload-veil [loading]="enrollmentsLoading()">
           <app-skeleton reloadSkeleton class="mt-3" label="名單載入中" [count]="3" />
           @if (enrollments().length === 0) {
-            <p class="m-0 py-8 text-base text-zinc-700">
-              還沒有學生。{{
-                c.isActive ? '用上面的「加入學生」「複製名單」或「Excel 匯入」加進來。' : ''
-              }}
-            </p>
+            <app-empty-state
+              illustration="no-students"
+              title="還沒有學生。"
+              [description]="
+                c.isActive ? '用上面的「加入學生」「複製名單」或「Excel 匯入」加進來。' : undefined
+              "
+            />
           } @else {
             <!-- 名冊（A6 class.html 的列）：整列可點進學生檔案，⋯ 是在籍狀態的操作 -->
             @for (enrollment of enrollments(); track enrollment.id; let idx = $index) {

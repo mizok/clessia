@@ -1837,6 +1837,11 @@ describe('CoursesPage', () => {
       refDataMock.campuses.set([]);
       fixture.detectChanges();
       expect(text()).toContain('你目前沒有可以管理的分校。請洽補習班的管理者把你加到分校。');
+      expect(
+        (el() as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/no-building-256.png');
       expect(text()).not.toContain('沒有讀到分校清單');
       expect(page()['canCreateCourse']()).toBe(false);
       expect(text()).not.toContain('還沒有分校，課程要開在分校底下');
@@ -1847,6 +1852,11 @@ describe('CoursesPage', () => {
       refDataMock.campuses.set([]);
       fixture.detectChanges();
       expect(text()).toContain('還沒有分校，課程要開在分校底下');
+      expect(
+        (el() as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/no-building-256.png');
       expect(text()).not.toContain('請洽補習班的管理者');
       const prev = el().querySelector('[data-testid="empty-prev"]')!;
       expect(prev.textContent!.trim()).toBe('上一步：分校');
@@ -1942,6 +1952,11 @@ describe('CoursesPage', () => {
       loadCourses([]);
       expect(el().querySelector('h1')?.textContent?.trim()).toBe('本校還沒有課程。');
       expect(text()).toContain('還沒有課程，所以也還沒有班');
+      expect(
+        (el() as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/no-classes-256.png');
       expect(text()).toContain('班開在課程底下');
       expect(el().querySelector('[data-testid="empty-prev"]')!.textContent!.trim()).toBe(
         '上一步：分校',

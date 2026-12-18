@@ -1098,6 +1098,11 @@ describe('ApplicationsPage：分校 chip', () => {
     ctx.fixture.detectChanges();
     expect(chips(ctx.el)[0]).toEqual({ text: '全部7', pressed: false });
     expect(ctx.el.textContent).toContain('篩選的分校沒有待處理的申請。');
+    expect(
+      (ctx.el as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-results-256.png');
   });
 
   it('受限只有一間：沒有 chip 列，色面寫「只顯示 X 的申請」', async () => {
