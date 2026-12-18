@@ -182,6 +182,43 @@ export interface StudentAggregatesResponse {
   };
 }
 
+/**
+ * 考試視角的一場（#3080，`GET /scores/exams`）：校內考一班一科，段考一校多科。
+ * 平均／最高／最低都換成 100 分制；不及格＝低於 60 的人數（口徑同 #3063）。
+ */
+export interface ExamAggregateRow {
+  kind: 'academy' | 'school';
+  examId: string;
+  name: string;
+  examDate: string;
+  /** 校內考的開課班（展開用 `/scores/class/{classId}/exam/{examId}`）；段考 null */
+  classId: string | null;
+  /** 校內考：開課班名（多班用「、」）；段考：學校名 */
+  targetLabel: string;
+  /** 段考：有登分學生的年級（grade_level，依序去重）；校內考空陣列 */
+  grades: string[];
+  subjectNames: string[];
+  /** 校內考的滿分（不是 100 時展開換算用）；段考 null */
+  totalScore: number | null;
+  recordedCount: number;
+  expectedCount: number;
+  avgScore: number | null;
+  maxScore: number | null;
+  minScore: number | null;
+  failCount: number;
+}
+
+export interface ExamAggregatesResponse {
+  data: ExamAggregateRow[];
+  meta: {
+    total: number;
+    page: number;
+    pageSize: number;
+    /** 這段期間（同篩選）有人不及格的場數 */
+    failingExamCount: number;
+  };
+}
+
 @Injectable({ providedIn: 'root' })
 export class ScoresService {
   private readonly http = inject(HttpClient);
@@ -204,6 +241,29 @@ export class ScoresService {
     return this.http.get<{ data: StudentSummary }>(`${this.base}/student/${studentId}/summary`, {
       params,
     });
+  }
+
+  /** 考試視角（#3080）：一段期間內每場考試的彙總，兩種考試合併、依日期新到舊 */
+  examAggregates(params: {
+    dateFrom: string;
+    dateTo: string;
+    campusId?: string;
+    kind?: 'academy' | 'school';
+    subjectId?: string;
+    /** 考試名稱關鍵字 */
+    search?: string;
+    page?: number;
+  }): Observable<ExamAggregatesResponse> {
+    const query: Record<string, string | number> = {
+      dateFrom: params.dateFrom,
+      dateTo: params.dateTo,
+    };
+    if (params.campusId) query['campusId'] = params.campusId;
+    if (params.kind) query['kind'] = params.kind;
+    if (params.subjectId) query['subjectId'] = params.subjectId;
+    if (params.search) query['search'] = params.search;
+    if (params.page !== undefined) query['page'] = params.page;
+    return this.http.get<ExamAggregatesResponse>(`${this.base}/exams`, { params: query });
   }
 
   getClassExamStats(classId: string, examId: string): Observable<{ data: ClassExamStats }> {
