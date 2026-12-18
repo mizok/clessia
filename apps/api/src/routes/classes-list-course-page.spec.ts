@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import classesRoute, { mapClass } from './classes';
 
@@ -22,9 +22,10 @@ function failingDb() {
 }
 
 describe('GET /api/classes 讀不到', () => {
-  it('DB 出錯回 500，不回空陣列', async () => {
-    const app = new Hono();
-    app.use('*', async (c, next) => {
+  // 列表走 pg（#1595 P2）：pool 拋錯、沒有 pool 都要 500，不能回空陣列
+  function app(pool: unknown) {
+    const a = new Hono();
+    a.use('*', async (c, next) => {
       const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
       set('supabase', failingDb());
       set('orgId', 'org-a');
@@ -32,14 +33,29 @@ describe('GET /api/classes 讀不到', () => {
       set('roles', ['admin']);
       set('permissions', ['*']);
       set('campusScope', null);
+      // 沒有 pool 也要設 auth：沒設的話 getAuth 會用 c.env 現建一個（測試裡沒有 env）
+      set('auth', { pool });
       await next();
     });
-    app.route('/', classesRoute);
+    a.route('/', classesRoute);
+    return a;
+  }
 
-    const res = await app.request('/?pageSize=0');
+  it('DB 出錯回 500，不回空陣列', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await app({
+      query: async () => Promise.reject(Object.assign(new Error('boom'), { code: 'XX000' })),
+    }).request('/?pageSize=0');
 
     expect(res.status).toBe(500);
     expect(await res.json()).toMatchObject({ code: 'DB_ERROR' });
+  });
+
+  it('沒有 pool → 500，不回空陣列', async () => {
+    const res = await app(undefined).request('/?pageSize=0');
+
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ code: 'DB_POOL_UNAVAILABLE' });
   });
 });
 

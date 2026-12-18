@@ -18,7 +18,7 @@ import {
 } from '../lib/schedule-effective';
 import { buildSessionGenerationPlan } from '../domain/session-assignment/session-generation-planner';
 import { deriveAssignmentStatus } from '../domain/session-assignment/session-assignment.rules';
-import { applyCampusFilter, getCampusScope } from '../lib/campus-scope';
+import { campusFilterIds, getCampusScope } from '../lib/campus-scope';
 import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guard';
 import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
@@ -35,6 +35,7 @@ import { batchSetClassesActive } from '../lib/class-batch-active';
 import { hasPermission } from '../lib/permissions';
 import { loadLatestExams, type LatestExam } from '../lib/class-latest-exam';
 import { loadClassListStats, type ClassListStats } from '../lib/class-list-stats';
+import { loadClassListViaSql, type ClassListResult } from '../lib/class-list-sql';
 import {
   normalizeTime,
   toMinutes,
@@ -713,7 +714,6 @@ app.openapi(
     },
   }),
   async (c) => {
-    const supabase = c.get('supabase');
     const query = c.req.valid('query');
     const page = Math.max(parseInt(query.page || '1'), 1);
     const rawPageSize = query.pageSize !== undefined ? parseInt(query.pageSize) : 50;
@@ -726,37 +726,30 @@ app.openapi(
       new Date(),
     );
 
-    let dbQuery = supabase
-      .from('classes')
-      .select(
-        '*, courses(name, grade_levels, is_active, subjects(id, name)), campuses(name), schedules(*, staff(display_name), classrooms(name)), ba_user!updated_by(name)',
-        {
-          count: 'exact',
-        },
-      )
-      .eq('org_id', c.get('orgId'));
-
-    if (query.search) dbQuery = dbQuery.ilike('name', `%${query.search}%`);
-    dbQuery = applyCampusFilter(dbQuery, 'campus_id', getCampusScope(c), query.campusId);
-    if (query.courseId) dbQuery = dbQuery.eq('course_id', query.courseId);
-    if (query.isActive !== undefined) dbQuery = dbQuery.eq('is_active', query.isActive === 'true');
-
-    // 歷史班級過濾：預設排除，includeHistorical=true 時拉全部（JS post-filter 處理日期範圍）
-    if (query.includeHistorical !== 'true') {
-      dbQuery = dbQuery.or(`end_date.is.null,end_date.gte.${todayStr}`);
-    }
-
-    dbQuery = dbQuery.order('created_at', { ascending: false });
-    if (!unpaginated) dbQuery = dbQuery.range(offset, offset + pageSize - 1);
-
-    const { data, count, error } = await dbQuery;
-    // 讀不到要說讀不到：原本只記 log、回空陣列，課程頁每門課都顯示「還沒有班」（課程管理 G2）
-    if (error) {
-      console.error('[classes] list failed:', error);
+    // #1595 P2：列表一支 SQL（lib/class-list-sql.ts），整支請求不碰 REST。統計也要 pool，沒有就 500（同下面）
+    const pool = getAuth(c).pool;
+    if (!pool) return c.json({ error: '讀取班級失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
+    let list: ClassListResult;
+    try {
+      list = await loadClassListViaSql(pool, {
+        orgId: c.get('orgId'),
+        campusIds: campusFilterIds(getCampusScope(c), query.campusId),
+        search: query.search || null,
+        courseId: query.courseId ?? null,
+        isActive: query.isActive === undefined ? null : query.isActive === 'true',
+        // 歷史班級：預設排除，includeHistorical=true 時拉全部（JS post-filter 處理日期範圍）
+        includeHistorical: query.includeHistorical === 'true',
+        today: todayStr,
+        limit: unpaginated ? null : pageSize,
+        offset: unpaginated ? 0 : offset,
+      });
+    } catch {
+      // 讀不到要說讀不到：原本只記 log、回空陣列，課程頁每門課都顯示「還沒有班」（課程管理 G2）
       return c.json({ error: '讀取班級失敗', code: 'DB_ERROR' }, 500);
     }
+    const count = list.total;
 
-    let rows = data || [];
+    let rows = list.rows;
 
     if (query.includeHistorical === 'true' && (query.historicalFrom || query.historicalTo)) {
       const from = query.historicalFrom;
@@ -776,15 +769,13 @@ app.openapi(
       });
     }
 
-    const classIds = rows.map((r) => r.id as string);
+    const classIds = rows.map((r) => r['id'] as string);
 
     // #2226：課堂與在籍統計在 DB 端一支 SQL 數好（`lib/class-list-stats.ts`）。原本 4 支 `.in(classIds)`
     // 撈逐堂原始列回來數：`pageSize=0` 班一多就 414、逐堂列被 max_rows 截斷，錯誤還被吞成 0
     let stats: Map<string, ClassListStats> = new Map();
     let latestExamMap: Map<string, LatestExam | null> = new Map();
     if (classIds.length > 0) {
-      const pool = getAuth(c).pool;
-      if (!pool) return c.json({ error: '讀取班級失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
       try {
         // 台北時間，不是 UTC —— 見 lib/taipei-date.ts 檔頭
         [stats, latestExamMap] = await Promise.all([
@@ -806,7 +797,7 @@ app.openapi(
     const listToday = getCurrentTaipeiDateString();
     return c.json({
       data: rows.map((r) => {
-        const id = r.id as string;
+        const id = r['id'] as string;
         const allSchedules = (r['schedules'] as Record<string, unknown>[]) || [];
         // #1100 #22：列表的時段（摘要、時段數）看「那天」有效的 —— 今天，還沒開課的班看開課日
         // （不然下個月才開的班會變成「沒有時段」）。老師篩選沒有日期脈絡，照 Q3 看今天有效或未來有效
