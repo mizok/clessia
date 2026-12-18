@@ -206,6 +206,7 @@ describe('ExamViewComponent', () => {
         s('s3', '王柏翰', 96, 'scored', ['c1']),
         s('s4', '張詠晴', 74, 'scored', ['c2']),
         s('s6', '李書豪', 65, 'scored', ['c2']), // 65 ≥ 60% 但 < 及格線 70 → 紅字
+        s('s7', '吳思妤', 70, 'scored', ['c2']), // 剛好等於及格線 → 不紅
         s('s5', '還沒登', null, 'scored', ['c2']), // 考試日在籍、還沒登：不列
       ],
     });
@@ -214,17 +215,61 @@ describe('ExamViewComponent', () => {
     expect(all('detail-student').map(text)).toEqual([
       '王柏翰 96',
       '張詠晴 74',
+      '吳思妤 70',
       '李書豪 65 不及格',
       '林冠宇 52 不及格',
       '陳品妤 缺考',
     ]);
     // 分佈的格子照稿固定 <60（規格寫明與及格線不同口徑）
     const dist = text(el().querySelector('[data-testid="distribution"]'));
-    expect(dist).toBe('分數分佈 <60 1 60–69 1 70–79 1 80–89 0 90+ 1');
+    expect(dist).toBe('分數分佈 <60 1 60–69 1 70–79 2 80–89 0 90+ 1');
     // 校內考沒有科目分頁、沒有各班比較；有登錄入口
     expect(all('subject-tab')).toHaveLength(0);
     expect(el().querySelector('[data-testid="class-compare"]')).toBeNull();
     expect(el().textContent).toContain('登錄／修正成績');
+  });
+
+  it('列上平均／最低：照該場及格線換成的 100 分制判斷「低於及格線」，不是固定 60', () => {
+    flushExams([
+      // 滿分 50、及格 40＝80%：平均 70 低於、最低 85 不低於
+      row({ examId: 'hi', totalScore: 50, passScore: 40, avgScore: 70, minScore: 85 }),
+      // 滿分 100、及格 50＝50%：平均 55、最低 50（剛好）都不低於
+      row({ examId: 'lo', totalScore: 100, passScore: 50, avgScore: 55, minScore: 50 }),
+      // 沒設線：照 60%，平均 59.9 低於
+      row({ examId: 'none', passScore: null, avgScore: 59.9, minScore: 60 }),
+    ]);
+    expect(all('exam-avg').map((n) => n.textContent!.includes('低於及格線'))).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(all('exam-min').map((n) => n.textContent!.includes('低於及格線'))).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it('校內考沒設及格線、滿分不是 100：紅字照滿分的 60% 換算', () => {
+    flushExams([ROWS[0]!, row({ totalScore: 50, passScore: null })]);
+    (all('exam-toggle')[1] as HTMLElement).click();
+    fixture.detectChanges();
+    const s = (studentId: string, studentName: string, score: number) => ({
+      studentId,
+      studentName,
+      studentGrade: 'J2',
+      score,
+      status: 'scored',
+      notes: null,
+      updatedAt: '',
+      classIds: ['c1'],
+    });
+    pending('/api/academy-exams/ae1/scores')[0]!.flush({
+      data: [s('s1', '林冠宇', 40), s('s2', '陳品妤', 30), s('s3', '王柏翰', 29)],
+    });
+    fixture.detectChanges();
+    // 40/50＝80% 不紅；30＝剛好 60% 不紅；29＝58% 紅
+    expect(all('detail-student').map(text)).toEqual(['林冠宇 40', '陳品妤 30', '王柏翰 29 不及格']);
   });
 
   it('段考展開：科目分頁、每科名單與各班比較；換分頁換科；名單與摘要都帶頂欄分校', () => {
@@ -296,6 +341,14 @@ describe('ExamViewComponent', () => {
           status: 'scored',
         },
         {
+          studentId: 's3',
+          studentName: '王柏翰',
+          subjectId: 'zh',
+          subjectName: '國文',
+          score: 60, // 剛好 60 → 不紅
+          status: 'scored',
+        },
+        {
           studentId: 's1',
           studentName: '林冠宇',
           subjectId: 'ma',
@@ -308,7 +361,7 @@ describe('ExamViewComponent', () => {
     fixture.detectChanges();
     expect(all('subject-tab').map(text)).toEqual(['國文', '數學']);
     expect(all('subject-tab')[0]!.getAttribute('aria-selected')).toBe('true');
-    expect(all('detail-student').map(text)).toEqual(['陳品妤 88', '林冠宇 58 不及格']);
+    expect(all('detail-student').map(text)).toEqual(['陳品妤 88', '王柏翰 60', '林冠宇 58 不及格']);
     expect(all('class-compare-row').map(text)).toEqual([
       '國二數學 A 班 78.4 平均 · 14 人 · 不及格 1',
       '國二英文 B 班 55 平均 · 12 人 · 不及格 3',

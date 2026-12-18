@@ -146,6 +146,9 @@
                   [class.text-error-700]="isLow(row.avgScore, row)"
                   >{{ round(row.avgScore) }}</b
                 >
+                @if (isLow(row.avgScore, row)) {
+                  <span class="sr-only">低於及格線</span>
+                }
                 <small class="block text-xs text-zinc-500 wide:hidden">
                   平均 ·
                   <span [class.text-error-700]="row.failCount > 0"
@@ -157,8 +160,12 @@
               <span
                 class="hidden text-md tabular-nums wide:block"
                 [class.text-error-700]="isLow(row.minScore, row)"
-                >{{ round(row.minScore) }}</span
-              >
+                data-testid="exam-min"
+                >{{ round(row.minScore) }}
+                @if (isLow(row.minScore, row)) {
+                  <span class="sr-only">低於及格線</span>
+                }
+              </span>
               <span
                 class="hidden text-md font-semibold tabular-nums wide:block"
                 [class.text-error-700]="row.failCount > 0"
