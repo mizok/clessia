@@ -5,7 +5,7 @@
   [attr.aria-label]="ariaLabel()"
 >
   @for (f of leadFields(); track f.key) {
-    <div class="hidden items-center gap-2 wide:flex">
+    <div class="hidden items-center gap-2 wide:flex" [class.opacity-60]="muted()">
       <ng-container *ngTemplateOutlet="control; context: { $implicit: f }" />
       <span class="mx-0.5 h-5.5 w-px bg-zinc-300" aria-hidden="true"></span>
     </div>
@@ -22,13 +22,13 @@
     </div>
   }
   @for (f of inlineFields(); track f.key) {
-    <div class="hidden wide:flex">
+    <div class="hidden wide:flex" [class.opacity-60]="muted()">
       <ng-container *ngTemplateOutlet="control; context: { $implicit: f }" />
     </div>
   }
   <!-- 桌機「更多篩選 ▾」（#3108 擁有者 12-18）：頁面標了 inline 時，沒標的欄收進這個小浮層；有在篩時寫「更多篩選 N」 -->
   @if (moreFields().length > 0) {
-    <div class="hidden wide:flex">
+    <div class="hidden wide:flex" [class.opacity-60]="muted()">
       <button
         type="button"
         class="filter-bar__more tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-solid bg-white px-3 text-md whitespace-nowrap"
@@ -73,6 +73,9 @@
             } @else {
               <fieldset class="m-0 min-w-0 border-0 p-0" [attr.data-testid]="'filter-more-' + f.key">
                 <legend class="mb-1.5 p-0 text-sm font-semibold text-zinc-500">{{ f.label }}</legend>
+                @if (f.note) {
+                  <p class="m-0 mb-2 text-sm text-zinc-600">{{ f.note }}</p>
+                }
                 <div class="flex flex-wrap gap-1.5">
                   @if (f.kind === 'multi') {
                     <button
@@ -124,6 +127,7 @@
     [class.order-3]="!search()"
     [class.mt-1]="!search()"
     [class.border-b]="search()"
+    [class.opacity-60]="muted()"
     data-testid="filter-bar-toggle"
     aria-haspopup="dialog"
     [attr.aria-expanded]="sheetOpen()"
@@ -151,6 +155,7 @@
   @if (chipFields().length > 0) {
     <div
       class="filter-bar__conditions order-2 mt-1 flex min-w-0 flex-1 basis-px gap-1.5 overflow-x-auto [scrollbar-width:none] wide:hidden"
+      [class.opacity-60]="muted()"
       role="group"
       aria-label="篩選條件"
       data-testid="filter-bar-conditions"
@@ -219,6 +224,8 @@
     <p-multiselect
       class="filter-bar__select tbar-control"
       [class.filter-bar__select--active]="isActive(f)"
+      [class.filter-bar__select--long]="f.long"
+      [attr.title]="f.long && !isReset(f) ? valueText(f) : null"
       [attr.data-testid]="'filter-bar-' + f.key"
       [options]="f.options"
       [ngModel]="f.value"
@@ -226,13 +233,21 @@
       optionLabel="label"
       optionValue="value"
       [showToggleAll]="false"
-      [showHeader]="false"
+      [showHeader]="!!f.long"
+      [filter]="!!f.long"
+      filterBy="label,hint"
+      [filterPlaceHolder]="'找' + f.label"
+      [emptyMessage]="f.note ?? '沒有選項'"
+      [emptyFilterMessage]="'沒有符合的' + f.label"
       placeholder="&#8288;"
       [pt]="multiListPt"
       [ariaLabel]="f.label"
       appendTo="body"
-      panelStyleClass="filter-bar__panel"
+      [panelStyleClass]="f.long ? 'filter-bar__panel filter-bar__panel--long' : 'filter-bar__panel'"
     >
+      <ng-template #item let-o>
+        <ng-container *ngTemplateOutlet="optionBody; context: { $implicit: o }" />
+      </ng-template>
       <ng-template #selecteditems>
         <span class="inline-flex max-w-full min-w-0 items-baseline gap-1.5 align-baseline">
           <small class="shrink-0 text-sm font-normal text-zinc-500">{{ f.label }}</small>
@@ -259,12 +274,7 @@
       [pt]="listPt"
     >
       <ng-template #item let-o>
-        <span class="flex items-baseline gap-1.5"
-          >{{ o.label }}
-          @if (o.count !== undefined) {
-            <span class="text-zinc-600 tabular-nums">{{ o.count }}</span>
-          }
-        </span>
+        <ng-container *ngTemplateOutlet="optionBody; context: { $implicit: o }" />
       </ng-template>
       <ng-template #selectedItem>
         <span class="flex min-w-0 items-baseline gap-1.5">
@@ -274,6 +284,21 @@
       </ng-template>
     </p-select>
   }
+</ng-template>
+
+<!-- 下拉面板的一個選項：名字（有 count 時旁邊寫人數），有 hint 時下面一行灰字 -->
+<ng-template #optionBody let-o>
+  <span class="flex min-w-0 flex-col">
+    <span class="flex min-w-0 items-baseline gap-1.5"
+      >{{ o.label }}
+      @if (o.count !== undefined) {
+        <span class="text-zinc-600 tabular-nums">{{ o.count }}</span>
+      }
+    </span>
+    @if (o.hint) {
+      <span class="truncate text-sm text-zinc-600" data-part="option-hint">{{ o.hint }}</span>
+    }
+  </span>
 </ng-template>
 
 <!-- 手機 sheet：方角、上緣線、安全區（全站 ≤860 的 p-dialog 已貼底；圓角由 .filter-bar__sheet 拿掉） -->
@@ -311,6 +336,9 @@
           <legend class="mb-2 p-0 text-sm font-semibold tracking-[0.08em] text-zinc-500">
             {{ f.label }}
           </legend>
+          @if (f.note) {
+            <p class="m-0 mb-2 text-sm text-zinc-600" data-part="sheet-note">{{ f.note }}</p>
+          }
           @if (f.long && f.options.length > SHEET_SEARCH_MIN) {
             <input
               type="search"
@@ -354,6 +382,13 @@
                 {{ o.label }}
                 @if (o.count !== undefined) {
                   <span class="ml-1 font-normal tabular-nums opacity-70">{{ o.count }}</span>
+                }
+                @if (o.hint) {
+                  <span
+                    class="block text-sm font-normal"
+                    [class]="picked(f, o.value) ? 'text-zinc-300' : 'text-zinc-600'"
+                    >{{ o.hint }}</span
+                  >
                 }
               </button>
             }

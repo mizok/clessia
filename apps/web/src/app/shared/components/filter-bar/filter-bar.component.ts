@@ -8,13 +8,19 @@ import { SelectModule, type SelectPassThrough } from 'primeng/select';
 
 import { FitPopoverDirective } from '../../directives/fit-popover.directive';
 
-import type { ActiveFilter } from '../active-filters/active-filters.component';
+/** 一個生效中的篩選（總數行的 chip）：`key` 給 ✕ 回報、頁面自己認得 */
+export interface ActiveFilter {
+  readonly key: string;
+  readonly label: string;
+}
 
 export interface FilterBarOption {
   readonly label: string;
   readonly value: unknown;
   /** 選項旁的灰色人數（學生頁的年級「國一 12」）；只在選項上，不進鈕上的值與手機 chip */
   readonly count?: number;
+  /** 名字下面一行灰字（課程頁的老師寫他教的科目，同名的靠它分辨，#3082）；桌機面板與手機 sheet 都畫 */
+  readonly hint?: string;
 }
 
 export interface FilterBarField {
@@ -51,6 +57,11 @@ export interface FilterBarField {
    * 攤在灰帶上，其餘收進「更多篩選 ▾」小浮層；整頁都沒標的照舊全攤開。手機不受影響（全在 sheet）
    */
   readonly inline?: boolean;
+  /**
+   * 清單讀不到時的說明（「沒有讀到科目」，#3082 計畫席 12-18）：頁面同時把選項只留「全部」，
+   * 這行寫在手機 sheet 那組下面；多選的桌機面板沒有選項，也拿它當空清單的字
+   */
+  readonly note?: string;
 }
 
 export interface FilterBarChange {
@@ -136,6 +147,8 @@ export class FilterBarComponent {
   readonly ariaLabel = input.required<string>();
   /** 沒有搜尋框的（學生詳情的出勤分頁，#3082）：不畫搜尋那一格，手機「篩選」靠右 */
   readonly search = input(true);
+  /** 條件暫不套用（課程頁 C2「只看這幾個班」）：欄位、「篩選」鈕與條件 chip 變淡，搜尋與行動不變 */
+  readonly muted = input(false);
   readonly changed = output<FilterBarChange>();
 
   protected readonly leadFields = computed(() => this.fields().filter((f) => f.lead));
@@ -262,7 +275,9 @@ export class FilterBarComponent {
   protected sheetOptions(f: FilterBarField): readonly FilterBarOption[] {
     const q = (this.sheetQuery()[f.key] ?? '').trim();
     const options = f.sheetGrid?.options ?? f.options;
-    return q ? options.filter((o) => o.value === resetOf(f) || o.label.includes(q)) : options;
+    return q
+      ? options.filter((o) => o.value === resetOf(f) || o.label.includes(q) || o.hint?.includes(q))
+      : options;
   }
 
   protected sheetLayout(f: FilterBarField): string {

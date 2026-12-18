@@ -242,20 +242,17 @@ describe('filter-popover 掛載點（#1873）', () => {
         .filter((t) => t.includes('styleClass="filter-popover"'))
         .map((t) => ({ f: f.path.slice(APP_DIR.length + 1), t })),
     );
-    // 至少有共用 app-filter-panel 與考試頁兩處（#2206 之後各頁都經過 app-filter-panel），掃不到代表 regex 壞了
-    expect(tags.length).toBeGreaterThanOrEqual(2);
+    // 至少有考試頁一處（列表頁 #3082 起改用 app-filter-bar，不再用 filter-popover），掃不到代表 regex 壞了
+    expect(tags.length).toBeGreaterThanOrEqual(1);
     expect(tags.filter(({ t }) => !/\bappFitPopover\b/.test(t)).map(({ f }) => f)).toEqual([]);
   });
 
-  // #2206：列表頁的篩選一律用 app-filter-panel（桌機浮層、手機貼底抽屜）。直接寫 filter-popover 的
-  // 只有共用元件本身與考試頁（手機另有 exams-filter-dialog，使用者 11-03 裁定不動）
-  it('篩選浮層只透過 app-filter-panel 用（考試頁除外）', () => {
+  // #3082：列表頁的篩選一律用 app-filter-bar（桌機下拉、手機 sheet），app-filter-panel 已拿掉。
+  // 還直接寫 filter-popover 的只剩考試頁（手機另有 exams-filter-dialog，使用者 11-03 裁定不動）
+  it('filter-popover 只剩考試頁在用（列表頁走 app-filter-bar）', () => {
     const raw = HTMLS.filter((f) => f.text.includes('styleClass="filter-popover"')).map((f) =>
       f.path.slice(APP_DIR.length + 1),
     );
-    expect(raw.sort()).toEqual([
-      'features/admin/pages/grades/exams/exams.component.html',
-      'shared/components/filter-panel/filter-panel.component.html',
-    ]);
+    expect(raw.sort()).toEqual(['features/admin/pages/grades/exams/exams.component.html']);
   });
 });

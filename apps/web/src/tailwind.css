@@ -46,9 +46,7 @@
 @source './app/shared/components/select-field';
 @source './app/shared/components/page-open';
 @source './app/shared/components/pager';
-@source './app/shared/components/filter-panel';
 @source './app/shared/components/brand-mark';
-@source './app/shared/components/active-filters';
 @source './app/shared/components/campus-scope-note';
 @source './app/shared/components/campus-scope-line';
 @source './app/shared/components/campus-chips';
@@ -124,7 +122,6 @@
 @source './app/shared/components/popup-menu';
 @source './app/shared/components/page-actions';
 @source './app/shared/components/chapter-head';
-@source './app/shared/components/filter-toggle';
 @source './app/shared/components/inline-notice';
 @source './app/shared/components/image-upload-field';
 @source './app/shared/components/empty-state';

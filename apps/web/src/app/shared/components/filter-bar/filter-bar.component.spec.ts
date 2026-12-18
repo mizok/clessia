@@ -405,6 +405,111 @@ describe('FilterBarComponent（#3062）', () => {
   });
 
   // #3082 計畫席 12-18：多選欄（出勤分頁的結果／班級、成績總覽班級視角的年級）
+  // #3082 PR-C（計畫席 12-18）：課程頁的老師——同名靠「教什麼科」分辨；清單讀不到時那組寫一行說明
+  describe('選項 hint 與欄位 note', () => {
+    const NAMES = [
+      '王小明',
+      '王小明',
+      '李大華',
+      '陳美玲',
+      '林志強',
+      '張雅婷',
+      '黃俊傑',
+      '吳淑芬',
+      '劉建國',
+    ];
+    const TEACHERS: FilterBarField = {
+      key: 'teacher',
+      label: '老師',
+      kind: 'multi',
+      long: true,
+      options: NAMES.map((label, i) => ({
+        label,
+        value: `t${i}`,
+        hint: i === 1 ? '數學' : i === 0 ? '國文、作文' : undefined,
+      })),
+      value: [],
+    };
+    const open = () => {
+      q('filter-bar-toggle')!.click();
+      fixture.detectChanges();
+    };
+    const options = () =>
+      [...q('filter-sheet-teacher')!.querySelectorAll('button')].map((b) =>
+        b.textContent!.replace(/\s+/g, ''),
+      );
+
+    it('sheet 的選項名字下面寫 hint；搜尋也比對 hint（打「數學」找到教數學的那位王小明）', () => {
+      host.fields.set([TEACHERS]);
+      fixture.detectChanges();
+      open();
+      expect(options().slice(0, 4)).toEqual(['全部', '王小明國文、作文', '王小明數學', '李大華']);
+
+      const search = q('filter-sheet-teacher')!.querySelector(
+        'input[type="search"]',
+      ) as HTMLInputElement;
+      search.value = '數學';
+      search.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(options()).toEqual(['全部', '王小明數學']);
+    });
+
+    /** 桌機多選面板（掛在 body）：jsdom 沒有 matchMedia，PrimeNG 開關浮層時會問 */
+    const openPanel = (): MultiSelect => {
+      vi.stubGlobal('matchMedia', (mq: string) => ({
+        matches: false,
+        media: mq,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+      const ms = fixture.debugElement.query(By.directive(MultiSelect))
+        .componentInstance as MultiSelect;
+      ms.show();
+      fixture.detectChanges();
+      return ms;
+    };
+    const closePanel = (ms: MultiSelect) => {
+      ms.hide();
+      fixture.destroy();
+      vi.unstubAllGlobals();
+    };
+
+    // #3107 二讀 H2／MS1：桌機面板也畫 hint；long 的多選面板有搜尋框
+    it('桌機面板：有 hint 的選項名字下面畫出那行灰字；long 的多選有搜尋框', () => {
+      host.fields.set([TEACHERS]);
+      fixture.detectChanges();
+      const ms = openPanel();
+      const hints = [
+        ...document.querySelectorAll('.p-multiselect-option [data-part=option-hint]'),
+      ].map((h) => h.textContent!.trim());
+      expect(hints).toEqual(['國文、作文', '數學']);
+      expect(document.querySelector('.p-multiselect-filter')).not.toBeNull();
+      closePanel(ms);
+    });
+
+    // #3107 二讀 N2：清單讀不到（沒有選項）時，桌機面板的空清單字就是 note
+    it('多選欄帶 note 又沒有選項：桌機面板的空清單字寫 note', () => {
+      host.fields.set([{ ...TEACHERS, options: [], note: '沒有讀到老師' }]);
+      fixture.detectChanges();
+      const ms = openPanel();
+      expect(document.querySelector('.p-multiselect-empty-message')!.textContent!.trim()).toBe(
+        '沒有讀到老師',
+      );
+      closePanel(ms);
+    });
+
+    it('欄位帶 note：sheet 那組標題下面寫出來；沒帶的組不寫', () => {
+      host.fields.set([{ ...TEACHERS, options: [], note: '沒有讀到老師' }, FIELDS()[1]]);
+      fixture.detectChanges();
+      open();
+      expect(
+        q('filter-sheet-teacher')!.querySelector('[data-part=sheet-note]')!.textContent!.trim(),
+      ).toBe('沒有讀到老師');
+      expect(q('filter-sheet-class')!.querySelector('[data-part=sheet-note]')).toBeNull();
+      expect(options()).toEqual(['全部']);
+    });
+  });
+
   describe('多選欄（kind: multi）', () => {
     const GRADES: FilterBarField = {
       key: 'grade',

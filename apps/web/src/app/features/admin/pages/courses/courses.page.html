@@ -24,83 +24,108 @@
   <app-campus-scope-line noun="課程" />
 </app-page-open>
 
-<div class="bg-zinc-100">
-  <div
-    class="page-wrap flex flex-col gap-3 py-3 wide:flex-row wide:items-center wide:gap-4"
-    role="search"
-    aria-label="篩選課程"
+<!-- 工具列（#3082，共用 app-filter-bar，R5「擁有者 12-17」）：搜尋｜科目、老師（多選）、狀態、含歷史班級｜操作紀錄、批次處理、新增課程。
+     勾了含歷史班級才出結束日起訖（filterBarExtra）。C2「只看這幾個班」時條件暫不套用：欄位變淡（muted） -->
+<div class="wide:bg-zinc-100">
+  <app-filter-bar
+    class="page-wrap wide:py-3"
+    ariaLabel="篩選課程"
+    [fields]="filterFields()"
+    [muted]="attnOnly()"
+    (changed)="onFilterChange($event)"
   >
-    <!-- 手機：搜尋框＋篩選＋次要行動同一列（#1314 ③）；桌機 contents 攤平回原本的排法 -->
-    <div class="flex w-full flex-wrap items-center gap-2 wide:contents">
-      <label class="flex min-w-0 flex-1 flex-col wide:w-[25rem] wide:flex-none">
-        <span class="relative">
-          <i
-            class="pi pi-search pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-zinc-600"
-            aria-hidden="true"
-          ></i>
-          <input
-            type="search"
-            pInputText
-            class="tbar-control w-full pl-9"
-            placeholder="找課程或班級名稱"
-            aria-label="搜尋課程"
-            [ngModel]="searchQuery()"
-            (ngModelChange)="onSearchChange($event)"
-          />
-        </span>
-      </label>
-
-      <!-- 批次處理時藏掉手機托盤的「新增課程」（#3051，不然被動作列壓一半） -->
-      <app-page-actions
-        class="wide:ml-auto data-batch:[&_.page-actions\_\_dock]:hidden"
-        [attr.data-batch]="batchMode() ? '' : null"
-        [primary]="canCreateCourse() ? primaryAction : null"
-        (primaryClick)="openCreateCourseDialog()"
-      >
-        <!-- A6 右群組：篩選｜操作紀錄（時鐘）｜批次處理（#3061）｜新增課程 -->
-        <button
-          type="button"
-          class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
-          [class.opacity-60]="attnOnly()"
-          aria-haspopup="dialog"
-          [attr.aria-expanded]="filtersOpen()"
-          (click)="onFilterBtnClick($event)"
-        >
-          <i class="pi pi-sliders-h text-sm" aria-hidden="true"></i>
-          {{ activeFilterCount() > 0 ? '篩選 · ' + activeFilterCount() : '篩選' }}
-        </button>
-        <!-- 手機只留時鐘 icon（擁有者 12-16 #3061：讓「批次處理」留字；aria-label「操作紀錄」在元件裡）。只在這頁縮，不動共用元件 -->
-        <app-audit-log-button
-          class="max-wide:[&_button]:tbar-control-square max-wide:[&_button]:px-0 max-wide:[&_span]:hidden"
-          (opened)="openAuditLog()"
+    <div filterBarSearch class="clessia-filter-search min-w-0">
+      <p-iconfield iconPosition="left">
+        <p-inputicon styleClass="pi pi-search" />
+        <input
+          type="search"
+          pInputText
+          placeholder="找課程或班級名稱"
+          aria-label="搜尋課程"
+          [ngModel]="searchQuery()"
+          (ngModelChange)="onSearchChange($event)"
+          class="clessia-filter-search-input"
         />
-        <!-- #3061：看得見的入口（不藏在「⋯」），手機也留字（擁有者 12-16） -->
-        <button
-          type="button"
-          data-part="batch-toggle"
-          class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
-          [attr.aria-label]="batchMode() ? '結束批次處理' : '批次處理'"
-          (click)="toggleBatchMode()"
-        >
-          <i class="pi pi-check-square text-sm" aria-hidden="true"></i>
-          @if (batchMode()) {
-            <!-- 手機寫「結束批次」：跟「批次處理」同寬，搜尋框不被擠掉（aria-label 全名，label-in-name） -->
-            <span class="max-wide:hidden">結束批次處理</span
-            ><span class="wide:hidden">結束批次</span>
-          } @else {
-            批次處理
-          }
-        </button>
-      </app-page-actions>
+      </p-iconfield>
     </div>
-    <!-- 已套用的條件（#2206：只在手機），點 × 拿掉 -->
-    <app-active-filters
-      class="w-full wide:hidden"
-      [class.opacity-60]="attnOnly()"
-      [filters]="activeFilters()"
-      (removed)="removeFilter($event)"
-    />
-  </div>
+    <!-- B3：結束日區間只在勾了含歷史班級後出現 -->
+    @if (showHistorical()) {
+      <!-- 手機起訖並排各半（同一行），桌機接在欄位後面 -->
+      <div
+        filterBarExtra
+        class="grid grid-cols-2 items-center gap-2 wide:grid-flow-col wide:grid-cols-[11rem_11rem]"
+        data-part="historical-range"
+      >
+        <p-datepicker
+          [ngModel]="historicalDateFrom()"
+          (ngModelChange)="onHistoricalDateFromChange($event)"
+          dateFormat="yy-mm-dd"
+          [showIcon]="true"
+          placeholder="結束日從"
+          ariaLabel="結束日從"
+          class="min-w-0"
+          styleClass="w-full"
+          [appendTo]="'body'"
+        />
+        <p-datepicker
+          [ngModel]="historicalDateTo()"
+          (ngModelChange)="onHistoricalDateToChange($event)"
+          dateFormat="yy-mm-dd"
+          [showIcon]="true"
+          placeholder="結束日到"
+          ariaLabel="結束日到"
+          class="min-w-0"
+          styleClass="w-full"
+          [appendTo]="'body'"
+        />
+        @if (loadingHistorical()) {
+          <i
+            class="pi pi-spin pi-spinner col-span-2 text-zinc-600 wide:col-span-1"
+            aria-label="載入歷史班級中"
+          ></i>
+        }
+        @if (historicalFailed()) {
+          <app-load-failed
+            class="col-span-2 wide:col-span-1"
+            compact
+            description="沒有讀到已結束的班，可能是連線問題"
+            (retry)="loadHistoricalClasses()"
+          />
+        }
+      </div>
+    }
+    <!-- 批次處理時藏掉手機托盤的「新增課程」（#3051，不然被動作列壓一半） -->
+    <app-page-actions
+      filterBarAction
+      class="data-batch:[&_.page-actions\_\_dock]:hidden"
+      [attr.data-batch]="batchMode() ? '' : null"
+      [primary]="canCreateCourse() ? primaryAction : null"
+      (primaryClick)="openCreateCourseDialog()"
+    >
+      <!-- A6 右群組：操作紀錄（時鐘）｜批次處理（#3061）｜新增課程；「篩選」交給 app-filter-bar（#3082） -->
+      <!-- 手機只留時鐘 icon（擁有者 12-16 #3061：讓「批次處理」留字；aria-label「操作紀錄」在元件裡）。只在這頁縮，不動共用元件 -->
+      <app-audit-log-button
+        class="max-wide:[&_button]:tbar-control-square max-wide:[&_button]:px-0 max-wide:[&_span]:hidden"
+        (opened)="openAuditLog()"
+      />
+      <!-- #3061：看得見的入口（不藏在「⋯」），手機也留字（擁有者 12-16） -->
+      <button
+        type="button"
+        data-part="batch-toggle"
+        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+        [attr.aria-label]="batchMode() ? '結束批次處理' : '批次處理'"
+        (click)="toggleBatchMode()"
+      >
+        <i class="pi pi-check-square text-sm" aria-hidden="true"></i>
+        @if (batchMode()) {
+          <!-- 手機寫「結束批次」：跟「批次處理」同寬，搜尋框不被擠掉（aria-label 全名，label-in-name） -->
+          <span class="max-wide:hidden">結束批次處理</span><span class="wide:hidden">結束批次</span>
+        } @else {
+          批次處理
+        }
+      </button>
+    </app-page-actions>
+  </app-filter-bar>
 </div>
 
 <div class="page-wrap pt-6 pb-28 wide:pt-8 wide:pb-32">
@@ -559,141 +584,6 @@
     </div>
   </div>
 }
-
-<!-- 篩選面板：桌機是貼在「篩選」鈕下的浮層（A6），手機是貼底抽屜（#2206）。
-     裡面的下拉與日期一律 appendTo body：抽屜內容會捲動，掛在自己旁邊會被裁、一捲就收起來 -->
-<app-filter-panel
-  #filterPanel
-  [hasFilters]="activeFilterCount() > 0"
-  (cleared)="clearPanelFilters()"
-  (openChange)="filtersOpen.set($event)"
->
-  <ng-template>
-    <div class="flex flex-col gap-4">
-      <div class="flex flex-col gap-1">
-        <span class="text-sm font-semibold text-zinc-700">科目</span>
-        <p-select
-          [options]="subjectOptions()"
-          [ngModel]="selectedSubjectId()"
-          (ngModelChange)="onSubjectChange($event)"
-          placeholder="全部科目"
-          [showClear]="true"
-          [disabled]="subjectsFailed()"
-          styleClass="w-full"
-          [appendTo]="'body'"
-        />
-        @if (subjectsFailed()) {
-          <span class="text-sm text-zinc-600">沒有讀到科目</span>
-        }
-      </div>
-
-      <!-- appendTo body：panel 在 popover/drawer 內部，overlay 要掛在 body 層才能超出 panel 範圍 -->
-      <div class="flex flex-col gap-1">
-        <span class="text-sm font-semibold text-zinc-700">老師</span>
-        <p-multiselect
-          [options]="filteredStaffOptions()"
-          [ngModel]="selectedTeacherIds()"
-          (ngModelChange)="onTeacherChange($event)"
-          placeholder="全部老師"
-          selectedItemsLabel="{0} 位老師"
-          [filter]="true"
-          filterBy="label"
-          filterPlaceholder="搜尋老師..."
-          styleClass="w-full"
-          [appendTo]="'body'"
-          [virtualScroll]="true"
-          [virtualScrollItemSize]="38"
-          [disabled]="teachersFailed()"
-        >
-          <ng-template #item let-option>
-            <div class="flex min-w-0 flex-col">
-              <span class="truncate">{{ option.label }}</span>
-              @if (option.subjectNames?.length > 0) {
-                <span class="truncate text-sm text-zinc-600">{{
-                  option.subjectNames.join('、')
-                }}</span>
-              }
-            </div>
-          </ng-template>
-        </p-multiselect>
-        @if (teachersFailed()) {
-          <span class="text-sm text-zinc-600">沒有讀到老師</span>
-        }
-      </div>
-
-      <div class="flex flex-col gap-1">
-        <span class="text-sm font-semibold text-zinc-700">狀態</span>
-        <p-select
-          [options]="statusOptions"
-          [ngModel]="statusFilter()"
-          (ngModelChange)="onStatusFilterChange($event)"
-          placeholder="全部"
-          styleClass="w-full"
-          [appendTo]="'body'"
-        />
-      </div>
-
-      <div class="flex flex-col gap-2">
-        <span class="text-sm font-semibold text-zinc-700">歷史班級</span>
-        <label for="courses-1" class="flex cursor-pointer items-center gap-2 text-md text-zinc-900">
-          <p-toggleswitch
-            inputId="courses-1"
-            [ngModel]="showHistorical()"
-            (ngModelChange)="onToggleHistorical($event)"
-          />
-          含歷史班級
-        </label>
-        <!-- B3：結束日區間只在勾了含歷史班級後出現 -->
-        @if (showHistorical()) {
-          <div class="flex flex-wrap items-center gap-2">
-            <p-datepicker
-              [ngModel]="historicalDateFrom()"
-              (ngModelChange)="onHistoricalDateFromChange($event)"
-              dateFormat="yy-mm-dd"
-              [showIcon]="true"
-              placeholder="結束日從"
-              [appendTo]="'body'"
-            />
-            <p-datepicker
-              [ngModel]="historicalDateTo()"
-              (ngModelChange)="onHistoricalDateToChange($event)"
-              dateFormat="yy-mm-dd"
-              [showIcon]="true"
-              placeholder="結束日到"
-              [appendTo]="'body'"
-            />
-            @if (loadingHistorical()) {
-              <i class="pi pi-spin pi-spinner text-zinc-600" aria-label="載入歷史班級中"></i>
-            }
-          </div>
-        }
-        @if (historicalFailed() && showHistorical()) {
-          <app-load-failed
-            compact
-            description="沒有讀到已結束的班，可能是連線問題"
-            (retry)="loadHistoricalClasses()"
-          />
-        }
-      </div>
-
-      <!-- 手機抽屜的標題列已有「清除」，這顆只在桌機浮層；兩者都只清條件、不清搜尋
-         （搜尋框在面板外，計畫席 11-03 裁定，#2206） -->
-      @if (activeFilterCount() > 0) {
-        <div class="flex justify-end border-t border-zinc-200 pt-3 max-wide:hidden">
-          <p-button
-            label="清除篩選"
-            icon="pi pi-filter-slash"
-            [text]="true"
-            severity="secondary"
-            size="small"
-            (onClick)="clearPanelFilters()"
-          />
-        </div>
-      }
-    </div>
-  </ng-template>
-</app-filter-panel>
-
 <!-- Class Action Menu -->
 <app-popup-menu #actionMenu [model]="classActionMenuItems()" />
 <app-popup-menu #courseMenu [model]="courseActionMenuItems()" />

@@ -30,15 +30,12 @@ import { ButtonModule } from 'primeng/button';
 import { IconFieldModule } from 'primeng/iconfield';
 import { InputIconModule } from 'primeng/inputicon';
 import { InputTextModule } from 'primeng/inputtext';
-import { SelectModule } from 'primeng/select';
-import { MultiSelectModule } from 'primeng/multiselect';
 import { DatePickerModule } from 'primeng/datepicker';
-import { ToggleSwitchModule } from 'primeng/toggleswitch';
-import { FilterPanelComponent } from '@shared/components/filter-panel/filter-panel.component';
 import {
-  ActiveFiltersComponent,
-  type ActiveFilter,
-} from '@shared/components/active-filters/active-filters.component';
+  FilterBarComponent,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
 import { TooltipModule } from 'primeng/tooltip';
 
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
@@ -123,12 +120,8 @@ interface CourseChapter {
     IconFieldModule,
     InputIconModule,
     InputTextModule,
-    SelectModule,
-    MultiSelectModule,
     DatePickerModule,
-    ToggleSwitchModule,
-    FilterPanelComponent,
-    ActiveFiltersComponent,
+    FilterBarComponent,
     PagerComponent,
     TooltipModule,
     RouterModule,
@@ -298,62 +291,55 @@ export class CoursesPage implements OnInit {
   protected readonly selectedTeacherIds = signal<string[]>([]);
   /** 狀態指**課程**（B3）；null＝全部，不送 isActive */
   protected readonly statusFilter = signal<boolean | null>(null);
-  // ---- Filter Panel ----
-  protected readonly filterPanelRef = viewChild(FilterPanelComponent);
-  /** 篩選面板開著與否（鈕的 aria-expanded）；外點擊關掉由 app-filter-panel 的 openChange 回寫 */
-  protected readonly filtersOpen = signal(false);
+  /**
+   * 工具列的欄位（#3082，app-filter-bar）。科目／老師清單讀不到時那欄只留「全部」，
+   * sheet 那組寫「沒有讀到…」（計畫席 12-18）；老師多選、可搜尋，名字下面寫他教的科目（同名靠它分辨）
+   */
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'subject',
+      label: '科目',
+      options: [
+        { label: '全部', value: null },
+        ...(this.subjectsFailed() ? [] : this.subjectOptions()),
+      ],
+      value: this.selectedSubjectId(),
+      note: this.subjectsFailed() ? '沒有讀到科目' : undefined,
+    },
+    {
+      key: 'teacher',
+      label: '老師',
+      kind: 'multi',
+      long: true,
+      options: this.teachersFailed()
+        ? []
+        : this.filteredStaffOptions().map((o) => ({
+            label: o.label,
+            value: o.value,
+            hint: o.subjectNames?.join('、') || undefined,
+          })),
+      value: this.selectedTeacherIds(),
+      note: this.teachersFailed() ? '沒有讀到老師' : undefined,
+    },
+    { key: 'status', label: '狀態', options: this.statusOptions, value: this.statusFilter() },
+    {
+      key: 'historical',
+      label: '歷史班級',
+      kind: 'switch',
+      options: [
+        { label: '不含', value: false },
+        { label: '含歷史班級', value: true },
+      ],
+      value: this.showHistorical(),
+      resetValue: false,
+    },
+  ]);
 
-  protected readonly activeFilterCount = computed(() => {
-    let count = 0;
-    if (this.selectedSubjectId()) count++;
-    if (this.selectedTeacherIds().length > 0) count++;
-    if (this.statusFilter() !== null) count++;
-    if (this.showHistorical()) count++;
-    if (this.historicalDateFrom() || this.historicalDateTo()) count++;
-    return count;
-  });
-
-  /** 手機的已套用條件 chip（#2206）：跟 activeFilterCount 同一組，一項一顆 */
-  protected readonly activeFilters = computed<ActiveFilter[]>(() => {
-    const list: ActiveFilter[] = [];
-    const subjectId = this.selectedSubjectId();
-    if (subjectId) {
-      const label = this.subjectOptions().find((o) => o.value === subjectId)?.label ?? '科目';
-      list.push({ key: 'subject', label });
-    }
-    const teacherIds = this.selectedTeacherIds();
-    if (teacherIds.length === 1) {
-      const name = this.staff().find((t) => t.id === teacherIds[0])?.displayName;
-      list.push({ key: 'teacher', label: name ?? '1 位老師' });
-    } else if (teacherIds.length > 1) {
-      list.push({ key: 'teacher', label: `${teacherIds.length} 位老師` });
-    }
-    const status = this.statusFilter();
-    if (status !== null) {
-      list.push({
-        key: 'status',
-        label: this.statusOptions.find((o) => o.value === status)?.label ?? '狀態',
-      });
-    }
-    if (this.showHistorical()) list.push({ key: 'historical', label: '含歷史班級' });
-    const from = this.historicalDateFrom();
-    const to = this.historicalDateTo();
-    if (from || to) {
-      const fmt = (d: Date | null) => (d ? format(d, 'yyyy-MM-dd') : '');
-      list.push({ key: 'range', label: `${fmt(from)}～${fmt(to)}` });
-    }
-    return list;
-  });
-
-  protected removeFilter(key: string): void {
-    if (key === 'subject') this.onSubjectChange(null);
-    else if (key === 'teacher') this.onTeacherChange([]);
-    else if (key === 'status') this.onStatusFilterChange(null);
-    else if (key === 'historical') this.onToggleHistorical(false);
-    else if (key === 'range') {
-      this.historicalDateFrom.set(null);
-      this.onHistoricalDateToChange(null);
-    }
+  protected onFilterChange({ key, value }: FilterBarChange): void {
+    if (key === 'subject') this.onSubjectChange(value as string | null);
+    else if (key === 'teacher') this.onTeacherChange([...(value as string[])]);
+    else if (key === 'status') this.onStatusFilterChange(value as boolean | null);
+    else if (key === 'historical') this.onToggleHistorical(value as boolean);
   }
 
   // ---- Computed options ----
@@ -1007,15 +993,9 @@ export class CoursesPage implements OnInit {
     if (this.showHistorical()) this.loadHistoricalClasses();
   }
 
-  /** 工具列與空狀態的「清除篩選」：搜尋與條件一起清 */
+  /** 空狀態的「清除篩選」：搜尋與條件一起清（sheet 的「清除」只清條件，是 app-filter-bar 的草稿清除） */
   protected clearFilters(): void {
-    this.filterPanelRef()?.hide();
     this.searchQuery.set('');
-    this.clearPanelFilters();
-  }
-
-  /** 面板裡的清除（桌機浮層、手機抽屜標題列）只清條件、不清搜尋（計畫席 11-03 裁定，#2206）：搜尋框在面板外 */
-  protected clearPanelFilters(): void {
     if (this.showHistorical()) {
       this.onToggleHistorical(false);
     }
@@ -1026,10 +1006,6 @@ export class CoursesPage implements OnInit {
     this.historicalDateTo.set(null);
     this.currentPage.set(1);
     this.loadCourses();
-  }
-
-  protected onFilterBtnClick(event: Event): void {
-    this.filterPanelRef()?.toggle(event);
   }
 
   protected isCourseCollapsed(courseId: string): boolean {
