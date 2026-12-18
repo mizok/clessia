@@ -78,6 +78,17 @@ const BOTTOM_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
  * 頂欄鈴鐺導去的頁（#1683，使用者 10-16 裁定通知中心移出「更多」）：管理員是發布公告的通知中心，
  * 老師與家長是各自的收件匣。這幾頁因此不再出現在頂欄導覽與「更多」。
  */
+/**
+ * 老師的手機抽屜（#3115 計畫席 12-18）：全部列出、不扣掉底部列已有的——老師的項目少，扣完抽屜就空了。
+ * 依老師的一天排（課表〔點名、日誌、聯絡簿都在課表裡〕→ 學生 → 通知 → 個人），寫全名；個人設定也從這裡進
+ */
+const TEACHER_DRAWER: readonly RouteObj[] = [
+  RoutesCatalog.TEACHER_SCHEDULE,
+  RoutesCatalog.TEACHER_STUDENTS,
+  RoutesCatalog.TEACHER_NOTIFICATIONS,
+  RoutesCatalog.TEACHER_ME,
+];
+
 const NOTIFICATIONS: Record<UserRole, RouteObj | null> = {
   admin: RoutesCatalog.ADMIN_NOTIFICATIONS,
   teacher: RoutesCatalog.TEACHER_NOTIFICATIONS,
@@ -228,9 +239,21 @@ export class NavigationService {
 
   /**
    * 手機側邊抽屜（☰）的分組：同 `moreGroups` 的做法，扣掉的是底部列的格而不是頂欄。
-   * 管理員、家長兩者相同；學生的「成績」不在底部列，進抽屜；老師全在底部列，抽屜沒有分組。
+   * 管理員、家長兩者相同；學生的「成績」不在底部列，進抽屜。老師例外：整份列出（`TEACHER_DRAWER`，#3115）。
    */
-  readonly drawerGroups = computed<NavGroup[]>(() => this.groupsWithout(this.bottomItems()));
+  readonly drawerGroups = computed<NavGroup[]>(() =>
+    this.auth.activeRole() === 'teacher'
+      ? [
+          {
+            items: TEACHER_DRAWER.map((r) => ({
+              label: r.label,
+              icon: r.icon,
+              route: r.absolutePath,
+            })),
+          },
+        ]
+      : this.groupsWithout(this.bottomItems()),
+  );
 
   private groupsWithout(shown: readonly NavItem[]): NavGroup[] {
     const top = new Set(shown.map((i) => i.route));
