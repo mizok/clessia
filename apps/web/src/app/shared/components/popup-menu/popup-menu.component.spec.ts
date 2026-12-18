@@ -137,6 +137,22 @@ describe('PopupMenuComponent', () => {
     expect(querySelectorAllItems().length).toBe(2);
   });
 
+  // #3110 a11y 掃描：role=menu 的直接子層只能是 menuitem／separator／none，li 夾在中間會被讀成 listitem
+  it('角色成套：menu 底下的 li 是 role=none 或 separator，menuitem 在 li 裡', () => {
+    const fixture = TestBed.createComponent(HostComponent);
+    fixture.componentInstance.items = [{ label: 'A' }, { separator: true }, { label: 'B' }];
+    fixture.detectChanges();
+
+    (fixture.nativeElement.querySelector('button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const menu = document.querySelector('[role="menu"]')!;
+    const roles = [...menu.children].map((li) => li.getAttribute('role'));
+    expect(roles).toEqual(['none', 'separator', 'none']);
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    expect(items.map((b) => b.parentElement!.getAttribute('role'))).toEqual(['none', 'none']);
+  });
+
   it('component destroy 時會釋放 overlay', () => {
     const fixture = TestBed.createComponent(HostComponent);
     fixture.componentInstance.items = [{ label: 'x' }];

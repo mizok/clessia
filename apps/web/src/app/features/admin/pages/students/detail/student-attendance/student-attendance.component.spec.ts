@@ -234,7 +234,8 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
 
     it('篩「沒到」：只剩沒到的堂、沒符合的月份不出現、「篩選 1」與 chip 寫出來；再按一次拿掉', () => {
       render([perSessionB]);
-      expect(chipText('result')).toBe('結果：全部');
+      // #3108：預設值（全部）不出 chip
+      expect(q('filter-chip-result')).toBeNull();
       // 分頁裡沒有搜尋框：工具列不畫搜尋那一格（放大鏡）
       expect(el().querySelector('app-filter-bar .pi-search')).toBeNull();
       choose(['result', '沒到']);
@@ -374,7 +375,7 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       (pills()[1] as HTMLButtonElement).click();
       fixture.detectChanges();
       expect(rows()).toHaveLength(7);
-      expect(chipText('result')).toBe('結果：全部');
+      expect(q('filter-chip-result')).toBeNull();
     });
   });
 

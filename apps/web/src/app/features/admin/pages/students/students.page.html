@@ -26,8 +26,8 @@
 </app-page-open>
 
 <!--
-  工具列（#3082，共用 app-filter-bar，R5「擁有者 12-17」）：搜尋｜年級、狀態、學校、卡片｜新增學生、印卡、匯入。
-  手機：搜尋＋「篩選 N」，其餘在底部 sheet；新增學生在底部欄。分校 chip 原樣留在下面，不進 sheet。
+  工具列（#3082 共用 app-filter-bar；#3108 擁有者 12-18 收回一排）：搜尋｜年級、狀態｜更多篩選（卡片、學制）｜⋯｜新增學生。
+  分校跟頂欄走，不在這裡。手機：搜尋＋「篩選 N」，其餘在底部 sheet；新增學生在底部欄。
   #2621 C-48：手機捲下去搜尋與篩選還在（吸頂，白底）；頂欄在殼層捲動區外，top-0 就是視窗頂
 -->
 <div class="max-wide:sticky max-wide:top-0 max-wide:z-10 max-wide:bg-white wide:bg-zinc-100">
@@ -53,44 +53,36 @@
         />
       </p-iconfield>
     </div>
+    <!-- 手機（<640）的「⋯」在搜尋那一行：放在 filter-bar 的行動位置會自己多佔一列（沒在篩時沒有 chip 列可以搭）。
+         同一份選單，兩顆入口各管一個寬度 -->
+    <button
+      filterBarSearch
+      type="button"
+      class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
+      aria-label="更多動作"
+      data-testid="students-page-menu-mobile"
+      (click)="pageMenu.toggle($event)"
+    >
+      <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
+    </button>
     <app-page-actions filterBarAction [primary]="primaryAction" (primaryClick)="openCreateDialog()">
-      @if (cardAction(); as action) {
-        <!-- #2621 C-11：原本是只有一項的「⋯」；改有字的鈕，範圍是符合篩選的全部（C-10）。手機不放：每列「⋯」還有單張 -->
-        <button
-          type="button"
-          class="tbar-control hidden cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex"
-          data-testid="card-action"
-          [attr.aria-label]="action.label"
-          (click)="requestPrintFiltered()"
-        >
-          <!-- #2651 H10：字寫出動作與人數，不靠 tooltip -->
-          <i class="pi pi-qrcode" aria-hidden="true"></i>{{ action.short }}
-        </button>
-      }
-      <!-- 同家長頁：匯入只在桌機（手機的底部動作列只有「新增學生」） -->
-      @if (canManageStudents) {
-        <p-button
-          class="max-wide:hidden"
-          label="匯入學生與家長"
-          severity="secondary"
-          [outlined]="true"
-          data-testid="import-students"
-          (onClick)="openImportDialog()"
-        />
-      }
+      <!-- 「⋯」（#3108 擁有者 12-18）：發卡並列印、匯入、操作紀錄收在這裡，灰帶只留「新增學生」一顆主要的。
+           手機的入口在搜尋那一行（上面那顆）；底部欄只有新增學生 -->
+      <app-popup-menu #pageMenu [model]="pageMenuItems()" />
+      <p-button
+        class="max-[640.02px]:hidden"
+        icon="pi pi-ellipsis-h"
+        severity="secondary"
+        [outlined]="true"
+        ariaLabel="更多動作"
+        data-testid="students-page-menu"
+        (onClick)="pageMenu.toggle($event)"
+      />
     </app-page-actions>
   </app-filter-bar>
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-0 pb-28 wide:pb-32">
-  <!-- 分校 chip（12-05）：學生頁不跟頂欄分校走，分校（報名所在的）在這裡多選 -->
-  <app-campus-chips
-    class="block pt-3 wide:pt-4"
-    [campuses]="chipCampuses()"
-    [counts]="campusCounts()"
-    unassignedLabel="未報名"
-    [(selection)]="campusSelection"
-  />
   <app-reload-veil [loading]="loading()">
     <app-skeleton
       reloadSkeleton
@@ -103,7 +95,7 @@
     @if (loadFailed()) {
       <app-load-failed description="沒有讀到學生資料，可能是連線問題" (retry)="loadStudents()" />
     } @else if (students().length === 0) {
-      @if (narrowed() || campusPicked()) {
+      @if (narrowed()) {
         <app-empty-state
           illustration="no-results"
           [title]="'沒有符合「' + (searchQuery() || '這組篩選') + '」的學生。'"

@@ -88,12 +88,11 @@ import {
 const FETCH_ALL_PAGE_SIZE = 100;
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import {
-  CampusChipsComponent,
   NO_CAMPUS_SELECTION,
   campusScopeText,
-  type CampusChipSelection,
-  type CampusCounts,
 } from '@shared/components/campus-chips/campus-chips.component';
+import { CampusContextService } from '@core/campus-context.service';
+import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import {
   PageActionsComponent,
@@ -116,7 +115,6 @@ const STATUS_TO_IS_ACTIVE: Record<StudentStatusFilter, boolean | undefined> = {
   imports: [
     FilterBarComponent,
     StatusPillComponent,
-    CampusChipsComponent,
     TextSwapDirective,
     SkeletonComponent,
     ReloadVeilComponent,
@@ -222,24 +220,36 @@ export class StudentsPage implements OnInit {
     campusCounts: null,
   });
 
-  /** 分校 chip（12-05）：學生的分校＝報名所在分校；跨校的學生兩邊都在。預設全部 */
-  protected readonly campusSelection = signal<CampusChipSelection>(NO_CAMPUS_SELECTION);
-  protected readonly campusCounts = computed<CampusCounts | null>(
-    () => this.summary().campusCounts,
-  );
-  protected readonly chipCampuses = this.refData.campuses;
-  protected readonly campusPicked = computed(
-    () => this.campusSelection().campusIds.length > 0 || this.campusSelection().unassigned,
-  );
-  /** 色面下那一行：全部分校 · 各校人數／篩選：景美分校（全部 N 位）／只顯示 X 的學生 */
-  protected readonly campusLine = computed(() =>
-    campusScopeText(this.chipCampuses(), this.campusCounts(), this.campusSelection(), {
-      noun: '學生',
-      unit: '位',
-      unassignedLabel: '未報名',
-      unassignedSentence: (n) => `${n} 位還沒報名`,
-    }),
-  );
+  /**
+   * 分校跟頂欄走（#3108 擁有者 12-18，取代 12-05 的分校 chip）：學生的分校＝報名所在分校，跨校的兩邊都在。
+   * 人的頁面可以選「全部分校」（`allowAll`）＝不篩
+   */
+  private readonly campusCtx = inject(CampusContextService);
+  /**
+   * 色面下那一行。頂欄全部分校：「全部分校 · 景美 19、文山 25，2 位還沒報名。」（受限者「只顯示 X、Y 的學生」）；
+   * 單一分校：「景美分校 · 國三 11、國二 10。」（各年級人數，吃搜尋與其他篩選、不吃年級，同章頭）
+   */
+  protected readonly campusLine = computed(() => {
+    const name = this.campusCtx.name();
+    if (this.campusCtx.id() === null) {
+      return campusScopeText(
+        this.refData.campuses(),
+        this.summary().campusCounts,
+        NO_CAMPUS_SELECTION,
+        {
+          noun: '學生',
+          unit: '位',
+          unassignedLabel: '未報名',
+          unassignedSentence: (n) => `${n} 位還沒報名`,
+        },
+      );
+    }
+    if (!name) return null;
+    const grades = this.summary()
+      .byGrade.filter((g) => g.count > 0)
+      .map((g) => `${GRADE_LEVEL_LABELS[g.grade]} ${g.count}`);
+    return grades.length > 0 ? `${name} · ${grades.join('、')}。` : name;
+  });
   protected readonly total = signal(0);
   /** 預設只列在籍（A6 名冊沒有「停用」；要看停用的人在篩選面板第三列，#1314 SL 裁定） */
   protected readonly statusFilter = signal<StudentStatusFilter>('active');
@@ -270,13 +280,17 @@ export class StudentsPage implements OnInit {
       this.cardFilter() !== null,
   );
 
-  /** 工具列的欄位（#3082，app-filter-bar）：舊「篩選：全部」浮層的四組照搬；值仍是這頁的 signal */
+  /**
+   * 工具列的欄位（#3082，app-filter-bar）。桌機只攤年級、狀態（#3108 擁有者 12-18 `inline`），
+   * 卡片與學制收進「更多篩選」；值仍是這頁的 signal
+   */
   protected readonly filterFields = computed<FilterBarField[]>(() => [
     {
       key: 'grade',
       label: '年級',
       options: this.gradeOptions(),
       value: this.selectedGrade(),
+      inline: true,
     },
     {
       key: 'status',
@@ -284,17 +298,7 @@ export class StudentsPage implements OnInit {
       options: this.statusOptions,
       value: this.statusFilter(),
       resetValue: 'active',
-    },
-    {
-      key: 'school',
-      label: '學校',
-      kind: 'switch',
-      options: [
-        { value: false, label: '全部' },
-        { value: true, label: '年級跟學制對不上' },
-      ],
-      value: this.schoolMismatch(),
-      resetValue: false,
+      inline: true,
     },
     ...(this.canPrintCards
       ? [
@@ -306,6 +310,17 @@ export class StudentsPage implements OnInit {
           },
         ]
       : []),
+    {
+      key: 'school',
+      label: '學制',
+      kind: 'switch',
+      options: [
+        { value: false, label: '不限' },
+        { value: true, label: '年級跟學制對不上' },
+      ],
+      value: this.schoolMismatch(),
+      resetValue: false,
+    },
   ]);
 
   protected onFilterChange({ key, value }: FilterBarChange): void {
@@ -380,6 +395,45 @@ export class StudentsPage implements OnInit {
     const verb = issuing ? '發卡並列印' : '列印到班卡';
     return { label: `${verb}（${scope}）`, short: `${verb} · ${this.total()} 位` };
   });
+
+  /**
+   * 灰帶最右的「⋯」（#3108 擁有者 12-18）：發卡並列印、匯入、操作紀錄。原本三顆同重量的鈕擠在工具列，
+   * 收進來之後灰帶只剩「新增學生」一顆主要的；手機同一顆（filter-bar 的行動位置），底部欄只有新增學生
+   */
+  protected readonly pageMenuItems = computed<MenuItem[]>(() => {
+    const card = this.cardAction();
+    return [
+      ...(card
+        ? [
+            {
+              label: card.short,
+              icon: 'pi pi-qrcode',
+              command: () => this.requestPrintFiltered(),
+            },
+          ]
+        : []),
+      ...(this.canManageStudents
+        ? [
+            {
+              label: '匯入學生與家長',
+              icon: 'pi pi-upload',
+              command: () => this.openImportDialog(),
+            },
+          ]
+        : []),
+      { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+    ];
+  });
+
+  protected openAuditLog(): void {
+    this.dialogService.open(AuditLogDialogComponent, {
+      width: '520px',
+      modal: true,
+      showHeader: false,
+      appendTo: this.overlayContainer || 'body',
+      data: { resourceTypes: ['student'] },
+    });
+  }
 
   protected requestPrintFiltered(): void {
     const ref = this.dialogService.open(PrintCardsDialogComponent, {
@@ -505,10 +559,9 @@ export class StudentsPage implements OnInit {
   }
 
   constructor() {
-    // 分校 chip（12-05）：學生頁不跟頂欄分校走（不呼叫 campusCtx.use()，頂欄的分校切換在這頁隱藏）。
-    // 初次載入由 ngOnInit 做；這裡只管之後按 chip
-    this.refData.loadCampuses();
-    toObservable(this.campusSelection)
+    // 分校跟頂欄走（#3108）：初次載入由 ngOnInit 做；這裡只管之後在頂欄換分校
+    this.campusCtx.use({ allowAll: true });
+    toObservable(this.campusCtx.id)
       .pipe(skip(1), takeUntilDestroyed())
       .subscribe(() => {
         this.loadStudents();
@@ -578,8 +631,8 @@ export class StudentsPage implements OnInit {
       schoolMismatch: this.schoolMismatch() || undefined,
       withoutCard: this.cardFilter() === 'without' || undefined,
       cardIssuedToday: this.cardFilter() === 'today' || undefined,
-      campusIds: this.campusSelection().campusIds,
-      includeUnassigned: this.campusSelection().unassigned,
+      // 頂欄全部分校＝不篩（含還沒報名的）
+      campusIds: this.campusCtx.id() ? [this.campusCtx.id() as string] : [],
     };
   }
 
@@ -671,8 +724,6 @@ export class StudentsPage implements OnInit {
    *  sheet 的「清除」只清篩選、不清搜尋（計畫席 11-03 裁定）——那是 app-filter-bar 自己的草稿清除 */
   protected clearFilters(): void {
     this.searchQuery.set('');
-    // chip 也放回全部（chip 那條 toObservable 會再發一次 loadStudents，switchMap 收成一支）
-    this.campusSelection.set(NO_CAMPUS_SELECTION);
     this.selectedGrade.set(null);
     this.statusFilter.set('active');
     this.schoolMismatch.set(false);

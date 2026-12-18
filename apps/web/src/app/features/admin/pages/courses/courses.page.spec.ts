@@ -1356,6 +1356,7 @@ describe('CoursesPage', () => {
       }
     });
 
+    // #3108：chip 只畫改過的欄（老師沒動就沒有），開關欄的 chip 只寫它的名字
     it('手機條件 chip：科目、狀態、歷史班級各一顆；勾了含歷史班級才出結束日起訖', () => {
       setup();
       const c = component as unknown as Record<string, any>;
@@ -1367,9 +1368,9 @@ describe('CoursesPage', () => {
       fixture.detectChanges();
       const chip = (key: string) => fbText(fbq(`filter-chip-${key}`));
       expect(chip('subject')).toBe('科目：國文');
-      expect(chip('teacher')).toBe('老師：全部');
+      expect(fbq('filter-chip-teacher')).toBeNull();
       expect(chip('status')).toBe('狀態：停用');
-      expect(chip('historical')).toBe('歷史班級：含歷史班級');
+      expect(chip('historical')).toBe('含歷史班級');
       expect(fbText(fbq('filter-bar-count'))).toBe('3');
       expect(el().querySelectorAll('[data-part=historical-range] p-datepicker')).toHaveLength(2);
       refDataMock.subjects.set([]);

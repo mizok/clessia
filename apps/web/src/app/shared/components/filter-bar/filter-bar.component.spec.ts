@@ -118,23 +118,29 @@ describe('FilterBarComponent（#3062）', () => {
     const chip = (key: string) => q(`filter-chip-${key}`)!;
     const chipText = (key: string) => chip(key).textContent!.replace(/\s+/g, ' ').trim();
 
-    it('每個欄位一顆「標籤：值」，一直有值的期間也出；沒在篩的寫「全部」', () => {
+    const chipKeys = () =>
+      [...q('filter-bar-conditions')!.querySelectorAll('[data-testid^="filter-chip-"]')].map(
+        (c) => c.getAttribute('data-testid')!.replace('filter-chip-', ''),
+      );
+
+    // #3108 擁有者 12-18：預設值的欄不佔位，只在 sheet 裡
+    it('只畫非預設值與一直有值的欄：期間照出，沒在篩的開課班、事件、簽收不畫', () => {
+      expect(chipKeys()).toEqual(['month']);
       expect(chipText('month')).toBe('期間：近 30 天');
-      expect(chipText('class')).toBe('開課班：全部');
-      expect(chipText('event')).toBe('事件：全部');
-      expect(chipText('unsigned')).toBe('簽收：全部');
-      expect(chip('event').hasAttribute('data-on')).toBe(false);
     });
 
-    it('值跟預設不同就標成生效（黑框）；期間沒給預設值時不算', () => {
+    it('改了值的欄出 chip 並標成生效（黑框）；開關只寫它的名字；期間沒給預設值時不算；改回預設就拿掉', () => {
       setValue('event', 'left');
       setValue('unsigned', true);
       setValue('month', '');
+      expect(chipKeys()).toEqual(['month', 'event', 'unsigned']);
       expect(chipText('event')).toBe('事件：退班');
       expect(chip('event').hasAttribute('data-on')).toBe(true);
-      expect(chipText('unsigned')).toBe('簽收：只看未簽收');
+      expect(chipText('unsigned')).toBe('只看未簽收');
       expect(chip('unsigned').hasAttribute('data-on')).toBe(true);
       expect(chip('month').hasAttribute('data-on')).toBe(false);
+      setValue('event', null);
+      expect(chipKeys()).toEqual(['month', 'unsigned']);
     });
 
     it('期間給了預設值：離開它才標成生效', () => {
@@ -175,8 +181,9 @@ describe('FilterBarComponent（#3062）', () => {
       expect(q('page-action')).not.toBeNull();
     });
 
-    // #3082：預設值本身是個條件（學生狀態「在籍」）時照寫，不寫成「全部」；選項的人數只在選項上
-    it('預設值不是「全部…」時 chip 寫它本身；選項帶的人數出現在 sheet，不進 chip', () => {
+    // #3082：預設值本身是個條件（學生狀態「在籍」）時鈕上照寫，不寫成「全部」；選項的人數只在選項上。
+    // #3108：預設值不出 chip
+    it('預設值不是「全部…」時鈕上寫它本身、不出 chip；選項帶的人數出現在 sheet，不進 chip', async () => {
       host.fields.set([
         {
           key: 'status',
@@ -199,7 +206,10 @@ describe('FilterBarComponent（#3062）', () => {
         },
       ]);
       fixture.detectChanges();
-      expect(chip('status').textContent!.replace(/\s+/g, '')).toBe('狀態：在籍');
+      await fixture.whenStable(); // ngModel 晚一個 microtask 才把值寫進 p-select
+      fixture.detectChanges();
+      expect(q('filter-chip-status')).toBeNull();
+      expect(q('filter-bar-status')!.textContent!.replace(/\s+/g, '')).toContain('狀態在籍');
       expect(chip('grade').textContent!.replace(/\s+/g, '')).toBe('年級：國三');
       chip('grade').click();
       fixture.detectChanges();
@@ -261,6 +271,85 @@ describe('FilterBarComponent（#3062）', () => {
       expect(document.activeElement).toBe(sheetOption('event', '退班'));
       // p-dialog 的 [focusOnShow]="false" 這裡守不到：jsdom 沒有版面，PrimeNG 判定沒有可聚焦元素、
       // 本來就不會搶焦點 —— 那條只在真瀏覽器驗（390 實測點「事件」chip，sheet 捲到事件欄、焦點在選中項）
+    });
+  });
+
+  // #3108 擁有者 12-18：桌機灰帶最多攤兩顆，頁面用 inline 標；沒標的進「更多篩選 ▾」浮層
+  describe('桌機「更多篩選」（inline）', () => {
+    const markInline = (...keys: string[]) => {
+      host.fields.update((fs) => fs.map((f) => ({ ...f, inline: keys.includes(f.key) })));
+      fixture.detectChanges();
+    };
+    const openMore = () => {
+      q('filter-bar-more')!.click();
+      fixture.detectChanges();
+      return q('filter-bar-more-panel')!;
+    };
+    const moreOption = (key: string, label: string) =>
+      [...q(`filter-more-${key}`)!.querySelectorAll('button')].find(
+        (b) => b.textContent!.replace(/\s+/g, ' ').trim() === label,
+      )!;
+
+    beforeEach(() => {
+      // jsdom 沒有 matchMedia：PrimeNG 的浮層開關時會問
+      vi.stubGlobal('matchMedia', (m: string) => ({
+        matches: false,
+        media: m,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('整頁都沒標 inline：照舊全攤在灰帶，沒有「更多篩選」', () => {
+      expect(q('filter-bar-more')).toBeNull();
+      for (const key of ['class', 'event', 'unsigned']) expect(q(`filter-bar-${key}`)).not.toBeNull();
+    });
+
+    it('標了兩顆：灰帶只有那兩顆（前導的期間照舊），其餘收進「更多篩選」；有在篩時寫數字', () => {
+      markInline('class', 'event');
+      expect(q('filter-bar-month')).not.toBeNull();
+      expect(q('filter-bar-class')).not.toBeNull();
+      expect(q('filter-bar-event')).not.toBeNull();
+      expect(q('filter-bar-unsigned')).toBeNull();
+      expect(q('filter-bar-more')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('更多篩選');
+      expect(q('filter-bar-more-count')).toBeNull();
+      setValue('unsigned', true);
+      expect(q('filter-bar-more')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('更多篩選 1');
+      // 灰帶上的欄在篩不算進「更多篩選」的數字
+      setValue('event', 'left');
+      expect(q('filter-bar-more-count')!.textContent!.trim()).toBe('1');
+    });
+
+    it('浮層裡：開關欄是一顆開關鈕，按了就發（不必套用）', () => {
+      markInline('class', 'event');
+      const panel = openMore();
+      expect(q('filter-bar-more')!.getAttribute('aria-expanded')).toBe('true');
+      const sw = panel.querySelector<HTMLElement>('[data-testid="filter-bar-unsigned"]')!;
+      expect(sw.textContent!.trim()).toBe('只看未簽收');
+      sw.click();
+      expect(host.changes).toEqual([{ key: 'unsigned', value: true }]);
+    });
+
+    it('浮層裡：下拉欄攤成一排選項，選中的 aria-pressed；按了就發', () => {
+      markInline('class');
+      openMore();
+      expect(
+        [...q('filter-more-event')!.querySelectorAll('button')].map((b) => b.textContent!.trim()),
+      ).toEqual(['全部事件', '新報名', '退班']);
+      expect(moreOption('event', '全部事件').getAttribute('aria-pressed')).toBe('true');
+      moreOption('event', '退班').click();
+      expect(host.changes).toEqual([{ key: 'event', value: 'left' }]);
+      setValue('event', 'left');
+      expect(moreOption('event', '退班').getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('手機不受影響：sheet 裡照樣每一欄都在', () => {
+      markInline('class', 'event');
+      q('filter-bar-toggle')!.click();
+      fixture.detectChanges();
+      for (const key of ['month', 'class', 'event', 'unsigned'])
+        expect(q(`filter-sheet-${key}`)).not.toBeNull();
     });
   });
 

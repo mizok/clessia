@@ -3,7 +3,10 @@ import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
 import { MultiSelectModule, type MultiSelectPassThrough } from 'primeng/multiselect';
+import { PopoverModule } from 'primeng/popover';
 import { SelectModule, type SelectPassThrough } from 'primeng/select';
+
+import { FitPopoverDirective } from '../../directives/fit-popover.directive';
 
 /** 一個生效中的篩選（總數行的 chip）：`key` 給 ✕ 回報、頁面自己認得 */
 export interface ActiveFilter {
@@ -50,6 +53,11 @@ export interface FilterBarField {
   /** 排在搜尋框前面（報名進出的期間，後面接一條分隔線） */
   readonly lead?: boolean;
   /**
+   * 桌機留在灰帶上的常用欄（#3108 擁有者 12-18，最多兩顆）：頁面有任何一欄標了它，就只有標的那幾顆
+   * 攤在灰帶上，其餘收進「更多篩選 ▾」小浮層；整頁都沒標的照舊全攤開。手機不受影響（全在 sheet）
+   */
+  readonly inline?: boolean;
+  /**
    * 清單讀不到時的說明（「沒有讀到科目」，#3082 計畫席 12-18）：頁面同時把選項只留「全部」，
    * 這行寫在手機 sheet 那組下面；多選的桌機面板沒有選項，也拿它當空清單的字
    */
@@ -68,6 +76,12 @@ const NONE: readonly unknown[] = [];
 const isMulti = (f: FilterBarField): boolean => f.kind === 'multi';
 const resetOf = (f: FilterBarField): unknown => f.resetValue ?? (isMulti(f) ? NONE : null);
 const asList = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : NONE);
+/** 多選按一下：沒勾的加、勾了的拿掉；值照選項順序排 */
+const toggled = (f: FilterBarField, now: unknown, value: unknown): unknown[] => {
+  const list = asList(now);
+  const next = list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+  return f.options.map((o) => o.value).filter((v) => next.includes(v));
+};
 /** 多選比的是「勾了哪些」，不是陣列是不是同一個 */
 const sameValue = (f: FilterBarField, a: unknown, b: unknown): boolean => {
   if (!isMulti(f)) return a === b;
@@ -103,8 +117,9 @@ const chipOn = (f: FilterBarField): boolean =>
  *
  * - 桌機：一條灰帶，每個欄位一顆 outline 鈕（p-select 換殼，鍵盤、搜尋都是它的）；有值時框變深、值變橘
  * - 手機（≤860，#3081 擁有者 12-17 定案 P1）：沒有灰帶。搜尋一行 44、只有下緣線，右端文字鈕「篩選 N」；
- *   下面一排可橫捲的「標籤：值 ▾」條件 chip，每個欄位一顆（期間這種一直有值的也出），點它開 sheet 並捲到那一欄。
+ *   下面一排可橫捲的「標籤：值 ▾」條件 chip，只畫非預設值的欄與期間這種一直有值的欄（#3108），點它開 sheet 並捲到那一欄。
  *   這排就是手機的「已套用」顯示；全部預設值又沒有一直有值的欄時整排不畫。
+ * - 桌機欄位多時（#3108 擁有者 12-18）：頁面用 `inline` 標兩顆常用的留在灰帶，其餘收進「更多篩選 ▾」浮層
  *   sheet 從底部滑上、方角，每個欄位是一排可點的選項，「套用」才生效、「清除」把草稿清回全部
  *
  * 只管殼：值由頁面持有，改了發 `changed`，頁面照舊呼叫自己的 onXxxChange（查詢參數、網址同步不動）。
@@ -113,7 +128,15 @@ const chipOn = (f: FilterBarField): boolean =>
  */
 @Component({
   selector: 'app-filter-bar',
-  imports: [NgTemplateOutlet, FormsModule, SelectModule, MultiSelectModule, DialogModule],
+  imports: [
+    NgTemplateOutlet,
+    FormsModule,
+    SelectModule,
+    MultiSelectModule,
+    DialogModule,
+    PopoverModule,
+    FitPopoverDirective,
+  ],
   templateUrl: './filter-bar.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'filter-bar block wide:bg-zinc-100' },
@@ -129,10 +152,26 @@ export class FilterBarComponent {
   readonly changed = output<FilterBarChange>();
 
   protected readonly leadFields = computed(() => this.fields().filter((f) => f.lead));
-  protected readonly mainFields = computed(() => this.fields().filter((f) => !f.lead));
+  private readonly mainFields = computed(() => this.fields().filter((f) => !f.lead));
+  /** 頁面標了 inline（#3108）：桌機只攤標的那幾顆，其餘進「更多篩選」 */
+  private readonly collapsing = computed(() => this.mainFields().some((f) => f.inline));
+  protected readonly inlineFields = computed(() =>
+    this.collapsing() ? this.mainFields().filter((f) => f.inline) : this.mainFields(),
+  );
+  protected readonly moreFields = computed(() =>
+    this.collapsing() ? this.mainFields().filter((f) => !f.inline) : [],
+  );
+  /** 「更多篩選 N」：浮層裡生效中的篩選數 */
+  protected readonly moreCount = computed(() => this.moreFields().filter(isActive).length);
+  protected readonly moreOpen = signal(false);
   protected readonly activeCount = computed(() => this.fields().filter(isActive).length);
-  /** 手機條件 chip 列：有在篩、或有一直有值的欄才畫（家長頁只有狀態且是預設值＝不畫） */
-  protected readonly showChips = computed(() => this.fields().some((f) => f.always || isActive(f)));
+  /**
+   * 手機條件 chip（#3108 擁有者 12-18）：只畫非預設值與一直有值的欄（期間）；
+   * 預設值的欄只在 sheet 裡。一顆都沒有時整列不畫
+   */
+  protected readonly chipFields = computed(() =>
+    this.fields().filter((f) => f.always || isActive(f)),
+  );
 
   protected readonly sheetOpen = signal(false);
   /** sheet 的草稿：開的時候抄一份目前的值，「套用」才發出去 */
@@ -162,6 +201,15 @@ export class FilterBarComponent {
 
   protected emit(f: FilterBarField, value: unknown): void {
     if (!sameValue(f, value, f.value)) this.changed.emit({ key: f.key, value });
+  }
+
+  /** 「更多篩選」浮層的選項：按了就生效（不像 sheet 有套用），多選是加／拿掉 */
+  protected choose(f: FilterBarField, value: unknown): void {
+    this.emit(f, isMulti(f) ? toggled(f, f.value, value) : value);
+  }
+
+  protected isChosen(f: FilterBarField, value: unknown): boolean {
+    return isMulti(f) ? asList(f.value).includes(value) : f.value === value;
   }
 
   /** 點條件 chip 開的：sheet 滑上來之後要捲到、聚焦哪一欄 */
@@ -195,12 +243,7 @@ export class FilterBarComponent {
 
   /** 多選的選項：按一下加、再按一下拿掉；值照選項順序排 */
   protected toggle(f: FilterBarField, value: unknown): void {
-    const now = asList(this.draft()[f.key]);
-    const next = now.includes(value) ? now.filter((v) => v !== value) : [...now, value];
-    this.pick(
-      f,
-      f.options.map((o) => o.value).filter((v) => next.includes(v)),
-    );
+    this.pick(f, toggled(f, this.draft()[f.key], value));
   }
 
   protected picked(f: FilterBarField, value: unknown): boolean {
