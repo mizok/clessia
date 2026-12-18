@@ -79,7 +79,25 @@ const PAGES = [
       { css: '[data-testid="filter-bar-grade"]', onlyWide: true },
     ],
   },
-  { role: 'admin', path: '/admin/students', name: 'admin-students-dialog-匯入', steps: [{ btn: '匯入學生與家長', onlyWide: true }] },
+  // 學生頁「⋯」（#3108）：發卡並列印、匯入、操作紀錄都收在這裡；手機的入口在搜尋那一行
+  {
+    role: 'admin',
+    path: '/admin/students',
+    name: 'admin-students-menu',
+    steps: [
+      { css: '[data-testid="students-page-menu-mobile"]', onlyNarrow: true },
+      { css: '[data-testid="students-page-menu"] button', onlyWide: true },
+    ],
+  },
+  {
+    role: 'admin',
+    path: '/admin/students',
+    name: 'admin-students-dialog-匯入',
+    steps: [
+      { css: '[data-testid="students-page-menu"] button', onlyWide: true },
+      { css: '[role="menuitem"]:has-text("匯入學生與家長")', onlyWide: true },
+    ],
+  },
   // 主選單：桌機是頂欄「更多」，手機是底部列最左的 ☰ 側邊抽屜（擁有者 12-12 定案 D），同一個畫面名、各寬度點各自的鈕
   {
     role: 'admin',
