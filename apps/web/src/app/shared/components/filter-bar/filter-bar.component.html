@@ -80,7 +80,7 @@
                   @if (f.kind === 'multi') {
                     <button
                       type="button"
-                      class="filter-bar__option min-h-[34px] cursor-pointer rounded-sm border border-solid px-3 text-md"
+                      class="filter-bar__option min-h-11 cursor-pointer rounded-sm border border-solid px-3 text-md"
                       [class]="
                         isReset(f)
                           ? 'border-zinc-900 bg-zinc-900 font-semibold text-white'
@@ -95,7 +95,7 @@
                   @for (o of f.options; track $index) {
                     <button
                       type="button"
-                      class="filter-bar__option min-h-[34px] cursor-pointer rounded-sm border border-solid px-3 text-md"
+                      class="filter-bar__option min-h-11 cursor-pointer rounded-sm border border-solid px-3 text-md"
                       [class]="
                         isChosen(f, o.value)
                           ? 'border-zinc-900 bg-zinc-900 font-semibold text-white'
