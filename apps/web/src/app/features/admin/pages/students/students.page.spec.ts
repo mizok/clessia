@@ -7,7 +7,11 @@ import { DialogService } from 'primeng/dynamicdialog';
 import { Subject, of, throwError } from 'rxjs';
 import { afterEach, beforeEach as viBeforeEach, vi } from 'vitest';
 
-import { StudentsService, type StudentListResponse } from '@core/students.service';
+import {
+  StudentsService,
+  type GradeLevel,
+  type StudentListResponse,
+} from '@core/students.service';
 import { AuthService } from '@core/auth.service';
 import { OrgSettingsService } from '@core/org-settings.service';
 import { CampusContextService, type CampusCounts } from '@core/campus-context.service';
@@ -138,27 +142,23 @@ describe('StudentsPage', () => {
     expect(component).toBeTruthy();
   });
 
-  // 12-05 擁有者裁定：學生頁不跟頂欄分校走，分校（報名所在的）由頁內 chip 多選
-  describe('分校 chip', () => {
+  // #3108 擁有者 12-18（取代 12-05 的頁內分校 chip）：分校跟頂欄走，頂欄可選「全部分校」＝不篩
+  describe('分校跟頂欄走', () => {
     const el = () => fixture.nativeElement as HTMLElement;
-    const chips = () =>
-      Array.from(el().querySelectorAll('[data-testid="campus-chips"] button')).map((b) => ({
-        text: (b.textContent ?? '').replace(/\s+/g, ''),
-        pressed: b.getAttribute('aria-pressed') === 'true',
-      }));
-    const press = (label: string) => {
-      (
-        Array.from(el().querySelectorAll('[data-testid="campus-chips"] button')).find((b) =>
-          (b.textContent ?? '').includes(label),
-        ) as HTMLButtonElement
-      ).click();
-      fixture.detectChanges();
+    const ctx = () => TestBed.inject(CampusContextService);
+    const pickCampus = (id: string | null) => {
+      ctx().select(id);
       TestBed.tick();
+      fixture.detectChanges();
     };
     const line = () => el().querySelector('[data-testid="campus-line"]')?.textContent?.trim();
-    const answer = (campusCounts: CampusCounts, names: string[] = ['王小明']) => {
+    const answer = (
+      campusCounts: CampusCounts | null,
+      names: string[] = ['王小明'],
+      byGrade: { grade: GradeLevel; count: number }[] = [{ grade: 'J3', count: names.length }],
+    ) => {
       const r = emptyRes(names);
-      pending.at(-1)!.subject.next({ ...r, summary: { ...r.summary, campusCounts } });
+      pending.at(-1)!.subject.next({ ...r, summary: { ...r.summary, campusCounts, byGrade } });
       fixture.detectChanges();
     };
     const open = { total: 30, unassigned: 2, byCampus: { 'campus-1': 18, 'campus-2': 12 } };
@@ -171,66 +171,46 @@ describe('StudentsPage', () => {
     });
     afterEach(() => refDataMock.campuses.set([]));
 
-    it('頂欄的分校切換在這頁隱藏（沒有接上頂欄）', () => {
-      expect(TestBed.inject(CampusContextService).inUse()).toBe(false);
-    });
-
-    it('預設全部：第一次載入不帶分校', () => {
-      expect(pending[0].params).toEqual(
-        expect.objectContaining({ campusIds: [], includeUnassigned: false }),
-      );
-    });
-
-    it('不受限：全部、各校、未報名與人數；色面寫各校人數與沒報名的人數', () => {
+    it('接上頂欄、可選全部分校；頁內沒有分校 chip 列', () => {
+      expect(ctx().inUse()).toBe(true);
+      expect(ctx().allowAll()).toBe(true);
       answer(open);
-      expect(chips()).toEqual([
-        { text: '全部30', pressed: true },
-        { text: '東區分校18', pressed: false },
-        { text: '西區分校12', pressed: false },
-        { text: '未報名2', pressed: false },
-      ]);
+      expect(el().querySelector('[data-testid="campus-chips"]')).toBeNull();
+    });
+
+    it('頂欄全部分校：不帶分校查（含還沒報名的）；色面寫各校人數與沒報名的人數', () => {
+      expect(pending[0].params.campusIds).toEqual([]);
+      expect(pending[0].params.includeUnassigned).toBeUndefined();
+      answer(open);
       expect(line()).toBe('全部分校 · 東區分校 18、西區分校 12，2 位還沒報名。');
     });
 
-    it('按西區：帶西區重查；再按未報名一起帶；色面寫篩選了哪些', () => {
+    it('頂欄換成西區：帶西區重查；色面寫那間的各年級人數（沒人的年級不寫）', () => {
       answer(open);
-      press('西區分校');
+      pickCampus('campus-2');
       expect(pending.at(-1)?.params).toEqual(
-        expect.objectContaining({ campusIds: ['campus-2'], includeUnassigned: false, page: 1 }),
+        expect.objectContaining({ campusIds: ['campus-2'], page: 1 }),
       );
-      answer(open);
-      expect(line()).toBe('篩選：西區分校（全部 30 位）');
-
-      press('未報名');
-      expect(pending.at(-1)?.params).toEqual(
-        expect.objectContaining({ campusIds: ['campus-2'], includeUnassigned: true }),
-      );
+      answer(open, ['王小明', '李小華', '陳小美'], [
+        { grade: 'J3', count: 2 },
+        { grade: 'J2', count: 1 },
+        { grade: 'J1', count: 0 },
+      ]);
+      expect(line()).toBe('西區分校 · 國三 2、國二 1。');
+      pickCampus(null);
+      expect(pending.at(-1)?.params.campusIds).toEqual([]);
     });
 
-    it('受限只有一間：沒有 chip 列，色面寫「只顯示 X 的學生」', () => {
+    it('受限只有一間（API 不給未指派）：色面寫「只顯示 X 的學生」', () => {
       refDataMock.campuses.set([{ id: 'campus-1', name: '東區分校' }]);
       answer({ total: 18, unassigned: null, byCampus: { 'campus-1': 18 } });
-      expect(el().querySelector('[data-testid="campus-chips"]')).toBeNull();
       expect(line()).toBe('只顯示 東區分校 的學生');
     });
 
-    it('勾了分校而沒有學生：不是「還沒有學生」，清除篩選把 chip 放回全部', () => {
+    it('亂序：頂欄連換兩間，前一間晚到的回應不能蓋掉新的', () => {
       answer(open);
-      press('西區分校');
-      answer(open, []);
-      expect(el().textContent).not.toContain('還沒有學生');
-      expect(el().textContent).toContain('清除篩選');
-      (component as unknown as { clearFilters: () => void }).clearFilters();
-      TestBed.tick();
-      expect(pending.at(-1)?.params).toEqual(
-        expect.objectContaining({ campusIds: [], includeUnassigned: false }),
-      );
-    });
-
-    it('亂序：換 chip 後，前一個選擇晚到的回應不能蓋掉新的', () => {
-      answer(open);
-      press('東區分校');
-      press('西區分校');
+      pickCampus('campus-1');
+      pickCampus('campus-2');
       const [first, second] = pending.slice(-2);
 
       second.subject.next(emptyRes(['B 分校的人']));
@@ -343,19 +323,66 @@ describe('StudentsPage', () => {
     expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
   });
 
-  it('工具列有〔匯入學生與家長〕；沒有 manage_students 不畫（同家長頁）', () => {
-    const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('[data-testid="import-students"]')?.textContent?.trim()).toBe(
-      '匯入學生與家長',
-    );
-    permissions = ['basic_operations'];
-    const other = TestBed.createComponent(StudentsPage);
-    other.componentRef.setInput('page', fixture.componentRef.instance['page']());
-    other.detectChanges();
-    expect(
-      (other.nativeElement as HTMLElement).querySelector('[data-testid="import-students"]'),
-    ).toBeNull();
-    permissions = ['manage_students'];
+  // #3108 擁有者 12-18：發卡、匯入、操作紀錄收進灰帶最右的「⋯」，灰帶只留「新增學生」一顆主要的
+  describe('頁面「⋯」', () => {
+    const labels = (page: StudentsPage) =>
+      ((page as any).pageMenuItems() as Array<{ label?: string }>).map((i) => i.label);
+    const answer = (rows: Array<Record<string, unknown>>) => {
+      const r = emptyRes(rows.map((x) => x['name'] as string));
+      pending.at(-1)!.subject.next({ ...r, data: rows as never });
+      fixture.detectChanges();
+    };
+    const createWith = (perms: string[]) => {
+      permissions = perms;
+      const other = TestBed.createComponent(StudentsPage);
+      other.componentRef.setInput('page', fixture.componentRef.instance['page']());
+      other.detectChanges();
+      return other;
+    };
+    afterEach(() => (permissions = ['manage_students']));
+
+    it('工具列只有「⋯」一顆（念得出「更多動作」），發卡、匯入不再各佔一顆鈕', () => {
+      answer([{ id: 's0', name: '王小明', grade: 'J3', isActive: true, parentNames: [] }]);
+      const el = fixture.nativeElement as HTMLElement;
+      const more = el.querySelector('[data-testid="students-page-menu"]')!;
+      expect(more.querySelector('button')!.getAttribute('aria-label')).toBe('更多動作');
+      // 手機（<640）的入口在搜尋那一行，開的是同一份選單
+      const mobile = el.querySelector<HTMLElement>('[data-testid="students-page-menu-mobile"]')!;
+      expect(mobile.getAttribute('aria-label')).toBe('更多動作');
+      expect(mobile.closest('.filter-bar__search')).not.toBeNull();
+      expect(el.querySelector('[data-testid="import-students"]')).toBeNull();
+      expect(el.querySelector('[data-testid="card-action"]')).toBeNull();
+    });
+
+    it('有學生管理：列印／發卡（寫人數）、匯入學生與家長、操作紀錄；沒有學生時沒有印卡那項', () => {
+      expect(labels(component)).toEqual(['匯入學生與家長', '操作紀錄']);
+      answer([
+        { id: 's0', name: '王小明', grade: 'J3', isActive: true, parentNames: [] },
+        { id: 's1', name: '李小華', grade: 'J3', isActive: true, parentNames: [], hasActiveCard: false },
+      ]);
+      expect(labels(component)).toEqual(['發卡並列印 · 2 位', '匯入學生與家長', '操作紀錄']);
+    });
+
+    it('只有日常行政：重印到班卡、操作紀錄；不能匯入', () => {
+      const other = createWith(['basic_operations']);
+      pending.at(-1)!.subject.next(emptyRes(['王小明']));
+      other.detectChanges();
+      expect(labels(other.componentInstance)).toEqual(['列印到班卡 · 1 位', '操作紀錄']);
+    });
+
+    it('操作紀錄開的是學生的紀錄', () => {
+      const open = vi
+        .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
+        .mockReturnValue(null as never);
+      const items = (component as any).pageMenuItems() as Array<{
+        label?: string;
+        command?: () => void;
+      }>;
+      items.find((i) => i.label === '操作紀錄')!.command!();
+      expect(open.mock.calls.at(-1)![1]).toEqual(
+        expect.objectContaining({ data: { resourceTypes: ['student'] } }),
+      );
+    });
   });
 
   it('取數失敗時給得出重試 —— 按下去要重新打一次', () => {
@@ -833,13 +860,26 @@ describe('StudentsPage', () => {
       expect(bar.classList).toContain('max-wide:top-0');
     });
 
-    it('篩選 sheet 四組照搬：年級帶人數、狀態、學校、卡片；沒有「今天」那列（不顯示出席）', () => {
+    // #3108 擁有者 12-18：桌機灰帶只攤年級、狀態；卡片、學制收進「更多篩選」
+    it('桌機灰帶：年級、狀態兩顆加「更多篩選」；學制有在篩時寫「更多篩選 1」', () => {
+      respond([row('a', '王一', 'J3')]);
+      expect(q('filter-bar-grade')).not.toBeNull();
+      expect(q('filter-bar-status')).not.toBeNull();
+      expect(q('filter-bar-card')).toBeNull();
+      expect(q('filter-bar-school')).toBeNull();
+      expect(norm(q('filter-bar-more')!.textContent)).toBe('更多篩選');
+      (component as any).onFilterChange({ key: 'school', value: true });
+      respond([row('a', '王一', 'J3')]);
+      expect(norm(q('filter-bar-more')!.textContent)).toBe('更多篩選 1');
+    });
+
+    it('篩選 sheet 四組：年級帶人數、狀態、卡片、學制；沒有「今天」那列（不顯示出席）', () => {
       respond([row('a', '王一', 'J3')]);
       openSheet();
       const groups = [...document.querySelectorAll('[data-testid^="filter-sheet-"] legend')].map(
         (l) => norm(l.textContent),
       );
-      expect(groups).toEqual(['年級', '狀態', '學校', '卡片']);
+      expect(groups).toEqual(['年級', '狀態', '卡片', '學制']);
       const grades = [...q('filter-sheet-grade')!.querySelectorAll('button')].map((b) =>
         norm(b.textContent),
       );
@@ -865,7 +905,7 @@ describe('StudentsPage', () => {
         [...document.querySelectorAll('[data-testid^="filter-sheet-"] legend')].map((l) =>
           norm(l.textContent),
         ),
-      ).toEqual(['年級', '狀態', '學校']);
+      ).toEqual(['年級', '狀態', '學制']);
       permissions = ['manage_students'];
     });
 
@@ -1013,7 +1053,8 @@ describe('StudentsPage', () => {
       apply();
       respond([row('a', '王一', 'J3')]);
       expect(lastCall()).toMatchObject({ grade: 'J3', isActive: false });
-      expect(chipTexts()).toEqual(['年級：國三', '狀態：已停用', '學校：全部', '卡片：全部']);
+      // #3108：只畫改過的那兩顆，卡片、學制還是預設＝不佔位
+      expect(chipTexts()).toEqual(['年級：國三', '狀態：已停用']);
       expect(
         [...document.querySelectorAll('[data-testid^="filter-chip-"][data-on]')].map((b) =>
           b.getAttribute('data-testid'),
@@ -1077,7 +1118,7 @@ describe('StudentsPage', () => {
       expect(lastCall()['schoolMismatch']).toBe(true);
       expect((component as any).hasFilter()).toBe(true);
       respond([row('a', '王一', 'J3')]);
-      expect(chipTexts()).toContain('學校：年級跟學制對不上');
+      expect(chipTexts()).toContain('年級跟學制對不上');
 
       (component as any).clearFilters();
       vi.advanceTimersByTime(500);
@@ -1128,13 +1169,13 @@ describe('StudentsPage', () => {
       ).toBe(true);
     });
 
-    it('到班卡鈕：有權限、有列才出現；篩「還沒換新卡」時那行多「為這 N 位發卡並列印」（#2621 C-11）', () => {
-      expect(root().querySelector('[data-testid="card-action"]')).toBeNull();
+    it('到班卡（在「⋯」裡）：有列才出現；篩「還沒換新卡」時那行多「為這 N 位發卡並列印」（#2621 C-11）', () => {
+      const menu = () =>
+        ((component as any).pageMenuItems() as Array<{ label?: string }>).map((i) => i.label);
+      expect(menu()).not.toContain('列印到班卡 · 1 位');
       respond([row('a', '王一', 'J3')]);
-      // #2651 H10：字寫出動作與人數，不靠 tooltip
-      const btn = root().querySelector('[data-testid="card-action"]')!;
-      expect(btn.textContent!.trim()).toBe('列印到班卡 · 1 位');
-      expect(btn.getAttribute('title')).toBeNull();
+      // #2651 H10：字寫出動作與人數
+      expect(menu()[0]).toBe('列印到班卡 · 1 位');
       expect(root().querySelector('[data-testid="issue-filtered"]')).toBeNull();
 
       (component as any).onCardFilterChange('without');

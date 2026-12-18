@@ -21,9 +21,98 @@
       <ng-content select="[filterBarSearch]" />
     </div>
   }
-  @for (f of mainFields(); track f.key) {
+  @for (f of inlineFields(); track f.key) {
     <div class="hidden wide:flex">
       <ng-container *ngTemplateOutlet="control; context: { $implicit: f }" />
+    </div>
+  }
+  <!-- 桌機「更多篩選 ▾」（#3108 擁有者 12-18）：頁面標了 inline 時，沒標的欄收進這個小浮層；有在篩時寫「更多篩選 N」 -->
+  @if (moreFields().length > 0) {
+    <div class="hidden wide:flex">
+      <button
+        type="button"
+        class="filter-bar__more tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-solid bg-white px-3 text-md whitespace-nowrap"
+        [class]="
+          moreCount() > 0
+            ? 'border-zinc-900 font-semibold text-zinc-900'
+            : 'border-zinc-300 font-medium text-zinc-700'
+        "
+        data-testid="filter-bar-more"
+        aria-haspopup="dialog"
+        [attr.aria-expanded]="moreOpen()"
+        (click)="more.toggle($event)"
+      >
+        更多篩選
+        @if (moreCount() > 0) {
+          <span class="text-accent-700 tabular-nums" data-testid="filter-bar-more-count">{{
+            moreCount()
+          }}</span>
+        }
+        <i class="pi pi-chevron-down text-[10px] text-zinc-500" aria-hidden="true"></i>
+      </button>
+      <p-popover
+        #more
+        appFitPopover
+        appendTo="body"
+        styleClass="filter-bar__more-panel"
+        (onShow)="moreOpen.set(true)"
+        (onHide)="moreOpen.set(false)"
+      >
+        <div
+          class="flex w-72 flex-col gap-4"
+          role="group"
+          aria-label="更多篩選"
+          data-testid="filter-bar-more-panel"
+        >
+          @for (f of moreFields(); track f.key) {
+            <!-- 開關欄照灰帶上的樣子放一顆開關鈕；其餘是一排選項，按了就生效 -->
+            @if (f.kind === 'switch') {
+              <div class="flex" [attr.data-testid]="'filter-more-' + f.key">
+                <ng-container *ngTemplateOutlet="control; context: { $implicit: f }" />
+              </div>
+            } @else {
+              <fieldset class="m-0 min-w-0 border-0 p-0" [attr.data-testid]="'filter-more-' + f.key">
+                <legend class="mb-1.5 p-0 text-sm font-semibold text-zinc-500">{{ f.label }}</legend>
+                <div class="flex flex-wrap gap-1.5">
+                  @if (f.kind === 'multi') {
+                    <button
+                      type="button"
+                      class="filter-bar__option min-h-[34px] cursor-pointer rounded-sm border border-solid px-3 text-md"
+                      [class]="
+                        isReset(f)
+                          ? 'border-zinc-900 bg-zinc-900 font-semibold text-white'
+                          : 'border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400'
+                      "
+                      [attr.aria-pressed]="isReset(f)"
+                      (click)="emit(f, [])"
+                    >
+                      全部
+                    </button>
+                  }
+                  @for (o of f.options; track $index) {
+                    <button
+                      type="button"
+                      class="filter-bar__option min-h-[34px] cursor-pointer rounded-sm border border-solid px-3 text-md"
+                      [class]="
+                        isChosen(f, o.value)
+                          ? 'border-zinc-900 bg-zinc-900 font-semibold text-white'
+                          : 'border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400'
+                      "
+                      [attr.aria-pressed]="isChosen(f, o.value)"
+                      (click)="choose(f, o.value)"
+                    >
+                      {{ o.label }}
+                      @if (o.count !== undefined) {
+                        <span class="ml-1 font-normal tabular-nums opacity-70">{{ o.count }}</span>
+                      }
+                    </button>
+                  }
+                </div>
+              </fieldset>
+            }
+          }
+        </div>
+      </p-popover>
     </div>
   }
   <!-- 手機：其餘收進這顆；數字＝生效中的篩選數（期間不算，它一直有值）。
@@ -55,17 +144,18 @@
        0 寬的話它塞得進這個換行點自己那一行，被擠成 0 寬、頁面行動掉到第三行 -->
   <div class="order-2 h-0 basis-full wide:hidden" aria-hidden="true"></div>
   <!--
-      手機條件 chip 列（#3081）：每個欄位一顆「標籤：值 ▾」，一直有值的（期間）也出；值跟預設不同時黑框、值橘字。
+      手機條件 chip 列（#3081）：「標籤：值 ▾」，只畫非預設值的欄與一直有值的欄（期間，#3108 擁有者 12-18）；
+      值跟預設不同時黑框、值橘字。開關欄開著才出，只寫它的名字（「只看未簽收」）。
       點了開 sheet 到那一欄。這排就是手機的「已套用」顯示（總數行那排 ✕ chip 在手機不畫）。視覺 34、熱區 44。
   -->
-  @if (showChips()) {
+  @if (chipFields().length > 0) {
     <div
       class="filter-bar__conditions order-2 mt-1 flex min-w-0 flex-1 basis-px gap-1.5 overflow-x-auto [scrollbar-width:none] wide:hidden"
       role="group"
       aria-label="篩選條件"
       data-testid="filter-bar-conditions"
     >
-      @for (f of fields(); track f.key) {
+      @for (f of chipFields(); track f.key) {
         <button
           type="button"
           class="filter-bar__condition inline-flex min-h-11 shrink-0 cursor-pointer items-center border-0 bg-transparent p-0"
@@ -77,7 +167,7 @@
           <span
             class="inline-flex h-[34px] items-center gap-1 rounded-sm border border-solid bg-white px-2.5 text-sm whitespace-nowrap text-zinc-700"
             [class]="chipOn(f) ? 'border-zinc-900' : 'border-zinc-300'"
-            >{{ f.label }}：<b
+            >{{ f.kind === 'switch' ? '' : f.label + '：' }}<b
               class="font-semibold"
               [class]="chipOn(f) ? 'text-accent-700' : 'text-zinc-900'"
               >{{ valueText(f) }}</b

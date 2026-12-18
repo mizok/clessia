@@ -391,6 +391,14 @@
   .filter-bar__panel--long {
     min-width: 320px !important;
   }
+  /* 「更多篩選」浮層（#3108）：跟下拉面板同一副樣子——小圓角、不畫 PrimeNG 的箭頭 */
+  .p-popover.filter-bar__more-panel {
+    border-radius: var(--radius-sm);
+  }
+  .p-popover.filter-bar__more-panel::before,
+  .p-popover.filter-bar__more-panel::after {
+    display: none;
+  }
   .filter-bar__panel--long .p-select-option-label {
     white-space: nowrap;
   }
