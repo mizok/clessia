@@ -27,7 +27,6 @@ import mePushRoute from './me-push';
 import meSettingsRoute from './me-settings';
 import { inOrg } from '../lib/org-scope';
 import { NicknameSchema } from '../lib/validation';
-import { invalidateIdentity } from '../lib/identity-cache';
 import { linkStaffAsParent } from '../lib/staff-as-parent';
 import { logAudit } from '../utils/audit';
 import { waitUntilFrom } from '../lib/wait-until';
@@ -267,9 +266,6 @@ app.openapi(
       supabase.from('ba_user').select('name, email, phone').eq('id', userId).single(),
     ]);
 
-    // 寫入成功才清（#1631）：前端接著重抓 /api/me，不清的話同一個 isolate 會回快取裡的舊名字／生日
-    invalidateIdentity(userId);
-
     return c.json(
       {
         userId,
@@ -384,8 +380,6 @@ app.openapi(
       return c.json({ error: '開啟家長身分失敗', code: 'LINK_PARENT_FAILED' }, 500);
     }
 
-    // 下一次 GET /api/me 就要看得到 parent 角色（身分切換立刻出現）
-    invalidateIdentity(userId);
     const parentId = out.parent['id'] as string;
     logAudit(
       supabase,

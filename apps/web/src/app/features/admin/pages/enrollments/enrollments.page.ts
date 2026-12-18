@@ -98,9 +98,11 @@ import {
 } from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 @Component({
   selector: 'app-enrollments',
   imports: [
+    CampusScopeLineComponent,
     PageActionsComponent,
     EmptyStateComponent,
     TextSwapDirective,

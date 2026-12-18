@@ -119,8 +119,7 @@ tags: [specs, admin, student-affairs, parents]
    - 稽核：`resource_type = parent`、`action = create`，`details.linkedExistingUser = true`
    - 任一步失敗整筆 ROLLBACK，不會留下「有角色沒資料」或「有資料沒孩子」的半成品
 5. 回應 201，`loginUrl: null` —— 對方已經有帳號、平常怎麼登入就怎麼登入，**不發新的登入連結**。
-6. 呼叫 `invalidateIdentity(對方 userId)`。它只清得到**當下這個 isolate**，對方的請求多半落在別的 isolate，
-   所以**最遲 30 秒**才看得到家長身分（`lib/identity-cache.ts` 的上限，跟管理員改別人權限一樣）。
+6. 對方的**下一個請求**就看得到家長身分（身分每個請求查表、不快取，見 [[architecture/authorization-scope]]「撤銷多久生效」）。
    成功訊息照實寫：「已把 ○○ 設為家長」＋「他重新整理後就能切換到家長身分」。
    **設的是自己**（持 `*` 的人走這條）：前端當場重讀 `/api/me`，提示改「可以從右上角帳戶選單切到家長身分」，
    不必重新整理（擁有者 12-05 實機）。

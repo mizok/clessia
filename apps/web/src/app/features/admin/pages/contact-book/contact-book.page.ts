@@ -52,6 +52,7 @@ import {
   type FilterBarChange,
   type FilterBarField,
 } from '@shared/components/filter-bar/filter-bar.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 const DEFAULT_RANGE_DAYS = 7;
 
@@ -74,6 +75,7 @@ const DEFAULT_RANGE_DAYS = 7;
   selector: 'app-admin-contact-book',
   standalone: true,
   imports: [
+    CampusScopeLineComponent,
     TextSwapDirective,
     SkeletonComponent,
     ReloadVeilComponent,

@@ -28,6 +28,8 @@
       </dd>
     </div>
   </dl>
+  <!-- 這頁在看哪個分校（#3114，同人的頁面與課程頁；一個出口 app-campus-scope-line） -->
+  <app-campus-scope-line noun="聯絡簿" />
 </app-page-open>
 
 <div class="page-wrap flex flex-col gap-10 pt-6 pb-12 wide:gap-12 wide:pt-8">
@@ -173,7 +175,8 @@
       <p appTextSwap class="m-0 text-md text-zinc-600 tabular-nums" data-testid="summary">
         <span class="hidden wide:inline" data-testid="summary-period">{{ periodText() }}</span>
         @if (!loading() && !failed() && summary().total > 0) {
-          <span class="hidden wide:inline">&nbsp;·</span> 共 <strong class="text-zinc-900">{{ summary().total }}</strong> 則，<strong
+          <span class="hidden wide:inline">&nbsp;·</span> 共
+          <strong class="text-zinc-900">{{ summary().total }}</strong> 則，<strong
             class="text-zinc-900"
             >{{ summary().unsigned }}</strong
           >

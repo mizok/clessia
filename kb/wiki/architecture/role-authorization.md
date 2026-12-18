@@ -3,7 +3,7 @@ title: 角色授權的設計
 summary: 掛載的 route 曾經只驗身分不看角色。改成掛載時強制宣告可用角色、沒宣告就拒絕，並用 harness gate 守住。分兩層：route 層准入、資料層範圍。
 category: architecture
 status: active
-updated: 2026-12-05
+updated: 2026-12-18
 tags: [architecture, role-authorization]
 ---
 
@@ -137,7 +137,7 @@ teacher 角色後，那個人的 session 還在，就還是 teacher。權限要�
 - **冪等**：已有家長列 → 200 回既有那筆；兩個請求同時進來，後到的撞 `parents (user_id, org_id)` 唯一鍵，也回 200。
 - 跟家長頁那條的差別：家長頁替**別人**設，改自己要 `*`（`SELF_LINK_FORBIDDEN`）；這支是本人自己開，
   不提權 —— parent 角色只看得到櫃檯替他掛上的孩子。
-- **開了要立刻切得到**：成功後清自己的身分快取（`invalidateIdentity`），前端重讀 `/api/me`；
+- **開了要立刻切得到**：身分每個請求查表、不快取，前端重讀 `/api/me` 就拿到新角色；
   家長頁把**自己**設為家長時前端也重讀。角色從來不在 Better Auth 的 session／cookieCache 裡
   （每個請求由 middleware 查表），所以不用動 session。
 

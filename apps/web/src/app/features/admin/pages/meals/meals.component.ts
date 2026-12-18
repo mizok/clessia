@@ -71,6 +71,7 @@ import { StudentsService } from '@core/students.service';
 import { DatePickerModule } from 'primeng/datepicker';
 import { currentSemester, rangeLabel } from '../grades/overview/student-view/semester.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 /** 區間模式的每頁筆數。後端 pageSize 上限 100 */
 const RANGE_PAGE_SIZE = 50;
@@ -139,6 +140,7 @@ async function fetchAllPages<T>(
   selector: 'app-admin-meals',
   standalone: true,
   imports: [
+    CampusScopeLineComponent,
     TextSwapDirective,
     SkeletonComponent,
     PageOpenComponent,

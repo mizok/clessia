@@ -11,7 +11,7 @@ import { StaffService } from '@core/staff.service';
 import { SubjectsService } from '@core/subjects.service';
 import type { Staff } from '@core/staff.service';
 import { By } from '@angular/platform-browser';
-import { Select } from 'primeng/select';
+import { FilterBarComponent } from '@shared/components/filter-bar/filter-bar.component';
 import { vi } from 'vitest';
 
 import { MessageService } from 'primeng/api';
@@ -769,12 +769,11 @@ describe('StaffPage', () => {
     /** 篩選下拉也走同一條 switchMap：連切兩次角色，先發的後回不能蓋掉畫面（A6 篩選面板） */
     it('連切兩次篩選下拉，先發的後回不會蓋掉畫面', () => {
       const c = component as unknown as {
-        onRoleFilterChange: (v: string | null) => void;
-        onStaffStatusFilterChange: (v: string) => void;
+        onFilterChange: (e: { key: string; value: unknown }) => void;
       };
       pending.length = 0;
-      c.onRoleFilterChange('admin');
-      c.onStaffStatusFilterChange('inactive');
+      c.onFilterChange({ key: 'role', value: 'admin' });
+      c.onFilterChange({ key: 'status', value: 'inactive' });
       expect(pending).toHaveLength(2);
 
       pending[1].subject.next(staffNamed(['停用的老師']));
@@ -950,9 +949,9 @@ describe('StaffPage', () => {
 
     it('選「全部（含已封存）」不帶 status 且封存的人出現；選「已封存」帶 status=archived', () => {
       respond([person('t', {})]);
-      (component as any).onStaffStatusFilterChange('all');
+      (component as any).onFilterChange({ key: 'status', value: 'all' });
       expect(lastList()['status']).toBeUndefined();
-      (component as any).onStaffStatusFilterChange('archived');
+      (component as any).onFilterChange({ key: 'status', value: 'archived' });
       expect(lastList()['status']).toBe('archived');
     });
 
@@ -999,118 +998,117 @@ describe('StaffPage', () => {
       );
     });
 
-    it('篩選摘要寫出目前條件；清除篩選回預設並一起清搜尋', () => {
-      respond([person('t', {})]);
-      (component as any).onRoleFilterChange('teacher');
-      expect((component as any).filterSummary()).toBe('老師');
-      (component as any).onStaffStatusFilterChange('inactive');
-      expect((component as any).filterSummary()).toBe('老師 · 已停用');
-      fixture.detectChanges();
-      expect(text()).toContain('位符合');
+    // #3111：常開三欄面板換成共用 app-filter-bar（桌機攤角色、狀態，教學科目在「更多篩選」；手機 P1）
+    describe('工具列（app-filter-bar，#3111）', () => {
+      const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+      const norm = (t: string | null | undefined) => (t ?? '').replace(/\s+/g, ' ').trim();
+      const openSheet = () => {
+        q('filter-bar-toggle')!.click();
+        fixture.detectChanges();
+      };
+      const sheetPick = (key: string, label: string) => {
+        [...q(`filter-sheet-${key}`)!.querySelectorAll('button')]
+          .find((b) => norm(b.textContent).startsWith(label))!
+          .click();
+        fixture.detectChanges();
+      };
+      const apply = () => {
+        q('filter-sheet-apply')!.click();
+        fixture.detectChanges();
+      };
 
-      (component as any).clearFilters();
-      expect((component as any).filterSummary()).toBe('全部');
-      expect(lastList()).toMatchObject({
-        role: undefined,
-        status: undefined,
-      });
-    });
-
-    describe('篩選面板（A6 `.ff`：常開面板＋手機摺疊列）', () => {
-      const panel = () => root().querySelector('#staff-filters') as HTMLElement;
-      const fold = () => root().querySelector('[data-testid="filter-fold"]') as HTMLButtonElement;
-      const selects = () => Array.from(panel().querySelectorAll('p-select'));
-
-      it('面板有三個帶標籤的下拉：角色、教學科目、狀態（沒有服務分校）', () => {
+      it('舊的常開面板與手機摺疊列都不在；搜尋框在 app-filter-bar 裡', () => {
         respond([person('t', {})]);
+        expect(root().querySelector('#staff-filters')).toBeNull();
+        expect(root().querySelector('[data-testid="filter-fold"]')).toBeNull();
+        expect(root().querySelector('app-filter-bar input[aria-label="搜尋人員"]')).not.toBeNull();
+        expect(q('filter-bar-toggle')).not.toBeNull();
+      });
+
+      it('桌機灰帶：角色、狀態兩顆加「更多篩選」；選了科目寫「更多篩選 1」', () => {
+        respond([person('t', {})]);
+        expect(norm(q('filter-bar-role')!.textContent)).toContain('全部');
+        expect(norm(q('filter-bar-status')!.textContent)).toContain('啟用中＋已停用');
+        expect(q('filter-bar-subject')).toBeNull();
+        expect(norm(q('filter-bar-more')!.textContent)).toBe('更多篩選');
+        (component as any).onFilterChange({ key: 'subject', value: 'sub-1' });
+        respond([person('t', {})]);
+        expect(norm(q('filter-bar-more')!.textContent)).toBe('更多篩選 1');
+      });
+
+      it('手機 sheet 三組：角色、狀態、教學科目；狀態五個選項、預設「啟用中＋已停用」', () => {
+        respond([person('t', {})]);
+        openSheet();
+        const groups = [...document.querySelectorAll('[data-testid^="filter-sheet-"] legend')].map(
+          (l) => norm(l.textContent),
+        );
+        expect(groups).toEqual(['角色', '狀態', '教學科目']);
         expect(
-          fixture.debugElement
-            .queryAll(By.directive(Select))
-            .map((d) => (d.componentInstance as Select).ariaLabel),
-        ).toEqual(['角色', '教學科目', '狀態']);
-        expect(selects()).toHaveLength(3);
-        const labels = Array.from(panel().querySelectorAll('label')).map((l) =>
-          l.textContent!.replace(/\s+/g, ''),
-        );
-        expect(labels.some((l) => l.startsWith('角色'))).toBe(true);
-        expect(labels.some((l) => l.startsWith('教學科目'))).toBe(true);
-        expect(labels.some((l) => l.startsWith('狀態'))).toBe(true);
-        expect(panel().textContent).not.toContain('服務分校');
+          [...q('filter-sheet-status')!.querySelectorAll('button')].map((b) => norm(b.textContent)),
+        ).toEqual(['啟用中＋已停用', '啟用中', '已停用', '已封存', '全部（含已封存）']);
       });
 
-      it('桌機常開、手機預設收合：面板有 hidden 與 wide:grid，摺疊鈕有 wide:hidden', () => {
+      // #3117 二讀 F8：科目清單要真的進到教學科目欄（拿掉 subjectOptions 時這條要紅）
+      it('科目讀回來之後，更多篩選的教學科目欄列出那些科目（前面是「全部」）', () => {
         respond([person('t', {})]);
-        expect(panel().classList).toContain('hidden');
-        expect(panel().classList).toContain('wide:grid');
-        expect(panel().classList).toContain('grid');
-        expect(fold().classList).toContain('wide:hidden');
-        expect(fold().getAttribute('aria-expanded')).toBe('false');
-        expect(fold().querySelector('[data-testid="filter-fold-meta"]')!.textContent!.trim()).toBe(
-          '全部',
-        );
-      });
-
-      it('按摺疊鈕展開（hidden 拿掉）、再按收合；aria-expanded 與 chevron 跟著走', () => {
-        respond([person('t', {})]);
-        fold().click();
+        (component as any).subjects.set([
+          { id: 'sub-1', name: '數學' },
+          { id: 'sub-2', name: '英文' },
+        ]);
         fixture.detectChanges();
-        expect(panel().classList).not.toContain('hidden');
-        expect(panel().classList).toContain('wide:grid');
-        expect(fold().getAttribute('aria-expanded')).toBe('true');
-        expect(fold().querySelector('i')!.classList).toContain('rotate-180');
-        fold().click();
+        q('filter-bar-more')!.click();
         fixture.detectChanges();
-        expect(panel().classList).toContain('hidden');
-        expect(fold().getAttribute('aria-expanded')).toBe('false');
+        expect(
+          [...q('filter-more-subject')!.querySelectorAll('button')].map((b) => norm(b.textContent)),
+        ).toEqual(['全部', '數學', '英文']);
       });
 
-      it('摺疊列的摘要跟著篩選走（手機看不到面板時仍知道有篩選）', () => {
+      it('sheet 套用角色與狀態會帶進查詢；條件 chip 只畫非預設的欄；清除篩選回預設並一起清搜尋', () => {
         respond([person('t', {})]);
-        (component as any).onRoleFilterChange('admin');
-        fixture.detectChanges();
-        expect(fold().querySelector('[data-testid="filter-fold-meta"]')!.textContent!.trim()).toBe(
-          '管理員',
+        expect(q('filter-bar-conditions')).toBeNull();
+        openSheet();
+        sheetPick('role', '老師');
+        sheetPick('status', '已停用');
+        apply();
+        expect(lastList()).toMatchObject({ role: 'teacher', status: 'inactive' });
+        respond([person('t', {})]);
+        const chips = [...document.querySelectorAll('[data-testid^="filter-chip-"]')].map((b) =>
+          (b.textContent ?? '').replace(/\s+/g, ''),
         );
-      });
+        expect(chips).toEqual(['角色：老師', '狀態：已停用']);
+        expect(text()).toContain('位符合');
 
-      it('下拉改值會帶進查詢：角色、科目、狀態各一次，「全部」回到未帶參數', () => {
-        respond([person('t', {})]);
-        const pick = (label: string, value: unknown) => {
-          const i = ['角色', '教學科目', '狀態'].indexOf(label);
-          fixture.debugElement
-            .queryAll(By.directive(Select))
-            [i].triggerEventHandler('ngModelChange', value);
-        };
-        pick('角色', 'teacher');
-        expect(lastList()).toMatchObject({ role: 'teacher' });
-        pick('教學科目', 'sub-1');
-        expect(lastList()).toMatchObject({ role: 'teacher', subjectId: 'sub-1' });
-        pick('狀態', 'inactive');
-        expect(lastList()).toMatchObject({ status: 'inactive' });
-        pick('角色', null);
-        pick('教學科目', null);
-        pick('狀態', 'live');
+        (component as any).clearFilters();
         expect(lastList()).toMatchObject({
           role: undefined,
           subjectId: undefined,
           status: undefined,
         });
+        respond([person('t', {})]);
+        expect(q('filter-bar-conditions')).toBeNull();
       });
 
-      it('狀態選項五個、預設「啟用中＋已停用」；角色選項首項是「全部角色」', () => {
+      it('手機「⋯」在搜尋那一行：新增掃碼機台與操作紀錄；按操作紀錄開紀錄對話框', () => {
         respond([person('t', {})]);
-        expect((component as any).statusOptions.map((o: { label: string }) => o.label)).toEqual([
-          '啟用中＋已停用',
-          '啟用中',
-          '已停用',
-          '已封存',
-          '全部（含已封存）',
-        ]);
-        expect((component as any).roleSelectOptions[0]).toEqual({ value: null, label: '全部角色' });
-        expect((component as any).subjectSelectOptions()[0]).toEqual({
-          value: null,
-          label: '全部科目',
-        });
+        const mobile = root().querySelector('[data-testid="staff-page-menu-mobile"]')!;
+        expect(mobile.closest('.filter-bar__search')).not.toBeNull();
+        const items = (component as any).mobilePageMenuItems as {
+          label: string;
+          command: () => void;
+        }[];
+        expect(items.map((i) => i.label)).toEqual(['新增掃碼機台', '操作紀錄']);
+        const open = vi.spyOn(component, 'openAuditLog').mockImplementation(() => undefined);
+        items[1].command();
+        expect(open).toHaveBeenCalled();
+      });
+
+      it('教學科目從工具列改值會帶 subjectId，選回「全部」不帶', () => {
+        respond([person('t', {})]);
+        const bar = fixture.debugElement.query(By.directive(FilterBarComponent));
+        bar.triggerEventHandler('changed', { key: 'subject', value: 'sub-1' });
+        expect(lastList()).toMatchObject({ subjectId: 'sub-1' });
+        bar.triggerEventHandler('changed', { key: 'subject', value: null });
+        expect(lastList()['subjectId']).toBeUndefined();
       });
     });
 

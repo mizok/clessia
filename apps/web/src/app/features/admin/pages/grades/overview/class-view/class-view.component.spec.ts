@@ -82,6 +82,28 @@ describe('ClassViewComponent', () => {
     expect(component['searchText']()).toBe('');
   });
 
+  // #3114：成績總覽的三個視角共用同一條分校副行
+  it('#3114：色面副行寫「只顯示 景美分校 的成績 · 切換分校」', () => {
+    TestBed.inject(ReferenceDataService).campuses.set([
+      { id: 'c3114-a', name: '文山旗艦校' },
+      { id: 'c3114-b', name: '景美分校' },
+    ] as never);
+    TestBed.inject(CampusContextService).select('c3114-b');
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="campus-scope-line"]')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim(),
+    ).toBe('只顯示 景美分校 的成績 · 切換分校');
+    // c3114-cleanup：分校清單與頂欄選擇不漏到下一條（localStorage 跨測試留著）
+    TestBed.inject(ReferenceDataService).campuses.set([] as never);
+    localStorage.removeItem('clessia.campusContext');
+    localStorage.removeItem('clessia.campusContext.single');
+    // 選分校觸發的重查不是這條要驗的，丟掉（afterEach 的 verify 才不會數到）
+    TestBed.inject(HttpTestingController).match(() => true);
+  });
+
   it('頁內沒有分校下拉，分校只跟頂欄走（#1607）', () => {
     fixture.detectChanges();
     const host = fixture.nativeElement as HTMLElement;

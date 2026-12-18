@@ -110,6 +110,7 @@ import { PageOpenComponent } from '@shared/components/page-open/page-open.compon
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 import { TodoBannerComponent } from '@shared/components/todo-banner/todo-banner.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 const PAGE_SIZE = LIST_PAGE_SIZE;
 
@@ -176,6 +177,7 @@ function singleGroup(invoice: Invoice): InvoiceStudentGroup {
   selector: 'app-payments',
   standalone: true,
   imports: [
+    CampusScopeLineComponent,
     AuditLogButtonComponent,
     ValueArriveDirective,
     TextSwapDirective,

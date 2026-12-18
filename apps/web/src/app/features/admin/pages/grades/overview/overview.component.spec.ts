@@ -36,7 +36,18 @@ describe('OverviewComponent（#991 grades G3）', () => {
         provideRouter([]),
         { provide: AcademyExamsService, useValue: { list } },
         { provide: ScoresService, useValue: { overview, studentAggregatesAll } },
-        { provide: CampusContextService, useValue: { id: campusId, use } },
+        {
+          provide: CampusContextService,
+          useValue: {
+            id: campusId,
+            use,
+            campuses: signal([
+              { id: 'campus-1', name: '文山旗艦校' },
+              { id: 'campus-2', name: '景美分校' },
+            ]),
+            name: () => '文山旗艦校',
+          },
+        },
         { provide: ReferenceDataService, useValue: { loadCampuses: vi.fn() } },
       ],
     });
@@ -53,6 +64,15 @@ describe('OverviewComponent（#991 grades G3）', () => {
       .mockReturnValue(of({ data: [], meta: { total: 42, page: 1, pageSize: 1 } }));
     campusId.set('campus-1');
     use.mockReset();
+  });
+
+  // #3114：成績總覽與三個視角共用一條分校副行
+  it('#3114：色面副行寫「只顯示 文山旗艦校 的成績 · 切換分校」', () => {
+    list.mockReturnValue(of({ data: [], meta: { total: 0, page: 1, pageSize: 50 } }));
+    const line = render().querySelector('[data-testid="campus-scope-line"]')!;
+    expect(line.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      '只顯示 文山旗艦校 的成績 · 切換分校',
+    );
   });
 
   // #2962 第 10 列：場數是近 30 天、還沒登完的不限日期 —— 同一句裡兩個窗，句子要寫出來

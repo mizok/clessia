@@ -1359,14 +1359,11 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     });
   });
 
-  it('抽屜沒有任何分組（老師）：寫一句「所有的頁都在下方那一列。」；有分組時不出現', async () => {
+  // #3115：老師抽屜改成整份列出，那句「所有的頁都在下方那一列。」拿掉
+  it('抽屜不再有「所有的頁都在下方那一列。」那句（老師也不寫）', async () => {
     const { el } = await setup(['teacher'], 'teacher', false);
-    expect(el.querySelector('[data-part="drawer-empty"]')?.textContent?.trim()).toBe(
-      '所有的頁都在下方那一列。',
-    );
-    TestBed.resetTestingModule();
-    const more = await setup(['admin'], 'admin', true);
-    expect(more.el.querySelector('[data-part="drawer-empty"]')).toBeNull();
+    expect(el.querySelector('[data-part="drawer-empty"]')).toBeNull();
+    expect(el.textContent).not.toContain('所有的頁都在下方那一列');
   });
 
   // #3038：auto popover 在 pointerdown 就關、::backdrop 不吃點擊 → 點遮罩會穿透點到下面的頁面。改 manual＋真的遮罩

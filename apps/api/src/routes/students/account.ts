@@ -5,7 +5,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AppEnv } from '../../index';
 import { getCampusScope } from '../../lib/campus-scope';
 import { getAuth } from '../../lib/get-auth';
-import { invalidateIdentity } from '../../lib/identity-cache';
 import { findInOrg } from '../../lib/org-scope';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
@@ -245,8 +244,6 @@ app.openapi(
     if (error) return c.json({ error: '更新失敗', code: 'DB_ERROR' }, 500);
     if (!data) return c.json({ error: '這位學生沒有帳號', code: 'NO_ACCOUNT' }, 404);
 
-    // 只清得到當下這個 isolate：其他 isolate 最遲 30 秒（lib/identity-cache.ts）
-    invalidateIdentity(data['user_id'] as string);
     logAudit(
       supabase,
       {

@@ -21,6 +21,8 @@
       {{ classCount() }} 個班，<br />{{ todoClassCount() }} 個班還有成績沒登錄。
     }
   </ng-container>
+  <!-- 這頁在看哪個分校（#3114，同人的頁面與課程頁；一個出口 app-campus-scope-line） -->
+  <app-campus-scope-line noun="成績" />
 </app-page-open>
 
 <!-- 工具列（#3082，共用 app-filter-bar，R5「擁有者 12-17」）：搜尋｜年級（多選）、科目｜待登錄。

@@ -35,6 +35,7 @@ import {
   type TickerSessionPick,
 } from './components/schedule-changes-ticker/schedule-changes-ticker.component';
 import { ScheduleChangesDrawerComponent } from './components/schedule-changes-drawer/schedule-changes-drawer.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 const SCHEDULE = RoutesCatalog.ADMIN_SESSIONS.absolutePath;
 const iso = (d: Date) => format(d, 'yyyy-MM-dd');
@@ -49,6 +50,7 @@ const mondayOf = (d: Date) => startOfWeek(d, { weekStartsOn: 1 });
   selector: 'app-sessions-week',
   standalone: true,
   imports: [
+    CampusScopeLineComponent,
     DatePipe,
     RouterLink,
     PageOpenComponent,

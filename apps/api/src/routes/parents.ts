@@ -24,7 +24,6 @@ import {
 } from '../lib/validation';
 import { inOrg } from '../lib/org-scope';
 import { checkChildren, replaceParentChildren } from '../lib/parent-children';
-import { invalidateIdentity } from '../lib/identity-cache';
 import { withTx } from '../lib/pg-tx';
 import { staffIdentities } from '../lib/dual-identity';
 import {
@@ -776,8 +775,6 @@ app.openapi(
       }
       if (out.status !== 'done') return enrollFailureResponse(c, out);
 
-      // 只清得到當下這個 isolate：對方最遲 30 秒才看得到家長身分（lib/identity-cache.ts）
-      invalidateIdentity(userId);
       const parentId = out.parent['id'] as string;
       logAudit(
         supabase,

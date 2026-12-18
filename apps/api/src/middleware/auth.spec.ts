@@ -1,5 +1,4 @@
 import { Hono } from 'hono';
-import { clearIdentityCache } from '../lib/identity-cache';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { authMiddleware, campusRequestGuard, requireAdminPermission, requireRoles } from './auth';
@@ -335,7 +334,6 @@ describe('authMiddleware 的 studentScope', () => {
     // 身分查詢的 SQL 失敗 → 照既有規則走 REST；這裡只在乎 childDb 有沒有接到 pool
     poolForTest = { query: vi.fn().mockRejectedValue(new Error('no sql identity')), connect };
     try {
-      clearIdentityCache();
       getSession.mockResolvedValue({ user: { id: 'user-1', orgId: 'org-1' } });
       fromMock.mockImplementation((table: string) => ({
         select: () => ({
@@ -440,22 +438,18 @@ describe('campusRequestGuard', () => {
 });
 
 /**
- * 身分三查的快取（#1595 P1b）。**撤銷的最長延遲是 IDENTITY_TTL_MS（30 秒）**：
- * TTL 內可能還吃舊的結果（明文允許），**超過 TTL 必須拒絕**。
- * 角色、權限、帳號停用三種撤銷各守一條 —— 它們走的是同一份快取，但被拿來做的判斷不同。
+ * 撤銷下一個請求就生效（擁有者 12-18：權限撤銷不得有任何緩衝）。
+ * 身分**每個請求都重查**，沒有快取 —— #1597 的 30 秒 isolate 快取已拿掉，
+ * 而且 isolate 之間各一份、沒辦法跨 isolate 作廢，所以不做「寫入時清除」那種機制。
+ * 角色、權限、帳號停用、分校指派四種撤銷各守一條：被拿來做的判斷不同。
+ * 中途改 `results` ＝ 管理員在 DB 撤銷；兩個請求之間**時間不前進**。
  */
-describe('authMiddleware 的身分快取：撤銷最遲 30 秒生效', () => {
+describe('authMiddleware 的身分：撤銷下一個請求就生效', () => {
   afterEach(() => {
-    vi.useRealTimers();
     getSession.mockReset();
     fromMock.mockReset();
   });
 
-  // 上限寫死在這裡、不引用 IDENTITY_TTL_MS：有人把 TTL 調長時這組測試要紅，
-  // 而不是跟著常數一起變長。要改上限就是改政策，兩邊一起改並更新 KB。
-  const REVOCATION_LIMIT_MS = 30_000;
-
-  /** `results` 是可變的：測試中途改它，模擬管理員在 DB 撤銷。 */
   function appWithMutableIdentity(results: Record<string, { data: unknown; error: unknown }>) {
     getSession.mockResolvedValue({ user: { id: 'user-1', orgId: 'org-1' } });
     fromMock.mockImplementation((table: string) => ({
@@ -468,25 +462,22 @@ describe('authMiddleware 的身分快取：撤銷最遲 30 秒生效', () => {
     app.use('*', authMiddleware);
     app.get('/admin-only', requireRoles('admin'), (c) => c.json({ ok: true }));
     app.get('/finance', requireAdminPermission('manage_finance'), (c) => c.json({ ok: true }));
+    app.get('/campus', campusRequestGuard, (c) => c.json({ ok: true }));
     return app;
   }
 
-  it('TTL 內重複請求不重查身分表', async () => {
-    vi.useFakeTimers();
+  it('每個請求都重查身分表（四張，沒有快取）', async () => {
     const app = appWithMutableIdentity({
       user_roles: { data: [{ role: 'admin', permissions: [] }], error: null },
     });
 
     await app.request('/admin-only');
-    const callsAfterFirst = fromMock.mock.calls.length;
     await app.request('/admin-only');
 
-    expect(callsAfterFirst).toBe(4);
-    expect(fromMock.mock.calls.length).toBe(4);
+    expect(fromMock.mock.calls.length).toBe(8);
   });
 
-  it('撤銷角色：超過 TTL 後拒絕', async () => {
-    vi.useFakeTimers();
+  it('撤銷角色：下一個請求就拒絕', async () => {
     const results = {
       user_roles: { data: [{ role: 'admin', permissions: [] }] as unknown, error: null },
     };
@@ -494,13 +485,11 @@ describe('authMiddleware 的身分快取：撤銷最遲 30 秒生效', () => {
     expect((await app.request('/admin-only')).status).toBe(200);
 
     results.user_roles = { data: [{ role: 'teacher', permissions: [] }], error: null };
-    vi.advanceTimersByTime(REVOCATION_LIMIT_MS + 1);
 
     expect((await app.request('/admin-only')).status).toBe(403);
   });
 
-  it('拔權限：超過 TTL 後拒絕', async () => {
-    vi.useFakeTimers();
+  it('拔權限：下一個請求就拒絕', async () => {
     const results = {
       user_roles: {
         data: [{ role: 'admin', permissions: ['manage_finance'] }] as unknown,
@@ -511,13 +500,11 @@ describe('authMiddleware 的身分快取：撤銷最遲 30 秒生效', () => {
     expect((await app.request('/finance')).status).toBe(200);
 
     results.user_roles = { data: [{ role: 'admin', permissions: [] }], error: null };
-    vi.advanceTimersByTime(REVOCATION_LIMIT_MS + 1);
 
     expect((await app.request('/finance')).status).toBe(403);
   });
 
-  it('停用帳號：超過 TTL 後拒絕', async () => {
-    vi.useFakeTimers();
+  it('停用帳號：下一個請求就拒絕（ACCOUNT_DISABLED）', async () => {
     const results: Record<string, { data: unknown; error: unknown }> = {
       user_roles: { data: [{ role: 'admin', permissions: [] }], error: null },
       staff: { data: [{ status: 'active', staff_campuses: [] }], error: null },
@@ -526,65 +513,31 @@ describe('authMiddleware 的身分快取：撤銷最遲 30 秒生效', () => {
     expect((await app.request('/admin-only')).status).toBe(200);
 
     results['staff'] = { data: [{ status: 'inactive', staff_campuses: [] }], error: null };
-    vi.advanceTimersByTime(REVOCATION_LIMIT_MS + 1);
 
     const res = await app.request('/admin-only');
     expect(res.status).toBe(403);
     await expect(res.json()).resolves.toMatchObject({ code: 'ACCOUNT_DISABLED' });
   });
 
-  it('剛好滿 30 秒的那一刻已經拒絕（上限是「最遲」，不是「之後」）', async () => {
-    vi.useFakeTimers();
-    const results = {
-      user_roles: { data: [{ role: 'admin', permissions: [] }] as unknown, error: null },
-    };
-    const app = appWithMutableIdentity(results);
-    expect((await app.request('/admin-only')).status).toBe(200);
-
-    results.user_roles = { data: [{ role: 'teacher', permissions: [] }], error: null };
-    vi.advanceTimersByTime(REVOCATION_LIMIT_MS);
-
-    expect((await app.request('/admin-only')).status).toBe(403);
-  });
-
-  it('快取按使用者分開：A 的身分不會被 B 拿去用', async () => {
-    vi.useFakeTimers();
-    const rolesByUser: Record<string, unknown[]> = {
-      'user-a': [{ role: 'admin', permissions: [] }],
-      'user-b': [],
-    };
-    const queriedUsers: string[] = [];
-    fromMock.mockImplementation((table: string) => ({
-      select: () => ({
-        eq: (_column: string, userId: string) => {
-          queriedUsers.push(userId);
-          const data = table === 'user_roles' ? (rolesByUser[userId] ?? []) : [];
-          return eqChain(Promise.resolve({ data, error: null }));
-        },
-      }),
-    }));
-    const app = new Hono<AppEnv>();
-    app.use('*', authMiddleware);
-    app.get('/admin-only', requireRoles('admin'), (c) => c.json({ ok: true }));
-
-    getSession.mockResolvedValue({ user: { id: 'user-a', orgId: 'org-1' } });
-    expect((await app.request('/admin-only')).status).toBe(200);
-
-    getSession.mockResolvedValue({ user: { id: 'user-b', orgId: 'org-1' } });
-    expect((await app.request('/admin-only')).status).toBe(403);
-    expect(queriedUsers.filter((id) => id === 'user-b')).toHaveLength(4);
-  });
-
-  it('查詢失敗不進快取：下一個請求重查', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  it('改分校指派：下一個請求就看不到被拿掉的分校', async () => {
+    // 受分校限制的管理員（沒有 all_campuses）：範圍＝staff_campuses
     const results: Record<string, { data: unknown; error: unknown }> = {
-      user_roles: { data: null, error: { message: 'boom' } },
+      user_roles: { data: [{ role: 'admin', permissions: [] }], error: null },
+      staff: {
+        data: [{ status: 'active', staff_campuses: [{ campus_id: 'c1' }, { campus_id: 'c2' }] }],
+        error: null,
+      },
     };
     const app = appWithMutableIdentity(results);
-    expect((await app.request('/admin-only')).status).toBe(500);
+    expect((await app.request('/campus?campusId=c2')).status).toBe(200);
 
-    results['user_roles'] = { data: [{ role: 'admin', permissions: [] }], error: null };
-    expect((await app.request('/admin-only')).status).toBe(200);
+    results['staff'] = {
+      data: [{ status: 'active', staff_campuses: [{ campus_id: 'c1' }] }],
+      error: null,
+    };
+
+    expect((await app.request('/campus?campusId=c2')).status).toBe(403);
+    expect((await app.request('/campus?campusId=c1')).status).toBe(200);
   });
 });
 
@@ -803,8 +756,6 @@ describe('authMiddleware 的身分 SQL 路徑與 REST 退路（Hyperdrive A）',
     const viaSql = (await (await app().request('/')).json()) as Body;
     expect(queried).toEqual([]); // SQL 成功就不碰 REST
 
-    // 清掉身分快取：不清的話第二個請求直接命中第一個的快取，等於自己比自己
-    clearIdentityCache();
     poolForTest = undefined;
     const queriedRest: string[] = [];
     restReturning({ user_roles: ROLES, staff: STAFF, parents: PARENTS }, queriedRest);
@@ -951,14 +902,12 @@ describe('authMiddleware：角色跟著身分資料的狀態走（#1846）', () 
     expect(await res.json()).toMatchObject({ code: 'ACCOUNT_DISABLED' });
   });
 
-  it('停用 staff：下一次快取刷新（≤30 秒）後老師端就擋，家長端照常', async () => {
-    vi.useFakeTimers();
+  it('停用 staff：下一個請求老師端就擋，家長端照常', async () => {
     const results = teacherAndParent('active', 'active');
     const app = appWith(results);
     expect((await app.request('/teacher')).status).toBe(200);
 
     results.staff = { data: [{ status: 'inactive', staff_campuses: [] }], error: null };
-    vi.advanceTimersByTime(30_000 + 1);
 
     expect((await app.request('/teacher')).status).toBe(403);
     expect((await app.request('/parent')).status).toBe(200);
@@ -980,11 +929,9 @@ describe('authMiddleware：學生帳號', () => {
     getSession.mockReset();
     fromMock.mockReset();
     poolForTest = undefined;
-    clearIdentityCache();
   });
 
   function appWith(student: { is_active: boolean; account_active: boolean } | null) {
-    clearIdentityCache();
     getSession.mockResolvedValue({ user: { id: 'user-st', orgId: 'org-1' } });
     const results: Record<string, unknown[]> = {
       user_roles: [{ role: 'student', permissions: [] }],
@@ -1040,7 +987,6 @@ describe('authMiddleware：學生帳號', () => {
 
   // 同時有 parent 與 student 角色（不該發生，建帳號時擋）：選了學生身分 → 這個請求只帶學生的授權與範圍
   it('parent＋student 選了學生身分（X-Active-Role: student）→ roles 只剩 student、scope 只有自己', async () => {
-    clearIdentityCache();
     getSession.mockResolvedValue({ user: { id: 'user-both', orgId: 'org-1' } });
     const results: Record<string, unknown[]> = {
       user_roles: [
@@ -1091,7 +1037,6 @@ describe('authMiddleware：選定老師或家長身分時只帶那一個角色�
   afterEach(() => {
     getSession.mockReset();
     fromMock.mockReset();
-    clearIdentityCache();
   });
 
   function app() {
