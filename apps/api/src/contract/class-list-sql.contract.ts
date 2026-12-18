@@ -16,6 +16,12 @@ import classesRoute from '../routes/classes';
  * org B 的班就會混進 org A 的列表 → 跟 oracle 不同而且「別 org 的班」那條會紅。測完刪掉。
  *
  * **整支請求不碰 REST**：路由那條把 `supabase` 換成一碰就丟的替身，列表、統計、最新考試照樣 200。
+ *
+ * **經過路由的授權與分頁**（審核席二讀 R1／R2）：受限管理員（`campusScope = [A]`）只看到 A 的班、指名 B 也撐不大；
+ * `page=2` 拿到的是第二頁。這兩件事在路由組參數時決定（`campusFilterIds`、`offset`），只測 SQL 那層守不到。
+ *
+ * **排序與更新者**（Q7／Q10）：org B 另放三個 `created_at` 錯開的班（其中一個有 `updated_by`），
+ * seed 的班多半同一刻建立、`updated_by` 是空的，比 oracle 抓不到「排反了」與「更新者沒帶出來」。
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -70,6 +76,8 @@ run('GET /api/classes 列表：SQL 與原本的 PostgREST 查詢對真 DB 逐欄
   let campuses: string[] = [];
   let someCourse = '';
   let otherOrg = '';
+  let editorName = '';
+  let tag = '';
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
 
   const q = async <T>(text: string, values: unknown[] = []) =>
@@ -121,6 +129,25 @@ run('GET /api/classes 列表：SQL 與原本的 PostgREST 查詢對真 DB 逐欄
       someCourse,
       `${aClass!.name}（別 org）`, // (course_id, name) 唯一：前綴同 org A 的班，搜尋照樣中
     ]);
+
+    // Q7／Q10：org B 再放三個 created_at 錯開的班。班名帶 org B 的 id：(course_id, name) 唯一，
+    // 兩席同時跑共用 DB 不會撞
+    const [editor] = await q<{ id: string; name: string }>(
+      "select id, name from ba_user where coalesce(name, '') <> '' order by id limit 1",
+    );
+    editorName = editor!.name;
+    tag = `#1595 Q7 ${otherOrg.slice(0, 8)}`;
+    for (const [month, createdAt, updatedBy] of [
+      ['一月', '2026-01-01T00:00:00Z', null],
+      ['三月', '2026-03-01T00:00:00Z', editor!.id],
+      ['二月', '2026-02-01T00:00:00Z', null],
+    ] as const) {
+      await q(
+        `insert into classes (org_id, campus_id, course_id, name, created_at, updated_by)
+         values ($1, $2, $3, $4, $5, $6)`,
+        [otherOrg, campuses[0], someCourse, `${tag} ${month}`, createdAt, updatedBy],
+      );
+    }
   });
 
   afterAll(async () => {
@@ -185,18 +212,23 @@ run('GET /api/classes 列表：SQL 與原本的 PostgREST 查詢對真 DB 逐欄
   });
 
   it('別 org 的班（指到本 org 的分校與課程、同名）不會出現', async () => {
-    const [b] = await q<{ id: string }>('select id from classes where org_id = $1', [otherOrg]);
+    const bIds = (
+      await q<{ id: string }>('select id from classes where org_id = $1', [otherOrg])
+    ).map((r) => r.id);
+    expect(bIds.length).toBe(4);
     for (const p of [
       base({ includeHistorical: true }),
       base({ campusIds: [campuses[0]!] }),
       base({ courseId: someCourse }),
     ]) {
       const { rows } = await loadClassListViaSql(pool!, p);
-      expect(rows.map((r) => r['id'])).not.toContain(b!.id);
+      const ids = rows.map((r) => r['id']);
+      for (const id of bIds) expect(ids).not.toContain(id);
     }
   });
 
-  it('路由整支不碰 REST：supabase 一碰就丟，照樣 200、筆數同 SQL', async () => {
+  /** 只掛 classes 路由的 app；`supabase` 一碰就丟（記在 touched），pool 接真 DB */
+  const routeApp = (campusScope: readonly string[] | null) => {
     const touched: string[] = [];
     const noRest = new Proxy(
       {},
@@ -215,17 +247,82 @@ run('GET /api/classes 列表：SQL 與原本的 PostgREST 查詢對真 DB 逐欄
       set('userId', 'contract');
       set('roles', ['admin']);
       set('permissions', ['*']);
-      set('campusScope', null);
+      set('campusScope', campusScope);
       set('auth', { pool: { query: pool!.query.bind(pool), end: async () => undefined } });
       await next();
     });
     app.route('/', classesRoute as unknown as Hono);
+    const get = async (path: string) => {
+      const res = await app.request(path);
+      expect(res.status).toBe(200);
+      return (await res.json()) as {
+        data: Array<{ id: string; campusId: string }>;
+        meta: { total: number };
+      };
+    };
+    return { get, touched };
+  };
 
-    const res = await app.request('/?pageSize=0&includeHistorical=true');
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { data: unknown[]; meta: { total: number } };
+  it('路由整支不碰 REST：supabase 一碰就丟，照樣 200、筆數同 SQL', async () => {
+    const { get, touched } = routeApp(null);
+    const body = await get('/?pageSize=0&includeHistorical=true');
     const sql = await loadClassListViaSql(pool!, base({ includeHistorical: true }));
     expect(body.data.length).toBe(sql.rows.length);
     expect(touched).toEqual([]);
+  });
+
+  it('受限管理員（只管 A 分校）經路由只看到 A 的班；指名 B 分校也撐不大（R1）', async () => {
+    // 有班的兩間分校（依 id 排第一的那間不一定有班）；只有一間有班的話「只看到 A」驗不到
+    const [a, b] = (
+      await q<{ campus_id: string }>(
+        'select campus_id from classes where org_id = $1 group by campus_id order by count(*) desc, campus_id limit 2',
+        [orgId],
+      )
+    ).map((r) => r.campus_id);
+    expect(b).toBeDefined();
+
+    const { get } = routeApp([a!]);
+    const own = await get('/?pageSize=0&includeHistorical=true');
+    const onlyA = await loadClassListViaSql(
+      pool!,
+      base({ includeHistorical: true, campusIds: [a!] }),
+    );
+    expect(own.data.length).toBeGreaterThan(0);
+    expect(own.data.every((r) => r.campusId === a)).toBe(true);
+    expect(own.meta.total).toBe(onlyA.total);
+
+    const other = await get(`/?pageSize=0&includeHistorical=true&campusId=${b}`);
+    expect(other.data).toEqual([]);
+    expect(other.meta.total).toBe(0);
+  });
+
+  it('經路由的分頁：page=2 拿到第二頁（跟 SQL 的 offset=pageSize 同一批），不是第一頁（R2）', async () => {
+    const size = 3;
+    const all = await loadClassListViaSql(pool!, base({ includeHistorical: true }));
+    expect(all.total).toBeGreaterThan(size); // 要有第二頁
+    const { get } = routeApp(null);
+    const p1 = await get(`/?includeHistorical=true&pageSize=${size}&page=1`);
+    const p2 = await get(`/?includeHistorical=true&pageSize=${size}&page=2`);
+    const second = await loadClassListViaSql(
+      pool!,
+      base({ includeHistorical: true, limit: size, offset: size }),
+    );
+    expect(p2.data.map((r) => r.id)).toEqual(second.rows.map((r) => r['id']));
+    expect(p2.data.map((r) => r.id)).not.toEqual(p1.data.map((r) => r.id));
+  });
+
+  it('排序：created_at 不同的班新的在前（Q7）', async () => {
+    const { rows } = await loadClassListViaSql(pool!, base({ orgId: otherOrg, search: tag }));
+    expect(rows.map((r) => r['name'])).toEqual([`${tag} 三月`, `${tag} 二月`, `${tag} 一月`]);
+  });
+
+  it('有 updated_by 的班帶出更新者名字（ba_user embed，同原本 PostgREST）（Q10）', async () => {
+    const p = base({ orgId: otherOrg, search: tag });
+    const [sql, rest] = await Promise.all([loadClassListViaSql(pool!, p), viaRest(supabase, p)]);
+    const byName = (rows: Record<string, unknown>[], name: string) =>
+      rows.find((r) => r['name'] === name)?.['ba_user'];
+    expect(byName(sql.rows, `${tag} 三月`)).toEqual({ name: editorName });
+    expect(byName(sql.rows, `${tag} 一月`)).toBeNull();
+    expect(canon(sql.rows)).toEqual(canon(rest.rows));
   });
 });
