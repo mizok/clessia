@@ -1,3 +1,4 @@
+import { format } from 'date-fns';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -251,7 +252,9 @@ describe('MealsComponent', () => {
       const [handled, past, future] = all('month-day');
       expect(handled!.textContent).toContain('NT$ 65');
       for (const r of [past!, future!]) {
-        expect(r.querySelector('[data-testid="month-day-state"]')!.textContent).toContain('還沒處理');
+        expect(r.querySelector('[data-testid="month-day-state"]')!.textContent).toContain(
+          '還沒處理',
+        );
         expect(r.textContent).not.toContain('NT$');
       }
       const state = (r: HTMLElement) =>
@@ -1066,8 +1069,7 @@ describe('MealsComponent', () => {
         await f.whenStable();
         f.detectChanges();
         expect(
-          (f.nativeElement as HTMLElement).querySelector('[data-testid="day-title"]')!
-            .textContent,
+          (f.nativeElement as HTMLElement).querySelector('[data-testid="day-title"]')!.textContent,
         ).toContain(expected);
       }
     });
@@ -1447,7 +1449,8 @@ describe('MealsComponent', () => {
         expect(panelField('meal-price')).toBeNull(); // 面板沒開不畫欄位
         openPanel(0);
         expect(
-          (fixture.nativeElement as HTMLElement).querySelector('#meal-exception-title')!
+          (fixture.nativeElement as HTMLElement)
+            .querySelector('#meal-exception-title')!
             .textContent!.trim(),
         ).toBe('a');
         expect(panelField('meal-price').disabled).toBe(true);
@@ -1461,7 +1464,8 @@ describe('MealsComponent', () => {
 
         openPanel(1);
         expect(
-          (fixture.nativeElement as HTMLElement).querySelector('#meal-exception-title')!
+          (fixture.nativeElement as HTMLElement)
+            .querySelector('#meal-exception-title')!
             .textContent!.trim(),
         ).toBe('b');
       });
@@ -1666,8 +1670,16 @@ describe('MealsComponent', () => {
         fixture.detectChanges();
         expect(meals.range).not.toHaveBeenCalled();
         expect(q('range-custom')).not.toBeNull();
+        // 日期欄先帶目前查的起訖（這個月 10/1～10/14），不是空的
+        expect(
+          component['customRange']()!.map((d) => (d ? format(d, 'yyyy-MM-dd') : null)),
+        ).toEqual(['2026-10-01', '2026-10-14']);
         component['onCustomRange']([new Date(2026, 8, 30), new Date(2026, 9, 5)]);
-        expect(lastRange()).toMatchObject({ dateFrom: '2026-09-30', dateTo: '2026-10-05', page: 1 });
+        expect(lastRange()).toMatchObject({
+          dateFrom: '2026-09-30',
+          dateTo: '2026-10-05',
+          page: 1,
+        });
       });
 
       it('找學生：選了人才查（帶 studentId、回第 1 頁）；打字中不查；清掉回全部學生', async () => {
@@ -1724,12 +1736,18 @@ describe('MealsComponent', () => {
           rangeRow('a', '2026-10-14', { settled: true }),
           rangeRow('b', '2026-10-14'),
           rangeRow('c', '2026-10-14', { chargeable: false, settled: true }),
+          rangeRow('d', '2026-10-14', { chargeable: false }),
         ]);
         const tags = all('range-row').map((r) =>
           [...r.querySelectorAll('[data-testid="range-tag"]')].map((t) => t.textContent!.trim()),
         );
-        expect(tags).toEqual([['已開帳單'], [], ['不收費', '已開帳單']]);
-        expect(all('range-row').map((r) => r.textContent).join()).not.toContain('已存');
+        // d：訂了但不收費、還沒開帳單——也要出 tag（只看已開帳單會漏掉它）
+        expect(tags).toEqual([['已開帳單'], [], ['不收費', '已開帳單'], ['不收費']]);
+        expect(
+          all('range-row')
+            .map((r) => r.textContent)
+            .join(),
+        ).not.toContain('已存');
       });
 
       it('學生名連到學生檔案；有備註才多一段字', async () => {
