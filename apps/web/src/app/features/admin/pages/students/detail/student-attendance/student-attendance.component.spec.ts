@@ -299,6 +299,22 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       expect(count()).toBe('區間內 6 堂。');
     });
 
+    // 審核席 #3101 A1：「近 30 天」含今天共 30 天——起日是今天往前 29 天（12/6 → 11/7），11/6 不算
+    it('近 30 天的起日＝今天往前 29 天：11/7 那堂在、11/6 那堂不在', () => {
+      render([
+        {
+          ...perSessionB,
+          sessions: [
+            row('2026-11-06', '國中理化', 'came'),
+            row('2026-11-07', '國中英文', 'came'),
+            row('2026-12-06', '國中英文', 'absent'),
+          ],
+        },
+      ]);
+      choose(['range', '近 30 天']);
+      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6 週日', '11/7 週六']);
+    });
+
     it('自訂區間：選了才出起訖欄；要選完兩端才套，套了 chip 寫出日期', () => {
       render([perSessionB]);
       expect(q('att-range')).toBeNull();
