@@ -225,4 +225,19 @@ run('#3080 考試視角：分校範圍', () => {
     };
     expect(scopedBody.data.summary.byClass).toMatchObject([{ classId: fx.k1, averageScore: 55 }]);
   });
+
+  it('段考名單帶頂欄分校：不受限指名二校只剩二校的學生；受限一校指名二校 403', async () => {
+    const names = async (scope: string[] | null, query: string) => {
+      const res = await get(scope, `/api/school-exams/${fx.se}/scores${query}`);
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { data: Array<{ studentName: string }> }).data
+        .map((r) => r.studentName)
+        .sort();
+    };
+    expect(await names(null, '')).toEqual(['a', 'b']);
+    expect(await names(null, `?campusId=${fx.c2}`)).toEqual(['b']);
+    // 指名範圍外：全域分校守衛（middleware/auth.ts）整條擋下，同 /scores/exams
+    const res = await get([fx.c1], `/api/school-exams/${fx.se}/scores?campusId=${fx.c2}`);
+    expect(res.status).toBe(403);
+  });
 });

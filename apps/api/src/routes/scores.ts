@@ -1838,6 +1838,7 @@ const ExamAggregateRowSchema = z
     subjectNames: z.array(z.string()),
     /** 校內考滿分；段考 null */
     totalScore: z.number().nullable(),
+    passScore: z.number().nullable(),
     recordedCount: z.number().int(),
     expectedCount: z.number().int(),
     /** 100 分制、1 位小數，只算 scored */

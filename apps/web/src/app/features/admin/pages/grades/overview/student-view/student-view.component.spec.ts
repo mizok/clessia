@@ -517,8 +517,8 @@ describe('StudentViewComponent', () => {
       const fields = (component as any).filterFields();
       expect(fields.map((f: any) => f.label)).toEqual(['期間', '年級', '科目']);
       expect(fields[0].options.map((o: any) => o.label)).toEqual([
-        '本學期（8/1–1/31）',
-        '上個學期（2/1–7/31）',
+        '本學期（2026/8/1–2027/1/31）',
+        '上個學期（2026/2/1–7/31）',
         '自訂區間…',
       ]);
     });
@@ -558,7 +558,7 @@ describe('StudentViewComponent', () => {
       const req = aggReq();
       expect(req.request.params.get('dateFrom')).toBe('2026-10-01');
       expect(req.request.params.get('dateTo')).toBe('2026-11-15');
-      expect(vm.filterFields()[0].options[2].label).toBe('自訂（10/1–11/15）');
+      expect(vm.filterFields()[0].options[2].label).toBe('自訂（2026/10/1–11/15）');
     });
 
     it('科目：摘要帶 subjectId，名單只留這科有成績的學生', () => {

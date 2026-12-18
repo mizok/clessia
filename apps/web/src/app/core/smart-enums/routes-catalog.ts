@@ -385,6 +385,15 @@ export class RoutesCatalog {
     false,
     NavigationGroup.ADMIN_LEARNING_CENTER,
   );
+  public static readonly ADMIN_GRADES_OVERVIEW_EXAM = this.register(
+    'grades/overview/exam',
+    '/admin/grades/overview/exam',
+    '考試視角',
+    UserType.ADMIN,
+    'pi-file-edit',
+    false,
+    NavigationGroup.ADMIN_LEARNING_CENTER,
+  );
 
   // Group: 行政財務
   public static readonly ADMIN_FEE_TEMPLATES = this.register(

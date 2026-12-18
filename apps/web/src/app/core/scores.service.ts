@@ -200,6 +200,8 @@ export interface ExamAggregateRow {
   subjectNames: string[];
   /** 校內考的滿分（不是 100 時展開換算用）；段考 null */
   totalScore: number | null;
+  /** 校內考的及格線（沒設 null → 60%）；段考 null（60 分）。紅字與 failCount 同口徑 */
+  passScore: number | null;
   recordedCount: number;
   expectedCount: number;
   avgScore: number | null;

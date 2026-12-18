@@ -22,7 +22,7 @@
   <div class="page-wrap flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
     <!-- A6 `.tbar__txt`：zinc-700、手機 13／桌機 14；strong 是 zinc-900 半粗 -->
     <p class="m-0 text-md text-zinc-700 wide:text-base">
-      <strong class="font-semibold text-zinc-900">成績總覽</strong> · 用學生或班級來看
+      <strong class="font-semibold text-zinc-900">成績總覽</strong> · 用學生、班級或考試來看
     </p>
     <!-- A6 `.tbar__act`：一般的 div（不是 nav）；「考試管理」只在桌機（only-d） -->
     <div class="ml-auto flex flex-wrap gap-2">
@@ -35,6 +35,11 @@
         class="tbar-control inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50"
         routerLink="/admin/grades/overview/class"
         >班級視角</a
+      >
+      <a
+        class="tbar-control inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50"
+        routerLink="/admin/grades/overview/exam"
+        >考試視角</a
       >
       <a
         class="tbar-control hidden items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex"

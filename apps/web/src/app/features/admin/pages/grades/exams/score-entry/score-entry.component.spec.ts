@@ -163,7 +163,7 @@ describe('ScoreEntryComponent', () => {
         status: 'active',
         schoolId: 'sch-1',
         schoolName: '測試國中',
-        summary: { bySubject: [], totalRecordedCount: 15 },
+        summary: { bySubject: [], totalRecordedCount: 15, byClass: [] },
         createdAt: '2026-03-20T00:00:00Z',
         updatedAt: '2026-03-20T00:00:00Z',
       },

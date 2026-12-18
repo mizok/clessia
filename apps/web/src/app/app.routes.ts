@@ -244,6 +244,14 @@ export const routes: Routes = [
                       ),
                     data: { page: RoutesCatalog.ADMIN_GRADES_OVERVIEW_CLASS },
                   },
+                  {
+                    path: 'exam',
+                    loadComponent: () =>
+                      import('@features/admin/pages/grades/overview/exam-view/exam-view.component').then(
+                        (m) => m.ExamViewComponent,
+                      ),
+                    data: { page: RoutesCatalog.ADMIN_GRADES_OVERVIEW_EXAM },
+                  },
                 ],
               },
               // 舊路由 redirect
