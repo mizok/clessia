@@ -81,6 +81,30 @@ describe('ReportsPage', () => {
     expect(ctx.allowAll()).toBe(true);
   });
 
+  // #3114：色面寫這頁在看哪個分校（一個出口 app-campus-scope-line）
+  it('#3114：色面副行寫「只顯示 景美分校 的報表 · 切換分校」', () => {
+    TestBed.inject(ReferenceDataService).campuses.set([
+      { id: 'c3114-a', name: '文山旗艦校' },
+      { id: 'c3114-b', name: '景美分校' },
+    ] as never);
+    TestBed.inject(CampusContextService).select('c3114-b');
+    fixture.detectChanges();
+    const scopeLine = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="campus-scope-line"]')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim();
+    expect(scopeLine()).toBe('只顯示 景美分校 的報表 · 切換分校');
+    // 報表可選全部分校：同一元件寫「全部分校」，不加動詞
+    TestBed.inject(CampusContextService).select(null);
+    fixture.detectChanges();
+    expect(scopeLine()).toBe('全部分校 · 切換分校');
+    // c3114-cleanup：分校清單與頂欄選擇不漏到下一條（localStorage 跨測試留著）
+    TestBed.inject(ReferenceDataService).campuses.set([] as never);
+    localStorage.removeItem('clessia.campusContext');
+    localStorage.removeItem('clessia.campusContext.single');
+  });
+
   it('should create', () => {
     expect(component).toBeTruthy();
   });

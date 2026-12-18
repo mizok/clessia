@@ -40,6 +40,7 @@ import {
 } from './reports.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 /**
  * 營收報表 —— 見 kb/wiki/specs/admin/finance/reports.md。
@@ -64,6 +65,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
   selector: 'app-reports',
   standalone: true,
   imports: [
+    CampusScopeLineComponent,
     SkeletonComponent,
     ReloadVeilComponent,
     DecimalPipe,

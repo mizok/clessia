@@ -62,6 +62,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 
 import { currentSemester, previousSemester, rangeLabel, type DateRange } from './semester.util';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 /** 第一項「全部」＝不篩 */
 const GRADE_OPTIONS: Array<{ label: string; value: GradeLevel | null }> = [
@@ -90,6 +91,7 @@ interface StudentDetail {
   selector: 'app-student-view',
   standalone: true,
   imports: [
+    CampusScopeLineComponent,
     SkeletonComponent,
     FormsModule,
     RouterLink,

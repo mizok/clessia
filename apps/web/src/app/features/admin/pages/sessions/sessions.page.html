@@ -45,6 +45,8 @@
   <!-- 手機倒數藥丸在色面右端（12-06 擁有者）；桌機那顆在工具列。同一個 live，兩處只顯示一處 -->
   <app-live-refresh-button openAction class="wide:hidden" [live]="live" />
   <app-live-refresh-controls [live]="live" />
+  <!-- 這頁在看哪個分校（#3114，同人的頁面與課程頁；一個出口 app-campus-scope-line） -->
+  <app-campus-scope-line noun="課表" />
 </app-page-open>
 
 <div class="@container bg-zinc-100" #toolbar>

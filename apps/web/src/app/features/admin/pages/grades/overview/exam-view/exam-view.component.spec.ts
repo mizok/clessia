@@ -14,6 +14,7 @@ import { CampusContextService } from '@core/campus-context.service';
 import { SystemClockService } from '@core/system-clock.service';
 
 import { ExamViewComponent } from './exam-view.component';
+import { ReferenceDataService } from '@core/reference-data.service';
 
 /** 考試視角（#3080）：列、就地展開（名單／分佈）、段考科目分頁與各班比較 */
 describe('ExamViewComponent', () => {
@@ -283,6 +284,28 @@ describe('ExamViewComponent', () => {
     fixture.detectChanges();
     // 40/50＝80% 不紅；30＝剛好 60% 不紅；29＝58% 紅
     expect(all('detail-student').map(text)).toEqual(['林冠宇 40', '陳品妤 30', '王柏翰 29 不及格']);
+  });
+
+  // #3114：成績總覽的三個視角共用同一條分校副行
+  it('#3114：色面副行寫「只顯示 景美分校 的成績 · 切換分校」', () => {
+    TestBed.inject(ReferenceDataService).campuses.set([
+      { id: 'c3114-a', name: '文山旗艦校' },
+      { id: 'c3114-b', name: '景美分校' },
+    ] as never);
+    TestBed.inject(CampusContextService).select('c3114-b');
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="campus-scope-line"]')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim(),
+    ).toBe('只顯示 景美分校 的成績 · 切換分校');
+    // c3114-cleanup：分校清單與頂欄選擇不漏到下一條（localStorage 跨測試留著）
+    TestBed.inject(ReferenceDataService).campuses.set([] as never);
+    localStorage.removeItem('clessia.campusContext');
+    localStorage.removeItem('clessia.campusContext.single');
+    // 選分校觸發的重查不是這條要驗的，丟掉（afterEach 的 verify 才不會數到）
+    TestBed.inject(HttpTestingController).match(() => true);
   });
 
   it('段考展開：科目分頁、每科名單與各班比較；換分頁換科；名單與摘要都帶頂欄分校', () => {

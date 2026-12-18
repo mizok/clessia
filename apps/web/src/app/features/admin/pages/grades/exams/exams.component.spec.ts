@@ -13,6 +13,7 @@ import { environment } from '@env/environment';
 import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
+import { signal } from '@angular/core';
 
 describe('ExamsComponent', () => {
   let component: ExamsComponent;
@@ -86,7 +87,7 @@ describe('ExamsComponent', () => {
   ];
 
   const refDataStub = {
-    campuses: () => [],
+    campuses: signal<{ id: string; name: string }[]>([]),
     subjects: () => [],
     teachers: () => [],
     loadCampuses: () => undefined,
@@ -180,6 +181,32 @@ describe('ExamsComponent', () => {
     const ctx = TestBed.inject(CampusContextService);
     expect(ctx.inUse()).toBe(true);
     expect(ctx.allowAll()).toBe(false);
+  });
+
+  // #3114：色面寫這頁在看哪個分校（一個出口 app-campus-scope-line）
+  it('#3114：色面副行寫「只顯示 景美分校 的考試 · 切換分校」', () => {
+    TestBed.inject(ReferenceDataService).campuses.set([
+      { id: 'c3114-a', name: '文山旗艦校' },
+      { id: 'c3114-b', name: '景美分校' },
+    ] as never);
+    TestBed.inject(CampusContextService).select('c3114-b');
+    fixture.detectChanges();
+    const scopeLine = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-testid="campus-scope-line"]')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim();
+    expect(scopeLine()).toBe('只顯示 景美分校 的考試 · 切換分校');
+    // 段考看學校、不跟分校：不畫
+    component['examType'].set('school');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="campus-scope-line"]')).toBeNull();
+    // c3114-cleanup：分校清單與頂欄選擇不漏到下一條（localStorage 跨測試留著）
+    TestBed.inject(ReferenceDataService).campuses.set([] as never);
+    localStorage.removeItem('clessia.campusContext');
+    localStorage.removeItem('clessia.campusContext.single');
+    // 選分校觸發的重查不是這條要驗的，丟掉（afterEach 的 verify 才不會數到）
+    TestBed.inject(HttpTestingController).match(() => true);
   });
 
   it('should create and load academy tab rows from server', () => {
@@ -596,7 +623,9 @@ describe('ExamsComponent', () => {
       const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
       expect(text).toContain('沒有等著登成績的考試');
       expect(
-        fixture.nativeElement.querySelector('[data-testid="empty-state-illustration"]')?.getAttribute('src'),
+        fixture.nativeElement
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
       ).toBe('/illustrations/empty/all-clear-256.png');
       expect(text).not.toContain('尚無考試資料');
     });

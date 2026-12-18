@@ -80,6 +80,7 @@ import {
 import { injectOptimisticRemove } from '@shared/utils/optimistic-remove.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 type ExamKind = 'academy' | 'school';
 type ExamTypeFilter = ExamKind;
@@ -174,6 +175,7 @@ const PAGE_SIZE = LIST_PAGE_SIZE;
   selector: 'app-exams',
   standalone: true,
   imports: [
+    CampusScopeLineComponent,
     SkeletonComponent,
     ReloadVeilComponent,
     PageActionsComponent,

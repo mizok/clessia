@@ -25,7 +25,18 @@ import { accessibleName, studentInput } from '../../../../../testing/accessible-
 const campusId = signal<string | null>('campus-1');
 const campusUse = vi.fn();
 const campusProviders = [
-  { provide: CampusContextService, useValue: { id: campusId, use: campusUse } },
+  {
+    provide: CampusContextService,
+    useValue: {
+      id: campusId,
+      use: campusUse,
+      campuses: signal([
+        { id: 'campus-1', name: '文山旗艦校' },
+        { id: 'campus-2', name: '景美分校' },
+      ]),
+      name: () => '文山旗艦校',
+    },
+  },
   { provide: ReferenceDataService, useValue: { loadCampuses: vi.fn() } },
 ];
 
@@ -106,6 +117,17 @@ describe('ContactBookPage', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  // #3114：色面寫這頁在看哪個分校（一個出口 app-campus-scope-line）
+  it('#3114：色面副行寫「只顯示 文山旗艦校 的聯絡簿 · 切換分校」', () => {
+    fixture.detectChanges();
+    const line = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="campus-scope-line"]',
+    )!;
+    expect(line.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      '只顯示 文山旗艦校 的聯絡簿 · 切換分校',
+    );
   });
 
   it('色面沒有說明副行，只留數字（#3078）', () => {

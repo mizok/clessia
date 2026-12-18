@@ -48,11 +48,13 @@ import { injectOptimisticRemove } from '@shared/utils/optimistic-remove.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 @Component({
   selector: 'app-leave',
   standalone: true,
   imports: [
+    CampusScopeLineComponent,
     EmptyStateComponent,
     AuditLogButtonComponent,
     TextSwapDirective,
