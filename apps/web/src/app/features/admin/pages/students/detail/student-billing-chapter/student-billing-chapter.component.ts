@@ -32,6 +32,8 @@ import { StudentLeaveStreaksComponent } from '../student-leave-streaks/student-l
 import { InvoiceDetailDialogComponent } from '../../../payments/invoice-detail-dialog/invoice-detail-dialog.component';
 import { daysOverdue, isOverdue, outstanding } from '../../../payments/payments.util';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
+import { MealsService } from '@core/meals.service';
+import { currentSemester } from '../../../grades/overview/student-view/semester.util';
 
 /**
  * 學生檔案的帳單章（#1314 P3 的前提）：摘要列收著，展開看每張帳單。
@@ -111,8 +113,33 @@ export class StudentBillingChapterComponent implements OnInit {
     return this.invoices().some((i) => isOverdue(i, today));
   });
 
+  /**
+   * 這學期的餐費（#3102，擁有者 12-18）：走既有區間 API 只讀 meta（一頁 1 筆）。
+   * null＝還沒回來、讀不到、或這學期一筆都沒有 —— 三種都不畫那行（提示，不擋帳單）
+   */
+  protected readonly meals = signal<{ ordered: number; amount: number } | null>(null);
+  private readonly semester = computed(() => currentSemester(this.today()));
+  protected readonly mealsLink = computed(() => ({
+    mode: 'range',
+    studentId: this.studentId(),
+    dateFrom: this.semester().from,
+    dateTo: this.semester().to,
+  }));
+  private readonly mealsService = inject(MealsService);
+
   ngOnInit(): void {
     this.load();
+    const { from, to } = this.semester();
+    this.mealsService
+      .range({ dateFrom: from, dateTo: to, studentId: this.studentId(), page: 1, pageSize: 1 })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ meta }) =>
+          this.meals.set(
+            meta.total > 0 ? { ordered: meta.orderedCount, amount: meta.totalAmount } : null,
+          ),
+        error: () => this.meals.set(null),
+      });
   }
 
   protected load(): void {

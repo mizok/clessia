@@ -277,19 +277,36 @@
           class="m-0 flex flex-wrap items-baseline gap-x-6 gap-y-2 text-base text-zinc-700"
           data-testid="meals-summary"
         >
-          <span
-            ><b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">{{
-              summary()?.total ?? 0
-            }}</b>
-            筆</span
-          >
-          <span
-            >要收費
-            <b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums"
-              >NT$ {{ summary()?.totalAmount ?? 0 | number }}</b
-            ></span
-          >
-          <span>{{ summary()?.settledCount ?? 0 }} 筆已開帳單</span>
+          @if (selectedStudent(); as st) {
+            <!-- 篩到一位學生（#3102）：那條就是他這段期間的餐費，寫成一句人話 -->
+            <span class="text-lg text-zinc-700" data-testid="meals-student-summary"
+              ><b class="font-semibold text-zinc-900">{{ st.name }}</b> {{ rangeText() }}：訂
+              <b class="font-semibold text-zinc-900 tabular-nums"
+                >{{ summary()?.orderedCount ?? 0 }} 份</b
+              >，要收費
+              <b class="font-semibold text-zinc-900 tabular-nums"
+                >NT$ {{ summary()?.totalAmount ?? 0 | number }}</b
+              >{{
+                (summary()?.settledCount ?? 0) > 0
+                  ? '（已開帳單 ' + summary()!.settledCount + ' 份）'
+                  : ''
+              }}</span
+            >
+          } @else {
+            <span
+              ><b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">{{
+                summary()?.total ?? 0
+              }}</b>
+              筆</span
+            >
+            <span
+              >要收費
+              <b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums"
+                >NT$ {{ summary()?.totalAmount ?? 0 | number }}</b
+              ></span
+            >
+            <span>{{ summary()?.settledCount ?? 0 }} 筆已開帳單</span>
+          }
           <!-- #1314 ME3（A6 `.sum__acts`）：匯出目前篩選的餐記錄，先開說明面板再按匯出 -->
           <span class="ml-auto">
             <button

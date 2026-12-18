@@ -8,6 +8,7 @@ import { StudentBillingChapterComponent } from './student-billing-chapter.compon
 import { AuthService } from '@core/auth.service';
 import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { LeaveStreaksService } from '@core/leave-streaks.service';
+import { MealsService } from '@core/meals.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { signal } from '@angular/core';
@@ -51,6 +52,22 @@ describe('StudentBillingChapterComponent', () => {
   let fixture: ComponentFixture<StudentBillingChapterComponent>;
   const open = vi.fn((..._a: unknown[]) => ({ onClose: of<Invoice | undefined>(undefined) }));
   const service = { forStudent: vi.fn() };
+  /** 餐費行（#3102）：預設這學期一筆都沒有 */
+  const meals = { range: vi.fn() };
+  const mealMeta = (total: number, orderedCount = total, totalAmount = 0) =>
+    of({
+      data: [],
+      defaultUnitPrice: 75,
+      meta: {
+        total,
+        orderedCount,
+        chargeableCount: 0,
+        totalAmount,
+        settledCount: 0,
+        page: 1,
+        pageSize: 1,
+      },
+    });
   const res = (invoices: Invoice[], outstanding: number) =>
     of({ data: invoices, summary: { outstanding } });
 
@@ -59,8 +76,9 @@ describe('StudentBillingChapterComponent', () => {
     outstandingTotal: number,
     today = '2026-10-09',
     fail = false,
-    opts: { finance?: boolean; fragment?: string | null } = {},
+    opts: { finance?: boolean; fragment?: string | null; meals?: ReturnType<typeof mealMeta> } = {},
   ) {
+    meals.range.mockReturnValue(opts.meals ?? mealMeta(0));
     service.forStudent.mockReturnValue(
       fail ? throwError(() => new Error('x')) : res(invoices, outstandingTotal),
     );
@@ -70,6 +88,7 @@ describe('StudentBillingChapterComponent', () => {
         MessageService,
         provideRouter([]),
         { provide: InvoicesService, useValue: service },
+        { provide: MealsService, useValue: meals },
         { provide: SystemClockService, useValue: { todayTaipei: signal(today) } },
         { provide: OverlayContainerService, useValue: { getContainer: () => null } },
         {
@@ -98,6 +117,45 @@ describe('StudentBillingChapterComponent', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     TestBed.resetTestingModule();
+  });
+
+  // #3102（擁有者 12-18）：帳務章一行「餐費 這學期 N 份 · NT$ X」＋看明細（帶學生＋這學期進餐費區間查詢）
+  describe('餐費行', () => {
+    const line = () => el().querySelector('[data-testid="billing-meals"]');
+
+    it('這學期有餐記錄：寫份數與金額；讀的是這位學生、這學期（固定校曆）的區間 meta', () => {
+      setup([], 0, '2026-10-09', false, { meals: mealMeta(12, 10, 750) });
+      expect(meals.range).toHaveBeenCalledWith(
+        expect.objectContaining({
+          studentId: 's1',
+          dateFrom: '2026-08-01',
+          dateTo: '2027-01-31',
+          pageSize: 1,
+        }),
+      );
+      expect(line()!.textContent!.replace(/\s+/g, '')).toBe('餐費這學期10份·NT$750看明細');
+    });
+
+    it('看明細：連到餐費區間查詢，帶 mode=range、學生、這學期起訖', () => {
+      setup([], 0, '2027-03-05', false, { meals: mealMeta(3, 3, 225) });
+      const href = el().querySelector('[data-testid="billing-meals-link"]')!.getAttribute('href')!;
+      const url = new URL(href, 'http://x');
+      expect(url.pathname).toBe('/admin/meals');
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        mode: 'range',
+        studentId: 's1',
+        dateFrom: '2027-02-01',
+        dateTo: '2027-07-31',
+      });
+    });
+
+    it('這學期一筆都沒有、或讀不到：不畫那行', () => {
+      setup([], 0);
+      expect(line()).toBeNull();
+      TestBed.resetTestingModule();
+      setup([], 0, '2026-10-09', false, { meals: throwError(() => new Error('x')) as never });
+      expect(line()).toBeNull();
+    });
   });
 
   // #1732：連續請假明細卡只給財務；通知連到 #billing 時直接打開這一章
