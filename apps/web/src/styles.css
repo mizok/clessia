@@ -350,22 +350,31 @@
       padding-inline-start: 0;
     }
   }
-  .filter-bar__select.p-select {
+  .filter-bar__select.p-select,
+  .filter-bar__select.p-multiselect {
     align-items: center;
     border-color: var(--zinc-300);
     border-radius: var(--radius-sm);
     box-shadow: none;
   }
-  .filter-bar__select .p-select-label {
+  .filter-bar__select .p-select-label,
+  .filter-bar__select .p-multiselect-label {
     padding-block: 0;
     padding-inline: var(--space-3) var(--space-1);
     font-size: var(--text-md);
     color: var(--zinc-900);
   }
-  .filter-bar__select .p-select-dropdown {
+  .filter-bar__select .p-select-dropdown,
+  .filter-bar__select .p-multiselect-dropdown {
     width: 2rem;
   }
-  .filter-bar__select--active.p-select {
+  /* 多選沒勾＝全部（#3082）：模板給的 placeholder 是不斷行的零寬字 U+2060（不給的話 PrimeNG 會補寫「empty」、或把標籤藏起來），
+     PrimeNG 因此掛上 placeholder 的灰字；我們的「全部」照一般鈕的字色 */
+  .filter-bar__select .p-multiselect-label.p-placeholder {
+    color: var(--zinc-900);
+  }
+  .filter-bar__select--active.p-select,
+  .filter-bar__select--active.p-multiselect {
     border-color: var(--zinc-900);
   }
   .filter-bar__select--active .filter-bar__value {

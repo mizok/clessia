@@ -10,24 +10,31 @@
       <span class="mx-0.5 h-5.5 w-px bg-zinc-300" aria-hidden="true"></span>
     </div>
   }
-  <div
-    class="filter-bar__search flex h-11 min-w-0 flex-1 items-center gap-2 border-0 border-b border-solid border-zinc-200 wide:h-auto wide:max-w-80 wide:min-w-56 wide:border-b-0"
-  >
-    <!-- 包一層才藏得掉：.pi 的 display 是不分層的 CSS，會蓋過直接寫在 <i> 上的 wide:hidden -->
-    <span class="flex wide:hidden" aria-hidden="true"
-      ><i class="pi pi-search text-md text-zinc-500"></i
-    ></span>
-    <ng-content select="[filterBarSearch]" />
-  </div>
+  @if (search()) {
+    <div
+      class="filter-bar__search flex h-11 min-w-0 flex-1 items-center gap-2 border-0 border-b border-solid border-zinc-200 wide:h-auto wide:max-w-80 wide:min-w-56 wide:border-b-0"
+    >
+      <!-- 包一層才藏得掉：.pi 的 display 是不分層的 CSS，會蓋過直接寫在 <i> 上的 wide:hidden -->
+      <span class="flex wide:hidden" aria-hidden="true"
+        ><i class="pi pi-search text-md text-zinc-500"></i
+      ></span>
+      <ng-content select="[filterBarSearch]" />
+    </div>
+  }
   @for (f of mainFields(); track f.key) {
     <div class="hidden wide:flex">
       <ng-container *ngTemplateOutlet="control; context: { $implicit: f }" />
     </div>
   }
-  <!-- 手機：其餘收進這顆；數字＝生效中的篩選數（期間不算，它一直有值） -->
+  <!-- 手機：其餘收進這顆；數字＝生效中的篩選數（期間不算，它一直有值）。
+       沒有搜尋格（search=false）時不自己佔一行：排到條件 chip 列同一行最右端，chip 列可橫捲、它固定不縮（計畫席 12-18） -->
   <button
     type="button"
-    class="filter-bar__toggle inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 border-0 border-b border-solid border-zinc-200 bg-transparent pl-3 text-md font-semibold whitespace-nowrap text-accent-700 wide:hidden"
+    class="filter-bar__toggle inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 border-0 border-solid border-zinc-200 bg-transparent pl-3 text-md font-semibold whitespace-nowrap text-accent-700 wide:hidden"
+    [class.ml-auto]="!search()"
+    [class.order-3]="!search()"
+    [class.mt-1]="!search()"
+    [class.border-b]="search()"
     data-testid="filter-bar-toggle"
     aria-haspopup="dialog"
     [attr.aria-expanded]="sheetOpen()"
@@ -117,6 +124,32 @@
         ></span></span
       >{{ f.options[1].label }}
     </button>
+  } @else if (f.kind === 'multi') {
+    <!-- 多選（#3082）：同一個殼，面板裡是勾選框；沒勾＝全部 -->
+    <p-multiselect
+      class="filter-bar__select tbar-control"
+      [class.filter-bar__select--active]="isActive(f)"
+      [attr.data-testid]="'filter-bar-' + f.key"
+      [options]="f.options"
+      [ngModel]="f.value"
+      (ngModelChange)="emit(f, $event)"
+      optionLabel="label"
+      optionValue="value"
+      [showToggleAll]="false"
+      [showHeader]="false"
+      placeholder="&#8288;"
+      [pt]="multiListPt"
+      [ariaLabel]="f.label"
+      appendTo="body"
+      panelStyleClass="filter-bar__panel"
+    >
+      <ng-template #selecteditems>
+        <span class="inline-flex max-w-full min-w-0 items-baseline gap-1.5 align-baseline">
+          <small class="shrink-0 text-sm font-normal text-zinc-500">{{ f.label }}</small>
+          <b class="filter-bar__value truncate font-semibold">{{ valueText(f) }}</b>
+        </span>
+      </ng-template>
+    </p-multiselect>
   } @else {
     <p-select
       class="filter-bar__select tbar-control"
@@ -199,6 +232,21 @@
             />
           }
           <div [class]="sheetLayout(f)">
+            @if (f.kind === 'multi') {
+              <button
+                type="button"
+                class="filter-bar__option min-h-11 cursor-pointer rounded-sm border border-solid px-3 text-left text-md"
+                [class]="
+                  draftEmpty(f)
+                    ? 'border-zinc-900 bg-zinc-900 font-semibold text-white'
+                    : 'border-zinc-200 bg-white text-zinc-900'
+                "
+                [attr.aria-pressed]="draftEmpty(f)"
+                (click)="pick(f, [])"
+              >
+                全部
+              </button>
+            }
             @for (o of sheetOptions(f); track $index) {
               <button
                 type="button"
@@ -206,12 +254,12 @@
                 [class.text-left]="!f.sheetGrid"
                 [class.text-center]="!!f.sheetGrid"
                 [class]="
-                  draft()[f.key] === o.value
+                  picked(f, o.value)
                     ? 'border-zinc-900 bg-zinc-900 font-semibold text-white'
                     : 'border-zinc-200 bg-white text-zinc-900'
                 "
-                [attr.aria-pressed]="draft()[f.key] === o.value"
-                (click)="pick(f, o.value)"
+                [attr.aria-pressed]="picked(f, o.value)"
+                (click)="f.kind === 'multi' ? toggle(f, o.value) : pick(f, o.value)"
               >
                 {{ o.label }}
                 @if (o.count !== undefined) {

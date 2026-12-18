@@ -21,12 +21,10 @@ import type {
 } from '@core/students.service';
 import { SystemClockService, addDaysToDateString } from '@core/system-clock.service';
 import {
-  ActiveFiltersComponent,
-  type ActiveFilter,
-} from '@shared/components/active-filters/active-filters.component';
-import { FilterChipComponent } from '@shared/components/filter-chip/filter-chip.component';
-import { FilterPanelComponent } from '@shared/components/filter-panel/filter-panel.component';
-import { FilterToggleComponent } from '@shared/components/filter-toggle/filter-toggle.component';
+  FilterBarComponent,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import {
   ATTENDANCE_CELL_LABELS,
@@ -47,6 +45,7 @@ interface Range {
   readonly from: string;
   readonly to: string;
 }
+type RangeMode = 'all' | 'last30' | 'custom';
 
 const MODE_LABELS = { daily_checkin: '日到班', per_session: '隨堂' } as const;
 const RESULTS: readonly Result[] = ['came', 'absent', 'on_leave', 'cancelled'];
@@ -77,15 +76,12 @@ function ymd(d: Date): string {
 @Component({
   selector: 'app-student-attendance',
   imports: [
+    FilterBarComponent,
     SettingSourceComponent,
     NgTemplateOutlet,
     FormsModule,
     DatePickerModule,
     LoadFailedComponent,
-    FilterPanelComponent,
-    FilterToggleComponent,
-    FilterChipComponent,
-    ActiveFiltersComponent,
   ],
   templateUrl: './student-attendance.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -144,8 +140,8 @@ export class StudentAttendanceComponent {
   protected readonly resultFilter = signal<ReadonlySet<Result>>(new Set());
   protected readonly classFilter = signal<ReadonlySet<string>>(new Set());
   private readonly pickedRange = signal<Range | null>(null);
-  protected readonly filterOpen = signal(false);
-  protected readonly rangeOpen = signal(false);
+  /** 選了「自訂區間…」：日期選擇器出現，選完起訖才換區間 */
+  private readonly customOpen = signal(false);
 
   private readonly sessions = computed<AttendanceSessionRow[]>(() => {
     const c = this.campus();
@@ -178,23 +174,63 @@ export class StudentAttendanceComponent {
     const r = this.activeRange();
     return r ? `${shortDate(r.from, this.today())} – ${shortDate(r.to, this.today())}` : '日期區間';
   });
-  protected readonly quickRanges = computed(() => {
-    const today = this.today();
-    // 計畫席 12-07：拿掉「這學期」（沒有學期概念，跟「全部」是同一段）
-    return [
-      { label: '全部', range: this.fullRange() },
-      { label: '近 30 天', range: { from: addDaysToDateString(today, -29), to: today } },
-    ].filter((q): q is { label: string; range: Range } => q.range !== null);
-  });
-  /** 區間跟哪個快選同一段就亮哪個（同時符合時只亮第一個） */
-  protected readonly activeQuick = computed(() => {
-    const a = this.activeRange();
-    return this.quickRanges().find((q) => q.range.from === a?.from && q.range.to === a.to)?.label;
+  private readonly last30 = computed<Range>(() => ({
+    from: addDaysToDateString(this.today(), -29),
+    to: this.today(),
+  }));
+  /** 期間欄的值（計畫席 12-07 拿掉「這學期」：沒有學期概念，跟「全部」是同一段）。區間跟快選同一段就是那個快選 */
+  private readonly rangeMode = computed<RangeMode>(() => {
+    if (this.customOpen()) return 'custom';
+    const a = this.pickedRange();
+    const same = (r: Range | null) => !!r && a?.from === r.from && a.to === r.to;
+    if (!a || same(this.fullRange())) return 'all';
+    return same(this.last30()) ? 'last30' : 'custom';
   });
   protected readonly pickerValue = computed(() => {
     const r = this.activeRange();
     return r ? [new Date(`${r.from}T00:00:00`), new Date(`${r.to}T00:00:00`)] : null;
   });
+  protected readonly showPicker = computed(() => this.rangeMode() === 'custom');
+
+  /** 工具列（#3082，共用 app-filter-bar，R5「擁有者 12-17」）：期間（前導、一直有值）｜結果、班級（多選） */
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'range',
+      label: '期間',
+      lead: true,
+      always: true,
+      resetValue: 'all',
+      value: this.rangeMode(),
+      options: [
+        { label: '全部', value: 'all' },
+        { label: '近 30 天', value: 'last30' },
+        {
+          label:
+            this.rangeMode() === 'custom' && this.pickedRange()
+              ? `自訂（${this.rangeText()}）`
+              : '自訂區間…',
+          value: 'custom',
+        },
+      ],
+    },
+    {
+      key: 'result',
+      label: '結果',
+      kind: 'multi',
+      options: RESULTS.map((r) => ({ label: ATTENDANCE_CELL_LABELS[r], value: r })),
+      value: RESULTS.filter((r) => this.resultFilter().has(r)),
+    },
+    {
+      key: 'class',
+      label: '班級',
+      kind: 'multi',
+      long: true,
+      options: this.classOptions().map((c) => ({ label: c.name, value: c.id })),
+      value: this.classOptions()
+        .map((c) => c.id)
+        .filter((id) => this.classFilter().has(id)),
+    },
+  ]);
 
   private readonly inRange = computed(() => {
     const r = this.activeRange();
@@ -219,18 +255,12 @@ export class StudentAttendanceComponent {
       ? `區間內 ${n} 堂，符合篩選 ${this.matched().length} 堂。`
       : `區間內 ${n} 堂。`;
   });
-  protected readonly activeFilters = computed<ActiveFilter[]>(() => [
-    ...[...this.resultFilter()].map((r) => ({ key: `r:${r}`, label: ATTENDANCE_CELL_LABELS[r] })),
-    ...this.classOptions()
-      .filter((c) => this.classFilter().has(c.id))
-      .map((c) => ({ key: `c:${c.id}`, label: c.name })),
-  ]);
-
   protected pick(campusId: string): void {
     if (this.campus()?.campusId === campusId) return;
     this.picked.set(campusId);
     this.clearFilters();
     this.pickedRange.set(null);
+    this.customOpen.set(false);
   }
 
   protected toggleMonth(key: string): void {
@@ -239,29 +269,25 @@ export class StudentAttendanceComponent {
     this.openMonths.set(next);
   }
 
-  protected toggleResult(r: Result): void {
-    this.resultFilter.set(toggled(this.resultFilter(), r));
-  }
-  protected toggleClass(id: string): void {
-    this.classFilter.set(toggled(this.classFilter(), id));
-  }
-  protected removeFilter(key: string): void {
-    const [kind, value] = [key.slice(0, 1), key.slice(2)];
-    if (kind === 'r') this.toggleResult(value as Result);
-    else this.toggleClass(value);
+  protected onFilterChange({ key, value }: FilterBarChange): void {
+    if (key === 'result') this.resultFilter.set(new Set(value as Result[]));
+    else if (key === 'class') this.classFilter.set(new Set(value as string[]));
+    else if (value === 'custom') this.customOpen.set(true);
+    else {
+      this.customOpen.set(false);
+      this.pickedRange.set(value === 'last30' ? this.last30() : this.fullRange());
+    }
   }
   protected clearFilters(): void {
     this.resultFilter.set(new Set());
     this.classFilter.set(new Set());
   }
 
-  protected setRange(r: Range): void {
-    this.pickedRange.set(r);
-  }
   protected onPicker(value: Date[] | null): void {
     // range 模式選第一個日期時 end 還是 null —— 等選完再套
     if (!value?.[0] || !value[1]) return;
     this.pickedRange.set({ from: ymd(value[0]), to: ymd(value[1]) });
+    // 選完的區間剛好是某個快選也留在「自訂」：日期欄還開著，不會一選完就收掉
   }
 
   /** 未來的堂結果欄空白 */
@@ -275,10 +301,4 @@ export class StudentAttendanceComponent {
   protected cellTitle(d: AttendanceDay): string {
     return `${dateWithWeekday(d.date)} ${ATTENDANCE_STATE_LABELS[d.state]}`;
   }
-}
-
-function toggled<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
-  const next = new Set(set);
-  if (!next.delete(value)) next.add(value);
-  return next;
 }

@@ -43,11 +43,10 @@ import { ButtonModule } from 'primeng/button';
 import { IconFieldModule } from 'primeng/iconfield';
 import { InputIconModule } from 'primeng/inputicon';
 import { InputTextModule } from 'primeng/inputtext';
-import { FilterPanelComponent } from '@shared/components/filter-panel/filter-panel.component';
 import {
-  ActiveFiltersComponent,
-  type ActiveFilter,
-} from '@shared/components/active-filters/active-filters.component';
+  FilterBarComponent,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
 import { PagerComponent } from '@shared/components/pager/pager.component';
 import { MessageService } from 'primeng/api';
 import { AppVersionService } from '@core/app-version.service';
@@ -69,7 +68,6 @@ import { CampusContextService } from '@core/campus-context.service';
 import { ReferenceDataService } from '@core/reference-data.service';
 
 import { PageActionsComponent } from '@shared/components/page-actions/page-actions.component';
-import { FilterToggleComponent } from '@shared/components/filter-toggle/filter-toggle.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 
@@ -186,8 +184,8 @@ function singleGroup(invoice: Invoice): InvoiceStudentGroup {
     HeightFollowDirective,
     InvoiceActionsComponent,
     NgTemplateOutlet,
+    FilterBarComponent,
     RouterLink,
-    FilterToggleComponent,
     DecimalPipe,
     FormsModule,
     ButtonModule,
@@ -199,8 +197,6 @@ function singleGroup(invoice: Invoice): InvoiceStudentGroup {
     IconFieldModule,
     InputIconModule,
     InputTextModule,
-    FilterPanelComponent,
-    ActiveFiltersComponent,
     TodoBannerComponent,
     SettingSourceComponent,
   ],
@@ -311,9 +307,6 @@ export class PaymentsPage implements OnInit {
     { label: '已繳清', value: 'paid' },
     { label: '已作廢', value: 'void' },
   ]);
-  private readonly filterLabel = computed(
-    () => this.filterOptions().find((o) => o.value === this.listFilter())?.label ?? '全部',
-  );
 
   /** 空狀態要說清楚**是哪一個篩選**空了 —— 「沒有欠繳的帳單」對三個子集都成立,
    *  而它們空的意思完全不同(未繳清空=全收齊了;快到期空=這週沒有要收的) */
@@ -456,18 +449,16 @@ export class PaymentsPage implements OnInit {
   });
   private readonly reportedRequests = new Subject<void>();
 
-  /** 手機的「篩選：全部」面板開合與摘要（#1314 ③）：學生搜尋框之外是狀態與催繳兩項 */
-  protected readonly filtersOpen = signal(false);
-  protected readonly panelFilterSummary = computed(() => this.filterLabel());
-
-  /** 手機的已套用條件 chip（#2206）：只有一組篩選，搜尋不算 */
-  protected readonly activeFilters = computed<ActiveFilter[]>(() =>
-    this.listFilter() === 'all' ? [] : [{ key: 'filter', label: this.filterLabel() }],
-  );
-
-  protected removeFilter(): void {
-    this.setFilter('all');
-  }
+  /** 工具列的欄位（#3082，app-filter-bar）：只有一組單選；搜尋不算 */
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'filter',
+      label: '帳單',
+      options: this.filterOptions(),
+      value: this.listFilter(),
+      resetValue: 'all',
+    },
+  ]);
 
   protected readonly hasFilters = computed(
     () => this.listFilter() !== 'all' || this.searchQuery() !== '',
@@ -1234,15 +1225,10 @@ export class PaymentsPage implements OnInit {
     this.searchInput.next(value.trim());
   }
 
+  /** 頁面上的「清除篩選」：搜尋一起清。sheet 的「清除」只清條件（app-filter-bar 自己的草稿清除，計畫席 11-03） */
   protected clearFilters(): void {
     this.searchQuery.set('');
-    this.clearPanelFilters();
-  }
-
-  /** 抽屜的「清除」只清篩選條件、不清搜尋框（計畫席 11-03 裁定，#2206）：搜尋框在抽屜外 */
-  protected clearPanelFilters(): void {
-    this.listFilter.set('all');
-    this.reload();
+    this.setFilter('all');
   }
 
   protected isOverdue(invoice: Invoice): boolean {

@@ -206,71 +206,88 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
     });
   });
 
+  // #3082（擁有者 12-17）：工具列改共用 app-filter-bar——期間（前導、一直有值）｜結果、班級（多選）；
+  // 改條件走手機 sheet（套用才生效），條件顯示在手機 chip 列
   describe('篩選與日期區間', () => {
-    const openFilters = async () => {
-      el().querySelector<HTMLButtonElement>('app-filter-toggle button')!.click();
+    const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const chipText = (key: string) => text(q(`filter-chip-${key}`));
+    const open = () => {
+      q('filter-bar-toggle')!.click();
       fixture.detectChanges();
-      await fixture.whenStable();
     };
-    const chip = (label: string) =>
-      [...document.body.querySelectorAll<HTMLButtonElement>('app-filter-chip button')].find(
-        (b) => text(b) === label,
-      )!;
-
-    it('篩「沒到」：只剩沒到的堂、沒符合的月份不出現、鈕帶數字、chip 可移除', async () => {
-      render([perSessionB]);
-      await openFilters();
-      chip('沒到').click();
+    const pick = (key: string, label: string) => {
+      [...q(`filter-sheet-${key}`)!.querySelectorAll('button')]
+        .find((b) => text(b) === label)!
+        .click();
       fixture.detectChanges();
+    };
+    const apply = () => {
+      q('filter-sheet-apply')!.click();
+      fixture.detectChanges();
+    };
+    /** 一次套一組條件：開 sheet、逐一點、套用 */
+    const choose = (...picks: [string, string][]) => {
+      open();
+      for (const [key, label] of picks) pick(key, label);
+      apply();
+    };
+
+    it('篩「沒到」：只剩沒到的堂、沒符合的月份不出現、「篩選 1」與 chip 寫出來；再按一次拿掉', () => {
+      render([perSessionB]);
+      expect(chipText('result')).toBe('結果：全部');
+      // 分頁裡沒有搜尋框：工具列不畫搜尋那一格（放大鏡）
+      expect(el().querySelector('app-filter-bar .pi-search')).toBeNull();
+      choose(['result', '沒到']);
 
       expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6 週日', '11/19 週四']);
       expect(monthHeads()).toEqual(['12 月｜沒到 1', '11 月｜沒到 1']);
       expect(count()).toBe('區間內 7 堂，符合篩選 2 堂。');
-      expect(text(el().querySelector('app-filter-toggle'))).toBe('篩選：1');
+      expect(chipText('result')).toBe('結果：沒到');
+      expect(text(q('filter-bar-count'))).toBe('1');
 
-      el().querySelector<HTMLButtonElement>('[aria-label="移除篩選：沒到"]')!.click();
-      fixture.detectChanges();
+      choose(['result', '沒到']);
       expect(rows()).toHaveLength(7);
       expect(count()).toBe('區間內 7 堂。');
+      expect(q('filter-bar-count')).toBeNull();
     });
 
-    it('結果＋班級一起篩，「清除」全部拿掉', async () => {
+    it('結果＋班級一起篩（各自可多選），sheet 的「清除」全部拿掉', () => {
       render([perSessionB]);
-      await openFilters();
-      chip('到').click();
-      chip('國中英文').click();
-      fixture.detectChanges();
+      choose(['result', '到'], ['class', '國中英文']);
       expect(rows().map((r) => r.split('｜')[0])).toEqual(['11/29 週日']);
       expect(monthHeads()).toEqual(['11 月｜到 1']);
+      expect(chipText('class')).toBe('班級：國中英文');
+      expect(text(q('filter-bar-count'))).toBe('2');
 
-      const clear = [...el().querySelectorAll<HTMLButtonElement>('button')].find(
-        (b) => text(b) === '清除',
-      )!;
-      clear.click();
-      fixture.detectChanges();
+      choose(['result', '沒到']);
+      expect(chipText('result')).toBe('結果：到、沒到');
+
+      open();
+      q('filter-sheet-clear')!.click();
+      apply();
       expect(rows()).toHaveLength(7);
     });
 
-    it('日期區間：預設是到班格那段；快選「近 30 天」套在清單與月摘要上', async () => {
+    it('期間：預設「全部」（到班格那段）；選「近 30 天」套在清單與月摘要上，期間不算進篩選數', () => {
       render([perSessionB]);
-      const rangeBtn = el().querySelector<HTMLButtonElement>('[data-testid="att-range"]')!;
-      expect(text(rangeBtn)).toBe('9/1 – 12/27');
-      rangeBtn.click();
-      fixture.detectChanges();
-      await fixture.whenStable();
+      expect(chipText('range')).toBe('期間：全部');
+      open();
       expect(
-        [...document.body.querySelectorAll('app-filter-chip button')].map((b) => text(b)),
-      ).toEqual(['全部', '近 30 天']);
-      // 預設區間＝全部
-      expect(
-        [...document.body.querySelectorAll('app-filter-chip button')].map((b) =>
+        [...q('filter-sheet-range')!.querySelectorAll('button')].map((b) => [
+          text(b),
           b.getAttribute('aria-pressed'),
-        ),
-      ).toEqual(['true', 'false']);
-      chip('近 30 天').click();
-      fixture.detectChanges();
+        ]),
+      ).toEqual([
+        ['全部', 'true'],
+        ['近 30 天', 'false'],
+        ['自訂區間…', 'false'],
+      ]);
+      pick('range', '近 30 天');
+      apply();
 
-      expect(text(rangeBtn)).toBe('11/7 – 12/6');
+      expect(chipText('range')).toBe('期間：近 30 天');
+      expect(q('filter-chip-range')!.hasAttribute('data-on')).toBe(true);
+      expect(q('filter-bar-count')).toBeNull();
       expect(rows().map((r) => r.split('｜')[0])).toEqual([
         '12/6 週日',
         '12/3 週四',
@@ -282,20 +299,32 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       expect(count()).toBe('區間內 6 堂。');
     });
 
-    const openRange = async () => {
-      el().querySelector<HTMLButtonElement>('[data-testid="att-range"]')!.click();
-      fixture.detectChanges();
-      await fixture.whenStable();
-    };
-    const rangeText = () => text(el().querySelector('[data-testid="att-range"]'));
+    // 審核席 #3101 A1：「近 30 天」含今天共 30 天——起日是今天往前 29 天（12/6 → 11/7），11/6 不算
+    it('近 30 天的起日＝今天往前 29 天：11/7 那堂在、11/6 那堂不在', () => {
+      render([
+        {
+          ...perSessionB,
+          sessions: [
+            row('2026-11-06', '國中理化', 'came'),
+            row('2026-11-07', '國中英文', 'came'),
+            row('2026-12-06', '國中英文', 'absent'),
+          ],
+        },
+      ]);
+      choose(['range', '近 30 天']);
+      expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6 週日', '11/7 週六']);
+    });
 
-    it('日期區間要選完起迄兩端才套：只選了起日不動清單', async () => {
+    it('自訂區間：選了才出起訖欄；要選完兩端才套，套了 chip 寫出日期', () => {
       render([perSessionB]);
-      await openRange();
+      expect(q('att-range')).toBeNull();
+      choose(['range', '自訂區間…']);
+      expect(q('att-range')).not.toBeNull();
+      expect(chipText('range')).toBe('期間：自訂區間…');
+
       const picker = fixture.debugElement.query(By.directive(DatePicker));
       picker.triggerEventHandler('ngModelChange', [new Date('2026-12-01T00:00:00'), null]);
       fixture.detectChanges();
-      expect(rangeText()).toBe('9/1 – 12/27');
       expect(rows()).toHaveLength(7);
 
       picker.triggerEventHandler('ngModelChange', [
@@ -303,45 +332,41 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
         new Date('2026-12-06T00:00:00'),
       ]);
       fixture.detectChanges();
-      expect(rangeText()).toBe('12/1 – 12/6');
+      expect(chipText('range')).toBe('期間：自訂（12/1 – 12/6）');
       expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6 週日', '12/3 週四']);
+
+      choose(['range', '全部']);
+      expect(q('att-range')).toBeNull();
+      expect(rows()).toHaveLength(7);
     });
 
-    it('換校就回預設：日期區間也回到預設那段', async () => {
+    it('換校就回預設：期間也回到「全部」', () => {
       render([dailyA, perSessionB]);
-      await openRange();
-      chip('近 30 天').click();
-      fixture.detectChanges();
-      expect(rangeText()).toBe('11/7 – 12/6');
+      choose(['range', '近 30 天']);
+      expect(chipText('range')).toBe('期間：近 30 天');
 
       (pills()[0] as HTMLButtonElement).click();
       fixture.detectChanges();
       (pills()[1] as HTMLButtonElement).click();
       fixture.detectChanges();
-      expect(rangeText()).toBe('9/1 – 12/27');
+      expect(chipText('range')).toBe('期間：全部');
+      expect(rows()).toHaveLength(7);
     });
 
-    it('點已選中的那顆分校：篩選與日期區間都留著', async () => {
+    it('點已選中的那顆分校：篩選與期間都留著', () => {
       render([dailyA, perSessionB]);
-      await openFilters();
-      chip('沒到').click();
-      fixture.detectChanges();
-      await openRange();
-      chip('近 30 天').click();
-      fixture.detectChanges();
+      choose(['result', '沒到'], ['range', '近 30 天']);
       expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6 週日', '11/19 週四']);
 
       (pills()[1] as HTMLButtonElement).click();
       fixture.detectChanges();
       expect(rows().map((r) => r.split('｜')[0])).toEqual(['12/6 週日', '11/19 週四']);
-      expect(rangeText()).toBe('11/7 – 12/6');
+      expect(chipText('range')).toBe('期間：近 30 天');
     });
 
-    it('換校就回預設（篩選不記住）', async () => {
+    it('換校就回預設（篩選不記住）', () => {
       render([dailyA, perSessionB]);
-      await openFilters();
-      chip('沒到').click();
-      fixture.detectChanges();
+      choose(['result', '沒到']);
       expect(rows()).toHaveLength(2);
 
       (pills()[0] as HTMLButtonElement).click();
@@ -349,6 +374,7 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       (pills()[1] as HTMLButtonElement).click();
       fixture.detectChanges();
       expect(rows()).toHaveLength(7);
+      expect(chipText('result')).toBe('結果：全部');
     });
   });
 
