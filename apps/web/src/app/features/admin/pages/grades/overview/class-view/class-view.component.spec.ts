@@ -436,17 +436,23 @@ describe('ClassViewComponent', () => {
     expect(host.querySelector('[data-part=class-avg]')).toBeNull();
   });
 
-  it('篩選鈕寫出目前條件：「篩選：全部」→「篩選：國一、國二 · 數學」', () => {
+  // #3082（擁有者 12-17）：工具列改共用 app-filter-bar——搜尋｜年級（多選，計畫席 12-18 不少功能）、科目｜待登錄
+  it('桌機下拉與手機 chip 寫出目前條件：年級「全部」→「國一、國二」、科目「全部」→「數學」', () => {
     const host = renderRows([cls()]);
-    const btn = () =>
-      host.querySelector('[data-part=filter-btn]')?.textContent?.replace(/\s+/g, ' ').trim();
-    expect(btn()).toBe('篩選：全部');
+    const ctl = (key: string) => fbText(host.querySelector(`[data-testid="filter-bar-${key}"]`));
+    const chip = (key: string) => fbText(host.querySelector(`[data-testid="filter-chip-${key}"]`));
+    expect(ctl('grade')).toBe('年級全部');
+    expect(ctl('subject')).toBe('科目全部');
 
     TestBed.inject(ReferenceDataService).subjects.set([{ id: 'sub-1', name: '數學' }] as any);
     component['selectedGrades'].set(['J1', 'J2']);
     component['subjectIdFilter'].set('sub-1');
     fixture.detectChanges();
-    expect(btn()).toBe('篩選：國一、國二 · 數學');
+    expect(ctl('grade')).toBe('年級國一、國二');
+    expect(ctl('subject')).toBe('科目數學');
+    expect(chip('grade')).toBe('年級：國一、國二');
+    expect(chip('subject')).toBe('科目：數學');
+    expect(fbText(host.querySelector('[data-testid="filter-bar-count"]'))).toBe('2');
   });
 
   it('縮小範圍時出現「顯示 N 個班（共 M）」，按清除篩選全部還原', () => {
@@ -521,47 +527,59 @@ describe('ClassViewComponent', () => {
     expect(chip.textContent?.replace(/\s+/g, '')).toBe('待登錄');
   });
 
-  /** 篩選浮層掛在 body（p-popover），從篩選鈕打開 */
-  function openFilterPop(host: HTMLElement): HTMLElement | null {
-    host.querySelector<HTMLButtonElement>('[data-part=filter-btn]')!.click();
+  /** 手機 sheet（掛在 body）：開、點選項、套用或清除 */
+  const fbq = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  function fbText(node: Element | null): string {
+    // U+2060：多選沒勾時 filter-bar 給 PrimeNG 的零寬 placeholder（畫面上看不到）
+    return node?.textContent?.replace(/[\s\u2060]+/g, '') ?? '';
+  }
+  function sheet(): { pick: (key: string, label: string) => void; press: (id: string) => void } {
+    fbq('filter-bar-toggle')!.click();
     fixture.detectChanges();
-    return document.querySelector<HTMLElement>('[data-part=filter-pop]');
+    return {
+      pick: (key, label) => {
+        [...fbq(`filter-sheet-${key}`)!.querySelectorAll('button')]
+          .find((b) => fbText(b) === label)!
+          .click();
+        fixture.detectChanges();
+      },
+      press: (id) => {
+        fbq(id)!.click();
+        fixture.detectChanges();
+      },
+    };
   }
 
-  it('篩選鈕的 aria-expanded 跟著浮層開關（G17）', async () => {
-    const host = renderRows([cls()]);
-    const btn = host.querySelector('[data-part=filter-btn]')!;
-    expect(btn.getAttribute('aria-expanded')).toBe('false');
-    expect(openFilterPop(host)).not.toBeNull();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(btn.getAttribute('aria-expanded')).toBe('true');
+  it('手機 sheet 的年級可以多按，套用後只剩那幾個年級的班；回「全部」清掉', () => {
+    renderRows([
+      cls(),
+      cls({ id: 'cl2', name: 'B班', gradeLevels: ['J2'] }),
+      cls({ id: 'cl3', name: 'C班', gradeLevels: ['J3'] }),
+    ]);
+    const s1 = sheet();
+    s1.pick('grade', '國一');
+    s1.pick('grade', '國三');
+    s1.press('filter-sheet-apply');
+    expect(component['selectedGrades']()).toEqual(['J1', 'J3']);
+
+    const s2 = sheet();
+    s2.pick('grade', '全部');
+    s2.press('filter-sheet-apply');
+    expect(component['selectedGrades']()).toEqual([]);
   });
 
-  it('浮層的「清除篩選」只在有篩選條件時出現（G20）', () => {
-    const host = renderRows([cls()]);
-    const pop = openFilterPop(host)!;
-    const clearIn = () =>
-      [...pop.querySelectorAll('button')].some((b) => b.textContent?.trim() === '清除篩選');
-    expect(clearIn()).toBe(false);
-
-    component['subjectIdFilter'].set('sub-1');
-    fixture.detectChanges();
-    expect(clearIn()).toBe(true);
-  });
-
-  // 計畫席 11-03 裁定（#2206）：面板裡的清除只清年級與科目；搜尋框與「待登錄」都在面板外，不動
-  it('浮層的「清除篩選」只清年級與科目，搜尋與待登錄留著', () => {
-    const host = renderRows([cls()]);
+  // 計畫席 11-03 裁定（#2206）：sheet 裡的清除只清年級與科目；搜尋框與「待登錄」都在 sheet 外，不動
+  it('sheet 的「清除」只清年級與科目，搜尋與待登錄留著', () => {
+    renderRows([cls()]);
     component['searchText'].set('A班');
     component['todoMap'].set({ cl1: { count: 1, examId: 'e1' } });
     component['todoOnly'].set(true);
     component['selectedGrades'].set(['J1']);
     component['subjectIdFilter'].set('sub-1');
     fixture.detectChanges();
-    const pop = openFilterPop(host)!;
-    [...pop.querySelectorAll('button')].find((b) => b.textContent?.trim() === '清除篩選')!.click();
-    fixture.detectChanges();
+    const sh = sheet();
+    sh.press('filter-sheet-clear');
+    sh.press('filter-sheet-apply');
 
     expect(component['selectedGrades']()).toEqual([]);
     expect(component['subjectIdFilter']()).toBeNull();
@@ -569,22 +587,26 @@ describe('ClassViewComponent', () => {
     expect(component['todoOnly']()).toBe(true);
   });
 
-  it('手機已套用條件 chip：年級一個一顆、科目一顆，點 × 只拿掉那一項', () => {
-    const host = renderRows([cls()]);
-    TestBed.inject(ReferenceDataService).subjects.set([{ id: 'sub-1', name: '數學' }] as any);
-    component['selectedGrades'].set(['J1', 'J2']);
-    component['subjectIdFilter'].set('sub-1');
+  // 計畫席 12-18：待登錄是可按下的切換鈕、不是篩選欄——放工具列的行動格，不吃 <640 的文字鈕樣式（按下要看得出來）
+  it('「待登錄」在工具列行動格裡，按一下是按下狀態，再按放開', () => {
+    const host = renderRows([cls(), cls({ id: 'cl2', name: 'B班' })]);
+    component['todoMap'].set({ cl1: { count: 1, examId: 'e1' } });
     fixture.detectChanges();
-    const chips = () =>
-      [...host.querySelectorAll('app-active-filters button')].map((b) =>
-        b.getAttribute('aria-label'),
-      );
-    expect(chips()).toEqual(['移除篩選：國一', '移除篩選：國二', '移除篩選：數學']);
+    const chip = host.querySelector<HTMLButtonElement>(
+      '[data-testid="filter-bar-action"] [data-part=todo-chip]',
+    )!;
+    expect(chip).not.toBeNull();
+    expect(chip.classList.contains('tbar-control')).toBe(false);
+    expect(chip.getAttribute('aria-pressed')).toBe('false');
 
-    host.querySelector<HTMLButtonElement>('[aria-label="移除篩選：國一"]')!.click();
+    chip.click();
     fixture.detectChanges();
-    expect(component['selectedGrades']()).toEqual(['J2']);
-    expect(chips()).toEqual(['移除篩選：國二', '移除篩選：數學']);
+    expect(chip.getAttribute('aria-pressed')).toBe('true');
+    expect(component['todoOnly']()).toBe(true);
+
+    chip.click();
+    fixture.detectChanges();
+    expect(chip.getAttribute('aria-pressed')).toBe('false');
   });
 
   /** 一班的 fixture；`over` 蓋過預設欄位 */

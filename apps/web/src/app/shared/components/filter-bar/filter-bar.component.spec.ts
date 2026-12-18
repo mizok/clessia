@@ -316,6 +316,67 @@ describe('FilterBarComponent（#3062）', () => {
   });
 
   // #3082 計畫席 12-18：多選欄（出勤分頁的結果／班級、成績總覽班級視角的年級）
+  // #3082 PR-C（計畫席 12-18）：課程頁的老師——同名靠「教什麼科」分辨；清單讀不到時那組寫一行說明
+  describe('選項 hint 與欄位 note', () => {
+    const NAMES = [
+      '王小明',
+      '王小明',
+      '李大華',
+      '陳美玲',
+      '林志強',
+      '張雅婷',
+      '黃俊傑',
+      '吳淑芬',
+      '劉建國',
+    ];
+    const TEACHERS: FilterBarField = {
+      key: 'teacher',
+      label: '老師',
+      kind: 'multi',
+      long: true,
+      options: NAMES.map((label, i) => ({
+        label,
+        value: `t${i}`,
+        hint: i === 1 ? '數學' : i === 0 ? '國文、作文' : undefined,
+      })),
+      value: [],
+    };
+    const open = () => {
+      q('filter-bar-toggle')!.click();
+      fixture.detectChanges();
+    };
+    const options = () =>
+      [...q('filter-sheet-teacher')!.querySelectorAll('button')].map((b) =>
+        b.textContent!.replace(/\s+/g, ''),
+      );
+
+    it('sheet 的選項名字下面寫 hint；搜尋也比對 hint（打「數學」找到教數學的那位王小明）', () => {
+      host.fields.set([TEACHERS]);
+      fixture.detectChanges();
+      open();
+      expect(options().slice(0, 4)).toEqual(['全部', '王小明國文、作文', '王小明數學', '李大華']);
+
+      const search = q('filter-sheet-teacher')!.querySelector(
+        'input[type="search"]',
+      ) as HTMLInputElement;
+      search.value = '數學';
+      search.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(options()).toEqual(['全部', '王小明數學']);
+    });
+
+    it('欄位帶 note：sheet 那組標題下面寫出來；沒帶的組不寫', () => {
+      host.fields.set([{ ...TEACHERS, options: [], note: '沒有讀到老師' }, FIELDS()[1]]);
+      fixture.detectChanges();
+      open();
+      expect(
+        q('filter-sheet-teacher')!.querySelector('[data-part=sheet-note]')!.textContent!.trim(),
+      ).toBe('沒有讀到老師');
+      expect(q('filter-sheet-class')!.querySelector('[data-part=sheet-note]')).toBeNull();
+      expect(options()).toEqual(['全部']);
+    });
+  });
+
   describe('多選欄（kind: multi）', () => {
     const GRADES: FilterBarField = {
       key: 'grade',

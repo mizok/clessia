@@ -13,17 +13,15 @@ import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { CampusContextService } from '@core/campus-context.service';
 
-import { MultiSelectModule } from 'primeng/multiselect';
-import { SelectModule } from 'primeng/select';
 import { InputTextModule } from 'primeng/inputtext';
 import { IconFieldModule } from 'primeng/iconfield';
 import { InputIconModule } from 'primeng/inputicon';
 import { DialogService } from 'primeng/dynamicdialog';
-import { FilterPanelComponent } from '@shared/components/filter-panel/filter-panel.component';
 import {
-  ActiveFiltersComponent,
-  type ActiveFilter,
-} from '@shared/components/active-filters/active-filters.component';
+  FilterBarComponent,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
 
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
@@ -68,13 +66,10 @@ interface CourseGroup {
     TextSwapDirective,
     SkeletonComponent,
     FormsModule,
-    MultiSelectModule,
-    SelectModule,
     InputTextModule,
     IconFieldModule,
     InputIconModule,
-    FilterPanelComponent,
-    ActiveFiltersComponent,
+    FilterBarComponent,
     EmptyStateComponent,
     PageOpenComponent,
     RouterLink,
@@ -110,8 +105,6 @@ export class ClassViewComponent implements OnInit {
   protected readonly selectedGrades = signal<GradeLevel[]>([]);
   protected readonly subjectIdFilter = signal<string | null>(null);
   protected readonly todoOnly = signal(false);
-  /** 篩選面板開著與否（鈕的 aria-expanded）；外點擊關掉由 app-filter-panel 的 openChange 回寫 */
-  protected readonly filtersOpen = signal(false);
 
   protected readonly courseGroups = signal<CourseGroup[]>([]);
   protected readonly loadingGroups = signal(true);
@@ -141,39 +134,26 @@ export class ClassViewComponent implements OnInit {
     () => Object.values(this.todoMap()).filter((todo) => todo.count > 0).length,
   );
 
-  /** A6 篩選鈕上的「篩選：國一 · 數學」；沒條件是「全部」 */
-  protected readonly filterSummary = computed(() => {
-    const grades = this.selectedGrades().map((grade) => GRADE_LEVEL_LABELS[grade]);
-    const subjectId = this.subjectIdFilter();
-    const subject = subjectId
-      ? this.subjectOptions().find((option) => option.value === subjectId)?.label
-      : undefined;
-    const parts = [grades.join('、'), subject].filter(Boolean);
-    return parts.length ? parts.join(' · ') : '全部';
-  });
+  /** 工具列的欄位（#3082，app-filter-bar）：年級維持多選（計畫席 12-18：不悄悄少功能）、科目單選 */
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'grade',
+      label: '年級',
+      kind: 'multi',
+      options: this.gradeOptions,
+      value: this.selectedGrades(),
+    },
+    {
+      key: 'subject',
+      label: '科目',
+      options: [{ label: '全部', value: null }, ...this.subjectOptions()],
+      value: this.subjectIdFilter(),
+    },
+  ]);
 
   protected readonly hasFilters = computed(
     () => this.selectedGrades().length > 0 || !!this.subjectIdFilter(),
   );
-
-  /** 手機的已套用條件 chip（#2206）：年級一個一顆、科目一顆（跟 filterSummary 同一組） */
-  protected readonly activeFilters = computed<ActiveFilter[]>(() => {
-    const list: ActiveFilter[] = this.selectedGrades().map((grade) => ({
-      key: `grade:${grade}`,
-      label: GRADE_LEVEL_LABELS[grade],
-    }));
-    const subjectId = this.subjectIdFilter();
-    if (subjectId) {
-      const label = this.subjectOptions().find((o) => o.value === subjectId)?.label ?? '科目';
-      list.push({ key: 'subject', label });
-    }
-    return list;
-  });
-
-  protected removeFilter(key: string): void {
-    if (key === 'subject') this.subjectIdFilter.set(null);
-    else this.selectedGrades.update((grades) => grades.filter((g) => `grade:${g}` !== key));
-  }
 
   /** A6 的「顯示 N 個班（共 M）」：搜尋、篩選、待登錄任一有開就出現 */
   protected readonly narrowed = computed(
@@ -230,27 +210,20 @@ export class ClassViewComponent implements OnInit {
     this.searchText.set(text);
   }
 
-  protected onGradeFilterChange(values: GradeLevel[] | null): void {
-    this.selectedGrades.set(values ?? []);
-  }
-
-  protected onSubjectFilterChange(value: string | null): void {
-    this.subjectIdFilter.set(value);
+  protected onFilterChange({ key, value }: FilterBarChange): void {
+    if (key === 'grade') this.selectedGrades.set([...(value as GradeLevel[])]);
+    else if (key === 'subject') this.subjectIdFilter.set(value as string | null);
   }
 
   protected toggleTodoOnly(): void {
     this.todoOnly.update((value) => !value);
   }
 
-  /** 「顯示 N 個班」旁的清除篩選：搜尋、條件、待登錄全部還原 */
+  /** 「顯示 N 個班」旁的清除篩選：搜尋、條件、待登錄全部還原。
+   *  sheet 的「清除」只清年級與科目（app-filter-bar 的草稿清除，計畫席 11-03）：搜尋與待登錄在 sheet 外 */
   protected clearFilters(): void {
     this.searchText.set('');
     this.todoOnly.set(false);
-    this.clearPanelFilters();
-  }
-
-  /** 面板裡的清除（桌機浮層、手機抽屜）只清年級與科目（計畫席 11-03 裁定，#2206）：搜尋與待登錄在面板外 */
-  protected clearPanelFilters(): void {
     this.selectedGrades.set([]);
     this.subjectIdFilter.set(null);
   }

@@ -1,8 +1,6 @@
 import { AuthService } from '@core/auth.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { By } from '@angular/platform-browser';
-import { Popover } from 'primeng/popover';
 import { provideRouter, Router } from '@angular/router';
 import { signal } from '@angular/core';
 import { NEVER, type Observable, Subject, of, throwError } from 'rxjs';
@@ -20,6 +18,13 @@ import { ReferenceDataService } from '@core/reference-data.service';
 import { SessionsService, type Session } from '@core/sessions.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { BrowserStateService } from '@core/browser-state.service';
+
+/** app-filter-bar（#3082）：手機 sheet 掛在 body，用 testid 找；U+2060 是多選沒勾時的零寬 placeholder */
+const fbq = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const fbText = (n: Element | null) => (n?.textContent ?? '').replace(/[\s\u2060]+/g, '');
+const sheetButtons = (key: string) => [
+  ...fbq(`filter-sheet-${key}`)!.querySelectorAll<HTMLButtonElement>('button'),
+];
 
 describe('CoursesPage', () => {
   let fixture: ComponentFixture<CoursesPage>;
@@ -725,28 +730,40 @@ describe('CoursesPage', () => {
       expect(btn.getAttribute('aria-label')).toBe('操作紀錄');
     });
 
-    it('點浮層外面關掉後，「篩選」鈕的 aria-expanded 回到 false（onHide 回寫）', () => {
-      setup();
-      const btn = el().querySelector('button[aria-haspopup="dialog"]') as HTMLButtonElement;
-      expect(btn.getAttribute('aria-expanded')).toBe('false');
-      btn.click();
-      fixture.detectChanges();
-      expect(btn.getAttribute('aria-expanded')).toBe('true');
-
-      // 外點擊由 Popover 自己關：直接呼叫它的 hide()，會發 onHide
-      fixture.debugElement.query(By.directive(Popover)).injector.get(Popover).hide();
-      fixture.detectChanges();
-      expect(btn.getAttribute('aria-expanded')).toBe('false');
+    // 計畫席 12-18：讀不到就那欄只留「全部」，sheet 那組寫「沒有讀到…」，不另做停用狀態
+    it('科目、老師清單讀不到：sheet 那兩組只有「全部」，下面寫「沒有讀到科目／老師」', () => {
+      refDataMock.subjects.set([{ id: 's-zh', name: '國文' }]);
+      refDataMock.subjectsFailed.set(true);
+      refDataMock.teachersFailed.set(true);
+      try {
+        setup();
+        fbq('filter-bar-toggle')!.click();
+        fixture.detectChanges();
+        expect(sheetButtons('subject').map(fbText)).toEqual(['全部']);
+        expect(sheetButtons('teacher').map(fbText)).toEqual(['全部']);
+        const note = (key: string) =>
+          fbText(fbq(`filter-sheet-${key}`)!.querySelector('[data-part=sheet-note]'));
+        expect(note('subject')).toBe('沒有讀到科目');
+        expect(note('teacher')).toBe('沒有讀到老師');
+        expect(fbq('filter-sheet-status')!.querySelector('[data-part=sheet-note]')).toBeNull();
+      } finally {
+        refDataMock.subjects.set([]);
+        refDataMock.subjectsFailed.set(false);
+        refDataMock.teachersFailed.set(false);
+      }
     });
 
-    it('B2 篩選鈕：沒條件「篩選」；有條件「篩選 · N」', () => {
+    it('B2 手機「篩選 N」：沒條件不帶數字、有條件寫幾項；桌機鈕寫值', () => {
+      refDataMock.subjects.set([{ id: 's-zh', name: '國文' }]);
       setup();
-      const btn = () => norm(el().querySelector('button[aria-haspopup="dialog"]'));
-      expect(btn()).toBe('篩選');
+      expect(fbq('filter-bar-count')).toBeNull();
+      expect(fbText(fbq('filter-bar-subject'))).toBe('科目全部');
 
       component['selectedSubjectId'].set('s-zh');
       fixture.detectChanges();
-      expect(btn()).toBe('篩選 · 1');
+      expect(fbText(fbq('filter-bar-count'))).toBe('1');
+      expect(fbText(fbq('filter-bar-subject'))).toBe('科目國文');
+      refDataMock.subjects.set([]);
     });
 
     it('C1 需介入以「班」計、依原因各寫一句：4 個班裡有 2 個需介入（沒時段、未指派老師）', () => {
@@ -960,12 +977,14 @@ describe('CoursesPage', () => {
         (b) => b.textContent?.includes(name),
       ) as HTMLButtonElement;
 
-    it('搜尋框 placeholder 照稿；「篩選」在右群組（page-actions 裡），操作紀錄是時鐘', () => {
+    it('搜尋框 placeholder 照稿；操作紀錄（時鐘）、批次處理在工具列行動格，「篩選」不在裡面', () => {
       setup();
       const input = el().querySelector('input[aria-label="搜尋課程"]') as HTMLInputElement;
       expect(input.placeholder).toBe('找課程或班級名稱');
-      expect(el().querySelector('app-page-actions button[aria-haspopup="dialog"]')).not.toBeNull();
-      expect(el().querySelector('button[title="操作紀錄"] .pi-clock')).not.toBeNull();
+      const actions = el().querySelector('[data-testid="filter-bar-action"] app-page-actions')!;
+      expect(actions.querySelector('[data-part=batch-toggle]')).not.toBeNull();
+      expect(actions.querySelector('button[title="操作紀錄"] .pi-clock')).not.toBeNull();
+      expect(actions.querySelector('button[aria-haspopup="dialog"]')).toBeNull();
     });
 
     // #3050：hover 底線只畫在課名上，chevron 不畫
@@ -1276,49 +1295,68 @@ describe('CoursesPage', () => {
       ).toBe('週三 17:00–18:30 · 劉語涵、週五 18:00–19:00 · 還沒排老師');
     });
 
-    // #2206：桌機浮層／手機抽屜由 app-filter-panel 自己依寬度切，頁面只叫它 toggle
-    it('「篩選」鈕交給 app-filter-panel 開合', () => {
-      setup();
-      const toggle = vi.fn();
-      vi.spyOn(
-        component as unknown as { filterPanelRef: () => unknown },
-        'filterPanelRef',
-      ).mockReturnValue({ toggle });
-      (component as unknown as { onFilterBtnClick: (e: Event) => void }).onFilterBtnClick(
-        new Event('click'),
-      );
-      expect(toggle).toHaveBeenCalledTimes(1);
+    // 計畫席 12-18：同名老師靠「教什麼科」分辨——選項名字下面一行灰字，桌機面板與 sheet 都畫
+    it('老師多選：sheet 裡名字下面寫他教的科目；按了套用，照選的老師查、chip 寫名字', () => {
+      refDataMock.teachers.set([
+        {
+          id: 't1',
+          displayName: '王小明',
+          campusIds: ['campus-1'],
+          subjectNames: ['國文', '作文'],
+        },
+        { id: 't2', displayName: '王小明', campusIds: ['campus-1'], subjectNames: ['數學'] },
+      ]);
+      try {
+        setup();
+        fbq('filter-bar-toggle')!.click();
+        fixture.detectChanges();
+        expect(sheetButtons('teacher').map(fbText)).toEqual([
+          '全部',
+          '王小明國文、作文',
+          '王小明數學',
+        ]);
+        sheetButtons('teacher')[2].click();
+        fixture.detectChanges();
+        fbq('filter-sheet-apply')!.click();
+        fixture.detectChanges();
+        expect(component['selectedTeacherIds']()).toEqual(['t2']);
+        expect(fbText(fbq('filter-chip-teacher'))).toBe('老師：王小明');
+      } finally {
+        refDataMock.teachers.set([]);
+      }
     });
 
-    it('手機已套用條件 chip：科目、狀態、日期區間各一顆，點 × 只拿掉那一項', () => {
+    it('手機條件 chip：科目、狀態、歷史班級各一顆；勾了含歷史班級才出結束日起訖', () => {
       setup();
       const c = component as unknown as Record<string, any>;
       refDataMock.subjects.set([{ id: 's-zh', name: '國文' }]);
+      expect(el().querySelector('[data-part=historical-range]')).toBeNull();
       c['onSubjectChange']('s-zh');
       c['onStatusFilterChange'](false);
-      c['historicalDateFrom'].set(new Date(2026, 0, 5));
+      c['onToggleHistorical'](true);
       fixture.detectChanges();
-      const chips = () =>
-        [...el().querySelectorAll('app-active-filters button')].map((b) =>
-          b.getAttribute('aria-label'),
-        );
-      expect(chips()).toEqual(['移除篩選：國文', '移除篩選：停用', '移除篩選：2026-01-05～']);
-
-      el().querySelector<HTMLButtonElement>('[aria-label="移除篩選：停用"]')!.click();
-      fixture.detectChanges();
-      expect(c['statusFilter']()).toBeNull();
-      expect(c['selectedSubjectId']()).toBe('s-zh');
-      expect(chips()).toEqual(['移除篩選：國文', '移除篩選：2026-01-05～']);
+      const chip = (key: string) => fbText(fbq(`filter-chip-${key}`));
+      expect(chip('subject')).toBe('科目：國文');
+      expect(chip('teacher')).toBe('老師：全部');
+      expect(chip('status')).toBe('狀態：停用');
+      expect(chip('historical')).toBe('歷史班級：含歷史班級');
+      expect(fbText(fbq('filter-bar-count'))).toBe('3');
+      expect(el().querySelectorAll('[data-part=historical-range] p-datepicker')).toHaveLength(2);
       refDataMock.subjects.set([]);
     });
 
-    // 計畫席 11-03 裁定（#2206）：面板裡的清除只清條件，搜尋框在面板外不動；工具列的「清除篩選」照舊全清
-    it('面板的清除只清條件、留著搜尋；工具列的清除篩選連搜尋一起清', () => {
+    // 計畫席 11-03 裁定（#2206）：sheet 裡的清除只清條件，搜尋框在 sheet 外不動；空狀態的「清除篩選」照舊全清
+    it('sheet 的清除只清條件、留著搜尋；空狀態的清除篩選連搜尋一起清', () => {
       setup();
       const c = component as unknown as Record<string, any>;
       c['searchQuery'].set('國文');
       c['onStatusFilterChange'](false);
-      c['clearPanelFilters']();
+      fixture.detectChanges();
+      fbq('filter-bar-toggle')!.click();
+      fixture.detectChanges();
+      fbq('filter-sheet-clear')!.click();
+      fbq('filter-sheet-apply')!.click();
+      fixture.detectChanges();
       expect(c['statusFilter']()).toBeNull();
       expect(c['searchQuery']()).toBe('國文');
 

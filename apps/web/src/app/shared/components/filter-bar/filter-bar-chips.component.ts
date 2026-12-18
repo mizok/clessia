@@ -1,11 +1,10 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 
-import type { ActiveFilter } from '../active-filters/active-filters.component';
+import type { ActiveFilter } from './filter-bar.component';
 
 /**
  * 總數行後面的生效篩選（#3062 第 4 條）：寫全名，✕ 一鍵清掉。方角。
  * 只在桌機：手機的已套用顯示是 app-filter-bar 自己的條件 chip 列（#3081 擁有者 12-17）。
- * 跟 `app-active-filters`（只在手機、圓膠囊，#2206）不同支：那支還在其他頁用，這張不動它。
  */
 @Component({
   selector: 'app-filter-bar-chips',
