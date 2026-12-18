@@ -225,6 +225,9 @@ describe('StaffPage', () => {
       expect(lastQuery()).toEqual(expect.objectContaining({ campusIds: ['campus-2'] }));
       // 選了一間：同課程頁的「只顯示 X 的… · 切換分校」（#3108 計畫席 12-18），各校人數那行不出
       expect(el().querySelector('[data-testid="campus-line"]')).toBeNull();
+      // 頂欄講的是一間，副行不能還寫各校（模板有擋，computed 本身也要是 null，審核席 P4／S4／A4）
+      expect((component as unknown as { campusLine: () => string | null }).campusLine()).toBeNull();
+      expect(el().textContent).not.toContain('全部分校 ·');
       const scope = el().querySelector('[data-testid="campus-scope-line"]')!;
       expect(scope.textContent!.replace(/\s+/g, ' ').trim()).toBe(
         '只顯示 景美分校 的人員 · 切換分校',

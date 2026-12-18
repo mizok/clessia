@@ -1079,6 +1079,13 @@ describe('ApplicationsPage：分校跟頂欄走', () => {
     expect(ctx.service.list.mock.lastCall![0]).not.toHaveProperty('includeUnassigned');
     // 選了一間：同課程頁的「只顯示 X 的… · 切換分校」（#3108 計畫席 12-18），各校人數那行不出
     expect(ctx.el.querySelector('[data-testid="campus-line"]')).toBeNull();
+    // 頂欄講的是一間，副行不能還寫各校（模板有擋，computed 本身也要是 null，審核席 P4／S4／A4）
+    expect(
+      (
+        ctx.fixture.componentInstance as unknown as { campusLine: () => string | null }
+      ).campusLine(),
+    ).toBeNull();
+    expect(ctx.el.textContent).not.toContain('全部分校 ·');
     const scope = ctx.el.querySelector('[data-testid="campus-scope-line"]')!;
     expect(scope.textContent!.replace(/\s+/g, ' ').trim()).toBe('只顯示 大安校 的申請 · 切換分校');
     expect(scope.querySelector('button')!.getAttribute('popovertarget')).toBe('shell-campus');

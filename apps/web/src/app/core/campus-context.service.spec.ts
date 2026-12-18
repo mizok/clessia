@@ -1,6 +1,6 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { CampusContextService } from './campus-context.service';
+import { CampusContextService, campusScopeText } from './campus-context.service';
 import { ReferenceDataService } from './reference-data.service';
 
 @Component({ selector: 'daily-page', template: '' })
@@ -130,5 +130,31 @@ describe('CampusContextService（#1138 H2）', () => {
     expect(ctx.inUse()).toBe(true);
     f.destroy();
     expect(ctx.inUse()).toBe(false);
+  });
+});
+
+// #3108：人的頁面在頂欄「全部分校」時的色面副行（原本在 campus-chips，搬過來時補 spec）
+describe('campusScopeText', () => {
+  const campuses = [
+    { id: 'c1', name: '文山旗艦校' },
+    { id: 'c2', name: '景美分校' },
+  ];
+  const w = { noun: '人員', unassignedSentence: (n: number) => `${n} 位還沒指派分校` };
+
+  it('各校人數；後端 byCampus 只放有人的分校，沒人的寫 0（審核席 K3）', () => {
+    expect(campusScopeText(campuses, { total: 9, unassigned: 0, byCampus: { c1: 9 } }, w)).toBe(
+      '全部分校 · 文山旗艦校 9、景美分校 0。',
+    );
+  });
+
+  it('有沒分校的人接一句；受限（unassigned null）寫「只顯示 X、Y 的…」；沒人數或沒分校不寫', () => {
+    expect(
+      campusScopeText(campuses, { total: 11, unassigned: 2, byCampus: { c1: 6, c2: 3 } }, w),
+    ).toBe('全部分校 · 文山旗艦校 6、景美分校 3，2 位還沒指派分校。');
+    expect(campusScopeText(campuses, { total: 9, unassigned: null, byCampus: { c1: 9 } }, w)).toBe(
+      '只顯示 文山旗艦校、景美分校 的人員',
+    );
+    expect(campusScopeText(campuses, null, w)).toBeNull();
+    expect(campusScopeText([], { total: 0, unassigned: 0, byCampus: {} }, w)).toBeNull();
   });
 });
