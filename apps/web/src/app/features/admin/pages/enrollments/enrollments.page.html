@@ -25,7 +25,7 @@
   工具列（#3062，共用 app-filter-bar）：期間｜學生、開課班、事件、狀態｜直接報名，同一條灰帶。
   手機：學生＋「篩選 N」＋直接報名；其餘在底部 sheet。分校不放 —— 它跟頂欄走（#1138）。
 -->
-<div class="bg-zinc-100">
+<div class="wide:bg-zinc-100">
   <app-filter-bar
     class="page-wrap py-3"
     ariaLabel="篩選報名紀錄"
@@ -44,11 +44,12 @@
       />
     </div>
     @if (canEnroll) {
-      <!-- A6 tbar__act「直接報名」（#1314 EN2） -->
+      <!-- A6 tbar__act「直接報名」（#1314 EN2）。<640 藏起來：手機走頁面底部欄（下面的 app-page-actions），
+           641 以上是這顆（底部欄在 641 以上不出現，所以不能等到 wide 才顯示） -->
       <button
         filterBarAction
         type="button"
-        class="tbar-control inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-solid border-accent-vivid bg-accent-vivid px-3.5 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2"
+        class="tbar-control inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-solid border-accent-vivid bg-accent-vivid px-3.5 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 max-[640.02px]:hidden"
         data-testid="direct-enroll"
         (click)="directEnroll.open()"
       >
@@ -57,6 +58,15 @@
     }
   </app-filter-bar>
 </div>
+@if (canEnroll) {
+  <!-- 手機（<640）「直接報名」走頁面底部欄（#3083 淺橘貼底欄）；桌機那顆留在工具列（filterBarAction，
+       filter-bar 在 <640 不渲染它），所以 primaryOnDesktop=false，同一屏不會有兩顆（#3081 擁有者 12-17） -->
+  <app-page-actions
+    [primary]="directEnrollAction"
+    [primaryOnDesktop]="false"
+    (primaryClick)="directEnroll.open()"
+  />
+}
 <app-direct-enroll-dialog
   #directEnroll
   [classes]="enrollClassOptions()"
@@ -121,9 +131,9 @@
         }
       }
       @if (hasFilter()) {
-        <!-- 生效中的篩選 chip（#3062）＋清除。手機自成一列（觸控目標 44 高，跟在字後面會把行撐開）；桌機跟在總數後面 -->
+        <!-- 生效中的篩選 chip（#3062）＋清除，桌機跟在總數後面。手機不畫：條件 chip 列在工具列下、清除在 sheet（#3081） -->
         <span
-          class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 wide:mt-0 wide:ml-2 wide:inline-flex wide:align-middle"
+          class="hidden flex-wrap items-center gap-x-3 gap-y-2 wide:ml-2 wide:inline-flex wide:align-middle"
         >
           <app-filter-bar-chips [filters]="filterChips()" (removed)="onChipRemoved($event)" />
           <button

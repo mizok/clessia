@@ -26,7 +26,10 @@ export interface FilterBarField {
   readonly kind?: 'select' | 'switch';
   /** 班名這種長值（#3062 第 3 條）：觸發鈕 180–260、面板 ≥320 且可搜尋；手機 sheet 一個一列直排 */
   readonly long?: boolean;
-  /** 一直有值的（期間）：不算進「篩選 N」、不出 chip、「清除」不動它 */
+  /**
+   * 一直有值的（期間）：不算進「篩選 N」、不出總數行的 chip、「清除」不動它。
+   * 手機的條件 chip 列照樣出它（#3081）；給了 `resetValue` 時，值離開它 chip 才變黑框
+   */
   readonly always?: boolean;
   /**
    * 手機 sheet 用：選項多又長短不一（報名進出的 14 個期間）時排成等寬三欄，
@@ -61,23 +64,29 @@ export function filterBarChips(fields: readonly FilterBarField[]): ActiveFilter[
   }));
 }
 
+/** 手機條件 chip 是黑框（值跟預設不同）：一般欄＝有在篩；一直有值的欄要頁面給了預設值才比 */
+const chipOn = (f: FilterBarField): boolean =>
+  f.always ? f.resetValue !== undefined && f.value !== f.resetValue : isActive(f);
+
 /**
- * 列表頁的篩選工具列（#3062，擁有者 12-16 裁定）：一條灰帶，搜尋框、「標籤＋值」下拉鈕、開關鈕、主鈕同高。
+ * 列表頁的篩選工具列（#3062，擁有者 12-16 裁定）：搜尋框、「標籤＋值」下拉鈕、開關鈕、主鈕同高。
  *
- * - 桌機：每個欄位一顆 outline 鈕（p-select 換殼，鍵盤、搜尋都是它的）；有值時框變深、值變橘
- * - 手機（≤860）：搜尋＋主鈕常駐，其餘收進「篩選 N」鈕，按了從底部滑上方角 sheet；
- *   sheet 裡每個欄位是一排可點的選項，「套用」才生效、「清除」把草稿清回全部
+ * - 桌機：一條灰帶，每個欄位一顆 outline 鈕（p-select 換殼，鍵盤、搜尋都是它的）；有值時框變深、值變橘
+ * - 手機（≤860，#3081 擁有者 12-17 定案 P1）：沒有灰帶。搜尋一行 44、只有下緣線，右端文字鈕「篩選 N」；
+ *   下面一排可橫捲的「標籤：值 ▾」條件 chip，每個欄位一顆（期間這種一直有值的也出），點它開 sheet 並捲到那一欄。
+ *   這排就是手機的「已套用」顯示；全部預設值又沒有一直有值的欄時整排不畫。
+ *   sheet 從底部滑上、方角，每個欄位是一排可點的選項，「套用」才生效、「清除」把草稿清回全部
  *
  * 只管殼：值由頁面持有，改了發 `changed`，頁面照舊呼叫自己的 onXxxChange（查詢參數、網址同步不動）。
  * 搜尋框與主鈕用內容投影：`[filterBarSearch]`、`[filterBarAction]`；其他控制項（自訂日期）用 `[filterBarExtra]`。
- * 生效中的 chip 不在這裡畫（它跟著頁面自己的總數行），用 `filterBarChips()`＋`app-filter-bar-chips`。
+ * 桌機生效中的 chip 不在這裡畫（它跟著頁面自己的總數行），用 `filterBarChips()`＋`app-filter-bar-chips`。
  */
 @Component({
   selector: 'app-filter-bar',
   imports: [NgTemplateOutlet, FormsModule, SelectModule, DialogModule],
   templateUrl: './filter-bar.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'filter-bar block bg-zinc-100' },
+  host: { class: 'filter-bar block wide:bg-zinc-100' },
 })
 export class FilterBarComponent {
   readonly fields = input.required<readonly FilterBarField[]>();
@@ -88,6 +97,10 @@ export class FilterBarComponent {
   protected readonly leadFields = computed(() => this.fields().filter((f) => f.lead));
   protected readonly mainFields = computed(() => this.fields().filter((f) => !f.lead));
   protected readonly activeCount = computed(() => this.fields().filter(isActive).length);
+  /** 手機條件 chip 列：有在篩、或有一直有值的欄才畫（家長頁只有狀態且是預設值＝不畫） */
+  protected readonly showChips = computed(() =>
+    this.fields().some((f) => f.always || isActive(f)),
+  );
 
   protected readonly sheetOpen = signal(false);
   /** sheet 的草稿：開的時候抄一份目前的值，「套用」才發出去 */
@@ -96,6 +109,7 @@ export class FilterBarComponent {
   protected readonly SHEET_SEARCH_MIN = SHEET_SEARCH_MIN;
 
   protected isActive = isActive;
+  protected chipOn = chipOn;
   protected isReset(f: FilterBarField): boolean {
     return f.value === resetOf(f);
   }
@@ -107,10 +121,29 @@ export class FilterBarComponent {
     if (value !== f.value) this.changed.emit({ key: f.key, value });
   }
 
-  protected openSheet(): void {
+  /** 點條件 chip 開的：sheet 滑上來之後要捲到、聚焦哪一欄 */
+  private focusKey: string | null = null;
+
+  protected openSheet(key?: string): void {
     this.draft.set(Object.fromEntries(this.fields().map((f) => [f.key, f.value])));
     this.sheetQuery.set({});
+    this.focusKey = key ?? null;
     this.sheetOpen.set(true);
+  }
+
+  /**
+   * sheet 的 onShow（動畫跑完）：焦點放進 sheet —— 點 chip 開的捲到那一欄、聚焦它選中的選項，
+   * 按「篩選」開的放在第一欄。p-dialog 自己的 focusOnShow 關掉：它在 onShow 之後才 setTimeout 聚焦第一顆，
+   * 會把捲到的那一欄捲回頂端
+   */
+  protected onSheetShown(): void {
+    const key = this.focusKey ?? this.fields()[0]?.key;
+    const group = document.querySelector(`[data-testid="filter-sheet-${key}"]`);
+    group?.scrollIntoView?.({ block: 'start' });
+    (
+      group?.querySelector<HTMLElement>('[aria-pressed="true"]') ??
+      group?.querySelector<HTMLElement>('button')
+    )?.focus({ preventScroll: true });
   }
 
   protected pick(f: FilterBarField, value: unknown): void {

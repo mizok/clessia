@@ -56,7 +56,9 @@ const FIELDS = (): FilterBarField[] => [
     ariaLabel="篩選測試"
     [fields]="fields()"
     (changed)="changes.push($event)"
-  />`,
+  >
+    <button filterBarAction type="button" data-testid="page-action">匯出</button>
+  </app-filter-bar>`,
 })
 class HostComponent {
   readonly fields = signal(FIELDS());
@@ -108,6 +110,81 @@ describe('FilterBarComponent（#3062）', () => {
     setValue('event', 'left');
     setValue('unsigned', true);
     expect(q('filter-bar-count')!.textContent!.trim()).toBe('2');
+  });
+
+  describe('手機條件 chip 列（#3081）', () => {
+    const chip = (key: string) => q(`filter-chip-${key}`)!;
+    const chipText = (key: string) => chip(key).textContent!.replace(/\s+/g, ' ').trim();
+
+    it('每個欄位一顆「標籤：值」，一直有值的期間也出；沒在篩的寫「全部」', () => {
+      expect(chipText('month')).toBe('期間：近 30 天');
+      expect(chipText('class')).toBe('開課班：全部');
+      expect(chipText('event')).toBe('事件：全部');
+      expect(chipText('unsigned')).toBe('簽收：全部');
+      expect(chip('event').hasAttribute('data-on')).toBe(false);
+    });
+
+    it('值跟預設不同就標成生效（黑框）；期間沒給預設值時不算', () => {
+      setValue('event', 'left');
+      setValue('unsigned', true);
+      setValue('month', '');
+      expect(chipText('event')).toBe('事件：退班');
+      expect(chip('event').hasAttribute('data-on')).toBe(true);
+      expect(chipText('unsigned')).toBe('簽收：只看未簽收');
+      expect(chip('unsigned').hasAttribute('data-on')).toBe(true);
+      expect(chip('month').hasAttribute('data-on')).toBe(false);
+    });
+
+    it('期間給了預設值：離開它才標成生效', () => {
+      host.fields.update((fs) =>
+        fs.map((f) => (f.key === 'month' ? { ...f, resetValue: 'last30' } : f)),
+      );
+      fixture.detectChanges();
+      expect(chip('month').hasAttribute('data-on')).toBe(false);
+      setValue('month', '');
+      expect(chipText('month')).toBe('期間：不限期間');
+      expect(chip('month').hasAttribute('data-on')).toBe(true);
+    });
+
+    it('全部預設值又沒有一直有值的欄：整排不畫；有一欄在篩就畫回來', () => {
+      host.fields.update((fs) => fs.filter((f) => f.key !== 'month'));
+      fixture.detectChanges();
+      expect(q('filter-bar-conditions')).toBeNull();
+      setValue('event', 'joined');
+      expect(q('filter-bar-conditions')).not.toBeNull();
+    });
+
+    // 計畫席 12-17：<640 頁面行動不進搜尋列、也不能消失 —— 排在條件 chip 列後面（DOM 順序＝手機的顯示順序，
+    // 641 以上靠 CSS order 回到搜尋列尾）
+    it('頁面行動（例：匯出）排在條件 chip 列後面；chip 列不畫時它照樣在', () => {
+      const action = q('page-action')!;
+      expect(action.textContent!.trim()).toBe('匯出');
+      expect(
+        q('filter-bar-conditions')!.compareDocumentPosition(action) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        q('filter-bar-toggle')!.compareDocumentPosition(q('filter-bar-conditions')!) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      host.fields.update((fs) => fs.filter((f) => f.key !== 'month'));
+      fixture.detectChanges();
+      expect(q('filter-bar-conditions')).toBeNull();
+      expect(q('page-action')).not.toBeNull();
+    });
+
+    it('點 chip 開 sheet，滑上來後焦點落在那一欄選中的選項', () => {
+      setValue('event', 'left');
+      chip('event').click();
+      fixture.detectChanges();
+      expect(q('filter-sheet-event')).not.toBeNull();
+      const bar = fixture.debugElement.query(By.directive(FilterBarComponent))
+        .componentInstance as unknown as { onSheetShown: () => void };
+      bar.onSheetShown(); // p-dialog 的 onShow
+      expect(document.activeElement).toBe(sheetOption('event', '退班'));
+      // p-dialog 的 [focusOnShow]="false" 這裡守不到：jsdom 沒有版面，PrimeNG 判定沒有可聚焦元素、
+      // 本來就不會搶焦點 —— 那條只在真瀏覽器驗（390 實測點「事件」chip，sheet 捲到事件欄、焦點在選中項）
+    });
   });
 
   describe('手機 sheet', () => {

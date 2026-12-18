@@ -336,6 +336,20 @@
       --tbar-control: 38px;
     }
   }
+  /* 手機（#3081 P1，擁有者 12-17）：沒有灰帶，搜尋框不畫框（下緣線在 .filter-bar__search），
+     放大鏡由 filter-bar 自己畫，投影進來的 p-iconfield 圖示收掉免得兩顆（那條在檔尾 layer 外，見那裡） */
+  @media (max-width: 860px) {
+    .filter-bar__search .clessia-filter-search {
+      min-width: 0;
+      max-width: none;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+    }
+    .filter-bar__search .p-iconfield .p-inputtext {
+      padding-inline-start: 0;
+    }
+  }
   .filter-bar__select.p-select {
     align-items: center;
     border-color: var(--zinc-300);
@@ -575,6 +589,20 @@
     .p-popover.filter-popover::after {
       display: none;
     }
+  }
+  /* 單日 chip 的日曆（app-day-chip，#3081）：浮層就是日曆的框，日曆自己不再畫一層框（不框中框）；
+     圓角小（12-12 裁定 ≤8）、不要箭頭 */
+  .p-popover.day-chip__calendar {
+    border-radius: var(--radius-md);
+    --p-popover-content-padding: 0;
+  }
+  .p-popover.day-chip__calendar::before,
+  .p-popover.day-chip__calendar::after {
+    display: none;
+  }
+  .day-chip__calendar .p-datepicker-panel {
+    border: 0;
+    border-radius: 0;
   }
   /* 角色選擇彈窗（`/select-role`）。它沒有 header、內容自己就是一張卡片，
      所以要比一般 dialog 更寬鬆的內距。特異性刻意比上面的 `.p-dialog` 高一級，
@@ -1973,5 +2001,29 @@
   .session-flash {
     animation: none;
     box-shadow: 0 0 0 3px var(--accent-400);
+  }
+}
+/* app-filter-bar 的頁面行動（filterBarAction）在 <640 排到條件 chip 列後面，外觀跟「篩選」同一顆：
+   無框無底、橘字 600（#3081 擁有者 12-17）。投影進來的鈕是頁面的 Tailwind class（框、白底、hover 底），
+   所以寫在 layer 外面才蓋得掉；斷點跟 app-page-actions 底部欄同一條線（min-[640.02px]） */
+@media (width < 640.02px) {
+  .filter-bar__action :is(.tbar-control, .tbar-control-square) {
+    width: auto;
+    /* 跟 chip 列的間距掛在鈕上不掛在外框：頁面在 <640 藏掉投影的鈕時（報名進出），外框還在、不能多佔 12px */
+    margin-inline-start: var(--space-3);
+    gap: calc(var(--space-1) * 1.5);
+    padding-inline: 0;
+    border: 0;
+    background: transparent;
+    color: var(--accent-700);
+    font-size: var(--text-md);
+    font-weight: 600;
+  }
+}
+/* 手機篩選列：投影進來的 p-iconfield 放大鏡收掉（filter-bar 自己畫了一顆，#3081）。p-inputicon 身上帶 .pi，
+   PrimeIcons 的 .pi { display: inline-block } 不在 layer 裡，寫在 layer 內的 display:none 蓋不掉 */
+@media (max-width: 860px) {
+  .filter-bar__search .p-inputicon {
+    display: none;
   }
 }
