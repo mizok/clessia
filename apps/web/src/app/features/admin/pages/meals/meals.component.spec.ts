@@ -1787,6 +1787,37 @@ describe('MealsComponent', () => {
           expect(campusSelect).not.toHaveBeenCalled();
         });
 
+        it.each([
+          ['不是 YYYY-MM-DD', '2026-1-5', '2026-10-01'],
+          ['字串', 'abc', '2026-10-01'],
+          ['起日晚於迄日', '2026-10-10', '2026-10-01'],
+        ])('網址日期%s（%s～%s）：退回預設區間（這個月）', async (_why, dateFrom, dateTo) => {
+          const f = await enterWith({ mode: 'range', dateFrom, dateTo });
+          const c = f.componentInstance as unknown as Record<string, () => unknown>;
+          expect(c['periodPick']()).toBe('month');
+          expect(meals.range.mock.calls.at(-1)![0]).toMatchObject({
+            dateFrom: '2026-10-01',
+            dateTo: '2026-10-14',
+          });
+        });
+
+        it('學生資料回來前已改選別人：回應到了不蓋回去，也不換分校', async () => {
+          const late = new Subject<{ data: unknown }>();
+          students.get.mockReturnValue(late);
+          const f = await enterWith({
+            mode: 'range',
+            studentId: 'stu-7',
+            dateFrom: '2026-08-01',
+            dateTo: '2027-01-31',
+          });
+          const c = f.componentInstance as unknown as Record<string, (v?: unknown) => unknown>;
+          c['onStudentChange']({ id: 'stu-9', name: '林子晴' });
+          late.next({ data: { id: 'stu-7', name: '陳宥安', campusNames: ['景美分校'] } });
+          late.complete();
+          expect((c['selectedStudent']() as { id: string; name: string }).name).toBe('林子晴');
+          expect(campusSelect).not.toHaveBeenCalled();
+        });
+
         it('日期壞掉：退回預設（這個月）；沒帶 mode=range：照常開每日名單', async () => {
           let f = await enterWith({ mode: 'range', dateFrom: 'x', dateTo: '2026-10-01' });
           let c = f.componentInstance as unknown as Record<string, () => unknown>;
