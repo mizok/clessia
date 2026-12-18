@@ -3,7 +3,7 @@ title: 學生資料
 summary: 查詢、新增與編輯學生基本資料。學生資料有兩種來源： - 公開報名：家長透過報名頁填寫，繳費完成後自動建立 - 管理員手動新增：管理員直接在後台建立，適用於內部人員子女入學、現場報名等情境
 category: spec
 status: active
-updated: 2026-12-10
+updated: 2026-12-18
 tags: [specs, admin, student-affairs, students]
 ---
 
@@ -86,6 +86,9 @@ tags: [specs, admin, student-affairs, students]
     - 「日期區間」鈕：預設＝到班格那段；點開是區間選擇器＋兩個快選「全部（＝預設那段，資料涵蓋的整段）／近 30 天」（沒有學期概念，不設「這學期」）
     - 篩選與區間套在清單與月摘要上，沒符合的月份不出現，底下寫「區間內 N 堂，符合篩選 M 堂」（沒篩選只寫「區間內 N 堂」）；**不記住**，換校或離開就回預設
   - API：`GET /students/:id/attendance-days` 的 `campuses`（按校分組；日到班給 `days`＋`summary`、隨堂給逐堂 `sessions`）。頂層 `days`／`summary`／`today`／`nextSession` 照留，色面、情境句、紀錄時間軸與老師端學生卡讀它
+- **帳單章**的餐費行（#3102，擁有者 12-18）：「餐費　這學期 `{N}` 份 · NT$ `{X}`　看明細 →」，數字取餐費區間 API 的 `meta`
+  （這位學生、固定校曆的這學期：上學期 8/1–1/31、下學期 2/1–7/31，同成績總覽）。「看明細」連到餐費區間查詢
+  `/admin/meals?mode=range&studentId=…&dateFrom=…&dateTo=…`（預帶這位學生＋這學期）。這學期一筆都沒有、或讀不到就不畫這行
 - 成績統計摘要（待實作）
 - **學生帳號**摺疊列（學生帳號 v1，只給 `manage_students`；規則見 `rules/student-account-rules.md`）
   - 摘要：「還沒有」／「可以登入」／「已停用」（帳號停用）／「學生已停用，登不進來」（帳號沒停、學生本身停用）

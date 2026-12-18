@@ -2,9 +2,20 @@ import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { Observable, Subject, catchError, filter, firstValueFrom, map, of, switchMap } from 'rxjs';
+import {
+  Observable,
+  Subject,
+  catchError,
+  combineLatest,
+  filter,
+  firstValueFrom,
+  map,
+  of,
+  switchMap,
+  take,
+} from 'rxjs';
 import { addDays, addMonths, endOfMonth, format, parseISO, subDays } from 'date-fns';
 
 import { ButtonModule } from 'primeng/button';
@@ -58,6 +69,7 @@ import {
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 import { StudentsService } from '@core/students.service';
 import { DatePickerModule } from 'primeng/datepicker';
+import { currentSemester } from '../grades/overview/student-view/semester.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 
 /** 區間模式的每頁筆數。後端 pageSize 上限 100 */
@@ -209,6 +221,11 @@ export class MealsComponent {
    * 空狀態要講的是「剛才查了什麼」，所以記的是 `load()` 當下送出去的那一組，
    * 不是 `dateFrom`／`dateTo` 即時的值 —— 兩者只在載入途中不同，但空狀態只在載完後才畫。
    */
+  /** 剛查的區間「12/1–12/18」（學生那一句用，#3102） */
+  protected readonly rangeText = computed(() => {
+    const r = this.queriedRange();
+    return r ? `${monthDay(r.dateFrom)}–${monthDay(r.dateTo)}` : '';
+  });
   protected readonly queriedRange = signal<{ dateFrom: string; dateTo: string } | null>(null);
 
   /** 名單日期，`YYYY-MM-DD`（台北）。**字串，不經 `new Date()`** —— 原生日期欄給的就是這個形狀 */
@@ -363,6 +380,8 @@ export class MealsComponent {
       )
       .subscribe((summary) => this.monthSummary.set(summary));
 
+    this.applyEntryParams();
+
     // 頂欄分校（K4，#1314 盤點）：分校定下來（頂欄選的或預設那間）才載，頂欄換了重載（同成績總覽）。
     // ponytail: 換分校跟換日期一樣不攔未儲存的勾選 —— 兩者都會丟掉草稿；要攔的話一起加
     this.campusCtx.use();
@@ -503,7 +522,9 @@ export class MealsComponent {
   // ── 區間查詢的篩選列（#3085：「查詢條件」對話框換成共用 app-filter-bar）──
   private readonly studentsService = inject(StudentsService);
   /** 期間下拉選中的那一項；`custom` 時多一個日期區間欄 */
-  protected readonly periodPick = signal<'month' | 'last-month' | '7' | '30' | 'custom'>('month');
+  protected readonly periodPick = signal<
+    'month' | 'last-month' | 'semester' | '7' | '30' | 'custom'
+  >('month');
   protected readonly studentSuggestions = signal<Student[]>([]);
   /** 自訂期間的 p-datepicker 值（range 模式：選第一下時第二個是 null） */
   protected readonly customRange = signal<(Date | null)[] | null>(null);
@@ -514,6 +535,7 @@ export class MealsComponent {
       options: [
         { label: '這個月', value: 'month' },
         { label: '上個月', value: 'last-month' },
+        { label: '這學期', value: 'semester' },
         { label: '最近 7 天', value: '7' },
         { label: '最近 30 天', value: '30' },
         { label: '自訂', value: 'custom' },
@@ -531,6 +553,11 @@ export class MealsComponent {
     if (pick === 'last-month') {
       const first = addMonths(parseISO(`${today.slice(0, 7)}-01`), -1);
       return { dateFrom: day(first), dateTo: day(endOfMonth(first)) };
+    }
+    if (pick === 'semester') {
+      // 固定校曆（上學期 8/1–1/31、下學期 2/1–7/31），同成績總覽（#3102）
+      const { from, to } = currentSemester(today);
+      return { dateFrom: from, dateTo: to };
     }
     if (pick === '7' || pick === '30') {
       return { dateFrom: day(subDays(parseISO(today), Number(pick) - 1)), dateTo: today };
@@ -579,6 +606,51 @@ export class MealsComponent {
         next: (res) => this.studentSuggestions.set(res.data),
         error: () => this.studentSuggestions.set([]),
       });
+  }
+
+  /**
+   * 用網址帶條件進來（#3102：學生檔案帳務章「看明細 →」）：`?mode=range&studentId=&dateFrom=&dateTo=`。
+   * 期間對得上預設選項就選那項，否則是自訂；學生先用 id 查（名字晚點補上），頂欄分校換成該生的分校。
+   */
+  private applyEntryParams(): void {
+    const q = inject(ActivatedRoute).snapshot.queryParamMap;
+    if (q.get('mode') !== 'range') return;
+    const isDay = (v: string | null): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+    const from = q.get('dateFrom');
+    const to = q.get('dateTo');
+    this.mode.set('range');
+    const range = isDay(from) && isDay(to) && from <= to ? { dateFrom: from, dateTo: to } : null;
+    const picked = (['month', 'last-month', 'semester', '7', '30'] as const).find((p) => {
+      const r = this.periodRange(p);
+      return range ? r?.dateFrom === range.dateFrom && r.dateTo === range.dateTo : p === 'month';
+    });
+    this.periodPick.set(picked ?? 'custom');
+    const applied = range ?? this.defaultRange();
+    this.dateFrom.set(applied.dateFrom);
+    this.dateTo.set(applied.dateTo);
+    if (!picked) this.customRange.set([parseISO(applied.dateFrom), parseISO(applied.dateTo)]);
+
+    const studentId = q.get('studentId');
+    if (!studentId) return;
+    this.student.set({ id: studentId, name: '' } as Student);
+    // 分校清單可能比學生晚到：兩個都到了才對分校
+    combineLatest([
+      this.studentsService.get(studentId),
+      toObservable(this.campusCtx.campuses).pipe(
+        filter((list) => list.length > 0),
+        take(1),
+      ),
+    ]).subscribe({
+      next: ([{ data }]) => {
+        if (this.selectedStudent()?.id !== studentId) return;
+        this.student.set(data);
+        const campus = this.campusCtx.campuses().find((c) => data.campusNames.includes(c.name));
+        if (campus && !data.campusNames.includes(this.campusCtx.name() ?? '')) {
+          this.campusCtx.select(campus.id);
+        }
+      },
+      error: () => undefined,
+    });
   }
 
   private applyRange(range: { dateFrom: string; dateTo: string }): void {
