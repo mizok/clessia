@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output, signal } f
 import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
-import { SelectModule } from 'primeng/select';
+import { SelectModule, type SelectPassThrough } from 'primeng/select';
 
 import type { ActiveFilter } from '../active-filters/active-filters.component';
 
@@ -107,6 +107,11 @@ export class FilterBarComponent {
   protected readonly draft = signal<Record<string, unknown>>({});
   protected readonly sheetQuery = signal<Partial<Record<string, string>>>({});
   protected readonly SHEET_SEARCH_MIN = SHEET_SEARCH_MIN;
+  /**
+   * 下拉面板的可捲清單要能用鍵盤聚焦（axe scrollable-region-focusable，#3098 a11y 掃描）：
+   * 選項本身不吃焦點（焦點留在觸發鈕、靠 aria-activedescendant），清單容器給 tabindex=0
+   */
+  protected readonly listPt: SelectPassThrough = { listContainer: { tabindex: 0 } };
 
   protected isActive = isActive;
   protected chipOn = chipOn;

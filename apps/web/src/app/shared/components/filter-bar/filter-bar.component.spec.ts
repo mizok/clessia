@@ -210,7 +210,7 @@ describe('FilterBarComponent（#3062）', () => {
     });
 
     // #3082：人數主要顯示在桌機下拉的選項上（sheet 那條守手機）
-    it('桌機下拉：有 count 的選項在面板裡畫出人數，鈕上的值不帶', () => {
+    it('桌機下拉：有 count 的選項在面板裡畫出人數，鈕上的值不帶；可捲清單能用鍵盤聚焦', () => {
       host.fields.set([
         {
           key: 'grade',
@@ -237,6 +237,10 @@ describe('FilterBarComponent（#3062）', () => {
         o.textContent!.replace(/\s+/g, ' ').trim(),
       );
       expect(options).toEqual(['全部 12', '國三 5']);
+      // axe scrollable-region-focusable（#3098 a11y 掃描）：選項不吃焦點，清單容器要能 Tab 進去
+      expect(document.querySelector('.p-select-list-container')!.getAttribute('tabindex')).toBe(
+        '0',
+      );
       expect(q('filter-bar-grade')!.querySelector('.filter-bar__value')!.textContent!.trim()).toBe(
         '國三',
       );
