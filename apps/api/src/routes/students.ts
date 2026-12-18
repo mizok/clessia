@@ -31,7 +31,6 @@ import {
 } from '../lib/today-attendance';
 import attendanceDaysRoute from './students/attendance-days';
 import accountRoute, { loadStudentAccount, StudentAccountSchema } from './students/account';
-import { invalidateIdentity } from '../lib/identity-cache';
 
 // ============================================================
 // Schemas
@@ -926,9 +925,6 @@ app.openapi(
     }
 
     const updated = toStudentResponse(data as Record<string, unknown>);
-    // 學生停用＝帳號跟著停（身分查詢 is_active AND account_active）；清掉這個 isolate 的身分快取
-    const accountUserId = (data as Record<string, unknown>)['user_id'] as string | null;
-    if (body.isActive !== undefined && accountUserId) invalidateIdentity(accountUserId);
 
     logAudit(
       supabase,

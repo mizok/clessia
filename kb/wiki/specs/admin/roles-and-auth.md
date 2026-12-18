@@ -3,7 +3,7 @@ title: 角色與帳號管理規格
 summary: 三個角色（admin / teacher / parent）存在 user_roles，細部權限存在 user_roles.permissions。密碼登入已於 2026-08 移除，改為 LINE OAuth + 一次性登入連結。
 category: spec
 status: active
-updated: 2026-12-05
+updated: 2026-12-18
 tags: [specs, admin, roles-and-auth]
 ---
 
@@ -128,9 +128,9 @@ tags: [specs, admin, roles-and-auth]
 [[specs/admin/student-affairs/parents]]「新增家長：Email／手機已是本機構教職員的帳號」）。
 
 一起移除的：`account-settings-dialog` 的按鈕、確認框與 `activateParent()`；`AuthService.adoptRoles()`（只有它在用）；
-`routes/me.ts` 的端點與 `me-identity-cache.spec.ts` 裡 activate-parent 的測試、`index.spec.ts` 的那支；
-`lib/identity-cache.ts` 與 `architecture/authorization-scope.md` 提到它的句子。
-`invalidateIdentity` 留著（`PATCH /api/me` 還在用），家長頁設為家長的那條路徑也要呼叫它。
+`routes/me.ts` 的端點與 `me-identity-cache.spec.ts`（現名 `me-read-after-write.spec.ts`）裡 activate-parent 的測試、`index.spec.ts` 的那支；
+`architecture/authorization-scope.md` 提到它的句子。
+（身分快取與 `invalidateIdentity` 之後也整個拿掉了：擁有者 12-18 裁定撤銷零緩衝，見 [[architecture/authorization-scope]]。）
 
 ---
 

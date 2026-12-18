@@ -3,7 +3,7 @@ title: 授權範圍 —— 分校、職務、細部權限
 summary: 三個軸的範圍限制在建立帳號時都有收，執行時多數沒有用。這一頁記下五個可驗證的洞、補完的設計、以及 fail-closed 上線最真實的風險（既有管理員會看到空白而不是報錯）。
 category: architecture
 status: active
-updated: 2026-12-03
+updated: 2026-12-18
 tags: [architecture, authorization, campus, teacher-scope, permissions, security]
 ---
 
@@ -465,19 +465,24 @@ fail-closed 的授權一旦打開，**沒有資料的人看到的是空白不是
 > 建議把 1 做成一支冪等的 migration 或腳本，而不是手動 UPDATE ——
 > 手動的那一種在第二個機構上線時一定會被忘記。
 
-## 撤銷多久生效（#1595 P1b，2026-10-15）
+## 撤銷多久生效（#1595 P1b；2026-12-18 改為立即）
 
-兩個快取，兩個上限。**改任一個上限都是改政策，不是調效能參數。**
+**改任一列都是改政策，不是調效能參數。** 擁有者 12-18：權限撤銷不得有任何緩衝分鐘數。
 
-| 撤銷什麼                                     | 最長延遲   | 誰造成的                                                                             | 守在哪                                                           |
-| -------------------------------------------- | ---------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| 登出、踢 session、ban（session 本身失效）    | **5 分鐘** | Better Auth session cookie cache（`apps/api/src/auth.ts` 的 `cookieCache.maxAge`）   | Better Auth 行為，無 spec                                        |
-| 角色、細部權限、帳號停用、分校指派、家長關聯 | **30 秒**  | `authMiddleware` 身分三查的 per-isolate 快取（`apps/api/src/lib/identity-cache.ts`） | `middleware/auth.spec.ts`「撤銷最遲 30 秒生效」，上限寫死在 spec |
+| 撤銷什麼                                     | 最長延遲               | 誰造成的                                                                             | 守在哪                                                                                      |
+| -------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| 登出、踢 session、ban（session 本身失效）    | **5 分鐘**             | Better Auth session cookie cache（`apps/api/src/auth.ts` 的 `cookieCache.maxAge`）   | Better Auth 行為，無 spec                                                                   |
+| 角色、細部權限、帳號停用、分校指派、家長關聯 | **立即**（下一個請求） | 不快取：`authMiddleware` 每個請求查一次身分（`lib/identity-sql.ts`，一條 statement） | `middleware/auth.spec.ts`「撤銷下一個請求就生效」四條；`routes/me-read-after-write.spec.ts` |
 
-- 30 秒快取**寫入點不主動清除**（計畫席 10-15 裁定）：管理員改自己的權限，畫面最多 30 秒仍舊。
-- **唯一例外：改自己的 `/api/me` 寫入**（`PATCH /api/me`，#1631）成功後清掉**這個使用者在當下 isolate** 的快取（`invalidateIdentity`）。原因是寫入那個請求經過 middleware 時剛存進**舊**身分，前端立刻讀回就一定撞到（改名後標題列還是舊名）。寫入失敗不清。守在 `routes/me-identity-cache.spec.ts`。原本的 `POST /api/me/activate-parent` 與前端的 `AuthService.adoptRoles` 已隨 #1844 移除；家長頁把教職員設為家長時也會順手清一下，但那是別人的身分，最遲 30 秒才生效。
-- 只快取**成功**的查詢結果；失敗每次重查，不會變成 30 秒的 500。
-- 為什麼要快取：Worker → Supabase REST 每次 ~100–150ms，其中 PostgREST＋DB 只占 1–15ms（#1595 P0），慢在往返；每支受保護 API 原本固定 3 支身分查詢。
+- **要立刻擋一個人，用「停用」**（staff／家長／學生帳號）：停用走 `isAccountUsable`，每個請求查表，下一個請求就 403。
+  踢 session／ban 只讓 session 本身失效，受第一列的 cookieCache 影響最遲 5 分鐘；**角色、權限、停用都不經過 cookieCache**。
+  cookieCache 留著（計畫席 12-18 裁）：拿掉＝每個受保護請求多一次 `ba_session` 往返，換的只是踢 session 那 5 分鐘，而急的情況有停用可用。
+- **2026-10-15～12-18 曾有 30 秒的 per-isolate 身分快取**（#1597 `lib/identity-cache.ts`），12-18 拿掉：isolate 之間各一份 Map，
+  寫入端沒辦法跨 isolate 作廢，「寫入時清除」只清得到當下那個 isolate。**不要再加回任何帶 TTL 的身分快取**（含 KV）。
+- 省往返靠的是身分 SQL 一次查完（Hyperdrive，繞過 PostgREST，#1616），不是快取。拿掉快取的成本（本機量測）記在拿掉它的那張 PR。
+- **不依角色只查相關表**（12-18 評估後不做）：SQL 路徑已是一條 statement，四個子查詢都是 `user_id` 索引查找，篩掉省的是微秒；
+  REST 退路要先知道角色才能篩，反而多一波往返；而且 `isAccountUsable` 看的是**所有**身分列的 status、不分角色，
+  依角色篩會改掉它的輸入（例：被撤 admin 但 staff 列還在的家長，403 的原因會從「沒有角色」變成「帳號已停用」）。
 
 ## 角色跟著身分資料的狀態走（#1846，2026-10-22）
 
@@ -488,7 +493,7 @@ fail-closed 的授權一旦打開，**沒有資料的人看到的是空白不是
 現在 `middleware/usable-roles.ts` 在每個請求過濾：`admin`／`teacher`／`kiosk` 跟著 staff 列，`parent` 跟著 parents 列；
 **列存在而且沒有一列是 active** 才拿掉那一類角色，**沒有列不算停用**（bootstrap 的第一個管理員兩張表都沒有列）。
 權限跟著角色列走，拿掉 admin 也就拿掉它的權限；`X-Active-Role` 指名被拿掉的角色時不採信。
-輸入是身分快取裡的原始列（REST 與 SQL 兩條路都帶 `status`），所以停用最遲在下一次快取刷新（30 秒）生效，跟撤銷角色同一個上限。
+輸入是這個請求剛查回的原始列（REST 與 SQL 兩條路都帶 `status`），所以停用下一個請求就生效，跟撤銷角色一樣。
 前端：記住的 activeRole 不在新清單裡時不採用（只剩一個角色就直接用、多個就回 `/select-role`）；已經開著的頁面要等下次讀 `/api/me`，
 在那之前老師端 API 回 403 —— 跟管理員撤銷角色時一樣。
 

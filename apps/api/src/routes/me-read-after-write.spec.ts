@@ -8,8 +8,9 @@ import meRoute from './me';
 /**
  * #1631：改自己身分的寫入之後**立刻**讀 /api/me，要拿到新值。
  *
- * 寫入那個請求本身經過 authMiddleware 時，會把**寫入前**的身分存進 30 秒快取（#1595 P1b）；
- * 不清的話，前端接著打的 /api/me 在同一個 isolate 拿到舊值 —— 改名後標題列還是舊名。
+ * 當初是因為 #1597 的 30 秒身分快取（寫入那個請求會把**寫入前**的身分存進去，改名後標題列還是舊名）。
+ * 那份快取已拿掉（擁有者 12-18：撤銷零緩衝），這組留著守「讀回新值」這個行為本身 ——
+ * 之後有人再加任何身分快取，這裡會紅。
  * （原本也守「啟用家長身份」，那支端點 #1844 移除了，改由行政在家長頁設定。）
  * 這裡用真的 middleware ＋ 真的 me 路由，替身只換掉 DB。
  */
@@ -22,7 +23,13 @@ vi.mock('../lib/get-auth', () => ({
 let authPool: unknown = undefined;
 vi.mock('../lib/staff-as-parent', () => ({
   linkStaffAsParent: async (_pool: unknown, o: { orgId: string; userId: string; name: string }) => {
-    db.tables['parents']!.push({ id: 'p1', org_id: o.orgId, user_id: o.userId, status: 'active', name: o.name });
+    db.tables['parents']!.push({
+      id: 'p1',
+      org_id: o.orgId,
+      user_id: o.userId,
+      status: 'active',
+      name: o.name,
+    });
     db.tables['user_roles']!.push({ user_id: o.userId, role: 'parent', permissions: [] });
     return { status: 'done', parent: { id: 'p1' } };
   },
