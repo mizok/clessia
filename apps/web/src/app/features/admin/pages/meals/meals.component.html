@@ -467,17 +467,34 @@
                       <span
                         class="text-right font-semibold tabular-nums"
                         data-testid="range-amount"
-                        >{{
-                          !row.ordered ? '沒訂' : row.chargeable ? 'NT$ ' + row.unitPrice : '不收費'
-                        }}</span
+                        >{{ !row.ordered ? '沒訂' : 'NT$ ' + row.unitPrice }}</span
                       >
-                      <span class="text-sm text-zinc-700" data-testid="range-state">{{
-                        row.settled ? '已開帳單' : row.recordId === null ? '還沒確認' : '已存'
-                      }}</span>
+                      <!-- 區間裡的都是存過的，不寫「已存」；只在有差時出 tag（#3085 計畫席 12-18） -->
+                      @if ((row.ordered && !row.chargeable) || row.settled) {
+                        <span
+                          class="col-span-2 flex flex-wrap gap-1.5 wide:col-span-1 wide:col-start-3"
+                        >
+                          @if (row.ordered && !row.chargeable) {
+                            <span
+                              class="rounded-[4px] border border-solid border-zinc-300 px-1.5 text-xs leading-[1.6] text-zinc-700"
+                              data-testid="range-tag"
+                              >不收費</span
+                            >
+                          }
+                          @if (row.settled) {
+                            <span
+                              class="inline-flex h-[22px] items-center rounded-full border border-solid border-zinc-200 bg-zinc-100 px-2 text-xs leading-none font-semibold whitespace-nowrap text-zinc-500"
+                              data-testid="range-tag"
+                              >已開帳單</span
+                            >
+                          }
+                        </span>
+                      }
                       @if (row.note) {
-                        <span class="col-span-2 text-sm text-zinc-600 wide:col-span-1">{{
-                          row.note
-                        }}</span>
+                        <span
+                          class="col-span-2 text-sm text-zinc-600 wide:col-span-1 wide:col-start-4"
+                          >{{ row.note }}</span
+                        >
                       }
                     </div>
                   }

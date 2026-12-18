@@ -1701,7 +1701,7 @@ describe('MealsComponent', () => {
         expect(q('range-row').querySelector('input, select, textarea, p-checkbox')).toBeNull();
       });
 
-      it('金額欄：NT$ 單價／不收費／沒訂', async () => {
+      it('金額欄：NT$ 單價／沒訂（不收費照寫單價，另出 tag）', async () => {
         await goRange([
           rangeRow('a', '2026-10-14'),
           rangeRow('b', '2026-10-14', { chargeable: false }),
@@ -1709,22 +1709,22 @@ describe('MealsComponent', () => {
         ]);
         expect(all('range-amount').map((e) => e.textContent!.trim())).toEqual([
           'NT$ 65',
-          '不收費',
+          'NT$ 65',
           '沒訂',
         ]);
       });
 
-      it('狀態欄：已開帳單／已存／還沒確認', async () => {
+      it('不寫「已存」：只在有差時出 tag（不收費、已開帳單）', async () => {
         await goRange([
           rangeRow('a', '2026-10-14', { settled: true }),
           rangeRow('b', '2026-10-14'),
-          rangeRow('c', '2026-10-14', { recordId: null }),
+          rangeRow('c', '2026-10-14', { chargeable: false, settled: true }),
         ]);
-        expect(all('range-state').map((e) => e.textContent!.trim())).toEqual([
-          '已開帳單',
-          '已存',
-          '還沒確認',
-        ]);
+        const tags = all('range-row').map((r) =>
+          [...r.querySelectorAll('[data-testid="range-tag"]')].map((t) => t.textContent!.trim()),
+        );
+        expect(tags).toEqual([['已開帳單'], [], ['不收費', '已開帳單']]);
+        expect(all('range-row').map((r) => r.textContent).join()).not.toContain('已存');
       });
 
       it('學生名連到學生檔案；有備註才多一段字', async () => {
