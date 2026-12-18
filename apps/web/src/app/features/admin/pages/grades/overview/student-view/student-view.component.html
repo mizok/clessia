@@ -18,7 +18,7 @@
   <ng-container openTitle>學生的成績</ng-container>
 </app-page-open>
 
-<div class="bg-zinc-100">
+<div class="wide:bg-zinc-100">
   <app-filter-bar
     class="page-wrap py-3"
     ariaLabel="篩選學生"
@@ -65,7 +65,8 @@
         popovertarget="sv-export"
         #exportTrigger
       >
-        <i class="pi pi-download" aria-hidden="true"></i>
+        <i class="pi pi-download" aria-hidden="true"></i
+        ><span class="min-[640.02px]:hidden">匯出</span>
       </button>
       <!-- 匯出成績（A6 grades-student.html `.xp`）：原生 popover，同報表、帳單、家長餐費（#2290 匯出系列統一）。
            桌機貼著匯出鈕往下開，手機是底部面板 -->

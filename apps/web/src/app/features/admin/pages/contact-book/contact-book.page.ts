@@ -46,6 +46,7 @@ import {
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { DayChipComponent } from '@shared/components/filter-bar/day-chip.component';
 import {
   FilterBarComponent,
   type FilterBarChange,
@@ -84,6 +85,7 @@ const DEFAULT_RANGE_DAYS = 7;
     SelectFieldComponent,
     PageOpenComponent,
     FilterBarComponent,
+    DayChipComponent,
   ],
   providers: [DialogService],
   templateUrl: './contact-book.page.html',
@@ -112,7 +114,7 @@ export class ContactBookPage {
   private readonly viewTransition = injectViewTransition();
   /** 這一輪重抓是補寫造成的 —— 回應套上時列表帶名字 */
   private reloadRows = false;
-  private get today(): string {
+  protected get today(): string {
     return this.systemClock.todayTaipei();
   }
 
@@ -322,6 +324,17 @@ export class ContactBookPage {
     if (value !== OTHER_DAY) this.onMissingDateChange(new Date(`${value}T00:00:00`));
   }
 
+  /** 手機單日 chip 的值（曆日字串） */
+  protected missingDay(): string {
+    return format(this.missingDate, 'yyyy-MM-dd');
+  }
+
+  /** 手機單日 chip 換了一天：查那天，桌機下拉也跟著對到那天（不在清單裡就是「其他日期…」） */
+  protected onMissingDay(day: string): void {
+    this.missingPick.set(this.missingDayOptions.some((o) => o.value === day) ? day : OTHER_DAY);
+    this.onMissingDateChange(new Date(`${day}T00:00:00`));
+  }
+
   protected readonly otherDay = OTHER_DAY;
   protected readonly customPeriod = CUSTOM_PERIOD;
   /** 期間下拉選中值：天數字串，或 `CUSTOM_PERIOD`（此時顯示日期範圍選擇器） */
@@ -334,6 +347,8 @@ export class ContactBookPage {
       options: PERIOD_OPTIONS,
       value: this.periodPick(),
       always: true,
+      // 手機條件 chip：不是最近 7 天才黑框
+      resetValue: String(DEFAULT_RANGE_DAYS),
     },
     {
       key: 'unsigned',

@@ -14,6 +14,8 @@ import { splitScoreMutations } from '../lib/score-mutations';
 import { writeExamScores } from '../lib/exam-scores-write';
 import { getAuth } from '../lib/get-auth';
 import { loadDisplayName } from '../lib/display-name';
+import { buildSchoolClassSummary } from '../lib/exam-aggregates';
+import { isEnrolledOn } from '../lib/session-roster';
 const SchoolExamTypeSchema = z.enum(['term_exam', 'mock_exam', 'other']).openapi('SchoolExamType');
 const SchoolExamStatusSchema = z.enum(['active', 'closed']).openapi('SchoolExamStatus');
 
@@ -85,6 +87,20 @@ const SchoolExamDetailSchema = z
     summary: z.object({
       bySubject: z.array(SchoolExamSubjectSummarySchema),
       totalRecordedCount: z.number().int(),
+      /**
+       * 各班比較（#3080）：有成績的學生歸到考試那天在籍的每個班（範圍內分校），班 × 科一列；
+       * 平均只算 scored、人數＝該科有成績的人、不及格照 60 分
+       */
+      byClass: z.array(
+        z.object({
+          classId: z.string(),
+          className: z.string(),
+          subjectId: z.string(),
+          averageScore: z.number().nullable(),
+          recordedCount: z.number().int(),
+          failCount: z.number().int(),
+        }),
+      ),
     }),
     createdAt: z.string(),
     updatedAt: z.string(),
@@ -737,7 +753,7 @@ app.openapi(getRoute, async (c) => {
           status: schoolExam.status,
           schoolId: schoolExam.school_id,
           schoolName,
-          summary: { bySubject: [], totalRecordedCount: 0 },
+          summary: { bySubject: [], totalRecordedCount: 0, byClass: [] },
           createdAt: schoolExam.created_at,
           updatedAt: schoolExam.updated_at,
         },
@@ -751,7 +767,8 @@ app.openapi(getRoute, async (c) => {
     let query = supabase
       .from('school_scores')
       .select(
-        'id, student_id, subject_id, score, subjects(id, name)' +
+        'id, student_id, subject_id, score, status, subjects(id, name), ' +
+          'cls:students(enrollments(class_id, status, effective_from, effective_to, classes(name, campus_id)))' +
           (filtered ? ', filt:students!inner(grade, is_active)' : '') +
           (campusIds
             ? ', scope_campus:students!inner(enrollments!inner(classes!inner(campus_id)))'
@@ -801,6 +818,7 @@ app.openapi(getRoute, async (c) => {
     }
   }
 
+  const examDay = schoolExam.exam_date ?? schoolExam.created_at.split('T')[0]!;
   const bySubject = Array.from(summaryMap.values()).map((item) => ({
     subjectId: item.subjectId,
     subjectName: item.subjectName,
@@ -831,6 +849,7 @@ app.openapi(getRoute, async (c) => {
         summary: {
           bySubject,
           totalRecordedCount: (scoreRows ?? []).length,
+          byClass: classSummary(scoreRows, examDay, campusIds),
         },
         createdAt: schoolExam.created_at,
         updatedAt: schoolExam.updated_at,
@@ -839,6 +858,48 @@ app.openapi(getRoute, async (c) => {
     200,
   );
 });
+
+/** 各班比較（#3080）：成績列帶的 `cls` embed → 考試那天在籍、範圍內的班 */
+function classSummary(
+  rows: ReadonlyArray<Record<string, unknown>>,
+  examDay: string,
+  campusIds: readonly string[] | null,
+) {
+  type Enrollment = {
+    class_id: string;
+    status: string;
+    effective_from: string;
+    effective_to: string | null;
+    classes: { name: string; campus_id: string | null } | null;
+  };
+  const classesByStudent = new Map<string, Array<{ classId: string; className: string }>>();
+  for (const row of rows) {
+    const studentId = row['student_id'] as string;
+    if (classesByStudent.has(studentId)) continue;
+    const cls = pickRelationFirst(row['cls'] as { enrollments?: Enrollment[] } | null);
+    const seen = new Set<string>();
+    const classes = (cls?.enrollments ?? []).flatMap((e) => {
+      const inDay = isEnrolledOn(
+        { effectiveFrom: e.effective_from, effectiveTo: e.effective_to },
+        examDay,
+      );
+      const inScope = !campusIds || campusIds.includes(e.classes?.campus_id ?? '');
+      if (e.status === 'void' || !inDay || !inScope || seen.has(e.class_id)) return [];
+      seen.add(e.class_id);
+      return [{ classId: e.class_id, className: e.classes?.name ?? '' }];
+    });
+    classesByStudent.set(studentId, classes);
+  }
+  return buildSchoolClassSummary(
+    rows.map((r) => ({
+      studentId: r['student_id'] as string,
+      subjectId: r['subject_id'] as string,
+      score: typeof r['score'] === 'number' ? (r['score'] as number) : null,
+      status: r['status'] as string,
+    })),
+    classesByStudent,
+  );
+}
 
 const createRouteDef = createRoute({
   method: 'post',
