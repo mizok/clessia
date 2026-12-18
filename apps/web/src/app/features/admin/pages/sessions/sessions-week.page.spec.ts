@@ -15,6 +15,7 @@ import { StudentsService } from '@core/students.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 
 import { SessionsWeekPage } from './sessions-week.page';
+import { CampusContextService } from '@core/campus-context.service';
 
 const sess = (over: Partial<Session>): Session =>
   ({
@@ -153,6 +154,19 @@ describe('SessionsWeekPage（週總覽，12-05）', () => {
       expect(h.classList.contains('sticky') && h.classList.contains('top-0')).toBe(true);
       expect(h.classList.contains('bg-white') || h.classList.contains('bg-zinc-50')).toBe(true);
     }
+  });
+
+  // #3114（#3120 二讀）：週視圖的色面也寫這頁在看哪個分校，跟日課表同一顆 app-campus-scope-line
+  it('#3114：色面副行寫「只顯示 景美分校 的課表 · 切換分校」', async () => {
+    TestBed.inject(ReferenceDataService).campuses.set([
+      { id: 'c3114-a', name: '文山旗艦校' },
+      { id: 'c3114-b', name: '景美分校' },
+    ] as never);
+    TestBed.inject(CampusContextService).select('c3114-b');
+    const { el } = await open();
+    expect(text(el.querySelector('[data-testid="campus-scope-line"]'))).toBe(
+      '只顯示 景美分校 的課表 · 切換分校',
+    );
   });
 
   it('?from= 任一天：看那天所在的那週', async () => {

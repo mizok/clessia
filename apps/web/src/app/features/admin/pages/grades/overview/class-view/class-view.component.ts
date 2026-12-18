@@ -37,6 +37,7 @@ import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-he
 
 import { ClassScoresDialogComponent } from './class-scores-dialog/class-scores-dialog.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 interface ClassItem {
   readonly classInfo: Class;
@@ -63,6 +64,7 @@ interface CourseGroup {
   selector: 'app-class-view',
   standalone: true,
   imports: [
+    CampusScopeLineComponent,
     TextSwapDirective,
     SkeletonComponent,
     FormsModule,

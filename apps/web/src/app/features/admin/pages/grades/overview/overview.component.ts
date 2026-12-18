@@ -20,6 +20,7 @@ import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { dateWithWeekday } from '../../students/detail/student-detail.util';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 /**
  * 成績總覽入口（A6 grades.html，#991 grades G3）：開場標題（近 30 天幾場、幾場還沒登完）、
@@ -31,7 +32,13 @@ import { dateWithWeekday } from '../../students/detail/student-detail.util';
 @Component({
   selector: 'app-overview',
   standalone: true,
-  imports: [SkeletonComponent, RouterLink, PageOpenComponent, LoadFailedComponent],
+  imports: [
+    CampusScopeLineComponent,
+    SkeletonComponent,
+    RouterLink,
+    PageOpenComponent,
+    LoadFailedComponent,
+  ],
   templateUrl: './overview.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

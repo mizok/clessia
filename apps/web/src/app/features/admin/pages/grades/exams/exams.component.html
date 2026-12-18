@@ -22,6 +22,11 @@
       }
     }
   </ng-container>
+  <!-- 這頁在看哪個分校（#3114，同人的頁面與課程頁；一個出口 app-campus-scope-line） -->
+  <!-- 段考看學校、不跟分校：只在補習班考試畫 -->
+  @if (examType() === 'academy') {
+    <app-campus-scope-line noun="考試" />
+  }
 </app-page-open>
 
 <div class="bg-zinc-100">

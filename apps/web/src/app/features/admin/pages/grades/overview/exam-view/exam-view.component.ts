@@ -47,6 +47,7 @@ import {
   rangeLabel,
   type DateRange,
 } from '../student-view/semester.util';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 type PeriodFilter = 'current' | 'previous' | 'custom';
 type KindFilter = 'academy' | 'school' | null;
@@ -92,6 +93,7 @@ interface ExamDetail {
 @Component({
   selector: 'app-exam-view',
   imports: [
+    CampusScopeLineComponent,
     FormsModule,
     RouterLink,
     DatePickerModule,

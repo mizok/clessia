@@ -3,12 +3,12 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 import { CampusContextService } from '@core/campus-context.service';
 
 /**
- * 清單頂端的一行：「只顯示 {分校} 的人員 · 切換分校」／「顯示全部分校」。
+ * 清單頂端的一行：「只顯示 {分校} 的人員 · 切換分校」／「全部分校」（報表這類可選全部分校的頁；不加動詞，#3114 計畫席 12-18）。
  *
  * 清單依頂欄分校過濾，但頂欄在手機只是一個小字，使用者常看不出「少的人是被分校濾掉了」。
  * 「切換分校」是原生 popover invoker（`popovertarget="shell-campus"`），直接打開殼層頂欄那個
  * 分校選單，不另做一份切換器；只有一間分校時殼層沒有選單，所以不寫連結。
- * 分校清單還沒載到之前不顯示（不然會閃一下「顯示全部分校」）。
+ * 分校清單還沒載到之前不顯示（不然會閃一下「全部分校」）。
  */
 @Component({
   selector: 'app-campus-scope-line',
@@ -42,7 +42,7 @@ export class CampusScopeLineComponent {
 
   protected readonly text = computed(() => {
     if (this.campus.campuses().length === 0) return null;
-    if (this.campus.id() === null) return '顯示全部分校';
+    if (this.campus.id() === null) return '全部分校';
     const name = this.campus.name();
 
     return name ? `只顯示 ${name} 的${this.noun()}` : null;

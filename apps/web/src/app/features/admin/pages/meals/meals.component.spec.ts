@@ -29,7 +29,12 @@ const campusList = signal<
 const campusProviders = [
   {
     provide: CampusContextService,
-    useValue: { id: campusId, use: campusUse, campuses: campusList },
+    useValue: {
+      id: campusId,
+      use: campusUse,
+      campuses: campusList,
+      name: () => campusList().find((c) => c.id === campusId())?.name ?? null,
+    },
   },
   { provide: ReferenceDataService, useValue: { loadCampuses: vi.fn() } },
 ];
@@ -606,6 +611,22 @@ describe('MealsComponent', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  // #3114：色面寫這頁在看哪個分校（一個出口 app-campus-scope-line）
+  it('#3114：色面副行寫「只顯示 文山旗艦校 的訂餐 · 切換分校」', () => {
+    campusList.set([
+      { id: 'campus-1', name: '文山旗艦校', attendanceMode: 'per_session' },
+      { id: 'campus-2', name: '景美分校', attendanceMode: 'per_session' },
+    ]);
+    fixture.detectChanges();
+    const line = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="campus-scope-line"]',
+    )!;
+    expect(line.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      '只顯示 文山旗艦校 的訂餐 · 切換分校',
+    );
+    campusList.set([]);
   });
 
   it('進頁就取今天的名單', () => {

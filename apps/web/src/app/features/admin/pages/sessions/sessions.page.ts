@@ -69,6 +69,7 @@ import { ScheduleChangesDrawerComponent } from './components/schedule-changes-dr
 import { groupByDate, groupByStart, layoutDay } from './schedule-day.util';
 import { FETCH_LIMIT, ScheduleBoard, WIDE_QUERY, type ScheduleLoadPlan } from './schedule-board';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 
 const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -87,6 +88,7 @@ const iso = (d: Date) => format(d, 'yyyy-MM-dd');
   selector: 'app-sessions',
   standalone: true,
   imports: [
+    CampusScopeLineComponent,
     EmptyStateComponent,
     AuditLogButtonComponent,
     TextSwapDirective,
