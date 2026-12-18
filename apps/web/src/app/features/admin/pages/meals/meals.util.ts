@@ -302,3 +302,60 @@ export function aggregateMonth(
   }
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
+
+/** 查學生（#3118）的一個月：一列一個數，點開是那個月的逐日 */
+export interface StudentMonthRow {
+  /** `yyyy-MM` */
+  month: string;
+  /** 訂幾份 */
+  ordered: number;
+  /** 其中要收費的份數 */
+  chargeable: number;
+  /** 要收費那些的單價加總 */
+  amount: number;
+  /** 要收費、已開進帳單的份數 */
+  billed: number;
+  /** 要收費、還沒開帳單的份數 */
+  unbilled: number;
+  /** 這個月的餐記錄（含不訂的），由早到晚；空＝還沒有 */
+  days: MealRosterRow[];
+}
+
+/**
+ * 一位學生一段期間的餐記錄 → 按月一列（#3118，照月總覽在前端聚合）。期間內每個月都列，沒記錄的月 `days` 是空的
+ * （畫「還沒有」）。開帳只看要收費的：不收費的那份本來就不進帳單，不算「還沒開」。
+ */
+export function aggregateStudentMonths(
+  records: readonly MealRosterRow[],
+  dateFrom: string,
+  dateTo: string,
+): StudentMonthRow[] {
+  const months = new Map<string, StudentMonthRow>();
+  for (let m = dateFrom.slice(0, 7); m <= dateTo.slice(0, 7);) {
+    months.set(m, {
+      month: m,
+      ordered: 0,
+      chargeable: 0,
+      amount: 0,
+      billed: 0,
+      unbilled: 0,
+      days: [],
+    });
+    const [y, mo] = m.split('-').map(Number);
+    m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
+  }
+  const sorted = [...records].sort((a, b) => a.mealDate.localeCompare(b.mealDate));
+  for (const rec of sorted) {
+    const r = months.get(rec.mealDate.slice(0, 7));
+    if (!r) continue;
+    r.days.push(rec);
+    if (rec.ordered !== true) continue;
+    r.ordered += 1;
+    if (rec.chargeable !== true) continue;
+    r.chargeable += 1;
+    r.amount += rec.unitPrice ?? 0;
+    if (rec.settled) r.billed += 1;
+    else r.unbilled += 1;
+  }
+  return [...months.values()];
+}

@@ -166,6 +166,11 @@ export class FilterBarComponent {
   protected readonly moreOpen = signal(false);
   protected readonly activeCount = computed(() => this.fields().filter(isActive).length);
   /**
+   * 手機「篩選」鈕要不要畫（#3118 計畫席 12-18）：欄位全是一直有值的（期間）時，它們已經是常駐 chip、點 chip 就開 sheet，
+   * 這顆鈕沒東西可開 —— 不畫
+   */
+  protected readonly hasToggle = computed(() => this.fields().some((f) => !f.always));
+  /**
    * 手機條件 chip（#3108 擁有者 12-18）：只畫非預設值與一直有值的欄（期間）；
    * 預設值的欄只在 sheet 裡。一顆都沒有時整列不畫
    */

@@ -8,13 +8,12 @@ import {
   Observable,
   Subject,
   catchError,
-  combineLatest,
   filter,
   firstValueFrom,
   map,
   of,
   switchMap,
-  take,
+  tap,
 } from 'rxjs';
 import { addDays, addMonths, endOfMonth, format, parseISO, subDays } from 'date-fns';
 
@@ -39,6 +38,7 @@ import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.
 
 import {
   aggregateMonth,
+  aggregateStudentMonths,
   type MonthDayRow,
   changedCount,
   chapterOrdered,
@@ -79,6 +79,30 @@ const RANGE_PAGE_SIZE = 50;
 const EXPORT_PAGE_SIZE = 100;
 
 const SESSION_PAGE_SIZE = 500;
+
+type Mode = 'day' | 'month' | 'range' | 'student';
+type StudentPeriod = 'semester' | 'month' | 'last-month' | '30' | 'custom';
+/** 查學生的期間（#3118）：同區間查詢那組，這學期在前（預設） */
+const STUDENT_PERIODS: { label: string; value: StudentPeriod }[] = [
+  { label: '這學期', value: 'semester' },
+  { label: '這個月', value: 'month' },
+  { label: '上個月', value: 'last-month' },
+  { label: '最近 30 天', value: '30' },
+  { label: '自訂', value: 'custom' },
+];
+const RECENT_KEY = 'clessia.meals.recent-students';
+
+/** 查學生的「最近看過」：壞掉或沒有就是空的 */
+function readRecent(): { id: string; name: string }[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    return Array.isArray(v)
+      ? v.filter((x) => typeof x?.id === 'string' && typeof x?.name === 'string').slice(0, 3)
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 /** 逐頁撈到滿：一頁不滿、或已撈到 `meta.total` 就停（餐記錄與課表共用，月份再大也不漏） */
 async function fetchAllPages<T>(
@@ -145,11 +169,15 @@ export class MealsComponent {
 
   protected readonly MEAL_BATCH_MAX_ROWS = MEAL_BATCH_MAX_ROWS;
 
-  /** 三個分頁（#3085）：每日名單（預設、開在今天）／月總覽／區間查詢；月總覽點一列＝切到每日名單那天 */
+  /**
+   * 四個分頁（#3085；查學生 #3118）：每日名單（預設、開在今天）／月總覽／區間查詢／查學生；
+   * 月總覽點一列、查學生點日期＝切到每日名單那天
+   */
   protected readonly modeOptions = [
     { value: 'day' as const, label: '每日名單' },
     { value: 'month' as const, label: '月總覽' },
     { value: 'range' as const, label: '區間查詢' },
+    { value: 'student' as const, label: '查學生' },
   ];
 
   protected readonly rows = signal<MealDraftRow[]>([]);
@@ -181,8 +209,9 @@ export class MealsComponent {
     return `存 ${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} 的名單`;
   });
 
-  /** `day`（進頁預設，開在今天）可編輯；`month` 一天一列；`range` 唯讀 —— 見類別註解 */
-  protected readonly mode = signal<'month' | 'day' | 'range'>('day');
+  /** `day`（進頁預設，開在今天）可編輯；`month` 一天一列；`range`、`student` 唯讀 —— 見類別註解 */
+  protected readonly mode = signal<Mode>('day');
+  protected readonly isStudent = computed(() => this.mode() === 'student');
   protected readonly isRange = computed(() => this.mode() === 'range');
   protected readonly isMonth = computed(() => this.mode() === 'month');
   protected readonly isDay = computed(() => this.mode() === 'day');
@@ -235,13 +264,7 @@ export class MealsComponent {
   /** 區間起訖，`YYYY-MM-DD`（台北）。跟名單日期一樣是字串、不經 `new Date()` */
   protected readonly dateFrom = signal('');
   protected readonly dateTo = signal('');
-  protected readonly student = signal<Student | string | null>(null);
   protected readonly currentPage = signal(1);
-
-  protected readonly selectedStudent = computed(() => {
-    const value = this.student();
-    return typeof value === 'string' || value === null ? null : value;
-  });
 
   protected readonly pagination = computed(() => ({
     first: Math.max((this.currentPage() - 1) * RANGE_PAGE_SIZE, 0),
@@ -260,6 +283,16 @@ export class MealsComponent {
    * 跟「收不收費」的開關無關；「訂便當」照二段式目前的選擇算（含建議）。
    */
   protected readonly headline = computed<{ first: string; second: string } | null>(() => {
+    if (this.isStudent()) {
+      const st = this.pickedStudent();
+      if (!st) return { first: '查一位學生的餐費。', second: '' };
+      const t = this.studentTotals();
+      if (!t || !st.name) return null;
+      return {
+        first: `${st.name} ${this.studentPeriodWord()}訂了 ${t.ordered} 份，`,
+        second: `NT$ ${t.amount.toLocaleString('en-US')}。`,
+      };
+    }
     // 月總覽用月的數字（#2924 A6）：rows 是上一個畫面（當日／區間）留下的，不能拿來講這個月
     if (this.isMonth()) {
       // 色面只講待辦（#3085）：錢收到清單底下的合計列
@@ -294,6 +327,7 @@ export class MealsComponent {
   protected readonly weekdayLabel = weekdayLabel;
   protected readonly monthDay = monthDay;
   protected readonly dayLabel = dayLabel;
+  protected readonly monthLabel = monthLabel;
   /** 當日依班分章；區間依日期分章（A6 `.chap`），章內的列各自寫在模板的兩個 @if 裡 */
   /** 頂欄分校是日到班（#3100）：每日名單不分班章，一張按姓名的名單 */
   protected readonly dailyCheckin = computed(
@@ -415,6 +449,11 @@ export class MealsComponent {
 
   protected load(): void {
     const campusId = this.campusCtx.id() ?? undefined;
+    if (this.isStudent()) {
+      this.queriedRange.set(null);
+      void this.loadStudent();
+      return;
+    }
     if (this.isMonth()) {
       this.queriedRange.set(null);
       this.requestMonthSummary(this.monthStr(), campusId);
@@ -431,7 +470,6 @@ export class MealsComponent {
       this.queriedRange.set(range);
       request = this.service.range({
         ...range,
-        studentId: this.selectedStudent()?.id,
         campusId,
         page: this.currentPage(),
         pageSize: RANGE_PAGE_SIZE,
@@ -595,12 +633,97 @@ export class MealsComponent {
     });
   }
 
-  protected onStudentChange(value: Student | string | null): void {
-    this.student.set(value);
-    // 打字中（字串）不查；選了人或清掉才查
-    if (typeof value === 'string') return;
-    this.currentPage.set(1);
+  // ── 查學生（#3118，擁有者 12-18）：先選人，再看這段期間按月一列、點開逐日 ──
+  /** 選定的學生；名字可能晚到（網址只帶 id）。null＝還沒選人，內容區正中放搜尋 */
+  protected readonly pickedStudent = signal<{ id: string; name: string } | null>(null);
+  /** 搜尋框的值：打字中是字串、選了是學生 */
+  protected readonly studentQuery = signal<Student | string | null>(null);
+  protected readonly studentPeriod = signal<StudentPeriod>('semester');
+  protected readonly studentRange = signal(this.periodRange('semester')!);
+  protected readonly studentCustom = signal<(Date | null)[] | null>(null);
+  protected readonly studentRecords = signal<MealRosterRow[]>([]);
+  protected readonly studentLoading = signal(false);
+  protected readonly studentFailed = signal(false);
+  private studentToken = 0;
+  /** 補習班的預設單價（區間 API 回的）：逐日單價跟它不同就標「改價」 */
+  private readonly studentDefaultPrice = signal<number | null>(null);
+  /** 展開逐日的那個月，一次只開一個 */
+  protected readonly openMonth = signal<string | null>(null);
+  protected readonly studentFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'period',
+      label: '期間',
+      options: STUDENT_PERIODS,
+      value: this.studentPeriod(),
+      always: true,
+    },
+  ]);
+  protected readonly studentMonths = computed(() =>
+    aggregateStudentMonths(
+      this.studentRecords(),
+      this.studentRange().dateFrom,
+      this.studentRange().dateTo,
+    ),
+  );
+  /** 這段期間的合計；還沒載到、失敗回 null（色面退回頁名） */
+  protected readonly studentTotals = computed(() => {
+    if (!this.pickedStudent() || this.studentLoading() || this.studentFailed()) return null;
+    const months = this.studentMonths();
+    const sum = (k: 'ordered' | 'amount' | 'billed' | 'unbilled') =>
+      months.reduce((n, m) => n + m[k], 0);
+    // 開帳單連去最後一個還有沒開的月（帳務頁按月開）
+    const unbilledMonth = months.filter((m) => m.unbilled > 0).at(-1)?.month ?? null;
+    return {
+      ordered: sum('ordered'),
+      amount: sum('amount'),
+      billed: sum('billed'),
+      unbilled: sum('unbilled'),
+      unbilledMonth,
+    };
+  });
+  /** 主句與合計的期間叫法：選項的字（「這學期」）；自訂寫起訖（帶年） */
+  protected readonly studentPeriodWord = computed(() => {
+    const pick = this.studentPeriod();
+    if (pick === 'custom') {
+      const r = this.studentRange();
+      return `${rangeLabel({ from: r.dateFrom, to: r.dateTo })} `;
+    }
+    return STUDENT_PERIODS.find((o) => o.value === pick)!.label;
+  });
+  /** 色面副行（只放資料）：區間（帶年）· 已開帳單 N 份 · 還有 M 份沒開 */
+  protected readonly studentSub = computed(() => {
+    const t = this.studentTotals();
+    if (!t || !this.pickedStudent()?.name) return '';
+    const r = this.studentRange();
+    return [
+      rangeLabel({ from: r.dateFrom, to: r.dateTo }),
+      t.billed > 0 ? `已開帳單 ${t.billed} 份` : '',
+      t.unbilled > 0 ? `還有 ${t.unbilled} 份沒開` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  });
+  /** 最近看過（本機這個瀏覽器，新的在前、最多三位） */
+  protected readonly recentStudents = signal<{ id: string; name: string }[]>(readRecent());
+
+  protected pickStudent(st: { id: string; name: string }): void {
+    this.pickedStudent.set(st);
+    this.studentQuery.set(st as Student);
+    this.openMonth.set(null);
+    if (st.name) this.rememberStudent(st);
     this.load();
+  }
+
+  protected onStudentChange(value: Student | string | null): void {
+    this.studentQuery.set(value);
+    // 打字中（字串）不查；清掉＝回到選人
+    if (typeof value === 'string') return;
+    if (value === null) {
+      this.pickedStudent.set(null);
+      this.studentRecords.set([]);
+      return;
+    }
+    this.pickStudent({ id: value.id, name: value.name });
   }
 
   protected onStudentQuery(query: string): void {
@@ -616,46 +739,109 @@ export class MealsComponent {
       });
   }
 
+  protected onStudentFieldChange({ key, value }: FilterBarChange): void {
+    if (key !== 'period') return;
+    const pick = value as StudentPeriod;
+    this.studentPeriod.set(pick);
+    const range = this.periodRange(pick);
+    if (!range) {
+      const r = this.studentRange();
+      this.studentCustom.set([parseISO(r.dateFrom), parseISO(r.dateTo)]);
+      return;
+    }
+    this.studentRange.set(range);
+    this.load();
+  }
+
+  protected onStudentCustom(value: (Date | null)[] | null): void {
+    this.studentCustom.set(value);
+    if (!value?.[0] || !value[1]) return;
+    this.studentRange.set({
+      dateFrom: format(value[0], 'yyyy-MM-dd'),
+      dateTo: format(value[1], 'yyyy-MM-dd'),
+    });
+    this.load();
+  }
+
   /**
-   * 用網址帶條件進來（#3102：學生檔案帳務章「看明細 →」）：`?mode=range&studentId=&dateFrom=&dateTo=`。
-   * 期間對得上預設選項就選那項，否則是自訂；學生先用 id 查（名字晚點補上），頂欄分校換成該生的分校。
+   * 逐日列的例外 tag：備註（「素食」）、不收費、改價。
+   * ponytail: 改價比的是現在的預設單價 —— 預設漲過價，舊的餐會全標改價；要準得讓後端回當時的預設
+   */
+  protected dayTags(d: MealRosterRow): string[] {
+    if (!d.ordered) return [];
+    const price = this.studentDefaultPrice();
+    return [
+      d.note?.trim() ?? '',
+      d.chargeable ? '' : '不收費',
+      price !== null && d.unitPrice !== null && d.unitPrice !== price ? '改價' : '',
+    ].filter(Boolean);
+  }
+
+  protected toggleMonth(month: string): void {
+    this.openMonth.update((m) => (m === month ? null : month));
+  }
+
+  /**
+   * 一位學生整段期間的餐記錄：區間 API 帶 studentId 逐頁撈完、按月在前端聚合（同月總覽）。
+   * 不帶頂欄分校 —— 問的是「這個學生」，不是「這間分校的這個學生」。後發蓋先發
+   */
+  private async loadStudent(): Promise<void> {
+    const st = this.pickedStudent();
+    const token = ++this.studentToken;
+    if (!st) {
+      this.studentLoading.set(false);
+      return;
+    }
+    const { dateFrom, dateTo } = this.studentRange();
+    this.studentLoading.set(true);
+    this.studentFailed.set(false);
+    try {
+      let price: number | null = null;
+      const records = await fetchAllPages(EXPORT_PAGE_SIZE, (page) =>
+        this.service
+          .range({ dateFrom, dateTo, studentId: st.id, page, pageSize: EXPORT_PAGE_SIZE })
+          .pipe(tap((res) => (price = res.defaultUnitPrice))),
+      );
+      if (token !== this.studentToken) return;
+      this.studentDefaultPrice.set(price);
+      this.studentRecords.set(records);
+    } catch {
+      if (token !== this.studentToken) return;
+      this.studentRecords.set([]);
+      this.studentFailed.set(true);
+    } finally {
+      if (token === this.studentToken) this.studentLoading.set(false);
+    }
+  }
+
+  // ponytail: 不分使用者的一個 key（同一台電腦的行政共用最近看過）；要分人再接 AuthService 的 user id
+  private rememberStudent(st: { id: string; name: string }): void {
+    const next = [st, ...this.recentStudents().filter((r) => r.id !== st.id)].slice(0, 3);
+    this.recentStudents.set(next);
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch {
+      // 無痕模式寫不進就算了
+    }
+  }
+
+  /**
+   * 用網址帶學生進來（學生檔案帳務章「看明細 →」，#3118）：`?mode=student&studentId=…`，期間預設這學期。
+   * 先用 id 查（名字晚點補上）
    */
   private applyEntryParams(): void {
     const q = inject(ActivatedRoute).snapshot.queryParamMap;
-    if (q.get('mode') !== 'range') return;
-    const isDay = (v: string | null): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
-    const from = q.get('dateFrom');
-    const to = q.get('dateTo');
-    this.mode.set('range');
-    const range = isDay(from) && isDay(to) && from <= to ? { dateFrom: from, dateTo: to } : null;
-    const picked = (['month', 'last-month', 'semester', '7', '30'] as const).find((p) => {
-      const r = this.periodRange(p);
-      return range ? r?.dateFrom === range.dateFrom && r.dateTo === range.dateTo : p === 'month';
-    });
-    this.periodPick.set(picked ?? 'custom');
-    const applied = range ?? this.defaultRange();
-    this.dateFrom.set(applied.dateFrom);
-    this.dateTo.set(applied.dateTo);
-    if (!picked) this.customRange.set([parseISO(applied.dateFrom), parseISO(applied.dateTo)]);
-
+    if (q.get('mode') !== 'student') return;
+    this.mode.set('student');
     const studentId = q.get('studentId');
     if (!studentId) return;
-    this.student.set({ id: studentId, name: '' } as Student);
-    // 分校清單可能比學生晚到：兩個都到了才對分校
-    combineLatest([
-      this.studentsService.get(studentId),
-      toObservable(this.campusCtx.campuses).pipe(
-        filter((list) => list.length > 0),
-        take(1),
-      ),
-    ]).subscribe({
-      next: ([{ data }]) => {
-        if (this.selectedStudent()?.id !== studentId) return;
-        this.student.set(data);
-        const campus = this.campusCtx.campuses().find((c) => data.campusNames.includes(c.name));
-        if (campus && !data.campusNames.includes(this.campusCtx.name() ?? '')) {
-          this.campusCtx.select(campus.id);
-        }
+    this.pickedStudent.set({ id: studentId, name: '' });
+    this.studentsService.get(studentId).subscribe({
+      next: ({ data }) => {
+        if (this.pickedStudent()?.id !== studentId) return;
+        this.pickedStudent.set({ id: data.id, name: data.name });
+        this.studentQuery.set(data);
+        this.rememberStudent({ id: data.id, name: data.name });
       },
       error: () => undefined,
     });
@@ -674,6 +860,8 @@ export class MealsComponent {
     return { dateFrom: `${today.slice(0, 7)}-01`, dateTo: today };
   }
 
+  /** 匯出面板從哪顆鈕開（區間、查學生各一顆，面板共用）：桌機貼著它往下開 */
+  protected exportTrigger: HTMLElement | null = null;
   /** 匯出中（逐頁撈完才下載）：鈕轉圈、不能連按 */
   protected readonly exporting = signal(false);
 
@@ -683,37 +871,35 @@ export class MealsComponent {
    * ponytail: 前端逐頁撈，一個區間幾千筆以內夠用；量大到要等很久再改成後端出檔（同 reports 的 revenue.csv）
    */
   protected async exportCsv(popover: HTMLElement): Promise<void> {
-    const range = this.queriedRange();
+    const student = this.isStudent() ? this.pickedStudent() : null;
+    const range = student ? this.studentRange() : this.queriedRange();
     if (!range || this.exporting()) return;
     this.exporting.set(true);
     try {
-      const rows: MealRosterRow[] = [];
-      for (let page = 1; ; page++) {
-        const res = await firstValueFrom(
-          this.service.range({
-            ...range,
-            studentId: this.selectedStudent()?.id,
-            campusId: this.campusCtx.id() ?? undefined,
-            page,
-            pageSize: EXPORT_PAGE_SIZE,
-          }),
-        );
-        rows.push(...res.data);
-        if (res.data.length < EXPORT_PAGE_SIZE || rows.length >= res.meta.total) break;
-      }
+      // 查學生：整段已經撈在手上，直接組檔
+      const rows = student
+        ? this.studentRecords()
+        : await fetchAllPages(EXPORT_PAGE_SIZE, (page) =>
+            this.service.range({
+              ...range,
+              campusId: this.campusCtx.id() ?? undefined,
+              page,
+              pageSize: EXPORT_PAGE_SIZE,
+            }),
+          );
       const url = URL.createObjectURL(
         new Blob([mealRangeCsv(rows)], { type: 'text/csv;charset=utf-8' }),
       );
       const link = document.createElement('a');
       link.href = url;
-      link.download = `餐費-${range.dateFrom}_${range.dateTo}.csv`;
+      link.download = `餐費-${student ? student.name + '-' : ''}${range.dateFrom}_${range.dateTo}.csv`;
       link.click();
       URL.revokeObjectURL(url);
       popover.hidePopover();
       this.messageService.add({
         severity: 'success',
         summary: '已匯出',
-        detail: `${monthDay(range.dateFrom)}–${monthDay(range.dateTo)} 的餐記錄 ${rows.length} 筆（CSV）`,
+        detail: `${student ? student.name + ' ' : ''}${monthDay(range.dateFrom)}–${monthDay(range.dateTo)} 的餐記錄 ${rows.length} 筆（CSV）`,
       });
     } catch (err) {
       this.messageService.add({
@@ -725,6 +911,11 @@ export class MealsComponent {
       this.exporting.set(false);
     }
   }
+
+  /** 匯出面板上的筆數 */
+  protected readonly exportCount = computed(() =>
+    this.isStudent() ? this.studentRecords().length : (this.summary()?.total ?? 0),
+  );
 
   /** A6：桌機貼著觸發鈕右緣往下開；手機是底部面板（CSS 管）—— 同家長餐費頁。匯出與例外面板共用 */
   protected placePopover(event: Event, trigger: HTMLElement | null): void {
@@ -754,7 +945,7 @@ export class MealsComponent {
     this.placePopover(event, this.exceptionTrigger);
   }
 
-  protected switchMode(mode: 'day' | 'month' | 'range'): void {
+  protected switchMode(mode: Mode): void {
     if (this.mode() === mode) return;
     this.mode.set(mode);
     this.currentPage.set(1);
