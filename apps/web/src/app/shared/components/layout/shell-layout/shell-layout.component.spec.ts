@@ -1330,6 +1330,24 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       expect(current[0].classList).toContain('aria-[current=page]:bg-accent-50');
     });
 
+    // #3087 擁有者 12-17「字太小了」：抽屜字級一律走 type scale（項目 16、群條 12、標頭 18／13…），
+    // 不再寫死 10.5／11／12.5px 這種低於 base 的 px。jsdom 量不到實際字級，守的是「不准再寫死 px」
+    it('抽屜裡的字級全走 token，不寫死 text-[…px]', async () => {
+      stubGroups = [
+        {
+          label: '學務管理',
+          items: [item('家長管理', '/admin/parents'), item('聯絡簿', '/admin/contact-book')],
+        },
+      ];
+      const { el } = await setup(['admin'], 'admin');
+      const drawer = el.querySelector('#shell-drawer')!;
+      expect(drawer.querySelectorAll('[data-part="drawer-item"]').length).toBe(2);
+      const hardcoded = Array.from(drawer.querySelectorAll<HTMLElement>('*'))
+        .map((n) => n.getAttribute('class') ?? '')
+        .filter((c) => /(^|\s)text-\[[\d.]+px\]/.test(c));
+      expect(hardcoded).toEqual([]);
+    });
+
     it('標頭放人：名字、「身分 · 分校」；底部身分與登出', async () => {
       const { el } = await setup(['admin'], 'admin');
       const head = el.querySelector('[data-part="drawer-head"]')!;
