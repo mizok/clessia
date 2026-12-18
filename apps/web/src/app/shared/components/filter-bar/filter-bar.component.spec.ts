@@ -114,13 +114,24 @@ describe('FilterBarComponent（#3062）', () => {
     expect(q('filter-bar-count')!.textContent!.trim()).toBe('2');
   });
 
+  it('欄位全是一直有值的（只有期間）：不畫「篩選」鈕，期間 chip 照出；多一欄非常駐的就畫回來（#3118）', () => {
+    const all = FIELDS();
+    host.fields.set(all.filter((f) => f.always));
+    fixture.detectChanges();
+    expect(q('filter-bar-toggle')).toBeNull();
+    expect(q('filter-chip-month')).not.toBeNull();
+    host.fields.set(all);
+    fixture.detectChanges();
+    expect(q('filter-bar-toggle')).not.toBeNull();
+  });
+
   describe('手機條件 chip 列（#3081）', () => {
     const chip = (key: string) => q(`filter-chip-${key}`)!;
     const chipText = (key: string) => chip(key).textContent!.replace(/\s+/g, ' ').trim();
 
     const chipKeys = () =>
-      [...q('filter-bar-conditions')!.querySelectorAll('[data-testid^="filter-chip-"]')].map(
-        (c) => c.getAttribute('data-testid')!.replace('filter-chip-', ''),
+      [...q('filter-bar-conditions')!.querySelectorAll('[data-testid^="filter-chip-"]')].map((c) =>
+        c.getAttribute('data-testid')!.replace('filter-chip-', ''),
       );
 
     // #3108 擁有者 12-18：預設值的欄不佔位，只在 sheet 裡
@@ -303,7 +314,8 @@ describe('FilterBarComponent（#3062）', () => {
 
     it('整頁都沒標 inline：照舊全攤在灰帶，沒有「更多篩選」', () => {
       expect(q('filter-bar-more')).toBeNull();
-      for (const key of ['class', 'event', 'unsigned']) expect(q(`filter-bar-${key}`)).not.toBeNull();
+      for (const key of ['class', 'event', 'unsigned'])
+        expect(q(`filter-bar-${key}`)).not.toBeNull();
     });
 
     it('標了兩顆：灰帶只有那兩顆（前導的期間照舊），其餘收進「更多篩選」；有在篩時寫數字', () => {
