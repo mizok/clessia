@@ -133,7 +133,16 @@
       [ariaLabel]="f.label"
       appendTo="body"
       [panelStyleClass]="f.long ? 'filter-bar__panel filter-bar__panel--long' : 'filter-bar__panel'"
+      [pt]="listPt"
     >
+      <ng-template #item let-o>
+        <span class="flex items-baseline gap-1.5"
+          >{{ o.label }}
+          @if (o.count !== undefined) {
+            <span class="text-zinc-600 tabular-nums">{{ o.count }}</span>
+          }
+        </span>
+      </ng-template>
       <ng-template #selectedItem>
         <span class="flex min-w-0 items-baseline gap-1.5">
           <small class="shrink-0 text-sm font-normal text-zinc-500">{{ f.label }}</small>
@@ -205,6 +214,9 @@
                 (click)="pick(f, o.value)"
               >
                 {{ o.label }}
+                @if (o.count !== undefined) {
+                  <span class="ml-1 font-normal tabular-nums opacity-70">{{ o.count }}</span>
+                }
               </button>
             }
           </div>

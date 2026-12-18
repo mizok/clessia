@@ -24,90 +24,44 @@
   }
 </app-page-open>
 
-<div class="bg-zinc-100">
-  <div
-    class="page-wrap clessia-filter-bar flex flex-col items-start gap-3 py-3 wide:min-h-16 wide:flex-row wide:flex-wrap wide:items-center wide:gap-4"
-    role="search"
-    aria-label="篩選家長"
+<!--
+  工具列（#3082，共用 app-filter-bar，R5「擁有者 12-17」）：搜尋｜狀態｜新增家長、匯入（匯入只在桌機）。
+  手機：搜尋＋「篩選」，狀態在底部 sheet；新增家長在底部欄（app-page-actions）。分校 chip 原樣留在下面，不進 sheet
+-->
+<div class="wide:bg-zinc-100">
+  <app-filter-bar
+    class="page-wrap wide:py-3"
+    ariaLabel="篩選家長"
+    [fields]="filterFields()"
+    (changed)="onStatusChange($any($event.value))"
   >
-    <!-- 手機：搜尋框＋「篩選：全部」＋次要行動同一列（#1314 ③）；桌機 contents 攤平回原本的排法 -->
-    <div class="flex w-full flex-wrap items-center gap-2 wide:contents">
-      <div
-        class="clessia-filter-search min-w-full wide:min-w-0 wide:w-[25rem] wide:max-w-[25rem] wide:flex-none"
-      >
-        <p-iconfield iconPosition="left">
-          <p-inputicon styleClass="pi pi-search" />
-          <input
-            type="search"
-            pInputText
-            placeholder="找姓名、Email 或手機"
-            aria-label="搜尋家長"
-            [ngModel]="searchQuery()"
-            (ngModelChange)="onSearchChange($event)"
-            class="clessia-filter-search-input"
-          />
-        </p-iconfield>
-      </div>
-      <!-- 手機：強制換行，「篩選」＋匯入落到搜尋列下一行靠右（A6） -->
-      <div class="order-1 h-0 w-full wide:hidden" aria-hidden="true"></div>
-      <app-filter-toggle
-        class="tbar-control order-2 ml-auto wide:order-none"
-        [summary]="filterSummary()"
-        [active]="selectedStatus() !== null"
-        [open]="filtersOpen()"
-        (click)="filterPanel.toggle($event)"
-        [always]="true"
-        controls="parents-filters"
-      />
-      <app-page-actions
-        class="order-2 wide:order-3"
-        [primary]="primaryAction"
-        (primaryClick)="openCreateDialog()"
-      >
-        <!-- A6 `.btn only-d`：匯入只在桌機（手機的底部動作列只有「新增家長」） -->
-        @if (canManage) {
-          <p-button
-            class="max-wide:hidden"
-            label="匯入學生與家長"
-            severity="secondary"
-            [outlined]="true"
-            (onClick)="openImportDialog()"
-          />
-        }
-      </app-page-actions>
+    <div filterBarSearch class="clessia-filter-search min-w-0">
+      <p-iconfield iconPosition="left">
+        <p-inputicon styleClass="pi pi-search" />
+        <input
+          type="search"
+          pInputText
+          placeholder="找姓名、Email 或手機"
+          aria-label="搜尋家長"
+          [ngModel]="searchQuery()"
+          (ngModelChange)="onSearchChange($event)"
+          class="clessia-filter-search-input"
+        />
+      </p-iconfield>
     </div>
-    <!-- 已套用的條件（#2206：只在手機），點 × 拿掉 -->
-    <app-active-filters
-      class="w-full wide:hidden"
-      [filters]="activeFilters()"
-      (removed)="onStatusChange(null)"
-    />
-
-    <!-- 篩選面板：桌機是貼在「篩選」鈕下的浮層（A6），手機是貼底抽屜（#2206） -->
-    <app-filter-panel
-      #filterPanel
-      [hasFilters]="selectedStatus() !== null"
-      (cleared)="onStatusChange(null)"
-      (openChange)="filtersOpen.set($event)"
-    >
-      <ng-template>
-        <div id="parents-filters" class="flex flex-col gap-3">
-          <p-select
-            [options]="statusOptions"
-            [ngModel]="selectedStatus()"
-            (ngModelChange)="onStatusChange($event)"
-            optionLabel="label"
-            optionValue="value"
-            size="small"
-            placeholder="啟用＋停用（不含封存）"
-            [fluid]="true"
-            styleClass="clessia-filter-control"
-            appendTo="body"
-          />
-        </div>
-      </ng-template>
-    </app-filter-panel>
-  </div>
+    <app-page-actions filterBarAction [primary]="primaryAction" (primaryClick)="openCreateDialog()">
+      <!-- A6 `.btn only-d`：匯入只在桌機（手機的底部動作列只有「新增家長」） -->
+      @if (canManage) {
+        <p-button
+          class="max-wide:hidden"
+          label="匯入學生與家長"
+          severity="secondary"
+          [outlined]="true"
+          (onClick)="openImportDialog()"
+        />
+      }
+    </app-page-actions>
+  </app-filter-bar>
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-2 pb-12">

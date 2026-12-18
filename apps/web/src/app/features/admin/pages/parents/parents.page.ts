@@ -19,11 +19,10 @@ import { EMPTY, Subject, catchError, debounceTime, distinctUntilChanged, switchM
 
 // PrimeNG
 import { ButtonModule } from 'primeng/button';
-import { FilterPanelComponent } from '@shared/components/filter-panel/filter-panel.component';
 import {
-  ActiveFiltersComponent,
-  type ActiveFilter,
-} from '@shared/components/active-filters/active-filters.component';
+  FilterBarComponent,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
 import { MessageService } from 'primeng/api';
 import type { MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
@@ -32,7 +31,6 @@ import { InputIconModule } from 'primeng/inputicon';
 import { TooltipModule } from 'primeng/tooltip';
 import { SkeletonModule } from 'primeng/skeleton';
 import { InputTextModule } from 'primeng/inputtext';
-import { SelectModule } from 'primeng/select';
 import { PagerComponent } from '@shared/components/pager/pager.component';
 
 // Responsive Table
@@ -49,7 +47,6 @@ import type { RouteObj } from '@core/smart-enums/routes-catalog';
 
 // Shared
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
-import { FilterToggleComponent } from '@shared/components/filter-toggle/filter-toggle.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
 import { ConfirmDialogComponent } from '@shared/components/confirm-dialog/confirm-dialog.component';
@@ -82,16 +79,14 @@ import { StatusPillComponent } from '../../../../shared/components/status/status
   selector: 'app-parents',
   standalone: true,
   imports: [
+    FilterBarComponent,
     StatusPillComponent,
     IdentityChipComponent,
     TextSwapDirective,
     SkeletonComponent,
     ReloadVeilComponent,
-    FilterPanelComponent,
-    ActiveFiltersComponent,
     ChapterHeadComponent,
     PagerComponent,
-    FilterToggleComponent,
     PageActionsComponent,
     PageOpenComponent,
     CampusChipsComponent,
@@ -103,7 +98,6 @@ import { StatusPillComponent } from '../../../../shared/components/status/status
     TooltipModule,
     SkeletonModule,
     InputTextModule,
-    SelectModule,
     EmptyStateComponent,
     LoadFailedComponent,
     PopupMenuComponent,
@@ -222,23 +216,16 @@ export class ParentsPage implements OnInit {
 
   // Status options
   protected readonly statusOptions = [
-    { label: '啟用＋停用（不含封存）', value: null },
+    { label: '啟用＋停用', value: null },
     { label: PARENT_STATUS_LABELS.active, value: 'active' as ParentStatus },
     { label: PARENT_STATUS_LABELS.inactive, value: 'inactive' as ParentStatus },
     { label: PARENT_STATUS_LABELS.archived, value: 'archived' as ParentStatus },
   ];
 
-  /** 「篩選」面板開合與摘要（#1314 ③）：搜尋框之外只有狀態一項；沒條件時鈕只寫「篩選」（A6 #fmeta） */
-  protected readonly filtersOpen = signal(false);
-  protected readonly filterSummary = computed(() => {
-    const status = this.selectedStatus();
-    return status === null ? '' : PARENT_STATUS_LABELS[status];
-  });
-  /** 手機的已套用條件 chip（#2206）：只有狀態一項 */
-  protected readonly activeFilters = computed<ActiveFilter[]>(() => {
-    const status = this.filterSummary();
-    return status ? [{ key: 'status', label: status }] : [];
-  });
+  /** 工具列的欄位（#3082，app-filter-bar）：搜尋框之外只有狀態一項 */
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    { key: 'status', label: '狀態', options: this.statusOptions, value: this.selectedStatus() },
+  ]);
 
   protected readonly activeCount = computed(() => this.summary().activeCount);
   /** 標題的人數不含封存：跟清單預設（不含封存）與分校 chip「全部 N」同一個口徑；封存的在狀態篩選裡看 */

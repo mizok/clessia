@@ -34,11 +34,11 @@ import { Router, RouterLink } from '@angular/router';
 
 // PrimeNG
 import { ButtonModule } from 'primeng/button';
-import { FilterPanelComponent } from '@shared/components/filter-panel/filter-panel.component';
 import {
-  ActiveFiltersComponent,
-  type ActiveFilter,
-} from '@shared/components/active-filters/active-filters.component';
+  FilterBarComponent,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
 import { MessageService } from 'primeng/api';
 import { injectOpenParentImport } from '../parents/parent-import-dialog/open-parent-import';
 import { AuthService } from '@core/auth.service';
@@ -95,7 +95,6 @@ import {
   type CampusCounts,
 } from '@shared/components/campus-chips/campus-chips.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
-import { FilterToggleComponent } from '@shared/components/filter-toggle/filter-toggle.component';
 import {
   PageActionsComponent,
   type PageAction,
@@ -115,17 +114,15 @@ const STATUS_TO_IS_ACTIVE: Record<StudentStatusFilter, boolean | undefined> = {
   selector: 'app-students',
   standalone: true,
   imports: [
+    FilterBarComponent,
     StatusPillComponent,
     CampusChipsComponent,
     TextSwapDirective,
     SkeletonComponent,
     ReloadVeilComponent,
-    FilterPanelComponent,
-    ActiveFiltersComponent,
     PageActionsComponent,
     PageOpenComponent,
     ChapterHeadComponent,
-    FilterToggleComponent,
     RouterLink,
     CommonModule,
     FormsModule,
@@ -194,10 +191,6 @@ export class StudentsPage implements OnInit {
         ]
       : [],
   );
-  private cardFilterLabel(): string {
-    const v = this.cardFilter();
-    return v ? this.cardFilterOptions().find((o) => o.value === v)!.label : '';
-  }
   /** 新開卡（含批次發卡，#2053）：`manage_students` */
   protected readonly canIssueCards = this.auth.hasPermission('manage_students');
   // 匯入學生與家長（易用性策略 A）：家長頁同一顆、同一個對話框，API 要 manage_students → canManageStudents
@@ -269,19 +262,6 @@ export class StudentsPage implements OnInit {
   // Computed
   readonly activeStudentCount = computed(() => this.summary().activeCount);
 
-  /** 手機的「篩選：全部」面板開合與摘要；桌機也渲染（A6 的篩選鈕） */
-  protected readonly filtersOpen = signal(false);
-  protected readonly filterSummary = computed(() => {
-    const grade = this.selectedGrade();
-    const status = this.statusFilter();
-    const parts = [
-      grade ? GRADE_LEVEL_LABELS[grade] : '',
-      status === 'active' ? '' : status === 'inactive' ? '已停用' : '含停用',
-      this.schoolMismatch() ? '年級跟學制對不上' : '',
-      this.cardFilterLabel(),
-    ].filter(Boolean);
-    return parts.length > 0 ? parts.join(' · ') : '全部';
-  });
   protected readonly hasFilter = computed(
     () =>
       this.selectedGrade() !== null ||
@@ -289,24 +269,50 @@ export class StudentsPage implements OnInit {
       this.schoolMismatch() ||
       this.cardFilter() !== null,
   );
-  /** 手機的已套用條件 chip（#2206）：跟 filterSummary 同一組條件，一顆一個 */
-  protected readonly activeFilters = computed<ActiveFilter[]>(() => {
-    const grade = this.selectedGrade();
-    const status = this.statusFilter();
-    const list: ActiveFilter[] = [];
-    if (grade) list.push({ key: 'grade', label: GRADE_LEVEL_LABELS[grade] });
-    if (status !== 'active')
-      list.push({ key: 'status', label: status === 'inactive' ? '已停用' : '含停用' });
-    if (this.schoolMismatch()) list.push({ key: 'school', label: '年級跟學制對不上' });
-    if (this.cardFilter()) list.push({ key: 'card', label: this.cardFilterLabel() });
-    return list;
-  });
 
-  protected removeFilter(key: string): void {
-    if (key === 'grade') this.onGradeChange(null);
-    else if (key === 'status') this.onStatusFilterChange('active');
-    else if (key === 'school') this.onSchoolMismatchChange(false);
-    else if (key === 'card') this.onCardFilterChange(null);
+  /** 工具列的欄位（#3082，app-filter-bar）：舊「篩選：全部」浮層的四組照搬；值仍是這頁的 signal */
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'grade',
+      label: '年級',
+      options: this.gradeOptions(),
+      value: this.selectedGrade(),
+    },
+    {
+      key: 'status',
+      label: '狀態',
+      options: this.statusOptions,
+      value: this.statusFilter(),
+      resetValue: 'active',
+    },
+    {
+      key: 'school',
+      label: '學校',
+      kind: 'switch',
+      options: [
+        { value: false, label: '全部' },
+        { value: true, label: '年級跟學制對不上' },
+      ],
+      value: this.schoolMismatch(),
+      resetValue: false,
+    },
+    ...(this.canPrintCards
+      ? [
+          {
+            key: 'card',
+            label: '卡片',
+            options: this.cardFilterOptions(),
+            value: this.cardFilter(),
+          },
+        ]
+      : []),
+  ]);
+
+  protected onFilterChange({ key, value }: FilterBarChange): void {
+    if (key === 'grade') this.onGradeChange(value as GradeLevel | null);
+    else if (key === 'status') this.onStatusFilterChange(value as StudentStatusFilter);
+    else if (key === 'school') this.onSchoolMismatchChange(value as boolean);
+    else if (key === 'card') this.onCardFilterChange(value as 'without' | 'today' | null);
   }
 
   /** 搜尋或任何篩選生效：色面標題改「符合篩選的 N 位」，名冊上方出現「顯示 N 位 · 清除篩選」 */
@@ -661,19 +667,12 @@ export class StudentsPage implements OnInit {
     this.loadStudents();
   }
 
-  /** 頁面上的「清除篩選」：搜尋與所有篩選一起清（只清篩選、搜尋還在，使用者會以為沒清乾淨） */
+  /** 頁面上的「清除篩選」：搜尋與所有篩選一起清（只清篩選、搜尋還在，使用者會以為沒清乾淨）。
+   *  sheet 的「清除」只清篩選、不清搜尋（計畫席 11-03 裁定）——那是 app-filter-bar 自己的草稿清除 */
   protected clearFilters(): void {
     this.searchQuery.set('');
     // chip 也放回全部（chip 那條 toObservable 會再發一次 loadStudents，switchMap 收成一支）
     this.campusSelection.set(NO_CAMPUS_SELECTION);
-    this.clearPanelFilters();
-  }
-
-  /**
-   * 抽屜的「清除」只清篩選條件、不清搜尋框（計畫席 11-03 裁定，#2206 ①b）：
-   * 搜尋框在抽屜外，在抽屜裡按清除卻把外面打的字無聲清掉，會讓人困惑
-   */
-  protected clearPanelFilters(): void {
     this.selectedGrade.set(null);
     this.statusFilter.set('active');
     this.schoolMismatch.set(false);
