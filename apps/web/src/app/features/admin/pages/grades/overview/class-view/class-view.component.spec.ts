@@ -568,6 +568,34 @@ describe('ClassViewComponent', () => {
     expect(component['selectedGrades']()).toEqual([]);
   });
 
+  // #3107 二讀 V2：科目從 sheet 套用後真的篩掉別科的班
+  it('sheet 選科目「英文」套用後，清單只剩英文的班', () => {
+    TestBed.inject(ReferenceDataService).subjects.set([
+      { id: 'sub-1', name: '數學' },
+      { id: 'sub-2', name: '英文' },
+    ] as any);
+    const host = renderRows([
+      cls(),
+      cls({
+        id: 'cl2',
+        name: 'E班',
+        courseId: 'c2',
+        courseName: '英文會話',
+        subjectId: 'sub-2',
+        subjectName: '英文',
+      }),
+    ]);
+    const rows = () =>
+      [...host.querySelectorAll('[data-part=class-row]')].map((r) =>
+        r.textContent!.includes('E班') ? 'E班' : r.textContent!.includes('A班') ? 'A班' : '?',
+      );
+    expect(rows().sort()).toEqual(['A班', 'E班']);
+    const sh = sheet();
+    sh.pick('subject', '英文');
+    sh.press('filter-sheet-apply');
+    expect(rows()).toEqual(['E班']);
+  });
+
   // 計畫席 11-03 裁定（#2206）：sheet 裡的清除只清年級與科目；搜尋框與「待登錄」都在 sheet 外，不動
   it('sheet 的「清除」只清年級與科目，搜尋與待登錄留著', () => {
     renderRows([cls()]);

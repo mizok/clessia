@@ -1,6 +1,7 @@
 import { AuthService } from '@core/auth.service';
 import { SystemClockService } from '@core/system-clock.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 import { signal } from '@angular/core';
 import { NEVER, type Observable, Subject, of, throwError } from 'rxjs';
@@ -10,6 +11,7 @@ import { DialogService } from 'primeng/dynamicdialog';
 
 import { CoursesFilterStateService } from './courses-filter-state.service';
 import { CoursesPage } from './courses.page';
+import { FilterBarComponent } from '@shared/components/filter-bar/filter-bar.component';
 import { DeactivateCourseDialogComponent } from './deactivate-course-dialog/deactivate-course-dialog.component';
 import { CampusContextService } from '@core/campus-context.service';
 import { CoursesService } from '@core/courses.service';
@@ -778,6 +780,34 @@ describe('CoursesPage', () => {
       expect(norm(el().querySelector('[data-testid="intervention"]'))).toContain('只看這幾個班');
     });
 
+    // #3107 二讀 C8：C2 期間搜尋與篩選暫不套用——工具列帶 muted，回全部課程就拿掉
+    it('C2「只看這幾個班」時工具列 muted，按「看全部課程」回來就不是', () => {
+      setup();
+      const bar = () =>
+        fixture.debugElement.query(By.directive(FilterBarComponent))
+          .componentInstance as FilterBarComponent;
+      const again = () =>
+        coursesServiceMock.list.mockReturnValueOnce(
+          of({
+            data: [course('c1', '國一國文'), course('c2', '國二國文')],
+            meta: { total: 2, page: 1, pageSize: 20, totalPages: 1 },
+            summary: { bySubject: [] },
+          }),
+        );
+      expect(bar().muted()).toBe(false);
+      again();
+      component['onFilterIntervention']();
+      if (vi.isFakeTimers()) vi.advanceTimersByTime(1000);
+      fixture.detectChanges();
+      expect(bar().muted()).toBe(true);
+
+      again();
+      component['exitIntervention']();
+      if (vi.isFakeTimers()) vi.advanceTimersByTime(1000);
+      fixture.detectChanges();
+      expect(bar().muted()).toBe(false);
+    });
+
     it('C2「只看這幾個班」：課程仍顯示、底下只留需介入的班；「看全部課程」還原', () => {
       setup();
       // 切到需介入會重新取課程；回同一批
@@ -1346,6 +1376,44 @@ describe('CoursesPage', () => {
     });
 
     // 計畫席 11-03 裁定（#2206）：sheet 裡的清除只清條件，搜尋框在 sheet 外不動；空狀態的「清除篩選」照舊全清
+    // #3107 二讀 C5／C7：從 app-filter-bar 套用科目與狀態，真的進到課程查詢
+    it('從 sheet 套用科目與狀態：課程查詢帶 subjectId 與 isActive', () => {
+      refDataMock.subjects.set([{ id: 's-zh', name: '國文' }]);
+      try {
+        setup();
+        coursesServiceMock.list.mockClear();
+        fbq('filter-bar-toggle')!.click();
+        fixture.detectChanges();
+        sheetButtons('subject')
+          .find((b) => fbText(b) === '國文')!
+          .click();
+        sheetButtons('status')
+          .find((b) => fbText(b) === '停用')!
+          .click();
+        fixture.detectChanges();
+        fbq('filter-sheet-apply')!.click();
+        fixture.detectChanges();
+        // 有條件時另有一支只拿總數的請求（pageSize 1），所以看「有一支帶了條件」而不是最後一支
+        expect(coursesServiceMock.list).toHaveBeenCalledWith(
+          expect.objectContaining({ subjectId: 's-zh', isActive: false }),
+        );
+      } finally {
+        refDataMock.subjects.set([]);
+      }
+    });
+
+    // #3107 二讀 C6：工具列的「含歷史班級」開關真的去讀已結束的班
+    it('按工具列的「含歷史班級」：去讀已結束的班（includeHistorical），並出結束日起訖', () => {
+      setup();
+      classesServiceMock.list.mockClear();
+      fbq('filter-bar-historical')!.click();
+      fixture.detectChanges();
+      expect(classesServiceMock.list).toHaveBeenCalledWith(
+        expect.objectContaining({ includeHistorical: true }),
+      );
+      expect(el().querySelectorAll('[data-part=historical-range] p-datepicker')).toHaveLength(2);
+    });
+
     it('sheet 的清除只清條件、留著搜尋；空狀態的清除篩選連搜尋一起清', () => {
       setup();
       const c = component as unknown as Record<string, any>;
