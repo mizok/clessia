@@ -192,6 +192,11 @@ describe('EnrollmentComponent（家長端報名申請）', () => {
       fixture.detectChanges();
       expect(q('catalog-skeleton')).toBeNull();
       expect(text()).toContain('目前沒有開放報名的開課班');
+      expect(
+        (el() as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/no-classes-256.png');
     });
 
     it('依科目分組；已在班上、申請中、已登記候補的列出但不能選，寫原因；剩 3 位以下紅字', async () => {

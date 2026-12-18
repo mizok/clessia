@@ -188,6 +188,11 @@ describe('AddCourseComponent（家長端加選課程）', () => {
       await setup({ classes: [cls({ enrolled: true })] });
       expect(title()).toBe('林子晴目前沒有可以加選的班。');
       expect(text()).toContain('目前沒有適合的可加選課程。');
+      expect(
+        (el() as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/parent-no-class-256.png');
       expect(el().querySelector('a[href="/parent/trial"]')).not.toBeNull();
     });
 

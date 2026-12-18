@@ -203,6 +203,11 @@ describe('TrialComponent（家長端試聽申請）', () => {
       fixture.detectChanges();
       expect(q('catalog-skeleton')).toBeNull();
       expect(text()).toContain('目前沒有開放試聽的班');
+      expect(
+        (el() as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/no-classes-256.png');
     });
 
     // 擁有者 12-08：試聽選班不選課程、不顯示課程封面
