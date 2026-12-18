@@ -48,7 +48,7 @@
       <span class="text-sm font-medium text-zinc-600">明細 *</span>
 
       @for (item of items(); track item.key) {
-        <!-- 窄（<861，#3000）：類型｜金額｜刪除一行、說明換到下一行；四欄的最小寬 96＋120＋140 在 390 會撐破對話框 -->
+        <!-- 窄（<861，#3000）：類型｜金額｜刪除一行、說明換到下一行撐滿整列（右緣對齊 ×）；四欄的最小寬 96＋120＋140 在 390 會撐破對話框 -->
         <div
           [style.view-transition-name]="'invoice-item-' + item.key"
           class="vt-row grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 wide:grid-cols-[minmax(96px,1fr)_minmax(120px,1fr)_minmax(140px,2fr)_auto]"
@@ -82,7 +82,7 @@
             pInputText
             maxlength="200"
             placeholder="說明（選填）"
-            class="col-span-2 row-start-2 min-w-0 wide:col-span-1 wide:row-start-auto"
+            class="col-span-3 row-start-2 min-w-0 wide:col-span-1 wide:row-start-auto"
             [ngModel]="item.note"
             (ngModelChange)="updateItem($index, 'note', $event)"
             [attr.aria-label]="'第 ' + ($index + 1) + ' 筆明細的說明'"
