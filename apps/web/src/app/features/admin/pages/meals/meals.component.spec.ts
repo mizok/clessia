@@ -2270,6 +2270,62 @@ describe('MealsComponent', () => {
       expect(created).toHaveLength(1);
     });
 
+    it('兩個月都有沒開的：「去帳務頁開帳單」連後面那個月（C1）', async () => {
+      await goStudent();
+      await pick([...records, rec('2026-12-01')]);
+      expect(q('student-foot-link')!.getAttribute('href')).toBe(
+        '/admin/payments?billingRun=month&month=2026-12',
+      );
+    });
+
+    it('先選 A 再選 B：A 的回應晚到也不蓋掉 B（C5）', async () => {
+      await goStudent();
+      const lateA = new Subject<ReturnType<typeof res>>();
+      meals.range
+        .mockReturnValueOnce(lateA)
+        .mockReturnValueOnce(
+          of(res([rec('2026-09-02', { studentId: 'b', studentName: '李思妤' })])),
+        );
+      component['pickStudent']({ id: 'a', name: '王柏翰' });
+      component['pickStudent']({ id: 'b', name: '李思妤' });
+      await settle();
+      lateA.next(res(records));
+      lateA.complete();
+      await settle();
+      expect(component['studentRecords']().map((r) => r.studentId)).toEqual(['b']);
+      expect(title()).toBe('李思妤 這學期訂了 1 份， NT$ 75。');
+    });
+
+    it('換期間就用新的起訖重查（這學期 → 上個月，C8）', async () => {
+      await goStudent();
+      await pick();
+      meals.range.mockClear();
+      component['onStudentFieldChange']({ key: 'period', value: 'last-month' });
+      await settle();
+      expect(meals.range.mock.calls.at(-1)![0]).toMatchObject({
+        studentId: 'stu-7',
+        dateFrom: '2026-09-01',
+        dateTo: '2026-09-30',
+      });
+      // 替身回的是整份，期間外的不算：上個月（9 月）只有 9/2 那份
+      expect(title()).toBe('陳宥安 上個月訂了 1 份， NT$ 75。');
+    });
+
+    it('匯出的檔名帶學生名與起訖（C12）', async () => {
+      await goStudent();
+      await pick();
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x');
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+      const names: string[] = [];
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        names.push(this.download);
+      });
+      await component['exportCsv']({ hidePopover: vi.fn() } as unknown as HTMLElement);
+      expect(names).toEqual(['餐費-陳宥安-2026-08-01_2027-01-31.csv']);
+    });
+
     describe('用網址帶學生進來（學生檔案帳務章「看明細 →」）', () => {
       const students = { get: vi.fn(), list: vi.fn() };
       async function enterWith(params: Record<string, string>) {
