@@ -120,6 +120,33 @@ describe('InvoiceFormDialogComponent', () => {
     expect(rows()[1]).toBe(third);
   });
 
+  // #3000：390 寬時四欄的最小寬（96＋120＋140＋刪除鈕）撐破對話框。jsdom 量不到寬度（瀏覽器實量見 PR），
+  // 這裡守根因：窄版的欄寬沒有固定最小值、說明欄自己一行；四欄只在桌機（wide:）才出現
+  it('#3000：明細列窄版是兩行（類型｜金額｜刪除、說明換行），桌機才是四欄', async () => {
+    await TestBed.configureTestingModule({
+      imports: [InvoiceFormDialogComponent],
+      providers: [
+        { provide: InvoicesService, useValue: {} },
+        { provide: StudentsService, useValue: { list: vi.fn() } },
+        { provide: SystemClockService, useValue: { todayTaipei: () => '2026-12-01' } },
+        { provide: MessageService, useValue: { add: vi.fn() } },
+        { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        ...settingsProviders(),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(InvoiceFormDialogComponent);
+    fixture.detectChanges();
+    const row = fixture.nativeElement.querySelector(
+      '[data-testid="invoice-item-row"]',
+    ) as HTMLElement;
+    const narrow = [...row.classList].filter((c) => c.startsWith('grid-cols-'));
+    expect(narrow).toEqual(['grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]']);
+    expect([...row.classList].some((c) => c.startsWith('wide:grid-cols-[minmax(96px'))).toBe(true);
+    const note = row.querySelector('input[placeholder="說明（選填）"]')!;
+    expect(note.classList).toContain('row-start-2');
+    expect(note.classList).toContain('col-span-2');
+  });
+
   // #2468：學生欄的可及名稱要落在真正的 input 上（placeholder 不算名稱）
   it('#2468：學生欄的名稱是「學生 *」label（for 指到真正的 input）', async () => {
     await TestBed.configureTestingModule({
