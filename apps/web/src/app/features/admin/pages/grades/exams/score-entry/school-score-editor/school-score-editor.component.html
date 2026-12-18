@@ -59,16 +59,10 @@
     載入學生列表...
   </div>
 } @else if (students().length === 0) {
-  <div class="flex flex-col items-center gap-2 p-12 text-sm text-zinc-600">
-    <i class="pi pi-users text-2xl" aria-hidden="true"></i>
-    <span>
-      @if (statusFilter() === 'pending') {
-        此分校目前沒有待登錄的學生
-      } @else {
-        找不到符合條件的學生
-      }
-    </span>
-  </div>
+  <app-empty-state
+    [illustration]="statusFilter() === 'pending' ? 'all-clear' : 'no-results'"
+    [title]="statusFilter() === 'pending' ? '此分校目前沒有待登錄的學生' : '找不到符合條件的學生'"
+  />
 } @else {
   <div class="mt-6 flex flex-col border-t border-zinc-900" data-part="list">
     @for (s of students(); track s.studentId) {

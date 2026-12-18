@@ -119,7 +119,7 @@
         } @else if (visibleTemplates().length === 0) {
           @if (searchQuery()) {
             <app-empty-state
-              icon="pi pi-search"
+              illustration="no-results"
               title="找不到符合的方案"
               [description]="'沒有找到符合「' + searchQuery() + '」的方案'"
             >
@@ -132,7 +132,7 @@
             </app-empty-state>
           } @else {
             <app-empty-state
-              icon="pi pi-wallet"
+              illustration="no-fee-plan"
               title="還沒有價目表"
               description="報名時要選一個方案，系統照它開第一張帳單。月繳、堂數制直接建；期繳要先在「期制」排好期。"
             >
@@ -285,7 +285,7 @@
       <app-skeleton reloadSkeleton label="收費期間載入中" [count]="2" />
       @if (calendarGroups().length === 0) {
         <app-empty-state
-          icon="pi pi-calendar"
+          illustration="no-calendar"
           title="尚未建立期制"
           description="期制是一組不重疊的期，例如「國中部學期制」。先建期制，再在底下建期"
         >
@@ -361,7 +361,7 @@
                   </div>
                 </div>
               } @empty {
-                <p class="m-0 py-3 text-md text-zinc-600">這個期制還沒有期</p>
+                <app-empty-state illustration="no-calendar" small title="這個期制還沒有期" />
               }
               @if (group.calendar.isActive) {
                 <div class="flex flex-wrap gap-2 pt-3">

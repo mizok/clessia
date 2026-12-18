@@ -70,8 +70,11 @@
       <app-load-failed description="沒有讀到分校清單，可能是連線問題" (retry)="loadCampuses()" />
     } @else if (campuses().length === 0) {
       @if (searchQuery()) {
-        <p class="m-0 flex flex-wrap items-center gap-3 py-8 text-base text-zinc-700">
-          找不到「{{ searchQuery() }}」。可以用分校名、路名或電話找。
+        <app-empty-state
+          illustration="no-results"
+          [title]="'找不到「' + searchQuery() + '」。'"
+          description="可以用分校名、路名或電話找。"
+        >
           <button
             type="button"
             class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-8"
@@ -79,10 +82,10 @@
           >
             清除搜尋
           </button>
-        </p>
+        </app-empty-state>
       } @else {
         <app-empty-state
-          icon="pi pi-building"
+          illustration="no-building"
           title="還沒有分校"
           description="分校是上課的地點。課程、班級、學生報名都掛在分校底下，所以從這裡開始。"
         >

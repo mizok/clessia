@@ -28,11 +28,13 @@ import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-n
 import { personHue } from '@shared/utils/person-hue.util';
 import { todayLocal } from '@shared/utils/session-time.util';
 import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields/batch-plan-fields.component';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 @Component({
   selector: 'app-student-picker-dialog',
   standalone: true,
   imports: [
+    EmptyStateComponent,
     DialogFrameComponent,
     DialogStepsComponent,
     FormsModule,

@@ -28,10 +28,11 @@ import { CampusesService, type Campus, type Classroom } from '@core/campuses.ser
  */
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 @Component({
   selector: 'app-classrooms-dialog',
   standalone: true,
-  imports: [BackdropCloseDirective, DialogFrameComponent, FormsModule],
+  imports: [EmptyStateComponent, BackdropCloseDirective, DialogFrameComponent, FormsModule],
   template: `
     <dialog
       #dialog
@@ -43,35 +44,43 @@ import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-c
       @if (campus(); as campus) {
         <!-- 共用殼（#2290）。A6 的副標是教室清單＋每間「⋯」；#2396 彈窗不放副標 → 清單搬進內容區第一行（D 類） -->
         <app-dialog-frame [title]="'教室：' + campus.name" (closed)="close()">
-          <p class="m-0 text-md text-zinc-600" data-rooms>
-            @if (loadFailed()) {
-              沒有讀到教室清單。<button
-                type="button"
-                class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 font-semibold text-zinc-900 underline [font:inherit] wide:min-h-0"
-                (click)="load()"
-              >
-                重試
-              </button>
-            } @else if (rooms() === null) {
-              讀取中…
-            } @else if (rooms()!.length === 0) {
-              這個分校還沒有教室
-            } @else {
-              @for (room of rooms(); track room.id; let last = $last) {
-                <span class="whitespace-nowrap"
-                  >{{ roomLabel(room)
-                  }}<button
-                    type="button"
-                    class="ml-0.5 inline-grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent align-middle text-zinc-700 hover:bg-zinc-100 wide:-my-1 wide:size-7"
-                    [attr.aria-label]="room.name + ' 的更多動作'"
-                    (click)="openRoomMenu($event, room)"
-                  >
-                    <i class="pi pi-ellipsis-h text-sm" aria-hidden="true"></i></button
-                  >{{ last ? '' : '、' }}</span
+          @if (!loadFailed() && rooms()?.length === 0) {
+            <!-- 沒有教室：空狀態（#3074）；下面的新增欄照舊 -->
+            <app-empty-state
+              data-rooms
+              illustration="no-building"
+              small
+              title="這個分校還沒有教室"
+            />
+          } @else {
+            <p class="m-0 text-md text-zinc-600" data-rooms>
+              @if (loadFailed()) {
+                沒有讀到教室清單。<button
+                  type="button"
+                  class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 font-semibold text-zinc-900 underline [font:inherit] wide:min-h-0"
+                  (click)="load()"
                 >
+                  重試
+                </button>
+              } @else if (rooms() === null) {
+                讀取中…
+              } @else {
+                @for (room of rooms(); track room.id; let last = $last) {
+                  <span class="whitespace-nowrap"
+                    >{{ roomLabel(room)
+                    }}<button
+                      type="button"
+                      class="ml-0.5 inline-grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent align-middle text-zinc-700 hover:bg-zinc-100 wide:-my-1 wide:size-7"
+                      [attr.aria-label]="room.name + ' 的更多動作'"
+                      (click)="openRoomMenu($event, room)"
+                    >
+                      <i class="pi pi-ellipsis-h text-sm" aria-hidden="true"></i></button
+                    >{{ last ? '' : '、' }}</span
+                  >
+                }
               }
-            }
-          </p>
+            </p>
+          }
 
           @if (deleting(); as room) {
             <div

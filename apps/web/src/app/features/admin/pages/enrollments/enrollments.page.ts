@@ -97,10 +97,12 @@ import {
   type PageAction,
 } from '@shared/components/page-actions/page-actions.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 @Component({
   selector: 'app-enrollments',
   imports: [
     PageActionsComponent,
+    EmptyStateComponent,
     TextSwapDirective,
     SkeletonComponent,
     CampusScopeNoteComponent,
@@ -320,7 +322,13 @@ export class EnrollmentsPage {
         ],
       },
     },
-    { key: 'class', label: '開課班', options: this.classOptions(), value: this.classId(), long: true },
+    {
+      key: 'class',
+      label: '開課班',
+      options: this.classOptions(),
+      value: this.classId(),
+      long: true,
+    },
     { key: 'event', label: '事件', options: this.eventOptions, value: this.event() },
     { key: 'status', label: '狀態', options: this.statusOptions, value: this.status() },
   ]);

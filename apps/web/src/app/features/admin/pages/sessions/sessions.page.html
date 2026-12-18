@@ -334,8 +334,7 @@
           />
         </section>
       } @empty {
-        <p class="m-0 py-8 text-base text-zinc-700">沒有符合條件的課堂。</p>
-        <app-campus-scope-note />
+        <app-empty-state illustration="no-results" title="沒有符合條件的課堂。" campusScoped />
       }
     } @else if (layout(); as l) {
       <!-- A6 `.pkl`：有課就印。日名後面除了「今天」都有一個空格。

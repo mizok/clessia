@@ -27,6 +27,7 @@ import { SearchFieldComponent } from '@shared/components/search-field/search-fie
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 const PAGE_SIZE = LIST_PAGE_SIZE;
 const MONTHS_BACK = 12;
@@ -50,6 +51,7 @@ const UNFILTERABLE_CHANGE_TYPES = new Set(['creation', 'makeup']);
 @Component({
   selector: 'app-changes',
   imports: [
+    EmptyStateComponent,
     TextSwapDirective,
     SkeletonComponent,
     CampusScopeNoteComponent,

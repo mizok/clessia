@@ -80,37 +80,41 @@
     <p class="m-0 text-error-600">查詢失敗，請稍後再試。</p>
   } @else if (rows().length === 0) {
     <div data-testid="empty">
-      <p class="m-0 py-4 text-base text-zinc-700">
-        @if (month() === 'last30') {
-          近 30 天沒有報名進出。
-        } @else if (hasPeriod()) {
-          {{ periodLabel() }}沒有報名進出。
-        } @else {
-          沒有符合條件的報名。
+      <app-empty-state
+        [illustration]="hasFilter() ? 'no-results' : 'quiet-day'"
+        [title]="
+          month() === 'last30'
+            ? '近 30 天沒有報名進出。'
+            : hasPeriod()
+              ? periodLabel() + '沒有報名進出。'
+              : '沒有符合條件的報名。'
+        "
+      >
+        @if (hasFilter()) {
+          <button
+            type="button"
+            class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+            data-testid="clear-filters"
+            (click)="clearFilters()"
+          >
+            清除篩選
+          </button>
         }
-      </p>
-      @if (hasFilter()) {
-        <button
-          type="button"
-          class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
-          data-testid="clear-filters"
-          (click)="clearFilters()"
-        >
-          清除篩選
-        </button>
-      }
-      @if (!hasFilter()) {
-        <!-- 三要素：報名從哪裡來、要先有什麼（班和費用方案） -->
-        <p class="m-0 pb-4 text-md text-zinc-600" data-testid="empty-how">
-          報名要先有班和費用方案：到班級頁按「加入學生」，或匯入學生與家長時一起報名。
-        </p>
-        <a
-          class="inline-flex h-11 items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50"
-          routerLink="/admin/courses"
-          data-testid="empty-prev"
-          >去課程與班級</a
-        >
-      }
+        @if (!hasFilter()) {
+          <div class="flex flex-col items-center">
+            <!-- 三要素：報名從哪裡來、要先有什麼（班和費用方案） -->
+            <p class="m-0 pb-4 text-md text-zinc-600" data-testid="empty-how">
+              報名要先有班和費用方案：到班級頁按「加入學生」，或匯入學生與家長時一起報名。
+            </p>
+            <a
+              class="inline-flex h-11 items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50"
+              routerLink="/admin/courses"
+              data-testid="empty-prev"
+              >去課程與班級</a
+            >
+          </div>
+        }
+      </app-empty-state>
     </div>
     <app-campus-scope-note />
   } @else {
