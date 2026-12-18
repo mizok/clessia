@@ -153,7 +153,7 @@
     } @else if (visibleRows().length === 0) {
       @if (narrowed() || campusPicked()) {
         <app-empty-state
-          icon="pi pi-search"
+          illustration="no-results"
           title="找不到符合的人員"
           description="沒有找到符合篩選條件的人員，請嘗試其他條件"
         >
@@ -166,7 +166,7 @@
         </app-empty-state>
       } @else {
         <app-empty-state
-          icon="pi pi-users"
+          illustration="no-people"
           title="還沒有人員"
           description="老師與行政各自一個帳號，排課、點名才指得到人。只有你一個人用的話可以先不建。"
         >

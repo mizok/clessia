@@ -585,6 +585,11 @@ describe('NotificationsComponent（管理端發布）', () => {
       expect(dialog()).toBeNull();
       expect(el().querySelector('[data-testid="empty-send"]')).toBeNull();
       expect(el().textContent).toContain('還沒有發布過公告。');
+      expect(
+        (el() as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/no-notices-256.png');
     });
 
     it('空狀態有權限也不另放「發送通知」：主按鈕只在頁首一顆', async () => {

@@ -1336,6 +1336,11 @@ describe('MealsComponent', () => {
 
       const text = emptyStateText();
       expect(text).toContain('這天沒有名單');
+      expect(
+        (fixture.nativeElement as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/quiet-day-256.png');
       expect(text).toContain('名單來自當天有課的班級');
       expect(text).not.toContain('候選');
     });

@@ -18,6 +18,7 @@ import {
   type InlineNoticeSeverity,
 } from '@shared/components/inline-notice/inline-notice.component';
 import { DataChipComponent } from '@shared/components/status/data-chip/data-chip.component';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 export interface RosterPanelSession {
   eventId: string;
@@ -43,6 +44,7 @@ export interface RosterPanelSession {
   selector: 'app-attendance-roster-panel',
   standalone: true,
   imports: [
+    EmptyStateComponent,
     DialogFrameComponent,
     DataChipComponent,
     ButtonModule,

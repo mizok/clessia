@@ -47,11 +47,13 @@ import {
 import { injectOptimisticRemove } from '@shared/utils/optimistic-remove.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 @Component({
   selector: 'app-leave',
   standalone: true,
   imports: [
+    EmptyStateComponent,
     AuditLogButtonComponent,
     TextSwapDirective,
     SkeletonComponent,

@@ -184,7 +184,7 @@ describe('FeeTemplatesComponent', () => {
     (f.componentInstance as unknown as Internals).templates.set([]);
     f.detectChanges();
     const el = (f.nativeElement as HTMLElement).querySelector(
-      'app-empty-state[icon="pi pi-wallet"]',
+      'app-empty-state[illustration="no-fee-plan"]',
     )!;
     return { f, el };
   };
@@ -518,6 +518,12 @@ describe('FeeTemplatesComponent', () => {
       billingCalendars.list.mockReturnValue(of({ data: [] }));
       load([], []);
       expect(root().textContent).toContain('尚未建立期制');
+      // 頁上同時有價目表分頁的空狀態（no-fee-plan），只看期制那一個
+      expect(
+        [...root().querySelectorAll('[data-testid="empty-state-illustration"]')].map((i) =>
+          i.getAttribute('src'),
+        ),
+      ).toContain('/illustrations/empty/no-calendar-256.png');
       expect(root().querySelector('[data-testid="new-period-btn"]')).toBeNull();
     });
   });
@@ -596,6 +602,11 @@ describe('FeeTemplatesComponent', () => {
       await load([]);
       const ch = el().querySelector(`[data-calendar="${CAL.id}"]`)!;
       expect(ch.textContent).toContain('這個期制還沒有期');
+      expect(
+        (ch as HTMLElement)
+          .querySelector('[data-testid="empty-state-illustration"]')
+          ?.getAttribute('src'),
+      ).toBe('/illustrations/empty/no-calendar-256.png');
       expect(ch.querySelector('[data-testid="open-period-template"]')).not.toBeNull();
     });
 

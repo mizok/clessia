@@ -132,8 +132,10 @@
   @if (loading()) {
     <app-skeleton label="學生資料載入中" [count]="3" />
   } @else if (!student()) {
+    <!-- 載入失敗不配圖（#3074） -->
     <app-empty-state
       icon="pi pi-user"
+      [illustration]="loadFailed() ? undefined : 'not-found'"
       [title]="loadFailed() ? '無法載入學生資料' : '找不到學生資料'"
       [description]="loadFailed() ? '請稍後再試' : '可能已刪除，或不在你管理的分校'"
     >

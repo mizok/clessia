@@ -50,7 +50,7 @@
     } @else if (loadError()) {
       <p class="m-0 pt-4 text-base text-error-700" role="alert">查詢失敗，請稍後再試。</p>
     } @else if (entries().length === 0) {
-      <p class="m-0 py-8 text-base text-zinc-700">這個月沒有符合的異動。</p>
+      <app-empty-state illustration="no-results" small title="這個月沒有符合的異動。" />
     } @else {
       <p appTextSwap class="m-0 pt-4 text-md text-zinc-600">共 {{ total() }} 則</p>
       <app-change-log-list

@@ -72,10 +72,16 @@ describe('學校行事曆的日期與預設期（#1160）', () => {
 });
 
 describe('SchoolCalendarPage（#1160 PR3）', () => {
-  function setup(events: SchoolCalendarEvent[], periods = [P_SPRING, P_FALL], fail = false) {
+  function setup(
+    events: SchoolCalendarEvent[],
+    periods = [P_SPRING, P_FALL],
+    fail: boolean | { status: number } = false,
+  ) {
     stubDialog();
     const calendarEvents = vi.fn(() =>
-      fail ? throwError(() => new Error('x')) : of({ data: events, meta: { periods } }),
+      fail
+        ? throwError(() => (fail === true ? new Error('x') : fail))
+        : of({ data: events, meta: { periods } }),
     );
     TestBed.configureTestingModule({
       imports: [SchoolCalendarPage],
@@ -130,12 +136,27 @@ describe('SchoolCalendarPage（#1160 PR3）', () => {
     const { el } = setup([], [P_FALL]);
     expect(el.textContent).toContain('還沒填開學／休業式');
     expect(el.textContent).toContain('這期還沒有 明湖國中 的行事曆');
+    expect(
+      (el as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/no-calendar-256.png');
   });
 
   it('讀取失敗 → 失敗畫面（不是空狀態）', () => {
     const { el } = setup([], [], true);
     expect(el.textContent).not.toContain('這期還沒有');
     expect(el.querySelector('app-load-failed')).not.toBeNull();
+  });
+
+  it('學校不存在（404）→「找不到這所學校」＋圖，不是載入失敗（#3074）', () => {
+    const { fixture } = setup([], [P_SPRING, P_FALL], { status: 404 });
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('app-load-failed')).toBeNull();
+    expect(el.textContent).toContain('找不到這所學校');
+    expect(el.querySelector('[data-testid="empty-state-illustration"]')?.getAttribute('src')).toBe(
+      '/illustrations/empty/not-found-256.png',
+    );
   });
 
   it('新增成功：只把自己這所（data[0]）插進列表', () => {
