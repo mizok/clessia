@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-10
+updated: 2026-12-17
 ---
 
 # 成績總覽
@@ -22,6 +22,8 @@ updated: 2026-12-10
 **權限變體**：任何 admin 角色都進得去（不論 `permissions`），頁內的寫入鈕也不會因為缺權限而消失 —— 按下去由 API 擋。逐權限的量測見 [[specs/sitemap/_shared/permission-matrix]]。
 
 **進入方式**：選單「考務與成績 › 成績總覽」/ 兩個子視角的麵包屑「成績總覽」/ 直接網址
+
+> **2026-12-17（#3080）**：灰工具列的視角鈕變三顆——學生視角、班級視角、**考試視角**（[[specs/sitemap/admin/grades-overview-exam]]，手機也有），再接桌機限定的考試管理；那行寫「成績總覽 · 用學生、班級或考試來看」。
 
 **外框**見 [[specs/sitemap/_shared/shell-layout]]。
 

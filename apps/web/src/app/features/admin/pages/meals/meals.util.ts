@@ -116,6 +116,25 @@ export function mealChapters(rows: MealDraftRow[]): { name: string; rows: MealDr
     );
 }
 
+/**
+ * 每日名單的排法（#3100，擁有者 12-18）：隨堂點名的分校按班分章（`mealChapters`）；
+ * 日到班的分校看的是「今天到班的人」，有課的人一張名單按姓名排（`roster: true`），「沒課但有訂」那章照舊放最後。
+ */
+export function mealTables(
+  rows: MealDraftRow[],
+  daily: boolean,
+): { name: string; rows: MealDraftRow[]; roster: boolean }[] {
+  const chapters = mealChapters(rows).map((c) => ({ ...c, roster: false }));
+  if (!daily) return chapters;
+  const withClass = rows
+    .filter((r) => r.chapter !== '')
+    .sort((a, b) => a.studentName.localeCompare(b.studentName, 'zh-Hant'));
+  return [
+    ...(withClass.length > 0 ? [{ name: '', rows: withClass, roster: true }] : []),
+    ...chapters.filter((c) => c.name === ''),
+  ];
+}
+
 /** 這一章訂了幾位（A6 章頭「訂 6／7」的分子） */
 export function chapterOrdered(rows: MealDraftRow[]): number {
   return rows.filter((row) => row.ordered).length;

@@ -1,6 +1,8 @@
 import { Component, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
+import { Select } from 'primeng/select';
+import { MultiSelect } from 'primeng/multiselect';
 
 import { FilterBarComponent, filterBarChips, type FilterBarField } from './filter-bar.component';
 import { FilterBarChipsComponent } from './filter-bar-chips.component';
@@ -173,6 +175,81 @@ describe('FilterBarComponent（#3062）', () => {
       expect(q('page-action')).not.toBeNull();
     });
 
+    // #3082：預設值本身是個條件（學生狀態「在籍」）時照寫，不寫成「全部」；選項的人數只在選項上
+    it('預設值不是「全部…」時 chip 寫它本身；選項帶的人數出現在 sheet，不進 chip', () => {
+      host.fields.set([
+        {
+          key: 'status',
+          label: '狀態',
+          options: [
+            { label: '在籍', value: 'active' },
+            { label: '全部', value: 'all' },
+          ],
+          value: 'active',
+          resetValue: 'active',
+        },
+        {
+          key: 'grade',
+          label: '年級',
+          options: [
+            { label: '全部', value: null, count: 12 },
+            { label: '國三', value: 'J3', count: 5 },
+          ],
+          value: 'J3',
+        },
+      ]);
+      fixture.detectChanges();
+      expect(chip('status').textContent!.replace(/\s+/g, '')).toBe('狀態：在籍');
+      expect(chip('grade').textContent!.replace(/\s+/g, '')).toBe('年級：國三');
+      chip('grade').click();
+      fixture.detectChanges();
+      expect(
+        [...q('filter-sheet-grade')!.querySelectorAll('button')].map((b) =>
+          b.textContent!.replace(/\s+/g, ' ').trim(),
+        ),
+      ).toEqual(['全部 12', '國三 5']);
+    });
+
+    // #3082：人數主要顯示在桌機下拉的選項上（sheet 那條守手機）
+    it('桌機下拉：有 count 的選項在面板裡畫出人數，鈕上的值不帶；可捲清單能用鍵盤聚焦', () => {
+      host.fields.set([
+        {
+          key: 'grade',
+          label: '年級',
+          options: [
+            { label: '全部', value: null, count: 12 },
+            { label: '國三', value: 'J3', count: 5 },
+          ],
+          value: 'J3',
+        },
+      ]);
+      fixture.detectChanges();
+      // jsdom 沒有 matchMedia：PrimeNG 的浮層開關時會問（桌機寬＝不是 modal）
+      vi.stubGlobal('matchMedia', (q: string) => ({
+        matches: false,
+        media: q,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+      const select = fixture.debugElement.query(By.directive(Select)).componentInstance as Select;
+      select.show();
+      fixture.detectChanges();
+      const options = [...document.querySelectorAll('.p-select-option')].map((o) =>
+        o.textContent!.replace(/\s+/g, ' ').trim(),
+      );
+      expect(options).toEqual(['全部 12', '國三 5']);
+      // axe scrollable-region-focusable（#3098 a11y 掃描）：選項不吃焦點，清單容器要能 Tab 進去
+      expect(document.querySelector('.p-select-list-container')!.getAttribute('tabindex')).toBe(
+        '0',
+      );
+      expect(q('filter-bar-grade')!.querySelector('.filter-bar__value')!.textContent!.trim()).toBe(
+        '國三',
+      );
+      select.hide();
+      fixture.destroy();
+      vi.unstubAllGlobals();
+    });
+
     it('點 chip 開 sheet，滑上來後焦點落在那一欄選中的選項', () => {
       setValue('event', 'left');
       chip('event').click();
@@ -262,6 +339,26 @@ describe('FilterBarComponent（#3062）', () => {
       host.fields.set([{ ...GRADES, value }]);
       fixture.detectChanges();
     };
+
+    it('桌機多選面板的可捲清單能用鍵盤聚焦（axe scrollable-region-focusable）', () => {
+      set([]);
+      vi.stubGlobal('matchMedia', (mq: string) => ({
+        matches: false,
+        media: mq,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+      const ms = fixture.debugElement.query(By.directive(MultiSelect))
+        .componentInstance as MultiSelect;
+      ms.show();
+      fixture.detectChanges();
+      expect(
+        document.querySelector('.p-multiselect-list-container')!.getAttribute('tabindex'),
+      ).toBe('0');
+      ms.hide();
+      fixture.destroy();
+      vi.unstubAllGlobals();
+    });
 
     it('空陣列＝全部：不算在篩、chip 列不畫、桌機鈕寫「全部」', () => {
       set([]);

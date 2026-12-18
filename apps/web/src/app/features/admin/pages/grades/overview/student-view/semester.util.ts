@@ -30,8 +30,14 @@ export function previousSemester(today: string): DateRange {
     : range(year - 1, '08-01', year, '01-31');
 }
 
-/** `2026-08-01`～`2027-01-31` → `8/1–1/31` */
+/**
+ * 期間標籤帶年份（擁有者 12-17，#3080）：跨年兩端都寫年（`2026/8/1–2027/1/31`），
+ * 同一年只在起日寫（`2027/2/1–7/31`）
+ */
 export function rangeLabel({ from, to }: DateRange): string {
   const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
-  return `${md(from)}–${md(to)}`;
+  const year = (d: string) => d.slice(0, 4);
+  return year(from) === year(to)
+    ? `${year(from)}/${md(from)}–${md(to)}`
+    : `${year(from)}/${md(from)}–${year(to)}/${md(to)}`;
 }

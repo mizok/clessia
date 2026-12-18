@@ -25,166 +25,62 @@
   }
 </app-page-open>
 
-<!-- #2621 C-48：手機捲下去搜尋與篩選還在（吸頂）；頂欄在殼層捲動區外，top-0 就是視窗頂 -->
-<div class="bg-zinc-100 max-wide:sticky max-wide:top-0 max-wide:z-10">
-  <div
-    class="page-wrap clessia-filter-bar flex flex-col items-start gap-3 py-3 wide:min-h-16 wide:flex-row wide:flex-wrap wide:items-center wide:gap-4"
-    role="search"
-    aria-label="篩選學生"
+<!--
+  工具列（#3082，共用 app-filter-bar，R5「擁有者 12-17」）：搜尋｜年級、狀態、學校、卡片｜新增學生、印卡、匯入。
+  手機：搜尋＋「篩選 N」，其餘在底部 sheet；新增學生在底部欄。分校 chip 原樣留在下面，不進 sheet。
+  #2621 C-48：手機捲下去搜尋與篩選還在（吸頂，白底）；頂欄在殼層捲動區外，top-0 就是視窗頂
+-->
+<div class="max-wide:sticky max-wide:top-0 max-wide:z-10 max-wide:bg-white wide:bg-zinc-100">
+  <app-filter-bar
+    class="page-wrap wide:py-3"
+    ariaLabel="篩選學生"
+    [fields]="filterFields()"
+    (changed)="onFilterChange($event)"
   >
-    <!-- 手機：搜尋框＋「篩選」同一列（#2621 C-27）；桌機 contents 攤平，「篩選」在右群組（A6） -->
-    <div class="flex w-full items-center gap-2 wide:contents">
-      <div
-        class="clessia-filter-search min-w-0 flex-1 wide:w-[25rem] wide:max-w-[25rem] wide:flex-none"
-      >
-        <p-iconfield iconPosition="left">
-          <p-inputicon styleClass="pi pi-search" />
-          <!-- #2651：輸入框外按「/」聚焦（focusSearchOnSlash） -->
-          <input
-            #searchBox
-            type="search"
-            pInputText
-            placeholder="找名字、學校或家長電話"
-            aria-label="搜尋學生"
-            [ngModel]="searchQuery()"
-            (ngModelChange)="onSearchChange($event)"
-            class="clessia-filter-search-input"
-          />
-        </p-iconfield>
-      </div>
-      <app-page-actions
-        class="flex-none wide:ml-auto"
-        [primary]="primaryAction"
-        (primaryClick)="openCreateDialog()"
-      >
-        <app-filter-toggle
-          class="tbar-control"
-          [summary]="filterSummary()"
-          [active]="hasFilter()"
-          [open]="filtersOpen()"
-          (click)="filterPanel.toggle($event)"
-          [always]="true"
-          controls="students-filters"
+    <div filterBarSearch class="clessia-filter-search min-w-0">
+      <p-iconfield iconPosition="left">
+        <p-inputicon styleClass="pi pi-search" />
+        <!-- #2651：輸入框外按「/」聚焦（focusSearchOnSlash） -->
+        <input
+          #searchBox
+          type="search"
+          pInputText
+          placeholder="找名字、學校或家長電話"
+          aria-label="搜尋學生"
+          [ngModel]="searchQuery()"
+          (ngModelChange)="onSearchChange($event)"
+          class="clessia-filter-search-input"
         />
-        @if (cardAction(); as action) {
-          <!-- #2621 C-11：原本是只有一項的「⋯」；改有字的鈕，範圍是符合篩選的全部（C-10）。手機不放：每列「⋯」還有單張 -->
-          <button
-            type="button"
-            class="tbar-control hidden cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex"
-            data-testid="card-action"
-            [attr.aria-label]="action.label"
-            (click)="requestPrintFiltered()"
-          >
-            <!-- #2651 H10：字寫出動作與人數，不靠 tooltip -->
-            <i class="pi pi-qrcode" aria-hidden="true"></i>{{ action.short }}
-          </button>
-        }
-        <!-- 同家長頁：匯入只在桌機（手機的底部動作列只有「新增學生」） -->
-        @if (canManageStudents) {
-          <p-button
-            class="max-wide:hidden"
-            label="匯入學生與家長"
-            severity="secondary"
-            [outlined]="true"
-            data-testid="import-students"
-            (onClick)="openImportDialog()"
-          />
-        }
-      </app-page-actions>
+      </p-iconfield>
     </div>
-    <!-- 已套用的條件（#2206：只在手機），點 × 拿掉 -->
-    <app-active-filters
-      class="w-full wide:hidden"
-      [filters]="activeFilters()"
-      (removed)="removeFilter($event)"
-    />
-  </div>
-</div>
-
-<!-- 篩選面板：桌機是貼在「篩選」鈕下的浮層（A6），手機是貼底抽屜（#2206）。
-     放在灰工具列外面，模板結構才跟畫出來的一樣（harness 對比 gate 依祖先底色判） -->
-<app-filter-panel
-  #filterPanel
-  [hasFilters]="hasFilter()"
-  (cleared)="clearPanelFilters()"
-  (openChange)="filtersOpen.set($event)"
->
-  <ng-template>
-    <div id="students-filters" class="flex flex-col gap-4">
-      <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span class="w-full text-sm text-zinc-500">年級</span>
-        @for (opt of gradeOptions(); track opt.label) {
-          <button
-            type="button"
-            class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base font-medium text-zinc-600 wide:min-h-0 hover:text-zinc-900"
-            [class.border-zinc-900]="selectedGrade() === opt.value"
-            [class.font-semibold]="selectedGrade() === opt.value"
-            [class.text-zinc-900]="selectedGrade() === opt.value"
-            [class.border-transparent]="selectedGrade() !== opt.value"
-            [attr.aria-pressed]="selectedGrade() === opt.value"
-            (click)="onGradeChange(opt.value)"
-          >
-            {{ opt.label }}
-            <span class="font-normal text-zinc-500 tabular-nums">{{ opt.count }}</span>
-          </button>
-        }
-      </div>
-      <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span class="w-full text-sm text-zinc-500">狀態</span>
-        @for (opt of statusOptions; track opt.value) {
-          <button
-            type="button"
-            class="inline-flex min-h-11 cursor-pointer items-center border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base font-medium text-zinc-600 wide:min-h-0 hover:text-zinc-900"
-            [class.border-zinc-900]="statusFilter() === opt.value"
-            [class.font-semibold]="statusFilter() === opt.value"
-            [class.text-zinc-900]="statusFilter() === opt.value"
-            [class.border-transparent]="statusFilter() !== opt.value"
-            [attr.aria-pressed]="statusFilter() === opt.value"
-            (click)="onStatusFilterChange(opt.value)"
-          >
-            {{ opt.label }}
-          </button>
-        }
-      </div>
-      <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span class="w-full text-sm text-zinc-500">學校</span>
-        @for (opt of [false, true]; track opt) {
-          <button
-            type="button"
-            class="inline-flex min-h-11 cursor-pointer items-center border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base font-medium text-zinc-600 wide:min-h-0 hover:text-zinc-900"
-            [class.border-zinc-900]="schoolMismatch() === opt"
-            [class.font-semibold]="schoolMismatch() === opt"
-            [class.text-zinc-900]="schoolMismatch() === opt"
-            [class.border-transparent]="schoolMismatch() !== opt"
-            [attr.aria-pressed]="schoolMismatch() === opt"
-            (click)="onSchoolMismatchChange(opt)"
-          >
-            {{ opt ? '年級跟學制對不上' : '全部' }}
-          </button>
-        }
-      </div>
-      @if (canPrintCards) {
-        <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <span class="w-full text-sm text-zinc-500">卡片</span>
-          @for (opt of cardFilterOptions(); track opt.label) {
-            <button
-              type="button"
-              class="inline-flex min-h-11 cursor-pointer items-center border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base font-medium text-zinc-600 wide:min-h-0 hover:text-zinc-900"
-              [class.border-zinc-900]="cardFilter() === opt.value"
-              [class.font-semibold]="cardFilter() === opt.value"
-              [class.text-zinc-900]="cardFilter() === opt.value"
-              [class.border-transparent]="cardFilter() !== opt.value"
-              [attr.aria-pressed]="cardFilter() === opt.value"
-              (click)="onCardFilterChange(opt.value)"
-            >
-              {{ opt.label }}
-            </button>
-          }
-        </div>
+    <app-page-actions filterBarAction [primary]="primaryAction" (primaryClick)="openCreateDialog()">
+      @if (cardAction(); as action) {
+        <!-- #2621 C-11：原本是只有一項的「⋯」；改有字的鈕，範圍是符合篩選的全部（C-10）。手機不放：每列「⋯」還有單張 -->
+        <button
+          type="button"
+          class="tbar-control hidden cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex"
+          data-testid="card-action"
+          [attr.aria-label]="action.label"
+          (click)="requestPrintFiltered()"
+        >
+          <!-- #2651 H10：字寫出動作與人數，不靠 tooltip -->
+          <i class="pi pi-qrcode" aria-hidden="true"></i>{{ action.short }}
+        </button>
       }
-    </div>
-  </ng-template>
-</app-filter-panel>
+      <!-- 同家長頁：匯入只在桌機（手機的底部動作列只有「新增學生」） -->
+      @if (canManageStudents) {
+        <p-button
+          class="max-wide:hidden"
+          label="匯入學生與家長"
+          severity="secondary"
+          [outlined]="true"
+          data-testid="import-students"
+          (onClick)="openImportDialog()"
+        />
+      }
+    </app-page-actions>
+  </app-filter-bar>
+</div>
 
 <div class="page-wrap flex flex-col gap-4 pt-0 pb-28 wide:pb-32">
   <!-- 分校 chip（12-05）：學生頁不跟頂欄分校走，分校（報名所在的）在這裡多選 -->

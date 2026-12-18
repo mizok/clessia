@@ -252,6 +252,11 @@ describe('RenewalComponent', () => {
     fixture.detectChanges();
     expect(api.preview).toHaveBeenLastCalledWith('kid-2');
     expect(text('[data-testid="renewal-empty"]')).toBe('目前沒有即將到來的續課。');
+    expect(
+      (el() as HTMLElement)
+        .querySelector('[data-testid="empty-state-illustration"]')
+        ?.getAttribute('src'),
+    ).toBe('/illustrations/empty/parent-no-class-256.png');
   });
 
   it('進頁就載入孩子清單（沒人載的話停在讀取中）', async () => {

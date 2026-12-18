@@ -33,53 +33,82 @@
       }
     </nav>
     @if (isRange()) {
-      <!-- 查詢條件收進對話框：鈕上帶目前條件的摘要，例「12/1–12/8 · 全部學生」 -->
-      <button
-        type="button"
-        class="inline-flex h-11 min-w-0 max-w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md leading-normal font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
+      <!-- 區間查詢條件（#3085）：共用 app-filter-bar —— 期間下拉（自訂時多日期區間）＋找學生；#3081 合入後手機自動是條件 chip -->
+      <app-filter-bar
+        class="w-full min-w-0 wide:w-auto wide:flex-1"
+        ariaLabel="篩選餐記錄"
         data-testid="range-filter"
-        aria-haspopup="dialog"
-        (click)="openRangeFilter()"
+        [fields]="rangeFields()"
+        (changed)="onRangeFieldChange($event)"
       >
-        <i class="pi pi-sliders-h" aria-hidden="true"></i>
-        <span class="truncate">查詢條件：{{ rangeSummary() }}</span>
-      </button>
+        <div filterBarSearch class="clessia-filter-search min-w-0">
+          <app-student-autocomplete
+            [value]="student()"
+            (valueChange)="onStudentChange($event)"
+            [suggestions]="studentSuggestions()"
+            (queryChange)="onStudentQuery($event)"
+            placeholder="找學生"
+            ariaLabel="篩選學生"
+          />
+        </div>
+        @if (periodPick() === 'custom') {
+          <p-datepicker
+            filterBarExtra
+            class="clessia-filter-control clessia-filter-control--date-range w-full wide:w-[300px] [&_.p-datepicker-dropdown]:tbar-control [&_.p-datepicker-input]:tbar-control"
+            selectionMode="range"
+            dateFormat="yy-mm-dd"
+            appendTo="body"
+            [showIcon]="true"
+            [readonlyInput]="true"
+            placeholder="日期區間"
+            [ngModel]="customRange()"
+            (ngModelChange)="onCustomRange($event)"
+            ariaLabel="日期區間"
+            data-testid="range-custom"
+          />
+        }
+      </app-filter-bar>
     } @else if (isMonth()) {
-      <!-- 月總覽：‹ 2026 年 12 月 ›＋日曆鈕（跳任一天） -->
+      <!-- 月 chip（#3085，同單日 chip）：‹ 上個月｜「2026 年 12 月 ▾」點開日曆跳任一天｜下個月 › -->
       <div class="flex items-center gap-1" data-testid="month-nav">
         <button
           type="button"
-          class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-700 hover:bg-zinc-200 wide:size-9"
+          class="grid size-11 cursor-pointer place-items-center border-0 bg-transparent p-0"
           aria-label="上個月"
           data-testid="month-prev"
           (click)="shiftMonth(-1)"
         >
-          <i class="pi pi-chevron-left" aria-hidden="true"></i>
+          <span
+            class="grid size-[34px] place-items-center rounded-[4px] border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
+            ><i class="pi pi-chevron-left text-sm" aria-hidden="true"></i
+          ></span>
         </button>
-        <span
-          class="min-w-16 text-center text-lg font-bold text-zinc-900 tabular-nums"
-          data-testid="month-title"
-          >{{ monthTitle() }}</span
-        >
         <button
           type="button"
-          class="grid size-11 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-zinc-700 hover:bg-zinc-200 wide:size-9"
+          class="inline-flex h-11 cursor-pointer items-center border-0 bg-transparent p-0"
+          aria-haspopup="dialog"
+          data-testid="open-calendar"
+          (click)="openCalendar()"
+        >
+          <span
+            class="inline-flex h-[34px] items-center gap-2 rounded-[4px] border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 tabular-nums hover:border-zinc-400"
+            ><span data-testid="month-title">{{ monthTitle() }}</span
+            ><i class="pi pi-chevron-down text-xs text-zinc-500" aria-hidden="true"></i
+          ></span>
+        </button>
+        <button
+          type="button"
+          class="grid size-11 cursor-pointer place-items-center border-0 bg-transparent p-0"
           aria-label="下個月"
           data-testid="month-next"
           (click)="shiftMonth(1)"
         >
-          <i class="pi pi-chevron-right" aria-hidden="true"></i>
+          <span
+            class="grid size-[34px] place-items-center rounded-[4px] border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
+            ><i class="pi pi-chevron-right text-sm" aria-hidden="true"></i
+          ></span>
         </button>
       </div>
-      <button
-        type="button"
-        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md leading-normal font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
-        data-testid="open-calendar"
-        aria-haspopup="dialog"
-        (click)="openCalendar()"
-      >
-        <i class="pi pi-calendar" aria-hidden="true"></i>日曆
-      </button>
     } @else {
       <!--
         單日 chip（#3085，同 #3081 day chip 的規格：方角、視覺 34 高、外層熱區 44）：
@@ -129,27 +158,6 @@
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-6 pb-12 wide:pt-8">
-  <!-- 月摘要（開帳入口搬家 12-07）：這個月的便當開到帳單了沒，帶去帳務頁開。讀不到就不畫；每日名單不畫（錢只在儲存列） -->
-  @if (isMonth() && monthSummary(); as ms) {
-    <p class="m-0 text-base text-zinc-700" data-testid="meals-month">
-      {{ monthLabel(ms.month) }}：訂 {{ ms.meta.orderedCount }} 份，{{
-        ms.meta.chargeableCount
-      }}
-      份要收費，合計 {{ ms.meta.totalAmount | number }} 元
-      @if (ms.meta.settledCount > 0) {
-        · {{ ms.meta.settledCount }} 份已開進帳單
-      }
-      @if (monthUnbilled() > 0) {
-        <a
-          routerLink="/admin/payments"
-          [queryParams]="{ billingRun: 'month', month: ms.month }"
-          class="ml-2 inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-2 wide:min-h-0"
-          data-testid="meals-month-link"
-          >去帳務頁開帳單 →</a
-        >
-      }
-    </p>
-  }
   @if (isMonth()) {
     <!-- 月總覽：一天一列（有課的日子才列，加上有餐記錄的日子）；點一列進那天的勾選名單 -->
     @if (monthLoading()) {
@@ -166,61 +174,96 @@
       <app-empty-state
         illustration="quiet-day"
         title="這個月沒有排課"
-        description="月總覽只列有課的日子；也可以用右上的日曆跳到任一天"
+        description="月總覽只列有課的日子；也可以點上面的月份跳到任一天"
       />
     } @else {
+      <!-- 一天一列：日期｜一個狀態｜小計（#3085）。點一列＝切到每日名單那天；「還沒處理」只有到今天為止的才是橘色待辦，之後的日子還沒到、灰字 -->
       <ul class="m-0 flex list-none flex-col p-0" data-testid="month-days">
         @for (day of monthDays(); track day.date) {
           <li class="border-0 border-b border-solid border-zinc-200 last:border-b-0">
             <button
               type="button"
-              class="grid min-h-11 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-0 bg-transparent px-0 py-3 text-left text-md text-zinc-900 hover:bg-zinc-50 wide:min-h-14 wide:grid-cols-[minmax(0,1.2fr)_90px_110px_110px_minmax(0,1fr)] wide:gap-x-4 wide:py-2"
+              class="group/day grid min-h-11 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto_5.5rem] items-center gap-x-3 border-0 bg-transparent px-0 py-3 text-left text-md text-zinc-900 hover:bg-zinc-50 wide:min-h-14 wide:grid-cols-[11rem_minmax(0,1fr)_8rem] wide:gap-x-4 wide:py-2"
               data-testid="month-day"
               [attr.data-date]="day.date"
               [attr.aria-label]="dayLabel(day.date, today()) + '，看這天的名單'"
               (click)="openDay(day.date)"
             >
-              <span class="font-bold tabular-nums" [class.text-accent-700]="day.date === today()">
-                {{ dayLabel(day.date, today()) }}
+              <span class="inline-flex items-center gap-1.5 font-semibold tabular-nums">
+                <span class="group-hover/day:underline">{{ dayLabel(day.date, today()) }}</span>
                 @if (day.date === today()) {
                   <span
-                    class="ml-1.5 rounded-full bg-zinc-900 px-2 py-0.5 text-sm font-semibold text-white"
+                    class="rounded-[4px] border border-solid border-zinc-300 px-1.5 text-xs leading-[1.6] font-semibold text-zinc-700"
                     data-testid="month-today"
                     >今天</span
                   >
                 }
               </span>
               <span
-                class="col-start-2 row-start-1 text-right text-sm wide:col-auto wide:row-auto wide:text-left"
-                [class.font-semibold]="day.state === 'unhandled'"
-                [class.text-zinc-600]="day.state !== 'unhandled'"
+                class="inline-flex flex-wrap items-center gap-1.5 justify-self-end text-md tabular-nums wide:justify-self-start"
+                [class.font-semibold]="day.state === 'unhandled' && day.date <= today()"
+                [class.text-accent-700]="day.state === 'unhandled' && day.date <= today()"
+                [class.text-zinc-500]="day.state === 'unhandled' && day.date > today()"
+                [class.text-zinc-700]="day.state !== 'unhandled'"
                 data-testid="month-day-state"
-                >{{
-                  day.state === 'billed'
-                    ? '已開帳單'
-                    : day.state === 'unhandled'
-                      ? '還沒處理'
-                      : day.ordered + ' 份'
-                }}</span
               >
-              <!-- 還沒處理的日子只留狀態字，不印三個零 -->
-              @if (day.state !== 'unhandled') {
-                <span
-                  class="col-span-2 flex gap-x-4 text-sm text-zinc-600 tabular-nums wide:contents"
-                >
-                  <span class="wide:order-none" data-testid="month-day-ordered"
-                    >訂 {{ day.ordered }} 份</span
-                  >
-                  <span data-testid="month-day-chargeable">要收費 {{ day.chargeable }} 份</span>
-                  <span class="wide:text-right" data-testid="month-day-amount"
-                    >NT$ {{ day.amount | number }}</span
-                  >
-                </span>
-              }
+                @if (day.state === 'unhandled') {
+                  還沒處理
+                } @else {
+                  {{ day.ordered }} 份{{
+                    day.ordered > day.chargeable
+                      ? '（' + (day.ordered - day.chargeable) + ' 份不收費）'
+                      : ''
+                  }}
+                  @if (day.state === 'billed') {
+                    <span
+                      class="inline-flex h-[22px] items-center rounded-full border border-solid border-zinc-200 bg-zinc-100 px-2 text-xs leading-none font-semibold whitespace-nowrap text-zinc-500"
+                      data-testid="month-day-billed"
+                      >已開帳單</span
+                    >
+                  }
+                }
+              </span>
+              <!-- 還沒處理的日子不印 NT$ 0 -->
+              <span
+                class="text-right text-md text-zinc-600 tabular-nums"
+                data-testid="month-day-amount"
+                >{{ day.state === 'unhandled' ? '' : 'NT$ ' + (day.amount | number) }}</span
+              >
             </button>
           </li>
         }
       </ul>
+    }
+    <!--
+      月合計（#3085）：錢與開帳入口收到清單底下一條（黑頂線）。數字取月摘要 meta（整個月、套頂欄分校）；
+      放在清單分支外，名單讀失敗時仍看得到錢；讀不到或整月一筆都沒有就不畫
+    -->
+    @if (monthFoot(); as ms) {
+      @if (ms.meta.total > 0) {
+        <p
+          class="m-0 flex flex-wrap items-baseline gap-x-5 gap-y-2 border-0 border-t border-solid border-zinc-900 pt-3 text-md text-zinc-600 tabular-nums"
+          data-testid="meals-month"
+        >
+          <span
+            >{{ monthTitle() }}合計
+            <b class="font-semibold text-zinc-900">{{ ms.meta.orderedCount }} 份</b></span
+          >
+          <b class="font-semibold text-zinc-900">NT$ {{ ms.meta.totalAmount | number }}</b>
+          @if (ms.meta.settledCount > 0) {
+            <span>已開帳單 {{ ms.meta.settledCount }} 份</span>
+          }
+          @if (monthUnbilled() > 0) {
+            <a
+              routerLink="/admin/payments"
+              [queryParams]="{ billingRun: 'month', month: ms.month }"
+              class="inline-flex min-h-11 basis-full items-center font-semibold text-zinc-900 underline underline-offset-4 wide:ml-auto wide:min-h-0 wide:basis-auto"
+              data-testid="meals-month-link"
+              >去帳務頁開帳單 →</a
+            >
+          }
+        </p>
+      }
     }
   } @else {
     @if (!loading() && !failed() && rows().length > 0) {
@@ -234,19 +277,36 @@
           class="m-0 flex flex-wrap items-baseline gap-x-6 gap-y-2 text-base text-zinc-700"
           data-testid="meals-summary"
         >
-          <span
-            ><b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">{{
-              summary()?.total ?? 0
-            }}</b>
-            筆</span
-          >
-          <span
-            >要收費
-            <b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums"
-              >NT$ {{ summary()?.totalAmount ?? 0 | number }}</b
-            ></span
-          >
-          <span>{{ summary()?.settledCount ?? 0 }} 筆已開帳單</span>
+          @if (selectedStudent(); as st) {
+            <!-- 篩到一位學生（#3102）：那條就是他這段期間的餐費，寫成一句人話 -->
+            <span class="text-lg text-zinc-700" data-testid="meals-student-summary"
+              ><b class="font-semibold text-zinc-900">{{ st.name }}</b> {{ rangeText() }}：訂
+              <b class="font-semibold text-zinc-900 tabular-nums"
+                >{{ summary()?.orderedCount ?? 0 }} 份</b
+              >，要收費
+              <b class="font-semibold text-zinc-900 tabular-nums"
+                >NT$ {{ summary()?.totalAmount ?? 0 | number }}</b
+              >{{
+                (summary()?.settledCount ?? 0) > 0
+                  ? '（已開帳單 ' + summary()!.settledCount + ' 份）'
+                  : ''
+              }}</span
+            >
+          } @else {
+            <span
+              ><b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">{{
+                summary()?.total ?? 0
+              }}</b>
+              筆</span
+            >
+            <span
+              >要收費
+              <b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums"
+                >NT$ {{ summary()?.totalAmount ?? 0 | number }}</b
+              ></span
+            >
+            <span>{{ summary()?.settledCount ?? 0 }} 筆已開帳單</span>
+          }
           <!-- #1314 ME3（A6 `.sum__acts`）：匯出目前篩選的餐記錄，先開說明面板再按匯出 -->
           <span class="ml-auto">
             <button
@@ -424,17 +484,34 @@
                       <span
                         class="text-right font-semibold tabular-nums"
                         data-testid="range-amount"
-                        >{{
-                          !row.ordered ? '沒訂' : row.chargeable ? 'NT$ ' + row.unitPrice : '不收費'
-                        }}</span
+                        >{{ !row.ordered ? '沒訂' : 'NT$ ' + row.unitPrice }}</span
                       >
-                      <span class="text-sm text-zinc-700" data-testid="range-state">{{
-                        row.settled ? '已開帳單' : row.recordId === null ? '還沒確認' : '已存'
-                      }}</span>
+                      <!-- 區間裡的都是存過的，不寫「已存」；只在有差時出 tag（#3085 計畫席 12-18） -->
+                      @if ((row.ordered && !row.chargeable) || row.settled) {
+                        <span
+                          class="col-span-2 flex flex-wrap gap-1.5 wide:col-span-1 wide:col-start-3"
+                        >
+                          @if (row.ordered && !row.chargeable) {
+                            <span
+                              class="rounded-[4px] border border-solid border-zinc-300 px-1.5 text-xs leading-[1.6] text-zinc-700"
+                              data-testid="range-tag"
+                              >不收費</span
+                            >
+                          }
+                          @if (row.settled) {
+                            <span
+                              class="inline-flex h-[22px] items-center rounded-full border border-solid border-zinc-200 bg-zinc-100 px-2 text-xs leading-none font-semibold whitespace-nowrap text-zinc-500"
+                              data-testid="range-tag"
+                              >已開帳單</span
+                            >
+                          }
+                        </span>
+                      }
                       @if (row.note) {
-                        <span class="col-span-2 text-sm text-zinc-600 wide:col-span-1">{{
-                          row.note
-                        }}</span>
+                        <span
+                          class="col-span-2 text-sm text-zinc-600 wide:col-span-1 wide:col-start-4"
+                          >{{ row.note }}</span
+                        >
                       }
                     </div>
                   }
@@ -470,33 +547,42 @@
             </div>
           }
         } @else {
-          <!-- 每日名單：依班級分章，章內一人一列：名字｜二段式「訂｜不訂」｜列尾例外格（#3085；手機兩行） -->
+          <!--
+            每日名單：隨堂點名的分校依班級分章；日到班的分校（#3100）有課的人一張名單按姓名排、班名當副行，
+            「沒課但有訂」照舊一章放最後。一人一列：名字｜二段式「訂｜不訂」｜列尾例外格（#3085；手機兩行）
+          -->
           <div>
-            @for (table of classChapters(); track table.name) {
+            @for (table of classChapters(); track table.roster ? '#roster' : table.name) {
               <section
                 class="grid grid-cols-1 gap-2 border-b border-zinc-200 pt-6 pb-2 wide:py-8"
-                [class]="chapterGrid"
-                [attr.aria-label]="table.name || '沒課但有訂'"
-                data-chapter
+                [class]="table.roster ? '' : chapterGrid"
+                [attr.aria-label]="table.roster ? '今天的名單' : table.name || '沒課但有訂'"
+                [attr.data-chapter]="table.roster ? null : ''"
               >
-                <!-- 章頭（A6 `.chap__side`，餐費自己的 24px 變體）：班名＋「N 位有課 · 訂 M」；手機橫排 -->
-                <div
-                  class="flex flex-wrap items-baseline gap-3 wide:sticky wide:top-sticky-chapter wide:block wide:self-start"
-                  data-testid="chapter-head"
-                >
-                  <h2
-                    class="m-0 text-[24px] leading-none font-bold tracking-[-0.02em] text-zinc-900"
-                  >
-                    {{ table.name || '沒課但有訂' }}
-                  </h2>
-                  <p class="m-0 text-md text-zinc-600 tabular-nums wide:mt-3">
-                    {{
-                      table.name
-                        ? table.rows.length + ' 位有課 · 訂 ' + chapterOrdered(table.rows)
-                        : table.rows.length + ' 位'
-                    }}
+                @if (table.roster) {
+                  <p class="m-0 text-md text-zinc-600 tabular-nums" data-testid="roster-head">
+                    {{ table.rows.length }} 位有課 · 訂 {{ chapterOrdered(table.rows) }}
                   </p>
-                </div>
+                } @else {
+                  <!-- 章頭（A6 `.chap__side`，餐費自己的 24px 變體）：班名＋「N 位有課 · 訂 M」；手機橫排 -->
+                  <div
+                    class="flex flex-wrap items-baseline gap-3 wide:sticky wide:top-sticky-chapter wide:block wide:self-start"
+                    data-testid="chapter-head"
+                  >
+                    <h2
+                      class="m-0 text-[24px] leading-none font-bold tracking-[-0.02em] text-zinc-900"
+                    >
+                      {{ table.name || '沒課但有訂' }}
+                    </h2>
+                    <p class="m-0 text-md text-zinc-600 tabular-nums wide:mt-3">
+                      {{
+                        table.name
+                          ? table.rows.length + ' 位有課 · 訂 ' + chapterOrdered(table.rows)
+                          : table.rows.length + ' 位'
+                      }}
+                    </p>
+                  </div>
+                }
                 <div class="min-w-0">
                   @for (row of table.rows; track row.studentId) {
                     <div
@@ -515,7 +601,7 @@
                             >今天有請假</span
                           >
                         }
-                        @if (row.classLabel !== row.chapter) {
+                        @if (table.roster ? row.chapter !== '' : row.classLabel !== row.chapter) {
                           <span class="block text-sm text-zinc-500">{{ row.classLabel }}</span>
                         }
                       </div>

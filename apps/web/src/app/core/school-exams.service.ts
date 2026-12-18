@@ -42,6 +42,15 @@ export interface SchoolSubjectSummary {
   recordedCount: number;
 }
 
+export interface SchoolClassSummary {
+  classId: string;
+  className: string;
+  subjectId: string;
+  averageScore: number | null;
+  recordedCount: number;
+  failCount: number;
+}
+
 export interface SchoolExamDetail {
   id: string;
   academicYear: number;
@@ -58,6 +67,8 @@ export interface SchoolExamDetail {
   summary: {
     bySubject: SchoolSubjectSummary[];
     totalRecordedCount: number;
+    /** 各班比較（#3080）：這場段考裡本補習班有學生的每個班 × 每科；分數是原始分（段考滿分 100） */
+    byClass: SchoolClassSummary[];
   };
   createdAt: string;
   updatedAt: string;
@@ -231,9 +242,14 @@ export class SchoolExamsService {
     return this.http.patch<{ success: boolean }>(`${this.base}/${id}/reopen`, {});
   }
 
-  getScores(examId: string, studentId?: string): Observable<{ data: SchoolScore[] }> {
+  getScores(
+    examId: string,
+    studentId?: string,
+    campusId?: string,
+  ): Observable<{ data: SchoolScore[] }> {
     const params: Record<string, string> = {};
     if (studentId) params['studentId'] = studentId;
+    if (campusId) params['campusId'] = campusId;
     return this.http.get<{ data: SchoolScore[] }>(`${this.base}/${examId}/scores`, { params });
   }
 

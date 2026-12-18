@@ -1,7 +1,4 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { By } from '@angular/platform-browser';
-import { Popover } from 'primeng/popover';
-import { FilterPanelComponent } from '@shared/components/filter-panel/filter-panel.component';
 import { HttpErrorResponse } from '@angular/common/http';
 import { convertToParamMap, provideRouter, Router, type ParamMap } from '@angular/router';
 import { MessageService } from 'primeng/api';
@@ -917,72 +914,66 @@ describe('ParentsPage', () => {
     });
   });
 
-  describe('手機「篩選：全部」面板（#1314 ③）', () => {
+  // #3082（擁有者 12-17）：舊的「篩選：全部」浮層＋已套用 chip 換成共用 app-filter-bar
+  describe('工具列（app-filter-bar）', () => {
     const el = () => fixture.nativeElement as HTMLElement;
-    const toggle = () => el().querySelector('app-filter-toggle button') as HTMLButtonElement;
-    // 面板是 Popover（A6 浮層）：沒打開時內容不在 DOM，打開後掛在 body 上
-    const panel = () => document.body.querySelector('#parents-filters') as HTMLElement | null;
-
-    it('預設收合（面板不在 DOM）、鈕只寫「篩選」（A6 #fmeta），點開後浮層出現', () => {
+    const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const sheetOption = (label: string) =>
+      [...q('filter-sheet-status')!.querySelectorAll('button')].find(
+        (b) => b.textContent!.trim() === label,
+      )!;
+    const openSheet = () => {
+      q('filter-bar-toggle')!.click();
       fixture.detectChanges();
-      expect(toggle().textContent?.trim()).toBe('篩選');
-      expect(panel()).toBeNull();
-      expect(toggle().getAttribute('aria-controls')).toBe('parents-filters');
-
-      toggle().click();
+    };
+    const apply = () => {
+      q('filter-sheet-apply')!.click();
       fixture.detectChanges();
-      expect(panel()).not.toBeNull();
-      expect(panel()!.closest('app-parents, [role=search]')).toBeNull(); // 浮層，不在工具列內
-      expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    };
+
+    it('預設：桌機鈕寫「狀態 啟用＋停用」（預設值本身是條件，不寫「全部」）；手機沒有條件 chip、「篩選」不帶數字', () => {
+      fixture.detectChanges();
+      expect(el().querySelector('[data-testid="filter-bar-status"]')!.textContent).toContain(
+        '啟用＋停用',
+      );
+      expect(q('filter-bar-conditions')).toBeNull();
+      expect(q('filter-bar-toggle')!.textContent!.trim()).toBe('篩選');
+      expect(
+        el().querySelector('app-filter-toggle, app-filter-panel, app-active-filters'),
+      ).toBeNull();
     });
 
-    it('點浮層外面關掉後，「篩選」鈕的 aria-expanded 回到 false（onHide 回寫）', () => {
+    it('sheet 選「停用」套用：重抓只看停用，手機出「狀態：停用」chip、「篩選 1」', () => {
       fixture.detectChanges();
-      toggle().click();
-      fixture.detectChanges();
-      expect(toggle().getAttribute('aria-expanded')).toBe('true');
-
-      // 外點擊由 Popover 自己關：直接呼叫它的 hide()，會發 onHide
-      fixture.debugElement.query(By.directive(Popover)).injector.get(Popover).hide();
-      fixture.detectChanges();
-      expect(toggle().getAttribute('aria-expanded')).toBe('false');
-    });
-
-    it('選了狀態，鈕上寫那個狀態（收起來也看得出在濾什麼）', () => {
-      (component as unknown as { onStatusChange: (s: string) => void }).onStatusChange('inactive');
-      fixture.detectChanges();
-      expect(toggle().textContent).toContain('篩選：停用');
-    });
-
-    // #2206：手機的已套用條件 chip；抽屜的「清除」只清狀態，搜尋框不動
-    it('選了狀態出一顆 chip，點 × 回到預設並重抓；抽屜的「清除」不清搜尋', () => {
-      const chips = () =>
-        [...el().querySelectorAll('app-active-filters button')].map((b) =>
-          b.getAttribute('aria-label'),
-        );
-      fixture.detectChanges();
-      expect(el().querySelector('app-active-filters ul')).toBeNull();
-
-      (component as unknown as { onStatusChange: (s: string) => void }).onStatusChange('inactive');
-      fixture.detectChanges();
-      expect(chips()).toEqual(['移除篩選：停用']);
-      el().querySelector<HTMLButtonElement>('[aria-label="移除篩選：停用"]')!.click();
-      fixture.detectChanges();
-      expect(chips()).toEqual([]);
+      openSheet();
+      expect(
+        [...q('filter-sheet-status')!.querySelectorAll('button')].map((b) => b.textContent!.trim()),
+      ).toEqual(['啟用＋停用', '啟用', '停用', '封存']);
+      sheetOption('停用').click();
+      apply();
       expect(parentsServiceMock.list.mock.calls.at(-1)![0]).toMatchObject({
-        status: undefined,
-        excludeArchived: true,
+        status: 'inactive',
+        excludeArchived: false,
       });
+      expect(q('filter-chip-status')!.textContent!.replace(/\s+/g, '')).toBe('狀態：停用');
+      expect(q('filter-bar-count')!.textContent!.trim()).toBe('1');
+    });
 
+    it('sheet 的「清除」只清狀態，搜尋框不動', () => {
       (component as unknown as { searchQuery: { set: (v: string) => void } }).searchQuery.set('王');
       (component as unknown as { onStatusChange: (s: string) => void }).onStatusChange('archived');
-      fixture.debugElement
-        .query(By.directive(FilterPanelComponent))
-        .componentInstance.cleared.emit();
+      fixture.detectChanges();
+      openSheet();
+      q('filter-sheet-clear')!.click();
+      apply();
       expect((component as unknown as { searchQuery: () => string }).searchQuery()).toBe('王');
       expect(
         (component as unknown as { selectedStatus: () => unknown }).selectedStatus(),
       ).toBeNull();
+      expect(parentsServiceMock.list.mock.calls.at(-1)![0]).toMatchObject({
+        status: undefined,
+        excludeArchived: true,
+      });
     });
   });
 

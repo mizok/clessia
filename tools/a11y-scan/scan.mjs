@@ -60,7 +60,6 @@ const PAGES = [
     ['parents', '新增家長'],
     ['enrollments', '直接報名'],
     ['courses', '操作紀錄'],
-    ['students', '篩選：全部'],
   ].map(([page, btn]) => ({
     role: 'admin',
     path: `/admin/${page}`,
@@ -70,6 +69,16 @@ const PAGES = [
   // 課程頁動作列（#3051）：勾了班才浮上來。點課程列那格（常駐）＝勾這門課全部的班；
   // 班級列預設收合不在畫面上，等 select-class 會一直 timeout
   { role: 'admin', path: '/admin/courses', name: 'admin-courses-batch', steps: [{ btn: '^批次處理$' }, { css: '[data-part="select-course"]' }] },
+  // 學生頁篩選（#3082 換共用 app-filter-bar）：手機點「篩選」開 sheet，桌機點「年級」下拉開面板
+  {
+    role: 'admin',
+    path: '/admin/students',
+    name: 'admin-students-filter',
+    steps: [
+      { css: '[data-testid="filter-bar-toggle"]', onlyNarrow: true },
+      { css: '[data-testid="filter-bar-grade"]', onlyWide: true },
+    ],
+  },
   { role: 'admin', path: '/admin/students', name: 'admin-students-dialog-匯入', steps: [{ btn: '匯入學生與家長', onlyWide: true }] },
   // 主選單：桌機是頂欄「更多」，手機是底部列最左的 ☰ 側邊抽屜（擁有者 12-12 定案 D），同一個畫面名、各寬度點各自的鈕
   {

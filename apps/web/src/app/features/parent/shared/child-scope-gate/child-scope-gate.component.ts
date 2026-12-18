@@ -24,7 +24,7 @@ import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.
   template: `
     @if (noChildren()) {
       <app-empty-state
-        icon="pi pi-user-plus"
+        illustration="no-students"
         title="這個帳號還沒有綁定任何學生"
         description="請聯絡補習班櫃檯協助綁定，綁定之後這裡就會出現孩子的紀錄。"
       />

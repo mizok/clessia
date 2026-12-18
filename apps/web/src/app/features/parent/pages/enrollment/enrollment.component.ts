@@ -40,6 +40,7 @@ import {
 import { effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 /**
  * 家長端報名申請（#1727 ③，A6 p-enrollment，設計稿 kb/wiki/specs/parent/applications.md）。
@@ -71,6 +72,7 @@ const PER = { monthly: '月', period: '期', session_pack: '堂數包' } as cons
   selector: 'app-enrollment',
   standalone: true,
   imports: [
+    EmptyStateComponent,
     BackdropCloseDirective,
     DialogFrameComponent,
     PageOpenComponent,

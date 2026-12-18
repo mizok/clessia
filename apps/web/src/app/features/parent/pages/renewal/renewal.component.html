@@ -134,8 +134,17 @@
             </p>
           </section>
         } @else {
+          <!-- 插圖（#3074）：句子裡有換行，不換成 app-empty-state，圖放在段落上方、整段置中 -->
+          <img
+            class="mx-auto mb-4 block size-18 wide:size-24"
+            src="/illustrations/empty/parent-no-class-256.png"
+            srcset="/illustrations/empty/parent-no-class-512.png 2x"
+            alt=""
+            decoding="async"
+            data-testid="empty-state-illustration"
+          />
           <p
-            class="m-0 max-w-[56ch] py-6 leading-relaxed text-zinc-700"
+            class="m-0 mx-auto max-w-[56ch] pb-6 text-center leading-relaxed text-zinc-700"
             data-testid="renewal-empty"
           >
             <!-- #2498：月繳本來就沒有「續課」，只說「沒有」家長會以為找不到入口；告訴他要調整找誰 -->

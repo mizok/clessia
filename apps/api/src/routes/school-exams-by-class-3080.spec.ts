@@ -76,10 +76,14 @@ const TABLES = {
       e('cq', '考前已退', { effective_to: '2026-12-09' }),
       e('cx', '別分校', { classes: { name: '別分校', campus_id: CB } }),
     ]),
+    {
+      ...score('s9', ZH, 40, [e('cx', '別分校', { classes: { name: '別分校', campus_id: CB } })]),
+      scope_campus: { enrollments: [{ classes: { campus_id: CB } }] },
+    },
   ],
 };
 
-async function detail(opts: { scope?: string[] | null } = {}) {
+function appWith(opts: { scope?: string[] | null } = {}) {
   const db = createMultiOrgDb(TABLES);
   const app = new Hono();
   app.use('*', async (c, next) => {
@@ -92,7 +96,11 @@ async function detail(opts: { scope?: string[] | null } = {}) {
     await next();
   });
   app.route('/', schoolExamsRoute as unknown as Hono);
-  const res = await app.request(`/${EXAM}`);
+  return app;
+}
+
+async function detail(opts: { scope?: string[] | null } = {}) {
+  const res = await appWith(opts).request(`/${EXAM}`);
   return { status: res.status, body: (await res.json()) as any };
 }
 
@@ -141,5 +149,22 @@ describe('GET /api/school-exams/{id} summary.byClass（#3080）', () => {
     expect(all.body.data.summary.byClass.map((r: any) => r.classId)).toContain('cx');
     const { body } = await detail({ scope: [CA] });
     expect(body.data.summary.byClass.map((r: any) => r.classId)).not.toContain('cx');
+  });
+});
+
+describe('GET /api/school-exams/{id}/scores?campusId（#3080 考試視角名單跟頂欄分校）', () => {
+  const ids = async (path: string, scope: string[] | null = null) => {
+    const res = await appWith({ scope }).request(path);
+    expect(res.status).toBe(200);
+    return [...new Set(((await res.json()) as any).data.map((r: any) => r.studentId))].sort();
+  };
+
+  it('不受限：不帶全部分校；帶 campusId 只剩那一校的學生', async () => {
+    expect(await ids(`/${EXAM}/scores`)).toEqual(['s1', 's2', 's3', 's4', 's9']);
+    expect(await ids(`/${EXAM}/scores?campusId=${CB}`)).toEqual(['s9']);
+  });
+
+  it('受限一校指名別校：路由本身交集為空、回空名單（正式 app 先被分校守衛 403，見契約）', async () => {
+    expect(await ids(`/${EXAM}/scores?campusId=${CB}`, [CA])).toEqual([]);
   });
 });

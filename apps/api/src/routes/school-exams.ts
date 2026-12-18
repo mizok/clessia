@@ -1299,6 +1299,8 @@ const listScoresRoute = createRoute({
     params: z.object({ id: DbUuidSchema }),
     query: z.object({
       studentId: DbUuidSchema.optional(),
+      // #3080 考試視角：名單跟頂欄分校走，與 `GET /{id}?campusId=` 同一個範圍（範圍 ∩ 指名；指名範圍外先被 middleware/auth 的分校守衛 403，這裡的交集是第二道）
+      campusId: DbUuidSchema.optional(),
     }),
   },
   responses: {
@@ -1338,7 +1340,7 @@ app.openapi(listScoresRoute, async (c) => {
   const supabase = c.get('supabase');
   const orgId = c.get('orgId');
   const { id } = c.req.valid('param');
-  const { studentId } = c.req.valid('query');
+  const { studentId, campusId } = c.req.valid('query');
 
   const schoolExam = await ensureSchoolExamOwnedByOrg(supabase, id, orgId);
   if (!schoolExam) {
@@ -1346,7 +1348,7 @@ app.openapi(listScoresRoute, async (c) => {
   }
 
   // #2493 R6：受限管理員只看範圍內學生的成績（原本整份全機構名冊）
-  const scoreCampusIds = campusFilterIds(getCampusScope(c), undefined);
+  const scoreCampusIds = campusFilterIds(getCampusScope(c), campusId);
   if (scoreCampusIds !== null && scoreCampusIds.length === 0) return c.json({ data: [] }, 200);
   let query = supabase
     .from('school_scores')
