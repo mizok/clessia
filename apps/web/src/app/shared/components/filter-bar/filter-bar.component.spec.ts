@@ -1,6 +1,7 @@
 import { Component, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
+import { Select } from 'primeng/select';
 
 import { FilterBarComponent, filterBarChips, type FilterBarField } from './filter-bar.component';
 import { FilterBarChipsComponent } from './filter-bar-chips.component';
@@ -206,6 +207,42 @@ describe('FilterBarComponent（#3062）', () => {
           b.textContent!.replace(/\s+/g, ' ').trim(),
         ),
       ).toEqual(['全部 12', '國三 5']);
+    });
+
+    // #3082：人數主要顯示在桌機下拉的選項上（sheet 那條守手機）
+    it('桌機下拉：有 count 的選項在面板裡畫出人數，鈕上的值不帶', () => {
+      host.fields.set([
+        {
+          key: 'grade',
+          label: '年級',
+          options: [
+            { label: '全部', value: null, count: 12 },
+            { label: '國三', value: 'J3', count: 5 },
+          ],
+          value: 'J3',
+        },
+      ]);
+      fixture.detectChanges();
+      // jsdom 沒有 matchMedia：PrimeNG 的浮層開關時會問（桌機寬＝不是 modal）
+      vi.stubGlobal('matchMedia', (q: string) => ({
+        matches: false,
+        media: q,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+      const select = fixture.debugElement.query(By.directive(Select)).componentInstance as Select;
+      select.show();
+      fixture.detectChanges();
+      const options = [...document.querySelectorAll('.p-select-option')].map((o) =>
+        o.textContent!.replace(/\s+/g, ' ').trim(),
+      );
+      expect(options).toEqual(['全部 12', '國三 5']);
+      expect(q('filter-bar-grade')!.querySelector('.filter-bar__value')!.textContent!.trim()).toBe(
+        '國三',
+      );
+      select.hide();
+      fixture.destroy();
+      vi.unstubAllGlobals();
     });
 
     it('點 chip 開 sheet，滑上來後焦點落在那一欄選中的選項', () => {

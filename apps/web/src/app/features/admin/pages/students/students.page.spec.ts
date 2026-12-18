@@ -843,10 +843,30 @@ describe('StudentsPage', () => {
       const grades = [...q('filter-sheet-grade')!.querySelectorAll('button')].map((b) =>
         norm(b.textContent),
       );
-      expect(grades).toContain('國三 48');
+      // 「全部」的人數＝各年級加總（byGrade 1＋48），不是這一頁的列數
+      expect(grades).toEqual(['全部 49', '小五 1', '國三 48']);
       expect(norm(document.querySelector('.filter-bar__sheet')?.textContent)).not.toMatch(
         /今天有課|還沒到|該到沒到/,
       );
+    });
+
+    // 卡片欄是從舊浮層搬來的權限分支：沒有印卡權限（basic_operations／manage_students）就沒有這一欄
+    it('沒有印卡權限：工具列與 sheet 都沒有「卡片」欄', () => {
+      permissions = ['view_revenue'];
+      const other = TestBed.createComponent(StudentsPage);
+      other.componentRef.setInput('page', fixture.componentRef.instance['page']());
+      other.detectChanges();
+      const el = other.nativeElement as HTMLElement;
+      expect(el.querySelector('[data-testid="filter-bar-grade"]')).not.toBeNull();
+      expect(el.querySelector('[data-testid="filter-bar-card"]')).toBeNull();
+      el.querySelector<HTMLElement>('[data-testid="filter-bar-toggle"]')!.click();
+      other.detectChanges();
+      expect(
+        [...document.querySelectorAll('[data-testid^="filter-sheet-"] legend')].map((l) =>
+          norm(l.textContent),
+        ),
+      ).toEqual(['年級', '狀態', '學校']);
+      permissions = ['manage_students'];
     });
 
     it('依年級分章，章名張數讀 byGrade（不是這一頁的列數）', () => {
