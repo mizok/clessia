@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
+import { CLASS_LIST_SQL } from '../lib/class-list-sql';
 import classesRoute from './classes';
 
 /**
@@ -17,6 +18,13 @@ type Rows = Record<string, Array<Record<string, unknown>>>;
 const examPool = (t: Rows) => ({
   query: async (sql: string, params: unknown[]) => {
     const [org, ids] = params as [string, string[]];
+    // 列表本身（#1595 P2）：本 org 的班，形狀同 SQL 組好的列；SQL 語意由 contract/class-list-sql 守
+    if (sql === CLASS_LIST_SQL) {
+      const rows = (t['classes'] ?? [])
+        .filter((c) => c['org_id'] === org)
+        .map((c) => ({ schedules: [], ...c }));
+      return { rows: [{ result: { rows, total: rows.length } }] };
+    }
     const links = t['academy_exam_classes'] ?? [];
     const examOrg = (examId: unknown) =>
       (links.find((l) => l['exam_id'] === examId)?.['academy_exams'] as Record<string, unknown>)?.[

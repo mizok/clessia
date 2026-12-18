@@ -342,19 +342,19 @@ A6：班級表單 `courses.html` classDialog（`.slot`，:322–387）；產生�
 
 ## ⑥ 業務規則與後端
 
-| 規則                       | 說明                                                                                                                                                         |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 課程屬於一間分校           | 建立後不能改分校（`UpdateCourseSchema` 沒有 `campusId`）。不同分校可同名；同分校不可（`UNIQUE(campus_id, name)`，409「此分校已有同名課程」）                 |
-| 班的分校＝課程的分校       | `POST /api/classes` 從課程取 `campus_id`；班沒有自己的分校欄可改                                                                                             |
-| 建／改課程的機構與分校範圍 | `POST /api/courses`：範圍外 403（`isCampusAllowed`），`campusId`、`subjectId` 不屬本機構 404；`PUT /api/courses/:id` 換 `subjectId` 時同驗（**P1 前置 PR**） |
-| 建班級的分校範圍           | `POST /api/classes`：`resourceCampusAllowed(scope, course.campus_id)`，範圍外 403（#1797，已有）；課程查詢帶 `org_id`（已有）                                |
-| 改／刪班級、改／刪課程     | `classScopeGuard` 中介層（#1797／#1800）；課程 `resourceCampusAllowed`，範圍外當 404（#2493 W2）——都已有                                                     |
-| 課程搜尋比對班名           | `GET /api/courses?search` 比對課程名**或**旗下任一班名（`course-list-sql` 與無池 builder 各補一份；契約逐欄比對兩條路）                                      |
-| 班級列表出錯               | `GET /api/classes` DB 出錯回 500（現況 `classes.ts` 只 `console.error`、回空陣列）                                                                           |
-| 班級列表帶課程狀態         | embed `courses(is_active)`，回 `courseIsActive`                                                                                                              |
-| 停用課程                   | 不影響已開的班（照常上課、照常算開班中與需介入）；停用的課不能開新班（409「課程已停用，無法新增班級」）                                                      |
-| 刪除課程                   | 只有沒有任何班（含已結束）才能刪                                                                                                                             |
-| 刪除班級                   | 有歷史課堂不能刪                                                                                                                                             |
+| 規則                       | 說明                                                                                                                                                                          |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 課程屬於一間分校           | 建立後不能改分校（`UpdateCourseSchema` 沒有 `campusId`）。不同分校可同名；同分校不可（`UNIQUE(campus_id, name)`，409「此分校已有同名課程」）                                  |
+| 班的分校＝課程的分校       | `POST /api/classes` 從課程取 `campus_id`；班沒有自己的分校欄可改                                                                                                              |
+| 建／改課程的機構與分校範圍 | `POST /api/courses`：範圍外 403（`isCampusAllowed`），`campusId`、`subjectId` 不屬本機構 404；`PUT /api/courses/:id` 換 `subjectId` 時同驗（**P1 前置 PR**）                  |
+| 建班級的分校範圍           | `POST /api/classes`：`resourceCampusAllowed(scope, course.campus_id)`，範圍外 403（#1797，已有）；課程查詢帶 `org_id`（已有）                                                 |
+| 改／刪班級、改／刪課程     | `classScopeGuard` 中介層（#1797／#1800）；課程 `resourceCampusAllowed`，範圍外當 404（#2493 W2）——都已有                                                                      |
+| 課程搜尋比對班名           | `GET /api/courses?search` 比對課程名**或**旗下任一班名（`course-list-sql` 與無池 builder 各補一份；契約逐欄比對兩條路）                                                       |
+| 班級列表出錯               | `GET /api/classes` 讀不到（SQL 拋錯、沒有 pool）回 500，不回空陣列；列表是一支 SQL（`lib/class-list-sql.ts`，#1595 P2，整支請求不碰 REST），契約逐欄比對原本的 PostgREST 查詢 |
+| 班級列表帶課程狀態         | embed `courses(is_active)`，回 `courseIsActive`                                                                                                                               |
+| 停用課程                   | 不影響已開的班（照常上課、照常算開班中與需介入）；停用的課不能開新班（409「課程已停用，無法新增班級」）                                                                       |
+| 刪除課程                   | 只有沒有任何班（含已結束）才能刪                                                                                                                                              |
+| 刪除班級                   | 有歷史課堂不能刪                                                                                                                                                              |
 
 ## ⑦ 裁定與前置
 

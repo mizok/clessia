@@ -3,11 +3,10 @@ import { describe, expect, it } from 'vitest';
 
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
 import campusesApp from './campuses';
-import classesApp from './classes';
 import coursesApp from './courses';
 
 /**
- * 列表主查詢的 org 範圍（#1398，c1）：courses／classes／campuses 三支原本只有分校範圍，
+ * 列表主查詢的 org 範圍（#1398，c1）：courses／campuses（classes 見下方註解）原本只有分校範圍，
  * **不受限的管理員（campusScope = null）等於完全不濾 org**。替身照條件過濾，
  * 所以少一個 `.eq('org_id')` 別 org 的列就會出現在回應裡。
  */
@@ -120,12 +119,8 @@ describe('列表主查詢只回本 org（#1398）', () => {
     expect(body.meta.total).toBe(1);
   });
 
-  it('GET /classes', async () => {
-    const { status, body } = await list(classesApp as unknown as Hono);
-    expect(status).toBe(200);
-    expect(names(body)).toEqual(['本 org 班']);
-    expect(body.meta.total).toBe(1);
-  });
+  // GET /classes 的列表是一支 SQL（#1595 P2），整支請求不碰 REST，這個替身驗不到；
+  // org 範圍由 contract/class-list-sql.contract.ts 的 org B（指到本 org 分校與課程的班）守
 
   it('GET /campuses：列表與 summary 都只數本 org', async () => {
     const { status, body } = await list(campusesApp as unknown as Hono);

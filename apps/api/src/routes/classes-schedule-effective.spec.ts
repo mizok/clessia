@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
+import { CLASS_LIST_SQL } from '../lib/class-list-sql';
 import classesRoute from './classes';
 
 /**
@@ -53,8 +54,16 @@ async function list(classes: unknown[]) {
     set('userId', 'u1');
     set('roles', ['admin']);
     set('campusScope', null);
-    // 課堂與在籍統計走 pg pool（#2226，真 DB 契約守）；這裡的主題不是它
-    set('auth', { pool: { query: async () => ({ rows: [] }) } });
+    // 列表（#1595 P2）與課堂、在籍統計（#2226）都走 pg pool，SQL 語意由真 DB 契約守；
+    // 這裡的主題是時段怎麼挑，所以列表直接回這些列（同 SQL 組好的形狀）、統計回空
+    set('auth', {
+      pool: {
+        query: async (sql: string) =>
+          sql === CLASS_LIST_SQL
+            ? { rows: [{ result: { rows: classes, total: classes.length } }] }
+            : { rows: [] },
+      },
+    });
     await next();
   });
   app.route('/', classesRoute as unknown as Hono);
