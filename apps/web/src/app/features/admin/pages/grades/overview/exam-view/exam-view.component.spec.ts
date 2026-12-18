@@ -157,6 +157,19 @@ describe('ExamViewComponent', () => {
     expect(el().querySelector('[data-testid="headline"]')).toBeNull();
   });
 
+  // #3108 計畫席 12-18：灰帶留期間、種類（主任最常切），科目收進「更多篩選」
+  it('桌機灰帶：期間、種類在帶上，科目在「更多篩選」裡', () => {
+    flushExams();
+    fixture.detectChanges();
+    const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    expect(q('filter-bar-period')).not.toBeNull();
+    expect(q('filter-bar-kind')).not.toBeNull();
+    expect(q('filter-bar-subject')).toBeNull();
+    q('filter-bar-more')!.click();
+    fixture.detectChanges();
+    expect(q('filter-more-subject')!.querySelector('legend')!.textContent!.trim()).toBe('科目');
+  });
+
   it('種類篩選帶 kind、回第一頁', () => {
     flushExams();
     (fixture.componentInstance as any).onFilterChange({ key: 'kind', value: 'school' });

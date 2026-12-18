@@ -1,14 +1,43 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { ReferenceDataService } from './reference-data.service';
 
-/** 分校 chip 上的人數（人的頁面的分校 chip，API `summary.campusCounts`，判準在後端 `lib/campus-scope.ts` 的 `campusChipCounts`） */
+/** 人的頁面各分校人數（API `summary.campusCounts`，判準在後端 `lib/campus-scope.ts` 的 `campusChipCounts`） */
 export interface CampusCounts {
-  /** 「全部」：範圍內的人（不受限者含沒分校的人） */
+  /** 範圍內的人（不受限者含沒分校的人） */
   total: number;
-  /** 「未指派」：沒有任何分校的人。受限管理員沒有這顆 chip → `null` */
+  /** 沒有任何分校的人。受限管理員看不到 → `null` */
   unassigned: number | null;
   /** 各分校人數，只有範圍內的分校；跨校的人兩邊各算 */
   byCampus: Record<string, number>;
+}
+
+/** 色面副行的用詞，各頁不同 */
+export interface CampusScopeWording {
+  /** 「人員」「家長」 */
+  noun: string;
+  /** 沒分校的那句：n → 「2 位還沒指派分校」 */
+  unassignedSentence: (n: number) => string;
+}
+
+/**
+ * 人的頁面在頂欄「全部分校」時的色面副行（#3108：人的頁面跟頂欄走、可選全部分校）。
+ *
+ * - 不受限：「全部分校 · 文山 11、景美 9，2 位還沒指派分校。」
+ * - 受限（`unassigned === null`）：「只顯示 文山、景美 的人員」
+ *
+ * 頂欄選了一間時各頁寫自己的分布（學生各年級、人員各職務），不走這支。
+ */
+export function campusScopeText(
+  campuses: readonly { id: string; name: string }[],
+  counts: CampusCounts | null,
+  w: CampusScopeWording,
+): string | null {
+  if (!counts || campuses.length === 0) return null;
+  if (counts.unassigned === null)
+    return `只顯示 ${campuses.map((c) => c.name).join('、')} 的${w.noun}`;
+  const per = campuses.map((c) => `${c.name} ${counts.byCampus[c.id] ?? 0}`).join('、');
+  const tail = counts.unassigned ? `，${w.unassignedSentence(counts.unassigned)}` : '';
+  return `全部分校 · ${per}${tail}。`;
 }
 
 /** 最後一次的選擇（沒有 key＝全部分校） */

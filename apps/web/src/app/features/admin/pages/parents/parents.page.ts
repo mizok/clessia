@@ -57,13 +57,12 @@ import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.com
 import { StudentFormDialogComponent } from '@features/admin/pages/students/student-form-dialog.component';
 import { injectOpenParentImport } from './parent-import-dialog/open-parent-import';
 import { ParentDetailDialogComponent } from './parent-detail-dialog/parent-detail-dialog.component';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 import {
-  CampusChipsComponent,
-  NO_CAMPUS_SELECTION,
+  CampusContextService,
   campusScopeText,
-  type CampusChipSelection,
   type CampusCounts,
-} from '@shared/components/campus-chips/campus-chips.component';
+} from '@core/campus-context.service';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 import { loginLinkErrorDetail } from '@shared/utils/login-link-error.util';
@@ -89,7 +88,7 @@ import { StatusPillComponent } from '../../../../shared/components/status/status
     PagerComponent,
     PageActionsComponent,
     PageOpenComponent,
-    CampusChipsComponent,
+    CampusScopeLineComponent,
     RouterLink,
     FormsModule,
     ButtonModule,
@@ -110,6 +109,10 @@ export class ParentsPage implements OnInit {
    *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
   /** 新增、匯入家長的 API 要 manage_students（#2924 A4）：沒有就不畫那兩顆，同 #2867 */
   protected readonly canManage = inject(AuthService).hasPermission('manage_students');
+  /** 頁面「⋯」（#3108）：匯入跟學生頁放同一個位置 */
+  protected readonly pageMenuItems: MenuItem[] = [
+    { label: '匯入學生與家長', icon: 'pi pi-upload', command: () => this.openImportDialog() },
+  ];
   protected readonly primaryAction: PageAction | null = this.canManage
     ? { label: '新增家長', icon: 'pi pi-plus' }
     : null;
@@ -123,6 +126,7 @@ export class ParentsPage implements OnInit {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly refData = inject(ReferenceDataService);
+  protected readonly campusCtx = inject(CampusContextService);
 
   constructor() {
     // 還原上次離開時的篩選（#2396 L4）；頁碼在第一次載入時套（分校 chip 那條會先把頁碼歸 1）
@@ -135,11 +139,12 @@ export class ParentsPage implements OnInit {
       fs.selectedStatus = this.selectedStatus();
       fs.currentPage = this.currentPage();
     });
-    // 分校 chip（12-05）：家長頁不跟頂欄分校走（不呼叫 campusCtx.use()，頂欄的分校切換在這頁隱藏）。
-    // 第一次載入也由這條觸發，之後按 chip 回第 1 頁重載。
+    // 分校跟頂欄走（#3108 擁有者 12-18，取代 12-05 的頁內 chip）：頂欄可選全部分校＝不篩。
+    // 第一次載入也由這條觸發，之後在頂欄換分校就回第 1 頁重載。
     // 管線（setupLoadPipeline）在 ngOnInit 接上；toObservable 第一次發出是在 effect 裡，晚於 ngOnInit
     this.refData.loadCampuses();
-    toObservable(this.campusSelection)
+    this.campusCtx.use({ allowAll: true });
+    toObservable(this.campusCtx.id)
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         this.currentPage.set(restorePage);
@@ -182,21 +187,16 @@ export class ParentsPage implements OnInit {
   protected readonly currentPage = signal(1);
   protected readonly total = signal(0);
 
-  /** 分校 chip：家長的分校＝孩子報名的分校；跨校的家長兩邊都在。預設全部 */
-  protected readonly campusSelection = signal<CampusChipSelection>(NO_CAMPUS_SELECTION);
+  /** 家長的分校＝孩子報名的分校；跨校的家長兩邊都在 */
   protected readonly campusCounts = signal<CampusCounts | null>(null);
-  protected readonly chipCampuses = this.refData.campuses;
-  protected readonly campusPicked = computed(
-    () => this.campusSelection().campusIds.length > 0 || this.campusSelection().unassigned,
-  );
-  /** 色面下那一行：全部分校 · 各校人數／篩選：景美分校（全部 N 位）／只顯示 X 的家長 */
+  /** 色面下那一行：頂欄全部分校「全部分校 · 各校人數」（受限者「只顯示 X 的家長」）；選一間「只顯示 景美分校 的家長」 */
   protected readonly campusLine = computed(() =>
-    campusScopeText(this.chipCampuses(), this.campusCounts(), this.campusSelection(), {
-      noun: '家長',
-      unit: '位',
-      unassignedLabel: '孩子未報名',
-      unassignedSentence: (n) => `${n} 位的孩子還沒報名`,
-    }),
+    this.campusCtx.id() === null
+      ? campusScopeText(this.refData.campuses(), this.campusCounts(), {
+          noun: '家長',
+          unassignedSentence: (n) => `${n} 位的孩子還沒報名`,
+        })
+      : null,
   );
 
   /** 搜尋輸入 —— 節流 + 去重之後才觸發取數 */
@@ -331,8 +331,7 @@ export class ParentsPage implements OnInit {
               search: this.searchQuery() || undefined,
               status: this.selectedStatus() ?? undefined,
               excludeArchived: this.selectedStatus() === null,
-              campusIds: this.campusSelection().campusIds,
-              includeUnassigned: this.campusSelection().unassigned,
+              campusIds: this.campusCtx.id() ? [this.campusCtx.id() as string] : [],
               page: this.currentPage(),
               pageSize: this.PAGE_SIZE,
             })
@@ -379,13 +378,11 @@ export class ParentsPage implements OnInit {
     this.loadParents();
   }
 
-  /** 空狀態的「清除篩選」：搜尋、狀態、分校 chip 一起放回預設 */
+  /** 空狀態的「清除篩選」：搜尋、狀態放回預設（分校是頂欄的，不動） */
   protected clearFilters(): void {
     this.onSearchChange('');
     this.selectedStatus.set(null);
     this.currentPage.set(1);
-    // chip 的 toObservable 會觸發重載；chip 本來就是全部時沒有發出，所以自己載一次（switchMap 收成一支）
-    this.campusSelection.set(NO_CAMPUS_SELECTION);
     this.loadParents();
   }
 

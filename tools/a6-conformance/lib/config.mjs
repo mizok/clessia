@@ -677,7 +677,12 @@ const FORM_DIALOGS = {
     'new-parent': formOpen('[data-new]', 'button:has-text("新增家長")'),
     // 家長詳情、批次匯入（#2290 換殼）
     detail: dlgOpen('[data-detail]', 'button[aria-label$=" 的詳情"]', 'app-parent-detail-dialog'),
-    import: dlgOpen('[data-import]', 'button:has-text("匯入")', 'app-parent-import-dialog'),
+    // #3108：匯入收進頁面「⋯」（同學生頁）
+    import: dlgOpen(
+      '[data-import]',
+      ['[data-testid="parents-page-menu"] button', '[role=menuitem]:has-text("匯入學生與家長")'],
+      'app-parent-import-dialog',
+    ),
   },
   // #2290 換共用殼的對話框（0950-a 家族）
   leave: {

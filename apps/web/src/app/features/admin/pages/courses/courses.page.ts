@@ -305,6 +305,8 @@ export class CoursesPage implements OnInit {
       ],
       value: this.selectedSubjectId(),
       note: this.subjectsFailed() ? '沒有讀到科目' : undefined,
+      // #3108 計畫席 12-18：科目、老師留在灰帶，狀態、歷史班級收進「更多篩選」
+      inline: true,
     },
     {
       key: 'teacher',
@@ -320,6 +322,7 @@ export class CoursesPage implements OnInit {
           })),
       value: this.selectedTeacherIds(),
       note: this.teachersFailed() ? '沒有讀到老師' : undefined,
+      inline: true,
     },
     { key: 'status', label: '狀態', options: this.statusOptions, value: this.statusFilter() },
     {

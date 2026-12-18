@@ -87,11 +87,7 @@ import {
  */
 const FETCH_ALL_PAGE_SIZE = 100;
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
-import {
-  NO_CAMPUS_SELECTION,
-  campusScopeText,
-} from '@shared/components/campus-chips/campus-chips.component';
-import { CampusContextService } from '@core/campus-context.service';
+import { CampusContextService, campusScopeText } from '@core/campus-context.service';
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import {
@@ -232,17 +228,10 @@ export class StudentsPage implements OnInit {
   protected readonly campusLine = computed(() => {
     const name = this.campusCtx.name();
     if (this.campusCtx.id() === null) {
-      return campusScopeText(
-        this.refData.campuses(),
-        this.summary().campusCounts,
-        NO_CAMPUS_SELECTION,
-        {
-          noun: '學生',
-          unit: '位',
-          unassignedLabel: '未報名',
-          unassignedSentence: (n) => `${n} 位還沒報名`,
-        },
-      );
+      return campusScopeText(this.refData.campuses(), this.summary().campusCounts, {
+        noun: '學生',
+        unassignedSentence: (n) => `${n} 位還沒報名`,
+      });
     }
     if (!name) return null;
     const grades = this.summary()

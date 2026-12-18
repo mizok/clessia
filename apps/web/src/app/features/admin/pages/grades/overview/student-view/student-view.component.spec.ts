@@ -31,8 +31,7 @@ describe('StudentViewComponent', () => {
         // 釘在上學期中（12-16）：本學期 2026-08-01～2027-01-31、上學期 2026-02-01～07-31
         { provide: SystemClockService, useValue: { todayTaipei: signal('2026-12-16') } },
       ],
-    })
-      .compileComponents();
+    }).compileComponents();
 
     http = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(StudentViewComponent);
@@ -83,14 +82,19 @@ describe('StudentViewComponent', () => {
 
   it('色面沒有說明副行（#3078）', () => {
     fixture.detectChanges();
-    expect((fixture.nativeElement as HTMLElement).querySelector('app-page-open h1 + p')!.textContent!.trim()).toBe('');
+    expect(
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('app-page-open h1 + p')!
+        .textContent!.trim(),
+    ).toBe('');
   });
 
   // #1314 Z 批：A6 grades-student 的精簡分頁器（靠右「第 x／y 頁 · 每頁 N 位」＋上一頁／下一頁）
   it('超過一頁：精簡版分頁器寫每頁人數，下一頁換頁', () => {
     const students = Array.from(
       { length: (component as any).pageSize + 5 },
-      (_, i) => ({ id: `s${i}`, name: `s${i}`, grade: 'J1', school: null, classNames: [] }) as never,
+      (_, i) =>
+        ({ id: `s${i}`, name: `s${i}`, grade: 'J1', school: null, classNames: [] }) as never,
     );
     fixture.detectChanges(); // 第一次 render 會觸發載入（loadingList=true），之後再塞資料
     (component as any).rawStudents.set(students);
@@ -394,7 +398,9 @@ describe('StudentViewComponent', () => {
   describe('點列原地展開（#3063）', () => {
     const detailReqs = () => ({
       summary: http.expectOne((r) => /\/api\/scores\/student\/s1\/summary$/.test(r.url)),
-      list: http.expectOne((r) => r.url.endsWith('/api/scores') && r.params.get('studentId') === 's1'),
+      list: http.expectOne(
+        (r) => r.url.endsWith('/api/scores') && r.params.get('studentId') === 's1',
+      ),
     });
     const toggles = () =>
       Array.from(host().querySelectorAll<HTMLButtonElement>('[data-testid="student-toggle"]'));
@@ -462,14 +468,14 @@ describe('StudentViewComponent', () => {
       fixture.detectChanges();
 
       const detail = host().querySelector('[data-testid="student-detail"]')!;
-      expect(
-        Array.from(detail.querySelectorAll('[data-testid="subject-card"]')).map(text),
-      ).toEqual(['數學50', '國文88']);
-      expect(
-        detail.querySelector('[data-testid="subject-card"] b')?.classList,
-      ).toContain('text-error-700');
-      const examRows = Array.from(detail.querySelectorAll('[data-testid="exam-row"]')).map(
-        (tr) => Array.from(tr.querySelectorAll('td')).map(text),
+      expect(Array.from(detail.querySelectorAll('[data-testid="subject-card"]')).map(text)).toEqual(
+        ['數學50', '國文88'],
+      );
+      expect(detail.querySelector('[data-testid="subject-card"] b')?.classList).toContain(
+        'text-error-700',
+      );
+      const examRows = Array.from(detail.querySelectorAll('[data-testid="exam-row"]')).map((tr) =>
+        Array.from(tr.querySelectorAll('td')).map(text),
       );
       expect(examRows).toEqual([
         ['11/9', '期中評量', '國文', '88', '—', ''],
@@ -523,11 +529,26 @@ describe('StudentViewComponent', () => {
       ]);
     });
 
+    // #3108 計畫席 12-18：灰帶留期間、年級，科目收進「更多篩選」
+    it('桌機灰帶：期間、年級在帶上，科目在「更多篩選」裡', () => {
+      fixture.detectChanges();
+      const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+      expect(q('filter-bar-period')).not.toBeNull();
+      expect(q('filter-bar-grade')).not.toBeNull();
+      expect(q('filter-bar-subject')).toBeNull();
+      q('filter-bar-more')!.click();
+      fixture.detectChanges();
+      expect(q('filter-more-subject')!.querySelector('legend')!.textContent!.trim()).toBe('科目');
+    });
+
     it('上個學期：摘要帶上學期起迄、算有篩選；清除篩選回本學期', () => {
       const vm = component as any;
       fixture.detectChanges();
       flushStudents();
-      aggReq().flush({ data: [], meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} } });
+      aggReq().flush({
+        data: [],
+        meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} },
+      });
 
       vm.onFilterChange({ key: 'period', value: 'previous' });
       flushStudents();
@@ -547,7 +568,10 @@ describe('StudentViewComponent', () => {
       const vm = component as any;
       fixture.detectChanges();
       flushStudents();
-      aggReq().flush({ data: [], meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} } });
+      aggReq().flush({
+        data: [],
+        meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} },
+      });
 
       vm.onFilterChange({ key: 'period', value: 'custom' });
       expect(http.match((r) => r.url.includes('/api/students')).length).toBe(0);
@@ -565,7 +589,10 @@ describe('StudentViewComponent', () => {
       const vm = component as any;
       fixture.detectChanges();
       flushStudents();
-      aggReq().flush({ data: [], meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} } });
+      aggReq().flush({
+        data: [],
+        meta: { total: 0, page: 1, pageSize: 200, examCountByGrade: {} },
+      });
 
       vm.onFilterChange({ key: 'subject', value: 'sub-math' });
       http

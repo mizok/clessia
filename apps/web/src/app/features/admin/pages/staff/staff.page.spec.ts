@@ -128,19 +128,6 @@ describe('StaffPage', () => {
     await fixture.whenStable();
   });
 
-  // 12-05 擁有者裁定：人員頁不跟頂欄分校走，頂欄的分校切換在這頁隱藏（沒有接上 CampusContextService）
-  it('進人員頁頂欄的分校切換隱藏，原本選的分校不變；離開後別頁接上就恢復', () => {
-    const ctx = TestBed.inject(CampusContextService);
-    expect(ctx.inUse()).toBe(false);
-
-    fixture.destroy();
-    localStorage.setItem('clessia.campusContext', 'campus-2');
-    const again = TestBed.createComponent(StaffPage);
-    again.detectChanges();
-    expect(ctx.inUse()).toBe(false);
-    expect(localStorage.getItem('clessia.campusContext')).toBe('campus-2');
-  });
-
   describe('空狀態的第一個動作依權限（interaction-conventions 四-3）', () => {
     const make = async (perms: string[]) => {
       vi.spyOn(TestBed.inject(AuthService), 'hasPermission').mockImplementation((p) =>
@@ -179,20 +166,10 @@ describe('StaffPage', () => {
     expect(component).toBeTruthy();
   });
 
-  describe('分校 chip（12-05）', () => {
+  // #3108 擁有者 12-18（取代 12-05 的頁內分校 chip）：分校跟頂欄走，頂欄可選「全部分校」＝不篩
+  describe('分校跟頂欄走', () => {
     const el = () => fixture.nativeElement as HTMLElement;
-    const chips = () =>
-      Array.from(el().querySelectorAll('[data-testid="campus-chips"] button')).map((b) => ({
-        text: (b.textContent ?? '').replace(/\s+/g, ''),
-        pressed: b.getAttribute('aria-pressed') === 'true',
-      }));
-    const press = (label: string) => {
-      const button = Array.from(el().querySelectorAll('[data-testid="campus-chips"] button')).find(
-        (b) => (b.textContent ?? '').includes(label),
-      ) as HTMLButtonElement;
-      button.click();
-      fixture.detectChanges();
-    };
+    const ctx = () => TestBed.inject(CampusContextService);
     const line = () => el().querySelector('[data-testid="campus-line"]')?.textContent?.trim();
     const lastQuery = () =>
       (staffServiceMock.list.mock.calls as unknown as [Record<string, unknown>][]).at(-1)![0];
@@ -208,6 +185,11 @@ describe('StaffPage', () => {
       (component as unknown as { loadStaff: () => void }).loadStaff();
       fixture.detectChanges();
     }
+    const pickCampus = (id: string | null) => {
+      ctx().select(id);
+      TestBed.tick();
+      fixture.detectChanges();
+    };
     const three = [
       { id: 'campus-1', name: '文山旗艦校' },
       { id: 'campus-2', name: '景美分校' },
@@ -221,113 +203,52 @@ describe('StaffPage', () => {
 
     afterEach(() => refDataMock.campuses.set([]));
 
-    it('不受限：預設「全部」，chip 有全部、各分校、未指派與人數；色面寫各校人數與未指派', () => {
+    it('接上頂欄、可選全部分校；頁內沒有分校 chip 列', () => {
+      expect(ctx().inUse()).toBe(true);
+      expect(ctx().allowAll()).toBe(true);
       load(open, three);
+      expect(el().querySelector('[data-testid="campus-chips"]')).toBeNull();
+    });
 
-      expect(chips()).toEqual([
-        { text: '全部23', pressed: true },
-        { text: '文山旗艦校11', pressed: false },
-        { text: '景美分校9', pressed: false },
-        { text: '新店分校5', pressed: false },
-        { text: '未指派2', pressed: false },
-      ]);
+    it('頂欄全部分校：不帶分校查；色面寫各校人數與未指派', () => {
+      load(open, three);
       expect(line()).toBe('全部分校 · 文山旗艦校 11、景美分校 9、新店分校 5，2 位還沒指派分校。');
-      expect(lastQuery()).toEqual(
-        expect.objectContaining({ campusIds: [], includeUnassigned: false }),
-      );
+      expect(lastQuery()).toEqual(expect.objectContaining({ campusIds: [] }));
+      expect(lastQuery()).not.toHaveProperty('includeUnassigned');
     });
 
-    it('多選：勾景美再勾新店，帶兩間重查；色面寫「篩選：…（全部 N 位）」', () => {
+    it('頂欄換成景美：帶景美重查；色面寫「只顯示 景美分校 的人員 · 切換分校」，換回全部就不帶', () => {
       load(open, three);
-      press('景美分校');
-      expect(lastQuery()).toEqual(
-        expect.objectContaining({ campusIds: ['campus-2'], includeUnassigned: false }),
+      staffServiceMock.list.mockClear();
+      pickCampus('campus-2');
+      expect(staffServiceMock.list).toHaveBeenCalledTimes(1);
+      expect(lastQuery()).toEqual(expect.objectContaining({ campusIds: ['campus-2'] }));
+      // 選了一間：同課程頁的「只顯示 X 的… · 切換分校」（#3108 計畫席 12-18），各校人數那行不出
+      expect(el().querySelector('[data-testid="campus-line"]')).toBeNull();
+      const scope = el().querySelector('[data-testid="campus-scope-line"]')!;
+      expect(scope.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+        '只顯示 景美分校 的人員 · 切換分校',
       );
-      expect(line()).toBe('篩選：景美分校（全部 23 位）');
-
-      press('新店分校');
-      expect(lastQuery()).toEqual(expect.objectContaining({ campusIds: ['campus-2', 'campus-3'] }));
-      expect(
-        chips()
-          .filter((c) => c.pressed)
-          .map((c) => c.text),
-      ).toEqual(['景美分校9', '新店分校5']);
-      expect(line()).toBe('篩選：景美分校、新店分校（全部 23 位）');
+      expect(scope.querySelector('button')!.getAttribute('popovertarget')).toBe('shell-campus');
+      pickCampus(null);
+      expect(lastQuery()).toEqual(expect.objectContaining({ campusIds: [] }));
     });
 
-    it('「未指派」是普通 chip：單獨勾＝只看沒分校的人；按「全部」回到不篩', () => {
-      load(open, three);
-      press('未指派');
-      expect(lastQuery()).toEqual(
-        expect.objectContaining({ campusIds: [], includeUnassigned: true }),
-      );
-      expect(line()).toBe('篩選：未指派（全部 23 位）');
-
-      press('全部');
-      expect(lastQuery()).toEqual(
-        expect.objectContaining({ campusIds: [], includeUnassigned: false }),
-      );
-      expect(chips()[0]).toEqual({ text: '全部23', pressed: true });
-    });
-
-    // 審核席突變（#2812）：最後一下是分校 chip（不是未指派）時也要回全部 —— 走 toggle 那條，不是 toggleUnassigned
-    it('先勾未指派、再把每間分校勾滿＝全部（全部亮、句子回「全部分校」）', () => {
-      load(open, three);
-      press('未指派');
-      press('文山旗艦校');
-      press('景美分校');
-      press('新店分校');
-      expect(chips()[0]).toEqual({ text: '全部23', pressed: true });
-      expect(chips().filter((c) => c.pressed)).toHaveLength(1);
-      expect(line()).toBe('全部分校 · 文山旗艦校 11、景美分校 9、新店分校 5，2 位還沒指派分校。');
-      expect(lastQuery()).toEqual(
-        expect.objectContaining({ campusIds: [], includeUnassigned: false }),
-      );
-    });
-
-    it('全部分校加未指派都勾滿＝全部', () => {
-      load(open, three);
-      press('文山旗艦校');
-      press('景美分校');
-      press('新店分校');
-      press('未指派');
-      expect(chips()[0]).toEqual({ text: '全部23', pressed: true });
-      expect(lastQuery()).toEqual(
-        expect.objectContaining({ campusIds: [], includeUnassigned: false }),
-      );
-    });
-
-    it('受限（兩間）：沒有全部、沒有未指派；預設兩顆都按下，按掉一顆＝只看另一間', () => {
+    it('受限（兩間）：色面寫「只顯示 X、Y 的人員」', () => {
       load(
         { total: 14, unassigned: null, byCampus: { 'campus-1': 11, 'campus-2': 4 } },
         three.slice(0, 2),
       );
-
-      expect(chips()).toEqual([
-        { text: '文山旗艦校11', pressed: true },
-        { text: '景美分校4', pressed: true },
-      ]);
       expect(line()).toBe('只顯示 文山旗艦校、景美分校 的人員');
-
-      press('文山旗艦校');
-      expect(lastQuery()).toEqual(expect.objectContaining({ campusIds: ['campus-2'] }));
-      expect(chips().map((c) => c.pressed)).toEqual([false, true]);
     });
 
-    it('受限（只有一間）：chip 列不顯示，色面寫「只顯示 X 的人員」', () => {
-      load({ total: 9, unassigned: null, byCampus: { 'campus-2': 9 } }, [three[1]!]);
-
-      expect(el().querySelector('[data-testid="campus-chips"]')).toBeNull();
-      expect(line()).toBe('只顯示 景美分校 的人員');
-    });
-
-    it('清除篩選也把分校 chip 放回全部', () => {
+    it('清除篩選不動頂欄分校', () => {
       load(open, three);
-      press('景美分校');
+      pickCampus('campus-2');
       component.clearFilters();
       fixture.detectChanges();
-      expect(lastQuery()).toEqual(expect.objectContaining({ campusIds: [] }));
-      expect(chips()[0]!.pressed).toBe(true);
+      expect(ctx().id()).toBe('campus-2');
+      expect(lastQuery()).toEqual(expect.objectContaining({ campusIds: ['campus-2'] }));
     });
   });
 

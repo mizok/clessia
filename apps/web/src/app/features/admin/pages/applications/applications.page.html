@@ -16,13 +16,18 @@
       }
     }
   </ng-container>
-  @if (campusLine(); as line) {
-    <p
-      class="m-0 mt-3 text-sm font-medium text-band-ink-muted wide:text-base"
-      data-testid="campus-line"
-    >
-      {{ line }}
-    </p>
+  <!-- 頂欄全部分校：各校人數；選了一間：「只顯示 {校} 的申請 · 切換分校」（同課程頁，#3108 計畫席 12-18） -->
+  @if (campusCtx.id() === null) {
+    @if (campusLine(); as line) {
+      <p
+        class="m-0 mt-3 text-sm font-medium text-band-ink-muted wide:text-base"
+        data-testid="campus-line"
+      >
+        {{ line }}
+      </p>
+    }
+  } @else {
+    <app-campus-scope-line noun="申請" />
   }
 </app-page-open>
 
@@ -73,14 +78,7 @@
   </div>
 </div>
 
-<div class="page-wrap pb-12">
-  <!-- 分校 chip（12-05）：申請頁不跟頂欄分校走，分校（目標班／課程所在的）在這裡多選 -->
-  <app-campus-chips
-    class="block pt-3 wide:pt-4"
-    [campuses]="chipCampuses()"
-    [counts]="campusCounts()"
-    [(selection)]="campusSelection"
-  />
+<div class="page-wrap pt-3 pb-12 wide:pt-4">
   @if (loading()) {
     <app-skeleton label="申請載入中" chapter [count]="4" />
   } @else if (failed()) {
@@ -89,15 +87,15 @@
       <p-button label="重試" [text]="true" styleClass="h-11" (onClick)="load()" />
     </div>
   } @else if (items().length === 0) {
-    @if (campusPicked()) {
+    @if (campusCtx.id() !== null) {
       <app-empty-state
         illustration="no-results"
-        [title]="'篩選的分校沒有' + filter().label + '的申請。'"
+        [title]="(campusCtx.name() ?? '這間分校') + '沒有' + filter().label + '的申請。'"
       >
         <button
           type="button"
           class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-base font-semibold text-zinc-900 underline underline-offset-4"
-          (click)="campusSelection.set(noCampus)"
+          (click)="campusCtx.select(null)"
         >
           看全部分校
         </button>

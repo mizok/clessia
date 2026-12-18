@@ -30,13 +30,12 @@ import {
   type TrialRequestStatus,
 } from '@core/parent-requests.service';
 import { ReferenceDataService } from '@core/reference-data.service';
+import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
 import {
-  CampusChipsComponent,
-  NO_CAMPUS_SELECTION,
+  CampusContextService,
   campusScopeText,
-  type CampusChipSelection,
   type CampusCounts,
-} from '@shared/components/campus-chips/campus-chips.component';
+} from '@core/campus-context.service';
 import { GRADE_LEVEL_LABELS } from '@core/students.service';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
@@ -173,7 +172,6 @@ const RELATION_VALUES: Record<string, ParentRelation> = {
   selector: 'app-applications',
   imports: [
     EmptyStateComponent,
-    CampusChipsComponent,
     BackdropCloseDirective,
     SkeletonComponent,
     DatePipe,
@@ -182,6 +180,7 @@ const RELATION_VALUES: Record<string, ParentRelation> = {
     ButtonModule,
     TextareaModule,
     PageOpenComponent,
+    CampusScopeLineComponent,
     ChapterHeadComponent,
     PopupMenuComponent,
     SelectFieldComponent,
@@ -360,31 +359,28 @@ export class ApplicationsPage {
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
 
-  /** 分校 chip（12-05）：申請的分校＝目標班／課程所在分校；跨校的兩邊都在。預設全部 */
+  /** 分校跟頂欄走（#3108 擁有者 12-18）：申請的分校＝目標班／課程所在分校；跨校的兩邊都在 */
   private readonly refData = inject(ReferenceDataService);
-  protected readonly campusSelection = signal<CampusChipSelection>(NO_CAMPUS_SELECTION);
-  protected readonly noCampus = NO_CAMPUS_SELECTION;
-  /** 兩種來源的筆數相加（同一筆只屬於一種來源）。都沒載 → null（chip 列不顯示） */
+  protected readonly campusCtx = inject(CampusContextService);
+  /** 兩種來源的筆數相加（同一筆只屬於一種來源）。都沒載 → null（副行不顯示） */
   protected readonly campusCounts = signal<CampusCounts | null>(null);
-  protected readonly chipCampuses = this.refData.campuses;
-  protected readonly campusPicked = computed(
-    () => this.campusSelection().campusIds.length > 0 || this.campusSelection().unassigned,
-  );
+  /** 色面下那一行：頂欄全部分校「全部分校 · 各校筆數」（受限者「只顯示 X 的申請」）；選一間「只顯示 景美分校 的申請」 */
   protected readonly campusLine = computed(() =>
-    campusScopeText(this.chipCampuses(), this.campusCounts(), this.campusSelection(), {
-      noun: '申請',
-      unit: '筆',
-      unassignedLabel: '未指派',
-      unassignedSentence: (n) => `${n} 筆的班或課程已經刪了`,
-    }),
+    this.campusCtx.id() === null
+      ? campusScopeText(this.refData.campuses(), this.campusCounts(), {
+          noun: '申請',
+          unassignedSentence: (n) => `${n} 筆的班或課程已經刪了`,
+        })
+      : null,
   );
-  /** 最後一次 load 的序號：快速連按 chip／分頁時，晚到的舊回應不蓋掉新的 */
+  /** 最後一次 load 的序號：快速換分校／分頁時，晚到的舊回應不蓋掉新的 */
   private loadSeq = 0;
 
   constructor() {
-    // 申請頁不跟頂欄分校走（不呼叫 campusCtx.use()，頂欄的分校切換在這頁隱藏）；之後按 chip 重載
+    // 分校跟頂欄走（頂欄可選全部分校）；之後在頂欄換分校就重載
     this.refData.loadCampuses();
-    toObservable(this.campusSelection)
+    this.campusCtx.use({ allowAll: true });
+    toObservable(this.campusCtx.id)
       .pipe(skip(1), takeUntilDestroyed())
       .subscribe(() => this.load());
     this.load();
@@ -395,9 +391,9 @@ export class ApplicationsPage {
     this.failed.set(false);
     const { statuses, group } = this.filter();
     const kind = this.kind();
-    // 沒勾 chip 就不帶（＝全部）
-    const { campusIds, unassigned } = this.campusSelection();
-    const campus = this.campusPicked() ? { campusIds, includeUnassigned: unassigned } : {};
+    // 頂欄全部分校就不帶（＝全部）
+    const id = this.campusCtx.id();
+    const campus = id ? { campusIds: [id] } : {};
     const seq = ++this.loadSeq;
     // ponytail: 一邊失敗整頁算失敗（可重試）；真的常常一邊壞再改成各自顯示
     forkJoin([
@@ -721,7 +717,7 @@ export class ApplicationsPage {
   }
 }
 
-/** 兩種來源的 chip 筆數相加；受限（`unassigned: null`）兩邊一致，任一邊 null 就是 null */
+/** 兩種來源的各分校筆數相加；受限（`unassigned: null`）兩邊一致，任一邊 null 就是 null */
 function addCounts(a: CampusCounts | null, b: CampusCounts | null): CampusCounts | null {
   if (!a || !b) return a ?? b;
   const byCampus = { ...a.byCampus };

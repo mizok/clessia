@@ -492,11 +492,19 @@ describe('EnrollmentsPage', () => {
       const root = () => fixture.nativeElement as HTMLElement;
       const bar = () => root().querySelector('[role="search"][aria-label="篩選報名紀錄"]')!;
 
-      it('一條灰帶：期間、學生、開課班、事件、狀態都在裡面；沒有分校欄', async () => {
+      // #3108 計畫席 12-18：灰帶留期間（前導）、開課班、事件；狀態收進「更多篩選」
+      it('一條灰帶：期間、學生、開課班、事件在帶上，狀態在「更多篩選」裡；沒有分校欄', async () => {
         await setup();
         expect(bar().contains(q('student-filter'))).toBe(true);
-        for (const key of ['month', 'class', 'event', 'status'])
+        for (const key of ['month', 'class', 'event'])
           expect(bar().querySelector(`[data-testid="filter-bar-${key}"]`)).not.toBeNull();
+        expect(bar().querySelector('[data-testid="filter-bar-status"]')).toBeNull();
+        const more = bar().querySelector<HTMLElement>('[data-testid="filter-bar-more"]')!;
+        expect(more.textContent!.replace(/\s+/g, ' ').trim()).toBe('更多篩選');
+        more.click();
+        fixture.detectChanges();
+        const status = document.querySelector('[data-testid="filter-more-status"]')!;
+        expect(status.querySelector('legend')!.textContent!.trim()).toBe('狀態');
         expect(root().textContent).not.toContain('分校範圍');
       });
 

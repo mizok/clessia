@@ -86,7 +86,7 @@ const req = (extra: Partial<ParentRequest> = {}): ParentRequest => ({
   ...extra,
 });
 
-/** 分校 chip 的選項（授權過的分校）；預設沒有分校 → chip 列不出現，既有測試不受影響 */
+/** 授權過的分校；預設沒有分校 → 色面沒有分校那行，既有測試不受影響 */
 const campusList = signal<Array<{ id: string; name: string }>>([]);
 afterEach(() => campusList.set([]));
 
@@ -1014,13 +1014,18 @@ describe('ApplicationsPage：版面（#1874）', () => {
   });
 });
 
-// 12-05 擁有者裁定（計畫席裁 A）：申請頁不跟頂欄分校走，分校＝目標班／課程所在分校，由頁內 chip 多選
-describe('ApplicationsPage：分校 chip', () => {
+// #3108 擁有者 12-18（取代 12-05 的頁內分校 chip）：分校跟頂欄走，頂欄可選「全部分校」＝不篩
+describe('ApplicationsPage：分校跟頂欄走', () => {
   const counts = (total: number, unassigned: number | null, byCampus: Record<string, number>) => ({
     total,
     unassigned,
     byCampus,
   });
+  const clearStored = () => {
+    // 頂欄分校記在 localStorage —— 不清的話上一條選的分校會漏到下一條
+    localStorage.removeItem('clessia.campusContext');
+    localStorage.removeItem('clessia.campusContext.single');
+  };
   const go = async (
     pub: ReturnType<typeof counts>,
     parent: ReturnType<typeof counts>,
@@ -1029,6 +1034,7 @@ describe('ApplicationsPage：分校 chip', () => {
       { id: 'c2', name: '大安校' },
     ],
   ) => {
+    clearStored();
     campusList.set(campuses);
     const ctx = await setup();
     ctx.service.list.mockReturnValue(of({ data: [app()], campusCounts: pub }));
@@ -1037,67 +1043,61 @@ describe('ApplicationsPage：分校 chip', () => {
     ctx.fixture.detectChanges();
     return ctx;
   };
-  const chips = (el: HTMLElement) =>
-    Array.from(el.querySelectorAll('[data-testid="campus-chips"] button')).map((b) => ({
-      text: (b.textContent ?? '').replace(/\s+/g, ''),
-      pressed: b.getAttribute('aria-pressed') === 'true',
-    }));
-  const press = (ctx: Awaited<ReturnType<typeof go>>, label: string) => {
-    (
-      Array.from(ctx.el.querySelectorAll('[data-testid="campus-chips"] button')).find((b) =>
-        (b.textContent ?? '').includes(label),
-      ) as HTMLButtonElement
-    ).click();
-    ctx.fixture.detectChanges();
+  const pick = (ctx: Awaited<ReturnType<typeof go>>, id: string | null) => {
+    TestBed.inject(CampusContextService).select(id);
     TestBed.tick();
+    ctx.fixture.detectChanges();
   };
   const line = (el: HTMLElement) =>
     el.querySelector('[data-testid="campus-line"]')?.textContent?.trim();
+  afterEach(clearStored);
 
-  it('頂欄的分校切換在這頁隱藏（沒有接上頂欄）', async () => {
-    await setup();
-    expect(TestBed.inject(CampusContextService).inUse()).toBe(false);
-  });
-
-  it('兩種來源的筆數相加：全部、各校、未指派；色面寫各校筆數與班已刪的筆數', async () => {
+  it('接上頂欄、可選全部分校；頁內沒有分校 chip 列', async () => {
     const { el } = await go(counts(3, 1, { c1: 2 }), counts(2, 0, { c1: 1, c2: 1 }));
-    expect(chips(el)).toEqual([
-      { text: '全部5', pressed: true },
-      { text: '信義校3', pressed: false },
-      { text: '大安校1', pressed: false },
-      { text: '未指派1', pressed: false },
-    ]);
-    expect(line(el)).toBe('全部分校 · 信義校 3、大安校 1，1 筆的班或課程已經刪了。');
+    const campusCtx = TestBed.inject(CampusContextService);
+    expect(campusCtx.inUse()).toBe(true);
+    expect(campusCtx.allowAll()).toBe(true);
+    expect(el.querySelector('[data-testid="campus-chips"]')).toBeNull();
   });
 
-  it('按大安：兩支都帶大安重查；再按未指派一起帶', async () => {
+  it('頂欄全部分校：兩支都不帶分校；兩種來源的筆數相加，色面寫各校筆數與班已刪的筆數', async () => {
     const ctx = await go(counts(3, 1, { c1: 2 }), counts(2, 0, { c1: 1, c2: 1 }));
-    press(ctx, '大安校');
-    const want = { campusIds: ['c2'], includeUnassigned: false };
-    expect(ctx.service.list).toHaveBeenLastCalledWith(expect.objectContaining(want));
-    expect(ctx.parents.list).toHaveBeenLastCalledWith(expect.objectContaining(want));
-    expect(line(ctx.el)).toBe('篩選：大安校（全部 5 筆）');
-    press(ctx, '未指派');
-    expect(ctx.service.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ campusIds: ['c2'], includeUnassigned: true }),
-    );
+    expect(ctx.service.list.mock.lastCall![0]).not.toHaveProperty('campusIds');
+    expect(ctx.parents.list.mock.lastCall![0]).not.toHaveProperty('campusIds');
+    expect(line(ctx.el)).toBe('全部分校 · 信義校 3、大安校 1，1 筆的班或課程已經刪了。');
   });
 
-  it('連按兩顆 chip：先發的回應晚到，不蓋掉後發的', async () => {
+  it('頂欄換成大安：兩支都帶大安重查；色面寫「只顯示 大安校 的申請 · 切換分校」', async () => {
+    const ctx = await go(counts(3, 1, { c1: 2 }), counts(2, 0, { c1: 1, c2: 1 }));
+    pick(ctx, 'c2');
+    expect(ctx.service.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ campusIds: ['c2'] }),
+    );
+    expect(ctx.parents.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ campusIds: ['c2'] }),
+    );
+    expect(ctx.service.list.mock.lastCall![0]).not.toHaveProperty('includeUnassigned');
+    // 選了一間：同課程頁的「只顯示 X 的… · 切換分校」（#3108 計畫席 12-18），各校人數那行不出
+    expect(ctx.el.querySelector('[data-testid="campus-line"]')).toBeNull();
+    const scope = ctx.el.querySelector('[data-testid="campus-scope-line"]')!;
+    expect(scope.textContent!.replace(/\s+/g, ' ').trim()).toBe('只顯示 大安校 的申請 · 切換分校');
+    expect(scope.querySelector('button')!.getAttribute('popovertarget')).toBe('shell-campus');
+  });
+
+  it('頂欄連換兩間：先發的回應晚到，不蓋掉後發的', async () => {
     const ctx = await go(counts(3, 1, { c1: 2 }), counts(2, 0, { c1: 1, c2: 1 }));
     const first = new Subject<unknown>();
     const second = new Subject<unknown>();
     ctx.service.list.mockReturnValueOnce(first).mockReturnValueOnce(second);
     ctx.parents.list.mockReturnValue(of({ data: [], campusCounts: counts(0, 0, {}) }));
-    press(ctx, '信義校');
-    press(ctx, '大安校');
+    pick(ctx, 'c1');
+    pick(ctx, 'c2');
     second.next({ data: [], campusCounts: counts(7, 0, { c1: 4, c2: 3 }) });
     second.complete();
     first.next({ data: [app()], campusCounts: counts(1, 0, { c1: 1 }) });
     first.complete();
     ctx.fixture.detectChanges();
-    expect(chips(ctx.el)[0]).toEqual({ text: '全部7', pressed: false });
-    expect(ctx.el.textContent).toContain('篩選的分校沒有待處理的申請。');
+    expect(ctx.el.textContent).toContain('大安校沒有待處理的申請。');
     expect(
       (ctx.el as HTMLElement)
         .querySelector('[data-testid="empty-state-illustration"]')
@@ -1105,22 +1105,21 @@ describe('ApplicationsPage：分校 chip', () => {
     ).toBe('/illustrations/empty/no-results-256.png');
   });
 
-  it('受限只有一間：沒有 chip 列，色面寫「只顯示 X 的申請」', async () => {
+  it('受限只有一間：色面寫「只顯示 X 的申請」', async () => {
     const { el } = await go(counts(1, null, { c1: 1 }), counts(1, null, { c1: 1 }), [
       { id: 'c1', name: '信義校' },
     ]);
-    expect(el.querySelector('[data-testid="campus-chips"]')).toBeNull();
     expect(line(el)).toBe('只顯示 信義校 的申請');
   });
 
-  it('勾了分校而沒有申請：寫「篩選的分校沒有…」，「看全部分校」把 chip 放回全部', async () => {
+  it('選了分校而沒有申請：寫「大安校沒有…」，「看全部分校」把頂欄換回全部分校', async () => {
     const ctx = await go(counts(3, 1, { c1: 2 }), counts(2, 0, { c1: 1, c2: 1 }));
     ctx.service.list.mockReturnValue(of({ data: [], campusCounts: counts(3, 1, { c1: 2 }) }));
     ctx.parents.list.mockReturnValue(
       of({ data: [], campusCounts: counts(2, 0, { c1: 1, c2: 1 }) }),
     );
-    press(ctx, '大安校');
-    expect(ctx.el.textContent).toContain('篩選的分校沒有待處理的申請。');
+    pick(ctx, 'c2');
+    expect(ctx.el.textContent).toContain('大安校沒有待處理的申請。');
     (
       Array.from(ctx.el.querySelectorAll('button')).find((b) =>
         (b.textContent ?? '').includes('看全部分校'),
@@ -1128,7 +1127,7 @@ describe('ApplicationsPage：分校 chip', () => {
     ).click();
     ctx.fixture.detectChanges();
     TestBed.tick();
-    // 放回全部＝不帶分校參數
+    expect(TestBed.inject(CampusContextService).id()).toBeNull();
     expect(ctx.service.list.mock.lastCall![0]).not.toHaveProperty('campusIds');
     expect(ctx.parents.list.mock.lastCall![0]).not.toHaveProperty('campusIds');
   });
