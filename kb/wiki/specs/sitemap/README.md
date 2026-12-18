@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, method]
 created: 2026-09-12
-updated: 2026-09-13
+updated: 2026-12-18
 ---
 
 # 整站 UI 地圖 —— 方法頁
@@ -61,7 +61,7 @@ npx tsx tools/sitemap/generate-sitemap-skeletons.ts --check  # 缺檔就 exit 1
 > **全庫沒有任何地方 import**（issue #698 —— **那支孤兒已於 2026-09-12 刪除**，
 > 但這條規則留著：下一個孤兒出現時 `grep` 一樣會把它算進去）。實際開得到的是三頁。
 >
-> **命中之後多做一步**：那一頁在 `app.routes.ts` 裡是 `loadComponent` 還是 `redirectTo`？
+> **命中之後多做一步**：那一頁在路由表裡（角色頁在 `features/<角色>/<角色>.routes.ts`，#3031）是 `loadComponent` 還是 `redirectTo`？
 > 是 `redirectTo` 就不算一個開啟點。
 
 ## 驗證：兩向比對

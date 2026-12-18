@@ -3,7 +3,7 @@ title: Root component 掛什麼，所有人就下載什麼
 summary: 一個只有多重角色使用者看得到的角色選擇 dialog，把 PrimeNG 整棵 dialog 依賴樹釘在初始 bundle 上，佔 756 kB 中的 140 kB。順帶記錄 angular.json 其實不生效這個會再踩一次的坑。
 category: lesson
 status: active
-updated: 2026-12-12
+updated: 2026-12-18
 tags: [lessons, bundle-size, angular, primeng, nx]
 ---
 
@@ -100,3 +100,19 @@ Angular framework 本身佔 291 kB（core 152.8 + router 78.4 + common 44.8 + pl
 > 2026-12-12：error 上限 800 → **850 kB**（計畫席裁，#3027）。main 已經 799.32 kB，#3027 只加了
 > 三條 lazy 路由＋一個小 service 就超過 1.22 kB；**超過的部分全是路由表與 `RoutesCatalog`
 > 隨頁面數線性長**，不是誤 eager import。根因追在 #3031。
+
+## 六、路由表本身也是「從 root 靜態可達」（#3031，2026-12-18）
+
+頁面全是 `loadComponent`，但**路由表與 `RoutesCatalog` 每加一頁就進 initial 一次**：`app.routes.ts` 被 `app.config.ts`
+靜態 import，它又 import 整份 catalog（label、icon、選單分組、權限）。12-18 量到這兩支合計約 21 kB，而且隨頁數線性長。
+
+現在的切法：
+
+- admin／teacher／parent 的子路由住在 `features/<角色>/<角色>.routes.ts`，`app.routes.ts` 用 `loadChildren` 載入。
+  **新增頁面改那一份，不改 `app.routes.ts`**；家長不用下載管理端的路由表。
+- 頂層要的路徑（公開殼、機台、三個角色根）在 `core/smart-enums/route-paths.ts`，`RoutesCatalog` 的同名項目直接讀它，
+  `app.routes.spec.ts` 斷言兩邊逐欄相同。**一般頁面不要加進 `RoutePaths`**。
+- initial 裡的程式碼（root 的 guard、`AuthService`）**不要同步 import `RoutesCatalog`**：`parentOnlyGuard` 因此從 `role.guard.ts`
+  獨立成 `parent-only.guard.ts`；`PushService` 改成登出時 `import()`（只有開過推播的家長／學生有事做）。
+- 量法：`npx nx build web --stats-json`，從 `index.html` 引用的檔案沿 `import-statement` 走完，加總各 input 的 `bytesInOutput`。
+  12-18：811.90 → 788.03 kB。剩下的線性來源是 Tailwind utilities（全域樣式，#3116）。

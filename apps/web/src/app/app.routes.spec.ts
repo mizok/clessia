@@ -3,12 +3,16 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { Router, provideRouter, type Route } from '@angular/router';
+import { Router, provideRouter, type Route, type Routes } from '@angular/router';
 
 import { AuthService, type UserRole } from '@core/auth.service';
 
 import { routes } from './app.routes';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
+import { RoutePaths } from '@core/smart-enums/route-paths';
+import { ADMIN_ROUTES } from '@features/admin/admin.routes';
+import { TEACHER_ROUTES } from '@features/teacher/teacher.routes';
+import { PARENT_ROUTES } from '@features/parent/parent.routes';
 import { NARROW_OWN_TRANSITION } from '@core/route-transition';
 
 /**
@@ -19,11 +23,23 @@ import { NARROW_OWN_TRANSITION } from '@core/route-transition';
  * 元件測試測不到這件事，因為它跟元件無關；它是選單與路由表之間的縫。
  */
 
+/**
+ * 三個角色的子路由是 `loadChildren`（#3031），config 裡沒有 `children` —— 用同一份陣列補上，
+ * 不然下面每一條斷言都會「找不到任何 admin 路由」而變成空轉。
+ * 補上之前先斷言 loadChildren 載回來的就是這三份（見「角色子路由 lazy」那組）。
+ */
+const LAZY_CHILDREN: Record<string, Routes> = {
+  [RoutePaths.ADMIN_ROOT.relativePath]: ADMIN_ROUTES,
+  [RoutePaths.TEACHER_ROOT.relativePath]: TEACHER_ROUTES,
+  [RoutePaths.PARENT_ROOT.relativePath]: PARENT_ROUTES,
+};
+
 function flatten(list: readonly Route[], prefix = ''): Array<{ path: string; route: Route }> {
   return list.flatMap((route) => {
     const path = [prefix, route.path ?? ''].filter(Boolean).join('/');
     const self = route.path === undefined ? [] : [{ path, route }];
-    return [...self, ...flatten(route.children ?? [], path)];
+    const children = route.children ?? (route.loadChildren ? LAZY_CHILDREN[route.path ?? ''] : []);
+    return [...self, ...flatten(children ?? [], path)];
   });
 }
 
@@ -380,4 +396,34 @@ describe('app.routes —— 學生身分走家長端，錢與申請只給家長'
     await router.navigateByUrl(path);
     expect(router.url).toBe(path);
   });
+});
+
+/**
+ * #3031：initial bundle 不帶角色路由表與 RoutesCatalog。
+ * 守兩件事：三個角色根是 loadChildren、載回來的正是那三份；頂層要的路徑（RoutePaths）跟 catalog 同名項目逐欄相同。
+ */
+describe('app.routes —— 角色子路由 lazy、頂層路徑只有一份來源（#3031）', () => {
+  const shell = routes.find((r) => r.path === '' && r.canActivate && r.children);
+
+  it.each([
+    [RoutePaths.ADMIN_ROOT.relativePath, ADMIN_ROUTES],
+    [RoutePaths.TEACHER_ROOT.relativePath, TEACHER_ROUTES],
+    [RoutePaths.PARENT_ROOT.relativePath, PARENT_ROUTES],
+  ])('/%s 是 loadChildren，載回來的就是那份路由表', async (root, expected) => {
+    const route = shell?.children?.find((c) => c.path === root);
+    expect(route?.children).toBeUndefined();
+    expect(await (route?.loadChildren as () => Promise<Routes>)()).toBe(expected);
+  });
+
+  it.each(Object.keys(RoutePaths) as Array<keyof typeof RoutePaths>)(
+    'RoutePaths.%s 跟 RoutesCatalog 同名項目的路徑與進入條件相同',
+    (key) => {
+      const entry = RoutesCatalog[key];
+      expect({
+        relativePath: entry.relativePath,
+        absolutePath: entry.absolutePath,
+        access: entry.access,
+      }).toEqual(RoutePaths[key]);
+    },
+  );
 });

@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, Injector, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '@env/environment';
@@ -7,7 +7,6 @@ import { authClient } from './auth-client';
 import { PROVIDER_NAMES, type ProviderId } from './auth-providers.service';
 import { CampusContextService } from './campus-context.service';
 import { UserSettingsService } from './user-settings.service';
-import { PushService } from './push.service';
 import { returnUrlForRole, withReturnUrl } from './return-url';
 
 export type UserRole = 'admin' | 'teacher' | 'parent' | 'kiosk' | 'student';
@@ -66,7 +65,7 @@ export class AuthService {
   private readonly userSettings = inject(UserSettingsService);
   /** 「預設分校」只在開 app（第一次讀到身分）時套一次；之後 refreshRoles 不把頂欄選的蓋回去 */
   private campusDefaultApplied = false;
-  private readonly push = inject(PushService);
+  private readonly injector = inject(Injector);
 
   private readonly _user = signal<{ id: string; email?: string | null; name?: string } | null>(
     null,
@@ -428,7 +427,7 @@ export class AuthService {
    */
   async signOutEverywhere(): Promise<boolean> {
     // 推播訂閱要在撤銷前刪（DELETE 要帶登入 cookie）；之後這台的 session 已不在，signOut 的 API 呼叫會被忽略
-    await this.push.forgetThisDevice();
+    await this.forgetPushDevice();
     const res = await authClient
       .revokeSessions({ fetchOptions: { credentials: 'include' } })
       .catch(() => ({ error: true }));
@@ -436,11 +435,25 @@ export class AuthService {
     return !res.error;
   }
 
+  /**
+   * push.service 只在登出時用得到，動態載入（#3031）：同步 import 會把它拉進 initial bundle，
+   * 而它只對開過推播的家長／學生有事做。載入失敗（例如換版後舊 chunk 不在）不擋登出 ——
+   * 跟 `forgetThisDevice` 自己失敗時一樣，伺服器那筆之後送不到會被清掉。
+   */
+  private async forgetPushDevice(): Promise<void> {
+    try {
+      const { PushService } = await import('./push.service');
+      await this.injector.get(PushService).forgetThisDevice();
+    } catch {
+      // 不擋登出
+    }
+  }
+
   async signOut() {
     // **先刪這台裝置的推播訂閱，再登出**（#1663）：不刪的話，上一個人的繳費提醒會繼續跳到
     // 這台裝置上 —— 換手機給家人用、補習班櫃台的共用平板都會遇到。DELETE 要帶登入 cookie，
     // 所以一定排在 signOut 之前；它自己最多等 3 秒，失敗也不擋登出。
-    await this.push.forgetThisDevice();
+    await this.forgetPushDevice();
     await authClient.signOut({ fetchOptions: { credentials: 'include' } });
     this._user.set(null);
     this._profile.set(null);

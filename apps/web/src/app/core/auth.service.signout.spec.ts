@@ -44,12 +44,36 @@ describe('AuthService.signOut：推播訂閱（#1663）', () => {
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
     const out = service.signOut();
-    for (let i = 0; i < 5; i++) await Promise.resolve();
-    expect(forget).toHaveBeenCalledTimes(1);
+    // push.service 是動態載入（#3031），要多等幾個 tick 才會呼叫到
+    await vi.waitFor(() => expect(forget).toHaveBeenCalledTimes(1));
     expect(navigate).not.toHaveBeenCalled();
 
     finish();
     await out;
+    expect(navigate).toHaveBeenCalledWith(['/login']);
+  });
+
+  // #3031：push.service 改成登出時才動態載入；那一步出錯也不能讓人登不出去
+  it('刪訂閱那一步拋錯 → 照樣登出、導回登入頁', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { headers: { 'content-type': 'application/json' } })),
+    );
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: PushService,
+          useValue: { forgetThisDevice: vi.fn(async () => Promise.reject(new Error('boom'))) },
+        },
+      ],
+    });
+    const service = TestBed.inject(AuthService);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    await service.signOut();
     expect(navigate).toHaveBeenCalledWith(['/login']);
   });
 
