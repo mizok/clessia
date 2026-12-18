@@ -2196,6 +2196,25 @@ describe('MealsComponent', () => {
       expect(q('student-filter')).not.toBeNull();
     });
 
+    it('查學生是跨分校看一個人：色面不寫「只顯示 X 的訂餐」（沒選人、選了人都一樣）；回其他分頁照舊寫', async () => {
+      campusList.set([
+        { id: 'campus-1', name: '文山旗艦校', attendanceMode: 'per_session' },
+        { id: 'campus-2', name: '景美分校', attendanceMode: 'per_session' },
+      ]);
+      const band = () => text(host().querySelector('app-page-open'));
+      await settle();
+      expect(band()).toContain('只顯示 文山旗艦校 的訂餐');
+      await goStudent();
+      expect(band()).not.toContain('只顯示');
+      await pick();
+      expect(band()).not.toContain('只顯示');
+      expect(band()).toContain('陳宥安 這學期訂了 4 份');
+      component['switchMode']('day');
+      await settle();
+      expect(band()).toContain('只顯示 文山旗艦校 的訂餐');
+      campusList.set([]);
+    });
+
     it('自訂期間：主句寫起訖（帶年）', async () => {
       await goStudent();
       await pick();
