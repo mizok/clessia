@@ -37,7 +37,7 @@ import {
   mealRangeCsv,
   monthDay,
   draftToBatchRows,
-  mealChapters,
+  mealTables,
   mealDayChapters,
   monthLabel,
   rosterToDraft,
@@ -276,7 +276,13 @@ export class MealsComponent {
   protected readonly monthDay = monthDay;
   protected readonly dayLabel = dayLabel;
   /** 當日依班分章；區間依日期分章（A6 `.chap`），章內的列各自寫在模板的兩個 @if 裡 */
-  protected readonly classChapters = computed(() => mealChapters(this.rows()));
+  /** 頂欄分校是日到班（#3100）：每日名單不分班章，一張按姓名的名單 */
+  protected readonly dailyCheckin = computed(
+    () =>
+      this.campusCtx.campuses().find((c) => c.id === this.campusCtx.id())?.attendanceMode ===
+      'daily_checkin',
+  );
+  protected readonly classChapters = computed(() => mealTables(this.rows(), this.dailyCheckin()));
   protected readonly dayChapters = computed(() => mealDayChapters(this.rows()));
   protected readonly chapterGrid = 'wide:grid-cols-[13rem_minmax(0,1fr)] wide:gap-8';
 
