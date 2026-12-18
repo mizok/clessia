@@ -374,7 +374,7 @@ describe('GET /api/me/catalog', () => {
       const feeOf = (cid: string) =>
         body.data.find((c: { classId: string }) => c.classId === cid).fee;
 
-      expect(feeOf(CLS_MATH)).toEqual({ amount: 4500, billingMode: 'monthly' });
+      expect(feeOf(CLS_MATH)).toEqual({ amount: 4500, billingMode: 'monthly', sessionCount: null });
       expect(feeOf(CLS_OLD)).toBeNull();
       expect(feeOf(CLS_ENG)).toBeNull();
     });

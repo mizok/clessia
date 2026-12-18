@@ -30,7 +30,14 @@ const TEMPLATES = [
   { id: 'ft-m', name: '國中月繳', billingMode: 'monthly', calendarId: null, amount: 3000 },
   { id: 'ft-p', name: '國中期繳', billingMode: 'period', calendarId: 'cal-term', amount: 15000 },
   { id: 'ft-x', name: '會考衝刺', billingMode: 'period', calendarId: 'cal-exam', amount: 9000 },
-  { id: 'ft-s', name: '堂數包', billingMode: 'session_pack', calendarId: null, amount: 6000 },
+  {
+    id: 'ft-s',
+    name: '堂數包',
+    billingMode: 'session_pack',
+    calendarId: null,
+    sessionCount: 12,
+    amount: 6000,
+  },
 ];
 const CALENDARS = [
   { id: 'cal-term', name: '國中部學期制', isActive: true },
@@ -471,20 +478,23 @@ describe('DirectEnrollDialogComponent（#1314 EN2）', () => {
       expect(el.querySelector('[data-testid="proration-source"]')).toBeNull();
     });
 
-    it('堂數制：要填堂數，送 sessionCount；首期＝方案金額不按比例', () => {
+    it('堂數制：堂數帶入方案的 12 堂（#2945）、可改、清空就要填；送 sessionCount；首期＝方案金額不按比例', () => {
       const { cmp, fill, fixture, el, hint, create } = setup();
       fill();
       cmp.onMode('session_pack');
-      cmp.feeTemplateId.set('ft-s');
+      cmp.onTemplate('ft-s');
       fixture.detectChanges();
-      expect(hint()).toBe('還沒填：堂數');
+      expect(cmp.sessionCount()).toBe(12);
       expect(el.querySelector('[data-testid="direct-enroll-first"]')?.textContent?.trim()).toBe(
         '第一張帳單 NT$6,000（堂數制不按比例）',
       );
-      cmp.sessionCount.set(12);
+      cmp.sessionCount.set(null);
+      fixture.detectChanges();
+      expect(hint()).toBe('還沒填：堂數');
+      cmp.sessionCount.set(8);
       cmp.save();
       expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({ feeTemplateId: 'ft-s', firstInvoice: { sessionCount: 12 } }),
+        expect.objectContaining({ feeTemplateId: 'ft-s', firstInvoice: { sessionCount: 8 } }),
       );
     });
 

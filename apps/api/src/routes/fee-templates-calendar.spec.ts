@@ -30,7 +30,12 @@ const template = (over: Row = {}) => ({
   ...over,
 });
 
-async function call(method: 'POST' | 'PUT', path: string, body: Row, tables: Record<string, Row[]> = {}) {
+async function call(
+  method: 'POST' | 'PUT',
+  path: string,
+  body: Row,
+  tables: Record<string, Row[]> = {},
+) {
   const db = createMultiOrgDb({
     billing_calendars: calendars,
     fee_templates: [template()],
@@ -97,9 +102,14 @@ describe('PUT /api/fee-templates/:id：換期制', () => {
   });
 
   it('有報名在用 → 409 CALENDAR_IN_USE，期制沒變', async () => {
-    const res = await call('PUT', `/${TPL}`, { calendarId: EXAM }, {
-      enrollments: [{ id: 'e1', org_id: 'org-1', fee_template_id: TPL }],
-    });
+    const res = await call(
+      'PUT',
+      `/${TPL}`,
+      { calendarId: EXAM },
+      {
+        enrollments: [{ id: 'e1', org_id: 'org-1', fee_template_id: TPL }],
+      },
+    );
     expect([res.status, res.body['code']]).toEqual([409, 'CALENDAR_IN_USE']);
     expect(res.rows[0]!['calendar_id']).toBe(TERM);
   });
@@ -111,17 +121,92 @@ describe('PUT /api/fee-templates/:id：換期制', () => {
   });
 
   it('月繳改期繳沒給期制 → 400 CALENDAR_REQUIRED', async () => {
-    const res = await call('PUT', `/${TPL}`, { billingMode: 'period' }, {
-      fee_templates: [template({ billing_mode: 'monthly', calendar_id: null })],
-    });
+    const res = await call(
+      'PUT',
+      `/${TPL}`,
+      { billingMode: 'period' },
+      {
+        fee_templates: [template({ billing_mode: 'monthly', calendar_id: null })],
+      },
+    );
     expect([res.status, res.body['code']]).toEqual([400, 'CALENDAR_REQUIRED']);
   });
 
   it('只改金額：不碰期制、不查在用', async () => {
-    const res = await call('PUT', `/${TPL}`, { amount: 20000 }, {
-      enrollments: [{ id: 'e1', org_id: 'org-1', fee_template_id: TPL }],
-    });
+    const res = await call(
+      'PUT',
+      `/${TPL}`,
+      { amount: 20000 },
+      {
+        enrollments: [{ id: 'e1', org_id: 'org-1', fee_template_id: TPL }],
+      },
+    );
     expect(res.status).toBe(200);
     expect(res.rows[0]).toMatchObject({ amount: 20000, calendar_id: TERM });
+  });
+});
+
+/**
+ * #2945：堂數包方案一定帶堂數、其他模式一定不帶（DB 的 `fee_templates_session_count_mode_check`，先回 400 講人話）。
+ * 堂數只是報名的預設 —— 有報名在用也能改。
+ */
+describe('堂數包的堂數', () => {
+  it('建堂數包帶 12 堂 → 201，回 sessionCount 12；沒帶 → 400 SESSION_COUNT_REQUIRED、沒寫入', async () => {
+    const ok = await create({ billingMode: 'session_pack', sessionCount: 12 });
+    expect(ok.status).toBe(201);
+    expect(ok.body['data']).toMatchObject({ billingMode: 'session_pack', sessionCount: 12 });
+    expect(ok.rows.at(-1)!['session_count']).toBe(12);
+
+    const bad = await create({ billingMode: 'session_pack' });
+    expect([bad.status, bad.body['code'], bad.body['error']]).toEqual([
+      400,
+      'SESSION_COUNT_REQUIRED',
+      '堂數包方案要填幾堂',
+    ]);
+    expect(bad.rows).toHaveLength(1);
+  });
+
+  it('月繳帶堂數 → 400 SESSION_COUNT_NOT_ALLOWED；0 堂 → 400', async () => {
+    const bad = await create({ billingMode: 'monthly', sessionCount: 10 });
+    expect([bad.status, bad.body['code']]).toEqual([400, 'SESSION_COUNT_NOT_ALLOWED']);
+    expect((await create({ billingMode: 'session_pack', sessionCount: 0 })).status).toBe(400);
+  });
+
+  it('期繳的回應 sessionCount 是 null', async () => {
+    const res = await create({ calendarId: EXAM });
+    expect((res.body['data'] as Row)['sessionCount']).toBeNull();
+  });
+
+  const pack = template({ billing_mode: 'session_pack', calendar_id: null, session_count: 10 });
+
+  it('有報名在用也能改堂數；只改金額不動堂數', async () => {
+    const inUse = { enrollments: [{ id: 'e1', org_id: 'org-1', fee_template_id: TPL }] };
+    const res = await call(
+      'PUT',
+      `/${TPL}`,
+      { sessionCount: 12 },
+      { fee_templates: [pack], ...inUse },
+    );
+    expect(res.status).toBe(200);
+    expect(res.rows[0]!['session_count']).toBe(12);
+
+    const amountOnly = await call('PUT', `/${TPL}`, { amount: 7000 }, { fee_templates: [pack] });
+    expect(amountOnly.rows[0]).toMatchObject({ amount: 7000, session_count: 10 });
+  });
+
+  it('堂數包改月繳：堂數跟著清掉；月繳改堂數包沒給堂數 → 400', async () => {
+    const res = await call('PUT', `/${TPL}`, { billingMode: 'monthly' }, { fee_templates: [pack] });
+    expect(res.status).toBe(200);
+    expect(res.rows[0]).toMatchObject({ billing_mode: 'monthly', session_count: null });
+
+    const bad = await call(
+      'PUT',
+      `/${TPL}`,
+      { billingMode: 'session_pack' },
+      {
+        fee_templates: [template({ billing_mode: 'monthly', calendar_id: null })],
+      },
+    );
+    expect([bad.status, bad.body['code']]).toEqual([400, 'SESSION_COUNT_REQUIRED']);
   });
 });

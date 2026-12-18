@@ -52,6 +52,7 @@ const tpl = (id: string, billingMode: string, amount: number, calendarId = 'cal-
   billingMode,
   // 期繳方案指一個期制（billing-rules 規則 1「期制」），其他模式沒有
   calendarId: billingMode === 'period' ? calendarId : null,
+  sessionCount: billingMode === 'session_pack' ? 12 : null,
   amount,
   isActive: true,
   createdAt: '',
@@ -368,6 +369,10 @@ describe('ApproveRequestDialogComponent（#1726）', () => {
     await render();
     expect(enrollments.prorationPreview).not.toHaveBeenCalled();
     expect(c.suggested()).toBe(4000);
+    // #2945：堂數帶入方案的 12 堂，可改；清空就要填
+    expect(c.sessionCount()).toBe(12);
+    c.sessionCount.set(null);
+    await render();
     expect(hint()).toBe('還沒填：堂數');
     c.sessionCount.set(2.5);
     expect(c.canSubmit()).toBe(false);

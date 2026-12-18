@@ -28,6 +28,7 @@ const template = (overrides?: Partial<FeeTemplateListItem>): FeeTemplateListItem
   name: '國中主科月繳',
   billingMode: 'monthly',
   calendarId: null,
+  sessionCount: null,
   amount: 4500,
   isActive: true,
   inUseCount: 0,

@@ -21,6 +21,7 @@ const feeTemplate = (overrides?: Partial<FeeTemplate>): FeeTemplate => ({
   name: '國中主科月繳',
   billingMode: 'monthly',
   calendarId: null,
+  sessionCount: null,
   amount: 4500,
   isActive: true,
   createdAt: '2026-08-01T00:00:00.000Z',
@@ -64,10 +65,11 @@ describe('EnrollmentBillingDialogComponent', () => {
   async function setup(
     data: Enrollment,
     packResponse: SessionPackListResponse = emptyPackResponse,
+    templates: FeeTemplate[] = [feeTemplate()],
   ) {
     TestBed.resetTestingModule();
     enrollments.update.mockReset().mockReturnValue(of({ data }));
-    feeTemplates.list.mockReset().mockReturnValue(of({ data: [feeTemplate()] }));
+    feeTemplates.list.mockReset().mockReturnValue(of({ data: templates }));
     sessionPacks.list.mockReset().mockReturnValue(of(packResponse));
     sessionPacks.delete.mockReset().mockReturnValue(of({ success: true }));
     dialogRef.close.mockReset();
@@ -249,6 +251,23 @@ describe('EnrollmentBillingDialogComponent', () => {
         }),
       );
       expect(sessionPacks.list).toHaveBeenCalledWith('en-1');
+    });
+
+    // #2945：續買的預設堂數＝報名方案的堂數
+    it('記錄購買的預設堂數帶報名方案的堂數', async () => {
+      await setup(
+        enrollment({ billingMode: 'session_pack', feeTemplateId: 'ft-1' }),
+        emptyPackResponse,
+        [feeTemplate({ billingMode: 'session_pack', sessionCount: 12, amount: 6000 })],
+      );
+      dialogService.open.mockReturnValue({ onClose: of(undefined) });
+
+      internals().openBuyPackDialog();
+
+      expect(dialogService.open).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ data: expect.objectContaining({ defaultCount: 12 }) }),
+      );
     });
 
     it('確認刪除後才真的呼叫 delete API', () => {

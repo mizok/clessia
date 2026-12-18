@@ -7,6 +7,7 @@ import {
   inject,
   input,
   output,
+  linkedSignal,
   signal,
   viewChild,
 } from '@angular/core';
@@ -386,7 +387,10 @@ export class DirectEnrollDialogComponent {
   protected readonly agreed = signal<number | null>(null);
   protected readonly note = signal('');
   private readonly calendars = signal<readonly BillingCalendar[]>([]);
-  protected readonly sessionCount = signal<number | null>(null);
+  /** 堂數：選了堂數包方案就帶入方案的堂數（#2945），行政可改；換方案再帶一次 */
+  protected readonly sessionCount = linkedSignal<number | null>(
+    () => this.templates().find((t) => t.id === this.feeTemplateId())?.sessionCount ?? null,
+  );
   /** 伺服器試算（月繳、期繳）；參數不齊、堂數制回 null */
   private readonly preview = signal<ProrationPreview | null>(null);
   private saved: Enrollment | null = null;

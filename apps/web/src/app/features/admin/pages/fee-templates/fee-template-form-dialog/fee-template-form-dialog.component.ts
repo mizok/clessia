@@ -24,6 +24,8 @@ import { BillingCalendarsService, type BillingCalendar } from '@core/billing-cal
  *
  * **期繳方案必選一個期制**（billing-rules 規則 1「期制」）：報名的期制＝它方案的期制，期 run 靠它挑報名。
  * 選單只列啟用中的期制（編輯時原本的期制就算停用了也留著）；有報名在用時換期制，API 回 409，訊息顯示在欄下。
+ *
+ * **堂數包方案要填幾堂**（#2945）：公開報名頁寫「6,000 元／12 堂」，報名時帶入當購買堂數（可改）。
  */
 @Component({
   selector: 'app-fee-template-form-dialog',
@@ -66,6 +68,8 @@ export class FeeTemplateFormDialogComponent {
   );
   /** 期制欄下的錯誤（沒選、在用不能換、停用） */
   protected readonly calendarError = signal<string | null>(null);
+  /** 堂數欄下的錯誤 */
+  protected readonly sessionCountError = signal<string | null>(null);
 
   constructor() {
     this.calendarsService.list().subscribe({
@@ -78,6 +82,7 @@ export class FeeTemplateFormDialogComponent {
     name: this.template()?.name ?? '',
     billingMode: (this.template()?.billingMode ?? 'monthly') as BillingMode,
     calendarId: this.template()?.calendarId ?? null,
+    sessionCount: this.template()?.sessionCount ?? null,
     amount: this.template()?.amount ?? 0,
     isActive: this.template()?.isActive ?? true,
   });
@@ -88,6 +93,7 @@ export class FeeTemplateFormDialogComponent {
   ): void {
     this.form.update((f) => ({ ...f, [field]: value }));
     if (field === 'billingMode' || field === 'calendarId') this.calendarError.set(null);
+    if (field === 'billingMode' || field === 'sessionCount') this.sessionCountError.set(null);
   }
 
   protected save(): void {
@@ -119,6 +125,11 @@ export class FeeTemplateFormDialogComponent {
       this.calendarError.set('期繳方案要選一個期制');
       return;
     }
+    const isPack = form.billingMode === 'session_pack';
+    if (isPack && !(Number.isInteger(form.sessionCount) && form.sessionCount! >= 1)) {
+      this.sessionCountError.set('堂數包方案要填幾堂');
+      return;
+    }
 
     this.saving.set(true);
     const payload = {
@@ -128,6 +139,8 @@ export class FeeTemplateFormDialogComponent {
       isActive: form.isActive,
       // 非期繳一律送 null：從期繳改成月繳時期制跟著清掉
       calendarId: isPeriod ? form.calendarId : null,
+      // 非堂數包一律送 null：從堂數包改成月繳時堂數跟著清掉
+      sessionCount: isPack ? form.sessionCount : null,
     };
     const request = this.isEditing()
       ? this.service.update(this.template()!.id, payload)
@@ -146,6 +159,11 @@ export class FeeTemplateFormDialogComponent {
         const code = err.error?.code as string | undefined;
         if (code?.startsWith('CALENDAR_')) {
           this.calendarError.set(err.error.error);
+          this.saving.set(false);
+          return;
+        }
+        if (code?.startsWith('SESSION_COUNT_')) {
+          this.sessionCountError.set(err.error.error);
           this.saving.set(false);
           return;
         }

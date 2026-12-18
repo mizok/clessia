@@ -8,6 +8,7 @@ import {
   inject,
   input,
   output,
+  linkedSignal,
   signal,
   untracked,
 } from '@angular/core';
@@ -462,7 +463,10 @@ export class ApproveRequestDialogComponent implements OnInit {
   protected readonly agreedAmount = signal<number | null>(null);
   protected readonly adjustmentNote = signal('');
   protected readonly effectiveFrom = signal('');
-  protected readonly sessionCount = signal<number | null>(null);
+  /** 堂數：選了堂數包方案就帶入方案的堂數（#2945），行政可改；換方案再帶一次 */
+  protected readonly sessionCount = linkedSignal<number | null>(
+    () => this.templates().find((t) => t.id === this.templateId())?.sessionCount ?? null,
+  );
   /** 行政改過的首期金額；null = 照試算 */
   protected readonly amountInput = signal<number | null>(null);
   protected readonly amountNote = signal('');

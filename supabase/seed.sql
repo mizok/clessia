@@ -743,13 +743,14 @@ BEGIN
   ON CONFLICT (org_id, name) DO NOTHING;
 
   -- 價目表只給定價。實際談定的金額在 enrollments.agreed_amount（議價是常態）。
-  -- 期繳方案一定指一個期制（fee_templates_calendar_mode_check），其他模式一定不指
-  INSERT INTO public.fee_templates (org_id, name, billing_mode, amount, calendar_id)
+  -- 期繳方案一定指一個期制（fee_templates_calendar_mode_check），其他模式一定不指；
+  -- 堂數包一定有堂數（fee_templates_session_count_mode_check），其他模式一定沒有
+  INSERT INTO public.fee_templates (org_id, name, billing_mode, amount, calendar_id, session_count)
   VALUES
-    (demo_org_id, '國中主科月繳', 'monthly'::public.billing_mode, 4500, NULL),
+    (demo_org_id, '國中主科月繳', 'monthly'::public.billing_mode, 4500, NULL, NULL),
     (demo_org_id, '國中主科期繳', 'period'::public.billing_mode, 24000,
-      (SELECT id FROM public.billing_calendars WHERE org_id = demo_org_id AND name = '國中部學期制')),
-    (demo_org_id, '才藝班 10 堂', 'session_pack'::public.billing_mode, 6000, NULL)
+      (SELECT id FROM public.billing_calendars WHERE org_id = demo_org_id AND name = '國中部學期制'), NULL),
+    (demo_org_id, '才藝班 10 堂', 'session_pack'::public.billing_mode, 6000, NULL, 10)
   ON CONFLICT (org_id, name) DO NOTHING;
 
   -- 讓 demo 報名帶上計費資料：數學班月繳、英文班期繳（同一批學生兩種模式並存，

@@ -49,7 +49,7 @@ run('核准家長報名申請的交易對真 Postgres（#1726）', () => {
       [orgId],
     );
     const pack = await one(
-      `INSERT INTO fee_templates (org_id, name, billing_mode, amount) VALUES ($1, 'p', 'session_pack', 6000)`,
+      `INSERT INTO fee_templates (org_id, name, billing_mode, amount, session_count) VALUES ($1, 'p', 'session_pack', 6000, 10)`,
       [orgId],
     );
     const studentId = await one(
