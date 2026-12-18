@@ -1,5 +1,6 @@
 import {
   aggregateMonth,
+  aggregateStudentMonths,
   changedCount,
   mealRangeCsv,
   chapterOrdered,
@@ -522,5 +523,42 @@ describe('rosterToDraft —— 二段式的確認狀態（#3085 D）', () => {
     const touched = draft.map((r) => ({ ...r, confirmed: true }));
     expect(changedCount(touched, snap)).toBe(0);
     expect(draftToBatchRows(touched)[0]).not.toHaveProperty('confirmed');
+  });
+});
+
+describe('aggregateStudentMonths（#3118 查學生按月）', () => {
+  it('跨年每個月都列；期間外的記錄不算；開帳只看要收費的', () => {
+    const rec = (mealDate: string, over: Partial<MealRosterRow> = {}) =>
+      row({
+        mealDate,
+        recordId: mealDate,
+        ordered: true,
+        chargeable: true,
+        unitPrice: 75,
+        ...over,
+      });
+    const months = aggregateStudentMonths(
+      [
+        rec('2027-01-05', { settled: true }),
+        rec('2026-12-02', { chargeable: false }),
+        rec('2026-12-01'),
+        rec('2026-12-03', { ordered: false }),
+        rec('2027-02-01'),
+      ],
+      '2026-11-15',
+      '2027-01-31',
+    );
+    expect(
+      months.map((m) => [m.month, m.ordered, m.chargeable, m.amount, m.billed, m.unbilled]),
+    ).toEqual([
+      ['2026-11', 0, 0, 0, 0, 0],
+      ['2026-12', 2, 1, 75, 0, 1],
+      ['2027-01', 1, 1, 75, 1, 0],
+    ]);
+    expect(months[1]!.days.map((d) => d.mealDate)).toEqual([
+      '2026-12-01',
+      '2026-12-02',
+      '2026-12-03',
+    ]);
   });
 });

@@ -554,16 +554,12 @@ describe('MealsComponent', () => {
       expect(pop.hidePopover).toHaveBeenCalled();
     });
 
-    // 匯出的是「目前篩選」：每一頁都要帶畫面上的學生與頂欄分校，不只第一頁
-    it('有選學生、有頂欄分校：每一頁的 range 參數都帶 studentId／campusId 與同一個區間', async () => {
+    // 匯出的是「目前篩選」：每一頁都要帶頂欄分校，不只第一頁；區間查詢沒有找學生了（#3118）
+    it('有頂欄分校：每一頁的 range 參數都帶 campusId 與同一個區間、不帶 studentId', async () => {
       meals.range.mockReturnValue(of(page(1, 1, 1)));
       component['switchMode']('range');
       await fixture.whenStable();
       campusId.set('campus-9');
-      (component as unknown as { student: { set: (v: unknown) => void } }).student.set({
-        id: 'stu-7',
-        name: '陳小明',
-      });
       const range = component['queriedRange']()!;
 
       meals.range.mockReset();
@@ -578,10 +574,10 @@ describe('MealsComponent', () => {
         expect(call).toMatchObject({
           dateFrom: range.dateFrom,
           dateTo: range.dateTo,
-          studentId: 'stu-7',
           campusId: 'campus-9',
           pageSize: 100,
         });
+        expect(call).not.toHaveProperty('studentId');
       }
     });
 
@@ -1072,12 +1068,12 @@ describe('MealsComponent', () => {
       });
     });
 
-    it('三個分頁是文字連結：每日名單／月總覽／區間查詢，目前這個 aria-current＝page', async () => {
+    it('四個分頁是文字連結：每日名單／月總覽／區間查詢／查學生（#3118），目前這個 aria-current＝page', async () => {
       await load([person('a')]);
       const tabs = Array.from(
         (fixture.nativeElement as HTMLElement).querySelectorAll('nav[aria-label="餐費"] button'),
       ).map((b) => b.textContent!.trim());
-      expect(tabs).toEqual(['每日名單', '月總覽', '區間查詢']);
+      expect(tabs).toEqual(['每日名單', '月總覽', '區間查詢', '查學生']);
       expect(q('mode-day').getAttribute('aria-current')).toBe('page');
       expect(q('mode-month').getAttribute('aria-current')).toBeNull();
       expect(q('mode-day').classList).toContain('border-zinc-900');
@@ -1717,11 +1713,11 @@ describe('MealsComponent', () => {
       };
       const lastRange = () => meals.range.mock.calls.at(-1)![0] as Record<string, unknown>;
 
-      it('工具列是共用篩選列（#3085）：期間一欄（預設這個月＝1 日～今天）＋找學生；沒有「查詢條件」對話框', async () => {
+      it('工具列是共用篩選列（#3085）：只有期間一欄（預設這個月＝1 日～今天）、沒有找學生（#3118 搬去查學生）；沒有「查詢條件」對話框', async () => {
         await goRange([]);
         expect(q('meals-from')).toBeNull();
         expect(fixture.nativeElement.querySelector('app-filter-bar')).not.toBeNull();
-        expect(fixture.nativeElement.querySelector('app-student-autocomplete')).not.toBeNull();
+        expect(fixture.nativeElement.querySelector('app-student-autocomplete')).toBeNull();
         const fields = component['rangeFields']();
         expect(fields.map((f) => f.key)).toEqual(['period']);
         expect(fields[0]!.options.map((o) => o.label)).toEqual([
@@ -1736,179 +1732,6 @@ describe('MealsComponent', () => {
         expect(lastRange()).toMatchObject({ dateFrom: '2026-10-01', dateTo: '2026-10-14' });
         expect(dialogOpen).not.toHaveBeenCalled();
         expect(q('range-custom')).toBeNull();
-      });
-
-      // #3102（擁有者 12-18）：篩到一位學生時，總數列就是他的餐費小計 —— 寫成一句
-      it('選了學生：總數列寫成「陳宥安 2026/10/1–10/14：訂 N 份，要收費 NT$ X（已開帳單 M 份）」；沒開過帳單不寫括號', async () => {
-        const res = (settledCount: number) => ({
-          ...rangeRes([rangeRow('stu-7', '2026-10-14')]),
-          meta: {
-            ...rangeRes([]).meta,
-            total: 9,
-            orderedCount: 8,
-            totalAmount: 520,
-            settledCount,
-          },
-        });
-        await goRange([]);
-        meals.range.mockReturnValue(of(res(3)));
-        component['onStudentChange']({ id: 'stu-7', name: '陳宥安' } as never);
-        await settle();
-        const text = () => q('meals-student-summary')!.textContent!.replace(/\s+/g, '');
-        expect(text()).toBe('陳宥安2026/10/1–10/14：訂8份，要收費NT$520（已開帳單3份）');
-        meals.range.mockReturnValue(of(res(0)));
-        component['load']();
-        await settle();
-        expect(text()).toBe('陳宥安2026/10/1–10/14：訂8份，要收費NT$520');
-        component['onStudentChange'](null);
-        meals.range.mockReturnValue(of(rangeRes([rangeRow('a', '2026-10-14')])));
-        component['load']();
-        await settle();
-        expect(q('meals-student-summary')).toBeNull();
-        expect(q('meals-summary').textContent).toContain('筆已開帳單');
-      });
-
-      describe('用網址帶條件進來（學生檔案「看明細」）', () => {
-        const students = { get: vi.fn(), list: vi.fn() };
-        async function enterWith(params: Record<string, string>) {
-          TestBed.resetTestingModule();
-          meals.range.mockReset().mockReturnValue(of(rangeRes([rangeRow('stu-7', '2026-10-14')])));
-          meals.roster.mockClear();
-          await TestBed.configureTestingModule({
-            imports: [MealsComponent],
-            providers: [
-              MessageService,
-              provideRouter([]),
-              {
-                provide: ActivatedRoute,
-                useValue: { snapshot: { queryParamMap: convertToParamMap(params) } },
-              },
-              { provide: StudentsService, useValue: students },
-              { provide: MealsService, useValue: meals },
-              { provide: BillingRunsService, useValue: billingRuns },
-              { provide: SessionsService, useValue: sessions },
-              { provide: DialogService, useValue: { open: dialogOpen } },
-              { provide: OverlayContainerService, useValue: { getContainer: () => null } },
-              {
-                provide: CampusContextService,
-                useValue: {
-                  id: campusId,
-                  use: campusUse,
-                  campuses: campusList,
-                  name: () => campusList().find((c) => c.id === campusId())?.name ?? null,
-                  select: campusSelect,
-                },
-              },
-              { provide: ReferenceDataService, useValue: { loadCampuses: vi.fn() } },
-              { provide: SystemClockService, useValue: { todayTaipei: today } },
-            ],
-          }).compileComponents();
-          const f = TestBed.createComponent(MealsComponent);
-          f.componentRef.setInput('page', { label: '餐費管理' });
-          await f.whenStable();
-          f.detectChanges();
-          return f;
-        }
-        const campusSelect = vi.fn();
-        beforeEach(() => {
-          campusSelect.mockClear();
-          students.get
-            .mockReset()
-            .mockReturnValue(
-              of({ data: { id: 'stu-7', name: '陳宥安', campusNames: ['景美分校'] } }),
-            );
-          campusList.set([
-            { id: 'campus-1', name: '文山旗艦校', attendanceMode: 'daily_checkin' },
-            { id: 'campus-2', name: '景美分校', attendanceMode: 'per_session' },
-          ] as never);
-        });
-        afterEach(() => campusList.set([]));
-
-        it('mode=range＋學生＋這學期：直接在區間查詢查那位學生、期間選「這學期」；名字補上；頂欄換成該生分校', async () => {
-          const f = await enterWith({
-            mode: 'range',
-            studentId: 'stu-7',
-            dateFrom: '2026-08-01',
-            dateTo: '2027-01-31',
-          });
-          const c = f.componentInstance as unknown as Record<string, () => unknown>;
-          expect(c['mode']()).toBe('range');
-          expect(meals.roster).not.toHaveBeenCalled();
-          expect(meals.range.mock.calls.at(-1)![0]).toMatchObject({
-            dateFrom: '2026-08-01',
-            dateTo: '2027-01-31',
-            studentId: 'stu-7',
-          });
-          expect(c['periodPick']()).toBe('semester');
-          // 跨年兩端都寫年（#3080 寫法）
-          expect(c['rangeText']()).toBe('2026/8/1–2027/1/31');
-          expect((c['selectedStudent']() as { name: string }).name).toBe('陳宥安');
-          expect(campusSelect).toHaveBeenCalledWith('campus-2');
-        });
-
-        it('期間對不上預設選項＝自訂（日期欄帶那段）；該生分校就是頂欄那間：不換分校', async () => {
-          students.get.mockReturnValue(
-            of({ data: { id: 'stu-7', name: '陳宥安', campusNames: ['文山旗艦校'] } }),
-          );
-          const f = await enterWith({
-            mode: 'range',
-            studentId: 'stu-7',
-            dateFrom: '2026-09-03',
-            dateTo: '2026-09-20',
-          });
-          const c = f.componentInstance as unknown as Record<string, () => unknown>;
-          expect(c['periodPick']()).toBe('custom');
-          expect((c['customRange']() as Date[]).map((d) => format(d, 'yyyy-MM-dd'))).toEqual([
-            '2026-09-03',
-            '2026-09-20',
-          ]);
-          expect(campusSelect).not.toHaveBeenCalled();
-        });
-
-        it.each([
-          ['不是 YYYY-MM-DD', '2026-1-5', '2026-10-01'],
-          ['字串', 'abc', '2026-10-01'],
-          ['起日晚於迄日', '2026-10-10', '2026-10-01'],
-        ])('網址日期%s（%s～%s）：退回預設區間（這個月）', async (_why, dateFrom, dateTo) => {
-          const f = await enterWith({ mode: 'range', dateFrom, dateTo });
-          const c = f.componentInstance as unknown as Record<string, () => unknown>;
-          expect(c['periodPick']()).toBe('month');
-          expect(meals.range.mock.calls.at(-1)![0]).toMatchObject({
-            dateFrom: '2026-10-01',
-            dateTo: '2026-10-14',
-          });
-        });
-
-        it('學生資料回來前已改選別人：回應到了不蓋回去，也不換分校', async () => {
-          const late = new Subject<{ data: unknown }>();
-          students.get.mockReturnValue(late);
-          const f = await enterWith({
-            mode: 'range',
-            studentId: 'stu-7',
-            dateFrom: '2026-08-01',
-            dateTo: '2027-01-31',
-          });
-          const c = f.componentInstance as unknown as Record<string, (v?: unknown) => unknown>;
-          c['onStudentChange']({ id: 'stu-9', name: '林子晴' });
-          late.next({ data: { id: 'stu-7', name: '陳宥安', campusNames: ['景美分校'] } });
-          late.complete();
-          expect((c['selectedStudent']() as { id: string; name: string }).name).toBe('林子晴');
-          expect(campusSelect).not.toHaveBeenCalled();
-        });
-
-        it('日期壞掉：退回預設（這個月）；沒帶 mode=range：照常開每日名單', async () => {
-          let f = await enterWith({ mode: 'range', dateFrom: 'x', dateTo: '2026-10-01' });
-          let c = f.componentInstance as unknown as Record<string, () => unknown>;
-          expect(c['periodPick']()).toBe('month');
-          expect(meals.range.mock.calls.at(-1)![0]).toMatchObject({
-            dateFrom: '2026-10-01',
-            dateTo: '2026-10-14',
-          });
-          f = await enterWith({ studentId: 'stu-7' });
-          c = f.componentInstance as unknown as Record<string, () => unknown>;
-          expect(c['mode']()).toBe('day');
-          expect(meals.roster).toHaveBeenCalled();
-        });
       });
 
       it.each([
@@ -1942,17 +1765,6 @@ describe('MealsComponent', () => {
           dateTo: '2026-10-05',
           page: 1,
         });
-      });
-
-      it('找學生：選了人才查（帶 studentId、回第 1 頁）；打字中不查；清掉回全部學生', async () => {
-        await goRange([]);
-        meals.range.mockClear();
-        component['onStudentChange']('陳');
-        expect(meals.range).not.toHaveBeenCalled();
-        component['onStudentChange']({ id: 'stu-7', name: '陳小明' } as never);
-        expect(lastRange()).toMatchObject({ studentId: 'stu-7', page: 1 });
-        component['onStudentChange'](null);
-        expect(lastRange()['studentId']).toBeUndefined();
       });
 
       it('依日期分章，新的在上；章頭寫 M/D、份數與週幾', async () => {
@@ -2251,6 +2063,278 @@ describe('MealsComponent', () => {
       expect(meals.range).toHaveBeenLastCalledWith(
         expect.objectContaining({ campusId: 'campus-2' }),
       );
+    });
+  });
+
+  // #3118（擁有者 12-18）：餐費頁第四個分頁「查學生」—— 先選人，這段期間按月一列，點開逐日
+  describe('查學生', () => {
+    const host = () => fixture.nativeElement as HTMLElement;
+    const q = (id: string) => host().querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
+    const all = (id: string) =>
+      Array.from(host().querySelectorAll<HTMLElement>(`[data-testid="${id}"]`));
+    const text = (el: Element | null) => el!.textContent!.replace(/\s+/g, ' ').trim();
+    const title = () => text(host().querySelector('h1'));
+    /** 一列的每一格（直接子元素）各自的字，用「 | 」接起來 —— 比的是每格寫什麼，不是排版 */
+    const cells = (el: Element) => Array.from(el.children).map(text).join(' | ');
+    const settle = async () => {
+      await fixture.whenStable();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const rec = (date: string, over: Partial<MealRosterRow> = {}) =>
+      row({
+        studentId: 'stu-7',
+        studentName: '陳宥安',
+        classNames: [],
+        mealDefault: false,
+        mealDate: date,
+        recordId: `r-${date}`,
+        ordered: true,
+        chargeable: true,
+        unitPrice: 75,
+        ...over,
+      });
+    const records = [
+      rec('2026-09-02', { settled: true }),
+      rec('2026-10-05', { settled: true, note: '素食' }),
+      rec('2026-10-06', { chargeable: false }),
+      rec('2026-10-07', { ordered: false, chargeable: null, unitPrice: null }),
+      rec('2026-10-12', { unitPrice: 60 }),
+    ];
+    const res = (rows: MealRosterRow[]) => ({
+      data: rows,
+      defaultUnitPrice: 75,
+      meta: { ...roster(rows).meta, total: rows.length },
+    });
+    const pick = async (rows = records) => {
+      meals.range.mockReturnValue(of(res(rows)));
+      component['pickStudent']({ id: 'stu-7', name: '陳宥安' });
+      await settle();
+    };
+    const goStudent = async () => {
+      component['switchMode']('student');
+      await settle();
+    };
+
+    beforeEach(() => localStorage.clear());
+    afterEach(() => localStorage.clear());
+
+    it('第四個分頁叫「查學生」；進去還沒選人：色面「查一位學生的餐費。」、搜尋在內容區、沒有條件列、不查', async () => {
+      expect(all('mode-student').map(text)).toEqual(['查學生']);
+      meals.range.mockClear();
+      await goStudent();
+      expect(title()).toBe('查一位學生的餐費。');
+      expect(q('student-picker')!.querySelector('app-student-autocomplete')).not.toBeNull();
+      expect(text(q('student-picker'))).toContain('選一位學生，看這學期訂了幾份、該收多少。');
+      expect(q('student-filter')).toBeNull();
+      expect(q('student-recent')).toBeNull();
+      expect(meals.range).not.toHaveBeenCalled();
+    });
+
+    it('最近看過：選過的人記在本機，新的在前、最多三位；點名字＝查他', async () => {
+      await goStudent();
+      for (const [id, name] of [
+        ['a', '王柏翰'],
+        ['b', '李思妤'],
+        ['c', '林子晴'],
+        ['d', '張允澤'],
+      ]) {
+        component['pickStudent']({ id, name });
+      }
+      component['onStudentChange'](null);
+      await settle();
+      expect(all('student-recent-item').map(text)).toEqual(['張允澤', '林子晴', '李思妤']);
+      meals.range.mockClear();
+      all('student-recent-item')[1]!.click();
+      await settle();
+      expect(meals.range.mock.calls.at(-1)![0]).toMatchObject({ studentId: 'c' });
+      expect(q('student-picker')).toBeNull();
+    });
+
+    it('選了人：期間預設這學期、帶 studentId 不帶頂欄分校；色面一句、副行只放區間與開帳份數', async () => {
+      await goStudent();
+      await pick();
+      const call = meals.range.mock.calls.at(-1)![0] as Record<string, unknown>;
+      expect(call).toMatchObject({
+        dateFrom: '2026-08-01',
+        dateTo: '2027-01-31',
+        studentId: 'stu-7',
+        pageSize: 100,
+      });
+      expect(call).not.toHaveProperty('campusId');
+      expect(component['studentFields']()[0]!.options.map((o) => o.label)).toEqual([
+        '這學期',
+        '這個月',
+        '上個月',
+        '最近 30 天',
+        '自訂',
+      ]);
+      expect(title()).toBe('陳宥安 這學期訂了 4 份， NT$ 210。');
+      expect(text(q('student-sub'))).toBe('2026/8/1–2027/1/31 · 已開帳單 2 份 · 還有 1 份沒開');
+      expect(q('student-filter')).not.toBeNull();
+    });
+
+    it('自訂期間：主句寫起訖（帶年）', async () => {
+      await goStudent();
+      await pick();
+      component['onStudentFieldChange']({ key: 'period', value: 'custom' });
+      component['onStudentCustom']([new Date(2026, 8, 3), new Date(2026, 9, 12)]);
+      await settle();
+      expect(meals.range.mock.calls.at(-1)![0]).toMatchObject({
+        dateFrom: '2026-09-03',
+        dateTo: '2026-10-12',
+      });
+      expect(title()).toBe('陳宥安 2026/9/3–10/12 訂了 4 份， NT$ 210。');
+    });
+
+    it('按月一列一個數：期間內每個月都列（帶年）；不收費有差才括號；整月開了＝已開帳單、有沒開的寫幾份；沒資料寫還沒有', async () => {
+      await goStudent();
+      await pick();
+      expect(text(q('student-months-count'))).toBe('6 個月 · 4 份');
+      expect(all('student-month').map(cells)).toEqual([
+        '2026 年 8 月 | 還沒有 | —',
+        '2026 年 9 月 | 1 份 已開帳單 | NT$ 75',
+        '2026 年 10 月 | 3 份（1 份不收費） · 1 份還沒開帳單 | NT$ 135',
+        '2026 年 11 月 | 還沒有 | —',
+        '2026 年 12 月 | 還沒有 | —',
+        '2027 年 1 月 | 還沒有 | —',
+      ]);
+      expect(all('student-month-billed')).toHaveLength(1);
+    });
+
+    it('點月份展開逐日（一次只開一個月）：訂／不訂、單價、例外 tag、開帳狀態；點日期跳到每日名單那天', async () => {
+      await goStudent();
+      await pick();
+      const month = (i: number) => all('student-month')[i]!;
+      expect(q('student-days')).toBeNull();
+      month(2).click();
+      await settle();
+      expect(month(2).getAttribute('aria-expanded')).toBe('true');
+      expect(all('student-day').map(cells)).toEqual([
+        '10/5（一） | 訂 · 75 元 素食 | 已開帳單',
+        '10/6（二） | 訂 · 75 元 不收費 | ',
+        '10/7（三） | 不訂 | ',
+        '10/12（一） | 訂 · 60 元 改價 | 還沒開',
+      ]);
+      month(1).click();
+      await settle();
+      expect(all('student-day').map(cells)).toEqual(['9/2（三） | 訂 · 75 元 | 已開帳單']);
+      month(1).click();
+      await settle();
+      expect(q('student-days')).toBeNull();
+
+      month(2).click();
+      await settle();
+      meals.roster.mockClear();
+      all('student-day')[3]!.querySelector('button')!.click();
+      await settle();
+      expect(component['mode']()).toBe('day');
+      expect(meals.roster).toHaveBeenCalledWith('2026-10-12', 'campus-1');
+    });
+
+    it('頁尾：這學期合計、已開／還沒開，有沒開的才接去帳務頁（帶最後一個還有沒開的月）', async () => {
+      await goStudent();
+      await pick();
+      expect(cells(q('student-foot')!)).toBe(
+        '這學期合計 4 份 | NT$ 210 | 已開帳單 2 份 · 還沒開 1 份 | 去帳務頁開帳單 →',
+      );
+      const href = q('student-foot-link')!.getAttribute('href')!;
+      expect(href).toBe('/admin/payments?billingRun=month&month=2026-10');
+      await pick([rec('2026-09-02', { settled: true })]);
+      expect(q('student-foot-link')).toBeNull();
+    });
+
+    it('讀不到：載入失敗可重試，色面退回頁名', async () => {
+      await goStudent();
+      meals.range.mockReturnValue(throwError(() => new Error('x')));
+      component['pickStudent']({ id: 'stu-7', name: '陳宥安' });
+      await settle();
+      expect(host().textContent).toContain('沒有讀到這位學生的餐費');
+      expect(title()).toBe('餐費管理');
+    });
+
+    it('匯出：用手上整段的餐記錄組檔，不再打 API', async () => {
+      await goStudent();
+      await pick();
+      const created: Blob[] = [];
+      vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => {
+        created.push(b as Blob);
+        return 'blob:x';
+      });
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+      meals.range.mockClear();
+      const pop = { hidePopover: vi.fn() } as unknown as HTMLElement;
+      await component['exportCsv'](pop);
+      expect(meals.range).not.toHaveBeenCalled();
+      expect(created).toHaveLength(1);
+    });
+
+    describe('用網址帶學生進來（學生檔案帳務章「看明細 →」）', () => {
+      const students = { get: vi.fn(), list: vi.fn() };
+      async function enterWith(params: Record<string, string>) {
+        TestBed.resetTestingModule();
+        meals.range.mockReset().mockReturnValue(of(res(records)));
+        meals.roster.mockClear();
+        await TestBed.configureTestingModule({
+          imports: [MealsComponent],
+          providers: [
+            MessageService,
+            provideRouter([]),
+            {
+              provide: ActivatedRoute,
+              useValue: { snapshot: { queryParamMap: convertToParamMap(params) } },
+            },
+            { provide: StudentsService, useValue: students },
+            { provide: MealsService, useValue: meals },
+            { provide: BillingRunsService, useValue: billingRuns },
+            { provide: SessionsService, useValue: sessions },
+            { provide: DialogService, useValue: { open: dialogOpen } },
+            { provide: OverlayContainerService, useValue: { getContainer: () => null } },
+            ...campusProviders,
+            { provide: SystemClockService, useValue: { todayTaipei: today } },
+          ],
+        }).compileComponents();
+        const f = TestBed.createComponent(MealsComponent);
+        f.componentRef.setInput('page', { label: '餐費管理' });
+        await f.whenStable();
+        f.detectChanges();
+        await f.whenStable();
+        f.detectChanges();
+        return f;
+      }
+      beforeEach(() =>
+        students.get.mockReset().mockReturnValue(of({ data: { id: 'stu-7', name: '陳宥安' } })),
+      );
+
+      it('mode=student＋studentId：直接查那位學生這學期、名字補上；沒帶 mode=student 照常開每日名單', async () => {
+        let f = await enterWith({ mode: 'student', studentId: 'stu-7' });
+        const c = f.componentInstance as unknown as Record<string, () => unknown>;
+        expect(c['mode']()).toBe('student');
+        expect(meals.roster).not.toHaveBeenCalled();
+        expect(meals.range.mock.calls.at(-1)![0]).toMatchObject({
+          studentId: 'stu-7',
+          dateFrom: '2026-08-01',
+          dateTo: '2027-01-31',
+        });
+        expect(
+          (f.nativeElement as HTMLElement).querySelector('h1')!.textContent!.replace(/\s+/g, ' '),
+        ).toContain('陳宥安 這學期訂了 4 份');
+        f = await enterWith({ studentId: 'stu-7' });
+        expect((f.componentInstance as unknown as Record<string, () => unknown>)['mode']()).toBe(
+          'day',
+        );
+      });
+
+      it('學生資料回來前已改選別人：回應到了不蓋回去', async () => {
+        const late = new Subject<{ data: unknown }>();
+        students.get.mockReturnValue(late);
+        const f = await enterWith({ mode: 'student', studentId: 'stu-7' });
+        const c = f.componentInstance as unknown as Record<string, (v?: unknown) => unknown>;
+        c['pickStudent']({ id: 'stu-9', name: '林子晴' });
+        late.next({ data: { id: 'stu-7', name: '陳宥安' } });
+        expect((c['pickedStudent']() as { name: string }).name).toBe('林子晴');
+      });
     });
   });
 });

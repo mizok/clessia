@@ -1,9 +1,18 @@
 <app-page-open>
   <ng-container openTitle>
     @if (headline(); as line) {
-      {{ line.first }}<br />{{ line.second }}
+      {{ line.first }}
+      @if (line.second) {
+        <br />{{ line.second }}
+      }
     } @else {
       {{ page().label }}
+    }
+  </ng-container>
+  <!-- 查學生的副行（#3118）：只放資料 —— 區間（帶年）、已開帳單、還沒開 -->
+  <ng-container openSub>
+    @if (isStudent() && studentSub()) {
+      <span data-testid="student-sub">{{ studentSub() }}</span>
     }
   </ng-container>
 </app-page-open>
@@ -33,24 +42,15 @@
       }
     </nav>
     @if (isRange()) {
-      <!-- 區間查詢條件（#3085）：共用 app-filter-bar —— 期間下拉（自訂時多日期區間）＋找學生；#3081 合入後手機自動是條件 chip -->
+      <!-- 區間查詢條件（#3085）：共用 app-filter-bar —— 期間下拉（自訂時多日期區間）。找學生搬到「查學生」分頁（#3118） -->
       <app-filter-bar
         class="w-full min-w-0 wide:w-auto wide:flex-1"
         ariaLabel="篩選餐記錄"
         data-testid="range-filter"
+        [search]="false"
         [fields]="rangeFields()"
         (changed)="onRangeFieldChange($event)"
       >
-        <div filterBarSearch class="clessia-filter-search min-w-0">
-          <app-student-autocomplete
-            [value]="student()"
-            (valueChange)="onStudentChange($event)"
-            [suggestions]="studentSuggestions()"
-            (queryChange)="onStudentQuery($event)"
-            placeholder="找學生"
-            ariaLabel="篩選學生"
-          />
-        </div>
         @if (periodPick() === 'custom') {
           <p-datepicker
             filterBarExtra
@@ -68,6 +68,56 @@
           />
         }
       </app-filter-bar>
+    } @else if (isStudent()) {
+      <!-- 查學生（#3118）：選了人才有工具列 —— 學生（搜尋框帶著名字，清掉回選人）＋期間＋匯出 -->
+      @if (pickedStudent()) {
+        <app-filter-bar
+          class="w-full min-w-0 wide:w-auto wide:flex-1"
+          ariaLabel="查學生的條件"
+          data-testid="student-filter"
+          [fields]="studentFields()"
+          (changed)="onStudentFieldChange($event)"
+        >
+          <div filterBarSearch class="clessia-filter-search min-w-0">
+            <app-student-autocomplete
+              [value]="studentQuery()"
+              (valueChange)="onStudentChange($event)"
+              [suggestions]="studentSuggestions()"
+              (queryChange)="onStudentQuery($event)"
+              placeholder="找學生姓名"
+              ariaLabel="學生"
+            />
+          </div>
+          @if (studentPeriod() === 'custom') {
+            <p-datepicker
+              filterBarExtra
+              class="clessia-filter-control clessia-filter-control--date-range w-full wide:w-[300px] [&_.p-datepicker-dropdown]:tbar-control [&_.p-datepicker-input]:tbar-control"
+              selectionMode="range"
+              dateFormat="yy-mm-dd"
+              appendTo="body"
+              [showIcon]="true"
+              [readonlyInput]="true"
+              placeholder="日期區間"
+              [ngModel]="studentCustom()"
+              (ngModelChange)="onStudentCustom($event)"
+              ariaLabel="日期區間"
+              data-testid="student-custom"
+            />
+          }
+          <div filterBarAction class="flex items-center">
+            <button
+              #studentExportTrigger
+              type="button"
+              class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+              popovertarget="meals-export"
+              data-testid="student-export"
+              (click)="exportTrigger = studentExportTrigger"
+            >
+              <i class="pi pi-download" aria-hidden="true"></i>匯出 CSV
+            </button>
+          </div>
+        </app-filter-bar>
+      }
     } @else if (isMonth()) {
       <!-- 月 chip（#3085，同單日 chip）：‹ 上個月｜「2026 年 12 月 ▾」點開日曆跳任一天｜下個月 › -->
       <div class="flex items-center gap-1" data-testid="month-nav">
@@ -158,7 +208,206 @@
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-6 pb-12 wide:pt-8">
-  @if (isMonth()) {
+  @if (isStudent()) {
+    @if (!pickedStudent()) {
+      <!-- 還沒選人（#3118）：搜尋框在內容區正中，底下最近看過的名字直接點 -->
+      <div
+        class="flex flex-col items-center gap-3 py-8 text-center wide:py-12"
+        data-testid="student-picker"
+      >
+        <p class="m-0 text-base text-zinc-700">選一位學生，看這學期訂了幾份、該收多少。</p>
+        <div class="w-full max-w-90">
+          <app-student-autocomplete
+            [value]="studentQuery()"
+            (valueChange)="onStudentChange($event)"
+            [suggestions]="studentSuggestions()"
+            (queryChange)="onStudentQuery($event)"
+            placeholder="找學生姓名"
+            ariaLabel="找學生姓名"
+          />
+        </div>
+        @if (recentStudents().length > 0) {
+          <p
+            class="m-0 flex flex-wrap items-center justify-center gap-x-1 text-sm text-zinc-500"
+            data-testid="student-recent"
+          >
+            最近看過
+            @for (st of recentStudents(); track st.id) {
+              <button
+                type="button"
+                class="group/recent inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent px-1.5 text-sm text-zinc-900 wide:min-h-0"
+                data-testid="student-recent-item"
+                (click)="pickStudent(st)"
+              >
+                <span class="underline underline-offset-[3px] group-hover/recent:text-zinc-600">{{
+                  st.name
+                }}</span>
+              </button>
+            }
+          </p>
+        }
+      </div>
+    } @else if (studentLoading()) {
+      <app-skeleton label="餐費載入中" [count]="5" />
+    } @else if (studentFailed()) {
+      <app-empty-state
+        icon="pi pi-exclamation-circle"
+        title="載入失敗"
+        description="沒有讀到這位學生的餐費，可能是連線問題"
+      >
+        <p-button label="重試" icon="pi pi-refresh" (onClick)="load()" />
+      </app-empty-state>
+    } @else {
+      <!-- 按月一列一個數（照月總覽）：份數（不收費有差才括號）｜開帳狀態｜金額；點一個月展開逐日，一次只開一個 -->
+      <section aria-labelledby="student-months-title">
+        <h2
+          id="student-months-title"
+          class="m-0 flex items-baseline gap-3 pb-2 text-lg font-bold text-zinc-900"
+        >
+          按月<span
+            class="text-md font-medium text-zinc-600 tabular-nums"
+            data-testid="student-months-count"
+            >{{ studentMonths().length }} 個月 · {{ studentTotals()?.ordered ?? 0 }} 份</span
+          >
+        </h2>
+        <ul class="m-0 flex list-none flex-col p-0" data-testid="student-months">
+          @for (m of studentMonths(); track m.month) {
+            <li class="border-0 border-b border-solid border-zinc-200 last:border-b-0">
+              @if (m.days.length === 0) {
+                <div
+                  class="grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-3 text-md text-zinc-500 wide:min-h-14 wide:grid-cols-[11rem_minmax(0,1fr)_8rem] wide:gap-x-4 wide:py-2"
+                  data-testid="student-month"
+                >
+                  <span
+                    class="inline-flex items-center gap-1.5 font-semibold text-zinc-900 tabular-nums"
+                    ><i class="pi pi-chevron-right invisible text-xs" aria-hidden="true"></i
+                    >{{ monthLabel(m.month) }}</span
+                  >
+                  <span data-testid="student-month-state">還沒有</span>
+                  <span class="hidden text-right wide:block" aria-hidden="true">—</span>
+                </div>
+              } @else {
+                <button
+                  type="button"
+                  class="group/month grid min-h-11 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-0 bg-transparent px-0 py-3 text-left text-md text-zinc-900 hover:bg-zinc-50 wide:min-h-14 wide:grid-cols-[11rem_minmax(0,1fr)_8rem] wide:gap-x-4 wide:py-2"
+                  [class.bg-zinc-100]="openMonth() === m.month"
+                  [attr.aria-expanded]="openMonth() === m.month"
+                  data-testid="student-month"
+                  (click)="toggleMonth(m.month)"
+                >
+                  <span class="inline-flex items-center gap-1.5 font-semibold tabular-nums">
+                    <i
+                      class="pi text-xs text-zinc-500"
+                      [class.pi-chevron-down]="openMonth() === m.month"
+                      [class.pi-chevron-right]="openMonth() !== m.month"
+                      aria-hidden="true"
+                    ></i>
+                    <span class="group-hover/month:underline">{{ monthLabel(m.month) }}</span>
+                  </span>
+                  <span
+                    class="col-span-2 row-start-2 inline-flex flex-wrap items-center gap-1.5 text-zinc-700 tabular-nums wide:col-span-1 wide:col-start-2 wide:row-start-1"
+                    data-testid="student-month-state"
+                  >
+                    {{ m.ordered }} 份{{
+                      m.ordered > m.chargeable
+                        ? '（' + (m.ordered - m.chargeable) + ' 份不收費）'
+                        : ''
+                    }}
+                    @if (m.unbilled > 0) {
+                      <span class="text-zinc-600">· {{ m.unbilled }} 份還沒開帳單</span>
+                    } @else if (m.billed > 0) {
+                      <span
+                        class="inline-flex h-[22px] items-center rounded-full border border-solid border-success-600/25 bg-success-100/60 px-2 text-xs leading-none font-semibold whitespace-nowrap text-success-600"
+                        data-testid="student-month-billed"
+                        >已開帳單</span
+                      >
+                    }
+                  </span>
+                  <span
+                    class="text-right font-semibold tabular-nums"
+                    data-testid="student-month-amount"
+                    >NT$ {{ m.amount | number }}</span
+                  >
+                </button>
+                @if (openMonth() === m.month) {
+                  <!-- 逐日（只讀）：日期｜訂／不訂 · 單價＋例外 tag｜開帳狀態；點日期跳到每日名單那天 -->
+                  <ul
+                    class="m-0 list-none bg-zinc-100 px-3 pt-1 pb-2 wide:px-4"
+                    data-testid="student-days"
+                  >
+                    @for (d of m.days; track d.mealDate) {
+                      <li
+                        class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-0 border-b border-solid border-zinc-200 py-1.5 text-md last:border-b-0 wide:grid-cols-[11rem_minmax(0,1fr)_8rem] wide:gap-x-4"
+                        data-testid="student-day"
+                      >
+                        <button
+                          type="button"
+                          class="group/date inline-flex min-h-11 cursor-pointer items-center justify-self-start border-0 bg-transparent p-0 text-md text-zinc-700 tabular-nums wide:min-h-8"
+                          [attr.aria-label]="dayLabel(d.mealDate, today()) + '，看這天的名單'"
+                          (click)="openDay(d.mealDate)"
+                        >
+                          <span class="group-hover/date:underline">{{
+                            dayLabel(d.mealDate, today())
+                          }}</span>
+                        </button>
+                        <span
+                          class="col-span-2 row-start-2 inline-flex flex-wrap items-center gap-1.5 tabular-nums wide:col-span-1 wide:col-start-2 wide:row-start-1"
+                          [class.text-zinc-900]="d.ordered"
+                          [class.text-zinc-500]="!d.ordered"
+                          data-testid="student-day-state"
+                        >
+                          {{ d.ordered ? '訂 · ' + d.unitPrice + ' 元' : '不訂' }}
+                          @for (tag of dayTags(d); track tag) {
+                            <span
+                              class="rounded-[4px] border border-solid border-zinc-300 px-1.5 text-xs leading-[1.6] text-zinc-700"
+                              data-testid="student-day-tag"
+                              >{{ tag }}</span
+                            >
+                          }
+                        </span>
+                        <span
+                          class="text-right text-sm text-zinc-600"
+                          data-testid="student-day-billed"
+                          >{{
+                            d.ordered && d.chargeable ? (d.settled ? '已開帳單' : '還沒開') : ''
+                          }}</span
+                        >
+                      </li>
+                    }
+                  </ul>
+                }
+              }
+            </li>
+          }
+        </ul>
+      </section>
+      <!-- 頁尾（同月總覽位置）：這段期間合計、已開／還沒開、有沒開的才接去帳務頁 -->
+      @if (studentTotals(); as t) {
+        <p
+          class="m-0 flex flex-wrap items-baseline gap-x-5 gap-y-2 border-0 border-t border-solid border-zinc-900 pt-3 text-md text-zinc-600 tabular-nums"
+          data-testid="student-foot"
+        >
+          <span
+            >{{ studentPeriodWord() }}合計
+            <b class="font-semibold text-zinc-900">{{ t.ordered }} 份</b></span
+          >
+          <b class="font-semibold text-zinc-900">NT$ {{ t.amount | number }}</b>
+          <span>已開帳單 {{ t.billed }} 份 · 還沒開 {{ t.unbilled }} 份</span>
+          @if (t.unbilledMonth) {
+            <a
+              routerLink="/admin/payments"
+              [queryParams]="{ billingRun: 'month', month: t.unbilledMonth }"
+              class="group/pay inline-flex min-h-11 basis-full items-center font-semibold text-zinc-900 no-underline wide:ml-auto wide:min-h-0 wide:basis-auto"
+              data-testid="student-foot-link"
+              ><span class="underline underline-offset-4 group-hover/pay:text-zinc-600"
+                >去帳務頁開帳單</span
+              >&nbsp;→</a
+            >
+          }
+        </p>
+      }
+    }
+  } @else if (isMonth()) {
     <!-- 月總覽：一天一列（有課的日子才列，加上有餐記錄的日子）；點一列進那天的勾選名單 -->
     @if (monthLoading()) {
       <app-skeleton label="餐費載入中" [count]="5" />
@@ -277,96 +526,33 @@
           class="m-0 flex flex-wrap items-baseline gap-x-6 gap-y-2 text-base text-zinc-700"
           data-testid="meals-summary"
         >
-          @if (selectedStudent(); as st) {
-            <!-- 篩到一位學生（#3102）：那條就是他這段期間的餐費，寫成一句人話 -->
-            <span class="text-lg text-zinc-700" data-testid="meals-student-summary"
-              ><b class="font-semibold text-zinc-900">{{ st.name }}</b> {{ rangeText() }}：訂
-              <b class="font-semibold text-zinc-900 tabular-nums"
-                >{{ summary()?.orderedCount ?? 0 }} 份</b
-              >，要收費
-              <b class="font-semibold text-zinc-900 tabular-nums"
-                >NT$ {{ summary()?.totalAmount ?? 0 | number }}</b
-              >{{
-                (summary()?.settledCount ?? 0) > 0
-                  ? '（已開帳單 ' + summary()!.settledCount + ' 份）'
-                  : ''
-              }}</span
-            >
-          } @else {
-            <span
-              ><b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">{{
-                summary()?.total ?? 0
-              }}</b>
-              筆</span
-            >
-            <span
-              >要收費
-              <b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums"
-                >NT$ {{ summary()?.totalAmount ?? 0 | number }}</b
-              ></span
-            >
-            <span>{{ summary()?.settledCount ?? 0 }} 筆已開帳單</span>
-          }
+          <span
+            ><b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums">{{
+              summary()?.total ?? 0
+            }}</b>
+            筆</span
+          >
+          <span
+            >要收費
+            <b class="text-2xl font-bold tracking-[-0.02em] text-zinc-900 tabular-nums"
+              >NT$ {{ summary()?.totalAmount ?? 0 | number }}</b
+            ></span
+          >
+          <span>{{ summary()?.settledCount ?? 0 }} 筆已開帳單</span>
           <!-- #1314 ME3（A6 `.sum__acts`）：匯出目前篩選的餐記錄，先開說明面板再按匯出 -->
           <span class="ml-auto">
             <button
-              #exportTrigger
+              #rangeExportTrigger
               type="button"
               class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 text-md leading-normal font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
               popovertarget="meals-export"
               data-testid="meals-export"
+              (click)="exportTrigger = rangeExportTrigger"
             >
               <i class="pi pi-download" aria-hidden="true"></i>匯出 CSV
             </button>
           </span>
         </p>
-        <div
-          #exportPopover
-          id="meals-export"
-          popover
-          class="overlay-motion overlay-motion--from-bottom-narrow m-0 w-[340px] rounded-lg border border-surface-border bg-white p-0 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)] max-wide:fixed max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:max-h-[calc(100%-48px)] max-wide:w-full max-wide:max-w-none max-wide:overflow-y-auto max-wide:rounded-none max-wide:rounded-t-xl max-wide:border-0 max-wide:bg-(--sheet-bg) max-wide:backdrop:bg-zinc-900/40"
-          aria-labelledby="meals-export-title"
-          (toggle)="placePopover($event, exportTrigger)"
-        >
-          <div class="flex items-center gap-2 pt-4 pr-3 pb-2 pl-5">
-            <h2 id="meals-export-title" class="m-0 text-lg font-bold">匯出餐記錄</h2>
-            <button
-              type="button"
-              class="ml-auto grid size-11 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 wide:size-9"
-              popovertarget="meals-export"
-              popovertargetaction="hide"
-              aria-label="關閉"
-            >
-              <i class="pi pi-times" aria-hidden="true"></i>
-            </button>
-          </div>
-          <div
-            class="grid gap-4 px-5 pt-2 pb-5 max-wide:pb-[calc(var(--sheet-foot-gap)+env(safe-area-inset-bottom,0px))]"
-          >
-            <p class="m-0 text-base leading-[1.6] text-zinc-700">
-              匯出目前篩選的餐記錄（CSV），供對帳用：{{ summary()?.total ?? 0 }} 筆。
-            </p>
-            <div class="flex justify-end gap-2">
-              <button
-                type="button"
-                class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
-                popovertarget="meals-export"
-                popovertargetaction="hide"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 max-wide:flex-1 wide:h-9"
-                data-testid="meals-export-go"
-                [attr.aria-disabled]="exporting()"
-                (click)="exportCsv(exportPopover)"
-              >
-                {{ exporting() ? '匯出中…' : '匯出' }}
-              </button>
-            </div>
-          </div>
-        </div>
       } @else {
         <!-- 總結列（#3085）：訂／不訂照二段式目前的選擇算（含建議）；整天都開了帳單就沒有可按的，批次鈕不出現 -->
         <div
@@ -828,4 +1014,53 @@
       }
     </div>
   }
+</div>
+
+<!-- 匯出面板（區間查詢、查學生共用）：放在分支外，兩邊的匯出鈕都開這一個 -->
+<div
+  #exportPopover
+  id="meals-export"
+  popover
+  class="overlay-motion overlay-motion--from-bottom-narrow m-0 w-[340px] rounded-lg border border-surface-border bg-white p-0 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)] max-wide:fixed max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:max-h-[calc(100%-48px)] max-wide:w-full max-wide:max-w-none max-wide:overflow-y-auto max-wide:rounded-none max-wide:rounded-t-lg max-wide:border-0 max-wide:bg-(--sheet-bg) max-wide:backdrop:bg-zinc-900/40"
+  aria-labelledby="meals-export-title"
+  (toggle)="placePopover($event, exportTrigger)"
+>
+  <div class="flex items-center gap-2 pt-4 pr-3 pb-2 pl-5">
+    <h2 id="meals-export-title" class="m-0 text-lg font-bold">匯出餐記錄</h2>
+    <button
+      type="button"
+      class="ml-auto grid size-11 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 wide:size-9"
+      popovertarget="meals-export"
+      popovertargetaction="hide"
+      aria-label="關閉"
+    >
+      <i class="pi pi-times" aria-hidden="true"></i>
+    </button>
+  </div>
+  <div
+    class="grid gap-4 px-5 pt-2 pb-5 max-wide:pb-[calc(var(--sheet-foot-gap)+env(safe-area-inset-bottom,0px))]"
+  >
+    <p class="m-0 text-base leading-[1.6] text-zinc-700">
+      匯出目前篩選的餐記錄（CSV），供對帳用：{{ exportCount() }} 筆。
+    </p>
+    <div class="flex justify-end gap-2">
+      <button
+        type="button"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
+        popovertarget="meals-export"
+        popovertargetaction="hide"
+      >
+        取消
+      </button>
+      <button
+        type="button"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 max-wide:flex-1 wide:h-9"
+        data-testid="meals-export-go"
+        [attr.aria-disabled]="exporting()"
+        (click)="exportCsv(exportPopover)"
+      >
+        {{ exporting() ? '匯出中…' : '匯出' }}
+      </button>
+    </div>
+  </div>
 </div>

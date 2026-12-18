@@ -119,12 +119,8 @@ export class StudentBillingChapterComponent implements OnInit {
    */
   protected readonly meals = signal<{ ordered: number; amount: number } | null>(null);
   private readonly semester = computed(() => currentSemester(this.today()));
-  protected readonly mealsLink = computed(() => ({
-    mode: 'range',
-    studentId: this.studentId(),
-    dateFrom: this.semester().from,
-    dateTo: this.semester().to,
-  }));
+  /** 看明細 → 餐費頁「查學生」分頁（#3118），期間在那邊預設這學期 */
+  protected readonly mealsLink = computed(() => ({ mode: 'student', studentId: this.studentId() }));
   private readonly mealsService = inject(MealsService);
 
   ngOnInit(): void {

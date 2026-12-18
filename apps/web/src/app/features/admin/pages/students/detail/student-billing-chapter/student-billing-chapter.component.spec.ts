@@ -136,16 +136,14 @@ describe('StudentBillingChapterComponent', () => {
       expect(line()!.textContent!.replace(/\s+/g, '')).toBe('餐費這學期10份·NT$750看明細');
     });
 
-    it('看明細：連到餐費區間查詢，帶 mode=range、學生、這學期起訖', () => {
+    it('看明細：連到餐費頁「查學生」，帶 mode=student 與學生（期間在那邊預設這學期，#3118）', () => {
       setup([], 0, '2027-03-05', false, { meals: mealMeta(3, 3, 225) });
       const href = el().querySelector('[data-testid="billing-meals-link"]')!.getAttribute('href')!;
       const url = new URL(href, 'http://x');
       expect(url.pathname).toBe('/admin/meals');
       expect(Object.fromEntries(url.searchParams)).toEqual({
-        mode: 'range',
+        mode: 'student',
         studentId: 's1',
-        dateFrom: '2027-02-01',
-        dateTo: '2027-07-31',
       });
     });
 
