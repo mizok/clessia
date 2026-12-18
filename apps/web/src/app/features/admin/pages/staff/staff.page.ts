@@ -26,7 +26,11 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 // PrimeNG
 import { ButtonModule } from 'primeng/button';
-import { SelectModule } from 'primeng/select';
+import {
+  FilterBarComponent,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
 import { TooltipModule } from 'primeng/tooltip';
 import { IconFieldModule } from 'primeng/iconfield';
 import { InputIconModule } from 'primeng/inputicon';
@@ -154,7 +158,7 @@ const isKiosk = (staff: Staff) => staff.roles.includes('kiosk');
     FormsModule,
     RouterLink,
     ButtonModule,
-    SelectModule,
+    FilterBarComponent,
     TooltipModule,
     IconFieldModule,
     InputIconModule,
@@ -315,8 +319,6 @@ export class StaffPage implements OnInit {
       : this.staffList(),
   );
 
-  /** 手機的「篩選：全部」面板開合與摘要；桌機也渲染（A6 的篩選鈕） */
-  protected readonly filtersOpen = signal(false);
   protected readonly hasFilter = computed(
     () =>
       this.roleFilter() !== null ||
@@ -325,28 +327,41 @@ export class StaffPage implements OnInit {
   );
   /** 搜尋或任何篩選生效：標題改「符合篩選的 N 位」，名冊上方出現「N 位符合 · 清除篩選」 */
   protected readonly narrowed = computed(() => this.searchQuery() !== '' || this.hasFilter());
-  protected readonly filterSummary = computed(() => {
-    const role = this.roleFilter();
-    const subject = this.subjectFilter();
-    const status = this.staffStatusFilter();
-    const parts = [
-      role ? this.getRoleLabel(role) : '',
-      subject ? (this.subjects().find((x) => x.id === subject)?.name ?? '') : '',
-      status === 'live' ? '' : STATUS_OPTIONS.find((o) => o.value === status)!.label,
-    ].filter(Boolean);
-    return parts.length > 0 ? parts.join(' · ') : '全部';
-  });
 
-  /** 篩選面板的三個下拉（A6：角色、教學科目、狀態；分校跟頂欄走，不在這裡） */
-  protected readonly roleSelectOptions: { value: StaffRole | null; label: string }[] = [
-    { value: null, label: '全部角色' },
-    ...ROLE_OPTIONS,
-  ];
-  protected readonly statusOptions = STATUS_OPTIONS;
-  protected readonly subjectSelectOptions = computed(() => [
-    { value: null as string | null, label: '全部科目' },
-    ...this.subjectOptions(),
+  /**
+   * 工具列的欄位（#3111，app-filter-bar）：桌機攤角色、狀態（`inline`），教學科目收進「更多篩選」；
+   * 分校跟頂欄走，不在這裡。值仍是這頁的 signal
+   */
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'role',
+      label: '角色',
+      options: [{ value: null, label: '全部' }, ...ROLE_OPTIONS],
+      value: this.roleFilter(),
+      inline: true,
+    },
+    {
+      key: 'status',
+      label: '狀態',
+      options: STATUS_OPTIONS,
+      value: this.staffStatusFilter(),
+      resetValue: 'live',
+      inline: true,
+    },
+    {
+      key: 'subject',
+      label: '教學科目',
+      options: [{ value: null, label: '全部' }, ...this.subjectOptions()],
+      value: this.subjectFilter(),
+    },
   ]);
+
+  protected onFilterChange({ key, value }: FilterBarChange): void {
+    if (key === 'role') this.roleFilter.set(value as StaffRole | null);
+    else if (key === 'status') this.staffStatusFilter.set(value as StaffStatusFilter);
+    else if (key === 'subject') this.subjectFilter.set(value as string | null);
+    this.loadStaff();
+  }
 
   /** 標題數字句：N 位人員（不含封存），M 位啟用中 */
   protected readonly liveTotal = computed(
@@ -603,24 +618,9 @@ export class StaffPage implements OnInit {
     this.searchInput.next(value);
   }
 
-  protected onRoleFilterChange(value: StaffRole | null): void {
-    this.roleFilter.set(value);
-    this.loadStaff();
-  }
-
-  protected onSubjectFilterChange(value: string | null): void {
-    this.subjectFilter.set(value);
-    this.loadStaff();
-  }
-
   private apiStatus(): StaffStatus | undefined {
     const status = this.staffStatusFilter();
     return status === 'live' || status === 'all' ? undefined : status;
-  }
-
-  protected onStaffStatusFilterChange(value: StaffStatusFilter): void {
-    this.staffStatusFilter.set(value);
-    this.loadStaff();
   }
 
   openCreateDialog(): void {
@@ -765,6 +765,11 @@ export class StaffPage implements OnInit {
   /** 頁面的「⋯」：現況有、A6 沒畫的「新增掃碼機台」收在這裡 */
   protected readonly pageMenuItems: MenuItem[] = [
     { label: '新增掃碼機台', icon: 'pi pi-qrcode', command: () => this.openKioskDialog() },
+  ];
+  /** 手機（<640）的「⋯」：灰帶上的時鐘鈕在手機收進來，不另佔一行（同學生頁，#3111） */
+  protected readonly mobilePageMenuItems: MenuItem[] = [
+    ...this.pageMenuItems,
+    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
   ];
 
   openAuditLog(): void {

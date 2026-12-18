@@ -1,5 +1,5 @@
 <!--
-  A6 版（#991、#1314 ST）：色面（數字句＋副行）→ 灰工具列（搜尋、篩選：全部、⋯、操作紀錄、新增）→ 依角色分章。
+  A6 版（#991、#1314 ST）：色面（數字句＋副行）→ 灰工具列（app-filter-bar，#3111）→ 依角色分章。
   每章＝左欄大字章頭（`app-chapter-head`）＋右側人員列，沒有表格、表頭、頭像；列攤開不摺疊，
   點名字＝編輯，管理員多一行「權限 N 項」（唯讀清單，不給編輯）。列一次拿全部（pageSize=0）、前端歸桶。
   現況有、A6 沒畫的收進「⋯」：新增掃碼機台（頁面「⋯」）、每列既有的操作選單。
@@ -30,9 +30,18 @@
   }
 </app-page-open>
 
-<div class="bg-zinc-100">
-  <div class="page-wrap flex min-h-16 items-center gap-2 py-3 wide:gap-4">
-    <div class="clessia-filter-search min-w-0 flex-1 wide:w-80 wide:flex-none">
+<!--
+  工具列（#3111，共用 app-filter-bar）：搜尋｜角色、狀態｜更多篩選（教學科目）｜操作紀錄、⋯、新增人員。
+  分校跟頂欄走（#1138），不在這裡。手機（P1）：搜尋＋「篩選 N」，條件在底部 sheet；新增人員在底部欄。
+-->
+<div class="wide:bg-zinc-100">
+  <app-filter-bar
+    class="page-wrap wide:py-3"
+    ariaLabel="篩選人員"
+    [fields]="filterFields()"
+    (changed)="onFilterChange($event)"
+  >
+    <div filterBarSearch class="clessia-filter-search min-w-0">
       <p-iconField iconPosition="left">
         <p-inputIcon styleClass="pi pi-search" />
         <input
@@ -46,102 +55,36 @@
         />
       </p-iconField>
     </div>
-    <app-page-actions
-      class="wide:ml-auto"
-      [primary]="primaryAction"
-      (primaryClick)="openCreateDialog()"
+    <!-- 手機（<640）的「⋯」在搜尋那一行，操作紀錄也收在裡面（同學生頁：放在行動位置會自己多佔一列） -->
+    <app-popup-menu #mobileMenu [model]="mobilePageMenuItems" />
+    <button
+      filterBarSearch
+      type="button"
+      class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
+      aria-label="更多動作"
+      data-testid="staff-page-menu-mobile"
+      (click)="mobileMenu.toggle($event)"
     >
-      <!-- 操作紀錄：全站同一顆時鐘圖示鈕（#2006；原本是 page-actions 的 secondary，手機佔掉底部托盤的左鈕） -->
-      <app-audit-log-button (opened)="openAuditLog()" />
+      <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
+    </button>
+    <app-page-actions filterBarAction [primary]="primaryAction" (primaryClick)="openCreateDialog()">
+      <!-- 操作紀錄：全站同一顆時鐘圖示鈕（#2006）；手機收進搜尋那一行的「⋯」 -->
+      <app-audit-log-button class="max-[640.02px]:hidden" (opened)="openAuditLog()" />
       <app-popup-menu #pageMenu [model]="pageMenuItems" />
       <p-button
+        class="max-[640.02px]:hidden"
         icon="pi pi-ellipsis-h"
         severity="secondary"
+        [outlined]="true"
         ariaLabel="更多動作"
         data-testid="staff-page-menu"
         (onClick)="pageMenu.toggle($event)"
       />
     </app-page-actions>
-  </div>
+  </app-filter-bar>
 </div>
 
 <div class="page-wrap flex flex-col gap-4 pt-0 pb-28 wide:pb-32">
-  <!--
-    篩選（A6 `.ff`）：角色、教學科目、狀態。桌機是常開的灰色圓角面板；手機收成「篩選　全部 ∨」一列，
-    展開後是全寬灰面兩欄。分校不放 —— 它跟頂欄走（#1138）。桌機用 `wide:grid` 蓋掉 `hidden`。
-  -->
-  <div class="pt-3 wide:pt-6">
-    <button
-      type="button"
-      class="flex min-h-11 w-full cursor-pointer items-center gap-3 border-0 border-b border-solid border-zinc-200 bg-transparent px-0 py-3 text-left wide:hidden"
-      data-testid="filter-fold"
-      aria-controls="staff-filters"
-      [attr.aria-expanded]="filtersOpen()"
-      (click)="filtersOpen.set(!filtersOpen())"
-    >
-      <span class="text-lg leading-normal font-semibold text-zinc-900">篩選</span>
-      <span
-        class="ml-auto text-md leading-normal text-zinc-600 tabular-nums"
-        data-testid="filter-fold-meta"
-        >{{ filterSummary() }}</span
-      >
-      <i
-        class="pi pi-chevron-down text-xs text-zinc-900 transition-transform"
-        [class.rotate-180]="filtersOpen()"
-        aria-hidden="true"
-      ></i>
-    </button>
-    <div
-      id="staff-filters"
-      class="clessia-filter-bar -mx-4 grid grid-cols-2 gap-3 bg-zinc-100 p-4 wide:mx-0 wide:grid wide:grid-cols-3 wide:rounded-lg"
-      [class.hidden]="!filtersOpen()"
-      role="search"
-      aria-label="篩選人員"
-    >
-      <label for="staff-1" class="flex min-w-0 flex-col gap-1 text-sm font-semibold text-zinc-700">
-        角色
-        <p-select
-          inputId="staff-1"
-          styleClass="w-full"
-          [options]="roleSelectOptions"
-          [ngModel]="roleFilter()"
-          (ngModelChange)="onRoleFilterChange($event)"
-          optionLabel="label"
-          optionValue="value"
-          placeholder="全部角色"
-          ariaLabel="角色"
-        />
-      </label>
-      <label for="staff-2" class="flex min-w-0 flex-col gap-1 text-sm font-semibold text-zinc-700">
-        教學科目
-        <p-select
-          inputId="staff-2"
-          styleClass="w-full"
-          [options]="subjectSelectOptions()"
-          [ngModel]="subjectFilter()"
-          (ngModelChange)="onSubjectFilterChange($event)"
-          optionLabel="label"
-          optionValue="value"
-          placeholder="全部科目"
-          ariaLabel="教學科目"
-        />
-      </label>
-      <label for="staff-3" class="flex min-w-0 flex-col gap-1 text-sm font-semibold text-zinc-700">
-        狀態
-        <p-select
-          inputId="staff-3"
-          styleClass="w-full"
-          [options]="statusOptions"
-          [ngModel]="staffStatusFilter()"
-          (ngModelChange)="onStaffStatusFilterChange($event)"
-          optionLabel="label"
-          optionValue="value"
-          ariaLabel="狀態"
-        />
-      </label>
-    </div>
-  </div>
-
   <app-reload-veil [loading]="loading()">
     <!-- Skeleton Loading -->
     <app-skeleton reloadSkeleton label="人員載入中" chapter [lines]="1" [count]="4" />
