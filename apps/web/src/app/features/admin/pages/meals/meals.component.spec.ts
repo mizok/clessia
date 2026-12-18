@@ -970,7 +970,7 @@ describe('MealsComponent', () => {
       expect(component['headline']()).toBeNull();
     });
 
-    it('區間色面句：9/1–10/1／N 份便當，NT$ X。數字取後端 meta', async () => {
+    it('區間色面句：起訖帶年（同年只在起日寫年）／N 份便當，NT$ X。數字取後端 meta', async () => {
       meals.range.mockReturnValue(
         of({
           ...roster([person('a')]),
@@ -989,7 +989,7 @@ describe('MealsComponent', () => {
       fixture.detectChanges();
 
       expect(component['headline']()).toEqual({
-        first: '10/1–10/14',
+        first: '2026/10/1–10/14',
         second: '2473 份便當，NT$ 148,190。',
       });
     });
@@ -1661,7 +1661,7 @@ describe('MealsComponent', () => {
       });
 
       // #3102（擁有者 12-18）：篩到一位學生時，總數列就是他的餐費小計 —— 寫成一句
-      it('選了學生：總數列寫成「陳宥安 10/1–10/14：訂 N 份，要收費 NT$ X（已開帳單 M 份）」；沒開過帳單不寫括號', async () => {
+      it('選了學生：總數列寫成「陳宥安 2026/10/1–10/14：訂 N 份，要收費 NT$ X（已開帳單 M 份）」；沒開過帳單不寫括號', async () => {
         const res = (settledCount: number) => ({
           ...rangeRes([rangeRow('stu-7', '2026-10-14')]),
           meta: {
@@ -1677,11 +1677,11 @@ describe('MealsComponent', () => {
         component['onStudentChange']({ id: 'stu-7', name: '陳宥安' } as never);
         await settle();
         const text = () => q('meals-student-summary')!.textContent!.replace(/\s+/g, '');
-        expect(text()).toBe('陳宥安10/1–10/14：訂8份，要收費NT$520（已開帳單3份）');
+        expect(text()).toBe('陳宥安2026/10/1–10/14：訂8份，要收費NT$520（已開帳單3份）');
         meals.range.mockReturnValue(of(res(0)));
         component['load']();
         await settle();
-        expect(text()).toBe('陳宥安10/1–10/14：訂8份，要收費NT$520');
+        expect(text()).toBe('陳宥安2026/10/1–10/14：訂8份，要收費NT$520');
         component['onStudentChange'](null);
         meals.range.mockReturnValue(of(rangeRes([rangeRow('a', '2026-10-14')])));
         component['load']();
@@ -1762,6 +1762,8 @@ describe('MealsComponent', () => {
             studentId: 'stu-7',
           });
           expect(c['periodPick']()).toBe('semester');
+          // 跨年兩端都寫年（#3080 寫法）
+          expect(c['rangeText']()).toBe('2026/8/1–2027/1/31');
           expect((c['selectedStudent']() as { name: string }).name).toBe('陳宥安');
           expect(campusSelect).toHaveBeenCalledWith('campus-2');
         });

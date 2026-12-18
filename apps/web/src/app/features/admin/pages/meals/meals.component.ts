@@ -69,7 +69,7 @@ import {
 import { StudentAutocompleteComponent } from '@shared/components/student-autocomplete/student-autocomplete.component';
 import { StudentsService } from '@core/students.service';
 import { DatePickerModule } from 'primeng/datepicker';
-import { currentSemester } from '../grades/overview/student-view/semester.util';
+import { currentSemester, rangeLabel } from '../grades/overview/student-view/semester.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 
 /** 區間模式的每頁筆數。後端 pageSize 上限 100 */
@@ -221,10 +221,10 @@ export class MealsComponent {
    * 空狀態要講的是「剛才查了什麼」，所以記的是 `load()` 當下送出去的那一組，
    * 不是 `dateFrom`／`dateTo` 即時的值 —— 兩者只在載入途中不同，但空狀態只在載完後才畫。
    */
-  /** 剛查的區間「12/1–12/18」（學生那一句用，#3102） */
+  /** 剛查的區間，帶年（#3080 寫法：跨年「2026/8/1–2027/1/31」、同年「2027/2/1–7/31」；擁有者 12-17） */
   protected readonly rangeText = computed(() => {
     const r = this.queriedRange();
-    return r ? `${monthDay(r.dateFrom)}–${monthDay(r.dateTo)}` : '';
+    return r ? rangeLabel({ from: r.dateFrom, to: r.dateTo }) : '';
   });
   protected readonly queriedRange = signal<{ dateFrom: string; dateTo: string } | null>(null);
 
@@ -275,7 +275,7 @@ export class MealsComponent {
       const meta = this.summary();
       if (!range || !meta) return null;
       return {
-        first: `${monthDay(range.dateFrom)}–${monthDay(range.dateTo)}`,
+        first: this.rangeText(),
         second: `${meta.total} 份便當，NT$ ${meta.totalAmount.toLocaleString('en-US')}。`,
       };
     }
