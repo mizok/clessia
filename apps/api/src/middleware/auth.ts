@@ -3,7 +3,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getAuth } from '../lib/get-auth';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { createLatencyProbe } from '../lib/supabase-latency-probe';
-import { getCachedIdentity, setCachedIdentity } from '../lib/identity-cache';
 import { loadIdentityViaSql, type IdentityRows } from '../lib/identity-sql';
 import { isAccountUsable } from './account-status';
 import { usableRoleRows } from './usable-roles';
@@ -54,19 +53,16 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   // 刪除時**檢查沒有搬家** —— 被停用的家長只要還握著 LINE 綁定就能繼續進系統。
   // 放在這裡的代價是每個請求多一次查詢，但它跟角色查詢平行發，不多一次往返。
   //
-  // 結果在 isolate 內快取 IDENTITY_TTL_MS（30 秒）—— 上面「撤銷要立刻生效」因此變成
-  // 「最遲 30 秒生效」，上限由 lib/identity-cache.ts 與 auth.spec.ts 守（#1595 P1b）。
-  let identity = getCachedIdentity<IdentityRows>(session.user.id);
-  if (!identity) {
-    // 先走 SQL（Hyperdrive，一次往返、繞過 PostgREST）；失敗或形狀不對就走原本的 REST 三查
-    // （見 lib/identity-sql.ts）。兩條路回同一個形狀，下游的授權推導完全相同
-    const loaded =
-      (auth.pool ? await loadIdentityViaSql(auth.pool, session.user.id, orgId) : null) ??
-      (await loadIdentity(supabase, session.user.id, orgId));
-    if (!loaded) return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
-    setCachedIdentity(session.user.id, loaded);
-    identity = loaded;
-  }
+  // **不快取**（擁有者 12-18：撤銷不得有任何緩衝）—— 撤銷角色、拔權限、停用、改分校指派，
+  // 下一個請求就生效，auth.spec.ts 守。#1597 曾在 isolate 內快取 30 秒，已拿掉：isolate 之間
+  // 各一份，寫入端沒辦法跨 isolate 作廢。省往返靠的是下面這支 SQL 一次查完，不是快取。
+  //
+  // 先走 SQL（Hyperdrive，一次往返、繞過 PostgREST）；失敗或形狀不對就走原本的 REST 四查
+  // （見 lib/identity-sql.ts）。兩條路回同一個形狀，下游的授權推導完全相同
+  const identity =
+    (auth.pool ? await loadIdentityViaSql(auth.pool, session.user.id, orgId) : null) ??
+    (await loadIdentity(supabase, session.user.id, orgId));
+  if (!identity) return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
   const { roleRows, staffRows, parentRows, studentRows } = identity;
 
   // 學生帳號（students.user_id）也是一種身分：學生停用或帳號停用 → status 'inactive' → 登不進來
@@ -85,14 +81,14 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   if (sessionCreatedAt) c.set('sessionCreatedAt', new Date(sessionCreatedAt).toISOString());
   c.set('orgId', orgId);
   // 角色跟著身分資料的狀態走（#1846）：staff 停用就沒有老師／管理員身分，parents 停用就沒有家長身分。
-  // 每個請求從快取裡的原始列（含 status）重算，停用最遲在下一次快取刷新（30 秒）生效
+  // 每個請求從剛查回的原始列（含 status）重算，停用下一個請求就生效
   const activeRoleRows = usableRoleRows(
     roleRows as Array<{ role: string; permissions?: unknown }>,
     staffRows as Array<{ status: string }>,
     parentRows as Array<{ status: string }>,
     studentRows,
   );
-  // 細部權限跟角色一樣**每個請求查表**（經 30 秒快取），不從 session 讀。
+  // 細部權限跟角色一樣**每個請求查表**，不從 session 讀。
   // 一個人可以有多個角色，權限是它們的聯集。
   const permissionsOf = (rows: typeof activeRoleRows) =>
     rows.flatMap((row) =>
@@ -123,7 +119,7 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
     const links = (row as { staff_campuses?: { campus_id: string }[] | null }).staff_campuses;
     return Array.isArray(links) ? links.map((link) => link.campus_id) : [];
   });
-  // /api/me 顯示名稱與生日用（#1595 P2a）。跟授權欄位同一份快取，所以最遲 30 秒才反映修改。
+  // /api/me 顯示名稱與生日用（#1595 P2a）。跟授權欄位同一次查詢帶出來。
   // `assignedCampusIds` 是下面 campusScope 用的**同一份**，給前端挑預設分校（#1607），不是授權
   c.set('selfRows', {
     staff: (staffRows[0] as { display_name?: string | null; birthday?: string | null }) ?? null,

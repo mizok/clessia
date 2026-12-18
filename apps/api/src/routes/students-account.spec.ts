@@ -13,11 +13,6 @@ const authApi = {
   removeUser: vi.fn(),
 };
 vi.mock('../lib/get-auth', () => ({ getAuth: () => ({ api: authApi }) }));
-const invalidateIdentity = vi.fn();
-vi.mock('../lib/identity-cache', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../lib/identity-cache')>()),
-  invalidateIdentity: (userId: string) => invalidateIdentity(userId),
-}));
 // 老師的任課範圍（#1098）不是這裡要守的；這裡只守「非管理員拿不到帳號」
 vi.mock('./students/read-scope', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./students/read-scope')>()),
@@ -93,7 +88,6 @@ function setup(
 beforeEach(() => {
   authApi.createUser.mockReset().mockResolvedValue({ user: { id: 'new-user' } });
   authApi.removeUser.mockReset().mockResolvedValue({});
-  invalidateIdentity.mockReset();
 });
 
 describe('POST /api/students/:id/account —— 建立學生帳號', () => {
@@ -225,20 +219,10 @@ describe('PATCH /api/students/:id/account —— 停用／啟用', () => {
     expect(student()['account_active']).toBe(true);
   });
 
-  it('停用／啟用都清掉這個學生帳號的身分快取（不然快取到期前還登得進來）', async () => {
-    const { send } = setup({ student: { user_id: 'u-st' } });
-    await send('PATCH', `/${SID}/account`, { active: false });
-    expect(invalidateIdentity).toHaveBeenCalledWith('u-st');
-    invalidateIdentity.mockClear();
-    await send('PATCH', `/${SID}/account`, { active: true });
-    expect(invalidateIdentity).toHaveBeenCalledWith('u-st');
-  });
-
-  it('受限管理員、學生不在範圍內 → 404，帳號狀態不變、不清快取', async () => {
+  it('受限管理員、學生不在範圍內 → 404，帳號狀態不變', async () => {
     const { send, student } = setup({ student: { user_id: 'u-st' }, campusScope: ['campus-x'] });
     expect((await send('PATCH', `/${SID}/account`, { active: false })).status).toBe(404);
     expect(student()['account_active']).toBe(true);
-    expect(invalidateIdentity).not.toHaveBeenCalled();
   });
 
   it('沒有帳號的學生 → 404 NO_ACCOUNT，什麼都沒改', async () => {
@@ -292,19 +276,5 @@ describe('GET /api/students/:id —— 帳號區塊', () => {
     const { send } = setup();
     const body = (await (await send('GET', `/${SID}`)).json()) as { data: { account: unknown } };
     expect(body.data.account).toBeNull();
-  });
-});
-
-describe('PUT /api/students/:id —— 學生停用＝帳號登不進來', () => {
-  it('改 isActive 且有帳號：清掉那個帳號的身分快取', async () => {
-    const { send } = setup({ student: { user_id: 'u-st' } });
-    expect((await send('PUT', `/${SID}`, { isActive: false })).status).toBe(200);
-    expect(invalidateIdentity).toHaveBeenCalledWith('u-st');
-  });
-
-  it('沒改 isActive：不清快取', async () => {
-    const { send } = setup({ student: { user_id: 'u-st' } });
-    expect((await send('PUT', `/${SID}`, { notes: '備註' })).status).toBe(200);
-    expect(invalidateIdentity).not.toHaveBeenCalled();
   });
 });

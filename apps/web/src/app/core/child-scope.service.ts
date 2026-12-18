@@ -100,7 +100,7 @@ export class ChildScopeService {
         const saved = readSaved(this.auth.user()?.id);
         const settle = (pick: string | null) => {
           this._children.set(kids);
-          // 空清單不記成已載入：剛設為家長、孩子還沒掛（或 API 30 秒身分快取還是舊的）時讀到空的，
+          // 空清單不記成已載入：剛設為家長、孩子還沒掛時讀到空的，
           // 下一次進頁要再讀 —— 不然要整頁重載才看得到孩子（12-05 擁有者實機）
           if (kids.length === 0) this.loaded = false;
           if (this._activeChildId() === null && kids.length > 0) {
