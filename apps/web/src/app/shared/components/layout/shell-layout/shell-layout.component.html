@@ -211,7 +211,7 @@
      （點任一格＝換頁，換頁時收起）。點遮罩、Esc、再按 ☰ 都關；寬度變了（跨斷點、旋轉）也關。
      內容：最近去過（管理員）＋ nav.drawerGroups（＝「更多」那幾群，扣掉底部列已有的）＋一行身分與登出 -->
 <div
-  class="overlay-motion overlay-motion--from-left m-0 top-0 right-auto bottom-[calc(56px+env(safe-area-inset-bottom,0px))] left-0 h-auto max-h-none w-[84%] max-w-[300px] flex-col rounded-r-[18px] border-0 bg-white p-0 pt-[env(safe-area-inset-top,0px)] text-zinc-900 shadow-[16px_0_40px_rgb(0_0_0/25%)] open:flex backdrop:hidden wide:hidden"
+  class="overlay-motion overlay-motion--from-left m-0 top-0 right-auto bottom-[calc(56px+env(safe-area-inset-bottom,0px))] left-0 h-auto max-h-none w-[84%] max-w-[300px] flex-col rounded-r-lg border-0 bg-white p-0 pt-[env(safe-area-inset-top,0px)] text-zinc-900 shadow-[16px_0_40px_rgb(0_0_0/25%)] open:flex backdrop:hidden wide:hidden"
   id="shell-drawer"
   popover="manual"
   aria-label="選單"
@@ -228,8 +228,8 @@
       >{{ avatarInitial() }}</span
     >
     <span class="min-w-0 flex-1">
-      <span class="block truncate text-md leading-tight font-bold">{{ displayName() }}</span>
-      <span class="block truncate text-[11px] text-zinc-500" data-part="drawer-where"
+      <span class="block truncate text-xl leading-tight font-bold">{{ displayName() }}</span>
+      <span class="block truncate text-md text-zinc-500" data-part="drawer-where"
         >{{ currentRoleLabel() }}{{ whereText() ? ' · ' + whereText() : '' }}</span
       >
     </span>
@@ -249,7 +249,7 @@
       <section aria-labelledby="drawer-recent-title">
         <h3
           id="drawer-recent-title"
-          class="m-0 mt-3.5 mb-1 ml-1 flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.1em] text-zinc-500 before:h-[11px] before:w-[3px] before:rounded-[2px] before:bg-zinc-500 before:content-['']"
+          class="m-0 mt-3.5 mb-1 ml-1 flex items-center gap-1.5 text-sm font-semibold tracking-[0.1em] text-zinc-500 before:h-[13px] before:w-[3px] before:rounded-[2px] before:bg-zinc-500 before:content-['']"
         >
           最近去過
         </h3>
@@ -263,8 +263,8 @@
               ariaCurrentWhenActive="page"
               (click)="hide('shell-drawer')"
               ><span
-                class="inline-flex items-center gap-[5px] rounded-full bg-zinc-100 px-[9px] py-1 text-[11.5px] text-zinc-700"
-                ><i class="pi pi-clock text-[12px] text-zinc-500" aria-hidden="true"></i
+                class="inline-flex h-9 items-center gap-1.5 rounded-full bg-zinc-100 px-3 text-base text-zinc-700"
+                ><i class="pi pi-clock text-md text-zinc-500" aria-hidden="true"></i
                 >{{ item.label }}</span
               ></a
             >
@@ -278,13 +278,14 @@
         所有的頁都在下方那一列。
       </p>
     }
-    <!-- 群條（橘短條＋小字）＋兩欄純文字列：無框無底，灰線條圖示＋全名（#3048 退回全名，放不下就換行不縮字）；目前頁淡橘底橘字。
+    <!-- 字級（#3087 擁有者 12-17「字太小了」）：項目 16／圖示 18、群條 12、標頭 18／13、最近去過 14、底部 14，一律 token class。
+         群條（橘短條＋小字）＋兩欄純文字列：無框無底，灰線條圖示＋全名（#3048 退回全名，放不下就換行不縮字）；目前頁淡橘底橘字。
          列高 44（觸控門檻，計畫席 12-12 (a)），列間距 0，靠字級與留白維持輕量 -->
     @for (group of nav.drawerGroups(); track group.label ?? '') {
       <section [attr.aria-label]="group.label ?? null">
         @if (group.label) {
           <h3
-            class="m-0 mt-3.5 mb-0.5 ml-1 flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.1em] text-zinc-500 before:h-[11px] before:w-[3px] before:rounded-[2px] before:bg-accent-400 before:content-['']"
+            class="m-0 mt-3.5 mb-0.5 ml-1 flex items-center gap-1.5 text-sm font-semibold tracking-[0.1em] text-zinc-500 before:h-[13px] before:w-[3px] before:rounded-[2px] before:bg-accent-400 before:content-['']"
           >
             {{ group.label }}
           </h3>
@@ -292,7 +293,7 @@
         <div class="grid grid-cols-2 gap-x-2.5" data-part="drawer-grid">
           @for (item of group.items; track item.route) {
             <a
-              class="group/di flex min-h-11 min-w-0 items-center gap-[7px] rounded-lg px-1 text-[12.5px] text-zinc-700 no-underline aria-[current=page]:bg-accent-50 aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
+              class="group/di flex min-h-11 min-w-0 items-center gap-2 rounded-sm px-1 text-lg text-zinc-700 no-underline aria-[current=page]:bg-accent-50 aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
               data-part="drawer-item"
               [routerLink]="item.route"
               routerLinkActive
@@ -301,7 +302,7 @@
               ><i
                 class="pi {{
                   item.icon
-                }} shrink-0 text-[14px] text-zinc-400 group-aria-[current=page]/di:text-accent-700"
+                }} shrink-0 text-xl text-zinc-400 group-aria-[current=page]/di:text-accent-700"
                 aria-hidden="true"
               ></i
               ><span class="min-w-0 leading-tight">{{ item.label }}</span></a
@@ -313,11 +314,11 @@
   </div>
   @if (auth.activeRole(); as role) {
     <div
-      class="flex shrink-0 items-center gap-2 border-0 border-t border-solid border-zinc-200 py-1 pr-2 pl-3.5 text-xs text-zinc-500"
+      class="flex shrink-0 items-center gap-2 border-0 border-t border-solid border-zinc-200 py-1 pr-2 pl-3.5 text-base text-zinc-500"
     >
       <span class="min-w-0 flex-1 truncate">{{ displayName() }} · {{ roleLabels[role] }}</span>
       <button
-        class="min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-2 text-xs font-semibold text-accent-700 hover:bg-accent-50"
+        class="min-h-11 cursor-pointer rounded-sm border-0 bg-transparent px-2 text-base font-semibold text-accent-700 hover:bg-accent-50"
         type="button"
         (click)="signOut()"
       >
