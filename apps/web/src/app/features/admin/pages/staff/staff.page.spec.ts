@@ -1048,6 +1048,21 @@ describe('StaffPage', () => {
         ).toEqual(['啟用中＋已停用', '啟用中', '已停用', '已封存', '全部（含已封存）']);
       });
 
+      // #3117 二讀 F8：科目清單要真的進到教學科目欄（拿掉 subjectOptions 時這條要紅）
+      it('科目讀回來之後，更多篩選的教學科目欄列出那些科目（前面是「全部」）', () => {
+        respond([person('t', {})]);
+        (component as any).subjects.set([
+          { id: 'sub-1', name: '數學' },
+          { id: 'sub-2', name: '英文' },
+        ]);
+        fixture.detectChanges();
+        q('filter-bar-more')!.click();
+        fixture.detectChanges();
+        expect(
+          [...q('filter-more-subject')!.querySelectorAll('button')].map((b) => norm(b.textContent)),
+        ).toEqual(['全部', '數學', '英文']);
+      });
+
       it('sheet 套用角色與狀態會帶進查詢；條件 chip 只畫非預設的欄；清除篩選回預設並一起清搜尋', () => {
         respond([person('t', {})]);
         expect(q('filter-bar-conditions')).toBeNull();
