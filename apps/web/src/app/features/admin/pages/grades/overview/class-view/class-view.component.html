@@ -23,16 +23,16 @@
   </ng-container>
 </app-page-open>
 
-<div class="bg-zinc-100">
-  <!-- 手機：搜尋框滿寬一列，籌碼與「篩選」落到下一行右靠；桌機一列（A6 .tsearch／學生頁同款） -->
-  <div
-    class="page-wrap clessia-filter-bar flex flex-wrap items-center gap-3 py-3 wide:min-h-16 wide:gap-4"
-    role="search"
-    aria-label="篩選班級"
+<!-- 工具列（#3082，共用 app-filter-bar，R5「擁有者 12-17」）：搜尋｜年級（多選）、科目｜待登錄。
+     分校只在頂欄選（#1607），所以沒有那一欄 -->
+<div class="wide:bg-zinc-100">
+  <app-filter-bar
+    class="page-wrap wide:py-3"
+    ariaLabel="篩選班級"
+    [fields]="filterFields()"
+    (changed)="onFilterChange($event)"
   >
-    <div
-      class="clessia-filter-search min-w-full wide:w-[25rem] wide:max-w-[25rem] wide:min-w-0 wide:flex-none"
-    >
+    <div filterBarSearch class="clessia-filter-search min-w-0">
       <p-iconfield iconPosition="left">
         <p-inputicon styleClass="pi pi-search" />
         <input
@@ -46,12 +46,13 @@
         />
       </p-iconfield>
     </div>
-
-    <div class="ml-auto flex flex-wrap items-center gap-2">
+    <!-- 待登錄是可按下的切換鈕、不是篩選欄：手機排在條件 chip 列後面靠右。不帶 tbar-control，
+         所以不吃 <640 的文字鈕樣式——按下（黑底）要看得出來 -->
+    <div filterBarAction class="flex items-center">
       @if (loadingTodoMap() || todoClassCount() > 0) {
         <button
           type="button"
-          class="tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-4 leading-normal text-md font-semibold whitespace-nowrap aria-pressed:border-zinc-900 aria-pressed:bg-zinc-900 aria-pressed:text-white not-aria-pressed:border-zinc-300 not-aria-pressed:bg-white not-aria-pressed:text-zinc-900"
+          class="inline-flex h-11 wide:h-10 cursor-pointer items-center gap-1.5 rounded-md border px-4 leading-normal text-md font-semibold whitespace-nowrap aria-pressed:border-zinc-900 aria-pressed:bg-zinc-900 aria-pressed:text-white not-aria-pressed:border-zinc-300 not-aria-pressed:bg-white not-aria-pressed:text-zinc-900"
           data-part="todo-chip"
           [attr.aria-pressed]="todoOnly()"
           (click)="toggleTodoOnly()"
@@ -64,90 +65,9 @@
           }
         </button>
       }
-      <button
-        type="button"
-        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
-        data-part="filter-btn"
-        aria-haspopup="dialog"
-        [attr.aria-expanded]="filtersOpen()"
-        (click)="filterPanel.toggle($event)"
-      >
-        <i class="pi pi-sliders-h text-sm" aria-hidden="true"></i>
-        篩選：{{ filterSummary() }}
-      </button>
     </div>
-    <!-- 已套用的條件（#2206：只在手機），點 × 拿掉 -->
-    <app-active-filters
-      class="w-full wide:hidden"
-      [filters]="activeFilters()"
-      (removed)="removeFilter($event)"
-    />
-  </div>
+  </app-filter-bar>
 </div>
-
-<!-- A6 .pop：桌機貼在「篩選」鈕下（exams 頁同款），手機是貼底抽屜（#2206）。分校只在頂欄選（#1607），所以沒有那一欄 -->
-<app-filter-panel
-  #filterPanel
-  [hasFilters]="hasFilters()"
-  (cleared)="clearPanelFilters()"
-  (openChange)="filtersOpen.set($event)"
->
-  <ng-template>
-    <div class="flex w-[260px] max-w-full flex-col gap-3" data-part="filter-pop">
-      <div class="flex min-w-0 flex-col gap-1">
-        <span class="text-md font-semibold text-zinc-700" id="cv-f-grade">年級</span>
-        <p-multiselect
-          [options]="gradeOptions"
-          [ngModel]="selectedGrades()"
-          (ngModelChange)="onGradeFilterChange($event)"
-          optionLabel="label"
-          optionValue="value"
-          placeholder="全部年級"
-          [showClear]="true"
-          [maxSelectedLabels]="2"
-          ariaLabelledBy="cv-f-grade"
-          styleClass="w-full"
-          [appendTo]="'body'"
-        />
-      </div>
-      <div class="flex min-w-0 flex-col gap-1">
-        <span class="text-md font-semibold text-zinc-700" id="cv-f-subject">科目</span>
-        <p-select
-          [options]="subjectOptions()"
-          [ngModel]="subjectIdFilter()"
-          (ngModelChange)="onSubjectFilterChange($event)"
-          optionLabel="label"
-          optionValue="value"
-          placeholder="全部科目"
-          [showClear]="true"
-          ariaLabelledBy="cv-f-subject"
-          styleClass="w-full"
-          [appendTo]="'body'"
-        />
-      </div>
-      <!-- 桌機浮層才有這一列；手機抽屜的標題列／底部已自帶「清除」「完成」（#2206）。
-         清除只清條件、不清搜尋與待登錄（兩者都在面板外，計畫席 11-03 裁定） -->
-      <div class="flex items-center justify-between max-wide:hidden">
-        @if (hasFilters()) {
-          <button
-            type="button"
-            class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-4"
-            (click)="clearPanelFilters()"
-          >
-            清除篩選
-          </button>
-        }
-        <button
-          type="button"
-          class="ml-auto inline-flex h-11 cursor-pointer items-center rounded-md border border-zinc-900 bg-zinc-900 px-4 text-md font-semibold text-white hover:bg-zinc-800"
-          (click)="filterPanel.hide()"
-        >
-          完成
-        </button>
-      </div>
-    </div>
-  </ng-template>
-</app-filter-panel>
 
 <div class="page-wrap pt-6 pb-28 wide:pt-8 wide:pb-32">
   @if (!campusId()) {
