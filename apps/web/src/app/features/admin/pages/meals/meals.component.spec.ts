@@ -19,7 +19,10 @@ import { ReferenceDataService } from '@core/reference-data.service';
 /** 頂欄分校（K4）：分校定下來才載名單、換分校重載 */
 const campusId = signal<string | null>('campus-1');
 const campusUse = vi.fn();
-/** 分校清單（#3102：網址帶學生進來時頂欄換成該生分校） */
+/**
+ * 分校清單：點名模式決定每日名單的排法（#3100；預設 campus-1 是隨堂點名）；
+ * 網址帶學生進來時頂欄換成該生分校（#3102）
+ */
 const campusList = signal<
   { id: string; name?: string; attendanceMode: 'per_session' | 'daily_checkin' }[]
 >([]);
@@ -914,6 +917,81 @@ describe('MealsComponent', () => {
         數學: '數學2位有課·訂1',
         英文: '英文1位有課·訂0',
         國文: '國文2位有課·訂2',
+      });
+    });
+
+    // #3100（擁有者 12-18）：日到班的分校看的是「今天到班的人」，不按班分章
+    describe('日到班分校：一張按姓名的名單', () => {
+      const sections = () =>
+        Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('section')).filter(
+          (sec) => sec.querySelector('[data-testid="meal-row"]'),
+        );
+      const names = () =>
+        Array.from(
+          (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="meal-row"] a'),
+        ).map((a) => a.textContent!.trim());
+      const roster = [
+        person('陳宥安', { classNames: ['英文', '數學'], recordId: 'r1', ordered: true }),
+        person('王柏翰', { classNames: ['數學'], recordId: 'r2', ordered: false }),
+        person('林子晴', { classNames: ['英文'], recordId: 'r3', ordered: true }),
+        person('張允澤', { classNames: [], recordId: 'r4', ordered: true }),
+      ];
+      afterEach(() => campusList.set([]));
+
+      it('不出班章：有課的人一張名單、依姓名排；頂上一句「N 位有課 · 訂 M」；沒課但有訂照舊一章在最後', async () => {
+        campusList.set([{ id: 'campus-1', attendanceMode: 'daily_checkin' }]);
+        await load(roster);
+        const chapters = (fixture.nativeElement as HTMLElement).querySelectorAll(
+          'section[data-chapter]',
+        );
+        expect(Array.from(chapters).map((c) => c.getAttribute('aria-label'))).toEqual([
+          '沒課但有訂',
+        ]);
+        expect(sections()).toHaveLength(2);
+        expect(sections()[0]!.querySelector('h2')).toBeNull();
+        // 送進來是 陳、王、林；照姓名（zh-Hant 筆畫）排成 王、林、陳
+        expect(names().slice(0, 3)).toEqual(['王柏翰', '林子晴', '陳宥安']);
+        expect(names().at(-1)).toBe('張允澤');
+        expect(
+          sections()[0]!.querySelector('[data-testid="roster-head"]')!.textContent!.trim(),
+        ).toBe('3 位有課 · 訂 2');
+      });
+
+      it('班名當副行：每人都寫（多班用「、」接），不只寫跟章名不同的', async () => {
+        campusList.set([{ id: 'campus-1', attendanceMode: 'daily_checkin' }]);
+        await load(roster);
+        const rowText = (name: string) =>
+          Array.from(
+            (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="meal-row"]'),
+          )
+            .find((r) => r.querySelector('a')!.textContent!.trim() === name)!
+            .textContent!.replace(/\s+/g, '');
+        expect(rowText('陳宥安')).toContain('英文、數學');
+        expect(rowText('王柏翰')).toContain('數學');
+        expect(rowText('林子晴')).toContain('英文');
+      });
+
+      it('換到隨堂點名的分校：排法跟著換回按班分章', async () => {
+        campusList.set([
+          { id: 'campus-1', attendanceMode: 'daily_checkin' },
+          { id: 'campus-2', attendanceMode: 'per_session' },
+        ]);
+        await load(roster);
+        expect(
+          (fixture.nativeElement as HTMLElement).querySelector('[data-testid="roster-head"]'),
+        ).not.toBeNull();
+        campusId.set('campus-2');
+        TestBed.tick();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        const labels = Array.from(
+          (fixture.nativeElement as HTMLElement).querySelectorAll('section[data-chapter]'),
+        ).map((c) => c.getAttribute('aria-label'));
+        expect(labels).toEqual(['英文', '數學', '沒課但有訂']);
+        expect(
+          (fixture.nativeElement as HTMLElement).querySelector('[data-testid="roster-head"]'),
+        ).toBeNull();
+        campusId.set('campus-1');
       });
     });
 
