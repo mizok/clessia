@@ -491,16 +491,23 @@ describe('ScoreEntryComponent', () => {
     ];
 
     /** 老師：考試詳情＋「我任課的學生」（班從這裡來）一起到，名單才畫 */
-    async function teacherReady(createdBy: string | null = null) {
+    async function teacherReady(
+      createdBy: string | null = null,
+      opts: {
+        classes?: { classId: string; className: string }[];
+        mine?: { id: string; name: string }[];
+      } = {},
+    ) {
       await setup('academy', 'a1', { teacher: true, userId: 'u-teacher' });
-      http
-        .expectOne(`${environment.apiUrl}/api/academy-exams/a1`)
-        .flush({ data: { ...mockAcademyDetail, createdBy } });
+      http.expectOne(`${environment.apiUrl}/api/academy-exams/a1`).flush({
+        data: { ...mockAcademyDetail, createdBy, classes: opts.classes ?? mockAcademyDetail.classes },
+      });
+      const mine = opts.mine ?? [{ id: 'cls-1', name: '數學A班' }];
       http
         .expectOne((r) => r.url === `${environment.apiUrl}/api/students`)
         .flush({
-          data: [{ id: 'stu-1', name: '王小明', classes: [{ id: 'cls-1', name: '數學A班' }] }],
-          meta: { total: 1, page: 1, pageSize: 100 },
+          data: mine.map((c, i) => ({ id: `stu-m${i}`, name: `學生${i}`, classes: [c] })),
+          meta: { total: mine.length, page: 1, pageSize: 100 },
         });
       fixture.detectChanges();
       http
@@ -541,6 +548,36 @@ describe('ScoreEntryComponent', () => {
     it('自己建的考試有「標記完成」', async () => {
       await teacherReady('u-teacher');
       expect(q('complete')).not.toBeNull();
+    });
+
+    // 審核席 E2：跨三班、我教其中兩班——班級篩選只出那兩班加「全部班級」，別班不當選項
+    it('班級篩選只列自己任課的班', async () => {
+      await teacherReady(null, {
+        classes: [
+          { classId: 'cls-1', className: '數學A班' },
+          { classId: 'cls-2', className: '數學B班' },
+          { classId: 'cls-3', className: '數學C班' },
+        ],
+        mine: [
+          { id: 'cls-1', name: '數學A班' },
+          { id: 'cls-3', name: '數學C班' },
+        ],
+      });
+      const editor = component['academyEditor']()!;
+      expect(editor['classOptions']().map((o) => o.label)).toEqual([
+        '全部班級',
+        '數學A班',
+        '數學C班',
+      ]);
+    });
+
+    // 審核席 E7：老師沒有班級頁可連——單班考試不查班級（/api/classes 只給管理員），班名不是連結
+    it('單班考試：不查班級、副行的班名不是連結', async () => {
+      await teacherReady(null, { classes: [{ classId: 'cls-1', className: '數學A班' }] });
+      http.expectNone(`${environment.apiUrl}/api/classes/cls-1`);
+      const sub = el().querySelector('app-page-open')!;
+      expect(sub.textContent).toContain('數學A班');
+      expect(sub.querySelector('a[href*="/classes/"]')).toBeNull();
     });
   });
 });

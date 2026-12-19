@@ -7,7 +7,7 @@ import { AcademyExamsService, type AcademyExamListItem } from '@core/academy-exa
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
 import { StudentsService } from '@core/students.service';
 
-import { GradesPage } from './grades.page';
+import { GradesPage, toTeacherExamRow } from './grades.page';
 
 function exam(over: Partial<AcademyExamListItem> & { id: string }): AcademyExamListItem {
   return {
@@ -151,8 +151,27 @@ describe('老師端成績登錄（#3122）', () => {
     fixture.detectChanges();
     expect(rows()).toHaveLength(2);
 
+    // 審核席 G7：先翻到第 2 頁再換篩選，才驗得到「回第一頁」
+    fixture.componentInstance['onPage'](2);
+    expect(list).toHaveBeenLastCalledWith({ classId: undefined, page: 2, pageSize: 20 });
     fixture.componentInstance['onFilterChange']({ key: 'class', value: 'c-3a' });
     expect(list).toHaveBeenLastCalledWith({ classId: 'c-3a', page: 1, pageSize: 20 });
+  });
+
+  // 審核席 G2：考試的班一個都不是我現任的（前任的班），班名寫全部、不留白，也不說「另 N 個班」
+  it('對不上任課班時班名寫全部、others 是 0', () => {
+    const row = toTeacherExamRow(
+      exam({
+        id: 'old',
+        classes: [
+          { id: 'c-x', name: '國一數學 B 班', courseId: 'k' },
+          { id: 'c-y', name: '國一數學 C 班', courseId: 'k' },
+        ],
+      }),
+      new Set(['c-2a']),
+    );
+    expect(row.classes).toBe('國一數學 B 班、國一數學 C 班');
+    expect(row.others).toBe(0);
   });
 
   it('讀不到考試：說沒讀到、給重試，不說「都登完了」', async () => {
