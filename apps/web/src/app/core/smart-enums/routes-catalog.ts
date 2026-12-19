@@ -607,6 +607,17 @@ export class RoutesCatalog {
     NavigationGroup.TEACHER_ACADEMICS,
   );
 
+  /** 老師端聯絡簿（#3122 第二張）：這段期間我上過的課，哪幾堂還沒寫。issue 叫「課堂日誌」，擁有者 12-19 裁選單叫「聯絡簿」 */
+  public static readonly TEACHER_CLASS_LOGS = this.register(
+    'class-logs',
+    '/teacher/class-logs',
+    '聯絡簿',
+    UserType.TEACHER,
+    'pi-book',
+    true,
+    NavigationGroup.TEACHER_ACADEMICS,
+  );
+
   // Parent
   public static readonly PARENT_ROOT = this.register(
     RoutePaths.PARENT_ROOT.relativePath,
