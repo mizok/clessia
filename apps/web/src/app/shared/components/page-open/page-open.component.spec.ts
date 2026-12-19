@@ -41,7 +41,7 @@ describe('PageOpenComponent 標題字級', () => {
     f.detectChanges();
     expect(h1(f).classList.contains('wide:text-[72px]')).toBe(true);
     expect(h1(f).classList.contains('text-[44px]')).toBe(true);
-    expect(h1(f).classList.contains('leading-[1.2]')).toBe(true);
+    expect(h1(f).classList.contains('leading-tight')).toBe(true);
     expect(h1(f).classList.contains('wide:leading-none')).toBe(true);
     expect(h1(f).classList.contains('wide:text-[48px]')).toBe(false);
   });

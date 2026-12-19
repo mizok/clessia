@@ -19,7 +19,7 @@
     (click)="guideDialogOpen.set(true)"
   >
     <i class="pi pi-question-circle" aria-hidden="true"></i
-    ><span class="underline underline-offset-[3px]">三種繳費制怎麼開帳</span>
+    ><span class="underline underline-offset-3">三種繳費制怎麼開帳</span>
   </button>
 </app-page-open>
 
@@ -144,7 +144,7 @@
                 </p>
               }
               <a
-                class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+                class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-3 hover:text-zinc-900"
                 routerLink="/admin/getting-started"
                 data-testid="empty-prev"
                 >看建置順序</a
@@ -207,7 +207,7 @@
                     <span class="col-span-3 text-sm text-zinc-700 wide:col-auto wide:text-md">
                       @if (item.inUseCount > 0) {
                         <a
-                          class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline decoration-zinc-300 underline-offset-[3px] hover:decoration-zinc-900 wide:inline wide:min-h-0"
+                          class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline decoration-zinc-300 underline-offset-3 hover:decoration-zinc-900 wide:inline wide:min-h-0"
                           routerLink="/admin/enrollments"
                           [queryParams]="{ feeTemplateId: item.id }"
                           >{{ inUseLabel(item.inUseCount) }}</a

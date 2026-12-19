@@ -19,7 +19,7 @@
 
     <div class="grid grid-cols-[148px_minmax(0,1fr)] border-b border-zinc-900">
       <div
-        class="sticky left-0 z-[2] flex flex-col justify-center bg-white py-2 pr-3 text-xs font-semibold text-zinc-600"
+        class="sticky left-0 z-2 flex flex-col justify-center bg-white py-2 pr-3 text-xs font-semibold text-zinc-600"
       >
         老師
       </div>
@@ -37,7 +37,7 @@
 
     @for (row of layout().rows; track row.teacherId) {
       <div class="grid grid-cols-[148px_minmax(0,1fr)] border-b border-surface-border">
-        <div class="sticky left-0 z-[2] flex flex-col justify-center bg-white py-2 pr-3">
+        <div class="sticky left-0 z-2 flex flex-col justify-center bg-white py-2 pr-3">
           @if (row.teacherId) {
             <span class="text-base font-semibold text-zinc-900">{{ row.teacherName }}</span>
           } @else {

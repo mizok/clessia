@@ -510,7 +510,7 @@
                     @if (canOperate()) {
                       <button
                         type="button"
-                        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9 wide:px-4 wide:text-md"
+                        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9 wide:px-4 wide:text-md"
                         data-testid="leave-action"
                         (click)="openPhoneLeave(row.student.studentId)"
                       >
@@ -518,7 +518,7 @@
                       </button>
                       <button
                         type="button"
-                        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:h-9 wide:px-4 wide:text-md"
+                        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:h-9 wide:px-4 wide:text-md"
                         data-testid="board-action"
                         [attr.aria-disabled]="boardBusy() !== null"
                         (click)="checkIn(row.student)"
@@ -837,7 +837,7 @@
                                 </button>
                                 <button
                                   type="button"
-                                  class="inline-flex h-11 cursor-pointer items-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-700 underline underline-offset-[3px]"
+                                  class="inline-flex h-11 cursor-pointer items-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-700 underline underline-offset-3"
                                   data-testid="cancel-arrival-no"
                                   (click)="confirmingArrival.set(null)"
                                 >
@@ -851,7 +851,7 @@
                               @if (canOperate()) {
                                 <button
                                   type="button"
-                                  class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-600 underline underline-offset-[3px] hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"
+                                  class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-600 underline underline-offset-3 hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"
                                   data-testid="cancel-arrival"
                                   [attr.aria-label]="
                                     '取消 ' + person.student.studentName + ' 的到班'

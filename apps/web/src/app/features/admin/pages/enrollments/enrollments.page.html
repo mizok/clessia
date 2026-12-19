@@ -140,7 +140,7 @@
           <app-filter-bar-chips [filters]="filterChips()" (removed)="onChipRemoved($event)" />
           <button
             type="button"
-            class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-[3px] wide:min-h-6"
+            class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-3 wide:min-h-6"
             data-testid="clear-filters"
             (click)="clearFilters()"
           >
@@ -194,7 +194,7 @@
             class="col-start-2 row-start-1 flex flex-col items-start gap-0.5 wide:col-start-auto wide:row-start-auto"
           >
             <span
-              class="inline-flex h-[22px] items-center rounded-full px-2 text-sm font-semibold whitespace-nowrap ring-inset"
+              class="inline-flex h-5.5 items-center rounded-full px-2 text-sm font-semibold whitespace-nowrap ring-inset"
               data-testid="event-pill"
               [class]="PILL_CLASS[row.event.kind]"
               >{{ EVENT_LABELS[row.event.kind] }}</span

@@ -630,7 +630,19 @@ test('A20 跳過外部 class 與沒有 class 的元素', () => {
  * 「@source 以外寫 Tailwind class 沒有樣式」「@source 單檔不連累同目錄」。
  * 全站 `.scss` 歸零（#991 S-c）之後不再有「還沒遷的目錄」可用，所以改挑一個沒被 @source 蓋到的固定目錄；
  * 需要「同目錄有 .scss」的測試自己在裡面暫時放一支（見 A27 單檔那條）。
+ * `@source './app'` 一行（#3116）之後整個 app 都被蓋到：先用 narrowSource 把 tailwind.css 暫時收窄，跑完還原。
  */
+function narrowSource(src) {
+  const twFile = join(src, 'tailwind.css');
+  const original = readFileSync(twFile, 'utf8');
+  const narrowed = original.replace(
+    /^@source '\.\/app';$/m,
+    "@source './app/app.component.html';\n@source './app/features';\n@source './app/shared';",
+  );
+  writeFileSync(twFile, narrowed);
+  return { narrowed, restore: () => writeFileSync(twFile, original) };
+}
+
 function uncoveredDir(src) {
   const covered = sourcePaths(readFileSync(join(src, 'tailwind.css'), 'utf8')).map((p) =>
     p.replace(/^\.\//, '').replace(/\/$/, ''),
@@ -646,6 +658,7 @@ test('A20 的 Tailwind 放寬只放行 @source 目錄裡真的會產生 CSS 的 
   const here = dirname(fileURLToPath(import.meta.url));
   const app = join(here, '../../apps/web/src/app');
   const covered = join(app, 'features/admin/pages/changes/__a20-trap__.html'); // 在 @source 裡
+  const { restore } = narrowSource(join(here, '../../apps/web/src'));
   const uncoveredRel = uncoveredDir(join(here, '../../apps/web/src'));
   const uncovered = join(here, '../../apps/web/src', uncoveredRel, '__a20-trap__.html'); // 不在
   const tw = 'flex items-center min-h-11';
@@ -674,6 +687,7 @@ test('A20 的 Tailwind 放寬只放行 @source 目錄裡真的會產生 CSS 的 
     // 對照：@source 目錄裡真的會產生 CSS 的 class 放行
     assert.ok(!hits.some((l) => l.includes('changes/__a20-trap__') && l.includes(tw)), run.stderr);
   } finally {
+    restore();
     rmSync(covered, { force: true });
     rmSync(uncovered, { force: true });
   }
@@ -2446,6 +2460,7 @@ test('@source 列單一檔案：A27 仍抓得到陷阱、A24 不對同目錄其�
   const src = join(here, '../../apps/web/src');
   const twFile = join(src, 'tailwind.css');
   const original = readFileSync(twFile, 'utf8');
+  const { narrowed } = narrowSource(src);
   const dir = uncoveredDir(src);
   const trapRel = `${dir}/__a27-trap__.html`;
   const sibling = join(src, dir, '__a24-sibling__.scss'); // 同目錄的另一支 .scss（暫放）
@@ -2453,7 +2468,7 @@ test('@source 列單一檔案：A27 仍抓得到陷阱、A24 不對同目錄其�
   try {
     writeFileSync(sibling, '.a { color: red; }\n');
     writeFileSync(trap, '<button class="flex items-center" (click)="x()">a</button>\n');
-    writeFileSync(twFile, `${original}\n@source './${trapRel}';\n`);
+    writeFileSync(twFile, `${narrowed}\n@source './${trapRel}';\n`);
     const run = spawnSync(process.execPath, [join(here, 'check-harness.mjs')], {
       encoding: 'utf8',
     });
@@ -2559,7 +2574,8 @@ test('A29 純函式：沒被 @source 涵蓋的 .html／inline template 目錄列
  */
 test('A29 紅：新增一個沒被 @source 涵蓋的元件目錄', () => {
   const here = dirname(fileURLToPath(import.meta.url));
-  const rel = 'apps/web/src/app/shared/components/__a29-trap__';
+  const { restore } = narrowSource(join(here, '../../apps/web/src'));
+  const rel = 'apps/web/src/app/core/__a29-trap__';
   const dir = join(here, '../..', rel);
   try {
     mkdirSync(dir, { recursive: true });
@@ -2572,6 +2588,7 @@ test('A29 紅：新增一個沒被 @source 涵蓋的元件目錄', () => {
       run.stderr,
     );
   } finally {
+    restore();
     rmSync(dir, { recursive: true, force: true });
   }
 });

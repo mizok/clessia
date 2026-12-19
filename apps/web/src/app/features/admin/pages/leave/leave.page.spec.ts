@@ -493,7 +493,7 @@ describe('LeavePage', () => {
       fixture.detectChanges();
 
       const name = (fixture.nativeElement as HTMLElement).querySelector('.chapter-head__name');
-      expect(name?.classList).toContain('text-[28px]');
+      expect(name?.classList).toContain('text-3xl');
       // #1715：A6 `.chap` 手機上內距 24px；#1314 11-05 起內距放在章本身（稿的 .chap 自己帶 padding），每章都有下框
       const chapter = name!.closest('[data-testid="chapter"]')!;
       expect(chapter.classList).toContain('pt-6');

@@ -148,7 +148,7 @@
     <div class="flex justify-end gap-2">
       <button
         type="button"
-        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
         popovertarget="reports-export"
         popovertargetaction="hide"
       >
@@ -156,7 +156,7 @@
       </button>
       <button
         type="button"
-        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-accent-vivid bg-accent-vivid px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 disabled:cursor-wait disabled:opacity-60 max-wide:flex-1 wide:h-9"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 disabled:cursor-wait disabled:opacity-60 max-wide:flex-1 wide:h-9"
         data-testid="export-go"
         [disabled]="exporting()"
         (click)="exportCsv(exportPopover)"
@@ -264,7 +264,7 @@
               <a
                 routerLink="/admin/payments"
                 [queryParams]="{ due: 'outstanding' }"
-                class="flex min-h-11 items-center text-md font-semibold text-zinc-900 underline decoration-zinc-300 underline-offset-[3px] wide:block wide:min-h-0"
+                class="flex min-h-11 items-center text-md font-semibold text-zinc-900 underline decoration-zinc-300 underline-offset-3 wide:block wide:min-h-0"
                 >看還沒繳清的帳單</a
               >
             }
@@ -286,7 +286,7 @@
               <a
                 routerLink="/admin/payments"
                 [queryParams]="{ due: 'overdue' }"
-                class="flex min-h-11 items-center text-md font-semibold text-zinc-900 underline decoration-zinc-300 underline-offset-[3px] wide:block wide:min-h-0"
+                class="flex min-h-11 items-center text-md font-semibold text-zinc-900 underline decoration-zinc-300 underline-offset-3 wide:block wide:min-h-0"
                 >看逾期帳單</a
               >
             }
@@ -300,7 +300,7 @@
       <!-- 區塊間距寫在區塊自己身上：外層的 gap-4 隔著 app-reload-veil 傳不進來（veil 內層是一個 block），
            三塊原本彼此貼住（#1881）。數值照 A6 reports：說明框 margin-top space-6、分組統計 space-12 -->
       <p
-        class="m-0 mt-6 flex items-start gap-2 rounded-lg bg-zinc-100 px-4 py-3 text-base leading-[1.6] text-zinc-800"
+        class="m-0 mt-6 flex items-start gap-2 rounded-lg bg-zinc-100 px-4 py-3 text-base leading-relaxed text-zinc-800"
         data-testid="cash-note"
       >
         <i class="pi pi-info-circle mt-1 shrink-0 text-zinc-600" aria-hidden="true"></i>
@@ -361,7 +361,7 @@
                     @if (linkOf(group); as link) {
                       <a
                         [routerLink]="link"
-                        class="inline-flex min-h-11 items-center font-bold text-zinc-900 no-underline underline-offset-[3px] hover:underline wide:inline wide:min-h-0"
+                        class="inline-flex min-h-11 items-center font-bold text-zinc-900 no-underline underline-offset-3 hover:underline wide:inline wide:min-h-0"
                         >{{ labelOf(group) }}</a
                       >
                     } @else {
