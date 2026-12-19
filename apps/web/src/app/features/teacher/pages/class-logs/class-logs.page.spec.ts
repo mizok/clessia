@@ -134,6 +134,16 @@ describe('聯絡簿 util（#3122）', () => {
     expect(rows.map((r) => r.note)).toEqual([null, null]);
   });
 
+  // 審核席 U13：只剩草稿時不能說「都發布了」
+  it('色面：0 堂沒寫、1 篇草稿時只說草稿那句', () => {
+    const rows = logRows(
+      [session({ sessionId: 'a' })],
+      [log({ classId: 'c-2a', logDate: '2026-12-18' })],
+      TODAY,
+    );
+    expect(heroLines(rows, '這兩週')).toEqual(['1 篇寫了還沒發布。']);
+  });
+
   it('色面：只說非零的部分；全清時主詞跟期間走', () => {
     const rows = logRows(
       [session({ sessionId: 'a' }), session({ sessionId: 'b', eventDate: '2026-12-17' })],
@@ -241,8 +251,19 @@ describe('老師端聯絡簿頁（#3122）', () => {
       logDate: '2026-12-18',
     });
 
+    // 審核席 P2：存完是背景重讀——重讀期間列表還在、不出骨架
+    const reload = new Subject<{ data: ClassLog[]; meta: { total: number } }>();
+    list.mockReturnValueOnce(reload);
     closed.next(true);
+    fixture.detectChanges();
     expect(list).toHaveBeenCalledTimes(2);
+    expect(rows()).toHaveLength(1);
+    expect(el().querySelector('app-skeleton')).toBeNull();
+
+    reload.next({ data: [log({ classId: 'c-2a', logDate: '2026-12-18' })], meta: { total: 1 } });
+    reload.complete();
+    fixture.detectChanges();
+    expect(el().querySelector('[data-chapter]')?.getAttribute('data-chapter')).toBe('draft');
   });
 
   it('沒存（取消）不重讀', async () => {
@@ -250,6 +271,54 @@ describe('老師端聯絡簿頁（#3122）', () => {
     rows()[0].querySelector<HTMLButtonElement>('[data-part="log-action"]')!.click();
     closed.next(false);
     expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  // 審核席 P6：選了某班，三章只剩那班、色面數字跟著變
+  it('班級篩選：只剩那班的課，色面跟著算', async () => {
+    await render([
+      session({ sessionId: 'a', eventDate: '2026-12-18' }),
+      session({ sessionId: 'b', eventDate: '2026-12-17' }),
+      session({ sessionId: 'c', eventDate: '2026-12-16', classId: 'c-3a', className: '國三數學 A 班' }),
+    ]);
+    expect(text()).toContain('3 堂還沒寫聯絡簿。');
+
+    fixture.componentInstance['onFilterChange']({ key: 'class', value: 'c-3a' });
+    fixture.detectChanges();
+    expect(rows().map((r) => r.textContent)).toEqual([expect.stringContaining('國三數學 A 班')]);
+    expect(text()).toContain('1 堂還沒寫聯絡簿。');
+    expect(text()).toContain('你上的 1 堂課');
+  });
+
+  // 審核席 P5／P4：換期間要用新區間重查；之前選的班清回「全部」
+  it('換成上個月：兩支 API 都帶 11 月重查，班級篩選回到全部', async () => {
+    await render([
+      session({ sessionId: 'a' }),
+      session({ sessionId: 'c', classId: 'c-3a', className: '國三數學 A 班' }),
+    ]);
+    fixture.componentInstance['onFilterChange']({ key: 'class', value: 'c-3a' });
+    fixture.componentInstance['onFilterChange']({ key: 'period', value: 'last' });
+    fixture.detectChanges();
+
+    expect(sessions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dateFrom: '2026-11-01', dateTo: '2026-11-30' }),
+    );
+    expect(list).toHaveBeenLastCalledWith({ from: '2026-11-01', to: '2026-11-30' });
+    const classField = fixture.componentInstance['filterFields']().find((f) => f.key === 'class');
+    expect(classField?.value).toBeNull();
+    expect(rows()).toHaveLength(2);
+  });
+
+  // 審核席 P3：超過一頁不能靜默截斷（半份清單配完整的數字句）
+  it('課超過一頁：當讀不到，不說都寫了', async () => {
+    await render([session({ sessionId: 'a' })]);
+    sessions.mockReturnValueOnce(
+      of({ data: [session({ sessionId: 'a' })], meta: { total: 150, page: 1, pageSize: 100 } }),
+    );
+    fixture.componentInstance['load']();
+    fixture.detectChanges();
+    expect(text()).toContain('沒有讀到你的課，可能是連線問題');
+    expect(rows()).toHaveLength(0);
+    expect(text()).not.toContain('都寫了');
   });
 
   it('代課那堂標「代課」', async () => {
