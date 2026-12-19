@@ -36,7 +36,7 @@ export const UPDATE_DIALOG_RETRY_MS = 1000;
   template: `
     <dialog
       #dialog
-      class="overlay-motion overlay-motion--from-bottom-narrow inset-x-0 top-auto bottom-0 m-0 max-h-[calc(100%-24px)] w-full max-w-none overflow-y-auto overscroll-contain rounded-none border-0 bg-(--sheet-bg) outline-none p-0 text-zinc-900 backdrop:bg-zinc-900/40"
+      class="overlay-motion overlay-motion--from-bottom-narrow inset-x-0 top-auto bottom-0 m-0 max-h-[calc(100%-24px-var(--top-chrome))] w-full max-w-none overflow-y-auto overscroll-contain rounded-none border-0 bg-(--sheet-bg) outline-none p-0 text-zinc-900 backdrop:bg-zinc-900/40"
       data-testid="update-dialog"
       (backdropClose)="later()"
       (cancel)="$event.preventDefault(); later()"
