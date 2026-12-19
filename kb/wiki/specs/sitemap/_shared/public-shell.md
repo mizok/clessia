@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, public, rwd]
 created: 2026-09-12
-updated: 2026-10-22
+updated: 2026-12-19
 ---
 
 # 公開頁外框（PublicShell）
@@ -35,6 +35,8 @@ updated: 2026-10-22
 - 副標 `讓學習旅程更輕鬆`
 - （貼底）**四條輕量連結**
 - 版權 `© 2025 Clessia Academy` —— 桌機與手機都有，手機的品牌面底部含 safe-area（#1858）
+
+**狀態列**（#3133，計畫席 12-19 裁 A）：主畫面 PWA 是 black-translucent，狀態列字恆為白色。品牌面橘底延伸到頂、上內距多讓 `--top-chrome`；白面頂端那一截（高＝`--top-chrome`）塗 zinc-900，由軌道的 `::before` 畫（跟著軌道滑、各頁不自己塗），白面內容從它下緣開始；新版本藥丸也往下讓。非 iOS 的 `--top-chrome` 是 0，什麼都不畫。
 
 > **2026-10-22（#1858）**：原本是 40px 大字 `Clessia` ＋ 下一行 `學程管家`、手機不顯示版權。
 > 使用者要求縮小並顯示補習班名稱，版型選 A（補習班名稱當主標）；R5 偏離見 [[architecture/a6-adoption-rules]]。

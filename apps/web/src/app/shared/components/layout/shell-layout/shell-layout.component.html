@@ -7,7 +7,7 @@
        手機第一列上下各 6px 置中（#1850，使用者 10-23；A6 是上 12、下 0，控制項貼著深色帶下緣；a6-adoption-rules R5）：
        上方 pt-1.5，下方是跟導覽列之間的列距 gap-y-1.5（落在深色底上），深色帶仍是 56px -->
   <header
-    class="relative z-10 shrink-0 bg-zinc-900 pt-[env(safe-area-inset-top,0px)] text-white transition-shadow data-scrolled:shadow-[0_6px_16px_-6px_rgb(26_22_20/28%)]"
+    class="relative z-10 shrink-0 bg-zinc-900 pt-(--top-chrome) text-white transition-shadow data-scrolled:shadow-[0_6px_16px_-6px_rgb(26_22_20/28%)]"
     [attr.data-scrolled]="scrolled() || null"
   >
     <div
@@ -207,11 +207,12 @@
   (click)="hide('shell-drawer')"
 ></div>
 
-<!-- ☰ 側邊抽屜（手機）：從左滑出、寬 78% 最多 320；遮罩與抽屜都停在底部列上緣，底部列照樣點得到
+<!-- ☰ 側邊抽屜（手機）：從左滑出、寬 78% 最多 320；遮罩與抽屜都停在底部列上緣，底部列照樣點得到。
+     上緣從狀態列下緣開始（#3133）：狀態列字是白的，白抽屜蓋上去會看不見，所以那一截露出遮罩下的黑頂欄
      （點任一格＝換頁，換頁時收起）。點遮罩、Esc、再按 ☰ 都關；寬度變了（跨斷點、旋轉）也關。
      內容：最近去過（管理員）＋ nav.drawerGroups（＝「更多」那幾群，扣掉底部列已有的）＋一行身分與登出 -->
 <div
-  class="overlay-motion overlay-motion--from-left m-0 top-0 right-auto bottom-[calc(56px+env(safe-area-inset-bottom,0px))] left-0 h-auto max-h-none w-[84%] max-w-[300px] flex-col rounded-r-lg border-0 bg-white p-0 pt-[env(safe-area-inset-top,0px)] text-zinc-900 shadow-[16px_0_40px_rgb(0_0_0/25%)] open:flex backdrop:hidden wide:hidden"
+  class="overlay-motion overlay-motion--from-left m-0 top-(--top-chrome) right-auto bottom-[calc(56px+env(safe-area-inset-bottom,0px))] left-0 h-auto max-h-none w-[84%] max-w-[300px] flex-col rounded-r-lg border-0 bg-white p-0 text-zinc-900 shadow-[16px_0_40px_rgb(0_0_0/25%)] open:flex backdrop:hidden wide:hidden"
   id="shell-drawer"
   popover="manual"
   aria-label="選單"
@@ -422,7 +423,7 @@
   → 底部一行機構名＋「登出所有裝置」小字。白底圓角 12，每列 44（手機 48）。≤860 是底部抽屜，同一份內容。
 -->
 <div
-  class="overlay-motion overlay-motion--from-bottom-narrow m-0 w-[300px] overflow-hidden rounded-xl border border-surface-border bg-white p-0 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)] max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:max-h-[calc(100%-48px)] max-wide:w-full max-wide:max-w-none max-wide:overflow-y-auto max-wide:rounded-none max-wide:rounded-t-xl max-wide:border-0 max-wide:bg-(--sheet-bg) max-wide:pt-2 max-wide:pb-4 max-wide:backdrop:bg-zinc-900/40"
+  class="overlay-motion overlay-motion--from-bottom-narrow m-0 w-[300px] overflow-hidden rounded-xl border border-surface-border bg-white p-0 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)] max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:max-h-[calc(100%-48px-var(--top-chrome))] max-wide:w-full max-wide:max-w-none max-wide:overflow-y-auto max-wide:rounded-none max-wide:rounded-t-xl max-wide:border-0 max-wide:bg-(--sheet-bg) max-wide:pt-2 max-wide:pb-4 max-wide:backdrop:bg-zinc-900/40"
   id="shell-account"
   popover
   aria-label="帳戶"

@@ -3,18 +3,21 @@
   手機（≤1024）：兩面各一個視窗寬並排成一條軌道（寬 = 2 × --window-width），
   整條用 left 平移 320ms —— **不用 transform**：transform 會讓軌道變成 position: fixed 後代的
   定位基準（A6 實測：選擇身分的遮罩與彈窗會跟著兩倍寬的軌道跑位）。各面自己捲動。
+  狀態列（#3133）：iOS 主畫面 PWA 是 black-translucent，網頁畫到狀態列底下、狀態列字恆為白色。
+  品牌面橘底照樣延伸到頂、上內距讓出 --top-chrome；白面頂端那一截由軌道的 ::before 塗 zinc-900
+  （跟著軌道滑，各頁不用自己塗），白面內容從它下緣開始。非 iOS 的 --top-chrome 是 0，什麼都不畫。
 -->
 <!-- 新版本藥丸（#2808 改版）：公開頁沒有頂欄，固定在視窗右上角（軌道在手機是兩倍寬，不能用 absolute） -->
 <app-update-pill
-  class="fixed top-2 right-2 z-[130] rounded-full bg-zinc-900 pl-1 text-white shadow-md empty:hidden"
+  class="fixed top-[calc(var(--top-chrome)+8px)] right-2 z-[130] rounded-full bg-zinc-900 pl-1 text-white shadow-md empty:hidden"
 />
 <section
-  class="grid h-[var(--window-height,100%)] grid-cols-[minmax(340px,40%)_1fr] overflow-hidden max-[1024px]:fixed max-[1024px]:top-0 max-[1024px]:left-0 max-[1024px]:flex max-[1024px]:w-[calc(var(--window-width,390px)*2)] max-[1024px]:transition-[left] max-[1024px]:duration-[320ms] max-[1024px]:ease-(--arrive) max-[1024px]:motion-reduce:transition-none max-[1024px]:[&.is-right]:left-[calc(var(--window-width,390px)*-1)]"
+  class="relative grid h-[var(--window-height,100%)] grid-cols-[minmax(340px,40%)_1fr] overflow-hidden before:pointer-events-none before:absolute before:top-0 before:right-0 before:left-[max(340px,40%)] before:z-[2] before:h-(--top-chrome) before:bg-zinc-900 before:content-[''] max-[1024px]:before:left-1/2 max-[1024px]:fixed max-[1024px]:top-0 max-[1024px]:left-0 max-[1024px]:flex max-[1024px]:w-[calc(var(--window-width,390px)*2)] max-[1024px]:transition-[left] max-[1024px]:duration-[320ms] max-[1024px]:ease-(--arrive) max-[1024px]:motion-reduce:transition-none max-[1024px]:[&.is-right]:left-[calc(var(--window-width,390px)*-1)]"
   [class.is-right]="isRight()"
 >
   <!-- 品牌面：桌機在左；手機是左面（第一屏），上＝字標、中＝tagline、下＝入口 -->
   <aside
-    class="sticky top-0 isolate flex h-[var(--window-height,100%)] flex-col overflow-hidden bg-[linear-gradient(150deg,var(--accent-vivid)_0%,var(--accent-vivid-2)_100%)] p-8 text-zinc-900 after:pointer-events-none after:absolute after:inset-0 after:z-0 after:bg-[linear-gradient(168deg,rgb(255_106_61/90%)_0%,rgb(255_106_61/62%)_34%,rgb(255_106_61/10%)_68%,rgb(255_106_61/0%)_88%)] after:content-[''] max-[1024px]:relative max-[1024px]:h-full max-[1024px]:w-(--window-width,390px) max-[1024px]:flex-none max-[1024px]:overflow-y-auto max-[1024px]:px-5 max-[1024px]:pt-8 max-[1024px]:pb-[calc(var(--space-5)+env(safe-area-inset-bottom,0px))] max-[1024px]:after:bg-[linear-gradient(180deg,rgb(255_106_61/55%)_0%,rgb(255_106_61/0%)_30%,rgb(255_106_61/0%)_62%,rgb(255_106_61/70%)_100%)]"
+    class="sticky top-0 isolate flex h-[var(--window-height,100%)] flex-col overflow-hidden bg-[linear-gradient(150deg,var(--accent-vivid)_0%,var(--accent-vivid-2)_100%)] p-8 pt-[calc(var(--space-8)+var(--top-chrome))] text-zinc-900 after:pointer-events-none after:absolute after:inset-0 after:z-0 after:bg-[linear-gradient(168deg,rgb(255_106_61/90%)_0%,rgb(255_106_61/62%)_34%,rgb(255_106_61/10%)_68%,rgb(255_106_61/0%)_88%)] after:content-[''] max-[1024px]:relative max-[1024px]:h-full max-[1024px]:w-(--window-width,390px) max-[1024px]:flex-none max-[1024px]:overflow-y-auto max-[1024px]:px-5 max-[1024px]:pb-[calc(var(--space-5)+env(safe-area-inset-bottom,0px))] max-[1024px]:after:bg-[linear-gradient(180deg,rgb(255_106_61/55%)_0%,rgb(255_106_61/0%)_30%,rgb(255_106_61/0%)_62%,rgb(255_106_61/70%)_100%)]"
     [inert]="isRight()"
   >
     <app-flow-field [density]="0.8" [speed]="1" />
@@ -146,7 +149,7 @@
 
   <!-- 白面：承載表單。手機是右面，頂端一列「← 返回＋頁名」 -->
   <main
-    class="flex h-[var(--window-height,100%)] items-stretch justify-center overflow-y-auto bg-white p-10 [&>.shell-route-wrapper]:contents max-[1024px]:block max-[1024px]:h-full max-[1024px]:w-(--window-width,390px) max-[1024px]:flex-none max-[1024px]:px-5 max-[1024px]:pt-0 max-[1024px]:pb-8"
+    class="flex h-[var(--window-height,100%)] items-stretch justify-center overflow-y-auto bg-white p-10 [&>.shell-route-wrapper]:contents max-[1024px]:block max-[1024px]:h-full max-[1024px]:w-(--window-width,390px) max-[1024px]:flex-none max-[1024px]:px-5 max-[1024px]:pt-(--top-chrome) max-[1024px]:pb-8"
     [inert]="isMobile() && !isRight() && !isJoin()"
   >
     @if (isMobile() && !isLocked()) {

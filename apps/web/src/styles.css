@@ -547,6 +547,7 @@
      上兩角圓 }`，#1776）。遮罩與彈窗的排版是 PrimeNG 寫的 inline style（align-items、width），
      只能 !important 蓋（同 roster-sheet）。鍵盤升起時版面視窗不縮、visual viewport 會：遮罩底部讓出
      --keyboard-inset（WindowSizeDirective 量），高上限也扣掉它；底部 safe-area 由彈窗自己墊（底色蓋住）。
+     高上限另扣 --top-chrome（#3133）：iOS 主畫面 PWA 的狀態列，抽屜頂端不鑽到狀態列底下。
      選角色彈窗（/select-role）稿上是置中卡片，不在此列。c6：不用 viewport 單位 */
   @media (max-width: 860px) {
     .p-dialog-mask:has(> .p-dialog:not(.role-picker-dialog)) {
@@ -557,7 +558,7 @@
       width: 100% !important;
       max-width: none !important;
       max-height: calc(
-        var(--window-height, 100%) - var(--keyboard-inset, 0px) - var(--space-6)
+        var(--window-height, 100%) - var(--keyboard-inset, 0px) - var(--space-6) - var(--top-chrome)
       ) !important;
       margin: 0;
       border-radius: var(--radius-xl) var(--radius-xl) 0 0;

@@ -1456,8 +1456,20 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       '[--bottom-chrome:calc(56px+env(safe-area-inset-bottom,0px))]',
     );
     expect(bar(el).className).toContain('pb-[env(safe-area-inset-bottom,0px)]');
-    expect(el.querySelector('header')!.className).toContain('pt-[env(safe-area-inset-top,0px)]');
+    expect(el.querySelector('header')!.className).toContain('pt-(--top-chrome)');
     expect(el.querySelector('main')!.className).not.toContain('safe-area-inset-bottom');
+  });
+
+  // #3133：black-translucent 的狀態列字恆為白色。白抽屜不蓋狀態列：從它下緣開始，那一截露出遮罩下的黑頂欄
+  it('狀態列：抽屜從 --top-chrome 下緣開始、不自己墊；頂欄墊 --top-chrome（黑底延伸到螢幕頂）', async () => {
+    const { el } = await setup(['admin'], 'admin');
+    const drawer = el.querySelector<HTMLElement>('#shell-drawer')!.className.split(/\s+/);
+    expect(drawer).toContain('top-(--top-chrome)');
+    expect(drawer).not.toContain('top-0');
+    expect(drawer.some((c) => c.startsWith('pt-'))).toBe(false);
+    const header = el.querySelector('header')!.className.split(/\s+/);
+    expect(header).toContain('bg-zinc-900');
+    expect(header).toContain('pt-(--top-chrome)');
   });
 
   it('☰ 的 aria-expanded 跟著抽屜開關', async () => {

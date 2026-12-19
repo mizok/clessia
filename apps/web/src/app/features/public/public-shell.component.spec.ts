@@ -70,6 +70,30 @@ describe('PublicShellComponent', () => {
     expect(pill.textContent).toContain('有新版本 · 更新');
   });
 
+  // #3133：主畫面 PWA 是 black-translucent，狀態列字恆為白色、畫在網頁上面
+  it('狀態列：白面頂端那截塗深色、白面與品牌面讓出 --top-chrome、新版本藥丸下移', async () => {
+    const { fixture } = await setup(true);
+    const el = fixture.nativeElement as HTMLElement;
+    const cls = (sel: string) => el.querySelector(sel)!.className.split(/\s+/);
+    // 深色那一截畫在軌道上、只蓋白面（桌機右欄／手機軌道右半），高＝--top-chrome
+    const track = cls('section');
+    expect(track).toContain('before:bg-zinc-900');
+    expect(track).toContain('before:h-(--top-chrome)');
+    expect(track).toContain('before:top-0');
+    expect(track).toContain('before:left-[max(340px,40%)]');
+    expect(track).toContain('max-[1024px]:before:left-1/2');
+    // 白面內容從深色那截下緣開始
+    expect(cls('main')).toContain('max-[1024px]:pt-(--top-chrome)');
+    expect(cls('main')).not.toContain('max-[1024px]:pt-0');
+    // 品牌面橘底延伸到頂、內容讓出狀態列（手機不再另寫 pt-8 蓋掉它）
+    const brand = cls('aside');
+    expect(brand).toContain('pt-[calc(var(--space-8)+var(--top-chrome))]');
+    expect(brand).not.toContain('max-[1024px]:pt-8');
+    const pill = cls('app-update-pill');
+    expect(pill).toContain('top-[calc(var(--top-chrome)+8px)]');
+    expect(pill).not.toContain('top-2');
+  });
+
   it('手機第一屏是品牌面；#form 移到表單面', async () => {
     const { go, isRight } = await setup(true);
 
