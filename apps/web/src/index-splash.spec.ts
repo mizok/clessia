@@ -22,7 +22,9 @@ describe('index.html viewport', () => {
   // #3133：少了它 iOS 主畫面 PWA 不讓網頁畫到狀態列底下（inset-top 恆為 0），上緣由 iOS 補毛玻璃＋漸層，糊成一團
   it('主畫面 PWA 狀態列是 black-translucent（env(safe-area-inset-top) 才有值）', () => {
     expect(
-      /<meta\s+name="apple-mobile-web-app-status-bar-style"\s+content="black-translucent"/.test(html),
+      /<meta\s+name="apple-mobile-web-app-status-bar-style"\s+content="black-translucent"/.test(
+        html,
+      ),
     ).toBe(true);
   });
 });
