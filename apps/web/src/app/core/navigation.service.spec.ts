@@ -138,10 +138,10 @@ describe('NavigationService —— 頂欄與「更多」', () => {
     }
   });
 
-  it('老師：頂欄 課表／學生／成績登錄（「通知」移到鈴鐺，#1683；成績登錄 #3122），沒有「更多」', () => {
+  it('老師：頂欄 課表／學生／成績登錄／聯絡簿（「通知」移到鈴鐺，#1683；後兩項 #3122），沒有「更多」', () => {
     const nav = setup([], 'teacher');
 
-    expect(labels(nav.topItems())).toEqual(['課表', '學生', '成績登錄']);
+    expect(labels(nav.topItems())).toEqual(['課表', '學生', '成績登錄', '聯絡簿']);
     expect(nav.moreGroups()).toEqual([]);
     expect(nav.notificationsRoute()).toBe('/teacher/notifications');
   });
@@ -377,14 +377,15 @@ describe('NavigationService —— 手機底部列與抽屜', () => {
   });
 
   // #3115（計畫席 12-18）：老師的抽屜整份列出、不扣底部列，依老師的一天排、寫全名；頂欄不變
-  // #3122（擁有者 12-19）：成績登錄排在學生之後，三處都是
-  it('老師：底部列課表、學生、成績登錄、通知；抽屜整份列「課表、學生、成績登錄、通知中心、個人設定」', () => {
+  // #3122（擁有者 12-19）：成績登錄排在學生之後，三處都是；聯絡簿在頂欄與抽屜，不進底部列
+  it('老師：底部列課表、學生、成績登錄、通知；抽屜整份列「課表、學生、成績登錄、聯絡簿、通知中心、個人設定」', () => {
     const nav = setup([], 'teacher');
     expect(labels(nav.bottomItems())).toEqual(['課表', '學生', '成績登錄', '通知']);
     expect(nav.drawerGroups().flatMap((g) => labels(g.items))).toEqual([
       '課表',
       '學生',
       '成績登錄',
+      '聯絡簿',
       '通知中心',
       '個人設定',
     ]);
@@ -392,10 +393,11 @@ describe('NavigationService —— 手機底部列與抽屜', () => {
       '/teacher/schedule',
       '/teacher/students',
       '/teacher/grades',
+      '/teacher/class-logs',
       '/teacher/notifications',
       '/teacher/me',
     ]);
-    expect(labels(nav.topItems())).toEqual(['課表', '學生', '成績登錄']);
+    expect(labels(nav.topItems())).toEqual(['課表', '學生', '成績登錄', '聯絡簿']);
   });
 
   it('家長：首頁、到班、成績、繳費；抽屜＝「更多」', () => {

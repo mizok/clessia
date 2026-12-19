@@ -40,6 +40,7 @@ const TOP_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
     [RoutesCatalog.TEACHER_STUDENTS, '學生'],
     // #3122：排在學生之後，寫全名
     [RoutesCatalog.TEACHER_GRADES, '成績登錄'],
+    [RoutesCatalog.TEACHER_CLASS_LOGS, '聯絡簿'],
     // A6 這裡有「通知」—— 移到頂欄鈴鐺（#1683，a6-adoption-rules R5），同一個功能不留兩個入口
   ],
   parent: [
@@ -71,7 +72,8 @@ const MAX_BOTTOM = 4;
 const BOTTOM_NAV: Record<UserRole, readonly (readonly [RouteObj, string])[]> = {
   admin: [...TOP_NAV.admin, [RoutesCatalog.ADMIN_ENROLLMENTS, '報名']],
   // 課表、學生、成績登錄（#3122）、通知 —— 四格滿
-  teacher: [...TOP_NAV.teacher, [RoutesCatalog.TEACHER_NOTIFICATIONS, '通知']],
+  // 聯絡簿不進底部列：每天寫的那篇本來就在課表的課卡上，補寫從抽屜進（#3122 提案）
+  teacher: [...TOP_NAV.teacher.slice(0, 3), [RoutesCatalog.TEACHER_NOTIFICATIONS, '通知']],
   parent: TOP_NAV.parent,
   kiosk: [],
   // 頂欄五項取前四，成績進抽屜（計畫席 12-12）
@@ -90,6 +92,7 @@ const TEACHER_DRAWER: readonly RouteObj[] = [
   RoutesCatalog.TEACHER_SCHEDULE,
   RoutesCatalog.TEACHER_STUDENTS,
   RoutesCatalog.TEACHER_GRADES,
+  RoutesCatalog.TEACHER_CLASS_LOGS,
   RoutesCatalog.TEACHER_NOTIFICATIONS,
   RoutesCatalog.TEACHER_ME,
 ];

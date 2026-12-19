@@ -283,10 +283,11 @@ const AREAS = [
     // 教務日誌（班級 × 日期，國中模式）——「聯絡簿」的同名異物，粒度完全不同，
     // 所以是獨立功能區。規則見 kb/wiki/rules/teaching-log-rules.md。
     // 家長端可見、LINE 推播與群組組稿都在 P4，這裡只到 published_at 為止。
+    // 老師端補寫頁 /teacher/class-logs（選單叫「聯絡簿」，#3122）
     name: '教務日誌',
-    pages: [],
+    pages: ['teacher/class-logs'],
     routes: ['class-logs'],
-    specs: [],
+    specs: ['teacher/class-logs.md'],
   },
   {
     name: '身分與稽核',

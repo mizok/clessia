@@ -47,6 +47,12 @@ export const TEACHER_ROUTES: Routes = [
     data: { page: RoutesCatalog.TEACHER_GRADES },
   },
   {
+    path: RoutesCatalog.TEACHER_CLASS_LOGS.relativePath,
+    loadComponent: () =>
+      import('@features/teacher/pages/class-logs/class-logs.page').then((m) => m.ClassLogsPage),
+    data: { page: RoutesCatalog.TEACHER_CLASS_LOGS },
+  },
+  {
     // 登分頁跟管理端同一個元件（#3122）；`teacher: true` 經 withComponentInputBinding 進元件的 input，
     // 決定返回連結、只列自己班的學生、不給「加入其他學生」等差異
     path: RoutesCatalog.TEACHER_GRADES_SCORE_ENTRY.relativePath,
