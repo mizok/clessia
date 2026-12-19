@@ -51,7 +51,7 @@
           待繳{{ meta() ? ' · ' + meta()!.counts.pending + ' 張' : '' }}
         </dt>
         <dd
-          class="order-first m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
+          class="order-first m-0 text-3xl leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
         >
           @if (meta(); as m) {
             {{ m.totalDue | number
@@ -74,7 +74,7 @@
             {{ meta()?.term ? meta()!.term!.name + '已繳' : '本期已繳' }}
           </dt>
           <dd
-            class="order-first m-0 text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
+            class="order-first m-0 text-3xl leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
           >
             @if (meta()?.term; as t) {
               {{ t.paid | number
@@ -98,7 +98,7 @@
     <p class="m-0 text-md text-zinc-700" data-testid="how-contact">
       {{ c.campusName }}
       <a
-        class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px]"
+        class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-3"
         [href]="'tel:' + c.phone"
         >{{ c.phone }}</a
       >
@@ -127,7 +127,7 @@
       >
       <span
         [id]="'inv-meta-' + invoice.id"
-        class="payments__row-meta mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-md leading-[1.5] text-zinc-700 tabular-nums"
+        class="payments__row-meta mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-md leading-normal text-zinc-700 tabular-nums"
       >
         @if (kind === 'pending') {
           @if (dueTag(invoice); as tag) {
@@ -251,7 +251,7 @@
                 }
                 <!-- white-space: pre-line：不能讓 prettier 折出前後換行 -->
                 <!-- prettier-ignore -->
-                <p class="payments__account-text m-0 mt-1 text-md text-zinc-700 [overflow-wrap:anywhere] whitespace-pre-line">{{ info.text }}</p>
+                <p class="payments__account-text m-0 mt-1 text-md text-zinc-700 wrap-anywhere whitespace-pre-line">{{ info.text }}</p>
                 <!-- 網銀帳號欄只收數字，整段貼不進去 —— 帳號、全部分開複製（#2735 E） -->
                 <div class="mt-2 flex flex-wrap gap-2">
                   @if (accountNumber(info.text); as no) {
@@ -429,7 +429,7 @@
             class="payments__meals-link inline-flex min-h-11 items-center gap-1 text-md font-medium text-zinc-900 no-underline wide:min-h-0 group/link"
             ><span class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
               >看餐費紀錄</span
-            ><i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+            ><i class="pi pi-arrow-right text-base" aria-hidden="true"></i
           ></a>
         </p>
       }
@@ -524,7 +524,7 @@
                 @if (item.type === 'meal') {
                   <a
                     routerLink="/parent/meals"
-                    class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
+                    class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-3"
                     (click)="closeDetail()"
                     >{{ itemTypeLabel(item) }}</a
                   >

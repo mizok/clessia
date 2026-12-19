@@ -7,7 +7,7 @@
         <div
           class="flex items-center gap-2 rounded-md bg-accent-50 px-3 py-2 text-sm text-accent-700"
         >
-          <i class="pi pi-building shrink-0 text-[13px] text-accent-600"></i>
+          <i class="pi pi-building shrink-0 text-md text-accent-600"></i>
           從 <strong class="font-semibold">{{ campusName }}</strong> 的其他課程複製名單
         </div>
       }
@@ -86,7 +86,7 @@
                   <span>{{ opt.label }}</span>
                   @if (opt.isEnded) {
                     <span
-                      class="rounded-full border border-zinc-200 bg-zinc-100 px-2 py-px text-[11px] font-medium whitespace-nowrap text-zinc-700"
+                      class="rounded-full border border-zinc-200 bg-zinc-100 px-2 py-px text-xs font-medium whitespace-nowrap text-zinc-700"
                       >已結束</span
                     >
                   }
@@ -99,13 +99,13 @@
                   <span class="text-sm font-medium text-zinc-800">{{ opt.label }}</span>
                   @if (opt.isEnded) {
                     <span
-                      class="rounded-full border border-zinc-200 bg-zinc-100 px-2 py-px text-[11px] font-medium whitespace-nowrap text-zinc-700"
+                      class="rounded-full border border-zinc-200 bg-zinc-100 px-2 py-px text-xs font-medium whitespace-nowrap text-zinc-700"
                       >已結束</span
                     >
                   }
                 </div>
                 @if (opt.courseName) {
-                  <span class="text-[11px] text-zinc-500">{{ opt.courseName }}</span>
+                  <span class="text-xs text-zinc-500">{{ opt.courseName }}</span>
                 }
               </div>
             </ng-template>
@@ -131,7 +131,7 @@
       <div
         class="flex items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-600"
       >
-        <i class="pi pi-copy shrink-0 text-[13px] text-zinc-500"></i>
+        <i class="pi pi-copy shrink-0 text-md text-zinc-500"></i>
         <span
           >複製自
           <strong class="font-semibold text-zinc-800">{{ selectedClassName() }}</strong></span
@@ -198,7 +198,7 @@
       </p>
       @if ((copyResult()?.skipped ?? 0) > 0) {
         <p class="m-0 flex items-center gap-1 text-sm text-zinc-500">
-          <i class="pi pi-info-circle text-[13px]"></i>
+          <i class="pi pi-info-circle text-md"></i>
           {{ copyResult()!.skipped }} 位已在本班，已略過
         </p>
       }

@@ -76,9 +76,9 @@ export class PageOpenComponent {
 
   protected readonly titleClass = computed(() =>
     this.nameSize()
-      ? 'm-0 max-w-[18em] text-[44px] leading-[1.2] font-bold tracking-[-0.04em] text-balance wide:text-[72px] wide:leading-none'
+      ? 'm-0 max-w-[18em] text-[44px] leading-tight font-bold tracking-[-0.04em] text-balance wide:text-[72px] wide:leading-none'
       : this.compact()
-        ? 'm-0 max-w-[18em] text-[26px] leading-[1.2] font-bold tracking-[-0.03em] text-balance wide:text-[40px] wide:leading-[1.14] wide:tracking-[-0.035em]'
-        : 'm-0 max-w-[18em] text-[28px] leading-[1.2] font-bold tracking-[-0.03em] text-balance wide:text-[48px] wide:leading-[1.14] wide:tracking-[-0.035em]',
+        ? 'm-0 max-w-[18em] text-[26px] leading-tight font-bold tracking-[-0.03em] text-balance wide:text-[40px] wide:leading-[1.14] wide:tracking-[-0.035em]'
+        : 'm-0 max-w-[18em] text-3xl leading-tight font-bold tracking-[-0.03em] text-balance wide:text-[48px] wide:leading-[1.14] wide:tracking-[-0.035em]',
   );
 }

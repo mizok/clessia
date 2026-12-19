@@ -80,7 +80,7 @@
         }}</span
       >
       <button
-        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 font-[inherit] text-sm leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:border-zinc-300 aria-disabled:hover:bg-white wide:h-[30px]"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 font-[inherit] text-sm leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:border-zinc-300 aria-disabled:hover:bg-white wide:h-[30px]"
         type="button"
         [attr.aria-disabled]="page() === 1 ? 'true' : null"
         (click)="go(page() - 1)"
@@ -101,7 +101,7 @@
         >上一頁
       </button>
       <button
-        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 font-[inherit] text-sm leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:border-zinc-300 aria-disabled:hover:bg-white wide:h-[30px]"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-3 font-[inherit] text-sm leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:border-zinc-300 aria-disabled:hover:bg-white wide:h-[30px]"
         type="button"
         [attr.aria-disabled]="page() === pages() ? 'true' : null"
         (click)="go(page() + 1)"

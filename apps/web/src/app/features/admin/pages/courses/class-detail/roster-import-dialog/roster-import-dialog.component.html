@@ -11,7 +11,7 @@
     <!-- ── 步驟一：上傳 ────────────────────────────────────────────── -->
     @case ('upload') {
       <div class="flex flex-1 flex-col gap-4">
-        <p class="m-0 text-sm leading-[1.6] text-zinc-600">
+        <p class="m-0 text-sm leading-relaxed text-zinc-600">
           兩欄就好：<strong>姓名</strong>、<strong>就讀學校</strong>。一次最多
           {{ maxRows }} 人。
         </p>
@@ -54,7 +54,7 @@
     <!-- ── 步驟二：學校對照 ────────────────────────────────────────── -->
     @case ('schools') {
       <div class="flex flex-1 flex-col gap-4">
-        <p class="m-0 text-sm leading-[1.6] text-zinc-600">
+        <p class="m-0 text-sm leading-relaxed text-zinc-600">
           名單上的學校寫法要對到系統裡的學校。對錯了學生就會配到別間學校，所以請確認一次。
         </p>
 
@@ -101,7 +101,7 @@
             dateFormat="yy-mm-dd"
             appendTo="body"
           />
-          <span class="flex-[1_1_100%] text-xs leading-[1.5] text-zinc-500">
+          <span class="flex-[1_1_100%] text-xs leading-normal text-zinc-500">
             要讓學生出現在過去的課堂名單（例如補灌已經開跑的班），把日期往前調
           </span>
         </div>
@@ -178,7 +178,7 @@
                 conflict of conflicts();
                 track conflict.studentId + conflict.conflictingClassId
               ) {
-                <li class="leading-[1.6]">
+                <li class="leading-relaxed">
                   {{ studentNameOf(conflict.studentId) }} —— 週{{ weekdayLabel(conflict.weekday) }}
                   {{ conflict.startTime }}–{{ conflict.endTime }} 與「{{
                     conflict.conflictingClassName

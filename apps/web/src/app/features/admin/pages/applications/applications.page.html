@@ -58,7 +58,7 @@
       @for (f of filters; track f.label) {
         <button
           type="button"
-          class="inline-flex min-h-11 shrink-0 cursor-pointer items-center border-0 border-b-2 border-solid border-transparent bg-transparent px-0 text-base whitespace-nowrap text-zinc-700 hover:text-zinc-900 [&[aria-pressed=true]]:border-zinc-900 [&[aria-pressed=true]]:font-semibold [&[aria-pressed=true]]:text-zinc-900"
+          class="inline-flex min-h-11 shrink-0 cursor-pointer items-center border-0 border-b-2 border-solid border-transparent bg-transparent px-0 text-base whitespace-nowrap text-zinc-700 hover:text-zinc-900 aria-pressed:border-zinc-900 aria-pressed:font-semibold aria-pressed:text-zinc-900"
           [attr.aria-pressed]="filter() === f"
           (click)="setFilter(f)"
         >
@@ -162,7 +162,7 @@
                       @if (r.parent.phone; as phone) {
                         ·
                         <a
-                          class="inline-flex min-h-11 items-center whitespace-nowrap text-zinc-900 tabular-nums underline decoration-zinc-300 underline-offset-[3px] hover:decoration-zinc-900 wide:min-h-0"
+                          class="inline-flex min-h-11 items-center whitespace-nowrap text-zinc-900 tabular-nums underline decoration-zinc-300 underline-offset-3 hover:decoration-zinc-900 wide:min-h-0"
                           [href]="'tel:' + phone"
                           >{{ phone }}</a
                         >
@@ -346,7 +346,7 @@
                       @if (a.parent.phone; as phone) {
                         ·
                         <a
-                          class="inline-flex min-h-11 items-center whitespace-nowrap text-zinc-900 tabular-nums underline decoration-zinc-300 underline-offset-[3px] hover:decoration-zinc-900 wide:min-h-0"
+                          class="inline-flex min-h-11 items-center whitespace-nowrap text-zinc-900 tabular-nums underline decoration-zinc-300 underline-offset-3 hover:decoration-zinc-900 wide:min-h-0"
                           [href]="'tel:' + phone"
                           >{{ phone }}</a
                         >
@@ -354,7 +354,7 @@
                       @if (a.parent.email; as email) {
                         ·
                         <a
-                          class="inline-flex min-h-11 items-center text-zinc-900 underline decoration-zinc-300 underline-offset-[3px] [overflow-wrap:anywhere] hover:decoration-zinc-900 wide:min-h-0"
+                          class="inline-flex min-h-11 items-center text-zinc-900 underline decoration-zinc-300 underline-offset-3 wrap-anywhere hover:decoration-zinc-900 wide:min-h-0"
                           [href]="'mailto:' + email"
                           >{{ email }}</a
                         >

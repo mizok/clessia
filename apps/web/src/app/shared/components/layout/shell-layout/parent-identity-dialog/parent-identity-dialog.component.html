@@ -1,5 +1,5 @@
 <app-dialog-frame title="開啟家長身分" (closed)="close()">
-  <p class="m-0 text-base leading-[1.6] text-zinc-700" data-testid="parent-identity-lead">
+  <p class="m-0 text-base leading-relaxed text-zinc-700" data-testid="parent-identity-lead">
     會把家長身分加到你這個帳號，之後登入可以選「家長」。孩子由櫃檯在家長管理幫你掛上。
   </p>
   @if (phone) {
@@ -33,7 +33,7 @@
     </div>
   } @else {
     <p
-      class="m-0 text-base leading-[1.6] font-semibold text-zinc-900"
+      class="m-0 text-base leading-relaxed font-semibold text-zinc-900"
       data-testid="parent-identity-no-phone"
     >
       人員資料還沒有手機，先到個人設定補上。

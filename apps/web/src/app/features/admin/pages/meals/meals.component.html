@@ -134,7 +134,7 @@
           (click)="shiftMonth(-1)"
         >
           <span
-            class="grid size-[34px] place-items-center rounded-[4px] border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
+            class="grid size-[34px] place-items-center rounded-sm border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
             ><i class="pi pi-chevron-left text-sm" aria-hidden="true"></i
           ></span>
         </button>
@@ -146,7 +146,7 @@
           (click)="openCalendar()"
         >
           <span
-            class="inline-flex h-[34px] items-center gap-2 rounded-[4px] border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 tabular-nums hover:border-zinc-400"
+            class="inline-flex h-[34px] items-center gap-2 rounded-sm border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 tabular-nums hover:border-zinc-400"
             ><span data-testid="month-title">{{ monthTitle() }}</span
             ><i class="pi pi-chevron-down text-xs text-zinc-500" aria-hidden="true"></i
           ></span>
@@ -159,7 +159,7 @@
           (click)="shiftMonth(1)"
         >
           <span
-            class="grid size-[34px] place-items-center rounded-[4px] border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
+            class="grid size-[34px] place-items-center rounded-sm border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
             ><i class="pi pi-chevron-right text-sm" aria-hidden="true"></i
           ></span>
         </button>
@@ -178,7 +178,7 @@
           (click)="shiftDay(-1)"
         >
           <span
-            class="grid size-[34px] place-items-center rounded-[4px] border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
+            class="grid size-[34px] place-items-center rounded-sm border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
             ><i class="pi pi-chevron-left text-sm" aria-hidden="true"></i
           ></span>
         </button>
@@ -190,7 +190,7 @@
           (click)="openCalendar()"
         >
           <span
-            class="inline-flex h-[34px] items-center gap-2 rounded-[4px] border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 tabular-nums hover:border-zinc-400"
+            class="inline-flex h-[34px] items-center gap-2 rounded-sm border border-solid border-zinc-300 bg-white px-3 text-md font-semibold text-zinc-900 tabular-nums hover:border-zinc-400"
             >{{ dayChipLabel()
             }}<i class="pi pi-chevron-down text-xs text-zinc-500" aria-hidden="true"></i
           ></span>
@@ -203,7 +203,7 @@
           (click)="shiftDay(1)"
         >
           <span
-            class="grid size-[34px] place-items-center rounded-[4px] border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
+            class="grid size-[34px] place-items-center rounded-sm border border-solid border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
             ><i class="pi pi-chevron-right text-sm" aria-hidden="true"></i
           ></span>
         </button>
@@ -244,7 +244,7 @@
                 data-testid="student-recent-item"
                 (click)="pickStudent(st)"
               >
-                <span class="underline underline-offset-[3px] group-hover/recent:text-zinc-600">{{
+                <span class="underline underline-offset-3 group-hover/recent:text-zinc-600">{{
                   st.name
                 }}</span>
               </button>
@@ -322,7 +322,7 @@
                       <span class="text-zinc-600">· {{ m.unbilled }} 份還沒開帳單</span>
                     } @else if (m.billed > 0) {
                       <span
-                        class="inline-flex h-[22px] items-center rounded-full border border-solid border-success-600/25 bg-success-100/60 px-2 text-xs leading-none font-semibold whitespace-nowrap text-success-600"
+                        class="inline-flex h-5.5 items-center rounded-full border border-solid border-success-600/25 bg-success-100/60 px-2 text-xs leading-none font-semibold whitespace-nowrap text-success-600"
                         data-testid="student-month-billed"
                         >已開帳單</span
                       >
@@ -364,7 +364,7 @@
                           {{ d.ordered ? '訂 · ' + d.unitPrice + ' 元' : '不訂' }}
                           @for (tag of dayTags(d); track tag) {
                             <span
-                              class="rounded-[4px] border border-solid border-zinc-300 px-1.5 text-xs leading-[1.6] text-zinc-700"
+                              class="rounded-sm border border-solid border-zinc-300 px-1.5 text-xs leading-relaxed text-zinc-700"
                               data-testid="student-day-tag"
                               >{{ tag }}</span
                             >
@@ -447,7 +447,7 @@
                 <span class="group-hover/day:underline">{{ dayLabel(day.date, today()) }}</span>
                 @if (day.date === today()) {
                   <span
-                    class="rounded-[4px] border border-solid border-zinc-300 px-1.5 text-xs leading-[1.6] font-semibold text-zinc-700"
+                    class="rounded-sm border border-solid border-zinc-300 px-1.5 text-xs leading-relaxed font-semibold text-zinc-700"
                     data-testid="month-today"
                     >今天</span
                   >
@@ -471,7 +471,7 @@
                   }}
                   @if (day.state === 'billed') {
                     <span
-                      class="inline-flex h-[22px] items-center rounded-full border border-solid border-zinc-200 bg-zinc-100 px-2 text-xs leading-none font-semibold whitespace-nowrap text-zinc-500"
+                      class="inline-flex h-5.5 items-center rounded-full border border-solid border-zinc-200 bg-zinc-100 px-2 text-xs leading-none font-semibold whitespace-nowrap text-zinc-500"
                       data-testid="month-day-billed"
                       >已開帳單</span
                     >
@@ -648,7 +648,7 @@
                   data-testid="chapter-head"
                 >
                   <h2
-                    class="m-0 text-[28px] leading-none font-bold tracking-[-0.04em] text-zinc-900 tabular-nums"
+                    class="m-0 text-3xl leading-none font-bold tracking-[-0.04em] text-zinc-900 tabular-nums"
                   >
                     {{ monthDay(day.date) }}
                   </h2>
@@ -669,7 +669,7 @@
                     >
                       <a
                         [routerLink]="'/admin/students/' + row.studentId"
-                        class="inline-flex min-h-11 min-w-0 items-center font-bold text-zinc-900 underline underline-offset-[3px] wide:min-h-0"
+                        class="inline-flex min-h-11 min-w-0 items-center font-bold text-zinc-900 underline underline-offset-3 wide:min-h-0"
                         >{{ row.studentName }}</a
                       >
                       <span
@@ -684,14 +684,14 @@
                         >
                           @if (row.ordered && !row.chargeable) {
                             <span
-                              class="rounded-[4px] border border-solid border-zinc-300 px-1.5 text-xs leading-[1.6] text-zinc-700"
+                              class="rounded-sm border border-solid border-zinc-300 px-1.5 text-xs leading-relaxed text-zinc-700"
                               data-testid="range-tag"
                               >不收費</span
                             >
                           }
                           @if (row.settled) {
                             <span
-                              class="inline-flex h-[22px] items-center rounded-full border border-solid border-zinc-200 bg-zinc-100 px-2 text-xs leading-none font-semibold whitespace-nowrap text-zinc-500"
+                              class="inline-flex h-5.5 items-center rounded-full border border-solid border-zinc-200 bg-zinc-100 px-2 text-xs leading-none font-semibold whitespace-nowrap text-zinc-500"
                               data-testid="range-tag"
                               >已開帳單</span
                             >
@@ -783,7 +783,7 @@
                       <div class="min-w-0">
                         <a
                           [routerLink]="'/admin/students/' + row.studentId"
-                          class="inline-flex min-h-11 items-center font-bold text-zinc-900 no-underline underline-offset-[3px] hover:underline wide:inline wide:min-h-0"
+                          class="inline-flex min-h-11 items-center font-bold text-zinc-900 no-underline underline-offset-3 hover:underline wide:inline wide:min-h-0"
                           >{{ row.studentName }}</a
                         >
                         <!-- 請假只是提醒（規則 4）：半天假的學生可能照樣來吃飯 —— 字不下結論（R5） -->
@@ -846,7 +846,7 @@
                           class="justify-self-start wide:justify-self-end"
                           data-testid="meal-state"
                           ><span
-                            class="inline-flex h-[22px] items-center rounded-full border border-solid border-zinc-200 bg-zinc-100 px-2 text-xs leading-none font-semibold whitespace-nowrap text-zinc-500"
+                            class="inline-flex h-5.5 items-center rounded-full border border-solid border-zinc-200 bg-zinc-100 px-2 text-xs leading-none font-semibold whitespace-nowrap text-zinc-500"
                             >已開帳單</span
                           ></span
                         >
@@ -868,14 +868,14 @@
                           >
                           @if (row.ordered && !row.chargeable) {
                             <span
-                              class="rounded-[4px] border border-solid border-zinc-300 px-1.5 text-xs leading-[1.6] text-zinc-700"
+                              class="rounded-sm border border-solid border-zinc-300 px-1.5 text-xs leading-relaxed text-zinc-700"
                               data-testid="meal-tag"
                               >不收費</span
                             >
                           }
                           @if (row.note) {
                             <span
-                              class="max-w-40 truncate rounded-[4px] border border-solid border-zinc-300 px-1.5 text-xs leading-[1.6] text-zinc-700"
+                              class="max-w-40 truncate rounded-sm border border-solid border-zinc-300 px-1.5 text-xs leading-relaxed text-zinc-700"
                               data-testid="meal-tag"
                               >{{ row.note }}</span
                             >
@@ -968,7 +968,7 @@
                 <div class="flex justify-end">
                   <button
                     type="button"
-                    class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
+                    class="inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
                     popovertarget="meal-exception"
                     popovertargetaction="hide"
                   >
@@ -982,7 +982,7 @@
           @if (showSaveBar()) {
             <div
               data-toast-dock
-              class="sticky bottom-4 z-[1] mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-zinc-900 px-4 py-3 text-white shadow-[0_16px_36px_-14px_rgb(26_22_20/45%)]"
+              class="sticky bottom-4 z-1 mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-zinc-900 px-4 py-3 text-white shadow-[0_16px_36px_-14px_rgb(26_22_20/45%)]"
               role="region"
               [attr.aria-label]="saveLabel()"
               data-testid="save-bar"
@@ -996,7 +996,7 @@
               </p>
               <button
                 type="button"
-                class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-base leading-[1.5] font-semibold text-zinc-900 hover:bg-accent-vivid-2 disabled:cursor-default disabled:opacity-60 wide:h-9 wide:text-md"
+                class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-base leading-normal font-semibold text-zinc-900 hover:bg-accent-vivid-2 disabled:cursor-default disabled:opacity-60 wide:h-9 wide:text-md"
                 [disabled]="saving() || overBatchLimit()"
                 (click)="save()"
               >
@@ -1045,13 +1045,13 @@
   <div
     class="grid gap-4 px-5 pt-2 pb-5 max-wide:pb-[calc(var(--sheet-foot-gap)+env(safe-area-inset-bottom,0px))]"
   >
-    <p class="m-0 text-base leading-[1.6] text-zinc-700">
+    <p class="m-0 text-base leading-relaxed text-zinc-700">
       匯出目前篩選的餐記錄（CSV），供對帳用：{{ exportCount() }} 筆。
     </p>
     <div class="flex justify-end gap-2">
       <button
         type="button"
-        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
         popovertarget="meals-export"
         popovertargetaction="hide"
       >
@@ -1059,7 +1059,7 @@
       </button>
       <button
         type="button"
-        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 max-wide:flex-1 wide:h-9"
+        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 aria-disabled:opacity-55 max-wide:flex-1 wide:h-9"
         data-testid="meals-export-go"
         [attr.aria-disabled]="exporting()"
         (click)="exportCsv(exportPopover)"

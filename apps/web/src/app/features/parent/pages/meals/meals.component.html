@@ -117,7 +117,7 @@
       <div class="flex justify-end gap-2">
         <button
           type="button"
-          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
+          class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold text-zinc-900 hover:bg-zinc-50 max-wide:flex-1 wide:h-9"
           popovertarget="meals-export"
           popovertargetaction="hide"
         >
@@ -125,7 +125,7 @@
         </button>
         <button
           type="button"
-          class="meals__export-go inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-accent-vivid leading-[1.5] bg-accent-vivid px-4 text-md font-semibold text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 max-wide:flex-1 wide:h-9"
+          class="meals__export-go inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-accent-vivid leading-normal bg-accent-vivid px-4 text-md font-semibold text-zinc-900 hover:border-accent-vivid-2 hover:bg-accent-vivid-2 max-wide:flex-1 wide:h-9"
           (click)="exportCsv(exportPopover)"
         >
           匯出
@@ -181,7 +181,7 @@
                   併入
                   <a
                     routerLink="/parent/payments"
-                    class="inline-flex min-h-11 items-center text-zinc-900 underline-offset-[3px]"
+                    class="inline-flex min-h-11 items-center text-zinc-900 underline-offset-3"
                     >{{ nextMonthLabel(month.month) }}的帳單</a
                   >
                 </p>

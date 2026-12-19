@@ -219,7 +219,7 @@
           <dt class="text-zinc-600">分校電話</dt>
           <dd class="m-0" data-part="campus-phone">
             <a
-              class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
+              class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-3"
               [href]="'tel:' + phone"
               >{{ phone }}</a
             >
@@ -235,7 +235,7 @@
           @if (selectedPhase() === 'past' || selectedPhase() === 'live') {
             ·
             <a
-              class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
+              class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-3"
               routerLink="/parent/attendance"
               (click)="closeDetail()"
               >到班紀錄</a
@@ -249,7 +249,7 @@
             @if (selectedPhase() === 'past') {
               ·
               <a
-                class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
+                class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-3"
                 routerLink="/parent/grades"
                 (click)="closeDetail()"
                 >看成績</a
@@ -298,7 +298,7 @@
                   >
                   @if (entry.editedAfterSign) {
                     <span
-                      class="inline-flex rounded-full bg-zinc-900 px-2 text-xs leading-[20px] font-bold text-white"
+                      class="inline-flex rounded-full bg-zinc-900 px-2 text-xs leading-5 font-bold text-white"
                       >有更新</span
                     >
                   }

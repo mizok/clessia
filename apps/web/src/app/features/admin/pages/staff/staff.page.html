@@ -119,7 +119,7 @@
           }
           @if (setupOpen()) {
             <a
-              class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+              class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-3 hover:text-zinc-900"
               routerLink="/admin/getting-started"
               data-testid="empty-prev"
               >看建置順序</a
@@ -171,7 +171,7 @@
                   <div class="col-start-1 min-w-0 wide:col-auto">
                     <button
                       type="button"
-                      class="min-h-11 cursor-pointer border-0 bg-transparent p-0 text-left text-lg leading-normal font-bold underline-offset-[3px] hover:underline focus-visible:outline-2 focus-visible:outline-accent-500 wide:min-h-0"
+                      class="min-h-11 cursor-pointer border-0 bg-transparent p-0 text-left text-lg leading-normal font-bold underline-offset-3 hover:underline focus-visible:outline-2 focus-visible:outline-accent-500 wide:min-h-0"
                       [class.text-zinc-900]="staff.status === 'active'"
                       [class.text-zinc-600]="staff.status !== 'active'"
                       [attr.aria-label]="staff.displayName + ' 的編輯'"
@@ -186,7 +186,7 @@
                       !staff.roles.includes('kiosk')
                     ) {
                       <span
-                        class="ml-1 inline-flex h-[22px] items-center rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800"
+                        class="ml-1 inline-flex h-5.5 items-center rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800"
                         >還沒登入過</span
                       >
                     }
@@ -196,7 +196,7 @@
                       [id]="staff.parentId"
                       [linkable]="staff.parentInScope"
                     />
-                    <span class="mt-0.5 block text-sm [overflow-wrap:anywhere] text-zinc-600">{{
+                    <span class="mt-0.5 block text-sm wrap-anywhere text-zinc-600">{{
                       staff.email
                     }}</span>
                   </div>
@@ -207,12 +207,12 @@
                     @for (role of staff.roles; track role) {
                       @if (role === 'admin') {
                         <span
-                          class="inline-flex h-[22px] items-center rounded-full bg-zinc-900 px-2 text-sm font-semibold text-white"
+                          class="inline-flex h-5.5 items-center rounded-full bg-zinc-900 px-2 text-sm font-semibold text-white"
                           >{{ getRoleLabel(role) }}</span
                         >
                       } @else {
                         <span
-                          class="inline-flex h-[22px] items-center rounded-full bg-zinc-100 px-2 text-sm font-semibold text-zinc-800"
+                          class="inline-flex h-5.5 items-center rounded-full bg-zinc-100 px-2 text-sm font-semibold text-zinc-800"
                           >{{ getRoleLabel(role) }}</span
                         >
                       }
@@ -220,14 +220,14 @@
                     @if (staff.isOwner) {
                       <!-- 機構擁有者（12-05）：權限誰都不能改，不給「權限 N 項」那顆鈕 -->
                       <span
-                        class="inline-flex h-[22px] items-center rounded-full bg-accent-50 px-2 text-sm font-semibold text-accent-700"
+                        class="inline-flex h-5.5 items-center rounded-full bg-accent-50 px-2 text-sm font-semibold text-accent-700"
                         [attr.data-testid]="'staff-owner-' + staff.id"
                         >機構擁有者</span
                       >
                     } @else if (staff.roles.includes('admin')) {
                       <button
                         type="button"
-                        class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm leading-normal text-zinc-700 underline decoration-zinc-300 underline-offset-[3px] hover:decoration-current wide:inline-block wide:min-h-0"
+                        class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-sm leading-normal text-zinc-700 underline decoration-zinc-300 underline-offset-3 hover:decoration-current wide:inline-block wide:min-h-0"
                         [attr.data-testid]="'permission-count-' + staff.id"
                         (click)="openPermissions(staff)"
                       >
@@ -251,14 +251,14 @@
                       ) {
                         <a
                           routerLink="/admin/settings/campuses"
-                          class="inline-flex min-h-11 items-center text-inherit underline decoration-zinc-300 underline-offset-[3px] wide:inline wide:min-h-0"
+                          class="inline-flex min-h-11 items-center text-inherit underline decoration-zinc-300 underline-offset-3 wide:inline wide:min-h-0"
                           >{{ name }}</a
                         >{{ last ? '' : '、' }}
                       }
                       @if (staff.campusIds.length === 0) {
                         <!-- 未指派紅字（12-05）：同「未指派」chip 的意思，一眼看出這位還沒分校 -->
                         <span
-                          class="inline-flex h-[22px] items-center rounded-full bg-error-100 px-2 text-sm font-semibold whitespace-nowrap text-error-700"
+                          class="inline-flex h-5.5 items-center rounded-full bg-error-100 px-2 text-sm font-semibold whitespace-nowrap text-error-700"
                           data-testid="staff-unassigned-campus"
                           >未指派分校</span
                         >

@@ -29,7 +29,7 @@
         ) {
           <a
             [attr.href]="'#' + t.key"
-            class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base no-underline leading-[1.5] whitespace-nowrap hover:text-zinc-900 wide:min-h-10"
+            class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base no-underline leading-normal whitespace-nowrap hover:text-zinc-900 wide:min-h-10"
             [class.border-zinc-900]="tab() === t.key"
             [class.font-semibold]="tab() === t.key"
             [class.text-zinc-900]="tab() === t.key"
@@ -41,7 +41,7 @@
           >
             {{ t.label }}
             @if (t.key === 'records') {
-              <span class="text-base leading-[1.5] font-normal text-zinc-600 tabular-nums">{{
+              <span class="text-base leading-normal font-normal text-zinc-600 tabular-nums">{{
                 requests().length
               }}</span>
             }
@@ -121,7 +121,7 @@
                 -->
                 <div aria-hidden="true" data-testid="catalog-skeleton">
                   <span
-                    class="skeleton mt-4 mb-2 block h-[1.4em] w-[8ch] rounded-sm text-[13px]"
+                    class="skeleton mt-4 mb-2 block h-[1.4em] w-[8ch] rounded-sm text-md"
                   ></span>
                   @for (i of [1, 2, 3]; track i) {
                     <div
@@ -137,7 +137,7 @@
                 </div>
               } @else {
                 @for (g of groups(); track g.title) {
-                  <h3 class="mt-4 mb-2 text-[13px] font-bold tracking-[0.04em] text-zinc-800">
+                  <h3 class="mt-4 mb-2 text-md font-bold tracking-[0.04em] text-zinc-800">
                     {{ g.title }}
                   </h3>
                   @for (c of g.items; track c.classId) {
@@ -202,7 +202,7 @@
           </label>
           <input
             id="trial-slot"
-            class="h-10 w-full max-w-[360px] rounded-md border border-solid border-zinc-300 bg-white px-3 text-base [font:inherit] focus:border-zinc-900 focus:outline-none max-wide:h-11 max-wide:max-w-none"
+            class="h-10 w-full max-w-90 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base [font:inherit] focus:border-zinc-900 focus:outline-none max-wide:h-11 max-wide:max-w-none"
             placeholder="例如：週六上午、平日晚上"
             autocomplete="off"
             [value]="slot()"
@@ -287,7 +287,7 @@
       </p>
       @if (r.status === 'scheduled' && r.sessions.length) {
         <div class="rounded-md bg-zinc-100 p-4 text-base" data-arrangement>
-          <h3 class="m-0 mb-2 text-[13px] font-bold text-zinc-800">試聽安排 · {{ r.className }}</h3>
+          <h3 class="m-0 mb-2 text-md font-bold text-zinc-800">試聽安排 · {{ r.className }}</h3>
           @for (line of arrangement(r); track $index) {
             <p class="m-0">
               <b class="tabular-nums">{{ line }}</b>
@@ -329,7 +329,7 @@
       </ol>
       @if (isOpen(r)) {
         <div class="rounded-md bg-zinc-100 p-4 text-base" data-call>
-          <h3 class="m-0 mb-2 text-[13px] font-bold text-zinc-800">要取消或改時間</h3>
+          <h3 class="m-0 mb-2 text-md font-bold text-zinc-800">要取消或改時間</h3>
           @if (r.campusPhone; as phone) {
             <p class="m-0">
               請打電話給補習班：<b class="tabular-nums">{{ phone }}</b>

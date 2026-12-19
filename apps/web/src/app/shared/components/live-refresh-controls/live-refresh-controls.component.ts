@@ -19,7 +19,7 @@ import type { LiveRefresh } from '@core/live-refresh';
         上次更新{{ ago() }} ·
         <button
           type="button"
-          class="min-h-11 cursor-pointer border-0 bg-transparent p-0 font-semibold text-band-ink underline underline-offset-[3px] wide:min-h-0"
+          class="min-h-11 cursor-pointer border-0 bg-transparent p-0 font-semibold text-band-ink underline underline-offset-3 wide:min-h-0"
           (click)="live().refresh()"
         >
           點此重試

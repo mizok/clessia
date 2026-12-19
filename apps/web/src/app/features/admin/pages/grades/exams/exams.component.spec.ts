@@ -569,7 +569,7 @@ describe('ExamsComponent', () => {
     it('章頭用 listRow：手機章名 28px', () => {
       openPending([mockAcademyExams[0]]);
       const name = chapterEls()[0]?.querySelector('.chapter-head__name');
-      expect(name?.classList).toContain('text-[28px]');
+      expect(name?.classList).toContain('text-3xl');
     });
 
     it('待處理：還沒登／登到一半兩章，各自場數；全部分頁沒有章', () => {
