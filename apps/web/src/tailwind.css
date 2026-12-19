@@ -313,6 +313,10 @@
   /* 視窗底部被佔掉的高度：預設只有 safe-area；手機殼有底部分頁列時由 ShellLayout 改成列高＋safe-area。
      貼底的 fixed 元件（停靠列、批次列）用它，不要直接寫 env(safe-area-inset-bottom) */
   --bottom-chrome: env(safe-area-inset-bottom, 0px);
+  /* 視窗頂端被狀態列佔掉的高度（#3133）：iOS 主畫面 PWA（black-translucent）才非零，瀏覽器、桌機、Android 都是 0。
+     頂到螢幕上緣的面（殼層頂欄、手機抽屜、貼底抽屜的高上限、kiosk、PublicShell）用它，不要直接寫 env(safe-area-inset-top)。
+     狀態列字恆為白色：白底面頂到上緣時那一截塗 zinc-900（PublicShell 軌道的 ::before），殼層靠黑頂欄 */
+  --top-chrome: env(safe-area-inset-top, 0px);
   --tray-height: 60px;
   --tray-clearance: calc(var(--tray-height) + env(safe-area-inset-bottom, 0px));
   --tray-top: calc(var(--tray-height) + var(--bottom-chrome));

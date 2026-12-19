@@ -9,6 +9,10 @@
     <!-- viewport-fit=cover（#3036）：沒有它 iOS 的 env(safe-area-inset-*) 一律是 0，底部列、浮動鈕會貼到 Home 指示條 -->
     <!-- prettier-ignore -->
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <!-- #3133：主畫面 PWA 的狀態列。沒有 black-translucent 時 iOS 不讓網頁畫到狀態列底下（env(safe-area-inset-top) 恆為 0），
+         改由 iOS 自己補一片毛玻璃＋漸層，上緣糊成一團。有了它狀態列字恆為白色：頂到上緣的面要讓出 --top-chrome，
+         白底面那一截塗深色（tailwind.css 的 --top-chrome 註解） -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <!--
     #1595 P3a：/api/me 在這裡就先發，跟 main.js 的下載＋bootstrap 重疊，不用等 Angular 起來才問。
     AuthService 首次載入接手這個 promise（見 takeEarlyMe）；失敗、逾時、回的不是 JSON
