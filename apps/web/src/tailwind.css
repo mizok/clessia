@@ -78,6 +78,7 @@
 @source './app/features/select-role';
 @source './app/features/teacher/pages/schedule';
 @source './app/features/teacher/pages/students';
+@source './app/features/teacher/pages/grades';
 @source './app/features/admin/pages/subjects';
 @source './app/features/admin/pages/checkin';
 @source './app/features/admin/pages/applications';
@@ -130,6 +131,7 @@
 @source './app/shared/components/jdenticon-avatar';
 @source './app/shared/components/status';
 @source './app/shared/components/skeleton';
+@source './app/shared/components/score-entry';
 @source './app/features/admin/pages/staff';
 @source './app/shared/components/live-refresh-controls';
 @source './app/shared/components/live-refresh-button';

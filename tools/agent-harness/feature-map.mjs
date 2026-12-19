@@ -200,7 +200,7 @@ const AREAS = [
   },
   {
     name: '考試與成績',
-    pages: ['admin/grades', 'parent/grades'],
+    pages: ['admin/grades', 'teacher/grades', 'parent/grades'],
     routes: ['academy-exams', 'school-exams', 'scores'],
     specs: ['admin/student-affairs/grades.md', 'teacher/assessments.md', 'parent/grades.md'],
   },

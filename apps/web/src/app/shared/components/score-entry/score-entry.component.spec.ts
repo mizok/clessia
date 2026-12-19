@@ -9,6 +9,8 @@ import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { ScoreEntryComponent } from './score-entry.component';
 import { environment } from '@env/environment';
 import { ReferenceDataService } from '@core/reference-data.service';
+import { AuthService } from '@core/auth.service';
+import { signal } from '@angular/core';
 
 describe('ScoreEntryComponent', () => {
   let component: ScoreEntryComponent;
@@ -74,7 +76,7 @@ describe('ScoreEntryComponent', () => {
     scoresReq.forEach((r) => r.flush({ data: mockScores }));
   }
 
-  async function setup(type: string, id: string) {
+  async function setup(type: string, id: string, opts: { teacher?: boolean; userId?: string } = {}) {
     TestBed.resetTestingModule();
 
     await TestBed.configureTestingModule({
@@ -86,10 +88,11 @@ describe('ScoreEntryComponent', () => {
         provideRouter([]),
         provideNoopAnimations(),
         { provide: ReferenceDataService, useValue: refDataStub },
+        { provide: AuthService, useValue: { user: signal({ id: opts.userId ?? 'u-admin' }) } },
         {
           provide: ActivatedRoute,
           useValue: {
-            snapshot: { params: { type, id } },
+            snapshot: { params: opts.teacher ? { id } : { type, id } },
           },
         },
       ],
@@ -98,6 +101,7 @@ describe('ScoreEntryComponent', () => {
     fixture = TestBed.createComponent(ScoreEntryComponent);
     component = fixture.componentInstance;
     http = TestBed.inject(HttpTestingController);
+    if (opts.teacher) fixture.componentRef.setInput('teacher', true);
 
     fixture.detectChanges(); // ngOnInit
   }
@@ -469,6 +473,74 @@ describe('ScoreEntryComponent', () => {
       expect(link.textContent!.trim()).toBe('數學A班');
       expect(link.getAttribute('href')).toBe('/admin/courses/course-9/classes/cls-1');
       expect(el().querySelector('app-page-open')!.textContent).toContain('4/1（三）');
+    });
+  });
+
+  /**
+   * 老師端（#3122）：同一個元件、路由資料 `teacher: true`。跨班考試只列自己任課班的學生
+   * （API 寫入只收這些人），返回「成績登錄」、學生名不連管理端、沒有「加入其他學生」、
+   * 「標記完成」只給建立者。
+   */
+  describe('老師端（#3122）', () => {
+    const el = () => fixture.nativeElement as HTMLElement;
+    const q = (part: string) => el().querySelector<HTMLElement>(`[data-part="${part}"]`);
+    const crossClassScores = [
+      { ...mockScores[0], studentId: 'stu-1', studentName: '王小明', classIds: ['cls-1'] },
+      { ...mockScores[0], studentId: 'stu-2', studentName: '李小華', classIds: ['cls-2'] },
+      { ...mockScores[0], studentId: 'stu-3', studentName: '陳跨班', classIds: ['cls-2', 'cls-1'] },
+    ];
+
+    /** 老師：考試詳情＋「我任課的學生」（班從這裡來）一起到，名單才畫 */
+    async function teacherReady(createdBy: string | null = null) {
+      await setup('academy', 'a1', { teacher: true, userId: 'u-teacher' });
+      http
+        .expectOne(`${environment.apiUrl}/api/academy-exams/a1`)
+        .flush({ data: { ...mockAcademyDetail, createdBy } });
+      http
+        .expectOne((r) => r.url === `${environment.apiUrl}/api/students`)
+        .flush({
+          data: [{ id: 'stu-1', name: '王小明', classes: [{ id: 'cls-1', name: '數學A班' }] }],
+          meta: { total: 1, page: 1, pageSize: 100 },
+        });
+      fixture.detectChanges();
+      http
+        .expectOne(`${environment.apiUrl}/api/academy-exams/a1/scores`)
+        .flush({ data: crossClassScores });
+      await fixture.whenStable();
+      fixture.detectChanges();
+    }
+
+    it('跨班考試只列自己任課班的學生（含跨到自己班的），別班的不在名單、也不算進合計', async () => {
+      await teacherReady();
+      const editor = component['academyEditor']()!;
+      expect(editor['rows']().map((r) => r.studentName)).toEqual(['王小明', '陳跨班']);
+      // 三位都有分數；別班那位不算進來＝2／2，不是 3／3
+      expect(q('tally')!.textContent).toContain('2／2 已登錄');
+    });
+
+    it('副行只寫自己的班，別人的班只說「另 N 個班」', async () => {
+      await teacherReady();
+      expect(component['academySub']()!.className).toBe('數學A班 · 另 1 個班');
+    });
+
+    it('返回連結是「成績登錄」、指 /teacher/grades；學生名是純文字，不連管理端學生頁', async () => {
+      await teacherReady();
+      const back = el().querySelector<HTMLAnchorElement>('a[href="/teacher/grades"]');
+      expect(back?.textContent).toContain('成績登錄');
+      expect(el().querySelector('a[href^="/admin"]')).toBeNull();
+      expect(q('student-name')?.textContent).toContain('王小明');
+    });
+
+    it('沒有「加入其他學生」；不是自己建的考試沒有「標記完成」，其餘標記缺考還在', async () => {
+      await teacherReady('someone-else');
+      expect(q('add-student')).toBeNull();
+      expect(q('complete')).toBeNull();
+      expect(q('mark-absent')).not.toBeNull();
+    });
+
+    it('自己建的考試有「標記完成」', async () => {
+      await teacherReady('u-teacher');
+      expect(q('complete')).not.toBeNull();
     });
   });
 });

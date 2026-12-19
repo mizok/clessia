@@ -493,6 +493,8 @@ export interface CardView {
   } | null;
   readonly tags: readonly string[];
   readonly todos: readonly string[];
+  /** 成績還沒登完的考試（「第四次小考成績未登錄」），點了去老師的登分頁（#3122） */
+  readonly examLinks: readonly { readonly id: string; readonly label: string }[];
   /** 日誌已發布那句（「已發布 · 通知了 N 位」，#2924 第五輪 T1）；沒發布 `null` */
   readonly logNote: string | null;
   readonly actions: readonly CardAction[];
@@ -510,8 +512,8 @@ export interface CardInput {
   /** 那班那天的日誌；`null`＝沒有、`undefined`＝讀不到 */
   readonly log:
     { readonly published: boolean; readonly notifiedCount?: number | null } | null | undefined;
-  /** 成績還沒登完的考試名 */
-  readonly examTodos: readonly string[];
+  /** 成績還沒登完的考試 */
+  readonly examTodos: readonly { readonly id: string; readonly name: string }[];
 }
 
 /**
@@ -581,7 +583,16 @@ export function cardView(input: CardInput): CardView {
   const tags = tagsOf(s, input.changes);
 
   if (isCancelled(s)) {
-    return { state: 'C6', stateText, att: null, tags, todos: [], logNote: null, actions: [] };
+    return {
+      state: 'C6',
+      stateText,
+      att: null,
+      tags,
+      todos: [],
+      examLinks: [],
+      logNote: null,
+      actions: [],
+    };
   }
 
   const actions: CardAction[] = [];
@@ -650,7 +661,7 @@ export function cardView(input: CardInput): CardView {
     if (input.log && !input.log.published) todos.push('聯絡簿寫了，還沒發布');
     actions.push({ kind: 'log', label: input.log ? '改聯絡簿' : '寫聯絡簿', primary: false });
   }
-  for (const name of input.examTodos) todos.push(`${name}成績未登錄`);
+  const examLinks = input.examTodos.map((e) => ({ id: e.id, label: `${e.name}成績未登錄` }));
 
   // 沒有出勤事件就開不了名單（後端讀取時補建；停課刻意不建）：誠實關掉入口，不送 null 進去
   const usable =
@@ -662,7 +673,7 @@ export function cardView(input: CardInput): CardView {
         ? `已發布 · 通知了 ${input.log.notifiedCount} 位`
         : '已發布'
       : null;
-  return { state, stateText, att, tags, todos, logNote, actions: usable };
+  return { state, stateText, att, tags, todos, examLinks, logNote, actions: usable };
 }
 
 // ────────────────────────────── D 異動 ──────────────────────────────

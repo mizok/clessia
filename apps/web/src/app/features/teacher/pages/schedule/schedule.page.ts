@@ -14,7 +14,8 @@ import {
 } from '@angular/core';
 import { DialogService, DynamicDialogModule } from 'primeng/dynamicdialog';
 import { map, type Observable } from 'rxjs';
-import type { RouteObj } from '@core/smart-enums/routes-catalog';
+import { RouterLink } from '@angular/router';
+import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
 import { AttendanceService, type EventSessionSummary } from '@core/attendance.service';
 import { SessionsService, type TeacherSessionChange } from '@core/sessions.service';
 import { ContactBookService } from '@core/contact-book.service';
@@ -74,6 +75,7 @@ import {
   weekdayOf,
   type AsideRow,
   type CardAction,
+  type CardInput,
   type CardView,
   type ScheduleCtx,
 } from './schedule.util';
@@ -81,6 +83,8 @@ import {
 type Session = EventSessionSummary;
 /** 一支來源的狀態：`undefined`＝讀取中、`null`＝讀不到（E2）、其他＝資料 */
 type Loaded<T> = T | null | undefined;
+/** 那班那天成績還沒登完的考試（課卡連到登分頁，#3122） */
+type ExamTodo = CardInput['examTodos'][number];
 
 /** 週條圖例（B12）：點的形狀與色同 app-status-dot 的 mark */
 const LEGEND_MARKS: ReadonlyArray<readonly [StatusTone, string]> = [
@@ -125,12 +129,15 @@ export type DayItem =
     LoadFailedComponent,
     StepMotionDirective,
     SelectedIndicatorDirective,
+    RouterLink,
   ],
   providers: [DialogService],
   templateUrl: './schedule.page.html',
 })
 export class SchedulePage implements OnInit {
   readonly page = input.required<RouteObj>();
+  /** 課卡「成績未登錄」連過去的登分頁（#3122） */
+  protected readonly gradesLink = RoutesCatalog.TEACHER_GRADES.absolutePath;
   /** 網址的 `?date=yyyy-MM-dd`：直接落在那天（#2500）；格式不對當沒帶（E1） */
   readonly date = input<string>();
 
@@ -177,7 +184,7 @@ export class SchedulePage implements OnInit {
   /** 選中那天：每班還沒寫的人數（C8a） */
   private readonly missingDay = signal<Loaded<ReadonlyMap<string, number>>>(undefined);
   private readonly logs = signal<Loaded<ClassLog[]>>(undefined);
-  private readonly exams = signal<Loaded<ReadonlyMap<string, string[]>>>(undefined);
+  private readonly exams = signal<Loaded<ReadonlyMap<string, ExamTodo[]>>>(undefined);
   private readonly changesRecent = signal<Loaded<TeacherSessionChange[]>>(undefined);
   private readonly changesShown = signal<Loaded<TeacherSessionChange[]>>(undefined);
   /** 本週之後第一堂（近兩週沒有才查下一週一次）；`null`＝下一週也沒有 */
@@ -562,14 +569,14 @@ export class SchedulePage implements OnInit {
     this.load(this.exams, () =>
       this.academyExamsService.list({ todo: true, dateFrom: from, dateTo: to, pageSize: 200 }).pipe(
         map((res) => {
-          const out = new Map<string, string[]>();
+          const out = new Map<string, ExamTodo[]>();
           for (const exam of res.data) {
             for (const cls of exam.classes) {
               const key = `${cls.id}|${exam.examDate}`;
-              out.set(key, [...(out.get(key) ?? []), exam.name]);
+              out.set(key, [...(out.get(key) ?? []), { id: exam.id, name: exam.name }]);
             }
           }
-          return out as ReadonlyMap<string, string[]>;
+          return out as ReadonlyMap<string, ExamTodo[]>;
         }),
       ),
     );

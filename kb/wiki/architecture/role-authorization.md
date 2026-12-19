@@ -100,7 +100,7 @@ DELETE 只給 admin）就在該 route 檔內再加一道，收斂但不放寬。
 範圍限制一起做完 —— 先開路、之後才補範圍的話，中間那段時間就是個洞。
 
 `teacher/students` 已照這個順序交付（見 [[architecture/teacher-students-view]]）；
-`teacher/assessments` 的頁面還不存在，所以 `scores` / `academy-exams` 仍未對老師開放。
+`academy-exams` 也已帶老師範圍對老師開放，頁面是 `/teacher/grades`（#3122，見 [[specs/teacher/assessments]]）。
 
 家長端 11 個頁面仍是空殼，除了 `announcements`（家長端收件匣尚未實作，但 route 已對
 `parent` 開放）之外只有 `me`。

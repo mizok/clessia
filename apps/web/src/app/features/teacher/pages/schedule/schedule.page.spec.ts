@@ -71,6 +71,8 @@ interface Opts {
   responsible?: 'admin' | 'teacher';
   settingsFail?: boolean;
   date?: string;
+  /** 還沒登完的考試（academy-exams 列表 todo） */
+  exams?: { id: string; name: string; examDate: string; classes: { id: string }[] }[];
   logs?: {
     classId: string;
     logDate: string;
@@ -110,7 +112,7 @@ describe('SchedulePage', () => {
     spies.summary = or('summary', () => of({ data: o.summary ?? [], meta: { total: 0 } }));
     spies.missing = or('missing', () => of({ data: [] }));
     spies.logs = or('logs', () => of({ data: o.logs ?? [] }));
-    spies.exams = or('exams', () => of({ data: [], meta: { total: 0 } }));
+    spies.exams = or('exams', () => of({ data: o.exams ?? [], meta: { total: 0 } }));
     spies.changes = or('changes', () =>
       of({
         data: (o.changes ?? []).map((c, i) => ({
@@ -303,6 +305,20 @@ describe('SchedulePage', () => {
         if (k === key) expect(v.mock.calls.length, k).toBe(counts[k]! + 1);
         else expect(v.mock.calls.length, k).toBe(counts[k]);
       }
+    });
+
+    // #3122：課卡的「成績未登錄」連到老師的登分頁
+    it('成績未登錄：卡上是連到 /teacher/grades/<考試> 的連結', async () => {
+      await setup({
+        sessions: [s({ eventDate: '2027-03-04' })],
+        date: '2027-03-04',
+        exams: [{ id: 'x4', name: '第四次小考', examDate: '2027-03-04', classes: [{ id: 'c1' }] }],
+      });
+      const link = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>(
+        '[data-part="exam-todo"]',
+      );
+      expect(link?.getAttribute('href')).toBe('/teacher/grades/x4');
+      expect(link?.textContent).toContain('第四次小考成績未登錄');
     });
 
     // #2924 第五輪 T1：發布後卡片寫「已發布 · 通知了 N 位」，重整後也看得到（讀 class_logs.notified_count）

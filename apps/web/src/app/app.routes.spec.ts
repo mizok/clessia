@@ -139,11 +139,12 @@ describe('老師儀表板刪除之後', () => {
     expect(menuEntries.map((e) => e.absolutePath)).not.toContain('/teacher/dashboard');
   });
 
-  /** 刪一頁之後底部導覽從 4 個變 3 個；超過 4 個才會出現「更多」，所以不該有 */
-  it('老師選單剩三項', () => {
+  /** 刪儀表板後剩三項；#3122 加成績登錄回到四項（底部列四格剛好滿，不會出現「更多」） */
+  it('老師選單四項：課表、學生、成績登錄、通知中心', () => {
     const teacherItems = menuEntries.filter((e) => e.absolutePath.startsWith('/teacher/'));
 
     expect(teacherItems.map((e) => e.absolutePath).sort()).toEqual([
+      '/teacher/grades',
       '/teacher/notifications',
       '/teacher/schedule',
       '/teacher/students',

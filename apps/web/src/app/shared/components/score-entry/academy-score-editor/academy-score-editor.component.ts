@@ -102,6 +102,13 @@ export class AcademyScoreEditorComponent implements OnInit {
   readonly exam = input.required<AcademyExamDetail>();
   readonly examId = input.required<string>();
   readonly disabled = input(false);
+  /**
+   * 只列這些班的學生（老師端＝自己任課的班，#3122）；null＝全部。跨班考試裡別班的學生老師
+   * 看不到也存不了（API 寫入只收任課班的學生，混進一位就整批 403），所以名單、班級篩選、合計都收在這裡
+   */
+  readonly onlyClassIds = input<readonly string[] | null>(null);
+  /** 學生名連到管理端學生頁；老師端沒有那頁，false 時是純文字 */
+  readonly linkStudents = input(true);
 
   readonly dirtyChange = output<boolean>();
   readonly savingChange = output<boolean>();
@@ -127,10 +134,12 @@ export class AcademyScoreEditorComponent implements OnInit {
 
   protected readonly classOptions = computed(() => {
     const exam = this.exam();
-    if (!exam || exam.classes.length <= 1) return [];
+    const only = this.onlyClassIds();
+    const classes = only ? exam?.classes.filter((c) => only.includes(c.classId)) : exam?.classes;
+    if (!classes || classes.length <= 1) return [];
     return [
       { label: '全部班級', value: null as string | null },
-      ...exam.classes.map((c) => ({ label: c.className, value: c.classId as string | null })),
+      ...classes.map((c) => ({ label: c.className, value: c.classId as string | null })),
     ];
   });
 
@@ -243,7 +252,9 @@ export class AcademyScoreEditorComponent implements OnInit {
   }
 
   private toScoreRows(scores: AcademyScore[]): ScoreRow[] {
-    return scores.map((s) => ({
+    const only = this.onlyClassIds();
+    const visible = only ? scores.filter((s) => s.classIds.some((id) => only.includes(id))) : scores;
+    return visible.map((s) => ({
       studentId: s.studentId,
       studentName: s.studentName,
       studentGrade: s.studentGrade,

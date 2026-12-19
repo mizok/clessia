@@ -586,6 +586,26 @@ export class RoutesCatalog {
     true,
     NavigationGroup.TEACHER_ACADEMICS,
   );
+  /** 老師端成績登錄（#3122）：我任課班的補習班考試 → 點一場登分。選單排在「學生」之後 */
+  public static readonly TEACHER_GRADES = this.register(
+    'grades',
+    '/teacher/grades',
+    '成績登錄',
+    UserType.TEACHER,
+    'pi-pencil',
+    true,
+    NavigationGroup.TEACHER_ACADEMICS,
+  );
+  /** 登分頁：跟管理端同一個元件（`shared/components/score-entry`），只有補習班考試 */
+  public static readonly TEACHER_GRADES_SCORE_ENTRY = this.register(
+    'grades/:id',
+    '/teacher/grades/:id',
+    '成績登錄',
+    UserType.TEACHER,
+    'pi-pencil',
+    false,
+    NavigationGroup.TEACHER_ACADEMICS,
+  );
 
   // Parent
   public static readonly PARENT_ROOT = this.register(

@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, forkJoin, map, mergeMap, of } from 'rxjs';
 import { environment } from '@env/environment';
 import type { CampusCounts } from './campus-context.service';
 
@@ -237,6 +237,28 @@ export class StudentsService {
     return this.http.get<StudentListResponse>(this.endpoint, {
       params: this.toQueryParams(params),
     });
+  }
+
+  /**
+   * 老師任課的學生，一頁一頁拿到底（老師端學生頁、成績登錄共用）。API 單頁上限 100，超過就會被
+   * **靜默截斷**，所以用 `meta.total` 算頁數，任何一頁失敗就整體失敗（半份名單配完整的數字句比錯誤更糟）。
+   * 範圍由後端依角色強制（`classes` 也只含自己任課的班），帶旗標只是表達意圖。
+   */
+  listAllTaughtByMe(): Observable<Student[]> {
+    const pageSize = 100;
+    const fetchPage = (page: number) => this.list({ taughtByMe: true, pageSize, page });
+    return fetchPage(1).pipe(
+      mergeMap((first) => {
+        const lastPage = Math.ceil(first.meta.total / pageSize);
+        if (lastPage <= 1) return of(first.data);
+        const rest = Array.from({ length: lastPage - 1 }, (_, i) => fetchPage(i + 2));
+        return forkJoin(rest).pipe(
+          map((pages) => [first.data, ...pages.map((r) => r.data)].flat()),
+        );
+      }),
+      // 翻頁途中資料有增減時，同一人可能落在相鄰兩頁
+      map((all) => [...new Map(all.map((s) => [s.id, s])).values()]),
+    );
   }
 
   create(input: CreateStudentInput): Observable<{ data: Student }> {

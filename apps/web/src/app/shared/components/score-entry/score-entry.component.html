@@ -8,12 +8,12 @@
   <a
     openBack
     class="mb-4 inline-flex min-h-11 items-center gap-1 text-md font-medium text-band-ink-muted no-underline hover:text-band-ink wide:min-h-0 group/link"
-    routerLink="/admin/grades/exams"
+    [routerLink]="backLink()"
   >
     <i class="pi pi-arrow-left text-sm" aria-hidden="true"></i
-    ><span class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
-      >考試管理</span
-    >
+    ><span class="group-hover/link:underline group-hover/link:underline-offset-[3px]">{{
+      backLabel()
+    }}</span>
   </a>
   <ng-container openTitle>
     @if (examInfo(); as info) {
@@ -149,11 +149,11 @@
       @if (!isClosed()) {
         <app-page-actions
           class="wide:ml-auto"
-          [primary]="completeAction"
+          [primary]="canComplete() ? completeAction : absentAction"
           [primaryOnDesktop]="false"
-          [secondary]="absentAction"
+          [secondary]="canComplete() ? absentAction : null"
           [secondaryOnDesktop]="false"
-          (primaryClick)="openComplete()"
+          (primaryClick)="canComplete() ? openComplete() : editor.markRestAbsent()"
           (secondaryClick)="editor.markRestAbsent()"
         >
           <button
@@ -164,24 +164,28 @@
           >
             其餘標記缺考
           </button>
-          <button
-            type="button"
-            class="tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
-            data-part="add-student"
-            [attr.aria-expanded]="editor.addingStudent()"
-            (click)="editor.addingStudent.set(true)"
-          >
-            加入其他學生
-          </button>
-          <button
-            type="button"
-            class="tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:bg-accent-vivid-2 disabled:cursor-default disabled:opacity-60"
-            data-part="complete"
-            [disabled]="completing() || saving()"
-            (click)="openComplete()"
-          >
-            標記完成
-          </button>
+          @if (!teacher()) {
+            <button
+              type="button"
+              class="tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+              data-part="add-student"
+              [attr.aria-expanded]="editor.addingStudent()"
+              (click)="editor.addingStudent.set(true)"
+            >
+              加入其他學生
+            </button>
+          }
+          @if (canComplete()) {
+            <button
+              type="button"
+              class="tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:bg-accent-vivid-2 disabled:cursor-default disabled:opacity-60"
+              data-part="complete"
+              [disabled]="completing() || saving()"
+              (click)="openComplete()"
+            >
+              標記完成
+            </button>
+          }
         </app-page-actions>
       }
     </div>
@@ -208,6 +212,8 @@
         #academyEditor
         [exam]="exam"
         [examId]="examId()"
+        [onlyClassIds]="myClassIds()"
+        [linkStudents]="!teacher()"
         (dirtyChange)="onDirtyChange($event)"
         (savingChange)="onSavingChange($event)"
         (saved)="onSaved()"
