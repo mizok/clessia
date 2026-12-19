@@ -22,7 +22,7 @@
       <nav class="flex items-center gap-5 max-wide:hidden" aria-label="主要導覽">
         @for (item of nav.topItems(); track item.route) {
           <a
-            class="inline-flex min-h-11 shrink-0 items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 no-underline hover:border-zinc-400 hover:text-white aria-[current=page]:border-b-2 aria-[current=page]:border-accent-vivid aria-[current=page]:font-semibold aria-[current=page]:text-white wide:min-h-0"
+            class="inline-flex min-h-11 shrink-0 items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent py-0.5 text-base leading-normal font-medium whitespace-nowrap text-zinc-300 no-underline hover:border-zinc-400 hover:text-white aria-[current=page]:border-b-2 aria-[current=page]:border-accent-vivid aria-[current=page]:font-semibold aria-[current=page]:text-white wide:min-h-0"
             [routerLink]="item.route"
             routerLinkActive
             ariaCurrentWhenActive="page"
@@ -32,13 +32,13 @@
         @if (moreSections().length > 0) {
           <!-- 目前頁在「更多」裡（含詳情子路徑）就畫底線，跟直達連結的目前頁同一個樣子 -->
           <button
-            class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-[1.5] font-medium whitespace-nowrap text-zinc-300 hover:text-white aria-[current=true]:border-b-2 aria-[current=true]:border-accent-vivid aria-[current=true]:font-semibold aria-[current=true]:text-white wide:min-h-0"
+            class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid border-transparent bg-transparent px-0 py-0.5 text-base leading-normal font-medium whitespace-nowrap text-zinc-300 hover:text-white aria-[current=true]:border-b-2 aria-[current=true]:border-accent-vivid aria-[current=true]:font-semibold aria-[current=true]:text-white wide:min-h-0"
             type="button"
             popovertarget="shell-more"
             [attr.aria-expanded]="moreOpen()"
             [attr.aria-current]="moreActive() || null"
           >
-            更多<i class="pi pi-chevron-down text-[14px]" aria-hidden="true"></i>
+            更多<i class="pi pi-chevron-down text-base" aria-hidden="true"></i>
           </button>
         }
       </nav>
@@ -65,7 +65,7 @@
           } @else {
             <!-- A6 `.top__campus`：白字 14px、右側留 18px 放箭頭，沒有圖示、沒有底色（#1314 殼層）；手機同樣顯示名字，放不下就換行（A6 兩列頂欄） -->
             <button
-              class="relative inline-flex min-h-11 max-w-40 min-w-0 cursor-pointer items-center border-0 bg-transparent py-1 pr-[18px] pl-0 text-base leading-[1.5] text-white wide:min-h-0"
+              class="relative inline-flex min-h-11 max-w-40 min-w-0 cursor-pointer items-center border-0 bg-transparent py-1 pr-[18px] pl-0 text-base leading-normal text-white wide:min-h-0"
               type="button"
               popovertarget="shell-campus"
               [attr.aria-expanded]="campusOpen()"
@@ -91,7 +91,7 @@
             ariaCurrentWhenActive="page"
             [attr.aria-label]="bellLabel()"
           >
-            <i class="pi pi-bell text-[18px]" aria-hidden="true"></i>
+            <i class="pi pi-bell text-xl" aria-hidden="true"></i>
             @if (badge.unread() > 0) {
               <span
                 data-part="bell-badge"
@@ -162,18 +162,18 @@
   >
     <button
       data-part="drawer-toggle"
-      class="flex h-14 min-w-16 flex-1 cursor-pointer flex-col items-center justify-center gap-[3px] border-0 bg-transparent p-0 text-[11px] leading-none font-medium text-zinc-600 aria-expanded:font-semibold aria-expanded:text-accent-700"
+      class="flex h-14 min-w-16 flex-1 cursor-pointer flex-col items-center justify-center gap-[3px] border-0 bg-transparent p-0 text-xs leading-none font-medium text-zinc-600 aria-expanded:font-semibold aria-expanded:text-accent-700"
       type="button"
       popovertarget="shell-drawer"
       [attr.aria-expanded]="drawerOpen()"
     >
-      <i class="pi pi-bars text-[22px]" aria-hidden="true"></i>選單
+      <i class="pi pi-bars text-2xl" aria-hidden="true"></i>選單
     </button>
     @for (item of nav.bottomItems(); track item.route) {
       @let isBell = item.route === nav.notificationsRoute();
       <a
         data-part="bottom-tab"
-        class="flex h-14 min-w-16 flex-1 flex-col items-center justify-center gap-[3px] text-[11px] leading-none font-medium text-zinc-600 no-underline aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
+        class="flex h-14 min-w-16 flex-1 flex-col items-center justify-center gap-[3px] text-xs leading-none font-medium text-zinc-600 no-underline aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
         [routerLink]="item.route"
         routerLinkActive
         ariaCurrentWhenActive="page"
@@ -181,7 +181,7 @@
         (click)="hide('shell-drawer')"
       >
         <span class="relative"
-          ><i class="pi {{ item.icon }} text-[22px]" aria-hidden="true"></i>
+          ><i class="pi {{ item.icon }} text-2xl" aria-hidden="true"></i>
           @if (isBell && badge.unread() > 0) {
             <span
               data-part="tab-badge"
@@ -349,7 +349,7 @@
           <div class="flex flex-wrap gap-x-6">
             @for (item of nav.recent(); track item.route) {
               <a
-                class="flex min-h-11 items-center text-base leading-[1.5] font-normal text-zinc-900 no-underline underline-offset-[3px] hover:underline wide:min-h-0 wide:py-1"
+                class="flex min-h-11 items-center text-base leading-normal font-normal text-zinc-900 no-underline underline-offset-3 hover:underline wide:min-h-0 wide:py-1"
                 data-part="recent"
                 [routerLink]="item.route"
                 routerLinkActive
@@ -376,7 +376,7 @@
             <!-- A6 `.more a`：目前頁不另外加粗（稿沒有目前頁樣式）；aria-current 照留給讀屏 -->
             @for (item of group.items; track item.route) {
               <a
-                class="flex min-h-11 items-center text-base leading-[1.5] font-normal text-zinc-900 no-underline underline-offset-[3px] hover:underline wide:block wide:min-h-0 wide:py-1"
+                class="flex min-h-11 items-center text-base leading-normal font-normal text-zinc-900 no-underline underline-offset-3 hover:underline wide:block wide:min-h-0 wide:py-1"
                 [routerLink]="item.route"
                 routerLinkActive
                 ariaCurrentWhenActive="page"
@@ -394,7 +394,7 @@
 <!-- 分校：每一間（選項來自授權過的分校清單），報表頁多一項全部分校（#1607）。原生 popover -->
 @if (campus.inUse() && campus.campuses().length > 1) {
   <div
-    class="m-0 w-[240px] rounded-lg border border-surface-border bg-white p-1 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)]"
+    class="m-0 w-60 rounded-lg border border-surface-border bg-white p-1 text-zinc-900 shadow-[0_12px_32px_-8px_rgb(26_22_20/24%)]"
     id="shell-campus"
     popover
     aria-label="切換分校"
@@ -487,7 +487,7 @@
 
   <div class="border-0 border-t border-solid border-zinc-200 p-1.5">
     <button
-      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-[1.5] font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-[16px] max-wide:hover:bg-zinc-300"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-normal font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-lg max-wide:hover:bg-zinc-300"
       type="button"
       (click)="openSettings()"
     >
@@ -495,7 +495,7 @@
       <small class="ml-auto text-sm font-normal text-zinc-500">{{ settingsHint() }}</small>
     </button>
     <button
-      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-[1.5] font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-[16px] max-wide:hover:bg-zinc-300"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-normal font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-lg max-wide:hover:bg-zinc-300"
       type="button"
       (click)="openSettings('login')"
     >
@@ -507,7 +507,7 @@
       }
     </button>
     <button
-      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-[1.5] font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-[16px] max-wide:hover:bg-zinc-300"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 text-left text-base leading-normal font-medium text-zinc-900 hover:bg-zinc-100 max-wide:min-h-12 max-wide:text-lg max-wide:hover:bg-zinc-300"
       type="button"
       (click)="signOut()"
     >

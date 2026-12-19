@@ -292,7 +292,7 @@ export const LEAVE_DIALOG_CONTENT_STYLE: Record<string, string> = {
         @if (pickSessions && !editing) {
           <button
             type="button"
-            class="mt-1 inline-flex min-h-11 cursor-pointer items-center self-start border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-[3px]"
+            class="mt-1 inline-flex min-h-11 cursor-pointer items-center self-start border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-3"
             data-testid="leave-mode-toggle"
             (click)="switchMode()"
           >

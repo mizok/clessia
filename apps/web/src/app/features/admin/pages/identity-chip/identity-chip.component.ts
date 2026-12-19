@@ -23,12 +23,12 @@ import { RouterLink } from '@angular/router';
           [attr.aria-label]="label() + '：打開' + target() + '詳情'"
           (click)="navigated.emit()"
           ><span
-            class="inline-flex h-[22px] items-center gap-1 rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800 group-hover/chip:bg-zinc-200 group-hover/chip:underline"
+            class="inline-flex h-5.5 items-center gap-1 rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800 group-hover/chip:bg-zinc-200 group-hover/chip:underline"
             >{{ label() }}<i class="pi pi-arrow-right text-[10px]" aria-hidden="true"></i></span
         ></a>
       } @else {
         <span
-          class="inline-flex h-[22px] items-center rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800"
+          class="inline-flex h-5.5 items-center rounded-full bg-zinc-100 px-2 text-sm font-semibold whitespace-nowrap text-zinc-800"
           data-testid="identity-chip"
           >{{ label() }}</span
         >

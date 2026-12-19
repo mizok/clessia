@@ -56,7 +56,7 @@
           沿用課程：{{ courseGradesText() }}
           <button
             type="button"
-            class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-[3px] wide:min-h-9"
+            class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-3 wide:min-h-9"
             data-testid="grades-custom"
             [disabled]="loading()"
             (click)="startCustomGrades()"
@@ -99,7 +99,7 @@
       @if (customGrades()) {
         <button
           type="button"
-          class="mt-1 inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-[3px] wide:min-h-9"
+          class="mt-1 inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md font-semibold text-zinc-900 underline underline-offset-3 wide:min-h-9"
           data-testid="grades-inherit-reset"
           [disabled]="loading()"
           (click)="useCourseGrades()"

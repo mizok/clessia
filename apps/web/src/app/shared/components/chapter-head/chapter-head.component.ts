@@ -63,7 +63,7 @@ export class ChapterHeadComponent {
     () =>
       'chapter-head__name m-0 leading-none font-bold tracking-[-0.04em] ' +
       (this.compact() ? 'wide:text-[32px] ' : 'wide:text-[44px] ') +
-      (this.stacked() ? 'text-[32px] ' : this.listRow() ? 'text-[28px] ' : 'text-[26px] ') +
+      (this.stacked() ? 'text-[32px] ' : this.listRow() ? 'text-3xl ' : 'text-[26px] ') +
       (this.tone() === 'error' ? 'text-error-700' : 'text-zinc-900'),
   );
 

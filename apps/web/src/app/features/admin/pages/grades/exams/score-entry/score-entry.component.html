@@ -44,7 +44,7 @@
       }
       @if (sub.classLink; as link) {
         <a
-          class="inline-flex min-h-11 items-center text-inherit underline-offset-[3px] hover:underline wide:inline wide:min-h-0"
+          class="inline-flex min-h-11 items-center text-inherit underline-offset-3 hover:underline wide:inline wide:min-h-0"
           [routerLink]="link"
           >{{ sub.className }}</a
         >
@@ -86,7 +86,7 @@
             {{ s.label }}
           </dt>
           <dd
-            class="m-0 order-first text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
+            class="m-0 order-first text-3xl leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
           >
             {{ s.value
             }}<small
@@ -158,7 +158,7 @@
         >
           <button
             type="button"
-            class="tbar-control hidden min-[640.02px]:inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+            class="tbar-control hidden min-[640.02px]:inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
             data-part="mark-absent"
             (click)="editor.markRestAbsent()"
           >
@@ -166,7 +166,7 @@
           </button>
           <button
             type="button"
-            class="tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+            class="tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
             data-part="add-student"
             [attr.aria-expanded]="editor.addingStudent()"
             (click)="editor.addingStudent.set(true)"
@@ -175,7 +175,7 @@
           </button>
           <button
             type="button"
-            class="tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:bg-accent-vivid-2 disabled:cursor-default disabled:opacity-60"
+            class="tbar-control inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:bg-accent-vivid-2 disabled:cursor-default disabled:opacity-60"
             data-part="complete"
             [disabled]="completing() || saving()"
             (click)="openComplete()"
@@ -243,7 +243,7 @@
         @if (academyEditor(); as editor) {
           <button
             type="button"
-            class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-[rgb(255_255_255/35%)] bg-transparent px-4 text-md leading-[1.5] font-semibold text-white hover:bg-white/10 disabled:cursor-default disabled:opacity-60 wide:h-9"
+            class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-[rgb(255_255_255/35%)] bg-transparent px-4 text-md leading-normal font-semibold text-white hover:bg-white/10 disabled:cursor-default disabled:opacity-60 wide:h-9"
             data-part="revert"
             [disabled]="saving()"
             (click)="editor.revert()"
@@ -253,7 +253,7 @@
         }
         <button
           type="button"
-          class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-[1.5] font-semibold text-zinc-900 hover:bg-accent-vivid-2 disabled:cursor-default disabled:opacity-60 wide:h-9"
+          class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold text-zinc-900 hover:bg-accent-vivid-2 disabled:cursor-default disabled:opacity-60 wide:h-9"
           [disabled]="saving()"
           (click)="saveScores()"
         >

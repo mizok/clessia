@@ -837,7 +837,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       const links = Array.from(el.querySelectorAll('header nav[aria-label="主要導覽"] > a'));
       expect(links).toHaveLength(2);
       for (const a of links) {
-        has(a, 'min-h-11', 'wide:min-h-0', 'border-b-[1.5px]', 'py-0.5', 'gap-1', 'leading-[1.5]');
+        has(a, 'min-h-11', 'wide:min-h-0', 'border-b-[1.5px]', 'py-0.5', 'gap-1', 'leading-normal');
         has(a, 'aria-[current=page]:border-b-2', 'aria-[current=page]:border-accent-vivid');
         expect(a.querySelector('span')).toBeNull();
       }
@@ -846,8 +846,8 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
     it('「更多」鈕：同導覽連結的框線與高度規則；箭頭 14px', async () => {
       const { el } = await setup(['admin'], 'admin');
       const btn = el.querySelector('[popovertarget="shell-more"]')!;
-      has(btn, 'min-h-11', 'wide:min-h-0', 'border-b-[1.5px]', 'py-0.5', 'leading-[1.5]');
-      has(btn.querySelector('i'), 'text-[14px]');
+      has(btn, 'min-h-11', 'wide:min-h-0', 'border-b-[1.5px]', 'py-0.5', 'leading-normal');
+      has(btn.querySelector('i'), 'text-base');
     });
 
     it('搜尋、分校、帳戶是同一組（margin-left:auto 在組上，不在各鈕上）', async () => {
@@ -943,7 +943,7 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
         el.querySelector('#shell-more a'),
         'text-base',
         'font-normal',
-        'leading-[1.5]',
+        'leading-normal',
         'min-h-11',
         'wide:min-h-0',
         'wide:py-1',

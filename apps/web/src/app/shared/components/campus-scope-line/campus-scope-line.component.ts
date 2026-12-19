@@ -24,7 +24,7 @@ import { CampusContextService } from '@core/campus-context.service';
           <button
             type="button"
             popovertarget="shell-campus"
-            class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 font-[inherit] text-band-ink underline underline-offset-[3px] wide:min-h-0"
+            class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 font-[inherit] text-band-ink underline underline-offset-3 wide:min-h-0"
           >
             切換分校
           </button>

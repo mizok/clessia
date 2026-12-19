@@ -144,7 +144,7 @@ describe('ChapterHeadComponent', () => {
     const tally = host.querySelector('.chapter-head__tally') as HTMLElement;
 
     expect(box.classList.contains('flex-wrap')).toBe(true);
-    expect(h2.classList.contains('text-[28px]')).toBe(true);
+    expect(h2.classList.contains('text-3xl')).toBe(true);
     expect(h2.classList.contains('text-[26px]')).toBe(false);
     expect(h2.classList.contains('wide:text-[44px]')).toBe(true);
     expect(tally.classList.contains('text-base')).toBe(true);

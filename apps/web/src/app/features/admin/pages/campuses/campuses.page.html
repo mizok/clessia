@@ -35,7 +35,7 @@
     @if (inactiveCampusCount() > 0) {
       <button
         type="button"
-        class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md leading-[1.5] font-semibold text-zinc-900 underline underline-offset-[3px] [font-family:inherit] wide:block wide:min-h-0"
+        class="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-md leading-normal font-semibold text-zinc-900 underline underline-offset-3 [font-family:inherit] wide:block wide:min-h-0"
         (click)="toggleShowInactiveCampuses()"
       >
         {{ showInactiveCampuses() ? '隱藏停用的' : '顯示停用的 ' + inactiveCampusCount() + ' 個' }}
@@ -55,7 +55,7 @@
       第一間分校建好了。下一步是科目：課程要掛科目，可以一鍵載入國小、國中常見的科目。
     </p>
     <a
-      class="inline-flex min-h-11 items-center text-md font-semibold text-zinc-900 underline underline-offset-[3px]"
+      class="inline-flex min-h-11 items-center text-md font-semibold text-zinc-900 underline underline-offset-3"
       routerLink="/admin/settings/subjects"
       >去載入常見科目</a
     >
@@ -97,7 +97,7 @@
             </p>
           }
           <a
-            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-3 hover:text-zinc-900"
             routerLink="/admin/getting-started"
             data-testid="empty-prev"
             >看建置順序</a

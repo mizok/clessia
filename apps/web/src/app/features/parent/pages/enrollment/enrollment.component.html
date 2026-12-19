@@ -28,7 +28,7 @@
         ) {
           <a
             [attr.href]="'#' + t.key"
-            class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base no-underline leading-[1.5] whitespace-nowrap hover:text-zinc-900 wide:min-h-10"
+            class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base no-underline leading-normal whitespace-nowrap hover:text-zinc-900 wide:min-h-10"
             [class.border-zinc-900]="tab() === t.key"
             [class.font-semibold]="tab() === t.key"
             [class.text-zinc-900]="tab() === t.key"
@@ -40,7 +40,7 @@
           >
             {{ t.label }}
             @if (t.key === 'records') {
-              <span class="text-base leading-[1.5] font-normal text-zinc-600 tabular-nums">{{
+              <span class="text-base leading-normal font-normal text-zinc-600 tabular-nums">{{
                 requests().length
               }}</span>
             }
@@ -125,7 +125,7 @@
                 -->
                 <div aria-hidden="true" data-testid="catalog-skeleton">
                   <span
-                    class="skeleton mt-4 mb-2 block h-[1.4em] w-[8ch] rounded-sm text-[13px]"
+                    class="skeleton mt-4 mb-2 block h-[1.4em] w-[8ch] rounded-sm text-md"
                   ></span>
                   @for (i of [1, 2, 3]; track i) {
                     <div
@@ -141,7 +141,7 @@
                 </div>
               } @else {
                 @for (g of groups(); track g.subject) {
-                  <h3 class="mt-4 mb-2 text-[13px] font-bold tracking-[0.04em] text-zinc-800">
+                  <h3 class="mt-4 mb-2 text-md font-bold tracking-[0.04em] text-zinc-800">
                     {{ g.subject }}
                   </h3>
                   @for (c of g.items; track c.classId) {
@@ -218,7 +218,7 @@
           <input
             id="enroll-start"
             type="date"
-            class="h-10 w-full max-w-[360px] rounded-md border border-solid border-zinc-300 bg-white px-3 text-base [font:inherit] focus:border-zinc-900 focus:outline-none max-wide:h-11 max-wide:max-w-none"
+            class="h-10 w-full max-w-90 rounded-md border border-solid border-zinc-300 bg-white px-3 text-base [font:inherit] focus:border-zinc-900 focus:outline-none max-wide:h-11 max-wide:max-w-none"
             [min]="today"
             [value]="start()"
             (input)="start.set($any($event.target).value)"
@@ -316,7 +316,7 @@
       @if (r.status === 'awaiting_payment') {
         <!-- A6 p-enrollment 的繳費單方塊（#1726 §3）：這筆申請自己的帳單＋申請班級分校的帳戶 -->
         <div class="rounded-md bg-zinc-100 p-4 text-base">
-          <h3 class="m-0 mb-2 text-[13px] font-bold text-zinc-800">繳費單</h3>
+          <h3 class="m-0 mb-2 text-md font-bold text-zinc-800">繳費單</h3>
           @if (r.invoice; as inv) {
             @if (inv.status === 'paid') {
               <!-- #1778 起繳清的同一個交易就完成申請，這一支只剩上線前就繳清的舊資料：不再說「等確認」 -->
@@ -339,7 +339,7 @@
               @if (r.paymentInfo) {
                 <!-- white-space: pre-line：不能讓 prettier 折出前後換行 -->
                 <!-- prettier-ignore -->
-                <p class="m-0 mt-2 font-medium [overflow-wrap:anywhere] whitespace-pre-line">{{ r.paymentInfo }}</p>
+                <p class="m-0 mt-2 font-medium wrap-anywhere whitespace-pre-line">{{ r.paymentInfo }}</p>
               } @else {
                 <p class="m-0 mt-2 text-zinc-600">帳戶資訊請洽補習班櫃檯。</p>
               }
@@ -357,7 +357,7 @@
       }
       @if (r.status === 'rejected' && r.rejectReason) {
         <div class="rounded-md bg-zinc-100 p-4 text-base">
-          <h3 class="m-0 mb-2 text-[13px] font-bold text-zinc-800">補習班的說明</h3>
+          <h3 class="m-0 mb-2 text-md font-bold text-zinc-800">補習班的說明</h3>
           <p class="m-0">{{ r.rejectReason }}</p>
         </div>
       }

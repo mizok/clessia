@@ -36,7 +36,7 @@
       >
         <div class="m-0 flex flex-col" data-testid="attendance-stat">
           <dd
-            class="m-0 order-first text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
+            class="m-0 order-first text-3xl leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
           >
             {{ att.summary.came
             }}<small class="ml-0.5 text-md font-bold tracking-[-0.01em] wide:text-lg"
@@ -50,7 +50,7 @@
         @if (latestExam(); as exam) {
           <div class="m-0 flex flex-col" data-testid="exam-stat">
             <dd
-              class="m-0 order-first text-[28px] leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
+              class="m-0 order-first text-3xl leading-none font-bold tracking-[-0.04em] tabular-nums wide:text-[40px]"
             >
               {{ exam.score
               }}<small class="ml-0.5 text-md font-bold tracking-[-0.01em] wide:text-lg">{{
@@ -214,7 +214,7 @@
                     }
                     @if (inScope(enrollment)) {
                       <i
-                        class="pi pi-chevron-right text-[11px] text-zinc-600 transition-transform group-hover:translate-x-0.5"
+                        class="pi pi-chevron-right text-xs text-zinc-600 transition-transform group-hover:translate-x-0.5"
                         aria-hidden="true"
                       ></i>
                     }
@@ -296,7 +296,7 @@
                 class="flex items-start gap-3 border-b border-surface-border py-4 last:border-b-0"
               >
                 <span
-                  class="flex size-9 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,hsl(var(--h,210)_31%_36%),hsl(var(--h,210)_36%_30%))] text-[13px] font-bold tracking-[-0.01em] text-white select-none"
+                  class="flex size-9 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,hsl(var(--h,210)_31%_36%),hsl(var(--h,210)_36%_30%))] text-md font-bold tracking-[-0.01em] text-white select-none"
                   [style.--h]="getPersonHue(parent.id)"
                   aria-hidden="true"
                   >{{ parent.name[0] }}</span
