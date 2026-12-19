@@ -343,14 +343,14 @@ BEGIN
   VALUES (v_org, '會考衝刺制', '會考前的衝刺檔期，跟學期不同步')
   RETURNING id INTO v_cal_exam;
 
-  INSERT INTO public.fee_templates (org_id, name, billing_mode, amount, is_active, calendar_id) VALUES
-    (v_org, '國中月繳',         'monthly',      4800,  true,  NULL),
-    (v_org, '國一月繳',         'monthly',      4200,  true,  NULL),
-    (v_org, '國小月繳',         'monthly',      3600,  true,  NULL),
-    (v_org, '國二英文期繳',     'period',       18000, true,  v_cal_term),
-    (v_org, '國三會考衝刺期繳', 'period',       15000, true,  v_cal_exam),
-    (v_org, '國三數學 12 堂',   'session_pack', 6000,  true,  NULL),
-    (v_org, '舊版國中月繳',     'monthly',      4500,  false, NULL);
+  INSERT INTO public.fee_templates (org_id, name, billing_mode, amount, is_active, calendar_id, session_count) VALUES
+    (v_org, '國中月繳',         'monthly',      4800,  true,  NULL,       NULL),
+    (v_org, '國一月繳',         'monthly',      4200,  true,  NULL,       NULL),
+    (v_org, '國小月繳',         'monthly',      3600,  true,  NULL,       NULL),
+    (v_org, '國二英文期繳',     'period',       18000, true,  v_cal_term, NULL),
+    (v_org, '國三會考衝刺期繳', 'period',       15000, true,  v_cal_exam, NULL),
+    (v_org, '國三數學 12 堂',   'session_pack', 6000,  true,  NULL,       12),
+    (v_org, '舊版國中月繳',     'monthly',      4500,  false, NULL,       NULL);
 
   INSERT INTO public.billing_periods (org_id, calendar_id, name, start_date, end_date)
   -- 期名（#2924 A11）：同年「2027 年 1–5 月期」；跨年兩端都寫年「2026 年 9 月–2027 年 1 月期」

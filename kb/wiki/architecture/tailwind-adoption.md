@@ -3,7 +3,7 @@ title: Tailwind 導入評估（c6、PrimeNG 並存、Angular 21 接法、BEM／S
 summary: 使用者 2026-10-02 裁定新 UI 改用 Tailwind、入口頁日後重排、不再延續 BEM＋SCSS。本頁回答導入前要先定的五件事：c6 的 regex 抓不到 h-screen 這類沒有數字的 class（三層補法）、PrimeNG 改用 cssLayer 會讓既有覆寫的勝負翻轉、tokens 有一個語意衝突（--font-medium 是字重不是字體）、Tailwind 4 不搭 Sass 所以入口要獨立成 .css、以及五支解析 SCSS 的 gate 會在 Tailwind 頁面上失明。
 category: architecture
 status: proposed
-updated: 2026-10-23
+updated: 2026-12-19
 tags: [architecture, tailwind, styling, primeng, c6, migration]
 ---
 
@@ -91,6 +91,15 @@ gate A12（`check-harness.mjs` 的 `scanExisting({ clause: 'c6', … })`）**餵
 > **遷移完成後（`.scss` 歸零）反過來守：A29 要求每個有模板的目錄都被某一條 `@source` 涵蓋**（2026-10-23，計畫席）。
 > 新目錄忘了加的話，它的 class 不會被產生；但別頁剛好用過同一個 class 時畫面照樣正常，本機看不出來 ——
 > 10-23 一天踩三次（家長通知頁、骨架元件、操作紀錄入口鈕）。開 A29 時補上 4 個漏網目錄，事先確認它們沒有會被喚醒的死 class。
+>
+> **收回 `@source './app'` 一行（#3116，2026-12-19）**：白名單長到 100 行、每遷一頁要記得加一行。SCSS 歸零後實測兩種寫法產出相同，
+> 只多 `grow`／`flow-root` 兩條（TS 識別字被掃到，沒有元素套用）——當年會被喚醒的死 class 早已隨整頁重寫消失或進了白名單。
+> A29 照留：`'./app'` 用前綴涵蓋全部，它變成「有人把 @source 改窄」時才會紅。
+>
+> **任意值體積（#3116 量測，main f6558d3b2）**：initial CSS 189.3 kB raw／26.5 kB transfer（br），utilities 136.8／18.0 kB，
+> 801 條任意值、538 條只用一次。體積在**獨特值的長尾**：同一個 class 用 100 次也只產一條規則，所以把任意值換成等值 token
+> （`text-[13px]`→`text-md`）全收只省 1.6 kB raw／88 B br（已收 35 條）；要再省得把 13px 改成刻度上的值，畫面會變，不做。
+> px 任意值換成數字刻度（`size-[18px]`→`size-4.5`）反而更長（輸出 `calc(var(--spacing) * 4.5)`）。
 
 **本 repo 少了這兩行的後果**：`kb/` 裡任何一份提到 `h-screen` 的文件（例如本頁）都會讓正式 bundle 多出違反 c6 的 CSS，而**沒有任何一道 gate 掃得到**：gate 看的是原始碼，不是產物。
 

@@ -192,7 +192,7 @@
           description="先建第一間分校，再回來新增課程。"
         >
           <a
-            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-3 hover:text-zinc-900"
             routerLink="/admin/settings/campuses"
             data-testid="empty-prev"
             >上一步：分校</a
@@ -241,7 +241,7 @@
             <p-button label="新增課程" icon="pi pi-plus" (onClick)="openCreateCourseDialog()" />
           }
           <a
-            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-[3px] hover:text-zinc-900"
+            class="inline-flex min-h-11 items-center text-md font-medium text-zinc-700 underline underline-offset-3 hover:text-zinc-900"
             routerLink="/admin/settings/campuses"
             data-testid="empty-prev"
             >上一步：分校</a
@@ -432,7 +432,7 @@
 
                   <!-- 班級（A6 .crs__body）：收合用 grid-template-rows 1fr↔0fr 做高度動畫 -->
                   <div
-                    class="grid transition-[grid-template-rows] duration-250 ease-[var(--arrive)]"
+                    class="grid transition-[grid-template-rows] duration-250 ease-(--arrive)"
                     [style.grid-template-rows]="collapsed ? '0fr' : '1fr'"
                     [attr.inert]="collapsed ? '' : null"
                   >

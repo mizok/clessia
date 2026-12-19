@@ -28,6 +28,7 @@ const template = (overrides?: Partial<FeeTemplateListItem>): FeeTemplateListItem
   name: '國中主科月繳',
   billingMode: 'monthly',
   calendarId: null,
+  sessionCount: null,
   amount: 4500,
   isActive: true,
   inUseCount: 0,
@@ -338,7 +339,7 @@ describe('FeeTemplatesComponent', () => {
     it('章頭用 listRow：手機章名 28px', () => {
       load(mixed());
       const name = root().querySelector('[data-chapter] .chapter-head__name');
-      expect(name?.classList).toContain('text-[28px]');
+      expect(name?.classList).toContain('text-3xl');
       // A6 `.chap` 內距畫在章上（手機照 fee-templates.html 覆寫 24／8）
       const chap = name!.closest('[data-chapter]')!;
       expect(chap.classList).toContain('pt-6');

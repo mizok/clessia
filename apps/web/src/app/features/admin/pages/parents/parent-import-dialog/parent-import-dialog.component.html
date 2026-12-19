@@ -209,7 +209,7 @@
           }
           @if (failedCount() > 0) {
             <div
-              class="w-full flex flex-col gap-2 bg-error-100 border border-[#fecaca] rounded-md py-3 px-4 text-left"
+              class="w-full flex flex-col gap-2 bg-error-100 border border-error-200 rounded-md py-3 px-4 text-left"
             >
               @for (r of result.results; track r.rowIndex) {
                 @if (r.status === 'failed') {

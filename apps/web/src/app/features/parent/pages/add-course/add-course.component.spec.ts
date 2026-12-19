@@ -42,7 +42,7 @@ const cls = (over: Partial<ParentCatalogClass> = {}): ParentCatalogClass => ({
   slots: [{ weekday: 2, startTime: '18:00', endTime: '20:00' }],
   maxStudents: 20,
   remainingSeats: 8,
-  fee: { amount: 4800, billingMode: 'monthly' },
+  fee: { amount: 4800, billingMode: 'monthly', sessionCount: null },
   isRecommended: false,
   teacherNames: ['王老師'],
   matchesGrade: true,
@@ -213,6 +213,15 @@ describe('AddCourseComponent（家長端加選課程）', () => {
       expect(card('c-low').querySelector('.text-error-700')!.textContent).toContain('剩 3 位');
       expect(card('c-ok').querySelector('.text-error-700')).toBeNull();
       expect(card('c-ok').textContent).toContain('4,800 元／月');
+    });
+
+    // #2945：堂數包寫幾堂（同公開頁），不寫「元／堂數包」
+    it('堂數包的費用寫「6,000 元／12 堂」', async () => {
+      await setup({
+        classes: [cls({ fee: { amount: 6000, billingMode: 'session_pack', sessionCount: 12 } })],
+      });
+      expect(card('c-math').textContent).toContain('6,000 元／12 堂');
+      expect(card('c-math').textContent).not.toContain('堂數包');
     });
 
     it('已送出（待審核／待付款）標「已送出申請」；候補中額滿寫「已登記候補」；別的孩子的不算', async () => {
@@ -414,7 +423,9 @@ describe('AddCourseComponent（家長端加選課程）', () => {
     });
 
     it('加選：預選班的繳費週期（期繳）、可改；送出帶 billingMode／日期／備註 → 完成畫面「繼續瀏覽／查看申請狀態」', async () => {
-      await setup({ classes: [cls({ fee: { amount: 18000, billingMode: 'period' } })] });
+      await setup({
+        classes: [cls({ fee: { amount: 18000, billingMode: 'period', sessionCount: null } })],
+      });
       await openCard('c-math');
       tap(btn(/加選此課程/, dialog()));
       const radio = (m: string) =>
@@ -445,7 +456,9 @@ describe('AddCourseComponent（家長端加選課程）', () => {
     });
 
     it('班沒有範本或是堂數制：不預選繳費週期，沒選就不帶', async () => {
-      await setup({ classes: [cls({ fee: { amount: 3000, billingMode: 'session_pack' } })] });
+      await setup({
+        classes: [cls({ fee: { amount: 3000, billingMode: 'session_pack', sessionCount: 10 } })],
+      });
       await openCard('c-math');
       tap(btn(/加選此課程/, dialog()));
       expect(dialog().querySelector('input[name="mode"]:checked')).toBeNull();

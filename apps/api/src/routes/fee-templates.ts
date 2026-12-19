@@ -21,6 +21,10 @@ import { findInOrg } from '../lib/org-scope';
  * **期繳方案指一個期制**（`calendar_id`，DB CHECK：period 非空、其他模式為空）：報名的期制＝它方案的期制，
  * 期 run 靠它挑報名（billing-rules 規則 1「期制」）。有報名在用的方案不能換期制 —— 那等於把那些
  * 報名搬到另一組期去收；要換就建新方案。
+ *
+ * **堂數包方案帶堂數**（`session_count`，#2945，DB CHECK：堂數包非空且 > 0、其他模式為空）：公開目錄靠它寫
+ * 「6,000 元／12 堂」，報名時拿它當購買堂數的預設（行政仍可改，實際買幾堂存在 `session_packs`）。
+ * 所以有報名在用也能改 —— 改的只是之後報名的預設。
  */
 
 const BILLING_MODES = ['monthly', 'period', 'session_pack'] as const;
@@ -33,6 +37,8 @@ const FeeTemplateSchema = z
     billingMode: z.enum(BILLING_MODES),
     /** 期繳方案的期制；其他模式一定是 null */
     calendarId: DbUuidSchema.nullable(),
+    /** 堂數包的堂數；其他模式一定是 null */
+    sessionCount: z.number().int().nullable(),
     amount: z.number(),
     isActive: z.boolean(),
     createdAt: z.string(),
@@ -61,6 +67,8 @@ const CreateFeeTemplateSchema = z
     isActive: z.boolean().optional(),
     /** 期繳必填、其他模式不給 */
     calendarId: DbUuidSchema.nullable().optional(),
+    /** 堂數包必填、其他模式不給（上限同報名的堂數） */
+    sessionCount: z.number().int().min(1).max(1000).nullable().optional(),
   })
   .openapi('CreateFeeTemplate');
 
@@ -71,6 +79,7 @@ const UpdateFeeTemplateSchema = z
     amount: z.number().int().min(0).optional(),
     isActive: z.boolean().optional(),
     calendarId: DbUuidSchema.nullable().optional(),
+    sessionCount: z.number().int().min(1).max(1000).nullable().optional(),
   })
   .openapi('UpdateFeeTemplate');
 
@@ -107,6 +116,7 @@ function mapFeeTemplate(row: Record<string, unknown>) {
     name: row['name'] as string,
     billingMode: row['billing_mode'] as (typeof BILLING_MODES)[number],
     calendarId: (row['calendar_id'] as string | null) ?? null,
+    sessionCount: (row['session_count'] as number | null) ?? null,
     // numeric 從 postgrest 回來是字串
     amount: Number(row['amount']),
     isActive: row['is_active'] as boolean,
@@ -131,12 +141,33 @@ async function calendarProblem(
       : null;
   }
   if (!calendarId) return { status: 400, error: '期繳方案要選一個期制', code: 'CALENDAR_REQUIRED' };
-  const calendar = await findInOrg(supabase, 'billing_calendars', orgId, calendarId, 'id, is_active');
+  const calendar = await findInOrg(
+    supabase,
+    'billing_calendars',
+    orgId,
+    calendarId,
+    'id, is_active',
+  );
   if (!calendar) return { status: 404, error: '期制不存在', code: 'CALENDAR_NOT_FOUND' };
   if (!calendar['is_active']) {
     return { status: 400, error: '這個期制已停用，請選別的期制', code: 'CALENDAR_INACTIVE' };
   }
   return null;
+}
+
+/** 模式與堂數要配得起來（DB CHECK 的同一條，先回 400 講人話）。回 null＝沒問題 */
+function sessionCountProblem(
+  billingMode: string,
+  sessionCount: number | null,
+): { error: string; code: string } | null {
+  if (billingMode !== 'session_pack') {
+    return sessionCount === null
+      ? null
+      : { error: '只有堂數包方案要填堂數', code: 'SESSION_COUNT_NOT_ALLOWED' };
+  }
+  return sessionCount === null
+    ? { error: '堂數包方案要填幾堂', code: 'SESSION_COUNT_REQUIRED' }
+    : null;
 }
 
 const app = new OpenAPIHono<AppEnv>();
@@ -236,7 +267,7 @@ app.openapi(
         content: { 'application/json': { schema: z.object({ data: FeeTemplateSchema }) } },
       },
       400: {
-        description: '驗證錯誤（含期制跟模式配不起來）',
+        description: '驗證錯誤（含期制、堂數跟模式配不起來）',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       404: { description: '期制不存在', content: { 'application/json': { schema: ErrorSchema } } },
@@ -253,12 +284,16 @@ app.openapi(
     const calendarId = body.calendarId ?? null;
     const problem = await calendarProblem(supabase, orgId, body.billingMode, calendarId);
     if (problem) return c.json({ error: problem.error, code: problem.code }, problem.status);
+    const sessionCount = body.sessionCount ?? null;
+    const countProblem = sessionCountProblem(body.billingMode, sessionCount);
+    if (countProblem) return c.json(countProblem, 400);
 
     const insert: Record<string, unknown> = {
       org_id: orgId,
       name: body.name,
       billing_mode: body.billingMode,
       calendar_id: calendarId,
+      session_count: sessionCount,
       amount: body.amount,
     };
     if (body.isActive !== undefined) insert['is_active'] = body.isActive;
@@ -311,7 +346,10 @@ app.openapi(
         description: '成功',
         content: { 'application/json': { schema: z.object({ data: FeeTemplateSchema }) } },
       },
-      400: { description: '驗證錯誤', content: { 'application/json': { schema: ErrorSchema } } },
+      400: {
+        description: '驗證錯誤（含期制、堂數跟模式配不起來）',
+        content: { 'application/json': { schema: ErrorSchema } },
+      },
       404: { description: '不存在', content: { 'application/json': { schema: ErrorSchema } } },
       409: {
         description: '名稱重複，或有報名在用時換期制（code CALENDAR_IN_USE）',
@@ -327,7 +365,13 @@ app.openapi(
     const { id } = c.req.valid('param');
     const body = c.req.valid('json');
 
-    const existing = await findInOrg(supabase, 'fee_templates', orgId, id, 'billing_mode, calendar_id');
+    const existing = await findInOrg(
+      supabase,
+      'fee_templates',
+      orgId,
+      id,
+      'billing_mode, calendar_id, session_count',
+    );
     if (!existing) return c.json({ error: '價目表不存在', code: 'NOT_FOUND' }, 404);
 
     // 改成非期繳＝期制跟著清掉；期繳沒給就沿用原本的
@@ -343,6 +387,15 @@ app.openapi(
       const problem = await calendarProblem(supabase, orgId, mode, calendarId);
       if (problem) return c.json({ error: problem.error, code: problem.code }, problem.status);
     }
+    // 改成非堂數包＝堂數跟著清掉；堂數包沒給就沿用原本的
+    const sessionCount =
+      mode !== 'session_pack'
+        ? (body.sessionCount ?? null)
+        : body.sessionCount !== undefined
+          ? body.sessionCount
+          : ((existing['session_count'] as number | null) ?? null);
+    const countProblem = sessionCountProblem(mode, sessionCount);
+    if (countProblem) return c.json(countProblem, 400);
     if (calendarChanged) {
       // 換期制＝把在用的報名搬去另一組期收，不讓它悄悄發生
       const { count, error: countError } = await supabase
@@ -366,6 +419,9 @@ app.openapi(
     if (body.name !== undefined) updates['name'] = body.name;
     if (body.billingMode !== undefined) updates['billing_mode'] = body.billingMode;
     if (calendarChanged) updates['calendar_id'] = calendarId;
+    if (sessionCount !== ((existing['session_count'] as number | null) ?? null)) {
+      updates['session_count'] = sessionCount;
+    }
     if (body.amount !== undefined) updates['amount'] = body.amount;
     if (body.isActive !== undefined) updates['is_active'] = body.isActive;
 

@@ -1,4 +1,13 @@
-import { Component, computed, effect, inject, input, model, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  linkedSignal,
+  model,
+  signal,
+} from '@angular/core';
 import { toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { catchError, of, switchMap } from 'rxjs';
@@ -151,7 +160,10 @@ export class BatchPlanFieldsComponent {
   );
   protected readonly mode = signal<BillingMode | null>(null);
   protected readonly feeTemplateId = signal<string | null>(null);
-  protected readonly sessionCount = signal<number | null>(null);
+  /** 堂數：選了堂數包方案就帶入方案的堂數（#2945），行政可改；換方案再帶一次 */
+  protected readonly sessionCount = linkedSignal<number | null>(
+    () => this.template()?.sessionCount ?? null,
+  );
 
   private readonly templates = signal<readonly FeeTemplate[]>([]);
   private readonly calendars = signal<readonly BillingCalendar[]>([]);

@@ -7,10 +7,10 @@ describe('fee-templates.util（#1314 F1／F4）', () => {
     expect(inUseLabel(0)).toBe('還沒有報名用它');
   });
 
-  it('amountUnit：月繳／月、期繳／期、堂數制不加單位', () => {
-    expect(amountUnit('monthly')).toBe('／月');
-    expect(amountUnit('period')).toBe('／期');
-    expect(amountUnit('session_pack')).toBe('');
+  it('amountUnit：月繳／月、期繳／期、堂數包寫幾堂（#2945）', () => {
+    expect(amountUnit('monthly', null)).toBe('／月');
+    expect(amountUnit('period', null)).toBe('／期');
+    expect(amountUnit('session_pack', 12)).toBe('／12 堂');
   });
 
   it('periodUsageLabel：有報名寫「在此期間」，沒有明講沒有；兩句都不提刪除', () => {

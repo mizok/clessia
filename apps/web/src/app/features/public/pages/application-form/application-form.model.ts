@@ -197,7 +197,12 @@ export interface PublicCatalogClass {
     effectiveFrom?: string | null;
   }>;
   remainingSeats: number;
-  fee: { amount: number; billingMode: 'monthly' | 'period' | 'session_pack' } | null;
+  fee: {
+    amount: number;
+    billingMode: 'monthly' | 'period' | 'session_pack';
+    /** 堂數包幾堂（#2945）；其他模式 null */
+    sessionCount: number | null;
+  } | null;
   /** 只有暱稱；沒設暱稱的老師不在這裡（#1665 Q6） */
   teacherNicknames: string[];
 }
@@ -225,8 +230,8 @@ const slotRange = (s: Slot) =>
 export function feeLabel(fee: PublicCatalogClass['fee']): string | null {
   if (!fee) return null;
   const amount = `${fee.amount.toLocaleString('zh-TW')} 元`;
-  // 「元／堂數包」讀起來像有固定堂數，但費用範本沒有堂數（堂數是報名時才填，#2924 U5）
-  if (fee.billingMode === 'session_pack') return `堂數包 ${amount}（堂數請洽櫃檯）`;
+  // 堂數包寫幾堂（#2945：範本帶堂數）
+  if (fee.billingMode === 'session_pack') return `${amount}／${fee.sessionCount} 堂`;
   return `${amount}／${{ monthly: '月', period: '期' }[fee.billingMode]}`;
 }
 

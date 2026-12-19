@@ -171,6 +171,72 @@ describe('方案表單：期繳要選期制', () => {
     expect(m.text('calendar-error')).toBe(msg);
     expect(m.toast).not.toHaveBeenCalled();
   });
+
+  // #2945：堂數包要填幾堂（公開頁寫「6,000 元／12 堂」、報名時帶入）
+  it('堂數包：只在堂數包顯示堂數欄；沒填寫在欄下不送，填了送 sessionCount', () => {
+    const m = mount(FeeTemplateFormDialogComponent, {});
+    m.render();
+    expect(m.el.querySelector('[data-testid="session-count-field"]')).toBeNull();
+    m.c.update('name', '國三數學 12 堂');
+    m.c.update('billingMode', 'session_pack');
+    m.c.update('amount', 6000);
+    m.render();
+    expect(m.el.querySelector('[data-testid="session-count-field"]')?.textContent).toContain(
+      '報名時帶入這個堂數，可再改。',
+    );
+    m.c.save();
+    m.render();
+    expect(m.text('session-count-error')).toBe('堂數包方案要填幾堂');
+    expect(m.templates.create).not.toHaveBeenCalled();
+
+    m.templates.create.mockReturnValue(of({ data: { id: 't' } }));
+    m.c.update('sessionCount', 12);
+    m.render();
+    expect(m.text('session-count-error')).toBeUndefined();
+    m.c.save();
+    expect(m.templates.create).toHaveBeenCalledWith(
+      expect.objectContaining({ billingMode: 'session_pack', sessionCount: 12, calendarId: null }),
+    );
+  });
+
+  it('編輯堂數包帶出原堂數；改成月繳送 sessionCount null', () => {
+    const m = mount(FeeTemplateFormDialogComponent, {
+      template: {
+        id: 't',
+        name: '才藝班',
+        billingMode: 'session_pack',
+        calendarId: null,
+        sessionCount: 10,
+        amount: 6000,
+        isActive: true,
+      },
+    });
+    expect(m.c.form().sessionCount).toBe(10);
+    m.c.update('billingMode', 'monthly');
+    m.templates.update.mockReturnValue(of({ data: { id: 't' } }));
+    m.c.save();
+    expect(m.templates.update).toHaveBeenCalledWith(
+      't',
+      expect.objectContaining({ billingMode: 'monthly', sessionCount: null }),
+    );
+  });
+
+  it('400 SESSION_COUNT_REQUIRED：伺服器訊息寫在堂數欄下、不 toast', () => {
+    const m = mount(FeeTemplateFormDialogComponent, {});
+    m.c.update('name', '堂數包');
+    m.c.update('billingMode', 'session_pack');
+    m.c.update('sessionCount', 12);
+    m.templates.create.mockReturnValue(
+      throwError(() => ({
+        status: 400,
+        error: { code: 'SESSION_COUNT_REQUIRED', error: '堂數包方案要填幾堂' },
+      })),
+    );
+    m.c.save();
+    m.render();
+    expect(m.text('session-count-error')).toBe('堂數包方案要填幾堂');
+    expect(m.toast).not.toHaveBeenCalled();
+  });
 });
 
 describe('期制表單', () => {

@@ -99,7 +99,12 @@ export interface ParentCatalogClass {
   }>;
   maxStudents: number;
   remainingSeats: number;
-  fee: { amount: number; billingMode: 'monthly' | 'period' | 'session_pack' } | null;
+  fee: {
+    amount: number;
+    billingMode: 'monthly' | 'period' | 'session_pack';
+    /** 堂數包幾堂（#2945）；其他模式 null */
+    sessionCount: number | null;
+  } | null;
   isRecommended: boolean;
   teacherNames: string[];
   matchesGrade: boolean;

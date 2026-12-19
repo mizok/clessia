@@ -19,7 +19,14 @@ const TEMPLATES = [
   { id: 'ft-m', name: '國二月繳', billingMode: 'monthly', calendarId: null, amount: 3000 },
   { id: 'ft-0', name: '公益班', billingMode: 'monthly', calendarId: null, amount: 0 },
   { id: 'ft-p', name: '國中期繳', billingMode: 'period', calendarId: 'cal-a', amount: 15000 },
-  { id: 'ft-s', name: '十堂', billingMode: 'session_pack', calendarId: null, amount: 6000 },
+  {
+    id: 'ft-s',
+    name: '十堂',
+    billingMode: 'session_pack',
+    calendarId: null,
+    sessionCount: 10,
+    amount: 6000,
+  },
 ];
 const PERIODS = [
   { id: 'bp-a', calendarId: 'cal-a', startDate: '2027-02-01', endDate: '2027-06-30' },
@@ -147,6 +154,10 @@ describe('BatchPlanFieldsComponent（報名一律開單 ②）', () => {
   it('堂數制：要填每人堂數才算填齊，plan 帶 sessionCount；首期＝方案金額', () => {
     const { cmp, pick, text, fixture } = setup();
     pick('session_pack', 'ft-s');
+    // #2945：堂數帶入方案的 10 堂，可改；清空就不算填齊
+    expect(cmp.sessionCount()).toBe(10);
+    cmp.sessionCount.set(null);
+    fixture.detectChanges();
     expect(cmp.plan()).toBeNull();
     expect(text('batch-plan-missing')).toBe('還沒填：堂數');
     cmp.sessionCount.set(10);

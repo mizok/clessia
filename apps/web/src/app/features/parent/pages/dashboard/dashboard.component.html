@@ -26,7 +26,7 @@
       @if (st.call; as c) {
         {{ c.lead }}{{ c.campus }}
         <a
-          class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px] wide:min-h-0"
+          class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-3 wide:min-h-0"
           [href]="'tel:' + c.phone"
           >{{ c.phone }}</a
         >
@@ -50,9 +50,9 @@
     data-part="tag"
   >
     @if (tag.tone === 'error') {
-      <i class="pi pi-exclamation-circle text-[13px]" aria-hidden="true"></i>
+      <i class="pi pi-exclamation-circle text-md" aria-hidden="true"></i>
     } @else if (tag.tone === 'warn' && tag.label.includes('到期')) {
-      <i class="pi pi-clock text-[13px]" aria-hidden="true"></i>
+      <i class="pi pi-clock text-md" aria-hidden="true"></i>
     }
     {{ tag.label }}
   </span>
@@ -75,7 +75,7 @@
         @for (c of payContacts(); track c.phone; let last = $last) {
           {{ c.campusName }}
           <a
-            class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px] wide:min-h-0"
+            class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-3 wide:min-h-0"
             [href]="'tel:' + c.phone"
             >{{ c.phone }}</a
           >{{ last ? '' : '、' }}
@@ -114,7 +114,7 @@
                   class="inline-flex min-h-11 items-center gap-1 font-medium text-zinc-900 no-underline group/link"
                   ><span class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
                     >看帳單</span
-                  ><i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+                  ><i class="pi pi-arrow-right text-base" aria-hidden="true"></i
                 ></a>
               </p>
             } @else if (pay(); as p) {
@@ -143,7 +143,7 @@
                   <a
                     routerLink="/parent/payments"
                     class="dashboard__pay-go inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-accent-vivid bg-accent-vivid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 no-underline hover:border-accent-vivid-2 hover:bg-accent-vivid-2 max-wide:w-full wide:ml-auto wide:h-9"
-                    >看帳單<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+                    >看帳單<i class="pi pi-arrow-right text-base" aria-hidden="true"></i
                   ></a>
                   <div
                     class="dashboard__how basis-full text-md text-zinc-700"
@@ -156,7 +156,7 @@
                           class="inline-flex min-h-11 cursor-pointer list-none items-center gap-1 font-medium text-zinc-900 wide:min-h-0 [&::-webkit-details-marker]:hidden"
                         >
                           怎麼繳<i
-                            class="pi pi-chevron-right text-[12px] transition-transform group-open:rotate-90 motion-reduce:transition-none"
+                            class="pi pi-chevron-right text-sm transition-transform group-open:rotate-90 motion-reduce:transition-none"
                             aria-hidden="true"
                           ></i>
                         </summary>
@@ -180,7 +180,7 @@
                           @for (c of payContacts(); track c.phone; let last = $last) {
                             {{ c.campusName }}
                             <a
-                              class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-[3px] wide:min-h-0"
+                              class="inline-flex min-h-11 items-center font-semibold whitespace-nowrap text-zinc-900 tabular-nums underline underline-offset-3 wide:min-h-0"
                               [href]="'tel:' + c.phone"
                               >{{ c.phone }}</a
                             >{{ last ? '' : '、' }}
@@ -269,7 +269,7 @@
               class="inline-flex min-h-11 items-center gap-1 font-medium text-zinc-900 no-underline group/link"
               ><span class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
                 >看課程</span
-              ><i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+              ><i class="pi pi-arrow-right text-base" aria-hidden="true"></i
             ></a>
           } @else {
             <!-- #2701：圖在字左，維持一行 -->
@@ -287,14 +287,14 @@
               class="inline-flex min-h-11 items-center gap-1 font-medium text-zinc-900 no-underline group/link"
               ><span class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
                 >看課表</span
-              ><i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+              ><i class="pi pi-arrow-right text-base" aria-hidden="true"></i
             ></a>
             <a
               routerLink="/parent/grades"
               class="inline-flex min-h-11 items-center gap-1 font-medium text-zinc-900 no-underline group/link"
               ><span class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
                 >看全部成績</span
-              ><i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+              ><i class="pi pi-arrow-right text-base" aria-hidden="true"></i
             ></a>
           }
         </p>
@@ -321,7 +321,7 @@
               class="ml-auto inline-flex items-center gap-1 text-md font-medium text-zinc-900 no-underline -my-3 min-h-11 wide:my-0 wide:min-h-0 group/link"
               ><span class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
                 >看課表</span
-              ><i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+              ><i class="pi pi-arrow-right text-base" aria-hidden="true"></i
             ></a>
           </div>
           @if (data() === null) {
@@ -332,7 +332,7 @@
                 <li class="flex items-center gap-3 border-b border-surface-border">
                   <button
                     type="button"
-                    class="dashboard__lesson group grid leading-[1.5] min-h-14 min-w-0 flex-1 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 border-0 bg-transparent py-3 text-left text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+                    class="dashboard__lesson group grid leading-normal min-h-14 min-w-0 flex-1 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 border-0 bg-transparent py-3 text-left text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
                     (click)="open({ kind: 'session', session: s })"
                   >
                     <span class="col-span-full text-base font-semibold tabular-nums"
@@ -430,7 +430,7 @@
                   <div role="listitem" class="grid snap-start">
                     <button
                       type="button"
-                      class="dashboard__log grid leading-[1.5] w-full cursor-pointer content-start gap-2 rounded-lg border border-zinc-300 bg-white p-4 text-left text-inherit hover:border-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+                      class="dashboard__log grid leading-normal w-full cursor-pointer content-start gap-2 rounded-lg border border-zinc-300 bg-white p-4 text-left text-inherit hover:border-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
                       [class.min-h-[148px]]="cards().length > 1"
                       (click)="open({ kind: 'card', card })"
                     >
@@ -497,7 +497,7 @@
                     ><span
                       class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
                       >看全部成績</span
-                    ><i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+                    ><i class="pi pi-arrow-right text-base" aria-hidden="true"></i
                   ></a>
                 </p>
               }
@@ -518,7 +518,7 @@
                     ><span
                       class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
                       >看全部成績</span
-                    ><i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+                    ><i class="pi pi-arrow-right text-base" aria-hidden="true"></i
                   ></a>
                 </div>
                 <ul class="m-0 list-none p-0">
@@ -575,7 +575,7 @@
                       ><span
                         class="group-hover/link:underline group-hover/link:underline-offset-[3px]"
                         >看全部成績</span
-                      ><i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+                      ><i class="pi pi-arrow-right text-base" aria-hidden="true"></i
                     ></a>
                   </p>
                 }
@@ -604,7 +604,7 @@
               @for (c of recs(); track c.classId) {
                 <button
                   type="button"
-                  class="dashboard__rec grid min-h-11 leading-[1.5] cursor-pointer gap-1 rounded-lg border border-zinc-300 bg-white p-4 text-left text-inherit hover:border-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
+                  class="dashboard__rec grid min-h-11 leading-normal cursor-pointer gap-1 rounded-lg border border-zinc-300 bg-white p-4 text-left text-inherit hover:border-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900"
                   (click)="open({ kind: 'class', cls: c })"
                 >
                   <span class="text-base font-bold">{{ c.className }}</span>
@@ -619,7 +619,7 @@
                       >{{ c.fee.amount | number }} 元<small
                         class="text-md font-medium text-zinc-600"
                       >
-                        / {{ feeUnit(c.fee.billingMode) }}</small
+                        / {{ feeUnit(c.fee) }}</small
                       ></span
                     >
                   }
@@ -629,7 +629,7 @@
             <a
               routerLink="/parent/add-course"
               class="mt-4 inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold whitespace-nowrap text-zinc-900 no-underline hover:border-zinc-400 hover:bg-zinc-50 wide:h-9"
-              >查看更多課程<i class="pi pi-arrow-right text-[14px]" aria-hidden="true"></i
+              >查看更多課程<i class="pi pi-arrow-right text-base" aria-hidden="true"></i
             ></a>
           </section>
         }
@@ -674,7 +674,7 @@
               <dt class="text-zinc-600">分校電話</dt>
               <dd class="m-0 font-medium" data-part="campus-phone">
                 <a
-                  class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-[3px]"
+                  class="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-3"
                   [href]="'tel:' + phone"
                   >{{ phone }}</a
                 >
@@ -724,7 +724,7 @@
             @if (d.cls.fee) {
               <dt class="text-zinc-600">費用</dt>
               <dd class="m-0 font-medium">
-                {{ d.cls.fee.amount | number }} 元 / {{ feeUnit(d.cls.fee.billingMode) }}
+                {{ d.cls.fee.amount | number }} 元 / {{ feeUnit(d.cls.fee) }}
               </dd>
             }
             <dt class="text-zinc-600">名額</dt>

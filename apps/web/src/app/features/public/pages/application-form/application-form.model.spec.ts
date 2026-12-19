@@ -40,7 +40,7 @@ const cls = (extra: Partial<PublicCatalogClass> = {}): PublicCatalogClass => ({
   trialOpen: true,
   slots: [{ weekday: 3, startTime: '18:30', endTime: '20:00' }],
   remainingSeats: 2,
-  fee: { amount: 4800, billingMode: 'monthly' },
+  fee: { amount: 4800, billingMode: 'monthly', sessionCount: null },
   teacherNicknames: [],
   ...extra,
 });
@@ -239,16 +239,17 @@ describe('classGroups（每班一列；試聽只列開放試聽的班）', () =>
     expect(group!.options[1]).toMatchObject({ detail: '週三 18:30–20:00', fee: null, full: true });
   });
 
-  it('多分校時時段後面加分校名；堂數包、期繳的單位', () => {
+  it('多分校時時段後面加分校名；堂數包寫幾堂（#2945）、期繳的單位', () => {
     const [group] = classGroups('enrollment', [
-      cls({ fee: { amount: 12000, billingMode: 'session_pack' } }),
-      cls({ classId: 'c2', campusName: '文山校', fee: { amount: 9000, billingMode: 'period' } }),
+      cls({ fee: { amount: 6000, billingMode: 'session_pack', sessionCount: 12 } }),
+      cls({
+        classId: 'c2',
+        campusName: '文山校',
+        fee: { amount: 9000, billingMode: 'period', sessionCount: null },
+      }),
     ]);
     expect(group!.options[0]!.detail).toBe('週三 18:30–20:00 · 信義校');
-    expect(group!.options.map((o) => o.fee)).toEqual([
-      '堂數包 12,000 元（堂數請洽櫃檯）',
-      '9,000 元／期',
-    ]);
+    expect(group!.options.map((o) => o.fee)).toEqual(['6,000 元／12 堂', '9,000 元／期']);
   });
 });
 

@@ -43,7 +43,7 @@ const cls = (over: Partial<ParentCatalogClass> = {}): ParentCatalogClass => ({
   slots: [{ weekday: 2, startTime: '18:00', endTime: '20:00' }],
   maxStudents: 20,
   remainingSeats: 8,
-  fee: { amount: 4800, billingMode: 'monthly' },
+  fee: { amount: 4800, billingMode: 'monthly', sessionCount: null },
   isRecommended: false,
   teacherNames: ['王老師'],
   matchesGrade: true,

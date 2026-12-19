@@ -90,3 +90,35 @@ describe('SessionPackFormDialogComponent', () => {
     expect(createMock).toHaveBeenCalledWith(expect.objectContaining({ note: undefined }));
   });
 });
+
+// #2945：購買堂數預設＝呼叫端帶來的方案堂數（續買）；沒帶才是 10
+describe('SessionPackFormDialogComponent 預設堂數', () => {
+  async function mount(data: Record<string, unknown>) {
+    await TestBed.configureTestingModule({
+      imports: [SessionPackFormDialogComponent],
+      providers: [
+        { provide: SessionPacksService, useValue: { create: vi.fn(() => of({ data: pack })) } },
+        { provide: DynamicDialogRef, useValue: { close: vi.fn() } },
+        { provide: DynamicDialogConfig, useValue: { data } },
+        MessageService,
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(SessionPackFormDialogComponent);
+    await fixture.whenStable();
+    return fixture.componentInstance as unknown as { form: () => { purchasedCount: number } };
+  }
+
+  it('帶 defaultCount 12 → 預設 12 堂', async () => {
+    const c = await mount({ enrollmentId: 'en-1', studentName: '王小明', defaultCount: 12 });
+    expect(c.form().purchasedCount).toBe(12);
+  });
+
+  it('沒帶（或方案沒有堂數）→ 預設 10 堂', async () => {
+    expect(
+      (await mount({ enrollmentId: 'en-1', studentName: '王小明' })).form().purchasedCount,
+    ).toBe(10);
+    TestBed.resetTestingModule();
+    const c = await mount({ enrollmentId: 'en-1', studentName: '王小明', defaultCount: null });
+    expect(c.form().purchasedCount).toBe(10);
+  });
+});

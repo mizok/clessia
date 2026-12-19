@@ -46,7 +46,7 @@
               @for (s of p.schoolMismatch; track s.studentId) {
                 <li class="flex flex-wrap items-center gap-x-2">
                   <a
-                    class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-[3px]"
+                    class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-3"
                     [routerLink]="studentPath(s.studentId)"
                     (click)="close()"
                     >{{ s.name }}</a
@@ -72,7 +72,7 @@
               @for (s of p.graduatesWithEnrollments; track s.studentId) {
                 <li class="flex flex-wrap items-center gap-x-2">
                   <a
-                    class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-[3px]"
+                    class="inline-flex min-h-11 items-center font-semibold text-zinc-900 underline underline-offset-3"
                     [routerLink]="studentPath(s.studentId)"
                     (click)="close()"
                     >{{ s.name }}</a

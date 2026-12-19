@@ -15,6 +15,8 @@ import { SessionPacksService } from '@core/session-packs.service';
 export interface SessionPackFormDialogData {
   readonly enrollmentId: string;
   readonly studentName: string;
+  /** 預設堂數：報名方案的堂數（#2945）；沒有就 10 */
+  readonly defaultCount?: number | null;
 }
 
 /**
@@ -47,7 +49,7 @@ export class SessionPackFormDialogComponent {
   protected readonly saving = signal(false);
 
   protected readonly form = signal({
-    purchasedCount: 10,
+    purchasedCount: this.data?.defaultCount ?? 10,
     purchasedAt: new Date(),
     note: '',
   });

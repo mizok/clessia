@@ -26,7 +26,7 @@
     <nav class="flex items-center gap-4" aria-label="通知">
       <button
         type="button"
-        class="vt-seg inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-[1.5] whitespace-nowrap hover:text-zinc-900"
+        class="vt-seg inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-normal whitespace-nowrap hover:text-zinc-900"
         data-testid="tab-inbox"
         [class.border-zinc-900]="tab() === 'inbox'"
         [class.font-semibold]="tab() === 'inbox'"
@@ -47,7 +47,7 @@
       </button>
       <button
         type="button"
-        class="vt-seg inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-[1.5] whitespace-nowrap hover:text-zinc-900"
+        class="vt-seg inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 border-b-[1.5px] border-solid bg-transparent px-0 py-0.5 text-base leading-normal whitespace-nowrap hover:text-zinc-900"
         data-testid="tab-publish"
         [class.border-zinc-900]="tab() === 'publish'"
         [class.font-semibold]="tab() === 'publish'"
@@ -68,7 +68,7 @@
         <!-- 沒有未讀時 aria-disabled（A6）：留在原位、念得出來，按了不做事 -->
         <button
           type="button"
-          class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-[1.5] font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           data-testid="mark-all"
           [attr.aria-disabled]="unread() === 0"
           (click)="markAllRead()"
@@ -209,7 +209,7 @@
                   >
                     <span class="text-base font-semibold text-zinc-900">{{ item.title }}</span>
                     <span
-                      class="col-start-2 row-span-2 row-start-1 inline-flex h-[22px] items-center self-center rounded-full px-2 text-sm leading-none font-semibold whitespace-nowrap text-zinc-800 ring-1 ring-zinc-300 ring-inset"
+                      class="col-start-2 row-span-2 row-start-1 inline-flex h-5.5 items-center self-center rounded-full px-2 text-sm leading-none font-semibold whitespace-nowrap text-zinc-800 ring-1 ring-zinc-300 ring-inset"
                       data-testid="audience"
                       >{{ AUDIENCE_LABELS[item.audience] }}</span
                     >

@@ -441,6 +441,12 @@ export function slotsLabel(c: ParentCatalogClass): string {
     .join('、');
 }
 
-export function feeUnit(mode: 'monthly' | 'period' | 'session_pack'): string {
-  return mode === 'monthly' ? '月' : mode === 'period' ? '期' : '堂數包';
+/** 費用單位：「4,800 元／月」「15,000 元／期」「6,000 元／12 堂」（#2945：堂數包寫幾堂，同公開頁）。家長端三頁共用 */
+export function feeUnit(fee: {
+  billingMode: 'monthly' | 'period' | 'session_pack';
+  sessionCount: number | null;
+}): string {
+  if (fee.billingMode === 'monthly') return '月';
+  if (fee.billingMode === 'period') return '期';
+  return `${fee.sessionCount} 堂`;
 }

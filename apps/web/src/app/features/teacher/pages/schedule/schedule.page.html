@@ -93,10 +93,10 @@
 
     @if (shown() === undefined) {
       <!-- B10：七格骨架 -->
-      <ul class="m-0 flex list-none gap-[2px] p-0" aria-hidden="true">
+      <ul class="m-0 flex list-none gap-0.5 p-0" aria-hidden="true">
         @for (i of [1, 2, 3, 4, 5, 6, 7]; track i) {
           <li class="min-w-0 flex-1">
-            <span class="p-skeleton block h-[60px] w-full rounded-[6px]"></span>
+            <span class="p-skeleton block h-[60px] w-full rounded-md"></span>
           </li>
         }
       </ul>
@@ -105,7 +105,7 @@
       <nav aria-label="這週各日">
         <!-- 選中底線是容器上的一條（appSelectedIndicator），近黑（D5，不用橘表示狀態） -->
         <ul
-          class="m-0 flex list-none gap-[2px] p-0 after:bg-zinc-900"
+          class="m-0 flex list-none gap-0.5 p-0 after:bg-zinc-900"
           [appSelectedIndicator]="selectedDate()"
         >
           @for (day of weekBar(); track day.dateStr) {
@@ -239,7 +239,7 @@
         tabindex="-1"
         data-day-title
       >
-        <span class="text-[22px] leading-tight font-bold text-zinc-900 wide:text-[28px]">{{
+        <span class="text-2xl leading-tight font-bold text-zinc-900 wide:text-3xl">{{
           dayTitle().text
         }}</span>
         @if (dayTitle().count > 0) {

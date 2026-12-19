@@ -204,7 +204,7 @@
       {{ totalRows() }} 場符合 ·
       <button
         type="button"
-        class="min-h-11 cursor-pointer border-0 bg-transparent p-0 font-semibold text-zinc-900 underline underline-offset-[3px]"
+        class="min-h-11 cursor-pointer border-0 bg-transparent p-0 font-semibold text-zinc-900 underline underline-offset-3"
         (click)="clearFilters()"
       >
         清除篩選
@@ -494,7 +494,7 @@
     @if (c.link) {
       <a
         [routerLink]="c.link"
-        class="inline-flex min-h-11 items-center text-inherit underline decoration-zinc-300 underline-offset-[3px] hover:decoration-zinc-900 wide:inline wide:min-h-0"
+        class="inline-flex min-h-11 items-center text-inherit underline decoration-zinc-300 underline-offset-3 hover:decoration-zinc-900 wide:inline wide:min-h-0"
         >{{ c.name }}</a
       >
     } @else {

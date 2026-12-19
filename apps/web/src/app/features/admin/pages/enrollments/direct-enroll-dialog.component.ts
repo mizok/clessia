@@ -7,6 +7,7 @@ import {
   inject,
   input,
   output,
+  linkedSignal,
   signal,
   viewChild,
 } from '@angular/core';
@@ -86,7 +87,7 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
   template: `
     <dialog
       #dialog
-      class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(520px,calc(100%-32px))] overflow-y-auto overscroll-contain rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] backdrop:bg-zinc-900/40 max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:m-0 max-wide:max-h-[calc(100%-24px)] max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:rounded-t-xl max-wide:bg-(--sheet-bg)"
+      class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(var(--dlg-w-md),calc(100%-32px))] overflow-y-auto overscroll-contain rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] backdrop:bg-zinc-900/40 max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:m-0 max-wide:max-h-[calc(100%-24px)] max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:rounded-t-xl max-wide:bg-(--sheet-bg)"
       role="dialog"
       data-testid="direct-enroll-dialog"
       (backdropClose)="close()"
@@ -386,7 +387,10 @@ export class DirectEnrollDialogComponent {
   protected readonly agreed = signal<number | null>(null);
   protected readonly note = signal('');
   private readonly calendars = signal<readonly BillingCalendar[]>([]);
-  protected readonly sessionCount = signal<number | null>(null);
+  /** 堂數：選了堂數包方案就帶入方案的堂數（#2945），行政可改；換方案再帶一次 */
+  protected readonly sessionCount = linkedSignal<number | null>(
+    () => this.templates().find((t) => t.id === this.feeTemplateId())?.sessionCount ?? null,
+  );
   /** 伺服器試算（月繳、期繳）；參數不齊、堂數制回 null */
   private readonly preview = signal<ProrationPreview | null>(null);
   private saved: Enrollment | null = null;

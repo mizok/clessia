@@ -79,7 +79,7 @@
               ></i>
             </span>
             <span
-              class="flex size-[34px] shrink-0 select-none items-center justify-center rounded-full bg-zinc-700 bg-[linear-gradient(135deg,hsl(var(--h,210)_31%_36%),hsl(var(--h,210)_36%_30%))] text-[13px] font-bold tracking-[-0.01em] text-white shadow-[0_2px_6px_-1px_hsl(var(--h,210)_31%_36%_/_0.25)]"
+              class="flex size-[34px] shrink-0 select-none items-center justify-center rounded-full bg-zinc-700 bg-[linear-gradient(135deg,hsl(var(--h,210)_31%_36%),hsl(var(--h,210)_36%_30%))] text-md font-bold tracking-[-0.01em] text-white shadow-[0_2px_6px_-1px_hsl(var(--h,210)_31%_36%_/_0.25)]"
               [style.--h]="getStudentHue(student.id)"
               >{{ student.name[0] }}</span
             >
@@ -88,7 +88,7 @@
                 class="truncate text-sm font-semibold text-zinc-800 [transition:color_0.12s] group-hover:text-accent-700 group-aria-pressed:text-accent-700"
                 >{{ student.name }}</span
               >
-              <span class="truncate text-[11px] text-zinc-500">
+              <span class="truncate text-xs text-zinc-500">
                 {{ gradeLabelMap[student.grade] }}・{{ student.school?.name ?? '未填寫' }}
               </span>
             </span>
@@ -129,7 +129,7 @@
           class="flex items-center gap-3 bg-white px-4 py-3 [&+&]:border-t [&+&]:border-t-zinc-100"
         >
           <span
-            class="flex size-[34px] shrink-0 select-none items-center justify-center rounded-full bg-zinc-700 bg-[linear-gradient(135deg,hsl(var(--h,210)_31%_36%),hsl(var(--h,210)_36%_30%))] text-[13px] font-bold tracking-[-0.01em] text-white shadow-[0_2px_6px_-1px_hsl(var(--h,210)_31%_36%_/_0.25)]"
+            class="flex size-[34px] shrink-0 select-none items-center justify-center rounded-full bg-zinc-700 bg-[linear-gradient(135deg,hsl(var(--h,210)_31%_36%),hsl(var(--h,210)_36%_30%))] text-md font-bold tracking-[-0.01em] text-white shadow-[0_2px_6px_-1px_hsl(var(--h,210)_31%_36%_/_0.25)]"
             [style.--h]="getStudentHue(student.id)"
             >{{ student.name[0] }}</span
           >
@@ -138,7 +138,7 @@
               class="truncate text-sm font-semibold text-zinc-800 [transition:color_0.12s] group-hover:text-accent-700 group-aria-pressed:text-accent-700"
               >{{ student.name }}</span
             >
-            <span class="truncate text-[11px] text-zinc-500">
+            <span class="truncate text-xs text-zinc-500">
               {{ gradeLabelMap[student.grade] }}・{{ student.school?.name ?? '未填寫' }}
             </span>
           </span>
@@ -148,7 +148,7 @@
             (click)="removeFromReview(student.id)"
             aria-label="移除"
           >
-            <i class="pi pi-times text-[11px]"></i>
+            <i class="pi pi-times text-xs"></i>
           </button>
         </div>
       }
@@ -177,7 +177,7 @@
           [detail]="'若已確認可覆蓋，仍可繼續加入'"
           [dismissible]="false"
         />
-        <ul class="m-0 pl-5 text-sm leading-[1.6] text-zinc-700">
+        <ul class="m-0 pl-5 text-sm leading-relaxed text-zinc-700">
           @for (
             warning of conflictWarnings();
             track warning.studentId +
@@ -246,7 +246,7 @@
           class="flex items-center gap-3 bg-white px-4 py-3 [&+&]:border-t [&+&]:border-t-zinc-100"
         >
           <span
-            class="flex size-[34px] shrink-0 select-none items-center justify-center rounded-full bg-zinc-700 bg-[linear-gradient(135deg,hsl(var(--h,210)_31%_36%),hsl(var(--h,210)_36%_30%))] text-[13px] font-bold tracking-[-0.01em] text-white shadow-[0_2px_6px_-1px_hsl(var(--h,210)_31%_36%_/_0.25)]"
+            class="flex size-[34px] shrink-0 select-none items-center justify-center rounded-full bg-zinc-700 bg-[linear-gradient(135deg,hsl(var(--h,210)_31%_36%),hsl(var(--h,210)_36%_30%))] text-md font-bold tracking-[-0.01em] text-white shadow-[0_2px_6px_-1px_hsl(var(--h,210)_31%_36%_/_0.25)]"
             [style.--h]="getStudentHue(student.id)"
             >{{ student.name[0] }}</span
           >
@@ -255,7 +255,7 @@
               class="truncate text-sm font-semibold text-zinc-800 [transition:color_0.12s] group-hover:text-accent-700 group-aria-pressed:text-accent-700"
               >{{ student.name }}</span
             >
-            <span class="truncate text-[11px] text-zinc-500">{{ resultLabel(student.id) }}</span>
+            <span class="truncate text-xs text-zinc-500">{{ resultLabel(student.id) }}</span>
           </span>
         </div>
       }

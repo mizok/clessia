@@ -30,7 +30,7 @@
     <button
       #switcherTrigger
       type="button"
-      class="child-switcher child-switcher--btn inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full leading-[1.5] border-[1.5px] border-solid border-band-ink bg-[rgb(255_255_255/22%)] py-0 pr-3 pl-4 text-lg font-bold text-band-ink hover:bg-[rgb(255_255_255/40%)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-band-ink wide:min-h-10"
+      class="child-switcher child-switcher--btn inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full leading-normal border-[1.5px] border-solid border-band-ink bg-[rgb(255_255_255/22%)] py-0 pr-3 pl-4 text-lg font-bold text-band-ink hover:bg-[rgb(255_255_255/40%)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-band-ink wide:min-h-10"
       [attr.aria-label]="'目前看的是 ' + active.name + '，切換孩子'"
       (click)="pop.toggle($event, switcherTrigger)"
     >
@@ -43,7 +43,7 @@
 
     <p-popover #pop styleClass="child-switcher-overlay">
       <div class="child-switcher__list flex w-[260px] max-w-full flex-col">
-        <p class="m-0 px-3 py-2 text-[13px] font-bold text-zinc-800">切換孩子</p>
+        <p class="m-0 px-3 py-2 text-md font-bold text-zinc-800">切換孩子</p>
         @for (child of otherChildren(); track child.id) {
           <button
             class="child-switcher__list-item flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-3 text-left text-base font-semibold text-zinc-900 hover:bg-zinc-100"
@@ -63,7 +63,7 @@
     </p-popover>
   } @else {
     <p
-      class="child-switcher m-0 inline-flex min-h-11 items-center gap-2 leading-[1.5] text-lg font-bold text-band-ink wide:min-h-10"
+      class="child-switcher m-0 inline-flex min-h-11 items-center gap-2 leading-normal text-lg font-bold text-band-ink wide:min-h-10"
     >
       <!-- 學生帳號 v1：學生身分只有自己 —— 靜態徽章「○○（本人）」 -->
       <span class="child-switcher__name"
