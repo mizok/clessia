@@ -21,6 +21,12 @@ import { DOCUMENT } from '@angular/common';
  * ⚠️ **這是全域寫入。** `widthVar` / `heightVar` 兩個 input 是為了讓呼叫端換名字，
  * 但現在它們落在同一個根元素上 —— 掛第二個實例並取不同名字是可以的，
  * 掛第二個實例用相同名字則會互相覆寫。目前只有 `app.component.html` 一個使用點。
+ *
+ * **量的是一個 `position: fixed; inset: 0` 的隱形量尺，不是 innerWidth／innerHeight**（#3132）。
+ * iPhone 主畫面 PWA 旋轉時，resize（含 visualViewport 的）發出那一刻 innerHeight 還是轉之前的值，
+ * 之後也不一定再發一次 → --window-height 停在舊方向：殼層（flex 欄，吃這個變數）跟貼底的 fixed 元件
+ * （B5 行動列、批次列，吃 fixed 的包含區塊）一個照舊一個照新，底部列錯位。量尺就是 fixed 元件的包含區塊，
+ * 兩邊必然一致；ResizeObserver 在版面算完之後才通知，不吃事件時序。量尺量不到（還沒排版、jsdom）才退回 inner*。
  */
 @Directive({
   selector: '[appWindowSize]',
@@ -32,10 +38,26 @@ export class WindowSizeDirective implements OnInit {
 
   private readonly document = inject(DOCUMENT);
   private readonly destroyRef = inject(DestroyRef);
+  private ruler: HTMLElement | null = null;
 
   ngOnInit() {
-    this.updateSize();
     const window = this.document.defaultView;
+    if (window && typeof ResizeObserver === 'function') {
+      const ruler = this.document.createElement('div');
+      ruler.setAttribute('aria-hidden', 'true');
+      ruler.style.cssText =
+        'position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1;contain:strict';
+      this.document.body.appendChild(ruler);
+      this.ruler = ruler;
+      const ro = new ResizeObserver(() => this.updateSize());
+      ro.observe(ruler);
+      this.destroyRef.onDestroy(() => {
+        ro.disconnect();
+        ruler.remove();
+        this.ruler = null;
+      });
+    }
+    this.updateSize();
     if (!window) return;
 
     // 回到前景重量（#2033，使用者 iPhone 實機）：主畫面 PWA 跳到 Safari（LINE 登入）再回來，
@@ -78,8 +100,9 @@ export class WindowSizeDirective implements OnInit {
     const window = this.document.defaultView;
     if (!window) return;
 
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+    const rect = this.ruler?.getBoundingClientRect();
+    const width = rect?.width || window.innerWidth;
+    const height = rect?.height || window.innerHeight;
 
     // `documentElement` 而不是 host —— 見類別註解。這一行是三支 body-append 抽屜
     // 從「鎖死 533px」變成「跟著螢幕高」的全部原因。

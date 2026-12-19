@@ -187,4 +187,89 @@ describe('WindowSizeDirective', () => {
       }
     });
   });
+
+  /**
+   * #3132：iPhone 主畫面 PWA 旋轉。resize 發出那一刻 innerHeight 還是轉之前的值，之後也不一定再發 ——
+   * 殼層高度停在舊方向，貼底的 fixed 行動列卻照新方向，底部列錯位。量的是 fixed inset:0 的量尺
+   * （＝fixed 元件的包含區塊），ResizeObserver 在版面算完後通知。
+   */
+  describe('旋轉：量 fixed 量尺，不信 resize 當下的 innerHeight', () => {
+    let notify: () => void;
+    let observed: Element[];
+    const Original = globalThis.ResizeObserver;
+    beforeEach(() => {
+      observed = [];
+      globalThis.ResizeObserver = class {
+        constructor(cb: ResizeObserverCallback) {
+          notify = () => cb([], this as unknown as ResizeObserver);
+        }
+        observe(el: Element) {
+          observed.push(el);
+        }
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+    });
+    afterEach(() => {
+      globalThis.ResizeObserver = Original;
+    });
+    const vars = () => {
+      const s = document.documentElement.style;
+      return `${s.getPropertyValue('--window-width')}×${s.getPropertyValue('--window-height')}`;
+    };
+
+    it('直向 390×844 轉橫向：resize 時 innerHeight 還是舊值，量尺通知後換成 844×390', () => {
+      const w = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390);
+      const h = vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(844);
+      try {
+        render();
+        const ruler = observed[0] as HTMLElement;
+        expect(ruler.style.position).toBe('fixed');
+        const rect = vi.spyOn(ruler, 'getBoundingClientRect');
+        rect.mockReturnValue({ width: 390, height: 844 } as DOMRect);
+        notify();
+        expect(vars()).toBe('390px×844px');
+
+        // 轉了：fixed 的包含區塊已經是橫向，innerWidth／innerHeight 還停在直向
+        rect.mockReturnValue({ width: 844, height: 390 } as DOMRect);
+        window.dispatchEvent(new Event('resize'));
+        notify();
+        expect(vars()).toBe('844px×390px');
+
+        // 轉回直向
+        rect.mockReturnValue({ width: 390, height: 844 } as DOMRect);
+        notify();
+        expect(vars()).toBe('390px×844px');
+      } finally {
+        w.mockRestore();
+        h.mockRestore();
+      }
+    });
+
+    it('量尺量不到（還沒排版）就退回 innerWidth／innerHeight', () => {
+      const w = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(375);
+      const h = vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(667);
+      try {
+        render();
+        vi.spyOn(observed[0] as HTMLElement, 'getBoundingClientRect').mockReturnValue({
+          width: 0,
+          height: 0,
+        } as DOMRect);
+        notify();
+        expect(vars()).toBe('375px×667px');
+      } finally {
+        w.mockRestore();
+        h.mockRestore();
+      }
+    });
+
+    it('元件銷毀時量尺一起拿掉', () => {
+      const fixture = TestBed.createComponent(HostComponent);
+      fixture.detectChanges();
+      const ruler = observed[0];
+      expect(document.body.contains(ruler)).toBe(true);
+      fixture.destroy();
+      expect(document.body.contains(ruler)).toBe(false);
+    });
+  });
 });
