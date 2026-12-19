@@ -326,7 +326,7 @@
                     }
                   </div>
                 }
-                @if (v.todos.length > 0) {
+                @if (v.todos.length > 0 || v.examLinks.length > 0) {
                   <!-- 待辦句：墨色點＋字（D12，不用橘表示狀態） -->
                   <p
                     class="schedule-page__todo m-0 mt-2 flex flex-wrap gap-x-3 gap-y-1.5 text-md text-zinc-900"
@@ -335,6 +335,18 @@
                       <span class="inline-flex items-center gap-1.5"
                         ><span class="size-[7px] rounded-full bg-zinc-900" aria-hidden="true"></span
                         >{{ todo }}</span
+                      >
+                    }
+                    <!-- 成績未登錄：連到老師的登分頁（#3122）；底線只在字上 -->
+                    @for (e of v.examLinks; track e.id) {
+                      <a
+                        class="inline-flex min-h-11 items-center gap-1.5 text-zinc-900 no-underline group/exam"
+                        data-part="exam-todo"
+                        [routerLink]="[gradesLink, e.id]"
+                        ><span class="size-[7px] rounded-full bg-zinc-900" aria-hidden="true"></span
+                        ><span class="underline underline-offset-4 group-hover/exam:decoration-2">{{
+                          e.label
+                        }}</span></a
                       >
                     }
                   </p>

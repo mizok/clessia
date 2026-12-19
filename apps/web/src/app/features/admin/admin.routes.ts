@@ -99,7 +99,7 @@ export const ADMIN_ROUTES: Routes = [
       {
         path: 'exams/:type/:id/scores',
         loadComponent: () =>
-          import('@features/admin/pages/grades/exams/score-entry/score-entry.component').then(
+          import('@shared/components/score-entry/score-entry.component').then(
             (m) => m.ScoreEntryComponent,
           ),
         data: { page: RoutesCatalog.ADMIN_GRADES_SCORE_ENTRY },

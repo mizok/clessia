@@ -14,6 +14,7 @@ import {
 } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { forkJoin, map, of } from 'rxjs';
 
 import { MessageService } from 'primeng/api';
 
@@ -24,13 +25,14 @@ import { SchoolScoreEditorComponent } from './school-score-editor/school-score-e
 import { AcademyExamsService, type AcademyExamDetail } from '@core/academy-exams.service';
 import { SchoolExamsService, type SchoolExamDetail } from '@core/school-exams.service';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
+import { GRADE_LEVEL_LABELS, StudentsService, type GradeLevel } from '@core/students.service';
+import { AuthService } from '@core/auth.service';
 import { ClassesService } from '@core/classes.service';
 import {
   PageActionsComponent,
   type PageAction,
 } from '@shared/components/page-actions/page-actions.component';
-import type { RouteObj } from '@core/smart-enums/routes-catalog';
+import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 
 type ScoreEntryType = 'academy' | 'school';
@@ -82,6 +84,12 @@ interface SummaryStats {
 })
 export class ScoreEntryComponent implements OnInit {
   readonly page = input<RouteObj>();
+  /**
+   * 老師端（#3122，路由資料 `teacher: true`）：同一張登分表，差在——返回「成績登錄」、只有補習班考試、
+   * 只列自己任課班的學生（API 寫入只收這些人，混進別班會整批 403）、學生名不連管理端學生頁、
+   * 沒有「加入其他學生」、「標記完成」只給這場的建立者（API 只准建立者或管理員）
+   */
+  readonly teacher = input(false);
 
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -90,6 +98,8 @@ export class ScoreEntryComponent implements OnInit {
   private readonly refData = inject(ReferenceDataService);
   private readonly messageService = inject(MessageService);
   private readonly classesService = inject(ClassesService);
+  private readonly studentsService = inject(StudentsService);
+  private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
 
   protected readonly type = signal<ScoreEntryType>('academy');
@@ -111,6 +121,22 @@ export class ScoreEntryComponent implements OnInit {
   private readonly schoolFilter = signal<{ campusId: string; grade: string | null } | null>(null);
 
   protected readonly academyExam = signal<AcademyExamDetail | null>(null);
+  /** 老師自己任課的班（現任）；管理員是 null＝不收斂 */
+  protected readonly myClassIds = signal<readonly string[] | null>(null);
+
+  protected readonly backLink = computed(() =>
+    this.teacher()
+      ? RoutesCatalog.TEACHER_GRADES.absolutePath
+      : RoutesCatalog.ADMIN_GRADES_EXAMS.absolutePath,
+  );
+  protected readonly backLabel = computed(() => (this.teacher() ? '成績登錄' : '考試管理'));
+
+  /** 老師只有自己建的考試才能標記完成；管理員都能 */
+  protected readonly canComplete = computed(() => {
+    if (!this.teacher()) return true;
+    const createdBy = this.academyExam()?.createdBy;
+    return !!createdBy && createdBy === this.auth.user()?.id;
+  });
   protected readonly schoolExam = signal<SchoolExamDetail | null>(null);
   protected readonly academyEditor = viewChild<AcademyScoreEditorComponent>('academyEditor');
   protected readonly schoolEditor = viewChild<SchoolScoreEditorComponent>('schoolEditor');
@@ -221,6 +247,9 @@ export class ScoreEntryComponent implements OnInit {
     if (this.type() !== 'academy') return null;
     const exam = this.academyExam();
     if (!exam) return null;
+    const mine = this.myClassIds();
+    const shown = mine ? exam.classes.filter((c) => mine.includes(c.classId)) : exam.classes;
+    const others = exam.classes.length - shown.length;
     const only = exam.classes.length === 1 ? exam.classes[0] : null;
     const courseId = this.classCourseId();
     const campus =
@@ -230,10 +259,15 @@ export class ScoreEntryComponent implements OnInit {
     return {
       campus,
       className:
-        exam.classes
-          .map((c) => c.className)
+        [
+          shown
+            .map((c) => c.className)
+            .filter(Boolean)
+            .join('、'),
+          others > 0 ? `另 ${others} 個班` : '',
+        ]
           .filter(Boolean)
-          .join('、') || null,
+          .join(' · ') || null,
       classLink: only && courseId ? ['/admin/courses', courseId, 'classes', only.classId] : null,
       rest: [
         this.getAcademyTypeLabel(exam.examType),
@@ -280,11 +314,12 @@ export class ScoreEntryComponent implements OnInit {
     this.refData.loadSubjects();
     this.refData.loadCampuses();
     const params = this.route.snapshot.params;
-    const type = params['type'] as ScoreEntryType;
+    // 老師端的網址沒有 type（只有補習班考試）
+    const type = (this.teacher() ? 'academy' : params['type']) as ScoreEntryType;
     const id = params['id'] as string;
 
     if (type !== 'academy' && type !== 'school') {
-      this.router.navigate(['/admin/grades/exams']);
+      this.router.navigate([this.backLink()]);
       return;
     }
 
@@ -297,11 +332,17 @@ export class ScoreEntryComponent implements OnInit {
     this.loading.set(true);
 
     if (this.type() === 'academy') {
-      this.academyExamsService
-        .get(this.examId())
+      // 老師：名單要等「我任課的班」一起到，才不會先閃出別班的學生
+      const mine$ = this.teacher()
+        ? this.studentsService
+            .listAllTaughtByMe()
+            .pipe(map((list) => [...new Set(list.flatMap((s) => (s.classes ?? []).map((c) => c.id)))]))
+        : of(null);
+      forkJoin([this.academyExamsService.get(this.examId()), mine$])
         .pipe(takeUntilDestroyed(this.destroyRef))
         .subscribe({
-          next: ({ data }) => {
+          next: ([{ data }, mine]) => {
+            this.myClassIds.set(mine);
             this.academyExam.set(data);
             this.loading.set(false);
             this.loadClassCourse(data);
@@ -313,7 +354,7 @@ export class ScoreEntryComponent implements OnInit {
               detail: '無法載入考試資料',
             });
             this.loading.set(false);
-            this.router.navigate(['/admin/grades/exams']);
+            this.router.navigate([this.backLink()]);
           },
         });
     } else {
@@ -336,14 +377,15 @@ export class ScoreEntryComponent implements OnInit {
               detail: '無法載入學校考試資料',
             });
             this.loading.set(false);
-            this.router.navigate(['/admin/grades/exams']);
+            this.router.navigate([this.backLink()]);
           },
         });
     }
   }
 
   private loadClassCourse(exam: AcademyExamDetail): void {
-    if (exam.classes.length !== 1) return;
+    // 老師沒有班級頁可連（班級 API 也只給管理員）
+    if (exam.classes.length !== 1 || this.teacher()) return;
     this.classesService
       .get(exam.classes[0].classId)
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -492,7 +534,7 @@ export class ScoreEntryComponent implements OnInit {
   }
 
   protected goBack(): void {
-    this.router.navigate(['/admin/grades/exams']);
+    this.router.navigate([this.backLink()]);
   }
 
   protected formatStat(value: number | null): string {

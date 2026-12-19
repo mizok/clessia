@@ -41,6 +41,26 @@ export const TEACHER_ROUTES: Routes = [
     data: { page: RoutesCatalog.TEACHER_STUDENTS },
   },
   {
+    path: RoutesCatalog.TEACHER_GRADES.relativePath,
+    loadComponent: () =>
+      import('@features/teacher/pages/grades/grades.page').then((m) => m.GradesPage),
+    data: { page: RoutesCatalog.TEACHER_GRADES },
+  },
+  {
+    // 登分頁跟管理端同一個元件（#3122）；`teacher: true` 經 withComponentInputBinding 進元件的 input，
+    // 決定返回連結、只列自己班的學生、不給「加入其他學生」等差異
+    path: RoutesCatalog.TEACHER_GRADES_SCORE_ENTRY.relativePath,
+    loadComponent: () =>
+      import('@shared/components/score-entry/score-entry.component').then(
+        (m) => m.ScoreEntryComponent,
+      ),
+    data: { page: RoutesCatalog.TEACHER_GRADES_SCORE_ENTRY, teacher: true },
+    canDeactivate: [
+      (component: { canDeactivate: () => boolean | Promise<boolean> }) =>
+        component.canDeactivate(),
+    ],
+  },
+  {
     path: '',
     redirectTo: RoutesCatalog.TEACHER_SCHEDULE.relativePath,
     pathMatch: 'full',

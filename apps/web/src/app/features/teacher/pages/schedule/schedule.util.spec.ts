@@ -625,10 +625,10 @@ describe('C8／C9 待辦句與寫入鈕', () => {
     expect(v.actions.at(-1)?.label).toBe('寫聯絡簿');
   });
 
-  it('C8c 成績未登錄', () => {
-    expect(card({ session: book, examTodos: ['第四次小考'] }).todos).toEqual([
-      '第四次小考成績未登錄',
-    ]);
+  it('C8c 成績未登錄：是連到登分頁的連結（帶考試 id，#3122），不在一般待辦句裡', () => {
+    const v = card({ session: book, examTodos: [{ id: 'e4', name: '第四次小考' }] });
+    expect(v.examLinks).toEqual([{ id: 'e4', label: '第四次小考成績未登錄' }]);
+    expect(v.todos).not.toContain('第四次小考成績未登錄');
   });
 
   it('C9a 日誌沒寫；C9b 寫了沒發布；C9c 已發布不寫、鈕「改日誌」；C9d 讀不到不寫、鈕「寫日誌」', () => {

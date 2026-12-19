@@ -7,7 +7,7 @@ import { vi } from 'vitest';
 import { AcademyExamsService, type AcademyExamDetail } from '@core/academy-exams.service';
 import { StudentsService, type Student } from '@core/students.service';
 import { AcademyScoreEditorComponent } from './academy-score-editor.component';
-import { accessibleName, studentInput } from '../../../../../../../../testing/accessible-name';
+import { accessibleName, studentInput } from '../../../../../testing/accessible-name';
 
 describe('AcademyScoreEditorComponent', () => {
   let fixture: ComponentFixture<AcademyScoreEditorComponent>;

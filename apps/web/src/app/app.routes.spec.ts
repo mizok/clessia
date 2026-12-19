@@ -139,15 +139,39 @@ describe('老師儀表板刪除之後', () => {
     expect(menuEntries.map((e) => e.absolutePath)).not.toContain('/teacher/dashboard');
   });
 
-  /** 刪一頁之後底部導覽從 4 個變 3 個；超過 4 個才會出現「更多」，所以不該有 */
-  it('老師選單剩三項', () => {
+  /** 刪儀表板後剩三項；#3122 加成績登錄回到四項（底部列四格剛好滿，不會出現「更多」） */
+  it('老師選單四項：課表、學生、成績登錄、通知中心', () => {
     const teacherItems = menuEntries.filter((e) => e.absolutePath.startsWith('/teacher/'));
 
     expect(teacherItems.map((e) => e.absolutePath).sort()).toEqual([
+      '/teacher/grades',
       '/teacher/notifications',
       '/teacher/schedule',
       '/teacher/students',
     ]);
+  });
+});
+
+/**
+ * #3122 審核席 R1：老師的登分頁跟管理端是同一個元件，差異全靠路由資料 `teacher: true`
+ * （經 withComponentInputBinding 進 input）。漏了它，老師拿到的是管理端版本——看得到別班學生、
+ * 有「加入其他學生」、學生名連到管理端，而元件自己的 spec 都是 setInput 進去的，抓不到。
+ */
+describe('老師登分頁的路由資料', () => {
+  const entry = TEACHER_ROUTES.find(
+    (r) => r.path === RoutesCatalog.TEACHER_GRADES_SCORE_ENTRY.relativePath,
+  );
+
+  it('帶 teacher: true', () => {
+    expect(entry?.data?.['teacher']).toBe(true);
+  });
+
+  it('載入的是共用的 ScoreEntryComponent，且掛了離開攔截', async () => {
+    const { ScoreEntryComponent } = await import(
+      '@shared/components/score-entry/score-entry.component'
+    );
+    expect(await entry?.loadComponent?.()).toBe(ScoreEntryComponent);
+    expect(entry?.canDeactivate ?? []).toHaveLength(1);
   });
 });
 

@@ -40,7 +40,7 @@ describe('StudentsPage（老師端）', () => {
 
     await TestBed.configureTestingModule({
       imports: [StudentsPage],
-      providers: [{ provide: StudentsService, useValue: { list: listMock } }],
+      providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(StudentsPage);
@@ -57,7 +57,7 @@ describe('StudentsPage（老師端）', () => {
 
     await TestBed.configureTestingModule({
       imports: [StudentsPage],
-      providers: [{ provide: StudentsService, useValue: { list: listMock } }],
+      providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
     }).compileComponents();
 
     const f = TestBed.createComponent(StudentsPage);
@@ -183,7 +183,7 @@ describe('StudentsPage（老師端）', () => {
 
     await TestBed.configureTestingModule({
       imports: [StudentsPage],
-      providers: [{ provide: StudentsService, useValue: { list: listMock } }],
+      providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
     }).compileComponents();
 
     const f = TestBed.createComponent(StudentsPage);
@@ -220,7 +220,7 @@ describe('StudentsPage（老師端）', () => {
       });
       await TestBed.configureTestingModule({
         imports: [StudentsPage],
-        providers: [{ provide: StudentsService, useValue: { list: listMock } }],
+        providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
       }).compileComponents();
       fixture = TestBed.createComponent(StudentsPage);
       component = fixture.componentInstance;
@@ -270,7 +270,7 @@ describe('StudentsPage（老師端）', () => {
       );
       await TestBed.configureTestingModule({
         imports: [StudentsPage],
-        providers: [{ provide: StudentsService, useValue: { list: listMock } }],
+        providers: [{ provide: StudentsService, useValue: { list: listMock, listAllTaughtByMe: StudentsService.prototype.listAllTaughtByMe } }],
       }).compileComponents();
       fixture = TestBed.createComponent(StudentsPage);
       component = fixture.componentInstance;

@@ -11,7 +11,6 @@ import {
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { forkJoin, map, mergeMap, of, type Observable } from 'rxjs';
 
 import { GRADE_LEVEL_LABELS, StudentsService, type Student } from '@core/students.service';
 import { RouteObj } from '@core/smart-enums/routes-catalog';
@@ -24,7 +23,6 @@ import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-c
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 /** 列表 API 單頁上限（`students.ts` 的 `max(100)`） */
-const PAGE_SIZE = 100;
 
 /** 沒有班級的學生不該憑空消失，給一個明確的組 */
 const NO_CLASS = '未分班';
@@ -121,7 +119,7 @@ export class StudentsPage {
   );
 
   constructor() {
-    this.loadAll()
+    this.studentsService.listAllTaughtByMe()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (students) => {
@@ -134,29 +132,6 @@ export class StudentsPage {
           this.loading.set(false);
         },
       });
-  }
-
-  /**
-   * 一頁一頁拿到底。API 單頁上限 100，老師任課學生超過就會被**靜默截斷**，而色面的
-   * 「共 N 位」會把截斷當成事實。**用 `meta.total` 算頁數**，任何一頁失敗就整體失敗
-   * （半份名單配上完整的數字句比錯誤畫面更糟）。這是一次性的鏈，沒有重送，不用 switchMap。
-   */
-  private loadAll(): Observable<Student[]> {
-    // 範圍由後端依角色強制，這裡帶旗標只是表達意圖
-    const fetchPage = (page: number) =>
-      this.studentsService.list({ taughtByMe: true, pageSize: PAGE_SIZE, page });
-    return fetchPage(1).pipe(
-      mergeMap((first) => {
-        const lastPage = Math.ceil(first.meta.total / PAGE_SIZE);
-        if (lastPage <= 1) return of(first.data);
-        const rest = Array.from({ length: lastPage - 1 }, (_, i) => fetchPage(i + 2));
-        return forkJoin(rest).pipe(
-          map((pages) => [first.data, ...pages.map((r) => r.data)].flat()),
-        );
-      }),
-      // 翻頁途中資料有增減時，同一人可能落在相鄰兩頁
-      map((all) => [...new Map(all.map((s) => [s.id, s])).values()]),
-    );
   }
 
   /** 點名字開面板（A6 `panel()`）。「未分班」那組沒有班，不開 */
