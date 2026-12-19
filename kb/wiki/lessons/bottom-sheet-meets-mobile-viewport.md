@@ -3,7 +3,7 @@ title: 釘底的面板撞上行動瀏覽器的視窗
 summary: 兩個獨立的缺口都打在同一個位置——釘底面板最下面那排按鈕。一個是 --window-height 用 innerHeight 且只聽 window:resize（iOS 工具列收合發的是 visualViewport.resize），一個是全 repo 沒有任何 env(safe-area-inset-*)。兩者都未經真機確認。
 category: lesson
 status: active
-updated: 2026-09-05
+updated: 2026-12-19
 tags: [lessons, mobile, viewport, ios, known-gap]
 ---
 
@@ -69,6 +69,19 @@ iOS Safari 的底部工具列收合／展開時**不會可靠地觸發 `resize`*
 directive 改讀 `window.visualViewport?.height` 並加聽它的 `resize` / `scroll`，
 `innerHeight` 當 fallback；釘底的面板補 `padding-bottom: env(safe-area-inset-bottom)`。
 **全 repo 目前沒有用過 `visualViewport`**，所以那會是第一次。
+
+## 後續（2026-12-19，#3132／#3133）
+
+- **量測來源換成 fixed 量尺**（#3132）：iPhone 主畫面 PWA 旋轉時，resize（含 visualViewport 的）發出那一刻
+  `innerHeight` 還是轉之前的值、之後不一定再發。`--window-height` 停在舊方向 → 殼層（flex 欄吃這個變數）跟
+  貼底的 fixed 元件（B5 行動列，吃 fixed 的包含區塊）一個照舊一個照新，底部列錯位。`WindowSizeDirective`
+  改量一個 `position: fixed; inset: 0` 的隱形量尺，ResizeObserver 在版面算完後通知 —— 量的就是 fixed 元件的
+  包含區塊，兩邊不可能對不上；量不到（jsdom、還沒排版）才退回 inner*。桌面 Chromium 的 resize 當下 inner* 就是新值，
+  **重現不了**；要用 init script 讓 resize 後一段時間 inner* 回舊值才看得到（PR 說明有腳本）。
+- **頂端**（#3133）：沒有 `apple-mobile-web-app-status-bar-style=black-translucent` 時 iOS 不讓網頁畫到狀態列
+  底下，`env(safe-area-inset-top)` 恆為 0；加了之後狀態列高度只讀 tailwind.css 的 `--top-chrome`。
+- Chromium 148 起可用 CDP `Emulation.setSafeAreaInsetsOverride` 模擬 inset（上 59／下 34），版面能截圖驗；
+  狀態列本身的樣子仍要真機。
 
 ## 相關
 
