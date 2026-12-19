@@ -32,7 +32,7 @@ const CATALOG: PublicCatalog = {
       trialOpen: true,
       slots: [{ weekday: 3, startTime: '18:30', endTime: '20:00' }],
       remainingSeats: 2,
-      fee: { amount: 4800, billingMode: 'monthly' },
+      fee: { amount: 4800, billingMode: 'monthly', sessionCount: null },
       teacherNicknames: ['大文老師'],
     },
     {

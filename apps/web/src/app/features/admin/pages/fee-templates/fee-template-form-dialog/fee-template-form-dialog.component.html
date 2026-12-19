@@ -53,6 +53,29 @@
       </div>
     }
 
+    <!-- 堂數包才有堂數：公開頁寫「6,000 元／12 堂」，報名時帶入當購買堂數（#2945） -->
+    @if (form().billingMode === 'session_pack') {
+      <div class="flex flex-col gap-2" data-testid="session-count-field">
+        <label class="text-sm font-medium text-zinc-600" for="ft-sessions">堂數 *</label>
+        <p-inputnumber
+          inputId="ft-sessions"
+          suffix=" 堂"
+          [min]="1"
+          [max]="1000"
+          [useGrouping]="false"
+          [ngModel]="form().sessionCount"
+          (ngModelChange)="update('sessionCount', $event)"
+        />
+        @if (sessionCountError()) {
+          <small class="text-sm text-error-700" role="alert" data-testid="session-count-error">{{
+            sessionCountError()
+          }}</small>
+        } @else {
+          <span class="m-0 text-xs text-zinc-600">報名時帶入這個堂數，可再改。</span>
+        }
+      </div>
+    }
+
     <div class="flex flex-col gap-2">
       <label class="text-sm font-medium text-zinc-600" for="ft-amount">定價 *</label>
       <p-inputnumber

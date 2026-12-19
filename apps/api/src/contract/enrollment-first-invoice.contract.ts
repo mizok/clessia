@@ -56,7 +56,7 @@ run('直接報名＋建立繳費單對真 Postgres（#2296）', () => {
       [orgId],
     );
     const pack = await one(
-      `INSERT INTO fee_templates (org_id, name, billing_mode, amount) VALUES ($1, 'p', 'session_pack', 6000)`,
+      `INSERT INTO fee_templates (org_id, name, billing_mode, amount, session_count) VALUES ($1, 'p', 'session_pack', 6000, 10)`,
       [orgId],
     );
     const cal = await one(`INSERT INTO billing_calendars (org_id, name) VALUES ($1, '學期制')`, [

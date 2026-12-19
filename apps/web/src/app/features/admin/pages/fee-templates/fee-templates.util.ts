@@ -11,7 +11,12 @@ export function periodUsageLabel(count: number): string {
   return count > 0 ? `${count} 筆報名在此期間` : '沒有報名在此期間';
 }
 
-/** 價格後面的單位（A6）：月繳「／月」、期繳「／期」，堂數制是整包價不加單位 */
-export function amountUnit(mode: 'monthly' | 'period' | 'session_pack'): string {
-  return mode === 'monthly' ? '／月' : mode === 'period' ? '／期' : '';
+/** 價格後面的單位（A6）：月繳「／月」、期繳「／期」、堂數包「／12 堂」（#2945，同公開頁） */
+export function amountUnit(
+  mode: 'monthly' | 'period' | 'session_pack',
+  sessionCount: number | null,
+): string {
+  if (mode === 'monthly') return '／月';
+  if (mode === 'period') return '／期';
+  return sessionCount ? `／${sessionCount} 堂` : '';
 }

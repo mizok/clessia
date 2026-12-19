@@ -190,7 +190,7 @@
                       <small class="text-sm font-medium tracking-normal text-zinc-600">NT$ </small
                       >{{ item.amount | number
                       }}<small class="text-sm font-medium tracking-normal text-zinc-600">{{
-                        amountUnit(item.billingMode)
+                        amountUnit(item.billingMode, item.sessionCount)
                       }}</small>
                     </span>
                     <span

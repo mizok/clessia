@@ -40,6 +40,7 @@ import {
 import { effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { feeUnit } from '../dashboard/dashboard.util';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
 /**
@@ -66,7 +67,6 @@ const STATUS: Record<EnrollmentRequestStatus, [string, RequestTagTone]> = {
 };
 
 const WEEKDAY = ['', '一', '二', '三', '四', '五', '六', '日'];
-const PER = { monthly: '月', period: '期', session_pack: '堂數包' } as const;
 
 @Component({
   selector: 'app-enrollment',
@@ -217,7 +217,7 @@ export class EnrollmentComponent {
   }
 
   protected feeText(c: ParentCatalogClass): string | null {
-    return c.fee ? `${c.fee.amount.toLocaleString('zh-TW')} 元／${PER[c.fee.billingMode]}` : null;
+    return c.fee ? `${c.fee.amount.toLocaleString('zh-TW')} 元／${feeUnit(c.fee)}` : null;
   }
 
   protected submit(): void {

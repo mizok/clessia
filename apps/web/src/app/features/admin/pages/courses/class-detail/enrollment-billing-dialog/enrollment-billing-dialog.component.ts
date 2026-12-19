@@ -144,7 +144,12 @@ export class EnrollmentBillingDialogComponent {
       modal: true,
       showHeader: false,
       appendTo: this.overlayContainer || 'body',
-      data: { enrollmentId: this.enrollment.id, studentName: this.enrollment.studentName },
+      data: {
+        enrollmentId: this.enrollment.id,
+        studentName: this.enrollment.studentName,
+        // 續買預設＝方案的堂數（#2945）
+        defaultCount: this.selectedTemplate()?.sessionCount ?? null,
+      },
     });
 
     dialogRef?.onClose.subscribe((created: SessionPack | undefined) => {

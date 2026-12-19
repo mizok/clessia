@@ -82,7 +82,16 @@ function seed() {
           { weekday: 2, start_time: '18:00:00', end_time: '20:00:00', effective_to: '2026-10-03' },
         ],
       }),
-      cls(id(20), { is_trial_open: false, end_date: '2026-12-31' }),
+      cls(id(20), {
+        is_trial_open: false,
+        end_date: '2026-12-31',
+        fee_template: {
+          amount: 6000,
+          billing_mode: 'session_pack',
+          session_count: 12,
+          is_active: true,
+        },
+      }),
     ],
     enrollments: [
       enrollment(id(11), 'active'),
@@ -163,10 +172,16 @@ describe('GET /api/public/catalog', () => {
 
     expect(byId.get(id(11))).toMatchObject({
       remainingSeats: 1,
-      fee: { amount: 4500, billingMode: 'monthly' },
+      fee: { amount: 4500, billingMode: 'monthly', sessionCount: null },
       slots: [{ weekday: 2, startTime: '18:00', endTime: '20:00' }],
     });
     expect((byId.get(id(12)) as any).fee).toBeNull();
+    // #2945：堂數包回幾堂，公開頁才寫得出「6,000 元／12 堂」
+    expect((byId.get(id(20)) as any).fee).toEqual({
+      amount: 6000,
+      billingMode: 'session_pack',
+      sessionCount: 12,
+    });
   });
 
   it('沒有舊的 teacherNames 欄位（老師只走 teacherNicknames）', async () => {

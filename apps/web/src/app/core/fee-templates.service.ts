@@ -27,6 +27,8 @@ export interface FeeTemplate {
   billingMode: BillingMode;
   /** 期繳方案的期制（報名的期制＝它方案的期制）；其他模式一定是 null */
   calendarId: string | null;
+  /** 堂數包幾堂（#2945）：公開頁寫「6,000 元／12 堂」、報名時帶入當購買堂數（可改）；其他模式一定是 null */
+  sessionCount: number | null;
   /** 整數 —— 台幣沒有小數。這是**定價**，不是實收 */
   amount: number;
   isActive: boolean;
@@ -53,6 +55,8 @@ export interface CreateFeeTemplateInput {
   isActive?: boolean;
   /** 期繳必填、其他模式不給 */
   calendarId?: string | null;
+  /** 堂數包必填、其他模式不給 */
+  sessionCount?: number | null;
 }
 
 export interface UpdateFeeTemplateInput {
@@ -61,6 +65,7 @@ export interface UpdateFeeTemplateInput {
   amount?: number;
   isActive?: boolean;
   calendarId?: string | null;
+  sessionCount?: number | null;
 }
 
 @Injectable({ providedIn: 'root' })

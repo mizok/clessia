@@ -21,7 +21,7 @@ export const catalogClassSelect = (scheduleExtra = '') => `
   courses(id, name, description, is_active, grade_levels, subjects(name)),
   campuses(name, phone, address, photo_path, business_hours),
   schedules(weekday, start_time, end_time, effective_from, effective_to${scheduleExtra}),
-  fee_template:fee_templates!default_fee_template_id(amount, billing_mode, is_active)
+  fee_template:fee_templates!default_fee_template_id(amount, billing_mode, session_count, is_active)
 `;
 
 export const CatalogClassSchema = z.object({
@@ -56,6 +56,8 @@ export const CatalogClassSchema = z.object({
     .object({
       amount: z.number().int(),
       billingMode: z.enum(['monthly', 'period', 'session_pack']),
+      /** 堂數包幾堂（#2945，畫面寫「6,000 元／12 堂」）；其他模式 null */
+      sessionCount: z.number().int().nullable(),
     })
     .nullable(),
   /** 推薦加選（管理端人工標記，#1118）。家長目錄把推薦的排在最前 */
@@ -134,6 +136,7 @@ export function toCatalogClass(row: Row, takenSeats: number, today: string) {
       ? {
           amount: Number(feeTemplate['amount']),
           billingMode: feeTemplate['billing_mode'] as 'monthly' | 'period' | 'session_pack',
+          sessionCount: (feeTemplate['session_count'] as number | null) ?? null,
         }
       : null,
     isRecommended: row['is_recommended'] === true,

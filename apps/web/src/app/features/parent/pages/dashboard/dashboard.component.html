@@ -619,7 +619,7 @@
                       >{{ c.fee.amount | number }} 元<small
                         class="text-md font-medium text-zinc-600"
                       >
-                        / {{ feeUnit(c.fee.billingMode) }}</small
+                        / {{ feeUnit(c.fee) }}</small
                       ></span
                     >
                   }
@@ -724,7 +724,7 @@
             @if (d.cls.fee) {
               <dt class="text-zinc-600">費用</dt>
               <dd class="m-0 font-medium">
-                {{ d.cls.fee.amount | number }} 元 / {{ feeUnit(d.cls.fee.billingMode) }}
+                {{ d.cls.fee.amount | number }} 元 / {{ feeUnit(d.cls.fee) }}
               </dd>
             }
             <dt class="text-zinc-600">名額</dt>

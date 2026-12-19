@@ -11,6 +11,9 @@ import { SEED_PARENT_USER } from '../test-utils/seed-borrow';
  * 公開目錄（`GET /api/public/catalog`）與家長目錄（`GET /api/me/catalog`）的名額：
  * 班數＝公開／開課的班，隨規模長大。fixture：BIG 個開放班、每班 SEATS 位在籍＋一筆已退班，
  * 報名列總數破 PostgREST 的 max_rows（1000）。
+ *
+ * **#2945：目錄費用的堂數**也在這裡對真 DB 守 —— `catalogClassSelect` 漏撈 `session_count` 時替身照樣綠
+ * （替身不看 select 字串），公開頁與家長端會印「6,000 元／null 堂」。第一班掛堂數包 12 堂、第二班掛月繳。
  */
 
 const URL = process.env['SUPABASE_URL'];
@@ -26,7 +29,7 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '', child: '' };
+const ctx = { orgId: '', userId: '', child: '', packClass: '', monthlyClass: '' };
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -102,6 +105,21 @@ run('#2437 (3) 開課班目錄的名額（班數破 200、報名列破 1000）',
        select c, 3, '18:00', '20:00', '2026-01-01' from unnest($1::uuid[]) c`,
       [classIds],
     );
+    // #2945：堂數包方案帶堂數；目錄的費用取班的預設範本
+    const tpl = (name: string, mode: string, amount: number, count: number | null) =>
+      one(
+        'insert into fee_templates (org_id, name, billing_mode, amount, session_count) values ($1, $2, $3, $4, $5)',
+        [ctx.orgId, name, mode, amount, count],
+      );
+    [ctx.packClass, ctx.monthlyClass] = [classIds[0]!, classIds[1]!];
+    await q('update classes set default_fee_template_id = $2 where id = $1', [
+      ctx.packClass,
+      await tpl('數學 12 堂', 'session_pack', 6000, 12),
+    ]);
+    await q('update classes set default_fee_template_id = $2 where id = $1', [
+      ctx.monthlyClass,
+      await tpl('數學月繳', 'monthly', 4800, null),
+    ]);
     const students = (
       await q<{ id: string }>(
         `insert into students (org_id, name, grade) select $1, '生 ' || n, 'J2'
@@ -129,6 +147,7 @@ run('#2437 (3) 開課班目錄的名額（班數破 200、報名列破 1000）',
       'delete from schedules where class_id in (select id from classes where org_id = $1)',
       'delete from students where org_id = $1',
       'delete from classes where org_id = $1',
+      'delete from fee_templates where org_id = $1',
       'delete from courses where org_id = $1',
       'delete from subjects where org_id = $1',
       'delete from campuses where org_id = $1',
@@ -139,10 +158,24 @@ run('#2437 (3) 開課班目錄的名額（班數破 200、報名列破 1000）',
     }
   }, 120_000);
 
-  type Catalog = { data: Array<{ classId: string; remainingSeats: number }> };
+  type Catalog = { data: Array<{ classId: string; remainingSeats: number; fee: unknown }> };
+  const feeOf = (body: Catalog, classId: string) =>
+    body.data.find((r) => r.classId === classId)?.fee;
+  const expectFees = (body: Catalog) => {
+    expect(feeOf(body, ctx.packClass)).toEqual({
+      amount: 6000,
+      billingMode: 'session_pack',
+      sessionCount: 12,
+    });
+    expect(feeOf(body, ctx.monthlyClass)).toEqual({
+      amount: 4800,
+      billingMode: 'monthly',
+      sessionCount: null,
+    });
+  };
   const seats = (body: Catalog) => [...new Set(body.data.map((r) => r.remainingSeats))];
 
-  it(`公開目錄：${BIG} 班全列出，每班剩 ${MAX - SEATS} 位（已退班不佔名額）`, async () => {
+  it(`公開目錄：${BIG} 班全列出，每班剩 ${MAX - SEATS} 位（已退班不佔名額）；費用帶堂數`, async () => {
     const res = await app.request(
       '/api/public/catalog',
       {},
@@ -157,13 +190,16 @@ run('#2437 (3) 開課班目錄的名額（班數破 200、報名列破 1000）',
     const body = (await res.json()) as Catalog;
     expect(body.data).toHaveLength(BIG);
     expect(seats(body)).toEqual([MAX - SEATS]);
+    // #2945：堂數包回範本的堂數（真 PostgREST embed，漏撈 session_count 會是 null）
+    expectFees(body);
   });
 
-  it(`家長目錄：${BIG} 班全列出，每班剩 ${MAX - SEATS} 位`, async () => {
+  it(`家長目錄：${BIG} 班全列出，每班剩 ${MAX - SEATS} 位；費用帶堂數`, async () => {
     const res = await app.request(`/api/me/catalog?childId=${ctx.child}`, {}, env);
     expect(res.status).toBe(200);
     const body = (await res.json()) as Catalog;
     expect(body.data).toHaveLength(BIG);
     expect(seats(body)).toEqual([MAX - SEATS]);
+    expectFees(body);
   });
 });
