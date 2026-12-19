@@ -33,6 +33,19 @@ describe('狀態列高度只有 --top-chrome 一個出口（#3133）', () => {
     expect(all.filter((f) => f.s.includes('safe-area-inset-top')).map((f) => f.p)).toEqual([]);
   });
 
+  // PrimeNG p-dialog（全站多數表單）走 styles.css 的手機規則，不在上面那條掃的 class 裡
+  it('styles.css 手機 p-dialog 貼底抽屜的高上限扣掉 --top-chrome', () => {
+    const css = readFileSync(join(src, 'styles.css'), 'utf8');
+    const mobile =
+      /@media \(max-width: 860px\) \{\s*\.p-dialog-mask:has\(> \.p-dialog:not\(\.role-picker-dialog\)\)[\s\S]*?\n {2}\}/.exec(
+        css,
+      )?.[0] ?? '';
+    const rule = /\.p-dialog:not\(\.role-picker-dialog\) \{([^}]*)\}/.exec(mobile)?.[1] ?? '';
+    const maxHeight = /max-height:\s*calc\(([^;]*)\)\s*!important/.exec(rule)?.[1] ?? '';
+    expect(maxHeight).toContain('var(--window-height');
+    expect(maxHeight).toContain('- var(--top-chrome)');
+  });
+
   it('手機貼底抽屜的高上限都扣掉 --top-chrome', () => {
     const sheets = all.flatMap((f) =>
       [...f.s.matchAll(/class="([^"]*overlay-motion--from-bottom-narrow[^"]*)"/g)].map((m) => ({
