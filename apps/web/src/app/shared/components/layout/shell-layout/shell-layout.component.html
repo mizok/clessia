@@ -5,9 +5,10 @@
 >
   <!-- A6 頂欄（#991 殼切片 S3）：桌機一列；≤860 導覽掉到第二列、可橫捲。捲離頂端才有下陰影。
        手機第一列上下各 6px 置中（#1850，使用者 10-23；A6 是上 12、下 0，控制項貼著深色帶下緣；a6-adoption-rules R5）：
-       上方 pt-1.5，下方是跟導覽列之間的列距 gap-y-1.5（落在深色底上），深色帶仍是 56px -->
+       上方 pt-1.5，下方是跟導覽列之間的列距 gap-y-1.5（落在深色底上），深色帶仍是 56px。
+       sticky top-0（#3144）：在 flex 欄裡跟 relative 看起來一樣（捲的是 main），但它因此是 iOS 26 狀態列的合格採色元素 -->
   <header
-    class="relative z-10 shrink-0 bg-zinc-900 pt-(--top-chrome) text-white transition-shadow data-scrolled:shadow-[0_6px_16px_-6px_rgb(26_22_20/28%)]"
+    class="sticky top-0 z-10 shrink-0 bg-zinc-900 pt-(--top-chrome) text-white transition-shadow data-scrolled:shadow-[0_6px_16px_-6px_rgb(26_22_20/28%)]"
     [attr.data-scrolled]="scrolled() || null"
   >
     <div
@@ -208,7 +209,7 @@
 ></div>
 
 <!-- ☰ 側邊抽屜（手機）：從左滑出、寬 78% 最多 320；遮罩與抽屜都停在底部列上緣，底部列照樣點得到。
-     上緣從狀態列下緣開始（#3133）：狀態列字是白的，白抽屜蓋上去會看不見，所以那一截露出遮罩下的黑頂欄
+     上緣從 --top-chrome 下緣開始（#3133；#3144 拿掉 black-translucent 後主畫面 app 也是 0，出口保留）
      （點任一格＝換頁，換頁時收起）。點遮罩、Esc、再按 ☰ 都關；寬度變了（跨斷點、旋轉）也關。
      內容：最近去過（管理員）＋ nav.drawerGroups（＝「更多」那幾群，扣掉底部列已有的）＋一行身分與登出 -->
 <div

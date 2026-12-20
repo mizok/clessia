@@ -9,10 +9,9 @@
     <!-- viewport-fit=cover（#3036）：沒有它 iOS 的 env(safe-area-inset-*) 一律是 0，底部列、浮動鈕會貼到 Home 指示條 -->
     <!-- prettier-ignore -->
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-    <!-- #3133：主畫面 PWA 的狀態列。沒有 black-translucent 時 iOS 不讓網頁畫到狀態列底下（env(safe-area-inset-top) 恆為 0），
-         改由 iOS 自己補一片毛玻璃＋漸層，上緣糊成一團。有了它狀態列字恆為白色：頂到上緣的面要讓出 --top-chrome，
-         白底面那一截塗深色（tailwind.css 的 --top-chrome 註解） -->
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!-- #3144：刻意**不放** apple-mobile-web-app-status-bar-style。black-translucent（#3136 加過）讓頁面鑽到狀態列底下，
+         iOS 26 的毛玻璃照留，主畫面 app 的版面還少一個狀態列高（底部列下面露出一截空白）。
+         狀態列的顏色由 body 第一個子元素 .status-bar-sample 決定（見下面那支 <style>） -->
     <!--
     #1595 P3a：/api/me 在這裡就先發，跟 main.js 的下載＋bootstrap 重疊，不用等 Angular 起來才問。
     AuthService 首次載入接手這個 promise（見 takeEarlyMe）；失敗、逾時、回的不是 JSON
@@ -78,6 +77,30 @@
        */
       :root {
         --p-anchor-gutter: 2px;
+      }
+    </style>
+    <!--
+    iOS 26 主畫面 app 的狀態列採色（#3144，規則見 github.com/rexdotsh/ios-pwa-top-blur）：
+    WebKit 在頂端中央往下 4px 做 hit test，往上找第一個 fixed／sticky、寬 ≥ 90%、高 > 10px 的元素，
+    用它的 computed background-color 畫一片實色蓋掉毛玻璃；theme-color、manifest 都不讀。
+    - 這條永遠是命中的那個：z-index 頂到最高（高過開站畫面、PublicShell 軌道、popover；top layer 的 <dialog> 蓋得過它，
+      貼底 sheet 頂端已扣 --top-chrome）、pointer-events: none
+    - background-clip: text ＋沒有字＝宣告顏色但什麼都不畫：桌機、Android、瀏覽器分頁都看不到它
+    - 顏色只看 --status-bar-color：預設 zinc-900（殼層頂欄），PublicShell 品牌面改橘
+    - 要在 HTML 裡：首次繪製就採得到，不等 Angular
+  -->
+    <style>
+      .status-bar-sample {
+        position: fixed;
+        top: 0;
+        right: 0;
+        left: 0;
+        z-index: 2147483647;
+        height: 12px;
+        pointer-events: none;
+        background-color: var(--status-bar-color, #1a1614); /* zinc-900 */
+        -webkit-background-clip: text;
+        background-clip: text;
       }
     </style>
     <!--
@@ -284,6 +307,7 @@
     </style>
   </head>
   <body>
+    <div class="status-bar-sample" aria-hidden="true"></div>
     <app-root></app-root>
     <div class="app-splash" role="status" aria-label="載入中">
       <!-- 生成資料：一條流線一行，不給 prettier 展開（產生方式見 <head> 的開站畫面註解） -->

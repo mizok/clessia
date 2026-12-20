@@ -2,8 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 /**
- * #3133：iOS 主畫面 PWA 是 black-translucent，網頁畫到狀態列底下，`env(safe-area-inset-top)` 約 47–59px。
- * 狀態列佔掉的高度只有一個出口：tailwind.css 的 `--top-chrome`。這裡守兩件事：
+ * #3133：狀態列佔掉的高度只有一個出口：tailwind.css 的 `--top-chrome`。#3144 拿掉 black-translucent 後
+ * iOS 主畫面 app 的 `env(safe-area-inset-top)` 也是 0，但出口保留（頁面再鑽到狀態列底下時只改一處）。這裡守兩件事：
  * 1. 沒有人繞過出口直接寫 env(safe-area-inset-top)（之後要調只改一處）
  * 2. 手機貼底抽屜（`overlay-motion--from-bottom-narrow`）的高上限都扣掉 `--top-chrome` ——
  *    原本上緣只留 24／48px，比狀態列還矮，高的抽屜頂端（標頭、關閉鈕）會被狀態列壓住

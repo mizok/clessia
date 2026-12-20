@@ -3,9 +3,9 @@
   手機（≤1024）：兩面各一個視窗寬並排成一條軌道（寬 = 2 × --window-width），
   整條用 left 平移 320ms —— **不用 transform**：transform 會讓軌道變成 position: fixed 後代的
   定位基準（A6 實測：選擇身分的遮罩與彈窗會跟著兩倍寬的軌道跑位）。各面自己捲動。
-  狀態列（#3133）：iOS 主畫面 PWA 是 black-translucent，網頁畫到狀態列底下、狀態列字恆為白色。
-  品牌面橘底照樣延伸到頂、上內距讓出 --top-chrome；白面頂端那一截由軌道的 ::before 塗 zinc-900
-  （跟著軌道滑，各頁不用自己塗），白面內容從它下緣開始。非 iOS 的 --top-chrome 是 0，什麼都不畫。
+  狀態列（#3133 → #3144）：iOS 26 主畫面 app 的狀態列顏色由 index.html 的 .status-bar-sample 決定，
+  這支元件把 --status-bar-color 設成手機品牌面橘、其他 zinc-900（.ts 的 effect）。
+  --top-chrome 出口保留（品牌面上內距、白面頂端 ::before、藥丸）：現在各處都是 0，什麼都不畫。
 -->
 <!-- 新版本藥丸（#2808 改版）：公開頁沒有頂欄，固定在視窗右上角（軌道在手機是兩倍寬，不能用 absolute） -->
 <app-update-pill

@@ -39,7 +39,7 @@ describe('KioskCheckinPage（#1127）', () => {
     expect(signOut).toHaveBeenCalled();
   });
 
-  // #3133：機台若加到主畫面（iPad black-translucent），狀態列畫在頂欄上 —— 頂欄上內距多讓 --top-chrome
+  // #3133：頂欄上內距讓 --top-chrome（#3144 拿掉 black-translucent 後為 0，出口保留）
   it('狀態列：黑頂欄上內距＝16＋--top-chrome，下內距 16', async () => {
     const { el } = await render();
     const header = el.querySelector('header')!.className.split(/\s+/);

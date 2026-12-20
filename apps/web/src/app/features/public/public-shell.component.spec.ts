@@ -70,7 +70,7 @@ describe('PublicShellComponent', () => {
     expect(pill.textContent).toContain('有新版本 · 更新');
   });
 
-  // #3133：主畫面 PWA 是 black-translucent，狀態列字恆為白色、畫在網頁上面
+  // #3133：--top-chrome 出口（#3144 拿掉 black-translucent 後各處為 0，出口保留）
   it('狀態列：白面頂端那截塗深色、白面與品牌面讓出 --top-chrome、新版本藥丸下移', async () => {
     const { fixture } = await setup(true);
     const el = fixture.nativeElement as HTMLElement;
@@ -92,6 +92,25 @@ describe('PublicShellComponent', () => {
     const pill = cls('app-update-pill');
     expect(pill).toContain('top-[calc(var(--top-chrome)+8px)]');
     expect(pill).not.toContain('top-2');
+  });
+
+  // #3144：iOS 26 主畫面 app 的狀態列採 index.html .status-bar-sample 的顏色，它讀 --status-bar-color
+  it('狀態列顏色：手機品牌面橘、表單面黑；桌機黑；離開公開頁就交回預設', async () => {
+    const color = () => document.documentElement.style.getPropertyValue('--status-bar-color');
+    const { go, fixture } = await setup(true);
+    await go('/login');
+    await go('/login#form');
+    expect(color()).toBe('var(--zinc-900)');
+    await go('/login');
+    expect(color()).toBe('var(--accent-vivid)');
+    fixture.destroy();
+    expect(color()).toBe('');
+
+    TestBed.resetTestingModule();
+    const desktop = await setup(false);
+    await desktop.go('/login');
+    expect(color()).toBe('var(--zinc-900)');
+    desktop.fixture.destroy();
   });
 
   it('手機第一屏是品牌面；#form 移到表單面', async () => {

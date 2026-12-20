@@ -3,7 +3,7 @@ title: 釘底的面板撞上行動瀏覽器的視窗
 summary: 兩個獨立的缺口都打在同一個位置——釘底面板最下面那排按鈕。一個是 --window-height 用 innerHeight 且只聽 window:resize（iOS 工具列收合發的是 visualViewport.resize），一個是全 repo 沒有任何 env(safe-area-inset-*)。兩者都未經真機確認。
 category: lesson
 status: active
-updated: 2026-12-19
+updated: 2026-12-20
 tags: [lessons, mobile, viewport, ios, known-gap]
 ---
 
@@ -78,8 +78,10 @@ directive 改讀 `window.visualViewport?.height` 並加聽它的 `resize` / `scr
   改量一個 `position: fixed; inset: 0` 的隱形量尺，ResizeObserver 在版面算完後通知 —— 量的就是 fixed 元件的
   包含區塊，兩邊不可能對不上；量不到（jsdom、還沒排版）才退回 inner*。桌面 Chromium 的 resize 當下 inner* 就是新值，
   **重現不了**；要用 init script 讓 resize 後一段時間 inner* 回舊值才看得到（PR 說明有腳本）。
-- **頂端**（#3133）：沒有 `apple-mobile-web-app-status-bar-style=black-translucent` 時 iOS 不讓網頁畫到狀態列
-  底下，`env(safe-area-inset-top)` 恆為 0；加了之後狀態列高度只讀 tailwind.css 的 `--top-chrome`。
+- **頂端**（#3133 → #3144）：#3133 加 `apple-mobile-web-app-status-bar-style=black-translucent` 想讓網頁畫到狀態列
+  底下蓋掉 iOS 的毛玻璃——**方向反了**：iOS 26 的毛玻璃（scroll edge effect）照留，主畫面 app 的版面還少一個
+  狀態列高，底部列下面露出一截空白。#3144 拿掉它，改給 WebKit 一個合格的 fixed 採色元素（規則見
+  [[specs/sitemap/_shared/shell-layout]] 的「iOS 26 狀態列採色規則」）。`--top-chrome` 出口保留，現在各處為 0。
 - Chromium 148 起可用 CDP `Emulation.setSafeAreaInsetsOverride` 模擬 inset（上 59／下 34），版面能截圖驗；
   狀態列本身的樣子仍要真機。
 
