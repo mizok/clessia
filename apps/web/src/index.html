@@ -18,24 +18,41 @@
     LivingSparks（iOS 18）回報把 html 撐到整個螢幕高，WebKit 會在 0.4–0.9 秒內把 view 長到全高。他們用 100vh（c6 禁），
     這裡用 JS 寫 px。
     - 放這裡不放 WindowSizeDirective：要在第一次排版前就生效（同 CSS 的時機），不等 main.js 下載＋Angular 起來
-    - 只在 navigator.standalone、直向、screen.height − innerHeight 在 1–120（排除 iPad 分割視窗等大差距）時撐；
-      不符合（長到全高、轉橫、Safari 分頁）就拿掉 —— 橫向留著會把 html 撐得比視窗高
+    - 只在 navigator.standalone、直向、screen.height − innerHeight 在 1–120（排除 iPad 分割視窗等大差距）時撐
+    - 不常駐：撐了 3 秒內（LivingSparks 量到 0.4–0.9 秒）沒長到 screen.height 就拿掉，長到全高、轉橫也拿掉。
+      之後只在 pageshow、轉回直向時再試一輪。撐著時 html 比視窗高，iOS 聚焦輸入框可能捲根元素，風險只留在那 3 秒
     - 版面不受影響：app 外框吃 --window-height（fixed 量尺量的是視窗），不吃 html 的高度鏈
     - index-splash.spec 拿這支 script 原文餵假 window 守條件
   -->
     <script id="standalone-fill">
       (function () {
-        function fill() {
-          var gap = window.screen.height - window.innerHeight;
-          var on =
-            window.navigator.standalone === true &&
-            window.innerWidth < window.innerHeight &&
-            gap >= 1 &&
-            gap <= 120;
-          document.documentElement.style.minHeight = on ? window.screen.height + 'px' : '';
+        var root = document.documentElement;
+        var timer = 0;
+        function portrait() {
+          return window.innerWidth < window.innerHeight;
         }
-        fill();
-        window.addEventListener('resize', fill);
+        function stop() {
+          window.clearTimeout(timer);
+          timer = 0;
+          root.style.minHeight = '';
+        }
+        function tryFill() {
+          if (timer) return; // 這一輪還在等，不重來（pageshow 在首次載入也會發）
+          var gap = window.screen.height - window.innerHeight;
+          if (window.navigator.standalone !== true || !portrait() || gap < 1 || gap > 120) return;
+          root.style.minHeight = window.screen.height + 'px';
+          // 3 秒內沒長到全高就放棄：撐著時 html 比視窗高，iOS 聚焦輸入框可能捲根元素
+          timer = window.setTimeout(stop, 3000);
+        }
+        var wasPortrait = portrait();
+        window.addEventListener('resize', function () {
+          var p = portrait();
+          if (!p || window.innerHeight >= window.screen.height) stop();
+          else if (!wasPortrait) tryFill();
+          wasPortrait = p;
+        });
+        window.addEventListener('pageshow', tryFill);
+        tryFill();
       })();
     </script>
     <!--
