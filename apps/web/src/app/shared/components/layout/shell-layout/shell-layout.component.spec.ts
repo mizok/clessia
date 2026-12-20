@@ -1460,7 +1460,8 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(el.querySelector('main')!.className).not.toContain('safe-area-inset-bottom');
   });
 
-  // #3133：black-translucent 的狀態列字恆為白色。白抽屜不蓋狀態列：從它下緣開始，那一截露出遮罩下的黑頂欄
+  // #3133：--top-chrome 出口（#3144 拿掉 black-translucent 後各處為 0，出口保留）。
+  // #3144：頂欄 sticky top-0 —— iOS 26 狀態列只採 fixed／sticky 元素的底色；捲的是 main，視覺跟 relative 一樣
   it('狀態列：抽屜從 --top-chrome 下緣開始、不自己墊；頂欄墊 --top-chrome（黑底延伸到螢幕頂）', async () => {
     const { el } = await setup(['admin'], 'admin');
     const drawer = el.querySelector<HTMLElement>('#shell-drawer')!.className.split(/\s+/);
@@ -1470,6 +1471,9 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     const header = el.querySelector('header')!.className.split(/\s+/);
     expect(header).toContain('bg-zinc-900');
     expect(header).toContain('pt-(--top-chrome)');
+    expect(header).toContain('sticky');
+    expect(header).toContain('top-0');
+    expect(header).not.toContain('relative');
   });
 
   it('☰ 的 aria-expanded 跟著抽屜開關', async () => {

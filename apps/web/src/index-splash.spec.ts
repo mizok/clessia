@@ -19,13 +19,46 @@ describe('index.html viewport', () => {
     expect(/<meta\s+name="viewport"\s+content="[^"]*viewport-fit=cover/.test(html)).toBe(true);
   });
 
-  // #3133：少了它 iOS 主畫面 PWA 不讓網頁畫到狀態列底下（inset-top 恆為 0），上緣由 iOS 補毛玻璃＋漸層，糊成一團
-  it('主畫面 PWA 狀態列是 black-translucent（env(safe-area-inset-top) 才有值）', () => {
-    expect(
-      /<meta\s+name="apple-mobile-web-app-status-bar-style"\s+content="black-translucent"/.test(
-        html,
-      ),
-    ).toBe(true);
+  // #3144：black-translucent 讓頁面鑽到狀態列底下（iOS 26 毛玻璃照留），主畫面 app 版面還少一個狀態列高 ——
+  // 底部列下面露出一截空白。不放這個 meta（或 default）才對；顏色交給 .status-bar-sample
+  it('沒有 black-translucent 狀態列', () => {
+    const metas = html.match(/<meta\s+name="apple-mobile-web-app-status-bar-style"[^>]*>/g) ?? [];
+    expect(metas.filter((m) => m.includes('black-translucent'))).toEqual([]);
+  });
+});
+
+// #3144：iOS 26 主畫面 app 的狀態列只採 fixed／sticky、寬 ≥ 90%、高 > 10px 元素的 background-color。
+// 這條要在首次繪製就在（不等 Angular）、永遠是頂端中央最上層、又不能在任何瀏覽器畫出東西
+describe('index.html 狀態列採色條', () => {
+  const rule = /\.status-bar-sample \{([^}]*)\}/.exec(html)?.[1] ?? '';
+  const decl = (prop: string) =>
+    new RegExp(`(?:^|[;\\s])${prop}:\\s*([^;]+);`).exec(rule)?.[1].trim();
+
+  it('是 <body> 的第一個子元素', () => {
+    const body = /<body>\s*(<[^>]+>)/.exec(html)?.[1];
+    expect(body).toBe('<div class="status-bar-sample" aria-hidden="true">');
+  });
+
+  it('fixed、貼頂、左右到邊、高 12px（> 10 才走 background-color 快路徑）', () => {
+    expect(decl('position')).toBe('fixed');
+    expect(decl('top')).toBe('0');
+    expect(decl('left')).toBe('0');
+    expect(decl('right')).toBe('0');
+    expect(decl('height')).toBe('12px');
+  });
+
+  it('疊在開站畫面上面、不吃點擊', () => {
+    const splashZ = Number(/\.app-splash \{[^}]*z-index:\s*(\d+)/.exec(html)?.[1]);
+    expect(Number(decl('z-index'))).toBeGreaterThan(splashZ);
+    expect(decl('pointer-events')).toBe('none');
+  });
+
+  it('顏色讀 --status-bar-color（預設 zinc-900）、什麼都不畫、沒有 backdrop-filter', () => {
+    expect(decl('background-color')).toMatch(/^var\(--status-bar-color, #1a1614\)/);
+    expect(styles).toContain('--zinc-900: #1a1614;');
+    expect(decl('background-clip')).toBe('text');
+    expect(rule).not.toContain('backdrop-filter');
+    expect(rule).not.toContain('opacity');
   });
 });
 

@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, public, rwd]
 created: 2026-09-12
-updated: 2026-12-19
+updated: 2026-12-20
 ---
 
 # 公開頁外框（PublicShell）
@@ -36,7 +36,7 @@ updated: 2026-12-19
 - （貼底）**四條輕量連結**
 - 版權 `© 2025 Clessia Academy` —— 桌機與手機都有，手機的品牌面底部含 safe-area（#1858）
 
-**狀態列**（#3133，計畫席 12-19 裁 A）：主畫面 PWA 是 black-translucent，狀態列字恆為白色。品牌面橘底延伸到頂、上內距多讓 `--top-chrome`；白面頂端那一截（高＝`--top-chrome`）塗 zinc-900，由軌道的 `::before` 畫（跟著軌道滑、各頁不自己塗），白面內容從它下緣開始；新版本藥丸也往下讓。非 iOS 的 `--top-chrome` 是 0，什麼都不畫。
+**狀態列**（iOS 26 狀態列採色規則，#3144 取代 #3133；規則全文見 [[specs/sitemap/_shared/shell-layout]]）：iOS 26 主畫面 app 的狀態列顏色只看 `index.html` 的 `.status-bar-sample`（fixed、最上層、什麼都不畫），它讀 `--status-bar-color`。這支元件設：**手機品牌面＝橘**（`--accent-vivid`）、**表單面與桌機＝zinc-900**（跟 #3136 白面頂端那條黑帶同一個黑）；離開公開頁就移除、交回預設黑。`theme-color` 不讀；`apple-mobile-web-app-status-bar-style` 不放（加入主畫面時讀，black-translucent 會讓毛玻璃照留、版面短一截）。#3133 的 `--top-chrome` 出口（品牌面上內距、白面頂端 `::before`、藥丸下移）保留，現在各處為 0。
 
 > **2026-10-22（#1858）**：原本是 40px 大字 `Clessia` ＋ 下一行 `學程管家`、手機不顯示版權。
 > 使用者要求縮小並顯示補習班名稱，版型選 A（補習班名稱當主標）；R5 偏離見 [[architecture/a6-adoption-rules]]。

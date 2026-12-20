@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, admin, teacher, parent, rwd]
 created: 2026-09-12
-updated: 2026-12-19
+updated: 2026-12-20
 ---
 
 # 外框（ShellLayout）
@@ -37,7 +37,13 @@ updated: 2026-12-19
   - 候補都沒權限時從「更多」依序補；目前頁那格字與圖示橘色（`aria-current=page`）；通知格有未讀才出數字（>99 寫 99+）。
   - 輸入欄 focus（鍵盤彈出）時收起來；對話框遮罩疊在它上面。
   - 貼底的 fixed 元件（停靠列 page-actions、課表／課程批次列、新版本藥丸）讀 `--bottom-chrome`（預設＝safe-area；手機殼裡＝列高＋safe-area），疊在列上不被蓋。**safe-area 要有值，`index.html` 的 viewport 必須帶 `viewport-fit=cover`**（#3036：沒有它 iOS 的 env() 一律 0，底部列貼到 Home 指示條）；main 停在底部列上緣，自己不再墊 safe-area。
-  - **狀態列**（#3133）：`index.html` 帶 `apple-mobile-web-app-status-bar-style=black-translucent`，主畫面 PWA 才畫到狀態列底下、`env(safe-area-inset-top)` 才非零（沒有它 iOS 自己補毛玻璃＋漸層，上緣糊成一團）。狀態列高度只讀 `--top-chrome`（tailwind.css，不直接寫 env）：黑頂欄墊它、黑底延伸到螢幕頂；狀態列字恆為白色，所以**白抽屜從 `--top-chrome` 下緣開始**，那一截露出遮罩下的黑頂欄。瀏覽器、桌機、Android 的 `--top-chrome` 是 0。
+  - **iOS 26 狀態列採色規則**（#3144，取代 #3133 的 black-translucent；依據 [rexdotsh/ios-pwa-top-blur](https://github.com/rexdotsh/ios-pwa-top-blur)）：
+    - iOS 26 主畫面 app 的狀態列底下有一片毛玻璃（Liquid Glass 的 scroll edge effect），頁面關不掉。WebKit 只在頂端中央往下 4px 命中**fixed／sticky、寬 ≥ 90% 視窗、高 > 10px、不透明、沒有 backdrop-filter** 的元素時，用它的 `background-color` 畫實色蓋掉。**`theme-color`、manifest `theme_color` 完全不讀。**
+    - **不放** `apple-mobile-web-app-status-bar-style`（`index-splash.spec` 守沒有 black-translucent）：black-translucent 讓頁面鑽到狀態列底下，毛玻璃照留，版面還少一個狀態列高（底部列下面露白）。這個 meta 在**加入主畫面時**讀，改了要刪掉圖示重加。
+    - 採色元素是 `index.html` `<body>` 第一個子元素 `.status-bar-sample`：fixed、貼頂、左右到邊、高 12、z-index 最高、`pointer-events: none`、`background-clip: text`（宣告顏色但什麼都不畫，任何瀏覽器都看不到）。顏色只讀 `--status-bar-color`：預設 zinc-900＝黑頂欄；PublicShell 手機品牌面設橘。要在 HTML 裡，首次繪製就採得到。
+    - 頂欄 `sticky top-0`：flex 欄裡捲的是 main，跟 relative 看起來一樣，但它本身也是合格元素。
+    - `--top-chrome`（tailwind.css）出口保留：頂欄、抽屜頂端、貼底抽屜高上限都還讀它，現在各處為 0；頁面再鑽到狀態列底下時只改那一處。
+    - Playwright 驗不了狀態列，只能擁有者實機（刪掉重加主畫面）。
 - **☰ 側邊抽屜**：原生 **manual** popover（#3038：auto popover 在 pointerdown 就關、`::backdrop` 不吃點擊，點遮罩那一下會穿透點到下面的頁面），從左滑入（`overlay-motion--from-left`），寬 84%、最多 300、右側圓角 8（#3039 稿原為 18；#3087 依擁有者 12-12 小圓角裁定 sheet ≤12、貼邊的取小）。**標頭放人**：頭像 36＋名字＋「身分 · 分校」小字、右上 ✕ 圓鈕；**最近去過**是灰膠囊（最多三顆、時鐘小圖示、群條灰）；**各群**是橘色短條＋小字群標題，項目**兩欄純文字列**（無框無底，灰線條圖示＋全名，列高 44＝觸控門檻、列間距 0，計畫席 12-12 (a)），目前頁淡橘底橘字（小圓角）；
   **字級**（#3087，R5「擁有者 12-17」：「編排還可以，但是字太小了」）：項目 16、圖示 18、群標題 12（tracking 0.1em、短條 13 高）、標頭名字 18／「身分 · 分校」13、最近去過膠囊 14（高 36）、底部「名字 · 身分／登出」14；一律 type scale token，不寫死 px。項目、最近去過、桌機「更多」一律寫 `routes-catalog.ts` 的 **全名**（課程管理、家長管理…；#3048 擁有者 12-12 退掉 #3039 的兩字短名——「人員」「家長」單看不知道是什麼），兩欄放不下就那顆換行、不縮字。遮罩是真的元素（`data-part="drawer-scrim"`，開著才 `pointer-events-auto`，淡入淡出、減少動態不過渡），點了關；Esc、換頁、點底部列任一格、**視窗寬度變了**（跨斷點、旋轉；只有高度變＝鍵盤不關）都關。遮罩與抽屜都停在底部列上緣，**底部列開著時照樣點得到**。內容：「最近去過」→ `drawerGroups`（＝「更多」的分組扣掉底部列已有的；權限不夠的項目不出、整群沒有就不出群）；底部一行「名字 · 身分」＋登出。抽屜沒有任何分組時（老師）寫「所有的頁都在下方那一列。」。點遮罩、Esc、再按 ☰、✕ 都關，焦點回 ☰，☰ 的 `aria-expanded` 跟著變。
 - **沒做**：向左滑關抽屜、繳費格徽章（沒有計數來源；計畫席 12-12 先不做）。

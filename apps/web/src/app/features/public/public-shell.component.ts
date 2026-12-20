@@ -1,6 +1,6 @@
-import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { Location } from '@angular/common';
+import { DOCUMENT, Location } from '@angular/common';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map, startWith } from 'rxjs';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
@@ -177,7 +177,19 @@ export class PublicShellComponent {
     sync();
     // 不預抓課程目錄：表單每次打開都重抓（擁有者 12-08 取代 12-04 的預抓），預抓只會多打一次
     mq.addEventListener('change', sync);
-    inject(DestroyRef).onDestroy(() => mq.removeEventListener('change', sync));
+    // iOS 26 主畫面 app 的狀態列顏色（#3144）：index.html 的 .status-bar-sample 讀這個變數。
+    // 手機品牌面橘、其他（表單面、桌機）zinc-900 —— 跟殼層頂欄、#3136 白面頂端那條黑帶同一個黑
+    const root = inject(DOCUMENT).documentElement.style;
+    effect(() =>
+      root.setProperty(
+        '--status-bar-color',
+        this.isMobile() && !this.isRight() ? 'var(--accent-vivid)' : 'var(--zinc-900)',
+      ),
+    );
+    inject(DestroyRef).onDestroy(() => {
+      mq.removeEventListener('change', sync);
+      root.removeProperty('--status-bar-color');
+    });
   }
 
   protected back(): void {
