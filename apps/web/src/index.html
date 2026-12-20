@@ -13,6 +13,49 @@
          iOS 26 的毛玻璃照留，主畫面 app 的版面還少一個狀態列高（底部列下面露出一截空白）。
          狀態列的顏色由 body 第一個子元素 .status-bar-sample 決定（見下面那支 <style>） -->
     <!--
+    #3149（實驗）：iOS 27.2.1 主畫面 app 直向開啟，web view 只有 812、螢幕 874（少一個狀態列高，inset-top 62）——
+    下面 62 沒有網頁，系統拿 html 底色補（底部那條帶子）。安裝當下烙進去的 letterbox，轉向、重裝不修。
+    LivingSparks（iOS 18）回報把 html 撐到整個螢幕高，WebKit 會在 0.4–0.9 秒內把 view 長到全高。他們用 100vh（c6 禁），
+    這裡用 JS 寫 px。
+    - 放這裡不放 WindowSizeDirective：要在第一次排版前就生效（同 CSS 的時機），不等 main.js 下載＋Angular 起來
+    - 只在 navigator.standalone、直向、screen.height − innerHeight 在 1–120（排除 iPad 分割視窗等大差距）時撐
+    - 不常駐：撐了 3 秒內（LivingSparks 量到 0.4–0.9 秒）沒長到 screen.height 就拿掉，長到全高、轉橫也拿掉。
+      之後只在 pageshow、轉回直向時再試一輪。撐著時 html 比視窗高，iOS 聚焦輸入框可能捲根元素，風險只留在那 3 秒
+    - 版面不受影響：app 外框吃 --window-height（fixed 量尺量的是視窗），不吃 html 的高度鏈
+    - index-splash.spec 拿這支 script 原文餵假 window 守條件
+  -->
+    <script id="standalone-fill">
+      (function () {
+        var root = document.documentElement;
+        var timer = 0;
+        function portrait() {
+          return window.innerWidth < window.innerHeight;
+        }
+        function stop() {
+          window.clearTimeout(timer);
+          timer = 0;
+          root.style.minHeight = '';
+        }
+        function tryFill() {
+          if (timer) return; // 這一輪還在等，不重來（pageshow 在首次載入也會發）
+          var gap = window.screen.height - window.innerHeight;
+          if (window.navigator.standalone !== true || !portrait() || gap < 1 || gap > 120) return;
+          root.style.minHeight = window.screen.height + 'px';
+          // 3 秒內沒長到全高就放棄：撐著時 html 比視窗高，iOS 聚焦輸入框可能捲根元素
+          timer = window.setTimeout(stop, 3000);
+        }
+        var wasPortrait = portrait();
+        window.addEventListener('resize', function () {
+          var p = portrait();
+          if (!p || window.innerHeight >= window.screen.height) stop();
+          else if (!wasPortrait) tryFill();
+          wasPortrait = p;
+        });
+        window.addEventListener('pageshow', tryFill);
+        tryFill();
+      })();
+    </script>
+    <!--
     #1595 P3a：/api/me 在這裡就先發，跟 main.js 的下載＋bootstrap 重疊，不用等 Angular 起來才問。
     AuthService 首次載入接手這個 promise（見 takeEarlyMe）；失敗、逾時、回的不是 JSON
     （例如本機 dev server 沒有 /api）就退回原本的 HttpClient 請求。授權判斷不受影響 ——
