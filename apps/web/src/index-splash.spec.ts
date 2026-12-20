@@ -65,9 +65,83 @@ describe('index.html 狀態列採色條', () => {
   // 找不到合格元素時 WebKit 取 html 背景（底部那條系統補的帶子也是）：要黑，不是 body 的灰
   it('styles.css 的 html 底色是 zinc-900（body 仍是 zinc-100）', () => {
     const decls = (sel: string) =>
-      [...styles.matchAll(new RegExp(`\\n {2}${sel} \\{([^}]*)\\}`, 'g'))].map((m) => m[1]).join('');
+      [...styles.matchAll(new RegExp(`\\n {2}${sel} \\{([^}]*)\\}`, 'g'))]
+        .map((m) => m[1])
+        .join('');
     expect(decls('html')).toMatch(/background-color:\s*var\(--zinc-900\);/);
     expect(decls('body')).toMatch(/background-color:\s*var\(--zinc-100\);/);
+  });
+});
+
+// #3149（實驗）：iOS 主畫面 app 直向開啟少一個狀態列高時，把 html 撐到螢幕高，讓 WebKit 把 view 長到全高。
+// 拿 index.html 那支 script 原文餵假 window，守「什麼時候撐、什麼時候不動」
+describe('index.html standalone 撐高', () => {
+  const src = /<script id="standalone-fill">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+
+  function run(w: { standalone?: boolean; width: number; height: number; screenHeight: number }) {
+    let onResize: () => void = () => undefined;
+    const win = {
+      navigator: { standalone: w.standalone },
+      screen: { height: w.screenHeight },
+      innerWidth: w.width,
+      innerHeight: w.height,
+      addEventListener: (type: string, fn: () => void) => {
+        if (type === 'resize') onResize = fn;
+      },
+    };
+    const root = { style: { minHeight: '' } };
+    new Function('window', 'document', src)(win, { documentElement: root });
+    return {
+      minHeight: () => root.style.minHeight,
+      resize: (width: number, height: number) => {
+        win.innerWidth = width;
+        win.innerHeight = height;
+        onResize();
+      },
+    };
+  }
+
+  it('script 抓得到（下面的檢查才有意義），在 <head> 裡、比 main.js 早', () => {
+    expect(src).toContain('minHeight');
+    expect(html.indexOf('<script id="standalone-fill">')).toBeLessThan(html.indexOf('</head>'));
+  });
+
+  it('主畫面 app、直向、少一個狀態列高（812／874）→ html 撐到螢幕高（px，不是 vh）', () => {
+    expect(run({ standalone: true, width: 402, height: 812, screenHeight: 874 }).minHeight()).toBe(
+      '874px',
+    );
+  });
+
+  it('不是主畫面 app（Safari 分頁、Android、桌機）→ 不動', () => {
+    expect(run({ width: 402, height: 812, screenHeight: 874 }).minHeight()).toBe('');
+    expect(run({ standalone: false, width: 402, height: 812, screenHeight: 874 }).minHeight()).toBe(
+      '',
+    );
+  });
+
+  // 差距落在 1–120 的橫向（screen.height 回報成橫向的值）也不撐：橫向撐了會把 html 撐得比視窗高
+  it('橫向 → 不動（即使差距在範圍內）', () => {
+    expect(run({ standalone: true, width: 874, height: 360, screenHeight: 402 }).minHeight()).toBe(
+      '',
+    );
+  });
+
+  it('差距超過 120（iPad 分割視窗等）或沒有差距 → 不動', () => {
+    expect(run({ standalone: true, width: 320, height: 700, screenHeight: 1180 }).minHeight()).toBe(
+      '',
+    );
+    expect(run({ standalone: true, width: 402, height: 874, screenHeight: 874 }).minHeight()).toBe(
+      '',
+    );
+  });
+
+  it('長到全高、或轉橫之後拿掉（橫向留著會把 html 撐得比視窗高）', () => {
+    const grown = run({ standalone: true, width: 402, height: 812, screenHeight: 874 });
+    grown.resize(402, 874);
+    expect(grown.minHeight()).toBe('');
+    const rotated = run({ standalone: true, width: 402, height: 812, screenHeight: 874 });
+    rotated.resize(874, 402);
+    expect(rotated.minHeight()).toBe('');
   });
 });
 
