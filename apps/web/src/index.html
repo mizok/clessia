@@ -83,9 +83,10 @@
     iOS 26 主畫面 app 的狀態列採色（#3144，規則見 github.com/rexdotsh/ios-pwa-top-blur）：
     WebKit 在頂端中央往下 4px 做 hit test，往上找第一個 fixed／sticky、寬 ≥ 90%、高 > 10px 的元素，
     用它的 computed background-color 畫一片實色蓋掉毛玻璃；theme-color、manifest 都不讀。
-    - 這條永遠是命中的那個：z-index 頂到最高（高過開站畫面、PublicShell 軌道、popover；top layer 的 <dialog> 蓋得過它，
-      貼底 sheet 頂端已扣 --top-chrome）、pointer-events: none
-    - background-clip: text ＋沒有字＝宣告顏色但什麼都不畫：桌機、Android、瀏覽器分頁都看不到它
+    - #3147：真的畫出來，z-index 0。#3144 的 background-clip: text（「宣告顏色但什麼都不畫」）在 iOS 27.2.1 實機被當成
+      沒背景、跳過，落回 html 背景（fallback）＝灰毛玻璃。fixed＋z 0 在所有定位元素之下：殼層 sticky 頂欄、PublicShell 軌道、
+      開站畫面都蓋得過它，命中的是它們；條只在頂端什麼都沒有的瞬間當保底。頂端露出 12px 黑邊＝那頁頂端元素沒定位，
+      補 position: relative，不要改條。pointer-events: none
     - 顏色只看 --status-bar-color：預設 zinc-900（殼層頂欄），PublicShell 品牌面改橘
     - 要在 HTML 裡：首次繪製就採得到，不等 Angular
   -->
@@ -95,12 +96,10 @@
         top: 0;
         right: 0;
         left: 0;
-        z-index: 2147483647;
+        z-index: 0;
         height: 12px;
         pointer-events: none;
         background-color: var(--status-bar-color, #1a1614); /* zinc-900 */
-        -webkit-background-clip: text;
-        background-clip: text;
       }
     </style>
     <!--

@@ -28,7 +28,8 @@ describe('index.html viewport', () => {
 });
 
 // #3144：iOS 26 主畫面 app 的狀態列只採 fixed／sticky、寬 ≥ 90%、高 > 10px 元素的 background-color。
-// 這條要在首次繪製就在（不等 Angular）、永遠是頂端中央最上層、又不能在任何瀏覽器畫出東西
+// 這條要在首次繪製就在（不等 Angular）。#3147：iOS 27.2.1 實機上「什麼都不畫」（background-clip: text）的條
+// 被當成沒背景、跳過，落回 html 背景＝灰毛玻璃 —— 所以真的畫出來、z-index 0 墊在所有定位元素下面
 describe('index.html 狀態列採色條', () => {
   const rule = /\.status-bar-sample \{([^}]*)\}/.exec(html)?.[1] ?? '';
   const decl = (prop: string) =>
@@ -47,18 +48,26 @@ describe('index.html 狀態列採色條', () => {
     expect(decl('height')).toBe('12px');
   });
 
-  it('疊在開站畫面上面、不吃點擊', () => {
-    const splashZ = Number(/\.app-splash \{[^}]*z-index:\s*(\d+)/.exec(html)?.[1]);
-    expect(Number(decl('z-index'))).toBeGreaterThan(splashZ);
+  // z 0：殼層 sticky 頂欄、PublicShell 軌道、開站畫面都蓋得過它（命中的是它們），條只在頂端什麼都沒有時當保底
+  it('z-index 0（墊在定位元素下面）、不吃點擊', () => {
+    expect(decl('z-index')).toBe('0');
     expect(decl('pointer-events')).toBe('none');
   });
 
-  it('顏色讀 --status-bar-color（預設 zinc-900）、什麼都不畫、沒有 backdrop-filter', () => {
+  it('顏色讀 --status-bar-color（預設 zinc-900）、真的畫出來（沒有 background-clip）、沒有 backdrop-filter', () => {
     expect(decl('background-color')).toMatch(/^var\(--status-bar-color, #1a1614\)/);
     expect(styles).toContain('--zinc-900: #1a1614;');
-    expect(decl('background-clip')).toBe('text');
+    expect(rule).not.toContain('background-clip');
     expect(rule).not.toContain('backdrop-filter');
     expect(rule).not.toContain('opacity');
+  });
+
+  // 找不到合格元素時 WebKit 取 html 背景（底部那條系統補的帶子也是）：要黑，不是 body 的灰
+  it('styles.css 的 html 底色是 zinc-900（body 仍是 zinc-100）', () => {
+    const decls = (sel: string) =>
+      [...styles.matchAll(new RegExp(`\\n {2}${sel} \\{([^}]*)\\}`, 'g'))].map((m) => m[1]).join('');
+    expect(decls('html')).toMatch(/background-color:\s*var\(--zinc-900\);/);
+    expect(decls('body')).toMatch(/background-color:\s*var\(--zinc-100\);/);
   });
 });
 

@@ -256,9 +256,12 @@
     margin: 0;
     padding: 0;
   }
+  /* #3147：iOS 主畫面 app 狀態列採色找不到合格元素時取 html 背景，底部那條系統補的帶子也是它 ——
+     給黑（同殼層頂欄），不要灰毛玻璃。body 自己有底色、height 100%＋overflow hidden，別處看不到 */
   html {
     font-size: 16px;
     -webkit-font-smoothing: antialiased;
+    background-color: var(--zinc-900);
   }
   /* 基底照 A6（`shared/world.css` 的 body：14px、不指定字重＝400；#1591）。
      原本 13px／500 —— 每一頁 conformance 都量到同一組差，屬於這裡，不是各頁 */

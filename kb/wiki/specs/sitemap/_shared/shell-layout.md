@@ -40,7 +40,8 @@ updated: 2026-12-20
   - **iOS 26 狀態列採色規則**（#3144，取代 #3133 的 black-translucent；依據 [rexdotsh/ios-pwa-top-blur](https://github.com/rexdotsh/ios-pwa-top-blur)）：
     - iOS 26 主畫面 app 的狀態列底下有一片毛玻璃（Liquid Glass 的 scroll edge effect），頁面關不掉。WebKit 只在頂端中央往下 4px 命中**fixed／sticky、寬 ≥ 90% 視窗、高 > 10px、不透明、沒有 backdrop-filter** 的元素時，用它的 `background-color` 畫實色蓋掉。**`theme-color`、manifest `theme_color` 完全不讀。**
     - **不放** `apple-mobile-web-app-status-bar-style`（`index-splash.spec` 守沒有 black-translucent）：black-translucent 讓頁面鑽到狀態列底下，毛玻璃照留，版面還少一個狀態列高（底部列下面露白）。這個 meta 在**加入主畫面時**讀，改了要刪掉圖示重加。
-    - 採色元素是 `index.html` `<body>` 第一個子元素 `.status-bar-sample`：fixed、貼頂、左右到邊、高 12、z-index 最高、`pointer-events: none`、`background-clip: text`（宣告顏色但什麼都不畫，任何瀏覽器都看不到）。顏色只讀 `--status-bar-color`：預設 zinc-900＝黑頂欄；PublicShell 手機品牌面設橘。要在 HTML 裡，首次繪製就採得到。
+    - 採色元素是 `index.html` `<body>` 第一個子元素 `.status-bar-sample`：fixed、貼頂、左右到邊、高 12、**z-index 0、真的畫出來**、`pointer-events: none`。顏色只讀 `--status-bar-color`：預設 zinc-900＝黑頂欄；PublicShell 手機品牌面設橘。要在 HTML 裡，首次繪製就採得到。fixed＋z 0 墊在所有定位元素下面：殼層 sticky 頂欄、PublicShell 軌道、開站畫面都蓋得過它，命中的是它們，條只在頂端什麼都沒有的瞬間當保底。**頁面頂端露出 12px 色條＝那頁頂端元素沒定位，補 `position: relative`，不要改條。**
+    - **invisible strip 在 iOS 27.2.1 實機不成立**（#3147）：#3144 照 README 用 `background-clip: text`＋最高 z（宣告顏色但什麼都不畫），實機上被當成沒背景、跳過，落回 **fallback＝`html` 的背景色**——當時 html 沒底色、取到 body 的 zinc-100，狀態列是淺灰毛玻璃。所以 `styles.css` 的 `html` 底色是 **zinc-900**（body 仍是 zinc-100；body `height: 100%`＋`overflow: hidden`，別處看不到 html 底色）：採不到時也是黑。主畫面 app 直向底部那條系統補的帶子（等於狀態列高，WebKit 301994／317153，DOM 碰不到）也取 html 根背景，同樣變黑。`index-splash.spec` 守：沒有 `background-clip`、z-index 0、html 底色 zinc-900。
     - 頂欄 `sticky top-0`：flex 欄裡捲的是 main，跟 relative 看起來一樣，但它本身也是合格元素。
     - `--top-chrome`（tailwind.css）出口保留：頂欄、抽屜頂端、貼底抽屜高上限都還讀它，現在各處為 0；頁面再鑽到狀態列底下時只改那一處。
     - Playwright 驗不了狀態列，只能擁有者實機（刪掉重加主畫面）。
