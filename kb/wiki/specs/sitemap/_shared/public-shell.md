@@ -36,7 +36,7 @@ updated: 2026-12-20
 - （貼底）**四條輕量連結**
 - 版權 `© 2025 Clessia Academy` —— 桌機與手機都有，手機的品牌面底部含 safe-area（#1858）
 
-**狀態列**（iOS 26 狀態列採色規則，#3144 取代 #3133；規則全文見 [[specs/sitemap/_shared/shell-layout]]）：iOS 26 主畫面 app 的狀態列顏色只看 `index.html` 的 `.status-bar-sample`（fixed、最上層、什麼都不畫），它讀 `--status-bar-color`。這支元件設：**手機品牌面＝橘**（`--accent-vivid`）、**表單面與桌機＝zinc-900**（跟 #3136 白面頂端那條黑帶同一個黑）；離開公開頁就移除、交回預設黑。`theme-color` 不讀；`apple-mobile-web-app-status-bar-style` 不放（加入主畫面時讀，black-translucent 會讓毛玻璃照留、版面短一截）。#3133 的 `--top-chrome` 出口（品牌面上內距、白面頂端 `::before`、藥丸下移）保留，現在各處為 0。
+**狀態列**（iOS 26 狀態列採色規則，#3144 取代 #3133；規則全文見 [[specs/sitemap/_shared/shell-layout]]）：iOS 26 主畫面 app 的狀態列顏色只看 `index.html` 的 `.status-bar-sample`（fixed、z-index 0、真的畫出來；#3147：#3144 的「什麼都不畫」在 iOS 27.2.1 實機被跳過、落回 html 背景，html 底色因此是 zinc-900），它讀 `--status-bar-color`。手機軌道 `section`（fixed）蓋在條上面，命中的是軌道與它的內容；條只在什麼都沒有時保底（實際採到什麼色要看擁有者實機）。這支元件設：**手機品牌面＝橘**（`--accent-vivid`）、**表單面與桌機＝zinc-900**（跟 #3136 白面頂端那條黑帶同一個黑）；離開公開頁就移除、交回預設黑。`theme-color` 不讀；`apple-mobile-web-app-status-bar-style` 不放（加入主畫面時讀，black-translucent 會讓毛玻璃照留、版面短一截）。#3133 的 `--top-chrome` 出口（品牌面上內距、白面頂端 `::before`、藥丸下移）保留，現在各處為 0。
 
 > **2026-10-22（#1858）**：原本是 40px 大字 `Clessia` ＋ 下一行 `學程管家`、手機不顯示版權。
 > 使用者要求縮小並顯示補習班名稱，版型選 A（補習班名稱當主標）；R5 偏離見 [[architecture/a6-adoption-rules]]。
