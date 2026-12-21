@@ -36,7 +36,7 @@ updated: 2026-12-21
   - 家長：首頁、到班、成績、繳費
   - 學生帳號：首頁、課表、作業、到班（成績進抽屜）
   - 候補都沒權限時從「更多」依序補；目前頁那格字與圖示橘色（`aria-current=page`）；通知格有未讀才出數字（>99 寫 99+）。
-  - 軟鍵盤升起時收起來，收了就回來；對話框遮罩疊在它上面。判斷靠**量**：`WindowSizeDirective` 用 visualViewport 算 `--keyboard-inset`，超過 100px 就在 `<html>` 標 `data-keyboard-open`，底部列 `in-data-[keyboard-open]:hidden`。**不看輸入欄 `:focus`**（#3168）：程式 focus 不開鍵盤——到班打卡頁一進來就 focus 卡號欄（掃碼器直接打進去），用 `:focus` 當代理時底部列永遠藏著；外接掃碼器、硬體鍵盤同理。
+  - 軟鍵盤升起時收起來，收了就回來；對話框遮罩疊在它上面。判斷靠**量**：`WindowSizeDirective` 用 visualViewport 算 `--keyboard-inset`，超過 100px 就在 `<html>` 標 `data-keyboard-open`，底部列 `in-data-[keyboard-open]:hidden`。**門檻 100px 不是 0**：捨入、瀏覽器工具列收放會讓 inset 抖出幾 px，用 `> 0` 會被 1px 誤差把底部列藏死（跟本條同一類 bug）；最矮的軟鍵盤也遠高於 100px。屬性寫在 `<html>` 而不是殼層根元素，因為 directive 的變數本來就全寫在 `<html>`（body-append 的 overlay 也讀得到）。**不看輸入欄 `:focus`**（#3168）：程式 focus 不開鍵盤——到班打卡頁一進來就 focus 卡號欄（掃碼器直接打進去），用 `:focus` 當代理時底部列永遠藏著；外接掃碼器、硬體鍵盤同理。
   - 貼底的 fixed 元件（停靠列 page-actions、課表／課程批次列、新版本藥丸）讀 `--bottom-chrome`（預設＝safe-area；手機殼裡＝列高＋safe-area），疊在列上不被蓋。**safe-area 要有值，`index.html` 的 viewport 必須帶 `viewport-fit=cover`**（#3036：沒有它 iOS 的 env() 一律 0，底部列貼到 Home 指示條）；main 停在底部列上緣，自己不再墊 safe-area。
   - **iOS 26 狀態列採色規則**（#3144，取代 #3133 的 black-translucent；依據 [rexdotsh/ios-pwa-top-blur](https://github.com/rexdotsh/ios-pwa-top-blur)）：
     - iOS 26 主畫面 app 的狀態列底下有一片毛玻璃（Liquid Glass 的 scroll edge effect），頁面關不掉。WebKit 只在頂端中央往下 4px 命中**fixed／sticky、寬 ≥ 90% 視窗、高 > 10px、不透明、沒有 backdrop-filter** 的元素時，用它的 `background-color` 畫實色蓋掉。**`theme-color`、manifest `theme_color` 完全不讀。**
