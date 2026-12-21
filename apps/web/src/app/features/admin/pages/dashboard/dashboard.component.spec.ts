@@ -1721,4 +1721,80 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       }
     });
   });
+
+  // #3154 手機減法 B（盤點表 kb/wiki/specs/sitemap/_shared/mobile-subtraction.md）：只動手機，桌機不變
+  describe('手機減法（#3154）', () => {
+    /** 手機寬（< 861）：所有 media query 都不成立（含減少動態） */
+    const phone = () =>
+      vi.stubGlobal('matchMedia', () => ({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+    afterEach(() => vi.unstubAllGlobals());
+    const billing = {
+      permissions: ALL,
+      overdue: { count: 2, amount: 900 },
+      unbilled: [{ periodId: 'p1', name: '寒假班', startDate: '2026-12-01', stage: 'started' }],
+      monthRun: { students: 38, invoicesAlreadyOpened: 0 },
+    } as Options;
+    const mainRows = () => qa('todo-row').filter((r) => !r.closest('[data-testid="todo-other"]'));
+    const label = (r: HTMLElement) => r.querySelector('[data-label]')?.textContent?.trim();
+
+    it('桌機：開帳提醒照列在待處理裡，沒有「其他」', async () => {
+      await setup(billing);
+      expect(q('todo-other')).toBeNull();
+      expect(mainRows().map(label)).toEqual(['寒假班', expect.stringMatching(/ 月$/), '逾期帳單']);
+    });
+
+    it('手機：開帳提醒（待開單、N 月還沒開帳）折進最後一列「其他 · N 項」，預設收起；逾期照留', async () => {
+      phone();
+      await setup(billing);
+      expect(mainRows().map(label)).toEqual(['逾期帳單']);
+      const other = q('todo-other') as HTMLDetailsElement;
+      expect(other.open).toBe(false);
+      expect(other.querySelector('summary')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+        '其他 2 項',
+      );
+      const folded = [...other.querySelectorAll<HTMLElement>('[data-testid="todo-row"]')];
+      expect(folded.map(label)).toEqual(['寒假班', expect.stringMatching(/ 月$/)]);
+      // 只畫一份：同一列不會在主清單和「其他」各出現一次
+      expect(qa('todo-row')).toHaveLength(3);
+    });
+
+    it('手機：沒有開帳提醒就沒有「其他」', async () => {
+      phone();
+      await setup({
+        ...billing,
+        unbilled: [],
+        monthRun: { students: 0, invoicesAlreadyOpened: 0 },
+      });
+      expect(q('todo-other')).toBeNull();
+      expect(mainRows().map(label)).toEqual(['逾期帳單']);
+    });
+
+    it('灰帶「依設定」：手機預設收起、點「依設定」原地換成完整那句（焦點移過去）；桌機照列（切換鈕只在手機）', async () => {
+      await setup({ permissions: [...OPS, 'manage_org_settings'] });
+      const toggle = q('setting-source-toggle') as HTMLButtonElement;
+      expect(toggle.classList).toContain('wide:hidden');
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      // 收起＝只在手機藏（桌機 wide 以上照常顯示）
+      expect(q('setting-source')!.classList).toContain('max-wide:hidden');
+      expect(q('setting-source')!.classList).not.toContain('hidden');
+      toggle.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(q('setting-source-toggle')).toBeNull();
+      expect(q('setting-source')!.classList).not.toContain('max-wide:hidden');
+      expect(document.activeElement).toBe(q('setting-source'));
+      expect(text('setting-source')).toBe('依設定：日到班 · 改設定');
+    });
+
+    it('倒數藥丸：管理端手機不放（只在手機藏，桌機照常在色面上）', async () => {
+      await setup();
+      const pill = el().querySelector('app-page-open app-live-refresh-button')!;
+      expect(pill.classList).toContain('max-wide:hidden');
+      expect(pill.classList).not.toContain('hidden');
+    });
+  });
 });

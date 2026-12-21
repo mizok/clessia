@@ -4,6 +4,8 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
+  afterNextRender,
   EnvironmentInjector,
   computed,
   createEnvironmentInjector,
@@ -102,6 +104,8 @@ const FAILED = 'error' as const;
 type Load<T> = T | typeof FAILED | null;
 
 /** 回溯窗：今天和前 7 天（8 個日曆天） */
+/** 跟 Tailwind `wide:` 同一條線（tailwind.css 的 `--breakpoint-wide`） */
+const WIDE_QUERY = '(min-width: 861px)';
 const UNTAKEN_LOOKBACK_DAYS = 7;
 /** 核心請求最多等這麼久，超過就先畫已到的 */
 const CORE_WAIT_MS = 400;
@@ -192,6 +196,7 @@ export class DashboardComponent {
   private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly envInjector = inject(EnvironmentInjector);
+  private readonly injector = inject(Injector);
   private readonly campusCtx = inject(CampusContextService);
   private readonly refData = inject(ReferenceDataService);
   private readonly systemClock = inject(SystemClockService);
@@ -965,6 +970,33 @@ export class DashboardComponent {
   protected readonly todoListed = computed(() =>
     this.todoRows().filter((r) => r.value !== 0 && !(r.bare && r.value === FAILED)),
   );
+  /**
+   * 手機折進最後一列「其他」的：開帳提醒（#3154 盤點表：開帳在手機上砍了，提醒了也做不了）。
+   * 只畫一份（不靠 CSS 兩份各藏一邊）：桌機全部照列、沒有「其他」
+   */
+  protected readonly todoFolded = computed(() =>
+    this.isWide()
+      ? []
+      : this.todoListed().filter((r) => r.key === 'unbilled' || r.key === 'monthRun'),
+  );
+  protected readonly todoShown = computed(() => {
+    const folded = this.todoFolded();
+    return this.todoListed().filter((r) => !folded.includes(r));
+  });
+  /** 桌機版面（跟 Tailwind `wide:` 同一條線）；沒有 matchMedia 的環境（測試）當桌機 */
+  protected readonly isWide = signal(globalThis.matchMedia?.(WIDE_QUERY).matches ?? true);
+  /** 灰帶「依設定：…」手機上點開才看得到（#3154）；點開＝「依設定 ⌄」原地換成完整那句 */
+  protected readonly settingOpen = signal(false);
+  private readonly settingSource = viewChild('settingSource', { read: ElementRef });
+  protected openSetting(): void {
+    this.settingOpen.set(true);
+    afterNextRender(
+      () => (this.settingSource()?.nativeElement as HTMLElement | undefined)?.focus(),
+      {
+        injector: this.injector,
+      },
+    );
+  }
   protected readonly todoTail = computed(() => todoTail(this.todoRows()));
   protected readonly todoCleared = computed(() => todoCleared(this.todoRows()));
 
@@ -1066,6 +1098,12 @@ export class DashboardComponent {
   );
 
   constructor() {
+    const mq = globalThis.matchMedia?.(WIDE_QUERY);
+    if (mq) {
+      const onChange = () => this.isWide.set(mq.matches);
+      mq.addEventListener('change', onChange);
+      this.destroyRef.onDestroy(() => mq.removeEventListener('change', onChange));
+    }
     this.destroyRef.onDestroy(() => {
       this.destroyed = true;
       this.gate.destroy();
