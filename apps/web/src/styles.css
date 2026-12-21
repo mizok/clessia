@@ -1226,6 +1226,12 @@
     transition-duration: var(--motion-exit);
     transition-timing-function: var(--leave);
   }
+  /* 遮罩跟著本體一起淡出（#3184 二讀）：不然 WebKit 上本體滑走、遮罩全暗，真的關那一刻才一次消失 */
+  .overlay-motion--leaving:where(:popover-open, [open])::backdrop {
+    opacity: 0;
+    transition-duration: var(--motion-exit);
+    transition-timing-function: var(--leave);
+  }
 
   /* toast 的容器也是 popover，但每一則 toast 自己有進出場（#1615，A6 `.toasts`）：容器不動 */
   .toasts {

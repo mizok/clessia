@@ -46,6 +46,35 @@ describe('appConfig 開站請求', () => {
  * #1615：`MessageService` 是全站一份，由這裡提供；出口是 App 的 `<app-toast>`。
  * 各元件 spec 都會在 TestBed 自己給一份，所以這裡少了它，那些 spec 照樣全綠 —— 只有這支看得到。
  */
+/**
+ * #3175：原生 dialog 的 Esc（cancel）改走延後退場 —— 接線在 appConfig 的 initializer。
+ * util 自己的 spec 是直接呼叫 installOverlayLeave，拿掉 app.config 那行它照樣全綠（#3184 二讀 D13），
+ * 所以這裡跟 #951 一樣用**真的 appConfig** 開站，再對 document 上的 dialog 發 cancel。
+ */
+describe('appConfig 開站就接上延後退場（#3175）', () => {
+  it('對 document 上的 <dialog> 發 cancelable 的 cancel → 擋下原生關閉、改加 --leaving，退完才 close()', async () => {
+    TestBed.configureTestingModule({
+      providers: [...appConfig.providers, provideHttpClientTesting()],
+    });
+    TestBed.inject(ApplicationInitStatus);
+    const dialog = document.createElement('dialog');
+    // jsdom 的 dialog 沒有 close()
+    const close = vi.fn();
+    Object.assign(dialog, { close });
+    document.body.append(dialog);
+    try {
+      const ev = new Event('cancel', { cancelable: true });
+      dialog.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(true);
+      expect(dialog.classList.contains('overlay-motion--leaving')).toBe(true);
+      expect(close).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    } finally {
+      dialog.remove();
+    }
+  });
+});
+
 describe('appConfig 的 toast 通道', () => {
   it('全域提供 MessageService', () => {
     expect(appConfig.providers).toContain(MessageService);

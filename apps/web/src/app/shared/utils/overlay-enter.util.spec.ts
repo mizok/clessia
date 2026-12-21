@@ -186,6 +186,19 @@ describe('leaveOverlay（#3173：WebKit 沒有 overlay，先滑出、滑完才 h
     expect(rule).toContain('transition-timing-function: var(--leave);');
     expect(at).toBeGreaterThan(css.indexOf('.overlay-motion--from-bottom-narrow:where('));
   });
+
+  it('退場期間遮罩也淡出（#3184 二讀：不然本體滑走、遮罩全暗到關的那一刻）', () => {
+    const css = readFileSync(resolve(process.cwd(), 'apps/web/src/styles.css'), 'utf8');
+    const at = css.indexOf('.overlay-motion--leaving:where(:popover-open, [open])::backdrop {');
+    expect(at).toBeGreaterThan(-1);
+    const rule = css.slice(at, css.indexOf('}', at));
+    expect(rule).toContain('opacity: 0;');
+    expect(rule).toContain('transition-duration: var(--motion-exit);');
+    // 要排在「開著時遮罩 opacity: 1」那條後面才蓋得過（權重 class 比 :where 高，順序再保一層）
+    expect(at).toBeGreaterThan(
+      css.indexOf(':where([popover]:popover-open, dialog[open])::backdrop {'),
+    );
+  });
 });
 
 /** 開著的原生 dialog：close() 記次數、會發 close 事件（跟瀏覽器一樣）；getAnimations 回一個跑不完的過渡 */
