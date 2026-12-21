@@ -29,6 +29,7 @@ import { GlobalSearchComponent } from '@shared/components/layout/global-search/g
 import { UpdateDialogComponent } from '@shared/components/update-dialog/update-dialog.component';
 import { UpdatePillComponent } from '@shared/components/update-pill/update-pill.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
+import { cancelLeave, leaveOverlay } from '@shared/utils/overlay-enter.util';
 import {
   ParentIdentityDialogComponent,
   type ParentIdentityDialogResult,
@@ -93,7 +94,7 @@ export class ShellLayoutComponent {
       untracked(() => {
         this.nav.recordVisit(url);
         // manual popover 不會「點外面就關」：點底部列換頁時這裡收起抽屜（#3038）
-        this.hide('shell-drawer');
+        this.closeDrawer();
       });
     });
     // 「更多」要不要列「開始使用」看建置進度：切到管理員、還不知道進度時讀一次（讀失敗就不列，不重試）
@@ -277,6 +278,28 @@ export class ShellLayoutComponent {
     document.getElementById(id)?.hidePopover?.();
   }
 
+  /**
+   * ☰ 抽屜一律從這裡關（#3173）：先滑出、滑完才 hidePopover（WebKit 沒有 overlay，直接 hide 就是瞬間不見）。
+   * 遮罩看 drawerOpen，所以起點就設 false，遮罩跟抽屜同時淡出。沒開著就不動（換頁時每次都會呼叫）
+   */
+  protected closeDrawer() {
+    if (!this.drawerOpen()) return;
+    const drawer = document.getElementById('shell-drawer');
+    this.drawerOpen.set(false);
+    if (drawer) leaveOverlay(drawer);
+  }
+
+  /**
+   * ☰：開是原生的（`popovertargetaction="show"`：☰ 是 invoker，Tab 順序接在它後面、關了焦點回它）；
+   * 開著時原生 show 什麼都不做，這裡關；正在滑出時再按＝倒回來（不重新進場）
+   */
+  protected toggleDrawer() {
+    const drawer = document.getElementById('shell-drawer');
+    if (!drawer) return;
+    if (cancelLeave(drawer)) this.drawerOpen.set(true);
+    else this.closeDrawer();
+  }
+
   private lastWidth = globalThis.innerWidth ?? 0;
   /**
    * 位置是開的那一刻算的，視窗一變就失準 —— 直接關掉。
@@ -288,14 +311,14 @@ export class ShellLayoutComponent {
     this.hide('shell-account');
     this.hide('shell-campus');
     const width = globalThis.innerWidth;
-    if (width !== this.lastWidth) this.hide('shell-drawer');
+    if (width !== this.lastWidth) this.closeDrawer();
     this.lastWidth = width;
   }
 
   /** ☰ 抽屜是 manual popover（點遮罩不能穿透，#3038），Esc 要自己關 */
   @HostListener('document:keydown.escape')
   onEscape() {
-    if (this.drawerOpen()) this.hide('shell-drawer');
+    this.closeDrawer();
   }
 
   /** 頂欄分校（#1138 H2）：寫進 CampusContextService，接上的頁面自己跟著重查 */
