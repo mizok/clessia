@@ -466,32 +466,21 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
   });
 
   // ── B 工具列 ─────────────────────────────────────────────────────────────
+  // 擁有者 12-21（#3172）：儀表板頁頂不放「登記請假」「櫃台代刷到班」——手機底部動作列整個不出、桌機工具列也沒有。
+  // 用最容易長出那兩顆的條件守：日到班、有人可代刷、有 basic_operations。待處理列上的「登記請假」照留。
   describe('B 工具列', () => {
-    it('B1：日到班兩顆「櫃台代刷到班」「登記請假」（全頁一個名字）', async () => {
+    it('手機：沒有底部動作列（page-actions）', async () => {
       await setup({ expected: [missing('a', '甲')] });
-      expect(text('desktop-checkin')).toBe('櫃台代刷到班');
-      expect(text('desktop-leave')).toBe('登記請假');
+      expect(el().querySelector('app-page-actions')).toBeNull();
+      expect(q('checkin-desk-dialog')).toBeNull();
     });
 
-    it('B2：日到班沒有可代刷的人 → 不畫代刷鈕', async () => {
-      await setup({
-        expected: [missing('a', '甲')],
-        arrived: [{ studentId: 'a', checkedInAt: `${TODAY}T06:00:00Z`, checkinId: 'k1' }],
-      });
-      expect(q('desktop-checkin')).toBeNull();
-      expect(q('desktop-leave')).not.toBeNull();
-    });
-
-    it('B3：逐堂分校只有「登記請假」（D5）', async () => {
-      await setup({ mode: 'per_session' });
-      expect(q('desktop-checkin')).toBeNull();
-      expect(q('desktop-leave')).not.toBeNull();
-    });
-
-    it('B4：沒有 basic_operations → 兩顆都不畫', async () => {
-      await setup({ permissions: [], expected: [missing('a', '甲')] });
-      expect(q('desktop-checkin')).toBeNull();
-      expect(q('desktop-leave')).toBeNull();
+    it('桌機：工具列只有時刻與點名方式，沒有「登記請假」「櫃台代刷到班」；待處理列上的登記請假還在', async () => {
+      await setup({ expected: [missing('a', '甲')] });
+      const toolbar = q('today-label')!.parentElement!;
+      expect(toolbar.textContent).not.toContain('登記請假');
+      expect(toolbar.textContent).not.toContain('櫃台代刷到班');
+      expect(q('leave-action')!.textContent!.trim()).toBe('登記請假');
     });
   });
 
@@ -1514,50 +1503,6 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       TestBed.resetTestingModule();
       await setup({ changes: 'fail' });
       expect(text('changes-summary')).toBe('沒有讀到');
-    });
-  });
-
-  // ── F 對話框 ─────────────────────────────────────────────────────────────
-  describe('F1 櫃台代刷到班', () => {
-    it('刷完對話框不關、該列換成「取消」；取消直接 DELETE、該列回到「櫃台代刷到班」', async () => {
-      await setup({
-        expected: [
-          missing('a', '甲'),
-          missing('b', '乙', { firstSession: { startTime: '16:00', className: 'X' } }),
-        ],
-      });
-      (q('desktop-checkin') as HTMLButtonElement).click();
-      fixture.detectChanges();
-      checkInMock.mockReturnValue(
-        of({ id: 'k1', studentId: 'a', checkedInAt: `${TODAY}T07:02:00Z` }),
-      );
-      (q('desk-checkin') as HTMLButtonElement).click();
-      fixture.detectChanges();
-      expect(q('checkin-desk-dialog')!.querySelector('app-checkin-desk')).not.toBeNull();
-      expect(text('desk-arrived')).toBe('15:02 到班');
-      expect(text('announcer')).toBe('甲 15:02 櫃台代刷到班');
-
-      cancelMock.mockReturnValue(of(undefined));
-      (q('desk-undo') as HTMLButtonElement).click();
-      fixture.detectChanges();
-      expect(cancelMock).toHaveBeenCalledWith('k1');
-      expect(q('desk-undo')).toBeNull();
-      expect(qa('desk-checkin')).toHaveLength(2);
-    });
-
-    it('取消失敗：該列紅字「沒能取消，請再試一次。」', async () => {
-      await setup({ expected: [missing('a', '甲')] });
-      (q('desktop-checkin') as HTMLButtonElement).click();
-      fixture.detectChanges();
-      checkInMock.mockReturnValue(
-        of({ id: 'k1', studentId: 'a', checkedInAt: `${TODAY}T07:02:00Z` }),
-      );
-      (q('desk-checkin') as HTMLButtonElement).click();
-      fixture.detectChanges();
-      cancelMock.mockReturnValue(throwError(() => new Error('x')));
-      (q('desk-undo') as HTMLButtonElement).click();
-      fixture.detectChanges();
-      expect(text('desk-row')).toContain('沒能取消，請再試一次。');
     });
   });
 
