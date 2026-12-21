@@ -75,6 +75,7 @@ import {
   weekdayChar,
 } from './dashboard.util';
 import { PushPromptComponent } from './push-prompt/push-prompt.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 type Detail =
   | { kind: 'session'; session: ParentSession }
@@ -440,7 +441,7 @@ export class DashboardComponent implements OnInit {
   }
 
   protected closeDetail(): void {
-    this.detailDialog()?.nativeElement.close();
+    leaveOverlay(this.detailDialog()?.nativeElement);
   }
 
   /** ③E：就地簽收（同課表詳情那一支）；成功換成回來的那則（可能是另一位家長先簽了） */

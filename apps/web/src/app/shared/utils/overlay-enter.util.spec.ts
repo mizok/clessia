@@ -225,6 +225,18 @@ describe('leaveOverlay 關原生 dialog（#3175）', () => {
     document.body.innerHTML = '';
   });
 
+  it('已經關著的 dialog、沒有元素：直接略過，不掛 --leaving（不然 280ms 內重開會帶著它開、再被關掉）', () => {
+    vi.useFakeTimers();
+    const { el, close } = openDialog();
+    el.removeAttribute('open');
+    leaveOverlay(el);
+    expect(el.classList.contains('overlay-motion--leaving')).toBe(false);
+    vi.advanceTimersByTime(300);
+    expect(close).not.toHaveBeenCalled();
+    expect(() => leaveOverlay(undefined)).not.toThrow();
+    expect(() => leaveOverlay(null)).not.toThrow();
+  });
+
   it('dialog 也是先退場、滑完才 close()（不是 hidePopover）', async () => {
     vi.useFakeTimers();
     const { el, close } = openDialog();
@@ -304,7 +316,8 @@ describe('installOverlayLeave（#3175：原生 dialog 的 Esc、宣告式 popove
     let open = true;
     Object.assign(pop, {
       hidePopover,
-      getAnimations: () => [],
+      // 有一段跑不完的退場過渡（沒有過渡的 leaveOverlay 會當下關）
+      getAnimations: () => [{ finished: new Promise(() => undefined) }],
       matches: (sel: string) => (sel === ':popover-open' ? open : false),
     });
     const btn = doc.createElement('button');

@@ -10,13 +10,15 @@ describe('UpdateDialogComponent（#3086 手機的「有新版本」）', () => {
   beforeEach(() => {
     wide = false;
     vi.stubGlobal('matchMedia', () => ({ matches: wide }));
-    // jsdom 沒有 showModal；close() 照瀏覽器拿掉 open
+    // jsdom 沒有 showModal；close() 照瀏覽器拿掉 open、發 close 事件（open 等它才收，#3175）
     const proto = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
     proto['showModal'] = function (this: HTMLDialogElement) {
       this.setAttribute('open', '');
     };
     proto['close'] = function (this: HTMLDialogElement) {
+      if (!this.hasAttribute('open')) return;
       this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
     };
   });
 

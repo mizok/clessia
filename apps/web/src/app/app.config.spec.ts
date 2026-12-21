@@ -58,9 +58,11 @@ describe('appConfig 開站就接上延後退場（#3175）', () => {
     });
     TestBed.inject(ApplicationInitStatus);
     const dialog = document.createElement('dialog');
+    dialog.setAttribute('open', '');
     // jsdom 的 dialog 沒有 close()
     const close = vi.fn();
-    Object.assign(dialog, { close });
+    // 有一段退場過渡（沒有過渡的 leaveOverlay 會當下關）：跑完才 close()
+    Object.assign(dialog, { close, getAnimations: () => [{ finished: Promise.resolve() }] });
     document.body.append(dialog);
     try {
       const ev = new Event('cancel', { cancelable: true });

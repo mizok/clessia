@@ -61,6 +61,7 @@ import {
   voidedOn,
   type Band,
 } from './payments.util';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 /**
  * 每頁 100（API 上限）。**待繳一次載完**（#2672）：推播指的那張可能排在第 21 張之後；
@@ -330,9 +331,10 @@ export class PaymentsPage implements OnInit {
     queueMicrotask(() => this.detailDialog()?.nativeElement.showModal());
   }
 
+  /** 先退場，退完 close 事件再叫一次這支才清內容（#3175） */
   protected closeDetail(): void {
     const dialog = this.detailDialog()?.nativeElement;
-    if (dialog?.open) dialog.close();
+    if (dialog?.open) return leaveOverlay(dialog);
     this.selected.set(null);
     this.mealSheetSub?.unsubscribe();
     this.mealSheet.set(null);

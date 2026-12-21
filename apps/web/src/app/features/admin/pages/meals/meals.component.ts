@@ -81,6 +81,7 @@ import { DatePickerModule } from 'primeng/datepicker';
 import { currentSemester, rangeLabel } from '../grades/overview/student-view/semester.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 /** 區間模式的每頁筆數。後端 pageSize 上限 100 */
 const RANGE_PAGE_SIZE = 50;
@@ -905,7 +906,7 @@ export class MealsComponent {
       link.download = `餐費-${student ? student.name + '-' : ''}${range.dateFrom}_${range.dateTo}.csv`;
       link.click();
       URL.revokeObjectURL(url);
-      popover.hidePopover();
+      leaveOverlay(popover);
       this.messageService.add({
         severity: 'success',
         summary: '已匯出',

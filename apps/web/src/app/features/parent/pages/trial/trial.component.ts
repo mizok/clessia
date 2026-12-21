@@ -37,6 +37,7 @@ import { dateRange, effectiveFromSuffix, mergeSlots } from '@shared/utils/schedu
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 /**
  * 家長端試聽申請（#1727 ④，A6 p-trial，設計稿 kb/wiki/specs/parent/applications.md）。
@@ -332,7 +333,7 @@ export class TrialComponent {
   }
 
   protected closeDetail(): void {
-    this.detailDialog()?.nativeElement.close();
+    leaveOverlay(this.detailDialog()?.nativeElement);
   }
 
   protected isOpen(r: ParentTrialRequest): boolean {

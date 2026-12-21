@@ -29,6 +29,7 @@ import { CampusesService, type Campus, type Classroom } from '@core/campuses.ser
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 @Component({
   selector: 'app-classrooms-dialog',
   standalone: true,
@@ -271,7 +272,7 @@ export class ClassroomsDialogComponent {
   }
 
   close(): void {
-    this.dialog().nativeElement.close();
+    leaveOverlay(this.dialog().nativeElement);
   }
 
   /**

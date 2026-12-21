@@ -4,6 +4,7 @@ import { AuthProvidersService, isLineInAppBrowser } from '@core/auth-providers.s
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { LoginButtonsComponent } from './login-buttons.component';
 import { oauthErrorFor } from './oauth-error';
+import { leaveOverlay, cancelLeave } from '@shared/utils/overlay-enter.util';
 
 @Component({
   selector: 'app-login',
@@ -49,11 +50,11 @@ export class LoginComponent {
   }
   protected openAtButton(): void {
     const tip = this.tip()?.nativeElement;
-    if (tip && !tip.matches(':popover-open')) tip.showPopover();
+    if (tip && !cancelLeave(tip) && !tip.matches(':popover-open')) tip.showPopover();
   }
   protected hide(): void {
     const tip = this.tip()?.nativeElement;
-    if (tip?.matches(':popover-open')) tip.hidePopover();
+    if (tip?.matches(':popover-open')) leaveOverlay(tip);
   }
   /** popover 在 top layer、預設開在正中：開啟時貼到 ⓘ 下方，左右夾在視窗內（用 clientWidth，c6 不用 vw） */
   protected place(e: Event): void {

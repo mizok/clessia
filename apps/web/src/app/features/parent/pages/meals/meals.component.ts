@@ -28,6 +28,7 @@ import {
   periodMonths,
 } from './meals.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 /**
  * 家長端餐費紀錄（A6 p-meals）：色面＝這個月幾餐、多少錢 → 工具列（期間、匯出）→ 每月一個摺疊區。
@@ -136,7 +137,7 @@ export class MealsComponent implements OnInit {
     link.download = `${this.childName() ?? '孩子'}-餐費-${this.range().join('_')}.csv`;
     link.click();
     URL.revokeObjectURL(url);
-    popover.hidePopover();
+    leaveOverlay(popover);
   }
 
   /** A6：桌機貼著匯出鈕右緣往下開；手機是底部面板（CSS 管） */

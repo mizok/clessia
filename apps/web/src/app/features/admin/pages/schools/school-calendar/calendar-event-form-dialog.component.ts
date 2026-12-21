@@ -27,6 +27,7 @@ import {
   type SelectFieldOption,
 } from '@shared/components/select-field/select-field.component';
 import { BackdropCloseDirective } from '../../../../../shared/directives/backdrop-close.directive';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 const FIELD =
   'h-10 w-full rounded-md border border-solid border-zinc-300 bg-white px-3 text-base text-zinc-900 [font-family:inherit] tabular-nums hover:border-zinc-500 focus:border-zinc-900 focus:shadow-[0_0_0_3px_rgb(26_22_20/14%)] focus:outline-none max-wide:h-11 max-wide:text-lg';
@@ -233,7 +234,7 @@ export class CalendarEventFormDialogComponent {
   /** 送出中不關（Esc、背景、✕、取消都擋）：不然存好的那筆回來時沒人接，列表少一筆 */
   close(): void {
     if (this.loading()) return;
-    this.dialog().nativeElement.close();
+    leaveOverlay(this.dialog().nativeElement);
   }
 
   /** Esc：瀏覽器自己關 dialog，不經 close()，要在 cancel 事件擋 */

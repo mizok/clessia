@@ -41,6 +41,7 @@ import {
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 /**
  * 營收報表 —— 見 kb/wiki/specs/admin/finance/reports.md。
@@ -282,7 +283,7 @@ export class ReportsPage implements OnInit {
           a.click();
           URL.revokeObjectURL(url);
           this.exporting.set(false);
-          popover?.hidePopover();
+          leaveOverlay(popover);
         },
         error: (err: { error?: unknown }) => void this.showExportError(err),
       });

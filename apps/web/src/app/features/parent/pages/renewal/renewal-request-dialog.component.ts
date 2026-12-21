@@ -23,6 +23,7 @@ import {
   type SelectFieldOption,
 } from '@shared/components/select-field/select-field.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 export const RENEWAL_KIND_LABELS: Readonly<Record<RenewalRequestKind, string>> = {
   transfer: '轉班',
@@ -219,7 +220,7 @@ export class RenewalRequestDialogComponent {
   /** 送出中不關（Esc、背景、✕、取消都擋） */
   close(): void {
     if (this.loading()) return;
-    this.dialog().nativeElement.close();
+    leaveOverlay(this.dialog().nativeElement);
   }
 
   protected onCancel(event: Event): void {

@@ -113,6 +113,7 @@ import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 import { TodoBannerComponent } from '@shared/components/todo-banner/todo-banner.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 const PAGE_SIZE = LIST_PAGE_SIZE;
 
@@ -999,7 +1000,7 @@ export class PaymentsPage implements OnInit {
           ? `帳單_${EXPORT_SCOPE_LABELS.overdue}_${this.today()}`
           : `帳單_${month}${scope === 'all' ? '' : `_${EXPORT_SCOPE_LABELS[scope]}`}`;
       XLSX.writeFile(book, `${name}.xlsx`);
-      popover.hidePopover();
+      leaveOverlay(popover);
       this.messageService.add({
         severity: 'success',
         summary: '已匯出',

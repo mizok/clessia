@@ -50,6 +50,7 @@ import {
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 type RangeMode = 'recent10' | 'recent30' | 'month';
 
@@ -273,7 +274,7 @@ export class AttendancePage implements OnInit {
   }
 
   protected closeLeave(): void {
-    this.leaveDialog()?.nativeElement.close();
+    leaveOverlay(this.leaveDialog()?.nativeElement);
   }
 
   protected onLeaveClosed(result: unknown): void {

@@ -34,6 +34,7 @@ import {
 } from '@shared/components/page-actions/page-actions.component';
 import { RoutesCatalog, type RouteObj } from '@core/smart-enums/routes-catalog';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 type ScoreEntryType = 'academy' | 'school';
 
@@ -478,7 +479,7 @@ export class ScoreEntryComponent implements OnInit {
   }
 
   protected resolveComplete(confirmed: boolean): void {
-    this.completeDialog()?.nativeElement.close();
+    leaveOverlay(this.completeDialog()?.nativeElement);
     if (!confirmed) return;
     if (this.dirty()) {
       this.completeAfterSave = true;
@@ -564,7 +565,7 @@ export class ScoreEntryComponent implements OnInit {
   }
 
   protected resolveLeave(choice: 'stay' | 'discard' | 'save'): void {
-    this.leaveDialog()?.nativeElement.close();
+    leaveOverlay(this.leaveDialog()?.nativeElement);
     if (choice === 'save') {
       this.saveThenLeave = true;
       this.saveScores();

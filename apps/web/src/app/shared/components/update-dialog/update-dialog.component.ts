@@ -13,6 +13,7 @@ import {
 import { AppVersionService } from '@core/app-version.service';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '@shared/directives/backdrop-close.directive';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 /** 桌機（≥861）頂欄有藥丸，不開對話框 */
 const WIDE = '(min-width: 861px)';
@@ -40,6 +41,7 @@ export const UPDATE_DIALOG_RETRY_MS = 1000;
       data-testid="update-dialog"
       (backdropClose)="later()"
       (cancel)="$event.preventDefault(); later()"
+      (close)="open.set(false)"
     >
       @if (open()) {
         <app-dialog-frame [title]="failed() ? '仍是舊版本' : '有新版本'" (closed)="later()">
@@ -137,7 +139,7 @@ export class UpdateDialogComponent {
   protected later(): void {
     if (this.failed()) this.failedAcked = true;
     else this.version.dismiss();
-    this.open.set(false);
-    this.dialog().nativeElement.close();
+    // open 等 close 事件（退場完）才收：先收的話內容在退場第一格就空了（#3175）
+    leaveOverlay(this.dialog().nativeElement);
   }
 }
