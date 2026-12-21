@@ -7,7 +7,6 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { NgTemplateOutlet } from '@angular/common';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -53,7 +52,6 @@ const WIDE = '(min-width: 861px)';
 @Component({
   selector: 'app-shell-layout',
   imports: [
-    NgTemplateOutlet,
     BrandMarkComponent,
     RouterOutlet,
     RouterLink,
@@ -227,9 +225,6 @@ export class ShellLayoutComponent {
       drawer: this.drawerOpen,
     })[which].set(open);
     if (open && which === 'account') this.loadAccountExtras();
-    // 「其他功能」每次開抽屜都收著（#3153：不記憶）；在打開時收，滑入的第一格還在畫面外，看不到跳動
-    if (open && which === 'drawer')
-      pop.querySelectorAll('details').forEach((d) => (d.open = false));
     // 側邊抽屜的位置是 CSS 給的（貼左、停在底部列上緣），不跟著鈕
     if (!open || which === 'drawer') return;
     this.anchor(pop, which);

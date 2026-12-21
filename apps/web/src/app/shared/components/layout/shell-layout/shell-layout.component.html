@@ -211,7 +211,7 @@
 <!-- ☰ 側邊抽屜（手機）：從左滑出、寬 78% 最多 320；遮罩與抽屜都停在底部列上緣，底部列照樣點得到。
      上緣從 --top-chrome 下緣開始（#3133；#3144 拿掉 black-translucent 後主畫面 app 也是 0，出口保留）
      （點任一格＝換頁，換頁時收起）。點遮罩、Esc、再按 ☰ 都關；寬度變了（跨斷點、旋轉）也關。
-     內容：最近去過（管理員）＋ nav.drawerGroups（管理員、家長列全部，管理員最後一群「其他功能」預設收起，#3153）＋一行身分與登出 -->
+     內容：最近去過（管理員）＋ nav.drawerGroups（管理員、家長列全部，照原本的群，#3153）＋一行登出 -->
 <div
   class="overlay-motion overlay-motion--from-left m-0 top-(--top-chrome) right-auto bottom-[calc(56px+env(safe-area-inset-bottom,0px))] left-0 h-auto max-h-none w-[84%] max-w-[300px] flex-col rounded-r-lg border-0 bg-white p-0 text-zinc-900 shadow-[16px_0_40px_rgb(0_0_0/25%)] open:flex backdrop:hidden wide:hidden"
   id="shell-drawer"
@@ -276,41 +276,36 @@
     }
     <!-- 字級（#3087 擁有者 12-17「字太小了」）：項目 16／圖示 18、群條 12、標頭 18／13、最近去過 14、底部 14，一律 token class。
          群條（橘短條＋小字）＋單欄純文字列（B1，擁有者 12-21；原本兩欄）：無框無底，灰線條圖示＋全名（#3048 退回全名，放不下就換行不縮字）；目前頁淡橘底橘字。
-         列高 48（B1；原本 44＝觸控門檻，計畫席 12-12 (a)），列間距 0；「其他功能」群標也是一列 48、點整列展開，靠字級與留白維持輕量 -->
+         列高 48（B1；原本 44＝觸控門檻，計畫席 12-12 (a)），列間距 0，靠字級與留白維持輕量 -->
     @for (group of nav.drawerGroups(); track group.label ?? '') {
-      @if (group.collapsed) {
-        <!-- 「其他功能」（#3153，擁有者 12-21）：原生 details 預設收起，群標是一列 48 高、點整列展開；每次開抽屜都收回去（onPopoverToggle） -->
-        <details class="group/desk" data-part="drawer-desk">
-          <summary
-            class="m-0 mt-1.5 flex min-h-12 cursor-pointer list-none rounded-sm pr-2.5 pl-1 items-center gap-1.5 text-sm font-semibold tracking-[0.1em] text-zinc-500 before:h-[13px] before:w-[3px] before:rounded-[2px] before:bg-zinc-400 before:content-[''] [&::-webkit-details-marker]:hidden"
+      <section [attr.aria-label]="group.label ?? null">
+        @if (group.label) {
+          <h3
+            class="m-0 mt-3.5 mb-0.5 ml-1 flex items-center gap-1.5 text-sm font-semibold tracking-[0.1em] text-zinc-500 before:h-[13px] before:w-[3px] before:rounded-[2px] before:bg-accent-400 before:content-['']"
           >
             {{ group.label }}
-            <span class="font-normal tracking-normal">{{ group.items.length }}</span>
-            <i
-              class="pi pi-chevron-down ml-auto text-sm transition-transform group-open/desk:rotate-180 motion-reduce:transition-none"
-              aria-hidden="true"
-            ></i>
-          </summary>
-          <ng-container
-            [ngTemplateOutlet]="drawerItems"
-            [ngTemplateOutletContext]="{ $implicit: group.items }"
-          />
-        </details>
-      } @else {
-        <section [attr.aria-label]="group.label ?? null">
-          @if (group.label) {
-            <h3
-              class="m-0 mt-3.5 mb-0.5 ml-1 flex items-center gap-1.5 text-sm font-semibold tracking-[0.1em] text-zinc-500 before:h-[13px] before:w-[3px] before:rounded-[2px] before:bg-accent-400 before:content-['']"
+          </h3>
+        }
+        <div class="flex flex-col" data-part="drawer-grid">
+          @for (item of group.items; track item.route) {
+            <a
+              class="group/di flex min-h-12 min-w-0 items-center gap-3 rounded-sm px-2.5 text-lg text-zinc-700 no-underline aria-[current=page]:bg-accent-50 aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
+              data-part="drawer-item"
+              [routerLink]="item.route"
+              routerLinkActive
+              ariaCurrentWhenActive="page"
+              (click)="hide('shell-drawer')"
+              ><i
+                class="pi {{
+                  item.icon
+                }} w-5 shrink-0 text-center text-xl text-zinc-400 group-aria-[current=page]/di:text-accent-700"
+                aria-hidden="true"
+              ></i
+              ><span class="min-w-0 leading-tight">{{ item.label }}</span></a
             >
-              {{ group.label }}
-            </h3>
           }
-          <ng-container
-            [ngTemplateOutlet]="drawerItems"
-            [ngTemplateOutletContext]="{ $implicit: group.items }"
-          />
-        </section>
-      }
+        </div>
+      </section>
     }
   </div>
   @if (auth.activeRole()) {
@@ -539,26 +534,3 @@
 
 <!-- 手機的「有新版本」：有插圖的對話框（#3086）；桌機是頂欄的藥丸 -->
 <app-update-dialog />
-
-<!-- 抽屜的項目（一般群與「其他功能」共用）：單欄 B1（擁有者 12-21）——一列一項全寬、48 高、icon 左字右 -->
-<ng-template #drawerItems let-items>
-  <div class="flex flex-col" data-part="drawer-grid">
-    @for (item of items; track item.route) {
-      <a
-        class="group/di flex min-h-12 min-w-0 items-center gap-3 rounded-sm px-2.5 text-lg text-zinc-700 no-underline aria-[current=page]:bg-accent-50 aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
-        data-part="drawer-item"
-        [routerLink]="item.route"
-        routerLinkActive
-        ariaCurrentWhenActive="page"
-        (click)="hide('shell-drawer')"
-        ><i
-          class="pi {{
-            item.icon
-          }} w-5 shrink-0 text-center text-xl text-zinc-400 group-aria-[current=page]/di:text-accent-700"
-          aria-hidden="true"
-        ></i
-        ><span class="min-w-0 leading-tight">{{ item.label }}</span></a
-      >
-    }
-  </div>
-</ng-template>
