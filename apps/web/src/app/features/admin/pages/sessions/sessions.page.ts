@@ -217,7 +217,8 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
    */
   protected readonly todoLinks = computed(() => {
     const scope = this.selectedCampusName() ? '此分校' : '';
-    const links: { label: string; testid: string; run: () => void }[] = [];
+    // fold：手機折進 ⋯（#3154 盤點表：排課是桌機的事）
+    const links: { label: string; testid: string; run: () => void; fold?: boolean }[] = [];
     if (this.todayPendingAttendanceCount() > 0) {
       links.push({
         label: `${scope}今日未點名 ${this.todayPendingAttendanceCount()} 堂`,
@@ -230,12 +231,24 @@ export class SessionsPage extends ScheduleBoard implements OnInit {
         label: `${scope}本月未指派 ${this.monthUnassignedCount()} 堂`,
         testid: 'todo-unassigned',
         run: () => this.onFilterUnassigned(),
+        fold: true,
       });
     }
     return links;
   });
+  protected readonly todoLinksAllFolded = computed(() => this.todoLinks().every((l) => l.fold));
   protected readonly moreMenuItems = computed<MenuItem[]>(() => {
     const items: MenuItem[] = [];
+    // 手機工具列折進來的（#3154 盤點表）：桌機各有自己的鈕／連結，所以只在手機出現
+    for (const link of this.todoLinks().filter((l) => l.fold)) {
+      items.push({ label: link.label, styleClass: 'wide:hidden', command: link.run });
+    }
+    items.push({
+      label: this.picking() ? `已勾 ${this.selectedIds().size} 堂` : '批次處理',
+      icon: 'pi pi-check-square',
+      styleClass: 'wide:hidden',
+      command: () => this.startBatch(),
+    });
     // 12-04：篩選只留工具列「篩選」一個入口；批次在工具列「批次處理」。
     // 手機工具列放不下操作紀錄（12-04 Q2），收在這裡；桌機工具列上有自己那顆
     items.push({
