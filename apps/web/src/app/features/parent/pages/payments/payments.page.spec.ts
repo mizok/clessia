@@ -273,6 +273,20 @@ function openDialog(row: Element): HTMLDialogElement {
   return dialog;
 }
 
+/** 開著、有一段可以手動跑完的退場過渡；close() 照瀏覽器拿掉 open 並發 close 事件 */
+function leavingDialog(d: HTMLDialogElement) {
+  let finish!: () => void;
+  d.setAttribute('open', '');
+  Object.assign(d, {
+    getAnimations: () => [{ finished: new Promise<void>((r) => (finish = r)) }],
+    close: () => {
+      d.removeAttribute('open');
+      d.dispatchEvent(new Event('close'));
+    },
+  });
+  return () => finish();
+}
+
 afterEach(() => {
   Reflect.deleteProperty(navigator, 'clipboard');
   vi.unstubAllGlobals();
@@ -403,6 +417,20 @@ describe('③A 色面', () => {
     expect(h1()).toBe('張允澤');
     expect(el().textContent).not.toContain('2,800');
     expect(stats()).toEqual(['', '']);
+  });
+
+  it('#3175 關明細先退場：退場中內容還在，退完（close 事件）才清', async () => {
+    setup({});
+    const dialog = openDialog(rows('pending')[0]);
+    const finish = leavingDialog(dialog);
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
+    rerender();
+    expect(dialog.classList.contains('overlay-motion--leaving')).toBe(true);
+    expect(el().querySelector('app-dialog-frame')).not.toBeNull();
+    finish();
+    await vi.waitFor(() => expect(dialog.hasAttribute('open')).toBe(false));
+    rerender();
+    expect(el().querySelector('app-dialog-frame')).toBeNull();
   });
 
   it('A12／H4 讀不到：h1「帳單沒讀到。」、沒有數字列、不寫「沒有要繳／都繳清了／0 元」；重試只重打這個孩子第一頁；C 與 D 照常', () => {
