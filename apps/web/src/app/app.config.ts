@@ -1,4 +1,4 @@
-import { registerLocaleData } from '@angular/common';
+import { DOCUMENT, registerLocaleData } from '@angular/common';
 import localeZhTW from '@angular/common/locales/zh-Hant';
 import {
   ApplicationConfig,
@@ -25,6 +25,7 @@ import { routes } from './app.routes';
 import { authInterceptor } from '@core/auth.interceptor';
 import { etagInterceptor } from '@core/etag.interceptor';
 import { provideSystemClock } from '@core/system-clock.providers';
+import { installOverlayLeave } from '@shared/utils/overlay-enter.util';
 import { AuthService } from '@core/auth.service';
 import { handleChunkNavigationError, provideChunkRecovery } from '@core/chunk-recovery.providers';
 import { onRouteViewTransition } from '@core/route-transition';
@@ -261,6 +262,8 @@ export const appConfig: ApplicationConfig = {
     provideAppInitializer(() => {
       inject(AuthService);
     }),
+    // 原生 dialog 的 Esc、宣告式 popovertarget 關的時候先滑出（WebKit 無 overlay，#3175）
+    provideAppInitializer(() => installOverlayLeave(inject(DOCUMENT))),
     ...provideChunkRecovery(),
   ],
 };
