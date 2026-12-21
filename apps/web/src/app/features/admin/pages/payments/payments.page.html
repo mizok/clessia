@@ -257,8 +257,14 @@
       筆報名還沒開第一張帳單
     </app-todo-banner>
   </div>
-  <!-- 開帳入口搬家③：每月 1 日起，這個月的開帳還沒跑就一直在；點了開開帳對話框預選這個月 -->
-  <div appHeightFollow appHeightFollowGrow>
+  <!-- 開帳入口搬家③：每月 1 日起，這個月的開帳還沒跑就一直在；點了開開帳對話框預選這個月。
+       ③④ 手機（≤640）不出（#3156 計畫席 12-21：開帳手機砍了，提醒了也做不了；儀表板待處理「其他」裡有） -->
+  <div
+    class="max-[640.02px]:hidden"
+    data-testid="month-run-wrap"
+    appHeightFollow
+    appHeightFollowGrow
+  >
     <app-todo-banner
       class="block"
       data-testid="month-run-banner"
@@ -272,7 +278,12 @@
   </div>
   <!-- ④：期繳一期一行（開始前 N 天起；已開始、已結束還沒開的轉黃），點了預選那一期 -->
   @for (p of periodRunsDue(); track p.periodId) {
-    <div appHeightFollow appHeightFollowGrow>
+    <div
+      class="max-[640.02px]:hidden"
+      data-testid="period-run-wrap"
+      appHeightFollow
+      appHeightFollowGrow
+    >
       <app-todo-banner
         class="block"
         data-testid="period-run-banner"

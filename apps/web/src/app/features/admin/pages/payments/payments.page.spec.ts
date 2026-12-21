@@ -2605,6 +2605,14 @@ describe('PaymentsPage', () => {
       );
     });
 
+    // 計畫席 12-21：開帳提醒的箭頭開批次開帳對話框（openBillingRun），開帳手機砍了 → 提醒手機也不出；桌機照有
+    it('月繳開帳提醒：手機不出、桌機照有（期繳那幾條見「期繳一期一行」）', () => {
+      const w = host().querySelector('[data-testid="month-run-wrap"]')!;
+      expect(w.querySelector('[data-testid="month-run-banner"]')).not.toBeNull();
+      expect(mobileShown(w)).toBe(false);
+      expect(desktopShown(w)).toBe(true);
+    });
+
     it('從 ⋯ 開匯出＝打開同一個匯出面板', () => {
       const panel = host().querySelector<HTMLElement>('#payments-export')!;
       const show = vi.fn();
@@ -2902,6 +2910,20 @@ describe('PaymentsPage', () => {
           true,
           true,
         ]);
+      });
+
+      it('手機不出、桌機照有（#3156 計畫席 12-21：點了開批次開帳，開帳手機砍了）', () => {
+        withPeriods([period({ periodId: 'a' }), period({ periodId: 'b', stage: 'started' })]);
+        const wraps = [
+          ...(fixture.nativeElement as HTMLElement).querySelectorAll(
+            '[data-testid="period-run-wrap"]',
+          ),
+        ];
+        expect(wraps).toHaveLength(2);
+        for (const w of wraps) {
+          expect(w.className.split(/\s+/)).toContain('max-[640.02px]:hidden');
+          expect(w.className.split(/\s+/)).not.toContain('min-[640.02px]:hidden');
+        }
       });
 
       it('點那一行開「開帳」預選那一期', () => {
