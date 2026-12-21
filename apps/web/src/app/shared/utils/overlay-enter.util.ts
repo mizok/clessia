@@ -26,3 +26,39 @@ export function enterOverlay(el: HTMLElement): void {
   };
   requestAnimationFrame(step);
 }
+
+const LEAVING = 'overlay-motion--leaving';
+/** 退場最多等這麼久就關（--motion-exit 140ms 的兩倍）：沒有動畫、過渡被吃掉、分頁在背景都不會卡著不關 */
+const MAX_LEAVE_MS = 280;
+/** 每次退場一個號碼：反轉後再退場時，上一輪的計時器到了不能把新的這輪提早關掉 */
+const leaveRun = new WeakMap<HTMLElement, number>();
+
+/**
+ * 關 popover 用這支，不要直接 hidePopover()（#3173，styles.css `.overlay-motion--leaving`）：
+ * WebKit 沒有 `overlay`，hidePopover 的當下就離開 top layer、display 變 none，退場一格都沒有。
+ * 所以還開著時先加 `--leaving` 退回起點，過渡跑完（最多 MAX_LEAVE_MS）才真的 hidePopover。
+ * 呼叫端自己確認它開著（jsdom 不認 `:popover-open`）；退場中再呼叫不會重來。
+ */
+export function leaveOverlay(el: HTMLElement): void {
+  if (el.classList.contains(LEAVING)) return;
+  el.classList.add(LEAVING);
+  const run = (leaveRun.get(el) ?? 0) + 1;
+  leaveRun.set(el, run);
+  // getAnimations 會先算樣式，所以這時拿到的就是剛加 class 起跑的退場過渡
+  const done = Promise.all(
+    (el.getAnimations?.() ?? []).map((a) => a.finished.catch(() => undefined)),
+  );
+  void Promise.race([done, new Promise((r) => setTimeout(r, MAX_LEAVE_MS))]).then(() => {
+    // 中途被 cancelLeave 反轉了，或已經是下一輪：不關
+    if (leaveRun.get(el) !== run || !el.classList.contains(LEAVING)) return;
+    el.classList.remove(LEAVING);
+    el.hidePopover?.();
+  });
+}
+
+/** 退場中又要開（再按一次 ☰）：拿掉 `--leaving`，過渡從目前的位置倒回去。回傳有沒有在退場 */
+export function cancelLeave(el: HTMLElement): boolean {
+  if (!el.classList.contains(LEAVING)) return false;
+  el.classList.remove(LEAVING);
+  return true;
+}

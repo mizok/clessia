@@ -115,6 +115,13 @@ tags: [architecture, dialog, a6, motion, accessibility]
 第一個畫出來的格已經 95%。這條也不靠 `@starting-style`，iOS 17.4 前的 Safari 一樣有進場。PrimeNG 的對話框掛它時，
 進場不用 pMotion 的 keyframes（styles.css 同段），出場照舊。
 
+**退場：WebKit 無 `overlay`，退場走 `leaveOverlay`**（#3173）。`hidePopover()`／`close()` 的當下 WebKit 就把元素移出 top layer、
+`display: none`，`allow-discrete` 撐不住——原生 popover／dialog 在 iOS 上關的時候一格都沒有（Playwright WebKit 26.4 實測；
+一般元素的 `display` 過渡 WebKit 有，壞的只有離開 top layer）。所以關閉時呼叫 `overlay-enter.util.ts` 的 `leaveOverlay(el)`：
+還開著時加 `overlay-motion--leaving` 退回 `--pop-from`，過渡跑完（最多 280ms）才 hidePopover；退場中再開用 `cancelLeave(el)` 倒回。
+宣告式的 `popovertarget…hide` 與 auto popover 的 light dismiss 繞過 JS，要改成 `(click)` 才吃得到。
+目前只有 ☰ 抽屜改了，其餘 popover／dialog 見 #3175。
+
 **焦點**：`enterOverlay` 同時把焦點放在對話框容器（tabindex=-1），不放第一顆鈕 —— 觸控開啟時第一顆鈕會亮框、看起來像預選了；
 DynamicDialog 要一起傳 `focusOnShow: false`。鍵盤 Tab 一下就到第一顆鈕，那時才有 focus-visible 框。
 

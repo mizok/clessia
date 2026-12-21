@@ -1214,6 +1214,19 @@
     }
   }
 
+  /* 延後退場（#3173，擁有者 12-21 iPhone：☰ 抽屜關的時候直接不見）。
+     WebKit 沒有 `overlay` 屬性：hidePopover()／close() 的當下就離開 top layer、display 變 none，
+     上面那條 `allow-discrete` 撐不住（Playwright WebKit 26.4 實測，連最基本的 popover 都沒退場；
+     Chromium 有）。所以**還開著時**先退回起點，過渡跑完才真的關 —— JS 是
+     shared/utils/overlay-enter.util.ts 的 `leaveOverlay()`。放在方向修飾後面：同權重，後寫的贏。
+     ponytail: 貼底面板的退場也用 --motion-exit（140ms，不是 160ms），有面板改走這條時再分。 */
+  .overlay-motion--leaving:where(:popover-open, [open]) {
+    opacity: 0;
+    transform: var(--pop-from);
+    transition-duration: var(--motion-exit);
+    transition-timing-function: var(--leave);
+  }
+
   /* toast 的容器也是 popover，但每一則 toast 自己有進出場（#1615，A6 `.toasts`）：容器不動 */
   .toasts {
     opacity: 1;
