@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-10
+updated: 2026-12-21
 ---
 
 # 人員管理
@@ -69,6 +69,10 @@ updated: 2026-12-10
   受限管理員看不到那位家長就只標字。不是家長不標
 
 資料來源：`GET /api/staff`。
+
+### 手機減法（#3155，[[specs/sitemap/_shared/mobile-subtraction]]）
+
+手機沒有底部欄：〔新增人員〕收進搜尋那一行的〔⋯〕第一項，接著「新增掃碼機台」「操作紀錄」（`primaryOnMobile=false`；斷點跟這頁的 ⋯／底部欄同一條（< 640））。桌機照舊：〔新增人員〕在灰帶、〔⋯〕只有新增掃碼機台、操作紀錄是時鐘鈕。搜尋與列〔⋯〕不動。
 
 ## 互動元素
 

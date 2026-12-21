@@ -1088,7 +1088,7 @@ describe('StaffPage', () => {
         expect(q('filter-bar-conditions')).toBeNull();
       });
 
-      it('手機「⋯」在搜尋那一行：新增掃碼機台與操作紀錄；按操作紀錄開紀錄對話框', () => {
+      it('手機「⋯」在搜尋那一行：新增人員（#3155 從底部欄折進來）、新增掃碼機台、操作紀錄；各開各的', () => {
         respond([person('t', {})]);
         const mobile = root().querySelector('[data-testid="staff-page-menu-mobile"]')!;
         expect(mobile.closest('.filter-bar__search')).not.toBeNull();
@@ -1096,10 +1096,17 @@ describe('StaffPage', () => {
           label: string;
           command: () => void;
         }[];
-        expect(items.map((i) => i.label)).toEqual(['新增掃碼機台', '操作紀錄']);
+        expect(items.map((i) => i.label)).toEqual(['新增人員', '新增掃碼機台', '操作紀錄']);
+        const create = vi.spyOn(component, 'openCreateDialog').mockImplementation(() => undefined);
+        items[0].command();
+        expect(create).toHaveBeenCalled();
         const open = vi.spyOn(component, 'openAuditLog').mockImplementation(() => undefined);
-        items[1].command();
+        items[2].command();
         expect(open).toHaveBeenCalled();
+        // 桌機 ⋯ 不變：只有新增掃碼機台（新增人員在標頭、操作紀錄是時鐘鈕）
+        expect(
+          ((component as any).pageMenuItems as { label: string }[]).map((i) => i.label),
+        ).toEqual(['新增掃碼機台']);
       });
 
       it('教學科目從工具列改值會帶 subjectId，選回「全部」不帶', () => {
@@ -1112,12 +1119,15 @@ describe('StaffPage', () => {
       });
     });
 
-    it('操作紀錄是全站共用的時鐘圖示鈕、不佔底部托盤（#2006）；新增人員仍帶 + 圖示；「⋯」還在', () => {
+    it('操作紀錄是全站共用的時鐘圖示鈕（#2006）；新增人員仍帶 + 圖示、桌機在標頭，手機沒有底部欄（#3155）；「⋯」還在', () => {
       respond([person('t', {})]);
       expect(
         root().querySelector('app-audit-log-button button[aria-label="操作紀錄"]'),
       ).not.toBeNull();
-      expect(root().querySelectorAll('.page-actions__dock button').length).toBe(1);
+      expect(root().querySelector('.page-actions__dock')).toBeNull();
+      expect(root().querySelector('.page-actions__header-primary')?.textContent).toContain(
+        '新增人員',
+      );
       expect((component as any).primaryAction.icon).toBe('pi pi-plus');
       expect(root().querySelector('[data-testid="staff-page-menu"]')).not.toBeNull();
       expect(root().querySelector('app-filter-toggle')).toBeNull();

@@ -67,7 +67,13 @@
     >
       <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
     </button>
-    <app-page-actions filterBarAction [primary]="primaryAction" (primaryClick)="openCreateDialog()">
+    <!-- 手機沒有底部欄（#3155 盤點表：新增人員折），收進搜尋那一行的 ⋯ -->
+    <app-page-actions
+      filterBarAction
+      [primary]="primaryAction"
+      [primaryOnMobile]="false"
+      (primaryClick)="openCreateDialog()"
+    >
       <!-- 操作紀錄：全站同一顆時鐘圖示鈕（#2006）；手機收進搜尋那一行的「⋯」 -->
       <app-audit-log-button class="max-[640.02px]:hidden" (opened)="openAuditLog()" />
       <app-popup-menu #pageMenu [model]="pageMenuItems" />

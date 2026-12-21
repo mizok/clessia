@@ -389,14 +389,25 @@ export class StudentsPage implements OnInit {
    * 灰帶最右的「⋯」（#3108 擁有者 12-18）：發卡並列印、匯入、操作紀錄。原本三顆同重量的鈕擠在工具列，
    * 收進來之後灰帶只剩「新增學生」一顆主要的；手機同一顆（filter-bar 的行動位置），底部欄只有新增學生
    */
+  /**
+   * 頁面「⋯」（桌機灰帶、手機搜尋那一行同一份）。手機減法（#3155 盤點表）：
+   * 發卡並列印手機砍（紙從櫃台印表機出來）；新增學生手機折進來（沒有底部欄）。斷點跟這頁的 ⋯／底部欄同一條（640）
+   */
   protected readonly pageMenuItems = computed<MenuItem[]>(() => {
     const card = this.cardAction();
     return [
+      {
+        label: this.primaryAction.label,
+        icon: this.primaryAction.icon,
+        styleClass: 'min-[640.02px]:hidden',
+        command: () => this.openCreateDialog(),
+      },
       ...(card
         ? [
             {
               label: card.short,
               icon: 'pi pi-qrcode',
+              styleClass: 'max-[640.02px]:hidden',
               command: () => this.requestPrintFiltered(),
             },
           ]
@@ -521,6 +532,8 @@ export class StudentsPage implements OnInit {
             {
               label: '列印到班卡',
               icon: 'pi pi-qrcode',
+              // 手機砍（#3155 盤點表：要列印）
+              styleClass: 'max-[640.02px]:hidden',
               command: () => this.requestPrintCards([student]),
             },
           ]

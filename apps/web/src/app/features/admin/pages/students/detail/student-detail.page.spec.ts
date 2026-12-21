@@ -834,7 +834,7 @@ describe('StudentDetailPage', () => {
 
   describe('到班卡補發／作廢（#1100 #42）', () => {
     type Page = {
-      menuItems: () => Array<{ label?: string }>;
+      menuItems: () => Array<{ label?: string; styleClass?: string }>;
       reissueCard: () => void;
       revokeCard: () => void;
       notice: () => { summary: string } | null;
@@ -893,6 +893,13 @@ describe('StudentDetailPage', () => {
           .menuItems()
           .map((i) => i.label),
       ).toEqual(expect.arrayContaining(['補發到班卡', '作廢到班卡']));
+      // #3155：補發要印新卡，手機砍；作廢手機照留（折在 ⋯）
+      const cls = (label: string) =>
+        page()
+          .menuItems()
+          .find((i) => i.label === label)?.styleClass;
+      expect(cls('補發到班卡')).toBe('max-[640.02px]:hidden');
+      expect(cls('作廢到班卡')).toBeUndefined();
       permissions = ['basic_operations'];
       const other = TestBed.createComponent(StudentDetailPage);
       const labels = page(other)

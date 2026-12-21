@@ -238,6 +238,13 @@ describe('StudentBillingChapterComponent', () => {
     const btn = [...el().querySelectorAll('button')].find((b) =>
       b.textContent!.includes('作廢／列印收費單'),
     )!;
+    // #3155：手機沒有列印，鈕只寫「作廢」；桌機照寫「作廢／列印收費單」
+    const desk = [...btn.querySelectorAll('span')].find(
+      (s) => s.textContent === '作廢／列印收費單',
+    )!;
+    const phone = [...btn.querySelectorAll('span')].find((s) => s.textContent === '作廢')!;
+    expect(desk.classList).toContain('max-[640.02px]:hidden');
+    expect(phone.classList).toContain('min-[640.02px]:hidden');
     open.mockReturnValueOnce({ onClose: of(invoice({})) });
     btn.click();
     expect(open).toHaveBeenCalledTimes(1);

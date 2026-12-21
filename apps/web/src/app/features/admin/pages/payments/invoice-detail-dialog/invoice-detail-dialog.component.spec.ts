@@ -319,6 +319,8 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
       const head = el.querySelector('.dialog-header-inline')!;
       const icons = [...head.querySelectorAll('[data-testid="invoice-secondary-actions"] button')];
       expect(icons.map(name)).toEqual(['列印收費單', '列印收據', '記錄退費']);
+      // #3155：列印收費單手機砍（桌機照有）
+      expect(icons[0].closest('p-button')!.classList).toContain('max-[640.02px]:hidden');
       expect(icons.map((b) => b.closest('[title]')?.getAttribute('title'))).toEqual([
         '列印收費單',
         '還沒有收款，沒有收據可印',
