@@ -1462,7 +1462,7 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     });
 
     it('視窗寬度變了（跨斷點、旋轉）就關；只有高度變（手機鍵盤收放）不關', async () => {
-      const { hide } = await open();
+      const { hide, drawer } = await open();
       const resize = (w: number, h: number) => {
         vi.stubGlobal('innerWidth', w);
         vi.stubGlobal('innerHeight', h);
@@ -1471,12 +1471,18 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       resize(window.innerWidth, 500);
       expect(hide).not.toHaveBeenCalled();
       resize(1280, 500);
+      // 先滑出（--leaving），還沒真的 hidePopover；改回直接 hide 這裡就紅
+      expect(drawer.classList).toContain('overlay-motion--leaving');
+      expect(hide).not.toHaveBeenCalled();
       await hidden(hide);
     });
 
     it('Esc 關；抽屜沒開時 Esc 不動它', async () => {
       const { hide, drawer, fixture } = await open();
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      // 先滑出（--leaving），還沒真的 hidePopover；改回直接 hide 這裡就紅
+      expect(drawer.classList).toContain('overlay-motion--leaving');
+      expect(hide).not.toHaveBeenCalled();
       await hidden(hide);
       const e = new Event('toggle') as Event & { newState: string };
       Object.defineProperty(e, 'newState', { value: 'closed' });
@@ -1487,10 +1493,13 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     });
 
     it('點底部列一格（含目前這頁，不會換頁的那格）也收起抽屜', async () => {
-      const { el, hide, fixture } = await open();
+      const { el, hide, fixture, drawer } = await open();
       const { Router } = await import('@angular/router');
       TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
       bar(el).querySelector<HTMLAnchorElement>('a[data-part="bottom-tab"]')!.click();
+      // 先滑出（--leaving），還沒真的 hidePopover；改回直接 hide 這裡就紅
+      expect(drawer.classList).toContain('overlay-motion--leaving');
+      expect(hide).not.toHaveBeenCalled();
       await fixture.whenStable();
       await hidden(hide);
     });
@@ -1552,6 +1561,8 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     Object.defineProperty(opened, 'newState', { value: 'open' });
     drawer.dispatchEvent(opened);
     drawer.querySelector<HTMLAnchorElement>('[data-part="drawer-item"]')!.click();
+    expect(drawer.classList).toContain('overlay-motion--leaving');
+    expect(hide).not.toHaveBeenCalled();
     await fixture.whenStable();
     await vi.waitFor(() => expect(hide).toHaveBeenCalledTimes(1));
     expect(router.url).toBe('/admin/checkin');

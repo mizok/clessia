@@ -53,7 +53,6 @@ import {
 
 import { taipeiClock } from '@shared/components/checkin-station/checkin-view';
 import { LoadFailedComponent } from '@shared/components/load-failed/load-failed.component';
-import { PageActionsComponent } from '@shared/components/page-actions/page-actions.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import {
@@ -67,7 +66,6 @@ import { hasSessionEnded } from '@shared/utils/session-time.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { TabsModule } from 'primeng/tabs';
 
-import { CheckinDeskComponent, type DeskRow } from './checkin-desk/checkin-desk.component';
 import {
   PhoneLeaveComponent,
   type PhoneLeaveRosterRequest,
@@ -171,8 +169,6 @@ const STATUS_TONE: Record<RowState, StatusTone> = {
     RouterLink,
     NgTemplateOutlet,
     PhoneLeaveComponent,
-    CheckinDeskComponent,
-    PageActionsComponent,
     PageOpenComponent,
     LoadFailedComponent,
     TabsModule,
@@ -501,7 +497,7 @@ export class DashboardComponent {
       });
   }
 
-  /** 櫃台代刷到班。列與對話框共用；結果字用伺服器的 `checkedInAt` */
+  /** 櫃台代刷到班（待處理列上的鈕）；結果字用伺服器的 `checkedInAt` */
   protected checkIn(
     student: WorkbenchExpectedStudent,
     hooks: { done?: () => void; failed?: () => void } = {},
@@ -595,95 +591,12 @@ export class DashboardComponent {
     this.workbench.update((wb) => (wb === null || wb === FAILED ? wb : fn(wb)));
   }
 
-  // ── B 工具列與 F 對話框 ─────────────────────────────────────────────────
-  /** F1 候選：該到沒到＋還沒到；這一輪刷過的留在原處（列上有「取消」） */
-  private readonly deskTouched = signal<ReadonlySet<string>>(new Set());
-  protected readonly deskRows = computed<DeskRow[]>(() => {
-    const touched = this.deskTouched();
-    return this.rosterPeople()
-      .filter(
-        (p) =>
-          p.state === 'missing' ||
-          p.state === 'not_yet' ||
-          (p.state === 'arrived' && touched.has(p.student.studentId)),
-      )
-      .map((p) => ({
-        student: p.student,
-        arrivedAt: p.state === 'arrived' ? taipeiClock(p.arrival!.checkedInAt) : null,
-        checkinId: p.arrival?.checkinId ?? null,
-      }));
-  });
-  protected readonly deskErrors = signal<Readonly<Record<string, string>>>({});
-
-  /** B2／B3／B4：M1、有人可代刷、有權限才畫 */
-  protected readonly showCheckin = computed(
-    () =>
-      this.canOperate() &&
-      this.isDaily() &&
-      this.rosterPeople().some((p) => p.state === 'missing' || p.state === 'not_yet'),
-  );
-  protected readonly leavePrimary = { label: '登記請假', icon: 'pi pi-file-edit' };
-  protected readonly checkinSecondary = computed(() =>
-    this.showCheckin() ? { label: '櫃台代刷到班', icon: 'pi pi-check' } : null,
-  );
-
-  protected readonly checkinDeskOpen = signal(false);
-  private readonly checkinDeskDialog =
-    viewChild<ElementRef<HTMLDialogElement>>('checkinDeskDialog');
-
-  protected openCheckinDesk(): void {
-    if (!this.showCheckin()) return;
-    this.deskTouched.set(new Set());
-    this.deskErrors.set({});
-    this.checkinDeskOpen.set(true);
-    const d = this.checkinDeskDialog()?.nativeElement;
-    if (d && !d.open && typeof d.showModal === 'function') d.showModal();
-  }
-
-  protected closeCheckinDesk(): void {
-    this.checkinDeskOpen.set(false);
-    const d = this.checkinDeskDialog()?.nativeElement;
-    if (d?.open) d.close();
-  }
-
-  protected deskCheckIn(student: WorkbenchExpectedStudent): void {
-    const id = student.studentId;
-    this.setDeskError(id, null);
-    this.checkIn(student, {
-      done: () => this.deskTouched.update((s) => new Set(s).add(id)),
-      failed: () => this.setDeskError(id, '沒能登記到班，請再試一次。'),
-    });
-  }
-
-  protected deskUndo(row: DeskRow): void {
-    if (!row.checkinId) return;
-    const id = row.student.studentId;
-    this.setDeskError(id, null);
-    this.cancelArrival(row.checkinId, {
-      done: () =>
-        this.deskTouched.update((s) => {
-          const next = new Set(s);
-          next.delete(id);
-          return next;
-        }),
-      failed: () => this.setDeskError(id, '沒能取消，請再試一次。'),
-    });
-  }
-
-  private setDeskError(id: string, message: string | null): void {
-    this.deskErrors.update((e) => {
-      const next = { ...e };
-      if (message) next[id] = message;
-      else delete next[id];
-      return next;
-    });
-  }
-
+  // ── F 登記請假對話框（待處理列上開；儀表板頁頂不放動作，擁有者 12-21 #3172）──────
   protected readonly phoneLeaveOpen = signal(false);
   protected readonly phoneLeaveStudentId = signal<string | null>(null);
   private readonly phoneLeaveDialog = viewChild<ElementRef<HTMLDialogElement>>('phoneLeaveDialog');
 
-  protected openPhoneLeave(studentId: string | null = null): void {
+  protected openPhoneLeave(studentId: string): void {
     if (!this.canOperate()) return;
     this.phoneLeaveStudentId.set(studentId);
     this.phoneLeaveOpen.set(true);

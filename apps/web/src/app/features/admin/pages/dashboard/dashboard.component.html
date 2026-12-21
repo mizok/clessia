@@ -35,7 +35,7 @@
   <app-live-refresh-controls [live]="live" />
 </app-page-open>
 
-<!-- B 灰工具列：手機只放時刻（D8），兩顆鈕在底部托盤 -->
+<!-- B 灰工具列：只放時刻與點名方式。登記請假、櫃台代刷不放在儀表板（擁有者 12-21 #3172：這頁是看今天有什麼事、跳過去；待處理列上各自有） -->
 <div class="bg-zinc-100">
   <div
     class="page-wrap flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 py-2 wide:min-h-16 wide:py-3"
@@ -68,44 +68,14 @@
         setting="attendance-mode"
       />
     }
-    @if (canOperate()) {
-      <app-page-actions
-        class="ml-auto"
-        [primary]="leavePrimary"
-        [secondary]="checkinSecondary()"
-        [primaryOnDesktop]="false"
-        [secondaryOnDesktop]="false"
-        (primaryClick)="openPhoneLeave()"
-        (secondaryClick)="openCheckinDesk()"
-      >
-        @if (showCheckin()) {
-          <button
-            type="button"
-            class="tbar-control hidden cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 min-[640.02px]:inline-flex"
-            data-testid="desktop-checkin"
-            (click)="openCheckinDesk()"
-          >
-            <i class="pi pi-check text-lg" aria-hidden="true"></i>櫃台代刷到班
-          </button>
-        }
-        <button
-          type="button"
-          class="tbar-control hidden cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-md leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 min-[640.02px]:inline-flex"
-          data-testid="desktop-leave"
-          (click)="openPhoneLeave()"
-        >
-          <i class="pi pi-file-edit text-lg" aria-hidden="true"></i>登記請假
-        </button>
-      </app-page-actions>
-    }
   </div>
 </div>
 
 <!-- 寫入結果念一次（D 段「寫入結果」） -->
 <p class="sr-only" role="status" data-testid="announcer">{{ announcement() }}</p>
 
-<!-- 手機底部留白＝托盤高（②） -->
-<div class="page-wrap flex flex-col gap-10 pt-6 pb-28 wide:gap-12 wide:pt-8 wide:pb-32">
+<!-- 沒有托盤（#3172 拿掉頁頂動作）：底部留白同其他沒有托盤的頁 -->
+<div class="page-wrap flex flex-col gap-10 pt-6 pb-12 wide:gap-12 wide:pt-8">
   <!--
     #3047 登記請假：手機全高 sheet —— 頂到頂欄（48）下 12px、底到鍵盤上緣，方角＋上緣 1px 線（單邊 border 不配圓角），
     220ms 從底滑上；標頭固定、內容捲、送出列固定在底（殼的 sticky footer）。桌機 560 寬、圓角 8
@@ -126,25 +96,6 @@
         (completed)="leaveCompleted($event)"
         (rosterRequested)="openRosterFromPhoneLeave($event)"
         (closed)="closePhoneLeave()"
-      />
-    }
-  </dialog>
-
-  <dialog
-    #checkinDeskDialog
-    class="overlay-motion overlay-motion--from-bottom-narrow m-auto max-h-[calc(100%-48px)] min-h-11 w-[min(var(--dlg-w-md),calc(100%-32px))] rounded-lg border-0 bg-white p-0 text-zinc-900 shadow-[0_24px_48px_-12px_rgb(26_22_20/36%)] outline-none backdrop:bg-[rgb(26_22_20/40%)] max-wide:inset-x-0 max-wide:top-auto max-wide:bottom-0 max-wide:m-0 max-wide:max-h-[calc(100%-24px-var(--top-chrome))] max-wide:w-full max-wide:max-w-none max-wide:rounded-none max-wide:rounded-t-xl max-wide:bg-(--sheet-bg)"
-    role="dialog"
-    data-testid="checkin-desk-dialog"
-    (close)="closeCheckinDesk()"
-  >
-    @if (checkinDeskOpen()) {
-      <app-checkin-desk
-        [rows]="deskRows()"
-        [pendingId]="boardBusy()"
-        [errors]="deskErrors()"
-        (checkIn)="deskCheckIn($event)"
-        (undo)="deskUndo($event)"
-        (closed)="closeCheckinDesk()"
       />
     }
   </dialog>
