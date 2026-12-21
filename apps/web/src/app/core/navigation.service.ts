@@ -7,6 +7,9 @@ import { RoutesCatalog, type RouteObj } from './smart-enums/routes-catalog';
 /** 「最近去過」列幾頁（擁有者 12-11 裁，取代 #2998 的釘選） */
 export const MAX_RECENT = 3;
 
+/** 手機抽屜最後那個預設收起的群（#3153） */
+export const DESKTOP_FIRST_LABEL = '桌機為主';
+
 export interface NavItem {
   readonly label: string;
   readonly icon: string;
@@ -19,6 +22,8 @@ export interface NavGroup {
   /** 沒有標題的那一組（通知中心）排最後 */
   readonly label?: string;
   readonly items: NavItem[];
+  /** 預設收起（手機抽屜的「桌機為主」，#3153）：點群標才展開，每次開抽屜都收著 */
+  readonly collapsed?: boolean;
 }
 
 /**
@@ -246,22 +251,40 @@ export class NavigationService {
   readonly moreGroups = computed<NavGroup[]>(() => this.groupsWithout(this.topItems()));
 
   /**
-   * 手機側邊抽屜（☰）的分組：同 `moreGroups` 的做法，扣掉的是底部列的格而不是頂欄。
-   * 管理員、家長兩者相同；學生的「成績」不在底部列，進抽屜。老師例外：整份列出（`TEACHER_DRAWER`，#3115）。
+   * 手機側邊抽屜（☰）的分組。
+   * - 管理員、家長：**列全部**（擁有者 12-21，推翻 12-12 定案 D；#3153），底部列那幾頁也在，照原本的群分；
+   *   沒有群的（儀表板）排最前面。鈴鐺那頁照舊不列。
+   * - 管理員另外把 `RoutesCatalog.DESKTOP_FIRST` 收進最後一個預設收起的「桌機為主」群
+   *   （[[specs/sitemap/_shared/mobile-subtraction]] §3）。
+   * - 學生：照舊扣掉底部列（底部列已有四頁，抽屜只剩「成績」）——12-21 的裁定只講管理員、家長。
+   * - 老師：整份列出（`TEACHER_DRAWER`，#3115）。
    */
-  readonly drawerGroups = computed<NavGroup[]>(() =>
-    this.auth.activeRole() === 'teacher'
-      ? [
-          {
-            items: TEACHER_DRAWER.map((r) => ({
-              label: r.label,
-              icon: r.icon,
-              route: r.absolutePath,
-            })),
-          },
-        ]
-      : this.groupsWithout(this.bottomItems()),
-  );
+  readonly drawerGroups = computed<NavGroup[]>(() => {
+    const role = this.auth.activeRole();
+    if (role === 'teacher') {
+      return [
+        {
+          items: TEACHER_DRAWER.map((r) => ({
+            label: r.label,
+            icon: r.icon,
+            route: r.absolutePath,
+          })),
+        },
+      ];
+    }
+    if (role === 'student') return this.groupsWithout(this.bottomItems());
+    const all = this.groupsWithout([]);
+    const groups = [...all.filter((g) => !g.label), ...all.filter((g) => g.label)];
+    if (role !== 'admin') return groups;
+    const desk = new Set(RoutesCatalog.DESKTOP_FIRST.map((r) => r.absolutePath));
+    const folded = groups.flatMap((g) => g.items.filter((i) => desk.has(i.route)));
+    const kept = groups
+      .map((g) => ({ ...g, items: g.items.filter((i) => !desk.has(i.route)) }))
+      .filter((g) => g.items.length > 0);
+    return folded.length > 0
+      ? [...kept, { label: DESKTOP_FIRST_LABEL, items: folded, collapsed: true }]
+      : kept;
+  });
 
   private groupsWithout(shown: readonly NavItem[]): NavGroup[] {
     const top = new Set(shown.map((i) => i.route));

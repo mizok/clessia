@@ -764,6 +764,27 @@ export class RoutesCatalog {
     RoutesCatalog.PARENT_PAYMENTS,
   ];
 
+  /**
+   * 手機「桌機為主」（#3153，擁有者 12-21 照 [[specs/sitemap/_shared/mobile-subtraction]] 定案）：
+   * 管理員手機抽屜把這幾頁收進最後一個預設收起的群，點開才列。只動手機抽屜，桌機「更多」不變；
+   * 網址照樣進得去（折，不是砍）。順序照 catalog 宣告順序，抽屜依 navItems 的順序排。
+   */
+  public static readonly DESKTOP_FIRST: readonly RouteObj[] = [
+    RoutesCatalog.ADMIN_COURSES,
+    RoutesCatalog.ADMIN_CHANGES,
+    RoutesCatalog.ADMIN_APPLICATIONS,
+    RoutesCatalog.ADMIN_CONTACT_BOOK,
+    RoutesCatalog.ADMIN_CHECKIN,
+    RoutesCatalog.ADMIN_GRADES_EXAMS,
+    RoutesCatalog.ADMIN_GRADES_OVERVIEW,
+    RoutesCatalog.ADMIN_FEE_TEMPLATES,
+    RoutesCatalog.ADMIN_REPORTS,
+    RoutesCatalog.ADMIN_STAFF,
+    RoutesCatalog.ADMIN_SETTINGS,
+    // 不在選單、建置未完成才補進設定群的那一項；盤點表判折（八步都是表單）
+    RoutesCatalog.ADMIN_GETTING_STARTED,
+  ];
+
   // Kiosk（#1127）：不掛 ShellLayout、沒有選單
   public static readonly KIOSK_CHECKIN = this.register(
     RoutePaths.KIOSK_CHECKIN.relativePath,

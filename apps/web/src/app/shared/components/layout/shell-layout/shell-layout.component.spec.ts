@@ -51,7 +51,7 @@ const item = (label: string, route: string) => ({
 });
 
 /** 管理端「更多」四段的替身；預設空（老師、家長那種），四段的測試自己塞 */
-let stubGroups: { label: string; items: ReturnType<typeof item>[] }[] = [];
+let stubGroups: { label: string; collapsed?: boolean; items: ReturnType<typeof item>[] }[] = [];
 /** 最近去過的替身 */
 let stubRecent: ReturnType<typeof item>[] = [];
 const recordVisit = vi.fn();
@@ -1267,6 +1267,41 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(hrefs('[data-part="drawer-item"]')).toEqual(['/admin/checkin', '/admin/meals']);
     // 底部一行：身分與登出
     expect(drawer.textContent).toContain('王主任 · 管理員');
+  });
+
+  // #3153（擁有者 12-21）：「桌機為主」是原生 details，預設收起；每次開抽屜都收回去（不記憶）
+  it('收起群：details 預設收著，群標寫名字與頁數；開過再開抽屜又收回去', async () => {
+    stubGroups = [
+      { label: '學務管理', items: [item('家長管理', '/admin/parents')] },
+      {
+        label: '桌機為主',
+        collapsed: true,
+        items: [item('課程管理', '/admin/courses'), item('營收報表', '/admin/reports')],
+      },
+    ];
+    const { el, fixture } = await setup(['admin'], 'admin');
+    const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
+    const desk = drawer.querySelector<HTMLDetailsElement>('details[data-part="drawer-desk"]')!;
+    expect(desk.open).toBe(false);
+    expect(desk.querySelector('summary')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      '桌機為主 2',
+    );
+    expect(
+      Array.from(desk.querySelectorAll('[data-part="drawer-item"]')).map((a) =>
+        a.getAttribute('href'),
+      ),
+    ).toEqual(['/admin/courses', '/admin/reports']);
+    // 一般群不是 details，照舊 h3＋兩欄
+    expect(drawer.querySelectorAll('details').length).toBe(1);
+    expect(Array.from(drawer.querySelectorAll('h3')).map((h) => h.textContent?.trim())).toEqual([
+      '學務管理',
+    ]);
+    desk.open = true;
+    const e = new Event('toggle') as Event & { newState: string };
+    Object.defineProperty(e, 'newState', { value: 'open' });
+    drawer.dispatchEvent(e);
+    fixture.detectChanges();
+    expect(desk.open).toBe(false);
   });
 
   // #3039 擁有者 12-12 稿：群條＋兩欄純文字列、最近去過膠囊、標頭放人
