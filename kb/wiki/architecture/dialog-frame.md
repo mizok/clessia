@@ -119,8 +119,15 @@ tags: [architecture, dialog, a6, motion, accessibility]
 `display: none`，`allow-discrete` 撐不住——原生 popover／dialog 在 iOS 上關的時候一格都沒有（Playwright WebKit 26.4 實測；
 一般元素的 `display` 過渡 WebKit 有，壞的只有離開 top layer）。所以關閉時呼叫 `overlay-enter.util.ts` 的 `leaveOverlay(el)`：
 還開著時加 `overlay-motion--leaving` 退回 `--pop-from`，過渡跑完（最多 280ms）才 hidePopover；退場中再開用 `cancelLeave(el)` 倒回。
-宣告式的 `popovertarget…hide` 與 auto popover 的 light dismiss 繞過 JS，要改成 `(click)` 才吃得到。
-目前只有 ☰ 抽屜改了，其餘 popover／dialog 見 #3175。
+不經元件程式碼的兩條關閉路由 `installOverlayLeave()` 在 document 上統一接（`app.config.ts` 的 provideAppInitializer 掛一次，#3175）：
+- **原生 dialog 的 Esc**（`cancel`）：元件自己的 `(cancel)` 先跑（離開前先問、改走自己的關法——有 preventDefault 就不接手）；
+  `cancel` 不給取消時（Chromium CloseWatcher：沒有使用者啟動，例如連按兩次 Esc）不接，讓它原生直接關，`leaveOverlay` 收到 `close` 事件就收掉這一輪。
+- **宣告式 `popovertarget`**（hide／toggle）：模板不用改；退場中再按 toggle＝倒回，`show` 不管。
+- 全部原生 popover／dialog 都接（退場規則是 `:where([popover], dialog)`，沒掛 overlay-motion 的浮層也有）；沒有過渡的 getAnimations 是空的，等於照原樣關。
+
+**已知限制：auto popover 的 light dismiss（點外面、Esc）攔不住**——hide 不能取消，WebKit 上桌機浮層（「更多」「帳戶」「分校」等）
+點外面關時照舊沒有退場（再按觸發鈕關有）。要做只能 auto 改 manual＋自己攔外點（☰ 抽屜 #3038 的做法），目前不做。
+程式裡直接呼叫 `close()`／`hidePopover()` 的關法逐一換成 `leaveOverlay` 另案處理（#3175 PR-B）。
 
 **焦點**：`enterOverlay` 同時把焦點放在對話框容器（tabindex=-1），不放第一顆鈕 —— 觸控開啟時第一顆鈕會亮框、看起來像預選了；
 DynamicDialog 要一起傳 `focusOnShow: false`。鍵盤 Tab 一下就到第一顆鈕，那時才有 focus-visible 框。
