@@ -46,22 +46,23 @@
     <!-- 開場句與主段依這間分校的點名方式分兩種（#2991）：寫出來源 -->
     <!-- 手機折起來（#3154 盤點表：設定是桌機的事，但沒有出處只能折）：一顆「依設定」點開才看得到；桌機照列 -->
     @if (mode(); as m) {
-      <button
-        type="button"
-        class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-md text-zinc-600 wide:hidden"
-        data-testid="setting-source-toggle"
-        [attr.aria-expanded]="settingOpen()"
-        (click)="settingOpen.set(!settingOpen())"
-      >
-        依設定
-        <i
-          class="pi pi-chevron-down text-xs transition-transform"
-          [class.rotate-180]="settingOpen()"
-          aria-hidden="true"
-        ></i>
-      </button>
+      @if (!settingOpen()) {
+        <button
+          type="button"
+          class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-md text-zinc-600 wide:hidden"
+          data-testid="setting-source-toggle"
+          aria-expanded="false"
+          (click)="openSetting()"
+        >
+          依設定
+          <i class="pi pi-chevron-down text-xs" aria-hidden="true"></i>
+        </button>
+      }
+      <!-- 點開後原地換成完整那句（不重複「依設定」、不換行），焦點移過來 -->
       <app-setting-source
-        class="text-zinc-600"
+        #settingSource
+        tabindex="-1"
+        class="text-zinc-600 outline-none"
         [class.max-wide:hidden]="!settingOpen()"
         [value]="m === 'daily_checkin' ? '日到班' : '隨堂點名'"
         setting="attendance-mode"

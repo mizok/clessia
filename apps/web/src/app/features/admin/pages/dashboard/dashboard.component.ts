@@ -4,6 +4,8 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
+  afterNextRender,
   EnvironmentInjector,
   computed,
   createEnvironmentInjector,
@@ -194,6 +196,7 @@ export class DashboardComponent {
   private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly envInjector = inject(EnvironmentInjector);
+  private readonly injector = inject(Injector);
   private readonly campusCtx = inject(CampusContextService);
   private readonly refData = inject(ReferenceDataService);
   private readonly systemClock = inject(SystemClockService);
@@ -982,8 +985,18 @@ export class DashboardComponent {
   });
   /** 桌機版面（跟 Tailwind `wide:` 同一條線）；沒有 matchMedia 的環境（測試）當桌機 */
   protected readonly isWide = signal(globalThis.matchMedia?.(WIDE_QUERY).matches ?? true);
-  /** 灰帶「依設定：…」手機上點開才看得到（#3154） */
+  /** 灰帶「依設定：…」手機上點開才看得到（#3154）；點開＝「依設定 ⌄」原地換成完整那句 */
   protected readonly settingOpen = signal(false);
+  private readonly settingSource = viewChild('settingSource', { read: ElementRef });
+  protected openSetting(): void {
+    this.settingOpen.set(true);
+    afterNextRender(
+      () => (this.settingSource()?.nativeElement as HTMLElement | undefined)?.focus(),
+      {
+        injector: this.injector,
+      },
+    );
+  }
   protected readonly todoTail = computed(() => todoTail(this.todoRows()));
   protected readonly todoCleared = computed(() => todoCleared(this.todoRows()));
 

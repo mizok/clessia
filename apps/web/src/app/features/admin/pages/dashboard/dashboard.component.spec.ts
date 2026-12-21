@@ -1773,7 +1773,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(mainRows().map(label)).toEqual(['逾期帳單']);
     });
 
-    it('灰帶「依設定」：手機預設收起、點「依設定」才展開；桌機照列（切換鈕只在手機）', async () => {
+    it('灰帶「依設定」：手機預設收起、點「依設定」原地換成完整那句（焦點移過去）；桌機照列（切換鈕只在手機）', async () => {
       await setup({ permissions: [...OPS, 'manage_org_settings'] });
       const toggle = q('setting-source-toggle') as HTMLButtonElement;
       expect(toggle.classList).toContain('wide:hidden');
@@ -1783,8 +1783,10 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(q('setting-source')!.classList).not.toContain('hidden');
       toggle.click();
       fixture.detectChanges();
-      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      await fixture.whenStable();
+      expect(q('setting-source-toggle')).toBeNull();
       expect(q('setting-source')!.classList).not.toContain('max-wide:hidden');
+      expect(document.activeElement).toBe(q('setting-source'));
       expect(text('setting-source')).toBe('依設定：日到班 · 改設定');
     });
 
