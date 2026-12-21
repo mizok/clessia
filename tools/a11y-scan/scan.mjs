@@ -56,8 +56,6 @@ const PAGES = [
     ['payments', '記錄 .* 的收款'],
     ['courses', '新增課程'],
     ['fee-templates', '新增價目表'],
-    ['staff', '新增人員'],
-    ['parents', '新增家長'],
     ['enrollments', '直接報名'],
     ['courses', '操作紀錄'],
   ].map(([page, btn]) => ({
@@ -65,6 +63,20 @@ const PAGES = [
     path: `/admin/${page}`,
     name: `admin-${page}-dialog-${btn.slice(0, 6)}`,
     steps: [{ btn }],
+  })),
+  // 新增人員／新增家長（#3155 盤點表：折）：手機沒有底部欄，收在搜尋那一行的 ⋯ 裡；桌機仍是頁面上的鈕。畫面名不變，baseline 照舊
+  ...[
+    ['staff', '新增人員'],
+    ['parents', '新增家長'],
+  ].map(([page, btn]) => ({
+    role: 'admin',
+    path: `/admin/${page}`,
+    name: `admin-${page}-dialog-${btn}`,
+    steps: [
+      { css: `[data-testid="${page}-page-menu-mobile"]`, onlyNarrow: true },
+      { css: `[role="menuitem"]:has-text("${btn}")`, onlyNarrow: true },
+      { btn, onlyWide: true },
+    ],
   })),
   // 課程頁動作列（#3051）：勾了班才浮上來。點課程列那格（常駐）＝勾這門課全部的班；
   // 班級列預設收合不在畫面上，等 select-class 會一直 timeout
