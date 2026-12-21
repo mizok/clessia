@@ -932,6 +932,84 @@ describe('ApplicationsPage：版面（#1874）', () => {
     expect(parents.list).not.toHaveBeenCalled();
   });
 
+  // #3157 手機減法（盤點表：核准牽涉到錢、不急，折；狀態分頁只留待處理、類型與搜尋收進篩選）
+  it('桌機：列上有核准鈕、⋯ 裡沒有核准（那項只在手機）；狀態分頁與類型下拉照舊在灰帶', async () => {
+    const { fixture, el } = await setup([req()]);
+    const approve = el.querySelector('[data-testid="approve"]')!;
+    expect(approve.textContent?.trim()).toBe('核准');
+    expect(approve.classList).toContain('wide:inline-flex');
+    const p = page(fixture);
+    p.menuFor.set(p.items()[0]);
+    const item = (p.rowMenuItems() as MenuItem[]).find((i) => i.label === '核准')!;
+    expect(item.styleClass).toBe('wide:hidden');
+    const desk = el.querySelector('[data-testid="desktop-filter"]')!;
+    expect(desk.classList).toContain('wide:block');
+    expect(
+      [...desk.querySelectorAll('[aria-label="狀態"] button')].map((b) => b.textContent?.trim()),
+    ).toEqual(['待處理', '進行中', '已轉入', '不受理', '已取消', '垃圾送件']);
+    expect(desk.querySelector('app-select-field')).not.toBeNull();
+  });
+
+  it('手機：列上不出核准，列尾 ⋯ 第一項是核准、按了開核准對話框', async () => {
+    const { fixture, el } = await setup([req()]);
+    expect(el.querySelector('[data-testid="approve"]')!.classList).toContain('hidden');
+    const p = page(fixture);
+    const open = vi.spyOn(p, 'openApprove').mockImplementation(() => undefined);
+    p.menuFor.set(p.items()[0]);
+    const items = p.rowMenuItems() as MenuItem[];
+    expect(items.map((i) => i.label)).toEqual(['核准', '拒絕…', '查看學生檔案']);
+    items[0]!.command!({} as never);
+    expect(open).toHaveBeenCalledWith(p.items()[0].value);
+  });
+
+  it('手機：安排試聽、建立家長、標為已處理也收進列尾 ⋯ 第一項（桌機列上照有、⋯ 裡那項 wide:hidden）', async () => {
+    const trialReq = req({ id: 't9', kind: 'trial', status: 'pending' });
+    const renewalReq = req({ id: 'rr-9', kind: 'renewal', status: 'pending', renewalKind: 'transfer' });
+    const { fixture, el } = await setup([trialReq, renewalReq]);
+    const p = page(fixture);
+    for (const id of ['trial-schedule-btn', 'renewal-resolve']) {
+      const btn = el.querySelector(`[data-testid="${id}"]`)!;
+      expect(btn.classList).toContain('hidden');
+      expect(btn.classList).toContain('wide:inline-flex');
+    }
+    const first = (source: string, id: string) => {
+      p.menuFor.set(p.items().find((i: any) => i.source === source && i.value.id === id));
+      return (p.rowMenuItems() as MenuItem[])[0]!;
+    };
+    expect(first('parent', 't9')).toMatchObject({ label: '安排試聽', styleClass: 'wide:hidden' });
+    const resolve = first('parent', 'rr-9');
+    expect(resolve).toMatchObject({ label: '標為已處理', styleClass: 'wide:hidden' });
+    resolve.command!({} as never);
+    expect(p.resolvingId()).toBe('rr-9');
+
+    // 公開表單那一列（setup 預設就有一筆 app()）：建立家長
+    expect(el.querySelector('[data-testid="create-parent"]')!.classList).toContain(
+      'wide:inline-flex',
+    );
+    expect(first('public', 'a1')).toMatchObject({ label: '建立家長', styleClass: 'wide:hidden' });
+  });
+
+  it('手機：篩選列只有搜尋＋「篩選」，狀態 chip 常駐寫待處理；從 sheet 換狀態、類型照樣重抓', async () => {
+    const { fixture, el, service, parents } = await setup([req()]);
+    const mobile = el.querySelector('[data-testid="mobile-filter"]')!;
+    expect(mobile.classList).toContain('wide:hidden');
+    expect(mobile.querySelector('input[aria-label="搜尋申請"]')).not.toBeNull();
+    // 手機沒有那排六個狀態分頁
+    expect(mobile.querySelector('[role="group"][aria-label="狀態"]')).toBeNull();
+    expect(
+      mobile.querySelector('[data-testid="filter-chip-status"]')!.textContent!.replace(/\s+/g, ''),
+    ).toContain('狀態：待處理');
+    const p = page(fixture);
+    service.list.mockClear();
+    p.onMobileFilter({ key: 'status', value: '垃圾送件' });
+    expect(p.filter().label).toBe('垃圾送件');
+    expect(service.list).toHaveBeenCalledWith({ statuses: ['spam'], kind: null });
+    parents.list.mockClear();
+    p.onMobileFilter({ key: 'status', value: '待處理' });
+    p.onMobileFilter({ key: 'kind', value: 'trial' });
+    expect(parents.list).toHaveBeenLastCalledWith({ group: 'pending', kind: 'trial' });
+  });
+
   it('核准是深色主鈕（這頁最重的一步）', async () => {
     const { el } = await setup([req()]);
     const approve = [...el.querySelectorAll('[data-testid="parent-request-card"] button')].find(
@@ -945,7 +1023,9 @@ describe('ApplicationsPage：版面（#1874）', () => {
     const { fixture } = await setup([trial()]);
     const p = page(fixture);
     const item = p.items().find((i: any) => i.source === 'parent');
+    // 第一項「安排試聽」只在手機（#3157，wide:hidden；桌機它在列上）
     expect(labels(p, item)).toEqual([
+      '安排試聽',
       '改成「已完成」',
       '改成「已取消」',
       undefined,

@@ -96,6 +96,13 @@ export class PageActionsComponent {
   readonly primaryOnMobile = input(true);
 
   /**
+   * 手機貼底欄要不要放 `secondary`（預設要）。**桌機標頭不受影響**。
+   * 手機減法把次要行動折進頁面 ⋯ 的頁傳 `false`（#3157 盤點表：批次請假一次改很多人），
+   * 貼底欄只剩主要那顆、滿版。
+   */
+  readonly secondaryOnMobile = input(true);
+
+  /**
    * 帶著原始的 `MouseEvent` —— 有些主要行動要**錨定一個彈出選單**在按鈕上
    * （例如「新增考試」要先選補習班考試還是學校考試），那需要事件的 target。
    *

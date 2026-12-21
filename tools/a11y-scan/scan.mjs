@@ -56,7 +56,6 @@ const PAGES = [
     ['payments', '記錄 .* 的收款'],
     ['courses', '新增課程'],
     ['fee-templates', '新增價目表'],
-    ['enrollments', '直接報名'],
     ['courses', '操作紀錄'],
   ].map(([page, btn]) => ({
     role: 'admin',
@@ -64,10 +63,11 @@ const PAGES = [
     name: `admin-${page}-dialog-${btn.slice(0, 6)}`,
     steps: [{ btn }],
   })),
-  // 新增人員／新增家長（#3155 盤點表：折）：手機沒有底部欄，收在搜尋那一行的 ⋯ 裡；桌機仍是頁面上的鈕。畫面名不變，baseline 照舊
+  // 新增人員／新增家長（#3155 盤點表：折）、直接報名（#3157）：手機沒有底部欄，收在搜尋那一行的 ⋯ 裡；桌機仍是頁面上的鈕。畫面名不變，baseline 照舊
   ...[
     ['staff', '新增人員'],
     ['parents', '新增家長'],
+    ['enrollments', '直接報名'],
   ].map(([page, btn]) => ({
     role: 'admin',
     path: `/admin/${page}`,

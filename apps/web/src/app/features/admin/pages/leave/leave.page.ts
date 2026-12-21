@@ -1,13 +1,23 @@
 import { AuditLogButtonComponent } from '@shared/components/audit-log-button/audit-log-button.component';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { OverlayContainerService } from '@core/overlay-container.service';
-import { Component, DestroyRef, OnInit, inject, signal, computed, input } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  OnInit,
+  inject,
+  signal,
+  computed,
+  input,
+  viewChild,
+} from '@angular/core';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { FormsModule } from '@angular/forms';
 import { DatePickerModule } from 'primeng/datepicker';
 import { SelectModule } from 'primeng/select';
 import { TooltipModule } from 'primeng/tooltip';
-import { MessageService } from 'primeng/api';
+import { MessageService, type MenuItem } from 'primeng/api';
+import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import {
   ConfirmDialogComponent,
   type ConfirmDialogData,
@@ -63,6 +73,7 @@ import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/c
     CampusScopeNoteComponent,
     PageOpenComponent,
     PageActionsComponent,
+    PopupMenuComponent,
     ChapterHeadComponent,
     StudentAutocompleteComponent,
     RouterLink,
@@ -80,6 +91,24 @@ export class LeavePage implements OnInit {
    *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
   protected readonly primaryAction: PageAction = { label: '登記請假', icon: 'pi pi-plus' };
   protected readonly batchAction: PageAction = { label: '批次請假' };
+  /** 手機（<640）工具列的 ⋯（#3157 手機減法）：批次請假從貼底欄折進來；桌機它在標頭 */
+  protected readonly mobilePageMenuItems: MenuItem[] = [
+    { label: '批次請假', icon: 'pi pi-users', command: () => this.openBatchDialog() },
+  ];
+
+  /** 列尾 ⋯（只在 <640 出現，#3157）：編輯要重挑堂次，手機收進來；全頁一份，打開時依那一列重算 */
+  private readonly rowMenu = viewChild.required<PopupMenuComponent>('rowMenu');
+  private readonly menuFor = signal<LeaveRequest | null>(null);
+  protected readonly rowMenuItems = computed<MenuItem[]>(() => {
+    const record = this.menuFor();
+    return record
+      ? [{ label: '編輯', icon: 'pi pi-pencil', command: () => this.openEditDialog(record) }]
+      : [];
+  });
+  protected openRowMenu(event: Event, record: LeaveRequest): void {
+    this.menuFor.set(record);
+    this.rowMenu().toggle(event);
+  }
 
   readonly page = input.required<RouteObj>();
 

@@ -595,6 +595,34 @@ describe('LeavePage', () => {
       expect(confirms).toHaveLength(1);
     });
 
+    // #3157 手機減法：列上「編輯」手機收進列尾 ⋯（要重挑堂次）；取消請假兩種寬度都留在列上
+    it('桌機：列上「編輯」「取消請假」兩顆；列尾 ⋯ 只在手機', () => {
+      respond([rec({ startDate: '2026-04-20', endDate: '2026-04-20' })]);
+      component['loadRecords']();
+      fixture.detectChanges();
+      expect(q('edit')!.classList).toContain('max-[640.02px]:hidden');
+      expect(q('cancel')!.className).not.toContain('hidden');
+      expect(q('row-menu')!.classList).toContain('min-[640.02px]:hidden');
+    });
+
+    it('手機：列尾 ⋯ 念得出是誰的、裡面只有「編輯」，按了開編輯表單', () => {
+      const record = rec({ startDate: '2026-04-20', endDate: '2026-04-20' });
+      respond([record]);
+      component['loadRecords']();
+      fixture.detectChanges();
+      const menu = q('row-menu')!;
+      expect(menu.getAttribute('aria-label')).toBe(`${record.studentName} 的其他動作`);
+      menu.click();
+      const items = component['rowMenuItems']() as { label: string; command: () => void }[];
+      expect(items.map((i) => i.label)).toEqual(['編輯']);
+      dialogServiceMock.open.mockReturnValueOnce({ onClose: NEVER });
+      items[0]!.command();
+      expect(dialogServiceMock.open).toHaveBeenCalledWith(
+        LeaveFormDialogComponent,
+        expect.objectContaining({ data: { leave: record, pickSessions: true } }),
+      );
+    });
+
     it('色面句：今天幾位（不重複學生）、之後還有幾筆', () => {
       component['pendingCount'].set(5);
       component['todayLeaves'].set([
@@ -669,6 +697,33 @@ describe('LeavePage', () => {
       const root = fixture.nativeElement as HTMLElement;
       expect(root.querySelector('.page-actions__header-primary .pi-plus')).not.toBeNull();
       expect(root.querySelector('.page-actions__dock .pi-plus')).not.toBeNull();
+    });
+
+    // #3157 手機減法：批次請假（一次改很多人）手機折進工具列 ⋯；桌機標頭照有
+    it('桌機：標頭有「批次請假」；工具列 ⋯ 只在手機', () => {
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('.page-actions__header-secondary')?.textContent).toContain(
+        '批次請假',
+      );
+      expect(q('leave-page-menu-mobile')!.classList).toContain('min-[640.02px]:hidden');
+    });
+
+    it('手機：貼底欄只剩「登記請假」；工具列 ⋯ 裡是「批次請假」，按了開批次對話框', () => {
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      const dock = root.querySelector('.page-actions__dock')!;
+      expect(dock.textContent).toContain('登記請假');
+      expect(dock.textContent).not.toContain('批次請假');
+      expect(q('leave-page-menu-mobile')!.getAttribute('aria-label')).toBe('更多動作');
+      const items = component['mobilePageMenuItems'] as { label: string; command: () => void }[];
+      expect(items.map((i) => i.label)).toEqual(['批次請假']);
+      dialogServiceMock.open.mockReturnValueOnce({ onClose: NEVER });
+      items[0]!.command();
+      expect(dialogServiceMock.open).toHaveBeenCalledWith(
+        LeaveBatchDialogComponent,
+        expect.anything(),
+      );
     });
 
     it('篩選面板（A6）：只在「全部」分頁，灰色圓角、欄位帶標籤（學生、日期範圍）', () => {
