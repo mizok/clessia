@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
 import { PERMISSIONS } from '../lib/permissions';
+import { isEnrolledOn } from '../lib/session-roster';
 
 /**
  * **列表端點對真 PostgREST 的契約測試**（#1435）。
@@ -426,22 +427,37 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
       throw new Error(`seed 裡這個孩子沒有帳單：${childInvoiceError?.message}`);
     ids['{childInvoice}'] = childInvoice.id as string;
     // 家長的課務異動通知（#1100 #49）：孩子在籍班上的一堂，一則 role=parent 的通知帶它的 sessionId
+    // #3141：只挑 {child} 自己、且落在報名生效期間內的課 —— 家長課表（/api/me/sessions?childId={child}）
+    // 只回這種課。原本挑「這位家長任一個孩子、不看生效期間」的最早一堂，而家長是 created_at 並列下靠
+    // 隨機 uuid 挑的（seed-demo 的 created_at 重排不含 parents），約 9% 的乾淨 DB 挑到別的孩子的班或
+    // 生效日前的課 →「加開與原因回得到」偶發紅。
     const { data: childEnrollments } = await supabase
       .from('enrollments')
-      .select('class_id')
-      .in('student_id', parentUser.children)
+      .select('class_id, effective_from, effective_to')
+      .eq('student_id', ids['{child}'])
       .neq('status', 'void');
-    const { data: childSession } = await supabase
+    const { data: childSessions } = await supabase
       .from('sessions')
-      .select('id, session_date')
+      .select('id, session_date, class_id')
       .in(
         'class_id',
         (childEnrollments ?? []).map((e) => e['class_id'] as string),
       )
       .order('created_at')
-      .order('id')
-      .limit(1)
-      .maybeSingle();
+      .order('id');
+    const childSession = (childSessions ?? []).find((s) =>
+      (childEnrollments ?? []).some(
+        (e) =>
+          e['class_id'] === s['class_id'] &&
+          isEnrolledOn(
+            {
+              effectiveFrom: e['effective_from'] as string,
+              effectiveTo: e['effective_to'] as string | null,
+            },
+            s['session_date'] as string,
+          ),
+      ),
+    );
     if (!childSession) throw new Error('seed 裡家長的孩子沒有課堂，課務異動通知的契約驗不到');
     childSessionRef = {
       id: childSession['id'] as string,
