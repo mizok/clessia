@@ -766,8 +766,16 @@ export class StaffPage implements OnInit {
   protected readonly pageMenuItems: MenuItem[] = [
     { label: '新增掃碼機台', icon: 'pi pi-qrcode', command: () => this.openKioskDialog() },
   ];
-  /** 手機（<640）的「⋯」：灰帶上的時鐘鈕在手機收進來，不另佔一行（同學生頁，#3111） */
+  /**
+   * 手機（<640）的「⋯」：灰帶上的時鐘鈕在手機收進來，不另佔一行（同學生頁，#3111）。
+   * 手機減法（#3155）：沒有底部欄，「新增人員」也收進來
+   */
   protected readonly mobilePageMenuItems: MenuItem[] = [
+    {
+      label: this.primaryAction.label,
+      icon: this.primaryAction.icon,
+      command: () => this.openCreateDialog(),
+    },
     ...this.pageMenuItems,
     { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
   ];

@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, admin]
 created: 2026-09-12
-updated: 2026-12-18
+updated: 2026-12-21
 ---
 
 # 家長管理
@@ -41,7 +41,9 @@ updated: 2026-12-18
 狀態選項：`啟用＋停用`（預設，不含封存）／`啟用`／`停用`／`封存`。預設值本身是條件，所以鈕上寫「狀態 啟用＋停用」不寫「全部」。
 
 手機（≤860）：搜尋＋文字鈕〔篩選 N〕，狀態在底部 sheet（「套用」才生效、「清除」只清狀態不清搜尋）；只有狀態一欄且是預設值時，條件 chip 列不畫。
-〔新增家長〕手機在 `app-page-actions` 底部欄。分校跟頂欄走（#3108，取代 12-05 的頁內分校 chip），色面副行見 [[specs/admin/student-affairs/parents]]。
+〔新增家長〕手機在 `app-page-actions` 底部欄。
+**手機減法（#3155，[[specs/sitemap/_shared/mobile-subtraction]]）**：手機沒有底部欄——〔新增家長〕收進搜尋那一行的〔⋯〕（排在「匯入學生與家長」前面；斷點跟這頁的 ⋯／底部欄同一條（< 640））。
+列上（< 861）：姓名下一行從 Email 換成**手機號碼**（沒有手機才退回 Email），〔⋯〕左邊多一顆 44×44 撥號鈕（`tel:`，同學生列，不記「已聯絡」）；桌機照舊 Email 優先。分校跟頂欄走（#3108，取代 12-05 的頁內分校 chip），色面副行見 [[specs/admin/student-affairs/parents]]。
 
 ### 3. 家長表格
 

@@ -245,6 +245,20 @@ describe('PageActionsComponent', () => {
     expect(host.querySelector('.page-actions__dock')?.textContent).toContain('開立帳單');
   });
 
+  // ── primaryOnMobile（#3155 手機減法）：主要行動折進頁面的 ⋯ 時，手機不出貼底欄，桌機標頭照舊 ──
+  it('primaryOnMobile=false：手機沒有貼底欄（次要也不出），桌機標頭照有主要行動', async () => {
+    await TestBed.configureTestingModule({ imports: [PageActionsComponent] }).compileComponents();
+    fixture = TestBed.createComponent(PageActionsComponent);
+    fixture.componentRef.setInput('primary', { label: '新增學生' });
+    fixture.componentRef.setInput('secondary', { label: '匯入' });
+    fixture.componentRef.setInput('primaryOnMobile', false);
+    fixture.detectChanges();
+    host = fixture.nativeElement as HTMLElement;
+
+    expect(host.querySelector('.page-actions__dock')).toBeNull();
+    expect(host.querySelector('.page-actions__header-primary')?.textContent).toContain('新增學生');
+  });
+
   // ── 次要鈕外觀：桌機標頭照 A6（白底、zinc-300 框、近黑字）；手機欄 #3076 B5（白底、橘框、深橘字）──
   it('次要鈕：標頭白底 zinc-300 框；手機欄白底橘框深橘字；主要鈕不受影響', async () => {
     await setup({ label: '收款' }, { label: '登記請假' });

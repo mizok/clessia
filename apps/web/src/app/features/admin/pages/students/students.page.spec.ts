@@ -7,11 +7,7 @@ import { DialogService } from 'primeng/dynamicdialog';
 import { Subject, of, throwError } from 'rxjs';
 import { afterEach, beforeEach as viBeforeEach, vi } from 'vitest';
 
-import {
-  StudentsService,
-  type GradeLevel,
-  type StudentListResponse,
-} from '@core/students.service';
+import { StudentsService, type GradeLevel, type StudentListResponse } from '@core/students.service';
 import { AuthService } from '@core/auth.service';
 import { OrgSettingsService } from '@core/org-settings.service';
 import { CampusContextService, type CampusCounts } from '@core/campus-context.service';
@@ -191,11 +187,15 @@ describe('StudentsPage', () => {
       expect(pending.at(-1)?.params).toEqual(
         expect.objectContaining({ campusIds: ['campus-2'], page: 1 }),
       );
-      answer(open, ['王小明', '李小華', '陳小美'], [
-        { grade: 'J3', count: 2 },
-        { grade: 'J2', count: 1 },
-        { grade: 'J1', count: 0 },
-      ]);
+      answer(
+        open,
+        ['王小明', '李小華', '陳小美'],
+        [
+          { grade: 'J3', count: 2 },
+          { grade: 'J2', count: 1 },
+          { grade: 'J1', count: 0 },
+        ],
+      );
       expect(line()).toBe('西區分校 · 國三 2、國二 1。');
       pickCampus(null);
       expect(pending.at(-1)?.params.campusIds).toEqual([]);
@@ -354,20 +354,65 @@ describe('StudentsPage', () => {
       expect(el.querySelector('[data-testid="card-action"]')).toBeNull();
     });
 
-    it('有學生管理：列印／發卡（寫人數）、匯入學生與家長、操作紀錄；沒有學生時沒有印卡那項', () => {
-      expect(labels(component)).toEqual(['匯入學生與家長', '操作紀錄']);
+    it('有學生管理：（手機才有的）新增學生、列印／發卡（寫人數）、匯入學生與家長、操作紀錄；沒有學生時沒有印卡那項', () => {
+      expect(labels(component)).toEqual(['新增學生', '匯入學生與家長', '操作紀錄']);
       answer([
         { id: 's0', name: '王小明', grade: 'J3', isActive: true, parentNames: [] },
-        { id: 's1', name: '李小華', grade: 'J3', isActive: true, parentNames: [], hasActiveCard: false },
+        {
+          id: 's1',
+          name: '李小華',
+          grade: 'J3',
+          isActive: true,
+          parentNames: [],
+          hasActiveCard: false,
+        },
       ]);
-      expect(labels(component)).toEqual(['發卡並列印 · 2 位', '匯入學生與家長', '操作紀錄']);
+      expect(labels(component)).toEqual([
+        '新增學生',
+        '發卡並列印 · 2 位',
+        '匯入學生與家長',
+        '操作紀錄',
+      ]);
+    });
+
+    // #3155 手機減法：新增學生手機折進 ⋯（沒有底部欄）；發卡並列印手機砍（桌機照留）；匯入、操作紀錄兩種寬度都在
+    it('手機／桌機：新增學生只在手機、發卡並列印只在桌機；底部欄手機不出', () => {
+      answer([
+        {
+          id: 's1',
+          name: '李小華',
+          grade: 'J3',
+          isActive: true,
+          parentNames: [],
+          hasActiveCard: false,
+        },
+      ]);
+      const items = (component as any).pageMenuItems() as Array<{
+        label?: string;
+        styleClass?: string;
+      }>;
+      const cls = (label: string) => items.find((i) => i.label?.startsWith(label))?.styleClass;
+      expect(cls('新增學生')).toBe('min-[640.02px]:hidden');
+      expect(cls('發卡並列印')).toBe('max-[640.02px]:hidden');
+      expect(cls('匯入學生與家長')).toBeUndefined();
+      expect(cls('操作紀錄')).toBeUndefined();
+      const root = fixture.nativeElement as HTMLElement;
+      // 桌機標頭照有「新增學生」；手機貼底欄不渲染
+      expect(root.querySelector('.page-actions__header-primary')?.textContent).toContain(
+        '新增學生',
+      );
+      expect(root.querySelector('.page-actions__dock')).toBeNull();
     });
 
     it('只有日常行政：重印到班卡、操作紀錄；不能匯入', () => {
       const other = createWith(['basic_operations']);
       pending.at(-1)!.subject.next(emptyRes(['王小明']));
       other.detectChanges();
-      expect(labels(other.componentInstance)).toEqual(['列印到班卡 · 1 位', '操作紀錄']);
+      expect(labels(other.componentInstance)).toEqual([
+        '新增學生',
+        '列印到班卡 · 1 位',
+        '操作紀錄',
+      ]);
     });
 
     it('操作紀錄開的是學生的紀錄', () => {
@@ -617,8 +662,16 @@ describe('StudentsPage', () => {
       expect(menuLabels(component).some((l) => l?.startsWith('打給家長'))).toBe(false);
     });
 
-    it('有 manage_students：選單有「列印到班卡」', () => {
+    it('有 manage_students：選單有「列印到班卡」——桌機才有，手機砍（#3155 盤點表：要列印）', () => {
       expect(menuLabels(component)).toContain('列印到班卡');
+      (component as any).selectedStudent.set(student);
+      const items = (component as any).actionMenuItems() as Array<{
+        label?: string;
+        styleClass?: string;
+      }>;
+      expect(items.find((i) => i.label === '列印到班卡')?.styleClass).toBe('max-[640.02px]:hidden');
+      // 其餘列 ⋯ 項目兩種寬度都在
+      expect(items.find((i) => i.label === '編輯')?.styleClass).toBeUndefined();
     });
 
     it('只有 basic_operations：也有（重印；第一次發卡後端會擋並說明）', () => {
@@ -1175,13 +1228,17 @@ describe('StudentsPage', () => {
       expect(menu()).not.toContain('列印到班卡 · 1 位');
       respond([row('a', '王一', 'J3')]);
       // #2651 H10：字寫出動作與人數
-      expect(menu()[0]).toBe('列印到班卡 · 1 位');
+      expect(menu()[1]).toBe('列印到班卡 · 1 位');
       expect(root().querySelector('[data-testid="issue-filtered"]')).toBeNull();
 
       (component as any).onCardFilterChange('without');
       respond([row('a', '王一', 'J3', { hasActiveCard: false })]);
       expect(root().querySelector('[data-testid="issue-filtered"]')?.textContent?.trim()).toBe(
         '為這 1 位發卡並列印',
+      );
+      // #3155：發卡要列印，手機砍
+      expect(root().querySelector('[data-testid="issue-filtered"]')!.classList).toContain(
+        'max-[640.02px]:hidden',
       );
     });
 

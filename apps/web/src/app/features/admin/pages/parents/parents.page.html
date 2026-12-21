@@ -69,7 +69,13 @@
         <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
       </button>
     }
-    <app-page-actions filterBarAction [primary]="primaryAction" (primaryClick)="openCreateDialog()">
+    <!-- 手機沒有底部欄（#3155 盤點表：新增家長折），收進搜尋那一行的 ⋯ -->
+    <app-page-actions
+      filterBarAction
+      [primary]="primaryAction"
+      [primaryOnMobile]="false"
+      (primaryClick)="openCreateDialog()"
+    >
       @if (canManage) {
         <p-button
           class="max-[640.02px]:hidden"
@@ -195,10 +201,18 @@
                         }
                       </span>
                       <span class="flex min-w-0 items-center gap-2">
+                        <!-- 桌機 Email 優先；手機換成手機號碼（#3155：要打電話的是號碼） -->
                         @if (identOf(parent); as ident) {
-                          <span class="truncate text-sm leading-normal text-zinc-600">{{
-                            ident
-                          }}</span>
+                          <span
+                            class="truncate text-sm leading-normal text-zinc-600 max-wide:hidden"
+                            data-testid="parent-ident"
+                            >{{ ident }}</span
+                          >
+                          <span
+                            class="truncate text-sm leading-normal text-zinc-600 tabular-nums wide:hidden"
+                            data-testid="parent-ident-mobile"
+                            >{{ parent.phone || ident }}</span
+                          >
                         } @else {
                           <span class="text-md text-zinc-500">—</span>
                         }
@@ -261,6 +275,17 @@
                   <div
                     class="col-start-2 row-start-1 flex items-center wide:col-start-3 wide:justify-self-end"
                   >
+                    <!-- 手機列上撥號（#3155 盤點表：找家長電話是離開櫃台時要做的事；同學生列，只撥號不記已聯絡） -->
+                    @if (parent.phone; as phone) {
+                      <a
+                        class="flex size-11 flex-none items-center justify-center rounded-full text-zinc-700 no-underline hover:bg-zinc-100 hover:text-zinc-900 wide:hidden"
+                        data-testid="parent-call"
+                        [href]="'tel:' + phone"
+                        [attr.aria-label]="'打給 ' + parent.name + ' ' + phone"
+                      >
+                        <i class="pi pi-phone" aria-hidden="true"></i>
+                      </a>
+                    }
                     <p-button
                       icon="pi pi-ellipsis-h"
                       styleClass="size-10 p-0 max-wide:size-11"

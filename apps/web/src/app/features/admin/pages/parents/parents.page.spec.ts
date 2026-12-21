@@ -701,11 +701,32 @@ describe('ParentsPage', () => {
       expect(el.textContent).toMatch(/顯示\s*3\s*位/);
     });
 
-    it('Email 優先、沒有才用手機；兩者都沒有顯示破折號', () => {
-      const text = load().textContent ?? '';
-      expect(text).toContain('wang@example.com');
-      expect(text).not.toContain('0912000111');
-      expect(text).toContain('0922333444');
+    it('桌機 Email 優先、沒有才用手機；兩者都沒有顯示破折號', () => {
+      const el = load();
+      const desk = [...el.querySelectorAll('[data-testid="parent-ident"]')].map((n) =>
+        n.textContent?.trim(),
+      );
+      expect(desk).toContain('wang@example.com');
+      expect(desk).not.toContain('0912000111');
+      expect(desk).toContain('0922333444');
+      // 桌機那份只在 wide 以上看得到
+      el.querySelectorAll('[data-testid="parent-ident"]').forEach((n) =>
+        expect(n.classList).toContain('max-wide:hidden'),
+      );
+    });
+
+    it('手機：列上換成手機號碼＋撥號鈕（#3155）；沒有手機才退回 Email', () => {
+      const el = load();
+      const mobile = [...el.querySelectorAll('[data-testid="parent-ident-mobile"]')];
+      expect(mobile.map((n) => n.textContent?.trim())).toContain('0912000111');
+      expect(mobile.map((n) => n.textContent?.trim())).not.toContain('wang@example.com');
+      mobile.forEach((n) => expect(n.classList).toContain('wide:hidden'));
+      const calls = [...el.querySelectorAll<HTMLAnchorElement>('[data-testid="parent-call"]')];
+      expect(calls.map((a) => a.getAttribute('href'))).toContain('tel:0912000111');
+      calls.forEach((a) => expect(a.classList).toContain('wide:hidden'));
+      // 新增家長手機沒有底部欄（收進 ⋯），桌機標頭照有
+      expect(el.querySelector('.page-actions__dock')).toBeNull();
+      expect(el.querySelector('.page-actions__header-primary')?.textContent).toContain('新增家長');
     });
 
     it('「還沒登入過」：只對 hasLoggedIn=false 且啟用中的家長；登入過、沒帶欄位、停用的都沒有', () => {
@@ -793,7 +814,7 @@ describe('ParentsPage', () => {
       expect(el.querySelector('section[data-chapter] app-chapter-head .flex-col')).not.toBeNull();
     });
 
-    it('搜尋框 placeholder 照稿；「⋯」念得出「更多動作」，裡面只有「匯入學生與家長」，按了開匯入', () => {
+    it('搜尋框 placeholder 照稿；「⋯」念得出「更多動作」，裡面是（手機才有的）新增家長＋匯入學生與家長，按了各開各的', () => {
       const el = load();
       const input = el.querySelector('input[aria-label="搜尋家長"]') as HTMLInputElement;
       expect(input.placeholder).toBe('找姓名、Email 或手機');
@@ -804,19 +825,26 @@ describe('ParentsPage', () => {
       expect(mobile.getAttribute('aria-label')).toBe('更多動作');
       expect(mobile.closest('.filter-bar__search')).not.toBeNull();
       const page = component as unknown as {
-        pageMenuItems: Array<{ label?: string; command?: () => void }>;
+        pageMenuItems: Array<{ label?: string; styleClass?: string; command?: () => void }>;
         openImportDialog: () => void;
+        openCreateDialog: () => void;
       };
-      expect(page.pageMenuItems.map((i) => i.label)).toEqual(['匯入學生與家長']);
-      const open = vi.spyOn(page, 'openImportDialog').mockImplementation(() => undefined);
+      expect(page.pageMenuItems.map((i) => i.label)).toEqual(['新增家長', '匯入學生與家長']);
+      // #3155：新增家長只在手機（手機沒有底部欄）；匯入兩種寬度都有
+      expect(page.pageMenuItems[0]!.styleClass).toBe('min-[640.02px]:hidden');
+      expect(page.pageMenuItems[1]!.styleClass).toBeUndefined();
+      const create = vi.spyOn(page, 'openCreateDialog').mockImplementation(() => undefined);
       page.pageMenuItems[0]!.command!();
+      expect(create).toHaveBeenCalled();
+      const open = vi.spyOn(page, 'openImportDialog').mockImplementation(() => undefined);
+      page.pageMenuItems[1]!.command!();
       expect(open).toHaveBeenCalled();
     });
 
     it('孩子名字連到學生檔案；列表沒帶 students 時退回純文字', () => {
       const el = load();
       // A6 `.prow__kids a`：年級接在連結裡（王柏翰 · 小五）
-      const links = [...el.querySelectorAll('a[href]')].map((a) => [
+      const links = [...el.querySelectorAll('a[href^="/admin/students"]')].map((a) => [
         a.textContent?.replace(/\s+/g, ' ').trim(),
         a.getAttribute('href'),
       ]);

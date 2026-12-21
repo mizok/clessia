@@ -110,7 +110,14 @@ export class ParentsPage implements OnInit {
   /** 新增、匯入家長的 API 要 manage_students（#2924 A4）：沒有就不畫那兩顆，同 #2867 */
   protected readonly canManage = inject(AuthService).hasPermission('manage_students');
   /** 頁面「⋯」（#3108）：匯入跟學生頁放同一個位置 */
+  /** 手機減法（#3155）：手機沒有底部欄，「新增家長」收進這裡（只在手機；斷點同這頁的 ⋯，640） */
   protected readonly pageMenuItems: MenuItem[] = [
+    {
+      label: '新增家長',
+      icon: 'pi pi-plus',
+      styleClass: 'min-[640.02px]:hidden',
+      command: () => this.openCreateDialog(),
+    },
     { label: '匯入學生與家長', icon: 'pi pi-upload', command: () => this.openImportDialog() },
   ];
   protected readonly primaryAction: PageAction | null = this.canManage

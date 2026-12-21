@@ -222,7 +222,13 @@ export class StudentDetailPage implements OnInit {
     ...(this.canManageCards
       ? [
           { separator: true },
-          { label: '補發到班卡', icon: 'pi pi-qrcode', command: () => this.reissueCard() },
+          {
+            label: '補發到班卡',
+            icon: 'pi pi-qrcode',
+            // 手機砍（#3155 盤點表：補發要印新卡）
+            styleClass: 'max-[640.02px]:hidden',
+            command: () => this.reissueCard(),
+          },
           { label: '作廢到班卡', icon: 'pi pi-ban', command: () => this.revokeCard() },
         ]
       : []),

@@ -2,10 +2,12 @@
 <app-dialog-frame [title]="(invoice().studentName ?? '未知學生') + ' 的帳單'" (closed)="close()">
   <!-- 次要動作：圖示鈕排在 ✕ 左邊（殼的 dialogHeadActions 槽）；名稱給 aria-label，滑過有 title -->
   <div dialogHeadActions class="flex items-center gap-1" data-testid="invoice-secondary-actions">
+    <!-- 列印收費單手機砍（#3155 盤點表：收費單是紙本，從櫃台印表機出來） -->
     <p-button
       icon="pi pi-print"
       severity="secondary"
       [text]="true"
+      class="max-[640.02px]:hidden"
       ariaLabel="列印收費單"
       title="列印收費單"
       (onClick)="printInvoice()"

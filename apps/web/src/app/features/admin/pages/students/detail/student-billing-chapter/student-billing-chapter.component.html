@@ -97,7 +97,9 @@
                 class="inline-flex min-h-11 cursor-pointer items-center rounded-md border border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
                 (click)="openDetail(invoice)"
               >
-                作廢／列印收費單
+                <!-- 手機沒有列印（#3155 盤點表：收費單是紙本），鈕只寫作廢 -->
+                <span class="max-[640.02px]:hidden">作廢／列印收費單</span
+                ><span class="min-[640.02px]:hidden">作廢</span>
               </button>
             </div>
           </li>

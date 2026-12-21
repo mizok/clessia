@@ -89,6 +89,13 @@ export class PageActionsComponent {
   readonly primaryOnDesktop = input(true);
 
   /**
+   * 手機要不要出貼底欄（預設要）。**桌機標頭不受影響**。
+   * 手機減法把主要行動折進 ⋯ 的頁傳 `false`（#3155 盤點表：新增學生／家長／人員在櫃台辦），
+   * 頁面自己把那個動作放進手機的 ⋯。
+   */
+  readonly primaryOnMobile = input(true);
+
+  /**
    * 帶著原始的 `MouseEvent` —— 有些主要行動要**錨定一個彈出選單**在按鈕上
    * （例如「新增考試」要先選補習班考試還是學校考試），那需要事件的 target。
    *
