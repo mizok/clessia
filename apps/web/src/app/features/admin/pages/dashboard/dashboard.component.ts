@@ -65,6 +65,8 @@ import { ValueArriveDirective } from '@shared/directives/value-arrive.directive'
 import { hasSessionEnded } from '@shared/utils/session-time.util';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import { TabsModule } from 'primeng/tabs';
+import type { MenuItem } from 'primeng/api';
+import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 
 import {
   PhoneLeaveComponent,
@@ -172,6 +174,7 @@ const STATUS_TONE: Record<RowState, StatusTone> = {
     PageOpenComponent,
     LoadFailedComponent,
     TabsModule,
+    PopupMenuComponent,
   ],
   templateUrl: './dashboard.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -421,6 +424,32 @@ export class DashboardComponent {
   /** 一個 `role="status"`：寫入結果念一次（每分鐘重算的字不放這裡） */
   protected readonly announcement = signal('');
   protected readonly boardBusy = signal<string | null>(null);
+
+  /** 「該到沒到」列的 ⋯（#3183）：全區共用一份選單，開的時候記下是哪一位 */
+  private readonly missingMenu = viewChild<PopupMenuComponent>('missingMenu');
+  private readonly menuStudent = signal<WorkbenchExpectedStudent | null>(null);
+  protected readonly missingMenuItems = computed<MenuItem[]>(() => {
+    const student = this.menuStudent();
+    if (!student) return [];
+    const busy = this.boardBusy() === student.studentId;
+    return [
+      {
+        label: '登記請假',
+        icon: 'pi pi-file-edit',
+        command: () => this.openPhoneLeave(student.studentId),
+      },
+      {
+        label: busy ? '登記中…' : '櫃台代刷到班',
+        icon: 'pi pi-check-square',
+        disabled: this.boardBusy() !== null,
+        command: () => this.checkIn(student),
+      },
+    ];
+  });
+  protected openMissingMenu(event: Event, student: WorkbenchExpectedStudent): void {
+    this.menuStudent.set(student);
+    this.missingMenu()?.toggle(event);
+  }
   protected readonly boardError = signal<string | null>(null);
 
   protected readonly studentRoute = RoutesCatalog.ADMIN_STUDENT_DETAIL.absolutePath;
