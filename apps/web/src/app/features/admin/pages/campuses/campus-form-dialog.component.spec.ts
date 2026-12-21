@@ -30,7 +30,7 @@ function setup(permissions: string[], campus: Campus | null = CAMPUS) {
   const add = vi.fn();
   vi.stubGlobal('matchMedia', () => ({ matches: true }));
   const proto = HTMLDialogElement.prototype as any;
-  proto.showModal ??= function (this: HTMLDialogElement) {
+  proto.showModal = function (this: HTMLDialogElement) {
     this.setAttribute('open', '');
   };
   proto.close = function (this: HTMLDialogElement) {
