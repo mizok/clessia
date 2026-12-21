@@ -89,12 +89,6 @@ const req = (extra: Partial<ParentRequest> = {}): ParentRequest => ({
 /** 授權過的分校；預設沒有分校 → 色面沒有分校那行，既有測試不受影響 */
 const campusList = signal<Array<{ id: string; name: string }>>([]);
 afterEach(() => campusList.set([]));
-// 頂欄分校記在 localStorage，而 web 的 vitest 不隔離檔案（isolate: false）：同一個 worker 先跑的 spec
-// 選過分校（payments 的 'c8'）會漏進這支，每一條「讀取帶什麼參數」都多出 campusIds（#3163 CI 紅）
-beforeEach(() => {
-  localStorage.removeItem('clessia.campusContext');
-  localStorage.removeItem('clessia.campusContext.single');
-});
 
 async function setup(
   parentData: ParentRequest[] = [req()],

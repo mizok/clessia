@@ -17,6 +17,8 @@
  * 只 fake `Date`，不 fake timer —— fake 掉 `setTimeout` 會讓 Angular 的非同步卡住。
  */
 import { vi, afterAll } from 'vitest';
+// 命令列的 --setup-files 會取代 project.json 的 setupFiles，共用那支要自己帶上（#3165 清 storage）
+import './src/testing/test-setup';
 
 const months = Number(process.env['TT_MONTHS'] ?? 3);
 const future = new Date();
