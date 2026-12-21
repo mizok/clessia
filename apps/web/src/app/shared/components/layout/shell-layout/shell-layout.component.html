@@ -211,7 +211,7 @@
 <!-- ☰ 側邊抽屜（手機）：從左滑出、寬 78% 最多 320；遮罩與抽屜都停在底部列上緣，底部列照樣點得到。
      上緣從 --top-chrome 下緣開始（#3133；#3144 拿掉 black-translucent 後主畫面 app 也是 0，出口保留）
      （點任一格＝換頁，換頁時收起）。點遮罩、Esc、再按 ☰ 都關；寬度變了（跨斷點、旋轉）也關。
-     內容：最近去過（管理員）＋ nav.drawerGroups（＝「更多」那幾群，扣掉底部列已有的）＋一行身分與登出 -->
+     內容：最近去過（管理員）＋ nav.drawerGroups（管理員、家長列全部，照原本的群，#3153）＋一行登出 -->
 <div
   class="overlay-motion overlay-motion--from-left m-0 top-(--top-chrome) right-auto bottom-[calc(56px+env(safe-area-inset-bottom,0px))] left-0 h-auto max-h-none w-[84%] max-w-[300px] flex-col rounded-r-lg border-0 bg-white p-0 text-zinc-900 shadow-[16px_0_40px_rgb(0_0_0/25%)] open:flex backdrop:hidden wide:hidden"
   id="shell-drawer"
@@ -275,8 +275,8 @@
       </section>
     }
     <!-- 字級（#3087 擁有者 12-17「字太小了」）：項目 16／圖示 18、群條 12、標頭 18／13、最近去過 14、底部 14，一律 token class。
-         群條（橘短條＋小字）＋兩欄純文字列：無框無底，灰線條圖示＋全名（#3048 退回全名，放不下就換行不縮字）；目前頁淡橘底橘字。
-         列高 44（觸控門檻，計畫席 12-12 (a)），列間距 0，靠字級與留白維持輕量 -->
+         群條（橘短條＋小字）＋單欄純文字列（B1，擁有者 12-21；原本兩欄）：無框無底，灰線條圖示＋全名（#3048 退回全名，放不下就換行不縮字）；目前頁淡橘底橘字。
+         列高 48（B1；原本 44＝觸控門檻，計畫席 12-12 (a)），列間距 0，靠字級與留白維持輕量 -->
     @for (group of nav.drawerGroups(); track group.label ?? '') {
       <section [attr.aria-label]="group.label ?? null">
         @if (group.label) {
@@ -286,10 +286,10 @@
             {{ group.label }}
           </h3>
         }
-        <div class="grid grid-cols-2 gap-x-2.5" data-part="drawer-grid">
+        <div class="flex flex-col" data-part="drawer-grid">
           @for (item of group.items; track item.route) {
             <a
-              class="group/di flex min-h-11 min-w-0 items-center gap-2 rounded-sm px-1 text-lg text-zinc-700 no-underline aria-[current=page]:bg-accent-50 aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
+              class="group/di flex min-h-12 min-w-0 items-center gap-3 rounded-sm px-2.5 text-lg text-zinc-700 no-underline aria-[current=page]:bg-accent-50 aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
               data-part="drawer-item"
               [routerLink]="item.route"
               routerLinkActive
@@ -298,7 +298,7 @@
               ><i
                 class="pi {{
                   item.icon
-                }} shrink-0 text-xl text-zinc-400 group-aria-[current=page]/di:text-accent-700"
+                }} w-5 shrink-0 text-center text-xl text-zinc-400 group-aria-[current=page]/di:text-accent-700"
                 aria-hidden="true"
               ></i
               ><span class="min-w-0 leading-tight">{{ item.label }}</span></a
@@ -308,11 +308,11 @@
       </section>
     }
   </div>
-  @if (auth.activeRole(); as role) {
+  @if (auth.activeRole()) {
     <div
-      class="flex shrink-0 items-center gap-2 border-0 border-t border-solid border-zinc-200 py-1 pr-2 pl-3.5 text-base text-zinc-500"
+      class="flex shrink-0 items-center justify-end gap-2 border-0 border-t border-solid border-zinc-200 py-1 pr-2 pl-3.5 text-base text-zinc-500"
     >
-      <span class="min-w-0 flex-1 truncate">{{ displayName() }} · {{ roleLabels[role] }}</span>
+      <!-- 底部只留登出（B1，擁有者 12-21）：名字與身分在標頭已有 -->
       <button
         class="min-h-11 cursor-pointer rounded-sm border-0 bg-transparent px-2 text-base font-semibold text-accent-700 hover:bg-accent-50"
         type="button"

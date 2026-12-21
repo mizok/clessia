@@ -246,22 +246,29 @@ export class NavigationService {
   readonly moreGroups = computed<NavGroup[]>(() => this.groupsWithout(this.topItems()));
 
   /**
-   * 手機側邊抽屜（☰）的分組：同 `moreGroups` 的做法，扣掉的是底部列的格而不是頂欄。
-   * 管理員、家長兩者相同；學生的「成績」不在底部列，進抽屜。老師例外：整份列出（`TEACHER_DRAWER`，#3115）。
+   * 手機側邊抽屜（☰）的分組。
+   * - 管理員、家長：**列全部**（擁有者 12-21，推翻 12-12 定案 D；#3153），底部列那幾頁也在，照原本的群分；
+   *   沒有群的（儀表板）排最前面。鈴鐺那頁照舊不列。
+   * - 學生：照舊扣掉底部列（底部列已有四頁，抽屜只剩「成績」）——12-21 的裁定只講管理員、家長。
+   * - 老師：整份列出（`TEACHER_DRAWER`，#3115）。
    */
-  readonly drawerGroups = computed<NavGroup[]>(() =>
-    this.auth.activeRole() === 'teacher'
-      ? [
-          {
-            items: TEACHER_DRAWER.map((r) => ({
-              label: r.label,
-              icon: r.icon,
-              route: r.absolutePath,
-            })),
-          },
-        ]
-      : this.groupsWithout(this.bottomItems()),
-  );
+  readonly drawerGroups = computed<NavGroup[]>(() => {
+    const role = this.auth.activeRole();
+    if (role === 'teacher') {
+      return [
+        {
+          items: TEACHER_DRAWER.map((r) => ({
+            label: r.label,
+            icon: r.icon,
+            route: r.absolutePath,
+          })),
+        },
+      ];
+    }
+    if (role === 'student') return this.groupsWithout(this.bottomItems());
+    const all = this.groupsWithout([]);
+    return [...all.filter((g) => !g.label), ...all.filter((g) => g.label)];
+  });
 
   private groupsWithout(shown: readonly NavItem[]): NavGroup[] {
     const top = new Set(shown.map((i) => i.route));

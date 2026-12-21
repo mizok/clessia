@@ -358,22 +358,44 @@ describe('NavigationService —— 最近去過（擁有者 12-11，取代釘選
   });
 });
 
-/** 手機底部分頁列＋☰ 側邊抽屜（擁有者 12-12 定案 D；老師與學生的格由計畫席 12-12 定） */
+/**
+ * 手機底部分頁列＋☰ 側邊抽屜（底部列：擁有者 12-12 定案 D；老師與學生的格由計畫席 12-12 定）。
+ * 抽屜：擁有者 12-21 改成管理員、家長列全部，照原本的群排（#3153）。
+ */
 describe('NavigationService —— 手機底部列與抽屜', () => {
   const labels = (items: { label: string }[]) => items.map((i) => i.label);
   const drawerRoutes = (nav: NavigationService) =>
     nav.drawerGroups().flatMap((g) => g.items.map((i) => i.route));
 
-  it('管理員：儀表板、學生、課表、帳單；抽屜＝「更多」', () => {
+  it('管理員：底部列儀表板、學生、課表、帳單；抽屜列全部、照六群排，儀表板沒有群排最上', () => {
     const nav = setup(['*']);
     expect(labels(nav.bottomItems())).toEqual(['儀表板', '學生', '課表', '帳單']);
-    expect(nav.drawerGroups()).toEqual(nav.moreGroups());
+    const groups = nav.drawerGroups();
+    expect(groups.map((g) => [g.label, labels(g.items)])).toEqual([
+      [undefined, ['儀表板']],
+      ['課務管理', ['課程管理', '課堂管理', '課務異動']],
+      [
+        '學務管理',
+        ['學生管理', '家長管理', '公開申請', '報名進出', '學生請假管理', '聯絡簿', '到班打卡'],
+      ],
+      ['考務與成績', ['考試管理', '成績總覽']],
+      ['行政財務', ['費用方案管理', '餐費管理', '繳費紀錄', '營收報表']],
+      ['人事管理', ['人員管理']],
+      ['系統設定', ['系統設定']],
+    ]);
+    // 鈴鐺那頁照舊不在抽屜；桌機「更多」不受影響（仍扣頂欄）
+    expect(drawerRoutes(nav)).not.toContain(RoutesCatalog.ADMIN_NOTIFICATIONS.absolutePath);
+    expect(nav.moreGroups().flatMap((g) => labels(g.items))).not.toContain('儀表板');
   });
 
-  it('沒帳單權限的管理員：帳單那格由「報名」補上，抽屜不再列報名進出', () => {
+  it('沒帳單權限的管理員：帳單那格由「報名」補上，抽屜裡報名進出只出現一次', () => {
     const nav = setup([]);
     expect(labels(nav.bottomItems())).toEqual(['儀表板', '學生', '課表', '報名']);
-    expect(drawerRoutes(nav)).not.toContain(RoutesCatalog.ADMIN_ENROLLMENTS.absolutePath);
+    const routes = drawerRoutes(nav);
+    expect(routes.filter((r) => r === RoutesCatalog.ADMIN_ENROLLMENTS.absolutePath)).toHaveLength(
+      1,
+    );
+    expect(routes).not.toContain(RoutesCatalog.ADMIN_PAYMENTS.absolutePath);
   });
 
   // #3115（計畫席 12-18）：老師的抽屜整份列出、不扣底部列，依老師的一天排、寫全名；頂欄不變
@@ -400,10 +422,14 @@ describe('NavigationService —— 手機底部列與抽屜', () => {
     expect(labels(nav.topItems())).toEqual(['課表', '學生', '成績登錄', '聯絡簿']);
   });
 
-  it('家長：首頁、到班、成績、繳費；抽屜＝「更多」', () => {
+  it('家長：首頁、到班、成績、繳費；抽屜列全部（含底部列四頁）', () => {
     const nav = setup([], 'parent');
     expect(labels(nav.bottomItems())).toEqual(['首頁', '到班', '成績', '繳費']);
-    expect(nav.drawerGroups()).toEqual(nav.moreGroups());
+    const routes = drawerRoutes(nav);
+    for (const item of nav.bottomItems()) expect(routes).toContain(item.route);
+    expect(routes[0]).toBe(RoutesCatalog.PARENT_DASHBOARD.absolutePath);
+    const reach = new Set([...routes, nav.notificationsRoute()]);
+    for (const item of nav.navItems()) expect(reach).toContain(item.route);
   });
 
   it('學生：首頁、課表、作業、到班；成績進抽屜', () => {

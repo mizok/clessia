@@ -201,6 +201,7 @@
 - [[specs/sitemap/_shared/audit-log-dialog]] — AuditLogDialogComponent 的 UI 地圖：唯讀操作紀錄表，由呼叫端指定要看哪些資源類型。
 - [[specs/sitemap/_shared/confirm-dialog]] — ConfirmDialogComponent 的 UI 地圖：訊息 + 取消/確認兩顆鈕，另有一種「必填原因」型態。
 - [[specs/sitemap/_shared/contact-book-entry-dialog]] — ContactBookEntryDialogComponent 的 UI 地圖：管理端與老師端各開一次，而兩邊傳的 data 形狀不同。
+- [[specs/sitemap/_shared/mobile-subtraction]] — 管理端手機功能減法：24 頁 121 項逐一判留／折／砍＋信心＋依據；高信心才砍、低信心一律折；整頁在手機上不特別處理（導覽不收）。手機上哪個動作出現在哪裡以這頁為準。
 - [[specs/sitemap/_shared/parent-child-switcher]] — 家長端橘色頁首上的孩子徽章與切換下拉；三種形態（可切換／靜態／讀取失敗）由 ChildScopeService 決定。
 - [[specs/sitemap/_shared/permission-matrix]] — 九個細部權限各自改變什麼 —— 側欄、進得去哪些頁、頁內按鈕、資料範圍；以及前端只擋四條路由這件事。
 - [[specs/sitemap/_shared/public-shell]] — 六個公開頁共用的外框：橘色品牌面（字標、標語、流場動畫、四條輕量連結、版權）+ 白色主面。
