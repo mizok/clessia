@@ -12,10 +12,12 @@
       title="列印收費單"
       (onClick)="printInvoice()"
     />
+    <!-- 列印收據、記錄退費手機砍（#3156 盤點表：收據要印；退費要比例試算） -->
     <p-button
       icon="pi pi-receipt"
       severity="secondary"
       [text]="true"
+      class="max-[640.02px]:hidden"
       ariaLabel="列印收據"
       [disabled]="receiptNo() === null"
       [attr.title]="receiptNo() === null ? '還沒有收款，沒有收據可印' : '列印收據'"
@@ -26,10 +28,25 @@
         icon="pi pi-reply"
         severity="secondary"
         [text]="true"
+        class="max-[640.02px]:hidden"
         ariaLabel="記錄退費"
         [disabled]="invoice().payments.length === 0"
         [attr.title]="invoice().payments.length === 0 ? '還沒有收款，沒有可退的' : '記錄退費'"
         (onClick)="openPaymentDialog('refund')"
+      />
+    }
+    <!-- 手機（≤640）的 ⋯：作廢帳單折進來（#3156 盤點表：不急、危險動作）；桌機作廢照舊在底部列左邊 -->
+    @if (canVoid()) {
+      <app-popup-menu #moreMenu [model]="moreItems" />
+      <p-button
+        icon="pi pi-ellipsis-h"
+        severity="secondary"
+        [text]="true"
+        class="min-[640.02px]:hidden"
+        ariaLabel="更多動作"
+        #moreButton
+        data-testid="invoice-more"
+        (onClick)="moreMenu.toggle($event)"
       />
     }
   </div>
@@ -436,7 +453,7 @@
   <ng-container dialogFoot>
     @if (canVoid()) {
       <p-button
-        class="mr-auto"
+        class="mr-auto max-[640.02px]:hidden"
         label="作廢帳單"
         [text]="true"
         severity="danger"
@@ -446,7 +463,9 @@
     }
     <p-button label="關閉" [text]="true" severity="secondary" (onClick)="close()" />
     @if (invoice().status === 'paid' && receiptNo() !== null) {
+      <!-- 手機砍（#3156）：繳清的單手機底部列只剩關閉 -->
       <p-button
+        class="max-[640.02px]:hidden"
         label="列印收據"
         icon="pi pi-print"
         data-testid="invoice-print-receipt"

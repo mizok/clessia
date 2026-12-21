@@ -48,7 +48,8 @@
 <!--
   工具列（#3082，共用 app-filter-bar，R5「擁有者 12-17」）：搜尋｜帳單（單選）｜（右）開帳單、手動開一張、匯出、操作紀錄。
   「開帳單」手機獨佔搜尋下一列（#3023 擁有者 12-12）、桌機在頁面行動最左：同一顆渲染兩份，用斷點各藏一份
-  （計畫席 12-18；spec 守「同時只有一顆看得到、徽章同值」）
+  （計畫席 12-18；spec 守「同時只有一顆看得到、徽章同值」）。
+  手機減法（#3156 盤點表）：≤640 開帳單砍（開完要印、裝袋，是櫃台的事）；手動開一張、匯出、操作紀錄折進搜尋那一行的 ⋯
 -->
 <div class="wide:bg-zinc-100">
   <app-filter-bar
@@ -72,11 +73,22 @@
         />
       </p-iconfield>
     </div>
+    <!-- 手機（≤640）的「⋯」在搜尋那一行（同學生頁）：手動開一張、匯出、操作紀錄。桌機這三顆照舊攤在工具列 -->
+    <button
+      filterBarSearch
+      type="button"
+      class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
+      aria-label="更多動作"
+      data-testid="payments-page-menu-mobile"
+      (click)="pageMenu.toggle($event)"
+    >
+      <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
+    </button>
     <!-- 主鈕字跟對話框同一份候選（#3013）：一筆寫名字、多筆「開帳單」＋數字徽章、都開過「開帳單」。A6 `.btn--cta` 13px/600 -->
     <button
       filterBarExtra
       type="button"
-      class="tbar-control inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold text-zinc-900 hover:bg-accent-vivid-2 wide:hidden"
+      class="tbar-control inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-accent-vivid bg-accent-vivid px-4 text-md leading-normal font-semibold text-zinc-900 hover:bg-accent-vivid-2 max-[640.02px]:hidden wide:hidden"
       data-testid="open-billing-run"
       (click)="openBillingRun()"
     >
@@ -112,7 +124,8 @@
       <!-- #2621 C-47：手機不再有底部托盤（它蓋住最後一列的「收款」）。次鈕「手動開一張」；<640 在條件 chip 列後面是文字鈕，字寫出來 -->
       <button
         type="button"
-        class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-md leading-normal font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:w-auto wide:px-4"
+        class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-md leading-normal font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 max-[640.02px]:hidden wide:w-auto wide:px-4"
+        data-testid="open-create"
         title="手動開一張"
         (click)="openCreateDialog()"
       >
@@ -121,7 +134,7 @@
       </button>
       <button
         type="button"
-        class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50"
+        class="tbar-control-square inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 max-[640.02px]:hidden"
         aria-label="匯出"
         title="匯出"
         popovertarget="payments-export"
@@ -131,9 +144,10 @@
         ><span class="min-[640.02px]:hidden">匯出</span>
       </button>
       <!-- 操作紀錄：全站同一顆時鐘圖示鈕（#2006；原本收在「⋯」選單，選單裡只有它） -->
-      <app-audit-log-button (opened)="openAuditLog()" />
+      <app-audit-log-button class="max-[640.02px]:hidden" (opened)="openAuditLog()" />
     </app-page-actions>
   </app-filter-bar>
+  <app-popup-menu #pageMenu [model]="pageMenuItems" />
   <!-- 匯出帳單（A6 billing.html `.xp`）：原生 popover，同報表、家長餐費的匯出（#2290 匯出系列統一）。
        桌機貼著匯出鈕往下開，手機是底部面板 -->
   <div
@@ -243,8 +257,14 @@
       筆報名還沒開第一張帳單
     </app-todo-banner>
   </div>
-  <!-- 開帳入口搬家③：每月 1 日起，這個月的開帳還沒跑就一直在；點了開開帳對話框預選這個月 -->
-  <div appHeightFollow appHeightFollowGrow>
+  <!-- 開帳入口搬家③：每月 1 日起，這個月的開帳還沒跑就一直在；點了開開帳對話框預選這個月。
+       ③④ 手機（≤640）不出（#3156 計畫席 12-21：開帳手機砍了，提醒了也做不了；儀表板待處理「其他」裡有） -->
+  <div
+    class="max-[640.02px]:hidden"
+    data-testid="month-run-wrap"
+    appHeightFollow
+    appHeightFollowGrow
+  >
     <app-todo-banner
       class="block"
       data-testid="month-run-banner"
@@ -258,7 +278,12 @@
   </div>
   <!-- ④：期繳一期一行（開始前 N 天起；已開始、已結束還沒開的轉黃），點了預選那一期 -->
   @for (p of periodRunsDue(); track p.periodId) {
-    <div appHeightFollow appHeightFollowGrow>
+    <div
+      class="max-[640.02px]:hidden"
+      data-testid="period-run-wrap"
+      appHeightFollow
+      appHeightFollowGrow
+    >
       <app-todo-banner
         class="block"
         data-testid="period-run-banner"
@@ -304,7 +329,14 @@
           alt=""
           decoding="async"
         />
-        <p-button [label]="runTitle()" icon="pi pi-receipt" (onClick)="openBillingRun()" />
+        <!-- 手機砍（#3156：開帳是櫃台的事），同工具列那顆 -->
+        <p-button
+          class="max-[640.02px]:hidden"
+          data-testid="never-billed-run"
+          [label]="runTitle()"
+          icon="pi pi-receipt"
+          (onClick)="openBillingRun()"
+        />
       </div>
     } @else if (chapterMode()) {
       <!-- 桌機手機都是逾期章在前、三條摘要列在後（D2：依學生合併後逾期清單變短，N-11 的前提不在了） -->

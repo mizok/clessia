@@ -1,7 +1,9 @@
 <div class="invoice-actions flex flex-wrap items-center justify-end gap-2">
-  <!-- 詳情：每一列都有（含已作廢），最左；開的是跟期別鈕同一個帳單詳情 -->
+  <!-- 詳情：每一列都有（含已作廢），最左；開的是跟期別鈕同一個帳單詳情。
+       精簡版手機（≤640）收進 ⋯（#3156 盤點表：點期別就是詳情，卡片上一顆主要動作、其餘進 ⋯）；非精簡版沒有 ⋯，照留 -->
   <button
     type="button"
+    [class]="compact() ? 'max-[640.02px]:hidden' : ''"
     class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 bg-transparent px-2 text-md font-semibold whitespace-nowrap text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-accent-500 wide:h-[30px] wide:text-sm"
     data-testid="invoice-detail"
     [attr.aria-label]="'詳情：' + name() + ' 的帳單'"
@@ -32,9 +34,10 @@
     </button>
   }
   @if (showReceipt() && (!compact() || primary() === 'receipt')) {
+    <!-- 收據手機砍（#3156 盤點表：收據要從櫃台印表機出來） -->
     <button
       type="button"
-      class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-normal font-semibold wide:px-3 wide:text-sm wide:h-[30px] whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500"
+      class="max-[640.02px]:hidden inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-normal font-semibold wide:px-3 wide:text-sm wide:h-[30px] whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500"
       [attr.aria-label]="'開啟 ' + name() + ' 的帳單、列印收據'"
       (click)="receipt.emit()"
     >
@@ -43,9 +46,12 @@
   }
   @if (compact() && overflowItems().length > 0) {
     <app-popup-menu #more [model]="overflowItems()" />
+    <!-- 桌機 ⋯ 裡沒東西時（只有手機才有的詳情）整顆只在手機出現 -->
     <button
       type="button"
       class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-4 text-base leading-normal font-semibold wide:px-3 wide:text-sm wide:h-[30px] whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-accent-500"
+      [class]="desktopOverflow() ? '' : 'min-[640.02px]:hidden'"
+      data-testid="invoice-more"
       [attr.aria-label]="'更多：' + name() + ' 的帳單動作'"
       (click)="more.toggle($event)"
     >

@@ -139,6 +139,9 @@ describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
     );
     expect(lines).toEqual(['7 月學費 收 2,000 元 · 繳清', '8 月學費 收 3,000 元 · 繳清']);
     expect(el.querySelectorAll('app-receipt-print')).toHaveLength(2);
+    expect(footAt(el, 390)).toEqual(['完成']);
+    expect(footAt(el, 700)).toEqual(['列印收據', '完成']);
+    expect(footAt(el, 1280)).toEqual(['完成', '列印收據']);
     button('完成')!.click();
     expect(close).toHaveBeenCalledWith(true);
   });
@@ -228,3 +231,17 @@ describe('BatchPaymentDialogComponent（#2651 N-9）', () => {
     expect(toast.detail).not.toMatch(/再試|再按一次|稍後/);
   });
 });
+
+/**
+ * 收完的底部列：≤640 列印收據砍（#3156 盤點表：收據要從櫃台印表機出來），只剩完成；641 以上照有。
+ * jsdom 沒有 media query，看 p-button 宿主上的斷點 class：寬度 w 看得到＝沒有在那個寬度藏
+ */
+function footAt(root: HTMLElement, w: 390 | 700 | 1280): string[] {
+  const hiddenAt = (cls: string[]) =>
+    (w <= 640 && cls.includes('max-[640.02px]:hidden')) ||
+    (w <= 860 && cls.includes('max-wide:hidden')) ||
+    (w > 860 && cls.includes('wide:hidden'));
+  return [...root.querySelectorAll('.form-dialog__footer p-button')]
+    .filter((b) => !hiddenAt([...b.classList]))
+    .map((b) => b.textContent!.trim());
+}

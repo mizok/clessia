@@ -50,9 +50,26 @@ const PAGES = [
       { role, path, name: `${role}-bell`, steps: [{ css: '[data-part="bell"]' }], expectPath: `/${role}/notifications` },
     ];
   }),
+  // 開帳單（#3156 盤點表：手機砍）只掃桌機
+  {
+    role: 'admin',
+    path: '/admin/payments',
+    name: 'admin-payments-dialog-^開 \\d+',
+    onlyWide: true,
+    steps: [{ btn: '^開 \\d+ 月的帳單' }],
+  },
+  // 手動開一張（#3156：手機折進搜尋那一行的 ⋯）；畫面名不變，baseline 照舊
+  {
+    role: 'admin',
+    path: '/admin/payments',
+    name: 'admin-payments-dialog-手動開一張',
+    steps: [
+      { css: '[data-testid="payments-page-menu-mobile"]', onlyNarrow: true },
+      { css: '[role="menuitem"]:has-text("手動開一張")', onlyNarrow: true },
+      { btn: '手動開一張', onlyWide: true },
+    ],
+  },
   ...[
-    ['payments', '^開 \\d+ 月的帳單'],
-    ['payments', '手動開一張'],
     ['payments', '記錄 .* 的收款'],
     ['courses', '新增課程'],
     ['fee-templates', '新增價目表'],
@@ -160,6 +177,7 @@ const results = [];
 const lost = [];
 for (const width of WIDTHS) {
   for (const p of PAGES) {
+    if (p.onlyWide && width <= 600) continue;
     const ctx = p.role
       ? await browser.newContext({ viewport: { width, height: 900 }, storageState: states[p.role] })
       : await newContext(width, null);

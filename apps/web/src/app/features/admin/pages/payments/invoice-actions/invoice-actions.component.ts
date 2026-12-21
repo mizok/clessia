@@ -45,16 +45,35 @@ export class InvoiceActionsComponent {
     return null;
   });
 
-  /** 精簡版收進「⋯」的動作（主要鈕以外、做得了的） */
+  /**
+   * 精簡版收進「⋯」的動作（主要鈕以外、做得了的）。手機減法（#3156 盤點表，斷點 640 同頁面工具列）：
+   * 詳情手機收進來（桌機攤在列上）；收據手機砍（桌機照有）
+   */
   protected readonly overflowItems = computed<MenuItem[]>(() => {
     const primary = this.primary();
-    const items: MenuItem[] = [];
+    const items: MenuItem[] = [
+      {
+        label: '詳情',
+        icon: 'pi pi-file',
+        styleClass: 'min-[640.02px]:hidden',
+        command: () => this.detail.emit(),
+      },
+    ];
     if (primary !== 'collect' && this.showCollect()) {
       items.push({ label: '收款', icon: 'pi pi-wallet', command: () => this.collect.emit() });
     }
     if (primary !== 'receipt' && this.showReceipt()) {
-      items.push({ label: '收據', icon: 'pi pi-receipt', command: () => this.receipt.emit() });
+      items.push({
+        label: '收據',
+        icon: 'pi pi-receipt',
+        styleClass: 'max-[640.02px]:hidden',
+        command: () => this.receipt.emit(),
+      });
     }
     return items;
   });
+  /** 桌機 ⋯ 裡有沒有東西（詳情只在手機進 ⋯）；沒有的話 ⋯ 鈕桌機不畫 */
+  protected readonly desktopOverflow = computed(() =>
+    this.overflowItems().some((i) => i.styleClass !== 'min-[640.02px]:hidden'),
+  );
 }

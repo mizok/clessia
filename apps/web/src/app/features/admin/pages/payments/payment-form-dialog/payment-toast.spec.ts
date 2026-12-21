@@ -151,6 +151,9 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
     );
     expect(button('列印收據')).toBeTruthy();
     expect(button('取消')).toBeUndefined();
+    expect(footAt(el, 390)).toEqual(['完成']);
+    expect(footAt(el, 700)).toEqual(['列印收據', '完成']);
+    expect(footAt(el, 1280)).toEqual(['完成', '列印收據']);
     expect(add).not.toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();
   });
@@ -237,3 +240,17 @@ describe('PaymentFormDialogComponent：標頭寫期別與到期日（#2316）', 
     );
   });
 });
+
+/**
+ * 收完的底部列：≤640 列印收據砍（#3156 盤點表：收據要從櫃台印表機出來），只剩完成；641 以上照有。
+ * jsdom 沒有 media query，看 p-button 宿主上的斷點 class：寬度 w 看得到＝沒有在那個寬度藏
+ */
+function footAt(root: HTMLElement, w: 390 | 700 | 1280): string[] {
+  const hiddenAt = (cls: string[]) =>
+    (w <= 640 && cls.includes('max-[640.02px]:hidden')) ||
+    (w <= 860 && cls.includes('max-wide:hidden')) ||
+    (w > 860 && cls.includes('wide:hidden'));
+  return [...root.querySelectorAll('.form-dialog__footer p-button')]
+    .filter((b) => !hiddenAt([...b.classList]))
+    .map((b) => b.textContent!.trim());
+}

@@ -72,6 +72,31 @@ describe('PopupMenuComponent', () => {
     expect(querySelectorAllItems().length).toBe(0);
   });
 
+  // #3156：觸發鈕在對話框裡時，Esc 冒泡到 app-dialog-frame 會把整個對話框關掉 —— 開著的選單要先吃掉
+  it('選單開著按 Esc：只關選單，外層（對話框）收不到這個 Esc；關了之後 Esc 照常往外送', () => {
+    const fixture = TestBed.createComponent(HostComponent);
+    fixture.componentInstance.items = [{ label: '作廢帳單' }];
+    fixture.detectChanges();
+    const trigger = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
+    const outer = vi.fn();
+    fixture.nativeElement.addEventListener('keydown', outer);
+    const esc = () => {
+      const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      trigger.dispatchEvent(e);
+      return e;
+    };
+
+    trigger.click();
+    fixture.detectChanges();
+    expect(querySelectorAllItems().length).toBe(1);
+    expect(esc().defaultPrevented).toBe(true);
+    expect(querySelectorAllItems().length).toBe(0);
+    expect(outer).not.toHaveBeenCalled();
+
+    expect(esc().defaultPrevented).toBe(false);
+    expect(outer).toHaveBeenCalledTimes(1);
+  });
+
   it('點擊項目會執行 command 並關閉 overlay', () => {
     const command = vi.fn();
     const fixture = TestBed.createComponent(HostComponent);

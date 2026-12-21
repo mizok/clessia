@@ -49,6 +49,8 @@ import {
 } from '@shared/components/filter-bar/filter-bar.component';
 import { PagerComponent } from '@shared/components/pager/pager.component';
 import { MessageService } from 'primeng/api';
+import type { MenuItem } from 'primeng/api';
+import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import { AppVersionService } from '@core/app-version.service';
 import { DialogService } from 'primeng/dynamicdialog';
 
@@ -201,6 +203,7 @@ function singleGroup(invoice: Invoice): InvoiceStudentGroup {
     InputTextModule,
     TodoBannerComponent,
     SettingSourceComponent,
+    PopupMenuComponent,
   ],
   providers: [DialogService],
   templateUrl: './payments.page.html',
@@ -1009,6 +1012,21 @@ export class PaymentsPage implements OnInit {
     } finally {
       this.exporting.set(false);
     }
+  }
+
+  /**
+   * 手機（≤640）搜尋那一行的「⋯」（#3156 盤點表：手動開一張、匯出、操作紀錄折）。桌機這三顆攤在工具列，
+   * 選單只在手機有入口；字寫全名（工具列手機短字「紀錄」，選單寫「操作紀錄」）
+   */
+  protected readonly pageMenuItems: MenuItem[] = [
+    { label: '手動開一張', icon: 'pi pi-plus', command: () => this.openCreateDialog() },
+    { label: '匯出', icon: 'pi pi-download', command: () => this.openExport() },
+    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+  ];
+  private readonly exportPopover = viewChild<ElementRef<HTMLElement>>('exportPopover');
+  /** 從選單開匯出面板（工具列那顆走 popovertarget）；手機是底部面板，`placeExport` 不定位 */
+  protected openExport(): void {
+    this.exportPopover()?.nativeElement.showPopover();
   }
 
   protected openAuditLog(): void {

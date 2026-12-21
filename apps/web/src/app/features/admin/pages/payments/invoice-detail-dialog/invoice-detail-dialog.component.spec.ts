@@ -318,10 +318,11 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
       const { el } = mount();
       const head = el.querySelector('.dialog-header-inline')!;
       const icons = [...head.querySelectorAll('[data-testid="invoice-secondary-actions"] button')];
-      expect(icons.map(name)).toEqual(['列印收費單', '列印收據', '記錄退費']);
+      // 最後一顆 ⋯ 只在手機（#3156，見下面「手機減法」）
+      expect(icons.map(name)).toEqual(['列印收費單', '列印收據', '記錄退費', '更多動作']);
       // #3155：列印收費單手機砍（桌機照有）
       expect(icons[0].closest('p-button')!.classList).toContain('max-[640.02px]:hidden');
-      expect(icons.map((b) => b.closest('[title]')?.getAttribute('title'))).toEqual([
+      expect(icons.slice(0, 3).map((b) => b.closest('[title]')?.getAttribute('title'))).toEqual([
         '列印收費單',
         '還沒有收款，沒有收據可印',
         '還沒有收款，沒有可退的',
@@ -423,6 +424,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
         '列印收費單',
         '列印收據',
         '記錄退費',
+        '更多動作', // 手機才看得到（#3156）；桌機藏起來不進 Tab
         '關閉',
         '展開詳細資訊', // 收款那一列（responsive-table）
         '簡訊內文的匯款資訊來自分校設定，點這裡改',
@@ -438,6 +440,60 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
         '關閉',
         '記錄收款',
       ]);
+    });
+  });
+
+  // 手機減法 D（#3156 盤點表）：≤640 列印收據、記錄退費砍；作廢帳單折進標題旁 ⋯。桌機不變。
+  // jsdom 沒有 media query：手機看得到＝沒有 max-[640.02px]:hidden，桌機看得到＝沒有 min-[640.02px]:hidden
+  describe('手機減法（#3156）', () => {
+    const MOBILE_HIDDEN = 'max-[640.02px]:hidden';
+    const DESKTOP_HIDDEN = 'min-[640.02px]:hidden';
+    const label = (b: Element) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim();
+    /** 看得到的鈕（藏的 class 掛在 p-button 宿主上） */
+    const shown = (root: Element, selector: string, hidden: string) =>
+      [...root.querySelectorAll(selector)]
+        .filter((b) => !b.closest('p-button')?.classList.contains(hidden))
+        .map(label);
+    const head = '[data-testid="invoice-secondary-actions"] button';
+    const foot = '.form-dialog__footer button';
+    const more = (fixture: { componentInstance: unknown }) =>
+      (fixture.componentInstance as { moreItems: { label: string; danger?: boolean }[] }).moreItems;
+
+    it('手機・待繳：標題旁只剩 ⋯（作廢帳單，紅字），底部列沒有作廢', () => {
+      const { el, fixture } = mount();
+      expect(shown(el, head, MOBILE_HIDDEN)).toEqual(['更多動作']);
+      expect(more(fixture)).toEqual([expect.objectContaining({ label: '作廢帳單', danger: true })]);
+      expect(shown(el, foot, MOBILE_HIDDEN)).toEqual(['關閉', '記錄收款']);
+    });
+
+    it('桌機・待繳：列印收費單、列印收據、記錄退費照在，作廢在底部列，沒有 ⋯', () => {
+      const { el } = mount();
+      expect(shown(el, head, DESKTOP_HIDDEN)).toEqual(['列印收費單', '列印收據', '記錄退費']);
+      expect(shown(el, foot, DESKTOP_HIDDEN)).toEqual(['作廢帳單', '關閉', '記錄收款']);
+    });
+
+    it('手機・已繳清：底部列印收據砍，只剩關閉', () => {
+      const { el } = mount({ status: 'paid', netPaid: 4500, payments: [payment] as never });
+      expect(shown(el, foot, MOBILE_HIDDEN)).toEqual(['關閉']);
+    });
+
+    it('桌機・已繳清：底部主鈕照舊是列印收據', () => {
+      const { el } = mount({ status: 'paid', netPaid: 4500, payments: [payment] as never });
+      expect(shown(el, foot, DESKTOP_HIDDEN)).toEqual(['作廢帳單', '關閉', '列印收據']);
+    });
+
+    it('⋯ 的作廢帳單開同一個作廢確認', () => {
+      const { fixture, open } = mount();
+      (
+        fixture.componentInstance as unknown as { moreItems: { command: () => void }[] }
+      ).moreItems[0].command();
+      expect(open.mock.calls[0][1]).toEqual(expect.objectContaining({ header: '作廢這張帳單？' }));
+    });
+
+    it('沒有作廢權限、或已作廢：沒有 ⋯（裡面只有作廢）', () => {
+      expect(mount({}, false).el.querySelector('[data-testid="invoice-more"]')).toBeNull();
+      TestBed.resetTestingModule();
+      expect(mount({ status: 'void' }).el.querySelector('[data-testid="invoice-more"]')).toBeNull();
     });
   });
 

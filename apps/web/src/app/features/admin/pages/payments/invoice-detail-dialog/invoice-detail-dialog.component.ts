@@ -5,7 +5,7 @@ import {
   inject,
   signal,
   viewChild,
-  type ElementRef,
+  ElementRef,
 } from '@angular/core';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { DecimalPipe } from '@angular/common';
@@ -14,6 +14,8 @@ import { TextareaModule } from 'primeng/textarea';
 
 import { ButtonModule } from 'primeng/button';
 import { MessageService } from 'primeng/api';
+import type { MenuItem } from 'primeng/api';
+import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { AuthService } from '@core/auth.service';
@@ -90,6 +92,7 @@ import { RtRowDirective } from '@shared/components/responsive-table/rt-row.direc
     ParentReportBlockComponent,
     RouterLink,
     TooltipModule,
+    PopupMenuComponent,
   ],
   templateUrl: './invoice-detail-dialog.component.html',
 })
@@ -152,6 +155,22 @@ export class InvoiceDetailDialogComponent {
   protected readonly canVoid = computed(
     () => !this.isVoided() && this.auth.hasPermission('manage_finance'),
   );
+  /**
+   * 手機標題旁的 ⋯（#3156）：只有作廢帳單，跟 canVoid 一起出現。
+   * 選單關掉時焦點掉到 body：先還給 ⋯，作廢確認關掉後才回得來（A18），詳情的 Esc 也才收得到
+   */
+  protected readonly moreItems: MenuItem[] = [
+    {
+      label: '作廢帳單',
+      icon: 'pi pi-ban',
+      danger: true,
+      command: () => {
+        this.moreButton()?.nativeElement.querySelector('button')?.focus();
+        this.openVoidDialog();
+      },
+    },
+  ];
+  private readonly moreButton = viewChild('moreButton', { read: ElementRef });
   /**
    * 收費單附的整月訂餐表（擁有者 12-08）：有餐費明細才讀；`loading` 時不讓印（印出來會少一張表），
    * `failed` 印一行說沒附上 —— 不悄悄少印
