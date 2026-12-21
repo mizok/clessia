@@ -3,7 +3,7 @@ title: 對話框與貼底面板的共用規則（app-dialog-frame）
 summary: 全站對話框收斂成共用殼 app-dialog-frame（h2＋關閉、不放副標、內距、sticky 底部、手機貼底抽屜的底部留白）；寬三種 --dlg-w-sm/md/lg、左右內距 --dlg-pad-x（24／手機 16）、貼底底部留白 --sheet-foot-gap＋safe-area 只墊一次；進退場時長走 --motion-* token，減少動態時只淡入淡出。手機操作量分級（L1～L4：選填收合、抽屜內分步 app-dialog-steps、整頁），送出鈕一律在 sticky 底部列。#2290 第 3 步分批遷移中。
 category: architecture
 status: developing
-updated: 2026-12-20
+updated: 2026-12-21
 tags: [architecture, dialog, a6, motion, accessibility]
 ---
 
@@ -67,6 +67,8 @@ tags: [architecture, dialog, a6, motion, accessibility]
 | L4 整頁 | L3 且有可重複列或會疊第二層對話框 | 手機改整頁（開課班、學生表單，各自設計）                                                                                                      |
 
 **全級共通**：送出／主要動作一律在殼的 sticky 底部列，**不放內容區**；底部列最多「1 主要＋1 次要」，其他動作進標題旁「⋯」或內容區的連結樣式。
+
+**標題旁的「⋯」用 `app-popup-menu`**（#3156 帳單詳情的「作廢帳單」第一個用到）：全站只有它用 CDK overlay，CDK 預設容器 z-index 1000 會壓在 PrimeNG 對話框遮罩（1101 起跳）底下，所以 `styles.css` 把 `.cdk-overlay-container` 墊到 1200（不追 PrimeNG 連開多層時的動態 z）。選單開著時 Esc 只關選單（`app-popup-menu` 在 capture 階段吃掉，`app-dialog-frame` 收不到）；選單項目開下一層對話框前，先把焦點還給 ⋯，下一層關掉時焦點才回得來。
 
 **L3 分步怎麼寫**：
 

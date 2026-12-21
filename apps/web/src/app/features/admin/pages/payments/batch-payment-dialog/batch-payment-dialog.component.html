@@ -115,8 +115,9 @@
         icon="pi pi-print"
         (onClick)="printReceipts()"
       />
+      <!-- ≤640 砍（#3156 盤點表：收據要從櫃台印表機出來），只剩完成 -->
       <p-button
-        class="wide:hidden"
+        class="max-[640.02px]:hidden wide:hidden"
         label="列印收據"
         icon="pi pi-print"
         [outlined]="true"

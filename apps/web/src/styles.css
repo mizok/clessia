@@ -2048,3 +2048,10 @@
     display: none;
   }
 }
+/* CDK overlay 容器墊到 PrimeNG 對話框上面（#3156，計畫席 12-21 選 A）：全站只有 app-popup-menu 用 CDK overlay，
+   CDK 預設 z-index 1000，PrimeNG 對話框遮罩從 1101 起跳（連開兩層往上疊 1102…），對話框裡的 ⋯ 選單原本開在遮罩底下看不到。
+   1200 夠用就好，不追 PrimeNG 的動態 z。不在 layer 裡、而且要比 CDK 執行時注入的 `.cdk-overlay-container` 多一層 specificity
+   （同為未分層，注入的那支排在後面會贏） */
+body > .cdk-overlay-container {
+  z-index: 1200;
+}

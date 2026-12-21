@@ -120,35 +120,72 @@ describe('InvoiceActionsComponent', () => {
       fixture.detectChanges();
       host = fixture.nativeElement as HTMLElement;
     };
-    const overflow = () =>
+    /**
+     * 手機減法（#3156）靠 640 斷點的 class 藏（jsdom 沒有 media query）：
+     * 桌機看得到＝沒有 min-[640.02px]:hidden，手機看得到＝沒有 max-[640.02px]:hidden
+     */
+    const MOBILE_HIDDEN = 'max-[640.02px]:hidden';
+    const DESKTOP_HIDDEN = 'min-[640.02px]:hidden';
+    const shown = (hidden: string) =>
+      Array.from(host.querySelectorAll('button'))
+        .filter((b) => !b.className.split(' ').includes(hidden))
+        .map((b) => b.textContent?.trim() || b.getAttribute('aria-label'));
+    const items = () =>
       (
         fixture.componentInstance as unknown as {
-          overflowItems: () => { label: string; command: () => void }[];
+          overflowItems: () => { label: string; styleClass?: string; command: () => void }[];
         }
       ).overflowItems();
+    const menu = (hidden: string) =>
+      items()
+        .filter((i) => i.styleClass !== hidden)
+        .map((i) => i.label);
 
-    it('未繳清：主要鈕是「收款」，沒有其他動作所以沒有 ⋯', async () => {
+    it('未繳清・桌機：詳情、收款攤在列上，沒有 ⋯', async () => {
       await setupCompact(invoice());
-      expect(labels()).toEqual(['詳情', '收款']);
-      expect(host.querySelector('button[aria-label^="更多"]')).toBeNull();
-      expect(overflow()).toEqual([]);
+      expect(shown(DESKTOP_HIDDEN)).toEqual(['詳情', '收款']);
+      expect(menu(DESKTOP_HIDDEN)).toEqual([]);
     });
 
-    it('部分繳：收款為主，收據在 ⋯；選單項目發自己的事件', async () => {
-      await setupCompact(invoice({ status: 'partial', netPaid: 1000, payments: [payment] }));
-      expect(labels()).toEqual(['詳情', '收款', '']);
-      expect(overflow().map((i) => i.label)).toEqual(['收據']);
+    it('未繳清・手機：列上只有收款＋⋯，詳情收進 ⋯（#3156）', async () => {
+      await setupCompact(invoice());
+      expect(shown(MOBILE_HIDDEN)).toEqual(['收款', '更多：王小明 的帳單動作']);
+      expect(menu(MOBILE_HIDDEN)).toEqual(['詳情']);
       const events: string[] = [];
-      fixture.componentInstance.collect.subscribe(() => events.push('collect'));
+      fixture.componentInstance.detail.subscribe(() => events.push('detail'));
+      items()
+        .find((i) => i.label === '詳情')!
+        .command();
+      expect(events).toEqual(['detail']);
+    });
+
+    it('部分繳・桌機：收款為主，收據在 ⋯；選單項目發自己的事件', async () => {
+      await setupCompact(invoice({ status: 'partial', netPaid: 1000, payments: [payment] }));
+      expect(shown(DESKTOP_HIDDEN)).toEqual(['詳情', '收款', '更多：王小明 的帳單動作']);
+      expect(menu(DESKTOP_HIDDEN)).toEqual(['收據']);
+      const events: string[] = [];
       fixture.componentInstance.receipt.subscribe(() => events.push('receipt'));
-      overflow().forEach((i) => i.command());
+      items()
+        .find((i) => i.label === '收據')!
+        .command();
       expect(events).toEqual(['receipt']);
     });
 
-    it('繳清：只有「收據」一顆，沒有 ⋯', async () => {
+    it('部分繳・手機：收據砍（要印），⋯ 只有詳情', async () => {
+      await setupCompact(invoice({ status: 'partial', netPaid: 1000, payments: [payment] }));
+      expect(shown(MOBILE_HIDDEN)).toEqual(['收款', '更多：王小明 的帳單動作']);
+      expect(menu(MOBILE_HIDDEN)).toEqual(['詳情']);
+    });
+
+    it('繳清・桌機：只有「收據」一顆，沒有 ⋯', async () => {
       await setupCompact(invoice({ status: 'paid', netPaid: 3000, payments: [payment] }));
-      expect(labels()).toEqual(['詳情', '收據']);
-      expect(host.querySelector('button[aria-label^="更多"]')).toBeNull();
+      expect(shown(DESKTOP_HIDDEN)).toEqual(['詳情', '收據']);
+    });
+
+    it('繳清・手機：收據砍，列上只剩 ⋯（裡面是詳情）', async () => {
+      await setupCompact(invoice({ status: 'paid', netPaid: 3000, payments: [payment] }));
+      expect(shown(MOBILE_HIDDEN)).toEqual(['更多：王小明 的帳單動作']);
+      expect(menu(MOBILE_HIDDEN)).toEqual(['詳情']);
     });
   });
 });

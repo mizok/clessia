@@ -83,19 +83,25 @@ export class PopupMenuComponent implements OnDestroy {
     const portal = new TemplatePortal(this.menuTemplate(), this.vcr);
     this.overlayRef.attach(portal);
 
-    // 點 backdrop 或按 Escape 關閉；overlayRef dispose 時訂閱會自動結束
+    // 點 backdrop 關閉；overlayRef dispose 時訂閱會自動結束
     this.overlayRef.backdropClick().subscribe(() => this.hide());
-    this.overlayRef.keydownEvents().subscribe((keyEvent) => {
-      if (keyEvent.key === 'Escape') {
-        this.hide();
-      }
-    });
+    // Esc 只關選單（#3156）：焦點常留在觸發鈕上，觸發鈕在對話框裡時 Esc 會先冒泡到 app-dialog-frame 把整個對話框關掉
+    // （CDK 的 keydownEvents 掛在 body，輪不到它）。開著時在 capture 階段先吃掉：preventDefault＋stopPropagation
+    document.addEventListener('keydown', this.onEscape, true);
 
     // 避免 click 冒泡到 document 導致剛開就被 backdrop 關掉
     event.stopPropagation?.();
   }
 
+  private readonly onEscape = (keyEvent: KeyboardEvent): void => {
+    if (keyEvent.key !== 'Escape') return;
+    keyEvent.preventDefault();
+    keyEvent.stopPropagation();
+    this.hide();
+  };
+
   hide(): void {
+    document.removeEventListener('keydown', this.onEscape, true);
     if (this.overlayRef) {
       this.overlayRef.dispose();
       this.overlayRef = null;

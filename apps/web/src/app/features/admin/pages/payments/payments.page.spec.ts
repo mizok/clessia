@@ -749,6 +749,10 @@ describe('PaymentsPage', () => {
       expect(empty.querySelector('h2, h3')).toBeNull();
       // 字跟工具列主鈕同一份（#3013）
       expect(empty.textContent?.trim()).toBe(component['runTitle']());
+      // #3156：手機砍（同工具列那顆），桌機照有
+      const run = empty.querySelector('[data-testid="never-billed-run"]')!;
+      expect(run.className.split(/\s+/)).toContain('max-[640.02px]:hidden');
+      expect(run.className.split(/\s+/)).not.toContain('min-[640.02px]:hidden');
     });
 
     it('A-0／B-0 還沒回來：h1 不寫字（不退回頁名）、副行空、摘要列不畫', async () => {
@@ -1459,10 +1463,21 @@ describe('PaymentsPage', () => {
       expect(due?.textContent).toContain('逾期');
       expect(el().querySelector('li .text-lg.font-semibold')?.textContent).toContain('4,500');
       // #2651 N-10：逾期列在主要鈕前多一顆無框的「聯絡家長」（次要，手機短字「聯絡」）
-      const buttons = Array.from(el().querySelectorAll('li app-invoice-actions button')).map((b) =>
-        b.getAttribute('aria-label'),
-      );
-      expect(buttons).toEqual(['詳情：陳小明 的帳單', '聯絡 陳小明 的家長', '記錄 陳小明 的收款']);
+      // #3156：手機（≤640）詳情收進 ⋯；桌機沒有 ⋯（裡面只有手機才有的詳情）
+      const buttons = (hidden: string) =>
+        Array.from(el().querySelectorAll('li app-invoice-actions button'))
+          .filter((b) => !b.className.split(/\s+/).includes(hidden))
+          .map((b) => b.getAttribute('aria-label'));
+      expect(buttons('min-[640.02px]:hidden')).toEqual([
+        '詳情：陳小明 的帳單',
+        '聯絡 陳小明 的家長',
+        '記錄 陳小明 的收款',
+      ]);
+      expect(buttons('max-[640.02px]:hidden')).toEqual([
+        '聯絡 陳小明 的家長',
+        '記錄 陳小明 的收款',
+        '更多：陳小明 的帳單動作',
+      ]);
     });
 
     it('年級不認得就不顯示原始代碼', async () => {
@@ -2003,11 +2018,13 @@ describe('PaymentsPage', () => {
         expect(b.className).not.toMatch(/\b(wide:)?(h|size)-\d/);
       }
       expect(el().querySelector('button[aria-label="操作紀錄"]')!.textContent).toContain('紀錄');
-      // #2006：操作紀錄改成共用的時鐘圖示鈕，原本只裝它的「⋯」拿掉
+      // #2006：操作紀錄改成共用的時鐘圖示鈕，原本只裝它的「⋯」拿掉（桌機）；#3156 起手機另有一顆 ⋯
       expect(
         el().querySelector('app-audit-log-button button[aria-label="操作紀錄"]'),
       ).not.toBeNull();
-      expect(el().querySelector('button[aria-label="更多動作"]')).toBeNull();
+      const more = el().querySelectorAll('button[aria-label="更多動作"]');
+      expect(more).toHaveLength(1);
+      has(more[0], 'min-[640.02px]:hidden');
     });
 
     it('逾期章頭（E1）：紅色大字 h2（可聚焦）→「N 位 · M 張」→「NT$ …」；手機一行接金額、桌機另一行', async () => {
@@ -2526,6 +2543,74 @@ describe('PaymentsPage', () => {
     it('篩「家長回報待確認」空了：說沒有', () => {
       component['setFilter']('reported');
       expect(component['emptyStateTitle']()).toBe('沒有家長回報待確認的帳單');
+    });
+  });
+
+  // 手機減法 D（#3156 盤點表，擁有者 12-21 照表）：≤640 砍開帳單；手動開一張、匯出、操作紀錄折進 ⋯。桌機不變
+  // jsdom 沒有 media query：手機看得到＝沒有 max-[640.02px]:hidden，桌機看得到＝沒有 min-[640.02px]:hidden／max-wide:hidden
+  describe('手機減法（#3156）', () => {
+    const host = () => fixture.nativeElement as HTMLElement;
+    const classes = (e: Element) => e.className.split(/\s+/);
+    const mobileShown = (e: Element) => !classes(e).includes('max-[640.02px]:hidden');
+    const desktopShown = (e: Element) =>
+      !classes(e).includes('min-[640.02px]:hidden') && !classes(e).includes('max-wide:hidden');
+    const toolbar = () => [
+      host().querySelector('[data-testid="open-create"]')!,
+      host().querySelector('button[aria-label="匯出"]')!,
+      host().querySelector('app-audit-log-button')!,
+    ];
+    const menuItems = () =>
+      (
+        component as unknown as {
+          pageMenuItems: { label: string; command: () => void }[];
+        }
+      ).pageMenuItems;
+
+    it('手機：開帳單兩份都不出現（開完要印、裝袋，是櫃台的事）', () => {
+      const copies = [...host().querySelectorAll('[data-testid="open-billing-run"]')];
+      expect(copies).toHaveLength(2);
+      // 手機那份 ≤640 藏、641–860 照有；桌機那份本來就只在 ≥861
+      expect(
+        copies.filter(mobileShown).filter((b) => !classes(b).includes('max-wide:hidden')),
+      ).toHaveLength(0);
+    });
+
+    it('桌機：開帳單照在工具列（桌機那份不帶 640 的藏法）', () => {
+      const copies = [...host().querySelectorAll('[data-testid="open-billing-run"]')];
+      const desktop = copies.filter((b) => !classes(b).includes('wide:hidden'));
+      expect(desktop).toHaveLength(1);
+      expect(classes(desktop[0])).not.toContain('max-[640.02px]:hidden');
+      expect(classes(desktop[0])).not.toContain('min-[640.02px]:hidden');
+    });
+
+    it('手機：搜尋那一行的 ⋯ 裝手動開一張、匯出、操作紀錄（全名），各開自己的東西；三顆鈕不攤開', () => {
+      const more = host().querySelector('[data-testid="payments-page-menu-mobile"]')!;
+      expect(more.getAttribute('aria-label')).toBe('更多動作');
+      expect(mobileShown(more)).toBe(true);
+      expect(menuItems().map((i) => i.label)).toEqual(['手動開一張', '匯出', '操作紀錄']);
+      const calls: string[] = [];
+      const target = component as unknown as Record<string, () => void>;
+      for (const name of ['openCreateDialog', 'openExport', 'openAuditLog']) {
+        vi.spyOn(target, name).mockImplementation(() => void calls.push(name));
+      }
+      menuItems().forEach((i) => i.command());
+      expect(calls).toEqual(['openCreateDialog', 'openExport', 'openAuditLog']);
+      expect(toolbar().filter(mobileShown)).toHaveLength(0);
+    });
+
+    it('桌機：手動開一張、匯出、操作紀錄照舊攤在工具列，沒有那顆 ⋯', () => {
+      expect(toolbar().filter(desktopShown)).toHaveLength(3);
+      expect(desktopShown(host().querySelector('[data-testid="payments-page-menu-mobile"]')!)).toBe(
+        false,
+      );
+    });
+
+    it('從 ⋯ 開匯出＝打開同一個匯出面板', () => {
+      const panel = host().querySelector<HTMLElement>('#payments-export')!;
+      const show = vi.fn();
+      panel.showPopover = show;
+      (component as unknown as { openExport: () => void }).openExport();
+      expect(show).toHaveBeenCalledTimes(1);
     });
   });
 
