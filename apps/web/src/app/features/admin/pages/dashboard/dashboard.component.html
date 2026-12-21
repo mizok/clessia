@@ -413,36 +413,32 @@
                 </p-tablist>
               </p-tabs>
             }
+            <!-- #3183（擁有者 12-21 選 A）：跟學生列表、帳單列同一種列——左邊字（名字、課堂、狀態、電話當資料），
+                 右邊電話圖示鈕＋⋯（登記請假、櫃台代刷到班）。橘色不上列；桌機同一套 -->
             @for (row of visibleMissingRows(); track row.student.studentId) {
               <article
                 [style.view-transition-name]="'missing-' + row.student.studentId"
-                class="vt-row grid gap-x-8 gap-y-1 border-b border-surface-border py-5 wide:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)_auto] wide:items-center wide:gap-y-2 wide:py-6"
+                class="vt-row flex items-center gap-1 border-b border-surface-border py-3"
                 data-testid="call-row"
               >
-                <a
-                  class="inline-flex min-h-11 items-center text-2xl leading-[1.1] font-bold tracking-[-0.03em] no-underline hover:underline hover:decoration-2 hover:underline-offset-4 wide:text-3xl"
-                  [class.text-zinc-600]="row.done !== null"
-                  [class.text-zinc-900]="row.done === null"
-                  data-testid="call-name"
-                  [routerLink]="studentLink(row.student.studentId)"
-                  >{{ row.student.studentName }}</a
-                >
-                <div>
+                <!-- 名字與號碼是 44px 觸控區（min-h-11），-my-2.5 把多出來的高度吃回去，列不因此變高 -->
+                <div class="min-w-0 flex-1">
+                  <a
+                    class="-my-2.5 inline-flex min-h-11 items-center text-lg leading-tight font-bold no-underline hover:underline hover:underline-offset-4"
+                    [class.text-zinc-600]="row.done !== null"
+                    [class.text-zinc-900]="row.done === null"
+                    data-testid="call-name"
+                    [routerLink]="studentLink(row.student.studentId)"
+                    >{{ row.student.studentName }}</a
+                  >
                   <!-- #3046：有分堂 tab 時堂名跟 tab 重複，不印 -->
                   @if (missingTabs().length === 0) {
-                    <p
-                      class="m-0 text-base font-semibold tabular-nums wide:text-lg"
-                      [class.text-zinc-600]="row.done !== null"
-                      data-testid="call-when"
-                    >
+                    <p class="m-0 mt-0.5 text-base text-zinc-600 tabular-nums" data-testid="call-when">
                       {{ row.student.firstSession?.startTime }}
                       {{ row.student.firstSession?.className }}
                     </p>
                   }
-                  <p
-                    class="mt-2 mb-0 text-sm leading-[1.4] font-semibold first:mt-0"
-                    data-testid="call-why"
-                  >
+                  <p class="m-0 mt-0.5 text-base font-semibold" data-testid="call-why">
                     @if (row.done; as done) {
                       <span
                         [class.text-success-600]="!done.startsWith('已登記請假')"
@@ -457,83 +453,53 @@
                       >
                     }
                   </p>
-                </div>
-                <div class="hidden wide:block">
-                  @if (row.parent; as parent) {
-                    @if (parent.phone) {
-                      <p class="m-0 text-md text-zinc-600">{{ parentLabel(parent) }}</p>
-                      <a
-                        class="flex min-h-11 items-center text-xl font-semibold tracking-[-0.01em] text-zinc-900 tabular-nums underline decoration-zinc-300 underline-offset-4"
-                        data-testid="call-phone"
-                        [href]="'tel:' + parent.phone"
-                        >{{ parent.phone }}</a
-                      >
-                    } @else {
-                      <p class="m-0 text-md text-zinc-600">{{ parentLabel(parent) }}沒有留電話</p>
-                    }
-                  } @else {
-                    <p class="m-0 text-md text-zinc-600">還沒登記家長</p>
-                  }
-                </div>
-                <!-- 處理過：整組收掉（連點第二下不落到下一位，#2314） -->
-                @if (row.done === null) {
-                  <!--
-                    #3046：打電話就記一筆聯絡；手機撥號整寬、次要兩顆等寬並排，已聯絡寫在撥號下一行小字。
-                    桌機一列：打電話、登記請假、櫃台代刷到班，已聯絡在列尾
-                  -->
-                  <div
-                    class="mt-3 grid grid-cols-2 gap-2 wide:mt-0 wide:flex wide:flex-wrap wide:items-center wide:justify-end"
-                    data-testid="call-actions"
-                  >
+                  <!-- 電話當資料（要唸給別人、要複製都方便）；點號碼也是撥號＝記一筆聯絡（#3046） -->
+                  <p class="m-0 mt-0.5 text-base text-zinc-600 tabular-nums" data-testid="call-parent">
                     @if (row.parent?.phone; as phone) {
-                      <a
-                        class="col-span-2 inline-flex min-h-11 cursor-pointer flex-col items-center justify-center rounded-md border border-transparent bg-accent-vivid px-4 py-1 font-semibold text-zinc-900 no-underline hover:bg-accent-vivid-2 wide:h-9 wide:min-h-0 wide:flex-row wide:gap-1.5 wide:py-0 wide:text-md"
-                        data-testid="call-action"
+                      {{ parentLabel(row.parent) }}·&nbsp;<a
+                        class="-my-2.5 inline-flex min-h-11 items-center text-zinc-900 underline decoration-zinc-400 underline-offset-3"
+                        data-testid="call-phone"
                         [href]="'tel:' + phone"
                         (click)="dial(row.student, row.contactedAt)"
+                        >{{ phone }}</a
                       >
-                        <span class="hidden items-center gap-1.5 wide:inline-flex"
-                          ><i class="pi pi-phone text-lg" aria-hidden="true"></i>打電話</span
-                        >
-                        <span class="inline-flex items-center gap-1.5 text-base wide:hidden"
-                          ><i class="pi pi-phone text-lg" aria-hidden="true"></i>打給
-                          {{ parentLabel(row.parent) }}</span
-                        >
-                        <span class="text-xs leading-tight tabular-nums wide:hidden">{{
-                          phone
-                        }}</span>
-                      </a>
+                    } @else {
+                      沒有家長電話
                     }
                     @if (row.contactedAt; as at) {
-                      <span
-                        class="col-span-2 text-sm font-semibold text-zinc-600 tabular-nums wide:order-last wide:w-0 wide:min-w-full wide:basis-full wide:text-right whitespace-nowrap"
-                        data-testid="contacted"
-                        >已聯絡 {{ at }}</span
-                      >
+                      <span class="whitespace-nowrap" data-testid="contacted"> · 已聯絡 {{ at }}</span>
                     }
-                    @if (canOperate()) {
-                      <button
-                        type="button"
-                        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-9 wide:px-4 wide:text-md"
-                        data-testid="leave-action"
-                        (click)="openPhoneLeave(row.student.studentId)"
-                      >
-                        <i class="pi pi-file-edit text-lg" aria-hidden="true"></i>登記請假
-                      </button>
-                      <button
-                        type="button"
-                        class="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 wide:h-9 wide:px-4 wide:text-md"
-                        data-testid="board-action"
-                        [attr.aria-disabled]="boardBusy() !== null"
-                        (click)="checkIn(row.student)"
-                      >
-                        {{ boardBusy() === row.student.studentId ? '登記中…' : '櫃台代刷到班' }}
-                      </button>
-                    }
-                  </div>
+                  </p>
+                </div>
+                <!-- 處理過：鈕整組收掉（連點第二下不落到下一位，#2314）；沒有電話不畫一顆按不動的鈕 -->
+                @if (row.done === null) {
+                  @if (row.parent?.phone; as phone) {
+                    <a
+                      class="grid size-11 flex-none place-items-center rounded text-zinc-700 no-underline hover:bg-zinc-100 hover:text-zinc-900"
+                      data-testid="call-action"
+                      [href]="'tel:' + phone"
+                      [attr.aria-label]="'打給 ' + parentLabel(row.parent)"
+                      (click)="dial(row.student, row.contactedAt)"
+                    >
+                      <i class="pi pi-phone text-lg" aria-hidden="true"></i>
+                    </a>
+                  }
+                  @if (canOperate()) {
+                    <button
+                      type="button"
+                      class="grid size-11 flex-none cursor-pointer place-items-center rounded border-0 bg-transparent p-0 text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900"
+                      data-testid="call-more"
+                      aria-haspopup="menu"
+                      [attr.aria-label]="row.student.studentName + ' 的更多動作'"
+                      (click)="openMissingMenu($event, row.student)"
+                    >
+                      <i class="pi pi-ellipsis-h text-lg" aria-hidden="true"></i>
+                    </button>
+                  }
                 }
               </article>
             }
+            <app-popup-menu #missingMenu [model]="missingMenuItems()" />
           </section>
         } @else if (rosterLine(); as line) {
           <!-- D-D3／D-D4（#3073）：置中的圖＋標題（＋副行）；圖規格同 app-empty-state（72／96、alt 空、無陰影無色塊） -->
