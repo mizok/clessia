@@ -1379,15 +1379,17 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
   });
 
   // #3038：auto popover 在 pointerdown 就關、::backdrop 不吃點擊 → 點遮罩會穿透點到下面的頁面。改 manual＋真的遮罩
-  it('抽屜是 manual popover（點遮罩不穿透）；☰ 與 ✕ 都指向它', async () => {
+  // #3173：☰ 與 ✕ 不用 popovertarget —— 那會直接 hidePopover，WebKit 上抽屜瞬間不見；改走 closeDrawer 先滑出
+  it('抽屜是 manual popover（點遮罩不穿透）；☰ 原生開、✕ 不用 popovertarget（那會直接 hide）', async () => {
     const { el } = await setup(['admin'], 'admin');
     const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
     expect(drawer.getAttribute('popover')).toBe('manual');
     expect(drawer.getAttribute('aria-label')).toBe('選單');
+    // ☰ 只負責「開」（原生 invoker：Tab 順序、關了焦點回 ☰）；關與倒回走 toggleDrawer
     expect(toggle(el).getAttribute('popovertarget')).toBe('shell-drawer');
-    const close = drawer.querySelector('[aria-label="關閉選單"]')!;
-    expect(close.getAttribute('popovertarget')).toBe('shell-drawer');
-    expect(close.getAttribute('popovertargetaction')).toBe('hide');
+    expect(toggle(el).getAttribute('popovertargetaction')).toBe('show');
+    expect(el.querySelectorAll('[popovertarget="shell-drawer"]').length).toBe(1);
+    expect(drawer.querySelector('[aria-label="關閉選單"]')!.hasAttribute('popovertarget')).toBe(false);
   });
 
   describe('抽屜的遮罩與自動關（#3038）', () => {
@@ -1403,6 +1405,9 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       const scrim = t.el.querySelector<HTMLElement>('[data-part="drawer-scrim"]')!;
       return { ...t, drawer, hide, scrim };
     };
+    /** 關是非同步的：先滑出（jsdom 沒有動畫＝下一個 microtask 就關） */
+    const hidden = (hide: ReturnType<typeof vi.fn>, n = 1) =>
+      vi.waitFor(() => expect(hide).toHaveBeenCalledTimes(n));
 
     it('遮罩：關著時不攔點擊、開著時攔下（pointer-events），點了關抽屜；報讀器看不到它', async () => {
       const { scrim, hide, fixture, drawer } = await open();
@@ -1410,13 +1415,43 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       expect(scrim.hasAttribute('data-open')).toBe(true);
       expect(scrim.classList).toContain('data-open:pointer-events-auto');
       scrim.click();
-      expect(hide).toHaveBeenCalledTimes(1);
-      const e = new Event('toggle') as Event & { newState: string };
-      Object.defineProperty(e, 'newState', { value: 'closed' });
-      drawer.dispatchEvent(e);
+      // 遮罩在退場起點就淡出（跟抽屜同時），不等抽屜真的關掉
       fixture.detectChanges();
       expect(scrim.hasAttribute('data-open')).toBe(false);
       expect(scrim.classList).toContain('pointer-events-none');
+      expect(drawer.classList).toContain('overlay-motion--leaving');
+      await hidden(hide);
+      expect(drawer.classList).not.toContain('overlay-motion--leaving');
+    });
+
+    // #3173：退場是 JS 撐的（WebKit 沒有 overlay），滑出中再按 ☰ 要倒回來，不是關掉也不是重新進場
+    it('滑出中再按 ☰：倒回來、保持開著（不關、不重開）；連點遮罩只關一次', async () => {
+      const { el, drawer, hide, scrim, fixture } = await open();
+      // 一個永遠跑不完的退場過渡：要靠反轉或 280ms 上限收尾
+      Object.assign(drawer, { getAnimations: () => [{ finished: new Promise(() => undefined) }] });
+      toggle(el).click();
+      fixture.detectChanges();
+      expect(toggle(el).getAttribute('aria-expanded')).toBe('false');
+      toggle(el).click();
+      fixture.detectChanges();
+      expect(drawer.classList).not.toContain('overlay-motion--leaving');
+      expect(toggle(el).getAttribute('aria-expanded')).toBe('true');
+      expect(scrim.hasAttribute('data-open')).toBe(true);
+      await new Promise((r) => setTimeout(r, 320));
+      expect(hide).not.toHaveBeenCalled();
+      scrim.click();
+      scrim.click();
+      await new Promise((r) => setTimeout(r, 320));
+      expect(hide).toHaveBeenCalledTimes(1);
+    });
+
+    it('抽屜不覆寫 transition（Tailwind transition-*／duration-*／ease-* 會整條蓋掉全站的進退場）', async () => {
+      const { drawer } = await open();
+      expect(
+        Array.from(drawer.classList).filter((c) => /^(transition|duration-|ease-|delay-)/.test(c)),
+      ).toEqual([]);
+      expect(drawer.classList).toContain('overlay-motion');
+      expect(drawer.classList).toContain('overlay-motion--from-left');
     });
 
     it('遮罩淡入淡出，減少動態時不過渡；抽屜從左滑入（overlay-motion--from-left，減少動態由全站樣式關掉）', async () => {
@@ -1436,13 +1471,13 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       resize(window.innerWidth, 500);
       expect(hide).not.toHaveBeenCalled();
       resize(1280, 500);
-      expect(hide).toHaveBeenCalledTimes(1);
+      await hidden(hide);
     });
 
     it('Esc 關；抽屜沒開時 Esc 不動它', async () => {
       const { hide, drawer, fixture } = await open();
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      expect(hide).toHaveBeenCalledTimes(1);
+      await hidden(hide);
       const e = new Event('toggle') as Event & { newState: string };
       Object.defineProperty(e, 'newState', { value: 'closed' });
       drawer.dispatchEvent(e);
@@ -1457,7 +1492,7 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       TestBed.inject(Router).resetConfig([{ path: '**', children: [] }]);
       bar(el).querySelector<HTMLAnchorElement>('a[data-part="bottom-tab"]')!.click();
       await fixture.whenStable();
-      expect(hide).toHaveBeenCalled();
+      await hidden(hide);
     });
   });
 
@@ -1513,9 +1548,12 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     router.resetConfig([{ path: '**', children: [] }]);
     const hide = vi.fn();
     (drawer as unknown as { hidePopover: () => void }).hidePopover = hide;
+    const opened = new Event('toggle') as Event & { newState: string };
+    Object.defineProperty(opened, 'newState', { value: 'open' });
+    drawer.dispatchEvent(opened);
     drawer.querySelector<HTMLAnchorElement>('[data-part="drawer-item"]')!.click();
     await fixture.whenStable();
-    expect(hide).toHaveBeenCalled();
+    await vi.waitFor(() => expect(hide).toHaveBeenCalledTimes(1));
     expect(router.url).toBe('/admin/checkin');
   });
 });

@@ -167,7 +167,9 @@
       class="flex h-14 min-w-16 flex-1 cursor-pointer flex-col items-center justify-center gap-[3px] border-0 bg-transparent p-0 text-xs leading-none font-medium text-zinc-600 aria-expanded:font-semibold aria-expanded:text-accent-700"
       type="button"
       popovertarget="shell-drawer"
+      popovertargetaction="show"
       [attr.aria-expanded]="drawerOpen()"
+      (click)="toggleDrawer()"
     >
       <i class="pi pi-bars text-2xl" aria-hidden="true"></i>選單
     </button>
@@ -180,7 +182,7 @@
         routerLinkActive
         ariaCurrentWhenActive="page"
         [attr.aria-label]="isBell ? bellLabel() : null"
-        (click)="hide('shell-drawer')"
+        (click)="closeDrawer()"
       >
         <span class="relative"
           ><i class="pi {{ item.icon }} text-2xl" aria-hidden="true"></i>
@@ -206,7 +208,7 @@
   class="pointer-events-none fixed inset-x-0 top-0 bottom-[calc(56px+env(safe-area-inset-bottom,0px))] z-[150] min-h-11 bg-zinc-900/40 opacity-0 transition-opacity duration-(--motion-exit) ease-(--leave) motion-reduce:transition-none data-open:pointer-events-auto data-open:opacity-100 data-open:duration-(--motion-enter) data-open:ease-(--arrive) wide:hidden"
   [attr.data-open]="drawerOpen() || null"
   aria-hidden="true"
-  (click)="hide('shell-drawer')"
+  (click)="closeDrawer()"
 ></div>
 
 <!-- ☰ 側邊抽屜（手機）：從左滑出、寬 78% 最多 320；遮罩與抽屜都停在底部列上緣，底部列照樣點得到。
@@ -239,9 +241,8 @@
     <button
       class="inline-grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border-0 bg-transparent p-0 text-zinc-700 before:absolute before:size-[30px] before:rounded-full before:bg-zinc-100 before:content-[''] relative"
       type="button"
-      popovertarget="shell-drawer"
-      popovertargetaction="hide"
       aria-label="關閉選單"
+      (click)="closeDrawer()"
     >
       <i class="pi pi-times relative text-sm" aria-hidden="true"></i>
     </button>
@@ -264,7 +265,7 @@
               [routerLink]="item.route"
               routerLinkActive
               ariaCurrentWhenActive="page"
-              (click)="hide('shell-drawer')"
+              (click)="closeDrawer()"
               ><span
                 class="inline-flex h-9 items-center gap-1.5 rounded-full bg-zinc-100 px-3 text-base text-zinc-700"
                 ><i class="pi pi-clock text-md text-zinc-500" aria-hidden="true"></i
@@ -295,7 +296,7 @@
               [routerLink]="item.route"
               routerLinkActive
               ariaCurrentWhenActive="page"
-              (click)="hide('shell-drawer')"
+              (click)="closeDrawer()"
               ><i
                 class="pi {{
                   item.icon
