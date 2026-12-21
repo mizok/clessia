@@ -360,14 +360,14 @@ describe('NavigationService —— 最近去過（擁有者 12-11，取代釘選
 
 /**
  * 手機底部分頁列＋☰ 側邊抽屜（底部列：擁有者 12-12 定案 D；老師與學生的格由計畫席 12-12 定）。
- * 抽屜：擁有者 12-21 改成管理員、家長列全部，管理員最後一群「桌機為主」預設收起（#3153）。
+ * 抽屜：擁有者 12-21 改成管理員、家長列全部，管理員最後一群「其他功能」預設收起（#3153）。
  */
 describe('NavigationService —— 手機底部列與抽屜', () => {
   const labels = (items: { label: string }[]) => items.map((i) => i.label);
   const drawerRoutes = (nav: NavigationService) =>
     nav.drawerGroups().flatMap((g) => g.items.map((i) => i.route));
 
-  it('管理員：底部列儀表板、學生、課表、帳單；抽屜列全部，11 頁收進最後的「桌機為主」', () => {
+  it('管理員：底部列儀表板、學生、課表、帳單；抽屜列全部，11 頁收進最後的「其他功能」', () => {
     const nav = setup(['*']);
     expect(labels(nav.bottomItems())).toEqual(['儀表板', '學生', '課表', '帳單']);
     const groups = nav.drawerGroups();
@@ -378,7 +378,7 @@ describe('NavigationService —— 手機底部列與抽屜', () => {
       ['學務管理', ['學生管理', '家長管理', '報名進出', '學生請假管理']],
       ['行政財務', ['餐費管理', '繳費紀錄']],
       [
-        '桌機為主',
+        '其他功能',
         [
           '課程管理',
           '課務異動',
@@ -394,14 +394,14 @@ describe('NavigationService —— 手機底部列與抽屜', () => {
         ],
       ],
     ]);
-    expect(groups.filter((g) => g.collapsed).map((g) => g.label)).toEqual(['桌機為主']);
+    expect(groups.filter((g) => g.collapsed).map((g) => g.label)).toEqual(['其他功能']);
     // 鈴鐺那頁照舊不在抽屜；桌機「更多」不受影響（仍扣頂欄、沒有收起群）
     expect(drawerRoutes(nav)).not.toContain(RoutesCatalog.ADMIN_NOTIFICATIONS.absolutePath);
     expect(nav.moreGroups().some((g) => g.collapsed)).toBe(false);
     expect(nav.moreGroups().flatMap((g) => labels(g.items))).toContain('課程管理');
   });
 
-  it('建置未完成時「開始使用」也收在「桌機為主」', () => {
+  it('建置未完成時「開始使用」也收在「其他功能」', () => {
     const nav = setup(['*'], 'admin', 'u1', false);
     const desk = nav.drawerGroups().find((g) => g.collapsed);
     expect(desk && labels(desk.items).at(-1)).toBe('開始使用');

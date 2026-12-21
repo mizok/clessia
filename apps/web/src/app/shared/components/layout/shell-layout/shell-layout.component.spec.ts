@@ -1265,16 +1265,17 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       Array.from(drawer.querySelectorAll(sel)).map((a) => a.getAttribute('href'));
     expect(hrefs('[data-part="drawer-recent"]')).toEqual(['/admin/meals']);
     expect(hrefs('[data-part="drawer-item"]')).toEqual(['/admin/checkin', '/admin/meals']);
-    // 底部一行：身分與登出
-    expect(drawer.textContent).toContain('王主任 · 管理員');
+    // 底部一行只有登出（B1，擁有者 12-21：名字與身分在標頭已有，不再重複）
+    expect(drawer.textContent).not.toContain('王主任 · 管理員');
+    expect(drawer.textContent).toContain('登出');
   });
 
-  // #3153（擁有者 12-21）：「桌機為主」是原生 details，預設收起；每次開抽屜都收回去（不記憶）
+  // #3153（擁有者 12-21）：「其他功能」是原生 details，預設收起；每次開抽屜都收回去（不記憶）
   it('收起群：details 預設收著，群標寫名字與頁數；開過再開抽屜又收回去', async () => {
     stubGroups = [
       { label: '學務管理', items: [item('家長管理', '/admin/parents')] },
       {
-        label: '桌機為主',
+        label: '其他功能',
         collapsed: true,
         items: [item('課程管理', '/admin/courses'), item('營收報表', '/admin/reports')],
       },
@@ -1283,8 +1284,10 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
     const desk = drawer.querySelector<HTMLDetailsElement>('details[data-part="drawer-desk"]')!;
     expect(desk.open).toBe(false);
+    // 單欄裡它就是一列 48 高的群標列，點整列展開
+    expect(desk.querySelector('summary')!.classList).toContain('min-h-12');
     expect(desk.querySelector('summary')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
-      '桌機為主 2',
+      '其他功能 2',
     );
     expect(
       Array.from(desk.querySelectorAll('[data-part="drawer-item"]')).map((a) =>
@@ -1306,7 +1309,7 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
 
   // #3039 擁有者 12-12 稿：群條＋兩欄純文字列、最近去過膠囊、標頭放人
   describe('抽屜視覺（#3039）', () => {
-    it('項目寫全名（#3048）、每群兩欄；最近去過最多三顆膠囊、也寫全名', async () => {
+    it('項目寫全名（#3048）、單欄（B1）；最近去過最多三顆膠囊、也寫全名', async () => {
       stubGroups = [
         {
           label: '學務管理',
@@ -1334,10 +1337,12 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
         '學生請假管理',
       ]);
       const grid = drawer.querySelector('[data-part="drawer-grid"]')!;
-      expect(grid.classList).toContain('grid-cols-2');
-      // 列高照觸控門檻 44（計畫席 12-12 (a)），沒有框
+      // B1（擁有者 12-21）：單欄，一列一項全寬
+      expect(grid.classList).not.toContain('grid-cols-2');
+      expect(grid.classList).toContain('flex-col');
+      // 列高 48（B1），沒有框
       for (const a of drawer.querySelectorAll('[data-part="drawer-item"]')) {
-        expect(a.classList).toContain('min-h-11');
+        expect(a.classList).toContain('min-h-12');
         // #3048：名字放不下就換行，不截斷
         const name = a.querySelector('span')!;
         expect(name.classList).not.toContain('truncate');

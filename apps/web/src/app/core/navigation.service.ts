@@ -8,7 +8,7 @@ import { RoutesCatalog, type RouteObj } from './smart-enums/routes-catalog';
 export const MAX_RECENT = 3;
 
 /** 手機抽屜最後那個預設收起的群（#3153） */
-export const DESKTOP_FIRST_LABEL = '桌機為主';
+export const DESKTOP_FIRST_LABEL = '其他功能';
 
 export interface NavItem {
   readonly label: string;
@@ -22,7 +22,7 @@ export interface NavGroup {
   /** 沒有標題的那一組（通知中心）排最後 */
   readonly label?: string;
   readonly items: NavItem[];
-  /** 預設收起（手機抽屜的「桌機為主」，#3153）：點群標才展開，每次開抽屜都收著 */
+  /** 預設收起（手機抽屜的「其他功能」，#3153）：點群標才展開，每次開抽屜都收著 */
   readonly collapsed?: boolean;
 }
 
@@ -254,7 +254,7 @@ export class NavigationService {
    * 手機側邊抽屜（☰）的分組。
    * - 管理員、家長：**列全部**（擁有者 12-21，推翻 12-12 定案 D；#3153），底部列那幾頁也在，照原本的群分；
    *   沒有群的（儀表板）排最前面。鈴鐺那頁照舊不列。
-   * - 管理員另外把 `RoutesCatalog.DESKTOP_FIRST` 收進最後一個預設收起的「桌機為主」群
+   * - 管理員另外把 `RoutesCatalog.DESKTOP_FIRST` 收進最後一個預設收起的「其他功能」群
    *   （[[specs/sitemap/_shared/mobile-subtraction]] §3）。
    * - 學生：照舊扣掉底部列（底部列已有四頁，抽屜只剩「成績」）——12-21 的裁定只講管理員、家長。
    * - 老師：整份列出（`TEACHER_DRAWER`，#3115）。

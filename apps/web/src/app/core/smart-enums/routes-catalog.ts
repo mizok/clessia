@@ -765,7 +765,7 @@ export class RoutesCatalog {
   ];
 
   /**
-   * 手機「桌機為主」（#3153，擁有者 12-21 照 [[specs/sitemap/_shared/mobile-subtraction]] 定案）：
+   * 手機「其他功能」（#3153，擁有者 12-21 照 [[specs/sitemap/_shared/mobile-subtraction]] 定案）：
    * 管理員手機抽屜把這幾頁收進最後一個預設收起的群，點開才列。只動手機抽屜，桌機「更多」不變；
    * 網址照樣進得去（折，不是砍）。順序照 catalog 宣告順序，抽屜依 navItems 的順序排。
    */
