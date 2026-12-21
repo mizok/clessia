@@ -421,9 +421,10 @@
                 class="vt-row flex items-center gap-1 border-b border-surface-border py-3"
                 data-testid="call-row"
               >
+                <!-- 名字與號碼是 44px 觸控區（min-h-11），-my-2.5 把多出來的高度吃回去，列不因此變高 -->
                 <div class="min-w-0 flex-1">
                   <a
-                    class="text-lg leading-tight font-bold no-underline hover:underline hover:underline-offset-4"
+                    class="-my-2.5 inline-flex min-h-11 items-center text-lg leading-tight font-bold no-underline hover:underline hover:underline-offset-4"
                     [class.text-zinc-600]="row.done !== null"
                     [class.text-zinc-900]="row.done === null"
                     data-testid="call-name"
@@ -456,7 +457,7 @@
                   <p class="m-0 mt-0.5 text-base text-zinc-600 tabular-nums" data-testid="call-parent">
                     @if (row.parent?.phone; as phone) {
                       {{ parentLabel(row.parent) }}·&nbsp;<a
-                        class="text-zinc-900 underline decoration-zinc-400 underline-offset-3"
+                        class="-my-2.5 inline-flex min-h-11 items-center text-zinc-900 underline decoration-zinc-400 underline-offset-3"
                         data-testid="call-phone"
                         [href]="'tel:' + phone"
                         (click)="dial(row.student, row.contactedAt)"
