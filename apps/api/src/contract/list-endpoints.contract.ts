@@ -327,6 +327,8 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
   });
 
   beforeAll(async () => {
+    // 載入整個 app 是 beforeAll 最重的一步，先起跑、跟下面的 seed 查詢同時進行（#3176）
+    const appModule = import('../index');
     const supabase = createClient(URL!, KEY!);
     // seed 裡的第一個 admin 與他所屬的 org（org 的真相在 staff／ba_user，user_roles 沒有 org 欄）
     const { data: roles, error: rolesError } = await supabase
@@ -363,20 +365,25 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
       if (e || !data) throw new Error(`seed 裡找不到 ${table}：${e?.message}`);
       return (data as unknown as Record<string, string>)[column]!;
     };
-    ids['{teacher}'] = await first('staff');
-    // 有報名的學生 —— 分校範圍判準要推得出分校（#1394）
-    ids['{student}'] = await first('enrollments', 'student_id');
-    ids['{enrollment}'] = await first('enrollments');
-    ids['{course}'] = await first('courses');
-    ids['{campus}'] = await first('campuses');
-    ids['{class}'] = await first('classes');
-    ids['{school}'] = await first('schools');
-    ids['{session}'] = await first('sessions');
-    ids['{event}'] = await first('events');
-    ids['{academyExam}'] = await first('academy_exams');
-    ids['{schoolExam}'] = await first('school_exams');
-    ids['{invoice}'] = await first('invoices');
-    ids['{leave}'] = await first('leave_requests');
+    // 13 支互不相依，一起等（#3176：beforeAll 綠的時候就貼著 hook 上限）
+    const firsts: Array<[string, string, string?]> = [
+      ['{teacher}', 'staff'],
+      // 有報名的學生 —— 分校範圍判準要推得出分校（#1394）
+      ['{student}', 'enrollments', 'student_id'],
+      ['{enrollment}', 'enrollments'],
+      ['{course}', 'courses'],
+      ['{campus}', 'campuses'],
+      ['{class}', 'classes'],
+      ['{school}', 'schools'],
+      ['{session}', 'sessions'],
+      ['{event}', 'events'],
+      ['{academyExam}', 'academy_exams'],
+      ['{schoolExam}', 'school_exams'],
+      ['{invoice}', 'invoices'],
+      ['{leave}', 'leave_requests'],
+    ];
+    const firstIds = await Promise.all(firsts.map(([, table, column]) => first(table, column)));
+    firsts.forEach(([key], i) => (ids[key] = firstIds[i]!));
 
     // 有班的那場校內考，classId／examId 要對得上
     // academy_exam_classes 沒有 created_at，從考試這邊挑最早、有班的那場
@@ -500,7 +507,7 @@ run('GET 列表與單筆端點對真 PostgREST 回 200（#1435）', () => {
     ids['{today}'] = TODAY;
     ids['{monthStart}'] = `${TODAY.slice(0, 7)}-01`;
 
-    app = (await import('../index')).default as never;
+    app = (await appModule).default as never;
     doc = (await app.request('/openapi.json', {}, env).then((r) => r.json())) as never;
   });
 

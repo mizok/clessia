@@ -14,5 +14,8 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.contract.ts'],
     testTimeout: 30_000,
+    // beforeAll 起的是整套 fixture（查 seed、插通知、載入整個 app、讀 openapi），不是單一測試：
+    // 綠的時候就要 9.4–9.8 秒，吃 vitest 預設的 10 秒會在機器忙時逾時、整支檔 skip，看起來像偶發紅（#3176）
+    hookTimeout: 60_000,
   },
 });
