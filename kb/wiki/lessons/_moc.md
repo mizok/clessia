@@ -258,3 +258,10 @@ Tags: `lessons`, `performance`, `workers`, `database`
 
 Links to: [[architecture/auth-pool-lifecycle]], [[architecture/auth-pool-lifecycle]], [[lessons/local-green-is-not-repo-green]]
 
+## [[lessons/storage-leaks-across-spec-files|web 的 spec 檔共用一個 jsdom，localStorage 會跨檔外洩]]
+
+Angular 的 unit-test builder 跑 vitest 用 isolate:false，同一個 worker 的 spec 檔共用 localStorage。#3163 一支 spec 選了分校沒清，CI 上排在它後面的公開申請 spec 14 項紅、本機全綠。現在由全域 setup 每條測試後清 storage；CI 紅本機綠時先懷疑順序外洩。
+
+Tags: `lessons`, `testing`, `vitest`, `local-green-is-not-repo-green`
+
+Links to: [[architecture/campus-context]], [[lessons/local-green-is-not-repo-green]]
