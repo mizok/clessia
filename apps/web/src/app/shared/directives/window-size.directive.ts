@@ -119,6 +119,11 @@ export class WindowSizeDirective implements OnInit {
     const window = this.document.defaultView;
     const vv = window?.visualViewport;
     const inset = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
-    this.document.documentElement.style.setProperty('--keyboard-inset', `${inset}px`);
+    const root = this.document.documentElement;
+    root.style.setProperty('--keyboard-inset', `${inset}px`);
+    // 軟鍵盤真的升起才標（#3168）：殼層底部列靠它收起來。原本用「輸入欄 :focus」當代理，
+    // 但程式 focus（打卡站的卡號欄一進頁就 focus、外接掃碼器）不開鍵盤 → 底部列被藏死。
+    // ponytail: 門檻 100px 擋捨入與工具列抖動的幾 px；最矮的軟鍵盤也遠高於它
+    root.toggleAttribute('data-keyboard-open', inset > 100);
   }
 }
