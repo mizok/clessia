@@ -70,6 +70,12 @@ describe('InvoiceActionsComponent', () => {
     expect(labels()).toEqual(['詳情', '收款', '收據']);
   });
 
+  it('非精簡版沒有 ⋯：詳情手機也照留（只有精簡版才收進 ⋯，#3156）', async () => {
+    await setup(invoice());
+    const detail = host.querySelector('[data-testid="invoice-detail"]')!;
+    expect(detail.className.split(' ')).not.toContain('max-[640.02px]:hidden');
+  });
+
   it('作廢：只剩詳情（看得到作廢原因、列印還在）', async () => {
     await setup(invoice({ status: 'void', payments: [payment] }));
     expect(labels()).toEqual(['詳情']);
