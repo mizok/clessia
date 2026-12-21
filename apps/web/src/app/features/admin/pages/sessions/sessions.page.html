@@ -42,8 +42,7 @@
       {{ page().label }}
     }
   </ng-container>
-  <!-- 手機倒數藥丸在色面右端（12-06 擁有者）；桌機那顆在工具列。同一個 live，兩處只顯示一處 -->
-  <app-live-refresh-button openAction class="wide:hidden" [live]="live" />
+  <!-- 倒數藥丸只在桌機工具列；管理端手機不放（#3154，盤點表預覽修正 1）——自動更新照跑。老師、家長端照舊 -->
   <app-live-refresh-controls [live]="live" />
   <!-- 這頁在看哪個分校（#3114，同人的頁面與課程頁；一個出口 app-campus-scope-line） -->
   <app-campus-scope-line noun="課表" />
@@ -198,10 +197,11 @@
       >
         篩選{{ activeFilterCount() ? ' · ' + activeFilterCount() : '' }}
       </button>
-      <!-- 12-04 擁有者：批次處理從目的開始（先選要做的事）；進了批次模式這顆寫已勾幾堂、點了回面板 -->
+      <!-- 12-04 擁有者：批次處理從目的開始（先選要做的事）；進了批次模式這顆寫已勾幾堂、點了回面板。
+           手機折進 ⋯（#3154 盤點表：精細操作；長按一堂仍能勾，批次列有自己的鈕） -->
       <button
         type="button"
-        class="tbar-control inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-pressed:border-zinc-900 aria-pressed:bg-zinc-900 aria-pressed:text-white"
+        class="tbar-control inline-flex max-wide:hidden cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 text-base leading-normal font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 aria-pressed:border-zinc-900 aria-pressed:bg-zinc-900 aria-pressed:text-white"
         aria-haspopup="dialog"
         data-testid="toolbar-batch"
         [attr.aria-pressed]="picking()"
@@ -268,10 +268,16 @@
 <div class="page-wrap pt-4 pb-28 wide:pb-32">
   <!-- #2621 C-05：待辦帶字放在課表上方（原本藏在 ⋯ 的黑底數字）；0 不畫 -->
   @if (todoLinks().length > 0) {
-    <p class="m-0 mb-3 flex flex-wrap items-center gap-x-5 gap-y-1" data-testid="todo-links">
+    <!-- 手機只畫留的（今日未點名）；本月未指派折進 ⋯（#3154）。全被折掉時整行不佔位 -->
+    <p
+      class="m-0 mb-3 flex flex-wrap items-center gap-x-5 gap-y-1"
+      data-testid="todo-links"
+      [class.max-wide:hidden]="todoLinksAllFolded()"
+    >
       @for (link of todoLinks(); track link.testid) {
         <button
           type="button"
+          [class.max-wide:hidden]="link.fold"
           class="inline-flex min-h-11 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-base font-semibold text-zinc-900 underline decoration-zinc-400 underline-offset-4 hover:decoration-current wide:min-h-0"
           [attr.data-testid]="link.testid"
           (click)="link.run()"

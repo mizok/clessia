@@ -880,22 +880,18 @@ describe('SessionsPage', () => {
       expect(fixture.nativeElement.querySelector('app-live-refresh-button')).not.toBeNull();
     });
 
-    it('倒數藥丸：手機在色面右端（openAction）、桌機在工具列；同一個 live 兩處各顯示一處（12-06 擁有者）', () => {
+    it('倒數藥丸只在桌機工具列；管理端手機不放（色面上沒有，#3154 盤點表預覽修正 1）', () => {
       fixture.detectChanges();
       const el = fixture.nativeElement as HTMLElement;
       const pills = Array.from(el.querySelectorAll('app-live-refresh-button')) as HTMLElement[];
-      expect(pills).toHaveLength(2);
-      const [band, bar] = pills;
-      expect(band.closest('app-page-open')).not.toBeNull();
-      expect(band.hasAttribute('openaction')).toBe(true);
-      expect(band.classList).toContain('wide:hidden');
-      expect(bar.closest('app-page-open')).toBeNull();
+      expect(pills).toHaveLength(1);
+      const [bar] = pills;
+      // 手機：色面上沒有、工具列那顆藏著
+      expect(el.querySelector('app-page-open app-live-refresh-button')).toBeNull();
       expect(bar.classList).toContain('max-wide:hidden');
-      // 兩顆讀同一份倒數：數字一樣
-      const label = (p: HTMLElement) =>
-        p.querySelector('[data-testid="label"] .wide\\:hidden')?.textContent?.trim();
-      expect(label(band)).toBe(label(bar));
-      expect(label(band)).toMatch(/^\d+ 秒$/);
+      // 桌機：工具列那顆照常倒數
+      expect(bar.closest('app-page-open')).toBeNull();
+      expect(bar.querySelector('[data-testid="label"]')?.textContent).toMatch(/\d+ 秒後更新/);
     });
 
     it('批次模式中不自動重讀（勾選不被清掉），倒數顯示「—」', () => {
@@ -2330,9 +2326,11 @@ describe('SessionsPage', () => {
       fixture.detectChanges();
       expect(badge()).toBeNull();
       expect(trigger().getAttribute('aria-label')).toBe('更多');
-      // 12-04：篩選與批次都在工具列；手機工具列放不下操作紀錄，收進 ⋯（只在手機）
-      expect(labels()).toEqual(['操作紀錄', '隱藏停課']);
-      const log = c().moreMenuItems()[0] as { styleClass?: string };
+      // 12-04：篩選與批次都在工具列；手機工具列放不下操作紀錄，收進 ⋯（只在手機）。
+      // #3154：批次處理手機也折進 ⋯（只在手機）
+      expect(labels()).toEqual(['批次處理', '操作紀錄', '隱藏停課']);
+      const [batch, log] = c().moreMenuItems() as { styleClass?: string }[];
+      expect(batch.styleClass).toBe('wide:hidden');
       expect(log.styleClass).toBe('wide:hidden');
       expect(
         (fixture.nativeElement as HTMLElement)
@@ -2360,12 +2358,21 @@ describe('SessionsPage', () => {
       fixture.detectChanges();
       expect(text('todo-unassigned')).toBe('本月未指派 1 堂');
       expect(root().querySelector('[data-testid="todo-untaken"]')).toBeNull();
+      // #3154：本月未指派手機折進 ⋯——桌機照畫；只剩它時整行手機不佔位
+      const cls = (id: string) => root().querySelector(`[data-testid="${id}"]`)!.classList;
+      expect(cls('todo-unassigned')).toContain('max-wide:hidden');
+      expect(cls('todo-links')).toContain('max-wide:hidden');
+      const folded = c().moreMenuItems()[0] as { label?: string; styleClass?: string };
+      expect(folded).toMatchObject({ label: '本月未指派 1 堂', styleClass: 'wide:hidden' });
 
       c().monthUnassignedCount.set(0);
       c().todayPendingAttendanceCount.set(3);
       fixture.detectChanges();
       expect(text('todo-untaken')).toBe('今日未點名 3 堂');
       expect(root().querySelector('[data-testid="todo-unassigned"]')).toBeNull();
+      // 今日未點名手機照留
+      expect(cls('todo-untaken')).not.toContain('max-wide:hidden');
+      expect(cls('todo-links')).not.toContain('max-wide:hidden');
 
       c().todayPendingAttendanceCount.set(0);
       fixture.detectChanges();
@@ -2376,7 +2383,9 @@ describe('SessionsPage', () => {
       fixture.detectChanges();
       expect(badge()).toBeNull();
       expect(trigger().getAttribute('aria-label')).toBe('更多');
-      expect(labels().some((l) => l?.includes('未指派') || l?.includes('未點名'))).toBe(false);
+      // ⋯ 只有手機折進來的未指派；未點名不進 ⋯
+      expect(labels().filter((l) => l?.includes('未指派'))).toEqual(['本月未指派 3 堂']);
+      expect(labels().some((l) => l?.includes('未點名'))).toBe(false);
       expect(c().moreMenuItems()[0]?.separator).toBeUndefined();
     });
 
@@ -2719,15 +2728,24 @@ describe('SessionsPage', () => {
       expect(el().querySelectorAll('[data-testid="toolbar-filter"]')).toHaveLength(1);
     });
 
-    it('工具列「批次處理」：桌機手機同一顆、tbar-control 等高；⋯ 裡沒有「勾選課堂」', () => {
+    it('工具列「批次處理」：桌機在工具列、tbar-control 等高；手機折進 ⋯（#3154）；⋯ 裡沒有「勾選課堂」', () => {
       const btn = el().querySelector('[data-testid="toolbar-batch"]') as HTMLButtonElement;
       expect(btn.textContent!.trim()).toBe('批次處理');
-      expect(btn.className).not.toContain('wide:hidden');
+      expect(btn.classList.contains('max-wide:hidden')).toBe(true);
       expect(btn.classList.contains('tbar-control')).toBe(true);
       const items = (
-        component as unknown as { moreMenuItems: () => { label?: string }[] }
+        component as unknown as {
+          moreMenuItems: () => { label?: string; styleClass?: string; command?: () => void }[];
+        }
       ).moreMenuItems();
       expect(items.map((i) => i.label)).not.toContain('勾選課堂');
+      const batch = items.find((i) => i.label === '批次處理')!;
+      expect(batch.styleClass).toBe('wide:hidden');
+      const start = vi
+        .spyOn(component as unknown as { startBatch: () => void }, 'startBatch')
+        .mockImplementation(() => undefined);
+      batch.command!();
+      expect(start).toHaveBeenCalled();
       expect(el().textContent).not.toContain('一次勾');
     });
 
@@ -2802,7 +2820,7 @@ describe('SessionsPage', () => {
     };
     const headline = () => el().querySelector('[data-testid="headline"]')?.textContent?.trim();
 
-    it('手機第一列四顆：篩選、批次處理、本週、⋯；分段鈕只在桌機', async () => {
+    it('手機第一列三顆：篩選、本週、⋯（批次處理折進 ⋯，#3154）；分段鈕只在桌機', async () => {
       await fixture.whenStable();
       fixture.detectChanges();
       const tools = el().querySelector('[data-testid="toolbar-filter"]')!.parentElement!;
@@ -2810,7 +2828,7 @@ describe('SessionsPage', () => {
       const visible = Array.from(tools.querySelectorAll('button'))
         .filter((b) => !b.closest('.max-wide\\:hidden'))
         .map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim());
-      expect(visible).toEqual(['篩選', '批次處理', '本週', '更多']);
+      expect(visible).toEqual(['篩選', '本週', '更多']);
       // 「本週」「⋯」靠右成一組
       const right = el().querySelector('[data-testid="toolbar-this-week"]')!.parentElement!;
       expect(right.classList).toContain('max-wide:ml-auto');
