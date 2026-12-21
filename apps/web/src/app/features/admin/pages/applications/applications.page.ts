@@ -41,6 +41,11 @@ import { PageOpenComponent } from '@shared/components/page-open/page-open.compon
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import {
+  FilterBarComponent,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
+import {
   SelectFieldComponent,
   type SelectFieldOption,
 } from '@shared/components/select-field/select-field.component';
@@ -183,6 +188,7 @@ const RELATION_VALUES: Record<string, ParentRelation> = {
     CampusScopeLineComponent,
     ChapterHeadComponent,
     PopupMenuComponent,
+    FilterBarComponent,
     SelectFieldComponent,
     ApproveRequestDialogComponent,
     TrialScheduleDialogComponent,
@@ -302,9 +308,12 @@ export class ApplicationsPage {
   protected readonly rowMenuItems = computed<MenuItem[]>(() => {
     const item = this.menuFor();
     if (!item) return [];
+    const primary = this.mobilePrimary(item);
+    const lead = primary ? [primary] : [];
     if (item.source === 'public') {
       const a = item.value;
       return [
+        ...lead,
         ...STATUS_OPTIONS.filter((o) => o.value !== a.status).map((o) => ({
           label: `改成「${o.label}」`,
           command: () => this.setStatus(a, o.value),
@@ -321,6 +330,7 @@ export class ApplicationsPage {
     };
     if (r.kind === 'trial') {
       return [
+        ...lead,
         // 已排定只走「安排試聽／改安排」（選班、勾堂、開試聽單）
         ...TRIAL_STATUS_OPTIONS.filter(
           (o): o is { label: string; value: Exclude<TrialRequestStatus, 'scheduled'> } =>
@@ -334,12 +344,38 @@ export class ApplicationsPage {
       ];
     }
     return [
+      ...lead,
       ...(this.canReject(r)
         ? [{ label: '拒絕…', icon: 'pi pi-times', command: () => this.startReject(r) }]
         : []),
       profile,
     ];
   });
+  /**
+   * 列上那顆主動作在手機收進 ⋯ 第一項（#3157 盤點表：核准牽涉到錢；安排試聽、建立家長要挑時間或打字；
+   * 標為已處理是低信心——都只能折）。桌機它在列上，所以這項 `wide:hidden`；跟模板的列上鈕同一組條件
+   */
+  private mobilePrimary(item: Item): MenuItem | null {
+    const fold = (label: string, icon: string, command: () => void): MenuItem => ({
+      label,
+      icon,
+      styleClass: 'wide:hidden',
+      command,
+    });
+    if (item.source === 'public') {
+      const a = item.value;
+      return fold('建立家長', 'pi pi-user-plus', () => this.createParent(a));
+    }
+    const r = item.value;
+    if (this.canReject(r)) return fold('核准', 'pi pi-check', () => this.openApprove(r));
+    if (r.kind === 'renewal' && r.status === 'pending') {
+      return fold('標為已處理', 'pi pi-check', () => this.resolvingId.set(r.id));
+    }
+    if (r.kind === 'trial' && (r.status === 'pending' || r.status === 'scheduled')) {
+      return fold(r.trial ? '改安排' : '安排試聽', 'pi pi-calendar', () => this.openSchedule(r));
+    }
+    return null;
+  }
   protected openRowMenu(event: Event, item: Item): void {
     this.menuFor.set(item);
     this.rowMenu().toggle(event);
@@ -420,6 +456,32 @@ export class ApplicationsPage {
           this.loading.set(false);
         },
       });
+  }
+
+  /**
+   * 手機的篩選欄（#3157 手機減法）：狀態一直有值（chip 常駐、預設待處理），申請類型預設全部。
+   * 值跟桌機灰帶同一組 signal，兩種寬度切換不會各記各的
+   */
+  protected readonly mobileFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'status',
+      label: '狀態',
+      options: FILTERS.map((f) => ({ label: f.label, value: f.label })),
+      value: this.filter().label,
+      resetValue: FILTERS[0]!.label,
+      always: true,
+    },
+    {
+      key: 'kind',
+      label: '申請類型',
+      options: this.kindOptions,
+      value: this.kind(),
+    },
+  ]);
+  protected onMobileFilter({ key, value }: FilterBarChange): void {
+    if (key === 'kind') return this.setKind(value as KindFilter);
+    const next = FILTERS.find((f) => f.label === value);
+    if (next) this.setFilter(next);
   }
 
   protected setFilter(filter: (typeof FILTERS)[number]): void {

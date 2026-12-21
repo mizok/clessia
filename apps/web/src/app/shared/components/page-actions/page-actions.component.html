@@ -47,7 +47,7 @@
     data-toast-dock
     class="page-actions__dock fixed inset-x-0 bottom-(--bottom-chrome) z-100 flex gap-2 bg-accent-50 px-3 py-2 min-[640.02px]:hidden"
   >
-    @if (secondary(); as second) {
+    @if (secondaryOnMobile() ? secondary() : null; as second) {
       <p-button
         class="flex min-w-0 flex-1"
         [styleClass]="

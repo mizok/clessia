@@ -1052,24 +1052,34 @@ describe('EnrollmentsPage', () => {
     permissions = ['basic_operations'];
     await setup();
     expect(q('direct-enroll')).toBeNull();
-    expect(fixture.nativeElement.querySelector('.page-actions__dock')).toBeNull();
+    expect(q('enrollments-page-menu-mobile')).toBeNull();
   });
 
-  // #3081 擁有者 12-17：手機的「直接報名」不擠在搜尋列，走頁面底部欄（桌機那份關掉，工具列那顆留著）
-  it('手機底部欄只有一顆「直接報名」，按了打開同一個對話框；桌機標頭不多一顆', async () => {
+  // #3157 手機減法（盤點表：直接報名折——現場報名在櫃台辦）：手機沒有底部欄，收進搜尋那一行的 ⋯
+  it('手機：沒有底部欄；搜尋那一行的 ⋯ 裡只有「直接報名」，按了打開同一個對話框', async () => {
     await setup();
     const proto = HTMLDialogElement.prototype as any;
     proto.showModal ??= function (this: HTMLDialogElement) {
       this.setAttribute('open', '');
     };
     const root = fixture.nativeElement as HTMLElement;
-    const dock = [...root.querySelectorAll<HTMLButtonElement>('.page-actions__dock button')];
-    expect(dock.map((b) => b.textContent?.trim())).toEqual(['直接報名']);
-    expect(root.querySelector('.page-actions__header-primary')).toBeNull();
-    dock[0].click();
+    expect(root.querySelector('.page-actions__dock')).toBeNull();
+    const menu = q('enrollments-page-menu-mobile')!;
+    expect(menu.getAttribute('aria-label')).toBe('更多動作');
+    expect(menu.closest('.filter-bar__search')).not.toBeNull();
+    expect(menu.classList).toContain('min-[640.02px]:hidden');
+    const items = (component as any).mobilePageMenuItems as { label: string; command: () => void }[];
+    expect(items.map((i) => i.label)).toEqual(['直接報名']);
+    items[0].command();
     fixture.detectChanges();
     await fixture.whenStable();
     expect(q('direct-enroll-dialog')?.hasAttribute('open')).toBe(true);
+  });
+
+  it('桌機：「直接報名」照舊在工具列（<640 才藏）', async () => {
+    await setup();
+    expect(q('direct-enroll')!.textContent).toContain('直接報名');
+    expect(q('direct-enroll')!.classList).toContain('max-[640.02px]:hidden');
   });
 
   it('直接報名（#1314 EN2）：工具列的按鈕打開對話框，報名成功回第一頁重抓', async () => {

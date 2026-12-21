@@ -1,5 +1,13 @@
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
-import { Component, computed, inject, input, signal } from '@angular/core';
+import {
+  Component,
+  type ElementRef,
+  computed,
+  inject,
+  input,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -19,7 +27,8 @@ import { addDays, addMonths, endOfMonth, format, parseISO, subDays } from 'date-
 
 import { ButtonModule } from 'primeng/button';
 import { TooltipModule } from 'primeng/tooltip';
-import { MessageService } from 'primeng/api';
+import { MessageService, type MenuItem } from 'primeng/api';
+import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import { DialogService } from 'primeng/dynamicdialog';
 
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
@@ -151,6 +160,7 @@ async function fetchAllPages<T>(
     TooltipModule,
     EmptyStateComponent,
     FilterBarComponent,
+    PopupMenuComponent,
     StudentAutocompleteComponent,
     DatePickerModule,
   ],
@@ -944,6 +954,37 @@ export class MealsComponent {
   protected placeException(event: Event): void {
     this.placePopover(event, this.exceptionTrigger);
   }
+
+  /**
+   * 手機分頁列的 ⋯（#3157 手機減法）：攤不下的分頁（不含每日名單與正在看的那頁）、
+   * 每日名單的全部訂／全部不訂、區間與查學生的匯出 CSV。桌機這些各在原位，這顆 ⋯ 不出現
+   */
+  private readonly exportPopover = viewChild<ElementRef<HTMLElement>>('exportPopover');
+  protected readonly mobileMenuItems = computed<MenuItem[]>(() => {
+    const tabs: MenuItem[] = this.modeOptions
+      .filter((o) => o.value !== 'day' && o.value !== this.mode())
+      .map((o) => ({ label: o.label, command: () => this.switchMode(o.value) }));
+    const ready = !this.loading() && !this.failed() && this.rows().length > 0;
+    const acts: MenuItem[] = [];
+    if (this.mode() === 'day' && ready && this.settledCount() < this.rows().length) {
+      acts.push(
+        { label: '全部訂', command: () => this.setAllOrdered(true) },
+        { label: '全部不訂', command: () => this.setAllOrdered(false) },
+      );
+    }
+    if ((this.isRange() && ready) || (this.isStudent() && this.pickedStudent())) {
+      acts.push({
+        label: '匯出 CSV',
+        icon: 'pi pi-download',
+        command: () => {
+          // 手機的匯出面板是底部 sheet，不用貼著觸發鈕
+          this.exportTrigger = null;
+          this.exportPopover()?.nativeElement.showPopover();
+        },
+      });
+    }
+    return acts.length ? [...tabs, { separator: true }, ...acts] : tabs;
+  });
 
   protected switchMode(mode: Mode): void {
     if (this.mode() === mode) return;

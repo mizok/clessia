@@ -259,6 +259,24 @@ describe('PageActionsComponent', () => {
     expect(host.querySelector('.page-actions__header-primary')?.textContent).toContain('新增學生');
   });
 
+  // ── secondaryOnMobile（#3157 手機減法）：次要行動折進頁面的 ⋯ 時，手機貼底欄只剩主要；桌機標頭兩顆照舊 ──
+  it('secondaryOnMobile=false：手機貼底欄只有主要那顆，桌機標頭次要照有', async () => {
+    await TestBed.configureTestingModule({ imports: [PageActionsComponent] }).compileComponents();
+    fixture = TestBed.createComponent(PageActionsComponent);
+    fixture.componentRef.setInput('primary', { label: '登記請假' });
+    fixture.componentRef.setInput('secondary', { label: '批次請假' });
+    fixture.componentRef.setInput('secondaryOnMobile', false);
+    fixture.detectChanges();
+    host = fixture.nativeElement as HTMLElement;
+
+    const dock = host.querySelector('.page-actions__dock')!;
+    expect(dock.textContent).toContain('登記請假');
+    expect(dock.textContent).not.toContain('批次請假');
+    expect(host.querySelector('.page-actions__header-secondary')?.textContent).toContain(
+      '批次請假',
+    );
+  });
+
   // ── 次要鈕外觀：桌機標頭照 A6（白底、zinc-300 框、近黑字）；手機欄 #3076 B5（白底、橘框、深橘字）──
   it('次要鈕：標頭白底 zinc-300 框；手機欄白底橘框深橘字；主要鈕不受影響', async () => {
     await setup({ label: '收款' }, { label: '登記請假' });

@@ -1092,7 +1092,7 @@ describe('MealsComponent', () => {
     it('四個分頁是文字連結：每日名單／月總覽／區間查詢／查學生（#3118），目前這個 aria-current＝page', async () => {
       await load([person('a')]);
       const tabs = Array.from(
-        (fixture.nativeElement as HTMLElement).querySelectorAll('nav[aria-label="餐費"] button'),
+        (fixture.nativeElement as HTMLElement).querySelectorAll('nav[aria-label="餐費"] button[data-testid^="mode-"]'),
       ).map((b) => b.textContent!.trim());
       expect(tabs).toEqual(['每日名單', '月總覽', '區間查詢', '查學生']);
       expect(q('mode-day').getAttribute('aria-current')).toBe('page');
@@ -2431,6 +2431,91 @@ describe('MealsComponent', () => {
         late.next({ data: { id: 'stu-7', name: '陳宥安' } });
         expect((c['pickedStudent']() as { name: string }).name).toBe('林子晴');
       });
+    });
+  });
+
+  // #3157 手機減法（盤點表）：月總覽／區間查詢／查學生、全部訂／全部不訂、匯出 CSV 手機折進分頁列的 ⋯；
+  // 每列訂不訂、存名單、換日期照留。桌機各在原位
+  describe('手機減法（#3157）', () => {
+    const host = () => fixture.nativeElement as HTMLElement;
+    const q = (id: string) => host().querySelector(`[data-testid="${id}"]`) as HTMLElement;
+    const person = (id: string, over: Partial<MealRosterRow> = {}) =>
+      row({ studentId: id, studentName: id, mealDate: '2026-10-14', ...over });
+    const load = async (rows: MealRosterRow[]) => {
+      meals.roster.mockReturnValue(of(roster(rows)));
+      component['load']();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const items = () =>
+      component['mobileMenuItems']() as { label?: string; separator?: boolean; command?: () => void }[];
+    const labels = () => items().map((i) => (i.separator ? '—' : i.label));
+
+    it('桌機：四個分頁都攤著、全部訂／全部不訂在摘要列、⋯ 只在手機', async () => {
+      await load([person('a')]);
+      for (const m of ['day', 'month', 'range', 'student']) {
+        expect(q(`mode-${m}`).className).not.toMatch(/(^|\s)hidden/);
+      }
+      expect(q('bulk-all-on').textContent?.trim()).toBe('全部訂');
+      expect(q('bulk-all-on').parentElement!.classList).toContain('wide:ml-auto');
+      expect(q('meals-page-menu-mobile').classList).toContain('wide:hidden');
+    });
+
+    it('手機：每日名單只攤「每日名單」，其餘三個分頁與全部訂、全部不訂收進 ⋯；每列訂不訂、存名單照留', async () => {
+      await load([person('a'), person('b')]);
+      for (const m of ['month', 'range', 'student']) {
+        expect(q(`mode-${m}`).classList).toContain('max-wide:hidden');
+      }
+      expect(q('mode-day').classList).not.toContain('max-wide:hidden');
+      expect(q('bulk-all-on').parentElement!.classList).toContain('max-wide:hidden');
+      expect(q('meals-page-menu-mobile').getAttribute('aria-label')).toBe('更多動作');
+      expect(labels()).toEqual(['月總覽', '區間查詢', '查學生', '—', '全部訂', '全部不訂']);
+      expect(host().querySelectorAll('[data-testid="meal-order-on"]')).toHaveLength(2);
+
+      items().find((i) => i.label === '全部不訂')!.command!();
+      expect(component['totals']().ordered).toBe(0);
+      items().find((i) => i.label === '全部訂')!.command!();
+      expect(component['totals']().ordered).toBe(2);
+    });
+
+    it('手機：整天都開了帳單就沒有全部訂；名單是空的 ⋯ 只剩分頁', async () => {
+      await load([person('s', { recordId: 'r-s', ordered: true, settled: true })]);
+      expect(labels()).toEqual(['月總覽', '區間查詢', '查學生']);
+      await load([]);
+      expect(labels()).toEqual(['月總覽', '區間查詢', '查學生']);
+    });
+
+    it('手機：從 ⋯ 切到月總覽，分頁列攤每日名單＋月總覽，⋯ 剩區間查詢、查學生', async () => {
+      await load([person('a')]);
+      items().find((i) => i.label === '月總覽')!.command!();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(component['mode']()).toBe('month');
+      expect(q('mode-month').classList).not.toContain('max-wide:hidden');
+      expect(q('mode-month').getAttribute('aria-current')).toBe('page');
+      expect(q('mode-range').classList).toContain('max-wide:hidden');
+      expect(labels()).toEqual(['區間查詢', '查學生']);
+    });
+
+    it('手機：區間有記錄時 ⋯ 有匯出 CSV（摘要列那顆手機藏），按了開匯出面板', async () => {
+      meals.range.mockReturnValue(of(roster([person('a')])));
+      component['switchMode']('range');
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(q('meals-export').parentElement!.classList).toContain('max-wide:hidden');
+      expect(labels()).toEqual(['月總覽', '查學生', '—', '匯出 CSV']);
+      const show = vi.fn();
+      (q('meals-export').ownerDocument.getElementById('meals-export') as HTMLElement).showPopover =
+        show;
+      items().find((i) => i.label === '匯出 CSV')!.command!();
+      expect(show).toHaveBeenCalled();
+    });
+
+    it('手機：查學生選了人才有匯出 CSV（工具列那顆手機藏）', () => {
+      component['mode'].set('student');
+      expect(labels()).toEqual(['月總覽', '區間查詢']);
+      component['pickedStudent'].set({ id: 'stu-7', name: '陳宥安' });
+      expect(labels()).toEqual(['月總覽', '區間查詢', '—', '匯出 CSV']);
     });
   });
 });

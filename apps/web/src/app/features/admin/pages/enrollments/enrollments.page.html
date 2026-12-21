@@ -25,7 +25,7 @@
 
 <!--
   工具列（#3062，共用 app-filter-bar）：期間｜學生、開課班、事件、狀態｜直接報名，同一條灰帶。
-  手機：學生＋「篩選 N」＋直接報名；其餘在底部 sheet。分校不放 —— 它跟頂欄走（#1138）。
+  手機：學生＋ ⋯（直接報名，#3157）＋「篩選 N」；其餘在底部 sheet。分校不放 —— 它跟頂欄走（#1138）。
 -->
 <div class="wide:bg-zinc-100">
   <app-filter-bar
@@ -45,9 +45,22 @@
         (valueChange)="onStudentChange($event)"
       />
     </div>
+    <!-- @if 內只能有一個根元素才投影得進 filterBarSearch／filterBarAction，所以兩顆各包一個 -->
     @if (canEnroll) {
-      <!-- A6 tbar__act「直接報名」（#1314 EN2）。<640 藏起來：手機走頁面底部欄（下面的 app-page-actions），
-           641 以上是這顆（底部欄在 641 以上不出現，所以不能等到 wide 才顯示） -->
+      <!-- 手機（<640）沒有底部欄（#3157 盤點表：直接報名折——現場報名在櫃台辦），「直接報名」收進搜尋那一行的 ⋯ -->
+      <button
+        filterBarSearch
+        type="button"
+        class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 min-[640.02px]:hidden"
+        aria-label="更多動作"
+        data-testid="enrollments-page-menu-mobile"
+        (click)="pageMenu.toggle($event)"
+      >
+        <i class="pi pi-ellipsis-h" aria-hidden="true"></i>
+      </button>
+    }
+    @if (canEnroll) {
+      <!-- A6 tbar__act「直接報名」（#1314 EN2）。<640 藏起來（手機在上面那顆 ⋯ 裡），641 以上是這顆 -->
       <button
         filterBarAction
         type="button"
@@ -60,15 +73,7 @@
     }
   </app-filter-bar>
 </div>
-@if (canEnroll) {
-  <!-- 手機（<640）「直接報名」走頁面底部欄（#3083 淺橘貼底欄）；桌機那顆留在工具列（filterBarAction，
-       filter-bar 在 <640 不渲染它），所以 primaryOnDesktop=false，同一屏不會有兩顆（#3081 擁有者 12-17） -->
-  <app-page-actions
-    [primary]="directEnrollAction"
-    [primaryOnDesktop]="false"
-    (primaryClick)="directEnroll.open()"
-  />
-}
+<app-popup-menu #pageMenu [model]="mobilePageMenuItems" />
 <app-direct-enroll-dialog
   #directEnroll
   [classes]="enrollClassOptions()"

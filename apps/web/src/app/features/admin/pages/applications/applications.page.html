@@ -31,7 +31,30 @@
   }
 </app-page-open>
 
-<div class="bg-zinc-100">
+<!--
+  手機（≤860，#3157 盤點表：狀態分頁、類型、搜尋都折）：共用 app-filter-bar —— 搜尋一行＋「篩選」，
+  狀態是一直有值的欄（chip 常駐寫「狀態：待處理」），其餘五個狀態與申請類型在 sheet 裡。桌機下面那條灰帶不變
+-->
+<div class="wide:hidden" data-testid="mobile-filter">
+  <app-filter-bar
+    class="page-wrap py-3"
+    ariaLabel="篩選申請"
+    [fields]="mobileFields()"
+    (changed)="onMobileFilter($event)"
+  >
+    <div filterBarSearch class="clessia-filter-search min-w-0">
+      <input
+        type="search"
+        class="clessia-filter-search-input min-w-0 flex-1 border-0 bg-transparent px-0 text-base text-zinc-900 outline-none placeholder:text-zinc-500"
+        placeholder="找學生、家長姓名或電話"
+        aria-label="搜尋申請"
+        [value]="query()"
+        (input)="query.set($any($event.target).value)"
+      />
+    </div>
+  </app-filter-bar>
+</div>
+<div class="hidden bg-zinc-100 wide:block" data-testid="desktop-filter">
   <div
     class="page-wrap clessia-filter-bar flex flex-wrap items-center gap-x-6 gap-y-2 py-3 wide:min-h-16"
     role="search"
@@ -233,10 +256,12 @@
 
                   <div class="flex items-center gap-2 justify-self-end">
                     @if (r.kind === 'enrollment' && canReject(r)) {
-                      <!-- 核准＝開繳費單＋建報名（#1726）：這頁最重的一步，深色主鈕；manage_students 就能按（12-07 取代 Q6），議價才要財務 -->
+                      <!-- 核准＝開繳費單＋建報名（#1726）：這頁最重的一步，深色主鈕；manage_students 就能按（12-07 取代 Q6），議價才要財務。
+                           手機（#3157 盤點表：牽涉到錢、不急，折）收進列尾 ⋯；下面安排試聽、標為已處理同樣（要挑時間、低信心） -->
                       <button
                         type="button"
-                        class="inline-flex h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-900 bg-zinc-900 px-4 text-md font-semibold text-white hover:border-zinc-700 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50 wide:h-10"
+                        class="hidden h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-900 bg-zinc-900 px-4 text-md font-semibold text-white hover:border-zinc-700 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50 wide:inline-flex wide:h-10"
+                        data-testid="approve"
                         (click)="openApprove(r)"
                       >
                         核准
@@ -244,7 +269,7 @@
                     } @else if (r.kind === 'renewal' && r.status === 'pending') {
                       <button
                         type="button"
-                        class="inline-flex h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-10"
+                        class="hidden h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex wide:h-10"
                         data-testid="renewal-resolve"
                         (click)="resolvingId.set(r.id)"
                       >
@@ -255,7 +280,8 @@
                     ) {
                       <button
                         type="button"
-                        class="inline-flex h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-10"
+                        class="hidden h-11 cursor-pointer items-center rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex wide:h-10"
+                        data-testid="trial-schedule-btn"
                         (click)="openSchedule(r)"
                       >
                         {{ r.trial ? '改安排' : '安排試聽' }}
@@ -401,9 +427,11 @@
                   </p>
 
                   <div class="flex items-center gap-2 justify-self-end">
+                    <!-- 手機收進列尾 ⋯（#3157 盤點表：要打字，折） -->
                     <button
                       type="button"
-                      class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:h-10"
+                      class="hidden h-11 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-zinc-300 bg-white px-4 text-md font-semibold whitespace-nowrap text-zinc-900 hover:border-zinc-400 hover:bg-zinc-50 wide:inline-flex wide:h-10"
+                      data-testid="create-parent"
                       (click)="createParent(a)"
                     >
                       <i class="pi pi-user-plus text-sm" aria-hidden="true"></i>建立家長
