@@ -155,10 +155,11 @@
 
   <!-- 手機底部分頁列（擁有者 12-12 定案 D）：☰ 固定最左，後面是 nav.bottomItems（每角色一套，權限過濾在服務裡）。
        在 flex 欄裡（不是 fixed）：main 自然停在它上緣，表單的 sticky 底列照樣黏得住。
-       對話框遮罩疊在它上面（z 比對話框低）；打字時（輸入欄 focus）收起來，不擋輸入欄 -->
+       對話框遮罩疊在它上面（z 比對話框低）；軟鍵盤升起時收起來，不擋輸入欄：看 WindowSizeDirective
+       在 <html> 寫的 data-keyboard-open（量出來的），不看 :focus——程式 focus（打卡站卡號欄）不開鍵盤（#3168） -->
   <nav
     data-part="bottom-nav"
-    class="relative z-20 flex shrink-0 border-0 border-t border-solid border-surface-border bg-white pb-[env(safe-area-inset-bottom,0px)] wide:hidden group-has-[:is(input:not([type=checkbox],[type=radio]),textarea):focus]/shell:hidden"
+    class="relative z-20 flex shrink-0 border-0 border-t border-solid border-surface-border bg-white pb-[env(safe-area-inset-bottom,0px)] wide:hidden in-data-[keyboard-open]:hidden"
     aria-label="主要導覽"
   >
     <button

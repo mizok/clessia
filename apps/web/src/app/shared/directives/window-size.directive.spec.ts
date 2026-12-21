@@ -26,6 +26,7 @@ describe('WindowSizeDirective', () => {
     document.documentElement.style.removeProperty('--window-width');
     document.documentElement.style.removeProperty('--window-height');
     document.documentElement.style.removeProperty('--keyboard-inset');
+    document.documentElement.removeAttribute('data-keyboard-open');
   });
 
   function render() {
@@ -92,6 +93,30 @@ describe('WindowSizeDirective', () => {
     vv.offsetTop = 40; // iOS 捲動時 visual viewport 往下移
     vv.dispatchEvent(new Event('scroll'));
     expect(inset()).toBe('260px');
+  });
+
+  /**
+   * #3168：殼層底部列看 `<html data-keyboard-open>` 收起來。原本看「輸入欄 :focus」，打卡站一進頁就
+   * 程式 focus 卡號欄（掃碼器要打進去）——不開鍵盤，底部列卻永遠藏著。改成量：鍵盤真的升起才標。
+   */
+  it('data-keyboard-open：鍵盤升起才標、收起清掉；幾 px 的捨入抖動不算', () => {
+    const vv = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0 });
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+    render();
+    const open = () => document.documentElement.hasAttribute('data-keyboard-open');
+    expect(open()).toBe(false);
+
+    vv.height = window.innerHeight - 2; // 工具列／捨入的幾 px
+    vv.dispatchEvent(new Event('resize'));
+    expect(open()).toBe(false);
+
+    vv.height = window.innerHeight - 300; // 鍵盤升起
+    vv.dispatchEvent(new Event('resize'));
+    expect(open()).toBe(true);
+
+    vv.height = window.innerHeight; // 鍵盤收起
+    vv.dispatchEvent(new Event('resize'));
+    expect(open()).toBe(false);
   });
 
   // #1905：iOS 搜尋面板高度歸 0 的根源 —— 變數一旦寫成 0，用它算 max-height 的面板與對話框都塌成 0

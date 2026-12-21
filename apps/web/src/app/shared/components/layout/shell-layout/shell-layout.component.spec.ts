@@ -1225,6 +1225,15 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     ]);
   });
 
+  // #3168：程式 focus（打卡站卡號欄一進頁就 focus）不開鍵盤，底部列不能因此收起。收起只看
+  // WindowSizeDirective 量出來的 <html data-keyboard-open>（那半在 window-size.directive.spec 守）。
+  // jsdom 不跑 Tailwind，只能釘接線；真瀏覽器的前後截圖附在 PR。
+  it('底部列只在軟鍵盤升起（<html data-keyboard-open>）時收起，輸入欄 focus 不算', async () => {
+    const { el } = await setup(['admin'], 'admin');
+    const hides = Array.from(bar(el).classList).filter((c) => c.endsWith(':hidden'));
+    expect(hides).toEqual(['wide:hidden', 'in-data-[keyboard-open]:hidden']);
+  });
+
   it('目前頁那格 aria-current=page，其他格沒有', async () => {
     const { fixture, el } = await setup(['admin'], 'admin');
     const { Router } = await import('@angular/router');
