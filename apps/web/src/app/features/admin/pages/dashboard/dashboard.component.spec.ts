@@ -332,6 +332,18 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
   const qa = (id: string) => [...el().querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
   const text = (id: string) => q(id)?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
   /** tel: 連結：只跑 click handler，不讓 jsdom 去導航 */
+  /** 「該到沒到」列的 ⋯（#3183）：popup-menu 走 CDK overlay，項目在 body 底下 */
+  const menuItems = () => [
+    ...document.querySelectorAll<HTMLButtonElement>('.cdk-overlay-container [role="menuitem"]'),
+  ];
+  const openMore = (i = 0) => {
+    qa('call-more')[i]!.click();
+    fixture.detectChanges();
+    return menuItems();
+  };
+  const menuItem = (label: string) =>
+    menuItems().find((b) => b.textContent?.trim() === label) ?? null;
+  afterEach(() => document.querySelectorAll('.cdk-overlay-container').forEach((n) => n.remove()));
   const clickLink = (a: HTMLElement) => {
     a.addEventListener('click', (e) => e.preventDefault(), { once: true });
     a.click();
@@ -475,12 +487,13 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(q('checkin-desk-dialog')).toBeNull();
     });
 
-    it('桌機：工具列只有時刻與點名方式，沒有「登記請假」「櫃台代刷到班」；待處理列上的登記請假還在', async () => {
+    it('桌機：工具列只有時刻與點名方式，沒有「登記請假」「櫃台代刷到班」；待處理列的 ⋯ 裡登記請假還在', async () => {
       await setup({ expected: [missing('a', '甲')] });
       const toolbar = q('today-label')!.parentElement!;
       expect(toolbar.textContent).not.toContain('登記請假');
       expect(toolbar.textContent).not.toContain('櫃台代刷到班');
-      expect(q('leave-action')!.textContent!.trim()).toBe('登記請假');
+      openMore();
+      expect(menuItem('登記請假')).not.toBeNull();
     });
   });
 
@@ -672,7 +685,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
 
   // ── D 主段：日到班 ───────────────────────────────────────────────────────
   describe('D 主段（日到班）', () => {
-    it('D-D1：該到沒到的 n 位，一人一列；原因字、家長、三顆鈕（#3046 拿掉記下已聯絡）', async () => {
+    it('D-D1：該到沒到的 n 位，一人一列；原因字、家長電話當資料、電話圖示鈕＋⋯（#3183），⋯ 裡登記請假、櫃台代刷', async () => {
       await setup({
         expected: [
           missing('a', '甲'),
@@ -684,17 +697,17 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       );
       const row = qa('call-row')[0]!;
       expect(row.textContent).toContain('上課 1 小時了，還沒掃碼');
-      expect(row.textContent).toContain('林媽媽（母親）');
-      expect(
-        [
-          ...row.querySelectorAll(
-            '[data-testid="call-actions"] a, [data-testid="call-actions"] button',
-          ),
-        ].map((b) => b.getAttribute('data-testid')),
-      ).toEqual(['call-action', 'leave-action', 'board-action']);
-      expect(row.querySelector('[data-testid="board-action"]')!.textContent!.trim()).toBe(
-        '櫃台代刷到班',
+      expect(text('call-parent')?.replace(/\s+/g, ' ')).toBe('林媽媽（母親）· 0912345678');
+      expect(q('call-phone')!.getAttribute('href')).toBe('tel:0912345678');
+      // 列上只有兩顆：電話圖示鈕（有可讀名稱、沒有字）＋⋯；沒有字面按鈕
+      const controls = [...row.querySelectorAll('a[href^="tel:"], button')].filter(
+        (n) => n.getAttribute('data-testid') !== 'call-phone',
       );
+      expect(controls.map((n) => n.getAttribute('data-testid'))).toEqual(['call-action', 'call-more']);
+      expect(q('call-action')!.getAttribute('aria-label')).toBe('打給 林媽媽（母親）');
+      expect(q('call-action')!.textContent!.trim()).toBe('');
+      expect(q('call-more')!.getAttribute('aria-label')).toBe('甲 的更多動作');
+      expect(openMore().map((b) => b.textContent?.trim())).toEqual(['登記請假', '櫃台代刷到班']);
       expect(page_()).not.toContain('記下已聯絡');
     });
 
@@ -713,7 +726,8 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       checkInMock.mockReturnValue(
         of({ id: 'k1', studentId: 'a', checkedInAt: `${TODAY}T07:02:00Z` }),
       );
-      (q('board-action') as HTMLButtonElement).click();
+      openMore();
+      menuItem('櫃台代刷到班')!.click();
       fixture.detectChanges();
       expect(checkInMock).toHaveBeenCalledWith({
         studentId: 'a',
@@ -722,7 +736,8 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       });
       expect(qa('call-row')).toHaveLength(1);
       expect(text('call-done')).toBe('15:02 櫃台代刷到班');
-      expect(q('call-actions')).toBeNull();
+      expect(q('call-action')).toBeNull();
+      expect(q('call-more')).toBeNull();
       expect(el().querySelector('#dashboard-main-title')?.textContent?.trim()).toBe(
         '該到沒到的都處理好了',
       );
@@ -794,17 +809,20 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(text('headline')).toBe('今天 1 堂課，名單上的 1 位都請假了。');
     });
 
-    it('家長變體：沒留電話／沒登記家長；沒電話就沒有撥號鈕', async () => {
+    it('家長變體：沒留電話、沒登記家長都寫「沒有家長電話」；不畫按不動的撥號鈕，⋯ 照有（#3183）', async () => {
       await setup({
         expected: [
           missing('a', '甲', { primaryParent: { name: '甲爸', relation: '父親', phone: null } }),
           missing('b', '乙', { primaryParent: null }),
         ],
       });
-      const [a, b] = qa('call-row');
-      expect(a!.textContent).toContain('甲爸（父親）沒有留電話');
-      expect(b!.textContent).toContain('還沒登記家長');
+      expect(qa('call-parent').map((p) => p.textContent?.trim())).toEqual([
+        '沒有家長電話',
+        '沒有家長電話',
+      ]);
       expect(qa('call-action')).toHaveLength(0);
+      expect(qa('call-phone')).toHaveLength(0);
+      expect(qa('call-more')).toHaveLength(2);
     });
 
     it('#3046 打電話就記一筆聯絡：列尾「已聯絡 HH:mm」用回應時間，撥號鈕留著；再撥不重寫', async () => {
@@ -815,7 +833,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       clickLink(q('call-action')!);
       fixture.detectChanges();
       expect(contactMock).toHaveBeenCalledWith({ studentId: 'a', channel: 'phone' });
-      expect(text('contacted')).toBe('已聯絡 15:05');
+      expect(text('contacted')).toBe('· 已聯絡 15:05');
       expect(text('announcer')).toBe('已記下對 甲 家長的聯絡');
       expect(q('call-action')!.getAttribute('href')).toBe('tel:0912345678');
       clickLink(q('call-action')!);
@@ -829,7 +847,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
           missing('a', '甲', { lastContact: { at: `${TODAY}T06:30:00Z`, channel: 'phone' } }),
         ],
       });
-      expect(text('contacted')).toBe('已聯絡 14:30');
+      expect(text('contacted')).toBe('· 已聯絡 14:30');
       clickLink(q('call-action')!);
       expect(contactMock).not.toHaveBeenCalled();
     });
@@ -854,18 +872,41 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(contactMock).toHaveBeenCalledTimes(2);
     });
 
-    it('#3046 手機撥號鈕寫「打給 家長」、號碼另一行；登記請假、代刷手機也在', async () => {
+    it('#3183 點號碼本身也是撥號＝記一筆聯絡（跟圖示鈕同一條路，只記一次）', async () => {
       await setup({ expected: [missing('a', '甲')] });
-      const dial = q('call-action')!;
-      expect(dial.textContent?.replace(/\s+/g, ' ')).toContain('打給 林媽媽（母親）');
-      expect(dial.textContent).toContain('0912345678');
-      expect(q('leave-action')!.textContent!.trim()).toBe('登記請假');
+      contactMock.mockReturnValue(
+        of({ data: { createdAt: `${TODAY}T07:05:00Z`, channel: 'phone' } }),
+      );
+      clickLink(q('call-phone')!);
+      fixture.detectChanges();
+      expect(contactMock).toHaveBeenCalledTimes(1);
+      expect(text('contacted')).toBe('· 已聯絡 15:05');
+      clickLink(q('call-action')!);
+      expect(contactMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('#3183 列上不出現橘色：沒有 accent 底色的鈕', async () => {
+      await setup({ expected: [missing('a', '甲'), missing('b', '乙')] });
+      for (const row of qa('call-row')) {
+        expect(row.outerHTML).not.toMatch(/bg-accent/);
+      }
+    });
+
+    it('#3183 ⋯ 裡點「登記請假」→ 開電話請假對話框', async () => {
+      await setup({ expected: [missing('a', '甲')] });
+      openMore();
+      const dialog = q('phone-leave-dialog') as HTMLDialogElement;
+      const showModal = vi.fn();
+      Object.assign(dialog, { showModal });
+      // 不 detectChanges：電話請假元件本身的資料不在這支 spec 的範圍（phone-leave.component.spec 守）
+      menuItem('登記請假')!.click();
+      expect(showModal).toHaveBeenCalledTimes(1);
     });
 
     it('權限：沒有 basic_operations → 沒有代刷、請假；有 manage_students 撥號照記聯絡', async () => {
       await setup({ permissions: ['manage_students'], expected: [missing('a', '甲')] });
-      expect(q('board-action')).toBeNull();
-      expect(q('leave-action')).toBeNull();
+      // ⋯ 裡兩項都要 basic_operations：整顆 ⋯ 不畫
+      expect(q('call-more')).toBeNull();
       contactMock.mockReturnValue(
         of({ data: { createdAt: `${TODAY}T07:05:00Z`, channel: 'phone' } }),
       );
@@ -1100,8 +1141,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         expect(page_()).not.toContain('該到沒到');
         expect(qa('absent-call').map((a) => a.getAttribute('href'))).toEqual(['tel:0933111222']);
         expect(page_()).not.toContain('記下已聯絡');
-        expect(q('board-action')).toBeNull();
-        expect(q('leave-action')).toBeNull();
+        expect(q('call-more')).toBeNull();
         // 今日課表照舊在下面
         expect(el().querySelector('#dashboard-main-title')?.textContent?.trim()).toBe('今日課表');
       });
