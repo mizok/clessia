@@ -1,58 +1,23 @@
 <!--
-  #3047（擁有者 12-12 給過的稿）：一次只做一件事 —— 找人 → 課列＋原因 → 結果。
-  列上進來帶著學生直接到課列；工具列進來從找人開始，課列頁標頭下那行有 ‹ 可回來換人。
+  #3047（擁有者 12-12 給過的稿）：一次只做一件事 —— 課列＋原因 → 結果。
+  一律從該到沒到的列帶著學生開（#3172 拿掉頁頂入口、#3180 刪找人頁）。
   手機是全高 sheet（外框在儀表板的 <dialog>），頁與頁橫向滑 150ms；桌機 560 寬、左欄標籤右欄內容，換頁不滑。
   只處理今天（#2035）；寫入只呼叫 POST /api/leaves，結果頁列的是伺服器實際標掉的課。
   標頭（h2＋✕）、內距、固定在底的送出列（含安全區）在共用殼（#2290）。
 -->
 <app-dialog-frame title="登記請假" (closed)="closed.emit()">
   @switch (page()) {
-    @case ('find') {
-      <div
-        class="flex flex-col gap-2"
-        data-testid="phone-leave-find"
-        [attr.data-back]="back() || null"
-        animate.enter="max-wide:animate-[overlay-arrive_150ms_var(--arrive)] max-wide:[--pop-from:translateX(24px)] max-wide:data-back:[--pop-from:translateX(-24px)] motion-reduce:animate-none"
-      >
-        <label class="text-sm font-medium text-zinc-900" for="phone-leave-search"
-          >先找學生或家長</label
-        >
-        <app-student-autocomplete
-          inputId="phone-leave-search"
-          [suggestions]="suggestions()"
-          [showContact]="true"
-          [forceSelection]="true"
-          [inline]="true"
-          placeholder="例如：王小明、王媽媽"
-          (queryChange)="onQuery($event)"
-          (valueChange)="pick($any($event)?.id ? $any($event) : null)"
-        />
-        <p class="m-0 text-sm text-zinc-600">已停用或退班的不會出現 —— 找不到請到學生頁查。</p>
-      </div>
-    }
     @case ('lessons') {
       <div
         class="flex flex-col gap-5"
         data-testid="phone-leave-lessons"
-        [attr.data-back]="back() || null"
-        animate.enter="max-wide:animate-[overlay-arrive_150ms_var(--arrive)] max-wide:[--pop-from:translateX(24px)] max-wide:data-back:[--pop-from:translateX(-24px)] motion-reduce:animate-none"
+        animate.enter="max-wide:animate-[overlay-arrive_150ms_var(--arrive)] max-wide:[--pop-from:translateX(24px)] motion-reduce:animate-none"
       >
         <!-- 是誰、哪天（dialog-frame 不放副標：寫內容第一行） -->
         <p
           class="m-0 flex min-h-11 items-center gap-1 text-sm text-zinc-600"
           data-part="dialog-context"
         >
-          @if (!presetStudentId()) {
-            <button
-              type="button"
-              class="-ml-2 inline-flex size-11 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-zinc-700 hover:bg-zinc-100"
-              aria-label="換人"
-              data-testid="phone-leave-back"
-              (click)="pick(null)"
-            >
-              <i class="pi pi-chevron-left" aria-hidden="true"></i>
-            </button>
-          }
           @if (presetLoading()) {
             <span
               class="skeleton inline-block h-[1em] w-[10em] rounded-sm"
@@ -239,15 +204,6 @@
     </ng-container>
   } @else if (page() === 'done') {
     <ng-container dialogFoot>
-      <p-button
-        label="再登記一位"
-        severity="secondary"
-        [outlined]="true"
-        class="max-wide:flex-1"
-        styleClass="max-wide:w-full"
-        data-testid="phone-leave-again"
-        (onClick)="reset()"
-      />
       <p-button
         label="完成"
         class="max-wide:flex-1"

@@ -87,12 +87,12 @@
     data-testid="phone-leave-dialog"
     (close)="closePhoneLeave()"
   >
-    @if (phoneLeaveOpen()) {
+    @if (phoneLeaveOpen() && phoneLeaveStudentId(); as studentId) {
       <app-phone-leave
         id="dashboard-phone-leave"
         class="max-wide:h-full max-wide:[&_app-dialog-frame]:h-full max-wide:[&_.dialog-frame]:flex max-wide:[&_.dialog-frame]:min-h-full max-wide:[&_.dialog-frame]:flex-col max-wide:[&_.dialog-frame\_\_body]:flex-1 [&_.dialog-header-inline]:sticky [&_.dialog-header-inline]:top-0 [&_.dialog-header-inline]:z-[2] [&_.dialog-header-inline]:bg-(--sheet-bg)"
         [rosterAvailable]="!isDaily() && canOperate()"
-        [presetStudentId]="phoneLeaveStudentId()"
+        [presetStudentId]="studentId"
         (completed)="leaveCompleted($event)"
         (rosterRequested)="openRosterFromPhoneLeave($event)"
         (closed)="closePhoneLeave()"
@@ -433,7 +433,10 @@
                   >
                   <!-- #3046：有分堂 tab 時堂名跟 tab 重複，不印 -->
                   @if (missingTabs().length === 0) {
-                    <p class="m-0 mt-0.5 text-base text-zinc-600 tabular-nums" data-testid="call-when">
+                    <p
+                      class="m-0 mt-0.5 text-base text-zinc-600 tabular-nums"
+                      data-testid="call-when"
+                    >
                       {{ row.student.firstSession?.startTime }}
                       {{ row.student.firstSession?.className }}
                     </p>
@@ -454,7 +457,10 @@
                     }
                   </p>
                   <!-- 電話當資料（要唸給別人、要複製都方便）；點號碼也是撥號＝記一筆聯絡（#3046） -->
-                  <p class="m-0 mt-0.5 text-base text-zinc-600 tabular-nums" data-testid="call-parent">
+                  <p
+                    class="m-0 mt-0.5 text-base text-zinc-600 tabular-nums"
+                    data-testid="call-parent"
+                  >
                     @if (row.parent?.phone; as phone) {
                       {{ parentLabel(row.parent) }}·&nbsp;<a
                         class="-my-2.5 inline-flex min-h-11 items-center text-zinc-900 underline decoration-zinc-400 underline-offset-3"
@@ -467,7 +473,9 @@
                       沒有家長電話
                     }
                     @if (row.contactedAt; as at) {
-                      <span class="whitespace-nowrap" data-testid="contacted"> · 已聯絡 {{ at }}</span>
+                      <span class="whitespace-nowrap" data-testid="contacted">
+                        · 已聯絡 {{ at }}</span
+                      >
                     }
                   </p>
                 </div>
