@@ -527,10 +527,7 @@ export class DashboardComponent {
   }
 
   /** 櫃台代刷到班（待處理列上的鈕）；結果字用伺服器的 `checkedInAt` */
-  protected checkIn(
-    student: WorkbenchExpectedStudent,
-    hooks: { done?: () => void; failed?: () => void } = {},
-  ): void {
+  protected checkIn(student: WorkbenchExpectedStudent): void {
     if (this.boardBusy() !== null) return;
     this.boardBusy.set(student.studentId);
     this.boardError.set(null);
@@ -564,12 +561,10 @@ export class DashboardComponent {
           );
           this.boardBusy.set(null);
           this.announcement.set(`${student.studentName} ${at} 櫃台代刷到班`);
-          hooks.done?.();
         },
         error: () => {
           this.boardBusy.set(null);
-          if (hooks.failed) hooks.failed();
-          else this.boardError.set(`沒能登記 ${student.studentName} 到班，請再試一次。`);
+          this.boardError.set(`沒能登記 ${student.studentName} 到班，請再試一次。`);
         },
       });
   }
@@ -577,10 +572,7 @@ export class DashboardComponent {
   /** E1「取消到班」先在列上問一句（#2621 C-24）；F1 的「取消」不問（錯的這一下才剛發生） */
   protected readonly confirmingArrival = signal<string | null>(null);
 
-  protected cancelArrival(
-    checkinId: string,
-    hooks: { done?: () => void; failed?: () => void } = {},
-  ): void {
+  protected cancelArrival(checkinId: string): void {
     this.confirmingArrival.set(null);
     if (this.boardBusy() !== null) return;
     this.boardBusy.set(checkinId);
@@ -607,12 +599,8 @@ export class DashboardComponent {
             { rows: true },
           );
           this.boardBusy.set(null);
-          hooks.done?.();
         },
-        error: () => {
-          this.boardBusy.set(null);
-          hooks.failed?.();
-        },
+        error: () => this.boardBusy.set(null),
       });
   }
 
