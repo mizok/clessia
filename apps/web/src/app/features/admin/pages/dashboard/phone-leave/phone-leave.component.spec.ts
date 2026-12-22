@@ -13,7 +13,6 @@ import { SystemClockService } from '@core/system-clock.service';
 
 import { provideRouter } from '@angular/router';
 import { PhoneLeaveComponent } from './phone-leave.component';
-import { accessibleName, studentInput } from '../../../../../../testing/accessible-name';
 
 /**
  * #964「接到電話 → 不換頁請假」。設計：https://github.com/mizok/clessia/issues/964
@@ -86,7 +85,6 @@ interface Internals {
 describe('PhoneLeaveComponent', () => {
   let fixture: ComponentFixture<PhoneLeaveComponent>;
   let c: Internals;
-  let studentsList: ReturnType<typeof vi.fn>;
   let studentDay: ReturnType<typeof vi.fn>;
   let attendanceList: ReturnType<typeof vi.fn>;
   let leaveCreate: ReturnType<typeof vi.fn>;
@@ -111,7 +109,6 @@ describe('PhoneLeaveComponent', () => {
       get: () => of({ data: student() }),
     },
   ) {
-    studentsList = vi.fn(() => of({ data: [student()], meta: {}, summary: {} }));
     studentDay = vi.fn((_id: string, date: string) => of({ data: { ...preview, date } }));
     attendanceList = vi.fn(() => of({ data: actual, meta: {} }));
     leaveCreate = vi.fn(() => of({ id: 'leave-1', createdAt: '2026-10-01T07:12:00Z' }));
@@ -120,7 +117,7 @@ describe('PhoneLeaveComponent', () => {
       imports: [PhoneLeaveComponent],
       providers: [
         provideRouter([]),
-        { provide: StudentsService, useValue: { list: studentsList, get: preset.get } },
+        { provide: StudentsService, useValue: { get: preset.get } },
         { provide: AttendanceService, useValue: { studentDay, list: attendanceList } },
         { provide: LeaveService, useValue: { create: leaveCreate } },
         {
@@ -153,7 +150,6 @@ describe('PhoneLeaveComponent', () => {
     fixture.detectChanges();
   };
 
-  // #2468：學生欄的可及名稱要落在真正的 input 上（placeholder 不算名稱）
   it('帶著學生開：預設今天（台北日），並預覽那天的課', () => {
     setup();
     fixture.detectChanges();
