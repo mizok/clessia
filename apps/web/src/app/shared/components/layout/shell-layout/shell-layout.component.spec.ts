@@ -1398,6 +1398,8 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       const drawer = t.el.querySelector<HTMLElement>('#shell-drawer')!;
       const hide = vi.fn();
       (drawer as unknown as { hidePopover: () => void }).hidePopover = hide;
+      // 抽屜有一段跑不完的退場過渡（沒有過渡的 leaveOverlay 會當下關）
+      Object.assign(drawer, { getAnimations: () => [{ finished: new Promise(() => undefined) }] });
       const e = new Event('toggle') as Event & { newState: string };
       Object.defineProperty(e, 'newState', { value: 'open' });
       drawer.dispatchEvent(e);
@@ -1557,6 +1559,8 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     router.resetConfig([{ path: '**', children: [] }]);
     const hide = vi.fn();
     (drawer as unknown as { hidePopover: () => void }).hidePopover = hide;
+    // 抽屜有一段跑不完的退場過渡（沒有過渡的 leaveOverlay 會當下關）
+    Object.assign(drawer, { getAnimations: () => [{ finished: new Promise(() => undefined) }] });
     const opened = new Event('toggle') as Event & { newState: string };
     Object.defineProperty(opened, 'newState', { value: 'open' });
     drawer.dispatchEvent(opened);

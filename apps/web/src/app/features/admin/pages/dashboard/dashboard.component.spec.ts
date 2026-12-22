@@ -959,6 +959,36 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
   });
 
   // ── D 主段：停課、沒排課（兩種模式同形狀）──────────────────────────────
+  // #3175：電話請假關的時候先退場，退完（dialog 的 close 事件）才收內容；先收的話退場第一格就空了。
+  // 走元件方法、不 detectChanges：電話請假元件的資料不在這支的範圍（phone-leave.component.spec 守）
+  it('#3175 電話請假先退場：退場中 phoneLeaveOpen 還在，close 事件來了才收', async () => {
+    await setup({ expected: [missing('a', '甲')] });
+    const cmp = fixture.componentInstance as unknown as {
+      openPhoneLeave(id: string): void;
+      closePhoneLeave(): void;
+      phoneLeaveOpen(): boolean;
+      phoneLeaveStudentId(): string | null;
+    };
+    const dialog = q('phone-leave-dialog') as HTMLDialogElement;
+    let finish!: () => void;
+    Object.assign(dialog, {
+      showModal: () => dialog.setAttribute('open', ''),
+      getAnimations: () => [{ finished: new Promise<void>((r) => (finish = r)) }],
+      close: () => {
+        dialog.removeAttribute('open');
+        dialog.dispatchEvent(new Event('close'));
+      },
+    });
+    cmp.openPhoneLeave('a');
+    cmp.closePhoneLeave();
+    expect(dialog.classList.contains('overlay-motion--leaving')).toBe(true);
+    expect(cmp.phoneLeaveOpen()).toBe(true);
+    expect(cmp.phoneLeaveStudentId()).toBe('a');
+    finish();
+    await vi.waitFor(() => expect(cmp.phoneLeaveOpen()).toBe(false));
+    expect(cmp.phoneLeaveStudentId()).toBeNull();
+  });
+
   describe('D-D5／D-D6', () => {
     it('D-D5：全部停課 → 「今天停的課」，列帶最後一筆停課原因、連異動頁；不寫任何通知狀態（T6）', async () => {
       await setup({

@@ -10,13 +10,15 @@ describe('UpdateDialogComponent（#3086 手機的「有新版本」）', () => {
   beforeEach(() => {
     wide = false;
     vi.stubGlobal('matchMedia', () => ({ matches: wide }));
-    // jsdom 沒有 showModal；close() 照瀏覽器拿掉 open
+    // jsdom 沒有 showModal；close() 照瀏覽器拿掉 open、發 close 事件（open 等它才收，#3175）
     const proto = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
     proto['showModal'] = function (this: HTMLDialogElement) {
       this.setAttribute('open', '');
     };
     proto['close'] = function (this: HTMLDialogElement) {
+      if (!this.hasAttribute('open')) return;
       this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
     };
   });
 
@@ -68,6 +70,24 @@ describe('UpdateDialogComponent（#3086 手機的「有新版本」）', () => {
     tick();
     q('update-dialog-reload')!.click();
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('#3175 〔稍後〕先退場：退場中內容還在，退完才收', async () => {
+    const { version, dialog, q, tick } = setup();
+    version.markStale('main-NEW.js');
+    tick();
+    let finish!: () => void;
+    Object.assign(dialog(), {
+      getAnimations: () => [{ finished: new Promise<void>((r) => (finish = r)) }],
+    });
+    q('update-dialog-later')!.click();
+    tick();
+    expect(dialog().classList.contains('overlay-motion--leaving')).toBe(true);
+    expect(q('update-dialog-later')).not.toBeNull();
+    finish();
+    await vi.waitFor(() => expect(dialog().hasAttribute('open')).toBe(false));
+    tick();
+    expect(q('update-dialog-later')).toBeNull();
   });
 
   it('〔稍後〕＝這一版不再問：關掉、showBanner 變 false；下一版再開', () => {

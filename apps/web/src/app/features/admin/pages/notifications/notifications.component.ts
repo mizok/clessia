@@ -40,6 +40,7 @@ import { RouteObj } from '@core/smart-enums/routes-catalog';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 type Tab = 'inbox' | 'publish';
 
@@ -397,7 +398,7 @@ export class NotificationsComponent {
 
   /** 關掉不清草稿 —— 再打開時內容還在，送出成功才清空 */
   protected closeComposer(): void {
-    this.composer()?.nativeElement.close();
+    leaveOverlay(this.composer()?.nativeElement);
   }
 
   constructor() {

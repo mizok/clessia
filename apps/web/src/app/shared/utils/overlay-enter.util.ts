@@ -37,12 +37,24 @@ const leaveRun = new WeakMap<HTMLElement, number>();
  * 關 popover／原生 dialog 用這支，不要直接 hidePopover()／close()（#3173、#3175，styles.css `.overlay-motion--leaving`）：
  * WebKit 沒有 `overlay`，關的當下就離開 top layer、display 變 none，退場一格都沒有。
  * 所以還開著時先加 `--leaving` 退回起點，過渡跑完（最多 MAX_LEAVE_MS）才真的關。
- * 呼叫端自己確認它開著（jsdom 不認 `:popover-open`）；退場中再呼叫不會重來。
+ * 關著的 dialog、沒有元素（`this.x()?.nativeElement` 還沒畫）直接略過；popover 由呼叫端確認它開著
+ * （jsdom 不認 `:popover-open`）。不略過的話 `--leaving` 會掛在關著的元素上，280ms 內再打開就帶著它開、然後被關掉。
+ * 退場中再呼叫不會重來。
  * 退場中被別的路關掉了（Chromium 第二次 Esc 不給取消、原生直接關）：收掉這一輪，計時器到了不再動它。
  */
-export function leaveOverlay(el: HTMLElement): void {
+export function leaveOverlay(el: HTMLElement | null | undefined): void {
+  if (!el || (el instanceof HTMLDialogElement && !el.open)) return;
+  // 沒有 Web Animations（jsdom）就沒有退場可等：照原樣當下關
+  if (typeof el.getAnimations !== 'function') return closeNow(el);
   if (el.classList.contains(LEAVING)) return;
   el.classList.add(LEAVING);
+  // getAnimations 會先算樣式，所以這時拿到的就是剛加 class 起跑的退場過渡
+  const leaving = el.getAnimations();
+  // 沒有過渡（減少動態效果、transition: none 的 toast 容器）：當下關，不多等一個 microtask
+  if (!leaving.length) {
+    el.classList.remove(LEAVING);
+    return closeNow(el);
+  }
   const run = (leaveRun.get(el) ?? 0) + 1;
   leaveRun.set(el, run);
   const settle = () => {
@@ -58,18 +70,19 @@ export function leaveOverlay(el: HTMLElement): void {
   };
   el.addEventListener('close', onClosedElsewhere);
   el.addEventListener('toggle', onClosedElsewhere);
-  // getAnimations 會先算樣式，所以這時拿到的就是剛加 class 起跑的退場過渡
-  const done = Promise.all(
-    (el.getAnimations?.() ?? []).map((a) => a.finished.catch(() => undefined)),
-  );
+  const done = Promise.all(leaving.map((a) => a.finished.catch(() => undefined)));
   void Promise.race([done, new Promise((r) => setTimeout(r, MAX_LEAVE_MS))]).then(() => {
     // 中途被 cancelLeave 反轉了、被別的路關掉了，或已經是下一輪：不關
     if (leaveRun.get(el) !== run || !el.classList.contains(LEAVING)) return;
     settle();
     el.classList.remove(LEAVING);
-    if (el instanceof HTMLDialogElement) el.close();
-    else el.hidePopover?.();
+    closeNow(el);
   });
+}
+
+function closeNow(el: HTMLElement): void {
+  if (el instanceof HTMLDialogElement) el.close();
+  else el.hidePopover?.();
 }
 
 /** 退場中又要開（再按一次 ☰）：拿掉 `--leaving`，過渡從目前的位置倒回去。回傳有沒有在退場 */

@@ -29,6 +29,7 @@ import { CampusesService, type Campus, type Classroom } from '@core/campuses.ser
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 @Component({
   selector: 'app-classrooms-dialog',
   standalone: true,
@@ -271,7 +272,7 @@ export class ClassroomsDialogComponent {
   }
 
   close(): void {
-    this.dialog().nativeElement.close();
+    leaveOverlay(this.dialog().nativeElement);
   }
 
   /**
@@ -316,8 +317,8 @@ export class ClassroomsDialogComponent {
   }
 
   private hideRoomMenu(): void {
-    // 沒開時 hidePopover 什麼都不做；jsdom 沒有這支
-    this.roomMenu().nativeElement.hidePopover?.();
+    // 沒開時沒有過渡可等，等於直接 hidePopover（什麼都不做）
+    leaveOverlay(this.roomMenu().nativeElement);
   }
 
   protected startEditing(room: Classroom | null = this.menuRoom): void {

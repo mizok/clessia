@@ -21,6 +21,7 @@ import { SkeletonComponent } from '@shared/components/skeleton/skeleton.componen
 import { StudentPanelComponent } from './student-panel.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 /** 列表 API 單頁上限（`students.ts` 的 `max(100)`） */
 
@@ -143,7 +144,7 @@ export class StudentsPage {
   }
 
   protected closePanel(): void {
-    this.panelDialog()?.nativeElement.close();
+    leaveOverlay(this.panelDialog()?.nativeElement);
   }
 
   protected gradeLabel(grade: string): string {

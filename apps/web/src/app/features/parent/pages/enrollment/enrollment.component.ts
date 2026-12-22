@@ -42,6 +42,7 @@ import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-fra
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { feeUnit } from '../dashboard/dashboard.util';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 /**
  * 家長端報名申請（#1727 ③，A6 p-enrollment，設計稿 kb/wiki/specs/parent/applications.md）。
@@ -261,7 +262,7 @@ export class EnrollmentComponent {
   }
 
   protected closeDetail(): void {
-    this.detailDialog()?.nativeElement.close();
+    leaveOverlay(this.detailDialog()?.nativeElement);
   }
 
   protected canCancel(r: ParentEnrollmentRequest): boolean {

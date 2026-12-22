@@ -26,6 +26,7 @@ import { ClassesService, type Class } from '@core/classes.service';
 import { CoursesService, type Course } from '@core/courses.service';
 import { AuthService } from '@core/auth.service';
 import { RoutesCatalog } from '@core/smart-enums/routes-catalog';
+import { leaveOverlay, cancelLeave } from '@shared/utils/overlay-enter.util';
 
 /** 每一類最多幾筆（A6 `search()` 原本學生 6 筆；五類各 6 筆面板會太長） */
 const LIMIT = 4;
@@ -302,10 +303,11 @@ export class GlobalSearchComponent {
     } else {
       this.pos.set(null);
     }
-    this.panel().nativeElement.showPopover();
+    const panel = this.panel().nativeElement;
+    if (!cancelLeave(panel)) panel.showPopover();
   }
 
   private hide(): void {
-    if (this.open()) this.panel().nativeElement.hidePopover();
+    if (this.open()) leaveOverlay(this.panel().nativeElement);
   }
 }

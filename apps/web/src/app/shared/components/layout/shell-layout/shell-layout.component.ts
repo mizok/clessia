@@ -275,7 +275,7 @@ export class ShellLayoutComponent {
 
   /** 原生 popover 裡點連結不會自己關 */
   protected hide(id: string) {
-    document.getElementById(id)?.hidePopover?.();
+    leaveOverlay(document.getElementById(id));
   }
 
   /**

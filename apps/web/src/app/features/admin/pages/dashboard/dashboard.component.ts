@@ -98,6 +98,7 @@ import {
   type TodoValue,
 } from './dashboard.util';
 import { noticeText } from '@shared/components/change-log-list/change-log.util';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 const FAILED = 'error' as const;
 /** 讀取狀態：`null` 還不知道、`'error'` 讀不到（型別不讓讀不到被當成空陣列） */
@@ -621,11 +622,12 @@ export class DashboardComponent {
     if (d && !d.open && typeof d.showModal === 'function') d.showModal();
   }
 
+  /** ✕／取消／Esc 先退場，退完 dialog 的 close 事件再叫一次這支才清內容（#3175：先清的話內容在退場第一格就空了） */
   protected closePhoneLeave(): void {
+    const d = this.phoneLeaveDialog()?.nativeElement;
+    if (d?.open) return leaveOverlay(d);
     this.phoneLeaveOpen.set(false);
     this.phoneLeaveStudentId.set(null);
-    const d = this.phoneLeaveDialog()?.nativeElement;
-    if (d?.open) d.close();
   }
 
   /** 送出成功：該到沒到那一列退灰「已登記請假 · HH:mm」（G1），重讀請假與 workbench（不清畫面） */

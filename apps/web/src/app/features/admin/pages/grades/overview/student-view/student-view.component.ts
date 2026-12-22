@@ -63,6 +63,7 @@ import { LIST_PAGE_SIZE } from '@shared/utils/list-page-size';
 
 import { currentSemester, previousSemester, rangeLabel, type DateRange } from './semester.util';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 /** 第一項「全部」＝不篩 */
 const GRADE_OPTIONS: Array<{ label: string; value: GradeLevel | null }> = [
@@ -549,7 +550,7 @@ export class StudentViewComponent implements OnInit {
           a.click();
           URL.revokeObjectURL(url);
           this.exporting.set(false);
-          panel.hidePopover();
+          leaveOverlay(panel);
           this.messageService.add({
             severity: 'success',
             summary: '已匯出',

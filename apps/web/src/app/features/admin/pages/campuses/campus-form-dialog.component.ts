@@ -27,6 +27,7 @@ import {
   type SelectFieldOption,
 } from '@shared/components/select-field/select-field.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 type Mode = 'per_session' | 'daily_checkin';
 
@@ -313,7 +314,7 @@ export class CampusFormDialogComponent {
   }
 
   close(): void {
-    this.dialog().nativeElement.close();
+    leaveOverlay(this.dialog().nativeElement);
   }
 
   /**

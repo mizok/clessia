@@ -39,6 +39,7 @@ import {
 } from './application-form.model';
 import { PublicFormsService, type CaptchaConfig } from './public-forms.service';
 import { BackdropCloseDirective } from '@shared/directives/backdrop-close.directive';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 type View = 'form' | 'done' | 'disabled' | 'load-failed';
 
@@ -233,7 +234,7 @@ export class ApplicationFormComponent {
   }
 
   protected closePrivacy(): void {
-    this.privacy()?.nativeElement.close();
+    leaveOverlay(this.privacy()?.nativeElement);
   }
 
   // ─── 機器人驗證 ───

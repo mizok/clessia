@@ -137,6 +137,7 @@ describe('ApplicationFormComponent', () => {
     expect(h2.textContent?.trim()).toBe('個資使用聲明');
     expect(dialog.getAttribute('aria-labelledby')).toBe(h2.id);
 
+    dialog.setAttribute('open', '');
     dialog.close = vi.fn();
     dialog.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!.click();
     expect(dialog.close).toHaveBeenCalled();

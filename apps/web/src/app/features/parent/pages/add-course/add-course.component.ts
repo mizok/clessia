@@ -28,6 +28,7 @@ import { effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { feeUnit } from '../dashboard/dashboard.util';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 /**
  * 家長端加選課程（#1727 ⑤，A6 p-add-course，設計稿 kb/wiki/specs/parent/applications.md）。
@@ -227,7 +228,7 @@ export class AddCourseComponent {
   }
 
   protected close(): void {
-    this.dialog()?.nativeElement.close();
+    leaveOverlay(this.dialog()?.nativeElement);
   }
 
   protected onClosed(): void {

@@ -58,6 +58,7 @@ import {
 } from '@shared/directives/step-motion.directive';
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 /**
  * 家長端課表（A6 p-schedule.html，#1314）。資料全來自既有 `GET /api/me/sessions`（範圍、轉班防線、
@@ -472,6 +473,6 @@ export class ScheduleComponent implements OnInit {
   }
 
   protected closeDetail(): void {
-    this.dialog()?.nativeElement.close();
+    leaveOverlay(this.dialog()?.nativeElement);
   }
 }

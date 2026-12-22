@@ -186,7 +186,7 @@ describe('家長端課表 ScheduleComponent', () => {
     list.mockImplementation((() => of({ data: SESSIONS })) as never);
     homework.mockClear();
     // jsdom 沒有 <dialog>.showModal
-    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
       this.setAttribute('open', '');
     };
     HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {

@@ -27,6 +27,7 @@ import { SelectFieldComponent } from '@shared/components/select-field/select-fie
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../../../shared/directives/backdrop-close.directive';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { leaveOverlay, cancelLeave } from '@shared/utils/overlay-enter.util';
 
 /** 抽屜一次拿一頁到底（API 上限 100）；超過的請到「全部異動」頁翻頁 */
 const DRAWER_PAGE_SIZE = 100;
@@ -99,13 +100,14 @@ export class ScheduleChangesDrawerComponent {
   constructor() {
     effect(() => {
       const d = this.dialog().nativeElement;
+      if (this.open()) cancelLeave(d);
       if (this.open() && !d.open) {
         const focus = this.focus();
         if (focus) this.month.set(focus.month);
         d.showModal();
         this.load();
       }
-      if (!this.open() && d.open) d.close();
+      if (!this.open() && d.open) leaveOverlay(d);
     });
   }
 
@@ -126,7 +128,7 @@ export class ScheduleChangesDrawerComponent {
   }
 
   protected close(): void {
-    this.dialog().nativeElement.close();
+    leaveOverlay(this.dialog().nativeElement);
   }
 
   private load(): void {

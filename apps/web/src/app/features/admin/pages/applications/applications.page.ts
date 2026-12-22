@@ -60,6 +60,7 @@ import { TrialScheduleDialogComponent } from './trial-schedule-dialog/trial-sche
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { BackdropCloseDirective } from '../../../../shared/directives/backdrop-close.directive';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 const STATUS_OPTIONS: Array<{ label: string; value: PublicApplicationStatus }> = [
   { label: '新申請', value: 'new' },
@@ -694,7 +695,7 @@ export class ApplicationsPage {
   }
 
   protected closeApprove(): void {
-    this.approveDialog()?.nativeElement.close();
+    leaveOverlay(this.approveDialog()?.nativeElement);
   }
 
   /** 成功：toast 帳單編號、重抓（這筆移到「進行中」）；取消只關 */
@@ -731,7 +732,7 @@ export class ApplicationsPage {
   }
 
   protected closeSchedule(): void {
-    this.scheduleDialog()?.nativeElement.close();
+    leaveOverlay(this.scheduleDialog()?.nativeElement);
   }
 
   /** 成功：toast 試聽單、重抓（這筆移到「進行中」）；取消只關 */

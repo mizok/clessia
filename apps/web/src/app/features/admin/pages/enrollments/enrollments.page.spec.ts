@@ -1059,7 +1059,7 @@ describe('EnrollmentsPage', () => {
   it('手機：沒有底部欄；搜尋那一行的 ⋯ 裡只有「直接報名」，按了打開同一個對話框', async () => {
     await setup();
     const proto = HTMLDialogElement.prototype as any;
-    proto.showModal ??= function (this: HTMLDialogElement) {
+    proto.showModal = function (this: HTMLDialogElement) {
       this.setAttribute('open', '');
     };
     const root = fixture.nativeElement as HTMLElement;
@@ -1085,7 +1085,7 @@ describe('EnrollmentsPage', () => {
   it('直接報名（#1314 EN2）：工具列的按鈕打開對話框，報名成功回第一頁重抓', async () => {
     await setup();
     const proto = HTMLDialogElement.prototype as any;
-    proto.showModal ??= function (this: HTMLDialogElement) {
+    proto.showModal = function (this: HTMLDialogElement) {
       this.setAttribute('open', '');
     };
     q('direct-enroll')!.click();

@@ -67,4 +67,24 @@ describe('ScheduleBatchSheetComponent', () => {
     el.querySelector<HTMLButtonElement>('button[aria-label="收起"]')!.click();
     expect(closed).toHaveBeenCalledTimes(1);
   });
+
+  it('#3175 外面收起先退場；退場中又打開 → 倒回、不關', () => {
+    vi.useFakeTimers();
+    try {
+      const { fixture, el } = setup();
+      const d = el.querySelector('dialog')!;
+      Object.assign(d, { getAnimations: () => [{ finished: new Promise(() => undefined) }] });
+      fixture.componentRef.setInput('open', false);
+      fixture.detectChanges();
+      expect(d.classList.contains('overlay-motion--leaving')).toBe(true);
+      expect(d.open).toBe(true);
+      fixture.componentRef.setInput('open', true);
+      fixture.detectChanges();
+      expect(d.classList.contains('overlay-motion--leaving')).toBe(false);
+      vi.advanceTimersByTime(300);
+      expect(d.open).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

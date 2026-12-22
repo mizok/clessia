@@ -48,9 +48,11 @@ describe('ClassroomsDialogComponent', () => {
     });
     const fixture = TestBed.createComponent(ClassroomsDialogComponent);
     vi.stubGlobal('matchMedia', () => ({ matches: desktop }));
-    // jsdom 沒有 showModal／popover；close() 照瀏覽器發 close 事件
+    // jsdom 沒有 showModal／popover；close() 照瀏覽器發 close 事件。
+    // 一律覆寫（不用 ??=）：全套跑時別的 spec 會留下不設 open 的 showModal 替身，
+    // dialog 不算開著，leaveOverlay 就略過不關（#3175）
     const dialogProto = HTMLDialogElement.prototype as any;
-    dialogProto.showModal ??= function (this: HTMLDialogElement) {
+    dialogProto.showModal = function (this: HTMLDialogElement) {
       this.setAttribute('open', '');
     };
     dialogProto.close = function (this: HTMLDialogElement) {

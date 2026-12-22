@@ -9,6 +9,7 @@ import {
 } from '@angular/core';
 import { BackdropCloseDirective } from '../../../../../../shared/directives/backdrop-close.directive';
 import { BATCH_ACTIONS, type BatchMode } from '../session-batch/session-batch.component';
+import { leaveOverlay, cancelLeave } from '@shared/utils/overlay-enter.util';
 
 /**
  * 批次處理「要做什麼」面板（12-05 擁有者：勾課在課表上，這裡只選動作）。
@@ -35,12 +36,13 @@ export class ScheduleBatchSheetComponent {
   constructor() {
     effect(() => {
       const d = this.dialog().nativeElement;
+      if (this.open()) cancelLeave(d);
       if (this.open() && !d.open) d.showModal();
-      if (!this.open() && d.open) d.close();
+      if (!this.open() && d.open) leaveOverlay(d);
     });
   }
 
   protected collapse(): void {
-    this.dialog().nativeElement.close();
+    leaveOverlay(this.dialog().nativeElement);
   }
 }

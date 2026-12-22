@@ -69,7 +69,7 @@ function setup(
   );
   const add = vi.fn();
   const proto = HTMLDialogElement.prototype as any;
-  proto.showModal ??= function (this: HTMLDialogElement) {
+  proto.showModal = function (this: HTMLDialogElement) {
     this.setAttribute('open', '');
   };
   proto.close = function (this: HTMLDialogElement) {

@@ -57,6 +57,7 @@ import {
   feeTemplateOptions,
   lastFittingTemplate,
 } from './fee-template-options.util';
+import { leaveOverlay } from '@shared/utils/overlay-enter.util';
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -559,7 +560,7 @@ export class DirectEnrollDialogComponent {
   }
 
   close(): void {
-    this.dialog().nativeElement.close();
+    leaveOverlay(this.dialog().nativeElement);
   }
 
   protected weekday(n: number): string {

@@ -3,7 +3,7 @@ title: 對話框與貼底面板的共用規則（app-dialog-frame）
 summary: 全站對話框收斂成共用殼 app-dialog-frame（h2＋關閉、不放副標、內距、sticky 底部、手機貼底抽屜的底部留白）；寬三種 --dlg-w-sm/md/lg、左右內距 --dlg-pad-x（24／手機 16）、貼底底部留白 --sheet-foot-gap＋safe-area 只墊一次；進退場時長走 --motion-* token，減少動態時只淡入淡出。手機操作量分級（L1～L4：選填收合、抽屜內分步 app-dialog-steps、整頁），送出鈕一律在 sticky 底部列。#2290 第 3 步分批遷移中。
 category: architecture
 status: developing
-updated: 2026-12-21
+updated: 2026-12-22
 tags: [architecture, dialog, a6, motion, accessibility]
 ---
 
@@ -127,7 +127,11 @@ tags: [architecture, dialog, a6, motion, accessibility]
 
 **已知限制：auto popover 的 light dismiss（點外面、Esc）攔不住**——hide 不能取消，WebKit 上桌機浮層（「更多」「帳戶」「分校」等）
 點外面關時照舊沒有退場（再按觸發鈕關有）。要做只能 auto 改 manual＋自己攔外點（☰ 抽屜 #3038 的做法），目前不做。
-程式裡直接呼叫 `close()`／`hidePopover()` 的關法逐一換成 `leaveOverlay` 另案處理（#3175 PR-B）。
+**程式裡的關法一律寫 `leaveOverlay(x)`，不要直接 `close()`／`hidePopover()`**（#3175 PR-B 全站換過一輪；PrimeNG 的 `ref.close()` 不在 top layer、本來就有動畫，不用換）。三件事：
+
+- `leaveOverlay` 收 `null`／`undefined`、遇到已經關著的 dialog 直接略過，所以 `leaveOverlay(this.x()?.nativeElement)` 一行就好；沒有過渡要等（減少動態效果、`transition: none`、jsdom 沒有 Web Animations）就當下關，跟以前一樣。
+- **關了要清內容的，清在 `close` 事件裡，不要緊接在關之後**——不然內容在退場第一格就空了，滑出去的是一個空框。寫法：關閉方法開頭 `if (d?.open) return leaveOverlay(d);`，`(close)` 綁同一支方法（退完 close 事件再進來一次，這時 `open` 已經是 false 才清）。例：儀表板電話請假、家長帳單明細、更新提示。
+- **退場中又要開**：dialog 還算開著，`showModal()` 不會再開一次，退完就被關掉。開之前先 `cancelLeave(d)` 倒回去（排課批次面板、排課異動抽屜、登入頁 ⓘ、全站搜尋）。
 
 **焦點**：`enterOverlay` 同時把焦點放在對話框容器（tabindex=-1），不放第一顆鈕 —— 觸控開啟時第一顆鈕會亮框、看起來像預選了；
 DynamicDialog 要一起傳 `focusOnShow: false`。鍵盤 Tab 一下就到第一顆鈕，那時才有 focus-visible 框。
