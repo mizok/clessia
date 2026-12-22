@@ -225,6 +225,14 @@ describe('leaveOverlay 關原生 dialog（#3175）', () => {
     document.body.innerHTML = '';
   });
 
+  it('沒有過渡（減少動態效果、transition: none）：當下關，不留 --leaving（留著的話下次開看不見、再關不掉）', () => {
+    const { el, close } = openDialog();
+    Object.assign(el, { getAnimations: () => [] });
+    leaveOverlay(el);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(el.classList.contains('overlay-motion--leaving')).toBe(false);
+  });
+
   it('已經關著的 dialog、沒有元素：直接略過，不掛 --leaving（不然 280ms 內重開會帶著它開、再被關掉）', () => {
     vi.useFakeTimers();
     const { el, close } = openDialog();

@@ -317,8 +317,8 @@ export class ClassroomsDialogComponent {
   }
 
   private hideRoomMenu(): void {
-    // 沒開時 hidePopover 什麼都不做；jsdom 沒有這支
-    this.roomMenu().nativeElement.hidePopover?.();
+    // 沒開時沒有過渡可等，等於直接 hidePopover（什麼都不做）
+    leaveOverlay(this.roomMenu().nativeElement);
   }
 
   protected startEditing(room: Classroom | null = this.menuRoom): void {
