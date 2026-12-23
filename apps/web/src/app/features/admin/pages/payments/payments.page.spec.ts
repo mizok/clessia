@@ -2821,6 +2821,17 @@ describe('PaymentsPage', () => {
         );
       });
 
+      // #3190：空的橫幅外框不得吃間距 —— 容器沒有 gap，間距只在橫幅真的畫出來時才由裡層帶（跟著高度滑出）
+      it('0 筆待辦時橫幅外框不製造間距：容器無 gap、橫幅間距只在有橫幅時才生效', () => {
+        const root = fixture.nativeElement as HTMLElement;
+        const hosts = [...root.querySelectorAll('app-todo-banner')];
+        expect(hosts.length).toBeGreaterThan(0);
+        // 容器自己不留上緣、不帶 gap：灰帶到章頭只剩章的 py（手機 24／桌機 32）
+        const wrap = root.querySelector('app-todo-banner')?.closest('.page-wrap');
+        expect(wrap?.className).not.toMatch(/\b(wide:)?(gap|pt)-/);
+        for (const h of hosts) expect(h.className).toContain('has-[.todo-banner]:pt-4');
+      });
+
       it('這個月開帳跑過（開出 ≥ 1 張）→ 不出現，即使還有補登的要補開', () => {
         withMonth({ students: 2, invoicesAlreadyOpened: 30, tuitionTotal: 0, mealTotal: 0 });
         expect(banner()).toBeNull();
