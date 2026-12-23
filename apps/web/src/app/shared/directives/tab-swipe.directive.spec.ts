@@ -53,9 +53,19 @@ describe('TabSwipeDirective（#3189 手機內容區左右滑切到底部列鄰�
   const q = (t: string) => el.querySelector<HTMLElement>(`[data-t="${t}"]`)!;
   const main = () => el.querySelector('main')!;
 
-  function ptr(type: string, target: Element, x: number, y: number, pointerType = 'touch') {
+  function ptr(
+    type: string,
+    target: Element,
+    x: number,
+    y: number,
+    pointerType = 'touch',
+    pointerId = 1,
+  ) {
     const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
-    Object.defineProperties(e, { pointerType: { value: pointerType }, pointerId: { value: 1 } });
+    Object.defineProperties(e, {
+      pointerType: { value: pointerType },
+      pointerId: { value: pointerId },
+    });
     target.dispatchEvent(e);
   }
 
@@ -160,6 +170,20 @@ describe('TabSwipeDirective（#3189 手機內容區左右滑切到底部列鄰�
     expect(main().style.left).toBe('-10px');
     ptr('pointerup', q('row'), 180, 300);
     expect(main().style.left).toBe('');
+  });
+
+  // 真機前提：不宣告的話瀏覽器把水平拖曳當自己的手勢、送 pointercancel，永遠滑不過去（jsdom 看不出來）
+  it('main 宣告 touch-action: pan-y pinch-zoom', () => {
+    // jsdom 的 CSSStyleDeclaration 不認得 touchAction，讀 style 屬性原文
+    expect(main().getAttribute('style')).toMatch(/touch-action:\s*pan-y pinch-zoom/);
+  });
+
+  it('第一指按住時，第二指的 move 不讓內容位移', () => {
+    ptr('pointerdown', q('row'), 200, 300, 'touch', 1);
+    ptr('pointermove', q('row'), 100, 300, 'touch', 2);
+    expect(main().style.left).toBe('');
+    ptr('pointermove', q('row'), 180, 300, 'touch', 1);
+    expect(main().style.left).toBe('-10px');
   });
 
   it('被取消（瀏覽器接手捲動）：歸位、放手也不換頁', () => {
