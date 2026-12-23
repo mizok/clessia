@@ -4,7 +4,10 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { Router, provideRouter } from '@angular/router';
+import { Router, RouterOutlet, provideRouter } from '@angular/router';
+import { By } from '@angular/platform-browser';
+import { TabReuseStrategy } from '@core/tab-reuse.strategy';
+import { TabSwipeDirective } from '@shared/directives/tab-swipe.directive';
 import { providePrimeNG } from 'primeng/config';
 import { MessageService } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
@@ -561,6 +564,46 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
 
     btn!.click();
     expect(auth.signOut).toHaveBeenCalled();
+  });
+
+  // #3192：outlet 收進快取／接回時，殼記與還原 main 的捲動、呼叫頁面鉤子、收掉跟手預覽層
+  describe('底部列分頁常駐的接線', () => {
+    async function wired() {
+      const ctx = await setup(['admin'], 'admin');
+      const outlet = ctx.fixture.debugElement.query(By.directive(RouterOutlet)).injector.get(RouterOutlet);
+      const main = ctx.el.querySelector<HTMLElement>('main')!;
+      const settle = vi.spyOn(
+        ctx.fixture.debugElement.query(By.directive(TabSwipeDirective)).injector.get(TabSwipeDirective),
+        'settle',
+      );
+      return { ...ctx, outlet, main, settle, tabs: TestBed.inject(TabReuseStrategy) };
+    }
+
+    it('(detach)：記下 main 捲到哪、呼叫 onTabPause', async () => {
+      const { outlet, main, tabs } = await wired();
+      const page = { onTabPause: vi.fn(), onTabResume: vi.fn() };
+      main.scrollTop = 420;
+      outlet.detachEvents.emit(page);
+      expect(tabs.scrollOf(page)).toBe(420);
+      expect(page.onTabPause).toHaveBeenCalledTimes(1);
+      expect(page.onTabResume).not.toHaveBeenCalled();
+    });
+
+    it('(attach)：收掉預覽層、還原捲動、呼叫 onTabResume 一次', async () => {
+      const { outlet, main, tabs, settle } = await wired();
+      const page = { onTabResume: vi.fn() };
+      tabs.rememberScroll(page, 260);
+      outlet.attachEvents.emit(page);
+      expect(settle).toHaveBeenCalledTimes(1);
+      expect(main.scrollTop).toBe(260);
+      expect(page.onTabResume).toHaveBeenCalledTimes(1);
+    });
+
+    it('(activate)（沒快取、新建）：也收掉預覽層', async () => {
+      const { outlet, settle } = await wired();
+      outlet.activateEvents.emit({});
+      expect(settle).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('登出所有裝置', () => {

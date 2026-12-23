@@ -7,6 +7,7 @@ import {
   NARROW_QUERY,
   ROUTE_DIR_ATTR,
   SWIPE_DIR_INFO,
+  TAB_PAGER_INFO,
   onRouteViewTransition,
   routeDirection,
   samePage,
@@ -202,6 +203,15 @@ describe('onRouteViewTransition', () => {
       const tap = info(snap(['admin'], ['students']), snap(['admin'], ['sessions']));
       run(tap.info, undefined);
       expect(document.documentElement.getAttribute(ROUTE_DIR_ATTR)).toBe('lateral');
+    });
+
+    // #3192：跟手預覽已經把新頁滑到定位才導航，再疊 VT 會抖
+    it('info 帶 TAB_PAGER_INFO：跳過這次換頁 VT、不寫方向', () => {
+      stubReducedMotion(false);
+      const t = info(snap(['admin'], ['dashboard']), snap(['admin'], ['students']));
+      run(t.info, { [SWIPE_DIR_INFO]: 'next', [TAB_PAGER_INFO]: true });
+      expect(t.transition.skipTransition).toHaveBeenCalled();
+      expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
     });
 
     it('減少動態：帶了方向也跳過、不寫', () => {

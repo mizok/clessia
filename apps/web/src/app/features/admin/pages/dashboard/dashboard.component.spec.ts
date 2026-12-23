@@ -1737,6 +1737,32 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
     });
   });
 
+  // #3192 底部列分頁常駐：離開時被收進快取、不銷毀
+  describe('分頁常駐（#3192）', () => {
+    it('pause：30 秒到了不重讀、頂欄不算在用分校；resume：立刻安靜重讀一次（不清回骨架）、計數拿回', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      try {
+        await setup({ expected: [missing('a', '甲')] });
+        const ctx = TestBed.inject(CampusContextService);
+        const page = fixture.componentInstance;
+        const before = workbenchMock.mock.calls.length;
+        page.onTabPause();
+        expect(ctx.inUse()).toBe(false);
+        vi.advanceTimersByTime(90_000);
+        fixture.detectChanges();
+        expect(workbenchMock.mock.calls.length).toBe(before);
+
+        page.onTabResume();
+        fixture.detectChanges();
+        expect(ctx.inUse()).toBe(true);
+        expect(workbenchMock.mock.calls.length).toBe(before + 1);
+        expect(q('band-skeleton')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   // #3154 手機減法 B（盤點表 kb/wiki/specs/sitemap/_shared/mobile-subtraction.md）：只動手機，桌機不變
   describe('手機減法（#3154）', () => {
     /** 手機寬（< 861）：所有 media query 都不成立（含減少動態） */

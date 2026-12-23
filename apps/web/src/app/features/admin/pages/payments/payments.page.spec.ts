@@ -2443,6 +2443,33 @@ describe('PaymentsPage', () => {
       visible.mockRestore();
     });
 
+    // #3192 底部列分頁常駐：離開時被收進快取、不銷毀
+    it('分頁常駐：pause 後回前景不重讀、按 / 不搶焦點；resume 整頁安靜重讀（帳本不變淡、不出載入中）', async () => {
+      await render();
+      const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      const ctx = TestBed.inject(CampusContextService);
+      component.onTabPause();
+      expect(ctx.inUse()).toBe(false);
+      invoices.summary.mockClear();
+      invoices.list.mockClear();
+      component['lastReadAt'] = Date.now() - 6 * 60_000;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(invoices.summary).not.toHaveBeenCalled();
+      (document.activeElement as HTMLElement | null)?.blur();
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
+      expect(document.activeElement?.getAttribute('aria-label')).not.toBe('搜尋帳單');
+
+      invoices.list.mockReturnValueOnce(new Subject()); // 請求還沒回的那段
+      component.onTabResume();
+      fixture.detectChanges();
+      expect(ctx.inUse()).toBe(true);
+      expect(invoices.summary).toHaveBeenCalledTimes(1);
+      expect(invoices.list).toHaveBeenCalledTimes(1);
+      expect(component['loading']()).toBe(false);
+      expect(fixture.nativeElement.querySelector('.reload-veil__status')).toBeNull();
+      visible.mockRestore();
+    });
+
     it('C 按 `/`（焦點不在輸入框）到搜尋框', async () => {
       await render();
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));

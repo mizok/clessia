@@ -830,6 +830,32 @@ describe('SessionsPage', () => {
       expect(c().picking()).toBe(true);
     });
 
+    // #3192 底部列分頁常駐：離開時被收進快取、不銷毀
+    it('分頁常駐：pause 後自動重讀不打；resume 立刻安靜重讀一次（不清成讀取中）', () => {
+      const page = component as unknown as { onTabPause(): void; onTabResume(): void };
+      c().setDay(new Date(2026, 9, 6));
+      page.onTabPause();
+      sessionsServiceMock.list.mockClear();
+      autoTick();
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+      page.onTabResume();
+      expect(sessionsServiceMock.list).toHaveBeenCalledTimes(1);
+      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from: '2026-10-06', to: '2026-10-06' }),
+      );
+      expect(c().loading()).toBe(false);
+    });
+
+    it('分頁常駐：批次勾選中回來不重讀（勾選不被清掉）', () => {
+      const page = component as unknown as { onTabPause(): void; onTabResume(): void };
+      c().startBatch();
+      page.onTabPause();
+      sessionsServiceMock.list.mockClear();
+      page.onTabResume();
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+      expect(c().picking()).toBe(true);
+    });
+
     it('安靜重讀不把課表清成讀取中（請求還沒回的那段）', () => {
       sessionsServiceMock.list.mockReturnValueOnce(new Subject());
       autoTick();

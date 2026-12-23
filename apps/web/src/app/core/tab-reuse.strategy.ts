@@ -35,6 +35,9 @@ function optsIn(route: ActivatedRouteSnapshot): boolean {
   return typeof proto?.onTabResume === 'function';
 }
 
+/** 底部列只在這個寬度以下出現（tailwind.css 的 `--breakpoint-wide`）；桌機不保留，行為跟以前一樣 */
+const WIDE = '(min-width: 861px)';
+
 /** router 的 DetachedRouteHandle 內部形狀（`destroyDetachedRouteHandle` 也這樣讀） */
 interface HandleInternal {
   componentRef?: ComponentRef<unknown>;
@@ -42,7 +45,13 @@ interface HandleInternal {
 
 /**
  * 只保留**目前角色底部列那幾頁**（`NavigationService.bottomItems()`）：離開時 detach 收進快取、回來 attach 同一個 instance；
- * 深層頁與其他頁照舊銷毀。
+ * 深層頁與其他頁照舊銷毀。只在手機寬度（有底部列）保留。
+ *
+ * **怎麼讓一頁加入**：頁面類別實作 `TabLifecycle`——
+ * - `onTabResume()` 必備：用那頁既有的安靜重抓（liveRefresh 的 run、`quiet` 參數），**不要**呼叫 `live.refresh()`（會轉圈）
+ * - `onTabPause()`：停掉看不到時不該跑的——liveRefresh 的 `paused` 閉包讀 `tabActive`、`document` 的監聽也擋；
+ *   有呼叫 `CampusContextService.use()` 的頁要留著回傳值，pause／resume 放與拿回分校計數
+ * 沒實作 `onTabResume` 的頁不保留（每次重建，跟以前一樣），跟手預覽顯示骨架卡。
  *
  * - key＝角色＋完整路徑，不含 query
  * - **進來的網址帶 query**（儀表板的 `?due=overdue`、課表 `?day=`／focus 深連結）：銷毀快取、重建——
@@ -60,7 +69,7 @@ export class TabReuseStrategy extends BaseRouteReuseStrategy {
 
   override shouldDetach(route: ActivatedRouteSnapshot): boolean {
     this.syncScope();
-    if (!optsIn(route)) return false;
+    if (!optsIn(route) || globalThis.matchMedia?.(WIDE).matches) return false;
     const path = fullPath(route);
     return this.injector
       .get(NavigationService)

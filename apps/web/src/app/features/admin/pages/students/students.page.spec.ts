@@ -174,6 +174,20 @@ describe('StudentsPage', () => {
       expect(el().querySelector('[data-testid="campus-chips"]')).toBeNull();
     });
 
+    // #3192 底部列分頁常駐：離開時被收進快取、不銷毀
+    it('分頁常駐：pause 放掉分校計數（別頁的「全部分校」不被算錯）；resume 拿回並安靜重抓（不變淡）', () => {
+      answer(open);
+      const calls = studentsServiceMock.list.mock.calls.length;
+      component.onTabPause();
+      expect(ctx().inUse()).toBe(false);
+      component.onTabResume();
+      fixture.detectChanges();
+      expect(ctx().allowAll()).toBe(true);
+      expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
+      expect(component.loading()).toBe(false);
+      expect(line()).toBe('全部分校 · 東區分校 18、西區分校 12，2 位還沒報名。');
+    });
+
     it('頂欄全部分校：不帶分校查（含還沒報名的）；色面寫各校人數與沒報名的人數', () => {
       expect(pending[0].params.campusIds).toEqual([]);
       expect(pending[0].params.includeUnassigned).toBeUndefined();

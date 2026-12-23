@@ -66,7 +66,8 @@ import {
 import { GRADE_LEVEL_LABELS, type GradeLevel } from '@core/students.service';
 import { EnrollmentsService } from '@core/enrollments.service';
 import { SystemClockService, taipeiDateString } from '@core/system-clock.service';
-import { CampusContextService } from '@core/campus-context.service';
+import { CampusContextService, type CampusUse } from '@core/campus-context.service';
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { ReferenceDataService } from '@core/reference-data.service';
 
 import { PageActionsComponent } from '@shared/components/page-actions/page-actions.component';
@@ -213,7 +214,7 @@ function singleGroup(invoice: Invoice): InvoiceStudentGroup {
     '(document:visibilitychange)': 'onVisibilityChange()',
   },
 })
-export class PaymentsPage implements OnInit {
+export class PaymentsPage implements OnInit, TabLifecycle {
   readonly page = input.required<RouteObj>();
   /** 營收報表的「看逾期帳單」帶過來的（#1314 RP3）：`?due=overdue|outstanding|dueSoon` */
   readonly due = input<string | undefined>();
@@ -665,7 +666,7 @@ export class PaymentsPage implements OnInit {
         this.streakDays.set(days);
       });
 
-    this.campusCtx.use();
+    this.campus = this.campusCtx.use();
     // 分校清單載到之前不發任何本頁請求（C2a）：不然存著的分校失效、或第一次進來沒存時，
     // 會先不帶分校打一輪全機構的數字、清單到了再被換分校重打。第一次有值是初次載入，之後是換分校（C3）
     let first = true;
@@ -729,9 +730,25 @@ export class PaymentsPage implements OnInit {
     this.chapters.set({ dueSoon: emptyChapter(), notDue: emptyChapter(), paid: emptyChapter() });
   }
 
+  /** 底部列分頁常駐（#3192）：被收進快取時 false——回前景重讀、按 / 找搜尋框都不接 */
+  private tabActive = true;
+  private campus!: CampusUse;
+
+  onTabPause(): void {
+    this.tabActive = false;
+    this.campus.pause();
+  }
+
+  /** 回來（#3192）：整頁**安靜**重讀——帳本與章節留在畫面上，不變淡、不出「載入中」，回應到了才換 */
+  onTabResume(): void {
+    this.tabActive = true;
+    this.campus.resume();
+    this.rereadAll({ quiet: true });
+  }
+
   /** 帳本可能被別人改了（跨午夜、回到前景）：整頁重讀，不清畫面、不閃骨架 */
-  private rereadAll(): void {
-    this.refreshAll();
+  private rereadAll({ quiet = false }: { quiet?: boolean } = {}): void {
+    this.refreshAll({ quiet });
     this.loadUninvoicedCount();
     this.loadPendingRuns();
   }
@@ -740,14 +757,15 @@ export class PaymentsPage implements OnInit {
   private lastReadAt = Date.now();
   private static readonly STALE_MS = 5 * 60_000;
   protected onVisibilityChange(): void {
-    if (document.visibilityState !== 'visible') return;
+    if (!this.tabActive || document.visibilityState !== 'visible') return;
     if (Date.now() - this.lastReadAt > PaymentsPage.STALE_MS) this.rereadAll();
   }
 
   private readonly searchBox = viewChild<ElementRef<HTMLInputElement>>('searchBox');
   /** 桌機按 `/` 到搜尋框（收款第一步是找學生；同學生列表頁） */
   protected focusSearchOnSlash(event: KeyboardEvent): void {
-    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!this.tabActive || event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey)
+      return;
     const target = event.target as HTMLElement | null;
     if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
       return;
@@ -839,10 +857,13 @@ export class PaymentsPage implements OnInit {
    * 列表一次只收一個 `status`，所以是兩支請求。多退只在第 1 頁出現，翻頁不重複。
    */
   /** `rows`：帳本變動後的重抓，那一列淡入、淡出或就地更新（#1641 5b）；展開、換頁不帶 */
-  protected loadChapter(key: ChapterKey, { rows = false }: { rows?: boolean } = {}): void {
+  protected loadChapter(
+    key: ChapterKey,
+    { rows = false, quiet = false }: { rows?: boolean; quiet?: boolean } = {},
+  ): void {
     if (rows) this.chapterReloadRows.add(key);
     else this.chapterReloadRows.delete(key);
-    this.patchChapter(key, { loading: true, failed: false });
+    this.patchChapter(key, quiet ? { failed: false } : { loading: true, failed: false });
     this.chapterRequests[key].next(true);
   }
 
@@ -893,13 +914,14 @@ export class PaymentsPage implements OnInit {
   }
 
   /** 做了任何會改變帳本的事之後：列表、彙總、（展開中的）已繳清章都要重抓 */
-  private refreshAll(): void {
-    this.load({ rows: true });
+  /** `quiet`：回到分頁（#3192）——不設讀取中，畫面不變淡 */
+  private refreshAll({ quiet = false }: { quiet?: boolean } = {}): void {
+    this.load({ rows: true, quiet });
     this.loadSummary();
-    this.reloadOpenChapters({ rows: true });
+    this.reloadOpenChapters({ rows: true, quiet });
   }
 
-  private reloadOpenChapters(options: { rows?: boolean } = {}): void {
+  private reloadOpenChapters(options: { rows?: boolean; quiet?: boolean } = {}): void {
     for (const key of CHAPTER_KEYS) {
       if (this.chapters()[key].open) this.loadChapter(key, options);
     }
@@ -1048,9 +1070,9 @@ export class PaymentsPage implements OnInit {
   }
 
   /** `rows`：帳本變動後的重抓，那一列淡入、淡出或就地更新（#1641 5b）；篩選、換頁不帶 */
-  protected load({ rows = false }: { rows?: boolean } = {}): void {
+  protected load({ rows = false, quiet = false }: { rows?: boolean; quiet?: boolean } = {}): void {
     this.reloadRows = rows;
-    this.loading.set(true);
+    if (!quiet) this.loading.set(true);
     this.failed.set(false);
     this.loadRequests.next();
   }
