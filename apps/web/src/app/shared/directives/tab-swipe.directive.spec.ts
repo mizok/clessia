@@ -84,12 +84,13 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
     y: number,
     pointerType = 'touch',
     dt = 1000,
+    pointerId = 1,
   ) {
     const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
     clock += type === 'pointerdown' ? 0 : dt;
     Object.defineProperties(e, {
       pointerType: { value: pointerType },
-      pointerId: { value: 1 },
+      pointerId: { value: pointerId },
       timeStamp: { value: clock },
     });
     target.dispatchEvent(e);
@@ -220,6 +221,20 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       swipe(-60, { from: name });
       await finish();
       expect(wentTo()).toEqual([['/admin/students', 'next']]);
+    });
+
+    // 真機前提：不宣告的話瀏覽器把水平拖曳當自己的手勢、送 pointercancel，永遠滑不過去（jsdom 看不出來）
+    it('main 宣告 touch-action: pan-y pinch-zoom', () => {
+      // jsdom 的 CSSStyleDeclaration 不認得 touchAction，讀 style 屬性原文
+      expect(main().getAttribute('style')).toMatch(/touch-action:\s*pan-y pinch-zoom/);
+    });
+
+    it('第一指按住時，第二指的 move 不讓內容位移', () => {
+      ptr('pointerdown', q('row'), 200, 300, 'touch', 0, 1);
+      ptr('pointermove', q('row'), 100, 300, 'touch', 1000, 2);
+      expect(main().style.left).toBe('');
+      ptr('pointermove', q('row'), 180, 300, 'touch', 1000, 1);
+      expect(main().style.left).toBe('-20px');
     });
 
     it('滑完放手那一下的 click 被吞掉（不會點進起手的那一列）', () => {
