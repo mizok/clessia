@@ -1,29 +1,46 @@
 import { Directive, ElementRef, inject, input } from '@angular/core';
 import { Router } from '@angular/router';
 
-import { SWIPE_DIR_INFO, type SwipeDirection } from '@core/route-transition';
+import { SWIPE_DIR_INFO, TAB_PAGER_INFO, type SwipeDirection } from '@core/route-transition';
+import { TabReuseStrategy } from '@core/tab-reuse.strategy';
 
 /** 放手時水平位移至少這麼多才換頁（同課表週列） */
 export const TAB_SWIPE_THRESHOLD_PX = 40;
-/** 跟手位移上限（手指走 2px、內容走 1px） */
-const FOLLOW_MAX_PX = 48;
+/** 甩：放手前的速度（px/ms）到這麼快、且至少走了 MIN_FLING_PX，距離不到門檻也換頁 */
+export const FLING_PX_PER_MS = 0.5;
+const MIN_FLING_PX = 12;
+/** 兩端沒有鄰居：橡皮筋，手指走 3px 內容走 1px、最多 48 */
+const EDGE_MAX_PX = 48;
 /** iOS 從左緣往右滑是「上一頁」，那 24px 讓給系統 */
 export const EDGE_GUARD_PX = 24;
+/** 放手後滑完（commit）／彈回 */
+export const SETTLE_MS = 200;
 /** 底部列只在這個寬度以下出現（tailwind.css 的 `--breakpoint-wide`，同 shell-layout 的 WIDE） */
 const WIDE = '(min-width: 861px)';
 /** 這些地方起手的水平拖曳是它們自己的：課表週列換週、輸入欄選字、滑桿 */
 const OWN_GESTURE = '[data-part="dtabs"], input, textarea, select, [contenteditable]';
 
+interface TabItem {
+  readonly route: string;
+  readonly label: string;
+}
+
 /**
- * 手機內容區左右滑切到底部列的鄰居頁（#3189，擁有者 12-23「像 iPod 那樣」）。掛在殼的 `<main>`，
- * 傳 `nav.bottomItems()`：左滑到下一個、右滑到上一個，兩端不循環。
+ * 手機內容區左右滑切到底部列的鄰居頁（#3189，擁有者 12-23「像 iPod 那樣」；#3192 改成真內容跟手的 pager）。
+ * 掛在殼的 `<main>`，傳 `nav.bottomItems()`：左滑到下一個、右滑到上一個，兩端不循環。
  *
  * - 只在站在底部列那幾頁本身時才接（網址路徑就是其中一項）；深層頁（學生詳情等）不接
  * - 不接：滑鼠、桌機寬度（沒有底部列）、起手在 `OWN_GESTURE`、起手點到 main 之間有橫捲容器、左緣 24px
- * - 跟手位移用 `position: relative; left`，不用 transform —— transform 會讓 main 變成頁面裡
- *   fixed 元素（課表批次列、page-actions 底列）的定位框，拖的時候它們會跳位
- * - 換頁動畫交給現有 VT：方向帶在這次導航的 `extras.info`，route-transition.ts 讀它
- * - 減少動態：照切頁、不跟手（VT 那邊本來就 skip）
+ * - **1:1 跟手**：目前頁跟著手指走，鄰居頁從滑動方向的邊緣一起進來（預覽層 `[data-part=tab-pager]`）。
+ *   鄰居有快取（`TabReuseStrategy`）就把**那個 instance 的 host element** 放進預覽層，不複製；沒去過放骨架卡
+ * - 預覽層是 main 的兄弟、`position: fixed` 疊在 main 的框上、自己 `overflow: hidden`，捲到那頁記下的位置——
+ *   不對 host 下 transform：頁內 fixed 的東西（停靠列）會改成相對 host 定位而跑位
+ * - 位移一律用 `left`（main 是 `position: relative`），不用 transform，理由同上
+ * - 放手 ≥ 40px 或甩得夠快：滑完再導航，`extras.info` 帶 `TAB_PAGER_INFO` 讓這次換頁 VT skip（pager 已經動完）。
+ *   **不先把 host 從預覽層拿出來**——那會閃一幀舊頁；router attach 時 `ViewContainerRef.insert` 自己把節點搬回 outlet，
+ *   殼在 outlet 的 `(attach)`／`(activate)` 呼叫 `settle()` 收掉預覽層
+ * - 放手不到門檻：彈回
+ * - 減少動態：不跟手、沒有預覽，放手照換頁（VT 那邊本來就 skip）
  *
  * `touch-action: pan-y pinch-zoom`：不宣告的話瀏覽器會把水平拖曳當成自己的手勢、送 pointercancel。
  * 橫捲表格是自己的捲動容器，觸控行為只算到它為止，不受這條影響。
@@ -35,20 +52,30 @@ const OWN_GESTURE = '[data-part="dtabs"], input, textarea, select, [contentedita
     '(pointerdown)': 'start($event)',
     '(pointermove)': 'move($event)',
     '(pointerup)': 'end($event)',
-    '(pointercancel)': 'reset()',
+    '(pointercancel)': 'cancel()',
   },
 })
 export class TabSwipeDirective {
-  readonly items = input.required<readonly { route: string }[]>({ alias: 'appTabSwipe' });
+  readonly items = input.required<readonly TabItem[]>({ alias: 'appTabSwipe' });
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly router = inject(Router);
+  private readonly tabs = inject(TabReuseStrategy);
   private from: { id: number; x: number; y: number; index: number } | null = null;
-  private dx = 0;
+  /** 最近一次 move 的位置與時間（算放手速度） */
+  private last = { x: 0, t: 0, v: 0 };
+  /** 起手時量的 main 框（拖動中 main 自己在動，不能邊拖邊量） */
+  private box: DOMRect | null = null;
+  private layer: HTMLElement | null = null;
+  private layerFor: string | null = null;
+  /** 預覽層在 main 的哪一邊：+1＝右（下一頁）、-1＝左（上一頁） */
+  private side: 1 | -1 = 1;
+  /** 滑完、導航中：再起手不接，等 settle */
+  private busy = false;
 
   protected start(e: PointerEvent): void {
     this.from = null;
-    if (e.pointerType === 'mouse' || e.clientX < EDGE_GUARD_PX) return;
+    if (this.busy || e.pointerType === 'mouse' || e.clientX < EDGE_GUARD_PX) return;
     if (globalThis.matchMedia?.(WIDE).matches) return;
     const target = e.target instanceof Element ? e.target : null;
     if (!target || target.closest(OWN_GESTURE) || this.inSideScroller(target)) return;
@@ -56,56 +83,149 @@ export class TabSwipeDirective {
     const index = this.items().findIndex((i) => i.route === path);
     if (index < 0) return;
     this.from = { id: e.pointerId, x: e.clientX, y: e.clientY, index };
+    this.last = { x: e.clientX, t: e.timeStamp, v: 0 };
+    this.box = this.host.getBoundingClientRect();
   }
 
   protected move(e: PointerEvent): void {
     const from = this.from;
     if (!from || from.id !== e.pointerId) return;
+    const dt = e.timeStamp - this.last.t;
+    if (dt > 0) this.last = { x: e.clientX, t: e.timeStamp, v: (e.clientX - this.last.x) / dt };
     const dx = e.clientX - from.x;
     if (Math.abs(dx) <= Math.abs(e.clientY - from.y)) return;
-    if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    this.follow(Math.max(-FOLLOW_MAX_PX, Math.min(FOLLOW_MAX_PX, dx / 2)));
+    if (reducedMotion()) return;
+    this.follow(dx);
   }
 
   protected end(e: PointerEvent): void {
     const from = this.from;
-    if (!from || from.id !== e.pointerId) return this.reset();
+    this.from = null;
+    if (!from || from.id !== e.pointerId) return this.rebound();
     const dx = e.clientX - from.x;
-    const swiped =
-      Math.abs(dx) >= TAB_SWIPE_THRESHOLD_PX && Math.abs(dx) > Math.abs(e.clientY - from.y);
+    const horizontal = Math.abs(dx) > Math.abs(e.clientY - from.y);
+    const flung =
+      Math.abs(this.last.v) >= FLING_PX_PER_MS &&
+      Math.abs(dx) >= MIN_FLING_PX &&
+      Math.sign(this.last.v) === Math.sign(dx);
+    const swiped = horizontal && (Math.abs(dx) >= TAB_SWIPE_THRESHOLD_PX || flung);
     const target = swiped ? this.items()[from.index + (dx < 0 ? 1 : -1)] : undefined;
     if (swiped) this.swallowClick();
-    if (target) {
-      // 換頁：跟手位移直接歸零，接下來的動作是 VT 的
-      this.follow(0);
-      this.from = null;
-      const dir: SwipeDirection = dx < 0 ? 'next' : 'prev';
+    if (!target) return this.rebound();
+    const dir: SwipeDirection = dx < 0 ? 'next' : 'prev';
+    if (reducedMotion() || !this.box) {
+      this.clearMain();
       void this.router.navigateByUrl(target.route, { info: { [SWIPE_DIR_INFO]: dir } });
       return;
     }
-    this.reset();
+    void this.commit(target, dir);
   }
 
-  /** 放手沒換頁（距離不夠、兩端、被取消）：滑回原位 */
-  protected reset(): void {
+  protected cancel(): void {
     this.from = null;
-    const was = this.dx;
-    this.follow(0);
-    if (was) {
-      this.host.animate?.(
-        [
-          { position: 'relative', left: `${was}px` },
-          { position: 'relative', left: '0px' },
-        ],
-        { duration: 150, easing: 'ease-out' },
-      );
+    this.rebound();
+  }
+
+  /**
+   * 新頁已經接進 outlet（殼的 `(attach)`／`(activate)`）：收掉預覽層、main 歸位。
+   * 接回的 host element 已被 router 搬進 main，預覽層這時是空的或只剩骨架卡。
+   */
+  settle(): void {
+    this.busy = false;
+    this.removeLayer();
+    this.clearMain();
+  }
+
+  /** 放手過門檻：main 與預覽層一起滑到底，滑完才導航 */
+  private async commit(target: TabItem, dir: SwipeDirection): Promise<void> {
+    this.busy = true;
+    this.ensureLayer(target, dir === 'next' ? 1 : -1);
+    const w = this.box!.width;
+    await this.slide(dir === 'next' ? -w : w);
+    const ok = await this.router
+      .navigateByUrl(target.route, { info: { [SWIPE_DIR_INFO]: dir, [TAB_PAGER_INFO]: true } })
+      .catch(() => false);
+    // 導航沒成（被 guard 擋、被取消）：outlet 不會 attach，自己收
+    if (!ok || this.busy) this.settle();
+  }
+
+  /** 拖動中：dx 是手指走的距離 */
+  private follow(dx: number): void {
+    const neighbor = this.items()[this.from!.index + (dx < 0 ? 1 : -1)];
+    if (!neighbor) {
+      this.removeLayer();
+      this.place(Math.max(-EDGE_MAX_PX, Math.min(EDGE_MAX_PX, dx / 3)));
+      return;
+    }
+    this.ensureLayer(neighbor, dx < 0 ? 1 : -1);
+    this.place(dx);
+  }
+
+  /** main 位移 dx，預覽層接在它的左／右邊 */
+  private place(dx: number, transition = false): void {
+    const t = transition ? `left ${SETTLE_MS}ms var(--arrive, ease-out)` : '';
+    this.host.style.position = 'relative';
+    this.host.style.transition = t;
+    this.host.style.left = `${dx}px`;
+    if (this.layer && this.box) {
+      this.layer.style.transition = t;
+      this.layer.style.left = `${this.box.left + this.side * this.box.width + dx}px`;
     }
   }
 
-  private follow(px: number): void {
-    this.dx = px;
-    this.host.style.position = px ? 'relative' : '';
-    this.host.style.left = px ? `${px}px` : '';
+  /** 動畫到 dx 為止，結束時 resolve（transitionend 不可靠，用計時） */
+  private slide(dx: number): Promise<void> {
+    this.place(dx, true);
+    return new Promise((r) => setTimeout(r, SETTLE_MS));
+  }
+
+  private rebound(): void {
+    if (!this.host.style.left) return;
+    if (reducedMotion()) return this.settle();
+    this.busy = true;
+    void this.slide(0).then(() => this.settle());
+  }
+
+  private ensureLayer(item: TabItem, side: 1 | -1): void {
+    if (this.layerFor === item.route && this.layer) return;
+    this.removeLayer();
+    this.side = side;
+    const box = this.box;
+    if (!box) return;
+    const layer = document.createElement('div');
+    layer.dataset['part'] = 'tab-pager';
+    layer.setAttribute('aria-hidden', 'true');
+    // 抄 main 的 class：has-[app-page-open] 決定的留白與底色、@container 查詢都照那一頁自己算。
+    // shell-content 拿掉：它帶 view-transition-name，兩個同名會讓 VT 失敗
+    layer.className = this.host.className;
+    layer.classList.remove('shell-content');
+    Object.assign(layer.style, {
+      position: 'fixed',
+      top: `${box.top}px`,
+      width: `${box.width}px`,
+      height: `${box.height}px`,
+      overflow: 'hidden',
+      pointerEvents: 'none',
+      viewTransitionName: 'none',
+    });
+    const cached = this.tabs.peek(item.route);
+    layer.append(cached?.host ?? skeletonCard(item.label));
+    (this.host.parentElement ?? document.body).append(layer);
+    if (cached) layer.scrollTop = cached.scrollTop;
+    this.layer = layer;
+    this.layerFor = item.route;
+  }
+
+  private removeLayer(): void {
+    this.layer?.remove();
+    this.layer = null;
+    this.layerFor = null;
+  }
+
+  private clearMain(): void {
+    this.host.style.position = '';
+    this.host.style.left = '';
+    this.host.style.transition = '';
   }
 
   /** 起手點到 main 之間有真的能橫捲的容器（寬表）：那一拖是捲它。只看 overflow-x 可捲的，`truncate` 的名字不算 */
@@ -127,4 +247,29 @@ export class TabSwipeDirective {
     this.host.addEventListener('click', stop, { capture: true, once: true });
     setTimeout(() => this.host.removeEventListener('click', stop, { capture: true }), 300);
   }
+}
+
+function reducedMotion(): boolean {
+  return !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * 沒去過的鄰居頁：色面＋頁名＋三條骨架列。外層用 `app-page-open` 標籤（不是 Angular 元件，只是名字）：
+ * 預覽層抄了 main 的 `has-[app-page-open]` 規則，這樣留白與底色跟有色面的頁一致。
+ */
+function skeletonCard(label: string): HTMLElement {
+  const card = document.createElement('app-page-open');
+  card.dataset['part'] = 'tab-pager-skeleton';
+  card.className = 'block';
+  card.innerHTML = `
+    <section class="bg-accent-vivid bg-linear-150 from-accent-vivid to-accent-vivid-2 px-4 pt-6 pb-8 text-band-ink">
+      <h1 class="m-0 text-2xl font-bold"></h1>
+    </section>
+    <div class="grid gap-4 px-4 pt-6">
+      <span class="skeleton block h-5 w-3/4 rounded-sm"></span>
+      <span class="skeleton block h-5 w-2/3 rounded-sm"></span>
+      <span class="skeleton block h-5 w-1/2 rounded-sm"></span>
+    </div>`;
+  card.querySelector('h1')!.textContent = label;
+  return card;
 }

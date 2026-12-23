@@ -24,7 +24,8 @@ import { EMPTY, catchError, filter, of, switchMap, tap, type Observable } from '
 
 import { AttendanceService, type EventSessionSummary } from '@core/attendance.service';
 import { AuthService } from '@core/auth.service';
-import { CampusContextService } from '@core/campus-context.service';
+import { CampusContextService, type CampusUse } from '@core/campus-context.service';
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import {
   BillingPeriodsService,
   periodRunSub,
@@ -180,7 +181,7 @@ const STATUS_TONE: Record<RowState, StatusTone> = {
   templateUrl: './dashboard.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class DashboardComponent {
+export class DashboardComponent implements TabLifecycle {
   readonly page = input.required<RouteObj>();
 
   private readonly attendanceService = inject(AttendanceService);
@@ -992,6 +993,9 @@ export class DashboardComponent {
   private readonly changesRefresh = signal(0);
   /** 分頁回到前景超過 5 分鐘：整頁重讀、不清畫面 */
   private readonly pageRefresh = signal(0);
+  /** 底部列分頁常駐（#3192）：被收進快取時 false——自動重讀、回前景重讀都不跑 */
+  private tabActive = true;
+  private readonly campus: CampusUse;
   private lastLoadedAt = Date.now();
   /** 自動刷新＋手動重整（下拉、標題列鈕、「資料舊了」重試） */
   protected readonly live: LiveRefresh;
@@ -1041,17 +1045,21 @@ export class DashboardComponent {
       this.gate.destroy();
     });
     if (this.orgSettings.status() === 'unloaded') this.orgSettings.load();
-    this.campusCtx.use();
+    this.campus = this.campusCtx.use();
 
     const onVisible = () => {
-      if (document.visibilityState !== 'visible') return;
+      if (!this.tabActive || document.visibilityState !== 'visible') return;
       if (Date.now() - this.lastLoadedAt < 5 * 60_000) return;
       this.pageRefresh.update((n) => n + 1);
     };
     document.addEventListener('visibilitychange', onVisible);
     this.destroyRef.onDestroy(() => document.removeEventListener('visibilitychange', onVisible));
     // 開著每 30 秒安靜重讀（bind 不清回骨架；沒變的回應由 etag.interceptor 回同一份 body）
-    this.live = liveRefresh(LIVE_REFRESH_STAFF_MS, () => this.pageRefresh.update((n) => n + 1));
+    this.live = liveRefresh(
+      LIVE_REFRESH_STAFF_MS,
+      () => this.pageRefresh.update((n) => n + 1),
+      () => !this.tabActive,
+    );
 
     this.bind(
       () => {
@@ -1212,5 +1220,18 @@ export class DashboardComponent {
         if (gateKey) this.gate.deliver(gateKey, run);
         else run();
       });
+  }
+
+  /** 底部列分頁常駐（#3192）：離開時停自動重讀、放掉分校計數 */
+  onTabPause(): void {
+    this.tabActive = false;
+    this.campus.pause();
+  }
+
+  /** 回來：整頁安靜重讀（同自動刷新那條，不清回骨架） */
+  onTabResume(): void {
+    this.tabActive = true;
+    this.campus.resume();
+    this.pageRefresh.update((n) => n + 1);
   }
 }

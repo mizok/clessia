@@ -87,7 +87,8 @@ import {
  */
 const FETCH_ALL_PAGE_SIZE = 100;
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
-import { CampusContextService, campusScopeText } from '@core/campus-context.service';
+import { CampusContextService, campusScopeText, type CampusUse } from '@core/campus-context.service';
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
 import {
@@ -134,7 +135,7 @@ const STATUS_TO_IS_ACTIVE: Record<StudentStatusFilter, boolean | undefined> = {
   templateUrl: './students.page.html',
   host: { '(document:keydown)': 'focusSearchOnSlash($event)' },
 })
-export class StudentsPage implements OnInit {
+export class StudentsPage implements OnInit, TabLifecycle {
   private readonly destroyRef = inject(DestroyRef);
   private readonly filterState = inject(StudentsFilterStateService);
   /** 重抓的資料平滑換上；增刪改造成的重抓帶 rows，那一列淡入或淡出（#1641 5b） */
@@ -560,9 +561,12 @@ export class StudentsPage implements OnInit {
     this.actionMenu().toggle(event);
   }
 
+  /** 底部列分頁常駐（#3192）：離開時放掉分校計數，不然別頁的「全部分校」會被算錯 */
+  private readonly campus: CampusUse;
+
   constructor() {
     // 分校跟頂欄走（#3108）：初次載入由 ngOnInit 做；這裡只管之後在頂欄換分校
-    this.campusCtx.use({ allowAll: true });
+    this.campus = this.campusCtx.use({ allowAll: true });
     toObservable(this.campusCtx.id)
       .pipe(skip(1), takeUntilDestroyed())
       .subscribe(() => {
@@ -606,6 +610,16 @@ export class StudentsPage implements OnInit {
       });
 
     this.loadStudents();
+  }
+
+  onTabPause(): void {
+    this.campus.pause();
+  }
+
+  /** 回來（#3192）：安靜重抓——清單留在畫面上不變淡，回應到了才換 */
+  onTabResume(): void {
+    this.campus.resume();
+    this.loadStudents({ quiet: true });
   }
 
   /**

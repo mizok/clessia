@@ -8,6 +8,7 @@ import {
 } from '@angular/core';
 import {
   PreloadAllModules,
+  RouteReuseStrategy,
   provideRouter,
   withComponentInputBinding,
   withNavigationErrorHandler,
@@ -29,6 +30,7 @@ import { installOverlayLeave } from '@shared/utils/overlay-enter.util';
 import { AuthService } from '@core/auth.service';
 import { handleChunkNavigationError, provideChunkRecovery } from '@core/chunk-recovery.providers';
 import { onRouteViewTransition } from '@core/route-transition';
+import { TabReuseStrategy } from '@core/tab-reuse.strategy';
 import { fixPrimeAutoFocus } from '@core/primeng-autofocus-fix';
 
 registerLocaleData(localeZhTW, 'zh-TW');
@@ -168,6 +170,8 @@ fixPrimeAutoFocus();
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
+    // 手機底部列分頁常駐（#3192）：只留目前角色底部列那幾頁，見 core/tab-reuse.strategy.ts
+    { provide: RouteReuseStrategy, useExisting: TabReuseStrategy },
     provideRouter(
       routes,
       withComponentInputBinding(),

@@ -67,6 +67,33 @@ describe('liveRefresh（看現況頁自動刷新）', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  // #3192 底部列分頁常駐：頁被收進快取時不銷毀，計時器照走；頁面把 paused 接到自己的 tabActive
+  describe('常駐頁離開時（paused 讀 tabActive）', () => {
+    let tabActive: boolean;
+    let kept: ReturnType<typeof vi.fn<() => void>>;
+    beforeEach(() => {
+      tabActive = true;
+      kept = vi.fn<() => void>();
+      TestBed.runInInjectionContext(() => liveRefresh(30_000, kept, () => !tabActive));
+    });
+
+    it('tabActive=false 時 interval 到了不打；切回瀏覽器分頁也不立刻打', () => {
+      tabActive = false;
+      vi.advanceTimersByTime(90_000);
+      setVisibility('hidden');
+      setVisibility('visible');
+      expect(kept).not.toHaveBeenCalled();
+    });
+
+    it('resume（tabActive=true）後下一拍照打', () => {
+      tabActive = false;
+      vi.advanceTimersByTime(30_000);
+      tabActive = true;
+      vi.advanceTimersByTime(30_000);
+      expect(kept).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('頁面銷毀後不再打', () => {
     TestBed.resetTestingModule();
     vi.advanceTimersByTime(60_000);

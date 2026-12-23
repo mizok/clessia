@@ -141,11 +141,32 @@ export class CampusContextService {
   /**
    * 接上的頁面在建構時呼叫（要在 injection context 裡）；頁面銷毀時自動放掉。
    * 報表頁傳 `{ allowAll: true }` 保留「全部分校」，其餘一律是日常頁。
+   *
+   * 回傳的 `pause`／`resume` 給底部列常駐的頁（#3192）：頁被收進快取時不會銷毀，計數不放的話頂欄分校
+   * 下拉會一直在、別頁的「全部分校」也會被算成日常頁拿掉。兩個都可以重複呼叫（只算一次）。
    */
-  use(opts: { allowAll?: boolean } = {}): void {
+  use(opts: { allowAll?: boolean } = {}): CampusUse {
     this.refData.loadCampuses();
     const users = opts.allowAll ? this.allowAllUsers : this.dailyUsers;
-    users.update((n) => n + 1);
-    inject(DestroyRef).onDestroy(() => users.update((n) => n - 1));
+    let held = false;
+    const resume = () => {
+      if (held) return;
+      held = true;
+      users.update((n) => n + 1);
+    };
+    const pause = () => {
+      if (!held) return;
+      held = false;
+      users.update((n) => n - 1);
+    };
+    resume();
+    inject(DestroyRef).onDestroy(pause);
+    return { pause, resume };
   }
+}
+
+/** `CampusContextService.use()` 的回傳：常駐頁離開時放掉、回來時拿回 */
+export interface CampusUse {
+  pause(): void;
+  resume(): void;
 }
