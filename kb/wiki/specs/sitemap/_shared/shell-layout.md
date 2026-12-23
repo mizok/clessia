@@ -5,7 +5,7 @@ category: spec
 status: developing
 tags: [sitemap, _shared, admin, teacher, parent, rwd]
 created: 2026-09-12
-updated: 2026-12-21
+updated: 2026-12-23
 ---
 
 # 外框（ShellLayout）
@@ -51,6 +51,12 @@ updated: 2026-12-21
   **字級**（#3087，R5「擁有者 12-17」：「編排還可以，但是字太小了」）：項目 16、圖示 18、群標題 12（tracking 0.1em、短條 13 高）、標頭名字 18／「身分 · 分校」13、最近去過膠囊 14（高 36）、底部「登出」14；一律 type scale token，不寫死 px。項目、最近去過、桌機「更多」一律寫 `routes-catalog.ts` 的 **全名**（課程管理、家長管理…；#3048 擁有者 12-12 退掉 #3039 的兩字短名——「人員」「家長」單看不知道是什麼），放不下就換行、不縮字。遮罩是真的元素（`data-part="drawer-scrim"`，開著才 `pointer-events-auto`，淡入淡出、減少動態不過渡），點了關；Esc、換頁、點底部列任一格、**視窗寬度變了**（跨斷點、旋轉；只有高度變＝鍵盤不關）都關。遮罩與抽屜都停在底部列上緣，**底部列開著時照樣點得到**。內容：「最近去過」→ `drawerGroups`；權限不夠的項目不出、整群沒有就不出群。
   **抽屜列全部**（擁有者 12-21，推翻 12-12 定案 D「扣掉底部列已有的」；#3153）：管理員、家長的底部列那幾頁也在抽屜，照原本的群分（管理員六群），沒有群的（儀表板）排最前面；鈴鐺那頁不列。**沒有收起群**：#3153 一度做了「其他功能」收起群（盤點表的整頁候選），擁有者 12-21 看過實作後裁定拿掉，整頁在手機上不特別處理（[[specs/sitemap/_shared/mobile-subtraction]]）。
   三端（管理員、家長、老師）都是單欄。老師照 #3115 整份列出；學生帳號照舊扣掉底部列（12-21 只裁管理員、家長）；底部一行**只有登出**（B1：名字與身分在標頭已有，不重複）。抽屜沒有任何分組時（老師）寫「所有的頁都在下方那一列。」。點遮罩、Esc、再按 ☰、✕ 都關，焦點回 ☰，☰ 的 `aria-expanded` 跟著變。
+- **左右滑切頁**（#3189，擁有者 12-23「像 iPod 那樣」）：`TabSwipeDirective`（`shared/directives/tab-swipe.directive.ts`）掛在殼的 `<main>`、吃 `nav.bottomItems()`。站在底部列那幾頁**本身**（網址路徑等於其中一格，query／hash 不算）時，內容區左滑到下一格、右滑到上一格，**兩端不循環**；深層頁（學生詳情等）不接。老師、家長同一份殼，自動有。
+  - **門檻**：放手時 |dx| ≥ 40 且 |dx| > |dy|（同課表週列）；拖的時候內容區跟手（手指 2px 走 1px，上限 48），沒換頁就 150ms 滑回。跟手用 `position: relative; left` 不用 transform——transform 會讓 main 變成頁裡 fixed 元素（批次列、停靠列）的定位框，拖的時候它們會跳位。
+  - **不接**：滑鼠；寬 ≥ 861（沒有底部列）；起手在課表週列 `[data-part=dtabs]`（它自己換週）、input／textarea／select／contenteditable；起手點到 main 之間有**真的能橫捲**的容器（`scrollWidth > clientWidth` 且 overflow-x 是 auto／scroll——只看 scrollWidth 的話被 `truncate` 截斷的名字也會擋掉）；起手在左緣 24px 內（iOS 返回手勢）。滑完放手那一下的 click 吞掉，不會順便點進起手的那一列。
+  - **換頁動畫**：方向帶在**這一次導航**的 `extras.info`（`SWIPE_DIR_INFO`），`core/route-transition.ts` 讀到就寫 `data-route-dir="next"／"prev"`，沒有就照段數。不用全域旗標：被取消、被搶的導航不殘留方向。styles.css 裡 next 併在 forward（新內容從右進、舊往左出）、prev 併在 back。減少動態：照換頁、不跟手、不播動畫。
+  - `<main>` 宣告 `touch-action: pan-y pinch-zoom`：不宣告的話瀏覽器把水平拖曳當自己的手勢、送 pointercancel；橫捲表格是自己的捲動容器，觸控行為只算到它為止，不受影響。無障礙純加法：底部列照樣點，directive 不加 aria。
+  - **守門**：`tab-swipe.directive.spec.ts`（門檻、方向、兩端、每一種不接、跟手上限與歸位、減少動態、吞 click）、`route-transition.spec.ts`（info 帶方向、缺席照段數、被搶不殘留）。iOS 真機由擁有者驗。
 - **沒做**：向左滑關抽屜、繳費格徽章（沒有計數來源；計畫席 12-12 先不做）。
 - **守門**：`navigation.service.spec.ts`（各角色的格、權限補位、抽屜內容、底部列＋抽屜＋鈴鐺涵蓋全部選單項）、`shell-layout.component.spec.ts`（☰ 最左、目前頁、徽章、抽屜內容與開關接線、底部列只看 `data-keyboard-open` 收起）、`window-size.directive.spec.ts`（`data-keyboard-open` 鍵盤升起才標、收起清掉）、`tools/a11y-scan`（390 掃抽屜開著的畫面；keyboard 走 ☰ Enter 開／Esc 關／焦點回 ☰）。
 

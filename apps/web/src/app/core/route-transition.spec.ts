@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import type { ActivatedRouteSnapshot, ViewTransitionInfo } from '@angular/router';
 import {
   NARROW_OWN_TRANSITION,
   NARROW_QUERY,
   ROUTE_DIR_ATTR,
+  SWIPE_DIR_INFO,
   onRouteViewTransition,
   routeDirection,
   samePage,
@@ -48,7 +51,19 @@ describe('onRouteViewTransition', () => {
   afterEach(() => {
     document.documentElement.removeAttribute(ROUTE_DIR_ATTR);
     vi.unstubAllGlobals();
+    TestBed.resetTestingModule();
   });
+
+  /** router 在注入情境裡呼叫它；`navInfo` 是當下這次導航的 `extras.info` */
+  function run(i: ViewTransitionInfo, navInfo?: unknown) {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: Router, useValue: { currentNavigation: () => ({ extras: { info: navInfo } }) } },
+      ],
+    });
+    TestBed.runInInjectionContext(() => onRouteViewTransition(i));
+  }
 
   function info(from: ActivatedRouteSnapshot, to: ActivatedRouteSnapshot) {
     let finish!: () => void;
@@ -64,7 +79,7 @@ describe('onRouteViewTransition', () => {
   it('往深一層：寫 forward，結束後拿掉', async () => {
     stubReducedMotion(false);
     const t = info(snap(['admin'], ['students']), snap(['admin'], ['students'], ['1']));
-    onRouteViewTransition(t.info);
+    run(t.info);
     expect(document.documentElement.getAttribute(ROUTE_DIR_ATTR)).toBe('forward');
     t.finish();
     await t.transition.finished;
@@ -76,8 +91,8 @@ describe('onRouteViewTransition', () => {
     stubReducedMotion(false);
     const first = info(snap(['admin'], ['students']), snap(['admin'], ['students'], ['1']));
     const second = info(snap(['admin'], ['students'], ['1']), snap(['admin'], ['students']));
-    onRouteViewTransition(first.info);
-    onRouteViewTransition(second.info);
+    run(first.info);
+    run(second.info);
     first.finish();
     await first.transition.finished;
     await Promise.resolve();
@@ -94,7 +109,7 @@ describe('onRouteViewTransition', () => {
     const from = snap(['admin'], ['sessions']);
     const to = snap(['admin'], ['sessions']);
     const t = info(from, to);
-    onRouteViewTransition(t.info);
+    run(t.info);
     expect(t.transition.skipTransition).toHaveBeenCalled();
     expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
   });
@@ -107,14 +122,14 @@ describe('onRouteViewTransition', () => {
     expect(samePage(a as never, b as never)).toBe(false);
     expect(samePage(null, snap(['admin']))).toBe(false);
     const t = info(snap(['admin'], ['sessions']), snap(['admin'], ['students']));
-    onRouteViewTransition(t.info);
+    run(t.info);
     expect(t.transition.skipTransition).not.toHaveBeenCalled();
   });
 
   it('減少動態：跳過 transition、不寫方向', () => {
     stubReducedMotion(true);
     const t = info(snap(['admin'], ['students']), snap(['admin'], ['students'], ['1']));
-    onRouteViewTransition(t.info);
+    run(t.info);
     expect(t.transition.skipTransition).toHaveBeenCalled();
     expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
   });
@@ -133,7 +148,7 @@ describe('onRouteViewTransition', () => {
     it('手機上登入 → 試聽申請：跳過換頁 VT（殼層自己滑）', () => {
       stubNarrow(true);
       const t = info(inShell('login'), inShell('trial'));
-      onRouteViewTransition(t.info);
+      run(t.info);
       expect(t.transition.skipTransition).toHaveBeenCalled();
       expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
     });
@@ -141,7 +156,7 @@ describe('onRouteViewTransition', () => {
     it('桌機上同樣換頁：照常走 VT（白面內容同層淡入）', () => {
       stubNarrow(false);
       const t = info(inShell('login'), inShell('trial'));
-      onRouteViewTransition(t.info);
+      run(t.info);
       expect(t.transition.skipTransition).not.toHaveBeenCalled();
       expect(document.documentElement.getAttribute(ROUTE_DIR_ATTR)).toBe('lateral');
     });
@@ -149,8 +164,52 @@ describe('onRouteViewTransition', () => {
     it('手機上從公開頁換到後台：只有一邊在殼層裡，照常走 VT', () => {
       stubNarrow(true);
       const t = info(inShell('login'), snap(['admin'], ['students']));
-      onRouteViewTransition(t.info);
+      run(t.info);
       expect(t.transition.skipTransition).not.toHaveBeenCalled();
+    });
+  });
+
+  // #3189：手機內容區左右滑切到底部列鄰居 —— 段數一樣，方向由那次導航的 extras.info 帶來
+  describe('滑動切分頁的方向', () => {
+    it('extras.info 帶 next：寫 next（不是段數算出來的 lateral）', () => {
+      stubReducedMotion(false);
+      const t = info(snap(['admin'], ['dashboard']), snap(['admin'], ['students']));
+      run(t.info, { [SWIPE_DIR_INFO]: 'next' });
+      expect(document.documentElement.getAttribute(ROUTE_DIR_ATTR)).toBe('next');
+    });
+
+    it('extras.info 帶 prev：寫 prev', () => {
+      stubReducedMotion(false);
+      const t = info(snap(['admin'], ['students']), snap(['admin'], ['dashboard']));
+      run(t.info, { [SWIPE_DIR_INFO]: 'prev' });
+      expect(document.documentElement.getAttribute(ROUTE_DIR_ATTR)).toBe('prev');
+    });
+
+    it('extras.info 缺席或不是滑動方向：照段數算', () => {
+      stubReducedMotion(false);
+      const deeper = info(snap(['admin'], ['students']), snap(['admin'], ['students'], ['1']));
+      run(deeper.info, undefined);
+      expect(document.documentElement.getAttribute(ROUTE_DIR_ATTR)).toBe('forward');
+      const odd = info(snap(['admin'], ['dashboard']), snap(['admin'], ['students']));
+      run(odd.info, { [SWIPE_DIR_INFO]: 'sideways' });
+      expect(document.documentElement.getAttribute(ROUTE_DIR_ATTR)).toBe('lateral');
+    });
+
+    it('被搶的導航不殘留方向：滑動那次之後，下一次沒帶 info 的導航照段數', () => {
+      stubReducedMotion(false);
+      const swipe = info(snap(['admin'], ['dashboard']), snap(['admin'], ['students']));
+      run(swipe.info, { [SWIPE_DIR_INFO]: 'next' });
+      const tap = info(snap(['admin'], ['students']), snap(['admin'], ['sessions']));
+      run(tap.info, undefined);
+      expect(document.documentElement.getAttribute(ROUTE_DIR_ATTR)).toBe('lateral');
+    });
+
+    it('減少動態：帶了方向也跳過、不寫', () => {
+      stubReducedMotion(true);
+      const t = info(snap(['admin'], ['dashboard']), snap(['admin'], ['students']));
+      run(t.info, { [SWIPE_DIR_INFO]: 'next' });
+      expect(t.transition.skipTransition).toHaveBeenCalled();
+      expect(document.documentElement.hasAttribute(ROUTE_DIR_ATTR)).toBe(false);
     });
   });
 });
