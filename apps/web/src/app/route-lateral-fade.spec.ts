@@ -6,14 +6,8 @@ import { describe, expect, it } from 'vitest';
  * #1681：同層換頁淡入淡出 0.3–0.35 秒（使用者 10-16 裁定）。jsdom 不載全域樣式，直接讀 styles.css 原文。
  */
 const css = readFileSync(resolve(process.cwd(), 'apps/web/src/styles.css'), 'utf8');
-const ms = (pseudo: string, root = ":root[data-route-dir='lateral']") => {
-  const escaped = `${root}::view-transition-${pseudo}(route-content)`.replace(
-    /[[\]()'.:-]/g,
-    '\\$&',
-  );
-  const body = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
-  return Number(/(\d+)ms/.exec(body)?.[1]);
-};
+const ms = (pseudo: string, root = ":root[data-route-dir='lateral']") =>
+  Number(/(\d+)ms/.exec(rule(pseudo, root))?.[1]);
 
 /** 某條 VT 規則的宣告區塊原文 */
 const rule = (pseudo: string, root = ":root[data-route-dir='lateral']") => {
@@ -21,7 +15,8 @@ const rule = (pseudo: string, root = ":root[data-route-dir='lateral']") => {
     /[[\]()'.:-]/g,
     '\\$&',
   );
-  return new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+  // 選擇器清單（`A, B { … }`，#3189 把 next／prev 併進 forward／back）：後面可以再接別的選擇器
+  return new RegExp(`${escaped}\\s*(?:,[^{}]*)?\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
 };
 const keyframes = (name: string) =>
   new RegExp(`@keyframes ${name}\\s*\\{([\\s\\S]*?)\\n  \\}`).exec(css)?.[1] ?? '';
@@ -59,6 +54,20 @@ describe('換頁時長（#1681 → #1891 放慢約 1.4 倍，使用者 10-22）'
       const root = `:root[data-route-dir='${dir}']`;
       expect(ms('new', root)).toBe(280);
       expect(ms('old', root)).toBe(200);
+    }
+  });
+
+  it('手機左右滑切分頁（#3189）：next 跟往深一層同一組、prev 跟返回同一組', () => {
+    for (const [swipe, same] of [
+      ['next', 'forward'],
+      ['prev', 'back'],
+    ]) {
+      for (const pseudo of ['group', 'old', 'new']) {
+        expect(rule(pseudo, `:root[data-route-dir='${swipe}']`)).not.toBe('');
+        expect(rule(pseudo, `:root[data-route-dir='${swipe}']`)).toBe(
+          rule(pseudo, `:root[data-route-dir='${same}']`),
+        );
+      }
     }
   });
 
