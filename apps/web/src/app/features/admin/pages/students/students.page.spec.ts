@@ -188,6 +188,19 @@ describe('StudentsPage', () => {
       expect(line()).toBe('全部分校 · 東區分校 18、西區分校 12，2 位還沒報名。');
     });
 
+    it('分頁常駐：離開期間頂欄分校被別頁換成單一間又換回全部——回來只安靜重抓那一次', () => {
+      answer(open);
+      component.onTabPause();
+      ctx().select('campus-1');
+      ctx().id(); // 殼的頂欄一直在讀，這裡替它讀一下
+      ctx().select(null);
+      const calls = studentsServiceMock.list.mock.calls.length;
+      component.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
+    });
+
     it('頂欄全部分校：不帶分校查（含還沒報名的）；色面寫各校人數與沒報名的人數', () => {
       expect(pending[0].params.campusIds).toEqual([]);
       expect(pending[0].params.includeUnassigned).toBeUndefined();

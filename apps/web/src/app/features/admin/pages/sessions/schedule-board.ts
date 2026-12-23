@@ -13,7 +13,15 @@ import { Location } from '@angular/common';
 import { ActivatedRoute, Router, type Params } from '@angular/router';
 import { format, isSameDay, parseISO } from 'date-fns';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { catchError, forkJoin, map, of, switchMap, type Subscription } from 'rxjs';
+import {
+  catchError,
+  distinctUntilChanged,
+  forkJoin,
+  map,
+  of,
+  switchMap,
+  type Subscription,
+} from 'rxjs';
 import { MessageService, type MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 
@@ -478,8 +486,9 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     this.watchChangesFragment();
     // 第一次（ngOnInit 之後的第一輪變更偵測）就是初次載入；之後是頂欄換了分校
     let first = true;
+    // distinct：常駐期間頂欄分校繞一圈回原值不重查（#3192）
     toObservable(this.campusCtx.id)
-      .pipe(takeUntilDestroyed())
+      .pipe(distinctUntilChanged(), takeUntilDestroyed())
       .subscribe(() => {
         if (first) {
           first = false;

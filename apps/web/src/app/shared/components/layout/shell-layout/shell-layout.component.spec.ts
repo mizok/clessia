@@ -579,10 +579,12 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
       return { ...ctx, outlet, main, settle, tabs: TestBed.inject(TabReuseStrategy) };
     }
 
-    it('(detach)：記下 main 捲到哪、呼叫 onTabPause', async () => {
+    it('(detach)：記下離開前 main 捲到哪（不是事件當下——那時節點已拿掉、被夾回 0）、呼叫 onTabPause', async () => {
       const { outlet, main, tabs } = await wired();
       const page = { onTabPause: vi.fn(), onTabResume: vi.fn() };
       main.scrollTop = 420;
+      main.dispatchEvent(new Event('scroll'));
+      main.scrollTop = 0; // RouterOutlet.detach() 先拿掉節點，main 空了
       outlet.detachEvents.emit(page);
       expect(tabs.scrollOf(page)).toBe(420);
       expect(page.onTabPause).toHaveBeenCalledTimes(1);

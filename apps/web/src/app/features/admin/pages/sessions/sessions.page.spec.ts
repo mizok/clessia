@@ -846,6 +846,25 @@ describe('SessionsPage', () => {
       expect(c().loading()).toBe(false);
     });
 
+    it('分頁常駐：離開期間頂欄分校換走又換回——回來只安靜重讀那一次（不當成換分校）', () => {
+      const page = component as unknown as { onTabPause(): void; onTabResume(): void };
+      const ctx = TestBed.inject(CampusContextService);
+      ctx.select('campus-1');
+      TestBed.tick();
+      fixture.detectChanges();
+      page.onTabPause();
+      ctx.select('campus-2');
+      ctx.id(); // 殼的頂欄一直在讀，這裡替它讀一下
+      ctx.select('campus-1');
+      sessionsServiceMock.list.mockClear();
+      page.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(sessionsServiceMock.list).toHaveBeenCalledTimes(1);
+      localStorage.removeItem('clessia.campusContext');
+      localStorage.removeItem('clessia.campusContext.single');
+    });
+
     it('分頁常駐：批次勾選中回來不重讀（勾選不被清掉）', () => {
       const page = component as unknown as { onTabPause(): void; onTabResume(): void };
       c().startBatch();

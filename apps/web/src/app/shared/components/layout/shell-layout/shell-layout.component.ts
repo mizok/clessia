@@ -222,7 +222,8 @@ export class ShellLayoutComponent {
    * 跟手預覽滑完才導航，新頁接進 outlet 的這一拍收掉預覽層（`(activate)` 是沒快取、新建的那種）。
    */
   protected onTabDetach(page: unknown): void {
-    this.tabs.rememberScroll(page as object, this.content().nativeElement.scrollTop);
+    // 不能在這裡讀 main.scrollTop：RouterOutlet.detach() 先把節點拿掉才發事件，那時 main 已經空了、被夾回 0
+    this.tabs.rememberScroll(page as object, this.lastScrollTop);
     (page as Partial<TabLifecycle>).onTabPause?.();
   }
 
@@ -236,8 +237,13 @@ export class ShellLayoutComponent {
     this.tabSwipe()?.settle();
   }
 
+  /** main 最後捲到哪（每次 scroll 記），給 `onTabDetach` 用 */
+  private lastScrollTop = 0;
+
   protected onScroll(event: Event) {
-    this.scrolled.set((event.target as HTMLElement).scrollTop > 0);
+    const top = (event.target as HTMLElement).scrollTop;
+    this.scrolled.set(top > 0);
+    this.lastScrollTop = top;
   }
 
   /**

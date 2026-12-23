@@ -27,7 +27,7 @@ import {
   switchMap,
   take,
 } from 'rxjs';
-import type { Observable } from 'rxjs';
+import { distinctUntilChanged, type Observable } from 'rxjs';
 import { CommonModule, DOCUMENT } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -567,8 +567,9 @@ export class StudentsPage implements OnInit, TabLifecycle {
   constructor() {
     // 分校跟頂欄走（#3108）：初次載入由 ngOnInit 做；這裡只管之後在頂欄換分校
     this.campus = this.campusCtx.use({ allowAll: true });
+    // distinct：常駐期間別頁把頂欄分校換成單一間、回來又變回全部——同一個值不重查（#3192）
     toObservable(this.campusCtx.id)
-      .pipe(skip(1), takeUntilDestroyed())
+      .pipe(distinctUntilChanged(), skip(1), takeUntilDestroyed())
       .subscribe(() => {
         this.loadStudents();
       });
