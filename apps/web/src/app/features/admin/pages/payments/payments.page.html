@@ -248,11 +248,15 @@
     </form>
   </div>
 </div>
-<div class="page-wrap flex flex-col gap-4 pt-6 pb-12 wide:pt-8">
+<div class="page-wrap flex flex-col pb-12">
   <!-- 提示直接連到修法（kb/wiki/architecture/admin-todo-alerts.md 的共用元件）—— 不是一個死路的數字 -->
   <!-- 提示是資料回來才出現的：滑出來，不是一下把整個清單往下推（#1859） -->
   <div appHeightFollow appHeightFollowGrow>
-    <app-todo-banner class="block" [count]="uninvoicedShown()" (action)="openUninvoiced()">
+    <app-todo-banner
+      class="block has-[.todo-banner]:pt-4"
+      [count]="uninvoicedShown()"
+      (action)="openUninvoiced()"
+    >
       <strong [appValueArrive]="uninvoicedShown()">{{ uninvoicedShown() }}</strong>
       筆報名還沒開第一張帳單
     </app-todo-banner>
@@ -266,7 +270,7 @@
     appHeightFollowGrow
   >
     <app-todo-banner
-      class="block"
+      class="block has-[.todo-banner]:pt-4"
       data-testid="month-run-banner"
       icon="pi-receipt"
       tone="warning"
@@ -285,7 +289,7 @@
       appHeightFollowGrow
     >
       <app-todo-banner
-        class="block"
+        class="block has-[.todo-banner]:pt-4"
         data-testid="period-run-banner"
         icon="pi-receipt"
         [tone]="p.stage === 'upcoming' ? 'high' : 'warning'"
@@ -299,7 +303,7 @@
   <!-- R5-7：家長按了「我已轉帳」、櫃檯還沒對的；點了只看那幾張 -->
   <div appHeightFollow appHeightFollowGrow>
     <app-todo-banner
-      class="block"
+      class="block has-[.todo-banner]:pt-4"
       data-testid="reported-banner"
       icon="pi-wallet"
       [count]="reportedShown()"
