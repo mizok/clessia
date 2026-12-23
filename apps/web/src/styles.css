@@ -1478,24 +1478,31 @@
     animation-duration: 460ms;
     animation-name: vt-in-right-near;
   }
-  /* 往深一層／返回：進 280ms、出 200ms（原 200／140，#1891 放慢） */
+  /* 往深一層／返回：進 280ms、出 200ms（原 200／140，#1891 放慢）。
+     手機內容區左右滑切到底部列鄰居（#3189）沿用同一組：next（左滑、下一個分頁）＝ forward，prev ＝ back */
   :root[data-route-dir='forward']::view-transition-group(route-content),
-  :root[data-route-dir='back']::view-transition-group(route-content) {
+  :root[data-route-dir='back']::view-transition-group(route-content),
+  :root[data-route-dir='next']::view-transition-group(route-content),
+  :root[data-route-dir='prev']::view-transition-group(route-content) {
     animation-duration: 280ms;
   }
-  :root[data-route-dir='forward']::view-transition-old(route-content) {
+  :root[data-route-dir='forward']::view-transition-old(route-content),
+  :root[data-route-dir='next']::view-transition-old(route-content) {
     animation-duration: 200ms;
     animation-name: vt-out-left;
   }
-  :root[data-route-dir='forward']::view-transition-new(route-content) {
+  :root[data-route-dir='forward']::view-transition-new(route-content),
+  :root[data-route-dir='next']::view-transition-new(route-content) {
     animation-duration: 280ms;
     animation-name: vt-in-right;
   }
-  :root[data-route-dir='back']::view-transition-old(route-content) {
+  :root[data-route-dir='back']::view-transition-old(route-content),
+  :root[data-route-dir='prev']::view-transition-old(route-content) {
     animation-duration: 200ms;
     animation-name: vt-out-right;
   }
-  :root[data-route-dir='back']::view-transition-new(route-content) {
+  :root[data-route-dir='back']::view-transition-new(route-content),
+  :root[data-route-dir='prev']::view-transition-new(route-content) {
     animation-duration: 280ms;
     animation-name: vt-in-left;
   }

@@ -29,6 +29,7 @@ import { GlobalSearchComponent } from '@shared/components/layout/global-search/g
 import { UpdateDialogComponent } from '@shared/components/update-dialog/update-dialog.component';
 import { UpdatePillComponent } from '@shared/components/update-pill/update-pill.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
+import { TabSwipeDirective } from '@shared/directives/tab-swipe.directive';
 import { cancelLeave, leaveOverlay } from '@shared/utils/overlay-enter.util';
 import {
   ParentIdentityDialogComponent,
@@ -63,6 +64,7 @@ const WIDE = '(min-width: 861px)';
     ValueArriveDirective,
     UpdateDialogComponent,
     UpdatePillComponent,
+    TabSwipeDirective,
   ],
   providers: [DialogService],
   templateUrl: './shell-layout.component.html',

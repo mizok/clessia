@@ -1,5 +1,6 @@
-import type { ActivatedRouteSnapshot } from '@angular/router';
-import type { ViewTransitionInfo } from '@angular/router';
+import { inject } from '@angular/core';
+import { Router } from '@angular/router';
+import type { ActivatedRouteSnapshot, ViewTransitionInfo } from '@angular/router';
 
 /**
  * 換頁的方向感（#1641，設計稿 kb/wiki/architecture/motion.md「換頁」）。
@@ -8,7 +9,24 @@ import type { ViewTransitionInfo } from '@angular/router';
  * 反過來是返回，段數一樣是同層（選單切換、設定頁的 tab）。刻意不另外維護層級表 ——
  * 新增路由不用記得多填一欄，瀏覽器的「上一頁」也照段數走，跟使用者看到的層級一致。
  */
-export type RouteDirection = 'forward' | 'back' | 'lateral';
+export type RouteDirection = 'forward' | 'back' | 'lateral' | SwipeDirection;
+
+/**
+ * 手機內容區左右滑切到底部列鄰居（#3189，TabSwipeDirective）：next＝下一個分頁（新內容從右進）、prev 相反。
+ * 段數一樣（同層），但使用者是用手指「推」過去的，動畫跟往深／返回同一組（styles.css 併在 forward／back）。
+ */
+export type SwipeDirection = 'next' | 'prev';
+
+/**
+ * 滑動方向跟著**那一次導航**走：`router.navigateByUrl(url, { info: { [SWIPE_DIR_INFO]: 'next' } })`。
+ * 不寫全域旗標 —— 被取消或被搶（滑完馬上點別的分頁）的導航，方向不會殘留到下一次。
+ */
+export const SWIPE_DIR_INFO = 'swipeDir';
+
+function swipeDirOf(info: unknown): SwipeDirection | null {
+  const v = (info as Record<string, unknown> | null | undefined)?.[SWIPE_DIR_INFO];
+  return v === 'next' || v === 'prev' ? v : null;
+}
 
 /** 方向寫在 `<html data-route-dir>` 上，styles.css 的 `::view-transition-*(route-content)` 讀它 */
 export const ROUTE_DIR_ATTR = 'data-route-dir';
@@ -71,7 +89,8 @@ export function routeDirection(fromDepth: number, toDepth: number): RouteDirecti
  *   換頁 VT 會在面板動到一半時把整頁凍成快照、再把內容區淡進來 —— 看起來是外框瞬間出現、
  *   內容慢慢變實（#2292，使用者 11-05 錄影）。
  * - **窄螢幕、前後都在自己有轉場的殼層裡**（`NARROW_OWN_TRANSITION`）：也 `skipTransition()`。
- * - 其餘情況：把方向寫到 `<html>`，transition 結束後拿掉。
+ * - 其餘情況：把方向寫到 `<html>`，transition 結束後拿掉。這次導航的 `extras.info` 帶了滑動方向
+ *   （`SWIPE_DIR_INFO`）就用它，沒有照段數算。本函式在注入情境裡跑（router 的約定），所以能 `inject(Router)`。
  *
  * 用 data 屬性而不是 VT types（`:active-view-transition-type()`）：Safari 18.0–18.1
  * 有 VT 但沒有 types；屬性在所有支援 VT 的瀏覽器上都成立。
@@ -87,7 +106,8 @@ export function onRouteViewTransition({ transition, from, to }: ViewTransitionIn
   }
   const root = document.documentElement;
   const mine = ++latestRouteVt;
-  root.setAttribute(ROUTE_DIR_ATTR, routeDirection(urlDepth(from), urlDepth(to)));
+  const swipe = swipeDirOf(inject(Router).currentNavigation()?.extras.info);
+  root.setAttribute(ROUTE_DIR_ATTR, swipe ?? routeDirection(urlDepth(from), urlDepth(to)));
   // 不管成敗都要拿掉，但只在自己還是最後一個的時候（見 latestRouteVt）
   // then(成功, 失敗) 兩條都收：finished 在 update 拋例外時會 reject，`.finally` 會把它原樣傳成 unhandled rejection
   const clear = () => {
