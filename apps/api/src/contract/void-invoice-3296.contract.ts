@@ -440,6 +440,14 @@ run('作廢帳單（#898、#3296）', () => {
     expect(await invoiceOf(id)).toEqual({ voided: false, total: 4200 });
   });
 
+  it('同一位的兩張同時作廢：不能兩張都直接作廢，留下沒帳單的報名', async () => {
+    const e = await enroll(fx.math);
+    const ids = [await bill([['tuition', 3000, e]]), await bill([['tuition', 3000, e]])];
+    const res = await Promise.all(ids.map((id) => voidIt(id)));
+    expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(res.find((r) => r.status === 409)!.code).toBe('CHOICE_REQUIRED');
+  });
+
   it('同一張同時按兩次重開：只多開一張', async () => {
     const e = await enroll(fx.math);
     const id = await bill([['tuition', 3000, e]]);

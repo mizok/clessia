@@ -651,7 +651,7 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     const { fixture, el, foot, item, onClose, closeRef } = mount();
     const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
     item('作廢帳單')!.click();
-    onClose.next({ ...invoice, status: 'void' });
+    onClose.next({ data: { ...invoice, status: 'void' }, reopened: null, choice: null });
     fixture.detectChanges();
     expect(foot()).toEqual(['關閉']);
     expect(item('作廢帳單')).toBeUndefined();
@@ -661,6 +661,29 @@ describe('InvoiceDetailDialog 動作收法（#2396）', () => {
     );
     [...el.querySelectorAll<HTMLButtonElement>('.form-dialog__footer button')][0].click();
     expect(closeRef).toHaveBeenCalledWith(expect.objectContaining({ status: 'void' }));
+  });
+
+  it('作廢並重開：詳情換成新的那張，可以直接收款（#3296）', () => {
+    const { fixture, foot, item, onClose, closeRef, el } = mount();
+    const toast = vi.spyOn(TestBed.inject(MessageService), 'add');
+    item('作廢帳單')!.click();
+    onClose.next({
+      data: { ...invoice, status: 'void' },
+      reopened: { ...invoice, id: 'inv-new', status: 'unpaid', total: 2500 },
+      choice: 'reopen',
+    });
+    fixture.detectChanges();
+    expect(foot()).toEqual(['作廢帳單', '關閉', '記錄收款']);
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        summary: '已作廢並重開一張',
+        detail: '新帳單 2,500 元，請跟家長說一聲',
+      }),
+    );
+    [...el.querySelectorAll<HTMLButtonElement>('.form-dialog__footer button')]
+      .find((b) => b.textContent!.includes('關閉'))!
+      .click();
+    expect(closeRef).toHaveBeenCalledWith(expect.objectContaining({ id: 'inv-new' }));
   });
 
   it('作廢對話框取消（沒帶回帳單）：詳情不變、沒有 toast、關詳情不重讀', () => {
