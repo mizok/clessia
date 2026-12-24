@@ -9,6 +9,7 @@ import { sessionSummarySelect, summariseSessions } from '../lib/session-summary'
 import { annotateArrivals, checkinCoversSession } from '../lib/session-arrivals';
 import { resolveAttendanceMode } from '../lib/attendance-mode';
 import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
+import { queueArrivalCancel, queueArrivalNotice } from '../lib/notify-arrival';
 import { completeTakenSessions } from '../lib/session-completion';
 import { resolveRecordedByRole } from '../lib/recorded-by-role';
 import {
@@ -1789,6 +1790,15 @@ app.openapi(
     if (written.error) {
       return c.json({ error: '記錄到班失敗', message: written.error.message }, 500);
     }
+    // 到班通知（#3276）：等過老師的 10 秒復原、卡還在才發
+    if (!written.alreadyCheckedIn && !written.upgradedFromManual) {
+      queueArrivalNotice(c, {
+        id: written.checkin['id'] as string,
+        studentId,
+        campusId: eventCampusId ?? null,
+        checkinDate: eventDate,
+      });
+    }
 
     logAudit(
       supabase,
@@ -1921,6 +1931,7 @@ app.openapi(
       checkinDate: eventDate,
       campusId: checkin.campus_id,
     });
+    queueArrivalCancel(c, { studentId, checkinDate: eventDate, campusId: checkin.campus_id });
 
     logAudit(
       supabase,

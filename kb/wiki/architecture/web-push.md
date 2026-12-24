@@ -3,7 +3,7 @@ title: PWA＋Web Push 推播（設計稿，第一個用途：家長繳費提醒�
 summary: 設計稿（#1626，8 題 10-16 全部裁定，仍是 draft —— 實作第一步量 CPU）。手寫最小 service worker（只處理 push／notificationclick，不攔 fetch、不快取）＋ manifest，不用 @angular/service-worker，不碰 #1611 的 immutable 快取。加密與 VAPID 自寫在 WebCrypto 上（RFC 8291／8292，用 RFC 測試向量驗），Workers 與 Node 共用。提醒時間點是機構設定 organizations.invoice_reminder_offsets（預設到期前 3 天、當天、逾期 1、7 天，最多 6 個，manage_finance），去重鍵含時間點。第一版只開家長，但偏好與發送紀錄帶 role，之後開給老師／行政不改 schema。Cron 台北 09:00–11:00 每 10 分鐘送一小批 —— 免費方案每次 Cron 只有 10ms CPU、50 個 subrequest，K 先量再定。實作拆成 #1657–#1663。
 category: architecture
 status: draft
-updated: 2026-12-08
+updated: 2026-12-24
 tags: [architecture, pwa, push, parent, billing, cron, settings, c12]
 ---
 
@@ -210,6 +210,10 @@ ALTER TABLE public.organizations
   **沒開推播的家長也有通知**（通知中心算未讀）；**偏好只管推播**（Q-a），關掉的那一類照樣有通知、只是 `skipped`。
   **例外：`contact_book_published`（#2862，計畫席 12-08）關掉＝連通知都不寫**（v1 不推播，開關若只管推播就沒有作用）；
   家長與學生（role student）都能開關，設定頁把它跟推播類開關分開放、推播用不了也顯示。
+  **`arrival_notice`（#3276，計畫席 12-24）同一種**：關掉＝站內與推播都不收，只有家長有。
+- **事件當下直送（#3276 到班通知）**：不等早上的排程，寫好那幾則就走 `pushNotifications(pool, ids)` ——
+  跟排程同一套 `claim`（多一個 ids 過濾）→ `send` → `writeBack`；沒訂閱的認領時標 skipped，送失敗回 `pending` 由排程重試。
+  背景（`waitUntil`）跑，請求的池回應後已關，所以自己開一個 `max: 1` 的小池（同 `internal-push`）。
 - **偏好和發送紀錄都帶 `role`，訂閱不帶**：通知權限是一台裝置一個網站給的，跟現在用哪個身分無關；
   同一台裝置上「以家長身分收繳費提醒」「以老師身分收課務異動」靠 `role` 分開。第一版只會寫 `parent`。
 - **保留期**：每次 run 順手刪 `created_at` 超過 90 天的列（Q4）。刪掉後同一個去重鍵理論上可以再排入，

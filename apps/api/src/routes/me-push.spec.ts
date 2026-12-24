@@ -255,6 +255,8 @@ describe('通知偏好', () => {
         { kind: 'invoice_overdue', enabled: true },
         // #2862：聯絡簿發布也能關（關掉連站內都不寫）
         { kind: 'contact_book_published', enabled: true },
+        // #3276：到班通知同樣關掉＝站內與推播都不收
+        { kind: 'arrival_notice', enabled: true },
       ],
     });
   });

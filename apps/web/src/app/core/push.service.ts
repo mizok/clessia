@@ -31,9 +31,16 @@ export type PushState =
    */
   | 'push-blocked';
 
-export type NotificationKind = 'invoice_due' | 'invoice_overdue' | 'contact_book_published';
-/** 偏好關掉＝連通知中心都不寫的種類（#2862）；其他種類的偏好只管手機跳不跳 */
-export const INBOX_GATED_KINDS: readonly NotificationKind[] = ['contact_book_published'];
+export type NotificationKind =
+  | 'invoice_due'
+  | 'invoice_overdue'
+  | 'contact_book_published'
+  | 'arrival_notice';
+/** 偏好關掉＝連通知中心都不寫的種類（#2862、#3276）；其他種類的偏好只管手機跳不跳 */
+export const INBOX_GATED_KINDS: readonly NotificationKind[] = [
+  'contact_book_published',
+  'arrival_notice',
+];
 export type PreferenceRole = 'parent' | 'student';
 
 export interface PushDevice {
