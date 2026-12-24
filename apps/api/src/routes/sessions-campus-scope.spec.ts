@@ -161,6 +161,20 @@ describe('sessions 寫入端點的分校範圍（#1221）', () => {
     },
   );
 
+  it('PATCH batch-uncancel：預覽回會復課幾堂，不寫入、不通知（#3214）', async () => {
+    const { app, queries } = createApp('campus-2', null, 'cancelled');
+    const res = await send(app, 'PATCH', 'batch-uncancel', {
+      sessionIds: [SESSION_ID],
+      dryRun: true,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ updated: 1, skipped: 0, dryRun: true });
+    expect(
+      queries.flatMap((q) => q.ops).filter((op) => ['update', 'insert', 'upsert'].includes(op)),
+    ).toEqual([]);
+    expect(queued).not.toHaveBeenCalled();
+  });
+
   it('PATCH batch-uncancel：成功 → 排入一次課務異動通知（uncancel）', async () => {
     const { app } = createApp('campus-2', null, 'cancelled');
     const res = await send(app, 'PATCH', 'batch-uncancel', {
