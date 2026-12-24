@@ -76,12 +76,13 @@ export interface AttendanceDayRow {
   status: 'present' | 'absent' | 'on_leave' | null;
   /**
    * 沒紀錄時的推導（計畫席 10-22 裁定 2、3）：
-   * `leave`＝有假單蓋到這堂；`checkin`＝日到班分校、當天有涵蓋這堂的刷卡；
+   * `leave`＝有假單蓋到這堂；
    * `no_checkin`＝日到班分校、當天沒有蓋到這堂的卡（#2863 甲：卡是機器留的紀錄，沒蓋到就是沒到，
    * 同管理端出勤章的 checkinCovers）。隨堂分校沒點名照舊 null（§6：老師沒點名不寫成缺席）。
+   * 有卡卻沒有紀錄也是 null：出席只看紀錄，不拿卡推（#3227，擁有者 R1），但也不能說他沒到。
    * 有紀錄時一律 null。時間到了沒（上完才算沒到）由呼叫端判
    */
-  derived: 'leave' | 'checkin' | 'no_checkin' | null;
+  derived: 'leave' | 'no_checkin' | null;
   note: string | null;
   leaveSubmittedBy: 'parent' | 'school' | null;
   leaveReason: string | null;
@@ -168,7 +169,7 @@ export function buildAttendanceDays(input: {
         const campusId = s.campusId;
         if (campusId && input.dailyCampusIds.has(campusId)) {
           derived = checkinsOn(s.date).some((card) => checkinCoversSession(card.campusId, campusId))
-            ? 'checkin'
+            ? null
             : 'no_checkin';
         }
       }

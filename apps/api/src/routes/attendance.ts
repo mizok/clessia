@@ -5,7 +5,7 @@ import type { AppEnv } from '../index';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { assertAttendanceWindow } from '../lib/attendance-window-check';
 import { teacherCanReadEvent } from '../lib/attendance-read-scope';
-import { sessionSummarySelect, summariseSessionsWithExcused } from '../lib/session-summary';
+import { sessionSummarySelect, summariseSessionsWithArrived } from '../lib/session-summary';
 import { annotateArrivals, checkinCoversSession } from '../lib/session-arrivals';
 import { resolveAttendanceMode } from '../lib/attendance-mode';
 import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
@@ -1166,9 +1166,8 @@ app.openapi(
     if (!pool) return c.json({ error: '查詢課堂失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
     const annotated = await annotateArrivals(
       supabase,
-      pool,
       orgId,
-      await summariseSessionsWithExcused(pool, orgId, sessions),
+      await summariseSessionsWithArrived(pool, orgId, sessions),
     );
     if (annotated.error)
       return c.json({ error: '讀取出勤模式失敗', message: annotated.error.message }, 500);

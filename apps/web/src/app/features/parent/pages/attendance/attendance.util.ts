@@ -57,7 +57,7 @@ export interface RowStatus {
 }
 
 /**
- * 一堂顯示什麼：停課 ＞ 有紀錄 ＞ 推導（假單／日到班刷卡）＞ 還沒上／上課中 ＞ 沒有紀錄。
+ * 一堂顯示什麼：停課 ＞ 有紀錄 ＞ 推導（假單）＞ 還沒上／上課中 ＞ 沒有紀錄。
  *
  * **沒有紀錄永遠不寫成缺席**（rules/attendance-rules §6）—— 那是訊號，不是待填的空格。
  * `now` 是台北牆上時鐘（`taipeiWallClock`），不是瀏覽器的 `new Date()`。
@@ -68,7 +68,6 @@ export function rowStatus(row: ParentAttendanceDayRow, now: Date): RowStatus {
   if (row.status === 'present') return { label: ATTENDANCE_STATUS_LABELS.present, tone: 'strong' };
   if (row.status === 'on_leave') return { label: ATTENDANCE_STATUS_LABELS.on_leave, tone: 'muted' };
   if (row.derived === 'leave') return { label: '請假', tone: 'muted' };
-  if (row.derived === 'checkin') return { label: '出席', tone: 'strong' };
   const window = { date: row.eventDate, startTime: row.startTime, endTime: row.endTime };
   if (!hasSessionStarted(window, now)) return { label: '還沒上', tone: 'muted' };
   if (!hasSessionEnded(window, now)) return { label: '上課中', tone: 'muted' };
@@ -124,6 +123,8 @@ export function arrivalLine(
       .join('、');
     return { text, missing: false };
   }
+  // 沒有卡、紀錄寫出席（點名記的，或取消卡後留下的人工紀錄）：跟同一天的列講同一件事（#3227）
+  if (daily.some((r) => r.status === 'present')) return { text: '有到', missing: false };
   const allOff = records.every(
     (r) => r.status === 'on_leave' || r.derived === 'leave' || r.sessionStatus === 'cancelled',
   );
@@ -201,6 +202,7 @@ export function heroLine(
   if (sessions.length === 0) return time ? `今天沒有課 · ${time} 到班。` : '今天沒有課。';
   if (!sessions.some((s) => s.campusId !== null && dailyCampusIds.has(s.campusId))) return null;
   if (time) return `今天 ${time} 到班。`;
+  if (sessions.some((s) => s.attendance?.status === 'present')) return '今天有到。'; // 沒有卡、紀錄寫出席（#3227）
   if (sessions.every((s) => s.attendance?.status === 'on_leave')) return '今天請假。';
   const first = [...sessions].map((s) => s.startTime ?? '').sort()[0]!;
   return first && first > now ? `今天還沒到，${first} 上課。` : '今天還沒到班。';

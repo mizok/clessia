@@ -198,10 +198,6 @@
                       @if (record.campusName) {
                         <span class="attendance__record-campus">{{ record.campusName }}</span>
                       }
-                      @if (record.derived === 'checkin') {
-                        <!-- 日到班：刷卡一次，當天的課都算到（計畫席 10-22 裁定 3） -->
-                        <span class="attendance__record-derived">依到班刷卡</span>
-                      }
                       @if (record.sessionStatus === 'cancelled') {
                         <span>補習班停課</span>
                       }

@@ -163,6 +163,8 @@ export function todayStatus(args: {
   );
   if (daily) {
     if (arrival.time) return done(`${arrival.time} 到班了。`, endSub); // A4
+    if (attending.some((s) => s.attendance?.status === 'present'))
+      return done('今天有到。', endSub); // 沒有卡、紀錄寫出席（#3227）
     if (nowHm < start) return done(`還沒到，${start} 有課。`, `今天 ${end} 下課。`); // A1
     if (!ended)
       return done(
@@ -288,6 +290,7 @@ export function siblingToday(
   const daily = sorted.some((s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId));
   if (daily) {
     if (arrival.time) return `${arrival.time} 到班`;
+    if (sorted.some((s) => s.attendance?.status === 'present')) return '有到';
     if (nowHm < start) return `${start} 有課`;
     return nowHm < endOf(sorted) ? '還沒到班' : '沒有到班紀錄';
   }

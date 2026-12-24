@@ -35,8 +35,9 @@ export interface ExpectedStudent {
 
 export interface DailyArrival {
   studentId: string;
-  checkedInAt: string;
-  checkinId: string;
+  /** 今天那張卡的時刻；沒有卡（點名記的出席、取消卡後留下的人工紀錄）＝null */
+  checkedInAt: string | null;
+  checkinId: string | null;
 }
 
 export interface DailyLeave {
@@ -123,6 +124,16 @@ select json_build_object(
     from public.daily_checkins dc
     where dc.org_id = $1 and dc.checkin_date = $2::date
   ), '[]'::json),
+  'present', coalesce((
+    select json_agg(distinct ar.student_id)
+    from public.sessions s
+    join public.classes c on c.id = s.class_id and c.org_id = $1
+    join public.attendance_records ar on ar.event_id = s.event_id and ar.org_id = $1
+    where s.org_id = $1 and s.session_date = $2::date and s.status <> 'cancelled'
+      and ar.status = 'present'
+      and ($3::uuid[] is null or c.campus_id = any($3::uuid[]))
+      and ($4::uuid[] is null or s.class_id = any($4::uuid[]))
+  ), '[]'::json),
   'leaves', coalesce((
     select json_agg(json_build_object(
       'student_id', lr.student_id, 'submitted_by_role', lr.submitted_by_role, 'reason', lr.reason,
@@ -175,12 +186,14 @@ export async function loadDailyAttendance(
     !raw ||
     !Array.isArray(raw['enrollments']) ||
     !Array.isArray(raw['checkins']) ||
+    !Array.isArray(raw['present']) ||
     !Array.isArray(raw['leaves'])
   ) {
     throw new Error('讀取今天的在籍、打卡、請假失敗：結果形狀不對');
   }
   const enrollmentRows = raw['enrollments'] as Row[];
   const checkinRows = raw['checkins'] as Row[];
+  const presentIds = new Set(raw['present'] as string[]);
   const leaveRows = raw['leaves'] as Row[];
 
   // 一個學生可能在今天的兩個班都有課 —— 只列一次，`firstSession` 取最早那堂
@@ -228,23 +241,27 @@ export async function loadDailyAttendance(
     a.studentName.localeCompare(b.studentName, 'zh-Hant'),
   );
 
-  // 一天可能有好幾張卡（A 校刷完到 B 校再刷）：只算蓋得到他今天某一堂的卡（同 `checkinCoversSession`），
-  // 一人一列、取最早那張（SQL 依打卡時間排序）。只列應到名單上的人（#3211）：
-  // 卡不會跟著報名一起刪，今天沒課、已經沒有報名的人不算「到了」
-  const arrivedByStudent = new Map<string, DailyArrival>();
-  for (const row of checkinRows) {
-    const studentId = row['student_id'] as string;
-    if (arrivedByStudent.has(studentId) || !byStudent.has(studentId)) continue;
-    const campuses = sessionCampuses.get(studentId);
-    const cardCampus = (row['campus_id'] as string | null | undefined) ?? null;
-    if (campuses && !campuses.some((campus) => checkinCoversSession(cardCampus, campus))) continue;
-    arrivedByStudent.set(studentId, {
-      studentId,
-      checkedInAt: row['checked_in_at'] as string,
-      checkinId: row['id'] as string,
+  // **到了沒讀出勤紀錄，不拿卡推**（#3227，擁有者 R1）：今天有一堂記出席就是到了；有卡但被人改成
+  // 缺席的不算，取消卡後留著人工出席的照算。只列應到名單上的人（#3211）。
+  // 卡只給時刻：蓋得到他今天某一堂的最早那張（一人一校一天一筆，12-06；SQL 依打卡時間排序）
+  const cardOf = (studentId: string) =>
+    checkinRows.find(
+      (row) =>
+        row['student_id'] === studentId &&
+        (sessionCampuses.get(studentId) ?? []).some((campus) =>
+          checkinCoversSession((row['campus_id'] as string | null | undefined) ?? null, campus),
+        ),
+    );
+  const arrived: DailyArrival[] = expected
+    .filter((student) => presentIds.has(student.studentId))
+    .map(({ studentId }) => {
+      const card = cardOf(studentId);
+      return {
+        studentId,
+        checkedInAt: (card?.['checked_in_at'] as string | undefined) ?? null,
+        checkinId: (card?.['id'] as string | undefined) ?? null,
+      };
     });
-  }
-  const arrived = [...arrivedByStudent.values()];
 
   let onLeave: DailyLeave[] = [];
   if (expected.length > 0) {
@@ -284,12 +301,12 @@ export interface TodayStatus {
   state: TodayState;
   /** 今天最早那堂開始時間 `HH:mm` */
   dueAt: string | null;
-  /** 打卡時間（ISO），沒到 → null */
+  /** 打卡時間（ISO）；沒到、或到了但沒有卡 → null */
   arrivedAt: string | null;
 }
 
 /**
- * 每個應到學生今天的狀態。優先序：打卡 → 請假 → 最早那堂開始了（該到沒到）→ 還沒開始。
+ * 每個應到學生今天的狀態。優先序：到了（紀錄出席）→ 請假 → 最早那堂開始了（該到沒到）→ 還沒開始。
  * 「開始了」用台北時間比（`${date}T${HH:mm}:00+08:00`，同 `lib/session-end-time.ts`）；
  * 沒有開始時間的課當成還沒開始。
  */
@@ -307,7 +324,7 @@ export function classifyToday(
       const arrival = arrivedAt.get(student.studentId) ?? null;
       const started =
         dueAt !== null && new Date(`${date}T${dueAt}:00+08:00`).getTime() <= now.getTime();
-      const state: TodayState = arrival
+      const state: TodayState = arrivedAt.has(student.studentId)
         ? 'arrived'
         : onLeave.has(student.studentId)
           ? 'on_leave'

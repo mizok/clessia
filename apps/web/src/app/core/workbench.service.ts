@@ -47,8 +47,9 @@ export interface WorkbenchAbsentStudent {
 
 export interface WorkbenchArrival {
   studentId: string;
-  checkedInAt: string;
-  checkinId: string;
+  /** 沒有卡（點名記的出席、取消卡後留下的人工紀錄）＝null（#3227） */
+  checkedInAt: string | null;
+  checkinId: string | null;
 }
 
 export interface WorkbenchLeave {

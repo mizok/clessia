@@ -455,7 +455,7 @@ const AttendanceDayRowSchema = z
      * 沒紀錄時的推導：`leave` 有假單蓋到、`checkin` 日到班當天有蓋到這堂的卡（計畫席 10-22 裁定 2、3）、
      * `no_checkin` 日到班當天沒有蓋到這堂的卡（#2863 甲；上完了才寫「沒到」，前端判時間）
      */
-    derived: z.enum(['leave', 'checkin', 'no_checkin']).nullable(),
+    derived: z.enum(['leave', 'no_checkin']).nullable(),
     note: z.string().nullable(),
     leaveSubmittedBy: z.enum(['parent', 'school']).nullable(),
     leaveReason: z.string().nullable(),

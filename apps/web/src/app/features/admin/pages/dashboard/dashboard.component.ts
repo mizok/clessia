@@ -542,6 +542,15 @@ export class DashboardComponent implements TabLifecycle {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (checkin) => {
+          // 今天的課已經被人改成缺席：卡蓋不掉人工紀錄，不能說他到了（#3227）
+          const marks = (checkin.todaySessions ?? []).map((s) => s.attendance);
+          if (marks.includes('absent') && !marks.includes('present')) {
+            this.boardBusy.set(null);
+            this.boardError.set(
+              `${student.studentName} 今天的課已經記成缺席，刷卡不會改。要更正請到點名改。`,
+            );
+            return;
+          }
           const at = taipeiClock(checkin.checkedInAt);
           // settled 跟 arrived 同一拍寫，VT 才不會先拍到他消失
           this.viewTransition(
@@ -601,6 +610,8 @@ export class DashboardComponent implements TabLifecycle {
             { rows: true },
           );
           this.boardBusy.set(null);
+          // 人工記的出席不會跟著卡收回：重讀一次，照伺服器的紀錄顯示（#3227）
+          this.workbenchRefresh.update((n) => n + 1);
         },
         error: () => this.boardBusy.set(null),
       });

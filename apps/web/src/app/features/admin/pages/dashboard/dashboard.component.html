@@ -790,7 +790,9 @@
                       <span class="flex items-center gap-2 text-md whitespace-nowrap tabular-nums">
                         @switch (person.state) {
                           @case ('arrived') {
-                            @if (confirmingArrival() === person.arrival!.checkinId) {
+                            @if (!person.arrival!.checkinId) {
+                              <span class="text-zinc-700" data-testid="arrived-at">到了</span>
+                            } @else if (confirmingArrival() === person.arrival!.checkinId) {
                               <span
                                 class="flex flex-wrap items-center gap-1 whitespace-normal"
                                 role="group"
