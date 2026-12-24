@@ -772,6 +772,10 @@ describe('StudentsPage', () => {
         label: '列印到班卡（這間分校採隨堂點名，不用到班卡）',
         disabled: true,
       });
+      expect(cardItem({ cardBlockedReason: 'TRIAL_ONLY' })).toMatchObject({
+        label: '列印到班卡（試聽生不發卡，報名後再發）',
+        disabled: true,
+      });
       expect(cardItem({ cardBlockedReason: null })).toMatchObject({
         label: '列印到班卡',
         disabled: false,

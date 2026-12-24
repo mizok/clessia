@@ -1629,7 +1629,7 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(hide).not.toHaveBeenCalled();
     await fixture.whenStable();
     await vi.waitFor(() => expect(hide).toHaveBeenCalledTimes(1));
-    expect(router.url).toBe('/admin/checkin');
+    await vi.waitFor(() => expect(router.url).toBe('/admin/checkin'));
   });
 
   // #3220：先滑出、滑完才導航（同時做的話換頁載 chunk 會讓抽屜卡一下才動）
