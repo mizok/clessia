@@ -1631,4 +1631,48 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     await vi.waitFor(() => expect(hide).toHaveBeenCalledTimes(1));
     expect(router.url).toBe('/admin/checkin');
   });
+
+  // #3220：先滑出、滑完才導航（同時做的話換頁載 chunk 會讓抽屜卡一下才動）
+  describe('抽屜選項目：退場走完才導航', () => {
+    async function clickItem() {
+      stubGroups = [{ label: '學務管理', items: [item('到班打卡', '/admin/checkin')] }];
+      const { el } = await setup(['admin'], 'admin');
+      const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
+      const { Router } = await import('@angular/router');
+      const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+      (drawer as unknown as { hidePopover: () => void }).hidePopover = vi.fn();
+      Object.assign(drawer, {
+        getAnimations: () => [{ finished: new Promise(() => undefined) }],
+      });
+      const opened = new Event('toggle') as Event & { newState: string };
+      Object.defineProperty(opened, 'newState', { value: 'open' });
+      drawer.dispatchEvent(opened);
+      vi.useFakeTimers();
+      drawer.querySelector<HTMLAnchorElement>('[data-part="drawer-item"]')!.click();
+      return { drawer, nav };
+    }
+    const ended = (propertyName: string) =>
+      Object.assign(new Event('transitionend', { bubbles: true }), { propertyName });
+
+    afterEach(() => vi.useRealTimers());
+
+    it('transform 的 transitionend 之後才導航，只導一次、帶 DRAWER_NAV_INFO', async () => {
+      const { drawer, nav } = await clickItem();
+      expect(nav).not.toHaveBeenCalled();
+      drawer.dispatchEvent(ended('opacity'));
+      expect(nav).not.toHaveBeenCalled();
+      drawer.dispatchEvent(ended('transform'));
+      vi.advanceTimersByTime(1000);
+      expect(nav).toHaveBeenCalledTimes(1);
+      expect(nav).toHaveBeenCalledWith('/admin/checkin', { info: { drawerNav: true } });
+    });
+
+    it('transitionend 沒來：300ms 上限到了也導航', async () => {
+      const { nav } = await clickItem();
+      vi.advanceTimersByTime(299);
+      expect(nav).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(nav).toHaveBeenCalledTimes(1);
+    });
+  });
 });
