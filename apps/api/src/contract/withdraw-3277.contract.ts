@@ -254,6 +254,12 @@ run('退班當天（#3277）', () => {
       updates: [{ studentId: fx.student, status: 'present' }],
     });
     expect(marked.status).toBe(400);
+    const single = await send('/api/attendance', 'POST', {
+      eventId: late!.event_id,
+      studentId: fx.student,
+      status: 'present',
+    });
+    expect(single.status).toBe(404);
     expect(await scan()).toMatchObject({ status: 409, body: { code: 'WITHDRAWN' } });
   });
 
@@ -288,6 +294,21 @@ run('退班當天（#3277）', () => {
       status === 'active' && from < day ? ['19:00:00'] : [],
     );
     expect(await records()).toEqual(status === 'active' && from < day ? ['19:00 present'] : []);
+  });
+
+  it('今天上過一堂後不上了、別班還在讀：再刷照收，確認畫面只列還會上的課', async () => {
+    const id = await enroll(fx.math);
+    await enroll(fx.art);
+    await addSession(fx.math, '10:00', '11:00');
+    await addSession(fx.math, '17:00', '18:00');
+    await addSession(fx.art, '19:00', '20:00');
+    expect((await withdraw(id)).status).toBe(200);
+    const res = await scan();
+    expect(res.status).toBe(201);
+    expect((res.body['todaySessions'] as { startTime: string }[]).map((s) => s.startTime)).toEqual([
+      '10:00:00',
+      '19:00:00',
+    ]);
   });
 
   it('別班的出席不動；當天有試聽照收；櫃台在名單上標到班不擋', async () => {

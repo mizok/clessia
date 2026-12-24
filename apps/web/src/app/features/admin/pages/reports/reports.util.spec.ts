@@ -101,9 +101,17 @@ describe('billedShare（A6 比例條：這組已開帳佔整體幾 %）', () => 
 describe('ambiguousReason', () => {
   it('三個模糊桶各有說明；一般名稱沒有', () => {
     for (const key of ['（跨分校）', '（跨課程）', '（未分類）']) {
-      expect(ambiguousReason(key)).toEqual(expect.any(String));
+      expect(ambiguousReason(key, 'course')).toEqual(expect.any(String));
     }
-    expect(ambiguousReason('文山旗艦校')).toBeNull();
+    expect(ambiguousReason('文山旗艦校', 'campus')).toBeNull();
+  });
+
+  // #3218：依分校看時，沒有課的帳單歸到學生報名的分校，剩在「未分類」的是學生也沒報名
+  it('未分類：依課程說「帳單上沒有任何課」，依分校說「學生也沒有報名任何班」', () => {
+    expect(ambiguousReason('（未分類）', 'course')).toContain('只有講義費、餐費');
+    expect(ambiguousReason('（未分類）', 'campus')).toBe(
+      '帳單上沒有任何課，學生也沒有報名任何班。',
+    );
   });
 });
 
