@@ -43,7 +43,7 @@ export interface CheckinCard {
  * - **只補沒有的，不動已經存在的**：掃碼是機器讀到一張卡，不該推翻老師的判斷。
  *   取消打卡只刪 `present`，這裡寫的 `on_leave` 跟著假單走
  *
- * 回傳每張卡蓋到的 event id（含本來就有紀錄的）。
+ * 回傳每張卡蓋到的 event id 與學生（都含本來就有紀錄的）。
  */
 export async function writeCheckinAttendance(
   supabase: SupabaseClient,
@@ -54,7 +54,7 @@ export async function writeCheckinAttendance(
     modeOf: (campusId: string | null | undefined) => AttendanceMode;
     cards: readonly CheckinCard[];
   },
-): Promise<{ eventIds: string[]; error: { message: string } | null }> {
+): Promise<{ eventIds: string[]; studentIds: string[]; error: { message: string } | null }> {
   const daily = input.events.filter((e) => input.modeOf(e.campus_id) === 'daily_checkin');
   const eventById = new Map(daily.map((event) => [event.id, event]));
 
@@ -80,12 +80,16 @@ export async function writeCheckinAttendance(
       };
     });
   });
-  if (rows.length === 0) return { eventIds: [], error: null };
+  if (rows.length === 0) return { eventIds: [], studentIds: [], error: null };
 
   const { error } = await supabase
     .from('attendance_records')
     .upsert(rows, { onConflict: 'student_id,event_id', ignoreDuplicates: true });
-  return { eventIds: rows.map((row) => row.event_id), error };
+  return {
+    eventIds: rows.map((row) => row.event_id),
+    studentIds: [...new Set(rows.map((row) => row.student_id))],
+    error,
+  };
 }
 
 /**
@@ -106,13 +110,16 @@ export async function backfillCheckinAttendance(
   );
 }
 
-/** `date` 這天的 `events`，替當天有卡、在籍的學生補出勤（只補沒有的）。加開（#3210）與復課（#3229）共用 */
+/**
+ * `date` 這天的 `events`，替當天有卡、在籍的學生補出勤（只補沒有的）。加開（#3210）與復課（#3229）共用。
+ * `studentIds` 只在寫入那一步失敗時有：是哪些人沒補到；更早就失敗的不知道是誰。
+ */
 export async function fillAttendanceFromCards(
   supabase: SupabaseClient,
   orgId: string,
   date: string,
   events: ReadonlyArray<CheckinEvent>,
-): Promise<{ error: { message: string } | null }> {
+): Promise<{ error: { message: string } | null; studentIds?: string[] }> {
   if (events.length === 0) return { error: null };
 
   const campusIds = [...new Set(events.flatMap((e) => (e.campus_id ? [e.campus_id] : [])))];
@@ -167,5 +174,5 @@ export async function fillAttendanceFromCards(
     modeOf: modes.modeOf,
     cards,
   });
-  return { error: written.error };
+  return written.error ? { error: written.error, studentIds: written.studentIds } : { error: null };
 }

@@ -10,16 +10,17 @@ import { getCurrentTaipeiDateString } from './taipei-date';
  * 而那張卡不會再刷第二次 —— 不補的話他人到了卻沒有出席，也不扣堂。沒卡的不動。
  *
  * 跟 #3210 的加開不同，**過去的日子也補**：停課誤按常常隔天才發現。還沒到的日子沒有卡，不用看。
- * 失敗只記 log：課已經恢復，回 500 會讓人以為沒恢復，而重按也不會再走到這裡。
+ * 失敗不擋復課：課已經恢復，回 500 會讓人以為沒恢復，而重按也不會再走到這裡。改回**幾位沒補到**讓前端
+ * 請人重刷或補點：`undefined` 全部補好、`null` 有失敗但不知道幾位（還沒讀到是哪些人就壞了）。
  */
 export async function fillUncancelledAttendance(
   supabase: SupabaseClient,
   orgId: string,
   restored: ReadonlyArray<{ id: string; class_id: string; session_date: string }>,
-): Promise<void> {
+): Promise<number | null | undefined> {
   const today = getCurrentTaipeiDateString();
   const past = restored.filter((session) => session.session_date <= today);
-  if (past.length === 0) return;
+  if (past.length === 0) return undefined;
   const dates = [...new Set(past.map((session) => session.session_date))].sort();
 
   // 停課期間不建 event（#123），所以先補；範圍是呼叫端已經授權過的那幾個班
@@ -35,7 +36,7 @@ export async function fillUncancelledAttendance(
   });
   if (ensured.error) {
     console.error('[uncancel-attendance] 補出勤事件失敗:', ensured.error);
-    return;
+    return null;
   }
 
   const { data, error } = await inChunks<Record<string, any>>(
@@ -52,9 +53,11 @@ export async function fillUncancelledAttendance(
   );
   if (error) {
     console.error('[uncancel-attendance] 讀復課的堂失敗:', error.message);
-    return;
+    return null;
   }
 
+  const failed = new Set<string>();
+  let unknown = false;
   for (const date of dates) {
     const events = data
       .filter((row) => row['session_date'] === date)
@@ -68,6 +71,10 @@ export async function fillUncancelledAttendance(
     const filled = await fillAttendanceFromCards(supabase, orgId, date, events);
     if (filled.error) {
       console.error(`[uncancel-attendance] ${date} 補打卡出勤失敗:`, filled.error.message);
+      if (filled.studentIds) filled.studentIds.forEach((id) => failed.add(id));
+      else unknown = true;
     }
   }
+  if (unknown) return null;
+  return failed.size > 0 ? failed.size : undefined;
 }

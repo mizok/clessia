@@ -369,6 +369,8 @@ const BatchSessionActionResultSchema = z
     processableIds: z.array(DbUuidSchema),
     conflicts: z.array(BatchSessionConflictSchema),
     dryRun: z.boolean(),
+    /** 只有復課會帶：出勤回補失敗幾位（#3229）。沒帶＝沒有失敗；null＝有失敗但不知道幾位 */
+    attendanceBackfillFailed: z.number().int().nullable().optional(),
   })
   .openapi('SessionBatchActionResult');
 
@@ -4611,6 +4613,7 @@ app.openapi(batchUncancelRoute, async (c) => {
   const updated = processableIds.length;
   const skipped = conflicts.length + missingCount;
 
+  let attendanceBackfillFailed: number | null | undefined;
   if (!dryRun && updated > 0) {
     // 驗證老師狀態：收集 processableIds 對應課堂中有 teacher_id 的老師
     const processableSessions = targetSessions.filter((s) => processableIds.includes(s.id));
@@ -4688,7 +4691,7 @@ app.openapi(batchUncancelRoute, async (c) => {
     await completeTakenSessions(supabase, orgId, processableIds);
 
     // #3229：停課期間刷過卡的在籍者補出勤
-    await fillUncancelledAttendance(
+    attendanceBackfillFailed = await fillUncancelledAttendance(
       supabase,
       orgId,
       targetSessions.filter((session) => processableIds.includes(session.id)),
@@ -4724,6 +4727,7 @@ app.openapi(batchUncancelRoute, async (c) => {
       processableIds,
       conflicts,
       dryRun,
+      attendanceBackfillFailed,
     },
     200,
   );

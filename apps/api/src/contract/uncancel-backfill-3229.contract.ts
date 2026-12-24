@@ -132,7 +132,12 @@ run('復課回補出勤（#3229）', () => {
       env,
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ updated: sessionIds.length });
+    const body = (await res.json()) as {
+      updated: number;
+      attendanceBackfillFailed?: number | null;
+    };
+    expect(body.updated).toBe(sessionIds.length);
+    return body.attendanceBackfillFailed;
   };
   /** 扣堂算式讀的出席數（停課的堂不算） */
   const attended = (studentId: string) =>
@@ -231,7 +236,7 @@ run('復課回補出勤（#3229）', () => {
       await scan(fx.carded);
       expect(await records()).toEqual([]);
 
-      await uncancel(path, [session]);
+      expect(await uncancel(path, [session])).toBeUndefined();
       expect(await records()).toEqual(['09:00 有卡 present']);
       expect(await attended(fx.carded)).toEqual(['present']);
       expect(await attended(fx.other)).toEqual([]);
@@ -296,19 +301,36 @@ run('復課回補出勤（#3229）', () => {
     expect(await records()).toEqual([]);
   });
 
-  it('補出勤失敗 → 課照樣恢復（200），記 log', async () => {
-    const session = await addSession(fx.dailyClass, '09:00', '10:00');
-    await scan(fx.carded);
-    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    try {
-      ctx.fault = { table: 'attendance_records', method: 'upsert' };
-      await uncancel(routes[0]!, [session]);
-      expect(log.mock.calls.flat().join(' ')).toContain('補打卡出勤失敗');
-      expect(await q('select status from sessions where id = $1', [session])).toEqual([
-        { status: 'scheduled' },
-      ]);
-    } finally {
-      log.mockRestore();
-    }
-  });
+  it.each<[string, Fault, number | null]>([
+    ['寫出勤', { table: 'attendance_records', method: 'upsert' }, 2],
+    ['讀報名與打卡', { table: 'enrollments', method: 'select', arg: 'daily_checkins!inner' }, null],
+    ['補 event', { table: 'events', method: 'insert' }, null],
+  ])(
+    '回補時%s失敗 → 課照樣恢復，兩支都回失敗幾位（不知道是誰回 null）',
+    async (_l, fault, failed) => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        for (const path of routes) {
+          await clear();
+          // 同一個學生兩堂都沒補到，算一位
+          const sessions = [
+            await addSession(fx.dailyClass, '09:00', '10:00'),
+            await addSession(fx.dailyClass, '10:00', '11:00'),
+          ];
+          await scan(fx.carded);
+          await scan(fx.other);
+          ctx.fault = fault;
+          expect(await uncancel(path, sessions)).toBe(failed);
+          expect(log).toHaveBeenCalled();
+          expect(
+            await q("select id from sessions where org_id = $1 and status = 'scheduled'", [
+              ctx.orgId,
+            ]),
+          ).toHaveLength(2);
+        }
+      } finally {
+        log.mockRestore();
+      }
+    },
+  );
 });
