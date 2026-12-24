@@ -1063,6 +1063,47 @@ describe('③H 整頁', () => {
     vi.useRealTimers();
   });
 
+  describe('分頁常駐（#3195）', () => {
+    const vis = (s: 'hidden' | 'visible') => {
+      Object.defineProperty(document, 'visibilityState', { value: s, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+
+    it('pause：藏起來 ≥ 5 分鐘再回來也不重讀；resume：走 H7 重讀帳單＋全家摘要，不閃骨架', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        setup();
+        const page = fixture.componentInstance;
+        const calls = refresh.mock.calls.length;
+        page.onTabPause();
+        vis('hidden');
+        vi.setSystemTime(Date.now() + 10 * 60_000);
+        vis('visible');
+        expect(list).toHaveBeenCalledTimes(1);
+
+        list.mockReturnValue(new Subject<ParentInvoiceListResponse>()); // 重讀還沒回的那段
+        page.onTabResume();
+        rerender();
+        expect(list).toHaveBeenCalledTimes(2);
+        expect(refresh.mock.calls.length).toBe(calls + 1);
+        expect(rows('pending')).toHaveLength(1);
+        expect(el().querySelector('[data-testid="band-skeleton"]')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('離開期間換了孩子：回來讀的是新孩子', () => {
+      setup({ kids: KIDS.three });
+      const page = fixture.componentInstance;
+      page.onTabPause();
+      activeId.set('k2');
+      page.onTabResume();
+      rerender();
+      expect(list).toHaveBeenLastCalledWith({ childId: 'k2', page: 1, pageSize: 100 });
+    });
+  });
+
   it('#1978 換孩子 A→B→A，B 晚到的回應不蓋掉現在的 A', () => {
     const pending: Subject<ParentInvoiceListResponse>[] = [];
     setup({

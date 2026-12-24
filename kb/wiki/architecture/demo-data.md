@@ -3,7 +3,7 @@ title: 展示資料 v2：資料故事與逐頁狀態表
 summary: seed-demo.sql 與 db:demo 造出來的那間補習班長什麼樣、相對今天怎麼排，以及每一頁打開時應該看到哪些狀態與筆數；這張表同時是 #2673 的驗收清單。
 category: architecture
 status: active
-updated: 2026-12-08
+updated: 2026-12-25
 tags: [architecture, seed, demo, verification]
 ---
 
@@ -195,6 +195,15 @@ tags: [architecture, seed, demo, verification]
 - 清場讓 `seed-demo.sql` **可以重跑**（取代舊的「已套過就跳出」守衛），本機驗證不必 `db:reset`。
 - 清場重建的列在同一個交易、`created_at` 全相同 → 最後一段依自然順序往回排（一列差一分鐘），否則契約
   「挑最早建立的那列」（#2333）等於隨機挑（#2682 退件）。**作廢帳單用 `voided_at IS NULL` 直接排除**，不靠排序避開守衛。
+
+## 本機跑契約前要不要重套 seed
+
+- **`demo-data` 契約不用**（#3324）：它在一個交易裡重套 `seed-demo.sql`、在同一條連線上數、數完 `ROLLBACK`。
+  數的是這個分支的 seed 檔，不是共用庫的現況，所以有人在 demo 上收款、多發一則通知都不會紅，共用庫也不會變。
+  交易會鎖住 demo 的列，`vitest.contract.config.mts` 讓它自己一組先跑完，別支契約才開始。
+- **其他借 demo 帳號或班級的契約**看的仍是共用庫。改了 `seed-demo.sql`，或 demo 被操作到缺人缺班時，先重套再跑：
+  `psql <本機 DB_URL> -v ON_ERROR_STOP=1 -f supabase/seed-demo.sql`，接著 `npm run db:demo`（補回 7 戶家長）。
+  這會清掉別人正在用的 demo 資料，多席共用時先拿全套鎖。
 
 ## See Also
 

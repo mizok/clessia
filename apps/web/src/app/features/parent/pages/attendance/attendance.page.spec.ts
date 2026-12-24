@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
 import { signal } from '@angular/core';
-import { Subject, of, throwError } from 'rxjs';
+import { NEVER, Subject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { MessageService } from 'primeng/api';
@@ -247,6 +247,43 @@ describe('AttendancePage', () => {
     }
   });
 
+  describe('分頁常駐（#3195）', () => {
+    it('pause：60 秒自動重讀不打；resume：安靜重查一次——紀錄不清、不回骨架', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      try {
+        const forA = { ...emptyResponse(), data: [record()] };
+        createComponent(forA);
+        activeChildId.set('child-a');
+        fixture.detectChanges();
+        const page = fixture.componentInstance;
+        page.onTabPause();
+        vi.advanceTimersByTime(120_000);
+        expect(listMock).toHaveBeenCalledTimes(1);
+
+        listMock.mockReturnValue(NEVER); // 重查還沒回的那段
+        page.onTabResume();
+        fixture.detectChanges();
+        expect(listMock).toHaveBeenCalledTimes(2);
+        const comp = page as unknown as { records: () => unknown };
+        expect(comp.records()).toBe(forA.data);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('離開期間換了孩子：回來查的是新孩子', () => {
+      createComponent();
+      activeChildId.set('child-a');
+      fixture.detectChanges();
+      const page = fixture.componentInstance;
+      page.onTabPause();
+      activeChildId.set('child-b');
+      page.onTabResume();
+      fixture.detectChanges();
+      expect(listMock.mock.calls.at(-1)![0]).toBe('child-b');
+    });
+  });
+
   it('進頁呼叫 childScope.load()', () => {
     createComponent();
     expect(childScopeLoad).toHaveBeenCalledTimes(1);
@@ -442,7 +479,7 @@ describe('AttendancePage', () => {
       const open = el().querySelector('app-page-open')!.textContent!;
       expect(open).toContain('林子晴');
       expect(open).toContain('今天 16:41 到班。');
-      expect(open).toContain('日到班：刷卡一次，當天所有的課都算到了。');
+      expect(open).toContain('日到班：刷卡一次，當天沒請假的課都算到了。');
       // 擁有者 12-11：家長端只留白話那句，不出現「依設定」
       expect(open).not.toContain('依設定');
       expect(el().querySelector('[data-testid="setting-source"]')).toBeNull();
@@ -467,7 +504,7 @@ describe('AttendancePage', () => {
 
       const sub = el().querySelector('app-page-open')!.textContent!;
       expect(sub).toContain(
-        '文山日到班：刷卡一次，當天在這校的課都算到了。景美隨堂點名：每堂由行政人員點名。',
+        '文山日到班：刷卡一次，當天在這校沒請假的課都算到了。景美隨堂點名：每堂由行政人員點名。',
       );
       expect(sub).not.toContain('依設定');
     });

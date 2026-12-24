@@ -1,3 +1,4 @@
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -111,7 +112,7 @@ export function toTeacherExamRow(
   templateUrl: './grades.page.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class GradesPage {
+export class GradesPage implements TabLifecycle {
   readonly page = input.required<RouteObj>();
 
   private readonly exams = inject(AcademyExamsService);
@@ -191,9 +192,20 @@ export class GradesPage {
     this.load();
   }
 
-  protected load(): void {
-    this.myClasses.set(undefined);
-    this.pending.set(undefined);
+  /** 底部列分頁常駐（#3195）：這頁沒有自動刷新，離開時沒有東西要停 */
+  onTabPause(): void {}
+
+  /** 回來：安靜重抓——三塊都留在畫面上不回骨架，回應到了才換；失敗留著舊的 */
+  onTabResume(): void {
+    this.load(true);
+  }
+
+  /** `quiet`：不先清回骨架、失敗不蓋掉舊資料（#3195 常駐頁回來） */
+  protected load(quiet = false): void {
+    if (!quiet) {
+      this.myClasses.set(undefined);
+      this.pending.set(undefined);
+    }
     this.students
       .listAllTaughtByMe()
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -205,20 +217,24 @@ export class GradesPage {
             [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')),
           );
         },
-        error: () => this.myClasses.set(null),
+        error: () => {
+          if (!quiet) this.myClasses.set(null);
+        },
       });
     this.exams
       .list({ todo: true, pageSize: PENDING_SIZE })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (res) => this.pending.set(res.data),
-        error: () => this.pending.set(null),
+        error: () => {
+          if (!quiet) this.pending.set(null);
+        },
       });
-    this.loadAll();
+    this.loadAll(quiet);
   }
 
-  private loadAll(): void {
-    this.all.set(undefined);
+  private loadAll(quiet = false): void {
+    if (!quiet) this.all.set(undefined);
     const classId = this.classFilter() ?? undefined;
     this.exams
       .list({ classId, page: this.allPage(), pageSize: PAGE_SIZE })
@@ -228,7 +244,9 @@ export class GradesPage {
           this.all.set({ rows: res.data, total: res.meta.total });
           if (!classId) this.examTotal.set(res.meta.total);
         },
-        error: () => this.all.set(null),
+        error: () => {
+          if (!quiet) this.all.set(null);
+        },
       });
   }
 
