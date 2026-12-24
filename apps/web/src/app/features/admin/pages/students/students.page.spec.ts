@@ -201,6 +201,46 @@ describe('StudentsPage', () => {
       expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
     });
 
+    // #3196 二讀：真實導航時 detach 與 attach 之間會跑變更偵測，分校訂閱看得到中間值
+    it('全部分校下離開期間不打請求', () => {
+      answer(open);
+      const before = studentsServiceMock.list.mock.calls.length;
+      component.onTabPause();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(studentsServiceMock.list.mock.calls.length).toBe(before);
+    });
+
+    it('全部分校下離開→回來（中間跑過變更偵測）：只安靜重抓一次、不變淡', () => {
+      answer(open);
+      component.onTabPause();
+      TestBed.tick();
+      fixture.detectChanges();
+      const calls = studentsServiceMock.list.mock.calls.length;
+      component.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
+      expect(component.loading()).toBe(false);
+    });
+
+    it('離開期間頂欄真的換成西區：回來帶西區查一次（換分校那條）', () => {
+      answer(open);
+      component.onTabPause();
+      TestBed.tick();
+      fixture.detectChanges();
+      ctx().select('campus-2');
+      TestBed.tick();
+      fixture.detectChanges();
+      const calls = studentsServiceMock.list.mock.calls.length;
+      component.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
+      expect(pending.at(-1)?.params.campusIds).toEqual(['campus-2']);
+      pickCampus(null);
+    });
+
     it('頂欄全部分校：不帶分校查（含還沒報名的）；色面寫各校人數與沒報名的人數', () => {
       expect(pending[0].params.campusIds).toEqual([]);
       expect(pending[0].params.includeUnassigned).toBeUndefined();

@@ -2470,6 +2470,52 @@ describe('PaymentsPage', () => {
       visible.mockRestore();
     });
 
+    // #3196 二讀：頂欄全部分校時，全域分校會隨在用的頁跳（日常頁＝第一間、報表頁＝全部）
+    it('分頁常駐：全部分校下切到報表頁（中間跑過變更偵測）——背後不清、不重讀；回來只安靜重讀一次', async () => {
+      const ref = TestBed.inject(ReferenceDataService);
+      const ctx = TestBed.inject(CampusContextService);
+      ref.campuses.set([
+        { id: 'campus-1', name: '東區分校' },
+        { id: 'campus-2', name: '西區分校' },
+      ] as never);
+      ctx.select(null);
+      await render();
+      component.onTabPause();
+      const report = TestBed.runInInjectionContext(() => ctx.use({ allowAll: true }));
+      invoices.summary.mockClear();
+      invoices.list.mockClear();
+      TestBed.tick();
+      await render();
+      expect(ctx.id()).toBeNull();
+      expect(invoices.summary).not.toHaveBeenCalled();
+      expect(invoices.list).not.toHaveBeenCalled();
+      expect(component['summary']()).not.toBeNull();
+      report.pause();
+      component.onTabResume();
+      TestBed.tick();
+      await render();
+      expect(invoices.summary).toHaveBeenCalledTimes(1);
+      expect(invoices.list).toHaveBeenCalledTimes(1);
+      expect(component['loading']()).toBe(false);
+      ref.campuses.set([] as never);
+      localStorage.removeItem('clessia.campusContext');
+      localStorage.removeItem('clessia.campusContext.single');
+    });
+
+    it('分頁常駐：回來時展開中的章節安靜重讀——列留著、不進讀取態', async () => {
+      invoices.list.mockReturnValue(of(listResponse([invoice({ id: 'x1' })])));
+      component['onChapterToggle']('dueSoon', true);
+      await render();
+      component.onTabPause();
+      invoices.list.mockReturnValue(NEVER); // 重讀還沒回的那段
+      component.onTabResume();
+      await render();
+      const ch = component['chapters']().dueSoon;
+      expect(ch.loading).toBe(false);
+      expect(ch.rows.length).toBe(1);
+      expect((fixture.nativeElement as HTMLElement).querySelector('details.coll .reload-veil__status')).toBeNull();
+    });
+
     it('C 按 `/`（焦點不在輸入框）到搜尋框', async () => {
       await render();
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));

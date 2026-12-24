@@ -1,4 +1,4 @@
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, type Signal, computed, inject, signal, untracked } from '@angular/core';
 import { ReferenceDataService } from './reference-data.service';
 
 /** 人的頁面各分校人數（API `summary.campusCounts`，判準在後端 `lib/campus-scope.ts` 的 `campusChipCounts`） */
@@ -144,29 +144,41 @@ export class CampusContextService {
    *
    * 回傳的 `pause`／`resume` 給底部列常駐的頁（#3192）：頁被收進快取時不會銷毀，計數不放的話頂欄分校
    * 下拉會一直在、別頁的「全部分校」也會被算成日常頁拿掉。兩個都可以重複呼叫（只算一次）。
+   *
+   * 常駐頁的分校訂閱要讀回傳的 `id`，不要讀 `this.id`：pause 期間它停在離開前的值。頂欄「全部分校」時，
+   * 全域的 `id` 會隨著現在是哪種頁在用而 `null`→第一間→`null` 來回跳，讀全域的話離開期間會在背後重查、
+   * 清畫面，回來又被當成換了分校（#3196 二讀）。`resume()` 回傳分校是否真的換了：沒換就由頁面自己安靜重抓；
+   * 換了，`id` 會變、頁面的訂閱自己走換分校那條。
    */
   use(opts: { allowAll?: boolean } = {}): CampusUse {
     this.refData.loadCampuses();
     const users = opts.allowAll ? this.allowAllUsers : this.dailyUsers;
-    let held = false;
+    const held = signal(false);
+    const frozen = signal<string | null>(null);
+    const id = computed(() => (held() ? this.id() : frozen()));
     const resume = () => {
-      if (held) return;
-      held = true;
+      if (untracked(held)) return false;
+      held.set(true);
       users.update((n) => n + 1);
+      return untracked(this.id) !== untracked(frozen);
     };
     const pause = () => {
-      if (!held) return;
-      held = false;
+      if (!untracked(held)) return;
+      frozen.set(untracked(this.id));
+      held.set(false);
       users.update((n) => n - 1);
     };
     resume();
     inject(DestroyRef).onDestroy(pause);
-    return { pause, resume };
+    return { id, pause, resume };
   }
 }
 
 /** `CampusContextService.use()` 的回傳：常駐頁離開時放掉、回來時拿回 */
 export interface CampusUse {
+  /** 這頁看到的分校：pause 期間停在離開前的值 */
+  readonly id: Signal<string | null>;
   pause(): void;
-  resume(): void;
+  /** 回傳 pause 期間分校是否真的換了（重複呼叫回 false） */
+  resume(): boolean;
 }

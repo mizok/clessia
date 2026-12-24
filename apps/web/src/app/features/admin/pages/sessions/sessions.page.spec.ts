@@ -865,6 +865,34 @@ describe('SessionsPage', () => {
       localStorage.removeItem('clessia.campusContext.single');
     });
 
+    // #3196 二讀：頂欄全部分校時，全域分校會隨在用的頁跳（日常頁＝第一間、報表頁＝全部）
+    it('分頁常駐：全部分校下切到報表頁（中間跑過變更偵測）——背後不重讀；回來只安靜重讀一次', () => {
+      const page = component as unknown as { onTabPause(): void; onTabResume(): void };
+      const ref = TestBed.inject(ReferenceDataService);
+      const ctx = TestBed.inject(CampusContextService);
+      ref.campuses.set([
+        { id: 'campus-1', name: '東區分校' },
+        { id: 'campus-2', name: '西區分校' },
+      ] as never);
+      ctx.select(null);
+      TestBed.tick();
+      fixture.detectChanges();
+      page.onTabPause();
+      const report = TestBed.runInInjectionContext(() => ctx.use({ allowAll: true }));
+      sessionsServiceMock.list.mockClear();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(ctx.id()).toBeNull();
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+      report.pause();
+      page.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(sessionsServiceMock.list).toHaveBeenCalledTimes(1);
+      expect(c().loading()).toBe(false);
+      ref.campuses.set([] as never);
+    });
+
     it('分頁常駐：批次勾選中回來不重讀（勾選不被清掉）', () => {
       const page = component as unknown as { onTabPause(): void; onTabResume(): void };
       c().startBatch();

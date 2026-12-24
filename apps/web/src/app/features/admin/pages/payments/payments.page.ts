@@ -671,7 +671,8 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     // 會先不帶分校打一輪全機構的數字、清單到了再被換分校重打。第一次有值是初次載入，之後是換分校（C3）
     let first = true;
     toObservable(
-      computed(() => (this.refData.campusesLoaded() ? (this.campusCtx.id() ?? '') : undefined)),
+      // 讀 campus.id 不讀 campusCtx.id：常駐離開期間停在原值，不在背後清畫面（#3196）
+      computed(() => (this.refData.campusesLoaded() ? (this.campus.id() ?? '') : undefined)),
     )
       .pipe(
         filter((id) => id !== undefined),
@@ -739,11 +740,13 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     this.campus.pause();
   }
 
-  /** 回來（#3192）：整頁**安靜**重讀——帳本與章節留在畫面上，不變淡、不出「載入中」，回應到了才換 */
+  /**
+   * 回來（#3192）：整頁**安靜**重讀——帳本與章節留在畫面上，不變淡、不出「載入中」，回應到了才換。
+   * 離開期間頂欄真的換了分校：交給分校訂閱走換分校那條（清掉再讀）
+   */
   onTabResume(): void {
     this.tabActive = true;
-    this.campus.resume();
-    this.rereadAll({ quiet: true });
+    if (!this.campus.resume()) this.rereadAll({ quiet: true });
   }
 
   /** 帳本可能被別人改了（跨午夜、回到前景）：整頁重讀，不清畫面、不閃骨架 */

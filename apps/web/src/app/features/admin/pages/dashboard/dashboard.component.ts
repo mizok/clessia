@@ -1187,8 +1187,9 @@ export class DashboardComponent implements TabLifecycle {
     onArrive?: (res: T | typeof FAILED) => void,
   ): void {
     const query = computed(() => ({
-      campusId: this.campusCtx.id(),
-      ready: this.campusCtx.id() !== null || this.refData.campuses().length > 0,
+      // 讀 campus.id 不讀 campusCtx.id：常駐離開期間停在原值，不在背後清掉重讀（#3196）
+      campusId: this.campus.id(),
+      ready: this.campus.id() !== null || this.refData.campuses().length > 0,
       date: this.today(),
       n: (refresh?.() ?? 0) + this.pageRefresh(),
       on: enabled?.() ?? true,

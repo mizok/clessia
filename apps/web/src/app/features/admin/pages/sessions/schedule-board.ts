@@ -13,15 +13,7 @@ import { Location } from '@angular/common';
 import { ActivatedRoute, Router, type Params } from '@angular/router';
 import { format, isSameDay, parseISO } from 'date-fns';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import {
-  catchError,
-  distinctUntilChanged,
-  forkJoin,
-  map,
-  of,
-  switchMap,
-  type Subscription,
-} from 'rxjs';
+import { catchError, forkJoin, map, of, switchMap, type Subscription } from 'rxjs';
 import { MessageService, type MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 
@@ -486,9 +478,9 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
     this.watchChangesFragment();
     // 第一次（ngOnInit 之後的第一輪變更偵測）就是初次載入；之後是頂欄換了分校
     let first = true;
-    // distinct：常駐期間頂欄分校繞一圈回原值不重查（#3192）
-    toObservable(this.campusCtx.id)
-      .pipe(distinctUntilChanged(), takeUntilDestroyed())
+    // 讀 campus.id 不讀 campusCtx.id：常駐離開期間停在原值，不在背後當成換分校（#3196）
+    toObservable(this.campus.id)
+      .pipe(takeUntilDestroyed())
       .subscribe(() => {
         if (first) {
           first = false;
@@ -1038,8 +1030,8 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   /** 回來：同自動重讀那條安靜重讀（批次勾選中不動，免得勾選被清掉） */
   onTabResume(): void {
     this.tabActive = true;
-    this.campus.resume();
-    if (!this.picking()) this.loadSessions(true);
+    // 離開期間真的換了分校：交給分校訂閱走換分校那條
+    if (!this.campus.resume() && !this.picking()) this.loadSessions(true);
   }
 
   /** `quiet`＝自動／手動重讀：不清成讀取中、不離開批次、失敗時留著舊資料（「資料舊了」那行在講） */

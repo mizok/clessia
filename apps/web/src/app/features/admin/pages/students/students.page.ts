@@ -27,7 +27,7 @@ import {
   switchMap,
   take,
 } from 'rxjs';
-import { distinctUntilChanged, type Observable } from 'rxjs';
+import type { Observable } from 'rxjs';
 import { CommonModule, DOCUMENT } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -502,7 +502,7 @@ export class StudentsPage implements OnInit, TabLifecycle {
 
   /** #2651 D H7：輸入框外按「/」跳到搜尋（對話框、輸入框裡的「/」照打字） */
   protected focusSearchOnSlash(event: KeyboardEvent): void {
-    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!this.tabActive || event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
       return;
@@ -567,9 +567,9 @@ export class StudentsPage implements OnInit, TabLifecycle {
   constructor() {
     // 分校跟頂欄走（#3108）：初次載入由 ngOnInit 做；這裡只管之後在頂欄換分校
     this.campus = this.campusCtx.use({ allowAll: true });
-    // distinct：常駐期間別頁把頂欄分校換成單一間、回來又變回全部——同一個值不重查（#3192）
-    toObservable(this.campusCtx.id)
-      .pipe(distinctUntilChanged(), skip(1), takeUntilDestroyed())
+    // 讀 campus.id 不讀 campusCtx.id：常駐離開期間停在原值，不在背後重查（#3196）
+    toObservable(this.campus.id)
+      .pipe(skip(1), takeUntilDestroyed())
       .subscribe(() => {
         this.loadStudents();
       });
@@ -613,14 +613,18 @@ export class StudentsPage implements OnInit, TabLifecycle {
     this.loadStudents();
   }
 
+  /** 底部列分頁常駐（#3192）：被收進快取時 false——按 / 找搜尋框不接 */
+  private tabActive = true;
+
   onTabPause(): void {
+    this.tabActive = false;
     this.campus.pause();
   }
 
-  /** 回來（#3192）：安靜重抓——清單留在畫面上不變淡，回應到了才換 */
+  /** 回來（#3192）：安靜重抓——清單留在畫面上不變淡，回應到了才換。離開期間真的換了分校：交給分校訂閱 */
   onTabResume(): void {
-    this.campus.resume();
-    this.loadStudents({ quiet: true });
+    this.tabActive = true;
+    if (!this.campus.resume()) this.loadStudents({ quiet: true });
   }
 
   /**

@@ -198,6 +198,36 @@ describe('CampusContextService：常駐頁的 pause／resume（#3192）', () => 
     expect(ctx.allowAll()).toBe(false);
   });
 
+  it('resume 重複呼叫只拿一次：連兩次 resume 後 pause 一次就不算在用', () => {
+    const ctx = setup(null);
+    const kept = TestBed.createComponent(KeptDailyPage).componentInstance;
+    kept.campus.resume();
+    kept.campus.resume();
+    kept.campus.pause();
+    expect(ctx.inUse()).toBe(false);
+  });
+
+  // #3196 二讀：頂欄「全部分校」時，全域 id 會隨在用的頁 null→第一間→null 來回跳
+  it('pause 期間 use() 給的 id 停在離開前的值；回來沒換分校 resume 回 false，真的換了回 true', () => {
+    const ctx = setup(null);
+    campuses.set(ab);
+    const kept = TestBed.createComponent(KeptDailyPage).componentInstance;
+    expect(kept.campus.id()).toBe('a'); // 日常頁：全部分校落到第一間
+    kept.campus.pause();
+    const report = TestBed.runInInjectionContext(() => ctx.use({ allowAll: true }));
+    expect(ctx.id()).toBeNull(); // 報表頁在用：全域變成全部
+    expect(kept.campus.id()).toBe('a');
+    report.pause();
+    expect(kept.campus.resume()).toBe(false);
+    expect(kept.campus.id()).toBe('a');
+
+    kept.campus.pause();
+    ctx.select('b');
+    expect(kept.campus.id()).toBe('a');
+    expect(kept.campus.resume()).toBe(true);
+    expect(kept.campus.id()).toBe('b');
+  });
+
   it('pause 著被銷毀（登出清快取）：不會多扣一次', () => {
     const ctx = setup(null);
     const fixture = TestBed.createComponent(KeptDailyPage);
