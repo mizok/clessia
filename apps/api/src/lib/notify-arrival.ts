@@ -55,12 +55,17 @@ export function arrivalPayload(p: {
   studentId: string;
   studentName: string;
   campusName: string;
-  /** 到班時間，台北 `HH:mm` */
-  clock: string;
+  /** 掃碼的卡＝到班時間（台北 `HH:mm`）；人工標的卡＝`null`（#3265：不寫時刻） */
+  clock: string | null;
+  /** 人工標的是誰：行政代刷＝補登、老師「他到了」＝老師確認（#3265 同一套，admin 優先） */
+  by: 'admin' | 'teacher';
 }) {
   return {
     title: `${p.studentName} 到班了`,
-    body: `${p.clock} 到${p.campusName}`,
+    body:
+      p.clock !== null
+        ? `${p.clock} 到${p.campusName}`
+        : `${p.campusName}：${p.by === 'admin' ? '已到班（補登）' : '老師確認到班'}`,
     url: `/parent/attendance?child=${p.studentId}`,
     topic: topicOf(p.studentId),
   };
@@ -117,9 +122,12 @@ export async function writeArrivalNotices(
     n: string;
     student_name: string;
     campus_name: string;
-    clock: string;
+    clock: string | null;
+    by: 'admin' | 'teacher';
   }>(
-    `SELECT p.user_id, s.name AS student_name, c.name AS campus_name, to_char(dc.checked_in_at AT TIME ZONE 'Asia/Taipei', 'HH24:MI') AS clock,
+    `SELECT p.user_id, s.name AS student_name, c.name AS campus_name, CASE WHEN dc.source = 'scan' THEN to_char(dc.checked_in_at AT TIME ZONE 'Asia/Taipei', 'HH24:MI') END AS clock,
+            CASE WHEN EXISTS (SELECT 1 FROM user_roles a WHERE a.user_id = dc.checked_in_by AND a.role = 'admin')
+                 THEN 'admin' ELSE 'teacher' END AS by,
             (SELECT count(*) FROM notifications n
               WHERE n.user_id = p.user_id AND starts_with(n.dedupe_key, $4)) AS n
      FROM daily_checkins dc
@@ -145,6 +153,7 @@ export async function writeArrivalNotices(
         studentName: r.student_name,
         campusName: r.campus_name,
         clock: r.clock,
+        by: r.by,
       }),
     })),
   );

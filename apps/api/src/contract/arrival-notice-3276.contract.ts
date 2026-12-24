@@ -7,7 +7,7 @@ import { writeArrivalCancels, writeArrivalNotices, type ArrivalCard } from '../l
 import { pushNotifications } from '../lib/push-run';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { toB64u } from '../lib/web-push';
-import { SEED_PARENT_USER } from '../test-utils/seed-borrow';
+import { BORROW_SEED_ADMIN, SEED_PARENT_USER } from '../test-utils/seed-borrow';
 
 /**
  * #3276 到班通知對真 Postgres：收件人、分校模式、去重鍵帶「第幾次」、更正、直送推播。
@@ -36,6 +36,8 @@ run('到班通知對真 Postgres（#3276）', () => {
   let studentId = '';
   let mom = '';
   let stranger = '';
+  let admin = ''; // seed 的管理員帳號（行政代刷）
+  let teacher = ''; // seed 裡只有 teacher、沒有 admin 角色的帳號（老師「他到了」）
   let vapid = { publicKey: '', privateKey: '' };
   const sent: string[] = [];
   const orgs: string[] = [];
@@ -45,11 +47,23 @@ run('到班通知對真 Postgres（#3276）', () => {
   const one = async (sql: string, params: unknown[]) =>
     (await q<{ id: string }>(`${sql} RETURNING id`, params))[0]!.id;
 
-  const card = async (campusId: string | null, date = today): Promise<ArrivalCard> => {
+  const card = async (
+    campusId: string | null,
+    date = today,
+    manual?: { by: string },
+  ): Promise<ArrivalCard> => {
     const id = await one(
       `INSERT INTO daily_checkins (org_id, student_id, checkin_date, campus_id, checked_in_at, checked_in_by, source)
-       VALUES ($1, $2, $3, $4, $5, $6, 'scan')`,
-      [orgId, studentId, date, campusId, `${date}T07:05:00Z`, mom],
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [
+        orgId,
+        studentId,
+        date,
+        campusId,
+        `${date}T07:05:00Z`,
+        manual?.by ?? null,
+        manual ? 'manual' : 'scan',
+      ],
     );
     return { orgId, id, studentId, campusId, checkinDate: date };
   };
@@ -96,6 +110,14 @@ run('到班通知對真 Postgres（#3276）', () => {
     );
     expect(users).toHaveLength(2);
     [mom, stranger] = users.map((u) => u.user_id) as [string, string];
+    admin = (await q<{ user_id: string }>(BORROW_SEED_ADMIN))[0]!.user_id;
+    teacher = (
+      await q<{ user_id: string }>(
+        `SELECT t.user_id FROM user_roles t WHERE t.role = 'teacher'
+           AND NOT EXISTS (SELECT 1 FROM user_roles a WHERE a.user_id = t.user_id AND a.role = 'admin')
+         ORDER BY t.user_id LIMIT 1`,
+      )
+    )[0]!.user_id;
   });
 
   beforeEach(async () => {
@@ -181,6 +203,15 @@ run('到班通知對真 Postgres（#3276）', () => {
     expect(sent).toHaveLength(1);
     expect(await arrive(c)).toEqual([]);
     expect(await rows()).toHaveLength(1);
+  });
+
+  // #3265 同一套：人工標的卡不寫時刻，行政代刷＝補登、老師「他到了」＝老師確認（admin 優先）
+  it.each([
+    ['行政代刷', () => admin, '晨曦本校：已到班（補登）'],
+    ['老師「他到了」', () => teacher, '晨曦本校：老師確認到班'],
+  ])('%s的卡：內文不寫時刻', async (_label, by, body) => {
+    await arrive(await card(daily, today, { by: by() }));
+    expect((await rows()).map((r) => r.payload.body)).toEqual([body]);
   });
 
   it('不發：隨堂點名分校、不限分校的卡、補登前幾天、卡已經不在（10 秒內復原）', async () => {
