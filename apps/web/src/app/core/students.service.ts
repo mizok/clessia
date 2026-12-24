@@ -91,7 +91,8 @@ export interface StudentListResponse {
  * 學生檔案的到班格（#1314 SD2）：區間內他有課的每一天一格。
  * 日到班分校看打卡、逐堂分校看出勤紀錄（依班的分校判）；late 當到
  */
-export type AttendanceState = 'came' | 'absent' | 'on_leave' | 'cancelled' | 'future';
+/** `untaken`＝隨堂分校上完了沒有人點名，不等於缺席（#3240） */
+export type AttendanceState = 'came' | 'absent' | 'untaken' | 'on_leave' | 'cancelled' | 'future';
 
 export interface AttendanceDay {
   date: string;
