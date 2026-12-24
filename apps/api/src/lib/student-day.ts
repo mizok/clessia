@@ -15,6 +15,8 @@ export interface StudentDayEnrollment {
   classId: string;
   className: string;
   campusId: string | null;
+  /** 要標在這堂旁邊的校名；null＝不用標（只在一間分校上課） */
+  campusName: string | null;
   effectiveFrom: string;
   effectiveTo: string | null;
 }
@@ -55,6 +57,8 @@ export interface StudentDay {
     className: string;
     /** 那堂在哪間分校：儀表板代刷只列這張卡蓋得到的課（#3227） */
     campusId: string | null;
+    /** 跨校學生才有（#3279） */
+    campusName: string | null;
     /** 停課的那堂照列，但請假連動會跳過它 */
     cancelled: boolean;
     /** 目前的點名狀態；沒點過是 null */
@@ -68,31 +72,8 @@ export interface StudentDay {
 
 const hhmm = (time: string | null) => (time ? time.slice(0, 5) : null);
 
-/**
- * 只留下**至少蓋到一堂已推出課堂**的請假單（#970）。
- *
- * `leave_requests` 沒有分校欄位，查詢本身只能限到「範圍內的學生」。同一個學生若在兩校都有班，
- * 一張只蓋到他校課堂的假仍會被撈回來 —— 這裡在它進入任何變數之前就收掉，讓「範圍」不靠
- * 組裝端恰好只把它當查表（reviewer 在 #967 標的失效方向）。
- */
-export function leavesTouchingSessions<L extends StudentDayInput['leaves'][number]>(
-  leaves: L[],
-  sessions: ReadonlyArray<Pick<StudentDaySessionRow, 'sessionId' | 'startTime' | 'endTime'>>,
-  date: string,
-): L[] {
-  return leaves.filter((leave) =>
-    sessions.some((s) =>
-      leaveCoversSession(leave, {
-        sessionId: s.sessionId,
-        date,
-        startTime: s.startTime,
-        endTime: s.endTime,
-      }),
-    ),
-  );
-}
-
 export function buildStudentDay(input: StudentDayInput): StudentDay {
+  const campusNameById = new Map(input.enrollments.map((e) => [e.classId, e.campusName]));
   const classNameById = new Map(input.enrollments.map((e) => [e.classId, e.className]));
   const campusByClass = new Map(input.enrollments.map((e) => [e.classId, e.campusId]));
   const enrolledOn = (classId: string, date: string) =>
@@ -129,6 +110,8 @@ export function buildStudentDay(input: StudentDayInput): StudentDay {
         endTime: hhmm(s.endTime),
         className: s.className,
         campusId: s.campusId,
+        // 試聽的堂只給代刷勾選用，那裡只列一間分校，不標校名
+        campusName: campusNameById.get(s.classId) ?? null,
         cancelled: s.status === 'cancelled',
         attendance: (s.eventId && statusByEvent.get(s.eventId)) || null,
         existingLeave: leave ? { startDate: leave.startDate, endDate: leave.endDate } : null,

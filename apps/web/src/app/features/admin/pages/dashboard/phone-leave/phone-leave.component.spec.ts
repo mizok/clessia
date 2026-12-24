@@ -4,7 +4,7 @@ import { NEVER, Subject, of, throwError, type Observable } from 'rxjs';
 
 import {
   AttendanceService,
-  type AttendanceRecord,
+  type AttendanceListItem,
   type StudentDay,
 } from '@core/attendance.service';
 import { LeaveService } from '@core/leave.service';
@@ -46,6 +46,7 @@ const day = (overrides: Partial<StudentDay> = {}): StudentDay => ({
       endTime: '15:30',
       className: '國三數學 A',
       campusId: 'campus-1',
+      campusName: null,
       cancelled: false,
       attendance: null,
       existingLeave: null,
@@ -57,6 +58,7 @@ const day = (overrides: Partial<StudentDay> = {}): StudentDay => ({
       endTime: '17:30',
       className: '國三英文',
       campusId: 'campus-1',
+      campusName: null,
       cancelled: false,
       attendance: 'absent',
       existingLeave: null,
@@ -66,7 +68,7 @@ const day = (overrides: Partial<StudentDay> = {}): StudentDay => ({
   ...overrides,
 });
 
-const record = (overrides: Partial<AttendanceRecord> = {}): AttendanceRecord =>
+const record = (overrides: Partial<AttendanceListItem> = {}): AttendanceListItem =>
   ({
     id: 'r1',
     studentId: 'stu-1',
@@ -75,9 +77,11 @@ const record = (overrides: Partial<AttendanceRecord> = {}): AttendanceRecord =>
     startTime: '14:00',
     endTime: '15:30',
     className: '國三數學 A',
+    campusName: '文山校',
+    canEdit: true,
     status: 'on_leave',
     ...overrides,
-  }) as AttendanceRecord;
+  }) as AttendanceListItem;
 
 interface Internals {
   submit(): void;
@@ -95,7 +99,7 @@ describe('PhoneLeaveComponent', () => {
 
   function setup(
     preview: StudentDay = day(),
-    actual: AttendanceRecord[] = [
+    actual: AttendanceListItem[] = [
       record(),
       record({
         id: 'r2',
@@ -207,6 +211,39 @@ describe('PhoneLeaveComponent', () => {
     fixture.detectChanges();
 
     expect(text()).toContain('預覽是 2 堂，實際標了 1 堂');
+  });
+
+  // R17（#3279）：跨校學生兩校都列、標校名；別校的只能看，不給「點名名單」
+  it('跨校學生：預覽與結果都標校名，別校那堂沒有「點名名單」', () => {
+    const [a, b] = day().sessions;
+    setup(
+      day({
+        sessions: [
+          { ...a!, campusName: '文山校' },
+          { ...b!, campusName: '景美校' },
+        ],
+      }),
+      [record(), record({ id: 'r2', eventId: 'e2', campusName: '景美校', canEdit: false })],
+    );
+    fixture.componentRef.setInput('rosterAvailable', true);
+    fixture.detectChanges();
+    expect(text()).toContain('景美校');
+
+    c.submit();
+    fixture.detectChanges();
+    const rows = [...q('phone-leave-done')!.querySelectorAll('li')];
+    expect(rows.map((li) => li.querySelector('small')?.textContent?.trim())).toEqual([
+      '文山校',
+      '景美校',
+    ]);
+    expect(rows.map((li) => li.textContent!.includes('點名名單'))).toEqual([true, false]);
+  });
+
+  it('只在一間分校上課：不標校名', () => {
+    setup();
+    c.submit();
+    fixture.detectChanges();
+    expect(text()).not.toContain('文山校');
   });
 
   it('那堂已經請過假 → 不能送（提前擋，不等 409）', () => {
