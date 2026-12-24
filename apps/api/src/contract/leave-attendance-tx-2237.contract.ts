@@ -234,7 +234,7 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
         { method: 'DELETE' },
         env,
       );
-      expect(res.status).toBe(204);
+      expect(res.status).toBe(200);
       expect(await onLeave()).toEqual([]);
     },
   );
