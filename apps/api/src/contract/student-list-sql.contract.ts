@@ -239,6 +239,12 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
     await enroll(s.w, klass['c2']!);
     await enroll(s.p2, klass['c1']!, 'pending_payment');
     await enroll(s.none, classB);
+    // 只有試聽、沒報名（#3230）：兩條路都要讀得到他的試聽，才判得出不發卡
+    await q(
+      `insert into trial_requests (org_id, student_id, course_id, status, requested_by)
+       select $1, $2, course_id, 'scheduled', $3 from classes where id = $4`,
+      [ctx.orgId, s.free, ctx.adminUser, klass['c1']],
+    );
 
     // 刀 2 老師名冊的邊界：
     // - 老師 2：現任班 c3（在二校：只在二校的那位才不會因此進一校範圍）只有一位**退班**生、一校那班是**前任** —— 該是空名冊（提早回空，today 是 null）
@@ -535,6 +541,17 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
     }
     ctx.teacher = false;
     ctx.campusScope = null;
+  });
+
+  it('試聽生：兩條路都回 TRIAL_ONLY（#3230）', async () => {
+    ctx.campusScope = null;
+    for (const usePool of [true, false]) {
+      const { body } = await hit('/api/students?withToday=false&pageSize=100', usePool);
+      const rows = body['data'] as Array<{ name: string; cardBlockedReason: string | null }>;
+      expect(rows.find((r) => r.name === '沒報名')).toMatchObject({
+        cardBlockedReason: 'TRIAL_ONLY',
+      });
+    }
   });
 
   it('有資料可比：管理員看得到主要家長電話、有效卡、學制不合；老師看不到電話', async () => {
