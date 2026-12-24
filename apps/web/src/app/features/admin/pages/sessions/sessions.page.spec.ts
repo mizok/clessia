@@ -607,6 +607,8 @@ describe('SessionsPage', () => {
       expect(btn.textContent!.trim()).toBe('已勾 3 堂');
       expect(barText()).toContain('已勾 3 堂');
       expect(barButtons().map((b) => b.textContent!.trim())).toEqual(['取消', '要做什麼']);
+      // 左右滑翻頁靠這個標記把它釘在頁上一起滑（#3200）；拿掉的話拖動時它會黏在畫面上
+      expect(bar()!.hasAttribute('data-fixed-dock')).toBe(true);
     });
 
     it('篩選結果：預設不勾、有全勾；底部列寫「篩選中 M 堂」，清單沒列完時請他縮短日期', async () => {

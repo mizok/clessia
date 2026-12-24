@@ -19,6 +19,7 @@ import { fetchAllPages } from '../lib/fetch-all-pages';
 import { getAuth } from '../lib/get-auth';
 import { isParentWithinScope } from '../lib/parent-campus-scope';
 import { withTx } from '../lib/pg-tx';
+import { cardBlockedReason } from '../lib/checkin-cards';
 import { resolveAttendanceMode } from '../lib/attendance-mode';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { loadStudentListViaSql, type StudentListParams } from '../lib/student-list-sql';
@@ -610,7 +611,7 @@ app.openapi(
             id: string;
             name: string;
             campus_id: string | null;
-            campuses: { name: string } | null;
+            campuses: { name: string; attendance_mode: string } | null;
           } | null;
         }>) ?? [];
       // 刪除守門用，**不濾 status**：退班的報名也是引用，濾掉會放行一次破壞歷史的刪除
@@ -649,6 +650,14 @@ app.openapi(
         primaryParentPhone,
         /** 有有效到班卡（#2053）。沒有＝要發卡（舊卡、從沒發過、作廢沒補發） */
         hasActiveCard: ((row['active_card'] as unknown[] | null) ?? []).length > 0,
+        /** 不用到班卡的原因（#3241）；要卡則 null。老師的 visibleRows 只有自己的班，判不準，不給 */
+        ...(myClassIds === null
+          ? {
+              cardBlockedReason: cardBlockedReason(
+                inFlight.flatMap((e) => e.classes?.campuses?.attendance_mode ?? []),
+              ),
+            }
+          : {}),
         hasAccount: !!row['user_id'],
         // 跟 campusNames 一樣不依分校濾（enrollment-rules 第 8 節），但老師只算自己教的班：
         // 別人班的待繳費不是他的事，也不該讓他知道（計畫席 10-30）

@@ -20,6 +20,33 @@ export interface StudentCheckinCard {
   active: { last4: string; issuedAt: string } | null;
   /** 印過新卡（舊版 QR＝學生 id 的卡已失效） */
   hasAnyCard: boolean;
+  /** 不用到班卡的原因；要卡則 null */
+  cardBlockedReason: CardBlockedReason | null;
+}
+
+/** 不用到班卡的原因碼（後端判，#3241）。加原因只要加在這裡與下面的文案表 */
+export type CardBlockedReason = 'PER_SESSION_ONLY';
+
+/** 原因碼 → 給行政看的話；學生列表、學生詳情、批次發卡都讀這張表 */
+export const CARD_BLOCKED_TEXT: Record<CardBlockedReason, string> = {
+  PER_SESSION_ONLY: '這間分校採隨堂點名，不用到班卡',
+};
+
+/** 印卡時被略過的人 */
+export interface SkippedCheckinCard {
+  studentId: string;
+  studentName: string;
+  reason: 'STUDENT_INACTIVE' | CardBlockedReason;
+}
+
+/** 選單項：不能發卡就反灰，原因寫在項目旁 */
+export function cardMenuState(
+  label: string,
+  reason: CardBlockedReason | null | undefined,
+): { label: string; disabled: boolean } {
+  return reason
+    ? { label: `${label}（${CARD_BLOCKED_TEXT[reason]}）`, disabled: true }
+    : { label, disabled: false };
 }
 
 @Injectable({ providedIn: 'root' })
@@ -30,12 +57,12 @@ export class CheckinCardsService {
   /** 有有效卡就回那張（重印不換碼），沒有就開新卡。有人沒卡而沒有 manage_students → 403 */
   print(studentIds: readonly string[]): Observable<{
     data: PrintedCheckinCard[];
-    /** 這批裡已停用、沒有印的人（#2706） */
-    skipped: Array<{ studentId: string; studentName: string }>;
+    /** 這批裡停用（#2706）或不用到班卡（#3241）、沒有印的人 */
+    skipped: SkippedCheckinCard[];
   }> {
     return this.http.post<{
       data: PrintedCheckinCard[];
-      skipped: Array<{ studentId: string; studentName: string }>;
+      skipped: SkippedCheckinCard[];
     }>(`${this.base}/print`, { studentIds });
   }
 

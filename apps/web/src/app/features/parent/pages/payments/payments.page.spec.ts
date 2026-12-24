@@ -82,6 +82,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   page: 1,
   pageSize: 100,
   totalDue: 2800,
+  overpaid: 0,
   counts: { pending: 1, paid: 2, voided: 0 },
   overdueSince: null,
   nextDue: '2026-11-13',
@@ -752,6 +753,20 @@ describe('③E 已繳清', () => {
       }),
     });
     expect(txt(rows('paid')[0])).toContain('9/2 繳清');
+  });
+
+  it('E1 多繳（#3219）：色面說多繳多少，那一列也寫', () => {
+    setup({
+      response: res([inv({ status: 'paid', total: 3600, netPaid: 3900 })], {
+        totalDue: 0,
+        overpaid: 300,
+        total: 1,
+        nextDue: null,
+        counts: { pending: 0, paid: 1, voided: 0 },
+      }),
+    });
+    expect(bandSub()).toContain('多繳了 300 元');
+    expect(txt(rows('paid')[0])).toContain('已繳清 · 多繳 300 元');
   });
 
   it('E2 多退：「多退 N 元」', () => {

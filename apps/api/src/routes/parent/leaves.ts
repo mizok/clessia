@@ -4,6 +4,7 @@ import { isCancelledSession } from '../../lib/cancelled-session';
 import { isChildAllowed, isParentRole } from '../../lib/child-scope';
 import { buildLeaveAttendanceUpserts, getLeaveValidationError } from '../../lib/leave-attendance';
 import { leaveCoversSession, type LeaveWindow } from '../../lib/leave-covers-session';
+import { isEnrolledOn, isEnrolledStatus } from '../../lib/session-roster';
 import { DbUuidSchema } from '../../lib/validation';
 import { waitUntilFrom } from '../../lib/wait-until';
 
@@ -112,13 +113,15 @@ app.openapi(
       boundSessions: [],
     };
 
-    // 1. 這段時間孩子有報名、沒停課、被這張假蓋到的堂（跟管理端 applyLeaveAttendance 同一組在籍判準：status = active）
+    // 1. 這段時間孩子有報名、沒停課、被這張假蓋到的堂（在籍判準跟管理端、點名名單同一份，#3217）
     const enrolled = await childDb
       .from('enrollments', 'student_id')
       .pluck('class_id, effective_from, effective_to, status', 'class_id', studentId);
     if (enrolled.error) return failed();
     const enrollments = enrolled.rows
-      .filter((row) => row['status'] === 'active')
+      .filter((row) =>
+        isEnrolledStatus(row['status'], (row['effective_to'] as string | null) ?? null),
+      )
       .map((row) => ({
         class_id: row['class_id'] as string,
         effective_from: row['effective_from'] as string,
@@ -128,8 +131,7 @@ app.openapi(
       enrollments.some(
         (e) =>
           e.class_id === classId &&
-          e.effective_from <= date &&
-          (e.effective_to === null || e.effective_to >= date),
+          isEnrolledOn({ effectiveFrom: e.effective_from, effectiveTo: e.effective_to }, date),
       );
 
     const sessionResult =

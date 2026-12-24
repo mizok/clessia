@@ -188,7 +188,7 @@ export class AttendancePage implements OnInit {
   });
   protected readonly statusLabels = ATTENDANCE_STATUS_LABELS;
   protected readonly sessionChipLabel = sessionChipLabel;
-  /** 一堂的狀態字（設計稿 §4）：停課 ＞ 紀錄 ＞ 推導 ＞ 還沒上／上課中 ＞ 沒有紀錄 */
+  /** 一堂的狀態字（設計稿 §4）：停課 ＞ 紀錄 ＞ 推導 ＞ 還沒上／上課中 ＞ 未點名 */
   protected status(row: ParentAttendanceDayRow) {
     return rowStatus(row, this.now);
   }

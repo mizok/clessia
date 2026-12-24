@@ -251,6 +251,13 @@ describe('StudentBillingChapterComponent', () => {
     expect(service.forStudent).toHaveBeenCalledTimes(2);
   });
 
+  it('溢繳（#3219）：寫「溢繳 300」，待繳不寫成 −300', () => {
+    setup([invoice({ status: 'paid', total: 3600, netPaid: 3900 })], 0);
+    const text = el().textContent!.replace(/\s+/g, ' ');
+    expect(text).toContain('應繳 3,600 · 已收 3,900 · 溢繳 300');
+    expect(text).not.toContain('-300');
+  });
+
   it('章自己提供 MessageService：帳單詳情 dialog 靠它回報作廢／收款結果，學生檔案頁沒有這個 provider（實機 NG0201 抓到）', () => {
     setup([], 0);
     expect(fixture.debugElement.injector.get(MessageService)).toBeTruthy();

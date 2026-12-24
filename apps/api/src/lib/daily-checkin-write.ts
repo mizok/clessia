@@ -1,10 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { AttendanceMode } from './attendance-mode';
+import { ensureAttendanceSessionEvents } from './attendance-session-events';
 import type { CampusScope } from './campus-scope';
-import { enrolledEventIds } from './enrolled-events';
+import { writeCheckinAttendance, type CheckinEvent } from './checkin-attendance';
+import { enrolledClassIdsOn } from './enrolled-events';
+import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
 import { checkinCoversSession } from './session-arrivals';
-import { toSessionRows } from './cancelled-session';
 import {
   LEAVE_WINDOW_COLUMNS,
   leaveCoversSession,
@@ -128,7 +130,7 @@ export async function writeDailyCheckin(
   //    （rules/attendance-rules.md 1.2，#1099）。原本整支沒讀模式，兩種模式都替課堂寫 present。
   //    **取消打卡（DELETE）那段不跟著看模式**：它只刪掃碼寫的（`system` + `present`），
   //    課堂模式本來就不會有；當天中途切換模式時，早先日到班寫的那些仍要刪得掉。
-  // 在籍條件照抄 roster（`status = 'active'` + 生效區間）—— 掃碼寫得出來的紀錄，
+  // 在籍條件照抄 roster（`ENROLLED_STATUSES` + 生效區間，#3217）—— 掃碼寫得出來的紀錄，
   // 必須是那堂課點名時看得到的人，否則會出現「有出勤紀錄但名單上沒這個人」的鬼影。
   // 兩種模式都要讀：確認畫面的「今日課堂」用同一份（#1127）。
   // 假單同理：寫出勤（#1201）與確認畫面的 `onLeave` 共用這一份、同一支 `coveredByLeave`。
@@ -138,7 +140,8 @@ export async function writeDailyCheckin(
       .select('class_id, effective_from, effective_to')
       .eq('org_id', orgId)
       .eq('student_id', studentId)
-      .eq('status', 'active'),
+      .in('status', ENROLLED_STATUSES)
+      .or(ENROLLED_STATUS_OR),
     supabase
       .from('leave_requests')
       .select(LEAVE_WINDOW_COLUMNS)
@@ -151,6 +154,24 @@ export async function writeDailyCheckin(
   const leaves = ((leaveRows ?? []) as Array<Record<string, unknown>>).map(toLeaveWindow);
   const coveredByLeave = (session: SessionWindow) =>
     leaves.some((leave) => leaveCoversSession(leave, session));
+
+  // event 是懶生成的：今天還沒人開過課表時一筆都沒有，出席就永遠寫不進去、也不扣堂（#3210）。
+  // 先替他當天在籍的班補齊；停課的不補（`statusList`，#123）。空清單會變成不篩班，所以跳過
+  const classIds = [...enrolledClassIdsOn(enrollmentRows, checkinDate)];
+  if (classIds.length > 0) {
+    const ensured = await ensureAttendanceSessionEvents({
+      supabase,
+      orgId,
+      campusScope: input.campusScope,
+      campusId,
+      courseIdList: [],
+      classIdList: classIds,
+      statusList: ['scheduled', 'completed'],
+      dateFromValue: checkinDate,
+      dateToValue: checkinDate,
+    });
+    if (ensured.error) return { error: { message: ensured.error } };
+  }
 
   let eventIds: string[] = [];
   // 兩種模式都讀當天課堂：點名方式是逐堂看分校的（沒指名分校時同一次打卡可能跨兩種分校）
@@ -188,58 +209,25 @@ export async function writeDailyCheckin(
       eventsQuery = eventsQuery.in('campus_id', [...input.campusScope]);
     }
 
-    const { data: allEvents } = await eventsQuery;
-    // 隨堂點名分校的課堂只記到班、不補出席（rules/attendance-rules.md 1.2）
-    const events = ((allEvents ?? []) as Array<{ campus_id?: string | null }>).filter(
-      (event) => input.modeOf(event.campus_id) === 'daily_checkin',
-    );
-
-    eventIds = enrolledEventIds(
-      (events ?? []) as Array<{
-        id: string;
-        sessions?:
-          | { class_id?: string | null; status?: string | null }
-          | Array<{ class_id?: string | null; status?: string | null }>
-          | null;
-      }>,
-      enrollmentRows,
-      checkinDate,
-    );
-
-    if (eventIds.length > 0) {
-      // 被假單蓋到的課堂寫 `on_leave` 不寫 `present`（#1201）。請假連動只寫得到建單當下
-      // **已經存在**的 event，而 event 是讀取時才補建的 —— 家長提前請假時那堂還沒有紀錄，
-      // 學生到校一掃碼就被寫成出席、流進扣課。
-      // 寫 `on_leave` 而不是跳過：點名名單送出時也是替被蓋到的人補寫 `on_leave`（system）。
-      const eventById = new Map(
-        ((events ?? []) as Array<Record<string, any>>).map((event) => [event['id'], event]),
-      );
-      const eventOnLeave = (eventId: string) => {
-        const event = eventById.get(eventId);
-        return coveredByLeave({
-          sessionId: toSessionRows<{ id?: string }>(event?.['sessions'])[0]?.id ?? null,
-          date: checkinDate,
-          startTime: event?.['start_time'] ?? null,
-          endTime: event?.['end_time'] ?? null,
-        });
-      };
-
-      await supabase.from('attendance_records').upsert(
-        eventIds.map((eventId: string) => ({
-          org_id: orgId,
-          student_id: studentId,
-          event_id: eventId,
-          status: eventOnLeave(eventId) ? 'on_leave' : 'present',
-          recorded_by: userId,
-          recorded_by_role: 'system',
-        })),
-        // **只補沒有的，不動已經存在的。** 掃碼是機器讀到一張卡，不該推翻老師的判斷 ——
-        // 老師改成缺席、學生事後補掃，原本會被改回 present 而且不留痕跡。
-        // 掃碼寫的只有 `present` 與假單推得出的 `on_leave`，所以「跳過已存在的」不會漏掉任何資訊。
-        // 取消打卡（DELETE）只刪 `present`：這裡寫的 `on_leave` 跟著假單走，不跟著這次打卡走。
-        { onConflict: 'student_id,event_id', ignoreDuplicates: true },
-      );
-    }
+    const { data: events } = await eventsQuery;
+    const written = await writeCheckinAttendance(supabase, {
+      orgId,
+      date: checkinDate,
+      events: (events ?? []) as CheckinEvent[],
+      modeOf: input.modeOf,
+      cards: [
+        {
+          studentId,
+          campusId: campusId ?? null,
+          recordedBy: userId,
+          enrollments: enrollmentRows,
+          leaves,
+        },
+      ],
+    });
+    // 卡已經寫了：回錯讓人重掃，重掃會再走一次這裡（只補沒有的）
+    if (written.error) return { error: written.error };
+    eventIds = written.eventIds;
   }
 
   return {
