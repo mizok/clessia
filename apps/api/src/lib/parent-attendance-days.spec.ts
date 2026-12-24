@@ -65,6 +65,7 @@ const base = {
   dateTo: '2026-10-22',
   enrollments: [enrollment()],
   sessions: [] as DaysSession[],
+  trialSessionIds: new Set<string>(),
   records: [] as DaysRecord[],
   leaves: [],
   dailyCampusIds: new Set<string>(),
@@ -100,6 +101,43 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     const rows = buildAttendanceDays({ ...base, sessions: [session('s1', '2026-10-20')] });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ id: 's1', status: null, derived: null, teacherName: '王老師' });
+  });
+
+  // #3230：沒報名也列；在籍又試聽同一堂照在籍算
+  it('試聽的堂：沒報名也列、標 trial；日到班沒紀錄是 unconfirmed（有假單也不推請假），在籍的照舊', () => {
+    const input = {
+      ...base,
+      sessions: [session('s1', '2026-10-20')],
+      trialSessionIds: new Set(['s1']),
+      dailyCampusIds: new Set([session('s1', '2026-10-20').campusId!]),
+    };
+    const leaves = [
+      {
+        window: {
+          startDate: '2026-10-20',
+          endDate: '2026-10-20',
+          startTime: null,
+          endTime: null,
+          boundSessions: [],
+        },
+        submittedByRole: 'parent',
+        reason: '感冒',
+      },
+    ];
+    const trialOnly = buildAttendanceDays({ ...input, enrollments: [], leaves });
+    expect(trialOnly).toMatchObject([
+      { id: 's1', trial: true, status: null, derived: 'unconfirmed' },
+    ]);
+    expect(monthlyAbsent(trialOnly, '2026-10-01', '2026-10-22', '23:00')).toBe(0);
+    // 整間分校沒人刷卡（#3281）也一樣是未確認，不寫「沒有刷卡資料」
+    expect(markNoCardData(trialOnly, () => false)).toEqual(trialOnly);
+    const perSession = buildAttendanceDays({
+      ...input,
+      enrollments: [],
+      dailyCampusIds: new Set<string>(),
+    });
+    expect(perSession).toMatchObject([{ trial: true, derived: null }]);
+    expect(buildAttendanceDays(input)).toMatchObject([{ trial: false, derived: 'no_checkin' }]);
   });
 
   it('有紀錄的堂帶紀錄的狀態與備註', () => {

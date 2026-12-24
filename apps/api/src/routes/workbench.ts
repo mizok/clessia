@@ -186,7 +186,7 @@ const WorkbenchTodaySchema = z
         takenAt: z.string().nullable(),
       }),
     ),
-    /** 日到班模式用：今天有課的班的在籍學生 */
+    /** 日到班模式用：今天有課的班的在籍學生，與今天來試聽的學生（#3230） */
     expected: z.array(
       z.object({
         studentId: z.string(),
@@ -197,6 +197,8 @@ const WorkbenchTodaySchema = z
         firstSession: z
           .object({ startTime: z.string().nullable(), className: z.string() })
           .nullable(),
+        /** 今天只有試聽的課（#3230）：名單標「試聽」，沒到寫「未確認」 */
+        trial: z.boolean(),
         /** 主要家長（#1314 D1）：該到沒到的列直接撥電話，不必逐筆打 `/students/{id}`。沒有家長 → null */
         primaryParent: PrimaryParentSchema,
         /** 這一天（台北）最近一筆聯絡（#1314 D2）—— 「已聯絡 17:42」。這天沒聯絡過 → null */

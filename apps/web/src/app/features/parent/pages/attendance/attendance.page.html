@@ -167,6 +167,9 @@
                     <span class="attendance__record-class font-semibold text-zinc-900"
                       >{{ record.className ?? '—' }}
                       <!-- 沒有課堂的紀錄（活動）不能跟正常的課長得一樣（#514） -->
+                      @if (record.trial) {
+                        <app-data-chip data-testid="trial-chip">試聽</app-data-chip>
+                      }
                       @if (record.sessionStatus === null) {
                         <app-data-chip>{{ sessionChipLabel(null) }}</app-data-chip>
                       }

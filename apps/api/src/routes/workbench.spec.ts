@@ -281,6 +281,7 @@ describe('GET /api/workbench/today', () => {
         campusId: 'campus-1',
         campusName: '中正',
         firstSession: { startTime: '09:00', className: '數學 A' },
+        trial: false,
         // #1314 D1：該到沒到的列直接撥
         primaryParent: { name: '王媽媽', relation: '母親', phone: '0912345678' },
         lastContact: null,

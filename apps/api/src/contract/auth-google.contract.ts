@@ -317,14 +317,6 @@ run('Google 登入對真 Postgres（#1842）', () => {
 
   // 使用者 11-02：LINE 的 idToken 入口也關。LINE 的 verify 端點用替身「驗得過」，擋下來的只能是 disableIdTokenSignIn
   it('LINE 帶 idToken 走 sign-in/social 被拒，不建帳號', async () => {
-    const lineRows = async () =>
-      (
-        await auth.pool.query<{ users: string; line: string }>(
-          `SELECT (SELECT count(*) FROM ba_user) AS users,
-                  (SELECT count(*) FROM ba_account WHERE "providerId" = 'line') AS line`,
-        )
-      ).rows[0];
-    const before = await lineRows();
     const sub = `U${randomUUID().replace(/-/g, '')}`;
     vi.stubGlobal(
       'fetch',
@@ -345,7 +337,13 @@ run('Google 登入對真 Postgres（#1842）', () => {
 
     expect(res.status).toBe(404);
     expect(await res.json()).toMatchObject({ code: 'ID_TOKEN_NOT_SUPPORTED' });
-    expect(await lineRows()).toEqual(before);
+    // 只看這個 sub：數全表的話，並行的別支契約增刪使用者就會偶發紅（#3319，同上面 counts 的理由）
+    const { rows } = await auth.pool.query(
+      `SELECT id FROM ba_user WHERE lower(email) = lower($1) || '@line.internal'
+       UNION ALL SELECT id FROM ba_account WHERE "accountId" = $1`,
+      [sub],
+    );
+    expect(rows).toEqual([]);
   });
 
   it('只綁一個登入方式時不能解除（better-auth 內建，G-3 的前提）', async () => {

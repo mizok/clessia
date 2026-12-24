@@ -20,6 +20,7 @@ import { ChildScopeService } from '@core/child-scope.service';
 import { LiveRefreshButtonComponent } from '@shared/components/live-refresh-button/live-refresh-button.component';
 import { LiveRefreshControlsComponent } from '@shared/components/live-refresh-controls/live-refresh-controls.component';
 import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { LIVE_REFRESH_PARENT_MS, liveRefresh, type LiveRefresh } from '@core/live-refresh';
 import {
   ParentAttendanceService,
@@ -81,7 +82,7 @@ const DAYS_STEP = 14;
   ],
   templateUrl: './attendance.page.html',
 })
-export class AttendancePage implements OnInit {
+export class AttendancePage implements OnInit, TabLifecycle {
   readonly page = input.required<RouteObj>();
 
   protected readonly childScope = inject(ChildScopeService);
@@ -210,17 +211,25 @@ export class AttendancePage implements OnInit {
   constructor() {
     // 孩子切換器換孩子、或篩選條件變了都要重新查——這三頁是切換器真正要驅動的東西，
     // 不像 02 片試點的 dashboard 只是擺著看
+    // 同一組不重查：常駐離開期間孩子被別頁換走又換回，回來時 effect 會再跑一次（#3195），那次交給 onTabResume
     effect(() => {
       const childId = this.childScope.activeChildId();
-      this.dateRange();
+      const { dateFrom, dateTo } = this.dateRange();
       if (!childId) return;
+      const key = `${childId}|${dateFrom}|${dateTo}`;
+      if (key === this.loadedKey) return;
+      this.loadedKey = key;
       untracked(() => this.load(childId));
     });
     // 開著每 60 秒安靜重讀（列表有東西就不出骨架；失敗保留舊的）
-    this.live = liveRefresh(LIVE_REFRESH_PARENT_MS, () => {
-      const childId = this.childScope.activeChildId();
-      if (childId) this.load(childId, true);
-    });
+    this.live = liveRefresh(
+      LIVE_REFRESH_PARENT_MS,
+      () => {
+        const childId = this.childScope.activeChildId();
+        if (childId) this.load(childId, true);
+      },
+      () => !this.tabActive,
+    );
     if (this.wantLeave) {
       effect(() => {
         if (this.leaveAutoOpened || !this.activeChild()) return;
@@ -250,6 +259,23 @@ export class AttendancePage implements OnInit {
 
   ngOnInit(): void {
     this.childScope.load();
+  }
+
+  /** 上次查的「孩子｜期間」：換孩子／換期間的 effect 去重、onTabResume 判斷離開期間換了沒 */
+  private loadedKey = '';
+  /** 底部列分頁常駐（#3195）：被收進快取時 false——自動刷新不接 */
+  private tabActive = true;
+
+  onTabPause(): void {
+    this.tabActive = false;
+  }
+
+  /** 回來：同一個孩子、同一段期間就安靜重查；換了交給 effect */
+  onTabResume(): void {
+    this.tabActive = true;
+    const childId = this.childScope.activeChildId();
+    const { dateFrom, dateTo } = this.dateRange();
+    if (childId && `${childId}|${dateFrom}|${dateTo}` === this.loadedKey) this.load(childId, true);
   }
 
   protected onRangeChange(mode: RangeMode): void {
@@ -345,8 +371,7 @@ export class AttendancePage implements OnInit {
           this.attendanceResponsible.set(checkins?.attendanceResponsible ?? 'admin');
           this.dailyCampusIds.set(new Set(checkins?.dailyCheckinCampusIds ?? []));
           this.todaySessions.set(
-            // 試聽的堂不進出缺席頁（④，計畫席 12-08 裁定 4）
-            todays ? todays.data.filter((x) => x.status !== 'cancelled' && !x.trial) : null,
+            todays ? todays.data.filter((x) => x.status !== 'cancelled') : null,
           );
           this.loading.set(false);
         },

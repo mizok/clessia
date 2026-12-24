@@ -72,13 +72,16 @@ export interface AttendanceDayRow {
   /**
    * 沒紀錄時的推導（計畫席 10-22 裁定 2、3）：
    * `leave`＝有假單蓋到這堂；
+   * `unconfirmed`＝日到班分校的試聽堂沒有紀錄（擁有者 12-24，#3230：沒人按「他到了」不算沒來）；
    * `no_checkin`＝日到班分校、這堂沒有紀錄（#2863 甲：刷卡會替他寫紀錄，沒寫到就是沒到，同管理端出勤章）。
    * 不看卡（#3227，擁有者 R1）：晚到的人有卡，但刷卡前就下課的那堂沒上到。
    * `no_data`＝同上，但那天整間分校一張卡都沒有（#3281，`markNoCardData`）：不知道他有沒有來，不算缺席。
    * 隨堂分校沒點名照舊 null（§6：老師沒點名不寫成缺席）。
    * 有紀錄時一律 null。時間到了沒（上完才算沒到）由呼叫端判
    */
-  derived: 'leave' | 'no_checkin' | 'no_data' | null;
+  derived: 'leave' | 'no_checkin' | 'no_data' | 'unconfirmed' | null;
+  /** 這堂是孩子的試聽（沒在籍；在籍又試聽同一堂照在籍算） */
+  trial: boolean;
   note: string | null;
   leaveSubmittedBy: 'parent' | 'school' | null;
   leaveReason: string | null;
@@ -106,6 +109,8 @@ export function buildAttendanceDays(input: {
   dateTo: string;
   enrollments: readonly DaysEnrollment[];
   sessions: readonly DaysSession[];
+  /** `sessions` 裡哪幾堂是試聽（#3230） */
+  trialSessionIds: ReadonlySet<string>;
   records: readonly DaysRecord[];
   leaves: readonly DaysLeave[];
   /** 生效模式是日到班的分校 */
@@ -140,8 +145,9 @@ export function buildAttendanceDays(input: {
     const enrolled = input.enrollments.some(
       (e) => e.classId === s.classId && onRosterOn(e, s.date),
     );
-    // 不在籍又沒紀錄 → 不列；不在籍但有紀錄 → 照列（判準錯了也只多列、不吃紀錄）
-    if (!enrolled && !record) continue;
+    const trial = !enrolled && input.trialSessionIds.has(s.sessionId);
+    // 不在籍、不是試聽又沒紀錄 → 不列；不在籍但有紀錄 → 照列（判準錯了也只多列、不吃紀錄）
+    if (!enrolled && !trial && !record) continue;
     if (record) used.add(record.id);
 
     const window = {
@@ -155,11 +161,12 @@ export function buildAttendanceDays(input: {
     if (record) {
       if (record.status === 'on_leave') leave = leaveFor(window);
     } else if (s.status !== 'cancelled') {
-      leave = leaveFor(window);
+      // 試聽不能請假，不看假單
+      leave = trial ? null : leaveFor(window);
       if (leave) {
         derived = 'leave';
       } else if (s.campusId && input.dailyCampusIds.has(s.campusId)) {
-        derived = 'no_checkin';
+        derived = trial ? 'unconfirmed' : 'no_checkin';
       }
     }
 
@@ -176,6 +183,7 @@ export function buildAttendanceDays(input: {
       sessionStatus: s.status,
       status: record?.status ?? null,
       derived,
+      trial,
       note: record?.note ?? null,
       ...leaveFields(leave),
       teacherName: s.teacherName,
@@ -209,6 +217,7 @@ export function buildAttendanceDays(input: {
       sessionStatus: r.sessionStatus,
       status: r.status,
       derived: null,
+      trial: false,
       note: r.note,
       ...leaveFields(leave),
       // ponytail: 併回的列不帶老師與教室（要多一支查詢）；這類列少見，多半是非課堂事件
@@ -255,7 +264,7 @@ export function sessionEnded(
 
 /**
  * 本月缺席（#2863 甲，照堂算）：點名寫缺席的堂，加上日到班分校上完了、沒有紀錄的堂。
- * 隨堂沒點名不算（§6）。`rows` 要涵蓋本月一號到今天
+ * 隨堂沒點名不算（§6）；試聽的堂不算（#3230）。`rows` 要涵蓋本月一號到今天
  */
 export function monthlyAbsent(
   rows: readonly AttendanceDayRow[],
@@ -268,6 +277,7 @@ export function monthlyAbsent(
       r.eventDate >= monthStart &&
       r.eventDate <= today &&
       r.sessionStatus !== 'cancelled' &&
+      !r.trial &&
       (r.status === 'absent' || (r.derived === 'no_checkin' && sessionEnded(r, today, nowHhmm))),
   ).length;
 }

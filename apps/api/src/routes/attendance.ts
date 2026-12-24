@@ -16,11 +16,12 @@ import {
   leaveCoversSession,
   toLeaveWindow,
 } from '../lib/leave-covers-session';
+import { splitReplacedRecords } from '../lib/leave-attendance';
 import { buildStudentDay, leavesTouchingSessions } from '../lib/student-day';
 import { requireRoles } from '../middleware/auth';
 import { toSessionRows } from '../lib/cancelled-session';
 import { isEnrolledOn, ENROLLED_STATUSES, ENROLLED_STATUS_OR } from '../lib/session-roster';
-import { trialStudentsOfSession } from '../lib/trial-roster';
+import { trialSessionsOfStudentOn, trialStudentsOfSession } from '../lib/trial-roster';
 import { formatAuditSessionResourceName, logAudit } from '../utils/audit';
 import {
   teacherAttendanceWriteAccess,
@@ -833,6 +834,18 @@ app.openapi(
       }));
     }
 
+    // 補寫會蓋掉刷卡寫的出席時，記住原值（#3228）；其餘照舊一次寫完
+    const inferred = await splitReplacedRecords(supabase, orgId, inferredLeaveRecords, 'system');
+    if (inferred.error) {
+      return c.json({ error: '儲存出勤失敗', message: inferred.error.message }, 500);
+    }
+    if (inferred.replacing.length > 0) {
+      const { error } = await supabase
+        .from('attendance_records')
+        .upsert(inferred.replacing, { onConflict: 'event_id,student_id' });
+      if (error) return c.json({ error: '儲存出勤失敗', message: error.message }, 500);
+    }
+
     const records = [
       ...updates.map((u) => ({
         org_id: orgId,
@@ -842,7 +855,7 @@ app.openapi(
         recorded_by: userId,
         recorded_by_role: resolveRecordedByRole(c.get('roles') ?? []),
       })),
-      ...inferredLeaveRecords,
+      ...inferred.plain,
     ];
 
     const { error: upsertError } = await supabase
@@ -896,7 +909,7 @@ app.openapi(
 
     // `records.length` 不是 `updates.length` —— 補寫的請假紀錄也是真的寫進去的筆數，
     // 少算等於告訴老師「存了 2 筆」但資料庫其實動了 3 筆。
-    return c.json({ updated: records.length, takenAt }, 200);
+    return c.json({ updated: records.length + inferred.replacing.length, takenAt }, 200);
   },
 );
 
@@ -1278,6 +1291,8 @@ app.openapi(
       query: z.object({
         studentId: DbUuidSchema,
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        /** 連試聽的堂一起列（櫃台代刷用，#3230）；請假預覽不帶 —— 試聽不能請假 */
+        withTrial: z.enum(['true']).optional(),
       }),
     },
     responses: {
@@ -1328,7 +1343,7 @@ app.openapi(
   async (c) => {
     const supabase = c.get('supabase');
     const orgId = c.get('orgId');
-    const { studentId, date } = c.req.valid('query');
+    const { studentId, date, withTrial } = c.req.valid('query');
 
     // 分校範圍照 middleware 的結果收斂（c1）：受限管理員只看得到自己分校的班
     let enrollmentQuery = supabase
@@ -1336,7 +1351,8 @@ app.openapi(
       .select('class_id, effective_from, effective_to, classes!inner(name, campus_id)')
       .eq('org_id', orgId)
       .eq('student_id', studentId)
-      .eq('status', 'active');
+      .in('status', ENROLLED_STATUSES)
+      .or(ENROLLED_STATUS_OR);
     enrollmentQuery = applyCampusFilter(enrollmentQuery, 'classes.campus_id', getCampusScope(c));
 
     const { data: enrollmentRows, error: enrollmentError } = await enrollmentQuery;
@@ -1354,7 +1370,14 @@ app.openapi(
         effectiveTo: (row['effective_to'] as string | null) ?? null,
       }),
     );
-    if (enrollments.length === 0) {
+    const trials = withTrial
+      ? await trialSessionsOfStudentOn(supabase, orgId, studentId, date)
+      : { data: [], error: null };
+    if (trials.error) return c.json({ error: trials.error.message }, 500);
+    const trialSessions = trials.data.filter((s) =>
+      resourceCampusAllowed(getCampusScope(c), s.campusId),
+    );
+    if (enrollments.length === 0 && trialSessions.length === 0) {
       return c.json({ data: { date, sessions: [], nextSession: null } }, 200);
     }
 
@@ -1414,6 +1437,7 @@ app.openapi(
       date,
       enrollments,
       sessions,
+      trialSessions,
       records: ((recordsResult.data ?? []) as Array<Record<string, unknown>>).map((row) => ({
         eventId: row['event_id'] as string,
         status: row['status'] as string,
@@ -1495,8 +1519,7 @@ app.openapi(
     // 在籍判定走 `isEnrolledOn`（#950）—— 跟課堂列表的在籍人數同一份規則，不在 SQL 裡
     // 另寫一份。撈這個班 active＋withdrawal 的報名（量級是一個班），在記憶體裡依課堂日期過濾（#953：
     // 退班不再靠 status 排除，上個月的課在這個月退班後名單不變）。
-    // ⚠️ 點名寫入的驗證（PUT 那支）是同一個前提；到班掃碼（lib/enrolled-events.ts）仍是
-    // `status = 'active'` —— 保留類，不在 #953 範圍。
+    // ⚠️ 點名寫入的驗證（PUT 那支）、到班掃碼、請假連動都是同一個前提（#3217）。
     const { data: classEnrollments } = await supabase
       .from('enrollments')
       .select(

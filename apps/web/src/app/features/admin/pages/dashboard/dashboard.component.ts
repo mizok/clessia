@@ -117,12 +117,14 @@ const UNTAKEN_LOOKBACK_DAYS = 7;
 const CORE_WAIT_MS = 400;
 const WEEKDAYS = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'] as const;
 
-type RosterState = 'missing' | 'arrived' | 'not_yet' | 'on_leave';
+/** `unconfirmed`：試聽生，課開始了還沒人確認他到了 —— 不算該到沒到（#3230） */
+type RosterState = 'missing' | 'unconfirmed' | 'arrived' | 'not_yet' | 'on_leave';
 const ROSTER_RANK: Record<RosterState, number> = {
   missing: 0,
-  arrived: 1,
-  not_yet: 2,
-  on_leave: 3,
+  unconfirmed: 1,
+  arrived: 2,
+  not_yet: 3,
+  on_leave: 4,
 };
 
 interface RosterPerson {
@@ -301,7 +303,9 @@ export class DashboardComponent implements TabLifecycle {
         : onLeave.has(student.studentId)
           ? 'on_leave'
           : reason
-            ? 'missing'
+            ? student.trial
+              ? 'unconfirmed'
+              : 'missing'
             : 'not_yet';
       return { student, state, reason, arrival };
     });
@@ -549,7 +553,7 @@ export class DashboardComponent implements TabLifecycle {
     this.boardError.set(null);
     this.picking.set(null);
     this.attendanceService
-      .studentDay(student.studentId, this.today())
+      .studentDay(student.studentId, this.today(), true)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: ({ data }) => {
@@ -669,7 +673,10 @@ export class DashboardComponent implements TabLifecycle {
               }
               this.patchBoard((b) => ({
                 ...b,
-                arrived: b.arrived.filter((a) => a.checkinId !== checkinId),
+                // 取消是當天的卡全部拿掉（#3212），同一人的其他列一起走
+                arrived: b.arrived.filter(
+                  (a) => a.checkinId !== checkinId && a.studentId !== arrival?.studentId,
+                ),
               }));
             },
             { rows: true },

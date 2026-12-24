@@ -151,7 +151,7 @@ export interface StudentAttendanceDays {
 }
 
 /** 今日到班（#1314 SL1）。判準跟作業台同一份（後端 `lib/today-attendance.ts`） */
-export type StudentTodayState = 'arrived' | 'on_leave' | 'missing' | 'not_yet';
+export type StudentTodayState = 'arrived' | 'on_leave' | 'missing' | 'unconfirmed' | 'not_yet';
 export type StudentTodayFilter = 'any' | StudentTodayState;
 
 export interface StudentQueryParams {

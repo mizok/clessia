@@ -445,6 +445,7 @@ run('打卡與開課表的先後（#3210）', () => {
 
   it.each<[string, Fault]>([
     ['讀報名與打卡', { table: 'enrollments', method: 'select', arg: 'daily_checkins!inner' }],
+    ['讀試聽', { table: 'trial_sessions', method: 'select' }],
     ['寫出勤', { table: 'attendance_records', method: 'upsert' }],
   ])('開課表回補時%s失敗 → 記 log、課表照常回', async (_label, fault) => {
     await scan(fx.carded);
@@ -457,5 +458,236 @@ run('打卡與開課表的先後（#3210）', () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  // 擁有者 12-24 R5（#3230）：試聽要記有沒有來 —— 「他到了」、刷卡都替試聽的堂寫出席
+  describe('試聽的堂（#3230）', () => {
+    const tr = { klass: '', course: '', student: '' };
+    beforeAll(async () => {
+      const [daily] = await q<{ course_id: string }>(
+        'select course_id from classes where id = $1',
+        [fx.dailyClass],
+      );
+      tr.course = daily!.course_id;
+      tr.klass = await one(
+        "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '試聽班')",
+        [ctx.orgId, fx.daily, tr.course],
+      );
+      tr.student = await one(
+        "insert into students (org_id, name, grade) values ($1, '試聽生', 'J1')",
+        [ctx.orgId],
+      );
+    });
+    const reset = async () => {
+      await q('delete from trial_requests where org_id = $1', [ctx.orgId]);
+      Object.assign(ctx, { role: 'admin', children: null });
+    };
+    beforeEach(reset);
+    afterAll(reset);
+
+    /** 一筆申請掛幾堂（同一人同一門課只能有一筆進行中的申請） */
+    const book = async (studentId: string, sessionIds: string[], status = 'scheduled') => {
+      const request = await one(
+        `insert into trial_requests (org_id, student_id, course_id, requested_by, status, class_id)
+         values ($1, $2, $3, $4, $5, $6)`,
+        [ctx.orgId, studentId, tr.course, ctx.userId, status, tr.klass],
+      );
+      await q(
+        'insert into trial_sessions (trial_request_id, session_id) select $1, unnest($2::uuid[])',
+        [request, sessionIds],
+      );
+    };
+    const get = async <T>(path: string) => {
+      const res = await app.request(path, {}, env);
+      expect({ path, status: res.status }).toEqual({ path, status: 200 });
+      return (await res.json()) as T;
+    };
+
+    it('刷卡：只替他試聽的那幾堂寫出席；同班別堂、停課、取消的試聽、隨堂分校都不寫', async () => {
+      const mine = await addSession(tr.klass, '09:00', '10:00');
+      await addSession(tr.klass, '10:00', '11:00');
+      await book(tr.student, [
+        mine,
+        await addSession(tr.klass, '11:00', '12:00', 'cancelled'),
+        await addSession(fx.perClass, '13:00', '14:00'),
+      ]);
+      await book(tr.student, [await addSession(tr.klass, '12:00', '13:00')], 'cancelled');
+
+      const res = await postScan(tr.student);
+      expect(res.status).toBe(201);
+      expect(await records()).toEqual(['09:00 試聽生 present']);
+      // 機台確認畫面的「今日課堂」也只有他試聽的堂
+      const body = (await res.json()) as {
+        todaySessions: Array<{ startTime: string; attendance: string | null }>;
+      };
+      expect(body.todaySessions.map((s) => [s.startTime.slice(0, 5), s.attendance])).toEqual([
+        ['09:00', 'present'],
+        ['13:00', null],
+      ]);
+    });
+
+    it('有報名的學生來試聽別科：刷卡也算試聽那堂；整天假只蓋報名的課，試聽照寫出席', async () => {
+      await addSession(fx.dailyClass, '09:00', '10:00');
+      await book(fx.carded, [await addSession(tr.klass, '10:00', '11:00')]);
+      await scan(fx.carded);
+      expect(await records()).toEqual(['09:00 有卡 present', '10:00 有卡 present']);
+
+      await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
+      await q(
+        `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
+         values ($1, $2, $3, $3, $4, 'admin')`,
+        [ctx.orgId, fx.carded, day, ctx.userId],
+      );
+      await scan(fx.carded);
+      expect(await records()).toEqual(['09:00 有卡 on_leave', '10:00 有卡 present']);
+    });
+
+    it('開過課表（已有 event）才停課的試聽堂：刷卡不寫出席', async () => {
+      const session = await addSession(tr.klass, '09:00', '10:00');
+      await book(tr.student, [session]);
+      await openList();
+      await q("update sessions set status = 'cancelled' where id = $1", [session]);
+      await scan(tr.student);
+      expect(await records()).toEqual([]);
+    });
+
+    it('老師按「他到了」→ 寫出席', async () => {
+      await book(tr.student, [await addSession(tr.klass, '09:00', '10:00')]);
+      const [listed] = await openList();
+      const res = await app.request(
+        `/api/attendance/roster/${listed!['eventId']}/check-in`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ studentId: tr.student }),
+        },
+        env,
+      );
+      expect(res.status).toBe(201);
+      expect(await records()).toEqual(['09:00 試聽生 present']);
+    });
+
+    it('打完卡才加開、排給他試聽的課：建 event 時補出席；取消的試聽、已經下課的不補', async () => {
+      at('09:30');
+      await scan(tr.student);
+      await book(tr.student, [
+        await addSession(tr.klass, '08:00', '09:00'),
+        await addSession(tr.klass, '10:00', '11:00'),
+      ]);
+      await book(tr.student, [await addSession(tr.klass, '11:00', '12:00')], 'cancelled');
+      expect(await records()).toEqual([]);
+      await openList();
+      expect(await records()).toEqual(['10:00 試聽生 present']);
+    });
+
+    it('刷卡時讀不到試聽 → 回錯誤，重刷就補上', async () => {
+      await book(tr.student, [await addSession(tr.klass, '09:00', '10:00')]);
+      ctx.fault = { table: 'trial_sessions', method: 'select' };
+      expect((await postScan(tr.student)).status).toBe(500);
+      ctx.fault = null;
+      await scan(tr.student);
+      expect(await records()).toEqual(['09:00 試聽生 present']);
+    });
+
+    it('櫃台代刷：當天的課列得到試聽堂，勾了就寫；請假預覽不列', async () => {
+      await book(tr.student, [await addSession(tr.klass, '09:00', '10:00')]);
+      await addSession(tr.klass, '10:00', '11:00');
+      at('10:30');
+      const path = `/api/attendance/student-day?studentId=${tr.student}&date=${day}`;
+      type Day = { data: { sessions: Array<Record<string, unknown>> } };
+      expect((await get<Day>(path)).data.sessions).toEqual([]);
+      const { sessions } = (await get<Day>(`${path}&withTrial=true`)).data;
+      expect(sessions).toMatchObject([
+        { startTime: '09:00', className: '試聽班', campusId: fx.daily, existingLeave: null },
+      ]);
+      const res = await app.request(
+        '/api/daily-checkins',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            studentId: tr.student,
+            checkinDate: day,
+            campusId: fx.daily,
+            sessionIds: sessions.map((s) => s['sessionId']),
+          }),
+        },
+        env,
+      );
+      expect(res.status).toBe(201);
+      expect(await records()).toEqual(['09:00 試聽生 present']);
+    });
+
+    it('今日應到含試聽生並標記；有報名的照在籍算，第一堂只看報名的課', async () => {
+      const session = await addSession(tr.klass, '09:00', '10:00');
+      await addSession(fx.dailyClass, '10:00', '11:00');
+      await book(tr.student, [session]);
+      await book(fx.carded, [session]);
+      // 同一班當天的別堂不是他的課：時間寫他試聽的那堂
+      await addSession(tr.klass, '08:00', '09:00');
+      await addSession(tr.klass, '14:00', '15:00');
+      // 只試聽停課那堂的人今天不用來
+      const idle = await one(
+        "insert into students (org_id, name, grade) values ($1, '停課試聽生', 'J1')",
+        [ctx.orgId],
+      );
+      await book(idle, [await addSession(tr.klass, '15:00', '16:00', 'cancelled')]);
+      type Bench = {
+        expected: Array<{
+          studentName: string;
+          trial: boolean;
+          firstSession: { startTime: string };
+        }>;
+        arrived: Array<{ studentId: string; checkedInAt: string | null }>;
+      };
+      const bench = () => get<Bench>(`/api/workbench/today?date=${day}&campusId=${fx.daily}`);
+      const before = await bench();
+      expect(
+        before.expected
+          .map((s) => [s.studentName, s.trial, s.firstSession.startTime])
+          .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      ).toEqual(
+        [
+          ['有卡', false, '10:00'],
+          ['沒卡', false, '10:00'],
+          ['試聽生', true, '09:00'],
+        ].sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      );
+      expect(before.arrived).toEqual([]);
+      await scan(tr.student);
+      const { arrived } = await bench();
+      expect(arrived).toMatchObject([{ studentId: tr.student }]);
+      expect(arrived[0]!.checkedInAt).not.toBeNull();
+    });
+
+    it('家長端：列出試聽堂並標記；沒人確認是 unconfirmed；點名寫缺席也不計本月缺席；分校算得到', async () => {
+      const marked = await addSession(tr.klass, '09:00', '10:00');
+      await book(tr.student, [marked, await addSession(tr.klass, '10:00', '11:00')]);
+      await addSession(tr.klass, '11:00', '12:00');
+      const listed = await openList();
+      const event = listed.find((s) => s['sessionId'] === marked)!['eventId'];
+      await q(
+        `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, 'absent')`,
+        [ctx.orgId, event, tr.student],
+      );
+      at('12:30');
+      Object.assign(ctx, { role: 'parent', children: [tr.student] });
+      const range = `childId=${tr.student}&dateFrom=${day}&dateTo=${day}`;
+      const days = await get<{
+        data: Array<Record<string, unknown>>;
+        meta: { monthlyAbsentCount: number };
+      }>(`/api/me/attendance/days?${range}`);
+      expect(days.data.map((r) => [r['startTime'], r['trial'], r['status'], r['derived']])).toEqual(
+        [
+          ['09:00', true, 'absent', null],
+          ['10:00', true, null, 'unconfirmed'],
+        ],
+      );
+      expect(days.meta.monthlyAbsentCount).toBe(0);
+      const cards = await get<{ dailyCheckinCampusIds: string[] }>(
+        `/api/me/attendance/checkins?${range}`,
+      );
+      expect(cards.dailyCheckinCampusIds).toEqual([fx.daily]);
+    });
   });
 });

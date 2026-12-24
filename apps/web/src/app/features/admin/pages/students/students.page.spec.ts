@@ -159,6 +159,16 @@ describe('StudentsPage', () => {
     };
     const open = { total: 30, unassigned: 2, byCampus: { 'campus-1': 18, 'campus-2': 12 } };
 
+    it('切分校、新數字還沒回來：色面下那行先空，不拿上一間的人數配新分校名（#3220）', () => {
+      pickCampus('campus-1');
+      answer(null, ['王小明']);
+      expect(line()).toContain('東區分校 · 國三 1');
+      pickCampus('campus-2');
+      expect(line()).toBeUndefined();
+      answer(null, ['李小華', '陳小美']);
+      expect(line()).toContain('西區分校 · 國三 2');
+    });
+
     viBeforeEach(() => {
       refDataMock.campuses.set([
         { id: 'campus-1', name: '東區分校' },
@@ -760,6 +770,10 @@ describe('StudentsPage', () => {
       };
       expect(cardItem({ cardBlockedReason: 'PER_SESSION_ONLY' })).toMatchObject({
         label: '列印到班卡（這間分校採隨堂點名，不用到班卡）',
+        disabled: true,
+      });
+      expect(cardItem({ cardBlockedReason: 'TRIAL_ONLY' })).toMatchObject({
+        label: '列印到班卡（試聽生不發卡，報名後再發）',
         disabled: true,
       });
       expect(cardItem({ cardBlockedReason: null })).toMatchObject({

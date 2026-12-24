@@ -135,6 +135,15 @@ describe('checkinFailure', () => {
     });
   });
 
+  it('403 日期不符：講裝置日期，不講別分校（#3212）', () => {
+    const view = checkinFailure(
+      new HttpErrorResponse({ status: 403, error: { code: 'KIOSK_DATE_MISMATCH' } }),
+    );
+    expect(view.title).toBe('這台裝置的日期不對');
+    expect(view.note).not.toContain('分校');
+    expect(view.retry).toBe(false);
+  });
+
   it('403：不能在這裡打卡；401：機台已登出', () => {
     expect(checkinFailure(err(403)).title).toContain('不能在這裡打卡');
     expect(checkinFailure(err(401)).title).toBe('機台已登出');
