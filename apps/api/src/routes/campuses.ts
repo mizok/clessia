@@ -2,6 +2,8 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { waitUntilFrom } from '../lib/wait-until';
 import type { AppEnv } from '../index';
+import { attendanceModeLocked } from '../lib/attendance-mode';
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { logAudit } from '../utils/audit';
 import { auditDeleteSnapshot, auditFieldDiff } from '../lib/audit-diff';
 import { applyCampusFilter, getCampusScope } from '../lib/campus-scope';
@@ -345,9 +347,16 @@ const getRoute = createRoute({
       description: '成功取得分校',
       content: {
         'application/json': {
-          schema: z.object({ data: CampusSchema }),
+          schema: z.object({
+            /** `attendanceModeLocked`：這個月已有出勤或到班卡，點名方式下個月 1 日起才能切（#3246） */
+            data: CampusSchema.extend({ attendanceModeLocked: z.boolean() }),
+          }),
         },
       },
+    },
+    500: {
+      description: '讀取失敗',
+      content: { 'application/json': { schema: ErrorSchema } },
     },
     404: {
       description: '分校不存在',
@@ -372,9 +381,18 @@ app.openapi(getRoute, async (c) => {
     return c.json({ error: '分校不存在', code: 'NOT_FOUND' }, 404);
   }
 
+  const lock = await attendanceModeLocked(supabase, orgId, id, getCurrentTaipeiDateString());
+  if (lock.error) {
+    console.error('[campuses] 點名方式能不能切換讀取失敗：', lock.error.message);
+    return c.json({ error: '讀取分校失敗，請稍後再試', code: 'DB_ERROR' }, 500);
+  }
+
   return c.json(
     {
-      data: mapCampus(data as Record<string, unknown>, supabaseUrlOf(c)),
+      data: {
+        ...mapCampus(data as Record<string, unknown>, supabaseUrlOf(c)),
+        attendanceModeLocked: lock.locked,
+      },
     },
     200,
   );
@@ -543,6 +561,14 @@ const updateRoute = createRoute({
         },
       },
     },
+    409: {
+      description: '這個月已有出勤或到班卡，不能切換點名方式（#3246）',
+      content: { 'application/json': { schema: ErrorSchema } },
+    },
+    500: {
+      description: '讀取失敗，沒有寫入',
+      content: { 'application/json': { schema: ErrorSchema } },
+    },
     404: {
       description: '分校不存在',
       content: {
@@ -601,6 +627,24 @@ app.openapi(updateRoute, async (c) => {
   const before = await findInOrg(supabase, 'campuses', orgId, id, '*');
   if (!before) {
     return c.json({ error: '分校不存在', code: 'NOT_FOUND' }, 404);
+  }
+
+  // 真的換了才查：表單每次存都會帶目前的值，只改電話不能被擋
+  if (body.attendanceMode !== undefined && body.attendanceMode !== before['attendance_mode']) {
+    const lock = await attendanceModeLocked(supabase, orgId, id, getCurrentTaipeiDateString());
+    if (lock.error) {
+      console.error('[campuses] 點名方式能不能切換讀取失敗：', lock.error.message);
+      return c.json({ error: '讀取出勤紀錄失敗，沒有儲存，請稍後再試', code: 'DB_ERROR' }, 500);
+    }
+    if (lock.locked) {
+      return c.json(
+        {
+          error: '這個月已有出勤紀錄，下個月 1 日起才能切換點名方式',
+          code: 'ATTENDANCE_MODE_LOCKED',
+        },
+        409,
+      );
+    }
   }
 
   const { data, error } = await inOrg(

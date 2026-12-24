@@ -184,7 +184,13 @@ type Mode = 'per_session' | 'daily_checkin';
                   [value]="attendanceMode()"
                   (valueChange)="setMode($event)"
                   [appendTo]="dialog"
+                  [disabled]="modeLocked() !== false"
                 />
+                @if (modeLocked()) {
+                  <p class="m-0 mt-1 text-sm font-semibold text-zinc-900" data-part="mode-locked">
+                    這個月已有出勤紀錄，下個月 1 日起才能切換
+                  </p>
+                }
                 <!-- 選這個會怎樣（易用性第 5 線，#2991）：兩個都寫，選哪個都看得到另一個的後果 -->
                 <p class="m-0 mt-1 text-sm text-zinc-600" data-part="mode-help">
                   日到班：學生在門口刷一次卡，當天所有的課都算到，不逐堂點名。<br />
@@ -276,6 +282,8 @@ export class CampusFormDialogComponent {
   protected readonly isActive = signal(true);
   /** 點名方式只在分校（12-05），一定有值；新增時預設日到班（同 DB 預設，#976） */
   protected readonly attendanceMode = signal<Mode>('daily_checkin');
+  /** 這個月有出勤就不能切點名方式（#3246）；null＝還在讀，先不給切 */
+  protected readonly modeLocked = signal<boolean | null>(false);
   protected phone = '';
   protected businessHours = '';
   protected address = '';
@@ -302,6 +310,7 @@ export class CampusFormDialogComponent {
     this.paymentInfo = campus?.paymentInfo ?? '';
     this.isActive.set(campus?.isActive ?? true);
     this.attendanceMode.set(campus?.attendanceMode ?? 'daily_checkin');
+    this.loadModeLock(campus);
     this.error.set(null);
     this.loading.set(false);
     this.saved = null;
@@ -325,6 +334,22 @@ export class CampusFormDialogComponent {
   protected onClosed(): void {
     this.isOpen.set(false);
     this.closed.emit(this.saved ?? (this.photoChanged ? this.campus() : null));
+  }
+
+  /** 新增沒有出勤、沒權限的看不到欄位，都不用查。讀不到就放行：存的時候 API 會再擋一次（409） */
+  private loadModeLock(campus: Campus | null): void {
+    if (!campus || !this.canEditAttendanceMode()) {
+      this.modeLocked.set(false);
+      return;
+    }
+    this.modeLocked.set(null);
+    const settle = (locked: boolean) => {
+      if (this.campus()?.id === campus.id) this.modeLocked.set(locked);
+    };
+    this.campusesService.get(campus.id).subscribe({
+      next: (res) => settle(res.data.attendanceModeLocked),
+      error: () => settle(false),
+    });
   }
 
   /** 必選：清空（null）不收，維持原值 */
