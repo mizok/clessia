@@ -70,7 +70,7 @@ describe('TodoBannerComponent', () => {
     expect(cls).not.toMatch(/text-accent-(5|6|7)00/);
   });
 
-  // 開帳入口搬家④：時間到了還沒做（「已進入繳費期間，帳單還沒開」）→ 淡黃；預設不變
+  // 開帳入口搬家④：時間到了還沒做（「已進入繳費期間，還有帳單沒開」）→ 淡黃；預設不變
   it('warning 色調：掛 todo-banner--warning（淡黃那組變體生效），不是 low', () => {
     host.count = 1;
     host.tone = 'warning';

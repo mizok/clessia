@@ -462,6 +462,44 @@ app.openapi(
 );
 
 // POST /api/attendance
+/**
+ * 這位學生在不在這堂的名單上——跟名單 GET 同一條：在籍（`isEnrolledOn`），不在籍再看試聽生（④）。
+ * 單筆點名與人工標到班共用（#3225：單筆點名原本只驗「這堂是不是他的課」，studentId 照收）。
+ * 讀失敗回 error，不能當成「不在名單」。
+ */
+async function onRoster(
+  supabase: Parameters<typeof trialStudentsOfSession>[0],
+  orgId: string,
+  session: { id?: string | null; class_id?: string | null } | undefined,
+  studentId: string,
+  eventDate: string,
+): Promise<{ onRoster: boolean; error: { message: string } | null }> {
+  const classId = session?.class_id;
+  const { data, error } = classId
+    ? await supabase
+        .from('enrollments')
+        .select('effective_from, effective_to')
+        .eq('org_id', orgId)
+        .eq('class_id', classId)
+        .eq('student_id', studentId)
+        .in('status', ENROLLED_STATUSES)
+        .or(ENROLLED_STATUS_OR)
+    : { data: [], error: null };
+  if (error) return { onRoster: false, error };
+  const enrolled = (
+    (data ?? []) as Array<{ effective_from: string; effective_to: string | null }>
+  ).some((row) =>
+    isEnrolledOn(
+      { effectiveFrom: row.effective_from, effectiveTo: row.effective_to ?? null },
+      eventDate,
+    ),
+  );
+  if (enrolled) return { onRoster: true, error: null };
+  const trial = await trialStudentsOfSession(supabase, orgId, session?.id);
+  if (trial.error) return { onRoster: false, error: trial.error };
+  return { onRoster: trial.data.some((t) => t.studentId === studentId), error: null };
+}
+
 app.openapi(
   createRoute({
     method: 'post',
@@ -490,13 +528,16 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('event_date, campus_id, sessions(status)')
+      .select('event_date, campus_id, sessions(id, class_id, status)')
       .eq('id', body.eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<{
       event_date: string;
       campus_id: string | null;
-      sessions: Array<{ status: string }>;
+      sessions:
+        | { id: string; class_id: string | null; status: string }
+        | Array<{ id: string; class_id: string | null; status: string }>
+        | null;
     }>;
 
     if (!ev) return c.json({ error: '找不到課堂或無權限', message: undefined }, 500);
@@ -519,6 +560,20 @@ app.openapi(
     if (writeAccess !== 'ok') return c.json(teacherWriteDenied(writeAccess), 403);
     if (toSessionRows(ev.sessions).some(isCancelledSession)) {
       return c.json(SESSION_CANCELLED, 409);
+    }
+
+    // **範圍之二：這位學生在不在這堂的名單上**（#3225）。少了這段，老師在自己的課上換一個 studentId
+    // 就能替別班、甚至別機構的學生建出勤紀錄——而出勤是扣堂上游。管理員同一條
+    const roster = await onRoster(
+      supabase,
+      orgId,
+      toSessionRows(ev.sessions)[0],
+      body.studentId,
+      ev.event_date,
+    );
+    if (roster.error) return c.json({ error: '讀取名單失敗', message: roster.error.message }, 500);
+    if (!roster.onRoster) {
+      return c.json({ error: '這個學生不在這堂課的名單上', code: 'NOT_ENROLLED' }, 404);
     }
 
     if (ev.event_date > getCurrentTaipeiDateString()) {
@@ -1724,43 +1779,18 @@ app.openapi(
       return c.json({ error: '這堂課的分校是隨堂點名，請用點名', code: 'NOT_DAILY_CHECKIN' }, 409);
     }
 
-    // 在籍：跟名單同一條（`isEnrolledOn`）—— 名單上沒有的人，這裡也記不了
-    const classId = toSessionRows(ev.sessions)[0]?.class_id;
-    const { data: enrollmentRows, error: enrollmentError } = classId
-      ? await supabase
-          .from('enrollments')
-          .select('effective_from, effective_to')
-          .eq('org_id', orgId)
-          .eq('class_id', classId)
-          .eq('student_id', studentId)
-          .in('status', ENROLLED_STATUSES)
-          .or(ENROLLED_STATUS_OR)
-      : { data: [], error: null };
-    // 讀失敗不是「不在籍」—— 回 404 會讓老師以為這個學生不在這班
-    if (enrollmentError) {
-      return c.json({ error: '讀取報名失敗', message: enrollmentError.message }, 500);
-    }
-    const enrolled = (
-      (enrollmentRows ?? []) as Array<{ effective_from: string; effective_to: string | null }>
-    ).some((row) =>
-      isEnrolledOn(
-        { effectiveFrom: row['effective_from'], effectiveTo: row['effective_to'] ?? null },
-        eventDate,
-      ),
+    // 在籍：跟名單同一條（`isEnrolledOn`，試聽生也算）—— 名單上沒有的人，這裡也記不了
+    const roster = await onRoster(
+      supabase,
+      orgId,
+      toSessionRows(ev.sessions)[0],
+      studentId,
+      eventDate,
     );
-    if (!enrolled) {
-      // 試聽生（④，裁定 3）：人工標到可以；機台掃碼不管
-      const trialResult = await trialStudentsOfSession(
-        supabase,
-        orgId,
-        toSessionRows(ev.sessions)[0]?.id,
-      );
-      if (trialResult.error) {
-        return c.json({ error: '讀取名單失敗', message: trialResult.error.message }, 500);
-      }
-      if (!trialResult.data.some((t) => t.studentId === studentId)) {
-        return c.json({ error: '這個學生不在這堂課的名單上', code: 'NOT_ENROLLED' }, 404);
-      }
+    // 讀失敗不是「不在籍」—— 回 404 會讓老師以為這個學生不在這班
+    if (roster.error) return c.json({ error: '讀取名單失敗', message: roster.error.message }, 500);
+    if (!roster.onRoster) {
+      return c.json({ error: '這個學生不在這堂課的名單上', code: 'NOT_ENROLLED' }, 404);
     }
 
     // 他今天在別校掃過卡也照寫：一人一校一天一筆（12-06），這裡寫的是這一校的那筆
