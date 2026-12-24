@@ -54,7 +54,7 @@ const FiguresSchema = z.object({
 
 const ErrorSchema = z.object({ error: z.string(), code: z.string() });
 /** 讀到一半失敗就不回半套數字（#3226）—— 少算的報表看起來完全正常 */
-const READ_FAILED = { error: '讀取營收資料失敗，請稍後再試', code: 'DB_ERROR' } as const;
+const READ_FAILED = '讀取營收資料失敗，請稍後再試';
 
 const app = new OpenAPIHono<AppEnv>();
 
@@ -221,7 +221,7 @@ app.openapi(
     const readError = paymentPages.error ?? invoicePages.error;
     if (readError) {
       console.error('[reports] 營收讀取失敗：', readError);
-      return c.json(READ_FAILED, 500);
+      return c.json({ error: READ_FAILED, code: 'DB_ERROR' }, 500);
     }
 
     const payments: RevenuePayment[] = [];
@@ -334,7 +334,7 @@ app.openapi(
     );
     if (error) {
       console.error('[reports] 營收明細讀取失敗：', error);
-      return c.json(READ_FAILED, 500);
+      return c.json({ error: READ_FAILED, code: 'DB_ERROR' }, 500);
     }
 
     const rows: CsvValue[][] = [];
