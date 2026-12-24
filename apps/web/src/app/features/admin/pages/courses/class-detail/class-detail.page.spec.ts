@@ -374,6 +374,19 @@ describe('ClassDetailPage', () => {
       );
     });
 
+    it('有到班紀錄被擋（#3211）：說明原因並指向退班', () => {
+      accept();
+      page().enrollments.set([{ id: 'e1' }]);
+      enrollmentsServiceMock.delete.mockReturnValueOnce(
+        throwError(() => ({ error: { error: 'has_checkin' } })),
+      );
+      page().confirmRemove({ id: 'e1', studentName: '甲' });
+      expect(ids()).toEqual(['e1']);
+      expect(TestBed.inject(MessageService).add).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: '此學生已有到班紀錄，請改用退班流程' }),
+      );
+    });
+
     it('成功：維持拿掉，背景重抓不變淡', () => {
       accept();
       page().enrollments.set([{ id: 'e1' }, { id: 'e2' }]);
