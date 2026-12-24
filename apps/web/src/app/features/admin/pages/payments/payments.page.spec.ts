@@ -2279,6 +2279,66 @@ describe('PaymentsPage', () => {
       expect(invoices.list).not.toHaveBeenCalled();
     });
 
+    // #3219：同一位學生的列都要就地換，不只逾期章的分組。三張都逾期，列上才有「上次聯絡」
+    const threeRows = () =>
+      listResponse([
+        invoice({ id: 'a1', studentId: 's-a', lastContactAt: null }),
+        invoice({ id: 'b', studentId: 's-b', lastContactAt: daysAgo(3) }),
+        invoice({ id: 'a2', studentId: 's-a', lastContactAt: null }),
+      ]);
+    const linesIn = (selector: string) =>
+      [...host().querySelectorAll(`${selector} [data-testid="last-contact"]`)].map((el) =>
+        el.textContent?.trim(),
+      );
+    /** 在這一區按第一列的「聯絡」開詳情，用對話框的 onContacted 記一筆（視窗還開著） */
+    const contactFirstRowIn = (selector: string) => {
+      const dialogService = (
+        component as unknown as { dialogService: { open: (c: unknown, cfg: unknown) => unknown } }
+      ).dialogService;
+      const open = vi
+        .spyOn(dialogService, 'open')
+        .mockReturnValue({ onClose: NEVER } as unknown as never);
+      host().querySelector<HTMLButtonElement>(`${selector} button[aria-label$="的家長"]`)!.click();
+      const { data } = open.mock.lastCall![1] as {
+        data: { onContacted: (studentId: string, at: string) => void };
+      };
+      open.mockRestore();
+      invoices.list.mockClear();
+      data.onContacted('s-a', new Date().toISOString());
+      fixture.detectChanges();
+    };
+
+    it('列表檢視記下已聯絡：同一位學生的列都變「今天聯絡過」，別的學生不動（#3219）', async () => {
+      component['setFilter']('reported'); // 不分組的清單：一張一列
+      invoices.list.mockReturnValue(of(threeRows()));
+      await render();
+      const list = '[data-testid="filtered-list"]';
+      expect(linesIn(list)).toEqual(['還沒聯絡', '3 天前聯絡', '還沒聯絡']);
+      contactFirstRowIn(list);
+      expect(linesIn(list)).toEqual(['今天聯絡過', '3 天前聯絡', '今天聯絡過']);
+      // 攤平的那份帳單清單也要跟著換，不能留著舊的聯絡時間
+      expect(component['invoices']().map((i) => component['contactLine'](i))).toEqual([
+        '今天聯絡過',
+        '3 天前聯絡',
+        '今天聯絡過',
+      ]);
+      expect(invoices.list).not.toHaveBeenCalled();
+    });
+
+    it('章節檢視（展開的章）記下已聯絡：同一位學生的列都變「今天聯絡過」，別的學生不動（#3219）', async () => {
+      await render();
+      invoices.list.mockReturnValue(of(threeRows()));
+      component['onChapterToggle']('dueSoon', true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const chapter = '.colls > details.coll[open]';
+      expect(linesIn(chapter)).toEqual(['還沒聯絡', '3 天前聯絡', '還沒聯絡']);
+      contactFirstRowIn(chapter);
+      expect(linesIn(chapter)).toEqual(['今天聯絡過', '3 天前聯絡', '今天聯絡過']);
+      expect(invoices.list).not.toHaveBeenCalled();
+    });
+
     it('沒逾期的列不放聯絡家長、不寫上次聯絡', async () => {
       component['setFilter']('outstanding');
       invoices.list.mockReturnValue(
