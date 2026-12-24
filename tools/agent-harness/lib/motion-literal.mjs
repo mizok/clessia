@@ -23,6 +23,8 @@ const PATTERNS = [
   /(?<![\w-])(?:transition|animation)(?:-duration)?\s*:\s*[^;{}]*;/g,
   /\.transition\s*=\s*[^;]*;|\[style\.transition\]="[^"]*"/g,
   /(?<![\w-])duration:\s*\d+/g,
+  // 元件覆寫 token 時也要乘倍率（`calc(0.22s*var(--motion-scale))`），不能蓋成固定值
+  /--(?:motion|text-swap)-[a-z-]+:\s*(?!calc)\d*\.?\d+m?s\b/g,
 ];
 
 /**

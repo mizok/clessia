@@ -104,7 +104,7 @@ Playwright（獨立瀏覽器 context，不碰共用的 Chrome session），admin
 - **同層換頁的 VT 建議不超過約 550ms**：VT 播放中的點擊會被吞掉（§3）。基準 460ms，所以倍率大約過 1.2 就超過
   （1.25 倍 575ms、1.5 倍 690ms）；倍率要定得更高時，先把 `--motion-lateral-*` 的基準調低。
 - **減少動態**：倍率固定 1。還留著的只有彈出物的淡入淡出（下面 #2290 那條），不跟著放慢。
-- **守門**：`npm run harness` 掃 `apps/web/src`，超過 150ms 的字面時長就紅（`tools/agent-harness/lib/motion-literal.mjs`，例外寫在那裡並附理由）。
+- **守門**：`npm run harness` 掃 `apps/web/src`，超過 150ms 的字面時長、把 token 覆寫成固定值都會紅（`tools/agent-harness/lib/motion-literal.mjs`，例外寫在那裡並附理由）。
 
 ### 縮放：viewport `maximum-scale=1`（#1867）
 

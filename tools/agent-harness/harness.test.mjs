@@ -1359,6 +1359,7 @@ test('#3201：超過 150ms 的字面時長就紅；token、150ms 以內、無限
     '.a { animation-duration: 280ms; }',
     'el.animate(k, { duration: 320, easing });',
     "el.style.transition = 'transform 200ms';",
+    'class="[--motion-sheet-enter:0.22s]"',
   ])
     assert.equal(ml(bad), 1, bad);
   for (const ok of [
@@ -1366,6 +1367,7 @@ test('#3201：超過 150ms 的字面時長就紅；token、150ms 以內、無限
     '.a { transition: left var(--motion-enter) var(--arrive); }',
     '.a { animation: spin 0.8s linear infinite; }',
     '/* transition: left 200ms; */',
+    'class="[--motion-sheet-enter:calc(0.22s*var(--motion-scale))]"',
     "el.animate(k, { duration: motionMs('--motion-enter') });",
   ])
     assert.equal(ml(ok), 0, ok);
