@@ -731,9 +731,9 @@ describe('AnnouncementInboxComponent（老師收件匣）', () => {
       expect(items()).toHaveLength(2);
     });
 
+    // 只讓一邊失敗：兩邊都失敗走的是整頁讀不到，「X 暫時讀不到」那行只在單邊失敗時出現
     it('重抓失敗：留著舊清單，不寫讀不到', async () => {
       await setup([announcement()], [notification()]);
-      inboxMock.mockReturnValue(throwError(() => new Error('boom')));
       notifInboxMock.mockReturnValue(throwError(() => new Error('boom')));
       component.reload();
       fixture.detectChanges();

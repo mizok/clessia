@@ -219,6 +219,13 @@ describe('老師端成績登錄（#3122）', () => {
       fixture.detectChanges();
       expect(text()).not.toContain('沒有讀到考試');
       expect(rows().length).toBeGreaterThan(0);
+      // 「全部考試」那塊預設沒顯示，畫面斷言看不到它被蓋成讀不到——直接看狀態
+      const page = fixture.componentInstance as unknown as {
+        all: () => unknown;
+        pending: () => unknown;
+      };
+      expect(page.all()).not.toBeNull();
+      expect(page.pending()).not.toBeNull();
     });
   });
 });
