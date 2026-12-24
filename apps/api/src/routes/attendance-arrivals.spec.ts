@@ -429,7 +429,7 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
     expect(r.writes).toHaveLength(0);
   });
 
-  it('管理員不受「當天」限制（事後更正）', async () => {
+  it('管理員也只能記當天的（#3237）→ 403 NOT_TODAY，不寫', async () => {
     const r = await checkIn(
       happy({
         events: [
@@ -438,7 +438,9 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
       }),
       ['admin'],
     );
-    expect(r.status).toBe(201);
+    expect(r.status).toBe(403);
+    expect(r.json?.code).toBe('NOT_TODAY');
+    expect(r.writes).toHaveLength(0);
   });
 });
 
@@ -926,7 +928,7 @@ describe('DELETE /roster/{eventId}/check-in/{studentId} —— 復原「他到�
     expect(r.deletes).toHaveLength(0);
   });
 
-  it('管理員不受「當天」限制（事後更正，同「他到了」）：非當天自己標的那筆 → 200 照撤', async () => {
+  it('管理員也只能復原當天的（#3237，同「他到了」）→ 403 NOT_TODAY，不刪', async () => {
     const r = await undo(
       happy({
         events: [{ id: EVENT, event_date: '2026-04-05', campus_id: A }],
@@ -934,8 +936,9 @@ describe('DELETE /roster/{eventId}/check-in/{studentId} —— 復原「他到�
       }),
       ['admin'],
     );
-    expect(r.status).toBe(200);
-    expect(r.deletes).toEqual(['attendance_records', 'daily_checkins']);
+    expect(r.status).toBe(403);
+    expect(r.json?.code).toBe('NOT_TODAY');
+    expect(r.deletes).toHaveLength(0);
   });
 
   it('不是自己任課的課 → 403 FORBIDDEN；行政負責點名 → 403 NOT_RESPONSIBLE', async () => {

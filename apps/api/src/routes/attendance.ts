@@ -1709,9 +1709,9 @@ app.openapi(
       return c.json(SESSION_CANCELLED, 409);
     }
 
-    // 依據是「他人就在我面前」，那只有當天成立（同銷假）。管理員不限：事後更正
+    // 依據是「他人就在我面前」，那只有當天成立（同銷假），管理員也一樣 —— 事後補登走行政打卡（#3237）
     const eventDate = (ev as { event_date: string }).event_date;
-    if (!roles.includes('admin') && eventDate !== getCurrentTaipeiDateString()) {
+    if (eventDate !== getCurrentTaipeiDateString()) {
       return c.json({ error: '只能記當天的到班', code: 'NOT_TODAY' }, 403);
     }
 
@@ -1866,7 +1866,7 @@ app.openapi(
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
     }
     const eventDate = ev.event_date;
-    if (!roles.includes('admin') && eventDate !== getCurrentTaipeiDateString()) {
+    if (eventDate !== getCurrentTaipeiDateString()) {
       return c.json({ error: '只能復原當天的到班', code: 'NOT_TODAY' }, 403);
     }
 
