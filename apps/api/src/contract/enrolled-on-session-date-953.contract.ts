@@ -333,6 +333,25 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     });
   });
 
+  // #3215：先掃碼、又請了假的人原本到班與請假各算一次，課表卡的「到＋還沒到＋請假」大於應到
+  it('日到班：有卡又請假的人只算請假，到班＋請假＋還沒到＝應到', async () => {
+    const [leave] = await q<{ id: string }>(
+      `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
+       values ($1, $2, $3, $3, $4, 'admin') returning id`,
+      [ctx.orgId, fx.dailyActive, today, ctx.userId],
+    );
+    try {
+      const res = await app.request(`/api/attendance/sessions?date=${today}&pageSize=100`, {}, env);
+      const { data } = (await res.json()) as { data: Array<Record<string, unknown>> };
+      const s = data.find((row) => row['eventId'] === fx.dailyEvent);
+      // 沒打卡的只有「今天退班沒打卡」一位：1＋1＋1＝3
+      expect(s).toMatchObject({ enrolledCount: 3, checkedInCount: 1, excusedCount: 1 });
+      expect(s).not.toHaveProperty('excusedStudentIds');
+    } finally {
+      await q('delete from leave_requests where id = $1', [leave!.id]);
+    }
+  });
+
   // 這裡的日到班班還有一位「退班卻沒結束日、今天也打了卡」的學生：算進去的話會是 { 4, 3 }
   it('日到班：今天退班的學生今天仍算到班（結束當天在籍），也記得了到班', async () => {
     const res = await app.request(`/api/attendance/sessions?date=${today}&pageSize=100`, {}, env);
