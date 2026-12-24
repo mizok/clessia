@@ -2283,18 +2283,21 @@ describe('CoursesPage', () => {
       );
     });
 
-    it('分校清單讀不到、或頂欄沒鎖單一分校：⋯ 裡不出現新增課程，只留操作紀錄', () => {
+    // 日常頁沒有「全部分校」（頂欄退回某一間），鎖不到分校只剩這三種
+    it('分校清單沒讀完、讀不到、一間都沒有：⋯ 裡不出現新增課程，只留操作紀錄', () => {
       const labels = () => component['mobileMenuItems']().map((i) => i.label);
-      expect(labels()).toContain('新增課程');
+      expect(labels()).toEqual(['新增課程', '操作紀錄']);
+
+      refDataMock.campusesLoaded.set(false);
+      expect(labels()).toEqual(['操作紀錄']);
+      refDataMock.campusesLoaded.set(true);
 
       refDataMock.campusesFailed.set(true);
       expect(labels()).toEqual(['操作紀錄']);
       refDataMock.campusesFailed.set(false);
-      expect(labels()).toContain('新增課程');
+      expect(labels()).toEqual(['新增課程', '操作紀錄']);
 
-      const ctx = TestBed.inject(CampusContextService);
-      TestBed.runInInjectionContext(() => ctx.use({ allowAll: true }));
-      ctx.select(null);
+      refDataMock.campuses.set([]);
       expect(labels()).toEqual(['操作紀錄']);
     });
   });
