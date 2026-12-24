@@ -2293,7 +2293,7 @@ describe('CoursesPage', () => {
       expect(labels()).toContain('新增課程');
 
       const ctx = TestBed.inject(CampusContextService);
-      ctx.use({ allowAll: true });
+      TestBed.runInInjectionContext(() => ctx.use({ allowAll: true }));
       ctx.select(null);
       expect(labels()).toEqual(['操作紀錄']);
     });
