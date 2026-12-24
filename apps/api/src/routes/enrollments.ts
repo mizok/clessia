@@ -1051,7 +1051,7 @@ app.openapi(
 app.openapi(
   createRoute({
     method: 'get',
-    path: '/:id/withdrawal-today',
+    path: '/{id}/withdrawal-today',
     tags: ['Enrollments'],
     request: { params: z.object({ id: DbUuidSchema }) },
     responses: {
