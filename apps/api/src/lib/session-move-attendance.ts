@@ -6,6 +6,7 @@ import { inChunks } from './in-chunks';
 import { leaveCoversSession, toLeaveWindow, type LeaveWindow } from './leave-covers-session';
 import { revertLeaveAttendance, writeLeaveAttendance } from './leave-write';
 import { hasSessionEndedByNow } from './session-end-time';
+import { ENROLLED_STATUS_SQL } from './session-roster';
 import { getCurrentTaipeiDateString } from './taipei-date';
 
 /**
@@ -139,7 +140,7 @@ export async function recalcLeaveAttendance(
   const { rows } = await db.query(
     `select s.id as session_id, s.event_id, s.session_date::text as session_date,
             s.start_time::text as session_start, s.end_time::text as session_end,
-            en.student_id, r.id as record_id, r.status::text as record_status,
+            e.student_id, r.id as record_id, r.status::text as record_status,
             l.start_date::text as start_date, l.end_date::text as end_date,
             l.start_time::text as start_time, l.end_time::text as end_time,
             coalesce(
@@ -151,15 +152,15 @@ export async function recalcLeaveAttendance(
                 where ls.leave_request_id = l.id),
               '[]'::json) as leave_request_sessions
        from public.sessions s
-       join public.enrollments en
-         on en.org_id = $1::uuid and en.class_id = s.class_id and en.status = 'active'
-        and en.effective_from <= s.session_date
-        and (en.effective_to is null or en.effective_to >= s.session_date)
+       join public.enrollments e
+         on e.org_id = $1::uuid and e.class_id = s.class_id and ${ENROLLED_STATUS_SQL}
+        and e.effective_from <= s.session_date
+        and (e.effective_to is null or e.effective_to >= s.session_date)
        join public.leave_requests l
-         on l.org_id = $1::uuid and l.student_id = en.student_id
+         on l.org_id = $1::uuid and l.student_id = e.student_id
         and l.start_date <= s.session_date and l.end_date >= s.session_date
        left join public.attendance_records r
-         on r.event_id = s.event_id and r.student_id = en.student_id
+         on r.event_id = s.event_id and r.student_id = e.student_id
       where s.org_id = $1::uuid and s.id = any($2::uuid[]) and s.event_id is not null`,
     [p.orgId, p.before.map((s) => s.id)],
   );

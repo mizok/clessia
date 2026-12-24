@@ -267,6 +267,28 @@ run('課堂改日期／時間對出勤的處理（#3238）', () => {
     expect(await records(s.event)).toEqual(['ann present', 'ben on_leave']);
   });
 
+  // 在籍判準跟點名名單同一份（#3217）：已退班、那天還沒到退班日的人照樣算
+  it('改到別天：退班生在退班日以前的課照請假重算，退班日之後的不算', async () => {
+    const enrollment = (status: string, until: string | null) =>
+      q(
+        'update enrollments set status = $3, effective_to = $4 where org_id = $1 and student_id = $2',
+        [ctx.orgId, fx.ben, status, until],
+      );
+    await enrollment('withdrawal', day(2));
+    try {
+      const inside = await addSession(day(1));
+      const after = await addSession(day(1), { start: '20:00', end: '21:00' });
+      await addLeave(fx.ben, day(2));
+      await addLeave(fx.ben, day(3));
+      expect((await move(inside.id, day(2))).status).toBe(200);
+      expect((await move(after.id, day(3))).status).toBe(200);
+      expect(await records(inside.event)).toEqual(['ben on_leave']);
+      expect(await records(after.event)).toEqual([]);
+    } finally {
+      await enrollment('active', null);
+    }
+  });
+
   it('同一天換時間：出勤、點名時間、已完成都留著，只重算時段型請假（蓋到的記原值、蓋不到的還原）', async () => {
     const s = await addSession(day(1), { status: 'completed', taken: true });
     await mark(s.event, fx.ann, 'present');
