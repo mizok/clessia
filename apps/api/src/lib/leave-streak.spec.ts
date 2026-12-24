@@ -375,14 +375,16 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
       expect(db.rows('notifications')).toEqual([]);
     });
 
-    it('跟這次日期不相交的已處理列不看', async () => {
+    it('跟這次日期不相交的已處理列不看（之前的、之後的都不看）', async () => {
       const db = seed(
-        [{ ...reviewed, id: 'r-far', first_day: '2026-09-01', last_day: '2026-09-03' }],
-        {
-          leave_requests: oldLeaveOnly,
-        },
+        [
+          { ...reviewed, id: 'r-before', first_day: '2026-09-01', last_day: '2026-09-03' },
+          { ...reviewed, id: 'r-after', first_day: '2026-10-20', last_day: '2026-10-22' },
+        ],
+        { leave_requests: oldLeaveOnly },
       );
       expect(await check(db)).toEqual([]);
+      expect(db.rows('notifications')).toEqual([]);
     });
   });
 });

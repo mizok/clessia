@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 
 import { restBackedLeavePool } from '../test-utils/rest-backed-leave-pool';
 
@@ -373,7 +373,7 @@ describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
         undefined,
         { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
       );
-    afterEach(() => {
+    beforeEach(() => {
       broken.result = null;
       broken.calls = 0;
     });
@@ -991,7 +991,7 @@ describe('PATCH /api/leaves/:id', () => {
 
   // R11（擁有者 12-24，計畫席補充「改短也要通知」）
   describe('改短拆掉標過已處理的連續請假段', () => {
-    afterEach(() => {
+    beforeEach(() => {
       broken.result = null;
       broken.calls = 0;
     });

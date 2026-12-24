@@ -14,7 +14,10 @@ const noticedSessions = () => [...(noticed.mock.calls[0]?.[1].sessionIds ?? [])]
 afterEach(() => noticed.mockClear());
 
 // #1732：連續請假偵測 —— 建立與改長才跑，改短、只改事由不跑（演算法由 leave-streak.spec 守）
-vi.mock('../lib/leave-streak', () => ({ notifyLeaveStreaks: vi.fn(async () => undefined) }));
+vi.mock('../lib/leave-streak', () => ({
+  notifyLeaveStreaks: vi.fn(async () => undefined),
+  notifyBrokenStreakReviews: vi.fn(async () => []),
+}));
 const streakChecked = vi.mocked(notifyLeaveStreaks);
 afterEach(() => streakChecked.mockClear());
 
