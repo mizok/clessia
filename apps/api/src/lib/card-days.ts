@@ -6,13 +6,15 @@ import { ENROLLED_STATUS_SQL } from './session-roster';
  *
  * 日到班的課沒有紀錄＝沒到，前提是**那天真的有人刷過卡**。整間分校一張卡都沒有，是機台壞了或沒人刷，
  * 不是全班都沒來：寫「沒有刷卡資料」，不算缺席、不扣堂，提醒行政補登。
+ * **只認掃碼的卡**（`source = 'scan'`，計畫席 12-25 裁）：人工標的（行政補登、老師「他到了」）不算 ——
+ * 否則整間漏刷那天補一張，其餘的人全翻成缺席、扣堂。
  * 不限分校（NULL）的卡蓋到每一間分校，同 `checkinCoversSession`。
  */
 
 /** `s` 這堂（分校 `ca`）那天有卡。SQL 版只寫這一份 */
 export const CARD_ON_DAY_SQL = `exists (
   select 1 from public.daily_checkins k
-   where k.org_id = s.org_id and k.checkin_date = s.session_date
+   where k.org_id = s.org_id and k.checkin_date = s.session_date and k.source = 'scan'
      and (k.campus_id is null or k.campus_id = ca.id))`;
 
 /** `s` 這堂上完了（台北牆上時鐘）；沒有下課時間的當天不算上完 */
@@ -34,6 +36,7 @@ export async function loadCardDays(
        from public.daily_checkins
       where org_id = $1::uuid
         and checkin_date = any($2::date[])
+        and source = 'scan'
         and (campus_id is null or campus_id = any($3::uuid[]))`,
     [orgId, [...new Set(asked.map((a) => a.date))], [...new Set(asked.map((a) => a.campusId))]],
   );
@@ -52,7 +55,7 @@ export interface NoCardDay {
 }
 
 /**
- * 要提醒行政補登的日子：日到班分校那天有課上完、一張卡都沒有，而且還有在籍的人沒有出勤紀錄。
+ * 要提醒行政補登的日子：日到班分校那天有課上完、沒有人掃碼，而且還有在籍的人沒有出勤紀錄。
  * 逐堂補完（每個人都有紀錄）就不再提醒。`campusIds` null＝不限分校。
  * ponytail: 請假只比日期、不比時段（只請半天的人那天不算漏）；要更準再換 `leaveCoversSession`
  */

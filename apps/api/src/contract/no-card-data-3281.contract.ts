@@ -163,11 +163,11 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       [ctx.orgId, fx.klass, event, date, status],
     );
   };
-  const card = (campus: string | null, date = day) =>
+  const card = (campus: string | null, date = day, source = 'scan') =>
     q(
-      `insert into daily_checkins (org_id, student_id, campus_id, checkin_date, checked_in_at)
-       values ($1, $2, $3, $4, now())`,
-      [ctx.orgId, fx.mate, campus, date],
+      `insert into daily_checkins (org_id, student_id, campus_id, checkin_date, checked_in_at, source)
+       values ($1, $2, $3, $4, now(), $5)`,
+      [ctx.orgId, fx.mate, campus, date, source],
     );
   const mark = (student: string, status: string) =>
     q(
@@ -223,6 +223,16 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
 
   it('整間分校沒有人刷卡 → 沒有刷卡資料，不扣堂，提醒補登；別校的卡不算這校的', async () => {
     await card(fx.other);
+    expect(await everywhere()).toEqual({
+      deducted: 0,
+      page: 'no_data',
+      parent: 'no_data',
+      remind: [`${day} 本校`],
+    });
+  });
+
+  it('那天只有人工補登的卡、沒有人掃碼 → 還是沒有刷卡資料，其他人不變缺席，繼續提醒', async () => {
+    await card(fx.campus, day, 'manual');
     expect(await everywhere()).toEqual({
       deducted: 0,
       page: 'no_data',
