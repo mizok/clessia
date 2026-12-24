@@ -258,7 +258,13 @@ app.openapi(
 const CheckinsResponseSchema = z
   .object({
     /** 這段期間每一次到班：日期與台北時間。刷卡人、分校、列 id 都不回 —— 家長要的只有幾點到 */
-    data: z.array(z.object({ date: z.string(), time: z.string().nullable() })),
+    data: z.array(
+      z.object({
+        date: z.string(),
+        time: z.string().nullable(),
+        recordedByRole: z.enum(['admin', 'teacher']).nullable(),
+      }),
+    ),
     /**
      * 孩子報過名（任何狀態，過去的日子也要判）的班所在分校裡，生效模式是日到班的那些。
      * 前端拿它對出勤紀錄的 `campusId`：那天有任何一堂在這些分校才畫到班行（設計稿 §1）
@@ -271,8 +277,10 @@ const CheckinsResponseSchema = z
     cards: z.array(
       z.object({
         date: z.string(),
-        /** `null`＝補登（source=manual）：打卡時刻不是到班時刻，家長端只寫「補登」（#3213） */
+        /** `null`＝人工標記（source=manual）：打卡時刻不是到班時刻（#3213） */
         time: z.string().nullable(),
+        /** 人工標記是誰按的：`teacher`＝老師確認到班、`admin`＝行政補登；掃碼是 `null` */
+        recordedByRole: z.enum(['admin', 'teacher']).nullable(),
         campusId: z.string().nullable(),
         campusName: z.string().nullable(),
       }),
@@ -353,7 +361,7 @@ app.openapi(
     const [checkins, enrollments] = await Promise.all([
       childDb
         .from('daily_checkins', 'student_id')
-        .select('checkin_date, checked_in_at, campus_id, source')
+        .select('checkin_date, checked_in_at, campus_id, source, checked_in_by')
         .eq('student_id', childId)
         .gte('checkin_date', dateFrom)
         .lte('checkin_date', dateTo)
@@ -384,14 +392,25 @@ app.openapi(
         ...cardRows.map((r) => r['campus_id'] as string | null).filter((id): id is string => !!id),
       ]),
     ];
-    const [modes, names, responsible] = await Promise.all([
+    const manualBy = cardRows
+      .filter((r) => r['source'] === 'manual')
+      .map((r) => r['checked_in_by'] as string | null)
+      .filter((id): id is string => !!id);
+    const [modes, names, responsible, teachers] = await Promise.all([
       childDb.dailyCheckinCampusIds(campusIds),
       nameIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : childDb.orgRef('campuses').select('id, name').in('id', nameIds),
       childDb.orgAttendanceResponsible(),
+      childDb.teacherOnlyUserIds([...new Set(manualBy)]),
     ]);
-    if (modes.error || names.error || responsible.error) return fail();
+    if (modes.error || names.error || responsible.error || teachers.error) return fail();
+    const recordedByRole = (r: Row) =>
+      r['source'] !== 'manual'
+        ? null
+        : teachers.ids.has(r['checked_in_by'] as string)
+          ? ('teacher' as const)
+          : ('admin' as const);
     const nameOf = new Map(
       ((names.data ?? []) as unknown as Array<{ id: string; name: string }>).map((r) => [
         r.id,
@@ -407,6 +426,7 @@ app.openapi(
             return {
               date: r['checkin_date'] as string,
               time: arrivedAt(r),
+              recordedByRole: recordedByRole(r),
               campusId,
               campusName: campusId ? (nameOf.get(campusId) ?? null) : null,
             };
@@ -421,20 +441,24 @@ app.openapi(
             mode: modes.ids.includes(id) ? ('daily_checkin' as const) : ('per_session' as const),
           }))
           .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')),
-        // 一人一校一天一筆（12-06）：跨校那天有兩張卡，這支是「那天幾點到班」—— 一天一列，
-        // 取最早的掃碼時刻；只有補登的卡就是 null
+        // 一人一校一天一筆（12-06）：跨校那天有兩張卡，這支是「那天幾點到班」—— 一天一列：
+        // 有掃碼取最早時刻；只有人工標記就沒有時刻，老師確認的優先於行政補登
         data: [
           ...((checkins.data ?? []) as unknown as Row[])
-            .reduce((earliest, r) => {
+            .reduce((days, r) => {
               const date = r['checkin_date'] as string;
-              const at = arrivedAt(r);
-              const had = earliest.get(date);
-              if (had === undefined || (at !== null && (had === null || at < had)))
-                earliest.set(date, at);
-              return earliest;
-            }, new Map<string, string | null>())
-            .entries(),
-        ].map(([date, time]) => ({ date, time })),
+              const next = { date, time: arrivedAt(r), recordedByRole: recordedByRole(r) };
+              const had = days.get(date);
+              const better =
+                !had ||
+                (next.time !== null
+                  ? had.time === null || next.time < had.time
+                  : had.time === null && next.recordedByRole === 'teacher');
+              if (better) days.set(date, next);
+              return days;
+            }, new Map<string, { date: string; time: string | null; recordedByRole: 'admin' | 'teacher' | null }>())
+            .values(),
+        ],
         dailyCheckinCampusIds: modes.ids,
         attendanceResponsible: responsible.responsible,
       },

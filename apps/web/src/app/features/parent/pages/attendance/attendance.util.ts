@@ -1,6 +1,7 @@
 import type { StatusTone } from '@shared/components/status/status-dot/status-dot.component';
 import type { ParentSession } from '@core/parent-sessions.service';
 import type {
+  ManualRole,
   ParentAttendanceDayRow,
   ParentAttendanceStatus,
   ParentCheckinCard,
@@ -95,9 +96,16 @@ export function monthDay(date: string): string {
   return `${+date.slice(5, 7)}/${+date.slice(8, 10)}`;
 }
 
-/** 「16:12 到班」；補登的卡（`time` 為 `null`）寫「補登到班」，不寫時刻（#3213） */
-export function arrivalText(time: string | null, campus = ''): string {
-  return time === null ? `${campus}補登到班` : `${time} ${campus}到班`;
+/** 到班的時刻，或人工標記是誰按的（沒有時刻） */
+export interface Arrival {
+  readonly time: string | null;
+  readonly recordedByRole?: ManualRole;
+}
+
+/** 「16:12 到班」；人工標記不寫時刻：老師按的「老師確認到班」、行政的「補登到班」（#3213） */
+export function arrivalText({ time, recordedByRole }: Arrival, campus = ''): string {
+  if (time !== null) return `${time} ${campus}到班`;
+  return `${campus}${recordedByRole === 'teacher' ? '老師確認' : '補登'}到班`;
 }
 
 /** 到班行（設計稿 §1）。`missing` = 沒刷卡的那三種（淡字） */
@@ -125,7 +133,7 @@ export function arrivalLine(
   );
   if (covering.length > 0) {
     const text = covering
-      .map((k) => arrivalText(k.time, showCampus && k.campusName ? k.campusName : ''))
+      .map((k) => arrivalText(k, showCampus && k.campusName ? k.campusName : ''))
       .join('、');
     return { text, missing: false };
   }
@@ -199,11 +207,11 @@ export function buildDays(
  */
 export function heroLine(
   sessions: readonly ParentSession[],
-  time: string | null | undefined,
+  arrival: Arrival | undefined,
   dailyCampusIds: ReadonlySet<string>,
   now: string,
 ): string | null {
-  const arrived = time === undefined ? null : arrivalText(time);
+  const arrived = arrival ? arrivalText(arrival) : null;
   if (sessions.length === 0) return arrived ? `今天沒有課 · ${arrived}。` : '今天沒有課。';
   if (!sessions.some((s) => s.campusId !== null && dailyCampusIds.has(s.campusId))) return null;
   if (arrived) return `今天 ${arrived}。`;
@@ -212,14 +220,19 @@ export function heroLine(
   return first && first > now ? `今天還沒到，${first} 上課。` : '今天還沒到班。';
 }
 
-/** 日期 → 那天最早的掃碼 `HH:mm`，只有補登的卡是 `null`（色面句、沒課那天的到班行用） */
+/** 日期 → 那天最早的掃碼卡；只有人工標記時老師確認優先（色面句、沒課那天的到班行用） */
 export function earliestCheckins(
   cards: readonly ParentCheckinCard[],
-): ReadonlyMap<string, string | null> {
-  const map = new Map<string, string | null>();
+): ReadonlyMap<string, ParentCheckinCard> {
+  const map = new Map<string, ParentCheckinCard>();
   for (const k of cards) {
-    const t = map.get(k.date);
-    if (t === undefined || (k.time !== null && (t === null || k.time < t))) map.set(k.date, k.time);
+    const had = map.get(k.date);
+    const better =
+      !had ||
+      (k.time !== null
+        ? had.time === null || k.time < had.time
+        : had.time === null && k.recordedByRole === 'teacher');
+    if (better) map.set(k.date, k);
   }
   return map;
 }

@@ -503,6 +503,7 @@ export class DashboardComponent implements OnInit {
         this.attendanceService.checkins(childId, today, today).pipe(
           map((r): TodayArrival => ({
             time: r.data.find((c) => c.date === today)?.time,
+            recordedByRole: r.data.find((c) => c.date === today)?.recordedByRole,
             dailyCampusIds: new Set(r.dailyCheckinCampusIds),
           })),
         ),
