@@ -106,6 +106,7 @@ import {
   isOverdue,
   lastPaidOn,
   outstanding,
+  overpaid,
   overRefunded,
   parentReportLine,
 } from './payments.util';
@@ -263,9 +264,10 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   private readonly dialogService = inject(DialogService);
   private readonly overlayContainerService = inject(OverlayContainerService);
 
-  protected readonly invoices = signal<Invoice[]>([]);
-  /** 畫面上的列（#2651 N-9）：分組時一位學生一組；不分組時一張一組。`invoices` 是攤平的那份 */
+  /** 畫面上的列（#2651 N-9）：分組時一位學生一組；不分組時一張一組 */
   protected readonly groups = signal<InvoiceStudentGroup[]>([]);
+  /** 同一批列攤平成一張一張，由 `groups` 算出來，不另存 */
+  protected readonly invoices = computed(() => this.groups().flatMap((g) => g.invoices));
   /**
    * 章列的期別（#2621 C-15）：沒有月份時補到期日 —— 但右邊 `dueText` 已經寫「M/D 到期」（未到期章）時不補，
    * 同一列不印兩次到期日（#2625 二讀）
@@ -724,7 +726,6 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     this.reportedCount.set(null);
     this.overdueTally.set(null);
     this.groups.set([]);
-    this.invoices.set([]);
     this.totalRecords.set(0);
     this.pageIndex.set(1);
     for (const key of CHAPTER_KEYS) this.chapterRequests[key].next(false);
@@ -897,7 +898,11 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     if (invoice.status === 'overrefunded') return '多退';
     if (invoice.status === 'paid') {
       const on = lastPaidOn(invoice);
-      return on ? `${on} 繳清` : '已繳清';
+      const over = overpaid(invoice);
+      return (
+        (on ? `${on} 繳清` : '已繳清') +
+        (over > 0 ? ` · 溢繳 ${over.toLocaleString('en-US')} 元` : '')
+      );
     }
     const late = daysOverdue(invoice, this.today());
     if (late > 0) return `逾期 ${late} 天`;
@@ -1221,7 +1226,6 @@ export class PaymentsPage implements OnInit, TabLifecycle {
               .pipe(
                 catchError(() => {
                   this.groups.set([]);
-                  this.invoices.set([]);
                   this.overdueTally.set(null);
                   this.totalRecords.set(0);
                   this.failed.set(true);
@@ -1238,7 +1242,6 @@ export class PaymentsPage implements OnInit, TabLifecycle {
         this.viewTransition(
           () => {
             this.groups.set(res.groups);
-            this.invoices.set(res.groups.flatMap((g) => g.invoices));
             this.totalRecords.set(res.total);
             this.overdueTally.set(this.chapterMode() ? res.tally : null);
             this.loading.set(false);
@@ -1372,7 +1375,11 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       modal: true,
       showHeader: false,
       appendTo: this.overlayContainer || 'body',
-      data: focusContacts ? { invoice, focusContacts } : { invoice },
+      data: {
+        invoice,
+        ...(focusContacts ? { focusContacts } : {}),
+        onContacted: (studentId: string, at: string) => this.markContacted(studentId, at),
+      },
       // 對話框開好時 PrimeNG 會把焦點搬到第一個可聚焦元素（「⋯」）—— 那會蓋掉對話框自己對聯絡區的 focus
       ...(focusContacts ? { focusOnShow: false } : {}),
     });
@@ -1381,6 +1388,21 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       // 只有真的動過才重新取數 —— 純瀏覽關掉不該讓整張表閃一次
       if (updated) this.refreshAll();
     });
+  }
+
+  /**
+   * 詳情裡「記下已聯絡」成功的那一刻，列上就換成「今天聯絡過」（#3219）—— 不等關窗後整頁重讀。
+   * 聯絡記在學生身上，所以這位學生的每一列都換
+   */
+  private markContacted(studentId: string, lastContactAt: string): void {
+    const patch = <T extends { studentId: string }>(rows: readonly T[]): T[] =>
+      rows.map((row) => (row.studentId === studentId ? { ...row, lastContactAt } : row));
+    this.groups.update((groups) =>
+      patch(groups).map((group) => ({ ...group, invoices: patch(group.invoices) })),
+    );
+    for (const key of CHAPTER_KEYS) {
+      this.patchChapter(key, { rows: patch(this.chapters()[key].rows) });
+    }
   }
 
   /**

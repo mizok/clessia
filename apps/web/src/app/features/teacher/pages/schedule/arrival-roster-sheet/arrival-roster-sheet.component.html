@@ -36,7 +36,7 @@
             <small class="text-sm text-muted tabular-nums">
               @if (s.checkedInAt) {
                 {{ s.checkedInAt | date: 'HH:mm' : '+0800' }}{{ arrivalLabel(s) }}
-                @if (onLeave(s) && s.status !== 'present') {
+                @if (onLeave(s)) {
                   · 請假
                 }
               } @else if (onLeave(s)) {
