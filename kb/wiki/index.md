@@ -138,7 +138,7 @@
 - [[rules/contact-book-rules]] — 內部人訪談定案：每生每日唯一一則自由文字（不分科目）、班級層級開關（低年級用、國中以上不用）、帶班老師撰寫可共編、家長按鈕簽收（記人與時間）且老師看得到已讀狀態。
 - [[rules/enrollment-rules]] — 報名審核、繳費關聯與直接報名規範。2026-08-29 依訪談定案的 billing-rules 對齊：繳費狀態由收款推導（三態）、單一 due_date 無寬限期機制、金額調整是議價不是折扣類型。2026-09-06 新增第 8 節：學生的分校歸屬不隨退班消失。
 - [[rules/meal-rules]] — 內部人訪談定案：訂餐與出席解耦（有上課不一定訂餐）、每生每日一筆餐記錄（單價在筆上、收不收費是人工開關）、月底加總開帳單；請假只提示不自動改餐記錄。
-- [[rules/session-status-rules]] — sessions.status 目前只有 scheduled 與 cancelled 會被寫入，completed 沒有任何寫入路徑；這一頁記錄哪些程式碼依賴這個現況、誰會在 completed 第一次被寫入的那天改變行為，以及刪除守門為什麼用 OR 而不是替換條件。
+- [[rules/session-status-rules]] — sessions.status 在點名制（隨堂）分校由點名提交寫成 completed（#2546），日到班分校不寫；這一頁記錄誰負責寫、哪些程式碼依賴它、「曾發生課堂」怎麼判，以及 #2546 之前零寫入時期的歷史。
 - [[rules/student-account-rules]] — 學生帳號 v1（擁有者 2026-12-07 裁）：學生只讀自己的課表、出缺席、成績、聯絡簿與教務日誌；請假、繳費、餐費、報名／試聽／續課申請、聯絡簿簽收都是家長的事。家長端每支 route 必須選 canReadAsFamily 或 isParentRole。通知只收課務異動（含停課），帳單類與公告不發。
 - [[rules/teaching-log-rules]] — 訪談最大發現：各科老師的教務日誌（教學紀錄+作業安排）現靠紙本拍照進 LINE 相簿、行政再轉貼到年級群組，粒度錯誤導致沒修課的學生也收到作業；系統應以班級名冊為粒度，日誌發布即自動送達該班家長端＋推播。
 - [[rules/single-source-numbers]] — 頁面 hero／標題的數字必須跟下方清單出自同一次 API 回應；API 同時回 summary 與 items 時契約釘 summary＝items 聚合；禁止另打一支 summary 各算各的。
@@ -202,7 +202,7 @@
 - [[specs/sitemap/_shared/audit-log-dialog]] — AuditLogDialogComponent 的 UI 地圖：唯讀操作紀錄表，由呼叫端指定要看哪些資源類型。
 - [[specs/sitemap/_shared/confirm-dialog]] — ConfirmDialogComponent 的 UI 地圖：訊息 + 取消/確認兩顆鈕，另有一種「必填原因」型態。
 - [[specs/sitemap/_shared/contact-book-entry-dialog]] — ContactBookEntryDialogComponent 的 UI 地圖：管理端與老師端各開一次，而兩邊傳的 data 形狀不同。
-- [[specs/sitemap/_shared/mobile-subtraction]] — 管理端手機功能減法：24 頁 121 項逐一判留／折／砍＋信心＋依據；高信心才砍、低信心一律折；整頁在手機上不特別處理（導覽不收）。手機上哪個動作出現在哪裡以這頁為準。
+- [[specs/sitemap/_shared/mobile-subtraction]] — 管理端手機功能減法：24 頁 121 項逐一判留／折／砍＋信心＋依據；高信心才砍、低信心一律折；整頁候選的導覽不收、頁內動作照表折。手機上哪個動作出現在哪裡以這頁為準。
 - [[specs/sitemap/_shared/parent-child-switcher]] — 家長端橘色頁首上的孩子徽章與切換下拉；三種形態（可切換／靜態／讀取失敗）由 ChildScopeService 決定。
 - [[specs/sitemap/_shared/permission-matrix]] — 九個細部權限各自改變什麼 —— 側欄、進得去哪些頁、頁內按鈕、資料範圍；以及前端只擋四條路由這件事。
 - [[specs/sitemap/_shared/public-shell]] — 六個公開頁共用的外框：橘色品牌面（字標、標語、流場動畫、四條輕量連結、版權）+ 白色主面。
