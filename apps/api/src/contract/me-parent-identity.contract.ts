@@ -1,4 +1,6 @@
 // scope-contract: POST /api/me/parent-identity
+// scope-contract: GET /api/me/parent-identity
+// scope-contract: DELETE /api/me/parent-identity
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -164,5 +166,66 @@ run('POST /api/me/parent-identity：管理員自己開啟家長身分', () => {
       { role: 'admin', permissions: [] },
       { role: 'parent', permissions: [] },
     ]);
+  });
+
+  // 接續上一條：本機構的家長列在、別的機構也有一筆
+  it('關閉（#3278）：掛著孩子、被停用、沒有在職人員身分都關不了；關了可以再開', async () => {
+    const path = '/api/me/parent-identity';
+    const del = () => app.request(path, { method: 'DELETE' }, env);
+    const mine = () =>
+      q<{ id: string }>('select id from parents where org_id = $1 and user_id = $2', [
+        ctx.orgId,
+        ctx.userId,
+      ]);
+    const roles = async () =>
+      (
+        await q<{ role: string }>('select role from user_roles where user_id = $1 order by role', [
+          ctx.userId,
+        ])
+      ).map((r) => r.role);
+    const hasChildren = async () => (await app.request(path, {}, env)).json();
+    const expectRefused = async (status: number, code: string) => {
+      const res = await del();
+      expect(res.status).toBe(status);
+      expect(((await res.json()) as { code: string }).code).toBe(code);
+      expect(await mine()).toHaveLength(1);
+      expect(await roles()).toEqual(['admin', 'parent']);
+    };
+    const [{ id: parentId }] = await mine();
+
+    const [{ id: studentId }] = await q<{ id: string }>(
+      "insert into students (org_id, name) values ($1, '孩子') returning id",
+      [ctx.orgId],
+    );
+    await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
+      parentId,
+      studentId,
+    ]);
+    expect(await hasChildren()).toEqual({ hasChildren: true });
+    await expectRefused(403, 'HAS_CHILDREN');
+    await q('delete from students where id = $1', [studentId]);
+    expect(await hasChildren()).toEqual({ hasChildren: false });
+
+    await q("update parents set status = 'inactive' where id = $1", [parentId]);
+    await expectRefused(409, 'PARENT_DISABLED');
+    const reopen = await post();
+    expect(reopen.status).toBe(409);
+    await q("update parents set status = 'active' where id = $1", [parentId]);
+
+    await q("update staff set status = 'inactive' where org_id = $1", [ctx.orgId]);
+    await expectRefused(403, 'ONLY_IDENTITY');
+    await q("update staff set status = 'active' where org_id = $1", [ctx.orgId]);
+
+    // 在別的機構還是家長：這裡的列刪掉，角色留著
+    expect((await del()).status).toBe(200);
+    expect(await mine()).toEqual([]);
+    expect(await roles()).toEqual(['admin', 'parent']);
+
+    // 自己關的可以自己再開；別處也沒有家長列時，角色一起拿掉
+    expect((await post()).status).toBe(201);
+    await q('delete from parents where org_id = $1', [ctx.otherOrgId]);
+    expect((await del()).status).toBe(200);
+    expect(await roles()).toEqual(['admin']);
+    expect((await del()).status).toBe(404);
   });
 });
