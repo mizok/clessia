@@ -82,9 +82,10 @@ export class ArrivalRosterSheetComponent {
   protected readonly summary = computed(() => {
     const list = this.students();
     return {
-      arrived: list.filter((s) => s.checkedInAt).length,
+      // 一人只歸一類，請假優先於卡：跟課表卡的「已掃碼到班」同一個數（#3215）
+      arrived: list.filter((s) => s.checkedInAt && !this.onLeave(s)).length,
       total: list.length,
-      onLeave: list.filter((s) => !s.checkedInAt && this.onLeave(s)).length,
+      onLeave: list.filter((s) => this.onLeave(s)).length,
     };
   });
 
@@ -113,7 +114,7 @@ export class ArrivalRosterSheetComponent {
 
   /** 有假（紀錄上寫了請假，或有假單蓋到這堂）—— 跟點名面板同兩個來源 */
   protected onLeave(s: RosterStudent): boolean {
-    return s.status === 'on_leave' || s.hasLeaveRequest;
+    return s.status === 'on_leave' || (s.hasLeaveRequest && s.status !== 'present');
   }
 
   /**

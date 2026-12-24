@@ -570,6 +570,7 @@ describe('annotateArrivals —— 課堂列表的模式與到班數', () => {
     classId: CLASS,
     campusId: A as string | null,
     eventDate: TODAY,
+    excusedStudentIds: new Set<string>(),
     ...over,
   });
 
@@ -732,6 +733,7 @@ describe('annotateArrivals —— 查詢條件與計數', () => {
     classId: CLASS,
     campusId: A as string | null,
     eventDate: TODAY,
+    excusedStudentIds: new Set<string>(),
     ...over,
   });
 
@@ -759,6 +761,21 @@ describe('annotateArrivals —— 查詢條件與計數', () => {
     });
     const r = await annotateArrivals(db as never, poolOf(db), ORG, [sess()]);
     expect(r.data?.[0]?.checkedInCount).toBe(1);
+  });
+
+  // #3215：先掃碼、又請了假 —— 請假那邊已經算了他，這裡再算就會「到＋沒到＋請假」大於應到
+  it('有卡又請假的人只算請假；那堂沒請假的照算，回應不帶名單', async () => {
+    const db = filteringDb({
+      ...base,
+      enrollments: [enr('s1'), enr('s2')],
+      daily_checkins: [chk('s1'), chk('s2')],
+    });
+    const r = await annotateArrivals(db as never, poolOf(db), ORG, [
+      sess({ excusedStudentIds: new Set(['s1']) }),
+      sess(),
+    ]);
+    expect(r.data?.map((s) => s.checkedInCount)).toEqual([1, 2]);
+    expect(r.data?.[0]).not.toHaveProperty('excusedStudentIds');
   });
 
   it('只算這一班的人：同頁另一班的到班不灌進來', async () => {
