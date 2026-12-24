@@ -153,6 +153,14 @@ export function checkinFailure(err: unknown): CheckinFailure {
       retry: false,
     };
   }
+  // 退班生效後（#3277）：卡是對的、人已經不讀了
+  if (status === 409 && code === 'WITHDRAWN') {
+    return {
+      title: '已退班，請洽櫃台',
+      note: '這次沒有記到班，也不會通知家長。',
+      retry: false,
+    };
+  }
   if (status === 409 && code === 'LEGACY_CARD') {
     return {
       title: '這是舊版的卡',

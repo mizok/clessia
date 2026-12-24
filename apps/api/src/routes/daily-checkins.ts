@@ -8,6 +8,8 @@ import { assertAttendanceWindow } from '../lib/attendance-window-check';
 import { logAudit } from '../utils/audit';
 import { getCampusScope, isCampusAllowed } from '../lib/campus-scope';
 import { resourceCampusAllowed, studentWriteScope } from '../lib/campus-write-guard';
+import { hasTrialOn } from '../lib/trial-roster';
+import { isWithdrawnOn } from '../lib/withdraw-enrollment';
 import { DbUuidSchema } from '../lib/validation';
 import { resolveAttendanceModes } from '../lib/attendance-mode';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
@@ -113,7 +115,7 @@ app.openapi(
       404: { description: '學生不存在／認不得這張卡（CARD_NOT_FOUND）' },
       409: {
         description:
-          '學生已停用（STUDENT_INACTIVE）／卡已作廢（CARD_REVOKED）／舊版卡（QR＝學生 id）已停用（LEGACY_CARD）',
+          '學生已停用（STUDENT_INACTIVE）／已退班（WITHDRAWN）／卡已作廢（CARD_REVOKED）／舊版卡（QR＝學生 id）已停用（LEGACY_CARD）',
       },
       500: { description: '伺服器錯誤' },
     },
@@ -219,6 +221,31 @@ app.openapi(
       return c.json({ error: '已超過補登期限，請聯繫管理員' }, 403);
     }
 
+    // 退班的人不收卡（擁有者 2026-12-24 R15，#3277）：刷卡會通知家長，已經不讀了不該再發。
+    // 只看這個分校；還有別班（待繳費、停班中、還沒開課都算）或當天有試聽就照收。
+    // 只擋掃碼：櫃台在名單上標到班是人認得他，不擋
+    if (scanned) {
+      const campusIds = body.campusId ? [body.campusId] : getCampusScope(c);
+      let enrollmentQuery = supabase
+        .from('enrollments')
+        .select('status, effective_to, last_day_until, classes!inner(campus_id)')
+        .eq('org_id', orgId)
+        .eq('student_id', studentId);
+      if (campusIds) {
+        enrollmentQuery = enrollmentQuery.in('classes.campus_id', [...campusIds]);
+      }
+      const { data: enrolled, error: enrolledError } = await enrollmentQuery;
+      if (enrolledError) {
+        return c.json({ error: '讀取報名失敗', message: enrolledError.message }, 500);
+      }
+      if (isWithdrawnOn(enrolled ?? [], body.checkinDate)) {
+        const trial = await hasTrialOn(supabase, orgId, studentId, body.checkinDate, campusIds);
+        if (trial.error)
+          return c.json({ error: '讀取試聽失敗', message: trial.error.message }, 500);
+        if (!trial.data) return c.json({ error: '已退班，請洽櫃台', code: 'WITHDRAWN' }, 409);
+      }
+    }
+
     // 0. 點名方式（#1099）。**在任何寫入之前讀** —— 讀不到就不知道該不該替課堂寫出勤，
     //    停在這裡比「到班寫了、課堂出勤猜一個」好。只有分校一層（12-05）：打卡帶了分校看那間；
     //    沒帶（行政掃碼站）就讀全機構的分校，逐堂看課堂所在分校。
@@ -284,7 +311,9 @@ app.openapi(
     const confirmationScope = body.campusId ? [body.campusId] : getCampusScope(c);
     let sessionsQuery = supabase
       .from('sessions')
-      .select('id, event_id, class_id, start_time, end_time, status, classes!inner(name, campus_id)')
+      .select(
+        'id, event_id, class_id, start_time, end_time, status, classes!inner(name, campus_id)',
+      )
       .eq('org_id', orgId)
       .eq('session_date', body.checkinDate)
       .in('class_id', classIds);

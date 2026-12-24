@@ -22,6 +22,7 @@ interface ArrivalSession {
   classId: string;
   campusId: string | null;
   eventDate: string;
+  startTime: string | null;
 }
 
 /**

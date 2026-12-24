@@ -590,6 +590,7 @@ describe('annotateArrivals —— 課堂列表的模式與到班數', () => {
     classId: CLASS,
     campusId: A as string | null,
     eventDate: TODAY,
+    startTime: null,
     ...over,
   });
 
@@ -752,6 +753,7 @@ describe('annotateArrivals —— 查詢條件與計數', () => {
     classId: CLASS,
     campusId: A as string | null,
     eventDate: TODAY,
+    startTime: null,
     ...over,
   });
 

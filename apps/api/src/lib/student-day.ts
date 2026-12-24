@@ -121,7 +121,9 @@ export function buildStudentDay(input: StudentDayInput): StudentDay {
 
   const next =
     sessions.length === 0
-      ? input.upcoming.find((u) => u.status !== 'cancelled' && enrolledOn(u.classId, u.date))
+      ? input.upcoming.find(
+          (u) => u.status !== 'cancelled' && enrolledOn(u.classId, u.date, u.startTime),
+        )
       : undefined;
 
   return {

@@ -1,0 +1,334 @@
+import { Pool } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createChildDb } from '../lib/child-db';
+import { PERMISSIONS } from '../lib/permissions';
+import { normalizeCardCode } from '../lib/checkin-cards';
+import { createServiceClientFromEnv } from '../lib/supabase';
+import { addDaysToDateString } from '../lib/taipei-date';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+/**
+ * 退班的生效日、當天出席與機台拒刷（擁有者 2026-12-24 R15，#3277），對真的本機 PostgREST＋Postgres 跑。
+ */
+
+const URL = process.env['SUPABASE_URL'];
+const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
+const DB = process.env['DATABASE_URL'];
+if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
+  throw new Error(
+    '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
+  );
+}
+const run = URL && KEY && DB ? describe : describe.skip;
+
+const pool = DB ? new Pool({ connectionString: DB }) : null;
+afterAll(() => pool?.end());
+
+const ctx = { orgId: '', userId: '' };
+
+/** 退班看「今天哪幾堂還沒開始」：把現在釘在下午三點，結果不跟著跑測試的時刻變 */
+vi.mock('../lib/withdraw-enrollment', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/withdraw-enrollment')>()),
+  taipeiTimeNow: () => '15:00',
+}));
+
+vi.mock('../middleware/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middleware/auth')>();
+  const { createMiddleware } = await import('hono/factory');
+  return {
+    ...original,
+    authMiddleware: createMiddleware(async (c, next) => {
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', ctx.orgId);
+      set('userId', ctx.userId);
+      set('roles', ['admin']);
+      set('permissions', [...PERMISSIONS]);
+      set('activeRole', 'admin');
+      set('studentScope', null);
+      set('childDb', createChildDb(supabase as never, null, ctx.orgId));
+      set('campusScope', null);
+      set('auth', {
+        pool: {
+          query: pool!.query.bind(pool),
+          connect: pool!.connect.bind(pool),
+          end: async () => {},
+        },
+      });
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      await next();
+    }),
+  };
+});
+
+run('退班當天（#3277）', () => {
+  let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
+  const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
+  const q = async <T>(text: string, values: unknown[] = []) =>
+    (await pool!.query(text, values)).rows as T[];
+  const one = async (sql: string, values: unknown[]) =>
+    (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
+  const yesterday = addDaysToDateString(day, -1);
+  const fx = { campus: '', course: '', math: '', art: '', student: '' };
+  const CARD = 'CK1-AAAABBBBCCCCDDDD';
+
+  const send = (path: string, method: string, body: unknown) =>
+    app.request(
+      path,
+      { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+      env,
+    );
+  const addSession = (klass: string, start: string, end: string, status = 'scheduled') =>
+    one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, $4, $5, $6, 'unassigned')`,
+      [ctx.orgId, klass, day, start, end, status],
+    );
+  const enroll = (klass: string, from = '2026-01-01', status = 'active') =>
+    one(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, $4, 'monthly', 1000, $5)`,
+      [ctx.orgId, klass, fx.student, status, from],
+    );
+  const scan = async () => {
+    const res = await send('/api/daily-checkins', 'POST', {
+      cardCode: CARD,
+      checkinDate: day,
+      campusId: fx.campus,
+      source: 'scan',
+    });
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+  const withdraw = async (id: string, finishToday?: boolean) => {
+    const res = await send(`/api/enrollments/${id}/status`, 'PATCH', {
+      status: 'withdrawal',
+      notes: '搬家',
+      finishToday,
+    });
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+  const enrollment = async (id: string) =>
+    (
+      await q<Record<string, string | null>>(
+        `select status, effective_to::text as effective_to, last_day_until::text as last_day_until
+           from enrollments where id = $1`,
+        [id],
+      )
+    )[0]!;
+  /** `開始時間 狀態` */
+  const records = async () =>
+    (
+      await q<{ line: string }>(
+        `select to_char(s.start_time, 'HH24:MI') || ' ' || r.status as line
+           from attendance_records r join sessions s on s.event_id = r.event_id
+          where r.org_id = $1 order by 1`,
+        [ctx.orgId],
+      )
+    ).map((r) => r.line);
+  const rosterOf = async (sessionId: string) => {
+    const [s] = await q<{ event_id: string }>('select event_id from sessions where id = $1', [
+      sessionId,
+    ]);
+    const res = await app.request(`/api/attendance/roster/${s!.event_id}`, {}, env);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { students: unknown[] }).students.length;
+  };
+
+  beforeAll(async () => {
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
+    ctx.userId = admin!.user_id;
+    ctx.orgId = await one("insert into organizations (name) values ('#3277 契約：退班當天')", []);
+    const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
+      ctx.orgId,
+    ]);
+    fx.campus = await one(
+      "insert into campuses (org_id, name, attendance_mode) values ($1, '本校', 'daily_checkin')",
+      [ctx.orgId],
+    );
+    fx.course = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
+      [ctx.orgId, fx.campus, subject],
+    );
+    for (const key of ['math', 'art'] as const) {
+      fx[key] = await one(
+        'insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4)',
+        [ctx.orgId, fx.campus, fx.course, key],
+      );
+    }
+    fx.student = await one("insert into students (org_id, name, grade) values ($1, '小明', 'J1')", [
+      ctx.orgId,
+    ]);
+    await q('insert into checkin_cards (org_id, student_id, code) values ($1, $2, $3)', [
+      ctx.orgId,
+      fx.student,
+      normalizeCardCode(CARD),
+    ]);
+    app = (await import('../index')).default as never;
+  }, 120_000);
+
+  const clear = async () => {
+    for (const table of [
+      'attendance_records',
+      'daily_checkins',
+      'trial_requests',
+      'sessions',
+      'events',
+      'enrollments',
+    ]) {
+      await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+    }
+  };
+  beforeEach(clear);
+
+  afterAll(async () => {
+    if (!ctx.orgId) return;
+    await clear();
+    for (const table of [
+      'checkin_cards',
+      'notifications',
+      'audit_logs',
+      'students',
+      'classes',
+      'courses',
+      'subjects',
+      'campuses',
+    ]) {
+      await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+    }
+    await q('delete from organizations where id = $1', [ctx.orgId]);
+  });
+
+  it('不上了、今天還沒上過：生效日昨天，那堂出席清掉、到班卡留著、再刷被擋', async () => {
+    const id = await enroll(fx.math);
+    await addSession(fx.math, '17:00', '18:00');
+    expect((await scan()).status).toBe(201);
+    expect(await records()).toEqual(['17:00 present']);
+    const today = await app.request(`/api/enrollments/${id}/withdrawal-today`, {}, env);
+    expect(await today.json()).toEqual({ data: { upcoming: ['17:00'] } });
+
+    expect((await withdraw(id)).status).toBe(200);
+    expect(await enrollment(id)).toEqual({
+      status: 'withdrawal',
+      effective_to: yesterday,
+      last_day_until: null,
+    });
+    expect(await records()).toEqual([]);
+    expect(await q('select id from daily_checkins where org_id = $1', [ctx.orgId])).toHaveLength(1);
+    expect(await scan()).toMatchObject({ status: 409, body: { code: 'WITHDRAWN' } });
+  });
+
+  it('不上了、今天已經上過一堂：生效日今天，只留上過的那堂；剩下那堂名單沒有他、再刷被擋', async () => {
+    const id = await enroll(fx.math);
+    const morning = await addSession(fx.math, '10:00', '11:00');
+    const evening = await addSession(fx.math, '17:00', '18:00');
+    expect((await scan()).status).toBe(201);
+    // 補上早上那堂：出席可能因為已經下課而沒寫，這裡驗的是退班不去動它
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
+       select org_id, event_id, $2, 'present', 'system' from sessions where id = $1
+       on conflict (event_id, student_id) do update set status = 'present'`,
+      [morning, fx.student],
+    );
+
+    expect((await withdraw(id, false)).status).toBe(200);
+    expect(await enrollment(id)).toEqual({
+      status: 'withdrawal',
+      effective_to: day,
+      last_day_until: '17:00:00',
+    });
+    expect(await records()).toEqual(['10:00 present']);
+    expect(await rosterOf(morning)).toBe(1);
+    expect(await rosterOf(evening)).toBe(0);
+    expect(await scan()).toMatchObject({ status: 409, body: { code: 'WITHDRAWN' } });
+  });
+
+  it('會上完再走：生效日今天，之後刷卡照常算出席', async () => {
+    const id = await enroll(fx.math);
+    const evening = await addSession(fx.math, '17:00', '18:00');
+    expect((await withdraw(id, true)).status).toBe(200);
+    expect(await enrollment(id)).toEqual({
+      status: 'withdrawal',
+      effective_to: day,
+      last_day_until: null,
+    });
+    expect((await scan()).status).toBe(201);
+    expect(await records()).toEqual(['17:00 present']);
+    expect(await rosterOf(evening)).toBe(1);
+  });
+
+  it.each([
+    ['在讀', 'active', '2026-01-01'],
+    ['待繳費', 'pending_payment', '2026-01-01'],
+    ['停班中', 'suspended', '2026-01-01'],
+    ['還沒開課', 'active', '2099-01-01'],
+  ])('這個分校還有別班（%s）：照收，退掉的那班不算', async (_, status, from) => {
+    const id = await enroll(fx.math);
+    await enroll(fx.art, from, status);
+    await addSession(fx.math, '17:00', '18:00');
+    await addSession(fx.art, '19:00', '20:00');
+    expect((await withdraw(id)).status).toBe(200);
+    const res = await scan();
+    expect(res.status).toBe(201);
+    expect((res.body['todaySessions'] as { startTime: string }[]).map((s) => s.startTime)).toEqual(
+      status === 'active' && from < day ? ['19:00:00'] : [],
+    );
+    expect(await records()).toEqual(status === 'active' && from < day ? ['19:00 present'] : []);
+  });
+
+  it('別班的出席不動；當天有試聽照收；櫃台在名單上標到班不擋', async () => {
+    const id = await enroll(fx.math);
+    const other = await enroll(fx.art);
+    await addSession(fx.math, '17:00', '18:00');
+    const art = await addSession(fx.art, '19:00', '20:00');
+    await scan();
+    expect((await withdraw(id)).status).toBe(200);
+    expect(await records()).toEqual(['19:00 present']);
+
+    expect((await withdraw(other)).status).toBe(200);
+    expect((await scan()).status).toBe(409);
+    const manual = await send('/api/daily-checkins', 'POST', {
+      studentId: fx.student,
+      checkinDate: day,
+      campusId: fx.campus,
+    });
+    expect(manual.status).toBe(201);
+
+    const trial = await one(
+      `insert into trial_requests (org_id, student_id, course_id, status, requested_by)
+       values ($1, $2, $3, 'scheduled', $4)`,
+      [ctx.orgId, fx.student, fx.course, ctx.userId],
+    );
+    await q('insert into trial_sessions (trial_request_id, session_id) values ($1, $2)', [
+      trial,
+      art,
+    ]);
+    expect((await scan()).status).toBe(201);
+  });
+
+  it('今天才開始、還沒上過就不上了：退班日會早於報名日 → 400，什麼都沒改', async () => {
+    const id = await enroll(fx.math, day);
+    await addSession(fx.math, '17:00', '18:00');
+    await scan();
+    expect(await withdraw(id)).toMatchObject({
+      status: 400,
+      body: { error: 'WITHDRAW_BEFORE_START' },
+    });
+    expect(await enrollment(id)).toMatchObject({ status: 'active', effective_to: null });
+    expect(await records()).toEqual(['17:00 present']);
+  });
+
+  it('停課的堂不算還沒開始的課', async () => {
+    const id = await enroll(fx.math);
+    await addSession(fx.math, '17:00', '18:00', 'cancelled');
+    const today = await app.request(`/api/enrollments/${id}/withdrawal-today`, {}, env);
+    expect(await today.json()).toEqual({ data: { upcoming: [] } });
+    expect((await withdraw(id)).status).toBe(200);
+    expect(await enrollment(id)).toMatchObject({ effective_to: day, last_day_until: null });
+  });
+});

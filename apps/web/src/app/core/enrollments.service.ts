@@ -313,8 +313,19 @@ export class EnrollmentsService {
     id: string,
     status: EnrollmentStatus,
     notes?: string,
+    /** 只給退班：今天還沒開始的課會上完再走（#3277） */
+    finishToday?: boolean,
   ): Observable<{ data: Enrollment }> {
-    return this.http.patch<{ data: Enrollment }>(`${this.base}/${id}/status`, { status, notes });
+    return this.http.patch<{ data: Enrollment }>(`${this.base}/${id}/status`, {
+      status,
+      notes,
+      finishToday,
+    });
+  }
+
+  /** 今天這班還沒開始的課（`HH:MM`）：退班視窗決定要不要問「不上了／會上完再走」（#3277） */
+  withdrawalToday(id: string): Observable<{ data: { upcoming: string[] } }> {
+    return this.http.get<{ data: { upcoming: string[] } }>(`${this.base}/${id}/withdrawal-today`);
   }
 
   delete(id: string): Observable<void> {

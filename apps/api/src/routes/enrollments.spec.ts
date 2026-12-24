@@ -2683,7 +2683,7 @@ describe('B3 —— 報名的計費 API', () => {
       await app.request(`/api/enrollments/${CLASS_ID}/status`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ status: 'withdrawal', notes: '轉學' }),
+        body: JSON.stringify({ status: 'suspended', notes: '家長出國' }),
       });
       await flush();
 

@@ -95,6 +95,7 @@ import { PageOpenComponent } from '@shared/components/page-open/page-open.compon
 import { SkeletonComponent } from '@shared/components/skeleton/skeleton.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 import { CampusScopeLineComponent } from '@shared/components/campus-scope-line/campus-scope-line.component';
+import { FINISH_TODAY, withdrawChoice, withdrawFailure } from './withdraw-choice.util';
 @Component({
   selector: 'app-enrollments',
   imports: [
@@ -571,8 +572,23 @@ export class EnrollmentsPage {
       });
   }
 
-  /** 同班級頁的「退班」：要填原因，寫 withdrawal（API 同時把生效迄寫成今天） */
+  /** 同班級頁的「退班」：要填原因；今天還有沒開始的課就多問一題，生效日由 API 算（#3277） */
   private confirmEnd(enrollment: Enrollment): void {
+    this.enrollmentsService
+      .withdrawalToday(enrollment.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ data }) => this.openEnd(enrollment, data.upcoming),
+        error: () =>
+          this.messageService.add({
+            severity: 'error',
+            summary: '沒有讀到今天的課',
+            detail: '可能是連線問題，請再按一次終止報名',
+          }),
+      });
+  }
+
+  private openEnd(enrollment: Enrollment, upcoming: readonly string[]): void {
     this.dialogService
       .open(ConfirmDialogComponent, {
         header: '終止報名',
@@ -587,14 +603,15 @@ export class EnrollmentsPage {
           acceptSeverity: 'danger',
           requireNotes: true,
           notesPlaceholder: '例如：搬家、時間衝突',
+          choice: withdrawChoice(upcoming),
         },
       })
       ?.onClose.pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((result?: { notes?: string } | boolean) => {
+      .subscribe((result?: { notes?: string; choice?: string } | boolean) => {
         if (!result) return;
-        const notes = typeof result === 'object' ? result.notes : undefined;
+        const { notes, choice } = typeof result === 'object' ? result : {};
         this.enrollmentsService
-          .updateStatus(enrollment.id, 'withdrawal', notes)
+          .updateStatus(enrollment.id, 'withdrawal', notes, choice === FINISH_TODAY)
           .pipe(takeUntilDestroyed(this.destroyRef))
           .subscribe({
             next: () => {
@@ -605,11 +622,11 @@ export class EnrollmentsPage {
               });
               this.resetToFirstPage();
             },
-            error: () =>
+            error: (err: unknown) =>
               this.messageService.add({
                 severity: 'error',
                 summary: '終止失敗',
-                detail: '請稍後再試',
+                detail: withdrawFailure(err),
               }),
           });
       });

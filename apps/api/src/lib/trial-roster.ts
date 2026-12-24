@@ -30,7 +30,7 @@ interface Row {
 }
 
 interface Client {
-  from(table: string): any;  
+  from(table: string): any;
 }
 
 /** 讀失敗回 error（呼叫端回 500）—— 不能當成「沒有試聽生」 */
@@ -63,8 +63,31 @@ export async function trialStudentsOfSession(
   return { data: [...seen.values()], error: null };
 }
 
+/** 這個學生那天有沒有試聽（退班生來試聽別班，機台照收，#3277）。`campusIds` 是 null＝不限分校 */
+export async function hasTrialOn(
+  supabase: Client,
+  orgId: string,
+  studentId: string,
+  date: string,
+  campusIds: readonly string[] | null,
+): Promise<{ data: boolean; error: { message: string } | null }> {
+  let query = supabase
+    .from('trial_sessions')
+    .select(
+      'session_id, trial_requests!inner(student_id, status, org_id), sessions!inner(session_date, status, classes!inner(campus_id))',
+    )
+    .eq('trial_requests.org_id', orgId)
+    .eq('trial_requests.student_id', studentId)
+    .in('trial_requests.status', TRIAL_ROSTER_STATUSES)
+    .eq('sessions.session_date', date)
+    .neq('sessions.status', 'cancelled');
+  if (campusIds) query = query.in('sessions.classes.campus_id', [...campusIds]);
+  const { data, error } = await query.limit(1);
+  return { data: (data ?? []).length > 0, error };
+}
+
 interface ChildClient {
-  from(table: string, studentIdColumn: string): { select(columns: string): any };  
+  from(table: string, studentIdColumn: string): { select(columns: string): any };
 }
 
 /**
