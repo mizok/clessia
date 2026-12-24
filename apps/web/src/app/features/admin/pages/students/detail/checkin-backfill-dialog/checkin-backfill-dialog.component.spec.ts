@@ -167,6 +167,7 @@ describe('補登到班（#3283）', () => {
     expect(dateInput().max).toBe(TODAY);
     await setDate('2026-12-25');
     expect(hint()).toBe('不能補登未來的日期');
+    expect(sessions()).toEqual([]);
     await submit();
     expect(checkIn).not.toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();

@@ -63,7 +63,8 @@ export class CheckinBackfillDialogComponent {
 
   protected readonly groups = computed<CampusGroup[]>(() =>
     this.data.attendance.campuses.flatMap((c) => {
-      if (c.mode !== 'daily_checkin') return [];
+      // 未來的日子不列課（只留「不能補登未來的日期」那一行）
+      if (c.mode !== 'daily_checkin' || this.date() > this.today()) return [];
       const day = c.days.find((d) => d.date === this.date());
       const sessions = (day?.sessions ?? [])
         .filter((s) => s.status !== 'cancelled')
