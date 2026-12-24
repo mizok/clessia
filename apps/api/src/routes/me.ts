@@ -422,14 +422,14 @@ app.openapi(
     const { data, error } = await c
       .get('supabase')
       .from('parents')
-      .select('id, parent_student_relations(student_id)')
+      .select('parent_student_relations(count)')
       .eq('org_id', c.get('orgId'))
       .eq('user_id', c.get('userId'))
       .maybeSingle();
     if (error) return c.json({ error: '讀取家長身分失敗', code: 'DB_ERROR' }, 500);
-    const relations = (data as { parent_student_relations?: unknown[] } | null)
-      ?.parent_student_relations;
-    return c.json({ hasChildren: (relations ?? []).length > 0 }, 200);
+    const children = (data as { parent_student_relations: Array<{ count: number }> } | null)
+      ?.parent_student_relations[0]?.count;
+    return c.json({ hasChildren: (children ?? 0) > 0 }, 200);
   },
 );
 

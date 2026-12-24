@@ -194,7 +194,7 @@ run('POST /api/me/parent-identity：管理員自己開啟家長身分', () => {
     const [{ id: parentId }] = await mine();
 
     const [{ id: studentId }] = await q<{ id: string }>(
-      "insert into students (org_id, name) values ($1, '孩子') returning id",
+      "insert into students (org_id, name, grade) values ($1, '孩子', 'J2') returning id",
       [ctx.orgId],
     );
     await q('insert into parent_student_relations (parent_id, student_id) values ($1, $2)', [
