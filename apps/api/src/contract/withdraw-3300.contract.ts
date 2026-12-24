@@ -384,6 +384,18 @@ run('退班結算（#3300）', () => {
     expect(byId).toEqual({ [old]: 3000, [next]: 0 });
   });
 
+  it('插班的帳單已經折過：報名之前那幾堂不進分母', async () => {
+    const e = await enroll(fx.math, ago(15), 'active');
+    // 報名前上過的一堂（別人的課），這班整期 3 堂、他報名後 2 堂
+    await mark(fx.math, ago(30), 'absent');
+    await mark(fx.math, ago(10), 'present');
+    await mark(fx.math, addDaysToDateString(day, 5), 'on_leave');
+    const id = await termBill(e, 2000);
+    expect((await quote(e)).data.open).toMatchObject([
+      { id, usage: { used: 1, total: 2 }, usedAmount: 1000 },
+    ]);
+  });
+
   it('折扣跟著比例走；同單別班的錢不動、不算進這班', async () => {
     const e = await term();
     const alone = await termBill(e, 4000, [['adjustment', -1000, null]]);
@@ -503,6 +515,18 @@ run('退班結算（#3300）', () => {
       ],
     });
     expect(await packs()).toEqual([{ id: b.first.pack, n: 2 }]);
+
+    // 全部照收：錢收了，沒用到的堂數留著
+    await clear();
+    const f = await setup();
+    await withdraw(f.e, {
+      lastDay: day,
+      invoices: [
+        { id: f.first.id, choice: 'full', charge: 1000 },
+        { id: f.second.id, choice: 'full', charge: 2000 },
+      ],
+    });
+    expect((await packs()).map((x) => x.n)).toEqual([2, 4]);
   });
 
   it('餐：最後上課日之後、那天這間分校沒有別的課才列；取消後開過帳單的一起扣', async () => {
@@ -647,6 +671,9 @@ run('退班結算（#3300）', () => {
     );
     expect(await planAt(e, '09:00')).toMatchObject({ meals: [{ date: day }] });
     expect(await planAt(e, '12:00')).toMatchObject({ meals: [] });
+    // 今天本來就沒有課（最後上課日是今天）也要列
+    await q('update sessions set session_date = $2 where org_id = $1', [ctx.orgId, ago(1)]);
+    expect(await planAt(e, '12:00')).toMatchObject({ lastDay: day, meals: [{ date: day }] });
   });
 
   it('按天折算的機構照天數算，寫明是天', async () => {
