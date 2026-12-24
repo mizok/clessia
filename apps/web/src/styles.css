@@ -1164,6 +1164,9 @@
     --motion-short: calc(0.15s * var(--motion-scale));
     --motion-expand: calc(0.3s * var(--motion-scale));
     --motion-pane: calc(0.32s * var(--motion-scale));
+    /* 手機翻頁放手後滑完／彈回的上下限：時長依放手速度算，夾在這之間（tab-swipe，#3200） */
+    --motion-settle-min: calc(0.15s * var(--motion-scale));
+    --motion-settle-max: calc(0.3s * var(--motion-scale));
     /* 文字替換（appTextSwap，#1895／#2023）：使用者 10-23 嫌「淡入淡出很不明顯」，調慢、加重。出場仍比進場短 */
     --text-swap-exit: calc(0.35s * var(--motion-scale));
     --text-swap-enter: calc(0.65s * var(--motion-scale));

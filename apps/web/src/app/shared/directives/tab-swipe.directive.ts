@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 
 import { SWIPE_DIR_INFO, TAB_PAGER_INFO, type SwipeDirection } from '@core/route-transition';
 import { TabReuseStrategy } from '@core/tab-reuse.strategy';
+import { MOTION_BASE_MS, motionMs } from '@shared/utils/motion.util';
 
 /** 放手時水平位移至少這麼多才換頁（同課表週列） */
 export const TAB_SWIPE_THRESHOLD_PX = 40;
@@ -13,9 +14,6 @@ const MIN_FLING_PX = 12;
 const EDGE_MAX_PX = 48;
 /** iOS 從左緣往右滑是「上一頁」，那 24px 讓給系統 */
 export const EDGE_GUARD_PX = 24;
-/** 放手後滑完（commit）／彈回的時長區間：依放手速度算，夾在這之間（#3200） */
-export const SETTLE_MIN_MS = 150;
-export const SETTLE_MAX_MS = 300;
 /** `--arrive`（motion.md 的進場曲線）`cubic-bezier(0.23, 1, 0.32, 1)` 的起始斜率＝1/0.23 */
 const ARRIVE_X1 = 0.23;
 /**
@@ -346,14 +344,18 @@ function unpin(pins: readonly Pin[]): void {
 
 /**
  * 放手後的動畫（#3200）：曲線是 `--arrive` `cubic-bezier(0.23, 1, 0.32, 1)` 的變形，起始速度接手指的速度。
- * `--arrive` 起始速度是平均速度的 1/0.23 倍，所以時長＝距離／速度 × (1/0.23)，夾在 150–300ms；
+ * `--arrive` 起始速度是平均速度的 1/0.23 倍，所以時長＝距離／速度 × (1/0.23)，
+ * 夾在 `--motion-settle-min`／`-max`（150–300ms）之間。整段都乘全站倍率（#3201），不只上下限；
  * 夾到邊了，改調 x1 讓起始速度仍接得上（太快的甩 x1 變小、慢放 x1 變大但最多 0.5，不往回彈）。
  * `v`：朝目標方向的速度（px/ms，≥ 0）
  */
 export function settleMotion(distance: number, v: number): { ms: number; easing: string } {
-  if (distance <= 0) return { ms: SETTLE_MIN_MS, easing: 'var(--arrive)' };
-  const raw = v > 0 ? distance / v / ARRIVE_X1 : SETTLE_MAX_MS;
-  const ms = Math.round(Math.min(SETTLE_MAX_MS, Math.max(SETTLE_MIN_MS, raw)));
+  const min = motionMs('--motion-settle-min');
+  const max = motionMs('--motion-settle-max');
+  if (distance <= 0) return { ms: min, easing: 'var(--arrive)' };
+  const scale = max / MOTION_BASE_MS['--motion-settle-max'];
+  const raw = v > 0 ? (distance / v / ARRIVE_X1) * scale : max;
+  const ms = Math.round(Math.min(max, Math.max(min, raw)));
   // 起始斜率要是 v × ms / distance；cubic-bezier(x1, 1, …) 的起始斜率是 1/x1
   const slope = (v * ms) / distance;
   const x1 = slope > 0 ? Math.min(0.5, Math.max(0.05, 1 / slope)) : 0.5;

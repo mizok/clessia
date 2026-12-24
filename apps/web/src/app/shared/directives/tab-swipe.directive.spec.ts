@@ -5,12 +5,11 @@ import { Router } from '@angular/router';
 
 import { SWIPE_DIR_INFO, TAB_PAGER_INFO } from '@core/route-transition';
 import { TabReuseStrategy } from '@core/tab-reuse.strategy';
-import {
-  SETTLE_MAX_MS,
-  SETTLE_MIN_MS,
-  TabSwipeDirective,
-  settleMotion,
-} from './tab-swipe.directive';
+import { MOTION_BASE_MS } from '@shared/utils/motion.util';
+import { TabSwipeDirective, settleMotion } from './tab-swipe.directive';
+
+const SETTLE_MIN_MS = MOTION_BASE_MS['--motion-settle-min'];
+const SETTLE_MAX_MS = MOTION_BASE_MS['--motion-settle-max'];
 
 const TABS = [
   { route: '/admin/dashboard', label: '儀表板' },
@@ -480,6 +479,23 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       expect(settleMotion(300, 5).easing).toBe('cubic-bezier(0.230, 1, 0.32, 1)');
       // 慢放：x1 變大（起步慢一點）但最多 0.5
       expect(settleMotion(300, 0).easing).toBe('cubic-bezier(0.500, 1, 0.32, 1)');
+    });
+
+    it('全站倍率放慢時整段跟著放慢，起始速度仍等於手指的速度（#3201）', () => {
+      const root = document.documentElement.style;
+      root.setProperty('--motion-settle-min', 'calc(0.15s * 1.5)');
+      root.setProperty('--motion-settle-max', 'calc(0.3s * 1.5)');
+      try {
+        expect(settleMotion(300, 10).ms).toBe(225);
+        expect(settleMotion(300, 0).ms).toBe(450);
+        const { ms, easing } = settleMotion(300, 5); // 1.0 倍是 261
+        expect(ms).toBe(391);
+        const x1 = Number(/cubic-bezier\(([\d.]+)/.exec(easing)![1]);
+        expect(300 / ms / x1).toBeCloseTo(5, 1); // 起始斜率 1/x1 × 平均速度
+      } finally {
+        root.removeProperty('--motion-settle-min');
+        root.removeProperty('--motion-settle-max');
+      }
     });
 
     it('實際放手：快甩的 transition 比慢放短', () => {
