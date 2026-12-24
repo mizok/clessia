@@ -1,5 +1,6 @@
 import type { AppEnv } from '../index';
 import { applyCampusFilter, type CampusScope } from './campus-scope';
+import { backfillCheckinAttendance } from './checkin-attendance';
 import { inOrg } from './org-scope';
 
 /**
@@ -296,6 +297,25 @@ export async function ensureAttendanceSessionEvents(input: {
     // 其餘讀取端要嘛用已知 id 查、要嘛配 `!inner` 排除掉沒有 session 的列），
     // 為了清一筆看不見的垃圾而讓整份課表 400，代價完全不對等。
     await inOrg(supabase.from('events').delete().in('id', unclaimedEventIds), orgId);
+  }
+
+  // 打完卡才建出 event 的課，補上打卡該寫的出勤（#3210）。只看認領到的：沒搶到的由搶到的那個請求補。
+  // 失敗不擋課表：event 已經認領，擋下來重試也不會再走到這裡
+  const lost = new Set(unclaimedEventIds);
+  const { error: backfillError } = await backfillCheckinAttendance(
+    supabase,
+    orgId,
+    eventsToInsert.flatMap((event, index) => {
+      const session = missingSessions[index] as unknown as {
+        id: string;
+        class_id: string;
+        status: string;
+      };
+      return lost.has(event.id) ? [] : [{ ...event, sessions: session }];
+    }),
+  );
+  if (backfillError) {
+    console.error('[attendance-events] 補打卡出勤失敗:', backfillError.message);
   }
 
   // 回**真的認領到幾筆**，不是「本來想建幾筆」—— 後者在有競爭時會誇大
