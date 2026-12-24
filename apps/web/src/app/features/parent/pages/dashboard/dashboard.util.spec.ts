@@ -328,6 +328,17 @@ describe('dashboard.util', () => {
     expect(status([], arrival, '18:00')[0]).toBe('今天沒有課 · 補登到班。');
   });
 
+  it('今天有課、只有人工標記（time null）：算到了，寫老師確認／補登，手足列也一樣（#3213）', () => {
+    const arrival = (recordedByRole: 'admin' | 'teacher'): TodayArrival => ({
+      time: null,
+      recordedByRole,
+      dailyCampusIds: new Set(['daily-1']),
+    });
+    expect(status([ses(TODAY)], arrival('teacher'), '18:00')[0]).toBe('老師確認到班了。');
+    expect(status([ses(TODAY)], arrival('admin'), '18:00')[0]).toBe('補登到班了。');
+    expect(siblingToday([ses(TODAY)], arrival('teacher'), TODAY, at('18:00'))).toBe('老師確認到班');
+  });
+
   describe('③B 今天的課', () => {
     it('今天有課顯示今天；否則接下來 3 天；再沒有就接下來 3 堂', () => {
       expect(shownSessions([ses(TODAY), ses('2026-10-23')], TODAY)).toEqual({
