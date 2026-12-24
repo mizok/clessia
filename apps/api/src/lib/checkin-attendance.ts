@@ -35,7 +35,8 @@ export interface CheckinCard {
 
 /**
  * 替到班卡補當天課堂的出勤 —— **「一張卡寫哪幾堂」只有這一份**（#3210）。
- * 打卡當下（`writeDailyCheckin`）與打卡後才建出 event 的課（`backfillCheckinAttendance`）都走它。
+ * 打卡當下（`writeDailyCheckin`）、打卡後才建出 event 的課（`backfillCheckinAttendance`）、
+ * 復課的堂（`lib/uncancel-attendance.ts`）都走它。
  *
  * - 隨堂點名分校的課不寫（rules/attendance-rules.md 1.2），只寫實際有報名、沒停課的課（`enrolledEventIds`）
  * - 被假單蓋到的寫 `on_leave` 不寫 `present`（#1201）：請假連動只寫得到建單當下**已經存在**的 event
@@ -97,7 +98,21 @@ export async function backfillCheckinAttendance(
   created: ReadonlyArray<CheckinEvent & { event_date: string }>,
 ): Promise<{ error: { message: string } | null }> {
   const date = getCurrentTaipeiDateString();
-  const events = created.filter((event) => event.event_date === date);
+  return fillAttendanceFromCards(
+    supabase,
+    orgId,
+    date,
+    created.filter((event) => event.event_date === date),
+  );
+}
+
+/** `date` 這天的 `events`，替當天有卡、在籍的學生補出勤（只補沒有的）。加開（#3210）與復課（#3229）共用 */
+export async function fillAttendanceFromCards(
+  supabase: SupabaseClient,
+  orgId: string,
+  date: string,
+  events: ReadonlyArray<CheckinEvent>,
+): Promise<{ error: { message: string } | null }> {
   if (events.length === 0) return { error: null };
 
   const campusIds = [...new Set(events.flatMap((e) => (e.campus_id ? [e.campus_id] : [])))];

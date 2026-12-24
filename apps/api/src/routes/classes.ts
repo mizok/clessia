@@ -1,5 +1,6 @@
 import { OCCUPYING_SESSION_STATUSES } from '../lib/session-occupancy';
 import { completeTakenSessions } from '../lib/session-completion';
+import { fillUncancelledAttendance } from '../lib/uncancel-attendance';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { loadDisplayName } from '../lib/display-name';
 import { createMiddleware } from 'hono/factory';
@@ -3516,6 +3517,13 @@ app.openapi(
 
       // #2546：復課的堂若已點名過，回到 completed（不是 scheduled）
       await completeTakenSessions(supabase, orgId, processableIds);
+
+      // #3229：停課期間刷過卡的在籍者補出勤
+      await fillUncancelledAttendance(
+        supabase,
+        orgId,
+        targetSessions.filter((session) => processableIds.includes(session.id)),
+      );
 
       // #1693：這支不寫流水，通知照樣發（Q3）
       const batchId = crypto.randomUUID();
