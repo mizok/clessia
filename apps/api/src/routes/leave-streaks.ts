@@ -6,6 +6,7 @@ import { studentInScope } from '../lib/invoice-campus-scope';
 import {
   STREAK_WINDOW_DAYS,
   loadLeaveStreaks,
+  reviewCovering,
   type ReviewedLeaveStreak,
 } from '../lib/leave-streak';
 import { findInOrg } from '../lib/org-scope';
@@ -45,6 +46,8 @@ const StreakDetailSchema = z
     days: z.array(
       z.object({
         date: z.string(),
+        /** 那天有到班卡：不打斷連續請假，只旁註（R10） */
+        checkedIn: z.boolean(),
         sessions: z.array(
           z.object({
             sessionId: z.string(),
@@ -73,6 +76,20 @@ const StreakDetailSchema = z
     review: ReviewSchema,
   })
   .openapi('LeaveStreakDetail');
+
+/**
+ * 標過已處理、但段已經不成立的（假被刪或改短，R11）：段不在了，已處理列還在——不列出來的話，
+ * 通知點進來找不到東西（#3199 B8-3／B8-4）。先前依它調過的費用要人回頭看；看完按「復原」收掉。
+ */
+const BrokenReviewSchema = z
+  .object({
+    id: z.string(),
+    firstDay: z.string(),
+    lastDay: z.string(),
+    reviewerName: z.string().nullable(),
+    reviewedAt: z.string(),
+  })
+  .openapi('BrokenLeaveStreakReview');
 
 type Row = Record<string, unknown>;
 
@@ -186,7 +203,11 @@ app.openapi(
         description: 'OK',
         content: {
           'application/json': {
-            schema: z.object({ threshold: z.number().int(), data: z.array(StreakDetailSchema) }),
+            schema: z.object({
+              threshold: z.number().int(),
+              data: z.array(StreakDetailSchema),
+              broken: z.array(BrokenReviewSchema),
+            }),
           },
         },
       },
@@ -207,24 +228,34 @@ app.openapi(
 
     const range = recentRange();
     try {
-      const { byStudent, threshold } = await loadLeaveStreaks(
+      const { byStudent, threshold, reviewsByStudent } = await loadLeaveStreaks(
         supabase,
         orgId,
         [id],
         range.from,
         range.to,
       );
-      const streaks = (byStudent.get(id) ?? []).filter(
-        (s) => s.lastDay >= range.lastFrom && s.lastDay <= range.lastTo,
+      const all = byStudent.get(id) ?? [];
+      const streaks = all.filter((s) => s.lastDay >= range.lastFrom && s.lastDay <= range.lastTo);
+      const brokenReviews = (reviewsByStudent.get(id) ?? []).filter(
+        (r) =>
+          r.last_day >= range.lastFrom &&
+          r.last_day <= range.lastTo &&
+          !all.some((s) => reviewCovering(s, [r])),
       );
-      if (streaks.length === 0) return c.json({ threshold, data: [] }, 200);
+      if (streaks.length === 0 && brokenReviews.length === 0) {
+        return c.json({ threshold, data: [], broken: [] }, 200);
+      }
 
       const dates = streaks.flatMap((s) => s.days.map((d) => d.date));
       const classIds = [
         ...new Set(streaks.flatMap((s) => s.days.flatMap((d) => d.sessions.map((x) => x.classId)))),
       ];
       const reviewerIds = [
-        ...new Set(streaks.flatMap((s) => (s.review?.reviewed_by ? [s.review.reviewed_by] : []))),
+        ...new Set([
+          ...streaks.flatMap((s) => (s.review?.reviewed_by ? [s.review.reviewed_by] : [])),
+          ...brokenReviews.flatMap((r) => (r.reviewed_by ? [r.reviewed_by] : [])),
+        ]),
       ];
       const [meals, enrollments, reviewers, accounts] = await Promise.all([
         supabase
@@ -280,6 +311,7 @@ app.openapi(
           lastDay: streak.lastDay,
           days: streak.days.map((d) => ({
             date: d.date,
+            checkedIn: d.checkedIn,
             sessions: d.sessions.map((s) => ({
               sessionId: s.sessionId,
               classId: s.classId,
@@ -320,7 +352,14 @@ app.openapi(
           review: toReview(streak, names),
         };
       });
-      return c.json({ threshold, data }, 200);
+      const broken = brokenReviews.map((r) => ({
+        id: r.id,
+        firstDay: r.first_day,
+        lastDay: r.last_day,
+        reviewerName: names.get(r.reviewed_by ?? '') ?? null,
+        reviewedAt: r.reviewed_at,
+      }));
+      return c.json({ threshold, data, broken }, 200);
     } catch (err) {
       console.error('[leave-streaks] 查詢失敗:', err);
       return c.json({ error: '查詢失敗', code: 'SERVER_ERROR' }, 500);
