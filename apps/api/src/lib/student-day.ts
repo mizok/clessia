@@ -35,6 +35,8 @@ export interface StudentDayInput {
   enrollments: StudentDayEnrollment[];
   /** 這些班在 `date` 當天的課堂 */
   sessions: StudentDaySessionRow[];
+  /** 他當天試聽的堂，連同班名與分校（櫃台代刷才帶，#3230）；試聽不能請假，不看假單 */
+  trialSessions?: Array<StudentDaySessionRow & { className: string; campusId: string | null }>;
   /** 這個學生在 `date` 當天的出勤紀錄 */
   records: Array<{ eventId: string; status: string }>;
   /** 這個學生涵蓋 `date` 的請假單 */
@@ -98,25 +100,35 @@ export function buildStudentDay(input: StudentDayInput): StudentDay {
 
   const statusByEvent = new Map(input.records.map((r) => [r.eventId, r.status]));
 
-  const sessions = input.sessions
-    .filter((s) => enrolledOn(s.classId, input.date))
+  const enrolled = input.sessions.filter((s) => enrolledOn(s.classId, input.date));
+  const enrolledIds = new Set(enrolled.map((s) => s.sessionId));
+  const sessions = [
+    ...enrolled.map((s) => ({
+      ...s,
+      className: classNameById.get(s.classId) ?? '',
+      campusId: campusByClass.get(s.classId) ?? null,
+    })),
+    ...(input.trialSessions ?? []).filter((s) => !enrolledIds.has(s.sessionId)),
+  ]
     .sort((a, b) => (a.startTime ?? '').localeCompare(b.startTime ?? ''))
     .map((s) => {
-      const leave = input.leaves.find((l) =>
-        leaveCoversSession(l, {
-          sessionId: s.sessionId,
-          date: input.date,
-          startTime: s.startTime,
-          endTime: s.endTime,
-        }),
-      );
+      const leave = enrolledIds.has(s.sessionId)
+        ? input.leaves.find((l) =>
+            leaveCoversSession(l, {
+              sessionId: s.sessionId,
+              date: input.date,
+              startTime: s.startTime,
+              endTime: s.endTime,
+            }),
+          )
+        : undefined;
       return {
         sessionId: s.sessionId,
         eventId: s.eventId,
         startTime: hhmm(s.startTime),
         endTime: hhmm(s.endTime),
-        className: classNameById.get(s.classId) ?? '',
-        campusId: campusByClass.get(s.classId) ?? null,
+        className: s.className,
+        campusId: s.campusId,
         cancelled: s.status === 'cancelled',
         attendance: (s.eventId && statusByEvent.get(s.eventId)) || null,
         existingLeave: leave ? { startDate: leave.startDate, endDate: leave.endDate } : null,

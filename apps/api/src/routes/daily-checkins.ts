@@ -263,6 +263,7 @@ app.openapi(
       alreadyCheckedIn,
       upgradedFromManual,
       enrollmentRows,
+      trialSessions,
       coveredByLeave,
       eventIds,
     } = written;
@@ -292,11 +293,15 @@ app.openapi(
 
     // 確認資訊（#1127）。課堂讀 `sessions` 不讀 `events`：events 是讀取時才補建的，
     // 當天還沒人開過課表時它不存在。分校條件跟寫出勤同一組（指名分校，或呼叫者的範圍）。
-    const classIds = [...enrolledClassIdsOn(enrollmentRows, body.checkinDate)];
+    const enrolledClassIds = enrolledClassIdsOn(enrollmentRows, body.checkinDate);
+    const trialIds = new Set(trialSessions.map((t) => t.sessionId));
+    const classIds = [...new Set([...enrolledClassIds, ...trialSessions.map((t) => t.classId)])];
     const confirmationScope = body.campusId ? [body.campusId] : getCampusScope(c);
     let sessionsQuery = supabase
       .from('sessions')
-      .select('id, event_id, start_time, end_time, status, classes!inner(name, campus_id)')
+      .select(
+        'id, class_id, event_id, start_time, end_time, status, classes!inner(name, campus_id)',
+      )
       .eq('org_id', orgId)
       .eq('session_date', body.checkinDate)
       .in('class_id', classIds);
@@ -313,7 +318,10 @@ app.openapi(
       classIds.length > 0 ? sessionsQuery : Promise.resolve({ data: [] }),
     ]);
     const liveSessions = ((sessionRows ?? []) as Array<Record<string, any>>).filter(
-      (row) => !isCancelledSession(row),
+      (row) =>
+        !isCancelledSession(row) &&
+        // 只試聽的班，同一天的別堂不是他的課
+        (enrolledClassIds.has(row['class_id'] as string) || trialIds.has(row['id'] as string)),
     );
     // 寫完之後讀回實際紀錄 —— 畫面講「已記出席／請假」要講真的，不是猜這次寫了什麼
     const sessionEventIds = liveSessions
@@ -346,7 +354,10 @@ app.openapi(
           className: (klass?.name as string | undefined) ?? '',
           startTime,
           endTime,
-          onLeave: coveredByLeave({ sessionId, date: body.checkinDate, startTime, endTime }),
+          // 試聽不能請假（specs/admin/enrollment/trials.md 顯示第 2 點）
+          onLeave:
+            enrolledClassIds.has(row['class_id'] as string) &&
+            coveredByLeave({ sessionId, date: body.checkinDate, startTime, endTime }),
           attendance: ((eventId && statusByEvent.get(eventId)) || null) as
             'present' | 'absent' | 'on_leave' | null,
         };
