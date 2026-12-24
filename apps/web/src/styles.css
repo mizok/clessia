@@ -688,6 +688,10 @@
     background: var(--zinc-100);
     color: var(--zinc-900);
   }
+  .dialog-header-inline__close:focus-visible {
+    outline: 2px solid var(--accent-500);
+    outline-offset: -2px;
+  }
   .dialog-header-inline__close .pi {
     font-size: 14px;
   }
