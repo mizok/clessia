@@ -395,7 +395,13 @@ app.openapi(
 
     const days = buildDays(sessions);
     const heldToday = sessions.filter((s) => s.date === today && s.status !== 'cancelled');
-    const next = sessions.find((s) => s.date > today && s.status !== 'cancelled');
+    // 今天加開、還沒開始的堂也是「下一堂」；標頭「今天 …有課」已經寫的那一堂不重複（#3213）
+    const next = sessions.find(
+      (s) =>
+        s !== heldToday[0] &&
+        s.status !== 'cancelled' &&
+        (s.date > today || (s.date === today && !started(s))),
+    );
 
     const nameOf = new Map(
       ((campusRows.data ?? []) as Array<{ id: string; name: string }>).map((r) => [r.id, r.name]),

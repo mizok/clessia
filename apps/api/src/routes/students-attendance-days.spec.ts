@@ -191,6 +191,37 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     expect(body.nextSession).toEqual({ date: '2026-03-12', startTime: '18:00', className: '數學' });
   });
 
+  // #3213：加開在今天稍晚的堂也是「下一堂」；標頭已寫的那一堂不重複
+  it('今天還有第二堂沒開始 → nextSession 是今天那堂，不跳到後天', async () => {
+    const res = await request(
+      `/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`,
+      null,
+      null,
+      [],
+      'absent',
+      [session('s10b', 'c-daily', '2026-03-10', '19:00')],
+    );
+    const body = (await res.json()) as { nextSession: { date: string; startTime: string } };
+    expect(body.nextSession).toMatchObject({ date: '2026-03-10', startTime: '19:00' });
+  });
+
+  it('今天已經開始的加開堂不算下一堂 → nextSession 是之後還沒開始的那堂', async () => {
+    const res = await request(
+      `/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`,
+      null,
+      null,
+      [],
+      'absent',
+      // 現在 10:00：這兩堂都開始了；第一堂已經寫在標頭，要兩堂才看得出第二堂有沒有被當成下一堂
+      [
+        session('s08', 'c-daily', '2026-03-10', '08:00'),
+        session('s09', 'c-daily', '2026-03-10', '09:00'),
+      ],
+    );
+    const body = (await res.json()) as { nextSession: { date: string; startTime: string } };
+    expect(body.nextSession).toMatchObject({ date: '2026-03-10', startTime: '15:00' });
+  });
+
   it('每天帶 dailyCheckin：那天的課全在日到班分校 → true（老師端把沒刷卡寫成「無紀錄」，不寫紅字「沒到」，#2500）', async () => {
     const res = await request(`/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`);
     const body = (await res.json()) as { days: Array<{ date: string; dailyCheckin: boolean }> };

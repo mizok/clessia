@@ -7,6 +7,7 @@ import type {
   ParentContactBookEntry,
   ParentSession,
 } from '@core/parent-sessions.service';
+import { arrivalText } from '../attendance/attendance.util';
 import type { ChildDue, TodayArrival } from '@core/family-due.service';
 import { isFailingScore, PASSING_RATIO } from '@shared/utils/score-threshold.util';
 import { sessionPhase, sortSessions } from '../schedule/schedule.util';
@@ -118,7 +119,10 @@ export function todayStatus(args: {
     );
     const movedFrom = moved?.changes.find((c) => c.originalDate === today);
     return {
-      title: arrival?.time ? `今天沒有課 · ${arrival.time} 到班。` : '今天沒有課。',
+      title:
+        arrival?.time === undefined
+          ? '今天沒有課。'
+          : `今天沒有課 · ${arrivalText({ time: arrival.time, recordedByRole: arrival.recordedByRole })}。`,
       sub: moved
         ? `${hm(movedFrom?.originalStartTime ?? null)} 的${moved.className ?? ''}改到 ${dayLabel(moved.date)}${hm(moved.startTime)}。`
         : next
@@ -162,7 +166,11 @@ export function todayStatus(args: {
     (s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId),
   );
   if (daily) {
-    if (arrival.time) return done(`${arrival.time} 到班了。`, endSub); // A4
+    if (arrival.time !== undefined)
+      return done(
+        `${arrivalText({ time: arrival.time, recordedByRole: arrival.recordedByRole })}了。`,
+        endSub,
+      ); // A4
     if (nowHm < start) return done(`還沒到，${start} 有課。`, `今天 ${end} 下課。`); // A1
     if (!ended)
       return done(
@@ -287,7 +295,8 @@ export function siblingToday(
   if (arrival === null) return nowHm < start ? `${start} 有課` : '到班沒讀到';
   const daily = sorted.some((s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId));
   if (daily) {
-    if (arrival.time) return `${arrival.time} 到班`;
+    if (arrival.time !== undefined)
+      return arrivalText({ time: arrival.time, recordedByRole: arrival.recordedByRole });
     if (nowHm < start) return `${start} 有課`;
     return nowHm < endOf(sorted) ? '還沒到班' : '沒有到班紀錄';
   }
