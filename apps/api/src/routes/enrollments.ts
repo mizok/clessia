@@ -4,7 +4,6 @@ import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { requireAdminMiddleware } from '../middleware/auth';
 import type { AppEnv } from '../index';
 import { DbUuidSchema } from '../lib/validation';
-import { inOrg } from '../lib/org-scope';
 import {
   checkEnrollmentPreconditions,
   findClassInScope,
