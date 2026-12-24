@@ -28,44 +28,46 @@
       />
     </div>
 
-    <div class="flex flex-col gap-2">
-      <label class="text-sm font-medium text-zinc-600" for="eb-amount">議定金額</label>
-      <p-inputnumber
-        inputId="eb-amount"
-        mode="currency"
-        currency="TWD"
-        locale="zh-TW"
-        [min]="0"
-        [maxFractionDigits]="0"
-        [placeholder]="pricingHint() ?? '留空表示照定價'"
-        [ngModel]="form().agreedAmount"
-        (ngModelChange)="update('agreedAmount', $event)"
-      />
-      <span class="m-0 text-xs text-zinc-500">
-        @if (pricingHint()) {
-          {{ pricingHint() }}。留空 = 照定價收，填了數字 = 這位學生就是這個價。
-        } @else {
-          留空表示照所選價目表的定價收費。
-        }
-      </span>
-    </div>
-
-    @if (isAdjusted()) {
+    @if (canSetPrice) {
       <div class="flex flex-col gap-2">
-        <label class="text-sm font-medium text-zinc-600" for="eb-note">調整原因 *</label>
-        <textarea
-          id="eb-note"
-          pTextarea
-          rows="2"
-          maxlength="500"
-          placeholder="如：老生續讀、兄弟同班、老闆特批"
-          [ngModel]="form().adjustmentNote"
-          (ngModelChange)="update('adjustmentNote', $event)"
-        ></textarea>
+        <label class="text-sm font-medium text-zinc-600" for="eb-amount">議定金額</label>
+        <p-inputnumber
+          inputId="eb-amount"
+          mode="currency"
+          currency="TWD"
+          locale="zh-TW"
+          [min]="0"
+          [maxFractionDigits]="0"
+          [placeholder]="pricingHint() ?? '留空表示照定價'"
+          [ngModel]="form().agreedAmount"
+          (ngModelChange)="update('agreedAmount', $event)"
+        />
         <span class="m-0 text-xs text-zinc-500">
-          金額和定價不一樣就要留原因 —— 半年後沒有人記得為什麼收這個數字。
+          @if (pricingHint()) {
+            {{ pricingHint() }}。留空 = 照定價收，填了數字 = 這位學生就是這個價。
+          } @else {
+            留空表示照所選價目表的定價收費。
+          }
         </span>
       </div>
+
+      @if (isAdjusted()) {
+        <div class="flex flex-col gap-2">
+          <label class="text-sm font-medium text-zinc-600" for="eb-note">調整原因 *</label>
+          <textarea
+            id="eb-note"
+            pTextarea
+            rows="2"
+            maxlength="500"
+            placeholder="如：老生續讀、兄弟同班、老闆特批"
+            [ngModel]="form().adjustmentNote"
+            (ngModelChange)="update('adjustmentNote', $event)"
+          ></textarea>
+          <span class="m-0 text-xs text-zinc-500">
+            金額和定價不一樣就要留原因 —— 半年後沒有人記得為什麼收這個數字。
+          </span>
+        </div>
+      }
     }
 
     @if (isSessionPackMode()) {

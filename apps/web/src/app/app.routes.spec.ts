@@ -37,6 +37,9 @@ const LAZY_CHILDREN: Record<string, Routes> = {
   [RoutePaths.PARENT_ROOT.relativePath]: PARENT_ROUTES,
 };
 
+/** 熱 lazy chunk 的 beforeAll 上限（ms）；只給載入用，測試本身照預設 5 秒 */
+const WARM_TIMEOUT = 60_000;
+
 function flatten(list: readonly Route[], prefix = ''): Array<{ path: string; route: Route }> {
   return list.flatMap((route) => {
     const path = [prefix, route.path ?? ''].filter(Boolean).join('/');
@@ -159,6 +162,9 @@ describe('老師儀表板刪除之後', () => {
  * 有「加入其他學生」、學生名連到管理端，而元件自己的 spec 都是 setInput 進去的，抓不到。
  */
 describe('老師登分頁的路由資料', () => {
+  // 首次載入的時間不要算在第一條測試頭上（#3257）
+  beforeAll(() => import('@shared/components/score-entry/score-entry.component'), WARM_TIMEOUT);
+
   const entry = TEACHER_ROUTES.find(
     (r) => r.path === RoutesCatalog.TEACHER_GRADES_SCORE_ENTRY.relativePath,
   );
@@ -168,9 +174,8 @@ describe('老師登分頁的路由資料', () => {
   });
 
   it('載入的是共用的 ScoreEntryComponent，且掛了離開攔截', async () => {
-    const { ScoreEntryComponent } = await import(
-      '@shared/components/score-entry/score-entry.component'
-    );
+    const { ScoreEntryComponent } =
+      await import('@shared/components/score-entry/score-entry.component');
     expect(await entry?.loadComponent?.()).toBe(ScoreEntryComponent);
     expect(entry?.canDeactivate ?? []).toHaveLength(1);
   });
@@ -364,6 +369,16 @@ describe('公開頁殼層（手機換頁不疊 VT）', () => {
  */
 describe('app.routes —— 學生身分走家長端，錢與申請只給家長', () => {
   let router: Router;
+
+  // 先載好殼層與家長端各頁，不然整包的首次載入都算在第一條導航頭上，負載高就逾時（#3257）
+  beforeAll(
+    () =>
+      Promise.all([
+        import('@shared/components/layout/shell-layout/shell-layout.component'),
+        ...PARENT_ROUTES.map((route) => route.loadComponent?.()),
+      ]),
+    WARM_TIMEOUT,
+  );
 
   function setup(role: UserRole) {
     TestBed.configureTestingModule({

@@ -121,6 +121,11 @@ school-exams、contact-book、class-logs，以及 `/api/attendance/sessions` 的
 含意：老師點名清單上看不到別班，但**知道 `eventId` 就改得動別班的出勤**。
 清單已經回傳 `eventId`，換一個值即可。
 
+**學生資料的寫入（#3206，2026-12-24 已修）**：`/api/students` 掛載放行老師、權限用 `write`——`write` 碰到老師直接放行
+（範圍交給路由），而學生路由的寫入沒有任何老師範圍，於是純任課老師改得動任何學生、建帳號拿得到登入連結。
+改成 `mount()` 的 `adminWrite`（寫入只有管理員＋權限）。**「老師讀得到、但寫入本來就不是老師的事」的資源用 `adminWrite`，
+不要用 `write` 再期待路由補範圍。** 寫入權限矩陣見 [enrollment-rules 第 9 節](../rules/enrollment-rules.md)。
+
 **寫入的另一半：學生在不在名單上（#3225，2026-12-24 已修）**：單筆點名 `POST /api/attendance` 驗了「這堂是不是他的課」，
 但 `studentId` 照收——老師在自己的課上能替別班、甚至別機構的學生建出勤紀錄（出勤是扣堂上游）。現在跟到班打卡共用
 `onRoster`（`routes/attendance.ts`：在籍 `isEnrolledOn`，否則試聽生），名單外回 404 `NOT_ENROLLED`，管理員同一條。
