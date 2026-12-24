@@ -419,4 +419,46 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
       vi.useRealTimers();
     }
   }, 300_000);
+
+  // 名單也不能設月初下限（#3248）：上個月開帳日之後剩下的餐，這個月沒有餐、也沒有學費時，只有這條路帶得到他
+  it('上個月開帳日之後剩餐、這個月沒有任何餐也沒有學費 → 這個月開帳仍有他，帳單帶到那幾天', async () => {
+    const [target] = await q<{ id: string; student_id: string }>(
+      'select id, student_id from enrollments where org_id = $1 order by id limit 1 offset 40',
+      [ctx.orgId],
+    );
+    const student = target!.student_id;
+    await q(
+      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, $2, d::date, true, true, 65 from unnest($3::text[]) d`,
+      [ctx.orgId, student, ['2026-10-20', '2026-10-28', '2026-10-30']],
+    );
+    const invoices = (month: string) =>
+      q<{ type: string; amount: number; note: string | null }>(
+        `select ii.type, ii.amount::int as amount, ii.note from invoice_items ii
+           join invoices i on i.id = ii.invoice_id
+          where i.org_id = $1 and i.student_id = $2 and ii.period_month = $3::date and ii.type = 'meal'`,
+        [ctx.orgId, student, month],
+      );
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-10-21T04:00:00Z'));
+      expect((await runMonth('2026-10')).status).toBe(200);
+      expect(await invoices('2026-10-01')).toEqual([
+        { type: 'meal', amount: 65, note: '2026-10-20 餐費' },
+      ]);
+
+      await q("update enrollments set effective_to = '2026-10-31' where id = $1", [target!.id]);
+      vi.setSystemTime(new Date('2026-11-05T04:00:00Z'));
+      const november = await runMonth('2026-11');
+      expect(november.body.failedStudents).toEqual([]);
+      // 其他 99 位開學費，加上他那張只有餐費的
+      expect(november.body.invoicesCreated).toBe(STUDENTS);
+      expect(november.body.mealRecordsSettled).toBe(2);
+      expect(await invoices('2026-11-01')).toEqual([
+        { type: 'meal', amount: 130, note: '2026-10-28～2026-10-30 餐費' },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 300_000);
 });
