@@ -1494,7 +1494,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
     it('E1：試聽生課開始了沒人確認 → 標「試聽」、寫「未確認」，不進「該到沒到」（#3230）', async () => {
       await setup({ expected: [missing('a', '甲', { trial: true })] });
       const row = q('roster-person')!.textContent!.replace(/\s+/g, ' ').trim();
-      expect(row).toBe('甲 試聽 未確認');
+      expect(row).toBe('甲試聽未確認');
       expect(q('call-row')).toBeNull();
       expect(text('roster-line')).toContain('試聽的學生有沒有來，還沒有人確認');
     });

@@ -542,6 +542,15 @@ run('打卡與開課表的先後（#3210）', () => {
       expect(await records()).toEqual(['09:00 有卡 on_leave', '10:00 有卡 present']);
     });
 
+    it('開過課表（已有 event）才停課的試聽堂：刷卡不寫出席', async () => {
+      const session = await addSession(tr.klass, '09:00', '10:00');
+      await book(tr.student, [session]);
+      await openList();
+      await q("update sessions set status = 'cancelled' where id = $1", [session]);
+      await scan(tr.student);
+      expect(await records()).toEqual([]);
+    });
+
     it('老師按「他到了」→ 寫出席', async () => {
       await book(tr.student, [await addSession(tr.klass, '09:00', '10:00')]);
       const [listed] = await openList();
@@ -614,7 +623,15 @@ run('打卡與開課表的先後（#3210）', () => {
       await addSession(fx.dailyClass, '10:00', '11:00');
       await book(tr.student, [session]);
       await book(fx.carded, [session]);
-      await book(fx.other, [await addSession(tr.klass, '08:30', '09:00', 'cancelled')]);
+      // 同一班當天的別堂不是他的課：時間寫他試聽的那堂
+      await addSession(tr.klass, '08:00', '09:00');
+      await addSession(tr.klass, '14:00', '15:00');
+      // 只試聽停課那堂的人今天不用來
+      const idle = await one(
+        "insert into students (org_id, name, grade) values ($1, '停課試聽生', 'J1')",
+        [ctx.orgId],
+      );
+      await book(idle, [await addSession(tr.klass, '15:00', '16:00', 'cancelled')]);
       type Bench = {
         expected: Array<{
           studentName: string;

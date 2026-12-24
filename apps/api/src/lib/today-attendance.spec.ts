@@ -86,6 +86,7 @@ describe('loadDailyAttendance', () => {
     const trial = (id: string) => ({
       student_id: id,
       class_id: 'class-1',
+      start_time: '16:00',
       students: { name: id, grade: null },
     });
     const raw = {

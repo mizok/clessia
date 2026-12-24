@@ -122,6 +122,7 @@ select json_build_object(
   'trials', coalesce((
     select json_agg(json_build_object(
       'student_id', tr.student_id, 'class_id', s.class_id,
+      'start_time', to_char(s.start_time, 'HH24:MI'),
       'students', json_build_object('name', st.name, 'grade', st.grade)
     ) order by s.start_time, ts.trial_request_id)
     from public.trial_sessions ts
@@ -235,7 +236,11 @@ export async function loadDailyAttendance(
     const existing = byStudent.get(studentId);
 
     const candidate = session
-      ? { startTime: session.startTime, className: session.className }
+      ? {
+          // 試聽是指定的那一堂，同一班當天的別堂不是他的（#3230）
+          startTime: trial ? ((row['start_time'] as string | null) ?? null) : session.startTime,
+          className: session.className,
+        }
       : null;
 
     if (!existing) {
