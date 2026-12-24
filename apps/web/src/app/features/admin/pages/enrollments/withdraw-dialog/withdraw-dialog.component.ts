@@ -1,0 +1,44 @@
+import { Component, computed, inject, signal } from '@angular/core';
+import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
+
+import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
+import { WithdrawalFormComponent } from './withdrawal-form.component';
+import type { WithdrawalQuote } from './withdrawal-quote';
+
+/** 退班視窗（R23，#3300）：班級名單、報名管理、學生頁三處開同一個 */
+@Component({
+  selector: 'app-withdraw-dialog',
+  imports: [DialogFrameComponent, WithdrawalFormComponent],
+  template: `
+    <app-dialog-frame title="退班" (closed)="ref.close()">
+      <app-withdrawal-form [quote]="quote" [(reason)]="reason" />
+      <ng-container dialogFoot>
+        <button
+          type="button"
+          [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
+          (click)="ref.close()"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          [class]="buttonClass + ' ' + primaryClass"
+          [disabled]="!canSubmit()"
+          (click)="ref.close()"
+        >
+          退班
+        </button>
+      </ng-container>
+    </app-dialog-frame>
+  `,
+})
+export class WithdrawDialogComponent {
+  protected readonly ref = inject(DynamicDialogRef);
+  protected readonly quote = inject(DynamicDialogConfig).data.quote as WithdrawalQuote;
+  protected readonly reason = signal('');
+  protected readonly canSubmit = computed(() => this.reason().trim() !== '');
+  protected readonly buttonClass =
+    'inline-flex h-11 cursor-pointer items-center justify-center rounded-md border border-solid px-4 text-md font-semibold whitespace-nowrap text-zinc-900 wide:h-9';
+  protected readonly primaryClass =
+    'border-accent-vivid bg-accent-vivid hover:bg-accent-vivid-2 disabled:cursor-not-allowed disabled:opacity-55';
+}

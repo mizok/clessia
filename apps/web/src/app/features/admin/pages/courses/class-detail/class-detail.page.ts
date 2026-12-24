@@ -157,15 +157,20 @@ export class ClassDetailPage implements OnInit {
       });
       items.push({ separator: true });
       // 兩個都給（#3280）：能不能移除要看收過錢、轉帳回報、來上過課，按了由伺服器回答
-      items.push(
-        { label: '退班', icon: 'pi pi-sign-out', command: () => this.confirmWithdrawal(e) },
-        {
-          label: '移除',
-          icon: 'pi pi-trash',
-          danger: true,
-          command: () => this.confirmRemove(e),
-        },
-      );
+      // 退班會動到帳單，沒有財務管理權限的看不到（R23，#3300）；移除不用
+      if (this.auth.hasPermission('manage_finance')) {
+        items.push({
+          label: '退班',
+          icon: 'pi pi-sign-out',
+          command: () => this.confirmWithdrawal(e),
+        });
+      }
+      items.push({
+        label: '移除',
+        icon: 'pi pi-trash',
+        danger: true,
+        command: () => this.confirmRemove(e),
+      });
     }
 
     return items;
