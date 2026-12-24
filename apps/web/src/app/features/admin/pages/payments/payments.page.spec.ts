@@ -3137,5 +3137,40 @@ describe('PaymentsPage', () => {
       component['openBillingRun']();
       expect(component['runCandidates']()).not.toBeNull();
     });
+
+    it('≤640 換分校：上一間讀過的不算數，新分校不預讀；再開對話框才讀，帶的是新分校', async () => {
+      TestBed.resetTestingModule();
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 640px)',
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+      const open = vi
+        .spyOn(DialogService.prototype, 'open')
+        .mockReturnValue({ onClose: of(false) } as never);
+      campusesOverride = of({
+        data: [
+          { id: 'c9', name: '景美' },
+          { id: 'c8', name: '文山' },
+        ],
+        meta: { total: 2 },
+      });
+      await mount();
+      campusesOverride = undefined;
+      component['openBillingRun']();
+      expect(component['runCandidates']()).not.toBeNull();
+
+      TestBed.inject(CampusContextService).select('c8');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(component['runCandidates']()).toBeNull();
+
+      billingRuns.preview.mockClear();
+      component['openBillingRun']();
+      expect(component['runCandidates']()).not.toBeNull();
+      expect(billingRuns.preview).toHaveBeenCalled();
+      expect(billingRuns.preview.mock.calls.every((c) => c[1] === 'c8')).toBe(true);
+      open.mockRestore();
+    });
   });
 });

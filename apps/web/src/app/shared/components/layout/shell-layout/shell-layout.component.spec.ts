@@ -1634,7 +1634,7 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
 
   // #3220：先滑出、滑完才導航（同時做的話換頁載 chunk 會讓抽屜卡一下才動）
   describe('抽屜選項目：退場走完才導航', () => {
-    async function clickItem() {
+    async function clickItem(init: MouseEventInit = {}) {
       stubGroups = [{ label: '學務管理', items: [item('到班打卡', '/admin/checkin')] }];
       const { el } = await setup(['admin'], 'admin');
       const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
@@ -1648,8 +1648,18 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       Object.defineProperty(opened, 'newState', { value: 'open' });
       drawer.dispatchEvent(opened);
       vi.useFakeTimers();
-      drawer.querySelector<HTMLAnchorElement>('[data-part="drawer-item"]')!.click();
-      return { drawer, nav };
+      // 記下頁面有沒有攔這一下，再自己攔掉（jsdom 不會真的開連結）
+      let prevented: boolean | undefined;
+      const watch = (e: Event) => {
+        prevented = e.defaultPrevented;
+        e.preventDefault();
+      };
+      window.addEventListener('click', watch);
+      drawer
+        .querySelector<HTMLAnchorElement>('[data-part="drawer-item"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init }));
+      window.removeEventListener('click', watch);
+      return { drawer, nav, prevented };
     }
     const ended = (propertyName: string) =>
       Object.assign(new Event('transitionend', { bubbles: true }), { propertyName });
@@ -1674,5 +1684,15 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       vi.advanceTimersByTime(1);
       expect(nav).toHaveBeenCalledTimes(1);
     });
+
+    it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }])(
+      '帶修飾鍵點（%o）：不攔，照瀏覽器開新分頁，原分頁不導航',
+      async (init) => {
+        const { nav, prevented } = await clickItem(init);
+        vi.advanceTimersByTime(1000);
+        expect(prevented).toBe(false);
+        expect(nav).not.toHaveBeenCalled();
+      },
+    );
   });
 });
