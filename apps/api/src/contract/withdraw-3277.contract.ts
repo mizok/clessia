@@ -175,6 +175,7 @@ run('退班當天（#3277）', () => {
   const clear = async () => {
     for (const table of [
       'attendance_records',
+      'leave_requests',
       'daily_checkins',
       'trial_requests',
       'sessions',
@@ -260,6 +261,25 @@ run('退班當天（#3277）', () => {
       status: 'present',
     });
     expect(single.status).toBe(404);
+    // 今天請假也只算他還會上的那堂：不上的那堂不寫請假、也不能單獨挑它請
+    const lateSession = await send('/api/leaves', 'POST', {
+      studentId: fx.student,
+      startDate: day,
+      endDate: day,
+      sessionIds: [evening],
+    });
+    expect(lateSession.status).toBe(400);
+    const wholeDay = await send('/api/leaves', 'POST', {
+      studentId: fx.student,
+      startDate: day,
+      endDate: day,
+    });
+    expect(wholeDay.status).toBe(201);
+    expect((await records()).filter((line) => line.startsWith('17:00'))).toEqual([]);
+    const { data: leaves } = (await (
+      await app.request(`/api/leaves?studentId=${fx.student}`, {}, env)
+    ).json()) as { data: Array<{ coveredSessions: Array<{ startTime: string }> }> };
+    expect(leaves[0]!.coveredSessions.map((s) => s.startTime)).toEqual(['10:00']);
     expect(await scan()).toMatchObject({ status: 409, body: { code: 'WITHDRAWN' } });
   });
 

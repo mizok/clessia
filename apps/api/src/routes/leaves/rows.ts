@@ -52,6 +52,7 @@ export type LeaveWithStudentWindow = Pick<
 export type SessionForBinding = {
   id: string;
   session_date: string;
+  start_time: string | null;
   class_id: string;
   status: string;
 };
