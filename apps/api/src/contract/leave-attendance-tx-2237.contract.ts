@@ -194,13 +194,13 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
       "select id from attendance_records where org_id = $1 and student_id = $2 and status = 'on_leave'",
       [ctx.orgId, fx.student],
     );
-  const post = () =>
+  const post = (time: { startTime?: string; endTime?: string } = {}) =>
     app.request(
       '/api/leaves',
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ studentId: fx.student, startDate: D, endDate: D }),
+        body: JSON.stringify({ studentId: fx.student, startDate: D, endDate: D, ...time }),
       },
       env,
     );
@@ -236,6 +236,29 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
     expect(await leaves()).toEqual([]);
     expect(await onLeave()).toEqual([]);
   });
+
+  // 課是 18:00–19:00。body 帶 HH:MM、DB 回 HH:MM:SS，混著比會讓接續的假建立時算蓋到、刪除時不算
+  it.each([
+    ['接在課後', '19:00', '20:00', 0],
+    ['接在課前', '17:00', '18:00', 0],
+    ['重疊', '18:30', '20:00', 1],
+  ])(
+    '有時段的假（#3209，%s）：建立與刪除判斷一致，刪完沒有孤兒 on_leave',
+    async (_, startTime, endTime, n) => {
+      await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
+      await q('delete from leave_requests where org_id = $1', [ctx.orgId]);
+      expect((await post({ startTime, endTime })).status).toBe(201);
+      expect(await onLeave()).toHaveLength(n);
+      const [leave] = await leaves();
+      const res = await app.request(
+        `/api/leaves/${leave!.id}?mode=full`,
+        { method: 'DELETE' },
+        env,
+      );
+      expect(res.status).toBe(204);
+      expect(await onLeave()).toEqual([]);
+    },
+  );
 
   /** 自己建起點，不靠上一條留下的狀態 */
   const reset = async () => {
