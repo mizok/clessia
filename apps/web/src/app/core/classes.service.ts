@@ -259,6 +259,7 @@ export interface BatchAssignTeacherResult {
 
 export type BatchSessionConflictReason =
   | 'status_not_editable'
+  | 'already_held'
   | 'status_not_cancellable'
   | 'status_not_reopenable'
   | 'class_conflict'
