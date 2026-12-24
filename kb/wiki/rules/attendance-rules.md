@@ -97,7 +97,8 @@ tags: [rules, attendance-rules]
 ## 4. 請假規則
 
 1. 請假由管理員或家長建立（`leave_requests.submitted_by_role` 記錄是誰送的）。
-2. 允許事後補請。
+2. 允許事後補請。家長端碰到已出席的堂，看課堂開始了沒（擁有者 2026-12-24 R41，#3239）：還沒開始可以請
+   （下午刷了卡、晚上的課當下就是出席）；已經開始或上完就擋，請家長聯絡補習班。管理端不受限。
 3. 建立請假後，對應課堂出勤狀態需改為 `on_leave`
    （原本寫 `leave`，但 `attendance_status` enum 只有 `present` / `absent` / `on_leave`）。
    點名時請假的人**只能標「有來」**（這一堂記 `present`，假單不動；依第 5 點那天不算請假日），
