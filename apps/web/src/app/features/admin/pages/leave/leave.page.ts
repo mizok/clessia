@@ -26,9 +26,14 @@ import { DialogService, DynamicDialogModule } from 'primeng/dynamicdialog';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { format, differenceInCalendarDays } from 'date-fns';
-import { EMPTY, type Observable, skip, take } from 'rxjs';
+import { EMPTY, type Observable, skip, take, tap } from 'rxjs';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
-import { LeaveService, type LeaveListItem, type LeaveRequest } from '@core/leave.service';
+import {
+  LeaveService,
+  brokenStreaksNotice,
+  type LeaveListItem,
+  type LeaveRequest,
+} from '@core/leave.service';
 import { CampusContextService } from '@core/campus-context.service';
 import { LeaveBatchDialogComponent } from './leave-batch-dialog/leave-batch-dialog.component';
 import { CampusScopeNoteComponent } from '@shared/components/campus-scope-note/campus-scope-note.component';
@@ -718,7 +723,13 @@ export class LeavePage implements OnInit {
     summary: string,
     detail: string,
   ): void {
-    const request = this.leaveService.delete(record.id, mode);
+    // R11：拆掉了標過已處理的連續請假段（只有刪的人自己有財務權限時 API 才回）就當場提示
+    const request = this.leaveService.delete(record.id, mode).pipe(
+      tap((res) => {
+        const notice = brokenStreaksNotice(res);
+        if (notice) this.messageService.add(notice);
+      }),
+    );
     const handlers = {
       next: () => {
         this.messageService.add({ severity: 'success', summary, detail });

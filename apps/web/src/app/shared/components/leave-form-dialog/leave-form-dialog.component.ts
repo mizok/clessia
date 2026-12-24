@@ -19,6 +19,7 @@ import { FormsModule } from '@angular/forms';
 import { SelectModule } from 'primeng/select';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import type { Observable } from 'rxjs';
+import { MessageService } from 'primeng/api';
 import { format, parseISO } from 'date-fns';
 import {
   StudentsService,
@@ -28,7 +29,13 @@ import {
   type GradeLevel,
 } from '@core/students.service';
 import { ReferenceDataService } from '@core/reference-data.service';
-import { LeaveService, type CreateLeaveInput, type LeaveRequest } from '@core/leave.service';
+import {
+  LeaveService,
+  brokenStreaksNotice,
+  type BrokenStreaksResult,
+  type CreateLeaveInput,
+  type LeaveRequest,
+} from '@core/leave.service';
 import {
   AttendanceService,
   type StudentDay,
@@ -381,6 +388,8 @@ export class LeaveFormDialogComponent implements OnInit {
   private readonly studentsService = inject(StudentsService);
   private readonly refData = inject(ReferenceDataService);
   private readonly leaveService = inject(LeaveService);
+  // 不是每個嵌入處都有 toast（家長端的嵌入不會拿到 brokenStreaks）
+  private readonly messageService = inject(MessageService, { optional: true });
   private readonly attendanceService = inject(AttendanceService);
   private readonly campusCtx = inject(CampusContextService);
   private readonly todayTaipei = inject(SystemClockService).todayTaipei;
@@ -767,6 +776,9 @@ export class LeaveFormDialogComponent implements OnInit {
     request$.subscribe({
       next: (leave) => {
         this.saving.set(false);
+        // R11：改短拆掉了標過已處理的連續請假段（只有自己有財務權限時 API 才回）就當場提示
+        const notice = brokenStreaksNotice(leave as BrokenStreaksResult);
+        if (notice) this.messageService?.add(notice);
         this.close(leave);
       },
       error: (err) => {
