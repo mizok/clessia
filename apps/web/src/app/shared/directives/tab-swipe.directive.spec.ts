@@ -5,7 +5,12 @@ import { Router } from '@angular/router';
 
 import { SWIPE_DIR_INFO, TAB_PAGER_INFO } from '@core/route-transition';
 import { TabReuseStrategy } from '@core/tab-reuse.strategy';
-import { SETTLE_MAX_MS, SETTLE_MIN_MS, TabSwipeDirective, settleMotion } from './tab-swipe.directive';
+import {
+  SETTLE_MAX_MS,
+  SETTLE_MIN_MS,
+  TabSwipeDirective,
+  settleMotion,
+} from './tab-swipe.directive';
 
 const TABS = [
   { route: '/admin/dashboard', label: '儀表板' },
@@ -487,8 +492,26 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       expect(fast).toBe(SETTLE_MIN_MS);
     });
 
+    it('往遠離目標的方向甩、沒到甩的距離而彈回：不帶速度（當 0），時長是 SETTLE_MAX_MS', () => {
+      ptr('pointerdown', q('row'), 300, 300);
+      ptr('pointermove', q('row'), 305, 300, 'touch', 100);
+      ptr('pointermove', q('row'), 290, 300, 'touch', 3); // 往左 5px/ms，dx −10 不到 MIN_FLING_PX
+      ptr('pointerup', q('row'), 290, 300, 'touch', 0);
+      expect(tx(main())).toBe(0); // 彈回
+      expect(main().style.transition).toContain(`transform ${SETTLE_MAX_MS}ms`);
+    });
+
     describe('頁內 fixed 停靠列：起手釘住、收場還原', () => {
-      const DOCK_RECT = { top: 700, left: 0, width: 390, height: 48, right: 390, bottom: 748, x: 0, y: 700 };
+      const DOCK_RECT = {
+        top: 700,
+        left: 0,
+        width: 390,
+        height: 48,
+        right: 390,
+        bottom: 748,
+        x: 0,
+        y: 700,
+      };
       const addDock = (parent: HTMLElement) => {
         const dock = document.createElement('div');
         dock.setAttribute('data-fixed-dock', '');
@@ -497,7 +520,12 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
         return dock;
       };
       /** 手勢中停靠列的畫面座標：containing block（框）左上角＋top/left－捲動＋位移 */
-      const screen = (dock: HTMLElement, box: { top: number; left: number }, scrollTop: number, dx: number) => ({
+      const screen = (
+        dock: HTMLElement,
+        box: { top: number; left: number },
+        scrollTop: number,
+        dx: number,
+      ) => ({
         y: box.top + parseFloat(dock.style.top) - scrollTop,
         x: box.left + parseFloat(dock.style.left) + dx,
       });
@@ -505,7 +533,11 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       it('main 裡的：手勢中改 absolute、畫面位置不變（差 ≤1px）；彈回（取消那條）收場還原 position 與 bottom', async () => {
         const dock = addDock(main());
         main().scrollTop = 120;
-        const before = { attr: dock.getAttribute('style'), position: dock.style.position, bottom: dock.style.bottom };
+        const before = {
+          attr: dock.getAttribute('style'),
+          position: dock.style.position,
+          bottom: dock.style.bottom,
+        };
         ptr('pointerdown', q('row'), 300, 300);
         ptr('pointermove', q('row'), 250, 300);
         expect(dock.style.position).toBe('absolute');
@@ -517,6 +549,38 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
         expect(dock.getAttribute('style')).toBe(before.attr);
         expect(dock.style.position).toBe(before.position);
         expect(dock.style.bottom).toBe(before.bottom);
+      });
+
+      it('釘住時寫上量到的寬（停靠列是 inset-x-0，改 absolute 不帶寬會縮成內容寬）', () => {
+        const dock = addDock(main());
+        ptr('pointerdown', q('row'), 300, 300);
+        ptr('pointermove', q('row'), 250, 300);
+        expect(dock.style.width).toBe(`${DOCK_RECT.width}px`);
+      });
+
+      it('拖好幾幀再收場：只在起手釘一次，style 跟起手前相同', async () => {
+        const dock = addDock(main());
+        const before = dock.getAttribute('style');
+        ptr('pointerdown', q('row'), 300, 300);
+        ptr('pointermove', q('row'), 280, 300);
+        ptr('pointermove', q('row'), 260, 300);
+        ptr('pointermove', q('row'), 250, 300);
+        ptr('pointercancel', q('row'), 250, 300);
+        await finish();
+        expect(dock.getAttribute('style')).toBe(before);
+      });
+
+      it('收場後再拖一次：停靠列照樣被釘、will-change 照樣掛上', async () => {
+        const dock = addDock(main());
+        ptr('pointerdown', q('row'), 300, 300);
+        ptr('pointermove', q('row'), 270, 300);
+        ptr('pointerup', q('row'), 270, 300, 'touch', 0);
+        await finish();
+        expect(dock.getAttribute('style')).toBeNull();
+        ptr('pointerdown', q('row'), 300, 300);
+        ptr('pointermove', q('row'), 270, 300);
+        expect(dock.style.position).toBe('absolute');
+        expect(main().style.willChange).toBe('transform');
       });
 
       it('main 裡的：commit（完成那條）殼 settle 後也還原', async () => {
@@ -535,7 +599,11 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
         const cached = document.createElement('app-students-page');
         const dock = addDock(cached);
         tabs.peek.mockReturnValue({ host: cached, scrollTop: 0 });
-        const before = { attr: dock.getAttribute('style'), position: dock.style.position, bottom: dock.style.bottom };
+        const before = {
+          attr: dock.getAttribute('style'),
+          position: dock.style.position,
+          bottom: dock.style.bottom,
+        };
         router.navigateByUrl.mockImplementation(() => new Promise(() => undefined));
         ptr('pointerdown', q('row'), 300, 300);
         ptr('pointermove', q('row'), 200, 300);
@@ -555,7 +623,9 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       it('預覽層換方向（快取頁被拿出層）：它的停靠列當下就還原', () => {
         const cached = document.createElement('app-students-page');
         const dock = addDock(cached);
-        tabs.peek.mockImplementation((r: string) => (r === '/admin/students' ? { host: cached, scrollTop: 0 } : null));
+        tabs.peek.mockImplementation((r: string) =>
+          r === '/admin/students' ? { host: cached, scrollTop: 0 } : null,
+        );
         router.url = '/admin/sessions';
         ptr('pointerdown', q('row'), 200, 300);
         ptr('pointermove', q('row'), 260, 300); // 往右：上一頁＝學生

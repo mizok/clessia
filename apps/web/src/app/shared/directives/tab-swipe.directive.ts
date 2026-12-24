@@ -21,7 +21,9 @@ const ARRIVE_X1 = 0.23;
 /**
  * 頁內 `position: fixed` 的停靠列（page-actions 的手機停靠列、課表批次列）：main／預覽層一上 transform，
  * 它們就改相對 main 定位、還跟著 main 的捲動走。起手時量一次、暫時釘成 absolute 在當下的畫面位置，
- * 跟著頁面一起滑；收場還原（#3200）。只列舉這個屬性，不掃 computed style
+ * 跟著頁面一起滑；收場還原（#3200）。只列舉這個屬性，不掃 computed style。
+ * **前提**：停靠列到 main（或預覽層）之間沒有定位祖先——位置是拿 main 的框算的，
+ * 包在 `relative` 容器裡的停靠列加這個屬性會釘錯位置
  */
 const FIXED_DOCK = '[data-fixed-dock]';
 /** 底部列只在這個寬度以下出現（tailwind.css 的 `--breakpoint-wide`，同 shell-layout 的 WIDE） */
