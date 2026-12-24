@@ -48,7 +48,7 @@ function emptyResponse(): ParentAttendanceDaysResponse {
 /**
  * 假「現在」：台北 12:00（#1810 起頁面的今天與現在都來自 `SystemClockService`）。
  * 取執行當天的台北日期，所以日期仍是相對的（不會掉出近 10 天）；時刻固定在中午，
- * 「還沒上／上課中／沒有紀錄」的斷言才不會隨跑測試的時刻變。
+ * 「還沒上／上課中／未點名」的斷言才不會隨跑測試的時刻變。
  */
 const FAKE_TODAY = taipeiDateString(Date.now());
 const FAKE_NOW_MS = Date.parse(`${FAKE_TODAY}T04:00:00Z`);
@@ -930,7 +930,7 @@ describe('AttendancePage', () => {
       fixture.detectChanges();
     };
 
-    it('沒紀錄的過去堂寫「沒有紀錄」，不是缺席；假單推導寫「請假」', () => {
+    it('沒紀錄的過去堂寫「未點名」，不是缺席；假單推導寫「請假」', () => {
       createComponent({
         data: [
           record({ id: 'a', className: '英文班', status: null, eventDate: daysAgoIso(1) }),
@@ -949,7 +949,7 @@ describe('AttendancePage', () => {
       const statuses = [...fixture.nativeElement.querySelectorAll('.attendance__status')].map(
         (el: HTMLElement) => el.textContent?.trim(),
       );
-      expect(statuses).toEqual(['沒有紀錄', '請假']);
+      expect(statuses).toEqual(['未點名', '請假']);
     });
 
     it('展開寫「老師 · 教室」；缺哪個就不寫哪個', () => {

@@ -317,7 +317,6 @@ describe('GET /api/me/attendance/days（#1810）', () => {
     'sessions',
     'attendance_records',
     'leave_requests',
-    'daily_checkins',
     // 點名方式只有分校一層（12-05）：讀分校失敗就是錯，不猜
     'campuses',
   ])('讀 %s 失敗 → 500 FETCH_ATTENDANCE_FAILED', async (table) => {
@@ -388,11 +387,11 @@ describe('GET /api/me/attendance/days —— 審核席補強', () => {
     ],
   };
 
-  it('R7／R8：兄弟姊妹的假單與刷卡不會推導到這個孩子的堂', async () => {
+  it('R7／R8：兄弟姊妹的假單與紀錄不會推導到這個孩子的堂', async () => {
     const { body } = await get(WINDOW, { extra: siblingData });
     const byId = Object.fromEntries(body.data.map((r: { id: string }) => [r.id, r]));
     expect(byId['s3']).toMatchObject({ status: null, derived: null, leaveSubmittedBy: null });
-    // 兄弟姊妹的卡不算：日到班分校這堂沒有他自己的卡＝沒到（#2863 甲）
+    // 日到班分校這堂沒有他自己的紀錄＝沒到（#2863 甲）
     expect(byId['s4']).toMatchObject({ status: null, derived: 'no_checkin' });
   });
 
@@ -423,8 +422,6 @@ describe('GET /api/me/attendance/days —— 審核席補強', () => {
       'attendance_records.lte(events.event_date,2026-10-22)',
       'leave_requests.lte(start_date,2026-10-22)',
       'leave_requests.gte(end_date,2026-10-01)',
-      'daily_checkins.gte(checkin_date,2026-10-01)',
-      'daily_checkins.lte(checkin_date,2026-10-22)',
     ]) {
       expect(log, expected).toContain(expected);
     }

@@ -179,7 +179,7 @@ select json_build_object(
           'classes', (
             select jsonb_build_object(
               'id', cl.id, 'name', cl.name, 'campus_id', cl.campus_id,
-              'campuses', (select jsonb_build_object('name', cp.name) from public.campuses cp where cp.id = cl.campus_id)
+              'campuses', (select jsonb_build_object('name', cp.name, 'attendance_mode', cp.attendance_mode) from public.campuses cp where cp.id = cl.campus_id)
             )
             from public.classes cl where cl.id = e.class_id
           )
