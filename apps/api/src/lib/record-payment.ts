@@ -12,6 +12,7 @@ import { withTx } from './pg-tx';
  *    一張帳單多個報名照帳單算，Q6）
  * 2. 推導後繳清 → 連到這張帳單明細報名的 `awaiting_payment` 申請 → `completed`
  *    （用「本帳單明細的報名」而不是只用 1. 剛轉的：報名可能先因定金轉了，繳清那一筆才完成申請）
+ * 3. 帶入的家長回報、或推導後繳清時這張單上還在等確認的回報 → `confirmed`（#3216）
  *
  * 退費不倒轉（Q3）。帳單的分校範圍由呼叫端先查（`findScopedInvoice`），這裡只守 org。
  */
@@ -26,7 +27,7 @@ export interface RecordPaymentInput {
   readonly paidAt: string;
   readonly proofPath: string | null;
   readonly note: string | null;
-  /** 帶入的家長「我已轉帳」回報（R5-7）：收款同交易標 confirmed；沒帶＝null（一次收多張不帶） */
+  /** 帶入的家長「我已轉帳」回報（R5-7）：收款同交易標 confirmed；沒帶＝null，那就繳清時才結 */
   readonly paymentReportId?: string | null;
   /** 報名轉正式的 `status_changed_at`（台北今天），由呼叫端給 —— 這裡不碰時鐘 */
   readonly today: string;
@@ -125,16 +126,6 @@ export async function recordPaymentInTx(
   const paymentId = ins.rows[0]!.id;
   if (input.kind === 'refund') return { status: 'done', paymentId, activated: [], completed: [] };
 
-  // 只動這張帳單、這個 org、還在等確認的那一筆；0 列（別人先處理了）不擋收款
-  if (input.paymentReportId) {
-    await db.query(
-      `UPDATE payment_reports
-          SET status = 'confirmed', payment_record_id = $1, resolved_by = $2, resolved_at = now()
-        WHERE id = $3 AND invoice_id = $4 AND org_id = $5 AND status = 'pending'`,
-      [paymentId, input.userId, input.paymentReportId, invoiceId, orgId],
-    );
-  }
-
   const activated = await db.query(
     `WITH done AS (
          UPDATE enrollments SET status = 'active', status_changed_at = $3
@@ -154,6 +145,16 @@ export async function recordPaymentInTx(
     items.rows.map((r) => ({ amount: Number(r.amount) })),
     [...payments, { kind: 'payment', amount: input.amount }],
     false,
+  );
+
+  // 家長「我已轉帳」回報：帶入的那一筆，或這一筆收完就繳清（#3216，不管有沒有帶入）→ 標 confirmed。
+  // 繳清不結的話，回報只是藏起來，之後退費帳單又變未繳清，舊回報會再冒出來。
+  // 只動這張帳單、這個 org、還在等確認的那一筆；0 列（沒有回報、別人先處理了）不擋收款
+  await db.query(
+    `UPDATE payment_reports
+        SET status = 'confirmed', payment_record_id = $1, resolved_by = $2, resolved_at = now()
+      WHERE invoice_id = $3 AND org_id = $4 AND status = 'pending' AND (id = $5::uuid OR $6::boolean)`,
+    [paymentId, input.userId, invoiceId, orgId, input.paymentReportId ?? null, status === 'paid'],
   );
 
   const completed =

@@ -1,11 +1,11 @@
 import { isCancelledSession } from './cancelled-session';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
-import { isEnrolledOn } from './session-roster';
+import { ENROLLED_STATUS_SQL, isEnrolledOn } from './session-roster';
 
 /**
  * 請假列表每張假「蓋到哪幾堂」（#1314 LV2，使用者 11-05 裁定：只填日期區間的假也列）。
  *
- * **SQL 只粗篩候選，判準不在 SQL 重寫**（同 #2286）：綁定型撈綁的堂；沒綁定的撈「學生 active 報名的班、
+ * **SQL 只粗篩候選，判準不在 SQL 重寫**（同 #2286）：綁定型撈綁的堂；沒綁定的撈「學生在籍（`ENROLLED_STATUS_SQL`）的班、
  * 假的日期區間內」的堂，連同那筆報名的生效區間。蓋不蓋得到（時間窗、綁定）、在不在籍、停課，
  * 一律由 `coveredSessionsOf` 交給 `leaveCoversSession`／`isEnrolledOn`／`isCancelledSession` 判 ——
  * 跟點名面板、`planLeaveAttendance` 同一組。
@@ -26,7 +26,7 @@ with page as (
   union all
   select p.id, s.id, false, e.effective_from, e.effective_to
   from page p
-  join public.enrollments e on e.org_id = $1 and e.student_id = p.student_id and e.status = 'active'
+  join public.enrollments e on e.org_id = $1 and e.student_id = p.student_id and ${ENROLLED_STATUS_SQL}
   join public.sessions s on s.org_id = $1 and s.class_id = e.class_id
     and s.session_date between p.start_date and p.end_date
   where not exists (select 1 from public.leave_request_sessions b where b.leave_request_id = p.id)

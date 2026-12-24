@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
@@ -333,6 +333,25 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     });
   });
 
+  // #3215：先掃碼、又請了假的人原本到班與請假各算一次，課表卡的「到＋還沒到＋請假」大於應到
+  it('日到班：有卡又請假的人只算請假，到班＋請假＋還沒到＝應到', async () => {
+    const [leave] = await q<{ id: string }>(
+      `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
+       values ($1, $2, $3, $3, $4, 'admin') returning id`,
+      [ctx.orgId, fx.dailyActive, today, ctx.userId],
+    );
+    try {
+      const res = await app.request(`/api/attendance/sessions?date=${today}&pageSize=100`, {}, env);
+      const { data } = (await res.json()) as { data: Array<Record<string, unknown>> };
+      const s = data.find((row) => row['eventId'] === fx.dailyEvent);
+      // 沒打卡的只有「今天退班沒打卡」一位：1＋1＋1＝3
+      expect(s).toMatchObject({ enrolledCount: 3, checkedInCount: 1, excusedCount: 1 });
+      expect(s).not.toHaveProperty('excusedStudentIds');
+    } finally {
+      await q('delete from leave_requests where id = $1', [leave!.id]);
+    }
+  });
+
   // 這裡的日到班班還有一位「退班卻沒結束日、今天也打了卡」的學生：算進去的話會是 { 4, 3 }
   it('日到班：今天退班的學生今天仍算到班（結束當天在籍），也記得了到班', async () => {
     const res = await app.request(`/api/attendance/sessions?date=${today}&pageSize=100`, {}, env);
@@ -371,5 +390,123 @@ run('#953 在籍依課堂日期：active／withdrawal，退班靠 effective_to',
     );
     expect(mark.status).toBe(404);
     expect(((await mark.json()) as { code: string }).code).toBe('NOT_ENROLLED');
+  });
+
+  // #3217（擁有者 R4）：已辦退班、結束日還沒過的學生，名單上有他 —— 應到、刷卡、請假、當日課堂也都要有他。
+  // 「退班無結束日」是反例：名單沒有他，這幾處也不能有
+  describe('今日應到、刷卡、請假連動跟點名名單同一個在籍判準', () => {
+    const clear = async () => {
+      for (const table of ['attendance_records', 'daily_checkins', 'leave_requests'])
+        await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+    };
+    beforeEach(clear);
+    afterAll(clear);
+    const post = (path: string, body: unknown) =>
+      app.request(
+        path,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        env,
+      );
+    const read = async <T>(path: string) => {
+      const res = await app.request(path, {}, env);
+      expect({ path, status: res.status }).toEqual({ path, status: 200 });
+      return (await res.json()) as T;
+    };
+    const recordsOfDaily = () =>
+      q<{ student_id: string; status: string }>(
+        'select student_id, status from attendance_records where event_id = $1',
+        [fx.dailyEvent],
+      );
+
+    it('今日應到＝到班名單上的人', async () => {
+      const bench = await read<{ expected: Array<{ studentId: string }> }>(
+        `/api/workbench/today?date=${today}`,
+      );
+      const roster = await read<{ students: Array<{ studentId: string }> }>(
+        `/api/attendance/roster/${fx.dailyEvent}`,
+      );
+      const ids = (list: Array<{ studentId: string }>) => list.map((s) => s.studentId).sort();
+      expect(ids(bench.expected)).toEqual(ids(roster.students));
+      expect(ids(roster.students)).toEqual([fx.wdTodayIn, fx.wdTodayOut, fx.dailyActive].sort());
+    });
+
+    it('刷卡：結束日還沒過的寫出席；退班無結束日的只記到班、不寫出席', async () => {
+      for (const studentId of [fx.wdTodayOut, fx.dailyNoEnd])
+        expect((await post('/api/daily-checkins', { studentId, checkinDate: today })).status).toBe(
+          201,
+        );
+      expect(await recordsOfDaily()).toEqual([{ student_id: fx.wdTodayOut, status: 'present' }]);
+    });
+
+    it('打完卡才建 event 的課：回補也算他', async () => {
+      expect(
+        (await post('/api/daily-checkins', { studentId: fx.wdTodayOut, checkinDate: today }))
+          .status,
+      ).toBe(201);
+      const [added] = await q<{ id: string }>(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+         select org_id, class_id, session_date, '20:00', '21:00', 'scheduled', 'unassigned'
+           from sessions where event_id = $1 returning id`,
+        [fx.dailyEvent],
+      );
+      try {
+        await read(`/api/attendance/sessions?date=${today}&pageSize=100`);
+        expect(
+          await q(
+            `select r.student_id, r.status from attendance_records r
+               join sessions s on s.event_id = r.event_id where s.id = $1`,
+            [added!.id],
+          ),
+        ).toEqual([{ student_id: fx.wdTodayOut, status: 'present' }]);
+      } finally {
+        const [{ event_id }] = await q<{ event_id: string | null }>(
+          'select event_id from sessions where id = $1',
+          [added!.id],
+        );
+        await q('delete from attendance_records where event_id = $1', [event_id]);
+        await q('delete from sessions where id = $1', [added!.id]);
+        await q('delete from events where id = $1', [event_id]);
+      }
+    });
+
+    it.each([['整天假'], ['勾選堂次']])(
+      '%s：結束日還沒過的寫 on_leave、列表列得出那堂；退班無結束日的不算',
+      async (kind) => {
+        const [session] = await q<{ id: string }>('select id from sessions where event_id = $1', [
+          fx.dailyEvent,
+        ]);
+        const bound = kind === '勾選堂次' ? { sessionIds: [session!.id] } : {};
+        const leave = (studentId: string) =>
+          post('/api/leaves', { studentId, startDate: today, endDate: today, ...bound });
+        const ok = await leave(fx.wdTodayOut);
+        expect({ status: ok.status, body: await ok.text() }).toMatchObject({ status: 201 });
+        // 勾選的堂不在籍 → 400；整天假照收，但一堂都不寫
+        expect((await leave(fx.dailyNoEnd)).status).toBe(kind === '勾選堂次' ? 400 : 201);
+        expect(await recordsOfDaily()).toEqual([{ student_id: fx.wdTodayOut, status: 'on_leave' }]);
+
+        const covered = async (studentId: string) =>
+          (
+            await read<{ data: Array<{ coveredSessions: Array<{ id: string }> }> }>(
+              `/api/leaves?studentId=${studentId}`,
+            )
+          ).data.flatMap((l) => l.coveredSessions.map((s) => s.id));
+        expect(await covered(fx.wdTodayOut)).toEqual([session!.id]);
+        expect(await covered(fx.dailyNoEnd)).toEqual([]);
+      },
+    );
+
+    it('登記請假時的當日課堂：結束日還沒過的看得到那堂，退班無結束日的看不到', async () => {
+      const count = async (studentId: string) =>
+        (
+          await read<{ data: { sessions: unknown[] } }>(
+            `/api/attendance/student-day?studentId=${studentId}&date=${today}`,
+          )
+        ).data.sessions.length;
+      expect([await count(fx.wdTodayOut), await count(fx.dailyNoEnd)]).toEqual([1, 0]);
+    });
   });
 });

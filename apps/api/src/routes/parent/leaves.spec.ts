@@ -67,7 +67,7 @@ function seed(extra: Record<string, Array<Record<string, unknown>>> = {}) {
         org_id: ORG,
         student_id: MY_CHILD,
         class_id: DROPPED,
-        status: 'withdrawn',
+        status: 'withdrawal',
         effective_from: '2026-09-01',
         effective_to: null,
       },
@@ -512,6 +512,29 @@ describe('POST /api/me/leaves', () => {
       expect(leaves).toHaveLength(0);
       expect(records).toHaveLength(0);
     }
+  });
+
+  it('已辦退班、結束日還沒過：結束日那堂可以請，之後的不行（#3217，同點名名單）', async () => {
+    const db = () =>
+      seed({
+        enrollments: [
+          {
+            org_id: ORG,
+            student_id: MY_CHILD,
+            class_id: MATH,
+            status: 'withdrawal',
+            effective_from: '2026-09-01',
+            effective_to: '2026-10-20',
+          },
+        ],
+      });
+    const last = await submit({ startDate: '2026-10-20', endDate: '2026-10-20' }, db());
+    expect(last.status).toBe(201);
+    expect(last.records.map((x) => [x['event_id'], x['status']])).toEqual([
+      ['ev-s-math-1020', 'on_leave'],
+    ]);
+    const after = await submit({ startDate: '2026-10-22', endDate: '2026-10-22' }, db());
+    expect(after.body.code).toBe('NO_SESSIONS');
   });
 
   it('跟已有的假重疊：409，不寫入、不通知', async () => {
