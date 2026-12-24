@@ -263,6 +263,7 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
 
   /** 自己建起點，不靠上一條留下的狀態 */
   const reset = async () => {
+    await q('delete from daily_checkins where org_id = $1', [ctx.orgId]);
     await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
     await q('delete from leave_requests where org_id = $1', [ctx.orgId]);
     await q('update events set attendance_taken_at = null where org_id = $1', [ctx.orgId]);
@@ -332,7 +333,6 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
   /** 先請假、後來才刷卡的那堂（#3256）。補登過去的日子，跟今天刷卡同一支寫入 */
   const leaveThenCard = async (card = true) => {
     await reset();
-    await q('delete from daily_checkins where org_id = $1', [ctx.orgId]);
     const created = await app.request(
       '/api/leaves',
       {
