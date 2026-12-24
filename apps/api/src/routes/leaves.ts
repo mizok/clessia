@@ -35,7 +35,7 @@ import {
   toLeaveWindow,
   type LeaveWindow,
 } from '../lib/leave-covers-session';
-import { isEnrolledOn } from '../lib/session-roster';
+import { ENROLLED_STATUSES, ENROLLED_STATUS_OR, isEnrolledOn } from '../lib/session-roster';
 import type { PostgrestSingleResponse } from '@supabase/supabase-js';
 import type {
   LeaveWithEmbeds,
@@ -257,7 +257,7 @@ type ResolvedSessions =
 
 /**
  * 驗勾選的堂次（#1114）：屬於本 org（c1）、不是停課、學生那天在籍。任一不合就指名那一堂。
- * 在籍的判準跟 `planLeaveAttendance` 同一組（`status = active` ＋ 生效區間）。
+ * 在籍的判準跟 `planLeaveAttendance` 同一組（`ENROLLED_STATUSES` ＋ 生效區間，跟點名名單同一份，#3217）。
  */
 async function resolveBoundSessions(
   supabase: SupabaseClient,
@@ -278,7 +278,8 @@ async function resolveBoundSessions(
     .select('class_id, effective_from, effective_to')
     .eq('org_id', orgId)
     .eq('student_id', studentId)
-    .eq('status', 'active');
+    .in('status', ENROLLED_STATUSES)
+    .or(ENROLLED_STATUS_OR);
   const ranges = (enrollments ?? []) as LeaveAttendanceEnrollmentRow[];
 
   const sessions: Array<{ sessionId: string; date: string }> = [];
@@ -337,7 +338,8 @@ async function planLeaveAttendance(
     .eq('org_id', orgId)
     .eq('event_type', 'session')
     .eq('sessions.classes.enrollments.student_id', studentId)
-    .eq('sessions.classes.enrollments.status', 'active')
+    .in('sessions.classes.enrollments.status', ENROLLED_STATUSES)
+    .or(ENROLLED_STATUS_OR, { referencedTable: 'sessions.classes.enrollments' })
     .gte('event_date', from)
     .lte('event_date', to);
   // 不吞：讀不到就不能回「成功、蓋到 0 堂」

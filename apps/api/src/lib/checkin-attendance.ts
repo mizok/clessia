@@ -15,6 +15,7 @@ import {
   type LeaveWindow,
 } from './leave-covers-session';
 import { checkinCoversSession } from './session-arrivals';
+import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
 import { getCurrentTaipeiDateString } from './taipei-date';
 
 export interface CheckinEvent extends EnrolledEventInput {
@@ -28,7 +29,7 @@ export interface CheckinCard {
   studentId: string;
   campusId: string | null;
   recordedBy: string | null;
-  /** 他的在籍報名（呼叫端先濾 `status = 'active'`） */
+  /** 他的在籍報名（呼叫端先濾 `ENROLLED_STATUSES`） */
   enrollments: ReadonlyArray<EnrollmentRangeRow>;
   leaves: ReadonlyArray<LeaveWindow>;
 }
@@ -179,7 +180,8 @@ export async function planAttendanceFromCards(
          students!inner(daily_checkins!inner(campus_id, checked_in_by), leave_requests(id, ${LEAVE_WINDOW_COLUMNS}))`,
       )
       .eq('org_id', orgId)
-      .eq('status', 'active')
+      .in('status', ENROLLED_STATUSES)
+      .or(ENROLLED_STATUS_OR)
       .in('class_id', part)
       .eq('students.daily_checkins.checkin_date', date)
       .lte('students.leave_requests.start_date', date)

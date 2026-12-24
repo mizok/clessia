@@ -52,6 +52,7 @@ function fake(
           return q;
         },
         in: () => q,
+        or: () => q,
         lte: () => q,
         gte: () => q,
         maybeSingle: () => {
