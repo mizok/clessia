@@ -27,6 +27,7 @@ import {
   type ParentAttendanceDayRow,
   type ParentCheckinCard,
   type ParentCheckinsResponse,
+  type ParentLeaveCreated,
 } from '@core/parent-attendance.service';
 import { SystemClockService, taipeiDateString, taipeiWallClock } from '@core/system-clock.service';
 import { ParentSessionsService, type ParentSession } from '@core/parent-sessions.service';
@@ -308,7 +309,12 @@ export class AttendancePage implements OnInit, TabLifecycle {
     const child = this.activeChild();
     if (!result || !child) return;
     const start = this.leaveStart ? format(parseISO(this.leaveStart), 'M/d') : '';
-    this.messageService.add({ severity: 'success', summary: `已登記 ${child.name} ${start} 請假` });
+    const skipped = (result as ParentLeaveCreated).data.skippedAttendedCount;
+    this.messageService.add({
+      severity: 'success',
+      summary: `已登記 ${child.name} ${start} 請假`,
+      detail: skipped > 0 ? `有 ${skipped} 堂已上過且出席，沒有改成請假` : undefined,
+    });
     // 重抓目前期間：範圍內的課就地變「請假」
     this.load(child.id);
   }

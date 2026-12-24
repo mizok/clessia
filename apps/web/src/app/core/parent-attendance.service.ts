@@ -129,6 +129,10 @@ export interface ParentAttendanceListParams {
   pageSize?: number;
 }
 
+export interface ParentLeaveCreated {
+  data: { skippedAttendedCount: number };
+}
+
 @Injectable({ providedIn: 'root' })
 export class ParentAttendanceService {
   private readonly http = inject(HttpClient);
@@ -164,9 +168,9 @@ export class ParentAttendanceService {
 
   /**
    * 家長幫孩子請假（#1695，`POST /api/me/leaves`）：送出即生效。錯誤碼 `NO_SESSIONS`／`ALL_ATTENDED`（400）、
-   * `LEAVE_OVERLAP`（409）由共用表單顯示在表單裡
+   * `LEAVE_OVERLAP`（409）由共用表單顯示在表單裡。`skippedAttendedCount`＝已上過且出席、沒改成請假的堂數（#3239）
    */
-  createLeave(body: CreateLeaveInput): Observable<unknown> {
-    return this.http.post(`${environment.apiUrl}/api/me/leaves`, body);
+  createLeave(body: CreateLeaveInput): Observable<ParentLeaveCreated> {
+    return this.http.post<ParentLeaveCreated>(`${environment.apiUrl}/api/me/leaves`, body);
   }
 }
