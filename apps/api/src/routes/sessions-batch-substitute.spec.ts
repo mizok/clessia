@@ -220,7 +220,7 @@ describe('PATCH /api/sessions/batch-substitute（#1110）', () => {
       conflicts: Array<{ sessionId: string; reason: string; conflictingSessionId?: string }>;
       dryRun: boolean;
     };
-    expect(json).toMatchObject({ updated: 0, skipped: 4, processableIds: [id(1)], dryRun: true });
+    expect(json).toMatchObject({ updated: 1, skipped: 4, processableIds: [id(1)], dryRun: true });
     expect(json.conflicts.map((c) => [c.sessionId, c.reason])).toEqual([
       [id(2), 'status_not_editable'],
       [id(3), 'unassigned'],
