@@ -93,7 +93,7 @@ export function attendanceMonths<T extends Dated>(
   }
   return [...byMonth].map(([key, ds]) => {
     const m = Number(key.slice(5, 7));
-    const summary = (['came', 'absent', 'on_leave', 'cancelled'] as const)
+    const summary = (['came', 'absent', 'untaken', 'on_leave', 'cancelled'] as const)
       .map((s) => ({ s, n: ds.filter((d) => d.state === s).length }))
       .filter((x) => x.n > 0)
       .map((x) => ({ text: `${ATTENDANCE_CELL_LABELS[x.s]} ${x.n}`, absent: x.s === 'absent' }));
@@ -131,6 +131,7 @@ export function situationLine(att: StudentAttendanceDays | null): {
 export const ATTENDANCE_CELL_LABELS = {
   came: '到',
   absent: '沒到',
+  untaken: '未點名',
   on_leave: '請假',
   cancelled: '停課',
 } as const;
@@ -138,6 +139,7 @@ export const ATTENDANCE_CELL_LABELS = {
 export const ATTENDANCE_STATE_LABELS = {
   came: '到班',
   absent: '沒到',
+  untaken: '未點名',
   on_leave: '請假',
   cancelled: '停課',
   future: '還沒到那天',
@@ -162,10 +164,13 @@ export function absentTitle(att: { summary: AttendanceSummary }, today: string):
   return `沒到 ${dates.length} 天：${dates.map((d) => shortDate(d, today)).join('、')}`;
 }
 
-/** 隨堂分校的章右句（12-06）：數堂不數天；沒有就寫「都有到」，還沒有該到的堂就空 */
+/** 隨堂分校的章右句（12-06）：數堂不數天；未點名分開寫、不算沒到（#3240）；都沒有就寫「都有到」，還沒有該到的堂就空 */
 export function sessionAbsentLine(rows: readonly AttendanceSessionRow[]): string {
-  const absent = rows.filter((r) => r.state === 'absent').length;
-  if (absent > 0) return `沒到 ${absent} 堂`;
+  const parts = (['absent', 'untaken'] as const).flatMap((state) => {
+    const n = rows.filter((r) => r.state === state).length;
+    return n > 0 ? [`${ATTENDANCE_CELL_LABELS[state]} ${n} 堂`] : [];
+  });
+  if (parts.length > 0) return parts.join(' · ');
   return rows.some((r) => r.state === 'came' || r.state === 'on_leave')
     ? '這段期間該到的都有到'
     : '';
