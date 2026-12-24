@@ -1405,6 +1405,15 @@ describe('StudentsPage', () => {
       expect(document.activeElement).toBe(other);
       other.remove();
     });
+
+    it('分頁常駐離開期間（別頁）按「/」：不吞掉（#3196 二讀）', () => {
+      respond([row('a', '王一', 'J3')]);
+      component.onTabPause();
+      const e = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+      document.body.dispatchEvent(e);
+      expect(e.defaultPrevented).toBe(false);
+      component.onTabResume();
+    });
   });
 
   // #1641 5b：學生刪除是悲觀的 —— 帳單、成績都是 FK RESTRICT，等伺服器確認才淡出

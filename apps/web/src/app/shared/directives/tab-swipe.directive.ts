@@ -52,7 +52,7 @@ interface TabItem {
     '(pointerdown)': 'start($event)',
     '(pointermove)': 'move($event)',
     '(pointerup)': 'end($event)',
-    '(pointercancel)': 'cancel()',
+    '(pointercancel)': 'cancel($event)',
   },
 })
 export class TabSwipeDirective {
@@ -100,8 +100,9 @@ export class TabSwipeDirective {
 
   protected end(e: PointerEvent): void {
     const from = this.from;
+    // 別根手指（或滑完導航中）的 pointerup 不關這次拖動的事
+    if (!from || from.id !== e.pointerId) return;
     this.from = null;
-    if (!from || from.id !== e.pointerId) return this.rebound();
     const dx = e.clientX - from.x;
     const horizontal = Math.abs(dx) > Math.abs(e.clientY - from.y);
     const flung =
@@ -121,7 +122,9 @@ export class TabSwipeDirective {
     void this.commit(target, dir);
   }
 
-  protected cancel(): void {
+  protected cancel(e: PointerEvent): void {
+    // 只認起手那根手指：滑完導航中第二指的 pointercancel 不能把 main 往回拉（#3196 二讀）
+    if (!this.from || this.from.id !== e.pointerId) return;
     this.from = null;
     this.rebound();
   }

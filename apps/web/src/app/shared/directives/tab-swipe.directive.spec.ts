@@ -363,6 +363,19 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       expect(router.navigateByUrl).toHaveBeenCalledTimes(1);
     });
 
+    it('滑完導航中第二指的 pointercancel：main 不被拉回（只認起手那根）', async () => {
+      router.navigateByUrl.mockImplementation(() => new Promise(() => undefined));
+      swipe(-60);
+      await finish();
+      const left = main().style.left;
+      expect(left).not.toBe('');
+      ptr('pointercancel', q('row'), 120, 300, 'touch', 1000, 2);
+      ptr('pointerup', q('row'), 120, 300, 'touch', 1000, 2);
+      await finish();
+      expect(main().style.left).toBe(left);
+      expect(layer()).not.toBeNull();
+    });
+
     it('導航沒成（guard 擋、取消）：自己收掉預覽層、main 歸位', async () => {
       router.navigateByUrl.mockResolvedValue(false);
       swipe(-60);
