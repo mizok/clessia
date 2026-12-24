@@ -5,7 +5,7 @@ import { Router } from '@angular/router';
 
 import { SWIPE_DIR_INFO, TAB_PAGER_INFO } from '@core/route-transition';
 import { TabReuseStrategy } from '@core/tab-reuse.strategy';
-import { SETTLE_MS, TabSwipeDirective } from './tab-swipe.directive';
+import { SETTLE_MAX_MS, SETTLE_MIN_MS, TabSwipeDirective, settleMotion } from './tab-swipe.directive';
 
 const TABS = [
   { route: '/admin/dashboard', label: '儀表板' },
@@ -51,6 +51,7 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
 
   beforeEach(() => {
     vi.useFakeTimers();
+    autoFrame = true;
     wide = false;
     reduce = false;
     clock = 0;
@@ -99,7 +100,15 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       timeStamp: { value: clock },
     });
     target.dispatchEvent(e);
+    // pointermove 合併到 rAF（#3200）：預設每個 move 之後推一幀，讓位移畫上去
+    if (type === 'pointermove' && autoFrame) vi.advanceTimersByTime(16);
   }
+  let autoFrame = true;
+  /** transform 的 x（沒有 transform 回 null） */
+  const tx = (node: HTMLElement) => {
+    const m = /translate3d\((-?[\d.]+)px/.exec(node.style.transform);
+    return m ? Number(m[1]) : null;
+  };
 
   /** 從 (x0, 300) 起手，水平走 dx、垂直走 dy 後放手 */
   function swipe(
@@ -111,8 +120,8 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
     ptr('pointerup', from, x0 + dx, 300 + dy, pointerType, 0);
   }
 
-  /** 滑完（SETTLE_MS）＋導航的 promise */
-  const finish = () => vi.advanceTimersByTimeAsync(SETTLE_MS + 1);
+  /** 滑完（時長上限 SETTLE_MAX_MS）＋導航的 promise */
+  const finish = () => vi.advanceTimersByTimeAsync(SETTLE_MAX_MS + 1);
 
   const wentTo = () =>
     router.navigateByUrl.mock.calls.map((c) => [c[0], c[1]?.info?.[SWIPE_DIR_INFO]]);
@@ -237,9 +246,9 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
     it('第一指按住時，第二指的 move 不讓內容位移', () => {
       ptr('pointerdown', q('row'), 200, 300, 'touch', 0, 1);
       ptr('pointermove', q('row'), 100, 300, 'touch', 1000, 2);
-      expect(main().style.left).toBe('');
+      expect(main().style.transform).toBe('');
       ptr('pointermove', q('row'), 180, 300, 'touch', 1000, 1);
-      expect(main().style.left).toBe('-20px');
+      expect(tx(main())).toBe(-20);
     });
 
     it('滑完放手那一下的 click 被吞掉（不會點進起手的那一列）', () => {
@@ -257,8 +266,8 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
     it('1:1 跟手：main 跟著手指走、不設上限；鄰居預覽層接在右邊', () => {
       ptr('pointerdown', q('row'), 300, 300);
       ptr('pointermove', q('row'), 100, 300);
-      expect(main().style.left).toBe('-200px');
-      expect(layer()!.style.left).toBe(`${390 - 200}px`);
+      expect(tx(main())).toBe(-200);
+      expect(tx(layer()!)).toBe(390 - 200);
       expect(layer()!.style.top).toBe('48px');
       expect(layer()!.style.width).toBe('390px');
     });
@@ -267,8 +276,8 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       router.url = '/admin/students';
       ptr('pointerdown', q('row'), 100, 300);
       ptr('pointermove', q('row'), 180, 300);
-      expect(main().style.left).toBe('80px');
-      expect(layer()!.style.left).toBe(`${-390 + 80}px`);
+      expect(tx(main())).toBe(80);
+      expect(tx(layer()!)).toBe(-390 + 80);
     });
 
     it('鄰居有快取：預覽層放的是那個 instance 的 host element（同一個節點，不複製）', () => {
@@ -312,9 +321,9 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       router.url = '/admin/payments';
       ptr('pointerdown', q('row'), 300, 300);
       ptr('pointermove', q('row'), 240, 300);
-      expect(main().style.left).toBe('-20px');
+      expect(tx(main())).toBe(-20);
       ptr('pointermove', q('row'), 0, 300);
-      expect(main().style.left).toBe('-48px');
+      expect(tx(main())).toBe(-48);
       expect(layer()).toBeNull();
     });
 
@@ -322,11 +331,11 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       ptr('pointerdown', q('row'), 300, 300);
       ptr('pointermove', q('row'), 270, 300);
       ptr('pointerup', q('row'), 270, 300, 'touch', 0);
-      expect(main().style.left).toBe('0px');
+      expect(tx(main())).toBe(0);
       expect(layer()).not.toBeNull();
       await finish();
       expect(layer()).toBeNull();
-      expect(main().style.left).toBe('');
+      expect(main().style.transform).toBe('');
       expect(router.navigateByUrl).not.toHaveBeenCalled();
     });
 
@@ -340,8 +349,8 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       });
       swipe(-60);
       expect(router.navigateByUrl).not.toHaveBeenCalled();
-      expect(main().style.left).toBe('-390px');
-      expect(layer()!.style.left).toBe('0px');
+      expect(tx(main())).toBe(-390);
+      expect(tx(layer()!)).toBe(0);
       await finish();
       expect(router.navigateByUrl).toHaveBeenCalledWith('/admin/students', {
         info: { [SWIPE_DIR_INFO]: 'next', [TAB_PAGER_INFO]: true },
@@ -350,7 +359,7 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       // outlet 接回後殼呼叫 settle
       host.swipe().settle();
       expect(layer()).toBeNull();
-      expect(main().style.left).toBe('');
+      expect(main().style.transform).toBe('');
     });
 
     it('滑完導航中再起手不接（等 settle）', async () => {
@@ -367,12 +376,12 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       router.navigateByUrl.mockImplementation(() => new Promise(() => undefined));
       swipe(-60);
       await finish();
-      const left = main().style.left;
+      const left = main().style.transform;
       expect(left).not.toBe('');
       ptr('pointercancel', q('row'), 120, 300, 'touch', 1000, 2);
       ptr('pointerup', q('row'), 120, 300, 'touch', 1000, 2);
       await finish();
-      expect(main().style.left).toBe(left);
+      expect(main().style.transform).toBe(left);
       expect(layer()).not.toBeNull();
     });
 
@@ -381,7 +390,7 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       swipe(-60);
       await finish();
       expect(layer()).toBeNull();
-      expect(main().style.left).toBe('');
+      expect(main().style.transform).toBe('');
     });
 
     it('被取消（瀏覽器接手捲動）：彈回、放手也不換頁', async () => {
@@ -389,7 +398,7 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       ptr('pointermove', q('row'), 120, 300);
       ptr('pointercancel', q('row'), 120, 300);
       await finish();
-      expect(main().style.left).toBe('');
+      expect(main().style.transform).toBe('');
       expect(layer()).toBeNull();
       ptr('pointerup', q('row'), 120, 300);
       await finish();
@@ -400,11 +409,159 @@ describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內�
       reduce = true;
       ptr('pointerdown', q('row'), 200, 300);
       ptr('pointermove', q('row'), 120, 300);
-      expect(main().style.left).toBe('');
+      expect(main().style.transform).toBe('');
       expect(layer()).toBeNull();
       ptr('pointerup', q('row'), 120, 300, 'touch', 0);
       expect(router.navigateByUrl).toHaveBeenCalledWith('/admin/students', {
         info: { [SWIPE_DIR_INFO]: 'next' },
+      });
+    });
+  });
+
+  describe('拖動不碰 layout、放手延續速度（#3200）', () => {
+    it('pointermove 合併到 rAF：一幀內連來三個 move 只寫一次 transform，用最後一個座標', () => {
+      autoFrame = false;
+      let writes = 0;
+      const style = main().style;
+      const real = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(style), 'transform')!;
+      Object.defineProperty(style, 'transform', {
+        configurable: true,
+        get: () => real.get!.call(style),
+        set: (v: string) => {
+          writes++;
+          real.set!.call(style, v);
+        },
+      });
+      ptr('pointerdown', q('row'), 300, 300);
+      ptr('pointermove', q('row'), 280, 300);
+      ptr('pointermove', q('row'), 250, 300);
+      ptr('pointermove', q('row'), 210, 300);
+      expect(writes).toBe(0);
+      vi.advanceTimersByTime(16);
+      expect(writes).toBe(1);
+      expect(tx(main())).toBe(-90);
+    });
+
+    it('拖動期間 main 與預覽層掛 will-change: transform；彈回收場後拿掉', async () => {
+      ptr('pointerdown', q('row'), 300, 300);
+      ptr('pointermove', q('row'), 270, 300);
+      expect(main().style.willChange).toBe('transform');
+      expect(layer()!.style.willChange).toBe('transform');
+      ptr('pointerup', q('row'), 270, 300, 'touch', 0);
+      await finish();
+      expect(main().style.willChange).toBe('');
+      expect(layer()).toBeNull();
+    });
+
+    it('commit 收場（殼呼叫 settle）後 will-change 也拿掉', async () => {
+      router.navigateByUrl.mockImplementation(() => new Promise(() => undefined));
+      swipe(-60);
+      await finish();
+      expect(main().style.willChange).toBe('transform');
+      host.swipe().settle();
+      expect(main().style.willChange).toBe('');
+      expect(main().style.transform).toBe('');
+    });
+
+    it('放手時長依速度：快甩短（150）、慢放長（300），中間照「距離／速度」', () => {
+      expect(settleMotion(300, 10).ms).toBe(SETTLE_MIN_MS);
+      expect(settleMotion(300, 0).ms).toBe(SETTLE_MAX_MS);
+      expect(settleMotion(300, 0.01).ms).toBe(SETTLE_MAX_MS);
+      // 300px、5px/ms：300/5/0.23 ≈ 261ms
+      expect(settleMotion(300, 5).ms).toBe(261);
+    });
+
+    it('曲線是 --arrive 的變形，起始速度接手指：沒夾到邊時就是 --arrive 的 x1（0.23）', () => {
+      expect(settleMotion(300, 5).easing).toBe('cubic-bezier(0.230, 1, 0.32, 1)');
+      // 慢放：x1 變大（起步慢一點）但最多 0.5
+      expect(settleMotion(300, 0).easing).toBe('cubic-bezier(0.500, 1, 0.32, 1)');
+    });
+
+    it('實際放手：快甩的 transition 比慢放短', () => {
+      router.navigateByUrl.mockImplementation(() => new Promise(() => undefined));
+      ptr('pointerdown', q('row'), 300, 300);
+      ptr('pointermove', q('row'), 290, 300, 'touch', 100);
+      ptr('pointermove', q('row'), 200, 300, 'touch', 10); // 9px/ms
+      ptr('pointerup', q('row'), 200, 300, 'touch', 0);
+      const fast = Number(/transform (\d+)ms/.exec(main().style.transition)![1]);
+      expect(fast).toBe(SETTLE_MIN_MS);
+    });
+
+    describe('頁內 fixed 停靠列：起手釘住、收場還原', () => {
+      const DOCK_RECT = { top: 700, left: 0, width: 390, height: 48, right: 390, bottom: 748, x: 0, y: 700 };
+      const addDock = (parent: HTMLElement) => {
+        const dock = document.createElement('div');
+        dock.setAttribute('data-fixed-dock', '');
+        dock.getBoundingClientRect = () => DOCK_RECT as DOMRect;
+        parent.append(dock);
+        return dock;
+      };
+      /** 手勢中停靠列的畫面座標：containing block（框）左上角＋top/left－捲動＋位移 */
+      const screen = (dock: HTMLElement, box: { top: number; left: number }, scrollTop: number, dx: number) => ({
+        y: box.top + parseFloat(dock.style.top) - scrollTop,
+        x: box.left + parseFloat(dock.style.left) + dx,
+      });
+
+      it('main 裡的：手勢中改 absolute、畫面位置不變（差 ≤1px）；彈回（取消那條）收場還原 position 與 bottom', async () => {
+        const dock = addDock(main());
+        main().scrollTop = 120;
+        const before = { attr: dock.getAttribute('style'), position: dock.style.position, bottom: dock.style.bottom };
+        ptr('pointerdown', q('row'), 300, 300);
+        ptr('pointermove', q('row'), 250, 300);
+        expect(dock.style.position).toBe('absolute');
+        const p = screen(dock, BOX, main().scrollTop, tx(main())!);
+        expect(Math.abs(p.y - DOCK_RECT.top)).toBeLessThanOrEqual(1);
+        expect(Math.abs(p.x - (DOCK_RECT.left - 50))).toBeLessThanOrEqual(1);
+        ptr('pointercancel', q('row'), 250, 300);
+        await finish();
+        expect(dock.getAttribute('style')).toBe(before.attr);
+        expect(dock.style.position).toBe(before.position);
+        expect(dock.style.bottom).toBe(before.bottom);
+      });
+
+      it('main 裡的：commit（完成那條）殼 settle 後也還原', async () => {
+        const dock = addDock(main());
+        dock.style.zIndex = '5'; // 原本就有 inline style 的也要原樣還
+        const before = dock.getAttribute('style');
+        router.navigateByUrl.mockImplementation(() => new Promise(() => undefined));
+        swipe(-60);
+        await finish();
+        expect(dock.style.position).toBe('absolute');
+        host.swipe().settle();
+        expect(dock.getAttribute('style')).toBe(before);
+      });
+
+      it('預覽層裡快取頁的：釘在層裡、跟著層滑（畫面 y 不變、x 隨層）；接回後還原', async () => {
+        const cached = document.createElement('app-students-page');
+        const dock = addDock(cached);
+        tabs.peek.mockReturnValue({ host: cached, scrollTop: 0 });
+        const before = { attr: dock.getAttribute('style'), position: dock.style.position, bottom: dock.style.bottom };
+        router.navigateByUrl.mockImplementation(() => new Promise(() => undefined));
+        ptr('pointerdown', q('row'), 300, 300);
+        ptr('pointermove', q('row'), 200, 300);
+        expect(dock.style.position).toBe('absolute');
+        const p = screen(dock, BOX, layer()!.scrollTop, tx(layer()!)!);
+        expect(Math.abs(p.y - DOCK_RECT.top)).toBeLessThanOrEqual(1);
+        expect(Math.abs(p.x - (DOCK_RECT.left + 390 - 100))).toBeLessThanOrEqual(1);
+        ptr('pointerup', q('row'), 200, 300, 'touch', 0);
+        await finish();
+        main().append(cached); // router attach 把 host 搬回 outlet
+        host.swipe().settle();
+        expect(dock.getAttribute('style')).toBe(before.attr);
+        expect(dock.style.position).toBe(before.position);
+        expect(dock.style.bottom).toBe(before.bottom);
+      });
+
+      it('預覽層換方向（快取頁被拿出層）：它的停靠列當下就還原', () => {
+        const cached = document.createElement('app-students-page');
+        const dock = addDock(cached);
+        tabs.peek.mockImplementation((r: string) => (r === '/admin/students' ? { host: cached, scrollTop: 0 } : null));
+        router.url = '/admin/sessions';
+        ptr('pointerdown', q('row'), 200, 300);
+        ptr('pointermove', q('row'), 260, 300); // 往右：上一頁＝學生
+        expect(dock.style.position).toBe('absolute');
+        ptr('pointermove', q('row'), 140, 300); // 改往左：換成下一頁
+        expect(dock.getAttribute('style')).toBeNull();
       });
     });
   });
