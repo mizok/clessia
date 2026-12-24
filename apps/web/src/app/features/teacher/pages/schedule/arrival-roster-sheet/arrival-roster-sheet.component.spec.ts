@@ -136,6 +136,17 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     expect(markButtons()).toHaveLength(0);
   });
 
+  it('過去的課、試聽生沒有紀錄 → 寫「未確認」，在籍的照舊（#3230）', async () => {
+    await render({ isToday: false }, [
+      student('s1', '王小明'),
+      student('s2', '試聽生', { trial: true }),
+    ]);
+    const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll('li small')].map(
+      (el) => el.textContent!.trim(),
+    );
+    expect(rows).toEqual(['沒有到班紀錄', '未確認']);
+  });
+
   it('共用殼：h2「到班名單」、日期與班名在內容區第一行、說明句不放（#2396）；✕ 跟底部「關閉」都關（#2290）', async () => {
     await render();
     const host = fixture.nativeElement as HTMLElement;

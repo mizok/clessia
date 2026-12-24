@@ -56,6 +56,7 @@ const RAW = {
       students: { name: '小華', grade: 'J1' },
     },
   ],
+  trials: [] as unknown[],
   checkins: [{ id: 'ck-1', student_id: 'stu-1', checked_in_at: '2026-06-01T08:00:00+00:00' }],
   present: ['stu-1'],
   leaves: [leave('stu-2')],
@@ -78,6 +79,32 @@ describe('loadDailyAttendance', () => {
       { studentId: 'stu-1', checkedInAt: '2026-06-01T08:00:00+00:00', checkinId: 'ck-1' },
     ]);
     expect(res.onLeave.map((l) => l.studentId)).toEqual(['stu-2']);
+  });
+
+  // #3230：試聽生列進應到；課開始了沒人確認 → 未確認，不是該到沒到。試聽不能請假
+  it('試聽生標 trial、沒到是 unconfirmed；同時有報名的照在籍算；試聽生的假單不算', async () => {
+    const trial = (id: string) => ({
+      student_id: id,
+      class_id: 'class-1',
+      students: { name: id, grade: null },
+    });
+    const raw = {
+      ...RAW,
+      trials: [trial('stu-t'), trial('stu-1')],
+      present: [],
+      leaves: [leave('stu-t')],
+    };
+    const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);
+    expect(Object.fromEntries(res.expected.map((s) => [s.studentId, s.trial]))).toEqual({
+      'stu-1': false,
+      'stu-2': false,
+      'stu-t': true,
+    });
+    expect(res.onLeave).toEqual([]);
+    const at = (time: string) => classifyToday(res, DATE, new Date(`${DATE}T${time}:00+08:00`));
+    expect(at('15:00').get('stu-t')?.state).toBe('not_yet');
+    expect(at('18:00').get('stu-t')?.state).toBe('unconfirmed');
+    expect(at('18:00').get('stu-1')?.state).toBe('missing');
   });
 
   it('有卡但不在應到名單上的人（報名已刪、今天沒課）不列進「到了」（#3211）', async () => {
