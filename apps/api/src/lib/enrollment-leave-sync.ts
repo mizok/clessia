@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { isCancelledSession, toSessionRows, type CancellableSession } from './cancelled-session';
+import { splitReplacedRecords } from './leave-attendance';
 
 /**
  * 報名轉成在籍時，把既有的整天假回補成 `on_leave`（從 `routes/enrollments.ts` 搬來，#1778）。
@@ -137,13 +138,18 @@ export async function syncLeaveAttendanceForEnrollment(params: {
     return;
   }
 
-  const { error: attendanceError } = await supabase
-    .from('attendance_records')
-    .upsert(attendanceUpserts, {
-      onConflict: 'event_id,student_id',
-    });
-
-  if (attendanceError) {
-    throw attendanceError;
+  // 蓋掉的原值要記下來，撤假時還原（#3228）
+  const {
+    plain,
+    replacing,
+    error: readError,
+  } = await splitReplacedRecords(supabase, orgId, attendanceUpserts);
+  if (readError) throw readError;
+  for (const rows of [plain, replacing]) {
+    if (rows.length === 0) continue;
+    const { error: attendanceError } = await supabase
+      .from('attendance_records')
+      .upsert(rows, { onConflict: 'event_id,student_id' });
+    if (attendanceError) throw attendanceError;
   }
 }

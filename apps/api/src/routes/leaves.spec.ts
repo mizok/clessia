@@ -425,7 +425,7 @@ describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
     expect(auditRows.some((row) => row['action'] === 'delete')).toBe(true);
   });
 
-  it('只碰還沒點名的課堂 —— 已點過名的日子維持不動', async () => {
+  it('點過名的課堂一樣要撤 —— 查詢不帶「還沒點名」的條件（#3228）', async () => {
     const { app, filters } = createDeleteApp();
 
     await app.request(
@@ -435,8 +435,9 @@ describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
       { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
     );
 
-    // 那天有人真的看過名單、做過判斷；假被刪掉不代表可以回頭改寫別人做完的事
-    expect(filters).toContainEqual(['attendance_records.is.events.attendance_taken_at', null]);
+    // 那堂的 on_leave 是依假單補寫的；假沒了還留著，就是沒有假單的請假
+    expect(filters.length).toBeGreaterThan(0);
+    expect(JSON.stringify(filters)).not.toContain('attendance_taken_at');
   });
 });
 
@@ -936,7 +937,7 @@ describe('PATCH /api/leaves/:id', () => {
     return { patch, queries, auditRows };
   }
 
-  it('縮短 → 只撤銷被砍掉那一段，而且只碰還沒點名的課堂', async () => {
+  it('縮短 → 只撤銷被砍掉那一段，點過名的也撤', async () => {
     const { patch, queries } = createPatchApp();
     const res = await patch({ endDate: '2026-04-05' });
 
@@ -952,8 +953,7 @@ describe('PATCH /api/leaves/:id', () => {
     // 對整段撤銷會把還留著的日子一起清掉
     expect(reads[0]?.gte).toEqual(['events.event_date', '2026-04-06']);
     expect(reads[0]?.lte).toEqual(['events.event_date', '2026-04-10']);
-    // 那天有人真的看過名單、做過判斷；改短一張假不代表可以回頭改寫別人做完的事
-    expect(reads[0]?.isNull).toContain('events.attendance_taken_at');
+    expect(reads[0]?.isNull).not.toContain('events.attendance_taken_at');
 
     expect(queries.some((q) => q.table === 'attendance_records' && q.op === 'delete')).toBe(true);
     // 縮短不會產生新的 on_leave

@@ -57,7 +57,8 @@ export function restBackedLeavePool(client: SupabaseLike): RestBackedLeavePool {
     // ponytail: 列表蓋到的堂（LV2）的候選翻成 REST 不划算，替身回空；真查詢由 leaves-covered-sessions-lv2.contract 守
     if (sql.includes('with page as (')) return { rows: [] };
     if (sql.includes('insert into public.leave_requests')) {
-      const [orgId, studentId, startDate, endDate, startTime, endTime, reason, userId, role] = params;
+      const [orgId, studentId, startDate, endDate, startTime, endTime, reason, userId, role] =
+        params;
       const row = await settle(
         from('leave_requests')['insert']!({
           org_id: orgId,
@@ -132,7 +133,7 @@ export function restBackedLeavePool(client: SupabaseLike): RestBackedLeavePool {
       return { rows: [] };
     }
     if (sql.includes('delete from public.attendance_records')) {
-      // ponytail: 「還沒點名」那道 exists 翻不成 REST，交給契約驗
+      // ponytail: 還原原值那半翻不成 REST（要拿欄位值寫欄位），替身一律當「沒有原值」刪掉；還原由契約驗
       const [orgId, studentId, ids] = params as [string, string, string[]];
       const data = await settle(
         from('attendance_records')['delete']!()['eq']!('org_id', orgId)['eq']!(
@@ -144,7 +145,9 @@ export function restBackedLeavePool(client: SupabaseLike): RestBackedLeavePool {
     }
     if (sql.includes('delete from public.leave_requests')) {
       const [orgId, leaveId] = params as [string, string];
-      await settle(from('leave_requests')['delete']!()['eq']!('id', leaveId)['eq']!('org_id', orgId));
+      await settle(
+        from('leave_requests')['delete']!()['eq']!('id', leaveId)['eq']!('org_id', orgId),
+      );
       return { rows: [] };
     }
     throw new Error(`fake pool：認不得的語句：${sql.trim().slice(0, 80)}`);
