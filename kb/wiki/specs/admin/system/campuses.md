@@ -3,7 +3,7 @@ title: 分校設定
 summary: 管理分校資訊與教室。
 category: spec
 status: active
-updated: 2026-12-05
+updated: 2026-12-24
 tags: [specs, admin, system, campuses]
 ---
 
@@ -54,6 +54,9 @@ tags: [specs, admin, system, campuses]
 | ------------------ | -------------------------------------------------- |
 | 日到班模式（預設） | 學生打卡到班後，系統自動推算當天所有課堂的出席狀態 |
 | 課堂模式           | 每堂課獨立計算出勤，需管理員或任課老師確認         |
+
+編輯時，這個月已有出勤或到班卡就**灰掉**，下面寫「這個月已有出勤紀錄，下個月 1 日起才能切換」；其他欄位照常存（#3246，
+規則見 [[rules/attendance-rules]] §1）。打開時讀 `GET /api/campuses/:id` 的 `attendanceModeLocked`，讀的時候先灰著。
 
 ### 家長付款帳戶資訊（#1073）
 
