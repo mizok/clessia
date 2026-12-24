@@ -3,6 +3,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../index';
 import { resolveAttendanceModes } from '../../lib/attendance-mode';
 import { getCampusScope } from '../../lib/campus-scope';
+import { loadCardDays, type HasCards } from '../../lib/card-days';
 import {
   LEAVE_WINDOW_COLUMNS,
   leaveCoversSession,
@@ -27,10 +28,11 @@ import { outOfCampusScope, teacherCannotRead } from './read-scope';
  * | --- | --- |
  * | `cancelled` | 當天他的課全停 |
  * | `future` | 日期在今天之後；或今天、最早那堂還沒開始**而且還沒有結果**（下兩列） |
- * | `came` | 日到班分校：當天有打卡；逐堂分校：任一堂出勤 present（系統沒有遲到格） |
+ * | `came` | 任一堂的出勤紀錄是 present（系統沒有遲到格） |
  * | `on_leave` | 假單蓋到當天任一堂 |
- * | `absent` | 日到班分校：課開始了還沒有卡；逐堂分校：點名寫 absent |
+ * | `absent` | 出勤紀錄寫 absent；日到班分校另外：課開始了還沒有紀錄 |
  * | `untaken` | 逐堂分校上完了沒有人點名、當天也沒有別堂算 `absent` —— 沒有紀錄 ≠ 缺席（rules §6，#3240） |
+ * | `no_data` | 日到班分校上完了，那天整間分校沒有任何一張卡（#3281）：不算沒到 |
  *
  * 逐堂的課上課中還沒點名，跟還沒開始一樣是 `future`（「未點名」＝上完了沒點，同儀表板 #2736）。
  *
@@ -38,7 +40,7 @@ import { outOfCampusScope, teacherCannotRead } from './read-scope';
  * 已到班的孩子看起來像連 N 堂沒到（#2317）。
  *
  * **模式依班的分校逐天判**，不用作業台那種單一 mode —— 同一個學生可能跨兩種模式的分校。
- * 日到班分校**以打卡為準、不看出勤紀錄**（A6「掃一次碼＝當天的課都算出席」；計畫席 10-10 記可否決）。
+ * 到了沒一律看出勤紀錄，不拿卡推（#3227，擁有者 R1）；卡只用來看「那天有沒有刷卡資料」。
  *
  * 母體：他的報名（排除作廢）所屬班的課，**只取報名生效區間涵蓋的那天** —— 退班前的課照算、之後的不算。
  * 查詢支數固定（授權 1～3、報名、課、機構與分校模式、打卡、出勤、請假），不隨天數成長。
@@ -47,7 +49,15 @@ import { outOfCampusScope, teacherCannotRead } from './read-scope';
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 366;
 
-const DayStateSchema = z.enum(['came', 'absent', 'untaken', 'on_leave', 'cancelled', 'future']);
+const DayStateSchema = z.enum([
+  'came',
+  'absent',
+  'untaken',
+  'no_data',
+  'on_leave',
+  'cancelled',
+  'future',
+]);
 
 const DaySchema = z.object({
   date: z.string(),
@@ -327,6 +337,26 @@ app.openapi(
           }),
         ));
 
+    const isDaily = (s: DaySession) => modeOf(s.campusId) === 'daily_checkin';
+    let hasCards: HasCards;
+    try {
+      hasCards = await loadCardDays(
+        c.get('auth')?.pool,
+        orgId,
+        sessions.flatMap((s) =>
+          s.campusId &&
+          isDaily(s) &&
+          s.date <= today &&
+          s.status !== 'cancelled' &&
+          markOf(s) === undefined
+            ? [{ campusId: s.campusId, date: s.date }]
+            : [],
+        ),
+      );
+    } catch (err) {
+      return fail(err instanceof Error ? err.message : String(err));
+    }
+
     /** 一組課（一天的、或單獨一堂）的狀態：格子與隨堂清單同一套判定 */
     const stateOf = (date: string, list: DaySession[]): z.infer<typeof DayStateSchema> => {
       const held = list.filter((s) => s.status !== 'cancelled');
@@ -338,10 +368,13 @@ app.openapi(
       const missed = (s: DaySession) =>
         markOf(s) === 'absent' ||
         (markOf(s) === undefined &&
-          modeOf(s.campusId) === 'daily_checkin' &&
+          isDaily(s) &&
+          hasCards(s.campusId!, date) &&
           (date < today || started(s)));
       if (held.some(missed)) return 'absent';
-      return held.some(ended) ? 'untaken' : 'future';
+      const over = held.filter(ended);
+      if (over.length === 0) return 'future';
+      return over.every(isDaily) ? 'no_data' : 'untaken';
     };
 
     const buildDays = (list: DaySession[]) => {
@@ -366,7 +399,9 @@ app.openapi(
       });
     };
     const summarize = (ds: ReturnType<typeof buildDays>) => {
-      const due = ds.filter((d) => !['cancelled', 'future', 'untaken'].includes(d.state));
+      const due = ds.filter(
+        (d) => !['cancelled', 'future', 'untaken', 'no_data'].includes(d.state),
+      );
       return {
         due: due.length,
         came: due.filter((d) => d.state === 'came').length,

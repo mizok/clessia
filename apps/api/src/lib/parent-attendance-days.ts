@@ -1,4 +1,5 @@
 import { isEnrolledOn } from './session-roster';
+import type { HasCards } from './card-days';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 
 /**
@@ -73,10 +74,11 @@ export interface AttendanceDayRow {
    * `leave`＝有假單蓋到這堂；
    * `no_checkin`＝日到班分校、這堂沒有紀錄（#2863 甲：刷卡會替他寫紀錄，沒寫到就是沒到，同管理端出勤章）。
    * 不看卡（#3227，擁有者 R1）：晚到的人有卡，但刷卡前就下課的那堂沒上到。
+   * `no_data`＝同上，但那天整間分校一張卡都沒有（#3281，`markNoCardData`）：不知道他有沒有來，不算缺席。
    * 隨堂分校沒點名照舊 null（§6：老師沒點名不寫成缺席）。
    * 有紀錄時一律 null。時間到了沒（上完才算沒到）由呼叫端判
    */
-  derived: 'leave' | 'no_checkin' | null;
+  derived: 'leave' | 'no_checkin' | 'no_data' | null;
   note: string | null;
   leaveSubmittedBy: 'parent' | 'school' | null;
   leaveReason: string | null;
@@ -222,6 +224,23 @@ export function buildAttendanceDays(input: {
       : (a.startTime ?? '').localeCompare(b.startTime ?? ''),
   );
 }
+
+/** 要問「那天有沒有刷卡資料」的列 */
+export const cardDaysToAsk = (rows: readonly AttendanceDayRow[]) =>
+  rows.flatMap((r) =>
+    r.derived === 'no_checkin' && r.campusId ? [{ campusId: r.campusId, date: r.eventDate }] : [],
+  );
+
+/** 整間分校那天沒有任何一張卡 → `no_checkin` 改成 `no_data`（不算缺席，擁有者 R8 補充 #3281） */
+export const markNoCardData = (
+  rows: readonly AttendanceDayRow[],
+  hasCards: HasCards,
+): AttendanceDayRow[] =>
+  rows.map((r) =>
+    r.derived === 'no_checkin' && r.campusId && !hasCards(r.campusId, r.eventDate)
+      ? { ...r, derived: 'no_data' }
+      : r,
+  );
 
 /** 這列上完了沒（台北牆上時鐘 `today`＋`HH:mm`）；沒有下課時間的當天不算上完 */
 export function sessionEnded(

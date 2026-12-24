@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Pool } from 'pg';
 import { orgTakenSeats } from './catalog-class';
 import { resolveAttendanceMode } from './attendance-mode';
+import { loadCardDays, type HasCards } from './card-days';
 import type { StudentScope } from './child-scope';
 import {
   findConflictingLeaveViaSql,
@@ -521,6 +522,13 @@ export function createChildDb(
       const failed = modes.find((m) => m.error);
       if (failed) return { ids: [], error: failed.error };
       return { ids: campusIds.filter((_, i) => modes[i]!.mode === 'daily_checkin'), error: null };
+    },
+
+    /**
+     * 那間分校那天有沒有任何人刷過卡（#3281）。**只回有沒有**，不回別的學生的卡。讀失敗丟例外。
+     */
+    cardDays(asked: ReadonlyArray<{ campusId: string; date: string }>): Promise<HasCards> {
+      return loadCardDays(pool, orgId, asked);
     },
 
     /**

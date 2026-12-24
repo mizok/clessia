@@ -38,6 +38,8 @@ export function restBackedSummaryPool(client: SupabaseLike) {
   const result = (rows: unknown[]) => ({ rows: [{ result: rows }] });
 
   const query = async (sql: string, params: unknown[] = []) => {
+    // 沒有刷卡資料的日子（#3281）：真 SQL 由 contract/no-card-data-3281 驗
+    if (sql.includes('as "campusName"') && sql.includes('daily_checkins k')) return { rows: [] };
     // 「請假、不用到」的材料（`excusedMaterialViaSql`，#2962 第 15 列）：放最前面，兩句都會撞到下面的通用分支
     if (sql.includes("ar.status in ('on_leave', 'present')")) {
       const [orgId, eventIds] = params as [string, string[]];

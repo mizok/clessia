@@ -74,6 +74,8 @@ export function rowStatus(row: ParentAttendanceDayRow, now: Date): RowStatus {
   // 日到班分校上完了、沒有紀錄：刷卡會替他寫紀錄，沒寫到就是沒到（#2863 甲、#3227，同管理端）。
   // 隨堂分校沒點名寫「未點名」（同管理端學生頁，#3240）—— 老師沒點名不能讓家長以為孩子缺席（§6）
   if (row.derived === 'no_checkin') return { label: '沒到', tone: 'alert' };
+  // 整間分校那天沒有人刷卡（機台壞了）：不知道他有沒有來，不寫沒到（#3281）
+  if (row.derived === 'no_data') return { label: '沒有刷卡資料', tone: 'muted' };
   return { label: '未點名', tone: 'muted' };
 }
 

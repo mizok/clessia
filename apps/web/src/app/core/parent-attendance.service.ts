@@ -76,9 +76,10 @@ export interface ParentAttendanceDayRow {
   status: ParentAttendanceStatus | null;
   /**
    * 沒紀錄時的推導：`leave` 有假單蓋到、
-   * `no_checkin` 日到班這堂沒有紀錄（上完了才寫「沒到」，#2863、#3227）
+   * `no_checkin` 日到班這堂沒有紀錄（上完了才寫「沒到」，#2863、#3227）；
+   * `no_data` 同上，但那天整間分校沒有任何人刷卡（寫「沒有刷卡資料」、不算缺席，#3281）
    */
-  derived: 'leave' | 'no_checkin' | null;
+  derived: 'leave' | 'no_checkin' | 'no_data' | null;
   note: string | null;
   leaveSubmittedBy: 'parent' | 'school' | null;
   leaveReason: string | null;
