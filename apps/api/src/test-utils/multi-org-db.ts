@@ -377,7 +377,7 @@ export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrg
         // `referencedTable`：條件套在 embed 的子列上，任一筆符合即成立（同 `in` 的巢狀欄位）
         const target = options?.referencedTable;
         filters.push((row) =>
-          (target ? (fieldValues(row, target) as Row[]) : [row]).some((r) =>
+          (target ? (fieldValues(row, target).flat() as Row[]) : [row]).some((r) =>
             terms.some((test) => test(r)),
           ),
         );
