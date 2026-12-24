@@ -12,10 +12,30 @@ process.env['TZ'] ??= 'UTC';
 export default defineConfig({
   test: {
     environment: 'node',
-    include: ['src/**/*.contract.ts'],
     testTimeout: 30_000,
     // beforeAll 起的是整套 fixture（查 seed、插通知、載入整個 app、讀 openapi），不是單一測試：
     // 綠的時候就要 9.4–9.8 秒，吃 vitest 預設的 10 秒會在機器忙時逾時、整支檔 skip，看起來像偶發紅（#3176）
     hookTimeout: 60_000,
+    // demo-data 在一個交易裡重套整份 seed-demo 再 ROLLBACK，期間鎖住 demo 機構的列；別支契約也借 demo 的人與班，
+    // 同時跑會互等甚至死鎖。所以它自己一組先跑完，其餘照舊並行（#3324）。
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'demo-data',
+          include: ['src/contract/demo-data.contract.ts'],
+          sequence: { groupOrder: 0 },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'contract',
+          include: ['src/**/*.contract.ts'],
+          exclude: ['src/contract/demo-data.contract.ts'],
+          sequence: { groupOrder: 1 },
+        },
+      },
+    ],
   },
 });
