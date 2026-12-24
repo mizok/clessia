@@ -1,5 +1,7 @@
+import { DRAWER_NAV_INFO } from '@core/route-transition';
 import {
   Component,
+  DestroyRef,
   ElementRef,
   HostListener,
   computed,
@@ -97,6 +99,11 @@ export class ShellLayoutComponent {
   );
   /** 每次導航記一筆「最近去過」（只記「更多」裡的頁，NavigationService 判斷）；untracked：寫入不回頭觸發自己 */
   constructor() {
+    // capture：要搶在 RouterLink 自己的 click 之前，掛在祖先上攔
+    const host: HTMLElement = inject(ElementRef).nativeElement;
+    const onClick = (e: MouseEvent) => this.onDrawerLinkClick(e);
+    host.addEventListener('click', onClick, true);
+    inject(DestroyRef).onDestroy(() => host.removeEventListener('click', onClick, true));
     effect(() => {
       const url = this.url();
       untracked(() => {
@@ -321,6 +328,38 @@ export class ShellLayoutComponent {
     const drawer = document.getElementById('shell-drawer');
     this.drawerOpen.set(false);
     if (drawer) leaveOverlay(drawer);
+  }
+
+  /**
+   * 抽屜選項目（#3220）：先滑出、滑完才導航。同時做的話，換頁載 chunk 佔住主執行緒，抽屜會卡一下才動。
+   * 換頁 VT 照跳過（`DRAWER_NAV_INFO`）。帶修飾鍵的點擊（開新分頁）照瀏覽器原本的行為
+   */
+  private onDrawerLinkClick(e: MouseEvent): void {
+    const link = (e.target as Element).closest<HTMLAnchorElement>(
+      '#shell-drawer a:is([data-part="drawer-item"], [data-part="drawer-recent"])',
+    );
+    if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const drawer = link.closest<HTMLElement>('#shell-drawer')!;
+    const url = link.getAttribute('href')!;
+    this.closeDrawer();
+    let gone = false;
+    const go = () => {
+      if (gone) return;
+      gone = true;
+      clearTimeout(timer);
+      drawer.removeEventListener('transitionend', onEnd);
+      void this.router.navigateByUrl(url, { info: { [DRAWER_NAV_INFO]: true } });
+    };
+    const onEnd = (end: TransitionEvent) => {
+      if (end.target === drawer && end.propertyName === 'transform') go();
+    };
+    // 上限 300ms：transitionend 沒來（分頁在背景、過渡被打斷）也要換頁
+    const timer = setTimeout(go, 300);
+    drawer.addEventListener('transitionend', onEnd);
+    // 沒有退場過渡（減少動態效果）時 closeDrawer 當下就關了，不等
+    if (!drawer.classList.contains('overlay-motion--leaving')) go();
   }
 
   /**
