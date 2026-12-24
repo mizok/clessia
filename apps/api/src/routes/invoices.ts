@@ -44,12 +44,7 @@ import { hasPermission } from '../lib/permissions';
 import { REMOVAL_BLOCK_MESSAGE } from '../lib/remove-enrollment';
 import { previewVoid, voidInvoice, type VoidOutcome } from '../lib/void-invoice';
 import { recordPaymentsBatch } from '../lib/record-payments-batch';
-import {
-  invoiceTotals,
-  isOpenInvoice,
-  type InvoiceStatus,
-  type VoidBlockReason,
-} from '../lib/invoice-status';
+import { isOpenInvoice, type InvoiceStatus, type VoidBlockReason } from '../lib/invoice-status';
 
 /**
  * 帳單、明細、收款、催繳。
