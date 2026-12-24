@@ -60,7 +60,7 @@ export function createChildDb(
   supabase: SupabaseClient,
   scope: StudentScope,
   orgId: string,
-  /** 只給 `createLeave`（#1970）、`signContactBookEntry`（#1100 #26）用；家長端 route 拿不到它，只拿得到綁好 scope 的能力 */
+  /** 只給 `createLeave`（#1970）、`signContactBookEntry`（#1100 #26）、`cardDays`（#3281）用；家長端 route 拿不到它，只拿得到綁好 scope 的能力 */
   pool?: Pool,
 ) {
   /** 寫入用：`null`（不是家長）在寫入面一律 fail-closed，跟讀取面的「不加條件」刻意不同 */

@@ -68,7 +68,11 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('allPermissions', ctx.role === 'admin' ? [...PERMISSIONS] : []);
       set('activeRole', ctx.role);
       set('studentScope', ctx.studentScope);
-      set('childDb', createChildDb(supabase as never, ctx.studentScope, ctx.orgId));
+      // pool 同正式的 middleware：家長出缺席頁要問那天有沒有刷卡資料（#3281）
+      set(
+        'childDb',
+        createChildDb(supabase as never, ctx.studentScope, ctx.orgId, sqlPool ?? undefined),
+      );
       set('campusScope', ctx.campusScope);
       // /api/me 讀的顯示欄位（#1595 P2a）—— 真的 middleware 跟身分查詢一起帶，替身不查 staff/parents
       // `/api/me` 先走 SQL（Hyperdrive A）：有 DATABASE_URL 就給真的 pool，讓每支端點也走過 SQL 那條。
