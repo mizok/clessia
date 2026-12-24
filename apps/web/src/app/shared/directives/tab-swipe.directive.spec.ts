@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { Component, viewChild } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
@@ -36,7 +36,12 @@ class HostComponent {
 const BOX = { left: 0, top: 48, width: 390, height: 700, right: 390, bottom: 748, x: 0, y: 48 };
 
 describe('TabSwipeDirective（#3189 左右滑切底部列鄰居；#3192 真內容跟手 pager）', () => {
-  let router: { url: string; navigateByUrl: ReturnType<typeof vi.fn> };
+  let router: {
+    url: string;
+    navigateByUrl: Mock<
+      (url: string, extras?: { info?: Record<string, unknown> }) => Promise<boolean>
+    >;
+  };
   let tabs: { peek: ReturnType<typeof vi.fn> };
   let el: HTMLElement;
   let host: HostComponent;
