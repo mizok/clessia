@@ -14,6 +14,7 @@ describe('planBatchUpdateTime', () => {
           teacherId: null,
           sessionDate: '2026-03-23',
           status: 'scheduled',
+          held: false,
         },
         {
           id: 'session-2',
@@ -21,6 +22,7 @@ describe('planBatchUpdateTime', () => {
           teacherId: null,
           sessionDate: '2026-03-23',
           status: 'scheduled',
+          held: false,
         },
       ],
       existingClassPeers: [],
@@ -48,6 +50,7 @@ describe('planBatchUpdateTime', () => {
           teacherId: 'teacher-1',
           sessionDate: '2026-03-23',
           status: 'scheduled',
+          held: false,
         },
         {
           id: 'session-2',
@@ -55,6 +58,7 @@ describe('planBatchUpdateTime', () => {
           teacherId: 'teacher-1',
           sessionDate: '2026-03-23',
           status: 'scheduled',
+          held: false,
         },
       ],
       existingClassPeers: [],

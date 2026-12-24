@@ -6,6 +6,8 @@ export interface BatchUpdateTimeTargetSession {
   readonly teacherId: string | null;
   readonly sessionDate: string;
   readonly status: 'scheduled' | 'completed' | 'cancelled';
+  /** 已上完且點過名（`isSessionHeld`，#3238）：不能改 */
+  readonly held: boolean;
   /**
    * 批次改到別天（#1111）：每堂各自的落點。沒帶就是原日期＋`input.newStartTime/newEndTime`
    * （batch-update-time 的語意）。
@@ -34,7 +36,7 @@ export interface BatchUpdateTimeExistingTeacherPeer {
 export interface BatchUpdateTimeConflict {
   readonly sessionId: string;
   readonly sessionDate: string;
-  readonly reason: 'status_not_editable' | 'class_conflict' | 'teacher_conflict';
+  readonly reason: 'status_not_editable' | 'already_held' | 'class_conflict' | 'teacher_conflict';
   readonly detail: string;
   readonly conflictingSessionId?: string;
 }
@@ -69,12 +71,23 @@ export function planBatchUpdateTime(input: BatchUpdateTimePlanInput): BatchUpdat
     const newStartTime = normalizeTime((target.newStartTime ?? input.newStartTime) as string);
     const newEndTime = normalizeTime((target.newEndTime ?? input.newEndTime) as string);
 
-    if (target.status !== 'scheduled') {
+    if (target.held) {
+      conflicts.push({
+        sessionId: target.id,
+        sessionDate: target.sessionDate,
+        reason: 'already_held',
+        detail: '已上完並點過名，補課請另外加開',
+      });
+      continue;
+    }
+
+    // completed 但還沒下課的照樣能改（隨堂點名一點就變 completed，#3238）
+    if (target.status === 'cancelled') {
       conflicts.push({
         sessionId: target.id,
         sessionDate: target.sessionDate,
         reason: 'status_not_editable',
-        detail: '僅可修改狀態為「scheduled」的課堂',
+        detail: '停課的課堂不能改',
       });
       continue;
     }

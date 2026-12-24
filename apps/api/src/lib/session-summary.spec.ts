@@ -41,7 +41,11 @@ describe('summariseSessions 的 usesContactBook 映射', () => {
       },
     ];
 
-    const [result] = await summariseSessions(restBackedSummaryPool(fakeSupabase()), 'org-1', sessions);
+    const [result] = await summariseSessions(
+      restBackedSummaryPool(fakeSupabase()),
+      'org-1',
+      sessions,
+    );
 
     expect(result.usesContactBook).toBe(true);
   });
@@ -64,7 +68,11 @@ describe('summariseSessions 的 usesContactBook 映射', () => {
       },
     ];
 
-    const [result] = await summariseSessions(restBackedSummaryPool(fakeSupabase()), 'org-1', sessions);
+    const [result] = await summariseSessions(
+      restBackedSummaryPool(fakeSupabase()),
+      'org-1',
+      sessions,
+    );
 
     expect(result.usesContactBook).toBe(false);
   });
