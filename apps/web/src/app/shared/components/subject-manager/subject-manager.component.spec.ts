@@ -459,4 +459,47 @@ describe('SubjectManagerComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('無法刪除');
     expect(fixture.nativeElement.textContent).toContain('此科目有 11 門課程使用中，無法刪除');
   });
+
+  // #3204 手機減法（設定頁，不是對話框）：新增收進 ⋯、列上改名刪除收進每列 ⋯
+  describe('手機減法（#3204）', () => {
+    function mountPage(): HTMLElement {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [SubjectManagerComponent],
+        providers: [{ provide: SubjectsService, useValue: subjectsServiceMock }],
+      });
+      fixture = TestBed.createComponent(SubjectManagerComponent);
+      component = fixture.componentInstance;
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    }
+
+    it('新增列收起來，⋯ 的「新增科目」打開它', () => {
+      const root = mountPage();
+      const add = () => root.querySelector('.subject-manager__add')!;
+      expect(add().hasAttribute('data-folded')).toBe(true);
+      const items = component['mobileMenuItems'];
+      expect(items.map((i) => i.label)).toEqual(['新增科目']);
+      items[0]!.command!({});
+      fixture.detectChanges();
+      expect(add().hasAttribute('data-folded')).toBe(false);
+    });
+
+    it('列上是一顆 ⋯（改名、刪除），原本兩顆只在桌機', () => {
+      const root = mountPage();
+      const more = root.querySelector<HTMLButtonElement>('[data-part="subject-row-menu"]')!;
+      expect(more.getAttribute('aria-label')).toBe(`${subjects[0]!.name} 的更多動作`);
+      expect(
+        root.querySelector(`[aria-label="改名 ${subjects[0]!.name}"]`)!.parentElement!.classList,
+      ).toContain('max-[640.02px]:hidden');
+      more.click();
+      expect(component['rowMenuItems']().map((i) => i.label)).toEqual(['改名', '刪除']);
+    });
+
+    it('對話框模式照舊：沒有 ⋯、新增列不收', () => {
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('app-mobile-more')).toBeNull();
+      expect(root.querySelector('.subject-manager__add')!.hasAttribute('data-folded')).toBe(false);
+    });
+  });
 });

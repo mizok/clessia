@@ -110,7 +110,13 @@
             清除篩選
           </button>
         }
-        <app-page-actions [primary]="primaryAction" (primaryClick)="openCreateMenu($event)">
+        <app-page-actions
+          [primary]="primaryAction"
+          [primaryOnMobile]="false"
+          (primaryClick)="openCreateMenu($event)"
+        >
+          <!-- 手機（<640）新增考試收進 ⋯，兩種考試直接列出（#3204） -->
+          <app-mobile-more data-testid="exams-page-menu-mobile" [model]="createMenuItems" />
           <app-popup-menu #createExamMenu [model]="createMenuItems" />
         </app-page-actions>
       </div>

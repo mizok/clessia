@@ -843,4 +843,21 @@ describe('ExamsComponent', () => {
       http.match(() => true);
     });
   });
+
+  // #3204 手機減法：手機沒有貼底欄，動作收進 ⋯；桌機照舊
+  describe('手機減法（#3204）', () => {
+    it('手機沒有底部主動作，⋯ 裡是新增補習班考試、新增學校考試；桌機照舊', () => {
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('.page-actions__dock')).toBeNull();
+      const more = root.querySelector('[data-testid="exams-page-menu-mobile"]')!;
+      expect(more.classList).toContain('min-[640.02px]:hidden');
+      expect(more.querySelector('button')!.getAttribute('aria-label')).toBe('更多動作');
+      const items = component['createMenuItems'] as { label: string }[];
+      expect(items.map((i) => i.label)).toEqual(['新增補習班考試', '新增學校考試']);
+      expect(root.querySelector('.page-actions__header-primary')?.textContent).toContain(
+        '新增考試',
+      );
+    });
+  });
 });

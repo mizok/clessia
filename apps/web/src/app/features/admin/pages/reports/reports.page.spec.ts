@@ -528,7 +528,7 @@ describe('ReportsPage', () => {
 
     it('工具列：期間、課程帶標籤；分組方式在工具列（不在分組統計標題旁）', async () => {
       await load({ billed: 1000, outstanding: 500 });
-      const bar = fixture.nativeElement.querySelector('[role="search"]') as HTMLElement;
+      const bar = fixture.nativeElement.querySelector('.clessia-filter-bar') as HTMLElement;
       const labels = Array.from(bar.querySelectorAll('label')).map((l) => l.textContent!.trim());
       expect(labels.some((t) => t.startsWith('期間'))).toBe(true);
       expect(labels.some((t) => t.startsWith('課程'))).toBe(true);
@@ -837,6 +837,41 @@ describe('ReportsPage', () => {
       await fixture.whenStable();
 
       expect(component['labelOf'](component['groups']()[0])).toBe('2026 年 8 月');
+    });
+  });
+
+  // #3204 手機減法：三個篩選走「篩選」面板、匯出收進 ⋯；桌機灰帶照舊
+  describe('手機減法（#3204）', () => {
+    it('手機：篩選面板有期間、課程、分組方式；灰帶只在桌機', () => {
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('app-filter-bar')!.classList).toContain('min-[640.02px]:hidden');
+      expect(root.querySelector('.clessia-filter-bar')!.parentElement!.classList).toContain(
+        'max-[640.02px]:hidden',
+      );
+      expect(component['filterFields']().map((f) => f.label)).toEqual(['期間', '課程', '分組方式']);
+    });
+
+    it('面板改值照樣重查：分組方式帶進查詢', () => {
+      reports.revenue.mockClear();
+      component['onFilterChange']({ key: 'groupBy', value: 'course' });
+      expect(reports.revenue).toHaveBeenCalledWith(expect.objectContaining({ groupBy: 'course' }));
+      component['onFilterChange']({ key: 'course', value: 'c-1' });
+      expect(reports.revenue).toHaveBeenLastCalledWith(
+        expect.objectContaining({ courseId: 'c-1' }),
+      );
+    });
+
+    it('手機：匯出在 ⋯ 裡，按了開匯出面板', () => {
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('[data-testid="reports-page-menu-mobile"]')).not.toBeNull();
+      const show = vi.fn();
+      root.querySelector<HTMLElement>('#reports-export')!.showPopover = show;
+      const items = component['mobileMenuItems'];
+      expect(items.map((i) => i.label)).toEqual(['匯出']);
+      items[0]!.command!({});
+      expect(show).toHaveBeenCalled();
     });
   });
 });

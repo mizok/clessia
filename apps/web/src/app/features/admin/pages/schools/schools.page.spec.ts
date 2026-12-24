@@ -507,4 +507,40 @@ describe('SchoolsPage', () => {
       expect(pending[pending.length - 1]!.search).toBeUndefined();
     });
   });
+
+  // #3204 手機減法：手機沒有貼底欄，動作收進 ⋯；桌機照舊
+  describe('手機減法（#3204）', () => {
+    it('手機沒有底部主動作，⋯ 裡是新增學校；桌機照舊', () => {
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('.page-actions__dock')).toBeNull();
+      const more = root.querySelector('[data-testid="schools-page-menu-mobile"]')!;
+      expect(more.classList).toContain('min-[640.02px]:hidden');
+      expect(more.querySelector('button')!.getAttribute('aria-label')).toBe('更多動作');
+      const items = component['mobileMenuItems'] as { label: string }[];
+      expect(items.map((i) => i.label)).toEqual(['新增學校']);
+      expect(root.querySelector('.page-actions__header-primary')?.textContent).toContain(
+        '新增學校',
+      );
+    });
+
+    it('手機列上編輯、刪除收進每列一顆 ⋯', () => {
+      component['schools'].set([
+        { id: 's1', name: '明湖國小', shortName: '明湖', level: 'elementary', isActive: true },
+      ] as never);
+      component['loading'].set(false);
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      for (const label of ['編輯 明湖', '刪除 明湖']) {
+        expect(root.querySelector(`[aria-label="${label}"]`)!.classList).toContain(
+          'max-[640.02px]:hidden',
+        );
+      }
+      const more = root.querySelector<HTMLButtonElement>('[data-part="school-row-menu"]')!;
+      expect(more.getAttribute('aria-label')).toBe('明湖 的更多動作');
+      expect(more.classList).toContain('min-[640.02px]:hidden');
+      more.click();
+      expect(component['rowMenuItems']().map((i) => i.label)).toEqual(['編輯', '刪除']);
+    });
+  });
 });

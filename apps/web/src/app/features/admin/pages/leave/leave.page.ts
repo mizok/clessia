@@ -91,9 +91,10 @@ export class LeavePage implements OnInit {
    *  字面量每輪變更偵測都會產生新物件，讓 signal input 每次都判定為「變了」。 */
   protected readonly primaryAction: PageAction = { label: '登記請假', icon: 'pi pi-plus' };
   protected readonly batchAction: PageAction = { label: '批次請假' };
-  /** 手機（<640）工具列的 ⋯（#3157 手機減法）：批次請假從貼底欄折進來；桌機它在標頭 */
+  /** 手機（<640）工具列的 ⋯（#3157、#3204）：批次請假、操作紀錄折進來；桌機它們在標頭 */
   protected readonly mobilePageMenuItems: MenuItem[] = [
     { label: '批次請假', icon: 'pi pi-users', command: () => this.openBatchDialog() },
+    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
   ];
 
   /** 列尾 ⋯（只在 <640 出現，#3157）：編輯要重挑堂次，手機收進來；全頁一份，打開時依那一列重算 */

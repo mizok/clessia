@@ -1,4 +1,19 @@
-import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
+import {
+  FilterBarComponent,
+  type FilterBarChange,
+  type FilterBarField,
+} from '@shared/components/filter-bar/filter-bar.component';
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
+import {
+  Component,
+  OnInit,
+  computed,
+  inject,
+  input,
+  signal,
+  viewChild,
+  type ElementRef,
+} from '@angular/core';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -9,7 +24,7 @@ import { skip, type Subscription } from 'rxjs';
 import { ButtonModule } from 'primeng/button';
 import { SelectModule } from 'primeng/select';
 
-import { MessageService } from 'primeng/api';
+import { MessageService, type MenuItem } from 'primeng/api';
 
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import {
@@ -66,6 +81,8 @@ import { leaveOverlay } from '@shared/utils/overlay-enter.util';
   selector: 'app-reports',
   standalone: true,
   imports: [
+    FilterBarComponent,
+    MobileMoreComponent,
     CampusScopeLineComponent,
     SkeletonComponent,
     ReloadVeilComponent,
@@ -152,6 +169,48 @@ export class ReportsPage implements OnInit {
   protected readonly reasonOf = (group: RevenueGroup): string | null => ambiguousReason(group.key);
 
   protected readonly hasFilters = computed(() => this.courseId() !== null);
+
+  /** 手機「篩選」面板（#3204）：跟桌機灰帶同一組 signal */
+  protected readonly filterFields = computed<FilterBarField[]>(() => [
+    {
+      key: 'period',
+      label: '期間',
+      options: this.periodOptions,
+      value: this.period(),
+      resetValue: DEFAULT_PERIOD,
+      always: true,
+    },
+    {
+      key: 'course',
+      label: '課程',
+      options: this.courseOptions(),
+      value: this.courseId(),
+      long: true,
+    },
+    {
+      key: 'groupBy',
+      label: '分組方式',
+      options: this.groupByOptions,
+      value: this.groupBy(),
+      resetValue: 'campus',
+      always: true,
+    },
+  ]);
+
+  private readonly exportPopover = viewChild<ElementRef<HTMLElement>>('exportPopover');
+  protected readonly mobileMenuItems: MenuItem[] = [
+    {
+      label: '匯出',
+      icon: 'pi pi-download',
+      command: () => this.exportPopover()?.nativeElement.showPopover(),
+    },
+  ];
+
+  protected onFilterChange({ key, value }: FilterBarChange): void {
+    if (key === 'period') this.onPeriodChange(value as string);
+    else if (key === 'course') this.onCourseChange(value as string | null);
+    else this.onGroupByChange(value as RevenueGroupBy);
+  }
 
   constructor() {
     this.campusCtx.use({ allowAll: true }); // 報表類：保留全部分校（#1607）
