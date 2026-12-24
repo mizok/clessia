@@ -223,7 +223,7 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
   /** `modes`＝在籍班級各自分校的點名方式 */
   const cardsTable = (
     rows: unknown[],
-    modes: string[] = ['daily_checkin'],
+    modes: Array<string | { mode: string; status: string }> = ['daily_checkin'],
     failTable?: string,
     trials: unknown[] = [],
   ) => ({
@@ -233,9 +233,9 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
           ? rows
           : table === 'trial_requests'
             ? trials
-            : modes.map((attendance_mode) => ({
-                status: 'active',
-                classes: { campuses: { attendance_mode } },
+            : modes.map((m) => ({
+                status: typeof m === 'string' ? 'active' : m.status,
+                classes: { campuses: { attendance_mode: typeof m === 'string' ? m : m.mode } },
               }));
       const q = {
         select: () => q,
@@ -292,6 +292,13 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
       ).cardBlockedReason;
     expect(await reason([])).toBe('TRIAL_ONLY');
     expect(await reason(['daily_checkin'])).toBeNull();
+  });
+
+  it('退掉的日到班不算在籍：剩隨堂那班 → PER_SESSION_ONLY', async () => {
+    const res = await get(
+      cardsTable([], ['per_session', { mode: 'daily_checkin', status: 'withdrawal' }]),
+    );
+    expect(await res.json()).toMatchObject({ cardBlockedReason: 'PER_SESSION_ONLY' });
   });
 
   it('沒發過卡：active null、hasAnyCard false；學生不在範圍 403、不存在 404', async () => {
