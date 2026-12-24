@@ -159,6 +159,16 @@ describe('StudentsPage', () => {
     };
     const open = { total: 30, unassigned: 2, byCampus: { 'campus-1': 18, 'campus-2': 12 } };
 
+    it('切分校、新數字還沒回來：色面下那行先空，不拿上一間的人數配新分校名（#3220）', () => {
+      pickCampus('campus-1');
+      answer(null, ['王小明']);
+      expect(line()).toContain('東區分校 · 國三 1');
+      pickCampus('campus-2');
+      expect(line()).toBeUndefined();
+      answer(null, ['李小華', '陳小美']);
+      expect(line()).toContain('西區分校 · 國三 2');
+    });
+
     viBeforeEach(() => {
       refDataMock.campuses.set([
         { id: 'campus-1', name: '東區分校' },

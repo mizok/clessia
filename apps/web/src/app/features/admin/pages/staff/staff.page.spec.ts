@@ -1201,4 +1201,47 @@ describe('StaffPage', () => {
       expect(ids()).toEqual(['a', 'b']);
     });
   });
+
+  describe('#3220', () => {
+    it('讀取失敗：色面不寫「0 位管理員 · 0 位老師」', () => {
+      staffServiceMock.list.mockReturnValue(throwError(() => new Error('x')));
+      component['loadStaff']();
+      fixture.detectChanges();
+      expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('位管理員');
+    });
+
+    it('人員電話是 tel: 連結', () => {
+      staffServiceMock.list.mockReturnValue(
+        of(
+          buildStaffResponse({
+            data: [
+              {
+                id: 't',
+                userId: 'u-t',
+                orgId: 'org-1',
+                displayName: '王老師',
+                phone: '0912-345-678',
+                email: 't@example.com',
+                birthday: null,
+                notes: null,
+                subjectIds: [],
+                subjectNames: [],
+                status: 'active',
+                createdAt: '2026-03-11T00:00:00.000Z',
+                updatedAt: '2026-03-11T00:00:00.000Z',
+                campusIds: [],
+                roles: ['teacher'],
+                permissions: [],
+                isOwner: false,
+              },
+            ],
+          }),
+        ),
+      );
+      component['loadStaff']();
+      fixture.detectChanges();
+      const link = (fixture.nativeElement as HTMLElement).querySelector('a[href^="tel:"]')!;
+      expect(link.getAttribute('href')).toBe('tel:0912-345-678');
+    });
+  });
 });

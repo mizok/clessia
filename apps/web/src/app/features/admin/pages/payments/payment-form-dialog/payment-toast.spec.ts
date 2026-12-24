@@ -116,6 +116,21 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
   // 收款日期預設＝台北今天（SystemClockService），不是瀏覽器的本地日（#2735 前置）
   const today = () => '2026-12-01';
 
+  it('成功畫面出現時焦點在關閉鈕上，Esc 才收得到（#3220）', async () => {
+    const { el, fixture, close } = await mountSaved({
+      data: { id: 'inv-1', status: 'paid', total: 3600, netPaid: 3600, items: [] },
+    });
+    document.body.appendChild(el);
+    fixture.componentRef.changeDetectorRef.markForCheck();
+    await fixture.whenStable();
+    const x = el.querySelector<HTMLElement>('.dialog-header-inline__close')!;
+    expect(x).not.toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    x.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(close).toHaveBeenCalled();
+    el.remove();
+  });
+
   it('收款送出 recordPayment(帳單 id, { kind: payment, 金額=尚欠, 現金, 今天, 沒備註 })', async () => {
     const { recordPayment } = await mountSaved({ data: paid(3600) });
     expect(recordPayment).toHaveBeenCalledExactlyOnceWith('inv-1', {

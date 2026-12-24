@@ -2513,7 +2513,9 @@ describe('PaymentsPage', () => {
       const ch = component['chapters']().dueSoon;
       expect(ch.loading).toBe(false);
       expect(ch.rows.length).toBe(1);
-      expect((fixture.nativeElement as HTMLElement).querySelector('details.coll .reload-veil__status')).toBeNull();
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('details.coll .reload-veil__status'),
+      ).toBeNull();
     });
 
     it('C 按 `/`（焦點不在輸入框）到搜尋框', async () => {
@@ -3115,6 +3117,24 @@ describe('PaymentsPage', () => {
       expect(billingRuns.preview.mock.calls.some((c) => c[1] === 'c8')).toBe(true);
       expect(runDialogs()).toHaveLength(1);
       open.mockRestore();
+    });
+  });
+
+  // #3220：手機沒有開帳鈕，開帳試算不該在常駐重讀裡打
+  describe('手機不預讀開帳試算（#3220）', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('≤640：進頁不打試算；開對話框（含 ?billingRun= 深連結同一個入口）才打', async () => {
+      TestBed.resetTestingModule();
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 640px)',
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+      await mount();
+      expect(billingRuns.preview).not.toHaveBeenCalled();
+      (component as unknown as { openBillingRun(): void }).openBillingRun();
+      expect(billingRuns.preview).toHaveBeenCalled();
     });
   });
 });

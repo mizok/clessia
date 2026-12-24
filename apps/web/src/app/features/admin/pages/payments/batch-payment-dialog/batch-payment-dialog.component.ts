@@ -1,4 +1,13 @@
-import { Component, computed, inject, signal, viewChildren } from '@angular/core';
+import {
+  Component,
+  computed,
+  inject,
+  signal,
+  viewChildren,
+  ElementRef,
+  Injector,
+  afterNextRender,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { format, parseISO } from 'date-fns';
 import { ButtonModule } from 'primeng/button';
@@ -54,6 +63,8 @@ export class BatchPaymentDialogComponent {
   private readonly ref = inject(DynamicDialogRef);
   private readonly config = inject(DynamicDialogConfig);
   private readonly clock = inject(SystemClockService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   protected readonly rows = ([...this.config.data.invoices] as Invoice[])
     .sort(byDue)
@@ -147,6 +158,7 @@ export class BatchPaymentDialogComponent {
           const invoices = res.allocations
             .map((a) => byId.get(a.invoiceId))
             .filter((inv): inv is Invoice => inv !== undefined);
+          this.focusClose();
           this.result.set({ amount, lines, invoices });
           this.saving.set(false);
         },
@@ -155,6 +167,15 @@ export class BatchPaymentDialogComponent {
           this.saving.set(false);
         },
       });
+  }
+
+  /** 成功畫面換掉了送出鈕，焦點會掉到 body、Esc 收不到（#3220）：放到關閉鈕上 */
+  private focusClose(): void {
+    afterNextRender(
+      () =>
+        this.host.nativeElement.querySelector<HTMLElement>('.dialog-header-inline__close')?.focus(),
+      { injector: this.injector },
+    );
   }
 
   protected cancel(): void {

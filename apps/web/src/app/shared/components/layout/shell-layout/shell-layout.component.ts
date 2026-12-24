@@ -1,3 +1,4 @@
+import { DRAWER_NAV_INFO } from '@core/route-transition';
 import {
   Component,
   ElementRef,
@@ -208,6 +209,7 @@ export class ShellLayoutComponent {
   protected readonly scrolled = signal(false);
   protected readonly moreOpen = signal(false);
   protected readonly drawerOpen = signal(false);
+  protected readonly drawerNavInfo = { [DRAWER_NAV_INFO]: true };
   protected readonly accountOpen = signal(false);
   protected readonly campusOpen = signal(false);
   /** 「全部分校」只給報表頁（#1607）；日常頁一次只看一間 */

@@ -570,10 +570,14 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
   describe('底部列分頁常駐的接線', () => {
     async function wired() {
       const ctx = await setup(['admin'], 'admin');
-      const outlet = ctx.fixture.debugElement.query(By.directive(RouterOutlet)).injector.get(RouterOutlet);
+      const outlet = ctx.fixture.debugElement
+        .query(By.directive(RouterOutlet))
+        .injector.get(RouterOutlet);
       const main = ctx.el.querySelector<HTMLElement>('main')!;
       const settle = vi.spyOn(
-        ctx.fixture.debugElement.query(By.directive(TabSwipeDirective)).injector.get(TabSwipeDirective),
+        ctx.fixture.debugElement
+          .query(By.directive(TabSwipeDirective))
+          .injector.get(TabSwipeDirective),
         'settle',
       );
       return { ...ctx, outlet, main, settle, tabs: TestBed.inject(TabReuseStrategy) };
@@ -1368,6 +1372,15 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       }
     });
 
+    // #3220：全域觸控下限 2.75rem（未分層）蓋得過 min-h-12，要 ! 才是規格的 48
+    it('抽屜列高 48，不被全域 44 蓋掉', async () => {
+      stubGroups = [{ label: '學務管理', items: [item('家長管理', '/admin/parents')] }];
+      const { el } = await setup(['admin'], 'admin');
+      expect(el.querySelector('#shell-drawer [data-part="drawer-item"]')!.classList).toContain(
+        'min-h-12!',
+      );
+    });
+
     it('目前頁那一項 aria-current=page（淡橘底橘字），其他沒有', async () => {
       stubGroups = [
         {
@@ -1434,7 +1447,9 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(toggle(el).getAttribute('popovertarget')).toBe('shell-drawer');
     expect(toggle(el).getAttribute('popovertargetaction')).toBe('show');
     expect(el.querySelectorAll('[popovertarget="shell-drawer"]').length).toBe(1);
-    expect(drawer.querySelector('[aria-label="關閉選單"]')!.hasAttribute('popovertarget')).toBe(false);
+    expect(drawer.querySelector('[aria-label="關閉選單"]')!.hasAttribute('popovertarget')).toBe(
+      false,
+    );
   });
 
   describe('抽屜的遮罩與自動關（#3038）', () => {

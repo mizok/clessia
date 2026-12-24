@@ -717,6 +717,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   private clearForCampus(): void {
     this.summary.set(null);
     this.runCandidates.set(null);
+    this.runsRequested = false;
     this.monthRunDue.set(null);
     this.periodRunsDue.set([]);
     this.monthEstimate.set(null);
@@ -1428,8 +1429,14 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   private readonly billingRuns = inject(BillingRunsService);
   private readonly billingPeriods = inject(BillingPeriodsService);
   private pendingRunsSub?: Subscription;
-  private loadPendingRuns(): void {
+  /** 這個分校的開帳試算讀過（或正在讀）沒有 */
+  private runsRequested = false;
+  private loadPendingRuns(forDialog = false): void {
     this.pendingRunsSub?.unsubscribe();
+    // 手機（≤640）沒有開帳鈕（#3156），試算等到真的開對話框才讀（#3220）
+    if (!forDialog && !this.runsRequested && globalThis.matchMedia?.('(max-width: 640px)').matches)
+      return;
+    this.runsRequested = true;
     const today = this.today();
     // 同對話框的候選（runChoices）；期讀不到就只數月。整份連預覽傳進對話框，打開就畫得出（#3017）
     this.pendingRunsSub = this.billingPeriods
@@ -1458,6 +1465,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
    * 讀到同一拍整份換上；對話框不自己再問一次（#3017）
    */
   protected openBillingRun(data: BillingRunDialogData = {}): void {
+    if (!this.runsRequested) this.loadPendingRuns(true);
     const ref = this.dialogService.open(BillingRunDialogComponent, {
       data: {
         ...data,
