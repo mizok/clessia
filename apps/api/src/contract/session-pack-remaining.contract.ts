@@ -162,7 +162,7 @@ run('堂數帳在開很久的班上（#1928）', () => {
   });
 
   // R35（#3231）：試聽那堂不扣，試聽當天就報名（開始日＝試聽日）也不回頭扣；正式上的堂照扣
-  it('試聽出席不扣堂：轉正式後還是剩 12；正式上一堂剩 11；別人的試聽、已取消的試聽不影響', async () => {
+  it('試聽出席不扣堂（申請已完成、或仍是已排定）：轉正式後還是剩 12；正式上一堂剩 11；別人的試聽、已取消的試聽不影響', async () => {
     const student = async (name: string) =>
       (
         await q<{ id: string }>(
@@ -211,6 +211,17 @@ run('堂數帳在開很久的班上（#1928）', () => {
       return ((await res.json()) as { summary: unknown }).summary;
     };
     expect(await summary()).toMatchObject({ purchased: 12, deducted: 0, remaining: 12 });
+
+    // 試聽上完、還沒按完成（申請仍是 scheduled）就點了出席：一樣不扣
+    const setTrial = (status: string) =>
+      q('update trial_requests set status = $3 where org_id = $1 and student_id = $2', [
+        ctx.orgId,
+        kid,
+        status,
+      ]);
+    await setTrial('scheduled');
+    expect(await summary()).toMatchObject({ purchased: 12, deducted: 0, remaining: 12 });
+    await setTrial('completed');
 
     // 第二堂是正式上的：別的學生在這堂試聽、自己取消過的試聽，都不能讓它變成不扣
     await trial(await student('別的試聽生'), second.id, 'completed');
