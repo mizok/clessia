@@ -31,7 +31,10 @@ import { outOfCampusScope, teacherCannotRead } from './read-scope';
  * | `future` | 日期在今天之後；或今天、最早那堂還沒開始**而且還沒有結果**（下兩列） |
  * | `came` | 日到班分校：當天有打卡；逐堂分校：任一堂出勤 present（系統沒有遲到格） |
  * | `on_leave` | 假單蓋到當天任一堂 |
- * | `absent` | 其餘（今天還沒開始的課不會落到這裡） |
+ * | `absent` | 日到班分校：課開始了還沒有卡；逐堂分校：點名寫 absent |
+ * | `untaken` | 逐堂分校上完了沒有人點名、當天也沒有別堂算 `absent` —— 沒有紀錄 ≠ 缺席（rules §6，#3240） |
+ *
+ * 逐堂的課上課中還沒點名，跟還沒開始一樣是 `future`（「未點名」＝上完了沒點，同儀表板 #2736）。
  *
  * 今天課前就打了卡／請了假的，照實寫 `came`／`on_leave`：老師端學生卡「最近 N 堂」不含今天時，
  * 已到班的孩子看起來像連 N 堂沒到（#2317）。
@@ -46,7 +49,7 @@ import { outOfCampusScope, teacherCannotRead } from './read-scope';
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 366;
 
-const DayStateSchema = z.enum(['came', 'absent', 'on_leave', 'cancelled', 'future']);
+const DayStateSchema = z.enum(['came', 'absent', 'untaken', 'on_leave', 'cancelled', 'future']);
 
 const DaySchema = z.object({
   date: z.string(),
@@ -67,7 +70,7 @@ const DaySchema = z.object({
 });
 
 const SummarySchema = z.object({
-  /** 該到的天數（非停課、非未來）—— A6「到班 x／y 天」的 y */
+  /** 該到的天數（非停課、非未來、非未點名：不知道有沒有到的不當分母）—— A6「到班 x／y 天」的 y */
   due: z.number(),
   came: z.number(),
   absentDates: z.array(z.string()),
@@ -322,12 +325,23 @@ app.openapi(
         .filter((row) => row.status === 'present' || row.status === 'late')
         .map((row) => row.event_id),
     );
+    const absentEvents = new Set(
+      ((records.data ?? []) as Array<{ event_id: string; status: string }>)
+        .filter((row) => row.status === 'absent')
+        .map((row) => row.event_id),
+    );
     const leaveWindows: LeaveWindow[] = ((leaves.data ?? []) as Row[]).map(toLeaveWindow);
 
     const today = getCurrentTaipeiDateString();
     const now = Date.now();
     const started = (s: DaySession) =>
       s.startTime !== null && new Date(`${s.date}T${s.startTime}:00+08:00`).getTime() <= now;
+
+    const ended = (s: DaySession) =>
+      s.date < today ||
+      (s.date === today &&
+        s.endTime !== null &&
+        new Date(`${s.date}T${s.endTime}:00+08:00`).getTime() <= now);
 
     const isPresent = (s: DaySession) =>
       modeOf(s.campusId) === 'daily_checkin'
@@ -350,7 +364,12 @@ app.openapi(
       if (date > today) return 'future';
       if (held.some(isPresent)) return 'came';
       if (held.some(isOnLeave)) return 'on_leave';
-      return date === today && !held.some(started) ? 'future' : 'absent';
+      const begun = held.filter((s) => date < today || started(s));
+      const missed = (s: DaySession) =>
+        modeOf(s.campusId) === 'daily_checkin' ||
+        (s.eventId !== null && absentEvents.has(s.eventId));
+      if (begun.some(missed)) return 'absent';
+      return begun.some(ended) ? 'untaken' : 'future';
     };
 
     const buildDays = (list: DaySession[]) => {
@@ -375,7 +394,7 @@ app.openapi(
       });
     };
     const summarize = (ds: ReturnType<typeof buildDays>) => {
-      const due = ds.filter((d) => d.state !== 'cancelled' && d.state !== 'future');
+      const due = ds.filter((d) => !['cancelled', 'future', 'untaken'].includes(d.state));
       return {
         due: due.length,
         came: due.filter((d) => d.state === 'came').length,

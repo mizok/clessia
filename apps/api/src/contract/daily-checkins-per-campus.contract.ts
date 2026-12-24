@@ -241,4 +241,73 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
     // 同一天 NULL 卡與指名分校的卡是不同筆
     await expect(insert(other, fx.c1)).resolves.toBeDefined();
   });
+
+  // R9 B（#3246）：embed 篩選（events!inner）與 .or() 要真的 PostgREST 才驗得到
+  it('切換點名方式：本月點過名、刷過卡（含不限分校的卡）就 409；別校的、上個月的、請假、只改電話不擋', async () => {
+    const campus = await one(
+      "insert into campuses (org_id, name, attendance_mode) values ($1, 'c3', 'per_session')",
+      [ctx.orgId],
+    );
+    const put = async (body: unknown) => {
+      const res = await app.request(
+        `/api/campuses/${campus}`,
+        {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        env,
+      );
+      return { status: res.status, body: (await res.json()) as { code?: string } };
+    };
+    const locked = async () => {
+      const res = await app.request(`/api/campuses/${campus}`, {}, env);
+      return ((await res.json()) as { data: { attendanceModeLocked: boolean } }).data
+        .attendanceModeLocked;
+    };
+    const record = async (campusId: string, date: string, status: string) => {
+      const event = await one(
+        `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+         values ($1, 'session', '契約', $2, '08:00', '09:00', $3)`,
+        [ctx.orgId, date, campusId],
+      );
+      return one(
+        `insert into attendance_records (org_id, event_id, student_id, status) values ($1, $2, $3, $4)`,
+        [ctx.orgId, event, fx.student, status],
+      );
+    };
+    const card = (campusId: string | null, date: string) =>
+      one(
+        'insert into daily_checkins (org_id, campus_id, student_id, checkin_date) values ($1, $2, $3, $4)',
+        [ctx.orgId, campusId, fx.student, date],
+      );
+    const lastMonth = new Date(new Date(`${day.slice(0, 7)}-01T00:00:00Z`).getTime() - 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+
+    await q('delete from daily_checkins where org_id = $1', [ctx.orgId]);
+    await record(fx.c1, day, 'present');
+    await card(fx.c1, day);
+    await record(campus, lastMonth, 'present');
+    await card(campus, lastMonth);
+    await record(campus, day, 'on_leave');
+    expect(await locked()).toBe(false);
+    expect((await put({ attendanceMode: 'daily_checkin' })).status).toBe(200);
+
+    for (const add of [
+      { table: 'attendance_records', id: () => record(campus, day, 'absent') },
+      { table: 'daily_checkins', id: () => card(campus, day) },
+      { table: 'daily_checkins', id: () => card(null, day) },
+    ]) {
+      const id = await add.id();
+      expect(await locked()).toBe(true);
+      expect(await put({ attendanceMode: 'per_session' })).toMatchObject({
+        status: 409,
+        body: { code: 'ATTENDANCE_MODE_LOCKED' },
+      });
+      expect((await put({ phone: '02-1', attendanceMode: 'daily_checkin' })).status).toBe(200);
+      await q(`delete from ${add.table} where id = $1`, [id]);
+    }
+    expect((await put({ attendanceMode: 'per_session' })).status).toBe(200);
+  });
 });

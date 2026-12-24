@@ -869,6 +869,29 @@ describe('StudentDetailPage', () => {
       expect(page(other).cardText()).toBe(text);
     });
 
+    // #3241：上課分校全是隨堂點名的學生不發卡；之前發的卡還有效就照寫，才知道有卡可以作廢
+    it.each([
+      [null, '這間分校採隨堂點名，不用到班卡'],
+      [
+        { last4: 'CDEF', issuedAt: '2026-10-02T03:00:00Z' },
+        '末四碼 CDEF · 2026/10/02 發卡（這間分校採隨堂點名，不用到班卡）',
+      ],
+    ])('純隨堂學生：到班卡欄寫原因、補發反灰、作廢照常（有效卡 %o）', async (active, text) => {
+      checkinCardsMock.get.mockReturnValueOnce(
+        of({ active, hasAnyCard: !!active, cardBlockedReason: 'PER_SESSION_ONLY' }) as never,
+      );
+      const other = TestBed.createComponent(StudentDetailPage);
+      other.detectChanges();
+      await other.whenStable();
+      expect(page(other).cardText()).toBe(text);
+      const items = page(other).menuItems() as Array<{ label?: string; disabled?: boolean }>;
+      expect(items.find((i) => i.label?.startsWith('補發到班卡'))).toMatchObject({
+        label: '補發到班卡（這間分校採隨堂點名，不用到班卡）',
+        disabled: true,
+      });
+      expect(items.find((i) => i.label === '作廢到班卡')?.disabled).toBeFalsy();
+    });
+
     it('讀不到：講讀不到，不假裝沒卡', async () => {
       checkinCardsMock.get.mockReturnValueOnce(throwError(() => new Error('x')) as never);
       const other = TestBed.createComponent(StudentDetailPage);
