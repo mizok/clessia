@@ -558,7 +558,11 @@ export class ClassDetailPage implements OnInit {
             error: (err: any) => {
               const code = err.error?.error;
               const detail =
-                code === 'has_attendance' ? '此學生已有出勤紀錄，請改用退班流程' : '請稍後再試';
+                code === 'has_attendance'
+                  ? '此學生已有出勤紀錄，請改用退班流程'
+                  : code === 'has_checkin'
+                    ? '此學生已有到班紀錄，請改用退班流程'
+                    : '請稍後再試';
               this.messageService.add({ severity: 'error', summary: '移除失敗', detail });
             },
           },

@@ -73,6 +73,18 @@ describe('loadDailyAttendance', () => {
     expect(res.onLeave.map((l) => l.studentId)).toEqual(['stu-2']);
   });
 
+  it('有卡但不在應到名單上的人（報名已刪、今天沒課）不列進「到了」（#3211）', async () => {
+    const raw = {
+      ...RAW,
+      checkins: [
+        ...RAW.checkins,
+        { id: 'ck-x', student_id: 'stu-x', checked_in_at: '2026-06-01T07:00:00+00:00' },
+      ],
+    };
+    const res = await loadDailyAttendance(poolReturning(raw), 'org-1', DATE, SESSIONS, NO_SCOPE);
+    expect(res.arrived.map((a) => a.studentId)).toEqual(['stu-1']);
+  });
+
   // 一人一校一天一筆（12-06）：卡要蓋得到他今天某一堂（同 checkinCoversSession）；一人一列取最早
   it.each([
     ['別校的卡 → 沒到', [{ id: 'ck-a', campus_id: 'campus-9' }], null],

@@ -89,15 +89,22 @@ function fakeTable(rows: unknown[], failFrom = Infinity) {
   return builder;
 }
 
-function fakeSupabase(invoices: ReturnType<typeof invoiceRow>[]) {
-  return { from: (table: string) => fakeTable(table === 'invoices' ? invoices : []) };
+function fakeSupabase(invoices: ReturnType<typeof invoiceRow>[], payments: unknown[] = []) {
+  return {
+    from: (table: string) =>
+      fakeTable(table === 'invoices' ? invoices : table === 'payment_records' ? payments : []),
+  };
 }
 
-function appWith(invoices: ReturnType<typeof invoiceRow>[], campusScope: string[] | null) {
+function appWith(
+  invoices: ReturnType<typeof invoiceRow>[],
+  campusScope: string[] | null,
+  payments: unknown[] = [],
+) {
   const app = new Hono();
   app.use('*', async (c, next) => {
     const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
-    set('supabase', fakeSupabase(invoices));
+    set('supabase', fakeSupabase(invoices, payments));
     set('orgId', ORG);
     set('userId', 'user-1');
     set('roles', ['admin']);
@@ -514,6 +521,82 @@ describe('GET /api/reports/revenue —— 選分校時跟帳單頁同一個數�
       數學: 3000,
       '（未分類）': 583,
     });
+  });
+
+  // 學生報在 A 校、明細是 B 校的班：判準要看明細的班，只看學生的報名會放行別校的金額
+  describe('學生在本校有報名、明細是別校的班', () => {
+    const crossed = {
+      ...invoiceRow({ ...theirs, id: 'crossed', amount: 77000, paid: 40000 }),
+      scope_student: enrolledAt(MINE),
+    };
+    const own = invoiceRow({ ...mine, id: 'own', amount: 3000, paid: 1000 });
+    const paid = [
+      { kind: 'payment', amount: 40000, paid_at: '2026-09-05', note: null, invoices: crossed },
+      { kind: 'payment', amount: 1000, paid_at: '2026-09-05', note: null, invoices: own },
+    ];
+    const summaryOf = async (scope: string[] | null, query = '') => {
+      const res = await appWith([crossed, own], scope, paid).request(
+        `/revenue?dateFrom=2026-09-01&dateTo=2026-09-30${query}`,
+      );
+      return ((await res.json()) as { summary: Figures }).summary;
+    };
+
+    it('只管本校的人：開帳、收款、未收都不算這張；CSV 也沒有它的收款', async () => {
+      expect(await summaryOf([CAMPUS_MINE])).toMatchObject({
+        billed: 3000,
+        received: 1000,
+        outstanding: 2000,
+      });
+      const csv = await (
+        await appWith([], [CAMPUS_MINE], paid).request(
+          '/revenue.csv?dateFrom=2026-09-01&dateTo=2026-09-30',
+        )
+      ).text();
+      expect(csv).toContain('1000');
+      expect(csv).not.toContain('40000');
+      // 對照：不受限的人兩張都算，上面不是無腦擋
+      expect(await summaryOf(null)).toMatchObject({ billed: 80000, received: 41000 });
+    });
+
+    it('選本校：只在別校有明細的帳單不列；選別校才列', async () => {
+      expect(await summaryOf(null, `&campusId=${CAMPUS_MINE}`)).toMatchObject({
+        billed: 3000,
+        received: 1000,
+      });
+      expect(await summaryOf(null, `&campusId=${CAMPUS_THEIRS}`)).toMatchObject({
+        billed: 77000,
+        received: 40000,
+      });
+    });
+  });
+
+  it('CSV：雜項帳單的分校寫學生報名的分校，課程是（未分類），跟畫面的分組一致', async () => {
+    const misc = rows.find((r) => r.id === 'misc');
+    const csv = await (
+      await appWith([], null, [
+        { kind: 'payment', amount: 500, paid_at: '2026-09-05', note: null, invoices: misc },
+      ]).request('/revenue.csv?dateFrom=2026-09-01&dateTo=2026-09-30')
+    ).text();
+    const [, line] = csv.replace(/^\uFEFF/, '').split('\r\n');
+    expect(line).toBe('2026-09-05,中正分校,（未分類）,500,實收,');
+  });
+
+  it('選課程：只列沾到該課程的帳單，別的課程與雜項不列', async () => {
+    const MATH = '00000000-0000-0000-0000-0000000000d1';
+    const tuitionOf = (id: string, amount: number, courseId: string) => {
+      const row = invoiceRow({ ...mine, id, amount });
+      row.invoice_items[0]!.enrollments!.classes.course_id = courseId;
+      return row;
+    };
+    const list = [
+      tuitionOf('math', 3000, MATH),
+      tuitionOf('english', 700, '00000000-0000-0000-0000-0000000000d2'),
+      invoiceRow({ ...mine, id: 'misc', amount: 50, mealOnly: true }),
+    ];
+    const res = await appWith(list, null).request(
+      `/revenue?dateFrom=2026-09-01&dateTo=2026-09-30&courseId=${MATH}`,
+    );
+    expect(((await res.json()) as { summary: Figures }).summary.billed).toBe(3000);
   });
 });
 

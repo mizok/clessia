@@ -229,11 +229,12 @@ export async function loadDailyAttendance(
   );
 
   // 一天可能有好幾張卡（A 校刷完到 B 校再刷）：只算蓋得到他今天某一堂的卡（同 `checkinCoversSession`），
-  // 一人一列、取最早那張（SQL 依打卡時間排序）。今天沒課的人沒有課堂可比，照舊列出
+  // 一人一列、取最早那張（SQL 依打卡時間排序）。只列應到名單上的人（#3211）：
+  // 卡不會跟著報名一起刪，今天沒課、已經沒有報名的人不算「到了」
   const arrivedByStudent = new Map<string, DailyArrival>();
   for (const row of checkinRows) {
     const studentId = row['student_id'] as string;
-    if (arrivedByStudent.has(studentId)) continue;
+    if (arrivedByStudent.has(studentId) || !byStudent.has(studentId)) continue;
     const campuses = sessionCampuses.get(studentId);
     const cardCampus = (row['campus_id'] as string | null | undefined) ?? null;
     if (campuses && !campuses.some((campus) => checkinCoversSession(cardCampus, campus))) continue;

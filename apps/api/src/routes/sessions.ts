@@ -362,6 +362,7 @@ const BatchSessionConflictSchema = z
 
 const BatchSessionActionResultSchema = z
   .object({
+    /** 影響幾堂。`dryRun` 時是「會影響幾堂」、不寫入，五支批次同一套（#3214） */
     updated: z.number(),
     skipped: z.number(),
     processableIds: z.array(DbUuidSchema),
@@ -3499,7 +3500,7 @@ app.openapi(batchSubstituteRoute, async (c) => {
 
   return c.json(
     {
-      updated: dryRun ? 0 : processableIds.length,
+      updated: processableIds.length,
       skipped,
       processableIds,
       conflicts,
@@ -4117,7 +4118,7 @@ app.openapi(batchRescheduleRoute, async (c) => {
 
   return c.json(
     {
-      updated: dryRun ? 0 : processable.length,
+      updated: processable.length,
       skipped,
       processableIds,
       conflicts,

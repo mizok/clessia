@@ -106,7 +106,10 @@ app.openapi(
         description: '打卡紀錄＋確認資訊（學生名、今日課堂）',
         content: { 'application/json': { schema: CheckinConfirmationSchema } },
       },
-      400: { description: 'studentId 與 cardCode 要剛好給一個' },
+      400: {
+        description: 'studentId 與 cardCode 要剛好給一個（BAD_REQUEST）／未來的日期（FUTURE_DATE）',
+      },
+      403: { description: '沒有這個分校的權限，或已超過補登期限' },
       404: { description: '學生不存在／認不得這張卡（CARD_NOT_FOUND）' },
       409: {
         description:
@@ -202,6 +205,20 @@ app.openapi(
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
     }
 
+    // 到班是已經發生的事：未來的日期不收。過去的日期行政可以補登，超過補登期限照寫、稽核標窗外（#3237）
+    const today = getCurrentTaipeiDateString();
+    if (body.checkinDate > today) {
+      return c.json({ error: '不能打未來日期的卡', code: 'FUTURE_DATE' }, 400);
+    }
+    const window = await assertAttendanceWindow(supabase, {
+      orgId,
+      roles: c.get('roles') ?? [],
+      eventDate: body.checkinDate,
+    });
+    if (!window.ok) {
+      return c.json({ error: '已超過補登期限，請聯繫管理員' }, 403);
+    }
+
     // 0. 點名方式（#1099）。**在任何寫入之前讀** —— 讀不到就不知道該不該替課堂寫出勤，
     //    停在這裡比「到班寫了、課堂出勤猜一個」好。只有分校一層（12-05）：打卡帶了分校看那間；
     //    沒帶（行政掃碼站）就讀全機構的分校，逐堂看課堂所在分校。
@@ -255,6 +272,7 @@ app.openapi(
           checkinDate: body.checkinDate,
           attendanceRecordsCreated: eventIds.length,
           upgradedFromManual,
+          outOfWindowByAdmin: window.outOfWindowByAdmin,
         },
       },
       waitUntilFrom(c),
