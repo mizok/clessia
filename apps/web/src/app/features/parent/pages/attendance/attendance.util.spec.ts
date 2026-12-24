@@ -215,7 +215,7 @@ describe('attendance.util', () => {
     });
 
     it('以紀錄為準（#3227）：全記缺席 → 點名沒到，有刷卡也一樣；沒刷卡、記了出席 → 今天有到。', () => {
-      const marked = (status: 'present' | 'absent') =>
+      const marked = (status: 'present' | 'absent' | 'on_leave') =>
         session({ attendance: { status, checkedInAt: null } });
       const absent = '今天的課點名：沒到。';
       expect(heroLine([marked('absent')], { time: '16:41' }, DAILY, '17:30')).toBe(absent);
