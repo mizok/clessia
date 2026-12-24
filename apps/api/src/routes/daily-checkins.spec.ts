@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import dailyCheckinsApp from './daily-checkins';
@@ -254,7 +254,9 @@ describe('daily-checkins —— 掃碼機台（kiosk，#1127）', () => {
 
   it('不是今天：403（機台不補登），沒寫', async () => {
     const { app, upsertCalls } = kiosk();
-    expect((await post(app, { checkinDate: '2020-01-01' })).status).toBe(403);
+    const res = await post(app, { checkinDate: '2020-01-01' });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: 'KIOSK_DATE_MISMATCH' });
     expect(upsertCalls).toHaveLength(0);
   });
 
@@ -640,12 +642,16 @@ describe('POST /api/daily-checkins —— 日期', () => {
  */
 describe('DELETE /api/daily-checkins/:id', () => {
   function createCancelApp(options: {
+    otherCards?: Array<{ id: string; campus_id: string | null }>;
+    /** 讀當天其他卡失敗 */
+    otherCardsFail?: boolean;
     eventDate: string;
     responsible?: string;
     retroDays?: number;
   }) {
     const calls: Array<{ table: string; op: string; filters: Array<[string, unknown]> }> = [];
     const queriedTables: string[] = [];
+    const audits: Array<{ details?: Record<string, unknown> }> = [];
 
     const supabase = {
       from(table: string) {
@@ -688,14 +694,26 @@ describe('DELETE /api/daily-checkins/:id', () => {
             calls.push({ table, op: 'update', filters });
             return query;
           },
-          insert: () => Promise.resolve({ error: null }),
-          then: (onfulfilled?: ((value: { data: unknown[] }) => unknown) | null) => {
+          insert: (row: { details?: Record<string, unknown> }) => {
+            if (table === 'audit_logs') audits.push(row);
+            return Promise.resolve({ error: null });
+          },
+          then: (
+            onfulfilled?: ((value: { data: unknown[] | null; error?: unknown }) => unknown) | null,
+          ) => {
+            if (table === 'daily_checkins' && options.otherCardsFail) {
+              return Promise.resolve({ data: null, error: { message: 'boom' } }).then(
+                onfulfilled ?? undefined,
+              );
+            }
             const data =
               table === 'events'
                 ? [{ id: 'ev-1' }]
                 : table === 'attendance_records'
                   ? [{ id: 'rec-1' }]
-                  : [];
+                  : table === 'daily_checkins'
+                    ? (options.otherCards ?? [])
+                    : [];
             return Promise.resolve({ data }).then(onfulfilled ?? undefined);
           },
         };
@@ -715,13 +733,13 @@ describe('DELETE /api/daily-checkins/:id', () => {
     });
     app.route('/api/daily-checkins', dailyCheckinsApp);
 
-    return { app, calls, queriedTables };
+    return { app, calls, queriedTables, audits };
   }
 
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
 
   async function cancel(options: Parameters<typeof createCancelApp>[0]) {
-    const { app, calls, queriedTables } = createCancelApp(options);
+    const { app, calls, queriedTables, audits } = createCancelApp(options);
     const response = await app.request(
       '/api/daily-checkins/00000000-0000-4000-8000-000000000001',
       { method: 'DELETE' },
@@ -733,6 +751,7 @@ describe('DELETE /api/daily-checkins/:id', () => {
       body: await response.json().catch(() => null),
       calls,
       queriedTables,
+      audits,
     };
   }
 
@@ -759,6 +778,31 @@ describe('DELETE /api/daily-checkins/:id', () => {
     const del = calls.find((call) => call.table === 'attendance_records' && call.op === 'delete');
     expect(del?.filters).toContainEqual(['recorded_by_role', 'system']);
     expect(del?.filters).toContainEqual(['status', 'present']);
+  });
+
+  // #3212：只刪一張的話另一張還蓋著，人照樣是「到」
+  it('同一天還有別張卡 → 全部刪掉', async () => {
+    const { status, calls, audits } = await cancel({
+      eventDate: today,
+      otherCards: [{ id: 'checkin-2', campus_id: 'campus-b' }],
+    });
+
+    expect(status).toBe(200);
+    const deletedIds = calls
+      .filter((call) => call.table === 'daily_checkins' && call.op === 'delete')
+      .map((call) => call.filters.find(([column]) => column === 'id')?.[1]);
+    // 目標卡用的是路由上的 id
+    expect(deletedIds).toEqual(['checkin-2', '00000000-0000-4000-8000-000000000001']);
+    // 稽核在背景寫
+    await vi.waitFor(() => expect(audits).toHaveLength(1));
+    expect(audits[0]!.details).toMatchObject({ cardsRemoved: 2 });
+  });
+
+  it('讀當天其他卡失敗 → 500，一張都不刪（只刪一張會留下「還是到」的半套）', async () => {
+    const { status, calls } = await cancel({ eventDate: today, otherCardsFail: true });
+
+    expect(status).toBe(500);
+    expect(calls).toEqual([]);
   });
 
   it('走既有的補登窗 —— 而不是另寫一份判斷', async () => {
