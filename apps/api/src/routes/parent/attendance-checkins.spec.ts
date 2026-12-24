@@ -274,8 +274,8 @@ describe('GET /api/me/attendance/checkins（#1075）', () => {
       ],
     );
     expect(body.data).toEqual([
-      { date: '2026-10-12', time: '16:30', recordedByRole: null },
       { date: '2026-10-13', time: null, recordedByRole: 'teacher' },
+      { date: '2026-10-12', time: '16:30', recordedByRole: null },
     ]);
   });
 
