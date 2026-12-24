@@ -106,6 +106,7 @@ import {
   isOverdue,
   lastPaidOn,
   outstanding,
+  overpaid,
   overRefunded,
   parentReportLine,
 } from './payments.util';
@@ -897,7 +898,11 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     if (invoice.status === 'overrefunded') return '多退';
     if (invoice.status === 'paid') {
       const on = lastPaidOn(invoice);
-      return on ? `${on} 繳清` : '已繳清';
+      const over = overpaid(invoice);
+      return (
+        (on ? `${on} 繳清` : '已繳清') +
+        (over > 0 ? ` · 溢繳 ${over.toLocaleString('en-US')} 元` : '')
+      );
     }
     const late = daysOverdue(invoice, this.today());
     if (late > 0) return `逾期 ${late} 天`;
@@ -1372,7 +1377,11 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       modal: true,
       showHeader: false,
       appendTo: this.overlayContainer || 'body',
-      data: focusContacts ? { invoice, focusContacts } : { invoice },
+      data: {
+        invoice,
+        ...(focusContacts ? { focusContacts } : {}),
+        onContacted: (studentId: string, at: string) => this.markContacted(studentId, at),
+      },
       // 對話框開好時 PrimeNG 會把焦點搬到第一個可聚焦元素（「⋯」）—— 那會蓋掉對話框自己對聯絡區的 focus
       ...(focusContacts ? { focusOnShow: false } : {}),
     });
@@ -1381,6 +1390,22 @@ export class PaymentsPage implements OnInit, TabLifecycle {
       // 只有真的動過才重新取數 —— 純瀏覽關掉不該讓整張表閃一次
       if (updated) this.refreshAll();
     });
+  }
+
+  /**
+   * 詳情裡「記下已聯絡」成功的那一刻，列上就換成「今天聯絡過」（#3219）—— 不等關窗後整頁重讀。
+   * 聯絡記在學生身上，所以這位學生的每一列都換
+   */
+  private markContacted(studentId: string, lastContactAt: string): void {
+    const patch = <T extends { studentId: string }>(rows: readonly T[]): T[] =>
+      rows.map((row) => (row.studentId === studentId ? { ...row, lastContactAt } : row));
+    this.groups.update((groups) =>
+      patch(groups).map((group) => ({ ...group, invoices: patch(group.invoices) })),
+    );
+    this.invoices.update((rows) => patch(rows));
+    for (const key of CHAPTER_KEYS) {
+      this.patchChapter(key, { rows: patch(this.chapters()[key].rows) });
+    }
   }
 
   /**
