@@ -227,5 +227,19 @@ describe('老師端成績登錄（#3122）', () => {
       expect(page.all()).not.toBeNull();
       expect(page.pending()).not.toBeNull();
     });
+
+    it('resume 時任課班重抓失敗：班級留著原本的，不換成讀不到', async () => {
+      await render({ pending: [exam({ id: 'e1' })] });
+      const page = fixture.componentInstance as unknown as { myClasses: () => unknown };
+      const before = page.myClasses();
+      expect(before).toEqual([
+        { id: 'c-2a', name: '國二數學 A 班' },
+        { id: 'c-3a', name: '國三數學 A 班' },
+      ]);
+      taught.mockReturnValue(throwError(() => new Error('x')));
+      fixture.componentInstance.onTabResume();
+      fixture.detectChanges();
+      expect(page.myClasses()).toEqual(before);
+    });
   });
 });
