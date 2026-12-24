@@ -1,0 +1,104 @@
+[student] GET /api/me/children 
+  200 {"data":[{"id":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","name":"走查E文山生","grade":"J2","school":null}]}
+[student] GET /api/me/attendance?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  200 {"data":[],"meta":{"total":0,"page":1,"pageSize":20,"monthlyAbsentCount":0,"monthlyOnLeaveCount":0}}
+[student] GET /api/me/attendance/checkins?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"cards":[],"campuses":[{"id":"09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26","name":"文山旗艦校","mode":"daily_checkin"}],"data":[],"dailyCheckinCampusIds":["09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26"],"attendanceResponsible":"admin"}
+[student] GET /api/me/attendance/days?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"data":[],"meta":{"monthlyAbsentCount":0,"monthlyOnLeaveCount":0}}
+[student] GET /api/me/grades?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  200 {"data":[],"meta":{"total":0,"page":1,"pageSize":20,"recentCount":0,"periods":[{"id":"15443c77-0b1f-43bf-bf0b-586f2fe2d4ce","name":"2027 年 5–9 月期","startDate":"2027-05-23","endDate":"2027-09-11"},{"id":"4c544ac2-0314-466f-84e5-d9b092007f0a","name":"會考衝刺 2027","startDate":"2027-03-01","endDate":"2027-06-29"},{"id":"eca114f7-773f-4f28-8b73-5995f4d0ffd5","name":"2027 年 1–5 月期","startDate":"2027-01-31","endDate":"2027-05-22"},{"id":"b265bd14-6e21-4767-adf1-076995eb81f8","name":"2026 年 10 月–2027 年 1 
+[student] GET /api/me/renewal-preview?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] GET /api/me/meals?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191&dateFrom=2026-12-01&dateTo=2026-12-31 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] GET /api/me/billing?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] GET /api/me/class-logs?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  200 {"data":[{"id":"efc38211-dbe6-4c4b-b37a-369bc67655ed","classId":"62000000-0000-0000-0000-000000000011","className":"國二數學 A 班","logDate":"2026-12-14","homework":"講義對應章節習題。","publishedAt":"2026-12-14T12:30:00+00:00","lastEditedByName":"林文哲"},{"id":"ce6bda64-e7f8-49b5-9446-975e86dfa210","classId":"62000000-0000-0000-0000-000000000011","className":"國二數學 A 班","logDate":"2026-12-07","homework":"預習下一節。","publishedAt":"2026-12-07T12:30:00+00:00","lastEditedByName":"林文哲"}],"meta":{"total":2,"page":1,"pag
+[student] GET /api/me/contact-book?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"data":[]}
+[student] GET /api/me/sessions?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"data":[{"sessionId":"bbfcdc03-df24-49c5-a61f-0617aa659d5f","date":"2026-12-07","startTime":"19:00","endTime":"20:30","status":"completed","trial":false,"classId":"62000000-0000-0000-0000-000000000011","className":"國二數學 A 班","courseName":"國中數學","campusId":"09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26","campusName":"文山旗艦校","usesContactBook":false,"campusPhone":"02-2930-5678","campusBusinessHours":"週一至週五 14:00–21:00、週六 9:00–17:00","classroomName":"A 教室","teacherName":"周雅琳","isSubstitute":false,"originalT
+[student] GET /api/me/catalog?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] GET /api/me/attendance?childId=61000000-0000-0000-0000-000000000001 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[student] GET /api/me/attendance/checkins?childId=61000000-0000-0000-0000-000000000001&dateFrom=2026-12-01&dateTo=2026-12-31 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[student] GET /api/me/attendance/days?childId=61000000-0000-0000-0000-000000000001&dateFrom=2026-12-01&dateTo=2026-12-31 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[student] GET /api/me/grades?childId=61000000-0000-0000-0000-000000000001 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[student] GET /api/me/renewal-preview?childId=61000000-0000-0000-0000-000000000001 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] GET /api/me/meals?childId=61000000-0000-0000-0000-000000000001&dateFrom=2026-12-01&dateTo=2026-12-31 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] GET /api/me/billing?childId=61000000-0000-0000-0000-000000000001 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] GET /api/me/class-logs?childId=61000000-0000-0000-0000-000000000001 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[student] GET /api/me/contact-book?childId=61000000-0000-0000-0000-000000000001&dateFrom=2026-12-01&dateTo=2026-12-31 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[student] GET /api/me/sessions?childId=61000000-0000-0000-0000-000000000001&dateFrom=2026-12-01&dateTo=2026-12-31 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[student] GET /api/me/catalog?childId=61000000-0000-0000-0000-000000000001 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] GET /api/me/billing/ac82c59c-0a63-4ca2-a96a-dd3ab9e2c487/meal-records 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] POST /api/me/billing/ac82c59c-0a63-4ca2-a96a-dd3ab9e2c487/reports {"last5":"12345","amount":1}
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] POST /api/me/contact-book/1b2f1d6c-0896-4342-8526-2260ba0220d4/sign 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] POST /api/me/leaves {"studentId":"61000000-0000-0000-0000-000000000001","startDate":"2026-12-30","endDate":"2026-12-30"}
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] POST /api/me/enrollment-requests {"studentId":"61000000-0000-0000-0000-000000000001","classId":"62000000-0000-0000-0000-000000000011"}
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] POST /api/me/trial-requests {"studentId":"61000000-0000-0000-0000-000000000001","classIds":["62000000-0000-0000-0000-000000000011"]}
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] POST /api/me/renewal-requests {"childId":"61000000-0000-0000-0000-000000000001","enrollmentId":"87d164b0-9540-4ddd-8cab-deed7b4b7ab2","kind":"stop","detail":"越權"}
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] POST /api/me/billing/ac82c59c-0a63-4ca2-a96a-dd3ab9e2c487/reports {"amount":1}
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] PATCH /api/me {"displayName":"x"}
+  403 {"error":"學生帳號不能修改這項資料","code":"FORBIDDEN"}
+[student] GET /api/me/enrollment-requests 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] GET /api/me/trial-requests 
+  403 {"error":"不是家長身分","code":"NOT_PARENT"}
+[student] GET /api/students 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/students/61000000-0000-0000-0000-000000000001 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/parents 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/invoices 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/attendance 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/leaves 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/scores 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/staff 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/org/settings 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/contact-book 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/campuses 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/classes 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/announcements 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/announcements/inbox 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/notifications/inbox 
+  200 {"data":[],"meta":{"total":0,"unread":0}}
+[student] GET /api/academy-exams 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] GET /api/school-exams 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[student] PUT /api/students/61000000-0000-0000-0000-000000000001 {"notes":"越權"}
+  403 {"error":"權限不足","code":"FORBIDDEN"}

@@ -1,0 +1,118 @@
+[parent] GET /api/me/children 
+  200 {"data":[{"id":"61000000-0000-0000-0000-000000000006","name":"張語晨","grade":"P6","school":"臺北市文山區興隆國民小學"},{"id":"61000000-0000-0000-0000-000000000007","name":"張允澤","grade":"P5","school":"臺北市文山區興隆國民小學"},{"id":"61000000-0000-0000-0000-000000000001","name":"張宇軒","grade":"J2","school":"臺北市立景美國民中學"}]}
+[parent] GET /api/me/attendance?childId=61000000-0000-0000-0000-000000000006 
+  200 {"data":[{"id":"dd3defb8-9182-44be-a8b0-387825820bca","eventId":"7267b384-802b-4719-a8e0-091fd8ebd581","eventDate":"2026-12-19","startTime":"16:00:00","endTime":"17:30:00","campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","campusName":"景美分校","className":"國小六年級英文班","sessionStatus":"scheduled","status":"on_leave","note":null,"leaveSubmittedBy":"parent","leaveReason":"發燒，在家休息"},{"id":"102673a3-a733-4d03-9599-1436d33d8bd4","eventId":"f83eea7d-ec16-4cfd-99c6-30ca7c482eff","eventDate":"2026-12-14","st
+[parent] GET /api/me/attendance/checkins?childId=61000000-0000-0000-0000-000000000006&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"cards":[],"campuses":[{"id":"7a87842a-8dfb-4d85-8a98-4742df7accc1","name":"景美分校","mode":"per_session"}],"data":[],"dailyCheckinCampusIds":[],"attendanceResponsible":"admin"}
+[parent] GET /api/me/attendance/days?childId=61000000-0000-0000-0000-000000000006&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"data":[{"id":"05096c7b-abb7-4914-bec6-bf1dfe10f516","sessionId":"05096c7b-abb7-4914-bec6-bf1dfe10f516","eventId":"1b7abe66-41a0-4e58-bb6b-58d3d7433914","eventDate":"2026-12-28","startTime":"15:00","endTime":"16:30","campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","campusName":"景美分校","className":"國小六年級數學班","sessionStatus":"scheduled","status":null,"derived":null,"note":null,"leaveSubmittedBy":null,"leaveReason":null,"teacherName":"游佩珊","classroomName":"B 教室"},{"id":"c1fe3e32-3c63-4c20-98a4-693
+[parent] GET /api/me/grades?childId=61000000-0000-0000-0000-000000000006 
+  200 {"data":[{"id":"e9cd653f-18f7-4419-99a2-f7428d90d983","examId":"6a27396d-50f4-467a-80ed-55725298d4bc","type":"academy","examName":"分數與比例小考","examDate":"2026-11-21","subjectName":"數學","score":36,"totalScore":100,"status":"scored","createdAt":"2026-11-23T01:00:00+00:00","passScore":60,"description":null,"className":"國小六年級數學班","teacherName":"游佩珊","recordedByName":null},{"id":"6a39b940-42c1-40cc-a2b3-3eb45b96a23b","examId":"f24e283c-1ad4-49d8-9ec3-94e84cad434e","type":"school","examName":"期中評量","exa
+[parent] GET /api/me/renewal-preview?childId=61000000-0000-0000-0000-000000000006 
+  200 {"data":{"nextPeriod":{"name":"2027 年 1–5 月期","startDate":"2027-01-31","endDate":"2027-05-22"},"items":[],"hasMonthlyEnrollments":true,"pendingRequest":null}}
+[parent] GET /api/me/meals?childId=61000000-0000-0000-0000-000000000006&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"data":[],"meta":{"months":[]}}
+[parent] GET /api/me/billing?childId=61000000-0000-0000-0000-000000000006 
+  200 {"data":[{"id":"c97d0ae1-088a-4efd-8590-a5d7cca6d512","invoiceNo":"INV-2612-1499","issuedAt":"2026-12-01","dueDate":"2026-12-24","status":"paid","total":7200,"netPaid":7200,"voidedAt":null,"items":[{"id":"8489b8e9-b834-4462-83b7-1ec0ca4302af","type":"tuition","amount":3600,"periodMonth":"2026-12-01","className":"國小六年級數學班","billingPeriodName":null},{"id":"5737984e-c2df-4e3a-9f56-a88ba39b07d3","type":"tuition","amount":3600,"periodMonth":"2026-12-01","className":"國小六年級英文班","billingPeriodName":null
+[parent] GET /api/me/class-logs?childId=61000000-0000-0000-0000-000000000006 
+  200 {"data":[],"meta":{"total":0,"page":1,"pageSize":20,"recentCount":0}}
+[parent] GET /api/me/contact-book?childId=61000000-0000-0000-0000-000000000006&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"data":[{"id":"304b3dcd-1efb-4ce1-b59b-b8e80480fb29","entryDate":"2026-12-12","content":"今天複習上週進度，小考表現穩定，回家請完成講義第 3 頁。","lastEditedByName":"林文哲","updatedAt":"2026-12-19T12:13:51.812081+00:00","signedAt":"2026-12-12T13:30:00+00:00","signedByName":"張建國","editedAfterSign":true},{"id":"cb437fb6-b1c2-49f5-a7af-c4c4782e8f6b","entryDate":"2026-12-05","content":"進度：新單元第一節。作業：習作 P.12–13。","lastEditedByName":"林文哲","updatedAt":"2026-12-19T12:13:51.812081+00:00","signedAt":"2026-12-05T13:30:00+00:00","sign
+[parent] GET /api/me/sessions?childId=61000000-0000-0000-0000-000000000006&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"data":[{"sessionId":"67717348-253c-4ddc-8818-af2927905580","date":"2026-12-05","startTime":"16:00","endTime":"17:30","status":"completed","trial":false,"classId":"62000000-0000-0000-0000-000000000013","className":"國小六年級英文班","courseName":"國小英文","campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","campusName":"景美分校","usesContactBook":true,"campusPhone":"02-2931-2468","campusBusinessHours":"週一至週五 15:00–21:30","classroomName":"小教室","teacherName":"簡志明","isSubstitute":false,"originalTeacherName":null,
+[parent] GET /api/me/catalog?childId=61000000-0000-0000-0000-000000000006 
+  200 {"data":[{"classId":"62000000-0000-0000-0000-000000000003","className":"國三國文 A 班","gradeLevels":["J3"],"courseId":"ac300740-8255-438c-9f1a-a6fdf3bc990d","courseName":"國中國文","subject":"國文","courseDescription":"國一至國三國文，字詞、閱讀理解與作文；每週一堂 90 分鐘，每兩週一篇作文批改。","campusName":"景美分校","startDate":"2026-10-10","endDate":"2027-01-30","trialOpen":true,"slots":[{"weekday":2,"startTime":"19:00","endTime":"20:30","effectiveFrom":null},{"weekday":6,"startTime":"20:00","endTime":"21:30","effectiveFrom":null}],"maxStud
+[parent] GET /api/me/attendance?childId=61000000-0000-0000-0000-000000000007 
+  200 {"data":[{"id":"38d6b757-4b86-4864-a591-441371271636","eventId":"056de00a-b244-405f-b81a-b3c0d7577e81","eventDate":"2026-12-24","startTime":"09:00:00","endTime":"10:00:00","campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","campusName":"景美分校","className":"國小五年級英文班","sessionStatus":"completed","status":"present","note":null,"leaveSubmittedBy":null,"leaveReason":null},{"id":"4cae5564-be89-43af-ae7f-73dbc95ad472","eventId":"57535cf5-a968-4d6b-b9f8-b558b7a2427f","eventDate":"2026-12-18","startTime":"
+[parent] GET /api/me/attendance/checkins?childId=61000000-0000-0000-0000-000000000007&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"cards":[],"campuses":[{"id":"7a87842a-8dfb-4d85-8a98-4742df7accc1","name":"景美分校","mode":"per_session"}],"data":[],"dailyCheckinCampusIds":[],"attendanceResponsible":"admin"}
+[parent] GET /api/me/attendance/days?childId=61000000-0000-0000-0000-000000000007&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"data":[{"id":"b6cf4201-e95f-4cfb-8a8d-1a5a197e64d2","sessionId":"b6cf4201-e95f-4cfb-8a8d-1a5a197e64d2","eventId":"05395730-f32a-4008-90fc-d609034a556d","eventDate":"2026-12-29","startTime":"15:00","endTime":"16:30","campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","campusName":"景美分校","className":"國小五年級英文班","sessionStatus":"scheduled","status":null,"derived":null,"note":null,"leaveSubmittedBy":null,"leaveReason":null,"teacherName":"簡志明","classroomName":"小教室"},{"id":"a6e05289-0133-4df3-9303-40cf
+[parent] GET /api/me/grades?childId=61000000-0000-0000-0000-000000000007 
+  200 {"data":[{"id":"b8c1eb34-892a-4c46-b6f1-3bf9e43ec2f7","examId":"f24e283c-1ad4-49d8-9ec3-94e84cad434e","type":"school","examName":"期中評量","examDate":"2026-11-19","subjectName":"國文","score":80,"totalScore":null,"status":"scored","createdAt":"2026-11-21T01:00:00+00:00","passScore":null,"description":null,"className":null,"teacherName":null,"recordedByName":null},{"id":"9b43821c-5df1-47fd-8567-769cf7ebdb65","examId":"f24e283c-1ad4-49d8-9ec3-94e84cad434e","type":"school","examName":"期中評量","examDate":"
+[parent] GET /api/me/renewal-preview?childId=61000000-0000-0000-0000-000000000007 
+  200 {"data":{"nextPeriod":{"name":"2027 年 1–5 月期","startDate":"2027-01-31","endDate":"2027-05-22"},"items":[],"hasMonthlyEnrollments":true,"pendingRequest":null}}
+[parent] GET /api/me/meals?childId=61000000-0000-0000-0000-000000000007&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"data":[{"date":"2026-12-18","unitPrice":75,"chargeable":true,"amount":75,"settled":false},{"date":"2026-12-17","unitPrice":75,"chargeable":true,"amount":75,"settled":false},{"date":"2026-12-16","unitPrice":75,"chargeable":true,"amount":75,"settled":false},{"date":"2026-12-15","unitPrice":75,"chargeable":true,"amount":75,"settled":false},{"date":"2026-12-14","unitPrice":75,"chargeable":true,"amount":75,"settled":false},{"date":"2026-12-11","unitPrice":75,"chargeable":true,"amount":75,"settled":
+[parent] GET /api/me/billing?childId=61000000-0000-0000-0000-000000000007 
+  200 {"data":[{"id":"2ec2e0ae-4e89-4898-8ea0-1ed214edf4f9","invoiceNo":"INV-2612-1523","issuedAt":"2026-12-01","dueDate":"2026-12-24","status":"paid","total":5175,"netPaid":5175,"voidedAt":null,"items":[{"id":"58a90c7c-c16a-42df-a331-1f470a65b75c","type":"tuition","amount":3600,"periodMonth":"2026-12-01","className":"國小五年級英文班","billingPeriodName":null},{"id":"db901312-86f5-4c84-8e75-be715861e609","type":"meal","amount":1575,"periodMonth":"2026-11-01","className":null,"billingPeriodName":null}],"payme
+[parent] GET /api/me/class-logs?childId=61000000-0000-0000-0000-000000000007 
+  200 {"data":[],"meta":{"total":0,"page":1,"pageSize":20,"recentCount":0}}
+[parent] GET /api/me/contact-book?childId=61000000-0000-0000-0000-000000000007&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"data":[]}
+[parent] GET /api/me/sessions?childId=61000000-0000-0000-0000-000000000007&dateFrom=2026-12-01&dateTo=2026-12-31 
+  200 {"data":[{"sessionId":"24e06c3e-a2fe-440d-a373-01f1087d9c69","date":"2026-12-01","startTime":"15:00","endTime":"16:30","status":"cancelled","trial":false,"classId":"62000000-0000-0000-0000-000000000006","className":"國小五年級英文班","courseName":"國小英文","campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","campusName":"景美分校","usesContactBook":false,"campusPhone":"02-2931-2468","campusBusinessHours":"週一至週五 15:00–21:30","classroomName":"小教室","teacherName":"簡志明","isSubstitute":false,"originalTeacherName":null
+[parent] GET /api/me/catalog?childId=61000000-0000-0000-0000-000000000007 
+  200 {"data":[{"classId":"62000000-0000-0000-0000-000000000003","className":"國三國文 A 班","gradeLevels":["J3"],"courseId":"ac300740-8255-438c-9f1a-a6fdf3bc990d","courseName":"國中國文","subject":"國文","courseDescription":"國一至國三國文，字詞、閱讀理解與作文；每週一堂 90 分鐘，每兩週一篇作文批改。","campusName":"景美分校","startDate":"2026-10-10","endDate":"2027-01-30","trialOpen":true,"slots":[{"weekday":2,"startTime":"19:00","endTime":"20:30","effectiveFrom":null},{"weekday":6,"startTime":"20:00","endTime":"21:30","effectiveFrom":null}],"maxStud
+[parent] GET /api/me/attendance?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[parent] GET /api/me/attendance/checkins?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191&dateFrom=2026-12-01&dateTo=2026-12-31 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[parent] GET /api/me/attendance/days?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191&dateFrom=2026-12-01&dateTo=2026-12-31 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[parent] GET /api/me/grades?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[parent] GET /api/me/renewal-preview?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[parent] GET /api/me/meals?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191&dateFrom=2026-12-01&dateTo=2026-12-31 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[parent] GET /api/me/billing?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[parent] GET /api/me/class-logs?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[parent] GET /api/me/contact-book?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191&dateFrom=2026-12-01&dateTo=2026-12-31 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[parent] GET /api/me/sessions?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191&dateFrom=2026-12-01&dateTo=2026-12-31 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[parent] GET /api/me/catalog?childId=e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  403 {"error":"沒有這個孩子的權限","code":"CHILD_OUT_OF_SCOPE"}
+[parent] GET /api/me/billing/ac82c59c-0a63-4ca2-a96a-dd3ab9e2c487/meal-records 
+  404 {"error":"帳單不存在","code":"NOT_FOUND"}
+[parent] POST /api/me/billing/ac82c59c-0a63-4ca2-a96a-dd3ab9e2c487/reports {"last5":"12345","amount":1}
+  404 {"error":"帳單不存在","code":"NOT_FOUND"}
+[parent] POST /api/me/contact-book/1b2f1d6c-0896-4342-8526-2260ba0220d4/sign 
+  404 {"error":"找不到這則聯絡簿","code":"NOT_FOUND"}
+[parent] POST /api/me/leaves {"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","startDate":"2026-12-30","endDate":"2026-12-30"}
+  403 {"error":"不是你的孩子","code":"NOT_YOUR_CHILD"}
+[parent] POST /api/me/enrollment-requests {"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","classId":"62000000-0000-0000-0000-000000000011"}
+  403 {"error":"不是你的孩子","code":"NOT_YOUR_CHILD"}
+[parent] POST /api/me/trial-requests {"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","classIds":["62000000-0000-0000-0000-000000000011"]}
+  403 {"error":"不是你的孩子","code":"NOT_YOUR_CHILD"}
+[parent] POST /api/me/renewal-requests {"childId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","enrollmentId":"87d164b0-9540-4ddd-8cab-deed7b4b7ab2","kind":"stop","detail":"越權"}
+  403 {"error":"不是你的孩子","code":"NOT_YOUR_CHILD"}
+[parent] GET /api/students 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/parents 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/invoices 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/attendance 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/leaves 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/scores 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/staff 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/org/settings 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/contact-book 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/campuses 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/classes 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/announcements 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/announcements/inbox 
+  200 {"data":[{"id":"33859ef4-5a5f-427d-8ecb-05c421f2b8bb","title":"寒假班開始報名","body":"寒假班 1/21 開課，舊生在續課頁就能報，額滿為止。","audience":"all_parents","campusId":null,"campusName":null,"publishedAt":"2026-12-19T10:13:51.812081+00:00","createdByName":"林文哲","isRead":false}],"meta":{"total":1,"unread":1}}
+[parent] GET /api/notifications/inbox 
+  200 {"data":[{"id":"ded3a367-429d-44d4-8658-fbe340b798b3","kind":"schedule_change","title":"國小五年級英文班 12/24 加開課堂","body":"張允澤 國小五年級英文班 12/24 加開課堂","createdAt":"2026-12-24T03:53:45.787223+00:00","isRead":false,"link":"/parent/schedule?child=61000000-0000-0000-0000-000000000007","hasChangeDetail":true},{"id":"d5cc9c3b-a8f1-4c1f-b795-c30fe4b31916","kind":"invoice_due","title":"張宇軒本月學費還差 2,800 元","body":"已收 2,000 元，剩下的請在期限前繳。","createdAt":"2026-12-19T10:13:51.812081+00:00","isRead":false,"link":"/parent/
+[parent] GET /api/academy-exams 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] GET /api/school-exams 
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[parent] PUT /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191 {"notes":"越權"}
+  403 {"error":"權限不足","code":"FORBIDDEN"}

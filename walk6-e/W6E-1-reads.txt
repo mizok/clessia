@@ -1,0 +1,306 @@
+GET /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"學生不存在"}
+
+GET /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191/attendance-days?from=2026-12-01&to=2026-12-31
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"學生不存在"}
+
+GET /api/parents/89634501-43cf-4cbf-a762-aeb1ec89a1fa
+  受限主任 403（總管理者 200）受害者=false 含文山=false
+  {"error":"沒有權限存取這位家長"}
+
+GET /api/classes/62000000-0000-0000-0000-000000000011
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"班級不存在","code":"NOT_FOUND"}
+
+GET /api/classes?campusId=09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26
+  受限主任 403（總管理者 200）受害者=false 含文山=false
+  {"error":"沒有這個分校的權限","code":"FORBIDDEN"}
+
+GET /api/classes?pageSize=0
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"62000000-0000-0000-0000-000000000013","orgId":"11111111-1111-1111-1111-111111111111","campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","courseId":"58f1b91d-b1c9-4a38-a303-fcf5e89c7c28","courseName":"國小英文","courseIsActive":true,"subjectId":"ab1b62c4-1280-4166-8d7f-02b1c96c83ff","subjectName":"英文","campusName":"景美分校","name":"國小六年級英文班","maxStudents":20,"gradeLevels":["P6"],"ownGradeLevels":["P6"],"nextClassId":null,"isActive":true,"usesContactBook":true,"defaultFeeTemplateId":"ae2b8047-0bf1-45cf-bf8b-41895a5d5de6","isRecommended":false,"isPublicEnrollment":true,"isTrialOpen":true,
+
+GET /api/students?campusIds=09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26
+  受限主任 403（總管理者 200）受害者=false 含文山=false
+  {"error":"沒有這個分校的權限","code":"FORBIDDEN"}
+
+GET /api/students?pageSize=100
+  受限主任 200（總管理者 200）受害者=false 含文山=true
+  {"data":[{"id":"52c4681e-b2c3-45ad-b83b-41583e5fc562","orgId":"11111111-1111-1111-1111-111111111111","name":"丙三","grade":"J3","school":null,"birthday":null,"gender":null,"phone":null,"email":null,"address":null,"emergencyContactName":null,"emergencyContactPhone":null,"notes":null,"isActive":true,"parentNames":["走查丙家長"],"campusNames":["景美分校"],"classNames":[],"hasEnrollments":true,"createdAt":"2026-12-23T13:39:31.660268+00:00","updatedAt":"2026-12-23T13:39:31.660268+00:00","classes":[],"primaryParentPhone":"0911660600","hasActiveCard":false,"hasAccount":false,"enrollmentState":"suspended"},{"id"
+
+GET /api/students?pageSize=100&search=%E8%B5%B0%E6%9F%A5E%E6%96%87%E5%B1%B1%E7%94%9F
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[],"summary":{"total":0,"activeCount":30,"byGrade":[{"grade":"S3","count":0},{"grade":"S2","count":0},{"grade":"S1","count":0},{"grade":"J3","count":0},{"grade":"J2","count":0},{"grade":"J1","count":0},{"grade":"P6","count":0},{"grade":"P5","count":0},{"grade":"P4","count":0},{"grade":"P3","count":0},{"grade":"P2","count":0},{"grade":"P1","count":0}],"today":null,"campusCounts":{"total":30,"unassigned":null,"byCampus":{"7a87842a-8dfb-4d85-8a98-4742df7accc1":30}}},"meta":{"total":0,"page":1,"pageSize":100,"totalPages":0}}
+
+GET /api/parents?pageSize=100
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"cf9d2839-50c5-4e5f-9984-f3b3fddfb10c","userId":"50000000-0000-0000-0008-000000000008","orgId":"11111111-1111-1111-1111-111111111111","name":"劉美華","phone":"0906519661","email":"parent08@demo.clessia.app","loginAccount":"parent08@demo.clessia.app","status":"active","studentCount":1,"studentNames":["劉宜蓁"],"notes":null,"createdAt":"2026-12-19T12:13:51.812081+00:00","updatedAt":"2026-12-19T12:13:51.812081+00:00","students":[{"id":"61000000-0000-0000-0000-000000000014","name":"劉宜蓁","grade":"P6"}],"hasLoggedIn":true,"childrenUnenrolled":false,"staffId":null,"staffInScope":false},{"id"
+
+GET /api/parents?search=%E8%B5%B0%E6%9F%A5E%E6%96%87%E5%B1%B1%E7%94%9F%E5%AE%B6%E9%95%B7
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[],"summary":{"total":20,"activeCount":19,"inactiveCount":0,"archivedCount":1,"campusCounts":{"total":19,"unassigned":null,"byCampus":{"7a87842a-8dfb-4d85-8a98-4742df7accc1":19}}},"meta":{"total":0,"page":1,"pageSize":20,"totalPages":0}}
+
+GET /api/invoices/ac82c59c-0a63-4ca2-a96a-dd3ab9e2c487
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"帳單不存在","code":"NOT_FOUND"}
+
+GET /api/invoices/student/e6ae2346-3927-4b74-b1b1-c5dcb6115191
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[],"summary":{"byStatus":{"unpaid":{"count":0,"outstanding":0},"partial":{"count":0,"outstanding":0},"paid":{"count":0,"received":0},"overrefunded":{"count":0},"void":{"count":0}},"overdue":{"count":0,"outstanding":0},"dueSoon":{"count":0,"outstanding":0,"days":7},"notDue":{"count":0,"outstanding":0},"outstanding":0,"month":{"month":"2026-12","billed":0,"received":0}}}
+
+GET /api/invoices?studentId=e6ae2346-3927-4b74-b1b1-c5dcb6115191
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[],"meta":{"total":0,"page":1,"pageSize":20}}
+
+GET /api/invoices?pageSize=100
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"2ccfc7e6-2b81-480e-a4f6-720559119619","invoiceNo":"INV-2612-1542","orgId":"11111111-1111-1111-1111-111111111111","studentId":"c101e29e-bad6-44d8-929d-540f67f4df6c","studentName":"丙四","studentGrade":"J3","issuedAt":"2026-12-24","dueDate":"2027-01-07","note":null,"status":"unpaid","total":1239,"netPaid":0,"voidedAt":null,"voidedBy":null,"voidReason":null,"items":[{"id":"4554bce9-5c07-4629-abcc-a05cdbc1e5fd","type":"tuition","enrollmentId":"59645b52-f99b-4b42-bb51-83cf4587e333","amount":1239,"billingPeriodId":null,"periodMonth":"2026-12-01","note":"依剩餘天數折算：31 天中讀 8 天，4,800 × 8 ÷ 3
+
+GET /api/invoices/by-student?pageSize=50
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"studentId":"61000000-0000-0000-0000-000000000003","studentName":"林子晴","studentGrade":"J3","count":1,"oldestDueDate":"2026-10-10","outstanding":4800,"invoices":[{"id":"b9c5951e-ca14-4f47-b72d-bb064ddc4117","invoiceNo":"INV-2610-1574","orgId":"11111111-1111-1111-1111-111111111111","studentId":"61000000-0000-0000-0000-000000000003","studentName":"林子晴","studentGrade":"J3","issuedAt":"2026-09-26","dueDate":"2026-10-10","note":null,"status":"unpaid","total":4800,"netPaid":0,"voidedAt":null,"voidedBy":null,"voidReason":null,"items":[{"id":"e5c79d00-6c52-4941-9ad5-19596d158b20","type":"tuit
+
+GET /api/invoices/summary
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"byStatus":{"unpaid":{"count":12,"outstanding":22653},"partial":{"count":2,"outstanding":2839},"paid":{"count":52,"received":320325},"overrefunded":{"count":0},"void":{"count":8}},"overdue":{"count":3,"outstanding":5000},"dueSoon":{"count":4,"outstanding":5475,"days":7},"notDue":{"count":7,"outstanding":15017},"outstanding":25492,"month":{"month":"2026-12","billed":132817,"received":113025}}
+
+GET /api/invoices/ac82c59c-0a63-4ca2-a96a-dd3ab9e2c487/meal-records
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"帳單不存在","code":"NOT_FOUND"}
+
+GET /api/enrollments?studentId=e6ae2346-3927-4b74-b1b1-c5dcb6115191
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[],"meta":{"total":0,"page":1,"pageSize":20,"totalPages":0}}
+
+GET /api/enrollments?classId=62000000-0000-0000-0000-000000000011
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[],"meta":{"total":0,"page":1,"pageSize":20,"totalPages":0}}
+
+GET /api/enrollments?pageSize=100
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"bc2dbc20-588d-4f08-8bd6-a304fef676d4","orgId":"11111111-1111-1111-1111-111111111111","classId":"62000000-0000-0000-0000-000000000006","className":"國小五年級英文班","campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","campusName":"景美分校","courseId":"58f1b91d-b1c9-4a38-a303-fcf5e89c7c28","courseName":"國小英文","studentId":"04784720-570c-438d-b32b-d1377573e3a2","studentName":"丙十","studentSchool":"","studentGrade":"P5","status":"active","billingMode":"monthly","feeTemplateId":"ae2b8047-0bf1-45cf-bf8b-41895a5d5de6","agreedAmount":null,"adjustmentNote":null,"effectiveFrom":"2026-12-01","effective
+
+GET /api/sessions?from=2026-12-21&to=2026-12-27&page=1&pageSize=500
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"8b0a8353-e6dc-4a5a-8913-87acb2217829","sessionDate":"2026-12-21","startTime":"15:00","endTime":"16:30","status":"scheduled","classId":"62000000-0000-0000-0000-000000000005","className":"國小六年級數學班","courseId":"4f3ad4cc-badf-4190-86ed-57921bc86232","courseName":"國小數學","campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","campusName":"景美分校","teacherId":"5f2c25c6-efdc-45ff-b458-c7ea967f3af1","teacherName":"游佩珊","assignmentStatus":"assigned","hasChanges":false,"latestChange":null,"attendanceTakenAt":null,"eventId":"2f47f575-ad46-4bc1-a179-5159af3c6cbd","attendanceEnrolledCount":6,"atten
+
+GET /api/sessions?from=2026-12-21&to=2026-12-27&campusIds=09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26&page=1&pageSize=5
+  受限主任 403（總管理者 200）受害者=false 含文山=false
+  {"error":"沒有這個分校的權限","code":"FORBIDDEN"}
+
+GET /api/sessions/81f4ce71-e926-4f28-92f4-3b27503cc055/changes
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[]}
+
+GET /api/sessions/changes?from=2026-12-01&to=2026-12-31&page=1&pageSize=100
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"981f830d-593e-457e-a0ca-cea82bc9be29","sessionId":"a62b1b54-837e-4c98-bd39-33d1352004f8","changeType":"creation","summary":"建立課堂","sessionDate":"2026-12-24","sessionStartTime":"09:00","className":"國小五年級英文班","reason":"走查六D","createdByName":"管理員11","createdAt":"2026-12-24T03:53:45.713663+00:00","isBatch":false,"batchId":null,"classId":"62000000-0000-0000-0000-000000000006","notifiedCount":5,"readCount":0,"notifyError":null},{"id":"2dae6865-6fd4-4c9e-aefa-cec35976d1d9","sessionId":"ff04c537-2774-4fac-910e-86f23b5e83c4","changeType":"makeup","summary":"補課","sessionDate":"2026-12-24
+
+GET /api/attendance/roster/93697906-b6ea-4272-ab93-8b5d80802602
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"找不到課堂"}
+
+GET /api/attendance/student-day?studentId=e6ae2346-3927-4b74-b1b1-c5dcb6115191&date=2026-12-24
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":{"date":"2026-12-24","sessions":[],"nextSession":null}}
+
+GET /api/attendance?studentId=e6ae2346-3927-4b74-b1b1-c5dcb6115191
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[],"meta":{"total":0,"page":1,"pageSize":20,"totalPages":0}}
+
+GET /api/attendance/sessions?dateFrom=2026-12-17&dateTo=2026-12-24&pageSize=100
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"sessionId":"015678cf-f514-4875-9f98-76ff3935026e","eventId":"57535cf5-a968-4d6b-b9f8-b558b7a2427f","status":"completed","examCount":0,"isSubstitute":false,"classId":"62000000-0000-0000-0000-000000000006","className":"國小五年級英文班","usesContactBook":false,"courseName":"國小英文","teacherName":"簡志明","campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","campusName":"景美分校","eventDate":"2026-12-18","startTime":"19:00","endTime":"20:30","enrolledCount":6,"trialCount":0,"presentCount":5,"onLeaveCount":0,"absentCount":0,"excusedCount":0,"takenAt":"2026-12-18T12:25:00+00:00","attendanceMode":"per_sessi
+
+GET /api/leaves?pageSize=100
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"09b8fcd2-92bb-4ad2-9114-e5e8baf6455a","orgId":"11111111-1111-1111-1111-111111111111","studentId":"61000000-0000-0000-0000-000000000006","studentName":"張語晨","startDate":"2026-12-19","endDate":"2026-12-19","startTime":null,"endTime":null,"reason":"發燒，在家休息","submittedBy":"50000000-0000-0000-0003-000000000003","submittedByRole":"parent","submittedByName":"張建國","createdAt":"2026-12-19T03:13:51.812081+00:00","sessionIds":["606871f9-364a-49bf-9cd2-b8391f53a573"],"studentGrade":"P6","coveredSessions":[{"id":"606871f9-364a-49bf-9cd2-b8391f53a573","date":"2026-12-19","startTime":"16:00",
+
+GET /api/leaves/42bae0a6-4922-40be-98c7-3502c7b4bbcf/impact
+  受限主任 403（總管理者 200）受害者=false 含文山=false
+  {"error":"沒有這個分校的權限","code":"FORBIDDEN"}
+
+GET /api/contact-logs?studentId=e6ae2346-3927-4b74-b1b1-c5dcb6115191
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"學生不存在","code":"STUDENT_NOT_FOUND"}
+
+GET /api/contact-book?studentId=e6ae2346-3927-4b74-b1b1-c5dcb6115191
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[],"meta":{"total":0}}
+
+GET /api/contact-book?from=2026-12-01&to=2026-12-31
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"79d4ae4e-e2c8-4aef-9d64-469d2141bc3a","studentId":"61000000-0000-0000-0000-000000000002","studentName":"陳宥安","entryDate":"2026-12-19","content":"今天比較累，作業錯了幾題，已在課堂訂正。","lastEditedByName":"林文哲","lastEditedBy":"22222222-2222-2222-2222-222222222222","teacherEditedAt":null,"signedBy":null,"signedByName":null,"signedAt":null,"isSigned":false,"editedAfterSign":false,"classNames":["國小六年級英文班"]},{"id":"f0d5be0d-e0b6-40fb-bd62-9d4472eeb3e7","studentId":"61000000-0000-0000-0000-000000000016","studentName":"鄭涵予","entryDate":"2026-12-19","content":"進度：新單元第一節。作業：習作 P.12–13。","lastEditedByName
+
+GET /api/contact-book/missing?date=2026-12-24
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[],"meta":{"total":0}}
+
+GET /api/class-logs?from=2026-12-01&to=2026-12-31
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"3b26deea-5409-441a-b471-3a96478abfbb","classId":"62000000-0000-0000-0000-000000000007","className":"國三數學 B 班","logDate":"2026-12-16","teachingRecord":"小考＋檢討，補充課本沒有的題型。","homework":"預習下一節。","lastEditedByName":"林文哲","publishedAt":"2026-12-16T10:30:00+00:00","isPublished":true,"notifiedCount":null},{"id":"148011ce-be4b-47dd-bdf8-56169f710e3d","classId":"62000000-0000-0000-0000-000000000003","className":"國三國文 A 班","logDate":"2026-12-15","teachingRecord":"段考範圍總複習，訂正上次小考錯題。","homework":"錯題本訂正三題。","lastEditedByName":"林文哲","publishedAt":"2026-12-15T12:30:00+00:00","isPublished":true,"n
+
+GET /api/class-logs?classId=62000000-0000-0000-0000-000000000011
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"班級不存在","code":"NOT_FOUND"}
+
+GET /api/checkin-cards/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191
+  受限主任 403（總管理者 200）受害者=false 含文山=false
+  {"error":"沒有這個分校的權限","code":"FORBIDDEN"}
+
+GET /api/scores/overview
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"windowDays":30,"exams":{"count":1,"pendingCount":0,"avgScore":52.25},"failingStudents":[{"studentId":"61000000-0000-0000-0000-000000000039","name":"顧廷瑋","grade":"J3","className":"國三國文 A 班","examName":"文言文閱讀小考","examDate":"2026-11-28","score":43,"totalScore":100},{"studentId":"61000000-0000-0000-0000-000000000038","name":"章立群","grade":"J3","className":"國三國文 A 班","examName":"文言文閱讀小考","examDate":"2026-11-28","score":46,"totalScore":100},{"studentId":"61000000-0000-0000-0000-000000000036","name":"龔亦萱","grade":"J3","className":"國三國文 A 班","examName":"文言文閱讀小考","examDate":"2026-11-28","score":58,"to
+
+GET /api/scores/students?pageSize=100
+  受限主任 400（總管理者 400）受害者=false 含文山=false
+  {"error":"請先選開課班、課程或學生","code":"SCOPE_REQUIRED"}
+
+GET /api/scores/student/e6ae2346-3927-4b74-b1b1-c5dcb6115191/summary
+  受限主任 403（總管理者 200）受害者=false 含文山=false
+  {"error":"沒有這個分校的權限","code":"FORBIDDEN"}
+
+GET /api/scores/class/62000000-0000-0000-0000-000000000011/exam/640cccd0-32d1-4ccb-8bfe-f5187792a787
+  受限主任 403（總管理者 404）受害者=false 含文山=false
+  {"error":"沒有這個分校的權限","code":"FORBIDDEN"}
+
+GET /api/academy-exams?pageSize=50
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"74b3915f-1c8b-4e3f-8bcb-91197a545d7b","name":"文言文閱讀小考","examType":"quiz","status":"closed","examDate":"2026-11-28","totalScore":100,"passScore":60,"scopeNote":null,"campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","subjectId":"6c98954a-0e12-48ba-8d30-8a43fd7b0617","subjectName":"國文","classCount":1,"classes":[{"id":"62000000-0000-0000-0000-000000000003","name":"國三國文 A 班","courseId":"ac300740-8255-438c-9f1a-a6fdf3bc990d"}],"scoreCount":4,"expectedCount":4,"createdAt":"2026-12-19T12:09:51.812081+00:00","updatedAt":"2026-12-19T12:13:51.812081+00:00"},{"id":"6a27396d-50f4-467a-80ed-
+
+GET /api/academy-exams/640cccd0-32d1-4ccb-8bfe-f5187792a787
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"找不到考試事件","code":"NOT_FOUND"}
+
+GET /api/academy-exams/640cccd0-32d1-4ccb-8bfe-f5187792a787/scores
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"找不到考試事件","code":"NOT_FOUND"}
+
+GET /api/reports/revenue?dateFrom=2026-11-01&dateTo=2026-11-30
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"summary":{"received":104400,"refunded":0,"billed":105000,"outstanding":600,"overdueOutstanding":200,"waivedCount":0},"groups":[{"key":"（未分類）","received":0,"refunded":0,"billed":600,"outstanding":600,"overdueOutstanding":200,"waivedCount":0},{"key":"景美分校","received":104400,"refunded":0,"billed":104400,"outstanding":0,"overdueOutstanding":0,"waivedCount":0}],"csvColumns":["日期","分校","課程","金額","類型","備註"]}
+
+GET /api/reports/revenue?dateFrom=2026-11-01&dateTo=2026-11-30&campusId=09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26
+  受限主任 403（總管理者 200）受害者=false 含文山=false
+  {"error":"沒有這個分校的權限","code":"FORBIDDEN"}
+
+GET /api/reports/revenue.csv?dateFrom=2026-11-01&dateTo=2026-11-30
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  日期,分校,課程,金額,類型,備註
+2026-11-03,景美分校,（跨課程）,9600,實收,
+2026-11-03,景美分校,（跨課程）,7200,實收,
+2026-11-03,景美分校,（跨課程）,14400,實收,
+2026-11-03,景美分校,（跨課程）,7200,實收,
+2026-11-03,景美分校,國小英文,3600,實收,
+2026-11-04,景美分校,（跨課程）,7200,實收,
+2026-11-04,景美分校,國小英文,3600,實收,
+2026-11-05,景美分校,（跨課程）,7200,實收,
+2026-11-05,景美分校,國小英文,3600,實收,
+2026-11-07,景美分校,（跨課程）,9600,實收,
+2026-11-07,景美分校,國小英文,3600,實收,
+2026-11-07,景美分校,國小英文,3600,實收,
+2026-11-09,景美分校,（跨課程）,7200,實收,
+2026-11-10,景美分校,（跨課程）,7200,實收,
+2026-11-10,景美分校,（跨課程）,9600,實收,
+
+GET /api/audit-logs?pageSize=100
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"7e7c17c0-7158-4694-bf25-fe42e0220034","userId":"22222222-2222-2222-2222-222222222222","userName":"林文哲","resourceType":"enrollment","resourceId":"6204efc2-5a8a-4563-afd6-dde37046d388","resourceName":"丙二 / 國三數學 B 班","action":"update","details":{"to":{"status":"withdrawal","effective_to":"2026-12-24","status_reason":"走查C 未繳退班","status_changed_at":"2026-12-24"},"from":{"status":"active","effective_to":null,"status_reason":null,"status_changed_at":null},"fields":["status","status_changed_at","status_reason","effective_to"]},"createdAt":"2026-12-24T04:13:42.811288+00:00"},{"id":"0425
+
+GET /api/audit-logs?resourceTypes=invoice,payment_record&pageSize=100
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"d249afcb-33ba-4c53-8b02-9558151a06bf","userId":"30000000-0000-0000-0000-000000000011","userName":"管理員11","resourceType":"invoice","resourceId":"a79278b9-ca53-40a5-ab07-62a39082849f","resourceName":null,"action":"create","details":{},"createdAt":"2026-12-24T04:09:01.770474+00:00"},{"id":"11785bdd-c6aa-4ec2-bd68-451de2afa5eb","userId":"22222222-2222-2222-2222-222222222222","userName":"林文哲","resourceType":"invoice","resourceId":"3df8703d-a828-4f96-8be0-2a74a4e7e1e3","resourceName":null,"action":"invoice.void","details":{"total":225,"reason":"走查六B：C 席開帳掃到走查用訂餐","mealRecordsReleased
+
+GET /api/workbench/today?date=2026-12-24
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"date":"2026-12-24","mode":"per_session","sessions":[{"sessionId":"a62b1b54-837e-4c98-bd39-33d1352004f8","eventId":"056de00a-b244-405f-b81a-b3c0d7577e81","status":"completed","examCount":0,"isSubstitute":false,"classId":"62000000-0000-0000-0000-000000000006","className":"國小五年級英文班","usesContactBook":false,"courseName":"國小英文","teacherName":null,"campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1","campusName":"景美分校","eventDate":"2026-12-24","startTime":"09:00","endTime":"10:00","enrolledCount":9,"trialCount":0,"presentCount":7,"onLeaveCount":0,"absentCount":0,"excusedCount":0,"takenAt":"2026-12-24
+
+GET /api/meals?date=2026-12-24
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"studentId":"61000000-0000-0000-0000-000000000011","studentName":"王柏翰","mealDefault":true,"classNames":["國小五年級英文班"],"mealDate":"2026-12-24","recordId":null,"ordered":null,"chargeable":null,"unitPrice":null,"note":null,"settled":false,"onLeave":false},{"studentId":"cd729cdc-b848-421c-925d-9cf0e2215655","studentName":"丙九","mealDefault":false,"classNames":["國三國文 A 班"],"mealDate":"2026-12-24","recordId":null,"ordered":null,"chargeable":null,"unitPrice":null,"note":null,"settled":false,"onLeave":false},{"studentId":"0cf1ac96-b275-432e-a758-88d8879027c2","studentName":"丙八","mealDefault":fa
+
+GET /api/meals?studentId=e6ae2346-3927-4b74-b1b1-c5dcb6115191
+  受限主任 400（總管理者 400）受害者=false 含文山=false
+  {"error":"需要 date 或 dateFrom/dateTo","code":"MISSING_RANGE"}
+
+GET /api/session-packs?enrollmentId=87d164b0-9540-4ddd-8cab-deed7b4b7ab2
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"報名不存在","code":"NOT_FOUND"}
+
+GET /api/leave-streaks?studentIds=e6ae2346-3927-4b74-b1b1-c5dcb6115191
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[]}
+
+GET /api/staff?pageSize=0
+  受限主任 200（總管理者 200）受害者=false 含文山=true
+  {"data":[{"id":"86425077-62e2-4fb7-abd7-bd9a09abfee4","userId":"6nwviSNwsWFlYoUljB4qygxOhZdikBOJ","orgId":"11111111-1111-1111-1111-111111111111","displayName":"走查丙櫃台","nickname":null,"phone":"0911660602","email":"walk6c-desk@demo.clessia.app","hasLoggedIn":true,"birthday":null,"notes":null,"subjectIds":[],"subjectNames":[],"status":"active","createdAt":"2026-12-24T04:02:33.119538+00:00","updatedAt":"2026-12-24T04:02:33.119538+00:00","campusIds":["7a87842a-8dfb-4d85-8a98-4742df7accc1"],"roles":["admin"],"permissions":["basic_operations","manage_students"],"isOwner":false,"parentId":null,"parent
+
+GET /api/staff/a77e2315-6bff-46da-ab54-2871103ec0d4
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"人員不存在","code":"NOT_FOUND"}
+
+GET /api/campuses
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"7a87842a-8dfb-4d85-8a98-4742df7accc1","orgId":"11111111-1111-1111-1111-111111111111","name":"景美分校","address":"台北市文山區景興路 88 號 2 樓","phone":"02-2931-2468","businessHours":"週一至週五 15:00–21:30","isActive":true,"attendanceMode":"per_session","paymentInfo":"第一銀行 景美分行（007）帳號 2345-6789-0123，戶名 晨曦文理補習班景美分校","photoUrl":null,"createdAt":"2026-12-19T12:12:51.812081+00:00","updatedAt":"2026-12-19T12:13:51.812081+00:00","classroomCount":3}],"summary":{"total":1,"activeCount":1,"inactiveCount":0},"meta":{"total":1,"page":1,"pageSize":20,"totalPages":1}}
+
+GET /api/campuses/09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"分校不存在","code":"NOT_FOUND"}
+
+GET /api/campuses/09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26/classrooms
+  受限主任 403（總管理者 200）受害者=false 含文山=false
+  {"error":"沒有這個分校的權限","code":"FORBIDDEN"}
+
+GET /api/public-applications?pageSize=100
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"55f35b17-5313-45e3-8bc8-53ecb28dd357","kind":"trial","status":"new","createdAt":"2026-12-18T06:13:51.812081+00:00","parent":{"name":"謝先生","email":null,"phone":"0921-765-432","relation":"father"},"student":{"name":"謝語辰","grade":"P6","school":"興隆國小"},"preferredStartDate":null,"preferredTimes":"平日晚上","note":null,"staffNote":null,"targets":[{"type":"course","name":"國小數學","campusName":"景美分校","isWaitlist":false,"deleted":false,"classId":null,"courseId":"4f3ad4cc-badf-4190-86ed-57921bc86232"}]},{"id":"4a342edf-030a-4f5b-9166-f2134c5939e3","kind":"trial","status":"contacted","createdAt
+
+GET /api/parent-requests
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"98469692-b93a-4bcf-9639-81015bdeacc6","kind":"trial","status":"pending","createdAt":"2026-12-18T18:13:51.812081+00:00","student":{"id":"61000000-0000-0000-0000-000000000007","name":"張允澤"},"parent":{"name":"張建國","phone":"0902253019"},"target":{"name":"國小數學","campusName":"景美分校"},"preferredStartDate":null,"preferredTimes":"平日下午","note":null,"rejectReason":null,"classId":null,"billingMode":null,"defaultFeeTemplateId":null,"courseId":"4f3ad4cc-badf-4190-86ed-57921bc86232","trial":null,"renewalKind":null,"detail":null,"resolutionNote":null}],"campusCounts":{"total":1,"unassigned":nul
+
+GET /api/announcements
+  受限主任 200（總管理者 200）受害者=false 含文山=true
+  {"data":[{"id":"33859ef4-5a5f-427d-8ecb-05c421f2b8bb","title":"寒假班開始報名","body":"寒假班 1/21 開課，舊生在續課頁就能報，額滿為止。","audience":"all_parents","campusId":null,"campusName":null,"publishedAt":"2026-12-19T10:13:51.812081+00:00","createdByName":"林文哲","isRead":false},{"id":"9501a3e9-22ff-4807-8e24-d50994372383","title":"本週五教學會議","body":"週五 13:00 在文山旗艦校開教學會議，請準時出席。","audience":"all_teachers","campusId":null,"campusName":null,"publishedAt":"2026-12-18T12:13:51.812081+00:00","createdByName":"林文哲","isRead":false}],"meta":{"total":2,"unread":0}}
+
+GET /api/campuses?isActive=true
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"7a87842a-8dfb-4d85-8a98-4742df7accc1","orgId":"11111111-1111-1111-1111-111111111111","name":"景美分校","address":"台北市文山區景興路 88 號 2 樓","phone":"02-2931-2468","businessHours":"週一至週五 15:00–21:30","isActive":true,"attendanceMode":"per_session","paymentInfo":"第一銀行 景美分行（007）帳號 2345-6789-0123，戶名 晨曦文理補習班景美分校","photoUrl":null,"createdAt":"2026-12-19T12:12:51.812081+00:00","updatedAt":"2026-12-19T12:13:51.812081+00:00","classroomCount":3}],"summary":{"total":1,"activeCount":1,"inactiveCount":0},"meta":{"total":1,"page":1,"pageSize":20,"totalPages":1}}
+
+GET /api/school-exams?pageSize=50
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[{"id":"c6dac612-1a09-4405-bf0e-f5ba574a93a9","academicYear":115,"semester":1,"examType":"term_exam","subjectId":null,"subjectName":null,"name":null,"label":"期末評量","examDate":"2027-01-28","status":"active","schoolId":"ce4006f9-6c16-4f60-a951-d6a7aa362438","schoolName":"臺北市文山區興隆國民小學","scoreCount":0,"createdAt":"2026-12-19T12:13:51.812081+00:00","updatedAt":"2026-12-19T12:13:51.812081+00:00"},{"id":"541c1c73-4068-4e0e-8551-9f8d746efdf5","academicYear":115,"semester":1,"examType":"term_exam","subjectId":null,"subjectName":null,"name":null,"label":"第二次段考","examDate":"2027-01-08","status":"
+
+GET /api/billing-runs/anomalies
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":[],"enrollmentsWithoutBillingMode":[]}
+
+GET /api/enrollments/event-counts
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"data":{"joined":49,"left":4,"paused":1,"voided":0}}
+
+GET /api/leave-streaks/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"學生不存在"}
+
+GET /api/class-logs?classId=62000000-0000-0000-0000-000000000011
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"班級不存在","code":"NOT_FOUND"}
+
+GET /api/grade-promotions/preview
+  受限主任 403（總管理者 200）受害者=false 含文山=false
+  {"error":"學年升級是全機構一次，需要「所有分校」權限","code":"REQUIRES_ALL_CAMPUSES"}
+
+GET /api/sessions/81f4ce71-e926-4f28-92f4-3b27503cc055/makeup-candidates
+  受限主任 403（總管理者 200）受害者=false 含文山=false
+  {"error":"沒有這個分校的權限","code":"FORBIDDEN"}
+
+GET /api/classes/62000000-0000-0000-0000-000000000011/sessions/preview?from=2026-12-21&to=2026-12-31
+  受限主任 404（總管理者 200）受害者=false 含文山=false
+  {"error":"班級不存在","code":"NOT_FOUND"}
+
+GET /api/setup-progress
+  受限主任 200（總管理者 200）受害者=false 含文山=false
+  {"steps":[{"key":"campuses","done":true,"skipped":false},{"key":"courses","done":true,"skipped":false},{"key":"classes","done":true,"skipped":false},{"key":"feeTemplates","done":true,"skipped":false},{"key":"schools","done":true,"skipped":false},{"key":"staff","done":true,"skipped":false},{"key":"students","done":true,"skipped":false},{"key":"enrollments","done":true,"skipped":false}],"complete":true}

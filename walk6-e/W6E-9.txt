@@ -1,0 +1,8 @@
+cookie 名稱 better-auth.session_token,better-auth.session_data
+== 9 登出後用舊 cookie
+登出前 200 {"userId":"oVDUNZM84vZ6Fnb1GZXRuXJ2OBq1Zqzx","orgId":"11111111-1111-1111-1111-111111111111
+登出 200 {"success":true}
+舊 cookie 全帶 200 {"userId":"oVDUNZM84vZ6Fnb1GZXRuXJ2OBq1Zqzx","orgId":"11111111-1111-1111-1111-111111111111
+舊 cookie 讀學生 200 {"data":[{"id":"52c4681e-b2c3-45ad-b83b-41583e5fc562","orgId":"11111111-1111-1111-1111-111
+只帶 session_token 401 {"error":"Unauthorized","code":"NO_SESSION"}
+只帶 session_data 401 {"error":"Unauthorized","code":"NO_SESSION"}

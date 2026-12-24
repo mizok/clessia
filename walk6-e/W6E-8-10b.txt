@@ -1,0 +1,18 @@
+退班狀態 withdrawal 2026-12-24
+撤今天的打卡 200 {"attendanceRecordsRemoved":0}
+退班生重新刷卡 201 {"student":{"name":"走查E文山生"},"alreadyCheckedIn":false,"upgradedFromManual":false,"attendanceMode":"daily_checkin","todaySessions":[],"id":"a9c7f1a9-3225-45b7-8514-62ce3c1e64af","orgId":"11111111-1111-1111-1111-111111111111","studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","campusId":"09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26","checkinDate":"2026-12-24","checkedInAt":"2026-12-24T04:25:52.32+00:00","createdAt":"2026-12-24T04:25:52.340385+00:00"}
+撤回 200
+機台報昨天日期 403 {"error":"機台只能打今天的卡","code":"FORBIDDEN"}
+機台報未來日期 403 {"error":"機台只能打今天的卡","code":"FORBIDDEN"}
+刪除人員
+刪前 200 {"userId":"ncW70WMkM4vKk3mqjYpUNoU2fwFfWHO6","orgId":"111111
+DELETE 409 {"error":"人員不能刪除，只能封存。刪除會讓這個 email 永久無法再建立帳號。","code":"STAFF_DELETE_NOT_ALLOWED"}
+刪後 /me 200 {"userId":"ncW70WMkM4vKk3mqjYpUNoU2fwFfWHO6","orgId":"11111111-1111-1111-1111-111111111111","displayName":"走查E管理員","email":"walk6e-adm@demo.clessia.app","phone":"0911660911","birthday":null,"nickname"
+刪後讀學生 200 {"data":[{"id":"52c4681e-b2c3-45ad-b83b-41583e5fc562","orgId":"11111111-1111-1111-1111-111111111111","name":"丙三","grade":"J3","school":null,"birthday":null,"gen
+刪後寫 201 {"data":{"id":"fc42dafc-7458-4949-b8c2-3cf5534c6525","orgId":"11111111-1111-1111-1111-111111111111","name":"走查E刪後建","grade":"J1","school":null,"birthday":null,"gender":null,"phone":null,"email":null,"
+清掉多建的學生 200
+退班日改 12/10 200 {"data":{"id":"87d164b0-9540-4ddd-8cab-deed7b4b7ab2","orgId"
+12/10 就退班的學生 12/24 刷卡 201 {"student":{"name":"走查E文山生"},"alreadyCheckedIn":false,"upgradedFromManual":false,"attendanceMode":"daily_checkin","todaySessions":[],"id":"b7d187df-d512-4220-a5
+撤回 200
+學生帳號仍可登入 200 {"data":[{"id":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","name":"走查E文山生","grade":"J
+老師（簡，沒教）看退班生 403 周雅琳（教過） 200

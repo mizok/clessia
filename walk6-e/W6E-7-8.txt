@@ -1,0 +1,65 @@
+[teacher/無header] PATCH /api/attendance/batch {"eventId":"056de00a-b244-405f-b81a-b3c0d7577e81","updates":[{"studentId":"a5d5da2d-4e64-469e-91bf-d93e5c93c7d1","status":"present"}]}
+  403 {"error":"本機構由行政人員負責點名，老師端只能查看","code":"NOT_RESPONSIBLE"}
+[teacher/無header] POST /api/attendance {"studentId":"a5d5da2d-4e64-469e-91bf-d93e5c93c7d1","eventId":"056de00a-b244-405f-b81a-b3c0d7577e81","status":"present"}
+  403 {"error":"本機構由行政人員負責點名，老師端只能查看","code":"NOT_RESPONSIBLE"}
+[teacher/無header] POST /api/attendance/roster/056de00a-b244-405f-b81a-b3c0d7577e81/check-in {"studentId":"a5d5da2d-4e64-469e-91bf-d93e5c93c7d1"}
+  403 {"error":"本機構由行政人員負責點名，老師端只能查看","code":"NOT_RESPONSIBLE"}
+周雅琳 teacher me=200(teacher,parent,admin｜view_reports,send_announcements) students=200(23) invoices=403 reports/revenue=403 parents=403 staff=403 me/children=403 attendance/roster/…=200 students/…=200 contact-book=200(14) audit-logs=403
+周雅琳 parent me=200(teacher,parent,admin｜view_reports,send_announcements) students=403 invoices=403 reports/revenue=403 parents=403 staff=403 me/children=200(0) attendance/roster/…=403 students/…=403 contact-book=403 audit-logs=403
+周雅琳 admin me=200(teacher,parent,admin｜view_reports,send_announcements) students=200(52) invoices=403 reports/revenue=200 parents=200(20) staff=200(11) me/children=200(0) attendance/roster/…=200 students/…=200 contact-book=200(27) audit-logs=200(30)
+周雅琳 無header me=200(teacher,parent,admin｜view_reports,send_announcements) students=200(52) invoices=403 reports/revenue=200 parents=200(20) staff=200(11) me/children=200(0) attendance/roster/…=200 students/…=200 contact-book=200(27) audit-logs=200(30)
+周雅琳 student me=200(teacher,parent,admin｜view_reports,send_announcements) students=200(52) invoices=403 reports/revenue=200 parents=200(20) staff=200(11) me/children=200(0) attendance/roster/…=200 students/…=200 contact-book=200(27) audit-logs=200(30)
+周雅琳 super me=200(teacher,parent,admin｜view_reports,send_announcements) students=200(52) invoices=403 reports/revenue=200 parents=200(20) staff=200(11) me/children=200(0) attendance/roster/…=200 students/…=200 contact-book=200(27) audit-logs=200(30)
+[multi/teacher] POST /api/attendance/roster/93697906-b6ea-4272-ab93-8b5d80802602/check-in {"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191"}
+  403 {"error":"本機構由行政人員負責點名，老師端只能查看","code":"NOT_RESPONSIBLE"}
+[multi/teacher] PUT /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191 {"notes":"多角色"}
+  200 {"data":{"id":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","orgId":"11111111-1111-1111-1111-111111111111","name":"走查E文山生","grade":"J2","school":null,"birthday":null,"gender":null,"phone":null,"email":null,"address":null,"emergencyContactName":null,"emergencyContactPhone":null,"notes":"多角色","isActive":true,"parentNames":[],"campusNames":[],"classNames":[],"hasEnrollments":false,"createdAt":"2026-12-24T04:13:58.170684+00:00","updatedAt":"2026-12-24T04:22:17.236086+00:00"}}
+[multi/teacher] PUT /api/contact-book {"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","entryDate":"2026-12-21","content":"走查六E"}
+  200 {"id":"a7f343a6-9231-46f5-90f0-ac85786b99ea","studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","studentName":"走查E文山生","entryDate":"2026-12-21","content":"走查六E","lastEditedByName":"周雅琳","lastEditedBy":"40000000-0000-0000-0000-000000000001","teacherEditedAt":"2026-12-24T04:22:17.301+00:00","signedBy":null,"signedByName":null,"signedAt":null,"isSigned":false,"editedAfterSign":false,"classNames":[]}
+[multi/teacher] PATCH /api/attendance/batch {"eventId":"93697906-b6ea-4272-ab93-8b5d80802602","updates":[{"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","status":"present"}]}
+  403 {"error":"本機構由行政人員負責點名，老師端只能查看","code":"NOT_RESPONSIBLE"}
+[multi/admin] POST /api/attendance/roster/93697906-b6ea-4272-ab93-8b5d80802602/check-in {"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191"}
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[multi/admin] PUT /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191 {"notes":"多角色"}
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[multi/admin] PUT /api/contact-book {"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","entryDate":"2026-12-21","content":"走查六E"}
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[multi/admin] PATCH /api/attendance/batch {"eventId":"93697906-b6ea-4272-ab93-8b5d80802602","updates":[{"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","status":"present"}]}
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[multi/無header] POST /api/attendance/roster/93697906-b6ea-4272-ab93-8b5d80802602/check-in {"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191"}
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[multi/無header] PUT /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191 {"notes":"多角色"}
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[multi/無header] PUT /api/contact-book {"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","entryDate":"2026-12-21","content":"走查六E"}
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[multi/無header] PATCH /api/attendance/batch {"eventId":"93697906-b6ea-4272-ab93-8b5d80802602","updates":[{"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","status":"present"}]}
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[admin/無header] POST /api/checkin-cards/print {"studentIds":["e6ae2346-3927-4b74-b1b1-c5dcb6115191","a5d5da2d-4e64-469e-91bf-d93e5c93c7d1"]}
+  200 {"data":[{"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","studentName":"走查E文山生","code":"CK1-…","issued":true},{"studentId":"a5d5da2d-4e64-469e-91bf-d93e5c93c7d1","studentName":"走查D乙","code":"CK1-…","issued":true}],"skipped":[]}
+[kioskws/無header] POST /api/daily-checkins {"cardCode":"…","checkinDate":"2026-12-24","source":"scan"}
+  201 {"student":{"name":"走查E文山生"},"alreadyCheckedIn":false,"upgradedFromManual":false,"attendanceMode":"daily_checkin","todaySessions":[],"id":"4e5f91fa-b4a2-4eb1-ad06-66396124bd3e","orgId":"11111111-1111-1111-1111-111111111111","studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","campusId":"09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26","checkinDate":"2026-12-24","checkedInAt":"2026-12-24T04:22:17.845+00:00","createdAt":"2026-12-24T04:22:17.846009+00:00"}
+[kioskws/無header] POST /api/daily-checkins {"cardCode":"…","checkinDate":"2026-12-24","source":"scan"}
+  403 {"error":"沒有這個分校的權限","code":"FORBIDDEN"}
+[kioskws/無header] POST /api/daily-checkins {"cardCode":"…","checkinDate":"2026-12-24","source":"scan","campusId":"7a87842a-8dfb-4d85-8a98-4742df7accc1"}
+  403 {"error":"機台只能替自己的分校打卡","code":"FORBIDDEN"}
+[kioskws/無header] POST /api/daily-checkins {"studentId":"a5d5da2d-4e64-469e-91bf-d93e5c93c7d1","checkinDate":"2026-12-24"}
+  409 {"error":"舊版卡片已停用，請找櫃台發新卡","code":"LEGACY_CARD"}
+[kioskws/無header] POST /api/daily-checkins {"studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","checkinDate":"2026-12-20","source":"manual"}
+  409 {"error":"舊版卡片已停用，請找櫃台發新卡","code":"LEGACY_CARD"}
+[kioskws/無header] POST /api/daily-checkins {"cardCode":"…","checkinDate":"2026-12-24"}
+  404 {"error":"認不得這張卡","code":"CARD_NOT_FOUND"}
+[kioskws/無header] POST /api/daily-checkins {"cardCode":"…","checkinDate":"2026-12-24","source":"scan"}
+  409 {"error":"這位學生已停用，請找櫃台","code":"STUDENT_INACTIVE"}
+[kioskws/無header] POST /api/daily-checkins {"cardCode":"…","checkinDate":"2026-12-24","source":"scan"}
+  201 {"student":{"name":"走查E文山生"},"alreadyCheckedIn":true,"upgradedFromManual":false,"attendanceMode":"daily_checkin","todaySessions":[],"id":"4e5f91fa-b4a2-4eb1-ad06-66396124bd3e","orgId":"11111111-1111-1111-1111-111111111111","studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","campusId":"09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26","checkinDate":"2026-12-24","checkedInAt":"2026-12-24T04:22:17.845+00:00","createdAt":"2026-12-24T04:22:17.846009+00:00"}
+[kioskws/無header] POST /api/daily-checkins {"cardCode":"…","checkinDate":"2026-12-24","source":"scan"}
+  201 {"student":{"name":"走查E文山生"},"alreadyCheckedIn":true,"upgradedFromManual":false,"attendanceMode":"daily_checkin","todaySessions":[],"id":"4e5f91fa-b4a2-4eb1-ad06-66396124bd3e","orgId":"11111111-1111-1111-1111-111111111111","studentId":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","campusId":"09fda0ba-8e5f-4aba-99aa-ddcc9b51ad26","checkinDate":"2026-12-24","checkedInAt":"2026-12-24T04:22:17.845+00:00","createdAt":"2026-12-24T04:22:17.846009+00:00"}
+/api/me=200 /api/students=403 /api/students/…=403 /api/parents=403 /api/invoices=403 /api/staff=403 /api/attendance/roster/…=403 /api/workbench/today=403 /api/org/settings=403 /api/campuses=403 /api/me/settings=403 /api/me/children=403 /api/notifications/inbox=403 /api/announcements/inbox=403 /api/checkin-cards/students/…=403 /api/leaves=403 /api/contact-logs?studentId=…=403
+[kioskws/無header] PATCH /api/me {"displayName":"x"}
+  403 {"error":"掃碼機台只能讀自己的身分","code":"FORBIDDEN"}
+[kioskws/無header] DELETE /api/daily-checkins/234240ce-2d58-448f-810b-239a21aab87b 
+  403 {"error":"掃碼機台只能打卡","code":"FORBIDDEN"}
+[kioskws/無header] POST /api/checkin-cards/print {"studentIds":["e6ae2346-3927-4b74-b1b1-c5dcb6115191"]}
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[kiosk/無header] POST /api/daily-checkins {"cardCode":"…","checkinDate":"2026-12-24","source":"scan"}
+  403 {"error":"機台帳號要綁定剛好一個分校","code":"FORBIDDEN"}

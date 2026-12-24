@@ -1,0 +1,18 @@
+[teacher] PUT /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191 {"phone":"0900000000","emergencyContactPhone":"0911000000"}
+  200 {"data":{"id":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","orgId":"11111111-1111-1111-1111-111111111111","name":"走查E文山生","grade":"J2","school":null,"birthday":null,"gender":null,"phone":"0900000000","email":null,"address":null,"emergencyContactName":null,"emergencyContactPhone":"0911000000","notes":"越權","isActive":true,"parentNames":[],"campusNames":[],"classNames":[],"hasEnrollments":false,"createdAt":"2026-12-24T04:13:58.170684+00:00","updatedAt":"2026-12-24T04:20:17.862652+00:00"}}
+[teacher] PUT /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191 {"isActive":false}
+  200 {"data":{"id":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","orgId":"11111111-1111-1111-1111-111111111111","name":"走查E文山生","grade":"J2","school":null,"birthday":null,"gender":null,"phone":"0900000000","email":null,"address":null,"emergencyContactName":null,"emergencyContactPhone":"0911000000","notes":"越權","isActive":false,"parentNames":[],"campusNames":[],"classNames":[],"hasEnrollments":false,"createdAt":"2026-12-24T04:13:58.170684+00:00","updatedAt":"2026-12-24T04:20:18.07233+00:00"}}
+[teacher] GET /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191 {}
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[teacher] POST /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191/account {"phone":"0911660909"}
+  201 {"data":{"userId":"wdX2eZKNPeXWDW2y2lv77TTchHWrrSiO","email":null,"phone":"0911660909","active":true},"loginUrl":"http://localhost:4200/join?t=…"}
+[teacher] PATCH /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191/account {"active":false}
+  200 {"data":{"active":false}}
+[teacher] POST /api/students {"name":"走查E老師建","grade":"J2"}
+  201 {"data":{"id":"b02c737c-5f72-439b-8cad-36e5456f3e08","orgId":"11111111-1111-1111-1111-111111111111","name":"走查E老師建","grade":"J2","school":null,"birthday":null,"gender":null,"phone":null,"email":null,"address":null,"emergencyContactName":null,"emergencyContactPhone":null,"notes":null,"isActive":true,"parentNames":[],"campusNames":[],"classNames":[],"hasEnrollments":false,"createdAt":"2026-12-24T04:20:18.547711+00:00","updatedAt":"2026-12-24T04:20:18.547711+00:00"}}
+[teacher] DELETE /api/students/b02c737c-5f72-439b-8cad-36e5456f3e08 {}
+  200 {"success":true}
+[teacher] PATCH /api/org/settings {"attendanceResponsible":"teacher"}
+  403 {"error":"權限不足","code":"FORBIDDEN"}
+[admin] PUT /api/students/e6ae2346-3927-4b74-b1b1-c5dcb6115191 {"notes":null,"phone":null,"emergencyContactPhone":null,"isActive":true}
+  200 {"data":{"id":"e6ae2346-3927-4b74-b1b1-c5dcb6115191","orgId":"11111111-1111-1111-1111-111111111111","name":"走查E文山生","grade":"J2","school":null,"birthday":null,"gender":null,"phone":null,"email":null,"address":null,"emergencyContactName":null,"emergencyContactPhone":null,"notes":null,"isActive":true,"parentNames":[],"campusNames":[],"classNames":[],"hasEnrollments":false,"createdAt":"2026-12-24T04:13:58.170684+00:00","updatedAt":"2026-12-24T04:20:18.823695+00:00"}}
