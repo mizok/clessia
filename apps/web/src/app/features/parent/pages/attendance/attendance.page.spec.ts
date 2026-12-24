@@ -442,7 +442,7 @@ describe('AttendancePage', () => {
       const open = el().querySelector('app-page-open')!.textContent!;
       expect(open).toContain('林子晴');
       expect(open).toContain('今天 16:41 到班。');
-      expect(open).toContain('日到班：刷卡一次，當天所有的課都算到了。');
+      expect(open).toContain('日到班：刷卡一次，當天沒請假的課都算到了。');
       // 擁有者 12-11：家長端只留白話那句，不出現「依設定」
       expect(open).not.toContain('依設定');
       expect(el().querySelector('[data-testid="setting-source"]')).toBeNull();
@@ -467,7 +467,7 @@ describe('AttendancePage', () => {
 
       const sub = el().querySelector('app-page-open')!.textContent!;
       expect(sub).toContain(
-        '文山日到班：刷卡一次，當天在這校的課都算到了。景美隨堂點名：每堂由行政人員點名。',
+        '文山日到班：刷卡一次，當天在這校沒請假的課都算到了。景美隨堂點名：每堂由行政人員點名。',
       );
       expect(sub).not.toContain('依設定');
     });

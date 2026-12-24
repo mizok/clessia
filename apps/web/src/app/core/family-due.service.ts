@@ -34,7 +34,8 @@ export interface ChildDue {
 
 /** 一個孩子今天的到班紀錄（`/api/me/attendance/checkins`）：打卡時間＋哪些分校是日到班 */
 export interface TodayArrival {
-  readonly time: string | undefined;
+  /** `undefined`＝今天沒有卡；`null`＝補登（沒有到班時刻） */
+  readonly time: string | null | undefined;
   readonly dailyCampusIds: ReadonlySet<string>;
 }
 

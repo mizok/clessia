@@ -412,6 +412,17 @@ describe('StudentDetailPage', () => {
         expect(el.querySelector('[role="listitem"]')!.getAttribute('title')).toBe('9/5（六） 到班');
       });
 
+      it('今天還沒上的那格：title 寫「還沒到」，不寫「還沒到那天」（#3213）', async () => {
+        Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+          value: signal('2026-10-17'),
+        });
+        const el = await renderWithEnrollment();
+        const titles = [...el.querySelectorAll('[role="listitem"]')].map((c) =>
+          c.getAttribute('title'),
+        );
+        expect(titles.at(-1)).toBe('10/17（六） 還沒到');
+      });
+
       it('月份標頭常駐、旁邊摘要（0 的不寫）', async () => {
         const el = await renderWithEnrollment();
         const heads = [...el.querySelectorAll('[data-testid="att-month"]')].map(

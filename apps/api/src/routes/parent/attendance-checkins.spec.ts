@@ -192,6 +192,34 @@ describe('GET /api/me/attendance/checkins（#1075）', () => {
     expect(body.data).toEqual([{ date: '2026-10-21', time: '16:42' }]);
   });
 
+  // #3213：補登（source=manual）的打卡時刻不是到班時刻
+  it('補登的卡 time 是 null；同一天另有掃碼卡時 data 取掃碼時刻', async () => {
+    const manual = {
+      id: 'k7',
+      org_id: ORG,
+      campus_id: 'c-session',
+      student_id: MINE,
+      checkin_date: '2026-10-21',
+      checked_in_at: '2026-10-21T04:19:00+00:00',
+      source: 'manual',
+    };
+    const onlyManual = { ...manual, id: 'k8', checkin_date: '2026-10-12' };
+    const { body } = await get(
+      `childId=${MINE}&dateFrom=2026-10-10&dateTo=2026-10-22`,
+      undefined,
+      undefined,
+      undefined,
+      [manual, onlyManual],
+    );
+    expect(body.data).toEqual(
+      expect.arrayContaining([
+        { date: '2026-10-21', time: '16:42' },
+        { date: '2026-10-12', time: null },
+      ]),
+    );
+    expect(body.cards.map((c: { time: string | null }) => c.time)).toEqual([null, '16:42', null]);
+  });
+
   // #2924 第五輪 T6：隨堂分校的說明句照機構的「誰負責點名」寫，不寫死老師
   it.each(['admin', 'teacher'] as const)(
     'attendanceResponsible：回機構的誰負責點名（%s）',

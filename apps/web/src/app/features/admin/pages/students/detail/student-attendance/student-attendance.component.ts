@@ -299,6 +299,9 @@ export class StudentAttendanceComponent {
     return shortDate(date, this.today());
   }
   protected cellTitle(d: AttendanceDay): string {
-    return `${dateWithWeekday(d.date)} ${ATTENDANCE_STATE_LABELS[d.state]}`;
+    // 今天還沒上的那格不能寫「還沒到那天」—— 就是今天（#3213）
+    const label =
+      d.state === 'future' && d.date === this.today() ? '還沒到' : ATTENDANCE_STATE_LABELS[d.state];
+    return `${dateWithWeekday(d.date)} ${label}`;
   }
 }

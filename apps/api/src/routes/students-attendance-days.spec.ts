@@ -41,7 +41,11 @@ const session = (
 /** 字串＝不限分校的卡（campus_id 沒填）；物件可指定分校 */
 type ExtraCheckin = string | { checkin_date: string; campus_id: string | null };
 
-function seed(teacherClassId: string | null = null, extraCheckins: ExtraCheckin[] = []) {
+function seed(
+  teacherClassId: string | null = null,
+  extraCheckins: ExtraCheckin[] = [],
+  extraSessions: Array<ReturnType<typeof session>> = [],
+) {
   return createMultiOrgDb({
     staff: [{ id: 'staff-t', user_id: 'u-teacher', org_id: ORG }],
     schedules: teacherClassId
@@ -95,6 +99,7 @@ function seed(teacherClassId: string | null = null, extraCheckins: ExtraCheckin[
       session('s10', 'c-daily', '2026-03-10', '15:00'),
       session('s12', 'c-daily', '2026-03-12', '18:00'),
       session('sv', 'c-void', '2026-03-07', '10:00'),
+      ...extraSessions,
     ],
     organizations: [{ id: ORG }],
     campuses: [
@@ -136,11 +141,12 @@ function request(
   campusScope: string[] | null = null,
   teacherClassId: string | null = null,
   extraCheckins: ExtraCheckin[] = [],
+  extraSessions: Array<ReturnType<typeof session>> = [],
 ) {
   const app = new Hono();
   app.use('*', async (c, next) => {
     const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
-    set('supabase', seed(teacherClassId, extraCheckins).client);
+    set('supabase', seed(teacherClassId, extraCheckins, extraSessions).client);
     set('orgId', ORG);
     set('userId', teacherClassId ? 'u-teacher' : 'u1');
     set('roles', teacherClassId ? ['teacher'] : ['admin']);
@@ -180,6 +186,19 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     expect(body.summary).toEqual({ due: 4, came: 2, absentDates: ['2026-03-06'] });
     expect(body.today).toEqual({ startTime: '15:00' });
     expect(body.nextSession).toEqual({ date: '2026-03-12', startTime: '18:00', className: '數學' });
+  });
+
+  // #3213：加開在今天稍晚的堂也是「下一堂」；標頭已寫的那一堂不重複
+  it('今天還有第二堂沒開始 → nextSession 是今天那堂，不跳到後天', async () => {
+    const res = await request(
+      `/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`,
+      null,
+      null,
+      [],
+      [session('s10b', 'c-daily', '2026-03-10', '19:00')],
+    );
+    const body = (await res.json()) as { nextSession: { date: string; startTime: string } };
+    expect(body.nextSession).toMatchObject({ date: '2026-03-10', startTime: '19:00' });
   });
 
   it('每天帶 dailyCheckin：那天的課全在日到班分校 → true（老師端把沒刷卡寫成「無紀錄」，不寫紅字「沒到」，#2500）', async () => {

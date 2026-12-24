@@ -323,6 +323,11 @@ describe('dashboard.util', () => {
     });
   });
 
+  it('補登的卡（time null）算到班、寫「補登到班」不寫時刻（#3213）', () => {
+    const arrival = { time: null, dailyCampusIds: new Set<string>() };
+    expect(status([], arrival, '18:00')[0]).toBe('今天沒有課 · 補登到班。');
+  });
+
   describe('③B 今天的課', () => {
     it('今天有課顯示今天；否則接下來 3 天；再沒有就接下來 3 堂', () => {
       expect(shownSessions([ses(TODAY), ses('2026-10-23')], TODAY)).toEqual({

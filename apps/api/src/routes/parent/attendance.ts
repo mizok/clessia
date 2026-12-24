@@ -258,7 +258,7 @@ app.openapi(
 const CheckinsResponseSchema = z
   .object({
     /** 這段期間每一次到班：日期與台北時間。刷卡人、分校、列 id 都不回 —— 家長要的只有幾點到 */
-    data: z.array(z.object({ date: z.string(), time: z.string() })),
+    data: z.array(z.object({ date: z.string(), time: z.string().nullable() })),
     /**
      * 孩子報過名（任何狀態，過去的日子也要判）的班所在分校裡，生效模式是日到班的那些。
      * 前端拿它對出勤紀錄的 `campusId`：那天有任何一堂在這些分校才畫到班行（設計稿 §1）
@@ -271,7 +271,8 @@ const CheckinsResponseSchema = z
     cards: z.array(
       z.object({
         date: z.string(),
-        time: z.string(),
+        /** `null`＝補登（source=manual）：打卡時刻不是到班時刻，家長端只寫「補登」（#3213） */
+        time: z.string().nullable(),
         campusId: z.string().nullable(),
         campusName: z.string().nullable(),
       }),
@@ -295,6 +296,11 @@ const CheckinsResponseSchema = z
 /** `checked_in_at`（timestamptz）→ 台北 `HH:mm`。台灣沒有日光節約，固定 +8 */
 function taipeiTime(ts: string): string {
   return new Date(Date.parse(ts) + 8 * 3600_000).toISOString().slice(11, 16);
+}
+
+/** 一張卡給家長看的時刻；補登的沒有（#3213） */
+function arrivedAt(card: Record<string, unknown>): string | null {
+  return card['source'] === 'manual' ? null : taipeiTime(card['checked_in_at'] as string);
 }
 
 // GET /api/me/attendance/checkins（#1075）
@@ -347,7 +353,7 @@ app.openapi(
     const [checkins, enrollments] = await Promise.all([
       childDb
         .from('daily_checkins', 'student_id')
-        .select('checkin_date, checked_in_at, campus_id')
+        .select('checkin_date, checked_in_at, campus_id, source')
         .eq('student_id', childId)
         .gte('checkin_date', dateFrom)
         .lte('checkin_date', dateTo)
@@ -400,12 +406,14 @@ app.openapi(
             const campusId = (r['campus_id'] as string | null) ?? null;
             return {
               date: r['checkin_date'] as string,
-              time: taipeiTime(r['checked_in_at'] as string),
+              time: arrivedAt(r),
               campusId,
               campusName: campusId ? (nameOf.get(campusId) ?? null) : null,
             };
           })
-          .sort((a, b) => b.date.localeCompare(a.date) || a.time.localeCompare(b.time)),
+          .sort(
+            (a, b) => b.date.localeCompare(a.date) || (a.time ?? '').localeCompare(b.time ?? ''),
+          ),
         campuses: campusIds
           .map((id) => ({
             id,
@@ -413,17 +421,20 @@ app.openapi(
             mode: modes.ids.includes(id) ? ('daily_checkin' as const) : ('per_session' as const),
           }))
           .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')),
-        // 一人一校一天一筆（12-06）：跨校那天有兩張卡，這支是「那天幾點到班」—— 一天一列、取最早那張
+        // 一人一校一天一筆（12-06）：跨校那天有兩張卡，這支是「那天幾點到班」—— 一天一列，
+        // 取最早的掃碼時刻；只有補登的卡就是 null
         data: [
           ...((checkins.data ?? []) as unknown as Row[])
             .reduce((earliest, r) => {
               const date = r['checkin_date'] as string;
-              const at = r['checked_in_at'] as string;
-              if (!earliest.has(date) || at < earliest.get(date)!) earliest.set(date, at);
+              const at = arrivedAt(r);
+              const had = earliest.get(date);
+              if (had === undefined || (at !== null && (had === null || at < had)))
+                earliest.set(date, at);
               return earliest;
-            }, new Map<string, string>())
+            }, new Map<string, string | null>())
             .entries(),
-        ].map(([date, at]) => ({ date, time: taipeiTime(at) })),
+        ].map(([date, time]) => ({ date, time })),
         dailyCheckinCampusIds: modes.ids,
         attendanceResponsible: responsible.responsible,
       },
