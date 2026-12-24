@@ -51,6 +51,7 @@ function fake(
           eqs[`is:${k}`] = v;
           return q;
         },
+        in: () => q,
         lte: () => q,
         gte: () => q,
         maybeSingle: () => {
