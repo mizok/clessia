@@ -3,7 +3,7 @@ title: 授權範圍 —— 分校、職務、細部權限
 summary: 三個軸的範圍限制在建立帳號時都有收，執行時多數沒有用。這一頁記下五個可驗證的洞、補完的設計、以及 fail-closed 上線最真實的風險（既有管理員會看到空白而不是報錯）。
 category: architecture
 status: active
-updated: 2026-12-18
+updated: 2026-12-24
 tags: [architecture, authorization, campus, teacher-scope, permissions, security]
 ---
 
@@ -120,6 +120,11 @@ school-exams、contact-book、class-logs，以及 `/api/attendance/sessions` 的
 
 含意：老師點名清單上看不到別班，但**知道 `eventId` 就改得動別班的出勤**。
 清單已經回傳 `eventId`，換一個值即可。
+
+**學生資料的寫入（#3206，2026-12-24 已修）**：`/api/students` 掛載放行老師、權限用 `write`——`write` 碰到老師直接放行
+（範圍交給路由），而學生路由的寫入沒有任何老師範圍，於是純任課老師改得動任何學生、建帳號拿得到登入連結。
+改成 `mount()` 的 `adminWrite`（寫入只有管理員＋權限）。**「老師讀得到、但寫入本來就不是老師的事」的資源用 `adminWrite`，
+不要用 `write` 再期待路由補範圍。** 寫入權限矩陣見 [enrollment-rules 第 9 節](../rules/enrollment-rules.md)。
 
 **讀的那一側（#1081，2026-10-03 已修）**：`GET /api/attendance/roster/{eventId}` 原本也只有 `.eq('org_id')`，
 同 org 的老師知道 `eventId` 就讀得到任一堂的名單（姓名、年級、學校、請假）。現在走 `lib/attendance-read-scope.ts`
