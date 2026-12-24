@@ -24,6 +24,7 @@ import type { WithdrawalQuote } from './withdrawal-quote';
         }
         <button
           type="button"
+          class="min-h-11"
           [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"
           (click)="ref.close()"
         >
@@ -31,6 +32,7 @@ import type { WithdrawalQuote } from './withdrawal-quote';
         </button>
         <button
           type="button"
+          class="min-h-11"
           [class]="buttonClass + ' ' + primaryClass"
           [disabled]="!canSubmit()"
           (click)="ref.close()"
