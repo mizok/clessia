@@ -213,17 +213,30 @@ describe('removeDailyCheckin —— 同一天還有別張卡', () => {
       ),
     };
     const deletedEvents: string[] = [];
+    /** 清掉請假原值的範圍（#3228）：payload、eq 條件、課堂 */
+    const cleared: Array<{ payload: unknown; eqs: Record<string, unknown>; events: string[] }> = [];
     const supabase = {
       from(table: string) {
         const preds: Array<(r: Record<string, unknown>) => boolean> = [];
         let deleting = false;
+        let clearing: (typeof cleared)[number] | null = null;
         const q: Record<string, unknown> = {
           select: () => q,
           delete: () => ((deleting = true), q),
-          eq: (c: string, v: unknown) => (preds.push((r) => !(c in r) || r[c] === v), q),
+          update: (payload: unknown) => {
+            clearing = { payload, eqs: {}, events: [] };
+            cleared.push(clearing);
+            return q;
+          },
+          eq: (c: string, v: unknown) => {
+            preds.push((r) => !(c in r) || r[c] === v);
+            if (clearing) clearing.eqs[c] = v;
+            return q;
+          },
           neq: (c: string, v: unknown) => (preds.push((r) => r[c] !== v), q),
           in: (c: string, v: unknown[]) => {
             if (deleting && table === 'attendance_records') deletedEvents.push(...(v as string[]));
+            if (clearing) clearing.events.push(...(v as string[]));
             return q;
           },
           then: (ok: (v: unknown) => unknown) =>
@@ -235,7 +248,7 @@ describe('removeDailyCheckin —— 同一天還有別張卡', () => {
         return q;
       },
     } as unknown as SupabaseClient;
-    return { supabase, deletedEvents };
+    return { supabase, deletedEvents, cleared };
   }
   const remove = (supabase: SupabaseClient, card: { id: string; campus_id: string | null }) =>
     removeDailyCheckin(supabase, {
@@ -275,6 +288,25 @@ describe('removeDailyCheckin —— 同一天還有別張卡', () => {
     );
     await remove(supabase, mine);
     expect(deletedEvents).toEqual(['ev-a']);
+  });
+
+  it('刷卡的出席後來被請假蓋掉：取消卡片一併清掉原值，只清刷卡寫的、只清這張卡的課（#3228）', async () => {
+    const mine = { id: 'ck-a', campus_id: A };
+    const { supabase, cleared } = fakeRemove([mine]);
+    await remove(supabase, mine);
+    expect(cleared).toEqual([
+      {
+        payload: { replaced_status: null, replaced_by: null, replaced_by_role: null },
+        eqs: {
+          org_id: 'o1',
+          student_id: 's1',
+          status: 'on_leave',
+          replaced_status: 'present',
+          replaced_by_role: 'system',
+        },
+        events: ['ev-a'],
+      },
+    ]);
   });
 
   it('A 校卡＋B 校卡，取消 A 校卡 → 只刪 A 校的；只剩一張卡時照舊', async () => {

@@ -2,7 +2,8 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createChildDb } from '../lib/child-db';
-import { deleteLeaveAttendance } from '../lib/leave-write';
+import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
+import { revertLeaveAttendance, writeLeaveAttendance } from '../lib/leave-write';
 import { PERMISSIONS } from '../lib/permissions';
 import { createServiceClientFromEnv } from '../lib/supabase';
 import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
@@ -64,6 +65,8 @@ vi.mock('../middleware/auth', async (importOriginal) => {
 });
 
 const D = '2027-03-01';
+/** 批次點名不收未來的課，另備一堂過去的（#3228） */
+const PAST = '2026-12-01';
 const FN = 'public.contract_2237_fail';
 
 run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () => {
@@ -71,7 +74,7 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
   const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
   const q = async <T>(text: string, values: unknown[] = []) =>
     (await pool!.query(text, values)).rows as T[];
-  const fx = { student: '' };
+  const fx = { student: '', other: '', klass: '', enrollment: '', event: '', pastEvent: '' };
 
   /** 讓這位學生的出勤寫入（INSERT／UPDATE 或 DELETE）在 DB 端失敗，跑完 fn 就拆掉 */
   const withAttendanceFailing = async (
@@ -115,26 +118,43 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
       "insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, '班') returning id",
       [ctx.orgId, campus!.id, course!.id],
     );
-    const [event] = await q<{ id: string }>(
-      `insert into events (org_id, event_type, title, event_date, start_time, end_time)
-       values ($1, 'session', '課', $2, '18:00', '19:00') returning id`,
-      [ctx.orgId, D],
-    );
+    fx.klass = klass!.id;
+    for (const [key, date] of [
+      ['event', D],
+      ['pastEvent', PAST],
+    ] as const) {
+      const [event] = await q<{ id: string }>(
+        `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+         values ($1, 'session', '課', $2, '18:00', '19:00', $3) returning id`,
+        [ctx.orgId, date, campus!.id],
+      );
+      fx[key] = event!.id;
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
+         values ($1, $2, $3, '18:00', '19:00', 'scheduled', 'unassigned', $4)`,
+        [ctx.orgId, klass!.id, date, event!.id],
+      );
+    }
+    for (const [key, name] of [
+      ['student', '請假的學生'],
+      ['other', '沒請假的學生'],
+    ] as const) {
+      fx[key] = (
+        await q<{ id: string }>(
+          "insert into students (org_id, name, grade) values ($1, $2, 'J1') returning id",
+          [ctx.orgId, name],
+        )
+      )[0]!.id;
+      const [enrollment] = await q<{ id: string }>(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, effective_from)
+         values ($1, $2, $3, 'active', 'session_pack', '2026-11-01') returning id`,
+        [ctx.orgId, klass!.id, fx[key]],
+      );
+      if (key === 'student') fx.enrollment = enrollment!.id;
+    }
     await q(
-      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
-       values ($1, $2, $3, '18:00', '19:00', 'scheduled', 'unassigned', $4)`,
-      [ctx.orgId, klass!.id, D, event!.id],
-    );
-    fx.student = (
-      await q<{ id: string }>(
-        "insert into students (org_id, name, grade) values ($1, '請假的學生', 'J1') returning id",
-        [ctx.orgId],
-      )
-    )[0]!.id;
-    await q(
-      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
-       values ($1, $2, $3, 'active', 'monthly', 1000, '2027-01-01')`,
-      [ctx.orgId, klass!.id, fx.student],
+      'insert into session_packs (org_id, enrollment_id, purchased_count) values ($1, $2, 10)',
+      [ctx.orgId, fx.enrollment],
     );
     app = (await import('../index')).default as never;
   }, 120_000);
@@ -150,6 +170,7 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
       'update sessions set event_id = null where org_id = $1',
       'delete from events where org_id = $1',
       'delete from sessions where org_id = $1',
+      'delete from session_packs where org_id = $1',
       'delete from enrollments where org_id = $1',
       'delete from students where org_id = $1',
       'delete from classes where org_id = $1',
@@ -173,13 +194,13 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
       "select id from attendance_records where org_id = $1 and student_id = $2 and status = 'on_leave'",
       [ctx.orgId, fx.student],
     );
-  const post = () =>
+  const post = (time: { startTime?: string; endTime?: string } = {}) =>
     app.request(
       '/api/leaves',
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ studentId: fx.student, startDate: D, endDate: D }),
+        body: JSON.stringify({ studentId: fx.student, startDate: D, endDate: D, ...time }),
       },
       env,
     );
@@ -215,22 +236,217 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
     expect(await leaves()).toEqual([]);
     expect(await onLeave()).toEqual([]);
   });
-  it('撤出勤：算完之後那堂被點了名 → deleteLeaveAttendance 回 0、紀錄還在（交易裡再判一次）', async () => {
+
+  // 課是 18:00–19:00。body 帶 HH:MM、DB 回 HH:MM:SS，混著比會讓接續的假建立時算蓋到、刪除時不算
+  it.each([
+    ['接在課後', '19:00', '20:00', 0],
+    ['接在課前', '17:00', '18:00', 0],
+    ['重疊', '18:30', '20:00', 1],
+  ])(
+    '有時段的假（#3209，%s）：建立與刪除判斷一致，刪完沒有孤兒 on_leave',
+    async (_, startTime, endTime, n) => {
+      await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
+      await q('delete from leave_requests where org_id = $1', [ctx.orgId]);
+      expect((await post({ startTime, endTime })).status).toBe(201);
+      expect(await onLeave()).toHaveLength(n);
+      const [leave] = await leaves();
+      const res = await app.request(
+        `/api/leaves/${leave!.id}?mode=full`,
+        { method: 'DELETE' },
+        env,
+      );
+      expect(res.status).toBe(204);
+      expect(await onLeave()).toEqual([]);
+    },
+  );
+
+  /** 自己建起點，不靠上一條留下的狀態 */
+  const reset = async () => {
     await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
     await q('delete from leave_requests where org_id = $1', [ctx.orgId]);
-    expect((await post()).status).toBe(201);
-    const [rec] = await q<{ id: string; event_id: string }>(
-      "select id, event_id from attendance_records where org_id = $1 and student_id = $2 and status = 'on_leave'",
-      [ctx.orgId, fx.student],
+    await q('update events set attendance_taken_at = null where org_id = $1', [ctx.orgId]);
+  };
+  const record = async (event = fx.event) =>
+    (
+      await q<Record<string, unknown>>(
+        `select status, recorded_by, recorded_by_role, replaced_status, replaced_by, replaced_by_role
+           from attendance_records where event_id = $1 and student_id = $2`,
+        [event, fx.student],
+      )
+    )[0] ?? null;
+  const put = (status: string, role: string, event = fx.event) =>
+    q(
+      `insert into attendance_records (org_id, event_id, student_id, status, recorded_by, recorded_by_role)
+       values ($1, $2, $3, $4::attendance_status, $5, $6)`,
+      [ctx.orgId, event, fx.student, status, role === 'system' ? null : ctx.userId, role],
     );
-    // 「算」已經拿到這筆 id；之後、寫之前，老師點了名
-    await q('update events set attendance_taken_at = now() where id = $1', [rec!.event_id]);
-    expect(await deleteLeaveAttendance(pool!, ctx.orgId, fx.student, [rec!.id])).toBe(0);
-    expect(await onLeave()).toHaveLength(1);
+  const plain = (status: string, role: string) => ({
+    status,
+    recorded_by: role === 'system' ? null : ctx.userId,
+    recorded_by_role: role,
+    replaced_status: null,
+    replaced_by: null,
+    replaced_by_role: null,
+  });
+  const removeLeave = async () => {
+    const [leave] = await leaves();
+    const res = await app.request(`/api/leaves/${leave!.id}?mode=full`, { method: 'DELETE' }, env);
+    expect(res.status).toBe(204);
+  };
+  const deducted = async () => {
+    const res = await app.request(`/api/session-packs?enrollmentId=${fx.enrollment}`, {}, env);
+    return ((await res.json()) as { summary: { deducted: number } }).summary.deducted;
+  };
+  /** 假單直接進表、不經連動：模擬「假在、那堂的 on_leave 還沒寫」 */
+  const leaveRowOnly = (date: string) =>
+    q(
+      `insert into leave_requests (org_id, student_id, start_date, end_date, submitted_by, submitted_by_role)
+       values ($1, $2, $3, $3, $4, 'admin')`,
+      [ctx.orgId, fx.student, date, ctx.userId],
+    );
 
-    // 對照：還沒點名就刪得掉 —— 不是永遠回 0
-    await q('update events set attendance_taken_at = null where id = $1', [rec!.event_id]);
-    expect(await deleteLeaveAttendance(pool!, ctx.orgId, fx.student, [rec!.id])).toBe(1);
-    expect(await onLeave()).toEqual([]);
+  it('#3228 刷卡 present → 請假 → 刪假：present 與「誰記的」回來，扣堂跟著回來', async () => {
+    await reset();
+    await put('present', 'system');
+    expect(await deducted()).toBe(1);
+
+    expect((await post()).status).toBe(201);
+    expect(await record()).toMatchObject({
+      status: 'on_leave',
+      replaced_status: 'present',
+      replaced_by_role: 'system',
+    });
+
+    const [leave] = await leaves();
+    const impact = await app.request(`/api/leaves/${leave!.id}/impact?mode=full`, {}, env);
+    expect(await impact.json()).toEqual({ data: { clearCount: 0, restoreCount: 1 } });
+
+    await removeLeave();
+    expect(await record()).toEqual(plain('present', 'system'));
+    expect(await deducted()).toBe(1);
+  });
+
+  it('#3228 已點名 absent → 請假 → 刪假：回到 absent；已點名但沒有紀錄的 → 回到沒有紀錄', async () => {
+    await reset();
+    await q('update events set attendance_taken_at = now() where id = $1', [fx.event]);
+    await put('absent', 'teacher');
+    expect((await post()).status).toBe(201);
+    expect((await record())?.['status']).toBe('on_leave');
+    await removeLeave();
+    expect(await record()).toEqual(plain('absent', 'teacher'));
+
+    await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
+    expect((await post()).status).toBe(201);
+    expect((await record())?.['status']).toBe('on_leave');
+    await removeLeave();
+    expect(await record()).toBeNull();
+  });
+
+  it('#3228 同一堂被請假寫兩次：保留第一次的原值，不會把 on_leave 當原值', async () => {
+    await reset();
+    await put('absent', 'teacher');
+    const write = () =>
+      writeLeaveAttendance(pool!, {
+        orgId: ctx.orgId,
+        studentId: fx.student,
+        recordedBy: ctx.userId,
+        eventIds: [fx.event],
+      });
+    await write();
+    await write();
+    expect(await record()).toMatchObject({ status: 'on_leave', replaced_status: 'absent' });
+  });
+
+  it('#3228 撤出勤：算完之後那堂被改成有來 → 不動、回 0（交易裡再判一次）', async () => {
+    await reset();
+    expect((await post()).status).toBe(201);
+    const [rec] = await onLeave();
+    await q("update attendance_records set status = 'present' where id = $1", [rec!.id]);
+    expect(await revertLeaveAttendance(pool!, ctx.orgId, fx.student, [rec!.id])).toBe(0);
+    expect((await record())?.['status']).toBe('present');
+
+    // 對照：還是 on_leave 就撤得掉 —— 不是永遠回 0
+    await q("update attendance_records set status = 'on_leave' where id = $1", [rec!.id]);
+    expect(await revertLeaveAttendance(pool!, ctx.orgId, fx.student, [rec!.id])).toBe(1);
+    expect(await record()).toBeNull();
+  });
+
+  it.each([
+    ['刷卡寫的 present → 記原值，刪假後回來', 'system', 'present'],
+    ['人標的 present（取消「有來」）→ 不記，刪假後沒有紀錄', 'teacher', null],
+  ])('#3228 批次點名補寫 on_leave：%s', async (_name, role, after) => {
+    await reset();
+    await leaveRowOnly(PAST);
+    await put('present', role, fx.pastEvent);
+    const res = await app.request(
+      '/api/attendance/batch',
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          eventId: fx.pastEvent,
+          updates: [{ studentId: fx.other, status: 'present' }],
+        }),
+      },
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { updated: number }).updated).toBe(2);
+    expect(await record(fx.pastEvent)).toMatchObject({
+      status: 'on_leave',
+      replaced_status: after,
+    });
+    await removeLeave();
+    expect((await record(fx.pastEvent))?.['status'] ?? null).toBe(after);
+  });
+
+  it('#3228 批次點名重存：請假當下記的原值不會被洗掉', async () => {
+    await reset();
+    await put('absent', 'teacher', fx.pastEvent);
+    await leaveRowOnly(PAST);
+    await writeLeaveAttendance(pool!, {
+      orgId: ctx.orgId,
+      studentId: fx.student,
+      recordedBy: ctx.userId,
+      eventIds: [fx.pastEvent],
+    });
+    const res = await app.request(
+      '/api/attendance/batch',
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          eventId: fx.pastEvent,
+          updates: [{ studentId: fx.other, status: 'present' }],
+        }),
+      },
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(await record(fx.pastEvent)).toMatchObject({
+      status: 'on_leave',
+      replaced_status: 'absent',
+    });
+  });
+
+  it('#3228 報名轉在籍回補 on_leave：蓋掉的原值也記，刪假後回來', async () => {
+    await reset();
+    await put('absent', 'teacher');
+    await leaveRowOnly(D);
+    await syncLeaveAttendanceForEnrollment({
+      supabase: createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never) as never,
+      orgId: ctx.orgId,
+      studentId: fx.student,
+      classId: fx.klass,
+      effectiveFrom: '2026-11-01',
+      effectiveTo: null,
+      recordedBy: ctx.userId,
+    });
+    expect(await record()).toMatchObject({ status: 'on_leave', replaced_status: 'absent' });
+    await removeLeave();
+    expect(await record()).toEqual(plain('absent', 'teacher'));
   });
 });

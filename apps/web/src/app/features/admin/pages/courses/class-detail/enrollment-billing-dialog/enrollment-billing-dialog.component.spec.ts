@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 import { DialogService, DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { MessageService } from 'primeng/api';
 
+import { AuthService } from '@core/auth.service';
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
 import { FeeTemplatesService, type FeeTemplate } from '@core/fee-templates.service';
 import {
@@ -66,6 +67,7 @@ describe('EnrollmentBillingDialogComponent', () => {
     data: Enrollment,
     packResponse: SessionPackListResponse = emptyPackResponse,
     templates: FeeTemplate[] = [feeTemplate()],
+    canFinance = true,
   ) {
     TestBed.resetTestingModule();
     enrollments.update.mockReset().mockReturnValue(of({ data }));
@@ -85,6 +87,10 @@ describe('EnrollmentBillingDialogComponent', () => {
         { provide: OverlayContainerService, useValue: overlayContainerService },
         { provide: DynamicDialogRef, useValue: dialogRef },
         { provide: DynamicDialogConfig, useValue: { data: { enrollment: data } } },
+        {
+          provide: AuthService,
+          useValue: { hasPermission: (p: string) => p !== 'manage_finance' || canFinance },
+        },
         MessageService,
       ],
     }).compileComponents();
@@ -186,6 +192,39 @@ describe('EnrollmentBillingDialogComponent', () => {
     });
 
     expect(internals().pricingHint()).toContain('4,500');
+  });
+
+  // #3206：議價／免費要 manage_finance（enrollment-rules §6）；API 也擋，這裡是不給看、不送
+  describe('沒有財務權限', () => {
+    const negotiated = enrollment({
+      billingMode: 'monthly',
+      feeTemplateId: 'ft-1',
+      agreedAmount: 3000,
+      adjustmentNote: null,
+    });
+    const host = () => fixture.nativeElement as HTMLElement;
+
+    it('看不到議定金額與調整原因', async () => {
+      await setup(negotiated, emptyPackResponse, [feeTemplate()], false);
+      expect(host().querySelector('#eb-amount')).toBeNull();
+      expect(host().querySelector('#eb-note')).toBeNull();
+      expect(host().textContent).not.toContain('議定金額');
+    });
+
+    it('儲存不送金額欄位，也不因「議價沒寫原因」擋下', async () => {
+      await setup(negotiated, emptyPackResponse, [feeTemplate()], false);
+      internals().save();
+      expect(enrollments.update).toHaveBeenCalledTimes(1);
+      const body = (enrollments.update.mock.calls[0] as unknown[])[1] as Record<string, unknown>;
+      expect(body).not.toHaveProperty('agreedAmount');
+      expect(body).not.toHaveProperty('adjustmentNote');
+      expect(body).toMatchObject({ billingMode: 'monthly', feeTemplateId: 'ft-1' });
+    });
+
+    it('有財務權限看得到議定金額', async () => {
+      await setup(negotiated);
+      expect(host().querySelector('#eb-amount')).not.toBeNull();
+    });
   });
 
   describe('堂數包區塊', () => {

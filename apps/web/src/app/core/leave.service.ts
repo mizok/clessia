@@ -114,8 +114,8 @@ export class LeaveService {
   impact(
     id: string,
     mode: 'truncate' | 'full',
-  ): Observable<{ data: { revertCount: number; keptCount: number } }> {
-    return this.http.get<{ data: { revertCount: number; keptCount: number } }>(
+  ): Observable<{ data: { clearCount: number; restoreCount: number } }> {
+    return this.http.get<{ data: { clearCount: number; restoreCount: number } }>(
       `${this.baseUrl}/${id}/impact`,
       { params: new HttpParams().set('mode', mode) },
     );

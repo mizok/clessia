@@ -936,6 +936,10 @@ app.openapi(
         content: { 'application/json': { schema: z.object({ data: EnrollmentSchema }) } },
         description: 'OK',
       },
+      403: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '議價／免費／改談定金額需要 manage_finance',
+      },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
     },
   }),
@@ -972,6 +976,26 @@ app.openapi(
     if (body.effectiveFrom !== undefined) updates['effective_from'] = body.effectiveFrom;
     if (body.effectiveTo !== undefined) updates['effective_to'] = body.effectiveTo;
     if (body.notes !== undefined) updates['notes'] = body.notes;
+
+    // #3206：議價／免費是錢的決定（enrollment-rules §6），改既有報名也一樣要 manage_finance——原本只有新報名擋。
+    // 跟改動前那一列比，值真的變了才算（計費設定表單會整包送回原值）。照方案價換方案不必財務權限，
+    // 但有談定金額時換方案＝把議價套到別的方案上，同樣要
+    if (!hasPermission(c.get('permissions') ?? [], 'manage_finance') && before) {
+      const changed = (col: string) =>
+        col in updates && String(updates[col] ?? '') !== String(before[col] ?? '');
+      const agreedAfter =
+        'agreed_amount' in updates ? updates['agreed_amount'] : before['agreed_amount'];
+      const moneyChanged =
+        changed('agreed_amount') ||
+        changed('adjustment_note') ||
+        ((changed('fee_template_id') || changed('billing_mode')) && agreedAfter != null);
+      if (moneyChanged) {
+        return c.json(
+          { error: '議價、免費或改談定金額需要財務權限', code: 'FINANCE_REQUIRED' },
+          403,
+        );
+      }
+    }
 
     const { data, error } = await supabase
       .from('enrollments')
@@ -1247,7 +1271,10 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
         description: '找不到計費期間或價目表',
       },
-      500: { content: { 'application/json': { schema: ErrorSchema } }, description: '讀取課表失敗' },
+      500: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '讀取課表失敗',
+      },
     },
   }),
   async (c) => {
