@@ -853,6 +853,11 @@ describe('ExamsComponent', () => {
       const more = root.querySelector('[data-testid="exams-page-menu-mobile"]')!;
       expect(more.classList).toContain('min-[640.02px]:hidden');
       expect(more.querySelector('button')!.getAttribute('aria-label')).toBe('更多動作');
+      // 在分頁那一列、分段鈕之前；分段鈕手機自己一列滿寬
+      const group = root.querySelector('nav [aria-label="考試型態"]')!;
+      expect(more.closest('nav')).not.toBeNull();
+      expect(more.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(group.classList).toContain('max-[640.02px]:basis-full');
       const items = component['createMenuItems'] as { label: string }[];
       expect(items.map((i) => i.label)).toEqual(['新增補習班考試', '新增學校考試']);
       expect(root.querySelector('.page-actions__header-primary')?.textContent).toContain(
