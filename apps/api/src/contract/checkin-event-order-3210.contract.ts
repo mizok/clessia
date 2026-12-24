@@ -26,7 +26,36 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '' };
+interface Fault {
+  table: string;
+  method: 'insert' | 'upsert' | 'select';
+  /** 只弄壞第一個參數含這段字的那次（同一張表有好幾種讀法時用） */
+  arg?: string;
+}
+const ctx = { orgId: '', userId: '', fault: null as Fault | null };
+
+/** 只讓 `ctx.fault` 指的那一種呼叫回資料庫錯誤，其餘照打真的 DB */
+function withFault<T extends object>(client: T): T {
+  const failed: unknown = new Proxy(() => undefined, {
+    get: (_t, key) =>
+      key === 'then'
+        ? (ok: (v: unknown) => unknown) =>
+            Promise.resolve({ data: null, error: { message: '模擬失敗' } }).then(ok)
+        : () => failed,
+  });
+  const from = (client as { from: (table: string) => Record<string, unknown> }).from.bind(client);
+  return Object.assign(client, {
+    from: (table: string) => {
+      const query = from(table);
+      const { fault } = ctx;
+      if (fault?.table !== table) return query;
+      const real = (query[fault.method] as (...args: unknown[]) => unknown).bind(query);
+      query[fault.method] = (...args: unknown[]) =>
+        !fault.arg || String(args[0]).includes(fault.arg) ? failed : real(...args);
+      return query;
+    },
+  });
+}
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -34,10 +63,12 @@ vi.mock('../middleware/auth', async (importOriginal) => {
   return {
     ...original,
     authMiddleware: createMiddleware(async (c, next) => {
-      const supabase = createServiceClientFromEnv({
-        SUPABASE_URL: URL!,
-        SUPABASE_SECRET_KEY: KEY!,
-      } as never);
+      const supabase = withFault(
+        createServiceClientFromEnv({
+          SUPABASE_URL: URL!,
+          SUPABASE_SECRET_KEY: KEY!,
+        } as never),
+      );
       const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
       set('supabase', supabase);
       set('orgId', ctx.orgId);
@@ -77,8 +108,8 @@ run('打卡與開課表的先後（#3210）', () => {
        values ($1, $2, $3, $4, $5, $6, 'unassigned')`,
       [ctx.orgId, klass, day, start, end, status],
     );
-  const scan = async (studentId: string, campusId?: string) => {
-    const res = await app.request(
+  const postScan = (studentId: string, campusId?: string) =>
+    app.request(
       '/api/daily-checkins',
       {
         method: 'POST',
@@ -87,7 +118,8 @@ run('打卡與開課表的先後（#3210）', () => {
       },
       env,
     );
-    expect(res.status).toBe(201);
+  const scan = async (studentId: string, campusId?: string) => {
+    expect((await postScan(studentId, campusId)).status).toBe(201);
   };
   /** 開課表：`/api/attendance/sessions` 會補建 event */
   const openList = async () => {
@@ -159,6 +191,7 @@ run('打卡與開課表的先後（#3210）', () => {
   }, 120_000);
 
   const clear = async () => {
+    ctx.fault = null;
     for (const table of [
       'attendance_records',
       'daily_checkins',
@@ -243,5 +276,66 @@ run('打卡與開課表的先後（#3210）', () => {
     await addSession(fx.dailyClass, '15:00', '16:00');
     await openList();
     expect(await records()).toEqual([]);
+  });
+
+  it('退班的學生有今天的卡 → 加開的課不補', async () => {
+    await scan(fx.carded);
+    // 沒寫結束日：只有「狀態要在讀」擋得住他，日期條件擋不住
+    const setStatus = (status: string) =>
+      q(
+        'update enrollments set status = $3::enrollment_status where org_id = $1 and student_id = $2',
+        [ctx.orgId, fx.carded, status],
+      );
+    await setStatus('withdrawal');
+    try {
+      await addSession(fx.dailyClass, '15:00', '16:00');
+      expect(await openList()).toHaveLength(1);
+      expect(await records()).toEqual([]);
+    } finally {
+      await setStatus('active');
+    }
+  });
+
+  it('只有昨天的卡 → 加開今天的課不補', async () => {
+    await q(
+      `insert into daily_checkins (org_id, student_id, checkin_date, campus_id)
+       values ($1, $2, $3::date - 1, $4)`,
+      [ctx.orgId, fx.carded, day, fx.daily],
+    );
+    await addSession(fx.dailyClass, '15:00', '16:00');
+    expect(await openList()).toHaveLength(1);
+    expect(await records()).toEqual([]);
+  });
+
+  it.each<[string, Fault]>([
+    ['補 event', { table: 'events', method: 'insert' }],
+    ['寫出勤', { table: 'attendance_records', method: 'upsert' }],
+  ])('打卡時%s失敗 → 500，不當成打卡成功；重掃補得回來', async (_label, fault) => {
+    await addSession(fx.dailyClass, '09:00', '10:00');
+    ctx.fault = fault;
+    const res = await postScan(fx.carded);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ error: '打卡失敗', message: '模擬失敗' });
+    expect(await records()).toEqual([]);
+
+    ctx.fault = null;
+    expect((await postScan(fx.carded)).ok).toBe(true);
+    expect(await records()).toEqual(['09:00 有卡 present']);
+  });
+
+  it.each<[string, Fault]>([
+    ['讀報名與打卡', { table: 'enrollments', method: 'select', arg: 'daily_checkins!inner' }],
+    ['寫出勤', { table: 'attendance_records', method: 'upsert' }],
+  ])('開課表回補時%s失敗 → 記 log、課表照常回', async (_label, fault) => {
+    await scan(fx.carded);
+    await addSession(fx.dailyClass, '15:00', '16:00');
+    ctx.fault = fault;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await openList()).toHaveLength(1); // openList 內已斷言 200
+      expect(log).toHaveBeenCalledWith('[attendance-events] 補打卡出勤失敗:', '模擬失敗');
+    } finally {
+      log.mockRestore();
+    }
   });
 });
