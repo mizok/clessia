@@ -3,7 +3,18 @@ import type { Context } from 'hono';
 
 import type { AppEnv } from '../index';
 import { ARRIVAL_DELAY_MS, queueArrivalCancel, queueArrivalNotice } from './notify-arrival';
+import { withTx } from './pg-tx';
+import { pushNotifications } from './push-run';
 import { addDaysToDateString, getCurrentTaipeiDateString } from './taipei-date';
+
+// 背景那段不連真庫：寫入換成替身回 id，看「什麼時候寫」與「寫完有沒有直接推」
+vi.mock('pg', () => ({
+  Pool: class {
+    end = () => Promise.resolve();
+  },
+}));
+vi.mock('./pg-tx', () => ({ withTx: vi.fn() }));
+vi.mock('./push-run', () => ({ pushNotifications: vi.fn() }));
 
 /** 寫入與收件人在 `contract/arrival-notice-3276.contract.ts`（真 Postgres）；這裡守路由那層的門檻 */
 function ctx(env: Record<string, unknown> | null = { DATABASE_URL: 'postgres://x/y' }) {
@@ -33,6 +44,31 @@ describe('到班通知的門檻（#3276）', () => {
     queueArrivalNotice(c, card());
     expect(waitUntil).toHaveBeenCalledTimes(1);
     expect(ARRIVAL_DELAY_MS).toBe(10_000);
+  });
+
+  // N17、N11：真的等滿 10 秒才寫（復原期內什麼都不動），寫完不等排程直接推播
+  it('9.9 秒還沒寫，到 10 秒才寫；寫完直接推播', async () => {
+    vi.useFakeTimers();
+    vi.mocked(withTx).mockReset().mockResolvedValue(['n-1']);
+    vi.mocked(pushNotifications).mockReset();
+    const { c, waitUntil } = ctx({
+      DATABASE_URL: 'postgres://x/y',
+      VAPID_PUBLIC_KEY: 'pub',
+      VAPID_PRIVATE_KEY: 'priv',
+      VAPID_SUBJECT: 'mailto:x@example.invalid',
+    });
+    queueArrivalNotice(c, card());
+
+    await vi.advanceTimersByTimeAsync(9_900);
+    expect(withTx).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(100);
+    await waitUntil.mock.calls[0]![0];
+    expect(withTx).toHaveBeenCalledTimes(1);
+    expect(pushNotifications).toHaveBeenCalledWith(expect.anything(), ['n-1'], {
+      vapid: { publicKey: 'pub', privateKey: 'priv' },
+      subject: 'mailto:x@example.invalid',
+    });
   });
 
   it.each([

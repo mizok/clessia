@@ -38,6 +38,7 @@ run('到班通知對真 Postgres（#3276）', () => {
   let stranger = '';
   let admin = ''; // seed 的管理員帳號（行政代刷）
   let teacher = ''; // seed 裡只有 teacher、沒有 admin 角色的帳號（老師「他到了」）
+  let noParentRole = ''; // 有帳號、但沒有 parent 角色（#3285 關掉家長身分的人）
   let vapid = { publicKey: '', privateKey: '' };
   const sent: string[] = [];
   const orgs: string[] = [];
@@ -118,6 +119,13 @@ run('到班通知對真 Postgres（#3276）', () => {
          ORDER BY t.user_id LIMIT 1`,
       )
     )[0]!.user_id;
+    noParentRole = (
+      await q<{ id: string }>(
+        `SELECT u.id FROM ba_user u
+         WHERE NOT EXISTS (SELECT 1 FROM user_roles p WHERE p.user_id = u.id AND p.role = 'parent')
+         ORDER BY u.id LIMIT 1`,
+      )
+    )[0]!.id;
   });
 
   beforeEach(async () => {
@@ -222,6 +230,34 @@ run('到班通知對真 Postgres（#3276）', () => {
     await removeCard(undone);
     expect(await arrive(undone)).toEqual([]);
     expect(await cancel(undone)).toEqual([]); // 沒發過到班，就沒有更正
+    expect(await rows()).toEqual([]);
+  });
+
+  // 收件人只算 active、有 parent 角色的家長（N3、N4）：先把 mom 換成不該收的，再補一位有帳號沒身分的
+  it.each(['inactive', 'archived'])('家長列是 %s：不發', async (status) => {
+    await q(`UPDATE parents SET status = $2::parent_status WHERE org_id = $1 AND user_id = $3`, [
+      orgId,
+      status,
+      mom,
+    ]);
+    expect(await arrive(await card(daily))).toEqual([]);
+    expect(await rows()).toEqual([]);
+  });
+
+  it('有帳號、但沒有 parent 角色（關掉家長身分，#3285）：不發', async () => {
+    await q(`UPDATE parents SET status = 'inactive' WHERE org_id = $1 AND user_id = $2`, [
+      orgId,
+      mom,
+    ]);
+    const parentId = await one(
+      `INSERT INTO parents (org_id, name, user_id, status) VALUES ($1, 'y', $2, 'active')`,
+      [orgId, noParentRole],
+    );
+    await q(`INSERT INTO parent_student_relations (parent_id, student_id) VALUES ($1, $2)`, [
+      parentId,
+      studentId,
+    ]);
+    expect(await arrive(await card(daily))).toEqual([]);
     expect(await rows()).toEqual([]);
   });
 
