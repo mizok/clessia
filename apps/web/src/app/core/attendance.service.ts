@@ -72,6 +72,7 @@ export interface StudentDaySession {
   startTime: string | null;
   endTime: string | null;
   className: string;
+  campusId: string | null;
   cancelled: boolean;
   attendance: AttendanceStatus | null;
   existingLeave: { startDate: string; endDate: string } | null;

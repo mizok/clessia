@@ -6,6 +6,7 @@ import type { CampusScope } from './campus-scope';
 import { writeCheckinAttendance, type CheckinEvent } from './checkin-attendance';
 import { enrolledClassIdsOn } from './enrolled-events';
 import { checkinCoversSession } from './session-arrivals';
+import { getCurrentTaipeiDateString } from './taipei-date';
 import {
   LEAVE_WINDOW_COLUMNS,
   leaveCoversSession,
@@ -50,6 +51,8 @@ export async function writeDailyCheckin(
      * 重掃不覆寫（ignoreDuplicates），所以留下的是第一次那筆的來源
      */
     source: 'scan' | 'manual';
+    /** 行政補登時勾的堂次（#3227）；沒帶就看到班時刻，過去日期則整天都算 */
+    sessionIds?: readonly string[];
   },
 ): Promise<
   | {
@@ -218,6 +221,11 @@ export async function writeDailyCheckin(
           studentId,
           campusId: campusId ?? null,
           recordedBy: userId,
+          cameTo: input.sessionIds
+            ? { sessionIds: input.sessionIds }
+            : checkinDate === getCurrentTaipeiDateString()
+              ? { at: checkin['checked_in_at'] as string }
+              : 'all',
           enrollments: enrollmentRows,
           leaves,
         },

@@ -478,6 +478,51 @@
                       >
                     }
                   </p>
+                  @if (picking(); as pick) {
+                    @if (pick.student.studentId === row.student.studentId && row.done === null) {
+                      <div
+                        class="mt-2"
+                        role="group"
+                        [attr.aria-label]="row.student.studentName + ' 今天上了哪幾堂'"
+                        data-testid="pick-sessions"
+                      >
+                        <p class="m-0 text-base text-zinc-900">
+                          今天上了哪幾堂？沒上的取消勾選，不會記出席。
+                        </p>
+                        @for (s of pick.sessions; track s.sessionId) {
+                          <label
+                            class="flex min-h-11 cursor-pointer items-center gap-2 text-base tabular-nums"
+                            data-testid="pick-session"
+                          >
+                            <input
+                              type="checkbox"
+                              class="size-[18px] shrink-0 accent-zinc-900"
+                              [checked]="pick.picked.has(s.sessionId)"
+                              (change)="togglePick(s.sessionId, $any($event.target).checked)"
+                            />
+                            <span>{{ s.startTime }}–{{ s.endTime }} {{ s.className }}</span>
+                          </label>
+                        }
+                        <button
+                          type="button"
+                          class="inline-flex h-11 cursor-pointer items-center rounded-md border border-zinc-900 bg-white px-3 text-md font-semibold text-zinc-900 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+                          data-testid="pick-confirm"
+                          [disabled]="boardBusy() !== null || pick.picked.size === 0"
+                          (click)="checkIn(pick.student, [...pick.picked])"
+                        >
+                          登記到班
+                        </button>
+                        <button
+                          type="button"
+                          class="inline-flex h-11 cursor-pointer items-center rounded-md border-0 bg-transparent px-2 text-md font-medium text-zinc-700 underline underline-offset-3"
+                          data-testid="pick-cancel"
+                          (click)="picking.set(null)"
+                        >
+                          不要
+                        </button>
+                      </div>
+                    }
+                  }
                 </div>
                 <!-- 處理過：鈕整組收掉（連點第二下不落到下一位，#2314）；沒有電話不畫一顆按不動的鈕 -->
                 @if (row.done === null) {

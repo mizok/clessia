@@ -1236,6 +1236,7 @@ app.openapi(
                     startTime: z.string().nullable(),
                     endTime: z.string().nullable(),
                     className: z.string(),
+                    campusId: z.string().nullable(),
                     cancelled: z.boolean(),
                     attendance: z.string().nullable(),
                     existingLeave: z
@@ -1289,6 +1290,7 @@ app.openapi(
       (row) => ({
         classId: row['class_id'] as string,
         className: (row['classes']?.name as string | undefined) ?? '',
+        campusId: (row['classes']?.campus_id as string | undefined) ?? null,
         effectiveFrom: row['effective_from'] as string,
         effectiveTo: (row['effective_to'] as string | null) ?? null,
       }),

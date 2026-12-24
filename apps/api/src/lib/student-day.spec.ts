@@ -14,8 +14,20 @@ import { buildStudentDay, type StudentDayInput } from './student-day';
 const base: StudentDayInput = {
   date: '2026-10-01',
   enrollments: [
-    { classId: 'math', className: '國三數學 A', effectiveFrom: '2026-09-01', effectiveTo: null },
-    { classId: 'eng', className: '國三英文', effectiveFrom: '2026-09-01', effectiveTo: null },
+    {
+      classId: 'math',
+      className: '國三數學 A',
+      campusId: 'c1',
+      effectiveFrom: '2026-09-01',
+      effectiveTo: null,
+    },
+    {
+      classId: 'eng',
+      className: '國三英文',
+      campusId: 'c1',
+      effectiveFrom: '2026-09-01',
+      effectiveTo: null,
+    },
   ],
   sessions: [
     {
@@ -64,12 +76,14 @@ describe('buildStudentDay', () => {
         {
           classId: 'math',
           className: '國三數學 A',
+          campusId: 'c1',
           effectiveFrom: '2026-10-02',
           effectiveTo: null,
         },
         {
           classId: 'eng',
           className: '國三英文',
+          campusId: 'c1',
           effectiveFrom: '2026-09-01',
           effectiveTo: '2026-09-30',
         },
@@ -91,7 +105,15 @@ describe('buildStudentDay', () => {
   it('已經有請假覆蓋那堂 → 帶出請假區間（前端據此停用送出）', () => {
     const day = buildStudentDay({
       ...base,
-      leaves: [{ startDate: '2026-09-30', endDate: '2026-10-03', startTime: null, endTime: null, boundSessions: [] }],
+      leaves: [
+        {
+          startDate: '2026-09-30',
+          endDate: '2026-10-03',
+          startTime: null,
+          endTime: null,
+          boundSessions: [],
+        },
+      ],
     });
 
     expect(day.sessions.map((s) => s.existingLeave)).toEqual([
@@ -105,7 +127,13 @@ describe('buildStudentDay', () => {
     const day = buildStudentDay({
       ...base,
       leaves: [
-        { startDate: '2026-10-01', endDate: '2026-10-01', startTime: '13:00', endTime: '15:00', boundSessions: [] },
+        {
+          startDate: '2026-10-01',
+          endDate: '2026-10-01',
+          startTime: '13:00',
+          endTime: '15:00',
+          boundSessions: [],
+        },
       ],
     });
 
@@ -139,6 +167,7 @@ describe('buildStudentDay', () => {
           {
             classId: 'math',
             className: '國三數學 A',
+            campusId: 'c1',
             effectiveFrom: '2026-09-01',
             effectiveTo: '2026-10-02',
           },

@@ -197,7 +197,13 @@ run('打卡與開課表的先後（#3210）', () => {
     app = (await import('../index')).default as never;
   }, 120_000);
 
+  /** 刷卡只算還沒下課的課（#3227），所以時鐘要固定，不能看 CI 幾點跑 */
+  const at = (time: string) =>
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${day}T${time}:00+08:00`) });
+  afterAll(() => vi.useRealTimers());
+
   const clear = async () => {
+    at('08:00');
     ctx.fault = null;
     for (const table of [
       'attendance_records',
@@ -283,6 +289,41 @@ run('打卡與開課表的先後（#3210）', () => {
     await addSession(fx.dailyClass, '15:00', '16:00');
     await openList();
     expect(await records()).toEqual([]);
+  });
+
+  // 擁有者 12-24（#3227）：刷卡只算還沒下課的課，加開的課回補看同一條
+  it('上完一堂才刷卡 → 下課的那堂不寫；之後加開的，只補刷卡時還沒下課的', async () => {
+    await addSession(fx.dailyClass, '09:00', '10:00');
+    await addSession(fx.dailyClass, '10:00', '11:00');
+    at('10:00');
+    await scan(fx.carded);
+    expect(await records()).toEqual(['10:00 有卡 present']);
+
+    at('12:00');
+    await addSession(fx.dailyClass, '08:30', '09:30');
+    await addSession(fx.dailyClass, '10:30', '11:30');
+    await openList();
+    expect(await records()).toEqual(['10:00 有卡 present', '10:30 有卡 present']);
+  });
+
+  it('行政代刷勾了堂次 → 只寫勾的那幾堂，下課了也寫；掃碼不能帶堂次', async () => {
+    const first = await addSession(fx.dailyClass, '09:00', '10:00');
+    await addSession(fx.dailyClass, '10:00', '11:00');
+    at('12:00');
+    const post = (extra: object) =>
+      app.request(
+        '/api/daily-checkins',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ checkinDate: day, sessionIds: [first], ...extra }),
+        },
+        env,
+      );
+    expect((await post({ cardCode: 'CK1-AAAA', source: 'scan' })).status).toBe(400);
+    expect(await records()).toEqual([]);
+    expect((await post({ studentId: fx.carded })).status).toBe(201);
+    expect(await records()).toEqual(['09:00 有卡 present']);
   });
 
   // #3227（擁有者 R1；#3199 B1／A10）：紀錄是事實、卡只是到班時刻

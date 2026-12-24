@@ -603,6 +603,7 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
     startTime: '14:00:00',
     endTime: '16:00:00',
     className: `班 ${id}`,
+    campusId: 'campus-1',
     cancelled: false,
     attendance: null,
     existingLeave: null,

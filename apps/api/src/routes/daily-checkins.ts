@@ -68,6 +68,11 @@ const CreateDailyCheckinSchema = z
      * 機台帳號不看這個參數，一律 scan
      */
     source: z.enum(['scan', 'manual']).optional(),
+    /**
+     * 補登時勾的堂次（#3227）：只有這幾堂寫出席。只給行政人工登記，掃碼帶它 400。
+     * 沒帶：今天只算還沒下課的課，過去日期整天都算
+     */
+    sessionIds: z.array(DbUuidSchema).max(50).optional(),
   })
   .openapi('CreateDailyCheckin');
 
@@ -107,7 +112,8 @@ app.openapi(
         content: { 'application/json': { schema: CheckinConfirmationSchema } },
       },
       400: {
-        description: 'studentId 與 cardCode 要剛好給一個（BAD_REQUEST）／未來的日期（FUTURE_DATE）',
+        description:
+          'studentId 與 cardCode 要剛好給一個、掃碼不能帶堂次（BAD_REQUEST）／未來的日期（FUTURE_DATE）',
       },
       403: { description: '沒有這個分校的權限，或已超過補登期限' },
       404: { description: '學生不存在／認不得這張卡（CARD_NOT_FOUND）' },
@@ -127,6 +133,10 @@ app.openapi(
       return c.json({ error: 'studentId 與 cardCode 要剛好給一個', code: 'BAD_REQUEST' }, 400);
     }
     const scanned = isKioskOnly(c.get('roles')) || rest.source === 'scan';
+
+    if (scanned && rest.sessionIds) {
+      return c.json({ error: '掃碼不能指定堂次', code: 'BAD_REQUEST' }, 400);
+    }
 
     // 舊版卡（QR＝學生 id）停用（#2053：#2055 上線 30 天過渡期已過）。同一句話給兩條路：
     // 掃碼帶 studentId（還沒重載的舊頁面）、以及舊 QR 被當成代碼送進來（UUID）
@@ -242,6 +252,7 @@ app.openapi(
       campusScope: getCampusScope(c),
       modeOf: modes.modeOf!,
       source: isKioskOnly(c.get('roles')) ? 'scan' : (body.source ?? 'manual'),
+      sessionIds: body.sessionIds,
     });
     if (written.error) {
       return c.json({ error: '打卡失敗', message: written.error.message }, 500);

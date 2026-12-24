@@ -44,6 +44,13 @@ describe('checkinView（#1127）', () => {
     expect(v.rows[0]?.label).toBe('等老師點名');
   });
 
+  it('刷卡時已經下課的那堂：「已下課，不記出席」，不說等老師點名（#3227）', () => {
+    const over = s('a', '16:00:00', { endTime: '17:40:00', attendance: null });
+    const v = checkinView(base({ todaySessions: [over, s('b', '18:00:00')] }));
+    expect(v.rows.map((r) => r.label)).toEqual(['已下課，不記出席', '已記出席']);
+    expect(v.summary).toBe('到班時間記下來了。');
+  });
+
   it('per-session：出席由老師點名', () => {
     const v = checkinView(
       base({

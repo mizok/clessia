@@ -88,7 +88,7 @@ tags: [architecture, attendance, authorization, kiosk, migration]
   另帶 `alreadyCheckedIn`（**同校**重掃，`checkedInAt` 是第一次那筆；在別校刷過再來這一校是新的一筆，
   不算重掃 —— 一人一校一天一筆，12-06）、`attendanceMode`；每堂帶 `onLeave`
   （`leaveCoversSession`，跟點名名單同一個判準）與 `attendance`（**寫完之後讀回的實際紀錄**，沒有就是 null）。
-  畫面照實際紀錄講「已記出席／請假／等老師點名」，不猜這次寫了什麼。
+  畫面照實際紀錄講「已記出席／請假／等老師點名／已下課，不記出席」，不猜這次寫了什麼。
 
 ## 相機掃描（已實作，#1127 A）
 
