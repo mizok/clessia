@@ -264,9 +264,10 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   private readonly dialogService = inject(DialogService);
   private readonly overlayContainerService = inject(OverlayContainerService);
 
-  protected readonly invoices = signal<Invoice[]>([]);
-  /** 畫面上的列（#2651 N-9）：分組時一位學生一組；不分組時一張一組。`invoices` 是攤平的那份 */
+  /** 畫面上的列（#2651 N-9）：分組時一位學生一組；不分組時一張一組 */
   protected readonly groups = signal<InvoiceStudentGroup[]>([]);
+  /** 同一批列攤平成一張一張，由 `groups` 算出來，不另存 */
+  protected readonly invoices = computed(() => this.groups().flatMap((g) => g.invoices));
   /**
    * 章列的期別（#2621 C-15）：沒有月份時補到期日 —— 但右邊 `dueText` 已經寫「M/D 到期」（未到期章）時不補，
    * 同一列不印兩次到期日（#2625 二讀）
@@ -725,7 +726,6 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     this.reportedCount.set(null);
     this.overdueTally.set(null);
     this.groups.set([]);
-    this.invoices.set([]);
     this.totalRecords.set(0);
     this.pageIndex.set(1);
     for (const key of CHAPTER_KEYS) this.chapterRequests[key].next(false);
@@ -1226,7 +1226,6 @@ export class PaymentsPage implements OnInit, TabLifecycle {
               .pipe(
                 catchError(() => {
                   this.groups.set([]);
-                  this.invoices.set([]);
                   this.overdueTally.set(null);
                   this.totalRecords.set(0);
                   this.failed.set(true);
@@ -1243,7 +1242,6 @@ export class PaymentsPage implements OnInit, TabLifecycle {
         this.viewTransition(
           () => {
             this.groups.set(res.groups);
-            this.invoices.set(res.groups.flatMap((g) => g.invoices));
             this.totalRecords.set(res.total);
             this.overdueTally.set(this.chapterMode() ? res.tally : null);
             this.loading.set(false);
@@ -1402,7 +1400,6 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     this.groups.update((groups) =>
       patch(groups).map((group) => ({ ...group, invoices: patch(group.invoices) })),
     );
-    this.invoices.update((rows) => patch(rows));
     for (const key of CHAPTER_KEYS) {
       this.patchChapter(key, { rows: patch(this.chapters()[key].rows) });
     }

@@ -2316,12 +2316,6 @@ describe('PaymentsPage', () => {
       expect(linesIn(list)).toEqual(['還沒聯絡', '3 天前聯絡', '還沒聯絡']);
       contactFirstRowIn(list);
       expect(linesIn(list)).toEqual(['今天聯絡過', '3 天前聯絡', '今天聯絡過']);
-      // 攤平的那份帳單清單也要跟著換，不能留著舊的聯絡時間
-      expect(component['invoices']().map((i) => component['contactLine'](i))).toEqual([
-        '今天聯絡過',
-        '3 天前聯絡',
-        '今天聯絡過',
-      ]);
       expect(invoices.list).not.toHaveBeenCalled();
     });
 
