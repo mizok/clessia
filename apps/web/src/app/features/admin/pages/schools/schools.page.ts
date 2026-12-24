@@ -1,3 +1,4 @@
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import { ButtonModule } from 'primeng/button';
 import {
   ChangeDetectionStrategy,
@@ -7,12 +8,14 @@ import {
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { EMPTY, Subject, catchError, debounceTime, switchMap } from 'rxjs';
-import { MessageService } from 'primeng/api';
+import { MessageService, type MenuItem } from 'primeng/api';
+import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.component';
 import {
   ConfirmDialogComponent,
   type ConfirmDialogData,
@@ -45,6 +48,8 @@ const CHAPTERS: ReadonlyArray<{ level: SchoolLevel | null; label: string }> = [
   selector: 'app-schools-page',
   standalone: true,
   imports: [
+    MobileMoreComponent,
+    PopupMenuComponent,
     StatusPillComponent,
     ButtonModule,
     SkeletonComponent,
@@ -103,6 +108,28 @@ export class SchoolsPage implements OnInit {
     () => this.schools().filter((s) => !s.isActive).length,
   );
   protected readonly primaryAction: PageAction = { label: '新增學校', icon: 'pi pi-plus' };
+
+  /** 手機（<640）工具列 ⋯（#3204） */
+  protected readonly mobileMenuItems: MenuItem[] = [
+    { label: '新增學校', icon: 'pi pi-plus', command: () => this.openCreate() },
+  ];
+
+  /** 手機列尾 ⋯：全頁一份，打開時依那一列重算 */
+  private readonly rowMenu = viewChild.required<PopupMenuComponent>('rowMenu');
+  private readonly menuFor = signal<School | null>(null);
+  protected readonly rowMenuItems = computed<MenuItem[]>(() => {
+    const school = this.menuFor();
+    if (!school) return [];
+    return [
+      { label: '編輯', icon: 'pi pi-pencil', command: () => this.openEdit(school) },
+      { label: '刪除', icon: 'pi pi-trash', danger: true, command: () => this.onDelete(school) },
+    ];
+  });
+
+  protected openRowMenu(event: Event, school: School): void {
+    this.menuFor.set(school);
+    this.rowMenu().toggle(event);
+  }
 
   ngOnInit(): void {
     this.setupLoadPipeline();

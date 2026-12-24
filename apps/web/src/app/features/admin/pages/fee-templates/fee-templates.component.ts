@@ -1,3 +1,4 @@
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import { AuthService } from '@core/auth.service';
 import { Router, RouterLink } from '@angular/router';
 import { TabsModule } from 'primeng/tabs';
@@ -155,6 +156,7 @@ const BILLING_GUIDE: readonly GuideCard[] = [
   selector: 'app-admin-fee-templates',
   standalone: true,
   imports: [
+    MobileMoreComponent,
     StatusPillComponent,
     DialogFrameComponent,
     AuditLogButtonComponent,
@@ -366,6 +368,13 @@ export class FeeTemplatesComponent implements OnInit {
       },
     ];
   });
+
+  /** 手機（<640）工具列 ⋯：兩顆新增與操作紀錄（#3204） */
+  protected readonly mobileMenuItems: MenuItem[] = [
+    { label: '新增價目表', icon: 'pi pi-plus', command: () => this.openTemplateDialog() },
+    { label: '新增期制', icon: 'pi pi-plus', command: () => this.openCalendarDialog() },
+    { label: '操作紀錄', icon: 'pi pi-clock', command: () => this.openAuditLog() },
+  ];
 
   protected readonly actionMenuItems = computed<MenuItem[]>(() => {
     const target = this.selectedTemplate();

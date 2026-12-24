@@ -195,7 +195,8 @@ app.openapi(
         return c.json({ error: '機台只能替自己的分校打卡', code: 'FORBIDDEN' }, 403);
       }
       if (body.checkinDate !== getCurrentTaipeiDateString()) {
-        return c.json({ error: '機台只能打今天的卡', code: 'FORBIDDEN' }, 403);
+        // 自己的 code：畫面要講「裝置時間不對」，不能講成別分校的學生（#3212）
+        return c.json({ error: '機台只能打今天的卡', code: 'KIOSK_DATE_MISMATCH' }, 403);
       }
       body.campusId = kioskCampus;
     }
@@ -452,14 +453,40 @@ app.openapi(
       return c.json({ error: '已超過補登期限，請聯繫管理員' }, 403);
     }
 
-    // 刪法（只刪打卡推算出來的出勤、再刪打卡）與老師端「復原」共用一支（#2651 N-14）
-    const { attendanceRecordsRemoved } = await removeDailyCheckin(supabase, {
-      orgId,
-      id,
-      studentId,
-      checkinDate,
-      campusId: checkinCampusId,
-    });
+    // 取消＝這個學生當天的卡全部拿掉（#3212）：只刪一張的話另一張還蓋著，人照樣是「到」。
+    // 受限管理員只刪自己分校的（沒記分校的那張跟著學生走，同上面的判準）
+    const { data: otherRows, error: otherError } = await supabase
+      .from('daily_checkins')
+      .select('id, campus_id')
+      .eq('org_id', orgId)
+      .eq('student_id', studentId)
+      .eq('checkin_date', checkinDate)
+      .neq('id', id);
+    if (otherError) return c.json({ error: '讀取打卡紀錄失敗' }, 500);
+    const others = (otherRows ?? []) as Array<{ id: string; campus_id: string | null }>;
+    const nullAllowed =
+      others.some((card) => !card.campus_id) &&
+      (await studentWriteScope(supabase, orgId, scope, studentId)) === 'ok';
+    const cards = [
+      ...others.filter((card) =>
+        card.campus_id ? resourceCampusAllowed(scope, card.campus_id) : nullAllowed,
+      ),
+      { id, campus_id: checkinCampusId },
+    ];
+
+    // 刪法（只刪打卡推算出來的出勤、再刪打卡）與老師端「復原」共用一支（#2651 N-14）。
+    // 要一張一張依序刪：每一張都看「剩下的卡還蓋著哪些課」
+    let attendanceRecordsRemoved = 0;
+    for (const card of cards) {
+      const removed = await removeDailyCheckin(supabase, {
+        orgId,
+        id: card.id,
+        studentId,
+        checkinDate,
+        campusId: card.campus_id ?? null,
+      });
+      attendanceRecordsRemoved += removed.attendanceRecordsRemoved;
+    }
 
     logAudit(
       supabase,
@@ -474,6 +501,7 @@ app.openapi(
           studentId,
           checkinDate,
           attendanceRecordsRemoved,
+          cardsRemoved: cards.length,
           outOfWindowByAdmin: window.outOfWindowByAdmin,
         },
       },

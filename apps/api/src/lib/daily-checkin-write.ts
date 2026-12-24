@@ -5,6 +5,7 @@ import { ensureAttendanceSessionEvents } from './attendance-session-events';
 import type { CampusScope } from './campus-scope';
 import { writeCheckinAttendance, type CheckinEvent } from './checkin-attendance';
 import { enrolledClassIdsOn } from './enrolled-events';
+import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
 import { checkinCoversSession } from './session-arrivals';
 import { getCurrentTaipeiDateString } from './taipei-date';
 import {
@@ -132,7 +133,7 @@ export async function writeDailyCheckin(
   //    （rules/attendance-rules.md 1.2，#1099）。原本整支沒讀模式，兩種模式都替課堂寫 present。
   //    **取消打卡（DELETE）那段不跟著看模式**：它只刪掃碼寫的（`system` + `present`），
   //    課堂模式本來就不會有；當天中途切換模式時，早先日到班寫的那些仍要刪得掉。
-  // 在籍條件照抄 roster（`status = 'active'` + 生效區間）—— 掃碼寫得出來的紀錄，
+  // 在籍條件照抄 roster（`ENROLLED_STATUSES` + 生效區間，#3217）—— 掃碼寫得出來的紀錄，
   // 必須是那堂課點名時看得到的人，否則會出現「有出勤紀錄但名單上沒這個人」的鬼影。
   // 兩種模式都要讀：確認畫面的「今日課堂」用同一份（#1127）。
   // 假單同理：寫出勤（#1201）與確認畫面的 `onLeave` 共用這一份、同一支 `coveredByLeave`。
@@ -142,7 +143,8 @@ export async function writeDailyCheckin(
       .select('class_id, effective_from, effective_to')
       .eq('org_id', orgId)
       .eq('student_id', studentId)
-      .eq('status', 'active'),
+      .in('status', ENROLLED_STATUSES)
+      .or(ENROLLED_STATUS_OR),
     supabase
       .from('leave_requests')
       .select(LEAVE_WINDOW_COLUMNS)
@@ -308,6 +310,16 @@ export async function removeDailyCheckin(
       .in('event_id', eventIds)
       .select('id');
     attendanceRecordsRemoved = ((removed ?? []) as unknown[]).length;
+    // 刷卡寫的出席後來被請假蓋掉的：卡取消了，原值也要清，不然撤假會還原出一筆沒有卡的出席（#3228）
+    await supabase
+      .from('attendance_records')
+      .update({ replaced_status: null, replaced_by: null, replaced_by_role: null })
+      .eq('org_id', input.orgId)
+      .eq('student_id', input.studentId)
+      .eq('status', 'on_leave')
+      .eq('replaced_status', 'present')
+      .eq('replaced_by_role', 'system')
+      .in('event_id', eventIds);
   }
 
   await supabase.from('daily_checkins').delete().eq('id', input.id).eq('org_id', input.orgId);

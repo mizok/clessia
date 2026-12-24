@@ -1,3 +1,4 @@
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -175,6 +176,7 @@ const PAGE_SIZE = LIST_PAGE_SIZE;
   selector: 'app-exams',
   standalone: true,
   imports: [
+    MobileMoreComponent,
     CampusScopeLineComponent,
     SkeletonComponent,
     ReloadVeilComponent,

@@ -15,6 +15,7 @@ import {
   type LeaveWindow,
 } from './leave-covers-session';
 import { checkinCoversSession } from './session-arrivals';
+import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
 import { getCurrentTaipeiDateString, taipeiTimeOf } from './taipei-date';
 
 export interface CheckinEvent extends EnrolledEventInput {
@@ -33,7 +34,7 @@ export interface CheckinCard {
    * 堂次清單 → 行政補登時勾的那幾堂；`'all'` → 過去日期的補登沒帶清單
    */
   cameTo: { at: string } | { sessionIds: readonly string[] } | 'all';
-  /** 他的在籍報名（呼叫端先濾 `status = 'active'`） */
+  /** 他的在籍報名（呼叫端先濾 `ENROLLED_STATUSES`） */
   enrollments: ReadonlyArray<EnrollmentRangeRow>;
   leaves: ReadonlyArray<LeaveWindow>;
 }
@@ -139,7 +140,8 @@ export async function backfillCheckinAttendance(
          students!inner(daily_checkins!inner(campus_id, checked_in_by, checked_in_at), leave_requests(${LEAVE_WINDOW_COLUMNS}))`,
       )
       .eq('org_id', orgId)
-      .eq('status', 'active')
+      .in('status', ENROLLED_STATUSES)
+      .or(ENROLLED_STATUS_OR)
       .in('class_id', part)
       .eq('students.daily_checkins.checkin_date', date)
       .lte('students.leave_requests.start_date', date)
