@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { usableRoleRows } from '../middleware/usable-roles';
 import { resolveCampusScope } from './campus-scope';
 import { ID_CHUNK } from './org-scope';
 import { hasPermission } from './permissions';
@@ -73,12 +74,20 @@ export async function notify(
 }
 
 /**
- * 範圍包含這些分校的管理員（user_id）。**判準就是 `resolveCampusScope`**，只是方向反過來：
+ * 範圍包含這些分校的管理員（user_id）。**判準就是登入授權那一套**，只是方向反過來：
  * 對每個候選人算出他的範圍，`null`（全分校）或跟 `campusIds` 有交集就收。
  *
- * - 候選人：本 org、`staff.status = 'active'` 的教職員，而且有 admin 角色
- * - 角色與權限是 `user_roles` 各列的聯集（跟 `middleware/auth.ts` 同一個算法）
+ * - 候選人：`user_roles` 有 admin 角色、而且是本 org 的人（`ba_user."orgId"` 是本 org，或在本 org 有教職員列）——
+ *   **不只看教職員列**（#3232）。
+ *   原本只從 `staff` active 找，總管理者（`*`、沒有教職員資料）一則都收不到
+ * - 角色跟著身分狀態走（#1846，同 `usableRoleRows`）：有教職員列就要有 active 的；沒有教職員列照樣算
+ * - 分校範圍同 `resolveCampusScope`：`*`／`all_campuses` 是全分校，其餘看教職員列的分校指派
  * - `permission`：財務類通知再要求這個權限（`*` 也算）
+ * - **沒有指定的「退而求其次」**：`*` 管理員是全權限、全分校，每一則都本來就符合——
+ *   機構有總管理者，就不會有「沒人收」
+ *
+ * ponytail: 權限只看 admin 那一列（老師列的 permissions 一律是空陣列，staff.ts normalizeAdminPermissions），
+ * 中介層是各列聯集；哪天老師列也帶權限要改成查全部角色列
  */
 export async function adminsForCampuses(
   supabase: SupabaseClient,
@@ -86,59 +95,72 @@ export async function adminsForCampuses(
   campusIds: readonly string[],
   options: { readonly permission?: string; readonly excludeUserId?: string } = {},
 ): Promise<string[]> {
-  const { data: staff, error: staffError } = await supabase
-    .from('staff')
-    .select('id, user_id')
-    .eq('org_id', orgId)
-    .eq('status', 'active');
-  if (staffError) throw new Error(`查詢教職員失敗：${staffError.message}`);
-  const staffRows = (staff ?? []) as Array<{ id: string; user_id: string }>;
-  if (staffRows.length === 0) return [];
-
-  const userIds = staffRows.map((s) => s.user_id);
   const { data: roleRows, error: rolesError } = await supabase
     .from('user_roles')
-    .select('user_id, role, permissions')
-    .in('user_id', userIds);
+    .select('user_id, permissions')
+    .eq('role', 'admin');
   if (rolesError) throw new Error(`查詢角色失敗：${rolesError.message}`);
-  const identity = new Map<string, { roles: string[]; permissions: string[] }>();
-  for (const r of (roleRows ?? []) as Array<{
-    user_id: string;
-    role: string;
-    permissions: unknown;
-  }>) {
-    const cur = identity.get(r.user_id) ?? { roles: [], permissions: [] };
-    cur.roles.push(r.role);
-    if (Array.isArray(r.permissions)) cur.permissions.push(...(r.permissions as string[]));
-    identity.set(r.user_id, cur);
+  const permissionsOf = new Map<string, string[]>();
+  for (const r of (roleRows ?? []) as Array<{ user_id: string; permissions: unknown }>) {
+    permissionsOf.set(r.user_id, Array.isArray(r.permissions) ? (r.permissions as string[]) : []);
   }
+  if (permissionsOf.size === 0) return [];
 
-  const adminStaff = staffRows.filter((s) => identity.get(s.user_id)?.roles.includes('admin'));
-  if (adminStaff.length === 0) return [];
-  const { data: links, error: linksError } = await supabase
-    .from('staff_campuses')
-    .select('staff_id, campus_id')
-    .in(
-      'staff_id',
-      adminStaff.map((s) => s.id),
-    );
-  if (linksError) throw new Error(`查詢分校指派失敗：${linksError.message}`);
+  // 本機構的人＝ba_user."orgId" 是本機構（唯讀，c2；user_roles 沒有 org 欄），或在本機構有教職員列。
+  // 正式資料兩者一致；總管理者沒有教職員列靠前者，契約測試借 seed 帳號在自己的機構建教職員列靠後者
+  const adminUserIds = [...permissionsOf.keys()];
+  const [{ data: users, error: usersError }, { data: staff, error: staffError }] =
+    await Promise.all([
+      supabase.from('ba_user').select('id').eq('orgId', orgId).in('id', adminUserIds),
+      supabase
+        .from('staff')
+        .select('id, user_id, status')
+        .eq('org_id', orgId)
+        .in('user_id', adminUserIds),
+    ]);
+  if (usersError) throw new Error(`查詢帳號失敗：${usersError.message}`);
+  if (staffError) throw new Error(`查詢教職員失敗：${staffError.message}`);
+  const staffRows = (staff ?? []) as Array<{ id: string; user_id: string; status: string }>;
+  const adminIds = [
+    ...new Set([
+      ...((users ?? []) as Array<{ id: string }>).map((u) => u.id),
+      ...staffRows.map((st) => st.user_id),
+    ]),
+  ];
+  if (adminIds.length === 0) return [];
   const assigned = new Map<string, string[]>();
-  for (const l of (links ?? []) as Array<{ staff_id: string; campus_id: string }>) {
-    assigned.set(l.staff_id, [...(assigned.get(l.staff_id) ?? []), l.campus_id]);
+  if (staffRows.length > 0) {
+    const { data: links, error: linksError } = await supabase
+      .from('staff_campuses')
+      .select('staff_id, campus_id')
+      .in(
+        'staff_id',
+        staffRows.map((st) => st.id),
+      );
+    if (linksError) throw new Error(`查詢分校指派失敗：${linksError.message}`);
+    for (const l of (links ?? []) as Array<{ staff_id: string; campus_id: string }>) {
+      assigned.set(l.staff_id, [...(assigned.get(l.staff_id) ?? []), l.campus_id]);
+    }
+  }
+  const staffOf = new Map<string, Array<{ status: string; campusIds: string[] }>>();
+  for (const st of staffRows) {
+    const campusIds = assigned.get(st.id) ?? [];
+    staffOf.set(st.user_id, [...(staffOf.get(st.user_id) ?? []), { status: st.status, campusIds }]);
   }
 
   const wanted = new Set(campusIds);
   const out = new Set<string>();
-  for (const s of adminStaff) {
-    const id = identity.get(s.user_id)!;
-    if (options.permission && !hasPermission(id.permissions, options.permission)) continue;
+  for (const userId of adminIds) {
+    const rows = staffOf.get(userId) ?? [];
+    if (usableRoleRows([{ role: 'admin' }], rows, [], []).length === 0) continue;
+    const permissions = permissionsOf.get(userId) ?? [];
+    if (options.permission && !hasPermission(permissions, options.permission)) continue;
     const scope = resolveCampusScope({
-      roles: id.roles,
-      permissions: id.permissions,
-      assignedCampusIds: assigned.get(s.id) ?? [],
+      roles: ['admin'],
+      permissions,
+      assignedCampusIds: rows.flatMap((r) => r.campusIds),
     });
-    if (scope === null || scope.some((c) => wanted.has(c))) out.add(s.user_id);
+    if (scope === null || scope.some((c) => wanted.has(c))) out.add(userId);
   }
   if (options.excludeUserId) out.delete(options.excludeUserId);
   return [...out];

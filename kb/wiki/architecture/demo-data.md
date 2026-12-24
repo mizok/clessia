@@ -3,7 +3,7 @@ title: 展示資料 v2：資料故事與逐頁狀態表
 summary: seed-demo.sql 與 db:demo 造出來的那間補習班長什麼樣、相對今天怎麼排，以及每一頁打開時應該看到哪些狀態與筆數；這張表同時是 #2673 的驗收清單。
 category: architecture
 status: active
-updated: 2026-12-08
+updated: 2026-12-24
 tags: [architecture, seed, demo, verification]
 ---
 
@@ -175,6 +175,14 @@ tags: [architecture, seed, demo, verification]
 ### 不在範圍
 
 登入頁 LINE／Google 鍵、掃碼機台與 QR 打卡、LINE 推播（#2673「不在範圍」）。
+
+## 通知是手寫的，不是流程產生的（#3232）
+
+收件匣那 17 則通知（seed-demo 第 17 段）是**直接 INSERT 的示範資料**，去重鍵是 `seed-demo:<kind>:<分鐘>`，
+不是由請假、申請、排程等真實流程寫的——通知的收件人推導在 TS（`lib/notify.ts`、`lib/staff-digests.ts`），
+seed SQL 叫不到。**所以本機收件匣看起來正常，不代表收件人推導是對的**：#3232 就是這樣藏住的
+（總管理者沒有教職員資料，正式站一則都收不到，本機卻有 8 則）。驗收件人要看 `lib/notify.spec.ts` 等 spec，
+或在本機實際觸發一次流程，不要看 demo 收件匣。
 
 ## 固定 id
 
