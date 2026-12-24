@@ -107,16 +107,16 @@ run('退班結算（#3300）', () => {
        values ($1, $2, $3, $4, $5, 'cash', $6)`,
       [ctx.orgId, invoice, kind, amount, day, ctx.userId],
     );
-  const mark = async (klass: string, date: string, status: string) => {
+  const mark = async (klass: string, date: string, status: string, hour = 10) => {
     const event = await one(
       `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
-       values ($1, 'session', '課', $2, '10:00', '11:00', $3)`,
-      [ctx.orgId, date, fx.campus],
+       values ($1, 'session', '課', $2, $4, $5, $3)`,
+      [ctx.orgId, date, fx.campus, `${hour}:00`, `${hour + 1}:00`],
     );
     const session = await one(
       `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
-       values ($1, $2, $3, '10:00', '11:00', 'scheduled', 'unassigned', $4)`,
-      [ctx.orgId, klass, date, event],
+       values ($1, $2, $3, $5, $6, 'scheduled', 'unassigned', $4)`,
+      [ctx.orgId, klass, date, event, `${hour}:00`, `${hour + 1}:00`],
     );
     await q(
       `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
@@ -551,6 +551,118 @@ run('退班結算（#3300）', () => {
       { d: d(5), ordered: true, billed: false },
       { d: d(6), ordered: true, billed: false },
     ]);
+  });
+
+  /** 今天的課跟現在幾點有關，直接給時間叫函式，不看機器的時鐘 */
+  const planAt = async (enrollmentId: string, now: string, more: object = {}) => {
+    const { planSettlement } = await import('../lib/withdraw-settlement');
+    const result = await planSettlement(pool!, {
+      orgId: ctx.orgId,
+      enrollmentId,
+      today: day,
+      now,
+      ...more,
+    });
+    return result.ok ? result.plan : result.reason;
+  };
+
+  it('今天兩堂課：都還沒開始預設昨天；上完一堂預設今天、下午那堂不算，選「上完」才算', async () => {
+    const e = await enroll(fx.math, ago(60), 'active');
+    await mark(fx.math, ago(10), 'present');
+    await mark(fx.math, day, 'present', 10);
+    // 早上刷卡會連下午那堂一起記出席；還沒上的不算來過
+    await mark(fx.math, day, 'present', 14);
+    const id = await termBill(e, 3000);
+    const usage = (used: number) => [{ id, usage: { used, total: 3, unit: 'session' } }];
+
+    expect(await planAt(e, '09:00')).toMatchObject({
+      lastDay: ago(1),
+      minDay: ago(10),
+      lastDayUntil: null,
+      startedToday: false,
+      upcoming: ['10:00', '14:00'],
+      open: usage(1),
+    });
+    // 早上就選今天＝今天的都會來上，不用再問
+    expect(await planAt(e, '09:00', { lastDay: day })).toMatchObject({
+      lastDayUntil: null,
+      open: usage(3),
+    });
+    expect(await planAt(e, '12:00')).toMatchObject({
+      lastDay: day,
+      minDay: day,
+      startedToday: true,
+      upcoming: ['14:00'],
+      open: usage(2),
+    });
+    expect(await planAt(e, '12:00', { finishToday: true })).toMatchObject({
+      lastDayUntil: null,
+      open: usage(3),
+    });
+    expect(await planAt(e, '12:00', { lastDay: ago(1) })).toBe('too-early');
+
+    const { withdrawWithSettlement } = await import('../lib/withdraw-settlement');
+    expect(
+      await withdrawWithSettlement(pool!, {
+        orgId: ctx.orgId,
+        userId: ctx.userId,
+        enrollmentId: e,
+        today: day,
+        now: '12:00',
+        lastDay: day,
+        reason: '不上了',
+        invoices: [{ id, choice: 'used', charge: 2000 }],
+        cancelMeals: [],
+      }),
+    ).toMatchObject({ ok: true, attendanceCleared: 1, due: 2000 });
+    expect(
+      await q('select effective_to::text, last_day_until::text from enrollments where id = $1', [
+        e,
+      ]),
+    ).toEqual([{ effective_to: day, last_day_until: '14:00:00' }]);
+  });
+
+  it('堂數制的最後一天也只算上過的那幾堂', async () => {
+    const e = await enroll(fx.math, ago(60), 'active');
+    await mark(fx.math, day, 'present', 10);
+    await mark(fx.math, day, 'present', 14);
+    const id = await bill([['session_pack', 2000, e]]);
+    await q(
+      `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at, invoice_item_id)
+       values ($1, $2, 4, $3, $4)`,
+      [ctx.orgId, e, day, (await itemsOf(id))[0]!.id],
+    );
+    expect(await planAt(e, '12:00')).toMatchObject({ open: [{ usedAmount: 500 }] });
+    expect(await planAt(e, '12:00', { finishToday: true })).toMatchObject({
+      open: [{ usedAmount: 1000 }],
+    });
+  });
+
+  it('今天的餐：早上決定不來了，也列出來給行政決定；今天上過課就不列', async () => {
+    const e = await enroll(fx.math, ago(60), 'active');
+    await mark(fx.math, day, 'present', 10);
+    await q(
+      `insert into meal_records (org_id, student_id, meal_date, unit_price) values ($1, $2, $3, 80)`,
+      [ctx.orgId, fx.student, day],
+    );
+    expect(await planAt(e, '09:00')).toMatchObject({ meals: [{ date: day }] });
+    expect(await planAt(e, '12:00')).toMatchObject({ meals: [] });
+  });
+
+  it('按天折算的機構照天數算，寫明是天', async () => {
+    await q("update organizations set proration_basis = 'days' where id = $1", [ctx.orgId]);
+    try {
+      const e = await term();
+      const id = await termBill(e, 8100);
+      // 期間 81 天，40 天前開始，讀到今天＝41 天
+      expect((await quote(e)).data.open).toMatchObject([
+        { id, usage: { used: 41, total: 81, unit: 'day' }, usedAmount: 4100 },
+      ]);
+      await withdraw(e, { lastDay: day, invoices: [{ id, choice: 'used', charge: 4100 }] });
+      expect((await itemsOf(id))[1]!.note).toBe('退班：只收已上的，81 天中讀 41 天');
+    } finally {
+      await q("update organizations set proration_basis = 'sessions' where id = $1", [ctx.orgId]);
+    }
   });
 
   it('家長說已轉帳還沒對帳：試算會帶出來，不擋', async () => {

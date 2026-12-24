@@ -1161,13 +1161,16 @@ const WithdrawalPlanSchema = z
   })
   .openapi('WithdrawalPlan');
 
+/** `message` 是給行政看的那句 */
+const WithdrawalErrorSchema = ErrorSchema.extend({ message: z.string() });
+
 const WITHDRAWAL_ERRORS = {
   400: {
-    content: { 'application/json': { schema: ErrorSchema } },
+    content: { 'application/json': { schema: WithdrawalErrorSchema } },
     description: '日期或報名狀態不對',
   },
   403: {
-    content: { 'application/json': { schema: ErrorSchema } },
+    content: { 'application/json': { schema: WithdrawalErrorSchema } },
     description: '要財務管理權限',
   },
   404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
@@ -1289,7 +1292,10 @@ app.openapi(
         description: 'OK',
       },
       ...WITHDRAWAL_ERRORS,
-      409: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Conflict' },
+      409: {
+        content: { 'application/json': { schema: WithdrawalErrorSchema } },
+        description: 'Conflict',
+      },
     },
   }),
   async (c) => {
@@ -1374,7 +1380,7 @@ app.openapi(
       },
       400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
       403: {
-        content: { 'application/json': { schema: ErrorSchema } },
+        content: { 'application/json': { schema: WithdrawalErrorSchema } },
         description: '退班要財務管理權限',
       },
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
