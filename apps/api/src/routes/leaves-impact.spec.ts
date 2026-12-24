@@ -85,25 +85,16 @@ describe('GET /api/leaves/:id/impact', () => {
   function setup(opts: { found?: boolean; inScope?: boolean; campusScope?: string[] | null } = {}) {
     const calls: Array<{ table: string; op: string; args: unknown[] }> = [];
     const data = (table: string) => {
-      // 10-21（已點名）、10-23（今天，還沒點名）、10-24（還沒點名）三堂都有這個學生的 on_leave
-      if (table === 'events')
-        return [
-          { id: 'e21', event_date: '2026-10-21', attendance_taken_at: '2026-10-21T10:00:00Z' },
-          { id: 'e23', event_date: '2026-10-23', attendance_taken_at: null },
-          { id: 'e24', event_date: '2026-10-24', attendance_taken_at: null },
-        ].filter((e) => {
-          const gte = [...calls].reverse().find((c) => c.table === 'events' && c.op === 'gte')
-            ?.args[1];
-          return !gte || e.event_date >= (gte as string);
-        });
-      // 照路由下的 in('event_id', …) 過濾，替身才分得出範圍對不對
+      // 三堂都有這個學生的 on_leave；10-21 那堂請假前有紀錄（缺席），另外兩堂沒有。
+      // 照路由下的日期條件過濾，替身才分得出範圍對不對
       if (table === 'attendance_records') {
-        const ids = [...calls]
-          .reverse()
-          .find((c) => c.table === 'attendance_records' && c.op === 'in')?.args[1] as string[];
-        return ['e21', 'e23', 'e24']
-          .filter((id) => ids.includes(id))
-          .map((event_id) => ({ event_id }));
+        const from = [...calls].reverse().find((c) => c.table === table && c.op === 'gte')
+          ?.args[1] as string;
+        return [
+          { id: 'r21', replaced_status: 'absent', events: { id: 'e21', event_date: '2026-10-21' } },
+          { id: 'r23', replaced_status: null, events: { id: 'e23', event_date: '2026-10-23' } },
+          { id: 'r24', replaced_status: null, events: { id: 'e24', event_date: '2026-10-24' } },
+        ].filter((r) => r.events.event_date >= from);
       }
       if (table === 'enrollments') return opts.inScope === false ? [] : [{ student_id: 'stu-1' }];
       return [];
@@ -152,15 +143,15 @@ describe('GET /api/leaves/:id/impact', () => {
     return { app, calls };
   }
 
-  it('full：整張區間，已點名的 1 堂不動、還沒點名的 2 堂回到還沒點名', async () => {
+  it('full：整張區間，請假前有紀錄的 1 堂還原、其他 2 堂回到還沒點名', async () => {
     const { app, calls } = setup();
     const res = await app.request(`/${LEAVE}/impact?mode=full`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ data: { revertCount: 2, keptCount: 1 } });
+    expect(await res.json()).toEqual({ data: { clearCount: 2, restoreCount: 1 } });
     expect(calls).toContainEqual({
-      table: 'events',
+      table: 'attendance_records',
       op: 'gte',
-      args: ['event_date', '2026-10-20'],
+      args: ['events.event_date', '2026-10-20'],
     });
     // 只數這個學生、本 org、請假狀態
     const rec = calls.filter((c) => c.table === 'attendance_records');
@@ -173,11 +164,15 @@ describe('GET /api/leaves/:id/impact', () => {
     );
   });
 
-  it('truncate（進行中）：從今天起算 —— 昨天以前已點名的那堂不在範圍', async () => {
+  it('truncate（進行中）：從今天起算 —— 昨天以前要還原的那堂不在範圍', async () => {
     const { app, calls } = setup();
     const res = await app.request(`/${LEAVE}/impact?mode=truncate`);
-    expect(calls).toContainEqual({ table: 'events', op: 'gte', args: ['event_date', TODAY] });
-    expect(await res.json()).toEqual({ data: { revertCount: 2, keptCount: 0 } });
+    expect(calls).toContainEqual({
+      table: 'attendance_records',
+      op: 'gte',
+      args: ['events.event_date', TODAY],
+    });
+    expect(await res.json()).toEqual({ data: { clearCount: 2, restoreCount: 0 } });
   });
 
   it('找不到（含別 org）→ 404', async () => {
@@ -189,7 +184,7 @@ describe('GET /api/leaves/:id/impact', () => {
   it('受限管理員、學生不在範圍 → 403，不數', async () => {
     const { app, calls } = setup({ campusScope: ['campus-1'], inScope: false });
     expect((await app.request(`/${LEAVE}/impact`)).status).toBe(403);
-    expect(calls.some((c) => c.table === 'events')).toBe(false);
+    expect(calls.some((c) => c.table === 'attendance_records')).toBe(false);
   });
 });
 
@@ -233,10 +228,9 @@ describe('取消請假的邊界（#1910 二讀）', () => {
     const calls: Array<{ table: string; op: string; args: unknown[] }> = [];
     const result = (table: string, ops: Array<{ op: string; args: unknown[] }>) => {
       if (table === 'events') return events;
-      if (table === 'attendance_records') {
-        const ids = (ops.find((o) => o.op === 'in')?.args[1] ?? []) as string[];
-        return ids.map((event_id) => ({ event_id, id: `rec-${event_id}` }));
-      }
+      // 每個事件都有一筆 on_leave、請假前沒有紀錄；事件條件在 embed 裡（#2231）
+      if (table === 'attendance_records' && ops.every((o) => o.op !== 'delete'))
+        return events.map((e) => ({ id: `rec-${e['id']}`, replaced_status: null, events: e }));
       return [];
     };
     const supabase = {
@@ -349,15 +343,15 @@ describe('取消請假的邊界（#1910 二讀）', () => {
       ],
     );
     const res = await app.request(`/${LEAVE}/impact?mode=full`);
-    expect(await res.json()).toEqual({ data: { revertCount: 1, keptCount: 0 } });
+    expect(await res.json()).toEqual({ data: { clearCount: 1, restoreCount: 0 } });
   });
 
   // 計畫席讀 diff：讀失敗不能回 0／0 —— 前端會說「不影響任何出缺席」
-  it.each(['events', 'attendance_records'])('預覽：%s 讀失敗 → 500，不回猜的 0', async (table) => {
+  it('預覽：讀失敗 → 500，不回猜的 0', async () => {
     const { app } = routeApp(
       leaveRow(),
       [{ id: 'e23', event_date: TODAY, attendance_taken_at: null, sessions: { id: 's1' } }],
-      table,
+      'attendance_records',
     );
     const res = await app.request(`/${LEAVE}/impact?mode=full`);
     expect(res.status).toBe(500);

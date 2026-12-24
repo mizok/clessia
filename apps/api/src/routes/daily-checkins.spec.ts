@@ -644,7 +644,12 @@ describe('DELETE /api/daily-checkins/:id', () => {
     responsible?: string;
     retroDays?: number;
   }) {
-    const calls: Array<{ table: string; op: string; filters: Array<[string, unknown]> }> = [];
+    const calls: Array<{
+      table: string;
+      op: string;
+      filters: Array<[string, unknown]>;
+      payload?: Record<string, unknown>;
+    }> = [];
     const queriedTables: string[] = [];
 
     const supabase = {
@@ -684,8 +689,8 @@ describe('DELETE /api/daily-checkins/:id', () => {
             calls.push({ table, op: 'delete', filters });
             return query;
           },
-          update: () => {
-            calls.push({ table, op: 'update', filters });
+          update: (payload: Record<string, unknown>) => {
+            calls.push({ table, op: 'update', filters, payload });
             return query;
           },
           insert: () => Promise.resolve({ error: null }),
@@ -745,9 +750,11 @@ describe('DELETE /api/daily-checkins/:id', () => {
       true,
     );
     // 改成 absent 就是替沒發生過的判斷寫一個答案
-    expect(calls.some((call) => call.table === 'attendance_records' && call.op === 'update')).toBe(
-      false,
-    );
+    // （唯一的 update 是清掉請假記的原值，#3228 —— 不碰 status）
+    const updates = calls.filter((c) => c.table === 'attendance_records' && c.op === 'update');
+    expect(updates.map((c) => Object.keys(c.payload ?? {}))).toEqual([
+      ['replaced_status', 'replaced_by', 'replaced_by_role'],
+    ]);
     expect(calls.some((call) => call.table === 'daily_checkins' && call.op === 'delete')).toBe(
       true,
     );

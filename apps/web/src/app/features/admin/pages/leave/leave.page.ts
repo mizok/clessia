@@ -619,10 +619,9 @@ export class LeavePage implements OnInit {
 
   private openPastDelete(record: LeaveRequest, impact: string): void {
     this.confirm('取消歷史請假', {
-      // 舊文案寫「同步恢復對應課堂的出勤狀態」—— 與 rules §6／API 不符：已點過名的日子不動
       message:
         `${record.studentName} 的請假（${record.startDate} ~ ${record.endDate}）已經結束。\n` +
-        `取消後，還沒點名的日子，請假紀錄會被刪掉、回到「還沒點名」；已經點過名的日子不會動。` +
+        `取消後，請假前已經有出缺席的課會恢復原樣，其他的課回到「還沒點名」。` +
         `${impact}\n` +
         `此操作無法復原。`,
       acceptLabel: '確認刪除',
@@ -649,8 +648,8 @@ export class LeavePage implements OnInit {
     this.confirm('取消進行中假期', {
       message:
         `${record.studentName} 的假目前進行中（${record.startDate} ~ ${record.endDate}）。\n` +
-        `・取消剩餘假期：保留到 ${yesterday}，今天起還沒點名的課回到「還沒點名」。\n` +
-        `・完全刪除：整張假撤銷；還沒點名的日子都回到「還沒點名」，已經點過名的日子不會動。` +
+        `・取消剩餘假期：保留到 ${yesterday}，今天起的課恢復成請假前的樣子。\n` +
+        `・完全刪除：整張假撤銷；請假前已經有出缺席的課會恢復原樣，其他的課回到「還沒點名」。` +
         // 這一窗的數字是「取消剩餘假期」的；完全刪除的數字在下一窗
         (impact ? `\n取消剩餘假期${impact.trim().replace('實際會動到', '')}` : ''),
       acceptLabel: '取消剩餘假期',
@@ -676,7 +675,7 @@ export class LeavePage implements OnInit {
     this.confirm('完全刪除請假紀錄', {
       message:
         `確定要完全刪除 ${record.studentName} 的請假紀錄（${record.startDate} ~ ${record.endDate}）？\n` +
-        `整張假都會撤銷：還沒點名的日子（含已過去的）回到「還沒點名」，已經點過名的日子不會動。` +
+        `整張假都會撤銷（含已過去的日子）：請假前已經有出缺席的課會恢復原樣，其他的課回到「還沒點名」。` +
         `${impact}\n` +
         `此操作無法復原。`,
       acceptLabel: '確認完全刪除',
@@ -754,10 +753,10 @@ function weekdayOf(date: string): string {
 }
 
 /** 預覽的那一句（#1100 #33）。0／0 也要說 —— 「沒有任何紀錄會動」本身就是使用者要的答案 */
-export function impactLine(i: { revertCount: number; keptCount: number }): string {
-  if (i.revertCount === 0 && i.keptCount === 0) return '目前沒有任何出缺席紀錄會被改動。';
+export function impactLine(i: { clearCount: number; restoreCount: number }): string {
+  if (i.clearCount === 0 && i.restoreCount === 0) return '目前沒有任何出缺席紀錄會被改動。';
   const parts = [];
-  if (i.revertCount > 0) parts.push(`${i.revertCount} 堂會回到「還沒點名」`);
-  if (i.keptCount > 0) parts.push(`${i.keptCount} 堂已點名，維持請假`);
+  if (i.restoreCount > 0) parts.push(`${i.restoreCount} 堂會恢復成請假前的出缺席`);
+  if (i.clearCount > 0) parts.push(`${i.clearCount} 堂會回到「還沒點名」`);
   return `實際會動到：${parts.join('、')}。`;
 }

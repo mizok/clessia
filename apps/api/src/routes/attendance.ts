@@ -16,6 +16,7 @@ import {
   leaveCoversSession,
   toLeaveWindow,
 } from '../lib/leave-covers-session';
+import { splitReplacedRecords } from '../lib/leave-attendance';
 import { buildStudentDay, leavesTouchingSessions } from '../lib/student-day';
 import { requireRoles } from '../middleware/auth';
 import { isCancelledSession, toSessionRows } from '../lib/cancelled-session';
@@ -789,6 +790,18 @@ app.openapi(
       }));
     }
 
+    // 補寫會蓋掉刷卡寫的出席時，記住原值（#3228）；其餘照舊一次寫完
+    const inferred = await splitReplacedRecords(supabase, orgId, inferredLeaveRecords, 'system');
+    if (inferred.error) {
+      return c.json({ error: '儲存出勤失敗', message: inferred.error.message }, 500);
+    }
+    if (inferred.replacing.length > 0) {
+      const { error } = await supabase
+        .from('attendance_records')
+        .upsert(inferred.replacing, { onConflict: 'event_id,student_id' });
+      if (error) return c.json({ error: '儲存出勤失敗', message: error.message }, 500);
+    }
+
     const records = [
       ...updates.map((u) => ({
         org_id: orgId,
@@ -798,7 +811,7 @@ app.openapi(
         recorded_by: userId,
         recorded_by_role: resolveRecordedByRole(c.get('roles') ?? []),
       })),
-      ...inferredLeaveRecords,
+      ...inferred.plain,
     ];
 
     const { error: upsertError } = await supabase
@@ -852,7 +865,7 @@ app.openapi(
 
     // `records.length` 不是 `updates.length` —— 補寫的請假紀錄也是真的寫進去的筆數，
     // 少算等於告訴老師「存了 2 筆」但資料庫其實動了 3 筆。
-    return c.json({ updated: records.length, takenAt }, 200);
+    return c.json({ updated: records.length + inferred.replacing.length, takenAt }, 200);
   },
 );
 
