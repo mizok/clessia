@@ -431,6 +431,40 @@ describe('POST /api/me/leaves', () => {
       expect(out.record).toBe('on_leave');
     });
 
+    it.each([
+      ['班表 19:00、當堂改到 14:00：已經開始，不動', '19:00:00', '14:00:00', 'present', 1],
+      ['班表 14:00、當堂改到 19:00：還沒開始，改成請假', '14:00:00', '19:00:00', 'on_leave', 0],
+    ])('當堂改過時間看改過的（現在 15:00）：%s', async (_, planned, actual, status, skipped) => {
+      const moved = session('s-moved', MATH, '2026-10-20');
+      const db = seed({
+        sessions: [
+          {
+            ...moved,
+            start_time: planned,
+            events: { event_date: '2026-10-20', start_time: actual, end_time: '21:00:00' },
+          },
+          session('s-tonight', MATH, '2026-10-20'),
+        ],
+        attendance_records: [
+          { org_id: ORG, student_id: MY_CHILD, event_id: 'ev-s-moved', status: 'present' },
+        ],
+      });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-10-20T15:00:00+08:00'));
+      let out: Awaited<ReturnType<typeof submit>>;
+      try {
+        out = await submit({ startDate: '2026-10-20', endDate: '2026-10-20' }, db);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(out.status).toBe(201);
+      expect(out.body.data.skippedAttendedCount).toBe(skipped);
+      expect(Object.fromEntries(out.records.map((r) => [r['event_id'], r['status']]))).toEqual({
+        'ev-s-moved': status,
+        'ev-s-tonight': 'on_leave',
+      });
+    });
+
     it('同一天下午那堂上完出席、晚上那堂還沒開始：下午不動、晚上改成請假', async () => {
       const db = seed({
         attendance_records: ['ev-s-eng-1020', 'ev-s-math-1020'].map((event_id) => ({
