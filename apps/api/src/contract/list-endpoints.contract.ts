@@ -176,6 +176,7 @@ const PARAMS: Record<string, string> = {
   '/api/scores/student/{studentId}/summary studentId': '{student}',
   '/api/scores/class/{classId}/exam/{examId} classId': '{examClass}',
   '/api/scores/class/{classId}/exam/{examId} examId': '{academyExam}',
+  '/api/enrollments/{id}/withdrawal-today id': '{enrollment}',
   '/api/invoices/{id} id': '{invoice}',
   // #2962 第 6 列：學生檔案帳單章（清單＋同一份加總的摘要）
   '/api/invoices/student/{studentId} studentId': '{student}',
