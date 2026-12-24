@@ -310,7 +310,7 @@
                       <!-- 課程列勾選框＝這門課的班全選（#3051）。只在批次處理出現（#3061）：寬 0 → 28 過渡 150ms，
                            平常 -mr-2 抵掉 gap-2，不留空欄；批次時沒有班可勾就不出框，但留位置讓課名對齊 -->
                       <span
-                        class="grid shrink-0 place-items-center transition-[width,margin] duration-150 motion-reduce:transition-none"
+                        class="grid shrink-0 place-items-center transition-[width,margin] duration-(--motion-short) motion-reduce:transition-none"
                         [class.w-7]="batchMode()"
                         [class.w-0]="!batchMode()"
                         [class.-mr-2]="!batchMode()"
@@ -373,7 +373,7 @@
                     </div>
                     <!-- 手機第二行對齊課名：批次 28＋8＋chevron 12＋8＝56，平常 20 -->
                     <span
-                      class="col-start-1 row-start-2 text-md text-zinc-600 transition-[padding] duration-150 motion-reduce:transition-none wide:col-start-2 wide:row-start-1 wide:pl-0"
+                      class="col-start-1 row-start-2 text-md text-zinc-600 transition-[padding] duration-(--motion-short) motion-reduce:transition-none wide:col-start-2 wide:row-start-1 wide:pl-0"
                       [class.pl-14]="batchMode()"
                       [class.pl-5]="!batchMode()"
                     >
@@ -432,7 +432,7 @@
 
                   <!-- 班級（A6 .crs__body）：收合用 grid-template-rows 1fr↔0fr 做高度動畫 -->
                   <div
-                    class="grid transition-[grid-template-rows] duration-250 ease-(--arrive)"
+                    class="grid transition-[grid-template-rows] duration-(--motion-expand) ease-(--arrive)"
                     [style.grid-template-rows]="collapsed ? '0fr' : '1fr'"
                     [attr.inert]="collapsed ? '' : null"
                   >

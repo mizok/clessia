@@ -1,3 +1,5 @@
+import { motionMs } from './motion.util';
+
 /** 兩格間隔小於這個就算「畫得順了」（60Hz 一格 16.7ms，120Hz 8.3ms） */
 const STEADY_FRAME_MS = 40;
 /** 最多等這麼久：一直卡也要出來，寧可少一段動畫，不能讓人等 */
@@ -28,17 +30,18 @@ export function enterOverlay(el: HTMLElement): void {
 }
 
 const LEAVING = 'overlay-motion--leaving';
-/** 退場最多等這麼久就關（--motion-exit 140ms 的兩倍）：沒有動畫、過渡被吃掉、分頁在背景都不會卡著不關 */
-const MAX_LEAVE_MS = 280;
+/** 退場最多等 --motion-exit 的這麼多倍就關（140ms → 280ms，跟著 --motion-scale 走，放慢時不會截斷退場）：
+ * 沒有動畫、過渡被吃掉、分頁在背景都不會卡著不關 */
+const MAX_LEAVE_TIMES = 2;
 /** 每次退場一個號碼：反轉後再退場時，上一輪的計時器到了不能把新的這輪提早關掉 */
 const leaveRun = new WeakMap<HTMLElement, number>();
 
 /**
  * 關 popover／原生 dialog 用這支，不要直接 hidePopover()／close()（#3173、#3175，styles.css `.overlay-motion--leaving`）：
  * WebKit 沒有 `overlay`，關的當下就離開 top layer、display 變 none，退場一格都沒有。
- * 所以還開著時先加 `--leaving` 退回起點，過渡跑完（最多 MAX_LEAVE_MS）才真的關。
+ * 所以還開著時先加 `--leaving` 退回起點，過渡跑完（最多 --motion-exit 兩倍）才真的關。
  * 關著的 dialog、沒有元素（`this.x()?.nativeElement` 還沒畫）直接略過；popover 由呼叫端確認它開著
- * （jsdom 不認 `:popover-open`）。不略過的話 `--leaving` 會掛在關著的元素上，280ms 內再打開就帶著它開、然後被關掉。
+ * （jsdom 不認 `:popover-open`）。不略過的話 `--leaving` 會掛在關著的元素上，那段時間內再打開就帶著它開、然後被關掉。
  * 退場中再呼叫不會重來。
  * 退場中被別的路關掉了（Chromium 第二次 Esc 不給取消、原生直接關）：收掉這一輪，計時器到了不再動它。
  */
@@ -71,7 +74,10 @@ export function leaveOverlay(el: HTMLElement | null | undefined): void {
   el.addEventListener('close', onClosedElsewhere);
   el.addEventListener('toggle', onClosedElsewhere);
   const done = Promise.all(leaving.map((a) => a.finished.catch(() => undefined)));
-  void Promise.race([done, new Promise((r) => setTimeout(r, MAX_LEAVE_MS))]).then(() => {
+  void Promise.race([
+    done,
+    new Promise((r) => setTimeout(r, motionMs('--motion-exit') * MAX_LEAVE_TIMES)),
+  ]).then(() => {
     // 中途被 cancelLeave 反轉了、被別的路關掉了，或已經是下一輪：不關
     if (leaveRun.get(el) !== run || !el.classList.contains(LEAVING)) return;
     settle();

@@ -1032,8 +1032,8 @@
   }
   .selected-indicator--ready::after {
     transition:
-      transform 200ms var(--arrive),
-      width 200ms var(--arrive);
+      transform var(--motion-enter) var(--arrive),
+      width var(--motion-enter) var(--arrive);
   }
   @media (prefers-reduced-motion: reduce) {
     .selected-indicator--ready::after {
@@ -1132,17 +1132,40 @@
   :root {
     --arrive: cubic-bezier(0.23, 1, 0.32, 1);
     --leave: cubic-bezier(0.4, 0, 1, 1);
-    /* 時長只在這裡定（#2290 動態規則）：置中／浮層／側面板 200／140，貼底抽屜 240／160 */
-    --motion-enter: 0.2s;
-    --motion-exit: 0.14s;
-    --motion-sheet-enter: 0.24s;
-    --motion-sheet-exit: 0.16s;
+    /* 時長只在這裡定（#2290、#3201，盤點表在 kb/wiki/architecture/motion.md）。
+       **要調整全站節奏只動 --motion-scale**：空間移動與內容替換都乘它；狀態回饋（hover、按下）不乘。
+       TS 用 shared/utils/motion.util.ts 的 motionMs() 讀同一份。出場一律比進場短 */
+    --motion-scale: 1;
+    /* 置中／浮層／側面板、頁內切換、補位；貼底抽屜 */
+    --motion-enter: calc(0.2s * var(--motion-scale));
+    --motion-exit: calc(0.14s * var(--motion-scale));
+    --motion-sheet-enter: calc(0.24s * var(--motion-scale));
+    --motion-sheet-exit: calc(0.16s * var(--motion-scale));
+    /* 換頁：往深一層／返回；同層（選單切換、設定 tab） */
+    --motion-route-enter: calc(0.28s * var(--motion-scale));
+    --motion-route-exit: calc(0.2s * var(--motion-scale));
+    --motion-lateral-enter: calc(0.46s * var(--motion-scale));
+    --motion-lateral-exit: calc(0.4s * var(--motion-scale));
+    /* 新增的列；數字換值；撐高最長（appHeightFollow） */
+    --motion-list-enter: calc(0.24s * var(--motion-scale));
+    --motion-value: calc(0.17s * var(--motion-scale));
+    --motion-height-max: calc(0.5s * var(--motion-scale));
+    /* 小段位移（縮排、彈回）；展開收合；公開頁兩個面的平移 */
+    --motion-short: calc(0.15s * var(--motion-scale));
+    --motion-expand: calc(0.3s * var(--motion-scale));
+    --motion-pane: calc(0.32s * var(--motion-scale));
     /* 文字替換（appTextSwap，#1895／#2023）：使用者 10-23 嫌「淡入淡出很不明顯」，調慢、加重。出場仍比進場短 */
-    --text-swap-exit: 350ms;
-    --text-swap-enter: 650ms;
+    --text-swap-exit: calc(0.35s * var(--motion-scale));
+    --text-swap-enter: calc(0.65s * var(--motion-scale));
     --text-swap-blur: 8px;
     /* 遮罩邊緣柔的寬度：越寬「由左到右」越看得出方向 */
     --text-swap-edge: 40%;
+  }
+  /* 減少動態時還留著的只有彈出物的淡入淡出：不跟著倍率放慢 */
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --motion-scale: 1;
+    }
   }
 
   :where([popover], dialog) {
@@ -1250,12 +1273,12 @@
     block-size: 0;
     overflow: clip;
     transition:
-      block-size 0.14s var(--leave),
-      content-visibility 0.14s allow-discrete;
+      block-size var(--motion-exit) var(--leave),
+      content-visibility var(--motion-exit) allow-discrete;
   }
   :where(details[open])::details-content {
     block-size: auto;
-    transition-duration: 0.2s;
+    transition-duration: var(--motion-enter);
     transition-timing-function: var(--arrive);
   }
 
@@ -1399,7 +1422,7 @@
     view-transition-name: none !important;
   }
   ::view-transition-group(*.vt-seg) {
-    animation-duration: 200ms;
+    animation-duration: var(--motion-enter);
     animation-timing-function: var(--arrive);
   }
   .vt-seg {
@@ -1412,14 +1435,14 @@
     view-transition-class: vt-row;
   }
   ::view-transition-group(*.vt-row) {
-    animation-duration: 200ms;
+    animation-duration: var(--motion-enter);
     animation-timing-function: var(--arrive);
   }
   ::view-transition-new(*.vt-row):only-child {
-    animation: 240ms var(--arrive) both vt-row-new;
+    animation: var(--motion-list-enter) var(--arrive) both vt-row-new;
   }
   ::view-transition-old(*.vt-row):only-child {
-    animation: 140ms var(--leave) both vt-fade-out;
+    animation: var(--motion-exit) var(--leave) both vt-fade-out;
   }
   @keyframes vt-row-new {
     from {
@@ -1453,29 +1476,29 @@
      減少動態不在這裡處理 —— route-transition.ts 直接 skipTransition()，畫面瞬間換。 */
   /* group 的預設是瀏覽器的 250ms ease，對齊進場的時長與曲線 */
   ::view-transition-group(route-content) {
-    animation-duration: 200ms;
+    animation-duration: var(--motion-enter);
     animation-timing-function: var(--arrive);
   }
   ::view-transition-old(route-content) {
-    animation: 140ms var(--leave) vt-fade-out both;
+    animation: var(--motion-exit) var(--leave) vt-fade-out both;
   }
   ::view-transition-new(route-content) {
-    animation: 200ms var(--arrive) vt-fade-in both;
+    animation: var(--motion-enter) var(--arrive) vt-fade-in both;
   }
   /* 同層（選單切換、設定 tab）的時長：當初只有淡入淡出、沒有位移（#1849 後新內容加了 12px，見下一段），200ms 太快 —— 兩頁上方都是橘帶，
      使用者回報「儀表板→學生看不出有動畫」（#1681，使用者 10-16 裁定 0.3–0.35 秒、不加位移）。
      當時定進 340ms、出 300ms；使用者 10-22 又說「可以再慢一點」（#1891）→ 進 460ms、出 400ms，出場仍比進場短（A6 原則）。
      預設值也被頁內切換（日／週、篩選）沿用，那些要維持快，所以時長都寫在帶方向的規則上。 */
   :root[data-route-dir='lateral']::view-transition-group(route-content) {
-    animation-duration: 460ms;
+    animation-duration: var(--motion-lateral-enter);
   }
   :root[data-route-dir='lateral']::view-transition-old(route-content) {
-    animation-duration: 400ms;
+    animation-duration: var(--motion-lateral-exit);
   }
   /* 同層也要一點方向感（#1849，使用者 10-22）：新內容固定從右邊 12px 淡入，比往深一層的 24px 小，兩種換頁
      分得出來；舊內容原地淡出（沿用預設的 vt-fade-out），不往左推 —— 推了會看起來像「返回」 */
   :root[data-route-dir='lateral']::view-transition-new(route-content) {
-    animation-duration: 460ms;
+    animation-duration: var(--motion-lateral-enter);
     animation-name: vt-in-right-near;
   }
   /* 往深一層／返回：進 280ms、出 200ms（原 200／140，#1891 放慢）。
@@ -1484,26 +1507,26 @@
   :root[data-route-dir='back']::view-transition-group(route-content),
   :root[data-route-dir='next']::view-transition-group(route-content),
   :root[data-route-dir='prev']::view-transition-group(route-content) {
-    animation-duration: 280ms;
+    animation-duration: var(--motion-route-enter);
   }
   :root[data-route-dir='forward']::view-transition-old(route-content),
   :root[data-route-dir='next']::view-transition-old(route-content) {
-    animation-duration: 200ms;
+    animation-duration: var(--motion-route-exit);
     animation-name: vt-out-left;
   }
   :root[data-route-dir='forward']::view-transition-new(route-content),
   :root[data-route-dir='next']::view-transition-new(route-content) {
-    animation-duration: 280ms;
+    animation-duration: var(--motion-route-enter);
     animation-name: vt-in-right;
   }
   :root[data-route-dir='back']::view-transition-old(route-content),
   :root[data-route-dir='prev']::view-transition-old(route-content) {
-    animation-duration: 200ms;
+    animation-duration: var(--motion-route-exit);
     animation-name: vt-out-right;
   }
   :root[data-route-dir='back']::view-transition-new(route-content),
   :root[data-route-dir='prev']::view-transition-new(route-content) {
-    animation-duration: 280ms;
+    animation-duration: var(--motion-route-enter);
     animation-name: vt-in-left;
   }
   @keyframes vt-out-left {

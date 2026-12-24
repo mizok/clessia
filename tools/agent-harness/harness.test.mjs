@@ -18,6 +18,7 @@ import { dualTrackTables } from './lib/dual-track-table.mjs';
 import { touchTargetViolations } from './lib/touch-target.mjs';
 import { ariaIconButtonViolations } from './lib/aria-icon-button.mjs';
 import { hoverUnderlineIconViolations } from './lib/hover-underline-icon.mjs';
+import { motionLiteralViolations } from './lib/motion-literal.mjs';
 import { pendingWrites, toRepoPath } from './lib/hook-io.mjs';
 import { missingUserSkills } from './lib/user-skills.mjs';
 import { matchWriteRules, routeHints } from './lib/rules.mjs';
@@ -1344,6 +1345,31 @@ test('手機優先：countDesktopFirst 數的是次數，給人看規模用', ()
 // 改回去的症狀不是報錯，是**最嚴重的那類違規再也抓不到**（它們沒有數字可抓）。
 
 const tt = (source) => touchTargetViolations([{ path: 'a.scss', source }]).map((v) => v.kind);
+
+// ── #3201 動態時長走 token ───────────────────────────────────────────────────────────
+const ml = (text) => motionLiteralViolations([{ path: 'a', text }]).length;
+
+test('#3201：超過 150ms 的字面時長就紅；token、150ms 以內、無限循環、註解不紅', () => {
+  for (const bad of [
+    'class="transition-[left] duration-200"',
+    'class="duration-[320ms]"',
+    'class="[transition:opacity_0.3s_ease]"',
+    'class="animate-[overlay-arrive_200ms_var(--arrive)]"',
+    '.a { transition: opacity 0.1s, left 0.2s; }',
+    '.a { animation-duration: 280ms; }',
+    'el.animate(k, { duration: 320, easing });',
+    "el.style.transition = 'transform 200ms';",
+  ])
+    assert.equal(ml(bad), 1, bad);
+  for (const ok of [
+    'class="duration-150 duration-[120ms] duration-(--motion-enter)"',
+    '.a { transition: left var(--motion-enter) var(--arrive); }',
+    '.a { animation: spin 0.8s linear infinite; }',
+    '/* transition: left 200ms; */',
+    "el.animate(k, { duration: motionMs('--motion-enter') });",
+  ])
+    assert.equal(ml(ok), 0, ok);
+});
 
 // ── #3050 hover 底線只畫在文字上 ─────────────────────────────────────────────────────
 const hu = (text) => hoverUnderlineIconViolations([{ path: 'a.html', text }]).length;

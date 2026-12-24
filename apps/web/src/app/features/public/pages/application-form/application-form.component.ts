@@ -40,6 +40,7 @@ import {
 import { PublicFormsService, type CaptchaConfig } from './public-forms.service';
 import { BackdropCloseDirective } from '@shared/directives/backdrop-close.directive';
 import { leaveOverlay } from '@shared/utils/overlay-enter.util';
+import { motionMs } from '@shared/utils/motion.util';
 
 type View = 'form' | 'done' | 'disabled' | 'load-failed';
 
@@ -413,7 +414,7 @@ export class ApplicationFormComponent {
         { transform: 'translateX(4px)' },
         { transform: 'none' },
       ],
-      { duration: 320, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
+      { duration: motionMs('--motion-pane'), easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
     );
   }
 

@@ -137,6 +137,22 @@ describe('leaveOverlay（#3173：WebKit 沒有 overlay，先滑出、滑完才 h
     expect(hidePopover).toHaveBeenCalledTimes(1);
   });
 
+  it('倍率放慢，退場上限跟著變（#3201）：1.5 倍時約 420ms 才關', async () => {
+    vi.useFakeTimers();
+    const root = document.documentElement.style;
+    root.setProperty('--motion-exit', 'calc(0.14s * 1.5)');
+    try {
+      const { el, hidePopover } = openPopover();
+      leaveOverlay(el);
+      await vi.advanceTimersByTimeAsync(418);
+      expect(hidePopover).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(3);
+      expect(hidePopover).toHaveBeenCalledTimes(1);
+    } finally {
+      root.removeProperty('--motion-exit');
+    }
+  });
+
   it('退場中再叫一次（連點遮罩）：不重來、只關一次', async () => {
     const { el, hidePopover, finish } = openPopover();
     leaveOverlay(el);
