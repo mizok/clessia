@@ -174,6 +174,73 @@ describe('StudentsPage', () => {
       expect(el().querySelector('[data-testid="campus-chips"]')).toBeNull();
     });
 
+    // #3192 底部列分頁常駐：離開時被收進快取、不銷毀
+    it('分頁常駐：pause 放掉分校計數（別頁的「全部分校」不被算錯）；resume 拿回並安靜重抓（不變淡）', () => {
+      answer(open);
+      const calls = studentsServiceMock.list.mock.calls.length;
+      component.onTabPause();
+      expect(ctx().inUse()).toBe(false);
+      component.onTabResume();
+      fixture.detectChanges();
+      expect(ctx().allowAll()).toBe(true);
+      expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
+      expect(component.loading()).toBe(false);
+      expect(line()).toBe('全部分校 · 東區分校 18、西區分校 12，2 位還沒報名。');
+    });
+
+    it('分頁常駐：離開期間頂欄分校被別頁換成單一間又換回全部——回來只安靜重抓那一次', () => {
+      answer(open);
+      component.onTabPause();
+      ctx().select('campus-1');
+      ctx().id(); // 殼的頂欄一直在讀，這裡替它讀一下
+      ctx().select(null);
+      const calls = studentsServiceMock.list.mock.calls.length;
+      component.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
+    });
+
+    // #3196 二讀：真實導航時 detach 與 attach 之間會跑變更偵測，分校訂閱看得到中間值
+    it('全部分校下離開期間不打請求', () => {
+      answer(open);
+      const before = studentsServiceMock.list.mock.calls.length;
+      component.onTabPause();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(studentsServiceMock.list.mock.calls.length).toBe(before);
+    });
+
+    it('全部分校下離開→回來（中間跑過變更偵測）：只安靜重抓一次、不變淡', () => {
+      answer(open);
+      component.onTabPause();
+      TestBed.tick();
+      fixture.detectChanges();
+      const calls = studentsServiceMock.list.mock.calls.length;
+      component.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
+      expect(component.loading()).toBe(false);
+    });
+
+    it('離開期間頂欄真的換成西區：回來帶西區查一次（換分校那條）', () => {
+      answer(open);
+      component.onTabPause();
+      TestBed.tick();
+      fixture.detectChanges();
+      ctx().select('campus-2');
+      TestBed.tick();
+      fixture.detectChanges();
+      const calls = studentsServiceMock.list.mock.calls.length;
+      component.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(studentsServiceMock.list.mock.calls.length).toBe(calls + 1);
+      expect(pending.at(-1)?.params.campusIds).toEqual(['campus-2']);
+      pickCampus(null);
+    });
+
     it('頂欄全部分校：不帶分校查（含還沒報名的）；色面寫各校人數與沒報名的人數', () => {
       expect(pending[0].params.campusIds).toEqual([]);
       expect(pending[0].params.includeUnassigned).toBeUndefined();
@@ -1337,6 +1404,15 @@ describe('StudentsPage', () => {
       expect(slash(other).defaultPrevented).toBe(false);
       expect(document.activeElement).toBe(other);
       other.remove();
+    });
+
+    it('分頁常駐離開期間（別頁）按「/」：不吞掉（#3196 二讀）', () => {
+      respond([row('a', '王一', 'J3')]);
+      component.onTabPause();
+      const e = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+      document.body.dispatchEvent(e);
+      expect(e.defaultPrevented).toBe(false);
+      component.onTabResume();
     });
   });
 

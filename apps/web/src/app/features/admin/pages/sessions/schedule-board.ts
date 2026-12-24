@@ -18,7 +18,8 @@ import { MessageService, type MenuItem } from 'primeng/api';
 import { DialogService } from 'primeng/dynamicdialog';
 
 import { LIVE_REFRESH_STAFF_MS, liveRefresh } from '@core/live-refresh';
-import { CampusContextService } from '@core/campus-context.service';
+import { CampusContextService, type CampusUse } from '@core/campus-context.service';
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { ClassesService } from '@core/classes.service';
 import { CoursesService, type Course } from '@core/courses.service';
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
@@ -117,7 +118,7 @@ const FILTER_KEYS = {
  * 單堂的 ⋯ 與它開的對話框、「全部異動」抽屜。兩頁只差查哪段日期與怎麼畫（12-05 週總覽獨立成頁）。
  */
 @Directive()
-export abstract class ScheduleBoard implements OnInit {
+export abstract class ScheduleBoard implements OnInit, TabLifecycle {
   protected readonly refData = inject(ReferenceDataService);
   protected readonly classesService = inject(ClassesService);
   protected readonly coursesService = inject(CoursesService);
@@ -180,8 +181,11 @@ export abstract class ScheduleBoard implements OnInit {
     () => {
       if (!this.picking()) this.loadSessions(true);
     },
-    () => this.picking(),
+    () => this.picking() || !this.tabActive,
   );
+  /** 底部列分頁常駐（#3192，管理端課表）：被收進快取時 false，自動重讀不打 */
+  private tabActive = true;
+  private readonly campus: CampusUse;
   private loadSub?: Subscription;
 
   // Filter options — campuses & teachers come from shared cache
@@ -470,11 +474,12 @@ export abstract class ScheduleBoard implements OnInit {
 
   // ── Lifecycle ──────────────────────────────────────────────────────────
   constructor() {
-    this.campusCtx.use();
+    this.campus = this.campusCtx.use();
     this.watchChangesFragment();
     // 第一次（ngOnInit 之後的第一輪變更偵測）就是初次載入；之後是頂欄換了分校
     let first = true;
-    toObservable(this.campusCtx.id)
+    // 讀 campus.id 不讀 campusCtx.id：常駐離開期間停在原值，不在背後當成換分校（#3196）
+    toObservable(this.campus.id)
       .pipe(takeUntilDestroyed())
       .subscribe(() => {
         if (first) {
@@ -1014,6 +1019,19 @@ export abstract class ScheduleBoard implements OnInit {
         this.students.set([]);
       },
     });
+  }
+
+  /** 底部列分頁常駐（#3192）：離開時停自動重讀、放掉分校計數 */
+  onTabPause(): void {
+    this.tabActive = false;
+    this.campus.pause();
+  }
+
+  /** 回來：同自動重讀那條安靜重讀（批次勾選中不動，免得勾選被清掉） */
+  onTabResume(): void {
+    this.tabActive = true;
+    // 離開期間真的換了分校：交給分校訂閱走換分校那條
+    if (!this.campus.resume() && !this.picking()) this.loadSessions(true);
   }
 
   /** `quiet`＝自動／手動重讀：不清成讀取中、不離開批次、失敗時留著舊資料（「資料舊了」那行在講） */

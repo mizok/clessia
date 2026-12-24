@@ -1737,6 +1737,76 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
     });
   });
 
+  // #3192 底部列分頁常駐：離開時被收進快取、不銷毀
+  describe('分頁常駐（#3192）', () => {
+    it('pause：30 秒到了不重讀、頂欄不算在用分校；resume：立刻安靜重讀一次（不清回骨架）、計數拿回', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      try {
+        await setup({ expected: [missing('a', '甲')] });
+        const ctx = TestBed.inject(CampusContextService);
+        const page = fixture.componentInstance;
+        const before = workbenchMock.mock.calls.length;
+        page.onTabPause();
+        expect(ctx.inUse()).toBe(false);
+        vi.advanceTimersByTime(90_000);
+        fixture.detectChanges();
+        expect(workbenchMock.mock.calls.length).toBe(before);
+
+        page.onTabResume();
+        fixture.detectChanges();
+        expect(ctx.inUse()).toBe(true);
+        expect(workbenchMock.mock.calls.length).toBe(before + 1);
+        expect(q('band-skeleton')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('pause：回到前景（超過 5 分鐘）也不重讀', async () => {
+      await setup({ expected: [missing('a', '甲')] });
+      const page = fixture.componentInstance;
+      const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      try {
+        page.onTabPause();
+        (page as unknown as { lastLoadedAt: number }).lastLoadedAt = Date.now() - 6 * 60_000;
+        const before = workbenchMock.mock.calls.length;
+        document.dispatchEvent(new Event('visibilitychange'));
+        fixture.detectChanges();
+        expect(workbenchMock.mock.calls.length).toBe(before);
+      } finally {
+        visible.mockRestore();
+      }
+    });
+
+    // #3196 二讀：頂欄全部分校時，全域分校會隨在用的頁跳（日常頁＝第一間、報表頁＝全部）
+    it('全部分校下切到報表頁（中間跑過變更偵測）：背後不清、不重讀；回來只安靜重讀一次', async () => {
+      await setup({ expected: [missing('a', '甲')] });
+      campuses.set([
+        { id: 'campus-a', name: '文山' },
+        { id: 'campus-b', name: '景美' },
+      ]);
+      const ctx = TestBed.inject(CampusContextService);
+      ctx.select(null);
+      fixture.detectChanges();
+      const page = fixture.componentInstance;
+      page.onTabPause();
+      const report = TestBed.runInInjectionContext(() => ctx.use({ allowAll: true }));
+      const before = workbenchMock.mock.calls.length;
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(ctx.id()).toBeNull();
+      expect(workbenchMock.mock.calls.length).toBe(before);
+      expect(text('headline')).not.toBe('');
+      report.pause();
+      page.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(workbenchMock.mock.calls.length).toBe(before + 1);
+      expect(workbenchMock).toHaveBeenLastCalledWith({ date: TODAY, campusId: 'campus-a' });
+      expect(q('band-skeleton')).toBeNull();
+    });
+  });
+
   // #3154 手機減法 B（盤點表 kb/wiki/specs/sitemap/_shared/mobile-subtraction.md）：只動手機，桌機不變
   describe('手機減法（#3154）', () => {
     /** 手機寬（< 861）：所有 media query 都不成立（含減少動態） */

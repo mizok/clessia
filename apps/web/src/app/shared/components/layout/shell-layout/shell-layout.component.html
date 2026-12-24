@@ -147,10 +147,15 @@
     -->
     <main
       class="shell-content @container/shell-content flex flex-1 flex-col overflow-x-hidden overflow-y-auto bg-zinc-50 has-[app-page-open,.form-page]:bg-white not-has-[app-page-open,.form-page]:p-3 not-has-[app-page-open,.form-page]:pb-2 not-has-[app-page-open,.form-page]:sm:p-8 max-[640.02px]:has-[.page-actions\_\_dock]:pb-(--tray-clearance)"
+      #content
       (scroll)="onScroll($event)"
       [appTabSwipe]="nav.bottomItems()"
     >
-      <router-outlet />
+      <router-outlet
+        (activate)="onTabActivate()"
+        (attach)="onTabAttach($event)"
+        (detach)="onTabDetach($event)"
+      />
     </main>
   </div>
 

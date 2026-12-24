@@ -23,6 +23,12 @@ export type SwipeDirection = 'next' | 'prev';
  */
 export const SWIPE_DIR_INFO = 'swipeDir';
 
+/**
+ * 跟手預覽（#3192）已經把新頁滑到定位才導航：同一個 `extras.info` 帶 `{ [TAB_PAGER_INFO]: true }`，
+ * 這次換頁的 VT 直接 skip——再疊一段 VT 會抖。
+ */
+export const TAB_PAGER_INFO = 'tabPager';
+
 function swipeDirOf(info: unknown): SwipeDirection | null {
   const v = (info as Record<string, unknown> | null | undefined)?.[SWIPE_DIR_INFO];
   return v === 'next' || v === 'prev' ? v : null;
@@ -89,6 +95,7 @@ export function routeDirection(fromDepth: number, toDepth: number): RouteDirecti
  *   換頁 VT 會在面板動到一半時把整頁凍成快照、再把內容區淡進來 —— 看起來是外框瞬間出現、
  *   內容慢慢變實（#2292，使用者 11-05 錄影）。
  * - **窄螢幕、前後都在自己有轉場的殼層裡**（`NARROW_OWN_TRANSITION`）：也 `skipTransition()`。
+ * - **跟手預覽已滑完**（`extras.info` 帶 `TAB_PAGER_INFO`）：也 `skipTransition()`。
  * - 其餘情況：把方向寫到 `<html>`，transition 結束後拿掉。這次導航的 `extras.info` 帶了滑動方向
  *   （`SWIPE_DIR_INFO`）就用它，沒有照段數算。本函式在注入情境裡跑（router 的約定），所以能 `inject(Router)`。
  *
@@ -96,7 +103,12 @@ export function routeDirection(fromDepth: number, toDepth: number): RouteDirecti
  * 有 VT 但沒有 types；屬性在所有支援 VT 的瀏覽器上都成立。
  */
 export function onRouteViewTransition({ transition, from, to }: ViewTransitionInfo): void {
+  const info = inject(Router).currentNavigation()?.extras.info as
+    | Record<string, unknown>
+    | null
+    | undefined;
   if (
+    info?.[TAB_PAGER_INFO] === true ||
     samePage(from, to) ||
     matchMedia('(prefers-reduced-motion: reduce)').matches ||
     (ownsNarrowTransition(from) && ownsNarrowTransition(to) && matchMedia(NARROW_QUERY).matches)
@@ -106,7 +118,7 @@ export function onRouteViewTransition({ transition, from, to }: ViewTransitionIn
   }
   const root = document.documentElement;
   const mine = ++latestRouteVt;
-  const swipe = swipeDirOf(inject(Router).currentNavigation()?.extras.info);
+  const swipe = swipeDirOf(info);
   root.setAttribute(ROUTE_DIR_ATTR, swipe ?? routeDirection(urlDepth(from), urlDepth(to)));
   // 不管成敗都要拿掉，但只在自己還是最後一個的時候（見 latestRouteVt）
   // then(成功, 失敗) 兩條都收：finished 在 update 拋例外時會 reject，`.finally` 會把它原樣傳成 unhandled rejection

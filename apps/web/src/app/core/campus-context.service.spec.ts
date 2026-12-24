@@ -1,6 +1,6 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { CampusContextService, campusScopeText } from './campus-context.service';
+import { CampusContextService, campusScopeText, type CampusUse } from './campus-context.service';
 import { ReferenceDataService } from './reference-data.service';
 
 @Component({ selector: 'daily-page', template: '' })
@@ -15,6 +15,12 @@ class ReportPage {
   constructor() {
     TestBed.inject(CampusContextService).use({ allowAll: true });
   }
+}
+
+/** 底部列常駐的日常頁（#3192）：留著 use() 的回傳，離開時 pause、回來 resume */
+@Component({ selector: 'kept-page', template: '' })
+class KeptDailyPage {
+  readonly campus: CampusUse = TestBed.inject(CampusContextService).use();
 }
 
 describe('CampusContextService（#1138 H2）', () => {
@@ -156,5 +162,80 @@ describe('campusScopeText', () => {
     );
     expect(campusScopeText(campuses, null, w)).toBeNull();
     expect(campusScopeText([], { total: 0, unassigned: 0, byCampus: {} }, w)).toBeNull();
+  });
+});
+
+describe('CampusContextService：常駐頁的 pause／resume（#3192）', () => {
+  const campuses = signal<{ id: string; name: string }[]>([]);
+  const ab = [
+    { id: 'a', name: '總校' },
+    { id: 'b', name: '二校' },
+  ];
+  function setup(stored: string | null) {
+    localStorage.clear();
+    if (stored) localStorage.setItem('clessia.campusContext', stored);
+    campuses.set([]);
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [{ provide: ReferenceDataService, useValue: { campuses, loadCampuses: vi.fn() } }],
+    });
+    return TestBed.inject(CampusContextService);
+  }
+
+  // 頁被收進快取不會銷毀，計數要靠 pause／resume 放與拿回
+  it('常駐頁 pause：不算在用（頂欄不出分校、報表頁照樣能選全部）；resume 拿回；重複呼叫只算一次', () => {
+    const ctx = setup(null);
+    campuses.set(ab);
+    const kept = TestBed.createComponent(KeptDailyPage).componentInstance;
+    expect(ctx.inUse()).toBe(true);
+    kept.campus.pause();
+    kept.campus.pause();
+    expect(ctx.inUse()).toBe(false);
+    TestBed.createComponent(ReportPage);
+    expect(ctx.allowAll()).toBe(true);
+    kept.campus.resume();
+    kept.campus.resume();
+    expect(ctx.allowAll()).toBe(false);
+  });
+
+  it('resume 重複呼叫只拿一次：連兩次 resume 後 pause 一次就不算在用', () => {
+    const ctx = setup(null);
+    const kept = TestBed.createComponent(KeptDailyPage).componentInstance;
+    kept.campus.resume();
+    kept.campus.resume();
+    kept.campus.pause();
+    expect(ctx.inUse()).toBe(false);
+  });
+
+  // #3196 二讀：頂欄「全部分校」時，全域 id 會隨在用的頁 null→第一間→null 來回跳
+  it('pause 期間 use() 給的 id 停在離開前的值；回來沒換分校 resume 回 false，真的換了回 true', () => {
+    const ctx = setup(null);
+    campuses.set(ab);
+    const kept = TestBed.createComponent(KeptDailyPage).componentInstance;
+    expect(kept.campus.id()).toBe('a'); // 日常頁：全部分校落到第一間
+    kept.campus.pause();
+    const report = TestBed.runInInjectionContext(() => ctx.use({ allowAll: true }));
+    expect(ctx.id()).toBeNull(); // 報表頁在用：全域變成全部
+    expect(kept.campus.id()).toBe('a');
+    report.pause();
+    expect(kept.campus.resume()).toBe(false);
+    expect(kept.campus.id()).toBe('a');
+
+    kept.campus.pause();
+    ctx.select('b');
+    expect(kept.campus.id()).toBe('a');
+    expect(kept.campus.resume()).toBe(true);
+    expect(kept.campus.id()).toBe('b');
+  });
+
+  it('pause 著被銷毀（登出清快取）：不會多扣一次', () => {
+    const ctx = setup(null);
+    const fixture = TestBed.createComponent(KeptDailyPage);
+    fixture.componentInstance.campus.pause();
+    fixture.destroy();
+    TestBed.createComponent(DailyPage);
+    expect(ctx.inUse()).toBe(true);
+    TestBed.createComponent(ReportPage);
+    expect(ctx.allowAll()).toBe(false);
   });
 });

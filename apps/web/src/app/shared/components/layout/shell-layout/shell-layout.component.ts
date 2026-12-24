@@ -1,11 +1,13 @@
 import {
   Component,
+  ElementRef,
   HostListener,
   computed,
   effect,
   inject,
   signal,
   untracked,
+  viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
@@ -30,6 +32,7 @@ import { UpdateDialogComponent } from '@shared/components/update-dialog/update-d
 import { UpdatePillComponent } from '@shared/components/update-pill/update-pill.component';
 import { BrandMarkComponent } from '@shared/components/brand-mark/brand-mark.component';
 import { TabSwipeDirective } from '@shared/directives/tab-swipe.directive';
+import { TabReuseStrategy, type TabLifecycle } from '@core/tab-reuse.strategy';
 import { cancelLeave, leaveOverlay } from '@shared/utils/overlay-enter.util';
 import {
   ParentIdentityDialogComponent,
@@ -81,6 +84,9 @@ export class ShellLayoutComponent {
   private readonly childScope = inject(ChildScopeService);
   private readonly router = inject(Router);
   private readonly setup = inject(SetupProgressService);
+  private readonly tabs = inject(TabReuseStrategy);
+  private readonly tabSwipe = viewChild(TabSwipeDirective);
+  private readonly content = viewChild.required<ElementRef<HTMLElement>>('content');
 
   private readonly url = toSignal(
     this.router.events.pipe(
@@ -210,8 +216,34 @@ export class ShellLayoutComponent {
     ...this.campus.campuses().map((c) => ({ id: c.id as string | null, name: c.name })),
   ]);
 
+  /**
+   * 底部列分頁常駐（#3192，`TabReuseStrategy`）：頁面被收進快取／接回時，outlet 發 `(detach)`／`(attach)`，一次導航恰一次。
+   * 捲動位置在這裡記與還原（main 是共用的捲動容器）；接回時呼叫頁面的 `onTabResume()` 靜默重抓。
+   * 跟手預覽滑完才導航，新頁接進 outlet 的這一拍收掉預覽層（`(activate)` 是沒快取、新建的那種）。
+   */
+  protected onTabDetach(page: unknown): void {
+    // 不能在這裡讀 main.scrollTop：RouterOutlet.detach() 先把節點拿掉才發事件，那時 main 已經空了、被夾回 0
+    this.tabs.rememberScroll(page as object, this.lastScrollTop);
+    (page as Partial<TabLifecycle>).onTabPause?.();
+  }
+
+  protected onTabAttach(page: unknown): void {
+    this.tabSwipe()?.settle();
+    this.content().nativeElement.scrollTop = this.tabs.scrollOf(page as object);
+    (page as Partial<TabLifecycle>).onTabResume?.();
+  }
+
+  protected onTabActivate(): void {
+    this.tabSwipe()?.settle();
+  }
+
+  /** main 最後捲到哪（每次 scroll 記），給 `onTabDetach` 用 */
+  private lastScrollTop = 0;
+
   protected onScroll(event: Event) {
-    this.scrolled.set((event.target as HTMLElement).scrollTop > 0);
+    const top = (event.target as HTMLElement).scrollTop;
+    this.scrolled.set(top > 0);
+    this.lastScrollTop = top;
   }
 
   /**

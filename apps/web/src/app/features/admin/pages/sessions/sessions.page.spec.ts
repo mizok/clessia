@@ -830,6 +830,79 @@ describe('SessionsPage', () => {
       expect(c().picking()).toBe(true);
     });
 
+    // #3192 底部列分頁常駐：離開時被收進快取、不銷毀
+    it('分頁常駐：pause 後自動重讀不打；resume 立刻安靜重讀一次（不清成讀取中）', () => {
+      const page = component as unknown as { onTabPause(): void; onTabResume(): void };
+      c().setDay(new Date(2026, 9, 6));
+      page.onTabPause();
+      sessionsServiceMock.list.mockClear();
+      autoTick();
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+      page.onTabResume();
+      expect(sessionsServiceMock.list).toHaveBeenCalledTimes(1);
+      expect(sessionsServiceMock.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from: '2026-10-06', to: '2026-10-06' }),
+      );
+      expect(c().loading()).toBe(false);
+    });
+
+    it('分頁常駐：離開期間頂欄分校換走又換回——回來只安靜重讀那一次（不當成換分校）', () => {
+      const page = component as unknown as { onTabPause(): void; onTabResume(): void };
+      const ctx = TestBed.inject(CampusContextService);
+      ctx.select('campus-1');
+      TestBed.tick();
+      fixture.detectChanges();
+      page.onTabPause();
+      ctx.select('campus-2');
+      ctx.id(); // 殼的頂欄一直在讀，這裡替它讀一下
+      ctx.select('campus-1');
+      sessionsServiceMock.list.mockClear();
+      page.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(sessionsServiceMock.list).toHaveBeenCalledTimes(1);
+      localStorage.removeItem('clessia.campusContext');
+      localStorage.removeItem('clessia.campusContext.single');
+    });
+
+    // #3196 二讀：頂欄全部分校時，全域分校會隨在用的頁跳（日常頁＝第一間、報表頁＝全部）
+    it('分頁常駐：全部分校下切到報表頁（中間跑過變更偵測）——背後不重讀；回來只安靜重讀一次', () => {
+      const page = component as unknown as { onTabPause(): void; onTabResume(): void };
+      const ref = TestBed.inject(ReferenceDataService);
+      const ctx = TestBed.inject(CampusContextService);
+      ref.campuses.set([
+        { id: 'campus-1', name: '東區分校' },
+        { id: 'campus-2', name: '西區分校' },
+      ] as never);
+      ctx.select(null);
+      TestBed.tick();
+      fixture.detectChanges();
+      page.onTabPause();
+      const report = TestBed.runInInjectionContext(() => ctx.use({ allowAll: true }));
+      sessionsServiceMock.list.mockClear();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(ctx.id()).toBeNull();
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+      report.pause();
+      page.onTabResume();
+      TestBed.tick();
+      fixture.detectChanges();
+      expect(sessionsServiceMock.list).toHaveBeenCalledTimes(1);
+      expect(c().loading()).toBe(false);
+      ref.campuses.set([] as never);
+    });
+
+    it('分頁常駐：批次勾選中回來不重讀（勾選不被清掉）', () => {
+      const page = component as unknown as { onTabPause(): void; onTabResume(): void };
+      c().startBatch();
+      page.onTabPause();
+      sessionsServiceMock.list.mockClear();
+      page.onTabResume();
+      expect(sessionsServiceMock.list).not.toHaveBeenCalled();
+      expect(c().picking()).toBe(true);
+    });
+
     it('安靜重讀不把課表清成讀取中（請求還沒回的那段）', () => {
       sessionsServiceMock.list.mockReturnValueOnce(new Subject());
       autoTick();
