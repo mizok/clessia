@@ -690,6 +690,9 @@ describe('SessionsPage', () => {
       expect(c().selectedIds().size).toBe(0);
 
       // #3229：恢復上課時出席沒補到的人數也要講
+      c().sessions.set(three());
+      await flush();
+      c().startBatch();
       open.mockReturnValueOnce({
         onClose: of({
           action: 'applied',
