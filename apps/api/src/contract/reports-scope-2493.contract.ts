@@ -75,14 +75,16 @@ run('#2493 營收報表看帳單學生的分校範圍', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { c1: '' };
+  const fx = { c1: '', c2: '' };
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
     ctx.userId = admin!.user_id;
     ctx.orgId = await one("insert into organizations (name) values ('#2493 契約：營收範圍')", []);
     fx.c1 = await one("insert into campuses (org_id, name) values ($1, 'C1')", [ctx.orgId]);
-    const c2 = await one("insert into campuses (org_id, name) values ($1, 'C2')", [ctx.orgId]);
+    const c2 = (fx.c2 = await one("insert into campuses (org_id, name) values ($1, 'C2')", [
+      ctx.orgId,
+    ]));
     const subject = await one("insert into subjects (org_id, name) values ($1, '英文')", [
       ctx.orgId,
     ]);
@@ -169,6 +171,17 @@ run('#2493 營收報表看帳單學生的分校範圍', () => {
     expect(await summary('c1')).toMatchObject({ received: 1000, billed: 1000 });
     expect(await summary('none')).toMatchObject({ received: 0, billed: 0 });
     expect(await summary('all')).toMatchObject({ received: 1500, billed: 1500 });
+  });
+
+  it('/revenue 選 C2（#3218）：只有餐費的帳單算進學生報名的分校，分組也是 C2', async () => {
+    const res = await app.request(
+      `/api/reports/revenue?dateFrom=2026-10-01&dateTo=2026-10-31&campusId=${fx.c2}&groupBy=campus`,
+      {},
+      env,
+    );
+    const body = (await res.json()) as { summary: Figures; groups: Array<{ key: string }> };
+    expect(body.summary).toMatchObject({ received: 500, billed: 500 });
+    expect(body.groups.map((g) => g.key)).toEqual(['C2']);
   });
 
   it('/revenue.csv：受限 C1 只有 sA 那筆收款；不受限兩筆', async () => {

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import invoicesRoute from './invoices';
 import reportsRoute from './reports';
 
 /**
@@ -423,5 +424,100 @@ describe('GET /api/reports/revenue —— csvColumns 就是 CSV 的表頭', () =
 
     expect(json.csvColumns).toContain('備註');
     expect(header).toBe(json.csvColumns.join(','));
+  });
+});
+
+/**
+ * #3218：同一間分校、同一個月，報表的已開帳要等於帳單頁的「開出」。
+ * 報表曾經另寫一份分校判準，選了分校就漏掉沒有班的帳單（雜項、餐費）。
+ */
+describe('GET /api/reports/revenue —— 選分校時跟帳單頁同一個數字（#3218）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-20T04:00:00Z'));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const base = { issuedAt: '2026-09-01', dueDate: '2026-09-30', paid: 0 };
+  const mine = { ...base, campusId: CAMPUS_MINE, campusName: '中正分校' };
+  const theirs = { ...base, campusId: CAMPUS_THEIRS, campusName: '大安分校' };
+  const enrolledAt = (...campuses: [string, string][]) => ({
+    enrollments: campuses.map(([campus_id, name]) => ({
+      classes: { campus_id, campuses: { name } },
+    })),
+  });
+  const MINE: [string, string] = [CAMPUS_MINE, '中正分校'];
+  const THEIRS: [string, string] = [CAMPUS_THEIRS, '大安分校'];
+  const rows = [
+    invoiceRow({ ...mine, id: 'tuition', amount: 3000 }),
+    {
+      ...invoiceRow({ ...mine, id: 'misc', amount: 500, mealOnly: true }),
+      scope_student: enrolledAt(MINE),
+    },
+    {
+      ...invoiceRow({ ...theirs, id: 'misc-theirs', amount: 70, mealOnly: true }),
+      scope_student: enrolledAt(THEIRS),
+    },
+    {
+      ...invoiceRow({ ...mine, id: 'misc-both', amount: 11, mealOnly: true }),
+      scope_student: enrolledAt(MINE, THEIRS),
+    },
+    {
+      ...invoiceRow({ ...mine, id: 'misc-none', amount: 2, mealOnly: true }),
+      scope_student: enrolledAt(),
+    },
+  ];
+
+  async function report(query: string) {
+    const res = await appWith(rows, null).request(
+      `/revenue?dateFrom=2026-09-01&dateTo=2026-09-30${query}`,
+    );
+    return (await res.json()) as { summary: Figures; groups: Array<Figures & { key: string }> };
+  }
+
+  /** 帳單頁色面「9 月開出」：同一批列餵給 /api/invoices/summary（別名欄位照它的 select 補上） */
+  async function paymentsPageBilled(campusId: string) {
+    const invoices = rows.map((r) => ({ ...r, scope_items: r.invoice_items }));
+    const page: Record<string, unknown> = {
+      then: (resolve: (v: unknown) => unknown) => resolve({ data: invoices, error: null }),
+    };
+    for (const op of ['select', 'eq', 'order', 'range']) page[op] = () => page;
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', { from: () => page });
+      set('orgId', ORG);
+      set('campusScope', null);
+      await next();
+    });
+    app.route('/', invoicesRoute as unknown as Hono);
+    const res = await app.request(`/summary?campusId=${campusId}`);
+    return ((await res.json()) as { month: { billed: number } }).month.billed;
+  }
+
+  it('雜項帳單算進學生報名的分校；兩頁同一個數字', async () => {
+    expect((await report(`&campusId=${CAMPUS_MINE}`)).summary.billed).toBe(3511);
+    expect(await paymentsPageBilled(CAMPUS_MINE)).toBe(3511);
+    expect((await report(`&campusId=${CAMPUS_THEIRS}`)).summary.billed).toBe(81);
+    expect(await paymentsPageBilled(CAMPUS_THEIRS)).toBe(81);
+  });
+
+  it('依分校分組：雜項進學生的分校、兩校都報名進（跨分校）、沒報名進（未分類）；小計加得回總計', async () => {
+    const { summary, groups } = await report('&groupBy=campus');
+    expect(Object.fromEntries(groups.map((g) => [g.key, g.billed]))).toEqual({
+      中正分校: 3500,
+      大安分校: 70,
+      '（跨分校）': 11,
+      '（未分類）': 2,
+    });
+    expect(summary.billed).toBe(3583);
+  });
+
+  it('依課程分組與篩課程：雜項推不出課程，進（未分類）、不算進任何課程', async () => {
+    const { groups } = await report('&groupBy=course');
+    expect(Object.fromEntries(groups.map((g) => [g.key, g.billed]))).toEqual({
+      數學: 3000,
+      '（未分類）': 583,
+    });
   });
 });

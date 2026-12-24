@@ -1090,7 +1090,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
               // 讀不到 ≠ 還沒回來（K）：'error' 讓色面說「沒有讀到」，不是空著或說成沒有
               catchError(() => of('error' as const)),
             ),
-            // 本月預覽（帶頂欄分校）一支算兩件：B2「預計約」、待辦「帳單還沒開」
+            // 本月預覽（帶頂欄分校）一支算兩件：B2「預計約」、待辦「還有帳單沒開」
             month: this.billingRuns
               .preview({ periodMonth: this.today().slice(0, 7) }, this.campusId())
               .pipe(catchError(() => of(null))),
@@ -1406,7 +1406,9 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     return n > 1 ? n : null;
   });
   /**
-   * 待辦「12 月已進入繳費期間，帳單還沒開」：還沒開的那個月（`yyyy-MM`），開過或不用開是 null。
+   * 待辦「12 月已進入繳費期間，還有帳單沒開」：還沒開的那個月（`yyyy-MM`），開過或不用開是 null。
+   * 說「還有」不說「還沒開」（#3218）：報名首張、手動開的不算開過，但色面的「12 月開出 NT$ X」算 ——
+   * 寫「帳單還沒開」兩句會打架。
    * **跟頂欄分校**（計畫席 12-07 裁定，同儀表板）：跟彙總一起讀（`setupLoadPipeline`）、換分校同一拍清掉；
    * 對話框本身照舊按權限範圍開整批
    */
@@ -1414,7 +1416,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
   protected readonly monthRunLine = computed(() => {
     const m = this.monthRunDue();
     if (!m) return '';
-    const line = `${Number(m.slice(5, 7))} 月已進入繳費期間，帳單還沒開`;
+    const line = `${Number(m.slice(5, 7))} 月已進入繳費期間，還有帳單沒開`;
     return this.uninvoicedInMonthRun()
       ? `${line}（含 ${this.uninvoicedCount()} 筆還沒開過帳單的報名）`
       : line;
