@@ -1399,6 +1399,34 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(text('cancel-arrival-confirm')).toContain('出勤紀錄會一起刪掉');
     });
 
+    // #3212：後端把當天的卡全部拿掉；只拿掉畫面上那一張的話，另一張還讓他列在「到了」
+    it('E1：同一位學生當天兩張卡，取消到班後他不再是「到了」，別人不受影響', async () => {
+      const at = (studentId: string, checkinId: string) => ({
+        studentId,
+        checkedInAt: `${TODAY}T06:00:00Z`,
+        checkinId,
+      });
+      await setup({
+        expected: [missing('a', '甲'), missing('b', '乙')],
+        arrived: [at('a', 'k1'), at('a', 'k2'), at('b', 'k3')],
+      });
+      cancelMock.mockReturnValue(of(undefined));
+      expect(text('chapter-count')).toBe('到 2／2');
+
+      const cancelOfA = () =>
+        el().querySelector<HTMLButtonElement>(
+          '[data-testid="cancel-arrival"][aria-label="取消 甲 的到班"]',
+        );
+      cancelOfA()!.click();
+      fixture.detectChanges();
+      (q('cancel-arrival-yes') as HTMLButtonElement).click();
+      fixture.detectChanges();
+
+      expect(cancelMock).toHaveBeenCalledTimes(1);
+      expect(cancelOfA()).toBeNull();
+      expect(text('chapter-count')).toBe('到 1／2');
+    });
+
     it('E1 分章：依第一堂時間排、沒有第一堂的一章排最後；現在線落在還沒開始的第一章前（#2761 審核 3–4）', async () => {
       await setup({
         sessions: [

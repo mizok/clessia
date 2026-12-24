@@ -113,8 +113,11 @@ export class CampusesService {
     });
   }
 
-  get(id: string): Observable<{ data: Campus }> {
-    return this.http.get<{ data: Campus }>(`${this.endpoint}/${id}`);
+  /** `attendanceModeLocked`：這個月已有出勤或到班卡，點名方式下個月 1 日起才能切（#3246） */
+  get(id: string): Observable<{ data: Campus & { attendanceModeLocked: boolean } }> {
+    return this.http.get<{ data: Campus & { attendanceModeLocked: boolean } }>(
+      `${this.endpoint}/${id}`,
+    );
   }
 
   create(input: CreateCampusInput): Observable<{ data: Campus }> {

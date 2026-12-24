@@ -126,6 +126,12 @@ school-exams、contact-book、class-logs，以及 `/api/attendance/sessions` 的
 改成 `mount()` 的 `adminWrite`（寫入只有管理員＋權限）。**「老師讀得到、但寫入本來就不是老師的事」的資源用 `adminWrite`，
 不要用 `write` 再期待路由補範圍。** 寫入權限矩陣見 [enrollment-rules 第 9 節](../rules/enrollment-rules.md)。
 
+**寫入的另一半：學生在不在名單上（#3225，2026-12-24 已修）**：單筆點名 `POST /api/attendance` 驗了「這堂是不是他的課」，
+但 `studentId` 照收——老師在自己的課上能替別班、甚至別機構的學生建出勤紀錄（出勤是扣堂上游）。現在跟到班打卡共用
+`onRoster`（`routes/attendance.ts`：在籍 `isEnrolledOn`，否則試聽生），名單外回 404 `NOT_ENROLLED`，管理員同一條。
+**「這堂是他的」與「這個學生在這堂」是兩道檢查，缺一道就是洞。** 同單另收：校內考登分的學生要在「任課班 ∩ 這場的參加班」
+（原本只看任課班）；公告單則已讀先驗公告屬於本機構（原本不存在撞 FK 回 500、存在回 204，能探測別機構的 id）。
+
 **讀的那一側（#1081，2026-10-03 已修）**：`GET /api/attendance/roster/{eventId}` 原本也只有 `.eq('org_id')`，
 同 org 的老師知道 `eventId` 就讀得到任一堂的名單（姓名、年級、學校、請假）。現在走 `lib/attendance-read-scope.ts`
 的 `teacherCanReadEvent`：歸屬規則跟寫入同一份（任課或代課），**但不看點名責任歸屬** —— 行政負責點名的機構，

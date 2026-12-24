@@ -47,13 +47,16 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
   const undoMock = vi.fn();
   const closeMock = vi.fn();
 
-  async function render(input: Partial<ArrivalRosterInput> = {}) {
+  async function render(
+    input: Partial<ArrivalRosterInput> = {},
+    students: RosterStudent[] = STUDENTS,
+  ) {
     rosterMock.mockReset();
     checkInMock.mockReset();
     undoMock.mockReset();
     closeMock.mockReset();
     rosterMock.mockReturnValue(
-      of({ eventId: 'e1', takenAt: null, attendanceMode: 'daily_checkin', students: STUDENTS }),
+      of({ eventId: 'e1', takenAt: null, attendanceMode: 'daily_checkin', students }),
     );
     await TestBed.configureTestingModule({
       imports: [ArrivalRosterSheetComponent],
@@ -84,6 +87,17 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     expect(text()).toContain('16:12 掃碼到');
     expect(text()).toContain('還沒到');
     expect(text()).toContain('請假');
+  });
+
+  it('有卡又請假的人只算請假，列上兩件事都寫；請假又記了出席的算到（#3215）', async () => {
+    const at = '2027-03-05T08:12:00Z';
+    await render({}, [
+      student('s1', '王小明', { checkedInAt: at, checkInSource: 'scan', status: 'on_leave' }),
+      student('s2', '李小華'),
+      student('s3', '陳小美', { checkedInAt: at, hasLeaveRequest: true, status: 'present' }),
+    ]);
+    expect(text()).toContain('到 1／3 · 請假 1');
+    expect(text().match(/16:12 掃碼到 · 請假/g)).toHaveLength(1);
   });
 
   it('只有「今天、還沒到、沒請假」的人有「他到了」', async () => {

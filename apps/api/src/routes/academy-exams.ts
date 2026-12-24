@@ -1845,8 +1845,11 @@ app.openapi(upsertScoresRoute, async (c) => {
   const studentIds = Array.from(new Set(body.scores.map((item) => item.studentId)));
 
   // 老師只能登錄自己任課班的學生。這場考試可能跨班，其中有他不任課的班 ——
-  // 「看得到這場考試」不等於「可以碰這場考試的每一個學生」
+  // 「看得到這場考試」不等於「可以碰這場考試的每一個學生」。
+  // 而且要是**這場的參加班**：任課班 A 的學生不能登進只考 B 班的考試（#3225）
   if (!scope.isAdmin) {
+    const examClasses = await examClassIds(supabase, id);
+    const writable = scope.taught.filter((classId) => examClasses.includes(classId));
     // 學生 id 分段送（#2232）；讀不到就回錯，不吞成「全部不在範圍」
     const { data: allowedRows, error: allowedError } = await inChunks<{ student_id: string }>(
       studentIds,
@@ -1855,7 +1858,7 @@ app.openapi(upsertScoresRoute, async (c) => {
           .from('enrollments')
           .select('student_id')
           .eq('org_id', orgId)
-          .in('class_id', scope.taught)
+          .in('class_id', writable)
           .in('student_id', part),
     );
     if (allowedError) {

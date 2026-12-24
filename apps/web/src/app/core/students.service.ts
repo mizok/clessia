@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable, forkJoin, map, mergeMap, of } from 'rxjs';
 import { environment } from '@env/environment';
 import type { CampusCounts } from './campus-context.service';
+import type { CardBlockedReason } from './checkin-cards.service';
 
 export type GradeLevel =
   'P1' | 'P2' | 'P3' | 'P4' | 'P5' | 'P6' | 'J1' | 'J2' | 'J3' | 'S1' | 'S2' | 'S3';
@@ -39,6 +40,8 @@ export interface Student {
   hasEnrollments: boolean;
   /** 列表才有（#2053）：有有效到班卡。false＝要發卡 */
   hasActiveCard?: boolean;
+  /** 列表才有、只給管理員（#3241）：不用到班卡的原因；null＝要卡 */
+  cardBlockedReason?: CardBlockedReason | null;
   /** 列表才有（學生帳號 v1）：有登入帳號（不分停用與否） */
   hasAccount?: boolean;
   createdAt: string;
@@ -88,7 +91,8 @@ export interface StudentListResponse {
  * 學生檔案的到班格（#1314 SD2）：區間內他有課的每一天一格。
  * 日到班分校看打卡、逐堂分校看出勤紀錄（依班的分校判）；late 當到
  */
-export type AttendanceState = 'came' | 'absent' | 'on_leave' | 'cancelled' | 'future';
+/** `untaken`＝隨堂分校上完了沒有人點名，不等於缺席（#3240） */
+export type AttendanceState = 'came' | 'absent' | 'untaken' | 'on_leave' | 'cancelled' | 'future';
 
 export interface AttendanceDay {
   date: string;

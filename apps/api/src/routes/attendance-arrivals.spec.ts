@@ -107,9 +107,13 @@ function fakeDb(rows: Rows, failures: Failures | readonly string[] = {}) {
         deletes.push(table);
         return builder;
       },
+      // 單筆點名（POST /）接 `.select(...).single()` 讀回剛寫的列；其他 insert 直接 await
       insert: (payload: unknown) => {
         writes.push({ table, payload });
-        return Promise.resolve({ error: null });
+        const row = { id: 'rec-1', ...(payload as Record<string, unknown>) };
+        return Object.assign(Promise.resolve({ error: null }), {
+          select: () => ({ single: () => Promise.resolve({ data: row, error: null }) }),
+        });
       },
       upsert: (payload: unknown) => {
         writes.push({ table, payload });
@@ -166,6 +170,8 @@ async function call(
     failing?: string[];
     failingSingle?: string[];
     failingWrites?: string[];
+    /** POST 的 body；預設 `{ studentId }`（打卡） */
+    body?: Record<string, unknown>;
   },
 ) {
   const db = fakeDb(rows, opts);
@@ -187,7 +193,8 @@ async function call(
     {
       method: opts.method,
       headers: { 'content-type': 'application/json' },
-      body: opts.method === 'POST' ? JSON.stringify({ studentId: STUDENT }) : undefined,
+      body:
+        opts.method === 'POST' ? JSON.stringify(opts.body ?? { studentId: STUDENT }) : undefined,
     },
     undefined,
     {
@@ -426,6 +433,70 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
   });
 });
 
+// #3225：單筆點名原本只驗「這堂是不是他的課」，studentId 照收——老師在自己的課上能替別班（甚至別機構）的學生
+// 建出勤紀錄，而出勤是扣堂上游。現在跟名單、到班打卡同一條（onRoster：在籍或試聽生）
+describe('POST / —— 單筆點名只收這堂名單上的學生（#3225）', () => {
+  const record = (rows: Rows, extra: Partial<Parameters<typeof call>[1]> = {}) =>
+    call(rows, {
+      method: 'POST',
+      path: '/',
+      body: { eventId: EVENT, studentId: STUDENT, status: 'present' },
+      ...extra,
+    });
+  const recordWrites = (w: Array<{ table: string }>) =>
+    w.filter((x) => x.table === 'attendance_records');
+
+  it('在籍 → 201，寫一筆', async () => {
+    const r = await record(happy());
+    expect(r.status).toBe(201);
+    expect(recordWrites(r.writes)).toHaveLength(1);
+  });
+
+  it('不在名單上（沒報名、報名還沒生效、已結束）→ 404 NOT_ENROLLED，不寫', async () => {
+    for (const enrollments of [
+      [],
+      [{ class_id: CLASS, effective_from: '2026-05-01', effective_to: null }],
+      [{ class_id: CLASS, effective_from: '2026-01-01', effective_to: '2026-04-05' }],
+    ]) {
+      const r = await record(happy({ enrollments }));
+      expect(r.status).toBe(404);
+      expect(r.json?.code).toBe('NOT_ENROLLED');
+      expect(recordWrites(r.writes)).toHaveLength(0);
+    }
+  });
+
+  it('管理員同一條：名單外的學生也 404，不寫', async () => {
+    const r = await record(happy({ enrollments: [] }), { roles: ['admin'] });
+    expect(r.status).toBe(404);
+    expect(recordWrites(r.writes)).toHaveLength(0);
+  });
+
+  it('沒報名但這堂是他的試聽 → 201', async () => {
+    const r = await record(
+      happy({
+        enrollments: [],
+        events: [
+          {
+            id: EVENT,
+            event_date: TODAY,
+            campus_id: A,
+            sessions: [{ id: 'sess-1', class_id: CLASS }],
+          },
+        ],
+        trial_sessions: [{ trial_requests: { student_id: STUDENT, students: { name: '試聽生' } } }],
+      }),
+    );
+    expect(r.status).toBe(201);
+    expect(recordWrites(r.writes)).toHaveLength(1);
+  });
+
+  it('報名讀取失敗 → 500，不當成「不在名單」也不寫', async () => {
+    const r = await record(happy(), { failing: ['enrollments'] });
+    expect(r.status).toBe(500);
+    expect(recordWrites(r.writes)).toHaveLength(0);
+  });
+});
+
 describe('GET /roster/{eventId} —— 分校範圍與到班時間', () => {
   const missing = { error: '找不到課堂' };
 
@@ -572,6 +643,7 @@ describe('annotateArrivals —— 課堂列表的模式與到班數', () => {
     classId: CLASS,
     campusId: A as string | null,
     eventDate: TODAY,
+    excusedStudentIds: new Set<string>(),
     ...over,
   });
 
@@ -734,6 +806,7 @@ describe('annotateArrivals —— 查詢條件與計數', () => {
     classId: CLASS,
     campusId: A as string | null,
     eventDate: TODAY,
+    excusedStudentIds: new Set<string>(),
     ...over,
   });
 
@@ -761,6 +834,21 @@ describe('annotateArrivals —— 查詢條件與計數', () => {
     });
     const r = await annotateArrivals(db as never, poolOf(db), ORG, [sess()]);
     expect(r.data?.[0]?.checkedInCount).toBe(1);
+  });
+
+  // #3215：先掃碼、又請了假 —— 請假那邊已經算了他，這裡再算就會「到＋沒到＋請假」大於應到
+  it('有卡又請假的人只算請假；那堂沒請假的照算，回應不帶名單', async () => {
+    const db = filteringDb({
+      ...base,
+      enrollments: [enr('s1'), enr('s2')],
+      daily_checkins: [chk('s1'), chk('s2')],
+    });
+    const r = await annotateArrivals(db as never, poolOf(db), ORG, [
+      sess({ excusedStudentIds: new Set(['s1']) }),
+      sess(),
+    ]);
+    expect(r.data?.map((s) => s.checkedInCount)).toEqual([1, 2]);
+    expect(r.data?.[0]).not.toHaveProperty('excusedStudentIds');
   });
 
   it('只算這一班的人：同頁另一班的到班不灌進來', async () => {

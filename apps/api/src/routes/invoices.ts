@@ -189,7 +189,7 @@ async function withParentReports<T extends { id: string; status: InvoiceStatus }
   if (error) return null;
   return rows.map((row) => ({
     ...row,
-    // 繳清、作廢之後殘留的 pending 不畫（一次收多張不帶入回報，見 POST /payments/batch）
+    // 收款繳清會結掉回報（#3216）；作廢、或改明細改到繳清的帳單上還可能留著 pending，不畫
     parentReport: isOpenInvoice(row.status) ? (map.get(row.id) ?? null) : null,
   }));
 }
@@ -1457,6 +1457,7 @@ app.openapi(
               note: z.string().optional(),
               /**
                * 收款時帶入的家長回報（R5-7）：同一個交易把它標 confirmed、連到這筆收款。
+               * 沒帶但這一筆收完就繳清，那張單上等確認的回報也一起結（#3216）。
                * 回報已被別人處理（不是 pending）不擋收款；只用在收款，退費帶了也不理
                */
               paymentReportId: DbUuidSchema.optional(),

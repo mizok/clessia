@@ -53,6 +53,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   page: 1,
   pageSize: 100,
   totalDue: 2800,
+  overpaid: 0,
   counts: { pending: 1, paid: 0, voided: 0 },
   overdueSince: null,
   nextDue: '2026-11-13',
@@ -176,6 +177,12 @@ describe('statusText／rowLabel（③G 狀態、③B 可及名稱）', () => {
     );
     expect(statusText(invoice({ status: 'void' }), TODAY)).toBe('已作廢');
   });
+  it('多繳（#3219）：「已繳清 · 多繳 300 元」；剛好繳清不寫', () => {
+    const over = invoice({ status: 'paid', total: 3600, netPaid: 3900 });
+    expect(statusText(over, TODAY)).toBe('已繳清 · 多繳 300 元');
+    expect(rowLabel(over, TODAY)).toContain('已繳清 · 多繳 300 元');
+    expect(statusText(invoice({ status: 'paid', netPaid: 4800 }), TODAY)).toBe('已繳清');
+  });
   it('名稱不含單號；待繳、已繳清、作廢各一種', () => {
     const partial = invoice({ status: 'partial', netPaid: 2000 });
     expect(rowLabel(partial, TODAY)).toBe(
@@ -205,6 +212,10 @@ describe('bandText（③A）', () => {
       sub: '',
       stats: true,
     });
+    // #3219：多繳了要說，不能只寫都繳清了
+    expect(
+      bandText('張宇軒', meta({ totalDue: 0, total: 3, overpaid: 300 }), settled, TODAY).sub,
+    ).toBe('多繳了 300 元，請問櫃檯怎麼處理。');
     expect(bandText('張宇軒', null, settled, TODAY)).toEqual({
       title: ['張宇軒', '帳單沒讀到。'],
       sub: '',
