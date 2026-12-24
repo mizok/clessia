@@ -126,6 +126,10 @@ describe('checkinFailure', () => {
       title: '已退班，請洽櫃台',
       retry: false,
     });
+    expect(checkinFailure(conflict('NOT_ENROLLED'))).toMatchObject({
+      title: '目前沒有在讀的班，請洽櫃台',
+      retry: false,
+    });
     expect(checkinFailure(conflict('LEGACY_CARD'))).toMatchObject({
       title: '這是舊版的卡',
       retry: false,
