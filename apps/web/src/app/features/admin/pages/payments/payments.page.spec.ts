@@ -1678,8 +1678,8 @@ describe('PaymentsPage', () => {
       expect(component['pageIndex']()).toBe(1);
     });
 
-    // 待辦「帳單還沒開」跟頂欄分校（計畫席 12-07）：換分校同一拍收起，以新分校的本月預覽重判
-    it('換分校：待辦「帳單還沒開」同一拍收起、帶新分校重讀；新分校沒有要開的就不出現', async () => {
+    // 待辦「還有帳單沒開」跟頂欄分校（計畫席 12-07）：換分校同一拍收起，以新分校的本月預覽重判
+    it('換分校：待辦「還有帳單沒開」同一拍收起、帶新分校重讀；新分校沒有要開的就不出現', async () => {
       const banner = () =>
         (fixture.nativeElement as HTMLElement).querySelector(
           '[data-testid="month-run-banner"] button',
@@ -2513,7 +2513,9 @@ describe('PaymentsPage', () => {
       const ch = component['chapters']().dueSoon;
       expect(ch.loading).toBe(false);
       expect(ch.rows.length).toBe(1);
-      expect((fixture.nativeElement as HTMLElement).querySelector('details.coll .reload-veil__status')).toBeNull();
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('details.coll .reload-veil__status'),
+      ).toBeNull();
     });
 
     it('C 按 `/`（焦點不在輸入框）到搜尋框', async () => {
@@ -2829,7 +2831,7 @@ describe('PaymentsPage', () => {
 
     // 開帳入口搬家③：月繳每月 1 日起，這個月的開帳還沒跑（手動開的不算）就一直有一行待辦
     // 跟頂欄分校（計畫席 12-07 裁定）：用彙總那支帶分校的本月預覽
-    describe('待辦「N 月已進入繳費期間，帳單還沒開」', () => {
+    describe('待辦「N 月已進入繳費期間，還有帳單沒開」', () => {
       const banner = () =>
         (fixture.nativeElement as HTMLElement).querySelector(
           '[data-testid="month-run-banner"] button',
@@ -2853,7 +2855,7 @@ describe('PaymentsPage', () => {
       it('這個月還沒開過、有要開的 → 出現；點了開「開帳」預選這個月', () => {
         withMonth({ students: 38, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
         expect(banner()?.textContent?.trim()).toBe(
-          `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開`,
+          `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，還有帳單沒開`,
         );
         // 已經到了該開的時候 → warning（淡黃，④）
         expect(banner()?.classList).toContain('todo-banner--warning');
@@ -2913,7 +2915,7 @@ describe('PaymentsPage', () => {
           withUninvoiced(['monthly', 'monthly']);
           withMonth({ students: 2, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
           expect(banner()?.textContent?.trim()).toBe(
-            `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開（含 2 筆還沒開過帳單的報名）`,
+            `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，還有帳單沒開（含 2 筆還沒開過帳單的報名）`,
           );
           expect(uninvoicedBanner()).toBeUndefined();
         });
@@ -2924,7 +2926,7 @@ describe('PaymentsPage', () => {
           (component as unknown as { loadUninvoicedCount: () => void }).loadUninvoicedCount();
           withMonth({ students: 2, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
           expect(banner()?.textContent?.trim()).toBe(
-            `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開`,
+            `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，還有帳單沒開`,
           );
           expect(uninvoicedBanner()?.textContent).toContain('101');
         });
@@ -2933,7 +2935,7 @@ describe('PaymentsPage', () => {
           withUninvoiced(['monthly', 'period']);
           withMonth({ students: 2, invoicesAlreadyOpened: 0, tuitionTotal: 0, mealTotal: 0 });
           expect(banner()?.textContent?.trim()).toBe(
-            `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，帳單還沒開`,
+            `${Number(thisMonth().slice(5, 7))} 月已進入繳費期間，還有帳單沒開`,
           );
           expect(uninvoicedBanner()?.textContent).toContain('2');
           withUninvoiced(['monthly']);
