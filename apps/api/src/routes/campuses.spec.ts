@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
+import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { createMultiOrgDb } from '../test-utils/multi-org-db';
 import * as campusesRoute from './campuses';
 
@@ -322,6 +323,94 @@ describe('PUT /api/campuses/:id —— 出勤模式（#1112）', () => {
     const { status } = await put(MINE, { attendanceMode: 'per_session' }, { campusScope: [MINE] });
 
     expect(status).toBe(200);
+  });
+});
+
+/** R9 B（#3246）。SQL 條件（別校、請假、NULL 卡）由 daily-checkins-per-campus 契約對真 DB 驗 */
+describe('分校切換點名方式：本月已有出勤就擋（#3246）', () => {
+  const ORG = '00000000-0000-0000-0000-0000000000aa';
+  const ID = '00000000-0000-0000-0000-0000000000c1';
+  const today = getCurrentTaipeiDateString();
+  const lastMonth = addDaysToDateString(`${today.slice(0, 7)}-01`, -1);
+  const record = (date: string) => ({
+    id: 'r1',
+    org_id: ORG,
+    status: 'present',
+    events: { campus_id: ID, event_date: date },
+  });
+
+  async function call(records: Array<Record<string, unknown>>, body?: unknown, broken = false) {
+    const db = createMultiOrgDb({
+      campuses: [{ id: ID, org_id: ORG, name: '中正', attendance_mode: 'daily_checkin' }],
+      attendance_records: records,
+      daily_checkins: [],
+    });
+    const real = db.client as { from: (table: string) => unknown };
+    const failing: unknown = new Proxy(
+      {},
+      {
+        get: (_t, key) =>
+          key === 'then'
+            ? (done: (r: unknown) => void) => done({ data: null, error: { message: 'boom' } })
+            : () => failing,
+      },
+    );
+    const client = {
+      from: (table: string) =>
+        broken && table === 'attendance_records' ? failing : real.from(table),
+    };
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', client);
+      set('orgId', ORG);
+      set('userId', 'user-1');
+      set('roles', ['admin']);
+      set('permissions', ['*']);
+      set('campusScope', null);
+      await next();
+    });
+    app.route('/', campusesRoute.default as unknown as Hono);
+    const res = await app.request(
+      `/${ID}`,
+      body
+        ? {
+            method: 'PUT',
+            body: JSON.stringify(body),
+            headers: { 'content-type': 'application/json' },
+          }
+        : {},
+    );
+    return {
+      status: res.status,
+      body: (await res.json()) as any,
+      stored: db.rows('campuses')[0]!['attendance_mode'],
+    };
+  }
+
+  it('本月有紀錄：409 帶原因、沒寫；GET 回 attendanceModeLocked', async () => {
+    const res = await call([record(today)], { attendanceMode: 'per_session' });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({
+      error: '這個月已有出勤紀錄，下個月 1 日起才能切換點名方式',
+      code: 'ATTENDANCE_MODE_LOCKED',
+    });
+    expect(res.stored).toBe('daily_checkin');
+    expect((await call([record(today)])).body.data.attendanceModeLocked).toBe(true);
+  });
+
+  it('只有上個月的紀錄：可以切', async () => {
+    const res = await call([record(lastMonth)], { attendanceMode: 'per_session' });
+    expect(res.status).toBe(200);
+    expect(res.stored).toBe('per_session');
+    expect((await call([record(lastMonth)])).body.data.attendanceModeLocked).toBe(false);
+  });
+
+  it('讀不到出勤：500、沒寫，不當成可以切', async () => {
+    const res = await call([], { attendanceMode: 'per_session' }, true);
+    expect(res.status).toBe(500);
+    expect(res.stored).toBe('daily_checkin');
+    expect((await call([], undefined, true)).status).toBe(500);
   });
 });
 

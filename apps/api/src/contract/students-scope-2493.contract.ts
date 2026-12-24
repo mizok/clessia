@@ -221,6 +221,39 @@ run('#2493 學生單筆讀寫看分校範圍', () => {
     expect(all.anyCard).toBe(false);
   });
 
+  // #3241：判準看學生全部在籍班級，不依操作者的分校範圍濾 —— C1 改隨堂時，只管 C1 的主任看到的跨校生仍要卡（C2 是日到班）
+  it('不用到班卡：C1 改隨堂 → 只在 C1 的標原因，跨校、沒報名的不標；名冊與到班卡 API 一致', async () => {
+    const c1 = (ctx as unknown as { c1: string }).c1;
+    const setMode = (mode: string) =>
+      q('update campuses set attendance_mode = $2 where id = $1', [c1, mode]);
+    await setMode('per_session');
+    try {
+      const reasons = async (scope: Scope) => {
+        const res = await call(scope, 'GET', '?pageSize=100');
+        const body = (await res.json()) as {
+          data: Array<{ id: string; cardBlockedReason: string | null }>;
+        };
+        return Object.fromEntries(body.data.map((s) => [s.id, s.cardBlockedReason]));
+      };
+      const all = {
+        [fx.sA]: 'PER_SESSION_ONLY',
+        [fx.sX]: null,
+        [fx.sBoth]: null,
+        [fx.sNone]: null,
+      };
+      expect(await reasons('all')).toEqual(all);
+      expect(await reasons('c1')).toEqual({ [fx.sA]: 'PER_SESSION_ONLY', [fx.sBoth]: null });
+      for (const [id, reason] of Object.entries(all)) {
+        const res = await app.request(`/api/checkin-cards/students/${id}`, {}, env);
+        expect(((await res.json()) as { cardBlockedReason: unknown }).cardBlockedReason).toBe(
+          reason,
+        );
+      }
+    } finally {
+      await setMode('daily_checkin');
+    }
+  });
+
   it('DELETE /:id：受限 C1 對 C2、沒報名的 → 404 且沒被刪；C1 學生有報名 → 409；不受限刪得掉沒報名的', async () => {
     for (const id of [fx.sX, fx.sNone]) {
       expect((await call('c1', 'DELETE', `/${id}`)).status).toBe(404);

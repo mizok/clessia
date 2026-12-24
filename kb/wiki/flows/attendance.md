@@ -25,11 +25,11 @@ tags: [flows, attendance]
 - 觸發：學生當日掃碼到班。
 - 系統動作（`routes/daily-checkins.ts`）：
   1. 建立 Check-in 紀錄。
-  2. 找出當天要寫出勤的課堂（`lib/daily-checkin-write.ts`），四個條件都要成立：這位學生當天**在籍**的班、
-     **沒停課**、課堂所屬分校是**日到班**、而且那堂的 **event 已經存在**。
-     event 是讀取課表時才補建的，所以先打卡、後補建的堂不會有出勤紀錄（#3210，修完再更新這一條）。
+  2. 補齊他當天在籍班還沒生成的 event，再找出要寫出勤的課堂（`lib/checkin-attendance.ts`），三個條件都要成立：
+     這位學生當天**在籍**的班、**沒停課**、課堂所屬分校是**日到班**。
   3. 對每一堂寫一則 `attendance_records`，`recorded_by_role = 'system'`：被假單蓋到的堂寫 `on_leave`，
      其餘寫 `present`。**已經有紀錄的堂不覆蓋**（見 [[rules/attendance-rules]] 第 5 節）。
+  4. 打完卡才加開到今天的課：event 補建時替已打卡的在籍學生補同樣的紀錄（#3210）。
 
 > **沒有寬限期，也沒有遲到判定。** 原版寫「在寬限期內到班 `present`、超過寬限期 `late`」——
 > `late` 這個狀態**從來不存在**（`attendance_status` 只有

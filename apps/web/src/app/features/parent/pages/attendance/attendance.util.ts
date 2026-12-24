@@ -58,7 +58,7 @@ export interface RowStatus {
 }
 
 /**
- * 一堂顯示什麼：停課 ＞ 有紀錄 ＞ 推導（假單／日到班刷卡）＞ 還沒上／上課中 ＞ 沒有紀錄。
+ * 一堂顯示什麼：停課 ＞ 有紀錄 ＞ 推導（假單／日到班刷卡）＞ 還沒上／上課中 ＞ 未點名。
  *
  * **沒有紀錄永遠不寫成缺席**（rules/attendance-rules §6）—— 那是訊號，不是待填的空格。
  * `now` 是台北牆上時鐘（`taipeiWallClock`），不是瀏覽器的 `new Date()`。
@@ -74,9 +74,9 @@ export function rowStatus(row: ParentAttendanceDayRow, now: Date): RowStatus {
   if (!hasSessionStarted(window, now)) return { label: '還沒上', tone: 'muted' };
   if (!hasSessionEnded(window, now)) return { label: '上課中', tone: 'muted' };
   // 日到班分校上完了、沒有蓋到這堂的卡：卡是機器留的紀錄，沒蓋到就是沒到（#2863 甲，同管理端）。
-  // 隨堂分校沒點名照舊「沒有紀錄」—— 老師沒點名不能讓家長以為孩子缺席（§6）
+  // 隨堂分校沒點名寫「未點名」（同管理端學生頁，#3240）—— 老師沒點名不能讓家長以為孩子缺席（§6）
   if (row.derived === 'no_checkin') return { label: '沒到', tone: 'alert' };
-  return { label: '沒有紀錄', tone: 'muted' };
+  return { label: '未點名', tone: 'muted' };
 }
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];

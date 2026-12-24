@@ -240,7 +240,7 @@ describe('sessionChipLabel', () => {
     expect(sessionChipLabel(null)).not.toBe(sessionChipLabel('scheduled'));
   });
 
-  /** #1810 設計稿 §4：停課 ＞ 紀錄 ＞ 推導 ＞ 還沒上／上課中 ＞ 沒有紀錄 */
+  /** #1810 設計稿 §4：停課 ＞ 紀錄 ＞ 推導 ＞ 還沒上／上課中 ＞ 未點名 */
   describe('rowStatus', () => {
     // 2026-09-01 的 09:00–10:00；now 是台北牆上時鐘（本地欄位）
     const at = (hh: number, mm = 0) => new Date(2026, 8, 1, hh, mm);
@@ -278,14 +278,14 @@ describe('sessionChipLabel', () => {
       expect(label({ status: null, derived: 'checkin' })).toBe('出席');
     });
 
-    it('沒紀錄、沒推導：還沒上 → 上課中 → 沒有紀錄（永遠不寫缺席）', () => {
+    it('沒紀錄、沒推導：還沒上 → 上課中 → 未點名（永遠不寫缺席）', () => {
       expect(label({ status: null }, at(8, 30))).toBe('還沒上');
       expect(label({ status: null }, at(9, 30))).toBe('上課中');
-      expect(label({ status: null }, at(12))).toBe('沒有紀錄');
+      expect(label({ status: null }, at(12))).toBe('未點名');
       expect(rowStatus(record({ status: null }), at(12)).tone).toBe('muted');
     });
 
-    // #2863 甲：日到班沒蓋到的卡 → 上完才「沒到」；隨堂沒點名照舊「沒有紀錄」（§6）
+    // #2863 甲：日到班沒蓋到的卡 → 上完才「沒到」；隨堂沒點名寫「未點名」（§6）
     it('derived no_checkin：還沒上 → 上課中 → 沒到（紅字）', () => {
       expect(label({ status: null, derived: 'no_checkin' }, at(8, 30))).toBe('還沒上');
       expect(label({ status: null, derived: 'no_checkin' }, at(9, 30))).toBe('上課中');

@@ -44,6 +44,8 @@ type ExtraCheckin = string | { checkin_date: string; campus_id: string | null };
 function seed(
   teacherClassId: string | null = null,
   extraCheckins: ExtraCheckin[] = [],
+  /** 3/6 那堂（逐堂分校）的紀錄；null＝沒有人點名 */
+  s06: string | null = 'absent',
   extraSessions: Array<ReturnType<typeof session>> = [],
 ) {
   return createMultiOrgDb({
@@ -119,7 +121,7 @@ function seed(
     ],
     attendance_records: [
       { org_id: ORG, student_id: SID, event_id: 'ev-s05', status: 'present' },
-      { org_id: ORG, student_id: SID, event_id: 'ev-s06', status: 'absent' },
+      ...(s06 ? [{ org_id: ORG, student_id: SID, event_id: 'ev-s06', status: s06 }] : []),
     ],
     leave_requests: [
       {
@@ -141,12 +143,13 @@ function request(
   campusScope: string[] | null = null,
   teacherClassId: string | null = null,
   extraCheckins: ExtraCheckin[] = [],
+  s06: string | null = 'absent',
   extraSessions: Array<ReturnType<typeof session>> = [],
 ) {
   const app = new Hono();
   app.use('*', async (c, next) => {
     const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
-    set('supabase', seed(teacherClassId, extraCheckins, extraSessions).client);
+    set('supabase', seed(teacherClassId, extraCheckins, s06, extraSessions).client);
     set('orgId', ORG);
     set('userId', teacherClassId ? 'u-teacher' : 'u1');
     set('roles', teacherClassId ? ['teacher'] : ['admin']);
@@ -195,6 +198,7 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
       null,
       null,
       [],
+      'absent',
       [session('s10b', 'c-daily', '2026-03-10', '19:00')],
     );
     const body = (await res.json()) as { nextSession: { date: string; startTime: string } };
@@ -207,6 +211,7 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
       null,
       null,
       [],
+      'absent',
       // 現在 10:00：這兩堂都開始了；第一堂已經寫在標頭，要兩堂才看得出第二堂有沒有被當成下一堂
       [
         session('s08', 'c-daily', '2026-03-10', '08:00'),
@@ -228,6 +233,63 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
       '2026-03-06': false, // 逐堂分校的缺席是真的點過名
       '2026-03-10': true,
       '2026-03-12': true,
+    });
+  });
+
+  // R8 A（#3240）：沒有紀錄 ≠ 缺席（rules §6）
+  describe('隨堂分校沒有人點名 → untaken', () => {
+    const load = async (
+      day = '2026-03-06',
+      extraSessions: Array<ReturnType<typeof session>> = [],
+      checkins: ExtraCheckin[] = [],
+    ) => {
+      const res = await request(
+        `/${SID}/attendance-days?from=${day}&to=${day}`,
+        null,
+        null,
+        checkins,
+        null,
+        extraSessions,
+      );
+      const body = (await res.json()) as {
+        days: Array<{ state: string }>;
+        summary: { due: number; came: number; absentDates: string[] };
+        campuses: Array<{ mode: string; sessions?: Array<{ state: string }> }>;
+      };
+      return {
+        day: body.days[0]!.state,
+        summary: body.summary,
+        rows: body.campuses.flatMap((c) => c.sessions ?? []).map((s) => s.state),
+      };
+    };
+
+    it('上完了：那堂與那天都是 untaken，不算沒到、也不進該到的分母', async () => {
+      expect(await load()).toEqual({
+        day: 'untaken',
+        summary: { due: 0, came: 0, absentDates: [] },
+        rows: ['untaken'],
+      });
+    });
+
+    it('同一天日到班那校沒刷卡 → 那天算沒到，隨堂那堂仍是 untaken', async () => {
+      // 種子那張 3/6 的卡不限分校、蓋得到日到班那堂，所以挑沒有卡的 3/7
+      const res = await load('2026-03-07', [
+        session('x07', 'c-sess', '2026-03-07', '10:00'),
+        session('d07', 'c-daily', '2026-03-07', '15:00'),
+      ]);
+      expect(res.day).toBe('absent');
+      expect(res.summary.absentDates).toEqual(['2026-03-07']);
+      expect(res.rows).toEqual(['untaken']);
+    });
+
+    it('今天：上課中還不寫未點名（future），下課了才是 untaken', async () => {
+      const x = [session('x07', 'c-sess', '2026-03-07', '10:00', { end_time: '11:30:00' })];
+      const rowAt = async (time: string) => {
+        vi.setSystemTime(new Date(`2026-03-07T${time}:00+08:00`));
+        return (await load('2026-03-07', x)).rows;
+      };
+      expect(await rowAt('11:00')).toEqual(['future']);
+      expect(await rowAt('11:30')).toEqual(['untaken']);
     });
   });
 

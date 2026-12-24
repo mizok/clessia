@@ -132,6 +132,7 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
   afterAll(async () => {
     if (!ctx.orgId) return;
     for (const sql of [
+      'delete from daily_checkins where org_id = $1',
       'delete from enrollments where org_id = $1',
       'delete from students where org_id = $1',
       'delete from schools where org_id = $1',
@@ -145,6 +146,41 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
       await q(sql, [ctx.orgId]);
     }
   }, 120_000);
+
+  // #3211：卡留著、報名刪了 → 學生「尚未加入任何班級」卻有到班紀錄
+  it.each([
+    ['這間分校的卡', 'c1', '2026-06-01', 409],
+    ['不限分校的卡', null, '2026-06-01', 409],
+    ['生效當天的卡', 'c1', '2026-01-01', 409],
+    ['別間分校的卡', 'c2', '2026-06-01', 204],
+    ['報名生效前的卡', 'c1', '2025-12-31', 204],
+    ['報名結束後的卡', 'c1', '2026-07-01', 204],
+  ] as const)('刪報名（#3211）：%s → %s %s %s', async (_label, campus, date, status) => {
+    const studentId = await one(
+      "insert into students (org_id, name, grade) values ($1, '刪報名的人', 'J1')",
+      [ctx.orgId],
+    );
+    const id = await one(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from, effective_to)
+       values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01', '2026-06-30')`,
+      [ctx.orgId, fx.a, studentId],
+    );
+    await q(
+      'insert into daily_checkins (org_id, student_id, checkin_date, campus_id) values ($1, $2, $3, $4)',
+      [ctx.orgId, studentId, date, campus && fx[campus]],
+    );
+    try {
+      const res = await call('all', 'DELETE', `/${id}`);
+      expect(res.status).toBe(status);
+      if (status === 409) expect(await res.json()).toMatchObject({ error: 'has_checkin' });
+      expect((await row(id)) === undefined).toBe(status === 204);
+    } finally {
+      // 其他題會數報名筆數
+      await q('delete from daily_checkins where student_id = $1', [studentId]);
+      await q('delete from enrollments where student_id = $1', [studentId]);
+      await q('delete from students where id = $1', [studentId]);
+    }
+  });
 
   type Scope = 'all' | 'c1' | 'none';
   type MatchBody = { results: Array<{ status: string; candidates?: unknown[] }> };

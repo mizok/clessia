@@ -269,6 +269,33 @@ describe('StudentAttendanceComponent（出勤章：先分分校）', () => {
       expect(rows()).toHaveLength(7);
     });
 
+    // R8 A（#3240）：沒有紀錄 ≠ 缺席
+    it('沒人點名的堂寫「未點名」、不算沒到；章右句與月摘要分開數，篩選選得到', () => {
+      const sessions = [
+        row('2026-12-01', '國中理化', 'came'),
+        row('2026-12-03', '國中理化', 'untaken'),
+        row('2026-12-04', '國中英文', 'untaken'),
+      ];
+      const campus = (rows: AttendanceSessionRow[]): AttendanceCampus => ({
+        campusId: 'b',
+        name: 'B 校',
+        mode: 'per_session',
+        sessions: rows,
+      });
+      render([campus(sessions)]);
+      expect(rows().map((r) => r.split('｜')[2])).toEqual(['未點名', '未點名', '到']);
+      expect(headline()).toBe('未點名 2 堂');
+      expect(monthHeads()).toEqual(['12 月｜到 1 · 未點名 2']);
+
+      choose(['result', '沒到']);
+      expect(rows()).toHaveLength(0);
+      choose(['result', '沒到'], ['result', '未點名']);
+      expect(rows()).toHaveLength(2);
+
+      render([campus([...sessions, row('2026-12-05', '國中英文', 'absent')])]);
+      expect(headline()).toBe('沒到 1 堂 · 未點名 2 堂');
+    });
+
     it('期間：預設「全部」（到班格那段）；選「近 30 天」套在清單與月摘要上，期間不算進篩選數', () => {
       render([perSessionB]);
       expect(chipText('range')).toBe('期間：全部');

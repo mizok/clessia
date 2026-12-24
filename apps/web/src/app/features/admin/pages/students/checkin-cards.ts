@@ -1,7 +1,12 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import QRCode from 'qrcode';
 
-import { formatCardCode } from '@core/checkin-cards.service';
+import {
+  CARD_BLOCKED_TEXT,
+  formatCardCode,
+  type CardBlockedReason,
+  type SkippedCheckinCard,
+} from '@core/checkin-cards.service';
 
 /**
  * 學生到班卡（#1127 B；#1100 #42 改可作廢的代碼）。卡上**只有**補習班名、學生名、QR（內容＝卡的代碼，
@@ -30,7 +35,25 @@ export function printFailureMessage(err: unknown): { summary: string; detail: st
   if (body?.['code'] === 'STUDENT_INACTIVE') {
     return { summary: '這位學生已停用', detail: '停用的學生不能發卡或印卡。' };
   }
+  const blocked = CARD_BLOCKED_TEXT[body?.['code'] as CardBlockedReason];
+  if (blocked) return { summary: '這位學生不用發卡', detail: blocked };
   return { summary: '印卡失敗', detail: '請稍後再試' };
+}
+
+/** 後端略過了誰、為什麼（toast 一種原因一則）：行政才知道那張卡為什麼沒印 */
+export function skippedMessages(
+  skipped: readonly SkippedCheckinCard[],
+): Array<{ summary: string; detail: string }> {
+  return [...new Set(skipped.map((s) => s.reason))].map((reason) => {
+    const rows = skipped.filter((s) => s.reason === reason);
+    const names = rows.map((s) => s.studentName).join('、');
+    return reason === 'STUDENT_INACTIVE'
+      ? { summary: `略過 ${rows.length} 位已停用的學生`, detail: names }
+      : {
+          summary: `略過 ${rows.length} 位不用到班卡的學生`,
+          detail: `${CARD_BLOCKED_TEXT[reason]}：${names}`,
+        };
+  });
 }
 
 type ToDataURL = (

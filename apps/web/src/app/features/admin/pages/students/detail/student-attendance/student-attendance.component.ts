@@ -48,7 +48,7 @@ interface Range {
 type RangeMode = 'all' | 'last30' | 'custom';
 
 const MODE_LABELS = { daily_checkin: '日到班', per_session: '隨堂' } as const;
-const RESULTS: readonly Result[] = ['came', 'absent', 'on_leave', 'cancelled'];
+const RESULTS: readonly Result[] = ['came', 'absent', 'untaken', 'on_leave', 'cancelled'];
 
 /** 今天有他的課（非停課）的分校；沒有就第一校 */
 function defaultCampus(list: readonly AttendanceCampus[], today: string): AttendanceCampus | null {
@@ -106,6 +106,7 @@ export class StudentAttendanceComponent {
   protected readonly cellClass = {
     came: 'bg-zinc-900 text-white',
     absent: 'bg-white text-error-700 shadow-[inset_0_0_0_1.5px_var(--error-600)]',
+    untaken: 'bg-white text-zinc-600 shadow-[inset_0_0_0_1px_var(--zinc-300)]',
     on_leave: 'bg-white text-zinc-700 shadow-[inset_0_0_0_1px_var(--zinc-400)]',
     cancelled: 'border-[1.5px] border-dashed border-zinc-300 text-zinc-600',
     future: 'bg-zinc-100 font-medium text-zinc-700',
