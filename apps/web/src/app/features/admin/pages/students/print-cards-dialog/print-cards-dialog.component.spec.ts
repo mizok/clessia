@@ -119,6 +119,15 @@ describe('PrintCardsDialogComponent', () => {
     expect(d.close).toHaveBeenCalledWith(list);
   });
 
+  it('試聽生與純隨堂各寫一行略過幾位（#3230）', async () => {
+    const d = mount();
+    const trial = { id: 't0', hasActiveCard: false, cardBlockedReason: 'TRIAL_ONLY' };
+    await d.resolve([trial as unknown as Student, ...perSession(2), ...students(1, 0)]);
+    expect(d.text()).toContain('略過 1 位：試聽生不發卡，報名後再發。');
+    expect(d.text()).toContain('略過 2 位：這間分校採隨堂點名，不用到班卡。');
+    expect(d.accept().textContent!.trim()).toBe('列印（1 張）');
+  });
+
   it('其他人都有卡：主鈕是「列印」，不說全部都重印', async () => {
     const d = mount();
     await d.resolve([...perSession(1), ...students(2, 0)]);

@@ -7,6 +7,7 @@ import type {
   ParentContactBookEntry,
   ParentSession,
 } from '@core/parent-sessions.service';
+import { arrivalText } from '../attendance/attendance.util';
 import type { ChildDue, TodayArrival } from '@core/family-due.service';
 import { isFailingScore, PASSING_RATIO } from '@shared/utils/score-threshold.util';
 import { sessionPhase, sortSessions } from '../schedule/schedule.util';
@@ -118,7 +119,10 @@ export function todayStatus(args: {
     );
     const movedFrom = moved?.changes.find((c) => c.originalDate === today);
     return {
-      title: arrival?.time ? `今天沒有課 · ${arrival.time} 到班。` : '今天沒有課。',
+      title:
+        arrival?.time === undefined
+          ? '今天沒有課。'
+          : `今天沒有課 · ${arrivalText({ time: arrival.time, recordedByRole: arrival.recordedByRole })}。`,
       sub: moved
         ? `${hm(movedFrom?.originalStartTime ?? null)} 的${moved.className ?? ''}改到 ${dayLabel(moved.date)}${hm(moved.startTime)}。`
         : next
@@ -162,14 +166,18 @@ export function todayStatus(args: {
     (s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId),
   );
   if (daily) {
-    // 今天的課全被記缺席：以紀錄為準，卡只說幾點到班（#3227）
+    const arrived =
+      arrival.time !== undefined
+        ? arrivalText({ time: arrival.time, recordedByRole: arrival.recordedByRole })
+        : null;
+    // 今天的課全被記缺席：以紀錄為準，卡只說怎麼到班的（#3227）
     if (attending.every((s) => s.attendance?.status === 'absent'))
       return done(
         `${hm(attending.at(-1)!.startTime)} 的課點名：沒到。`,
-        arrival.time ? `${arrival.time} 到班。` : '',
+        arrived ? `${arrived}。` : '',
         callOf('有疑問打給', attending.at(-1)!),
       );
-    if (arrival.time) return done(`${arrival.time} 到班了。`, endSub); // A4
+    if (arrived) return done(`${arrived}了。`, endSub); // A4
     if (attending.some((s) => s.attendance?.status === 'present'))
       return done('今天有到。', endSub); // 沒有卡、紀錄寫出席（#3227）
     if (nowHm < start) return done(`還沒到，${start} 有課。`, `今天 ${end} 下課。`); // A1
@@ -298,7 +306,8 @@ export function siblingToday(
   if (daily) {
     if (sorted.every((s) => s.attendance?.status === 'absent'))
       return `${hm(sorted.at(-1)!.startTime)} 點名沒到`;
-    if (arrival.time) return `${arrival.time} 到班`;
+    if (arrival.time !== undefined)
+      return arrivalText({ time: arrival.time, recordedByRole: arrival.recordedByRole });
     if (sorted.some((s) => s.attendance?.status === 'present')) return '有到';
     if (nowHm < start) return `${start} 有課`;
     return nowHm < endOf(sorted) ? '還沒到班' : '沒有到班紀錄';

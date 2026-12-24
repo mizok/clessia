@@ -21,6 +21,7 @@ import { FamilyDueService, type TodayArrival } from '@core/family-due.service';
 import { LiveRefreshButtonComponent } from '@shared/components/live-refresh-button/live-refresh-button.component';
 import { LiveRefreshControlsComponent } from '@shared/components/live-refresh-controls/live-refresh-controls.component';
 import { PullToRefreshDirective } from '@shared/directives/pull-to-refresh.directive';
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { LIVE_REFRESH_PARENT_MS, liveRefresh, type LiveRefresh } from '@core/live-refresh';
 import {
   ParentApplicationsService,
@@ -126,7 +127,7 @@ const STALE_MS = 5 * 60_000;
   ],
   templateUrl: './dashboard.component.html',
 })
-export class DashboardComponent implements OnInit {
+export class DashboardComponent implements OnInit, TabLifecycle {
   readonly page = input.required<RouteObj>();
 
   private readonly childScope = inject(ChildScopeService);
@@ -275,11 +276,15 @@ export class DashboardComponent implements OnInit {
   protected readonly changeText = changeText;
 
   constructor() {
-    // 換孩子或換日（跨午夜）→ 整頁重讀
+    // 換孩子或換日（跨午夜）→ 整頁重讀。同一組不重讀：常駐離開期間孩子被別頁換走又換回，
+    // 回來時 effect 會再跑一次（#3195），那次交給 onTabResume 安靜重讀
     effect(() => {
       const childId = this.childScope.activeChildId();
       const today = this.today();
       if (!childId) return;
+      const key = `${childId}|${today}`;
+      if (key === this.loadedKey) return;
+      this.loadedKey = key;
       untracked(() => this.load(childId, today));
     });
     // 多孩子：首頁自己叫全家摘要（原本是 sibling-dues 在叫，#2735 D）
@@ -302,19 +307,25 @@ export class DashboardComponent implements OnInit {
       untracked(() => this.family.loadArrivals(ids));
     });
 
-    const tick = setInterval(() => this.nowMs.set(this.clock.nowEpochMs()), 60_000);
+    const tick = setInterval(() => {
+      if (this.tabActive) this.nowMs.set(this.clock.nowEpochMs());
+    }, 60_000);
     const onVisible = () => {
-      if (document.visibilityState !== 'visible') return;
+      if (!this.tabActive || document.visibilityState !== 'visible') return;
       this.nowMs.set(this.clock.nowEpochMs());
       const childId = this.childScope.activeChildId();
       if (childId && Date.now() - this.loadedAt > STALE_MS) this.load(childId, this.today());
     };
     document.addEventListener('visibilitychange', onVisible);
     // 開著每 60 秒安靜重讀（不清回骨架）
-    this.live = liveRefresh(LIVE_REFRESH_PARENT_MS, () => {
-      const childId = this.childScope.activeChildId();
-      if (childId) this.load(childId, this.today(), true);
-    });
+    this.live = liveRefresh(
+      LIVE_REFRESH_PARENT_MS,
+      () => {
+        const childId = this.childScope.activeChildId();
+        if (childId) this.load(childId, this.today(), true);
+      },
+      () => !this.tabActive,
+    );
     inject(DestroyRef).onDestroy(() => {
       clearInterval(tick);
       document.removeEventListener('visibilitychange', onVisible);
@@ -323,6 +334,25 @@ export class DashboardComponent implements OnInit {
 
   ngOnInit(): void {
     this.childScope.load();
+  }
+
+  /** 上次整頁載入的「孩子｜日期」：換孩子的 effect 去重、onTabResume 判斷離開期間換了沒 */
+  private loadedKey = '';
+  /** 底部列分頁常駐（#3195）：被收進快取時 false——自動刷新、分鐘拍、回前景重讀都不接 */
+  private tabActive = true;
+
+  onTabPause(): void {
+    this.tabActive = false;
+  }
+
+  /** 回來：同一個孩子、同一天就安靜重讀；換了交給換孩子的 effect（整頁重讀） */
+  onTabResume(): void {
+    this.tabActive = true;
+    this.nowMs.set(this.clock.nowEpochMs());
+    const childId = this.childScope.activeChildId();
+    if (childId && `${childId}|${this.today()}` === this.loadedKey) {
+      this.load(childId, this.today(), true);
+    }
   }
 
   /** ③D：換成看他，焦點移到色面大字（不留在已經消失的那一列） */
@@ -503,6 +533,7 @@ export class DashboardComponent implements OnInit {
         this.attendanceService.checkins(childId, today, today).pipe(
           map((r): TodayArrival => ({
             time: r.data.find((c) => c.date === today)?.time,
+            recordedByRole: r.data.find((c) => c.date === today)?.recordedByRole,
             dailyCampusIds: new Set(r.dailyCheckinCampusIds),
           })),
         ),

@@ -570,10 +570,14 @@ describe('ShellLayoutComponent —— A6 頂欄', () => {
   describe('底部列分頁常駐的接線', () => {
     async function wired() {
       const ctx = await setup(['admin'], 'admin');
-      const outlet = ctx.fixture.debugElement.query(By.directive(RouterOutlet)).injector.get(RouterOutlet);
+      const outlet = ctx.fixture.debugElement
+        .query(By.directive(RouterOutlet))
+        .injector.get(RouterOutlet);
       const main = ctx.el.querySelector<HTMLElement>('main')!;
       const settle = vi.spyOn(
-        ctx.fixture.debugElement.query(By.directive(TabSwipeDirective)).injector.get(TabSwipeDirective),
+        ctx.fixture.debugElement
+          .query(By.directive(TabSwipeDirective))
+          .injector.get(TabSwipeDirective),
         'settle',
       );
       return { ...ctx, outlet, main, settle, tabs: TestBed.inject(TabReuseStrategy) };
@@ -1359,13 +1363,22 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       expect(grid.classList).toContain('flex-col');
       // 列高 48（B1），沒有框
       for (const a of drawer.querySelectorAll('[data-part="drawer-item"]')) {
-        expect(a.classList).toContain('min-h-12');
+        expect(a.classList).toContain('min-h-12!');
         // #3048：名字放不下就換行，不截斷
         const name = a.querySelector('span')!;
         expect(name.classList).not.toContain('truncate');
         expect(name.classList).toContain('leading-tight');
         expect(a.className).not.toMatch(/\bborder\b/);
       }
+    });
+
+    // #3220：全域觸控下限 2.75rem（未分層）蓋得過 min-h-12，要 ! 才是規格的 48
+    it('抽屜列高 48，不被全域 44 蓋掉', async () => {
+      stubGroups = [{ label: '學務管理', items: [item('家長管理', '/admin/parents')] }];
+      const { el } = await setup(['admin'], 'admin');
+      expect(el.querySelector('#shell-drawer [data-part="drawer-item"]')!.classList).toContain(
+        'min-h-12!',
+      );
     });
 
     it('目前頁那一項 aria-current=page（淡橘底橘字），其他沒有', async () => {
@@ -1434,7 +1447,9 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     expect(toggle(el).getAttribute('popovertarget')).toBe('shell-drawer');
     expect(toggle(el).getAttribute('popovertargetaction')).toBe('show');
     expect(el.querySelectorAll('[popovertarget="shell-drawer"]').length).toBe(1);
-    expect(drawer.querySelector('[aria-label="關閉選單"]')!.hasAttribute('popovertarget')).toBe(false);
+    expect(drawer.querySelector('[aria-label="關閉選單"]')!.hasAttribute('popovertarget')).toBe(
+      false,
+    );
   });
 
   describe('抽屜的遮罩與自動關（#3038）', () => {
@@ -1615,5 +1630,69 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
     await fixture.whenStable();
     await vi.waitFor(() => expect(hide).toHaveBeenCalledTimes(1));
     expect(router.url).toBe('/admin/checkin');
+  });
+
+  // #3220：先滑出、滑完才導航（同時做的話換頁載 chunk 會讓抽屜卡一下才動）
+  describe('抽屜選項目：退場走完才導航', () => {
+    async function clickItem(init: MouseEventInit = {}) {
+      stubGroups = [{ label: '學務管理', items: [item('到班打卡', '/admin/checkin')] }];
+      const { el } = await setup(['admin'], 'admin');
+      const drawer = el.querySelector<HTMLElement>('#shell-drawer')!;
+      const { Router } = await import('@angular/router');
+      const nav = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+      (drawer as unknown as { hidePopover: () => void }).hidePopover = vi.fn();
+      Object.assign(drawer, {
+        getAnimations: () => [{ finished: new Promise(() => undefined) }],
+      });
+      const opened = new Event('toggle') as Event & { newState: string };
+      Object.defineProperty(opened, 'newState', { value: 'open' });
+      drawer.dispatchEvent(opened);
+      vi.useFakeTimers();
+      // 記下頁面有沒有攔這一下，再自己攔掉（jsdom 不會真的開連結）
+      let prevented: boolean | undefined;
+      const watch = (e: Event) => {
+        prevented = e.defaultPrevented;
+        e.preventDefault();
+      };
+      window.addEventListener('click', watch);
+      drawer
+        .querySelector<HTMLAnchorElement>('[data-part="drawer-item"]')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init }));
+      window.removeEventListener('click', watch);
+      return { drawer, nav, prevented };
+    }
+    const ended = (propertyName: string) =>
+      Object.assign(new Event('transitionend', { bubbles: true }), { propertyName });
+
+    afterEach(() => vi.useRealTimers());
+
+    it('transform 的 transitionend 之後才導航，只導一次、帶 DRAWER_NAV_INFO', async () => {
+      const { drawer, nav } = await clickItem();
+      expect(nav).not.toHaveBeenCalled();
+      drawer.dispatchEvent(ended('opacity'));
+      expect(nav).not.toHaveBeenCalled();
+      drawer.dispatchEvent(ended('transform'));
+      vi.advanceTimersByTime(1000);
+      expect(nav).toHaveBeenCalledTimes(1);
+      expect(nav).toHaveBeenCalledWith('/admin/checkin', { info: { drawerNav: true } });
+    });
+
+    it('transitionend 沒來：300ms 上限到了也導航', async () => {
+      const { nav } = await clickItem();
+      vi.advanceTimersByTime(299);
+      expect(nav).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(nav).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }])(
+      '帶修飾鍵點（%o）：不攔，照瀏覽器開新分頁，原分頁不導航',
+      async (init) => {
+        const { nav, prevented } = await clickItem(init);
+        vi.advanceTimersByTime(1000);
+        expect(prevented).toBe(false);
+        expect(nav).not.toHaveBeenCalled();
+      },
+    );
   });
 });

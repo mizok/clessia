@@ -150,6 +150,8 @@ function request(
   extraRecords: ExtraRecord[] = [],
   s06: string | null = 'absent',
   extraSessions: Array<ReturnType<typeof session>> = [],
+  /** 那天整間分校有沒有任何人刷過卡（#3281） */
+  anyCards = true,
 ) {
   const app = new Hono();
   app.use('*', async (c, next) => {
@@ -159,6 +161,13 @@ function request(
     set('userId', teacherClassId ? 'u-teacher' : 'u1');
     set('roles', teacherClassId ? ['teacher'] : ['admin']);
     set('campusScope', campusScope);
+    set('auth', {
+      pool: {
+        query: async (_sql: string, [, dates]: [string, string[]]) => ({
+          rows: anyCards ? dates.map((date) => ({ campus_id: null, date })) : [],
+        }),
+      },
+    });
     await next();
   });
   app.route('/', studentsRoute as unknown as Hono);
@@ -194,6 +203,37 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
     expect(body.summary).toEqual({ due: 4, came: 2, absentDates: ['2026-03-06'] });
     expect(body.today).toEqual({ startTime: '15:00' });
     expect(body.nextSession).toEqual({ date: '2026-03-12', startTime: '18:00', className: '數學' });
+  });
+
+  // #3213：加開在今天稍晚的堂也是「下一堂」；標頭已寫的那一堂不重複
+  it('今天還有第二堂沒開始 → nextSession 是今天那堂，不跳到後天', async () => {
+    const res = await request(
+      `/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`,
+      null,
+      null,
+      [],
+      'absent',
+      [session('s10b', 'c-daily', '2026-03-10', '19:00')],
+    );
+    const body = (await res.json()) as { nextSession: { date: string; startTime: string } };
+    expect(body.nextSession).toMatchObject({ date: '2026-03-10', startTime: '19:00' });
+  });
+
+  it('今天已經開始的加開堂不算下一堂 → nextSession 是之後還沒開始的那堂', async () => {
+    const res = await request(
+      `/${SID}/attendance-days?from=2026-03-01&to=2026-03-31`,
+      null,
+      null,
+      [],
+      'absent',
+      // 現在 10:00：這兩堂都開始了；第一堂已經寫在標頭，要兩堂才看得出第二堂有沒有被當成下一堂
+      [
+        session('s08', 'c-daily', '2026-03-10', '08:00'),
+        session('s09', 'c-daily', '2026-03-10', '09:00'),
+      ],
+    );
+    const body = (await res.json()) as { nextSession: { date: string; startTime: string } };
+    expect(body.nextSession).toMatchObject({ date: '2026-03-10', startTime: '15:00' });
   });
 
   it('每天帶 dailyCheckin：那天的課全在日到班分校 → true（老師端把沒刷卡寫成「無紀錄」，不寫紅字「沒到」，#2500）', async () => {
@@ -263,6 +303,23 @@ describe('GET /students/{id}/attendance-days（#1314 SD2）', () => {
       expect(await rowAt('11:00')).toEqual(['future']);
       expect(await rowAt('11:30')).toEqual(['untaken']);
     });
+  });
+
+  // R8 補充（#3281）：機台壞了那天，不能把全班寫成沒到
+  it('日到班上完了、整間分校那天沒有任何一張卡 → no_data，不進該到的分母；上課中是 future', async () => {
+    const load = async () => {
+      const path = `/${SID}/attendance-days?from=2026-03-07&to=2026-03-07`;
+      const d07 = session('d07', 'c-daily', '2026-03-07', '15:00', { end_time: '16:00:00' });
+      return (await (await request(path, null, null, [], null, [d07], false)).json()) as {
+        days: Array<{ state: string }>;
+        summary: unknown;
+      };
+    };
+    const over = await load();
+    expect(over.days[0]!.state).toBe('no_data');
+    expect(over.summary).toEqual({ due: 0, came: 0, absentDates: [] });
+    vi.setSystemTime(new Date('2026-03-07T15:30:00+08:00'));
+    expect((await load()).days[0]!.state).toBe('future');
   });
 
   it('今天的課已經開始還沒有紀錄 → absent（不是 future）', async () => {

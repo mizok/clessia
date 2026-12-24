@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Pool } from 'pg';
 import { orgTakenSeats } from './catalog-class';
 import { resolveAttendanceMode } from './attendance-mode';
+import { loadCardDays, type HasCards } from './card-days';
 import type { StudentScope } from './child-scope';
 import {
   findConflictingLeaveViaSql,
@@ -508,6 +509,25 @@ export function createChildDb(
     },
 
     /**
+     * 這些打卡人裡，只以老師身分記的那些（#3213：家長端分「老師確認到班」與行政「補登到班」）。
+     * admin 優先，同 `resolveRecordedByRole`。`user_roles` 沒有 org 欄，呼叫端只傳本 org 打卡列上的人。
+     * **只回 id**，不把別人的角色開給家長
+     */
+    async teacherOnlyUserIds(
+      userIds: readonly string[],
+    ): Promise<{ ids: ReadonlySet<string>; error: unknown }> {
+      if (userIds.length === 0) return { ids: new Set(), error: null };
+      const { data, error } = await supabase
+        .from('user_roles')
+        .select('user_id, role')
+        .in('user_id', userIds);
+      const rows = (data ?? []) as Array<{ user_id: string; role: string }>;
+      const admins = new Set(rows.filter((r) => r.role === 'admin').map((r) => r.user_id));
+      const teachers = rows.filter((r) => r.role === 'teacher' && !admins.has(r.user_id));
+      return { ids: new Set(teachers.map((r) => r.user_id)), error };
+    },
+
+    /**
      * 這些分校裡，生效出勤模式是日到班的那些（#1075，家長到班頁決定要不要畫到班行）。
      * 判斷走 `resolveAttendanceMode`（只看分校）—— 家長端 route 碰不到原始
      * `supabase`，所以在這裡呼叫。**只回 id**，不把分校或機構的其他設定開給家長。
@@ -521,6 +541,13 @@ export function createChildDb(
       const failed = modes.find((m) => m.error);
       if (failed) return { ids: [], error: failed.error };
       return { ids: campusIds.filter((_, i) => modes[i]!.mode === 'daily_checkin'), error: null };
+    },
+
+    /**
+     * 那間分校那天有沒有任何人刷過卡（#3281）。**只回有沒有**，不回別的學生的卡。讀失敗丟例外。
+     */
+    cardDays(asked: ReadonlyArray<{ campusId: string; date: string }>): Promise<HasCards> {
+      return loadCardDays(pool, orgId, asked);
     },
 
     /**

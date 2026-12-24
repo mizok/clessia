@@ -129,6 +129,8 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
       { id: 's1', trial: true, status: null, derived: 'unconfirmed' },
     ]);
     expect(monthlyAbsent(trialOnly, '2026-10-01', '2026-10-22', '23:00')).toBe(0);
+    // 整間分校沒人刷卡（#3281）也一樣是未確認，不寫「沒有刷卡資料」
+    expect(markNoCardData(trialOnly, () => false)).toEqual(trialOnly);
     const perSession = buildAttendanceDays({
       ...input,
       enrollments: [],
