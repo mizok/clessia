@@ -2483,7 +2483,7 @@ describe('B3 —— 報名的計費 API', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
-    const enrollmentUpdates = (rows: Array<{ table: string }>) =>
+    const enrollmentUpdates = <T extends { table: string }>(rows: T[]) =>
       rows.filter((r) => r.table === 'enrollments');
 
     it.each([
