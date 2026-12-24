@@ -1,0 +1,247 @@
+import { Pool } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createChildDb } from '../lib/child-db';
+import { PERMISSIONS } from '../lib/permissions';
+import { createServiceClientFromEnv } from '../lib/supabase';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+/**
+ * **打卡與開課表的先後不影響出席**（#3210），對真的本機 PostgREST＋Postgres 跑。
+ *
+ * event 是懶生成的：原本打卡只替「當下已存在的 event」寫出席，先打卡、後開課表的堂永遠沒有出席紀錄、不扣堂。
+ * 現在打卡先補齊他當天在籍班的 event；打完卡才加開的課，建 event 時替已打卡的在籍學生補。
+ */
+
+const URL = process.env['SUPABASE_URL'];
+const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
+const DB = process.env['DATABASE_URL'];
+if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
+  throw new Error(
+    '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
+  );
+}
+const run = URL && KEY && DB ? describe : describe.skip;
+
+const pool = DB ? new Pool({ connectionString: DB }) : null;
+afterAll(() => pool?.end());
+
+const ctx = { orgId: '', userId: '' };
+
+vi.mock('../middleware/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middleware/auth')>();
+  const { createMiddleware } = await import('hono/factory');
+  return {
+    ...original,
+    authMiddleware: createMiddleware(async (c, next) => {
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', ctx.orgId);
+      set('userId', ctx.userId);
+      set('roles', ['admin']);
+      set('permissions', [...PERMISSIONS]);
+      set('activeRole', 'admin');
+      set('studentScope', null);
+      set('childDb', createChildDb(supabase as never, null, ctx.orgId));
+      set('campusScope', null);
+      set('auth', {
+        pool: {
+          query: pool!.query.bind(pool),
+          connect: pool!.connect.bind(pool),
+          end: async () => {},
+        },
+      });
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      await next();
+    }),
+  };
+});
+
+run('打卡與開課表的先後（#3210）', () => {
+  let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
+  const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
+  const q = async <T>(text: string, values: unknown[] = []) =>
+    (await pool!.query(text, values)).rows as T[];
+  const one = async (sql: string, values: unknown[]) =>
+    (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
+  const fx = { daily: '', per: '', dailyClass: '', perClass: '', carded: '', other: '' };
+
+  const addSession = (klass: string, start: string, end: string, status = 'scheduled') =>
+    one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status)
+       values ($1, $2, $3, $4, $5, $6, 'unassigned')`,
+      [ctx.orgId, klass, day, start, end, status],
+    );
+  const scan = async (studentId: string, campusId?: string) => {
+    const res = await app.request(
+      '/api/daily-checkins',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ studentId, checkinDate: day, campusId }),
+      },
+      env,
+    );
+    expect(res.status).toBe(201);
+  };
+  /** 開課表：`/api/attendance/sessions` 會補建 event */
+  const openList = async () => {
+    const res = await app.request(
+      `/api/attendance/sessions?dateFrom=${day}&dateTo=${day}&page=1&pageSize=50`,
+      {},
+      env,
+    );
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { data: Array<Record<string, unknown>> }).data;
+  };
+  /** `課堂開始時間 學生 狀態`，照字典序 */
+  const records = async () =>
+    (
+      await q<{ line: string }>(
+        `select to_char(s.start_time, 'HH24:MI') || ' ' || st.name || ' ' || r.status as line
+           from attendance_records r
+           join sessions s on s.event_id = r.event_id
+           join students st on st.id = r.student_id
+          where r.org_id = $1 order by 1`,
+        [ctx.orgId],
+      )
+    ).map((r) => r.line);
+
+  beforeAll(async () => {
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
+    ctx.userId = admin!.user_id;
+    ctx.orgId = await one(
+      "insert into organizations (name) values ('#3210 契約：打卡與開課表')",
+      [],
+    );
+    const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
+      ctx.orgId,
+    ]);
+    for (const [campusKey, classKey, mode] of [
+      ['daily', 'dailyClass', 'daily_checkin'],
+      ['per', 'perClass', 'per_session'],
+    ] as const) {
+      fx[campusKey] = await one(
+        'insert into campuses (org_id, name, attendance_mode) values ($1, $2, $3)',
+        [ctx.orgId, campusKey, mode],
+      );
+      const course = await one(
+        "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
+        [ctx.orgId, fx[campusKey], subject],
+      );
+      fx[classKey] = await one(
+        'insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4)',
+        [ctx.orgId, fx[campusKey], course, classKey],
+      );
+    }
+    for (const [key, name] of [
+      ['carded', '有卡'],
+      ['other', '沒卡'],
+    ] as const) {
+      fx[key] = await one("insert into students (org_id, name, grade) values ($1, $2, 'J1')", [
+        ctx.orgId,
+        name,
+      ]);
+      for (const klass of [fx.dailyClass, fx.perClass]) {
+        await q(
+          `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+           values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
+          [ctx.orgId, klass, fx[key]],
+        );
+      }
+    }
+    app = (await import('../index')).default as never;
+  }, 120_000);
+
+  const clear = async () => {
+    for (const table of [
+      'attendance_records',
+      'daily_checkins',
+      'leave_requests',
+      'sessions',
+      'events',
+    ]) {
+      await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+    }
+  };
+  beforeEach(clear);
+
+  afterAll(async () => {
+    if (!ctx.orgId) return;
+    await clear();
+    for (const table of [
+      'enrollments',
+      'students',
+      'classes',
+      'courses',
+      'subjects',
+      'campuses',
+      'audit_logs',
+    ]) {
+      await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+    }
+    await q('delete from organizations where id = $1', [ctx.orgId]);
+  }, 120_000);
+
+  it('先打卡後開課表、先開課表後打卡：出席與到班數都一樣', async () => {
+    const run = async (steps: Array<() => Promise<unknown>>) => {
+      await clear();
+      await addSession(fx.dailyClass, '09:00', '10:00');
+      await addSession(fx.dailyClass, '10:00', '11:00');
+      await addSession(fx.dailyClass, '11:00', '12:00', 'cancelled');
+      await addSession(fx.perClass, '13:00', '14:00');
+      for (const step of steps) await step();
+      const beforeList = await records();
+      const counts = (await openList())
+        .map((s) => [String(s['startTime']).slice(0, 5), s['presentCount'], s['checkedInCount']])
+        .sort();
+      return { beforeList, after: await records(), counts };
+    };
+    const cardFirst = await run([() => scan(fx.carded)]);
+    const listFirst = await run([openList, () => scan(fx.carded)]);
+
+    // 沒人開過課表也已經有出席（扣堂讀的就是這些列）；停課、隨堂點名的堂與沒卡的人都沒有
+    expect(cardFirst.beforeList).toEqual(['09:00 有卡 present', '10:00 有卡 present']);
+    expect(cardFirst.counts).toEqual([
+      ['09:00', 1, 1],
+      ['10:00', 1, 1],
+      ['13:00', 0, null],
+    ]);
+    expect(listFirst).toEqual(cardFirst);
+    // 停課的那堂照舊沒有 event（#123）
+    expect(
+      await q(
+        "select id from sessions where org_id = $1 and status = 'cancelled' and event_id is not null",
+        [ctx.orgId],
+      ),
+    ).toEqual([]);
+  });
+
+  it('打完卡才加開的課：開課表時補出席；被假蓋到的補請假；隨堂分校與沒卡的人不補', async () => {
+    await scan(fx.carded);
+    await q(
+      `insert into leave_requests (org_id, student_id, start_date, end_date, start_time, end_time, submitted_by, submitted_by_role)
+       values ($1, $2, $3, $3, '18:00', '19:00', $4, 'admin')`,
+      [ctx.orgId, fx.carded, day, ctx.userId],
+    );
+    await addSession(fx.dailyClass, '15:00', '16:00');
+    await addSession(fx.dailyClass, '18:00', '19:00');
+    await addSession(fx.perClass, '20:00', '21:00');
+    expect(await records()).toEqual([]);
+
+    await openList();
+    expect(await records()).toEqual(['15:00 有卡 present', '18:00 有卡 on_leave']);
+  });
+
+  it('別校的卡不蓋這一校加開的課', async () => {
+    await scan(fx.carded, fx.per);
+    await addSession(fx.dailyClass, '15:00', '16:00');
+    await openList();
+    expect(await records()).toEqual([]);
+  });
+});
