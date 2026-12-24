@@ -1940,6 +1940,10 @@ describe('B3 —— 報名的計費 API', () => {
       /** 機構折算依據（#2961）與 sessions 回的課堂日期 */
       basis?: 'days' | 'sessions';
       sessions?: string[];
+      /** 預設 `['*']`；#3206 那組給沒有 manage_finance 的管理員 */
+      permissions?: string[];
+      /** 蓋過 `single()` 回的那一列（#3206：照定價、沒有議價的報名） */
+      row?: Record<string, unknown>;
     } = {},
   ) {
     const filters: Array<[string, unknown]> = [];
@@ -2039,6 +2043,7 @@ describe('B3 —— 報名的計費 API', () => {
                 agreed_amount: 3000,
                 students: { name: '王小明' },
                 classes: { name: '國三數學 A 班' },
+                ...fixture.row,
               },
               error: null,
             }),
@@ -2075,6 +2080,7 @@ describe('B3 —— 報名的計費 API', () => {
       context.set('userId', 'user-1');
       // 主題不是分校範圍 —— 宣告成「不受分校限制」；不宣告會走進 getCampusScope 的缺席分支
       context.set('campusScope', fixture.campusScope ?? null);
+      context.set('permissions', fixture.permissions ?? ['*']);
       await next();
     });
     app.route('/api/enrollments', enrollmentsRoute.default);
@@ -2463,6 +2469,74 @@ describe('B3 —— 報名的計費 API', () => {
    * 而追問的形狀是「誰把**這個學生**加進**這個班**」。形狀照 `leaves.ts` 的
    * `buildLeaveAuditResourceName`，不自創第二種。
    */
+  /**
+   * #3206：議價／免費是錢的決定（enrollment-rules §6）——新報名擋了，改既有報名原本沒擋（填 0 元也 200）。
+   * 改動前那一列（`single()` 替身）：agreed_amount 3000、fee_template_id null、billing_mode per_session
+   */
+  describe('PATCH /:id 改金額要 manage_finance（#3206）', () => {
+    const ENROLLMENT_ID = '33333333-3333-4333-8333-333333333333';
+    const TEMPLATE_ID = '66666666-6666-4666-8666-666666666666';
+    const NO_FINANCE = ['manage_students', 'basic_operations'];
+    const patch = (app: Hono, body: Record<string, unknown>) =>
+      app.request(`/api/enrollments/${ENROLLMENT_ID}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const enrollmentUpdates = (rows: Array<{ table: string }>) =>
+      rows.filter((r) => r.table === 'enrollments');
+
+    it.each([
+      ['議定金額改成 0（免費）', { agreedAmount: 0 }],
+      ['議定金額改成 1 元', { agreedAmount: 1 }],
+      ['清掉議價（回照定價）', { agreedAmount: null }],
+      ['只改調整原因', { adjustmentNote: '老闆特批' }],
+      ['有議價時換方案', { feeTemplateId: TEMPLATE_ID }],
+      ['有議價時換計費模式', { billingMode: 'monthly' }],
+    ])('沒有財務權限：%s → 403 FINANCE_REQUIRED，不寫', async (_label, body) => {
+      const { app, updatedPayloads } = createApp({ permissions: NO_FINANCE });
+      const res = await patch(app, body);
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { code: string }).code).toBe('FINANCE_REQUIRED');
+      expect(enrollmentUpdates(updatedPayloads)).toHaveLength(0);
+    });
+
+    it('沒有財務權限：金額原值送回（計費設定表單整包送）＋改備註／生效日照常', async () => {
+      const { app, updatedPayloads } = createApp({ permissions: NO_FINANCE });
+      const res = await patch(app, {
+        agreedAmount: 3000,
+        notes: '週三改週四',
+        effectiveFrom: '2026-10-01',
+      });
+      expect(res.status).toBe(200);
+      expect(enrollmentUpdates(updatedPayloads)[0]?.payload).toMatchObject({
+        agreed_amount: 3000,
+        notes: '週三改週四',
+      });
+    });
+
+    it('沒有財務權限：照定價的報名換方案／計費模式照常（不是議價）', async () => {
+      const { app, updatedPayloads } = createApp({
+        permissions: NO_FINANCE,
+        row: { agreed_amount: null },
+      });
+      const res = await patch(app, { feeTemplateId: TEMPLATE_ID, billingMode: 'monthly' });
+      expect(res.status).toBe(200);
+      expect(enrollmentUpdates(updatedPayloads)[0]?.payload).toMatchObject({
+        fee_template_id: TEMPLATE_ID,
+      });
+    });
+
+    it('有財務權限：改成 0 元照常寫', async () => {
+      const { app, updatedPayloads } = createApp({
+        permissions: ['manage_students', 'manage_finance'],
+      });
+      const res = await patch(app, { agreedAmount: 0, adjustmentNote: '清寒' });
+      expect(res.status).toBe(200);
+      expect(enrollmentUpdates(updatedPayloads)[0]?.payload).toMatchObject({ agreed_amount: 0 });
+    });
+  });
+
   describe('報名類寫入的稽核紀錄（#846）', () => {
     const CLASS_ID = '11111111-1111-4111-8111-111111111111';
     const STUDENT_ID = '22222222-2222-4222-8222-222222222222';
