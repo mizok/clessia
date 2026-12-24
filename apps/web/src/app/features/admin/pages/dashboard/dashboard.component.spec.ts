@@ -127,7 +127,7 @@ interface Options {
   mode?: AttendanceMode;
   sessions?: EventSessionSummary[];
   expected?: WorkbenchExpectedStudent[];
-  arrived?: { studentId: string; checkedInAt: string; checkinId: string }[];
+  arrived?: WorkbenchToday['arrived'];
   onLeave?: WorkbenchToday['onLeave'];
   absent?: WorkbenchToday['absent'];
   leaves?: LeaveRequest[] | 'fail';
@@ -703,7 +703,10 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       const controls = [...row.querySelectorAll('a[href^="tel:"], button')].filter(
         (n) => n.getAttribute('data-testid') !== 'call-phone',
       );
-      expect(controls.map((n) => n.getAttribute('data-testid'))).toEqual(['call-action', 'call-more']);
+      expect(controls.map((n) => n.getAttribute('data-testid'))).toEqual([
+        'call-action',
+        'call-more',
+      ]);
       expect(q('call-action')!.getAttribute('aria-label')).toBe('打給 林媽媽（母親）');
       expect(q('call-action')!.textContent!.trim()).toBe('');
       expect(q('call-more')!.getAttribute('aria-label')).toBe('甲 的更多動作');
@@ -742,6 +745,23 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         '該到沒到的都處理好了',
       );
       expect(text('announcer')).toBe('甲 15:02 櫃台代刷到班');
+    });
+
+    it('代刷時今天的課已被記缺席 → 說清楚刷卡不會改，不標成到了（#3227）', async () => {
+      await setup({ expected: [missing('a', '甲')] });
+      checkInMock.mockReturnValue(
+        of({
+          id: 'k1',
+          studentId: 'a',
+          checkedInAt: `${TODAY}T07:02:00Z`,
+          todaySessions: [{ attendance: 'absent' }],
+        }),
+      );
+      openMore();
+      menuItem('櫃台代刷到班')!.click();
+      fixture.detectChanges();
+      expect(el().textContent).toContain('甲 今天的課已經記成缺席，刷卡不會改。要更正請到點名改。');
+      expect(q('call-done')).toBeNull();
     });
 
     it('D-D2（#3047，取代 G1 退灰）：從對話框登記請假 → 那列立刻消失，重讀 workbench 與請假', async () => {
@@ -1394,6 +1414,28 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       (q('cancel-arrival') as HTMLButtonElement).click();
       fixture.detectChanges();
       expect(text('cancel-arrival-confirm')).toContain('出勤紀錄會一起刪掉');
+    });
+
+    it('E1：沒有卡、紀錄寫出席 → 寫「到了」，沒有取消鈕（#3227）', async () => {
+      await setup({
+        expected: [missing('a', '甲')],
+        arrived: [{ studentId: 'a', checkedInAt: null, checkinId: null }],
+      });
+      expect(text('arrived-at')).toBe('到了');
+      expect(q('cancel-arrival')).toBeNull();
+    });
+
+    it('E1：取消到班後重讀作業台 —— 人工記的出席不會跟著卡收回（#3227）', async () => {
+      await setup({
+        expected: [missing('a', '甲')],
+        arrived: [{ studentId: 'a', checkedInAt: `${TODAY}T06:00:00Z`, checkinId: 'k1' }],
+      });
+      cancelMock.mockReturnValue(of(undefined));
+      (q('cancel-arrival') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      (q('cancel-arrival-yes') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(workbenchMock).toHaveBeenCalledTimes(2);
     });
 
     it('E1 分章：依第一堂時間排、沒有第一堂的一章排最後；現在線落在還沒開始的第一章前（#2761 審核 3–4）', async () => {

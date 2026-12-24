@@ -10,6 +10,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * **打卡與開課表的先後不影響出席**（#3210），對真的本機 PostgREST＋Postgres 跑。
  *
  * event 是懶生成的：原本打卡只替「當下已存在的 event」寫出席，先打卡、後開課表的堂永遠沒有出席紀錄、不扣堂。
+ * 最後一段守 #3227：有卡、人改成缺席時，每一頁都照出勤紀錄。
  * 現在打卡先補齊他當天在籍班的 event；打完卡才加開的課，建 event 時替已打卡的在籍學生補。
  */
 
@@ -26,7 +27,7 @@ const run = URL && KEY && DB ? describe : describe.skip;
 const pool = DB ? new Pool({ connectionString: DB }) : null;
 afterAll(() => pool?.end());
 
-const ctx = { orgId: '', userId: '' };
+const ctx = { orgId: '', userId: '', role: 'admin', children: null as string[] | null };
 
 vi.mock('../middleware/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('../middleware/auth')>();
@@ -42,11 +43,11 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('supabase', supabase);
       set('orgId', ctx.orgId);
       set('userId', ctx.userId);
-      set('roles', ['admin']);
+      set('roles', [ctx.role]);
       set('permissions', [...PERMISSIONS]);
-      set('activeRole', 'admin');
-      set('studentScope', null);
-      set('childDb', createChildDb(supabase as never, null, ctx.orgId));
+      set('activeRole', ctx.role);
+      set('studentScope', ctx.children);
+      set('childDb', createChildDb(supabase as never, ctx.children, ctx.orgId));
       set('campusScope', null);
       set('auth', {
         pool: {
@@ -243,5 +244,77 @@ run('打卡與開課表的先後（#3210）', () => {
     await addSession(fx.dailyClass, '15:00', '16:00');
     await openList();
     expect(await records()).toEqual([]);
+  });
+
+  // #3227（擁有者 R1；#3199 B1／A10）：紀錄是事實、卡只是到班時刻
+  it('刷了卡、人改成缺席 → 課表、名單、作業台、學生頁、家長端都是缺席；取消打卡後也一樣', async () => {
+    await addSession(fx.dailyClass, '09:00', '10:00');
+    await scan(fx.carded);
+    const read = async <T>(path: string) => {
+      const res = await app.request(path, {}, env);
+      expect({ path, status: res.status }).toEqual({ path, status: 200 });
+      return (await res.json()) as T;
+    };
+    const everywhere = async () => {
+      const [listed] = await openList();
+      const roster = await read<{ students: Array<{ studentId: string; status: string | null }> }>(
+        `/api/attendance/roster/${listed!['eventId']}`,
+      );
+      const bench = await read<{ arrived: Array<{ studentId: string }> }>(
+        `/api/workbench/today?date=${day}`,
+      );
+      const page = await read<{ days: Array<{ state: string }> }>(
+        `/api/students/${fx.carded}/attendance-days?from=${day}&to=${day}`,
+      );
+      Object.assign(ctx, { role: 'parent', children: [fx.carded] });
+      const family = await read<{ data: Array<{ status: string | null; derived: string | null }> }>(
+        `/api/me/attendance/days?childId=${fx.carded}&dateFrom=${day}&dateTo=${day}`,
+      ).finally(() => Object.assign(ctx, { role: 'admin', children: null }));
+      return {
+        eventId: listed!['eventId'] as string,
+        課表到班: listed!['checkedInCount'],
+        名單: roster.students.find((s) => s.studentId === fx.carded)?.status,
+        作業台到了: bench.arrived.map((a) => a.studentId),
+        學生頁: page.days.map((d) => d.state),
+        家長端: family.data.map((d) => [d.status, d.derived]),
+      };
+    };
+
+    const { eventId, ...came } = await everywhere();
+    expect(came).toEqual({
+      課表到班: 1,
+      名單: 'present',
+      作業台到了: [fx.carded],
+      學生頁: ['came'],
+      家長端: [['present', null]],
+    });
+
+    const patched = await app.request(
+      '/api/attendance/batch',
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ eventId, updates: [{ studentId: fx.carded, status: 'absent' }] }),
+      },
+      env,
+    );
+    expect({ status: patched.status, body: await patched.text() }).toMatchObject({ status: 200 });
+    const absent = {
+      eventId,
+      課表到班: 0,
+      名單: 'absent',
+      作業台到了: [],
+      學生頁: ['absent'],
+      家長端: [['absent', null]],
+    };
+    expect(await everywhere()).toEqual(absent);
+
+    const [card] = await q<{ id: string }>('select id from daily_checkins where org_id = $1', [
+      ctx.orgId,
+    ]);
+    const undone = await app.request(`/api/daily-checkins/${card!.id}`, { method: 'DELETE' }, env);
+    expect(undone.status).toBe(200);
+    expect(await records()).toEqual(['09:00 有卡 absent']);
+    expect(await everywhere()).toEqual(absent);
   });
 });

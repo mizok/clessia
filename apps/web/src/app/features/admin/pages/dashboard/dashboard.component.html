@@ -790,9 +790,11 @@
                       <span class="flex items-center gap-2 text-md whitespace-nowrap tabular-nums">
                         @switch (person.state) {
                           @case ('arrived') {
-                            @if (!person.arrival!.checkinId) {
+                            @let at = person.arrival?.checkedInAt;
+                            @let checkinId = person.arrival?.checkinId;
+                            @if (!at || !checkinId) {
                               <span class="text-zinc-700" data-testid="arrived-at">到了</span>
-                            } @else if (confirmingArrival() === person.arrival!.checkinId) {
+                            } @else if (confirmingArrival() === checkinId) {
                               <span
                                 class="flex flex-wrap items-center gap-1 whitespace-normal"
                                 role="group"
@@ -803,7 +805,7 @@
                               >
                                 <span class="text-zinc-900"
                                   >取消 {{ person.student.studentName }}
-                                  {{ clock(person.arrival!.checkedInAt) }}
+                                  {{ clock(at) }}
                                   的到班？出勤紀錄會一起刪掉。</span
                                 >
                                 <button
@@ -811,7 +813,7 @@
                                   class="inline-flex h-11 cursor-pointer items-center rounded-md border border-error-700 bg-white px-3 text-md font-semibold text-error-700 hover:bg-error-50 disabled:cursor-not-allowed disabled:opacity-50"
                                   data-testid="cancel-arrival-yes"
                                   [disabled]="boardBusy() !== null"
-                                  (click)="cancelArrival(person.arrival!.checkinId)"
+                                  (click)="cancelArrival(checkinId)"
                                 >
                                   取消到班
                                 </button>
@@ -826,7 +828,7 @@
                               </span>
                             } @else {
                               <span class="text-zinc-700" data-testid="arrived-at"
-                                >{{ clock(person.arrival!.checkedInAt) }} 到</span
+                                >{{ clock(at) }} 到</span
                               >
                               @if (canOperate()) {
                                 <button
@@ -837,7 +839,7 @@
                                     '取消 ' + person.student.studentName + ' 的到班'
                                   "
                                   [disabled]="boardBusy() !== null"
-                                  (click)="confirmingArrival.set(person.arrival!.checkinId)"
+                                  (click)="confirmingArrival.set(checkinId)"
                                 >
                                   取消到班
                                 </button>

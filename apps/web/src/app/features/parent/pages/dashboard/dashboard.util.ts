@@ -162,6 +162,13 @@ export function todayStatus(args: {
     (s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId),
   );
   if (daily) {
+    // 今天的課全被記缺席：以紀錄為準，卡只說幾點到班（#3227）
+    if (attending.every((s) => s.attendance?.status === 'absent'))
+      return done(
+        `${hm(attending.at(-1)!.startTime)} 的課點名：沒到。`,
+        arrival.time ? `${arrival.time} 到班。` : '',
+        callOf('有疑問打給', attending.at(-1)!),
+      );
     if (arrival.time) return done(`${arrival.time} 到班了。`, endSub); // A4
     if (attending.some((s) => s.attendance?.status === 'present'))
       return done('今天有到。', endSub); // 沒有卡、紀錄寫出席（#3227）
@@ -289,6 +296,8 @@ export function siblingToday(
   if (arrival === null) return nowHm < start ? `${start} 有課` : '到班沒讀到';
   const daily = sorted.some((s) => s.campusId !== null && arrival.dailyCampusIds.has(s.campusId));
   if (daily) {
+    if (sorted.every((s) => s.attendance?.status === 'absent'))
+      return `${hm(sorted.at(-1)!.startTime)} 點名沒到`;
     if (arrival.time) return `${arrival.time} 到班`;
     if (sorted.some((s) => s.attendance?.status === 'present')) return '有到';
     if (nowHm < start) return `${start} 有課`;

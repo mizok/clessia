@@ -201,6 +201,10 @@ export function heroLine(
 ): string | null {
   if (sessions.length === 0) return time ? `今天沒有課 · ${time} 到班。` : '今天沒有課。';
   if (!sessions.some((s) => s.campusId !== null && dailyCampusIds.has(s.campusId))) return null;
+  // 今天的課全被記缺席：以紀錄為準，幾點到班在下面那一天的到班行（#3227）
+  const due = sessions.filter((s) => s.attendance?.status !== 'on_leave');
+  if (due.length > 0 && due.every((s) => s.attendance?.status === 'absent'))
+    return '今天的課點名：沒到。';
   if (time) return `今天 ${time} 到班。`;
   if (sessions.some((s) => s.attendance?.status === 'present')) return '今天有到。'; // 沒有卡、紀錄寫出席（#3227）
   if (sessions.every((s) => s.attendance?.status === 'on_leave')) return '今天請假。';
