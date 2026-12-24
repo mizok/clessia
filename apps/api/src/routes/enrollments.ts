@@ -1624,7 +1624,7 @@ const REMOVAL_BLOCK_MESSAGE: Record<RemovalBlock, string> = {
 app.openapi(
   createRoute({
     method: 'get',
-    path: '/:id/removal',
+    path: '/{id}/removal',
     tags: ['Enrollments'],
     request: { params: z.object({ id: DbUuidSchema }) },
     responses: {
