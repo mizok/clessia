@@ -9,7 +9,7 @@ import { logAudit } from '../utils/audit';
 import { getCampusScope, isCampusAllowed } from '../lib/campus-scope';
 import { resourceCampusAllowed, studentWriteScope } from '../lib/campus-write-guard';
 import { hasTrialOn } from '../lib/trial-roster';
-import { isWithdrawnOn } from '../lib/withdraw-enrollment';
+import { cardRefusal } from '../lib/withdraw-enrollment';
 import { DbUuidSchema } from '../lib/validation';
 import { resolveAttendanceModes } from '../lib/attendance-mode';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
@@ -115,7 +115,7 @@ app.openapi(
       404: { description: '學生不存在／認不得這張卡（CARD_NOT_FOUND）' },
       409: {
         description:
-          '學生已停用（STUDENT_INACTIVE）／已退班（WITHDRAWN）／卡已作廢（CARD_REVOKED）／舊版卡（QR＝學生 id）已停用（LEGACY_CARD）',
+          '學生已停用（STUDENT_INACTIVE）／已退班（WITHDRAWN）／沒有在讀的班（NOT_ENROLLED）／卡已作廢（CARD_REVOKED）／舊版卡（QR＝學生 id）已停用（LEGACY_CARD）',
       },
       500: { description: '伺服器錯誤' },
     },
@@ -221,28 +221,41 @@ app.openapi(
       return c.json({ error: '已超過補登期限，請聯繫管理員' }, 403);
     }
 
-    // 退班的人不收卡（擁有者 2026-12-24 R15，#3277）：刷卡會通知家長，已經不讀了不該再發。
-    // 只看這個分校；還有別班（待繳費、停班中、還沒開課都算）或當天有試聽就照收。
-    // 只擋掃碼：櫃台在名單上標到班是人認得他，不擋
+    // 已經不讀的人不收卡（擁有者 2026-12-24 R15 #3277、R18 #3280），判準見 `cardRefusal`。
+    // 當天有試聽照收。只擋掃碼：櫃台在名單上標到班是人認得他，不擋
     if (scanned) {
       const campusIds = body.campusId ? [body.campusId] : getCampusScope(c);
-      let enrollmentQuery = supabase
+      const { data: enrolled, error: enrolledError } = await supabase
         .from('enrollments')
         .select('status, effective_to, last_day_until, classes!inner(campus_id)')
         .eq('org_id', orgId)
         .eq('student_id', studentId);
-      if (campusIds) {
-        enrollmentQuery = enrollmentQuery.in('classes.campus_id', [...campusIds]);
-      }
-      const { data: enrolled, error: enrolledError } = await enrollmentQuery;
       if (enrolledError) {
         return c.json({ error: '讀取報名失敗', message: enrolledError.message }, 500);
       }
-      if (isWithdrawnOn(enrolled ?? [], body.checkinDate)) {
+      const refusal = cardRefusal(
+        ((enrolled ?? []) as Array<Record<string, any>>).map((row) => ({
+          status: row['status'],
+          effective_to: row['effective_to'],
+          last_day_until: row['last_day_until'],
+          campusId: row['classes'].campus_id,
+        })),
+        body.checkinDate,
+        campusIds,
+      );
+      if (refusal) {
         const trial = await hasTrialOn(supabase, orgId, studentId, body.checkinDate, campusIds);
         if (trial.error)
           return c.json({ error: '讀取試聽失敗', message: trial.error.message }, 500);
-        if (!trial.data) return c.json({ error: '已退班，請洽櫃台', code: 'WITHDRAWN' }, 409);
+        if (!trial.data) {
+          return c.json(
+            {
+              error: refusal === 'WITHDRAWN' ? '已退班，請洽櫃台' : '目前沒有在讀的班，請洽櫃台',
+              code: refusal,
+            },
+            409,
+          );
+        }
       }
     }
 

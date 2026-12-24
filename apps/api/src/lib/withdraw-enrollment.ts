@@ -145,25 +145,35 @@ export async function withdrawEnrollment(
   });
 }
 
+export interface CardEnrollment {
+  readonly status: string;
+  readonly effective_to: string | null;
+  readonly last_day_until: string | null;
+  readonly campusId: string;
+}
+
 /**
- * 這張卡該不該拒刷：在這個範圍內已經沒有任何還算數的報名，而且最後是**退班**走的。
- * 待繳費、暫停、還沒開課的都算「還有」。「不上了」的人生效日雖然是今天，今天就不收了。
+ * 這張卡該不該拒刷（刷卡會通知家長，已經不讀的人不該再發）：
  *
+ * - `WITHDRAWN`：在這個範圍內沒有還算數的報名，而且最後是**退班**走的（#3277）。
+ * - `NOT_ENROLLED`：**整個機構**都沒有還算數的報名（例如報名被移除，#3280）。在別的分校還有班就照收。
+ *
+ * 待繳費、暫停、還沒開課的都算「還有」。「不上了」的人生效日雖然是今天，今天就不收了。
  * 當天有試聽的照刷，由呼叫端另外查（`hasTrialOn`）。
  */
-export function isWithdrawnOn(
-  enrollments: ReadonlyArray<{
-    status: string;
-    effective_to: string | null;
-    last_day_until: string | null;
-  }>,
+export function cardRefusal(
+  enrollments: readonly CardEnrollment[],
   date: string,
-): boolean {
-  const open = enrollments.some((e) => {
+  campusIds: readonly string[] | null,
+): 'WITHDRAWN' | 'NOT_ENROLLED' | null {
+  const open = (e: CardEnrollment) => {
     if (e.status === 'void') return false;
     if (!ENROLLED_STATUSES.includes(e.status)) return true;
     if (e.effective_to === null) return e.status === 'active';
     return e.effective_to > date || (e.effective_to === date && e.last_day_until === null);
-  });
-  return !open && enrollments.some((e) => e.status === 'withdrawal');
+  };
+  const here = campusIds ? enrollments.filter((e) => campusIds.includes(e.campusId)) : enrollments;
+  if (here.some(open)) return null;
+  if (here.some((e) => e.status === 'withdrawal')) return 'WITHDRAWN';
+  return enrollments.some(open) ? null : 'NOT_ENROLLED';
 }

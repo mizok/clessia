@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { isEnrolledOn } from './session-roster';
-import { isWithdrawnOn, planWithdrawal, taipeiTimeNow } from './withdraw-enrollment';
+import { cardRefusal, planWithdrawal, taipeiTimeNow } from './withdraw-enrollment';
 
 const at = (startTime: string) => ({ startTime, eventId: `e-${startTime.slice(0, 2)}` });
 const plan = (sessions: string[], finishToday = false) =>
@@ -53,24 +53,38 @@ describe('最後一天算到幾點（#3277）', () => {
   });
 });
 
-describe('機台拒刷（#3277）', () => {
-  const e = (status: string, effective_to: string | null = null, until: string | null = null) => ({
-    status,
-    effective_to,
-    last_day_until: until,
-  });
+describe('機台拒刷（#3277、#3280）', () => {
+  const e = (
+    status: string,
+    effective_to: string | null = null,
+    last_day_until: string | null = null,
+    campusId = 'c1',
+  ) => ({ status, effective_to, last_day_until, campusId });
   it.each([
-    ['生效日隔天起擋', [e('withdrawal', '2026-11-30')], true],
-    ['生效日當天照收', [e('withdrawal', '2026-12-01')], false],
-    ['當天不上了：今天就擋', [e('withdrawal', '2026-12-01', '17:00')], true],
-    ['還有別班在讀', [e('withdrawal', '2026-11-30'), e('active')], false],
-    ['別班待繳費', [e('withdrawal', '2026-11-30'), e('pending_payment')], false],
-    ['別班停班中', [e('withdrawal', '2026-11-30'), e('suspended')], false],
-    ['別班已經到期', [e('withdrawal', '2026-11-30'), e('active', '2026-11-01')], true],
-    ['別班作廢不算', [e('withdrawal', '2026-11-30'), e('void')], true],
-    ['從來沒退過班', [e('active', '2026-11-01')], false],
-    ['沒有報名', [], false],
+    ['生效日隔天起擋', [e('withdrawal', '2026-11-30')], 'WITHDRAWN'],
+    ['生效日當天照收', [e('withdrawal', '2026-12-01')], null],
+    ['當天不上了：今天就擋', [e('withdrawal', '2026-12-01', '17:00')], 'WITHDRAWN'],
+    ['還有別班在讀', [e('withdrawal', '2026-11-30'), e('active')], null],
+    ['別班待繳費', [e('withdrawal', '2026-11-30'), e('pending_payment')], null],
+    ['別班停班中', [e('withdrawal', '2026-11-30'), e('suspended')], null],
+    ['別班已經到期', [e('withdrawal', '2026-11-30'), e('active', '2026-11-01')], 'WITHDRAWN'],
+    ['別班作廢不算', [e('withdrawal', '2026-11-30'), e('void')], 'WITHDRAWN'],
+    [
+      '這間退了、別的分校還在讀：這間仍擋',
+      [e('withdrawal', '2026-11-30'), e('active', null, null, 'c2')],
+      'WITHDRAWN',
+    ],
+    ['報名被移除', [e('void')], 'NOT_ENROLLED'],
+    ['讀到期滿', [e('active', '2026-11-01')], 'NOT_ENROLLED'],
+    ['從來沒報名', [], 'NOT_ENROLLED'],
+    ['移除後又報了別班（待繳費）', [e('void'), e('pending_payment')], null],
+    ['只在別的分校讀', [e('void'), e('active', null, null, 'c2')], null],
   ])('%s', (_, rows, expected) => {
-    expect(isWithdrawnOn(rows, '2026-12-01')).toBe(expected);
+    expect(cardRefusal(rows, '2026-12-01', ['c1'])).toBe(expected);
+  });
+
+  it('不限分校的掃碼站：任一間在讀就收', () => {
+    const rows = [e('withdrawal', '2026-11-30'), e('active', null, null, 'c2')];
+    expect(cardRefusal(rows, '2026-12-01', null)).toBeNull();
   });
 });
