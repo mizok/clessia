@@ -219,22 +219,23 @@ run('#2244 家長請假與出勤連動同一筆交易（POST /me/leaves）', () 
       );
       return async () =>
         (
-          await q<{ status: string }>(
-            'select status from attendance_records where event_id = $1 and student_id = $2',
+          await q<{ status: string; replaced_status: string | null }>(
+            'select status, replaced_status from attendance_records where event_id = $1 and student_id = $2',
             [event!.id, fx.student],
           )
-        )[0]!.status;
+        )[0]!;
     };
     const upcoming = await present('2099-03-02');
     expect((await post('2099-03-02')).status).toBe(201);
-    expect(await upcoming()).toBe('on_leave');
+    // 蓋掉的出席有記下來，管理員刪這張假時還原得回去（#3228）
+    expect(await upcoming()).toEqual({ status: 'on_leave', replaced_status: 'present' });
 
     const before = (await leaves()).length;
     const past = await present('2026-10-06');
     const res = await post('2026-10-06');
     expect(res.status).toBe(400);
     expect(((await res.json()) as { code: string }).code).toBe('ALL_ATTENDED');
-    expect(await past()).toBe('present');
+    expect(await past()).toEqual({ status: 'present', replaced_status: null });
     expect(await leaves()).toHaveLength(before);
   });
 });
