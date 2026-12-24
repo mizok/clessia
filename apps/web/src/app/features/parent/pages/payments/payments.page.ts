@@ -443,7 +443,6 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     if (childId) this.load(childId, this.currentPage() + 1, true);
   }
 
-  /** 換孩子很快（A→B→A）時，上一個請求晚到不能蓋掉現在這個孩子的 —— 新的一發出就取消舊的（#1978） */
   /** 上次整頁載入的孩子：換孩子的 effect 去重、onTabResume 判斷離開期間換了沒 */
   private loadedChild: string | null = null;
   /** 底部列分頁常駐（#3195）：被收進快取時 false——回前景重讀不接 */
@@ -463,6 +462,7 @@ export class PaymentsPage implements OnInit, TabLifecycle {
     this.family.refresh();
   }
 
+  /** 換孩子很快（A→B→A）時，上一個請求晚到不能蓋掉現在這個孩子的 —— 新的一發出就取消舊的（#1978） */
   private loadSub?: Subscription;
 
   private load(childId: string, page: number, append = false): void {
