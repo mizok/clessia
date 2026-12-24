@@ -124,7 +124,8 @@ export function arrivalLine(
     return { text, missing: false };
   }
   // 沒有卡、紀錄寫出席（點名記的，或取消卡後留下的人工紀錄）：跟同一天的列講同一件事（#3227）
-  if (daily.some((r) => r.status === 'present')) return { text: '有到', missing: false };
+  if (daily.some((r) => r.status === 'present' && r.sessionStatus !== 'cancelled'))
+    return { text: '有到', missing: false };
   const allOff = records.every(
     (r) => r.status === 'on_leave' || r.derived === 'leave' || r.sessionStatus === 'cancelled',
   );

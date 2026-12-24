@@ -32,6 +32,9 @@ const record = (overrides: Partial<ParentAttendanceDayRow> = {}): ParentAttendan
   ...overrides,
 });
 
+/** 還沒有出勤紀錄的堂（`record()` 預設是出席） */
+const blank = (over: Partial<ParentAttendanceDayRow> = {}) => record({ status: null, ...over });
+
 const card = (
   time: string,
   date = '2026-09-01',
@@ -44,20 +47,20 @@ describe('attendance.util', () => {
 
   describe('arrivalLine（設計稿 §1 四種字）', () => {
     it('有刷卡 → HH:mm 到班', () => {
-      expect(arrivalLine([record()], [card('16:42')], DAILY, false)).toEqual({
+      expect(arrivalLine([blank()], [card('16:42')], DAILY, false)).toEqual({
         text: '16:42 到班',
         missing: false,
       });
     });
 
     it('沒刷卡：全是請假或停課 → 這天不用到；今天 → 還沒到班；過去 → 沒有到班紀錄', () => {
-      const off = [record({ status: 'on_leave' }), record({ sessionStatus: 'cancelled' })];
+      const off = [blank({ status: 'on_leave' }), blank({ sessionStatus: 'cancelled' })];
       expect(arrivalLine(off, [], DAILY, false)?.text).toBe('這天不用到');
-      expect(arrivalLine([record()], [], DAILY, true)).toEqual({
+      expect(arrivalLine([blank()], [], DAILY, true)).toEqual({
         text: '還沒到班',
         missing: true,
       });
-      expect(arrivalLine([record()], [], DAILY, false)?.text).toBe('沒有到班紀錄');
+      expect(arrivalLine([blank()], [], DAILY, false)?.text).toBe('沒有到班紀錄');
     });
 
     it('沒刷卡、紀錄寫出席 → 有到（#3227）', () => {
@@ -65,18 +68,21 @@ describe('attendance.util', () => {
         text: '有到',
         missing: false,
       });
+      // 停課那堂的紀錄不算
+      const off = record({ status: 'present', sessionStatus: 'cancelled' });
+      expect(arrivalLine([off], [], DAILY, false)?.text).toBe('這天不用到');
     });
 
     it('兩堂只請了一堂、沒刷卡 → 不是「這天不用到」（另一堂要到）', () => {
-      const half = [record({ status: 'on_leave' }), record({ id: 'r2' })];
+      const half = [blank({ status: 'on_leave' }), blank({ id: 'r2' })];
       expect(arrivalLine(half, [], DAILY, false)?.text).toBe('沒有到班紀錄');
     });
 
     it('當天的課全在隨堂點名分校 → 不畫（就算有刷卡）；有一堂在日到班分校就畫', () => {
-      const session = record({ campusId: 'per-session' });
+      const session = blank({ campusId: 'per-session' });
       expect(arrivalLine([session], [card('16:42')], DAILY, false)).toBeNull();
-      expect(arrivalLine([session, record()], [], DAILY, false)?.text).toBe('沒有到班紀錄');
-      expect(arrivalLine([record({ campusId: null })], [card('16:42')], DAILY, false)).toBeNull();
+      expect(arrivalLine([session, blank()], [], DAILY, false)?.text).toBe('沒有到班紀錄');
+      expect(arrivalLine([blank({ campusId: null })], [card('16:42')], DAILY, false)).toBeNull();
     });
   });
 
@@ -84,14 +90,14 @@ describe('attendance.util', () => {
   describe('arrivalLine —— 跨校（#2863）', () => {
     it('別校的卡不算這校到班；跨校時寫哪一校；沒指名分校的卡蓋得到', () => {
       expect(
-        arrivalLine([record()], [card('16:42', undefined, 'other', '景美')], DAILY, false)?.text,
+        arrivalLine([blank()], [card('16:42', undefined, 'other', '景美')], DAILY, false)?.text,
       ).toBe('沒有到班紀錄');
       expect(
-        arrivalLine([record()], [card('16:42', undefined, 'daily', '文山')], DAILY, false, true)
+        arrivalLine([blank()], [card('16:42', undefined, 'daily', '文山')], DAILY, false, true)
           ?.text,
       ).toBe('16:42 文山到班');
       expect(
-        arrivalLine([record()], [card('16:42', undefined, null, null)], DAILY, false, true)?.text,
+        arrivalLine([blank()], [card('16:42', undefined, null, null)], DAILY, false, true)?.text,
       ).toBe('16:42 到班');
     });
   });
