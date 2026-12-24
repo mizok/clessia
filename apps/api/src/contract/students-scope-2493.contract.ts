@@ -254,13 +254,36 @@ run('#2493 學生單筆讀寫看分校範圍', () => {
     }
   });
 
-  it('只有試聽、沒報名的標 TRIAL_ONLY，有報名又試聽的不標；名冊與到班卡 API 一致（#3230）', async () => {
+  it('只有試聽、沒報名的標 TRIAL_ONLY；有報名（退班也算）、試聽還沒排定或已取消的不標；名冊與到班卡 API 一致（#3230）', async () => {
+    const extra: string[] = [];
+    const student = async (name: string) => {
+      const id = await one("insert into students (org_id, name, grade) values ($1, $2, 'J2')", [
+        ctx.orgId,
+        name,
+      ]);
+      extra.push(id);
+      return id;
+    };
     try {
-      for (const id of [fx.sNone, fx.sA]) {
+      const left = await student('退班又試聽');
+      await q(
+        `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+         select $1, id, $2, 'withdrawal', 'monthly', 1000, '2026-01-01' from classes where org_id = $1 limit 1`,
+        [ctx.orgId, left],
+      );
+      const pending = await student('試聽待確認');
+      const cancelled = await student('試聽已取消');
+      for (const [id, status] of [
+        [fx.sNone, 'scheduled'],
+        [fx.sA, 'scheduled'],
+        [left, 'scheduled'],
+        [pending, 'pending'],
+        [cancelled, 'cancelled'],
+      ]) {
         await q(
           `insert into trial_requests (org_id, student_id, course_id, status, requested_by)
-           select $1, $2, id, 'scheduled', $3 from courses where org_id = $1 limit 1`,
-          [ctx.orgId, id, ctx.userId],
+           select $1, $2, id, $4::trial_request_status, $3 from courses where org_id = $1 limit 1`,
+          [ctx.orgId, id, ctx.userId, status],
         );
       }
       const body = (await (await call('all', 'GET', '?pageSize=100')).json()) as {
@@ -269,13 +292,20 @@ run('#2493 學生單筆讀寫看分校範圍', () => {
       for (const [id, reason] of [
         [fx.sNone, 'TRIAL_ONLY'],
         [fx.sA, null],
+        [left, null],
+        [pending, null],
+        [cancelled, null],
       ] as const) {
-        expect(body.data.find((s) => s.id === id)?.cardBlockedReason).toBe(reason);
+        const row = body.data.find((s) => s.id === id);
+        expect(row, id).toBeDefined();
+        expect(row!.cardBlockedReason).toBe(reason);
         const card = await app.request(`/api/checkin-cards/students/${id}`, {}, env);
         expect(await card.json()).toMatchObject({ cardBlockedReason: reason });
       }
     } finally {
       await q('delete from trial_requests where org_id = $1', [ctx.orgId]);
+      await q('delete from enrollments where student_id = any($1::uuid[])', [extra]);
+      await q('delete from students where id = any($1::uuid[])', [extra]);
     }
   });
 
