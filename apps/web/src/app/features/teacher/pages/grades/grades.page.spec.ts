@@ -1,6 +1,6 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
 import { AcademyExamsService, type AcademyExamListItem } from '@core/academy-exams.service';
@@ -189,5 +189,36 @@ describe('老師端成績登錄（#3122）', () => {
     fixture.detectChanges();
     expect(text()).toContain('沒有讀到考試');
     expect(text()).not.toContain('都登完了');
+  });
+
+  describe('分頁常駐（#3195）', () => {
+    it('resume：三塊各安靜重抓一次——考試列留著不回骨架', async () => {
+      await render({
+        pending: [exam({ id: 'e1' })],
+        all: [exam({ id: 'e1' }), exam({ id: 'e2' })],
+      });
+      const before = rows().length;
+      list.mockReturnValue(NEVER); // 重抓還沒回的那段
+      taught.mockReturnValue(NEVER);
+      list.mockClear();
+      taught.mockClear();
+      fixture.componentInstance.onTabPause();
+      fixture.componentInstance.onTabResume();
+      fixture.detectChanges();
+      expect(list).toHaveBeenCalledTimes(2); // 待處理＋全部
+      expect(taught).toHaveBeenCalledTimes(1);
+      expect(el().querySelector('app-skeleton')).toBeNull();
+      expect(rows()).toHaveLength(before);
+    });
+
+    it('resume 重抓失敗：留著舊的考試，不換成讀不到', async () => {
+      await render({ pending: [exam({ id: 'e1' })] });
+      list.mockReturnValue(throwError(() => new Error('x')));
+      taught.mockReturnValue(throwError(() => new Error('x')));
+      fixture.componentInstance.onTabResume();
+      fixture.detectChanges();
+      expect(text()).not.toContain('沒有讀到考試');
+      expect(rows().length).toBeGreaterThan(0);
+    });
   });
 });

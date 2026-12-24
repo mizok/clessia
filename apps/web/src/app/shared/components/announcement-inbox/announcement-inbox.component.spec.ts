@@ -717,4 +717,40 @@ describe('AnnouncementInboxComponent（老師收件匣）', () => {
     expect(items()[0]!.label).toBe(label);
     expect(fixture.nativeElement.textContent).toContain(`${label} ·`);
   });
+
+  describe('reload：常駐頁回來時的安靜重抓（#3195）', () => {
+    it('清單留在畫面上不回骨架，兩支各重打一次', async () => {
+      await setup([announcement()], [notification()]);
+      inboxMock.mockClear().mockReturnValue(NEVER);
+      notifInboxMock.mockClear().mockReturnValue(NEVER);
+      component.reload();
+      fixture.detectChanges();
+      expect(inboxMock).toHaveBeenCalledTimes(1);
+      expect(notifInboxMock).toHaveBeenCalledTimes(1);
+      expect(fixture.nativeElement.querySelector('.skeleton-list')).toBeNull();
+      expect(items()).toHaveLength(2);
+    });
+
+    it('重抓失敗：留著舊清單，不寫讀不到', async () => {
+      await setup([announcement()], [notification()]);
+      inboxMock.mockReturnValue(throwError(() => new Error('boom')));
+      notifInboxMock.mockReturnValue(throwError(() => new Error('boom')));
+      component.reload();
+      fixture.detectChanges();
+      expect(items()).toHaveLength(2);
+      expect(fixture.nativeElement.textContent).not.toContain('暫時讀不到');
+    });
+
+    it('先前讀不到的那邊，重抓成功就把「讀不到」拿掉', async () => {
+      mocks([announcement()]);
+      notifInboxMock.mockReturnValue(throwError(() => new Error('boom')));
+      await create();
+      expect(fixture.nativeElement.textContent).toContain('通知暫時讀不到');
+      notifInboxMock.mockReturnValue(inboxOf([notification()]));
+      component.reload();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).not.toContain('通知暫時讀不到');
+      expect(items()).toHaveLength(2);
+    });
+  });
 });
