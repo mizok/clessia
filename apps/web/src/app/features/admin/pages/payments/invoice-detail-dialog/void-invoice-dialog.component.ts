@@ -41,7 +41,7 @@ export interface VoidDialogResult extends VoidResult {
             讀不到這張帳單的報名，先不能作廢。
             <button
               type="button"
-              class="cursor-pointer border-0 bg-transparent p-0 font-semibold text-error-700 underline"
+              class="min-h-11 cursor-pointer border-0 bg-transparent px-1 font-semibold text-error-700 underline"
               (click)="loadPreview()"
             >
               再試一次
