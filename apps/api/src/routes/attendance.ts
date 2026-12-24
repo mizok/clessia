@@ -18,7 +18,7 @@ import {
 } from '../lib/leave-covers-session';
 import { buildStudentDay, leavesTouchingSessions } from '../lib/student-day';
 import { requireRoles } from '../middleware/auth';
-import { toSessionRows } from '../lib/cancelled-session';
+import { isCancelledSession, toSessionRows } from '../lib/cancelled-session';
 import { isEnrolledOn, ENROLLED_STATUSES, ENROLLED_STATUS_OR } from '../lib/session-roster';
 import { trialStudentsOfSession } from '../lib/trial-roster';
 import { formatAuditSessionResourceName, logAudit } from '../utils/audit';
@@ -59,6 +59,9 @@ import type {
   RosterEnrollmentRow,
   StudentDayEnrollmentRow,
 } from './attendance/rows';
+
+/** R3 A（#3229）：停課堂一律不收出勤寫入，恢復上課後才點（rules/session-status-rules.md） */
+const SESSION_CANCELLED = { error: '這堂課已停課，恢復上課後才能點名', code: 'SESSION_CANCELLED' };
 
 const AttendanceStatusSchema = z
   .enum(['present', 'absent', 'on_leave'])
@@ -473,6 +476,7 @@ app.openapi(
         description: '建立的出勤紀錄',
         content: { 'application/json': { schema: AttendanceRecordSchema } },
       },
+      409: { description: '這堂課已停課' },
       500: { description: '伺服器錯誤' },
     },
   }),
@@ -486,10 +490,14 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('event_date, campus_id')
+      .select('event_date, campus_id, sessions(status)')
       .eq('id', body.eventId)
       .eq('org_id', orgId)
-      .single()) as PostgrestSingleResponse<{ event_date: string; campus_id: string | null }>;
+      .single()) as PostgrestSingleResponse<{
+      event_date: string;
+      campus_id: string | null;
+      sessions: Array<{ status: string }>;
+    }>;
 
     if (!ev) return c.json({ error: '找不到課堂或無權限', message: undefined }, 500);
 
@@ -509,6 +517,9 @@ app.openapi(
       eventId: body.eventId,
     });
     if (writeAccess !== 'ok') return c.json(teacherWriteDenied(writeAccess), 403);
+    if (toSessionRows(ev.sessions).some(isCancelledSession)) {
+      return c.json(SESSION_CANCELLED, 409);
+    }
 
     if (ev.event_date > getCurrentTaipeiDateString()) {
       return c.json({ error: '未來課堂尚未開放點名', message: undefined }, 500);
@@ -612,6 +623,7 @@ app.openapi(
       },
       400: { description: '參數錯誤' },
       403: { description: '無權限' },
+      409: { description: '這堂課已停課' },
     },
   }),
   async (c) => {
@@ -649,6 +661,9 @@ app.openapi(
       eventId: eventId,
     });
     if (writeAccess !== 'ok') return c.json(teacherWriteDenied(writeAccess), 403);
+    if (toSessionRows(ev.sessions).some(isCancelledSession)) {
+      return c.json(SESSION_CANCELLED, 409);
+    }
 
     const classId = ev.sessions?.[0]?.class_id;
     const eventDate = ev.event_date;
@@ -857,6 +872,7 @@ app.openapi(
         description: '更新後的出勤紀錄',
         content: { 'application/json': { schema: AttendanceRecordSchema } },
       },
+      409: { description: '這堂課已停課' },
       500: { description: '伺服器錯誤' },
     },
   }),
@@ -871,7 +887,7 @@ app.openapi(
 
     const { data: existing } = (await supabase
       .from('attendance_records')
-      .select('event_id, events(event_date, campus_id)')
+      .select('event_id, events(event_date, campus_id, sessions(status))')
       .eq('id', id)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<RecordEventRef>;
@@ -897,6 +913,9 @@ app.openapi(
       eventId: existing.event_id,
     });
     if (writeAccess !== 'ok') return c.json(teacherWriteDenied(writeAccess), 403);
+    if (toSessionRows(existing.events?.sessions).some(isCancelledSession)) {
+      return c.json(SESSION_CANCELLED, 409);
+    }
 
     const existingEventDate = existing.events?.event_date;
     if (existingEventDate && existingEventDate > getCurrentTaipeiDateString()) {
@@ -1653,7 +1672,7 @@ app.openapi(
       },
       403: { description: '不是你的課、行政負責點名、或不是當天' },
       404: { description: '找不到課堂，或這個學生不在這堂課的名單上' },
-      409: { description: '這堂課的分校是隨堂點名' },
+      409: { description: '這堂課已停課，或分校是隨堂點名' },
     },
   }),
   async (c) => {
@@ -1675,7 +1694,7 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('id, event_date, campus_id, sessions(id, class_id)')
+      .select('id, event_date, campus_id, sessions(id, class_id, status)')
       .eq('id', eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<EventForCheckin>;
@@ -1684,6 +1703,10 @@ app.openapi(
     const eventCampusId = (ev as { campus_id?: string | null }).campus_id ?? null;
     if (!resourceCampusAllowed(getCampusScope(c), eventCampusId)) {
       return c.json({ error: '沒有這個分校的權限', code: 'FORBIDDEN' }, 403);
+    }
+
+    if (toSessionRows(ev.sessions).some(isCancelledSession)) {
+      return c.json(SESSION_CANCELLED, 409);
     }
 
     // 依據是「他人就在我面前」，那只有當天成立（同銷假）。管理員不限：事後更正

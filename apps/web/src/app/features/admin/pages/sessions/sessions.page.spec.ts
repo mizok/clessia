@@ -1896,6 +1896,19 @@ describe('SessionsPage', () => {
       .find((i) => i.label === '管理出勤狀況');
 
     expect(item?.disabled).toBe(false);
+
+    // 停課前就有出勤事件的堂：eventId 還在，一樣不能點名（API 409，#3229）
+    (
+      component as unknown as { contextSession: { set: (value: Session) => void } }
+    ).contextSession.set({ ...unknown_, eventId: 'ev-1', status: 'cancelled' });
+    const cancelled = (
+      component as unknown as {
+        contextMenuItems: () => Array<{ label?: string; disabled?: boolean }>;
+      }
+    )
+      .contextMenuItems()
+      .find((i) => i.label === '管理出勤狀況');
+    expect(cancelled?.disabled).toBe(true);
   });
 
   it('syncs session list attendance summary after attendance dialog saves', () => {

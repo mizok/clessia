@@ -359,8 +359,8 @@ export abstract class ScheduleBoard implements OnInit, TabLifecycle {
         label: '管理出勤狀況',
         icon: 'pi pi-id-card',
         // UTC 日期會讓半夜的「今天」被當成未來，選項會被錯誤 disable
-        // `eventId === null` 是停課（沒有出勤事件可點，#123）
-        disabled: s.sessionDate > todayLocal() || s.eventId === null,
+        // 停課堂不能點名（API 409，#3229）；`eventId === null` 是還沒有出勤事件可點（#123）
+        disabled: s.sessionDate > todayLocal() || s.eventId === null || s.status === 'cancelled',
         command: () => this.openAttendance(s),
       },
     ];

@@ -271,6 +271,24 @@ describe('POST /roster/{eventId}/check-in —— 他到了', () => {
     expect(r.status).toBe(201);
   });
 
+  it('已停課的堂 → 409 SESSION_CANCELLED，不寫卡（#3229；其餘寫入由 session-completed-2546 契約守）', async () => {
+    const r = await checkIn(
+      happy({
+        events: [
+          {
+            id: EVENT,
+            event_date: TODAY,
+            campus_id: A,
+            sessions: [{ class_id: CLASS, status: 'cancelled' }],
+          },
+        ],
+      }),
+    );
+    expect(r.status).toBe(409);
+    expect(r.json?.code).toBe('SESSION_CANCELLED');
+    expect(r.writes).toHaveLength(0);
+  });
+
   it('行政負責點名 → 403 NOT_RESPONSIBLE（老師端只看名單）', async () => {
     const r = await checkIn(
       happy({

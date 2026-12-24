@@ -18,7 +18,10 @@ tags: [rules, sessions, attendance, classes]
 它是應用程式碼裡唯一的寫入點，呼叫端是點名提交，以及復課（停課前已點過名的堂回到 `completed`）。
 
 - **只限點名制（隨堂）分校**。日到班分校沒有「點名提交」這個動作，刻意不寫，「上過了沒」看日期。
-- **只動 `scheduled`**：停課的堂補登出勤仍是停課。
+- **只動 `scheduled`**：`cancelled` 不會被改回。
+- **停課的堂不收出勤寫入**（R3 A，擁有者 2026-12-24 裁定，#3229）：批次點名、單筆新增、單筆修改、「他到了」
+  一律 409 `SESSION_CANCELLED`，管理端課表的「管理出勤狀況」也停用；要點名先恢復上課。停課前已有的出勤紀錄留著。
+  停課期間學生刷卡只記到班（`daily_checkins`），不寫這堂的出席。
 - **課前點名也算**：點名只擋明天以後的課堂，今天還沒開始的堂提交點名，當下就是 `completed`。這是設計：
   `completed` 的意思是「點過名」，不是「時間過了」。
 
@@ -26,12 +29,12 @@ tags: [rules, sessions, attendance, classes]
 
 ## 驗證狀態
 
-| 項目 | 驗法 | 2026-12-24 的結果 |
-| --- | --- | --- |
-| 應用程式碼寫入 `completed` 的地方 | `grep -rn "status: 'completed'" apps/api/src apps/web/src \| grep -v '\.spec\.'` | 對 `sessions` 只有 `lib/session-completion.ts` 一處 |
-| 誰會觸發 | `grep -rn "completeTakenSessions(" apps/api/src` | 點名提交（`routes/attendance.ts`）與批次復課（`routes/classes.ts`、`routes/sessions.ts`） |
-| 舊資料 | `supabase/migrations/20261118115000_sessions_completed_backfill.sql` | 把部署前就點過名的堂補成 `completed`，同樣只限點名制分校 |
-| 本機 demo 資料 | `grep -n "THEN 'completed'" supabase/seed-demo.sql` | 過去的堂**依日期**直接寫 `completed`，不分點名方式 |
+| 項目                              | 驗法                                                                             | 2026-12-24 的結果                                                                         |
+| --------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 應用程式碼寫入 `completed` 的地方 | `grep -rn "status: 'completed'" apps/api/src apps/web/src \| grep -v '\.spec\.'` | 對 `sessions` 只有 `lib/session-completion.ts` 一處                                       |
+| 誰會觸發                          | `grep -rn "completeTakenSessions(" apps/api/src`                                 | 點名提交（`routes/attendance.ts`）與批次復課（`routes/classes.ts`、`routes/sessions.ts`） |
+| 舊資料                            | `supabase/migrations/20261118115000_sessions_completed_backfill.sql`             | 把部署前就點過名的堂補成 `completed`，同樣只限點名制分校                                  |
+| 本機 demo 資料                    | `grep -n "THEN 'completed'" supabase/seed-demo.sql`                              | 過去的堂**依日期**直接寫 `completed`，不分點名方式                                        |
 
 > ⚠️ **本機的日到班分校也查得到 `completed`**，那是 `seed-demo.sql` 造的，正式程式不會這樣寫。
 > 在本機測日到班的守衛時要記得這個差別。
@@ -45,11 +48,11 @@ tags: [rules, sessions, attendance, classes]
 **全 repo 16 處**（#488 的報告只列了 `classes.ts` 的那 6 處，`sessions.ts` 與
 `staff.ts` 的 10 處不在那份清單裡）：
 
-| 檔案 | 行 |
-| --- | --- |
-| `routes/classes.ts` | `:522`（班級列表「即將到來」統計）、`:1961`（批次改派老師的衝堂偵測）、`:2211` `:2225`（批次調整時間：目標選取＋衝堂）、`:2649` `:2663`（批次恢復課堂：同上） |
-| `routes/sessions.ts` | `:933` `:1899` `:2078` `:2088` `:2429` `:2662` `:2677` `:3077` `:3092` |
-| `routes/staff.ts` | `:1464` |
+| 檔案                 | 行                                                                                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `routes/classes.ts`  | `:522`（班級列表「即將到來」統計）、`:1961`（批次改派老師的衝堂偵測）、`:2211` `:2225`（批次調整時間：目標選取＋衝堂）、`:2649` `:2663`（批次恢復課堂：同上） |
+| `routes/sessions.ts` | `:933` `:1899` `:2078` `:2088` `:2429` `:2662` `:2677` `:3077` `:3092`                                                                                        |
+| `routes/staff.ts`    | `:1464`                                                                                                                                                       |
 
 每一處今天篩掉的只有 `cancelled`。開始寫 `completed` 之後，**已完成的課會從這 16 條
 查詢裡消失** —— 對「未來時段的衝堂偵測」而言合理，對統計與批次選取而言是靜默的語意
@@ -68,7 +71,9 @@ tags: [rules, sessions, attendance, classes]
 ### (iii) `domain/session-assignment/session-operation-guard.ts:39`
 
 ```ts
-if (session.status === 'completed') { throw new SessionCompletedError(); }
+if (session.status === 'completed') {
+  throw new SessionCompletedError();
+}
 ```
 
 當時永遠不會觸發。**現況**：這個守衛（`assertSessionOperable`）目前只有代課在用，而代課帶 `allowCompleted: true`
@@ -78,13 +83,13 @@ if (session.status === 'completed') { throw new SessionCompletedError(); }
 
 `grep` 只查 `apps/api` 會漏掉這一層（#488 的報告就漏了）：
 
-| 位置 | 內容 |
-| --- | --- |
-| `sessions/components/session-list/session-list.component.ts:122/129` | 「已完成」標籤與 `done` 圖示 —— 檔案裡 `:164` 的註解自己寫明這是死碼 |
-| `sessions/dialogs/session-detail-dialog/…:44/53` | 同上 |
-| `parent/pages/attendance/attendance.util.ts:30` | `SESSION_STATUS_CHIP` 的 `completed` 欄 |
+| 位置                                                                 | 內容                                                                       |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `sessions/components/session-list/session-list.component.ts:122/129` | 「已完成」標籤與 `done` 圖示 —— 檔案裡 `:164` 的註解自己寫明這是死碼       |
+| `sessions/dialogs/session-detail-dialog/…:44/53`                     | 同上                                                                       |
+| `parent/pages/attendance/attendance.util.ts:30`                      | `SESSION_STATUS_CHIP` 的 `completed` 欄                                    |
 | `admin/pages/dashboard/dashboard.util.ts:45`、`sessions.page.ts:663` | `statuses: ['scheduled','completed']` —— 已經把 `completed` 當正常值送出去 |
-| `core/classes.service.ts:40` | 還留著「待老師點名功能完成後，改為依據 `status='completed'` 判斷」的 TODO |
+| `core/classes.service.ts:40`                                         | 還留著「待老師點名功能完成後，改為依據 `status='completed'` 判斷」的 TODO  |
 
 API 側對應的預設值在 `routes/attendance.ts:1002` 與 `routes/sessions.ts:849`
 （`?? ['scheduled','completed']`）。**這些預設今天就把 `completed` 算進來了**，
@@ -94,11 +99,11 @@ API 側對應的預設值在 `routes/attendance.ts:1002` 與 `routes/sessions.ts
 
 計畫席 2026-09-13 比過三個時機、當時決定先不做；**2026-11-18 定案採第一個**，只限點名制分校。
 
-| 寫入時機 | 失敗模式 | 結果 |
-| --- | --- | --- |
-| 點名提交時寫 | 沒點名的課永遠不會 `completed` | **採用**。沒點名的堂留在 `scheduled`，那正是「未點名」的訊號 |
-| 結束時間過了就寫 | 需要一個會跑的排程 | 不採用 |
-| 查詢時懶算 | 每個呼叫端各算一次 | 不採用 |
+| 寫入時機         | 失敗模式                       | 結果                                                         |
+| ---------------- | ------------------------------ | ------------------------------------------------------------ |
+| 點名提交時寫     | 沒點名的課永遠不會 `completed` | **採用**。沒點名的堂留在 `scheduled`，那正是「未點名」的訊號 |
+| 結束時間過了就寫 | 需要一個會跑的排程             | 不採用                                                       |
+| 查詢時懶算       | 每個呼叫端各算一次             | 不採用                                                       |
 
 「時間過了沒」是另一個問題，用 `lib/session-end-time.ts` 的 `hasSessionEndedByNow()`
 （前端是 `session-time.util.ts` 的 `hasSessionEnded()`），不要拿 `completed` 代替。
@@ -127,9 +132,9 @@ API 側對應的預設值在 `routes/attendance.ts:1002` 與 `routes/sessions.ts
 `lib/class-past-sessions.ts`（PostgREST 版、三處共用）在刪除守門搬進交易、列表改成一支
 SQL 之後沒有呼叫端，已刪。**改其中一處時，另一處要一起改。**
 
-| 條件 | 漏掉什麼 |
-| --- | --- |
-| 只有 `session_date < 今天` | **今天稍早已上完並點過名的課** —— 那個班今天一整天被視為沒有歷史課堂，可以被刪掉，報名與出勤紀錄跟著級聯 |
+| 條件                        | 漏掉什麼                                                                                                                                                                   |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 只有 `session_date < 今天`  | **今天稍早已上完並點過名的課** —— 那個班今天一整天被視為沒有歷史課堂，可以被刪掉，報名與出勤紀錄跟著級聯                                                                   |
 | 只有 `status = 'completed'` | **過去日期但從沒點名的課** —— 因為沒有寫入路徑，這等於把「所有歷史課堂」全部放行。那是「本來擋著的變成不擋」，比上一格危險，而且那正是最可能有排課錯誤、最需要保留證據的班 |
 
 所以是 `session_date < <台北今天> OR status = 'completed'`（原本 PostgREST 版是

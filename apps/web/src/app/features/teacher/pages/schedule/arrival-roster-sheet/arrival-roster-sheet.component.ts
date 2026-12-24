@@ -155,9 +155,13 @@ export class ArrivalRosterSheetComponent {
             ),
           );
         },
-        error: () => {
+        error: (err) => {
           this.marking.update((set) => without(set, s.studentId));
-          this.markError.set(`沒記到 ${s.studentName} 的到班，請再按一次。`);
+          this.markError.set(
+            err?.error?.code === 'SESSION_CANCELLED'
+              ? `沒記到 ${s.studentName} 的到班：${err.error.error}。`
+              : `沒記到 ${s.studentName} 的到班，請再按一次。`,
+          );
         },
       });
   }

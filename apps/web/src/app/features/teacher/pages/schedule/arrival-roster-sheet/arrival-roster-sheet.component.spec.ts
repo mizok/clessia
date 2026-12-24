@@ -303,6 +303,19 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     expect(markButtons()).toHaveLength(1);
   });
 
+  it('開著名單時被停課（409）→ 寫停課，不叫人再按一次（#3229）', async () => {
+    await render();
+    checkInMock.mockReturnValue(
+      throwError(() => ({
+        error: { code: 'SESSION_CANCELLED', error: '這堂課已停課，恢復上課後才能點名' },
+      })),
+    );
+    markButtons()[0].click();
+    fixture.detectChanges();
+    expect(text()).toContain('沒記到 李小華 的到班：這堂課已停課，恢復上課後才能點名。');
+    expect(text()).not.toContain('請再按一次');
+  });
+
   it('名單讀取失敗 → 錯誤句，不畫空名單', async () => {
     rosterMock.mockReset();
     await TestBed.configureTestingModule({
