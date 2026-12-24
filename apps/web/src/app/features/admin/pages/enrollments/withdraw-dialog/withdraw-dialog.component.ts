@@ -11,8 +11,17 @@ import type { WithdrawalQuote } from './withdrawal-quote';
   imports: [DialogFrameComponent, WithdrawalFormComponent],
   template: `
     <app-dialog-frame title="退班" (closed)="ref.close()">
-      <app-withdrawal-form [quote]="quote" [(reason)]="reason" />
+      <app-withdrawal-form #form [quote]="quote" [(reason)]="reason" />
       <ng-container dialogFoot>
+        @if (form.totalText(); as total) {
+          <p
+            class="form-dialog__why m-0 mr-auto text-base font-semibold text-zinc-900"
+            data-testid="withdraw-total"
+            aria-live="polite"
+          >
+            {{ total }}
+          </p>
+        }
         <button
           type="button"
           [class]="buttonClass + ' border-zinc-300 bg-white hover:bg-zinc-50'"

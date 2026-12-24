@@ -85,7 +85,9 @@ export class WithdrawalFormComponent {
       .meals.filter((meal) => this.keptMeals().has(meal.date))
       .reduce((sum, meal) => sum + meal.price, 0),
   );
-  protected readonly totalText = computed(() => {
+  /** 還要收或可以退的總額，外框放在底部列；沒有帳單也沒有餐就不寫 */
+  readonly totalText = computed(() => {
+    if (this.quote().invoices.length === 0 && this.quote().meals.length === 0) return null;
     const { due, refund } = settle(this.quote().invoices, this.choices(), this.mealCharge());
     const parts = [
       due > 0 ? `還要收 ${this.money(due)}` : '',
