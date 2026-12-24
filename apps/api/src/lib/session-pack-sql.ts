@@ -14,7 +14,13 @@ import type { Queryable } from './identity-sql';
  */
 export async function attendanceStatusesViaSql(
   db: Queryable,
-  p: { readonly orgId: string; readonly classId: string; readonly studentId: string },
+  p: {
+    readonly orgId: string;
+    readonly classId: string;
+    readonly studentId: string;
+    /** 只算到這天；`before` 有給時，那天只算這時刻之前開始的課（退班，#3300） */
+    readonly until?: { readonly date: string; readonly before: string | null };
+  },
 ): Promise<AttendanceStatus[]> {
   const { rows } = await db.query(
     `select ar.status, count(*)::int as n
@@ -25,9 +31,11 @@ export async function attendanceStatusesViaSql(
            where s.org_id = $1::uuid
              and s.class_id = $2::uuid
              and s.status <> 'cancelled'
+             and ($4::date is null or s.session_date < $4::date
+                  or (s.session_date = $4::date and ($5::time is null or s.start_time < $5::time)))
              and s.event_id is not null)
       group by ar.status`,
-    [p.orgId, p.classId, p.studentId],
+    [p.orgId, p.classId, p.studentId, p.until?.date ?? null, p.until?.before ?? null],
   );
   return (rows as Array<{ status: AttendanceStatus; n: number }>).flatMap((r) =>
     Array<AttendanceStatus>(r.n).fill(r.status),

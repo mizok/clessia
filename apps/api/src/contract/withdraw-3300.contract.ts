@@ -1,0 +1,597 @@
+import { Pool } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createChildDb } from '../lib/child-db';
+import { PERMISSIONS } from '../lib/permissions';
+import { createServiceClientFromEnv } from '../lib/supabase';
+import { addDaysToDateString } from '../lib/taipei-date';
+import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
+
+/**
+ * 退班一次處理最後上課日、未繳帳單、之後的餐（擁有者 2026-12-25 R23，#3300），對真的本機 PostgREST＋Postgres 跑。
+ * 日期都以今天往回推，現在幾點不影響（課不排在今天；今天的情況另外測純函式與 #3277 的契約）。
+ */
+
+const URL = process.env['SUPABASE_URL'];
+const KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
+const DB = process.env['DATABASE_URL'];
+if ((!URL || !KEY || !DB) && process.env['CONTRACT_REQUIRED']) {
+  throw new Error(
+    '[contract] CONTRACT_REQUIRED 但沒有 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY／DATABASE_URL',
+  );
+}
+const run = URL && KEY && DB ? describe : describe.skip;
+
+const pool = DB ? new Pool({ connectionString: DB }) : null;
+afterAll(() => pool?.end());
+
+const ctx = { orgId: '', userId: '', permissions: [...PERMISSIONS] as string[] };
+
+vi.mock('../middleware/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middleware/auth')>();
+  const { createMiddleware } = await import('hono/factory');
+  return {
+    ...original,
+    authMiddleware: createMiddleware(async (c, next) => {
+      const supabase = createServiceClientFromEnv({
+        SUPABASE_URL: URL!,
+        SUPABASE_SECRET_KEY: KEY!,
+      } as never);
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', supabase);
+      set('orgId', ctx.orgId);
+      set('userId', ctx.userId);
+      set('roles', ['admin']);
+      set('permissions', ctx.permissions);
+      set('activeRole', 'admin');
+      set('studentScope', null);
+      set('childDb', createChildDb(supabase as never, null, ctx.orgId));
+      set('campusScope', null);
+      set('auth', {
+        pool: {
+          query: pool!.query.bind(pool),
+          connect: pool!.connect.bind(pool),
+          end: async () => {},
+        },
+      });
+      set('selfRows', { staff: null, parent: null, assignedCampusIds: [] });
+      await next();
+    }),
+  };
+});
+
+run('退班結算（#3300）', () => {
+  let app: { request: (path: string, init?: RequestInit, env?: unknown) => Promise<Response> };
+  const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
+  const q = async <T>(text: string, values: unknown[] = []) =>
+    (await pool!.query(text, values)).rows as T[];
+  const one = async (sql: string, values: unknown[]) =>
+    (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
+  const fx = { campus: '', course: '', math: '', art: '', student: '' };
+
+  const send = (path: string, method: string, body?: unknown) =>
+    app.request(
+      path,
+      {
+        method,
+        headers: { 'content-type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      },
+      env,
+    );
+  const enroll = (klass: string, from = '2026-01-01', status = 'pending_payment') =>
+    one(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       values ($1, $2, $3, $4, 'monthly', 3000, $5)`,
+      [ctx.orgId, klass, fx.student, status, from],
+    );
+  /** 一張帳單；明細 `[類型, 金額, 報名]` */
+  const bill = async (items: Array<[string, number, string | null]>) => {
+    const id = await one(
+      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
+       values ($1, $2, $3, $3, $4)`,
+      [ctx.orgId, fx.student, day, ctx.userId],
+    );
+    for (const [type, amount, enrollment] of items) {
+      await q(
+        'insert into invoice_items (invoice_id, type, amount, enrollment_id) values ($1, $2, $3, $4)',
+        [id, type, amount, enrollment],
+      );
+    }
+    return id;
+  };
+  const pay = (invoice: string, amount: number, kind = 'payment'): Promise<unknown> =>
+    q(
+      `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
+       values ($1, $2, $3, $4, $5, 'cash', $6)`,
+      [ctx.orgId, invoice, kind, amount, day, ctx.userId],
+    );
+  const mark = async (klass: string, date: string, status: string) => {
+    const event = await one(
+      `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+       values ($1, 'session', '課', $2, '10:00', '11:00', $3)`,
+      [ctx.orgId, date, fx.campus],
+    );
+    const session = await one(
+      `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
+       values ($1, $2, $3, '10:00', '11:00', 'scheduled', 'unassigned', $4)`,
+      [ctx.orgId, klass, date, event],
+    );
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
+       values ($1, $2, $3, $4, 'admin')`,
+      [ctx.orgId, event, fx.student, status],
+    );
+    return session;
+  };
+  const quote = async (id: string, qs = '') => {
+    const res = await send(`/api/enrollments/${id}/withdrawal${qs}`, 'GET');
+    return { status: res.status, ...((await res.json()) as { data?: any; error?: string }) };
+  };
+  const withdraw = async (id: string, body: object) => {
+    const res = await send(`/api/enrollments/${id}/withdrawal`, 'POST', {
+      reason: '家長說不上了',
+      invoices: [],
+      ...body,
+    });
+    return { status: res.status, ...((await res.json()) as { data?: any; error?: string }) };
+  };
+  const ago = (n: number) => addDaysToDateString(day, -n);
+  /** 一個涵蓋 40 天前到 40 天後的期：不管今天是幾號，算出來的比例都一樣 */
+  const PERIOD = { start: ago(40), end: addDaysToDateString(day, 40) };
+  let period = '';
+  /** 期繳學費的帳單，掛在上面那一期 */
+  const termBill = async (
+    enrollment: string,
+    amount: number,
+    others: Array<[string, number, string | null]> = [],
+  ) => {
+    const id = await bill([['tuition', amount, enrollment], ...others]);
+    await q(
+      `update invoice_items set billing_period_id = $2 where invoice_id = $1 and type = 'tuition' and enrollment_id = $3`,
+      [id, period, enrollment],
+    );
+    return id;
+  };
+  const itemsOf = (invoice: string) =>
+    q<{ id: string; type: string; amount: number; enrollment_id: string | null; note: string }>(
+      `select id, type::text, amount::int as amount, enrollment_id, note from invoice_items
+        where invoice_id = $1 order by amount desc`,
+      [invoice],
+    );
+  const statusOf = async (table: string, id: string) =>
+    (await q<{ status: string }>(`select status::text from ${table} where id = $1`, [id]))[0]!
+      .status;
+  const invoiceOf = async (id: string) =>
+    (
+      await q<{ voided: boolean; total: number }>(
+        `select i.voided_at is not null as voided,
+                (select coalesce(sum(amount), 0)::int from invoice_items where invoice_id = i.id) as total
+           from invoices i where i.id = $1`,
+        [id],
+      )
+    )[0]!;
+  beforeAll(async () => {
+    const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
+    ctx.userId = admin!.user_id;
+    ctx.orgId = await one("insert into organizations (name) values ('#3300 契約：退班結算')", []);
+    const subject = await one("insert into subjects (org_id, name) values ($1, '數學')", [
+      ctx.orgId,
+    ]);
+    fx.campus = await one(
+      "insert into campuses (org_id, name, attendance_mode) values ($1, '本校', 'daily_checkin')",
+      [ctx.orgId],
+    );
+    fx.course = await one(
+      "insert into courses (org_id, campus_id, name, subject_id) values ($1, $2, '數學', $3)",
+      [ctx.orgId, fx.campus, subject],
+    );
+    for (const key of ['math', 'art'] as const) {
+      fx[key] = await one(
+        'insert into classes (org_id, campus_id, course_id, name) values ($1, $2, $3, $4)',
+        [ctx.orgId, fx.campus, fx.course, key],
+      );
+    }
+    fx.student = await one("insert into students (org_id, name, grade) values ($1, '小明', 'J1')", [
+      ctx.orgId,
+    ]);
+    const calendar = await one(
+      "insert into billing_calendars (org_id, name) values ($1, '學期制')",
+      [ctx.orgId],
+    );
+    period = await one(
+      `insert into billing_periods (org_id, name, start_date, end_date, calendar_id)
+       values ($1, '這一期', $2, $3, $4)`,
+      [ctx.orgId, PERIOD.start, PERIOD.end, calendar],
+    );
+    app = (await import('../index')).default as never;
+  }, 120_000);
+
+  const clear = async () => {
+    for (const table of [
+      'meal_records',
+      'attendance_records',
+      'daily_checkins',
+      'payment_reports',
+      'enrollment_requests',
+      'trial_requests',
+      'session_packs',
+      'sessions',
+      'events',
+    ]) {
+      await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+    }
+    // 連明細、收款一起（cascade）；先於報名，作廢的明細不能被改成沒有報名
+    await q('delete from invoices where org_id = $1', [ctx.orgId]);
+    await q('delete from enrollments where org_id = $1', [ctx.orgId]);
+  };
+  beforeEach(async () => {
+    ctx.permissions = [...PERMISSIONS];
+    await clear();
+  });
+
+  afterAll(async () => {
+    if (!ctx.orgId) return;
+    await clear();
+    for (const table of [
+      'notifications',
+      'audit_logs',
+      'students',
+      'classes',
+      'billing_periods',
+      'billing_calendars',
+      'courses',
+      'subjects',
+      'campuses',
+    ]) {
+      await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
+    }
+    await q('delete from organizations where id = $1', [ctx.orgId]);
+  });
+
+  /** 這班排四堂：20、10、5 天前與 5 天後；前兩堂來了、第三堂缺席 */
+  const term = async (status = 'active') => {
+    const e = await enroll(fx.math, ago(60), status);
+    await mark(fx.math, ago(20), 'present');
+    await mark(fx.math, ago(10), 'present');
+    await mark(fx.math, ago(5), 'absent');
+    await mark(fx.math, addDaysToDateString(day, 5), 'on_leave');
+    return e;
+  };
+
+  it('權限：沒有財務管理的看不到試算、退不了班，舊的改狀態入口也一樣；移除照常', async () => {
+    const e = await term();
+    ctx.permissions = PERMISSIONS.filter((p) => p !== 'manage_finance');
+    expect(await quote(e)).toMatchObject({ status: 403, error: 'FINANCE_REQUIRED' });
+    expect(await withdraw(e, { lastDay: day })).toMatchObject({ status: 403 });
+    const patch = await send(`/api/enrollments/${e}/status`, 'PATCH', {
+      status: 'withdrawal',
+      notes: '不上了',
+    });
+    expect(patch.status).toBe(403);
+    expect(await statusOf('enrollments', e)).toBe('active');
+    // 停權不用財務權限
+    const suspend = await send(`/api/enrollments/${e}/status`, 'PATCH', {
+      status: 'suspended',
+      notes: '出國',
+    });
+    expect(suspend.status).toBe(200);
+  });
+
+  it('試算：選哪一天就算到哪一天；最早到最後一次出席、最晚到今天', async () => {
+    const e = await term();
+    const id = await termBill(e, 4000);
+    const today = await quote(e);
+    expect(today.data).toMatchObject({
+      lastDay: day,
+      minDay: ago(10),
+      upcoming: [],
+      refundable: [],
+      meals: [],
+      open: [
+        {
+          id,
+          type: 'tuition',
+          periodName: '這一期',
+          usage: { used: 3, total: 4, unit: 'session' },
+          amount: 4000,
+          usedAmount: 3000,
+          othersAmount: 0,
+          netPaid: 0,
+        },
+      ],
+    });
+    const earlier = await quote(e, `?lastDay=${ago(10)}`);
+    expect(earlier.data.open[0]).toMatchObject({ usage: { used: 2, total: 4 }, usedAmount: 2000 });
+    expect(await quote(e, `?lastDay=${ago(11)}`)).toMatchObject({
+      status: 400,
+      error: 'too-early',
+    });
+    expect(await quote(e, `?lastDay=${addDaysToDateString(day, 1)}`)).toMatchObject({
+      status: 400,
+      error: 'future',
+    });
+    expect(await quote(e, `?lastDay=${ago(61)}`)).toMatchObject({
+      status: 400,
+      error: 'before-start',
+    });
+  });
+
+  it('只收已上的：原明細不動、補一筆負的調整；之後的缺席請假清掉，出席留著', async () => {
+    const e = await term();
+    const id = await termBill(e, 4000);
+    expect(
+      await withdraw(e, {
+        lastDay: ago(10),
+        invoices: [{ id, choice: 'used', charge: 2000 }],
+      }),
+    ).toMatchObject({ status: 200, data: { lastDay: ago(10), due: 2000, refund: 0 } });
+    expect((await itemsOf(id)).map((i) => [i.type, i.amount, i.enrollment_id, i.note])).toEqual([
+      ['tuition', 4000, e, null],
+      ['adjustment', -2000, e, '退班：只收已上的，4 堂中上 2 堂'],
+    ]);
+    expect(
+      await q(
+        `select status::text, effective_to::text, last_day_until, status_reason from enrollments where id = $1`,
+        [e],
+      ),
+    ).toEqual([
+      {
+        status: 'withdrawal',
+        effective_to: ago(10),
+        last_day_until: null,
+        status_reason: '家長說不上了',
+      },
+    ]);
+    expect(
+      await q('select status::text from attendance_records where org_id = $1', [ctx.orgId]),
+    ).toEqual([{ status: 'present' }, { status: 'present' }]);
+    // 已經退班了不能再退一次
+    expect(await withdraw(e, { lastDay: ago(10) })).toMatchObject({ status: 400, error: 'closed' });
+  });
+
+  it('全部照收、都不收了：前者帳單不動，後者降到 0 但帳單留著', async () => {
+    for (const [choice, charge, total] of [
+      ['full', 4000, 4000],
+      ['none', 0, 0],
+    ] as const) {
+      await clear();
+      const e = await term();
+      const id = await termBill(e, 4000);
+      expect(await withdraw(e, { lastDay: day, invoices: [{ id, choice, charge }] })).toMatchObject(
+        { status: 200, data: { due: total } },
+      );
+      expect(await invoiceOf(id)).toEqual({ voided: false, total });
+      expect(await itemsOf(id)).toHaveLength(choice === 'full' ? 1 : 2);
+    }
+  });
+
+  it('課都上過的舊帳單只收已上的＝全額；一堂都還沒上的＝0', async () => {
+    const e = await term();
+    const month = (n: number) => {
+      const d = new Date(`${day.slice(0, 7)}-01T00:00:00Z`);
+      d.setUTCMonth(d.getUTCMonth() + n);
+      return d.toISOString().slice(0, 10);
+    };
+    // 兩個月前還沒報名滿整月也沒關係：分母只算這筆報名在的那幾天
+    const old = await bill([['tuition', 3000, e]]);
+    const next = await bill([['tuition', 3000, e]]);
+    await q('update invoice_items set period_month = $2 where invoice_id = $1', [old, month(-1)]);
+    await q('update invoice_items set period_month = $2 where invoice_id = $1', [next, month(2)]);
+    const { data } = await quote(e);
+    const byId = Object.fromEntries(data.open.map((i: any) => [i.id, i.usedAmount]));
+    expect(byId).toEqual({ [old]: 3000, [next]: 0 });
+  });
+
+  it('折扣跟著比例走；同單別班的錢不動、不算進這班', async () => {
+    const e = await term();
+    const alone = await termBill(e, 4000, [['adjustment', -1000, null]]);
+    const art = await enroll(fx.art, ago(60), 'active');
+    const shared = await termBill(e, 2000, [['tuition', 1200, art]]);
+    const { data } = await quote(e);
+    const of = (id: string) => data.open.find((i: any) => i.id === id);
+    expect(of(alone)).toMatchObject({ amount: 3000, usedAmount: 2250, othersAmount: 0 });
+    expect(of(shared)).toMatchObject({ amount: 2000, usedAmount: 1500, othersAmount: 1200 });
+    expect(
+      await withdraw(e, {
+        lastDay: day,
+        invoices: [
+          { id: alone, choice: 'used', charge: 2250 },
+          { id: shared, choice: 'none', charge: 0 },
+        ],
+      }),
+    ).toMatchObject({ status: 200, data: { due: 3450 } });
+    expect((await invoiceOf(alone)).total).toBe(2250);
+    expect((await invoiceOf(shared)).total).toBe(1200);
+  });
+
+  it('同單別班的折扣比別班的錢還多：減完會變負數就擋，什麼都沒寫', async () => {
+    const e = await term();
+    const art = await enroll(fx.art, ago(60), 'active');
+    const id = await termBill(e, 3000, [
+      ['tuition', 200, art],
+      ['adjustment', -500, null],
+    ]);
+    expect(
+      await withdraw(e, { lastDay: day, invoices: [{ id, choice: 'none', charge: 0 }] }),
+    ).toMatchObject({ status: 409, error: 'negative' });
+    expect(await statusOf('enrollments', e)).toBe('active');
+    expect((await invoiceOf(id)).total).toBe(2700);
+  });
+
+  it('繳得比上過的多：部分繳的照選項降、算可退；已繳清的只提醒，帳單不動', async () => {
+    const e = await term();
+    const part = await termBill(e, 4000);
+    await pay(part, 3500);
+    const paid = await termBill(e, 2000);
+    await pay(paid, 2000);
+    const { data } = await quote(e);
+    expect(data.open.map((i: any) => i.id)).toEqual([part]);
+    expect(data.refundable).toMatchObject([{ id: paid, usedAmount: 1500, refund: 500 }]);
+    expect(
+      await withdraw(e, { lastDay: day, invoices: [{ id: part, choice: 'used', charge: 3000 }] }),
+    ).toMatchObject({ status: 200, data: { due: 0, refund: 1000 } });
+    expect((await invoiceOf(paid)).total).toBe(2000);
+  });
+
+  it('視窗開著時帳單變了、漏選一張、金額對不上：409，什麼都沒寫', async () => {
+    const e = await term();
+    const id = await termBill(e, 4000);
+    const pick = { id, choice: 'used', charge: 3000 };
+    for (const invoices of [[], [{ ...pick, charge: 2999 }], [pick, pick]]) {
+      expect(await withdraw(e, { lastDay: day, invoices })).toMatchObject({
+        status: 409,
+        error: 'stale',
+      });
+    }
+    await termBill(e, 1000);
+    expect(await withdraw(e, { lastDay: day, invoices: [pick] })).toMatchObject({ status: 409 });
+    expect(await statusOf('enrollments', e)).toBe('active');
+    expect((await invoiceOf(id)).total).toBe(4000);
+  });
+
+  it('堂數制：先買的先用，只收用掉的；沒收錢的堂數收掉，全部照收的留著', async () => {
+    const setup = async () => {
+      const e = await term();
+      const make = async (count: number, price: number, bought: string) => {
+        const id = await bill([['session_pack', price, e]]);
+        const pack = await one(
+          `insert into session_packs (org_id, enrollment_id, purchased_count, purchased_at, invoice_item_id)
+           values ($1, $2, $3, $4, $5)`,
+          [ctx.orgId, e, count, bought, (await itemsOf(id))[0]!.id],
+        );
+        return { id, pack };
+      };
+      return { e, second: await make(4, 2000, ago(15)), first: await make(2, 1000, ago(30)) };
+    };
+    const packs = () =>
+      q<{ id: string; n: number }>(
+        'select id, purchased_count as n from session_packs where org_id = $1 order by purchased_at',
+        [ctx.orgId],
+      );
+    // 到今天扣了 3 堂（來 2、缺 1）：第一包用完，第二包用 1
+    const a = await setup();
+    const { data } = await quote(a.e);
+    expect(
+      Object.fromEntries(
+        data.open.map((i: any) => [i.id, [i.usage.used, i.usage.total, i.usedAmount]]),
+      ),
+    ).toEqual({ [a.first.id]: [2, 2, 1000], [a.second.id]: [1, 4, 500] });
+    expect(
+      await withdraw(a.e, {
+        lastDay: day,
+        invoices: [
+          { id: a.first.id, choice: 'full', charge: 1000 },
+          { id: a.second.id, choice: 'used', charge: 500 },
+        ],
+      }),
+    ).toMatchObject({ status: 200, data: { due: 1500 } });
+    expect(await packs()).toEqual([
+      { id: a.first.pack, n: 2 },
+      { id: a.second.pack, n: 1 },
+    ]);
+
+    // 最後上課日選第二次出席那天：第二包一堂都沒用 → 整包收掉
+    await clear();
+    const b = await setup();
+    await withdraw(b.e, {
+      lastDay: ago(10),
+      invoices: [
+        { id: b.first.id, choice: 'full', charge: 1000 },
+        { id: b.second.id, choice: 'used', charge: 0 },
+      ],
+    });
+    expect(await packs()).toEqual([{ id: b.first.pack, n: 2 }]);
+  });
+
+  it('餐：最後上課日之後、那天這間分校沒有別的課才列；取消後開過帳單的一起扣', async () => {
+    const e = await term();
+    const art = await enroll(fx.art, ago(60), 'active');
+    void art;
+    const d = (n: number) => addDaysToDateString(day, n);
+    await mark(fx.art, d(5), 'on_leave');
+    const mealBill = await bill([['meal', 160, null]]);
+    const [mealItem] = await itemsOf(mealBill);
+    for (const [date, item] of [
+      [ago(12), mealItem!.id],
+      [ago(3), mealItem!.id],
+      [d(5), null],
+      [d(6), null],
+    ] as const) {
+      await q(
+        `insert into meal_records (org_id, student_id, meal_date, unit_price, invoice_item_id)
+         values ($1, $2, $3, 80, $4)`,
+        [ctx.orgId, fx.student, date, item],
+      );
+    }
+    // 上過課那天、5 天後（美術有課）都不列
+    const { data } = await quote(e, `?lastDay=${ago(5)}`);
+    expect(data.meals).toEqual([
+      { date: ago(3), unitPrice: 80, invoiced: true },
+      { date: d(6), unitPrice: 80, invoiced: false },
+    ]);
+    expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3), d(5)] })).toMatchObject({
+      status: 409,
+      error: 'stale',
+    });
+    expect(await withdraw(e, { lastDay: ago(5), cancelMeals: [ago(3)] })).toMatchObject({
+      status: 200,
+    });
+    expect((await invoiceOf(mealBill)).total).toBe(80);
+    expect(
+      await q(
+        `select meal_date::text as d, ordered, invoice_item_id is not null as billed
+           from meal_records where org_id = $1 order by meal_date`,
+        [ctx.orgId],
+      ),
+    ).toEqual([
+      { d: ago(12), ordered: true, billed: true },
+      { d: ago(3), ordered: false, billed: false },
+      { d: d(5), ordered: true, billed: false },
+      { d: d(6), ordered: true, billed: false },
+    ]);
+  });
+
+  it('家長說已轉帳還沒對帳：試算會帶出來，不擋', async () => {
+    const e = await term();
+    const id = await termBill(e, 4000);
+    await q(
+      `insert into payment_reports (org_id, invoice_id, student_id, last5, amount) values ($1, $2, $3, '12345', 4000)`,
+      [ctx.orgId, id, fx.student],
+    );
+    expect((await quote(e)).data.pendingReports).toEqual([
+      { invoiceId: id, amount: 4000, last5: '12345' },
+    ]);
+    expect(
+      await withdraw(e, { lastDay: day, invoices: [{ id, choice: 'used', charge: 3000 }] }),
+    ).toMatchObject({ status: 200 });
+  });
+
+  it('退班的同時正在收款：等收款寫完再算，金額變了就不寫', async () => {
+    const e = await term();
+    const id = await termBill(e, 4000);
+    const cashier = await pool!.connect();
+    try {
+      await cashier.query('begin');
+      await cashier.query('select 1 from invoices where id = $1 for update', [id]);
+      const pending = withdraw(e, {
+        lastDay: day,
+        invoices: [{ id, choice: 'used', charge: 3000 }],
+      });
+      await new Promise((done) => setTimeout(done, 300));
+      await cashier.query(
+        `insert into payment_records (org_id, invoice_id, kind, amount, paid_at, method, recorded_by)
+         values ($1, $2, 'payment', 4000, $3, 'cash', $4)`,
+        [ctx.orgId, id, day, ctx.userId],
+      );
+      await cashier.query('commit');
+      expect(await pending).toMatchObject({ status: 409, error: 'stale' });
+    } finally {
+      await cashier.query('rollback').catch(() => undefined);
+      cashier.release();
+    }
+    expect((await invoiceOf(id)).total).toBe(4000);
+    expect(await statusOf('enrollments', e)).toBe('active');
+  });
+});
