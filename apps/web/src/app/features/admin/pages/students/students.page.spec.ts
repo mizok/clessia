@@ -749,6 +749,25 @@ describe('StudentsPage', () => {
       expect(menuLabels(createWith(['view_reports']))).not.toContain('列印到班卡');
     });
 
+    it('純隨堂學生：列印反灰、原因寫在旁邊；要卡的人照常（#3241）', () => {
+      const cardItem = (over: object) => {
+        (component as any).selectedStudent.set({ ...(student as object), ...over });
+        const items = (component as any).actionMenuItems() as Array<{
+          label?: string;
+          disabled?: boolean;
+        }>;
+        return items.find((i) => i.label?.startsWith('列印到班卡'));
+      };
+      expect(cardItem({ cardBlockedReason: 'PER_SESSION_ONLY' })).toMatchObject({
+        label: '列印到班卡（這間分校採隨堂點名，不用到班卡）',
+        disabled: true,
+      });
+      expect(cardItem({ cardBlockedReason: null })).toMatchObject({
+        label: '列印到班卡',
+        disabled: false,
+      });
+    });
+
     it('代碼由後端發：送學生 id 去 print，卡面印回來的代碼', async () => {
       const doc = document.implementation.createHTMLDocument('');
       const win = { document: doc, setTimeout: vi.fn(), close: vi.fn() };

@@ -3,7 +3,7 @@ title: 到班掃碼機台：登入後的掃碼頁＋機台身分（kiosk 角色�
 summary: 使用者裁 #1127：掃碼頁搬到登入後、不做免登入端點。機台身分用新角色 kiosk（user_roles 列舉加值），不用「零權限 admin」—— ADMIN_ONLY 的掛載多半只擋寫，零權限 admin 讀得到學生／家長名冊，機台放在門口等於公開名冊。kiosk 綁單一分校（staff_campuses），只掛得進 POST /api/daily-checkins 與掃碼頁要的那幾支窄讀；分校強制取帳號的、不吃 body。帳號由有 manage_staff 的管理員在人員頁建立，用既有的一次性登入連結 QR 在平板上登入。行政人員也可從管理端開同一頁。公開入口拿掉、/qr-checkin 轉登入。
 category: architecture
 status: draft
-updated: 2026-12-06
+updated: 2026-12-24
 tags: [architecture, attendance, authorization, kiosk, migration]
 ---
 
@@ -151,7 +151,7 @@ tags: [architecture, attendance, authorization, kiosk, migration]
   印卡（`students/checkin-cards.ts`）收「之後才會有的卡」：**先在點擊的 tick 開視窗，再等 API 發碼**，失敗就關掉空視窗。
   卡面多印分組代碼。學生列表的印卡入口 `basic_operations` 或 `manage_students` 任一可見（新開由後端擋）；
   學生詳情頁「⋯」有補發（填理由 → 補發 → 直接印新卡；視窗被擋就不呼叫 API，卡不會換掉）與作廢。
-  「基本資料」顯示現況（`basic_operations` 或 `manage_students`）：末四碼＋發卡日／已作廢尚未補發／尚未發卡。
+  「基本資料」顯示現況（`basic_operations` 或 `manage_students`）：末四碼＋發卡日／已作廢尚未補發／尚未發卡／不用到班卡的原因（見下）。
 - **批次發卡（#2053）**：學生列表篩選「卡片：還沒換新卡」（`withoutCard=true`，沒有有效卡＝舊卡、從沒發過、作廢沒補發），
   按「顯示 N 位」那行的「為這 N 位發卡並列印」（或工具列「到班卡」）。確認框先開、邊抓名單（同一組篩選、每頁 100 抓齊）邊寫
   「正在整理名單…」，抓齊前就能取消；抓齊後寫幾位新開、幾位重印，超過 200 張建議先縮小篩選（#2621 C-10／C-11）。只有 `basic_operations`
@@ -161,12 +161,23 @@ tags: [architecture, attendance, authorization, kiosk, migration]
   （`cardIssuedToday=true`：`active_card` 限台北今天發、且非空，跟「還沒換新卡」同一個 embed、同一份章節計數條件），
   再按「到班卡」重印（重印不換碼，`basic_operations` 也可以）。範圍是符合篩選的全部（#2621 C-10 取代原本「逐頁按可接受」）。
 
+## 不用到班卡的學生（#3241，擁有者 2026-12-24 R42）
+
+在籍班級（`active`、`pending_payment`）的分校**全是隨堂點名** → 不發卡；**任一間是日到班**就照常；沒有在籍班級的也照常。
+看學生的全部在籍班級，不依操作者的分校範圍濾。判準只有一支：`lib/checkin-cards.ts` 的 `cardBlockedReason`，回原因碼
+（目前只有 `PER_SESSION_ONLY`）。原因碼的文案只在 web `core/checkin-cards.service.ts` 的 `CARD_BLOCKED_TEXT`。
+
+- `POST /print`：單人或整批都不用發 → 409 `PER_SESSION_ONLY`；批次裡只有部分 → 略過，列在 `skipped`（每人帶 `reason`）。補發同樣 409。**作廢不受限**
+- `GET /students/{studentId}` 與學生列表（只給管理員）帶 `cardBlockedReason`
+- 列選單「列印到班卡」、學生詳情「補發到班卡」反灰，項目旁寫「這間分校採隨堂點名，不用到班卡」；詳情「到班卡」欄同一句，
+  手上還有有效卡時接在末四碼後面。「發到班卡」對話框寫略過幾位與原因，張數不含他們
+
 ## 停用學生（#2706）
 
 `students.is_active=false` 的學生：**不打卡、不發卡**。
 
 - `POST /api/daily-checkins`：查到學生後、任何寫入之前讀 `is_active`，停用 → 409 `STUDENT_INACTIVE`（掃卡與行政在名單上選人兩條路一樣）。機台文案「這位學生已停用 / 請找櫃台確認」，不給「再掃一次」。
-- `POST /api/checkin-cards/print`：批次**略過**停用學生、其他人照印，回應多 `skipped`（誰被略過，web 用一則 toast 說出名字）；要印的人**全是**停用 → 409 `STUDENT_INACTIVE`（單人印卡就是這一種）。補發同樣 409。
+- `POST /api/checkin-cards/print`：批次**略過**停用學生、其他人照印，回應多 `skipped`（誰被略過、`reason`，web 用一則 toast 說出名字）；要印的人**全是**停用 → 409 `STUDENT_INACTIVE`（單人印卡就是這一種）。補發同樣 409。
 - **作廢不受限**：停用學生的卡要收得回來。
 - 今日應到名冊（`lib/today-attendance.ts`，儀表板、學生名冊共用）不列停用學生。
 

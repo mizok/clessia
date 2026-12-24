@@ -34,24 +34,38 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     orgs.push(orgId);
     const campusId = await one(`INSERT INTO campuses (org_id, name) VALUES ($1, 'x')`, [orgId]);
     const subjectId = await one(`INSERT INTO subjects (org_id, name) VALUES ($1, 'x')`, [orgId]);
-    const courseId = await one(
-      `INSERT INTO courses (org_id, campus_id, subject_id, name) VALUES ($1, $2, $3, 'x')`,
-      [orgId, campusId, subjectId],
-    );
-    const classId = await one(
-      `INSERT INTO classes (org_id, campus_id, course_id, name) VALUES ($1, $2, $3, 'x')`,
-      [orgId, campusId, courseId],
-    );
-    const student = async (name = 'x') => {
+    const klass = async (campus: string) => {
+      const courseId = await one(
+        `INSERT INTO courses (org_id, campus_id, subject_id, name) VALUES ($1, $2, $3, 'x')`,
+        [orgId, campus, subjectId],
+      );
+      return one(
+        `INSERT INTO classes (org_id, campus_id, course_id, name) VALUES ($1, $2, $3, 'x')`,
+        [orgId, campus, courseId],
+      );
+    };
+    const classId = await klass(campusId);
+    const enroll = (studentId: string, cls: string, status = 'active') =>
+      q(`INSERT INTO enrollments (org_id, class_id, student_id, status) VALUES ($1, $2, $3, $4)`, [
+        orgId,
+        cls,
+        studentId,
+        status,
+      ]);
+    /** 隨堂點名的分校一間、一個班（#3241） */
+    const perSessionClass = async () =>
+      klass(
+        await one(
+          `INSERT INTO campuses (org_id, name, attendance_mode) VALUES ($1, 'y', 'per_session')`,
+          [orgId],
+        ),
+      );
+    const student = async (name = 'x', cls: string | null = classId) => {
       const id = await one(`INSERT INTO students (org_id, name, grade) VALUES ($1, $2, 'J1')`, [
         orgId,
         name,
       ]);
-      await q(`INSERT INTO enrollments (org_id, class_id, student_id) VALUES ($1, $2, $3)`, [
-        orgId,
-        classId,
-        id,
-      ]);
+      if (cls) await enroll(id, cls);
       return id;
     };
     // userId 是 ba_user 的 FK；契約不建使用者（c2），所以用 null 不行 —— 借 seed 裡任一個
@@ -59,7 +73,7 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
       `SELECT id FROM ba_user WHERE email LIKE '%@demo.clessia.app' ORDER BY email LIMIT 1`,
     );
     const actor = { orgId, userId: user!.id, scope: null as readonly string[] | null };
-    return { orgId, campusId, student, actor };
+    return { orgId, campusId, classId, student, enroll, perSessionClass, actor };
   }
   const cardsOf = (studentId: string) =>
     q<{ org_id: string; code: string; revoked_at: Date | null; revoke_reason: string | null }>(
@@ -120,6 +134,49 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     const out = await printCards(pool, a.actor, [has, none], false);
     expect(out).toEqual({ ok: false, reason: 'NEEDS_ISSUE', studentIds: [none] });
     expect(await cardsOf(none)).toHaveLength(0);
+  });
+
+  it('純隨堂學生（#3241）：印卡與補發都擋、不開卡；作廢照常；混校、退掉日到班那班的各照在籍判', async () => {
+    const a = await org();
+    const perSession = await a.perSessionClass();
+    const only = await a.student('純隨堂', perSession);
+    const mixed = await a.student('混校', perSession);
+    await a.enroll(mixed, a.classId);
+    const leftDaily = await a.student('退掉日到班', perSession);
+    await a.enroll(leftDaily, a.classId, 'withdrawal');
+    const pending = await a.student('日到班待繳費', perSession);
+    await a.enroll(pending, a.classId, 'pending_payment');
+    const none = await a.student('沒報名', null);
+
+    const blocked = { ok: false, reason: 'BLOCKED', code: 'PER_SESSION_ONLY' };
+    expect(await printCards(pool, a.actor, [only], true)).toMatchObject(blocked);
+    expect(await reissueCard(pool, a.actor, only, 'x')).toEqual(blocked);
+    expect(await cardsOf(only)).toHaveLength(0);
+
+    const all = [only, mixed, leftDaily, pending, none];
+    const out = await printCards(pool, a.actor, all, true);
+    expect(out.ok && out.cards.map((c) => c.studentId)).toEqual([mixed, pending, none]);
+    expect(out.ok && out.skipped.map((s) => [s.studentId, s.reason]).sort()).toEqual(
+      [
+        [only, 'PER_SESSION_ONLY'],
+        [leftDaily, 'PER_SESSION_ONLY'],
+      ].sort(),
+    );
+    // 沒有新開權限：略過的人不算「需要新開」
+    expect(await printCards(pool, a.actor, [only, mixed], false)).toMatchObject({ ok: true });
+
+    // 範圍只含隨堂那校的主任：混校學生在另一校要刷卡，照樣印得出來
+    const [{ campus_id }] = (await q<{ campus_id: string }>(
+      'SELECT campus_id FROM classes WHERE id = $1',
+      [perSession],
+    )) as [{ campus_id: string }];
+    const scoped = { ...a.actor, scope: [campus_id] };
+    expect(await printCards(pool, scoped, [mixed], false)).toMatchObject({ ok: true });
+
+    // 發過卡後分校改成隨堂：卡要收得回來
+    await q(`UPDATE campuses SET attendance_mode = 'per_session' WHERE id = $1`, [a.campusId]);
+    expect(await printCards(pool, a.actor, [mixed], true)).toMatchObject(blocked);
+    expect(await revokeCard(pool, a.actor, mixed, '收回')).toMatchObject({ ok: true });
   });
 
   it('別 org 的學生：整批 404，誰都沒開卡（卡片 org＝學生 org）', async () => {
@@ -186,11 +243,13 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
 
     expect(await printCards(pool, a.actor, [gone], true)).toMatchObject({
       ok: false,
-      reason: 'INACTIVE',
+      reason: 'BLOCKED',
+      code: 'STUDENT_INACTIVE',
     });
     expect(await reissueCard(pool, a.actor, gone, '遺失')).toMatchObject({
       ok: false,
-      reason: 'INACTIVE',
+      reason: 'BLOCKED',
+      code: 'STUDENT_INACTIVE',
     });
     expect((await cardsOf(gone)).filter((c) => !c.revoked_at)).toHaveLength(1);
     expect(await revokeCard(pool, a.actor, gone, '退班')).toMatchObject({ ok: true });
