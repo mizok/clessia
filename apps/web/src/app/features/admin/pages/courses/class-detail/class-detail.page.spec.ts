@@ -410,7 +410,7 @@ describe('ClassDetailPage', () => {
       const open = vi
         .spyOn(fixture.debugElement.injector.get(DialogService), 'open')
         .mockReturnValue({ onClose: of(true) } as never);
-      enrollmentsServiceMock.delete.mockClear();
+      enrollmentsServiceMock.delete.mockReset().mockReturnValue(NEVER as never);
       enrollmentsServiceMock.removal.mockReturnValueOnce(of({ data }) as never);
       (component as unknown as { confirmRemove(e: unknown): void }).confirmRemove({
         id: 'e1',

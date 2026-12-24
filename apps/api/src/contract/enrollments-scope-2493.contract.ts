@@ -4,6 +4,7 @@
 // scope-contract: PATCH /api/enrollments/:id/status
 // scope-contract: DELETE /api/enrollments/:id
 // scope-contract: GET /api/enrollments/:id/withdrawal-today
+// scope-contract: GET /api/enrollments/:id/removal
 // scope-contract: POST /api/enrollments/batch-match
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -226,13 +227,16 @@ run('#2493 報名改／改狀態／刪／批次比對看分校範圍', () => {
     expect((await row(fx.eA))!.status).toBe('suspended');
   });
 
-  it('GET /:id/withdrawal-today：受限 C1、空範圍問 C2 的報名 → 404；自己的與不受限 200', async () => {
-    const path = `/${fx.eX2}/withdrawal-today`;
-    expect((await call('c1', 'GET', path)).status).toBe(404);
-    expect((await call('none', 'GET', path)).status).toBe(404);
-    expect((await call('all', 'GET', path)).status).toBe(200);
-    expect((await call('c1', 'GET', `/${fx.eA}/withdrawal-today`)).status).toBe(200);
-  });
+  it.each(['withdrawal-today', 'removal'])(
+    'GET /:id/%s：受限 C1、空範圍問 C2 的報名 → 404；自己的與不受限 200',
+    async (tail) => {
+      const path = `/${fx.eX2}/${tail}`;
+      expect((await call('c1', 'GET', path)).status).toBe(404);
+      expect((await call('none', 'GET', path)).status).toBe(404);
+      expect((await call('all', 'GET', path)).status).toBe(200);
+      expect((await call('c1', 'GET', `/${fx.eA}/${tail}`)).status).toBe(200);
+    },
+  );
 
   it('DELETE /:id：受限 C1、空範圍刪 C2 的報名 → 404、還在；不受限照常', async () => {
     expect((await call('c1', 'DELETE', `/${fx.eX2}`)).status).toBe(404);

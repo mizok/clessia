@@ -166,9 +166,11 @@ function createCheckinApp(
             table === 'checkin_cards'
               ? cardRows()
               : table === 'enrollments'
-                ? (fixture.enrollments ?? [
-                    { class_id: 'class-1', effective_from: '2020-01-01', effective_to: null },
-                  ])
+                ? (
+                    fixture.enrollments ?? [
+                      { class_id: 'class-1', effective_from: '2020-01-01', effective_to: null },
+                    ]
+                  ).map((e) => ({ status: 'active', classes: { campus_id: C1 }, ...e }))
                 : table === 'leave_requests'
                   ? (fixture.leaves ?? [])
                   : table === 'attendance_records'
