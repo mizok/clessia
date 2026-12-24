@@ -3,7 +3,7 @@ title: 到班與出勤流程
 summary: 日到班（Check-in）如何轉成課堂出勤，以及補登與補請假。狀態只有 present/absent/on_leave，補登範圍由伺服器強制的補登窗決定。
 category: flow
 status: active
-updated: 2026-12-05
+updated: 2026-12-24
 tags: [flows, attendance]
 ---
 
@@ -25,9 +25,10 @@ tags: [flows, attendance]
 - 觸發：學生當日掃碼到班。
 - 系統動作（`routes/daily-checkins.ts`）：
   1. 建立 Check-in 紀錄。
-  2. 找出**當日該分校的所有 events**。
-  3. 對每一筆 upsert 一則 `attendance_records`，狀態一律 `present`，
+  2. 補齊他當天在籍班還沒生成的 events（停課的不補），再找出當日該分校、他有報名的 events。
+  3. 對每一筆補一則 `attendance_records`（已有紀錄的不動）：`present`，被假單蓋到的寫 `on_leave`，
      `recorded_by_role = 'system'`。
+  4. 打完卡才加開到今天的課：事件生成時替已打卡的在籍學生補同樣的紀錄（#3210）。
 
 > **沒有寬限期，也沒有遲到判定。** 原版寫「在寬限期內到班 `present`、超過寬限期 `late`」——
 > `late` 這個狀態**從來不存在**（`attendance_status` 只有
