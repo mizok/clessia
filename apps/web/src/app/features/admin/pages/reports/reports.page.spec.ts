@@ -782,6 +782,24 @@ describe('ReportsPage', () => {
       expect(component['isAmbiguous'](unclassified)).toBe(true);
     });
 
+    // 理由跟著目前的分組走（#3218）：依分校看時，沒有課的帳單已歸到學生報名的分校，剩下的才是（未分類）
+    it('「（未分類）」的理由：依分校寫「學生也沒有報名任何班」，依課程不寫', async () => {
+      reports.revenue.mockReturnValue(
+        of(response({ groups: [{ key: '（未分類）', ...figures() }] })),
+      );
+      const reasonBy = async (by: 'campus' | 'course') => {
+        component['groupBy'].set(by);
+        component['load']();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        return fixture.nativeElement
+          .querySelector('[data-testid="group-reason"]')
+          .textContent.trim() as string;
+      };
+      expect(await reasonBy('campus')).toBe('帳單上沒有任何課，學生也沒有報名任何班。');
+      expect(await reasonBy('course')).not.toContain('學生也沒有報名任何班');
+    });
+
     // #1029：說明不能只放 tooltip（手機 hover 不到）；A6：直接寫在那一列名稱底下，一般列不佔位
     it('模糊桶那一列底下有可見說明；一般列沒有；不再有 tooltip 與獨立說明段', async () => {
       const reasons = () =>

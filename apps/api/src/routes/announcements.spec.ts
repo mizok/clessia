@@ -18,6 +18,8 @@ function createApp(options: {
   campusScope?: readonly string[] | null;
   /** 細部權限（#1686）。發布要 `send_announcements`；預設空陣列＝沒有 */
   permissions?: readonly string[];
+  /** 單則已讀查「本機構有沒有這則」時查不到（別機構或不存在，#3225） */
+  foreignAnnouncement?: boolean;
 }) {
   const filters: Array<[string, unknown]> = [];
   const upserted: Array<Record<string, unknown>> = [];
@@ -64,7 +66,15 @@ function createApp(options: {
             error: null,
           }),
         maybeSingle: () =>
-          Promise.resolve({ data: table === 'staff' ? { id: 'staff-1' } : null, error: null }),
+          Promise.resolve({
+            data:
+              table === 'staff'
+                ? { id: 'staff-1' }
+                : table === 'announcements' && !options.foreignAnnouncement
+                  ? { id: 'ann-1' }
+                  : null,
+            error: null,
+          }),
         // 單則已讀傳物件、全部已讀傳陣列 —— 只收陣列的話單則那支會在這裡炸成 500，
         // 而「請求失敗所以沒有稽核」會讓 #911 的「不記」測試空轉變綠（突變驗證抓到的）
         upsert: (rows: Record<string, unknown> | Array<Record<string, unknown>>) => {
@@ -276,6 +286,17 @@ describe('公告的稽核（#911）', () => {
     expect(auditRows(inserted)).toEqual([]);
   });
 
+  // #3225：原本直接 upsert——不存在撞 FK 回 500、存在回 204，拿得來探測別機構的公告 id
+  it('標記已讀：別機構（或不存在）的公告 → 404，不寫；查的是本機構', async () => {
+    const { app, upserted, filters } = createApp({ roles: ['parent'], foreignAnnouncement: true });
+    const res = await app.request('/api/announcements/00000000-0000-0000-0000-00000000a001/read', {
+      method: 'POST',
+    });
+    expect(res.status).toBe(404);
+    expect(upserted).toHaveLength(0);
+    expect(filters).toContainEqual(['announcements.org_id', 'org-1']);
+  });
+
   it('標記已讀 → 不記（刻意的，見上）', async () => {
     const { app, inserted, upserted } = createApp({ roles: ['parent'] });
     const res = await app.request('/api/announcements/00000000-0000-0000-0000-00000000a001/read', {
@@ -369,10 +390,9 @@ describe('「發送通知」權限（#1686）', () => {
       roles: ['admin', 'teacher'],
       permissions: ['view_reports'],
     });
-    const one = await app.request(
-      '/api/announcements/00000000-0000-0000-0000-00000000a001/read',
-      { method: 'POST' },
-    );
+    const one = await app.request('/api/announcements/00000000-0000-0000-0000-00000000a001/read', {
+      method: 'POST',
+    });
     const all = await app.request('/api/announcements/read-all', { method: 'POST' });
 
     expect(one.status).toBe(204);

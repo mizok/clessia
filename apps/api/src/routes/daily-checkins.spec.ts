@@ -46,6 +46,8 @@ function createCheckinApp(
     cards?: Array<{ code: string; student_id: string; revoked_at: string | null }>;
     /** #2706：學生已停用（`students.is_active = false`） */
     studentInactive?: boolean;
+    /** #3237：補登期限（`organizations`），沒給就是沒有期限 */
+    org?: { attendance_responsible: string; attendance_retroactive_days: number };
   } = {},
 ) {
   const upsertCalls: Array<{ table: string; rows: unknown; options: unknown }> = [];
@@ -129,7 +131,9 @@ function createCheckinApp(
                     data:
                       table === 'students'
                         ? { id: 'stu-1', name: '王小明', is_active: !fixture.studentInactive }
-                        : null,
+                        : table === 'organizations'
+                          ? (fixture.org ?? null)
+                          : null,
                     error: null,
                   },
           ),
@@ -584,6 +588,49 @@ describe('POST /api/daily-checkins —— 只寫有報名的課堂', () => {
     });
 
     expect(eventIds).toEqual([]);
+  });
+});
+
+/** #3237：未來日期不收；補登過去照寫，超過補登期限的在稽核標窗外 */
+describe('POST /api/daily-checkins —— 日期', () => {
+  const today = getCurrentTaipeiDateString();
+  const shift = (days: number) =>
+    new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  const teacherLed = { attendance_responsible: 'teacher', attendance_retroactive_days: 7 };
+  const post = async (
+    checkinDate: string,
+    fixture: Parameters<typeof createCheckinApp>[0] = {},
+  ) => {
+    const { app, upsertCalls, insertCalls } = createCheckinApp(fixture);
+    const res = await app.request('/api/daily-checkins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ studentId: '00000000-0000-4000-8000-0000000000b1', checkinDate }),
+    });
+    const audit = insertCalls.find((c) => c.table === 'audit_logs')?.row as
+      { details: Record<string, unknown> } | undefined;
+    return { status: res.status, body: (await res.json()) as any, upsertCalls, audit };
+  };
+
+  it('明天 → 400 FUTURE_DATE，什麼都沒寫', async () => {
+    const r = await post(shift(1));
+    expect(r.status).toBe(400);
+    expect(r.body.code).toBe('FUTURE_DATE');
+    expect(r.upsertCalls).toHaveLength(0);
+    expect(r.audit).toBeUndefined();
+  });
+
+  it.each([
+    ['今天', 0, teacherLed, false],
+    ['期限內最後一天', -7, teacherLed, false],
+    ['超過期限一天', -8, teacherLed, true],
+    ['期限設 0（不限）', -90, { ...teacherLed, attendance_retroactive_days: 0 }, false],
+    ['行政負責點名（沒有期限）', -90, { ...teacherLed, attendance_responsible: 'admin' }, false],
+  ])('%s：照寫，稽核標不標窗外照補登期限', async (_name, days, org, outOfWindow) => {
+    const r = await post(shift(days), { org });
+    expect(r.status).toBe(201);
+    expect(r.upsertCalls.some((c) => c.table === 'daily_checkins')).toBe(true);
+    expect(r.audit?.details['outOfWindowByAdmin']).toBe(outOfWindow);
   });
 });
 

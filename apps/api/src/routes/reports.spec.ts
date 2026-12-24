@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import invoicesRoute from './invoices';
 import reportsRoute from './reports';
 
 /**
@@ -72,7 +73,7 @@ function invoiceRow(f: InvoiceFixture) {
  * `select().eq().gte().lte()` 之後被 await。替身照表回資料，**不模擬任何過濾** ——
  * 分校那條是在應用層篩的，替身照實回全部才驗得到它有沒有真的擋掉。
  */
-function fakeSupabase(invoices: ReturnType<typeof invoiceRow>[]) {
+function fakeSupabase(invoices: ReturnType<typeof invoiceRow>[], payments: unknown[] = []) {
   const make = (rows: unknown[]) => {
     const builder: Record<string, unknown> = {};
     const chain = () => builder as never;
@@ -89,15 +90,20 @@ function fakeSupabase(invoices: ReturnType<typeof invoiceRow>[]) {
   };
 
   return {
-    from: (table: string) => (table === 'invoices' ? make(invoices) : make([])),
+    from: (table: string) =>
+      make(table === 'invoices' ? invoices : table === 'payment_records' ? payments : []),
   };
 }
 
-function appWith(invoices: ReturnType<typeof invoiceRow>[], campusScope: string[] | null) {
+function appWith(
+  invoices: ReturnType<typeof invoiceRow>[],
+  campusScope: string[] | null,
+  payments: unknown[] = [],
+) {
   const app = new Hono();
   app.use('*', async (c, next) => {
     const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
-    set('supabase', fakeSupabase(invoices));
+    set('supabase', fakeSupabase(invoices, payments));
     set('orgId', ORG);
     set('userId', 'user-1');
     set('roles', ['admin']);
@@ -423,5 +429,176 @@ describe('GET /api/reports/revenue —— csvColumns 就是 CSV 的表頭', () =
 
     expect(json.csvColumns).toContain('備註');
     expect(header).toBe(json.csvColumns.join(','));
+  });
+});
+
+/**
+ * #3218：同一間分校、同一個月，報表的已開帳要等於帳單頁的「開出」。
+ * 報表曾經另寫一份分校判準，選了分校就漏掉沒有班的帳單（雜項、餐費）。
+ */
+describe('GET /api/reports/revenue —— 選分校時跟帳單頁同一個數字（#3218）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-20T04:00:00Z'));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const base = { issuedAt: '2026-09-01', dueDate: '2026-09-30', paid: 0 };
+  const mine = { ...base, campusId: CAMPUS_MINE, campusName: '中正分校' };
+  const theirs = { ...base, campusId: CAMPUS_THEIRS, campusName: '大安分校' };
+  const enrolledAt = (...campuses: [string, string][]) => ({
+    enrollments: campuses.map(([campus_id, name]) => ({
+      classes: { campus_id, campuses: { name } },
+    })),
+  });
+  const MINE: [string, string] = [CAMPUS_MINE, '中正分校'];
+  const THEIRS: [string, string] = [CAMPUS_THEIRS, '大安分校'];
+  const rows = [
+    invoiceRow({ ...mine, id: 'tuition', amount: 3000 }),
+    {
+      ...invoiceRow({ ...mine, id: 'misc', amount: 500, mealOnly: true }),
+      scope_student: enrolledAt(MINE),
+    },
+    {
+      ...invoiceRow({ ...theirs, id: 'misc-theirs', amount: 70, mealOnly: true }),
+      scope_student: enrolledAt(THEIRS),
+    },
+    {
+      ...invoiceRow({ ...mine, id: 'misc-both', amount: 11, mealOnly: true }),
+      scope_student: enrolledAt(MINE, THEIRS),
+    },
+    {
+      ...invoiceRow({ ...mine, id: 'misc-none', amount: 2, mealOnly: true }),
+      scope_student: enrolledAt(),
+    },
+  ];
+
+  async function report(query: string) {
+    const res = await appWith(rows, null).request(
+      `/revenue?dateFrom=2026-09-01&dateTo=2026-09-30${query}`,
+    );
+    return (await res.json()) as { summary: Figures; groups: Array<Figures & { key: string }> };
+  }
+
+  /** 帳單頁色面「9 月開出」：同一批列餵給 /api/invoices/summary（別名欄位照它的 select 補上） */
+  async function paymentsPageBilled(campusId: string) {
+    const invoices = rows.map((r) => ({ ...r, scope_items: r.invoice_items }));
+    const page: Record<string, unknown> = {
+      then: (resolve: (v: unknown) => unknown) => resolve({ data: invoices, error: null }),
+    };
+    for (const op of ['select', 'eq', 'order', 'range']) page[op] = () => page;
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      const set = (c as unknown as { set: (k: string, v: unknown) => void }).set.bind(c);
+      set('supabase', { from: () => page });
+      set('orgId', ORG);
+      set('campusScope', null);
+      await next();
+    });
+    app.route('/', invoicesRoute as unknown as Hono);
+    const res = await app.request(`/summary?campusId=${campusId}`);
+    return ((await res.json()) as { month: { billed: number } }).month.billed;
+  }
+
+  it('雜項帳單算進學生報名的分校；兩頁同一個數字', async () => {
+    expect((await report(`&campusId=${CAMPUS_MINE}`)).summary.billed).toBe(3511);
+    expect(await paymentsPageBilled(CAMPUS_MINE)).toBe(3511);
+    expect((await report(`&campusId=${CAMPUS_THEIRS}`)).summary.billed).toBe(81);
+    expect(await paymentsPageBilled(CAMPUS_THEIRS)).toBe(81);
+  });
+
+  it('依分校分組：雜項進學生的分校、兩校都報名進（跨分校）、沒報名進（未分類）；小計加得回總計', async () => {
+    const { summary, groups } = await report('&groupBy=campus');
+    expect(Object.fromEntries(groups.map((g) => [g.key, g.billed]))).toEqual({
+      中正分校: 3500,
+      大安分校: 70,
+      '（跨分校）': 11,
+      '（未分類）': 2,
+    });
+    expect(summary.billed).toBe(3583);
+  });
+
+  it('依課程分組與篩課程：雜項推不出課程，進（未分類）、不算進任何課程', async () => {
+    const { groups } = await report('&groupBy=course');
+    expect(Object.fromEntries(groups.map((g) => [g.key, g.billed]))).toEqual({
+      數學: 3000,
+      '（未分類）': 583,
+    });
+  });
+
+  // 學生報在 A 校、明細是 B 校的班：判準要看明細的班，只看學生的報名會放行別校的金額
+  describe('學生在本校有報名、明細是別校的班', () => {
+    const crossed = {
+      ...invoiceRow({ ...theirs, id: 'crossed', amount: 77000, paid: 40000 }),
+      scope_student: enrolledAt(MINE),
+    };
+    const own = invoiceRow({ ...mine, id: 'own', amount: 3000, paid: 1000 });
+    const paid = [
+      { kind: 'payment', amount: 40000, paid_at: '2026-09-05', note: null, invoices: crossed },
+      { kind: 'payment', amount: 1000, paid_at: '2026-09-05', note: null, invoices: own },
+    ];
+    const summaryOf = async (scope: string[] | null, query = '') => {
+      const res = await appWith([crossed, own], scope, paid).request(
+        `/revenue?dateFrom=2026-09-01&dateTo=2026-09-30${query}`,
+      );
+      return ((await res.json()) as { summary: Figures }).summary;
+    };
+
+    it('只管本校的人：開帳、收款、未收都不算這張；CSV 也沒有它的收款', async () => {
+      expect(await summaryOf([CAMPUS_MINE])).toMatchObject({
+        billed: 3000,
+        received: 1000,
+        outstanding: 2000,
+      });
+      const csv = await (
+        await appWith([], [CAMPUS_MINE], paid).request(
+          '/revenue.csv?dateFrom=2026-09-01&dateTo=2026-09-30',
+        )
+      ).text();
+      expect(csv).toContain('1000');
+      expect(csv).not.toContain('40000');
+      // 對照：不受限的人兩張都算，上面不是無腦擋
+      expect(await summaryOf(null)).toMatchObject({ billed: 80000, received: 41000 });
+    });
+
+    it('選本校：只在別校有明細的帳單不列；選別校才列', async () => {
+      expect(await summaryOf(null, `&campusId=${CAMPUS_MINE}`)).toMatchObject({
+        billed: 3000,
+        received: 1000,
+      });
+      expect(await summaryOf(null, `&campusId=${CAMPUS_THEIRS}`)).toMatchObject({
+        billed: 77000,
+        received: 40000,
+      });
+    });
+  });
+
+  it('CSV：雜項帳單的分校寫學生報名的分校，課程是（未分類），跟畫面的分組一致', async () => {
+    const misc = rows.find((r) => r.id === 'misc');
+    const csv = await (
+      await appWith([], null, [
+        { kind: 'payment', amount: 500, paid_at: '2026-09-05', note: null, invoices: misc },
+      ]).request('/revenue.csv?dateFrom=2026-09-01&dateTo=2026-09-30')
+    ).text();
+    const [, line] = csv.replace(/^\uFEFF/, '').split('\r\n');
+    expect(line).toBe('2026-09-05,中正分校,（未分類）,500,實收,');
+  });
+
+  it('選課程：只列沾到該課程的帳單，別的課程與雜項不列', async () => {
+    const MATH = '00000000-0000-0000-0000-0000000000d1';
+    const tuitionOf = (id: string, amount: number, courseId: string) => {
+      const row = invoiceRow({ ...mine, id, amount });
+      row.invoice_items[0]!.enrollments!.classes.course_id = courseId;
+      return row;
+    };
+    const list = [
+      tuitionOf('math', 3000, MATH),
+      tuitionOf('english', 700, '00000000-0000-0000-0000-0000000000d2'),
+      invoiceRow({ ...mine, id: 'misc', amount: 50, mealOnly: true }),
+    ];
+    const res = await appWith(list, null).request(
+      `/revenue?dateFrom=2026-09-01&dateTo=2026-09-30&courseId=${MATH}`,
+    );
+    expect(((await res.json()) as { summary: Figures }).summary.billed).toBe(3000);
   });
 });

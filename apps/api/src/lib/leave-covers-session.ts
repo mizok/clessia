@@ -80,7 +80,10 @@ export function leaveCoversSession(leave: LeaveWindow, session: SessionWindow): 
 
   // 半開區間重疊：[a1,a2) 與 [b1,b2) 相交 ⇔ a1 < b2 且 b1 < a2。
   // 用 `<` 而不是 `<=`：請假到 12:00、課堂 12:00 開始，那是接續不是重疊。
-  return leave.startTime < session.endTime && session.startTime < leave.endTime;
+  // 先切成 `HH:MM` 再比（#3209）：建假的窗來自 body（`HH:MM`）、刪假來自 DB（`HH:MM:SS`），
+  // 混著比時 `22:00 < 22:00:00` 成立，接續的堂建假時算蓋到、刪假時不算，on_leave 就收不回來。
+  const hm = (time: string) => time.slice(0, 5);
+  return hm(leave.startTime) < hm(session.endTime) && hm(session.startTime) < hm(leave.endTime);
 }
 
 /**
