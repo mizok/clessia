@@ -258,12 +258,12 @@ describe('GET /api/me/attendance/days（#1810）', () => {
     expect(body.data.map((r: { id: string }) => r.id)).toEqual(['s3', 's2', 's1', 'r-mock']);
   });
 
-  it('每一列的狀態：沒紀錄＝null（不是缺席）、有紀錄照紀錄、日到班當天刷卡＝derived checkin', async () => {
+  it('每一列的狀態：沒紀錄＝null（不是缺席）、有紀錄照紀錄、日到班有卡沒紀錄＝不推導（#3227）', async () => {
     const { body } = await get(WINDOW);
     const byId = Object.fromEntries(body.data.map((r: { id: string }) => [r.id, r]));
     expect(byId['s3']).toMatchObject({ status: null, derived: null });
     expect(byId['s2']).toMatchObject({ status: 'absent', note: '沒來', derived: null });
-    expect(byId['s1']).toMatchObject({ status: null, derived: 'checkin' });
+    expect(byId['s1']).toMatchObject({ status: null, derived: null });
     expect(byId['r-mock']).toMatchObject({ status: 'present', sessionId: null });
   });
 

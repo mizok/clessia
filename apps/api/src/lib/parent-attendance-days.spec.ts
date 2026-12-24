@@ -172,14 +172,15 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
     expect(bySchool[0]).toMatchObject({ leaveSubmittedBy: 'school', leaveReason: null });
   });
 
-  it('裁定 3：日到班分校、當天有涵蓋這堂的刷卡、沒紀錄 → derived=checkin', () => {
+  // R1（#3227）：出席只看紀錄，不拿卡推；但有卡就不能說他沒到
+  it('日到班分校、當天有涵蓋這堂的刷卡、沒紀錄 → 不推導成出席，也不是沒到', () => {
     const rows = buildAttendanceDays({
       ...base,
       sessions: [session('s1', '2026-10-20')],
       checkins: [{ date: '2026-10-20', campusId: CAMPUS_A }],
       dailyCampusIds: new Set([CAMPUS_A]),
     });
-    expect(rows[0]).toMatchObject({ status: null, derived: 'checkin' });
+    expect(rows[0]).toMatchObject({ status: null, derived: null });
   });
 
   // #2863 甲：日到班分校沒有蓋到這堂的卡＝沒到（no_checkin，同管理端 checkinCovers）；隨堂分校沒點名照舊不推導（§6）
@@ -225,7 +226,7 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
   });
 
   // 一人一校一天一筆（12-06）：同一天兩張卡，任一張蓋到這堂就推導
-  it('同一天別校一張、這一校（或不限分校）一張 → derived=checkin', () => {
+  it('同一天別校一張、這一校（或不限分校）一張 → 不算沒到', () => {
     for (const own of [CAMPUS_A, null]) {
       const rows = buildAttendanceDays({
         ...base,
@@ -236,7 +237,7 @@ describe('buildAttendanceDays —— 課堂為來源、左接出勤', () => {
         ],
         dailyCampusIds: new Set([CAMPUS_A]),
       });
-      expect(rows[0]!.derived).toBe('checkin');
+      expect(rows[0]!.derived).toBeNull();
     }
   });
 

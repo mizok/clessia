@@ -185,6 +185,8 @@ function seed(mode: 'daily_checkin' | 'per_session' = 'daily_checkin') {
         checked_in_at: `${DATE}T00:50:00Z`,
       },
     ],
+    // 掃碼寫的那筆出席 —— 到了沒看它，不看卡（#3227）
+    attendance_records: [{ org_id: ORG, student_id: 's-arrived', status: 'present' }],
     leave_requests: [
       {
         org_id: ORG,
