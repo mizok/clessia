@@ -24,7 +24,16 @@ const CAMPUS: Campus = {
   updatedAt: '2026-01-01',
 };
 
-function setup(permissions: string[], campus: Campus | null = CAMPUS) {
+function setup(
+  permissions: string[],
+  campus: Campus | null = CAMPUS,
+  locked: boolean | 'error' = false,
+) {
+  const get = vi.fn((_id: string) =>
+    locked === 'error'
+      ? throwError(() => new Error('x'))
+      : of({ data: { ...CAMPUS, attendanceModeLocked: locked } }),
+  );
   const update = vi.fn((_id: string, _input: unknown) => of({ data: CAMPUS }));
   const create = vi.fn((_input: unknown) => of({ data: CAMPUS }));
   const add = vi.fn();
@@ -44,7 +53,12 @@ function setup(permissions: string[], campus: Campus | null = CAMPUS) {
       provideHttpClientTesting(),
       {
         provide: CampusesService,
-        useValue: { update, create, photoEndpoint: (id: string) => `/api/campuses/${id}/photo` },
+        useValue: {
+          get,
+          update,
+          create,
+          photoEndpoint: (id: string) => `/api/campuses/${id}/photo`,
+        },
       },
       { provide: MessageService, useValue: { add } },
       {
@@ -69,7 +83,7 @@ function setup(permissions: string[], campus: Campus | null = CAMPUS) {
     input.dispatchEvent(new Event('input'));
     fixture.detectChanges();
   };
-  return { el, fixture, cmp, update, create, add, closed, save, type };
+  return { el, fixture, cmp, get, update, create, add, closed, save, type };
 }
 
 /**
@@ -160,6 +174,42 @@ describe('CampusFormDialogComponent —— A6 campusForm（#1314 SE3）', () => 
     cmp.loading.set(false);
     save();
     expect(update.mock.calls[1]?.[1]).toMatchObject({ attendanceMode: 'per_session' });
+  });
+
+  // R9 B（#3246）
+  const modeTrigger = (el: HTMLElement) =>
+    el.querySelector('app-select-field')!.querySelector<HTMLElement>('[role="combobox"]')!;
+  const isDisabled = (t: HTMLElement) =>
+    t.getAttribute('aria-disabled') === 'true' || t.hasAttribute('disabled');
+
+  it('這個月已有出勤：點名方式灰掉、寫什麼時候能切；其他欄位照存、帶的是原值', () => {
+    const { el, get, update, save, type } = setup(['manage_org_settings'], CAMPUS, true);
+    expect(get).toHaveBeenCalledWith('cp-1');
+    expect(isDisabled(modeTrigger(el))).toBe(true);
+    expect(el.textContent).toContain('這個月已有出勤紀錄，下個月 1 日起才能切換');
+    type('campus-phone', '02-1234-5678');
+    save();
+    expect(update.mock.calls[0]?.[1]).toMatchObject({
+      phone: '02-1234-5678',
+      attendanceMode: 'daily_checkin',
+    });
+  });
+
+  it.each([
+    ['沒有出勤', false],
+    ['讀不到（存的時候 API 會再擋）', 'error'],
+  ] as const)('%s：可以切，不寫那句', (_label, locked) => {
+    const { el } = setup(['manage_org_settings'], CAMPUS, locked);
+    expect(isDisabled(modeTrigger(el))).toBe(false);
+    expect(el.textContent).not.toContain('下個月 1 日起才能切換');
+  });
+
+  it('新增、或沒有權限：不查，新增可以選', () => {
+    const { el, get } = setup(['manage_org_settings'], null, true);
+    expect(get).not.toHaveBeenCalled();
+    expect(isDisabled(modeTrigger(el))).toBe(false);
+    TestBed.resetTestingModule();
+    expect(setup([], CAMPUS, true).get).not.toHaveBeenCalled();
   });
 
   it('點名方式清不掉：選單送 null 時維持原值，不會送出 null', () => {

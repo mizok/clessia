@@ -31,7 +31,12 @@ import {
 } from '@core/enrollments.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { AuthService } from '@core/auth.service';
-import { CheckinCardsService, type StudentCheckinCard } from '@core/checkin-cards.service';
+import {
+  CARD_BLOCKED_TEXT,
+  CheckinCardsService,
+  cardMenuState,
+  type StudentCheckinCard,
+} from '@core/checkin-cards.service';
 import { OrgSettingsService } from '@core/org-settings.service';
 import {
   ConfirmDialogComponent,
@@ -145,13 +150,22 @@ export class StudentDetailPage implements OnInit {
     const c = this.card();
     return typeof c === 'object' && !!c?.active;
   });
+  /** 不用到班卡的原因（#3241）；沒讀到卡片現況就不反灰，後端會擋 */
+  protected readonly cardBlockedReason = computed(() => {
+    const c = this.card();
+    return c && c !== 'failed' ? c.cardBlockedReason : null;
+  });
   protected readonly cardText = computed(() => {
     const c = this.card();
     if (c === null) return '載入中';
     if (c === 'failed') return '讀不到到班卡資料';
+    const blocked = c.cardBlockedReason ? CARD_BLOCKED_TEXT[c.cardBlockedReason] : null;
     if (c.active) {
-      return `末四碼 ${c.active.last4} · ${c.active.issuedAt.slice(0, 10).replaceAll('-', '/')} 發卡`;
+      const issued = `末四碼 ${c.active.last4} · ${c.active.issuedAt.slice(0, 10).replaceAll('-', '/')} 發卡`;
+      // 改成隨堂之前發的卡還有效：照寫出來，才知道有卡可以作廢
+      return blocked ? `${issued}（${blocked}）` : issued;
     }
+    if (blocked) return blocked;
     // 印過新卡、現在沒有有效卡＝被作廢了；從沒印過＝尚未發卡（舊版卡已停用，#2053）
     return c.hasAnyCard ? '已作廢，尚未補發' : '尚未發卡';
   });
@@ -223,7 +237,7 @@ export class StudentDetailPage implements OnInit {
       ? [
           { separator: true },
           {
-            label: '補發到班卡',
+            ...cardMenuState('補發到班卡', this.cardBlockedReason()),
             icon: 'pi pi-qrcode',
             // 手機砍（#3155 盤點表：補發要印新卡）
             styleClass: 'max-[640.02px]:hidden',
