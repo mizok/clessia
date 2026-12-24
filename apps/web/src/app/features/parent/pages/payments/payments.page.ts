@@ -1,3 +1,4 @@
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import {
   Component,
@@ -115,7 +116,7 @@ interface SiblingRow {
   ],
   templateUrl: './payments.page.html',
 })
-export class PaymentsPage implements OnInit {
+export class PaymentsPage implements OnInit, TabLifecycle {
   readonly page = input.required<RouteObj>();
 
   private readonly childScope = inject(ChildScopeService);
@@ -268,9 +269,12 @@ export class PaymentsPage implements OnInit {
 
   constructor() {
     // 換孩子：列表立刻清空、對話框關掉、讀新孩子的第一頁（H8）
+    // 同一個孩子不重來：常駐離開期間孩子被別頁換走又換回，回來時 effect 會再跑一次（#3195）——
+    // 那次不清列表，交給 onTabResume 走 H7 的重讀
     effect(() => {
       const childId = this.childScope.activeChildId();
-      if (!childId) return;
+      if (!childId || childId === this.loadedChild) return;
+      this.loadedChild = childId;
       untracked(() => {
         this.meta.set(null);
         this.invoices.set([]);
@@ -285,6 +289,7 @@ export class PaymentsPage implements OnInit {
     });
     // H7：藏起來 ≥ 5 分鐘再回來就重讀（不清空、不閃骨架）
     const onVisibility = () => {
+      if (!this.tabActive) return;
       if (document.visibilityState === 'hidden') {
         this.hiddenAt = Date.now();
         return;
@@ -439,6 +444,25 @@ export class PaymentsPage implements OnInit {
   }
 
   /** 換孩子很快（A→B→A）時，上一個請求晚到不能蓋掉現在這個孩子的 —— 新的一發出就取消舊的（#1978） */
+  /** 上次整頁載入的孩子：換孩子的 effect 去重、onTabResume 判斷離開期間換了沒 */
+  private loadedChild: string | null = null;
+  /** 底部列分頁常駐（#3195）：被收進快取時 false——回前景重讀不接 */
+  private tabActive = true;
+
+  onTabPause(): void {
+    this.tabActive = false;
+    this.hiddenAt = null;
+  }
+
+  /** 回來：同一個孩子就走 H7 的重讀（不清空、不閃骨架）＋全家摘要；換了交給換孩子的 effect */
+  onTabResume(): void {
+    this.tabActive = true;
+    const childId = this.childScope.activeChildId();
+    if (!childId || childId !== this.loadedChild) return;
+    this.load(childId, 1);
+    this.family.refresh();
+  }
+
   private loadSub?: Subscription;
 
   private load(childId: string, page: number, append = false): void {
