@@ -530,7 +530,7 @@ describe('LeaveFormDialogComponent 嵌入（家長端）', () => {
   it.each([
     [400, 'NO_SESSIONS', '這段時間沒有課', '這段時間 林子晴 沒有課'],
     [409, 'LEAVE_OVERLAP', '這段時間已經請過假了', '這段時間已經請過假了'],
-    [400, 'ALL_ATTENDED', '這段時間的課都已經點成出席了', '這段時間的課都已經點成出席了'],
+    [400, 'ALL_ATTENDED', '這堂已出席，要改請聯絡補習班', '這堂已出席，要改請聯絡補習班'],
   ])('%s %s：錯誤留在表單、填的不清、不關', async (status, code, error, shown) => {
     const create = vi.fn(() => throwError(() => ({ status, error: { error, code } })));
     const { f, c, closed } = await setup(create);

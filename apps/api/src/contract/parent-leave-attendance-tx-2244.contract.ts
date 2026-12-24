@@ -71,7 +71,7 @@ run('#2244 家長請假與出勤連動同一筆交易（POST /me/leaves）', () 
   const env = { ENVIRONMENT: 'contract', WEB_URL: 'http://localhost:4200', ALLOWED_ORIGINS: '' };
   const q = async <T>(text: string, values: unknown[] = []) =>
     (await pool!.query(text, values)).rows as T[];
-  const fx = { student: '' };
+  const fx = { student: '', klass: '' };
 
   /** 讓這位學生的出勤寫入（INSERT／UPDATE 或 DELETE）在 DB 端失敗，跑完 fn 就拆掉 */
   const withAttendanceFailing = async (
@@ -125,6 +125,7 @@ run('#2244 家長請假與出勤連動同一筆交易（POST /me/leaves）', () 
        values ($1, $2, $3, '18:00', '19:00', 'scheduled', 'unassigned', $4)`,
       [ctx.orgId, klass!.id, D, event!.id],
     );
+    fx.klass = klass!.id;
     fx.student = (
       await q<{ id: string }>(
         "insert into students (org_id, name, grade) values ($1, '請假的學生', 'J1') returning id",
@@ -134,7 +135,7 @@ run('#2244 家長請假與出勤連動同一筆交易（POST /me/leaves）', () 
     ctx.studentId = fx.student;
     await q(
       `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
-       values ($1, $2, $3, 'active', 'monthly', 1000, '2027-01-01')`,
+       values ($1, $2, $3, 'active', 'monthly', 1000, '2026-01-01')`,
       [ctx.orgId, klass!.id, fx.student],
     );
     app = (await import('../index')).default as never;
@@ -175,13 +176,13 @@ run('#2244 家長請假與出勤連動同一筆交易（POST /me/leaves）', () 
       "select id from attendance_records where org_id = $1 and student_id = $2 and status = 'on_leave'",
       [ctx.orgId, fx.student],
     );
-  const post = () =>
+  const post = (date = D) =>
     app.request(
       '/api/me/leaves',
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ studentId: fx.student, startDate: D, endDate: D }),
+        body: JSON.stringify({ studentId: fx.student, startDate: date, endDate: date }),
       },
       env,
     );
@@ -196,5 +197,44 @@ run('#2244 家長請假與出勤連動同一筆交易（POST /me/leaves）', () 
     expect((await post()).status).toBe(201);
     expect(await leaves()).toHaveLength(1);
     expect(await onLeave()).toHaveLength(1);
+  });
+
+  // #3239（擁有者 12-24 R41）：已出席的堂，還沒開始可以請、已經上過就擋
+  it('已出席的堂：還沒開始 → 201 改成請假；上完了 → 400 ALL_ATTENDED、出席與假單都不動', async () => {
+    const present = async (date: string) => {
+      const [event] = await q<{ id: string }>(
+        `insert into events (org_id, event_type, title, event_date, start_time, end_time)
+         values ($1, 'session', '課', $2, '18:00', '19:00') returning id`,
+        [ctx.orgId, date],
+      );
+      await q(
+        `insert into sessions (org_id, class_id, session_date, start_time, end_time, status, assignment_status, event_id)
+         values ($1, $2, $3, '18:00', '19:00', 'scheduled', 'unassigned', $4)`,
+        [ctx.orgId, fx.klass, date, event!.id],
+      );
+      await q(
+        `insert into attendance_records (org_id, event_id, student_id, status, recorded_by, recorded_by_role)
+         values ($1, $2, $3, 'present', $4, 'system')`,
+        [ctx.orgId, event!.id, fx.student, ctx.userId],
+      );
+      return async () =>
+        (
+          await q<{ status: string }>(
+            'select status from attendance_records where event_id = $1 and student_id = $2',
+            [event!.id, fx.student],
+          )
+        )[0]!.status;
+    };
+    const upcoming = await present('2099-03-02');
+    expect((await post('2099-03-02')).status).toBe(201);
+    expect(await upcoming()).toBe('on_leave');
+
+    const before = (await leaves()).length;
+    const past = await present('2026-10-06');
+    const res = await post('2026-10-06');
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { code: string }).code).toBe('ALL_ATTENDED');
+    expect(await past()).toBe('present');
+    expect(await leaves()).toHaveLength(before);
   });
 });
