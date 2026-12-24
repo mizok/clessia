@@ -284,7 +284,7 @@ app.openapi(
     const confirmationScope = body.campusId ? [body.campusId] : getCampusScope(c);
     let sessionsQuery = supabase
       .from('sessions')
-      .select('id, event_id, start_time, end_time, status, classes!inner(name, campus_id)')
+      .select('id, event_id, class_id, start_time, end_time, status, classes!inner(name, campus_id)')
       .eq('org_id', orgId)
       .eq('session_date', body.checkinDate)
       .in('class_id', classIds);
@@ -301,7 +301,11 @@ app.openapi(
       classIds.length > 0 ? sessionsQuery : Promise.resolve({ data: [] }),
     ]);
     const liveSessions = ((sessionRows ?? []) as Array<Record<string, any>>).filter(
-      (row) => !isCancelledSession(row),
+      (row) =>
+        !isCancelledSession(row) &&
+        enrolledClassIdsOn(enrollmentRows, body.checkinDate, row['start_time'] as string).has(
+          row['class_id'] as string,
+        ),
     );
     // 寫完之後讀回實際紀錄 —— 畫面講「已記出席／請假」要講真的，不是猜這次寫了什麼
     const sessionEventIds = liveSessions

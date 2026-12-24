@@ -176,7 +176,7 @@ export async function planAttendanceFromCards(
     const query = supabase
       .from('enrollments')
       .select(
-        `student_id, class_id, effective_from, effective_to,
+        `student_id, class_id, effective_from, effective_to, last_day_until,
          students!inner(daily_checkins!inner(campus_id, checked_in_by), leave_requests(id, ${LEAVE_WINDOW_COLUMNS}))`,
       )
       .eq('org_id', orgId)

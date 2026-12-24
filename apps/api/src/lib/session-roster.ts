@@ -40,6 +40,8 @@ export interface EnrollmentRange {
   effectiveFrom: string;
   /** null = 還在讀 */
   effectiveTo: string | null;
+  /** `effectiveTo` 那天只算這個時刻**之前開始**的課（退班「不上了」，#3277）；沒有＝整天都算 */
+  lastDayUntil?: string | null;
 }
 
 /**
@@ -52,8 +54,11 @@ export function countEnrolledOn(
   enrollments: readonly EnrollmentRange[],
   classId: string,
   date: string | null,
+  startTime?: string | null,
 ): number {
-  const hits = enrollments.filter((row) => row.classId === classId && isEnrolledOn(row, date));
+  const hits = enrollments.filter(
+    (row) => row.classId === classId && isEnrolledOn(row, date, startTime),
+  );
   return new Set(hits.map((row, i) => row.studentId ?? i)).size;
 }
 
@@ -67,6 +72,9 @@ export function countEnrolledOn(
  *
  * `date` 是 `null` 時**不套生效區間**（課堂還沒排定時間的情況）。
  *
+ * `startTime`：問的是**某一堂課**時一定要帶（那堂幾點開始）—— 退班當天「不上了」的人，剩下那幾堂不算他（#3277）。
+ * 只問「那天」（考試、聯絡簿、通知）就不帶。
+ *
  * **狀態前提（#953，計畫席 11-13 裁「在籍依課堂日期」做滿）**：呼叫端只撈 `status in ('active', 'withdrawal')`，
  * 再交給生效區間判。退班一定會寫 `effective_to`（唯一入口 `PATCH /enrollments/:id/status`），
  * 所以上個月的課不會因為這個月退班而少一人，退班日之後的課也不會有他。
@@ -76,11 +84,16 @@ export function countEnrolledOn(
  * 帳單批次仍是 `status = 'active'`（那是收費，不是「那天在不在班」）。
  */
 export function isEnrolledOn(
-  range: Pick<EnrollmentRange, 'effectiveFrom' | 'effectiveTo'>,
+  range: Pick<EnrollmentRange, 'effectiveFrom' | 'effectiveTo' | 'lastDayUntil'>,
   date: string | null,
+  startTime?: string | null,
 ): boolean {
   if (date === null) return true;
   if (range.effectiveFrom > date) return false;
+  if (date === range.effectiveTo && range.lastDayUntil && startTime) {
+    // `HH:MM` 與 `HH:MM:SS` 都會進來，截到分再比（分是排課的最小單位）
+    return startTime.slice(0, 5) < range.lastDayUntil.slice(0, 5);
+  }
   // 結束當天還算在籍
   return range.effectiveTo === null || range.effectiveTo >= date;
 }

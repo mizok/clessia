@@ -188,7 +188,7 @@ app.openapi(
       error: enrollmentError,
     } = await childDb
       .from('enrollments', 'student_id')
-      .pluck('class_id, effective_from, effective_to', 'class_id', childId);
+      .pluck('class_id, effective_from, effective_to, last_day_until', 'class_id', childId);
     if (enrollmentError) return failed();
 
     // 試聽的堂（④）：孩子已排定／已完成的試聽掛的那幾堂。試聽生多半還沒報名，所以不能先看報名就收工
@@ -210,6 +210,7 @@ app.openapi(
       classId: row['class_id'] as string,
       effectiveFrom: row['effective_from'] as string,
       effectiveTo: (row['effective_to'] as string | null) ?? null,
+      lastDayUntil: (row['last_day_until'] as string | null) ?? null,
     }));
 
     const none = Promise.resolve({ data: [] as unknown[], error: null });
@@ -248,7 +249,13 @@ app.openapi(
 
     // 轉班防線：只用「讀過的班」查到的堂，要再落在那個班的在籍區間內
     const enrolledSessions = ((sessionResult.data ?? []) as unknown as Row[]).filter(
-      (s) => countEnrolledOn(ranges, s['class_id'] as string, s['session_date'] as string) > 0,
+      (s) =>
+        countEnrolledOn(
+          ranges,
+          s['class_id'] as string,
+          s['session_date'] as string,
+          s['start_time'] as string,
+        ) > 0,
     );
     // 在籍的堂優先（同一堂又是試聽 → 照在籍算，不標試聽）
     const enrolledIds = new Set(enrolledSessions.map((s) => s['id'] as string));

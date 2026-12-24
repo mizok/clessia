@@ -16,6 +16,7 @@ export interface StudentDayEnrollment {
   className: string;
   effectiveFrom: string;
   effectiveTo: string | null;
+  lastDayUntil?: string | null;
 }
 
 export interface StudentDaySessionRow {
@@ -89,13 +90,13 @@ export function leavesTouchingSessions<L extends StudentDayInput['leaves'][numbe
 
 export function buildStudentDay(input: StudentDayInput): StudentDay {
   const classNameById = new Map(input.enrollments.map((e) => [e.classId, e.className]));
-  const enrolledOn = (classId: string, date: string) =>
-    input.enrollments.some((e) => e.classId === classId && isEnrolledOn(e, date));
+  const enrolledOn = (classId: string, date: string, startTime: string | null) =>
+    input.enrollments.some((e) => e.classId === classId && isEnrolledOn(e, date, startTime));
 
   const statusByEvent = new Map(input.records.map((r) => [r.eventId, r.status]));
 
   const sessions = input.sessions
-    .filter((s) => enrolledOn(s.classId, input.date))
+    .filter((s) => enrolledOn(s.classId, input.date, s.startTime))
     .sort((a, b) => (a.startTime ?? '').localeCompare(b.startTime ?? ''))
     .map((s) => {
       const leave = input.leaves.find((l) =>

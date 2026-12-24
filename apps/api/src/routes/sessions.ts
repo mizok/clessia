@@ -524,7 +524,12 @@ function mapSession(
     latestChange,
     attendanceTakenAt: (eventRow?.['attendance_taken_at'] as string | null) ?? null,
     eventId: eventId ?? null,
-    attendanceEnrolledCount: countEnrolledOn(enrollmentRanges, classId, sessionDate),
+    attendanceEnrolledCount: countEnrolledOn(
+      enrollmentRanges,
+      classId,
+      sessionDate,
+      row['start_time'] as string,
+    ),
     attendancePresentCount: attendanceCounts?.presentCount ?? 0,
     attendanceOnLeaveCount: attendanceCounts?.onLeaveCount ?? 0,
     attendanceAbsentCount: attendanceCounts?.absentCount ?? 0,
@@ -1159,7 +1164,7 @@ app.openapi(listSessionsRoute, async (c) => {
       uniqueClassIds.length > 0
         ? supabase
             .from('enrollments')
-            .select('class_id, student_id, effective_from, effective_to')
+            .select('class_id, student_id, effective_from, effective_to, last_day_until')
             .in('class_id', uniqueClassIds)
             .in('status', ENROLLED_STATUSES)
             .or(ENROLLED_STATUS_OR)
@@ -1204,6 +1209,7 @@ app.openapi(listSessionsRoute, async (c) => {
     studentId: row['student_id'] as string,
     effectiveFrom: row['effective_from'] as string,
     effectiveTo: (row['effective_to'] as string | null) ?? null,
+    lastDayUntil: (row['last_day_until'] as string | null) ?? null,
   }));
 
   const mappedRows = rows.map((row) =>
@@ -1461,7 +1467,7 @@ app.openapi(createSessionRoute, async (c) => {
       .single(),
     supabase
       .from('enrollments')
-      .select('class_id, student_id, effective_from, effective_to')
+      .select('class_id, student_id, effective_from, effective_to, last_day_until')
       .eq('class_id', body.classId)
       .in('status', ENROLLED_STATUSES)
       .or(ENROLLED_STATUS_OR)
@@ -1474,6 +1480,7 @@ app.openapi(createSessionRoute, async (c) => {
     studentId: r['student_id'] as string,
     effectiveFrom: r['effective_from'] as string,
     effectiveTo: (r['effective_to'] as string | null) ?? null,
+    lastDayUntil: (r['last_day_until'] as string | null) ?? null,
   }));
 
   const classRow = normalizeRelationRow(

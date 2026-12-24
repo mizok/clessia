@@ -18,6 +18,7 @@ export interface DailyCheckinEnrollment {
   class_id: string;
   effective_from: string;
   effective_to: string | null;
+  last_day_until?: string | null;
 }
 
 /**
@@ -137,7 +138,7 @@ export async function writeDailyCheckin(
   const [{ data: enrollments }, { data: leaveRows }] = await Promise.all([
     supabase
       .from('enrollments')
-      .select('class_id, effective_from, effective_to')
+      .select('class_id, effective_from, effective_to, last_day_until')
       .eq('org_id', orgId)
       .eq('student_id', studentId)
       .in('status', ENROLLED_STATUSES)

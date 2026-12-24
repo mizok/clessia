@@ -207,6 +207,7 @@ export async function summariseSessions(
     studentId: row['student_id'] as string,
     effectiveFrom: row['effective_from'] as string,
     effectiveTo: (row['effective_to'] as string | null) ?? null,
+    lastDayUntil: (row['last_day_until'] as string | null) ?? null,
   }));
 
   const results = sessionRows.map((session: any) => {
@@ -219,6 +220,7 @@ export async function summariseSessions(
     const classId = session.class_id ?? null;
     const eventId = session.event_id ?? eventRow?.id ?? null;
     const sessionDate = eventRow?.event_date ?? session.session_date ?? null;
+    const startsAt = (eventRow?.start_time ?? session.start_time ?? null) as string | null;
 
     // 沒有出勤記錄的課堂不會出現在 tally 裡 —— 那是「還沒點名」，不是「全缺席」
     const counts = (eventId ? tally.get(eventId) : undefined) ?? {
@@ -253,7 +255,7 @@ export async function summariseSessions(
       eventDate: sessionDate ?? '',
       startTime: (eventRow?.start_time ?? session.start_time)?.slice(0, 5) ?? null,
       endTime: (eventRow?.end_time ?? session.end_time)?.slice(0, 5) ?? null,
-      enrolledCount: classId ? countEnrolledOn(enrollmentRanges, classId, sessionDate) : 0,
+      enrolledCount: classId ? countEnrolledOn(enrollmentRanges, classId, sessionDate, startsAt) : 0,
       trialCount: trialCounts.get(session.id as string) ?? 0,
       presentCount: counts.presentCount,
       onLeaveCount: counts.onLeaveCount,
@@ -268,7 +270,7 @@ export async function summariseSessions(
         };
         const enrolled = new Set(
           enrollmentRanges
-            .filter((r) => r.classId === classId && isEnrolledOn(r, sessionDate))
+            .filter((r) => r.classId === classId && isEnrolledOn(r, sessionDate, startsAt))
             .map((r) => r.studentId)
             .filter((id): id is string => Boolean(id)),
         );

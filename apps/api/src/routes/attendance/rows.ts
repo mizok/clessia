@@ -80,11 +80,12 @@ export interface EventForRoster {
   sessions: Array<{ id: string; class_id: string }>;
 }
 
-/** 點名名單的報名：`'student_id, effective_from, effective_to, students(name, grade, schools(id, name, short_name))'` */
+/** 點名名單的報名：`'student_id, effective_from, effective_to, last_day_until, students(name, grade, schools(id, name, short_name))'` */
 export interface RosterEnrollmentRow {
   student_id: string;
   effective_from: string;
   effective_to: string | null;
+  last_day_until: string | null;
   students: {
     name: string | null;
     grade: string | null;
@@ -92,18 +93,20 @@ export interface RosterEnrollmentRow {
   } | null;
 }
 
-/** 學生單日：`'class_id, effective_from, effective_to, classes!inner(name, campus_id)'` */
+/** 學生單日：`'class_id, effective_from, effective_to, last_day_until, classes!inner(name, campus_id)'` */
 export interface StudentDayEnrollmentRow {
   class_id: string;
   effective_from: string;
   effective_to: string | null;
+  last_day_until: string | null;
   classes: { name: string | null; campus_id: string | null } | null;
 }
 
-/** 手動記到班：`'id, event_date, campus_id, sessions(class_id)'` */
+/** 手動記到班：`'id, event_date, start_time, campus_id, sessions(class_id)'` */
 export interface EventForCheckin {
   id: string;
   event_date: string;
+  start_time: string | null;
   campus_id: string | null;
   sessions: Array<{ id?: string; class_id: string; status?: string }>;
 }

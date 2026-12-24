@@ -535,7 +535,7 @@ app.openapi(
     const enrollments = await childDb
       .from('enrollments', 'student_id')
       .pluck(
-        'class_id, status, effective_from, effective_to, status_changed_at',
+        'class_id, status, effective_from, effective_to, last_day_until, status_changed_at',
         'class_id',
         childId,
       );
@@ -612,6 +612,7 @@ app.openapi(
         status: e['status'] as string,
         effectiveFrom: e['effective_from'] as string,
         effectiveTo: (e['effective_to'] as string | null) ?? null,
+        lastDayUntil: (e['last_day_until'] as string | null) ?? null,
         statusChangedAt: ((e['status_changed_at'] as string | null) ?? null)?.slice(0, 10) ?? null,
       })),
       sessions: sessionRows.map((s) => {

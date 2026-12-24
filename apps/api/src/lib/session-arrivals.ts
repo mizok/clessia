@@ -68,6 +68,7 @@ export async function annotateArrivals<T extends ArrivalSession>(
     class_id: string;
     effective_from: string;
     effective_to: string | null;
+    last_day_until: string | null;
   }>;
   let checkinRows: unknown[];
   try {
@@ -75,7 +76,8 @@ export async function annotateArrivals<T extends ArrivalSession>(
     const [enrollmentResult, checkinResult] = await Promise.all([
       db.query(
         `select e.student_id, e.class_id,
-                e.effective_from::text as effective_from, e.effective_to::text as effective_to
+                e.effective_from::text as effective_from, e.effective_to::text as effective_to,
+                e.last_day_until::text as last_day_until
            from public.enrollments e
           where e.org_id = $1::uuid and ${ENROLLED_STATUS_SQL} and e.class_id = any($2::uuid[])`,
         params.slice(0, 2),
@@ -120,8 +122,13 @@ export async function annotateArrivals<T extends ArrivalSession>(
         if (e.class_id !== s.classId) return false;
         if (
           !isEnrolledOn(
-            { effectiveFrom: e.effective_from, effectiveTo: e.effective_to },
+            {
+              effectiveFrom: e.effective_from,
+              effectiveTo: e.effective_to,
+              lastDayUntil: e.last_day_until,
+            },
             s.eventDate,
+            s.startTime,
           )
         )
           return false;

@@ -698,7 +698,7 @@ app.openapi(
 
     const { data: validEnrollments } = await supabase
       .from('enrollments')
-      .select('student_id')
+      .select('student_id, effective_from, effective_to, last_day_until')
       .eq('class_id', classId)
       // 跟名單 GET 同一個前提（#953，session-roster.ts 的 ENROLLED_STATUSES）：active＋withdrawal，
       // 退班靠 effective_to 收尾。結束日是 null 只放 active —— 退班沒有結束日＝資料不一致，fail-closed
@@ -707,7 +707,19 @@ app.openapi(
       .or(`and(status.eq.active,effective_to.is.null),effective_to.gte.${eventDate}`);
 
     const validIds = new Set(
-      ((validEnrollments ?? []) as Array<{ student_id: string }>).map((e) => e.student_id),
+      ((validEnrollments ?? []) as unknown as RosterEnrollmentRow[])
+        .filter((e) =>
+          isEnrolledOn(
+            {
+              effectiveFrom: e.effective_from,
+              effectiveTo: e.effective_to,
+              lastDayUntil: e.last_day_until,
+            },
+            eventDate,
+            ev.start_time,
+          ),
+        )
+        .map((e) => e.student_id),
     );
     // 試聽生（④）：名單上有、可以點出席／缺席；不能請假（裁定 2），也不在下面補寫請假的範圍
     const trialResult = await trialStudentsOfSession(supabase, orgId, ev.sessions?.[0]?.id);
@@ -1306,7 +1318,7 @@ app.openapi(
     // 分校範圍照 middleware 的結果收斂（c1）：受限管理員只看得到自己分校的班
     let enrollmentQuery = supabase
       .from('enrollments')
-      .select('class_id, effective_from, effective_to, classes!inner(name, campus_id)')
+      .select('class_id, effective_from, effective_to, last_day_until, classes!inner(name, campus_id)')
       .eq('org_id', orgId)
       .eq('student_id', studentId)
       .in('status', ENROLLED_STATUSES)
@@ -1325,6 +1337,7 @@ app.openapi(
         className: (row['classes']?.name as string | undefined) ?? '',
         effectiveFrom: row['effective_from'] as string,
         effectiveTo: (row['effective_to'] as string | null) ?? null,
+        lastDayUntil: row['last_day_until'] ?? null,
       }),
     );
     if (enrollments.length === 0) {
@@ -1472,7 +1485,7 @@ app.openapi(
     const { data: classEnrollments } = await supabase
       .from('enrollments')
       .select(
-        'student_id, effective_from, effective_to, students(name, grade, schools(id, name, short_name))',
+        'student_id, effective_from, effective_to, last_day_until, students(name, grade, schools(id, name, short_name))',
       )
       .eq('class_id', classId)
       .in('status', ENROLLED_STATUSES)
@@ -1483,8 +1496,13 @@ app.openapi(
         ((classEnrollments ?? []) as unknown as RosterEnrollmentRow[])
           .filter((row) =>
             isEnrolledOn(
-              { effectiveFrom: row.effective_from, effectiveTo: row.effective_to ?? null },
+              {
+                effectiveFrom: row.effective_from,
+                effectiveTo: row.effective_to ?? null,
+                lastDayUntil: row.last_day_until,
+              },
               eventDate,
+              ev.start_time,
             ),
           )
           .map((row) => [row.student_id, row]),
@@ -1707,7 +1725,7 @@ app.openapi(
 
     const { data: ev } = (await supabase
       .from('events')
-      .select('id, event_date, campus_id, sessions(id, class_id, status)')
+      .select('id, event_date, start_time, campus_id, sessions(id, class_id, status)')
       .eq('id', eventId)
       .eq('org_id', orgId)
       .single()) as PostgrestSingleResponse<EventForCheckin>;
@@ -1742,7 +1760,7 @@ app.openapi(
     const { data: enrollmentRows, error: enrollmentError } = classId
       ? await supabase
           .from('enrollments')
-          .select('effective_from, effective_to')
+          .select('effective_from, effective_to, last_day_until')
           .eq('org_id', orgId)
           .eq('class_id', classId)
           .eq('student_id', studentId)
@@ -1754,11 +1772,20 @@ app.openapi(
       return c.json({ error: '讀取報名失敗', message: enrollmentError.message }, 500);
     }
     const enrolled = (
-      (enrollmentRows ?? []) as Array<{ effective_from: string; effective_to: string | null }>
+      (enrollmentRows ?? []) as Array<{
+        effective_from: string;
+        effective_to: string | null;
+        last_day_until: string | null;
+      }>
     ).some((row) =>
       isEnrolledOn(
-        { effectiveFrom: row['effective_from'], effectiveTo: row['effective_to'] ?? null },
+        {
+          effectiveFrom: row['effective_from'],
+          effectiveTo: row['effective_to'] ?? null,
+          lastDayUntil: row['last_day_until'],
+        },
         eventDate,
+        ev.start_time,
       ),
     );
     if (!enrolled) {
