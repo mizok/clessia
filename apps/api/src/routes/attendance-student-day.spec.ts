@@ -21,7 +21,7 @@ function fakeSupabase(rows: Record<string, unknown[]>) {
       const chain: Chain = { table, calls: [] };
       chains.push(chain);
       const query: Record<string, unknown> = {};
-      for (const m of ['select', 'eq', 'in', 'lt', 'lte', 'gt', 'gte', 'order', 'limit']) {
+      for (const m of ['select', 'eq', 'in', 'or', 'lt', 'lte', 'gt', 'gte', 'order', 'limit']) {
         query[m] = (...args: unknown[]) => {
           chain.calls.push([m, ...args]);
           return query;
@@ -147,7 +147,7 @@ describe('GET /api/attendance/student-day', () => {
       `studentId=${STUDENT}&date=2026-10-01`,
     );
 
-    expect(fake.argsOf('enrollments', 'in')).toEqual([['classes.campus_id', ['c1']]]);
+    expect(fake.argsOf('enrollments', 'in')).toContainEqual(['classes.campus_id', ['c1']]);
   });
 
   it('沒有任何在讀的班 → 空的一天，不再查課堂', async () => {

@@ -302,8 +302,8 @@ export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrg
       },
       single: () => Promise.resolve(one(true)),
       maybeSingle: () => Promise.resolve(one(false)),
-      /** PostgREST 的 `or('a.lt.x,b.eq.y')`：只支援 eq / neq / lt / lte / gt / gte、`is.null`、陣列的 `eq.{}`／`ov.{a,b}` 與一層以上的 `and(…)`，值一律字串比較 */
-      or(expression: string) {
+      /** PostgREST 的 `or('a.lt.x,b.eq.y')`：只支援 eq / neq / lt / lte / gt / gte、`is.null`／`not.is.null`、陣列的 `eq.{}`／`ov.{a,b}` 與一層以上的 `and(…)`，值一律字串比較 */
+      or(expression: string, options?: { referencedTable?: string }) {
         const ops: Record<string, (a: string, b: string) => boolean> = {
           eq: (a, b) => a === b,
           neq: (a, b) => a !== b,
@@ -340,6 +340,9 @@ export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrg
           if (op === 'is' && value === 'null') {
             return (row: Row) => (row[column as string] ?? null) === null;
           }
+          if (op === 'not' && value === 'is.null') {
+            return (row: Row) => (row[column as string] ?? null) !== null;
+          }
           // 陣列欄位（#2496 audit_logs.campus_ids）：`eq.{}` 整個相等、`ov.{a,b}` 有交集
           if ((op === 'eq' || op === 'ov') && /^\{.*\}$/.test(value)) {
             const values = value.slice(1, -1).split(',').filter(Boolean);
@@ -371,7 +374,13 @@ export function createMultiOrgDb(seed: Record<string, readonly Row[]>): MultiOrg
           return (row: Row) => row[column] != null && compare(String(row[column]), rest.join('.'));
         };
         const terms = splitTop(expression).map(toTest);
-        filters.push((row) => terms.some((test) => test(row)));
+        // `referencedTable`：條件套在 embed 的子列上，任一筆符合即成立（同 `in` 的巢狀欄位）
+        const target = options?.referencedTable;
+        filters.push((row) =>
+          (target ? (fieldValues(row, target) as Row[]) : [row]).some((r) =>
+            terms.some((test) => test(r)),
+          ),
+        );
         return proxy;
       },
       then(resolve: (value: Result) => unknown, reject?: (reason: unknown) => unknown) {

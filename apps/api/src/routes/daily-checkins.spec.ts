@@ -112,6 +112,7 @@ function createCheckinApp(
           if (column === 'class_id') classIdFilter = values;
           return query;
         },
+        or: () => query, // 在籍狀態（#3217）：這裡的報名都是在讀，語意由契約 953 驗
         limit: () => query,
         // 確認資訊撈涵蓋當天的假單
         lte: () => query,
