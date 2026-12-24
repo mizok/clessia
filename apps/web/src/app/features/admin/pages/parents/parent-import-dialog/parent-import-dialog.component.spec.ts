@@ -4,7 +4,7 @@ import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 import { of, throwError } from 'rxjs';
 import * as XLSX from 'xlsx';
 
-import { ParentsService } from '@core/parents.service';
+import { ParentsService, type BatchCheckResponse } from '@core/parents.service';
 import { AppVersionService } from '@core/app-version.service';
 import { AuthService } from '@core/auth.service';
 import { ClassesService } from '@core/classes.service';
@@ -42,7 +42,7 @@ describe('ParentImportDialogComponent', () => {
   let component: ParentImportDialogComponent;
 
   const parentsServiceMock = {
-    batchCheck: vi.fn(() => of({ warnings: [], errors: [] })),
+    batchCheck: vi.fn((_rows: unknown) => of<BatchCheckResponse>({ warnings: [], errors: [] })),
     batchImport: vi.fn(),
   };
   const onImported = vi.fn();
@@ -325,7 +325,7 @@ describe('ParentImportDialogComponent', () => {
             message: '跟第 4 列是同一位學生，但資料不同',
           },
         ],
-      } as never),
+      }),
     );
     const kid = (name: string, grade = '國一') => [
       ...['王大明', '0912345678', '', '', name, grade, '測試國中', '', ''],
