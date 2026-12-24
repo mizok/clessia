@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { isCancelledSession, toSessionRows, type CancellableSession } from './cancelled-session';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
+import { isEnrolledOn } from './session-roster';
 
 /**
  * 請假的**判準**（#1695）：管理端（`routes/leaves.ts`）與家長端（`routes/parent/leaves.ts`）共用。
@@ -27,6 +28,7 @@ export interface LeaveAttendanceSessionRow extends CancellableSession {
 export interface LeaveAttendanceEventRow {
   readonly id: string;
   readonly event_date: string;
+  readonly start_time: string | null;
   readonly sessions: LeaveAttendanceSessionRow | LeaveAttendanceSessionRow[] | null;
 }
 
@@ -34,6 +36,7 @@ export interface LeaveAttendanceEnrollmentRow {
   readonly class_id: string;
   readonly effective_from: string;
   readonly effective_to: string | null;
+  readonly last_day_until: string | null;
 }
 
 export interface BuildLeaveAttendanceUpsertsInput {
@@ -71,8 +74,15 @@ export function buildLeaveAttendanceUpserts(input: BuildLeaveAttendanceUpsertsIn
           (sessionRow) =>
             enrollment.class_id === sessionRow.class_id &&
             !isCancelledSession(sessionRow) &&
-            enrollment.effective_from <= eventRow.event_date &&
-            (!enrollment.effective_to || enrollment.effective_to >= eventRow.event_date),
+            isEnrolledOn(
+              {
+                effectiveFrom: enrollment.effective_from,
+                effectiveTo: enrollment.effective_to,
+                lastDayUntil: enrollment.last_day_until,
+              },
+              eventRow.event_date,
+              eventRow.start_time,
+            ),
         );
       }),
     )
