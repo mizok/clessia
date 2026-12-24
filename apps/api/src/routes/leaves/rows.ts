@@ -56,7 +56,7 @@ export type SessionForBinding = {
   status: string;
 };
 
-/** 撤請假出勤：`id, events!inner(id, event_date, start_time, end_time, sessions(id))`（`!inner` → events 不為 null） */
+/** 撤請假出勤：`id, replaced_status, events!inner(id, event_date, start_time, end_time, campus_id, sessions(id, class_id, status))`（`!inner` → events 不為 null） */
 export type OnLeaveRecordWithEvent = {
   id: string;
   /** 請假前的狀態；null＝請假前沒有紀錄（#3228） */
@@ -66,6 +66,7 @@ export type OnLeaveRecordWithEvent = {
     event_date: string;
     start_time: string | null;
     end_time: string | null;
-    sessions: Array<{ id: string }>;
+    campus_id: string | null;
+    sessions: Array<{ id: string; class_id: string; status: string }>;
   };
 };

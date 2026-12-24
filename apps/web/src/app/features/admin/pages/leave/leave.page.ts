@@ -621,7 +621,7 @@ export class LeavePage implements OnInit {
     this.confirm('取消歷史請假', {
       message:
         `${record.studentName} 的請假（${record.startDate} ~ ${record.endDate}）已經結束。\n` +
-        `取消後，請假前已經有出缺席的課會恢復原樣，其他的課回到「還沒點名」。` +
+        `取消後，請假前已經有出缺席的課會恢復原樣，當天刷過卡的課記成出席，其他的課回到「還沒點名」。` +
         `${impact}\n` +
         `此操作無法復原。`,
       acceptLabel: '確認刪除',
@@ -649,7 +649,7 @@ export class LeavePage implements OnInit {
       message:
         `${record.studentName} 的假目前進行中（${record.startDate} ~ ${record.endDate}）。\n` +
         `・取消剩餘假期：保留到 ${yesterday}，今天起的課恢復成請假前的樣子。\n` +
-        `・完全刪除：整張假撤銷；請假前已經有出缺席的課會恢復原樣，其他的課回到「還沒點名」。` +
+        `・完全刪除：整張假撤銷；請假前已經有出缺席的課會恢復原樣，當天刷過卡的課記成出席，其他的課回到「還沒點名」。` +
         // 這一窗的數字是「取消剩餘假期」的；完全刪除的數字在下一窗
         (impact ? `\n取消剩餘假期${impact.trim().replace('實際會動到', '')}` : ''),
       acceptLabel: '取消剩餘假期',
@@ -675,7 +675,7 @@ export class LeavePage implements OnInit {
     this.confirm('完全刪除請假紀錄', {
       message:
         `確定要完全刪除 ${record.studentName} 的請假紀錄（${record.startDate} ~ ${record.endDate}）？\n` +
-        `整張假都會撤銷（含已過去的日子）：請假前已經有出缺席的課會恢復原樣，其他的課回到「還沒點名」。` +
+        `整張假都會撤銷（含已過去的日子）：請假前已經有出缺席的課會恢復原樣，當天刷過卡的課記成出席，其他的課回到「還沒點名」。` +
         `${impact}\n` +
         `此操作無法復原。`,
       acceptLabel: '確認完全刪除',
@@ -753,10 +753,15 @@ function weekdayOf(date: string): string {
 }
 
 /** 預覽的那一句（#1100 #33）。0／0 也要說 —— 「沒有任何紀錄會動」本身就是使用者要的答案 */
-export function impactLine(i: { clearCount: number; restoreCount: number }): string {
-  if (i.clearCount === 0 && i.restoreCount === 0) return '目前沒有任何出缺席紀錄會被改動。';
+export function impactLine(i: {
+  clearCount: number;
+  restoreCount: number;
+  presentCount: number;
+}): string {
   const parts = [];
   if (i.restoreCount > 0) parts.push(`${i.restoreCount} 堂會恢復成請假前的出缺席`);
+  if (i.presentCount > 0) parts.push(`${i.presentCount} 堂當天有刷卡，會記成出席`);
   if (i.clearCount > 0) parts.push(`${i.clearCount} 堂會回到「還沒點名」`);
+  if (parts.length === 0) return '目前沒有任何出缺席紀錄會被改動。';
   return `實際會動到：${parts.join('、')}。`;
 }

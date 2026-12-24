@@ -126,6 +126,8 @@ interface RosterPerson {
   readonly state: RosterState;
   readonly reason: MissingReason | null;
   readonly arrival: WorkbenchArrival | undefined;
+  /** 今天有假。到了也照列，旁註「有請假」（#3256） */
+  readonly onLeave: boolean;
 }
 
 interface TodoRow {
@@ -299,7 +301,7 @@ export class DashboardComponent implements TabLifecycle {
           : reason
             ? 'missing'
             : 'not_yet';
-      return { student, state, reason, arrival };
+      return { student, state, reason, arrival, onLeave: onLeave.has(student.studentId) };
     });
   });
 

@@ -824,7 +824,9 @@
                               </span>
                             } @else {
                               <span class="text-zinc-700" data-testid="arrived-at"
-                                >{{ clock(person.arrival!.checkedInAt) }} 到</span
+                                >{{ clock(person.arrival!.checkedInAt) }} 到{{
+                                  person.onLeave ? ' · 有請假' : ''
+                                }}</span
                               >
                               @if (canOperate()) {
                                 <button

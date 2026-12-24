@@ -703,7 +703,10 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       const controls = [...row.querySelectorAll('a[href^="tel:"], button')].filter(
         (n) => n.getAttribute('data-testid') !== 'call-phone',
       );
-      expect(controls.map((n) => n.getAttribute('data-testid'))).toEqual(['call-action', 'call-more']);
+      expect(controls.map((n) => n.getAttribute('data-testid'))).toEqual([
+        'call-action',
+        'call-more',
+      ]);
       expect(q('call-action')!.getAttribute('aria-label')).toBe('打給 林媽媽（母親）');
       expect(q('call-action')!.textContent!.trim()).toBe('');
       expect(q('call-more')!.getAttribute('aria-label')).toBe('甲 的更多動作');
@@ -1380,6 +1383,31 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         '該到 1 位，到了 1 位',
       );
       expect(text('chapter-count')).toBe('到 1／1');
+    });
+
+    it('E1：請了假卻刷卡的，到班時間旁註「有請假」；沒請假的不寫（#3256）', async () => {
+      await setup({
+        expected: [missing('a', '甲'), missing('b', '乙')],
+        arrived: ['a', 'b'].map((studentId) => ({
+          studentId,
+          checkedInAt: `${TODAY}T06:00:00Z`,
+          checkinId: `k-${studentId}`,
+        })),
+        onLeave: [
+          {
+            studentId: 'a',
+            studentName: '甲',
+            startDate: TODAY,
+            endDate: TODAY,
+            submittedByRole: 'parent',
+            reason: null,
+          },
+        ],
+      });
+      const lines = [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="arrived-at"]'),
+      ].map((n) => n.textContent!.trim());
+      expect(lines).toEqual(['14:00 到 · 有請假', '14:00 到']);
     });
 
     it('E1：取消到班要 basic_operations；有權限時先在列上問一句', async () => {

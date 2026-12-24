@@ -147,7 +147,7 @@ describe('GET /api/leaves/:id/impact', () => {
     const { app, calls } = setup();
     const res = await app.request(`/${LEAVE}/impact?mode=full`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ data: { clearCount: 2, restoreCount: 1 } });
+    expect(await res.json()).toEqual({ data: { clearCount: 2, restoreCount: 1, presentCount: 0 } });
     expect(calls).toContainEqual({
       table: 'attendance_records',
       op: 'gte',
@@ -172,7 +172,7 @@ describe('GET /api/leaves/:id/impact', () => {
       op: 'gte',
       args: ['events.event_date', TODAY],
     });
-    expect(await res.json()).toEqual({ data: { clearCount: 2, restoreCount: 0 } });
+    expect(await res.json()).toEqual({ data: { clearCount: 2, restoreCount: 0, presentCount: 0 } });
   });
 
   it('找不到（含別 org）→ 404', async () => {
@@ -343,7 +343,7 @@ describe('取消請假的邊界（#1910 二讀）', () => {
       ],
     );
     const res = await app.request(`/${LEAVE}/impact?mode=full`);
-    expect(await res.json()).toEqual({ data: { clearCount: 1, restoreCount: 0 } });
+    expect(await res.json()).toEqual({ data: { clearCount: 1, restoreCount: 0, presentCount: 0 } });
   });
 
   // 計畫席讀 diff：讀失敗不能回 0／0 —— 前端會說「不影響任何出缺席」

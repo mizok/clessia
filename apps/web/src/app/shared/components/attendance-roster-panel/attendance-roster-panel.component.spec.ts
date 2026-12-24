@@ -529,6 +529,26 @@ describe('AttendanceRosterPanelComponent', () => {
       });
     }
 
+    it('請了假卻有到班卡：旁註幾點有刷卡；按了「有來」就收起來（#3256）', async () => {
+      const at = '2026-04-02T09:40:00Z';
+      await render([
+        { ...ON_LEAVE, checkedInAt: at, checkInSource: 'scan' },
+        { ...NOT_SYNCED, checkedInAt: at, checkInSource: 'manual' },
+        { ...NORMAL, checkedInAt: at, checkInSource: 'scan' },
+      ]);
+      const note = (name: string) =>
+        rowOf(name)
+          .querySelector('[data-testid="leave-card"]')
+          ?.textContent?.replace(/\s+/g, ' ')
+          .trim() ?? null;
+      expect(note(ON_LEAVE.studentName)).toBe('17:40 有刷卡');
+      expect(note(NOT_SYNCED.studentName)).toBe('17:40 有到班');
+      expect(note(NORMAL.studentName)).toBeNull();
+      btn(rowOf(ON_LEAVE.studentName), '有來')!.click();
+      fixture.detectChanges();
+      expect(note(ON_LEAVE.studentName)).toBeNull();
+    });
+
     it('一般學生的缺席照常可按', async () => {
       await render([NORMAL]);
       expect(btn(rowOf('一般'), '缺席')?.disabled).toBe(false);

@@ -86,6 +86,28 @@ describe('ArrivalRosterSheetComponent（#1314 TS3 到班名單）', () => {
     expect(text()).toContain('請假');
   });
 
+  it('請了假卻刷卡：寫刷卡時間，旁邊註明請假；行政改成有來之後不再寫（#3256）', async () => {
+    const carded = { hasLeaveRequest: true, checkedInAt: '2027-03-05T09:40:00Z' } as const;
+    await render();
+    rosterMock.mockReturnValue(
+      of({
+        eventId: 'e1',
+        takenAt: null,
+        attendanceMode: 'daily_checkin',
+        students: [
+          student('a', '甲', { ...carded, status: 'on_leave', checkInSource: 'scan' }),
+          student('b', '乙', { ...carded, status: 'present', checkInSource: 'scan' }),
+        ],
+      }),
+    );
+    (fixture.componentInstance as unknown as { load(): void }).load();
+    fixture.detectChanges();
+    const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll('li small')].map((n) =>
+      n.textContent!.replace(/\s+/g, ' ').trim(),
+    );
+    expect(rows).toEqual(['17:40 掃碼到 · 請假', '17:40 掃碼到']);
+  });
+
   it('只有「今天、還沒到、沒請假」的人有「他到了」', async () => {
     await render();
     expect(markButtons()).toHaveLength(1);

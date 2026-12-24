@@ -13,6 +13,11 @@ import { studentWriteScope } from '../lib/campus-write-guard';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { withTx } from '../lib/pg-tx';
 import {
+  planAttendanceFromCards,
+  type CheckinAttendanceRow,
+  type CheckinEvent,
+} from '../lib/checkin-attendance';
+import {
   bindSessions,
   deleteLeave,
   restoreCheckinAttendance,
@@ -417,9 +422,7 @@ async function planLeaveRevert(
   const rows = ((rawRecords ?? []) as unknown as OnLeaveRecordWithEvent[]).filter((r) =>
     coversEvent(input.window, r['events']),
   );
-  const cleared = rows
-    .filter((r) => r['replaced_status'] == null)
-    .map((r) => r['events'] as unknown as CheckinEvent & { event_date: string });
+  const cleared = rows.filter((r) => r['replaced_status'] == null).map((r) => r['events']);
 
   const fromCards: CheckinAttendanceRow[] = [];
   const today = getCurrentTaipeiDateString();
