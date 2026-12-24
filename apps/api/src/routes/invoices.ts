@@ -80,6 +80,10 @@ const InvoiceItemSchema = z
     note: z.string().nullable(),
     /** 明細所屬報名的班名（#2924 A16）；沒有報名（餐費、雜項、折扣…）是 null */
     className: z.string().nullable(),
+    /** 明細所屬報名的狀態；沒有報名是 null */
+    enrollmentStatus: z
+      .enum(['pending_payment', 'active', 'suspended', 'withdrawal', 'void'])
+      .nullable(),
     /** 期繳明細的收費期間名；月繳、餐費等是 null */
     billingPeriodName: z.string().nullable(),
   })

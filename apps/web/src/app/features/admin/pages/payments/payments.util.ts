@@ -115,6 +115,22 @@ export function canCollect(invoice: Invoice): boolean {
   return outstanding(invoice) > 0;
 }
 
+/**
+ * 收款框的一行（R19，#3295）：一張帳單有好幾班還在待繳費時，第一筆收款會讓它們一起變正式，收之前要看得到。
+ * 只有一班就不寫 —— 收完的結果畫面會說。
+ */
+export function pendingClassesNote(invoice: Pick<Invoice, 'items'>): string | null {
+  const names = [
+    ...new Set(
+      invoice.items
+        .filter((item) => item.enrollmentStatus === 'pending_payment')
+        .map((item) => item.className ?? '未知班級'),
+    ),
+  ];
+  if (names.length < 2) return null;
+  return `這張帳單有 ${names.length} 班還在待繳費：${names.join('、')}。收到第一筆（含定金），就都可以開始上課。`;
+}
+
 /** 能不能印收據：至少有一筆收款（收據號由收款觸發，退費沒有） */
 export function canReceipt(invoice: Invoice): boolean {
   return invoice.status !== 'void' && receiptNoOf(invoice) !== null;

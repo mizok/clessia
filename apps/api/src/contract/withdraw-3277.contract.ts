@@ -180,6 +180,8 @@ run('退班當天（#3277）', () => {
       'trial_requests',
       'sessions',
       'events',
+      'payment_records',
+      'invoices',
       'enrollments',
     ]) {
       await q(`delete from ${table} where org_id = $1`, [ctx.orgId]);
@@ -380,5 +382,37 @@ run('退班當天（#3277）', () => {
     expect(await today.json()).toEqual({ data: { upcoming: [] } });
     expect((await withdraw(id)).status).toBe(200);
     expect(await enrollment(id)).toMatchObject({ effective_to: day, last_day_until: null });
+  });
+
+  it('待繳費：不能手動轉正式；收第一筆定金（還沒繳清）就轉，帳單明細跟著回報狀態（#3295）', async () => {
+    const id = await enroll(fx.math, '2026-01-01', 'pending_payment');
+    const invoice = await one(
+      `insert into invoices (org_id, student_id, issued_at, due_date, created_by)
+       values ($1, $2, $3, $3, $4)`,
+      [ctx.orgId, fx.student, day, ctx.userId],
+    );
+    await q(
+      "insert into invoice_items (invoice_id, type, amount, enrollment_id) values ($1, 'tuition', 3000, $2)",
+      [invoice, id],
+    );
+    const itemStatus = async () => {
+      const res = await app.request(`/api/invoices/student/${fx.student}`, {}, env);
+      const { data } = (await res.json()) as { data: Array<Record<string, any>> };
+      const inv = data.find((i) => i['id'] === invoice)!;
+      return [inv['status'], inv['items'][0].enrollmentStatus];
+    };
+
+    const manual = await send(`/api/enrollments/${id}/status`, 'PATCH', { status: 'active' });
+    expect(manual.status).toBe(400);
+    expect(await itemStatus()).toEqual(['unpaid', 'pending_payment']);
+
+    const paid = await send(`/api/invoices/${invoice}/payments`, 'POST', {
+      kind: 'payment',
+      amount: 500,
+      method: 'cash',
+      paidAt: day,
+    });
+    expect(paid.status).toBe(201);
+    expect(await itemStatus()).toEqual(['partial', 'active']);
   });
 });

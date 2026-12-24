@@ -32,6 +32,8 @@ import {
 } from '@core/enrollments.service';
 import type { EnrollmentRemoval } from '@core/enrollments.service';
 import { removalMessage } from './removal-message.util';
+import { AuthService } from '@core/auth.service';
+import { InvoicesService, type Invoice } from '@core/invoices.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import type { RouteObj } from '@core/smart-enums/routes-catalog';
 import {
@@ -50,6 +52,8 @@ import { ClassFormDialogComponent } from '../class-form-dialog/class-form-dialog
 import { GenerateSessionsDialogComponent } from '../generate-sessions-dialog/generate-sessions-dialog.component';
 import { DeactivateClassDialogComponent } from '../deactivate-class-dialog/deactivate-class-dialog.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
+import { PaymentFormDialogComponent } from '../../payments/payment-form-dialog/payment-form-dialog.component';
+import { canCollect, invoicePeriodLabel, outstanding } from '../../payments/payments.util';
 import {
   FINISH_TODAY,
   withdrawChoice,
@@ -76,6 +80,8 @@ export class ClassDetailPage implements OnInit {
   private readonly coursesService = inject(CoursesService);
   private readonly refData = inject(ReferenceDataService);
   private readonly enrollmentsService = inject(EnrollmentsService);
+  private readonly invoicesService = inject(InvoicesService);
+  private readonly auth = inject(AuthService);
   private readonly messageService = inject(MessageService);
   private readonly dialogService = inject(DialogService);
   private readonly overlayContainerService = inject(OverlayContainerService);
@@ -131,10 +137,13 @@ export class ClassDetailPage implements OnInit {
       });
     }
     if (e.status === 'pending_payment') {
+      // 收到第一筆（含定金）才變正式（R19，#3295）；沒有財務管理權限的看得到、按不了，寫明原因
+      const canCollectMoney = this.auth.hasPermission('manage_finance');
       items.push({
-        label: '確認收款',
-        icon: 'pi pi-check',
-        command: () => this.changeStatus(e, 'active'),
+        label: canCollectMoney ? '收款' : '收款（需要「財務管理」權限）',
+        icon: 'pi pi-dollar',
+        disabled: !canCollectMoney,
+        command: () => this.collect(e),
       });
     }
 
@@ -526,6 +535,69 @@ export class ClassDetailPage implements OnInit {
       },
       (notes) => this.changeStatus(enrollment, 'suspended', notes),
     );
+  }
+
+  /** 收這筆報名還沒繳清的帳單（#3295）：一張直接開收款框，好幾張先選 */
+  private collect(enrollment: Enrollment): void {
+    this.invoicesService
+      .forStudent(enrollment.studentId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ data }) => {
+          const open = data.filter(
+            (inv) => canCollect(inv) && inv.items.some((i) => i.enrollmentId === enrollment.id),
+          );
+          if (open.length > 1) this.pickInvoice(open);
+          else if (open.length === 1) this.openPayment(open[0]);
+          else {
+            this.messageService.add({
+              severity: 'warn',
+              summary: '沒有可以收款的帳單',
+              detail: `「${enrollment.studentName}」在這班沒有還沒繳清的帳單，請到「帳單」頁看看`,
+            });
+          }
+        },
+        error: () =>
+          this.messageService.add({
+            severity: 'error',
+            summary: '沒有讀到帳單',
+            detail: '可能是連線問題，請再按一次收款',
+          }),
+      });
+  }
+
+  private pickInvoice(invoices: readonly Invoice[]): void {
+    this.openConfirmDialog(
+      '收哪一張',
+      {
+        message: `這筆報名有 ${invoices.length} 張帳單還沒繳清。`,
+        acceptLabel: '下一步',
+        rejectLabel: '取消',
+        choice: {
+          label: '這次收的是',
+          options: invoices.map((inv) => ({
+            value: inv.id,
+            label: invoicePeriodLabel(inv),
+            hint: `${inv.invoiceNo ?? '沒有編號'} · 尚欠 ${outstanding(inv).toLocaleString('zh-TW')} 元`,
+          })),
+        },
+      },
+      (_notes, id) => this.openPayment(invoices.find((inv) => inv.id === id)!),
+    );
+  }
+
+  private openPayment(invoice: Invoice): void {
+    const ref = this.dialogService.open(PaymentFormDialogComponent, {
+      header: '記錄收款',
+      width: 'var(--dlg-w-md)',
+      showHeader: false,
+      modal: true,
+      appendTo: this.overlayContainer || 'body',
+      data: { invoice, kind: 'payment' },
+    });
+    ref?.onClose.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((updated) => {
+      if (updated) this.loadEnrollments({ rows: true });
+    });
   }
 
   /** 先問伺服器今天還有沒有沒開始的課，有才多一題（#3277） */

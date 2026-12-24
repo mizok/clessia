@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { map, type Observable } from 'rxjs';
 import { environment } from '@env/environment';
+import type { EnrollmentStatus } from './enrollments.service';
 
 /**
  * 帳單與收款。見 kb/wiki/specs/admin/finance/payments.md 與
@@ -96,6 +97,8 @@ export interface InvoiceItem {
   note: string | null;
   /** 明細所屬報名的班名（#2924 A16）；沒有報名（餐費、雜項、折扣…）是 null */
   className?: string | null;
+  /** 明細所屬報名的狀態；沒有報名是 null */
+  enrollmentStatus?: EnrollmentStatus | null;
   /** 期繳明細的收費期間名；月繳、餐費等是 null */
   billingPeriodName?: string | null;
 }

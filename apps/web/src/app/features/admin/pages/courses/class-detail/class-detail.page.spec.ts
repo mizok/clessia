@@ -7,6 +7,8 @@ import { DialogService } from 'primeng/dynamicdialog';
 import { ClassDetailPage } from './class-detail.page';
 import { ClassesService } from '@core/classes.service';
 import { EnrollmentsService, type Enrollment } from '@core/enrollments.service';
+import { AuthService } from '@core/auth.service';
+import { InvoicesService } from '@core/invoices.service';
 import { OverlayContainerService } from '@core/overlay-container.service';
 import { CoursesService } from '@core/courses.service';
 import { ReferenceDataService } from '@core/reference-data.service';
@@ -55,6 +57,8 @@ describe('ClassDetailPage', () => {
     get: vi.fn(() => of({ data: { id: seedCourseId, campusId: 'campus-1' } })),
   };
   const messageAdd = vi.fn();
+  const forStudent = vi.fn();
+  const hasPermission = vi.fn((_permission: string) => true);
 
   beforeEach(async () => {
     classesServiceMock.get.mockClear();
@@ -71,6 +75,8 @@ describe('ClassDetailPage', () => {
         provideRouter([]),
         { provide: ClassesService, useValue: classesServiceMock },
         { provide: EnrollmentsService, useValue: enrollmentsServiceMock },
+        { provide: InvoicesService, useValue: { forStudent } },
+        { provide: AuthService, useValue: { hasPermission } },
         { provide: MessageService, useValue: { add: messageAdd } },
         { provide: CoursesService, useValue: coursesServiceMock },
         {
@@ -402,6 +408,87 @@ describe('ClassDetailPage', () => {
       expect(TestBed.inject(MessageService).add).toHaveBeenCalledWith(
         expect.objectContaining({ detail: expect.stringContaining('請改用「移除」') }),
       );
+    });
+  });
+
+  describe('待繳費的「收款」（#3295）', () => {
+    const PENDING = { id: 'e1', studentId: 's1', studentName: '甲', status: 'pending_payment' };
+    const bill = (id: string, over: Record<string, unknown> = {}) => ({
+      id,
+      invoiceNo: `INV-${id}`,
+      status: 'unpaid',
+      total: 3000,
+      netPaid: 0,
+      dueDate: '2026-12-31',
+      items: [{ type: 'tuition', amount: 3000, enrollmentId: 'e1', periodMonth: '2026-12-01' }],
+      ...over,
+    });
+    const item = () => {
+      const page = component as unknown as {
+        selectedEnrollment: { set: (v: unknown) => void };
+        actionMenuItems: () => { label?: string; disabled?: boolean; command?: () => void }[];
+      };
+      page.selectedEnrollment.set(PENDING);
+      return page.actionMenuItems().find((i) => i.label?.startsWith('收款'))!;
+    };
+    const collect = (invoices: unknown[], ...closes: unknown[]) => {
+      const open = vi.spyOn(fixture.debugElement.injector.get(DialogService), 'open');
+      open.mockReset();
+      for (const c of closes) open.mockReturnValueOnce({ onClose: of(c) } as never);
+      forStudent.mockReset().mockReturnValue(of({ data: invoices }));
+      messageAdd.mockClear();
+      enrollmentsServiceMock.updateStatus.mockReset();
+      enrollmentsServiceMock.list.mockClear();
+      item().command!();
+      return open.mock.calls.map((c) => (c[1] as { data: Record<string, any> }).data);
+    };
+
+    it('只有一張：直接開收款框，收到錢重抓名單；不走改狀態', () => {
+      const mine = bill('i1');
+      const opened = collect(
+        [
+          mine,
+          bill('paid', { status: 'paid', netPaid: 3000 }),
+          bill('void', { status: 'void' }),
+          bill('other', { items: [{ type: 'tuition', amount: 3000, enrollmentId: 'e9' }] }),
+        ],
+        mine,
+      );
+      expect(forStudent).toHaveBeenCalledWith('s1');
+      expect(opened).toEqual([{ invoice: mine, kind: 'payment' }]);
+      expect(enrollmentsServiceMock.list).toHaveBeenCalledTimes(1);
+      expect(enrollmentsServiceMock.updateStatus).not.toHaveBeenCalled();
+    });
+
+    it('取消收款：名單不重抓', () => {
+      collect([bill('i1')], undefined);
+      expect(enrollmentsServiceMock.list).not.toHaveBeenCalled();
+    });
+
+    it('好幾張：先選，選了哪張就收哪張', () => {
+      const second = bill('i2', { netPaid: 1000, status: 'partial' });
+      const [picker, payment] = collect([bill('i1'), second], { choice: 'i2' }, undefined);
+      expect(picker!['choice'].options).toEqual([
+        { value: 'i1', label: '12 月學費', hint: 'INV-i1 · 尚欠 3,000 元' },
+        { value: 'i2', label: '12 月學費', hint: 'INV-i2 · 尚欠 2,000 元' },
+      ]);
+      expect(payment).toEqual({ invoice: second, kind: 'payment' });
+    });
+
+    it('沒有可以收的帳單：說明，不開框', () => {
+      expect(collect([])).toEqual([]);
+      expect(messageAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: '沒有可以收款的帳單' }),
+      );
+    });
+
+    it('沒有財務管理權限：看得到、按不了，寫明原因', () => {
+      hasPermission.mockImplementation((p) => p !== 'manage_finance');
+      try {
+        expect(item()).toMatchObject({ label: '收款（需要「財務管理」權限）', disabled: true });
+      } finally {
+        hasPermission.mockImplementation(() => true);
+      }
     });
   });
 
