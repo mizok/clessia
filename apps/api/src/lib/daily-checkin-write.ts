@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AttendanceMode } from './attendance-mode';
 import { ensureAttendanceSessionEvents } from './attendance-session-events';
 import type { CampusScope } from './campus-scope';
+import { isCancelledSession, toSessionRows } from './cancelled-session';
 import { writeCheckinAttendance, type CheckinEvent } from './checkin-attendance';
 import { enrolledClassIdsOn } from './enrolled-events';
 import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
@@ -55,6 +56,8 @@ export async function writeDailyCheckin(
     source: 'scan' | 'manual';
     /** 行政補登時勾的堂次（#3227）；沒帶就看到班時刻，過去日期則整天都算 */
     sessionIds?: readonly string[];
+    /** 老師在這一堂按「他到了」：行政代刷時沒勾這堂也照寫（#3318） */
+    hereForSessionId?: string;
   },
 ): Promise<
   | {
@@ -224,6 +227,39 @@ export async function writeDailyCheckin(
     }
 
     const { data: events } = await eventsQuery;
+    // 沒勾的堂記在卡上，之後補建 event 才知道不要寫（#3318）；再代刷一次以最後一次為準。
+    // 停課、被假單蓋到的當時沒得勾，不算「沒勾」
+    const stored = (checkin['unticked_session_ids'] as string[] | null | undefined) ?? [];
+    const { sessionIds: ticked, hereForSessionId } = input;
+    const unticked = (
+      ticked
+        ? ((events ?? []) as CheckinEvent[]).flatMap((event) =>
+            toSessionRows<{ id: string; class_id: string; status: string }>(event.sessions as never)
+              .filter(
+                (s) =>
+                  classIds.includes(s.class_id) &&
+                  !ticked.includes(s.id) &&
+                  !isCancelledSession(s) &&
+                  !coveredByLeave({
+                    sessionId: s.id,
+                    date: checkinDate,
+                    startTime: event.start_time ?? null,
+                    endTime: event.end_time ?? null,
+                  }),
+              )
+              .map((s) => s.id),
+          )
+        : stored
+    ).filter((id) => id !== hereForSessionId);
+    if (ticked || unticked.length !== stored.length) {
+      const { error: saveError } = await supabase
+        .from('daily_checkins')
+        .update({ unticked_session_ids: unticked })
+        .eq('id', checkin['id'] as string)
+        .eq('org_id', orgId);
+      if (saveError) return { error: saveError };
+    }
+
     const written = await writeCheckinAttendance(supabase, {
       orgId,
       date: checkinDate,
@@ -239,6 +275,7 @@ export async function writeDailyCheckin(
             : checkinDate === getCurrentTaipeiDateString()
               ? { at: checkin['checked_in_at'] as string }
               : 'all',
+          untickedSessionIds: unticked,
           enrollments: enrollmentRows,
           trialSessionIds: trials.data.map((t) => t.sessionId),
           leaves,

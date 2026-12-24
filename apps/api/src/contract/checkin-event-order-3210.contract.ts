@@ -30,7 +30,7 @@ afterAll(() => pool?.end());
 
 interface Fault {
   table: string;
-  method: 'insert' | 'upsert' | 'select';
+  method: 'insert' | 'upsert' | 'select' | 'update';
   /** 只弄壞第一個參數含這段字的那次（同一張表有好幾種讀法時用） */
   arg?: string;
 }
@@ -327,6 +327,119 @@ run('打卡與開課表的先後（#3210）', () => {
     expect(await records()).toEqual([]);
     expect((await post({ studentId: fx.carded })).status).toBe(201);
     expect(await records()).toEqual(['09:00 有卡 present']);
+  });
+
+  // #3318：代刷時沒勾的堂記在卡上，之後都不自動寫；當時沒得勾的（加開、停課、請假）照打卡時刻算
+  describe('代刷時沒勾的堂（#3318）', () => {
+    const tick = (sessionIds: string[]) =>
+      app.request(
+        '/api/daily-checkins',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            studentId: fx.carded,
+            checkinDate: day,
+            campusId: fx.daily,
+            sessionIds,
+          }),
+        },
+        env,
+      );
+    const unticked = async () => {
+      const [card] = await q<{ ids: string[] }>(
+        'select unticked_session_ids as ids from daily_checkins where org_id = $1',
+        [ctx.orgId],
+      );
+      return card!.ids;
+    };
+    /** 讓這堂回到「還沒有 event」，下次開課表會重建並回補 */
+    const dropEvent = async (session: string) => {
+      const [row] = await q<{ event_id: string }>('select event_id from sessions where id = $1', [
+        session,
+      ]);
+      await q('update sessions set event_id = null where id = $1', [session]);
+      await q('delete from events where id = $1', [row!.event_id]);
+    };
+
+    it('學生再掃碼、那堂重建 event 都不寫；之後加開的照寫；老師按「他到了」就寫', async () => {
+      const first = await addSession(fx.dailyClass, '09:00', '10:00');
+      const second = await addSession(fx.dailyClass, '14:00', '15:00');
+      at('12:00');
+      expect((await tick([first])).status).toBe(201);
+      expect(await unticked()).toEqual([second]);
+      await scan(fx.carded, fx.daily);
+      expect(await records()).toEqual(['09:00 有卡 present']);
+
+      await dropEvent(second);
+      await addSession(fx.dailyClass, '16:00', '17:00');
+      const listed = await openList();
+      expect(await records()).toEqual(['09:00 有卡 present', '16:00 有卡 present']);
+
+      const res = await app.request(
+        `/api/attendance/roster/${listed.find((s) => s['sessionId'] === second)!['eventId']}/check-in`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ studentId: fx.carded }),
+        },
+        env,
+      );
+      expect(res.status).toBe(201);
+      expect(await records()).toEqual([
+        '09:00 有卡 present',
+        '14:00 有卡 present',
+        '16:00 有卡 present',
+      ]);
+      expect(await unticked()).toEqual([]);
+    });
+
+    it('再代刷一次，以最後一次勾的為準', async () => {
+      const first = await addSession(fx.dailyClass, '09:00', '10:00');
+      const second = await addSession(fx.dailyClass, '14:00', '15:00');
+      at('12:00');
+      await tick([]);
+      expect((await unticked()).sort()).toEqual([first, second].sort());
+      expect(await records()).toEqual([]);
+      await tick([second]);
+      expect(await unticked()).toEqual([first]);
+      expect(await records()).toEqual(['14:00 有卡 present']);
+    });
+
+    it('停課、請假的堂當時沒得勾，不算沒勾；別人班的課也不記', async () => {
+      const cancelled = await addSession(fx.dailyClass, '14:00', '15:00');
+      await addSession(fx.dailyClass, '16:00', '17:00');
+      const first = await addSession(fx.dailyClass, '09:00', '10:00');
+      const others = await one(
+        `insert into classes (org_id, campus_id, course_id, name)
+         select org_id, campus_id, course_id, '別人的班' from classes where id = $1`,
+        [fx.dailyClass],
+      );
+      await addSession(others, '18:00', '19:00');
+      await openList();
+      await q("update sessions set status = 'cancelled' where id = $1", [cancelled]);
+      await q(
+        `insert into leave_requests (org_id, student_id, start_date, end_date, start_time, end_time, submitted_by, submitted_by_role)
+         values ($1, $2, $3, $3, '16:00', '17:00', $4, 'admin')`,
+        [ctx.orgId, fx.carded, day, ctx.userId],
+      );
+      at('12:00');
+      expect((await tick([])).status).toBe(201);
+      expect(await unticked()).toEqual([first]);
+    });
+
+    it('記不下來 → 500，也不寫出席；重按就好', async () => {
+      const first = await addSession(fx.dailyClass, '09:00', '10:00');
+      const second = await addSession(fx.dailyClass, '14:00', '15:00');
+      at('12:00');
+      ctx.fault = { table: 'daily_checkins', method: 'update' };
+      expect((await tick([first])).status).toBe(500);
+      expect(await records()).toEqual([]);
+      ctx.fault = null;
+      expect((await tick([first])).ok).toBe(true);
+      expect(await unticked()).toEqual([second]);
+      expect(await records()).toEqual(['09:00 有卡 present']);
+    });
   });
 
   // #3227（擁有者 R1；#3199 B1／A10）：紀錄是事實、卡只是到班時刻
