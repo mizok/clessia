@@ -449,7 +449,7 @@ A5「還沒有開過帳單。」；副行空；逾期章、三條摘要列、作
 - 作廢不刪除、淨額歸零才能作廢、不可撤銷、作廢單不算任何「欠」（#898）。
 - 欠繳只做可見性：帳單詳情列出全部家長的電話、簡訊（預帶金額與匯款帳戶）、email；聯絡到了按「記下已聯絡」寫 `contact_logs`（#1625、#2651 N-10）。
 - 同一位學生幾張一次收：`POST /api/invoices/payments/batch`，依到期日先後沖、每張各一筆收款與收據號、不能溢收（#2651 N-9）。
-- 家長回報 ≠ 收款（R5-7，billing-rules §5）：回報是待確認單，不動金額與狀態；櫃檯收款時帶入才連到那筆收款（confirmed），沒對到就標沒收到（dismissed，家長可以再報）。一張帳單同時只有一筆待確認。一次收多張（J2）不帶入回報。
+- 家長回報 ≠ 收款（R5-7，billing-rules §5）：回報是待確認單，不動金額與狀態；櫃檯收款時帶入、或收到繳清（沒帶入也算，#3216）就連到那筆收款（confirmed），退費後不復活，沒對到就標沒收到（dismissed，家長可以再報）。一張帳單同時只有一筆待確認。一次收多張（J2）沒有帶入，繳清的那幾張一樣結掉。
 - 收費袋＝列印帳單（帳單詳情〔列印收費單〕）；收據有編號、瀏覽器列印；電子發票與線上金流延後不是排除。
 - **收費單附整月訂餐表**（擁有者 12-08）：帳單有餐費明細時，收費單在明細與應繳合計下面附一張「訂餐表」——
   `日期`（`11/3（二）`）｜`單價`｜`小計`（一天一份，小計＝單價），依日期排，底下一行 `共 {N} 份 · 合計 {X} 元`。
@@ -474,7 +474,7 @@ A5「還沒有開過帳單。」；副行空；逾期章、三條摘要列、作
 | 操作 | 資料表                                                                                                                                                                 |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 讀取 | `invoices`、`invoice_items`、`payment_records`、`students`、`enrollments`、`classes`、`parent_student_relations`、`contact_logs`、`payment_reports`、`ba_user`（唯讀） |
-| 寫入 | `invoices`、`invoice_items`、`payment_records`、`contact_logs`、`payment_reports`（收款帶入 → confirmed；沒收到 → dismissed）                                          |
+| 寫入 | `invoices`、`invoice_items`、`payment_records`、`contact_logs`、`payment_reports`（收款帶入或收到繳清 → confirmed；沒收到 → dismissed）                                |
 
 API：`apps/api/src/routes/invoices.ts`（掛 `/api/invoices`，`ADMIN_ONLY`＋`manage_finance`）；狀態推導 `lib/invoice-status.ts`、
 彙總 `lib/invoice-summary.ts`、到期三章 `lib/invoice-overdue.ts`、分校範圍 `lib/invoice-campus-scope.ts`。
