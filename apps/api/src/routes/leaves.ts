@@ -425,9 +425,18 @@ async function planLeaveRevert(
   const cleared = rows.filter((r) => r['replaced_status'] == null).map((r) => r['events']);
 
   const fromCards: CheckinAttendanceRow[] = [];
-  const today = getCurrentTaipeiDateString();
-  // 還沒到的日子沒有卡
-  for (const date of new Set(cleared.map((e) => e.event_date).filter((d) => d <= today))) {
+  // 先一次問出哪幾天有卡，只算那幾天：逐日查的話，一張長假就會用光一次請求的子請求額度
+  const { data: cards, error: cardsError } = cleared.length
+    ? await supabase
+        .from('daily_checkins')
+        .select('checkin_date')
+        .eq('org_id', orgId)
+        .eq('student_id', studentId)
+        .gte('checkin_date', from)
+        .lte('checkin_date', to)
+    : { data: [], error: null };
+  if (cardsError) throw new Error(`讀到班卡失敗：${cardsError.message}`);
+  for (const date of new Set((cards ?? []).map((card) => card.checkin_date as string))) {
     const planned = await planAttendanceFromCards(
       supabase,
       orgId,
