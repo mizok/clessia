@@ -232,6 +232,59 @@ run('到班打卡一人一校一天一筆（12-06）', () => {
     expect(await cancelAmong([fx.c2, undefined], null, [fx.c1])).toEqual(left);
   });
 
+  it('只拿掉當天的：昨天的卡與它寫的 present 都留著', async () => {
+    const [{ yesterday }] = await q<{ yesterday: string }>(
+      'select ($1::date - 1)::text as yesterday',
+      [day],
+    );
+    const event = await one(
+      `insert into events (org_id, event_type, title, event_date, start_time, end_time, campus_id)
+       values ($1, 'session', '昨天', $2, '18:00', '19:00', $3)`,
+      [ctx.orgId, yesterday, fx.c1],
+    );
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
+       values ($1, $2, $3, 'present', 'system')`,
+      [ctx.orgId, event, fx.student],
+    );
+    const card = await one(
+      'insert into daily_checkins (org_id, student_id, checkin_date, campus_id) values ($1, $2, $3, $4)',
+      [ctx.orgId, fx.student, yesterday, fx.c1],
+    );
+
+    expect((await cancelAmong([fx.c1, fx.c2], fx.c1)).cards).toEqual([]);
+    expect(await q('select id from daily_checkins where org_id = $1', [ctx.orgId])).toEqual([
+      { id: card },
+    ]);
+    expect(await present(event)).toBe(true);
+  });
+
+  it('只管 C1 的管理員、學生只在 C2 報名 → 只拿掉 C1 那張，沒記分校的卡留著', async () => {
+    const student = await one(
+      "insert into students (org_id, name, grade) values ($1, '只在 C2', 'J2')",
+      [ctx.orgId],
+    );
+    await q(
+      `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from)
+       select $1, id, $2, 'active', 'monthly', 1000, '2026-01-01' from classes where campus_id = $3`,
+      [ctx.orgId, student, fx.c2],
+    );
+    const insert = (campusId: string | null) =>
+      one(
+        'insert into daily_checkins (org_id, student_id, checkin_date, campus_id) values ($1, $2, $3, $4)',
+        [ctx.orgId, student, day, campusId],
+      );
+    const c1Card = await insert(fx.c1);
+    const nullCard = await insert(null);
+
+    ctx.campusScope = [fx.c1];
+    const res = await app.request(`/api/daily-checkins/${c1Card}`, { method: 'DELETE' }, env);
+    expect(res.status).toBe(200);
+    expect(await q('select id from daily_checkins where student_id = $1', [student])).toEqual([
+      { id: nullCard },
+    ]);
+  });
+
   // 審核席 W2：不限分校的卡重刷要讀回那張（`is('campus_id', null)`），回 alreadyCheckedIn、不新增
   it('不限分校的卡同日重刷 → alreadyCheckedIn，卡數不變', async () => {
     expect((await post(undefined)).status).toBe(201);
