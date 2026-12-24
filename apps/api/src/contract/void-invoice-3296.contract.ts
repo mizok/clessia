@@ -440,12 +440,46 @@ run('作廢帳單（#898、#3296）', () => {
     expect(await invoiceOf(id)).toEqual({ voided: false, total: 4200 });
   });
 
-  it('同一位的兩張同時作廢：不能兩張都直接作廢，留下沒帳單的報名', async () => {
+  /** 別人的交易先做 `sql` 但還沒寫完，這時按作廢；要等對方寫完再判斷 */
+  const voidDuring = async (sql: string, values: unknown[], id: string) => {
+    const other = await pool!.connect();
+    try {
+      await other.query('begin');
+      await other.query(sql, values);
+      const pending = voidIt(id);
+      await new Promise((done) => setTimeout(done, 300));
+      await other.query('commit');
+      return await pending;
+    } finally {
+      await other.query('rollback').catch(() => undefined);
+      other.release();
+    }
+  };
+
+  it('別人正在作廢同一張：等他做完，回「已作廢」不是系統錯誤', async () => {
+    const e = await enroll(fx.math, '2026-01-01', 'active');
+    const id = await bill([['tuition', 3000, e]]);
+    const res = await voidDuring(
+      `update invoices set voided_at = now(), voided_by = $2, void_reason = '別人先作廢' where id = $1`,
+      [id, ctx.userId],
+      id,
+    );
+    expect(res).toMatchObject({ status: 409, code: 'ALREADY_VOIDED' });
+  });
+
+  it('同一位的另一張正在作廢：等他做完再數，這是最後一張就要選', async () => {
     const e = await enroll(fx.math);
-    const ids = [await bill([['tuition', 3000, e]]), await bill([['tuition', 3000, e]])];
-    const res = await Promise.all(ids.map((id) => voidIt(id)));
-    expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
-    expect(res.find((r) => r.status === 409)!.code).toBe('CHOICE_REQUIRED');
+    const first = await bill([['tuition', 3000, e]]);
+    const second = await bill([['tuition', 3000, e]]);
+    const res = await voidDuring(
+      `with lock as materialized (select id from enrollments where id = $3 for update)
+       update invoices set voided_at = now(), voided_by = $2, void_reason = '重複開帳'
+        where id = $1 and exists (select 1 from lock)`,
+      [first, ctx.userId, e],
+      second,
+    );
+    expect(res).toMatchObject({ status: 409, code: 'CHOICE_REQUIRED' });
+    expect((await invoiceOf(second)).voided).toBe(false);
   });
 
   it('同一張同時按兩次重開：只多開一張', async () => {
