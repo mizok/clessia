@@ -820,6 +820,12 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         expect(checkInMock).not.toHaveBeenCalled();
       });
 
+      it('剛好在下課那一分鐘（現在 15:00）：算已下課，要勾，不直接記', async () => {
+        await start([lesson('s1', '14:00', '15:00')]);
+        expect(qa('pick-session')).toHaveLength(1);
+        expect(checkInMock).not.toHaveBeenCalled();
+      });
+
       it('都還沒下課：直接記，不列課', async () => {
         await start([lesson('s1', '09:00', '23:59')]);
         expect(q('pick-sessions')).toBeNull();
