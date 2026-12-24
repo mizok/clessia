@@ -224,6 +224,11 @@ describe('attendance.util', () => {
       expect(heroLine([marked('absent')], byTeacher, DAILY, '17:30')).toBe(absent);
       expect(heroLine([marked('present')], byTeacher, DAILY, '17:30')).toBe('今天 老師確認到班。');
       expect(heroLine([marked('absent')], undefined, DAILY, '17:30')).toBe(absent);
+      // 請假的堂不算進「全缺席」：一堂請假、一堂缺席照樣是沒到（#3339）
+      expect(heroLine([marked('on_leave'), marked('absent')], undefined, DAILY, '17:30')).toBe(
+        absent,
+      );
+      expect(heroLine([marked('on_leave')], undefined, DAILY, '17:30')).toBe('今天請假。');
       expect(heroLine([marked('absent'), session()], { time: '16:41' }, DAILY, '17:30')).toBe(
         '今天 16:41 到班。',
       );
