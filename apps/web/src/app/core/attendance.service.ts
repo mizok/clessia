@@ -46,8 +46,13 @@ export interface AttendanceRecord {
   updatedAt: string;
 }
 
+export interface AttendanceListItem extends AttendanceRecord {
+  /** false＝別校的紀錄，只能看（跨校學生，#3279） */
+  canEdit: boolean;
+}
+
 export interface AttendanceListResponse {
-  data: AttendanceRecord[];
+  data: AttendanceListItem[];
   meta: { total: number; page: number; pageSize: number; totalPages: number };
 }
 
@@ -72,6 +77,8 @@ export interface StudentDaySession {
   startTime: string | null;
   endTime: string | null;
   className: string;
+  /** 跨校學生才有值（#3279） */
+  campusName: string | null;
   cancelled: boolean;
   attendance: AttendanceStatus | null;
   existingLeave: { startDate: string; endDate: string } | null;

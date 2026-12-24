@@ -603,6 +603,7 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
     startTime: '14:00:00',
     endTime: '16:00:00',
     className: `班 ${id}`,
+    campusName: null,
     cancelled: false,
     attendance: null,
     existingLeave: null,
@@ -623,7 +624,7 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
             session('s1'),
             session('s2', { cancelled: true }),
             session('s3', { existingLeave: { startDate: '2027-03-15', endDate: '2027-03-15' } }),
-            session('s4'),
+            session('s4', { campusName: '景美校' }),
           ],
           nextSession: null,
         },
@@ -662,6 +663,13 @@ describe('LeaveFormDialogComponent 勾堂（管理端，#2318）', () => {
     const el = fixture.nativeElement as HTMLElement;
     const boxes = [...el.querySelectorAll<HTMLInputElement>('[data-testid="leave-pick"] input')];
     expect(boxes.map((b) => b.disabled)).toEqual([false, true, true, false]);
+    // 跨校學生：別校的堂標校名、照樣能勾（R17，#3279）
+    expect(boxes.map((b) => b.closest('label')!.textContent!.includes('景美校'))).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
     expect(el.textContent).toContain('停課');
     expect(el.textContent).toContain('已請假');
     // 說明句（A 類）刪了，不寫在副標、也不搬進內容區（#2396）
