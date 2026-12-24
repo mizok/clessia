@@ -351,4 +351,72 @@ run('帳務作業每位學生一筆交易（#1943）', () => {
       other.release();
     }
   }, 300_000);
+
+  // R13 A（#3248）：開帳日之後的餐還可能改，不進這次；下次開的是下個月也要補收，不能漏
+  it('餐費只收到開帳日（含），之後的留到下次開帳；預覽同一個數；明細寫實際日期範圍', async () => {
+    const [target] = await q<{ student_id: string }>(
+      'select student_id from enrollments where org_id = $1 order by id limit 1 offset 30',
+      [ctx.orgId],
+    );
+    const student = target!.student_id;
+    await q(
+      `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
+       select $1, $2, d::date, true, true, 65
+         from unnest($3::text[]) d`,
+      [ctx.orgId, student, ['2026-07-23', '2026-07-24', '2026-07-28', '2026-08-05', '2026-08-06']],
+    );
+    const preview = async (periodMonth: string) => {
+      const res = await app.request(
+        '/api/billing-runs/preview',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ periodMonth }),
+        },
+        env,
+      );
+      return (await res.json()) as { mealRecords: number; mealTotal: number };
+    };
+    const items = (month: string) =>
+      q<{ amount: string; note: string }>(
+        `select ii.amount::int as amount, ii.note from invoice_items ii
+           join invoices i on i.id = ii.invoice_id
+          where i.org_id = $1 and i.student_id = $2 and ii.type = 'meal' and ii.period_month = $3::date`,
+        [ctx.orgId, student, month],
+      );
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // 台北 7/24 00:30（UTC 還是 7/23）：開帳日以台北為準
+      vi.setSystemTime(new Date('2026-07-23T16:30:00Z'));
+      expect(await preview('2026-07')).toMatchObject({ mealRecords: 2, mealTotal: 130 });
+      expect((await runMonth('2026-07')).body.mealRecordsSettled).toBe(2);
+      expect(await items('2026-07-01')).toEqual([
+        { amount: 130, note: '2026-07-23～2026-07-24 餐費' },
+      ]);
+      expect(await preview('2026-07')).toMatchObject({ mealRecords: 0, mealTotal: 0 });
+
+      // 8/5 開 8 月：補收 7/28，加 8/5；8/6 還沒到
+      vi.setSystemTime(new Date('2026-08-05T04:00:00Z'));
+      expect(await preview('2026-08')).toMatchObject({ mealRecords: 2, mealTotal: 130 });
+      expect((await runMonth('2026-08')).body.mealRecordsSettled).toBe(2);
+      expect(await items('2026-08-01')).toEqual([
+        { amount: 130, note: '2026-07-28～2026-08-05 餐費' },
+      ]);
+
+      // 過了月底再開 8 月：剩一天的只寫那天；9 月的餐不進 8 月
+      await q(
+        `insert into meal_records (org_id, student_id, meal_date, ordered, chargeable, unit_price)
+         values ($1, $2, '2026-09-01', true, true, 65)`,
+        [ctx.orgId, student],
+      );
+      vi.setSystemTime(new Date('2026-09-02T04:00:00Z'));
+      expect((await runMonth('2026-08')).body.mealRecordsSettled).toBe(1);
+      expect((await items('2026-08-01')).map((i) => i.note).sort()).toEqual([
+        '2026-07-28～2026-08-05 餐費',
+        '2026-08-06 餐費',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 300_000);
 });
