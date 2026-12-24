@@ -52,12 +52,16 @@ export function defaultRange(today: string): { from: string; to: string } {
  * 文案跟後端契約無關，只是給人看的；key 是上面 `AMBIGUOUS_GROUP_KEYS` 那三個。
  */
 const AMBIGUOUS_REASONS: Record<string, string> = {
-  '（跨分校）': '同一張帳單有兩個分校的課。不拆比例、也不重複算，自成一組，小計才加得回總計。',
+  '（跨分校）':
+    '同一張帳單有兩個分校的課，或帳單上沒有課、學生在兩個分校都有報名。不拆比例、也不重複算，自成一組，小計才加得回總計。',
   '（跨課程）': '同一張帳單有兩門以上的課（例如同時修數學和英文）。理由同上。',
   '（未分類）': '帳單上沒有任何課（例如只有講義費、餐費）。',
 };
+/** 依分校看時，沒有課的帳單歸到學生報名的分校（#3218）；剩下的是學生也沒有報名 */
+const UNCLASSIFIED_BY_CAMPUS = '帳單上沒有任何課，學生也沒有報名任何班。';
 
-export function ambiguousReason(key: string): string | null {
+export function ambiguousReason(key: string, groupBy: RevenueGroupBy): string | null {
+  if (key === '（未分類）' && groupBy === 'campus') return UNCLASSIFIED_BY_CAMPUS;
   return AMBIGUOUS_REASONS[key] ?? null;
 }
 

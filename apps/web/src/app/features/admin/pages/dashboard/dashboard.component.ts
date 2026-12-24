@@ -140,7 +140,7 @@ interface TodoRow {
   readonly routerLink: string;
   readonly queryParams?: Readonly<Record<string, string>>;
   /**
-   * 不標數字的列（「12 月／已進入繳費期間，還沒開帳」）：讀取中畫同高骨架佔位（晚到原地換字、不插列，
+   * 不標數字的列（「12 月／已進入繳費期間，還有帳單沒開」）：讀取中畫同高骨架佔位（晚到原地換字、不插列，
    * kb/wiki/lessons/render-once-principle.md）；讀不到不畫、讀到確定沒有才收掉
    */
   readonly bare?: boolean;
@@ -886,7 +886,7 @@ export class DashboardComponent implements TabLifecycle {
         key: 'monthRun',
         bare: true,
         label: monthRun ? `${Number(monthRun.slice(5, 7))} 月` : '',
-        sub: monthRun ? '已進入繳費期間，還沒開帳' : undefined,
+        sub: monthRun ? '已進入繳費期間，還有帳單沒開' : undefined,
         unit: '',
         value: monthRun === null || monthRun === FAILED ? monthRun : monthRun ? 1 : 0,
         action: '去開帳單',
