@@ -179,18 +179,23 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     expect(await revokeCard(pool, a.actor, mixed, '收回')).toMatchObject({ ok: true });
   });
 
-  it('整批都略過、原因混著停用與純隨堂：不管誰排前面，都回不用到班卡那個（#3241）', async () => {
+  it('整批都略過、停用的排在純隨堂前面：回不用到班卡那個原因（#3241）', async () => {
     const a = await org();
-    const gone = await a.student('停用');
-    const only = await a.student('純隨堂', await a.perSessionClass());
+    const perSession = await a.perSessionClass();
+    // 學生依 id 上鎖、排序：停用的固定取 id 小的，「取第一個原因」的寫法才一定會錯
+    const [gone, only] = [
+      await a.student('x', perSession),
+      await a.student('x', perSession),
+    ].sort() as [string, string];
     await q(`UPDATE students SET is_active = false WHERE id = $1`, [gone]);
-    for (const ids of [
-      [gone, only],
-      [only, gone],
-    ]) {
-      const out = await printCards(pool, a.actor, ids, true);
-      expect(out).toMatchObject({ ok: false, reason: 'BLOCKED', code: 'PER_SESSION_ONLY' });
-    }
+
+    const out = await printCards(pool, a.actor, [gone, only], true);
+    expect(out).toEqual({
+      ok: false,
+      reason: 'BLOCKED',
+      code: 'PER_SESSION_ONLY',
+      studentIds: [gone, only],
+    });
   });
 
   it('別 org 的學生：整批 404，誰都沒開卡（卡片 org＝學生 org）', async () => {
