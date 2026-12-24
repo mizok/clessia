@@ -163,11 +163,11 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
       [ctx.orgId, fx.klass, event, date, status],
     );
   };
-  const card = (campus: string | null, student = fx.mate) =>
+  const card = (campus: string | null, date = day) =>
     q(
       `insert into daily_checkins (org_id, student_id, campus_id, checkin_date, checked_in_at)
        values ($1, $2, $3, $4, now())`,
-      [ctx.orgId, student, campus, day],
+      [ctx.orgId, fx.mate, campus, date],
     );
   const mark = (student: string, status: string) =>
     q(
@@ -255,7 +255,9 @@ run('日到班沒刷卡扣堂、整間沒刷卡不扣（#3281）', () => {
 
   it('請假、停課、還沒報名、還沒上的課、隨堂分校都不扣', async () => {
     await card(fx.campus);
+    // 還沒上的那堂也放一張卡：要由「還沒上完」擋下，不是因為那天沒有卡
     await addSession(addDaysToDateString(day, 5));
+    await card(fx.campus, addDaysToDateString(day, 5));
     const deducted = async () => (await everywhere()).deducted;
     expect(await deducted()).toBe(1);
 
