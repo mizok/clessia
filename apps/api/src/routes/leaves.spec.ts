@@ -812,6 +812,7 @@ describe('PATCH /api/leaves/:id', () => {
     otherLeaves?: Array<{ id: string; start_date: string; end_date: string }>;
     /** 這張表的讀（或 `upsert`）回錯 —— #2231：出勤同步失敗要讓請求失敗 */
     fail?: 'events' | 'attendance_records' | 'upsert';
+    permissions?: string[];
   }) {
     const leave = {
       id: LEAVE_ID,
@@ -965,6 +966,7 @@ describe('PATCH /api/leaves/:id', () => {
       context.set('campusScope', null);
       context.set('userId', 'user-1');
       context.set('roles', ['admin']);
+      context.set('permissions', options?.permissions ?? ['*']);
       await next();
     });
     app.onError((_err, c) => c.json({ error: 'Internal Server Error' }, 500));
@@ -986,6 +988,39 @@ describe('PATCH /api/leaves/:id', () => {
 
     return { patch, queries, auditRows };
   }
+
+  // R11（擁有者 12-24，計畫席補充「改短也要通知」）
+  describe('改短拆掉標過已處理的連續請假段', () => {
+    afterEach(() => {
+      broken.result = null;
+      broken.calls = 0;
+    });
+
+    it('改短：檢查原本整段；刪的人有財務權限就帶 brokenStreaks', async () => {
+      broken.result = [{ firstDay: '2026-04-01', lastDay: '2026-04-10' }];
+      const { patch } = createPatchApp({ permissions: ['manage_finance'] });
+      const res = await patch({ endDate: '2026-04-05' });
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { brokenStreaks: unknown }).brokenStreaks).toEqual(
+        broken.result,
+      );
+      expect(broken.calls).toBe(1);
+    });
+
+    it('改短但沒有財務權限：照樣檢查（通知有權限的人），回空', async () => {
+      broken.result = [{ firstDay: '2026-04-01', lastDay: '2026-04-10' }];
+      const { patch } = createPatchApp({ permissions: ['manage_students'] });
+      const res = await patch({ endDate: '2026-04-05' });
+      expect(((await res.json()) as { brokenStreaks: unknown }).brokenStreaks).toEqual([]);
+      expect(broken.calls).toBe(1);
+    });
+
+    it('只變長：不檢查（變長拆不掉段）', async () => {
+      const { patch } = createPatchApp();
+      await patch({ endDate: '2026-04-12' });
+      expect(broken.calls).toBe(0);
+    });
+  });
 
   it('縮短 → 只撤銷被砍掉那一段，而且只碰還沒點名的課堂', async () => {
     const { patch, queries } = createPatchApp();
