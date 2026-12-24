@@ -13,8 +13,17 @@ const MIN_FLING_PX = 12;
 const EDGE_MAX_PX = 48;
 /** iOS 從左緣往右滑是「上一頁」，那 24px 讓給系統 */
 export const EDGE_GUARD_PX = 24;
-/** 放手後滑完（commit）／彈回 */
-export const SETTLE_MS = 200;
+/** 放手後滑完（commit）／彈回的時長區間：依放手速度算，夾在這之間（#3200） */
+export const SETTLE_MIN_MS = 150;
+export const SETTLE_MAX_MS = 300;
+/** `--arrive`（motion.md 的進場曲線）`cubic-bezier(0.23, 1, 0.32, 1)` 的起始斜率＝1/0.23 */
+const ARRIVE_X1 = 0.23;
+/**
+ * 頁內 `position: fixed` 的停靠列（page-actions 的手機停靠列、課表批次列）：main／預覽層一上 transform，
+ * 它們就改相對 main 定位、還跟著 main 的捲動走。起手時量一次、暫時釘成 absolute 在當下的畫面位置，
+ * 跟著頁面一起滑；收場還原（#3200）。只列舉這個屬性，不掃 computed style
+ */
+const FIXED_DOCK = '[data-fixed-dock]';
 /** 底部列只在這個寬度以下出現（tailwind.css 的 `--breakpoint-wide`，同 shell-layout 的 WIDE） */
 const WIDE = '(min-width: 861px)';
 /** 這些地方起手的水平拖曳是它們自己的：課表週列換週、輸入欄選字、滑桿 */
@@ -33,9 +42,12 @@ interface TabItem {
  * - 不接：滑鼠、桌機寬度（沒有底部列）、起手在 `OWN_GESTURE`、起手點到 main 之間有橫捲容器、左緣 24px
  * - **1:1 跟手**：目前頁跟著手指走，鄰居頁從滑動方向的邊緣一起進來（預覽層 `[data-part=tab-pager]`）。
  *   鄰居有快取（`TabReuseStrategy`）就把**那個 instance 的 host element** 放進預覽層，不複製；沒去過放骨架卡
- * - 預覽層是 main 的兄弟、`position: fixed` 疊在 main 的框上、自己 `overflow: hidden`，捲到那頁記下的位置——
- *   不對 host 下 transform：頁內 fixed 的東西（停靠列）會改成相對 host 定位而跑位
- * - 位移一律用 `left`（main 是 `position: relative`），不用 transform，理由同上
+ * - 預覽層是 main 的兄弟、`position: fixed` 疊在 main 的框上、自己 `overflow: hidden`，捲到那頁記下的位置
+ * - **位移用 `transform: translate3d`**、手勢期間 `will-change: transform`，拖動中不碰 layout（#3200）。
+ *   transform 會讓 main／預覽層變成 fixed 後代的 containing block：頁內停靠列（`FIXED_DOCK`）起手時釘成
+ *   absolute、收場還原
+ * - pointermove 合併到 rAF：一幀只寫一次 transform，用最後一個座標
+ * - 放手的滑完／彈回：時長依放手速度算（`settleMotion`），曲線是 `--arrive` 的變形，起始速度接手指的速度
  * - 放手 ≥ 40px 或甩得夠快：滑完再導航，`extras.info` 帶 `TAB_PAGER_INFO` 讓這次換頁 VT skip（pager 已經動完）。
  *   **不先把 host 從預覽層拿出來**——那會閃一幀舊頁；router attach 時 `ViewContainerRef.insert` 自己把節點搬回 outlet，
  *   殼在 outlet 的 `(attach)`／`(activate)` 呼叫 `settle()` 收掉預覽層
@@ -72,6 +84,16 @@ export class TabSwipeDirective {
   private side: 1 | -1 = 1;
   /** 滑完、導航中：再起手不接，等 settle */
   private busy = false;
+  /** 目前畫上去的位移（transform 的 x） */
+  private shown = 0;
+  /** rAF 合併：還沒畫的最新位移 */
+  private pendingDx = 0;
+  private frame = 0;
+  /** 這一拖已經開始動了（停靠列釘好、will-change 掛上） */
+  private moving = false;
+  /** 被釘住的停靠列與它原本的 style 屬性（main 那邊、預覽層那邊分開收） */
+  private mainPins: Pin[] = [];
+  private layerPins: Pin[] = [];
 
   protected start(e: PointerEvent): void {
     this.from = null;
@@ -95,7 +117,17 @@ export class TabSwipeDirective {
     const dx = e.clientX - from.x;
     if (Math.abs(dx) <= Math.abs(e.clientY - from.y)) return;
     if (reducedMotion()) return;
-    this.follow(dx);
+    this.pendingDx = dx;
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      if (this.from) this.follow(this.pendingDx);
+    });
+  }
+
+  private dropFrame(): void {
+    if (this.frame) cancelAnimationFrame(this.frame);
+    this.frame = 0;
   }
 
   protected end(e: PointerEvent): void {
@@ -103,6 +135,7 @@ export class TabSwipeDirective {
     // 別根手指（或滑完導航中）的 pointerup 不關這次拖動的事
     if (!from || from.id !== e.pointerId) return;
     this.from = null;
+    this.dropFrame();
     const dx = e.clientX - from.x;
     const horizontal = Math.abs(dx) > Math.abs(e.clientY - from.y);
     const flung =
@@ -126,6 +159,7 @@ export class TabSwipeDirective {
     // 只認起手那根手指：滑完導航中第二指的 pointercancel 不能把 main 往回拉（#3196 二讀）
     if (!this.from || this.from.id !== e.pointerId) return;
     this.from = null;
+    this.dropFrame();
     this.rebound();
   }
 
@@ -144,7 +178,7 @@ export class TabSwipeDirective {
     this.busy = true;
     this.ensureLayer(target, dir === 'next' ? 1 : -1);
     const w = this.box!.width;
-    await this.slide(dir === 'next' ? -w : w);
+    await this.slide(dir === 'next' ? -w : w, this.last.v);
     const ok = await this.router
       .navigateByUrl(target.route, { info: { [SWIPE_DIR_INFO]: dir, [TAB_PAGER_INFO]: true } })
       .catch(() => false);
@@ -154,6 +188,7 @@ export class TabSwipeDirective {
 
   /** 拖動中：dx 是手指走的距離 */
   private follow(dx: number): void {
+    if (!this.moving) this.beginMove();
     const neighbor = this.items()[this.from!.index + (dx < 0 ? 1 : -1)];
     if (!neighbor) {
       this.removeLayer();
@@ -164,29 +199,40 @@ export class TabSwipeDirective {
     this.place(dx);
   }
 
-  /** main 位移 dx，預覽層接在它的左／右邊 */
-  private place(dx: number, transition = false): void {
-    const t = transition ? `left ${SETTLE_MS}ms var(--arrive, ease-out)` : '';
-    this.host.style.position = 'relative';
+  /** 這一拖第一次要動：先量、釘 main 裡的停靠列（main 還沒 transform），再掛 will-change */
+  private beginMove(): void {
+    this.moving = true;
+    if (this.box) this.mainPins = pinDocks(this.host, this.box);
+    this.host.style.willChange = 'transform';
+  }
+
+  /** main 位移 dx，預覽層接在它的左／右邊；`motion` 給了就是放手後的動畫 */
+  private place(dx: number, motion?: { ms: number; easing: string }): void {
+    const t = motion ? `transform ${motion.ms}ms ${motion.easing}` : '';
+    this.shown = dx;
     this.host.style.transition = t;
-    this.host.style.left = `${dx}px`;
+    this.host.style.transform = `translate3d(${dx}px, 0, 0)`;
     if (this.layer && this.box) {
       this.layer.style.transition = t;
-      this.layer.style.left = `${this.box.left + this.side * this.box.width + dx}px`;
+      this.layer.style.transform = `translate3d(${this.side * this.box.width + dx}px, 0, 0)`;
     }
   }
 
-  /** 動畫到 dx 為止，結束時 resolve（transitionend 不可靠，用計時） */
-  private slide(dx: number): Promise<void> {
-    this.place(dx, true);
-    return new Promise((r) => setTimeout(r, SETTLE_MS));
+  /** 動畫到 dx 為止，結束時 resolve（transitionend 不可靠，用計時）。`v`：放手時手指的速度（px/ms） */
+  private slide(dx: number, v: number): Promise<void> {
+    const distance = dx - this.shown;
+    // 朝目標方向的速度；手指往反方向甩的那種當 0
+    const toward = distance === 0 ? 0 : Math.max(0, v * Math.sign(distance));
+    const motion = settleMotion(Math.abs(distance), toward);
+    this.place(dx, motion);
+    return new Promise((r) => setTimeout(r, motion.ms));
   }
 
   private rebound(): void {
-    if (!this.host.style.left) return;
+    if (!this.host.style.transform) return;
     if (reducedMotion()) return this.settle();
     this.busy = true;
-    void this.slide(0).then(() => this.settle());
+    void this.slide(0, this.last.v).then(() => this.settle());
   }
 
   private ensureLayer(item: TabItem, side: 1 | -1): void {
@@ -205,6 +251,8 @@ export class TabSwipeDirective {
     Object.assign(layer.style, {
       position: 'fixed',
       top: `${box.top}px`,
+      left: `${box.left}px`,
+      willChange: 'transform',
       width: `${box.width}px`,
       height: `${box.height}px`,
       overflow: 'hidden',
@@ -215,20 +263,28 @@ export class TabSwipeDirective {
     layer.append(cached?.host ?? skeletonCard(item.label));
     (this.host.parentElement ?? document.body).append(layer);
     if (cached) layer.scrollTop = cached.scrollTop;
+    // 快取頁的停靠列：預覽層還沒 transform 時它還黏在畫面上，這時量、釘在層裡，跟著層一起滑
+    this.layerPins = pinDocks(layer, { top: box.top, left: box.left });
     this.layer = layer;
     this.layerFor = item.route;
   }
 
   private removeLayer(): void {
+    unpin(this.layerPins);
+    this.layerPins = [];
     this.layer?.remove();
     this.layer = null;
     this.layerFor = null;
   }
 
   private clearMain(): void {
-    this.host.style.position = '';
-    this.host.style.left = '';
+    unpin(this.mainPins);
+    this.mainPins = [];
+    this.moving = false;
+    this.shown = 0;
+    this.host.style.transform = '';
     this.host.style.transition = '';
+    this.host.style.willChange = '';
   }
 
   /** 起手點到 main 之間有真的能橫捲的容器（寬表）：那一拖是捲它。只看 overflow-x 可捲的，`truncate` 的名字不算 */
@@ -250,6 +306,56 @@ export class TabSwipeDirective {
     this.host.addEventListener('click', stop, { capture: true, once: true });
     setTimeout(() => this.host.removeEventListener('click', stop, { capture: true }), 300);
   }
+}
+
+interface Pin {
+  readonly el: HTMLElement;
+  readonly style: string | null;
+}
+
+/**
+ * 把 `root` 裡的停靠列釘成 absolute、留在當下的畫面位置（`root` 等一下會上 transform、成為它們的 containing block）。
+ * 先全部量完再寫，不交錯讀寫。`origin`：`root` 的框左上角（畫面座標）
+ */
+function pinDocks(root: HTMLElement, origin: { top: number; left: number }): Pin[] {
+  const docks = [...root.querySelectorAll<HTMLElement>(FIXED_DOCK)];
+  const rects = docks.map((el) => el.getBoundingClientRect());
+  return docks.map((el, i) => {
+    const r = rects[i];
+    const pin = { el, style: el.getAttribute('style') };
+    Object.assign(el.style, {
+      position: 'absolute',
+      top: `${r.top - origin.top + root.scrollTop}px`,
+      left: `${r.left - origin.left + root.scrollLeft}px`,
+      width: `${r.width}px`,
+      right: 'auto',
+      bottom: 'auto',
+    });
+    return pin;
+  });
+}
+
+function unpin(pins: readonly Pin[]): void {
+  for (const { el, style } of pins) {
+    if (style === null) el.removeAttribute('style');
+    else el.setAttribute('style', style);
+  }
+}
+
+/**
+ * 放手後的動畫（#3200）：曲線是 `--arrive` `cubic-bezier(0.23, 1, 0.32, 1)` 的變形，起始速度接手指的速度。
+ * `--arrive` 起始速度是平均速度的 1/0.23 倍，所以時長＝距離／速度 × (1/0.23)，夾在 150–300ms；
+ * 夾到邊了，改調 x1 讓起始速度仍接得上（太快的甩 x1 變小、慢放 x1 變大但最多 0.5，不往回彈）。
+ * `v`：朝目標方向的速度（px/ms，≥ 0）
+ */
+export function settleMotion(distance: number, v: number): { ms: number; easing: string } {
+  if (distance <= 0) return { ms: SETTLE_MIN_MS, easing: 'var(--arrive)' };
+  const raw = v > 0 ? distance / v / ARRIVE_X1 : SETTLE_MAX_MS;
+  const ms = Math.round(Math.min(SETTLE_MAX_MS, Math.max(SETTLE_MIN_MS, raw)));
+  // 起始斜率要是 v × ms / distance；cubic-bezier(x1, 1, …) 的起始斜率是 1/x1
+  const slope = (v * ms) / distance;
+  const x1 = slope > 0 ? Math.min(0.5, Math.max(0.05, 1 / slope)) : 0.5;
+  return { ms, easing: `cubic-bezier(${x1.toFixed(3)}, 1, 0.32, 1)` };
 }
 
 function reducedMotion(): boolean {
