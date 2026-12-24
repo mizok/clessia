@@ -1,3 +1,4 @@
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -8,12 +9,14 @@ import {
   inject,
   input,
   signal,
+  viewChild,
+  type ElementRef,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { format } from 'date-fns';
-import { MessageService } from 'primeng/api';
+import { MessageService, type MenuItem } from 'primeng/api';
 import { DatePickerModule } from 'primeng/datepicker';
 import { InputTextModule } from 'primeng/inputtext';
 import { IconFieldModule } from 'primeng/iconfield';
@@ -92,6 +95,7 @@ interface StudentDetail {
   selector: 'app-student-view',
   standalone: true,
   imports: [
+    MobileMoreComponent,
     CampusScopeLineComponent,
     SkeletonComponent,
     FormsModule,
@@ -160,6 +164,16 @@ export class StudentViewComponent implements OnInit {
       value: 'custom',
     },
   ]);
+
+  /** 手機（<640）⋯（#3204） */
+  private readonly exportPopover = viewChild<ElementRef<HTMLElement>>('exportPopover');
+  protected readonly mobileMenuItems: MenuItem[] = [
+    {
+      label: '匯出',
+      icon: 'pi pi-download',
+      command: () => this.exportPopover()?.nativeElement.showPopover(),
+    },
+  ];
 
   /** 工具列（#3063，共用 app-filter-bar）：期間最前、年級、科目；搜尋與匯出投影進去 */
   protected readonly filterFields = computed<FilterBarField[]>(() => [

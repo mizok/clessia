@@ -431,11 +431,11 @@ describe('PATCH /api/leaves/:id —— 綁定替換', () => {
     expect(db.rows('leave_requests')[0]).toMatchObject({ start_date: D, end_date: D2 });
   });
 
-  it('拿掉的堂若已點名（attendance_taken_at 有值）：on_leave 不動', async () => {
+  it('拿掉的堂就算已點名（attendance_taken_at 有值），on_leave 也撤（#3228）', async () => {
     const db = seed({}, { amTaken: true });
     const leaveId = await created(db, [S_AM]);
     expect((await patch(db, leaveId, { sessionIds: [S_PM] })).status).toBe(200);
-    expect(onLeaveEvents(db)).toEqual([EV_AM, EV_PM].sort());
+    expect(onLeaveEvents(db)).toEqual([EV_PM]);
   });
 
   it('沒給 sessionIds：綁定不變；綁定型的假不能直接改日期（400）', async () => {
@@ -651,7 +651,7 @@ describe('POST /api/leaves —— 取鎖、查重疊、寫入同一筆交易（#
             ? 'COMMIT'
             : s.includes('pg_advisory_xact_lock')
               ? 'lock'
-              : s.includes('delete from public.attendance_records')
+              : s.includes('with restored as')
                 ? 'attendance'
                 : 'leave',
       );

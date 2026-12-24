@@ -5,7 +5,7 @@
   - 發布公告（`#publish`）：依月份分章的已發布。副標拿掉（稿：對象在表單裡選）。
 
   **發布表單不在頁面上，在彈窗裡（#1689，使用者指定的 A6 偏離，a6-adoption-rules R5）**：
-  「不要讓發送通知的表單和通知列表混在一起」。入口是發布分頁工具列的「發送通知」（手機在底部托盤），
+  「不要讓發送通知的表單和通知列表混在一起」。入口是發布分頁工具列的「發送通知」（手機在 ⋯ 裡，#3204），
   沒有 `send_announcements`（#1686）的人看不到入口、也沒有彈窗，發布分頁對他是唯讀清單。
 -->
 <app-page-open>
@@ -77,7 +77,13 @@
           全部標為已讀
         </button>
       } @else if (canSend()) {
-        <app-page-actions [primary]="sendAction" (primaryClick)="openComposer()" />
+        <app-page-actions
+          [primary]="sendAction"
+          [primaryOnMobile]="false"
+          (primaryClick)="openComposer()"
+        >
+          <app-mobile-more data-testid="notifications-page-menu-mobile" [model]="mobileMenuItems" />
+        </app-page-actions>
       }
     </div>
   </div>
