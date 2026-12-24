@@ -355,7 +355,8 @@ function packUsage(item: ItemRow, use: PackUse | undefined): Usage {
   // 明細沒連到堂數包（手動開的）：算不出用了幾堂，不猜
   if (!use) return { amount: item.amount, used: 0, total: 0, unit: 'session' };
   return {
-    amount: Math.round((item.amount * use.used) / use.total),
+    // 整包都收回過的，沒有東西可收
+    amount: use.total > 0 ? Math.round((item.amount * use.used) / use.total) : 0,
     used: use.used,
     total: use.total,
     unit: 'session',
@@ -364,7 +365,8 @@ function packUsage(item: ItemRow, use: PackUse | undefined): Usage {
 
 interface PackRow {
   readonly id: string;
-  readonly purchased_count: number;
+  /** 還能用的：買的扣掉已經收回的 */
+  readonly usable: number;
   readonly invoice_item_id: string | null;
 }
 
@@ -377,7 +379,7 @@ async function packConsumption(
   lastDayUntil: string | null,
 ): Promise<Array<PackRow & { readonly used: number }>> {
   const { rows } = await db.query(
-    `select id, purchased_count, invoice_item_id from public.session_packs
+    `select id, purchased_count - released_count as usable, invoice_item_id from public.session_packs
       where org_id = $1::uuid and enrollment_id = $2::uuid
       order by purchased_at, created_at, id`,
     [input.orgId, input.enrollmentId],
@@ -391,7 +393,7 @@ async function packConsumption(
   });
   let left = countDeductedSessions(statuses, enrollment.leave_deducts_session);
   return (rows as PackRow[]).map((pack) => {
-    const used = Math.min(left, pack.purchased_count);
+    const used = Math.min(left, pack.usable);
     left -= used;
     return { ...pack, used };
   });
@@ -406,7 +408,7 @@ async function consumedByItem(
     const prev = byItem.get(pack.invoice_item_id) ?? { used: 0, total: 0 };
     byItem.set(pack.invoice_item_id, {
       used: prev.used + pack.used,
-      total: prev.total + pack.purchased_count,
+      total: prev.total + pack.usable,
     });
   }
   return byItem;
@@ -637,7 +639,7 @@ async function lowerInvoice(
   );
 }
 
-/** 沒收錢的堂數不能留著：不是「全部照收」的，連著的堂數包縮成用掉的，一堂都沒用就刪掉 */
+/** 沒收錢的堂數不能留著：不是「全部照收」的，連著的堂數包裡沒用到的記成收回（買了幾堂不改） */
 async function trimPacks(
   db: PoolClient,
   input: SettleInput,
@@ -655,17 +657,10 @@ async function trimPacks(
   const items = new Set(rows.map((r) => r.id));
   for (const pack of packs) {
     if (!pack.invoice_item_id || !items.has(pack.invoice_item_id)) continue;
-    if (pack.used === 0) {
-      await db.query('delete from public.session_packs where id = $1 and org_id = $2', [
-        pack.id,
-        input.orgId,
-      ]);
-    } else if (pack.used < pack.purchased_count) {
-      await db.query(
-        'update public.session_packs set purchased_count = $3 where id = $1 and org_id = $2',
-        [pack.id, input.orgId, pack.used],
-      );
-    }
+    await db.query(
+      'update public.session_packs set released_count = released_count + $3 where id = $1 and org_id = $2',
+      [pack.id, input.orgId, pack.usable - pack.used],
+    );
   }
 }
 

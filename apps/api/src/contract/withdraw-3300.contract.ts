@@ -478,8 +478,8 @@ run('退班結算（#3300）', () => {
       return { e, second: await make(4, 2000, ago(15)), first: await make(2, 1000, ago(30)) };
     };
     const packs = () =>
-      q<{ id: string; n: number }>(
-        'select id, purchased_count as n from session_packs where org_id = $1 order by purchased_at',
+      q<{ id: string; n: number; back: number }>(
+        'select id, purchased_count as n, released_count as back from session_packs where org_id = $1 order by purchased_at',
         [ctx.orgId],
       );
     // 到今天扣了 3 堂（來 2、缺 1）：第一包用完，第二包用 1
@@ -500,11 +500,11 @@ run('退班結算（#3300）', () => {
       }),
     ).toMatchObject({ status: 200, data: { due: 1500 } });
     expect(await packs()).toEqual([
-      { id: a.first.pack, n: 2 },
-      { id: a.second.pack, n: 1 },
+      { id: a.first.pack, n: 2, back: 0 },
+      { id: a.second.pack, n: 4, back: 3 },
     ]);
 
-    // 最後上課日選第二次出席那天：第二包一堂都沒用 → 整包收掉
+    // 最後上課日選第二次出席那天：第二包一堂都沒用 → 整包收回
     await clear();
     const b = await setup();
     await withdraw(b.e, {
@@ -514,7 +514,10 @@ run('退班結算（#3300）', () => {
         { id: b.second.id, choice: 'used', charge: 0 },
       ],
     });
-    expect(await packs()).toEqual([{ id: b.first.pack, n: 2 }]);
+    expect(await packs()).toEqual([
+      { id: b.first.pack, n: 2, back: 0 },
+      { id: b.second.pack, n: 4, back: 4 },
+    ]);
 
     // 全部照收：錢收了，沒用到的堂數留著
     await clear();
@@ -526,7 +529,7 @@ run('退班結算（#3300）', () => {
         { id: f.second.id, choice: 'full', charge: 2000 },
       ],
     });
-    expect((await packs()).map((x) => x.n)).toEqual([2, 4]);
+    expect((await packs()).map((x) => x.back)).toEqual([0, 0]);
   });
 
   it('餐：最後上課日之後、那天這間分校沒有別的課才列；取消後開過帳單的一起扣', async () => {
@@ -644,6 +647,27 @@ run('退班結算（#3300）', () => {
         e,
       ]),
     ).toEqual([{ effective_to: day, last_day_until: '14:00:00' }]);
+  });
+
+  it('之前已經收回過幾堂：只算還能用的，再收回時加上去', async () => {
+    const e = await term();
+    const id = await bill([
+      ['session_pack', 2000, e],
+      ['adjustment', -500, e],
+    ]);
+    // 買 5 收回 1，剩 4 堂值 1,500；到今天用了 3 堂
+    const pack = await one(
+      `insert into session_packs (org_id, enrollment_id, purchased_count, released_count, purchased_at, invoice_item_id)
+       values ($1, $2, 5, 1, $3, $4)`,
+      [ctx.orgId, e, ago(30), (await itemsOf(id))[0]!.id],
+    );
+    expect((await quote(e)).data.open).toMatchObject([
+      { usage: { used: 3, total: 4 }, amount: 1500, usedAmount: 1125 },
+    ]);
+    await withdraw(e, { lastDay: day, invoices: [{ id, choice: 'none', charge: 0 }] });
+    expect(
+      await q('select purchased_count, released_count from session_packs where id = $1', [pack]),
+    ).toEqual([{ purchased_count: 5, released_count: 2 }]);
   });
 
   it('堂數制的最後一天也只算上過的那幾堂', async () => {
