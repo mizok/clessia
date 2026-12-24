@@ -1,0 +1,156 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+import { resolveAttendanceModes, type AttendanceMode } from './attendance-mode';
+import { toSessionRows } from './cancelled-session';
+import {
+  enrolledEventIds,
+  type EnrolledEventInput,
+  type EnrollmentRangeRow,
+} from './enrolled-events';
+import { inChunks } from './in-chunks';
+import {
+  LEAVE_WINDOW_COLUMNS,
+  leaveCoversSession,
+  toLeaveWindow,
+  type LeaveWindow,
+} from './leave-covers-session';
+import { checkinCoversSession } from './session-arrivals';
+import { getCurrentTaipeiDateString } from './taipei-date';
+
+export interface CheckinEvent extends EnrolledEventInput {
+  campus_id?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+}
+
+/** 一張到班卡，與判斷「它蓋到哪幾堂」要的原料 */
+export interface CheckinCard {
+  studentId: string;
+  campusId: string | null;
+  recordedBy: string | null;
+  /** 他的在籍報名（呼叫端先濾 `status = 'active'`） */
+  enrollments: ReadonlyArray<EnrollmentRangeRow>;
+  leaves: ReadonlyArray<LeaveWindow>;
+}
+
+/**
+ * 替到班卡補當天課堂的出勤 —— **「一張卡寫哪幾堂」只有這一份**（#3210）。
+ * 打卡當下（`writeDailyCheckin`）與打卡後才建出 event 的課（`backfillCheckinAttendance`）都走它。
+ *
+ * - 隨堂點名分校的課不寫（rules/attendance-rules.md 1.2），只寫實際有報名、沒停課的課（`enrolledEventIds`）
+ * - 被假單蓋到的寫 `on_leave` 不寫 `present`（#1201）：請假連動只寫得到建單當下**已經存在**的 event
+ * - **只補沒有的，不動已經存在的**：掃碼是機器讀到一張卡，不該推翻老師的判斷。
+ *   取消打卡只刪 `present`，這裡寫的 `on_leave` 跟著假單走
+ *
+ * 回傳每張卡蓋到的 event id（含本來就有紀錄的）。
+ */
+export async function writeCheckinAttendance(
+  supabase: SupabaseClient,
+  input: {
+    orgId: string;
+    date: string;
+    events: readonly CheckinEvent[];
+    modeOf: (campusId: string | null | undefined) => AttendanceMode;
+    cards: readonly CheckinCard[];
+  },
+): Promise<{ eventIds: string[]; error: { message: string } | null }> {
+  const daily = input.events.filter((e) => input.modeOf(e.campus_id) === 'daily_checkin');
+  const eventById = new Map(daily.map((event) => [event.id, event]));
+
+  const rows = input.cards.flatMap((card) => {
+    const covered = daily.filter((e) => checkinCoversSession(card.campusId, e.campus_id ?? null));
+    return enrolledEventIds(covered, card.enrollments, input.date).map((eventId) => {
+      const event = eventById.get(eventId);
+      const window = {
+        sessionId: toSessionRows<{ id?: string }>(event?.sessions as never)[0]?.id ?? null,
+        date: input.date,
+        startTime: event?.start_time ?? null,
+        endTime: event?.end_time ?? null,
+      };
+      return {
+        org_id: input.orgId,
+        student_id: card.studentId,
+        event_id: eventId,
+        status: card.leaves.some((leave) => leaveCoversSession(leave, window))
+          ? 'on_leave'
+          : 'present',
+        recorded_by: card.recordedBy,
+        recorded_by_role: 'system',
+      };
+    });
+  });
+  if (rows.length === 0) return { eventIds: [], error: null };
+
+  const { error } = await supabase
+    .from('attendance_records')
+    .upsert(rows, { onConflict: 'student_id,event_id', ignoreDuplicates: true });
+  return { eventIds: rows.map((row) => row.event_id), error };
+}
+
+/**
+ * 剛建出來的 event 裡屬於**今天**的，替已經打過卡的在籍學生補出勤（#3210）：打完卡才加開的課，
+ * 打卡當下還不存在，之後沒有別的地方會補。過去的日子不補 —— 那些課由人點名或補登。
+ */
+export async function backfillCheckinAttendance(
+  supabase: SupabaseClient,
+  orgId: string,
+  created: ReadonlyArray<CheckinEvent & { event_date: string }>,
+): Promise<{ error: { message: string } | null }> {
+  const date = getCurrentTaipeiDateString();
+  const events = created.filter((event) => event.event_date === date);
+  if (events.length === 0) return { error: null };
+
+  const campusIds = [...new Set(events.flatMap((e) => (e.campus_id ? [e.campus_id] : [])))];
+  const modes = await resolveAttendanceModes(supabase, orgId, campusIds);
+  if (modes.error) return { error: modes.error };
+  const daily = events.filter((e) => modes.modeOf(e.campus_id) === 'daily_checkin');
+  if (daily.length === 0) return { error: null };
+
+  const classIds = [
+    ...new Set(
+      daily.flatMap((e) =>
+        toSessionRows(e.sessions).flatMap((s) => (s.class_id ? [s.class_id] : [])),
+      ),
+    ),
+  ];
+  // 從這些班的報名出發、打卡用 `!inner` 篩：不必把一整天的打卡撈回來
+  const { data, error } = await inChunks<Record<string, any>>(classIds, (part) =>
+    supabase
+      .from('enrollments')
+      .select(
+        `student_id, class_id, effective_from, effective_to,
+         students!inner(daily_checkins!inner(campus_id, checked_in_by), leave_requests(${LEAVE_WINDOW_COLUMNS}))`,
+      )
+      .eq('org_id', orgId)
+      .eq('status', 'active')
+      .in('class_id', part)
+      .eq('students.daily_checkins.checkin_date', date)
+      .lte('students.leave_requests.start_date', date)
+      .gte('students.leave_requests.end_date', date),
+  );
+  if (error) return { error };
+
+  const cards = data.flatMap((row): CheckinCard[] => {
+    const student = Array.isArray(row['students']) ? row['students'][0] : row['students'];
+    const leaves = ((student?.leave_requests ?? []) as Record<string, unknown>[]).map(
+      toLeaveWindow,
+    );
+    return ((student?.daily_checkins ?? []) as Array<Record<string, string | null>>).map(
+      (card) => ({
+        studentId: row['student_id'] as string,
+        campusId: card['campus_id'] ?? null,
+        recordedBy: card['checked_in_by'] ?? null,
+        enrollments: [row as EnrollmentRangeRow],
+        leaves,
+      }),
+    );
+  });
+  const written = await writeCheckinAttendance(supabase, {
+    orgId,
+    date,
+    events: daily,
+    modeOf: modes.modeOf,
+    cards,
+  });
+  return { error: written.error };
+}
