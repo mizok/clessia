@@ -254,6 +254,31 @@ run('#2493 學生單筆讀寫看分校範圍', () => {
     }
   });
 
+  it('只有試聽、沒報名的標 TRIAL_ONLY，有報名又試聽的不標；名冊與到班卡 API 一致（#3230）', async () => {
+    try {
+      for (const id of [fx.sNone, fx.sA]) {
+        await q(
+          `insert into trial_requests (org_id, student_id, course_id, status, requested_by)
+           select $1, $2, id, 'scheduled', $3 from courses where org_id = $1 limit 1`,
+          [ctx.orgId, id, ctx.userId],
+        );
+      }
+      const body = (await (await call('all', 'GET', '?pageSize=100')).json()) as {
+        data: Array<{ id: string; cardBlockedReason: string | null }>;
+      };
+      for (const [id, reason] of [
+        [fx.sNone, 'TRIAL_ONLY'],
+        [fx.sA, null],
+      ] as const) {
+        expect(body.data.find((s) => s.id === id)?.cardBlockedReason).toBe(reason);
+        const card = await app.request(`/api/checkin-cards/students/${id}`, {}, env);
+        expect(await card.json()).toMatchObject({ cardBlockedReason: reason });
+      }
+    } finally {
+      await q('delete from trial_requests where org_id = $1', [ctx.orgId]);
+    }
+  });
+
   it('DELETE /:id：受限 C1 對 C2、沒報名的 → 404 且沒被刪；C1 學生有報名 → 409；不受限刪得掉沒報名的', async () => {
     for (const id of [fx.sX, fx.sNone]) {
       expect((await call('c1', 'DELETE', `/${id}`)).status).toBe(404);

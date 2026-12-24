@@ -20,6 +20,7 @@ import { getAuth } from '../lib/get-auth';
 import { isParentWithinScope } from '../lib/parent-campus-scope';
 import { withTx } from '../lib/pg-tx';
 import { cardBlockedReason } from '../lib/checkin-cards';
+import { TRIAL_ROSTER_STATUSES } from '../lib/trial-roster';
 import { resolveAttendanceMode } from '../lib/attendance-mode';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { loadStudentListViaSql, type StudentListParams } from '../lib/student-list-sql';
@@ -655,6 +656,10 @@ app.openapi(
           ? {
               cardBlockedReason: cardBlockedReason(
                 inFlight.flatMap((e) => e.classes?.campuses?.attendance_mode ?? []),
+                !hasEnrollments &&
+                  ((row['trial_requests'] as Array<{ status: string }> | null) ?? []).some((t) =>
+                    (TRIAL_ROSTER_STATUSES as readonly string[]).includes(t.status),
+                  ),
               ),
             }
           : {}),

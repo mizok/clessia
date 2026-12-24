@@ -225,12 +225,18 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
     rows: unknown[],
     modes: string[] = ['daily_checkin'],
     failTable?: string,
+    trials: unknown[] = [],
   ) => ({
     from: (table: string) => {
       const data =
         table === 'checkin_cards'
           ? rows
-          : modes.map((attendance_mode) => ({ classes: { campuses: { attendance_mode } } }));
+          : table === 'trial_requests'
+            ? trials
+            : modes.map((attendance_mode) => ({
+                status: 'active',
+                classes: { campuses: { attendance_mode } },
+              }));
       const q = {
         select: () => q,
         eq: () => q,
@@ -270,8 +276,22 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
   });
 
   // 吞掉的話，純隨堂的學生會被說成要發卡
-  it.each(['checkin_cards', 'enrollments'])('讀 %s 失敗 → 500，不回猜的現況', async (table) => {
-    expect((await get(cardsTable([], ['per_session'], table))).status).toBe(500);
+  it.each(['checkin_cards', 'enrollments', 'trial_requests'])(
+    '讀 %s 失敗 → 500，不回猜的現況',
+    async (table) => {
+      expect((await get(cardsTable([], ['per_session'], table))).status).toBe(500);
+    },
+  );
+
+  it('只有試聽、沒有報名 → TRIAL_ONLY；有報名又來試聽 → 照報名判（#3230）', async () => {
+    const reason = async (modes: string[]) =>
+      (
+        (await (await get(cardsTable([], modes, undefined, [{ id: 't1' }]))).json()) as {
+          cardBlockedReason: string | null;
+        }
+      ).cardBlockedReason;
+    expect(await reason([])).toBe('TRIAL_ONLY');
+    expect(await reason(['daily_checkin'])).toBeNull();
   });
 
   it('沒發過卡：active null、hasAnyCard false；學生不在範圍 403、不存在 404', async () => {
@@ -296,7 +316,7 @@ describe('不用到班卡的判準（#3241）', () => {
     [['daily_checkin'], null],
     [[], null],
   ])('在籍分校 %j → %s', (modes, reason) => {
-    expect(cardBlockedReason(modes)).toBe(reason);
+    expect(cardBlockedReason(modes, false)).toBe(reason);
   });
 });
 
