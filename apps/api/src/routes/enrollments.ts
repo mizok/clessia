@@ -1178,7 +1178,7 @@ const WITHDRAWAL_ERRORS = {
     content: { 'application/json': { schema: ErrorSchema } },
     description: 'Internal Server Error',
   },
-} as const;
+};
 
 // GET /api/enrollments/:id/withdrawal —— 退班視窗：帳單、餐、能選的日期；改日期就帶 lastDay 再問一次（#3300）
 app.openapi(
