@@ -15,7 +15,6 @@ import { withTx } from '../lib/pg-tx';
 import {
   planAttendanceFromCards,
   type CheckinAttendanceRow,
-  type CheckinEvent,
 } from '../lib/checkin-attendance';
 import {
   bindSessions,
