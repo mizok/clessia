@@ -406,7 +406,7 @@ run('打卡與開課表的先後（#3210）', () => {
       expect(await records()).toEqual(['14:00 有卡 present']);
     });
 
-    it('停課、請假的堂當時沒得勾，不算沒勾；別人班的課也不記', async () => {
+    it('停課、請假的堂當時沒得勾，不算沒勾；別人班、別校的課也不記', async () => {
       const cancelled = await addSession(fx.dailyClass, '14:00', '15:00');
       await addSession(fx.dailyClass, '16:00', '17:00');
       const first = await addSession(fx.dailyClass, '09:00', '10:00');
@@ -416,6 +416,7 @@ run('打卡與開課表的先後（#3210）', () => {
         [fx.dailyClass],
       );
       await addSession(others, '18:00', '19:00');
+      await addSession(fx.perClass, '18:00', '19:00');
       await openList();
       await q("update sessions set status = 'cancelled' where id = $1", [cancelled]);
       await q(
@@ -428,11 +429,14 @@ run('打卡與開課表的先後（#3210）', () => {
       expect(await unticked()).toEqual([first]);
     });
 
-    it('記不下來 → 500，也不寫出席；重按就好', async () => {
+    it.each<[string, Fault]>([
+      ['記不下來', { table: 'daily_checkins', method: 'update' }],
+      ['讀不到當天的課', { table: 'sessions', method: 'select', arg: 'classes!inner(campus_id)' }],
+    ])('%s → 500，也不寫出席；重按就好', async (_label, fault) => {
       const first = await addSession(fx.dailyClass, '09:00', '10:00');
       const second = await addSession(fx.dailyClass, '14:00', '15:00');
       at('12:00');
-      ctx.fault = { table: 'daily_checkins', method: 'update' };
+      ctx.fault = fault;
       expect((await tick([first])).status).toBe(500);
       expect(await records()).toEqual([]);
       ctx.fault = null;
