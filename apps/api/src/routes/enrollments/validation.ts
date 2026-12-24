@@ -318,6 +318,32 @@ export async function checkEnrollmentAttendance({
   return (count ?? 0) > 0 ? { status: 'has-attendance' } : { status: 'none' };
 }
 
+/**
+ * 這筆報名生效期間，他有沒有在這間分校打過卡（#3211）。只看出勤紀錄會漏掉還沒寫出勤的卡
+ * （隨堂點名分校、當天沒課）：報名刪了、卡留著，學生變成「尚未加入任何班級」卻有到班紀錄。
+ * 不限分校（NULL）的卡也算，判準同 `checkinCoversSession`。查不到答案一樣 fail closed。
+ */
+export async function checkEnrollmentCheckins(input: {
+  readonly supabase: SupabaseClient;
+  readonly orgId: string;
+  readonly studentId: string;
+  readonly campusId: string;
+  readonly effectiveFrom: string;
+  readonly effectiveTo: string | null;
+}): Promise<{ readonly status: 'none' | 'has-checkin' | 'check-failed' }> {
+  let query = input.supabase
+    .from('daily_checkins')
+    .select('campus_id')
+    .eq('org_id', input.orgId)
+    .eq('student_id', input.studentId)
+    .or(`campus_id.is.null,campus_id.eq.${input.campusId}`)
+    .gte('checkin_date', input.effectiveFrom);
+  if (input.effectiveTo) query = query.lte('checkin_date', input.effectiveTo);
+  const { data, error } = await query.limit(1);
+  if (error || !data) return { status: 'check-failed' };
+  return { status: data.length > 0 ? 'has-checkin' : 'none' };
+}
+
 const maxDate = (a: string, b: string): string => (a > b ? a : b);
 /** null＝不限終點 */
 const minDate = (a: string | null, b: string | null): string | null =>

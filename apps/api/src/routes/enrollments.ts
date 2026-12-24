@@ -7,6 +7,7 @@ import { DbUuidSchema } from '../lib/validation';
 import { inOrg } from '../lib/org-scope';
 import {
   checkEnrollmentAttendance,
+  checkEnrollmentCheckins,
   checkEnrollmentPreconditions,
   findClassInScope,
   findEnrollmentInScope,
@@ -1247,7 +1248,10 @@ app.openapi(
         content: { 'application/json': { schema: ErrorSchema } },
         description: '找不到計費期間或價目表',
       },
-      500: { content: { 'application/json': { schema: ErrorSchema } }, description: '讀取課表失敗' },
+      500: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '讀取課表失敗',
+      },
     },
   }),
   async (c) => {
@@ -1519,7 +1523,7 @@ app.openapi(
       404: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Not Found' },
       409: {
         content: { 'application/json': { schema: ErrorSchema } },
-        description: 'Has attendance records, or has a purchased session pack',
+        description: 'Has attendance records or check-ins, or has a purchased session pack',
       },
       500: {
         content: { 'application/json': { schema: ErrorSchema } },
@@ -1541,7 +1545,9 @@ app.openapi(
       .from('enrollments')
       // #846：稽核要答得出「刪掉的是誰的哪一筆」——**刪完就查不到了**，
       // 所以這裡順帶把關聯名稱一起讀出來（原本只有三個 id）
-      .select('id, student_id, class_id, status, effective_from, students(name), classes(name)')
+      .select(
+        'id, student_id, class_id, status, effective_from, effective_to, students(name), classes(name, campus_id)',
+      )
       .eq('id', id)
       .eq('org_id', orgId)
       .single();
@@ -1562,6 +1568,27 @@ app.openapi(
 
     if (attendance.status === 'has-attendance') {
       return c.json({ error: 'has_attendance' }, 409);
+    }
+
+    const checkins = await checkEnrollmentCheckins({
+      supabase,
+      orgId,
+      studentId: existing.student_id,
+      campusId: (existing.classes as unknown as { campus_id: string }).campus_id,
+      effectiveFrom: existing.effective_from,
+      effectiveTo: existing.effective_to,
+    });
+    if (checkins.status === 'check-failed') {
+      return c.json({ error: 'CHECKIN_CHECK_FAILED' }, 500);
+    }
+    if (checkins.status === 'has-checkin') {
+      return c.json(
+        {
+          error: 'has_checkin',
+          message: '這位學生報名期間已經有到班紀錄，不能刪除報名，請改用退班',
+        },
+        409,
+      );
     }
 
     const sessionPacks = await checkEnrollmentSessionPacks({
