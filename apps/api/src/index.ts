@@ -9,6 +9,7 @@ import {
   campusRequestGuard,
   requireAdminPermission,
   requireRoles,
+  writeRequiresAdmin,
 } from './middleware/auth';
 import type { Permission } from './lib/permissions';
 import type { CampusScope } from './lib/campus-scope';
@@ -394,10 +395,16 @@ const ME_ROLES = ['admin', 'teacher', 'parent', 'kiosk', 'student'];
  *   報名頁要分校、課表的指派對話框要人員。整包擋掉的話，一個只有 `basic_operations`
  *   的管理員連出勤頁都打不開，於是實務上大家只好把權限全開，權限系統就失去意義。
  *
+ * - `adminWrite`：**寫入只有管理員**（＋這個權限），讀照角色層。`write` 碰到老師會放行（老師的範圍
+ *   由各路由的 teacher-scope 把關）；這一種碰到非管理員的寫入直接 403——用在「老師讀得到、但寫入
+ *   本來就不是老師的事」的資源（#3206：學生資料，老師原本可以改任何學生、建帳號拿登入連結）
+ *
  * 讀寫用同一個權限是最容易寫、也最容易讓人放棄使用權限的做法。
  */
 type MountPermission =
-  { all: Permission | readonly Permission[] } | { write: Permission | readonly Permission[] };
+  | { all: Permission | readonly Permission[] }
+  | { write: Permission | readonly Permission[] }
+  | { adminWrite: Permission };
 
 /** 只對會改資料的方法套權限。GET / HEAD / OPTIONS 交給角色層。 */
 const requireAdminPermissionOnWrite = (permission: string | readonly string[]) =>
@@ -424,7 +431,9 @@ function mount(
     const guard =
       'all' in permission
         ? requireAdminPermission(permission.all)
-        : requireAdminPermissionOnWrite(permission.write);
+        : 'adminWrite' in permission
+          ? writeRequiresAdmin(permission.adminWrite)
+          : requireAdminPermissionOnWrite(permission.write);
     app.use(path, guard);
     app.use(`${path}/*`, guard);
   }
@@ -445,7 +454,9 @@ mount('/api/classes', classesRoute, ADMIN_ONLY, { write: 'manage_courses' });
 mount('/api/audit-logs', auditLogsRoute, ADMIN_ONLY, { all: 'view_reports' });
 mount('/api/sessions', sessionsRoute, ADMIN_ONLY, { write: 'manage_courses' });
 mount('/api/teacher/session-changes', teacherSessionChangesRoute, ['teacher']); // #1488
-mount('/api/students', studentsRoute, ['admin', 'teacher'], { write: 'manage_students' });
+// 老師讀得到自己帶的班的學生（route 內 teacherCannotRead），但新增、修改、停用、刪除、建帳號一律是
+// 管理員＋manage_students 的事——`write` 會放行老師，所以用 `adminWrite`（#3206）
+mount('/api/students', studentsRoute, ['admin', 'teacher'], { adminWrite: 'manage_students' });
 mount('/api/parents', parentsRoute, ADMIN_ONLY, { write: 'manage_students' });
 mount('/api/enrollments', enrollmentsRoute, ADMIN_ONLY, { write: 'manage_students' });
 mount('/api/org', orgSettingsRoute, ['admin', 'teacher']);

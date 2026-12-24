@@ -42,13 +42,13 @@ describe('leaveCoversSession', () => {
     };
 
     expect(covers(afternoon, morningSession)).toBe(false);
-    expect(
-      covers(afternoon, { date: '2026-04-06', startTime: '14:00', endTime: '16:00' }),
-    ).toBe(true);
+    expect(covers(afternoon, { date: '2026-04-06', startTime: '14:00', endTime: '16:00' })).toBe(
+      true,
+    );
     // 部分重疊也算 —— 課上到一半才走，那堂仍然受影響
-    expect(
-      covers(afternoon, { date: '2026-04-06', startTime: '12:00', endTime: '14:00' }),
-    ).toBe(true);
+    expect(covers(afternoon, { date: '2026-04-06', startTime: '12:00', endTime: '14:00' })).toBe(
+      true,
+    );
   });
 
   it('接續不算重疊 —— 請假到 12:00、課堂 12:00 開始', () => {
@@ -59,10 +59,30 @@ describe('leaveCoversSession', () => {
       endTime: '12:00',
     };
 
-    expect(
-      covers(morning, { date: '2026-04-06', startTime: '12:00', endTime: '14:00' }),
-    ).toBe(false);
+    expect(covers(morning, { date: '2026-04-06', startTime: '12:00', endTime: '14:00' })).toBe(
+      false,
+    );
   });
+
+  it.each([
+    ['22:00', '23:00', '21:00:00', '22:00:00', false],
+    ['22:00:00', '23:00:00', '21:00', '22:00', false],
+    ['20:00', '21:00', '21:00:00', '22:00:00', false],
+    ['20:00:00', '21:00:00', '21:00', '22:00', false],
+    ['21:30', '23:00', '21:00:00', '22:00:00', true],
+    ['21:30:00', '23:00:00', '21:00', '22:00', true],
+    // 同一小時內：要比到分鐘，只比小時會判錯
+    ['18:15:00', '18:45:00', '18:00', '18:30', true],
+    ['18:15', '18:45', '18:00:00', '18:30:00', true],
+    ['18:30', '18:45', '18:00:00', '18:30:00', false],
+    ['18:00:00', '18:15:00', '18:15', '18:45', false],
+  ])(
+    'HH:MM 與 HH:MM:SS 混用同結果（#3209）：假 %s–%s、課 %s–%s → %s',
+    (leaveStart, leaveEnd, startTime, endTime, expected) => {
+      const leave = { ...wholeDay, startTime: leaveStart, endTime: leaveEnd };
+      expect(covers(leave, { date: '2026-04-06', startTime, endTime })).toBe(expected);
+    },
+  );
 
   it('跨日的假即使帶了時間也當整天 —— 時間套在哪一天沒有定義', () => {
     const span = {
@@ -83,9 +103,7 @@ describe('leaveCoversSession', () => {
       endTime: '17:00',
     };
 
-    expect(
-      covers(afternoon, { date: '2026-04-06', startTime: null, endTime: null }),
-    ).toBe(true);
+    expect(covers(afternoon, { date: '2026-04-06', startTime: null, endTime: null })).toBe(true);
   });
 });
 
@@ -171,11 +189,11 @@ describe('leavesConflict（#1114 裁定 4）', () => {
   });
 
   it('都沒綁定：端點日相同也算重疊', () => {
-    expect(leavesConflict(whole('2026-04-04', '2026-04-06'), whole('2026-04-06', '2026-04-08'))).toBe(
-      true,
-    );
-    expect(leavesConflict(whole('2026-04-04', '2026-04-05'), whole('2026-04-06', '2026-04-08'))).toBe(
-      false,
-    );
+    expect(
+      leavesConflict(whole('2026-04-04', '2026-04-06'), whole('2026-04-06', '2026-04-08')),
+    ).toBe(true);
+    expect(
+      leavesConflict(whole('2026-04-04', '2026-04-05'), whole('2026-04-06', '2026-04-08')),
+    ).toBe(false);
   });
 });

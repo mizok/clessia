@@ -24,6 +24,8 @@ interface Expected {
   readonly all?: string | readonly string[];
   /** 只擋寫（`{ write }`）；陣列＝任一即可 */
   readonly write?: string | readonly string[];
+  /** 寫入只有管理員＋這個權限（`{ adminWrite }`）：其他角色讀得到、寫一律 403（#3206） */
+  readonly adminWrite?: string;
 }
 
 const ANY: readonly Role[] = ['admin', 'teacher', 'parent'];
@@ -43,7 +45,8 @@ const EXPECTED: Record<string, Expected> = {
   '/api/audit-logs': { roles: ADMIN, all: 'view_reports' },
   '/api/sessions': { roles: ADMIN, write: 'manage_courses' },
   '/api/teacher/session-changes': { roles: ['teacher'] },
-  '/api/students': { roles: STAFF, write: 'manage_students' },
+  // #3206：老師讀得到自己帶的學生，但新增／修改／停用／刪除／建帳號都不是老師的事
+  '/api/students': { roles: STAFF, adminWrite: 'manage_students' },
   '/api/parents': { roles: ADMIN, write: 'manage_students' },
   '/api/enrollments': { roles: ADMIN, write: 'manage_students' },
   '/api/org': { roles: STAFF },
@@ -166,7 +169,7 @@ beforeAll(async () => {
 
 async function probe(
   path: string,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   roles: Role[],
   permissions: string[],
   sub = '/__mount_probe__',
@@ -175,7 +178,7 @@ async function probe(
   ctx.permissions = permissions;
   // POST 帶一個驗證不過的空物件：過了 mount 就停在路由的 400，不會真的寫進任何東西
   const init: RequestInit =
-    method === 'POST'
+    method !== 'GET'
       ? { method, headers: { 'content-type': 'application/json' }, body: '{}' }
       : { method };
   return (await app.request(`${path}${sub}`, init, env)).status;
@@ -232,7 +235,7 @@ describe('mount() 的授權（#1730）', () => {
   });
 
   describe.each(Object.entries(EXPECTED))('%s', (path, exp) => {
-    const writePerms = exp.write === undefined ? [] : [exp.write].flat();
+    const writePerms = [exp.write ?? [], exp.adminWrite ?? []].flat();
     const allPerms = exp.all === undefined ? [] : [exp.all].flat();
     const needed = allPerms[0] ?? writePerms[0];
 
@@ -258,9 +261,28 @@ describe('mount() 的授權（#1730）', () => {
           continue;
         }
         expect(await probe(path, 'GET', [role], perms), `${role} GET`).not.toBe(403);
+        if (exp.adminWrite && role !== 'admin') continue; // 下面那條驗它的寫入是 403
         expect(await probe(path, 'POST', [role], perms), `${role} POST`).not.toBe(403);
       }
     });
+
+    const adminWrite = exp.adminWrite;
+    if (adminWrite) {
+      it(`非管理員：讀得到，新增／修改／刪除一律 403（${adminWrite} 也沒用）`, async () => {
+        for (const role of exp.roles.filter((r) => r !== 'admin')) {
+          expect(await probe(path, 'GET', [role], ['*']), `${role} GET`).not.toBe(403);
+          for (const m of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
+            expect(await probe(path, m, [role], ['*']), `${role} ${m}`).toBe(403);
+            expect(await probe(path, m, [role], ['*'], '/s-1'), `${role} ${m} /:id`).toBe(403);
+          }
+        }
+      });
+      it('管理員齊權限：PUT／PATCH／DELETE 也不是 403', async () => {
+        for (const m of ['PUT', 'PATCH', 'DELETE'] as const) {
+          expect(await probe(path, m, ['admin'], [adminWrite]), m).not.toBe(403);
+        }
+      });
+    }
 
     if (exp.roles.includes('admin')) {
       // 其他權限都給，只缺要的那一個（`*` 不給）

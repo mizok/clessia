@@ -599,12 +599,12 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
     });
 
     // 開帳入口搬家③：同帳務頁的待辦一行；一句話、不標數字，點了到帳務頁開帳並預選這個月
-    it('這個月開帳還沒跑、有要開的 → 一列「N 月／已進入繳費期間，還沒開帳」去開帳單', async () => {
+    it('這個月開帳還沒跑、有要開的 → 一列「N 月／已進入繳費期間，還有帳單沒開」去開帳單', async () => {
       await setup({ permissions: ALL, monthRun: { students: 38, invoicesAlreadyOpened: 0 } });
       const month = taipeiDateString(nowMs()).slice(0, 7);
       const row = qa('todo-row').find((r) => r.textContent?.includes('繳費期間'))!;
       expect(rowParts(row)).toBe(
-        `${Number(month.slice(5, 7))} 月 已進入繳費期間，還沒開帳 去開帳單`,
+        `${Number(month.slice(5, 7))} 月 已進入繳費期間，還有帳單沒開 去開帳單`,
       );
       expect(row.querySelector('[data-testid="todo-value"]')).toBeNull();
       expect(row.getAttribute('href')).toBe(`/admin/payments?billingRun=month&month=${month}`);
@@ -703,7 +703,10 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       const controls = [...row.querySelectorAll('a[href^="tel:"], button')].filter(
         (n) => n.getAttribute('data-testid') !== 'call-phone',
       );
-      expect(controls.map((n) => n.getAttribute('data-testid'))).toEqual(['call-action', 'call-more']);
+      expect(controls.map((n) => n.getAttribute('data-testid'))).toEqual([
+        'call-action',
+        'call-more',
+      ]);
       expect(q('call-action')!.getAttribute('aria-label')).toBe('打給 林媽媽（母親）');
       expect(q('call-action')!.textContent!.trim()).toBe('');
       expect(q('call-more')!.getAttribute('aria-label')).toBe('甲 的更多動作');
@@ -1396,6 +1399,34 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(text('cancel-arrival-confirm')).toContain('出勤紀錄會一起刪掉');
     });
 
+    // #3212：後端把當天的卡全部拿掉；只拿掉畫面上那一張的話，另一張還讓他列在「到了」
+    it('E1：同一位學生當天兩張卡，取消到班後他不再是「到了」，別人不受影響', async () => {
+      const at = (studentId: string, checkinId: string) => ({
+        studentId,
+        checkedInAt: `${TODAY}T06:00:00Z`,
+        checkinId,
+      });
+      await setup({
+        expected: [missing('a', '甲'), missing('b', '乙')],
+        arrived: [at('a', 'k1'), at('a', 'k2'), at('b', 'k3')],
+      });
+      cancelMock.mockReturnValue(of(undefined));
+      expect(text('chapter-count')).toBe('到 2／2');
+
+      const cancelOfA = () =>
+        el().querySelector<HTMLButtonElement>(
+          '[data-testid="cancel-arrival"][aria-label="取消 甲 的到班"]',
+        );
+      cancelOfA()!.click();
+      fixture.detectChanges();
+      (q('cancel-arrival-yes') as HTMLButtonElement).click();
+      fixture.detectChanges();
+
+      expect(cancelMock).toHaveBeenCalledTimes(1);
+      expect(cancelOfA()).toBeNull();
+      expect(text('chapter-count')).toBe('到 1／2');
+    });
+
     it('E1 分章：依第一堂時間排、沒有第一堂的一章排最後；現在線落在還沒開始的第一章前（#2761 審核 3–4）', async () => {
       await setup({
         sessions: [
@@ -1656,7 +1687,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         fixture.detectChanges();
         expect(qa('todo-row-pending')).toHaveLength(0);
         expect(qa('todo-row')).toHaveLength(before);
-        expect(qa('todo-row').some((r) => r.textContent?.includes('還沒開帳'))).toBe(true);
+        expect(qa('todo-row').some((r) => r.textContent?.includes('還有帳單沒開'))).toBe(true);
       } finally {
         vi.useRealTimers();
       }
@@ -1675,7 +1706,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       late.next({ students: 0, invoicesAlreadyOpened: 30 });
       fixture.detectChanges();
       expect(qa('todo-row-pending')).toHaveLength(0);
-      expect(qa('todo-row').some((r) => r.textContent?.includes('還沒開帳'))).toBe(false);
+      expect(qa('todo-row').some((r) => r.textContent?.includes('還有帳單沒開'))).toBe(false);
     });
 
     it('下一堂晚到：先有一行同高的占位，來了換掉它', async () => {
