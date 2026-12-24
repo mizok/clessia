@@ -3,7 +3,7 @@ title: 學生報名
 summary: 管理員直接將學生加入開課班（跳過申請流程），適用現場報名、老生加報、特殊例外。
 category: spec
 status: active
-updated: 2026-12-11
+updated: 2026-12-24
 tags: [specs, admin, enrollment]
 ---
 
@@ -80,7 +80,8 @@ tags: [specs, admin, enrollment]
 - 每筆顯示：學生姓名、開課班、生效期間、繳費週期、狀態
 - 操作：
   - 編輯（修改生效期間、繳費週期）
-  - 終止報名（轉為 `withdrawal`，需填原因）
+  - 終止報名（轉為 `withdrawal`，需填原因；今天這班還有沒開始的課時多問「不上了／會上完再走」，#3277，
+    生效日見 [[rules/enrollment-rules]] 第 6 節第 7 點）
 
 ## 費用計算邏輯
 
