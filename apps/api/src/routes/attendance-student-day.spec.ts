@@ -121,7 +121,7 @@ describe('GET /api/attendance/student-day', () => {
     });
   });
 
-  it('報名查詢限定本 org、這個學生、active', async () => {
+  it('報名查詢限定本 org、這個學生、在籍狀態（#3217）', async () => {
     const fake = fakeSupabase(ROWS);
     await get(appWith(fake.client), `studentId=${STUDENT}&date=2026-10-01`);
 
@@ -129,9 +129,9 @@ describe('GET /api/attendance/student-day', () => {
       expect.arrayContaining([
         ['org_id', 'org-1'],
         ['student_id', STUDENT],
-        ['status', 'active'],
       ]),
     );
+    expect(fake.argsOf('enrollments', 'in')).toEqual([['status', ['active', 'withdrawal']]]);
     expect(fake.argsOf('leave_requests', 'eq')).toEqual(
       expect.arrayContaining([['org_id', 'org-1']]),
     );

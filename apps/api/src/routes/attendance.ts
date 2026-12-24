@@ -1277,7 +1277,8 @@ app.openapi(
       .select('class_id, effective_from, effective_to, classes!inner(name, campus_id)')
       .eq('org_id', orgId)
       .eq('student_id', studentId)
-      .eq('status', 'active');
+      .in('status', ENROLLED_STATUSES)
+      .or(ENROLLED_STATUS_OR);
     enrollmentQuery = applyCampusFilter(enrollmentQuery, 'classes.campus_id', getCampusScope(c));
 
     const { data: enrollmentRows, error: enrollmentError } = await enrollmentQuery;
@@ -1435,8 +1436,7 @@ app.openapi(
     // 在籍判定走 `isEnrolledOn`（#950）—— 跟課堂列表的在籍人數同一份規則，不在 SQL 裡
     // 另寫一份。撈這個班 active＋withdrawal 的報名（量級是一個班），在記憶體裡依課堂日期過濾（#953：
     // 退班不再靠 status 排除，上個月的課在這個月退班後名單不變）。
-    // ⚠️ 點名寫入的驗證（PUT 那支）是同一個前提；到班掃碼（lib/enrolled-events.ts）仍是
-    // `status = 'active'` —— 保留類，不在 #953 範圍。
+    // ⚠️ 點名寫入的驗證（PUT 那支）、到班掃碼、請假連動都是同一個前提（#3217）。
     const { data: classEnrollments } = await supabase
       .from('enrollments')
       .select(
