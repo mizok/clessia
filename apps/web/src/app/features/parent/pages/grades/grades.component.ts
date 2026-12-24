@@ -1,3 +1,4 @@
+import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
 import { NgTemplateOutlet } from '@angular/common';
@@ -78,7 +79,7 @@ const PAGE_SIZE = 100;
   ],
   templateUrl: './grades.component.html',
 })
-export class GradesComponent implements OnInit {
+export class GradesComponent implements OnInit, TabLifecycle {
   readonly page = input.required<RouteObj>();
 
   protected readonly childScope = inject(ChildScopeService);
@@ -163,7 +164,10 @@ export class GradesComponent implements OnInit {
   constructor() {
     effect(() => {
       const childId = this.childScope.activeChildId();
-      if (!childId) return;
+      // 同一個孩子不重來：常駐離開期間孩子被別頁換走又換回，回來時 effect 會再跑一次（#3195）——
+      // 那次不清篩選、不整頁重讀，交給 onTabResume 安靜重讀
+      if (!childId || childId === this.loadedChild) return;
+      this.loadedChild = childId;
       untracked(() => {
         // **換孩子 = 換一整組科目**，所以舊的課程篩選要一起丟掉（#703）。
         //
@@ -183,6 +187,18 @@ export class GradesComponent implements OnInit {
 
   ngOnInit(): void {
     this.childScope.load();
+  }
+
+  /** 上次整頁載入的孩子：換孩子的 effect 去重、onTabResume 判斷離開期間換了沒 */
+  private loadedChild: string | null = null;
+
+  /** 底部列分頁常駐（#3195）：這頁沒有自動刷新，離開時沒有東西要停 */
+  onTabPause(): void {}
+
+  /** 回來：同一個孩子就安靜重讀（篩選留著、不出骨架）；換了交給換孩子的 effect */
+  onTabResume(): void {
+    const childId = this.childScope.activeChildId();
+    if (childId && childId === this.loadedChild) this.load(childId, true);
   }
 
   protected onClassChange(name: string | null): void {
@@ -222,9 +238,12 @@ export class GradesComponent implements OnInit {
   /** 換孩子很快（A→B→A）時，上一個請求晚到不能蓋掉現在這個孩子的 —— 新的一發出就取消舊的（#1978） */
   private loadSub?: Subscription;
 
-  private load(childId: string): void {
-    this.loading.set(true);
-    this.failed.set(false);
+  /** `quiet`：不設讀取中（模板只在 `!loading()` 畫內容）、失敗留著舊的（#3195 常駐頁回來） */
+  private load(childId: string, quiet = false): void {
+    if (!quiet) {
+      this.loading.set(true);
+      this.failed.set(false);
+    }
 
     this.loadSub?.unsubscribe();
     this.loadSub = this.gradesService.list({ childId, pageSize: PAGE_SIZE }).subscribe({
@@ -239,6 +258,7 @@ export class GradesComponent implements OnInit {
         this.settled.set(true);
       },
       error: () => {
+        if (quiet) return;
         this.failed.set(true);
         this.loading.set(false);
         this.settled.set(true);

@@ -149,7 +149,7 @@
                         class="whitespace-nowrap"
                         [class.font-semibold]="s.state === 'came' || s.state === 'absent'"
                         [class.text-error-700]="s.state === 'absent'"
-                        [class.text-zinc-500]="s.state === 'cancelled'"
+                        [class.text-zinc-500]="s.state === 'cancelled' || s.state === 'untaken'"
                         [class.text-zinc-900]="s.state === 'came' || s.state === 'on_leave'"
                         data-testid="att-result"
                         >{{ resultLabel(s) }}</span

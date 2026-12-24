@@ -17,7 +17,7 @@ import { leavesConflict, toLeaveWindow, type LeaveWindow } from './leave-covers-
  *
  * **出勤連動的寫入也在這筆交易裡**（#2237）：原本 COMMIT 之後才同步，同步失敗回 500 但假已經在，
  * 重送撞 409、出勤永遠沒蓋到。「蓋到哪幾堂」在交易**外**用 PostgREST 算（只讀），交易裡只執行
- * `writeLeaveAttendance`／`deleteLeaveAttendance`。通知、稽核仍在 COMMIT 之後（交易裡不做對外 I/O）。
+ * `writeLeaveAttendance`／`revertLeaveAttendance`。通知、稽核仍在 COMMIT 之後（交易裡不做對外 I/O）。
  */
 
 export async function lockStudentLeaves(
@@ -194,6 +194,8 @@ export async function updateLeave(
 /**
  * 把這張假蓋到的課堂寫成 `on_leave`（#2237，跟請假同一筆交易）。`eventIds` 由呼叫端在交易外算好
  * （`routes/leaves.ts` 的 `planLeaveAttendance`）。覆蓋既有紀錄是業務規則允許的，理由見那支的註解。
+ *
+ * **蓋掉的原值記在 `replaced_*`**（#3228），撤假時還原。本來就是 `on_leave` 的那筆保留第一次記的原值。
  */
 export async function writeLeaveAttendance(
   db: Queryable,
@@ -201,22 +203,28 @@ export async function writeLeaveAttendance(
 ): Promise<void> {
   if (p.eventIds.length === 0) return;
   await db.query(
-    `insert into public.attendance_records
+    `insert into public.attendance_records as r
        (org_id, event_id, student_id, status, recorded_by, recorded_by_role)
      select $1::uuid, e, $2::uuid, 'on_leave', $3, 'system' from unnest($4::uuid[]) e
      on conflict (event_id, student_id) do update
        set status = excluded.status, recorded_by = excluded.recorded_by,
-           recorded_by_role = excluded.recorded_by_role
-       where public.attendance_records.org_id = $1::uuid`,
+           recorded_by_role = excluded.recorded_by_role,
+           replaced_status = case when r.status = 'on_leave' then r.replaced_status else r.status end,
+           replaced_by = case when r.status = 'on_leave' then r.replaced_by else r.recorded_by end,
+           replaced_by_role =
+             case when r.status = 'on_leave' then r.replaced_by_role else r.recorded_by_role end
+       where r.org_id = $1::uuid`,
     [p.orgId, p.studentId, p.recordedBy, [...p.eventIds]],
   );
 }
 
 /**
- * 撤銷這張假寫下的 `on_leave`（#2237，跟請假同一筆交易），回傳真的刪掉幾筆。`recordIds` 在交易外算好；
- * 「還沒點名」在這裡再判一次 —— 算完到寫之間有人點了名的話，那一筆維持不動。
+ * 撤銷這張假寫下的 `on_leave`（#2237，跟請假同一筆交易），回傳動了幾筆。`recordIds` 在交易外算好；
+ * 「還是 `on_leave`」在這裡再判一次 —— 算完到寫之間有人把他改成有來的話，那一筆維持不動。
+ *
+ * 請假前有紀錄的還原成原值，沒有的刪掉（#3228）。點過名的堂也一樣：假沒了，`on_leave` 就沒有依據。
  */
-export async function deleteLeaveAttendance(
+export async function revertLeaveAttendance(
   db: Queryable,
   orgId: string,
   studentId: string,
@@ -224,12 +232,20 @@ export async function deleteLeaveAttendance(
 ): Promise<number> {
   if (recordIds.length === 0) return 0;
   const { rows } = await db.query(
-    `delete from public.attendance_records r
-      where r.org_id = $1::uuid and r.student_id = $2::uuid and r.status = 'on_leave'
-        and r.id = any($3::uuid[])
-        and exists (select 1 from public.events e
-                     where e.id = r.event_id and e.org_id = $1::uuid and e.attendance_taken_at is null)
-     returning r.id`,
+    `with restored as (
+       update public.attendance_records r
+          set status = r.replaced_status, recorded_by = r.replaced_by,
+              recorded_by_role = r.replaced_by_role,
+              replaced_status = null, replaced_by = null, replaced_by_role = null
+        where r.org_id = $1::uuid and r.student_id = $2::uuid and r.status = 'on_leave'
+          and r.id = any($3::uuid[]) and r.replaced_status is not null
+       returning r.id),
+     cleared as (
+       delete from public.attendance_records r
+        where r.org_id = $1::uuid and r.student_id = $2::uuid and r.status = 'on_leave'
+          and r.id = any($3::uuid[]) and r.replaced_status is null
+       returning r.id)
+     select id from restored union all select id from cleared`,
     [orgId, studentId, [...recordIds]],
   );
   return rows.length;

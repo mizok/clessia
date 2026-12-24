@@ -74,8 +74,8 @@ import { PopupMenuComponent } from '@shared/components/popup-menu/popup-menu.com
 
 // Local
 import { StudentFormDialogComponent } from './student-form-dialog.component';
-import { printCheckinCards, printFailureMessage } from './checkin-cards';
-import { CheckinCardsService } from '@core/checkin-cards.service';
+import { printCheckinCards, printFailureMessage, skippedMessages } from './checkin-cards';
+import { CheckinCardsService, cardMenuState } from '@core/checkin-cards.service';
 import {
   PrintCardsDialogComponent,
   type PrintCardsDialogData,
@@ -87,7 +87,11 @@ import {
  */
 const FETCH_ALL_PAGE_SIZE = 100;
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
-import { CampusContextService, campusScopeText, type CampusUse } from '@core/campus-context.service';
+import {
+  CampusContextService,
+  campusScopeText,
+  type CampusUse,
+} from '@core/campus-context.service';
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
 import { AuditLogDialogComponent } from '@shared/components/audit-log-dialog/audit-log-dialog.component';
 import { ChapterHeadComponent } from '@shared/components/chapter-head/chapter-head.component';
@@ -227,6 +231,9 @@ export class StudentsPage implements OnInit, TabLifecycle {
    * 單一分校：「景美分校 · 國三 11、國二 10。」（各年級人數，吃搜尋與其他篩選、不吃年級，同章頭）
    */
   protected readonly campusLine = computed(() => {
+    // 換分校後、新數字回來前先空著：新分校名不能配上一間的人數（#3220）
+    const of = this.summaryCampus();
+    if (of !== undefined && of !== this.campusCtx.id()) return null;
     const name = this.campusCtx.name();
     if (this.campusCtx.id() === null) {
       return campusScopeText(this.refData.campuses(), this.summary().campusCounts, {
@@ -240,6 +247,8 @@ export class StudentsPage implements OnInit, TabLifecycle {
       .map((g) => `${GRADE_LEVEL_LABELS[g.grade]} ${g.count}`);
     return grades.length > 0 ? `${name} · ${grades.join('、')}。` : name;
   });
+  /** `summary` 是哪一間分校的（null＝全部；undefined＝還沒讀過） */
+  private readonly summaryCampus = signal<string | null | undefined>(undefined);
   protected readonly total = signal(0);
   /** 預設只列在籍（A6 名冊沒有「停用」；要看停用的人在篩選面板第三列，#1314 SL 裁定） */
   protected readonly statusFilter = signal<StudentStatusFilter>('active');
@@ -381,7 +390,8 @@ export class StudentsPage implements OnInit, TabLifecycle {
     const scope = this.narrowed() ? `符合篩選的 ${this.total()} 位` : `全部 ${this.total()} 位`;
     const issuing =
       this.canIssueCards &&
-      (this.cardFilter() === 'without' || this.students().some((s) => s.hasActiveCard === false));
+      (this.cardFilter() === 'without' ||
+        this.students().some((s) => s.hasActiveCard === false && !s.cardBlockedReason));
     const verb = issuing ? '發卡並列印' : '列印到班卡';
     return { label: `${verb}（${scope}）`, short: `${verb} · ${this.total()} 位` };
   });
@@ -502,7 +512,8 @@ export class StudentsPage implements OnInit, TabLifecycle {
 
   /** #2651 D H7：輸入框外按「/」跳到搜尋（對話框、輸入框裡的「/」照打字） */
   protected focusSearchOnSlash(event: KeyboardEvent): void {
-    if (!this.tabActive || event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!this.tabActive || event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey)
+      return;
     const target = event.target as HTMLElement | null;
     if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
       return;
@@ -531,7 +542,8 @@ export class StudentsPage implements OnInit, TabLifecycle {
       ...(this.canPrintCards
         ? [
             {
-              label: '列印到班卡',
+              // 不用到班卡的學生反灰，原因寫在旁邊（#3241）
+              ...cardMenuState('列印到班卡', student.cardBlockedReason),
               icon: 'pi pi-qrcode',
               // 手機砍（#3155 盤點表：要列印）
               styleClass: 'max-[640.02px]:hidden',
@@ -709,6 +721,7 @@ export class StudentsPage implements OnInit, TabLifecycle {
             this.students.set(res.data);
             this.total.set(res.meta.total);
             this.summary.set(res.summary);
+            this.summaryCampus.set(this.campusCtx.id());
             this.loading.set(false);
           },
           { rows: this.reloadRows },
@@ -804,13 +817,8 @@ export class StudentsPage implements OnInit, TabLifecycle {
     // 卡的代碼由後端發（有卡重印同一張、沒卡開新的，#1100 #42）
     const load = async () => {
       const res = await firstValueFrom(this.checkinCards.print(students.map((s) => s.id)));
-      // 這批裡已停用的人後端略過（#2706）：說是誰，行政才知道那張卡為什麼沒印
-      if (res.skipped?.length) {
-        this.messageService.add({
-          severity: 'info',
-          summary: `略過 ${res.skipped.length} 位已停用的學生`,
-          detail: res.skipped.map((s) => s.studentName).join('、'),
-        });
+      for (const message of skippedMessages(res.skipped ?? [])) {
+        this.messageService.add({ severity: 'info', ...message });
       }
       return res.data.map((c) => ({ name: c.studentName, code: c.code }));
     };

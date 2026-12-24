@@ -22,6 +22,8 @@ interface ArrivalSession {
   classId: string;
   campusId: string | null;
   eventDate: string;
+  /** 請假、這堂不用到的人：有卡也算請假，不算到班（一人只歸一類，紀錄優先於卡，#3215） */
+  excusedStudentIds: ReadonlySet<string>;
 }
 
 /**
@@ -44,7 +46,12 @@ export async function annotateArrivals<T extends ArrivalSession>(
   sessions: readonly T[],
 ): Promise<
   | {
-      data: Array<T & { attendanceMode: AttendanceMode; checkedInCount: number | null }>;
+      data: Array<
+        Omit<T, 'excusedStudentIds'> & {
+          attendanceMode: AttendanceMode;
+          checkedInCount: number | null;
+        }
+      >;
       error: null;
     }
   | { data: null; error: { message: string } }
@@ -58,7 +65,10 @@ export async function annotateArrivals<T extends ArrivalSession>(
   const withMode = sessions.map((s) => ({ ...s, attendanceMode: modes.modeOf(s.campusId) }));
   const daily = withMode.filter((s) => s.attendanceMode === 'daily_checkin');
   if (daily.length === 0) {
-    return { data: withMode.map((s) => ({ ...s, checkedInCount: null })), error: null };
+    return {
+      data: withMode.map(({ excusedStudentIds: _, ...s }) => ({ ...s, checkedInCount: null })),
+      error: null,
+    };
   }
 
   const classIds = [...new Set(daily.map((s) => s.classId))];
@@ -114,10 +124,10 @@ export async function annotateArrivals<T extends ArrivalSession>(
   }
 
   return {
-    data: withMode.map((s) => {
+    data: withMode.map(({ excusedStudentIds, ...s }) => {
       if (s.attendanceMode !== 'daily_checkin') return { ...s, checkedInCount: null };
       const arrived = enrollments.filter((e) => {
-        if (e.class_id !== s.classId) return false;
+        if (e.class_id !== s.classId || excusedStudentIds.has(e.student_id)) return false;
         if (
           !isEnrolledOn(
             { effectiveFrom: e.effective_from, effectiveTo: e.effective_to },

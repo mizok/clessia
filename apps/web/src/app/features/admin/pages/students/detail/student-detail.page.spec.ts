@@ -412,6 +412,17 @@ describe('StudentDetailPage', () => {
         expect(el.querySelector('[role="listitem"]')!.getAttribute('title')).toBe('9/5（六） 到班');
       });
 
+      it('今天還沒上的那格：title 寫「還沒到」，不寫「還沒到那天」（#3213）', async () => {
+        Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+          value: signal('2026-10-17'),
+        });
+        const el = await renderWithEnrollment();
+        const titles = [...el.querySelectorAll('[role="listitem"]')].map((c) =>
+          c.getAttribute('title'),
+        );
+        expect(titles.at(-1)).toBe('10/17（六） 還沒到');
+      });
+
       it('月份標頭常駐、旁邊摘要（0 的不寫）', async () => {
         const el = await renderWithEnrollment();
         const heads = [...el.querySelectorAll('[data-testid="att-month"]')].map(
@@ -867,6 +878,29 @@ describe('StudentDetailPage', () => {
       other.detectChanges();
       await other.whenStable();
       expect(page(other).cardText()).toBe(text);
+    });
+
+    // #3241：上課分校全是隨堂點名的學生不發卡；之前發的卡還有效就照寫，才知道有卡可以作廢
+    it.each([
+      [null, '這間分校採隨堂點名，不用到班卡'],
+      [
+        { last4: 'CDEF', issuedAt: '2026-10-02T03:00:00Z' },
+        '末四碼 CDEF · 2026/10/02 發卡（這間分校採隨堂點名，不用到班卡）',
+      ],
+    ])('純隨堂學生：到班卡欄寫原因、補發反灰、作廢照常（有效卡 %o）', async (active, text) => {
+      checkinCardsMock.get.mockReturnValueOnce(
+        of({ active, hasAnyCard: !!active, cardBlockedReason: 'PER_SESSION_ONLY' }) as never,
+      );
+      const other = TestBed.createComponent(StudentDetailPage);
+      other.detectChanges();
+      await other.whenStable();
+      expect(page(other).cardText()).toBe(text);
+      const items = page(other).menuItems() as Array<{ label?: string; disabled?: boolean }>;
+      expect(items.find((i) => i.label?.startsWith('補發到班卡'))).toMatchObject({
+        label: '補發到班卡（這間分校採隨堂點名，不用到班卡）',
+        disabled: true,
+      });
+      expect(items.find((i) => i.label === '作廢到班卡')?.disabled).toBeFalsy();
     });
 
     it('讀不到：講讀不到，不假裝沒卡', async () => {

@@ -156,14 +156,21 @@ describe('StudentViewComponent', () => {
       (component as any).rawStudents.set([student('s1', 'sch-a'), student('s2', 'sch-b')]);
     });
 
-    // #3081 計畫席 12-17：手機（<640）匯出不進搜尋列，排在條件 chip 列後面、寫出「匯出」兩字（文字鈕）
-    it('手機的匯出仍按得到：在條件 chip 列後面，鈕上有「匯出」字', () => {
+    // #3204 手機減法：匯出收進搜尋列的 ⋯，工具列那顆只在桌機
+    it('手機：匯出在搜尋列的 ⋯ 裡，按了開匯出面板', () => {
       fixture.detectChanges();
       const el = fixture.nativeElement as HTMLElement;
-      const toggle = el.querySelector<HTMLElement>('[data-testid="export-toggle"]')!;
-      const chips = el.querySelector('[data-testid="filter-bar-conditions"]')!;
-      expect(toggle.textContent!.trim()).toBe('匯出');
-      expect(chips.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(el.querySelector('[data-testid="export-toggle"]')!.classList).toContain(
+        'max-[640.02px]:hidden',
+      );
+      const more = el.querySelector('[data-testid="grades-page-menu-mobile"]')!;
+      expect(more.closest('.filter-bar__search')).not.toBeNull();
+      const show = vi.fn();
+      el.querySelector<HTMLElement>('[data-testid="export-panel"]')!.showPopover = show;
+      const items = component['mobileMenuItems'];
+      expect(items.map((i) => i.label)).toEqual(['匯出']);
+      items[0]!.command!({});
+      expect(show).toHaveBeenCalled();
     });
 
     it('匯出面板是原生 popover（A6 .xp，同報表／帳單／餐費）：觸發鈕指向它', () => {

@@ -45,7 +45,7 @@ function fakeSupabase(rows: Record<string, Array<Record<string, any>>>) {
     from(table: string) {
       const filters: Array<[string, unknown[]]> = [];
       const query: Record<string, unknown> = {};
-      for (const m of ['select', 'eq', 'lt', 'lte', 'gt', 'gte', 'order', 'limit']) {
+      for (const m of ['select', 'eq', 'or', 'lt', 'lte', 'gt', 'gte', 'order', 'limit']) {
         query[m] = () => query;
       }
       query['in'] = (column: string, values: unknown[]) => {
@@ -85,6 +85,7 @@ const ROWS = {
     {
       student_id: STUDENT,
       class_id: 'math-c1',
+      status: 'active',
       effective_from: '2026-09-01',
       effective_to: null,
       classes: { name: '數學（c1）', campus_id: 'c1' },
@@ -92,6 +93,7 @@ const ROWS = {
     {
       student_id: STUDENT,
       class_id: 'eng-c2',
+      status: 'active',
       effective_from: '2026-09-01',
       effective_to: null,
       classes: { name: '英文（c2）', campus_id: 'c2' },

@@ -1,5 +1,6 @@
-import { Component } from '@angular/core';
+import { Component, inject } from '@angular/core';
 
+import { CampusContextService } from '@core/campus-context.service';
 import { CheckinStationComponent } from '@shared/components/checkin-station/checkin-station.component';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 
@@ -9,4 +10,7 @@ import { PageOpenComponent } from '@shared/components/page-open/page-open.compon
   imports: [PageOpenComponent, CheckinStationComponent],
   templateUrl: './checkin.page.html',
 })
-export class CheckinPage {}
+export class CheckinPage {
+  /** 日常頁：頂欄只有單一分校可選，掃出來的卡一定指名分校（#3212） */
+  protected readonly campus = inject(CampusContextService).use();
+}

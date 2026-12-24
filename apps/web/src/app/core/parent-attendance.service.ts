@@ -94,8 +94,8 @@ export interface ParentAttendanceDaysResponse {
 
 /** `GET /api/me/attendance/checkins`（#1075）：每日到班時間＋哪些分校是日到班 */
 export interface ParentCheckinsResponse {
-  /** 每一次到班：日期與台北時間 `HH:mm` */
-  data: Array<{ date: string; time: string }>;
+  /** 每一次到班：日期與台北時間 `HH:mm`；`null`＝只有人工標記的卡，沒有到班時刻（#3213） */
+  data: Array<{ date: string; time: string | null; recordedByRole: ManualRole }>;
   /** 孩子報過名的分校裡，生效模式是日到班的那些 */
   dailyCheckinCampusIds: string[];
   /** 每一張卡（跨校那天有兩張）；`campusId` null＝沒指名分校、蓋得到當天每一堂（#2863） */
@@ -106,9 +106,13 @@ export interface ParentCheckinsResponse {
   attendanceResponsible: 'admin' | 'teacher';
 }
 
+/** 人工標記是誰按的；掃碼是 `null` */
+export type ManualRole = 'admin' | 'teacher' | null;
+
 export interface ParentCheckinCard {
   date: string;
-  time: string;
+  time: string | null;
+  recordedByRole: ManualRole;
   campusId: string | null;
   campusName: string | null;
 }

@@ -551,6 +551,41 @@ describe('DashboardComponent（A6 p-dashboard）', () => {
   });
 
   // #1983：骨架只蓋清單，標題列不跟著換孩子重建 —— appTextSwap 才播得出來
+  describe('分頁常駐（#3195）', () => {
+    it('pause：回前景（超過 5 分）不重讀；resume：安靜重讀一次——課表不回骨架', () => {
+      create();
+      const page = fixture.componentInstance;
+      const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6 * 60_000);
+      try {
+        page.onTabPause();
+        const before = calls['sessions'];
+        document.dispatchEvent(new Event('visibilitychange'));
+        fixture.detectChanges();
+        expect(calls['sessions']).toBe(before);
+
+        page.onTabResume();
+        fixture.detectChanges();
+        expect(calls['sessions']).toBe(before + 1);
+        expect(el().querySelector('app-skeleton')).toBeNull();
+      } finally {
+        visible.mockRestore();
+        now.mockRestore();
+      }
+    });
+
+    it('離開期間換了孩子：回來看到的是新孩子的資料', () => {
+      const asked: string[] = [];
+      create({ sessions: (childId) => (asked.push(childId), of({ data: [ses(TODAY)] })) });
+      const page = fixture.componentInstance;
+      page.onTabPause();
+      activeChildId.set('child-2');
+      page.onTabResume();
+      fixture.detectChanges();
+      expect(asked.at(-1)).toBe('child-2');
+    });
+  });
+
   describe('換孩子時標題列換字（#1983）', () => {
     afterEach(() => {
       vi.unstubAllGlobals();

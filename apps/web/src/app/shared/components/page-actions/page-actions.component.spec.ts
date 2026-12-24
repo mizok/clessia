@@ -43,6 +43,8 @@ describe('PageActionsComponent', () => {
 
     expect(header?.textContent).toContain('新增課程');
     expect(dock?.textContent).toContain('新增課程');
+    // 左右滑翻頁靠這個標記把停靠列釘在頁上一起滑（#3200）
+    expect(dock?.hasAttribute('data-fixed-dock')).toBe(true);
   });
 
   // ── 沒有行動就不佔空間 ────────────────────────────────────────────────────

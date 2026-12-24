@@ -87,4 +87,13 @@ describe('TeacherNotificationsComponent', () => {
     expect(h1.textContent).toContain('1 則未讀，');
     expect(h1.textContent).not.toContain(RoutesCatalog.TEACHER_NOTIFICATIONS.label);
   });
+
+  // 收件匣安靜重抓的行為由共用件的 spec 守（reload）；這裡只驗殼有轉呼叫
+  it('分頁常駐回來（#3195）：收件匣重抓一次', () => {
+    announcementsServiceMock.inbox.mockClear();
+    fixture.componentInstance.onTabPause();
+    fixture.componentInstance.onTabResume();
+    expect(announcementsServiceMock.inbox).toHaveBeenCalledTimes(1);
+    expect(fixture.nativeElement.textContent).toContain('本週三停課');
+  });
 });
