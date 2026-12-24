@@ -128,7 +128,7 @@ describe('AttendancePage', () => {
   ) {
     activeChildId = signal<string | null>(null);
     activeChild = signal<{ id: string; name: string } | null>(null);
-    createLeaveMock = vi.fn(() => of({ data: { id: 'leave-1' } }));
+    createLeaveMock = vi.fn(() => of({ data: { skippedAttendedCount: 0 } }));
     checkinsMock = vi.fn(() => of(ck([], ['daily'])));
     todayMock = vi.fn(() => of({ data: [] as ParentSession[] }));
     toastMock = vi.fn();
@@ -944,6 +944,27 @@ describe('AttendancePage', () => {
       expect(dialog.textContent).not.toContain('這段時間的課都會標成請假');
       expect(dialog.querySelector('app-leave-form-dialog')).not.toBeNull();
       expect(dialog.querySelector('app-student-autocomplete')).toBeNull();
+    });
+
+    it('有幾堂已上過且出席：成功訊息多一句說幾堂沒改成請假；0 堂就不提（#3239）', async () => {
+      withChild();
+      const send = async (skippedAttendedCount: number) => {
+        createLeaveMock.mockReturnValueOnce(of({ data: { skippedAttendedCount } }));
+        toastMock.mockClear();
+        leaveButton()!.click();
+        await Promise.resolve();
+        fixture.detectChanges();
+        const form = fixture.debugElement.query((d) => d.name === 'app-leave-form-dialog')
+          .componentInstance as { startDate: Date; endDate: Date; submit: () => void };
+        form.startDate = new Date(2026, 9, 20);
+        form.endDate = new Date(2026, 9, 21);
+        form.submit();
+        fixture.detectChanges();
+        expect(toastMock).toHaveBeenCalledTimes(1);
+        return (toastMock.mock.calls[0]![0] as { detail?: string }).detail;
+      };
+      expect(await send(2)).toBe('有 2 堂已上過且出席，沒有改成請假');
+      expect(await send(0)).toBeUndefined();
     });
 
     it('送出成功：打家長端 API、關掉、toast「已登記 {孩子} {M/D} 請假」、重抓目前期間', async () => {

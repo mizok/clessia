@@ -214,6 +214,9 @@ export const LEAVE_DIALOG_CONTENT_STYLE: Record<string, string> = {
                         (change)="toggle(s.sessionId)"
                       />
                       <span class="font-semibold">{{ s.className }}</span>
+                      @if (s.campusName) {
+                        <small class="text-sm text-zinc-600">{{ s.campusName }}</small>
+                      }
                       <small class="ml-auto text-sm text-zinc-600 tabular-nums"
                         >{{ s.startTime?.slice(0, 5) }}–{{ s.endTime?.slice(0, 5) }}</small
                       >

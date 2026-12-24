@@ -254,7 +254,7 @@ describe('POST /api/me/leaves', () => {
     }
   });
 
-  // 計畫席 10-19 裁 (a)：家長只能把「沒有紀錄」或「缺席」翻成請假，老師點的出席不動
+  // 上過的課：家長只能把「沒有紀錄」或「缺席」翻成請假，已出席的不動（計畫席 10-19；擁有者 12-24 R41）
   it('補請：出席的堂維持出席、缺席的改成請假、沒有紀錄的改成請假；略過的堂數回在回應與稽核、通知不列', async () => {
     const db = seed({
       sessions: [
@@ -370,9 +370,124 @@ describe('POST /api/me/leaves', () => {
     await new Promise((r) => setTimeout(r, 0));
 
     expect(status).toBe(400);
-    expect(body.code).toBe('ALL_ATTENDED');
+    expect(body).toEqual({
+      error: '這段時間的課都已出席，要改請聯絡補習班',
+      code: 'ALL_ATTENDED',
+    });
     expectNothingWritten(db, { leaves: 0, records: 2 });
     expect(db.rows('attendance_records').map((r) => r['status'])).toEqual(['present', 'present']);
+  });
+
+  // #3239（擁有者 12-24 R41）：日到班下午刷卡，晚上 18:00 的課當下就是出席 —— 界線是課堂開始時間（台北）
+  describe('已出席的堂看開始了沒（#3239）', () => {
+    const attendedAt = async (now: string, status = 'present') => {
+      const db = seed({
+        sessions: [session('s-tonight', MATH, '2026-10-20')],
+        attendance_records: [
+          {
+            org_id: ORG,
+            student_id: MY_CHILD,
+            event_id: 'ev-s-tonight',
+            status,
+            recorded_by: 'kiosk',
+          },
+        ],
+      });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(now));
+      try {
+        const out = await submit({ startDate: '2026-10-20', endDate: '2026-10-20' }, db);
+        return { ...out, record: out.records[0]!['status'] };
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+
+    it('還沒開始（17:59）：可以請，出席改成請假、不算補請', async () => {
+      const out = await attendedAt('2026-10-20T17:59:00+08:00');
+      expect(out.status).toBe(201);
+      expect(out.body.data.skippedAttendedCount).toBe(0);
+      expect(out.record).toBe('on_leave');
+      expect(vi.mocked(notifyLeaveForAdmins).mock.calls[0]![1].retroactive).toBe(false);
+    });
+
+    it.each([
+      ['剛開始', '2026-10-20T18:00:00+08:00'],
+      ['上完了', '2026-10-20T21:00:00+08:00'],
+    ])('%s而且出席：擋，提示聯絡補習班，出席不動', async (_, now) => {
+      const out = await attendedAt(now);
+      expect(out.status).toBe(400);
+      expect(out.body).toEqual({
+        error: '這堂已出席，要改請聯絡補習班',
+        code: 'ALL_ATTENDED',
+      });
+      expect(out.leaves).toHaveLength(0);
+      expect(out.record).toBe('present');
+    });
+
+    it('已經開始但缺席：照舊可以補請', async () => {
+      const out = await attendedAt('2026-10-20T18:30:00+08:00', 'absent');
+      expect(out.status).toBe(201);
+      expect(out.record).toBe('on_leave');
+    });
+
+    it.each([
+      ['班表 19:00、當堂改到 14:00：已經開始，不動', '19:00:00', '14:00:00', 'present', 1],
+      ['班表 14:00、當堂改到 19:00：還沒開始，改成請假', '14:00:00', '19:00:00', 'on_leave', 0],
+    ])('當堂改過時間看改過的（現在 15:00）：%s', async (_, planned, actual, status, skipped) => {
+      const moved = session('s-moved', MATH, '2026-10-20');
+      const db = seed({
+        sessions: [
+          {
+            ...moved,
+            start_time: planned,
+            events: { event_date: '2026-10-20', start_time: actual, end_time: '21:00:00' },
+          },
+          session('s-tonight', MATH, '2026-10-20'),
+        ],
+        attendance_records: [
+          { org_id: ORG, student_id: MY_CHILD, event_id: 'ev-s-moved', status: 'present' },
+        ],
+      });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-10-20T15:00:00+08:00'));
+      let out: Awaited<ReturnType<typeof submit>>;
+      try {
+        out = await submit({ startDate: '2026-10-20', endDate: '2026-10-20' }, db);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(out.status).toBe(201);
+      expect(out.body.data.skippedAttendedCount).toBe(skipped);
+      expect(Object.fromEntries(out.records.map((r) => [r['event_id'], r['status']]))).toEqual({
+        'ev-s-moved': status,
+        'ev-s-tonight': 'on_leave',
+      });
+    });
+
+    it('同一天下午那堂上完出席、晚上那堂還沒開始：下午不動、晚上改成請假', async () => {
+      const db = seed({
+        attendance_records: ['ev-s-eng-1020', 'ev-s-math-1020'].map((event_id) => ({
+          org_id: ORG,
+          student_id: MY_CHILD,
+          event_id,
+          status: 'present',
+        })),
+      });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-10-20T17:00:00+08:00'));
+      let out: Awaited<ReturnType<typeof submit>>;
+      try {
+        out = await submit({ startDate: '2026-10-20', endDate: '2026-10-20' }, db);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(out.body.data.skippedAttendedCount).toBe(1);
+      expect(Object.fromEntries(out.records.map((r) => [r['event_id'], r['status']]))).toEqual({
+        'ev-s-eng-1020': 'present',
+        'ev-s-math-1020': 'on_leave',
+      });
+    });
   });
 
   it('兄弟姊妹在同一堂出席，不影響這個孩子（讀出勤只看這個孩子，不是整個 scope）', async () => {

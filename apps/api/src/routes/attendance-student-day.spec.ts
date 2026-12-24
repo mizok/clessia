@@ -133,21 +133,32 @@ describe('GET /api/attendance/student-day', () => {
     );
     expect(fake.argsOf('enrollments', 'in')).toEqual([['status', ['active', 'withdrawal']]]);
     expect(fake.argsOf('leave_requests', 'eq')).toEqual(
-      expect.arrayContaining([['org_id', 'org-1']]),
+      expect.arrayContaining([
+        ['org_id', 'org-1'],
+        ['student_id', STUDENT],
+      ]),
     );
-    // #970：請假單的學生名單來自「已套範圍的在籍查詢」，不是直接用參數
-    expect(fake.argsOf('leave_requests', 'in')).toEqual([['student_id', [STUDENT]]]);
   });
 
-  // 讀取端點照 middleware 的分校範圍收斂（c1：授權在 middleware 層成立，路由照用）
-  it('受分校限制的管理員：報名查詢帶上分校條件', async () => {
-    const fake = fakeSupabase(ROWS);
-    await get(
-      appWith(fake.client, { campusScope: ['c1'] }),
-      `studentId=${STUDENT}&date=2026-10-01`,
-    );
-
-    expect(fake.argsOf('enrollments', 'in')).toContainEqual(['classes.campus_id', ['c1']]);
+  // R17（#3279）；分校範圍（完全不在範圍 → 空）由 contract/attendance-scope-2493 對真 DB 守
+  it('校名：在兩間分校上課才標，只在一間的不標', async () => {
+    const enrollment = ROWS.enrollments[0]!;
+    const inCampus = (campus_id: string, name: string) => ({
+      ...enrollment,
+      classes: { ...enrollment.classes, campus_id, campuses: { name } },
+    });
+    const campusName = async (enrollments: unknown[]) => {
+      const { client } = fakeSupabase({ ...ROWS, enrollments });
+      const { body } = await get(appWith(client), `studentId=${STUDENT}&date=2026-10-01`);
+      return body['data'].sessions[0].campusName;
+    };
+    expect(await campusName([inCampus('c1', '文山')])).toBeNull();
+    expect(
+      await campusName([
+        inCampus('c1', '文山'),
+        { ...inCampus('c2', '景美'), class_id: 'english' },
+      ]),
+    ).toBe('文山');
   });
 
   it('沒有任何在讀的班 → 空的一天，不再查課堂', async () => {
