@@ -245,6 +245,15 @@ run('退班當天（#3277）', () => {
     expect(await records()).toEqual(['10:00 present']);
     expect(await rosterOf(morning)).toBe(1);
     expect(await rosterOf(evening)).toBe(0);
+    // 名單上沒有他，點名也寫不進去
+    const [late] = await q<{ event_id: string }>('select event_id from sessions where id = $1', [
+      evening,
+    ]);
+    const marked = await send('/api/attendance/batch', 'PATCH', {
+      eventId: late!.event_id,
+      updates: [{ studentId: fx.student, status: 'present' }],
+    });
+    expect(marked.status).toBe(400);
     expect(await scan()).toMatchObject({ status: 409, body: { code: 'WITHDRAWN' } });
   });
 
