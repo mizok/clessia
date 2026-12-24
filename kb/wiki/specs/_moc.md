@@ -162,7 +162,7 @@ Tags: `specs`, `admin`, `student-affairs`, `grades`
 
 ## [[specs/admin/student-affairs/leave|請假管理]]
 
-建立和查詢請假紀錄。請假只能由管理員建立，支援事後補請。
+建立和查詢請假紀錄。請假由管理員或家長建立，支援事後補請。
 
 Tags: `specs`, `admin`, `student-affairs`, `leave`
 
