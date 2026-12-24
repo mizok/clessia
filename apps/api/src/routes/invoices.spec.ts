@@ -381,253 +381,6 @@ function voidableRow(overrides: Record<string, unknown> = {}) {
 }
 
 /**
- * 作廢流程的預設劇本：撈得到帳單、沒有堂數包、update 成功回一列、解章回兩筆。
- * 撈帳單的第二次（作廢後回傳）回已作廢的版本。
- */
-function voidScenario(
-  opts: {
-    row?: Record<string, unknown> | null;
-    sessionPacks?: number;
-    updated?: unknown[];
-    updateError?: unknown;
-  } = {},
-) {
-  const row = opts.row === undefined ? voidableRow() : opts.row;
-  let invoiceReads = 0;
-  return chainFake((chain) => {
-    const ops = chain.calls.map(([m]) => m);
-    if (chain.table === 'invoices' && ops.includes('update')) {
-      return { data: opts.updated ?? [{ id: VOID_ID }], error: opts.updateError ?? null };
-    }
-    if (chain.table === 'invoices') {
-      invoiceReads += 1;
-      if (!row) return { data: null };
-      return {
-        data:
-          invoiceReads === 1
-            ? row
-            : { ...row, voided_at: '2026-09-30T08:00:00Z', voided_by: 'u1', void_reason: '開錯月' },
-      };
-    }
-    if (chain.table === 'session_packs') return { data: [], count: opts.sessionPacks ?? 0 };
-    if (chain.table === 'meal_records') return { data: [{ id: 'm1' }, { id: 'm2' }] };
-    return { data: null };
-  });
-}
-
-async function postVoid(client: unknown, reason: unknown = '開錯月') {
-  const res = await appWith(client).request(`/${VOID_ID}/void`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ reason }),
-  });
-  await new Promise((r) => setTimeout(r, 0)); // logAudit 是 fire-and-forget
-  return res;
-}
-
-describe('POST /api/invoices/{id}/void —— 前置檢查（使用者裁決 2026-09-30）', () => {
-  const invoiceUpdates = (fake: ReturnType<typeof chainFake>) =>
-    fake.chains.filter((c) => c.table === 'invoices' && fake.has(c, 'update'));
-
-  it('帳單不存在 → 404，什麼都不寫', async () => {
-    const fake = voidScenario({ row: null });
-    const res = await postVoid(fake.client);
-
-    expect(res.status).toBe(404);
-    expect(invoiceUpdates(fake)).toEqual([]);
-  });
-
-  it('已作廢 → 409 ALREADY_VOIDED（不可撤銷，也不能重複作廢）', async () => {
-    const fake = voidScenario({
-      row: voidableRow({ voided_at: '2026-09-01T00:00:00Z', voided_by: 'u9', void_reason: 'x' }),
-    });
-    const res = await postVoid(fake.client);
-
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe('ALREADY_VOIDED');
-    expect(invoiceUpdates(fake)).toEqual([]);
-  });
-
-  it('淨收款 > 0 → 409 NET_PAID_NONZERO，訊息帶金額並指出要先退款', async () => {
-    const fake = voidScenario({
-      row: voidableRow({
-        payment_records: [
-          { id: 'p1', kind: 'payment', amount: 1000, method: 'cash', paid_at: '2026-03-02' },
-        ],
-      }),
-    });
-    const res = await postVoid(fake.client);
-    const body = (await res.json()) as { code: string; error: string };
-
-    expect(res.status).toBe(409);
-    expect(body.code).toBe('NET_PAID_NONZERO');
-    expect(body.error).toContain('1,000');
-    expect(body.error).toContain('退款');
-    expect(invoiceUpdates(fake)).toEqual([]);
-  });
-
-  // 裁決 A：退多了 = 還欠家長錢
-  it('淨收款 < 0 也 → 409 NET_PAID_NONZERO', async () => {
-    const fake = voidScenario({
-      row: voidableRow({
-        payment_records: [
-          { id: 'p1', kind: 'payment', amount: 1000, method: 'cash', paid_at: '2026-03-02' },
-          { id: 'p2', kind: 'refund', amount: 1500, method: 'cash', paid_at: '2026-03-03' },
-        ],
-      }),
-    });
-    const res = await postVoid(fake.client);
-
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe('NET_PAID_NONZERO');
-    expect(invoiceUpdates(fake)).toEqual([]);
-  });
-
-  // 裁決 D：這條只有 API 這一層，DB 沒有 trigger
-  it('明細連到堂數包 → 409 HAS_SESSION_PACK，訊息說要先處理堂數包', async () => {
-    const fake = voidScenario({ sessionPacks: 1 });
-    const res = await postVoid(fake.client);
-    const body = (await res.json()) as { code: string; error: string };
-
-    expect(res.status).toBe(409);
-    expect(body.code).toBe('HAS_SESSION_PACK');
-    expect(body.error).toContain('堂數包');
-    expect(invoiceUpdates(fake)).toEqual([]);
-
-    // 查的是這張帳單的明細 id，不是整個組織
-    const packQuery = fake.chains.find((c) => c.table === 'session_packs');
-    expect(packQuery && fake.argsOf(packQuery, 'in')).toEqual([
-      ['invoice_item_id', ['item-tuition', 'item-meal']],
-    ]);
-  });
-
-  it('理由空白 → 400，什麼都不寫', async () => {
-    const fake = voidScenario();
-    const res = await postVoid(fake.client, '   ');
-
-    expect(res.status).toBe(400);
-    expect(invoiceUpdates(fake)).toEqual([]);
-  });
-
-  // 檢查後、寫入前被別人先作廢了：條件式 update 回 0 列
-  it('update 回 0 列（競態）→ 409 ALREADY_VOIDED', async () => {
-    const fake = voidScenario({ updated: [] });
-    const res = await postVoid(fake.client);
-
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe('ALREADY_VOIDED');
-  });
-
-  // 檢查後、寫入前插進一筆收款：DB trigger RAISE。回 409 而不是 500 —— 這是業務衝突
-  it('DB trigger 拒絕（競態）→ 409 VOID_REJECTED', async () => {
-    const fake = voidScenario({ updateError: { code: '23514', message: 'net paid 100' } });
-    const res = await postVoid(fake.client);
-
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe('VOID_REJECTED');
-  });
-});
-
-describe('POST /api/invoices/{id}/void —— 成功', () => {
-  it('條件式寫入三欄：只在 voided_at 仍為空時生效，理由去頭尾空白', async () => {
-    const fake = voidScenario();
-    const res = await postVoid(fake.client, '  開錯月  ');
-
-    expect(res.status).toBe(200);
-    const update = fake.chains.find((c) => c.table === 'invoices' && fake.has(c, 'update'));
-    expect(update && fake.argsOf(update, 'update')).toEqual([
-      [
-        expect.objectContaining({
-          voided_by: 'u1',
-          void_reason: '開錯月',
-          voided_at: expect.any(String),
-        }),
-      ],
-    ]);
-    expect(update && fake.argsOf(update, 'is')).toEqual([['voided_at', null]]);
-    expect(update && fake.argsOf(update, 'eq')).toEqual(
-      expect.arrayContaining([
-        ['id', VOID_ID],
-        ['org_id', '00000000-0000-0000-0000-0000000000aa'],
-      ]),
-    );
-  });
-
-  // 裁決 B：作廢 = 收費項回到未開帳。只解**餐費** item 的章 —— 學費靠查衍生列，不用解
-  it('解除這張帳單餐費明細的蓋章，只動餐費那幾個 item', async () => {
-    const fake = voidScenario();
-    await postVoid(fake.client);
-
-    const release = fake.chains.find((c) => c.table === 'meal_records');
-    expect(release && fake.argsOf(release, 'update')).toEqual([[{ invoice_item_id: null }]]);
-    expect(release && fake.argsOf(release, 'in')).toEqual([['invoice_item_id', ['item-meal']]]);
-  });
-
-  it('沒有餐費明細就不碰 meal_records', async () => {
-    const fake = voidScenario({
-      row: voidableRow({
-        invoice_items: [{ id: 'item-tuition', type: 'tuition', amount: 3000 }],
-        payment_records: [],
-      }),
-    });
-    await postVoid(fake.client);
-
-    expect(fake.chains.some((c) => c.table === 'meal_records')).toBe(false);
-  });
-
-  it('寫一列稽核：resource_type invoice、action invoice.void、記下理由', async () => {
-    const fake = voidScenario();
-    await postVoid(fake.client);
-
-    const audit = fake.chains.find((c) => c.table === 'audit_logs');
-    expect(audit && fake.argsOf(audit, 'insert')).toEqual([
-      [
-        expect.objectContaining({
-          resource_type: 'invoice',
-          resource_id: VOID_ID,
-          action: 'invoice.void',
-          details: expect.objectContaining({ reason: '開錯月', mealRecordsReleased: 2 }),
-        }),
-      ],
-    ]);
-  });
-
-  it('回傳作廢後的帳單：status void、帶作廢資訊、金額照算', async () => {
-    const fake = voidScenario();
-    const res = await postVoid(fake.client);
-    const { data } = (await res.json()) as {
-      data: {
-        status: string;
-        voidedAt: string;
-        voidedBy: string;
-        voidReason: string;
-        total: number;
-      };
-    };
-
-    expect(data).toMatchObject({
-      status: 'void',
-      voidedAt: '2026-09-30T08:00:00Z',
-      voidedBy: 'u1',
-      voidReason: '開錯月',
-      total: 3900,
-    });
-  });
-
-  // 死在作廢之後、解章之前 → 重按一次要能補解章（冪等），否則餐費永遠卡在作廢單上
-  it('已作廢時仍補做一次解章（重試路徑）', async () => {
-    const fake = voidScenario({
-      row: voidableRow({ voided_at: '2026-09-01T00:00:00Z', voided_by: 'u1', void_reason: 'x' }),
-    });
-    const res = await postVoid(fake.client);
-
-    expect(res.status).toBe(409);
-    const release = fake.chains.find((c) => c.table === 'meal_records');
-    expect(release && fake.argsOf(release, 'in')).toEqual([['invoice_item_id', ['item-meal']]]);
-  });
-});
-
-/**
  * 作廢單凍結：API 這層給看得懂的 409，DB trigger 兜底。
  *（原本還有催繳那支，#1625 連端點一起拿掉了。）
  */
@@ -678,6 +431,48 @@ describe('GET /api/invoices/:id/meal-records', () => {
     const res = await appWith(fake.client).request(`/${VOID_ID}/meal-records`);
     expect(res.status).toBe(500);
     expect(fake.chains.some((c) => c.table === 'meal_records')).toBe(true);
+  });
+});
+
+// 作廢本身（擋下、重開、移除、解章）對真資料庫驗：contract/void-invoice-3296.contract.ts
+describe('待繳費報名的學費不能單獨刪掉（#3296）', () => {
+  const ITEM = '00000000-0000-0000-0000-000000000077';
+  const item = (id: string, status: string, enrollment = 'e1') => ({
+    id,
+    type: 'tuition',
+    amount: 1000,
+    enrollment_id: enrollment,
+    enrollments: { status },
+  });
+  const drop = async (items: unknown[]) => {
+    const fake = chainFake((chain) =>
+      chain.table === 'invoices'
+        ? { data: voidableRow({ invoice_items: items }) }
+        : chain.table === 'invoice_items'
+          ? { data: { type: 'tuition' } }
+          : {},
+    );
+    const res = await appWith(fake.client).request(`/${VOID_ID}/items/${ITEM}`, {
+      method: 'DELETE',
+    });
+    return {
+      status: res.status,
+      code: ((await res.json()) as { code?: string }).code,
+      deleted: fake.chains.filter((c) => fake.has(c, 'delete')).length,
+    };
+  };
+
+  it('唯一一筆：409 PENDING_ENROLLMENT，沒有刪', async () => {
+    expect(
+      await drop([item(ITEM, 'pending_payment'), item('other', 'pending_payment', 'e2')]),
+    ).toEqual({ status: 409, code: 'PENDING_ENROLLMENT', deleted: 0 });
+  });
+
+  it('同一筆報名還有別的明細、或已經是正式學生：照刪', async () => {
+    expect(
+      await drop([item(ITEM, 'pending_payment'), item('other', 'pending_payment')]),
+    ).toMatchObject({ status: 200, deleted: 1 });
+    expect(await drop([item(ITEM, 'active')])).toMatchObject({ status: 200, deleted: 1 });
   });
 });
 

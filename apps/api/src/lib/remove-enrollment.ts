@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 import type { Queryable } from './identity-sql';
 import { withTx } from './pg-tx';
@@ -138,6 +138,14 @@ export async function planRemoval(
 
 const REASON = '移除報名';
 
+/** 移除被擋時的說明；家長回報與帳單調整先處理完還能再移除，另外兩種只能走退班 */
+export const REMOVAL_BLOCK_MESSAGE: Record<RemovalBlock, string> = {
+  paid: '這筆報名收過錢，請改用退班或退費',
+  reported: '家長回報已轉帳，請先到帳單確認有沒有收到',
+  attended: '這位學生已經來上過課，請改用退班',
+  adjustment: '拿掉這班後帳單會變成負數，請先到帳單改人工調整的金額',
+};
+
 export type RemoveResult =
   | {
       readonly ok: true;
@@ -155,87 +163,97 @@ export type RemoveResult =
  */
 export async function removeEnrollment(
   pool: Pool,
-  input: {
-    readonly orgId: string;
-    readonly enrollmentId: string;
-    readonly userId: string;
-    readonly today: string;
-  },
+  input: RemoveEnrollmentInput,
 ): Promise<RemoveResult> {
-  const { orgId, enrollmentId, userId } = input;
+  return withTx(pool, (db) => removeEnrollmentInTx(db, input));
+}
+
+export interface RemoveEnrollmentInput {
+  readonly orgId: string;
+  readonly enrollmentId: string;
+  readonly userId: string;
+  readonly today: string;
+  /** 寫進帳單作廢原因與報名狀態原因；不給就是「移除報名」 */
+  readonly reason?: string;
+}
+
+/** `removeEnrollment` 的本體，跑在呼叫端給的交易裡（作廢帳單選「他不報了」，#3296）。被擋時什麼都還沒寫 */
+export async function removeEnrollmentInTx(
+  db: PoolClient,
+  input: RemoveEnrollmentInput,
+): Promise<RemoveResult> {
+  const { orgId, enrollmentId, userId, reason = REASON } = input;
   const ids = [orgId, enrollmentId];
-  return withTx(pool, async (db): Promise<RemoveResult> => {
-    // 先鎖帳單再鎖報名：跟收款同一個順序（收款鎖帳單、再轉報名狀態），免得互等
-    const lockInvoices = () =>
-      db.query(
-        `select i.id from public.invoices i
+  // 先鎖帳單再鎖報名：跟收款同一個順序（收款鎖帳單、再轉報名狀態），免得互等
+  const lockInvoices = () =>
+    db.query(
+      `select i.id from public.invoices i
           where i.org_id = $1::uuid
             and exists (select 1 from public.invoice_items ii
                          where ii.invoice_id = i.id and ii.enrollment_id = $2::uuid)
           order by i.id for update`,
-        ids,
-      );
-    await lockInvoices();
-    const locked = await db.query(
-      `select 1 from public.enrollments
+      ids,
+    );
+  await lockInvoices();
+  const locked = await db.query(
+    `select 1 from public.enrollments
         where org_id = $1::uuid and id = $2::uuid and status not in ('withdrawal', 'void')
           for update`,
-      ids,
-    );
-    if (locked.rows.length === 0) return { ok: false, reason: 'changed' };
-    // 等鎖的時候可能剛開了一張新的（開帳會鎖報名）
-    await lockInvoices();
+    ids,
+  );
+  if (locked.rows.length === 0) return { ok: false, reason: 'changed' };
+  // 等鎖的時候可能剛開了一張新的（開帳會鎖報名）
+  await lockInvoices();
 
-    const plan = await planRemoval(db, orgId, enrollmentId);
-    if (plan.blocked) return { ok: false, reason: plan.blocked };
+  const plan = await planRemoval(db, orgId, enrollmentId);
+  if (plan.blocked) return { ok: false, reason: plan.blocked };
 
-    const packs = await db.query(
-      'delete from public.session_packs where org_id = $1::uuid and enrollment_id = $2::uuid',
-      ids,
-    );
-    const of = (action: RemovalInvoice['action']) =>
-      plan.invoices.filter((i) => i.action === action).map((i) => i.id);
-    await db.query(
-      `delete from public.invoice_items ii using public.invoices i
+  const packs = await db.query(
+    'delete from public.session_packs where org_id = $1::uuid and enrollment_id = $2::uuid',
+    ids,
+  );
+  const of = (action: RemovalInvoice['action']) =>
+    plan.invoices.filter((i) => i.action === action).map((i) => i.id);
+  await db.query(
+    `delete from public.invoice_items ii using public.invoices i
         where i.id = ii.invoice_id and i.org_id = $1::uuid and ii.enrollment_id = $2::uuid
           and i.id = any($3::uuid[])`,
-      [...ids, of('trim')],
-    );
-    await db.query(
-      `update public.invoices set voided_at = now(), voided_by = $3, void_reason = $4
+    [...ids, of('trim')],
+  );
+  await db.query(
+    `update public.invoices set voided_at = now(), voided_by = $3, void_reason = $4
         where org_id = $1::uuid and id = any($2::uuid[]) and voided_at is null`,
-      [orgId, of('void'), userId, REASON],
-    );
-    const attendance = await db.query(
-      `delete from public.attendance_records
+    [orgId, of('void'), userId, reason],
+  );
+  const attendance = await db.query(
+    `delete from public.attendance_records
         where org_id = $1::uuid and id in (select ar.id ${ATTENDANCE_OF_ENROLLMENT})`,
-      ids,
-    );
-    const requests = await db.query(
-      `update public.enrollment_requests set status = 'cancelled'
+    ids,
+  );
+  const requests = await db.query(
+    `update public.enrollment_requests set status = 'cancelled'
         where org_id = $1::uuid and enrollment_id = $2::uuid
           and status in ('pending', 'waitlist', 'awaiting_payment', 'completed')`,
-      ids,
-    );
-    // 續報申請掛在這筆報名上，報名沒了就沒有人會去處理它
-    await db.query(
-      `update public.renewal_requests
+    ids,
+  );
+  // 續報申請掛在這筆報名上，報名沒了就沒有人會去處理它
+  await db.query(
+    `update public.renewal_requests
           set status = 'resolved', resolved_by = $3, resolved_at = now(), resolution_note = $4
         where org_id = $1::uuid and enrollment_id = $2::uuid and status = 'pending'`,
-      [...ids, userId, REASON],
-    );
-    await db.query(
-      `update public.enrollments
+    [...ids, userId, reason],
+  );
+  await db.query(
+    `update public.enrollments
           set status = 'void', status_changed_at = $3::date, status_reason = $4
         where org_id = $1::uuid and id = $2::uuid`,
-      [...ids, input.today, REASON],
-    );
-    return {
-      ok: true,
-      invoices: plan.invoices,
-      attendanceCleared: attendance.rowCount ?? 0,
-      packsRemoved: packs.rowCount ?? 0,
-      requestsCancelled: requests.rowCount ?? 0,
-    };
-  });
+    [...ids, input.today, reason],
+  );
+  return {
+    ok: true,
+    invoices: plan.invoices,
+    attendanceCleared: attendance.rowCount ?? 0,
+    packsRemoved: packs.rowCount ?? 0,
+    requestsCancelled: requests.rowCount ?? 0,
+  };
 }

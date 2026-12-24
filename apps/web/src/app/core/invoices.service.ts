@@ -43,6 +43,30 @@ export function isOpenInvoice(status: InvoiceStatus): boolean {
   return status === 'unpaid' || status === 'partial';
 }
 
+export interface VoidPreview {
+  /** 作廢後就沒有帳單可收的待繳費報名；空的＝不用選 */
+  readonly pending: ReadonlyArray<{ id: string; className: string; studentName: string }>;
+  /** 不能選「他不報了」的原因 */
+  readonly removalBlocked: string | null;
+  /** 選「他不報了」之後這張單還留著的金額；null＝整張作廢 */
+  readonly remaining: number | null;
+  readonly lastClassWithCard: boolean;
+}
+
+/** 待繳費的報名怎麼辦：重開一張（`amounts` 只帶改過的），或他不報了 */
+export type VoidPendingChoice =
+  | {
+      readonly kind: 'reopen';
+      readonly amounts: ReadonlyArray<{ readonly itemId: string; readonly amount: number }>;
+    }
+  | { readonly kind: 'remove' };
+
+export interface VoidResult {
+  readonly data: Invoice;
+  /** 重開的那一張；沒有重開是 null */
+  readonly reopened: Invoice | null;
+}
+
 /** 「調整」不在這裡 —— 依正負寫「折扣」／「補收」（擁有者 12-08），一律走 `invoiceItemLabel` */
 export const INVOICE_ITEM_TYPE_LABELS: Readonly<
   Record<Exclude<InvoiceItemType, 'adjustment'>, string>
@@ -419,8 +443,16 @@ export class InvoicesService {
    * 作廢（#898）。**不可撤銷**。淨額 ≠ 0、已作廢、連到堂數包時後端回 409，
    * `error` 是給行政看的完整句子（含下一步該做什麼），直接顯示即可。
    */
-  voidInvoice(id: string, reason: string): Observable<{ data: Invoice }> {
-    return this.http.post<{ data: Invoice }>(`${this.endpoint}/${id}/void`, { reason });
+  /** 作廢前：有沒有待繳費的報名會沒有帳單（#3296） */
+  voidPreview(id: string): Observable<{ data: VoidPreview }> {
+    return this.http.get<{ data: VoidPreview }>(`${this.endpoint}/${id}/void-preview`);
+  }
+
+  voidInvoice(id: string, reason: string, pending?: VoidPendingChoice): Observable<VoidResult> {
+    return this.http.post<VoidResult>(`${this.endpoint}/${id}/void`, {
+      reason,
+      ...(pending ? { pending } : {}),
+    });
   }
 
   removeItem(id: string, itemId: string): Observable<{ data: Invoice }> {
