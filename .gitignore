@@ -88,3 +88,6 @@ tools/ux-walk/shots/
 .pw-regression/
 .playwright-cli/
 supabase/demo-keep-parents.json
+
+# impeccable 設計檢查 hook 寫在 worktree 根目錄的快取與忽略設定（未追蹤會讓 Stop hook 每回合都跑驗證）
+.impeccable/
