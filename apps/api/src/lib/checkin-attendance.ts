@@ -16,7 +16,7 @@ import {
 } from './leave-covers-session';
 import { checkinCoversSession } from './session-arrivals';
 import { ENROLLED_STATUSES, ENROLLED_STATUS_OR } from './session-roster';
-import { getCurrentTaipeiDateString } from './taipei-date';
+import { getCurrentTaipeiDateString, taipeiTimeOf } from './taipei-date';
 
 export interface CheckinEvent extends EnrolledEventInput {
   campus_id?: string | null;
@@ -29,9 +29,25 @@ export interface CheckinCard {
   studentId: string;
   campusId: string | null;
   recordedBy: string | null;
+  /**
+   * 哪幾堂算他有來（擁有者 12-24，#3227）：到班時刻 → 只算那時還沒下課的課；
+   * 堂次清單 → 行政補登時勾的那幾堂；`'all'` → 過去日期的補登沒帶清單
+   */
+  cameTo: { at: string } | { sessionIds: readonly string[] } | 'all';
   /** 他的在籍報名（呼叫端先濾 `ENROLLED_STATUSES`） */
   enrollments: ReadonlyArray<EnrollmentRangeRow>;
   leaves: ReadonlyArray<LeaveWindow>;
+}
+
+function cameToSession(
+  cameTo: CheckinCard['cameTo'],
+  session: { sessionId: string | null; endTime: string | null },
+): boolean {
+  if (cameTo === 'all') return true;
+  if ('sessionIds' in cameTo) {
+    return session.sessionId !== null && cameTo.sessionIds.includes(session.sessionId);
+  }
+  return session.endTime === null || taipeiTimeOf(cameTo.at) < session.endTime;
 }
 
 /**
@@ -40,6 +56,7 @@ export interface CheckinCard {
  *
  * - 隨堂點名分校的課不寫（rules/attendance-rules.md 1.2），只寫實際有報名、沒停課的課（`enrolledEventIds`）
  * - 被假單蓋到的寫 `on_leave` 不寫 `present`（#1201）：請假連動只寫得到建單當下**已經存在**的 event
+ * - 他沒來上的（`cameTo` 不含）不寫出席，留著沒有紀錄
  * - **只補沒有的，不動已經存在的**：掃碼是機器讀到一張卡，不該推翻老師的判斷。
  *   取消打卡只刪 `present`，這裡寫的 `on_leave` 跟著假單走
  *
@@ -60,7 +77,7 @@ export async function writeCheckinAttendance(
 
   const rows = input.cards.flatMap((card) => {
     const covered = daily.filter((e) => checkinCoversSession(card.campusId, e.campus_id ?? null));
-    return enrolledEventIds(covered, card.enrollments, input.date).map((eventId) => {
+    return enrolledEventIds(covered, card.enrollments, input.date).flatMap((eventId) => {
       const event = eventById.get(eventId);
       const window = {
         sessionId: toSessionRows<{ id?: string }>(event?.sessions as never)[0]?.id ?? null,
@@ -68,13 +85,13 @@ export async function writeCheckinAttendance(
         startTime: event?.start_time ?? null,
         endTime: event?.end_time ?? null,
       };
+      const onLeave = card.leaves.some((leave) => leaveCoversSession(leave, window));
+      if (!onLeave && !cameToSession(card.cameTo, window)) return [];
       return {
         org_id: input.orgId,
         student_id: card.studentId,
         event_id: eventId,
-        status: card.leaves.some((leave) => leaveCoversSession(leave, window))
-          ? 'on_leave'
-          : 'present',
+        status: onLeave ? 'on_leave' : 'present',
         recorded_by: card.recordedBy,
         recorded_by_role: 'system',
       };
@@ -120,7 +137,7 @@ export async function backfillCheckinAttendance(
       .from('enrollments')
       .select(
         `student_id, class_id, effective_from, effective_to,
-         students!inner(daily_checkins!inner(campus_id, checked_in_by), leave_requests(${LEAVE_WINDOW_COLUMNS}))`,
+         students!inner(daily_checkins!inner(campus_id, checked_in_by, checked_in_at), leave_requests(${LEAVE_WINDOW_COLUMNS}))`,
       )
       .eq('org_id', orgId)
       .in('status', ENROLLED_STATUSES)
@@ -142,6 +159,7 @@ export async function backfillCheckinAttendance(
         studentId: row['student_id'] as string,
         campusId: card['campus_id'] ?? null,
         recordedBy: card['checked_in_by'] ?? null,
+        cameTo: { at: card['checked_in_at'] as string },
         enrollments: [row as EnrollmentRangeRow],
         leaves,
       }),

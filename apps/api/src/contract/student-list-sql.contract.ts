@@ -358,6 +358,12 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
       'insert into daily_checkins (org_id, student_id, checkin_date, checked_in_at) values ($1, $2, $3, now())',
       [ctx.orgId, s.a, today],
     );
+    // 到了沒看出勤紀錄、不拿卡推（#3227）：刷卡會寫的那筆這裡直接造
+    await q(
+      `insert into attendance_records (org_id, event_id, student_id, status, recorded_by_role)
+       values ($1, $2, $3, 'present', 'system')`,
+      [ctx.orgId, event, s.a],
+    );
 
     // 授權面缺口（#1595 P2 ② 裁定 (c)）：別 org 的家長掛在本 org 的乙身上（FK 不擋）。
     // 用他的名字搜，本 org 不能因此命中乙
@@ -389,6 +395,7 @@ run('GET /api/students：SQL 與 builder 對真 DB 逐欄相同（#1595 P2 ② �
         'delete from parents where org_id = $1',
         'delete from checkin_cards where org_id = $1',
         'delete from daily_checkins where org_id = $1',
+        'delete from attendance_records where org_id = $1',
         'delete from sessions where class_id in (select id from classes where org_id = $1)',
         'delete from sessions where org_id = $1',
         'delete from events where org_id = $1',

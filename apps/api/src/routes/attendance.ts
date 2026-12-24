@@ -5,7 +5,7 @@ import type { AppEnv } from '../index';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { assertAttendanceWindow } from '../lib/attendance-window-check';
 import { teacherCanReadEvent } from '../lib/attendance-read-scope';
-import { sessionSummarySelect, summariseSessionsWithExcused } from '../lib/session-summary';
+import { sessionSummarySelect, summariseSessionsWithArrived } from '../lib/session-summary';
 import { annotateArrivals, checkinCoversSession } from '../lib/session-arrivals';
 import { resolveAttendanceMode } from '../lib/attendance-mode';
 import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
@@ -1252,9 +1252,8 @@ app.openapi(
     if (!pool) return c.json({ error: '查詢課堂失敗', code: 'DB_POOL_UNAVAILABLE' }, 500);
     const annotated = await annotateArrivals(
       supabase,
-      pool,
       orgId,
-      await summariseSessionsWithExcused(pool, orgId, sessions),
+      await summariseSessionsWithArrived(pool, orgId, sessions),
     );
     if (annotated.error)
       return c.json({ error: '讀取出勤模式失敗', message: annotated.error.message }, 500);
@@ -1323,6 +1322,7 @@ app.openapi(
                     startTime: z.string().nullable(),
                     endTime: z.string().nullable(),
                     className: z.string(),
+                    campusId: z.string().nullable(),
                     /** 跨校學生才有（#3279） */
                     campusName: z.string().nullable(),
                     cancelled: z.boolean(),
@@ -1383,6 +1383,7 @@ app.openapi(
     const enrollments = rows.map((row) => ({
       classId: row['class_id'] as string,
       className: (row['classes']?.name as string | undefined) ?? '',
+      campusId: (row['classes']?.campus_id as string | undefined) ?? null,
       campusName: crossCampus ? (row['classes']?.campuses?.name ?? null) : null,
       effectiveFrom: row['effective_from'] as string,
       effectiveTo: (row['effective_to'] as string | null) ?? null,

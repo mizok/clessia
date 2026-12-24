@@ -1,6 +1,5 @@
 import { isEnrolledOn } from './session-roster';
 import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
-import { checkinCoversSession } from './session-arrivals';
 
 /**
  * 家長出缺席「列出還沒點名的堂」（#1810，設計見 kb/wiki/specs/parent/attendance.md 同名一節）。
@@ -55,11 +54,6 @@ export interface DaysLeave {
   reason: string | null;
 }
 
-export interface DaysCheckin {
-  date: string;
-  campusId: string | null;
-}
-
 export interface AttendanceDayRow {
   /** 列的穩定鍵：有課堂用課堂 id，沒有（非課堂事件）用出勤紀錄 id */
   id: string;
@@ -76,12 +70,13 @@ export interface AttendanceDayRow {
   status: 'present' | 'absent' | 'on_leave' | null;
   /**
    * 沒紀錄時的推導（計畫席 10-22 裁定 2、3）：
-   * `leave`＝有假單蓋到這堂；`checkin`＝日到班分校、當天有涵蓋這堂的刷卡；
-   * `no_checkin`＝日到班分校、當天沒有蓋到這堂的卡（#2863 甲：卡是機器留的紀錄，沒蓋到就是沒到，
-   * 同管理端出勤章的 checkinCovers）。隨堂分校沒點名照舊 null（§6：老師沒點名不寫成缺席）。
+   * `leave`＝有假單蓋到這堂；
+   * `no_checkin`＝日到班分校、這堂沒有紀錄（#2863 甲：刷卡會替他寫紀錄，沒寫到就是沒到，同管理端出勤章）。
+   * 不看卡（#3227，擁有者 R1）：晚到的人有卡，但刷卡前就下課的那堂沒上到。
+   * 隨堂分校沒點名照舊 null（§6：老師沒點名不寫成缺席）。
    * 有紀錄時一律 null。時間到了沒（上完才算沒到）由呼叫端判
    */
-  derived: 'leave' | 'checkin' | 'no_checkin' | null;
+  derived: 'leave' | 'no_checkin' | null;
   note: string | null;
   leaveSubmittedBy: 'parent' | 'school' | null;
   leaveReason: string | null;
@@ -111,7 +106,6 @@ export function buildAttendanceDays(input: {
   sessions: readonly DaysSession[];
   records: readonly DaysRecord[];
   leaves: readonly DaysLeave[];
-  checkins: readonly DaysCheckin[];
   /** 生效模式是日到班的分校 */
   dailyCampusIds: ReadonlySet<string>;
 }): AttendanceDayRow[] {
@@ -133,8 +127,6 @@ export function buildAttendanceDays(input: {
       leaveReason: byParent ? (leave?.reason ?? null) : null,
     };
   };
-  // 一人一校一天一筆（12-06）：同一天可能有好幾張卡，任一張蓋到這堂就算
-  const checkinsOn = (date: string) => input.checkins.filter((k) => k.date === date);
 
   const rows: AttendanceDayRow[] = [];
 
@@ -164,13 +156,8 @@ export function buildAttendanceDays(input: {
       leave = leaveFor(window);
       if (leave) {
         derived = 'leave';
-      } else {
-        const campusId = s.campusId;
-        if (campusId && input.dailyCampusIds.has(campusId)) {
-          derived = checkinsOn(s.date).some((card) => checkinCoversSession(card.campusId, campusId))
-            ? 'checkin'
-            : 'no_checkin';
-        }
+      } else if (s.campusId && input.dailyCampusIds.has(s.campusId)) {
+        derived = 'no_checkin';
       }
     }
 
@@ -248,7 +235,7 @@ export function sessionEnded(
 }
 
 /**
- * 本月缺席（#2863 甲，照堂算）：點名寫缺席的堂，加上日到班分校上完了、沒有蓋到的卡的堂。
+ * 本月缺席（#2863 甲，照堂算）：點名寫缺席的堂，加上日到班分校上完了、沒有紀錄的堂。
  * 隨堂沒點名不算（§6）。`rows` 要涵蓋本月一號到今天
  */
 export function monthlyAbsent(

@@ -127,7 +127,7 @@ interface Options {
   mode?: AttendanceMode;
   sessions?: EventSessionSummary[];
   expected?: WorkbenchExpectedStudent[];
-  arrived?: { studentId: string; checkedInAt: string; checkinId: string }[];
+  arrived?: WorkbenchToday['arrived'];
   onLeave?: WorkbenchToday['onLeave'];
   absent?: WorkbenchToday['absent'];
   leaves?: LeaveRequest[] | 'fail';
@@ -173,6 +173,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
   const summaryMock = vi.fn();
   const checkInMock = vi.fn();
   const cancelMock = vi.fn();
+  const studentDayMock = vi.fn();
   const contactMock = vi.fn();
   const retryNoticeMock = vi.fn();
 
@@ -192,10 +193,12 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       summaryMock,
       checkInMock,
       cancelMock,
+      studentDayMock,
       contactMock,
     ]) {
       m.mockReset();
     }
+    studentDayMock.mockReturnValue(of({ data: { sessions: [] } }));
     const fail = throwError(() => new Error('boom'));
 
     workbenchMock.mockImplementation(({ date }: { date: string }) =>
@@ -281,7 +284,10 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         MessageService,
         provideRouter([]),
         { provide: WorkbenchService, useValue: { today: workbenchMock } },
-        { provide: AttendanceService, useValue: { sessions: sessionsMock } },
+        {
+          provide: AttendanceService,
+          useValue: { sessions: sessionsMock, studentDay: studentDayMock },
+        },
         { provide: LeaveService, useValue: { list: leavesMock } },
         {
           provide: SessionsService,
@@ -753,6 +759,104 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         '該到沒到的都處理好了',
       );
       expect(text('announcer')).toBe('甲 15:02 櫃台代刷到班');
+    });
+
+    // 擁有者 12-24（#3227）：刷卡只算還沒下課的課，有課下課了就要行政說他上了哪幾堂
+    describe('代刷時今天已有課下課', () => {
+      const lesson = (id: string, startTime: string, endTime: string, over = {}) => ({
+        sessionId: id,
+        startTime,
+        endTime,
+        className: id,
+        campusId: 'campus-a',
+        cancelled: false,
+        attendance: null,
+        existingLeave: null,
+        ...over,
+      });
+      const start = async (sessions: object[]) => {
+        await setup({ expected: [missing('a', '甲')] });
+        checkInMock.mockReturnValue(
+          of({ id: 'k1', studentId: 'a', checkedInAt: `${TODAY}T07:02:00Z` }),
+        );
+        studentDayMock.mockReturnValue(of({ data: { sessions } }));
+        openMore();
+        menuItem('櫃台代刷到班')!.click();
+        fixture.detectChanges();
+      };
+
+      it('列出當天的課、預設全勾；取消沒上的再登記 → 只送勾的', async () => {
+        await start([
+          lesson('s1', '09:00', '10:00'),
+          lesson('s2', '10:00', '11:00'),
+          lesson('停課', '09:00', '10:00', { cancelled: true }),
+          lesson('別校', '09:00', '10:00', { campusId: 'campus-b' }),
+          lesson('請假', '09:00', '10:00', { existingLeave: { startDate: '', endDate: '' } }),
+          lesson('已點', '09:00', '10:00', { attendance: 'absent' }),
+        ]);
+        expect(studentDayMock).toHaveBeenCalledWith('a', TODAY);
+        expect(checkInMock).not.toHaveBeenCalled();
+        const boxes = qa('pick-session');
+        expect(boxes.map((b) => b.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+          '09:00–10:00 s1',
+          '10:00–11:00 s2',
+        ]);
+        expect(boxes.map((b) => b.querySelector('input')!.checked)).toEqual([true, true]);
+
+        boxes[0]!.querySelector('input')!.click();
+        fixture.detectChanges();
+        q('pick-confirm')!.click();
+        fixture.detectChanges();
+        expect(checkInMock).toHaveBeenCalledWith({
+          studentId: 'a',
+          checkinDate: TODAY,
+          campusId: 'campus-a',
+          sessionIds: ['s2'],
+        });
+        expect(q('pick-sessions')).toBeNull();
+        expect(text('call-done')).toBe('15:02 櫃台代刷到班');
+      });
+
+      it('一堂都沒勾：不能登記；按「不要」收掉、什麼都不寫', async () => {
+        await start([lesson('s1', '09:00', '10:00')]);
+        qa('pick-session')[0]!.querySelector('input')!.click();
+        fixture.detectChanges();
+        expect((q('pick-confirm') as HTMLButtonElement).disabled).toBe(true);
+        q('pick-cancel')!.click();
+        fixture.detectChanges();
+        expect(q('pick-sessions')).toBeNull();
+        expect(checkInMock).not.toHaveBeenCalled();
+      });
+
+      it('剛好在下課那一分鐘（現在 15:00）：算已下課，要勾，不直接記', async () => {
+        await start([lesson('s1', '14:00', '15:00')]);
+        expect(qa('pick-session')).toHaveLength(1);
+        expect(checkInMock).not.toHaveBeenCalled();
+      });
+
+      it('都還沒下課：直接記，不列課', async () => {
+        await start([lesson('s1', '09:00', '23:59')]);
+        expect(q('pick-sessions')).toBeNull();
+        expect(checkInMock).toHaveBeenCalledTimes(1);
+        expect(checkInMock.mock.calls[0]![0]).not.toHaveProperty('sessionIds');
+      });
+    });
+
+    it('代刷時今天的課已被記缺席 → 說清楚刷卡不會改，不標成到了（#3227）', async () => {
+      await setup({ expected: [missing('a', '甲')] });
+      checkInMock.mockReturnValue(
+        of({
+          id: 'k1',
+          studentId: 'a',
+          checkedInAt: `${TODAY}T07:02:00Z`,
+          todaySessions: [{ attendance: 'absent' }],
+        }),
+      );
+      openMore();
+      menuItem('櫃台代刷到班')!.click();
+      fixture.detectChanges();
+      expect(el().textContent).toContain('甲 今天的課已經記成缺席，刷卡不會改。要更正請到點名改。');
+      expect(q('call-done')).toBeNull();
     });
 
     it('D-D2（#3047，取代 G1 退灰）：從對話框登記請假 → 那列立刻消失，重讀 workbench 與請假', async () => {
@@ -1407,6 +1511,28 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(text('cancel-arrival-confirm')).toContain('出勤紀錄會一起刪掉');
     });
 
+    it('E1：沒有卡、紀錄寫出席 → 寫「到了」，沒有取消鈕（#3227）', async () => {
+      await setup({
+        expected: [missing('a', '甲')],
+        arrived: [{ studentId: 'a', checkedInAt: null, checkinId: null }],
+      });
+      expect(text('arrived-at')).toBe('到了');
+      expect(q('cancel-arrival')).toBeNull();
+    });
+
+    it('E1：取消到班後重讀作業台 —— 人工記的出席不會跟著卡收回（#3227）', async () => {
+      await setup({
+        expected: [missing('a', '甲')],
+        arrived: [{ studentId: 'a', checkedInAt: `${TODAY}T06:00:00Z`, checkinId: 'k1' }],
+      });
+      cancelMock.mockReturnValue(of(undefined));
+      (q('cancel-arrival') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      (q('cancel-arrival-yes') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(workbenchMock).toHaveBeenCalledTimes(2);
+    });
+
     // #3212：後端把當天的卡全部拿掉；只拿掉畫面上那一張的話，另一張還讓他列在「到了」
     it('E1：同一位學生當天兩張卡，取消到班後他不再是「到了」，別人不受影響', async () => {
       const at = (studentId: string, checkinId: string) => ({
@@ -1419,6 +1545,7 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
         arrived: [at('a', 'k1'), at('a', 'k2'), at('b', 'k3')],
       });
       cancelMock.mockReturnValue(of(undefined));
+      workbenchMock.mockReturnValue(NEVER); // 重讀還沒回來，畫面先靠本地收掉
       expect(text('chapter-count')).toBe('到 2／2');
 
       const cancelOfA = () =>

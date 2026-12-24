@@ -10,7 +10,6 @@ import {
   type LeaveWindow,
 } from '../../lib/leave-covers-session';
 import { findInOrg } from '../../lib/org-scope';
-import { checkinCoversSession } from '../../lib/session-arrivals';
 import { addDaysToDateString, getCurrentTaipeiDateString } from '../../lib/taipei-date';
 import { DbUuidSchema } from '../../lib/validation';
 import {
@@ -270,18 +269,11 @@ app.openapi(
     const campusIds = [...new Set(sessions.flatMap((s) => (s.campusId ? [s.campusId] : [])))];
     const eventIds = sessions.flatMap((s) => (s.eventId ? [s.eventId] : []));
 
-    const [modes, campusRows, checkins, records, leaves] = await Promise.all([
+    const [modes, campusRows, records, leaves] = await Promise.all([
       resolveAttendanceModes(supabase, orgId, campusIds),
       campusIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from('campuses').select('id, name').eq('org_id', orgId).in('id', campusIds),
-      supabase
-        .from('daily_checkins')
-        .select('checkin_date, campus_id')
-        .eq('org_id', orgId)
-        .eq('student_id', id)
-        .gte('checkin_date', from)
-        .lte('checkin_date', to),
       eventIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase
@@ -298,28 +290,15 @@ app.openapi(
         .lte('start_date', to)
         .gte('end_date', from),
     ]);
-    const queryError = [modes, campusRows, checkins, records, leaves].find((r) => r.error)?.error;
+    const queryError = [modes, campusRows, records, leaves].find((r) => r.error)?.error;
     if (queryError) return fail(queryError.message);
     const modeOf = modes.modeOf!;
-    // 一人一校一天一筆（12-06）：一天可能有好幾張卡，要有一張蓋得到這堂的分校才算到
-    const checkinRows = (checkins.data ?? []) as Array<{
-      checkin_date: string;
-      campus_id: string | null;
-    }>;
-    const checkinCovers = (date: string, campusId: string | null) =>
-      checkinRows.some(
-        (row) => row.checkin_date === date && checkinCoversSession(row.campus_id ?? null, campusId),
-      );
-    // 系統沒有遲到格（只有 present／absent／on_leave）；舊資料若有 late 也算到
-    const presentEvents = new Set(
-      ((records.data ?? []) as Array<{ event_id: string; status: string }>)
-        .filter((row) => row.status === 'present' || row.status === 'late')
-        .map((row) => row.event_id),
-    );
-    const absentEvents = new Set(
-      ((records.data ?? []) as Array<{ event_id: string; status: string }>)
-        .filter((row) => row.status === 'absent')
-        .map((row) => row.event_id),
+    // 每一堂到了沒讀出勤紀錄，不拿卡推（#3227，擁有者 R1）：人改過的以人為準
+    const recordOf = new Map(
+      ((records.data ?? []) as Array<{ event_id: string; status: string }>).map((row) => [
+        row.event_id,
+        row.status,
+      ]),
     );
     const leaveWindows: LeaveWindow[] = ((leaves.data ?? []) as Row[]).map(toLeaveWindow);
 
@@ -334,19 +313,19 @@ app.openapi(
         s.endTime !== null &&
         new Date(`${s.date}T${s.endTime}:00+08:00`).getTime() <= now);
 
-    const isPresent = (s: DaySession) =>
-      modeOf(s.campusId) === 'daily_checkin'
-        ? checkinCovers(s.date, s.campusId)
-        : s.eventId !== null && presentEvents.has(s.eventId);
+    const markOf = (s: DaySession) => (s.eventId ? recordOf.get(s.eventId) : undefined);
+    const isPresent = (s: DaySession) => markOf(s) === 'present';
     const isOnLeave = (s: DaySession) =>
-      leaveWindows.some((leave) =>
-        leaveCoversSession(leave, {
-          sessionId: s.sessionId,
-          date: s.date,
-          startTime: s.startTime,
-          endTime: s.endTime,
-        }),
-      );
+      markOf(s) === 'on_leave' ||
+      (markOf(s) === undefined &&
+        leaveWindows.some((leave) =>
+          leaveCoversSession(leave, {
+            sessionId: s.sessionId,
+            date: s.date,
+            startTime: s.startTime,
+            endTime: s.endTime,
+          }),
+        ));
 
     /** 一組課（一天的、或單獨一堂）的狀態：格子與隨堂清單同一套判定 */
     const stateOf = (date: string, list: DaySession[]): z.infer<typeof DayStateSchema> => {
@@ -355,12 +334,14 @@ app.openapi(
       if (date > today) return 'future';
       if (held.some(isPresent)) return 'came';
       if (held.some(isOnLeave)) return 'on_leave';
-      const begun = held.filter((s) => date < today || started(s));
+      // 日到班沒有紀錄也沒請假＝沒到，不管那天有沒有卡（晚到的人，前面已下課的那幾堂就是沒上到）
       const missed = (s: DaySession) =>
-        modeOf(s.campusId) === 'daily_checkin' ||
-        (s.eventId !== null && absentEvents.has(s.eventId));
-      if (begun.some(missed)) return 'absent';
-      return begun.some(ended) ? 'untaken' : 'future';
+        markOf(s) === 'absent' ||
+        (markOf(s) === undefined &&
+          modeOf(s.campusId) === 'daily_checkin' &&
+          (date < today || started(s)));
+      if (held.some(missed)) return 'absent';
+      return held.some(ended) ? 'untaken' : 'future';
     };
 
     const buildDays = (list: DaySession[]) => {

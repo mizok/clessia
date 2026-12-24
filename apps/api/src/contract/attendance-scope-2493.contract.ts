@@ -251,6 +251,19 @@ run('#2493 出勤舊端點看分校範圍', () => {
     expect(await text('all', day)).toContain(fx.session);
   });
 
+  // 儀表板代刷的勾堂清單靠每堂的分校過濾（#3227）：不回分校，已下課的課就不會跳出來勾
+  it('student-day 每堂都帶那堂的分校', async () => {
+    const campusOf = async (student: string) => {
+      const res = await call('all', 'GET', `/student-day?studentId=${student}&date=${TODAY}`);
+      const { data } = (await res.json()) as {
+        data: { sessions: Array<{ sessionId: string; campusId: string | null }> };
+      };
+      return data.sessions.map((s) => [s.sessionId, s.campusId]);
+    };
+    expect(await campusOf(own.s1)).toEqual([[own.session, fx.c1]]);
+    expect(await campusOf(fx.s2)).toEqual([[fx.session, fx.c2]]);
+  });
+
   // R17（#3279）：看單一學生給全部分校、別校唯讀；看整間分校仍只給自己的
   it('跨校學生：受限 C1 帶學生查 → 兩校都有、別校 canEdit=false；不帶學生 → 只有自己分校；別校照樣改不了', async () => {
     const both = await one(

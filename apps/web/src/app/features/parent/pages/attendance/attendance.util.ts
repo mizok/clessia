@@ -58,7 +58,7 @@ export interface RowStatus {
 }
 
 /**
- * 一堂顯示什麼：停課 ＞ 有紀錄 ＞ 推導（假單／日到班刷卡）＞ 還沒上／上課中 ＞ 未點名。
+ * 一堂顯示什麼：停課 ＞ 有紀錄 ＞ 推導（假單）＞ 還沒上／上課中 ＞ 未點名。
  *
  * **沒有紀錄永遠不寫成缺席**（rules/attendance-rules §6）—— 那是訊號，不是待填的空格。
  * `now` 是台北牆上時鐘（`taipeiWallClock`），不是瀏覽器的 `new Date()`。
@@ -69,11 +69,10 @@ export function rowStatus(row: ParentAttendanceDayRow, now: Date): RowStatus {
   if (row.status === 'present') return { label: ATTENDANCE_STATUS_LABELS.present, tone: 'strong' };
   if (row.status === 'on_leave') return { label: ATTENDANCE_STATUS_LABELS.on_leave, tone: 'muted' };
   if (row.derived === 'leave') return { label: '請假', tone: 'muted' };
-  if (row.derived === 'checkin') return { label: '出席', tone: 'strong' };
   const window = { date: row.eventDate, startTime: row.startTime, endTime: row.endTime };
   if (!hasSessionStarted(window, now)) return { label: '還沒上', tone: 'muted' };
   if (!hasSessionEnded(window, now)) return { label: '上課中', tone: 'muted' };
-  // 日到班分校上完了、沒有蓋到這堂的卡：卡是機器留的紀錄，沒蓋到就是沒到（#2863 甲，同管理端）。
+  // 日到班分校上完了、沒有紀錄：刷卡會替他寫紀錄，沒寫到就是沒到（#2863 甲、#3227，同管理端）。
   // 隨堂分校沒點名寫「未點名」（同管理端學生頁，#3240）—— 老師沒點名不能讓家長以為孩子缺席（§6）
   if (row.derived === 'no_checkin') return { label: '沒到', tone: 'alert' };
   return { label: '未點名', tone: 'muted' };
@@ -137,6 +136,9 @@ export function arrivalLine(
       .join('、');
     return { text, missing: false };
   }
+  // 沒有卡、紀錄寫出席（點名記的，或取消卡後留下的人工紀錄）：跟同一天的列講同一件事（#3227）
+  if (daily.some((r) => r.status === 'present' && r.sessionStatus !== 'cancelled'))
+    return { text: '有到', missing: false };
   const allOff = records.every(
     (r) => r.status === 'on_leave' || r.derived === 'leave' || r.sessionStatus === 'cancelled',
   );
@@ -214,7 +216,12 @@ export function heroLine(
   const arrived = arrival ? arrivalText(arrival) : null;
   if (sessions.length === 0) return arrived ? `今天沒有課 · ${arrived}。` : '今天沒有課。';
   if (!sessions.some((s) => s.campusId !== null && dailyCampusIds.has(s.campusId))) return null;
+  // 今天的課全被記缺席：以紀錄為準，幾點到班在下面那一天的到班行（#3227）
+  const due = sessions.filter((s) => s.attendance?.status !== 'on_leave');
+  if (due.length > 0 && due.every((s) => s.attendance?.status === 'absent'))
+    return '今天的課點名：沒到。';
   if (arrived) return `今天 ${arrived}。`;
+  if (sessions.some((s) => s.attendance?.status === 'present')) return '今天有到。'; // 沒有卡、紀錄寫出席（#3227）
   if (sessions.every((s) => s.attendance?.status === 'on_leave')) return '今天請假。';
   const first = [...sessions].map((s) => s.startTime ?? '').sort()[0]!;
   return first && first > now ? `今天還沒到，${first} 上課。` : '今天還沒到班。';

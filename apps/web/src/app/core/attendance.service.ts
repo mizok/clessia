@@ -77,6 +77,7 @@ export interface StudentDaySession {
   startTime: string | null;
   endTime: string | null;
   className: string;
+  campusId: string | null;
   /** 跨校學生才有值（#3279） */
   campusName: string | null;
   cancelled: boolean;

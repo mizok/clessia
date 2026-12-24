@@ -123,16 +123,19 @@ export async function summariseSessions(
   orgId: string,
   sessions: unknown[] | null,
 ): Promise<SessionSummary[]> {
-  const rows = await summariseSessionsWithExcused(db, orgId, sessions);
-  return rows.map(({ excusedStudentIds: _, ...summary }) => summary);
+  const rows = await summariseSessionsWithArrived(db, orgId, sessions);
+  return rows.map(({ arrivedCount: _, ...summary }) => summary);
 }
 
-/** 同上，另帶「請假、不用到」的是哪幾位 —— 到班數要扣掉他們（`annotateArrivals`，#3215） */
-export async function summariseSessionsWithExcused(
+/**
+ * 同上，另帶「到了幾位」：在籍、這堂紀錄是出席的人（`annotateArrivals` 拿去當日到班的到班數，#3227）。
+ * 不用 `presentCount`：那個數的是整堂的紀錄，含試聽生與已經不在籍的人
+ */
+export async function summariseSessionsWithArrived(
   db: Queryable,
   orgId: string,
   sessions: unknown[] | null,
-): Promise<Array<SessionSummary & { excusedStudentIds: ReadonlySet<string> }>> {
+): Promise<Array<SessionSummary & { arrivedCount: number }>> {
   const sessionRows = (sessions ?? []) as any[];
 
   // ── 兩支批次查詢取代每堂各兩支 ─────────────────────────────
@@ -241,6 +244,7 @@ export async function summariseSessionsWithExcused(
     const teacherRow = Array.isArray(session.teacher) ? session.teacher[0] : session.teacher;
 
     const excusedStudentIds = new Set<string>();
+    const arrivedStudentIds = new Set<string>();
     if (classId) {
       const window = {
         sessionId: session.id as string,
@@ -252,7 +256,10 @@ export async function summariseSessionsWithExcused(
         const { studentId } = range;
         if (!studentId || range.classId !== classId || !isEnrolledOn(range, sessionDate)) continue;
         const mark = eventId ? markOf.get(`${eventId}|${studentId}`) : undefined;
-        if (mark === 'present') continue;
+        if (mark === 'present') {
+          arrivedStudentIds.add(studentId);
+          continue;
+        }
         if (
           mark === 'on_leave' ||
           (leavesOf.get(studentId) ?? []).some((l) => leaveCoversSession(l, window))
@@ -291,7 +298,7 @@ export async function summariseSessionsWithExcused(
       onLeaveCount: counts.onLeaveCount,
       absentCount: counts.absentCount,
       excusedCount: excusedStudentIds.size,
-      excusedStudentIds,
+      arrivedCount: arrivedStudentIds.size,
       takenAt: eventRow?.attendance_taken_at ?? null,
     };
   });

@@ -22,7 +22,11 @@ import { RouterLink } from '@angular/router';
 import { format } from 'date-fns';
 import { EMPTY, catchError, filter, of, switchMap, tap, type Observable } from 'rxjs';
 
-import { AttendanceService, type EventSessionSummary } from '@core/attendance.service';
+import {
+  AttendanceService,
+  type EventSessionSummary,
+  type StudentDaySession,
+} from '@core/attendance.service';
 import { AuthService } from '@core/auth.service';
 import { CampusContextService, type CampusUse } from '@core/campus-context.service';
 import type { TabLifecycle } from '@core/tab-reuse.strategy';
@@ -444,7 +448,7 @@ export class DashboardComponent implements TabLifecycle {
         label: busy ? '登記中…' : '櫃台代刷到班',
         icon: 'pi pi-check-square',
         disabled: this.boardBusy() !== null,
-        command: () => this.checkIn(student),
+        command: () => this.startCheckIn(student),
       },
     ];
   });
@@ -528,8 +532,67 @@ export class DashboardComponent implements TabLifecycle {
       });
   }
 
-  /** 櫃台代刷到班（待處理列上的鈕）；結果字用伺服器的 `checkedInAt` */
-  protected checkIn(student: WorkbenchExpectedStudent): void {
+  /** 代刷時他今天已有下課的課：列出來勾（預設全勾）。一次只開一位（#3227） */
+  protected readonly picking = signal<{
+    student: WorkbenchExpectedStudent;
+    sessions: StudentDaySession[];
+    picked: ReadonlySet<string>;
+  } | null>(null);
+
+  /**
+   * 櫃台代刷到班（待處理列 ⋯ 裡）。刷卡只算還沒下課的課，所以他今天有課已經下課時，
+   * 要行政說他上了哪幾堂（擁有者 12-24，#3227）；都還沒下課就直接記。
+   */
+  protected startCheckIn(student: WorkbenchExpectedStudent): void {
+    if (this.boardBusy() !== null) return;
+    this.boardBusy.set(student.studentId);
+    this.boardError.set(null);
+    this.picking.set(null);
+    this.attendanceService
+      .studentDay(student.studentId, this.today())
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ data }) => {
+          this.boardBusy.set(null);
+          // 只列這次會寫的：同一間分校、沒停課、沒請假、還沒有紀錄
+          const sessions = data.sessions.filter(
+            (s) =>
+              s.campusId === student.campusId &&
+              !s.cancelled &&
+              !s.existingLeave &&
+              s.attendance === null,
+          );
+          const now = this.nowText();
+          if (!sessions.some((s) => s.endTime !== null && s.endTime <= now)) {
+            this.checkIn(student);
+            return;
+          }
+          this.picking.set({
+            student,
+            sessions,
+            picked: new Set(sessions.map((s) => s.sessionId)),
+          });
+          this.announcement.set(`${student.studentName} 今天有課已經下課，請勾他上了哪幾堂`);
+        },
+        error: () => {
+          this.boardBusy.set(null);
+          this.boardError.set(`沒能登記 ${student.studentName} 到班，請再試一次。`);
+        },
+      });
+  }
+
+  protected togglePick(sessionId: string, on: boolean): void {
+    this.picking.update((p) => {
+      if (!p) return p;
+      const picked = new Set(p.picked);
+      if (on) picked.add(sessionId);
+      else picked.delete(sessionId);
+      return { ...p, picked };
+    });
+  }
+
+  /** 結果字用伺服器的 `checkedInAt` */
+  protected checkIn(student: WorkbenchExpectedStudent, sessionIds?: string[]): void {
     if (this.boardBusy() !== null) return;
     this.boardBusy.set(student.studentId);
     this.boardError.set(null);
@@ -538,10 +601,21 @@ export class DashboardComponent implements TabLifecycle {
         studentId: student.studentId,
         checkinDate: this.today(),
         campusId: student.campusId ?? undefined,
+        ...(sessionIds && { sessionIds }),
       })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (checkin) => {
+          this.picking.set(null);
+          // 今天的課已經被人改成缺席：卡蓋不掉人工紀錄，不能說他到了（#3227）
+          const marks = (checkin.todaySessions ?? []).map((s) => s.attendance);
+          if (marks.includes('absent') && !marks.includes('present')) {
+            this.boardBusy.set(null);
+            this.boardError.set(
+              `${student.studentName} 今天的課已經記成缺席，刷卡不會改。要更正請到點名改。`,
+            );
+            return;
+          }
           const at = taipeiClock(checkin.checkedInAt);
           // settled 跟 arrived 同一拍寫，VT 才不會先拍到他消失
           this.viewTransition(
@@ -604,6 +678,8 @@ export class DashboardComponent implements TabLifecycle {
             { rows: true },
           );
           this.boardBusy.set(null);
+          // 人工記的出席不會跟著卡收回：重讀一次，照伺服器的紀錄顯示（#3227）
+          this.workbenchRefresh.update((n) => n + 1);
         },
         error: () => this.boardBusy.set(null),
       });

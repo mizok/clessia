@@ -220,7 +220,11 @@ const WorkbenchTodaySchema = z
       }),
     ),
     arrived: z.array(
-      z.object({ studentId: z.string(), checkedInAt: z.string(), checkinId: z.string() }),
+      z.object({
+        studentId: z.string(),
+        checkedInAt: z.string().nullable(),
+        checkinId: z.string().nullable(),
+      }),
     ),
     onLeave: z.array(
       z.object({

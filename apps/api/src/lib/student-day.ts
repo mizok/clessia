@@ -14,6 +14,7 @@ import { leaveCoversSession, type LeaveWindow } from './leave-covers-session';
 export interface StudentDayEnrollment {
   classId: string;
   className: string;
+  campusId: string | null;
   /** 要標在這堂旁邊的校名；null＝不用標（只在一間分校上課） */
   campusName: string | null;
   effectiveFrom: string;
@@ -52,6 +53,8 @@ export interface StudentDay {
     startTime: string | null;
     endTime: string | null;
     className: string;
+    /** 那堂在哪間分校：儀表板代刷只列這張卡蓋得到的課（#3227） */
+    campusId: string | null;
     /** 跨校學生才有（#3279） */
     campusName: string | null;
     /** 停課的那堂照列，但請假連動會跳過它 */
@@ -70,6 +73,7 @@ const hhmm = (time: string | null) => (time ? time.slice(0, 5) : null);
 export function buildStudentDay(input: StudentDayInput): StudentDay {
   const campusNameById = new Map(input.enrollments.map((e) => [e.classId, e.campusName]));
   const classNameById = new Map(input.enrollments.map((e) => [e.classId, e.className]));
+  const campusByClass = new Map(input.enrollments.map((e) => [e.classId, e.campusId]));
   const enrolledOn = (classId: string, date: string) =>
     input.enrollments.some((e) => e.classId === classId && isEnrolledOn(e, date));
 
@@ -93,6 +97,7 @@ export function buildStudentDay(input: StudentDayInput): StudentDay {
         startTime: hhmm(s.startTime),
         endTime: hhmm(s.endTime),
         className: classNameById.get(s.classId) ?? '',
+        campusId: campusByClass.get(s.classId) ?? null,
         campusName: campusNameById.get(s.classId) ?? null,
         cancelled: s.status === 'cancelled',
         attendance: (s.eventId && statusByEvent.get(s.eventId)) || null,

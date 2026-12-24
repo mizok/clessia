@@ -10,6 +10,7 @@ import { BORROW_SEED_ADMIN } from '../test-utils/seed-borrow';
  * **打卡與開課表的先後不影響出席**（#3210），對真的本機 PostgREST＋Postgres 跑。
  *
  * event 是懶生成的：原本打卡只替「當下已存在的 event」寫出席，先打卡、後開課表的堂永遠沒有出席紀錄、不扣堂。
+ * 最後一段守 #3227：有卡、人改成缺席時，每一頁都照出勤紀錄。
  * 現在打卡先補齊他當天在籍班的 event；打完卡才加開的課，建 event 時替已打卡的在籍學生補。
  */
 
@@ -32,7 +33,13 @@ interface Fault {
   /** 只弄壞第一個參數含這段字的那次（同一張表有好幾種讀法時用） */
   arg?: string;
 }
-const ctx = { orgId: '', userId: '', fault: null as Fault | null };
+const ctx = {
+  orgId: '',
+  userId: '',
+  role: 'admin',
+  children: null as string[] | null,
+  fault: null as Fault | null,
+};
 
 /** 只讓 `ctx.fault` 指的那一種呼叫回資料庫錯誤，其餘照打真的 DB */
 function withFault<T extends object>(client: T): T {
@@ -73,11 +80,11 @@ vi.mock('../middleware/auth', async (importOriginal) => {
       set('supabase', supabase);
       set('orgId', ctx.orgId);
       set('userId', ctx.userId);
-      set('roles', ['admin']);
+      set('roles', [ctx.role]);
       set('permissions', [...PERMISSIONS]);
-      set('activeRole', 'admin');
-      set('studentScope', null);
-      set('childDb', createChildDb(supabase as never, null, ctx.orgId));
+      set('activeRole', ctx.role);
+      set('studentScope', ctx.children);
+      set('childDb', createChildDb(supabase as never, ctx.children, ctx.orgId));
       set('campusScope', null);
       set('auth', {
         pool: {
@@ -190,7 +197,13 @@ run('打卡與開課表的先後（#3210）', () => {
     app = (await import('../index')).default as never;
   }, 120_000);
 
+  /** 刷卡只算還沒下課的課（#3227），所以時鐘要固定，不能看 CI 幾點跑 */
+  const at = (time: string) =>
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${day}T${time}:00+08:00`) });
+  afterAll(() => vi.useRealTimers());
+
   const clear = async () => {
+    at('08:00');
     ctx.fault = null;
     for (const table of [
       'attendance_records',
@@ -276,6 +289,113 @@ run('打卡與開課表的先後（#3210）', () => {
     await addSession(fx.dailyClass, '15:00', '16:00');
     await openList();
     expect(await records()).toEqual([]);
+  });
+
+  // 擁有者 12-24（#3227）：刷卡只算還沒下課的課，加開的課回補看同一條
+  it('上完一堂才刷卡 → 下課的那堂不寫；之後加開的，只補刷卡時還沒下課的', async () => {
+    await addSession(fx.dailyClass, '09:00', '10:00');
+    await addSession(fx.dailyClass, '10:00', '11:00');
+    at('10:00');
+    await scan(fx.carded);
+    expect(await records()).toEqual(['10:00 有卡 present']);
+
+    at('12:00');
+    await addSession(fx.dailyClass, '08:30', '09:30');
+    await addSession(fx.dailyClass, '10:30', '11:30');
+    await openList();
+    expect(await records()).toEqual(['10:00 有卡 present', '10:30 有卡 present']);
+  });
+
+  it('行政代刷勾了堂次 → 只寫勾的那幾堂，下課了也寫；掃碼不能帶堂次', async () => {
+    const first = await addSession(fx.dailyClass, '09:00', '10:00');
+    await addSession(fx.dailyClass, '10:00', '11:00');
+    at('12:00');
+    const post = (extra: object) =>
+      app.request(
+        '/api/daily-checkins',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ checkinDate: day, sessionIds: [first], ...extra }),
+        },
+        env,
+      );
+    expect((await post({ cardCode: 'CK1-AAAA', source: 'scan' })).status).toBe(400);
+    expect(await records()).toEqual([]);
+    expect((await post({ studentId: fx.carded })).status).toBe(201);
+    expect(await records()).toEqual(['09:00 有卡 present']);
+  });
+
+  // #3227（擁有者 R1；#3199 B1／A10）：紀錄是事實、卡只是到班時刻
+  it('刷了卡、人改成缺席 → 課表、名單、作業台、學生頁、家長端都是缺席；取消打卡後也一樣', async () => {
+    await addSession(fx.dailyClass, '09:00', '10:00');
+    await scan(fx.carded);
+    const read = async <T>(path: string) => {
+      const res = await app.request(path, {}, env);
+      expect({ path, status: res.status }).toEqual({ path, status: 200 });
+      return (await res.json()) as T;
+    };
+    const everywhere = async () => {
+      const [listed] = await openList();
+      const roster = await read<{ students: Array<{ studentId: string; status: string | null }> }>(
+        `/api/attendance/roster/${listed!['eventId']}`,
+      );
+      const bench = await read<{ arrived: Array<{ studentId: string }> }>(
+        `/api/workbench/today?date=${day}`,
+      );
+      const page = await read<{ days: Array<{ state: string }> }>(
+        `/api/students/${fx.carded}/attendance-days?from=${day}&to=${day}`,
+      );
+      Object.assign(ctx, { role: 'parent', children: [fx.carded] });
+      const family = await read<{ data: Array<{ status: string | null; derived: string | null }> }>(
+        `/api/me/attendance/days?childId=${fx.carded}&dateFrom=${day}&dateTo=${day}`,
+      ).finally(() => Object.assign(ctx, { role: 'admin', children: null }));
+      return {
+        eventId: listed!['eventId'] as string,
+        課表到班: listed!['checkedInCount'],
+        名單: roster.students.find((s) => s.studentId === fx.carded)?.status,
+        作業台到了: bench.arrived.map((a) => a.studentId),
+        學生頁: page.days.map((d) => d.state),
+        家長端: family.data.map((d) => [d.status, d.derived]),
+      };
+    };
+
+    const { eventId, ...came } = await everywhere();
+    expect(came).toEqual({
+      課表到班: 1,
+      名單: 'present',
+      作業台到了: [fx.carded],
+      學生頁: ['came'],
+      家長端: [['present', null]],
+    });
+
+    const patched = await app.request(
+      '/api/attendance/batch',
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ eventId, updates: [{ studentId: fx.carded, status: 'absent' }] }),
+      },
+      env,
+    );
+    expect({ status: patched.status, body: await patched.text() }).toMatchObject({ status: 200 });
+    const absent = {
+      eventId,
+      課表到班: 0,
+      名單: 'absent',
+      作業台到了: [],
+      學生頁: ['absent'],
+      家長端: [['absent', null]],
+    };
+    expect(await everywhere()).toEqual(absent);
+
+    const [card] = await q<{ id: string }>('select id from daily_checkins where org_id = $1', [
+      ctx.orgId,
+    ]);
+    const undone = await app.request(`/api/daily-checkins/${card!.id}`, { method: 'DELETE' }, env);
+    expect(undone.status).toBe(200);
+    expect(await records()).toEqual(['09:00 有卡 absent']);
+    expect(await everywhere()).toEqual(absent);
   });
 
   it('退班的學生有今天的卡 → 加開的課不補', async () => {

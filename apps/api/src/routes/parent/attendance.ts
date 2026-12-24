@@ -490,7 +490,7 @@ const AttendanceDayRowSchema = z
      * 沒紀錄時的推導：`leave` 有假單蓋到、`checkin` 日到班當天有蓋到這堂的卡（計畫席 10-22 裁定 2、3）、
      * `no_checkin` 日到班當天沒有蓋到這堂的卡（#2863 甲；上完了才寫「沒到」，前端判時間）
      */
-    derived: z.enum(['leave', 'checkin', 'no_checkin']).nullable(),
+    derived: z.enum(['leave', 'no_checkin']).nullable(),
     note: z.string().nullable(),
     leaveSubmittedBy: z.enum(['parent', 'school']).nullable(),
     leaveReason: z.string().nullable(),
@@ -586,7 +586,7 @@ app.openapi(
     const qFrom = dateFrom < month ? dateFrom : month;
     const qTo = dateTo > today ? dateTo : today;
     // 以下都疊 `.eq('student_id', childId)`：childDb 的範圍是這個家長的全部孩子（兄弟姊妹不混）
-    const [sessions, records, leaves, checkins, onLeave] = await Promise.all([
+    const [sessions, records, leaves, onLeave] = await Promise.all([
       enrollments.ids.length === 0
         ? Promise.resolve({ data: [] as Row[], error: null })
         : childDb
@@ -609,12 +609,6 @@ app.openapi(
         .eq('student_id', childId)
         .lte('start_date', qTo)
         .gte('end_date', qFrom),
-      childDb
-        .from('daily_checkins', 'student_id')
-        .select('checkin_date, campus_id')
-        .eq('student_id', childId)
-        .gte('checkin_date', qFrom)
-        .lte('checkin_date', qTo),
       skipTrial(
         childDb
           .from('attendance_records', 'student_id')
@@ -624,7 +618,7 @@ app.openapi(
           .gte('events.event_date', monthStart()),
       ),
     ]);
-    if (sessions.error || records.error || leaves.error || checkins.error || onLeave.error) {
+    if (sessions.error || records.error || leaves.error || onLeave.error) {
       return fail();
     }
 
@@ -694,10 +688,6 @@ app.openapi(
         window: toLeaveWindow(l),
         submittedByRole: (l['submitted_by_role'] as string | null) ?? null,
         reason: (l['reason'] as string | null) ?? null,
-      })),
-      checkins: ((checkins.data ?? []) as unknown as Row[]).map((k) => ({
-        date: k['checkin_date'] as string,
-        campusId: (k['campus_id'] as string | null) ?? null,
       })),
       dailyCampusIds: new Set(modes.ids),
     });

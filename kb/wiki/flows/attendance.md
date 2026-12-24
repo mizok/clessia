@@ -28,12 +28,13 @@ tags: [flows, attendance]
   2. 補齊他當天在籍班還沒生成的 event，再找出要寫出勤的課堂（`lib/checkin-attendance.ts`），三個條件都要成立：
      這位學生當天**在籍**的班、**沒停課**、課堂所屬分校是**日到班**。
   3. 對每一堂寫一則 `attendance_records`，`recorded_by_role = 'system'`：被假單蓋到的堂寫 `on_leave`，
-     其餘寫 `present`。**已經有紀錄的堂不覆蓋**（見 [[rules/attendance-rules]] 第 5 節）。
+     到班時還沒下課的寫 `present`，已經下課的不寫。**已經有紀錄的堂不覆蓋**（見 [[rules/attendance-rules]] 第 5 節）。
   4. 打完卡才加開到今天的課：event 補建時替已打卡的在籍學生補同樣的紀錄（#3210）。
 
 > **沒有寬限期，也沒有遲到判定。** 原版寫「在寬限期內到班 `present`、超過寬限期 `late`」——
 > `late` 這個狀態**從來不存在**（`attendance_status` 只有
-> `present` / `absent` / `on_leave`），而程式碼裡也沒有任何時間比較：掃到碼不會算遲到。
+> `present` / `absent` / `on_leave`），掃到碼不會算遲到。唯一的時間比較是「下課了沒」：
+> 刷卡只替還沒下課的課寫出席，已經下課的那堂不寫（#3227）。
 
 ### 2.2 課堂模式
 

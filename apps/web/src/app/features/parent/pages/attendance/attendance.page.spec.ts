@@ -988,7 +988,7 @@ describe('AttendancePage', () => {
       fixture.detectChanges();
     };
 
-    it('沒紀錄的過去堂寫「未點名」，不是缺席；日到班推導寫「出席」並在展開說依到班刷卡', () => {
+    it('沒紀錄的過去堂寫「未點名」，不是缺席；假單推導寫「請假」', () => {
       createComponent({
         data: [
           record({ id: 'a', className: '英文班', status: null, eventDate: daysAgoIso(1) }),
@@ -996,7 +996,7 @@ describe('AttendancePage', () => {
             id: 'b',
             className: '國文班',
             status: null,
-            derived: 'checkin',
+            derived: 'leave',
             eventDate: daysAgoIso(2),
           }),
         ],
@@ -1004,14 +1004,10 @@ describe('AttendancePage', () => {
       });
       activeChildId.set('child-1');
       fixture.detectChanges();
-      const text = () => fixture.nativeElement.textContent as string;
       const statuses = [...fixture.nativeElement.querySelectorAll('.attendance__status')].map(
         (el: HTMLElement) => el.textContent?.trim(),
       );
-      expect(statuses).toEqual(['未點名', '出席']);
-
-      open('國文班');
-      expect(text()).toContain('依到班刷卡');
+      expect(statuses).toEqual(['未點名', '請假']);
     });
 
     it('展開寫「老師 · 教室」；缺哪個就不寫哪個', () => {

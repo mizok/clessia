@@ -157,6 +157,22 @@ describe('dashboard.util', () => {
         ['16:41 到班了。', '19:00 已經下課。'],
       ],
       [
+        '#3227 沒有卡、紀錄寫出席',
+        [ses(TODAY, { attendance: present })],
+        arr(),
+        '17:30',
+        false,
+        ['今天有到。', '今天 19:00 下課。'],
+      ],
+      [
+        '#3227 有卡、課被記缺席 → 以紀錄為準，卡只說幾點到班',
+        [ses(TODAY, { attendance: absent })],
+        arr('16:41'),
+        '17:30',
+        false,
+        ['17:00 的課點名：沒到。', '16:41 到班。有疑問打給文山旗艦校 02-2930-1234'],
+      ],
+      [
         'A5 全請假',
         [ses(TODAY, { attendance: leave })],
         arr(),
@@ -337,6 +353,16 @@ describe('dashboard.util', () => {
     expect(status([ses(TODAY)], arrival('teacher'), '18:00')[0]).toBe('老師確認到班了。');
     expect(status([ses(TODAY)], arrival('admin'), '18:00')[0]).toBe('補登到班了。');
     expect(siblingToday([ses(TODAY)], arrival('teacher'), TODAY, at('18:00'))).toBe('老師確認到班');
+    // 課被記缺席：以紀錄為準（#3227），人工標記只在副行；記了出席照寫是誰標的
+    const absentDay = [ses(TODAY, { attendance: absent })];
+    expect(status(absentDay, arrival('teacher'), '17:30')).toEqual([
+      '17:00 的課點名：沒到。',
+      '老師確認到班。有疑問打給文山旗艦校 02-2930-1234',
+    ]);
+    expect(siblingToday(absentDay, arrival('teacher'), TODAY, at('17:30'))).toBe('17:00 點名沒到');
+    const presentDay = [ses(TODAY, { attendance: present })];
+    expect(status(presentDay, arrival('teacher'), '17:30')[0]).toBe('老師確認到班了。');
+    expect(siblingToday(presentDay, arrival('teacher'), TODAY, at('17:30'))).toBe('老師確認到班');
   });
 
   describe('③B 今天的課', () => {
@@ -496,6 +522,14 @@ describe('dashboard.util', () => {
       ['課開始了、到班還沒回來 → 不先寫結論', [ses(TODAY)], undefined, '17:30', null],
       ['到班讀不到', [ses(TODAY)], null, '17:30', '到班沒讀到'],
       ['日到班：到了', [ses(TODAY)], arr('16:50'), '17:30', '16:50 到班'],
+      ['日到班：沒有卡、記了出席', [ses(TODAY, { attendance: present })], arr(), '17:30', '有到'],
+      [
+        '日到班：有卡、被記缺席',
+        [ses(TODAY, { attendance: absent })],
+        arr('16:50'),
+        '17:30',
+        '17:00 點名沒到',
+      ],
       ['日到班：還沒到班', [ses(TODAY)], arr(), '17:30', '還沒到班'],
       ['日到班：下課了沒紀錄', [ses(TODAY)], arr(), '19:30', '沒有到班紀錄'],
       ['逐堂：有到', [per({ attendance: present })], arr(), '17:30', '17:00 有到'],

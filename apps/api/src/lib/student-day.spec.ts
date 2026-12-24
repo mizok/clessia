@@ -17,6 +17,7 @@ const base: StudentDayInput = {
     {
       classId: 'math',
       className: '國三數學 A',
+      campusId: 'c1',
       campusName: null,
       effectiveFrom: '2026-09-01',
       effectiveTo: null,
@@ -24,6 +25,7 @@ const base: StudentDayInput = {
     {
       classId: 'eng',
       className: '國三英文',
+      campusId: 'c1',
       campusName: null,
       effectiveFrom: '2026-09-01',
       effectiveTo: null,
@@ -76,6 +78,7 @@ describe('buildStudentDay', () => {
         {
           classId: 'math',
           className: '國三數學 A',
+          campusId: 'c1',
           campusName: null,
           effectiveFrom: '2026-10-02',
           effectiveTo: null,
@@ -83,6 +86,7 @@ describe('buildStudentDay', () => {
         {
           classId: 'eng',
           className: '國三英文',
+          campusId: 'c1',
           campusName: null,
           effectiveFrom: '2026-09-01',
           effectiveTo: '2026-09-30',
@@ -167,6 +171,7 @@ describe('buildStudentDay', () => {
           {
             classId: 'math',
             className: '國三數學 A',
+            campusId: 'c1',
             campusName: null,
             effectiveFrom: '2026-09-01',
             effectiveTo: '2026-10-02',
