@@ -475,6 +475,14 @@ describe('DashboardComponent（管理端，#2735 重做）', () => {
       expect(page_()).toContain('晨曦文理補習班');
       expect(page_()).toContain('文山');
     });
+
+    // #3317：A6 機構名與分校小字之間只有 ml-3；多一個空白字元，分校小字就右移一格
+    it('標題的機構名與分校小字之間沒有空白字元', async () => {
+      await setup();
+      expect(fixture.nativeElement.querySelector('h1').textContent.trim()).toBe(
+        '晨曦文理補習班文山',
+      );
+    });
   });
 
   // ── B 工具列 ─────────────────────────────────────────────────────────────
