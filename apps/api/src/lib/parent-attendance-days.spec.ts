@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildAttendanceDays,
+  markNoCardData,
   monthlyAbsent,
   type AttendanceDayRow,
   onRosterOn,
