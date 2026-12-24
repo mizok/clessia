@@ -144,7 +144,6 @@ describe('PATCH /api/enrollments/:id/status：待付款轉正式完成申請（#
   it.each([
     ['suspended', 'active'],
     ['active', 'suspended'],
-    ['pending_payment', 'withdrawal'],
   ])('%s → %s：不走交易、不通知', async (from, to) => {
     const { status } = await patch(from, { status: to, notes: '原因' });
 

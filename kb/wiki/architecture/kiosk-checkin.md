@@ -3,7 +3,7 @@ title: 到班掃碼機台：登入後的掃碼頁＋機台身分（kiosk 角色�
 summary: 使用者裁 #1127：掃碼頁搬到登入後、不做免登入端點。機台身分用新角色 kiosk（user_roles 列舉加值），不用「零權限 admin」—— ADMIN_ONLY 的掛載多半只擋寫，零權限 admin 讀得到學生／家長名冊，機台放在門口等於公開名冊。kiosk 綁單一分校（staff_campuses），只掛得進 POST /api/daily-checkins 與掃碼頁要的那幾支窄讀；分校強制取帳號的、不吃 body。帳號由有 manage_staff 的管理員在人員頁建立，用既有的一次性登入連結 QR 在平板上登入。行政人員也可從管理端開同一頁。公開入口拿掉、/qr-checkin 轉登入。
 category: architecture
 status: draft
-updated: 2026-12-06
+updated: 2026-12-24
 tags: [architecture, attendance, authorization, kiosk, migration]
 ---
 
@@ -169,6 +169,15 @@ tags: [architecture, attendance, authorization, kiosk, migration]
 - `POST /api/checkin-cards/print`：批次**略過**停用學生、其他人照印，回應多 `skipped`（誰被略過，web 用一則 toast 說出名字）；要印的人**全是**停用 → 409 `STUDENT_INACTIVE`（單人印卡就是這一種）。補發同樣 409。
 - **作廢不受限**：停用學生的卡要收得回來。
 - 今日應到名冊（`lib/today-attendance.ts`，儀表板、學生名冊共用）不列停用學生。
+
+## 退班的人（#3277）
+
+掃碼（機台與行政掃碼站）在寫入之前查他在**這個分校**的報名：最後是退班走的、而且沒有別班 → 409 `WITHDRAWN`，
+機台顯示「已退班，請洽櫃台」。擋是因為刷卡會通知家長。
+
+- 生效日的**隔天**起擋；退班當天選「不上了」的，當下就擋。
+- 照收：還有別班（在讀、待繳費、停班中、還沒開課都算），或當天在這個分校有試聽。
+- 行政在名單上選人標到班（`source` 不是 `scan`）不擋。
 
 ## 老師先標、學生後掃（#2708）
 
