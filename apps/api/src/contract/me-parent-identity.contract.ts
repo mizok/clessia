@@ -122,6 +122,8 @@ run('POST /api/me/parent-identity：管理員自己開啟家長身分', () => {
       await q('delete from organizations where id = $1', [ctx.otherOrgId]);
     }
     if (!ctx.orgId) return;
+    // 測試中途失敗時「孩子」還在，不先刪會擋住刪機構、留下殘留
+    await q('delete from students where org_id = $1', [ctx.orgId]);
     await q('delete from parents where org_id = $1', [ctx.orgId]);
     await q('delete from staff where org_id = $1', [ctx.orgId]);
     if (ctx.userId) {
@@ -216,10 +218,17 @@ run('POST /api/me/parent-identity：管理員自己開啟家長身分', () => {
     await expectRefused(403, 'ONLY_IDENTITY');
     await q("update staff set status = 'active' where org_id = $1", [ctx.orgId]);
 
-    // 在別的機構還是家長：這裡的列刪掉，角色留著
+    // 在別的機構還是家長：這裡的列刪掉，角色留著；那邊的列一個欄位都不動
+    const elsewhere = () => q('select * from parents where org_id = $1', [ctx.otherOrgId]);
+    const before = await elsewhere();
+    expect(before).toHaveLength(1);
     expect((await del()).status).toBe(200);
     expect(await mine()).toEqual([]);
+    expect(await elsewhere()).toEqual(before);
     expect(await roles()).toEqual(['admin', 'parent']);
+    // 這裡已經沒有列了：再關是 404，不會關到別的機構那筆
+    expect((await del()).status).toBe(404);
+    expect(await elsewhere()).toEqual(before);
 
     // 自己關的可以自己再開；別處也沒有家長列時，角色一起拿掉
     expect((await post()).status).toBe(201);

@@ -12,6 +12,7 @@ vi.mock('../lib/staff-as-parent', () => ({
 vi.mock('../utils/audit', () => ({ logAudit: vi.fn() }));
 
 const { default: meRoute } = await import('./me');
+const { logAudit } = await import('../utils/audit');
 
 /**
  * POST /api/me/parent-identity（計畫席 12-05 定稿）：教職員自己開啟家長身分。
@@ -27,6 +28,8 @@ describe('POST /api/me/parent-identity', () => {
     /** 本機構的人員列；null＝沒有（家長、機台） */
     staff?: { display_name: string | null } | null;
     accountPhone?: string | null;
+    /** 讀 parents 回錯誤 */
+    parentsError?: { message: string };
   }) {
     const parentRows = [...(opts.parentRows ?? [null])];
     const staff = opts.staff === undefined ? { display_name: '林主任' } : opts.staff;
@@ -39,7 +42,7 @@ describe('POST /api/me/parent-identity', () => {
           maybeSingle: () =>
             Promise.resolve({
               data: table === 'parents' ? parentRows.shift() : table === 'staff' ? staff : null,
-              error: null,
+              error: (table === 'parents' && opts.parentsError) || null,
             }),
           single: () =>
             Promise.resolve({
@@ -143,6 +146,14 @@ describe('POST /api/me/parent-identity', () => {
     },
   );
 
+  it('GET 讀錯 → 500 DB_ERROR，不當成「沒有孩子」（#3278）', async () => {
+    const res = await appWith({ parentsError: { message: 'boom' } }).request(
+      '/api/me/parent-identity',
+    );
+    expect(res.status).toBe(500);
+    expect(await code(res)).toBe('DB_ERROR');
+  });
+
   describe('DELETE：本人關閉（#3278）', () => {
     beforeEach(() => close.mockReset());
     const del = () => appWith({}).request('/api/me/parent-identity', { method: 'DELETE' });
@@ -151,6 +162,12 @@ describe('POST /api/me/parent-identity', () => {
       close.mockResolvedValue({ status: 'done', parentId: 'p1', name: '林主任' });
       expect((await del()).status).toBe(200);
       expect(close).toHaveBeenCalledWith({}, { orgId: 'o1', userId: 'me' });
+      // 稽核看得出是本人自己關的，不是管理員刪家長
+      expect(vi.mocked(logAudit).mock.lastCall![1]).toMatchObject({
+        action: 'delete',
+        resourceId: 'p1',
+        details: { selfParentIdentity: true },
+      });
     });
 
     it.each([
