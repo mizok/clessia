@@ -302,6 +302,16 @@ export async function removeDailyCheckin(
       .in('event_id', eventIds)
       .select('id');
     attendanceRecordsRemoved = ((removed ?? []) as unknown[]).length;
+    // 刷卡寫的出席後來被請假蓋掉的：卡取消了，原值也要清，不然撤假會還原出一筆沒有卡的出席（#3228）
+    await supabase
+      .from('attendance_records')
+      .update({ replaced_status: null, replaced_by: null, replaced_by_role: null })
+      .eq('org_id', input.orgId)
+      .eq('student_id', input.studentId)
+      .eq('status', 'on_leave')
+      .eq('replaced_status', 'present')
+      .eq('replaced_by_role', 'system')
+      .in('event_id', eventIds);
   }
 
   await supabase.from('daily_checkins').delete().eq('id', input.id).eq('org_id', input.orgId);

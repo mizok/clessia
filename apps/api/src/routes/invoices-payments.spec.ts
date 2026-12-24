@@ -43,7 +43,7 @@ const REQ = { id: 'req-1', studentId: 'stu-1', studentName: '小明', className:
  */
 function chain(result: unknown, onUpsert?: (rows: unknown) => void): unknown {
   const self: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'gte', 'lte', 'in']) self[m] = () => self;
+  for (const m of ['select', 'eq', 'neq', 'gte', 'lte', 'in']) self[m] = () => self;
   self['upsert'] = (rows: unknown) => {
     onUpsert?.(rows);
     return Promise.resolve({ error: null });
