@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 
-import { fillCheckinCards } from './checkin-cards';
+import { fillCheckinCards, skippedMessages } from './checkin-cards';
 
 /**
  * #1127 B：學生到班卡。卡上**只有**補習班名、學生名、QR、代碼（#1100 #42：QR 裝卡的代碼，不再是學生 id）——
@@ -52,5 +52,23 @@ describe('fillCheckinCards', () => {
     expect(css).toContain('size: A4');
     expect(css).toContain('85.6mm');
     expect(doc.title).toContain('到班卡');
+  });
+});
+
+describe('skippedMessages', () => {
+  it('停用與不用到班卡分開講，各寫幾位與名字（#2706、#3241）', () => {
+    expect(
+      skippedMessages([
+        { studentId: '1', studentName: '甲', reason: 'PER_SESSION_ONLY' },
+        { studentId: '2', studentName: '乙', reason: 'STUDENT_INACTIVE' },
+        { studentId: '3', studentName: '丙', reason: 'PER_SESSION_ONLY' },
+      ]),
+    ).toEqual([
+      {
+        summary: '略過 2 位不用到班卡的學生',
+        detail: '這間分校採隨堂點名，不用到班卡：甲、丙',
+      },
+      { summary: '略過 1 位已停用的學生', detail: '乙' },
+    ]);
   });
 });
