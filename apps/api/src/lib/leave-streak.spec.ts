@@ -5,6 +5,7 @@ import type { LeaveWindow } from './leave-covers-session';
 import {
   detectLeaveStreaks,
   formatLeaveStreakNotice,
+  notifyBrokenStreakReviews,
   notifyLeaveStreaks,
   reviewCovering,
   type StreakSession,
@@ -20,6 +21,7 @@ const s = (date: string, extra: Partial<StreakSession> = {}): StreakSession => (
   startTime: '18:00',
   endTime: '20:00',
   attended: false,
+  checkedIn: false,
   ...extra,
 });
 const leave = (startDate: string, endDate = startDate, extra: Partial<LeaveWindow> = {}) => ({
@@ -109,6 +111,13 @@ describe('detectLeaveStreaks（#1732 設計稿 §2）', () => {
   it('請了假但有出席的那天不算、而且斷開（Q4）', () => {
     const sessions = [s('2026-10-12'), s('2026-10-13', { attended: true }), s('2026-10-14')];
     expect(detectLeaveStreaks(sessions, [leave('2026-10-12', '2026-10-14')], 2)).toEqual([]);
+  });
+
+  it('有到班卡（例如別校刷卡）不斷開，那天旁註有卡（R10，擁有者 12-24）', () => {
+    const sessions = [s('2026-10-12'), s('2026-10-13', { checkedIn: true }), s('2026-10-14')];
+    const r = detectLeaveStreaks(sessions, [leave('2026-10-12', '2026-10-14')], 3);
+    expect(days(r)).toEqual([['2026-10-12', '2026-10-13', '2026-10-14']]);
+    expect(r[0]!.days.map((d) => d.checkedIn)).toEqual([false, true, false]);
   });
 
   it('中間夾一個沒請假的上課日就斷開；兩段各自達標就各一段', () => {
@@ -281,6 +290,17 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
     ).toEqual(['u-fin', 'u-owner']);
   });
 
+  // R10（擁有者 12-24）：#3199 B8 別校一張卡讓整段消失，連「已處理」也跟著不見
+  it('段中間那天有到班卡（別校刷卡）：照樣是一段、照樣通知', async () => {
+    const db = seed([], {
+      daily_checkins: [{ id: 'ck1', org_id: ORG, student_id: STU, checkin_date: '2026-10-13' }],
+    });
+    await run(db);
+    expect(db.rows('notifications').map((n) => n['dedupe_key'])).toEqual([
+      `leave_streak:${STU}:2026-10-12:2026-10-14`,
+    ]);
+  });
+
   it('那一段已經被「已處理」完整涵蓋：不發', async () => {
     const db = seed([
       {
@@ -295,5 +315,74 @@ describe('notifyLeaveStreaks（收件人與要發哪幾段）', () => {
     ]);
     await run(db);
     expect(db.rows('notifications')).toEqual([]);
+  });
+
+  // R11（擁有者 12-24）：標過已處理的段被刪假拆掉 → 通知有財務權限的管理員；回傳給刪假的人當場提示
+  describe('notifyBrokenStreakReviews（已處理的段被拆掉）', () => {
+    const reviewed = {
+      id: 'r1',
+      org_id: ORG,
+      student_id: STU,
+      first_day: '2026-10-12',
+      last_day: '2026-10-14',
+      reviewed_by: 'u-fin',
+      reviewed_at: 't',
+    };
+    const oldLeaveOnly = [
+      {
+        id: 'l-old',
+        org_id: ORG,
+        student_id: STU,
+        start_date: '2026-10-05',
+        end_date: '2026-10-07',
+      },
+    ];
+    const check = (db: ReturnType<typeof seed>) =>
+      notifyBrokenStreakReviews(db.client as never, {
+        orgId: ORG,
+        studentId: STU,
+        from: '2026-10-12',
+        to: '2026-10-14',
+      });
+
+    it('假被刪、段不成立：通知分校內有財務權限的管理員（含總管理者），回傳那一段', async () => {
+      const db = seed([reviewed], {
+        leave_requests: oldLeaveOnly,
+        ba_user: [{ id: 'u-owner', orgId: ORG }],
+        user_roles: [
+          { user_id: 'u-fin', role: 'admin', permissions: ['manage_finance'] },
+          { user_id: 'u-ops', role: 'admin', permissions: ['manage_students'] },
+          { user_id: 'u-far', role: 'admin', permissions: ['manage_finance'] },
+          { user_id: 'u-owner', role: 'admin', permissions: ['*'] },
+        ],
+      });
+      expect(await check(db)).toEqual([{ firstDay: '2026-10-12', lastDay: '2026-10-14' }]);
+      const sent = db.rows('notifications');
+      expect(sent.map((n) => n['user_id']).sort()).toEqual(['u-fin', 'u-owner']);
+      expect(sent.every((n) => n['dedupe_key'] === 'leave_streak_broken:r1')).toBe(true);
+      expect(db.rows('leave_streak_reviews')).toHaveLength(1); // 不刪已處理列、不碰帳單
+    });
+
+    it('段還在（已處理照樣涵蓋）：不通知、回空', async () => {
+      const db = seed([reviewed]);
+      expect(await check(db)).toEqual([]);
+      expect(db.rows('notifications')).toEqual([]);
+    });
+
+    it('沒標過已處理的段被拆掉：不通知（沒有人依它調過費用）', async () => {
+      const db = seed([], { leave_requests: oldLeaveOnly });
+      expect(await check(db)).toEqual([]);
+      expect(db.rows('notifications')).toEqual([]);
+    });
+
+    it('跟這次日期不相交的已處理列不看', async () => {
+      const db = seed(
+        [{ ...reviewed, id: 'r-far', first_day: '2026-09-01', last_day: '2026-09-03' }],
+        {
+          leave_requests: oldLeaveOnly,
+        },
+      );
+      expect(await check(db)).toEqual([]);
+    });
   });
 });

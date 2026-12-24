@@ -196,7 +196,7 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
     expect(await onLeave()).toHaveLength(1);
   });
 
-  it('刪除：撤出勤失敗 → 500、假與 on_leave 都還在；重送 → 204、兩者都清掉', async () => {
+  it('刪除：撤出勤失敗 → 500、假與 on_leave 都還在；重送 → 200、兩者都清掉', async () => {
     // 自己建起點，不靠上一條留下的狀態
     await q('delete from attendance_records where org_id = $1', [ctx.orgId]);
     await q('delete from leave_requests where org_id = $1', [ctx.orgId]);
@@ -211,7 +211,7 @@ run('#2237 請假與出勤連動同一筆交易（POST／DELETE /leaves）', () 
     expect(await leaves()).toHaveLength(1);
     expect(await onLeave()).toHaveLength(1);
 
-    expect((await del()).status).toBe(204);
+    expect((await del()).status).toBe(200);
     expect(await leaves()).toEqual([]);
     expect(await onLeave()).toEqual([]);
   });

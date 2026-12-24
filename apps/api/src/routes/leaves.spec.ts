@@ -1,7 +1,25 @@
 import { Hono } from 'hono';
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 
 import { restBackedLeavePool } from '../test-utils/rest-backed-leave-pool';
+
+// R11：被拆掉的已處理段要等真 DB 才算得出來（lib 自己的 spec 守）；這裡只換掉結果，驗路由怎麼回
+const broken = vi.hoisted(() => ({
+  result: null as null | Array<{ firstDay: string; lastDay: string }>,
+  calls: 0,
+}));
+vi.mock('../lib/leave-streak', async (orig) => {
+  const actual = await orig<typeof import('../lib/leave-streak')>();
+  return {
+    ...actual,
+    notifyBrokenStreakReviews: (...args: Parameters<typeof actual.notifyBrokenStreakReviews>) => {
+      broken.calls++;
+      return broken.result
+        ? Promise.resolve(broken.result)
+        : actual.notifyBrokenStreakReviews(...args);
+    },
+  };
+});
 import leavesApp from './leaves';
 import {
   buildLeaveAttendanceAuditDetails,
@@ -248,7 +266,10 @@ describe('leave audit helpers', () => {
  * 刪除而不是改寫、以及**已經點過名的日子不動**。
  */
 describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
-  function createDeleteApp(leaveDates?: { start: string; end: string }) {
+  function createDeleteApp(
+    leaveDates?: { start: string; end: string },
+    permissions: string[] = ['*'],
+  ) {
     const calls: Array<{ table: string; op: string; payload?: unknown }> = [];
     const filters: Array<[string, unknown]> = [];
     // 稽核寫入的內容 —— **替身缺 `maybeSingle` 的時候，`logAudit` 會在它自己的
@@ -336,12 +357,42 @@ describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
       context.set('campusScope', null);
       context.set('userId', 'user-1');
       context.set('roles', ['admin']);
+      context.set('permissions', permissions);
       await next();
     });
     app.route('/api/leaves', leavesApp);
 
     return { app, calls, filters, auditRows };
   }
+
+  describe('拆掉標過已處理的連續請假段（R11，擁有者 12-24）', () => {
+    const del = (app: Hono) =>
+      app.request(
+        '/api/leaves/00000000-0000-4000-8000-000000000001?mode=full',
+        { method: 'DELETE' },
+        undefined,
+        { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
+      );
+    afterEach(() => {
+      broken.result = null;
+      broken.calls = 0;
+    });
+
+    it('刪的人有財務權限：回被拆掉的段，畫面當場提示', async () => {
+      broken.result = [{ firstDay: '2026-03-30', lastDay: '2026-04-02' }];
+      const res = await del(createDeleteApp(undefined, ['manage_finance']).app);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ brokenStreaks: broken.result });
+    });
+
+    it('刪的人沒有財務權限：照樣檢查（通知有權限的人），但不回給他', async () => {
+      broken.result = [{ firstDay: '2026-03-30', lastDay: '2026-04-02' }];
+      const res = await del(createDeleteApp(undefined, ['manage_students']).app);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ brokenStreaks: [] });
+      expect(broken.calls).toBe(1);
+    });
+  });
 
   it('把 on_leave 紀錄刪掉，而不是改寫成 absent', async () => {
     const { app, calls } = createDeleteApp();
@@ -353,7 +404,7 @@ describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
       { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
     );
 
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
     expect(calls).toContainEqual({ table: 'attendance_records', op: 'delete' });
     // 改成 absent 就是替沒發生過的判斷寫一個答案
     expect(
@@ -400,7 +451,7 @@ describe('DELETE /api/leaves/:id —— 出勤紀錄的處理', () => {
       { waitUntil: () => undefined, passThroughOnException: () => undefined } as never,
     );
 
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
     expect(calls).toContainEqual({ table: 'leave_requests', op: 'delete' });
     expect(calls.some((call) => call.table === 'leave_requests' && call.op === 'update')).toBe(
       false,
