@@ -66,6 +66,7 @@ describe('GET /api/session-packs —— 停課的課堂不扣堂數', () => {
                   id: 'pack-1',
                   enrollment_id: ENROLLMENT_ID,
                   purchased_count: 10,
+                  released_count: 0,
                   purchased_at: '2026-04-01T00:00:00Z',
                   amount: 5000,
                   note: null,
