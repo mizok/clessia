@@ -250,7 +250,9 @@ describe('daily-checkins —— 掃碼機台（kiosk，#1127）', () => {
 
   it('不是今天：403（機台不補登），沒寫', async () => {
     const { app, upsertCalls } = kiosk();
-    expect((await post(app, { checkinDate: '2020-01-01' })).status).toBe(403);
+    const res = await post(app, { checkinDate: '2020-01-01' });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: 'KIOSK_DATE_MISMATCH' });
     expect(upsertCalls).toHaveLength(0);
   });
 
@@ -593,6 +595,7 @@ describe('POST /api/daily-checkins —— 只寫有報名的課堂', () => {
  */
 describe('DELETE /api/daily-checkins/:id', () => {
   function createCancelApp(options: {
+    otherCards?: Array<{ id: string; campus_id: string | null }>;
     eventDate: string;
     responsible?: string;
     retroDays?: number;
@@ -648,7 +651,9 @@ describe('DELETE /api/daily-checkins/:id', () => {
                 ? [{ id: 'ev-1' }]
                 : table === 'attendance_records'
                   ? [{ id: 'rec-1' }]
-                  : [];
+                  : table === 'daily_checkins'
+                    ? (options.otherCards ?? [])
+                    : [];
             return Promise.resolve({ data }).then(onfulfilled ?? undefined);
           },
         };
@@ -712,6 +717,21 @@ describe('DELETE /api/daily-checkins/:id', () => {
     const del = calls.find((call) => call.table === 'attendance_records' && call.op === 'delete');
     expect(del?.filters).toContainEqual(['recorded_by_role', 'system']);
     expect(del?.filters).toContainEqual(['status', 'present']);
+  });
+
+  // #3212：只刪一張的話另一張還蓋著，人照樣是「到」
+  it('同一天還有別張卡 → 全部刪掉', async () => {
+    const { status, calls } = await cancel({
+      eventDate: today,
+      otherCards: [{ id: 'checkin-2', campus_id: 'campus-b' }],
+    });
+
+    expect(status).toBe(200);
+    const deletedIds = calls
+      .filter((call) => call.table === 'daily_checkins' && call.op === 'delete')
+      .map((call) => call.filters.find(([column]) => column === 'id')?.[1]);
+    // 目標卡用的是路由上的 id
+    expect(deletedIds).toEqual(['checkin-2', '00000000-0000-4000-8000-000000000001']);
   });
 
   it('走既有的補登窗 —— 而不是另寫一份判斷', async () => {

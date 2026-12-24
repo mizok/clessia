@@ -168,6 +168,14 @@ export function checkinFailure(err: unknown): CheckinFailure {
       kind: 'unreadable',
     };
   }
+  // #3212：機台只收今天的卡 —— 日期對不上是這台裝置的時間錯了，不是學生的問題
+  if (status === 403 && code === 'KIOSK_DATE_MISMATCH') {
+    return {
+      title: '這台裝置的日期不對',
+      note: '請通知櫃台調整裝置時間。櫃台可以先幫你登記到班。',
+      retry: false,
+    };
+  }
   if (status === 403) {
     return {
       title: '這張卡不能在這裡打卡',

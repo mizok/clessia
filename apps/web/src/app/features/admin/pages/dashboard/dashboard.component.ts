@@ -595,7 +595,10 @@ export class DashboardComponent implements TabLifecycle {
               }
               this.patchBoard((b) => ({
                 ...b,
-                arrived: b.arrived.filter((a) => a.checkinId !== checkinId),
+                // 取消是當天的卡全部拿掉（#3212），同一人的其他列一起走
+                arrived: b.arrived.filter(
+                  (a) => a.checkinId !== checkinId && a.studentId !== arrival?.studentId,
+                ),
               }));
             },
             { rows: true },
