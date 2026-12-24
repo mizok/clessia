@@ -31,7 +31,22 @@
   <app-campus-scope-line noun="報表" />
 </app-page-open>
 
-<div class="bg-zinc-100">
+<!-- 手機（<640）：三個篩選走共用 app-filter-bar 的「篩選」面板，匯出收進 ⋯（#3204）；桌機是下面那條灰帶 -->
+<app-filter-bar
+  class="page-wrap min-[640.02px]:hidden"
+  ariaLabel="篩選營收報表"
+  [search]="false"
+  [fields]="filterFields()"
+  (changed)="onFilterChange($event)"
+>
+  <app-mobile-more
+    filterBarAction
+    data-testid="reports-page-menu-mobile"
+    [model]="mobileMenuItems"
+  />
+</app-filter-bar>
+
+<div class="bg-zinc-100 max-[640.02px]:hidden">
   <div
     class="page-wrap clessia-filter-bar grid grid-cols-2 items-end gap-3 py-3 wide:flex wide:min-h-16 wide:flex-row wide:flex-wrap wide:gap-4"
     role="search"

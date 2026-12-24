@@ -711,7 +711,7 @@ describe('LeavePage', () => {
       expect(q('leave-page-menu-mobile')!.classList).toContain('min-[640.02px]:hidden');
     });
 
-    it('手機：貼底欄只剩「登記請假」；工具列 ⋯ 裡是「批次請假」，按了開批次對話框', () => {
+    it('手機：貼底欄只剩「登記請假」；工具列 ⋯ 裡是「批次請假」「操作紀錄」，按了開批次對話框', () => {
       fixture.detectChanges();
       const root = fixture.nativeElement as HTMLElement;
       const dock = root.querySelector('.page-actions__dock')!;
@@ -719,7 +719,11 @@ describe('LeavePage', () => {
       expect(dock.textContent).not.toContain('批次請假');
       expect(q('leave-page-menu-mobile')!.getAttribute('aria-label')).toBe('更多動作');
       const items = component['mobilePageMenuItems'] as { label: string; command: () => void }[];
-      expect(items.map((i) => i.label)).toEqual(['批次請假']);
+      expect(items.map((i) => i.label)).toEqual(['批次請假', '操作紀錄']);
+      // #3204：操作紀錄手機收進 ⋯，工具列那顆只在桌機
+      expect(root.querySelector('app-audit-log-button')!.classList).toContain(
+        'max-[640.02px]:[&_button]:hidden',
+      );
       dialogServiceMock.open.mockReturnValueOnce({ onClose: NEVER });
       items[0]!.command();
       expect(dialogServiceMock.open).toHaveBeenCalledWith(

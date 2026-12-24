@@ -1,3 +1,5 @@
+import type { MenuItem } from 'primeng/api';
+import { MobileMoreComponent } from '@shared/components/mobile-more/mobile-more.component';
 import { DatePipe, Location } from '@angular/common';
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import {
@@ -68,6 +70,7 @@ const OTHER_KIND = { label: '系統通知', icon: 'pi-bell', go: '前往' };
 @Component({
   selector: 'app-notifications',
   imports: [
+    MobileMoreComponent,
     EmptyStateComponent,
     BackdropCloseDirective,
     DialogFrameComponent,
@@ -247,6 +250,10 @@ export class NotificationsComponent {
 
   /** 頁面的主要行動（#1689）：發布表單在彈窗裡，不在頁面上 */
   protected readonly sendAction: PageAction = { label: '發送通知', icon: 'pi pi-send' };
+  /** 手機（<640）⋯（#3204） */
+  protected readonly mobileMenuItems: MenuItem[] = [
+    { label: '發送通知', icon: 'pi pi-send', command: () => this.openComposer() },
+  ];
 
   protected readonly AUDIENCE_LABELS = AUDIENCE_LABELS;
 
