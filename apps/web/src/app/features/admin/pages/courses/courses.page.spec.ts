@@ -2282,5 +2282,20 @@ describe('CoursesPage', () => {
         'max-[640.02px]:[&_button]:hidden',
       );
     });
+
+    it('分校清單讀不到、或頂欄沒鎖單一分校：⋯ 裡不出現新增課程，只留操作紀錄', () => {
+      const labels = () => component['mobileMenuItems']().map((i) => i.label);
+      expect(labels()).toContain('新增課程');
+
+      refDataMock.campusesFailed.set(true);
+      expect(labels()).toEqual(['操作紀錄']);
+      refDataMock.campusesFailed.set(false);
+      expect(labels()).toContain('新增課程');
+
+      const ctx = TestBed.inject(CampusContextService);
+      ctx.use({ allowAll: true });
+      ctx.select(null);
+      expect(labels()).toEqual(['操作紀錄']);
+    });
   });
 });

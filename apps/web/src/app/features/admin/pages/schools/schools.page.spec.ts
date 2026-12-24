@@ -9,6 +9,7 @@ import { SchoolsService, type SchoolListResponse } from '@core/schools.service';
 
 import { SetupProgressService } from '@core/setup-progress.service';
 import { SchoolsPage } from './schools.page';
+import { SchoolFormDialogComponent } from './school-form-dialog.component';
 import type { ConfirmDialogData } from '@shared/components/confirm-dialog/confirm-dialog.component';
 
 /**
@@ -541,6 +542,41 @@ describe('SchoolsPage', () => {
       expect(more.classList).toContain('min-[640.02px]:hidden');
       more.click();
       expect(component['rowMenuItems']().map((i) => i.label)).toEqual(['編輯', '刪除']);
+    });
+
+    /** 點開著的選單裡那一項（選單掛在 body 的 overlay） */
+    const pick = (label: string) => {
+      fixture.detectChanges();
+      const item = [...document.querySelectorAll<HTMLElement>('.popup-menu__item')].find(
+        (el) => el.textContent?.trim() === label,
+      );
+      item!.click();
+    };
+    const editingOf = (spy: ReturnType<typeof stubConfirm>['spy']) =>
+      (spy.mock.calls[0]![1] as { data: { editing: { id: string } | null } }).data.editing;
+
+    it('⋯ 的「新增學校」按下去開空白的新增對話框', () => {
+      const { spy } = stubConfirm(fixture);
+      (fixture.nativeElement as HTMLElement)
+        .querySelector<HTMLButtonElement>('[data-testid="schools-page-menu-mobile"] button')!
+        .click();
+      pick('新增學校');
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0]![0]).toBe(SchoolFormDialogComponent);
+      expect(editingOf(spy)).toBeNull();
+    });
+
+    it('第二列 ⋯ 的「編輯」開的是第二列那間，不是第一列', () => {
+      pending[0]!.subject.next(res(['甲國中', '乙國中']));
+      fixture.detectChanges();
+      const { spy } = stubConfirm(fixture);
+      (fixture.nativeElement as HTMLElement)
+        .querySelectorAll<HTMLButtonElement>('[data-part="school-row-menu"]')[1]!
+        .click();
+      pick('編輯');
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0]![0]).toBe(SchoolFormDialogComponent);
+      expect(editingOf(spy)!.id).toBe('school-1');
     });
   });
 });

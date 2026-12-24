@@ -501,5 +501,30 @@ describe('SubjectManagerComponent', () => {
       expect(root.querySelector('app-mobile-more')).toBeNull();
       expect(root.querySelector('.subject-manager__add')!.hasAttribute('data-folded')).toBe(false);
     });
+
+    it('對話框模式：列上的改名、刪除手機也不藏（那裡沒有 ⋯ 可以代替）', () => {
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('[data-part="subject-row-menu"]')).toBeNull();
+      for (const label of ['改名 數學', '刪除 數學']) {
+        const actions = root.querySelector(`[aria-label="${label}"]`)!.parentElement!;
+        expect(actions.classList).not.toContain('max-[640.02px]:hidden');
+      }
+    });
+
+    it('⋯ 的「新增科目」展開後，焦點落在名稱輸入框', async () => {
+      const root = mountPage();
+      const input = root.querySelector('input[placeholder="新增科目名稱"]');
+      expect(document.activeElement).not.toBe(input);
+      component['mobileMenuItems'][0]!.command!({});
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(document.activeElement).toBe(input);
+    });
+
+    it('一個科目都沒有：新增列不收合，直接看得到', () => {
+      subjectsServiceMock.list.mockReturnValue(of({ data: [] }));
+      const root = mountPage();
+      expect(root.querySelector('.subject-manager__add')!.hasAttribute('data-folded')).toBe(false);
+    });
   });
 });

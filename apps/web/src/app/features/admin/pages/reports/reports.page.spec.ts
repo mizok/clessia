@@ -862,6 +862,19 @@ describe('ReportsPage', () => {
       );
     });
 
+    it('面板改期間：真的換期間，用新期間的起訖重查', () => {
+      const before = reports.revenue.mock.calls.at(-1)![0]!;
+      reports.revenue.mockClear();
+      component['onFilterChange']({ key: 'period', value: 'last3' });
+      const { from, to } = component['periodOptions'].find((o) => o.value === 'last3')!;
+      expect(from).not.toBe(before.dateFrom);
+      expect(reports.revenue).toHaveBeenCalledTimes(1);
+      expect(reports.revenue).toHaveBeenCalledWith(
+        expect.objectContaining({ dateFrom: from, dateTo: to }),
+      );
+      expect(component['filterFields']().find((f) => f.key === 'period')!.value).toBe('last3');
+    });
+
     it('手機：匯出在 ⋯ 裡，按了開匯出面板', () => {
       fixture.detectChanges();
       const root = fixture.nativeElement as HTMLElement;
