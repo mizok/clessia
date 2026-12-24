@@ -22,6 +22,15 @@ import {
   QueryBooleanSchema,
   UuidListQuerySchema,
 } from '../lib/validation';
+import {
+  checkRowsInFile,
+  normalizeName,
+  rowNumberOf,
+  sameStudentData,
+  studentConflictMessage,
+  type ImportRow,
+  type ImportRowError,
+} from '../lib/import-rows';
 import { inOrg } from '../lib/org-scope';
 import { checkChildren, replaceParentChildren } from '../lib/parent-children';
 import { withTx } from '../lib/pg-tx';
@@ -276,10 +285,6 @@ export function isDuplicateUsernameError(message: string): boolean {
     normalized.includes('username_exists') ||
     normalized.includes('ba_user_username_key')
   );
-}
-
-function normalizeParentName(name: string): string {
-  return name.trim().toLowerCase();
 }
 
 function quotePostgrestValue(value: string): string {
@@ -1454,6 +1459,12 @@ const BatchCheckRowSchema = z
     parentPhone: z.string().optional(),
     parentEmail: z.string().optional(),
     studentName: z.string().max(50).optional(), // optional: skip student check if absent
+    // 檔內比對用（#3301）
+    rowNumber: z.number().int().min(1).optional(),
+    studentGrade: z.string().max(20).optional(),
+    studentSchool: z.string().max(100).optional(),
+    studentBirthday: z.string().max(20).optional(),
+    studentGender: z.string().max(20).optional(),
   })
   .openapi('BatchCheckRow');
 
@@ -1466,7 +1477,12 @@ const BatchCheckBodySchema = z
 const BatchCheckWarningSchema = z
   .object({
     rowIndex: z.number().int().min(0),
-    type: z.enum(['same_name_exists', 'student_already_exists', 'merging_with_existing']),
+    type: z.enum([
+      'same_name_exists',
+      'student_already_exists',
+      'merging_with_existing',
+      'duplicate_in_file',
+    ]),
     message: z.string(),
   })
   .openapi('BatchCheckWarning');
@@ -1474,7 +1490,11 @@ const BatchCheckWarningSchema = z
 const BatchCheckErrorSchema = z
   .object({
     rowIndex: z.number().int().min(0),
-    type: z.enum(['student_already_exists', 'contact_belongs_to_another_parent']),
+    type: z.enum([
+      'student_already_exists',
+      'contact_belongs_to_another_parent',
+      'student_data_conflict',
+    ]),
     message: z.string(),
   })
   .openapi('BatchCheckError');
@@ -1538,7 +1558,7 @@ app.openapi(
     // Step 1: 收集不重複的正規化姓名
     const nameMap = new Map<string, number[]>(); // normalizedName -> rowIndexes
     for (let i = 0; i < rows.length; i++) {
-      const normalized = normalizeParentName(rows[i].parentName);
+      const normalized = normalizeName(rows[i].parentName);
       if (!normalized) continue;
       const bucket = nameMap.get(normalized) ?? [];
       bucket.push(i);
@@ -1644,19 +1664,24 @@ app.openapi(
     // Step 4: 比對每個匯入行
     const warnings: Array<{
       rowIndex: number;
-      type: 'same_name_exists' | 'student_already_exists' | 'merging_with_existing';
+      type: z.infer<typeof BatchCheckWarningSchema>['type'];
       message: string;
     }> = [];
-    const errors: Array<{
-      rowIndex: number;
-      type: 'student_already_exists' | 'contact_belongs_to_another_parent';
-      message: string;
-    }> = [];
+    // 檔內列跟列先比（#3301），跟 batch-import 同一套
+    const inFile = checkRowsInFile(rows);
+    const errors: ImportRowError[] = [...inFile.errors];
+    for (const [i, first] of inFile.duplicateOf) {
+      warnings.push({
+        rowIndex: i,
+        type: 'duplicate_in_file',
+        message: `跟第 ${rowNumberOf(rows, first)} 列重複，只會匯入一次`,
+      });
+    }
 
     for (const [normalizedName, rowIndexes] of nameMap.entries()) {
       const matchingDbParents = (
         dbParents as Array<{ id: string; name: string; user_id: string }>
-      ).filter((p) => normalizeParentName(p.name) === normalizedName);
+      ).filter((p) => normalizeName(p.name) === normalizedName);
       if (matchingDbParents.length === 0) continue;
 
       for (const rowIndex of rowIndexes) {
@@ -1719,102 +1744,131 @@ app.openapi(
       }
     }
 
-    // Step 5: 反向查詢 — 電話/Email 是否已屬於「不同名」的家長
-    const phoneRowMap = new Map<string, number[]>();
-    const emailRowMap = new Map<string, number[]>();
-
-    for (let i = 0; i < rows.length; i++) {
-      const phone = (rows[i].parentPhone ?? '').trim();
-      const email = (rows[i].parentEmail ?? '').trim().toLowerCase();
-      if (phone) {
-        const b = phoneRowMap.get(phone) ?? [];
-        b.push(i);
-        phoneRowMap.set(phone, b);
-      }
-      if (email) {
-        const b = emailRowMap.get(email) ?? [];
-        b.push(i);
-        emailRowMap.set(email, b);
-      }
-    }
-
-    const contactOrParts: string[] = [];
-    for (const phone of phoneRowMap.keys()) {
-      contactOrParts.push(buildPostgrestEq('phone', phone));
-      contactOrParts.push(buildPostgrestEq('username', phone));
-    }
-    for (const email of emailRowMap.keys()) {
-      contactOrParts.push(buildPostgrestEq('email', email));
-    }
-
-    if (contactOrParts.length > 0) {
-      const { data: contactMatches, error: contactMatchesError } = await supabase
-        .from('ba_user')
-        .select('id, phone, email, username')
-        .or(contactOrParts.join(','));
-
-      if (contactMatchesError || !contactMatches) {
-        console.error('[batch-check] Step5 query ba_user contacts failed:', contactMatchesError);
-        return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
-      }
-
-      if (contactMatches.length > 0) {
-        const matchedUserIds = (contactMatches as Array<{ id: string }>).map((u) => u.id);
-        const { data: contactParents } = await supabase
-          .from('parents')
-          .select('id, name, user_id')
-          .eq('org_id', orgId)
-          .in('user_id', matchedUserIds);
-
-        const userIdToParent = new Map<string, { id: string; name: string }>();
-        for (const p of (contactParents ?? []) as Array<{
-          id: string;
-          user_id: string;
-          name: string;
-        }>) {
-          userIdToParent.set(p.user_id, { id: p.id, name: p.name.trim() });
-        }
-
-        const errorRowIndexSet = new Set<number>();
-        for (const u of contactMatches as Array<{
-          id: string;
-          phone: string | null;
-          email: string | null;
-          username: string | null;
-        }>) {
-          const existing = userIdToParent.get(u.id);
-          if (!existing) continue;
-          const existingName = existing.name;
-
-          const affectedIndexes = new Set<number>();
-          if (u.phone) phoneRowMap.get(u.phone)?.forEach((i) => affectedIndexes.add(i));
-          if (u.username) phoneRowMap.get(u.username)?.forEach((i) => affectedIndexes.add(i));
-          if (u.email && !isPlaceholderEmail(u.email, placeholderDomain)) {
-            emailRowMap.get(u.email.toLowerCase())?.forEach((i) => affectedIndexes.add(i));
-          }
-
-          for (const rowIndex of affectedIndexes) {
-            const importName = rows[rowIndex].parentName.trim();
-            if (normalizeParentName(importName) === normalizeParentName(existingName)) continue; // 同名 → Step 4 已處理
-            if (errorRowIndexSet.has(rowIndex)) continue;
-            // #2493 R10：電話／Email 反查到的家長在範圍外 → 照樣擋（帳號就是那一位），但**不帶姓名**
-            //（同 Step 4 的 C：防重複成立、不洩漏也成立）
-            errors.push({
-              rowIndex,
-              type: 'contact_belongs_to_another_parent',
-              message: isInScope(existing.id)
-                ? `此電話／Email 已屬於家長「${existingName}」，無法建立為「${importName}」`
-                : `此電話／Email 已屬於一位不在你分校範圍內的家長，無法建立為「${importName}」`,
-            });
-            errorRowIndexSet.add(rowIndex);
-          }
-        }
-      }
-    }
+    // Step 5: 反向查詢 — 電話/Email 是否已屬於「不同名」的家長（跟 batch-import 同一支，#3301）
+    const contacts = await contactConflicts(supabase, orgId, rows, isInScope, placeholderDomain);
+    if (!contacts) return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
+    const flagged = new Set(errors.map((e) => e.rowIndex));
+    errors.push(...contacts.filter((e) => !flagged.has(e.rowIndex)));
 
     return c.json({ warnings, errors }, 200);
   },
 );
+
+/**
+ * 電話／Email 已經是系統裡**不同名**家長的列。預檢與匯入共用（#3301：原本只有預檢擋，直接打匯入 API
+ * 會把孩子掛到別人名下）。讀不到回 null —— 不能當成沒有衝突。
+ */
+async function contactConflicts(
+  supabase: AppEnv['Variables']['supabase'],
+  orgId: string,
+  rows: readonly ImportRow[],
+  isInScope: (parentId: string) => boolean,
+  placeholderDomain: string,
+): Promise<ImportRowError[] | null> {
+  const errors: ImportRowError[] = [];
+  const phoneRowMap = new Map<string, number[]>();
+  const emailRowMap = new Map<string, number[]>();
+
+  for (let i = 0; i < rows.length; i++) {
+    const phone = (rows[i].parentPhone ?? '').trim();
+    const email = (rows[i].parentEmail ?? '').trim().toLowerCase();
+    if (phone) {
+      const b = phoneRowMap.get(phone) ?? [];
+      b.push(i);
+      phoneRowMap.set(phone, b);
+    }
+    if (email) {
+      const b = emailRowMap.get(email) ?? [];
+      b.push(i);
+      emailRowMap.set(email, b);
+    }
+  }
+
+  const contactOrParts: string[] = [];
+  for (const phone of phoneRowMap.keys()) {
+    contactOrParts.push(buildPostgrestEq('phone', phone));
+    contactOrParts.push(buildPostgrestEq('username', phone));
+  }
+  for (const email of emailRowMap.keys()) {
+    contactOrParts.push(buildPostgrestEq('email', email));
+  }
+
+  if (contactOrParts.length > 0) {
+    const { data: contactMatches, error: contactMatchesError } = await inChunks<{ id: string }>(
+      contactOrParts,
+      (part) => supabase.from('ba_user').select('id, phone, email, username').or(part.join(',')),
+      chunkByUrlLength(contactOrParts),
+    );
+
+    if (contactMatchesError || !contactMatches) {
+      console.error('[contact-conflicts] query ba_user contacts failed:', contactMatchesError);
+      return null;
+    }
+
+    if (contactMatches.length > 0) {
+      const matchedUserIds = [...new Set(contactMatches.map((u) => u.id))];
+      const { data: contactParents, error: contactParentsError } = await inChunks(
+        matchedUserIds,
+        (part) =>
+          supabase
+            .from('parents')
+            .select('id, name, user_id')
+            .eq('org_id', orgId)
+            .in('user_id', part),
+      );
+      if (contactParentsError) {
+        console.error('[contact-conflicts] query parents failed:', contactParentsError);
+        return null;
+      }
+
+      const userIdToParent = new Map<string, { id: string; name: string }>();
+      for (const p of (contactParents ?? []) as Array<{
+        id: string;
+        user_id: string;
+        name: string;
+      }>) {
+        userIdToParent.set(p.user_id, { id: p.id, name: p.name.trim() });
+      }
+
+      const errorRowIndexSet = new Set<number>();
+      for (const u of contactMatches as Array<{
+        id: string;
+        phone: string | null;
+        email: string | null;
+        username: string | null;
+      }>) {
+        const existing = userIdToParent.get(u.id);
+        if (!existing) continue;
+        const existingName = existing.name;
+
+        const affectedIndexes = new Set<number>();
+        if (u.phone) phoneRowMap.get(u.phone)?.forEach((i) => affectedIndexes.add(i));
+        if (u.username) phoneRowMap.get(u.username)?.forEach((i) => affectedIndexes.add(i));
+        if (u.email && !isPlaceholderEmail(u.email, placeholderDomain)) {
+          emailRowMap.get(u.email.toLowerCase())?.forEach((i) => affectedIndexes.add(i));
+        }
+
+        for (const rowIndex of affectedIndexes) {
+          const importName = rows[rowIndex].parentName.trim();
+          if (normalizeName(importName) === normalizeName(existingName)) continue; // 同名 → Step 4 已處理
+          if (errorRowIndexSet.has(rowIndex)) continue;
+          // #2493 R10：電話／Email 反查到的家長在範圍外 → 照樣擋（帳號就是那一位），但**不帶姓名**
+          //（同 Step 4 的 C：防重複成立、不洩漏也成立）
+          errors.push({
+            rowIndex,
+            type: 'contact_belongs_to_another_parent',
+            message: isInScope(existing.id)
+              ? `此電話／Email 已屬於家長「${existingName}」，無法建立為「${importName}」`
+              : `此電話／Email 已屬於一位不在你分校範圍內的家長，無法建立為「${importName}」`,
+          });
+          errorRowIndexSet.add(rowIndex);
+        }
+      }
+    }
+  }
+
+  return errors;
+}
 
 /** 建一位學生＋掛到家長（主要聯絡人），在呼叫端的交易裡 */
 async function insertStudentWithParent(
@@ -1892,6 +1946,8 @@ const BatchImportRowSchema = z
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .optional(),
     studentGender: z.enum(['male', 'female', 'prefer_not_to_say']).optional(),
+    /** 畫面上的序號，錯誤訊息用（#3301） */
+    rowNumber: z.number().int().min(1).optional(),
   })
   .openapi('BatchImportRow');
 
@@ -1949,7 +2005,7 @@ app.openapi(
       },
       400: {
         description:
-          '請求格式錯誤；CLASS_REQUIRED（受限者沒選班）；報名不成（OVER_QUOTA／INVALID_FEE_TEMPLATE／ZERO_AMOUNT_NOTE_REQUIRED）時整批沒建',
+          '請求格式錯誤；IMPORT_ROWS_INVALID（同一位學生資料不同、電話是別的家長，帶列號，整批沒建）；CLASS_REQUIRED（受限者沒選班）；報名不成（OVER_QUOTA／INVALID_FEE_TEMPLATE／ZERO_AMOUNT_NOTE_REQUIRED）時整批沒建',
         content: { 'application/json': { schema: ErrorSchema } },
       },
       403: { description: '權限不足', content: { 'application/json': { schema: ErrorSchema } } },
@@ -1982,6 +2038,21 @@ app.openapi(
         400,
       );
     }
+    // 檔內有錯誤列就整批不建，帶列號請人改檔（#3301）；重複列不處理，最後指到第一列那位學生
+    const { duplicateOf, errors: inFileErrors } = checkRowsInFile(rows);
+    const rowsInvalid = (errors: ImportRowError[]) =>
+      c.json(
+        {
+          error:
+            errors
+              .slice(0, 5)
+              .map((e) => `第 ${rowNumberOf(rows, e.rowIndex)} 列：${e.message}`)
+              .join('；') + (errors.length > 5 ? `；另外還有 ${errors.length - 5} 列` : ''),
+          code: 'IMPORT_ROWS_INVALID',
+        },
+        400,
+      );
+    if (inFileErrors.length > 0) return rowsInvalid(inFileErrors);
     const pool = getAuth(c).pool;
     const enrollInput = (studentIds: string[]) => ({
       orgId,
@@ -2001,13 +2072,15 @@ app.openapi(
        * **報名試跑，在建任何家長帳號之前**：名額、方案、期、0 元不符要整批不建 —— 但家長帳號建了就收不回
        * （`removeUser` 在本專案必定 403，見 `lib/orphan-auth-user.ts`），留下沒孩子的家長，受限者重匯會撞
        * 「不在範圍內」。所以用同一套開單算法在交易裡跑一次，再整個回滾（單號是計數表，回滾不跳號）。
-       * ponytail: 名額用列數估（含之後才發現重複、失敗的列），少數情況會多擋；要精準得等 Step 3 再判
+       * ponytail: 名額用列數估（檔內重複列已扣掉；含系統裡已有、之後才失敗的列），少數情況會多擋；要精準得等 Step 3 再判
        */
       let dry: BatchFirstInvoiceOutcome;
       try {
         dry = await withTx(pool, async (db) => {
           const ids: string[] = [];
-          for (const row of rows) ids.push(await insertStudent(db, orgId, row, null));
+          for (const [i, row] of rows.entries()) {
+            if (!duplicateOf.has(i)) ids.push(await insertStudent(db, orgId, row, null));
+          }
           throw new BatchAbort(await batchEnrollInTx(db, enrollInput(ids)));
         });
       } catch (err) {
@@ -2029,6 +2102,16 @@ app.openapi(
      * `null` = 不受分校限制。
      */
     const scopedParentIds = await resolveScopedParentIds(supabase, scope);
+    // 建任何帳號之前先擋「電話是別人家長的」（#3301，跟預檢同一支）
+    const contactErrors = await contactConflicts(
+      supabase,
+      orgId,
+      rows,
+      (id) => scopedParentIds === null || scopedParentIds.includes(id),
+      c.env.PLACEHOLDER_EMAIL_DOMAIN ?? 'phone.internal',
+    );
+    if (!contactErrors) return c.json({ error: '伺服器錯誤', code: 'SERVER_ERROR' }, 500);
+    if (contactErrors.length > 0) return rowsInvalid(contactErrors);
 
     // 結果陣列
     const results: Array<{
@@ -2053,6 +2136,7 @@ app.openapi(
 
     // 先蒐集每個 row 的 normalize key（phone 優先，其次 email）
     for (let i = 0; i < rows.length; i++) {
+      if (duplicateOf.has(i)) continue;
       const row = rows[i];
       const normalizedPhone = row.parentPhone ? row.parentPhone.trim().toLowerCase() : null;
       const normalizedEmail = row.parentEmail ? row.parentEmail.trim().toLowerCase() : null;
@@ -2137,7 +2221,7 @@ app.openapi(
             if (scopedParentIds && !scopedParentIds.includes(matchedParentId)) {
               throw new Error('此電話／Email 已屬於一位不在你分校範圍內的家長，無法匯入');
             }
-            if (normalizeParentName(existingName) !== normalizeParentName(importedName)) {
+            if (normalizeName(existingName) !== normalizeName(importedName)) {
               throw new Error(
                 `此電話／Email 已屬於另一位家長「${existingName}」，無法建立為「${importedName}」`,
               );
@@ -2216,7 +2300,7 @@ app.openapi(
                     if (scopedParentIds && !scopedParentIds.includes(retryParentId)) {
                       throw new Error('此電話／Email 已屬於一位不在你分校範圍內的家長，無法匯入');
                     }
-                    if (normalizeParentName(existingName) !== normalizeParentName(importedName)) {
+                    if (normalizeName(existingName) !== normalizeName(importedName)) {
                       throw new Error(
                         `此電話／Email 已屬於另一位家長「${existingName}」，無法建立為「${importedName}」`,
                       );
@@ -2346,9 +2430,12 @@ app.openapi(
       row: (typeof rows)[number];
       schoolId: string | null;
     }> = [];
+    // 家長＋孩子姓名 → 這批第一次出現的那列。檔內看不出同一位、對到系統裡同一位家長的
+    //（一列寫電話、一列寫 Email）在這裡才知道：選了班的孩子還沒建，跟 DB 比不到（#3301）
+    const firstOfStudent = new Map<string, number>();
     for (let i = 0; i < rows.length; i++) {
-      // 已處理過（失敗的）rows 跳過
-      if (results.find((r) => r.rowIndex === i)) continue;
+      // 已處理過（失敗的）rows、檔內重複列跳過
+      if (duplicateOf.has(i) || results.find((r) => r.rowIndex === i)) continue;
 
       const row = rows[i];
       const groupKey = rowIndexToGroupKey.get(i);
@@ -2361,6 +2448,21 @@ app.openapi(
         results.push({ rowIndex: i, status: 'failed', error: '無法取得家長 ID' });
         continue;
       }
+
+      const studentKey = `${parentId}|${normalizeName(row.studentName)}`;
+      const first = firstOfStudent.get(studentKey);
+      if (first !== undefined) {
+        if (sameStudentData(rows[first], row)) duplicateOf.set(i, first);
+        else
+          results.push({
+            rowIndex: i,
+            status: 'failed',
+            parentId,
+            error: studentConflictMessage(rowNumberOf(rows, first)),
+          });
+        continue;
+      }
+      firstOfStudent.set(studentKey, i);
 
       try {
         // 查重複學生：若同名學生已存在於此家長下，略過建立
@@ -2476,6 +2578,15 @@ app.openapi(
         },
         waitUntilFrom(c),
       );
+    }
+
+    // 重複列跟它重複的那列同一個結果（同一位學生；那列失敗它也失敗）
+    const resultOf = new Map(results.map((r) => [r.rowIndex, r]));
+    for (const i of duplicateOf.keys()) {
+      let first = i;
+      while (duplicateOf.has(first)) first = duplicateOf.get(first)!;
+      const r = resultOf.get(first);
+      if (r) results.push({ ...r, rowIndex: i });
     }
 
     // 依 rowIndex 排序

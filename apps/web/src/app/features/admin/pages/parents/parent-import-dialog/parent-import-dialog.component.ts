@@ -155,7 +155,8 @@ export class ParentImportDialogComponent {
         name: row?.parentName ?? '',
         children: [],
       };
-      if (row) entry.children.push(row.studentName);
+      // 重複列回同一位學生，名字只列一次
+      if (row && !entry.children.includes(row.studentName)) entry.children.push(row.studentName);
       seen.set(r.parentId, entry);
     }
     return [...seen.values()];
@@ -245,8 +246,16 @@ export class ParentImportDialogComponent {
     }
     try {
       const sheetRows = await this.parseExcelFile(file);
-      // 前兩列是標題與說明
-      const dataRowCount = sheetRows.length - 2;
+      const sheetData = this.dataRowsAfterHeader(sheetRows);
+      if (!sheetData) {
+        this.fileError.set(
+          '找不到標題列：「家長姓名」要在第 1 欄、「學生姓名」要在第 5 欄。請照範本的欄位順序補上標題列再匯入。',
+        );
+        this.rows.set([]);
+        this.step.set(1);
+        return;
+      }
+      const dataRowCount = sheetData.length;
       if (dataRowCount > MAX_PARENT_IMPORT_ROWS) {
         this.fileError.set(
           `一次最多匯入 ${MAX_PARENT_IMPORT_ROWS} 列，這份檔案有 ${dataRowCount} 列，請分批匯入`,
@@ -255,7 +264,7 @@ export class ParentImportDialogComponent {
         this.step.set(1);
         return;
       }
-      const parsedRows = this.parseRows(sheetRows);
+      const parsedRows = this.parseRows(sheetData);
 
       // DB 衝突預檢（靜默降級：API 失敗不阻擋流程）
       const checkableRows = parsedRows
@@ -266,6 +275,11 @@ export class ParentImportDialogComponent {
         parentPhone: row.parentPhone || undefined,
         parentEmail: row.parentEmail || undefined,
         studentName: row.studentName || undefined,
+        rowNumber: row.index,
+        studentGrade: this.toGradeCode(row.studentGrade) ?? undefined,
+        studentSchool: row.studentSchool || undefined,
+        studentBirthday: row.studentBirthday || undefined,
+        studentGender: this.toGenderCode(row.studentGender) ?? undefined,
       }));
 
       const checked: BatchCheckResponse | null =
@@ -283,7 +297,7 @@ export class ParentImportDialogComponent {
         const mappedRowIndex = checkableRows[w.rowIndex]?.originalIndex;
         if (mappedRowIndex === undefined || !parsedRows[mappedRowIndex]) continue;
 
-        if (w.type === 'student_already_exists') {
+        if (w.type === 'student_already_exists' || w.type === 'duplicate_in_file') {
           parsedRows[mappedRowIndex].skipped = true;
           parsedRows[mappedRowIndex].skipReason = w.message;
           parsedRows[mappedRowIndex].warnings.push(w.message);
@@ -323,6 +337,7 @@ export class ParentImportDialogComponent {
         studentSchool: row.studentSchool,
         studentBirthday: row.studentBirthday || undefined,
         studentGender: genderCode ?? undefined,
+        rowNumber: row.index,
       };
     });
     this.submittedIndexes.set(importableRows.map((row) => row.index));
@@ -443,10 +458,25 @@ export class ParentImportDialogComponent {
     });
   }
 
-  private parseRows(sheetRows: unknown[][]): ParsedRow[] {
-    if (sheetRows.length <= 2) return [];
+  /**
+   * 標題列用內容認（#3301）：原本固定跳過前兩列，少了標題列的檔案第一位學生就無聲消失。
+   * 欄位照位置讀，所以兩個姓名欄要在對的位置才算標題列。範本的說明列（「必填」）有就跳過。
+   * 認不出標題列回 null；空檔案不算。
+   */
+  private dataRowsAfterHeader(sheetRows: unknown[][]): unknown[][] | null {
+    const first = sheetRows.findIndex((row) => this.hasAnyData(row));
+    if (first === -1) return [];
+    const header = sheetRows[first]!;
+    const isHeader =
+      this.readText(header[0]).startsWith('家長姓名') &&
+      this.readText(header[4]).startsWith('學生姓名');
+    if (!isHeader) return null;
+    const rest = sheetRows.slice(first + 1);
+    return this.readText(rest[0]?.[0]) === '必填' ? rest.slice(1) : rest;
+  }
 
-    const dataRows = sheetRows.slice(2).filter((row) => this.hasAnyData(row));
+  private parseRows(sheetRows: unknown[][]): ParsedRow[] {
+    const dataRows = sheetRows.filter((row) => this.hasAnyData(row));
     const parsedRows = dataRows.map((row, index) => this.parseSingleRow(row, index + 1));
 
     this.applySameNameWarnings(parsedRows);
