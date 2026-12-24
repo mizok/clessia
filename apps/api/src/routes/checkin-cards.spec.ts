@@ -221,7 +221,11 @@ describe('補發／作廢：manage_students', () => {
 
 describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28：只給後 4 碼）', () => {
   /** `modes`＝在籍班級各自分校的點名方式 */
-  const cardsTable = (rows: unknown[], modes: string[] = ['daily_checkin']) => ({
+  const cardsTable = (
+    rows: unknown[],
+    modes: string[] = ['daily_checkin'],
+    failTable?: string,
+  ) => ({
     from: (table: string) => {
       const data =
         table === 'checkin_cards'
@@ -231,7 +235,12 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
         select: () => q,
         eq: () => q,
         in: () => q,
-        then: (f: (v: unknown) => unknown) => f({ data, error: null }),
+        then: (f: (v: unknown) => unknown) =>
+          f(
+            table === failTable
+              ? { data: null, error: { message: 'boom' } }
+              : { data, error: null },
+          ),
       };
       return q;
     },
@@ -258,6 +267,11 @@ describe('GET /students/:studentId —— 詳情頁的現況（計畫席 10-28�
       cardBlockedReason: null,
     });
     expect(text).not.toContain('0123456789ABCDEF');
+  });
+
+  // 吞掉的話，純隨堂的學生會被說成要發卡
+  it.each(['checkin_cards', 'enrollments'])('讀 %s 失敗 → 500，不回猜的現況', async (table) => {
+    expect((await get(cardsTable([], ['per_session'], table))).status).toBe(500);
   });
 
   it('沒發過卡：active null、hasAnyCard false；學生不在範圍 403、不存在 404', async () => {

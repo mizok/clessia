@@ -179,6 +179,20 @@ run('到班卡對真 Postgres（#1100 #42）', () => {
     expect(await revokeCard(pool, a.actor, mixed, '收回')).toMatchObject({ ok: true });
   });
 
+  it('整批都略過、原因混著停用與純隨堂：不管誰排前面，都回不用到班卡那個（#3241）', async () => {
+    const a = await org();
+    const gone = await a.student('停用');
+    const only = await a.student('純隨堂', await a.perSessionClass());
+    await q(`UPDATE students SET is_active = false WHERE id = $1`, [gone]);
+    for (const ids of [
+      [gone, only],
+      [only, gone],
+    ]) {
+      const out = await printCards(pool, a.actor, ids, true);
+      expect(out).toMatchObject({ ok: false, reason: 'BLOCKED', code: 'PER_SESSION_ONLY' });
+    }
+  });
+
   it('別 org 的學生：整批 404，誰都沒開卡（卡片 org＝學生 org）', async () => {
     const [a, b] = [await org(), await org()];
     const mine = await a.student();

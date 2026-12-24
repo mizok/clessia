@@ -807,6 +807,28 @@ describe('StudentsPage', () => {
       expect(win.close).toHaveBeenCalled();
     });
 
+    it('印卡回 409 不用到班卡：關掉空視窗，說這位學生不用發卡與原因，不是「印卡失敗」（#3241）', async () => {
+      const win = { document: document.implementation.createHTMLDocument(''), close: vi.fn() };
+      vi.spyOn(window, 'open').mockReturnValue(win as never);
+      const add = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
+      checkinCardsMock.print.mockReturnValue(
+        throwError(
+          () => new HttpErrorResponse({ status: 409, error: { code: 'PER_SESSION_ONLY' } }),
+        ),
+      );
+
+      (component as any).printCards([student]);
+      await vi.waitFor(() =>
+        expect(add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            summary: '這位學生不用發卡',
+            detail: '這間分校採隨堂點名，不用到班卡',
+          }),
+        ),
+      );
+      expect(win.close).toHaveBeenCalled();
+    });
+
     it('點下去當下就開視窗；被擋時提示允許彈出視窗', async () => {
       const open = vi.spyOn(window, 'open').mockReturnValue(null);
       const messages = fixture.debugElement.injector.get(MessageService);
@@ -889,6 +911,21 @@ describe('StudentsPage', () => {
         other.students.set([has, lack]);
         other.total.set(2);
         expect(other.cardAction().label).toBe('列印到班卡（全部 2 位）');
+      });
+
+      it('沒卡的只有純隨堂學生：不算要發卡，寫「列印到班卡」；多一位真的缺卡的才寫「發卡並列印」（#3241）', () => {
+        const perSession = {
+          id: 's3',
+          name: '純隨堂',
+          isActive: true,
+          hasActiveCard: false,
+          cardBlockedReason: 'PER_SESSION_ONLY',
+        } as never;
+        (component as any).total.set(2);
+        (component as any).students.set([has, perSession]);
+        expect((component as any).cardAction().label).toBe('列印到班卡（全部 2 位）');
+        (component as any).students.set([lack, perSession]);
+        expect((component as any).cardAction().label).toBe('發卡並列印（全部 2 位）');
       });
 
       it('抓齊名單：同一組篩選、每頁 100 一頁一頁抓到 total（#2621 C-10）', async () => {
