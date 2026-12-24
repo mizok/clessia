@@ -298,7 +298,7 @@
         <div class="flex flex-col" data-part="drawer-grid">
           @for (item of group.items; track item.route) {
             <a
-              class="group/di flex min-h-12! min-w-0 items-center gap-3 rounded-sm px-2.5 text-lg text-zinc-700 no-underline aria-[current=page]:bg-accent-50 aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
+              class="group/di flex min-h-11 min-h-12! min-w-0 items-center gap-3 rounded-sm px-2.5 text-lg text-zinc-700 no-underline aria-[current=page]:bg-accent-50 aria-[current=page]:font-semibold aria-[current=page]:text-accent-700"
               data-part="drawer-item"
               [info]="drawerNavInfo"
               [routerLink]="item.route"

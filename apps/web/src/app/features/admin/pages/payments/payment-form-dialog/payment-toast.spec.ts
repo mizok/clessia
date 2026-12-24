@@ -118,17 +118,15 @@ describe('PaymentFormDialogComponent：收款成功換成結果畫面（#2621 C-
 
   it('成功畫面出現時焦點在關閉鈕上，Esc 才收得到（#3220）', async () => {
     const { el, fixture, close } = await mountSaved({
-      data: { id: 'inv-1', status: 'paid', total: 3600, netPaid: 3600, items: [] },
+      data: { id: 'inv-1', status: 'paid', total: 3600, netPaid: 3600, items: [], payments: [] },
     });
-    document.body.appendChild(el);
-    fixture.componentRef.changeDetectorRef.markForCheck();
+    TestBed.tick();
     await fixture.whenStable();
     const x = el.querySelector<HTMLElement>('.dialog-header-inline__close')!;
-    expect(x).not.toBeNull();
+    expect(document.activeElement).toBe(x);
     expect(close).not.toHaveBeenCalled();
     x.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(close).toHaveBeenCalled();
-    el.remove();
   });
 
   it('收款送出 recordPayment(帳單 id, { kind: payment, 金額=尚欠, 現金, 今天, 沒備註 })', async () => {

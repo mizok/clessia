@@ -3132,9 +3132,10 @@ describe('PaymentsPage', () => {
         removeEventListener: () => undefined,
       }));
       await mount();
-      expect(billingRuns.preview).not.toHaveBeenCalled();
-      (component as unknown as { openBillingRun(): void }).openBillingRun();
-      expect(billingRuns.preview).toHaveBeenCalled();
+      // 本月預估自己也打一支 preview，所以看的是「試算讀了沒」，不是 preview 打過沒
+      expect(component['runCandidates']()).toBeNull();
+      component['openBillingRun']();
+      expect(component['runCandidates']()).not.toBeNull();
     });
   });
 });

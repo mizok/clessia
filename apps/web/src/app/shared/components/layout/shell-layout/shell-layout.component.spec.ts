@@ -1363,7 +1363,7 @@ describe('ShellLayoutComponent —— 手機底部列與側邊抽屜', () => {
       expect(grid.classList).toContain('flex-col');
       // 列高 48（B1），沒有框
       for (const a of drawer.querySelectorAll('[data-part="drawer-item"]')) {
-        expect(a.classList).toContain('min-h-12');
+        expect(a.classList).toContain('min-h-12!');
         // #3048：名字放不下就換行，不截斷
         const name = a.querySelector('span')!;
         expect(name.classList).not.toContain('truncate');

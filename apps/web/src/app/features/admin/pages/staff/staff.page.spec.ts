@@ -1133,13 +1133,13 @@ describe('StaffPage', () => {
       expect(root().querySelector('app-filter-toggle')).toBeNull();
     });
 
-    it('列上：角色 chip、科目、狀態、電話都是純文字（沒有 tel 連結）', () => {
+    it('列上：角色 chip、科目、狀態、科目是純文字、電話可撥（#3220）', () => {
       respond([person('t', {})]);
       const row = root().querySelector('[data-staff="t"]')!;
       expect(row.textContent).toContain('數學');
       expect(row.querySelector('app-status-pill')!.textContent!.trim()).toBe('啟用');
       expect(row.textContent).toContain('0912-345-678');
-      expect(row.querySelector('a[href^="tel:"]')).toBeNull();
+      expect(row.querySelector('a[href^="tel:"]')!.getAttribute('href')).toBe('tel:0912-345-678');
     });
 
     // #3049 二讀 P8：封存不是啟用／停用，維持「已封存」文字，不用 pill；停用的才是灰 pill
