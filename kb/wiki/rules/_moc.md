@@ -54,7 +54,7 @@ Links to: [[summaries/interview-insider-2026-08-29]], [[rules/billing-rules]], [
 
 ## [[rules/session-status-rules|課堂狀態（sessions.status）規則]]
 
-sessions.status 目前只有 scheduled 與 cancelled 會被寫入，completed 沒有任何寫入路徑；這一頁記錄哪些程式碼依賴這個現況、誰會在 completed 第一次被寫入的那天改變行為，以及刪除守門為什麼用 OR 而不是替換條件。
+sessions.status 在點名制（隨堂）分校由點名提交寫成 completed（#2546），日到班分校不寫；這一頁記錄誰負責寫、哪些程式碼依賴它、「曾發生課堂」怎麼判，以及 #2546 之前零寫入時期的歷史。
 
 Tags: `rules`, `sessions`, `attendance`, `classes`
 
