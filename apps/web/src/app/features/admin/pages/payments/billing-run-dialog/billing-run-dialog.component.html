@@ -197,6 +197,14 @@
               }}已經開過，不會重開
             </p>
           }
+          @if (p.endingClasses.length > 0) {
+            <div class="flex flex-col gap-1 text-sm text-zinc-700" data-testid="run-ending">
+              @for (cls of p.endingClasses; track cls.classId) {
+                <p class="m-0">{{ endingLine(cls, choice) }}</p>
+              }
+              <p class="m-0">照原價開；要少收的，開完到帳單加一筆「折扣」</p>
+            </div>
+          }
           @if (p.skipped.length > 0) {
             <p class="m-0 text-sm text-zinc-700">
               {{ p.skipped.length }} 位續課異動處理中，這次先不開：{{ skippedNames(p) }}

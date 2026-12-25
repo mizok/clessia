@@ -76,7 +76,15 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
     (await pool!.query(text, values)).rows as T[];
   const one = async (sql: string, values: unknown[]) =>
     (await q<{ id: string }>(`${sql} returning id`, values))[0]!.id;
-  const fx = { period: '', month: '', stamped: '', paused: '', resolved: '', klass: '', campus: '' };
+  const fx = {
+    period: '',
+    month: '',
+    stamped: '',
+    paused: '',
+    resolved: '',
+    klass: '',
+    campus: '',
+  };
 
   beforeAll(async () => {
     const [admin] = await q<{ user_id: string }>(BORROW_SEED_ADMIN);
@@ -264,6 +272,7 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
       mealTotal: 130,
       alreadyBilledStudents: 1, // 已開丙
       invoicesAlreadyOpened: 1, // 作廢的那張不算
+      endingClasses: [], // 班沒有結束日（R26）
       skipped: [],
     });
   });
@@ -281,9 +290,10 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
   // #2924 A10：報名還在待繳費、首期單已掛這期 → 預覽算「已開過」，但不進開帳候選（不會再開一張）；
   // 首期單作廢了就不算
   it('期：待繳費報名的首期單掛這期算已開過、不進候選；作廢、非待繳費、非學費、別期、範圍外的不算', async () => {
-    const calendar = await one("insert into billing_calendars (org_id, name) values ($1, '寒假制')", [
-      ctx.orgId,
-    ]);
+    const calendar = await one(
+      "insert into billing_calendars (org_id, name) values ($1, '寒假制')",
+      [ctx.orgId],
+    );
     const template = await one(
       "insert into fee_templates (org_id, name, billing_mode, amount, calendar_id) values ($1, '寒假期繳', 'period', 3000, $2)",
       [ctx.orgId, calendar],
@@ -345,10 +355,9 @@ run('開帳預覽的 SQL 條件（#2856）', () => {
       );
       // 作廢單不能再加明細（觸發器擋），先開再作廢
       if (over.voided)
-        await q(
-          "update invoices set voided_at = now(), void_reason = '契約：作廢' where id = $1",
-          [invoice],
-        );
+        await q("update invoices set voided_at = now(), void_reason = '契約：作廢' where id = $1", [
+          invoice,
+        ]);
     };
     await pendingWithFirst('待繳費己', {});
     // 以下每一筆都**不該**算進這期的「已開過」，各守 SQL 一個條件（#2944 二讀）

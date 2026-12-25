@@ -138,7 +138,7 @@ export class ClassDetailPage implements OnInit {
       items.push({
         label: '恢復在學',
         icon: 'pi pi-unlock',
-        command: () => this.changeStatus(e, 'active'),
+        command: () => this.resume(e),
       });
     }
     if (e.status === 'pending_payment') {
@@ -500,6 +500,28 @@ export class ClassDetailPage implements OnInit {
     ref?.onClose.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
       if (result === 'imported') this.loadEnrollments({ rows: true });
     });
+  }
+
+  /**
+   * 恢復停權（#3377，擁有者 12-25）：停權不佔名額，恢復時班已滿就先問一聲，由行政決定、不擋死。
+   * 人數＝頁上的在籍人數（正式＋待繳費），跟列表與後端的提醒同一個口徑
+   */
+  private resume(enrollment: Enrollment): void {
+    const quota = this.cls()?.maxStudents;
+    const taken = this.enrolledCount();
+    if (!quota || taken < quota) {
+      this.changeStatus(enrollment, 'active');
+      return;
+    }
+    this.openConfirmDialog(
+      '班已滿',
+      {
+        message: `這班已滿 ${taken}／${quota}，仍要恢復「${enrollment.studentName}」？`,
+        acceptLabel: '仍要恢復',
+        rejectLabel: '取消',
+      },
+      () => this.changeStatus(enrollment, 'active'),
+    );
   }
 
   protected changeStatus(enrollment: Enrollment, status: EnrollmentStatus, notes?: string): void {

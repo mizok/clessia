@@ -1,9 +1,10 @@
+import { dueBeforeIssueError } from '../lib/date-limits';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { syncLeaveAttendanceForEnrollment } from '../lib/enrollment-leave-sync';
 import { requireAdminMiddleware } from '../middleware/auth';
 import type { AppEnv } from '../index';
-import { DbUuidSchema } from '../lib/validation';
+import { DbUuidSchema, YearMonthSchema } from '../lib/validation';
 import {
   checkEnrollmentPreconditions,
   findClassInScope,
@@ -48,7 +49,7 @@ import {
 } from '../lib/withdraw-settlement';
 import { planRemoval, REMOVAL_BLOCK_MESSAGE, removeEnrollment } from '../lib/remove-enrollment';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
-import { currentEnrollmentOr } from '../lib/session-roster';
+import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from '../lib/session-roster';
 
 // ============================================================
 // Schemas
@@ -764,9 +765,8 @@ app.openapi(
     const firstInvoice = body.firstInvoice;
     const issuedAt = getCurrentTaipeiDateString();
 
-    if (firstInvoice.dueDate && firstInvoice.dueDate < issuedAt) {
-      return c.json({ error: '繳費期限不能早於開帳日', code: 'DUE_BEFORE_ISSUE' }, 400);
-    }
+    const dueError = dueBeforeIssueError(firstInvoice.dueDate, issuedAt);
+    if (dueError) return c.json(dueError, 400);
 
     const preconditions = await checkEnrollmentPreconditions({
       supabase,
@@ -1344,7 +1344,24 @@ app.openapi(
     },
     responses: {
       200: {
-        content: { 'application/json': { schema: z.object({ data: EnrollmentSchema }) } },
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: EnrollmentSchema,
+              /**
+               * 恢復停權時班已經滿了（#3377，擁有者 12-25）：照樣恢復、不擋，回這個讓畫面提醒。
+               * `taken` 是恢復之前佔名額的人數（目前在班的正式＋待繳費，不含他）
+               */
+              warning: z
+                .object({
+                  code: z.literal('CLASS_FULL'),
+                  taken: z.number().int(),
+                  quota: z.number().int(),
+                })
+                .optional(),
+            }),
+          },
+        },
         description: 'OK',
       },
       400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
@@ -1381,12 +1398,28 @@ app.openapi(
 
     const { data: existing } = await supabase
       .from('enrollments')
-      .select('status')
+      .select('status, class_id, classes(max_students)')
       .eq('id', id)
       .eq('org_id', orgId)
       .single();
 
     if (!existing) return c.json({ error: 'NOT_FOUND' }, 404);
+
+    // 停權不佔名額；恢復時班滿只提醒、不擋（#3377）。人數口徑同列表（目前在班，#3311）
+    let warning: { code: 'CLASS_FULL'; taken: number; quota: number } | undefined;
+    const quota = (existing.classes as unknown as { max_students: number | null } | null)
+      ?.max_students;
+    if (existing.status === 'suspended' && status === 'active' && quota != null) {
+      const { count, error: countError } = await supabase
+        .from('enrollments')
+        .select('id', { count: 'exact', head: true })
+        .eq('org_id', orgId)
+        .eq('class_id', existing.class_id)
+        .in('status', CURRENT_ENROLLMENT_STATUSES)
+        .or(currentEnrollmentOr(getCurrentTaipeiDateString()));
+      if (countError) return c.json({ error: countError.message }, 500);
+      if ((count ?? 0) >= quota) warning = { code: 'CLASS_FULL', taken: count ?? 0, quota };
+    }
 
     if (['withdrawal', 'void'].includes(existing.status)) {
       return c.json({ error: 'TERMINAL_STATE' }, 400);
@@ -1450,7 +1483,7 @@ app.openapi(
       });
     }
 
-    return c.json({ data: toEnrollmentResponse(data) }, 200);
+    return c.json({ data: toEnrollmentResponse(data), ...(warning ? { warning } : {}) }, 200);
   },
 );
 
@@ -1468,14 +1501,14 @@ app.openapi(
 const ProrationPreviewSchema = z
   .object({
     /**
-     * 月繳：`2026-03` 或 `2026-03-01` 都收。**跟 `billingPeriodId` 二擇一。**
+     * 月繳：`2026-03`。**跟 `billingPeriodId` 二擇一。**
      *
      * 第一版只吃 `billingPeriodId`，於是**月繳生根本叫不動這支** —— 而月繳是最常見、
      * 也最需要期中試算的族群（`billing_periods` 是期繳專用的表）。
      * 二擇一的形狀跟 `POST /api/billing-runs` 對齊：同一個概念在兩支端點上
      * 長不一樣的話，呼叫端遲早會把其中一支用錯。
      */
-    periodMonth: z.string().optional(),
+    periodMonth: YearMonthSchema.optional(),
     billingPeriodId: DbUuidSchema.optional(),
     effectiveFrom: z.string().date(),
     effectiveTo: z.string().date().nullable().optional(),

@@ -1,3 +1,5 @@
+import { mealDateTooFarError } from '../lib/date-limits';
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../index';
 import { summariseMealRecords, type MealAmountRow } from '../lib/meal-summary';
@@ -451,6 +453,8 @@ app.openapi(
     const orgId = c.get('orgId');
     const userId = c.get('userId');
     const { date, rows } = c.req.valid('json');
+    const dateError = mealDateTooFarError(date, getCurrentTaipeiDateString());
+    if (dateError) return c.json(dateError, 400);
 
     // 學生要屬於本 org —— upsert 的衝突鍵（student_id, meal_date）不含 org_id，
     // 別 org 的學生 id 會把對方那天的列整列覆寫，連已結算的也擋不住（c1，#966 B4）。

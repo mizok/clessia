@@ -112,8 +112,10 @@ const ClassSchema = z
     upcomingUnassignedCount: z.number().optional(),
     upcomingClassConflictCount: z.number().optional(),
     upcomingTeacherConflictCount: z.number().optional(),
-    /** 列表才有：今天在籍的人數（`lib/class-list-stats.ts`，口徑同 `countEnrolledOn`）；A6「17／24 人」 */
+    /** 列表才有：佔名額的人數＝目前在班的正式＋待繳費（`lib/class-list-stats.ts`，#3311、#3377）；A6「17／24 人」 */
     enrolledCount: z.number().int().optional(),
+    /** 列表才有：其中待繳費的（#3377「5／5　待繳費 4」） */
+    pendingCount: z.number().int().optional(),
     /** 列表才有：最近一場有成績的校內考（#1314 G6，`lib/class-latest-exam.ts`）；沒考過＝null，查詢失敗＝不回 */
     latestExam: z
       .object({
@@ -474,6 +476,7 @@ interface ClassExtras {
   upcomingClassConflictCount?: number;
   upcomingTeacherConflictCount?: number;
   enrolledCount?: number;
+  pendingCount?: number;
   latestExam?: LatestExam | null;
   updatedByName?: string | null;
 }
@@ -555,6 +558,7 @@ export function mapClass(row: Record<string, unknown>, extras?: ClassExtras) {
     upcomingClassConflictCount: extras?.upcomingClassConflictCount,
     upcomingTeacherConflictCount: extras?.upcomingTeacherConflictCount,
     enrolledCount: extras?.enrolledCount,
+    pendingCount: extras?.pendingCount,
     latestExam: extras?.latestExam,
     schedules: extras?.schedules?.map((s) => mapSchedule(s as Record<string, unknown>)),
     createdAt: row['created_at'] as string,
@@ -647,6 +651,7 @@ const EMPTY_STATS: ClassListStats = {
   upcomingClassConflictCount: 0,
   upcomingTeacherConflictCount: 0,
   enrolledCount: 0,
+  pendingCount: 0,
 };
 
 /**
