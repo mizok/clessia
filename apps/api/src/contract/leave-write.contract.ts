@@ -527,7 +527,8 @@ run('請假不重複（#1957）', () => {
 
   // ── 6. 結束日最多到今天起 3 個月、送出前的堂數（擁有者 12-25 R27，#3363）─────────
   describe('結束日上限與預覽（#3363）', () => {
-    const latest = addMonthsToDateString(getCurrentTaipeiDateString(), 3);
+    const today = getCurrentTaipeiDateString();
+    const latest = addMonthsToDateString(today, 3);
     const over = addDaysToDateString(latest, 1);
     const [y, m, d] = latest.split('-').map(Number);
     const message = `請假最晚只能請到 ${y}/${m}/${d}（今天起 3 個月）`;
@@ -545,6 +546,14 @@ run('請假不重複（#1957）', () => {
             {},
             env,
           );
+
+    // 這一段的日期在載入時算好：把時鐘停在同一天，跑到一半跨過午夜也不會變成隔天（#3437）
+    beforeAll(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today}T12:00:00+08:00`) });
+    });
+    afterAll(() => {
+      vi.useRealTimers();
+    });
 
     beforeAll(async () => {
       for (const [key, date] of [
