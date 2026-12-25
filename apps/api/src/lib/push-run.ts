@@ -242,17 +242,19 @@ async function claim(
   db: PoolClient,
   batchSize: number,
   orgs: Orgs,
+  /** 只認領這幾則（事件當下直送，`pushNotifications`）；`null`＝排程照佇列順序 */
+  ids: readonly string[] | null = null,
 ): Promise<{ jobs: Job[]; skipped: number }> {
   const { rows } = await db.query<PendingRow>(
     `SELECT d.id, d.payload, s.id AS sub_id, s.endpoint, s.p256dh, s.auth
      FROM (SELECT id, user_id, org_id, payload, created_at FROM notifications
            WHERE push_status = 'pending' AND ($2::uuid[] IS NULL OR org_id = ANY($2))
-             AND role::text = ANY($3)
+             AND role::text = ANY($3) AND ($4::uuid[] IS NULL OR id = ANY($4))
            ORDER BY created_at, id LIMIT $1
            FOR UPDATE SKIP LOCKED) d
      LEFT JOIN push_subscriptions s ON s.user_id = d.user_id AND s.org_id = d.org_id
      ORDER BY d.created_at, d.id`,
-    [batchSize, orgs, PUSH_ENABLED_ROLES],
+    [batchSize, orgs, PUSH_ENABLED_ROLES, ids],
   );
 
   // 依佇列順序把整則（含它所有裝置）放進這一批，直到裝置數用完；一則不拆到兩次 run
@@ -287,13 +289,12 @@ async function claim(
   return { jobs, skipped: noSubscription.length };
 }
 
+/** 送出要的：VAPID 金鑰與 `sub`（`runPush` 從 `opts.push` 拿，直送由呼叫端給）＋測試替身 */
+type SendOptions = NonNullable<PushRunOptions['push']> & Pick<PushRunOptions, 'send'>;
+
 /** 送出（**交易外**）：每一次 fetch 都有逾時，推播服務再慢也不會讓任何交易或鎖跟著等 */
-async function send(
-  jobs: readonly Job[],
-  push: NonNullable<PushRunOptions['push']>,
-  opts: PushRunOptions,
-) {
-  const doSend = opts.send ?? ((url, init) => fetch(url, init));
+async function send(jobs: readonly Job[], push: SendOptions) {
+  const doSend = push.send ?? ((url, init) => fetch(url, init));
   const auths = new Map<string, Promise<string>>(); // 每個推播服務一次 run 簽一次
   return Promise.all(
     jobs.map(async ({ deliveryId, row }) => {
@@ -449,7 +450,26 @@ export async function runPush(pool: Pool, opts: PushRunOptions): Promise<PushRun
     };
   }
   // jobs 非空代表有認領，認領只在 opts.push 有值時做
-  const outcomes = await send(jobs, opts.push!, opts);
+  const outcomes = await send(jobs, { ...opts.push!, send: opts.send });
   const written = await withTx(pool, (db) => writeBack(db, outcomes));
   return { enqueued, digests, skipped, attempted: jobs.length, ...written, purged };
+}
+
+/**
+ * 事件當下直送（#3276 到班通知）：剛寫好的這幾則（`pending`）不等排程，同一套認領 → 送出 → 回寫。
+ * 沒訂閱的在認領時就標 skipped；送失敗回到 `pending`，由排程照常重試（滿三次 `failed`）。
+ * 偏好不在這裡看：會直送的種類，關掉偏好的人在寫入時就沒寫。
+ */
+export async function pushNotifications(
+  pool: Pool,
+  ids: readonly string[],
+  opts: SendOptions,
+): Promise<{ attempted: number; delivered: number }> {
+  if (ids.length === 0) return { attempted: 0, delivered: 0 };
+  // ponytail: 一個家庭的裝置數遠小於一批；超出的留給排程
+  const { jobs } = await withTx(pool, (db) => claim(db, DEFAULT_PUSH_BATCH_SIZE, null, ids));
+  if (jobs.length === 0) return { attempted: 0, delivered: 0 };
+  const outcomes = await send(jobs, opts);
+  const { delivered } = await withTx(pool, (db) => writeBack(db, outcomes));
+  return { attempted: jobs.length, delivered };
 }

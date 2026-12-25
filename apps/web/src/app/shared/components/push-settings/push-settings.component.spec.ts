@@ -253,6 +253,35 @@ describe('PushSettingsComponent', () => {
     });
   });
 
+  // #3276：到班通知跟聯絡簿同一種意思——關掉＝完全收不到，所以放「站內通知」段、各自一句說明
+  it('家長：「到班通知」在站內通知段、說明寫關掉去哪裡看；不混進手機推播那組', async () => {
+    const { fixture, el } = setup('enabled', {
+      preferences: vi.fn(() =>
+        of({
+          role: 'parent',
+          preferences: [
+            { kind: 'invoice_due', enabled: true },
+            { kind: 'contact_book_published', enabled: true },
+            { kind: 'arrival_notice', enabled: true },
+          ],
+        }),
+      ),
+    });
+    await settle(fixture);
+    const rows = Array.from(el.querySelectorAll('[data-testid="inbox-kinds"]'));
+    expect(rows.map((r) => r.querySelector('label')?.textContent?.trim())).toEqual([
+      '聯絡簿發布',
+      '到班通知',
+    ]);
+    expect(rows[1]!.querySelector('[data-testid="inbox-kinds-note"]')!.textContent).toContain(
+      '孩子刷卡或老師標記到班時通知你。關掉就完全收不到：通知中心也不會有，要自己到到班紀錄看。',
+    );
+    expect(rows[0]!.querySelector('[data-testid="inbox-kinds-note"]')!.textContent).toContain(
+      '要自己到聯絡簿看',
+    );
+    expect(el.querySelector('[data-testid="push-kinds"]')!.textContent).not.toContain('到班通知');
+  });
+
   // #2924 P3：一個彈窗兩種意思，分兩段寫；推播還沒開時不擺看起來「開著」的開關
   describe('站內通知／手機推播分兩段', () => {
     const both = vi.fn(() =>

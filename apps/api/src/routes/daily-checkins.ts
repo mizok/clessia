@@ -5,6 +5,7 @@ import type { AppEnv } from '../index';
 import { enrolledClassIdsOn } from '../lib/enrolled-events';
 import { isCancelledSession } from '../lib/cancelled-session';
 import { removeDailyCheckin, writeDailyCheckin } from '../lib/daily-checkin-write';
+import { queueArrivalCancel, queueArrivalNotice } from '../lib/notify-arrival';
 import { assertAttendanceWindow } from '../lib/attendance-window-check';
 import { logAudit } from '../utils/audit';
 import { getCampusScope, isCampusAllowed, type CampusScope } from '../lib/campus-scope';
@@ -298,6 +299,15 @@ app.openapi(
       coveredByLeave,
       eventIds,
     } = written;
+    // 到班通知（#3276）：新卡才發；升級（先前人工標記）那張已經發過
+    if (!alreadyCheckedIn && !upgradedFromManual) {
+      queueArrivalNotice(c, {
+        id: (checkin as { id: string }).id,
+        studentId: body.studentId,
+        campusId: body.campusId ?? null,
+        checkinDate: body.checkinDate,
+      });
+    }
 
     // 取消打卡（DELETE）一直有稽核，建立卻沒有 —— 於是「這個人今天被標成到班過」
     // 在 `audit_logs` 上只留得下後半段（#919）。`details` 帶衍生出勤列的筆數，
@@ -528,6 +538,7 @@ app.openapi(
         campusId: card.campus_id ?? null,
       });
       attendanceRecordsRemoved += removed.attendanceRecordsRemoved;
+      queueArrivalCancel(c, { studentId, checkinDate, campusId: card.campus_id ?? null });
     }
 
     logAudit(
