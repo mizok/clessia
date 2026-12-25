@@ -20,7 +20,7 @@ import { addDaysToDateString, getCurrentTaipeiDateString } from '../lib/taipei-d
 import { isEnrolledOn } from '../lib/session-roster';
 import { classWriteScope, studentWriteScope } from '../lib/campus-write-guard';
 import { DbUuidSchema } from '../lib/validation';
-import { toCsv } from '../lib/csv';
+import { TAIPEI_TIME_NOTE, toCsv } from '../lib/csv';
 import { getAuth } from '../lib/get-auth';
 import { isFailingScore } from '../lib/score-threshold';
 import { scorePercent } from '../lib/score-percent';
@@ -855,7 +855,7 @@ app.openapi(exportRoute, async (c) => {
 
   const headers = ['學生姓名', '開課班', '考試名稱', '課程', '日期', '分數', '狀態'];
   const csvResponse = (rows: ReadonlyArray<ReadonlyArray<string | number | null>>) =>
-    c.body(toCsv(headers, rows), 200, {
+    c.body(toCsv(headers, [...rows, [TAIPEI_TIME_NOTE]]), 200, {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="scores-${getCurrentTaipeiDateString()}.csv"`,
     });

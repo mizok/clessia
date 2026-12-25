@@ -11,7 +11,8 @@ import { studentInScope } from '../lib/invoice-campus-scope';
 import { outOfCampusScope } from './students/read-scope';
 import { fetchAllPages } from '../lib/fetch-all-pages';
 import { splitScoreMutations } from '../lib/score-mutations';
-import { writeExamScores } from '../lib/exam-scores-write';
+import { examNotHeldError, writeExamScores } from '../lib/exam-scores-write';
+import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { getAuth } from '../lib/get-auth';
 import { loadDisplayName } from '../lib/display-name';
 import { buildSchoolClassSummary } from '../lib/exam-aggregates';
@@ -383,7 +384,7 @@ async function ensureSchoolExamOwnedByOrg(
  * 待登錄段考（#2437，計畫席 11-12 裁定）：清單 `todo=true` 與 `/todo-count` 共用，條件只寫這一份。
  *
  * - **範圍內**＝段考的學校有任一位學生、任一筆報名的班在範圍分校（不分報名狀態，同 `GET /{id}` 的 summary）
- * - **待登錄**＝`active` ∧ 範圍內 ∧ **範圍內學生的成績 0 筆**。別校登過不算 —— 否則別校的進度會從我的數字露出來
+ * - **待登錄**＝`active` ∧ 考試日已到（沒填日期的照算，#3370）∧ 範圍內 ∧ **範圍內學生的成績 0 筆**。別校登過不算 —— 否則別校的進度會從我的數字露出來
  * - `campusIds` null（跨分校）退化成原本的「active 且成績 0 筆」；`[]` 由呼叫端先回空
  *
  * 全在 DB 端：範圍走 `!inner`、「0 筆」走反連接（`todo_hit=is.null`），空 embed `()` 不回資料。
@@ -409,11 +410,14 @@ interface TodoFilterable {
   eq(column: string, value: unknown): TodoFilterable;
   in(column: string, values: readonly unknown[]): TodoFilterable;
   is(column: string, value: null): TodoFilterable;
+  or(filters: string): TodoFilterable;
 }
 
 // `<Q,>` 而不是 `Q extends Filterable<Q>`：後者對 supabase builder 會 TS2589（labor-20261112-1233 charter）
 function applyTodo<Q>(query: Q, campusIds: readonly string[] | null): Q {
-  let q = (query as unknown as TodoFilterable).eq('status', 'active');
+  let q = (query as unknown as TodoFilterable)
+    .eq('status', 'active')
+    .or(`exam_date.is.null,exam_date.lte.${getCurrentTaipeiDateString()}`);
   if (campusIds) {
     q = q
       .in('todo_scope.students.enrollments.classes.campus_id', campusIds)
@@ -1117,6 +1121,25 @@ app.openapi(updateRouteDef, async (c) => {
     }
   }
 
+  // 已經有成績的考試不能改到今天以後（#3370）：不然就成了「還沒考就有成績」
+  if (
+    body.examDate &&
+    body.examDate !== existing.exam_date &&
+    body.examDate > getCurrentTaipeiDateString()
+  ) {
+    const { count, error: countError } = await supabase
+      .from('school_scores')
+      .select('id', { count: 'exact', head: true })
+      .eq('school_exam_id', id);
+    if (countError) return c.json({ error: countError.message, code: 'DB_ERROR' }, 500);
+    if ((count ?? 0) > 0) {
+      return c.json(
+        { error: '已經有成績，考試日期不能改到今天以後', code: 'EXAM_DATE_HAS_SCORES' },
+        400,
+      );
+    }
+  }
+
   const nextAcademicYear = body.academicYear ?? existing.academic_year;
   const nextSemester = body.semester ?? existing.semester;
   const nextExamType = body.examType ?? existing.exam_type;
@@ -1593,6 +1616,7 @@ app.openapi(upsertScoresRoute, async (c) => {
   if (result.status === 'not-found') {
     return c.json({ error: '找不到學校考試', code: 'NOT_FOUND' }, 404);
   }
+  if (result.status === 'not-held') return c.json(examNotHeldError(result.examDate), 400);
 
   return c.json({ success: true, affected: toUpsert.length, removed: toDelete.length }, 200);
 });

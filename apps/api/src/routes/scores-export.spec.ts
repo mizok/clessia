@@ -126,6 +126,7 @@ describe('POST /api/scores/export（#1100 #40）', () => {
       HEADER,
       `"'=HYPERLINK(""evil"")",數學 A 班,第一次段考,國三數學,2026-10-01,88,正常`,
       '王小明,,第一次段考,,2026-10-01,,缺考',
+      '時間為台灣時間',
     ]);
     // 不受限的管理員按「全部學生」→ $2 是 NULL（不限），不是把全 org 的 id 塞進來
     expect(pg.calls[0]!.params).toEqual(['org-1', null, 20001, null]);
@@ -200,10 +201,10 @@ describe('POST /api/scores/export（#1100 #40）', () => {
     ],
     ['不受限，學生不在頂欄選的分校', {}, { studentIds: [S1], campusId: CAMPUS_B }],
     ['自己的分校還沒有學生', { campusScope: [CAMPUS_B] }, {}],
-  ])('%s → 200 只有標頭', async (_name, opts, body) => {
+  ])('%s → 200 只有標頭與最後一列註明', async (_name, opts, body) => {
     const res = await setup(opts)(body);
     expect(res.status).toBe(200);
-    expect(await lines(res)).toEqual([HEADER]);
+    expect(await lines(res)).toEqual([HEADER, '時間為台灣時間']);
     expect(pg.calls).toEqual([]);
   });
 

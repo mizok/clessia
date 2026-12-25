@@ -26,7 +26,7 @@ import {
 } from '@core/enrollments.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
 import { personHue } from '@shared/utils/person-hue.util';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { SystemClockService } from '@core/system-clock.service';
 import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields/batch-plan-fields.component';
 import { EmptyStateComponent } from '@shared/components/empty-state/empty-state.component';
 
@@ -72,7 +72,7 @@ export class StudentPickerDialogComponent implements OnInit {
 
   // ── 計費：一律開單（擁有者 12-07 ②）──────────────────────────────────────
   // 整批一個方案、照方案價，同一個交易每人開第一張。個別議價事後走帳單調整。
-  protected readonly today = todayLocal();
+  protected readonly today = inject(SystemClockService).todayTaipei();
   protected readonly plan = signal<BatchPlan | null>(null);
   private readonly planFields = viewChild(BatchPlanFieldsComponent);
   protected readonly planMissing = computed(() => this.planFields()?.missing() ?? null);

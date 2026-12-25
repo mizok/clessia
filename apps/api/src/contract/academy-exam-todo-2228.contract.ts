@@ -141,13 +141,14 @@ run('#2228 校內考待登錄 N／M（todo-count、todo、todo-by-class）', () 
     await q(
       `insert into enrollments (org_id, class_id, student_id, status, billing_mode, agreed_amount, effective_from, effective_to)
        values ($1, $2, $3, 'void', 'monthly', 1000, '2000-01-01', null),
-              ($1, $2, $4, 'withdrawal', 'monthly', 1000, '2000-01-01', '2029-06-01'),
-              ($1, $2, $5, 'active', 'monthly', 1000, '2029-06-02', null),
-              ($1, $2, $6, 'active', 'monthly', 1000, '2029-06-05', null)`,
+              ($1, $2, $4, 'withdrawal', 'monthly', 1000, '2000-01-01', '2019-06-01'),
+              ($1, $2, $5, 'active', 'monthly', 1000, '2019-06-02', null),
+              ($1, $2, $6, 'active', 'monthly', 1000, '2019-06-05', null)`,
       [ctx.orgId, fx.smallClass, ...odd],
     );
     await students(otherClass, 2);
 
+    // 考試日都在過去：還沒考的不算待登錄（#3370）
     const exam = async (campus: string, name: string, date: string, classId: string) => {
       const id = await one(
         `insert into academy_exams (org_id, campus_id, name, subject_id, exam_date, status)
@@ -164,7 +165,7 @@ run('#2228 校內考待登錄 N／M（todo-count、todo、todo-by-class）', () 
     const fillers = (
       await q<{ id: string }>(
         `insert into academy_exams (org_id, campus_id, name, subject_id, exam_date, status)
-         select $1, $2, '小考 ' || n, $3, date '2030-01-01' + n, 'active'
+         select $1, $2, '小考 ' || n, $3, date '2020-01-01' + n, 'active'
            from generate_series(1, ${FILLER}) n returning id`,
         [ctx.orgId, ctx.c1, subject],
       )
@@ -179,18 +180,18 @@ run('#2228 校內考待登錄 N／M（todo-count、todo、todo-by-class）', () 
        select e, s, 80 from unnest($1::uuid[]) e cross join unnest($2::uuid[]) s`,
       [fillers, big],
     );
-    fx.none = await exam(ctx.c1, '一筆都沒有', '2029-06-01', fx.smallClass);
-    fx.partial = await exam(ctx.c1, '登到一半', '2029-06-02', fx.smallClass);
+    fx.none = await exam(ctx.c1, '一筆都沒有', '2019-06-01', fx.smallClass);
+    fx.partial = await exam(ctx.c1, '登到一半', '2019-06-02', fx.smallClass);
     await q('insert into academy_scores (exam_id, student_id, score) values ($1, $2, 70)', [
       fx.partial,
       small[0],
     ]);
-    fx.other = await exam(c2, '二校沒登', '2029-06-03', otherClass);
-    // 比上面幾場都舊（2028），所以新到舊排序下接在它們後面
+    fx.other = await exam(c2, '二校沒登', '2019-06-03', otherClass);
+    // 比上面幾場都舊（2018），所以新到舊排序下接在它們後面
     const many = (
       await q<{ id: string }>(
         `insert into academy_exams (org_id, campus_id, name, subject_id, exam_date, status)
-         select $1, $2, '二校沒登 ' || n, $3, date '2028-12-31' - n, 'active'
+         select $1, $2, '二校沒登 ' || n, $3, date '2018-12-31' - n, 'active'
            from generate_series(1, ${MANY}) n returning id`,
         [ctx.orgId, c2, subject],
       )

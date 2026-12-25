@@ -21,7 +21,7 @@ import {
 } from '@core/parent-applications.service';
 import { PageOpenComponent } from '@shared/components/page-open/page-open.component';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { SystemClockService } from '@core/system-clock.service';
 import { ChildScopeGateComponent } from '../../shared/child-scope-gate/child-scope-gate.component';
 import { ChildSwitcherComponent } from '../../shared/child-switcher/child-switcher.component';
 import { effectiveFromSuffix } from '@shared/utils/schedule-effective.util';
@@ -69,7 +69,7 @@ export class AddCourseComponent {
   private readonly childScope = inject(ChildScopeService);
 
   protected readonly kid = this.childScope.activeChild;
-  protected readonly today = todayLocal();
+  protected readonly today = inject(SystemClockService).todayTaipei();
   /** `null`＝這個孩子的目錄還沒到或讀不到（未知，不是 0 個班）—— 換孩子先清成 null（#2962 第 17 列） */
   protected readonly classes = signal<ParentCatalogClass[] | null>(null);
   private readonly requests = signal<ParentEnrollmentRequest[]>([]);

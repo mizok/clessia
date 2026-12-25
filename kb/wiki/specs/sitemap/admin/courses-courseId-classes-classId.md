@@ -41,6 +41,7 @@ updated: 2026-10-02
 
 - 左：班級名 + 狀態徽章（實測 `開班中`）、課程名、`適合年級` + 年級標籤（實測 `國一 國二 國三`）
 - 右：`<在籍人數>` / `<容量> 人` 大字、`N 個時段 · <開始日> ～ <結束日>`
+  - 在籍人數＝[目前在班](../../../rules/enrollment-rules.md)的在籍＋待繳費（#3311）；名單從 `GET /api/enrollments?classId&current=true` 來，結束日過了的不列，暫停的照列
 
 資料來源：`GET /api/classes/:classId`
 

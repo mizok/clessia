@@ -1,7 +1,7 @@
 import { DialogFrameComponent } from '@shared/components/dialog-frame/dialog-frame.component';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 
 import { ButtonModule } from 'primeng/button';
 import { DatePickerModule } from 'primeng/datepicker';
@@ -11,6 +11,7 @@ import { MessageService } from 'primeng/api';
 import { DynamicDialogConfig, DynamicDialogRef } from 'primeng/dynamicdialog';
 
 import { SessionPacksService } from '@core/session-packs.service';
+import { SystemClockService } from '@core/system-clock.service';
 
 export interface SessionPackFormDialogData {
   readonly enrollmentId: string;
@@ -50,7 +51,7 @@ export class SessionPackFormDialogComponent {
 
   protected readonly form = signal({
     purchasedCount: this.data?.defaultCount ?? 10,
-    purchasedAt: new Date(),
+    purchasedAt: parseISO(inject(SystemClockService).todayTaipei()),
     note: '',
   });
 

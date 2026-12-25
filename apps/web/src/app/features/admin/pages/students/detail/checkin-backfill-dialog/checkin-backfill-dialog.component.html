@@ -34,16 +34,22 @@
       </legend>
       @for (s of g.sessions; track s.sessionId) {
         <label
-          class="flex min-h-11 cursor-pointer items-center gap-2 text-base text-zinc-900 tabular-nums"
+          class="flex min-h-11 cursor-pointer items-center gap-2 has-[:disabled]:cursor-default text-base text-zinc-900 tabular-nums"
           data-testid="backfill-session"
         >
           <input
             type="checkbox"
             class="size-[18px] shrink-0 accent-zinc-900"
             [checked]="picked().has(s.sessionId)"
+            [disabled]="!!s.note"
             (change)="toggle(s.sessionId, $any($event.target).checked)"
           />
           <span>{{ s.label }}</span>
+          @if (s.note) {
+            <span class="text-md text-zinc-600" data-testid="backfill-session-note">{{
+              s.note
+            }}</span>
+          }
         </label>
       }
     </fieldset>

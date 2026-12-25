@@ -20,7 +20,7 @@ import {
   type EnrollmentStatus,
 } from '@core/enrollments.service';
 import { InlineNoticeComponent } from '@shared/components/inline-notice/inline-notice.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { SystemClockService } from '@core/system-clock.service';
 import { BatchPlanFieldsComponent } from '../../../enrollments/batch-plan-fields/batch-plan-fields.component';
 
 interface ClassOption {
@@ -129,7 +129,7 @@ export class CopyRosterDialogComponent implements OnInit {
 
   protected readonly copyResult = signal<CopyFromClassResult | null>(null);
   /** 複製進來的報名從今天生效（API 同） */
-  protected readonly today = todayLocal();
+  protected readonly today = inject(SystemClockService).todayTaipei();
   /** 一律開單（擁有者 12-07 ②）：整批一個方案；填齊才有值 */
   protected readonly plan = signal<BatchPlan | null>(null);
   protected readonly copyError = signal<string | null>(null);
@@ -150,7 +150,6 @@ export class CopyRosterDialogComponent implements OnInit {
     this.classesLoading.set(true);
     this.copyError.set(null);
 
-    const today = todayLocal();
     const params = this.campusId
       ? { pageSize: 200, includeHistorical: true, campusId: this.campusId }
       : { pageSize: 200, includeHistorical: true };
@@ -167,7 +166,7 @@ export class CopyRosterDialogComponent implements OnInit {
               courseId: cls.courseId ?? '',
               courseName: cls.courseName ?? '',
               value: cls.id,
-              isEnded: !!cls.endDate && cls.endDate < today,
+              isEnded: !!cls.endDate && cls.endDate < this.today,
               hasStudents: (cls.scheduleCount ?? 0) > 0 || !cls.isActive,
               gradeLevels: cls.gradeLevels ?? [],
             }));

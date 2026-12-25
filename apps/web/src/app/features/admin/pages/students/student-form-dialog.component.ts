@@ -24,6 +24,7 @@ import {
   type StudentGender,
   type UpdateStudentInput,
 } from '@core/students.service';
+import { parseISO } from 'date-fns';
 
 @Component({
   selector: 'app-student-form-dialog',
@@ -73,7 +74,7 @@ export class StudentFormDialogComponent {
     grade: (this.student()?.grade ?? '') as GradeLevel | '',
     schoolId: this.student()?.school?.id ?? null,
     birthday: this.student()?.birthday
-      ? new Date(this.student()!.birthday!)
+      ? parseISO(this.student()!.birthday!)
       : (null as Date | null),
     gender: this.student()?.gender ?? (null as StudentGender | null),
     phone: this.student()?.phone ?? '',
