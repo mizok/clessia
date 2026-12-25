@@ -3,7 +3,7 @@ title: 全站動態規則（設計稿：換頁方向、頁內切換、列表補�
 summary: 設計稿（#1635，未批准）。2026-10-16 在本機實跑盤點：頁內的狀態變化（換週、換日、日／週、篩選切換、tab）全部是瞬間替換；換頁只有內容區淡入淡出，而且沒有處理「減少動態」。提案：換頁依網址深度給方向（往深從右進、返回從左、同層從右 12px 淡入（#1849 使用者 10-22 改））；低頻的模式切換用同文件 view transition；連點型控制項（換週箭頭）不能用 VT —— 實測 VT 動畫期間的第二下點擊會被吞掉（規格：期間點擊一律打到 document element），改成內容層的 animate.enter；新增／刪除列照 A6 的 row-new，補位只在刪除時用 VT。曲線沿用 #1634 的 --arrive／--leave，不另訂。
 category: architecture
 status: draft
-updated: 2026-12-23
+updated: 2026-12-25
 tags: [architecture, motion, view-transition, a6, accessibility, performance]
 ---
 
@@ -147,6 +147,9 @@ iOS Safari 聚焦字級小於 16px 的輸入框會自動放大整頁（#1817 之
   每 px 0.4ms、500ms 封頂，500px 以內維持 200ms。
 - **建立的那一幀先停在舊高度、下一幀才開始走**：建立動畫的那一幀常常很重（剛畫出一整串列，dev 實測 60ms），
   直接 play 的話畫面上第一次看到的已經是 1/3 的位置。
+- **系統自己重抓、名單有增減**（#3416，學生頁切回分頁）：不包 VT，改 FLIP —— 換上前記下每列位置，下一幀留下的列從舊位置
+  `translateY` 滑過去、新出現的列淡入（200ms `--arrive`），名單外層再包 `appHeightFollow` 讓下面的內容跟著滑；減少動態時直接換。
+  寫法見 `students.page.ts` 的 `slideRows`。帳單頁的跨午夜、回前景超過 5 分鐘重讀也同 #3408 直接換資料、不跑過場。
 - 驗收用逐幀跳動（`tools/a6-conformance/jump.mjs`，相鄰兩幀最大跳動 px），不用 layout-shift —— 理由在工具 README。
   機器負載高時 screencast 會掉幀、單次數字很吵：**同一頁量 5 次取中位數**，main 跟分支交替跑。
 

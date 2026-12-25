@@ -1,11 +1,14 @@
 import { TextSwapDirective } from '@shared/directives/text-swap.directive';
+import { HeightFollowDirective } from '@shared/directives/height-follow.directive';
 import { ReloadVeilComponent } from '@shared/components/reload-veil/reload-veil.component';
 import { injectViewTransition } from '@shared/utils/view-transition.util';
 import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
   OnInit,
+  afterNextRender,
   computed,
   inject,
   input,
@@ -117,6 +120,7 @@ const STATUS_TO_IS_ACTIVE: Record<StudentStatusFilter, boolean | undefined> = {
     FilterBarComponent,
     StatusPillComponent,
     TextSwapDirective,
+    HeightFollowDirective,
     SkeletonComponent,
     ReloadVeilComponent,
     PageActionsComponent,
@@ -726,10 +730,52 @@ export class StudentsPage implements OnInit, TabLifecycle {
           this.summaryCampus.set(this.campusCtx.id());
           this.loading.set(false);
         };
-        if (this.reloadPlain) apply();
+        if (this.reloadPlain) this.slideRows(apply);
         else this.viewTransition(apply, { rows: this.reloadRows });
         this.reloadRows = false;
       });
+  }
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private readonly injector = inject(Injector);
+
+  /**
+   * 安靜重抓換上新名單（#3416，motion.md「跳改成滑」）：不包 VT（VT 期間點擊被吞，#3408），
+   * 改成 FLIP —— 留下的列從舊位置滑到新位置、新出現的列淡入，200ms `--arrive`。減少動態、沒有 WAAPI 時直接換。
+   */
+  private slideRows(apply: () => void): void {
+    const view = this.document.defaultView;
+    const rows = () => [...this.host.querySelectorAll<HTMLElement>('[data-student-id]')];
+    if (
+      typeof Element.prototype.animate !== 'function' ||
+      view?.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    )
+      return apply();
+    const before = new Map(
+      rows().map((el) => [el.dataset['studentId'], el.getBoundingClientRect().top]),
+    );
+    apply();
+    afterNextRender(
+      () => {
+        const easing =
+          view
+            ?.getComputedStyle(this.document.documentElement)
+            .getPropertyValue('--arrive')
+            .trim() || 'cubic-bezier(0.23, 1, 0.32, 1)';
+        for (const el of rows()) {
+          const from = before.get(el.dataset['studentId']);
+          const dy = from === undefined ? 0 : from - el.getBoundingClientRect().top;
+          const frames =
+            from === undefined
+              ? [{ opacity: 0 }, { opacity: 1 }]
+              : dy !== 0
+                ? [{ transform: `translateY(${dy}px)` }, { transform: 'none' }]
+                : null;
+          if (frames) el.animate(frames, { duration: 200, easing });
+        }
+      },
+      { injector: this.injector },
+    );
   }
 
   protected onSearchChange(value: string): void {
