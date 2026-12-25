@@ -1,11 +1,12 @@
 <!-- 共用殼（#2290）：標題是開窗端給的 header；各步驟的底部列收成一個 dialogFoot（投影只吃最上層節點） -->
 <app-dialog-frame [title]="title" (closed)="step() === 4 ? onDone() : onClose()">
-  <div class="import-dialog">
+  <!-- min-w-0：預覽表格比對話框寬，讓表格自己橫向捲，不把整個內容撐寬（#3301） -->
+  <div class="import-dialog min-w-0">
     @if (step() === 1) {
       <!-- #2396 C：準備檔案要照的欄位順序（原本在副標） -->
       <p class="m-0 text-base text-zinc-700" data-part="dialog-lead">
         Excel
-        的欄位依序：家長姓名、電話、Email、家長備註、學生姓名、年級、學校、生日、性別（前兩列是表頭）
+        的欄位依序：家長姓名、電話、Email、家長備註、學生姓名、年級、學校、生日、性別（第一列要有這些標題）
       </p>
       <!-- 易用性策略 A（計畫席 12-10）：班與方案不放進 Excel，在下一步整批選 -->
       <p class="m-0 text-md text-zinc-600" data-testid="import-enroll-note">
@@ -114,28 +115,23 @@
 
       <p-table [value]="rows()" [scrollable]="true" scrollHeight="400px">
         <ng-template pTemplate="header">
-          <tr>
+          <tr class="whitespace-nowrap">
             <th>序號</th>
+            <!-- 狀態排第二欄（#3301）：原本在最右，對話框寬度下要橫向捲才看得到 -->
+            <th>狀態</th>
             <th>家長姓名</th>
             <th>電話</th>
             <th>Email</th>
             <th>學生姓名</th>
             <th>年級</th>
             <th>學校</th>
-            <th>狀態</th>
           </tr>
         </ng-template>
 
         <ng-template pTemplate="body" let-row>
-          <tr>
+          <tr class="whitespace-nowrap">
             <td>{{ row.index }}</td>
-            <td>{{ row.parentName || '-' }}</td>
-            <td>{{ row.parentPhone || '-' }}</td>
-            <td>{{ row.parentEmail || '-' }}</td>
-            <td>{{ row.studentName || '-' }}</td>
-            <td>{{ row.studentGrade || '-' }}</td>
-            <td>{{ row.studentSchool || '-' }}</td>
-            <td>
+            <td class="min-w-48 whitespace-normal">
               <div class="grid gap-2">
                 @if (row.errors.length > 0) {
                   <p-tag severity="danger" [value]="'錯誤 ' + row.errors.length"></p-tag>
@@ -164,6 +160,12 @@
                 }
               </div>
             </td>
+            <td>{{ row.parentName || '-' }}</td>
+            <td>{{ row.parentPhone || '-' }}</td>
+            <td>{{ row.parentEmail || '-' }}</td>
+            <td>{{ row.studentName || '-' }}</td>
+            <td>{{ row.studentGrade || '-' }}</td>
+            <td>{{ row.studentSchool || '-' }}</td>
           </tr>
         </ng-template>
       </p-table>
