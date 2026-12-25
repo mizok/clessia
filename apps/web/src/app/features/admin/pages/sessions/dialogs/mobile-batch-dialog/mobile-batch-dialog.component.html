@@ -153,6 +153,13 @@
           <span class="text-zinc-500">· {{ skippedCount() }} 堂略過</span>
         }
       </div>
+      @if (clearedCount() > 0) {
+        <app-inline-notice
+          severity="warning"
+          [dismissible]="false"
+          [detail]="'其中 ' + clearedCount() + ' 堂已點名，改到別天會清掉點名紀錄。'"
+        />
+      }
     }
 
     @if (batchMode() === 'assign' && teachers().length === 0) {

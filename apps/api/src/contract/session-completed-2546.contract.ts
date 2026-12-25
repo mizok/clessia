@@ -396,7 +396,7 @@ run('#2546 課堂點名提交與狀態遷移', () => {
   });
 
   describe('改期與代課', () => {
-    it('已點名（completed）的堂不能就地改期：409 STATUS_NOT_EDITABLE', async () => {
+    it('已上完且點過名的堂不能就地改期：409 SESSION_HELD（#3238）', async () => {
       const s = await mk();
       await submit(s.eventId);
       const res = await call('POST', `/api/sessions/${s.sessionId}/reschedule`, {
@@ -405,7 +405,7 @@ run('#2546 課堂點名提交與狀態遷移', () => {
         newEndTime: '11:00',
       });
       expect(res.status).toBe(409);
-      expect(await res.json()).toMatchObject({ code: 'STATUS_NOT_EDITABLE' });
+      expect(await res.json()).toMatchObject({ code: 'SESSION_HELD' });
       expect(await status(s.sessionId)).toBe('completed');
     });
 
