@@ -1,3 +1,4 @@
+import { SystemClockService } from '@core/system-clock.service';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
@@ -582,6 +583,19 @@ describe('AnnouncementInboxComponent（老師收件匣）', () => {
 
     const text = () => (fixture.nativeElement as HTMLElement).textContent!;
     const h1 = () => (fixture.nativeElement as HTMLElement).querySelector('app-page-open h1')!;
+
+    it('分章看台灣的今天，不看裝置日期（R34，#3371）', async () => {
+      await setup([announcement({ publishedAt: '2031-07-31T15:59:00Z' })]); // 台北 7/31 23:59
+      Object.defineProperty(TestBed.inject(SystemClockService), 'todayTaipei', {
+        value: signal('2031-08-01'),
+      });
+      const c = TestBed.createComponent(AnnouncementInboxComponent);
+      c.detectChanges();
+      await c.whenStable();
+      expect((c.componentInstance as any).chapters().map((x: { name: string }) => x.name)).toEqual([
+        '昨天',
+      ]);
+    });
 
     it('依今天／昨天／這週／更早分章（台北日期），空的章不畫，章頭寫則數與未讀', async () => {
       await setup(

@@ -110,7 +110,13 @@ const PAGES = [
     role: 'admin',
     path: '/admin/courses',
     name: 'admin-courses-batch',
-    steps: [{ btn: '^批次處理$' }, { css: '[data-part="select-course"]' }],
+    // 手機的「批次處理」收在 ⋯ 裡（#3204）
+    steps: [
+      { css: '[data-testid="courses-page-menu-mobile"]', onlyNarrow: true },
+      { css: '[role="menuitem"]:has-text("批次處理")', onlyNarrow: true },
+      { btn: '^批次處理$', onlyWide: true },
+      { css: '[data-part="select-course"]' },
+    ],
   },
   // 學生頁篩選（#3082 換共用 app-filter-bar）：手機點「篩選」開 sheet，桌機點「年級」下拉開面板
   {

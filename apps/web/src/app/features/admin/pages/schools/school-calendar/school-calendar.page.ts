@@ -41,6 +41,7 @@ import {
   CalendarEventFormDialogComponent,
   type CalendarEventFormResult,
 } from './calendar-event-form-dialog.component';
+import { SystemClockService } from '@core/system-clock.service';
 
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
 const LEVEL_LABELS: Record<string, string> = { elementary: '國小', junior: '國中', senior: '高中' };
@@ -55,11 +56,6 @@ export function mdw(iso: string): string {
 
 function dayCount(from: string, to: string): number {
   return Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
-}
-
-function todayIso(): string {
-  // 台北日期（測試在 UTC 跑，不能靠機器時區）
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
 }
 
 /** 預設期：涵蓋今天的 → 最近的下一期 → 最近的上一期（periods 依開始日新到舊） */
@@ -97,6 +93,7 @@ export class SchoolCalendarPage {
   readonly id = input.required<string>();
 
   private readonly schoolsService = inject(SchoolsService);
+  private readonly clock = inject(SystemClockService);
   private readonly messageService = inject(MessageService);
   private readonly dialogService = inject(DialogService);
   private readonly destroyRef = inject(DestroyRef);
@@ -173,7 +170,7 @@ export class SchoolCalendarPage {
           this.events.set(cal.data);
           this.periods.set(cal.meta.periods);
           if (!cal.meta.periods.some((p) => p.id === this.periodId())) {
-            this.periodId.set(defaultPeriodId(cal.meta.periods, todayIso()));
+            this.periodId.set(defaultPeriodId(cal.meta.periods, this.clock.todayTaipei()));
           }
           this.loading.set(false);
         },

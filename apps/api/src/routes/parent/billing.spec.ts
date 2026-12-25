@@ -17,6 +17,7 @@ const OTHER_CHILD_ID = '00000000-0000-0000-0000-000000000002';
 function chainable(resolve: () => { data: unknown; error: unknown; count?: number }) {
   const obj: any = {
     eq: () => obj,
+    in: () => obj,
     range: () => obj,
     order: () => obj,
     lte: () => obj,
@@ -517,7 +518,7 @@ describe('GET /api/me/billing —— meta.paymentInfo（#1073）', () => {
  * 本期＝涵蓋台北今天的收費期間（重疊取開始日最晚的）；沒有就是 null。
  * 不用收款日：開學前先繳的要算、期內補繳上一期欠款的不算（計畫席 10-08 10:13 裁）。
  */
-describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
+describe('GET /api/me/billing —— meta.lines 上方摘要分行（R40，#3378）', () => {
   const ORG = 'org-1';
   const period = (id: string, start: string, end: string, org = ORG) => ({
     id,
@@ -526,22 +527,59 @@ describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
     start_date: start,
     end_date: end,
   });
-  const invoice = (
-    periodIds: string[],
-    payments: Array<{ kind: 'payment' | 'refund'; amount: number }>,
+  const enrollment = (
+    id: string,
+    className: string,
+    mode: 'monthly' | 'period' | 'session_pack',
     over: Record<string, unknown> = {},
   ) => ({
+    id,
+    org_id: ORG,
+    student_id: CHILD_ID,
+    class_id: `class-${id}`,
+    status: 'active',
+    billing_mode: mode,
+    effective_from: '2026-09-01',
+    effective_to: null,
+    classes: { name: className, leave_deducts_session: false },
+    ...over,
+  });
+  type Item = Record<string, unknown>;
+  const item = (enrollmentId: string | null, amount: number, over: Item = {}): Item => ({
+    type: 'tuition',
+    amount,
+    enrollment_id: enrollmentId,
+    billing_period_id: null,
+    period_month: null,
+    ...over,
+  });
+  const invoice = (items: Item[], paid: number, over: Record<string, unknown> = {}) => ({
     id: `inv-${Math.random()}`,
     org_id: ORG,
     student_id: CHILD_ID,
     issued_at: '2026-09-01',
     voided_at: null,
-    invoice_items: periodIds.map((billing_period_id) => ({ amount: 5000, billing_period_id })),
-    payment_records: payments.map((p) => ({ ...p, paid_at: '2026-09-15' })),
+    invoice_items: items,
+    payment_records: paid ? [{ kind: 'payment', amount: paid, paid_at: '2026-09-15' }] : [],
     ...over,
   });
 
-  async function term(tables: Record<string, Record<string, unknown>[]>) {
+  /** 堂數包與出勤走 pg（childDb.sessionPackBalances）；替身依 SQL 認表 */
+  const fakePool = (purchased: Record<string, number>, statuses: Record<string, number>) => ({
+    query: async (sql: string, params: unknown[]) =>
+      sql.includes('session_packs')
+        ? {
+            rows: (params[2] as string[])
+              .filter((id) => id in purchased)
+              .map((id) => ({ enrollment_id: id, purchased: purchased[id] })),
+          }
+        : { rows: Object.entries(statuses).map(([status, n]) => ({ status, n })) },
+  });
+
+  async function request(
+    tables: Record<string, Record<string, unknown>[]>,
+    pool: unknown = fakePool({}, {}),
+  ) {
     const db = createMultiOrgDb({
       organizations: [{ id: ORG, payment_info: null }],
       enrollments: [],
@@ -549,105 +587,201 @@ describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
       invoices: [],
       ...tables,
     });
-    const childDb = createChildDb(db.client as never, [CHILD_ID], ORG);
-    const res = await appWith(['parent'], [CHILD_ID], childDb).request(`/?childId=${CHILD_ID}`);
+    const childDb = createChildDb(db.client as never, [CHILD_ID], ORG, pool as never);
+    return appWith(['parent'], [CHILD_ID], childDb).request(`/?childId=${CHILD_ID}`);
+  }
+  async function lines(tables: Record<string, Record<string, unknown>[]>, pool?: unknown) {
+    const res = await request(tables, pool);
     expect(res.status).toBe(200);
-    return ((await res.json()) as { meta: { term: unknown } }).meta.term;
+    return ((await res.json()) as { meta: { lines: Array<Record<string, unknown>> } }).meta.lines;
   }
 
-  it('涵蓋今天的期：掛在本期的帳單淨收（退款扣回）；別期、作廢、兄弟姊妹的不算', async () => {
-    const result = await term({
+  it('現在的報名一筆一行、先報的在前：已退完、作廢、暫停、兄弟姊妹的不列；待繳費的列', async () => {
+    const result = await lines({
+      billing_periods: [period('now', '2026-09-01', '2027-01-31')],
+      enrollments: [
+        enrollment('e-per', '國二自然班', 'period', { effective_from: '2026-09-15' }),
+        enrollment('e-mon', '國二英文班', 'monthly'),
+        enrollment('e-new', '國二數學班', 'monthly', {
+          status: 'pending_payment',
+          effective_from: '2026-11-01',
+        }),
+        // 退班中、退班日還沒到：照列
+        enrollment('e-wd', '國二理化班', 'monthly', {
+          status: 'withdrawal',
+          effective_to: '2026-10-31',
+        }),
+        enrollment('e-gone', '國一英文班', 'monthly', {
+          status: 'withdrawal',
+          effective_to: '2026-09-30',
+        }),
+        enrollment('e-void', '國二作文班', 'monthly', { status: 'void' }),
+        enrollment('e-sus', '國二歷史班', 'monthly', { status: 'suspended' }),
+        enrollment('e-sib', '國三英文班', 'monthly', { student_id: OTHER_CHILD_ID }),
+      ],
+    });
+    expect(result.map((l) => l['className'])).toEqual([
+      '國二理化班',
+      '國二英文班',
+      '國二自然班',
+      '國二數學班',
+    ]);
+    expect(result[1]).toEqual({
+      enrollmentId: 'e-mon',
+      className: '國二英文班',
+      mode: 'monthly',
+      month: '2026-10',
+      period: null,
+      paid: 0,
+      purchased: null,
+      remaining: null,
+    });
+    expect(result[2]).toMatchObject({
+      mode: 'period',
+      month: null,
+      period: { name: '期 now', startDate: '2026-09-01', endDate: '2027-01-31' },
+    });
+  });
+
+  it('已繳照報名分開算不加總：月繳只算本月、期繳只算本期；跨班合開照正項比例分攤；作廢與別人的不算', async () => {
+    const result = await lines({
       billing_periods: [
         period('now', '2026-09-01', '2027-01-31'),
         period('prev', '2026-02-01', '2026-08-31'),
+      ],
+      enrollments: [
+        enrollment('e-mon', '國二英文班', 'monthly'),
+        enrollment('e-per', '國二自然班', 'period', { effective_from: '2026-09-02' }),
+      ],
+      invoices: [
+        invoice([item('e-mon', 4000, { period_month: '2026-10-01' })], 4000),
+        // 上個月的月繳：不算
+        invoice([item('e-mon', 4000, { period_month: '2026-09-01' })], 4000),
+        // 跨班合開、部分繳 10000：本月英文 5000＋本期自然 15000＋折扣 −1000 → 各照 5000／20000、15000／20000
+        invoice(
+          [
+            item('e-mon', 5000, { period_month: '2026-10-01' }),
+            item('e-per', 15000, { billing_period_id: 'now' }),
+            item(null, -1000, { type: 'adjustment' }),
+          ],
+          10000,
+        ),
+        // 上一期的期繳：不算
+        invoice([item('e-per', 15000, { billing_period_id: 'prev' })], 15000),
+        // 作廢單帶收款（金額獨一）
+        invoice([item('e-mon', 4000, { period_month: '2026-10-01' })], 700, {
+          voided_at: '2026-10-02T00:00:00Z',
+        }),
+        invoice([item('e-mon', 4000, { period_month: '2026-10-01' })], 9999, {
+          student_id: OTHER_CHILD_ID,
+        }),
+      ],
+    });
+    expect(result.map((l) => [l['className'], l['paid']])).toEqual([
+      ['國二英文班', 4000 + 2500],
+      ['國二自然班', 7500],
+    ]);
+  });
+
+  it('堂數制：買了幾堂、還剩幾堂（照請假扣不扣）、已繳只算這筆報名的堂數包明細', async () => {
+    const tables = {
+      enrollments: [
+        enrollment('e-pack', '國二數學班', 'session_pack'),
+        enrollment('e-mon', '國二英文班', 'monthly', { effective_from: '2026-09-02' }),
       ],
       invoices: [
         invoice(
-          ['now'],
           [
-            { kind: 'payment', amount: 5000 },
-            { kind: 'refund', amount: 1000 },
+            item('e-pack', 6000, { type: 'session_pack' }),
+            // 同一筆報名的教材費不是買堂數：不算進堂數制的已繳
+            item('e-pack', 1000, { type: 'misc' }),
+            item('e-mon', 4000, { period_month: '2026-10-01' }),
           ],
+          11000,
         ),
-        // 跨期合開、部分繳：本期明細佔一半 → 只算 2000 的一半（#2962 第 14 列）
-        invoice(['now', 'prev'], [{ kind: 'payment', amount: 2000 }]),
-        invoice(['prev'], [{ kind: 'payment', amount: 5000 }]),
-        // 作廢單帶一筆收款（金額獨一）：拿掉作廢判斷的話 paid 會變 6700
-        invoice(['now'], [{ kind: 'payment', amount: 700 }], { voided_at: '2026-09-20T00:00:00Z' }),
-        invoice(['now'], [{ kind: 'payment', amount: 9999 }], { student_id: OTHER_CHILD_ID }),
       ],
+    };
+    const pool = fakePool({ 'e-pack': 12 }, { present: 2, absent: 1, on_leave: 1 });
+    const result = await lines(tables, pool);
+    expect(result[0]).toEqual({
+      enrollmentId: 'e-pack',
+      className: '國二數學班',
+      mode: 'session_pack',
+      month: null,
+      period: null,
+      paid: 6000,
+      purchased: 12,
+      remaining: 9,
     });
-    expect(result).toEqual({
-      name: '期 now',
-      startDate: '2026-09-01',
-      endDate: '2027-01-31',
-      paid: 4000 + 1000,
-    });
+    expect(result[1]).toMatchObject({ className: '國二英文班', paid: 4000 });
+
+    // 這班請假要扣：剩 8
+    const deducts = await lines(
+      {
+        ...tables,
+        enrollments: [
+          enrollment('e-pack', '國二數學班', 'session_pack', {
+            classes: { name: '國二數學班', leave_deducts_session: true },
+          }),
+        ],
+      },
+      pool,
+    );
+    expect(deducts[0]).toMatchObject({ purchased: 12, remaining: 8 });
   });
 
-  // #2962 第 14 列：「本期已繳」只算屬於本期的明細，整張部分繳按本期明細佔整張的比例分攤
-  it('跨期合開：繳清只算本期明細那份；部分繳照比例；折扣按正項明細比例攤到各期', async () => {
-    const result = await term({
-      billing_periods: [
-        period('now', '2026-09-01', '2027-01-31'),
-        period('prev', '2026-02-01', '2026-08-31'),
-      ],
-      invoices: [
-        // 兩期各 5000、繳清 10000 → 本期 5000（舊算法整張 10000）
-        invoice(['now', 'prev'], [{ kind: 'payment', amount: 10000 }]),
-        // 本期 5000＋上期 5000＋上期 5000，部分繳 3000 → 3000 × 5000／15000＝1000
-        invoice(['now', 'prev', 'prev'], [{ kind: 'payment', amount: 3000 }]),
-        // 本期 5000、折扣 −1000（不屬任何期），繳清 4000 → 4000 × 5000／5000＝4000
-        invoice([], [{ kind: 'payment', amount: 4000 }], {
-          invoice_items: [
-            { amount: 5000, billing_period_id: 'now' },
-            { amount: -1000, billing_period_id: null },
-          ],
-        }),
-        // 跨期＋折扣：本期 5000、上期 5000、折扣 −1000，繳清 9000 → 9000 × 5000／10000＝4500（折扣攤一半）
-        invoice([], [{ kind: 'payment', amount: 9000 }], {
-          invoice_items: [
-            { amount: 5000, billing_period_id: 'now' },
-            { amount: 5000, billing_period_id: 'prev' },
-            { amount: -1000, billing_period_id: null },
-          ],
-        }),
-      ],
-    });
-    expect(result).toMatchObject({ name: '期 now', paid: 5000 + 1000 + 4000 + 4500 });
+  // #3382 二讀 Q2–Q4：同一孩子兩筆**同一種繳費方式**的報名合開一張單，每一行只拿自己那份。
+  // 不同方式合開的單（上一則）靠月份／期別／類型就分得開，抓不到拿掉 `mine(item)` 的突變
+  it.each([
+    {
+      mode: 'monthly' as const,
+      a: { period_month: '2026-10-01' },
+      b: { period_month: '2026-10-01' },
+    },
+    {
+      mode: 'period' as const,
+      a: { billing_period_id: 'now' },
+      b: { billing_period_id: 'now' },
+    },
+    {
+      mode: 'session_pack' as const,
+      a: { type: 'session_pack' },
+      b: { type: 'session_pack' },
+    },
+  ])('同方式兩筆報名合開一張（$mode）：各拿自己的明細那份，不是整張', async ({ mode, a, b }) => {
+    const result = await lines(
+      {
+        billing_periods: [period('now', '2026-09-01', '2027-01-31')],
+        enrollments: [
+          enrollment('e-a', '國二英文班', mode),
+          enrollment('e-b', '國二自然班', mode, { effective_from: '2026-09-02' }),
+        ],
+        // 3000＋7000，繳清 10000 → 各 3000、7000（拿掉照報名切的話兩行都是 10000）
+        invoices: [invoice([item('e-a', 3000, a), item('e-b', 7000, b)], 10000)],
+      },
+      fakePool({ 'e-a': 10, 'e-b': 10 }, {}),
+    );
+    expect(result.map((l) => [l['className'], l['paid']])).toEqual([
+      ['國二英文班', 3000],
+      ['國二自然班', 7000],
+    ]);
   });
 
-  it('月繳明細（period_month）落在本期月份也算（#2735 C）；上一期、期末之後的月份不算', async () => {
-    const monthly = (month: string, amount: number, over: Record<string, unknown> = {}) =>
-      invoice([], [{ kind: 'payment', amount }], {
-        invoice_items: [{ amount: 4800, billing_period_id: null, period_month: month }],
-        ...over,
-      });
-    const result = await term({
-      // 開始日在月中：那個月的月繳仍算本期
-      billing_periods: [period('now', '2026-09-24', '2027-01-14')],
-      invoices: [
-        invoice(['now'], [{ kind: 'payment', amount: 18000 }]),
-        monthly('2026-09-01', 4800),
-        monthly('2026-10-01', 4800),
-        monthly('2026-12-01', 2000), // 部分繳也算已收那部分
-        monthly('2026-08-01', 300), // 上一期的月份
-        monthly('2027-02-01', 50), // 期末（1/14）之後的月份＝下一期預收，不算
-        monthly('2026-11-01', 70, { voided_at: '2026-11-20T00:00:00Z' }),
-      ],
-    });
-    expect(result).toMatchObject({ name: '期 now', paid: 18000 + 4800 + 4800 + 2000 });
+  it('堂數讀不到（沒有 pg 連線）→ 500，不寫成剩 0 堂', async () => {
+    const res = await request(
+      { enrollments: [enrollment('e-pack', '國二數學班', 'session_pack')] },
+      null,
+    );
+    expect(res.status).toBe(500);
   });
 
-  it('重疊的期取開始日最晚的；別 org 的期不算', async () => {
-    const result = await term({
-      billing_periods: [
-        period('old', '2026-08-01', '2026-12-31'),
-        period('new', '2026-10-01', '2027-02-28'),
-        period('alien', '2026-10-05', '2027-03-31', 'org-2'),
-      ],
+  it('期繳但沒有涵蓋今天的期：period null、已繳 0', async () => {
+    const result = await lines({
+      billing_periods: [period('later', '2026-11-01', '2027-01-31')],
+      enrollments: [enrollment('e-per', '國二自然班', 'period')],
+      invoices: [invoice([item('e-per', 15000, { billing_period_id: 'later' })], 15000)],
     });
-    expect(result).toMatchObject({ name: '期 new', paid: 0 });
+    expect(result).toEqual([expect.objectContaining({ mode: 'period', period: null, paid: 0 })]);
   });
 
   // 班名查詢（PP2）失敗要 500，不能默默退成「沒有班名」。enrollments 另有帳戶資訊那支也會讀，
@@ -689,7 +823,7 @@ describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
     expect(res.status).toBe(500);
   });
 
-  it('期間查詢失敗 → 500（不折成「沒有本學期」）', async () => {
+  it('期間查詢失敗 → 500（不折成「沒有這一期」）', async () => {
     const db = createMultiOrgDb({
       organizations: [{ id: ORG, payment_info: null }],
       enrollments: [],
@@ -720,11 +854,6 @@ describe('GET /api/me/billing —— meta.term（#1314 PP1）', () => {
     const childDb = createChildDb(failing as never, [CHILD_ID], ORG);
     const res = await appWith(['parent'], [CHILD_ID], childDb).request(`/?childId=${CHILD_ID}`);
     expect(res.status).toBe(500);
-  });
-
-  it('沒有涵蓋今天的期 → null', async () => {
-    const result = await term({ billing_periods: [period('later', '2026-11-01', '2027-01-31')] });
-    expect(result).toBeNull();
   });
 });
 

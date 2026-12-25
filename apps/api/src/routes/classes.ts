@@ -23,7 +23,7 @@ import { classWriteScope, resourceCampusAllowed } from '../lib/campus-write-guar
 import { deleteClasses, type ClassDeleteOutcome } from '../lib/class-delete';
 import { splitSchedule, type ScheduleSplitOutcome } from '../lib/schedule-split';
 import { getAuth } from '../lib/get-auth';
-import { getCurrentTaipeiDateString } from '../lib/taipei-date';
+import { getCurrentTaipeiDateString, taipeiTimeOf } from '../lib/taipei-date';
 import type {
   BatchAssignMode,
   BatchAssignPlanOutput,
@@ -111,8 +111,10 @@ const ClassSchema = z
     upcomingUnassignedCount: z.number().optional(),
     upcomingClassConflictCount: z.number().optional(),
     upcomingTeacherConflictCount: z.number().optional(),
-    /** 列表才有：今天在籍的人數（`lib/class-list-stats.ts`，口徑同 `countEnrolledOn`）；A6「17／24 人」 */
+    /** 列表才有：佔名額的人數＝目前在班的正式＋待繳費（`lib/class-list-stats.ts`，#3311、#3377）；A6「17／24 人」 */
     enrolledCount: z.number().int().optional(),
+    /** 列表才有：其中待繳費的（#3377「5／5　待繳費 4」） */
+    pendingCount: z.number().int().optional(),
     /** 列表才有：最近一場有成績的校內考（#1314 G6，`lib/class-latest-exam.ts`）；沒考過＝null，查詢失敗＝不回 */
     latestExam: z
       .object({
@@ -471,6 +473,7 @@ interface ClassExtras {
   upcomingClassConflictCount?: number;
   upcomingTeacherConflictCount?: number;
   enrolledCount?: number;
+  pendingCount?: number;
   latestExam?: LatestExam | null;
   updatedByName?: string | null;
 }
@@ -552,6 +555,7 @@ export function mapClass(row: Record<string, unknown>, extras?: ClassExtras) {
     upcomingClassConflictCount: extras?.upcomingClassConflictCount,
     upcomingTeacherConflictCount: extras?.upcomingTeacherConflictCount,
     enrolledCount: extras?.enrolledCount,
+    pendingCount: extras?.pendingCount,
     latestExam: extras?.latestExam,
     schedules: extras?.schedules?.map((s) => mapSchedule(s as Record<string, unknown>)),
     createdAt: row['created_at'] as string,
@@ -644,6 +648,7 @@ const EMPTY_STATS: ClassListStats = {
   upcomingClassConflictCount: 0,
   upcomingTeacherConflictCount: 0,
   enrolledCount: 0,
+  pendingCount: 0,
 };
 
 /**
@@ -3587,6 +3592,8 @@ app.openapi(
     // 台北時間，不是 UTC —— 見 lib/taipei-date.ts 檔頭。算錯一天會把台北昨天
     // 已經上過的課堂一併抓進來取消（軟刪除，保留 schedule_change，但語意錯）。
     const today = getCurrentTaipeiDateString();
+    // 今天的課只停還沒開始的（#3312，#3245 定案）：已經開始、上完還沒點名的那堂照留
+    const now = taipeiTimeOf(new Date());
 
     // 條件 update，一條 SQL（#2232）：原本先撈出 id 再 `.update().in('id', 全部)`，長期班未來的課
     // 超過 ~200 堂就 414（URL 放不下）。改成用同一組條件直接更新、回傳改到的 id 給流水與通知用
@@ -3595,7 +3602,7 @@ app.openapi(
       .update({ status: 'cancelled' })
       .eq('org_id', orgId)
       .eq('class_id', id)
-      .gte('session_date', today)
+      .or(`session_date.gt.${today},and(session_date.eq.${today},start_time.gt.${now})`)
       .neq('status', 'completed')
       .select('id');
 

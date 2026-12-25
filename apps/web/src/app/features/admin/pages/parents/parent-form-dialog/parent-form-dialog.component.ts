@@ -32,7 +32,7 @@ import { AuthService } from '@core/auth.service';
 import type { BatchPlan } from '@core/enrollments.service';
 import { SchoolsService, type School } from '@core/schools.service';
 import { SelectFieldComponent } from '@shared/components/select-field/select-field.component';
-import { todayLocal } from '@shared/utils/session-time.util';
+import { SystemClockService } from '@core/system-clock.service';
 import { BatchPlanFieldsComponent } from '../../enrollments/batch-plan-fields/batch-plan-fields.component';
 
 /**
@@ -123,7 +123,7 @@ export class ParentFormDialogComponent {
   );
   /** 報名類轉入的方案（批次方案欄填齊才有值） */
   protected readonly plan = signal<BatchPlan | null>(null);
-  protected readonly today = todayLocal();
+  protected readonly today = inject(SystemClockService).todayTaipei();
 
   protected readonly formData = signal({
     name: this.config.data?.parent?.name ?? this.prefill.name ?? '',

@@ -136,6 +136,13 @@ describe('SessionDetailDialogComponent', () => {
     fixture.detectChanges();
   }
 
+  it('異動時間固定寫台灣時間（R34，#3371）', () => {
+    dialogConfigValue.data.changes = [{ ...changes[0], createdAt: '2026-12-31T16:30:00Z' }];
+    createComponent();
+    const at = fixture.nativeElement.querySelector('.session-detail__timestamp');
+    expect(at.textContent.trim()).toBe('01/01 00:30');
+  });
+
   it('共用殼（#2290）：只有一個 h2「課堂異動紀錄」（不叫操作紀錄，#448），課名是 h3；關閉在底部列', () => {
     createComponent();
     const el = fixture.nativeElement as HTMLElement;

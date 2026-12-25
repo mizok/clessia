@@ -4,6 +4,7 @@ import { SystemClockService } from '@core/system-clock.service';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { BehaviorSubject, NEVER, of, throwError, type Observable } from 'rxjs';
 import { DialogService } from 'primeng/dynamicdialog';
+import { CheckinBackfillDialogComponent } from './checkin-backfill-dialog/checkin-backfill-dialog.component';
 
 import { StudentDetailPage } from './student-detail.page';
 import { StudentsService, type StudentAttendanceDays } from '@core/students.service';
@@ -635,6 +636,45 @@ describe('StudentDetailPage', () => {
       expect(fixture.componentInstance['notice']()?.summary).toBe('已登記請假');
     });
 
+    // #3283：打卡 API 寫入要 basic_operations；列課用頁上讀好的到班資料
+    describe('補登到班', () => {
+      afterEach(() => {
+        permissions = ['manage_students'];
+      });
+      const labels = () =>
+        (fixture.componentInstance['menuItems']() as Array<{ label?: string }>).map((i) => i.label);
+
+      it('有 basic_operations 才在 ⋯ 裡；沒有就不畫', async () => {
+        await renderWithEnrollment();
+        expect(labels()).not.toContain('補登到班');
+        permissions = ['basic_operations'];
+        await renderWithEnrollment();
+        expect(labels()).toContain('補登到班');
+      });
+
+      it('開對話框帶這位學生與到班資料；補完寫提示、重讀到班格', async () => {
+        permissions = ['basic_operations'];
+        dialogOpen.mockReturnValue({ onClose: of({ date: '2026-12-22' }) });
+        await renderWithEnrollment();
+        studentsServiceMock['attendanceDays'].mockClear();
+        fixture.componentInstance['openBackfillDialog']();
+        expect(dialogOpen).toHaveBeenCalledWith(
+          CheckinBackfillDialogComponent,
+          expect.objectContaining({
+            data: {
+              student: { id: seedStudentId, name: '出勤測試學生01' },
+              attendance: fixture.componentInstance['attendance'](),
+            },
+          }),
+        );
+        expect(studentsServiceMock['attendanceDays']).toHaveBeenCalled();
+        expect(fixture.componentInstance['notice']()).toMatchObject({
+          summary: '已補登到班',
+          detail: '出勤測試學生01 12/22 的到班已補登',
+        });
+      });
+    });
+
     it('沒有待收款 → 主要行動是「登記請假」、沒有次要', async () => {
       await renderWithEnrollment();
       const c = fixture.componentInstance as unknown as {
@@ -870,6 +910,15 @@ describe('StudentDetailPage', () => {
 
     const statusEl = (f = fixture) =>
       (f.nativeElement as HTMLElement).querySelector('[data-testid="checkin-card-status"]');
+
+    it('發卡日寫台灣日期：早上 8 點前發的卡，直接切 UTC 會少一天（R34，#3371）', () => {
+      (fixture.componentInstance as any).card.set({
+        active: { last4: 'CDEF', issuedAt: '2026-12-31T16:30:00Z' },
+        hasAnyCard: true,
+        cardBlockedReason: null,
+      });
+      expect((fixture.componentInstance as any).cardText()).toBe('末四碼 CDEF · 2027/01/01 發卡');
+    });
 
     it('基本資料顯示現況：有效卡只有末四碼與發卡日', () => {
       expect(checkinCardsMock.get).toHaveBeenCalledWith(seedStudentId);

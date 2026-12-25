@@ -47,6 +47,7 @@ import { checkEnrollmentSessionPacks } from '../lib/enrollment-session-pack-guar
 import { outOfCampusScope } from './students/read-scope';
 import { getCurrentTaipeiDateString } from '../lib/taipei-date';
 import { isScheduleEffectiveOn, scheduleRangeOf } from '../lib/schedule-effective';
+import { CURRENT_ENROLLMENT_STATUSES, currentEnrollmentOr } from '../lib/session-roster';
 
 // ============================================================
 // Schemas
@@ -180,16 +181,18 @@ const CreateEnrollmentSchema = z
   })
   .openapi('CreateEnrollment');
 
+// 不收開始日（#3313）：收款後往前改，缺席跟著變多、帳單不變。畫面本來就沒有這個欄位；
+// 要改走 R18 移除原報名再重報。`.strict()`：還帶 effectiveFrom 來的回 400，不默默吞掉
 const UpdateEnrollmentSchema = z
   .object({
     billingMode: BillingModeSchema.nullable().optional(),
     feeTemplateId: DbUuidSchema.nullable().optional(),
     agreedAmount: z.number().int().min(0).nullable().optional(),
     adjustmentNote: z.string().nullable().optional(),
-    effectiveFrom: z.string().date().optional(),
     effectiveTo: z.string().date().nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
   })
+  .strict()
   .openapi('UpdateEnrollment');
 
 const UpdateEnrollmentStatusSchema = z
@@ -517,6 +520,14 @@ app.openapi(
           .enum(['true', 'false'])
           .optional()
           .transform((value) => (value === undefined ? undefined : value === 'true')),
+        /**
+         * 只留**結束日還沒過**的（#3311，結束當天還算）：班級詳情的名單用。報名到期不改 status，
+         * 不帶這條就會把已經結束的人當成還在班上。狀態照 `status` 或呼叫端自己挑（名單要列暫停的人）
+         */
+        current: z
+          .enum(['true', 'false'])
+          .optional()
+          .transform((value) => value === 'true'),
         page: z.coerce.number().int().min(1).default(1).optional(),
         pageSize: z.coerce.number().int().min(1).max(100).default(20).optional(),
       }),
@@ -545,6 +556,7 @@ app.openapi(
       event,
       sort,
       hasInvoice,
+      current,
       page = 1,
       pageSize = 20,
     } = c.req.valid('query');
@@ -594,6 +606,8 @@ app.openapi(
       ? eventFilter(event, from, to, today)
       : buildPeriodFilter(from, to, today);
     if (periodFilter) query = query.or(periodFilter);
+    // 兩個 `or` 在 PostgREST 是 AND，不會吃掉期間條件
+    if (current) query = query.or(currentEnrollmentOr(today));
 
     const { data, count, error } = await query;
     if (error) return c.json({ error: error.message }, 500);
@@ -937,6 +951,10 @@ app.openapi(
         content: { 'application/json': { schema: z.object({ data: EnrollmentSchema }) } },
         description: 'OK',
       },
+      400: {
+        content: { 'application/json': { schema: ErrorSchema } },
+        description: '帶了不收的欄位（開始日不能改，#3313）',
+      },
       403: {
         content: { 'application/json': { schema: ErrorSchema } },
         description: '議價／免費／改談定金額需要 manage_finance',
@@ -974,7 +992,6 @@ app.openapi(
     if (body.feeTemplateId !== undefined) updates['fee_template_id'] = body.feeTemplateId;
     if (body.agreedAmount !== undefined) updates['agreed_amount'] = body.agreedAmount;
     if (body.adjustmentNote !== undefined) updates['adjustment_note'] = body.adjustmentNote;
-    if (body.effectiveFrom !== undefined) updates['effective_from'] = body.effectiveFrom;
     if (body.effectiveTo !== undefined) updates['effective_to'] = body.effectiveTo;
     if (body.notes !== undefined) updates['notes'] = body.notes;
 
@@ -1050,7 +1067,24 @@ app.openapi(
     },
     responses: {
       200: {
-        content: { 'application/json': { schema: z.object({ data: EnrollmentSchema }) } },
+        content: {
+          'application/json': {
+            schema: z.object({
+              data: EnrollmentSchema,
+              /**
+               * 恢復停權時班已經滿了（#3377，擁有者 12-25）：照樣恢復、不擋，回這個讓畫面提醒。
+               * `taken` 是恢復之前佔名額的人數（目前在班的正式＋待繳費，不含他）
+               */
+              warning: z
+                .object({
+                  code: z.literal('CLASS_FULL'),
+                  taken: z.number().int(),
+                  quota: z.number().int(),
+                })
+                .optional(),
+            }),
+          },
+        },
         description: 'OK',
       },
       400: { content: { 'application/json': { schema: ErrorSchema } }, description: 'Bad Request' },
@@ -1078,12 +1112,28 @@ app.openapi(
 
     const { data: existing } = await supabase
       .from('enrollments')
-      .select('status')
+      .select('status, class_id, classes(max_students)')
       .eq('id', id)
       .eq('org_id', orgId)
       .single();
 
     if (!existing) return c.json({ error: 'NOT_FOUND' }, 404);
+
+    // 停權不佔名額；恢復時班滿只提醒、不擋（#3377）。人數口徑同列表（目前在班，#3311）
+    let warning: { code: 'CLASS_FULL'; taken: number; quota: number } | undefined;
+    const quota = (existing.classes as unknown as { max_students: number | null } | null)
+      ?.max_students;
+    if (existing.status === 'suspended' && status === 'active' && quota != null) {
+      const { count, error: countError } = await supabase
+        .from('enrollments')
+        .select('id', { count: 'exact', head: true })
+        .eq('org_id', orgId)
+        .eq('class_id', existing.class_id)
+        .in('status', CURRENT_ENROLLMENT_STATUSES)
+        .or(currentEnrollmentOr(getCurrentTaipeiDateString()));
+      if (countError) return c.json({ error: countError.message }, 500);
+      if ((count ?? 0) >= quota) warning = { code: 'CLASS_FULL', taken: count ?? 0, quota };
+    }
 
     if (['withdrawal', 'void'].includes(existing.status)) {
       return c.json({ error: 'TERMINAL_STATE' }, 400);
@@ -1198,7 +1248,7 @@ app.openapi(
       });
     }
 
-    return c.json({ data: toEnrollmentResponse(data) }, 200);
+    return c.json({ data: toEnrollmentResponse(data), ...(warning ? { warning } : {}) }, 200);
   },
 );
 

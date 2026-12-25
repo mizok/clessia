@@ -30,6 +30,7 @@
           <p class="m-0 text-md">{{ emptyText() }}</p>
         </div>
       } @else {
+        <p class="m-0 mb-2 text-sm text-zinc-600">時間為台灣時間</p>
         <!-- 桌機：A6 `.logt` 四欄表 -->
         <table class="audit-log-dialog__table hidden w-full border-collapse text-md wide:table">
           <thead>
@@ -63,7 +64,7 @@
                 <td
                   class="border-b border-zinc-200 py-2 pr-2 align-top whitespace-nowrap text-zinc-600 tabular-nums"
                 >
-                  {{ log.createdAt | date: 'yyyy-MM-dd HH:mm' }}
+                  {{ log.createdAt | date: 'yyyy-MM-dd HH:mm' : '+0800' }}
                 </td>
                 <td class="border-b border-zinc-200 py-2 pr-2 align-top">
                   <span class="mr-1 text-sm text-zinc-600">{{
@@ -99,7 +100,7 @@
                 <p class="m-0 mt-1 text-sm text-zinc-600">{{ summary }}</p>
               }
               <p class="m-0 mt-1 text-sm text-zinc-600 tabular-nums">
-                {{ actorName(log) }} · {{ log.createdAt | date: 'yyyy-MM-dd HH:mm' }}
+                {{ actorName(log) }} · {{ log.createdAt | date: 'yyyy-MM-dd HH:mm' : '+0800' }}
               </p>
             </li>
           }

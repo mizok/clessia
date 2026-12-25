@@ -11,6 +11,7 @@ import { enterOverlay } from '@shared/utils/overlay-enter.util';
 import { PublicFormsService } from './pages/application-form/public-forms.service';
 import { AuthProvidersService } from '@core/auth-providers.service';
 import { LoginButtonsComponent } from './pages/login/login-buttons.component';
+import { SystemClockService } from '@core/system-clock.service';
 
 /** 手機的右面（表單面）用網址片段表示：重新整理、瀏覽器返回鍵都跟著同一個狀態走 */
 const FORM_FRAGMENT = 'form';
@@ -121,7 +122,7 @@ export class PublicShellComponent {
       if (!el.matches(':popover-open')) this.loginSheetOpen.set(false);
     });
   }
-  protected readonly year = new Date().getFullYear();
+  protected readonly year = inject(SystemClockService).todayTaipei().slice(0, 4);
   /** 沒有任何登入方式時不印「第一次使用…」（那句在講綁定，沒有可綁的就是誤導） */
   protected readonly hasProviders = computed(() => this.authProviders.providers().length > 0);
   private readonly authProviders = inject(AuthProvidersService);
