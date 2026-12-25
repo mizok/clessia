@@ -3,7 +3,7 @@ title: 對話框與貼底面板的共用規則（app-dialog-frame）
 summary: 全站對話框收斂成共用殼 app-dialog-frame（h2＋關閉、不放副標、內距、sticky 底部、手機貼底抽屜的底部留白）；寬三種 --dlg-w-sm/md/lg、左右內距 --dlg-pad-x（24／手機 16）、貼底底部留白 --sheet-foot-gap＋safe-area 只墊一次；進退場時長走 --motion-* token，減少動態時只淡入淡出。手機操作量分級（L1～L4：選填收合、抽屜內分步 app-dialog-steps、整頁），送出鈕一律在 sticky 底部列。#2290 第 3 步分批遷移中。
 category: architecture
 status: developing
-updated: 2026-12-22
+updated: 2026-12-25
 tags: [architecture, dialog, a6, motion, accessibility]
 ---
 
@@ -96,6 +96,7 @@ tags: [architecture, dialog, a6, motion, accessibility]
 ## 動態
 
 時長只在 `styles.css` 的 `:root` 定：`--motion-enter` 200ms、`--motion-exit` 140ms、`--motion-sheet-enter` 240ms、`--motion-sheet-exit` 160ms；曲線 `--arrive`／`--leave`（#1634）。
+以上是 1.0 倍的基準，實際再乘 `--motion-scale`；要調節奏只動它（#3201，[[architecture/motion]]「時長與全站倍率」）。
 
 | 形狀                                                                                     | 進場             | 出場  |
 | ---------------------------------------------------------------------------------------- | ---------------- | ----- |
@@ -118,8 +119,9 @@ tags: [architecture, dialog, a6, motion, accessibility]
 **退場：WebKit 無 `overlay`，退場走 `leaveOverlay`**（#3173）。`hidePopover()`／`close()` 的當下 WebKit 就把元素移出 top layer、
 `display: none`，`allow-discrete` 撐不住——原生 popover／dialog 在 iOS 上關的時候一格都沒有（Playwright WebKit 26.4 實測；
 一般元素的 `display` 過渡 WebKit 有，壞的只有離開 top layer）。所以關閉時呼叫 `overlay-enter.util.ts` 的 `leaveOverlay(el)`：
-還開著時加 `overlay-motion--leaving` 退回 `--pop-from`，過渡跑完（最多 280ms）才 hidePopover；退場中再開用 `cancelLeave(el)` 倒回。
+還開著時加 `overlay-motion--leaving` 退回 `--pop-from`，過渡跑完（最多過渡自己時長的兩倍）才 hidePopover；退場中再開用 `cancelLeave(el)` 倒回。
 不經元件程式碼的兩條關閉路由 `installOverlayLeave()` 在 document 上統一接（`app.config.ts` 的 provideAppInitializer 掛一次，#3175）：
+
 - **原生 dialog 的 Esc**（`cancel`）：元件自己的 `(cancel)` 先跑（離開前先問、改走自己的關法——有 preventDefault 就不接手）；
   `cancel` 不給取消時（Chromium CloseWatcher：沒有使用者啟動，例如連按兩次 Esc）不接，讓它原生直接關，`leaveOverlay` 收到 `close` 事件就收掉這一輪。
 - **宣告式 `popovertarget`**（hide／toggle）：模板不用改；退場中再按 toggle＝倒回，`show` 不管。

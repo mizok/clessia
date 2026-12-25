@@ -198,6 +198,10 @@ tags: [specs, admin, student-affairs, parents]
 - `active` / `inactive` → `archived`：單向，無法透過 API 解除封存
 - 登入狀態由 `authMiddleware` **每個請求**查 `parents.status` 判斷，非 active 一律拒絕（`/api/login` 已隨密碼登入一起移除）
 - 封存前 UI 需顯示確認警告
+- **停用、封存前提醒沒人收通知**（#3398，擁有者 R45）：這位家長的孩子裡，有**目前在班**的報名（[[rules/enrollment-rules]] §10）、
+  又**沒有其他啟用中家長**的，確認視窗多一段「停用後，○○、△△的停課、調課、繳費通知都沒有家長會收到。」（封存寫「封存後」）。
+  只提醒、不擋；查失敗照開視窗，寫「沒查到孩子有沒有其他家長會收通知，請先自己確認。」。通知送出時不另列收不到的人。
+  API：`GET /api/parents/:id/deactivate-check` → `childrenWithoutReachableParent`（名字）；分校範圍外 403；已停用的帳號再封存回空。
 
 ### 帳號管理功能
 

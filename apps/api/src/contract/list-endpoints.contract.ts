@@ -178,6 +178,7 @@ const PARAMS: Record<string, string> = {
   '/api/leave-streaks/students/{id} id': '{student}',
   '/api/checkin-cards/students/{studentId} studentId': '{student}',
   '/api/parents/{id} id': '{parent}',
+  '/api/parents/{id}/deactivate-check id': '{parent}',
   '/api/attendance/roster/{eventId} eventId': '{event}',
   '/api/academy-exams/{id} id': '{academyExam}',
   '/api/academy-exams/{id}/scores id': '{academyExam}',

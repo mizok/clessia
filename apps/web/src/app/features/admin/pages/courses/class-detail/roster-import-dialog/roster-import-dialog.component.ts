@@ -307,9 +307,11 @@ export class RosterImportDialogComponent {
           this.step.set('review');
           this.busy.set(false);
         },
-        error: () => {
+        error: (err: { error?: { code?: string; error?: string } }) => {
           this.busy.set(false);
-          this.submitError.set('比對失敗，請稍後再試');
+          this.submitError.set(
+            (err?.error?.code === 'CLASS_ENDED' && err.error.error) || '比對失敗，請稍後再試',
+          );
         },
       });
   }
@@ -405,8 +407,9 @@ export class RosterImportDialogComponent {
       return;
     }
 
-    // 方案不符（整批沒寫）：伺服器的訊息說得出下一步
+    // 班已結束、方案不符（整批沒寫）：伺服器的訊息說得出原因
     if (
+      code === 'CLASS_ENDED' ||
       code === 'NO_BILLING_PERIOD' ||
       code === 'ZERO_AMOUNT_NOTE_REQUIRED' ||
       code === 'INVALID_FEE_TEMPLATE'
