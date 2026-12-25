@@ -431,7 +431,7 @@ run('退班當天（#3277）', () => {
     for (const [start, end] of [
       ['09:00', '10:00'],
       ['11:00', '13:00'],
-      ['13:30', '14:01'],
+      ['14:30', '15:01'],
       ['17:00', '18:00'],
     ] as const) {
       await addSession(fx.math, start, end);
@@ -485,14 +485,14 @@ run('退班當天（#3277）', () => {
       "insert into invoice_items (invoice_id, type, enrollment_id, amount) values ($1, 'tuition', $2, 1000)",
       [invoice, id],
     );
-    vi.setSystemTime(new Date(`${day}T14:00:00+08:00`));
+    vi.setSystemTime(new Date(`${day}T15:00:00+08:00`)); // 跟上面釘住的 taipeiTimeNow 同一刻
     const paid = await send(`/api/invoices/${invoice}/payments`, 'POST', {
       amount: 300,
       method: 'cash',
     });
     expect(paid.status).toBe(201);
     expect((await enrollment(id))['status']).toBe('active');
-    expect(await of(fx.student)).toEqual(['13:30 present', '17:00 present']);
+    expect(await of(fx.student)).toEqual(['14:30 present', '17:00 present']);
     expect(await of(other)).toEqual([]);
     // 繳完再刷就不用去櫃檯了
     expect((await scan()).body['seeCounter']).toBe(false);
