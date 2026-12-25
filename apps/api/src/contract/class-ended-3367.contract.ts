@@ -484,6 +484,55 @@ run('已結束的班不能再加學生（#3367）', () => {
     });
   });
 
+  it('產生課堂與預覽（#3413）：已結束的班 400 帶日期、一堂都沒寫；今天結束的可以；範圍外 404', async () => {
+    const withSlots = async (endDate: string, campus = fx.campus) => {
+      const classId = await klass(endDate, campus);
+      await q(
+        `insert into schedules (class_id, weekday, start_time, end_time, effective_from)
+         select $1, d, '18:00', '20:00', $2 from generate_series(1, 7) d`,
+        [classId, yesterday],
+      );
+      return classId;
+    };
+    const range = { from: yesterday, to: today };
+    const generate = (classId: string) => post(`/classes/${classId}/sessions/generate`, range);
+    const preview = async (classId: string) => {
+      const res = await app.request(
+        `/api/classes/${classId}/sessions/preview?${new URLSearchParams(range)}`,
+        {},
+        env,
+      );
+      return { status: res.status, body: await res.json() };
+    };
+    const sessions = async (classId: string) =>
+      (
+        await q<{ n: number }>('select count(*)::int n from sessions where class_id = $1', [
+          classId,
+        ])
+      )[0]!.n;
+
+    const ended = await withSlots(yesterday);
+    expect(await preview(ended)).toMatchObject({ status: 400, body: ENDED });
+    expect(await generate(ended)).toMatchObject({ status: 400, body: ENDED });
+    expect(await sessions(ended)).toBe(0);
+
+    const open = await withSlots(today);
+    expect((await preview(open)).status).toBe(200);
+    expect((await generate(open)).status).toBe(200);
+    expect(await sessions(open)).toBe(2);
+
+    const other = await withSlots(yesterday, fx.otherCampus);
+    ctx.campusScope = [fx.campus];
+    try {
+      expect((await preview(other)).status).toBe(404);
+      const blocked = await generate(other);
+      expect([403, 404]).toContain(blocked.status);
+      expect(blocked.body['code']).not.toBe('CLASS_ENDED');
+    } finally {
+      ctx.campusScope = null;
+    }
+  });
+
   describe('寫入那一層自己也擋（不靠路由的前置檢查）', () => {
     const ended = { status: 'class-ended', endDate: yesterday };
     const base = () => ({

@@ -280,6 +280,8 @@ tags: [rules, enrollment-rules]
 - **畫面**：日期欄最晚只能選到班的結束日，手打超過就在欄位旁寫同一句、不送。家長填的期望開始日晚於結束日
   （送出後班才改了結束日），核准視窗一打開就看得到。
 
+**也不能再產生課堂**（#3413）：產生課堂與它的預覽一樣 400 `CLASS_ENDED`。班級頁標頭寫「已結束（2/10）」、不放「產生課堂」。
+
 判準一份：`apps/api/src/lib/session-roster.ts` 的 `isClassEnded`／`isPastClassEnd`／`classEndedError`。擋點在鎖住班級的交易裡
 （`lockClassSeats`、`scheduleTrial`、`writeParentRows`），路由的前置檢查只是讓人先看到原因、不用先處理撞課。
 契約：`contract/class-ended-3367.contract.ts`（每個入口各一條）；家長端送申請在 `contract/public-forms-1208.contract.ts`。

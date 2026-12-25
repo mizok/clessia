@@ -30,6 +30,7 @@ import type {
   BatchAssignConflict,
 } from '../domain/session-assignment/session-assignment.types';
 import { waitUntilFrom } from '../lib/wait-until';
+import { classEndedError, isClassEnded } from '../lib/session-roster';
 import { queueScheduleChangeNotice } from '../lib/notify-schedule';
 import { batchSetClassesActive } from '../lib/class-batch-active';
 import { hasPermission } from '../lib/permissions';
@@ -2068,7 +2069,7 @@ app.openapi(
 
     const { data: cls, error: clsError } = await supabase
       .from('classes')
-      .select('id, is_active, courses(id, is_active)')
+      .select('id, is_active, end_date, courses(id, is_active)')
       .eq('id', id)
       .eq('org_id', orgId)
       .maybeSingle();
@@ -2078,6 +2079,11 @@ app.openapi(
     }
     if (!cls) {
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+    }
+    // 已結束的班不再產生課堂（#3413）；要繼續開先把班重新打開
+    const endDate = cls.end_date as string | null;
+    if (endDate && isClassEnded(endDate, getCurrentTaipeiDateString())) {
+      return c.json(classEndedError(endDate), 400);
     }
     if (!(cls.is_active as boolean)) {
       return c.json({ error: '班級已停用，無法新增未來課程排程', code: 'CLASS_INACTIVE' }, 409);
@@ -2323,7 +2329,7 @@ app.openapi(
     const { data: cls, error: clsError } = await supabase
       .from('classes')
       .select(
-        'id, name, is_active, courses!course_id(id, name, is_active, campus:campuses!campus_id(name))',
+        'id, name, is_active, end_date, courses!course_id(id, name, is_active, campus:campuses!campus_id(name))',
       )
       .eq('id', id)
       .eq('org_id', orgId)
@@ -2334,6 +2340,11 @@ app.openapi(
     }
     if (!cls) {
       return c.json({ error: '班級不存在', code: 'NOT_FOUND' }, 404);
+    }
+    // 已結束的班不再產生課堂（#3413）；要繼續開先把班重新打開
+    const endDate = cls.end_date as string | null;
+    if (endDate && isClassEnded(endDate, getCurrentTaipeiDateString())) {
+      return c.json(classEndedError(endDate), 400);
     }
     if (!(cls.is_active as boolean)) {
       return c.json({ error: '班級已停用，無法新增未來課程排程', code: 'CLASS_INACTIVE' }, 409);
